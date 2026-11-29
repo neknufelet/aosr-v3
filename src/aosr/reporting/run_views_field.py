@@ -138,7 +138,8 @@ def _probe_matrix(operators: P2Operators, points: FloatArray) -> csr_matrix[np.f
     """取樣點分批找元素、疊成一張 (點數 × 自由度) 的取值矩陣。
 
     一次全丟給 ``basis.probes``，找元素的暫存陣列跟「點數 × 元素數」一起長：6 × 4 × 3 m 的房間約四千點，
-    單一暫存就要 1.7 GiB，比主求解還吃記憶體。每點各自找元素，分批疊起來的矩陣跟一次做的一樣。
+    單一暫存就要 1.7 GiB，比主求解還吃記憶體。每點各自找元素；落在兩個元素交界上的點，分批時可能分到相鄰那一個，
+    取值只差浮點捨入（量過最大 4.4e-16），座位能量不經這張矩陣、不受影響。
     """
     blocks = [csr_matrix(operators.basis.probes(np.ascontiguousarray(points[start:start + PROBE_BATCH_POINTS].T)))
               for start in range(0, len(points), PROBE_BATCH_POINTS)]

@@ -171,7 +171,7 @@ def test_field_failure_falls_back_to_the_normal_solve(tmp_path: Path, monkeypatc
 
 
 def test_batched_field_probes_equal_one_shot_probes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """取樣點分批找元素（省記憶體）疊出來的取值矩陣，跟全部一次找逐格相同。"""
+    """取樣點分批找元素（省記憶體）疊出來的取值矩陣，跟全部一次找一樣：交界上的點可能分到相鄰元素，只差浮點捨入。"""
     mesh = generate_shoebox_mesh(
         FEM_ROOM, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ, elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH,
         sound_speed_m_s=SOUND_SPEED, random_seed=FEM_MESH_RANDOM_SEED)
@@ -181,7 +181,29 @@ def test_batched_field_probes_equal_one_shot_probes(monkeypatch: pytest.MonkeyPa
     batched = run_views_field._probe_matrix(operators, points)
     whole = csr_matrix(operators.basis.probes(np.ascontiguousarray(points.T)))
     assert len(points) > 50 and batched.shape == whole.shape
-    assert np.array_equal(batched.toarray(), whole.toarray())
+    np.testing.assert_allclose(batched.toarray(), whole.toarray(), rtol=0.0, atol=1e-12)
+
+
+def test_views_trouble_never_costs_the_main_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                   capsys: pytest.CaptureFixture[str]) -> None:
+    """結果頁資料清不掉舊檔（上一層是一般檔）、或組的時候記憶體不夠，都只講原因；主結果照存、命令回 0。"""
+    paths, common = cli.prepare(tmp_path, monkeypatch)
+    monkeypatch.setattr(three_lane_report, "_solve_fem_energies", _many_fem)
+    monkeypatch.setattr(run_views_field, "solve_scheme_fem_with_field", _fake_field)
+    blocker = tmp_path / "plain-file"
+    blocker.write_text("", encoding="utf-8")
+    first = tmp_path / "first.json"
+    assert scheme_cli.main([*cli.run_args(paths[0], common, first), "--views-out", str(blocker / "views.json")]) == 0
+    assert first.is_file() and "舊的結果頁資料清不掉" in capsys.readouterr().err
+
+    def no_memory(*args: object) -> RunViews:
+        raise MemoryError
+
+    from aosr.reporting import run_views
+    monkeypatch.setattr(run_views, "build_views", no_memory)
+    second, views = tmp_path / "second.json", tmp_path / "views.json"
+    assert scheme_cli.main([*cli.run_args(paths[0], common, second), "--views-out", str(views)]) == 0
+    assert second.is_file() and not views.exists() and "結果頁資料沒存成" in capsys.readouterr().err
 
 
 def test_views_out_must_not_be_the_result_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

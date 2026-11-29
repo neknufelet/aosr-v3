@@ -142,8 +142,12 @@ def same_content(state: Mapping[str, object], baseline_id: str) -> bool:
 
 
 def _latest_run(deps: BaselineDeps | ZoneResultDeps, scheme_id: str) -> dict[str, object] | None:
-    """計算紀錄裡同一份內容的基準（``same_content``）最新一筆；算中的先走一次查狀態（真的結束才收屍）。"""
-    newest: tuple[float, str] | None = None
+    """計算紀錄裡同一份內容的基準（``same_content``）挑一筆給頁面看；算中的先走一次查狀態（真的結束才收屍）。
+
+    從新到舊，先挑還在算或已算完的那一筆：較晚開的那筆失敗了、較早那筆還在算，頁面跟著較早那筆走，算完就拿它比
+    （採用設計時自動開基準也是這樣判，見 :func:`_usable_run_exists`）。一筆都不是才回最新那筆（失敗的也照實給頁面講）。
+    """
+    found: list[tuple[float, str]] = []
     for path in (deps.jobs.data_dir / "runs").glob("*.json"):
         if len(path.stem) != RUN_ID_LENGTH:
             continue
@@ -151,12 +155,15 @@ def _latest_run(deps: BaselineDeps | ZoneResultDeps, scheme_id: str) -> dict[str
             state = deps.jobs.read_state(path.stem)
         except (OSError, ValueError):
             continue
-        if not same_content(state, scheme_id):
-            continue
-        started = float(str(state.get("started_at", 0)))
-        if newest is None or started > newest[0]:
-            newest = (started, path.stem)
-    return None if newest is None else deps.jobs.get(newest[1])
+        if same_content(state, scheme_id):
+            found.append((float(str(state.get("started_at", 0))), path.stem))
+    found.sort(reverse=True)
+    for _started, run_id in found:
+        if deps.jobs.read_state(run_id).get("status") in ("running", "done"):
+            state = deps.jobs.get(run_id)
+            if state.get("status") in ("running", "done"):
+                return state
+    return None if not found else deps.jobs.get(found[0][1])
 
 
 def _find(deps: ZoneResultDeps, baseline: Baseline) -> Found | None:
@@ -312,7 +319,7 @@ def _usable_run_exists(deps: BaselineDeps, baseline: Baseline) -> bool:
             if not same_content(state, baseline.scheme.scheme_id):
                 continue
             state = deps.jobs.get(path.stem)
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
             continue
         if state.get("status") == "running":
             return True

@@ -447,6 +447,13 @@ def test_adopting_a_zoned_design_starts_its_baseline_once_and_not_for_an_unchang
     assert state["scheme_id"] == derive_baseline(design).scheme.scheme_id and state["zone_baseline_for"] == "d" * 32
     assert start_baseline_alongside(deps, design, "e" * 32) is None
     assert [path.stem for path in (tmp_path / "runs").glob("*.json")] == [first]
+    # 較晚開的同內容那筆失敗了，較早那筆還在算：頁面跟著還在算的那筆走（自動去重也是看它）。
+    failed = {**jobs.read_state(first), "run_id": "b" * 32, "status": "failed", "exit_code": 1,
+              "started_at": float(str(state["started_at"])) + 1.0}
+    (tmp_path / "runs" / f"{'b' * 32}.json").write_text(json.dumps(failed), encoding="utf-8")
+    baseline_id = derive_baseline(design).scheme.scheme_id
+    assert (zone_result_routes._latest_run(deps, baseline_id) or {}).get("run_id") == first
+    assert start_baseline_alongside(deps, design, "e" * 32) is None
     (tmp_path / "release").touch()
     _wait_finished(jobs, first)
     second = start_baseline_alongside(deps, design, "e" * 32)

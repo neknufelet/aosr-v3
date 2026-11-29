@@ -230,8 +230,11 @@ def _run(args: argparse.Namespace) -> int:
             return _changed(str(exc))
         _note_fem_reuse(parts, physics_before)
     if args.views_out is not None:
-        # 同一路徑重跑時，上一跑留下的圖不能冒充這一跑的。
-        args.views_out.unlink(missing_ok=True)
+        # 同一路徑重跑時，上一跑留下的圖不能冒充這一跑的；清不掉只講原因，主結果照算（寫圖那一步會再講一次）。
+        try:
+            args.views_out.unlink(missing_ok=True)
+        except OSError as exc:
+            sys.stderr.write(f"舊的結果頁資料清不掉：{exc}\n")
     views = None if args.views_out is None else _views_inputs(scheme, table, directivity, solve_fem=energies is None)
     if views is not None and views[1] is not None:
         energies = views[1].energies
@@ -278,7 +281,7 @@ def _build_views(result: SchemeResult,
     from aosr.reporting.run_views import build_views
     try:
         return build_views(result, views[0], views[1])
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, MemoryError) as exc:
         sys.stderr.write(f"結果頁資料沒存成：{exc}\n")
         return None
 
