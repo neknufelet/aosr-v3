@@ -95,7 +95,7 @@ def result_caveats(rows: Iterable[tuple[str, Iterable[str]]], extra: Iterable[Ca
     """把各類結果的旗標收成一份：同一個旗標出現在好幾類只留一條，類別照表上順序併起來；再接上整份結果那幾條。
 
     ``rows``：每一類（品質類別代號, 這一類的旗標）。旗標不在登記表就報錯（考卷守每一個旗標都有一條）。
-    ``extra``：整份結果那幾條；同一個代號給兩次只留一條（類別併起來，短句取第一次的）。
+    ``extra``：整份結果那幾條；同一個代號給兩次只留一條（類別併起來、有一邊是整份就是整份，短句取第一次的）。
     排序：不確定、發現、技術細節；同一種照登記表的順序，整份結果那幾條排在同一種的旗標後面。"""
     seen: dict[str, list[str]] = {}
     for category, flags in rows:
@@ -114,8 +114,10 @@ def result_caveats(rows: Iterable[tuple[str, Iterable[str]]], extra: Iterable[Ca
         if item.code not in RESULT_CAVEATS:
             raise ValueError(f"整份結果的警語 {item.code} 在登記表裡沒有一條")
         first = merged.get(item.code)
+        # 空的類別＝整份結果都適用：任一邊是空的，併起來照樣是整份，不縮成某幾類。
         merged[item.code] = item if first is None else first.model_copy(update={
-            "categories": tuple(dict.fromkeys((*first.categories, *item.categories)))})
+            "categories": () if not first.categories or not item.categories
+            else tuple(dict.fromkeys((*first.categories, *item.categories)))})
     extras = list(RESULT_CAVEATS)
     items.extend(sorted(merged.values(), key=lambda item: extras.index(item.code)))
     return tuple(sorted(items, key=lambda item: KIND_ORDER.index(item.kind)))
