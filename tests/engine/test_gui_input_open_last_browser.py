@@ -87,7 +87,7 @@ def test_a_link_opens_the_scheme_it_names_when_it_is_saved(tmp_path: Path, brows
         with _open(browser, f"{base}/?{query}={OLDEST}", viewport_width=1440) as watched:
             page = watched.page
             _opened(page, OLDEST)
-            assert in_step(page, "#room-Lx").input_value() == "5.2"
+            assert page.locator("#room-Lx").input_value() == "5.2"
             expect(page.locator("#open-note")).to_have_text("")
             if query == "zones":
                 expect(page.locator("#zone-page")).to_be_visible()

@@ -75,7 +75,12 @@ function scrollBelowBars(node, block) {
 // 平面圖住在 01 房間、牆與分區住在 03 貼什麼（#1342 同一頁分兩步，input_steps.js）：先換到那一步再捲。
 function goToCheck(name) {
   window.showInputStep?.(name === "plan" ? "01" : "03");
-  if (name === "plan") { scrollBelowBars(document.getElementById("scheme-section"), "start"); return; }
+  if (name === "plan") {
+    // 選著 3D 的時候看不到問題標在平面圖上：換回平面圖。
+    if (document.getElementById("plan-frame")?.dataset.view === "room-3d") document.getElementById("view-plan-xy")?.click();
+    scrollBelowBars(document.getElementById("scheme-section"), "start");
+    return;
+  }
   const spot = limitsVerdict().state === "problem" ? firstRedSpot() : null;
   if (!spot) { scrollBelowBars(document.getElementById("wall-section"), "start"); return; }
   window.showElevationWall(spot.wall);

@@ -215,8 +215,8 @@ def test_offset_window_and_opposite_wall_in_both_views(tmp_path: Path, browser: 
         page.screenshot(path=shots / "after-right.png")
         page.get_by_role("button", name="將喇叭與座位一起置中").click()
         _settled(page)
-        expect(in_step(page, "#speaker-left-y")).to_have_value("1.4")
-        expect(in_step(page, "#speaker-right-y")).to_have_value("2.6")
+        expect(page.locator("#speaker-left-y")).to_have_value("1.4")
+        expect(page.locator("#speaker-right-y")).to_have_value("2.6")
         expect(page.locator("#receiver-main-y")).to_have_value("2")
         expect(page.locator("#receiver-left-y")).to_have_value("1.76")
         next_step = "已置中。要補上既有的框，請在原牆選取那一塊，按「補畫另一邊」。"
