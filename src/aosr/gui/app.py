@@ -746,10 +746,14 @@ class GuiHandlers:
             return _rejected_response(exc, f"/api/results/{run_id}/rerun",
                                       old_format=await run_in_threadpool(_older_result_format, path),
                                       run_fields=run_fields)
-        except (FileNotFoundError, OSError) as exc:
+        except FileNotFoundError as exc:
             # 還在算的那一筆結果檔還沒寫出來：帶計算狀態與一句「還在算」，結果頁照這句等、不當成讀取失敗。
-            waiting = {"waiting_text": RESULT_WAITING_TEXT} if run_fields.get("run_status") == "running" else {}
-            return JSONResponse({"error": str(exc), **run_fields, **waiting}, status_code=404)
+            # 停止或失敗的那幾句講的是「結果檔寫出來了、留著供診斷」，檔案不在時不帶，照舊只回找不到。
+            if run_fields.get("run_status") != "running":
+                return _bad(exc, 404)
+            return JSONResponse({"error": str(exc), **run_fields, "waiting_text": RESULT_WAITING_TEXT}, status_code=404)
+        except OSError as exc:
+            return _bad(exc, 404)
 
     async def result_modal(self, request: Request) -> Response:
         if self._server_stale():
