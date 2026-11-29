@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -311,7 +312,7 @@ def test_switching_a_ranged_zone_away_from_the_program_drops_its_range(tmp_path:
 
 
 def test_the_stage_three_preview_shows_the_range_the_zone_uses(tmp_path: Path, browser: Browser) -> None:
-    """z3 改範圍（48K 棉 5～10、空腔 0～15；24K 棉 10～20）套用、按「拿去搜尋」：第三階段頁的預覽表那一區的准用材料底下
+    """z3 改範圍（48K 棉 5～10、空腔 0～15；24K 棉 10～20）套用、按「拿去搜尋」：第三階段頁房間圖點那一區，右欄那張卡的「範圍」
     一種一行「48K 玻璃棉…：棉 5～10 cm、空腔 0～15 cm」「24K 玻璃棉…：棉 10～20 cm」（不調空腔的不寫空腔）；
     沒寫範圍的區沒有這一行（截一張：第三階段預覽）。"""
     _prepare(tmp_path, _design())
@@ -324,14 +325,17 @@ def test_the_stage_three_preview_shows_the_range_the_zone_uses(tmp_path: Path, b
         page.locator(_cell(page, THIN, "porous", "low")).select_option("0.1")
         _apply(page)
         _send_to_search(page)
-        row = page.locator("#plan-table tr[data-surface='yL@z3']")
-        expect(row.locator(".range-line")).to_have_count(2)
-        expect(row.locator(f".range-line[data-family={WOOL}]")).to_contain_text("：棉 5～10 cm、空腔 0～15 cm")
-        expect(row.locator(f".range-line[data-family={THIN}]")).to_contain_text("：棉 10～20 cm")
-        assert row.locator(f".range-line[data-family={THIN}]").inner_text().rsplit("：", 1)[1] == "棉 10～20 cm"
-        assert page.locator("#plan-table tr[data-surface='yL@z1'] .range-line").count() == 0
-        row.scroll_into_view_if_needed()
+        # 房間圖點那一區，右欄那張卡的「範圍」一種一行。
+        card = page.locator("#zone-card")
+        page.locator('.zm-zone[data-zone="yL/z3"]').click()
+        expect(card.locator(".range-line")).to_have_count(2)
+        expect(card.locator(f".range-line[data-family={WOOL}]")).to_contain_text("：棉 5～10 cm、空腔 0～15 cm")
+        expect(card.locator(f".range-line[data-family={THIN}]")).to_contain_text("：棉 10～20 cm")
+        assert card.locator(f".range-line[data-family={THIN}]").inner_text().rsplit("：", 1)[1] == "棉 10～20 cm"
         _shot(page, "5-stage-three-preview")
+        page.locator('.zm-zone[data-zone="yL/z1"]').click()
+        expect(page.locator('.zm-zone[data-zone="yL/z1"]')).to_have_class(re.compile(r"\bselected\b"))
+        expect(card.locator(".range-line")).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []
 
 

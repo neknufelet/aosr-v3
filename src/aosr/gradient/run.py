@@ -64,6 +64,7 @@ from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.shoebox import Wall
 from aosr.gradient.gpu import Device, LegacyPrecisionComparison, PrecisionComparison, single_precision_constants
 from aosr.gradient.gpu_preflight import ensure_start_precision
+from aosr.gradient.frequency_batch import frequency_batch_for
 from aosr.gradient.start_config import (
     _uncapped_designs_for, _wall_materials_from_inputs, designs_for as designs_for, presets_table as presets_table,
     scene_wall_materials as scene_wall_materials,
@@ -634,17 +635,18 @@ def load_problem(project: GradientProject) -> GradientProblem:
     six = build_constants(score_scheme, pair_inputs={key: item[1] for key, item in pairs.items()},
                           quality_targets_path=config_path("quality_targets.toml"))
     single = project.device == 'gpu'
+    batch = frequency_batch_for(project.frequency_batch, model, single_precision=single)
     device_constants = single_precision_constants(reduced_constants(model)) if single else None
     score_arrays = double_precision_score_arrays(six) if single else None
     objective = six_category_chain_objective(model, designs, constants, six, air=air, ranges=ranges,
-        frequencies=model.frequencies_hz, frequency_batch=project.frequency_batch, single_precision=single,
+        frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
         device_constants=device_constants, score_arrays=score_arrays)
 
     def objective_for(candidate: tuple[SurfaceDesign, ...]) -> ChainObjective:
         if candidate == designs:
             return objective
         return six_category_chain_objective(model, candidate, constants, six, air=air, ranges=ranges,
-            frequencies=model.frequencies_hz, frequency_batch=project.frequency_batch, single_precision=single,
+            frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
             device_constants=device_constants, score_arrays=score_arrays)
 
     from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces

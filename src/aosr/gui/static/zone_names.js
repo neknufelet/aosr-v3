@@ -19,6 +19,18 @@
       牆名定不出前後左右時照畫面方向）。
    長邊／短邊夠長叫「條」，否則「塊」。同名的兩區名字照留，靠號碼分。 */
 
+// 站在房間裡看那一面：畫面往右、往上各是方案的哪一軸（反了就鏡像），四邊標的是隔壁哪一面。
+// 四面牆：往上是 z；x 起點牆面向 -x、右手邊是 +y；x 終點牆面向 +x、右手邊是 -y（鏡像）；
+// y 起點牆面向 -y、右手邊是 -x（鏡像）；y 終點牆面向 +y、右手邊是 +x。
+// 地板往下看、天花往上看，都讓 x 往右：地板 y 往上（跟平面圖同向），天花抬頭看 y 往下。
+const ZONE_VIEWS = {
+  x0: {flipU: false, flipV: false, left: "y0", right: "yL", top: "ceiling", bottom: "floor"},
+  xL: {flipU: true, flipV: false, left: "yL", right: "y0", top: "ceiling", bottom: "floor"},
+  y0: {flipU: true, flipV: false, left: "xL", right: "x0", top: "ceiling", bottom: "floor"},
+  yL: {flipU: false, flipV: false, left: "x0", right: "xL", top: "ceiling", bottom: "floor"},
+  floor: {flipU: false, flipV: false, left: "x0", right: "xL", top: "yL", bottom: "y0"},
+  ceiling: {flipU: false, flipV: true, left: "x0", right: "xL", top: "y0", bottom: "yL"},
+};
 // 長邊／短邊到這個倍數算「條」（也是④不必橫跨整面就算長條的門檻）。命名用的字形門檻，不是物理或評分的數字。
 const ZONE_STRIP_RATIO = 3;
 const ZONE_GRID_WALL = [["左上", "上面中間", "右上"], ["左邊中間", "正中間", "右邊中間"], ["左下", "下面中間", "右下"]];

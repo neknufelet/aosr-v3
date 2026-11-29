@@ -68,10 +68,11 @@ from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import wall_words
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.gui.zone_construction import ComparisonWalls, comparison_walls, read_original
-from aosr.gui.zone_design import NAME, DesignSettings, read_design
+from aosr.gui.zone_design import NAME, DesignSettings, read_design, write_design
 from aosr.gui import reference_only
 from aosr.gui.zone_result import baseline_warning
 from aosr.gui.zone_limits import DepthTargets
+from aosr.gui.zone_map import zone_map
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, fixed_surface, load_user_library
 from aosr.materials.search_library import (
     MaterialsRefused, SearchMaterials, fixed_candidates, refuse_fixed_as_family, refuse_tunable_layers, refuse_zone_wall, user_fixed_entries,
@@ -581,6 +582,24 @@ class GradientJobs:
             raise LaunchFailed(str(error)) from error
         return job
 
+    def set_baseline(self, scheme_id: str, original: str) -> dict[str, object]:
+        """挑材料頁「原本的房間」那一格：只改設計設定的 ``original_scheme_id``，在存檔那一把鎖裡讀、改、寫——
+        頁面手上那一份設計設定可能已經舊了（別的分頁剛存了深度、准用），整份送回去會把它蓋掉（審查 #1374）。"""
+        for name in (scheme_id, original):
+            if not NAME.fullmatch(name):
+                raise ValueError("方案代號只收英數字、底線與連字號")
+        if original == scheme_id:
+            raise ValueError("原本的房間不能是這一份自己")
+        with self.scheme_lock:
+            schemes = self.data_dir / "schemes"
+            for name in (scheme_id, original):
+                if not (schemes / f"{name}.json").is_file():
+                    raise FileNotFoundError(f"沒有方案「{name}」")
+            scheme = checked_scheme(json.loads((schemes / f"{scheme_id}.json").read_text(encoding="utf-8")))
+            design = read_design(self.data_dir, scheme_id) or DesignSettings(scheme_id=scheme_id)
+            write_design(self.data_dir, design.model_copy(update={"original_scheme_id": original}), scheme)
+        return {"scheme_id": scheme_id, "original_scheme_id": original}
+
     def preview(self, scheme_id: str, request: GradientRequest) -> dict[str, object]:
         """不開跑：轉好的參數、替身在不在、預設值、現在有沒有一跑在算。"""
         _, scheme, design = self.inputs(scheme_id)
@@ -608,6 +627,13 @@ class GradientJobs:
                 # 開跑之前先講結果頁會把哪些區當成沒動（#1128）：要指原方案就在跑幾個小時之前指。
                 "baseline_warning": baseline_warning(scheme, design, rigid=request.mount == MOUNT_RIGID,
                                                      library=(*builtin_entries(), *entries)),
+                # 原本的房間指了哪一份（挑材料頁左欄那一行；沒指是 None）。
+                "original_scheme_id": design.original_scheme_id if design is not None else None,
+                # 房間圖（跟「這間房貼什麼」同一套號碼，取代代號表；老闆 11-29）。
+                "zone_map": zone_map(scheme, design, plan, (*builtin_entries(), *entries),
+                                     frozenset(entry.id for entry in builtin_entries()), labels,
+                                     self._read_original(design.original_scheme_id)
+                                     if design is not None and design.original_scheme_id else None),
                 "surrogate": {"found": not missing and refused is None, "slot": str(path.parent), "missing": missing,
                               "message": "要先建替身" if missing else refused},
                 "defaults": {"max_steps": settings.descent.max_steps, "family": settings.family[0].id,
@@ -773,6 +799,17 @@ class GradientHandlers:
     async def start(self, request: Request) -> Response:
         return await self._with_body(request, self.jobs.start)
 
+    async def baseline(self, request: Request) -> Response:
+        try:
+            body = json.loads(await request.body() or b"{}")
+        except ValueError:
+            return _error("不是 JSON", 400)
+        original = body.get("original_scheme_id") if isinstance(body, dict) else None
+        if not isinstance(original, str):
+            return _error("要給 original_scheme_id（原本的房間是哪一份方案）", 400)
+        name = request.path_params["name"]
+        return await self._respond(lambda: self.jobs.set_baseline(name, original))
+
     async def listing(self, request: Request) -> Response:
         return await self._respond(self.jobs.listing)
 
@@ -795,4 +832,5 @@ def gradient_routes(jobs: GradientJobs) -> list[Route]:
             Route("/api/gradient/jobs/{job_id}", handlers.item),
             Route("/api/gradient/jobs/{job_id}/{action}", handlers.action, methods=["POST"]),
             Route("/api/gradient/schemes/{name}/plan", handlers.preview, methods=["POST"]),
-            Route("/api/gradient/schemes/{name}/start", handlers.start, methods=["POST"])]
+            Route("/api/gradient/schemes/{name}/start", handlers.start, methods=["POST"]),
+            Route("/api/gradient/schemes/{name}/baseline", handlers.baseline, methods=["POST"])]

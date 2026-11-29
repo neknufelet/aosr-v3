@@ -162,9 +162,9 @@ field = "frequency-batch"
 name = "替身每批算幾個頻點"
 unit = "個頻點"
 kind = "integer"
-default_note = "空白＝一次全部"
+default_note = "空白＝照記憶體自動分"
 min = 1
-blurb = "顯卡記憶體不夠時才填，分批算。"
+blurb = "自動分了還是爆記憶體時才填小。"
 
 # ---- 第三階段搜尋：建替身 ----
 
