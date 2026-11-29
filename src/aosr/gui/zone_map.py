@@ -63,9 +63,9 @@ def _layer_json(layer: Layer) -> dict[str, object]:
         return {"kind": "porous", "word": "泡棉" if layer.material_class == "foam" else "棉", "m": layer.thickness_m}
     if layer.kind == "air":
         return {"kind": "air", "word": "空腔", "m": layer.thickness_m}
-    if layer.kind in _FACINGS:
-        return {"kind": "facing", "word": _FACINGS[layer.kind], "m": layer.thickness_m}
-    return {"kind": "sheet", "word": "板" if layer.kind == "board" else "布", "m": 0.0}
+    if layer.kind == "board" or layer.kind == "fabric":
+        return {"kind": "sheet", "word": "板" if layer.kind == "board" else "布", "m": 0.0}
+    return {"kind": "facing", "word": _FACINGS[layer.kind], "m": layer.thickness_m}
 
 
 def section_layers(material: SurfaceMaterial | None) -> list[dict[str, object]] | None:
