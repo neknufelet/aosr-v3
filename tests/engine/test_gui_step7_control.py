@@ -105,6 +105,10 @@ def test_no_furniture_original_view_json_hashes(tmp_path_factory: pytest.TempPat
     views = {"result": build_result_view(results[0], quality_targets_path=config_path("quality_targets.toml")),
              "compare": _view(results)}
     for name, view in views.items():
-        original = _original_fields(view.model_dump(mode="json"))
+        dumped = view.model_dump(mode="json")
+        if name == "result":
+            # 結果頁回覆最上層多的警語那一格（#1388）只投影掉這一格；別處冒出同名的鍵照樣讓骨架紅。
+            dumped.pop("caveats")
+        original = _original_fields(dumped)
         text = json.dumps(original, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         assert_json_control(text, "gui", ANSWERS[name])

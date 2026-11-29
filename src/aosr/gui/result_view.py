@@ -11,12 +11,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.physics.zone_fill import whole_wall_entries
 from aosr.config.capabilities import load_capabilities
+from aosr.config.porous_model_ranges import load_porous_model_ranges
 from aosr.config.paths import config_path
 from aosr.gui.measured_view import MeasuredWallView, build_measured_view, measured_note_text
 from aosr.gui.room_words import FOUR_WALLS, size_words, treated_words
 from aosr.gui.wall_words import wall_words
 from aosr.gui import reference_only
 from aosr.gui.capability_view import capability_lists
+from aosr.gui.caveats import CaveatItem, result_caveat, result_caveats
 from aosr.gui.furniture_view import furniture_rows, furniture_surface, has_furniture_paths
 from aosr.config.quality_targets import QualityTargets, TargetEntry, load_quality_targets
 from aosr.gui.labels import (
@@ -295,6 +297,9 @@ class ResultView(ViewModel):
     # 存的方案裡有「鋼板直接貼在棉上」的構造才有（#1208 第 2 支，字與要標的類別都在 reference_only.result_block）；
     # 沒有就不出現在回覆裡。放在各類那幾列外面：比較頁拿的是 categories，不受影響。
     reference_only: dict[str, object] | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 這份結果有哪些不確定（三層的第二層，字住 src/aosr/gui/caveats.py）：同一件事只一條、標它影響哪幾類。
+    # 畫面還沒用它；今天的主表、表頭句子照舊。
+    caveats: tuple[CaveatItem, ...] = ()
 
 
 def _text(value: float | None, unit: str = "") -> str:
@@ -935,12 +940,17 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
         {channel.speaker_id: channel.role for channel in result.scheme.channel_group.channels},
         wall_words(result.scheme))
     capabilities = capability_lists(load_capabilities(config_path("capabilities.toml")))
+    research_notice = komatsu_research_notice(result.scheme.scene.surface_zones_by_wall, web=True)
+    construction_notes = _construction_notes(result)
+    vpr_walls = reference_only.scheme_walls(result.scheme)
+    vpr_block = reference_only.result_block(vpr_walls, {row.category: row.state for row in categories}, registry,
+                                            result.scheme.purpose)
     return ResultView(
-        material_research_notice=komatsu_research_notice(result.scheme.scene.surface_zones_by_wall, web=True),
+        material_research_notice=research_notice,
         speaker_setup_line=speaker_setup_text(result.scheme.speaker_setup) if result.scheme.speaker_setup else "",
         room_line=f"{size_words(result.scheme)}；{treated_words(result.scheme)}",
         furniture=furniture_rows(result),
-        construction_notes=_construction_notes(result) or None,
+        construction_notes=construction_notes or None,
         measured_walls=build_measured_view(result),
         furniture_reason=FURNITURE_REASON if result.scheme.furniture else "",
         furniture_notes=(FURNITURE_TRANSMISSION_NOTE, FURNITURE_DIRECTIVITY_NOTE,
@@ -967,7 +977,23 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
         reverberation=_reverberation(result, registry, ranked.get(QualityCategory.REVERBERATION)),
         reflections=_reflections(result),
         listening_area=_listening_area(result, quality_targets_path, registry),
-        reference_only=reference_only.result_block(
-            reference_only.scheme_walls(result.scheme), {row.category: row.state for row in categories}, registry,
-            result.scheme.purpose),
+        reference_only=vpr_block,
+        caveats=_caveats(categories, research_notice is not None, bool(construction_notes), vpr_block, registry),
     )
+
+
+def _caveats(categories: tuple[CategoryView, ...], komatsu: bool, extrapolated: bool,
+             vpr_block: dict[str, object] | None, registry: QualityTargets) -> tuple[CaveatItem, ...]:
+    """第二層那幾條：各類的旗標併成一份，再加上整份結果那幾條（理想聲源每一份都有；其餘有才加）。"""
+    extra = [result_caveat("ideal_source")]
+    if vpr_block is not None:
+        marked = vpr_block["categories"]
+        assert isinstance(marked, list)
+        extra.append(result_caveat("vpr_low_frequency", (str(item) for item in marked),
+                                   band=f"{reference_only.registry_band_hz(registry):g}"))
+    if komatsu:
+        lower = load_porous_model_ranges(config_path("porous_model_ranges.toml")).komatsu.measured_frequency_min_hz
+        extra.append(result_caveat("komatsu_range", lower=f"{lower:g}"))
+    if extrapolated:
+        extra.append(result_caveat("construction_notes"))
+    return result_caveats(((row.category, row.flags) for row in categories), extra)
