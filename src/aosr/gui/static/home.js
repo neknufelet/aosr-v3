@@ -289,7 +289,6 @@ function renderInputBars() {
     (locked ? "。請另存新名字" : "。按右邊「儲存」") : running ? "正在算，這一份已鎖住" :
     locked ? "算過了，內容鎖住留著比較" : openedId ? "都存好了（還沒算過）" : $("scheme-archive-notice").hidden ? "範本還沒存" : "這份方案已封存";
   $("save").hidden = Boolean(locked);
-  $("save-as-toggle").classList.toggle("primary", Boolean(locked));
   $("lock-bar").hidden = !locked;
   $("lock-bar").textContent = (running ? "這一份正在算，內容鎖住。" : "這一份算過了，內容鎖住，之後拿來跟別份比。") +
     "要改的話照樣在下面改，改完按「另存新名字」存成新的一份；原來這份不動。";

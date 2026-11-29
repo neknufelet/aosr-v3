@@ -50,7 +50,7 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] .ok{color:var(--good)}
 [data-page="gradient"] button.wide{width:100%;padding:8px}
 [data-page="gradient"] .status-line{display:flex;gap:8px;align-items:center;padding:7px 10px;background:var(--sunk);border:1px solid var(--line);border-radius:3px;font-size:13px}
-[data-page="gradient"] .status-line .dot{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 3px var(--acc-t);flex:none}
+[data-page="gradient"] .status-line .dot{width:8px;height:8px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 3px var(--line);flex:none}
 [data-page="gradient"] .status-line .grow{flex:1;min-width:0}
 [data-page="gradient"] .status-line button{padding:2px 10px;font-size:12.5px}
 [data-page="gradient"] #run-options .option-grid{grid-template-columns:1fr}

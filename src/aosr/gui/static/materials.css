@@ -10,7 +10,7 @@ body{--mat-wool:#8a7a45;--mat-wool-line:#c9ad5a;--mat-foam:#5d6a70;--mat-foam-do
 
 .app button.quiet{color:var(--soft)}
 .app button.danger{color:var(--bad);border-color:var(--bad)}
-.app #editor #save{background:var(--acc);border-color:var(--acc);color:var(--sunk);font-weight:700}
+.app #editor #save{font-weight:600}
 .app #editor #save:disabled{background:transparent;border-color:var(--line);color:var(--faint)}
 .app input[type=number]{width:6.5rem}
 .app article{border-top:1px solid var(--line);padding:.6rem 0}
@@ -67,7 +67,7 @@ body{--mat-wool:#8a7a45;--mat-wool-line:#c9ad5a;--mat-foam:#5d6a70;--mat-foam-do
 .catalog-tabs{display:flex;flex-direction:column;gap:2px;margin-bottom:18px}
 .app .catalog-tabs button{display:flex;justify-content:space-between;align-items:baseline;text-align:left;border:0;border-left:2px solid transparent;border-radius:0;padding:7px 10px;color:var(--soft)}
 .app .catalog-tabs button:hover{color:var(--ink)}
-.app .catalog-tabs [aria-selected=true]{background:var(--acc-t);border-left-color:var(--acc);color:var(--ink);font-weight:600}
+.app .catalog-tabs [aria-selected=true]{background:linear-gradient(135deg,var(--panel) 0 var(--notch),var(--ctl) var(--notch));border-left-color:var(--ctl-line);color:var(--ink);font-weight:600}
 .catalog-tabs small{font-weight:400;color:var(--soft);font-family:var(--mono);font-size:12px}
 #source-legend{display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--soft);margin-bottom:18px}
 #source-legend>strong{display:none}  /* 左欄小標已寫「數據來源」 */
@@ -129,7 +129,7 @@ body{--mat-wool:#8a7a45;--mat-wool-line:#c9ad5a;--mat-foam:#5d6a70;--mat-foam-do
   .catalog-actions{justify-content:flex-start}
   .catalog-tabs{flex-direction:row;flex-wrap:wrap}
   .app .catalog-tabs button{padding:.5rem;gap:.35rem;border-left:0;border-bottom:2px solid transparent}
-  .app .catalog-tabs [aria-selected=true]{border-bottom-color:var(--acc)}
+  .app .catalog-tabs [aria-selected=true]{border-bottom-color:var(--ctl-line)}
 }
 
 /* 元件分頁 */

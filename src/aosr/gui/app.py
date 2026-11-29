@@ -342,12 +342,6 @@ class GuiHandlers:
             return _bad(ValueError("沒有這個靜態檔"), 404)
         return FileResponse(STATIC / "vendor" / "uplot" / name)
 
-    async def vendor_font(self, request: Request) -> Response:
-        """全站字型（#1342 海軍藍施工圖）：放在本機，不靠外部字型網站。"""
-        name = request.path_params["name"]
-        if name not in {"archivo-latin.woff2", "archivo-narrow-latin.woff2"}:
-            return _bad(ValueError("沒有這個靜態檔"), 404)
-        return FileResponse(STATIC / "vendor" / "fonts" / name, media_type="font/woff2")
 
     async def searches_page(self, request: Request) -> Response:
         if "search_id" in request.path_params:
@@ -936,7 +930,6 @@ def create_app(settings: GuiSettings) -> Starlette:
     app = Starlette(routes=[
         Route("/", handlers.index), Route("/static/{name}", handlers.asset),
         Route("/static/vendor/uplot/{name}", handlers.vendor),
-        Route("/static/vendor/fonts/{name}", handlers.vendor_font),
         Route("/results/{run_id}", handlers.result_page),
         Route("/compare/{a}/{b}", handlers.compare_page),
         Route("/searches", handlers.searches_page),

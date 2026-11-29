@@ -50,8 +50,8 @@ details.technical p{color:var(--soft);font-size:.92rem;margin:.3rem 0;overflow-w
 #plan-key li[hidden]{display:none}
 #plan-key svg{flex:0 0 auto;width:28px;height:22px;border:0;background:none;margin-top:.05rem}
 /* 兩個 CSV 下載連結跟旁邊的 PNG 按鈕同一個樣子（細框、同字色同內距；底線橘字夾在按鈕旁邊像另一種東西）。 */
-#compare-exports a{display:inline-block;font-size:13px;padding:5px 14px;border:1px solid var(--line-strong);border-radius:3px;background:transparent;color:var(--ink);text-decoration:none}
-#compare-exports a:hover{border-color:var(--soft)}
+#compare-exports a{display:inline-block;font-size:13px;padding:6px 16px;border:1.5px solid var(--ctl-line);border-radius:0;background:var(--ctl);color:var(--ink);text-decoration:none}
+#compare-exports a:hover{background:var(--ctl-hover)}
 
 /* 材料逐層摘要可折行；手機把有材料列的整張表上下排，欄頭藏起來、每一列自己標 A／B。 */
 #changes tr.material-change td{white-space:normal;min-width:0;max-width:24em;line-height:1.6}
