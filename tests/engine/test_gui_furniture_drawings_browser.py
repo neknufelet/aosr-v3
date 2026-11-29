@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page
+from playwright.sync_api import Browser, Page, expect
 
 from aosr.reporting.result import SchemeResult, save_result
 from aosr.reporting.scheme import Scheme
@@ -47,12 +47,15 @@ def _assert_boxes(page: Page, xy: str, xz: str, furniture_ids: set[str]) -> None
 
 
 def _polygon_meters(page: Page, selector: str) -> list[list[float]]:
-    return cast(list[list[float]], page.locator(selector).evaluate("""p => {
+    # 查與量在同一次 evaluate 裡做：先抓定位再量，中間平面圖重畫一次，抓到的那一個已經拆下來（ownerSVGElement 是 null）。
+    expect(page.locator(selector)).to_have_count(1)
+    return cast(list[list[float]], page.evaluate("""selector => {
+      const p = document.querySelector(selector);
       const room = p.ownerSVGElement.querySelector('rect');
       const scale = Number(room.getAttribute('width')) / 6;
       return [...p.points].map(q => [(q.x - Number(room.getAttribute('x'))) / scale,
         (Number(room.getAttribute('y')) + Number(room.getAttribute('height')) - q.y) / scale]);
-    }"""))
+    }""", selector))
 
 
 @pytest.mark.parametrize("work", [False, True])
