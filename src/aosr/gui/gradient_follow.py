@@ -194,6 +194,8 @@ class GradientFollow:
     gradient: GradientJobs
     jobs: JobManager
     problems: Callable[[object], Sequence[str]]
+    # 開了設計那一跑之後同時開原牆基準（網頁伺服器交 ``zone_result_routes.start_baseline_alongside``）；考卷不給就不開。
+    after_adopt: Callable[[Scheme, str], object] | None = None
 
     def _job_dir(self, job_id: str) -> Path:
         if not JOB_ID.fullmatch(job_id):
@@ -327,6 +329,15 @@ class GradientFollow:
                 latest = (started, run_id)
         return None if latest is None else latest[1]
 
+    def _start_baseline(self, scheme: Scheme, run_id: str) -> None:
+        """原牆基準沒開成不擋設計那一跑：結果頁照舊看得到狀態、可以按按鈕再開。同一份內容開過的不會再開第二份。"""
+        if self.after_adopt is None:
+            return
+        try:
+            self.after_adopt(scheme, run_id)
+        except (OSError, ValueError, RuntimeError):
+            return
+
     def adopt(self, job_id: str) -> dict[str, object]:
         """終點做完的這一跑：匯出的方案存成新方案、帶設計設定、開一般計算；開過就回同一筆。"""
         with self.gradient.scheme_lock:
@@ -360,6 +371,7 @@ class GradientFollow:
             run_id = self._started_run(name)
             if run_id is None:
                 run_id = str(self.jobs.start(path, reference_scheme=scheme_id)["run_id"])
+            self._start_baseline(scheme, run_id)
             adoption = Adoption(job_id=job_id, scheme_id=name, run_id=run_id, created_at=time.time())
             _write_atomic(self._job_dir(job_id) / ADOPTED_FILE, adoption.model_dump_json())
             return self.detail(job_id)

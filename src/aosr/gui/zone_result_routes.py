@@ -68,6 +68,16 @@ class ZoneResultDeps:
     load_result: Callable[[Path, Path], LoadedResult]
 
 
+@dataclass(frozen=True)
+class BaselineDeps:
+    """推原牆基準、找同一份內容的基準計算要用的那幾樣（:class:`ZoneResultDeps` 的前四格）。"""
+
+    data_dir: Path
+    jobs: JobManager
+    capabilities: CapabilityTable
+    directivity: DirectivityDefaults
+
+
 class ZoneResultView(BaseModel):
     """結果頁分區附表整份；``zoned`` 是假時其餘都是空的、頁面整節不出。"""
 
@@ -94,7 +104,7 @@ class Found:
     rejected: str = ""
 
 
-def _settings(deps: ZoneResultDeps, scheme: Scheme) -> DesignSettings | None:
+def _settings(deps: BaselineDeps | ZoneResultDeps, scheme: Scheme) -> DesignSettings | None:
     """設計設定；沒有這一份回 None；檔在卻讀不出來就拒收（拿不準有沒有指原方案）。"""
     try:
         return read_design(deps.data_dir, scheme.scheme_id)
@@ -103,7 +113,7 @@ def _settings(deps: ZoneResultDeps, scheme: Scheme) -> DesignSettings | None:
         raise BaselineRefused(f"設計設定讀不出來（{first}），拿不準有沒有指原方案；到設計設定重存一次") from exc
 
 
-def _original(deps: ZoneResultDeps, settings: DesignSettings | None, design: Scheme) -> OriginalWalls | None:
+def _original(deps: BaselineDeps | ZoneResultDeps, settings: DesignSettings | None, design: Scheme) -> OriginalWalls | None:
     """設計設定指的原方案；沒指回 None；指了卻讀不到、或過不了檢查就拒收。"""
     if settings is None or settings.original_scheme_id is None:
         return None
@@ -130,7 +140,7 @@ def same_content(state: Mapping[str, object], baseline_id: str) -> bool:
             and run_scheme_id.endswith(SUFFIX + tail))
 
 
-def _latest_run(deps: ZoneResultDeps, scheme_id: str) -> dict[str, object] | None:
+def _latest_run(deps: BaselineDeps | ZoneResultDeps, scheme_id: str) -> dict[str, object] | None:
     """計算紀錄裡同一份內容的基準（``same_content``）最新一筆；算中的先走一次查狀態（真的結束才收屍）。"""
     newest: tuple[float, str] | None = None
     for path in (deps.jobs.data_dir / "runs").glob("*.json"):
@@ -261,6 +271,31 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
     if state != "done" or found is None or found.path is None:
         return view, baseline
     return _compare(deps, view, design_path, found.path), baseline
+
+
+def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: str) -> str | None:
+    """第三階段「拿去算結果頁」開設計那一跑的同時開原牆基準，結果頁一打開就有前後對照，不用再按一次、再等一場。
+
+    兩跑同時算（各自單緒），等的時間跟只算設計那一跑差不多。推不出基準、每一區都跟原牆一樣、或同一份內容的基準已經在算
+    或算好了，就不開（回 None）；那些情況照舊在結果頁看狀態、要重算再按按鈕。
+    """
+    if not is_zoned(scheme):
+        return None
+    try:
+        baseline = derive_baseline(scheme, _original(deps, _settings(deps, scheme), scheme))
+    except BaselineRefused:
+        return None
+    if not baseline.changed:
+        return None
+    with deps.jobs._lock:
+        latest = _latest_run(deps, baseline.scheme.scheme_id)
+        if latest is not None and latest.get("status") in ("running", "done"):
+            return None
+        fields: dict[str, object] = {"display_label": f"原牆基準（{baseline.scheme.scheme_id}）",
+                                     "zone_baseline_for": design_run_id}
+        started = deps.jobs.start_snapshot(baseline.scheme.model_dump_json(), baseline.scheme.scheme_id,
+                                           job_fields=fields)
+        return str(started["run_id"])
 
 
 def lock_refusal(view: ZoneResultView, latest: dict[str, object] | None) -> dict[str, object] | None:

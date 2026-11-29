@@ -412,3 +412,27 @@ def test_baseline_runs_are_shared_by_content_tail_only_when_this_entry_started_t
     assert not same_content({"scheme_id": "room-part2d"} | entry, baseline)
     assert not same_content({"scheme_id": None, "zone_baseline_for": "c" * 32}, baseline)
     assert not same_content({"scheme_id": "room-orig-3d07ea99"} | entry, "plain-name")
+
+
+def test_adopting_a_zoned_design_starts_its_baseline_once_and_not_for_an_unchanged_one(tmp_path: Path) -> None:
+    """第三階段「拿去算結果頁」同時開原牆基準：開一份、記上是哪一跑的基準、內容相同的再按不開第二份；
+    每一區都跟原牆一樣（沒東西可比）的設計不開。計算程式什麼都不做，只看開了幾筆、記了什麼。"""
+    import sys
+
+    from aosr.gui.jobs import JobManager
+    from aosr.gui.zone_result_routes import BaselineDeps, start_baseline_alongside
+    for name in ("runs", "results", "schemes", "designs"):
+        (tmp_path / name).mkdir()
+    # 計算程式只寫一份空結果就結束：查的時候不是「算中」就是「完成」，兩種都不准再開第二份。
+    writes = "import sys; from pathlib import Path; Path(sys.argv[sys.argv.index('--out') + 1]).write_text('{}')"
+    jobs = JobManager(tmp_path, (sys.executable, "-c", writes), "a" * 40, config_path("capabilities.toml"))
+    deps = BaselineDeps(tmp_path, jobs, CAPABILITIES, DIRECTIVITY)
+    design = design_scheme()
+    first = start_baseline_alongside(deps, design, "d" * 32)
+    assert first is not None
+    state = jobs.read_state(first)
+    assert state["scheme_id"] == derive_baseline(design).scheme.scheme_id and state["zone_baseline_for"] == "d" * 32
+    assert start_baseline_alongside(deps, design, "e" * 32) is None
+    assert [path.stem for path in (tmp_path / "runs").glob("*.json")] == [first]
+    unchanged = small_scheme()
+    assert start_baseline_alongside(deps, unchanged, "f" * 32) is None

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from aosr.gui.labels import RESULT_RUN_LABELS, RUN_EXIT_TEXT
+from aosr.gui.result_views import views_file
 from aosr.runtime import child_process_env
 
 
@@ -217,7 +218,8 @@ class JobManager:
         stderr_path = self.data_dir / "runs" / f"{run_id}.stderr"
         command = [*self.runner, str(scheme_path), "--out", str(result_path),
                    "--engine-commit", self.engine_commit,
-                   "--capabilities", str(self.capabilities), *extra_args]
+                   "--capabilities", str(self.capabilities),
+                   "--views-out", str(views_file(self.data_dir, run_id)), *extra_args]
         # 執行緒與數值庫開關不繼承：MKL_CBWR 會改末位數字。三個數值函式庫執行緒變數一律給 1
         # （#577）：晚期混響的線性方程解會隨執行緒數差最後一位，網頁、考卷與搜尋的工作行程
         # 用同一個值，同一個方案在這台機器上算出逐位相同的物理結果；計算入口另固定 PARDISO 單緒。
