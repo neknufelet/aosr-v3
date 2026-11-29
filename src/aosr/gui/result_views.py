@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 RUN_ID = re.compile(r"[0-9a-f]{32}")
@@ -25,9 +25,11 @@ def result_views_routes(data_dir: Path) -> list[Route]:
         run_id = request.path_params["run_id"]
         if not RUN_ID.fullmatch(run_id):
             return JSONResponse({"error": "計算代號無效"}, status_code=400)
-        path = views_file(data_dir, run_id)
-        if not path.is_file():
+        # 一次讀進來再交：先查有沒有、後開檔，中間剛好被封存搬走會變 500。檔不大（約半 MB）。
+        try:
+            body = views_file(data_dir, run_id).read_bytes()
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
             return JSONResponse({"error": "這一跑沒有存結果頁資料（舊的計算，重算一次就有）"}, status_code=404)
-        return FileResponse(path, media_type="application/json", headers={"Cache-Control": "no-store"})
+        return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
 
     return [Route("/api/results/{run_id}/views", item)]

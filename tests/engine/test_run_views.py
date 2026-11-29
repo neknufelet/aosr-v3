@@ -9,11 +9,15 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.sparse import csr_matrix
 
+from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SEED
+from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.geometry.shoebox import Point, Room, Wall
+from aosr.geometry.shoebox_mesh import generate_shoebox_mesh
 from aosr.physics import three_lane_report
 from aosr.physics.fem_batch import solve_fem_energies_many
-from aosr.physics.fem_helmholtz import FrequencyWallImpedances
+from aosr.physics.fem_helmholtz import FrequencyWallImpedances, assemble_p2_operators
 from aosr.reporting import run_views_field, scheme_cli
 from aosr.reporting.fem_slices import FemInputs
 from aosr.reporting.run_views import REFLECTION_MAX_ORDER, REFLECTION_WINDOW_MS, RunViews
@@ -148,19 +152,64 @@ def test_views_without_own_fem_solve_have_no_field(tmp_path: Path, monkeypatch: 
     assert RunViews.model_validate_json(views_out.read_bytes()).low_frequency_field is None
 
 
+@pytest.mark.parametrize("error", [ValueError("取樣點落在網格外"), MemoryError()])
 def test_field_failure_falls_back_to_the_normal_solve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                      capsys: pytest.CaptureFixture[str]) -> None:
+                                                      capsys: pytest.CaptureFixture[str], error: Exception) -> None:
+    """聲壓場那一段出錯（含記憶體不夠）不擋這一跑：主管線照常自己解有限元素、照常存結果，結果頁少聲壓場那一張。"""
     paths, common = cli.prepare(tmp_path, monkeypatch)
     monkeypatch.setattr(three_lane_report, "_solve_fem_energies", _many_fem)
 
     def broken(*args: object) -> FieldSolve:
-        raise ValueError("取樣點落在網格外")
+        raise error
 
     monkeypatch.setattr(run_views_field, "solve_scheme_fem_with_field", broken)
     views_out = tmp_path / "views" / "run.json"
     assert scheme_cli.main([*cli.run_args(paths[0], common, tmp_path / "out"), "--views-out", str(views_out)]) == 0
     assert "低頻聲壓場沒算成" in capsys.readouterr().err
     assert RunViews.model_validate_json(views_out.read_bytes()).low_frequency_field is None
+    assert (tmp_path / "out").is_file()
+
+
+def test_batched_field_probes_equal_one_shot_probes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """取樣點分批找元素（省記憶體）疊出來的取值矩陣，跟全部一次找逐格相同。"""
+    mesh = generate_shoebox_mesh(
+        FEM_ROOM, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ, elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH,
+        sound_speed_m_s=SOUND_SPEED, random_seed=FEM_MESH_RANDOM_SEED)
+    operators = assemble_p2_operators(mesh)
+    points = np.concatenate([plane.points(FEM_ROOM) for plane in _planes()])
+    monkeypatch.setattr(run_views_field, "PROBE_BATCH_POINTS", 50)
+    batched = run_views_field._probe_matrix(operators, points)
+    whole = csr_matrix(operators.basis.probes(np.ascontiguousarray(points.T)))
+    assert len(points) > 50 and batched.shape == whole.shape
+    assert np.array_equal(batched.toarray(), whole.toarray())
+
+
+def test_views_out_must_not_be_the_result_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """同一個檔會被結果頁資料蓋掉主結果，命令還回 0；開算前就拒收。"""
+    paths, common = cli.prepare(tmp_path, monkeypatch)
+    out = tmp_path / "out.json"
+    with pytest.raises(SystemExit) as stopped:
+        scheme_cli.main([*cli.run_args(paths[0], common, out), "--views-out", str(out)])
+    assert stopped.value.code == 2 and not out.exists()
+
+
+def test_only_the_scheme_run_manager_passes_views_out(tmp_path: Path) -> None:
+    """模態、自訂房間低頻與高頻的入口不收 ``--views-out``；只有開了 ``save_views`` 的那條（方案一般計算）才帶。"""
+    import sys
+    import time
+
+    from aosr.gui.jobs import JobManager
+    echo = "import json, sys; from pathlib import Path; Path(sys.argv[sys.argv.index('--out') + 1]).write_text(json.dumps(sys.argv))"
+    for save in (False, True):
+        jobs = JobManager(tmp_path / str(save), (sys.executable, "-c", echo), "a" * 40, tmp_path / "capabilities.toml",
+                          save_views=save)
+        run_id = str(jobs.start_snapshot("{}", "trial")["run_id"])
+        deadline = time.monotonic() + 60
+        while jobs.get(run_id)["status"] == "running":
+            assert time.monotonic() < deadline, "假計算程式一分鐘內沒結束"
+            time.sleep(0.05)
+        argv = json.loads((tmp_path / str(save) / "results" / f"{run_id}.json").read_text(encoding="utf-8"))
+        assert ("--views-out" in argv) is save
 
 
 def test_views_route_serves_the_file_and_404s_for_old_runs(tmp_path: Path) -> None:
