@@ -37,7 +37,8 @@ MAIN = {"plan": "5ad63e325f1be6ebe6e2667ff0aae32fcdd0f5e566363606787b82d79a6490a
         # #1323：labels 多了 12 筆文獻硬面的名字；#1330：再多擬合 VPR 一筆名字（拿掉它重算等於 727dec6c…，其餘逐位元組不變）
         # #1348：控制組方案的低頻軸由空的變成正式擺位搜尋軸（網頁搜尋讀到空的會補上），替身格子代號跟著換；
         # 逐欄比對改動前主線（caee5adb…）只差 surrogate.slot 那一格的格子代號，其餘逐位元組不變
-        "preview": "d31203140d802eaa1bbba0ed1ee7d784ed7a3b1f12df239eb3b8ee0ab7e901ad",
+        # #1373：預覽多了 zone_map（房間圖）與 original_scheme_id 兩格；拿掉這兩格重算等於 d3120314…，其餘逐位元組不變
+        "preview": "fafcbcaf8b8ca6d8025d00a5ebdc7298e2257e166ba4d0e14efa6b8eca7d3c18",
         "limits": "634c0333b9cdda95b933e4c21ffc2ecbd07e6f047b8265a2f5fa48ee0d008aa8"}
 
 

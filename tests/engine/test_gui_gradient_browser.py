@@ -32,7 +32,7 @@ from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.gradient_jobs import GradientJobs, LaunchFailed
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.material_editor import user_library_path
-from aosr.gui.zone_design import write_design
+from aosr.gui.zone_design import read_design, write_design
 from aosr.materials import library
 from aosr.reporting.scheme import Scheme
 from tests.engine.test_gui_browser import RAW_VALUES, _open, browser as browser
@@ -113,7 +113,8 @@ def test_no_surrogate_builds_one_with_the_chosen_budget_and_can_stop(browser: Br
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#form-block")).to_be_visible()
-        expect(page.locator("#depth-table tbody tr")).to_have_count(2)
+        # 房間圖取代代號表（老闆 11-29）：交給搜尋的兩區畫成「程式挑」。
+        expect(page.locator(".zm-zone.search")).to_have_count(2)
         expect(page.locator("#surrogate-state")).to_contain_text("還沒有替身，要先建")
         expect(page.locator("#start")).to_be_disabled()
         expect(page.locator("#max-full-solves")).to_have_value("1000")
@@ -140,8 +141,11 @@ def test_no_surrogate_builds_one_with_the_chosen_budget_and_can_stop(browser: Br
         expect(page.locator("#max-full-solves")).to_be_disabled()
         expect(page.locator("#stop-residual")).to_be_disabled()
         _shot(page, "1119-surrogate-reopened-budget")
-        page.locator("#load-plan").click()
-        expect(page.locator("#busy-line")).to_contain_text("方案「zoned」正在建替身")
+        page.locator("#scheme-pick").dispatch_event("change")
+        expect(page.locator("#busy-line")).to_contain_text("正在建替身")
+        # 機器在忙是狀態、不是錯（老闆 11-29「紅字不是錯誤嗎」）：一般顏色，開始鈕收起來。
+        expect(page.locator("#busy-line")).to_have_class("status-line")
+        expect(page.locator("#start")).to_be_hidden()
         expect(page.locator("#busy-open")).to_have_text("看建替身進度")
         _shot(page, "1-6b-1-surrogate-building")
         page.locator("#stop-build").click()
@@ -168,43 +172,44 @@ def _progress(now: float) -> SurrogateProgress:
 
 def _preview_and_start(page: Page, launcher: FakeLauncher) -> str:
     expect(page.locator("#surrogate-state")).to_contain_text("已經有替身")
+    expect(page.locator("#surrogate-line")).to_have_text("✓ 這份切法有替身")
+    # 開跑選項收在「進階」（老闆 11-29「這麼多字要幹嘛」）；改了自己重新預覽，沒有「預覽」鈕。
+    page.locator("#run-options summary").click()
     expect(page.locator("#max-steps")).to_have_value("60")
     page.locator("#max-steps").fill("45")
-    page.locator('#depth-table input[data-wall="x0"][data-zone="r0_c0"]').fill("0.1")
-    page.locator("#preview").click()
-    expect(page.locator("#plan-summary")).to_contain_text("往下走步數上限 45 步")
-    expect(page.locator('#plan-table tr[data-surface="x0@r0_c0"]')).to_contain_text("0.1 公尺")
-    # 每一組跟自己的上限取較嚴（#1082 段 2-4）：這一跑另填的 0.1 比玻璃棉自己的 0.3 嚴。
-    expect(page.locator('#plan-table tr[data-surface="x0@r0_c0"] td.depth-cell p.note').first).to_have_text(
-        "48K 玻璃棉（可調厚度與空腔）：生效 0.1 公尺（這一跑另填的上限擋住；材料組自己 0.3 公尺比較寬）")
-    expect(page.locator('#plan-table tr[data-surface="ceiling@r0_c1"]')).to_contain_text("保留原牆")
-    # 代號改印材料庫的名字（#1119）：起跑樣板、家族選單；代號只留在命令列參數。
-    expect(page.locator('#plan-table tr[data-surface="x0@r0_c0"] td').nth(3)).to_have_text("48K 玻璃棉 50 mm＋50 mm 空腔")
-    expect(page.locator("#plan-summary")).to_contain_text("家族 48K 玻璃棉（可調厚度與空腔）")
+    expect(page.locator("#plan-arguments")).to_contain_text("--max-steps 45")
+    # 房間圖：交給搜尋的兩區、保留原牆那一區；點一區，右欄寫做法、可用、最深（深度只在「這間房貼什麼」設，這一頁不另填）。
+    expect(page.locator("#plan-summary")).to_contain_text("程式挑 2 區")
+    expect(page.locator('.zm-zone[data-zone="ceiling/r0_c1"]')).to_have_class("zm-zone keep")
+    page.locator('.zm-zone[data-zone="x0/r1_c1"]').click()
+    expect(page.locator('.zm-zone[data-zone="x0/r1_c1"]')).to_have_class("zm-zone search selected")
+    expect(page.locator("#zone-card")).to_contain_text("程式挑")
+    expect(page.locator("#zone-card")).to_contain_text("全部可調材料")
+    expect(page.locator("#zone-card")).to_contain_text("最深沒設")
+    expect(page.locator("#zone-card-edit")).to_have_attribute("href", f"/?zones={NAME}")
+    # 代號改印材料庫的名字（#1119）：家族選單；代號只留在命令列參數。
     expect(page.locator('#family option[value="glass_wool_48k"]')).to_have_text("48K 玻璃棉（可調厚度與空腔）")
     expect(page.locator("#plan-arguments")).to_contain_text("glass_wool_48k_50mm_gap50")
-    expect(page.locator('#plan-table tr[data-surface="x0@r1_c1"]')).to_contain_text("沒有限制（家族都試、也試不貼）")
     _shot(page, "1-6b-2-preview")
-    # 預覽之後改了選項：畫面上的預覽不再是會跑的那一份，開始要停用；改回來又能按（抓「開跑重讀表單、跑的跟預覽不同」）。
+    # 改了選項、新的預覽還沒回來之前：畫面上的預覽不再是會跑的那一份，開始要停用；改回來又能按（抓「開跑重讀表單、跑的跟預覽不同」）。
+    page.route("**/api/gradient/schemes/*/plan", lambda route: None)
     page.locator("#max-steps").fill("50")
     expect(page.locator("#start")).to_be_disabled()
-    expect(page.locator("#start-message")).to_contain_text("選項改過了")
+    page.unroute("**/api/gradient/schemes/*/plan")
     page.locator("#max-steps").fill("45")
     expect(page.locator("#start")).to_be_enabled()
     page.locator("#start").click()
     expect(page.locator("#job-state")).to_contain_text("開跑前核對中")
-    # 工作頁留著開跑時的深度上限判決（個案哪一層、每一組生效多少、哪一條擋住）。
-    expect(page.locator('#job-depths [data-surface="x0@r0_c0"]')).to_contain_text("個案上限 0.1 公尺")
-    expect(page.locator('#job-depths [data-surface="x0@r0_c0"]')).to_contain_text("生效 0.1 公尺（這一跑另填的上限擋住")
     unit, argv, _, _ = launcher.launched[-1]
     assert argv[argv.index("--max-steps") + 1] == "45"
-    assert "x0@r0_c0=0.1" in argv
-    # 開跑之後不用再按預覽（#1119）：輪詢的清單就帶「整台在算」，開始鈕立刻停用、忙碌行出來。
-    expect(page.locator("#start")).to_be_disabled()
-    expect(page.locator("#busy-line")).to_contain_text("方案「zoned」的第三階段搜尋")
-    page.locator("#preview").click()
-    expect(page.locator("#busy-line")).to_contain_text("方案「zoned」的第三階段搜尋")
-    expect(page.locator("#start")).to_be_disabled()
+    assert "--max-depth" not in argv
+    # 開跑之後：清單帶「整台在算」，開始鈕收起來、忙碌行是這一份自己的「正在跑」（一般顏色，不是紅字），
+    # 不再同時寫「開跑了」（按不下去的鈕旁邊寫開跑了，老闆 11-29 看到兩句打架）。
+    expect(page.locator("#start")).to_be_hidden()
+    expect(page.locator("#busy-line")).to_contain_text("正在跑・開跑前核對中")
+    expect(page.locator("#busy-line")).not_to_contain_text("整台機器")
+    expect(page.locator("#busy-line")).to_have_class("status-line")
+    expect(page.locator("#start-message")).to_have_text("")
     return unit.split("-")[2]
 
 
@@ -278,7 +283,7 @@ def _finish_endpoint_and_adopt(page: Page, data_dir: Path, launcher: FakeLaunche
     # 終點在算時（#1119，109 示範看到開始鈕還亮著）：開始鈕停用、忙碌行點名是這一跑的終點。
     _tick(page)
     expect(page.locator("#start")).to_be_disabled()
-    expect(page.locator("#busy-line")).to_contain_text("方案「zoned」的第三階段搜尋（終點計算中")
+    expect(page.locator("#busy-line")).to_contain_text("正在跑・終點計算中")
     _shot(page, "1119-endpoint-running-start-disabled")
     _finish(data_dir, launcher, _view(jobs, job_id), 0)
     exported = cast(Record, json.loads(_axis_scheme().model_dump_json())) | {"scheme_id": f"{NAME}-gradient-0123abcd"}
@@ -333,6 +338,42 @@ def test_a_refused_surrogate_offers_a_rebuild_that_replaces_it(browser: Browser,
         expect(page.locator("#build-state")).to_contain_text("建替身")
         _, argv, _, _ = launcher.launched[-1]
         assert "--replace" in argv
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_the_baseline_is_picked_on_the_page_and_saved_into_the_design(browser: Browser, tmp_path: Path) -> None:
+    """老闆 11-29「這麼多字要幹嘛」：沒指原本的房間時左欄一行短句加一個下拉，名字是這一份開頭的那一份排第一、標「建議」；
+    按「指定」寫進這一份的設計設定、那一行換成打勾的名字。只有自己一份方案時下拉整行收掉，不留按不下去的鈕。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#surrogate-state")).to_contain_text("已經有替身")
+        page.locator("#run-options summary").click()
+        page.locator("#mount").select_option("rigid")
+        expect(page.locator("#baseline-missing")).to_be_visible()
+        expect(page.locator("#baseline-missing")).to_contain_text("還沒指，改善多少會算不出來")
+        expect(page.locator("#baseline-pick-row")).to_be_hidden()
+        _clean(page, watched.page_errors + watched.console_errors)
+    base = "zone"
+    (data_dir / "schemes" / f"{base}.json").write_text(
+        _axis_scheme().model_copy(update={"scheme_id": base}).model_dump_json(), encoding="utf-8")
+    (data_dir / "schemes" / "other.json").write_text(
+        _axis_scheme().model_copy(update={"scheme_id": "other"}).model_dump_json(), encoding="utf-8")
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#surrogate-state")).to_contain_text("已經有替身")
+        page.locator("#run-options summary").click()
+        page.locator("#mount").select_option("rigid")
+        expect(page.locator("#baseline-pick-row")).to_be_visible()
+        expect(page.locator("#baseline-pick option").first).to_have_text(f"{base}（建議）")
+        expect(page.locator("#baseline-pick")).to_have_value(base)
+        page.locator("#baseline-set").click()
+        expect(page.locator("#baseline-chosen")).to_be_visible()
+        expect(page.locator("#baseline-name")).to_have_text(base)
+        expect(page.locator("#baseline-missing")).to_be_hidden()
+        design = read_design(data_dir, NAME)
+        assert design is not None and design.original_scheme_id == base
         _clean(page, watched.page_errors + watched.console_errors)
 
 
@@ -511,8 +552,8 @@ def test_an_installed_build_the_materials_outgrow_does_not_loop_and_keeps_the_ty
         page.locator("#max-full-solves").fill("1500")
         seen.clear()
         _tick(page)
-        page.locator("#preview").click()
-        expect(page.locator("#form-message")).to_contain_text("預覽好了")
+        page.locator("#run-options summary").click()
+        page.locator("#max-steps").fill("59")
         _settles(page, seen, 1)
         expect(page.locator("#max-full-solves")).to_have_value("1500")
         # 109 示範的重現路：格子裡已經是裝好的那一份，重開頁面不准自己轉起來。
@@ -544,9 +585,10 @@ def test_a_build_this_page_just_started_is_named_as_its_own(browser: Browser, tm
         expect(page.locator("#surrogate-state")).to_contain_text("還沒有替身，要先建")
         page.locator("#build-surrogate").click()
         expect(page.locator("#build-state")).to_contain_text("建替身")
-        page.locator("#preview").click()
-        expect(page.locator("#form-message")).to_contain_text("預覽好了")
-        expect(page.locator("#busy-line")).to_contain_text("方案「zoned」正在建替身")
+        page.locator("#run-options summary").click()
+        page.locator("#max-steps").fill("59")
+        expect(page.locator("#plan-arguments")).to_contain_text("--max-steps 59")
+        expect(page.locator("#busy-line")).to_contain_text("正在建替身")
         expect(page.locator("#busy-line")).not_to_contain_text("別的資料夾或命令列")
         expect(page.locator("#surrogate-message")).not_to_contain_text("別的資料夾或命令列")
         _shot(page, "2-9-4-own-build-named")
@@ -583,10 +625,14 @@ def test_the_preview_judges_a_fixed_library_table_like_the_zone_editor(browser: 
                                                            "design": design.model_dump(mode="json")}).json()
         (line,) = limits["zones"]["x0"]["z1"]
         assert line["code"] == "depth_fits" and "總深 0.05 公尺，放得進深度上限 0.05 公尺" in line["text"]
-        cell = page.locator('#plan-table tr[data-surface="x0@z1"] td.depth-cell')
-        expect(cell).to_contain_text(line["text"])
-        expect(cell).not_to_contain_text("不加層")
-        expect(page.locator('#plan-table tr[data-surface="x0@auto2"] td.depth-cell')).to_have_text("不加層")
+        # 房間圖：指定的那一區寫材料庫那一筆的名字（不是代號、不是阻抗數字），保留原牆那一區灰色。
+        page.locator('.zm-zone[data-zone="x0/z1"]').click()
+        expect(page.locator('.zm-zone[data-zone="x0/z1"]')).to_have_class("zm-zone fixed selected")
+        expect(page.locator("#zone-card")).to_contain_text(table.label)
+        # 判決也要在卡上（審查 #1374 第 12 條）：剖面圖畫實測表的底構造、虛線在這一塊的上限 5 公分，放得下就不標「放不下」。
+        expect(page.locator("#zone-section .zs-limit-word")).to_have_text("最深 5 cm")
+        expect(page.locator("#zone-section .over")).to_have_count(0)
+        expect(page.locator('.zm-zone[data-zone="x0/auto2"]')).to_have_class("zm-zone keep")
         _shot(page, "2-9-2-preview-fixed-table-depth")
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -670,6 +716,7 @@ def test_build_sends_the_options_on_the_form_and_lists_every_fixed_check(browser
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#surrogate-state")).to_contain_text("還沒有替身，要先建")
+        page.locator("#run-options summary").click()
         page.locator("#mount").select_option("rigid")
         page.locator("#build-surrogate").click()
         expect(page.locator("#build-state")).to_contain_text("建替身")

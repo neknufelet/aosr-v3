@@ -7,54 +7,66 @@
   <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="/static/gradient.css">
   <script src="/static/app_shell.js" defer></script>
+  <script src="/static/zone_names.js" defer></script>
+  <script src="/static/zone_map_view.js" defer></script>
   <script src="/static/gradient.js" defer></script>
 </head>
-<body class="app">
+<body class="app" data-page="gradient">
 <div class="app-cols">
   <aside class="app-left">
     <p class="page-links"><a id="back-to-input">回方案輸入頁</a></p>
     <div data-top-tools><p id="connection" aria-live="polite">正在讀取…</p></div>
-    <details class="about"><summary>這一頁做什麼</summary>
-      <p>方案裡有任何一區在立面圖上設成「交給搜尋」，就從這裡開。搜尋要用這份切法的替身（加快搜尋用的簡化模型）；沒有就先建一份。
-        建替身與搜尋都要好幾小時，整台機器同時只跑一件。搜尋做完要再跑「終點」（用完整模型重算一次），之後才能拿去算結果頁。</p></details>
-
   <section id="scheme-block">
-    <h2>1. 選方案</h2>
-    <p><label>方案 <select id="scheme-pick"></select></label>
-      <button id="load-plan" type="button">讀這份方案的開跑選項</button></p>
+    <h6>方案</h6>
+    <p><select id="scheme-pick" aria-label="方案"></select></p>
     <p id="scheme-message" aria-live="polite"></p>
   </section>
 
-  <section id="form-block" hidden>
-    <h2>2. 開跑選項（全部有預設，不改就照預設跑）</h2>
-    <div class="option-grid">
-      <label>往下走步數上限（步）<input id="max-steps" type="number" min="1" step="1" inputmode="numeric"></label>
-      <label>材料家族（交給搜尋的區從這一家開始）<select id="family"></select></label>
-      <label>裝法<select id="mount">
-        <option value="on_wall">貼在原牆上</option><option value="rigid">貼在硬底上</option></select></label>
-      <label>用哪個算<select id="device"><option value="gpu">顯卡</option><option value="cpu">處理器</option></select></label>
-      <label>替身每批算幾個頻點（空白＝照記憶體自動分）<input id="frequency-batch" type="number" min="1" step="1" inputmode="numeric"></label>
+  <section id="baseline-block" hidden>
+    <h6>原本的房間</h6>
+    <div id="baseline-missing" hidden>
+      <p class="warn-line">還沒指，改善多少會算不出來</p>
+      <p id="baseline-pick-row" class="pick-row"><select id="baseline-pick" aria-label="原本的房間"></select>
+        <button id="baseline-set" type="button">指定</button></p>
     </div>
-    <p id="max-steps-default" class="hint"></p>
-    <p id="mount-warning" class="notice" hidden></p>
-    <h3>每一區的深度上限（公尺；空白＝照材料自己的限制）</h3>
-    <div id="depth-table"></div>
-    <p><button id="preview" type="button">預覽轉好的參數</button></p>
+    <p id="baseline-chosen" class="pick-row" hidden><span class="ok">✓</span> <span id="baseline-name"></span>
+      <button id="baseline-change" type="button" class="quiet">換</button></p>
+    <p id="baseline-message" aria-live="polite"></p>
+  </section>
+
+  <section id="start-block" hidden>
+    <h6>替身</h6>
+    <p id="surrogate-line"></p>
+    <p id="busy-line" class="status-line" hidden></p>
+    <p><button id="start" type="button" class="primary wide">開始搜尋</button></p>
+    <p id="start-message" aria-live="polite"></p>
+  </section>
+
+  <section id="form-block" hidden>
+    <details id="run-options"><summary>進階</summary>
+    <div class="option-grid">
+      <label>從哪種材料開始<select id="family"></select></label>
+      <label>背後<select id="mount">
+        <option value="on_wall">原本的牆</option><option value="rigid">硬牆（測試用）</option></select></label>
+      <label>最多幾步<input id="max-steps" type="number" min="1" step="1" inputmode="numeric"></label>
+      <label>用哪個算<select id="device"><option value="gpu">顯卡</option><option value="cpu">處理器</option></select></label>
+      <label>每批頻點<input id="frequency-batch" type="number" min="1" step="1" inputmode="numeric" placeholder="自動"></label>
+    </div>
+    </details>
     <p id="form-message" aria-live="polite"></p>
   </section>
 
   </aside>
   <main class="app-center">
   <section id="plan-block" hidden>
-    <h2>3. 預覽：每一區怎麼做</h2>
+    <h2>每一區</h2>
     <p id="plan-summary"></p>
-    <p id="plan-baseline-warning" class="notice" hidden></p>
-    <div id="plan-table"></div>
+    <div id="plan-table" class="zone-map"></div>
     <details><summary>交給搜尋命令列的參數</summary><pre id="plan-arguments"></pre></details>
   </section>
 
   <section id="surrogate-block" hidden>
-    <h2>4. 替身（這份切法的簡化模型）</h2>
+    <h2>替身</h2>
     <p id="surrogate-state"></p>
     <p id="surrogate-slot" class="hint path"></p>
     <div id="surrogate-build-form" hidden>
@@ -78,12 +90,6 @@
     <p id="surrogate-message" aria-live="polite"></p>
   </section>
 
-  <section id="start-block" hidden>
-    <h2>5. 開始搜尋</h2>
-    <p id="busy-line" class="notice" hidden></p>
-    <p><button id="start" type="button" class="primary">開始搜尋</button></p>
-    <p id="start-message" aria-live="polite"></p>
-  </section>
 
   <section id="jobs-block">
     <h2>搜尋清單</h2>
@@ -96,23 +102,23 @@
     <ul id="job-progress"></ul>
     <div id="job-notes" hidden><h3>注意</h3><ul></ul></div>
     <div id="job-failures" class="notice" hidden><p id="job-failure-summary"></p><details><summary>原始訊息</summary><pre></pre></details></div>
-    <details id="job-depths" hidden><summary>每區深度上限（開跑時的判決：每一組生效多少、哪一條擋住）</summary><div></div></details>
+    <details id="job-depths" hidden><summary>每一區最深</summary><div></div></details>
     <p class="actions">
       <button id="job-stop" type="button" class="danger" hidden>停止</button>
-      <button id="job-resume" type="button" hidden>接續</button>
+      <button id="job-resume" type="button" hidden title="候選輪做到一半停的，從最後一輪接下去；前段還沒收好就停的，前段從頭重算">接續</button>
       <button id="job-endpoint" type="button" hidden>跑終點</button>
       <button id="job-rebuild" type="button" hidden>重建替身</button>
       <button id="job-adopt" type="button" hidden>存成方案、算結果頁</button>
     </p>
-    <p class="hint">接續：候選輪做到一半停的，從帳本最後一輪接下去；往下走、取規格、重調這三段（前段）還沒整段收好就停的，接續會把前段從頭重算，「往下走」的步數會先回到 0。</p>
     <p id="job-endpoint-note" class="hint" hidden></p>
     <div id="job-template-tries" hidden></div>
-    <p id="job-baseline-warning" class="notice" hidden></p>
+    <p id="job-baseline-warning" class="warn-line" hidden></p>
     <p id="job-adopted" hidden></p>
     <p id="job-message" aria-live="polite"></p>
     <details><summary>每一步的輸出最後幾行</summary><div id="job-steps"></div></details>
   </section>
   </main>
+  <aside class="app-right card" id="zone-card" hidden></aside>
 </div>
 </body>
 </html>

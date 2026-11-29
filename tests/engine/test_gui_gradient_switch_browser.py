@@ -58,10 +58,9 @@ def _hold_plan(page: Page, name: str) -> list[Route]:
 
 
 def _switch(page: Page, name: str) -> None:
-    """選另一份方案、按「讀這份方案的開跑選項」，等到那一份的請求真的送出去。"""
-    page.locator("#scheme-pick").select_option(name)
+    """選另一份方案（選了就讀，沒有另一顆鈕），等到那一份的請求真的送出去。"""
     with page.expect_request(lambda request: urlsplit(request.url).path == _plan_path(name)):
-        page.locator("#load-plan").click()
+        page.locator("#scheme-pick").select_option(name)
 
 
 def _flush(page: Page) -> None:
@@ -130,7 +129,7 @@ def test_return_to_input_follows_last_selection(browser: Browser, tmp_path: Path
         expect(page.locator("#scheme-pick")).to_have_value(origin)
         if read_new_plan:
             _switch(page, other)
-            expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 3 區")
+            expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
         if reload_page:
             page.reload()
             expect(title).to_contain_text(job_title)
@@ -163,8 +162,8 @@ def test_saved_job_url_returns_to_its_owner(browser: Browser, tmp_path: Path, pl
         page = watched.page
         page.reload()
         expect(page.locator("#job-title")).to_contain_text(f"這一跑：{NAME}（{str(job['job_id'])[:8]}")
-        # 沒指定開跑方案時，下拉仍顯示清單首項，沒有替使用者讀入工作所屬方案的表單。
-        expect(page.locator("#scheme-pick")).to_have_value(plan or "alder-hall")
+        # 沒指定開跑方案時，下拉停在空的「選一份方案…」（審查 #1374），沒有替使用者讀入工作所屬方案的表單。
+        expect(page.locator("#scheme-pick")).to_have_value(plan or "")
         expect(page.locator("#form-block")).to_be_visible(visible=bool(plan))
         _shot(page, f"1282-bookmark-search-{plan or 'job-only'}")
         page.get_by_role("link", name="回方案輸入頁").click()
@@ -244,10 +243,10 @@ def test_switching_scheme_voids_the_old_preview_until_the_new_plan_is_back(brows
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
+        page.locator("#run-options summary").click()
         page.locator("#max-steps").fill("45")
-        page.locator("#preview").click()
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 2 區")
-        expect(page.locator("#plan-summary")).to_contain_text("往下走步數上限 45 步")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 2 區")
+        expect(page.locator("#plan-arguments")).to_contain_text("--max-steps 45")
         expect(page.locator("#start")).to_be_enabled()
         starts = _count_starts(page)
         held = _hold_plan(page, SECOND)
@@ -257,8 +256,8 @@ def test_switching_scheme_voids_the_old_preview_until_the_new_plan_is_back(brows
         usable = page.locator("#start").is_visible() and page.locator("#start").is_enabled()
         _force_start(page)
         _release(page, held, SECOND)
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 1 區")
-        expect(page.locator("#plan-summary")).to_contain_text("往下走步數上限 60 步")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        expect(page.locator("#plan-arguments")).not_to_contain_text("--max-steps 45")
         expect(page.locator("#max-steps")).to_have_value("60")
         assert starts == [] and launcher.launched == [], (
             f"等新方案回覆時送出了開跑請求 {starts}；伺服器照它開了服務，步數上限 "
@@ -282,19 +281,19 @@ def test_a_plan_reply_that_lands_after_a_later_switch_is_dropped(browser: Browse
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 2 區")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 2 區")
         starts = _count_starts(page)
         held = _hold_plan(page, SECOND)
         _switch(page, SECOND)
         _switch(page, THIRD)
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 3 區")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
         # 第二份等超過 15 秒：它已經不算數，不准在第三份底下寫「還在等伺服器回應」（回覆被丟掉，那一句沒人清）。
         page.clock.run_for(15_000)
         expect(page.locator("#scheme-message")).to_have_text("")
         _release(page, held, SECOND)
         expect(page.locator("#scheme-message")).to_have_text("")
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 3 區")
-        expect(page.locator("#depth-table tbody tr")).to_have_count(3)
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+        expect(page.locator(".zm-zone.search")).to_have_count(3)
         expect(page.locator("#scheme-pick")).to_have_value(THIRD)
         expect(page.locator("#start")).to_be_enabled()
         page.locator("#start").click()
@@ -329,7 +328,7 @@ def test_a_scheme_that_cannot_run_does_not_fall_back_to_the_old_preview(browser:
 
 
 def test_a_preview_reply_that_lands_after_a_switch_is_dropped(browser: Browser, tmp_path: Path) -> None:
-    """抓按了「預覽」還沒回來就換方案、舊那份的預覽晚到時，畫面被舊那份蓋掉、「開始搜尋」照舊那份亮起來。"""
+    """抓改了選項、自己重讀的預覽還沒回來就換方案、舊那份的預覽晚到時，畫面被舊那份蓋掉、「開始搜尋」照舊那份亮起來。"""
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     launcher = FakeLauncher()
@@ -338,16 +337,17 @@ def test_a_preview_reply_that_lands_after_a_switch_is_dropped(browser: Browser, 
         expect(page.locator("#start")).to_be_enabled()
         starts = _count_starts(page)
         held = _hold_plan(page, NAME)
+        page.locator("#run-options summary").click()
         with page.expect_request(lambda request: urlsplit(request.url).path == _plan_path(NAME)):
-            page.locator("#preview").click()
+            page.locator("#max-steps").fill("45")
         _switch(page, SECOND)
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 1 區")
-        # 換方案那一刻「正在預覽…」就清掉；舊那份預覽等超過 15 秒，也不准在新那份底下寫「還在等伺服器回應」。
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        # 換方案那一刻預覽那一行就清掉；舊那份預覽等超過 15 秒，也不准在新那份底下寫「還在等伺服器回應」。
         expect(page.locator("#form-message")).to_have_text("")
         page.clock.run_for(15_000)
         expect(page.locator("#form-message")).to_have_text("")
         _release(page, held, NAME)
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 1 區")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
         expect(page.locator("#form-message")).to_have_text("")
         expect(page.locator("#start")).to_be_enabled()
         page.locator("#start").click()
@@ -379,12 +379,12 @@ def test_a_rebuild_overtaken_by_a_switch_stops_there(browser: Browser, tmp_path:
         with page.expect_request(lambda request: urlsplit(request.url).path == _plan_path(SECOND)):
             page.locator("#job-rebuild").click()
         _switch(page, THIRD)
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 3 區")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
         _release(page, held, SECOND)
         _flush(page)
         assert replaced == [], f"重建被換方案追過之後還去問了換掉舊替身：{replaced}"
         expect(page.locator("#surrogate-message")).not_to_contain_text("被准用閘門拒收")
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 3 區")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
         expect(page.locator("#scheme-pick")).to_have_value(THIRD)
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -438,3 +438,35 @@ def test_reading_the_same_scheme_again_voids_its_old_preview_until_the_reply_is_
         for block in BLOCKS:
             expect(page.locator(f"#{block}")).to_be_hidden()
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "status of 400" not in error])
+
+
+def test_opening_the_page_without_a_scheme_lets_the_only_scheme_be_picked(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1374：側欄直接點進來（網址沒帶方案）、只有一份方案。以前下拉顯示著它、選它不會發 change，那一份永遠讀不出來；
+    現在最上面一個空的「選一份方案…」，選那一份就讀；換方案前先把上一份排好還沒送的自動預覽收掉。"""
+    data_dir = _data(tmp_path)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#scheme-pick option")).to_have_text(["選一份方案…", NAME])
+        expect(page.locator("#scheme-pick")).to_have_value("")
+        expect(page.locator("#plan-block")).to_be_hidden()
+        _switch(page, NAME)
+        expect(page.locator("#plan-table svg")).to_be_visible()
+        expect(page.locator("#zone-card")).to_be_visible()
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_switching_schemes_takes_the_old_baseline_row_and_zone_card_away_until_the_new_one_lands(
+        browser: Browser, tmp_path: Path) -> None:
+    """審查 #1374：從甲換到乙、乙的開跑選項還沒回來：甲的「原本的房間」那一列與右欄那張卡都收起來（按得到就會把甲的選擇寫進乙）。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#zone-card")).to_be_visible()
+        held = _hold_plan(page, SECOND)
+        _switch(page, SECOND)
+        expect(page.locator("#baseline-block")).to_be_hidden()
+        expect(page.locator("#zone-card")).to_be_hidden()
+        _release(page, held, SECOND)
+        expect(page.locator("#zone-card")).to_be_visible()
+        _clean(page, watched.page_errors + watched.console_errors)
