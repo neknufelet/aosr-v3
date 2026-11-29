@@ -7,11 +7,9 @@
 (() => {
 const byId = (id) => document.getElementById(id);
 // 第 2 段牆那一行的兩顆（#1265 單元 3）也走同一條：打開那一面唯一的編輯處（牆面表單只露選中那一面，elevation.js）。
-const EDITORS = {"edit-depth": "depth-editor", "edit-speakers": "speaker-editor", "edit-furniture": "furniture-editor",
-                 "edit-original": "original-editor", "edit-wall-original": "wall-original-editor", "edit-wall-depth": "wall-depth-editor"};
+const EDITORS = {"edit-speakers": "speaker-editor", "edit-furniture": "furniture-editor",
+                 "edit-original": "original-editor", "edit-wall-original": "wall-original-editor"};
 const NOT_FILLED = "還沒填完";
-const ROOM_DEPTH_LABEL = "貼的東西總厚度最多（公分；空白表示房間不設上限）";
-const ROOM_DEPTH_NOTE = "從原牆表面往房間裡量；程式挑材料也不會超過。這是房間預設，某一面要不同在下面立面圖那一面另設。";
 
 // 「改…」：打開（再按一次收起）那件事唯一的編輯處，焦點放進第一格；不另做一份彈出視窗複製同一批格子。
 function toggleEditor(button) {
@@ -79,10 +77,6 @@ function renderRoomResult(running, failed, reason, edited) {
   }
 }
 
-function depthWords() {
-  const value = zoneDesign?.room_max_depth_m;
-  return value == null ? "總厚度上限：沒設" : `總厚度上限：${centimetres(value)} 公分`;
-}
 function originalWords() {
   const chosen = zoneDesign?.original_scheme_id;
   if (!chosen) return "每一面都只有原本的牆（沒指定原方案）";
@@ -90,22 +84,9 @@ function originalWords() {
 }
 // 正在填的那一格不換掉（立面圖每打一個字都會走 renderZoneTable 重畫，連帶叫到這裡）；字照樣換。
 function renderRoomEditors() {
-  byId("fact-depth-text").textContent = depthWords();
   byId("fact-original-text").textContent = originalWords();
   // 還沒有方案（開頁讀不到範例）時之後的重畫照樣走到這裡（renderInputBars：鎖頁、輪詢都叫它）：沒有方案可改，不擺編輯格。
   if (!scheme) return;
-  const depth = byId("depth-editor");
-  if (!depth.contains(document.activeElement)) {
-    // 填錯的那一句重畫照留（審查發現 2）；擁有者是「第幾次打開」（做法世代號：開方案、重開同一份、從範本開新的都加一），
-    // 不用方案代號（範本都是空的、重開同一份一樣，換了也認不出來；#1265 單元 3 審查真錯 4）。
-    const said = depthNote("depth-room-note", String(zoneDesignGeneration));
-    const field = depthInput("depth-room", ROOM_DEPTH_LABEL, zoneDesign?.room_max_depth_m, "房間不設上限", said, value => {
-      const design = designForEdit();
-      if (value === null) delete design.room_max_depth_m; else design.room_max_depth_m = value;
-    });
-    const note = document.createElement("p"); note.className = "note"; note.textContent = ROOM_DEPTH_NOTE;
-    depth.replaceChildren(field, note, said);
-  }
   const original = byId("original-editor");
   original.dataset.stale = String(original.contains(document.activeElement));  // 焦點在裡面：這次不換，離開時補畫
   if (original.dataset.stale === "false") {
@@ -125,7 +106,6 @@ window.addEventListener("DOMContentLoaded", () => {
   for (const id of Object.keys(EDITORS)) byId(id).addEventListener("click", event => toggleEditor(event.currentTarget));
   for (const button of document.querySelectorAll("#plan-views [data-view]"))
     button.addEventListener("click", () => showView(button.dataset.view));
-  byId("depth-editor").addEventListener("change", () => { byId("fact-depth-text").textContent = depthWords(); });
   // 方案清單晚到時焦點正在改造前那一塊裡（renderRoomEditors 那次沒換選單）：焦點離開那一塊就補畫一次（審查設計洞 3）。
   // 等焦點真的落到別處再畫（focusout 當下焦點還沒換過去）。
   byId("original-editor").addEventListener("focusout", event => {

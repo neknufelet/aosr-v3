@@ -22,6 +22,7 @@ from tests.engine._input_page_steps import open_example_scheme, reveal
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data, _jobs
+from tests.engine.test_gui_zone_elevation_browser import _drag
 
 # 109 part2d 存檔裡的喇叭與主位（公尺）。
 LEFT_109 = (0.36810808858895405, 0.937648486381631)
@@ -278,28 +279,34 @@ def test_a_rename_waits_while_the_pointer_is_down_and_a_cancelled_press_releases
 
 
 def test_a_late_rename_never_swaps_the_elevation_box_being_typed_in(tmp_path: Path, browser: Browser) -> None:
-    # 換名也重畫立面圖（按鈕與深度上限那幾格都帶牆名）：游標在立面圖裡一樣先不換，離開才換。
+    # 換名也重畫立面圖（按鈕與選取框那幾格都在那一區）：游標在立面圖裡一樣先不換，離開才換。
+    # 以前用這一面的總厚度那一格考；那一格拿掉了（深度只在每一區設，老闆 11-29），改用選取框的「寬」。
     with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         page.locator("#elevation-wall-x0").click()
-        # #1265 單元 3 起這一面那一格收在第 2 段牆那一行「這一面另設」裡：先打開（換名還沒扣住）。
-        reveal(page, "#depth-wall-x0")
-        held = _late_rename(page)
-        # 寬 Ly 一離開就發超限檢查（房間尺寸改了，#1111），回來會重畫立面圖、照 id 把焦點放回去：那是另一條路，
-        # 不是這裡考的，先等它畫完再點進去。
-        page.locator("#room-Lx").focus()
+        room = cast(dict[str, float], page.evaluate("scheme.scene.room_m"))
+        _drag(page, room["Ly"], room["Lz"], (0.3, 0.3), (1.3, 1.3))
         page.wait_for_function("() => zoneLimitsShown === zoneLimitsGeneration")
-        # #1265 起房間預設那一格搬到第 1 段右卡；這一面那一格（單元 3 起在牆那一行「這一面另設」裡）帶牆名、換名會重畫。
-        depth = page.locator("#depth-wall-x0")
+        page.locator("#elevation [data-zone-id=z1] rect").click()
+        expect(page.locator("#elevation-width")).to_be_visible()
+        # 換名改由喇叭搬到對面牆觸發（房間完整、立面圖照畫；清空寬會讓立面圖整個畫不出來，選取框那幾格也不在）。
+        held: list[Route] = []
+        page.route("**/api/input-preview", lambda route: held.append(route))
+        with page.expect_request("**/api/input-preview"):
+            page.evaluate("""room => { for (const box of document.querySelectorAll('#speakers input[id$="-x"]')) {
+                box.value = String(room.Lx - 1); box.dispatchEvent(new Event('input', {bubbles: true})); } }""", room)
+        depth = page.locator("#elevation-width")
         depth.focus()
         box = depth.element_handle()
-        _arrive(page, held)
+        with page.expect_response("**/api/input-preview"):
+            held[0].continue_()
+        page.unroute("**/api/input-preview")
+        page.wait_for_function("() => wallNames.x0 === '後牆'")
         assert box.evaluate("node => node.isConnected && node === document.activeElement")
         expect(page.locator("#elevation-wall-x0 .wall-name")).to_have_text("前牆")
         page.locator("#room-Lx").focus()
-        expect(page.locator("#elevation-wall-x0 .wall-name")).to_have_text("x 起點牆")
-        expect(page.locator("#wall-editor-x0")).to_contain_text("x 起點牆材料")
+        expect(page.locator("#elevation-wall-x0 .wall-name")).to_have_text("後牆")
         _assert_quiet_but_plan_refused(watched)
 
 

@@ -11,7 +11,7 @@ from aosr.materials.construction_models import Assembly
 from aosr.materials.library import FixedEntry, builtin_entries
 from tests.engine._zone_material_steps import row_options
 from tests.engine._input_page_steps import limits_all_clear, open_example_scheme, recheck, reveal, scheme_open_button, scripted_open_scheme
-from tests.engine._zone_panel_steps import (apply_and_return, choose_fixed, choose_mode, edit_candidates, expect_mode, fixed_value,
+from tests.engine._zone_panel_steps import (apply_and_return, choose_fixed, choose_mode, edit_candidates, edit_depth, expect_mode, fixed_value,
                                             listed, open_alone, open_panel)
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
@@ -493,7 +493,7 @@ def test_search_zone_says_what_the_scheme_really_holds(tmp_path: Path, browser: 
 
 def test_with_no_wall_picked_the_footer_button_follows_the_limits_summary(tmp_path: Path, browser: Browser) -> None:
     """頁底「交給程式最佳化 ▸」講整份方案（#1265 單元 3 之二收尾追加第 1 條）：還沒點任何一面牆時，它跟右欄上方的限制總結
-    一起重畫——開檔就有紅，鈕要鎖、底下寫超過限制；把房間預設放寬、紅解掉，鈕要開、那一句換成交出幾區。
+    一起重畫——開檔就有紅，鈕要鎖、底下寫超過限制；把上限放寬、紅解掉，鈕要開、那一句換成交出幾區。
     先在一頁把後牆整面改成指定貼一種、存起來（貼上去 5 公分，房間預設 2 公分 → 紅），再開一頁重開那一份、不點牆。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off", "room_max_depth_m": 0.02,
                                      "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k", "none"]}},
@@ -517,9 +517,10 @@ def test_with_no_wall_picked_the_footer_button_follows_the_limits_summary(tmp_pa
             expect(page.locator("#zone-limits-summary")).to_contain_text("超過限制")
             expect(page.locator("#zone-to-search")).to_be_disabled()
             expect(page.locator("#zone-to-search-note")).to_contain_text("超過限制")
-            page.locator("#edit-depth").click()
-            page.locator("#depth-room").fill("20")
-            page.locator("#depth-room").press("Tab")
+            # 舊存檔的房間預設讀進來折成每一區的（深度只在每一區設，老闆 11-29）：前牆、後牆兩區各放寬到 20 公分。
+            edit_depth(page, "x0", "whole_wall", "20")
+            page.locator("#elevation-wall-xL").click()
+            edit_depth(page, "xL", "whole_wall", "20")
             page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
             limits_all_clear(page)
             expect(page.locator("#zone-to-search")).to_be_enabled()

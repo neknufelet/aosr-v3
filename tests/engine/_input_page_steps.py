@@ -204,7 +204,7 @@ def open_fold(page: Page, fold: str) -> None:
 
 
 def open_fact_editor(page: Page, button: str) -> None:
-    """第 1 段右卡「改…」打開那件事唯一的編輯處（#1265：edit-depth、edit-speakers、edit-furniture、edit-original）。
+    """第 1 段右卡「改…」打開那件事唯一的編輯處（#1265：edit-speakers、edit-furniture、edit-original）。
     再按一次會收起，所以先看開了沒。"""
     toggle = page.locator(f"#{button}")
     if toggle.get_attribute("aria-expanded") != "true":

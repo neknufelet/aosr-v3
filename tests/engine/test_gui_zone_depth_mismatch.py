@@ -359,7 +359,13 @@ def test_legacy_design_io_keeps_depth_evidence(tmp_path: Path, recorded: bool, s
             assert client.put(url, json=design).status_code == 200
             written = json.loads(design_file.read_bytes())
             assert written["room_max_depth_m"] == 0.12 and written["zones"] == expected
-            assert client.get(url).json()["design"] == design
+            # 讀回來房間預設折進每一區（老闆 11-29：網頁只剩每一區的「最深」），每一區的上限跟存的一樣。
+            again = client.get(url).json()["design"]
+            assert "room_max_depth_m" not in again
+            for wall, items in again["zones"].items():
+                for key, item in items.items():
+                    own = expected.get(wall, {}).get(key, {}).get("max_depth_m")
+                    assert item["max_depth_m"] == (0.12 if own is None else min(own, 0.12)), (wall, key)
         else:
             assert design_file.read_bytes() == initial
         preview = client.post(f"/api/gradient/schemes/{name}/plan", json={})

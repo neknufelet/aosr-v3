@@ -129,7 +129,7 @@ def test_a_fixed_zone_with_a_cap_names_the_cap(tmp_path: Path, browser: Browser)
         expect(page.locator("#zone-panel")).to_have_count(0)
         page.locator("#zone-page-close").click()
         page.wait_for_function("zoneLimitsGeneration > 0 && zoneLimitsShown === zoneLimitsGeneration")
-        expect(page.locator("#elevation-list #wall-zones-fixed #wall-zone-what-x0-whole_wall")).to_contain_text("；總厚度最多 15 公分（房間預設）。")
+        expect(page.locator("#elevation-list #wall-zones-fixed #wall-zone-what-x0-whole_wall")).to_contain_text("；總厚度最多 15 公分（這一塊）。")
         _assert_quiet(watched)
 
 

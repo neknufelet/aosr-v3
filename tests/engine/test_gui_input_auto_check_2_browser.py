@@ -16,7 +16,7 @@ from aosr.reporting.result import SchemeResult
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result
 from tests.engine.test_gui_input_auto_check_browser import (
-    ROOM, _commit, _hold, _let_go, _opened, _quiet_but_refused, _red_ceiling, _room, _seen)
+    ROOM, _ceiling_cap, _commit, _hold, _let_go, _opened, _quiet_but_refused, _red_ceiling, _room, _seen)
 from tests.engine.test_scheme_pipeline import _run_control
 
 FOCUSED = "name => document.activeElement?.id === name"
@@ -98,7 +98,7 @@ def test_a_jump_from_the_top_bar_lands_below_the_top_bar_even_when_the_message_l
 
 
 def _search_room(tmp_path: Path) -> None:
-    """天花右上那塊很深、指定貼一種；左下那塊交給程式最佳化（頁底那一顆按得下）。房間預設不設上限：開頁時沒有超過。"""
+    """天花右上那塊很深、指定貼一種；左下那塊交給程式最佳化（頁底那一顆按得下）。沒設上限：開頁時沒有超過。"""
     _room(tmp_path, deep_ceiling=True)
     path = tmp_path / "designs" / f"{ROOM}.json"
     design = json.loads(path.read_text(encoding="utf-8"))
@@ -117,7 +117,7 @@ def test_search_with_limits_over_sends_nothing_and_stops_at_the_red_zone(tmp_pat
         expect(page.locator("#check-state")).to_have_text("檢查通過")
         expect(page.locator("#zone-to-search")).to_be_enabled()
         held = _hold(page, "**/api/zone-limits")
-        _commit(page, "#depth-room", "20")
+        _ceiling_cap(page, "20", wait=False)
         _seen(page, held, "限制檢查")
         expect(page.locator("#check-state")).to_have_text("檢查中…")
         page.evaluate("window.scrollTo(0, 0)")
