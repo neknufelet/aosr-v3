@@ -1,0 +1,7 @@
+Archivo 與 Archivo Narrow（SIL Open Font License 1.1，授權全文在同目錄 OFL-archivo.txt、OFL-archivo-narrow.txt）。全站外框（#1342）的英文與數字字型，原樣放著、不改。
+來源：Google Fonts（fonts.gstatic.com）latin 子集的可變字重 woff2，授權檔取自 github.com/google/fonts 的 ofl/archivo、ofl/archivonarrow（2026-11-29 下載）。
+sha256：
+108b4e57c9c796d3d38d0428ca7ee39de47ad93187302718d9b2d8864b9b716b  OFL-archivo.txt
+b2087ef3fb91248e346600d19021249152a9688efea72905aa1996bb16a4c8de  OFL-archivo-narrow.txt
+8f704806dbedeaaeca334b11ec348bc3ac3a439d6431544b3afb54f534ee4967  archivo-latin.woff2
+e1097881272dd16039ffb9f8b5108332926750842d1fea1dd059d5396bb83ef2  archivo-narrow-latin.woff2

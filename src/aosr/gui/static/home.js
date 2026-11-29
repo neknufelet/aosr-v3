@@ -119,7 +119,7 @@ function bindBars() {
     action(async () => { if (await canLeaveForm()) location.assign(link.href); });
   };
   // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問。
-  for (const nav of document.querySelectorAll(".input-nav, .app-rail, .app-top")) nav.addEventListener("click", guardLeave);
+  for (const nav of document.querySelectorAll(".input-nav, .app-top")) nav.addEventListener("click", guardLeave);
   $("scheme-menu-button").onclick = toggleMenu;
   $("scheme-menu-button").disabled = false;
   $("scheme-menu-button").onkeydown = event => {

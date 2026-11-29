@@ -1,16 +1,11 @@
 /* 方案輸入頁自己的樣式；共用的在 app.css（#1360 換新外框：深底色票，同一個意思同一個色家族）。 */
-/* 外框：body 是 app.css 的格子（頂列／功能列＋內容）；主頁與分區頁輪流佔內容那一格。
+/* 外框：body 是 app.css 的格子（頂列＋內容）；主頁與分區頁輪流佔內容那一格。
    兩段各自是一組 .app-cols：左欄是設定（第 1 段「這間房現在」、第 2 段這一面的區清單），中間是圖。 */
-/* 這一頁（含分區頁）自己的色票：三種做法的淡底／選中的濃底、警示淡底、遮罩與陰影，全都從 app.css 的色票調出來，
-   立面圖、分區頁的圖、兩邊的圖例同一個值（app.css 沒有半透明的這幾格；要全站共用時搬過去）。 */
-body.app{--search-fill:rgba(239,138,46,.34);--search-strong:rgba(239,138,46,.55);   /* --acc */
-  --fixed-soft:rgba(111,179,170,.16);--fixed-fill:rgba(111,179,170,.34);--fixed-strong:rgba(111,179,170,.55);   /* --fix */
-  --still:#3d4349;--still-mark:#8a9298;--still-fill:rgba(160,167,173,.18);--still-strong:rgba(160,167,173,.36);   /* 灰：保留原樣 */
-  --bad-t:rgba(226,119,106,.14);   /* --bad */
+/* 這一頁（含分區頁）自己的色票：警示淡底、參考範圍、遮罩與陰影。三種做法的淡底／濃底已搬到 app.css 全站共用。 */
+body.app{--bad-t:rgba(243,154,140,.14);   /* --bad */
   --ref-band:rgba(60,120,210,.16);   /* 參考範圍：跟材料曲線（material-ui.js）同一個藍 */
-  --shade:rgba(0,0,0,.4);--mask:rgba(0,0,0,.6)}
-body.app>main,body.app>#zone-page{grid-column:2;grid-row:2;min-width:0}
-@media (max-width:900px){body.app>main,body.app>#zone-page{grid-column:1}}  /* 窄畫面外框收掉功能列、只剩一欄 */
+  --shade:rgba(10,16,28,.4);--mask:rgba(10,16,28,.6)}
+body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
 .input-main{--left:400px}
 .input-main>h1{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;margin:0}  /* 頂列已寫頁名 */
 .input-main>#server-notice{margin:12px 22px 0}
