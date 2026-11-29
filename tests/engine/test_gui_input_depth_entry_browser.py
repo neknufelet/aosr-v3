@@ -17,6 +17,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
 from tests.engine.test_gui_zone_modes_browser import _write_room109_design
+from tests.engine._input_step import in_step
 
 PANEL_REFUSED = "「最深」要填大於 0 的數字（公分，最少 0.1）；空白＝不限"
 
@@ -32,7 +33,7 @@ def test_a_thousand_centimetres_stays_in_the_box_without_a_comma(tmp_path: Path,
         page = watched.page
         _open_scheme(page, "room109")
         # 小框「最深」：指定貼一種、填 1000、套用；重開同一區，格子帶出 1000。
-        page.locator("#zone-goto-x0-whole_wall").click()
+        in_step(page, "#zone-goto-x0-whole_wall").click()
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/whole_wall")
         page.locator("#zone-panel-mode-fixed").check()
         pick_fixed_row(page, "glass_wool_48k_50mm")
@@ -52,7 +53,7 @@ def test_a_box_the_browser_cannot_read_is_refused(tmp_path: Path, browser: Brows
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#zone-goto-x0-whole_wall").click()
+        in_step(page, "#zone-goto-x0-whole_wall").click()
         page.locator("#zone-panel-mode-fixed").check()
         pick_fixed_row(page, "glass_wool_48k_50mm")
         page.locator("#zone-panel-depth").click()

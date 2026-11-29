@@ -5,15 +5,17 @@
   const STEPS = [
     ["/", "房間", "01"],
     ["/search-start", "喇叭和座位", "02"],
-    ["/gradient", "貼什麼", "03"],
+    ["/?step=03", "貼什麼", "03"],
     ["/searches", "結果", "04"],
   ];
   const MORE = [
     ["/room-model", "自訂房間", "+"],
     ["/materials", "材料庫", "+"],
   ];
-  const ALSO = {"/searches": ["/results/", "/compare/"]};
+  const ALSO = {"/searches": ["/results/", "/compare/"], "/?step=03": ["/gradient"]};
   function current(path) {
+    // 方案輸入頁分 01、03 兩步（input_steps.js），網址記 ?step=03。
+    if (path === "/" && new URLSearchParams(location.search).get("step") === "03") return "/?step=03";
     for (const [href] of [...STEPS, ...MORE]) {
       if (href === "/" ? path === "/" : path === href || path.startsWith(href + "/")) return href;
       if ((ALSO[href] || []).some((prefix) => path.startsWith(prefix))) return href;

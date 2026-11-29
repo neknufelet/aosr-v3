@@ -16,6 +16,7 @@ from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _drag, _write
 from tests.engine.test_gui_zone_overview_tasks_browser import _SELECTED, _click_zone, _open_overview, _prepare, _settled
+from tests.engine._input_step import in_step
 
 FACES = ["ceiling", "floor", "x0", "xL", "y0", "yL"]
 WALLS = ["x0", "xL", "y0", "yL"]
@@ -57,16 +58,16 @@ def test_every_face_has_a_cut_link_that_opens_its_elevation(tmp_path: Path, brow
         page.set_viewport_size({"width": 1400, "height": 900})
         page.locator("#zone-cut-floor").click()
         expect(page.locator("#zone-page")).to_be_visible()
-        expect(page.locator("#elevation-wall-floor")).to_have_attribute("aria-pressed", "true")
+        expect(in_step(page, "#elevation-wall-floor")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#zone-page #elevation-frame")).to_be_in_viewport()
         page.get_by_role("button", name="切好了").click()
         expect(page.locator("#zone-cut-floor")).to_be_focused()
         before = page.locator("#zone-map [data-wall='yL'][data-zone]").count()
         page.locator("#zone-cut-yL").click()
-        expect(page.locator("#elevation-wall-yL")).to_have_attribute("aria-pressed", "true")
+        expect(in_step(page, "#elevation-wall-yL")).to_have_attribute("aria-pressed", "true")
         expect(page.get_by_role("button", name="切好了")).to_be_focused()  # 鍵盤焦點進到立面圖工具列
-        expect(page.locator("#elevation-wall-floor")).to_have_attribute("aria-pressed", "false")
-        expect(page.locator("#elevation-frame")).to_be_in_viewport()
+        expect(in_step(page, "#elevation-wall-floor")).to_have_attribute("aria-pressed", "false")
+        expect(in_step(page, "#elevation-frame")).to_be_in_viewport()
         _cut_front_inside_auto2(page)
         page.get_by_role("button", name="切好了").click()
         expect(page.locator("#zone-map")).to_be_visible()
@@ -80,7 +81,7 @@ def _said(page: Page) -> str:
 
 
 def _back_to_overview(page: Page) -> None:
-    page.locator("#zone-page-open").click()
+    in_step(page, "#zone-page-open").click()
     expect(page.locator("#zone-map")).to_be_visible()
     _settled(page)
 
@@ -101,7 +102,7 @@ def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: 
         page.locator("#zone-panel-mode-search").check()  # 小框動過（兩區原本都不是由程式最佳化）
         shape = _shape(page, "yL/auto2")
         page.locator("#zone-page-close").click()
-        page.locator("#elevation-wall-yL").click()
+        in_step(page, "#elevation-wall-yL").click()
         _cut_front_inside_auto2(page)
         _back_to_overview(page)
         after = _shape(page, "yL/auto2")
@@ -168,8 +169,8 @@ def test_changing_room_size_keeps_the_selection(tmp_path: Path, browser: Browser
         chosen = sorted(cast(list[str], page.evaluate(_SELECTED)))
         assert chosen == ["x0/whole_wall", "xL/auto3"]
         page.locator("#zone-page-close").click()
-        page.locator("#room-Lz").fill("3.2")
-        page.locator("#room-Lz").press("Tab")
+        in_step(page, "#room-Lz").fill("3.2")
+        in_step(page, "#room-Lz").press("Tab")
         page.wait_for_function("!pendingRoomResize() && !document.querySelector('main').inert")
         _back_to_overview(page)
         assert sorted(cast(list[str], page.evaluate(_SELECTED))) == chosen
@@ -177,8 +178,8 @@ def test_changing_room_size_keeps_the_selection(tmp_path: Path, browser: Browser
         expect(page.locator("#zone-panel")).to_be_visible()
         # 再改右牆那個方向的長度：右牆是鏡像面，xL/auto3 的畫面座標跟著變，方案座標沒變，照樣選著。
         page.locator("#zone-page-close").click()
-        page.locator("#room-Ly").fill("5.6")
-        page.locator("#room-Ly").press("Tab")
+        in_step(page, "#room-Ly").fill("5.6")
+        in_step(page, "#room-Ly").press("Tab")
         page.wait_for_function("!pendingRoomResize() && !document.querySelector('main').inert")
         _back_to_overview(page)
         assert sorted(cast(list[str], page.evaluate(_SELECTED))) == chosen
@@ -221,7 +222,7 @@ def _switch_to(page: Page, scheme_id: str) -> None:
     open_scheme(page, scheme_id)
     page.wait_for_function("name => document.getElementById('save-id').value === name", arg=scheme_id)
     page.wait_for_function("!document.querySelector('main').inert")
-    page.locator("#zone-page-open").click()
+    in_step(page, "#zone-page-open").click()
     expect(page.locator("#zone-map")).to_be_visible()
     _settled(page)
 

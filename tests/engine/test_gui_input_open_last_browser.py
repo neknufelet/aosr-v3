@@ -21,6 +21,7 @@ from aosr.reporting.result import SchemeResult
 from tests.engine._input_page_steps import open_results, open_scheme
 from tests.engine.test_gui_archive import _bundle
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result
+from tests.engine._input_step import in_step
 
 READY = "document.body.dataset.inputReady === 'true'"
 UNLOCKED = "!document.querySelector('main').inert && !inputBusy"
@@ -70,7 +71,7 @@ def test_the_page_opens_the_latest_saved_scheme_the_same_one_the_menu_lists_firs
         with _open(browser, base, viewport_width=1440) as watched:
             page = watched.page
             _opened(page, LATEST)
-            assert page.locator("#room-Lx").input_value() == "5.6"
+            assert in_step(page, "#room-Lx").input_value() == "5.6"
             assert _menu_order(page) == [LATEST, MIDDLE, OLDEST]
             expect(page.locator("#open-note")).to_have_text("")
             expect(page.locator("#scheme-section")).to_be_visible()
@@ -86,7 +87,7 @@ def test_a_link_opens_the_scheme_it_names_when_it_is_saved(tmp_path: Path, brows
         with _open(browser, f"{base}/?{query}={OLDEST}", viewport_width=1440) as watched:
             page = watched.page
             _opened(page, OLDEST)
-            assert page.locator("#room-Lx").input_value() == "5.2"
+            assert in_step(page, "#room-Lx").input_value() == "5.2"
             expect(page.locator("#open-note")).to_have_text("")
             if query == "zones":
                 expect(page.locator("#zone-page")).to_be_visible()
@@ -131,7 +132,7 @@ def test_an_unreadable_latest_scheme_is_said_and_the_next_one_opens(tmp_path: Pa
             shots = os.environ.get("AOSR_SHOTS")
             if shots:
                 (Path(shots) / "unreadable-latest-note.txt").write_text(text, encoding="utf-8")
-            assert page.locator("#room-Lx").input_value() == "5.4"
+            assert in_step(page, "#room-Lx").input_value() == "5.4"
             assert watched.page_errors == []
 
 
@@ -216,9 +217,9 @@ def test_a_running_calculation_is_picked_up_while_the_latest_scheme_opens(tmp_pa
                 page = watched.page
                 _opened(page, LATEST)
                 page.wait_for_function("() => !document.querySelector('#stop').disabled")
-                expect(page.locator("#run-state")).to_be_visible()
-                expect(page.locator("#run-state")).to_contain_text("busy-room")
-                expect(page.locator("#followed-stop #stop")).to_be_visible()
+                expect(in_step(page, "#run-state")).to_be_visible()
+                expect(in_step(page, "#run-state")).to_contain_text("busy-room")
+                expect(in_step(page, "#followed-stop #stop")).to_be_visible()
                 expect(page.locator("#save-state")).to_have_text("都存好了（還沒算過）")
                 shots = os.environ.get("AOSR_SHOTS")
                 if shots:
@@ -277,7 +278,7 @@ def _facing_y0(scheme: dict[str, object]) -> dict[str, object]:
 
 
 def _pressed(page: Page) -> list[str]:
-    return cast(list[str], page.locator("#elevation-walls button[aria-pressed='true']").evaluate_all(
+    return cast(list[str], in_step(page, "#elevation-walls button[aria-pressed='true']").evaluate_all(
         "buttons => buttons.map(button => button.id.replace('elevation-wall-', ''))"))
 
 
@@ -294,16 +295,16 @@ def test_opening_a_scheme_shows_the_front_wall_first(tmp_path: Path, browser: Br
             page = watched.page
             _opened(page, LATEST)
             assert _pressed(page) == [front]
-            expect(page.locator(f"#elevation-wall-{front} .wall-name")).to_have_text("前牆")
-            expect(page.locator("#elevation-svg")).to_have_attribute("data-wall", front)
-            expect(page.locator("#elevation-size b")).to_have_text("前牆")
+            expect(in_step(page, f"#elevation-wall-{front} .wall-name")).to_have_text("前牆")
+            expect(in_step(page, "#elevation-svg")).to_have_attribute("data-wall", front)
+            expect(in_step(page, "#elevation-size b")).to_have_text("前牆")
             # 換一面看，再打開另一份（前牆在另一面）：又是那一份的前牆。
-            page.locator("#elevation-wall-ceiling").click()
+            in_step(page, "#elevation-wall-ceiling").click()
             open_scheme(page, OLDEST)
             _opened(page, OLDEST)
             turned = "y0" if front == "x0" else "x0"
             assert _pressed(page) == [turned]
-            expect(page.locator(f"#elevation-wall-{turned} .wall-name")).to_have_text("前牆")
+            expect(in_step(page, f"#elevation-wall-{turned} .wall-name")).to_have_text("前牆")
             _assert_quiet(watched)
 
 
@@ -325,12 +326,12 @@ def test_without_a_front_wall_nothing_is_picked_and_a_picked_wall_stays(tmp_path
             page = watched.page
             _opened(page, LATEST)
             assert _pressed(page) == []
-            expect(page.locator("#elevation-size")).to_have_text("選一面牆打開立面圖。")
-            expect(page.locator("#elevation-wall-x0 .wall-name")).to_have_text("x 起點牆")
+            expect(in_step(page, "#elevation-size")).to_have_text("選一面牆打開立面圖。")
+            expect(in_step(page, "#elevation-wall-x0 .wall-name")).to_have_text("x 起點牆")
             open_scheme(page, OLDEST)
             _opened(page, OLDEST)
             assert _pressed(page) == ["x0"]
-            page.locator("#elevation-wall-yL").click()
+            in_step(page, "#elevation-wall-yL").click()
             open_scheme(page, LATEST)
             _opened(page, LATEST)
             assert _pressed(page) == ["yL"]
@@ -387,7 +388,7 @@ def test_the_whole_page_with_a_zoned_scheme_fits_in_two_screens(tmp_path: Path, 
         page.goto(base, wait_until="networkidle")
         _opened(page, "zone-naming-sample")
         page.wait_for_load_state("networkidle")
-        expect(page.locator("#elevation-wall-yL")).to_have_attribute("aria-pressed", "true")
+        expect(in_step(page, "#elevation-wall-yL")).to_have_attribute("aria-pressed", "true")
         assert page.evaluate("[...document.querySelectorAll('details')].filter(node => node.open).length") == 0
         height = page.evaluate("document.documentElement.scrollHeight")
         assert height <= 2 * 900, f"整頁 {height} 像素，{height / 900:.2f} 屏"

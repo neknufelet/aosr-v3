@@ -25,6 +25,7 @@ from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME, write_zone_naming
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _open_scheme, _write, _zones
 from tests.engine.test_gui_zone_modes_browser import PRESET, WALL_FIXED, _first_cut, _modes, _save, _write_room109_design
+from tests.engine._input_step import in_step
 
 LY, LZ = ROOM_109["Ly"], ROOM_109["Lz"]
 SAMPLE = "zone-naming-sample"
@@ -48,8 +49,8 @@ def _settled(page: Page) -> None:
 
 
 def _wall(page: Page, wall: str) -> None:
-    page.locator(f"#elevation-wall-{wall}").click()
-    expect(page.locator(f"#elevation-wall-{wall}")).to_have_attribute("aria-pressed", "true")
+    in_step(page, f"#elevation-wall-{wall}").click()
+    expect(in_step(page, f"#elevation-wall-{wall}")).to_have_attribute("aria-pressed", "true")
     _settled(page)
 
 
@@ -59,7 +60,7 @@ def _stored_zones(tmp_path: Path, wall: str, name: str = "room109") -> list[Doc]
 
 
 def _height(page: Page, selector: str) -> float:
-    box = page.locator(selector).bounding_box()
+    box = in_step(page, selector).bounding_box()
     assert box is not None, selector
     return box["height"]
 
@@ -80,9 +81,9 @@ def test_each_wall_button_says_how_many_zones_that_wall_has(tmp_path: Path, brow
         expected |= {"x0": "整面", "xL": f"門、窗＋{counts['xL'] - 2} 區", "floor": f"地毯＋{counts['floor'] - 1} 區"}
         names = cast(dict[str, str], page.evaluate("structuredClone(wallNames)"))
         for wall in WALLS:
-            button = page.locator(f"#elevation-wall-{wall}")
+            button = in_step(page, f"#elevation-wall-{wall}")
             expect(button.locator(".wall-name")).to_have_text(names[wall])
-            expect(page.locator(f"#elevation-wall-count-{wall}")).to_have_text(expected[wall])
+            expect(in_step(page, f"#elevation-wall-count-{wall}")).to_have_text(expected[wall])
         _assert_quiet(watched)
 
 
@@ -94,21 +95,21 @@ def test_drawing_both_sides_switches_on_and_off_and_the_mirror_line_is_dash_dot(
         page = watched.page
         _open_scheme(page, "room109")
         _wall(page, "x0")
-        expect(page.locator("#elevation-symmetry-title")).to_have_text("兩邊一起畫")
-        on, off = page.locator("#elevation-symmetry-on"), page.locator("#elevation-symmetry-off")
+        expect(in_step(page, "#elevation-symmetry-title")).to_have_text("兩邊一起畫")
+        on, off = in_step(page, "#elevation-symmetry-on"), in_step(page, "#elevation-symmetry-off")
         expect(on).to_have_attribute("aria-pressed", "true")
-        axis = page.locator("#elevation .mirror-axis line")
+        axis = in_step(page, "#elevation .mirror-axis line")
         expect(axis).to_have_count(1)
         assert axis.evaluate("line => getComputedStyle(line).strokeDasharray") == "10px, 4px, 2px, 4px"
-        expect(page.locator("#elevation-axis-words")).to_contain_text("離左牆")
+        expect(in_step(page, "#elevation-axis-words")).to_contain_text("離左牆")
         off.click()
         expect(off).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#elevation .mirror-axis")).to_have_count(0)
-        expect(page.locator("#elevation-axis-words")).to_have_text("")
+        expect(in_step(page, "#elevation .mirror-axis")).to_have_count(0)
+        expect(in_step(page, "#elevation-axis-words")).to_have_text("")
         assert page.evaluate("zoneDesign.left_right_symmetry") == "off"
         on.click()
         expect(on).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#elevation .mirror-axis line")).to_have_count(1)
+        expect(in_step(page, "#elevation .mirror-axis line")).to_have_count(1)
         assert page.evaluate("zoneDesign.left_right_symmetry ?? null") is None
         _assert_quiet(watched)
 
@@ -122,24 +123,24 @@ def test_change_the_original_wall_opens_only_that_walls_form_and_saves(tmp_path:
         _open_scheme(page, "room109")
         _wall(page, "x0")
         kinds = cast(dict[str, dict[str, str]], page.evaluate("structuredClone(inputDefaults.material_form)"))
-        expect(page.locator("#elevation-original")).to_have_text(f"原本的牆：{kinds['constant_impedance']['label']}")
-        expect(page.locator("#wall-original-editor")).to_be_hidden()
+        expect(in_step(page, "#elevation-original")).to_have_text(f"原本的牆：{kinds['constant_impedance']['label']}")
+        expect(in_step(page, "#wall-original-editor")).to_be_hidden()
         open_fact_editor(page, "edit-wall-original")
-        expect(page.locator("#wall-editor-x0")).to_be_visible()
+        expect(in_step(page, "#wall-editor-x0")).to_be_visible()
         for wall in WALLS[1:]:
-            expect(page.locator(f"#wall-editor-{wall}")).to_be_hidden()
+            expect(in_step(page, f"#wall-editor-{wall}")).to_be_hidden()
         expect(page.locator("#material-kind-x0")).to_be_focused()
         # 切到別一面：表單跟著換成那一面（打開的那一塊照開著）。
         _wall(page, "y0")
-        expect(page.locator("#wall-editor-y0")).to_be_visible()
-        expect(page.locator("#wall-editor-x0")).to_be_hidden()
+        expect(in_step(page, "#wall-editor-y0")).to_be_visible()
+        expect(in_step(page, "#wall-editor-x0")).to_be_hidden()
         _wall(page, "x0")
         preset = cast(str, page.evaluate("inputDefaults.construction_presets[0].label"))
         with page.expect_response("**/api/input-edit") as edited:
             page.locator("#material-kind-x0").select_option("assembly")
         assert edited.value.ok, edited.value.text()
         _settled(page)
-        expect(page.locator("#elevation-original")).to_have_text(f"原本的牆：{preset}")
+        expect(in_step(page, "#elevation-original")).to_have_text(f"原本的牆：{preset}")
         with page.expect_response(lambda r: r.url.endswith("/api/schemes/room109") and r.request.method == "PUT") as saved:
             page.locator("#save").click()
         assert saved.value.ok, saved.value.text()
@@ -148,7 +149,7 @@ def test_change_the_original_wall_opens_only_that_walls_form_and_saves(tmp_path:
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
         _open_scheme(page, "room109")
         _wall(page, "x0")
-        expect(page.locator("#elevation-original")).to_have_text(f"原本的牆：{preset}")
+        expect(in_step(page, "#elevation-original")).to_have_text(f"原本的牆：{preset}")
         open_fact_editor(page, "edit-wall-original")
         expect(page.locator("#material-kind-x0")).to_have_value("assembly")
         _assert_quiet(watched)
@@ -188,23 +189,23 @@ def test_clearing_a_wall_comes_back_exactly_with_undo_until_the_next_change(tmp_
         page = watched.page
         _open_scheme(page, "room109")
         _wall(page, "x0")
-        expect(page.locator("#elevation-clear")).to_be_disabled()  # 整面一區：沒有可清的
+        expect(in_step(page, "#elevation-clear")).to_be_disabled()  # 整面一區：沒有可清的
         _first_cut(page, tmp_path)
         _save(page, "room109")
         expect(page.locator("#save-state")).to_have_attribute("data-kind", "saved")
         before = _snapshot(page)
         count = len(_zones(page, "x0"))
         name = cast(str, page.evaluate("wallNames.x0"))
-        clear = page.locator("#elevation-clear")
+        clear = in_step(page, "#elevation-clear")
         expect(clear).to_have_text("清掉這一面的切法")
         _cut_by(page, "#elevation-clear")
         assert [zone["area"] for zone in _zones(page, "x0")] == ["whole_wall"]
         assert _modes(page, "x0") != cast(dict[str, Doc], cast(Doc, before["design"])["zones"])["x0"]
-        expect(page.locator("#elevation-cleared")).to_have_text(f"已清掉{name} {count} 區｜復原")
-        expect(page.locator("#elevation-clear")).to_have_count(0)
+        expect(in_step(page, "#elevation-cleared")).to_have_text(f"已清掉{name} {count} 區｜復原")
+        expect(in_step(page, "#elevation-clear")).to_have_count(0)
         expect(page.locator("#save-state")).to_have_attribute("data-kind", "dirty")
-        page.locator("#elevation-undo-clear").click()
-        expect(page.locator("#elevation-note")).to_have_text(f"復原了：{name}回到清掉前的 {count} 區")
+        in_step(page, "#elevation-undo-clear").click()
+        expect(in_step(page, "#elevation-note")).to_have_text(f"復原了：{name}回到清掉前的 {count} 區")
         _settled(page)
         after = _snapshot(page)
         # 逐項比：六面每一區（位置、材料）、設計設定每一格（每一區的做法、清單、原方案、對稱開關）。
@@ -212,8 +213,8 @@ def test_clearing_a_wall_comes_back_exactly_with_undo_until_the_next_change(tmp_
             assert cast(Doc, after["zones"])[wall] == cast(Doc, before["zones"])[wall], wall
         for key in set(cast(Doc, before["design"])) | set(cast(Doc, after["design"])):
             assert cast(Doc, after["design"]).get(key) == cast(Doc, before["design"]).get(key), key
-        expect(page.locator("#elevation-undo-clear")).to_have_count(0)
-        expect(page.locator("#elevation-clear")).to_be_enabled()
+        expect(in_step(page, "#elevation-undo-clear")).to_have_count(0)
+        expect(in_step(page, "#elevation-clear")).to_be_enabled()
         expect(page.locator("#save-state")).to_have_attribute("data-kind", "dirty")
         # 存下去的也跟清掉前存的那一份一樣。
         saved_design = (tmp_path / "designs" / "room109.json").read_text(encoding="utf-8")
@@ -223,11 +224,11 @@ def test_clearing_a_wall_comes_back_exactly_with_undo_until_the_next_change(tmp_
 
         # 清掉之後先改了別的（主位那一格）：復原就沒了，回到「清掉這一面的切法」。
         _cut_by(page, "#elevation-clear")
-        expect(page.locator("#elevation-undo-clear")).to_be_visible()
+        expect(in_step(page, "#elevation-undo-clear")).to_be_visible()
         primary = reveal(page, "#receiver-main-z")
         primary.fill(str(float(primary.input_value()) + 0.05))
-        expect(page.locator("#elevation-undo-clear")).to_have_count(0)
-        expect(page.locator("#elevation-clear")).to_be_visible()
+        expect(in_step(page, "#elevation-undo-clear")).to_have_count(0)
+        expect(in_step(page, "#elevation-clear")).to_be_visible()
         _assert_quiet(watched)
 
 
@@ -241,19 +242,19 @@ def test_the_list_counts_the_zones_and_each_goto_opens_that_zone(tmp_path: Path,
         _open_scheme(page, "room109")
         _wall(page, "x0")
         name = cast(str, page.evaluate("wallNames.x0"))
-        expect(page.locator("#elevation-list-title")).to_have_text(f"{name}整面一區")
-        expect(page.locator("#elevation-wall-count-x0")).to_have_text("整面")
+        expect(in_step(page, "#elevation-list-title")).to_have_text(f"{name}整面一區")
+        expect(in_step(page, "#elevation-wall-count-x0")).to_have_text("整面")
         _first_cut(page, tmp_path)
         keys = [str(zone["id"]) for zone in _zones(page, "x0")]
-        expect(page.locator("#elevation-list-title")).to_have_text(f"{name}這 {len(keys)} 區")
-        expect(page.locator("#elevation-wall-count-x0")).to_have_text(f"{len(keys)} 區")  # 切了，牆名鈕上的區數跟著變
-        expect(page.locator("#elevation-list-zones .zone-item")).to_have_count(len(keys))
+        expect(in_step(page, "#elevation-list-title")).to_have_text(f"{name}這 {len(keys)} 區")
+        expect(in_step(page, "#elevation-wall-count-x0")).to_have_text(f"{len(keys)} 區")  # 切了，牆名鈕上的區數跟著變
+        expect(in_step(page, "#elevation-list-zones .zone-item")).to_have_count(len(keys))
         for key in keys:
-            expect(page.locator(f"#zone-goto-x0-{key}")).to_have_count(1)
-            expect(page.locator(f"#elevation-panel #elevation-list #wall-zone-x0-{key} #zone-goto-x0-{key}")).to_have_count(1)
-            expect(page.locator(f"#zone-goto-x0-{key}")).to_have_text("改這一區 ▸")
+            expect(in_step(page, f"#zone-goto-x0-{key}")).to_have_count(1)
+            expect(in_step(page, f"#elevation-panel #elevation-list #wall-zone-x0-{key} #zone-goto-x0-{key}")).to_have_count(1)
+            expect(in_step(page, f"#zone-goto-x0-{key}")).to_have_text("改這一區 ▸")
         expect(page.locator("#zone-table-fold")).to_have_count(0)  # 舊做法表整張拆了（#1265 單元 3 之二第二趟），鈕只在右欄
-        page.locator("#zone-goto-x0-auto1").click()
+        in_step(page, "#zone-goto-x0-auto1").click()
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/auto1")
         _assert_quiet(watched)
 
@@ -275,15 +276,15 @@ def test_the_list_puts_each_zone_in_its_group_with_words_from_the_data(tmp_path:
         _open_scheme(page, "room109")
         _wall(page, "x0")
         _first_cut(page, tmp_path)
-        order = [cast(str, block.get_attribute("id")) for block in page.locator("#elevation-list-zones > .zone-group").all()]
+        order = [cast(str, block.get_attribute("id")) for block in in_step(page, "#elevation-list-zones > .zone-group").all()]
         assert order == ["wall-zones-search", "wall-zones-fixed", "wall-zones-still"]
         key = GROUPS[group]
-        block = page.locator(f"#wall-zones-{group}")
+        block = in_step(page, f"#wall-zones-{group}")
         expect(block.locator(".zone-item")).to_have_count(1)
         row = block.locator(f"#wall-zone-x0-{key}")
         words = cast(dict[str, str], page.evaluate("structuredClone(ZONE_MODE_WORDS)"))
         expect(row.locator(".tag")).to_have_text({"search": words["search"], "fixed": words["fixed"], "still": "保留原樣"}[group])
-        badge = page.locator(f"#elevation .zone-number[data-zone-key={key}]")
+        badge = in_step(page, f"#elevation .zone-number[data-zone-key={key}]")
         expect(row.locator(".zone-num")).to_have_text(cast(str, badge.get_attribute("data-number")))
         expect(row.locator(f"#wall-zone-name-x0-{key}")).to_have_text(
             cast(str, page.evaluate("key => zoneLabels('x0').get(key).name", key)))
@@ -318,24 +319,24 @@ def test_the_numbers_fold_matches_the_drawing(tmp_path: Path, browser: Browser) 
         _settled(page)
         for wall in ("yL", "xL"):
             _wall(page, wall)
-            fold = page.locator("#zone-numbers-fold")
+            fold = in_step(page, "#zone-numbers-fold")
             assert fold.evaluate("fold => fold.open") is False
             table = page.locator(f"#zoned-list-{wall}")
             expect(table).to_be_hidden()
             open_fold(page, "zone-numbers-fold")
             zones = _sample_zones(wall)
             expect(table.locator("tr")).to_have_count(len(zones) + 1)
-            frame = cast(dict[str, float], page.locator("#elevation-frame").evaluate(
+            frame = cast(dict[str, float], in_step(page, "#elevation-frame").evaluate(
                 "rect => ({x: rect.x.baseVal.value, y: rect.y.baseVal.value, w: rect.width.baseVal.value, h: rect.height.baseVal.value})"))
             width = cast(float, page.evaluate("wall => elevationGeometry.wallSize(wall)[0]", wall))
             per = width / frame["w"]
             for zone in zones:
                 key = cast(str, zone["id"])
                 cells = page.locator(f"#zone-size-{wall}-{key} td").all_inner_texts()
-                number = page.locator(f"#wall-zone-{wall}-{key} .zone-num").inner_text()
-                label = page.locator(f"#wall-zone-name-{wall}-{key}").inner_text()
+                number = in_step(page, f"#wall-zone-{wall}-{key} .zone-num").inner_text()
+                label = in_step(page, f"#wall-zone-name-{wall}-{key}").inner_text()
                 assert cells[0] == f"{chr(0x2460 + int(number) - 1)} {label}", cells
-                box = cast(dict[str, float], page.locator(f"#elevation [data-zone-id={key}] > rect").evaluate(
+                box = cast(dict[str, float], in_step(page, f"#elevation [data-zone-id={key}] > rect").evaluate(
                     "rect => ({x: rect.x.baseVal.value, y: rect.y.baseVal.value, w: rect.width.baseVal.value, h: rect.height.baseVal.value})"))
                 left, bottom = (box["x"] - frame["x"]) * per, (frame["y"] + frame["h"] - box["y"] - box["h"]) * per
                 size = [float(part) for part in cells[3].split(" × ")]
@@ -361,7 +362,7 @@ def test_dragging_a_box_shows_the_snap_and_smallest_side_beside_it_until_release
         spec = cast(Doc, page.evaluate("inputDefaults.zone_cut"))
         said = (f"框邊吸附 {round(cast(float, spec['snap_m']) * 100)} 公分格，"
                 f"最小邊 {round(cast(float, spec['min_side_m']) * 100)} 公分")
-        hint, preview = page.locator("#elevation .zone-preview-hint"), page.locator("#elevation .zone-preview")
+        hint, preview = in_step(page, "#elevation .zone-preview-hint"), in_step(page, "#elevation .zone-preview")
 
         def during() -> None:
             expect(hint).to_have_text(said)
@@ -435,7 +436,7 @@ def test_whole_wall_fitted_preset_shows_low_frequency_limit(tmp_path: Path, brow
         open_fact_editor(page, "edit-wall-original")
         _filled(page, "#material-kind-x0", "assembly")
         _filled(page, "#preset-x0", FITTED_VPR_IDS[0])
-        warning = page.locator("#wall-original-editor").get_by_text(str(words()["band_words"]), exact=False)
+        warning = in_step(page, "#wall-original-editor").get_by_text(str(words()["band_words"]), exact=False)
         expect(warning).to_be_visible()
         _filled(page, "#preset-x0", "glass_wool_48k_50mm")
         expect(warning).to_have_count(0)

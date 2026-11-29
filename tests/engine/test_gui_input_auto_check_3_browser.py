@@ -24,6 +24,7 @@ from tests.engine.test_gui_input_auto_check_browser import (
     ROOM, _commit, _hold, _let_go, _opened, _quiet_but_refused, _room, _seen)
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_elevation_browser import _write
+from tests.engine._input_step import in_step
 
 SETTLED = "!inputBusy && document.getElementById('check-state').dataset.kind !== 'pending'"
 
@@ -68,8 +69,8 @@ def _ceiling_room(tmp_path: Path, thickness: float) -> None:
 
 
 def _ceiling_form(page: Page) -> None:
-    page.locator("#elevation-wall-ceiling").click()
-    page.locator("#edit-wall-original").click()
+    in_step(page, "#elevation-wall-ceiling").click()
+    in_step(page, "#edit-wall-original").click()
 
 
 def test_a_wall_form_edit_past_the_depth_limit_turns_the_top_bar_red_and_holds_back_search(tmp_path: Path,
@@ -86,7 +87,7 @@ def test_a_wall_form_edit_past_the_depth_limit_turns_the_top_bar_red_and_holds_b
         _commit(page, "#layer-ceiling-0-thickness_m", "0.26")
         page.wait_for_function(SETTLED)
         expect(page.locator("#check-state")).to_have_text("檢查沒過：1 條超過限制")
-        expect(page.locator("#zone-to-search")).to_be_disabled()
+        expect(in_step(page, "#zone-to-search")).to_be_disabled()
         assert asked, "改厚度沒有重問限制"
         asked.clear()
         _commit(page, "#layer-ceiling-0-flow_resistivity_pa_s_m2", "15500")
@@ -103,12 +104,12 @@ def test_a_wall_form_edit_back_under_the_depth_limit_clears_the_red(tmp_path: Pa
         page = watched.page
         _opened(page)
         expect(page.locator("#check-state")).to_have_text("檢查沒過：1 條超過限制")
-        expect(page.locator("#zone-to-search")).to_be_disabled()
+        expect(in_step(page, "#zone-to-search")).to_be_disabled()
         _ceiling_form(page)
         _commit(page, "#layer-ceiling-0-thickness_m", "0.12")
         page.wait_for_function(SETTLED)
         expect(page.locator("#check-state")).to_have_text("檢查通過")
-        expect(page.locator("#zone-to-search")).to_be_enabled()
+        expect(in_step(page, "#zone-to-search")).to_be_enabled()
         _quiet_but_refused(watched)
 
 
@@ -146,8 +147,8 @@ def test_two_size_edits_whose_resizes_finish_out_of_order_never_leave_the_top_ba
 
 def _perforated(page: Page) -> None:
     """前牆換成材料構造、套一個有穿孔板的預設（孔排法那一格是一般下拉、沒有自己的交接）。"""
-    page.locator("#elevation-wall-x0").click()
-    page.locator("#edit-wall-original").click()
+    in_step(page, "#elevation-wall-x0").click()
+    in_step(page, "#edit-wall-original").click()
     page.locator("#material-kind-x0").select_option("assembly")
     page.wait_for_function(SETTLED)
     presets = cast(list[dict[str, object]], page.evaluate(
@@ -167,7 +168,7 @@ def test_wall_form_dropdowns_text_boxes_and_measured_rows_check_but_an_unapplied
         _opened(page)
         _perforated(page)
         plans, check = _requests(page, "/api/plan"), page.locator("#check-state")
-        hole = page.locator("#wall-editor-x0 select[data-layer-field='hole_pattern']")
+        hole = in_step(page, "#wall-editor-x0 select[data-layer-field='hole_pattern']")
         restore = hole.input_value()
         hole.select_option("")
         page.wait_for_function(SETTLED)
@@ -216,11 +217,14 @@ def test_both_bottom_buttons_stop_at_the_plan_when_its_check_cannot_reach_the_se
         sent = _sent(page)
         page.route("**/api/plan", lambda route: route.abort())
         for button in ("#calculate", "#zone-to-search"):
+            in_step(page, button)  # 頁底兩顆住在 03 貼什麼（#1342）
             _bottom(page)
             expect(page.locator("#plan-xy")).not_to_be_in_viewport()
             page.locator(button).click()
             page.wait_for_function(FOCUSED, arg="check-plan")
             expect(page.locator("#check-state")).to_have_text("檢查沒過：平面圖沒檢查成")
+            # 平面圖住在 01 房間：頁面自己換回 01 再捲過去（考卷不替它換）。
+            expect(page.locator("body")).to_have_attribute("data-step", "01")
             expect(page.locator("#plan-xy")).to_be_in_viewport()
             page.wait_for_function("!inputBusy")
         assert sent == []
@@ -239,20 +243,20 @@ def test_a_stop_at_the_problem_that_comes_back_late_leaves_alone_a_user_who_alre
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "problem")
         _bottom(page)
         limits = _hold(page, "**/api/zone-limits")
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
         _seen(page, limits, "限制判決")
         page.wait_for_function("!inputBusy")
         _commit(page, "#speaker-left-x", "1.2")
-        page.locator("#room-Lz").focus()
-        # 焦點留在房間高那一格、畫面捲到頁底（使用者接著往下看）：判決回來不准捲回第 1 段。
-        _bottom(page)
-        expect(page.locator("#plan-xy")).not_to_be_in_viewport()
+        in_step(page, "#room-Lz").focus()
+        # 焦點留在房間高那一格（#1342 起在 01 房間，整步一屏放得下）：判決回來不准換步、不准捲、不搶焦點。
+        page.evaluate("window.scrollTo(0, 40)")
+        where = page.evaluate("window.scrollY")
         _let_go(page, "**/api/zone-limits", limits)
         page.wait_for_function(SETTLED)
         page.wait_for_timeout(300)
         expect(page.locator("#check-state")).to_have_text("檢查通過")
         assert page.evaluate("document.activeElement?.id") == "room-Lz"
-        expect(page.locator("#plan-xy")).not_to_be_in_viewport()
+        assert page.evaluate("[document.body.dataset.step, window.scrollY]") == ["01", where]
         _quiet_but_refused(watched)
 
 
@@ -284,7 +288,7 @@ def test_the_focus_falls_back_to_the_whole_sentence_when_its_button_is_not_there
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "problem")
         _bottom(page)
         limits = _hold(page, "**/api/zone-limits")
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
         _seen(page, limits, "限制判決")
         page.wait_for_function("!inputBusy")
         plans = _hold(page, "**/api/plan")
@@ -309,7 +313,7 @@ def test_a_button_that_checks_the_plan_itself_is_not_followed_by_a_second_check_
         page = watched.page
         _opened(page)
         plans = _requests(page, "/api/plan")
-        page.locator("#room-Lx").fill("6.6")
+        in_step(page, "#room-Lx").fill("6.6")
         page.locator("#save").click()
         page.wait_for_function(SETTLED)
         page.wait_for_load_state("networkidle")

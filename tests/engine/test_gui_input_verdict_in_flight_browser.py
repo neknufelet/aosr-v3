@@ -19,7 +19,7 @@ from tests.engine._construction_cases import construction
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine._zone_panel_steps import choose_fixed, open_alone
-from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
+from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_input_wall_list_browser import WALL, WOOL, _box, _pair_room
 from tests.engine.test_gui_zone_choices_browser import _sample_library
@@ -28,6 +28,7 @@ from tests.engine.test_gui_zone_limits_browser import _deep_user_library
 from tests.engine.test_gui_zone_modes_browser import _write_room109_design
 from tests.engine.test_gui_zone_panel_show_all_browser import CEILING
 from tests.engine._input_page_steps import limits_all_clear, recheck
+from tests.engine._input_step import in_step
 
 Doc = dict[str, object]
 
@@ -42,7 +43,7 @@ def _verdict_shown(page: Page) -> None:
 
 def _in_flight_words(page: Page, wall: str) -> list[str]:
     """判決還在路上時右欄這一面每一區那一句：不准寫上一版判決的上限、配對（第 1、3 條同一個訊號），只寫還在核對。"""
-    rows = page.locator(f"#elevation-list-zones .zone-item[data-zone^='{wall}/'] .what")
+    rows = in_step(page, f"#elevation-list-zones .zone-item[data-zone^='{wall}/'] .what")
     expect(rows.first).to_be_visible()
     texts = rows.all_inner_texts()
     for text in texts:
@@ -82,8 +83,8 @@ def test_drawing_a_box_on_a_paired_wall_runs_to_the_end(tmp_path: Path, browser:
         page = watched.page
         _open_scheme(page, "room109")
         _verdict_shown(page)
-        page.locator("#elevation-wall-y0").click()
-        expect(page.locator("#wall-zone-what-y0-whole_wall")).to_contain_text("和右牆整面一對")
+        in_step(page, "#elevation-wall-y0").click()
+        expect(in_step(page, "#wall-zone-what-y0-whole_wall")).to_contain_text("和右牆整面一對")
         before = cast(int, page.evaluate("zoneLimitsGeneration"))
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
@@ -97,8 +98,8 @@ def test_drawing_a_box_on_a_paired_wall_runs_to_the_end(tmp_path: Path, browser:
         _ran_to_the_end(page)
         assert cast(int, page.evaluate("zoneLimitsGeneration")) > before
         assert len(cast(list[object], page.evaluate("scheme.scene.surface_zones_by_wall.y0"))) > 1
-        expect(page.locator("#elevation-undo-clear")).to_have_count(0)
-        expect(page.locator("#elevation-clear")).to_be_enabled()
+        expect(in_step(page, "#elevation-undo-clear")).to_have_count(0)
+        expect(in_step(page, "#elevation-clear")).to_be_enabled()
         _assert_quiet(watched)
 
 
@@ -110,12 +111,12 @@ def test_clearing_a_paired_wall_runs_to_the_end_and_offers_undo(tmp_path: Path, 
         page = watched.page
         _open_scheme(page, "room109")
         _verdict_shown(page)
-        page.locator("#elevation-wall-x0").click()
-        expect(page.locator("#wall-zone-what-x0-auto1")).to_contain_text("一對")
+        in_step(page, "#elevation-wall-x0").click()
+        expect(in_step(page, "#wall-zone-what-x0-auto1")).to_contain_text("一對")
         _cut_by(page, "#elevation-clear")
         _ran_to_the_end(page)
-        expect(page.locator("#elevation-undo-clear")).to_be_visible()
-        expect(page.locator("#elevation-cleared")).to_contain_text("已清掉前牆 9 區")
+        expect(in_step(page, "#elevation-undo-clear")).to_be_visible()
+        expect(in_step(page, "#elevation-cleared")).to_contain_text("已清掉前牆 9 區")
         _assert_quiet(watched)
 
 
@@ -127,14 +128,14 @@ def test_undoing_a_clear_on_a_paired_wall_runs_to_the_end(tmp_path: Path, browse
         page = watched.page
         _open_scheme(page, "room109")
         _verdict_shown(page)
-        page.locator("#elevation-wall-y0").click()
+        in_step(page, "#elevation-wall-y0").click()
         _cut_by(page, "#elevation-clear")
         _settled(page)
         _verdict_shown(page)
-        expect(page.locator("#wall-zone-what-y0-whole_wall")).to_contain_text("和右牆整面一對")
+        expect(in_step(page, "#wall-zone-what-y0-whole_wall")).to_contain_text("和右牆整面一對")
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
-        page.locator("#elevation-undo-clear").click()
+        in_step(page, "#elevation-undo-clear").click()
         _settled(page)
         assert held, "限制檢查應該還在路上"
         words = _in_flight_words(page, "y0")
@@ -142,7 +143,7 @@ def test_undoing_a_clear_on_a_paired_wall_runs_to_the_end(tmp_path: Path, browse
         _release(held)
         page.unroute("**/api/zone-limits")
         _ran_to_the_end(page)
-        expect(page.locator("#elevation-note")).to_contain_text("復原了：左牆回到清掉前的 2 區")
+        expect(in_step(page, "#elevation-note")).to_contain_text("復原了：左牆回到清掉前的 2 區")
         assert [zone["id"] for zone in cast(list[Doc], page.evaluate("scheme.scene.surface_zones_by_wall.y0"))] == ["z1", "auto1"]
         _assert_quiet(watched)
 
@@ -156,7 +157,7 @@ def test_blanking_the_height_while_a_clear_is_being_checked_never_puts_the_clear
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, ROOM_109["Ly"], ROOM_109["Lz"], (0.3, 0.3), (1.3, 1.3))
         _settled(page)
         page.route("**/api/plan", lambda route: held_plan.append(route))
@@ -169,23 +170,23 @@ def test_blanking_the_height_while_a_clear_is_being_checked_never_puts_the_clear
             page.wait_for_timeout(25)
         assert held_plan, "圖面檢查應該還在路上"
         # 審查設計洞 1：切完那一刻就畫「已清掉…｜復原」，不等圖面檢查回來（檢查丟錯也看得到復原）。
-        expect(page.locator("#elevation-undo-clear")).to_be_visible()
-        page.locator("#room-Lz").click()
+        expect(in_step(page, "#elevation-undo-clear")).to_be_visible()
+        in_step(page, "#room-Lz").click()
         page.keyboard.press("Control+A")
         page.keyboard.press("Backspace")
-        expect(page.locator("#elevation-size")).to_have_text("先把房間的長、寬、高都填好正數，才畫得出這一面。")
+        expect(in_step(page, "#elevation-size")).to_have_text("先把房間的長、寬、高都填好正數，才畫得出這一面。")
         page.evaluate("() => { window.planBefore = shownPlan; }")
         _release(held_plan)
         page.unroute("**/api/plan")
         # 檢查回來那一刻（shownPlan 換成這一次的）之後同一串就輪到清掉鈕那一段重畫；換了就表示那一段已經跑完。
         page.wait_for_function("shownPlan !== window.planBefore")
-        expect(page.locator("#elevation-clear-slot button")).to_have_count(0)
-        expect(page.locator("#elevation-size")).to_have_text("先把房間的長、寬、高都填好正數，才畫得出這一面。")
+        expect(in_step(page, "#elevation-clear-slot button")).to_have_count(0)
+        expect(in_step(page, "#elevation-size")).to_have_text("先把房間的長、寬、高都填好正數，才畫得出這一面。")
         _release(held_limits)
         page.unroute("**/api/zone-limits")
         _settled(page)
-        expect(page.locator("#elevation-clear-slot button")).to_have_count(0)
-        _assert_quiet(watched)
+        expect(in_step(page, "#elevation-clear-slot button")).to_have_count(0)
+        _assert_quiet_but_plan_refused(watched)  # 從 01 換回 03 時離開那一格（#1342），高空著的那次檢查照規則回 422
 
 
 def _hold_limits_and_apply(page: Page, wall: str, key: str, mode: str, material: str | None = None) -> list[Route]:
@@ -214,10 +215,10 @@ def test_keep_to_search_says_the_cap_is_being_checked_not_that_there_is_none(tmp
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _verdict_shown(page)
         held = _hold_limits_and_apply(page, "x0", "whole_wall", "search")
-        what = page.locator("#wall-zone-what-x0-whole_wall")
+        what = in_step(page, "#wall-zone-what-x0-whole_wall")
         expect(what).to_contain_text("總厚度上限還在核對")
         expect(what).not_to_contain_text("沒給上限")
         _release(held)
@@ -236,17 +237,17 @@ def test_search_to_fixed_drops_the_group_caps_before_the_verdict_comes_back(tmp_
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _verdict_shown(page)
-        expect(page.locator("#wall-zone-depths-x0-whole_wall")).to_have_count(1)
+        expect(in_step(page, "#wall-zone-depths-x0-whole_wall")).to_have_count(1)
         held = _hold_limits_and_apply(page, "x0", "whole_wall", "fixed", "glass_wool_48k_50mm")
-        expect(page.locator("#wall-zone-x0-whole_wall .tag")).to_have_text("指定貼一種")
-        expect(page.locator("#wall-zone-depths-x0-whole_wall")).to_have_count(0)
+        expect(in_step(page, "#wall-zone-x0-whole_wall .tag")).to_have_text("指定貼一種")
+        expect(in_step(page, "#wall-zone-depths-x0-whole_wall")).to_have_count(0)
         expect(page.locator("[id^=depth-target-x0-whole_wall-], #depth-cap-x0-whole_wall")).to_have_count(0)
         _release(held)
         page.unroute("**/api/zone-limits")
         _verdict_shown(page)
-        expect(page.locator("#wall-zone-depths-x0-whole_wall")).to_have_count(0)
+        expect(in_step(page, "#wall-zone-depths-x0-whole_wall")).to_have_count(0)
         _assert_quiet(watched)
 
 
@@ -259,11 +260,11 @@ def test_a_new_deepest_on_a_search_zone_says_checking_until_the_verdict_comes_ba
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _verdict_shown(page)
-        what = page.locator("#wall-zone-what-x0-whole_wall")
+        what = in_step(page, "#wall-zone-what-x0-whole_wall")
         expect(what).to_contain_text("總厚度最多 15 公分（這一塊）")
-        depths = page.locator("#wall-zone-depths-x0-whole_wall")
+        depths = in_step(page, "#wall-zone-depths-x0-whole_wall")
         expect(depths).to_have_count(1)  # 上一版判決寫了逐組上限（審查建議這一題順手釘住逐組上限那一道）
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
@@ -295,7 +296,7 @@ def test_a_new_deepest_on_a_search_zone_drops_the_group_caps_until_the_verdict_c
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _verdict_shown(page)
         cap = page.locator("#depth-cap-x0-whole_wall")
         expect(cap).to_have_text("個案上限 0.06 公尺（這一塊）；每一組跟自己的上限取較嚴：")
@@ -309,13 +310,13 @@ def test_a_new_deepest_on_a_search_zone_drops_the_group_caps_until_the_verdict_c
             return !zones.inert && !inputBusy && !(Number(zones.dataset.changing) > 0) && zoneLimitsReceived !== zoneLimitsGeneration; }""")
         page.locator("#zone-page-close").click()
         assert held, "限制檢查應該還在路上"
-        expect(page.locator("#wall-zone-x0-whole_wall .tag")).to_have_text("由程式最佳化")
-        expect(page.locator("#wall-zone-depths-x0-whole_wall")).to_have_count(0)
+        expect(in_step(page, "#wall-zone-x0-whole_wall .tag")).to_have_text("由程式最佳化")
+        expect(in_step(page, "#wall-zone-depths-x0-whole_wall")).to_have_count(0)
         expect(page.locator("[id^=depth-target-x0-whole_wall-], #depth-cap-x0-whole_wall")).to_have_count(0)
         _release(held)
         page.unroute("**/api/zone-limits")
         _verdict_shown(page)
-        expect(page.locator("#wall-zone-depths-x0-whole_wall")).to_have_count(1)
+        expect(in_step(page, "#wall-zone-depths-x0-whole_wall")).to_have_count(1)
         expect(cap).to_have_text("個案上限 0.05 公尺（這一塊）；每一組跟自己的上限取較嚴：")
         _assert_quiet(watched)
 
@@ -339,11 +340,11 @@ def test_a_construction_put_back_by_a_new_method_is_not_named_until_the_verdict_
         page = watched.page
         assert page.request.put(f"{base}/api/materials/table_sample", data=construction("rigid", id="table_sample")).ok
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-ceiling").click()
+        in_step(page, "#elevation-wall-ceiling").click()
         _verdict_shown(page)
         choose_fixed(page, "ceiling", "whole_wall", "table_sample")
         _verdict_shown(page)
-        what = page.locator("#wall-zone-what-ceiling-whole_wall")
+        what = in_step(page, "#wall-zone-what-ceiling-whole_wall")
         held = _hold_limits_and_apply(page, "ceiling", "whole_wall", "search")
         expect(what).to_contain_text("總厚度上限還在核對")
         expect(what).not_to_contain_text("天花自編樣品")
@@ -361,14 +362,14 @@ def test_turning_symmetry_on_does_not_blame_the_seat_before_the_verdict_comes_ba
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _verdict_shown(page)
         _drag(page, 4.0, 2.8, (0.3, 0.3), (1.3, 1.3))
         _ran_to_the_end(page)
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
-        page.locator("#elevation-symmetry-on").click()
-        expect(page.locator("#elevation-axis-words")).to_have_text("正在確認鏡子在哪…")
+        in_step(page, "#elevation-symmetry-on").click()
+        expect(in_step(page, "#elevation-axis-words")).to_have_text("正在確認鏡子在哪…")
         status = page.locator(".elevation-pair-status")
         expect(status).to_have_text("")
         assert held, "限制檢查應該還在路上"
@@ -387,13 +388,13 @@ def test_a_room_resize_does_not_reuse_the_verdict_while_the_new_one_is_on_its_wa
         page = watched.page
         _open_scheme(page, "room109")
         _verdict_shown(page)
-        page.locator("#elevation-wall-y0").click()
-        what = page.locator("#wall-zone-what-y0-whole_wall")
+        in_step(page, "#elevation-wall-y0").click()
+        what = in_step(page, "#wall-zone-what-y0-whole_wall")
         expect(what).to_contain_text("和右牆整面一對")
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
-        page.locator("#room-Lx").fill("6.2")
-        page.locator("#room-Lx").press("Tab")
+        in_step(page, "#room-Lx").fill("6.2")
+        in_step(page, "#room-Lx").press("Tab")
         page.wait_for_function("!document.getElementById('elevation-list').inert && !window.pendingRoomResize()")
         page.wait_for_function("zoneLimitsReceived !== zoneLimitsGeneration")
         assert held, "限制檢查應該還在路上"
@@ -431,8 +432,8 @@ def test_opening_another_scheme_never_pairs_its_zones_with_the_last_schemes_verd
         page = watched.page
         _open_scheme(page, "room109")
         _verdict_shown(page)
-        page.locator("#elevation-wall-y0").click()
-        expect(page.locator("#wall-zone-what-y0-whole_wall")).to_contain_text("和右牆整面一對")
+        in_step(page, "#elevation-wall-y0").click()
+        expect(in_step(page, "#wall-zone-what-y0-whole_wall")).to_contain_text("和右牆整面一對")
         page.evaluate(_RECORD_PAIR_MARKS)
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
@@ -443,12 +444,12 @@ def test_opening_another_scheme_never_pairs_its_zones_with_the_last_schemes_verd
         assert any(entry["id"] == "plain109" for entry in seen), seen
         assert [entry for entry in seen if entry["id"] == "plain109" and entry["marks"]] == [], seen
         # 打開時第 2 段換到那一份的前牆（#1265 單元 5c）：點回左牆再看右欄那一區。
-        page.locator("#elevation-wall-y0").click()
-        expect(page.locator("#wall-zone-what-y0-whole_wall")).not_to_contain_text("一對")
+        in_step(page, "#elevation-wall-y0").click()
+        expect(in_step(page, "#wall-zone-what-y0-whole_wall")).not_to_contain_text("一對")
         _release(held)
         page.unroute("**/api/zone-limits")
         _verdict_shown(page)
-        expect(page.locator("#wall-zone-what-y0-whole_wall")).not_to_contain_text("一對")
+        expect(in_step(page, "#wall-zone-what-y0-whole_wall")).not_to_contain_text("一對")
         _assert_quiet(watched)
 
 
@@ -459,14 +460,14 @@ def test_the_mirror_sentence_says_not_confirmed_when_the_check_fails_not_still_c
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _verdict_shown(page)
-        words = page.locator("#elevation-axis-words")
+        words = in_step(page, "#elevation-axis-words")
         expect(words).to_contain_text("鏡子：喇叭中線")
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
-        page.locator("#elevation-symmetry-off").click()
-        page.locator("#elevation-symmetry-on").click()
+        in_step(page, "#elevation-symmetry-off").click()
+        in_step(page, "#elevation-symmetry-on").click()
         expect(words).to_have_text("正在確認鏡子在哪…")
         assert held, "限制檢查應該還在路上"
         for route in held:  # 先斷再 unroute（unroute 會把還扣著的放掉）；關掉那一下問的那一次已經被蓋掉、頁面自己放棄了，不用再斷
@@ -482,8 +483,8 @@ def test_the_mirror_sentence_says_not_confirmed_when_the_check_fails_not_still_c
         # 那一句只看「有判決、不是 checked」會活下來，這一段釘住 zoneLimitsFresh 那一道）。
         held.clear()
         page.route("**/api/zone-limits", lambda route: held.append(route))
-        page.locator("#elevation-symmetry-off").click()
-        page.locator("#elevation-symmetry-on").click()
+        in_step(page, "#elevation-symmetry-off").click()
+        in_step(page, "#elevation-symmetry-on").click()
         expect(words).to_have_text("正在確認鏡子在哪…")
         assert held, "限制檢查應該還在路上"
         _release(held)
@@ -515,10 +516,10 @@ def test_a_running_scheme_whose_progress_cannot_be_read_still_gets_its_limits_ch
         _verdict_shown(page)
         assert asked, "打開之後應該問過限制"
         expect(page.locator("#messages")).to_contain_text("考卷編的：讀不到進度")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         limits_all_clear(page)
-        expect(page.locator("#elevation-axis-words")).to_contain_text("鏡子：喇叭中線")
-        expect(page.locator("#wall-zone-what-x0-whole_wall")).not_to_contain_text("總厚度上限還在核對")
+        expect(in_step(page, "#elevation-axis-words")).to_contain_text("鏡子：喇叭中線")
+        expect(in_step(page, "#wall-zone-what-x0-whole_wall")).not_to_contain_text("總厚度上限還在核對")
         expect(page.locator("#messages")).to_contain_text("考卷編的：讀不到進度")
 
 
@@ -529,9 +530,9 @@ def test_the_mirror_sentence_says_checking_again_while_a_retry_after_a_failure_i
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _verdict_shown(page)
-        words = page.locator("#elevation-axis-words")
+        words = in_step(page, "#elevation-axis-words")
         page.route("**/api/zone-limits", lambda route: route.abort())
         recheck(page)
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration && zoneLimits.status === 'error'")
@@ -557,15 +558,15 @@ def test_the_mirror_sentence_asks_for_the_room_size_when_the_height_is_blanked_n
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _verdict_shown(page)
-        words = page.locator("#elevation-axis-words")
+        words = in_step(page, "#elevation-axis-words")
         expect(words).to_contain_text("鏡子：喇叭中線")
         held: list[Route] = []
         page.route("**/api/input-preview", lambda route: held.append(route))
         asked: list[str] = []
         page.on("request", lambda request: asked.append(request.url) if request.url.endswith("/api/zone-limits") else None)
-        height = page.locator("#room-Lz")
+        height = in_step(page, "#room-Lz")
         typed = height.input_value()
         height.fill("")
         expect(words).to_have_text("先把房間的長、寬、高都填好正數，才算得出鏡子在哪")
@@ -594,20 +595,20 @@ def test_a_cut_that_throws_after_rewriting_the_zones_leaves_no_stale_pairing(tmp
         page = watched.page
         _open_scheme(page, "room109")
         _verdict_shown(page)
-        page.locator("#elevation-wall-x0").click()
-        expect(page.locator("#wall-zone-what-x0-auto1")).to_contain_text("一對")
+        in_step(page, "#elevation-wall-x0").click()
+        expect(in_step(page, "#wall-zone-what-x0-auto1")).to_contain_text("一對")
         page.route("**/api/zone-cut", _with_an_extra_message)
-        page.locator("#elevation-clear").click()
+        in_step(page, "#elevation-clear").click()
         _settled(page)
         assert cast(list[Doc], page.evaluate("structuredClone(scheme.scene.surface_zones_by_wall.x0)"))[0]["area"] == "whole_wall"
         assert page.evaluate("zoneLimitsFresh()") is False
-        page.locator("#elevation-wall-x0").click()
-        expect(page.locator("#wall-zone-what-x0-whole_wall")).to_be_visible()
+        in_step(page, "#elevation-wall-x0").click()
+        expect(in_step(page, "#wall-zone-what-x0-whole_wall")).to_be_visible()
         assert watched.page_errors == []
         page.unroute("**/api/zone-cut")
         recheck(page)
         _verdict_shown(page)
-        expect(page.locator("#elevation-list-zones .zone-item")).to_have_count(1)
+        expect(in_step(page, "#elevation-list-zones .zone-item")).to_have_count(1)
         assert watched.page_errors == []
 
 

@@ -20,6 +20,7 @@ from tests.engine._zone_panel_steps import choose_mode, edit_depth, open_panel
 from tests.engine.test_gui_browser import Watched, _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _write
+from tests.engine._input_step import in_step, show_step
 
 ROOM = "check-room"
 LY, LZ = ROOM_109["Ly"], ROOM_109["Lz"]
@@ -139,15 +140,15 @@ def test_every_edit_checks_by_itself_without_pressing_anything(tmp_path: Path, b
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _checks_by_itself(page, lambda: _commit(page, "#room-Lz", "3.05"))
         _checks_by_itself(page, lambda: _commit(page, "#speaker-left-x", "1.2"))
         _checks_by_itself(page, lambda: _commit(page, "#receiver-main-y", "2.2"))
         _checks_by_itself(page, lambda: _drag(page, LY, LZ, (0.3, 0.3), (1.3, 1.3)))
         _checks_by_itself(page, lambda: _cut_by(page, "#elevation-clear"))
-        _checks_by_itself(page, lambda: page.locator("#elevation-undo-clear").click())
+        _checks_by_itself(page, lambda: in_step(page, "#elevation-undo-clear").click())
         # 「這間房貼什麼」那一頁改一區、套用、回輸入頁：一樣自己檢查（套用要等頁面安定，攔不住，改數出去了幾次）。
-        zone = cast(str, page.locator("#elevation-svg [data-zone-id]").first.get_attribute("data-zone-id"))
+        zone = cast(str, in_step(page, "#elevation-svg [data-zone-id]").first.get_attribute("data-zone-id"))
         asked: list[str] = []
         page.on("request", lambda request: asked.append(request.method) if request.url.endswith("/api/plan") else None)
         choose_mode(page, "x0", zone, "keep_original")
@@ -214,18 +215,20 @@ def test_a_click_right_after_typing_lands_and_the_check_goes_after_the_press(tmp
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
+        show_step(page, "01")
         page.evaluate("""() => {
           window.order = [];
           for (const kind of ["pointerdown", "pointerup"]) document.addEventListener(kind, () => order.push(kind), true);
           const fetched = window.fetch;
           window.fetch = (url, ...rest) => { if (String(url).includes("/api/plan")) order.push("plan"); return fetched(url, ...rest); };
         }""")
-        page.locator("#room-Ly").fill("")
-        page.locator("#elevation-wall-floor").click()
-        expect(page.locator("#elevation-wall-floor")).to_have_attribute("aria-pressed", "true")
+        in_step(page, "#room-Ly").fill("")
+        show_step(page, "03")  # 打完字馬上按頂列「03 貼什麼」（#1342 起房間尺寸在 01、立面圖在 03）：那一下照樣落地、檢查排在按完之後
         expect(page.locator("#check-state")).to_have_text(PROBLEM)
         assert page.evaluate("order") == ["pointerdown", "pointerup", "plan"]
+        in_step(page, "#elevation-wall-floor").click()
+        expect(in_step(page, "#elevation-wall-floor")).to_have_attribute("aria-pressed", "true")
         _quiet_but_refused(watched)
 
 
@@ -247,9 +250,9 @@ def test_a_plan_problem_turns_the_top_bar_red_and_jumps_to_the_plan(tmp_path: Pa
         page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
         # 先確定平面圖已經捲出畫面（#1360 新外框兩段並排、頁變短，捲到底時平面圖卡底下那一列長寬高格子還露在頂條後面一點，
         # 所以看圖本身）；跳過去之後圖要回到畫面裡。
-        expect(page.locator("#plan-xy")).not_to_be_in_viewport()
+        expect(in_step(page, "#plan-xy")).not_to_be_in_viewport()
         go.click()
-        expect(page.locator("#plan-xy")).to_be_in_viewport()
+        expect(in_step(page, "#plan-xy")).to_be_in_viewport()
         _commit(page, "#speaker-left-x", "1.2")
         expect(check).to_have_text("檢查通過")
         expect(page.locator("#check-plan")).to_have_count(0)
@@ -259,7 +262,7 @@ def test_a_plan_problem_turns_the_top_bar_red_and_jumps_to_the_plan(tmp_path: Pa
 def _ceiling_cap(page: Page, cm: str, *, wait: bool = True) -> None:
     """天花右上那塊（u1v1）的「最深」在「這間房貼什麼」小框改成 cm 公分（空白＝拿掉），套用、回輸入頁、選回前牆。
     深度只在每一區設（老闆 11-29），以前這幾題用房間預設那一格。wait=False：限制檢查攔著時不等判決。"""
-    page.locator("#elevation-wall-ceiling").click()
+    in_step(page, "#elevation-wall-ceiling").click()
     if wait:
         edit_depth(page, "ceiling", "u1v1", cm)
     else:
@@ -268,7 +271,7 @@ def _ceiling_cap(page: Page, cm: str, *, wait: bool = True) -> None:
         page.locator("#zone-panel-apply").click()
         expect(page.locator("#zone-panel")).to_have_count(0)
         page.locator("#zone-page-close").click()
-    page.locator("#elevation-wall-x0").click()
+    in_step(page, "#elevation-wall-x0").click()
 
 
 def _red_ceiling(page: Page) -> None:
@@ -293,8 +296,8 @@ def test_limits_over_turn_the_top_bar_red_select_that_wall_and_jump_to_the_red_z
         assert page.evaluate("document.getElementById('elevation-wall-ceiling').getAttribute('aria-pressed')") != "true"
         page.evaluate("window.scrollTo(0, 0)")
         page.locator("#check-limits").click()
-        expect(page.locator("#elevation-wall-ceiling")).to_have_attribute("aria-pressed", "true")
-        zone = page.locator("#elevation [data-zone-id=u1v1]")
+        expect(in_step(page, "#elevation-wall-ceiling")).to_have_attribute("aria-pressed", "true")
+        zone = in_step(page, "#elevation [data-zone-id=u1v1]")
         expect(zone).to_have_class(re.compile(r"\bzone-red\b"))
         expect(zone).to_be_in_viewport()
         expect(page.locator("#zone-limits-summary")).to_contain_text(f"有 {red} 條超過限制")

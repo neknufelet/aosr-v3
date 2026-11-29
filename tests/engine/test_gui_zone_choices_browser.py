@@ -24,6 +24,7 @@ from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone
 from tests.engine.test_gui_zone_modes_browser import _modes, _save
+from tests.engine._input_step import in_step
 
 HIDDEN_ON_WALLS = ("ceiling_gypsum9mm_gap300",
                    "perforated_gypsum_8_18r_backed_gw30_ceiling", "carpet_on_concrete", "joist_floor_plank_fixed",
@@ -63,14 +64,14 @@ def test_menus_list_only_what_this_face_can_take(tmp_path: Path, browser: Browse
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         assert mode_words(page, "x0", "whole_wall") == ["保留原樣", "指定貼", "由程式最佳化"]
         # 指定貼一種：牆上能貼的固定成品（含合成的 VPR），門、窗、天花構造、地毯、示範房一筆都沒有；原牆不寫阻抗數字。
         fixed = material_values(page, "x0", "whole_wall")
         assert "glass_wool_48k_50mm" in fixed and "pet60_vpr_steel1p2mm_foam90_sample" in fixed
         assert not set(HIDDEN_ON_WALLS) & set(fixed)
         assert {DOOR, "side_window_glass_12mm_single", "side_window_glass_table_upper"} <= set(fixed)
-        expect(page.locator("#zone-numbers-x0-whole_wall")).to_contain_text("原牆：固定阻抗")
+        expect(in_step(page, "#zone-numbers-x0-whole_wall")).to_contain_text("原牆：固定阻抗")
         choose_mode(page, "x0", "whole_wall", "search")
         assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k"]
         # 舊表方塊上「可調：…」那幾個字跟著表走：48K、24K 兩句同字在那一頁清單卡（test_gui_zone_overview_browser.py 的
@@ -85,7 +86,7 @@ def test_menus_list_only_what_this_face_can_take(tmp_path: Path, browser: Browse
             "13.3 cm（不含薄板）")
         page.locator("#zone-panel-cancel").click()
         page.locator("#zone-page-close").click()
-        page.locator("#elevation-wall-floor").click()
+        in_step(page, "#elevation-wall-floor").click()
         assert material_values(page, "floor", "whole_wall") == FLOOR_CHOICES
         choose_mode(page, "floor", "whole_wall", "search")
         assert _chips(page, "floor", "whole_wall") == ["none"]
@@ -115,7 +116,7 @@ def test_input_page_recognizes_the_assigned_door_and_existing_floor(tmp_path: Pa
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         # 回到輸入頁再重開，門仍是這一區已選的材料。
         choose_fixed(page, "x0", "whole_wall", DOOR)
         assert fixed_value(page, "x0", "whole_wall") == DOOR
@@ -123,7 +124,7 @@ def test_input_page_recognizes_the_assigned_door_and_existing_floor(tmp_path: Pa
         door = page.evaluate('zoneList("x0")[0].material')
         choose_mode(page, "x0", "whole_wall", "keep_original",
                     said_part="放回原牆" if with_original else "看不出原牆是什麼；照現在的材料不動")
-        current = page.locator("#wall-zone-what-x0-whole_wall")
+        current = in_step(page, "#wall-zone-what-x0-whole_wall")
         if with_original:
             expect(current).to_contain_text("原牆")
             assert page.evaluate('zoneList("x0")[0].material') == original
@@ -133,11 +134,11 @@ def test_input_page_recognizes_the_assigned_door_and_existing_floor(tmp_path: Pa
             assert page.evaluate('zoneList("x0")[0].material') == door
 
         # 地板本身就是木地板那一筆（直接取代整面的固定阻抗，有的房間地板就是這樣）：選單照樣是它，但它就是地板本身，不標紅說不是地板用的。
-        page.locator("#elevation-wall-floor").click()
+        in_step(page, "#elevation-wall-floor").click()
         # 待主對話定（回報第 8 節）：舊表下拉停在 FLOOR_WOOD（地板本身就是那一筆）；小框的材料下拉不停在它（那一區沒貼東西，
         # 下拉停在「選要貼哪一種」）。這裡改讀右欄那一句寫出那一筆的名字（認得出是哪一筆），沒有放寬成不考。
         label = cast(str, page.evaluate("id => libraryEntry(id).label", FLOOR_WOOD))
-        expect(page.locator("#wall-zone-what-floor-whole_wall")).to_contain_text(label)
+        expect(in_step(page, "#wall-zone-what-floor-whole_wall")).to_contain_text(label)
         # 舊表下拉那一項的「整面就是它，不是貼上去的」跟著表走（丙）；不標紅由小框同名題（#zone-panel-away-floor-whole_wall 沒有）考（乙）。
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -156,7 +157,7 @@ def test_search_starts_from_a_ready_list_and_panel_edits_carry_to_the_next_face(
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         choose_fixed(page, "x0", "whole_wall", "glass_wool_48k_50mm")
         choose_mode(page, "x0", "whole_wall", "search")
         three = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
@@ -180,11 +181,11 @@ def test_search_starts_from_a_ready_list_and_panel_edits_carry_to_the_next_face(
         assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_48k"]
 
         # 下一面改成由程式最佳化：照這一頁上一次的組合（48K＋不貼）。
-        page.locator("#elevation-wall-y0").click()
+        in_step(page, "#elevation-wall-y0").click()
         choose_mode(page, "y0", "whole_wall", "search")
         assert _modes(page, "y0")["whole_wall"]["allowed"] == ["glass_wool_48k", "none"]
         # 地板：玻璃棉不是地板用的，上一次的組合拿掉它只剩「不貼」；玻璃棉的組合不出現。
-        page.locator("#elevation-wall-floor").click()
+        in_step(page, "#elevation-wall-floor").click()
         choose_mode(page, "floor", "whole_wall", "search")
         assert _chips(page, "floor", "whole_wall") == ["none"]
         expect(page.locator("#zone-presets-floor-whole_wall button")).to_have_count(0)
@@ -209,7 +210,7 @@ def test_the_ready_list_is_always_the_three_wools_even_with_more_tunable_materia
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
         three = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
         assert _chips(page, "x0", "whole_wall") == ["none", *three[:-1]]  # 也就是沒有 own_rock_wool_free
@@ -228,12 +229,12 @@ def test_the_bottom_message_follows_the_list_and_clears_on_another_face(tmp_path
         # 舊表底下那一行（#zone-note）跟著表拆了：小框的回話寫在那一頁結果列上面那一行（#zone-page-note），回輸入頁前讀；
         # 舊表改做法那一句（「先放了…；要改就按這一列的「改這一區 ▸」」）只有舊表那一路會講，跟著表走（丙）。
         note = page.locator("#zone-page-note")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
         edit_candidates(page, "x0", "whole_wall", remove=("glass_wool_48k",), said="1 區改成「由程式最佳化」")
         assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_24k", "glass_wool_96k"]
-        page.locator("#elevation-wall-floor").click()
-        page.locator("#zone-page-open").click()
+        in_step(page, "#elevation-wall-floor").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
         expect(note).to_have_text("")  # 換面就拿掉上一份清單的回話
         page.locator("#zone-page-close").click()
@@ -251,20 +252,20 @@ def test_the_last_combination_does_not_follow_into_another_scheme(tmp_path: Path
         page = watched.page
         three = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
         edit_candidates(page, "x0", "whole_wall", only="glass_wool_48k")
-        page.locator("#elevation-wall-y0").click()
+        in_step(page, "#elevation-wall-y0").click()
         choose_mode(page, "y0", "whole_wall", "search")
         assert _chips(page, "y0", "whole_wall") == ["none", "glass_wool_48k"]  # 同一份方案：照上一次的組合
         _open_scheme(page, "room109-b")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
         assert _chips(page, "x0", "whole_wall") == ["none", *three[:-1]]
         # 這一份也改成 48K＋不貼，再從範本開一份新的（#1265 單元 5b 取代載入範本）：一樣從頭。
         edit_candidates(page, "x0", "whole_wall", only="glass_wool_48k")
         new_from_template(page, "fresh-room")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
         assert _chips(page, "x0", "whole_wall") == ["none", *three[:-1]]
         assert watched.page_errors == [] and watched.console_errors == []
@@ -287,7 +288,7 @@ def test_an_old_zone_without_a_list_shows_and_saves_what_the_server_means(tmp_pa
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         everything = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "demo109_rockwool60k_capped", "none"]
         assert _chips(page, "x0", "whole_wall") == ["none", *everything[:-1]]
         # 舊表方塊上「不是前牆用的」那一句：小框候選列沒有對應的字（回報第 8 節，待主對話定要不要補到小框），這一行跟著表走。
@@ -307,10 +308,10 @@ def test_an_old_zone_without_a_list_stays_without_one_when_the_library_is_unread
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         # 舊表那一格（#zone-allowed-unknown-）→ 右欄那一區那一句（改字：「程式從…裡選」→「從…裡挑」）。
-        expect(page.locator("#wall-zone-what-x0-whole_wall")).to_contain_text("從全部可調材料與「不貼」裡挑（材料庫沒讀全，列不出是哪幾種）")
-        page.locator("#elevation-wall-y0").click()
+        expect(in_step(page, "#wall-zone-what-x0-whole_wall")).to_contain_text("從全部可調材料與「不貼」裡挑（材料庫沒讀全，列不出是哪幾種）")
+        in_step(page, "#elevation-wall-y0").click()
         # 換做法改從小框（舊表那一路打 /api/zone-material，小框打 /api/zone-material/batch）。
         open_alone(page, "y0", "whole_wall")
         page.locator("#zone-panel-mode-search").check()
@@ -345,16 +346,16 @@ def test_a_fixed_only_list_points_to_the_panel_for_all_three_repairs(tmp_path: P
         page = watched.page
         for addition in ("none", "glass_wool_48k"):
             _open_only_fixed(page, "x0")
-            page.locator("#elevation-wall-x0").click()
+            in_step(page, "#elevation-wall-x0").click()
             # 舊表那一區的紅框（#zone-allowed-problem-）跟著表走；那一頁的紅框與三條修法由 test_gui_zone_picker_browser.py
             # 與 test_gui_zone_material_groups_browser.py 的「只放固定成品」那幾題考（乙）。輸入頁還在的是頁底那顆鈕旁邊點名紅框。
-            send = page.locator("#zone-to-search-note")
+            send = in_step(page, "#zone-to-search-note")
             expect(send).to_contain_text("的紅框（只放了固定成品，程式沒得選）")
             edit_candidates(page, "x0", "whole_wall", add=(addition,))
             assert _modes(page, "x0")["whole_wall"]["allowed"] == [PLAIN_PRODUCT, addition]
             expect(send).not_to_contain_text("紅框")
         _open_only_fixed(page, "x0")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         open_panel(page, "x0", "whole_wall")
         pick_fixed_row(page, PLAIN_PRODUCT)
         apply_and_return(page)
@@ -363,8 +364,8 @@ def test_a_fixed_only_list_points_to_the_panel_for_all_three_repairs(tmp_path: P
         assert _modes(page, "x0")["whole_wall"] == {"mode": "fixed"}
         _save(page, "room109")
         _open_only_fixed(page, "floor")
-        page.locator("#elevation-wall-floor").click()
-        expect(page.locator("#zone-to-search-note")).to_contain_text("的紅框（只放了固定成品，程式沒得選）")
+        in_step(page, "#elevation-wall-floor").click()
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("的紅框（只放了固定成品，程式沒得選）")
         open_panel(page, "floor", "whole_wall")
         page.locator("#zone-panel-picker-search").focus()
         expect(page.locator("#zone-panel-pick-glass_wool_48k")).to_have_count(0)
@@ -385,13 +386,13 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
         page = watched.page
         _open_only_fixed(page, "x0")
         front, side = cast(list[str], page.evaluate("[wallNames.x0, wallNames.y0]"))
-        page.locator("#elevation-wall-x0").click()
-        expect(page.locator("#zone-to-search")).to_be_disabled()
-        expect(page.locator("#zone-to-search-note")).to_have_text(
+        in_step(page, "#elevation-wall-x0").click()
+        expect(in_step(page, "#zone-to-search")).to_be_disabled()
+        expect(in_step(page, "#zone-to-search-note")).to_have_text(
             f"先處理{front}「整面」的紅框（只放了固定成品，程式沒得選），處理好才能拿去搜尋")
         _open_only_fixed(page, "x0", "y0")
-        page.locator("#elevation-wall-y0").click()
-        note = page.locator("#zone-to-search-note")
+        in_step(page, "#elevation-wall-y0").click()
+        note = in_step(page, "#zone-to-search-note")
         expect(note).to_contain_text(f"先處理{front}「整面」、{side}「整面」的紅框")
         expect(note).to_have_class("limit-red")
         # 停用的按鈕照樣看得清楚（審查 11-15：白字淺底太淡）：字與底的對比至少 4.5:1、不靠透明度變淡；跟紅字留間隔。
@@ -401,19 +402,19 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
         gap = cast(float, page.evaluate("document.getElementById('zone-to-search-note').getBoundingClientRect().top"
                                         " - document.getElementById('zone-to-search').getBoundingClientRect().bottom"))
         assert gap >= 8, gap
-        page.locator("#elevation-panel").screenshot(path=str(tmp_path / "send-blocked-by-red-box.png"))
+        in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "send-blocked-by-red-box.png"))
         page.evaluate("sendToSearch()")
         # 舊表底下那一行拆了：送出那一路的回話寫在頁底那顆鈕底下（searchNote → #zone-to-search-note）。
-        expect(page.locator("#zone-to-search-note")).to_contain_text(f"先處理{front}「整面」、{side}「整面」的紅框")
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text(f"先處理{front}「整面」、{side}「整面」的紅框")
         assert page.url.startswith(base) and "/gradient" not in page.url
         assert not (tmp_path / "designs" / "room109.json").exists()
 
         edit_candidates(page, "y0", "whole_wall", add=("none",))
         expect(note).to_have_text(f"先處理{front}「整面」的紅框（只放了固定成品，程式沒得選），處理好才能拿去搜尋")
-        expect(page.locator("#zone-to-search")).to_be_disabled()
-        page.locator("#elevation-wall-x0").click()
+        expect(in_step(page, "#zone-to-search")).to_be_disabled()
+        in_step(page, "#elevation-wall-x0").click()
         edit_candidates(page, "x0", "whole_wall", add=("none",))
-        expect(page.locator("#zone-to-search")).to_be_enabled()
+        expect(in_step(page, "#zone-to-search")).to_be_enabled()
         expect(note).to_have_text("交出橘色的 2 區；下一頁按「開始搜尋」才開始算")
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -431,12 +432,12 @@ def test_an_unknown_name_in_the_list_is_not_counted_as_a_fixed_product(tmp_path:
         page = watched.page
         _open_scheme(page, "room109")
         for wall in ("x0", "y0"):
-            page.locator(f"#elevation-wall-{wall}").click()
+            in_step(page, f"#elevation-wall-{wall}").click()
             # 舊表「清單裡有材料庫找不到的：…」那一行跟著表走（丙）；右欄那一區那一句照樣點名它。紅框沒有＝頁底不點名紅框。
-            expect(page.locator(f"#wall-zone-what-{wall}-whole_wall")).to_contain_text("ghost_material")
-            expect(page.locator("#zone-to-search-note")).not_to_contain_text("紅框")
-            expect(page.locator("#zone-to-search")).to_be_enabled()
-        page.locator("#elevation-wall-x0").click()
+            expect(in_step(page, f"#wall-zone-what-{wall}-whole_wall")).to_contain_text("ghost_material")
+            expect(in_step(page, "#zone-to-search-note")).not_to_contain_text("紅框")
+            expect(in_step(page, "#zone-to-search")).to_be_enabled()
+        in_step(page, "#elevation-wall-x0").click()
         open_panel(page, "x0", "whole_wall")
         row_options(page, "ghost_material")
         page.locator("#zone-panel-remove-ghost_material").click()
@@ -458,10 +459,10 @@ def test_picking_what_the_ceiling_already_is_turns_into_keep_original(tmp_path: 
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-ceiling").click()
+        in_step(page, "#elevation-wall-ceiling").click()
         # 整片天花構造平常不列成貼上去的處理（小框同名題蓋得到，乙）；原牆認得出是哪一筆就寫它的名字
         # （舊表下拉第一項「現在：沒貼東西（…）」→ 右欄那一區那一句，改字：拿掉「現在：」）。
-        expect(page.locator("#wall-zone-what-ceiling-whole_wall")).to_contain_text(
+        expect(in_step(page, "#wall-zone-what-ceiling-whole_wall")).to_contain_text(
             "沒貼東西（原本的天花「天花 纖維水泥板 8 mm＋岩棉毯 30 mm 平鋪在板背＋18 cm 空腔（剛背）」原樣）")
         choose_fixed(page, "ceiling", "whole_wall", ceiling, said_part="選的跟原本一樣，當成不貼")
         expect_mode(page, "ceiling", "whole_wall", "keep_original")
@@ -469,7 +470,7 @@ def test_picking_what_the_ceiling_already_is_turns_into_keep_original(tmp_path: 
         expect(page.locator("#zone-same-ceiling-whole_wall")).to_contain_text("跟原本一樣，當成不貼")
         assert page.evaluate("structuredClone(scheme.scene.surface_zones_by_wall.ceiling[0].material)") == built
         assert _modes(page, "ceiling") == {"whole_wall": {"mode": "keep_original"}}
-        page.locator("#elevation-panel").screenshot(path=str(tmp_path / "same-as-original.png"))
+        in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "same-as-original.png"))
         # 那一區再改做法：那一句拿掉，改回不貼也不再出現。
         choose_mode(page, "ceiling", "whole_wall", "search")
         choose_mode(page, "ceiling", "whole_wall", "keep_original")
@@ -493,11 +494,11 @@ def test_the_same_as_original_remark_goes_once_the_original_ceiling_changes(tmp_
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-ceiling").click()
+        in_step(page, "#elevation-wall-ceiling").click()
         choose_fixed(page, "ceiling", "whole_wall", ceiling, said_part="選的跟原本一樣，當成不貼")
         same = page.locator("#zone-same-ceiling-whole_wall")
         expect(same).to_contain_text("跟原本一樣，當成不貼")
-        page.locator("#edit-wall-original").click()
+        in_step(page, "#edit-wall-original").click()
         if change == "kind":
             page.locator("#material-kind-ceiling").select_option("constant_impedance")
         else:
@@ -521,12 +522,12 @@ def test_the_same_as_original_remark_goes_while_a_layer_of_the_original_ceiling_
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-ceiling").click()
+        in_step(page, "#elevation-wall-ceiling").click()
         choose_fixed(page, "ceiling", "whole_wall", ceiling, said_part="選的跟原本一樣，當成不貼")
         same = page.locator("#zone-same-ceiling-whole_wall")
         expect(same).to_contain_text("跟原本一樣，當成不貼")
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsShown === zoneLimitsGeneration")
-        page.locator("#edit-wall-original").click()
+        in_step(page, "#edit-wall-original").click()
         before = page.evaluate("zoneLimitsGeneration")
         layer = page.locator("#layer-ceiling-1-thickness_m")
         handle = layer.element_handle()
@@ -551,44 +552,44 @@ def test_floor_and_ceiling_are_never_called_the_original_wall(tmp_path: Path, br
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "zone-naming-sample")
-        page.locator("#elevation-wall-floor").click()
+        in_step(page, "#elevation-wall-floor").click()
         # 舊表（#elevation-zones）拆了：表上每一格 → 第 2 段右欄清單與「每一區的位置與大小」（都在 #elevation-list 裡）；
         # 底部那一行（伺服器回的那一句）→ 小框套用後那一頁結果列上面那一行，回輸入頁前讀（said_part）。
-        zones = page.locator("#elevation-list")
+        zones = in_step(page, "#elevation-list")
         # 舊表改做法那一路伺服器回的「：這一區放回原本的地板」只有舊表那一路會講（丙）；小框的回話（#zone-page-note）不准叫原牆，
         # 原題考的三處（地板改不貼、地板貼地毯、天花改不貼）照考，回話逐字比，免得空的那一句也算過（#1265 單元 3 之二收尾追加設計洞）。
         said = page.locator("#zone-page-note")
         choose_mode(page, "floor", "rug", "keep_original")
         expect(said).to_have_text("1 區改成「不貼，保留原樣」")
         expect(said).not_to_contain_text("原牆")
-        expect(page.locator("#wall-zone-what-floor-rug")).to_have_text(re.compile(rf"^原本的地板「{re.escape(wood)}」原樣，不貼東西。"))
+        expect(in_step(page, "#wall-zone-what-floor-rug")).to_have_text(re.compile(rf"^原本的地板「{re.escape(wood)}」原樣，不貼東西。"))
         choose_mode(page, "floor", "auto2", "search")
         # 舊表「現在：…，程式選了」那一格 → 右欄那一句（改字：「現在存的是「…」」）；「不貼」方塊上的字跟著表走（丙）。
-        expect(page.locator("#wall-zone-what-floor-auto2")).to_contain_text(f"現在存的是「沒貼東西（原本的地板「{wood}」原樣）」")
+        expect(in_step(page, "#wall-zone-what-floor-auto2")).to_contain_text(f"現在存的是「沒貼東西（原本的地板「{wood}」原樣）」")
         # 「貼在原本的地板上（最後一層背後接原本的地板）」也是舊表那一路伺服器回的那一句（丙）。
         choose_fixed(page, "floor", "rug", "carpet_on_concrete")
         expect(said).to_have_text("1 區改成「指定貼一種：地毯直接鋪混凝土（文獻擬合）」")
         expect(said).not_to_contain_text("原牆")
         assert mode_words(page, "floor", "rug") == ["保留原樣", "指定貼", "由程式最佳化"]
         assert "原牆" not in zones.inner_text()
-        page.locator("#elevation-panel").screenshot(path=str(tmp_path / "floor-words.png"))
+        in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "floor-words.png"))
 
-        page.locator("#elevation-wall-ceiling").click()
+        in_step(page, "#elevation-wall-ceiling").click()
         # 舊表下拉第一項「現在：沒貼東西（…）」→ 右欄那一句（改字：拿掉「現在：」）。
-        expect(page.locator("#wall-zone-what-ceiling-auto1")).to_contain_text(f"沒貼東西（原本的天花「{built}」原樣）")
+        expect(in_step(page, "#wall-zone-what-ceiling-auto1")).to_contain_text(f"沒貼東西（原本的天花「{built}」原樣）")
         choose_mode(page, "ceiling", "auto1", "keep_original")  # 「：這一區放回原本的天花」同上（丙）
         expect(said).to_have_text("1 區改成「不貼，保留原樣」")
         expect(said).not_to_contain_text("原牆")
-        expect(page.locator("#wall-zone-what-ceiling-auto1")).to_have_text(re.compile(rf"^原本的天花「{re.escape(built)}」原樣，不貼東西。"))
-        expect(page.locator("#zone-numbers-ceiling-auto1")).to_contain_text("原本的天花：")
+        expect(in_step(page, "#wall-zone-what-ceiling-auto1")).to_have_text(re.compile(rf"^原本的天花「{re.escape(built)}」原樣，不貼東西。"))
+        expect(in_step(page, "#zone-numbers-ceiling-auto1")).to_contain_text("原本的天花：")
         choose_mode(page, "ceiling", "auto1", "search")
-        expect(page.locator("#wall-zone-what-ceiling-auto1")).to_contain_text(f"現在存的是「沒貼東西（原本的天花「{built}」原樣）」")
+        expect(in_step(page, "#wall-zone-what-ceiling-auto1")).to_contain_text(f"現在存的是「沒貼東西（原本的天花「{built}」原樣）」")
         assert "原牆" not in zones.inner_text()
-        page.locator("#elevation-panel").screenshot(path=str(tmp_path / "ceiling-words.png"))
+        in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "ceiling-words.png"))
 
         # 牆面照舊叫原牆。
-        page.locator("#elevation-wall-yL").click()
-        expect(page.locator("#wall-zone-what-yL-auto1")).to_contain_text("沒貼東西（原牆原樣）")
+        in_step(page, "#elevation-wall-yL").click()
+        expect(in_step(page, "#wall-zone-what-yL-auto1")).to_contain_text("沒貼東西（原牆原樣）")
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -603,11 +604,11 @@ def test_a_tunable_vpr_in_the_library_never_shows_on_the_zone_page(tmp_path: Pat
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL]
         assert page.evaluate(f"[zoneLibrary.length > 0, zoneLibrary.some(entry => entry.id === '{VPR}')]") == [True, False]
         for wall in ("x0", "floor"):
-            page.locator(f"#elevation-wall-{wall}").click()
+            in_step(page, f"#elevation-wall-{wall}").click()
             assert VPR not in material_values(page, wall, "whole_wall")
         assert "鋼板 VPR（自編）" not in page.locator("body").inner_text()
         assert watched.page_errors == [] and watched.console_errors == []
@@ -625,7 +626,7 @@ def test_old_mounted_door_changes_only_depth_after_save(tmp_path: Path, browser:
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         open_panel(page, "x0", "whole_wall")
         expect(page.locator(f"#zone-panel-material-{DOOR}")).to_be_checked()
         page.locator("#zone-panel-depth").fill("22")
@@ -652,7 +653,7 @@ def test_expanding_door_depth_edit_preserves_methods_until_a_material_is_chosen(
         page = watched.page
         _open_scheme(page, "room109")
         for replace in (False, True):
-            page.locator("#zone-page-open").click()
+            in_step(page, "#zone-page-open").click()
             _click_zone(page, "x0/whole_wall")
             expect(page.locator(f"#zone-panel-material-{DOOR}")).to_be_checked()
             page.locator("#zone-panel-depth").fill("24" if replace else "22")
@@ -690,7 +691,7 @@ def test_apply_and_search_goes_on_when_one_zone_keeps_its_unknown_wall(tmp_path:
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         for zone in ("x0/whole_wall", "xL/whole_wall"):
             _click_zone(page, zone)
         page.locator("#zone-panel-mode-keep_original").check()
@@ -723,7 +724,7 @@ def test_depth_only_keeps_mounted_door_and_replacement_window(tmp_path: Path, br
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         _click_zone(page, "x0/whole_wall")
         expect(page.locator(f"#zone-panel-material-{DOOR}")).to_be_checked()
         page.locator("#zone-panel-depth").fill("22")
@@ -756,7 +757,7 @@ def test_crossing_original_cut_refuses_both_zones_on_each_search_click(tmp_path:
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         for zone in ("x0/whole_wall", "xL/whole_wall"):
             _click_zone(page, zone)
         page.locator("#zone-panel-mode-search").check()
@@ -785,11 +786,11 @@ def test_search_uses_the_assigned_door_as_backing_and_names_its_zone(tmp_path: P
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         choose_fixed(page, "x0", "whole_wall", DOOR)
         door = page.evaluate("zoneList('x0')[0].material")
         name = page.evaluate("id => libraryEntry(id).label", DOOR)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         _click_zone(page, "x0/whole_wall")
         page.locator("#zone-panel-mode-search").check()
         page.locator("#zone-panel-apply").click()

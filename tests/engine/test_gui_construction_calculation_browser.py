@@ -28,6 +28,7 @@ from tests.engine.test_construction_cli_end_to_end import environment
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_input_setup_browser import _filled, _save_readback
 from tests.engine.test_measured_web_input import floor
+from tests.engine._input_step import in_step
 
 
 def test_real_server_cleans_calculation_group_when_exam_raises(tmp_path: Path) -> None:
@@ -150,7 +151,7 @@ def small_document() -> dict[str, object]:
 def calculate(page: Page, folder: Path, deadline: float) -> tuple[str, SchemeResult]:
     start = time.perf_counter()
     with page.expect_response("**/api/runs") as response:
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
     assert response.value.ok, response.value.text()
     identifier = str(response.value.json()["run_id"])
     page.wait_for_function("id => !document.getElementById('result-link').hidden && document.getElementById('result-link').href.includes(id)",
@@ -228,7 +229,7 @@ def test_web_save_reload_one_real_calculation_uses_typed_layer_and_shows_notes(t
         # 改厚度後不另外按存檔：「計算」自己先存目前的表單再起算，改了沒進計算就會紅。
         page.locator("#layer-floor-0-thickness_m").fill(str(TYPED_THICKNESS))
         identifier, result = calculate(page, tmp_path, before + 600)
-        assert page.locator("#result-link").get_attribute("href") == f"/results/{identifier}"
+        assert in_step(page, "#result-link").get_attribute("href") == f"/results/{identifier}"
         check_typed_thickness_reached_calculation(
             json.loads((tmp_path / "schemes" / "construction-a.json").read_text()), result)
         check_solver_used_typed_thickness(tmp_path, result, preset_thickness)

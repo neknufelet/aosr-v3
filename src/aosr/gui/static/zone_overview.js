@@ -2767,6 +2767,7 @@ window.zoneOverviewResized = (wall, zone, next) => {
 };
 window.renderZoneOverview = renderZoneOverview;
 window.openZoneOverview = id => {
+  window.showInputStep?.("03");  // 「這間房貼什麼」屬於 03 貼什麼：關掉回來停在 03
   if (!overviewOpen) overviewReturnY = window.scrollY;
   overviewOpen = true; pageSaid = ""; pendingNote(false);
   renderZoneOverview();
