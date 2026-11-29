@@ -773,6 +773,32 @@ def test_result_page_waits_while_the_run_is_still_computing(
             page.close()
 
 
+def test_result_page_stops_waiting_when_a_reload_fails(tmp_path: Path, browser: Browser) -> None:
+    """等的途中有一次讀不到（斷線）：只顯示讀取失敗，不再同時掛著「會自己出來」那一句（審查第 3 點）。"""
+    (tmp_path / "results").mkdir(parents=True, exist_ok=True)
+    waiting = {"error": RUN_ID, "run_status": "running", "run_notice": "這一筆還在計算中",
+               "waiting_text": "還在算，算完這一頁會自己出來"}
+    asked: list[str] = []
+
+    def then_offline(route: Route) -> None:
+        asked.append(route.request.url)
+        if len(asked) == 1:
+            route.fulfill(status=404, content_type="application/json", body=json.dumps(waiting))
+        else:
+            route.abort()
+
+    with _serve(tmp_path) as base:
+        page = browser.new_page(viewport={"width": 1400, "height": 1100})
+        try:
+            page.route(f"{base}/api/results/{RUN_ID}", then_offline)
+            page.goto(f"{base}/results/{RUN_ID}")
+            expect(page.locator("#run-notice")).to_have_text(waiting["waiting_text"])
+            page.locator("#rejection").wait_for(state="visible", timeout=15_000)
+            assert page.locator("#run-notice").is_hidden() and page.locator("#content").is_hidden()
+        finally:
+            page.close()
+
+
 def test_result_page_shows_fingerprint_rerun_only_when_different(
         tmp_path: Path, browser: Browser, result: SchemeResult,
         monkeypatch: pytest.MonkeyPatch) -> None:

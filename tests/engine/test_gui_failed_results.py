@@ -458,5 +458,6 @@ def test_result_still_being_computed_answers_waiting_not_a_bare_404(
         finally:
             client.post(f"/api/runs/{waiting}/stop", json={})
         _wait_state(client, waiting, "stopped")
+        # 停止那一句講「結果檔寫出來了、留著供診斷」，檔案根本沒寫出來時不帶（審查第 2 點），照舊只回找不到。
         stopped = client.get(f"/api/results/{waiting}")
-        assert stopped.status_code == 404 and "waiting_text" not in stopped.json()
+        assert stopped.status_code == 404 and set(stopped.json()) == {"error"}
