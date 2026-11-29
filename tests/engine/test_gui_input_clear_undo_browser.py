@@ -12,7 +12,7 @@ from pathlib import Path
 
 from playwright.sync_api import Browser, Error, Page, Route, expect
 
-from tests.engine._input_page_steps import open_fact_editor, open_save_as
+from tests.engine._input_page_steps import open_save_as
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
@@ -86,22 +86,22 @@ def test_saving_as_a_new_name_after_a_clear_takes_the_undo_away(tmp_path: Path, 
 
 
 def test_an_edit_made_while_the_plan_check_is_on_its_way_takes_the_undo_away(tmp_path: Path, browser: Browser) -> None:
-    """設計洞 1：清掉之後圖面檢查還在路上（攔著不放），頁面已解鎖；這時改房間預設總厚度：檢查回來後復原不出現
+    """設計洞 1：清掉之後圖面檢查還在路上（攔著不放），頁面已解鎖；這時改喇叭座標（以前改房間預設總厚度，那一格拿掉了）：檢查回來後復原不出現
     （快照要在解鎖前記好，不能等檢查回來才記、把改完別格的樣子當成清掉後那一刻）。"""
     _write(tmp_path, room109_document())
     held: list[Route] = []
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        open_fact_editor(page, "edit-depth")
         page.locator("#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.3, 0.3), (1.3, 1.3))
         _settled(page)
         page.route("**/api/plan", lambda route: held.append(route))
         _cut_by(page, "#elevation-clear")
         _until_held(page, held)
-        page.locator("#depth-room").fill("20")
-        page.locator("#depth-room").blur()
+        # 喇叭座標那一格收在「改喇叭與擺法」裡、這時在第 2 段看不到：照打字那樣改值、發 input（改動走 markStale，同以前的總厚度格）。
+        page.evaluate("""() => { const box = document.getElementById('speaker-left-x');
+            box.value = String(Number(box.value) + 0.05); box.dispatchEvent(new Event('input', {bubbles: true})); }""")
         _release(held)
         page.unroute("**/api/plan")
         _settled(page)

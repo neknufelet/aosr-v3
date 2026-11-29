@@ -187,3 +187,35 @@ def test_old_package_restores_and_a_same_name_design_blocks_restore(tmp_path: Pa
         archive.restore(package.package_id)
     assert not scheme.exists() and design.read_bytes() == saved
     assert (archive.packages_dir / package.package_id / "schemes" / f"{NAME}.json").read_bytes() == original
+
+
+def test_room_and_wall_depth_caps_fold_into_every_zone_when_read(tmp_path: Path) -> None:
+    """老闆 11-29「等於有三個地方寫厚度？」：網頁只剩每一區的「最深」。存檔裡的房間預設、每面牆兩層讀出來時折進每一區
+    （跟那一區自己的取小，沒列到的區補一筆固定、保留原牆的區也帶），兩層不再出現；每一區實際的上限跟折之前一樣；
+    檔案不動（讀不寫）。兩層都沒寫的設計設定原樣回。"""
+    _run(tmp_path, lambda client: _folded(tmp_path, client))
+
+
+async def _folded(tmp_path: Path, client: httpx.AsyncClient) -> None:
+    _write_scheme(tmp_path, rectangle_document())
+    plain = _design({"x0": {"r0_c0": {"mode": "search"}}})
+    assert (await client.put(f"/api/designs/{NAME}", json=plain)).status_code == 200
+    assert (await client.get(f"/api/designs/{NAME}")).json()["design"] == plain | {"original_scheme_id": None}
+    zones: dict[str, dict[str, dict[str, object]]] = {
+        "x0": {"r0_c0": {"mode": "search", "max_depth_m": 0.1}}, "yL": {"r0_c0": {"mode": "search", "max_depth_m": 0.3}},
+        "ceiling": {"r0_c1": {"mode": "keep_original"}}}
+    stored = _design({}) | {"zones": zones, "room_max_depth_m": 0.2, "wall_max_depth_m": {"x0": 0.15}}
+    assert (await client.put(f"/api/designs/{NAME}", json=stored)).status_code == 200
+    on_disk = (tmp_path / "designs" / f"{NAME}.json").read_text(encoding="utf-8")
+    design = (await client.get(f"/api/designs/{NAME}")).json()["design"]
+    assert "room_max_depth_m" not in design and "wall_max_depth_m" not in design
+    folded = design["zones"]
+    assert folded["x0"] == {"r0_c0": {"mode": "search", "max_depth_m": 0.1}, "r0_c1": {"mode": "fixed", "max_depth_m": 0.15},
+                           "r1_c0": {"mode": "fixed", "max_depth_m": 0.15}, "r1_c1": {"mode": "fixed", "max_depth_m": 0.15}}
+    assert folded["yL"]["r0_c0"] == {"mode": "search", "max_depth_m": 0.2}
+    assert folded["ceiling"]["r0_c1"] == {"mode": "keep_original", "max_depth_m": 0.2}
+    assert folded["floor"] == {"whole_wall": {"mode": "fixed", "max_depth_m": 0.2}}
+    assert (tmp_path / "designs" / f"{NAME}.json").read_text(encoding="utf-8") == on_disk
+    # 網頁存回去：只剩每一區，限制照舊。
+    assert (await client.put(f"/api/designs/{NAME}", json=design)).status_code == 200
+    assert (await client.get(f"/api/designs/{NAME}")).json()["design"] == design

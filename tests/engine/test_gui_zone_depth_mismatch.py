@@ -359,7 +359,21 @@ def test_legacy_design_io_keeps_depth_evidence(tmp_path: Path, recorded: bool, s
             assert client.put(url, json=design).status_code == 200
             written = json.loads(design_file.read_bytes())
             assert written["room_max_depth_m"] == 0.12 and written["zones"] == expected
-            assert client.get(url).json()["design"] == design
+            # 讀回來房間預設折進每一區（老闆 11-29：網頁只剩每一區的「最深」），每一區的上限跟存的一樣。
+            again = client.get(url).json()["design"]
+            assert "room_max_depth_m" not in again
+            for wall, items in again["zones"].items():
+                for key, item in items.items():
+                    own = expected.get(wall, {}).get(key, {}).get("max_depth_m")
+                    assert item["max_depth_m"] == (0.12 if own is None else min(own, 0.12)), (wall, key)
+                    # 折的只有上限那一格：選料代號（picked_entry）與其餘欄位原樣留著（審查 #1376 第 3 條：掉了它，
+                    # 8.1 公分那塊面板就從擋住變成只是提醒）。
+                    rest = {field: value for field, value in item.items() if field != "max_depth_m"}
+                    saved_item = expected.get(wall, {}).get(key, {"mode": "fixed"})  # 存檔沒寫的區是預設做法「指定」
+                    kept = {field: value for field, value in saved_item.items() if field != "max_depth_m"}
+                    assert rest == kept, (wall, key)
+            # 網頁照讀回來的那一份存回去（使用者按存檔），下面的預覽判的就是存回去的那一份。
+            assert client.put(url, json=again).status_code == 200
         else:
             assert design_file.read_bytes() == initial
         preview = client.post(f"/api/gradient/schemes/{name}/plan", json={})

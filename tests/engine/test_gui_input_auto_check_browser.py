@@ -16,7 +16,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._input_page_steps import reveal
 from tests.engine._surface_zone_cases import NEW, ROOM_109, room109_document, room109_quarters
-from tests.engine._zone_panel_steps import choose_mode
+from tests.engine._zone_panel_steps import choose_mode, edit_depth, open_panel
 from tests.engine.test_gui_browser import Watched, _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _write
@@ -256,9 +256,24 @@ def test_a_plan_problem_turns_the_top_bar_red_and_jumps_to_the_plan(tmp_path: Pa
         _quiet_but_refused(watched)
 
 
+def _ceiling_cap(page: Page, cm: str, *, wait: bool = True) -> None:
+    """天花右上那塊（u1v1）的「最深」在「這間房貼什麼」小框改成 cm 公分（空白＝拿掉），套用、回輸入頁、選回前牆。
+    深度只在每一區設（老闆 11-29），以前這幾題用房間預設那一格。wait=False：限制檢查攔著時不等判決。"""
+    page.locator("#elevation-wall-ceiling").click()
+    if wait:
+        edit_depth(page, "ceiling", "u1v1", cm)
+    else:
+        open_panel(page, "ceiling", "u1v1")
+        page.locator("#zone-panel-depth").fill(cm)
+        page.locator("#zone-panel-apply").click()
+        expect(page.locator("#zone-panel")).to_have_count(0)
+        page.locator("#zone-page-close").click()
+    page.locator("#elevation-wall-x0").click()
+
+
 def _red_ceiling(page: Page) -> None:
-    """房間預設總厚度上限填 20 公分：天花右上那塊（0.3 公尺）就超過。"""
-    _commit(page, "#depth-room", "20")
+    """天花右上那塊（0.3 公尺）的最深填 20 公分：就超過。"""
+    _ceiling_cap(page, "20")
     page.wait_for_function("zoneLimitsFresh() && zoneLimits.red > 0")
 
 
@@ -284,7 +299,7 @@ def test_limits_over_turn_the_top_bar_red_select_that_wall_and_jump_to_the_red_z
         expect(zone).to_be_in_viewport()
         expect(page.locator("#zone-limits-summary")).to_contain_text(f"有 {red} 條超過限制")
         # 拿掉上限：限制那一半回到沒超過，頂條「檢查通過」，右欄那一句不在。
-        _commit(page, "#depth-room", "")
+        _ceiling_cap(page, "")
         expect(check).to_have_text("檢查通過")
         expect(page.locator("#zone-limits-summary")).to_have_count(0)
         assert "限制都沒超過" not in page.locator("body").inner_text()
@@ -318,7 +333,7 @@ def test_the_top_bar_does_not_keep_the_old_sentence_while_a_check_is_on_its_way(
         _red_ceiling(page)
         expect(check).to_have_text(PROBLEM)
         held = _hold(page, "**/api/zone-limits")
-        _commit(page, "#depth-room", "")
+        _ceiling_cap(page, "", wait=False)
         _seen(page, held, "限制檢查")
         expect(check).to_have_text("檢查中…")
         _let_go(page, "**/api/zone-limits", held)

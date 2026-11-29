@@ -114,7 +114,7 @@ def test_the_list_names_the_same_pairs_as_the_zone_page(tmp_path: Path, browser:
 
 def test_the_list_does_not_say_no_cap_while_the_limits_are_unknown(tmp_path: Path, browser: Browser) -> None:
     """審查真錯 5 之二：限制檢查還在路上（攔著）時右欄寫「總厚度上限還在核對」、沒做成（伺服器回 500）時寫
-    「總厚度上限沒核對成（限制檢查沒做成）」，都不寫「總厚度沒給上限」（左邊那一行明明寫最多 15 公分）；回來了照寫上限。"""
+    「總厚度上限沒核對成（限制檢查沒做成）」，都不寫「總厚度沒給上限」（存檔明明寫了最多 15 公分）；回來了照寫上限。"""
     _pair_room(tmp_path)
     held: list[Route] = []
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -122,7 +122,6 @@ def test_the_list_does_not_say_no_cap_while_the_limits_are_unknown(tmp_path: Pat
         page.route("**/api/zone-limits", lambda route: held.append(route))
         _open_scheme(page, "room109", checks_held=True)
         page.locator("#elevation-wall-x0").click()
-        expect(page.locator("#elevation-depth")).to_have_text("總厚度上限：照房間 15 公分")
         what = page.locator("#wall-zone-what-x0-z1")
         expect(what).to_contain_text("總厚度上限還在核對")
         expect(what).not_to_contain_text("沒給上限")
@@ -134,7 +133,8 @@ def test_the_list_does_not_say_no_cap_while_the_limits_are_unknown(tmp_path: Pat
         page.unroute("**/api/zone-limits")
         page.evaluate("refreshZoneLimits()")
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration && zoneLimits?.status === 'checked'")
-        expect(what).to_contain_text("總厚度最多 15 公分（房間預設）")
+        # 舊存檔的房間預設讀進來時折進每一區（老闆 11-29：深度只在每一區設），所以是這一塊自己的上限。
+        expect(what).to_contain_text("總厚度最多 15 公分")
         assert watched.page_errors == []  # 故意回 500，主控台會記一筆載入失敗，這一題只看頁面錯誤
 
 
@@ -235,17 +235,16 @@ def test_a_wall_tab_click_while_a_rename_waits_lands_on_that_wall_and_keeps_the_
 
 
 def test_blanking_the_room_size_keeps_only_an_open_wall_editor_line_so_it_can_be_closed(tmp_path: Path, browser: Browser) -> None:
-    """設計洞 4 走乙（第二趟決定第 1 條）：房間尺寸清成空白、畫不出這一面時，「換原本的牆」「這一面另設」那兩行裡
-    打開著的那一行照留（裡面那顆鈕是關掉那一塊唯一的地方），沒打開的照舊收起來；按那顆鈕關掉之後那一行也收起來；
-    填回去兩行都回來、那一塊還是收著。兩塊各考一次。"""
+    """設計洞 4 走乙（第二趟決定第 1 條）：房間尺寸清成空白、畫不出這一面時，「換原本的牆」那一行打開著就照留
+    （裡面那顆鈕是關掉那一塊唯一的地方）；按那顆鈕關掉之後那一行也收起來；填回去那一行回來、那一塊還是收著。
+    （「這一面另設」那一行拿掉了：深度只在每一區設，老闆 11-29。）"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
         page.locator("#elevation-wall-x0").click()
-        lines = {"wall-original-editor": "#elevation-original-line", "wall-depth-editor": "#elevation-depth-line"}
-        for button, area in (("edit-wall-original", "wall-original-editor"), ("edit-wall-depth", "wall-depth-editor")):
-            other = next(line for name, line in lines.items() if name != area)
+        lines = {"wall-original-editor": "#elevation-original-line"}
+        for button, area in (("edit-wall-original", "wall-original-editor"),):
             open_fact_editor(page, button)
             expect(page.locator(f"#{area}")).to_be_visible()
             page.locator("#room-Lx").fill("")
@@ -255,7 +254,6 @@ def test_blanking_the_room_size_keeps_only_an_open_wall_editor_line_so_it_can_be
             expect(page.locator(f"#{button}")).to_be_visible()
             expect(page.locator(f"#{button}")).to_have_attribute("aria-expanded", "true")
             expect(page.locator(f"#{area}")).to_be_visible()
-            expect(page.locator(other)).to_be_hidden()
             page.locator(f"#{button}").click()
             expect(page.locator(f"#{area}")).to_be_hidden()
             expect(page.locator(f"#{button}")).to_have_attribute("aria-expanded", "false")
@@ -264,7 +262,6 @@ def test_blanking_the_room_size_keeps_only_an_open_wall_editor_line_so_it_can_be
             page.locator("#room-Lx").press("Tab")
             _settled(page)
             expect(page.locator("#elevation-original-line")).to_be_visible()
-            expect(page.locator("#elevation-depth-line")).to_be_visible()
             expect(page.locator(f"#{area}")).to_be_hidden()
         _assert_quiet_but_plan_refused(watched)
 
@@ -273,9 +270,9 @@ def test_blanking_the_room_size_keeps_only_an_open_wall_editor_line_so_it_can_be
 OLD_ZONE_CONTROL_PREFIXES = ("zone-table", "zone-row-", "zone-mode-", "zone-fixed-", "zone-material-", "zone-show-all", "zone-allowed-",
                              "zone-chip-", "zone-preset", "zone-depth-", "depth-zone-", "zone-keep-", "zone-search-now-", "zone-name-",
                              "zone-label-")
-# 第 2 段裡准有的 select／input：牆面表單（「換原本的牆」那一塊，分區的牆不列）、這一面總厚度（「這一面另設」那一塊，
-# 一面一格，不是每一區）、選取框那四格（框的位置與大小）。每一區的做法、材料、候選、最深一格都沒有。
-ALLOWED_SECTION_CONTROLS = re.compile(r"^((material-kind|wall)-(floor|ceiling|x0|xL|y0|yL)|depth-wall-(floor|ceiling|x0|xL|y0|yL)"
+# 第 2 段裡准有的 select／input：牆面表單（「換原本的牆」那一塊，分區的牆不列）、選取框那四格（框的位置與大小）。
+# 每一區的做法、材料、候選、最深一格都沒有；這一面的總厚度也沒有（深度只在每一區設，老闆 11-29）。
+ALLOWED_SECTION_CONTROLS = re.compile(r"^((material-kind|wall)-(floor|ceiling|x0|xL|y0|yL)"
                                       r"|elevation-(left|bottom|width|height))$")
 
 
@@ -287,7 +284,7 @@ def _section_controls(page: Page) -> list[str]:
 def test_the_input_page_has_no_control_that_changes_a_zone_and_every_zone_has_its_way_to_the_zone_page(
         tmp_path: Path, browser: Browser) -> None:
     """第二趟（拆舊做法表）新加：輸入頁整頁沒有任何能改每一區做法、材料、候選、總厚度的控制項——舊表那幾種 id 前綴一個都不在
-    （查 id、不查 class：「zone-mode-search」這種當顏色用的 class 照留）；第 2 段裡的 select／input 只剩牆面表單、這一面總厚度、
+    （查 id、不查 class：「zone-mode-search」這種當顏色用的 class 照留）；第 2 段裡的 select／input 只剩牆面表單、
     選取框四格，個數照實數；右欄每一區照樣有一顆「改這一區 ▸」。開頁、選前牆、畫一框（選取中）三個時候各看一次。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -301,17 +298,16 @@ def test_the_input_page_has_no_control_that_changes_a_zone_and_every_zone_has_it
             assert len(controls) == expected_controls, controls
             assert all(ALLOWED_SECTION_CONTROLS.match(name) for name in controls), controls
 
-        # 開頁就選好前牆（#1265 單元 5c）：開頁跟「選前牆」是同一個時候，六面牆面表單各兩格（收在「換原本的牆」裡）
-        # 加前牆「這一面另設」那一格。
+        # 開頁就選好前牆（#1265 單元 5c）：開頁跟「選前牆」是同一個時候，六面牆面表單各兩格（收在「換原本的牆」裡）。
         expect(page.locator("#elevation-wall-x0")).to_have_attribute("aria-pressed", "true")
-        check(13)
+        check(12)
         page.locator("#elevation-wall-x0").click()
-        check(13)  # 再點一次前牆：不變
+        check(12)  # 再點一次前牆：不變
         expect(page.locator("#elevation-list-zones .zone-item")).to_have_count(1)
         expect(page.locator("#zone-goto-x0-whole_wall")).to_have_text("改這一區 ▸")
         _drag(page, ROOM_109["Ly"], ROOM_109["Lz"], (0.3, 0.3), (1.3, 1.3))
         _settled(page)
-        check(15)  # 前牆分區了：牆面表單少前牆那兩格；加選取框四格
+        check(14)  # 前牆分區了：牆面表單少前牆那兩格；加選取框四格
         keys = [str(zone["id"]) for zone in _zones(page, "x0")]
         assert len(keys) > 1, keys
         expect(page.locator("#elevation-list-zones .zone-item")).to_have_count(len(keys))

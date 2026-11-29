@@ -15,6 +15,8 @@
 深度上限三層（#1082 段 1-4，全部選填、單位公尺、都要大於 0）：``room_max_depth_m`` 房間預設、``wall_max_depth_m``
 每面牆、``ZoneDesign.max_depth_m`` 每一區。一區實際的上限取三層裡最小的那一個，並記得是哪一層擋的
 （``zone_limits.depth_cap``）。沒給的格子存檔時不寫（舊設計設定逐位不變）。
+網頁只剩每一區那一格（老闆 11-29「等於有三個地方寫厚度？」）：讀設計設定時把房間、每面牆兩層折進每一區（:func:`fold_depths`，
+取小、一區不漏），網頁存回去就只剩每一區；檔案與命令列照舊收三層。
 
 ``left_right_symmetry``（#1206，選填）：左右對稱的開關，只存「關」（``off``）；缺這一格就是開，配對怎麼算在 ``zone_symmetry``。
 
@@ -156,6 +158,26 @@ def effective_modes(settings: DesignSettings | None, scheme: Scheme) -> dict[str
             for wall, keys in zone_keys(scheme).items()}
 
 
+def fold_depths(settings: DesignSettings, scheme: Scheme) -> DesignSettings:
+    """房間預設、每面牆兩層深度上限折進方案的每一區（跟原本的那一格取小），兩層清掉；每一區實際的上限跟折之前一樣。
+
+    沒列到的區（當「固定」）也補一筆帶上限的「固定」，保留原牆的區也帶：之後改成別的做法，上限跟以前一樣還在。
+    兩層都沒寫就原樣回（舊設計設定逐位不變）。對不上方案的牆那一格沒有區可折，跟著清掉（讀出時本來就列在對不上那幾條）。"""
+    if settings.room_max_depth_m is None and not settings.wall_max_depth_m:
+        return settings
+    zones = {wall: dict(items) for wall, items in settings.zones.items()}
+    by_wall: dict[str, float] = {str(wall): depth for wall, depth in settings.wall_max_depth_m.items()}
+    for wall, keys in zone_keys(scheme).items():
+        outer = [value for value in (by_wall.get(wall), settings.room_max_depth_m) if value is not None]
+        if not outer:
+            continue
+        for key in keys:
+            item = zones.get(wall, {}).get(key) or ZoneDesign(mode=DEFAULT_MODE)
+            own = [] if item.max_depth_m is None else [item.max_depth_m]
+            zones.setdefault(wall, {})[key] = item.model_copy(update={"max_depth_m": min([*outer, *own])})
+    return settings.model_copy(update={"zones": zones, "room_max_depth_m": None, "wall_max_depth_m": {}})
+
+
 def read_design(data_dir: Path, scheme_id: str) -> DesignSettings | None:
     path = data_dir / design_relative(scheme_id)
     if not path.is_file():
@@ -210,8 +232,10 @@ class DesignHandlers:
                 scheme = self._scheme(name)
                 if request.method == "GET":
                     settings = read_design(self.data_dir, name)
+                    # 網頁只看得到每一區的深度上限：房間、每面牆兩層先折進去（對不上方案那幾條照舊用原檔列）。
+                    shown = fold_depths(settings, scheme) if settings is not None else DesignSettings(scheme_id=name)
                     return JSONResponse({
-                        "design": (settings or DesignSettings(scheme_id=name)).model_dump(mode="json"),
+                        "design": shown.model_dump(mode="json"),
                         "modes": effective_modes(settings, scheme), "mode_words": MODE_WORDS,
                         "problems": mismatches(settings, scheme) if settings is not None else []})
                 settings = DesignSettings.model_validate(body)

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, Route, expect
+from playwright.sync_api import Browser, Page, expect
 
 from aosr.gui.reference_only import words
 from aosr.materials.library import builtin_entries
@@ -154,83 +154,24 @@ def test_change_the_original_wall_opens_only_that_walls_form_and_saves(tmp_path:
         _assert_quiet(watched)
 
 
-def test_this_wall_depth_is_typed_in_centimetres_saved_in_metres_and_is_what_the_zone_page_reads(
+def test_an_old_wall_depth_limit_becomes_each_zones_own_and_the_wall_line_has_no_depth(
         tmp_path: Path, browser: Browser) -> None:
-    """牆那一行「總厚度上限：照房間 N 公分」＋「這一面另設」：打開的那一格用公分打，存的是公尺；
-    那一行改寫「總厚度上限：這一面 N 公分」；存檔、重開都在；「這間房貼什麼」那一頁判限制送的也是同一份。"""
-    _write_room109_design(tmp_path, {"left_right_symmetry": "off", "room_max_depth_m": 0.2})
+    """老闆 11-29「等於有三個地方寫厚度？」：牆那一行不再寫總厚度上限、也沒有「這一面另設」。舊存檔寫了房間 20 公分、
+    前牆 12 公分：開檔後前牆每一區自己的上限是 12 公分、別面是 20 公分（「這間房貼什麼」那一格看得到）；
+    判限制送出去的設計設定只有每一區那一格。"""
+    _write_room109_design(tmp_path, {"left_right_symmetry": "off", "room_max_depth_m": 0.2, "wall_max_depth_m": {"x0": 0.12}})
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
         _wall(page, "x0")
-        line = page.locator("#elevation-depth")
-        expect(line).to_have_text("總厚度上限：照房間 20 公分")
-        open_fact_editor(page, "edit-wall-depth")
-        box = page.locator("#depth-wall-x0")
-        expect(box).to_be_focused()
-        expect(box).to_have_value("")
-        before = cast(int, page.evaluate("zoneLimitsGeneration"))
-        box.fill("12")
-        box.press("Enter")
-        page.wait_for_function("before => zoneLimitsGeneration > before && zoneLimitsShown === zoneLimitsGeneration",
-                               arg=before)
-        assert page.evaluate("zoneDesign.wall_max_depth_m") == {"x0": 0.12}
-        expect(line).to_have_text("總厚度上限：這一面 12 公分")
-        # 別一面沒另設：照房間預設。
-        _wall(page, "y0")
-        expect(line).to_have_text("總厚度上限：照房間 20 公分")
-        _wall(page, "x0")
-        _save(page, "room109")
-        stored = json.loads((tmp_path / "designs" / "room109.json").read_text(encoding="utf-8"))
-        assert stored["wall_max_depth_m"] == {"x0": 0.12} and stored["room_max_depth_m"] == 0.2
-        page.reload()
-        page.wait_for_function("document.body.dataset.inputReady === 'true'")
-        _open_scheme(page, "room109")
-        _wall(page, "x0")
-        expect(line).to_have_text("總厚度上限：這一面 12 公分")
-        open_fact_editor(page, "edit-wall-depth")
-        expect(page.locator("#depth-wall-x0")).to_have_value("12")
-        page.locator("#zone-page-open").click()
-        expect(page.locator("#zone-page")).to_be_visible()
+        for gone in ("#elevation-depth-line", "#elevation-depth", "#edit-wall-depth", "#wall-depth-editor"):
+            expect(page.locator(gone)).to_have_count(0)
+        assert page.evaluate("zoneSetting('x0', 'whole_wall').max_depth_m") == 0.12
+        assert page.evaluate("zoneSetting('y0', 'whole_wall').max_depth_m") == 0.2
         with page.expect_request("**/api/zone-limits") as sent:
             page.evaluate("refreshZoneLimits()")
-        assert cast(Doc, cast(Doc, sent.value.post_data_json)["design"])["wall_max_depth_m"] == {"x0": 0.12}
-        assert page.request.get(f"{base}/api/designs/room109").json()["design"]["wall_max_depth_m"] == {"x0": 0.12}
-        _assert_quiet(watched)
-
-
-def test_a_refused_wall_depth_goes_back_to_the_last_confirmed_value(tmp_path: Path, browser: Browser) -> None:
-    """單元 2 審查發現 1 的同一支 depthInput（這一面那一格）：確認過 15 公分、判決還在路上時再填 -1 按 Enter，
-    格子退回 15（最後一次確認的值），不是建格當時的空白；不算打到一半；提示句寫在那一格底下。"""
-    _write_room109_design(tmp_path, {"left_right_symmetry": "off"})
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _open_scheme(page, "room109")
-        _wall(page, "x0")
-        open_fact_editor(page, "edit-wall-depth")
-        held: list[Route] = []
-        page.route("**/api/zone-limits", lambda route: held.append(route))
-        box = page.locator("#depth-wall-x0")
-        box.fill("15")
-        box.press("Enter")
-        assert page.evaluate("zoneDesign.wall_max_depth_m") == {"x0": 0.15}
-        box.fill("-1")
-        box.press("Enter")
-        expect(box).to_have_value("15")
-        assert page.evaluate("zoneDesign.wall_max_depth_m") == {"x0": 0.15}
-        assert page.evaluate("Boolean(typingInElevation())") is False
-        expect(page.locator("#depth-wall-note")).to_have_text("總厚度上限要填大於 0 的數字（公分，最少 0.1）；空白表示照房間預設")
-        for route in held:
-            route.continue_()
-        page.unroute("**/api/zone-limits")
-        page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
-        # 判決回來重畫了那一格：提示句照留（還沒處理）；改回合法值才消失。
-        expect(page.locator("#depth-wall-note")).to_contain_text("大於 0")
-        box = page.locator("#depth-wall-x0")
-        box.fill("10")
-        box.press("Enter")
-        expect(page.locator("#depth-wall-note")).to_have_text("")
-        assert page.evaluate("zoneDesign.wall_max_depth_m") == {"x0": 0.1}
+        design = cast(Doc, cast(Doc, sent.value.post_data_json)["design"])
+        assert "wall_max_depth_m" not in design and "room_max_depth_m" not in design
         _assert_quiet(watched)
 
 
@@ -454,19 +395,16 @@ def test_section_two_fits_in_800_pixels_at_1440_by_900(tmp_path: Path, browser: 
 
 
 def test_every_box_in_section_two_lives_in_one_place(tmp_path: Path, browser: Browser) -> None:
-    """搬過的每一格整頁只有一個：牆面表單只在「換原本的牆」那一塊、這一面的總厚度上限只在「這一面另設」那一塊、
-    房間的只在第 1 段右卡、進「這間房貼什麼」只剩第 2 段右欄那一顆、每一區的位置大小只在摺疊裡；整頁沒有重複的 id。"""
+    """搬過的每一格整頁只有一個：牆面表單只在「換原本的牆」那一塊、進「這間房貼什麼」只剩第 2 段右欄那一顆、
+    每一區的位置大小只在摺疊裡；整頁沒有重複的 id。總厚度上限只在每一區設（老闆 11-29），這一頁沒有那一格。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
         _wall(page, "x0")
         open_fact_editor(page, "edit-wall-original")
-        open_fact_editor(page, "edit-wall-depth")
-        open_fact_editor(page, "edit-depth")
         open_fold(page, "zone-numbers-fold")
-        places = {"#material-kind-x0": "#wall-original-editor", "#depth-wall-x0": "#wall-depth-editor",
-                  "#depth-room": "#depth-editor", "#zone-page-open": "#elevation-list",
+        places = {"#material-kind-x0": "#wall-original-editor", "#zone-page-open": "#elevation-list",
                   "#zoned-list-x0": "#zone-numbers-fold", "#zone-goto-x0-whole_wall": "#elevation-list",
                   "#elevation-clear": "#elevation-wall-line", "#elevation-symmetry-on": "#elevation-panel"}
         for box, holder in places.items():
@@ -474,11 +412,11 @@ def test_every_box_in_section_two_lives_in_one_place(tmp_path: Path, browser: Br
             expect(page.locator(f"{holder} {box}")).to_have_count(1)
         # 用標籤字找也只有一個（同一句標籤不准在別處再掛一格，例如舊做法表底下還留一格這一面的總厚度上限）。
         name = cast(str, page.evaluate("wallNames.x0"))
-        labels = {f"{name}材料": "#material-kind-x0", f"{name}總厚度最多（公分；空白表示照房間預設）": "#depth-wall-x0",
-                  cast(str, page.locator("#depth-room").evaluate("box => box.labels[0].firstChild.textContent")): "#depth-room"}
+        labels = {f"{name}材料": "#material-kind-x0"}
         for label, box in labels.items():
             expect(page.get_by_label(label)).to_have_count(1)
             assert page.get_by_label(label).evaluate("node => '#' + node.id") == box, label
+        expect(page.locator("#depth-room, [id^='depth-wall-']")).to_have_count(0)
         expect(page.get_by_role("button", name="設定每一區貼什麼 ▸")).to_have_count(1)
         expect(page.locator("#scheme-zone-open")).to_have_count(0)
         expect(page.locator("#zone-table-fold")).to_have_count(0)  # 舊做法表整張拆了（#1265 單元 3 之二第二趟）

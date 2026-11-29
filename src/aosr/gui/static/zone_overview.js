@@ -938,7 +938,7 @@ function blankDepthWords(items) {
 function draftDepth(items) {
   if (draft.depthText === null) return undefined;
   if (!draft.depthBad && draft.depthText.trim() === shownDepth(items)) return undefined;
-  return depthBoxValue(draft.depthText, draft.depthBad);  // 讀不出來、空白、公分數：跟輸入頁兩格同一支判
+  return depthBoxValue(draft.depthText, draft.depthBad);  // 讀不出來、空白、公分數：判法在 zone_limits.js
 }
 /* ───── 這一區自己的可調範圍（#1199 範圍第 2 支） ───── */
 const RANGE_WORDS = {porous: "棉厚", cavity: "空腔"};
