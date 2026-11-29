@@ -662,6 +662,22 @@ async function refreshJob() {
   showJob(view.body, detail.ok ? detail.body : null, detail.ok ? null : errorText(detail));
 }
 
+// 失敗時頁面上只放一句白話，函式庫吐的原文（可能幾十行）收進「原始訊息」。
+const FAILED_STATES = ["failed", "surrogate_refused", "endpoint_failed"];
+const MEMORY_MARKS = ["RESOURCE_EXHAUSTED", "Out of memory", "out of memory", "MemoryError"];
+// 「填小每批頻點」只對搜尋本體有用；終點爆的是完整模型那一段，改批量沒用，只說記憶體不夠。
+const MEMORY_SUMMARY = "記憶體不夠，沒算成。";
+const SEARCH_MEMORY_HINT = "可在「進階」把「每批頻點」填小再開跑。";
+function failureSummary(raw, state) {
+  if (MEMORY_MARKS.some((mark) => raw.some((line) => line.includes(mark)))) {
+    return state === "failed" ? `${MEMORY_SUMMARY}${SEARCH_MEMORY_HINT}` : MEMORY_SUMMARY;
+  }
+  // 自己寫的中文短句照原樣放外面；長的、帶程式符號的是原文，只給一句。
+  const first = raw[0] || "";
+  if (first && first.length <= 160 && /[\u4e00-\u9fff]/.test(first) && !/[{}=]/.test(first)) return first;
+  return "計算途中出錯，沒算成。";
+}
+
 function progressLines(job, detail) {
   const lines = [];
   if (detail && detail.descent_steps === 0 && job.state === "searching") {
@@ -678,7 +694,7 @@ function progressLines(job, detail) {
       (progress.template_rounds_done ? `；換樣板做完 ${progress.template_rounds_done} 輪、求值 ${progress.template_evaluations} 次` : ""));
     if (progress.last_value !== null) lines.push(`目前合分（越小越好）：${progress.last_value.toFixed(4)}`);
     if (progress.stop_reason) lines.push(`停止原因：${progress.stop_reason}`);
-    if (progress.message) lines.push(`搜尋本體的話：${progress.message}`);
+    if (progress.message && !FAILED_STATES.includes(job.state)) lines.push(`搜尋本體的話：${progress.message}`);
     lines.push(`狀態檔最後更新：${when(progress.updated_at)}`);
   }
   if (job.progress_note) lines.push(job.progress_note);
@@ -760,10 +776,15 @@ function showJob(job, detail, detailError) {
   const lastStep = job.steps[job.steps.length - 1];
   const failures = [...(detail ? detail.failures : [])];
   if (lastStep && lastStep.error) failures.unshift(`開服務那一層：${lastStep.error}`);
-  const failed = ["failed", "surrogate_refused", "endpoint_failed"].includes(job.state);
-  if (failed && !failures.length && lastStep) failures.push(...lastStep.log_tail);
-  byId("job-failures").hidden = !failures.length;
-  byId("job-failures").querySelector("ul").replaceChildren(...failures.map((text) => el("li", {text})));
+  const failed = FAILED_STATES.includes(job.state);
+  // 狀態檔那句只在它自己也寫失敗時才算（上一次停止留下的話不是這一次的失敗原因）；
+  // 原始訊息另附這一步輸出最後幾行，多行錯誤的後半段（例如哪一格驗不過）才不會被濾掉。
+  if (failed && job.progress && job.progress.state === "failed" && job.progress.message) failures.unshift(job.progress.message);
+  if (failed && lastStep) failures.push(...lastStep.log_tail);
+  const raw = [...new Set(failures)];
+  byId("job-failures").hidden = !raw.length;
+  byId("job-failure-summary").textContent = raw.length ? failureSummary(raw, job.state) : "";
+  byId("job-failures").querySelector("pre").textContent = raw.join("\n");
   byId("job-stop").hidden = !job.actions.stop;
   byId("job-resume").hidden = !job.actions.resume;
   byId("job-endpoint").hidden = !job.actions.endpoint;

@@ -22,8 +22,9 @@ button.quiet{color:var(--soft)}
 #job-list button{padding:3px 10px}
 #job-list tr.selected td{background:var(--acc-t)}
 #plan-arguments,#build-log,#job-steps pre{color:var(--soft);font-size:12px;font-family:var(--mono);background:var(--sunk);border:1px solid var(--line);padding:8px}
-#job-failures ul,#job-notes ul{margin:.3rem 0;padding-left:1.2rem}
-#job-failures li{white-space:pre-wrap;overflow-wrap:anywhere}
+#job-notes ul{margin:.3rem 0;padding-left:1.2rem}
+#job-failure-summary{margin:.3rem 0}
+#job-failures pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--soft);font-size:12px;font-family:var(--mono)}
 .path{overflow-wrap:anywhere;font-family:var(--mono);font-size:12px}
 /* 這一跑的每一區最深（#1082 段 2-4）：放得下的次要字，放不下的警告色（這一組這一跑不換過去）。 */
 #job-depths .depth-cell p{margin:.1rem 0}

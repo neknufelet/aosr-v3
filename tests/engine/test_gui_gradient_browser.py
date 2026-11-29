@@ -253,6 +253,9 @@ def _stop_resume_fail(page: Page, data_dir: Path, launcher: FakeLauncher, jobs: 
     _tick(page)
     expect(page.locator("#job-state")).to_have_text("搜尋失敗")
     expect(page.locator("#job-failures")).to_contain_text(FAILURE)
+    # 自己寫的中文短句照原樣當那一句白話；原文另收在「原始訊息」裡，進度清單不再重抄一次。
+    expect(page.locator("#job-failure-summary")).to_have_text(FAILURE)
+    expect(page.locator("#job-failures details")).not_to_have_attribute("open", "")
     _shot(page, "1-6b-4-failed-with-reason")
 
 

@@ -40,6 +40,7 @@ from aosr.config.quality_targets import load_quality_targets
 from aosr.scoring.stage_one_score import stage_one_score_settings
 from aosr.gradient.cli import keep_signal_handlers
 from aosr.gradient.gpu import Device
+from aosr.gradient.frequency_batch import frequency_batch_for
 from aosr.physics.fem_full_batch import checked_device_workers
 from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, expanded_ranges
 from aosr.gradient.endpoint_six import EndpointSix, score_endpoint, scoring_context
@@ -306,7 +307,8 @@ def _endpoint_for(project: GradientProject, scheme: Scheme, model: ReducedModel,
     return endpoint_check(operators, designs, theta, model=model, objective_settings=search_objective_settings(project.purpose),
         receiver_set=scheme.receiver_set, low_frequency_axis=scheme.scene.low_frequency_axis,
         presets=project_presets(project), settings=settings, air=air, ranges=ranges,
-        workers=workers, frequency_batch=project.frequency_batch, device=device, refinement_steps=refinement_steps)
+        workers=workers, frequency_batch=frequency_batch_for(project.frequency_batch, model, single_precision=False),
+        device=device, refinement_steps=refinement_steps)
 
 
 def _ordered_operators(operators: FullOperators, model: ReducedModel) -> FullOperators:

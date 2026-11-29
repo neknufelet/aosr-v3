@@ -1,0 +1,96 @@
+"""替身逐頻求解沒指定每批幾點時，照裝置記憶體上限與替身大小自動分批。
+
+替身細了以後一次解全部頻點會同時放出「頻點數 × 階數²」個複數：188 頻點、階數 3674 的單精度鏈
+光一份系統矩陣就要 18.9 GiB，顯卡一開跑就爆（2026-11-29 hsin_hsu_v3_zones）。分批只是把同樣的
+逐頻小系統排成幾批算（``reduced_pressures`` 的 ``frequency_batch``，反傳逐批重算），數學一樣。
+
+只用靜態的量決定批量：裝置記憶體**上限**（不是此刻剩多少）、階數、面片數、頻點數、複數寬度。
+同一台機器、同一份替身每次算出同一個數，接續與終點跟開跑走同一條路；放得下一次全部時回 None，
+跟沒有這支之前逐位一樣。使用者自己填了批量就照填的，不改。
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Final
+
+import jax
+
+from aosr.physics.fem_reduced import ReducedModel
+
+# 2026-11-29 florian-coder（RTX 3060，JAX 預設記憶體池上限 9.37e9 位元組）用當天那份替身（階數 3674、25 面片、
+# 188 頻點、單精度、求值＋梯度）實測每批 4／8／16 點的峰值 3.35e9／3.79e9／5.02e9，32 點要一塊 6.54 GiB 配不到。
+# 以下都以「一份階數²單精度複數矩陣」（那份替身約 1.08e8 位元組）為單位，從那幾個數讀出來：
+# 每多一個頻點，最大那一塊暫存多約兩份（系統矩陣與反傳重算的 LU）。
+MATRICES_PER_FREQUENCY: Final = 2
+# 不跟頻點數走的那一塊：裝置上的邊界算子（每面片半份到一份）加上剛性、質量與固定暫存。
+MATRICES_PER_PATCH: Final = 1
+FIXED_MATRICES: Final = 10
+# 裝置記憶體上限只拿這個比例給替身求解，其餘留給六類評分、材料鏈、編譯器暫存與記憶體碎片
+# （32 點那次總量看似放得下，卻配不到一整塊）。那張卡算出每批 12 點，峰值落在實測 8～16 點之間。
+GPU_MEMORY_SHARE: Final = 0.7
+# 處理器那邊上限是整台機器的實體記憶體，網頁、建替身與別的行程也在用，只拿小一份。處理器每一點的暫存比顯卡大：
+# 同一份替身的開跑精度參考（雙精度、只求值）照 0.3 份分成每批 16 點，整個服務實測衝到 2.81e10 位元組（上限 32G）。
+# 處理器上一批幾點幾乎不影響快慢（求解本來就一點一點排），所以只拿 0.15 份：大替身直接一點一批，小替身照舊一次全部。
+CPU_MEMORY_SHARE: Final = 0.15
+
+
+def cgroup_memory_limit(*, proc: Path = Path("/proc/self/cgroup"), root: Path = Path("/sys/fs/cgroup")) -> int | None:
+    """這個行程所在 cgroup（第二版）一路往上最嚴的 ``memory.max``；沒有上限或讀不到回 None。
+
+    網頁開的搜尋服務帶 ``MemoryMax``（gradient_jobs）：機器記憶體再大，超過那一格行程就被殺，所以處理器那邊的上限要取兩者較小。
+    """
+    try:
+        lines = proc.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    relative = next((line.split(":", 2)[2] for line in lines if line.startswith("0::")), None)
+    if relative is None:
+        return None
+    limits = []
+    folder = root / relative.lstrip("/")
+    while True:
+        try:
+            text = (folder / "memory.max").read_text(encoding="utf-8").strip()
+        except OSError:
+            text = "max"
+        if text.isdigit():
+            limits.append(int(text))
+        if folder == root or root not in folder.parents:
+            break
+        folder = folder.parent
+    return min(limits) if limits else None
+
+
+def device_memory_budget() -> int:
+    """目前預設裝置給替身求解的位元組：顯卡是 JAX 回報的 ``bytes_limit`` 乘一份；
+    處理器是實體記憶體總量與所在服務記憶體上限（:func:`cgroup_memory_limit`）較小那個乘一份。"""
+    device = jax.devices()[0]
+    if device.platform == "cpu":
+        physical = int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
+        service = cgroup_memory_limit()
+        return int(CPU_MEMORY_SHARE * (physical if service is None else min(physical, service)))
+    stats = device.memory_stats()
+    if not stats or "bytes_limit" not in stats:
+        raise RuntimeError(f"讀不到 {device.platform} 裝置的記憶體上限，無法決定替身每批算幾個頻點；請手動填每批頻點數")
+    return int(GPU_MEMORY_SHARE * int(stats["bytes_limit"]))
+
+
+def automatic_frequency_batch(*, rank: int, patches: int, frequencies: int, complex_bytes: int,
+                              budget_bytes: int) -> int | None:
+    """放得下一次全部回 None；否則回每批頻點數（至少 1）。純算數，方便考卷直接餵數字。"""
+    if min(rank, patches, frequencies, complex_bytes, budget_bytes) <= 0:
+        raise ValueError("階數、面片數、頻點數、複數寬度與記憶體都必須是正數")
+    matrix = rank * rank * complex_bytes
+    budget = budget_bytes - (MATRICES_PER_PATCH * patches + FIXED_MATRICES) * matrix
+    batch = max(1, int(budget // (MATRICES_PER_FREQUENCY * matrix)))
+    return None if batch >= frequencies else batch
+
+
+def frequency_batch_for(requested: int | None, model: ReducedModel, *, single_precision: bool) -> int | None:
+    """使用者填了就照填；沒填照目前裝置的記憶體上限與這一份替身自動算。"""
+    if requested is not None:
+        return requested
+    return automatic_frequency_batch(rank=model.matrices.stiffness.shape[0], patches=model.matrices.boundary.shape[0],
+                                     frequencies=len(model.frequencies_hz), complex_bytes=8 if single_precision else 16,
+                                     budget_bytes=device_memory_budget())
