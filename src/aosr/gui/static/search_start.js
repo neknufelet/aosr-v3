@@ -11,6 +11,9 @@ const byId = (id) => document.getElementById(id);
 const params = new URLSearchParams(window.location.search);
 let schemeId = params.get("scheme");
 let selectedJob = params.get("job");
+// 01 房間帶來的房型範圍（#1342：?Lx=5~7&area=20，room_range.js）：有就預設第一階段（搜房型），讀進方案時只帶一次。
+let roomFromInput = ["Lx", "Ly", "Lz"].some((key) => params.has(key))
+  ? Object.fromEntries(["Lx", "Ly", "Lz", "area"].map((key) => [key, params.get(key)])) : null;
 let facts = null;
 let previous = [];
 // 最後一次預覽成功送出的設定（JSON 字串）與它是哪一份方案的：開始只把這一份送到那一份方案；
@@ -352,9 +355,22 @@ async function loadScheme() {
     if (facts !== reply.body) return;
     loadedScheme = schemeId;
     byId("form-block").hidden = false;
+    applyRoomFromInput();
   }
   history.replaceState(null, "", `?scheme=${encodeURIComponent(schemeId)}${selectedJob ? `&job=${selectedJob}` : ""}`);
   changed();
+}
+
+function applyRoomFromInput() {
+  if (!roomFromInput) return;
+  const wanted = roomFromInput;
+  roomFromInput = null;
+  document.querySelector("input[name=stage][value=one]").checked = true;
+  for (const [key, axis] of [["Lx", "x"], ["Ly", "y"], ["Lz", "z"]]) {
+    const [lo, hi] = (wanted[key] ?? "").split("~");
+    if (hi !== undefined) putSpan(`room-${axis}-low`, `room-${axis}-high`, {low: lo, high: hi});
+  }
+  if (wanted.area) put("room-area", wanted.area);
 }
 
 async function loadPrevious(read) {
