@@ -223,7 +223,7 @@ def test_keep_to_search_says_the_cap_is_being_checked_not_that_there_is_none(tmp
         _release(held)
         page.unroute("**/api/zone-limits")
         _verdict_shown(page)
-        expect(what).to_contain_text("總厚度最多 15 公分（房間預設）")
+        expect(what).to_contain_text("總厚度最多 15 公分（這一塊）")
         _assert_quiet(watched)
 
 
@@ -262,7 +262,7 @@ def test_a_new_deepest_on_a_search_zone_says_checking_until_the_verdict_comes_ba
         page.locator("#elevation-wall-x0").click()
         _verdict_shown(page)
         what = page.locator("#wall-zone-what-x0-whole_wall")
-        expect(what).to_contain_text("總厚度最多 15 公分（房間預設）")
+        expect(what).to_contain_text("總厚度最多 15 公分（這一塊）")
         depths = page.locator("#wall-zone-depths-x0-whole_wall")
         expect(depths).to_have_count(1)  # 上一版判決寫了逐組上限（審查建議這一題順手釘住逐組上限那一道）
         held: list[Route] = []
@@ -298,7 +298,7 @@ def test_a_new_deepest_on_a_search_zone_drops_the_group_caps_until_the_verdict_c
         page.locator("#elevation-wall-x0").click()
         _verdict_shown(page)
         cap = page.locator("#depth-cap-x0-whole_wall")
-        expect(cap).to_have_text("個案上限 0.06 公尺（房間預設）；每一組跟自己的上限取較嚴：")
+        expect(cap).to_have_text("個案上限 0.06 公尺（這一塊）；每一組跟自己的上限取較嚴：")
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
         open_alone(page, "x0", "whole_wall")

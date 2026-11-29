@@ -129,7 +129,7 @@ def test_opening_another_scheme_while_saving_is_refused_and_the_saved_design_is_
         _settle(page)
         assert _files(tmp_path, A) == control
         assert _files(tmp_path, B) == b_before
-        assert page.evaluate("[scheme.scheme_id, zoneDesign.scheme_id, zoneDesign.room_max_depth_m]") == [A, A, 0.11]
+        assert page.evaluate("[scheme.scheme_id, zoneDesign.scheme_id, zoneDesign.zones.x0.whole_wall.max_depth_m]") == [A, A, 0.11]
         assert page.locator("#save-id").input_value() == A
         expect(page.locator("#messages")).to_have_class("ok")
         expect(page.locator("#open-note")).to_contain_text(f"沒有打開「{B}」")
@@ -277,7 +277,7 @@ def test_saving_while_another_scheme_is_being_opened_is_refused(tmp_path: Path, 
         assert seen.count("POST /api/plan") == 1
         assert (_files(tmp_path, A), _files(tmp_path, B)) == before
         assert not (tmp_path / "schemes" / f"{COPY}.json").exists()
-        assert page.evaluate("[scheme.scheme_id, zoneDesign.scheme_id, zoneDesign.room_max_depth_m]") == [B, B, 0.23]
+        assert page.evaluate("[scheme.scheme_id, zoneDesign.scheme_id, zoneDesign.zones.x0.whole_wall.max_depth_m]") == [B, B, 0.23]
         assert watched.page_errors == [] and watched.console_errors == []
 
 

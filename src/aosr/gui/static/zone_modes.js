@@ -555,20 +555,13 @@ function zoneProblemLines() {
 function renderZoneTable(wall) {
   // 六面一起看的那一頁（zone_overview.js）跟著重畫。
   window.renderZoneOverview?.();
-  // 原方案與總厚度上限（房間預設）兩格在第 1 段右卡（#1265）。
+  // 原方案那一格在第 1 段右卡（#1265）；深度上限只在每一區設（老闆 11-29），房間與每面牆不另設。
   renderRoomEditors();
-  // 第 2 段牆那一行、右欄唯讀清單（上方是限制總結、整面判決、兩句錯誤提示）、「每一區的位置與大小」（#1265 單元 3）；
-  // 這一面的總厚度上限那一格在牆那一行「這一面另設」打開的那一塊。
+  // 第 2 段牆那一行、右欄唯讀清單（上方是限制總結、整面判決、兩句錯誤提示）、「每一區的位置與大小」（#1265 單元 3）。
   renderWallSection(wall);
   refreshClearUndo();
   // 頁底「交給程式最佳化 ▸」講的是整份方案，跟右欄上方的限制總結一起重畫：選不選牆都畫（#1265 單元 3 之二收尾追加第 1 條；
   // 以前排在下面「沒選牆就走」之後，開檔沒點牆時鈕跟總結對不上）。
   renderSearchAction();
-  // 清掉那一塊之前拿；擁有者是第幾次打開＋哪一面（同 room_facts.js 房間預設那一句，#1265 單元 3 審查真錯 4）。
-  // 沒方案不必另判：唯一叫這一支的 renderElevation 開頭就擋掉沒方案（收尾保險行）。
-  const depthSaid = wall ? depthNote("depth-wall-note", `${zoneDesignGeneration}/${wall}`) : null;
-  $("wall-depth-editor").replaceChildren();
-  if (!wall) return;
-  $("wall-depth-editor").append(depthRow(wall, depthSaid));
 }
 window.renderZoneTable = renderZoneTable;

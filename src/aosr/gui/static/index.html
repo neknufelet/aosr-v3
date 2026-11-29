@@ -92,9 +92,7 @@
         <div id="input-setup" class="card facts app-left" role="group" aria-label="這間房現在">
           <div id="room-result" class="last" data-state="never"><span class="k" id="room-result-title">還沒算過</span><span id="room-result-text"></span><a id="room-result-link" hidden>看結果 ▸</a></div>
           <div class="fact" id="fact-room"><span class="k">房間</span>
-            <div class="v"><span id="fact-room-text"></span><small id="fact-depth-text"></small></div>
-            <button type="button" class="mini" id="edit-depth" aria-expanded="false" aria-controls="depth-editor">改總厚度上限</button>
-            <div class="fact-editor" id="depth-editor" hidden></div></div>
+            <div class="v"><span id="fact-room-text"></span></div></div>
           <div class="fact" id="fact-speakers"><span class="k">喇叭位置</span>
             <div class="v"><span id="fact-speakers-text"></span><small id="fact-speakers-kind"></small>
               <p id="stand-height-hint" class="notice fact-note" aria-live="polite"></p></div>
@@ -166,13 +164,10 @@
               <span id="elevation-size"></span>
               <span id="elevation-original-line"><span id="elevation-original"></span>
                 <button type="button" class="mini" id="edit-wall-original" aria-expanded="false" aria-controls="wall-original-editor">換原本的牆</button></span>
-              <span id="elevation-depth-line"><span id="elevation-depth"></span>
-                <button type="button" class="mini" id="edit-wall-depth" aria-expanded="false" aria-controls="wall-depth-editor">這一面另設</button></span>
               <span class="spacer"></span>
               <span id="elevation-clear-slot"></span>
             </div>
             <div class="fact-editor" id="wall-original-editor" hidden><div id="walls"></div></div>
-            <div class="fact-editor" id="wall-depth-editor" hidden></div>
             <div id="elevation"><div id="elevation-banner" hidden></div></div>
             <p id="elevation-note" aria-live="polite"></p><div id="elevation-selected"></div>
             <p class="legend" id="elevation-legend"><span><i class="sw zone-mode-search"></i>由程式最佳化</span><span><i class="sw zone-mode-fixed"></i>指定貼一種</span><span><i class="sw zone-mode-keep_original"></i>保留原樣</span><span>實線：畫的框；虛線：自動補的區</span><span><i class="sw-mirror"></i>點劃線：鏡子</span></p>

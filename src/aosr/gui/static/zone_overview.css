@@ -454,7 +454,7 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page #elevation-panel{overflow:auto;min-width:0}
 #zone-page .cutrow{display:block}
 #zone-page #elevation-walls,#zone-page #elevation-list,#zone-page .fact-editor,
-#zone-page #elevation-original-line,#zone-page #elevation-depth-line{display:none}
+#zone-page #elevation-original-line{display:none}
 #zone-page .walls-row{position:sticky;top:0;z-index:2;align-items:center;gap:10px;padding:2px 0 8px;background:var(--paper)}
 #zone-page .zv-cut-title{font-size:17px}
 #zone-page #elevation-symmetry{margin:0;display:grid;column-gap:.6rem;align-items:center}

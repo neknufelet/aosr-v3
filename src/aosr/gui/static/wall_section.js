@@ -37,12 +37,6 @@ function originalLine(wall) {
   return originals.every(material => sameMaterial(material, originals[0])) ? originalText(originals[0])
     : "每一區不一樣（看右邊「每一區的位置與大小」）";
 }
-function depthLine(wall) {
-  const own = zoneDesign?.wall_max_depth_m?.[wall], room = zoneDesign?.room_max_depth_m;
-  if (own != null) return `總厚度上限：這一面 ${centimetres(own)} 公分`;
-  if (room != null) return `總厚度上限：照房間 ${centimetres(room)} 公分`;
-  return "總厚度上限：沒設";
-}
 // 收起牆那一行打開的一塊（room_facts.js 的 toggleEditor 打開的）：那一塊藏起來、鈕記成收著。
 function closeEditor(button, area) {
   if (byId(area).hidden) return;
@@ -57,12 +51,10 @@ function renderWallLine(wall) {
   // 房間尺寸清空、畫不出這一面時：沒打開的那一行照舊收起來，打開著的那一行照留——裡面那顆鈕是關掉那一塊唯一的地方
   // （#1265 單元 3 之二第二趟決定第 1 條走乙）。關掉之後 room_facts.js 的 toggleEditor 叫 refreshWallLine，那一行跟著收。
   const open = area => Boolean(wall) && !byId(area).hidden;
-  const showOriginal = ready || open("wall-original-editor"), showDepth = ready || open("wall-depth-editor");
+  const showOriginal = ready || open("wall-original-editor");
   byId("elevation-original-line").hidden = !showOriginal;
-  byId("elevation-depth-line").hidden = !showDepth;
-  if (!showOriginal && !showDepth) return;
+  if (!showOriginal) return;
   byId("elevation-original").textContent = `原本的牆：${originalLine(wall)}`;
-  byId("elevation-depth").textContent = depthLine(wall);
   // 分區的牆：牆面表單不改它（每一區各自存一份），「換原本的牆」那一塊沒有東西可改，鈕收起來、打開的那一塊也關上。
   const editable = !zonedWall(wall);
   byId("edit-wall-original").hidden = !editable;

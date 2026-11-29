@@ -1,6 +1,7 @@
-"""真瀏覽器考超過限制的區塊標紅（#1111，#1082 第 1-4 段）：立面圖下填深度上限（房間預設、這面牆、每一塊三層），
-固定區貼得比上限深就在立面圖與表上標紅、寫出哪一層擋的，「拿去搜尋」停用；改好就解除；交給搜尋的區寫出生效的
-上限；存檔再打開三層都在；再切同一面，區的上限跟著做法走。房間一律用 109 號房的長寬高。"""
+"""真瀏覽器考超過限制的區塊標紅（#1111，#1082 第 1-4 段）：每一區的「最深」（在「這間房貼什麼」小框設；房間預設與每面牆
+兩格拿掉了，老闆 11-29），固定區貼得比上限深就在立面圖與表上標紅、寫出哪一條擋的，「拿去搜尋」停用；改好就解除；
+交給搜尋的區寫出生效的上限；存檔再打開都在；再切同一面，區的上限跟著做法走。舊存檔的房間預設讀進來折進每一區。
+房間一律用 109 號房的長寬高。"""
 import json
 import os
 import re
@@ -9,7 +10,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 
-from tests.engine._input_page_steps import limits_all_clear, reveal
+from tests.engine._input_page_steps import limits_all_clear
 from tests.engine._zone_panel_steps import choose_fixed, choose_mode, edit_candidates, edit_depth
 from tests.engine._construction_gui_server import real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -28,16 +29,6 @@ RED = re.compile(r"\bzone-red\b")
 def _settled(page: Page) -> None:
     """最新一次限制判決已經畫上畫面（不是「某一個回覆到了」：前一個改動的回覆可能還在路上）。"""
     page.wait_for_function("zoneLimitsGeneration > 0 && zoneLimitsShown === zoneLimitsGeneration")
-
-
-def _depth(page: Page, selector: str, value: str) -> None:
-    """填一格深度上限（離開那一格才算確定），等這一次的判決畫上去。#1265 單元 3 起兩格都填公分（存的照舊是公尺）。"""
-    reveal(page, selector)  # #1265 起房間那一格收在第 1 段「改總厚度上限」裡，單元 3 起這一面那一格收在「這一面另設」裡，先打開
-    before = cast(int, page.evaluate("zoneLimitsGeneration"))
-    page.locator(selector).fill(value)
-    page.locator(selector).blur()
-    assert cast(int, page.evaluate("zoneLimitsGeneration")) > before
-    _settled(page)
 
 
 def _red(page: Page, zone: str) -> None:
@@ -81,56 +72,36 @@ def test_too_deep_fixed_zone_goes_red_names_the_level_and_blocks_the_search(tmp_
         choose_mode(page, "x0", "auto1", "search")
         _clear(page, "z1")
 
-        # 這面牆上限 0.1：貼 0.05 的還在限內；換成 0.15 的那一刻（換材料也重判）就紅。
-        _depth(page, "#depth-wall-x0", "10")
+        # 交給搜尋那一塊上限 10 公分：寫出個案上限與每一組的生效上限。
+        edit_depth(page, "x0", "auto1", "10")
+        _settled(page)
         _clear(page, "z1")
         # 不紅的區底下不寫限制（#1265 單元 3 之二收尾 G）：auto2（沒設做法、照預設算指定貼一種，材料是原本那一面）這時判決裡有一條說明（直接取代牆面、上限比不了，
         # 不擋），右欄那一區底下照樣沒有；z1 不紅也沒有。
-        assert cast(list[str], page.evaluate("zoneLimits.zones.x0.auto2.map(line => line.level)")) == ["note"]
         _no_limit_lines(page, "auto2", "z1")
-        expect(page.locator("#depth-cap-x0-auto1")).to_have_text("個案上限 0.1 公尺（這面牆）；每一組跟自己的上限取較嚴：")
-        expect(page.locator("#depth-target-x0-auto1-0")).to_have_text("48K 玻璃棉（可調厚度與空腔）：生效 0.1 公尺（這面牆的上限擋住；材料組自己 0.3 公尺比較寬）")
+        expect(page.locator("#depth-cap-x0-auto1")).to_have_text("個案上限 0.1 公尺（這一塊）；每一組跟自己的上限取較嚴：")
+        expect(page.locator("#depth-target-x0-auto1-0")).to_have_text("48K 玻璃棉（可調厚度與空腔）：生效 0.1 公尺（這一塊的上限擋住；材料組自己 0.3 公尺比較寬）")
+        # 指定貼 0.15 的、這一塊 12 公分：紅，寫的是「這一塊」。
         choose_fixed(page, "x0", "z1", DEEP)
         _settled(page)
+        _clear(page, "z1")
+        edit_depth(page, "x0", "z1", "12")
         _red(page, "z1")
         # 紅的那一區底下寫出它的每一條限制；不紅的那兩塊（交給搜尋的 auto1、判決有一條說明的 auto2）底下沒有。
-        _red_zone_lines(page, "z1", "0.15 公尺", "這面牆的上限")
+        _red_zone_lines(page, "z1", "0.15 公尺", "這一塊的上限")
         _no_limit_lines(page, "auto1", "auto2")
         # 立面圖那一塊滑過去的 title 照樣寫同一份（一區全部幾條接在一起，所以比的是「含」）。
         hover = page.locator("#elevation [data-zone-id=z1] title")
         expect(hover).to_contain_text("0.15 公尺")
-        expect(hover).to_contain_text("這面牆的上限")
+        expect(hover).to_contain_text("這一塊的上限")
         expect(page.locator("#zone-limits-summary")).to_contain_text("有 1 條超過限制")
         expect(page.locator("#zone-to-search-note")).to_contain_text("超過限制")
-        expect(page.locator("#elevation [data-zone-id=z1] title")).to_contain_text("這面牆的上限")
-        page.locator("#elevation-panel").screenshot(path=str(tmp_path / "limits-wall-red.png"))
-
-        # 牆不給、改給這一塊 0.12：還是紅，寫的是「這一塊」。
-        _depth(page, "#depth-wall-x0", "")
-        _clear(page, "z1")
-        edit_depth(page, "x0", "z1", "12")
-        _red(page, "z1")
-        expect(page.locator("#limit-x0-z1-0")).to_contain_text("這一塊的上限")
-        expect(page.locator("#elevation [data-zone-id=z1] title")).to_contain_text("這一塊的上限")
         # 舊表那一格「生效：0.12 公尺（這一塊擋的）」跟著表走；指定貼一種那一區的上限改讀右欄那一句（改字：公尺→公分、「擋的」拿掉）。
         expect(page.locator("#wall-zone-what-x0-z1")).to_contain_text("總厚度最多 12 公分（這一塊）")
-
-        # 這一塊不給、房間預設 0.1：紅，寫「房間預設」；房間放寬到 0.2 就解除，交給搜尋那塊照房間預設。
-        edit_depth(page, "x0", "z1", "")
-        _depth(page, "#depth-room", "10")
-        _red(page, "z1")
-        expect(page.locator("#limit-x0-z1-0")).to_contain_text("房間預設的上限")
-        expect(page.locator("#elevation [data-zone-id=z1] title")).to_contain_text("房間預設的上限")
-        _depth(page, "#depth-room", "20")
+        page.locator("#elevation-panel").screenshot(path=str(tmp_path / "limits-zone-red.png"))
+        # 放寬到 20 公分就解除。
+        edit_depth(page, "x0", "z1", "20")
         _clear(page, "z1")
-        expect(page.locator("#depth-cap-x0-auto1")).to_have_text("個案上限 0.2 公尺（房間預設）；每一組跟自己的上限取較嚴：")
-
-        # 不合理的值不收：照講、格子畫回原值、不打伺服器。
-        page.locator("#depth-room").fill("-1")
-        page.locator("#depth-room").blur()
-        # #1265 單元 2 審查發現 2 起收不收只判一次、提示句寫在那一格底下（#depth-room-note），不再寫進做法表底下那一行。
-        expect(page.locator("#depth-room-note")).to_contain_text("大於 0")
-        expect(page.locator("#depth-room")).to_have_value("20")
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -143,8 +114,6 @@ def test_depth_limits_survive_a_reopen_and_a_zone_cap_follows_a_recut(tmp_path: 
         _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
         choose_fixed(page, "x0", "z1", DEEP)
         choose_mode(page, "x0", "auto1", "search")
-        _depth(page, "#depth-room", "30")
-        _depth(page, "#depth-wall-x0", "20")
         edit_depth(page, "x0", "auto1", "8")
         expect(page.locator("#depth-cap-x0-auto1")).to_have_text("個案上限 0.08 公尺（這一塊）；每一組跟自己的上限取較嚴：")
         # 在右邊那一大塊（交給搜尋、上限 0.08）裡再畫一框：自動區重編，上限跟著做法走。
@@ -157,21 +126,16 @@ def test_depth_limits_survive_a_reopen_and_a_zone_cap_follows_a_recut(tmp_path: 
         assert right and all(modes[key] == {"mode": "search", "allowed": allowed, "max_depth_m": 0.08} for key in right)
         _save(page, "room109")
         stored = json.loads((tmp_path / "designs" / "room109.json").read_text(encoding="utf-8"))
-        assert stored["room_max_depth_m"] == 0.3 and stored["wall_max_depth_m"] == {"x0": 0.2}
+        assert "room_max_depth_m" not in stored and "wall_max_depth_m" not in stored
         assert stored["zones"]["x0"] == modes
 
         page.reload()
         page.wait_for_function("typeof inputDefaults !== 'undefined' && inputDefaults !== undefined")
         _open_scheme(page, "room109")
         page.locator("#elevation-wall-x0").click()
-        expect(page.locator("#depth-room")).to_have_value("30")
-        expect(page.locator("#depth-wall-x0")).to_have_value("20")
         # 舊表那一格「這一區給 0.08」跟著表走（丙）；同一件事由下一行右欄那一區的個案上限（這一塊 0.08）考。
         expect(page.locator(f"#depth-cap-x0-{right[0]}")).to_have_text("個案上限 0.08 公尺（這一塊）；每一組跟自己的上限取較嚴：")
         _clear(page, "z1")
-        # 別面沒填牆的上限：照房間預設。
-        page.locator("#elevation-wall-y0").click()
-        expect(page.locator("#depth-wall-y0")).to_have_value("")
         page.locator("#elevation-panel").screenshot(path=str(tmp_path / "limits-reopened.png"))
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -186,7 +150,7 @@ def test_send_to_search_stays_put_while_red(tmp_path: Path, browser: Browser) ->
         _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
         choose_fixed(page, "x0", "z1", DEEP, one_side=True)  # 舊做法表只改 z1 一區；小框左右對稱開著會連 z2 一起選，這一題不考左右對稱
         choose_mode(page, "x0", "auto1", "search")
-        _depth(page, "#depth-wall-x0", "10")
+        edit_depth(page, "x0", "z1", "10")
         _red(page, "z1")
         page.evaluate("sendToSearch()")
         expect(page.locator("#zone-to-search-note")).to_contain_text("改好之前不能拿去搜尋")  # 送出那一路的回話（searchNote）
@@ -196,53 +160,38 @@ def test_send_to_search_stays_put_while_red(tmp_path: Path, browser: Browser) ->
         assert watched.page_errors == [] and watched.console_errors == []
 
 
-def test_a_late_verdict_never_eats_a_half_typed_limit(tmp_path: Path, browser: Browser) -> None:
-    """判決回來的時候正在立面圖那一區打字：不重畫（重畫會換掉那一格），打到一半的字留著；離開那一格才算確定、才畫。"""
+def test_a_late_verdict_never_eats_a_half_typed_box_size(tmp_path: Path, browser: Browser) -> None:
+    """判決回來的時候正在立面圖那一區打字（選取框的「寬」）：不重畫（重畫會換掉那一格），打到一半的字留著；
+    確定了才切、才畫。（以前考的是這一面總厚度那一格；那一格拿掉了，深度只在每一區設，老闆 11-29。）"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
         page.locator("#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
-        choose_fixed(page, "x0", "z1", DEEP, one_side=True)  # 舊做法表只改 z1 一區；小框左右對稱開著會連 z2 一起選，這一題不考左右對稱
+        choose_fixed(page, "x0", "z1", DEEP, one_side=True)  # 只改 z1 一區，這一題不考左右對稱
         choose_mode(page, "x0", "auto1", "search")
         _settled(page)
-        reveal(page, "#depth-wall-x0")  # #1265 單元 3 起這一面那一格收在「這一面另設」裡：扣住判決之前先打開
+        page.locator("#elevation [data-zone-id=z1] rect").click()
+        width = page.locator("#elevation-width")
+        expect(width).to_be_visible()
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
         with page.expect_request("**/api/zone-limits"):
             page.evaluate("() => { window.before = zoneLimits; refreshZoneLimits(); }")   # 例如換材料之後那一次，回覆還在路上
-        page.locator("#depth-wall-x0").fill("10")    # 這時開始打牆的上限（公分），還沒離開那一格
+        width.fill("0.5")    # 這時開始打框的寬，還沒確定
         with page.expect_response("**/api/zone-limits"):
             held[0].continue_()
         page.unroute("**/api/zone-limits")
         page.wait_for_function("zoneLimits !== window.before")   # 判決收下了，但正在打字：不畫
         assert page.evaluate("zoneLimitsShown < zoneLimitsGeneration")
-        expect(page.locator("#depth-wall-x0")).to_have_value("10")
-        expect(page.locator("#depth-wall-x0")).to_be_focused()
-        page.locator("#depth-wall-x0").blur()           # 離開才算確定：記進設計設定、重判、畫紅
+        expect(page.locator("#elevation-width")).to_have_value("0.5")
+        expect(page.locator("#elevation-width")).to_be_focused()
+        page.locator("#elevation-width").press("Enter")   # 確定：切、重判、畫
+        # 切那一次要跟伺服器來回：等方案裡 z1 真的變成 0.5 寬再判（直接讀會在忙的機器上讀到切之前那一份）。
+        page.wait_for_function("""() => { const z1 = (scheme.scene.surface_zones_by_wall.x0 || []).find(zone => zone.id === 'z1');
+            return Boolean(z1) && Math.abs(z1.u_m[1] - z1.u_m[0] - 0.5) < 1e-9; }""")
         _settled(page)
-        assert page.evaluate("zoneDesign.wall_max_depth_m") == {"x0": 0.1}
-        _red(page, "z1")
-
-        # 空白的房間格只打了「.」：值讀起來是空的、跟確定過的一樣，但那是打到一半的字，不准被重畫吃掉。
-        reveal(page, "#depth-room")
-        page.route("**/api/zone-limits", lambda route: held.append(route))
-        with page.expect_request("**/api/zone-limits"):
-            page.evaluate("() => { window.before = zoneLimits; refreshZoneLimits(); }")
-        page.locator("#depth-room").focus()
-        page.keyboard.type(".")
-        assert page.locator("#depth-room").evaluate("e => e.validity.badInput")
-        with page.expect_response("**/api/zone-limits"):
-            held[-1].continue_()
-        page.unroute("**/api/zone-limits")
-        page.wait_for_function("zoneLimits !== window.before")
-        assert page.evaluate("zoneLimitsShown < zoneLimitsGeneration")
-        assert page.locator("#depth-room").evaluate("e => e.validity.badInput")   # 還是同一格、字還在
-        page.keyboard.type("2")
-        page.locator("#depth-room").blur()
-        _settled(page)
-        assert page.evaluate("zoneDesign.room_max_depth_m") == 0.002  # #1265 單元 3 起填公分：「.2」公分＝0.002 公尺
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -344,11 +293,9 @@ def test_waiting_for_the_verdict_on_a_request_that_already_came_back_lets_the_pa
         assert watched.page_errors == []
 
 
-def test_a_plain_click_and_tab_or_enter_after_a_limit_still_show_the_verdict(tmp_path: Path, browser: Browser) -> None:
-    """只點一下沒拖（收尾那條路會先重畫）不讓「拖框中」卡住；打完上限按 Tab 換格或按 Enter，判決照樣畫上去、
-    焦點留在原來那一格（只有那一格打了還沒確定的字才延後）。
-    #1265 起房間預設那一格在第 1 段右卡，Tab 換到的是右卡下一顆鈕；「換到立面圖同一區另一個、判決重畫整區後焦點放回那一個」
-    那條路改用這一面那一格考（Tab 換到同一區下一個帶 id 的，單元 3 起是第 2 段右欄清單第一區的「改這一區 ▸」）。"""
+def test_a_plain_click_does_not_leave_drawing_stuck_and_a_limit_still_shows_the_verdict(tmp_path: Path, browser: Browser) -> None:
+    """只點一下沒拖（收尾那條路會先重畫）不讓「拖框中」卡住；之後改上限，判決照樣畫上去。
+    （以前接著考這一面、房間兩格總厚度按 Tab／Enter 之後焦點放回；那兩格拿掉了，深度只在每一區設，老闆 11-29。）"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -363,30 +310,11 @@ def test_a_plain_click_and_tab_or_enter_after_a_limit_still_show_the_verdict(tmp
         assert box is not None
         page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         assert page.evaluate("elevationDrawing()") is False
-        _depth(page, "#depth-wall-x0", "10")
+        edit_depth(page, "x0", "z1", "10")
         _red(page, "z1")
-        _depth(page, "#depth-wall-x0", "")
+        edit_depth(page, "x0", "z1", "")
         _clear(page, "z1")
 
-        # 房間預設那一格：Tab 落到右卡下一顆鈕（不在限制區），判決照畫、焦點不被拉走。
-        reveal(page, "#depth-room").fill("10")
-        page.locator("#depth-room").press("Tab")
-        _settled(page)
-        _red(page, "z1")
-        expect(page.locator("#edit-speakers")).to_be_focused()
-        page.locator("#depth-room").fill("30")
-        page.locator("#depth-room").press("Enter")
-        _settled(page)
-        _clear(page, "z1")
-        expect(page.locator("#depth-room")).to_be_focused()
-        # 這一面那一格：Tab 換到立面圖同一區下一個帶 id 的；判決回來整區重畫，焦點放回那一個（不掉到頁面本身）。
-        # #1265 單元 3 起下一個帶 id 的是第 2 段右欄清單第一區的「改這一區 ▸」：清單照做法分組、由程式最佳化排最前，
-        # 是 auto1（舊做法表照區號排，第一列是 z1）。清單跟判決一起重畫，考的還是「重畫後焦點放回同一個」。
-        page.locator("#depth-wall-x0").fill("10")
-        page.locator("#depth-wall-x0").press("Tab")
-        _settled(page)
-        _red(page, "z1")
-        expect(page.locator("#elevation-panel #zone-goto-x0-auto1")).to_be_focused()
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -406,13 +334,13 @@ def test_which_limit_blocks_each_group_and_a_zone_nothing_fits_goes_red(tmp_path
         edit_candidates(page, "x0", "auto1", add=("deep_rock_wool",))
         assert _modes(page, "x0")["auto1"]["allowed"] == ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none",
                                                           "deep_rock_wool"]
-        # 房間預設 0.2：玻璃棉照個案（房間預設）擋，使用者材料自己 0.15 比較嚴、寫「材料組自己的上限擋住」。
-        _depth(page, "#depth-room", "20")
+        # 這一塊 0.2：玻璃棉照個案（這一塊）擋，使用者材料自己 0.15 比較嚴、寫「材料組自己的上限擋住」。
+        edit_depth(page, "x0", "auto1", "20")
         _clear(page, "z1")
         expect(page.locator("#depth-target-x0-auto1-0")).to_have_text(
-            "48K 玻璃棉（可調厚度與空腔）：生效 0.2 公尺（房間預設的上限擋住；材料組自己 0.3 公尺比較寬）")
+            "48K 玻璃棉（可調厚度與空腔）：生效 0.2 公尺（這一塊的上限擋住；材料組自己 0.3 公尺比較寬）")
         expect(page.locator("#depth-target-x0-auto1-3")).to_have_text(
-            "深背岩棉（自填）：生效 0.15 公尺（材料組自己的上限擋住；0.2 公尺（房間預設的上限）比較寬）")
+            "深背岩棉（自填）：生效 0.15 公尺（材料組自己的上限擋住；0.2 公尺（這一塊的上限）比較寬）")
         # 這一塊 0.06：比使用者材料最淺排法 0.08 還淺，那一組不可用（橘字、不擋），玻璃棉照樣可用。
         edit_depth(page, "x0", "auto1", "6")
         _clear(page, "auto1")
@@ -478,7 +406,8 @@ def _times_in_right_column(page: Page, sentence: str) -> int:
 def test_a_zone_where_nothing_fits_says_each_group_once_in_the_whole_right_column(tmp_path: Path, browser: Browser) -> None:
     """#1265 單元 3 之二收尾第二趟 A：前牆整面由程式最佳化、房間預設上限 3 公分，每一組都放不下（整面紅）。
     整個右欄（含上方總述）每一組那一句只出現 1 次：寫在那一區底下的紅字；總述不抄、改指到那一區；逐組那幾行不再列一遍。
-    上限從哪裡來照樣看得到。換到左牆，前牆那幾句畫面上看不到，總述照列。房間預設放寬到 6 公分：不紅、只有深背岩棉放不下，
+    上限從哪裡來照樣看得到（舊存檔的房間預設讀進來折成這一塊的，老闆 11-29）。換到左牆，前牆那幾句畫面上看不到，總述照列。
+    這一塊放寬到 6 公分：不紅、只有深背岩棉放不下，
     逐組那幾行照舊在（告訴人搜尋會跳過哪一組）。資料是考卷自己編的（109 號房、深背岩棉那一筆使用者材料）。"""
     _nothing_fits_room(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -496,11 +425,11 @@ def test_a_zone_where_nothing_fits_says_each_group_once_in_the_whole_right_colum
         for sentence in sentences:
             assert _times_in_right_column(page, sentence) == 1, sentence
         expect(page.locator("[id^=depth-target-x0-whole_wall-]")).to_have_count(0)
-        expect(page.locator("#wall-zone-what-x0-whole_wall")).to_contain_text("總厚度最多 3 公分（房間預設）")
+        expect(page.locator("#wall-zone-what-x0-whole_wall")).to_contain_text("總厚度最多 3 公分（這一塊）")
         page.locator("#elevation-wall-y0").click()
         expect(summary).to_have_text(head + refusal[0])
         page.locator("#elevation-wall-x0").click()
-        _depth(page, "#depth-room", "6")
+        edit_depth(page, "x0", "whole_wall", "6")
         limits_all_clear(page)
         expect(page.locator("[id^=depth-target-x0-whole_wall-]")).to_have_count(4)
         expect(page.locator("#depth-target-x0-whole_wall-3")).to_have_class("limit-warn")

@@ -34,17 +34,16 @@ GONE = (
 )
 # 字被刪、元素一起拿掉的那幾個：頁面上不准還有。
 GONE_ELEMENTS = ("#room-step-title .say", "#fact-primary small", "#fact-original small", "#scheme-section p.hint",
-                 "#elevation-list p.say", "#zone-methods-row small", "#calculate-note")
+                 "#elevation-list p.say", "#zone-methods-row small", "#calculate-note",
+                 "#fact-depth-text", "#elevation-depth")
 # 表上「改成」的那幾句：元素 → 新字。
 NEW_WORDS = {
-    "#fact-depth-text": "總厚度上限：沒設",
     "#coordinates-summary": "座標數字",
     "#advanced-fold summary": "進階",
     "#wall-step-title .say": "在牆上拖框切一區",
     "#elevation-axis-words": "鏡子：喇叭中線，離左牆 2.00 公尺",
     "#zone-to-search-note": "先到「這間房貼什麼」選區",
     "#elevation-size": "前牆 寬 4 × 高 3 公尺",
-    "#elevation-depth": "總厚度上限：沒設",
     "#fact-speakers .k": "喇叭位置",
     "#fact-primary .k": "主位位置",
 }

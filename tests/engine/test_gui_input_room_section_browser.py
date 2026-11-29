@@ -213,7 +213,7 @@ def test_card_lines_follow_the_coordinates_and_the_posture(tmp_path: Path, brows
 
 
 @pytest.mark.parametrize("button,area,first", [
-    ("edit-depth", "depth-editor", "depth-room"), ("edit-speakers", "speaker-editor", "use-speaker-setup"),
+    ("edit-speakers", "speaker-editor", "use-speaker-setup"),
     ("edit-furniture", "furniture-editor", "furniture-sofa"), ("edit-original", "original-editor", "original-scheme"),
 ])
 def test_each_change_button_opens_its_one_editor_with_focus_inside(tmp_path: Path, browser: Browser,
@@ -287,56 +287,29 @@ def test_speaker_line_falls_back_to_one_phrase_when_the_names_did_not_load(tmp_p
         assert watched.page_errors == []
 
 
-def test_total_depth_limit_saves_reopens_and_is_what_the_zone_page_reads(tmp_path: Path, browser: Browser) -> None:
+def test_an_old_room_depth_limit_becomes_each_zones_own_and_the_card_has_no_depth_box(tmp_path: Path, browser: Browser) -> None:
+    """老闆 11-29「等於有三個地方寫厚度？」：深度只在每一區設，右卡沒有總厚度上限那一格、牆那一行也沒有「這一面另設」。
+    舊存檔寫了房間預設 15 公分：開檔後每一區自己的上限就是 15 公分（「這間房貼什麼」那一格看得到、改得了），
+    存檔之後只剩每一區那一格。"""
     _write(tmp_path, _room(ROOM))
+    (tmp_path / "designs").mkdir(exist_ok=True)
+    (tmp_path / "designs" / f"{ROOM}.json").write_text(json.dumps(
+        {"schema_version": "aosr.zone_design.v1", "scheme_id": ROOM, "zones": {}, "room_max_depth_m": 0.15}), encoding="utf-8")
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        expect(page.locator("#fact-depth-text")).to_have_text("總厚度上限：沒設")
-        open_fact_editor(page, "edit-depth")
-        depth = page.locator("#depth-room")
-        # 不合理的值不收：卡上旁邊照講，格子畫回原值。
-        depth.fill("-1")
-        depth.blur()
-        expect(page.locator("#depth-room-note")).to_contain_text("大於 0")
-        expect(depth).to_have_value("")
-        depth.fill("15")  # #1265 單元 3 起填公分（存的照舊是公尺）
-        depth.blur()
-        expect(page.locator("#fact-depth-text")).to_have_text("總厚度上限：15 公分")
+        for gone in ("#edit-depth", "#depth-editor", "#fact-depth-text", "#edit-wall-depth", "#wall-depth-editor", "#elevation-depth"):
+            expect(page.locator(gone)).to_have_count(0)
+        assert page.evaluate("zoneDesign.room_max_depth_m ?? null") is None
+        assert page.evaluate("zoneSetting('x0', 'whole_wall').max_depth_m") == 0.15
+        page.locator("#room-Lz").fill("3.3")
+        page.locator("#room-Lz").blur()
         _save(page, design=True)
-        assert _stored(tmp_path, "designs")["room_max_depth_m"] == 0.15
-        _reopen(page, ROOM)
-        expect(page.locator("#fact-depth-text")).to_contain_text("上限：15 公分")
-        open_fact_editor(page, "edit-depth")
-        expect(page.locator("#depth-room")).to_have_value("15")
-        # 「這間房貼什麼」那一頁不另寫房間上限：它跟立面圖的限制判決用的是開檔時從伺服器讀回的那一份設計設定。
-        # 打開那一頁、送去判限制的那一份帶的就是 0.15；伺服器存的也是。
-        page.locator("#zone-page-open").click()  # #1265 單元 3 起只剩第 2 段右欄那一顆
-        expect(page.locator("#zone-page")).to_be_visible()
-        with page.expect_request("**/api/zone-limits") as sent:
-            page.evaluate("refreshZoneLimits()")
-        assert cast(Doc, cast(Doc, sent.value.post_data_json)["design"])["room_max_depth_m"] == 0.15
-        served = page.request.get(f"{base}/api/designs/{ROOM}").json()
-        assert served["design"]["room_max_depth_m"] == 0.15
-        _assert_quiet(watched)
-
-
-def test_enter_in_the_total_depth_box_keeps_focus_and_the_verdict_draws(tmp_path: Path, browser: Browser) -> None:
-    """總厚度上限打完按 Enter：值確定、限制判決照樣畫上去，焦點留在那一格（那一格是乾淨的，不算打到一半）。"""
-    _write(tmp_path, _room(ROOM))
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        open_fact_editor(page, "edit-depth")
-        depth = page.locator("#depth-room")
-        before = cast(int, page.evaluate("zoneLimitsGeneration"))
-        depth.fill("30")  # #1265 單元 3 起填公分
-        depth.press("Enter")
-        page.wait_for_function("before => zoneLimitsGeneration > before && zoneLimitsShown === zoneLimitsGeneration",
-                               arg=before)
-        expect(depth).to_be_focused()
-        assert page.evaluate("zoneDesign.room_max_depth_m") == 0.3
-        expect(page.locator("#fact-depth-text")).to_contain_text("上限：30 公分")
+        stored = _stored(tmp_path, "designs")
+        assert "room_max_depth_m" not in stored
+        zones = cast(dict[str, dict[str, Doc]], stored["zones"])
+        assert {item["max_depth_m"] for items in zones.values() for item in items.values()} == {0.15}
+        assert set(zones) == {"floor", "ceiling", "x0", "xL", "y0", "yL"}
         _assert_quiet(watched)
 
 
@@ -439,9 +412,9 @@ def test_section_one_fits_in_700_pixels_at_1440_by_900(tmp_path: Path, browser: 
 # 搬進第 1 段的格子：每一格只住一個地方（以前散在四段的同一批格子搬走就刪）。
 MOVED = ("room-Lx", "room-Ly", "room-Lz", "source-model", "use-scattering", "scatter-floor", "speaker-left-x",
          "receiver-main-z", "shortcut-working", "furniture-sofa", "furniture-table-kind", "use-speaker-setup",
-         "depth-room", "original-scheme")
+         "original-scheme")
 LABEL_WORDS = ("長 Lx（公尺）", "寬 Ly（公尺）", "高 Lz（公尺）", "聲源模型", "填入六面散射係數", "沙發", "前方桌面", "天雲",
-               "設定喇叭箱體與擺法", "貼的東西總厚度最多", "改造前用哪一份方案")
+               "設定喇叭箱體與擺法", "改造前用哪一份方案")
 
 
 def test_every_moved_box_lives_in_one_place(tmp_path: Path, browser: Browser) -> None:
@@ -450,7 +423,7 @@ def test_every_moved_box_lives_in_one_place(tmp_path: Path, browser: Browser) ->
         open_example_scheme(page, base, tmp_path)
         for fold in ("coordinates-fold", "advanced-fold"):
             open_fold(page, fold)
-        for button in ("edit-depth", "edit-speakers", "edit-furniture", "edit-original"):
+        for button in ("edit-speakers", "edit-furniture", "edit-original"):
             open_fact_editor(page, button)
         ids = cast(list[str], page.evaluate("() => [...document.querySelectorAll('[id]')].map(node => node.id)"))
         assert sorted({name for name in ids if ids.count(name) > 1}) == []
@@ -460,9 +433,9 @@ def test_every_moved_box_lives_in_one_place(tmp_path: Path, browser: Browser) ->
             "() => [...document.querySelectorAll('label')].filter(label => label.control).map(label => label.textContent.trim())"))
         for word in LABEL_WORDS:
             assert sum(text.startswith(word) for text in labels) == 1, (word, [text for text in labels if word in text])
-        # 舊的叫法與舊位置不留：立面圖那一區只剩每一面那一格深度上限。
+        # 舊的叫法與舊位置不留；深度上限只在每一區設（老闆 11-29），房間與每面牆那兩格都不在。
         assert page.get_by_text("深度上限：房間預設").count() == 0
-        assert page.locator("#elevation-panel #depth-room, #elevation-panel #original-scheme").count() == 0
+        assert page.locator("#depth-room, [id^='depth-wall-'], #elevation-panel #original-scheme").count() == 0
         _assert_quiet(watched)
 
 
@@ -562,56 +535,6 @@ def test_result_line_says_why_a_calculation_did_not_finish(tmp_path: Path, brows
 
 
 # ---- #1265 單元 2 審查修補（build-brief-4b-u2fix.md）：每一題先在修之前跑紅，再修。 ----
-
-
-def test_a_refused_total_depth_goes_back_to_the_last_confirmed_value(tmp_path: Path, browser: Browser) -> None:
-    """審查發現 1：確認過 15 公分（按 Enter）之後同一格再填 -1 按 Enter，格子退回 15（最後一次確認的值），不是建格當時的
-    空白；焦點還在那一格，但不算打到一半（不擋後面的限制判決重畫）；離開那一格也還是 15。"""
-    _write(tmp_path, _room(ROOM))
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        open_fact_editor(page, "edit-depth")
-        depth = page.locator("#depth-room")
-        before = cast(int, page.evaluate("zoneLimitsGeneration"))
-        depth.fill("15")
-        depth.press("Enter")
-        page.wait_for_function("before => zoneLimitsGeneration > before && zoneLimitsShown === zoneLimitsGeneration",
-                               arg=before)
-        depth.fill("-1")
-        depth.press("Enter")
-        expect(depth).to_be_focused()
-        expect(depth).to_have_value("15")
-        assert page.evaluate("zoneDesign.room_max_depth_m") == 0.15
-        assert page.evaluate("Boolean(typingInElevation())") is False
-        depth.blur()
-        expect(depth).to_have_value("15")
-        _assert_quiet(watched)
-
-
-def test_a_refused_total_depth_note_stays_through_redraws_until_a_good_value(tmp_path: Path, browser: Browser) -> None:
-    """審查發現 2：填錯的那一句寫在那一格底下，之後任何重畫（計算中每秒輪詢走的 renderInputBars）都不洗掉；
-    改成合法值才消失。收不收只在 depthInput 判一次（room_facts.js 不另寫一份判斷）。"""
-    _write(tmp_path, _room(ROOM))
-    refused = "總厚度上限要填大於 0 的數字（公分，最少 0.1）；空白表示房間不設上限"
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        open_fact_editor(page, "edit-depth")
-        depth, note = page.locator("#depth-room"), page.locator("#depth-room-note")
-        depth.fill("-1")
-        depth.blur()
-        expect(note).to_have_text(refused)
-        page.evaluate("renderInputBars()")
-        expect(note).to_have_text(refused)
-        page.evaluate("renderElevation()")  # 第 2 段整個重畫（換牆、判決回來都走這裡）
-        expect(note).to_have_text(refused)
-        depth = page.locator("#depth-room")
-        depth.fill("12")
-        depth.blur()
-        expect(note).to_have_text("")
-        assert page.evaluate("zoneDesign.room_max_depth_m") == 0.12
-        _assert_quiet(watched)
 
 
 def test_result_line_does_not_say_twice_that_the_result_is_older_than_the_scheme(tmp_path: Path, browser: Browser,
