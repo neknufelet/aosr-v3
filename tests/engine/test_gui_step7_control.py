@@ -46,8 +46,9 @@ NEW_FIELDS = {"furniture", "furniture_reason", "furniture_notes", "furniture_flu
               "speaker_setup_line", "ideal_source_note", "room_line"}
 NEW_LABELS = {"direction_zones", "ranking", "own_line_ripple_rms_db", "seat_robustness_rms_db"}
 
+# 原答案在「非長方形房間」後面還有一行；那一行改寫成「牆面局部分區」之後又因方案入口收分區、搬出 not_modeled（只剩命令列不收）。
+REMOVED_CAPABILITY_TEXT = ("非長方形房間", "隨頻率改變的牆面材料（這一版每面一個與頻率無關的阻抗）")
 CAPABILITY_TEXT_CHANGES = {
-    "牆面局部分區（這一版每面只收整面一區）": "隨頻率改變的牆面材料（這一版每面一個與頻率無關的阻抗）",
     '桌面、沙發、天雲都不進有限元素網格；家具吸音只以整件吸音量計入整房殘響與交接頻率、不分位置；家具反射相位假設為零': '家具、桌面、沙發等大型物件（房間是空的六面盒）',
     '家具只算一次反射；家具與牆的混合反射未納入': '家具與桌面的反射',
 }
@@ -72,6 +73,12 @@ def _physics_text_changes() -> dict[str, str]:
 
 
 def _original_fields(value: object, root: bool = True, labels: bool = False) -> object:
+    if isinstance(value, dict) and isinstance(value.get("not_modeled"), list):
+        items = list(value["not_modeled"])
+        after, removed = REMOVED_CAPABILITY_TEXT
+        assert removed not in items
+        items.insert(items.index(after) + 1, removed)
+        value = value | {"not_modeled": items}
     if isinstance(value, dict):
         # #558 第二段 B 只投影掉低頻新說明；其餘七類每一格與原數值骨架照舊。
         # 新字句、原值與登記簿數字另由 test_low_frequency_response_display 獨立求答案。
