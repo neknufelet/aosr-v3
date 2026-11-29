@@ -22,7 +22,7 @@ IDENTITY = re.compile(r"[0-9a-f]{32}\Z")
 
 def result_relatives(run_id: str) -> list[Path]:
     return [Path("results") / f"{run_id}.json", Path("runs") / f"{run_id}.json",
-            Path("runs") / f"{run_id}.stderr", Path("runs") / run_id]
+            Path("runs") / f"{run_id}.stderr", Path("runs") / run_id, Path("views") / f"{run_id}.json"]
 
 
 class ArchivePackage(BaseModel):

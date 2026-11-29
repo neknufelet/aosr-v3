@@ -36,6 +36,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--trial-number", type=int)
     run.add_argument("--placement-shift", help="搜尋擺位移位點的具名移位")
     run.add_argument("--fem-parts", type=Path, nargs="+")
+    run.add_argument("--views-out", type=Path, help="另存結果頁要畫的資料（反射路徑、聽位能量、低頻聲壓場）")
     stage = sub.add_parser("stage-one", help="單一方案只算有限元素並存第一階段分數")
     stage.add_argument("scheme", type=Path)
     stage.add_argument("--out", type=Path, required=True)
@@ -228,6 +229,9 @@ def _run(args: argparse.Namespace) -> int:
         except fem_slices.ShardIdentityMismatch as exc:
             return _changed(str(exc))
         _note_fem_reuse(parts, physics_before)
+    views = None if args.views_out is None else _views_inputs(scheme, table, directivity, solve_fem=energies is None)
+    if views is not None and views[1] is not None:
+        energies = views[1].energies
     result = run_scheme(scheme, capabilities=table,
                         directivity=directivity, quality_targets_path=target_path,
                         engine_commit=args.engine_commit, program_fingerprint=before,
@@ -236,6 +240,8 @@ def _run(args: argparse.Namespace) -> int:
     if _identities_changed(args.capabilities, before, physics_before):
         return PROGRAM_CHANGED_EXIT
     save_result(result, args.out)
+    if views is not None:
+        _save_views(result, views, args.views_out)
     timing = result.timings
     print(f"秒數：求解 {timing.solve_s:.3f}，輸出與反射 {timing.output_s:.3f}，"
           f"評估 {timing.evaluate_s:.3f}，全程 {timing.total_s:.3f}")
@@ -243,6 +249,33 @@ def _run(args: argparse.Namespace) -> int:
                               run_date=run_date)
     _print_result(result, ranking)
     return 0
+
+
+def _views_inputs(scheme: object, table: CapabilityTable, directivity: DirectivityDefaults, *,
+                  solve_fem: bool) -> tuple[dict[tuple[str, str], ReportInput], FieldSolve | None]:
+    """結果頁資料要的逐對輸入；這一跑自己解有限元素時改在這裡解（順手取聲壓場），能量再注入主管線。"""
+    from aosr.reporting.run_views_field import solve_scheme_fem_with_field
+    from aosr.reporting.validation import checked_inputs
+    checked, documents = checked_inputs(scheme, capabilities=table, directivity=directivity)
+    field = None
+    if solve_fem:
+        try:
+            field = solve_scheme_fem_with_field(checked, documents)
+        except (ValueError, OSError) as exc:
+            # 聲壓場這一段出錯不擋這一跑：改回主管線自己解有限元素，結果頁少聲壓場那一張。
+            sys.stderr.write(f"低頻聲壓場沒算成，改用一般算法：{exc}\n")
+    return {key: inputs for key, (_document, inputs) in documents.items()}, field
+
+
+def _save_views(result: SchemeResult, views: tuple[dict[tuple[str, str], ReportInput], FieldSolve | None],
+                out: Path) -> None:
+    """結果檔已存好才寫；寫不出來只講原因，不讓整跑變失敗（結果頁少了圖，分數照樣在）。"""
+    from aosr.reporting.run_views import build_views, save_views
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        save_views(build_views(result, views[0], views[1]), out)
+    except (OSError, ValueError, KeyError) as exc:
+        sys.stderr.write(f"結果頁資料沒存成：{exc}\n")
 
 
 def _note_fem_reuse(shards: list[FemShard], physics_identity: str) -> None:
@@ -596,8 +629,10 @@ def _execute_calculation(args: argparse.Namespace) -> int:
 if TYPE_CHECKING:
     from aosr.config.capabilities import CapabilityTable
     from aosr.config.directivity_defaults import DirectivityDefaults
+    from aosr.physics.report_io import ReportInput
     from aosr.reporting.fem_slices import FemShard
     from aosr.reporting.result import ResultOrigin, SchemeResult
+    from aosr.reporting.run_views_field import FieldSolve
     from aosr.reporting.stage_one_result import StageOneResult
     from aosr.scoring.ranking_models import RankingResult
     from aosr.scoring.contract import CategoryEvaluation, QualityCategory
