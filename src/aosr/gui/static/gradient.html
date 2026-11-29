@@ -50,7 +50,7 @@
         <option value="on_wall">原本的牆</option><option value="rigid">硬牆（測試用）</option></select></label>
       <label>最多幾步<input id="max-steps" type="number" min="1" step="1" inputmode="numeric"></label>
       <label>用哪個算<select id="device"><option value="gpu">顯卡</option><option value="cpu">處理器</option></select></label>
-      <label>每批頻點<input id="frequency-batch" type="number" min="1" step="1" inputmode="numeric" placeholder="全部"></label>
+      <label>每批頻點<input id="frequency-batch" type="number" min="1" step="1" inputmode="numeric" placeholder="自動"></label>
     </div>
     </details>
     <p id="form-message" aria-live="polite"></p>
@@ -101,7 +101,7 @@
     <p id="job-state"></p>
     <ul id="job-progress"></ul>
     <div id="job-notes" hidden><h3>注意</h3><ul></ul></div>
-    <div id="job-failures" class="notice" hidden><h3>失敗原因（輸出原文）</h3><ul></ul></div>
+    <div id="job-failures" class="notice" hidden><p id="job-failure-summary"></p><details><summary>原始訊息</summary><pre></pre></details></div>
     <details id="job-depths" hidden><summary>每一區最深</summary><div></div></details>
     <p class="actions">
       <button id="job-stop" type="button" class="danger" hidden>停止</button>
