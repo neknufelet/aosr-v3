@@ -58,7 +58,8 @@ from aosr.gui.zone_design import design_routes
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
 from aosr.gui.zone_modes import zone_material_routes
-from aosr.gui.zone_result_routes import ZoneResultDeps, zone_result_routes
+from aosr.gui.result_views import result_views_routes
+from aosr.gui.zone_result_routes import BaselineDeps, ZoneResultDeps, start_baseline_alongside, zone_result_routes
 from aosr.gui.scheme_archive import SchemeArchive
 from aosr.gui.plan_view import out_of_room_scheme, plan_for
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme, plain_problems, plan_problems
@@ -284,9 +285,9 @@ class GuiHandlers:
         self.directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
         self.best_cache = BestCache()
         runner = settings.runner or (sys.executable, "-m", "aosr.reporting.scheme_cli", "run")
-        self.jobs = JobManager(self.data_dir, runner, settings.engine_commit, capabilities_path)
+        self.jobs = JobManager(self.data_dir, runner, settings.engine_commit, capabilities_path, save_views=True)
         self.archive_jobs = JobManager(self.data_dir / "archive", runner,
-                                       settings.engine_commit, capabilities_path)
+                                       settings.engine_commit, capabilities_path, save_views=True)
         # 兩區共用同一把鎖：讀清單、查狀態與搬動互斥，封存區只讀自己的計算紀錄。
         self.archive_jobs._lock = self.jobs._lock
         self.scheme_archive = SchemeArchive(self.jobs)
@@ -305,12 +306,15 @@ class GuiHandlers:
         search_launcher = settings.search_launcher or settings.gradient_launcher or SystemdLauncher(memory_max=SEARCH_MEMORY_MAX)
         self.search_jobs = SearchJobs(self.data_dir, launcher=search_launcher, engine_commit=settings.engine_commit,
                                       capabilities=capabilities_path, scheme_lock=self.jobs._lock, others=lambda: self.gradient.active_job())
-        self.gradient_follow = GradientFollow(self.gradient, self.jobs, self._web_problem_texts)
         self.startup_fingerprint = (settings.startup_fingerprint or
                                     calculation_fingerprint(capabilities_path=capabilities_path))
         self.startup_physics_identity = (settings.startup_physics_identity or
                                          physics_identity(capabilities=self.capabilities,
                                                           directivity=self.directivity))
+        baseline = BaselineDeps(self.data_dir, self.jobs, self.capabilities, self.directivity,
+                                self.startup_physics_identity)
+        self.gradient_follow = GradientFollow(self.gradient, self.jobs, self._web_problem_texts,
+                                              lambda scheme, run_id: start_baseline_alongside(baseline, scheme, run_id))
         self.result_list = ResultList(self.startup_physics_identity,
                                       config_path("quality_targets.toml"))
         self.capabilities_path = capabilities_path
@@ -958,7 +962,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/results/{run_id}/modal", handlers.result_modal, methods=["GET", "POST"]),
         Route("/api/modal-jobs/{run_id}", handlers.modal_job),
         Route("/api/modal-jobs/{run_id}/stop", handlers.modal_job, methods=["POST"]),
-        Route("/api/results/{run_id}/rerun", handlers.rerun_result, methods=["POST"]),
+        Route("/api/results/{run_id}/rerun", handlers.rerun_result, methods=["POST"]), *result_views_routes(handlers.data_dir),
         *material_routes(handlers.data_dir, handlers.gradient.search_settings), *material_curve_routes(), *params_routes(),
         *room_model_routes(handlers.room_models, STATIC), *room_model_high_routes(handlers.room_model_high),
         *zone_result_routes(ZoneResultDeps(handlers.data_dir, handlers.jobs, handlers.capabilities, handlers.directivity,
