@@ -166,7 +166,7 @@ def fold_depths(settings: DesignSettings, scheme: Scheme) -> DesignSettings:
     if settings.room_max_depth_m is None and not settings.wall_max_depth_m:
         return settings
     zones = {wall: dict(items) for wall, items in settings.zones.items()}
-    by_wall: dict[str, float] = dict(settings.wall_max_depth_m)
+    by_wall: dict[str, float] = {str(wall): depth for wall, depth in settings.wall_max_depth_m.items()}
     for wall, keys in zone_keys(scheme).items():
         outer = [value for value in (by_wall.get(wall), settings.room_max_depth_m) if value is not None]
         if not outer:
