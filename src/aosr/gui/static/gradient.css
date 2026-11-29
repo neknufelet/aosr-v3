@@ -76,19 +76,19 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] .zm-zone.keep .zm-fill,[data-page="gradient"] .zm-zone.opening .zm-fill{fill:var(--still);stroke:var(--still-mark)}
 [data-page="gradient"] .zm-zone:hover .zm-fill,[data-page="gradient"] .zm-zone:focus-visible .zm-fill{stroke-width:2}
 [data-page="gradient"] .zm-hatch{fill:url(#zm-hatch);stroke:none;pointer-events:none}
-[data-page="gradient"] .zm-hatch-line{stroke:var(--line-strong);stroke-width:1.4}
+[data-page="gradient"] .zm-hatch-line{stroke:var(--soft);stroke-width:1.4}
 [data-page="gradient"] .zm-ring{fill:none;stroke:#fff;stroke-width:2.4;pointer-events:none}
 [data-page="gradient"] .zm-num{fill:var(--ink)!important;font-size:15px;text-anchor:middle;pointer-events:none}
 [data-page="gradient"] .zm-num.small{font-size:11px}
-[data-page="gradient"] .zm-sub{fill:var(--soft)!important;font-size:11.5px;text-anchor:middle;pointer-events:none}
+[data-page="gradient"] .zm-sub{fill:var(--ink)!important;font-size:11.5px;text-anchor:middle;pointer-events:none}
 /* 右欄：點到的那一區 */
 [data-page="gradient"] #zone-card h3{margin:2px 0 0;font-size:17px}
 [data-page="gradient"] #zone-card dl{display:grid;grid-template-columns:3.6em 1fr;gap:7px 8px;margin:12px 0;font-size:13.5px}
 [data-page="gradient"] #zone-card dt{color:var(--soft)}
 [data-page="gradient"] #zone-card dd{margin:0}
 [data-page="gradient"] #zone-card .tag{display:inline-block;padding:1px 8px;border-radius:2px;font-size:12.5px;font-weight:600}
-[data-page="gradient"] #zone-card .tag.search{background:var(--acc-t);color:var(--acc)}
-[data-page="gradient"] #zone-card .tag.fixed{background:var(--fixed-soft);color:var(--fix)}
+[data-page="gradient"] #zone-card .tag.search{background:var(--acc-t);color:var(--ink);border:1px solid var(--acc)}
+[data-page="gradient"] #zone-card .tag.fixed{background:var(--fixed-soft);color:var(--ink);border:1px solid var(--fix)}
 [data-page="gradient"] #zone-card .tag.keep{background:var(--line);color:var(--soft)}
 [data-page="gradient"] #zone-card a{color:var(--fix);font-size:13px}
 [data-page="gradient"] .block{display:block}
@@ -103,9 +103,10 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] .zs-layer.porous rect{fill:var(--fixed-fill);stroke:var(--fix)}
 [data-page="gradient"] .zs-layer.air rect{fill:none;stroke:var(--line-strong);stroke-dasharray:3 2}
 [data-page="gradient"] .zs-layer.facing rect,[data-page="gradient"] .zs-layer.sheet rect{fill:var(--soft);stroke:var(--soft)}
-[data-page="gradient"] .zs-layer.backing.porous rect{fill:var(--line-strong);stroke:var(--still-mark)}
+[data-page="gradient"] .zs-layer.backing.porous rect{fill:var(--ctl);stroke:var(--still-mark)}
 [data-page="gradient"] .zs-layer.backing.air rect{stroke:var(--still-mark)}
 [data-page="gradient"] .zs-word{fill:var(--ink)}
+[data-page="gradient"] .zs-layer.facing .zs-word,[data-page="gradient"] .zs-layer.sheet .zs-word{fill:var(--bg)}   /* 淺色的面板層上寫深字 */
 [data-page="gradient"] .zs-under{fill:var(--soft)}
 [data-page="gradient"] .zs-band{fill:var(--acc-t);stroke:var(--acc);stroke-width:1}
 [data-page="gradient"] .zs-band.open{stroke-dasharray:5 3}

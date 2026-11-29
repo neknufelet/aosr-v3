@@ -58,7 +58,7 @@ body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
    字級只用四級：.8125rem（說明、小字）、.9375rem（右卡內文）、1rem、1.25rem（段標題）。 */
 #scheme-section.room-step{background:transparent;border:0;padding:0;overflow:visible}
 .room-step h2{display:flex;align-items:baseline;flex-wrap:wrap;gap:.75rem;font-size:1.25rem;margin:.25rem 0 .5rem}
-.room-step .step-no{display:inline-grid;place-items:center;width:1.75rem;height:1.75rem;border-radius:50%;background:var(--line-strong);color:var(--ink);font-size:.9375rem;align-self:center}
+.room-step .step-no{display:inline-grid;place-items:center;width:1.75rem;height:1.75rem;border-radius:50%;background:var(--ctl);color:var(--ink);font-size:.9375rem;align-self:center}
 .room-step .say{font-size:.8125rem;font-weight:400;color:var(--soft)}
 .roomrow{display:grid}
 .room-step .card{background:var(--panel)}
@@ -347,7 +347,7 @@ html:has(#input-bars){scroll-padding-bottom:7rem}
 #elevation-walls button.wall{background:var(--panel);color:var(--ink);border:1px solid var(--line-strong);border-radius:7px;padding:.3rem .75rem;font-size:.9375rem}
 #elevation-walls button.wall small{color:var(--soft);margin-left:.3rem;font-size:.8125rem}
 #elevation-walls button.wall[aria-pressed=true]{background:var(--ink);color:var(--sunk);border-color:var(--ink)}
-#elevation-walls button.wall[aria-pressed=true] small{color:var(--line-strong)}
+#elevation-walls button.wall[aria-pressed=true] small{color:#55585e}
 #elevation-symmetry{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:.15rem;text-align:right}
 /* 開關按下的樣子照改名前（只改名字、不改開關；#1206 的考卷考這個顏色） */
 .mirror-switch{display:flex;align-items:center;gap:.6rem;font-size:.9375rem}
@@ -393,8 +393,8 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .zone-item .zone-depths .note{color:var(--soft)}
 #elevation-list-notes .notice{margin:.25rem 0 .5rem;font-size:.8125rem;line-height:1.45}
 .tag{display:inline-block;font-size:.8125rem;padding:0 .45rem;border-radius:4px;margin-left:.4rem}
-.tag-search{background:var(--acc-t);color:var(--acc);border:1px solid var(--acc)}
-.tag-fixed{background:var(--fixed-soft);color:var(--fix);border:1px solid var(--fix)}
+.tag-search{background:var(--acc-t);color:var(--ink);border:1px solid var(--acc)}
+.tag-fixed{background:var(--fixed-soft);color:var(--ink);border:1px solid var(--fix)}
 .tag-still,.tag-unknown{background:var(--sunk);color:var(--soft);border:1px solid var(--line-strong)}
 #zone-methods-row{margin:.75rem 0 0}
 #zone-methods-row button.go{display:block;width:100%;padding:.65rem .875rem;border-radius:8px;border:0;background:var(--ink);color:var(--sunk);font-weight:600;font-size:.9375rem;text-align:left}
