@@ -40,7 +40,7 @@
     const top = document.createElement("header");
     top.className = "app-top";
     const brand = Object.assign(document.createElement("a"), {className: "brand", href: "/", textContent: "AOSR"});
-    const title = Object.assign(document.createElement("span"), {className: "title", textContent: document.title});
+    const title = Object.assign(document.createElement("span"), {className: here ? "title" : "title shown", textContent: document.title});
     const slot = Object.assign(document.createElement("div"), {className: "sp"});
     top.append(brand, links("app-steps", "做一間房的步驟", STEPS, here, true), title, slot,
       links("app-more", "其他頁", MORE, here, false));
