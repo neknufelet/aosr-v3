@@ -7,7 +7,6 @@ const POLL_MS = 5000;
 const SLOW_MS = 15000;
 // 牆名先用座標名，讀到方案後換成伺服器依喇叭與主位排的前後左右（#1134，預覽回話的 wall_names）。
 const WALLS = {floor: "地板", ceiling: "天花", x0: "x 起點牆", xL: "x 終點牆", y0: "y 起點牆", yL: "y 終點牆"};
-const MODE_WORDS = {fixed: "固定這一組材料", keep_original: "保留原牆", search: "交給搜尋"};
 const WHOLE_WALL = "whole_wall";
 const RUNNING_BUILD = new Set(["preparing", "building", "fixed_checking", "validating", "checking", "installing", "stopping"]);
 const PLAN_BLOCKS = ["form-block", "plan-block", "surrogate-block", "start-block"];
@@ -44,6 +43,7 @@ let budgetTyped = false;
 // 預覽又說沒涵蓋就再預覽，預覽又畫回同一份，幾分鐘送了六千多次）。
 const seenBuilds = new Map();
 let knownJobs = [];
+let knownSchemes = [];
 let knownBuilds = [];
 let polling = false;
 let pollAgain = false;
@@ -95,30 +95,40 @@ async function api(path, body = undefined, messageId = null, wanted = () => true
   }
 }
 
+// 左欄那一行只留狀態本身，括號裡的細節在這一跑那一塊（「開跑前核對中（匯出完整模型、核替身）」→「開跑前核對中」）。
+function brief(text) { return String(text).replace(/（[^（）]*）$/, ""); }
+
 // 忙碌時伺服器只給代號（一跑的代號，或別處開的服務名）：照清單翻成「哪份方案、在搜尋還是建替身」。
 function busyWho(busy) {
   const job = knownJobs.find((item) => item.job_id === busy);
-  if (job) return {text: `方案「${job.scheme_id}」的第三階段搜尋（${job.state_text}）`, job: job.job_id};
+  const where = (owner) => owner === schemeId ? "" : `「${owner}」`;
+  if (job) return {text: `方案「${job.scheme_id}」的第三階段搜尋（${job.state_text}）`, job: job.job_id,
+    short: `${where(job.scheme_id)}正在跑・${brief(job.state_text)}`};
   const build = [...knownBuilds, ...seenBuilds.values()].find((item) => item.unit === busy || item.build_id === busy);
-  if (build) return {text: `方案「${build.scheme_id}」正在建替身（${build.state_text}）`, build: build.build_id};
-  if (busy.startsWith("aosr-search-")) return {text: `網頁開的擺位搜尋（服務 ${busy}）`};
-  if (busy.startsWith("搜尋 ")) return {text: `命令列開的${busy}（資料夾正被計算行程拿著）`};
-  return {text: `別的資料夾或命令列開的第三階段計算（服務 ${busy}）`};
+  if (build) return {text: `方案「${build.scheme_id}」正在建替身（${build.state_text}）`, build: build.build_id,
+    short: `${where(build.scheme_id)}正在建替身・${brief(build.state_text)}`};
+  if (busy.startsWith("aosr-search-")) return {text: `網頁開的擺位搜尋（服務 ${busy}）`, short: "喇叭座位搜尋正在跑"};
+  if (busy.startsWith("搜尋 ")) return {text: `命令列開的${busy}（資料夾正被計算行程拿著）`, short: `命令列的${busy}正在跑`};
+  return {text: `別的資料夾或命令列開的第三階段計算（服務 ${busy}）`, short: `別處的計算正在跑（${busy}）`};
 }
 
 function busyText(body) {
   return body.busy ? `整台機器同時只跑一件：${busyWho(body.busy).text}正在算，等它做完或先停掉` : body.error;
 }
 
+// 機器在忙是狀態、不是錯（老闆 11-29「紅字不是錯誤嗎」）：一般顏色、一小行；忙的正是這份方案就只寫「正在跑」。
+// 忙的時候「開始搜尋」整顆收起來（按不下去的鈕旁邊再寫「開跑了」會互相打架）。
 function showBusy(busy) {
   const line = byId("busy-line");
   line.hidden = !busy && !busyProblem;
+  line.className = busy || !busyProblem ? "status-line" : "notice";
+  byId("start").hidden = Boolean(busy);
   if (!busy) { line.replaceChildren(...(busyProblem ? [busyProblem] : [])); return; }
   const who = busyWho(busy);
-  line.replaceChildren(`整台機器同時只跑一件：${who.text}正在算，等它做完或先停掉。`);
-  if (who.job) line.append(" ", el("button", {type: "button", class: "quiet", id: "busy-open", text: "看那一跑",
+  line.replaceChildren(el("span", {class: "dot", "aria-hidden": "true"}), el("span", {class: "grow", text: who.short}));
+  if (who.job) line.append(el("button", {type: "button", class: "quiet", id: "busy-open", text: "看那一跑",
     on: {click: () => selectJob(who.job)}}));
-  if (who.build) line.append(" ", el("button", {type: "button", class: "quiet", id: "busy-open", text: "看建替身進度",
+  if (who.build) line.append(el("button", {type: "button", class: "quiet", id: "busy-open", text: "看建替身進度",
     on: {click: () => { watchedBuild = who.build; poll(); byId("surrogate-block").scrollIntoView(); }}}));
 }
 
@@ -145,22 +155,13 @@ function when(value) {
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString("zh-TW", {hour12: false});
 }
 
-// 每區准用清單（#1082 段 2-3b；轉好的參數 plan.allowed：面片 → 家族代號、fixed:<代號>、none）；沒有清單的區照家族全部試。
-function allowedText(plan, surface, mode) {
-  if (mode !== "search") return "—";
-  const targets = (plan.allowed || {})[surface];
-  if (!targets) return "沒有限制（家族都試、也試不貼）";
-  return targets.map((target) => target === "none" ? "不貼" : target.startsWith("fixed:") ?
-    `${materialLabel(target.slice("fixed:".length))}（固定，整塊選或不選）` : materialLabel(target)).join("、");
-}
-
 // 這一區自己的可調範圍（#1199，預覽回的 ranges：面片 → 材料代號 → 這一跑實際用的範圍，公尺；沒有一區寫範圍時沒有這一格）：
 // 准用材料那一格底下一種一行「48K 玻璃棉…：棉 5～10 cm、空腔 0～15 cm」（材料沒有空腔只寫棉；寫法同分區頁清單卡）。
 function centimetres(metres) { return shownNumber(Math.round(metres * 1000) / 10); }
 function spanWords(pair) { return pair[0] === pair[1] ? centimetres(pair[0]) : `${centimetres(pair[0])}～${centimetres(pair[1])}`; }
 function rangeLines(surface) {
   const found = ((lastPreview && lastPreview.ranges) || {})[surface] || {};
-  return Object.entries(found).map(([code, used]) => el("p", {class: "note range-line", "data-family": code,
+  return Object.entries(found).map(([code, used]) => el("span", {class: "range-line block", "data-family": code,
     text: `${materialLabel(code)}：${[`棉 ${spanWords(used.porous_m)} cm`, ...(used.cavity_m ? [`空腔 ${spanWords(used.cavity_m)} cm`] : [])].join("、")}`}));
 }
 
@@ -186,6 +187,7 @@ function linkToInput(name) {
 async function loadSchemes() {
   const reply = await api("/api/schemes");
   if (!reply.ok) { say("connection", `讀不到方案清單：${errorText(reply)}`, true); return; }
+  knownSchemes = reply.body.schemes;
   const pick = byId("scheme-pick");
   pick.replaceChildren(...reply.body.schemes.map((name) => el("option", {value: name, text: name})));
   if (schemeId && reply.body.schemes.includes(schemeId)) pick.value = schemeId;
@@ -199,12 +201,6 @@ function request() {
   if (steps !== "") value.max_steps = Number(steps);
   const batch = byId("frequency-batch").value.trim();
   if (batch !== "") value.frequency_batch = Number(batch);
-  const depths = {};
-  for (const input of byId("depth-table").querySelectorAll("input[data-wall]")) {
-    if (input.value.trim() === "") continue;
-    (depths[input.dataset.wall] ||= {})[input.dataset.zone] = Number(input.value);
-  }
-  value.max_depths = depths;
   return value;
 }
 
@@ -258,7 +254,6 @@ async function readPlan() {
   Object.assign(WALLS, reply.body.wall_names);
   defaults = reply.body.defaults;
   byId("max-steps").value = defaults.max_steps;
-  byId("max-steps-default").textContent = `步數上限預設 ${defaults.max_steps} 步（設定檔的值）；這一跑改了只換這一跑，數字記進搜尋資料夾、報告會印出來。`;
   byId("family").replaceChildren(...defaults.families.map((id) => el("option", {value: id, text: (reply.body.labels || {})[id] || id})));
   byId("family").value = defaults.family;
   byId("mount").value = defaults.mount;
@@ -266,18 +261,8 @@ async function readPlan() {
   markDefault("mount", defaults.mount);
   markDefault("device", defaults.device);
   byId("frequency-batch").value = "";
-  mountWarning();
-  drawDepthTable(reply.body.plan);
   showPreview(reply.body, request());
   return true;
-}
-
-// 結果頁沒指原方案時，是拆「貼在原牆上」的加貼層找回原牆；貼在硬底上的區拆不回去，會被當成沒動、改善算不進來。
-function mountWarning() {
-  const rigid = byId("mount").value === "rigid";
-  byId("mount-warning").hidden = !rigid;
-  byId("mount-warning").textContent = rigid ? "貼在硬底上：結果頁要算「改善多少」得知道原牆。設計設定沒指原方案時，結果頁是拆" +
-    "「貼在原牆上」的加貼層找回原牆；貼在硬底上的區拆不回去，會被當成沒動、改善算不進來。要用硬底，先在設計設定指原方案。" : "";
 }
 
 // 只給人看：六位有效數字、千分位，同立面圖 walls.js 的 shownNumber（這一頁不載入那一支）；送伺服器的值不經過這裡。
@@ -296,53 +281,16 @@ function depthText(plan, surface, mode) {
   return source ? `${shownNumber(depth)} 公尺（${DEPTH_SOURCES[source] || source}）` : `${shownNumber(depth)} 公尺`;
 }
 
-// 深度上限那一格：個案上限一行，下面逐組跟自己的上限取較嚴（#1082 段 2-4，伺服器逐組寫好一句；
-// 放不下的那一組這一跑不換過去、起點也跳過）。
-function depthCell(plan, surface, mode) {
-  const lines = (plan.depth_targets || {})[surface] || [];
-  if (mode === "fixed") return fixedDepthCell(surface);
-  return el("td", {class: "depth-cell"}, el("p", {text: depthText(plan, surface, mode)}),
-    ...lines.map((line) => el("p", {class: line.usable ? "note" : "limit-warn", text: line.text})));
-}
-
-// 固定區那一格（#1082 段 2-9）：跟立面圖同一次限制檢查（伺服器 fixed_depths）——生效上限是哪一層，
-// 加上深度那幾條原句（選了材料庫的實測表就是「總深 … 放得進 …」，方案原本的牆是「比不了」）；沒給上限照立面圖寫「沒給上限」。
-function fixedDepthCell(surface) {
-  const found = ((lastPreview && lastPreview.fixed_depths) || {})[surface];
-  if (!found) return el("td", {class: "depth-cell"}, el("p", {text: "不加層"}));
-  const cap = found.cap ? `${shownNumber(found.cap.value_m)} 公尺（${DEPTH_SOURCES[found.cap.level] || found.cap.level}）` : "沒給上限";
-  return el("td", {class: "depth-cell"}, el("p", {text: cap}),
-    ...found.lines.map((line) => el("p", {class: line.level === "red" ? "limit-warn" : "note", text: line.text})));
-}
-
-function drawDepthTable(plan) {
-  const rows = plan.surfaces.map((surface, index) => ({surface, mode: plan.modes[index]})).filter((row) => row.mode === "search");
-  const body = el("tbody");
-  for (const row of rows) {
-    const {wall, zone} = surfaceParts(row.surface);
-    const designed = plan.max_depths[row.surface];
-    body.append(el("tr", {}, el("td", {text: WALLS[wall] || wall}), el("td", {text: zoneText(zone)}),
-      el("td", {}, el("input", {type: "number", min: "0", step: "any", "data-wall": wall, "data-zone": zone,
-        placeholder: designed === undefined ? "" : `設計設定 ${designed}`,
-        "aria-label": `${WALLS[wall] || wall} ${zoneText(zone)} 深度上限（公尺）`})),
-      el("td", {text: designed === undefined ? "照材料自己的限制" : depthText(plan, row.surface, row.mode)})));
-  }
-  const head = el("tr", {}, ...["牆", "區", "這一跑另填（只能更嚴）", "設計設定的上限"].map((text) => el("th", {text})));
-  byId("depth-table").replaceChildren(rows.length ? el("table", {}, el("thead", {}, head), body) :
-    el("p", {text: "沒有交給搜尋的區。"}));
-}
-
 // ---- 3. 預覽 ----
 
 async function preview() {
-  say("form-message", "正在預覽…");
   const body = request();
   const seq = planSeq;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/plan`, body, "form-message", () => seq === planSeq);
   // 等的時候換了方案：這是上一份的預覽，不畫、不算數（#1188 第 1 條）。
   if (seq !== planSeq) return;
   if (!reply.ok) { say("form-message", errorText(reply), true); return; }
-  say("form-message", "預覽好了，看下面。");
+  say("form-message", "");
   showPreview(reply.body, body);
 }
 
@@ -358,12 +306,14 @@ function refreshStart() {
   byId("start").disabled = stale || !lastPreview.surrogate.found || blocked;
 }
 
-// 表單改過：舊預覽不再是會跑的那一份，先停用開跑、請使用者重新預覽。
+// 表單改過：舊預覽不再是會跑的那一份，先停用開跑、自己重新預覽一次（沒有「預覽」鈕，老闆 11-29 嫌按鈕與字多）。
+let previewTimer = null;
 function markStale() {
   if (!previewHolds()) return;
   const stale = JSON.stringify(request()) !== previewedRequest;
-  say("start-message", stale ? "選項改過了：先按「預覽」看過這一份，才能開跑。" : "", stale);
   refreshStart();
+  clearTimeout(previewTimer);
+  if (stale) previewTimer = setTimeout(preview, 300);
 }
 
 function showPreview(data, sent) {
@@ -373,27 +323,19 @@ function showPreview(data, sent) {
   machineBusy = data.busy || null;
   say("start-message", "");
   const plan = data.plan;
-  const searched = plan.modes.filter((mode) => mode === "search").length;
-  byId("plan-summary").textContent = `共 ${plan.surfaces.length} 區，交給搜尋 ${searched} 區；家族 ${materialLabel(plan.family)}；` +
-    `往下走步數上限 ${plan.max_steps} 步；裝法「${plan.request.mount === "on_wall" ? "貼在原牆上" : "貼在硬底上"}」；` +
-    `用${plan.request.device === "gpu" ? "顯卡" : "處理器"}算。`;
-  // 結果頁會把哪些區當成沒動（#1128）：開跑前先講，要指原方案就在跑之前指。
+  // 結論先講（老闆 11-29「這麼多字要幹嘛」）：三種做法各幾區，算法同房間圖的顏色（指定了但沒貼東西的算保留原樣）；
+  // 家族、步數、背後、用哪個算收在左欄「進階」。
+  const shown = data.zone_map ? window.zoneMapItems(data.zone_map).map((item) => item.mode) :
+    plan.modes.map((mode) => ({keep_original: "keep"}[mode] || mode));
+  const count = (mode) => shown.filter((item) => item === mode).length;
+  byId("plan-summary").replaceChildren(
+    el("span", {class: "sum-item"}, el("i", {class: "sw search"}), `程式挑 ${count("search")} 區`),
+    el("span", {class: "sum-item"}, el("i", {class: "sw fixed"}), `指定 ${count("fixed")} 區`),
+    el("span", {class: "sum-item"}, el("i", {class: "sw keep"}), `保留原樣 ${count("keep")} 區`));
   if (byId("plan-reference")) byId("plan-reference").remove();
-  if (data.reference_only) byId("plan-summary").before(referenceNote("div", "plan-reference", data.reference_only));
-  byId("plan-baseline-warning").hidden = !data.baseline_warning;
-  byId("plan-baseline-warning").textContent = data.baseline_warning || "";
-  const body = el("tbody");
-  plan.surfaces.forEach((surface, index) => {
-    const {wall, zone} = surfaceParts(surface);
-    const mode = plan.modes[index];
-    body.append(el("tr", {"data-surface": surface}, el("td", {text: WALLS[wall] || wall}), el("td", {text: zoneText(zone)}),
-      el("td", {text: MODE_WORDS[mode] || mode, class: mode === "search" ? "mode-search" : null}),
-      el("td", {text: plan.presets[index] ? materialLabel(plan.presets[index]) : (mode === "search" ? "" : "方案裡這一區的材料，不調")}),
-      el("td", {}, allowedText(plan, surface, mode), ...rangeLines(surface)),
-      depthCell(plan, surface, mode)));
-  });
-  const head = el("tr", {}, ...["牆", "區", "做法", "起跑樣板", "准用材料", "深度上限"].map((text) => el("th", {text})));
-  byId("plan-table").replaceChildren(el("table", {}, el("thead", {}, head), body));
+  if (data.reference_only) byId("plan-summary").after(referenceNote("div", "plan-reference", data.reference_only));
+  showBaseline(data);
+  drawMap();
   byId("plan-arguments").textContent = data.arguments.join(" ");
   const surrogate = data.surrogate;
   // 三件都在、但這一場的材料有替身沒訓練過的（#1082 段 2-3c）：伺服器把原因放在 message，照講、要重建。
@@ -402,8 +344,108 @@ function showPreview(data, sent) {
     `這份切法還沒有替身，要先建（缺：${surrogate.missing.join("、")}）。`;
   byId("surrogate-slot").textContent = `替身放在：${surrogate.slot}`;
   byId("surrogate-state").className = surrogate.found ? "" : "notice";
+  // 左欄只寫一行；沒有替身時中間「替身」那一段才打開（建替身的預算、進度在那裡）。
+  byId("surrogate-line").replaceChildren(surrogate.found ? el("span", {class: "ok", text: "✓ "}) : "",
+    surrogate.found ? "這份切法有替身" : surrogate.missing.length === 0 ? "替身要重建" : "還沒有替身，要先建");
+  byId("surrogate-line").className = surrogate.found ? "" : "warn-line";
+  byId("surrogate-block").hidden = surrogate.found && !RUNNING_BUILD.has(watchedBuildState);
   refreshStart();
   if (!surrogate.found) loadSurrogatePlan(false); else byId("surrogate-build-form").hidden = true;
+}
+
+// ---- 房間圖與右欄那張卡 ----
+
+let pickedZone = null;
+function drawMap() {
+  const data = lastPreview && lastPreview.zone_map;
+  const box = byId("plan-table");
+  if (!data) { box.replaceChildren(); showZoneCard(null); return; }
+  // 右欄先打開再量寬（量完才開右欄，圖會照沒有右欄的寬畫、字被縮小）。
+  document.querySelector(".app-cols").classList.add("with-right");
+  const items = window.zoneMapItems(data);
+  if (!items.some((item) => item.id === pickedZone)) pickedZone = (items.find((item) => item.mode === "search") || items[0] || {}).id || null;
+  const width = Math.max(box.clientWidth || 0, 520);
+  box.replaceChildren(window.drawZoneMap(data, {width, selected: pickedZone, onPick: (item) => { pickedZone = item.id; drawMap(); }}));
+  showZoneCard(items.find((item) => item.id === pickedZone) || null);
+}
+
+function showZoneCard(item) {
+  const card = byId("zone-card");
+  card.hidden = !item;
+  document.querySelector(".app-cols").classList.toggle("with-right", Boolean(item));
+  if (!item) return;
+  const rows = [["做法", el("span", {class: `tag ${item.mode}`, text: {search: "程式挑", fixed: "指定", keep: "保留原樣"}[item.mode]})]];
+  if (item.mode === "search") {
+    rows.push(["可用", el("span", {}, ...(item.allowed || ["全部可調材料", "不貼"]).map((word) => el("span", {class: "block", text: word})))]);
+    const ranges = rangeLines(item.key === WHOLE_WALL ? item.wall : `${item.wall}@${item.key}`);
+    if (ranges.length) rows.push(["範圍", el("span", {}, ...ranges)]);
+    if (item.backing) rows.push(["背後", item.backing]);
+    const front = item.front_m;
+    if (front === undefined) rows.push(["最深", "沒設"]);
+    else if (item.backing) rows.push(["最深", el("span", {}, `${centimetres(front + item.backing_m)} cm`,
+      el("span", {class: "hint block", text: `背後用掉 ${centimetres(item.backing_m)}，前面剩 ${centimetres(front)}`}))]);
+    else rows.push(["最深", `${centimetres(front)} cm`]);
+  } else if (item.mode === "fixed") {
+    rows.push(["材料", item.words || item.special || "—"]);
+  }
+  const list = el("dl", {});
+  for (const [term, value] of rows) list.append(el("dt", {text: term}), el("dd", {}, value));
+  card.replaceChildren(el("h6", {text: "這一區"}),
+    el("h3", {id: "zone-card-title", text: `${item.wallName} ${item.label.numberText}`}),
+    el("p", {class: "hint", text: item.label.name}), list,
+    el("p", {}, el("a", {id: "zone-card-edit", href: `/?zones=${encodeURIComponent(schemeId)}`, text: "到「這間房貼什麼」改 ›"})));
+}
+window.addEventListener("resize", () => { if (previewHolds()) drawMap(); });
+
+// ---- 原本的房間（結果頁「改善多少」的基準） ----
+
+// 沒指又會被當成沒動的區（伺服器的 baseline_warning 有字）：一行＋下拉＋「指定」；指了只寫名字。都沒有就整段收起來。
+function showBaseline(data) {
+  const chosen = data.original_scheme_id || null;
+  const missing = !chosen && Boolean(data.baseline_warning);
+  byId("baseline-block").hidden = !chosen && !missing;
+  byId("baseline-missing").hidden = !missing;
+  byId("baseline-chosen").hidden = !chosen;
+  byId("baseline-name").textContent = chosen || "";
+  if (missing) {
+    byId("baseline-missing").title = data.baseline_warning;
+    fillBaselinePick(null);
+  }
+}
+
+// 下拉：除了自己以外的每一份；名字是這一份開頭的那一份（hsin_hsu_v3 對 hsin_hsu_v3_zones）排第一個、標「建議」。
+function fillBaselinePick(current) {
+  const others = knownSchemes.filter((name) => name !== schemeId);
+  const guess = others.filter((name) => schemeId.startsWith(name)).sort((a, b) => b.length - a.length)[0] || null;
+  const ordered = guess ? [guess, ...others.filter((name) => name !== guess)] : others;
+  byId("baseline-pick").replaceChildren(...ordered.map((name) => el("option", {value: name,
+    text: name === guess ? `${name}（建議）` : name})));
+  if (current) byId("baseline-pick").value = current;
+  // 沒有別份方案可指：空的下拉加一顆按不下去的鈕只是雜訊，整行收掉。
+  byId("baseline-pick-row").hidden = !ordered.length;
+}
+
+async function setBaseline() {
+  const pick = byId("baseline-pick").value;
+  if (!pick || !schemeId) return;
+  const target = schemeId;
+  say("baseline-message", "正在存…");
+  const read = await api(`/api/designs/${encodeURIComponent(target)}`);
+  if (!read.ok) { say("baseline-message", errorText(read), true); return; }
+  const design = {...read.body.design, original_scheme_id: pick};
+  const reply = await fetch(`/api/designs/${encodeURIComponent(target)}`, {method: "PUT",
+    headers: {"content-type": "application/json"}, body: JSON.stringify(design)})
+    .then(async (response) => ({ok: response.ok, status: response.status, body: await response.json().catch(() => ({}))}))
+    .catch((error) => ({ok: false, status: 0, body: {error: `連不到網頁伺服器：${error}`}}));
+  if (!reply.ok) { say("baseline-message", errorText(reply), true); return; }
+  say("baseline-message", "");
+  if (target === schemeId) preview();
+}
+
+function changeBaseline() {
+  byId("baseline-chosen").hidden = true;
+  byId("baseline-missing").hidden = false;
+  fillBaselinePick(lastPreview && lastPreview.original_scheme_id);
 }
 
 // ---- 4. 替身 ----
@@ -526,7 +568,7 @@ async function start() {
     if (reply.body.needs === "surrogate") loadSurrogatePlan(false);
     return;
   }
-  say("start-message", "開跑了；進度看下面。");
+  say("start-message", "");
   selectJob(reply.body.job_id);
 }
 
@@ -621,7 +663,7 @@ function showJobDepths(plan, names) {
   byId("job-depths").querySelector("div").replaceChildren(...found.map(([surface, lines]) => {
     const {wall, zone} = surfaceParts(surface);
     return el("div", {class: "depth-cell", "data-surface": surface},
-      el("p", {text: `${(names || WALLS)[wall] || wall}「${zoneText(zone)}」：個案上限 ${depthText(plan, surface, "search")}`}),
+      el("p", {text: `${(names || WALLS)[wall] || wall}「${zoneText(zone)}」：最深 ${depthText(plan, surface, "search")}`}),
       ...lines.map((line) => el("p", {class: line.usable ? "note" : "limit-warn", text: line.text})));
   }));
 }
@@ -701,9 +743,11 @@ function showJob(job, detail, detailError) {
   byId("job-endpoint-note").hidden = !job.endpoint;
   byId("job-endpoint-note").textContent = job.endpoint ? job.endpoint.baseline_note : "";
   showTemplateTries(detail ? (detail.template_tries || []) : [], job.wall_names, detail ? detail.template_names_note : null);
+  // 結果頁會把哪幾區當成沒動：一行講結論，原文放在滑過去的說明裡（老闆 11-29「這麼多字要幹嘛」）。
   const warning = detail ? detail.baseline_warning : null;
   byId("job-baseline-warning").hidden = !warning;
-  byId("job-baseline-warning").textContent = warning || "";
+  byId("job-baseline-warning").textContent = warning ? "原本的房間沒指，改善多少會算不出來" : "";
+  byId("job-baseline-warning").title = warning || "";
   const adoptedLine = byId("job-adopted");
   adoptedLine.hidden = !adopted;
   if (adopted) {
@@ -743,6 +787,7 @@ async function rebuild() {
   // 這一份沒落地（讀不到，或等的時候人換到別份）就停在這裡：不拿別份方案去問「換掉舊替身」（#1188 第 1 條）。
   if (!await loadPlan()) return;
   await loadSurrogatePlan(true);
+  byId("surrogate-block").hidden = false;
   byId("surrogate-block").scrollIntoView();
   say("surrogate-message", "這一跑的替身被准用閘門拒收：按「建替身」重建一份（新的建好、核過才換掉舊的）。", true);
 }
@@ -776,8 +821,9 @@ async function poll() {
 window.addEventListener("DOMContentLoaded", async () => {
   // 舊網址沒有工作的方案代號：等工作回覆才給連結，避免在載入途中先點回另一份方案。
   if (!returnToJob || restoredJobScheme) linkToInput(returnToJob ? restoredJobScheme : schemeId);
-  byId("load-plan").addEventListener("click", loadPlan);
-  byId("preview").addEventListener("click", preview);
+  byId("scheme-pick").addEventListener("change", loadPlan);
+  byId("baseline-set").addEventListener("click", setBaseline);
+  byId("baseline-change").addEventListener("click", changeBaseline);
   byId("build-surrogate").addEventListener("click", buildSurrogate);
   byId("stop-build").addEventListener("click", stopBuild);
   byId("start").addEventListener("click", start);
@@ -786,7 +832,6 @@ window.addEventListener("DOMContentLoaded", async () => {
   byId("job-endpoint").addEventListener("click", () => jobAction("endpoint"));
   byId("job-adopt").addEventListener("click", adopt);
   byId("job-rebuild").addEventListener("click", rebuild);
-  byId("mount").addEventListener("change", mountWarning);
   byId("form-block").addEventListener("input", markStale);
   byId("form-block").addEventListener("change", markStale);
   for (const id of ["max-full-solves", "stop-residual"]) byId(id).addEventListener("input", () => { budgetTyped = true; });

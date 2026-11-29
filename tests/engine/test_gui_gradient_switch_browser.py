@@ -58,10 +58,9 @@ def _hold_plan(page: Page, name: str) -> list[Route]:
 
 
 def _switch(page: Page, name: str) -> None:
-    """選另一份方案、按「讀這份方案的開跑選項」，等到那一份的請求真的送出去。"""
-    page.locator("#scheme-pick").select_option(name)
+    """選另一份方案（選了就讀，沒有另一顆鈕），等到那一份的請求真的送出去。"""
     with page.expect_request(lambda request: urlsplit(request.url).path == _plan_path(name)):
-        page.locator("#load-plan").click()
+        page.locator("#scheme-pick").select_option(name)
 
 
 def _flush(page: Page) -> None:
@@ -130,7 +129,7 @@ def test_return_to_input_follows_last_selection(browser: Browser, tmp_path: Path
         expect(page.locator("#scheme-pick")).to_have_value(origin)
         if read_new_plan:
             _switch(page, other)
-            expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 3 區")
+            expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
         if reload_page:
             page.reload()
             expect(title).to_contain_text(job_title)
@@ -244,10 +243,10 @@ def test_switching_scheme_voids_the_old_preview_until_the_new_plan_is_back(brows
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
+        page.locator("#run-options summary").click()
         page.locator("#max-steps").fill("45")
-        page.locator("#preview").click()
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 2 區")
-        expect(page.locator("#plan-summary")).to_contain_text("往下走步數上限 45 步")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 2 區")
+        expect(page.locator("#plan-arguments")).to_contain_text("--max-steps 45")
         expect(page.locator("#start")).to_be_enabled()
         starts = _count_starts(page)
         held = _hold_plan(page, SECOND)
@@ -257,8 +256,8 @@ def test_switching_scheme_voids_the_old_preview_until_the_new_plan_is_back(brows
         usable = page.locator("#start").is_visible() and page.locator("#start").is_enabled()
         _force_start(page)
         _release(page, held, SECOND)
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 1 區")
-        expect(page.locator("#plan-summary")).to_contain_text("往下走步數上限 60 步")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        expect(page.locator("#plan-arguments")).not_to_contain_text("--max-steps 45")
         expect(page.locator("#max-steps")).to_have_value("60")
         assert starts == [] and launcher.launched == [], (
             f"等新方案回覆時送出了開跑請求 {starts}；伺服器照它開了服務，步數上限 "
@@ -282,19 +281,19 @@ def test_a_plan_reply_that_lands_after_a_later_switch_is_dropped(browser: Browse
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 2 區")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 2 區")
         starts = _count_starts(page)
         held = _hold_plan(page, SECOND)
         _switch(page, SECOND)
         _switch(page, THIRD)
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 3 區")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
         # 第二份等超過 15 秒：它已經不算數，不准在第三份底下寫「還在等伺服器回應」（回覆被丟掉，那一句沒人清）。
         page.clock.run_for(15_000)
         expect(page.locator("#scheme-message")).to_have_text("")
         _release(page, held, SECOND)
         expect(page.locator("#scheme-message")).to_have_text("")
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 3 區")
-        expect(page.locator("#depth-table tbody tr")).to_have_count(3)
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+        expect(page.locator(".zm-zone.search")).to_have_count(3)
         expect(page.locator("#scheme-pick")).to_have_value(THIRD)
         expect(page.locator("#start")).to_be_enabled()
         page.locator("#start").click()
@@ -329,7 +328,7 @@ def test_a_scheme_that_cannot_run_does_not_fall_back_to_the_old_preview(browser:
 
 
 def test_a_preview_reply_that_lands_after_a_switch_is_dropped(browser: Browser, tmp_path: Path) -> None:
-    """抓按了「預覽」還沒回來就換方案、舊那份的預覽晚到時，畫面被舊那份蓋掉、「開始搜尋」照舊那份亮起來。"""
+    """抓改了選項、自己重讀的預覽還沒回來就換方案、舊那份的預覽晚到時，畫面被舊那份蓋掉、「開始搜尋」照舊那份亮起來。"""
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     launcher = FakeLauncher()
@@ -338,16 +337,17 @@ def test_a_preview_reply_that_lands_after_a_switch_is_dropped(browser: Browser, 
         expect(page.locator("#start")).to_be_enabled()
         starts = _count_starts(page)
         held = _hold_plan(page, NAME)
+        page.locator("#run-options summary").click()
         with page.expect_request(lambda request: urlsplit(request.url).path == _plan_path(NAME)):
-            page.locator("#preview").click()
+            page.locator("#max-steps").fill("45")
         _switch(page, SECOND)
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 1 區")
-        # 換方案那一刻「正在預覽…」就清掉；舊那份預覽等超過 15 秒，也不准在新那份底下寫「還在等伺服器回應」。
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        # 換方案那一刻預覽那一行就清掉；舊那份預覽等超過 15 秒，也不准在新那份底下寫「還在等伺服器回應」。
         expect(page.locator("#form-message")).to_have_text("")
         page.clock.run_for(15_000)
         expect(page.locator("#form-message")).to_have_text("")
         _release(page, held, NAME)
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 1 區")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
         expect(page.locator("#form-message")).to_have_text("")
         expect(page.locator("#start")).to_be_enabled()
         page.locator("#start").click()
@@ -379,12 +379,12 @@ def test_a_rebuild_overtaken_by_a_switch_stops_there(browser: Browser, tmp_path:
         with page.expect_request(lambda request: urlsplit(request.url).path == _plan_path(SECOND)):
             page.locator("#job-rebuild").click()
         _switch(page, THIRD)
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 3 區")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
         _release(page, held, SECOND)
         _flush(page)
         assert replaced == [], f"重建被換方案追過之後還去問了換掉舊替身：{replaced}"
         expect(page.locator("#surrogate-message")).not_to_contain_text("被准用閘門拒收")
-        expect(page.locator("#plan-summary")).to_contain_text("交給搜尋 3 區")
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
         expect(page.locator("#scheme-pick")).to_have_value(THIRD)
         _clean(page, watched.page_errors + watched.console_errors)
 
