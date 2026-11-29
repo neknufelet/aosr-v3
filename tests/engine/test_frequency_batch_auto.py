@@ -1,6 +1,7 @@
 """替身逐頻求解自動分批：沒填批量時照裝置記憶體上限算，放得下維持一次全部（2026-11-29 顯卡一開跑就爆）。"""
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
@@ -79,3 +80,28 @@ def test_cpu_budget_is_a_share_of_physical_memory() -> None:
     """處理器那邊讀實體記憶體總量乘一份（靜態，接續與開跑同一個數）。"""
     budget = frequency_batch.device_memory_budget()
     assert 0 < budget < int(frequency_batch.CPU_MEMORY_SHARE * 2**50)
+
+
+def _cgroup(tmp_path: Path, limits: dict[str, str]) -> tuple[Path, Path]:
+    root = tmp_path / "cgroup"
+    for relative, text in limits.items():
+        (root / relative).mkdir(parents=True, exist_ok=True)
+        (root / relative / "memory.max").write_text(text + "\n", encoding="utf-8")
+    proc = tmp_path / "proc-cgroup"
+    proc.write_text("0::/user.slice/aosr-gradient-x.service\n", encoding="utf-8")
+    return proc, root
+
+
+def test_service_memory_limit_is_the_strictest_ancestor(tmp_path: Path) -> None:
+    """網頁開的搜尋服務帶 MemoryMax：機器記憶體再大，處理器那邊也不能照整台機器算（審查第 1 點）。"""
+    proc, root = _cgroup(tmp_path, {"user.slice": "68719476736", "user.slice/aosr-gradient-x.service": "34359738368"})
+    assert frequency_batch.cgroup_memory_limit(proc=proc, root=root) == 34359738368
+    proc, root = _cgroup(tmp_path / "unlimited", {"user.slice": "max", "user.slice/aosr-gradient-x.service": "max"})
+    assert frequency_batch.cgroup_memory_limit(proc=proc, root=root) is None
+    assert frequency_batch.cgroup_memory_limit(proc=tmp_path / "missing", root=root) is None
+
+
+def test_a_huge_host_inside_a_32g_service_still_splits() -> None:
+    """1 TiB 的機器裡、32 GiB 上限的服務：雙精度那份替身不能一次全部（光系統矩陣就 37.8 GiB）。"""
+    budget = int(frequency_batch.CPU_MEMORY_SHARE * min(1 << 40, 32 * GIB))
+    assert automatic_frequency_batch(rank=3674, patches=25, frequencies=188, complex_bytes=16, budget_bytes=budget) == 1
