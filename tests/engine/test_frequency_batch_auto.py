@@ -13,12 +13,12 @@ from aosr.physics.fem_reduced import ReducedModel
 
 GIB = 1 << 30
 # 2026-11-29 florian-coder 實測：RTX 3060 的 JAX 預設記憶體池上限、當天那份替身（階數 3674、25 面片、188 頻點）。
-RTX_3060_LIMIT = 9_992_352_563
+RTX_3060_LIMIT = 9_367_830_528
 
 
 def _batch(rank: int, *, memory: int, single: bool = True, patches: int = 25, frequencies: int = 188) -> int | None:
     return automatic_frequency_batch(rank=rank, patches=patches, frequencies=frequencies,
-                                     complex_bytes=8 if single else 16, memory_bytes=memory)
+                                     complex_bytes=8 if single else 16, budget_bytes=int(frequency_batch.GPU_MEMORY_SHARE * memory))
 
 
 def test_the_surrogate_that_blew_the_card_is_split() -> None:
@@ -27,6 +27,8 @@ def test_the_surrogate_that_blew_the_card_is_split() -> None:
     assert batch is not None and 1 <= batch < 188
     matrix = 3674 * 3674 * 8
     assert batch * matrix * frequency_batch.MATRICES_PER_FREQUENCY <= RTX_3060_LIMIT
+    # 實測每批 8 點峰值 3.79e9、16 點 5.02e9、32 點配不到；自動選的要落在量過、跑得動的那一段。
+    assert 8 <= batch <= 16
 
 
 def test_small_surrogate_keeps_one_batch() -> None:
@@ -46,9 +48,9 @@ def test_never_below_one() -> None:
     assert _batch(20_000, memory=GIB) == 1
 
 
-@pytest.mark.parametrize("field", ("rank", "patches", "frequencies", "complex_bytes", "memory_bytes"))
+@pytest.mark.parametrize("field", ("rank", "patches", "frequencies", "complex_bytes", "budget_bytes"))
 def test_rejects_non_positive_inputs(field: str) -> None:
-    arguments = dict(rank=10, patches=2, frequencies=5, complex_bytes=8, memory_bytes=GIB)
+    arguments = dict(rank=10, patches=2, frequencies=5, complex_bytes=8, budget_bytes=GIB)
     arguments[field] = 0
     with pytest.raises(ValueError, match="正數"):
         automatic_frequency_batch(**arguments)
@@ -62,17 +64,18 @@ def _model(rank: int, patches: int, frequencies: int) -> ReducedModel:
 def test_requested_batch_wins(monkeypatch: pytest.MonkeyPatch) -> None:
     def no_device() -> int:
         raise AssertionError("使用者填了批量就不該去量裝置")
-    monkeypatch.setattr(frequency_batch, "device_memory_bytes", no_device)
+    monkeypatch.setattr(frequency_batch, "device_memory_budget", no_device)
     assert frequency_batch_for(7, _model(3674, 25, 188), single_precision=True) == 7
 
 
 def test_unset_batch_uses_device_limit_and_precision(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(frequency_batch, "device_memory_bytes", lambda: RTX_3060_LIMIT)
+    monkeypatch.setattr(frequency_batch, "device_memory_budget", lambda: int(frequency_batch.GPU_MEMORY_SHARE * RTX_3060_LIMIT))
     model = _model(3674, 25, 188)
     assert frequency_batch_for(None, model, single_precision=True) == _batch(3674, memory=RTX_3060_LIMIT)
     assert frequency_batch_for(None, model, single_precision=False) == _batch(3674, memory=RTX_3060_LIMIT, single=False)
 
 
-def test_cpu_limit_is_physical_memory() -> None:
-    """處理器那邊讀實體記憶體總量（靜態，接續與開跑同一個數）。"""
-    assert frequency_batch.device_memory_bytes() > GIB
+def test_cpu_budget_is_a_share_of_physical_memory() -> None:
+    """處理器那邊讀實體記憶體總量乘一份（靜態，接續與開跑同一個數）。"""
+    budget = frequency_batch.device_memory_budget()
+    assert 0 < budget < int(frequency_batch.CPU_MEMORY_SHARE * 2**50)

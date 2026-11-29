@@ -17,35 +17,39 @@ import jax
 
 from aosr.physics.fem_reduced import ReducedModel
 
-# 每多解一個頻點，同時活著幾份「階數²」的複數矩陣（系統矩陣、LU、反傳重算與它的餘因子、乘法暫存）。
-# CPU 編譯器記憶體帳（階數 300／600、25 面片、16 頻點、單精度鏈求值＋梯度）量到每多一點約 1～2.4 份；
-# 顯卡的 LU 與矩陣乘法另有工作區，取 4 份留餘裕。
-MATRICES_PER_FREQUENCY: Final = 4
-# 不跟頻點數走的那一塊：邊界算子在乘法裡轉成複數的副本（每面片約兩份實數矩陣）再加幾份固定暫存。
-MATRICES_PER_PATCH: Final = 2
-FIXED_MATRICES: Final = 4
-# 裝置記憶體上限只拿這個比例給替身求解，其餘留給六類評分、材料鏈與編譯器自己的暫存。
-MEMORY_SHARE: Final = 0.6
+# 2026-11-29 florian-coder（RTX 3060，JAX 預設記憶體池上限 9.37e9 位元組）用當天那份替身（階數 3674、25 面片、
+# 188 頻點、單精度、求值＋梯度）實測每批 4／8／16 點的峰值 3.35e9／3.79e9／5.02e9，32 點要一塊 6.54 GiB 配不到。
+# 以下都以「一份階數²單精度複數矩陣」（那份替身約 1.08e8 位元組）為單位，從那幾個數讀出來：
+# 每多一個頻點，最大那一塊暫存多約兩份（系統矩陣與反傳重算的 LU）。
+MATRICES_PER_FREQUENCY: Final = 2
+# 不跟頻點數走的那一塊：裝置上的邊界算子（每面片半份到一份）加上剛性、質量與固定暫存。
+MATRICES_PER_PATCH: Final = 1
+FIXED_MATRICES: Final = 10
+# 裝置記憶體上限只拿這個比例給替身求解，其餘留給六類評分、材料鏈、編譯器暫存與記憶體碎片
+# （32 點那次總量看似放得下，卻配不到一整塊）。那張卡算出每批 12 點，峰值落在實測 8～16 點之間。
+GPU_MEMORY_SHARE: Final = 0.7
+# 處理器那邊上限是整台機器的實體記憶體，網頁、建替身與別的行程也在用，只拿小一點的份。
+CPU_MEMORY_SHARE: Final = 0.3
 
 
-def device_memory_bytes() -> int:
-    """目前預設裝置的記憶體上限：顯卡讀 JAX 回報的 ``bytes_limit``，處理器讀實體記憶體總量。"""
+def device_memory_budget() -> int:
+    """目前預設裝置給替身求解的位元組：顯卡是 JAX 回報的 ``bytes_limit`` 乘一份，處理器是實體記憶體總量乘一份。"""
     device = jax.devices()[0]
     if device.platform == "cpu":
-        return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
+        return int(CPU_MEMORY_SHARE * int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES")))
     stats = device.memory_stats()
     if not stats or "bytes_limit" not in stats:
         raise RuntimeError(f"讀不到 {device.platform} 裝置的記憶體上限，無法決定替身每批算幾個頻點；請手動填每批頻點數")
-    return int(stats["bytes_limit"])
+    return int(GPU_MEMORY_SHARE * int(stats["bytes_limit"]))
 
 
 def automatic_frequency_batch(*, rank: int, patches: int, frequencies: int, complex_bytes: int,
-                              memory_bytes: int) -> int | None:
+                              budget_bytes: int) -> int | None:
     """放得下一次全部回 None；否則回每批頻點數（至少 1）。純算數，方便考卷直接餵數字。"""
-    if min(rank, patches, frequencies, complex_bytes, memory_bytes) <= 0:
+    if min(rank, patches, frequencies, complex_bytes, budget_bytes) <= 0:
         raise ValueError("階數、面片數、頻點數、複數寬度與記憶體都必須是正數")
     matrix = rank * rank * complex_bytes
-    budget = MEMORY_SHARE * memory_bytes - (MATRICES_PER_PATCH * patches + FIXED_MATRICES) * matrix
+    budget = budget_bytes - (MATRICES_PER_PATCH * patches + FIXED_MATRICES) * matrix
     batch = max(1, int(budget // (MATRICES_PER_FREQUENCY * matrix)))
     return None if batch >= frequencies else batch
 
@@ -56,4 +60,4 @@ def frequency_batch_for(requested: int | None, model: ReducedModel, *, single_pr
         return requested
     return automatic_frequency_batch(rank=model.matrices.stiffness.shape[0], patches=model.matrices.boundary.shape[0],
                                      frequencies=len(model.frequencies_hz), complex_bytes=8 if single_precision else 16,
-                                     memory_bytes=device_memory_bytes())
+                                     budget_bytes=device_memory_budget())
