@@ -1,47 +1,64 @@
-/* 全站新外框（#1342）：深灰底、細線、橘色只給「程式會調」與主要按鈕。
-   一頁把 style.css 的連結換成這一份、body 加 class="app" 才算加入；還沒換的頁照舊用 style.css。
-   外觀來源：roomtreatment.diy 的骨架（左功能列、左欄設定、中間畫面、右欄屬性）＋CHORAS 的克制配色；示範圖老闆 11-28 看過。 */
+/* 全站外框（#1342）：深灰施工圖（老闆 11-30 在設計稿上定稿）。深灰底、直角、細線分區，橘色是唯一強調色。
+   規矩：白框＝可以按、可以填；沒框＝只是資訊。一頁只有一顆橘色主按鈕（左上切一個 45° 角）。
+   選中的格子是白底、左上留一個沒填滿的三角。設計稿：https://claude.ai/artifact/2qMTc67nigQWenQ9qjEAbW
+   一頁把 style.css 的連結換成這一份、body 加 class="app" 才算加入；還沒換的頁照舊用 style.css。 */
 :root{
-  --bg:#1f2226;        /* 頁面與中間畫面 */
-  --panel:#262a2e;     /* 左右欄 */
-  --sunk:#1b1e21;      /* 頂列、功能列、輸入框、圖底 */
-  --line:#363b40;      /* 細分隔線 */
-  --line-strong:#4b5157;
-  --ink:#e3e5e6;       /* 主要字 */
-  --soft:#a0a7ad;      /* 次要字（在 panel 上對比 > 4.5） */
-  --faint:#6b7278;     /* 只給裝飾線與刻度，不寫說明句 */
-  --acc:#ef8a2e;       /* 由程式最佳化、主要動作 */
-  --acc-t:rgba(239,138,46,.16);
-  --fix:#6fb3aa;       /* 指定、連結以外的第二意思 */
-  --good:#8fbf7f; --warn:#d9a45a; --bad:#e2776a;
-  --c1:#6fa8dc; --c2:#ef8a2e; --c3:#8fbf7f; --c4:#b39ddb;   /* 圖表線 */
-  --c5:#e88fb4; --c6:#5fc3d6; --c7:#d4c95a; --c8:#c0c4c8;   /* 圖表線（多於四條時，#1350） */
-  --sans:system-ui,-apple-system,"Segoe UI","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+  --bg:#2f3135;        /* 頁面與中間畫面：深灰，不用接近黑的底（老闆：深色系不是黑色系） */
+  --panel:#3a3c41;     /* 左右欄、圖框、表格 */
+  --sunk:#26282b;      /* 頂列、圖底 */
+  --ctl:#4a4d53;       /* 可以按、可以填的東西的底（比旁邊亮一點） */
+  --ctl-hover:#55585e;
+  --ctl-line:#d6d8dc;  /* 可以按、可以填的白框 */
+  --line:#4d5056;      /* 細分隔線 */
+  --line-strong:#6b6f76;
+  --ink:#e4e5e7;       /* 主要字 */
+  --soft:#c4c7cb;      /* 次要字、小標（在可以按的底 --ctl 與停用底 --line 上對比都 > 4.5） */
+  --faint:#8a8e95;     /* 只給裝飾線與刻度，不寫說明句 */
+  --acc:#f39a5b;       /* 唯一強調色：只給特別重要的、按下去要算很久的大步驟按鈕 */
+  --acc-t:rgba(243,154,91,.16);
+  --on-acc:#2a2018;    /* 橘底上的字 */
+  --fix:#b0b3b8;       /* 你指定（也當面板上的連結字：對 --panel 對比 > 5） */
+  --on-fix:#26282b;
+  --good:#9fd08f; --warn:#f0bd6a; --bad:#f39a8c;
+  /* 三種做法的淡底／選中的濃底（立面圖、分區圖、圖例同一個值） */
+  --search-fill:rgba(243,154,91,.34);--search-strong:rgba(243,154,91,.6);
+  --fixed-soft:rgba(176,179,184,.18);--fixed-fill:rgba(176,179,184,.38);--fixed-strong:rgba(176,179,184,.62);
+  --still:#3f4247;--still-mark:#b0b3b8;--still-fill:rgba(228,229,231,.1);--still-strong:rgba(228,229,231,.24);
+  --c1:#7fb2e8; --c2:#f39a5b; --c3:#9fd08f; --c4:#c3a8e6;   /* 圖表線 */
+  --c5:#ee9cc0; --c6:#6fd0e0; --c7:#e0d56a; --c8:#cdd5e0;   /* 圖表線（多於四條時，#1350） */
+  --notch:14px;         /* 選中格子左上那個沒填滿的三角 */
+  --sans:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --num:var(--sans);   /* 數字、編號：等寬數字，不另外載字型 */
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
-  --rail:56px; --left:340px; --right:300px; --top:44px;
+  --left:340px; --right:300px; --top:44px;   /* 左功能列拿掉了，步驟搬到頂列 */
   color-scheme:dark;
 }
-body.app{margin:0;font:14px/1.5 var(--sans);color:var(--ink);min-height:100vh;
-  background:linear-gradient(90deg,var(--sunk) var(--rail),var(--bg) var(--rail));  /* 功能列那一條底色一路到頁尾 */
-  display:grid;grid-template:var(--top) 1fr/var(--rail) 1fr}
+body.app{margin:0;font:14px/1.5 var(--sans);color:var(--ink);min-height:100vh;background:var(--bg);
+  display:grid;grid-template:var(--top) 1fr/minmax(0,1fr)}   /* 頂列一行，下面一整欄給內容 */
 .app *{box-sizing:border-box}
 .app [hidden]{display:none!important}  /* 下面幾個元件設了 display，會蓋掉 hidden；腳本靠 hidden 切換區塊 */
-.app a{color:var(--acc)}
-.app .mono,.app .num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.app a{color:var(--ink);text-underline-offset:3px}
+.app .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.app .num{font-family:var(--num);font-variant-numeric:tabular-nums}
 
-/* 頂列與左功能列：app_shell.js 產生，每一頁一樣 */
-.app-top{grid-column:1/-1;position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:16px;
-  padding-right:14px;border-bottom:1px solid var(--line);background:var(--sunk)}
-.app-top .brand{width:var(--rail);text-align:center;font-weight:700;font-size:13px;letter-spacing:.12em;color:var(--acc);text-decoration:none}
-.app-top .title{font-size:14px;font-weight:600}
+/* 頂列：app_shell.js 產生，每一頁一樣。左邊 01–04 是做一間房的順序，右邊是不在順序裡的頁。 */
+.app-top{grid-column:1/-1;position:sticky;top:0;z-index:20;display:flex;align-items:stretch;
+  padding:0 16px 0 24px;border-bottom:1px solid var(--line-strong);background:var(--sunk)}
+.app-top .brand{display:flex;align-items:center;margin-right:24px;font-family:var(--num);font-weight:600;font-size:14px;
+  letter-spacing:.16em;color:var(--ink);text-decoration:none}
+.app-top .title{display:none}   /* 頁名就是亮起來的那一格，不再另寫一次 */
 .app-top .sp{flex:1}
-.app-rail{position:sticky;top:var(--top);align-self:start;height:calc(100vh - var(--top));overflow:auto;
-  border-right:1px solid var(--line);background:var(--sunk);display:flex;flex-direction:column;padding-top:6px}
-.app-rail a{color:var(--soft);font-size:11px;line-height:1.25;text-align:center;text-decoration:none;padding:9px 2px;
-  display:flex;flex-direction:column;align-items:center;gap:3px;border-left:2px solid transparent}
-.app-rail a i{font-style:normal;font-size:16px;line-height:1}
-.app-rail a:hover{color:var(--ink)}
-.app-rail a[aria-current]{color:var(--ink);border-left-color:var(--acc);background:var(--bg)}
+.app-steps,.app-more{display:flex;align-items:stretch;font-size:13px}
+.app-steps a,.app-more a{display:flex;align-items:center;gap:7px;padding:0 16px;color:var(--soft);text-decoration:none;
+  border-left:1px solid var(--line)}
+.app-steps a:last-child,.app-more a:last-child{border-right:1px solid var(--line)}
+.app-steps a b{font-family:var(--num);font-weight:500;color:var(--faint)}
+.app-steps a:hover,.app-more a:hover{color:var(--ink)}
+.app-steps a[aria-current],.app-more a[aria-current]{color:var(--ink);background:var(--panel);position:relative}
+.app-steps a[aria-current]:before{content:"";position:absolute;left:0;top:0;width:16px;height:16px;background:linear-gradient(135deg,var(--sunk) 0 50%,transparent 50%)}  /* 選中的步驟：左上留一個沒填滿的三角 */
+.app-steps a[aria-current] b{color:var(--ink)}
+.app-top [data-top-tools]{display:flex;align-items:center;gap:10px;margin-left:12px}
+@media (max-width:900px){.app-top{flex-wrap:wrap;padding:0 8px}.app-steps a,.app-more a{padding:8px 10px}}
 
 /* 內容欄：左（設定）／中（畫面）／右（屬性）；頁面自己挑要幾欄 */
 .app-cols{display:grid;grid-template-columns:var(--left) minmax(0,1fr);min-width:0}
@@ -50,30 +67,32 @@ body.app{margin:0;font:14px/1.5 var(--sans);color:var(--ink);min-height:100vh;
   position:sticky;top:var(--top);align-self:start;height:calc(100vh - var(--top));overflow:auto}  /* 中間捲動時兩側欄不跟著走 */
 .app-left{border-right:1px solid var(--line)}.app-right{border-left:1px solid var(--line)}
 .app-center{padding:18px 22px;min-width:0}
-@media (max-width:900px){body.app{grid-template-columns:1fr;background:var(--bg)}.app-left,.app-right{position:static;height:auto}.app-rail{display:none}
+@media (max-width:900px){.app-left,.app-right{position:static;height:auto}
   .app-cols,.app-cols.with-right{grid-template-columns:1fr}.app-left,.app-right{border:0;border-bottom:1px solid var(--line)}}
-@media (max-width:900px){.app-top .brand{width:auto;padding:0 12px}}
 
 /* 小標：細線分隔、字距拉開 */
-.app h6,.app .label{font-size:11.5px;font-weight:500;color:var(--soft);letter-spacing:.14em;margin:6px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.app h6,.app .label{font-size:11.5px;font-weight:500;color:var(--soft);letter-spacing:.12em;margin:6px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
 .app h1{font-size:20px;margin:0 0 10px}.app h2{font-size:16px;margin:18px 0 10px}.app h3{font-size:14px;margin:16px 0 8px}
 .app h3 small,.app h2 small{font-weight:400;color:var(--soft);margin-left:.4rem}
 .app section{margin:0 0 18px}
 .app p{margin:6px 0}
 
 /* 表單 */
-.app input,.app select,.app textarea{font:inherit;font-size:13px;color:var(--ink);background:var(--sunk);border:1px solid var(--line-strong);border-radius:3px;padding:4px 7px}
+.app input,.app select,.app textarea{font:inherit;font-size:13px;color:var(--ink);background:var(--ctl);border:1.5px solid var(--ctl-line);border-radius:0;padding:5px 8px}
 .app input[type=file]{padding:4px;max-width:100%}
-.app input:disabled,.app select:disabled{color:var(--faint);background:var(--panel)}
-.app input[type=checkbox],.app input[type=radio]{accent-color:var(--acc)}
+.app input:disabled,.app select:disabled{color:var(--faint);background:var(--panel);border-color:var(--line)}
+.app input[type=checkbox],.app input[type=radio]{accent-color:var(--ink)}
 .app label{display:inline-flex;align-items:center;gap:.4rem;margin:.3rem .75rem .3rem 0}
 .app .fields{display:flex;flex-wrap:wrap}
 
-/* 按鈕：一般是細框；主要動作是橘底 */
-.app button{font:inherit;font-size:13px;color:var(--ink);background:transparent;border:1px solid var(--line-strong);border-radius:3px;padding:5px 14px;cursor:pointer}
-.app button:hover:not(:disabled){border-color:var(--soft)}
-.app button.primary{background:var(--acc);border-color:var(--acc);color:#1b1e21;font-weight:700}
+/* 按鈕：白框＝可以按。橘色只給按下去要算很久的大步驟（開始搜房型／搜擺位／挑材料）：橘底、左上切一個 45° 角（GRS 標誌的斜切） */
+.app button{font:inherit;font-size:13px;color:var(--ink);background:var(--ctl);border:1.5px solid var(--ctl-line);border-radius:0;padding:6px 16px;cursor:pointer}
+.app button:hover:not(:disabled){background:var(--ctl-hover)}
+.app button.primary{background:var(--acc);border-color:var(--acc);color:var(--on-acc);font-weight:700;min-height:40px;padding:0 22px;
+  clip-path:polygon(12px 0,100% 0,100% 100%,0 100%,0 12px)}
+.app button.primary:hover:not(:disabled){background:var(--acc);filter:brightness(1.06)}
 .app button:disabled{color:var(--faint);border-color:var(--line);background:transparent;cursor:not-allowed}
+.app button.primary:disabled{background:var(--line);border-color:var(--line);color:var(--faint);filter:none}
 .app .actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
 
 /* 表格：細線、表頭小字 */
@@ -90,13 +109,42 @@ body.app{margin:0;font:14px/1.5 var(--sans);color:var(--ink);min-height:100vh;
 .app ul.problems{margin:6px 0;padding-left:1.1rem;color:var(--bad);font-size:13px}
 
 /* 圖：深底細框 */
-.app svg,.app canvas{background:var(--sunk);border:1px solid var(--line);border-radius:2px}
+.app svg,.app canvas{background:var(--sunk);border:1px solid var(--line)}
 .app svg text{fill:var(--soft)}
 .app figure{margin:0}
 .app .drawings{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1rem}
 .app details>summary{cursor:pointer;color:var(--soft);font-size:13px;padding:6px 0}
-.app :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.app :focus-visible{outline:2px solid var(--ctl-line);outline-offset:2px}
 
 /* uPlot 圖表在深底上 */
 .app .uplot{font-family:var(--sans);color:var(--soft)}
 .app .u-legend{color:var(--ink);font-size:12.5px}
+
+/* 共用元件（#1342 定稿）：每一頁同一個樣子 */
+/* 切換鈕：白框一排，選中的那格白底、左上留一個沒填滿的三角（跟沒選的格子同色） */
+.app .seg{display:inline-grid;grid-auto-flow:column;border:1.5px solid var(--ctl-line);background:var(--ctl)}
+.app .seg>button{border:0;border-left:1px solid var(--line-strong);background:transparent;padding:6px 16px}
+.app .seg>button:first-child{border-left:0}
+.app .seg>button[aria-pressed=true],.app .is-on{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch));color:var(--bg);font-weight:500}
+.app .seg>button[aria-pressed=true]:hover{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch))}
+/* 清單裡選中的那一行：同一個記號 */
+.app [aria-selected=true]:not([role=tab]){background:linear-gradient(135deg,var(--panel) 0 var(--notch),var(--ink) var(--notch));color:var(--bg)}
+/* 游標停半秒跳出的小框：只給一兩句名詞說明，只有字、不放按鈕；要緊的資訊不准只放在這裡（手機沒有游標） */
+.app .tip{position:relative;border-bottom:1px dotted var(--soft);cursor:help}
+.app .tip:after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 8px);z-index:30;width:max-content;max-width:280px;
+  padding:8px 12px;background:#f4f5f7;color:var(--bg);font-size:13px;line-height:1.5;font-weight:400;white-space:normal;
+  visibility:hidden;opacity:0;transition:opacity .12s ease 0s,visibility 0s linear .12s;pointer-events:none}
+.app .tip:hover:after,.app .tip:focus-visible:after{visibility:visible;opacity:1;transition:opacity .12s ease .5s,visibility 0s linear .5s}
+/* 點了才打開的框（第二層、第三層）：白框標頭，▸／▾ */
+.app details.fold{border:1.5px solid var(--ctl-line);margin:8px 0}
+.app details.fold>summary{list-style:none;display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--ctl);color:var(--ink);font-size:13.5px}
+.app details.fold>summary::-webkit-details-marker{display:none}
+.app details.fold>summary:after{content:"▸";margin-left:auto;color:var(--soft)}
+.app details.fold[open]>summary:after{content:"▾"}
+.app details.fold[open]>:not(summary){margin:10px 12px}
+/* 跑的時候的進度條：橘色 45° 斜紋，--p 是完成比例 */
+.app .prog{position:relative;height:10px;min-width:160px;border:1.5px solid var(--ctl-line);
+  background:repeating-linear-gradient(-45deg,var(--acc) 0 6px,transparent 6px 12px)}
+.app .prog:after{content:"";position:absolute;top:0;bottom:0;right:0;left:calc(var(--p,0) * 100%);background:var(--panel)}
+/* 禁區：45° 斜線網底 */
+.app .no-go{background:repeating-linear-gradient(45deg,rgba(243,154,140,.35) 0 2px,transparent 2px 8px)}

@@ -1,41 +1,50 @@
-// 全站新外框（#1342）：在 body.app 的頁面上產生頂列與左功能列，每頁同一份清單，目前這一頁標出來。
-// 只列伺服器真的有的頁；結果頁、比較頁從搜尋紀錄進去，不在這排。
+// 全站外框（#1342，深灰施工圖）：在 body.app 的頁面上產生頂列，每頁同一份清單，目前這一頁標出來。
+// 左邊 01–04 是做一間房的順序；右邊是不在順序裡的頁。只列伺服器真的有的頁。
+// 結果頁、比較頁從搜尋紀錄進去，所以算在「04 結果」那一格。
 (() => {
-  const PAGES = [
-    ["/", "方案輸入", "▭"],
-    ["/room-model", "自訂房間", "◇"],
-    ["/search-start", "喇叭座位", "◎"],
-    ["/gradient", "挑材料", "⌕"],
-    ["/searches", "搜尋紀錄", "▤"],
-    ["/materials", "材料庫", "≋"],
+  const STEPS = [
+    ["/", "房間", "01"],
+    ["/search-start", "喇叭和座位", "02"],
+    ["/gradient", "貼什麼", "03"],
+    ["/searches", "結果", "04"],
   ];
+  const MORE = [
+    ["/room-model", "自訂房間", "+"],
+    ["/materials", "材料庫", "+"],
+  ];
+  const ALSO = {"/searches": ["/results/", "/compare/"]};
   function current(path) {
-    const hit = PAGES.filter(([href]) => href === "/" ? path === "/" : path === href || path.startsWith(href + "/"));
-    return hit.length ? hit[0][0] : null;
+    for (const [href] of [...STEPS, ...MORE]) {
+      if (href === "/" ? path === "/" : path === href || path.startsWith(href + "/")) return href;
+      if ((ALSO[href] || []).some((prefix) => path.startsWith(prefix))) return href;
+    }
+    return null;
+  }
+  function links(className, label, list, here, numbered) {
+    const nav = document.createElement("nav");
+    nav.className = className;
+    nav.setAttribute("aria-label", label);
+    for (const [href, text, mark] of list) {
+      const a = Object.assign(document.createElement("a"), {href});
+      if (href === here) a.setAttribute("aria-current", "page");
+      if (numbered) a.append(Object.assign(document.createElement("b"), {textContent: mark}));
+      a.append(text);
+      nav.append(a);
+    }
+    return nav;
   }
   function build() {
     const body = document.body;
-    if (!body.classList.contains("app") || document.querySelector(".app-rail")) return;
+    if (!body.classList.contains("app") || document.querySelector(".app-top")) return;
     const here = current(location.pathname);
     const top = document.createElement("header");
     top.className = "app-top";
     const brand = Object.assign(document.createElement("a"), {className: "brand", href: "/", textContent: "AOSR"});
     const title = Object.assign(document.createElement("span"), {className: "title", textContent: document.title});
     const slot = Object.assign(document.createElement("div"), {className: "sp"});
-    top.append(brand, title, slot);
-    const rail = document.createElement("nav");
-    rail.className = "app-rail";
-    rail.setAttribute("aria-label", "網站導覽");
-    for (const [href, label, icon] of PAGES) {
-      const a = Object.assign(document.createElement("a"), {href});
-      if (href === here) a.setAttribute("aria-current", "page");
-      const i = document.createElement("i");
-      i.setAttribute("aria-hidden", "true");
-      i.textContent = icon;
-      a.append(i, label);
-      rail.append(a);
-    }
-    body.prepend(top, rail);
+    top.append(brand, links("app-steps", "做一間房的步驟", STEPS, here, true), title, slot,
+      links("app-more", "其他頁", MORE, here, false));
+    body.prepend(top);
     const tools = document.querySelector("[data-top-tools]");
     if (tools) top.append(tools);
   }

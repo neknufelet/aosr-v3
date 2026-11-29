@@ -1,16 +1,11 @@
 /* 方案輸入頁自己的樣式；共用的在 app.css（#1360 換新外框：深底色票，同一個意思同一個色家族）。 */
-/* 外框：body 是 app.css 的格子（頂列／功能列＋內容）；主頁與分區頁輪流佔內容那一格。
+/* 外框：body 是 app.css 的格子（頂列＋內容）；主頁與分區頁輪流佔內容那一格。
    兩段各自是一組 .app-cols：左欄是設定（第 1 段「這間房現在」、第 2 段這一面的區清單），中間是圖。 */
-/* 這一頁（含分區頁）自己的色票：三種做法的淡底／選中的濃底、警示淡底、遮罩與陰影，全都從 app.css 的色票調出來，
-   立面圖、分區頁的圖、兩邊的圖例同一個值（app.css 沒有半透明的這幾格；要全站共用時搬過去）。 */
-body.app{--search-fill:rgba(239,138,46,.34);--search-strong:rgba(239,138,46,.55);   /* --acc */
-  --fixed-soft:rgba(111,179,170,.16);--fixed-fill:rgba(111,179,170,.34);--fixed-strong:rgba(111,179,170,.55);   /* --fix */
-  --still:#3d4349;--still-mark:#8a9298;--still-fill:rgba(160,167,173,.18);--still-strong:rgba(160,167,173,.36);   /* 灰：保留原樣 */
-  --bad-t:rgba(226,119,106,.14);   /* --bad */
+/* 這一頁（含分區頁）自己的色票：警示淡底、參考範圍、遮罩與陰影。三種做法的淡底／濃底已搬到 app.css 全站共用。 */
+body.app{--bad-t:rgba(243,154,140,.14);   /* --bad */
   --ref-band:rgba(60,120,210,.16);   /* 參考範圍：跟材料曲線（material-ui.js）同一個藍 */
-  --shade:rgba(0,0,0,.4);--mask:rgba(0,0,0,.6)}
-body.app>main,body.app>#zone-page{grid-column:2;grid-row:2;min-width:0}
-@media (max-width:900px){body.app>main,body.app>#zone-page{grid-column:1}}  /* 窄畫面外框收掉功能列、只剩一欄 */
+  --shade:rgba(10,16,28,.4);--mask:rgba(10,16,28,.6)}
+body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
 .input-main{--left:400px}
 .input-main>h1{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;margin:0}  /* 頂列已寫頁名 */
 .input-main>#server-notice{margin:12px 22px 0}
@@ -70,11 +65,7 @@ body.app>main,body.app>#zone-page{grid-column:2;grid-row:2;min-width:0}
 #wall-section.room-step{background:transparent;border:0;padding:0;overflow:visible}
 .room-plan{padding:.75rem .875rem .625rem}
 .viewrow{display:flex;align-items:center;flex-wrap:wrap;gap:.6rem;font-size:.8125rem;color:var(--soft);margin:0 0 .4rem}
-.seg{display:inline-flex;gap:0;border:1px solid var(--line-strong);border-radius:6px;overflow:hidden;background:var(--panel)}
-.seg button{border:0;border-radius:0;background:var(--panel);color:var(--ink);padding:.25rem .6rem;font-size:.8125rem}
-.seg button+button{border-left:1px solid var(--line-strong)}
-.seg button[aria-pressed=true]{background:var(--ink);color:var(--sunk)}
-.room-step :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.room-step :focus-visible{outline:2px solid var(--ctl-line);outline-offset:2px}
 /* 長寬高三格在圖邊上：寬 Ly 在左邊（平面圖直的那一軸），長 Lx 在圖下（橫的那一軸），高 Lz 在右下角。
    格子仍住在 #room-fields 裡（改尺寸連動掛在它身上，elevation.js），容器本身不佔格、三格直接排進外框。
    左欄定寬（不跟著寬 Ly 那一格縮放）：切到別張圖時那一格搬走，圖的位置與寬度四張照樣一樣。 */
@@ -108,7 +99,7 @@ body.app>main,body.app>#zone-page{grid-column:2;grid-row:2;min-width:0}
 .last{display:flex;align-items:baseline;flex-wrap:wrap;gap:.6rem;padding:.5rem .875rem;margin:0 0 .25rem;border-radius:8px;background:var(--sunk);font-size:.9375rem;line-height:1.5}
 .last .k{color:var(--soft);font-size:.8125rem;white-space:nowrap}
 .last[data-state=failed] .k{color:var(--bad);font-weight:600}
-#room-result-link{margin-left:auto;color:var(--acc);font-weight:600}
+#room-result-link{margin-left:auto;color:var(--ink);font-weight:600}
 #room-result-link[hidden]{display:none}
 .fact{display:grid;grid-template-columns:4.25rem minmax(0,1fr) auto;gap:.6rem;align-items:start;padding:.5rem 0;border-top:1px solid var(--line);font-size:.9375rem}
 .fact .k{color:var(--soft);font-size:.8125rem;padding-top:.125rem;word-break:keep-all}
@@ -124,10 +115,6 @@ body.app>main,body.app>#zone-page{grid-column:2;grid-row:2;min-width:0}
 .fact-editor{grid-column:1/-1;border-left:3px solid var(--line-strong);padding:.25rem 0 .25rem .75rem;margin:.25rem 0 0;font-size:1rem}
 .fact-editor[hidden]{display:none}
 .fact-editor p{margin:.4rem 0}
-.facts details.fold{margin-top:.4rem;border-top:1px solid var(--line);padding-top:.45rem}
-.facts details.fold summary{cursor:pointer;font-size:.9375rem}
-.facts details.fold summary::marker{color:var(--soft)}
-.facts details.fold[open]{padding-bottom:.4rem}
 /* 座標數字在右卡裡比以前窄：名字欄與數字格收窄，一個點的 x、y、z 排得進同一行（不收的話 z 掉到下一行，打開後高一倍）。 */
 #coordinates-fold .row strong{display:block;min-width:0}  /* #1360 左欄 400 寬：名字自己一行，x、y、z 三格排在下一行 */
 #coordinates-fold input[type=number]{width:4.5rem}
@@ -148,7 +135,7 @@ table:has(#archived-list) th,#archived-list td:not(:nth-child(2)):not(:nth-child
 /* 時間允許在日期與時刻中間換行；兩小段各自完整，日期不在連字號斷開。方案代號保持完整，不從字中間切斷。 */
 #archived-list td:nth-child(2){white-space:normal}
 .finished-date,.finished-time{display:inline-block;white-space:nowrap}
-#archived summary{cursor:pointer;color:var(--acc)}
+#archived summary{cursor:pointer;color:var(--soft)}
 /* 非正常完成的產物整列染色，查看與比較仍可用於診斷；代號底下那一行狀態加粗，只在標點後折。 */
 #results-list tr.not-finished,#archived-list tr.not-finished{background:var(--bad-t);color:var(--bad)}
 #results-list .run-status,#archived-list .run-status{display:block;white-space:normal;word-break:keep-all;font-weight:600}
@@ -156,7 +143,7 @@ table:has(#archived-list) th,#archived-list td:not(:nth-child(2)):not(:nth-child
    連結外觀做成跟按鈕一樣（訊息叫人「按」它，它就要長得像能按的）。
    顯示方式寫成 inline-block 會蓋掉 hidden，藏著時要另外寫回 none。 */
 /* 深底（#1360）：跟外框的一般按鈕同一個樣子（細框、透明底、13 像素字）。 */
-a.button-link{display:inline-block;border-radius:3px;background:transparent;color:var(--ink);border:1px solid var(--line-strong);font-size:13px;text-decoration:none}
+a.button-link{display:inline-block;border-radius:0;background:var(--ctl);color:var(--ink);border:1.5px solid var(--ctl-line);font-size:13px;text-decoration:none}
 a.button-link[hidden]{display:none}
 a.button-link,#results-list button,#archived-list button{padding:.4rem .8rem;line-height:1.3}
 /* 方案代號是唯讀的，只顯示現在開著哪一份；外觀要跟能填的格子分得出來。 */
@@ -172,7 +159,7 @@ input[readonly]{background:var(--sunk);border-color:var(--line-strong);color:var
 /* 名稱表載不到的說明：白話那一句用警示色；技術細節摺起來，打開後是一般字。 */
 #labels-notice{margin-bottom:.75rem}
 #labels-notice p{margin:.3rem 0}
-#labels-notice summary{cursor:pointer;color:var(--acc)}
+#labels-notice summary{cursor:pointer;color:var(--soft)}
 #labels-technical{color:var(--soft)}
 
 /* 主欄寬照結果清單還在頁面中間時的寬（#1265 單元 4 搬進抽屜，頁面寬不跟著變）。 */
@@ -184,7 +171,7 @@ input[readonly]{background:var(--sunk);border-color:var(--line-strong);color:var
 .wall-editor{padding:.8rem 0}
 .wall-editor label{max-width:100%;flex-wrap:wrap}
 .wall-editor select{max-width:100%;min-width:0}
-.wall-editor summary{cursor:pointer;color:var(--acc)}
+.wall-editor summary{cursor:pointer;color:var(--soft)}
 .construction-layer{border-left:3px solid var(--line-strong);padding:.5rem .75rem;margin:.5rem 0}
 .construction-layer h4{margin:.2rem 0}
 .construction-layer .fields{gap:.7rem;align-items:center}
@@ -288,7 +275,6 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 #lock-bar{padding:.45rem 1rem;margin:0 -1rem;font-size:.94rem}
 .bar-anchor{position:relative}
 #input-bars button,#show-results{background:var(--panel);border:1px solid var(--line-strong);color:var(--ink);padding:.45rem .75rem;border-radius:6px;font:inherit;text-decoration:none}
-#input-bars button.primary{background:var(--acc);color:var(--sunk);border-color:var(--acc);font-weight:700}
 #input-bars #save-as,#calculate{background:var(--ink);color:var(--sunk);border-color:var(--ink)}
 #scheme-menu,.bar-popup{position:absolute;z-index:2;top:calc(100% + .4rem);min-width:18rem;max-width:min(34rem,90vw);background:var(--panel);border:1px solid var(--line-strong);border-radius:.5rem;box-shadow:0 .4rem 1.4rem var(--shade);padding:.75rem}
 #scheme-menu{width:min(26rem,84vw);max-height:60vh;overflow-y:auto}
@@ -306,12 +292,12 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 #input-footer .bar-row{align-items:center}
 .bar-prompt{flex:1}
 #input-footer small{margin-top:.2rem;max-width:30rem}
-#zone-to-search{background:var(--acc);color:var(--sunk);border-color:var(--acc);font-weight:700}
+#zone-to-search{font-weight:600}
 #zone-to-search-note.limit-red{color:var(--bad)}
 #input-footer #run-state,#input-footer #other-runs{margin:.2rem 0;font-size:.85rem}
 #input-footer #run-state:empty{display:none}
 #run-log{position:relative}
-#run-log summary{cursor:pointer;color:var(--acc)}
+#run-log summary{cursor:pointer;color:var(--soft)}
 #run-log pre{position:absolute;right:0;bottom:100%;width:min(34rem,75vw);max-height:40vh;overflow:auto;background:var(--panel);border:1px solid var(--line-strong);padding:.7rem}
 #scheme-section,#wall-section{scroll-margin-top:calc(9rem + var(--top))}
 html:has(#input-bars){scroll-padding-bottom:7rem}
@@ -344,7 +330,7 @@ html:has(#input-bars){scroll-padding-bottom:7rem}
 #input-footer #run-state:not(:empty){color:var(--soft)}
 #leave-edits{background:var(--panel);max-width:27rem;border:1px solid var(--line-strong);border-radius:.65rem;color:var(--ink)}
 #leave-edits::backdrop{background:var(--mask)}
-#input-bars :focus-visible,#input-footer :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#input-bars :focus-visible,#input-footer :focus-visible{outline:2px solid var(--ctl-line);outline-offset:2px}
 
 #current-stop:has([hidden]),#current-stop:empty,.followed-run:has(#run-state:empty),.followed-run:has(#run-state[hidden]){display:none}
 .followed-run{display:flex;align-items:center;gap:.6rem}
@@ -364,7 +350,6 @@ html:has(#input-bars){scroll-padding-bottom:7rem}
 #elevation-walls button.wall[aria-pressed=true] small{color:var(--line-strong)}
 #elevation-symmetry{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:.15rem;text-align:right}
 /* 開關按下的樣子照改名前（只改名字、不改開關；#1206 的考卷考這個顏色） */
-#elevation-symmetry .seg button[aria-pressed=true]{background:var(--ink);color:var(--sunk)}
 .mirror-switch{display:flex;align-items:center;gap:.6rem;font-size:.9375rem}
 .mirror-switch strong{font-weight:400}
 #elevation-axis-words{color:var(--soft);font-size:.8125rem;line-height:1.4}
@@ -413,9 +398,6 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .tag-still,.tag-unknown{background:var(--sunk);color:var(--soft);border:1px solid var(--line-strong)}
 #zone-methods-row{margin:.75rem 0 0}
 #zone-methods-row button.go{display:block;width:100%;padding:.65rem .875rem;border-radius:8px;border:0;background:var(--ink);color:var(--sunk);font-weight:600;font-size:.9375rem;text-align:left}
-.side details.fold{margin-top:.6rem;border-top:1px solid var(--line);padding-top:.45rem}
-.side details.fold summary{cursor:pointer;font-size:.9375rem}
-.side details.fold summary::marker{color:var(--soft)}
 #zone-numbers .note{font-size:.8125rem;margin:.4rem 0 0}
 .zone-sizes{font-size:.8125rem;margin:.4rem 0 0}
 .zone-sizes th,.zone-sizes td{padding:.3rem .35rem}
@@ -438,7 +420,7 @@ html.drawer-open{overflow:hidden}
 #results-table td{padding:.7rem .35rem;border-bottom:0;border-top:1px solid var(--line-strong)}
 #results-list .res-pick{width:2.6rem;white-space:nowrap}
 #results-list .res-pick input{margin:.2rem .15rem 0 0;width:1rem;height:1rem;vertical-align:top}
-.compare-mark{font-weight:700;color:var(--acc);font-size:.85rem}
+.compare-mark{font-weight:700;color:var(--ink);font-size:.85rem}
 #results-list .res-main{overflow-wrap:anywhere}
 #results-list .opened-mark{color:var(--soft)}
 #results-list .res-line{display:block;color:var(--soft);font-size:.8125rem;margin-top:.15rem;word-break:keep-all}
@@ -469,7 +451,7 @@ html.drawer-open{overflow:hidden}
 .new-name{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem .75rem}
 .new-name label{margin:0}
 #new-scheme-id{flex:1 1 14rem;max-width:19rem;padding:.55rem .65rem;border:1.5px solid var(--soft);border-radius:6px}
-#empty-start .new-name button,#new-scheme-go{background:var(--acc);color:var(--sunk);border:1px solid var(--acc);font-weight:700;border-radius:6px;padding:.6rem 1.1rem;font:inherit}
+#empty-start .new-name button,#new-scheme-go{font-weight:600;padding:.6rem 1.1rem}
 #new-scheme-note{white-space:pre-line;margin:.6rem 0 0}
 #new-scheme-note:empty{display:none}
 /* 空畫面：已存的方案一份都沒有（或清單讀不到）。頂條只留「還沒有開任何方案」，兩段、檢查、頁底都不出現；
@@ -489,5 +471,5 @@ body[data-input-start=loading] #boot-note{display:block}
 #empty-start .say{color:var(--soft);margin:0 0 1.25rem}
 #empty-start #new-scheme-cancel{display:none}
 #empty-list-note{margin:0 0 1rem}
-#empty-results,#empty-archived{background:none;border:0;padding:0;color:var(--acc);font-size:.8125rem;text-decoration:underline;cursor:pointer}
+#empty-results,#empty-archived{background:none;border:0;padding:0;color:var(--ink);font-size:.8125rem;text-decoration:underline;cursor:pointer}
 #empty-results[hidden],#empty-archived[hidden]{display:none}

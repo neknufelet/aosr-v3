@@ -223,7 +223,7 @@ html.zone-page-open{scroll-padding-bottom:112px}
   color:var(--ink);background:var(--panel);white-space:nowrap}
 #zone-page .zv-cancel-note{font-size:12.5px;color:var(--soft)}
 /* #1199：小框選了由程式最佳化之後的材料框（一種一列、範圍只是字）、灰掉的成品、收起來的固定成品、框外兩項 */
-#zone-page .zv-form{margin-top:4px;padding:5px 10px 6px;border:1px solid var(--acc);border-radius:8px;background:var(--panel);font-size:14px;line-height:1.45}
+#zone-page .zv-form{margin-top:4px;padding:5px 10px 6px;border:1.5px solid var(--ctl-line);border-radius:8px;background:var(--panel);font-size:14px;line-height:1.45}
 #zone-page .zv-form-top{display:flex;gap:10px;align-items:baseline;font-size:12.5px;color:var(--soft);padding-bottom:4px;margin-bottom:3px;border-bottom:1px solid var(--acc-t)}
 #zone-page .zv-form-top button.zv-link{font-size:12.5px}
 #zone-page label.zv-mrow{display:flex;align-items:flex-start;gap:8px;margin:0;padding:3px 0;font-size:14px;font-weight:400;line-height:1.45;color:var(--ink);cursor:pointer}
@@ -309,7 +309,7 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .ref-note{margin:.4rem 0 .1rem;padding:.3rem .6rem;line-height:1.5;border-left:3px solid var(--line-strong);color:var(--ink);font-size:13px;text-align:left}
 #zone-page .ref-note .ref-sw{display:inline-block;width:1.5em;height:.9em;margin-right:.45em;vertical-align:-.08em;background:var(--ref-band);border:1px solid var(--c1)}
 #zone-page .ref-note details{display:inline}
-#zone-page .ref-note summary{display:inline;cursor:pointer;font-weight:400;font-size:inherit;color:var(--acc);text-decoration:underline;text-underline-offset:3px;margin-left:.5em;white-space:nowrap}
+#zone-page .ref-note summary{display:inline;cursor:pointer;font-weight:400;font-size:inherit;color:var(--ink);text-decoration:underline;text-underline-offset:3px;margin-left:.5em;white-space:nowrap}
 #zone-page .ref-note summary::after{content:" ▸"}
 #zone-page .ref-note details[open] summary::after{content:" ▾"}
 #zone-page .ref-note details[open] p{display:block;margin:.35rem 0 .1rem;color:var(--soft);white-space:normal}
@@ -323,9 +323,9 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-method-counts,#zone-page .zv-start-note,#zone-page .zv-list-hint{font-size:13px;margin:5px 0;color:var(--soft)}
 #zone-page .zv-form{padding:8px 11px;margin-top:9px;overflow-wrap:anywhere}
 #zone-page .zv-form h3{font-size:16px;margin:0}
-#zone-page .zv-form .zv-deepest{margin:5px 0;padding:6px 0;border-block:1px solid var(--acc)}
+#zone-page .zv-form .zv-deepest{margin:5px 0;padding:6px 0;border-block:1px solid var(--line-strong)}
 #zone-page .zv-candidate{position:relative;display:grid;grid-template-columns:33px minmax(0,1fr);gap:2px 9px;
-  border-top:1px solid var(--acc);padding:8px 0}
+  border-top:1px solid var(--line-strong);padding:8px 0}
 #zone-page .zv-candidate > :not(.zv-cutaway){grid-column:2}
 #zone-page .zv-candidate-head{display:flex;align-items:baseline;gap:6px;line-height:1.4;font-size:15px}
 #zone-page .zv-kind{flex:none;padding:0 5px;background:var(--panel);border:1px solid var(--soft);color:var(--soft);border-radius:4px}
@@ -342,10 +342,10 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-candidate-actions,#zone-page .zv-dots{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
 #zone-page .zv-candidate-actions:empty,#zone-page .zv-dots:empty{display:none}
 #zone-page .zv-candidate-actions{margin-top:2px}
-#zone-page .zv-candidate-actions button.zv-link,#zone-page .zv-notice button{font-size:13px;color:var(--acc)}
+#zone-page .zv-candidate-actions button.zv-link,#zone-page .zv-notice button{font-size:13px;color:var(--ink)}
 #zone-page .zv-candidate-actions .zv-mini{font:inherit;font-size:13px;line-height:1.5;padding:1px 7px;color:var(--soft);background:var(--panel);border:1px solid var(--soft);border-radius:5px}
 #zone-page .zv-candidate-actions [id^="zone-panel-only-"]{margin-left:auto}
-#zone-page .zv-dots .has{background:var(--line-strong);color:var(--ink);border-color:var(--soft)}
+#zone-page .zv-dots .has{background:var(--ctl);color:var(--ink);border-color:var(--soft)}
 #zone-page .zv-dots .absent{color:var(--soft);border:1.5px dashed var(--soft);background:var(--panel)}
 #zone-page .zv-candidate .zv-mrange{margin:3px 0 0;padding:5px 7px;background:var(--panel);border:1px solid var(--line);border-radius:5px}
 #zone-page .zv-current-ranges{flex-basis:100%}
@@ -424,7 +424,6 @@ html.zone-page-open{scroll-padding-bottom:112px}
 /* #1360 新外框：這一頁是整頁模式（有自己的「回房間方案輸入」），打開時收掉左功能列、只留頂列，
    898 寬的圖與右欄照原本的寬排得下；整頁高度扣掉頂列，結果列不掉出視窗，切區時的立面圖也扣掉那一條。 */
 body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)}
-body.app.zone-page-open>.app-rail{display:none}
 body.app.zone-page-open>#zone-page{grid-column:1}
 body.app #zone-page:not([hidden]){height:calc(100dvh - var(--top))}
 body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
@@ -496,7 +495,7 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-depth-track{position:relative;flex:1;height:3px;background:var(--line-strong)}
 #zone-page .zv-depth-track i{position:absolute;min-width:2px;height:5px;top:-1px;background:var(--fix)}
 #zone-page .zv-form .zv-members{margin:0;padding:0 8px 3px 30px;border:0}
-#zone-page .zv-members summary{width:fit-content;color:var(--acc);font-size:13px}
+#zone-page .zv-members summary{width:fit-content;color:var(--soft);font-size:13px}
 #zone-page .zv-member{padding:4px 0;border-top:1px solid var(--line-strong);font-size:13px}
 #zone-page .zv-member-depth{flex:none}
 #zone-page .zv-form .zv-row-options{margin:0;padding:3px 8px 5px 30px;background:var(--panel)}

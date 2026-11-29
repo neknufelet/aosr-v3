@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from copy import deepcopy
@@ -486,10 +487,10 @@ def test_toggle_only_edits_design_and_shows_both_states(tmp_path: Path, browser:
             _settled(page)
             expect(pressed).to_have_attribute("aria-pressed", "true")
             expect(released).to_have_attribute("aria-pressed", "false")
-            # 深底（#1360）：按下的那顆亮底深字（--ink 底、--sunk 字），沒按的是面板色（--panel）。
-            expect(pressed).to_have_css("color", "rgb(27, 30, 33)")
-            expect(released).to_have_css("background-color", "rgb(38, 42, 46)")
-            expect(pressed).to_have_css("background-color", "rgb(227, 229, 230)")
+            # 深灰（#1342 定稿）：按下的那顆白底深字、左上留一個沒填滿的三角（漸層畫的），沒按的透出切換鈕的底。
+            expect(pressed).to_have_css("color", "rgb(47, 49, 53)")  # 色票 --bg
+            expect(released).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            expect(pressed).to_have_css("background-image", re.compile(r"linear-gradient\(135deg, rgb\(74, 77, 83\) 0px, rgb\(74, 77, 83\) 14px, rgb\(228, 229, 231\) 14px"))
         assert not page.evaluate("runEdited")
         page.locator("#zone-page-open").click()
         expect(page.locator("#zone-page-unsaved")).to_be_visible()
