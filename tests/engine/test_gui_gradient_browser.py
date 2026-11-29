@@ -626,6 +626,9 @@ def test_the_preview_judges_a_fixed_library_table_like_the_zone_editor(browser: 
         page.locator('.zm-zone[data-zone="x0/z1"]').click()
         expect(page.locator('.zm-zone[data-zone="x0/z1"]')).to_have_class("zm-zone fixed selected")
         expect(page.locator("#zone-card")).to_contain_text(table.label)
+        # 判決也要在卡上（審查 #1374 第 12 條）：剖面圖畫實測表的底構造、虛線在這一塊的上限 5 公分，放得下就不標「放不下」。
+        expect(page.locator("#zone-section .zs-limit-word")).to_have_text("最深 5 cm")
+        expect(page.locator("#zone-section .over")).to_have_count(0)
         expect(page.locator('.zm-zone[data-zone="x0/auto2"]')).to_have_class("zm-zone keep")
         _shot(page, "2-9-2-preview-fixed-table-depth")
         _clean(page, watched.page_errors + watched.console_errors)

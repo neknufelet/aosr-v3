@@ -168,6 +168,65 @@ function zoneMapItems(data) {
     .flatMap(wall => faceItems(data, wall).map(item => ({...item, wallName: data.wall_names[wall]})));
 }
 
+// ---- 右欄那張卡的剖面小圖（老闆 11-29「右邊看文字不直覺，有沒有圖形」）----
+// 從原牆往房間畫：左邊原牆（斜線、比層高一截，看得出是牆）、中間一層一層照比例、右邊是房間。
+// 程式挑的區：背後換上去的那一筆（例如 VPR）灰色、底下括號寫它的名字與厚度；程式能放的那一段橘色、底下寫還剩幾公分；
+// 最深從原牆量（含背後那一筆），上面一條從牆面拉到虛線的尺寸線。指定的區畫貼上去的那幾層。字只留一兩個字與公分數。
+function cm(metres) { return String(Math.round(metres * 1000) / 10); }
+function drawZoneSection({layers = [], backing = null, band = null, limit = null}) {
+  const W = 300, WALL = 34, TOP = 34, H = 46, RIGHT = 32, UNDER = TOP + H + 14, BRACKET = TOP + H + 22;
+  const outward = [...layers].reverse(), back = backing ? [...(backing.layers || [])].reverse() : [];
+  const thick = items => items.reduce((sum, layer) => sum + layer.m, 0);
+  const backingM = backing ? backing.m : 0;
+  const extent = Math.max(thick(outward), backingM + (band ? band.to : 0), limit ?? 0, 0.05) * 1.06;
+  const scale = (W - WALL - RIGHT) / extent;
+  const svg = s("svg", {class: "zs-map", width: "100%", viewBox: `0 0 ${W} ${BRACKET + 20}`, role: "img", "aria-label": "剖面：原牆往房間"});
+  const defs = s("defs"), pattern = s("pattern", {id: "zs-hatch", width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)"});
+  pattern.append(s("line", {class: "zs-hatch-line", x1: 0, y1: 0, x2: 0, y2: 6}));
+  defs.append(pattern); svg.append(defs);
+  svg.append(s("rect", {class: "zs-wall", x: 2, y: TOP - 20, width: WALL - 2, height: H + 40}),
+    s("text", {class: "zs-wall-word", x: WALL / 2 + 1, y: TOP + H + 34}, "原牆"));
+  let x = WALL;
+  const lay = (layer, extra) => {
+    const width = Math.max(layer.m * scale, layer.kind === "sheet" ? 3 : layer.kind === "facing" ? 4 : 0);
+    const group = s("g", {class: `zs-layer ${layer.kind}${extra}`});
+    group.append(s("rect", {x, y: TOP, width, height: H}));
+    if (width >= 24) group.append(s("text", {class: "zs-word", x: x + width / 2, y: TOP + H / 2 + 4}, fit(layer.word, width - 4, 11)));
+    if (!extra && layer.m > 0 && width >= 30) group.append(s("text", {class: "zs-under", x: x + width / 2, y: UNDER}, `${cm(layer.m)} cm`));
+    svg.append(group);
+    x += width;
+  };
+  for (const layer of back) lay(layer, " backing");
+  if (backing) {
+    // 背後那一筆整塊一個括號：名字（VPR）＋總厚；它算在最深裡面，前面那幾層只能用剩下的。
+    const x1 = WALL + backingM * scale;
+    svg.append(s("path", {class: "zs-bracket", d: `M${WALL + 1} ${BRACKET - 6}V${BRACKET}H${x1 - 1}V${BRACKET - 6}`}),
+      s("text", {class: "zs-backing-word", x: (WALL + x1) / 2, y: BRACKET + 13}, `${backing.name} ${cm(backingM)} cm`));
+    if (!back.length) x = x1;
+  }
+  for (const layer of outward) lay(layer, "");
+  if (band) {
+    const width = band.to * scale;
+    svg.append(s("rect", {class: limit === null ? "zs-band open" : "zs-band", x, y: TOP, width, height: H}));
+    if (width >= 40) svg.append(s("text", {class: "zs-band-word", x: x + width / 2, y: TOP + H / 2 + 4}, "程式挑"));
+    if (limit !== null && width >= 30) svg.append(s("text", {class: "zs-under", x: x + width / 2, y: UNDER}, `剩 ${cm(band.to)} cm`));
+    x += width;
+  }
+  if (limit !== null) {
+    // 指定的那幾層比最深還深：虛線與字改成警示色、寫「放不下」（差在浮點尾數以內不算）。
+    const over = thick(outward) > limit + 1e-9;
+    const lx = WALL + limit * scale, cls = over ? " over" : "";
+    svg.append(s("line", {class: `zs-limit${cls}`, x1: lx, y1: TOP - 20, x2: lx, y2: TOP + H + 6}),
+      s("path", {class: `zs-dim${cls}`, d: `M${WALL} ${TOP - 12}H${lx}M${WALL + 5} ${TOP - 15}L${WALL} ${TOP - 12}L${WALL + 5} ${TOP - 9}M${lx - 5} ${TOP - 15}L${lx} ${TOP - 12}L${lx - 5} ${TOP - 9}`}),
+      s("text", {class: `zs-limit-word${cls}`, x: (WALL + lx) / 2, y: TOP - 17}, `最深 ${cm(limit)} cm${over ? "，放不下" : ""}`));
+  } else if (band) {
+    svg.append(s("text", {class: "zs-limit-word none", x: W - 4, y: TOP - 17, "text-anchor": "end"}, "最深沒設"));
+  }
+  svg.append(s("text", {class: "zs-under", x: W - 2, y: TOP + H / 2 + 4, "text-anchor": "end"}, "房間"));
+  return svg;
+}
+
 window.drawZoneMap = drawZoneMap;
+window.drawZoneSection = drawZoneSection;
 window.zoneMapItems = zoneMapItems;
 })();

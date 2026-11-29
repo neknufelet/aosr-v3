@@ -162,8 +162,8 @@ def test_saved_job_url_returns_to_its_owner(browser: Browser, tmp_path: Path, pl
         page = watched.page
         page.reload()
         expect(page.locator("#job-title")).to_contain_text(f"這一跑：{NAME}（{str(job['job_id'])[:8]}")
-        # 沒指定開跑方案時，下拉仍顯示清單首項，沒有替使用者讀入工作所屬方案的表單。
-        expect(page.locator("#scheme-pick")).to_have_value(plan or "alder-hall")
+        # 沒指定開跑方案時，下拉停在空的「選一份方案…」（審查 #1374），沒有替使用者讀入工作所屬方案的表單。
+        expect(page.locator("#scheme-pick")).to_have_value(plan or "")
         expect(page.locator("#form-block")).to_be_visible(visible=bool(plan))
         _shot(page, f"1282-bookmark-search-{plan or 'job-only'}")
         page.get_by_role("link", name="回方案輸入頁").click()
@@ -438,3 +438,35 @@ def test_reading_the_same_scheme_again_voids_its_old_preview_until_the_reply_is_
         for block in BLOCKS:
             expect(page.locator(f"#{block}")).to_be_hidden()
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "status of 400" not in error])
+
+
+def test_opening_the_page_without_a_scheme_lets_the_only_scheme_be_picked(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1374：側欄直接點進來（網址沒帶方案）、只有一份方案。以前下拉顯示著它、選它不會發 change，那一份永遠讀不出來；
+    現在最上面一個空的「選一份方案…」，選那一份就讀；換方案前先把上一份排好還沒送的自動預覽收掉。"""
+    data_dir = _data(tmp_path)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#scheme-pick option")).to_have_text(["選一份方案…", NAME])
+        expect(page.locator("#scheme-pick")).to_have_value("")
+        expect(page.locator("#plan-block")).to_be_hidden()
+        _switch(page, NAME)
+        expect(page.locator("#plan-table svg")).to_be_visible()
+        expect(page.locator("#zone-card")).to_be_visible()
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_switching_schemes_takes_the_old_baseline_row_and_zone_card_away_until_the_new_one_lands(
+        browser: Browser, tmp_path: Path) -> None:
+    """審查 #1374：從甲換到乙、乙的開跑選項還沒回來：甲的「原本的房間」那一列與右欄那張卡都收起來（按得到就會把甲的選擇寫進乙）。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#zone-card")).to_be_visible()
+        held = _hold_plan(page, SECOND)
+        _switch(page, SECOND)
+        expect(page.locator("#baseline-block")).to_be_hidden()
+        expect(page.locator("#zone-card")).to_be_hidden()
+        _release(page, held, SECOND)
+        expect(page.locator("#zone-card")).to_be_visible()
+        _clean(page, watched.page_errors + watched.console_errors)
