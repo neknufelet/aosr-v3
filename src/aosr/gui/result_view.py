@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.physics.zone_fill import whole_wall_entries
 from aosr.config.capabilities import load_capabilities
+from aosr.config.porous_model_ranges import load_porous_model_ranges
 from aosr.config.paths import config_path
 from aosr.gui.measured_view import MeasuredWallView, build_measured_view, measured_note_text
 from aosr.gui.room_words import FOUR_WALLS, size_words, treated_words
@@ -991,7 +992,8 @@ def _caveats(categories: tuple[CategoryView, ...], komatsu: bool, extrapolated: 
         extra.append(result_caveat("vpr_low_frequency", (str(item) for item in marked),
                                    band=f"{reference_only.registry_band_hz(registry):g}"))
     if komatsu:
-        extra.append(result_caveat("komatsu_range"))
+        lower = load_porous_model_ranges(config_path("porous_model_ranges.toml")).komatsu.measured_frequency_min_hz
+        extra.append(result_caveat("komatsu_range", lower=f"{lower:g}"))
     if extrapolated:
         extra.append(result_caveat("construction_notes"))
     return result_caveats(((row.category, row.flags) for row in categories), extra)

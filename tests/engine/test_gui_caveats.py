@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from aosr.config.paths import config_path
-from aosr.gui.caveats import FLAG_CAVEATS, FLAG_TEXTS, RESULT_CAVEATS, result_caveat, result_caveats
+from aosr.gui.caveats import FLAG_CAVEATS, FLAG_TEXTS, KIND_ORDER, RESULT_CAVEATS, result_caveat, result_caveats
 from aosr.gui.result_view import build_result_view
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract_base import Flag
@@ -55,6 +55,15 @@ def test_same_flag_in_many_categories_becomes_one_line() -> None:
     assert items[2].short == "VPR 構造在 300 Hz 以下只能參考"
 
 
+def test_extras_are_merged_and_follow_registry_order() -> None:
+    items = result_caveats([], [result_caveat("construction_notes"), result_caveat("ideal_source"),
+                                result_caveat("vpr_low_frequency", ["reverberation"], band="300"),
+                                result_caveat("construction_notes"),
+                                result_caveat("vpr_low_frequency", ["timbre_balance", "reverberation"], band="300")])
+    assert [item.code for item in items] == ["ideal_source", "vpr_low_frequency", "construction_notes"]
+    assert items[1].categories == ("reverberation", "timbre_balance")
+
+
 def test_unknown_flag_is_an_error_not_dropped() -> None:
     with pytest.raises(ValueError, match="not_a_flag"):
         result_caveats([("timbre_balance", ["not_a_flag"])])
@@ -66,7 +75,7 @@ def test_result_view_carries_merged_caveats(result: SchemeResult) -> None:
     assert len(codes) == len(set(codes))
     flagged = {flag for row in view.categories for flag in row.flags}
     assert set(codes) == flagged | {"ideal_source"}
-    first_finding = next(index for index, item in enumerate(view.caveats) if item.kind != "uncertainty")
-    assert all(item.kind == "uncertainty" for item in view.caveats[:first_finding])
+    ranks = [KIND_ORDER.index(item.kind) for item in view.caveats]
+    assert ranks == sorted(ranks) and len(set(ranks)) == len(KIND_ORDER)
     unvalidated = next(item for item in view.caveats if item.code == "unvalidated")
     assert unvalidated.categories == tuple(row.category for row in view.categories if "unvalidated" in row.flags)
