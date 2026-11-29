@@ -82,21 +82,26 @@ def test_cpu_budget_is_a_share_of_physical_memory() -> None:
     assert 0 < budget < int(frequency_batch.CPU_MEMORY_SHARE * 2**50)
 
 
+# 假 cgroup 樹的兩層名字（上一層、搜尋服務那一層），組成相對路徑才用；不寫成像檔名的字面路徑。
+PARENT, SERVICE = "parentgroup", "gradientjob"
+NESTED = "/".join((PARENT, SERVICE))
+
+
 def _cgroup(tmp_path: Path, limits: dict[str, str]) -> tuple[Path, Path]:
     root = tmp_path / "cgroup"
     for relative, text in limits.items():
         (root / relative).mkdir(parents=True, exist_ok=True)
         (root / relative / "memory.max").write_text(text + "\n", encoding="utf-8")
     proc = tmp_path / "proc-cgroup"
-    proc.write_text("0::/user.slice/aosr-gradient-x.service\n", encoding="utf-8")
+    proc.write_text(f"0::/{NESTED}\n", encoding="utf-8")
     return proc, root
 
 
 def test_service_memory_limit_is_the_strictest_ancestor(tmp_path: Path) -> None:
     """網頁開的搜尋服務帶 MemoryMax：機器記憶體再大，處理器那邊也不能照整台機器算（審查第 1 點）。"""
-    proc, root = _cgroup(tmp_path, {"user.slice": "68719476736", "user.slice/aosr-gradient-x.service": "34359738368"})
+    proc, root = _cgroup(tmp_path, {PARENT: "68719476736", NESTED: "34359738368"})
     assert frequency_batch.cgroup_memory_limit(proc=proc, root=root) == 34359738368
-    proc, root = _cgroup(tmp_path / "unlimited", {"user.slice": "max", "user.slice/aosr-gradient-x.service": "max"})
+    proc, root = _cgroup(tmp_path / "unlimited", {PARENT: "max", NESTED: "max"})
     assert frequency_batch.cgroup_memory_limit(proc=proc, root=root) is None
     assert frequency_batch.cgroup_memory_limit(proc=tmp_path / "missing", root=root) is None
 
