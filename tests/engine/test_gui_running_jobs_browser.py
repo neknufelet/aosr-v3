@@ -13,6 +13,7 @@ from aosr.reporting.result import SchemeResult, save_result
 from aosr.reporting.scheme import Scheme
 from tests.engine._input_page_steps import open_example_scheme, open_save_as
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
+from tests.engine._input_step import in_step
 
 
 def test_reload_lists_every_running_job_and_follows_the_chosen_one(tmp_path: Path, browser: Browser) -> None:
@@ -37,21 +38,21 @@ def test_reload_lists_every_running_job_and_follows_the_chosen_one(tmp_path: Pat
             page.reload(wait_until="networkidle")
             page.wait_for_function("() => !document.querySelector('#other-runs').hidden")
             assert page.evaluate("() => runId") == newer
-            assert "計算中" in page.locator("#run-state").inner_text()
+            assert "計算中" in in_step(page, "#run-state").inner_text()
             assert [text.startswith("另一筆：「older」計算中") and text.endswith("改看這一筆")
-                    for text in page.locator("#other-runs li").all_inner_texts()] == [True]
-            page.locator("#other-runs button").click()
+                    for text in in_step(page, "#other-runs li").all_inner_texts()] == [True]
+            in_step(page, "#other-runs button").click()
             page.wait_for_function("() => document.querySelector('#other-runs').textContent.includes('「newer」')")
             assert page.evaluate("() => runId") == older
             assert [text.startswith("另一筆：「newer」計算中")
-                    for text in page.locator("#other-runs li").all_inner_texts()] == [True]
-            page.locator("#stop").click()
+                    for text in in_step(page, "#other-runs li").all_inner_texts()] == [True]
+            in_step(page, "#stop").click()
             page.wait_for_function("() => document.querySelector('#run-state').textContent.includes('已停止')")
             assert page.request.get(f"{base}/api/runs/{older}").json()["status"] != "running"
             assert page.request.get(f"{base}/api/runs/{newer}").json()["status"] == "running"
             assert page.request.post(f"{base}/api/runs/{newer}/stop", data="{}", headers=headers).ok
             page.wait_for_function("() => document.querySelector('#other-runs').hidden", timeout=10_000)
-            assert page.locator("#other-runs li").all_inner_texts() == []
+            assert in_step(page, "#other-runs li").all_inner_texts() == []
             _assert_quiet(watched)
         finally:
             for run_id in started:
@@ -115,7 +116,7 @@ def _stop_runs(page: Page, base: str, started: list[str]) -> None:
 
 def _stop_and_expect_no_polling(page: Page) -> None:
     """按停止、等到「已停止」，之後 2.5 秒內不准再有任何一筆計算被輪詢（留下來的計時器每秒查一次）。"""
-    page.locator("#stop").click()
+    in_step(page, "#stop").click()
     page.wait_for_function("() => document.querySelector('#run-state').textContent.includes('已停止')")
     polled: list[str] = []
     page.on("request", lambda request: polled.append(request.url) if "/api/runs/" in request.url else None)
@@ -172,10 +173,10 @@ def test_switching_while_a_new_calculation_answers_leaves_one_poller(tmp_path: P
             page.evaluate(_GATED_PAGE, f"^/api/runs/(?!{other}|{followed})[0-9a-f]{{32}}$")
             with page.expect_response(lambda response: response.url == f"{base}/api/runs"
                                       and response.request.method == "POST") as created:
-                page.locator("#calculate").click()
+                in_step(page, "#calculate").click()
             new_run = created.value.json()["run_id"]
             started.append(new_run)
-            page.locator("#other-runs li", has_text="「other」").locator("button").click()
+            in_step(page, "#other-runs li", has_text="「other」").locator("button").click()
             page.wait_for_function("() => window.followsDone >= 1")
             page.evaluate("() => openGate()")
             page.wait_for_function(f"() => (window.pollsDone['{new_run}'] || 0) >= 1")
@@ -225,9 +226,9 @@ def test_each_calculation_runs_the_form_on_screen(tmp_path: Path, browser: Brows
         links = []
         for step, (lx, save_as) in enumerate(((None, None), ("5.5", None), ("5.6", "next"))):
             if lx is not None:
-                page.locator("#room-Lx").fill(lx)
+                in_step(page, "#room-Lx").fill(lx)
                 # 離開那一格才算改定：喇叭與聆聽點這時跟著房間挪（#1265），下面記的表單才是開算那一刻的樣子。
-                page.locator("#room-Lx").press("Tab")
+                in_step(page, "#room-Lx").press("Tab")
             if save_as is not None:
                 open_save_as(page)
                 page.locator("#save-as-id").fill(save_as)
@@ -236,12 +237,12 @@ def test_each_calculation_runs_the_form_on_screen(tmp_path: Path, browser: Brows
             shown = page.evaluate("collect()")
             with page.expect_response(lambda response: response.url == f"{base}/api/runs"
                                       and response.request.method == "POST") as started:
-                page.locator("#calculate").click()
+                in_step(page, "#calculate").click()
             run_id = started.value.json()["run_id"]
             page.wait_for_function("id => !document.querySelector('#result-link').hidden && "
                                    "document.querySelector('#result-link').getAttribute('href') === `/results/${id}`",
                                    arg=run_id, timeout=15_000)
-            links.append(page.locator("#result-link").get_attribute("href"))
+            links.append(in_step(page, "#result-link").get_attribute("href"))
             received = [json.loads(line) for line in log.read_text().splitlines()]
             assert len(received) == step + 1
             assert Path(received[-1]["path"]).name == f"{shown['scheme_id']}.json"

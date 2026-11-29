@@ -28,6 +28,7 @@ from tests.engine.test_gui_zone_material_pick_browser import (
     _expect_candidate_states,
     _pick_search,
 )
+from tests.engine._input_step import in_step
 
 
 def test_a_tick_is_added_only_to_the_zones_whose_face_can_take_it(tmp_path: Path, browser: Browser) -> None:
@@ -499,7 +500,7 @@ def test_table_pick_saves_the_entry_and_clears_it_on_replacement_or_mode_change(
         doc = construction("rigid", id="table_sample")
         assert page.request.put(f"{base}/api/materials/table_sample", data=doc).ok
         _open_scheme(page, SAMPLE)
-        page.locator("#elevation-wall-yL").click()
+        in_step(page, "#elevation-wall-yL").click()
         choose_fixed(page, "yL", "z3", "table_sample")
         _save(page, design=True)
         path = tmp_path / "designs" / f"{SAMPLE}.json"
@@ -554,11 +555,11 @@ def test_keep_original_words_in_the_right_list_follow_the_ceiling_verdict(tmp_pa
         page = watched.page
         assert page.request.put(f"{base}/api/materials/ceiling_sample", data=doc).ok
         _open_scheme(page, SAMPLE)
-        page.locator("#elevation-wall-ceiling").click()
+        in_step(page, "#elevation-wall-ceiling").click()
         page.wait_for_function('state => constructionAt("ceiling", "auto1")?.state === state', arg="original" if with_original else "unknown")
         words = "原本的天花「自編天花板」原樣"
         # 舊表「不貼」那一格（#zone-keep-）→ 右欄那一區那一句的開頭（同一支 keepWords）。
-        expect(page.locator("#wall-zone-what-ceiling-auto1")).to_have_text(
+        expect(in_step(page, "#wall-zone-what-ceiling-auto1")).to_have_text(
             re.compile("^" + re.escape(f"{words}，不貼東西。" if with_original else "不貼，保留原樣。")))
         now = page.evaluate('plainNow(zoneList("ceiling").find(z => z.id === "auto1").material, "ceiling", "auto1")')
         assert now == (f"沒貼東西（{words}）" if with_original else "不貼，保留原樣")

@@ -34,6 +34,7 @@ from tests.engine.test_gui_zone_material_pick_browser import _TEXT_STYLES
 from tests.engine.test_gui_zone_overview_browser import SAMPLE, SAMPLE_DESIGN, WOOLS
 from tests.engine.test_gui_zone_overview_tasks_browser import (
     _apply, _click_zone, _library, _open_overview, _save, _send_to_search, _settled, _stored)
+from tests.engine._input_step import in_step
 
 WOOL, THIN = "glass_wool_48k", "glass_wool_24k"
 FRONT = ("z1", "z2", "z3", "auto1", "auto2")
@@ -347,7 +348,7 @@ def test_a_mirrored_pair_with_different_ranges_says_why_in_the_symmetry_box(tmp_
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, SYMMETRY)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         _settled(page)
         expect(page.locator("#zone-symmetry")).to_have_attribute("data-state", "paired")
         expect(page.locator("#zone-symmetry-pairs .zv-sym-pair")).to_have_count(1)

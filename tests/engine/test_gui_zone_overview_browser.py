@@ -21,6 +21,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME, write_zone_naming_library
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
+from tests.engine._input_step import in_step
 
 SAMPLE = "zone-naming-sample"
 WOOLS = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
@@ -183,7 +184,7 @@ def test_the_sample_room_opens_as_saved_with_a_rule_its_exceptions_and_nothing_w
         page = watched.page
         _open_scheme(page, SAMPLE)
         before = page.evaluate(_STATE)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("main")).to_be_hidden()

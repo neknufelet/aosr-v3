@@ -19,6 +19,7 @@ from aosr.gui.app import repo_root
 from tests.engine._input_page_steps import (fill_new_scheme, new_from_template, open_example_scheme,
                                             open_new_scheme_box, open_save_as, open_scheme, reveal)
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
+from tests.engine._input_step import in_step
 
 TEMPLATE_FILES = {"reference": "scheme_reference_room_centred.json", "stage_one": "scheme_stage_one_template.json"}
 # 伺服器收不下的名字（方案代號的規則：英文字母、數字、_、-，第一個字是英文字母或數字）。
@@ -177,7 +178,7 @@ def test_unsaved_edits_are_asked_about_before_anything_is_saved(tmp_path: Path, 
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         folder = _folder(tmp_path)
-        page.locator("#room-Lx").fill("5.5")
+        in_step(page, "#room-Lx").fill("5.5")
         fill_new_scheme(page, "asked", "stage_one")
         _press_new(page)
         expect(page.locator("#leave-edits")).to_be_visible()
@@ -186,9 +187,9 @@ def test_unsaved_edits_are_asked_about_before_anything_is_saved(tmp_path: Path, 
         expect(page.locator("#leave-edits")).to_be_hidden()
         page.wait_for_load_state("networkidle")
         assert _folder(tmp_path) == folder
-        assert page.locator("#room-Lx").input_value() == "5.5" and page.evaluate("openedId") == "example"
+        assert in_step(page, "#room-Lx").input_value() == "5.5" and page.evaluate("openedId") == "example"
         new_from_template(page, "asked", "stage_one")
-        assert page.locator("#room-Lx").input_value() == "6"
+        assert in_step(page, "#room-Lx").input_value() == "6"
         assert set(_folder(tmp_path)) == set(folder) | {"asked.json"}
         assert _folder(tmp_path)["example.json"] == folder["example.json"]
         _assert_quiet(watched)
@@ -200,7 +201,7 @@ def test_pressing_while_the_page_is_locked_is_refused_and_sends_nothing(tmp_path
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        page.locator("#room-Lx").fill("5.5")
+        in_step(page, "#room-Lx").fill("5.5")
         fill_new_scheme(page, "locked-out")
         held: list[Route] = []
         page.route("**/api/plan", lambda route: held.append(route) if not held else route.continue_())
@@ -258,7 +259,7 @@ def test_an_empty_folder_shows_only_the_start_card_and_is_ready_once_the_new_sch
         new_from_template(page, "first-room")
         assert page.evaluate("window.readyAt") == [["first-room", True, None]]
         for back in ("#save", "#save-as-toggle", "#show-results", "#scheme-section", "#wall-section", "#input-footer", "#save-id"):
-            expect(page.locator(back)).to_be_visible()
+            expect(in_step(page, back)).to_be_visible()  # 牆與頁底住在 03 貼什麼（#1342），換過去看
         expect(page.locator("#empty-start")).to_be_hidden()
         assert page.locator("#template-box").evaluate("(box, form) => box.contains(form)", page.locator("#new-scheme").element_handle())
         assert set(_folder(tmp_path)) == {"first-room.json"}
@@ -294,7 +295,7 @@ def test_the_empty_screen_shows_archived_schemes_and_a_restored_one_opens_straig
         assert page.evaluate("window.readyAt") == [["kept", True, None]]
         expect(page.locator("#results-panel")).to_be_hidden()
         expect(page.locator("#save-id")).to_have_value("kept")
-        assert page.locator("#room-Lx").input_value() == "5.2"
+        assert in_step(page, "#room-Lx").input_value() == "5.2"
         assert set(_folder(tmp_path)) == {"kept.json"}
         _assert_quiet(watched)
 
@@ -361,7 +362,7 @@ def test_a_new_stage_one_scheme_fills_its_own_wall_value_when_a_wall_goes_back_t
         page.wait_for_selector("#wall-editor-floor [data-layer-field]")
         page.locator("#material-kind-floor").select_option("constant_impedance")
         page.wait_for_selector("#wall-floor")
-        assert float(page.locator("#wall-floor").input_value()) == walls["floor"] == 12348
+        assert float(in_step(page, "#wall-floor").input_value()) == walls["floor"] == 12348
         # 換開一份地板是構造的方案（先開過第一階段那份）：那一面改回固定阻抗填開頁範本的值，不看上一份開過什麼。
         page.locator("#material-kind-floor").select_option("assembly")
         page.wait_for_selector("#wall-editor-floor [data-layer-field]")
@@ -374,7 +375,7 @@ def test_a_new_stage_one_scheme_fills_its_own_wall_value_when_a_wall_goes_back_t
             page.wait_for_function(f"openedId === '{name}' && {UNLOCKED}")
         reveal(page, "#material-kind-floor").select_option("constant_impedance")
         page.wait_for_selector("#wall-floor")
-        assert float(page.locator("#wall-floor").input_value()) == reference["floor"]
+        assert float(in_step(page, "#wall-floor").input_value()) == reference["floor"]
         _assert_quiet(watched)
 
 
@@ -388,14 +389,14 @@ def test_a_new_stage_one_scheme_replaces_the_whole_form_and_never_overwrites_a_s
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        page.locator("#room-Lx").fill("5.5")
+        in_step(page, "#room-Lx").fill("5.5")
         reveal(page, "#material-kind-ceiling").select_option("measured_impedance")
         page.wait_for_selector("#measured-cancel-ceiling")
         page.evaluate("() => { for (const id of ['result-link', 'result-stale', 'scheme-archive-notice'])"
                       " document.getElementById(id).hidden = false; }")
         new_from_template(page, "stage-copy", "stage_one")
-        assert page.locator("#source-model").input_value() == raw["source_model"]
-        assert page.locator("#room-Lx").input_value() == f"{cast(dict[str, dict[str, float]], raw['scene'])['room_m']['Lx']:g}"
+        assert in_step(page, "#source-model").input_value() == raw["source_model"]
+        assert in_step(page, "#room-Lx").input_value() == f"{cast(dict[str, dict[str, float]], raw['scene'])['room_m']['Lx']:g}"
         for wall, value in walls.items():
             assert float(reveal(page, f"#wall-{wall}").input_value()) == value
         assert page.evaluate("() => document.getElementById('measured-cancel-ceiling')") is None
@@ -409,6 +410,6 @@ def test_a_new_stage_one_scheme_replaces_the_whole_form_and_never_overwrites_a_s
         expect(page.locator("#new-scheme-note")).to_contain_text("已經有叫「stage-copy」")
         assert saved.read_bytes() == before
         new_from_template(page, "reference-again", "reference")
-        assert page.locator("#source-model").input_value() == "product_default"
+        assert in_step(page, "#source-model").input_value() == "product_default"
         assert page.evaluate(COLLECT) == _served_template(base, "reference") | {"scheme_id": "reference-again"}
         _assert_quiet(watched)

@@ -19,6 +19,7 @@ from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine._bonded_backing_cases import BONDED_VPR, MELAMINE_BONDED, STEEL_2_5MM
 from tests.engine.test_gui_vpr_reference import ENTRIES, HIT, HIT_LABEL, PLAIN_ID, _ENTRY, _fixed, _write_user_library
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
+from tests.engine._input_step import in_step
 
 
 COMPUTED_MS = 60_000  # 等伺服器算完曲線的上限（冷行程第一次算一種新構造要編譯）
@@ -115,7 +116,7 @@ def _settled(page: Page) -> None:
 
 def _open_page(page: Page) -> None:
     _open_scheme(page, NAME)
-    page.locator("#zone-page-open").click()
+    in_step(page, "#zone-page-open").click()
     expect(page.locator("#zone-map")).to_be_visible()
     _settled(page)
 
@@ -415,7 +416,7 @@ def test_handing_zones_to_the_program_never_carries_it_over_from_the_last_list_o
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, NAME)
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         choose_fixed(page, "x0", "a", HIT)
         choose_mode(page, "x0", "a", "search")
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsShown === zoneLimitsGeneration")
@@ -440,7 +441,7 @@ def test_the_panel_says_a_stored_one_is_already_listed_and_lets_it_be_unticked_b
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, NAME)
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         # 舊表方塊上那一句 → 小框那一列（同一份 reference_only 的字）。
         open_panel(page, "x0", "a")
         expect(page.locator(f"#zone-panel-row-{HIT} .zv-covered-why")).to_have_text(cast(str, WORDS["listed_why"]))
@@ -468,7 +469,7 @@ def test_each_way_of_writing_a_list_keeps_it_out_by_itself_without_the_last_guar
         page = watched.page
         _open_scheme(page, NAME)
         page.evaluate(_NO_LAST_GUARD)
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         # ① 動有它的那一份清單，再把另一區改成由程式最佳化：預帶的清單與底下那一句都沒有它。
         edit_candidates(page, "x0", "a", remove=("glass_wool_48k",))
         assert cast(list[str], page.evaluate("zoneDesign.zones.x0.a.allowed")) == [HIT, "none"]
@@ -480,7 +481,7 @@ def test_each_way_of_writing_a_list_keeps_it_out_by_itself_without_the_last_guar
         expect(page.locator("#zone-table-fold")).to_have_count(0)
         assert cast(list[str], page.evaluate("zoneDesign.zones.x0.b.allowed")) == WOOLS
         # ③ 從卡選區後小框的候選按鈕硬改成勾得到再點：清單不變。
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
         _settled(page)

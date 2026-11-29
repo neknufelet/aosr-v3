@@ -65,13 +65,16 @@ function firstRedSpot() {
 // start：node 頂端貼在頂條下面一點；center：放在那一段正中，放不下就跟 start 一樣頂端對齊。
 function scrollBelowBars(node, block) {
   const top = document.getElementById("input-bars")?.getBoundingClientRect().bottom ?? 0;
-  const bottom = document.getElementById("input-footer")?.getBoundingClientRect().top ?? window.innerHeight;
+  const footer = document.getElementById("input-footer");  // 01 房間那一步頁底那條藏著（#1342），算到視窗底
+  const bottom = footer?.getClientRects().length ? footer.getBoundingClientRect().top : window.innerHeight;
   const box = node.getBoundingClientRect(), gap = 12, room = bottom - top - 2 * gap;
   const lead = block === "center" && box.height < room ? (room - box.height) / 2 : 0;
   window.scrollBy({top: box.top - top - gap - lead, behavior: "instant"});
 }
 // 按了頂條那一顆字：平面圖問題捲到第 1 段；限制問題先選那一面牆（重畫立面圖）、再捲到那一區（重畫完才找得到新畫的那一塊）。
+// 平面圖住在 01 房間、牆與分區住在 03 貼什麼（#1342 同一頁分兩步，input_steps.js）：先換到那一步再捲。
 function goToCheck(name) {
+  window.showInputStep?.(name === "plan" ? "01" : "03");
   if (name === "plan") { scrollBelowBars(document.getElementById("scheme-section"), "start"); return; }
   const spot = limitsVerdict().state === "problem" ? firstRedSpot() : null;
   if (!spot) { scrollBelowBars(document.getElementById("wall-section"), "start"); return; }

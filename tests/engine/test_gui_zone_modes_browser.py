@@ -19,6 +19,7 @@ from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_elevation_browser import _drag, _open_scheme, _write, _zones
+from tests.engine._input_step import in_step
 
 LY, LZ = ROOM_109["Ly"], ROOM_109["Lz"]
 PRESET = "glass_wool_48k_50mm"
@@ -88,9 +89,9 @@ def _first_cut(page: Page, tmp_path: Path) -> tuple[dict[str, dict[str, object]]
     # 舊做法表底下那一行（#zone-note）講的那一句，表拆了改看那一頁結果列上面那一行（#zone-page-note），回輸入頁前讀。
     apply_and_return(page, said="1 區改成「由程式最佳化」")
     # 用號碼與位置名叫那一區（#1176）：109 號房的兩支喇叭都投影在右邊那一大塊。
-    expect(page.locator("#zone-goto-x0-auto1")).to_have_attribute("aria-label", "到「這間房貼什麼」改前牆 ③「兩支喇叭後面那塊」")
+    expect(in_step(page, "#zone-goto-x0-auto1")).to_have_attribute("aria-label", "到「這間房貼什麼」改前牆 ③「兩支喇叭後面那塊」")
     reveal(page, "#original-scheme").select_option("room109-original")  # #1265 起在第 1 段「指定一份方案當改造前」裡
-    expect(page.locator("#elevation [data-zone-id=auto1]")).to_have_class("zone zone-auto zone-mode-search")
+    expect(in_step(page, "#elevation [data-zone-id=auto1]")).to_have_class("zone zone-auto zone-mode-search")
 
     zones = {str(zone["id"]): zone for zone in _zones(page, "x0")}
     assert zones["z1"]["material"] == {"kind": "mounted_on_wall", "layers": _layers(PRESET), "wall": wall}
@@ -99,7 +100,7 @@ def _first_cut(page: Page, tmp_path: Path) -> tuple[dict[str, dict[str, object]]
     allowed = ["glass_wool_48k", "glass_wool_24k", "none", WALL_FIXED]
     assert _modes(page, "x0") == {"z1": {"mode": "fixed"}, "auto1": {"mode": "search", "allowed": allowed},
                                   "auto2": {"mode": "keep_original"}}
-    page.locator("#elevation-panel").screenshot(path=str(tmp_path / "modes-first-cut.png"))
+    in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "modes-first-cut.png"))
     return zones, allowed
 
 
@@ -109,7 +110,7 @@ def test_each_zone_picks_a_mode_survives_a_recut_and_a_reopen(tmp_path: Path, br
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         expect_mode(page, "x0", "whole_wall", "fixed")
 
         zones, allowed = _first_cut(page, tmp_path)
@@ -130,10 +131,10 @@ def test_each_zone_picks_a_mode_survives_a_recut_and_a_reopen(tmp_path: Path, br
         page.reload()
         page.wait_for_function("typeof inputDefaults !== 'undefined' && inputDefaults !== undefined")
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         assert {str(zone["id"]): zone for zone in _zones(page, "x0")} == after
         assert _modes(page, "x0") == stored["zones"]["x0"]
-        expect(page.locator("#original-scheme")).to_have_value("room109-original")
+        expect(in_step(page, "#original-scheme")).to_have_value("room109-original")
         right = next(key for key, zone in after.items() if _region(zone) == "right" and key != "z2")
         expect_mode(page, "x0", right, "search")
         # 清單在小框裡一種一列（舊做法表那一格的方塊跟著表拆了）；在小框加減候選。
@@ -144,7 +145,7 @@ def test_each_zone_picks_a_mode_survives_a_recut_and_a_reopen(tmp_path: Path, br
         expect(page.locator(f"#zone-panel-members-glass_wool_48k [data-member={WALL_FIXED}]")).to_contain_text("48K 玻璃棉 50 mm＋100 mm 空腔")
         page.locator("#zone-page-close").click()
         assert fixed_value(page, "x0", "z1") == PRESET
-        page.locator("#elevation-panel").screenshot(path=str(tmp_path / "modes-reopened.png"))
+        in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "modes-reopened.png"))
 
         # 清單拿到只剩固定材料：照實提醒（程式沒得選），開跑時伺服器再擋一次。
         open_panel(page, "x0", right)
@@ -162,7 +163,7 @@ def test_old_scheme_opens_with_every_zone_fixed_and_saving_writes_no_design(tmp_
         page = watched.page
         _open_scheme(page, "plain")
         for wall in ("floor", "x0", "yL"):
-            page.locator(f"#elevation-wall-{wall}").click()
+            in_step(page, f"#elevation-wall-{wall}").click()
             expect_mode(page, wall, "whole_wall", "fixed")
         with page.expect_response(lambda r: r.url.endswith("/api/schemes/plain") and r.request.method == "PUT") as saved:
             page.locator("#save").click()
@@ -179,14 +180,14 @@ def test_zone_number_stays_inside_a_narrow_strip(tmp_path: Path, browser: Browse
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         # 框離右牆 25 公分：右邊補出一條 25 公分寬的窄條（過最小邊、但寫不下兩個字）。
         _drag(page, LY, LZ, (0.02, 0.02), (LY - 0.25, 1.2))
         strip = next(str(zone["id"]) for zone in _zones(page, "x0")
                      if cast(list[float], zone["u_m"])[0] > LY - 0.3)
         # 先等立面圖畫好這一條（title 有位置名），再在頁面裡一次量完每一區的框與號碼圓：分開量的話中間重畫一次，
         # 量到的是被換掉的舊節點（本機紅過一次：框量出 None）。
-        expect(page.locator(f"#elevation [data-zone-id={strip}] title")).to_contain_text(f"靠右牆那條（代號 {strip}）")
+        expect(in_step(page, f"#elevation [data-zone-id={strip}] title")).to_contain_text(f"靠右牆那條（代號 {strip}）")
         measured = cast(dict[str, dict[str, list[list[float]]]], page.evaluate(
             """() => {
               const edges = node => { const box = node.getBoundingClientRect(); return [box.left, box.right, box.top, box.bottom]; };
@@ -220,8 +221,8 @@ def test_zone_number_is_left_out_when_the_strip_is_narrower_than_the_circle(tmp_
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1000) as watched:
         page = watched.page
         _open_scheme(page, str(document["scheme_id"]))
-        page.locator("#elevation-wall-x0").click()
-        expect(page.locator("#elevation [data-zone-id=auto1] title")).to_contain_text("代號 auto1")
+        in_step(page, "#elevation-wall-x0").click()
+        expect(in_step(page, "#elevation [data-zone-id=auto1] title")).to_contain_text("代號 auto1")
         measured = cast(dict[str, float], page.evaluate("""() => {
           const strip = document.querySelector("#elevation [data-zone-id=auto1]");
           const big = document.querySelector("#elevation [data-zone-id=z1] .zone-number circle");
@@ -243,9 +244,9 @@ def test_unreadable_design_is_not_overwritten_and_a_dropped_request_puts_the_men
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         # 讀不到那一句：舊做法表（#elevation-zones）拆了，同一支 zoneProblemLines 寫在第 2 段右欄清單上方。
-        expect(page.locator("#elevation-list-notes")).to_contain_text("不會存回去")
+        expect(in_step(page, "#elevation-list-notes")).to_contain_text("不會存回去")
         # 換做法改從小框（舊做法表那一路打 /api/zone-material，表拆了；小框打 /api/zone-material/batch）。
         page.route("**/api/zone-material/batch", lambda route: route.abort())
         open_alone(page, "x0", "whole_wall")
@@ -292,7 +293,7 @@ def test_opening_a_scheme_swaps_the_form_only_after_its_zone_design_arrives(tmp_
         page.wait_for_function("document.getElementById('save-id').value === 'room109'")
         assert page.evaluate("[zoneDesign.scheme_id, zoneDesign.original_scheme_id]") == ["room109", "room109-original"]
         page.wait_for_function("!document.querySelector('main').inert")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         expect_mode(page, "x0", "whole_wall", "search")
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -305,32 +306,32 @@ def test_send_to_search_appears_only_with_a_search_zone_saves_then_opens_the_sea
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
-        expect(page.locator("#zone-to-search")).to_be_visible()
-        expect(page.locator("#zone-to-search")).to_be_disabled()
-        expect(page.locator("#zone-to-search-note")).to_contain_text("這間房貼什麼")
+        in_step(page, "#elevation-wall-x0").click()
+        expect(in_step(page, "#zone-to-search")).to_be_visible()
+        expect(in_step(page, "#zone-to-search")).to_be_disabled()
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("這間房貼什麼")
         choose_mode(page, "x0", "whole_wall", "search")
-        expect(page.locator("#zone-to-search-note")).to_contain_text("交出橘色的 1 區")
-        page.locator("#elevation-panel").screenshot(path=str(tmp_path / "to-search.png"))
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("交出橘色的 1 區")
+        in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "to-search.png"))
         # 改回不交給程式（舊做法表選「指定貼一種」不換材料；小框指定貼一種要選一筆，改選「不貼，保留原樣」，一樣沒有交給程式的區）。
         choose_mode(page, "x0", "whole_wall", "keep_original")
-        expect(page.locator("#zone-to-search")).to_be_visible()
-        expect(page.locator("#zone-to-search")).to_be_disabled()
-        expect(page.locator("#zone-to-search-note")).to_contain_text("這間房貼什麼")
+        expect(in_step(page, "#zone-to-search")).to_be_visible()
+        expect(in_step(page, "#zone-to-search")).to_be_disabled()
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("這間房貼什麼")
         choose_mode(page, "x0", "whole_wall", "search")
 
         page.route("**/api/designs/room109", lambda route: route.abort() if route.request.method == "PUT"
                    else route.continue_())
-        page.locator("#zone-to-search").click()
-        expect(page.locator("#zone-to-search-note")).to_contain_text("做法沒存成")  # 頁底那顆鈕的回話（searchNote）
-        assert page.url == f"{base}/"
+        in_step(page, "#zone-to-search").click()
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("做法沒存成")  # 頁底那顆鈕的回話（searchNote）
+        assert page.url == f"{base}/?step=03"
         assert not (tmp_path / "designs" / "room109.json").exists()
         page.unroute("**/api/designs/room109")
 
         # 只考跳到哪一個網址：搜尋頁一打開就向後端要開跑計畫（重計算），它自己有考卷（#1108），這裡用一頁空殼接住。
         page.route(f"{base}/gradient?scheme=room109",
                    lambda route: route.fulfill(status=200, content_type="text/plain", body="gradient"))
-        page.locator("#zone-to-search").click()
+        in_step(page, "#zone-to-search").click()
         page.wait_for_url(f"{base}/gradient?scheme=room109")
         stored = json.loads((tmp_path / "designs" / "room109.json").read_text(encoding="utf-8"))
         assert stored["zones"]["x0"] == {"whole_wall": {"mode": "search", "allowed": DEFAULT_ALLOWED}}
@@ -346,7 +347,7 @@ def test_opening_another_scheme_while_send_to_search_saves_is_refused_and_the_ju
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
         open_other = scheme_open_button(page, "other")
         held: list[Route] = []
@@ -356,7 +357,7 @@ def test_opening_another_scheme_while_send_to_search_saves_is_refused_and_the_ju
         page.route(f"{base}/gradient?scheme=room109",
                    lambda route: route.fulfill(status=200, content_type="text/plain", body="gradient"))
         with page.expect_request(lambda r: r.url.endswith("/api/designs/room109") and r.method == "PUT"):
-            page.locator("#zone-to-search").click()
+            in_step(page, "#zone-to-search").click()
         assert page.evaluate("document.querySelector('main').inert") is True
         # 鎖頁擋得住滑鼠，擋不住頁面程式自己發的點擊：程式裡那道鎖也要擋。
         open_other.evaluate("node => node.click()")
@@ -381,7 +382,7 @@ def test_another_scheme_cannot_be_opened_between_the_save_of_send_to_search_and_
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
         held: list[Route] = []
         page.route("**/api/results",
@@ -391,7 +392,7 @@ def test_another_scheme_cannot_be_opened_between_the_save_of_send_to_search_and_
         opened: list[str] = []
         page.on("request", lambda request: opened.append(request.url) if "/api/schemes/other" in request.url else None)
         with page.expect_request("**/api/results"):
-            page.locator("#zone-to-search").click()
+            in_step(page, "#zone-to-search").click()
         assert page.evaluate("[document.querySelector('main').inert, inputBusy]") == [True, True]
         scripted_open_scheme(page, "other")
         expect(page.locator("#open-note")).to_have_text("上一個動作還沒做完，沒有打開「other」；等它做完再按一次「打開」")
@@ -417,7 +418,7 @@ def test_stored_allowed_list_comes_back_as_is_through_open_edit_and_save(tmp_pat
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         # 舊表三個方塊 → 小框三列（小框把「不貼」排最前；存的順序由底下存檔那幾行考）。
         candidates = listed(page, "x0", "whole_wall")
         assert len(candidates) == 3 and set(candidates) == set(stored), candidates
@@ -425,7 +426,7 @@ def test_stored_allowed_list_comes_back_as_is_through_open_edit_and_save(tmp_pat
         expect(page.locator("#zone-panel-row-ghost_material")).to_contain_text("材料庫找不到")
         page.locator("#zone-page-close").click()
         # 舊表底下「清單裡有材料庫找不到的：ghost_material…」那一行 → 第 2 段右欄那一區那一句點名它。
-        expect(page.locator("#wall-zone-what-x0-whole_wall")).to_contain_text("ghost_material")
+        expect(in_step(page, "#wall-zone-what-x0-whole_wall")).to_contain_text("ghost_material")
         _save(page, "room109")
         assert json.loads(design.read_text(encoding="utf-8"))["zones"]["x0"]["whole_wall"]["allowed"] == stored
 
@@ -438,7 +439,7 @@ def test_stored_allowed_list_comes_back_as_is_through_open_edit_and_save(tmp_pat
         # 找不到的那一種按 × 拿掉、只拿它；拿到只剩一種，最後一種拿不掉（空清單伺服器整份拒收）：勾還在、清單不動、照講。
         edit_candidates(page, "x0", "whole_wall", remove=("ghost_material",))
         assert _modes(page, "x0")["whole_wall"]["allowed"] == ["none", "glass_wool_24k"]
-        expect(page.locator("#wall-zone-what-x0-whole_wall")).not_to_contain_text("ghost_material")
+        expect(in_step(page, "#wall-zone-what-x0-whole_wall")).not_to_contain_text("ghost_material")
         edit_candidates(page, "x0", "whole_wall", remove=("glass_wool_24k",))
         assert _modes(page, "x0")["whole_wall"]["allowed"] == ["none"]
         open_panel(page, "x0", "whole_wall")
@@ -464,16 +465,16 @@ def test_search_zone_says_what_the_scheme_really_holds(tmp_path: Path, browser: 
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _first_cut(page, tmp_path)
         _save(page, "room109")
         # #1176：原牆原樣寫白話，阻抗數字收在點開的「數字」裡（第 2 段「每一區的位置與大小」那一格）。
         # 舊做法表那一格（#zone-search-now-）拆了，改讀右欄那一句（改字：「現在：沒貼東西（原牆原樣），…貼在它上面」→
         # 「現在存的是「沒貼東西（原牆原樣）」，直接算就照它算」）。
-        what = page.locator("#wall-zone-what-x0-auto1")
+        what = in_step(page, "#wall-zone-what-x0-auto1")
         expect(what).to_contain_text("現在存的是「沒貼東西（原牆原樣）」")
         expect(what).not_to_contain_text("Pa·s/m")
-        expect(page.locator("#zone-numbers-x0-auto1")).to_contain_text("原牆：固定阻抗")
+        expect(in_step(page, "#zone-numbers-x0-auto1")).to_contain_text("原牆：固定阻抗")
         path = tmp_path / "designs" / "room109.json"
         stored = json.loads(path.read_text(encoding="utf-8"))
         stored["zones"]["x0"]["z1"] = {"mode": "search"}
@@ -481,13 +482,13 @@ def test_search_zone_says_what_the_scheme_really_holds(tmp_path: Path, browser: 
         page.reload()
         page.wait_for_function("typeof inputDefaults !== 'undefined' && inputDefaults !== undefined")
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         expect_mode(page, "x0", "z1", "search")
-        line = page.locator("#wall-zone-what-x0-z1")  # 改字：「現在：已貼…」→「現在存的是「已貼…」」
+        line = in_step(page, "#wall-zone-what-x0-z1")  # 改字：「現在：已貼…」→「現在存的是「已貼…」」
         expect(line).to_contain_text("現在存的是「已貼 48K 玻璃棉 50 mm 貼牆（貼在原牆上）」")
         expect(line).not_to_contain_text("先放原牆")
         expect(line).not_to_contain_text("沒貼東西")
-        page.locator("#elevation-panel").screenshot(path=str(tmp_path / "search-zone-holds.png"))
+        in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "search-zone-holds.png"))
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -502,7 +503,7 @@ def test_with_no_wall_picked_the_footer_button_follows_the_limits_summary(tmp_pa
         with _open(browser, base, viewport_width=1440) as watched:
             page = watched.page
             _open_scheme(page, "room109")
-            page.locator("#elevation-wall-xL").click()
+            in_step(page, "#elevation-wall-xL").click()
             choose_fixed(page, "xL", "whole_wall", PRESET)
             page.locator("#save").click()
             page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
@@ -512,19 +513,19 @@ def test_with_no_wall_picked_the_footer_button_follows_the_limits_summary(tmp_pa
             _open_scheme(page, "room109")
             page.wait_for_function("zoneLimitsGeneration > 0 && zoneLimitsShown === zoneLimitsGeneration")
             # 一面牆都沒點：#1265 單元 5c 起打開就選好前牆（x 起點牆），沒有「一面都沒選」的時候；頁底那顆照樣講整份方案。
-            expect(page.locator("#elevation-walls button[aria-pressed=true]")).to_have_count(1)
-            expect(page.locator("#elevation-wall-x0")).to_have_attribute("aria-pressed", "true")
+            expect(in_step(page, "#elevation-walls button[aria-pressed=true]")).to_have_count(1)
+            expect(in_step(page, "#elevation-wall-x0")).to_have_attribute("aria-pressed", "true")
             expect(page.locator("#zone-limits-summary")).to_contain_text("超過限制")
-            expect(page.locator("#zone-to-search")).to_be_disabled()
-            expect(page.locator("#zone-to-search-note")).to_contain_text("超過限制")
+            expect(in_step(page, "#zone-to-search")).to_be_disabled()
+            expect(in_step(page, "#zone-to-search-note")).to_contain_text("超過限制")
             # 舊存檔的房間預設讀進來折成每一區的（深度只在每一區設，老闆 11-29）：前牆、後牆兩區各放寬到 20 公分。
             edit_depth(page, "x0", "whole_wall", "20")
-            page.locator("#elevation-wall-xL").click()
+            in_step(page, "#elevation-wall-xL").click()
             edit_depth(page, "xL", "whole_wall", "20")
             page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
             limits_all_clear(page)
-            expect(page.locator("#zone-to-search")).to_be_enabled()
-            expect(page.locator("#zone-to-search-note")).to_have_text("交出橘色的 1 區；下一頁按「開始搜尋」才開始算")
+            expect(in_step(page, "#zone-to-search")).to_be_enabled()
+            expect(in_step(page, "#zone-to-search-note")).to_have_text("交出橘色的 1 區；下一頁按「開始搜尋」才開始算")
             assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -536,13 +537,13 @@ def test_a_footer_reply_is_dropped_once_a_later_verdict_comes_back(tmp_path: Pat
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         page.route("**/api/zone-limits", lambda route: route.abort())
         recheck(page)
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration && zoneLimits.status === 'error'")
-        page.locator("#zone-to-search").click()
-        note = page.locator("#zone-to-search-note")
+        in_step(page, "#zone-to-search").click()
+        note = in_step(page, "#zone-to-search-note")
         expect(note).to_contain_text("限制沒檢查成")
         page.unroute("**/api/zone-limits")
         recheck(page)
@@ -560,15 +561,15 @@ def test_a_footer_reply_written_after_the_save_survives_the_verdict_that_save_as
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
         page.route("**/api/designs/**", lambda route: route.fulfill(status=500, content_type="application/json",
                                                                     body=json.dumps({"error": "考卷故意讓它壞"}))
                    if route.request.method == "PUT" else route.continue_())
-        page.locator("#zone-to-search").click()
-        note = page.locator("#zone-to-search-note")
+        in_step(page, "#zone-to-search").click()
+        note = in_step(page, "#zone-to-search-note")
         expect(note).to_have_text("每一區的做法沒存成，搜尋頁會讀到舊的做法：先處理好訊息列寫的問題再按一次")
         assert held, "存檔時問的那一次限制判決應該還在路上"
         for route in held:
@@ -592,7 +593,7 @@ def test_a_save_failure_reply_outlives_the_relabel_after_unlock_and_goes_once_sa
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         # 打字那兩下的預覽扣住（改完座標就按，預覽還沒回來）；第三次是解鎖後自動補問的，放它回來換牆名、重問限制。
         held: list[Route] = []
@@ -600,14 +601,14 @@ def test_a_save_failure_reply_outlives_the_relabel_after_unlock_and_goes_once_sa
         page.route("**/api/designs/**", lambda route: route.fulfill(status=500, content_type="application/json",
                                                                     body=json.dumps({"error": "考卷故意讓它壞"}))
                    if route.request.method == "PUT" else route.continue_())
-        page.locator("#coordinates-fold summary").click()
-        page.locator("#speaker-left-x").fill("4.2")
-        page.locator("#speaker-right-x").fill("4.2")
+        in_step(page, "#coordinates-fold summary").click()
+        in_step(page, "#speaker-left-x").fill("4.2")
+        in_step(page, "#speaker-right-x").fill("4.2")
         before = cast(int, page.evaluate("zoneLimitsGeneration"))
-        page.locator("#zone-to-search").click()
+        in_step(page, "#zone-to-search").click()
         page.wait_for_function(f"zoneLimitsGeneration >= {before + 2} && zoneLimitsShown === zoneLimitsGeneration")
         expect(page.locator("#messages")).to_contain_text("每一區的做法沒存成")
-        note = page.locator("#zone-to-search-note")
+        note = in_step(page, "#zone-to-search-note")
         expect(note).to_have_text(SAVE_FAILED)
         assert page.evaluate("zoneSearchSaid") is not None
         _release(held)
@@ -629,20 +630,20 @@ def test_the_zone_page_reply_goes_with_the_footer_reply_once_a_later_verdict_com
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         page.route("**/api/zone-limits", lambda route: route.abort())
         recheck(page)
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration && zoneLimits.status === 'error'")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         page.locator("#zone-page-search").click()
         expect(page.locator("#zone-page-note")).to_contain_text("限制沒檢查成")
         page.locator("#zone-page-close").click()
         page.unroute("**/api/zone-limits")
         recheck(page)
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration && zoneLimits.status === 'checked'")
-        expect(page.locator("#zone-to-search-note")).to_have_text(HANDED)
-        page.locator("#zone-page-open").click()
+        expect(in_step(page, "#zone-to-search-note")).to_have_text(HANDED)
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-page-note")).to_have_text("")
         assert watched.page_errors == []
 
@@ -658,11 +659,11 @@ def test_a_save_failure_reply_goes_also_when_the_save_writes_no_design_file(tmp_
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         _drag(page, LY, LZ, (0.02, 0.02), (0.8, 1.0))
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
-        page.locator("#zone-goto-x0-z1").click()
+        in_step(page, "#zone-goto-x0-z1").click()
         page.locator("#zone-panel").get_by_role("radio", name="由程式最佳化").check()
         page.locator("#zone-panel-apply").click()
         page.locator("#zone-page-close").click()
@@ -670,15 +671,15 @@ def test_a_save_failure_reply_goes_also_when_the_save_writes_no_design_file(tmp_
         page.route("**/api/designs/**", lambda route: route.fulfill(status=500, content_type="application/json",
                                                                     body=json.dumps({"error": "考卷故意讓它壞"}))
                    if route.request.method == "PUT" else route.continue_())
-        page.locator("#zone-to-search").click()
+        in_step(page, "#zone-to-search").click()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsShown === zoneLimitsGeneration")
-        note = page.locator("#zone-to-search-note")
+        note = in_step(page, "#zone-to-search-note")
         expect(note).to_have_text(SAVE_FAILED)
         page.unroute("**/api/designs/**")
-        page.locator("#elevation-clear").click()
+        in_step(page, "#elevation-clear").click()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsShown === zoneLimitsGeneration")
         assert page.evaluate("searchZoneCount()") == 0
-        expect(page.locator("#zone-to-search")).to_be_disabled()
+        expect(in_step(page, "#zone-to-search")).to_be_disabled()
         expect(note).to_have_text(NO_SEARCH_ZONE)
         with page.expect_response(lambda r: r.url.endswith("/api/schemes/room109") and r.request.method == "PUT") as stored:
             page.locator("#save").click()
@@ -688,6 +689,6 @@ def test_a_save_failure_reply_goes_also_when_the_save_writes_no_design_file(tmp_
         assert not (tmp_path / "designs" / "room109.json").exists()
         assert page.evaluate("zoneSearchSaid") is None
         expect(note).to_have_text(NO_SEARCH_ZONE)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-page-note")).to_have_text("")
         assert watched.page_errors == []

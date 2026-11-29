@@ -17,6 +17,7 @@ from tests.engine.test_gui_zone_material_pick_browser import PLAIN_PRODUCT, _TEX
 from tests.engine.test_gui_zone_overview_browser import SAMPLE, WOOLS
 from tests.engine.test_gui_zone_overview_tasks_browser import (
     _apply, _click_zone, _open_overview, _prepare, _save, _stored)
+from tests.engine._input_step import in_step
 
 
 def _prepare_candidates(tmp_path: Path) -> None:
@@ -34,8 +35,8 @@ def _prepare_candidates(tmp_path: Path) -> None:
 def _open_candidate_table(page: Page) -> Locator:
     """輸入頁上那一區：以前是舊做法表那一格（#zone-material-yL-z3），#1265 單元 3 之二第二趟表拆了，
     改看第 2 段右欄那一區那一列（同一區在輸入頁上的新家）。"""
-    page.locator("#elevation-wall-yL").click()
-    return page.locator("#wall-zone-yL-z3")
+    in_step(page, "#elevation-wall-yL").click()
+    return in_step(page, "#wall-zone-yL-z3")
 
 
 def test_new_search_zone_saves_explicit_builtin_candidates(tmp_path: Path, browser: Browser) -> None:
@@ -44,7 +45,7 @@ def test_new_search_zone_saves_explicit_builtin_candidates(tmp_path: Path, brows
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, SAMPLE)
-        page.locator("#elevation-wall-yL").click()
+        in_step(page, "#elevation-wall-yL").click()
         choose_mode(page, "yL", "z3", "search")
         open_panel(page, "yL", "z3")
         page.locator("#zone-panel-picker-search").focus()
@@ -116,7 +117,7 @@ def test_whole_candidate_cost_follows_the_choice_only_in_the_panel(tmp_path: Pat
             page.locator("#zone-panel-cancel").click()
             page.locator("#zone-page-close").click()
             _expect_candidate_cost(_open_candidate_table(page), False)
-            page.locator("#zone-page-open").click()
+            in_step(page, "#zone-page-open").click()
             open_groups(page)
         assert watched.page_errors == [] and watched.console_errors == []
 

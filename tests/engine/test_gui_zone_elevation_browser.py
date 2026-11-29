@@ -16,6 +16,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._surface_zone_cases import ASSEMBLY, NEW, ROOM_109, room109_document, room109_quarters
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_input_setup_browser import _save_readback
+from tests.engine._input_step import in_step, show_step
 
 LX, LY, LZ = ROOM_109["Lx"], ROOM_109["Ly"], ROOM_109["Lz"]
 
@@ -64,8 +65,8 @@ def _ready_pixel(page: Page, width: float, height: float) -> Callable[[tuple[flo
     page.evaluate("document.activeElement?.blur()")
     page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
     # 滑鼠座標以視窗為準：牆框要先捲進視窗，不然按下去的點落在視窗外，瀏覽器不送事件。
-    page.locator("#elevation-frame").scroll_into_view_if_needed()
-    frame = page.locator("#elevation-frame").bounding_box()
+    in_step(page, "#elevation-frame").scroll_into_view_if_needed()
+    frame = in_step(page, "#elevation-frame").bounding_box()
     assert frame is not None
 
     def pixel(point: tuple[float, float]) -> tuple[float, float]:
@@ -103,29 +104,30 @@ def _cut_by(page: Page, action: str, *, ok: bool = True) -> None:
 def _check_orientation_and_markers(page: Page) -> None:
     """站在房裡看那一面：用喇叭左右考鏡像，不只考自己的翻轉表；表單上改座標，記號跟著搬。"""
     # 參考擺位面向 x 起點牆聽：站在房裡看 x 起點牆，左喇叭在左；轉身看 x 終點牆，左喇叭到右邊。
-    page.locator("#elevation-wall-x0").click()
+    in_step(page, "#elevation-wall-x0").click()
     assert _centre_x(page, "#elevation-speaker-left") < _centre_x(page, "#elevation-speaker-right")
-    expect(page.locator("#elevation-edge-left")).to_have_text("左牆")
-    expect(page.locator("#elevation-edge-right")).to_have_text("右牆")
-    page.locator("#elevation-wall-xL").click()
+    expect(in_step(page, "#elevation-edge-left")).to_have_text("左牆")
+    expect(in_step(page, "#elevation-edge-right")).to_have_text("右牆")
+    in_step(page, "#elevation-wall-xL").click()
     assert _centre_x(page, "#elevation-speaker-left") > _centre_x(page, "#elevation-speaker-right")
-    expect(page.locator("#elevation-edge-left")).to_have_text("右牆")
+    expect(in_step(page, "#elevation-edge-left")).to_have_text("右牆")
     # 地板跟平面圖同向（y 往上）：左喇叭 y 小、畫在右喇叭下面；天花抬頭看，上下對調。喇叭（x＝1）在主位（x＝3.2）左邊。
-    page.locator("#elevation-wall-floor").click()
+    in_step(page, "#elevation-wall-floor").click()
     assert _centre_y(page, "#elevation-speaker-left") > _centre_y(page, "#elevation-speaker-right")
     assert _centre_x(page, "#elevation-speaker-left") < _centre_x(page, "#elevation-receiver-main")
-    page.locator("#elevation-wall-ceiling").click()
+    in_step(page, "#elevation-wall-ceiling").click()
     assert _centre_y(page, "#elevation-speaker-left") < _centre_y(page, "#elevation-speaker-right")
-    expect(page.locator("#elevation-edge-top")).to_have_text("左牆")
+    expect(in_step(page, "#elevation-edge-top")).to_have_text("左牆")
 
     # 表單上改了左喇叭的 y（還沒存），立面圖上的記號跟著搬：x 起點牆上往右移。
     reveal(page, "#speaker-left-y")  # #1265 起座標收在第 1 段「座標數字」摺疊裡，量之前先打開
-    page.locator("#elevation-wall-x0").click()
+    in_step(page, "#elevation-wall-x0").click()
     before = _centre_x(page, "#elevation-speaker-left")
-    page.locator("#speaker-left-y").fill("2.0")
+    in_step(page, "#speaker-left-y").fill("2.0")
+    show_step(page, "03")  # 座標在 01 房間改（#1342），回 03 看立面圖
     page.wait_for_function("x => { const r = document.querySelector('#elevation-speaker-left rect').getBoundingClientRect();"
                            " return r.x + r.width / 2 > x + 1; }", arg=before)
-    page.locator("#speaker-left-y").fill("1.3")
+    in_step(page, "#speaker-left-y").fill("1.3")
 
 
 def test_elevation_faces_the_wall_draws_fills_saves_edits_and_deletes(tmp_path: Path, browser: Browser) -> None:
@@ -140,25 +142,25 @@ def test_elevation_faces_the_wall_draws_fills_saves_edits_and_deletes(tmp_path: 
 
         # x 終點牆是鏡像：畫面左下角拖到離左緣 1.0、離下緣 1.2 公尺（都在畫面格點上，留半格餘裕給像素誤差），
         # 存下的 u 在高的那一頭，貼牆那一邊正好等於牆寬（4.41988… 不在 5 公分格上），另一邊離牆寬正好 1 公尺。
-        page.locator("#elevation-wall-xL").click()
+        in_step(page, "#elevation-wall-xL").click()
         _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
         zones = {str(zone["id"]): zone for zone in _zones(page, "xL")}
         assert zones["z1"]["u_m"] == [LY - 1.0, LY] and zones["z1"]["v_m"] == [0.0, 1.2]
         assert sorted(zones) == ["auto1", "auto2", "z1"]
         assert all(zone["material"] == original for zone in zones.values())
-        expect(page.locator("#elevation .zone-drawn")).to_have_count(1)
-        expect(page.locator("#elevation .zone-auto")).to_have_count(2)
-        expect(page.locator("#elevation-note")).to_contain_text("切成 3 區")
-        page.locator("#elevation").screenshot(path=str(tmp_path / "xl-drawn.png"))
+        expect(in_step(page, "#elevation .zone-drawn")).to_have_count(1)
+        expect(in_step(page, "#elevation .zone-auto")).to_have_count(2)
+        expect(in_step(page, "#elevation-note")).to_contain_text("切成 3 區")
+        in_step(page, "#elevation").screenshot(path=str(tmp_path / "xl-drawn.png"))
 
         saved = _save_readback(page, "room109-cut")
         assert cast(dict[str, list[object]], cast(dict[str, object], saved["scene"])[NEW])["xL"] == _zones(page, "xL")
         # 重開時第 2 段先換到前牆（#1265 單元 5c），點回 x 終點牆（_save_readback）時選的框已清掉：照使用者會做的再點一下那一框。
-        page.locator("#elevation [data-zone-id=z1] rect").click()
-        expect(page.locator("#elevation [data-zone-id=z1]")).to_have_class("zone zone-drawn zone-mode-fixed selected")
+        in_step(page, "#elevation [data-zone-id=z1] rect").click()
+        expect(in_step(page, "#elevation [data-zone-id=z1]")).to_have_class("zone zone-drawn zone-mode-fixed selected")
 
         # 改寬：只動「寬」那一格，貼牆那一邊照舊正好等於牆寬。
-        page.locator("#elevation-width").fill("1.5")
+        in_step(page, "#elevation-width").fill("1.5")
         _cut_by(page, "press:Enter")
         z1 = next(zone for zone in _zones(page, "xL") if zone["id"] == "z1")
         assert z1["u_m"] == [LY - 1.5, LY] and z1["v_m"] == [0.0, 1.2]
@@ -168,7 +170,7 @@ def test_elevation_faces_the_wall_draws_fills_saves_edits_and_deletes(tmp_path: 
         expect(page.locator("#zoned-xL")).to_have_count(0)
 
         # 多層構造的牆切了再清回整面：構造表單重新長出來、欄位是方案裡的值，存回去材料一字不差。
-        page.locator("#elevation-wall-ceiling").click()
+        in_step(page, "#elevation-wall-ceiling").click()
         _drag(page, LX, LY, (0.5, 0.5), (2.0, 2.0))
         expect(page.locator("#construction-ceiling")).to_have_count(0)
         _cut_by(page, "#elevation-clear")
@@ -205,21 +207,21 @@ def test_thin_strip_is_marked_red_and_walls_can_be_cleared_one_by_one_after_the_
         page = watched.page
         _open_scheme(page, "shrink")
         before = _zones(page, "yL")
-        page.locator("#elevation-wall-yL").click()
-        page.locator("#elevation [data-zone-id=z2] rect").click()
-        page.locator("#elevation-height").fill("1.5")
+        in_step(page, "#elevation-wall-yL").click()
+        in_step(page, "#elevation [data-zone-id=z2] rect").click()
+        in_step(page, "#elevation-height").fill("1.5")
         _cut_by(page, "press:Enter", ok=False)
-        expect(page.locator("#elevation .zone-thin")).to_have_count(1)
-        expect(page.locator("#elevation-note")).to_contain_text("窄條")
+        expect(in_step(page, "#elevation .zone-thin")).to_have_count(1)
+        expect(in_step(page, "#elevation-note")).to_contain_text("窄條")
         assert _zones(page, "yL") == before
 
         # 房間改矮到 2.5 公尺：x 兩面與 y 終點牆的分區都超出牆面；一面一面清，每一面都清得掉。
         # 先清 y 終點牆：別兩面還壞著、預覽一定被拒，多層構造表單照樣長回來、欄位是方案裡的值。
-        page.locator("#room-Lz").fill("2.5")
-        page.locator("#elevation-wall-x0").click()
-        expect(page.locator("#elevation-size")).to_contain_text("超出目前的牆面")
+        in_step(page, "#room-Lz").fill("2.5")
+        in_step(page, "#elevation-wall-x0").click()
+        expect(in_step(page, "#elevation-size")).to_contain_text("超出目前的牆面")
         for wall in ("yL", "x0", "xL"):
-            page.locator(f"#elevation-wall-{wall}").click()
+            in_step(page, f"#elevation-wall-{wall}").click()
             _cut_by(page, "#elevation-clear")
             assert [zone["area"] for zone in _zones(page, wall)] == ["whole_wall"]
             if wall == "yL":
@@ -231,7 +233,7 @@ def test_thin_strip_is_marked_red_and_walls_can_be_cleared_one_by_one_after_the_
         assert cast(dict[str, dict[str, float]], saved["scene"])["room_m"]["Lz"] == 2.5
         assert cast(dict[str, list[dict[str, object]]], cast(dict[str, object], saved["scene"])[NEW])["yL"] == [
             {"area": "whole_wall", "material": ASSEMBLY}]
-        page.locator("#elevation").screenshot(path=str(tmp_path / "cleared.png"))
+        in_step(page, "#elevation").screenshot(path=str(tmp_path / "cleared.png"))
         assert watched.page_errors == []
 
 
@@ -264,28 +266,28 @@ def test_drawn_box_drags_as_a_whole_snaps_to_the_wall_edge_and_springs_back_on_o
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "move")
-        page.locator("#elevation-wall-xL").click()
+        in_step(page, "#elevation-wall-xL").click()
         z2 = _box(page, "xL", "z2")
         cuts: list[str] = []
         page.on("request", lambda request: cuts.append(request.url) if "/api/zone-cut" in request.url else None)
 
         # 點一下：只選取，四格是畫面方向的數字（鏡像牆：貼牆那邊在畫面左緣）。
-        page.locator("#elevation [data-zone-id=z1] rect").click()
-        expect(page.locator("#elevation [data-zone-id=z1]")).to_have_class("zone zone-drawn zone-mode-fixed selected")
-        expect(page.locator("#elevation-left")).to_have_value("0")
-        expect(page.locator("#elevation-bottom")).to_have_value("0")
+        in_step(page, "#elevation [data-zone-id=z1] rect").click()
+        expect(in_step(page, "#elevation [data-zone-id=z1]")).to_have_class("zone zone-drawn zone-mode-fixed selected")
+        expect(in_step(page, "#elevation-left")).to_have_value("0")
+        expect(in_step(page, "#elevation-bottom")).to_have_value("0")
         assert cuts == []
 
         # 按住 z1 正中往右 1 公尺、往上 0.5 公尺：拖的時候框跟著走、限制判決先不重畫、提示列報落點；放開才切。
         def while_dragging() -> None:
             assert page.evaluate("elevationDrawing()") is True
-            assert page.locator("#elevation [data-zone-id=z1]").get_attribute("transform") is not None
+            assert in_step(page, "#elevation [data-zone-id=z1]").get_attribute("transform") is not None
             # 被拖的框畫在其餘分區上面（不然被後畫的「自動」格蓋住，畫面上只剩原位的空洞）。
             assert page.evaluate("[...document.querySelectorAll('#elevation-svg .zone')].at(-1).dataset.zoneId") == "z1"
-            expect(page.locator("#elevation-note")).to_contain_text("搬到：離左緣 1、離下緣 0.5 公尺")
+            expect(in_step(page, "#elevation-note")).to_contain_text("搬到：離左緣 1、離下緣 0.5 公尺")
             assert cuts == []
             # 按著滑鼠時截圖不能捲頁面（捲了放開的點就對到牆上別處）：照立面圖現在的位置裁整個視窗的圖。
-            clip = page.locator("#elevation").bounding_box()
+            clip = in_step(page, "#elevation").bounding_box()
             assert clip is not None
             page.screenshot(path=str(shots / "1168-dragging.png"), clip=clip)
         _drag(page, LY, LZ, (0.5, 0.6), (1.5, 1.1), during=while_dragging)
@@ -293,9 +295,9 @@ def test_drawn_box_drags_as_a_whole_snaps_to_the_wall_edge_and_springs_back_on_o
         assert z1["u_m"] == pytest.approx([LY - 2.0, LY - 1.0]) and z1["v_m"] == pytest.approx([0.5, 1.7])
         assert z1["material"] == MOVED_MATERIAL and _box(page, "xL", "z2") == z2
         for field, value in (("left", "1"), ("bottom", "0.5"), ("width", "1"), ("height", "1.2")):
-            expect(page.locator(f"#elevation-{field}")).to_have_value(value)
+            expect(in_step(page, f"#elevation-{field}")).to_have_value(value)
         assert page.evaluate("elevationDrawing()") is False
-        page.locator("#elevation").screenshot(path=str(shots / "1168-moved.png"))
+        in_step(page, "#elevation").screenshot(path=str(shots / "1168-moved.png"))
 
         # 拖回離左緣 0.1 公尺：不到最小邊，整塊貼到牆邊，寬不變；貼牆那一邊正好等於牆寬。
         _drag(page, LY, LZ, (1.5, 1.1), (0.6, 1.1))
@@ -307,9 +309,9 @@ def test_drawn_box_drags_as_a_whole_snaps_to_the_wall_edge_and_springs_back_on_o
         before = _zones(page, "xL")
         _drag(page, LY, LZ, (0.5, 1.1), (2.8, 1.1), ok=False)
         assert _zones(page, "xL") == before
-        expect(page.locator("#elevation-note")).to_contain_text("重疊")
-        assert page.locator("#elevation [data-zone-id=z1]").get_attribute("transform") is None
-        page.locator("#elevation").screenshot(path=str(shots / "1168-overlap.png"))
+        expect(in_step(page, "#elevation-note")).to_contain_text("重疊")
+        assert in_step(page, "#elevation [data-zone-id=z1]").get_attribute("transform") is None
+        in_step(page, "#elevation").screenshot(path=str(shots / "1168-overlap.png"))
 
         saved = _save_readback(page, "moved")
         assert cast(dict[str, list[object]], cast(dict[str, object], saved["scene"])[NEW])["xL"] == _zones(page, "xL")
@@ -346,22 +348,22 @@ def test_cancelled_or_redrawn_drag_leaves_nothing_behind(tmp_path: Path, browser
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "move")
-        page.locator("#elevation-wall-xL").click()
+        in_step(page, "#elevation-wall-xL").click()
         before = _zones(page, "xL")
         page.evaluate(_COUNT_CUTS)
-        z1 = page.locator("#elevation [data-zone-id=z1]")
+        z1 = in_step(page, "#elevation [data-zone-id=z1]")
 
         # 搬框途中被取消：框回原位、不帶拖曳樣式，提示列不停在「搬到」；之後在空白處點一下不送切牆。
         pixel = _ready_pixel(page, LY, LZ)
         _touch_then_cancel(page, pixel, (0.5, 0.6), (1.5, 1.1))
         assert z1.get_attribute("transform") is None and "moving" not in str(z1.get_attribute("class"))
-        expect(page.locator("#elevation-note")).not_to_contain_text("搬到")
+        expect(in_step(page, "#elevation-note")).not_to_contain_text("搬到")
         page.mouse.click(*pixel((2.0, 2.8)))
         assert page.evaluate("window.cutsSent") == 0 and _zones(page, "xL") == before
 
         # 畫框途中被取消：預覽框拿掉；之後點一下不送切牆。
         _touch_then_cancel(page, pixel, (1.5, 2.0), (2.5, 2.8))
-        expect(page.locator("#elevation .zone-preview")).to_have_count(0)
+        expect(in_step(page, "#elevation .zone-preview")).to_have_count(0)
         page.mouse.click(*pixel((1.5, 2.5)))
         assert page.evaluate("window.cutsSent") == 0 and _zones(page, "xL") == before
 
@@ -371,25 +373,25 @@ def test_cancelled_or_redrawn_drag_leaves_nothing_behind(tmp_path: Path, browser
         page.mouse.down()
         page.mouse.move(*pixel((1.5, 1.1)), steps=6)
         page.mouse.up()
-        expect(page.locator("#elevation-note")).to_contain_text("沒有切：框放回原位")
+        expect(in_step(page, "#elevation-note")).to_contain_text("沒有切：框放回原位")
         assert z1.get_attribute("transform") is None and _zones(page, "xL") == before
         page.unroute("**/api/zone-cut")
         assert page.evaluate("window.cutsSent") == 1
         page.evaluate("window.cutsSent = 0")
 
-        # 焦點留在房高那格（按下框不會搶走焦點），拖到一半按上方向鍵：房高改了、立面圖重畫、這次拖曳作廢。
+        # 拖到一半房高改了（#1342 起房高住在 01 房間，看不到；照瀏覽器改一格時發的 input、change 送進去）：立面圖重畫、這次拖曳作廢。
         pixel = _ready_pixel(page, LY, LZ)
-        page.evaluate("document.getElementById('room-Lz').focus({preventScroll: true})")
         page.mouse.move(*pixel((0.5, 0.6)))
         page.mouse.down()
         page.mouse.move(*pixel((1.5, 1.1)), steps=6)
         assert page.evaluate("elevationDrawing()") is True
-        page.keyboard.press("ArrowUp")
+        page.evaluate("""() => { const box = document.getElementById("room-Lz"); box.value = String(Number(box.value) + 1);
+            box.dispatchEvent(new Event('input', {bubbles: true})); box.dispatchEvent(new Event('change', {bubbles: true})); }""")
         assert page.evaluate("elevationDrawing()") is False
         page.mouse.up()
         page.evaluate("document.activeElement?.blur()")
         page.wait_for_function("!pendingRoomResize() && zoneLimitsShown === zoneLimitsGeneration")
-        height = float(page.locator("#room-Lz").input_value())
+        height = float(in_step(page, "#room-Lz").input_value())
         assert height > LZ
         expected = []
         for zone in before:
@@ -452,12 +454,12 @@ def test_wall_names_speaker_names_zone_names_and_markers_never_overlap(tmp_path:
         _open_scheme(page, "room109-labels")
         found = {}
         for wall in ("y0", "x0"):
-            page.locator(f"#elevation-wall-{wall}").click()
-            expect(page.locator("#elevation [data-zone-id=z1] .zone-number")).to_have_attribute("data-number", "1")
+            in_step(page, f"#elevation-wall-{wall}").click()
+            expect(in_step(page, "#elevation [data-zone-id=z1] .zone-number")).to_have_attribute("data-number", "1")
             boxes = cast(list[dict[str, object]], page.evaluate(_BOXES))
             assert len(boxes) >= 10, boxes
             found[wall] = _clashes(boxes)
             if shots:
-                page.locator("#elevation").screenshot(path=str(Path(shots) / f"1119-{wall}-labels.png"))
+                in_step(page, "#elevation").screenshot(path=str(Path(shots) / f"1119-{wall}-labels.png"))
         assert found == {"y0": [], "x0": []}
         assert watched.page_errors + watched.console_errors == []

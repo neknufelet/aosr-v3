@@ -16,6 +16,7 @@ from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_choices_browser import DOOR, FLOOR_CHOICES, FLOOR_WOOD, HIDDEN_ON_WALLS, _sample_library, _values
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 from tests.engine.test_gui_zone_modes_browser import _modes
+from tests.engine._input_step import in_step
 
 CEILING = "ceiling_fibrecement8mm_wool30_on_board_gap180"
 Zones = dict[str, dict[str, list[dict[str, object]]]]
@@ -23,7 +24,7 @@ Zones = dict[str, dict[str, list[dict[str, object]]]]
 
 def _fixed_panel(page: Page, wall: str) -> None:
     """輸入頁點那一面、按那一區（整面）的「改這一區 ▸」，小框選「指定貼一種」。"""
-    page.locator(f"#elevation-wall-{wall}").click()
+    in_step(page, f"#elevation-wall-{wall}").click()
     open_panel(page, wall, "whole_wall")
     page.locator("#zone-panel-mode-fixed").check()
     expect(page.locator("#zone-panel-material")).to_be_visible()

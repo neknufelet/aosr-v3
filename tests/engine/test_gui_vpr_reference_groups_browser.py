@@ -47,6 +47,7 @@ from tests.engine.test_gui_vpr_reference_browser import (
     _settled,
     _wall_zones,
 )
+from tests.engine._input_step import in_step
 
 
 def test_the_old_table_search_row_is_stopped_and_says_the_refusal_in_red(tmp_path: Path, browser: Browser) -> None:
@@ -56,16 +57,16 @@ def test_the_old_table_search_row_is_stopped_and_says_the_refusal_in_red(tmp_pat
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, NAME)
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         page.wait_for_function(_UNLOCKED_AND_VERDICT_SHOWN)
-        expect(page.locator("#zone-to-search")).to_be_disabled()
-        expect(page.locator("#zone-to-search-note")).to_have_class("limit-red")
-        expect(page.locator("#zone-to-search-note")).to_have_text(_refused(page, "x0/a"))
+        expect(in_step(page, "#zone-to-search")).to_be_disabled()
+        expect(in_step(page, "#zone-to-search-note")).to_have_class("limit-red")
+        expect(in_step(page, "#zone-to-search-note")).to_have_text(_refused(page, "x0/a"))
         edit_candidates(page, "x0", "a", remove=(HIT,))
         page.wait_for_function(_UNLOCKED_AND_VERDICT_SHOWN)
-        expect(page.locator("#zone-to-search")).to_be_enabled()
-        expect(page.locator("#zone-to-search-note")).to_have_class("note")
-        expect(page.locator("#zone-to-search-note")).to_have_text("交出橘色的 2 區；下一頁按「開始搜尋」才開始算")
+        expect(in_step(page, "#zone-to-search")).to_be_enabled()
+        expect(in_step(page, "#zone-to-search-note")).to_have_class("note")
+        expect(in_step(page, "#zone-to-search-note")).to_have_text("交出橘色的 2 區；下一頁按「開始搜尋」才開始算")
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
@@ -226,7 +227,7 @@ def test_a_carried_list_left_with_only_nothing_falls_back_to_the_three_wools_in_
         with _serve(tmp_path) as base, _open(browser, base) as watched:
             page = watched.page
             _open_scheme(page, NAME)
-            page.locator("#elevation-wall-x0").click()
+            in_step(page, "#elevation-wall-x0").click()
             edit_candidates(page, "x0", "a", remove=("glass_wool_48k",))
             assert cast(list[str], page.evaluate("zoneDesign.zones.x0.a.allowed")) == left
             # 舊做法表那一路拆了：另一區改從輸入頁「改這一區 ▸」開小框改成由程式最佳化（上一次的組合照樣帶）。

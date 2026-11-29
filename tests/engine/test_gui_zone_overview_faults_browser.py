@@ -24,6 +24,7 @@ from tests.engine.test_gui_zone_elevation_browser import _cut_by, _open_scheme, 
 from tests.engine.test_gui_zone_overview_browser import SAMPLE, WOOLS
 from tests.engine.test_gui_zone_overview_tasks_browser import (
     _ALLOWED, _GROUPS, _SELECTED, SEARCH, VPR, _apply, _click_zone, _library, _open_overview, _prepare, _save, _settled)
+from tests.engine._input_step import in_step
 
 OTHER = "zone-naming-other"
 _MODES = """() => Object.fromEntries(Object.entries(zoneDesign?.zones ?? {}).flatMap(([wall, zones]) => Object.entries(zones)
@@ -180,7 +181,7 @@ def test_a_plan_check_that_fails_once_leaves_the_rule_as_set_and_says_so_on_the_
         page.locator("#zone-page-close").click()
         page.evaluate("say('考卷寫在輸入頁訊息列的一句警示', 'notice')")
         expect(page.locator("#messages")).to_have_text("考卷寫在輸入頁訊息列的一句警示")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("#zone-page-said")).to_have_count(0)
@@ -194,7 +195,7 @@ def test_a_refused_save_from_send_to_search_is_explained_on_the_page(tmp_path: P
         page = watched.page
         name = cast(str, open_example_scheme(page, base, tmp_path)["scheme_id"])
         before = archive_then_recreate(page, tmp_path, name)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
         page.locator("#zone-rule-mode").select_option("search")
@@ -220,7 +221,7 @@ def test_a_scheme_without_zones_takes_a_rule_change(tmp_path: Path, browser: Bro
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         assert page.evaluate("scheme.scene.surface_zones_by_wall === undefined || scheme.scene.surface_zones_by_wall === null")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "keep_original")
@@ -273,7 +274,7 @@ def test_a_drawing_failure_keeps_the_last_screen_and_the_way_back(tmp_path: Path
         # 錯誤就不是三筆（雲端 81182ee9 第二跑紅過：四筆）。
         page.wait_for_function("() => zoneLimitsGeneration > 0 && zoneLimitsShown === zoneLimitsGeneration")
         page.evaluate(breaks)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         broken = page.locator("#zone-page-broken")
         expect(broken).to_be_visible()
         expect(broken).to_contain_text("這一頁畫不出來")
@@ -283,7 +284,7 @@ def test_a_drawing_failure_keeps_the_last_screen_and_the_way_back(tmp_path: Path
         expect(page.locator("main")).to_be_visible()
         expect(page.locator("#zone-page")).to_be_hidden()
         page.evaluate("() => { window.elevationGeometry.markerItems = window.realMarkerItems; }")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
         expect(broken).to_have_count(0)
@@ -328,7 +329,7 @@ def test_opening_another_scheme_forgets_the_rule_and_the_selection_of_the_last_o
         expect(page.locator("#zone-page-unsaved")).to_have_count(1)
         page.locator("#zone-page-close").click()
         _open_scheme(page, OTHER)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("#zone-panel")).to_have_count(0)
@@ -503,7 +504,7 @@ def test_a_wall_with_an_unapplied_measured_draft_is_not_changed_and_the_page_say
         # #1265 單元 3 起牆面表單只露選中那一面、收在第 2 段「換原本的牆」裡：先選那一面、打開。
         reveal(page, "#material-kind-x0").select_option("measured_impedance")
         expect(page.locator("#measured-draft-x0")).to_be_visible()
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
         _settled(page)
         sent: list[str] = []
@@ -539,7 +540,7 @@ def test_a_pick_that_is_the_wall_itself_writes_no_depth(tmp_path: Path, browser:
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, SAMPLE)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
         _settled(page)
         _click_zone(page, "xL/auto1")
@@ -562,11 +563,11 @@ def test_picking_what_the_wall_already_is_becomes_keep_original_and_says_so_on_t
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, SAMPLE)
-        page.locator("#elevation-wall-xL").click()
+        in_step(page, "#elevation-wall-xL").click()
         choose_fixed(page, "xL", "auto1", VPR)
         expect(page.locator("#zone-same-xL-auto1")).to_contain_text("跟原本一樣，當成不貼")
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
         _settled(page)
         # 新頁：另一塊空牆旁邊那塊（auto1）再選同一筆 → 照樣當成不貼。
@@ -679,10 +680,10 @@ def test_a_zone_that_is_gone_after_a_recut_drops_out_of_the_selection_with_what_
         _click_zone(page, "yL/z3")
         page.locator("#zone-panel-mode-keep_original").check()
         page.locator("#zone-page-close").click()
-        page.locator("#elevation-wall-yL").click()
-        page.locator("#elevation [data-zone-id=z3] rect").click()
+        in_step(page, "#elevation-wall-yL").click()
+        in_step(page, "#elevation [data-zone-id=z3] rect").click()
         _cut_by(page, "#elevation-delete")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("#zone-map [data-wall='yL'][data-zone='z3']")).to_have_count(0)
         expect(page.locator("#zone-panel")).to_have_count(0)
@@ -703,10 +704,10 @@ def test_a_red_limit_on_this_wall_shows_in_the_right_list_without_unfolding_anyt
         page = watched.page
         open_scheme(page, SAMPLE)
         page.wait_for_function("name => document.getElementById('save-id').value === name", arg=SAMPLE)
-        page.locator("#elevation-wall-yL").click()
+        in_step(page, "#elevation-wall-yL").click()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
-        expect(page.locator("#elevation-list-notes .limit-red").first).to_be_visible()
-        expect(page.locator("#elevation-list-notes .notice")).to_have_count(0)
+        expect(in_step(page, "#elevation-list-notes .limit-red").first).to_be_visible()
+        expect(in_step(page, "#elevation-list-notes .notice")).to_have_count(0)
         assert watched.page_errors == []
 
 
@@ -756,7 +757,7 @@ def test_plan_labels_are_drawn_again_on_the_way_back_after_a_change_made_on_the_
         page.locator("#zone-page-close").click()
         before = cast(str, page.evaluate(_PLAN_LABELS))
         assert "@" in before
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         _click_zone(page, "yL/z3")
         page.locator("#zone-panel-mode-keep_original").check()
         _apply(page)
@@ -825,13 +826,13 @@ def test_a_line_says_changes_are_not_in_the_file_yet_until_they_are_saved(tmp_pa
         _check_unsaved_header_layout(page)
         # 回輸入頁再進來，還沒存：照樣在。
         page.locator("#zone-page-close").click()
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(line).to_be_visible()
         # 輸入頁按儲存（方案與每一區的做法都存成）：再進來就沒有了。
         page.locator("#zone-page-close").click()
         _save(page, design=True)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
         expect(line).to_have_count(0)
@@ -842,7 +843,7 @@ def test_a_line_says_changes_are_not_in_the_file_yet_until_they_are_saved(tmp_pa
         expect(line).to_be_visible()
         page.locator("#zone-page-close").click()
         _save(page, design=True)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(line).to_have_count(0)
         _click_zone(page, "yL/z1")
         page.locator("#zone-panel-mode-keep_original").check()
@@ -885,7 +886,7 @@ def test_the_not_saved_line_stays_when_a_save_did_not_really_store_everything(tm
         expect(page.locator("#messages")).to_contain_text("每一區的做法沒存成：考卷故意不收的做法")
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
         assert len(refused) == 1
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
         expect(line).to_be_visible()
         # 另存撞名：方案那一步就被擋（409），做法也沒送。
@@ -898,14 +899,14 @@ def test_the_not_saved_line_stays_when_a_save_did_not_really_store_everything(tm
         expect(page.locator("#save-as-note")).to_contain_text("已經有叫")
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
         assert len(refused) == 1
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
         expect(line).to_be_visible()
         # 放行，正常存一次：那一句不見。
         page.unroute("**/api/designs/*")
         page.locator("#zone-page-close").click()
         _save(page, design=True)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
         expect(line).to_have_count(0)
         assert watched.page_errors == []

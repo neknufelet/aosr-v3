@@ -23,6 +23,7 @@ from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data, _jobs
 from tests.engine.test_gui_zone_elevation_browser import _drag
+from tests.engine._input_step import in_step
 
 # 109 part2d 存檔裡的喇叭與主位（公尺）。
 LEFT_109 = (0.36810808858895405, 0.937648486381631)
@@ -116,17 +117,17 @@ def test_home_form_renames_walls_when_the_speakers_move_to_the_other_end(tmp_pat
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         # 範例（參考房範本存成的那一份）喇叭靠 x0、主位面向 x0。
-        expect(page.locator("#wall-editor-x0")).to_contain_text("前牆材料")
-        expect(page.locator("#wall-editor-y0")).to_contain_text("左牆材料")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("前牆材料")
+        expect(in_step(page, "#wall-editor-y0")).to_contain_text("左牆材料")
         # #1265 單元 3 起牆名鈕寫「牆名＋幾區」：牆名在鈕裡的 .wall-name。
-        expect(page.locator("#elevation-wall-xL .wall-name")).to_have_text("後牆")
+        expect(in_step(page, "#elevation-wall-xL .wall-name")).to_have_text("後牆")
         # 兩支喇叭搬到主位另一邊、靠 xL：前後左右整組換過來，表單與立面圖按鈕都跟著改。
         for name in ("left", "right"):
             reveal(page, f"#speaker-{name}-x").fill("5")
-        expect(page.locator("#wall-editor-xL")).to_contain_text("前牆材料")
-        expect(page.locator("#wall-editor-x0")).to_contain_text("後牆材料")
-        expect(page.locator("#wall-editor-yL")).to_contain_text("左牆材料")
-        expect(page.locator("#elevation-wall-y0 .wall-name")).to_have_text("右牆")
+        expect(in_step(page, "#wall-editor-xL")).to_contain_text("前牆材料")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("後牆材料")
+        expect(in_step(page, "#wall-editor-yL")).to_contain_text("左牆材料")
+        expect(in_step(page, "#elevation-wall-y0 .wall-name")).to_have_text("右牆")
         expect(page.locator("#scatter-xL").locator("xpath=..")).to_contain_text("前牆散射")
         # 重畫牆面表單會清空「約 ρc 的幾倍」那幾格：換名之後要重問、填回來（審查實測三次都被洗掉）。
         expect(page.locator("#multiple-x0")).to_contain_text("ρc")
@@ -138,7 +139,7 @@ def _late_rename(page: Page) -> list[Route]:
     held: list[Route] = []
     page.route("**/api/input-preview", lambda route: held.append(route))
     with page.expect_request("**/api/input-preview"):
-        page.locator("#room-Ly").fill("")
+        in_step(page, "#room-Ly").fill("")
     return held
 
 
@@ -157,11 +158,11 @@ def test_a_late_rename_never_swaps_the_wall_box_being_typed_in(tmp_path: Path, b
     with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        expect(page.locator("#wall-editor-x0")).to_contain_text("前牆材料")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("前牆材料")
         # #1265 單元 3 起牆面表單只露選中那一面、收在第 2 段「換原本的牆」裡：先選地板、打開（換名還沒扣住，不影響下面考的）。
         reveal(page, "#wall-floor")
         held = _late_rename(page)
-        floor = page.locator("#wall-floor")
+        floor = in_step(page, "#wall-floor")
         floor.focus()
         floor.select_text()
         box = floor.element_handle()
@@ -181,13 +182,13 @@ def test_a_late_rename_never_swaps_the_wall_box_being_typed_in(tmp_path: Path, b
         # 用 Tab 換到表單裡的下一格（沒有按著滑鼠）：一樣不算離開。（單元 3 起：從材料選單換回同一面的阻抗格。）
         page.keyboard.press("Tab")
         assert box.evaluate("node => node.isConnected && node === document.activeElement")
-        expect(page.locator("#wall-editor-x0")).to_contain_text("前牆材料")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("前牆材料")
         # 從牆面表單直接按頂條「儲存」（#1265 單元 6 起沒有「檢查」鈕；儲存前照樣先做同一次圖面檢查）：那一下照樣按得到，
         # 按的時候換名，表單的值是剛打的那個。
         page.locator("#messages").evaluate("node => { node.textContent = ''; }")
         page.locator("#save").click()
         expect(page.locator("#messages")).to_have_text("寬 Ly（公尺）：空著沒填")
-        expect(page.locator("#wall-editor-x0")).to_contain_text("x 起點牆材料")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("x 起點牆材料")
         assert floor.input_value() == "2000"
         # 換過名就沒有擱著的了：再點進來、再離開，不准又整排重畫一次。
         again = floor.element_handle()
@@ -206,20 +207,20 @@ def test_a_click_on_a_wall_label_while_a_rename_waits_lands_in_its_box(tmp_path:
     with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        expect(page.locator("#wall-editor-x0")).to_contain_text("前牆材料")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("前牆材料")
         # #1265 單元 3 起牆面表單只露選中那一面、收在第 2 段「換原本的牆」裡：先選地板、打開（換名還沒扣住，不影響下面考的）。
         reveal(page, "#wall-floor")
         held = _late_rename(page)
-        page.locator("#wall-floor").focus()
+        in_step(page, "#wall-floor").focus()
         _arrive(page, held)
         # #1265 單元 3 起只露選中那一面的表單：表單裡另一格的標籤字改用同一面「地板材料」那一格的。
         page.locator("#material-kind-floor").locator("xpath=..").click(position={"x": 4, "y": 4})
         assert page.evaluate("() => document.activeElement.id") == "material-kind-floor"
-        expect(page.locator("#wall-editor-x0")).to_contain_text("前牆材料")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("前牆材料")
         # 點表單外不能聚焦的地方（區塊標題）離開：放開之後換名，頁面不出錯。（單元 3 起牆面表單住在第 2 段「牆上切區」，
         # 標題換成那一段的。）
-        page.locator("#wall-step-title").click()
-        expect(page.locator("#wall-editor-x0")).to_contain_text("x 起點牆材料")
+        in_step(page, "#wall-step-title").click()
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("x 起點牆材料")
         _assert_quiet_but_plan_refused(watched)
 
 
@@ -236,16 +237,16 @@ def test_the_bottom_calculate_button_pressed_from_the_wall_form_on_a_narrow_wind
     with _serve(tmp_path) as base, _open(browser, f"{base}/", viewport_width=600) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        expect(page.locator("#wall-editor-x0")).to_contain_text("前牆材料")
-        check = page.locator("#calculate")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("前牆材料")
+        check = in_step(page, "#calculate")
         assert check.evaluate("""node => !node.closest('#walls, #elevation-panel')
           && Boolean(document.getElementById('walls').compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)""")
         # #1265 單元 3 起牆面表單只露選中那一面、收在第 2 段「換原本的牆」裡：先選地板、打開（換名還沒扣住，不影響下面考的）。
         reveal(page, "#wall-floor")
         held = _late_rename(page)
-        page.locator("#wall-floor").focus()
+        in_step(page, "#wall-floor").focus()
         _arrive(page, held)
-        walls, button = page.locator("#walls").bounding_box(), check.bounding_box()
+        walls, button = in_step(page, "#walls").bounding_box(), check.bounding_box()
         assert walls is not None and button is not None and button["y"] >= walls["y"] + walls["height"]
         # #1265 單元 6 起寬 Ly 一離開就自動檢查、訊息列已經寫了那一句：等那一次回來、清掉訊息列，下面那一句才是按的那一下寫的。
         page.wait_for_function("document.getElementById('check-state').dataset.kind !== 'pending'")
@@ -253,7 +254,7 @@ def test_the_bottom_calculate_button_pressed_from_the_wall_form_on_a_narrow_wind
         assert page.locator("#messages").inner_text() != "寬 Ly（公尺）：空著沒填"
         check.click()
         expect(page.locator("#messages")).to_have_text("寬 Ly（公尺）：空著沒填")
-        expect(page.locator("#wall-editor-x0")).to_contain_text("x 起點牆材料")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("x 起點牆材料")
         # 寬 Ly 空著，檢查照設計回 422：離開那一格的自動檢查一次、按的那一下一次；主控台每一條都要對上一次，頁面不准有錯。
         _assert_quiet_but_plan_refused(watched)
 
@@ -264,17 +265,18 @@ def test_a_rename_waits_while_the_pointer_is_down_and_a_cancelled_press_releases
     with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        expect(page.locator("#wall-editor-x0")).to_contain_text("前牆材料")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("前牆材料")
         # #1265 單元 3 起牆面表單只露選中那一面、收在第 2 段「換原本的牆」裡：先選地板、打開（換名還沒扣住，不影響下面考的）。
         reveal(page, "#wall-floor")
         held = _late_rename(page)
-        page.locator("#wall-floor").focus()
+        in_step(page, "#wall-floor").focus()
         _arrive(page, held)
         page.evaluate("() => document.dispatchEvent(new PointerEvent('pointerdown'))")
-        page.locator("#room-Lx").focus()
+        # 離開牆面表單、落到同一步（03 貼什麼）頁底那顆：房間尺寸 #1342 起在 01，換步要按頂列，那一下就是放開了。
+        page.locator("#calculate").focus()
         expect(page.locator("#wall-editor-x0")).to_contain_text("前牆材料")
         page.evaluate("() => document.dispatchEvent(new PointerEvent('pointercancel'))")
-        expect(page.locator("#wall-editor-x0")).to_contain_text("x 起點牆材料")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("x 起點牆材料")
         _assert_quiet_but_plan_refused(watched)
 
 
@@ -284,19 +286,19 @@ def test_a_late_rename_never_swaps_the_elevation_box_being_typed_in(tmp_path: Pa
     with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         room = cast(dict[str, float], page.evaluate("scheme.scene.room_m"))
         _drag(page, room["Ly"], room["Lz"], (0.3, 0.3), (1.3, 1.3))
         page.wait_for_function("() => zoneLimitsShown === zoneLimitsGeneration")
-        page.locator("#elevation [data-zone-id=z1] rect").click()
-        expect(page.locator("#elevation-width")).to_be_visible()
+        in_step(page, "#elevation [data-zone-id=z1] rect").click()
+        expect(in_step(page, "#elevation-width")).to_be_visible()
         # 換名改由喇叭搬到對面牆觸發（房間完整、立面圖照畫；清空寬會讓立面圖整個畫不出來，選取框那幾格也不在）。
         held: list[Route] = []
         page.route("**/api/input-preview", lambda route: held.append(route))
         with page.expect_request("**/api/input-preview"):
             page.evaluate("""room => { for (const box of document.querySelectorAll('#speakers input[id$="-x"]')) {
                 box.value = String(room.Lx - 1); box.dispatchEvent(new Event('input', {bubbles: true})); } }""", room)
-        depth = page.locator("#elevation-width")
+        depth = in_step(page, "#elevation-width")
         depth.focus()
         box = depth.element_handle()
         with page.expect_response("**/api/input-preview"):
@@ -304,9 +306,9 @@ def test_a_late_rename_never_swaps_the_elevation_box_being_typed_in(tmp_path: Pa
         page.unroute("**/api/input-preview")
         page.wait_for_function("() => wallNames.x0 === '後牆'")
         assert box.evaluate("node => node.isConnected && node === document.activeElement")
-        expect(page.locator("#elevation-wall-x0 .wall-name")).to_have_text("前牆")
-        page.locator("#room-Lx").focus()
-        expect(page.locator("#elevation-wall-x0 .wall-name")).to_have_text("後牆")
+        expect(in_step(page, "#elevation-wall-x0 .wall-name")).to_have_text("前牆")
+        in_step(page, "#room-Lx").focus()
+        expect(in_step(page, "#elevation-wall-x0 .wall-name")).to_have_text("後牆")
         _assert_quiet_but_plan_refused(watched)
 
 

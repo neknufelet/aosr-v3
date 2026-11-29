@@ -19,8 +19,8 @@ body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
 .input-main svg [stroke="#334b58"]{stroke:var(--soft)}
 .input-main svg [stroke="#167997"]{stroke:var(--c1)}
 .input-main svg [fill="#167997"]{fill:var(--c1)}
-.input-main svg [stroke="#db6b3a"]{stroke:var(--acc)}
-.input-main svg [fill="#db6b3a"]{fill:var(--acc)}
+.input-main svg [stroke="#db6b3a"]{stroke:var(--ink)}
+.input-main svg [fill="#db6b3a"]{fill:var(--ink)}
 .input-main svg [stroke="#697e6a"]{stroke:var(--fix)}
 .input-main svg [fill="#697e6a"]{fill:var(--fix)}
 .input-main svg [stroke="#b01b6a"]{stroke:var(--c4)}
@@ -473,3 +473,31 @@ body[data-input-start=loading] #boot-note{display:block}
 #empty-list-note{margin:0 0 1rem}
 #empty-results,#empty-archived{background:none;border:0;padding:0;color:var(--ink);font-size:.8125rem;text-decoration:underline;cursor:pointer}
 #empty-results[hidden],#empty-archived[hidden]{display:none}
+
+/* 01 房間／03 貼什麼分兩步（#1342 定稿，input_steps.js）：同一頁只露現在那一步。 */
+body[data-step="01"] #wall-section,body[data-step="01"] #input-footer{display:none}
+body[data-step="03"] #scheme-section{display:none}
+/* 01 房間：圖在左、右欄分組（房間／喇叭和座位／家具／更多），段名不再寫（頂列已亮「01 房間」）。 */
+#scheme-section>h2{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;margin:0;padding:0}
+#scheme-section .roomrow.app-cols{grid-template-columns:minmax(0,1fr) 420px}
+#scheme-section .app-cols>.app-center{grid-column:1}
+#scheme-section .app-cols>.app-left{grid-column:2;border-right:0;border-left:1px solid var(--line)}
+#scheme-section .room-plan>*{max-width:none}
+#scheme-section .plan-frame{grid-template-columns:minmax(0,1fr);grid-template-areas:"draw"}
+#scheme-section #plan-drawings svg{max-height:calc(100vh - 16rem)}
+#room-3d{display:block;width:100%;aspect-ratio:3/2;max-height:calc(100vh - 16rem);cursor:grab;touch-action:none}
+#room-3d:active{cursor:grabbing}
+.facts .group-title{font-size:.9375rem;font-weight:600;color:var(--ink);margin:.6rem 0 .15rem;padding-top:.6rem;border-top:1px solid var(--line)}
+.facts .group-title+.fact,.facts .group-title+.room-shape{border-top:0}
+.room-shape{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:.25rem 0 .4rem}
+.room-shape .button-link{padding:.35rem .8rem}
+#room-result[data-state=never]{display:none}
+/* 長寬高三格排一列：字在格子上面。 */
+#scheme-section .facts #room-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem;margin-top:.4rem}
+#scheme-section .facts #room-fields label{grid-area:auto;flex-direction:column;align-items:stretch;gap:.2rem;max-width:none;justify-self:stretch;white-space:nowrap}
+#scheme-section .facts #room-fields input{width:100%;max-width:none}
+/* 「確認，下一步」貼在右欄底：右欄比視窗高時照樣看得到。 */
+#step-next{position:sticky;bottom:0;z-index:1;display:flex;justify-content:flex-end;padding:.75rem 0;margin-top:.6rem;border-top:1px solid var(--line);background:var(--panel)}
+#scheme-section .fact{padding:.4rem 0}
+#step-next .button-link{padding:.6rem 1.2rem;font-size:.9375rem;font-weight:600}
+@media (max-width:900px){#scheme-section .roomrow.app-cols{grid-template-columns:minmax(0,1fr)}#scheme-section .app-cols>.app-left{grid-column:1;border-left:0}}

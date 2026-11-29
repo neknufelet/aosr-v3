@@ -6,6 +6,7 @@ from urllib.parse import quote, urlsplit
 
 from playwright.sync_api import Locator, Page, expect
 
+from tests.engine._input_step import in_step, show_step
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN
 
 
@@ -44,9 +45,12 @@ def wait_settled(page: Page) -> None:
     page.wait_for_function(SETTLED)
 
 
+
+
 def open_zone_page(page: Page) -> None:
-    """第 2 段右欄那一顆打開「這間房貼什麼」，等到平面圖看得到、頁面靜下來（見 SETTLED）才回來。"""
-    page.locator("#zone-page-open").click()
+    """換到 03 貼什麼，按牆上切區右欄那一顆打開「這間房貼什麼」，等到平面圖看得到、頁面靜下來（見 SETTLED）才回來。"""
+    show_step(page, "03")
+    in_step(page, "#zone-page-open").click()
     expect(page.locator("#zone-map")).to_be_visible()
     wait_settled(page)
 
@@ -196,7 +200,7 @@ def _unlocked(page: Page) -> None:
 
 def open_fold(page: Page, fold: str) -> None:
     """第 1 段右卡的摺疊（#1265：座標數字 coordinates-fold、進階 advanced-fold）：收著就點標題展開，開著不動。"""
-    details = page.locator(f"#{fold}")
+    details = in_step(page, f"#{fold}")
     if not details.evaluate("node => node.open"):
         _unlocked(page)
         details.locator("> summary").click()
@@ -206,7 +210,7 @@ def open_fold(page: Page, fold: str) -> None:
 def open_fact_editor(page: Page, button: str) -> None:
     """第 1 段右卡「改…」打開那件事唯一的編輯處（#1265：edit-speakers、edit-furniture、edit-original）。
     再按一次會收起，所以先看開了沒。"""
-    toggle = page.locator(f"#{button}")
+    toggle = in_step(page, f"#{button}")
     if toggle.get_attribute("aria-expanded") != "true":
         _unlocked(page)
         toggle.click()
@@ -216,14 +220,14 @@ def open_fact_editor(page: Page, button: str) -> None:
 def show_view(page: Page, view: str) -> None:
     """平面圖上方「看哪一張圖」切到那一張（#1265：plan-xy、plan-xz、zoom-xy、zoom-xz）；四張疊在同一格，一次露一張。"""
     _unlocked(page)
-    page.locator(f"#view-{view}").click()
-    expect(page.locator(f"#view-{view}")).to_have_attribute("aria-pressed", "true")
+    in_step(page, f"#view-{view}").click()
+    expect(in_step(page, f"#view-{view}")).to_have_attribute("aria-pressed", "true")
 
 
 def show_wall_form(page: Page, wall: str) -> None:
     """第 2 段某一面原本的牆（#1265 單元 3：牆面表單只露選中那一面，住在牆那一行「換原本的牆」打開的那一塊）：
     先點那一面的牆名鈕，再打開那一塊；已經選中、已經打開就不動。"""
-    tab = page.locator(f"#elevation-wall-{wall}")
+    tab = in_step(page, f"#elevation-wall-{wall}")
     if tab.get_attribute("aria-pressed") != "true":
         _unlocked(page)
         tab.click()
@@ -243,9 +247,9 @@ def back_to_wall(page: Page, wall: str | None) -> None:
     if wall is None:
         return
     tab = page.locator(f"#elevation-wall-{wall}")
-    if tab.get_attribute("aria-pressed") != "true":
+    if tab.get_attribute("aria-pressed") != "true":  # 已經是那一面就不動，也不換到 03（#1342）
         _unlocked(page)
-        tab.click()
+        in_step(page, f"#elevation-wall-{wall}").click()
         expect(tab).to_have_attribute("aria-pressed", "true")
 
 
@@ -266,7 +270,7 @@ _HOLDER_JS = """node => {
 def reveal(page: Page, selector: str) -> Locator:
     """收起來的格子（#1265 起第 1 段的座標、進階、家具、喇叭擺法、總厚度上限、原方案與另外三張圖，單元 3 起第 2 段
     每一面的牆面表單，都要先打開才點得到）：先打開它住的那一塊，回傳那一格；本來就露著的不動。"""
-    target = page.locator(selector)
+    target = in_step(page, selector)
     # 剛好碰上重畫（例如打開方案時座標格整排換新，app.js :: rows 的 replaceChildren）：抓到的是剛被換掉、已經不在頁面上的
     # 舊格子，往上找不到它住的那一塊，會誤當成本來就露著而不展開；等新的那一格出來再找（5c 第二趟整套時好時壞）。
     holder = cast(list[str] | None, target.first.evaluate(_HOLDER_JS))

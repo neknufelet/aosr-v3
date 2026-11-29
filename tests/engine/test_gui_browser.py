@@ -29,6 +29,7 @@ from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_m
 from tests.engine.test_scheme_pipeline import shared_control_result
 from tests.engine._modal_cases import runner as modal_test_runner
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
+from tests.engine._input_step import in_step
 
 RUN_ID = "c" * 32
 # 畫布上「有顏色」的點：紅綠藍三色最大減最小超過 60。軸線、格線、字是灰黑色，差值接近 0；
@@ -215,37 +216,37 @@ def test_editing_after_calculation_marks_result_stale(tmp_path: Path, browser: B
                                                       result: SchemeResult) -> None:
     with _serve(tmp_path, _copy_runner(tmp_path, result)) as base, _open(browser, f"{base}/") as watched:
         open_example_scheme(page := watched.page, base, tmp_path)
-        page.locator("#calculate").click()
-        page.locator("#result-link").wait_for(state="visible")
-        first = page.locator("#result-link").get_attribute("href")
+        in_step(page, "#calculate").click()
+        in_step(page, "#result-link").wait_for(state="visible")
+        first = in_step(page, "#result-link").get_attribute("href")
         assert first is not None
         # 算完的訊息講白話：不印結果檔的路徑、也不印 32 位計算代號，看結果交給旁邊的「查看結果頁」連結。
         finished = page.locator("#messages").inner_text()
         assert "算完了" in finished and "算好了 ▸ 看結果" in finished
         assert first.rsplit("/", 1)[1] not in finished and "/" not in finished and ".json" not in finished
-        assert page.locator("#result-stale").is_hidden()
+        assert in_step(page, "#result-stale").is_hidden()
         # 訊息叫人「按」查看結果頁，它就要長得像按鈕：跟結果清單的「查看」同一種樣子，沒有底線。
         open_results(page)
         page.locator("#results-list tr a").first.wait_for()
-        look = page.locator("#result-link").evaluate(BUTTON_LOOK_JS)
+        look = in_step(page, "#result-link").evaluate(BUTTON_LOOK_JS)
         assert look[5] == "none" and look == page.locator("#results-list tr a").first.evaluate(BUTTON_LOOK_JS)
         close_results(page)
         reveal(page, "#speaker-left-x").fill("1.7")
-        assert page.locator("#result-stale").is_visible()
-        assert page.locator("#result-link").get_attribute("href") == first
+        assert in_step(page, "#result-stale").is_visible()
+        assert in_step(page, "#result-link").get_attribute("href") == first
         open_save_as(page)
         page.locator("#save-as-id").fill("next")
         page.locator("#save-as").click()
         page.wait_for_function("() => document.querySelector('#save-id').value === 'next'")
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
         page.wait_for_function("old => document.querySelector('#result-link').getAttribute('href') !== old", arg=first)
-        assert page.locator("#result-stale").is_hidden()
+        assert in_step(page, "#result-stale").is_hidden()
         # 開舊方案時結果連結與舊結果標示一起藏：畫面上那份結果不一定是打開的這一份算的。
-        page.locator("#speaker-left-x").fill("1.8")
-        assert page.locator("#result-stale").is_visible()
+        in_step(page, "#speaker-left-x").fill("1.8")
+        assert in_step(page, "#result-stale").is_visible()
         open_scheme(page, "next")
         page.wait_for_function("() => document.querySelector('#result-link').hidden")
-        assert page.locator("#result-stale").is_hidden()
+        assert in_step(page, "#result-stale").is_hidden()
         _assert_quiet(watched)
 
 
@@ -256,22 +257,22 @@ def test_finished_run_is_not_attached_to_a_different_form(tmp_path: Path, browse
             _open(browser, f"{base}/") as watched:
         open_example_scheme(page := watched.page, base, tmp_path, "other")
         open_example_scheme(page, base, tmp_path)
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
         page.wait_for_function("() => !document.querySelector('#stop').disabled")
         page.goto(f"{base}/?scheme=other", wait_until="networkidle")
         page.wait_for_function("openedId === 'other' && !inputBusy")
         (tmp_path / "release").touch()
         page.wait_for_function("() => document.querySelector('#messages').textContent.includes('算完了')",
                                timeout=15_000)
-        assert page.locator("#result-link").is_hidden()
+        assert in_step(page, "#result-link").is_hidden()
         (tmp_path / "release").unlink()
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
         page.wait_for_function("() => !document.querySelector('#stop').disabled")
         reveal(page, "#speaker-left-x").fill("1.7")
         (tmp_path / "release").touch()
         page.wait_for_function("() => document.querySelector('#stop').disabled", timeout=15_000)
         assert "算完了" in page.locator("#messages").inner_text()
-        assert page.locator("#result-link").is_hidden()
+        assert in_step(page, "#result-link").is_hidden()
         _assert_quiet(watched)
 
 
@@ -281,10 +282,10 @@ def test_blocked_save_keeps_the_edited_mark(tmp_path: Path, browser: Browser,
     with _serve(tmp_path, _copy_runner(tmp_path, result, wait=True)) as base, \
             _open(browser, f"{base}/") as watched:
         open_example_scheme(page := watched.page, base, tmp_path)
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
         page.wait_for_function("() => document.querySelector('#run-state').textContent.includes('計算中')")
-        page.locator("#room-Lx").fill("5.5")
-        assert page.locator("#save").is_hidden() and page.locator("#calculate").is_hidden()
+        in_step(page, "#room-Lx").fill("5.5")
+        assert page.locator("#save").is_hidden() and in_step(page, "#calculate").is_hidden()
         assert "有改動還沒存：房間長度" in page.locator("#save-state").inner_text()
         assert page.evaluate("runEdited")
         open_save_as(page)
@@ -296,7 +297,7 @@ def test_blocked_save_keeps_the_edited_mark(tmp_path: Path, browser: Browser,
         (tmp_path / "release").touch()
         page.wait_for_function("() => document.querySelector('#messages').textContent.includes('算完了')",
                                timeout=15_000)
-        assert page.locator("#result-link").is_hidden()
+        assert in_step(page, "#result-link").is_hidden()
         _assert_quiet(watched)
 
 
@@ -311,13 +312,13 @@ def test_second_calculation_leaves_no_orphan_polling(tmp_path: Path, browser: Br
         document["scheme_id"] = second
         (tmp_path / "schemes" / f"{second}.json").write_text(json.dumps(document))
         first = page.locator("#save-id").input_value()
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
         page.wait_for_function("() => document.querySelector('#run-state').textContent.includes('計算中')")
         open_scheme(page, second)
         page.wait_for_function("name => openedId === name", arg=second)
         with page.expect_response(lambda response: response.url == f"{base}/api/runs"
                                   and response.request.method == "POST") as second_run:
-            page.locator("#calculate").click()
+            in_step(page, "#calculate").click()
         assert second_run.value.status == 200
         # 第二筆被查過兩次（至少一個輪詢間隔）才放行：太早放行時，按鈕處理函式自己那一次查詢就看到
         # 算完、順手清掉第一筆留下的計時器，「開算前沒停第一筆計時器」的錯會被蓋掉（#586 審查實測 8 次只抓到 1 次）。
@@ -327,9 +328,9 @@ def test_second_calculation_leaves_no_orphan_polling(tmp_path: Path, browser: Br
                 pass
         # #796：第一筆還在算，換到底下那一列；兩筆都算完後那一列拿掉。
         page.wait_for_function("() => !document.querySelector('#other-runs').hidden")
-        assert [text.startswith(f"另一筆：「{first}」") and "計算中" in text for text in page.locator("#other-runs li").all_inner_texts()] == [True]
+        assert [text.startswith(f"另一筆：「{first}」") and "計算中" in text for text in in_step(page, "#other-runs li").all_inner_texts()] == [True]
         (tmp_path / "release").touch()
-        page.locator("#result-link").wait_for(state="visible", timeout=15_000)
+        in_step(page, "#result-link").wait_for(state="visible", timeout=15_000)
         page.wait_for_function("() => document.querySelector('#other-runs').hidden", timeout=10_000)
         polled: list[str] = []
         page.on("request", lambda request: polled.append(request.url) if "/api/runs/" in request.url else None)
@@ -374,11 +375,11 @@ def test_label_table_failure_stays_on_screen(tmp_path: Path, browser: Browser) -
                 page.route("**/api/labels", broken)
                 open_example_scheme(page, base, tmp_path)
                 page.wait_for_function("() => document.querySelector('#messages').textContent === '檢查通過'")
-                notice = page.locator("#labels-notice")
+                notice = in_step(page, "#labels-notice")
                 shown = notice.inner_text()
                 assert notice.is_visible() and "中文名沒載到" in shown, shown
                 assert not re.search(r"[A-Za-z]", shown) and reason not in shown, shown
-                technical = page.locator("#labels-technical")
+                technical = in_step(page, "#labels-technical")
                 assert technical.is_hidden() and reason in (technical.text_content() or "")
                 if broken is not server_error:
                     # 瀏覽器的英文原文沒有丟掉，只是收進技術細節。
@@ -405,7 +406,7 @@ def test_problem_messages_name_the_form_field_in_chinese(tmp_path: Path, browser
         open_example_scheme(page := watched.page, base, tmp_path)
         reveal(page, "#plan-legend li").first.wait_for()
         reveal(page, "#use-scattering").check()
-        for scatter in page.locator("#scattering input").all():
+        for scatter in in_step(page, "#scattering input").all():
             scatter.fill("0.2")
 
         def shown_after_check(expected: str | re.Pattern[str]) -> str:
@@ -434,13 +435,13 @@ def test_problem_messages_name_the_form_field_in_chinese(tmp_path: Path, browser
         role = next(channel["role"] for channel in example["channel_group"]["channels"]
                     if channel["speaker_id"] == "left")
         # 喇叭跑出房間：檢查點名的是那支喇叭（路徑只寫整份方案），訊息列寫喇叭的中文名，不掛英文的「scheme：」。
-        page.locator("#speaker-left-x").fill("99")
+        in_step(page, "#speaker-left-x").fill("99")
         out = f"{labels['speakers'][role]}：座標超出房間"
         assert shown_after_check(re.compile("^" + re.escape(out))).startswith(out)
         # 喇叭跟主位同一點：檢查每一對各報一次，訊息列只一行、寫喇叭的中文名。
         primary = page.evaluate("() => scheme.receiver_set.points.find((point) => point.role === 'primary').position_m")
         for axis, value in zip("xyz", primary, strict=True):
-            page.locator(f"#speaker-left-{axis}").fill(str(value))
+            in_step(page, f"#speaker-left-{axis}").fill(str(value))
         same = f"{labels['speakers'][role]}：跟主位放在同一點"
         assert shown_after_check(re.compile("^" + re.escape(same))).split("\n") == [f"{labels['speakers'][role]}：跟主位放在同一點"
                                                     "（產品預設指向讓喇叭對準主位，兩者不能重合）"]
@@ -451,17 +452,17 @@ def test_problem_messages_name_the_form_field_in_chinese(tmp_path: Path, browser
 def test_open_saved_scheme_then_save_as_keeps_original(tmp_path: Path, browser: Browser) -> None:
     with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
         open_example_scheme(page := watched.page, base, tmp_path)
-        page.locator("#room-Lx").fill("5.5")
+        in_step(page, "#room-Lx").fill("5.5")
         open_save_as(page)
         page.locator("#save-as-id").fill("A")
         page.locator("#save-as").click()
         page.wait_for_function("() => document.querySelector('#save-id').value === 'A'")
         before = (tmp_path / "schemes" / "A.json").read_bytes()
-        page.locator("#room-Lx").fill("4.5")
+        in_step(page, "#room-Lx").fill("4.5")
         open_scheme(page, "A")
         page.wait_for_function("() => document.querySelector('#room-Lx').value === '5.5'")
         # 打開的那一份還沒有結果：改了按「儲存」要真的存進去，不是當成另存撞名。
-        page.locator("#room-Lx").fill("5.7")
+        in_step(page, "#room-Lx").fill("5.7")
         page.locator("#save").click()
         page.wait_for_function("() => document.querySelector('#messages').textContent === '方案已儲存'")
         assert (tmp_path / "schemes" / "A.json").read_bytes() != before
@@ -470,7 +471,7 @@ def test_open_saved_scheme_then_save_as_keeps_original(tmp_path: Path, browser: 
         page.locator("#save-as-id").fill("b")
         page.locator("#save-as").click()
         page.wait_for_function("() => document.querySelector('#save-id').value === 'b'")
-        page.locator("#room-Lx").fill("5.6")
+        in_step(page, "#room-Lx").fill("5.6")
         assert (tmp_path / "schemes" / "A.json").read_bytes() == before
         open_save_as(page)
         page.locator("#save-as").click()
@@ -529,14 +530,14 @@ def test_failed_run_says_failed_and_hangs_no_result_link(tmp_path: Path, browser
                       "sys.stderr.write('寫完才出錯\\n')\nsys.exit(3)\n")
     with _serve(tmp_path, (sys.executable, str(script))) as base, _open(browser, f"{base}/") as watched:
         open_example_scheme(page := watched.page, base, tmp_path)
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
         page.wait_for_function("() => document.querySelector('#run-state').textContent.includes('失敗')")
-        assert page.locator("#result-link").is_hidden()
+        assert in_step(page, "#result-link").is_hidden()
         assert "算完了" not in page.locator("#messages").inner_text()
-        assert page.locator("#stop").is_disabled()
-        assert page.locator("#run-log").is_visible()
+        assert in_step(page, "#stop").is_disabled()
+        assert in_step(page, "#run-log").is_visible()
         # 技術細節預設收起來，收起來時看不到字；讀原文用 text_content。
-        assert "寫完才出錯" in (page.locator("#run-log-text").text_content() or "")
+        assert "寫完才出錯" in (in_step(page, "#run-log-text").text_content() or "")
         _assert_quiet(watched)
 
 
@@ -545,20 +546,20 @@ def test_reload_recovers_running_job_and_stop(tmp_path: Path, browser: Browser) 
     script.write_text("import time\ntime.sleep(60)\n")
     with _serve(tmp_path, (sys.executable, str(script))) as base, _open(browser, f"{base}/") as watched:
         open_example_scheme(page := watched.page, base, tmp_path)
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
         page.wait_for_function("() => !document.querySelector('#stop').disabled")
         run_id = page.evaluate("() => runId")
         try:
             page.reload(wait_until="networkidle")
             page.wait_for_function("() => !document.querySelector('#stop').disabled")
-            assert "計算中" in page.locator("#run-state").inner_text()
-            page.locator("#stop").click()
+            assert "計算中" in in_step(page, "#run-state").inner_text()
+            in_step(page, "#stop").click()
             page.wait_for_function("() => document.querySelector('#run-state').textContent.includes('已停止')")
-            assert page.locator("#stop").is_disabled()
+            assert in_step(page, "#stop").is_disabled()
             # 已結束的不接回：重新整理後不再貼上一筆已停止的狀態（開頁那時一筆在算的都沒有）。
             page.reload(wait_until="networkidle")
-            assert page.locator("#run-state").inner_text() == ""
-            assert page.locator("#stop").is_disabled()
+            assert in_step(page, "#run-state").inner_text() == ""
+            assert in_step(page, "#stop").is_disabled()
             _assert_quiet(watched)
         finally:
             if page.request.get(f"{base}/api/runs/{run_id}").json()["status"] == "running":
@@ -619,7 +620,7 @@ def test_zoom_labels_legend_and_marker_detail(tmp_path: Path, browser: Browser) 
         scheme = page.request.get(f"{base}/api/example").json()["scheme"]
         expected = {f"speaker:{name}" for name in scheme["speakers"]} | {
             f"receiver:{point['receiver_id']}" for point in scheme["receiver_set"]["points"]}
-        shown = set(page.locator("#plan-legend li").evaluate_all("nodes => nodes.map(node => node.dataset.id)"))
+        shown = set(in_step(page, "#plan-legend li").evaluate_all("nodes => nodes.map(node => node.dataset.id)"))
         assert shown == expected
         plan = page.request.post(f"{base}/api/plan", data=scheme).json()
         for svg, name in (("#zoom-xy", "zoom_plan"), ("#zoom-xz", "zoom_side")):
@@ -631,10 +632,10 @@ def test_zoom_labels_legend_and_marker_detail(tmp_path: Path, browser: Browser) 
             listening = {point["key"] for point in plan["receivers"]
                          if point["role"] in {"primary", "surrounding"}}
             assert {key for keys, _ in drawn for key in keys} == listening
-        marker = page.locator("#zoom-xy g[data-keys]").first
+        marker = in_step(page, "#zoom-xy g[data-keys]").first
         detail = marker.locator("title").text_content()
         marker.locator("circle").click()
-        assert page.locator("#plan-detail").inner_text() == detail
+        assert in_step(page, "#plan-detail").inner_text() == detail
         _assert_quiet(watched)
 
 
@@ -642,9 +643,9 @@ def _click_until_detail_stays(page: Page) -> None:
     """點放大圖第一個圓點，直到明細有字、而且 300 毫秒後還在。改一格之後頁面還會照同一份圖再畫幾次
     （頂條、訊息列換行讓版面變了），每畫一次就清掉明細；負載重時那一下可能落在點完之後。"""
     for _ in range(10):
-        page.locator("#zoom-xy g[data-keys]").first.locator("circle").click()
+        in_step(page, "#zoom-xy g[data-keys]").first.locator("circle").click()
         page.wait_for_timeout(300)
-        if page.locator("#plan-detail").inner_text():
+        if in_step(page, "#plan-detail").inner_text():
             return
     raise AssertionError("點了十次圓點，明細都沒留住")
 
@@ -653,7 +654,7 @@ def test_plan_refresh_clears_stale_detail_and_legend(tmp_path: Path, browser: Br
     with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
         open_example_scheme(page := watched.page, base, tmp_path)
         reveal(page, "#zoom-xy g[data-keys]").first.locator("circle").click()
-        assert page.locator("#plan-detail").inner_text()
+        assert in_step(page, "#plan-detail").inner_text()
         reveal(page, "#receiver-front-x").fill("3.0")
         recheck(page)
         # 等到畫的是改完 x 的那一次（明細清空不夠：更早一次重畫也會清，之後這一次才落地、又把剛點出來的明細清掉）。
@@ -661,12 +662,12 @@ def test_plan_refresh_clears_stale_detail_and_legend(tmp_path: Path, browser: Br
           && (document.querySelector("#plan-legend li[data-id='receiver:front']")?.textContent ?? '').includes('x 3.00')""")
         # 失敗那一支也要清明細：先再點一次，讓明細有字，才考得到。
         _click_until_detail_stays(page)
-        page.locator("#room-Lx").fill("")
+        in_step(page, "#room-Lx").fill("")
         recheck(page)
         page.wait_for_function("() => document.querySelector('#messages').textContent.includes('空著沒填')")
         page.wait_for_function("() => !document.querySelector('#plan-legend li') && !document.querySelector('#plan-xy circle')")
-        assert not page.locator("#plan-legend li").all_inner_texts()
-        assert page.locator("#plan-detail").inner_text() == ""
+        assert not in_step(page, "#plan-legend li").all_inner_texts()
+        assert in_step(page, "#plan-detail").inner_text() == ""
         for svg in ("#plan-xy", "#plan-xz", "#zoom-xy", "#zoom-xz"):
             assert not page.locator(f"{svg} circle").evaluate_all("nodes => nodes.map(node => node.outerHTML)")
         # 長度清空時伺服器照設計回 422，瀏覽器會記一筆「載入失敗」，那是預期的；JS 自己不准拋錯。
@@ -686,7 +687,7 @@ def test_plan_collision_and_other_seat_draw_server_captions(tmp_path: Path,
         # 右喇叭搬到「左」那個周圍點上，兩個疊成一格（座標照範例現讀，不寫死）。
         left = page.evaluate("() => scheme.receiver_set.points.find(point => point.receiver_id === 'left').position_m")
         reveal(page, "#speaker-right-x").fill(str(left[0]))
-        page.locator("#speaker-right-y").fill(str(left[1]))
+        in_step(page, "#speaker-right-y").fill(str(left[1]))
         recheck(page)
         # 等到畫的是搬完喇叭、加了 seat2 的那一次（只等「圖例有東西」不夠：上一次的圖例早就有內容，負載重時會拿舊圖比對）。
         page.wait_for_function("""() => document.querySelector("#plan-legend li[data-id='receiver:seat2']")
@@ -694,7 +695,7 @@ def test_plan_collision_and_other_seat_draw_server_captions(tmp_path: Path,
         scheme = page.evaluate("() => collect()")
         plan = page.request.post(f"{base}/api/plan", data=scheme).json()
         keys = {item["key"] for item in plan["speakers"] + plan["receivers"]}
-        assert set(page.locator("#plan-legend li").evaluate_all(
+        assert set(in_step(page, "#plan-legend li").evaluate_all(
             "nodes => nodes.map(node => node.dataset.id)")) == keys
         for svg, name in (("#plan-xy", "plan"), ("#plan-xz", "side")):
             drawn = page.locator(f"{svg} g[data-keys]").evaluate_all(
@@ -703,7 +704,7 @@ def test_plan_collision_and_other_seat_draw_server_captions(tmp_path: Path,
                       if item["drawn"]]
             assert sorted(drawn) == sorted(server)
             assert any("receiver:seat2" in group and caption == "" for group, caption in drawn)
-        collision = page.locator("#plan-xy g[data-keys*='speaker:right']")
+        collision = in_step(page, "#plan-xy g[data-keys*='speaker:right']")
         assert "receiver:left" in (collision.get_attribute("data-keys") or "")
         assert collision.locator("text").text_content() == "R"
         for svg in ("#zoom-xy", "#zoom-xz"):
@@ -763,11 +764,11 @@ def test_result_page_waits_while_the_run_is_still_computing(
         try:
             page.route(f"{base}/api/results/{RUN_ID}", still_running)
             page.goto(f"{base}/results/{RUN_ID}")
-            expect(page.locator("#run-notice")).to_have_text(waiting["waiting_text"])
+            expect(in_step(page, "#run-notice")).to_have_text(waiting["waiting_text"])
             assert page.locator("#rejection").is_hidden() and page.locator("#content").is_hidden()
             _save(tmp_path, result)
             page.locator("#content").wait_for(state="visible", timeout=15_000)
-            assert page.locator("#run-notice").is_hidden() and page.locator("#rejection").is_hidden()
+            assert in_step(page, "#run-notice").is_hidden() and page.locator("#rejection").is_hidden()
             assert len(asked) >= 2
         finally:
             page.close()
@@ -792,9 +793,9 @@ def test_result_page_stops_waiting_when_a_reload_fails(tmp_path: Path, browser: 
         try:
             page.route(f"{base}/api/results/{RUN_ID}", then_offline)
             page.goto(f"{base}/results/{RUN_ID}")
-            expect(page.locator("#run-notice")).to_have_text(waiting["waiting_text"])
+            expect(in_step(page, "#run-notice")).to_have_text(waiting["waiting_text"])
             page.locator("#rejection").wait_for(state="visible", timeout=15_000)
-            assert page.locator("#run-notice").is_hidden() and page.locator("#content").is_hidden()
+            assert in_step(page, "#run-notice").is_hidden() and page.locator("#content").is_hidden()
         finally:
             page.close()
 
@@ -897,7 +898,7 @@ def test_results_page_draws_lines_for_every_speaker(tmp_path: Path, browser: Bro
     with _serve(tmp_path) as base, _open(browser, f"{base}/results/{RUN_ID}") as watched:
         page = watched.page
         _wait_for_lines(page)
-        speakers = page.locator("#speaker-buttons button")
+        speakers = in_step(page, "#speaker-buttons button")
         assert speakers.all_inner_texts(), "沒有可切換的喇叭"
         for index, name in enumerate(speakers.all_inner_texts()):
             speakers.nth(index).click()
