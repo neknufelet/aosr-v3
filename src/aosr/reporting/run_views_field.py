@@ -19,6 +19,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
+from scipy.sparse import vstack as sparse_vstack
 
 from aosr import runtime
 from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SEED
@@ -39,6 +40,7 @@ SURFACE_SPACING_M = 0.25
 MAX_SIDE_POINTS = 64
 # 網格邊界上的點往房內縮 0.1 毫米：差這一點聲壓看不出來，但點一定落在某個四面體裡。
 INSET_M = 1e-4
+PROBE_BATCH_POINTS = 128
 FloatArray = NDArray[np.float64]
 
 
@@ -133,8 +135,14 @@ class FieldSolve:
 
 
 def _probe_matrix(operators: P2Operators, points: FloatArray) -> csr_matrix[np.float64]:
-    """所有取樣點一次找元素、組成一張 (點數 × 自由度) 的取值矩陣。"""
-    return csr_matrix(operators.basis.probes(np.ascontiguousarray(points.T)))
+    """取樣點分批找元素、疊成一張 (點數 × 自由度) 的取值矩陣。
+
+    一次全丟給 ``basis.probes``，找元素的暫存陣列跟「點數 × 元素數」一起長：6 × 4 × 3 m 的房間約四千點，
+    單一暫存就要 1.7 GiB，比主求解還吃記憶體。每點各自找元素，分批疊起來的矩陣跟一次做的一樣。
+    """
+    blocks = [csr_matrix(operators.basis.probes(np.ascontiguousarray(points[start:start + PROBE_BATCH_POINTS].T)))
+              for start in range(0, len(points), PROBE_BATCH_POINTS)]
+    return csr_matrix(sparse_vstack(blocks, format="csr"))
 
 
 def solve_fem_with_field(inputs: FemInputs, planes: tuple[FieldPlane, ...]) -> FieldSolve:

@@ -70,12 +70,13 @@ class ZoneResultDeps:
 
 @dataclass(frozen=True)
 class BaselineDeps:
-    """推原牆基準、找同一份內容的基準計算要用的那幾樣（:class:`ZoneResultDeps` 的前四格）。"""
+    """推原牆基準、找同一份內容的基準計算要用的那幾樣（:class:`ZoneResultDeps` 的前五格）。"""
 
     data_dir: Path
     jobs: JobManager
     capabilities: CapabilityTable
     directivity: DirectivityDefaults
+    physics_identity: str
 
 
 class ZoneResultView(BaseModel):
@@ -288,14 +289,45 @@ def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: 
     if not baseline.changed:
         return None
     with deps.jobs._lock:
-        latest = _latest_run(deps, baseline.scheme.scheme_id)
-        if latest is not None and latest.get("status") in ("running", "done"):
+        if _usable_run_exists(deps, baseline):
             return None
         fields: dict[str, object] = {"display_label": f"原牆基準（{baseline.scheme.scheme_id}）",
                                      "zone_baseline_for": design_run_id}
         started = deps.jobs.start_snapshot(baseline.scheme.model_dump_json(), baseline.scheme.scheme_id,
                                            job_fields=fields)
         return str(started["run_id"])
+
+
+def _usable_run_exists(deps: BaselineDeps, baseline: Baseline) -> bool:
+    """同一份內容的基準計算裡，有沒有一筆還在算、或算好而且結果頁拿得來比（讀得出、方案逐欄相同、同一版物理）。
+
+    看全部同內容的紀錄，不只最新一筆：較晚開的那筆失敗了，較早那筆還在算或已算好也算數。紀錄壞了（讀不出、缺欄位）
+    就當沒有那一筆。
+    """
+    for path in (deps.jobs.data_dir / "runs").glob("*.json"):
+        if len(path.stem) != RUN_ID_LENGTH:
+            continue
+        try:
+            state = deps.jobs.read_state(path.stem)
+            if not same_content(state, baseline.scheme.scheme_id):
+                continue
+            state = deps.jobs.get(path.stem)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if state.get("status") == "running":
+            return True
+        if state.get("status") == "done" and _usable_result(deps, path.stem, baseline):
+            return True
+    return False
+
+
+def _usable_result(deps: BaselineDeps, run_id: str, baseline: Baseline) -> bool:
+    try:
+        result = SchemeResult.model_validate_json((deps.data_dir / "results" / f"{run_id}.json").read_bytes())
+    except (ValueError, OSError):
+        return False
+    return (result.physics_identity == deps.physics_identity
+            and result.scheme.model_copy(update={"scheme_id": baseline.scheme.scheme_id}) == baseline.scheme)
 
 
 def lock_refusal(view: ZoneResultView, latest: dict[str, object] | None) -> dict[str, object] | None:
