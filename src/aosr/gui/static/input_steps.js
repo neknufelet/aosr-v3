@@ -16,14 +16,16 @@ function markTop(step) {
     if (mine) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
 }
-function showInputStep(step) {
+// 換到那一步：網址照著改（01 不寫 step，也拿掉 ?zones=，不然重新整理又打開「這間房貼什麼」）；
+// 01 藏著的時候畫的平面圖量不到寬度，回到 01 照同一份再畫一次（app.js 的 drawShownPlan）。
+function showInputStep(step, {push = false} = {}) {
   if (!STEPS.includes(step)) return;
   document.body.dataset.step = step;
   const url = new URL(location.href);
-  if (step === "01") url.searchParams.delete("step"); else url.searchParams.set("step", step);
-  history.replaceState(history.state, "", url);
+  if (step === "01") { url.searchParams.delete("step"); url.searchParams.delete("zones"); } else url.searchParams.set("step", step);
+  if (url.href !== location.href) history[push ? "pushState" : "replaceState"](push ? null : history.state, "", url);
   markTop(step);
-  if (step === "01") window.drawRoom3d?.();
+  if (step === "01") { window.drawShownPlan?.(); window.drawRoom3d?.(); }
 }
 window.showInputStep = showInputStep;
 window.addEventListener("DOMContentLoaded", () => {
@@ -38,8 +40,24 @@ window.addEventListener("DOMContentLoaded", () => {
     if (url.pathname !== "/") return;
     event.preventDefault();
     event.stopPropagation();
-    showInputStep(url.searchParams.get("step") || "01");
+    // 「這間房貼什麼」那一頁開著時整個輸入頁藏著：照它自己的「回房間方案輸入」關掉再換。
+    if (document.body.classList.contains("zone-page-open")) document.getElementById("zone-page-close")?.click();
+    showInputStep(url.searchParams.get("step") || "01", {push: true});
     window.scrollTo({top: 0});
   }, true);
+  // 視窗改大小：平面圖的字照新寬度再畫一次（字量的是畫面上的寬，plan.js）。
+  let resized = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(resized);
+    resized = setTimeout(() => { if (document.body.dataset.step === "01") window.drawShownPlan?.(); }, 150);
+  });
+  // 瀏覽器上一頁／下一頁：畫面跟著網址那一步。
+  window.addEventListener("popstate", () => {
+    const step = stepFromUrl();
+    if (step === document.body.dataset.step) return;
+    document.body.dataset.step = step;
+    markTop(step);
+    if (step === "01") { window.drawShownPlan?.(); window.drawRoom3d?.(); }
+  });
 });
 })();

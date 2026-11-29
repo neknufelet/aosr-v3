@@ -14,33 +14,42 @@ function rotate([x, y, z]) {
   return [x1, y1 * Math.sin(pitch) + z * Math.cos(pitch)];
 }
 // 一支喇叭的箱體：中心在聲學中心正下方、前面板朝主位；回傳 12 條邊與腳架／桌面線。
+// 水平方向：from 指向 to；兩點水平重合時退回朝 +x（從前牆 x0 往房間裡），不讓箱體或椅子縮成一條線。
+function heading(from, to) {
+  const dx = to[0] - from[0], dy = to[1] - from[1], n = Math.hypot(dx, dy);
+  return n > 1e-6 ? [dx / n, dy / n] : [1, 0];
+}
+// 箱底多高：落地喇叭貼地（同側面圖）；其他照聲學中心往下量（沒寫就是箱高一半，同引擎的預設）。
+function cabinetBottom(at, setup) {
+  const cab = setup?.cabinet || BOOKSHELF;
+  return setup?.mount === "floor" ? 0 : at[2] - (cab.acoustic_center_above_bottom_m ?? cab.height_m / 2);
+}
 function speakerLines(at, toward, setup) {
   const cab = setup?.cabinet || BOOKSHELF;
   const mount = setup?.mount || "stand";
-  const dx = toward[0] - at[0], dy = toward[1] - at[1], n = Math.hypot(dx, dy) || 1;
-  const front = [dx / n, dy / n], side = [-front[1], front[0]];
-  const bottom = at[2] - cab.acoustic_center_above_bottom_m, top = bottom + cab.height_m;
+  const front = heading(at, toward), side = [-front[1], front[0]];
+  const bottom = cabinetBottom(at, setup), top = bottom + cab.height_m;
   const p = (f, s, z) => [at[0] + front[0] * f + side[0] * s, at[1] + front[1] * f + side[1] * s, z];
-  const w = cab.width_m / 2, d = cab.depth_m;
-  const ring = (z) => [p(0, -w, z), p(0, w, z), p(-d, w, z), p(-d, -w, z)];
+  // 前面板在聲學中心前面「聲學中心離前面板」那麼多。
+  const w = cab.width_m / 2, d = cab.depth_m, ahead = cab.acoustic_center_behind_front_m ?? 0;
+  const ring = (z) => [p(ahead, -w, z), p(ahead, w, z), p(ahead - d, w, z), p(ahead - d, -w, z)];
   const low = ring(bottom), high = ring(top), lines = [];
   for (let i = 0; i < 4; i++) lines.push([low[i], low[(i + 1) % 4]], [high[i], high[(i + 1) % 4]], [low[i], high[i]]);
-  const foot = [at[0] - front[0] * d / 2, at[1] - front[1] * d / 2];
+  const foot = [at[0] + front[0] * (ahead - d / 2), at[1] + front[1] * (ahead - d / 2)];
   if (mount === "stand" && bottom > 0.02) {
     // 腳架：一根立柱到地、底盤跟著喇叭轉（老闆 11-30：底盤不跟著轉看了痛苦）。
     lines.push([[foot[0], foot[1], bottom], [foot[0], foot[1], 0]]);
-    const b = 0.14, base = [p(-d / 2 - b, -b, 0), p(-d / 2 + b, -b, 0), p(-d / 2 + b, b, 0), p(-d / 2 - b, b, 0)];
+    const c = ahead - d / 2, b = 0.14, base = [p(c - b, -b, 0), p(c + b, -b, 0), p(c + b, b, 0), p(c - b, b, 0)];
     for (let i = 0; i < 4; i++) lines.push([base[i], base[(i + 1) % 4]]);
   } else if (mount === "desk") {
-    const z = Math.max(bottom, 0), t = [p(0.15, -0.35, z), p(0.15, 0.35, z), p(-d - 0.2, 0.35, z), p(-d - 0.2, -0.35, z)];
+    const z = Math.max(bottom, 0), t = [p(ahead + 0.15, -0.35, z), p(ahead + 0.15, 0.35, z), p(ahead - d - 0.2, 0.35, z), p(ahead - d - 0.2, -0.35, z)];
     for (let i = 0; i < 4; i++) lines.push([t[i], t[(i + 1) % 4]], [t[i], [t[i][0], t[i][1], 0]]);
   }
   return lines;
 }
 // 椅子：座面 0.45 m 高、椅背朝後（離喇叭遠的那一邊），四支腳；耳朵在主位那一點。
 function chairLines(at, from) {
-  const dx = at[0] - from[0], dy = at[1] - from[1], n = Math.hypot(dx, dy) || 1;
-  const back = [dx / n, dy / n], side = [-back[1], back[0]];
+  const back = heading(from, at), side = [-back[1], back[0]];
   const p = (b, s, z) => [at[0] + back[0] * b + side[0] * s, at[1] + back[1] * b + side[1] * s, z];
   const s = 0.24, seat = 0.45, top = Math.min(at[2] - 0.05, 1.0), lines = [];
   const ring = [p(-s, -s, seat), p(-s, s, seat), p(s, s, seat), p(s, -s, seat)];
@@ -89,17 +98,24 @@ function drawRoom3d() {
   // 牆名寫在每一面的中間，被擋在後面的那兩面才寫（看得到裡面的那幾面）。
   g.font = "12px " + css("--sans", "sans-serif"); g.fillStyle = soft; g.textAlign = "center";
   const label = (text, point) => { const [x, y] = at(point); g.fillText(text, x, y); };
-  label("前牆", [0, Ly / 2, Lz * 0.85]); label("地板", [Lx * 0.9, Ly / 2, 0]);
+  // 前牆照伺服器排的牆名（app.js 的 wallNames，喇叭靠的那面）；排不出來就不寫。
+  const frontWall = typeof wallNames === "undefined" ? null : Object.keys(wallNames).find(key => wallNames[key] === "前牆");
+  const wallMiddle = {x0: [0, Ly / 2], xL: [Lx, Ly / 2], y0: [Lx / 2, 0], yL: [Lx / 2, Ly]}[frontWall];
+  if (wallMiddle) label("前牆", [...wallMiddle, Lz * 0.85]);
+  label("地板", [Lx * 0.9, Ly / 2, 0]);
   const primary = scheme.receiver_set?.points?.find(point => point.role === "primary");
   const seat = primary ? primary.position_m : [Lx * 0.55, Ly / 2, 1.2];
   const setup = scheme.speaker_setup;
-  for (const [id, speaker] of Object.entries(scheme.speakers || {})) {
+  const placed = Object.entries(scheme.speakers || {}).filter(([, speaker]) =>
+    speaker && [speaker.x, speaker.y, speaker.z].every(Number.isFinite));  // 格子空著的那一支先不畫，不當成 0
+  for (const [id, speaker] of placed) {
     const where = [speaker.x, speaker.y, speaker.z];
     stroke(speakerLines(where, seat, setup), ink, 1.2);
-    const [x, y] = at([speaker.x, speaker.y, speaker.z - (setup?.cabinet || BOOKSHELF).acoustic_center_above_bottom_m + (setup?.cabinet || BOOKSHELF).height_m + 0.12]);
-    g.fillStyle = ink; g.fillText(id === "left" ? "左" : id === "right" ? "右" : id, x, y);
+    const [x, y] = at([speaker.x, speaker.y, cabinetBottom(where, setup) + (setup?.cabinet || BOOKSHELF).height_m + 0.12]);
+    const role = scheme.channel_group?.channels?.find(channel => channel.speaker_id === id)?.role;  // 左右照聲道，不照代號
+    g.fillStyle = ink; g.fillText(role === "left" ? "左" : role === "right" ? "右" : id, x, y);
   }
-  const middle = Object.values(scheme.speakers || {});
+  const middle = placed.map(([, speaker]) => speaker);
   const from = middle.length ? [middle.reduce((s, p) => s + p.x, 0) / middle.length, middle.reduce((s, p) => s + p.y, 0) / middle.length] : [0, Ly / 2];
   stroke(chairLines(seat, from), ink, 1.2);
   const [ex, ey] = at(seat);
@@ -110,14 +126,18 @@ function drawRoom3d() {
 window.addEventListener("DOMContentLoaded", () => {
   const canvas = byId("room-3d");
   if (!canvas) return;
-  canvas.addEventListener("pointerdown", event => { drag = [event.clientX, event.clientY, yaw, pitch]; canvas.setPointerCapture(event.pointerId); });
+  // 只認按下去的那一根手指（第二根碰一下放開不中斷轉動）。
+  canvas.addEventListener("pointerdown", event => {
+    if (drag) return;
+    drag = [event.clientX, event.clientY, yaw, pitch, event.pointerId]; canvas.setPointerCapture(event.pointerId);
+  });
   canvas.addEventListener("pointermove", event => {
-    if (!drag) return;
+    if (!drag || event.pointerId !== drag[4]) return;
     yaw = drag[2] + (event.clientX - drag[0]) * 0.01;
     pitch = Math.max(0.05, Math.min(1.45, drag[3] + (event.clientY - drag[1]) * 0.01));
     drawRoom3d();
   });
-  const stop = () => { drag = null; };
+  const stop = event => { if (drag && event.pointerId === drag[4]) drag = null; };
   canvas.addEventListener("pointerup", stop);
   canvas.addEventListener("pointercancel", stop);
   window.addEventListener("resize", drawRoom3d);
