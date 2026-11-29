@@ -47,7 +47,7 @@ from aosr.gui.search_best import BestCache, build_best_view
 from aosr.gui.home_view import home_routes
 from aosr.gui.room_model import RoomModels, room_model_routes
 from aosr.gui.room_model_high import RoomModelHigh, room_model_high_routes
-from aosr.gui.labels import label_tables
+from aosr.gui.labels import RESULT_WAITING_TEXT, label_tables
 from aosr.gui.material_curves import material_curve_routes, range_check
 from aosr.gui.material_editor import material_routes
 from aosr.gui.params_view import params_routes
@@ -746,7 +746,13 @@ class GuiHandlers:
             return _rejected_response(exc, f"/api/results/{run_id}/rerun",
                                       old_format=await run_in_threadpool(_older_result_format, path),
                                       run_fields=run_fields)
-        except (FileNotFoundError, OSError) as exc:
+        except FileNotFoundError as exc:
+            # 還在算的那一筆結果檔還沒寫出來：帶計算狀態與一句「還在算」，結果頁照這句等、不當成讀取失敗。
+            # 停止或失敗的那幾句講的是「結果檔寫出來了、留著供診斷」，檔案不在時不帶，照舊只回找不到。
+            if run_fields.get("run_status") != "running":
+                return _bad(exc, 404)
+            return JSONResponse({"error": str(exc), **run_fields, "waiting_text": RESULT_WAITING_TEXT}, status_code=404)
+        except OSError as exc:
             return _bad(exc, 404)
 
     async def result_modal(self, request: Request) -> Response:

@@ -5,6 +5,10 @@ let selectedRole;
 let selectedPair;
 let plot;
 const resultId = location.pathname.split("/").pop();
+// 結果還在算時多久再讀一次；等超過上限就不再等（計算其實死了、紀錄卻還停在計算中時，不讓頁面永遠說還在算）。
+const WAITING_POLL_MS = 3000;
+const WAITING_LIMIT_MS = 60 * 60 * 1000;
+const waitingSince = Date.now();
 
 function label(code) { return view.labels[code] || "尚無中文標籤"; }
 // 喇叭、座位的顯示名由伺服器照顯示名稱表給；表上沒有的伺服器已填原代號。
@@ -340,8 +344,11 @@ async function load() {
     response = await fetch(`/api/results/${resultId}`);
     data = await response.json();
   } finally { $("loading").hidden = true; }
-  $("run-notice").hidden = !data.run_notice;
-  $("run-notice").textContent = data.run_notice || "";
+  // 一般計算還在跑、結果檔還沒寫出來：只說還在算，隔幾秒再讀，寫出來就照常畫（不是讀取失敗）。
+  const waiting = !response.ok && data.waiting_text && Date.now() - waitingSince < WAITING_LIMIT_MS;
+  $("run-notice").hidden = !(waiting || data.run_notice);
+  $("run-notice").textContent = waiting ? data.waiting_text : (data.run_notice || "");
+  if (waiting) { window.setTimeout(() => load().catch(showLoadError), WAITING_POLL_MS); return; }
   if (!response.ok) { showRejection(response, data); return; }
   if (data.scheme_id) $("back-to-input").href = `/?scheme=${encodeURIComponent(data.scheme_id)}`;
   view = data; $("content").hidden = false;
@@ -370,7 +377,9 @@ async function load() {
   loadModalDiagnosis(resultId);
   loadZoneResult(resultId);
 }
-window.addEventListener("DOMContentLoaded", () => load().catch((error) => {
+function showLoadError(error) {
   $("loading").hidden = true;
+  $("run-notice").hidden = true;
   $("rejection").hidden = false; $("reject-reason").textContent = String(error);
-}));
+}
+window.addEventListener("DOMContentLoaded", () => load().catch(showLoadError));

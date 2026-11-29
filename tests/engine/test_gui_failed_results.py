@@ -14,7 +14,7 @@ from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.jobs import JobManager
-from aosr.gui.labels import RESULT_RUN_LABELS, RUN_EXIT_TEXT
+from aosr.gui.labels import RESULT_RUN_LABELS, RESULT_WAITING_TEXT, RUN_EXIT_TEXT
 from aosr.reporting.result import SchemeResult, save_result
 from tests.engine._gui_cache import gui_startup_identity_memo
 from tests.engine.test_gui_compare_routes import pair
@@ -438,3 +438,26 @@ def test_dead_run_with_missing_stderr_settles_after_restart(
         assert recorded["status"] == expected
         if result_written:
             assert _row(client, run_id)["run_status"] == expected
+
+
+def test_result_still_being_computed_answers_waiting_not_a_bare_404(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """結果檔還沒寫出來的那一筆：404 帶計算中與一句「還在算」，結果頁照這句等（2026-11-29 老闆看到「伺服器回應 404」）。"""
+    a, _ = pair
+    runner = _runner(tmp_path, {a.scheme.scheme_id: (a, 0, True)})
+    with _client(tmp_path, runner) as client:
+        waiting = _start(client, a)
+        try:
+            _wait_file(_path(tmp_path, "results", waiting))
+            # 真的計算要做完才寫結果檔；替身一開跑就寫了，拿掉它回到「還在算、還沒有檔」那一刻。
+            _path(tmp_path, "results", waiting).unlink()
+            response = client.get(f"/api/results/{waiting}")
+            assert response.status_code == 404
+            body = response.json()
+            assert body["run_status"] == "running" and body["waiting_text"] == RESULT_WAITING_TEXT
+        finally:
+            client.post(f"/api/runs/{waiting}/stop", json={})
+        _wait_state(client, waiting, "stopped")
+        # 停止那一句講「結果檔寫出來了、留著供診斷」，檔案根本沒寫出來時不帶（審查第 2 點），照舊只回找不到。
+        stopped = client.get(f"/api/results/{waiting}")
+        assert stopped.status_code == 404 and set(stopped.json()) == {"error"}
