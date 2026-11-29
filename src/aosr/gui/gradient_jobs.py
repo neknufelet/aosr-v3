@@ -72,6 +72,7 @@ from aosr.gui.zone_design import NAME, DesignSettings, read_design
 from aosr.gui import reference_only
 from aosr.gui.zone_result import baseline_warning
 from aosr.gui.zone_limits import DepthTargets
+from aosr.gui.zone_map import zone_map
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, fixed_surface, load_user_library
 from aosr.materials.search_library import (
     MaterialsRefused, SearchMaterials, fixed_candidates, refuse_fixed_as_family, refuse_tunable_layers, refuse_zone_wall, user_fixed_entries,
@@ -608,6 +609,11 @@ class GradientJobs:
                 # 開跑之前先講結果頁會把哪些區當成沒動（#1128）：要指原方案就在跑幾個小時之前指。
                 "baseline_warning": baseline_warning(scheme, design, rigid=request.mount == MOUNT_RIGID,
                                                      library=(*builtin_entries(), *entries)),
+                # 原本的房間指了哪一份（挑材料頁左欄那一行；沒指是 None）。
+                "original_scheme_id": design.original_scheme_id if design is not None else None,
+                # 房間圖（跟「這間房貼什麼」同一套號碼，取代代號表；老闆 11-29）。
+                "zone_map": zone_map(scheme, design, plan, (*builtin_entries(), *entries),
+                                     frozenset(entry.id for entry in builtin_entries()), labels),
                 "surrogate": {"found": not missing and refused is None, "slot": str(path.parent), "missing": missing,
                               "message": "要先建替身" if missing else refused},
                 "defaults": {"max_steps": settings.descent.max_steps, "family": settings.family[0].id,

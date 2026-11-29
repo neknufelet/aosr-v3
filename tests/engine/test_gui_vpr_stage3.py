@@ -33,18 +33,21 @@ FAMILY = SETTINGS.family[0].id
 # 第三階段的合分是六類加起來的（src/aosr/scoring/six_category_jax.py::category_totals），30～300 只是低頻頻響那一類的範圍（#1235）。
 STAGE_THREE = ("有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：第三階段的合分是六類加起來的，"
                "其中「低頻頻響」那一類算 30～300 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。")
+SHORT = "有 VPR：這一跑的分數只能參考"
 RESULT = ("有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：300 Hz 以下的數字只能參考；"
           "下表標了「含 300 Hz 以下」的幾列都受影響。")
 # 改善表預期被標的五類（寫死成列上印的名字，不拿規則跟自己比）；低頻拖尾不計分、空間感尚未評估、反射與回聲下界剛好等於界線。
 MARKED_ROWS = ["音色平衡", "聆聽區穩定性", "低頻頻響", "殘響", "聲道匹配"]
-# 主線（82d76a9f）兩個回覆的每一個鍵。
-PREVIEW_KEYS = {"plan", "arguments", "labels", "wall_names", "fixed_depths", "baseline_warning", "surrogate", "defaults", "busy"}
+# 兩個回覆的每一個鍵（預覽多了房間圖與原方案那兩格，老闆 11-29）。
+PREVIEW_KEYS = {"plan", "arguments", "labels", "wall_names", "fixed_depths", "baseline_warning", "surrogate", "defaults", "busy",
+                "original_scheme_id", "zone_map"}
 DETAIL_KEYS = {"job_id", "state", "max_steps", "descent_steps", "notes", "failures", "baseline_warning", "template_tries",
                "template_names_note", "adopted"}
 
 
 def _block(walls: str) -> Doc:
-    return {"sentence": walls + STAGE_THREE, "why_label": "為什麼", "why": WHY}
+    """畫面上只留結論一句（老闆 11-29「這麼多字要幹嘛」）；推理整段在「為什麼」裡、接在原因前面。"""
+    return {"sentence": walls + SHORT, "why_label": "為什麼", "why": walls + STAGE_THREE + WHY}
 
 
 def _put(data_dir: Path, wall: str, zone_id: str, material: Doc, name: str = NAME) -> None:
@@ -226,12 +229,12 @@ def test_the_sentence_changes_when_the_stage_three_range_reaches_above_the_band(
     head = "後牆有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：第三階段的合分是六類加起來的，"
     wider = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[40.0, 300.5]", section="[[stage_one]]")
     assert reference_only.stage_three_block(["後牆"], wider, PURPOSE) == {
-        "sentence": head + "其中「低頻頻響」那一類算 40～300.5 Hz，有一段在 300 Hz 以下，所以這一跑的數字都只能參考。",
-        "why_label": "為什麼", "why": WHY}
+        "sentence": "後牆" + SHORT, "why_label": "為什麼",
+        "why": head + "其中「低頻頻響」那一類算 40～300.5 Hz，有一段在 300 Hz 以下，所以這一跑的數字都只能參考。" + WHY}
     lower = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[40.0, 250.0]", section="[[stage_one]]")
     block = reference_only.stage_three_block(["後牆"], lower, PURPOSE)
-    assert block is not None and block["sentence"] == (
-        head + "其中「低頻頻響」那一類算 40～250 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。")
+    assert block is not None and block["why"] == (
+        head + "其中「低頻頻響」那一類算 40～250 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。" + WHY)
     above = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[300.0, 400.0]", section="[[stage_one]]")
     with pytest.raises(ValueError, match="沒有一段在 300 Hz 以下"):
         reference_only.stage_three_block(["後牆"], above, PURPOSE)

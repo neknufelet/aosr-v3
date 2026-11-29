@@ -13,18 +13,8 @@ const lastMirror = new WeakMap();  // 草稿失效時，照同一份方案上一
 const centredMessage = "已置中。要補上既有的框，請在原牆選取那一塊，按「補畫另一邊」。";
 let bannerOwner = null;  // 說明條是哪一份方案上講的；換方案或對稱關掉就清（#1274）
 let elevationDrawing = false;  // 正在拖框：限制判決回來先不重畫（#1111），放開滑鼠才畫
-// 站在房間裡看那一面：畫面往右、往上各是方案的哪一軸（反了就鏡像），四邊標的是隔壁哪一面。
-// 四面牆：往上是 z；x 起點牆面向 -x、右手邊是 +y；x 終點牆面向 +x、右手邊是 -y（鏡像）；
-// y 起點牆面向 -y、右手邊是 -x（鏡像）；y 終點牆面向 +y、右手邊是 +x。
-// 地板往下看、天花往上看，都讓 x 往右：地板 y 往上（跟平面圖同向），天花抬頭看 y 往下。
-const views = {
-  x0: {flipU: false, flipV: false, left: "y0", right: "yL", top: "ceiling", bottom: "floor"},
-  xL: {flipU: true, flipV: false, left: "yL", right: "y0", top: "ceiling", bottom: "floor"},
-  y0: {flipU: true, flipV: false, left: "xL", right: "x0", top: "ceiling", bottom: "floor"},
-  yL: {flipU: false, flipV: false, left: "x0", right: "xL", top: "ceiling", bottom: "floor"},
-  floor: {flipU: false, flipV: false, left: "x0", right: "xL", top: "yL", bottom: "y0"},
-  ceiling: {flipU: false, flipV: true, left: "x0", right: "xL", top: "y0", bottom: "yL"},
-};
+// 站在房間裡看那一面的方向住在 zone_names.js（ZONE_VIEWS，挑材料頁的房間圖也用同一份）。
+const views = ZONE_VIEWS;
 const SVG = "http://www.w3.org/2000/svg";
 const movePrefix = "搬到：";
 const metres = value => Number(value.toFixed(3));
