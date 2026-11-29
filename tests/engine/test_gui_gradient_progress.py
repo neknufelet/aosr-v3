@@ -8,7 +8,7 @@ from pathlib import Path
 from aosr.gradient.folder_files import LEDGER_FILE, STATUS_FILE, TEMPLATES_FILE
 from aosr.gui.gradient_progress import live_progress
 
-STARTED = {"state": "running", "started_at": "2026-11-29T06:43:00+00:00", "updated_at": "2026-11-29T06:43:00+00:00",
+STARTED = {"state": "running", "started_at": "1970-01-01T00:16:40+00:00", "updated_at": "1970-01-01T00:16:40+00:00",
            "evaluations": 0, "rounds_done": 0, "last_value": None, "stop_reason": None, "template_evaluations": 0,
            "template_rounds_done": 0, "pid": 4242, "message": None}
 
@@ -53,3 +53,37 @@ def test_finished_status_is_left_as_written(tmp_path: Path) -> None:
     for state in ("finished", "stopped", "failed", "interrupted"):
         status = {**STARTED, "state": state, "evaluations": 99}
         assert live_progress(folder, status) == status
+
+
+def test_a_ledger_cut_back_to_its_header_drops_the_old_numbers(tmp_path: Path) -> None:
+    """接續時帳本被截到只剩標頭：跟工作行程寫狀態檔一樣是零、None，不留截掉那段的分數（審查第 1 點）。"""
+    status = {**STARTED, "evaluations": 74, "rounds_done": 1, "last_value": 4.967}
+    _write(tmp_path / LEDGER_FILE, [], mtime=2_000.0)
+    progress = live_progress(tmp_path, status)
+    assert (progress["evaluations"], progress["rounds_done"], progress["last_value"]) == (0, 0, None)
+
+
+def test_a_score_that_is_not_a_finite_number_is_left_blank(tmp_path: Path) -> None:
+    """壞列裡的 NaN 不送進網頁（整份工作清單會變成送不出的 JSON，審查第 2 點）。"""
+    path = tmp_path / LEDGER_FILE
+    path.write_text('{"header": true}\n{"phase": "descent", "value": NaN, "decision": null}\n', encoding="utf-8")
+    progress = live_progress(tmp_path, STARTED)
+    assert progress["last_value"] is None
+    assert json.dumps(progress, allow_nan=False)
+
+
+def test_the_line_still_being_written_is_not_counted(tmp_path: Path) -> None:
+    """最後一列沒有換行結尾是還在寫的，帳本讀取那邊也不收它（審查第 5 點）。"""
+    folder = _folder(tmp_path)
+    unfinished = {"phase": "round_decision", "value": 4.5, "decision": {"total_evaluations": 90}}
+    with (folder / LEDGER_FILE).open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(unfinished))
+    progress = live_progress(folder, STARTED)
+    assert (progress["evaluations"], progress["rounds_done"], progress["last_value"]) == (74, 1, 4.967)
+
+
+def test_update_time_is_the_later_of_status_and_ledger(tmp_path: Path) -> None:
+    """接續剛寫的狀態檔比帳本新：照狀態檔的時間，不往回跳到帳本那一刻（審查第 4 點）。"""
+    folder = _folder(tmp_path)
+    resumed = {**STARTED, "updated_at": "2026-11-29T07:00:00+00:00"}
+    assert live_progress(folder, resumed)["updated_at"] == resumed["updated_at"]

@@ -492,10 +492,14 @@ class GradientJobs:
         if folder is None or not (folder / STATUS_FILE).is_file():
             return None, None
         try:
-            status = GradientStatus.model_validate_json((folder / STATUS_FILE).read_text(encoding="utf-8"))
-            return live_progress(folder, status.model_dump(mode="json")), None
+            status = GradientStatus.model_validate_json((folder / STATUS_FILE).read_text(encoding="utf-8")).model_dump(mode="json")
         except (OSError, ValueError) as error:
             return None, f"狀態檔讀不懂：{type(error).__name__}"
+        try:
+            return live_progress(folder, status), None
+        except OSError:
+            # 帳本這一刻讀不開（正在換檔、權限）：照狀態檔寫的那份，下一次輪詢再讀帳本。
+            return status, None
 
     def view(self, job: GradientJob) -> dict[str, object]:
         folder = self.folder(job)
