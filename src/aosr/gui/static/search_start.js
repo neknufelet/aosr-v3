@@ -15,6 +15,7 @@ let selectedJob = params.get("job");
 let roomFromInput = ["Lx", "Ly", "Lz"].some((key) => params.has(key))
   ? Object.fromEntries(["Lx", "Ly", "Lz", "area"].map((key) => [key, params.get(key)])) : null;
 let facts = null;
+window.searchFacts = () => facts;  // 02 的平面圖（search_plan.js）讀房間與主位
 let previous = [];
 // 最後一次預覽成功送出的設定（JSON 字串）與它是哪一份方案的：開始只把這一份送到那一份方案；
 // 表單改過或換方案就要重新預覽，畫面上的預覽才是真的會跑的。
@@ -286,6 +287,8 @@ function showStage() {
   byId("stage-one-budget").hidden = !one;
   byId("stage-two-budget").hidden = one;
   byId("free-seat").hidden = byId("seat-locked").checked;
+  byId("start").textContent = one ? "開始搜房型" : "開始搜擺位";
+  window.drawSearchPlan?.();
 }
 
 function changed() {
@@ -486,14 +489,17 @@ async function preview() {
   try { body = readForm(); } catch (error) {
     if (!(error instanceof FormProblem)) throw error;
     say("form-message", error.message, true);
+    // 說的那一格收在「更多設定」裡：打開讓人看得到。
+    const name = error.message.match(/「(.+?)」/)?.[1];
+    if (name && [...byId("more").querySelectorAll("label")].some((label) => label.textContent.includes(name))) byId("more").open = true;
     return;
   }
-  say("form-message", "預覽中…");
+  say("form-message", "檢查中…");
   const text = JSON.stringify(body);
   const scheme = schemeId;
   const version = formVersion;
   const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(scheme)}/preview`, text);
-  if (version !== formVersion || scheme !== schemeId) { say("form-message", "預覽期間表單或方案改過了，要再按一次預覽", true); return; }
+  if (version !== formVersion || scheme !== schemeId) { say("form-message", "檢查期間表單或方案改過了，要再按一次「檢查設定」", true); return; }
   if (!reply.ok) { say("form-message", reply.status === 400 ? `設定過不了：${reply.body.error}` : reply.body.error, true); return; }
   say("form-message", "");
   say("start-message", "");
@@ -508,7 +514,7 @@ async function preview() {
 
 async function start() {
   if (previewedBody === null || previewedScheme === null || previewedScheme !== schemeId) {
-    say("start-message", "設定或方案改過了，要先重新預覽", true);
+    say("start-message", "設定或方案改過了，要先重新按「檢查設定」", true);
     return;
   }
   byId("start").disabled = true;
@@ -521,7 +527,7 @@ async function start() {
   }
   selectedJob = reply.body.job_id;
   changed();
-  say("form-message", "已開跑；下面這一跑會跟著更新。要再開一跑，改完設定重新預覽");
+  say("form-message", "已開跑；下面這一跑會跟著更新。要再開一跑，改完設定重新按「檢查設定」");
   await refresh();
 }
 
