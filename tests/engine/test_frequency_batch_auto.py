@@ -1,0 +1,78 @@
+"""替身逐頻求解自動分批：沒填批量時照裝置記憶體上限算，放得下維持一次全部（2026-11-29 顯卡一開跑就爆）。"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import cast
+
+import numpy as np
+import pytest
+
+from aosr.gradient import frequency_batch
+from aosr.gradient.frequency_batch import automatic_frequency_batch, frequency_batch_for
+from aosr.physics.fem_reduced import ReducedModel
+
+GIB = 1 << 30
+# 2026-11-29 florian-coder 實測：RTX 3060 的 JAX 預設記憶體池上限、當天那份替身（階數 3674、25 面片、188 頻點）。
+RTX_3060_LIMIT = 9_992_352_563
+
+
+def _batch(rank: int, *, memory: int, single: bool = True, patches: int = 25, frequencies: int = 188) -> int | None:
+    return automatic_frequency_batch(rank=rank, patches=patches, frequencies=frequencies,
+                                     complex_bytes=8 if single else 16, memory_bytes=memory)
+
+
+def test_the_surrogate_that_blew_the_card_is_split() -> None:
+    """當天那份：一次全部要 188×3674²×8 位元組（18.91 GiB）的系統矩陣，必須分批，而且每批放得進記憶體池。"""
+    batch = _batch(3674, memory=RTX_3060_LIMIT)
+    assert batch is not None and 1 <= batch < 188
+    matrix = 3674 * 3674 * 8
+    assert batch * matrix * frequency_batch.MATRICES_PER_FREQUENCY <= RTX_3060_LIMIT
+
+
+def test_small_surrogate_keeps_one_batch() -> None:
+    """放得下就回 None：跟沒有自動分批之前走同一條（vmap 一次全部），既有小替身的數字不動。"""
+    assert _batch(48, memory=RTX_3060_LIMIT) is None
+    assert _batch(300, memory=64 * GIB, single=False) is None
+
+
+def test_less_memory_or_wider_numbers_never_bigger_batches() -> None:
+    sizes = [_batch(3674, memory=memory) or 188 for memory in (8 * GIB, 12 * GIB, 24 * GIB, 48 * GIB)]
+    assert sizes == sorted(sizes)
+    assert (_batch(2649, memory=46 * GIB, single=False) or 188) <= (_batch(2649, memory=46 * GIB) or 188)
+
+
+def test_never_below_one() -> None:
+    """記憶體再小也至少一頻一批（真放不下由裝置報錯、頁面說記憶體不夠），不回 0 讓求解入口拒收。"""
+    assert _batch(20_000, memory=GIB) == 1
+
+
+@pytest.mark.parametrize("field", ("rank", "patches", "frequencies", "complex_bytes", "memory_bytes"))
+def test_rejects_non_positive_inputs(field: str) -> None:
+    arguments = dict(rank=10, patches=2, frequencies=5, complex_bytes=8, memory_bytes=GIB)
+    arguments[field] = 0
+    with pytest.raises(ValueError, match="正數"):
+        automatic_frequency_batch(**arguments)
+
+
+def _model(rank: int, patches: int, frequencies: int) -> ReducedModel:
+    matrices = SimpleNamespace(stiffness=np.zeros((rank, rank)), boundary=np.zeros((patches, 1, 1)))
+    return cast(ReducedModel, SimpleNamespace(matrices=matrices, frequencies_hz=np.zeros(frequencies)))
+
+
+def test_requested_batch_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_device() -> int:
+        raise AssertionError("使用者填了批量就不該去量裝置")
+    monkeypatch.setattr(frequency_batch, "device_memory_bytes", no_device)
+    assert frequency_batch_for(7, _model(3674, 25, 188), single_precision=True) == 7
+
+
+def test_unset_batch_uses_device_limit_and_precision(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(frequency_batch, "device_memory_bytes", lambda: RTX_3060_LIMIT)
+    model = _model(3674, 25, 188)
+    assert frequency_batch_for(None, model, single_precision=True) == _batch(3674, memory=RTX_3060_LIMIT)
+    assert frequency_batch_for(None, model, single_precision=False) == _batch(3674, memory=RTX_3060_LIMIT, single=False)
+
+
+def test_cpu_limit_is_physical_memory() -> None:
+    """處理器那邊讀實體記憶體總量（靜態，接續與開跑同一個數）。"""
+    assert frequency_batch.device_memory_bytes() > GIB

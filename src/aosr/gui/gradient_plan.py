@@ -93,7 +93,7 @@ class GradientRequest(BaseModel):
     """網頁開跑時可以選的幾格；全部有預設，什麼都不給就照預設跑。
 
     ``max_steps`` 不給＝不帶 ``--max-steps``，照搜尋設定檔的預設（現在 60）；``max_depths`` 是牆 → 區代號 → 公尺；
-    ``frequency_batch`` 是替身每批求解幾個頻點（顯卡記憶體不夠時用；不給照命令列預設，一次全部）。
+    ``frequency_batch`` 是替身每批求解幾個頻點（不給照裝置記憶體自動分，見 ``aosr.gradient.frequency_batch``）。
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
