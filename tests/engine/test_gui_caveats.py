@@ -62,6 +62,9 @@ def test_extras_are_merged_and_follow_registry_order() -> None:
                                 result_caveat("vpr_low_frequency", ["timbre_balance", "reverberation"], band="300")])
     assert [item.code for item in items] == ["ideal_source", "vpr_low_frequency", "construction_notes"]
     assert items[1].categories == ("reverberation", "timbre_balance")
+    for pair in ([result_caveat("ideal_source"), result_caveat("ideal_source", ["reverberation"])],
+                 [result_caveat("ideal_source", ["reverberation"]), result_caveat("ideal_source")]):
+        assert result_caveats([], pair)[0].categories == ()
 
 
 def test_unknown_flag_is_an_error_not_dropped() -> None:
