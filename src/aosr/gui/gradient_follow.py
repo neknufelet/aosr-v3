@@ -335,7 +335,7 @@ class GradientFollow:
             return
         try:
             self.after_adopt(scheme, run_id)
-        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, OverflowError):
             return
 
     def adopt(self, job_id: str) -> dict[str, object]:
