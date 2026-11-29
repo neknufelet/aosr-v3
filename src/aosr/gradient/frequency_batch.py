@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Final
 
 import jax
@@ -34,11 +35,41 @@ GPU_MEMORY_SHARE: Final = 0.7
 CPU_MEMORY_SHARE: Final = 0.15
 
 
+def cgroup_memory_limit(*, proc: Path = Path("/proc/self/cgroup"), root: Path = Path("/sys/fs/cgroup")) -> int | None:
+    """這個行程所在 cgroup（第二版）一路往上最嚴的 ``memory.max``；沒有上限或讀不到回 None。
+
+    網頁開的搜尋服務帶 ``MemoryMax``（gradient_jobs）：機器記憶體再大，超過那一格行程就被殺，所以處理器那邊的上限要取兩者較小。
+    """
+    try:
+        lines = proc.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    relative = next((line.split(":", 2)[2] for line in lines if line.startswith("0::")), None)
+    if relative is None:
+        return None
+    limits = []
+    folder = root / relative.lstrip("/")
+    while True:
+        try:
+            text = (folder / "memory.max").read_text(encoding="utf-8").strip()
+        except OSError:
+            text = "max"
+        if text.isdigit():
+            limits.append(int(text))
+        if folder == root or root not in folder.parents:
+            break
+        folder = folder.parent
+    return min(limits) if limits else None
+
+
 def device_memory_budget() -> int:
-    """目前預設裝置給替身求解的位元組：顯卡是 JAX 回報的 ``bytes_limit`` 乘一份，處理器是實體記憶體總量乘一份。"""
+    """目前預設裝置給替身求解的位元組：顯卡是 JAX 回報的 ``bytes_limit`` 乘一份；
+    處理器是實體記憶體總量與所在服務記憶體上限（:func:`cgroup_memory_limit`）較小那個乘一份。"""
     device = jax.devices()[0]
     if device.platform == "cpu":
-        return int(CPU_MEMORY_SHARE * int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES")))
+        physical = int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
+        service = cgroup_memory_limit()
+        return int(CPU_MEMORY_SHARE * (physical if service is None else min(physical, service)))
     stats = device.memory_stats()
     if not stats or "bytes_limit" not in stats:
         raise RuntimeError(f"讀不到 {device.platform} 裝置的記憶體上限，無法決定替身每批算幾個頻點；請手動填每批頻點數")
