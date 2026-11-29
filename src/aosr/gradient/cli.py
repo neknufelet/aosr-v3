@@ -151,7 +151,7 @@ def _parser() -> argparse.ArgumentParser:
     start.add_argument("--settings", type=Path, default=config_path("material_gradient.toml"))
     start.add_argument("--device", choices=("cpu", "gpu"), default="cpu", help="搜尋裝置：cpu 雙精度；gpu 單精度鏈")
     start.add_argument("--frequency-batch", type=_frequency_batch, default=None, metavar="N",
-                       help="替身每批求解的頻點數（正整數）；反傳逐批重算")
+                       help="替身每批求解的頻點數（正整數）；反傳逐批重算；不給照裝置記憶體自動分")
     start.add_argument("--max-steps", type=_max_steps, default=None, metavar="N",
                        help="往下走最多幾步（正整數），例如 30、60、100；不給照 --settings 那份的 [descent] max_steps；"
                             "指定的值存進搜尋資料夾，接著跑、終點、報告照用")
