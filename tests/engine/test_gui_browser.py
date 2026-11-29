@@ -742,6 +742,37 @@ def _check_rerun_starts_once(page: Page, button: str, state: str) -> list[str]:
     return requested
 
 
+def test_result_page_waits_while_the_run_is_still_computing(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """一般計算還在跑、結果檔還沒寫出來：結果頁只說還在算，不顯示「結果讀取失敗／伺服器回應 404」；
+    結果寫出來以後自己畫出來，不用人重新整理（2026-11-29 老闆按了「看結果頁」看到 404）。"""
+    (tmp_path / "results").mkdir(parents=True, exist_ok=True)
+    waiting = {"error": RUN_ID, "run_status": "running", "run_notice": "這一筆還在計算中",
+               "waiting_text": "還在算，算完這一頁會自己出來"}
+    asked: list[str] = []
+
+    def still_running(route: Route) -> None:
+        asked.append(route.request.url)
+        if (tmp_path / "results" / f"{RUN_ID}.json").is_file():
+            route.continue_()
+        else:
+            route.fulfill(status=404, content_type="application/json", body=json.dumps(waiting))
+
+    with _serve(tmp_path) as base:
+        page = browser.new_page(viewport={"width": 1400, "height": 1100})
+        try:
+            page.route(f"{base}/api/results/{RUN_ID}", still_running)
+            page.goto(f"{base}/results/{RUN_ID}")
+            expect(page.locator("#run-notice")).to_have_text(waiting["waiting_text"])
+            assert page.locator("#rejection").is_hidden() and page.locator("#content").is_hidden()
+            _save(tmp_path, result)
+            page.locator("#content").wait_for(state="visible", timeout=15_000)
+            assert page.locator("#run-notice").is_hidden() and page.locator("#rejection").is_hidden()
+            assert len(asked) >= 2
+        finally:
+            page.close()
+
+
 def test_result_page_shows_fingerprint_rerun_only_when_different(
         tmp_path: Path, browser: Browser, result: SchemeResult,
         monkeypatch: pytest.MonkeyPatch) -> None:

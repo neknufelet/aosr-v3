@@ -37,6 +37,8 @@ RESULT_RUN_LABELS = {
                 "這一筆還在計算中，結果檔還可能再變；不是正常完成的結果"),
 }
 RUN_EXIT_TEXT = "（離開碼 {code}）"
+# 一般計算還在跑、結果檔還沒寫出來時，結果頁那一行（2026-11-29 老闆按了「看結果頁」看到「伺服器回應 404」）。
+RESULT_WAITING_TEXT = "還在算，算完這一頁會自己出來"
 
 
 def label_tables() -> dict[str, dict[str, str]]:
