@@ -135,7 +135,7 @@ function renderForm() {
        {x: point.position_m[0], y: point.position_m[1], z: point.position_m[2]}]), "receiver", pointName);
   renderInputSetup();
   roomFollowed = {...scheme.scene.room_m};
-  primaryFollowed = primaryPosition(scheme);
+  seatFollowed = followedSeats(scheme, seatFollowed);
   formScheme = scheme;
   renderInputPreview();
   action(updateMultiples);
@@ -560,34 +560,55 @@ function followRoomResize(event) {
     if (!Number.isFinite(value)) continue;
     set(id, point.role === "surrounding" ? exact(value + shift) : moved(value));
   }
-  if (primaryFollowed && primaryId && Number.isFinite(numericInput(primaryId))) primaryFollowed[axis] = numericInput(primaryId);
+  if (seatFollowed) seatFollowed = followedSeats(fieldSeats(), seatFollowed);
 }
 // 改主位，周圍那幾個點跟著主位平移（審查 66a84c20：主位單獨改過 x，六點留在舊位置、離主位 1.6 公尺，聆聽區量的是茶几旁邊）。
-// 周圍點是量「主位附近」的，間距不變；其他座位不動。比的是上一次收下的主位（primaryFollowed），空白或打錯不算，改對時從上一次的算。
-// 單獨改一個周圍點照舊只改那一點。
-let primaryFollowed = null;
-function primaryPosition(source) {
+// 周圍點是量「主位附近」的，間距不變；其他座位不動。記的是上一次收下的主位與每個周圍點對主位的位移（seatFollowed）：
+// 主位改定時周圍點＝新主位＋位移（不一路加減，打錯一個極大值再改回來，位移照舊）；單獨改一個周圍點只改那一點、更新它的位移；
+// 空白或打錯不算，重畫表單時那一格照上一次收下的（審查 #1391 第 1、3、4 條）。
+let seatFollowed = null;
+function fieldSeats() {
+  return {receiver_set: {points: scheme.receiver_set.points.map(point => ({...point, position_m: Object.keys(coordNames)
+    .map(axis => numericInput(`receiver-${point.receiver_id}-${axis}`))}))}};
+}
+function followedSeats(source, previous) {
   const primary = source.receiver_set.points.find(point => point.role === "primary");
-  return primary ? Object.fromEntries(Object.keys(coordNames).map((axis, index) => [axis, primary.position_m[index]])) : null;
+  if (!primary) return null;
+  const known = (value, old) => Number.isFinite(value) ? value : old ?? null;
+  const axes = Object.keys(coordNames);
+  const main = Object.fromEntries(axes.map((axis, index) => [axis, known(primary.position_m[index], previous?.primary[axis])]));
+  const offsets = {};
+  for (const point of source.receiver_set.points) {
+    if (point.role !== "surrounding") continue;
+    const old = previous?.offsets[point.receiver_id];
+    offsets[point.receiver_id] = Object.fromEntries(axes.map((axis, index) => [axis,
+      Number.isFinite(point.position_m[index]) && Number.isFinite(main[axis]) ? point.position_m[index] - main[axis] : old?.[axis] ?? null]));
+  }
+  return {primary: main, offsets};
 }
 function followPrimaryMove(event) {
-  const points = scheme.receiver_set.points;
-  const primary = points.find(point => point.role === "primary");
-  const prefix = primary ? `receiver-${primary.receiver_id}-` : null, id = event.target?.id ?? "";
-  const axis = prefix && id.startsWith(prefix) && Object.hasOwn(coordNames, id.slice(prefix.length)) ? id.slice(prefix.length) : null;
-  if (!axis || !primaryFollowed) return;
-  const before = primaryFollowed[axis], after = numericInput(event.target.id);
-  if (!Number.isFinite(after) || !Number.isFinite(before) || after === before) return;
-  primaryFollowed[axis] = after;
-  const exact = value => Math.round(value * 1e9) / 1e9;
-  for (const point of points) {
-    if (point.role !== "surrounding") continue;
-    const id = `receiver-${point.receiver_id}-${axis}`, value = numericInput(id);
-    if (!Number.isFinite(value)) continue;
-    const moved = exact(value + after - before), input = $(id);
+  if (!seatFollowed) return;
+  const id = event.target?.id ?? "";
+  const point = scheme.receiver_set.points.find(item => id.startsWith(`receiver-${item.receiver_id}-`)
+    && Object.hasOwn(coordNames, id.slice(`receiver-${item.receiver_id}-`.length)));
+  if (!point) return;
+  const axis = id.slice(`receiver-${point.receiver_id}-`.length), value = numericInput(id);
+  if (!Number.isFinite(value)) return;
+  if (point.role === "surrounding") {
+    const main = seatFollowed.primary[axis], offsets = seatFollowed.offsets[point.receiver_id];
+    if (offsets && Number.isFinite(main)) offsets[axis] = value - main;
+    return;
+  }
+  if (point.role !== "primary" || value === seatFollowed.primary[axis]) return;
+  seatFollowed.primary[axis] = value;
+  for (const [name, offsets] of Object.entries(seatFollowed.offsets)) {
+    if (!Number.isFinite(offsets[axis])) continue;
+    const moved = value + offsets[axis], input = $(`receiver-${name}-${axis}`);
     input.value = String(Math.round(moved * 1000) / 1000);
     input.dataset.originalValue = JSON.stringify(moved);
   }
+  // 主位那一格的 input 已先問過右欄摘要，問的是周圍點還在舊位置的那一份：挪好之後再問一次（審查 #1391 第 2 條）。
+  action(updateInputPreview);
 }
 function collect() {
   requireInputMatch(true);

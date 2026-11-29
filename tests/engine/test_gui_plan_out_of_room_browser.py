@@ -106,8 +106,6 @@ def _inside_viewbox(page: Page, view: str) -> list[str]:
     }"""))
 
 
-SEATS = {"receiver:main", *(f"receiver:{name}" for name in ("front", "back", "left", "right", "up", "down"))}
-
 
 def test_short_room_keeps_drawing_room_speakers_and_listener_with_the_outside_ones_red(tmp_path: Path, browser: Browser) -> None:
     """預設參考房長度改 2.5（喇叭與聆聽點跟著房間挪，都還在裡面），再把主位 x 打成 3.2（周圍六點跟著主位走）：四張圖都有畫；房間外框照 2.5 × 4 畫；
@@ -131,7 +129,8 @@ def test_short_room_keeps_drawing_room_speakers_and_listener_with_the_outside_on
             show_view(page, view)
             drawn, red = _drawn_keys(page, view), _red_keys(page, view)
             assert "receiver:main" in drawn and "receiver:main" in red, (view, drawn, red)
-            assert red <= SEATS, (view, red)  # 紅的只有座位；周圍點的記號不是實心圓，紅不紅這裡量不到。
+            # 放大圖七個點各一個圓，全紅；俯視圖的前後左右四點不是實心圓，紅不紅這裡量不到，只核紅的都是座位。
+            assert red == LISTENERS if view.startswith("zoom") else red <= LISTENERS, (view, red)
             clipped = _inside_viewbox(page, view)
             if view.startswith("plan"):
                 assert SPEAKERS <= drawn, (view, drawn)

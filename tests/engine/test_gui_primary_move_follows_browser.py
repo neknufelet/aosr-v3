@@ -76,3 +76,55 @@ def test_a_blank_main_seat_in_between_does_not_count(tmp_path: Path, browser: Br
         _commit(page, "receiver-main-x", "4.2")
         expect(check).to_have_text("檢查通過")
         assert _value(page, "receiver-front-x") == 4.1 and _value(page, "receiver-back-x") == 4.3
+
+
+def test_a_blank_main_seat_survives_a_form_redraw(tmp_path: Path, browser: Browser) -> None:
+    """主位 x 只剩空白時勾沙發（伺服器收空白草稿、重畫表單），之後填回主位，周圍點照上一次收下的主位跟著走（審查 #1391 第 1 條）。"""
+    with _serve(tmp_path) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        open_example_scheme(page, base, tmp_path)
+        check = page.locator("#check-state")
+        _commit(page, "receiver-main-x", " ")
+        expect(check).not_to_have_text("檢查通過")
+        reveal(page, "#furniture-sofa").click()
+        expect(page.locator("#furniture-sofa-fields")).to_be_visible()
+        _commit(page, "receiver-main-x", "4.2")
+        expect(check).to_have_text("檢查通過")
+        assert _value(page, "receiver-front-x") == 4.1 and _value(page, "receiver-back-x") == 4.3
+        _commit(page, "receiver-main-x", "4.5")
+        assert _value(page, "receiver-front-x") == 4.4 and _value(page, "receiver-back-x") == 4.6
+
+
+def test_pushing_the_seat_against_the_wall_and_back_refreshes_the_summary(tmp_path: Path, browser: Browser) -> None:
+    """主位推到 5.95（後點跟著出房間），再拉回 4.2：右欄主位那一行照挪好的座標寫，不停在「還沒填完」（審查 #1391 第 2 條）。"""
+    with _serve(tmp_path) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        open_example_scheme(page, base, tmp_path)
+        check = page.locator("#check-state")
+        _commit(page, "receiver-main-x", "5.95")
+        expect(check).not_to_have_text("檢查通過")
+        assert _value(page, "receiver-back-x") == 6.05
+        _commit(page, "receiver-main-x", "4.2")
+        expect(check).to_have_text("檢查通過")
+        assert _value(page, "receiver-back-x") == 4.3
+        expect(page.locator("#fact-primary-text")).not_to_have_text("還沒填完")
+        expect(page.locator("#fact-primary-text")).to_contain_text("4.2")
+
+
+def test_a_huge_typo_then_the_old_value_keeps_the_spacing_and_layout(tmp_path: Path, browser: Browser) -> None:
+    """主位 x 誤打 1e16 再改回 3.2：六點回到原位；主位改成 4.0000000005 時周圍點對主位的位移逐位照舊（審查 #1391 第 3、4 條）。"""
+    with _serve(tmp_path) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        open_example_scheme(page, base, tmp_path)
+        before = _offsets(page)
+        _commit(page, "receiver-main-x", "1e16")
+        _commit(page, "receiver-main-x", "3.2")
+        assert _offsets(page) == before
+        assert _value(page, "receiver-front-x") == 3.1 and _value(page, "receiver-back-x") == 3.3
+        _commit(page, "receiver-main-x", "4.0000000005")
+        exact = page.evaluate("""() => fieldSeats().receiver_set.points.map(point => [point.receiver_id, point.position_m[0]])""")
+        main = dict(exact)["main"]
+        assert dict(exact)["left"] == main and dict(exact)["up"] == main
