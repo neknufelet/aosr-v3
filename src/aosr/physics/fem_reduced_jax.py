@@ -130,7 +130,11 @@ def reduced_pressures(constants: ReducedConstants, impedance_by_wall: jax.Array,
     receivers = jnp.asarray(constants.receivers, dtype=real_dtype)
     k_squared = jnp.asarray(constants.k_squared, dtype=real_dtype)
     def solve(k2: jax.Array, walls: jax.Array) -> jax.Array:
-        system = stiffness - k2 * mass + jnp.tensordot(walls, boundary, axes=1, precision=_HIGHEST)
+        # 實部、虛部各乘一次實數邊界算子：複數乘實數若直接交給 tensordot，會先把整份邊界算子（面片 × 階數²）
+        # 轉成複數副本，階數 3674 時單精度就多 2.7 GB；分開乘數學一樣、不多那一份。
+        loss = jax.lax.complex(jnp.tensordot(walls.real, boundary, axes=1, precision=_HIGHEST),
+                               jnp.tensordot(walls.imag, boundary, axes=1, precision=_HIGHEST))
+        system = stiffness - k2 * mass + loss
         coordinates = jnp.linalg.solve(system, sources.T)
         return jnp.matmul(receivers, coordinates, precision=_HIGHEST).T
     if frequency_batch is None:
