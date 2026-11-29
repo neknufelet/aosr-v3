@@ -54,6 +54,7 @@ from aosr.gradient.surrogate_fixed_checks import (
 )
 from aosr.gradient.folder_files import ENDPOINT_FILE, EXPORTED_SCHEME_FILE, PROJECT_FILE, STATUS_FILE, STOP_FILE, GradientStatus
 from aosr.gui.gradient_exec import StepExit, write_exit
+from aosr.gui.gradient_progress import live_progress
 from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, fixed_depths, library_depth_targets, plan_search,
     start_arguments, used_ranges,
@@ -491,10 +492,14 @@ class GradientJobs:
         if folder is None or not (folder / STATUS_FILE).is_file():
             return None, None
         try:
-            return GradientStatus.model_validate_json((folder / STATUS_FILE).read_text(encoding="utf-8")).model_dump(
-                mode="json"), None
+            status = GradientStatus.model_validate_json((folder / STATUS_FILE).read_text(encoding="utf-8")).model_dump(mode="json")
         except (OSError, ValueError) as error:
             return None, f"狀態檔讀不懂：{type(error).__name__}"
+        try:
+            return live_progress(folder, status), None
+        except OSError:
+            # 帳本這一刻讀不開（正在換檔、權限）：照狀態檔寫的那份，下一次輪詢再讀帳本。
+            return status, None
 
     def view(self, job: GradientJob) -> dict[str, object]:
         folder = self.folder(job)
