@@ -42,7 +42,8 @@ MAIN_KEYS = {
     "furniture_flutter_text", "frequency_note", "ranking_approximation_text", "not_modeled", "manual_checks", "scheme_id",
     "engine_commit", "engine_commit_text", "run_date", "timings", "timing_texts", "labels", "speaker_names", "point_names",
     "frequency_responses", "frequency_plot_data", "ranking_status", "ranking_reasons", "missing_categories", "ranking_text",
-    "ideal_source_note", "cost_note", "categories", "alerts", "flutter_groups", "reverberation", "reflections", "listening_area"}
+    "ideal_source_note", "cost_note", "categories", "alerts", "flutter_groups", "reverberation", "reflections", "listening_area",
+    "caveats"}
 
 
 @pytest.fixture(scope="module")
@@ -150,7 +151,14 @@ def test_the_block_sits_beside_the_rows_and_changes_nothing_else(plain: SchemeRe
     real = build_result_view(hit, quality_targets_path=TARGETS).model_dump(mode="json")
     monkeypatch.setattr(reference_only, "reference_only", lambda material: False)
     off = build_result_view(hit, quality_targets_path=TARGETS).model_dump(mode="json")
-    assert set(real) - set(off) == {"reference_only"} and {key: value for key, value in real.items() if key != "reference_only"} == off
+    assert set(real) - set(off) == {"reference_only"}
+    assert {key: value for key, value in real.items() if key not in {"reference_only", "caveats"}} == \
+        {key: value for key, value in off.items() if key != "caveats"}
+    # 警語登記表那一格只多一條 VPR，標的類別跟那一格要標的一樣；其他幾條一字不動。
+    caveats = cast(list[Doc], real["caveats"])
+    added = [item for item in caveats if item["code"] == "vpr_low_frequency"]
+    assert [item for item in caveats if item["code"] != "vpr_low_frequency"] == off["caveats"]
+    assert len(added) == 1 and added[0]["categories"] == cast(Doc, real["reference_only"])["categories"]
 
 
 def test_on_the_whole_page_a_category_the_saved_result_could_not_estimate_is_not_marked(plain: SchemeResult) -> None:
