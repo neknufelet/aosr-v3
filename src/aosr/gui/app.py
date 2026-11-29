@@ -342,6 +342,7 @@ class GuiHandlers:
             return _bad(ValueError("沒有這個靜態檔"), 404)
         return FileResponse(STATIC / "vendor" / "uplot" / name)
 
+
     async def searches_page(self, request: Request) -> Response:
         if "search_id" in request.path_params:
             try:

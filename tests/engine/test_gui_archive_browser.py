@@ -64,7 +64,7 @@ def test_open_form_archive_restore_then_save_keeps_unsaved_changes(
                 original = tmp_path / "schemes" / f"{name}.json"
                 assert original.read_bytes() == before
                 expect(page.locator("#save")).to_be_hidden()
-                expect(page.locator("#save-as-toggle")).to_have_class("primary")
+                expect(page.locator("#save-as-toggle")).to_be_visible()  # 橘色只給大步驟，另存只要看得到
                 open_save_as(page)
                 page.locator("#save-as-id").fill("restored-copy")
                 page.locator("#save-as").click()
