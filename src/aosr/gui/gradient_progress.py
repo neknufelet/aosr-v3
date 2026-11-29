@@ -6,7 +6,7 @@
 
 只照原始文字數列（網頁行程不載入物理，同 ``gradient_follow.descent_steps``）；讀不懂的列與還沒寫完的最後一列跳過、
 不拒收，帳本壞了由搜尋本體報錯。幾格的算法跟工作行程收尾寫狀態檔那一支（``worker._status``）一樣：
-沒有帳本或帳本只剩標頭是零、None（接續時帳本被截短，不留截掉那段的分數）；合分照庚二帳本最後一列（換樣板段也是）。
+帳本在但只剩標頭是零、None（接續時帳本被截短，不留截掉那段的分數）；帳本還沒開就照狀態檔寫的；合分照庚二帳本最後一列（換樣板段也是）。
 """
 from __future__ import annotations
 
@@ -74,10 +74,12 @@ def live_progress(folder: Path, status: Mapping[str, object]) -> dict[str, objec
     progress = dict(status)
     if progress.get("state") != "running":
         return progress
-    ledger, templates = _rows(folder / LEDGER_FILE), _rows(folder / TEMPLATES_FILE)
-    progress["evaluations"], progress["rounds_done"] = _decided(ledger)
-    progress["last_value"] = _value(ledger)
-    progress["template_evaluations"], progress["template_rounds_done"] = _decided(templates)
+    if (folder / LEDGER_FILE).is_file():
+        ledger = _rows(folder / LEDGER_FILE)
+        progress["evaluations"], progress["rounds_done"] = _decided(ledger)
+        progress["last_value"] = _value(ledger)
+    if (folder / TEMPLATES_FILE).is_file():
+        progress["template_evaluations"], progress["template_rounds_done"] = _decided(_rows(folder / TEMPLATES_FILE))
     times = [path.stat().st_mtime for path in (folder / LEDGER_FILE, folder / TEMPLATES_FILE) if path.is_file()]
     progress["updated_at"] = _later(progress.get("updated_at"), times)
     return progress
