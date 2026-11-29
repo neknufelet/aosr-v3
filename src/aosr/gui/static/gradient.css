@@ -61,8 +61,8 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] .sum-item{display:inline-flex;align-items:center;gap:6px}
 [data-page="gradient"] .sw{display:inline-block;width:12px;height:12px;border-radius:2px;border:1px solid}
 [data-page="gradient"] .sw.search{background:var(--acc-t);border-color:var(--acc)}
-[data-page="gradient"] .sw.fixed{background:rgba(111,179,170,.30);border-color:var(--fix)}
-[data-page="gradient"] .sw.keep{background:#3d4349;border-color:#8a9298}
+[data-page="gradient"] .sw.fixed{background:var(--fixed-fill);border-color:var(--fix)}
+[data-page="gradient"] .sw.keep{background:var(--still);border-color:var(--still-mark)}
 [data-page="gradient"] #plan-reference{margin:0 0 8px}
 [data-page="gradient"] .zone-map svg.zm-map{display:block;background:var(--sunk);border:1px solid var(--line);border-radius:2px;padding:6px 0 0 8px}
 [data-page="gradient"] .zm-map text{font-family:var(--sans)}
@@ -71,16 +71,16 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] .zm-outline{fill:none;stroke:var(--line-strong);stroke-width:1}
 [data-page="gradient"] .zm-zone{cursor:pointer;outline:none}
 [data-page="gradient"] .zm-zone .zm-fill{stroke-width:1.1}
-[data-page="gradient"] .zm-zone.search .zm-fill{fill:rgba(239,138,46,.30);stroke:var(--acc)}
-[data-page="gradient"] .zm-zone.fixed .zm-fill{fill:rgba(111,179,170,.30);stroke:var(--fix)}
-[data-page="gradient"] .zm-zone.keep .zm-fill,[data-page="gradient"] .zm-zone.opening .zm-fill{fill:#3d4349;stroke:#8a9298}
+[data-page="gradient"] .zm-zone.search .zm-fill{fill:var(--search-fill);stroke:var(--acc)}
+[data-page="gradient"] .zm-zone.fixed .zm-fill{fill:var(--fixed-fill);stroke:var(--fix)}
+[data-page="gradient"] .zm-zone.keep .zm-fill,[data-page="gradient"] .zm-zone.opening .zm-fill{fill:var(--still);stroke:var(--still-mark)}
 [data-page="gradient"] .zm-zone:hover .zm-fill,[data-page="gradient"] .zm-zone:focus-visible .zm-fill{stroke-width:2}
 [data-page="gradient"] .zm-hatch{fill:url(#zm-hatch);stroke:none;pointer-events:none}
-[data-page="gradient"] .zm-hatch-line{stroke:#5d656c;stroke-width:1.4}
+[data-page="gradient"] .zm-hatch-line{stroke:var(--line-strong);stroke-width:1.4}
 [data-page="gradient"] .zm-ring{fill:none;stroke:#fff;stroke-width:2.4;pointer-events:none}
 [data-page="gradient"] .zm-num{fill:var(--ink)!important;font-size:15px;text-anchor:middle;pointer-events:none}
 [data-page="gradient"] .zm-num.small{font-size:11px}
-[data-page="gradient"] .zm-sub{fill:#c9cdd0!important;font-size:11.5px;text-anchor:middle;pointer-events:none}
+[data-page="gradient"] .zm-sub{fill:var(--soft)!important;font-size:11.5px;text-anchor:middle;pointer-events:none}
 /* 右欄：點到的那一區 */
 [data-page="gradient"] #zone-card h3{margin:2px 0 0;font-size:17px}
 [data-page="gradient"] #zone-card dl{display:grid;grid-template-columns:3.6em 1fr;gap:7px 8px;margin:12px 0;font-size:13.5px}
@@ -88,7 +88,7 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] #zone-card dd{margin:0}
 [data-page="gradient"] #zone-card .tag{display:inline-block;padding:1px 8px;border-radius:2px;font-size:12.5px;font-weight:600}
 [data-page="gradient"] #zone-card .tag.search{background:var(--acc-t);color:var(--acc)}
-[data-page="gradient"] #zone-card .tag.fixed{background:rgba(111,179,170,.16);color:var(--fix)}
+[data-page="gradient"] #zone-card .tag.fixed{background:var(--fixed-soft);color:var(--fix)}
 [data-page="gradient"] #zone-card .tag.keep{background:var(--line);color:var(--soft)}
 [data-page="gradient"] #zone-card a{color:var(--fix);font-size:13px}
 [data-page="gradient"] .block{display:block}
@@ -97,25 +97,25 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] .zs-map{display:block;overflow:visible}
 [data-page="gradient"] .zs-map text{font-family:var(--sans);font-size:11px}
 [data-page="gradient"] .zs-map text:not([text-anchor]){text-anchor:middle}
-[data-page="gradient"] .zs-wall{fill:url(#zs-hatch);stroke:#8a9298;stroke-width:1}
-[data-page="gradient"] .zs-hatch-line{stroke:#8a9298;stroke-width:1.3}
+[data-page="gradient"] .zs-wall{fill:url(#zs-hatch);stroke:var(--still-mark);stroke-width:1}
+[data-page="gradient"] .zs-hatch-line{stroke:var(--still-mark);stroke-width:1.3}
 [data-page="gradient"] .zs-layer rect{stroke-width:1}
-[data-page="gradient"] .zs-layer.porous rect{fill:rgba(111,179,170,.42);stroke:var(--fix)}
+[data-page="gradient"] .zs-layer.porous rect{fill:var(--fixed-fill);stroke:var(--fix)}
 [data-page="gradient"] .zs-layer.air rect{fill:none;stroke:var(--line-strong);stroke-dasharray:3 2}
-[data-page="gradient"] .zs-layer.facing rect,[data-page="gradient"] .zs-layer.sheet rect{fill:#c9cdd0;stroke:#c9cdd0}
-[data-page="gradient"] .zs-layer.backing.porous rect{fill:#59616a;stroke:#8a9298}
-[data-page="gradient"] .zs-layer.backing.air rect{stroke:#8a9298}
+[data-page="gradient"] .zs-layer.facing rect,[data-page="gradient"] .zs-layer.sheet rect{fill:var(--soft);stroke:var(--soft)}
+[data-page="gradient"] .zs-layer.backing.porous rect{fill:var(--line-strong);stroke:var(--still-mark)}
+[data-page="gradient"] .zs-layer.backing.air rect{stroke:var(--still-mark)}
 [data-page="gradient"] .zs-word{fill:var(--ink)}
 [data-page="gradient"] .zs-under{fill:var(--soft)}
-[data-page="gradient"] .zs-band{fill:rgba(239,138,46,.22);stroke:var(--acc);stroke-width:1}
+[data-page="gradient"] .zs-band{fill:var(--acc-t);stroke:var(--acc);stroke-width:1}
 [data-page="gradient"] .zs-band.open{stroke-dasharray:5 3}
 [data-page="gradient"] .zs-band-word{fill:var(--acc);font-weight:600}
 [data-page="gradient"] .zs-limit{stroke:var(--ink);stroke-width:1.2;stroke-dasharray:4 3}
 [data-page="gradient"] .zs-limit-word{fill:var(--ink)}
 [data-page="gradient"] .zs-limit-word.none{fill:var(--soft)}
 [data-page="gradient"] .zs-wall-word{fill:var(--soft);font-weight:600}
-[data-page="gradient"] .zs-bracket{fill:none;stroke:#8a9298;stroke-width:1}
-[data-page="gradient"] .zs-backing-word{fill:#c9cdd0}
+[data-page="gradient"] .zs-bracket{fill:none;stroke:var(--still-mark);stroke-width:1}
+[data-page="gradient"] .zs-backing-word{fill:var(--soft)}
 [data-page="gradient"] .zs-dim{fill:none;stroke:var(--ink);stroke-width:1}
 [data-page="gradient"] .zs-dim.over{stroke:var(--warn)}
 [data-page="gradient"] .zs-limit.over{stroke:var(--warn)}
