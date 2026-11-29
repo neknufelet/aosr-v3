@@ -129,7 +129,12 @@ function showBusy(busy) {
   if (who.job) line.append(el("button", {type: "button", class: "quiet", id: "busy-open", text: "看那一跑",
     on: {click: () => selectJob(who.job)}}));
   if (who.build) line.append(el("button", {type: "button", class: "quiet", id: "busy-open", text: "看建替身進度",
-    on: {click: () => { watchedBuild = who.build; poll(); byId("surrogate-block").scrollIntoView(); }}}));
+    on: {click: () => {
+      watchedBuild = who.build; poll();
+      // 這一份有替身時「替身」那一段是收著的：先打開，不然捲過去也看不到進度與停止鈕（審查 #1374）。
+      byId("surrogate-block").hidden = false;
+      byId("surrogate-block").scrollIntoView();
+    }}}));
 }
 
 function errorText(reply) {
@@ -189,7 +194,10 @@ async function loadSchemes() {
   if (!reply.ok) { say("connection", `讀不到方案清單：${errorText(reply)}`, true); return; }
   knownSchemes = reply.body.schemes;
   const pick = byId("scheme-pick");
-  pick.replaceChildren(...reply.body.schemes.map((name) => el("option", {value: name, text: name})));
+  // 沒指定哪一份就開頁（側欄直接點進來）：最上面放一個空的「選一份方案」，選哪一份都會發 change——
+  // 不然只有一份時下拉顯示著它、選它卻不會讀（審查 #1374）。
+  const prompt = schemeId ? [] : [el("option", {value: "", text: "選一份方案…"})];
+  pick.replaceChildren(...prompt, ...reply.body.schemes.map((name) => el("option", {value: name, text: name})));
   if (schemeId && reply.body.schemes.includes(schemeId)) pick.value = schemeId;
   say("connection", reply.body.schemes.length ? "" : "還沒有存好的方案；先在方案輸入頁存一份、在立面圖把要搜尋的區設成「交給搜尋」。");
   if (schemeId && reply.body.schemes.includes(schemeId)) await readPlan();
@@ -241,7 +249,10 @@ async function readPlan() {
   // 新那份回來之前，上一份的表單、預覽、替身、「開始搜尋」都收起來：留著的話按得下去，
   // 開跑會拿新那份的代號配上一份的表單（#1188 第 1 條）。讀不到就一直收著，不退回上一份。
   const seq = ++planSeq;
-  for (const id of PLAN_BLOCKS) byId(id).hidden = true;
+  // 上一份排好還沒送的自動預覽、「原本的房間」那一格、右欄那張卡都是上一份的：一起收掉（審查 #1374）。
+  clearTimeout(previewTimer);
+  for (const id of [...PLAN_BLOCKS, "baseline-block"]) byId(id).hidden = true;
+  showZoneCard(null);
   say("form-message", "");
   refreshStart();
   say("scheme-message", "正在讀這份方案的開跑選項…");
@@ -284,6 +295,8 @@ function depthText(plan, surface, mode) {
 // ---- 3. 預覽 ----
 
 async function preview() {
+  // 排好的那一次送出時，畫面上已經不是同一份、同一次讀出來的預覽（換了方案、還在讀）：不送（審查 #1374）。
+  if (!previewHolds()) return;
   const body = request();
   const seq = planSeq;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/plan`, body, "form-message", () => seq === planSeq);
@@ -292,6 +305,8 @@ async function preview() {
   if (!reply.ok) { say("form-message", errorText(reply), true); return; }
   say("form-message", "");
   showPreview(reply.body, body);
+  // 等的時候表單又改了（例如改回原本的值，那一次沒送）：回來的是舊的那一組，再排一次（審查 #1374）。
+  markStale();
 }
 
 // 「開始搜尋」與「建替身」亮不亮只由這一支決定（#1119）：開始要有預覽、選項沒改過、這份切法有替身、整台機器現在沒在算；
@@ -303,7 +318,7 @@ function refreshStart() {
   byId("build-surrogate").disabled = RUNNING_BUILD.has(watchedBuildState) || blocked;
   if (!previewHolds()) { byId("start").disabled = true; return; }
   const stale = JSON.stringify(request()) !== previewedRequest;
-  byId("start").disabled = stale || !lastPreview.surrogate.found || blocked;
+  byId("start").disabled = stale || !lastPreview.surrogate.found || blocked || baselineSaving;
 }
 
 // 表單改過：舊預覽不再是會跑的那一份，先停用開跑、自己重新預覽一次（沒有「預覽」鈕，老闆 11-29 嫌按鈕與字多）。
@@ -375,24 +390,31 @@ function showZoneCard(item) {
   document.querySelector(".app-cols").classList.toggle("with-right", Boolean(item));
   if (!item) return;
   const rows = [["做法", el("span", {class: `tag ${item.mode}`, text: {search: "程式挑", fixed: "指定", keep: "保留原樣"}[item.mode]})]];
+  let section = null;
   if (item.mode === "search") {
-    rows.push(["可用", el("span", {}, ...(item.allowed || ["全部可調材料", "不貼"]).map((word) => el("span", {class: "block", text: word})))]);
-    const ranges = rangeLines(item.key === WHOLE_WALL ? item.wall : `${item.wall}@${item.key}`);
+    // 上限擋掉、放不下的那幾組照列、劃掉（審查 #1374：不能說成可用）。
+    rows.push(["可用", el("span", {}, ...(item.allowed || ["全部可調材料", "不貼"]).map((word) => el("span", {class: "block", text: brief(word)})),
+      ...(item.blocked || []).map((word) => el("span", {class: "block blocked", text: `${brief(word)}（放不下）`})))]);
+    const surface = item.key === WHOLE_WALL ? item.wall : `${item.wall}@${item.key}`;
+    const ranges = rangeLines(surface);
     if (ranges.length) rows.push(["範圍", el("span", {}, ...ranges)]);
-    if (item.backing) rows.push(["背後", item.backing]);
-    const front = item.front_m;
-    if (front === undefined) rows.push(["最深", "沒設"]);
-    else if (item.backing) rows.push(["最深", el("span", {}, `${centimetres(front + item.backing_m)} cm`,
-      el("span", {class: "hint block", text: `背後用掉 ${centimetres(item.backing_m)}，前面剩 ${centimetres(front)}`}))]);
-    else rows.push(["最深", `${centimetres(front)} cm`]);
+    if (item.backing) rows.push(["背後", brief(item.backing)]);
+    // 剖面圖：背後那一筆、程式能放的那一段（有最深就到最深；沒設就到准用材料最厚那一種）、最深那條虛線。
+    const front = item.front_m, backingM = item.backing ? item.backing_m : 0;
+    const used = Object.values(((lastPreview && lastPreview.ranges) || {})[surface] || {})
+      .map((range) => range.porous_m[1] + (range.cavity_m ? range.cavity_m[1] : 0));
+    const reach = front ?? (used.length ? Math.max(...used) : 0.1);
+    section = window.drawZoneSection({backing: item.backing ? {m: backingM, layers: item.backing_layers, name: item.backing_short} : null,
+      band: {to: reach}, limit: front === undefined ? null : front + backingM});
   } else if (item.mode === "fixed") {
     rows.push(["材料", item.words || item.special || "—"]);
+    if (item.layers && item.layers.length) section = window.drawZoneSection({layers: item.layers, limit: item.cap_m ?? null});
   }
   const list = el("dl", {});
   for (const [term, value] of rows) list.append(el("dt", {text: term}), el("dd", {}, value));
   card.replaceChildren(el("h6", {text: "這一區"}),
     el("h3", {id: "zone-card-title", text: `${item.wallName} ${item.label.numberText}`}),
-    el("p", {class: "hint", text: item.label.name}), list,
+    el("p", {class: "hint", text: item.label.name}), ...(section ? [el("div", {id: "zone-section"}, section)] : []), list,
     el("p", {}, el("a", {id: "zone-card-edit", href: `/?zones=${encodeURIComponent(schemeId)}`, text: "到「這間房貼什麼」改 ›"})));
 }
 window.addEventListener("resize", () => { if (previewHolds()) drawMap(); });
@@ -425,21 +447,25 @@ function fillBaselinePick(current) {
   byId("baseline-pick-row").hidden = !ordered.length;
 }
 
+// 只送「原本的房間」這一格，伺服器在存檔那一把鎖裡改（不拿頁面手上那一份設計設定整份蓋回去）；存的時候「開始搜尋」按不下去，
+// 等新的預覽回來才放開——開跑那一刻會照當下的設計設定拍快照（審查 #1374）。
+let baselineSaving = false;
 async function setBaseline() {
   const pick = byId("baseline-pick").value;
   if (!pick || !schemeId) return;
   const target = schemeId;
+  baselineSaving = true;
+  refreshStart();
   say("baseline-message", "正在存…");
-  const read = await api(`/api/designs/${encodeURIComponent(target)}`);
-  if (!read.ok) { say("baseline-message", errorText(read), true); return; }
-  const design = {...read.body.design, original_scheme_id: pick};
-  const reply = await fetch(`/api/designs/${encodeURIComponent(target)}`, {method: "PUT",
-    headers: {"content-type": "application/json"}, body: JSON.stringify(design)})
-    .then(async (response) => ({ok: response.ok, status: response.status, body: await response.json().catch(() => ({}))}))
-    .catch((error) => ({ok: false, status: 0, body: {error: `連不到網頁伺服器：${error}`}}));
-  if (!reply.ok) { say("baseline-message", errorText(reply), true); return; }
-  say("baseline-message", "");
-  if (target === schemeId) preview();
+  try {
+    const reply = await api(`/api/gradient/schemes/${encodeURIComponent(target)}/baseline`, {original_scheme_id: pick}, "baseline-message");
+    if (!reply.ok) { say("baseline-message", errorText(reply), true); return; }
+    say("baseline-message", "");
+    if (target === schemeId) await preview();
+  } finally {
+    baselineSaving = false;
+    refreshStart();
+  }
 }
 
 function changeBaseline() {
@@ -450,9 +476,12 @@ function changeBaseline() {
 
 // ---- 4. 替身 ----
 
+// 回傳有沒有落地：等的時候換了方案（或同一份重讀），回覆是上一份的，整個丟掉（審查 #1374：不然會在別份底下問「換掉舊替身」）。
 async function loadSurrogatePlan(replace) {
-  const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/surrogate/plan`, {replace});
-  if (!reply.ok) { say("surrogate-message", `建不了替身：${errorText(reply)}`, true); return; }
+  const target = schemeId, seq = planSeq;
+  const reply = await api(`/api/gradient/schemes/${encodeURIComponent(target)}/surrogate/plan`, {replace});
+  if (target !== schemeId || seq !== planSeq) return false;
+  if (!reply.ok) { say("surrogate-message", `建不了替身：${errorText(reply)}`, true); return false; }
   const data = reply.body;
   byId("surrogate-build-form").hidden = false;
   byId("build-surrogate").dataset.replace = String(Boolean(replace || data.exists));
@@ -472,6 +501,7 @@ async function loadSurrogatePlan(replace) {
   if (data.busy && !own) say("surrogate-message", busyText({busy: data.busy}), true);
   else if (own) say("surrogate-message", "");
   if (data.latest) { watchedBuild = data.latest.build_id; showBuild(data.latest); }
+  return true;
 }
 
 async function buildSurrogate() {
@@ -786,7 +816,7 @@ async function rebuild() {
   byId("scheme-pick").value = schemeId;
   // 這一份沒落地（讀不到，或等的時候人換到別份）就停在這裡：不拿別份方案去問「換掉舊替身」（#1188 第 1 條）。
   if (!await loadPlan()) return;
-  await loadSurrogatePlan(true);
+  if (!await loadSurrogatePlan(true)) return;
   byId("surrogate-block").hidden = false;
   byId("surrogate-block").scrollIntoView();
   say("surrogate-message", "這一跑的替身被准用閘門拒收：按「建替身」重建一份（新的建好、核過才換掉舊的）。", true);

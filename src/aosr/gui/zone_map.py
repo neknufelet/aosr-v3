@@ -11,17 +11,20 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from aosr.config.material_gradient import NONE_TARGET, is_fixed_target
-from aosr.gui.gradient_plan import SearchPlan, zone_of
+from aosr.gradient.depth_fit import depth_assembly
+from aosr.gui.gradient_plan import SearchPlan, surface_of, zone_of
 from aosr.gui.material_names import material_name, plain_words, registered_entry
 from aosr.gui.material_surfaces import placement
+from aosr.gui.reference_only import reference_only
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_edit import EDGE_MERGE_TOL
-from aosr.gui.zone_limits import backing_depth_m
-from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
+from aosr.gui.zone_construction import ComparisonWalls, OriginalProblem, different_from_original
+from aosr.gui.zone_limits import backing_depth_m, depth_cap
+from aosr.materials.construction_models import Assembly, Layer, MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry
 from aosr.physics.report_surfaces import RectangleZone
-from aosr.physics.zone_fill import FILL_PREFIX
+from aosr.physics.zone_fill import FILL_PREFIX, wall_size_m
 from aosr.reporting.display import listening_point_label, speaker_label
 from aosr.reporting.scheme import Scheme
 
@@ -51,11 +54,54 @@ def _fixed_words(material: SurfaceMaterial, entry: LibraryEntry | None, library:
     return entry.label if entry is not None else "原本的牆"
 
 
-def _targets(plan: SearchPlan, surface: str, labels: Mapping[str, str]) -> list[str] | None:
-    """准用材料的顯示名；沒寫清單是 None（全部可調材料都試，也試不貼）。"""
+_FACINGS = {"perforated": "孔板", "micro_perforated": "微孔板", "slotted": "縫板"}
+
+
+def _layer_json(layer: Layer) -> dict[str, object]:
+    """右欄剖面圖一層：種類（畫法）、一兩個字的名字、厚度（公尺；板與布沒有厚度欄，畫成一條線）。"""
+    if layer.kind == "porous":
+        return {"kind": "porous", "word": "泡棉" if layer.material_class == "foam" else "棉", "m": layer.thickness_m}
+    if layer.kind == "air":
+        return {"kind": "air", "word": "空腔", "m": layer.thickness_m}
+    if layer.kind in _FACINGS:
+        return {"kind": "facing", "word": _FACINGS[layer.kind], "m": layer.thickness_m}
+    return {"kind": "sheet", "word": "板" if layer.kind == "board" else "布", "m": 0.0}
+
+
+def section_layers(material: SurfaceMaterial | None) -> list[dict[str, object]] | None:
+    """貼上去的那幾層（房間側 → 牆體側）：貼在原牆上的是貼上去那幾層；多層構造是它自己、實測表是它的底構造
+    （量總深同一份，``depth_assembly``）；固定阻抗看不出多深，回 None：畫不出剖面。"""
+    layers = material.layers if isinstance(material, MountedOnWall) else getattr(depth_assembly(material), "layers", None)
+    return None if layers is None else [_layer_json(layer) for layer in layers]
+
+
+def _same_as_original(original: ComparisonWalls | OriginalProblem | None, scheme: Scheme, wall: str, zone: object) -> bool:
+    """裸構造（沒貼東西的多層構造）跟指的原本那一份同一個位置一模一樣：是原牆，不是指定貼了東西
+    （同「這間房貼什麼」的判法 ``different_from_original``；審查 #1374）。"""
+    material = getattr(zone, "material", None)
+    if original is None or not isinstance(material, Assembly):
+        return False
+    room = scheme.scene.room_m
+    if isinstance(zone, RectangleZone):
+        box = (zone.u_m[0], zone.u_m[1]), (zone.v_m[0], zone.v_m[1])
+        key = zone.id
+    else:
+        width, height = wall_size_m(room, wall)
+        box, key = ((0.0, width), (0.0, height)), "whole_wall"
+    return different_from_original(original, room, wall, key, box, material).state == "original"
+
+
+def _targets(plan: SearchPlan, surface: str, labels: Mapping[str, str]) -> tuple[list[str] | None, list[str]]:
+    """准用材料的顯示名，和上限擋掉、放不下的那幾組（審查 #1374：沒寫清單時不能一律說「全部可調材料」）。
+    沒寫清單又沒有逐組判決時准用是 None（全部可調材料都試，也試不貼）。"""
     targets = plan.allowed.get(surface)
+    lines = plan.depth_targets.get(surface, ())
+    blocked = [line.label for line in lines if not line.usable]
+    if lines:
+        usable = [line.label for line in lines if line.usable]
+        return usable + (["不貼"] if targets is None or NONE_TARGET in targets else []), blocked
     if targets is None:
-        return None
+        return None, blocked
     words = []
     for target in targets:
         if target == NONE_TARGET:
@@ -65,42 +111,62 @@ def _targets(plan: SearchPlan, surface: str, labels: Mapping[str, str]) -> list[
             words.append(labels.get(code, code))
         else:
             words.append(labels.get(target, target))
-    return words
+    return words, blocked
 
 
 def zone_map(scheme: Scheme, design: DesignSettings | None, plan: SearchPlan, library: Sequence[LibraryEntry],
-             builtin_ids: frozenset[str], labels: Mapping[str, str]) -> dict[str, object]:
-    """一份方案的房間圖原料。``library`` 是內建＋使用者材料（認門窗、寫固定區的名字）；``labels`` 是代號 → 顯示名。"""
+             builtin_ids: frozenset[str], labels: Mapping[str, str],
+             original: ComparisonWalls | OriginalProblem | None = None) -> dict[str, object]:
+    """一份方案的房間圖原料。``library`` 是內建＋使用者材料（認門窗、寫固定區的名字）；``labels`` 是代號 → 顯示名；
+    ``original`` 是設計設定指的原本那一份的牆（認沒動過的裸構造；沒指是 None）。"""
     room = scheme.scene.room_m
     modes = dict(zip(plan.surfaces, plan.modes, strict=True))
     presets = dict(zip(plan.surfaces, plan.presets, strict=True))
+    by_wall: dict[str, list[object]] = {wall: list(zones) for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items()}
+    # 六面折成數字的舊方案沒有分區清單：每一面照計畫是整面一區（審查 #1374：不然圖上一區都沒有）。
+    for surface in plan.surfaces:
+        wall, key = zone_of(surface)
+        if wall not in by_wall and key == "whole_wall":
+            by_wall[wall] = [None]
     walls: dict[str, list[dict[str, object]]] = {}
-    for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items():
+    for wall, zones in by_wall.items():
         rows: list[dict[str, object]] = []
         for zone in zones:
             key = zone.id if isinstance(zone, RectangleZone) else "whole_wall"
-            surface = next(item for item in plan.surfaces if zone_of(item) == (wall, key))
+            surface = surface_of(wall, key)
             mode = modes[surface]
-            entry = registered_entry(zone.material, library)
-            # 「指定」但其實沒貼東西（還是原本的牆）跟「這間房貼什麼」一樣畫成保留原樣；門、窗、地毯也是原本就在的東西。
-            pasted = isinstance(zone.material, MountedOnWall) or (entry is not None and _special(entry, builtin_ids) is None)
+            material = getattr(zone, "material", None)
+            entry = None if material is None else registered_entry(material, library)
+            # 「指定」但其實沒貼東西（還是原本的牆）跟「這間房貼什麼」一樣畫成保留原樣；門、窗、地毯也是原本就在的東西；
+            # 跟原本那一份同一個位置一模一樣的裸構造也是原牆。
+            pasted = isinstance(material, MountedOnWall) or (
+                entry is not None and _special(entry, builtin_ids) is None and not _same_as_original(original, scheme, wall, zone))
             shown = "keep" if mode == "fixed" and not pasted else _MODE_SHOWN[mode]
             row: dict[str, object] = {"key": key, "mode": shown, "entry": _entry_json(entry, builtin_ids)}
             if isinstance(zone, RectangleZone):
                 row.update(u_m=list(zone.u_m), v_m=list(zone.v_m))
             item = design.zones.get(wall, {}).get(key) if design is not None else None
             if mode == "search":
-                row["allowed"] = _targets(plan, surface, labels)
+                row["allowed"], blocked = _targets(plan, surface, labels)
+                if blocked:
+                    row["blocked"] = blocked
                 start = presets[surface]
                 row["start"] = labels.get(start, start) if start else None
                 if surface in plan.max_depths:
                     row["front_m"] = plan.max_depths[surface]
-                backing = backing_depth_m(design, wall, key, zone.material)
+                backing = backing_depth_m(design, wall, key, material)
                 if item is not None and item.backing_entry is not None:
                     row["backing"] = labels.get(item.backing_entry, item.backing_entry)
                     row["backing_m"] = backing or 0.0
-            elif shown == "fixed":
-                row["words"] = _fixed_words(zone.material, entry, library)
+                    row["backing_layers"] = section_layers(material)
+                    # 剖面圖上那一筆的名字：鋼板直接貼棉那一類寫 VPR（老闆 11-29「底牆是 VPR 怎麼辦」），其他寫「背後」。
+                    row["backing_short"] = "VPR" if reference_only(material) else "背後"
+            elif shown == "fixed" and material is not None:
+                row["words"] = _fixed_words(material, entry, library)
+                row["layers"] = section_layers(material)
+                cap = depth_cap(design, wall, key)
+                if cap is not None:
+                    row["cap_m"] = cap.value_m
             rows.append(row)
         walls[wall] = rows
     markers: list[dict[str, object]] = []
