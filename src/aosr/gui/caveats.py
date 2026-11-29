@@ -42,12 +42,12 @@ FLAG_CAVEATS: Final[Mapping[str, Caveat]] = {
     "analytic_directivity_unvalidated": Caveat("uncertainty", "喇叭指向性是近似值", "喇叭指向性用解析近似，尚未獨立驗證"),
     "no_directivity": Caveat("uncertainty", "沒有喇叭指向資料", "沒有喇叭指向資料"),
     "furniture_model_approximate": Caveat("uncertainty", "家具用簡化模型"),
-    "furniture_parallel_flutter_not_assessed": Caveat("uncertainty", "家具之間的來回反射沒算"),
+    "furniture_parallel_flutter_not_assessed": Caveat("uncertainty", "家具造成的平行面顫動沒算"),
     "data_coverage_short": Caveat("uncertainty", "頻率範圍不夠寬或有缺口", "資料的頻率範圍不夠寬或中間有缺口"),
     "partial_frequency_overlap": Caveat("uncertainty", "有幾個位置的頻率範圍沒對齊"),
     "listening_area_peer_group_missing": Caveat("uncertainty", "周圍點彼此比較缺資料"),
-    "crossover_band": Caveat("uncertainty", "有頻帶跨在兩種算法交界"),
-    "feature_narrower_than_axis": Caveat("uncertainty", "有峰谷比取樣間距還窄", "有峰谷比頻率取樣點的間距還窄"),
+    "crossover_band": Caveat("uncertainty", "有頻帶跨過施羅德頻率"),
+    "feature_narrower_than_axis": Caveat("uncertainty", "有峰谷窄於兩個取樣間距", "有峰谷比頻率取樣點的間距還窄"),
     "reflection_front_above_threshold": Caveat("finding", "前方反射超線"),
     "reflection_lateral_above_threshold": Caveat("finding", "側向反射超線"),
     "reflection_rear_above_threshold": Caveat("finding", "後方反射超線"),
@@ -58,14 +58,14 @@ FLAG_CAVEATS: Final[Mapping[str, Caveat]] = {
     "geometry_material_conservative_screen": Caveat("detail", "反射用保守篩選", "反射用幾何與材料做保守篩選"),
 }
 
-# 整份結果一條的警語。短句裡的 {band} 由呼叫端填（界線頻率從品質登記簿現讀，這裡不寫數字）。
+# 整份結果一條的警語。短句裡的 {band}、{lower} 由呼叫端填（數字從設定檔現讀，這裡不寫數字）。
 RESULT_CAVEATS: Final[Mapping[str, Caveat]] = {
     # 整句：src/aosr/scoring/stage_one_low_frequency_contract.py::IDEAL_SOURCE_ASSUMPTION_TEXT（老闆原話，逐字不動）。
     "ideal_source": Caveat("uncertainty", "沒算喇叭本身的低頻衰減"),
     # 整句：src/aosr/gui/reference_only.py::result_block。
     "vpr_low_frequency": Caveat("uncertainty", "VPR 構造在 {band} Hz 以下只能參考"),
     # 整句：src/aosr/physics/report_research_text.py::komatsu_research_notice。
-    "komatsu_range": Caveat("uncertainty", "小松纖維模型超出原論文量測範圍"),
+    "komatsu_range": Caveat("uncertainty", "小松纖維模型原論文只量到 {lower} Hz 以上"),
     # 整句：src/aosr/gui/result_view.py::_construction_notes（「牆面材料計算提醒」那一段，每面牆、每一層一句）。
     "construction_notes": Caveat("uncertainty", "有牆面材料的計算提醒"),
 }
@@ -95,6 +95,7 @@ def result_caveats(rows: Iterable[tuple[str, Iterable[str]]], extra: Iterable[Ca
     """把各類結果的旗標收成一份：同一個旗標出現在好幾類只留一條，類別照表上順序併起來；再接上整份結果那幾條。
 
     ``rows``：每一類（品質類別代號, 這一類的旗標）。旗標不在登記表就報錯（考卷守每一個旗標都有一條）。
+    ``extra``：整份結果那幾條；同一個代號給兩次只留一條（類別併起來，短句取第一次的）。
     排序：不確定、發現、技術細節；同一種照登記表的順序，整份結果那幾條排在同一種的旗標後面。"""
     seen: dict[str, list[str]] = {}
     for category, flags in rows:
@@ -108,5 +109,13 @@ def result_caveats(rows: Iterable[tuple[str, Iterable[str]]], extra: Iterable[Ca
     items = [CaveatItem(code=flag, kind=FLAG_CAVEATS[flag].kind, short=FLAG_CAVEATS[flag].short,
                         categories=tuple(categories))
              for flag, categories in sorted(seen.items(), key=lambda pair: order.index(pair[0]))]
-    items.extend(extra)
+    merged: dict[str, CaveatItem] = {}
+    for item in extra:
+        if item.code not in RESULT_CAVEATS:
+            raise ValueError(f"整份結果的警語 {item.code} 在登記表裡沒有一條")
+        first = merged.get(item.code)
+        merged[item.code] = item if first is None else first.model_copy(update={
+            "categories": tuple(dict.fromkeys((*first.categories, *item.categories)))})
+    extras = list(RESULT_CAVEATS)
+    items.extend(sorted(merged.values(), key=lambda item: extras.index(item.code)))
     return tuple(sorted(items, key=lambda item: KIND_ORDER.index(item.kind)))
