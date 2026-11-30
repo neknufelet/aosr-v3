@@ -496,6 +496,15 @@ body[data-step="03"] #scheme-section{display:none}
 #scheme-section .facts #room-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem;margin-top:.4rem}
 #scheme-section .facts #room-fields label{grid-area:auto;flex-direction:column;align-items:stretch;gap:.2rem;max-width:none;justify-self:stretch;white-space:nowrap}
 #scheme-section .facts #room-fields input{width:100%;max-width:none}
+/* 房型範圍（room_range.js）：三格「最多」對齊上面三格；一樣＝固定，大於＝搜房型。 */
+#room-range{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.35rem .6rem;margin-top:.35rem}
+#room-range::before{content:"～ 最多";grid-column:1/-1;font-size:.8125rem;color:var(--soft)}
+#room-range input{width:100%;max-width:none;text-align:right}
+#room-range .room-area{grid-column:1/-1;display:flex;align-items:center;gap:.4rem;font-size:.8125rem;color:var(--soft);margin:.2rem 0 0}
+#room-range .room-area[hidden]{display:none}
+#room-range .room-area input{width:5rem}
+.room-range-state{grid-column:1/-1;margin:0;font-size:.8125rem;color:var(--ink)}
+.room-range-state:empty{display:none}
 /* 「確認，下一步」貼在右欄底：右欄比視窗高時照樣看得到。 */
 #step-next{position:sticky;bottom:0;z-index:1;display:flex;justify-content:flex-end;padding:.75rem 0;margin-top:.6rem;border-top:1px solid var(--line);background:var(--panel)}
 #scheme-section .fact{padding:.4rem 0}
