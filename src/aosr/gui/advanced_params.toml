@@ -166,6 +166,54 @@ max = 1
 max_open = true
 blurb = "面積對照那一間要比最小的小、或比最大的大這麼多。"
 
+# ---- 02「開始搜擺位」一鍵開跑（#1342 設計稿 IA02）：這份方案沒搜過時表單照這幾條填好，按一次就開 ----
+# 題數 150 是老闆 11-30 在設計稿 02 那條線回的（跟 01 一樣先 150）；連續沒改善跟題數一樣大＝不提早停（同 01）。
+# 細算 5 個照第一階段「固定前 5 間做細算」（決策紙 optimization-stages-room-with-positions-then-layout-then-zoned-materials.md）。
+
+[[param]]
+key = "placement_search.budget"
+page = "search_start"
+field = "budget"
+name = "搜擺位題數上限"
+unit = "題"
+kind = "integer"
+default = 150
+min = 1
+blurb = "按一次搜擺位最多算這麼多題，算完就停、不另設時間上限（老闆 11-30 定先用 150）。"
+
+[[param]]
+key = "placement_search.convergence_run"
+page = "search_start"
+field = "convergence"
+name = "搜擺位連續沒改善就停"
+unit = "題"
+kind = "integer"
+default = 150
+min = 1
+blurb = "連續這麼多題第一名都沒換就提早停；跟題數上限一樣大＝不提早停。"
+
+[[param]]
+key = "placement_search.refine_budget"
+page = "search_start"
+field = "refine-budget"
+name = "搜擺位細算幾組"
+unit = "組"
+kind = "integer"
+default = 5
+min = 1
+blurb = "搜完拿搜尋前幾名每 1 Hz 細算；結果帶列的前 5 組就是這幾組。"
+
+[[param]]
+key = "placement_search.refine_convergence"
+page = "search_start"
+field = "refine-convergence"
+name = "細算第一名連續幾組沒換就停"
+unit = "組"
+kind = "integer"
+default = 5
+min = 1
+blurb = "跟細算組數一樣大＝每一組都細算完。"
+
 # ---- 開始擺位搜尋：進階（取樣與工作行程） ----
 
 [[param]]

@@ -1,5 +1,7 @@
 "use strict";
 // 開始擺位搜尋頁（#700）：選方案 → 設定（可從之前一場帶入）→ 預覽 → 開始 → 清單、停止、接續、放進結果清單。
+// #1342 設計稿 IA02：設定收進「更多設定」；沒搜過的方案照進階參數清單填好（最多 150 題、整間房、細算 5 組），
+// 頁底橘鈕按一次就檢查加開跑（「只檢查設定」留在更多設定裡）。
 // 判斷全交給伺服器（gui/search_jobs.py）；這裡只把表單排成搜尋設定、把回話照實印出來。
 // 所有 POST 都帶 content-type: application/json（網頁中介層不收別的）。
 
@@ -21,6 +23,8 @@ const rangeLink = roomFromInput ? RANGE_KEYS.filter((key) => roomFromInput[key] 
   .map((key) => `&${key}=${encodeURIComponent(roomFromInput[key])}`).join("") : "";
 let facts = null;
 window.searchFacts = () => facts;  // 02 的平面圖（search_plan.js）讀房間與主位
+window.searchSchemeName = () => (facts ? schemeId : null);  // 方案檔的名字（頂列與天雲照這個讀、存）
+window.searchMinDistance = () => advancedDefaults?.["room_search.min_distance_m"];  // 平面圖拖框的最近距離
 let previous = [];
 // 最後一次預覽成功送出的設定（JSON 字串）與它是哪一份方案的：開始只把這一份送到那一份方案；
 // 表單改過或換方案就要重新預覽，畫面上的預覽才是真的會跑的。
@@ -84,6 +88,8 @@ class FormProblem extends Error {
 }
 
 function label(id) {
+  const named = byId(id).getAttribute("aria-label");
+  if (named) return named;
   const node = byId(id).closest("label");
   return node ? node.firstChild.textContent.trim() : id;
 }
@@ -220,6 +226,7 @@ function putSpan(lowId, highId, value) {
 // 換方案時表單回到空白（只留方案自己給的預設），不留上一份方案的距離、禁區、可用區。
 function clearForm() {
   for (const input of byId("form-block").querySelectorAll("input[type=number]")) input.value = "";
+  put("budget", null);
   put("axis-offset", 0);
   document.querySelector("input[name=stage][value=two]").checked = true;
   byId("seat-locked").checked = false;
@@ -318,6 +325,7 @@ async function loadSchemes() {
   for (const name of reply.body.schemes) pick.append(el("option", {value: name, text: name}));
   if (!reply.body.schemes.length) say("scheme-message", "還沒有存過的方案：先到方案輸入頁存一份");
   if (schemeId && reply.body.schemes.includes(schemeId)) { pick.value = schemeId; await loadScheme(); }
+  else window.openSearchSource?.();  // 網址沒帶方案或那一份不在：頂列的框先開著，讓人選一份按「讀這份」
 }
 
 // 方案事實只給人看：公尺取到公釐（表單與送出的設定照原值，不經過這裡）。
@@ -372,7 +380,10 @@ async function loadScheme() {
   const kept = rangeLink && params.get("scheme") === schemeId ? rangeLink : "";
   history.replaceState(null, "", `?scheme=${encodeURIComponent(schemeId)}${kept}${selectedJob ? `&job=${selectedJob}` : ""}`);
   changed();
+  window.drawSearchSource?.();
+  window.loadSearchCloud?.();
 }
+window.reloadSearchScheme = () => loadScheme();
 
 function applyRoomFromInput() {
   if (!roomFromInput) return;
@@ -432,13 +443,23 @@ async function readAdvancedDefaults() {
   return advancedDefaults;
 }
 
+// 沒搜過的方案：範圍是整間房（跟 01 搜房型一樣從清單的最近距離搜到房間那一邊），題數、停止、細算照清單；人再拖框或改格子。
+function defaultRanges(defaults) {
+  const low = defaults["room_search.min_distance_m"], room = facts.room_m;
+  if (!Number.isFinite(low)) return;
+  const deep = facts.front_wall_guess[0] === "x" ? room.Lx : room.Ly, wide = facts.front_wall_guess[0] === "x" ? room.Ly : room.Lx;
+  putSpan("front-low", "front-high", {low, high: deep});
+  putSpan("spacing-low", "spacing-high", {low, high: wide});
+  putSpan("listen-low", "listen-high", {low, high: deep});
+}
+
 function defaultAdvanced(defaults) {
   const today = new Date();
   put("seed", today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate());
   if (!defaults) {
-    for (const id of ["startup", "batch", "workers"]) put(id, null);
+    for (const id of ["startup", "batch", "workers", "budget", "convergence", "refine-budget", "refine-convergence"]) put(id, null);
     byId("liar").checked = false;
-    say("advanced-message", "進階參數清單讀不到，取樣與工作行程那幾格要自己填", true);
+    say("advanced-message", "進階參數清單讀不到，題數、停止、取樣與工作行程那幾格要自己填", true);
     return;
   }
   say("advanced-message", "");
@@ -446,6 +467,11 @@ function defaultAdvanced(defaults) {
   put("batch", defaults["search.batch_size"]);
   put("workers", defaults["search.max_workers"]);
   byId("liar").checked = defaults["search.constant_liar"] !== false;
+  put("budget", defaults["placement_search.budget"]);
+  put("convergence", defaults["placement_search.convergence_run"]);
+  put("refine-budget", defaults["placement_search.refine_budget"]);
+  put("refine-convergence", defaults["placement_search.refine_convergence"]);
+  if (facts) defaultRanges(defaults);
 }
 
 function loadPreviousChoice() {
@@ -515,7 +541,7 @@ async function preview() {
   const scheme = schemeId;
   const version = formVersion;
   const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(scheme)}/preview`, text);
-  if (version !== formVersion || scheme !== schemeId) { say("form-message", "檢查期間表單或方案改過了，要再按一次「檢查設定」", true); return; }
+  if (version !== formVersion || scheme !== schemeId) { say("form-message", "檢查期間表單或方案改過了，要再按一次", true); return; }
   if (!reply.ok) { say("form-message", reply.status === 400 ? `設定過不了：${reply.body.error}` : reply.body.error, true); return; }
   say("form-message", "");
   say("start-message", "");
@@ -528,10 +554,14 @@ async function preview() {
   drawBusy();
 }
 
+// 頁底橘鈕：還沒檢查過（或改過）就先檢查，過了直接開跑；檢查沒過照講哪一格。
 async function start() {
+  if (!schemeId) { say("start-message", "先在頂列選一份方案", true); return; }
   if (previewedBody === null || previewedScheme === null || previewedScheme !== schemeId) {
-    say("start-message", "設定或方案改過了，要先重新按「檢查設定」", true);
-    return;
+    byId("start").disabled = true;
+    await preview();
+    drawBusy();
+    if (previewedBody === null || previewedScheme !== schemeId || machineBusy || busyProblem) return;
   }
   byId("start").disabled = true;
   say("start-message", "開跑中…");
@@ -543,7 +573,7 @@ async function start() {
   }
   selectedJob = reply.body.job_id;
   changed();
-  say("form-message", "已開跑；下面這一跑會跟著更新。要再開一跑，改完設定重新按「檢查設定」");
+  say("form-message", "");
   await refresh();
 }
 
@@ -561,7 +591,7 @@ function drawBusy() {
   const problem = busyProblem || (machineBusy ? `整台機器正在算：${busyWho(machineBusy)}；等它做完或先停掉才能開新的一跑` : "");
   line.textContent = problem;
   line.hidden = !problem;
-  byId("start").disabled = Boolean(problem) || previewedBody === null;
+  byId("start").disabled = Boolean(problem) || !schemeId;
 }
 
 // ---- 清單與這一跑 ----
@@ -651,10 +681,17 @@ async function refresh() {
 window.addEventListener("DOMContentLoaded", () => {
   byId("load-scheme").addEventListener("click", loadScheme);
   byId("load-previous").addEventListener("click", loadPreviousChoice);
-  byId("add-keep-out").addEventListener("click", () => { boxRow("keep-out"); changed(); });
+  // ＋ 禁區：先放一塊 1 × 1 m、整個高度的在房間一角（畫得出來、拖得動），人再拖到門口、拉大小。
+  byId("add-keep-out").addEventListener("click", () => {
+    const room = facts?.room_m;
+    boxRow("keep-out", room ? {x: {low: Math.max(0, room.Lx - 1), high: room.Lx}, y: {low: 0, high: Math.min(1, room.Ly)},
+      z: {low: 0, high: room.Lz}} : null);
+    changed();
+  });
   byId("add-speaker-area").addEventListener("click", () => { boxRow("speaker-areas"); changed(); });
   byId("form-block").addEventListener("input", changed);
   byId("form-block").addEventListener("change", changed);
+  byId("budget").addEventListener("input", changed);
   byId("preview").addEventListener("click", preview);
   byId("start").addEventListener("click", start);
   byId("job-stop").addEventListener("click", () => act("stop"));
