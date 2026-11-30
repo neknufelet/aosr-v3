@@ -512,6 +512,9 @@ def test_result_line_names_when_this_scheme_was_computed(tmp_path: Path, browser
         expect(link).to_have_attribute("href", f"/results/{RUN}")
         link.click()
         page.wait_for_url(f"{base}/results/{RUN}")
+        # 結果頁讀回時伺服器要用存下的資料重評一次才回（「正在讀取並核對結果…」）：等內容真的畫出來再看標題，
+        # 不拿 5 秒去賭那一次重評（負載重時會超過，#1436）。
+        page.locator("#content").wait_for(state="visible")
         expect(page.locator("#page-title")).to_contain_text(ROOM)
         _assert_quiet(watched)
 
