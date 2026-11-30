@@ -22,7 +22,6 @@ from aosr.gui.app import STATIC, TEMPLATES, GuiSettings, create_app, repo_root
 from aosr.gui.labels import label_tables, listening_point_label, speaker_label
 from aosr.gui.plan_view import _plan_views, plan_for as _plan
 from aosr.gui.zone_symmetry import symmetry_axis
-from aosr.materials import library
 from aosr.reporting.scheme import Scheme
 from tests.engine._gui_cache import gui_startup_identity_memo
 from tests.engine._gui_plan_before_move import RESPONSES
@@ -106,13 +105,9 @@ def test_example_template_reads_only_registered_names(tmp_path: Path) -> None:
         assert all(value == pytest.approx(30 * rho_c) for value in walls.values())
         assert stage_one.json()["rho_c"] == rho_c
         # 網頁牆改回固定阻抗時的預設值讀範本的六面值（app.js 的 fixedWallDefaults），登記的每份都要是這種寫法。
-        # 範本六面是固定阻抗就用它；參考房範本是一般硬牆面，照舊填考卷用參考房原檔的值。
-        reference = json.loads((repo_root() / "blueprint" / "scheme_reference_room.json").read_text(encoding="utf-8"))
-        assert default["fixed_wall_impedance_pa_s_m"] == reference["scene"]["impedance_pa_s_per_m_by_wall"]
-        assert stage_one.json()["fixed_wall_impedance_pa_s_m"] == walls
         for registered in TEMPLATES:
-            fixed = client.get("/api/example", params={"template": registered}).json()["fixed_wall_impedance_pa_s_m"]
-            assert set(fixed) == {"floor", "ceiling", "x0", "xL", "y0", "yL"}, registered
+            scene = client.get("/api/example", params={"template": registered}).json()["scheme"]["scene"]
+            assert set(scene["impedance_pa_s_per_m_by_wall"]) == {"floor", "ceiling", "x0", "xL", "y0", "yL"}, registered
         # 不認得的名字（含路徑樣子、空字串）一律 400，不去讀檔。
         for name in ("../scheme_reference_room", "scheme_stage_one_template.json", "", "STAGE_ONE"):
             refused = client.get("/api/example", params={"template": name})
@@ -121,7 +116,7 @@ def test_example_template_reads_only_registered_names(tmp_path: Path) -> None:
 
 
 def test_page_example_is_centred_copy_of_reference_room(tmp_path: Path) -> None:
-    """#1276：開頁範例兩支喇叭的中線與主位在房間正中；跟考卷用的原檔只差 y 那幾格、名字與原牆（一般硬牆面）。"""
+    """#1276：開頁範例兩支喇叭的中線與主位在房間正中；跟考卷用的原檔只差 y 那幾格與名字。"""
     original = json.loads((repo_root() / "blueprint" / "scheme_reference_room.json").read_text(encoding="utf-8"))
     with _app(tmp_path) as client:
         page = client.get("/api/example").json()["scheme"]
@@ -141,12 +136,6 @@ def test_page_example_is_centred_copy_of_reference_room(tmp_path: Path) -> None:
         speaker["y"] += shift
     for point in expected["receiver_set"]["points"]:
         point["position_m"][1] += shift
-    # 原牆換成一般硬牆面（搜尋 66a84c20：原檔的 4ρc 無規吸音約 0.79，從範本開的房間沒改原牆就太乾）。
-    hard = next(entry for entry in library.catalog_entries() if entry.id == "hard_surface_average").surface_material()
-    del expected["scene"]["impedance_pa_s_per_m_by_wall"]
-    expected["scene"]["surface_zones_by_wall"] = {
-        wall: [{"area": "whole_wall", "material": hard.model_dump(mode="json")}]
-        for wall in ("floor", "ceiling", "x0", "xL", "y0", "yL")}
     shifted = Scheme.model_validate(expected).model_dump(mode="json")
     assert _rounded(page) == _rounded(shifted)
 
