@@ -218,6 +218,9 @@ def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: boo
                                       f"前牆要跟房間平面的前牆一樣（平面是 {plan.front_wall}，設定是 {settings.front_wall}）"))
     if searched and plan is not None and not layout.is_symmetric(plan):
         problems.append(SchemeProblem("scene.plan", "房型搜尋目前只做左右對稱，專案平面左右不對稱"))
+    if searched and plan is not None and plan.corner_materials:
+        # 搜房型時斜牆跟著換長短、可能切沒了；候選平面不帶斜牆材質，算出來會跟專案不是同一間（#1445 審查）。
+        problems.append(SchemeProblem("scene.plan.corner_materials", "房型搜尋還不收斜牆自己的材質"))
     if problems:
         raise SchemeValidationError(tuple(problems))
     if plan is not None:

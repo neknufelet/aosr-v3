@@ -94,6 +94,9 @@ def _checked_fem_inputs(scheme: Scheme, *, capabilities: CapabilityTable,
     """先過 ``checked_inputs``，再從第一對驗過的輸入取有限元素的值。"""
     # 有限元素這一路算得了非長方形（票 #1403），所以放行平面；平面直接從驗過的方案取。
     checked, documents = checked_inputs(scheme, capabilities=capabilities, directivity=directivity, allow_plan=True)
+    if checked.scene.plan is not None and checked.scene.plan.corner_materials:
+        # 分片鑰匙還沒帶斜牆的阻抗；收了會讓舊分片被當成這一份沿用（第四刀 a2 只在單一方案入口內算有限元素）。
+        raise ValueError("斜牆自己的材質（scene.plan.corner_materials）還不走有限元素分片，請不帶分片直接跑單一方案")
     solved = report_io.solver_inputs(next(iter(documents.values()))[1])
     return checked, fem_inputs(checked, solved, materials_by_wall=solved.materials_by_wall)
 

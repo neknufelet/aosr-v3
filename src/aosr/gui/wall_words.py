@@ -58,6 +58,10 @@ def front_wall(scheme: Scheme) -> str | None:
     return front if FACING[front] == facing else None
 
 
+# 非長方形房間四面斜牆給人看的名字（角名 → 字），跟比較頁房型那幾格的叫法一樣（左前、右後…）。
+CORNER_WORDS = {"front_left": "左前斜牆", "front_right": "右前斜牆", "back_left": "左後斜牆", "back_right": "右後斜牆"}
+
+
 def wall_words(scheme: Scheme) -> dict[str, str]:
     """六面牆給人看的名字；地板、天花不變，四面牆定得出前牆時換成前後左右，否則照座標名。"""
     front = front_wall(scheme)

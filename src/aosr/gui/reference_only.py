@@ -29,9 +29,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Final, Literal
 
 from aosr.config.paths import config_path
+from aosr.geometry.plan_walls import CORNERS
 from aosr.config.quality_targets import QualityPurpose, QualityTargets, SettingEntry, load_quality_targets
 from aosr.gui.room_words import FOUR_WALLS
-from aosr.gui.wall_words import wall_words
+from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.materials.construction_models import Assembly, Layer, MeasuredImpedance, MountedOnWall, PorousLayer
 from aosr.materials.library import ConstructionEntry, LibraryEntry, MeasuredTable, fixed_surface
 from aosr.reporting.scheme import Scheme
@@ -230,8 +231,11 @@ def scheme_walls(*schemes: Scheme) -> list[str]:
     好幾份取聯集，牆名照第一份。六面只給固定阻抗的方案沒有構造，一面都不算。"""
     hit = {wall for scheme in schemes for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items()
            if any(reference_only(zone.material) for zone in zones)}
-    names = wall_words(schemes[0])
-    return [names[wall] for wall in (*FOUR_WALLS, "ceiling", "floor") if wall in hit]
+    # 非長方形房間斜牆自己給的材料也算（#1445 審查），排在六面後面。
+    hit |= {str(corner) for scheme in schemes if scheme.scene.plan is not None
+            for corner, item in (scheme.scene.plan.corner_materials or {}).items() if reference_only(item.material)}
+    names = wall_words(schemes[0]) | CORNER_WORDS
+    return [names[wall] for wall in (*FOUR_WALLS, "ceiling", "floor", *CORNERS) if wall in hit]
 
 
 def stage_three_block(walls: Sequence[str], registry: QualityTargets, purpose: str) -> dict[str, object] | None:

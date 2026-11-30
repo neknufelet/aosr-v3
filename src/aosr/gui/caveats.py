@@ -66,7 +66,7 @@ RESULT_CAVEATS: Final[Mapping[str, Caveat]] = {
     "vpr_low_frequency": Caveat("uncertainty", "VPR 構造在 {band} Hz 以下只能參考"),
     # 整句：src/aosr/physics/report_research_text.py::komatsu_research_notice。
     "komatsu_range": Caveat("uncertainty", "小松纖維模型原論文只量到 {lower} Hz 以上"),
-    # 整句：src/aosr/gui/result_view.py::_construction_notes（「牆面材料計算提醒」那一段，每面牆、每一層一句）。
+    # 整句：src/aosr/gui/construction_notes_view.py::construction_notes（「牆面材料計算提醒」那一段，每面牆、每一層一句）。
     "construction_notes": Caveat("uncertainty", "有牆面材料的計算提醒"),
 }
 
