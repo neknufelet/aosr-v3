@@ -97,7 +97,9 @@ function chart(row) {
   }
   row.curves.forEach((curve, index) => {
     const line = curve.points.filter(([f]) => f >= 20 && f <= 200).map(([f, db]) => `${x(f).toFixed(1)},${y(db).toFixed(1)}`);
-    add("polyline", {points: line.join(" "), fill: "none", stroke: css(index ? "--c2" : "--c1") || "#7fb2e8", "stroke-width": 1.6});
+    // 橘色只給大步驟鈕：左聲道白實線、右聲道灰虛線。
+    add("polyline", {points: line.join(" "), fill: "none", stroke: index ? (css("--faint") || "#a3a7ae") : (css("--ink") || "#e4e5e7"),
+      "stroke-width": 1.6, "stroke-dasharray": index ? "5 4" : "none"});
   });
   box.append(svg);
 }
