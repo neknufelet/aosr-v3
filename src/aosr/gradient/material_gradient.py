@@ -574,6 +574,20 @@ def descent_start(theta0: jax.Array | FloatVector, bounds: tuple[FloatVector, Fl
     return start
 
 
+def first_trial(settings: DescentSettings, accepted_step: float | None) -> float:
+    """一步線搜尋的第一個試探步長（#1050）。
+
+    沒開暖啟動、或這一段還沒有接受過的步：``initial_step``。開了：上一步接受的步長 ÷ ``backtrack_ratio``，以
+    ``initial_step`` 封頂——上一步一次就過，這一步就試大一格；上一步回溯了幾次，這一步就從那附近起。
+    封頂讓第一個試探不大於 ``initial_step``；乘 ``backtrack_ratio`` 的浮點捨入對被乘數單調，所以往下的每一個試探
+    都不大於從 ``initial_step`` 起的同一個序號，:func:`aosr.gradient.material_gradient_loop.line_search_trials` 的
+    每步試探數上界照舊成立。
+    """
+    if not settings.warm_start or accepted_step is None:
+        return settings.initial_step
+    return min(settings.initial_step, accepted_step / settings.backtrack_ratio)
+
+
 def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
              bounds: tuple[FloatVector, FloatVector], settings: DescentSettings, *,
              max_steps: int, stop_on_gradient: bool, limits: Sequence[DepthLimit] = (),
@@ -612,7 +626,8 @@ def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
             reason = STOP_MAX_STEPS
             break
         clock = time.perf_counter()
-        trial = settings.initial_step
+        # 上一步接受的步長就是帳本那一列記的步長；這一段還沒走過步（只有起點那一列）是 None。
+        trial = first_trial(settings, steps[-1].step_size if len(steps) > 1 else None)
         accepted = False
         while trial >= settings.min_step:
             moved = theta - jnp.asarray(trial, dtype=dtype) * gradient
@@ -647,7 +662,8 @@ def projected_descent(objective: ChainObjective, theta0: jax.Array | FloatVector
 
     ``limits`` 一般是 :func:`depth_limits` 由設計清單算出來的；空的就只守盒界（合成目標的考卷用）。
     每一步的試探點用 :func:`project_to_limits` 投回可行域（精確最近點）；起點要在盒界內，超過總深度上限的先投回。
-    每一步從 ``initial_step`` 起試、沒過就乘 ``backtrack_ratio``；步長小於 ``min_step`` 仍沒過就不走這一步、
+    每一步從 :func:`first_trial` 起試（暖啟動開著是上一步接受的步長 ÷ ``backtrack_ratio``、以 ``initial_step`` 封頂，
+    關著或第一步是 ``initial_step``）、沒過就乘 ``backtrack_ratio``；步長小於 ``min_step`` 仍沒過就不走這一步、
     停在「步長到下限」。投影梯度範數（貼界、貼斜邊還往外推的分量去掉）小於 ``gradient_norm_stop`` 停在
     「梯度夠小」；走滿 ``max_steps`` 停在「步數到上限」。值單調不增；同一起點重跑逐位相同（秒數除外）。
     取規格那一步照舊保留：厚度仍要取合法值，連續段只是不再跑到總深度外面。
