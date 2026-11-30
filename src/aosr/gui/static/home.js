@@ -282,7 +282,8 @@ function runningFor(name) {
 function formRunning() { return runningFor(openedId); }
 function renderInputBars() {
   // 01 房間頁底「確認，下一步」：到 02 喇叭和座位，帶著這一份。
-  $("to-step-02").href = openedId ? `/search-start?scheme=${encodeURIComponent(openedId)}` : "/search-start";
+  // 01 填了房型範圍（room_range.js）：連結一直帶著「最多」，存了再走、右鍵複製都帶得到。
+  $("to-step-02").href = openedId ? `/search-start?scheme=${encodeURIComponent(openedId)}${window.roomRangeQuery?.() ?? ""}` : "/search-start";
   const running = formRunning(), locked = running || finishedNames.has(openedId);
   const job = followedState, failed = job && job.scheme_id === openedId && ["failed", "stopped"].includes(job.status);
   const dirty = formHasEdits(), state = $("save-state");
