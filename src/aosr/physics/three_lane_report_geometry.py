@@ -8,7 +8,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstructionNote, SurfaceMaterial
 from aosr.physics.wall_reflections import lane_reflection_sources
 from aosr.physics.wall_surfaces import ZoneAbsorption, zoned_wall_surface_response
-from aosr.physics.report_surfaces import ZonesByWall
+from aosr.physics.report_surfaces import WallScattering, ZonesByWall
 from aosr.physics.geometric_lane import (
     GeometricEarlyResult, GeometricLaneResult, solve_geometric_early_lane, solve_geometric_lane,
 )
@@ -25,7 +25,7 @@ def _solve_geometric_report_lane(
     room: Room,
     source: Point,
     receiver: Point,
-    scattering_by_wall: Mapping[Wall, float] | None,
+    scattering_by_wall: Mapping[Wall, WallScattering] | None,
     rho_c_pa_s_per_m: float,
     sound_speed_m_s: float,
     reflection_order_k: int,
@@ -61,7 +61,7 @@ def _solve_geometric_report_lane(
         rho_c_pa_s_per_m=rho_c_pa_s_per_m,
         frequencies_hz=frequencies_hz,
         impedance_by_wall={} if sources.has_rectangle_zones else sources.normal_rows(), reflection_sources=sources,
-        scattering_by_wall=_scattering_by_name(scattering_by_wall),
+        scattering_by_wall=_scattering_by_name(scattering_by_wall, frequencies_hz),
         reflection_order_k=reflection_order_k,
         late_result=late_result,
         furniture=furniture_inputs if furniture_inputs is not None else furniture_lane_inputs(
@@ -76,7 +76,7 @@ def _solve_dense_geometric_report_lane(
     room: Room,
     source: Point,
     receiver: Point,
-    scattering_by_wall: Mapping[Wall, float] | None,
+    scattering_by_wall: Mapping[Wall, WallScattering] | None,
     rho_c_pa_s_per_m: float,
     sound_speed_m_s: float,
     reflection_order_k: int,
@@ -102,7 +102,7 @@ def _solve_dense_geometric_report_lane(
         rho_c_pa_s_per_m=rho_c_pa_s_per_m,
         frequencies_hz=GEOMETRIC_BAND_FREQUENCIES_HZ,
         impedance_by_wall={} if sources.has_rectangle_zones else sources.normal_rows(), reflection_sources=sources,
-        scattering_by_wall=_scattering_by_name(scattering_by_wall),
+        scattering_by_wall=_scattering_by_name(scattering_by_wall, GEOMETRIC_BAND_FREQUENCIES_HZ),
         reflection_order_k=reflection_order_k,
         furniture=furniture_inputs if furniture_inputs is not None else furniture_lane_inputs(
             furniture, (room.Lx, room.Ly, room.Lz), GEOMETRIC_BAND_FREQUENCIES_HZ,
@@ -117,7 +117,7 @@ def _solve_both_geometric_report_lanes(
     room: Room,
     source: Point,
     receiver: Point,
-    scattering_by_wall: Mapping[Wall, float] | None,
+    scattering_by_wall: Mapping[Wall, WallScattering] | None,
     rho_c_pa_s_per_m: float,
     sound_speed_m_s: float,
     reflection_order_k: int,

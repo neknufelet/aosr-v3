@@ -17,6 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+from aosr.physics.three_lane_report_materials import _scattering_by_name
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.frequency_axis import GEOMETRIC_LANE_FREQUENCIES_HZ
@@ -51,7 +52,7 @@ def reference_section() -> PathTableSection:
         sound_speed_m_s=solved.sound_speed_m_s, rho_c_pa_s_per_m=solved.density_kg_m3 * solved.sound_speed_m_s,
         frequencies_hz=GEOMETRIC_LANE_FREQUENCIES_HZ,
         impedance_by_wall={wall.wall_name(): z for wall, z in solved.impedance_by_wall.items()},
-        scattering_by_wall={wall.wall_name(): s for wall, s in (solved.scattering_by_wall or {}).items()},
+        scattering_by_wall=_scattering_by_name(solved.scattering_by_wall or {}, GEOMETRIC_LANE_FREQUENCIES_HZ),
         reflection_order_k=solved.reflection_order_k, furniture=None,
     )
     return build_path_table_section(SimpleNamespace(geometric_lane=lane), solved)

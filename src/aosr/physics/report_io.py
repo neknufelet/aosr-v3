@@ -102,7 +102,8 @@ from aosr.physics.report_source import (
 )
 from aosr.physics.source_directivity import speaker_axis
 from aosr.physics.report_surfaces import (
-    RectangleZone, ZonesByWall, exclusive_wall_schema, normalized_surfaces, validate_surface_partition, whole_wall_materials,
+    RectangleZone, WallScattering, ZonesByWall, exclusive_wall_schema, normalized_surfaces, validate_surface_partition,
+    wall_scattering, whole_wall_materials,
 )
 from aosr.physics.report_validation import (
     FieldValueError, _checked_number, _checked_mapping, _number_is_finite,
@@ -707,7 +708,7 @@ class SolverInputs(NamedTuple):
     sound_speed_m_s: float
     density_kg_m3: float
     impedance_by_wall: dict[Wall, float] | None
-    scattering_by_wall: dict[Wall, float] | None
+    scattering_by_wall: dict[Wall, WallScattering] | None
     reflection_order_k: int
     low_frequency_axis: LowFrequencyAxis
     materials_by_wall: dict[Wall, SurfaceMaterial]
@@ -718,7 +719,8 @@ class SolverInputs(NamedTuple):
 def solver_inputs(inputs: ReportInput) -> SolverInputs:
     """把 :class:`ReportInput` 攤成求解輸入，在此唯一建立固定阻抗材料；構造直接帶出已驗物件。
 
-    牆名那兩格在這裡翻成 :class:`~aosr.geometry.shoebox.Wall`
+    牆名那兩格在這裡翻成 :class:`~aosr.geometry.shoebox.Wall`；散射那一格同時併進整面分區材料自己帶的散射係數
+    （:func:`~aosr.physics.report_surfaces.wall_scattering`，#1400），兩邊都沒有就照舊是 None。
     （``three_lane_report._wall_impedances`` 收的是 ``Mapping[Wall, …]``）。
     ``reflection_order_k`` 原樣帶過去：輸入檔沒給那一格時模型本來就填了產品設定
     ``REFLECTION_ORDER_K``，所以這裡不必再判一次「有沒有給」。
@@ -727,6 +729,7 @@ def solver_inputs(inputs: ReportInput) -> SolverInputs:
     方案、搜尋與物理命令列各自守其入口的家具範圍。
     """
     zones, fixed = inputs.surface_zones_by_wall, inputs.impedance_pa_s_per_m_by_wall
+    merged_scattering = wall_scattering(inputs.scattering_by_wall, zones)
     rectangles = zones is not None and any(isinstance(cell, RectangleZone) for cells in zones.values() for cell in cells)
     if rectangles:
         materials = {}
@@ -747,14 +750,8 @@ def solver_inputs(inputs: ReportInput) -> SolverInputs:
             wall: inputs.impedance_pa_s_per_m_by_wall[wall.wall_name()]
             for wall in Wall.all()
         },
-        scattering_by_wall=(
-            None
-            if inputs.scattering_by_wall is None
-            else {
-                wall: inputs.scattering_by_wall[wall.wall_name()]
-                for wall in Wall.all()
-            }
-        ),
+        scattering_by_wall=None if merged_scattering is None else {
+            Wall.from_name(name): value for name, value in merged_scattering.items()},
         reflection_order_k=inputs.reflection_order_k,
         low_frequency_axis=inputs.low_frequency_axis,
         materials_by_wall=materials,
