@@ -41,7 +41,7 @@ async function api(path, options = {}) {
   return {ok: reply.ok, status: reply.status, body};
 }
 
-const SMALL_CURVE_HZ = {low: 31.5, high: 2000};
+const SMALL_CURVE_HZ = {low: 20, high: 5000};
 const SPAN_FILL = {extrapolation: "rgba(230,140,40,0.22)", model_fill: "rgba(110,125,135,0.2)"};
 
 function overlapsSmallCurve(span) {
@@ -55,7 +55,7 @@ function smallCurve(entry, result) {
   const x = hz => 2 + (w - 4) * Math.log(hz / low) / Math.log(high / low);
   const y = alpha => 2 + (h - 4) * (1 - alpha);
   const svg = materialSvg("svg", {class: "curve " + entry.provenance, viewBox: `0 0 ${w} ${h}`,
-    role: "img", "aria-label": "無規入射吸音曲線，31.5 Hz 至 2 kHz，吸音率 0 至 1"});
+    role: "img", "aria-label": "無規入射吸音曲線，20 Hz 至 5 kHz，吸音率 0 至 1"});
   if (result.reference_only && result.reference_only.band_hz > low) {
     svg.append(materialSvg("rect", {class: "reference-only", width: x(Math.min(result.reference_only.band_hz, high)),
       height: h, fill: "rgba(60,120,210,.16)"}));
@@ -72,7 +72,7 @@ function smallCurve(entry, result) {
     svg.append(materialSvg("rect", {...rect, fill: SPAN_FILL[span.kind]}));
   }
   svg.append(mask);
-  for (const hz of [63, 125, 250, 500, 1000]) svg.append(materialSvg("line", {x1:x(hz), x2:x(hz), y1:0, y2:h}));
+  for (const hz of [100, 1000]) svg.append(materialSvg("line", {x1:x(hz), x2:x(hz), y1:0, y2:h}));
   svg.append(materialSvg("line", {x1:0, x2:w, y1:y(.5), y2:y(.5)}));
   const measured = new Set(entry.material?.points?.map(p => p.frequency_hz));
   const points = [];

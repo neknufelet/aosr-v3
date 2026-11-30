@@ -162,7 +162,7 @@ def test_size_boxes_stay_in_the_room_group_in_every_view(tmp_path: Path, browser
 
 
 def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, browser: Browser) -> None:
-    """#1342 01 房間：長寬高底下各一格「最多」，跟方案那一格一樣＝固定；大一點就是範圍，「確認，下一步」帶去 02，
+    """#1342 01 房間：長寬高底下各一格「最多」，跟方案那一格一樣＝固定；大一點就是範圍，「下一步」帶去 02，
     那一頁直接是第一階段（搜房型）、範圍與地板下限都填好。範圍不寫進方案。"""
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -171,11 +171,13 @@ def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, brows
         expect(page.locator("#room-max-Lx")).to_have_value("7")
         expect(page.locator("#room-range-state")).to_be_hidden()
         expect(page.locator("#room-min-area")).to_be_hidden()
+        expect(page.locator("#room-search")).to_have_text("確認，算這間房")  # 三邊固定：沒有房型可搜
         page.locator("#room-max-Lx").fill("8.5")
-        expect(page.locator("#room-range-state")).to_have_text("有一邊是範圍：下一步先搜房型")
+        expect(page.locator("#room-search")).to_have_text("確認，開始搜房型")
+        expect(page.locator("#room-range-state")).to_be_hidden()  # 狀態只在填錯時講；有沒有範圍看頁底那顆鈕就知道
         page.locator("#room-min-area").fill("40")
         page.locator("#room-max-Lx").fill("7")  # 改回一樣：固定，不帶範圍
-        expect(page.locator("#room-range-state")).to_be_hidden()
+        expect(page.locator("#room-search")).to_have_text("確認，算這間房")
         page.locator("#room-max-Lz").fill("3.6")
         with page.expect_request(lambda request: "/search-start?" in request.url) as went:
             page.locator("#to-step-02").click()
@@ -228,8 +230,8 @@ def test_card_lines_follow_the_coordinates_and_the_posture(tmp_path: Path, brows
         expect(in_step(page, "#fact-speakers-kind")).to_have_text("沒設喇叭類型與擺法")
         expect(in_step(page, "#fact-primary-text")).to_have_text("離前牆 3 公尺，在兩支喇叭的中線上，耳朵高 1.2 公尺")
         expect(in_step(page, "#fact-furniture-text")).to_have_text("沒有家具")
-        # #1265 說明字瘦身：摺疊標題只寫「座標數字」，裡面有哪些點打開就看得到。
-        expect(in_step(page, "#coordinates-summary")).to_have_text("座標數字")
+        # #1265 說明字瘦身：摺疊標題只寫「座標輸入」，裡面有哪些點打開就看得到。
+        expect(in_step(page, "#coordinates-summary")).to_have_text("座標輸入")
         open_fold(page, "coordinates-fold")
         for side in ("left", "right"):
             in_step(page, f"#speaker-{side}-x").fill("0.75")
@@ -353,7 +355,7 @@ def test_an_old_room_depth_limit_becomes_each_zones_own_and_the_card_has_no_dept
 
 
 def test_a_height_warning_from_the_mount_opens_the_coordinates_fold(tmp_path: Path, browser: Browser) -> None:
-    """擺法在「改喇叭與擺法」改；推出的高度跟 z 不同時，提醒寫在「座標數字」裡那一支的 z 旁邊：摺疊收著就自己打開。"""
+    """擺法在「改喇叭與擺法」改；推出的高度跟 z 不同時，提醒寫在「座標輸入」裡那一支的 z 旁邊：摺疊收著就自己打開。"""
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
@@ -633,7 +635,7 @@ def test_a_late_scheme_list_reaches_the_original_choice_once_focus_leaves(tmp_pa
         page.wait_for_function("name => schemeNames.includes(name)", arg=BEFORE)
         expect(select).to_be_focused()
         expect(select.locator(f'option[value="{BEFORE}"]')).to_have_count(0)  # 焦點還在：先不換
-        in_step(page, "#fact-room-text").click()
+        in_step(page, "#fact-speakers-text").click()
         expect(in_step(page, f'#original-scheme option[value="{BEFORE}"]')).to_have_count(1)
         _assert_quiet(watched)
 

@@ -61,12 +61,15 @@ function firstRedSpot() {
   const wall = Object.keys(wallNames).find(name => wallIsRed(name));
   return wall ? {wall, key: null} : null;
 }
-// 捲到 node：只算頂條底下、頁底那條上面看得到的那一段（兩條都黏在視窗上，頂條多一行訊息就變高，固定的捲動邊距會被蓋住）。
+// 捲到 node：只算頂列底下、頁底那條上面看得到的那一段（兩條都黏在視窗上，頁底那條多一行訊息就變高，固定的捲動邊距會被蓋住）。
+// 頁底那條：01 是「確認，下一步」那一列，03 是算一次那一列（#1342 照稿，存檔與訊息都住在那一列）。
 // start：node 頂端貼在頂條下面一點；center：放在那一段正中，放不下就跟 start 一樣頂端對齊。
 function scrollBelowBars(node, block) {
-  const top = document.getElementById("input-bars")?.getBoundingClientRect().bottom ?? 0;
-  const footer = document.getElementById("input-footer");  // 01 房間那一步頁底那條藏著（#1342），算到視窗底
-  const bottom = footer?.getClientRects().length ? footer.getBoundingClientRect().top : window.innerHeight;
+  const top = Math.max(0, document.querySelector(".app-top")?.getBoundingClientRect().bottom ?? 0);
+  const footer = document.getElementById(document.body.dataset.step === "01" ? "step-next" : "input-footer");
+  const said = document.getElementById("messages");  // 底列正上方那一條字（有字時疊在內容上）
+  const edges = [window.innerHeight, ...[footer, said].filter(node => node?.getClientRects().length).map(node => node.getBoundingClientRect().top)];
+  const bottom = Math.min(...edges);
   const box = node.getBoundingClientRect(), gap = 12, room = bottom - top - 2 * gap;
   const lead = block === "center" && box.height < room ? (room - box.height) / 2 : 0;
   window.scrollBy({top: box.top - top - gap - lead, behavior: "instant"});

@@ -350,7 +350,7 @@ def test_leaving_with_an_unapplied_backing_says_so_on_the_input_page(tmp_path: P
         page = watched.page
         _open_search_panel(page)
         page.locator("#zone-panel-backing-pick").select_option(VPR)
-        expect(page.locator("#zone-page-search")).to_have_text("套用並拿去挑材料")
+        expect(page.locator("#zone-page-search")).to_have_text("套用並開始挑材料")
         page.locator("#zone-details summary").click()
         page.locator("#zone-page-close").click()
         expect(page.locator("#zone-map")).to_be_hidden()
@@ -374,13 +374,13 @@ def test_backing_changed_back_to_the_wall_is_not_unapplied(tmp_path: Path, brows
         page = watched.page
         _open_search_panel(page)
         page.locator("#zone-panel-apply").click()  # 先把「最佳化材料」套用，這一區存的就是背後原牆
-        expect(page.locator("#zone-page-search")).to_have_text("拿去挑材料")
+        expect(page.locator("#zone-page-search")).to_have_text("開始挑材料")
         _click_zone(page, "/".join(ZONE))  # 套用後選取清掉了，再點回這一區
         pick = page.locator("#zone-panel-backing-pick")
         pick.select_option(VPR)
-        expect(page.locator("#zone-page-search")).to_have_text("套用並拿去挑材料")
+        expect(page.locator("#zone-page-search")).to_have_text("套用並開始挑材料")
         pick.select_option("")
-        expect(page.locator("#zone-page-search")).to_have_text("拿去挑材料")
+        expect(page.locator("#zone-page-search")).to_have_text("開始挑材料")
         page.locator("#zone-page-close").click()
         expect(page.locator("#zone-map")).to_be_hidden()
         expect(page.locator("#zone-pending-note")).to_have_count(0)

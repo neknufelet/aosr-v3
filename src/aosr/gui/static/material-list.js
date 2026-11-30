@@ -37,13 +37,28 @@ function needsPreviewBadge(result) {
   return result.spans.some(overlapsSmallCurve) || result.warnings.some(line => line.level !== "note") || Boolean(result.reference_only);
 }
 
-function showPreview(box, {svg, warnings, showBadge}) {
-  box.replaceChildren(svg.cloneNode(true));
+// 125 Hz 那一格（設計稿 IAM1）：清單上的曲線在對數頻率上內插，不另外算。
+function absorptionAt(result, hz) {
+  const f = result.frequencies_hz, a = result.absorption;
+  const i = f.findIndex(value => value >= hz);
+  if (i < 0) return a.at(-1);
+  if (i === 0 || f[i] === hz) return a[i];
+  const t = Math.log(hz / f[i - 1]) / Math.log(f[i] / f[i - 1]);
+  return a[i - 1] + t * (a[i] - a[i - 1]);
+}
+
+function showPreview(box, {svg, warnings, showBadge, a125}) {
+  const curve = svg.cloneNode(true);
+  curve.setAttribute("preserveAspectRatio", "none");  // 清單的小曲線拉滿那一格（線寬由 CSS 固定不變形）
+  box.replaceChildren(curve);
+  const row = box.closest("article");
+  const cell = row.querySelector(".a125");
+  if (cell && a125 != null) cell.textContent = a125.toFixed(2);
   if (showBadge) {
     box.append(el("span", {class: "preview-warning", text: "⚠ 有提醒", title: warnings.join("\n")}));
   }
   if (!warnings.length) return;
-  const details = box.closest("article").querySelector("dl");
+  const details = row.querySelector("dl");
   details.append(el("dt", {text: "曲線提醒"}), el("dd", {}, el("ul", {}, ...warnings.map(text => el("li", {text})))));
 }
 
@@ -70,13 +85,16 @@ async function drawPreviews() {
         const warnings = reply.body.warnings.map(line => line.text);
         const reference = reply.body.reference_only;
         if (reference) warnings.push(reference.sentence, reference.why_only);
-        const preview = {body, svg: smallCurve(entry, reply.body), warnings, showBadge: needsPreviewBadge(reply.body)};
+        const preview = {body, svg: smallCurve(entry, reply.body), warnings, showBadge: needsPreviewBadge(reply.body),
+          a125: absorptionAt(reply.body, 125)};
         previewCache.set(entry.id, preview);
         showPreview(box, preview);
       } catch (error) {
         const timedOut = controller.signal.aborted;
         const reason = timedOut ? `曲線計算逾時：已等候 ${PREVIEW_TIMEOUT_MS / 1000} 秒。` : error.message;
         box.replaceChildren(el("span", {text: timedOut ? "曲線沒算完（等太久）" : "曲線無法顯示", title: reason}));
+        const cell = box.closest("article").querySelector(".a125");
+        if (cell) cell.textContent = "—";
         box.closest("article").querySelector("dl").append(el("dt", {text: "曲線"}), el("dd", {text: reason}));
       } finally {
         clearTimeout(timer);
@@ -87,75 +105,131 @@ async function drawPreviews() {
   }
 }
 
+// 可調範圍那一格（設計稿 IAM1b）：棉的厚度選項、空腔範圍、合計最深，都是 mm；沒登記上下限的寫「上下限未定」。
+function rangeText(entry) {
+  if (entry.kind !== "optimizable") return "上下限未定";
+  const mm = value => Math.round(value * 1000);
+  const parts = [];
+  const wool = entry.porous_thickness;
+  if (wool?.adjustable) parts.push("棉 " + (wool.choices_m?.length ? wool.choices_m.map(mm).join("／") : wool.range_m.map(mm).join("–")));
+  const gap = entry.cavity;
+  if (gap?.adjustable) parts.push("空腔 " + (gap.choices_m?.length ? gap.choices_m.map(mm).join("／") : gap.range_m.map(mm).join("–")));
+  if (entry.max_total_depth_m) parts.push("合計 ≤ " + mm(entry.max_total_depth_m));
+  return parts.join(" · ") || "上下限未定";
+}
+
+function rowActions(row) {
+  const {entry, builtin} = row;
+  const actions = el("div", {class: "catalog-actions"});
+  const locked = !!listing.user_file_problem;
+  if (tunableLayers(entry)) actions.append(el("small", {text: "這一頁還不能看內容與編輯"}));
+  else if (entry.kind === "construction" || entry.kind === "optimizable") {
+    actions.append(el("button", {type: "button", class: "copy quiet", text: "複製去改", disabled: locked,
+      on: {click: () => location.assign(designerUrl(entry.id, true))}}));
+  } else actions.append(el("button", {type: "button", class: "copy quiet", text: "複製", disabled: locked, on: {click: () => copyEntry(entry)}}));
+  if (!builtin) actions.append(el("button", {type: "button", class: "delete danger", text: "刪除", on: {click: () => deleteEntry(entry)}}));
+  return actions;
+}
+
+// 一列（設計稿 IAM1／IAM1b）：剖面小圖、名稱（點了打開）、吸音小曲線、125 Hz、（最佳化材料）可調範圍。
+// 擴散係數（#1401）：沒帶就是產品預設值；帶了寫數字（或逐頻帶）與出處。
+function scatteringText(scattering) {
+  if (!scattering) return "沒填，用預設值";
+  const value = scattering.bands ? scattering.bands.map(band => `${band.frequency_hz} Hz ${band.value}`).join("、") : String(scattering.value);
+  return `${value}（${scattering.source}）`;
+}
+
+// 種類、算法、出處、能貼在哪收在第三層「細節」，平常不佔版面。
 function catalogRow(row, previews) {
-  const {entry, builtin, placement} = row;
+  const {entry, builtin, placement, basis} = row;
   const {layers, backing} = sectionLayers(entry);
-  const total = layers.some(l => l.hasThickness) ? (Number(layers.reduce((sum, layer) => sum + layer.mm, 0).toFixed(2)) + " mm") : "未知";
   const stack = layers.map(layer => layer.name).join("、") || "無分層資料";
   const section = entry.kind === "construction" ? stack + "，" + backingWords(backing) : stack;
   const box = el("div", {class: "preview", text: "計算中…"});
   previews.push({entry, box});
-  const actions = el("div", {class: "catalog-actions"});
   const inDesigner = entry.kind === "construction" || entry.kind === "optimizable";
-  if (tunableLayers(entry)) actions.append(el("small", {text: "這一頁還不能看內容與編輯"}));
-  else if (inDesigner) {
-    actions.append(el("button", {class: "open", text: "打開", on: {click: () => location.assign(designerUrl(entry.id))}}),
-      el("button", {class: "copy quiet", text: "複製到設計器", disabled: !!listing.user_file_problem,
-        on: {click: () => location.assign(designerUrl(entry.id, true))}}));
-  } else actions.append(el("button", {type: "button", class: "open", text: "打開", on: {click: () => openEntry(row, false)}}),
-    el("button", {type: "button", class: "copy quiet", text: "複製", disabled: !!listing.user_file_problem, on: {click: () => copyEntry(entry)}}));
-  if (!builtin) actions.append(el("button", {type: "button", class: "delete danger", text: "刪除", on: {click: () => deleteEntry(entry)}}));
+  const open = tunableLayers(entry) ? el("span", {class: "open-name", text: entry.label}) :
+    inDesigner ? el("a", {class: "open", href: designerUrl(entry.id), text: entry.label}) :
+      el("button", {type: "button", class: "open", text: entry.label, on: {click: () => openEntry(row, false)}});
+  const total = layers.some(l => l.hasThickness) ? Number(layers.reduce((sum, layer) => sum + layer.mm, 0).toFixed(2)) + " mm" : "未知";
   const details = el("dl");
-  for (const [name, value] of [["代號", entry.id], ["種類", kindText(entry)], ["阻抗怎麼得到", row.basis],
+  for (const [name, value] of [["代號", entry.id], ["種類", kindText(entry)], ["總厚", total], ["阻抗怎麼得到", basis],
     ["吸音曲線算法", layers.length ? "各層以傳遞矩陣法疊合，再算無規入射吸音率" :
       entry.material.kind === "measured_impedance" ? "按實測表面阻抗算無規入射吸音率，表外用底構造補值" :
         "按固定表面阻抗算無規入射吸音率"], ["房間側 → 牆側", section], ["出處與條件", entry.source], ["能貼在哪", placement.reason]]) {
     details.append(el("dt", {text: name}), el("dd", {text: value}));
   }
-  const note = layers.some(l => !l.hasThickness) && total !== "未知" ? "（未計無厚度資料的層）" : "";
+  details.append(el("dt", {text: "數據來源"}), el("dd", {}, sourceBadge(entry.provenance)));
+  details.append(el("dt", {text: "擴散係數"}), el("dd", {text: scatteringText(entry.scattering)}));
+  const kind = catalogKind(entry, placement);
   return el("article", {class: "material-item", "data-id": entry.id},
-    el("div", {class: "catalog-grid"},
-      materialCutaway(layers, backing, section),
-      el("div", {class: "material-name"}, el("strong", {}, inDesigner ?
-        el("a", {href: designerUrl(entry.id), text: entry.label}) : entry.label),
-        el("div", {class:"material-depth"}, "總厚 ", el("b", {text: total}), note),
-        entry.kind === "construction" ? el("small", {text: backingWords(backing)}) : null, builtin ? el("small", {text: "內建・唯讀"}) : null),
-      box, el("div", {class:"source-cell"}, sourceBadge(entry.provenance)),
-      el("div", {class: "placement-cell"}, el("span", {class: "placement-tag", text: listing.surface_group_short[placement.group], title: placement.reason})),
-      actions),
+    el("div", {class: "catalog-grid " + kind},
+      sectionIcon(layers, backing, section, entry),
+      el("div", {class: "material-name"}, open, builtin ? null : el("small", {text: "我的"}),
+        entry.kind === "construction" && backing !== "rigid" ? el("small", {text: backingWords(backing)}) : null),
+      box, el("div", {class: "a125", text: ""}),
+      kind === "optimizable" ? el("div", {class: "range", text: rangeText(entry)}) : null,
+      rowActions(row)),
     el("details", {class: "material-details"}, el("summary", {text: "細節"}), details));
+}
+
+// 現成尺寸（玻璃棉 50 mm 貼牆那幾筆）是可調玻璃棉的幾個點：收進一格，不另外佔列（設計稿 IAM1b 只列 12 筆）。
+function presetIds(rows) {
+  return new Set(rows.flatMap(row => row.entry.preset_members ?? []));
 }
 
 function catalogPanel(kind, rows) {
   const panel = byId("panel-" + kind);
   const list = panel.querySelector(".catalog-list");
-  const headings = ["剖面", "名稱・總厚", "吸音曲線", "數據來源", "能貼在哪", ""];
-  const hints = ["左前是房間側", "", "無規入射・0～1\n31.5 Hz～2 kHz"];
-  const head = el("div", {class: "catalog-grid columns"}, ...headings.map((text, i) =>
-    el("div", {}, text, hints[i] ? el("small", {text: hints[i]}) : null)));
+  const headings = kind === "fixed" ? ["圖示", "名稱", "吸音 · 20 Hz–5 kHz", "125 Hz"] :
+    ["剖面", "名稱", "吸音 · 20 Hz–5 kHz", "125 Hz", "可調範圍 · mm"];
+  const head = el("div", {class: "catalog-grid columns " + kind}, ...headings.map(text => el("div", {text})));
   const openGroups = new Set([...list.querySelectorAll(".catalog-group[open]")].map(group => group.dataset.name));
   list.replaceChildren(head);
-  const groups = new Map([["", []], ["示範房", []], ["草稿", []]]);
+  const presets = presetIds(rows);
+  const folds = new Map([["現成尺寸", []], ["示範房", []], ["草稿", []]]);
+  const groups = new Map(CATALOG_GROUPS[kind].map(name => [name, []]));
   for (const row of rows) {
-    const name = row.placement.group === "demo109" ? "示範房" : row.entry.label.includes("草稿") ? "草稿" : "";
-    groups.get(name).push(row);
+    const fold = presets.has(row.entry.id) ? "現成尺寸" : row.placement.group === "demo109" ? "示範房" :
+      row.entry.label.includes("草稿") ? "草稿" : null;
+    if (fold) folds.get(fold).push(row);
+    else groups.get(catalogGroup(row.entry, row.placement)).push(row);
   }
-  const folded = rows.length - groups.get("").length;
-  byId("tab-" + kind).querySelector("small").textContent = rows.length + " 筆" + (folded ? `（含分組 ${folded} 筆）` : "");
+  const shown = [...groups.values()].reduce((sum, members) => sum + members.length, 0);
+  byId("tab-" + kind).querySelector("small").textContent = String(shown);
   const previews = [];
   for (const [name, members] of groups) {
     if (!members.length) continue;
-    let parent = list;
-    if (name) {
-      parent = el("details", {class: "catalog-group", open: openGroups.has(name), "data-name": name},
-        el("summary", {text: name + "　" + members.length + " 筆"}));
-      parent.addEventListener("toggle", () => { if (parent.open) queuePreviews(); });
-      list.append(parent);
-    }
+    list.append(el("h3", {class: "catalog-heading"}, name, el("small", {text: String(members.length)})));
+    for (const row of members) list.append(catalogRow(row, previews));
+  }
+  for (const [name, members] of folds) {
+    if (!members.length) continue;
+    const parent = el("details", {class: "catalog-group", open: openGroups.has(name), "data-name": name},
+      el("summary", {}, name, el("small", {text: String(members.length)})));
+    parent.addEventListener("toggle", () => { if (parent.open) queuePreviews(); });
+    list.append(parent);
     for (const row of members) parent.append(catalogRow(row, previews));
   }
   if (!rows.length) list.append(el("p", {text: "目前沒有材料"}));
+  filterCatalog();
   return previews;
+}
+
+// 搜尋名稱：只藏不符的列，分組標題跟著藏（整組都不符時）。
+function filterCatalog() {
+  const words = (byId("catalog-search")?.value ?? "").trim().toLowerCase();
+  for (const item of document.querySelectorAll(".catalog-list .material-item")) {
+    item.hidden = Boolean(words) && !item.querySelector(".open,.open-name").textContent.toLowerCase().includes(words);
+  }
+  for (const heading of document.querySelectorAll(".catalog-heading")) {
+    let next = heading.nextElementSibling, any = false;
+    while (next?.classList.contains("material-item")) { any ||= !next.hidden; next = next.nextElementSibling; }
+    heading.hidden = !any;
+  }
+  for (const group of document.querySelectorAll(".catalog-list .catalog-group")) {
+    group.hidden = !group.querySelector(".material-item:not([hidden])");
+  }
 }
 
 let catalogPreviews = [];
@@ -166,15 +240,10 @@ function queuePreviews() {
 }
 
 function renderCatalog(rows) {
-  const legend = byId("source-legend");
-  legend.replaceChildren(el("strong", {text:"數據來源怎麼看"}));
-  for (const [key, text] of [["measured","量測取得"], ["literature","書籍或文獻提供"], ["model","模型推算"]]) {
-    legend.append(el("span", {}, sourceBadge(key), text));
-  }
   // 自己的材料排前面，接著列出唯讀的內建預設。
   const ordered = [...rows.filter(row => !row.builtin), ...rows.filter(row => row.builtin)];
   catalogPreviews = entryKinds.flatMap(kind => catalogPanel(kind, ordered.filter(row =>
-    catalogKind(row.entry) === kind)));
+    catalogKind(row.entry, row.placement) === kind)));
   queuePreviews();
 }
 
@@ -194,15 +263,18 @@ function selectCatalog(kind) {
 
 function revealSavedEntry(entry) {
   const kind = catalogKind(entry);
+  byId("catalog-search").value = "";
+  filterCatalog();
   const row = byId("panel-" + kind).querySelector(`[data-id="${CSS.escape(entry.id)}"]`);
   const group = row.closest(".catalog-group");
   if (group) group.open = true;
   selectCatalog(kind);
-  const tab = kind === "fixed" ? "成品" : "參數構造";
-  return `在「${tab}」頁「${group?.dataset.name ?? "我的材料"}」`;
+  const tab = kind === "fixed" ? "指定材料" : "最佳化材料";
+  return `在「${tab}」頁「${group?.dataset.name ?? catalogGroup(entry)}」`;
 }
 
 function initCatalog() {
+  byId("catalog-search").addEventListener("input", () => { filterCatalog(); queuePreviews(); });
   for (const [i, kind] of catalogKinds.entries()) {
     const tab = byId("tab-" + kind);
     tab.addEventListener("click", () => selectCatalog(kind));
