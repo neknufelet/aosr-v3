@@ -51,6 +51,7 @@ from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults, curve_within_allowed_range
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
+from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.physics.report_measured import MeasuredSeam
@@ -634,7 +635,7 @@ class ReportOutput(_FactsModel):
         default=None, exclude_if=lambda value: value is None,
         description="三路當次求值的逐牆構造註記；同面同層同代號合併外推頻點",
         json_schema_extra=facts("構造註記", "1", "沒有基準（材料模型適用範圍說明，不是量測值）", NOT_MEASURED) | {
-            "propertyNames": {"enum": list(Wall.wall_names())}, "minProperties": 1,
+            "propertyNames": {"enum": [*Wall.wall_names(), *CORNERS]}, "minProperties": 1,
         },
     )
 
@@ -657,12 +658,12 @@ class ReportOutput(_FactsModel):
 
     @model_validator(mode="after")
     def _construction_notes_are_canonical(self) -> Self:
-        """只收已合併的真牆註記；缺省表示沒有註記，空物件不混作另一種形狀。"""
+        """只收已合併的真牆註記；缺省表示沒有註記，空物件不混作另一種形狀。非長方形房間的斜牆自己給的材料記在角名下（#1403）。"""
         notes = self.construction_notes_by_wall
         if notes is None:
             return self
-        if not notes or not set(notes) <= {wall.wall_name() for wall in Wall.all()}:
-            raise ValueError("構造註記必須使用六面牆名，且不可為空物件")
+        if not notes or not set(notes) <= {*Wall.wall_names(), *CORNERS}:
+            raise ValueError("構造註記必須使用六面牆名（或斜牆的角名），且不可為空物件")
         for wall, items in notes.items():
             keys = [(note.layer_index, note.code) for note in items]
             if not items or len(set(keys)) != len(keys):

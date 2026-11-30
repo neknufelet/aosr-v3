@@ -1104,6 +1104,56 @@
       "title": "PlanCorner",
       "type": "object"
     },
+    "PlanCornerMaterial": {
+      "additionalProperties": false,
+      "description": "一面斜牆自己的初始材質（KKT 11-30 選「每面斜牆自己選」）：跟牆面「整面一區」同一型，只是不寫 ``area``。\n\n沒給的角跟它那一側的側牆同一種材質與散射。",
+      "properties": {
+        "material": {
+          "description": "這面斜牆的材料：構造、固定阻抗或實測",
+          "discriminator": {
+            "mapping": {
+              "assembly": "#/$defs/Assembly",
+              "constant_impedance": "#/$defs/ConstantImpedance",
+              "measured_impedance": "#/$defs/MeasuredImpedance",
+              "mounted_on_wall": "#/$defs/MountedOnWall"
+            },
+            "propertyName": "kind"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Assembly"
+            },
+            {
+              "$ref": "#/$defs/ConstantImpedance"
+            },
+            {
+              "$ref": "#/$defs/MeasuredImpedance"
+            },
+            {
+              "$ref": "#/$defs/MountedOnWall"
+            }
+          ],
+          "title": "Material"
+        },
+        "scattering": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MaterialScattering"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "這面斜牆的散射係數；不給就照側牆那一格"
+        }
+      },
+      "required": [
+        "material"
+      ],
+      "title": "PlanCornerMaterial",
+      "type": "object"
+    },
     "PlanSide": {
       "additionalProperties": false,
       "description": "一面側牆：前端、後端各從外框往內推多少（m）。",
@@ -1502,6 +1552,30 @@
         },
         "back_right": {
           "$ref": "#/$defs/PlanCorner"
+        },
+        "corner_materials": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/PlanCornerMaterial"
+              },
+              "propertyNames": {
+                "enum": [
+                  "front_left",
+                  "front_right",
+                  "back_left",
+                  "back_right"
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "有切到的斜牆各自的材質（#1403 第四刀 a2）；沒給的角跟它那一側的側牆一樣",
+          "title": "Corner Materials"
         }
       },
       "required": [

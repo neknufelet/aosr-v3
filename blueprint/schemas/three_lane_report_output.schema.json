@@ -1510,7 +1510,11 @@
           "x0",
           "xL",
           "y0",
-          "yL"
+          "yL",
+          "front_left",
+          "front_right",
+          "back_left",
+          "back_right"
         ]
       },
       "quantity": "構造註記",

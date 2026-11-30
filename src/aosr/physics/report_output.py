@@ -42,11 +42,13 @@ def _whole_wall_zones(surface_zones_by_wall: ZonesByWall | None) -> ZonesByWall 
 
 
 def report_capability(table: CapabilityTable, materials_by_wall: Mapping[Wall, SurfaceMaterial],
-                      surface_zones_by_wall: ZonesByWall | None = None, *, plan: bool = False) -> ReportCapability:
-    """依傳下來的材料查三路報表能力列；不支援的條件在求解前拒收。非長方形房間（``plan``）查 plan 那幾列。"""
+                      surface_zones_by_wall: ZonesByWall | None = None, *, plan: bool = False,
+                      corner_materials: tuple[SurfaceMaterial, ...] = ()) -> ReportCapability:
+    """依傳下來的材料查三路報表能力列；不支援的條件在求解前拒收。非長方形房間（``plan``）查 plan 那幾列，
+    斜牆自己給的材料（``corner_materials``）一起分類。"""
     if surface_zones_by_wall is None and set(materials_by_wall) != set(Wall.all()):
         raise ValueError("materials_by_wall 必須恰好包含六面牆")
-    materials = report_materials_code(materials_by_wall, surface_zones_by_wall)
+    materials = report_materials_code(materials_by_wall, surface_zones_by_wall, corner_materials)
     if materials == "real_frequency_independent_impedance" and not plan:
         return fixed_report_capability(table)
     entry, room = report_validation.CAPABILITY_ENTRY, "plan" if plan else "shoebox"
