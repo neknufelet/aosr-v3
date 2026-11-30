@@ -21,6 +21,8 @@ from aosr.search.layout_settings import LayoutSettings, Span
 
 SEARCH_QUANTITIES = ("front_distance", "spacing", "listening_distance")
 ROOM_QUANTITIES = ("room_Lx", "room_Ly", "room_Lz")
+# 第二階段天雲前後傾角（度，靠喇叭那一端往下為正）；只在設定給了範圍時進搜尋空間（#695、#838）。
+CLOUD_TILT = "cloud_tilt"
 UNIT_SPACE: Mapping[str, tuple[float, float]] = MappingProxyType(dict.fromkeys(SEARCH_QUANTITIES, (0.0, 1.0)))
 LOCKED_QUANTITIES = ("front_distance", "spacing")
 LOCKED_UNIT_SPACE: Mapping[str, tuple[float, float]] = MappingProxyType(dict.fromkeys(LOCKED_QUANTITIES, (0.0, 1.0)))
@@ -33,16 +35,22 @@ MAX_START_ADJUSTMENTS: Final = 16
 
 @dataclass(frozen=True)
 class LayoutParams:
-    """第二節第 4 條的三個有限正距離；退化連線不進此型別。"""
+    """第二節第 4 條的三個有限正距離；退化連線不進此型別。
+
+    cloud_tilt_deg 是搜到的天雲前後傾角（度，靠喇叭那一端往下為正）；None＝不搜，天雲照方案存的角度。
+    """
 
     front_distance_m: float
     spacing_m: float
     listening_distance_m: float
+    cloud_tilt_deg: float | None = None
 
     def __post_init__(self) -> None:
         for value in (self.front_distance_m, self.spacing_m, self.listening_distance_m):
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError("layout distances must be finite and positive")
+        if self.cloud_tilt_deg is not None and not -90.0 < self.cloud_tilt_deg < 90.0:
+            raise ValueError("cloud tilt must be finite and strictly between -90 and 90 degrees")
 
 
 @dataclass(frozen=True)
@@ -54,6 +62,7 @@ class Placement:
     primary: Point
     receivers: tuple[tuple[str, Point], ...]
     facing: tuple[float, float]
+    cloud_tilt_deg: float | None = None
 
 
 def placement_space_for(settings: LayoutSettings) -> Mapping[str, tuple[float, float]]:
@@ -70,24 +79,30 @@ def _room_spans(settings: LayoutSettings) -> tuple[tuple[str, Span], ...]:
 
 
 def space_for(settings: LayoutSettings) -> Mapping[str, tuple[float, float]]:
-    """保留擺位量同名同序，再接可調房間邊；未設外框回原常數物件。"""
+    """保留擺位量同名同序，再接可調房間邊或天雲傾角；兩樣都沒設回原常數物件。"""
     placement = placement_space_for(settings)
+    if settings.cloud_tilt_deg is not None:
+        return MappingProxyType(dict(placement) | {CLOUD_TILT: (0.0, 1.0)})
     if settings.room_range is None:
         return placement
     return MappingProxyType(dict(placement) | dict.fromkeys((name for name, _ in _room_spans(settings)), (0.0, 1.0)))
 
 
 def meter_quantities_for(settings: LayoutSettings) -> tuple[str, ...]:
-    """擺位一律記三個公尺量；有房間外框時三邊全記，包含不可調邊。"""
+    """擺位一律記三個公尺量；有房間外框時三邊全記，包含不可調邊；搜天雲時另記傾角（度）。"""
+    if settings.cloud_tilt_deg is not None:
+        return (*SEARCH_QUANTITIES, CLOUD_TILT)
     return SEARCH_QUANTITIES if settings.room_range is None else (*SEARCH_QUANTITIES, *ROOM_QUANTITIES)
 
 
 def params_to_meters(params: LayoutParams, room: Room | None = None) -> dict[str, float]:
-    """保留擺位量名、順序與浮點值；給房間時另接三邊公尺值。"""
+    """保留擺位量名、順序與浮點值；給房間時另接三邊公尺值；搜天雲時另接傾角（單位是度）。"""
     meters = dict(zip(SEARCH_QUANTITIES,
                     (params.front_distance_m, params.spacing_m, params.listening_distance_m), strict=True))
     if room is not None:
         meters.update(zip(ROOM_QUANTITIES, (room.Lx, room.Ly, room.Lz), strict=True))
+    if params.cloud_tilt_deg is not None:
+        meters[CLOUD_TILT] = params.cloud_tilt_deg
     return meters
 
 
@@ -130,7 +145,11 @@ def params_from_unit(unit: Mapping[str, float], settings: LayoutSettings, *, pro
         if project is None:
             raise ValueError("座位鎖定的單位換算需要原方案")
         values.append(derived_listening_distance(project, settings, values[0]))
-    return LayoutParams(*values)
+    tilt = settings.cloud_tilt_deg
+    if tilt is None:
+        return LayoutParams(*values)
+    angle = min(tilt.high, max(tilt.low, tilt.low + unit[CLOUD_TILT] * (tilt.high - tilt.low)))
+    return LayoutParams(values[0], values[1], values[2], cloud_tilt_deg=angle)
 
 
 def room_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project: Scheme) -> Room:
@@ -172,6 +191,13 @@ def unit_from_params(params: LayoutParams, settings: LayoutSettings, *, room: Ro
             unit[name] = (value - span.low) / (span.high - span.low)
     elif room is not None:
         raise ValueError("未設 room_range 時不可給 room")
+    tilt = settings.cloud_tilt_deg
+    if tilt is not None:
+        # 起點的天雲傾角：給了就用（範圍外拒收），沒給就從水平開始、夾回範圍內最近的那一端。
+        value = params.cloud_tilt_deg if params.cloud_tilt_deg is not None else min(tilt.high, max(tilt.low, 0.0))
+        if not tilt.low <= value <= tilt.high:
+            raise ValueError(f"parameter {CLOUD_TILT} is outside its search range")
+        unit[CLOUD_TILT] = (value - tilt.low) / (tilt.high - tilt.low)
     return MappingProxyType(unit)
 
 
@@ -213,10 +239,10 @@ def place(project: Scheme, settings: LayoutSettings, params: LayoutParams) -> Pl
     if settings.seat_locked:
         primary = Point(*project.receiver_set.primary.position_m)
         receivers = tuple((receiver.receiver_id, Point(*receiver.position_m)) for receiver in project.receiver_set.points)
-        return Placement(left, right, primary, receivers, facing)
+        return Placement(left, right, primary, receivers, facing, params.cloud_tilt_deg)
     primary = Point(mx - facing[0] * params.listening_distance_m,
                     my - facing[1] * params.listening_distance_m, settings.ear_height_m)
-    return Placement(left, right, primary, _receivers(project, primary, facing), facing)
+    return Placement(left, right, primary, _receivers(project, primary, facing), facing, params.cloud_tilt_deg)
 
 
 def cloud_center_xy(scheme: Scheme) -> tuple[float, float]:
@@ -230,12 +256,55 @@ def cloud_center_xy(scheme: Scheme) -> tuple[float, float]:
     return (mx + px) / 2, (my + py) / 2
 
 
+def _depth_along_facing(yaw_deg: float, facing: tuple[float, float]) -> float:
+    """天雲本地 +深度方向（水平）跟聆聽者面向的內積：+1 同向、−1 反向、0 垂直（傾角搜不了）。"""
+    depth = {0.0: (0.0, 1.0), 90.0: (-1.0, 0.0), 180.0: (0.0, -1.0), 270.0: (1.0, 0.0)}[yaw_deg]
+    return depth[0] * facing[0] + depth[1] * facing[1]
+
+
+def cloud_tilt_pose(depth_m: float, height_m: float, bottom_z_m: float, tilt_deg: float,
+                    new_tilt_deg: float) -> float:
+    """換傾角時天雲底面中心的新高度：最高點留在原本的高度，傾斜那一端往下垂（主對話定的掛法）。
+
+    盒子繞本地寬度軸、以底面中心為支點轉；最高點＝底面中心高＋深度一半×|sin|＋厚度×cos。
+    傾角沒變就原值交回，不經三角函數來回。
+    """
+    if new_tilt_deg == tilt_deg:
+        return bottom_z_m
+
+    def rise(angle: float) -> float:
+        radians = math.radians(angle)
+        return depth_m / 2.0 * abs(math.sin(radians)) + height_m * math.cos(radians)
+
+    return bottom_z_m + rise(tilt_deg) - rise(new_tilt_deg)
+
+
+def check_cloud_tilt(project: Scheme, settings: LayoutSettings, *, stage_one: bool) -> None:
+    """設了天雲傾角範圍才查：只在第二階段、方案要有一片天雲、天雲深度要順著聆聽方向（建搜尋前就拒收）。"""
+    if settings.cloud_tilt_deg is None:
+        return
+    if stage_one:
+        raise ValueError("天雲角度只在第二階段搜，第一階段不收 cloud_tilt_deg")
+    clouds = [item for item in project.furniture or () if item.kind == FurnitureKind.CEILING_CLOUD]
+    if not clouds:
+        raise ValueError("設了天雲角度範圍，但這份方案沒有天雲")
+    wall = Wall.from_name(settings.front_wall)
+    facing = (1.0, 0.0) if wall.axis() == 0 else (0.0, 1.0)
+    for item in clouds:
+        assert isinstance(item.placement, RoomPlacement)  # 方案驗證已保證天雲用房間座標。
+        if _depth_along_facing(item.placement.yaw_deg, facing) == 0.0:
+            raise ValueError(f"天雲 {item.furniture_id} 的深度方向跟聆聽方向垂直（房間角度 {item.placement.yaw_deg:g} 度），"
+                             "前後傾角定不出來；請把天雲轉 90 度")
+
+
 def to_scheme(project: Scheme, placement: Placement, scheme_id: str, *, cloud_follows: bool = True) -> Scheme:
     """合法後才呼叫：保留場景、用途、聲源、聲道，以及每席的代號／角色／權重／方向。
 
     家具照專案原樣帶過去；跟著主位走的家具由使用處換算。天雲（每一件 ceiling_cloud）的水平中心照
     `cloud_center_xy` 用候選自己的喇叭與主位重算，高度與角度照方案存的值（#1147）。
-    入選後的移位檢查傳 cloud_follows=False：天雲留在入選方案算好的位置，當成裝好後喇叭擺偏。
+    搜天雲角度時（placement.cloud_tilt_deg 不是 None），傾角換成候選的值（靠喇叭那一端往下為正，換成
+    盒子的絕對傾角），高度照 `cloud_tilt_pose` 讓最高點不動。
+    入選後的移位檢查傳 cloud_follows=False：天雲留在入選方案算好的位置與角度，當成裝好後喇叭擺偏。
     """
     left_id, right_id = speaker_pair_ids(project)
     positions = dict(placement.receivers)
@@ -256,7 +325,15 @@ def to_scheme(project: Scheme, placement: Placement, scheme_id: str, *, cloud_fo
         document = item.model_dump()
         if item.kind == FurnitureKind.CEILING_CLOUD:
             assert isinstance(item.placement, RoomPlacement)  # 方案驗證已保證天雲用房間座標。
-            document["placement"]["bottom_center_m"] = (x, y, item.placement.bottom_center_m[2])
+            z = item.placement.bottom_center_m[2]
+            if placement.cloud_tilt_deg is not None:
+                along = _depth_along_facing(item.placement.yaw_deg, placement.facing)
+                if along == 0.0:
+                    raise ValueError("天雲的深度方向跟聆聽方向垂直，定不出前後傾角")
+                tilt = -placement.cloud_tilt_deg * along + 0.0
+                z = cloud_tilt_pose(item.depth_m, item.height_m, z, item.placement.tilt_deg, tilt)
+                document["placement"]["tilt_deg"] = tilt
+            document["placement"]["bottom_center_m"] = (x, y, z)
         furniture.append(document)
     return Scheme.model_validate(scheme.model_dump() | {"furniture": furniture})
 

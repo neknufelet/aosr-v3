@@ -22,7 +22,7 @@ from typing import BinaryIO, ClassVar, Final, Literal, Self, TypeAlias
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from aosr.search.constraints import ROOM_REASONS, Reason
-from aosr.search.layout import LOCKED_UNIT_SPACE, UNIT_SPACE, meter_quantities_for, space_for
+from aosr.search.layout import CLOUD_TILT, LOCKED_UNIT_SPACE, UNIT_SPACE, meter_quantities_for, space_for
 from aosr.search.sampler import Excluded, Illegal, Outcome, Proposal, RankingZone, SamplerSettings, Scored
 from aosr.search.store import CANDIDATES_DIR, SearchStore, candidate_name
 
@@ -211,7 +211,8 @@ class LedgerRowV2(LedgerRow):
     @field_validator("params_m")
     @classmethod
     def _meter_parameters(cls, value: dict[str, float]) -> dict[str, float]:
-        if any(not math.isfinite(number) or number <= 0 for number in value.values()):
+        # 天雲傾角（度）可以是零或負的；其餘都是距離。
+        if any(not math.isfinite(number) or (number <= 0 and name != CLOUD_TILT) for name, number in value.items()):
             raise ValueError("meter parameters must be finite positive distances")
         return value
 

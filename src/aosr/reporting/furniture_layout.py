@@ -25,7 +25,7 @@ def _box(item: AbsoluteFurniture, margin: float) -> FurnitureBox:
     try:
         return FurnitureBox(kind=item.kind, width_m=item.width_m, depth_m=item.depth_m,
                             height_m=item.height_m, bottom_center_m=item.bottom_center_m,
-                            yaw_deg=item.yaw_deg, margin_m=margin)
+                            yaw_deg=item.yaw_deg, tilt_deg=item.tilt_deg, margin_m=margin)
     except ValueError as exc:
         raise ValueError(f"家具 {item.furniture_id}：{exc}") from exc
 

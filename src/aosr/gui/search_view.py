@@ -418,7 +418,8 @@ def _best(search: Read[SearchStatus], book: Read[ledger.LedgerRead], *, furnitur
             else:
                 lines += tuple(f"{PARAM_LABELS.get(name, name)}"
                     f"{'（由座位推出）' if name == 'listening_distance' and book.value is not None and name not in book.value.header.search_space else ''}"
-                    f"：{value:.3f} 公尺" for name, value in row.params_m.items())
+                    + (f"：{value:.1f} 度" if name == "cloud_tilt" else f"：{value:.3f} 公尺")
+                    for name, value in row.params_m.items())
     if furniture and search.value is not None and search.value.best_trial is not None:
         lines += (FURNITURE_MODEL_NOTE,)
     return Block(key="search-best", title="搜尋最佳", lines=lines, warning=any("讀不到" in line for line in lines))

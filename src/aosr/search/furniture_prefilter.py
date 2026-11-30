@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from itertools import combinations
 import math
 
-from aosr.geometry.furniture import FurnitureBox, FurnitureKind, Vec3, contact_margin_m
+from aosr.geometry.furniture import FurnitureBox, FurnitureKind, Vec3, contact_margin_m, segment_interval
 from aosr.geometry.shoebox import Point
 from aosr.reporting import furniture_layout
 from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture
@@ -17,8 +17,11 @@ def segment_box_length_m(start: Vec3, end: Vec3, box: FurnitureBox) -> float:
     """逐軸切線段（slab 法），量穿過原盒子的長度；接觸帶只用於上游判定。
 
     t 限在 [0,1]，三軸進入值取最大、離開值取最小，再乘原線段長度。
-    平行軸在面上或面外、單點交集與零長度都回零；不縮盒來少算實際長度。
+    平行軸在面上或面外、單點交集與零長度都回零；不縮盒來少算實際長度。斜天雲在盒子本地座標切。
     """
+    if box.tilted:
+        interval = segment_interval(start, end, box, shrink_m=0.0)
+        return 0.0 if interval is None else (interval[1] - interval[0]) * math.dist(start, end)
     entering, leaving = 0.0, 1.0
     for first, last, low, high in zip(start, end, box.minimum_m, box.maximum_m, strict=True):
         delta = last - first
@@ -51,7 +54,11 @@ def _separation_m(first: FurnitureBox, second: FurnitureBox) -> float:
 
 
 def _point_depth_m(point: Vec3, box: FurnitureBox) -> float:
-    """到六面距離的最小值；盒外或接觸為非正值。"""
+    """到六面距離的最小值；盒外或接觸為非正值。斜天雲照本地座標量。"""
+    if box.tilted:
+        low, high = box.local_bounds
+        return min(min(coordinate - lo, hi - coordinate)
+                   for coordinate, lo, hi in zip(box.local_coordinates(point), low, high, strict=True))
     return min(min(coordinate - low, high - coordinate)
                for coordinate, low, high in zip(point, box.minimum_m, box.maximum_m, strict=True))
 
@@ -66,7 +73,7 @@ def _placement_amount_m(scheme: Scheme, margin: float) -> float:
         raise ValueError("家具配置不合法卻沒有家具可量")
     boxes = tuple(FurnitureBox(kind=item.kind, width_m=item.width_m, depth_m=item.depth_m,
                                height_m=item.height_m, bottom_center_m=item.bottom_center_m,
-                               yaw_deg=item.yaw_deg, margin_m=margin) for item in items)
+                               yaw_deg=item.yaw_deg, tilt_deg=item.tilt_deg, margin_m=margin) for item in items)
     room = scheme.scene.room_m
     room_size = (room.Lx, room.Ly, room.Lz)
     amounts = [amount for box in boxes if (amount := _outside_m(box, room_size)) > margin]
