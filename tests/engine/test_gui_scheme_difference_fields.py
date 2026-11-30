@@ -102,8 +102,33 @@ def test_every_scheme_model_field_is_compared_or_has_named_reason(scheme_pair: t
     seen.update(_speaker_fields(scheme))
     seen.update(_surface_fields(scheme))
     seen.update(_rectangle_fields(scheme))
+    seen.update(_plan_fields(document))
+    seen.update(_zone_scattering_fields())
     assert _leaves(Scheme) == seen | EXEMPTIONS.keys()
     assert all(EXEMPTIONS.values())
+
+
+def _plan_fields(document: dict[str, Json]) -> set[str]:
+    """房型（#1403）每一格各改一次，只出那一列；長方形對有平面時，各格那一邊寫長方形，不寫「未設定」。"""
+    # 每格各一份字典：同一份掛在四個角，deepcopy 會保留共用，改一角就四角一起動。
+    plan: Json = {"front_wall": "x0", **{part: {"front_inset_m": 0.0, "back_inset_m": 0.0} for part in ("left", "right")},
+                  **{part: {"along_end_m": 0.0, "along_side_m": 0.0}
+                     for part in ("front_left", "front_right", "back_left", "back_right")}}
+    data = deepcopy(document)
+    cast(dict[str, Json], data["scene"])["plan"] = plan
+    original = Scheme.model_validate(data)
+    names = {"front_wall"} | {f"{part}.{end}_inset_m" for part in ("left", "right") for end in ("front", "back")}
+    names |= {f"{part}.along_{leg}_m" for part in ("front_left", "front_right", "back_left", "back_right")
+              for leg in ("end", "side")}
+    for name in names:
+        value: Json = "y0" if name == "front_wall" else 0.6
+        rows = scheme_differences(original, _change(data, ("scene", "plan", *name.split(".")), value))
+        assert {row.path for row in rows} == {f"scene.plan.{name}"}, name
+        assert all("未設定" not in row.a_text + row.b_text for row in rows), name
+    rows = scheme_differences(Scheme.model_validate(document), original)
+    assert {row.path for row in rows} == {f"scene.plan.{name}" for name in names}
+    assert {row.a_text for row in rows} == {"長方形（不推不切）"}
+    return {f"scene.plan.{name}" for name in names}
 
 
 def _rectangle_fields(scheme: Scheme) -> set[str]:
@@ -134,6 +159,31 @@ def _rectangle_fields(scheme: Scheme) -> set[str]:
             assert all(row.material and row.a_text != row.b_text and "未設定" not in row.a_text + row.b_text
                        for row in changes), field
     return {f"scene.{NEW}[][].{field}" for field in ("area", "id", "u_m", "v_m")}
+
+
+def _zone_scattering_fields() -> set[str]:
+    """分區材料帶的散射係數（#1400）：數、出處、逐頻帶每一格各改一次，只出那一區的散射一列；
+    帶與不帶也比得出來，材料那一格不跟著多一列（整面與矩形各試一次）。"""
+    from tests.engine._surface_zone_cases import NEW, rectangle_document, rectangle_scene
+
+    document = cast(dict[str, Json], rectangle_document() | {"scene": rectangle_scene(only_wall="x0")})
+    bands: Json = [{"frequency_hz": 500.0, "value": 0.2}, {"frequency_hz": 2000.0, "value": 0.6}]
+    for zone, key in ((("ceiling", 0), "ceiling"), (("x0", -1), "x0.r1_c1")):
+        cell = ("scene", NEW, *zone, "scattering")
+        plain = Scheme.model_validate(document)
+        one = _change(document, cell, {"value": 0.3, "source": "考卷"})
+        banded = _change(document, cell, {"bands": bands, "source": "考卷"})
+        cases = ((plain, one), (one, _change(cast(dict[str, Json], one.model_dump(mode="json")), (*cell, "value"), 0.4)),
+                 (one, _change(cast(dict[str, Json], one.model_dump(mode="json")), (*cell, "source"), "考卷二")),
+                 (banded, _change(cast(dict[str, Json], banded.model_dump(mode="json")), (*cell, "bands", 1, "value"), 0.7)),
+                 (banded, _change(cast(dict[str, Json], banded.model_dump(mode="json")),
+                                  (*cell, "bands", 1, "frequency_hz"), 4000.0)))
+        for left, right in cases:
+            rows = scheme_differences(left, right)
+            assert [row.path for row in rows] == [f"scene.zone_scattering.{key}"], (key, rows)
+            assert rows[0].a_text != rows[0].b_text
+        assert "沒帶" in scheme_differences(plain, one)[0].a_text
+    return {f"scene.{NEW}[][].scattering.{name}" for name in ("value", "source", "bands[].frequency_hz", "bands[].value")}
 
 
 def _speaker_fields(scheme: Scheme) -> set[str]:

@@ -9,9 +9,10 @@ from enum import StrEnum
 
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.furniture import contact_margin_m
+from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
 from aosr.geometry.shoebox import Point, Room, distance
-from aosr.reporting.scheme import Scheme
-from aosr.search.layout import Placement
+from aosr.reporting.scheme import PlanCorner, PlanSide, RoomPlan, Scheme, plan_limits
+from aosr.search.layout import Placement, floor_area_m2
 from aosr.search.layout_settings import Box, Cabinet, LayoutSettings
 from aosr.search.sampler import Illegal
 
@@ -37,10 +38,11 @@ class Reason(StrEnum):
     STAND_SPACE_OCCUPIED = "stand_space_occupied"
     FURNITURE_IN_KEEP_OUT = "furniture_in_keep_out"
     FLOOR_AREA_BELOW_MINIMUM = "floor_area_below_minimum"
+    PLAN_WALL_TOO_SHORT = "plan_wall_too_short"
 
 
 # 只在房間進搜尋時才會出現的原因；固定房間的第一版帳本不收。
-ROOM_REASONS: frozenset[Reason] = frozenset({Reason.FLOOR_AREA_BELOW_MINIMUM})
+ROOM_REASONS: frozenset[Reason] = frozenset({Reason.FLOOR_AREA_BELOW_MINIMUM, Reason.PLAN_WALL_TOO_SHORT})
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,33 @@ def _penetration(first: _Prism, second: _Prism) -> float:
     return min(amounts)
 
 
+@dataclass(frozen=True)
+class _Shape:
+    """候選房間的形狀：外框，加上（非長方形時）平面與換座標的框；牆太短的平面不進來。"""
+
+    room: Room
+    plan: tuple[PlanWalls, PlanFrame, PlanLimits] | None = None
+
+    def outside(self, point: Point, gap: float = 0.0, *, walls_only: bool = False) -> float:
+        """最大的缺口；gap=0 就是角／點越界量。walls_only 只量四面牆（不量地板、天花板）。
+
+        有平面時水平那一份換成到平面每面牆直線的帶號距離（房間是凸的，最小那個就是離牆最近）。
+        """
+        if self.plan is None:
+            return _outside(point, self.room, gap, axes=WALL_AXES if walls_only else (0, 1, 2))
+        walls, frame, limits = self.plan
+        horizontal = gap - walls.inside_distance(frame.to_plan((point.x, point.y)), limits)
+        if walls_only:
+            return max(0.0, horizontal)
+        return max(0.0, horizontal, *(max(-point.z, point.z - self.room.Lz),))
+
+
+def _shape(room: Room, plan: RoomPlan | None) -> _Shape:
+    if plan is None:
+        return _Shape(room)
+    return _Shape(room, (plan.plan_walls(room), plan.frame(room), plan_limits()))
+
+
 def _outside(point: Point, room: Room, gap: float = 0.0, *, axes: tuple[int, ...] = (0, 1, 2)) -> float:
     """指定軸上最大的缺口；gap=0 就是角／點越界量。"""
     values = point.as_tuple()
@@ -178,14 +207,14 @@ def _record(amounts: dict[Reason, float], reason: Reason, amount: float) -> None
 
 
 def _check_cabinet(
-    room: Room, settings: LayoutSettings, cabinet: _Prism, amounts: dict[Reason, float],
+    shape: _Shape, settings: LayoutSettings, cabinet: _Prism, amounts: dict[Reason, float],
 ) -> None:
     corners = cabinet.corners()
-    _record(amounts, Reason.CABINET_OUTSIDE_ROOM, max(_outside(point, room) for point in corners))
+    _record(amounts, Reason.CABINET_OUTSIDE_ROOM, max(shape.outside(point) for point in corners))
     # 零表示專案未宣告額外間隙；出牆仍由上面的箱體越界記錄，不重複歸到零間隙。
     if settings.wall_gap_m > 0.0:
         _record(amounts, Reason.WALL_GAP,
-                max(_outside(point, room, settings.wall_gap_m, axes=WALL_AXES) for point in corners))
+                max(shape.outside(point, settings.wall_gap_m, walls_only=True) for point in corners))
     for box in settings.keep_out:
         _record(amounts, Reason.CABINET_IN_KEEP_OUT, _penetration(cabinet, _box_prism(box)))
 
@@ -212,15 +241,16 @@ def _base_angle_amount(settings: LayoutSettings, placement: Placement) -> float:
     return (left_radius + right_radius) / 2.0 * math.radians(difference)
 
 
-def _floor_area_amount(room: Room, settings: LayoutSettings) -> float:
+def _floor_area_amount(room: Room, plan: RoomPlan | None, settings: LayoutSettings) -> float:
     """面積不足時，只拉長一個可調地板邊所需的最短延長量；兩邊固定時兩邊都算。
 
     用「缺的面積÷另一邊」算：乘積只要小於下限，缺的面積就是正數；邊長在實際房間尺度（不是次正規浮點）時，延長量不會被捨入成 0 而漏判。
+    有平面時缺的面積照平面圍出來的面積算，除的仍是外框的邊（只當違反量的尺度，不是精確的延長量）。
     """
     limits = settings.room_range
     if limits is None or limits.min_floor_area_m2 is None:
         return 0.0
-    missing = limits.min_floor_area_m2 - room.Lx * room.Ly
+    missing = limits.min_floor_area_m2 - floor_area_m2(room, plan)
     if missing <= 0.0:
         return 0.0
     fixed_floor = limits.Lx is None and limits.Ly is None
@@ -232,21 +262,40 @@ def _floor_area_amount(room: Room, settings: LayoutSettings) -> float:
     return min(amounts)
 
 
+def _searched_rectangle(settings: LayoutSettings) -> RoomPlan | None:
+    """搜房型時六格全零換回長方形（沒有平面）；最短牆照樣要量，同一個輪廓不准因寫法不同判法不同。"""
+    limits = settings.room_range
+    if limits is None or limits.plan is None:
+        return None
+    side = PlanSide(front_inset_m=0.0, back_inset_m=0.0)
+    corner = PlanCorner(along_end_m=0.0, along_side_m=0.0)
+    return RoomPlan(front_wall=settings.front_wall, left=side, right=side, front_left=corner,
+                    front_right=corner, back_left=corner, back_right=corner)
+
+
 def check(project: Scheme, settings: LayoutSettings, placement: Placement) -> tuple[Violation, ...]:
     """空 tuple＝合法；每種原因只回最大違反量，不建方案、不求解、不評分。"""
     amounts: dict[Reason, float] = {}
     _record(amounts, Reason.BASE_ANGLE_OUT_OF_RANGE, _base_angle_amount(settings, placement))
-    room = project.scene.room_m
-    _record(amounts, Reason.FLOOR_AREA_BELOW_MINIMUM, _floor_area_amount(room, settings))
+    room, plan = project.scene.room_m, project.scene.plan
+    walls_plan = plan if plan is not None else _searched_rectangle(settings)
+    if walls_plan is not None:
+        short = walls_plan.plan_walls(room).shortfalls(plan_limits())
+        if short:
+            # 牆太短的平面圍不出房間：只記這一條（加上與房型無關的夾角），其餘幾何量不出來。
+            _record(amounts, Reason.PLAN_WALL_TOO_SHORT, max(item.violation_m() for item in short))
+            return tuple(Violation(reason, amounts[reason]) for reason in sorted(amounts))
+    shape = _shape(room, plan)
+    _record(amounts, Reason.FLOOR_AREA_BELOW_MINIMUM, _floor_area_amount(room, plan, settings))
     margin = contact_margin_m((room.Lx, room.Ly, room.Lz),
                               contact_rel=furniture_contact_rel(default_precision_contracts_path()))
     speakers = (placement.left, placement.right)
     cabinets = tuple(_cabinet(center, placement.primary, settings.cabinet) for center in speakers)
     for cabinet in cabinets:
-        _check_cabinet(room, settings, cabinet, amounts)
+        _check_cabinet(shape, settings, cabinet, amounts)
     _record(amounts, Reason.CABINETS_OVERLAP, _penetration(cabinets[0], cabinets[1]))
     for _, seat in placement.receivers:
-        _record(amounts, Reason.SEAT_OUTSIDE_ROOM, _outside(seat, room))
+        _record(amounts, Reason.SEAT_OUTSIDE_ROOM, shape.outside(seat))
         for cabinet in cabinets:
             _record(amounts, Reason.RECEIVER_IN_CABINET, _receiver_cabinet_penetration(seat, cabinet, margin))
         _record(amounts, Reason.RECEIVER_AHEAD_OF_SPEAKERS, _receiver_ahead_amount(seat, placement, margin))

@@ -19,7 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from aosr.geometry.shoebox import Point, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.physics.report_surfaces import RectangleZone, WallScattering, wall_scattering
+from aosr.materials.scattering import MaterialScattering
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.amplitude import CANONICAL_WALLS, reflection_coefficient
 from aosr.physics.report_io import ReportInput, scene_fingerprint
@@ -107,11 +108,11 @@ def _wall_pair(
 ) -> WallPairRow:
     """垂直入射反射能量，逐牆扣除散射後再相乘。"""
     rho_c = inputs.density_kg_m3 * inputs.sound_speed_m_s
-    scattering = inputs.scattering_by_wall or {}
+    scattering = wall_scattering(inputs.scattering_by_wall, inputs.surface_zones_by_wall) or {}
     faces = _FACES[pair]
     retained = tuple(retained_by_wall[face] if retained_by_wall is not None and face in retained_by_wall else
         _retained_row(normal_impedances[Wall.from_name(face)],
-        scattering.get(face, MATERIAL_SCATTERING_DEFAULT_S), rho_c, frequencies_hz) for face in faces)
+        _face_scattering(scattering.get(face), frequencies_hz), rho_c, frequencies_hz) for face in faces)
     distance = getattr(inputs.room_m, f"L{pair}")
     return WallPairRow(
         pair=pair,
@@ -125,11 +126,22 @@ def _wall_pair(
     )
 
 
-def _retained_row(z: float | None | tuple[complex, ...], scattering: float,
+def _face_scattering(value: WallScattering | None, frequencies_hz: tuple[float, ...]) -> float | tuple[float, ...]:
+    """整面填的一個數（或沒填＝預設值）原樣交出；整面分區材料自己帶的在這條頻率軸上取值（#1400）。"""
+    if isinstance(value, MaterialScattering):
+        return value.on_axis(frequencies_hz)
+    return MATERIAL_SCATTERING_DEFAULT_S if value is None else value
+
+
+def _retained_row(z: float | None | tuple[complex, ...], scattering: float | tuple[float, ...],
                   rho_c: float, frequencies_hz: tuple[float, ...]) -> tuple[float, ...]:
-    """固定牆只算一次，構造每頻一格；此處的角度永遠是垂直入射。"""
+    """固定牆只算一次，構造每頻一格；此處的角度永遠是垂直入射。散射係數是一個數就每頻同一個，是一列就逐頻用。"""
     if z is None:
         raise ValueError("篩檢不接受未提供材料的牆")
+    if isinstance(scattering, tuple):
+        rows = (complex(z),) * len(frequencies_hz) if isinstance(z, float) else z
+        return tuple(abs(reflection_coefficient(value, 1.0, rho_c)) ** 2 * (1.0 - s)
+                     for value, s in zip(rows, scattering, strict=True))
     if isinstance(z, float):
         value = abs(reflection_coefficient(complex(z), 1.0, rho_c)) ** 2 * (1.0 - scattering)
         return (value,) * len(frequencies_hz)
@@ -167,8 +179,9 @@ def build_reflection_screen(
             name = wall.wall_name()
             cells = tuple(z for z in partition[name] if isinstance(z, RectangleZone))
             areas = tuple((z.u_m[1]-z.u_m[0])*(z.v_m[1]-z.v_m[0]) for z in cells)
-            energy = tuple(_retained_row(rows[z.id], (inputs.scattering_by_wall or {}).get(name,
-                MATERIAL_SCATTERING_DEFAULT_S), inputs.density_kg_m3*inputs.sound_speed_m_s, frequencies_hz) for z in cells)
+            wall_value = (inputs.scattering_by_wall or {}).get(name)
+            energy = tuple(_retained_row(rows[z.id], _face_scattering(z.scattering if z.scattering is not None else wall_value,
+                frequencies_hz), inputs.density_kg_m3*inputs.sound_speed_m_s, frequencies_hz) for z in cells)
             retained[name] = tuple(sum(area*row[i] for area, row in zip(areas, energy, strict=True))/sum(areas)
                                    for i in range(len(frequencies_hz)))
     else:

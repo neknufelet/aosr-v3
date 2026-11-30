@@ -225,8 +225,11 @@ def checked_inputs(project: Scheme, settings: SearchSettings) -> tuple[Scheme, S
 
     check_cloud_tilt(project, settings.layout, stage_one=settings.stage is not None)
     _check_speaker_settings(project, settings.layout)
-    from aosr.search.seat_lock import check_desk_reach, check_listening_reach, check_room_range, check_seat_lock
+    from aosr.search.seat_lock import (
+        check_desk_reach, check_listening_reach, check_room_plan, check_room_range, check_seat_lock,
+    )
 
+    check_room_plan(project, settings.layout, stage_one=settings.stage == "stage_one_fem_only")
     check_seat_lock(project, settings.layout)
     check_desk_reach(project, settings.layout)
     check_room_range(project, settings.layout)

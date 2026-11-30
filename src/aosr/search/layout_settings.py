@@ -33,20 +33,50 @@ class Box(BaseModel):
     z: Span
 
 
+class PlanRange(BaseModel):
+    """房型（票 #1403）左右對稱地搜：兩面側牆同一組推法、前兩角同一組切法、後兩角同一組切法。
+
+    每一格是公尺的搜尋範圍；省略的格沿用專案平面（專案沒有平面就是 0＝不推、不切）。
+    描法見 :mod:`aosr.geometry.plan_walls`：側牆前端、後端各從外框往內推；角從真轉角沿前（後）牆、沿側牆各量一段。
+    """
+
+    model_config = FROZEN
+    side_front_inset_m: Span | None = None
+    side_back_inset_m: Span | None = None
+    front_corner_end_m: Span | None = None
+    front_corner_side_m: Span | None = None
+    back_corner_end_m: Span | None = None
+    back_corner_side_m: Span | None = None
+
+    def spans(self) -> tuple[Span | None, ...]:
+        return (self.side_front_inset_m, self.side_back_inset_m, self.front_corner_end_m,
+                self.front_corner_side_m, self.back_corner_end_m, self.back_corner_side_m)
+
+    @model_validator(mode="after")
+    def _adjustable(self) -> Self:
+        spans = tuple(span for span in self.spans() if span is not None)
+        if not spans:
+            raise ValueError("room_range.plan 至少一格可調")
+        if any(span.low < 0.0 for span in spans):
+            raise ValueError("room_range.plan 的範圍不可小於 0（牆只往外框裡推）")
+        return self
+
+
 class RoomRange(BaseModel):
-    """房間外框；省略的邊沿用專案，至少一邊可調，地板面積可另設下限。"""
+    """房間外框與房型；省略的邊沿用專案，至少一邊或一格房型可調，地板面積可另設下限。"""
 
     model_config = FROZEN
     Lx: Span | None = None
     Ly: Span | None = None
     Lz: Span | None = None
     min_floor_area_m2: float | None = Field(default=None, gt=0.0)
+    plan: PlanRange | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _adjustable_edges(self) -> Self:
         spans = tuple(span for span in (self.Lx, self.Ly, self.Lz) if span is not None)
-        if not spans:
-            raise ValueError("room_range 至少一邊可調")
+        if not spans and self.plan is None:
+            raise ValueError("room_range 至少一邊或一格房型可調")
         if any(span.low <= 0.0 for span in spans):
             raise ValueError("room_range 可調邊的 low 必須大於 0")
         return self

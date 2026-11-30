@@ -24,11 +24,16 @@ CLOSURE = (
     'aosr.config.physics_constants',
     'aosr.config.porous_model_ranges',
     'aosr.config.precision_contracts',
+    'aosr.config.room_plan',
+    'aosr.config.room_shell_import',
     'aosr.config.source_reference',
     'aosr.config.speaker_directivity',
     'aosr.config.three_lane_crossover',
     'aosr.geometry',
     'aosr.geometry.furniture',
+    'aosr.geometry.plan_walls',
+    'aosr.geometry.room_shell',
+    'aosr.geometry.room_shell_mesh',
     'aosr.geometry.shoebox',
     'aosr.geometry.shoebox_mesh',
     'aosr.materials',
@@ -36,6 +41,7 @@ CLOSURE = (
     'aosr.materials.construction',
     'aosr.materials.construction_models',
     'aosr.materials.furniture_materials',
+    'aosr.materials.scattering',
     'aosr.materials.scattering_defaults',
     'aosr.materials.transfer_matrix',
     'aosr.physics',
@@ -45,6 +51,7 @@ CLOSURE = (
     'aosr.physics.crossover',
     'aosr.physics.fem_batch',
     'aosr.physics.fem_helmholtz',
+    'aosr.physics.fem_shell',
     'aosr.physics.finite_reflector',
     'aosr.physics.furniture_paths',
     'aosr.physics.furniture_scene',
@@ -93,6 +100,8 @@ DATA_FILES = (
     config_path('furniture_materials.toml').name,
     config_path('physics_constants.toml').name,
     config_path('porous_model_ranges.toml').name,
+    config_path('room_plan.toml').name,
+    config_path('room_shell_import.toml').name,
 )
 
 # 程式摘要雜湊的是 ast.dump 的文字，格式跟著 Python 小版本走：直譯器小版本不同時要重錄，那不是物理變更。
@@ -120,4 +129,8 @@ PYTHON_MINOR = (3, 12)
 # #1171 物理變更（身分換、既有構造數字不變）：多孔層加骨架壓縮模數與損耗兩格（黏住前面鋼板的 VPR 背襯，骨架彈簧串在板後）；正式 physics_identity_parts 重算，閉包與資料清單不變；改前 24 筆既有材料改後表面阻抗逐位相同。
 # #1354 物理變更（身分換、沒撞到的分區網格逐位不變）：網格前把相鄰牆差不到 1 微米的分界合成一個值；正式 physics_identity_parts 重算，閉包與資料清單不變。
 # #695 物理變更（身分換、傾角 0 時數字逐位不變）：天雲可前後傾斜，斜面鏡射、反射點與遮擋改在盒子本地座標算；正式 physics_identity_parts 重算，閉包與資料清單不變。
-CODE_DIGEST = "086287a884c53fb48375b9f226258b2836c9d094e503def860f33d1422a708c8"
+# #1400 物理變更（身分換、沒帶分區散射的場景數字不變）：分區可帶自己的散射係數（區→牆→0.1），細軸、密軸、反射篩檢與第三階段六類常數都照它算；正式 physics_identity_parts 重算，閉包加入 materials.scattering，資料清單不變；併主線 #1417（#695 斜天雲）後重算。
+# #1403 物理變更：第一階段非長方形房間，方案帶平面、低頻有限元素改走平面描出的房間殼；長方形那一路逐位不變。
+# 由正式 physics_identity_parts 重錄；閉包加入平面描法、房間殼與它的網格與有限元素，資料清單加入平面界線與房間殼焊點設定。
+# #1403 併主線 #1417（#695 斜天雲）與 #1400（分區散射）後由正式 physics_identity_parts 重錄一次。
+CODE_DIGEST = "783d1e0dcca9e4ad09645180911acab7c44f6810ebf1805ded8cc68827e348ee"

@@ -555,27 +555,32 @@ def _source_normal_rows(
 def _partition_scattering(
     room: Room, sources: WallReflectionSources, scattering: dict[str, tuple[float, ...]],
 ) -> tuple[float, ...]:
-    """#562：原 _scattering_at 算式，以面積×垂直入射反射能量逐區加權。"""
+    """#562：原 _scattering_at 算式，以面積×垂直入射反射能量逐區加權。
+
+    矩形分區的材料自己帶了散射係數就用它（#1400），沒帶就用那面牆的列。
+    """
     if sources.room != room:
         raise ValueError("分區反射來源的房間與幾何路不同")
     whole, zones = sources.partition_normal_rows()
     areas = _wall_areas(room)
+    axis = sources.fixed_materials.frequencies_hz
     entries = []
     for wall in Wall.all():
         name = wall.wall_name()
         if wall in zones:
             for zone in (sources.rectangle_zones_by_wall or {})[wall]:
-                entries.append((name, (zone.u_m[1]-zone.u_m[0])*(zone.v_m[1]-zone.v_m[0]), zones[wall][zone.id]))
+                row = scattering[name] if zone.scattering is None else zone.scattering.on_axis(axis)
+                entries.append((row, (zone.u_m[1]-zone.u_m[0])*(zone.v_m[1]-zone.v_m[0]), zones[wall][zone.id]))
         else:
             z = whole[wall]
             assert z is not None
-            entries.append((name, areas[name], z))
+            entries.append((scattering[name], areas[name], z))
     result = []
     rho_c = sources.fixed_materials.rho_c
-    for i in range(len(sources.fixed_materials.frequencies_hz)):
+    for i in range(len(axis)):
         weights = tuple(area*abs(((z if isinstance(z, float) else z[i])-rho_c)/
-            ((z if isinstance(z, float) else z[i])+rho_c))**2 for _name, area, z in entries)
-        values = tuple(scattering[name][i] for name, _area, _z in entries)
+            ((z if isinstance(z, float) else z[i])+rho_c))**2 for _row, area, z in entries)
+        values = tuple(row[i] for row, _area, _z in entries)
         denominator = sum(weights)
         result.append(0.0 if denominator == 0.0 else values[0] if all(s == values[0] for s in values)
                       else sum(w*s for w, s in zip(weights, values, strict=True))/denominator)

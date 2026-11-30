@@ -15,7 +15,7 @@ from aosr.geometry.shoebox import Point
 from aosr.physics import report_io
 from aosr.physics.report_source import default_source_model
 from aosr.reporting.furniture_layout import direct_blockers, furniture_boxes
-from aosr.reporting.scheme import ListenerPlacement, Scheme, expected_pairs, pair_input_document
+from aosr.reporting.scheme import ListenerPlacement, Scheme, expected_pairs, pair_input_document, plan_limits
 
 
 @dataclass(frozen=True)
@@ -95,12 +95,42 @@ def _checked_furniture(scheme: Scheme) -> None:
         raise SchemeValidationError(problems)
 
 
+def check_inside_plan(scheme: Scheme) -> None:
+    """喇叭與每個座位都要在平面圍出來的房間裡（外框裡、被切掉的角上不算）。
+
+    跟長方形一樣收閉區間：貼在牆上算在裡面（搜尋的限制檢查用同一個帶號距離，判合法的這裡一定收）。
+    """
+    plan = scheme.scene.plan
+    if plan is None:
+        return
+    room = scheme.scene.room_m
+    walls, frame = plan.plan_walls(room), plan.frame(room)
+    limits = plan_limits()
+    points = {f"speakers.{name}": (point.x, point.y) for name, point in scheme.speakers.items()}
+    points.update({f"receiver_set.{point.receiver_id}": (point.position_m[0], point.position_m[1])
+                   for point in scheme.receiver_set.points})
+    problems = tuple(SchemeProblem(path, "在房間平面外（外框裡被切掉或推進去的那一塊）")
+                     for path, xy in points.items() if walls.inside_distance(frame.to_plan(xy), limits) < 0.0)
+    if problems:
+        raise SchemeValidationError(problems)
+
+
 def checked_inputs(document: object, *, capabilities: CapabilityTable,
-                   directivity: DirectivityDefaults,
+                   directivity: DirectivityDefaults, allow_plan: bool = False,
                    ) -> tuple[Scheme, dict[tuple[str, str],
                                            tuple[dict[str, object], report_io.ReportInput]]]:
-    """驗方案和每一對輸入；失敗時同一種欄位路徑訊息。"""
+    """驗方案和每一對輸入；失敗時同一種欄位路徑訊息。
+
+    非長方形房間（``scene.plan``）目前只有第一階段的低頻有限元素算得了（票 #1403），那一路傳
+    ``allow_plan=True``；其餘每一路（反射、晚期、模態解析解、材料梯度）都只會算長方形，在這裡擋下，
+    不讓它們把外框當成房間算出一個看起來正常的數字。
+    """
     scheme = validated_scheme(document)
+    if scheme.scene.plan is not None:
+        if not allow_plan:
+            raise SchemeValidationError((SchemeProblem(
+                "scene.plan", "非長方形房間目前只接第一階段的低頻有限元素，這一路還只會算長方形"),))
+        check_inside_plan(scheme)
     if scheme.furniture is not None or scheme.speaker_setup is not None:
         _checked_furniture(scheme)
     model = ({"kind": "omnidirectional"} if scheme.source_model == "omnidirectional"

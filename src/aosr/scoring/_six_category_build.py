@@ -24,6 +24,7 @@ from aosr.config.three_lane_crossover import SCHROEDER_T60_BANDS_HZ
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction import _outside_table
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, SurfaceMaterial
+from aosr.materials.scattering import MaterialScattering, scattering_row
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.materials.transfer_matrix import diffuse_incidence_angles_deg
 from aosr.physics import geometric_early_jax as early
@@ -37,7 +38,7 @@ from aosr.physics.late_energy_jax import zoned_late_energy_geometry
 from aosr.physics.reflection_window import _coverage_from_geometry
 from aosr.physics.report_io import ReportInput, solver_inputs
 from aosr.physics.report_path_table import _furniture_rows
-from aosr.physics.report_surfaces import RectangleZone, ZonesByWall
+from aosr.physics.report_surfaces import RectangleZone, ZonesByWall, wall_scattering
 from aosr.physics.source_directivity import two_parameter_power_ratio
 from aosr.physics.wall_surfaces import RectangleAbsorption
 from aosr.scoring._six_category_constants import SixCategoryConstants
@@ -196,6 +197,26 @@ def _paris_angles_deg() -> NDArray[np.float64]:
         raise ValueError("建六類常數要在雙精度已開的行程裡呼叫")
     return np.asarray(angles, dtype=np.float64)
 
+def _scattering_by_patch(inputs: ReportInput, patch_ids: tuple[str, ...], frequencies_hz: tuple[float, ...]) -> NDArray[np.float64]:
+    """每個面片的散射係數：矩形分區的材料自己帶的優先，再來整面分區材料帶的或那面牆填的數，都沒有就是預設值（#1400）。
+
+    沒有任何材料帶逐頻帶散射係數時照舊是一維（每片一個數），陣列逐位跟以前一樣；有就攤成「面片 × 報表頻率」二維。
+    """
+    by_wall = wall_scattering(inputs.scattering_by_wall, inputs.surface_zones_by_wall) or {}
+    cells = {f"{name}@{zone.id}": zone for name, zones in (inputs.surface_zones_by_wall or {}).items()
+             for zone in zones if isinstance(zone, RectangleZone)}
+    specs = []
+    for patch in patch_ids:
+        zone = cells.get(patch)
+        spec = zone.scattering if zone is not None and zone.scattering is not None else by_wall.get(patch.partition('@')[0])
+        # 材料只帶一個數的跟牆填一個數同一回事：攤平成數，免得只為一個常數就變二維。
+        specs.append(spec.value if isinstance(spec, MaterialScattering) and spec.value is not None else spec)
+    if not any(isinstance(spec, MaterialScattering) for spec in specs):
+        return np.asarray([MATERIAL_SCATTERING_DEFAULT_S if spec is None else spec for spec in specs])
+    return np.asarray([scattering_row(spec, None, frequencies_hz) if isinstance(spec, MaterialScattering)
+                       else scattering_row(None, spec, frequencies_hz) for spec in specs])
+
+
 def build_constants(scheme: SchemeInputs, *, pair_inputs: Mapping[tuple[str, str], ReportInput],
                     quality_targets_path: Path = config_path('quality_targets.toml')) -> SixCategoryConstants:
     """從 Scheme 與 checked_inputs 的逐對輸入建一次 CPU 雙精度常數；不從參數求阻抗。"""
@@ -241,7 +262,7 @@ def build_constants(scheme: SchemeInputs, *, pair_inputs: Mapping[tuple[str, str
         volume_m3=np.asarray(first.room_m.Lx*first.room_m.Ly*first.room_m.Lz), has_furniture=np.asarray(first.furniture is not None),
         air_absorption_fraction=room_air_absorption_fraction(first.room_m, union),
         furniture_absorption_area_m2=np.asarray(furniture_absorption_area_m2(first.furniture, union, rho)) if first.furniture else np.zeros(len(union)),
-        scattering_by_patch=np.asarray([(first.scattering_by_wall or {}).get(name.partition('@')[0], MATERIAL_SCATTERING_DEFAULT_S) for name in data.patch_ids]),
+        scattering_by_patch=_scattering_by_patch(first, data.patch_ids, report),
         source_power_ratio=np.stack(ratios))
     centers = tuple(target_intervals(settings))
     if centers != GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ:
