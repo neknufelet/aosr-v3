@@ -16,9 +16,8 @@ from playwright.sync_api import Browser, expect
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
-from aosr.gui.home_view import (LAYOUT_NOTE, MATERIALS_NOTE, NO_SCHEME_MATERIALS_NOTE, NO_WHOLE_LAYOUT_NOTE,
-                                ZONED_LAYOUT_NOTE, home_data, home_view, latest_picks, name_words, room_overview,
-                                scheme_line)
+from aosr.gui.home_view import (LAYOUT_NOTE, MATERIALS_NOTE, NO_SCHEME_MATERIALS_NOTE, home_data, home_view,
+                                latest_picks, name_words, room_overview, scheme_line)
 from aosr.gui.room_words import treated, treated_words
 from aosr.gui.result_list import ResultSummary
 from aosr.gui.wall_words import wall_words
@@ -158,10 +157,8 @@ def test_links_follow_whether_the_latest_scheme_is_saved_and_zoned() -> None:
     # 「挑材料」進首頁上「這間房貼什麼」那一層（#1198）：帶名字，首頁讀到就打開那一份再開那一頁；不再送去第三階段頁。
     assert (links["materials"]["url"], links["materials"]["note"]) == ("/?zones=cut", MATERIALS_NOTE)
     assert "最佳化" in MATERIALS_NOTE and "指定" in MATERIALS_NOTE and "第三階段" not in MATERIALS_NOTE
-    assert (links["layout"]["url"], links["layout"]["note"]) == ("/search-start", NO_WHOLE_LAYOUT_NOTE)
-    links = cast(dict[str, dict[str, str]], home_view(("/results/r1", zoned), {"cut": zoned, "whole": whole},
-                                                      library)["links"])
-    assert links["layout"]["note"] == ZONED_LAYOUT_NOTE
+    # 分區的方案一樣帶名字進電腦試擺位（第二階段照分區原樣算）。
+    assert (links["layout"]["url"], links["layout"]["note"]) == ("/search-start?scheme=cut", LAYOUT_NOTE)
     links = cast(dict[str, dict[str, str]], home_view(("/results/r2", whole), {"whole": whole}, library)["links"])
     assert (links["layout"]["url"], links["layout"]["note"]) == ("/search-start?scheme=whole", LAYOUT_NOTE)
     # 沒切區的方案一樣帶名字進那一頁（進去只有「其他牆面」一條）。
@@ -183,7 +180,7 @@ def test_scheme_line_says_cut_treated_and_searched() -> None:
     scheme = Scheme.model_validate(document | {"scheme_id": "mine"})
     line = scheme_line(scheme, {"mine": scheme, "mine-search-c98c50b8": scheme})
     assert line["text"] == "牆面分成 4 區；牆面都是原樣，沒貼吸音材料；電腦挑過材料（第三階段搜尋）"
-    assert line["search_start_refused"] and not line["auto"]
+    assert not line["auto"] and "search_start_refused" not in line
 
 
 def test_home_api_without_results_lists_saved_schemes(tmp_path: Path) -> None:
