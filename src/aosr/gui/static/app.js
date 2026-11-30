@@ -699,7 +699,8 @@ async function runAutosave(leaving = false) {
     } finally {
       autosaving = null;
       renderInputBars();
-      if (stuckBefore !== autosaveStuck && typeof overviewOpen !== "undefined" && overviewOpen) renderZoneOverview();
+      // zone_overview.js 包在自己的函式裡，這裡讀不到它的變數：由它自己看那一頁開著才重畫（審查 #1443）。
+      if (stuckBefore !== autosaveStuck) window.zoneUnsavedLineChanged?.();
     }
   })();
   return autosaving;
@@ -723,7 +724,7 @@ async function storeScheme(quiet = false) {
   const headers = openedId === null || openedId !== document.scheme_id ? {"If-None-Match": "*"} : {};
   // 圖面檢查連不上也算沒過（#1265 單元 6 第二趟發現 4）：原因寫進訊息列，一樣回 null。
   let passed;
-  try { passed = await refreshPlan(document, quiet); } catch (error) { say(errorText(error), "notice"); return null; }
+  try { passed = quiet ? await autosavePlanCheck(document) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
   if (!passed) return null;
   const saved = await api(`/api/schemes/${encodeURIComponent(document.scheme_id)}`, "PUT", document, headers);
   if (taken.samePage()) {
@@ -957,7 +958,7 @@ function markInputReady() {
 async function storeSchemeAs(name, quiet = false) {
   // 先抄、後等：存成新名字的是那一刻表單上那一份（#1187）。
   const taken = pressedCopy(name);
-  if (!await refreshPlan(taken.document, quiet)) return null;
+  if (!await (quiet ? autosavePlanCheck(taken.document) : refreshPlan(taken.document))) return null;
   // 方案代號欄只顯示現在開著哪一份：伺服器存好了才換成新名字，存失敗就維持原樣。
   const saved = await api(`/api/schemes/${encodeURIComponent(name)}`, "PUT",
     {...taken.document, scheme_id: name}, {"If-None-Match": "*"});
@@ -1387,6 +1388,16 @@ async function follow(id) {
 // 牆面表單改厚度、流阻也動到限制判決，不另列哪一格要問）。它寫訊息列不清按鈕旁邊那幾句（say 的 besides）；
 // 離開一格常常就是去按一顆鈕（儲存、另存、開新的、算）：那顆鈕的回話已經寫進訊息列，之後才回來的這一次只畫圖、記頂條，不寫訊息列。
 let planSeq = 0;
+// 自動存檔存之前的那一次平面圖檢查：只問伺服器收不收，不動畫面（不換頂條判決的序號、不重問限制、不重畫平面圖、不寫訊息列）。
+// 畫面上的判決由改定那一下的自動檢查（refreshPlan）負責；自動存檔要是也走那一條，會把使用者那一次檢查作廢、
+// 重畫正在打字的那一格（雲端 verify 三跑看到的）。沒過才照一般那一條畫出來講原因（同一份沒再改就不再問，見 runAutosave）。
+async function autosavePlanCheck(document) {
+  const {response} = await reply(fetch("/api/plan", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(document)}));
+  if (response.ok) return true;
+  await refreshPlan(document, true);
+  return false;
+}
 async function refreshPlan(sent, auto = false) {
   const turn = ++planSeq, saidAt = saidCount;
   const latest = () => turn === planSeq;

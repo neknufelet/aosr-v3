@@ -2913,9 +2913,13 @@ window.openZoneOverview = id => {
 window.zonePageHasEdits = () => unsaved && (seenGeneration === zoneDesignGeneration || symmetryEditGeneration === zoneDesignGeneration);
 window.zonePageSaved = (mark) => {
   if (mark !== undefined && mark !== unsavedMark) return;
-  symmetryEditGeneration = null; unsaved = false; renderZoneOverview();
+  // 只有「改的還沒存進檔案」那一句掛著才重畫：自動存檔每存一次就重畫，會換掉使用者正在點的區、正在打的格子。
+  const shown = unsaved && Boolean(window.autosaveStuck?.());
+  symmetryEditGeneration = null; unsaved = false;
+  if (shown && overviewOpen) renderZoneOverview();
 };
 window.zoneEditMark = () => unsavedMark;
+window.zoneUnsavedLineChanged = () => { if (overviewOpen) renderZoneOverview(); };
 window.zonePageSay = (text, kind) => {
   const next = kind === "notice" ? text : "";
   if (next === pageSaid) return;
