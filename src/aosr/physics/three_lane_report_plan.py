@@ -172,7 +172,8 @@ def plan_faces(room: PlanRoom) -> ShellFaces:
     """平面描出來的房間殼的面（鏡像法用）；同一間房在行程裡只建一次，回傳的東西不准改。"""
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
     shell = room.plan.room_shell(room.height_m, room.limits, frame=room.frame)
-    return shell_faces(shell, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    return shell_faces(shell, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M,
+                       planes_by_layer=True)
 
 
 def report_wall_name(room: PlanRoom, layer: str) -> str:

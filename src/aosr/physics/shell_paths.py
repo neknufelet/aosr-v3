@@ -105,7 +105,10 @@ def _trace(level: _Level, receiver: FloatArray, source: FloatArray, faces: Shell
         along = np.einsum("ij,ij->i", normal, toward)
         safe = np.where(np.abs(along) > 0.0, along, 1.0)
         t = (faces.plane_offsets[plane] - np.einsum("ij,ij->i", normal, point)) / safe
-        valid &= (np.abs(along) > 0.0) & (t > 0.0) & (t < 1.0)
+        # 反射點剛好落在上一個反射點（兩面牆的交線上，t≈0）也算：那是撞在牆角、同一點連撞兩面，
+        # 長方體那一路一樣收（票 #305）。容差換成長度，跟「落在面裡」同一把。
+        reach = t * np.linalg.norm(toward, axis=1)
+        valid &= (np.abs(along) > 0.0) & (reach > -tol_m) & (t < 1.0)
         hit = point + t[:, None] * toward
         live = np.flatnonzero(valid)
         found = locate_on_planes(hit[live], plane[live], faces, tol_m)
@@ -125,6 +128,21 @@ def _trace(level: _Level, receiver: FloatArray, source: FloatArray, faces: Shell
     blocked[live[stopped]] = True
     valid[live[stopped]] = False
     return _Traced(valid, triangles, cos, points, blocked)
+
+
+def _distinct(level: _Level, traced: _Traced, tol_m: float) -> IntArray:
+    """有效路徑照平面序列排好；同一階裡最後鏡像源重合的只留序列最小的那一條。
+
+    兩條序列不同、鏡像源卻同一點又都有效，就是同一條光線在牆角同一點連撞幾面、只差先記哪一面
+    （長方體那一路把它算成一條，票 #305）；凸房間殼裡兩條真的不同的光線不會有同一個鏡像源。
+    """
+    keep = np.flatnonzero(traced.valid)
+    keep = keep[np.lexsort(level.chains[keep].T[::-1])]
+    if len(keep) < 2:
+        return keep
+    cells = np.round(level.images[keep, -1, :] / tol_m).astype(np.int64)
+    _, first = np.unique(cells, axis=0, return_index=True)
+    return np.asarray(keep[np.sort(first)], dtype=np.int64)
 
 
 def _check_point(name: str, point: tuple[float, float, float], faces: ShellFaces, tol_m: float) -> FloatArray:
@@ -164,9 +182,7 @@ def shell_path_table(
                              "請在 Rhino 把模型簡化（合併小面）或降低反射階數")
         traced = _trace(level, rcv, src, faces, tol_m)
         blocked_count += int(traced.blocked.sum())
-        keep = np.flatnonzero(traced.valid)
-        sort = np.lexsort(level.chains[keep].T[::-1])
-        keep = keep[sort]
+        keep = _distinct(level, traced, tol_m)
         rows.append((order, level.chains[keep], traced.triangles[keep], traced.cos[keep], traced.points[keep],
                      level.images[keep, -1, :]))
     return _assemble(faces, src, rcv, max_order, rows, blocked_count)
@@ -301,8 +317,7 @@ def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], re
         if order > from_order:
             traced = _trace(level, rcv, src, faces, tol_m)
             blocked_count += int(traced.blocked.sum())
-            keep = np.flatnonzero(traced.valid)
-            keep = keep[np.lexsort(level.chains[keep].T[::-1])]
+            keep = _distinct(level, traced, tol_m)
             rows.append((order, level.chains[keep], traced.triangles[keep], traced.cos[keep], traced.points[keep],
                          level.images[keep, -1, :]))
     return ShellWindowPaths(_assemble(faces, src, rcv, max_order, rows, blocked_count), max_order, None)

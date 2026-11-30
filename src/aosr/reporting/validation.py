@@ -7,13 +7,18 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
+import numpy as np
+
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.furniture import FurnitureKind, contact_margin_m
 from aosr.geometry.shoebox import Point
 from aosr.physics import report_io
+from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
+from aosr.geometry.shell_faces import points_inside_shell
 from aosr.physics.report_source import default_source_model
+from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 from aosr.reporting.furniture_layout import direct_blockers, furniture_boxes
 from aosr.reporting.scheme import ListenerPlacement, Scheme, expected_pairs, pair_input_document, plan_limits
 
@@ -168,9 +173,29 @@ def checked_scheme_inputs(document: object, *, capabilities: CapabilityTable, di
     """單一方案入口（第二階段那一跑）的驗證：長方形照舊；非長方形房間（#1403）走房間殼那一路，
     還不收家具與天雲（牆面分區在方案那一層就擋了）。"""
     scheme, documents = checked_inputs(document, capabilities=capabilities, directivity=directivity, allow_plan=True)
-    if scheme.scene.plan is not None and any(inputs.furniture is not None for _, inputs in documents.values()):
-        raise SchemeValidationError((SchemeProblem("furniture", "非長方形房間還不收家具與天雲"),))
+    if scheme.scene.plan is not None:
+        if any(inputs.furniture is not None for _, inputs in documents.values()):
+            raise SchemeValidationError((SchemeProblem("furniture", "非長方形房間還不收家具與天雲"),))
+        _check_clear_of_shell(scheme)
     return scheme, documents
+
+
+def _check_clear_of_shell(scheme: Scheme) -> None:
+    """非長方形房間的反射那一路（房間殼鏡像法）要喇叭與座位離每一面（含地板天花）都超過幾何容差。
+
+    :func:`check_inside_plan` 跟長方形一樣收閉區間（貼牆算在裡面），房間殼那一路卻要點在面的朝內一側；
+    這裡用跟求解同一份面、同一個容差判，門口收了的點求解一定收。
+    """
+    plan = scheme.scene.plan
+    assert plan is not None
+    faces = plan_faces(PlanRoom.of(plan, scheme.scene.room_m))
+    points: dict[str, tuple[float, ...]] = {f"speakers.{name}": point.as_tuple() for name, point in scheme.speakers.items()}
+    points.update({f"receiver_set.{point.receiver_id}": tuple(point.position_m) for point in scheme.receiver_set.points})
+    inside = points_inside_shell(np.asarray(list(points.values()), dtype=np.float64), faces, SHELL_GEOMETRY_TOL_M)
+    problems = tuple(SchemeProblem(path, "貼在牆、地板或天花上：非長方形房間的反射要點在房間裡面、不貼面")
+                     for path, ok in zip(points, inside, strict=True) if not ok)
+    if problems:
+        raise SchemeValidationError(problems)
 
 
 def validate_scheme(document_or_scheme: object, *, capabilities: CapabilityTable,

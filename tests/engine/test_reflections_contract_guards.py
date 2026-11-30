@@ -88,3 +88,11 @@ def test_floor_ceiling_pair_cannot_be_dropped() -> None:
     kept = tuple(pair for pair in payload.wall_pairs if pair.walls != ("floor", "ceiling"))
     with pytest.raises(ValidationError, match="地板天花一定要在"):
         _revalidate(payload.model_copy(update={"wall_pairs": kept}))
+
+
+def test_only_one_side_pair_may_be_dropped() -> None:
+    """前後牆一定平行（#1403 審查）：x、y 兩對一起不見就紅，只剩地板天花不算一份篩檢。"""
+    payload = _real_payload()
+    kept = tuple(pair for pair in payload.wall_pairs if pair.walls == ("floor", "ceiling"))
+    with pytest.raises(ValidationError, match="頂多少一對"):
+        _revalidate(payload.model_copy(update={"wall_pairs": kept}))

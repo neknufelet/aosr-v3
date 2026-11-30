@@ -16,6 +16,10 @@ from aosr.geometry.shoebox import Room
 FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
 
+# 非長方形房間還不收的那一種牆面材料：方案與報表輸入兩個門口同一句。
+PLAN_RECTANGLE_ZONES_TEXT = "非長方形房間還不收牆面上的矩形分區（整面一種材料可以）"
+
+
 def plan_limits() -> PlanLimits:
     """產品設定裡的平面界線（最短牆長與長度容差），平面描法每一處都拿這一份。"""
     settings = room_plan_settings()

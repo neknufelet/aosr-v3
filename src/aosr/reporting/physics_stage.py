@@ -16,6 +16,7 @@ from aosr.physics import report_io, three_lane_report
 from aosr.physics.reflection_screen import ReflectionScreen, build_reflection_screen
 from aosr.physics.report_io import ReportInput, ReportOutput, SolverInputs
 from aosr.physics.report_plan import RoomPlan
+from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.three_lane_report_plan import PlanRoom, solve_plan_reports
 from aosr.physics.report_output import output_from_report, report_capability
 from aosr.physics.report_zone_seams import ZoneSeamTable, zone_measured_seams
@@ -128,15 +129,17 @@ def solve_checked_physics(
 def _solve_plan(solved: SolverInputs, plan: RoomPlan, sources: Mapping[str, Point], receivers: Mapping[str, Point],
                 capabilities: CapabilityTable, fem_energies: Mapping[tuple[str, str], Sequence[float]] | None,
                 ) -> dict[tuple[str, str], three_lane_report.ThreeLaneReport]:
-    """非長方形房間（#1403）走房間殼那一路；家具、天雲、牆面分區還不收（方案門口已擋，這裡再守一次）。"""
-    if solved.furniture is not None or solved.surface_zones_by_wall is not None:
-        raise ValueError("非長方形房間還不收家具、天雲與牆面分區")
+    """非長方形房間（#1403）走房間殼那一路；家具、天雲、牆面上的矩形分區還不收（方案門口已擋，這裡再守一次），
+    整面一種材料（含構造與實測）照外框那一面的材料走。"""
+    zones = solved.surface_zones_by_wall or {}
+    if solved.furniture is not None or any(isinstance(cell, RectangleZone) for cells in zones.values() for cell in cells):
+        raise ValueError("非長方形房間還不收家具、天雲與牆面上的矩形分區")
     return solve_plan_reports(
         room=PlanRoom.of(plan, solved.room), source_model=solved.source_model,
         sources=sources, receivers=receivers, sound_speed_m_s=solved.sound_speed_m_s,
         density_kg_m3=solved.density_kg_m3, materials_by_wall=solved.materials_by_wall,
         scattering_by_wall=solved.scattering_by_wall,
-        capability=report_capability(capabilities, solved.materials_by_wall, plan=True),
+        capability=report_capability(capabilities, solved.materials_by_wall, solved.surface_zones_by_wall, plan=True),
         reflection_order_k=solved.reflection_order_k, low_frequency_axis=solved.low_frequency_axis,
         fem_energies=fem_energies)
 
