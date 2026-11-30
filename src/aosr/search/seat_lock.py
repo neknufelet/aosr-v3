@@ -205,7 +205,7 @@ def check_listening_reach(project: Scheme, settings: LayoutSettings) -> None:
 
 def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: bool) -> None:
     """非長方形房間（專案帶平面或要搜房型，票 #1403）建目錄之前的幾條：搜房型只在第一階段、前牆一致、
-    搜房型時專案平面左右對稱；第二階段（第四刀 c）照專案平面擺位，斜牆自己的材質還不走有限元素分片。"""
+    搜房型時專案平面左右對稱；第二階段（第四刀 c）照專案平面擺位，斜牆自己的材質跟著分片的鑰匙走（第四刀 c2）。"""
     plan = project.scene.plan
     searched = settings.room_range is not None and settings.room_range.plan is not None
     if plan is None and not searched:
@@ -213,9 +213,6 @@ def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: boo
     problems = []
     if not stage_one and searched:
         problems.append(SchemeProblem("settings.layout.room_range.plan", "第二階段房型要固定：搜房型只在第一階段"))
-    if not stage_one and plan is not None and plan.corner_materials:
-        # 第二階段的候選走有限元素分片，分片的鑰匙還不帶斜牆阻抗（#1446）：建目錄前就擋，不讓整批候選跑到一半才失敗。
-        problems.append(SchemeProblem("scene.plan.corner_materials", "第二階段搜擺位還不收斜牆自己的材質"))
     if plan is not None and plan.front_wall != settings.front_wall:
         problems.append(SchemeProblem("settings.layout.front_wall",
                                       f"前牆要跟房間平面的前牆一樣（平面是 {plan.front_wall}，設定是 {settings.front_wall}）"))
