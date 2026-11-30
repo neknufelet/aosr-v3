@@ -19,6 +19,7 @@ from tests.engine.test_gui_input_auto_check_browser import (
     ROOM, _ceiling_cap, _commit, _hold, _let_go, _opened, _quiet_but_refused, _red_ceiling, _room, _seen)
 from tests.engine.test_scheme_pipeline import _run_control
 from tests.engine._input_step import in_step
+from tests.engine._input_page_steps import no_autosave
 
 FOCUSED = "name => document.activeElement?.id === name"
 
@@ -120,6 +121,7 @@ def test_search_with_limits_over_sends_nothing_and_stops_at_the_red_zone(tmp_pat
         page = watched.page
         page.set_viewport_size({"width": 1440, "height": 900})
         _opened(page)
+        no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         expect(page.locator("#check-state")).to_have_text("檢查通過")
         expect(in_step(page, "#zone-to-search")).to_be_enabled()
         held = _hold(page, "**/api/zone-limits")

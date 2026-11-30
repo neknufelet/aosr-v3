@@ -122,6 +122,7 @@ def test_two_size_edits_whose_resizes_finish_out_of_order_never_leave_the_top_ba
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
+        no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         resizes, plans = _hold(page, "**/api/zone-resize"), _hold(page, "**/api/plan")
         _commit(page, "#room-Lx", "6.6")
         _seen(page, resizes, "第一次分區縮放")
