@@ -377,7 +377,7 @@ def test_the_page_says_optimized_by_the_program_everywhere(tmp_path: Path, brows
         in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
-        expect(page.locator("#zone-page .zv-legend")).to_contain_text("最佳化材料")
+        expect(page.locator("#zone-page .zv-legend")).to_contain_text("最佳化")  # #1342 圖例照稿只寫兩個字
         expect(page.locator("#zone-rule-mode option[value=search]")).to_have_text("最佳化材料")
         expect(page.locator("#zone-result-search")).to_have_attribute("data-count", "15")
         expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 15 區")

@@ -82,6 +82,8 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
   const left = (boxWidth - spanU) / 2;
   const x = (u) => left + (u - frame.u[0]) * scale;
   const y = (v) => boxHeight - 40 - (v - frame.v[0]) * scale;
+  // 畫面座標換回公尺要用的（輸入頁拖喇叭、主位，plan_drag.js）：u＝(畫面 x − left)／scale＋u0，v＝(base − 畫面 y)／scale＋v0。
+  svg.dataset.map = JSON.stringify({left, scale, u0: frame.u[0], v0: frame.v[0], base: boxHeight - 40});
   svg.append(svgNode("rect", {x: x(range.u[0]), y: y(range.v[1]),
     width: (range.u[1] - range.u[0]) * scale, height: (range.v[1] - range.v[0]) * scale,
     fill: "none", stroke: "#334b58", "stroke-width": unit}));

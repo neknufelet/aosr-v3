@@ -583,6 +583,7 @@ def test_both_missed_pair_summaries_point_to_the_face_cut_button(tmp_path: Path,
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
+        page.locator("#zone-symmetry-missed-fold > summary").click()  # #1342：沒配成的每一條收在第二層
         summaries = page.locator("#zone-symmetry-missed .zv-sym-sum:visible")
         assert set(summaries.all_inner_texts()) == {
             "大小不同，各自調；要配對，按那一面的「切區」，切到左右對稱的位置",

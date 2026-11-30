@@ -39,7 +39,7 @@ def _open_listed_source(page: Page, base: str, entry: dict[str, object], word: s
     expect(row.locator(f".preview svg.{entry['provenance']}")).to_be_visible()
     curve = _curve_from(listed.value, entry, word)
     with page.expect_response("**/api/material-curve", timeout=60_000) as preview:
-        row.get_by_role("button", name="打開").click()
+        row.locator(".open").click()
     draft = entry if entry["product"] else entry | {"provenance": "model"}
     shown = word if entry["product"] else "模型"
     assert _curve_from(preview.value, draft, shown) == curve
@@ -69,7 +69,7 @@ def test_editable_construction_saves_the_displayed_source(tmp_path: Path, browse
             expect(page.locator("#source")).to_have_text("模型")
             expect(page.locator("#citation-provenance")).to_have_text("模型")
             with page.expect_response(lambda r: r.url == url and r.request.method == "PUT") as saved:
-                _save(page, "參數構造")
+                _save(page, "最佳化材料")
             assert saved.value.ok
             stored, = json.loads(library.read_bytes())["materials"]
             assert saved.value.request.post_data_json == stored == expected
@@ -125,7 +125,7 @@ def test_server_saves_model_citation_once_after_lost_response(tmp_path: Path, br
             expected["label"] = "藺面試板乙"
         with page.expect_request(lambda r: r.method == "PUT") as retry:
             page.locator("#save").click()
-        expect(page.locator("#save-message")).to_have_text(f"已存到「{'成品' if product else '參數構造'}」頁。")
+        expect(page.locator("#save-message")).to_have_text(f"已存到「{'指定材料' if product else '最佳化材料'}」頁。")
         second, = json.loads(library.read_bytes())["materials"]
         assert (first["provenance"], second["provenance"]) == ("model", "model")
         assert retry.value.url == url and retry.value.post_data_json == expected == second
@@ -147,7 +147,7 @@ def test_blank_fixed_cavity_saves_untouched_but_blocks_an_edit(tmp_path: Path, b
         _open_sample(page, base)
         puts: list[str | None] = []
         page.on("request", lambda request: puts.append(request.post_data) if request.method == "PUT" else None)
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         expect(page.locator("#curve canvas").first).to_be_visible(timeout=60_000)
         expect(page.locator("#curve-state")).to_be_empty()
         assert library.read_bytes() == before
@@ -169,7 +169,7 @@ def test_reload_then_save_again_keeps_one_citation(tmp_path: Path, browser: Brow
             page.goto(f"{base}/materials/designer?id=reed_reload")
             expect(page.locator("#name")).to_have_value("葦面重開")
             expect(page.locator("#source")).to_have_text("模型")
-            _save(page, "參數構造")
+            _save(page, "最佳化材料")
             stored = _stored(page, base)["reed_reload"]
             assert (stored["provenance"], stored["notes"]) == ("model", [citation, "自編條件"])
 
@@ -208,7 +208,7 @@ def test_legacy_tuning_save_is_byte_identical(tmp_path: Path, browser: Browser, 
         _open_sample(page, base)
         expect(page.locator("#source")).to_have_text("實測" if full else "文獻")
         with page.expect_request(lambda r: r.method == "PUT") as sent:
-            _save(page, "參數構造")
+            _save(page, "最佳化材料")
         assert sent.value.post_data == page.evaluate("entry => JSON.stringify(entry)", original)
         assert library.read_bytes() == before
 
@@ -226,7 +226,7 @@ def test_flow_resistivity_edit_records_literature_once(tmp_path: Path, browser: 
         for flow in ("17800", "18200"):
             page.locator('[name="flow_resistivity_pa_s_m2"]').fill(flow)
             expect(page.locator("#citation-provenance")).to_have_text("模型")
-            _save(page, "參數構造")
+            _save(page, "最佳化材料")
             saved = _stored(page, base)["woven_sample_copy" if copy else "woven_sample"]
             assert saved["provenance"] == "model"
             assert saved["notes"] == ["原來源：文獻，出處：試片紀錄，網址：https://example.org/woven", "自編試片\n第二面"]
@@ -246,7 +246,7 @@ def test_restoring_unspecified_flow_source_keeps_literature(tmp_path: Path, brow
         field.select_option("unspecified")
         expect(page.locator("#source")).to_have_text("文獻")
         with page.expect_request(lambda r: r.method == "PUT") as sent:
-            _save(page, "參數構造")
+            _save(page, "最佳化材料")
         assert sent.value.post_data == page.evaluate("entry => JSON.stringify(entry)", original)
 
 
@@ -278,7 +278,7 @@ def test_failed_kind_change_keeps_original_draft(tmp_path: Path, browser: Browse
         assert page.url == original_url
         assert set(_stored(page, base)) == ({"woven_sample", "woven_sample_copy"} if written else {"woven_sample"})
         page.once("dialog", lambda dialog: dialog.accept())
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         entries = _stored(page, base)
         assert set(entries) == {"woven_sample", "woven_sample_copy"}
         assert entries["woven_sample"]["label"] == "試織棉樣" and entries["woven_sample_copy"]["label"] == "試織修改（複本）"
@@ -314,9 +314,9 @@ def test_nonpositive_total_depth_names_lower_bound(tmp_path: Path, browser: Brow
         _add(page, "porous", "air")
         page.get_by_role("switch").nth(1).click()
         for depth in ("0", "-2"):
-            page.get_by_label("總深度上限").fill(depth)
+            page.get_by_label("合計最深").fill(depth)
             page.locator("#save").click()
-            expect(page.locator("#save-message")).to_have_text("總深度上限要大於 0")
+            expect(page.locator("#save-message")).to_have_text("合計最深要大於 0")
         assert _stored(page, base) == {}
 
 
@@ -341,7 +341,7 @@ def test_kind_change_retries_with_unused_copy_id_after_two_collisions(tmp_path: 
         page.locator("#save").click()
         expect(page.locator("#save-message")).to_contain_text("自動編號又重複了")
         expect(page.locator("#name")).to_have_value("試織棉樣")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         assert len(attempts) == len(set(attempts)) == 3
         assert _stored(page, base)["woven_sample"]["kind"] == "optimizable"
 
@@ -354,11 +354,11 @@ def test_both_routes_to_construction_copy_record_original_source(tmp_path: Path,
         _open_sample(page, base)
         page.get_by_role("button", name="複製一份").click()
         page.get_by_role("switch").click()
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         _open_sample(page, base)
         page.get_by_role("switch").click()
         page.once("dialog", lambda dialog: dialog.accept())
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         copies = [row for key, row in _stored(page, base).items() if key != "woven_sample"]
         assert len(copies) == 2
         for row in copies:
@@ -375,8 +375,8 @@ def test_blank_default_model_keeps_literature_and_notes(tmp_path: Path, browser:
         _fields(page, 0)
         _advanced(page)
         page.locator('[name="model"]').select_option("")
-        shown = page.locator("#source").inner_text()
-        _save(page, "參數構造")
+        shown = page.locator("#source").text_content()
+        _save(page, "最佳化材料")
         saved = _stored(page, base)["woven_sample"]
         assert (shown, saved["provenance"], saved["notes"]) == ("文獻", "literature", ["自編試片"])
 
@@ -398,3 +398,37 @@ def test_zero_fixed_air_requires_positive_thickness_before_save(tmp_path: Path, 
         assert (page.locator("#save-message").inner_text(), label.endswith("＊"), puts, list(_stored(page, base))) == (
             "第 2 層 空氣層的厚度要大於 0；不要空氣就拿掉這一層", True, [], [])
         assert not (tmp_path / "materials.json").exists()
+
+
+def test_scattering_saves_with_its_source_and_clearing_it_takes_it_out(tmp_path: Path, browser: Browser) -> None:
+    """#1401 擴散係數那一格：填數字才露出處那一格；沒寫出處、或不在 0 到 1 擋下不存；存了寫進材料庫那一筆，
+    清空再存就拿掉（不留舊的）；材料庫清單第三層「細節」寫數字與出處。"""
+    entry = construction(id="reed_lining", label="葦面試板", provenance="model", source="葦面樣片簿")
+    with _designer(tmp_path, browser) as (page, base):
+        url = f"{base}/api/materials/reed_lining"
+        assert page.request.put(url, data=entry, headers={"If-None-Match": "*"}).ok
+        library = tmp_path / "materials.json"
+        page.goto(f"{base}/materials/designer?id=reed_lining")
+        expect(page.locator("#scatter-value")).to_have_value("")
+        expect(page.locator("#scatter-source")).to_be_hidden()
+        page.locator("#scatter-value").fill("0.3")
+        expect(page.locator("#scatter-source")).to_be_visible()
+        page.get_by_role("button", name="儲存", exact=True).click()
+        expect(page.locator("#save-message")).to_have_text("擴散係數要寫出處")
+        page.locator("#scatter-value").fill("1.5")
+        page.locator("#scatter-source").fill("葦面樣片簿第 3 頁")
+        page.get_by_role("button", name="儲存", exact=True).click()
+        expect(page.locator("#save-message")).to_have_text("擴散係數要填 0 到 1 的數字")
+        page.locator("#scatter-value").fill("0.3")
+        _save(page, "最佳化材料")
+        stored, = json.loads(library.read_bytes())["materials"]
+        assert stored["scattering"] == {"value": 0.3, "source": "葦面樣片簿第 3 頁"}
+        row = _list_row(page, base, "optimizable", "葦面試板")
+        expect(row.locator(".material-details dd").last).to_have_text("0.3（葦面樣片簿第 3 頁）", use_inner_text=False)
+        page.goto(f"{base}/materials/designer?id=reed_lining")
+        expect(page.locator("#scatter-value")).to_have_value("0.3")
+        page.locator("#scatter-value").fill("")
+        expect(page.locator("#scatter-source")).to_be_hidden()
+        _save(page, "最佳化材料")
+        stored, = json.loads(library.read_bytes())["materials"]
+        assert "scattering" not in stored

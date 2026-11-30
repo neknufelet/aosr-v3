@@ -1,0 +1,288 @@
+"use strict";
+// 02「搜擺位結果」（#1342 設計稿 IA02）：跟著這份方案最近一場搜擺位；搜的時候頁底換成進度與停止，
+// 搜完列收斂一行（小圖：灰點每一題、白線到目前最好、虛線找到第 1 名那一題）、細算前 5 組，點一組看兩張圖：
+// 主位（白）與周圍座位（灰）20～200 Hz 頻響、主位早期反射（每一根一道，超過門檻的用強調色）。
+// 「用第 N 組，下一步」把那一組的喇叭、座位、天雲位置寫回方案、存好再去 03。數字都是伺服器讀細算結果檔給的。
+(() => {
+const byId = (id) => document.getElementById(id);
+const SVG = "http://www.w3.org/2000/svg";
+const POLL_MS = 5000;
+const RUNNING = new Set(["starting", "searching", "finishing", "stopping"]);
+let job = null;
+let data = null;
+let chosen = 0;
+let drawnFor = null;
+let timer = null;
+const details = new Map();
+
+const fixed = (value, digits = 1) => (Number.isFinite(value) ? value.toFixed(digits) : "—");
+const metres = (value) => (Number.isFinite(value) ? String(Number(value.toFixed(2))) : "—");
+const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+
+async function getJson(path, options = {}) {
+  const reply = await fetch(path, {cache: "no-store", ...options});
+  const body = await reply.json().catch(() => ({error: `伺服器出錯（狀態 ${reply.status}）`}));
+  if (!reply.ok) throw new Error(body.error || `狀態 ${reply.status}`);
+  return body;
+}
+
+function svg(width, height, label) {
+  const node = document.createElementNS(SVG, "svg");
+  node.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  node.setAttribute("role", "img");
+  node.setAttribute("aria-label", label);
+  node.add = (tag, attrs, text) => {
+    const item = document.createElementNS(SVG, tag);
+    for (const [key, value] of Object.entries(attrs)) item.setAttribute(key, String(value));
+    if (text !== undefined) item.textContent = text;
+    node.append(item);
+    return item;
+  };
+  return node;
+}
+
+function note(text) { byId("pr-note").textContent = text; }
+
+// ---- 收斂 ----
+
+function convergence() {
+  const trials = data.trials || [];
+  const words = byId("pr-conv");
+  const box = byId("pr-conv-chart");
+  box.replaceChildren();
+  if (data.best_trial === null || data.best_trial === undefined) { words.textContent = trials.length ? "" : "還沒有算完的題"; return; }
+  words.textContent = `收斂 · 第 ${data.best_trial + 1} 題找到第 1 名，之後 ${data.streak} 題沒更好`;
+  if (trials.length < 2) return;
+  const W = 300, H = 40, scores = trials.map(([, score]) => score);
+  const low = Math.min(...scores), high = Math.max(...scores), span = high - low || 1;
+  const last = Math.max(...trials.map(([n]) => n), 1);
+  const x = (n) => 2 + n / last * (W - 4), y = (score) => 4 + (score - low) / span * (H - 8);   // 分數越低越好：好的在上面
+  const chart = svg(W, H, "收斂：每一題的分數與到目前最好");
+  const faint = css("--faint", "#a3a7ae"), ink = css("--ink", "#e4e5e7");
+  chart.add("line", {x1: 0, x2: W, y1: H - 1, y2: H - 1, stroke: css("--line-strong", "#6b6f76")});
+  for (const [n, score] of trials) chart.add("circle", {cx: x(n), cy: y(score), r: 1.3, fill: faint});
+  let best = Infinity;
+  const line = [];
+  for (const [n, score] of [...trials].sort((a, b) => a[0] - b[0])) {
+    if (score < best) { if (line.length) line.push(`${x(n).toFixed(1)},${y(best).toFixed(1)}`); best = score; }
+    line.push(`${x(n).toFixed(1)},${y(best).toFixed(1)}`);
+  }
+  chart.add("polyline", {points: line.join(" "), fill: "none", stroke: ink, "stroke-width": 1.4});
+  chart.add("line", {x1: x(data.best_trial), x2: x(data.best_trial), y1: 0, y2: H, stroke: ink, "stroke-dasharray": "2 2"});
+  box.append(chart);
+}
+
+// ---- 前 5 組 ----
+
+function rowName(row, index) {
+  const params = row.params;
+  return params ? `第 ${index + 1} 組 · 離前牆 ${metres(params.front_distance)} · 間距 ${metres(params.spacing)} · 聆聽 ${metres(params.listening_distance)}`
+    : `第 ${index + 1} 組 · 原方案位置`;
+}
+
+function renderList() {
+  const rows = data.rows || [];
+  const key = `${job.job_id}:${rows.map((row) => row.trial).join(",")}`;
+  if (key === drawnFor) return;
+  drawnFor = key;
+  chosen = Math.min(chosen, Math.max(rows.length - 1, 0));
+  byId("pr-list").replaceChildren(...rows.map((row, index) => {
+    const item = document.createElement("li"), button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(index === chosen));
+    const name = document.createElement("span"), numbers = document.createElement("span");
+    name.textContent = rowName(row, index);
+    numbers.className = "num";
+    numbers.textContent = row.problem ? "讀不到" : `${fixed(row.total, 2)} · ${fixed(row.ripple_db)} dB · ${fixed(row.reflection_db)} dB`;
+    button.append(name, numbers);
+    button.onclick = () => choose(index);
+    item.append(button);
+    return item;
+  }));
+  if (rows.length) choose(chosen);
+}
+
+function lowChart(curves) {
+  const box = byId("pr-lf");
+  box.replaceChildren();
+  const points = curves.flatMap((curve) => curve.points);
+  if (!points.length) { box.textContent = "這一組沒有存頻響"; return; }
+  const W = 640, H = 190, L = 40, R = 10, T = 10, B = 26;
+  const lo = Math.log10(20), hi = Math.log10(200);
+  const x = (f) => L + (Math.log10(f) - lo) / (hi - lo) * (W - L - R);
+  // 以主位 20～200 Hz 的平均當 0 dB（設計稿的 ±10）：看的是起伏，不是絕對聲壓。
+  const primary = curves.find((curve) => curve.primary) || curves[0];
+  const mean = primary.points.reduce((sum, [, db]) => sum + db, 0) / primary.points.length;
+  const shifted = points.map(([, db]) => db - mean);
+  const top = Math.max(10, Math.ceil(Math.max(...shifted) / 5) * 5), bottom = Math.min(-10, Math.floor(Math.min(...shifted) / 5) * 5);
+  const y = (db) => T + (top - db) / (top - bottom) * (H - T - B);
+  const chart = svg(W, H, "主位與周圍座位頻響 20 到 200 Hz");
+  const grid = css("--line", "#4d5056"), faint = css("--faint", "#a3a7ae"), ink = css("--ink", "#e4e5e7");
+  for (const f of [20, 50, 100, 200]) chart.add("text", {x: x(f), y: H - 8, "font-size": 11, fill: faint, "text-anchor": f === 200 ? "end" : "middle"}, f === 200 ? "200 Hz" : `${f}`);
+  for (let db = bottom; db <= top; db += 10) {
+    chart.add("line", {x1: L, x2: W - R, y1: y(db), y2: y(db), stroke: grid});
+    chart.add("text", {x: L - 6, y: y(db) + 4, "font-size": 11, fill: faint, "text-anchor": "end"}, db > 0 ? `+${db}` : `${db}`);
+  }
+  const path = (curve) => curve.points.map(([f, db]) => `${x(f).toFixed(1)},${y(db - mean).toFixed(1)}`).join(" ");
+  for (const curve of curves.filter((item) => !item.primary))
+    chart.add("polyline", {points: path(curve), fill: "none", stroke: faint, "stroke-width": 1, "stroke-opacity": 0.75, "data-seat": curve.receiver});
+  chart.add("polyline", {points: path(primary), fill: "none", stroke: ink, "stroke-width": 2, "data-seat": primary.receiver});
+  box.append(chart);
+}
+
+function reflectionChart(reflections) {
+  const box = byId("pr-refl");
+  box.replaceChildren();
+  const summary = byId("pr-refl-sum");
+  if (reflections.error) { summary.textContent = ""; box.textContent = reflections.error; return; }
+  const paths = reflections.paths;
+  const strongest = paths.reduce((best, path) => (!best || path.level_db > best.level_db ? path : best), null);
+  summary.textContent = `最強 ${strongest ? `${fixed(strongest.level_db)} dB（${strongest.walls.join("→")}）` : "—"}　` +
+    `顫動回音 ${reflections.flutter.length ? reflections.flutter.join("、") : "無"}`;
+  const W = 640, H = 200, L = 40, R = 10, T = 22, B = 26, span = 20;
+  const end = Math.max(span, Math.ceil(reflections.window_ms / 5) * 5);
+  const x = (ms) => L + ms / end * (W - L - R), y = (db) => T + -db / 30 * (H - T - B);
+  const chart = svg(W, H, "主位早期反射，比直達聲低多少");
+  const grid = css("--line", "#4d5056"), faint = css("--faint", "#a3a7ae"), ink = css("--ink", "#e4e5e7"), acc = css("--acc", "#f39a5b");
+  for (const db of [0, -10, -20, -30]) {
+    chart.add("line", {x1: L, x2: W - R, y1: y(db), y2: y(db), stroke: grid});
+    chart.add("text", {x: L - 6, y: y(db) + 4, "font-size": 11, fill: faint, "text-anchor": "end"}, `${db}`);
+  }
+  for (let ms = 0; ms <= end; ms += 5) {
+    chart.add("text", {x: x(ms), y: H - 8, "font-size": 11, fill: faint, "text-anchor": ms + 5 > end ? "end" : "middle"}, ms + 5 > end ? `${ms} ms` : `${ms}`);
+  }
+  const threshold = reflections.threshold_db;
+  chart.add("line", {x1: L, x2: W - R, y1: y(threshold), y2: y(threshold), stroke: acc, "stroke-dasharray": "5 4"});
+  chart.add("text", {x: W - R, y: y(threshold) - 5, "font-size": 11, fill: acc, "text-anchor": "end"}, "要低於這條");
+  chart.add("line", {x1: x(0), x2: x(0), y1: y(-30), y2: y(0), stroke: ink, "stroke-width": 1.6});
+  chart.add("circle", {cx: x(0), cy: y(0), r: 2.6, fill: ink});
+  chart.add("text", {x: x(0) + 6, y: y(0) + 4, "font-size": 11.5, fill: ink}, "直達");
+  const clip = (db) => Math.max(-30, Math.min(0, db));
+  // 一次反射每一面牆只寫一次名字（兩支喇叭各有一條，寫在較強那一條上）。
+  const named = new Map();
+  for (const path of paths) if (path.order === 1 && !(named.get(path.walls[0])?.level_db >= path.level_db)) named.set(path.walls[0], path);
+  for (const path of [...paths].sort((a, b) => b.order - a.order)) {
+    const first = path.order === 1, colour = path.over ? acc : first ? ink : faint;
+    chart.add("line", {x1: x(path.delay_ms), x2: x(path.delay_ms), y1: y(-30), y2: y(clip(path.level_db)),
+                       stroke: colour, "stroke-width": first ? 1.6 : 1, "data-over": String(path.over)});
+    if (first) chart.add("circle", {cx: x(path.delay_ms), cy: y(clip(path.level_db)), r: 2.6, fill: colour});
+  }
+  // 牆名照時間排，跟前一個字擠在一起就往上疊一行。
+  const placed = [];
+  for (const path of [...named.values()].sort((a, b) => a.delay_ms - b.delay_ms)) {
+    const at = x(path.delay_ms);
+    let top = y(clip(path.level_db)) - 7;
+    while (placed.some((other) => Math.abs(other.x - at) < 34 && Math.abs(other.y - top) < 13)) top -= 13;
+    placed.push({x: at, y: top});
+    chart.add("text", {x: at, y: top, "font-size": 11.5, fill: path.over ? acc : css("--soft", "#c4c7cb"), "text-anchor": "middle"}, path.walls[0]);
+  }
+  box.append(chart);
+}
+
+async function choose(index) {
+  chosen = index;
+  const row = data.rows[index];
+  for (const [i, button] of [...byId("pr-list").querySelectorAll("button")].entries())
+    button.setAttribute("aria-pressed", String(i === index));
+  byId("pr-pick").textContent = `${rowName(row, index).replace(/^第 \d+ 組 · /, "")}${row.params ? " m" : ""}`;
+  byId("pr-pick").dataset.index = `第 ${index + 1} 組`;
+  byId("pr-facts").textContent = row.problem ||
+    `合分 ${fixed(row.total, 2)}　主位起伏 ${fixed(row.ripple_db)} dB　座位間差異 ${fixed(row.seats_db)} dB　最強反射 ${fixed(row.reflection_db)} dB`;
+  renderGo();
+  if (row.problem) return;
+  const key = `${job.job_id}:${row.trial ?? "baseline"}`;
+  try {
+    if (!details.has(key)) details.set(key, await getJson(`/api/search-jobs/${job.job_id}/placements/${row.trial ?? "baseline"}`));
+  } catch (error) { note(`第 ${index + 1} 組的圖讀不到：${error.message}`); return; }
+  if (chosen !== index) return;
+  const detail = details.get(key);
+  window.drawSearchPlan?.();
+  window.drawRoom3d?.();
+  lowChart(detail.curves);
+  reflectionChart(detail.reflections);
+}
+
+// ---- 頁底：搜的時候進度與停止；搜完「用第 N 組，下一步」 ----
+
+function running() { return Boolean(job && RUNNING.has(job.state)); }
+
+function renderGo() {
+  const go = byId("use-first"), rows = data?.rows || [];
+  const usable = !running() && rows.length && !rows[chosen]?.problem;
+  go.textContent = usable ? `用第 ${chosen + 1} 組，下一步` : "用第 1 組，下一步";
+  go.setAttribute("aria-disabled", String(!usable));
+  const progress = byId("pr-progress");
+  progress.hidden = !running();
+  byId("budget-box").hidden = running();
+  byId("start").hidden = running();
+  byId("pr-stop").hidden = !running() || !job.actions?.stop;
+  if (running()) {
+    const asked = data?.asked ?? 0, budget = data?.budget ?? 0;
+    progress.style.setProperty("--p", String(budget ? Math.min(1, asked / budget) : 0));
+    byId("pr-progress-text").textContent = job.state === "finishing" ? `細算前 ${rows.length || 5} 組中`
+      : job.state === "stopping" ? "停止中" : `搜擺位中 · 已算 ${asked}／${budget} 題`;
+  }
+}
+
+async function use(event) {
+  event.preventDefault();
+  const row = data?.rows?.[chosen], name = window.searchSchemeName?.();
+  if (!row || !name || byId("use-first").getAttribute("aria-disabled") === "true") return;
+  note("寫回方案中…");
+  try {
+    const detail = details.get(`${job.job_id}:${row.trial ?? "baseline"}`)
+      || await getJson(`/api/search-jobs/${job.job_id}/placements/${row.trial ?? "baseline"}`);
+    const {scheme} = await getJson(`/api/schemes/${encodeURIComponent(name)}`);
+    const placed = detail.placed;
+    scheme.speakers = Object.fromEntries(Object.entries(scheme.speakers).map(([key, point]) => [key, placed.speakers[key] ?? point]));
+    for (const point of scheme.receiver_set.points) point.position_m = placed.receivers[point.receiver_id] ?? point.position_m;
+    scheme.furniture = placed.furniture.length ? placed.furniture : scheme.furniture;
+    await getJson(`/api/schemes/${encodeURIComponent(name)}`,
+      {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
+    location.href = `/?step=03&scheme=${encodeURIComponent(name)}`;
+  } catch (error) { note(`寫不回方案：${error.message}`); }
+}
+
+async function stop() {
+  if (!job) return;
+  try { await getJson(`/api/search-jobs/${job.job_id}/stop`, {method: "POST", headers: {"content-type": "application/json"}, body: "{}"}); }
+  catch (error) { note(error.message); }
+  follow();
+}
+
+async function follow() {
+  clearTimeout(timer);
+  timer = null;
+  const name = window.searchSchemeName?.();
+  if (!name) return;
+  try {
+    const listing = await getJson("/api/search-jobs");
+    const mine = (listing.jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
+      .sort((a, b) => b.created_at - a.created_at)[0] || null;
+    if (window.searchSchemeName?.() !== name) return;
+    if (mine?.job_id !== job?.job_id) { drawnFor = null; chosen = 0; }
+    job = mine;
+    data = job?.search_id ? await getJson(`/api/search-jobs/${job.job_id}/placements`) : null;
+  } catch (error) { note(`搜擺位結果讀不到：${error.message}`); }
+  const shown = Boolean(job && data && ((data.trials || []).length || (data.rows || []).length));
+  byId("placement-result").hidden = !shown;
+  if (shown) {
+    convergence();
+    byId("pr-cols").hidden = !(data.rows || []).length;
+    renderList();
+  }
+  if (data || !job) renderGo();
+  if (running()) timer = setTimeout(follow, POLL_MS);
+}
+window.followPlacementSearch = follow;
+// 平面圖畫選中那一組的喇叭與主位（實線；能動的範圍照舊畫框）。
+window.searchChosenPlacement = () => {
+  const row = data?.rows?.[chosen];
+  return row && job ? details.get(`${job.job_id}:${row.trial ?? "baseline"}`)?.placed ?? null : null;
+};
+
+window.addEventListener("DOMContentLoaded", () => {
+  byId("use-first").addEventListener("click", use);
+  byId("pr-stop").addEventListener("click", stop);
+});
+})();

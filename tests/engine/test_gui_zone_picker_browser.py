@@ -174,7 +174,10 @@ def test_picker_width_and_readability_in_four_panel_states(tmp_path: Path, brows
         _open_overview(page)
         _click_zone(page, "yL/z3")
         panel = page.locator("#zone-panel")
-        assert abs(panel.evaluate("p => p.getBoundingClientRect().width") - 440) <= 1
+        # #1342 照稿（IA03）：小框住在右欄裡，跟右欄的內容一樣寬。
+        assert panel.evaluate("""p => { const side = p.closest('.zv-side'), style = getComputedStyle(side);
+            const inner = side.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            return Math.abs(p.getBoundingClientRect().width - inner) <= 1; }""")
         for state in ("single", "multiple", "range", "picker", "floor"):
             if state == "multiple":
                 _click_zone(page, "yL/auto2")
@@ -768,9 +771,9 @@ def test_table_links_select_one_zone_and_discard_another_zones_list_draft(tmp_pa
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        for entrance in ("nav-zones", "zone-page-open"):  # #1265 單元 3 拿掉方案那一列那顆，頂上導覽列那一個代替
+        for entrance in ('.app-steps a[href="/?step=03"]', "#zone-page-open"):  # 頂列「03 貼什麼」與牆上切區那一顆「◂ 回貼什麼」
             page.locator("#zone-page-close").click()
-            page.locator(f"#{entrance}").click()
+            page.locator(entrance).click()
             expect(page.locator("#zone-panel")).to_have_count(0)
         _click_zone(page, "yL/z1")
         row_options(page, "glass_wool_48k")

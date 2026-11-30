@@ -38,7 +38,7 @@ GONE_ELEMENTS = ("#room-step-title .say", "#fact-primary small", "#fact-original
                  "#fact-depth-text", "#elevation-depth")
 # 表上「改成」的那幾句：元素 → 新字。
 NEW_WORDS = {
-    "#coordinates-summary": "座標數字",
+    "#coordinates-summary": "座標輸入",
     "#advanced-fold summary": "進階",
     "#wall-step-title .say": "在牆上拖框切一區",
     "#elevation-axis-words": "鏡子：喇叭中線，離左牆 2.00 公尺",

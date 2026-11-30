@@ -14,7 +14,7 @@ from aosr.gui.app import STATIC, GuiSettings, create_app
 # 方案輸入頁（#1360）的腳本檔名不共用一個前綴（而且 app*.js 會掃到外框自己的 app_shell.js），照 index.html 列整份。
 INPUT_PAGE_SCRIPTS = ("plan.js", "measured.js", "walls.js", "zone_names.js", "elevation.js", "zone_modes.js", "zone_limits.js",
                       "check_state.js", "zone_rules.js", "material-kind.js", "zone_3d.js", "zone_overview.js", "wall_section.js",
-                      "room3d.js", "room_range.js", "room_facts.js", "home.js", "app.js", "input_steps.js")
+                      "room3d.js", "room_range.js", "room_facts.js", "home.js", "app.js", "room_search.js", "initial_materials.js", "speaker_sketch.js", "plan_drag.js", "input_steps.js")
 ADOPTED: dict[str, str | tuple[str, ...]] = {  # 已換新外框的頁 → 它的腳本前綴（或整份腳本檔名）
     "/": INPUT_PAGE_SCRIPTS,
     "/room-model": "room_model",
@@ -22,7 +22,7 @@ ADOPTED: dict[str, str | tuple[str, ...]] = {  # 已換新外框的頁 → 它�
     "/search-start": "search_start",
     "/materials": "materials",
     "/materials/designer": "material-designer",
-    "/results/" + "b" * 32: "results",
+    "/results/" + "b" * 32: ("results.js", "zone_result.js", "result_summary.js"),
     "/compare/a/b": "compare",
     "/searches": "searches",
     "/params": "params",

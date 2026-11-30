@@ -239,15 +239,16 @@ def test_the_two_big_home_cards_are_gone_and_the_ways_on_are_still_there(tmp_pat
             for gone in ("#home", "#home-title", "#home-facts", "#home-picture", "#home-room", "#home-result",
                          "#home-materials", "#home-layout"):
                 expect(page.locator(gone)).to_have_count(0)
-            layout = page.locator('.input-nav a[href="/search-start"]')
+            # 頁內那一排連結拿掉（#1342 照稿）：02、03 都在頂列。
+            layout = page.locator('.app-steps a[href^="/search-start"]')
             expect(layout).to_be_visible()
-            expect(layout).to_have_text("找喇叭和座位的位置")
-            expect(page.locator("#nav-zones")).to_be_visible()
+            expect(layout).to_contain_text("喇叭和座位")
+            expect(page.locator('.app-steps a[href="/?step=03"]')).to_be_visible()
             open_results(page)
             expect(page.locator("#results-title")).to_have_text("算過的結果與比較")
             page.locator("#results-close").click()
             layout.click()
-            page.wait_for_url(f"{base}/search-start")
+            page.wait_for_url(f"{base}/search-start?scheme={LATEST}")
             _assert_quiet(watched)
 
 

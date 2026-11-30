@@ -32,6 +32,7 @@ from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
+from aosr.gui.build_list import BuildList, build_list
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.modal_jobs import scheme_snapshot
@@ -93,6 +94,8 @@ class ZoneResultView(BaseModel):
     baseline_run_id: str | None = None
     baseline_result_url: str | None = None
     improvement: Improvement | None = None
+    # 結果頁第一層的施工清單（#1342 04）：改過的區照做法併行；沒有改過的區時是 None。
+    build: BuildList | None = None
 
 
 @dataclass(frozen=True)
@@ -264,13 +267,14 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
         original = _original(deps, settings, scheme)
         baseline = derive_baseline(scheme, original)
     except BaselineRefused as exc:
-        rows = zone_rows(derive_baseline(scheme), settings, scheme, baseline_known=False, library=library)
+        unwrapped = derive_baseline(scheme)
+        rows = zone_rows(unwrapped, settings, scheme, baseline_known=False, library=library)
         return ZoneResultView(zoned=True, rows=rows, notes=(PLACE_NOTE, *library_notes), state="refused",
-                              state_text=f"原牆基準推不出來：{exc}"), None
+                              state_text=f"原牆基準推不出來：{exc}", build=build_list(unwrapped, scheme, library)), None
     notes = [PLACE_NOTE, BASELINE_LINE, *library_notes, *unwrap_notes(original, scheme, settings, library)]
     state, text, found = _status(deps, design, baseline)
     view = ZoneResultView(zoned=True, rows=zone_rows(baseline, settings, scheme, library=library), notes=tuple(notes),
-                          state=state,
+                          state=state, build=build_list(baseline, scheme, library),
                           state_text=text, running=state == "running",
                           can_start=state in ("none", "failed", "baseline_stale", "baseline_rejected"),
                           baseline_run_id=str(found.state["run_id"]) if found is not None else None,

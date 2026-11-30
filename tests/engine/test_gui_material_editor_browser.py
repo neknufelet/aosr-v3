@@ -14,6 +14,7 @@ from playwright.sync_api import Browser, Locator, Page, Route, expect
 from aosr.gui.material_editor import user_library_path
 from aosr.materials.construction_models import AirLayer, Assembly, PorousLayer
 from aosr.materials.library import builtin_entries
+from tests.engine._material_list_steps import material_row
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import RAW_VALUES, _open, _serve, browser as browser
 
@@ -33,8 +34,8 @@ def _materials(data_dir: Path) -> dict[str, dict[str, object]]:
 
 
 def _row(page: Page, kind: str, material_id: str, button: str) -> None:
-    page.locator(f"#tab-{kind}").click()
-    page.locator(f'#panel-{kind} [data-id="{material_id}"] button.{button}').click()
+    del kind  # 哪一頁由清單自己說（material_row）
+    material_row(page, material_id).locator(f".{button}").click()
 
 
 def _user_row(page: Page, material_id: str) -> Locator:
@@ -405,7 +406,7 @@ def test_reopening_the_entry_being_saved_shows_what_was_saved(tmp_path: Path, br
         route.continue_()
         expect(_user_row(page, "hard_wall")).to_contain_text("很硬的牆")
         expect(page.locator("#material-label")).to_have_value("很硬的牆")
-        expect(page.locator("#editor-message")).to_have_text("已儲存「很硬的牆」：在「成品」頁「我的材料」")
+        expect(page.locator("#editor-message")).to_have_text("已儲存「很硬的牆」：在「指定材料」頁「牆」")
         assert watched.page_errors == []
     assert _materials(tmp_path)["hard_wall"]["label"] == "很硬的牆"
 

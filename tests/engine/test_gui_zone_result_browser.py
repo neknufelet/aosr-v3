@@ -14,7 +14,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Page, expect
 
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
@@ -75,14 +75,14 @@ def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvem
         expect(changed.locator("details").first.locator("div")).to_contain_text("層厚度 0.05 m")
         expect(page.locator("#zone-state")).to_contain_text("原牆基準還沒算")
         assert _runs(tmp_path) == []  # 打開結果頁、查附表都不開算
-        page.locator("#zone-baseline-start").click()
-        expect(page.locator("#zone-start-state")).to_contain_text("開始算了", timeout=60_000)
+        _first_layer(page, baseline_done=False)  # 從第一層那一框按「算原牆」（同一個入口）
         expect(page.locator("#zone-baseline-start")).to_be_hidden(timeout=60_000)
         with httpx.Client(base_url=base, trust_env=False, timeout=120) as client:
             running = client.get(f"/api/results/{DESIGN_RUN}/zones").json()
             assert (running["state"], running["running"], running["can_start"]) == ("running", True, False)
             assert client.post(f"/api/results/{DESIGN_RUN}/zones/baseline", json={}).status_code == 409
         expect(page.locator("#zone-improvement tr.zone-total")).to_be_visible(timeout=600_000)
+        _first_layer(page, baseline_done=True)
         (run,) = _runs(tmp_path)
         baseline = SchemeResult.model_validate_json((tmp_path / "results" / f"{run.stem}.json").read_bytes())
         assert baseline.scheme == derive_baseline(design.scheme).scheme
@@ -106,6 +106,21 @@ def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvem
             assert watched.page_errors == [] and watched.console_errors == []
             _shared_with_another_name(tmp_path, client, run, expected.model_dump(mode="json"))
             _later_states(tmp_path, client, run, expected.model_dump(mode="json"))
+
+
+def _first_layer(page: Page, *, baseline_done: bool) -> None:
+    """第一層（#1342 設計稿 IA04）：總覽一行寫貼幾塊、多少面積；施工表改過的那一區一行、3D 塗一塊。原牆沒算時按那一格的
+    「算原牆」；算好了那一格只說原牆在哪裡看、沒有按鈕，五格數字後面寫原牆的數字（主位頻響多疊原牆那幾條虛線）。"""
+    expect(page.locator("#result-overview")).to_contain_text("貼 1 塊（1.0 m²）")
+    expect(page.locator("#build-list tr")).to_have_count(1 + 1)
+    expect(page.locator("#result-room polygon")).to_have_count(1)
+    if not baseline_done:
+        page.locator("#baseline-start").click()
+        expect(page.locator("#zone-start-state")).to_contain_text("開始算了", timeout=60_000)
+        return
+    expect(page.locator("#baseline-box")).to_have_attribute("data-state", "done")
+    expect(page.locator("#baseline-start")).to_be_hidden()
+    expect(page.locator("#result-figures .rs-note").first).not_to_contain_text("原牆 未算", timeout=120_000)
 
 
 def _tampered(document: dict[str, object]) -> str:
