@@ -13,7 +13,8 @@
 每個轉角都往外凸），所以凹形（L 形）、超過八面牆、弧形牆都描不出來。
 
 **座標。** x 從前牆量起（前牆 x=0、後牆 x=``depth_m``），y 從左側牆量起（聆聽者面向前牆時的左手邊
-是 y=0）。z 從地板量起。這一支只用這一個框；換到方案裡哪一面是前牆由呼叫端轉。
+是 y=0）。z 從地板量起。這叫「平面框」；方案的房間外框是長方體 ``Room``，前牆是它四面直立牆的哪一面，
+由 :class:`PlanFrame` 換算（四種都是純旋轉加平移，逆時針還是逆時針、法線還是朝房內）。
 
 **太短的牆。** 施工上做不出、也不該出現的短牆由呼叫端傳的 :class:`PlanLimits` 判：
 - 角牆斜邊短於最短牆長就當沒切（兩個數照存，畫出來的房間不切那個角），讓長方形留在搜尋範圍裡。
@@ -32,6 +33,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from aosr.geometry.room_shell import LayerTriangle, Placement, RoomShell, Vec3
+from aosr.geometry.shoebox import Room
 
 
 Vec2 = tuple[float, float]
@@ -126,6 +128,56 @@ class Shortfall:
     def violation_m(self) -> float:
         """差多少才合法；一定大於零。"""
         return self.min_wall_m - self.length_m
+
+
+# 前牆可以是外框的哪一面（跟 :class:`aosr.geometry.shoebox.Wall` 的牆名同一組字）。
+FRONT_WALL_NAMES: tuple[str, ...] = ("x0", "xL", "y0", "yL")
+
+
+@dataclass(frozen=True)
+class PlanFrame:
+    """平面框跟房間座標的換算：前牆是外框 ``room`` 的 ``front_wall`` 那一面。
+
+    聆聽者面向前牆時左手邊是平面框的 y=0。四種前牆各是一個旋轉：
+    x0：(x, y)→(x, y)；xL：→(Lx−x, Ly−y)；y0：→(Lx−y, x)；yL：→(y, Ly−x)。
+    """
+
+    front_wall: str
+    room: Room
+
+    def __post_init__(self) -> None:
+        if self.front_wall not in FRONT_WALL_NAMES:
+            raise ValueError(f"前牆只能是外框的 {'、'.join(FRONT_WALL_NAMES)}，拿到 {self.front_wall!r}")
+
+    def depth_width(self) -> tuple[float, float]:
+        """平面框的前後長與左右寬。"""
+        if self.front_wall in ("x0", "xL"):
+            return self.room.Lx, self.room.Ly
+        return self.room.Ly, self.room.Lx
+
+    def to_room(self, point: Vec2) -> Vec2:
+        x, y = point
+        lx, ly = self.room.Lx, self.room.Ly
+        return {"x0": (x, y), "xL": (lx - x, ly - y), "y0": (lx - y, x), "yL": (y, ly - x)}[self.front_wall]
+
+    def box_wall(self, wall: str) -> str:
+        """平面上一面牆最靠近外框的哪一面直立牆（給「每面外框牆一個材料」那種輸入對到圖層用）。
+
+        前後牆就是外框的前後；側牆與它那一側的兩個角牆算外框的那一面側牆；地板、天花照舊。
+        """
+        back = {"x0": "xL", "xL": "x0", "y0": "yL", "yL": "y0"}[self.front_wall]
+        left = {"x0": "y0", "xL": "yL", "y0": "xL", "yL": "x0"}[self.front_wall]
+        right = {"x0": "yL", "xL": "y0", "y0": "x0", "yL": "xL"}[self.front_wall]
+        table = {FRONT: self.front_wall, BACK: back, LEFT: left, FRONT_LEFT: left, BACK_LEFT: left,
+                 RIGHT: right, FRONT_RIGHT: right, BACK_RIGHT: right, FLOOR: "floor", CEILING: "ceiling"}
+        if wall not in table:
+            raise ValueError(f"不認識的平面牆名 {wall!r}")
+        return table[wall]
+
+    def to_plan(self, point: Vec2) -> Vec2:
+        x, y = point
+        lx, ly = self.room.Lx, self.room.Ly
+        return {"x0": (x, y), "xL": (lx - x, ly - y), "y0": (y, lx - x), "yL": (ly - y, x)}[self.front_wall]
 
 
 @dataclass(frozen=True)
@@ -247,16 +299,32 @@ class PlanWalls:
         return PlanWalls(self.depth_m * factor, self.width_m * factor, side(self.left), side(self.right),
                          (cuts[0], cuts[1], cuts[2], cuts[3]))
 
-    def room_shell(self, height_m: float, limits: PlanLimits, *, speakers: Sequence[Placement] = (),
-                   seats: Sequence[Placement] = ()) -> RoomShell:
+    def inside_distance(self, point: Vec2, limits: PlanLimits) -> float:
+        """平面框裡一點離最近那面牆（整條直線）多遠；在房內為正、在牆外為負。
+
+        房間是凸的，所以「每面牆的直線都在同一側」就等於在房內，最小的那個帶號距離就是離牆最近的距離。
+        """
+        nearest = math.inf
+        for edge in self.edges(limits):
+            (x0, y0), (x1, y1) = edge.start, edge.end
+            length = edge.length_m()
+            # 逆時針走，房內在左手邊：左法線 (−dy, dx)。
+            nearest = min(nearest, ((x1 - x0) * (point[1] - y0) - (y1 - y0) * (point[0] - x0)) / length)
+        return nearest
+
+    def room_shell(self, height_m: float, limits: PlanLimits, *, frame: PlanFrame | None = None,
+                   speakers: Sequence[Placement] = (), seats: Sequence[Placement] = ()) -> RoomShell:
         """直立牆的房間殼：地板、天花各一個凸多邊形，每面牆兩個三角形，法線一律朝房內。
 
         圖層名就是牆名（:data:`WALLS` 加上 ``floor``、``ceiling``），之後貼材料照圖層走。
+        給 ``frame`` 時頂點換成房間座標（外框前後左右要跟這張平面一樣大）；喇叭與座位照呼叫端給的座標原樣放。
         """
         if not math.isfinite(height_m) or height_m <= 0.0:
             raise ValueError(f"房高必須是有限的正公尺數，拿到 {height_m!r}")
+        if frame is not None and frame.depth_width() != (self.depth_m, self.width_m):
+            raise ValueError("平面框的外框跟這張平面的前後長、左右寬不一樣")
         edges = self.edges(limits)
-        corners = [edge.start for edge in edges]
+        corners = [edge.start if frame is None else frame.to_room(edge.start) for edge in edges]
         low: list[Vec3] = [(x, y, 0.0) for x, y in corners]
         high: list[Vec3] = [(x, y, height_m) for x, y in corners]
         triangles: list[LayerTriangle] = []
