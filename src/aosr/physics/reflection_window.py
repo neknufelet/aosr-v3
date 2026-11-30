@@ -170,7 +170,7 @@ def build_reflection_window(
     solved = solver_inputs(inputs)
     if inputs.plan is not None:
         return _plan_window(inputs, frequencies_hz=frequencies_hz, scattering_coefficient=scattering_coefficient,
-                            window_s=window_s, materials_by_wall=materials_by_wall)
+                            window_s=window_s, materials_by_wall=materials_by_wall, contact_rel=contact_rel)
     furniture = furniture_lane_inputs(inputs.furniture,
         (solved.room.Lx, solved.room.Ly, solved.room.Lz), frequencies_hz,
         solved.density_kg_m3 * solved.sound_speed_m_s, contact_rel=contact_rel)
@@ -218,26 +218,29 @@ def build_reflection_window(
 
 
 def _plan_window(inputs: ReportInput, *, frequencies_hz: tuple[float, ...], scattering_coefficient: tuple[float, ...],
-                 window_s: float, materials_by_wall: Mapping[Wall, SurfaceMaterial]) -> ReflectionWindow:
+                 window_s: float, materials_by_wall: Mapping[Wall, SurfaceMaterial],
+                 contact_rel: float | None) -> ReflectionWindow:
     """非長方形房間（#1403）：窗外證明改用凸房間殼的鏡像距離下界（:func:`~aosr.physics.shell_paths.shell_window_paths`），
-    補算列與能量照房間殼的路徑表；還不收家具。"""
+    補算列與能量照房間殼的路徑表；有家具時跟長方體那一路一樣只濾牆面列、coverage 寫 approximate。"""
     from aosr.physics.plan_report_paths import plan_window_rows
 
-    if inputs.furniture is not None:
-        raise ValueError("非長方形房間的反射時間窗還不收家具")
     assert inputs.plan is not None
     solved = solver_inputs(inputs)
+    furniture = furniture_lane_inputs(inputs.furniture,
+        (solved.room.Lx, solved.room.Ly, solved.room.Lz), frequencies_hz,
+        solved.density_kg_m3 * solved.sound_speed_m_s, contact_rel=contact_rel)
     rows, computed, direct_delay, next_delay = plan_window_rows(
         plan=inputs.plan, room_m=solved.room, source=solved.source, receiver=solved.receiver,
         sound_speed_m_s=solved.sound_speed_m_s, density_kg_m3=solved.density_kg_m3,
         materials_by_wall=materials_by_wall, frequencies_hz=frequencies_hz,
         scattering_coefficient=scattering_coefficient, reflection_order_k=inputs.reflection_order_k,
-        source_model=solved.source_model, window_s=window_s)
+        source_model=solved.source_model, window_s=window_s, furniture=furniture)
     return ReflectionWindow(
         scene_fingerprint=scene_fingerprint(inputs), source_model_kind=solved.source_model.kind,
         source_m=inputs.source_m, receiver_m=inputs.receiver_m, report_order_k=inputs.reflection_order_k,
         window_s=window_s, direct_delay_s=direct_delay, computed_order_k=computed,
-        coverage="not_provable" if next_delay is None else "complete",
+        coverage="not_provable" if next_delay is None else "approximate" if furniture is not None else "complete",
+        furniture_ids=None if inputs.furniture is None else tuple(item.furniture_id for item in inputs.furniture),
         validation="validated" if computed <= NUMERICALLY_GUARDED_ORDER_K else "unvalidated",
         next_uncomputed_earliest_relative_s=next_delay, frequencies_hz=frequencies_hz,
         scattering_coefficient=scattering_coefficient,

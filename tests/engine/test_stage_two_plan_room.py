@@ -253,8 +253,9 @@ def test_plan_report_from_the_box_lane_is_refused(capabilities: CapabilityTable,
     """帶平面的輸入配上長方體那一路算的報表（把外框當房間算）就紅，不輸出一份看起來正常的結果（#1403 審查）。"""
     def as_box(solved: report_io.SolverInputs, plan: RoomPlan, sources: Mapping[str, Point],
                receivers: Mapping[str, Point], table: CapabilityTable,
-               fem_energies: Mapping[tuple[str, str], Sequence[float]] | None) -> dict[tuple[str, str], ThreeLaneReport]:
-        return physics_stage._solve_box(solved, solved.room, sources, receivers, table, fem_energies, None)
+               fem_energies: Mapping[tuple[str, str], Sequence[float]] | None,
+               contact_rel: float | None) -> dict[tuple[str, str], ThreeLaneReport]:
+        return physics_stage._solve_box(solved, solved.room, sources, receivers, table, fem_energies, contact_rel)
 
     monkeypatch.setattr(physics_stage, "_solve_plan", as_box)
     with pytest.raises(ValueError, match="平面"):
