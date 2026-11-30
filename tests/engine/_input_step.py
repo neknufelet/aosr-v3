@@ -1,0 +1,31 @@
+"""方案輸入頁分兩步（#1342）：01 房間、03 貼什麼同一頁只露一步；考題要按的格子住在哪一步就先換過去。"""
+from playwright.sync_api import Locator, Page, expect
+
+_STEP_03 = ("#elevation", "#calculate", "#zone-page-open", "#stop", "#zone-to-search", "#walls", "#wall-", "#edit-wall-original",
+            "#zone-numbers", "#run-", "#result-link", "#result-stale", "#next-", "#search-action", "#input-footer", "#current-stop",
+            "#followed-stop", "#other-runs", "#zone-methods-row", "#calculate-action", "#zone-goto-")
+_STEP_01 = ("#room-", "#plan-", "#view-", "#fact-", "#edit-speakers", "#edit-furniture", "#edit-original", "#speaker", "#receivers",
+            "#coordinates", "#advanced", "#furniture", "#shortcut-", "#use-", "#source-model", "#scattering", "#representative",
+            "#cabinet", "#original-", "#placement-", "#input-setup", "#zoom-", "#stand-height", "#to-step-02", "#labels-")
+
+
+# 格子已經在頁上就照它住在哪一段判（#scheme-section 是 01，#wall-section 與頁底 #input-footer 是 03）；還沒畫出來的照名字開頭判。
+_STEP_JS = """sel => { if (!document.body.dataset.step) return 'none'; let node = null;
+  try { node = document.querySelector(sel); } catch { return null; }
+  return !node ? null : node.closest('#wall-section, #input-footer') ? '03' : node.closest('#scheme-section') ? '01' : 'none'; }"""
+
+
+def in_step(page: Page, selector: str, has_text: str | None = None) -> Locator:
+    """格子住在哪一步就先換到那一步（像使用者先按頂列那一格），再回那個格子；不在方案輸入頁、或本來就在那一步就不動。"""
+    step = page.evaluate(_STEP_JS, selector)
+    if step is None:
+        step = "03" if selector.startswith(_STEP_03) else "01" if selector.startswith(_STEP_01) else "none"
+    if step != "none" and page.evaluate("document.body.dataset.step ?? null") not in (None, step):
+        show_step(page, step)
+    return page.locator(selector, has_text=has_text)
+
+
+def show_step(page: Page, step: str) -> None:
+    """按頂列那一格換到方案輸入頁的 01 房間或 03 貼什麼（#1342：同一頁分兩步、只露現在那一步，input_steps.js）。"""
+    page.locator(f'.app-steps a[href="{"/" if step == "01" else "/?step=" + step}"]').click()
+    expect(page.locator("body")).to_have_attribute("data-step", step)

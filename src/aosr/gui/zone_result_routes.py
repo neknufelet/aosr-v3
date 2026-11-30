@@ -68,6 +68,17 @@ class ZoneResultDeps:
     load_result: Callable[[Path, Path], LoadedResult]
 
 
+@dataclass(frozen=True)
+class BaselineDeps:
+    """推原牆基準、找同一份內容的基準計算要用的那幾樣（:class:`ZoneResultDeps` 的前五格）。"""
+
+    data_dir: Path
+    jobs: JobManager
+    capabilities: CapabilityTable
+    directivity: DirectivityDefaults
+    physics_identity: str
+
+
 class ZoneResultView(BaseModel):
     """結果頁分區附表整份；``zoned`` 是假時其餘都是空的、頁面整節不出。"""
 
@@ -94,7 +105,7 @@ class Found:
     rejected: str = ""
 
 
-def _settings(deps: ZoneResultDeps, scheme: Scheme) -> DesignSettings | None:
+def _settings(deps: BaselineDeps | ZoneResultDeps, scheme: Scheme) -> DesignSettings | None:
     """設計設定；沒有這一份回 None；檔在卻讀不出來就拒收（拿不準有沒有指原方案）。"""
     try:
         return read_design(deps.data_dir, scheme.scheme_id)
@@ -103,7 +114,7 @@ def _settings(deps: ZoneResultDeps, scheme: Scheme) -> DesignSettings | None:
         raise BaselineRefused(f"設計設定讀不出來（{first}），拿不準有沒有指原方案；到設計設定重存一次") from exc
 
 
-def _original(deps: ZoneResultDeps, settings: DesignSettings | None, design: Scheme) -> OriginalWalls | None:
+def _original(deps: BaselineDeps | ZoneResultDeps, settings: DesignSettings | None, design: Scheme) -> OriginalWalls | None:
     """設計設定指的原方案；沒指回 None；指了卻讀不到、或過不了檢查就拒收。"""
     if settings is None or settings.original_scheme_id is None:
         return None
@@ -130,9 +141,13 @@ def same_content(state: Mapping[str, object], baseline_id: str) -> bool:
             and run_scheme_id.endswith(SUFFIX + tail))
 
 
-def _latest_run(deps: ZoneResultDeps, scheme_id: str) -> dict[str, object] | None:
-    """計算紀錄裡同一份內容的基準（``same_content``）最新一筆；算中的先走一次查狀態（真的結束才收屍）。"""
-    newest: tuple[float, str] | None = None
+def _latest_run(deps: BaselineDeps | ZoneResultDeps, scheme_id: str) -> dict[str, object] | None:
+    """計算紀錄裡同一份內容的基準（``same_content``）挑一筆給頁面看；算中的先走一次查狀態（真的結束才收屍）。
+
+    從新到舊，先挑還在算或已算完的那一筆：較晚開的那筆失敗了、較早那筆還在算，頁面跟著較早那筆走，算完就拿它比
+    （採用設計時自動開基準也是這樣判，見 :func:`_usable_run_exists`）。一筆都不是才回最新那筆（失敗的也照實給頁面講）。
+    """
+    found: list[tuple[float, str]] = []
     for path in (deps.jobs.data_dir / "runs").glob("*.json"):
         if len(path.stem) != RUN_ID_LENGTH:
             continue
@@ -140,12 +155,15 @@ def _latest_run(deps: ZoneResultDeps, scheme_id: str) -> dict[str, object] | Non
             state = deps.jobs.read_state(path.stem)
         except (OSError, ValueError):
             continue
-        if not same_content(state, scheme_id):
-            continue
-        started = float(str(state.get("started_at", 0)))
-        if newest is None or started > newest[0]:
-            newest = (started, path.stem)
-    return None if newest is None else deps.jobs.get(newest[1])
+        if same_content(state, scheme_id):
+            found.append((float(str(state.get("started_at", 0))), path.stem))
+    found.sort(reverse=True)
+    for _started, run_id in found:
+        if deps.jobs.read_state(run_id).get("status") in ("running", "done"):
+            state = deps.jobs.get(run_id)
+            if state.get("status") in ("running", "done"):
+                return state
+    return None if not found else deps.jobs.get(found[0][1])
 
 
 def _find(deps: ZoneResultDeps, baseline: Baseline) -> Found | None:
@@ -261,6 +279,62 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
     if state != "done" or found is None or found.path is None:
         return view, baseline
     return _compare(deps, view, design_path, found.path), baseline
+
+
+def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: str) -> str | None:
+    """第三階段「拿去算結果頁」開設計那一跑的同時開原牆基準，結果頁一打開就有前後對照，不用再按一次、再等一場。
+
+    兩跑同時算（各自單緒），等的時間跟只算設計那一跑差不多。推不出基準、每一區都跟原牆一樣、或同一份內容的基準已經在算
+    或算好了，就不開（回 None）；那些情況照舊在結果頁看狀態、要重算再按按鈕。
+    """
+    if not is_zoned(scheme):
+        return None
+    try:
+        baseline = derive_baseline(scheme, _original(deps, _settings(deps, scheme), scheme))
+    except BaselineRefused:
+        return None
+    if not baseline.changed:
+        return None
+    with deps.jobs._lock:
+        if _usable_run_exists(deps, baseline):
+            return None
+        fields: dict[str, object] = {"display_label": f"原牆基準（{baseline.scheme.scheme_id}）",
+                                     "zone_baseline_for": design_run_id}
+        started = deps.jobs.start_snapshot(baseline.scheme.model_dump_json(), baseline.scheme.scheme_id,
+                                           job_fields=fields)
+        return str(started["run_id"])
+
+
+def _usable_run_exists(deps: BaselineDeps, baseline: Baseline) -> bool:
+    """同一份內容的基準計算裡，有沒有一筆還在算、或算好而且結果頁拿得來比（讀得出、方案逐欄相同、同一版物理）。
+
+    看全部同內容的紀錄，不只最新一筆：較晚開的那筆失敗了，較早那筆還在算或已算好也算數。紀錄壞了（讀不出、缺欄位）
+    就當沒有那一筆。
+    """
+    for path in (deps.jobs.data_dir / "runs").glob("*.json"):
+        if len(path.stem) != RUN_ID_LENGTH:
+            continue
+        try:
+            state = deps.jobs.read_state(path.stem)
+            if not same_content(state, baseline.scheme.scheme_id):
+                continue
+            state = deps.jobs.get(path.stem)
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            continue
+        if state.get("status") == "running":
+            return True
+        if state.get("status") == "done" and _usable_result(deps, path.stem, baseline):
+            return True
+    return False
+
+
+def _usable_result(deps: BaselineDeps, run_id: str, baseline: Baseline) -> bool:
+    try:
+        result = SchemeResult.model_validate_json((deps.data_dir / "results" / f"{run_id}.json").read_bytes())
+    except (ValueError, OSError):
+        return False
+    return (result.physics_identity == deps.physics_identity
+            and result.scheme.model_copy(update={"scheme_id": baseline.scheme.scheme_id}) == baseline.scheme)
 
 
 def lock_refusal(view: ZoneResultView, latest: dict[str, object] | None) -> dict[str, object] | None:

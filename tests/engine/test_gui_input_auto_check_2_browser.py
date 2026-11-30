@@ -18,6 +18,7 @@ from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser 
 from tests.engine.test_gui_input_auto_check_browser import (
     ROOM, _ceiling_cap, _commit, _hold, _let_go, _opened, _quiet_but_refused, _red_ceiling, _room, _seen)
 from tests.engine.test_scheme_pipeline import _run_control
+from tests.engine._input_step import in_step
 
 FOCUSED = "name => document.activeElement?.id === name"
 
@@ -49,22 +50,24 @@ def test_calculate_with_a_plan_problem_sends_nothing_and_stops_at_the_problem(tm
         _commit(page, "#speaker-left-x", "20")
         expect(page.locator("#check-state")).to_have_text(re.compile(r"^檢查沒過：平面圖 \d+ 條問題$"))
         _bottom(page)
-        expect(page.locator("#plan-xy")).not_to_be_in_viewport()
+        expect(in_step(page, "#plan-xy")).not_to_be_in_viewport()
         sent = _sent(page)
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
         # 先等按的那一下整個收尾（鎖放開），再看有沒有送出東西：沒送是這一題頭一件要考的。
         page.wait_for_function("!inputBusy && document.getElementById('check-state').dataset.kind !== 'pending'")
         assert sent == []
         page.wait_for_function(FOCUSED, arg="check-plan")
-        expect(page.locator("#plan-xy")).to_be_in_viewport()
+        expect(in_step(page, "#plan-xy")).to_be_in_viewport()
         expect(page.locator("#check-plan")).to_have_attribute("aria-label", re.compile("座標超出房間"))
         _quiet_but_refused(watched)
 
 
 # 那一塊整個在頂條底下、頁底那條上面（兩條都黏在視窗上）。
-PLACES = """selector => [document.querySelector(selector).getBoundingClientRect(),
-  document.getElementById("input-bars").getBoundingClientRect(), document.getElementById("input-footer").getBoundingClientRect()]
-  .map(box => [Math.round(box.top), Math.round(box.bottom)])"""
+# 01 房間那一步頁底那條藏著（#1342）：算到視窗底。
+PLACES = """selector => { const footer = document.getElementById("input-footer");
+  return [document.querySelector(selector).getBoundingClientRect(), document.getElementById("input-bars").getBoundingClientRect(),
+    footer.getClientRects().length ? footer.getBoundingClientRect() : {top: innerHeight, bottom: innerHeight}]
+  .map(box => [Math.round(box.top), Math.round(box.bottom)]); }"""
 
 
 def _clear_of_bars(page: Page, selector: str) -> None:
@@ -92,7 +95,7 @@ def test_a_jump_from_the_top_bar_lands_below_the_top_bar_even_when_the_message_l
         _clear_of_bars(page, "#scheme-section h2")
         page.evaluate("window.scrollTo(0, 0)")
         page.locator("#check-limits").click()
-        expect(page.locator("#elevation-wall-ceiling")).to_have_attribute("aria-pressed", "true")
+        expect(in_step(page, "#elevation-wall-ceiling")).to_have_attribute("aria-pressed", "true")
         _clear_of_bars(page, "#elevation [data-zone-id=u1v1]")
         _quiet_but_refused(watched)
 
@@ -115,21 +118,21 @@ def test_search_with_limits_over_sends_nothing_and_stops_at_the_red_zone(tmp_pat
         page.set_viewport_size({"width": 1440, "height": 900})
         _opened(page)
         expect(page.locator("#check-state")).to_have_text("檢查通過")
-        expect(page.locator("#zone-to-search")).to_be_enabled()
+        expect(in_step(page, "#zone-to-search")).to_be_enabled()
         held = _hold(page, "**/api/zone-limits")
         _ceiling_cap(page, "20", wait=False)
         _seen(page, held, "限制檢查")
         expect(page.locator("#check-state")).to_have_text("檢查中…")
         page.evaluate("window.scrollTo(0, 0)")
         sent = _sent(page)
-        page.locator("#zone-to-search").click()
+        in_step(page, "#zone-to-search").click()
         _let_go(page, "**/api/zone-limits", held)
         page.wait_for_function(FOCUSED, arg="check-limits")
         red = cast(int, page.evaluate("zoneLimits.red"))
         expect(page.locator("#check-limits")).to_have_text(f"{red} 條超過限制")
-        expect(page.locator("#elevation-wall-ceiling")).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#elevation [data-zone-id=u1v1]")).to_be_in_viewport()
-        expect(page.locator("#zone-to-search-note")).to_contain_text("超過限制")
+        expect(in_step(page, "#elevation-wall-ceiling")).to_have_attribute("aria-pressed", "true")
+        expect(in_step(page, "#elevation [data-zone-id=u1v1]")).to_be_in_viewport()
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("超過限制")
         assert sent == [] and page.url.startswith(base) and "/gradient" not in page.url
         _assert_quiet(watched)
 
@@ -145,18 +148,18 @@ def test_calculate_is_not_held_back_by_limits_and_search_is_held_back_by_a_plan_
         expect(page.locator("#check-state")).to_have_text(re.compile("平面圖"))
         _bottom(page)
         sent = _sent(page)
-        page.locator("#zone-to-search").click()
+        in_step(page, "#zone-to-search").click()
         page.wait_for_function(FOCUSED, arg="check-plan")
-        expect(page.locator("#plan-xy")).to_be_in_viewport()
+        expect(in_step(page, "#plan-xy")).to_be_in_viewport()
         assert sent == [] and "/gradient" not in page.url
         _commit(page, "#speaker-left-x", "1.2")
         _red_ceiling(page)
-        expect(page.locator("#zone-to-search")).to_be_disabled()
+        expect(in_step(page, "#zone-to-search")).to_be_disabled()
         # 開算請求送到就算數（不真的算）：考卷自己回 409，頁面照講。
         page.route("**/api/runs", lambda route: route.fulfill(status=409, content_type="application/json",
                    body=json.dumps({"error": "考卷不開算"})) if route.request.method == "POST" else route.continue_())
         sent = _sent(page)
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
         expect(page.locator("#messages")).to_have_text("考卷不開算")
         assert [line.split(" ")[0] for line in sent] == ["PUT", "POST"], sent
         assert page.evaluate("document.activeElement?.id") != "check-limits"
@@ -176,7 +179,7 @@ def test_a_locked_scheme_still_says_the_check_beside_its_state(tmp_path: Path, b
         expect(page.locator("#check-state")).to_have_text("檢查通過")
         _commit(page, "#speaker-left-x", "20")
         expect(page.locator("#check-state")).to_have_text(re.compile(r"^檢查沒過：平面圖 \d+ 條問題$"))
-        expect(page.locator("#calculate")).to_be_disabled()
+        expect(in_step(page, "#calculate")).to_be_disabled()
         _quiet_but_refused(watched)
 
 
@@ -204,7 +207,7 @@ def test_the_whole_page_with_the_check_in_the_top_bar_fits_in_two_screens(tmp_pa
         page.goto(base, wait_until="networkidle")
         page.wait_for_function("document.body.dataset.inputReady === 'true' && openedId === 'zone-naming-sample' && !inputBusy")
         page.wait_for_load_state("networkidle")
-        expect(page.locator("#elevation-wall-yL")).to_have_attribute("aria-pressed", "true")
+        expect(in_step(page, "#elevation-wall-yL")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#check-state")).not_to_have_text("檢查中…")
         assert page.evaluate("[...document.querySelectorAll('details')].filter(node => node.open).length") == 0
         height = cast(int, page.evaluate("document.documentElement.scrollHeight"))

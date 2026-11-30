@@ -76,7 +76,9 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
   const boxWidth = Math.max(spanU + 80, boxHeight * 1.4);
   svg.setAttribute("viewBox", `0 0 ${boxWidth} ${boxHeight}`);
   // 字、點、外框跟著畫框寬度換算（畫框 600 寬時字 16）：格子一樣寬，每張圖的字與點就一樣大。
-  const unit = boxWidth / 600;
+  // 圖在畫面上畫得比 600 大時（#1342 01 房間圖佔大半頁）字不跟著放大，照樣 16 像素。
+  const box = svg.getBoundingClientRect(), shown = Math.min(box.width / boxWidth, box.height / boxHeight);
+  const unit = shown > 0 ? Math.min(boxWidth / 600, 1 / shown) : boxWidth / 600;
   const left = (boxWidth - spanU) / 2;
   const x = (u) => left + (u - frame.u[0]) * scale;
   const y = (v) => boxHeight - 40 - (v - frame.v[0]) * scale;

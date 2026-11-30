@@ -17,6 +17,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _open_scheme, _write
+from tests.engine._input_step import in_step
 
 LY, LZ = ROOM_109["Ly"], ROOM_109["Lz"]
 
@@ -45,13 +46,13 @@ def _release(held: list[Route]) -> None:
 
 def _cut_and_clear(page: Page) -> None:
     """前牆畫一個框、存檔，再清掉這一面的切法：復原出現。"""
-    page.locator("#elevation-wall-x0").click()
+    in_step(page, "#elevation-wall-x0").click()
     _drag(page, LY, LZ, (0.3, 0.3), (1.3, 1.3))
     page.locator("#save").click()
     _settled(page)
     _cut_by(page, "#elevation-clear")
     _settled(page)
-    expect(page.locator("#elevation-undo-clear")).to_have_count(1)
+    expect(in_step(page, "#elevation-undo-clear")).to_have_count(1)
 
 
 def test_saving_after_a_clear_takes_the_undo_away(tmp_path: Path, browser: Browser) -> None:
@@ -64,8 +65,8 @@ def test_saving_after_a_clear_takes_the_undo_away(tmp_path: Path, browser: Brows
         page.locator("#save").click()
         _settled(page)
         expect(page.locator("#messages")).to_have_class("ok")
-        expect(page.locator("#elevation-undo-clear")).to_have_count(0)
-        expect(page.locator("#elevation-clear")).to_have_count(1)
+        expect(in_step(page, "#elevation-undo-clear")).to_have_count(0)
+        expect(in_step(page, "#elevation-clear")).to_have_count(1)
         _assert_quiet(watched)
 
 
@@ -80,8 +81,8 @@ def test_saving_as_a_new_name_after_a_clear_takes_the_undo_away(tmp_path: Path, 
         page.locator("#save-as-id").fill("room109-new")
         page.locator("#save-as").click()
         page.wait_for_function("openedId === 'room109-new' && !inputBusy")
-        expect(page.locator("#elevation-undo-clear")).to_have_count(0)
-        expect(page.locator("#elevation-clear")).to_have_count(1)
+        expect(in_step(page, "#elevation-undo-clear")).to_have_count(0)
+        expect(in_step(page, "#elevation-clear")).to_have_count(1)
         _assert_quiet(watched)
 
 
@@ -93,7 +94,7 @@ def test_an_edit_made_while_the_plan_check_is_on_its_way_takes_the_undo_away(tmp
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.3, 0.3), (1.3, 1.3))
         _settled(page)
         page.route("**/api/plan", lambda route: held.append(route))
@@ -106,8 +107,8 @@ def test_an_edit_made_while_the_plan_check_is_on_its_way_takes_the_undo_away(tmp
         page.unroute("**/api/plan")
         _settled(page)
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
-        expect(page.locator("#elevation-undo-clear")).to_have_count(0)
-        expect(page.locator("#elevation-clear")).to_have_count(1)
+        expect(in_step(page, "#elevation-undo-clear")).to_have_count(0)
+        expect(in_step(page, "#elevation-clear")).to_have_count(1)
         _assert_quiet(watched)
 
 
@@ -119,21 +120,21 @@ def test_switching_walls_while_the_plan_check_is_on_its_way_keeps_the_slot_of_th
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.3, 0.3), (1.3, 1.3))
         _settled(page)
         page.route("**/api/plan", lambda route: held.append(route))
         _cut_by(page, "#elevation-clear")
         _until_held(page, held)
-        page.locator("#elevation-wall-xL").click()
-        expect(page.locator("#elevation-wall-xL")).to_have_attribute("aria-pressed", "true")
+        in_step(page, "#elevation-wall-xL").click()
+        expect(in_step(page, "#elevation-wall-xL")).to_have_attribute("aria-pressed", "true")
         _release(held)
         page.unroute("**/api/plan")
         _settled(page)
-        expect(page.locator("#elevation-undo-clear")).to_have_count(0)
-        expect(page.locator("#elevation-clear")).to_have_count(1)
-        page.locator("#elevation-wall-x0").click()
-        expect(page.locator("#elevation-undo-clear")).to_have_count(1)
+        expect(in_step(page, "#elevation-undo-clear")).to_have_count(0)
+        expect(in_step(page, "#elevation-clear")).to_have_count(1)
+        in_step(page, "#elevation-wall-x0").click()
+        expect(in_step(page, "#elevation-undo-clear")).to_have_count(1)
         _assert_quiet(watched)
 
 
@@ -146,16 +147,20 @@ def test_saving_with_the_room_height_blanked_after_a_clear_draws_no_clear_button
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.3, 0.3), (1.3, 1.3))
         _settled(page)
         _cut_by(page, "#elevation-clear")
         _settled(page)
-        expect(page.locator("#elevation-undo-clear")).to_have_count(1)
-        page.locator("#room-Lz").click()
+        expect(in_step(page, "#elevation-undo-clear")).to_have_count(1)
+        in_step(page, "#room-Lz").click()
         page.keyboard.press("Control+A")
         page.keyboard.press("Backspace")
-        expect(page.locator("#elevation-clear-slot button")).to_have_count(0)
+        # 房高住在 01 房間、立面圖住在 03（#1342）：先離開那一格（自動檢查照樣回 422），再換到 03 看那一格。
+        with page.expect_response("**/api/plan"):
+            page.keyboard.press("Tab")
+        _settled(page)
+        expect(in_step(page, "#elevation-clear-slot button")).to_have_count(0)
         before = (tmp_path / "schemes" / "room109.json").read_bytes()
         refused: list[str] = []
         saved: list[str] = []
@@ -166,8 +171,8 @@ def test_saving_with_the_room_height_blanked_after_a_clear_draws_no_clear_button
         expect(page.locator("#messages")).to_have_class("notice")
         expect(page.locator("#messages")).to_contain_text("高 Lz（公尺）：空著沒填")
         assert (tmp_path / "schemes" / "room109.json").read_bytes() == before
-        expect(page.locator("#elevation-clear-slot button")).to_have_count(0)
-        expect(page.locator("#elevation-size")).to_have_text("先把房間的長、寬、高都填好正數，才畫得出這一面。")
+        expect(in_step(page, "#elevation-clear-slot button")).to_have_count(0)
+        expect(in_step(page, "#elevation-size")).to_have_text("先把房間的長、寬、高都填好正數，才畫得出這一面。")
         # 擋下來的是存之前那一次圖面檢查：伺服器回 422（瀏覽器主控台照例記一行「Failed to load resource」），只認這一個、別的錯照樣算紅；
         # 存檔請求一次都沒送。
         assert len(refused) == 1 and refused[0].startswith("POST ") and refused[0].endswith("/api/plan"), refused
@@ -176,4 +181,4 @@ def test_saving_with_the_room_height_blanked_after_a_clear_draws_no_clear_button
         # 清空高度那一下就是一個改動（markStale → refreshClearUndo 先把復原收掉），存檔輪到 forgetClearUndo 時已經沒東西可收。
         # 那一行是保險：留著不畫的判法跟 refreshClearUndo 一樣，這一題守的是畫面上真的走得到的那一路。
         assert watched.page_errors == []
-        assert watched.console_errors == ["Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"]
+        assert watched.console_errors == ["Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"] * 2

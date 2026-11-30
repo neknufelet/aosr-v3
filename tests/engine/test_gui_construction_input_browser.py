@@ -9,6 +9,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._input_page_steps import open_example_scheme
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_input_setup_browser import _filled, _save_readback
+from tests.engine._input_step import in_step
 
 
 @pytest.mark.parametrize("width", (1400, 390))
@@ -38,7 +39,7 @@ def test_select_edit_save_reload_and_reverse_lookup(tmp_path: Path, browser: Bro
         assert "surface_zones_by_wall" not in fixed_scene
         assert cast(dict[str, object], fixed_scene["impedance_pa_s_per_m_by_wall"])["floor"] == 1646.4
         for code in ("assembly", "constant_impedance", "komatsu", "rigid", "thickness_m"):
-            assert code not in page.locator("#walls").inner_text()
+            assert code not in in_step(page, "#walls").inner_text()
         assert watched.page_errors == []
 
 

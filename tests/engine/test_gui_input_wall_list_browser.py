@@ -26,6 +26,7 @@ from tests.engine._zone_symmetry_room import NAME as REFERENCE_ROOM
 from tests.engine.test_gui_vpr_reference import HIT
 from tests.engine.test_gui_vpr_reference_browser import LISTED, _prepare
 from tests.engine.test_gui_zone_elevation_browser import _drag, _open_scheme, _write, _zones
+from tests.engine._input_step import in_step
 
 Doc = dict[str, object]
 WOOL = ["glass_wool_48k", "none"]
@@ -84,10 +85,10 @@ def test_the_list_names_the_same_pairs_as_the_zone_page(tmp_path: Path, browser:
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         said: dict[str, dict[str, str]] = {}
         for wall in ("x0", "y0"):
-            page.locator(f"#elevation-wall-{wall}").click()
-            expect(page.locator(f"#elevation-wall-{wall}")).to_have_attribute("aria-pressed", "true")
+            in_step(page, f"#elevation-wall-{wall}").click()
+            expect(in_step(page, f"#elevation-wall-{wall}")).to_have_attribute("aria-pressed", "true")
             said[wall] = _list_sentences(page, wall)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         checked = 0
@@ -121,8 +122,8 @@ def test_the_list_does_not_say_no_cap_while_the_limits_are_unknown(tmp_path: Pat
         page = watched.page
         page.route("**/api/zone-limits", lambda route: held.append(route))
         _open_scheme(page, "room109", checks_held=True)
-        page.locator("#elevation-wall-x0").click()
-        what = page.locator("#wall-zone-what-x0-z1")
+        in_step(page, "#elevation-wall-x0").click()
+        what = in_step(page, "#wall-zone-what-x0-z1")
         expect(what).to_contain_text("總厚度上限還在核對")
         expect(what).not_to_contain_text("沒給上限")
         assert held
@@ -145,9 +146,9 @@ def test_the_list_counts_choices_the_same_way_as_the_zone_page(tmp_path: Path, b
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, REFERENCE_ROOM)
-        page.locator("#elevation-wall-x0").click()
-        listed = page.locator("#wall-zone-what-x0-a").inner_text()
-        page.locator("#zone-goto-x0-a").click()
+        in_step(page, "#elevation-wall-x0").click()
+        listed = in_step(page, "#wall-zone-what-x0-a").inner_text()
+        in_step(page, "#zone-goto-x0-a").click()
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/a")
         page.locator("#zone-panel-candidate-info > summary").click()
         panel = page.locator("#zone-panel-search-from").inner_text()
@@ -169,8 +170,8 @@ def test_a_list_of_only_what_the_program_never_picks_has_no_stray_separator(tmp_
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, REFERENCE_ROOM)
-        page.locator("#elevation-wall-x0").click()
-        listed = page.locator("#wall-zone-what-x0-a").inner_text()
+        in_step(page, "#elevation-wall-x0").click()
+        listed = in_step(page, "#wall-zone-what-x0-a").inner_text()
         hit = cast(str, page.evaluate("id => choiceName(id)", HIT))
         assert f"從 0 種裡挑（{hit}程式不會挑）" in listed, listed
         assert "（；" not in listed, listed
@@ -185,14 +186,14 @@ def test_the_clear_slot_and_the_list_are_locked_while_the_room_is_resizing(tmp_p
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, ROOM_109["Ly"], ROOM_109["Lz"], (0.3, 0.3), (1.3, 1.3))
         _settled(page)
         failed: list[str] = []
         page.on("response", lambda response: failed.append(f"{response.status} {response.url}") if response.status >= 400 else None)
         page.route("**/api/zone-resize", lambda route: held.append(route))
-        page.locator("#room-Lz").fill("3.4")
-        page.locator("#room-Lz").press("Tab")
+        in_step(page, "#room-Lz").fill("3.4")
+        in_step(page, "#room-Lz").press("Tab")
         locked = "id => Boolean(document.getElementById(id).closest('[inert]'))"
         page.wait_for_function(f"({locked})('elevation')")
         assert held
@@ -214,21 +215,21 @@ def test_a_wall_tab_click_while_a_rename_waits_lands_on_that_wall_and_keeps_the_
     with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        expect(page.locator("#wall-editor-x0")).to_contain_text("前牆材料")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("前牆材料")
         reveal(page, "#wall-floor")
         held = _late_rename(page)
-        floor = page.locator("#wall-floor")
+        floor = in_step(page, "#wall-floor")
         floor.focus()
         floor.select_text()
         _arrive(page, held)
         page.keyboard.press("Delete")
         page.keyboard.insert_text("2000")
         assert floor.input_value() == "2000"
-        page.locator("#elevation-wall-x0").click()
-        expect(page.locator("#elevation-wall-x0")).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#elevation-wall-floor")).to_have_attribute("aria-pressed", "false")
-        expect(page.locator("#elevation-wall-x0")).to_contain_text("x 起點牆")
-        expect(page.locator("#wall-editor-x0")).to_contain_text("x 起點牆材料")
+        in_step(page, "#elevation-wall-x0").click()
+        expect(in_step(page, "#elevation-wall-x0")).to_have_attribute("aria-pressed", "true")
+        expect(in_step(page, "#elevation-wall-floor")).to_have_attribute("aria-pressed", "false")
+        expect(in_step(page, "#elevation-wall-x0")).to_contain_text("x 起點牆")
+        expect(in_step(page, "#wall-editor-x0")).to_contain_text("x 起點牆材料")
         assert floor.input_value() == "2000"
         assert all("422" in text for text in watched.console_errors), watched.console_errors
         assert watched.page_errors == []
@@ -242,14 +243,14 @@ def test_blanking_the_room_size_keeps_only_an_open_wall_editor_line_so_it_can_be
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         lines = {"wall-original-editor": "#elevation-original-line"}
         for button, area in (("edit-wall-original", "wall-original-editor"),):
             open_fact_editor(page, button)
             expect(page.locator(f"#{area}")).to_be_visible()
-            page.locator("#room-Lx").fill("")
-            page.locator("#room-Lx").press("Tab")
-            expect(page.locator("#elevation-size")).to_have_text("先把房間的長、寬、高都填好正數，才畫得出這一面。")
+            in_step(page, "#room-Lx").fill("")
+            in_step(page, "#room-Lx").press("Tab")
+            expect(in_step(page, "#elevation-size")).to_have_text("先把房間的長、寬、高都填好正數，才畫得出這一面。")
             expect(page.locator(lines[area])).to_be_visible()
             expect(page.locator(f"#{button}")).to_be_visible()
             expect(page.locator(f"#{button}")).to_have_attribute("aria-expanded", "true")
@@ -258,10 +259,10 @@ def test_blanking_the_room_size_keeps_only_an_open_wall_editor_line_so_it_can_be
             expect(page.locator(f"#{area}")).to_be_hidden()
             expect(page.locator(f"#{button}")).to_have_attribute("aria-expanded", "false")
             expect(page.locator(lines[area])).to_be_hidden()
-            page.locator("#room-Lx").fill(str(ROOM_109["Lx"]))
-            page.locator("#room-Lx").press("Tab")
+            in_step(page, "#room-Lx").fill(str(ROOM_109["Lx"]))
+            in_step(page, "#room-Lx").press("Tab")
             _settled(page)
-            expect(page.locator("#elevation-original-line")).to_be_visible()
+            expect(in_step(page, "#elevation-original-line")).to_be_visible()
             expect(page.locator(f"#{area}")).to_be_hidden()
         _assert_quiet_but_plan_refused(watched)
 
@@ -299,21 +300,21 @@ def test_the_input_page_has_no_control_that_changes_a_zone_and_every_zone_has_it
             assert all(ALLOWED_SECTION_CONTROLS.match(name) for name in controls), controls
 
         # 開頁就選好前牆（#1265 單元 5c）：開頁跟「選前牆」是同一個時候，六面牆面表單各兩格（收在「換原本的牆」裡）。
-        expect(page.locator("#elevation-wall-x0")).to_have_attribute("aria-pressed", "true")
+        expect(in_step(page, "#elevation-wall-x0")).to_have_attribute("aria-pressed", "true")
         check(12)
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         check(12)  # 再點一次前牆：不變
-        expect(page.locator("#elevation-list-zones .zone-item")).to_have_count(1)
-        expect(page.locator("#zone-goto-x0-whole_wall")).to_have_text("改這一區 ▸")
+        expect(in_step(page, "#elevation-list-zones .zone-item")).to_have_count(1)
+        expect(in_step(page, "#zone-goto-x0-whole_wall")).to_have_text("改這一區 ▸")
         _drag(page, ROOM_109["Ly"], ROOM_109["Lz"], (0.3, 0.3), (1.3, 1.3))
         _settled(page)
         check(14)  # 前牆分區了：牆面表單少前牆那兩格；加選取框四格
         keys = [str(zone["id"]) for zone in _zones(page, "x0")]
         assert len(keys) > 1, keys
-        expect(page.locator("#elevation-list-zones .zone-item")).to_have_count(len(keys))
-        expect(page.locator("#elevation-list-zones [id^=zone-goto-x0-]")).to_have_count(len(keys))
+        expect(in_step(page, "#elevation-list-zones .zone-item")).to_have_count(len(keys))
+        expect(in_step(page, "#elevation-list-zones [id^=zone-goto-x0-]")).to_have_count(len(keys))
         for key in keys:
-            expect(page.locator(f"#wall-zone-x0-{key} #zone-goto-x0-{key}")).to_have_text("改這一區 ▸")
+            expect(in_step(page, f"#wall-zone-x0-{key} #zone-goto-x0-{key}")).to_have_text("改這一區 ▸")
         _assert_quiet(watched)
 
 
@@ -341,9 +342,9 @@ def test_a_whole_wall_verdict_sits_above_the_list_under_the_summary_with_its_old
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _settled(page)
-        notes = page.locator("#elevation-list-notes")
+        notes = in_step(page, "#elevation-list-notes")
         summary = notes.locator("#zone-limits-summary")
         limits_all_clear(page)
         expect(page.locator("[id^=limit-wall-]")).to_have_count(0)
@@ -360,14 +361,14 @@ def test_a_whole_wall_verdict_sits_above_the_list_under_the_summary_with_its_old
         assert order[:2] == ["zone-limits-summary", "limit-wall-x0-0"], order
         assert notes.inner_text().count(GAP_TEXT) == 2  # 前牆一次（底下那一行）、左牆一次（總結裡）
         # 換到左牆：底下換成左牆那一行，總結改抄前牆那一句。
-        page.locator("#elevation-wall-y0").click()
+        in_step(page, "#elevation-wall-y0").click()
         _settled(page)
         expect(notes.locator("#limit-wall-y0-0")).to_have_text(GAP_TEXT)
         expect(page.locator("#limit-wall-x0-0")).to_have_count(0)
         expect(summary).to_have_text(f"{head}前牆：{GAP_TEXT}；左牆整面的 1 條寫在下面")
         assert notes.inner_text().count(GAP_TEXT) == 2
         # 換到沒問題的後牆：底下沒有整面那幾行，總結兩句都寫（總結講整份方案）。
-        page.locator("#elevation-wall-xL").click()
+        in_step(page, "#elevation-wall-xL").click()
         _settled(page)
         expect(page.locator("[id^=limit-wall-]")).to_have_count(0)
         expect(summary).to_have_text(f"{head}前牆：{GAP_TEXT}；左牆：{GAP_TEXT}")

@@ -353,7 +353,8 @@ def test_invalid_direct_delete_ids(tmp_path: Path, identity: str, legacy: bool) 
     assert _tree(tmp_path) == before
 
 
-@pytest.mark.parametrize("parent_name", ["archive", "archive/results", "archive/runs", "archive/packages", "archive/deleting"])
+@pytest.mark.parametrize("parent_name", ["archive", "archive/results", "archive/runs", "archive/views", "archive/packages",
+                                         "archive/deleting"])
 @pytest.mark.parametrize("legacy", [False, True])
 def test_archive_parent_links_reject_both_deletes(
         tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], parent_name: str, legacy: bool) -> None:
@@ -362,6 +363,7 @@ def test_archive_parent_links_reject_both_deletes(
         run_id = "b" * 32
         _bundle(tmp_path / "archive", pair[1], run_id)
         (tmp_path / "archive/deleting").mkdir()
+        (tmp_path / "archive/views").mkdir(exist_ok=True)
         origin, target = tmp_path / parent_name, tmp_path / "own-parent-target"
         origin.rename(target)
         origin.symlink_to(target, target_is_directory=True)

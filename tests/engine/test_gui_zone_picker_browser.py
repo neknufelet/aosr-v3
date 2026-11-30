@@ -24,6 +24,7 @@ from tests.engine.test_gui_zone_overview_browser import SAMPLE, WOOLS
 from tests.engine.test_gui_zone_overview_tasks_browser import (
     _ALLOWED, _SELECTED, _apply, _click_zone, _expect_value, _open_overview, _prepare, _send_to_search, _settled, _stored,
 )
+from tests.engine._input_step import in_step
 
 
 def test_picker_lists_only_selected_candidates_and_filters_both_groups(tmp_path: Path, browser: Browser) -> None:
@@ -656,8 +657,8 @@ def test_disabled_apply_uses_the_main_button_colours(tmp_path: Path, browser: Br
         apply = page.locator("#zone-panel-apply")
         expect(apply).to_be_disabled()
         # 深底（#1360）：停用的主要鈕是實心的細線色底（--line）配次要字色（--soft），不靠半透明變淡。
-        expect(apply).to_have_css("background-color", "rgb(54, 59, 64)")
-        expect(apply).to_have_css("color", "rgb(160, 167, 173)")
+        expect(apply).to_have_css("background-color", "rgb(77, 80, 86)")  # 色票 --line（#1342 深灰）
+        expect(apply).to_have_css("color", "rgb(196, 199, 203)")  # 色票 --soft
 
 
 def test_picker_partial_candidate_is_added_only_to_the_remaining_zone(tmp_path: Path, browser: Browser) -> None:
@@ -775,9 +776,9 @@ def test_table_links_select_one_zone_and_discard_another_zones_list_draft(tmp_pa
         row_options(page, "glass_wool_48k")
         page.locator("#zone-panel-remove-glass_wool_48k").click()
         page.locator("#zone-page-close").click()
-        page.locator("#elevation-wall-xL").click()
+        in_step(page, "#elevation-wall-xL").click()
         # #1265 單元 3 起「改這一區 ▸」整顆搬到第 2 段右欄清單（派工單細節裁決 8），舊做法表裡不再有：一區一列改看清單。
-        rows = page.locator("#elevation-list-zones .zone-item")
+        rows = in_step(page, "#elevation-list-zones .zone-item")
         assert rows.count() == 8
         expect(page.locator("#zone-table-fold")).to_have_count(0)  # 舊做法表整張拆了（#1265 單元 3 之二第二趟）
         for row in rows.all():
@@ -788,6 +789,7 @@ def test_table_links_select_one_zone_and_discard_another_zones_list_draft(tmp_pa
             expect(button).to_have_id(f"zone-goto-xL-{key}")
         third = rows.nth(2)
         key = str(third.get_attribute("id")).removeprefix("wall-zone-xL-")
+        page.set_viewport_size({"width": cast(int, page.evaluate("innerWidth")), "height": 420})  # 03 那一步比較短（#1342）：視窗矮一點才捲得動
         third.locator(f"#zone-goto-xL-{key}").scroll_into_view_if_needed()
         where = page.evaluate("window.scrollY")
         assert where > 0
@@ -820,11 +822,11 @@ def test_saved_zone_depths_read_back_on_the_input_page_with_no_table_to_edit(tmp
         page = watched.page
         _open_overview(page)
         page.locator("#zone-page-close").click()
-        page.locator("#elevation-wall-yL").click()
+        in_step(page, "#elevation-wall-yL").click()
         expect(page.locator("#zone-table-fold")).to_have_count(0)
         expect(page.locator("#depth-limits")).to_have_count(0)
         page.wait_for_function("zoneLimitsGeneration > 0 && zoneLimitsShown === zoneLimitsGeneration && zoneLimitsReceived === zoneLimitsGeneration")
-        expect(page.locator("#wall-zone-what-yL-z3")).to_contain_text("總厚度最多 12 公分（這一塊）")
+        expect(in_step(page, "#wall-zone-what-yL-z3")).to_contain_text("總厚度最多 12 公分（這一塊）")
 
 
 def test_only_fixed_card_points_to_the_editor_while_selected(tmp_path: Path, browser: Browser) -> None:

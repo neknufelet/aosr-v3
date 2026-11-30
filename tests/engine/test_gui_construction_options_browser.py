@@ -11,6 +11,7 @@ from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_construction_options import P1, first_layer
 from tests.engine.test_gui_input_setup_browser import _filled
 from tests.engine.test_gui_measured_input_browser import start_draft, apply_draft
+from tests.engine._input_step import in_step
 
 S2 = "slotted_wood_typ9_absorber40_gap98"
 
@@ -73,7 +74,7 @@ def test_p1_selects_clear_optional_save_reload_preview(tmp_path: Path, browser: 
         expect(page.locator("#layer-floor-0-hole_pattern")).to_have_value("staggered_60")
         expect(page.locator("#open-area-floor-0")).to_have_text("算出的開孔率約 17.91%")
         for code in ("perforated", "density_table", "staggered_60", "komatsu", "rigid"):
-            assert code not in page.locator("#walls").inner_text()
+            assert code not in in_step(page, "#walls").inner_text()
         take_shots(page, tmp_path, f"p1-{width}")
         assert watched.page_errors == [] and watched.console_errors == []
 

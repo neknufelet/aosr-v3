@@ -8,6 +8,8 @@ from aosr.reporting.display import (
     listening_point_label as listening_point_label, speaker_label as speaker_label,
 )
 from aosr.search.labels import SPEAKER_SETUP as SPEAKER_SETUP
+# 各類結果主表的旗標白話：字住警語登記表（src/aosr/gui/caveats.py），這裡只是轉手給原本的使用者。
+from aosr.gui.caveats import FLAG_TEXTS as FLAG_TEXTS
 # 聲源模型：跟輸入頁下拉選單的字一樣。
 SOURCE_MODELS = {"product_default": "產品預設指向", "omnidirectional": "全向"}
 # 低頻取樣軸。
@@ -48,19 +50,3 @@ def label_tables() -> dict[str, dict[str, str]]:
             "furniture_materials": dict(FURNITURE_MATERIALS),
             "furniture_fields": {key: f"{name}（{unit}）" if unit else name
                                  for key, (name, unit) in FURNITURE_FIELDS.items()}}
-
-
-
-# 各類結果主表的旗標白話；每一句照設旗標的那段程式寫，不多說。表上沒有的退回 LABELS 的短名。
-FLAG_TEXTS = {
-    "unvalidated": "有一部分計算尚未驗證",
-    "baseline_settings": "用的線是暫定的，尚未正式校準",
-    "analytic_directivity_unvalidated": "喇叭指向性用解析近似，尚未獨立驗證",
-    "feature_narrower_than_axis": "有峰谷比頻率取樣點的間距還窄",
-    "feature_boundary_incomplete": "有峰谷找不到完整邊緣，寬度量不到",
-    "feature_too_narrow": "有峰谷窄於設定的最小寬度",
-    "data_coverage_short": "資料的頻率範圍不夠寬或中間有缺口",
-    "window_only_delay_screen": "反射只看直達音後的時間窗",
-    "geometry_material_conservative_screen": "反射用幾何與材料做保守篩選",
-    "no_directivity": "沒有喇叭指向資料",
-}

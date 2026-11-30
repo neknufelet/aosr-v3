@@ -7,10 +7,11 @@ from playwright.sync_api import Page, expect
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
 from tests.engine.test_gui_zone_material_pick_browser import _add_candidate
 from tests.engine.test_gui_zone_overview_tasks_browser import _apply
+from tests.engine._input_step import in_step
 
 
 def open_panel(page: Page, wall: str, key: str) -> None:
-    page.locator(f"#zone-goto-{wall}-{key}").click()
+    in_step(page, f"#zone-goto-{wall}-{key}").click()
     expect(page.locator("#zone-panel")).to_have_attribute("data-zones", f"{wall}/{key}")
 
 
@@ -53,7 +54,7 @@ def open_alone(page: Page, wall: str, key: str, *, one_side: bool = False) -> No
     """只改這一區：點「改這一區 ▸」，小框只選這一區。
     one_side：左右對稱開著時小框會連另一邊一起選（左右一對），「不選這區」也是一對一起放掉；舊做法表一列只改一區、不管左右對稱，
     搬過來的考卷要只改一邊時，先在那一頁把「左右對稱」按成「關」（只改在記憶裡，存檔才寫進設計設定），再放掉另一邊。"""
-    page.locator(f"#zone-goto-{wall}-{key}").click()
+    in_step(page, f"#zone-goto-{wall}-{key}").click()
     panel = page.locator("#zone-panel")
     expect(panel).to_have_count(1)
     others = [zone for zone in (panel.get_attribute("data-zones") or "").split() if zone != f"{wall}/{key}"]
@@ -88,13 +89,13 @@ def choose_fixed(page: Page, wall: str, key: str, material: str, *, one_side: bo
 def expect_mode(page: Page, wall: str, key: str, mode: str) -> None:
     """那一區現在的做法：舊做法表做法下拉的值（`#zone-mode-<牆>-<區>` 的 value）→ 第 2 段右欄那一列的 class `zone-mode-<做法>`
     （wall_section.js 的 zoneRow 照 zoneSetting 寫）。"""
-    expect(page.locator(f"#wall-zone-{wall}-{key}")).to_have_class(re.compile(rf"(^|\s)zone-mode-{mode}(\s|$)"))
+    expect(in_step(page, f"#wall-zone-{wall}-{key}")).to_have_class(re.compile(rf"(^|\s)zone-mode-{mode}(\s|$)"))
 
 
 def _peek(page: Page, wall: str, key: str, script: str, *, fixed: bool = False) -> object:
     """點「改這一區 ▸」打開小框、讀一樣東西，不按套用就回輸入頁（只看，不寫設計）。左右對稱開著時小框可能連另一邊一起選，
     只要選的裡面有這一區就讀。"""
-    page.locator(f"#zone-goto-{wall}-{key}").click()
+    in_step(page, f"#zone-goto-{wall}-{key}").click()
     panel = page.locator("#zone-panel")
     expect(panel).to_have_attribute("data-zones", re.compile(rf"(^|\s){re.escape(wall)}/{re.escape(key)}(\s|$)"))
     if fixed:

@@ -18,6 +18,7 @@ from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_m
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import BUTTON_LOOK_JS, _assert_quiet, _open, _serve, browser, result
 from tests.engine.test_gui_failed_results import _path, _runner
+from tests.engine._input_step import in_step
 
 
 def _renamed(result: SchemeResult, name: str) -> SchemeResult:
@@ -52,19 +53,19 @@ def test_open_form_archive_restore_then_save_keeps_unsaved_changes(
             before = (tmp_path / "schemes" / f"{name}.json").read_bytes()
             open_scheme(page, name)
             expect(page.locator("#save-id")).to_have_value(name)
-            page.locator("#room-Lx").fill("6.7")
+            in_step(page, "#room-Lx").fill("6.7")
             archive_scheme(page, name)
             expect(page.locator("#scheme-archive-notice")).to_be_visible()
             _expand_archived(page)
             _package_row(page, name).get_by_role("button", name="搬回", exact=True).click()
             expect(page.locator("#scheme-archive-notice")).to_be_hidden()
-            expect(page.locator("#room-Lx")).to_have_value("6.7")
+            expect(in_step(page, "#room-Lx")).to_have_value("6.7")
             _clear_messages(page)
             if run_status == "done":
                 original = tmp_path / "schemes" / f"{name}.json"
                 assert original.read_bytes() == before
                 expect(page.locator("#save")).to_be_hidden()
-                expect(page.locator("#save-as-toggle")).to_have_class("primary")
+                expect(page.locator("#save-as-toggle")).to_be_visible()  # 橘色只給大步驟，另存只要看得到
                 open_save_as(page)
                 page.locator("#save-as-id").fill("restored-copy")
                 page.locator("#save-as").click()
@@ -94,7 +95,7 @@ def test_restore_other_package_does_not_reconnect_open_form(
         page = watched.page
         open_scheme(page, name)
         expect(page.locator("#save-id")).to_have_value(name)
-        page.locator("#room-Lx").fill("6.7")
+        in_step(page, "#room-Lx").fill("6.7")
         _confirm(page)
         archive_scheme(page, name)
         expect(page.locator("#scheme-archive-notice")).to_be_visible()
@@ -105,7 +106,7 @@ def test_restore_other_package_does_not_reconnect_open_form(
         expect(_package_row(page, "other-scheme")).not_to_be_attached()
         expect(page.locator("#scheme-archive-notice")).to_be_visible()
         expect(page.locator("#save-id")).to_have_value(name)
-        expect(page.locator("#room-Lx")).to_have_value("6.7")
+        expect(in_step(page, "#room-Lx")).to_have_value("6.7")
         close_results(page)
         page.locator("#save").click()
         expect(page.locator("#messages")).to_have_text("方案已儲存")
@@ -233,7 +234,7 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
         open_example_scheme(page, base, tmp_path)
         open_scheme(page, name)
         expect(page.locator("#save-id")).to_have_value(name)
-        page.locator("#room-Lx").fill("6.7")
+        in_step(page, "#room-Lx").fill("6.7")
         row = _row(page, "a" * 32)
         archive = row.get_by_role("button", name="封存")
         assert archive.evaluate(BUTTON_LOOK_JS) == row.get_by_role("link", name="看", exact=True).evaluate(BUTTON_LOOK_JS)
@@ -256,7 +257,7 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
         assert messages and f"{len(ids)} 筆結果" in messages[0]
         assert "設定檔" in messages[0] and "下拉和清單都看不到" in messages[0]
         expect(page.locator("#scheme-archive-notice")).to_have_text("這份方案已封存，存檔會用這個名字重新建一份")
-        expect(page.locator("#room-Lx")).to_have_value("6.7")
+        expect(in_step(page, "#room-Lx")).to_have_value("6.7")
         open_results(page)
         expect(page.locator("#archived")).to_be_visible()
         open_archived(page)
@@ -365,15 +366,15 @@ def test_archive_hides_latest_result_link(
         page.reload(wait_until="networkidle")
         open_scheme(page, name)
         expect(page.locator("#save-id")).to_have_value(name)
-        page.locator("#calculate").click()
-        expect(page.locator("#result-link")).to_be_visible(timeout=20_000)
+        in_step(page, "#calculate").click()
+        expect(in_step(page, "#result-link")).to_be_visible(timeout=20_000)
         reveal(page, "#speaker-left-x").fill("1.7")
-        expect(page.locator("#result-stale")).to_be_visible()
-        expect(page.locator("#result-stale")).to_have_text("設定已修改，這份結果是修改前算的")
-        run_id = str(page.locator("#result-link").get_attribute("href")).rsplit("/", 1)[1]
+        expect(in_step(page, "#result-stale")).to_be_visible()
+        expect(in_step(page, "#result-stale")).to_have_text("設定已修改，這份結果是修改前算的")
+        run_id = str(in_step(page, "#result-link").get_attribute("href")).rsplit("/", 1)[1]
         _row(page, run_id).get_by_role("button", name="封存").click()
-        expect(page.locator("#result-link")).to_be_hidden()
-        expect(page.locator("#result-stale")).to_be_hidden()
+        expect(in_step(page, "#result-link")).to_be_hidden()
+        expect(in_step(page, "#result-stale")).to_be_hidden()
         _assert_quiet(watched)
 
 
@@ -507,7 +508,7 @@ def test_saving_changed_scheme_marks_archived_row_without_reload(
         open_scheme(page, result.scheme.scheme_id)
         page.wait_for_function("id => document.getElementById('save-id').value === id"
                                " && !document.querySelector('main').inert", arg=result.scheme.scheme_id)
-        page.locator("#room-Lx").fill(str(result.scheme.scene.room_m.Lx + 0.1))
+        in_step(page, "#room-Lx").fill(str(result.scheme.scene.room_m.Lx + 0.1))
         page.locator("#save").click()
         open_archived(page)
         expect(_row(page, run_id, True).locator(".scheme-changed")).to_have_text("改之前的方案算的")
@@ -574,7 +575,7 @@ def test_archived_open_form_can_save_same_name_as_new_scheme(
         _row(page, run_id).get_by_role("button", name="封存").click()
         expect(page.locator("#scheme-archive-notice")).to_be_visible()
         close_results(page)
-        page.locator("#room-Lx").fill(str(result.scheme.scene.room_m.Lx + 0.1))
+        in_step(page, "#room-Lx").fill(str(result.scheme.scene.room_m.Lx + 0.1))
         page.locator("#save").click()
         expect(page.locator("#messages")).to_have_text("方案已儲存")
         expect(page.locator(f'[data-scheme="{name}"] .home-open b')).to_have_text(name)

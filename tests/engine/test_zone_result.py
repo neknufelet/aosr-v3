@@ -15,6 +15,7 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.shoebox import Point
+from aosr.gui.jobs import JobManager
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.gui.zone_result import (
     UNMATCHED_TABLE_NOTE, BaselineRefused, OriginalWalls, ZoneRow, _change, derive_baseline, improvement, original_walls, zone_rows)
@@ -412,3 +413,59 @@ def test_baseline_runs_are_shared_by_content_tail_only_when_this_entry_started_t
     assert not same_content({"scheme_id": "room-part2d"} | entry, baseline)
     assert not same_content({"scheme_id": None, "zone_baseline_for": "c" * 32}, baseline)
     assert not same_content({"scheme_id": "room-orig-3d07ea99"} | entry, "plain-name")
+
+
+def _wait_finished(jobs: JobManager, run_id: str) -> None:
+    import time
+    deadline = time.monotonic() + 60
+    while jobs.get(run_id)["status"] == "running":
+        assert time.monotonic() < deadline, "假計算程式一分鐘內沒結束"
+        time.sleep(0.05)
+
+
+def test_adopting_a_zoned_design_starts_its_baseline_once_and_not_for_an_unchanged_one(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """第三階段「拿去算結果頁」同時開原牆基準：開一份、記上是哪一跑的基準；同內容的還在算、或有一筆算好可比就不開第二份；
+    算完卻拿不來比（結果讀不出）要再開；壞掉的紀錄跳過不爆；每一區都跟原牆一樣（沒東西可比）的設計不開。
+    計算程式等放行檔出現才寫一份空結果，只看開了幾筆、記了什麼。"""
+    import sys
+
+    from aosr.gui import zone_result_routes
+    from aosr.gui.zone_result_routes import BaselineDeps, start_baseline_alongside
+    for name in ("runs", "results", "schemes", "designs"):
+        (tmp_path / name).mkdir()
+    writes = ("import sys, time; from pathlib import Path; release = Path(sys.argv[1]).parents[2] / 'release'; "
+              "deadline = time.monotonic() + 60\n"
+              "while not release.exists() and time.monotonic() < deadline: time.sleep(0.02)\n"
+              "Path(sys.argv[sys.argv.index('--out') + 1]).write_text('{}')")
+    jobs = JobManager(tmp_path, (sys.executable, "-c", writes), "a" * 40, config_path("capabilities.toml"))
+    deps = BaselineDeps(tmp_path, jobs, CAPABILITIES, DIRECTIVITY, "phys-v1:" + "0" * 64)
+    design = design_scheme()
+    first = start_baseline_alongside(deps, design, "d" * 32)
+    assert first is not None
+    state = jobs.read_state(first)
+    assert state["scheme_id"] == derive_baseline(design).scheme.scheme_id and state["zone_baseline_for"] == "d" * 32
+    assert start_baseline_alongside(deps, design, "e" * 32) is None
+    assert [path.stem for path in (tmp_path / "runs").glob("*.json")] == [first]
+    # 較晚開的同內容那筆失敗了，較早那筆還在算：頁面跟著還在算的那筆走（自動去重也是看它）。
+    failed = {**jobs.read_state(first), "run_id": "b" * 32, "status": "failed", "exit_code": 1,
+              "started_at": float(str(state["started_at"])) + 1.0}
+    (tmp_path / "runs" / f"{'b' * 32}.json").write_text(json.dumps(failed), encoding="utf-8")
+    baseline_id = derive_baseline(design).scheme.scheme_id
+    assert (zone_result_routes._latest_run(deps, baseline_id) or {}).get("run_id") == first
+    assert start_baseline_alongside(deps, design, "e" * 32) is None
+    (tmp_path / "release").touch()
+    _wait_finished(jobs, first)
+    second = start_baseline_alongside(deps, design, "e" * 32)
+    assert second is not None and second != first
+    _wait_finished(jobs, second)
+    monkeypatch.setattr(zone_result_routes, "_usable_result", lambda _deps, run_id, _baseline: run_id == first)
+    assert start_baseline_alongside(deps, design, "e" * 32) is None
+    monkeypatch.setattr(zone_result_routes, "_usable_result", lambda _deps, _run_id, _baseline: False)
+    broken = {key: value for key, value in jobs.read_state(first).items() if key != "stderr_path"}
+    (tmp_path / "runs" / f"{'c' * 32}.json").write_text(json.dumps({**broken, "run_id": "c" * 32}), encoding="utf-8")
+    third = start_baseline_alongside(deps, design, "e" * 32)
+    assert third is not None
+    _wait_finished(jobs, third)
+    unchanged = small_scheme()
+    assert start_baseline_alongside(deps, unchanged, "f" * 32) is None

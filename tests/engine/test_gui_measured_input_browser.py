@@ -14,6 +14,7 @@ from tests.engine.test_gui_input_setup_browser import _filled, _save_readback
 from tests.engine.test_measured_cli_end_to_end import variants
 from tests.engine.test_measured_web_input import floor
 from tests.engine.test_measured_reporting import document
+from tests.engine._input_step import in_step
 
 
 def table_points() -> list[dict[str, float]]:
@@ -57,7 +58,7 @@ def test_draft_edit_roundtrip_switch_and_paste_formats(tmp_path: Path, browser: 
             parsed = page.evaluate('text => parsePastedTable(text)', pasted(separator, header))
             assert parsed == table_points()
         apply_draft(page)
-        expect(page.locator('#wall-editor-floor')).to_contain_text('e^{+jωt}；e^{−iωt} 的表須將虛部變號')
+        expect(in_step(page, '#wall-editor-floor')).to_contain_text('e^{+jωt}；e^{−iωt} 的表須將虛部變號')
         assert floor(page.evaluate('collect()'))['points'] == table_points()
         page.locator('#point-floor-1-real_pa_s_m').fill('1100')
         page.locator('#measured-add-floor').click()
@@ -81,7 +82,7 @@ def test_draft_edit_roundtrip_switch_and_paste_formats(tmp_path: Path, browser: 
         apply_draft(page)
         assert floor(page.evaluate('collect()'))['base_assembly'] == base_material
         for code in ('measured_impedance', 'base_assembly', 'fill_rule'):
-            assert code not in page.locator('#walls').inner_text()
+            assert code not in in_step(page, '#walls').inner_text()
         page.screenshot(path=tmp_path / f'measured-input-{width}.png', full_page=True)
         assert watched.page_errors == []
 

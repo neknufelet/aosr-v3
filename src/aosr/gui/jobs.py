@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from aosr.gui.labels import RESULT_RUN_LABELS, RUN_EXIT_TEXT
+from aosr.gui.result_views import views_file
 from aosr.runtime import child_process_env
 
 
@@ -96,8 +97,11 @@ def _live_member(pid: int, run_id: str | None = None) -> bool:
 class JobManager:
     def __init__(self, data_dir: Path, runner: tuple[str, ...], engine_commit: str,
                  capabilities: Path, *, reference_seconds: int = REFERENCE_SECONDS,
-                 reference_label: str = "", result_url_template: str = "/results/{run_id}") -> None:
+                 reference_label: str = "", result_url_template: str = "/results/{run_id}",
+                 save_views: bool = False) -> None:
         self.data_dir = data_dir
+        # 只有方案一般計算那條入口收 --views-out（結果頁資料）；模態、自訂房間的入口不收，給了就退出碼 2。
+        self.save_views = save_views
         self.runner = runner
         self.engine_commit = engine_commit
         self.capabilities = capabilities
@@ -217,7 +221,10 @@ class JobManager:
         stderr_path = self.data_dir / "runs" / f"{run_id}.stderr"
         command = [*self.runner, str(scheme_path), "--out", str(result_path),
                    "--engine-commit", self.engine_commit,
-                   "--capabilities", str(self.capabilities), *extra_args]
+                   "--capabilities", str(self.capabilities)]
+        if self.save_views:
+            command += ["--views-out", str(views_file(self.data_dir, run_id))]
+        command += extra_args
         # 執行緒與數值庫開關不繼承：MKL_CBWR 會改末位數字。三個數值函式庫執行緒變數一律給 1
         # （#577）：晚期混響的線性方程解會隨執行緒數差最後一位，網頁、考卷與搜尋的工作行程
         # 用同一個值，同一個方案在這台機器上算出逐位相同的物理結果；計算入口另固定 PARDISO 單緒。

@@ -16,6 +16,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME, write_zone_naming_library
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
+from tests.engine._input_step import in_step
 
 SAMPLE = "zone-naming-sample"
 # 每一面照號碼排：（區代號、號碼、位置名）。左右照立面圖上看到的（站在房間裡看那一面），「靠○牆」是那一邊印的牆名。
@@ -51,13 +52,13 @@ def test_every_zone_of_the_sample_room_has_one_number_and_a_place_name_on_both_t
         page = watched.page
         _open_scheme(page, SAMPLE)
         for wall, expected in SAMPLE_NAMES.items():
-            page.locator(f"#elevation-wall-{wall}").click()
+            in_step(page, f"#elevation-wall-{wall}").click()
             rows = cast(list[dict[str, object]], page.evaluate(_TABLE_ROWS, wall))
             # 表照號碼排，「區」那一格寫「① 位置名」，底下小字代號（整面一區伺服器也叫整面，不另寫）。
             assert [(row["key"], row["label"]) for row in rows] == [
                 (key, f"{CIRCLED[number - 1]} {name}") for key, number, name in expected], wall
             for key, _, _ in expected:  # 舊表小字代號 → 每一塊的 title（整面一區不另寫代號）
-                hover = page.locator(f"#elevation [data-zone-id={key}] title" if key != "whole_wall" else "#elevation-frame title")
+                hover = in_step(page, f"#elevation [data-zone-id={key}] title" if key != "whole_wall" else "#elevation-frame title")
                 if key == "whole_wall":
                     expect(hover).not_to_contain_text("代號")
                 else:
@@ -66,15 +67,15 @@ def test_every_zone_of_the_sample_room_has_one_number_and_a_place_name_on_both_t
             badges = cast(dict[str, dict[str, object]], page.evaluate(_BADGES))
             assert {key: badge["number"] for key, badge in badges.items()} == {key: number for key, number, _ in expected}, wall
             assert all(badge["text"] == str(badge["number"]) for badge in badges.values())
-            words = page.locator("#elevation-svg text").all_text_contents()
+            words = in_step(page, "#elevation-svg text").all_text_contents()
             assert not [word for word in words if "自動" in word or word.startswith(("z1", "auto"))], words
             # 滑過去看得到號碼、位置名與代號（伺服器的限制訊息寫代號，要對得起來）。
             key, number, name = expected[0]
-            title = page.locator(f"#elevation [data-zone-id={key}] title" if key != "whole_wall" else "#elevation-frame title")
+            title = in_step(page, f"#elevation [data-zone-id={key}] title" if key != "whole_wall" else "#elevation-frame title")
             expect(title).to_contain_text(f"{CIRCLED[number - 1]} {name}")
             if key != "whole_wall":
                 expect(title).to_contain_text(f"（代號 {key}）")
-            page.locator("#elevation-panel").screenshot(path=str(tmp_path / f"names-{wall}.png"))
+            in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / f"names-{wall}.png"))
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -86,14 +87,14 @@ def test_left_and_right_follow_what_the_elevation_shows_on_the_mirrored_back_wal
         page = watched.page
         _open_scheme(page, SAMPLE)
         for wall, toward_left, toward_right in (("y0", "auto3", "auto2"), ("xL", "auto4", "auto1"), ("floor", "auto2", "auto3")):
-            page.locator(f"#elevation-wall-{wall}").click()
+            in_step(page, f"#elevation-wall-{wall}").click()
             badges = cast(dict[str, dict[str, float]], page.evaluate(_BADGES))
-            left_word = page.locator("#elevation-edge-left").text_content()
-            right_word = page.locator("#elevation-edge-right").text_content()
+            left_word = in_step(page, "#elevation-edge-left").text_content()
+            right_word = in_step(page, "#elevation-edge-right").text_content()
             assert badges[toward_left]["x"] < badges[toward_right]["x"], wall
             # 舊表「區」那一格（#zone-label-）→ 第 2 段右欄那一區的名字（同一份 zoneLabels）。
-            expect(page.locator(f"#wall-zone-name-{wall}-{toward_left}")).to_contain_text(f"靠{left_word}")
-            expect(page.locator(f"#wall-zone-name-{wall}-{toward_right}")).to_contain_text(f"靠{right_word}")
+            expect(in_step(page, f"#wall-zone-name-{wall}-{toward_left}")).to_contain_text(f"靠{left_word}")
+            expect(in_step(page, f"#wall-zone-name-{wall}-{toward_right}")).to_contain_text(f"靠{right_word}")
         assert watched.page_errors == [] and watched.console_errors == []
 
 

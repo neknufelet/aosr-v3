@@ -21,6 +21,7 @@ from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
 from tests.engine.test_gui_zone_limits_browser import _deep_user_library
 from tests.engine.test_gui_zone_modes_browser import _write_room109_design
+from tests.engine._input_step import in_step
 
 ALLOWED = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none", "deep_rock_wool"]
 DUPLICATE_IDS = "() => { const seen = new Map(); for (const node of document.querySelectorAll('[id]')) seen.set(node.id, (seen.get(node.id) || 0) + 1); return [...seen].filter(([, count]) => count > 1).map(([id]) => id); }"
@@ -49,9 +50,9 @@ def test_each_group_cap_sits_under_its_zone_in_the_list_once(tmp_path: Path, bro
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _settled(page)
-        row = page.locator("#elevation-list #wall-zone-x0-whole_wall")
+        row = in_step(page, "#elevation-list #wall-zone-x0-whole_wall")
         expect(row.locator("#depth-cap-x0-whole_wall")).to_have_text("個案上限 0.06 公尺（這一塊）；每一組跟自己的上限取較嚴：")
         targets = _targets(page)
         assert len(targets) == len(ALLOWED) - 1  # 「不貼」不算一組
@@ -63,13 +64,13 @@ def test_each_group_cap_sits_under_its_zone_in_the_list_once(tmp_path: Path, bro
         warn = row.locator(".limit-warn")
         expect(warn).to_have_count(1)
         expect(warn).to_contain_text("深背岩棉（自填）：不可用")
-        assert warn.evaluate("node => getComputedStyle(node).color") == "rgb(217, 164, 90)"  # 色票 --warn（#1360 深底）
+        assert warn.evaluate("node => getComputedStyle(node).color") == "rgb(240, 189, 106)"  # 色票 --warn（#1342 深灰）
         expect(page.locator("[id^=depth-target-]")).to_have_count(len(targets))
         # 舊做法表整張拆了（#1265 單元 3 之二第二趟）：逐組上限只在右欄那一區底下。舊表「這一區沒給」那一格跟著表走（丙）。
         expect(page.locator("#zone-table-fold")).to_have_count(0)
         assert page.evaluate(DUPLICATE_IDS) == []
         shots = Path(os.environ.get("AOSR_SHOTS") or tmp_path)  # 給了資料夾就把截圖存去那裡（證據），沒給存暫存
-        page.locator("#elevation-list").screenshot(path=str(shots / "u3b-list-depth-targets.png"))
+        in_step(page, "#elevation-list").screenshot(path=str(shots / "u3b-list-depth-targets.png"))
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -81,11 +82,11 @@ def test_a_design_that_does_not_match_the_scheme_is_said_above_the_list(tmp_path
         _open_scheme(page, "room109")
         said = cast(str, page.evaluate("zoneDesignNote"))
         assert said.startswith("設計設定有幾條跟方案對不上")
-        line = page.locator("#elevation-list-notes .notice")
+        line = in_step(page, "#elevation-list-notes .notice")
         expect(line).to_have_count(1)
         expect(line).to_be_visible()
         expect(line).to_have_text(said)
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         expect(line).to_have_text(said)
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -99,10 +100,10 @@ def test_a_broken_material_library_is_said_above_the_list(tmp_path: Path, browse
         _open_scheme(page, "room109")
         said = cast(str, page.evaluate("zoneLibraryProblem"))
         assert said.startswith("使用者材料庫讀不進來")
-        line = page.locator("#elevation-list-notes .notice")
+        line = in_step(page, "#elevation-list-notes .notice")
         expect(line).to_have_count(1)
         expect(line).to_be_visible()
         expect(line).to_have_text(said)
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         expect(line).to_have_text(said)
         assert watched.page_errors == [] and watched.console_errors == []

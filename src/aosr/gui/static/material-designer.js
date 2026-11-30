@@ -330,7 +330,7 @@ const forCandidates = zoneEmbed && zoneParams.get("mode") === "search";
 if (zoneEmbed) {
   document.body.classList.add("embedded-zones");
   // 嵌在分區頁的抽屜裡不要全站頂列與功能列（#1351）：外框是 app_shell.js 先產生的，這裡拿掉。
-  for (const node of document.querySelectorAll(".app-top,.app-rail")) node.remove();
+  for (const node of document.querySelectorAll(".app-top")) node.remove();
   if (forCandidates) {
     const label = document.querySelector('.backs input[value="zone_wall"]').closest("label");
     label.classList.add("unavailable");

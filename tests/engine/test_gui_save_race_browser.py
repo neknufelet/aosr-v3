@@ -17,6 +17,7 @@ from tests.engine.test_gui_input_open_last_browser import LATEST as OL_LATEST, M
 from tests.engine.test_gui_input_open_last_browser import _opened as _ol_opened, _template as _ol_template, _write as _ol_write
 from tests.engine.test_gui_input_setup_browser import _filled
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
+from tests.engine._input_step import in_step
 
 A, B, COPY = "race-a", "race-b", "race-copy"
 ROOM_A = {"Lx": 5.2, "Ly": 3.0, "Lz": 2.5}
@@ -158,7 +159,7 @@ def test_loading_a_template_while_saving_as_is_refused_and_the_copy_is_the_press
         assert not any(line.startswith("GET /api/example") for line in seen)
         # 鎖頁擋不到的路在半路改了一格（同最後一題）：另存也是先抄、後等，新名字那份不帶這一格。
         with page.expect_request("**/api/validate"):
-            page.locator("#room-Ly").evaluate(
+            in_step(page, "#room-Ly").evaluate(
                 "node => { node.value = '3.3'; node.dispatchEvent(new Event('input', {bubbles: true})); }")
         assert page.evaluate("scheme.scene.room_m.Ly") == 3.3
         held[0].continue_()
@@ -185,7 +186,7 @@ def test_calculate_starts_the_scheme_that_was_on_the_form_when_pressed(tmp_path:
         held = _hold_first(page, f"**/api/schemes/{A}", "PUT")
         seen = _requests(page)
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
-            page.locator("#calculate").click()
+            in_step(page, "#calculate").click()
         _try_open_b(page, open_b)
         _assert_open_was_refused(page, seen)
         with page.expect_request(lambda r: r.method == "POST" and urlsplit(r.url).path == "/api/runs"):
@@ -306,7 +307,7 @@ def test_calculate_starts_the_pressed_name_when_the_name_changes_behind_the_lock
         started = _catch_start(page)
         held = _hold_first(page, f"**/api/schemes/{A}", "PUT")
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
-            page.locator("#calculate").click()
+            in_step(page, "#calculate").click()
         page.evaluate("name => { document.getElementById('save-id').value = name; scheme.scheme_id = name; }", B)
         assert page.evaluate("scheme.scheme_id") == B
         with page.expect_request(lambda r: r.method == "POST" and urlsplit(r.url).path == "/api/runs"):
@@ -407,7 +408,7 @@ def test_the_cursor_goes_back_to_where_it_was_after_a_save(tmp_path: Path, brows
         _control_save(page, tmp_path)
         assert page.evaluate("document.activeElement.id") == "save"
         held = _hold_first(page, f"**/api/schemes/{A}", "PUT")
-        page.locator("#room-Lx").click()
+        in_step(page, "#room-Lx").click()
         assert page.evaluate("document.activeElement.id") == "room-Lx"
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
             _press(page, "#save")
@@ -418,7 +419,7 @@ def test_the_cursor_goes_back_to_where_it_was_after_a_save(tmp_path: Path, brows
         assert page.evaluate("document.activeElement.id") == "room-Lx"
         page.keyboard.press("ControlOrMeta+A")
         page.keyboard.insert_text("5.3")
-        assert page.locator("#room-Lx").input_value() == "5.3"
+        assert in_step(page, "#room-Lx").input_value() == "5.3"
         assert watched.page_errors == []
 
 
@@ -435,7 +436,7 @@ def test_a_field_changed_during_the_save_gets_its_preview_once_the_page_unlocks(
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
             page.locator("#save").click()
         with page.expect_request("**/api/validate"):
-            page.locator("#room-Lx").evaluate(
+            in_step(page, "#room-Lx").evaluate(
                 "node => { node.value = '5.5'; node.dispatchEvent(new Event('input', {bubbles: true})); }")
         assert "POST /api/input-preview" not in seen
         with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")):
@@ -519,15 +520,15 @@ def test_the_refused_words_beside_the_button_outlive_a_save_the_server_turns_dow
         name = cast(str, example["scheme_id"])
         before = archive_then_recreate(page, tmp_path, name)
         with page.expect_response("**/api/input-preview") as preview:
-            page.locator("#room-Lx").fill(str(cast(dict[str, dict[str, float]], example["scene"])["room_m"]["Lx"] + 0.5))
+            in_step(page, "#room-Lx").fill(str(cast(dict[str, dict[str, float]], example["scene"])["room_m"]["Lx"] + 0.5))
         assert preview.value.ok
         # 先離開那一格、讓自動檢查做完：按鈕按下那一刻不再有延後的那一次，攔住的第一個平面圖檢查就是存檔自己那一次。
         with page.expect_response("**/api/plan"):
-            page.locator("#room-Lx").blur()
+            in_step(page, "#room-Lx").blur()
         page.wait_for_load_state("networkidle")
         held = _hold_first(page, "**/api/plan", "POST")
         with page.expect_request("**/api/plan"):
-            page.locator(button).click()
+            in_step(page, button).click()
         _press(page, "#new-scheme-go")
         page.wait_for_function("document.getElementById('new-scheme-note').textContent !== ''")
         refused = REFUSED_NEW
@@ -652,7 +653,7 @@ def _turned_down_while_another_scheme_finishes_opening(tmp_path: Path, browser: 
             page.locator("#scheme-menu-button").click()
             page.locator('#home-schemes [data-scheme="s-other"] button.home-open').click()
             _held(page, held_follow, "接進度那一步的請求")
-            page.locator("#room-Lx").fill("-1")
+            in_step(page, "#room-Lx").fill("-1")
             if mode == "save":
                 page.locator("#save").click()
             else:

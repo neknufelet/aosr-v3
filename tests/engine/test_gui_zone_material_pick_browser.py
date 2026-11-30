@@ -18,6 +18,7 @@ from tests.engine.test_gui_zone_overview_browser import SAMPLE, SAMPLE_DESIGN, W
 from tests.engine.test_gui_zone_overview_tasks_browser import (
     _ALLOWED, _apply, _click_zone, _expect_selected, _materials_before, _open_overview, _prepare, _save, _send_to_search,
     _settled, _stored)
+from tests.engine._input_step import in_step
 
 FRONT = ["yL/z1", "yL/z2", "yL/z3", "yL/auto1", "yL/auto2"]
 RIGHT_WITHOUT_OPENINGS = [f"xL/auto{n}" for n in range(1, 7)]
@@ -368,12 +369,12 @@ def test_the_page_says_optimized_by_the_program_everywhere(tmp_path: Path, brows
         # #1265 單元 3 起進這一頁那一行照示意圖改成「到「這間房貼什麼」，六面一起看…」，不再講做法；輸入頁講做法的地方
         # 是第 2 段的圖例與右欄清單的組名。
         # 圖例選了一面牆才露出來：先點前牆、再看得見的圖例（審查：以前先量，那時圖例還藏著）。
-        page.locator("#elevation-wall-yL").click()
-        expect(page.locator("#elevation-legend")).to_be_visible()
-        expect(page.locator("#elevation-legend")).to_contain_text("由程式最佳化")
-        expect(page.locator("#wall-zones-search .tag").first).to_have_text("由程式最佳化")
+        in_step(page, "#elevation-wall-yL").click()
+        expect(in_step(page, "#elevation-legend")).to_be_visible()
+        expect(in_step(page, "#elevation-legend")).to_contain_text("由程式最佳化")
+        expect(in_step(page, "#wall-zones-search .tag").first).to_have_text("由程式最佳化")
         assert OLD_WORDS not in page.locator("body").inner_text()
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("#zone-page .zv-legend")).to_contain_text("由程式最佳化")
@@ -412,7 +413,7 @@ def test_nothing_new_on_the_panel_is_smaller_than_thirteen_pixels_or_too_pale_to
         depth = page.locator("#zone-panel-depth")
         expect(depth).to_have_attribute("placeholder", "空白＝不限")
         assert page.locator("#zone-panel input[type=number][placeholder]:not(#zone-panel-depth)").count() == 0
-        assert depth.evaluate("e => getComputedStyle(e, '::placeholder').color") == "rgb(160, 167, 173)"  # 色票 --soft（#1360 深底）
+        assert depth.evaluate("e => getComputedStyle(e, '::placeholder').color") == "rgb(196, 199, 203)"  # 色票 --soft（#1342 深灰）
         expect(page.get_by_role("searchbox", name="找材料")).to_be_visible()
         small = [row for row in [*panel, *card] if cast(float, row["size"]) < 13]
         pale = [row for row in [*panel, *card] if cast(float, row["contrast"]) < 4.5]
@@ -448,7 +449,7 @@ def test_picking_a_whole_face_changing_the_draft_then_cancelling_stores_both_fil
             _open_scheme(page, SAMPLE)
             _save(page, design=design is not None)
             saved = (scheme_file.read_bytes(), design_file.read_bytes() if design else None)
-            page.locator("#zone-page-open").click()
+            in_step(page, "#zone-page-open").click()
             expect(page.locator("#zone-map")).to_be_visible()
             page.locator("#zone-whole-yL").click()
             _pick_search(page)

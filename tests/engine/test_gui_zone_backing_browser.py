@@ -24,6 +24,7 @@ from tests.engine.test_gui_zone_overview_browser import SAMPLE
 from tests.engine.test_gui_zone_overview_tasks_browser import (
     _apply, _click_zone, _materials_before, _open_overview, _prepare, _save, _stored,
 )
+from tests.engine._input_step import in_step
 
 VPR, = FITTED_VPR_IDS
 
@@ -355,7 +356,7 @@ def test_leaving_with_an_unapplied_backing_says_so_on_the_input_page(tmp_path: P
         expect(page.locator("#zone-map")).to_be_hidden()
         expect(page.locator("#zone-pending-note")).to_be_visible()
         expect(page.locator("#zone-pending-note")).to_contain_text("沒套用")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-pending-note")).to_be_hidden()
         expect(page.locator("#zone-panel-backing-pick")).to_have_value(VPR)
         page.locator("#zone-panel-apply").click()

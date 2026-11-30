@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/home.css">
   <link rel="stylesheet" href="/static/zone_overview.css">
   <script src="/static/app_shell.js" defer></script>
+  <script src="/static/input_steps.js" defer></script>
   <script src="/static/plan.js" defer></script>
   <script src="/static/measured.js" defer></script>
   <script src="/static/walls.js" defer></script>
@@ -20,11 +21,12 @@
   <script src="/static/material-kind.js" defer></script>
   <script src="/static/zone_overview.js" defer></script>
   <script src="/static/wall_section.js" defer></script>
+  <script src="/static/room3d.js" defer></script>
   <script src="/static/room_facts.js" defer></script>
   <script src="/static/home.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
-<body class="app" data-input-start="loading">
+<body class="app" data-input-start="loading" data-step="01">
   <main class="input-main">
     <header id="input-bars">
       <nav aria-label="這一頁" class="input-nav"><a href="#input-bars" aria-current="page">方案輸入</a>
@@ -45,7 +47,7 @@
                 <label><input type="radio" name="new-template" id="new-template-reference" value="reference" checked><span><b>參考房</b><small>寬 4 × 深 6 × 高 3 公尺，兩支喇叭左右對稱擺，主位和周圍 6 點</small></span></label>
                 <label><input type="radio" name="new-template" id="new-template-stage_one" value="stage_one"><span><b>第一階段範本</b><small>六面同一種牆、全向聲源、沒有家具；看房間本身的共振</small></span></label></fieldset>
               <div class="new-name"><label for="new-scheme-id">新方案的名字</label><input id="new-scheme-id" autocomplete="off" placeholder="例如：study-v1（英文字母、數字、_ 或 -）">
-                <button id="new-scheme-go" type="submit" class="primary">開一份新的</button><button id="new-scheme-cancel" type="button">取消</button></div>
+                <button id="new-scheme-go" type="submit">開一份新的</button><button id="new-scheme-cancel" type="button">取消</button></div>
               <p id="new-scheme-note" aria-live="polite"></p></form></div>
         </div>
         <span id="save-state" role="status"></span>
@@ -54,7 +56,7 @@
           <div class="bar-anchor"><button id="save-as-toggle" aria-expanded="false" aria-controls="save-as-box">另存新名字</button>
             <form id="save-as-box" class="bar-popup" hidden><label>新名字<input id="save-as-id" autocomplete="off" placeholder="英文字母、數字、_ 或 -"></label>
               <button id="save-as" type="submit">確定</button><button id="cancel-save-as" type="button">取消</button><span id="save-as-note" aria-live="polite"></span></form>
-          </div><button id="save" class="primary">儲存</button>
+          </div><button id="save">儲存</button>
         </div>
       </div>
       <div id="open-note" aria-live="polite"></div>
@@ -78,10 +80,10 @@
       <div class="roomrow app-cols">
         <div class="card room-plan app-center">
           <div class="viewrow"><span id="plan-views-title">看哪一張圖</span><span class="seg" id="plan-views" role="group" aria-labelledby="plan-views-title">
-            <button type="button" id="view-plan-xy" data-view="plan-xy" aria-pressed="true">平面</button><button type="button" id="view-plan-xz" data-view="plan-xz" aria-pressed="false">側面</button><button type="button" id="view-zoom-xy" data-view="zoom-xy" aria-pressed="false">聆聽區平面放大</button><button type="button" id="view-zoom-xz" data-view="zoom-xz" aria-pressed="false">聆聽區側面放大</button></span></div>
+            <button type="button" id="view-room-3d" data-view="room-3d" aria-pressed="false">3D</button><button type="button" id="view-plan-xy" data-view="plan-xy" aria-pressed="true">平面</button><button type="button" id="view-plan-xz" data-view="plan-xz" aria-pressed="false">側面</button><button type="button" id="view-zoom-xy" data-view="zoom-xy" aria-pressed="false">聆聽區平面放大</button><button type="button" id="view-zoom-xz" data-view="zoom-xz" aria-pressed="false">聆聽區側面放大</button></span></div>
           <div class="plan-frame" id="plan-frame" data-view="plan-xy">
-            <div id="room-fields" class="room-dims"></div>
             <div class="drawings" id="plan-drawings">
+              <div class="drawing" data-view="room-3d"><h3>3D（按住拖曳旋轉）</h3><canvas id="room-3d" role="img" aria-label="房間 3D 圖"></canvas></div>
               <div class="drawing shown" data-view="plan-xy"><h3>平面圖 x–y</h3><svg id="plan-xy" viewBox="0 0 600 400" role="img" aria-label="平面圖"></svg></div>
               <div class="drawing" data-view="plan-xz"><h3>側面圖 x–z</h3><svg id="plan-xz" viewBox="0 0 600 400" role="img" aria-label="側面圖"></svg></div>
               <div class="drawing" data-view="zoom-xy"><h3>聆聽區平面放大</h3><svg id="zoom-xy" viewBox="0 0 600 400" role="img" aria-label="聆聽區平面放大"></svg></div>
@@ -91,8 +93,12 @@
         </div>
         <div id="input-setup" class="card facts app-left" role="group" aria-label="這間房現在">
           <div id="room-result" class="last" data-state="never"><span class="k" id="room-result-title">還沒算過</span><span id="room-result-text"></span><a id="room-result-link" hidden>看結果 ▸</a></div>
-          <div class="fact" id="fact-room"><span class="k">房間</span>
-            <div class="v"><span id="fact-room-text"></span></div></div>
+          <h3 class="group-title">房間</h3>
+          <div class="room-shape"><span class="seg" role="group" aria-label="房型"><button type="button" aria-pressed="true">長方形</button><button type="button" disabled title="之後加">梯形（之後）</button></span>
+            <a href="/room-model" class="button-link" id="room-upload">自訂（上傳）</a></div>
+          <div class="fact" id="fact-room"><span class="k">尺寸</span>
+            <div class="v"><span id="fact-room-text"></span><div id="room-fields" class="room-dims"></div></div></div>
+          <h3 class="group-title">喇叭和座位</h3>
           <div class="fact" id="fact-speakers"><span class="k">喇叭位置</span>
             <div class="v"><span id="fact-speakers-text"></span><small id="fact-speakers-kind"></small>
               <p id="stand-height-hint" class="notice fact-note" aria-live="polite"></p></div>
@@ -111,6 +117,7 @@
           <div class="fact" id="fact-primary"><span class="k">主位位置</span>
             <div class="v"><span id="fact-primary-text"></span></div>
             <span class="seg shortcut-actions" role="group" aria-label="姿勢"><button type="button" id="shortcut-working" aria-pressed="false">工作姿勢</button><button type="button" id="shortcut-listening" aria-pressed="false">聆聽姿勢</button></span></div>
+          <h3 class="group-title">家具</h3>
           <div class="fact" id="fact-furniture"><span class="k">家具</span>
             <div class="v"><span id="fact-furniture-text"></span></div>
             <button type="button" class="mini" id="edit-furniture" aria-expanded="false" aria-controls="furniture-editor">改家具</button>
@@ -126,6 +133,7 @@
               <div id="furniture-table-fields" class="furniture-fields" hidden></div>
               <div id="furniture-cloud-fields" class="furniture-fields" hidden></div>
               <ul id="readonly-furniture" class="note" hidden></ul></div></div>
+          <h3 class="group-title">更多</h3>
           <div class="fact" id="fact-original"><span class="k">改造前（原方案）</span>
             <div class="v"><span id="fact-original-text">每一面都只有原本的牆（沒指定原方案）</span></div>
             <button type="button" class="mini" id="edit-original" aria-expanded="false" aria-controls="original-editor">指定一份方案當改造前</button>
@@ -143,6 +151,7 @@
             <h4>散射係數</h4><label><input id="use-scattering" type="checkbox">填入六面散射係數</label><div id="scattering"></div>
             <h4>比對設定</h4><p id="feature-note" class="note"></p>
             <h4>空氣</h4><p id="rho-c"></p></details>
+          <div id="step-next"><a id="to-step-02" class="button-link" href="/search-start">確認，下一步 ▸</a></div>
         </div>
       </div>
     </section>

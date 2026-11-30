@@ -13,14 +13,14 @@
 .app details>summary{color:var(--soft);font-weight:500}
 .app details>summary:hover{color:var(--ink)}
 /* 二選一、多選一的按鈕（aria-pressed 由頁面程式標）：選到的那一顆橘框淡底。 */
-.app button[aria-pressed="true"]{border-color:var(--acc);background:var(--acc-t);color:var(--ink)}
+.app button[aria-pressed="true"]{border-color:var(--ctl-line);background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch));color:var(--bg)}
 .app button[aria-pressed="false"]{color:var(--soft)}
 /* 共用方案圖（plan.js）在淺底配的顏色寫在屬性上（考卷照屬性核對），這裡在深底上換成色票；輸入頁沒載這一份，照舊。 */
 .app svg [stroke="#334b58"]{stroke:var(--soft)}
 .app svg [stroke="#167997"]{stroke:var(--c1)}
 .app svg [fill="#167997"]{fill:var(--c1)}
-.app svg [stroke="#db6b3a"]{stroke:var(--acc)}
-.app svg [fill="#db6b3a"]{fill:var(--acc)}
+.app svg [stroke="#db6b3a"]{stroke:var(--ink)}
+.app svg [fill="#db6b3a"]{fill:var(--ink)}
 .app svg [stroke="#697e6a"]{stroke:var(--fix)}
 .app svg [fill="#697e6a"]{fill:var(--fix)}
 .app svg [stroke="#b01b6a"]{stroke:var(--c4)}

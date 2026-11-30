@@ -69,7 +69,8 @@ class ArchiveDelete:
         self.root = self.jobs.data_dir / "archive"
 
     def _safe_root(self) -> None:
-        _safe_parents(self.root, [self.root, *(self.root / name for name in ("results", "runs", "packages", "deleting"))])
+        names = ("results", "runs", "views", "packages", "deleting")
+        _safe_parents(self.root, [self.root, *(self.root / name for name in names)])
 
     def _package(self, package_id: str) -> tuple[Path, ArchivePackage, list[Path]]:
         if not IDENTITY.fullmatch(package_id):

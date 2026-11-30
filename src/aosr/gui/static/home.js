@@ -119,7 +119,7 @@ function bindBars() {
     action(async () => { if (await canLeaveForm()) location.assign(link.href); });
   };
   // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問。
-  for (const nav of document.querySelectorAll(".input-nav, .app-rail, .app-top")) nav.addEventListener("click", guardLeave);
+  for (const nav of document.querySelectorAll(".input-nav, .app-top, #step-next, #room-upload")) nav.addEventListener("click", guardLeave);
   $("scheme-menu-button").onclick = toggleMenu;
   $("scheme-menu-button").disabled = false;
   $("scheme-menu-button").onkeydown = event => {
@@ -281,6 +281,8 @@ function runningFor(name) {
 }
 function formRunning() { return runningFor(openedId); }
 function renderInputBars() {
+  // 01 房間頁底「確認，下一步」：到 02 喇叭和座位，帶著這一份。
+  $("to-step-02").href = openedId ? `/search-start?scheme=${encodeURIComponent(openedId)}` : "/search-start";
   const running = formRunning(), locked = running || finishedNames.has(openedId);
   const job = followedState, failed = job && job.scheme_id === openedId && ["failed", "stopped"].includes(job.status);
   const dirty = formHasEdits(), state = $("save-state");
@@ -289,7 +291,6 @@ function renderInputBars() {
     (locked ? "。請另存新名字" : "。按右邊「儲存」") : running ? "正在算，這一份已鎖住" :
     locked ? "算過了，內容鎖住留著比較" : openedId ? "都存好了（還沒算過）" : $("scheme-archive-notice").hidden ? "範本還沒存" : "這份方案已封存";
   $("save").hidden = Boolean(locked);
-  $("save-as-toggle").classList.toggle("primary", Boolean(locked));
   $("lock-bar").hidden = !locked;
   $("lock-bar").textContent = (running ? "這一份正在算，內容鎖住。" : "這一份算過了，內容鎖住，之後拿來跟別份比。") +
     "要改的話照樣在下面改，改完按「另存新名字」存成新的一份；原來這份不動。";

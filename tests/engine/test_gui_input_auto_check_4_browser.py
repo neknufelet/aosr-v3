@@ -19,6 +19,7 @@ from tests.engine.test_gui_input_auto_check_2_browser import _bottom, _sent
 from tests.engine.test_gui_input_auto_check_3_browser import (
     SETTLED, _ceiling_form, _ceiling_room, _quiet_but_refused_or_previewed, _requests)
 from tests.engine.test_gui_input_auto_check_browser import ROOM, _commit, _hold, _let_go, _opened, _quiet_but_refused, _room, _seen
+from tests.engine._input_step import in_step
 
 OVER = "檢查沒過：1 條超過限制"
 
@@ -47,7 +48,7 @@ def test_search_pressed_right_after_a_wall_form_edit_past_the_limit_uses_the_ver
         field = page.locator("#layer-ceiling-0-thickness_m")
         field.focus()
         field.fill("0.27")
-        page.locator("#zone-to-search").click()
+        in_step(page, "#zone-to-search").click()
         page.wait_for_timeout(1500)
         assert sent == [] and left == [], (sent, left)
         page.wait_for_function(SETTLED)
@@ -71,7 +72,7 @@ def test_calculate_pressed_right_after_a_wall_form_edit_past_the_limit_still_cal
         field = page.locator("#layer-ceiling-0-thickness_m")
         field.focus()
         field.fill("0.27")
-        page.locator("#calculate").click()
+        in_step(page, "#calculate").click()
         expect(page.locator("#messages")).to_have_text("考卷不開算")
         assert [line.split(" ")[0] for line in sent] == ["PUT", "POST"], sent
         assert _saved_thickness(tmp_path) == 0.27
@@ -95,9 +96,9 @@ def test_search_waiting_for_limits_leaves_alone_a_user_who_moved_to_another_box(
         _seen(page, limits, "限制判決")
         _bottom(page)
         sent = _sent(page)
-        page.locator("#zone-to-search").click()
+        in_step(page, "#zone-to-search").click()
         page.wait_for_timeout(100)
-        page.locator("#room-Lz").focus()
+        in_step(page, "#room-Lz").focus()
         page.evaluate("window.scrollTo(0, 0)")
         _let_go(page, "**/api/zone-limits", limits)
         page.wait_for_function(SETTLED)
@@ -116,8 +117,8 @@ def test_controls_with_their_own_handoff_ask_once_and_a_measured_draft_asks_none
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
-        page.locator("#elevation-wall-x0").click()
-        page.locator("#edit-wall-original").click()
+        in_step(page, "#elevation-wall-x0").click()
+        in_step(page, "#edit-wall-original").click()
         plans = _requests(page, "/api/plan")
         page.locator("#material-kind-x0").select_option("assembly")
         page.wait_for_function(SETTLED)
