@@ -21,13 +21,16 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.shoebox import Point, Room
-from aosr.physics.furniture_scene import furniture_lane_inputs
-from aosr.physics.report_io import ReportInput, ReportOutput, solver_inputs
+from aosr.physics.furniture_scene import FurnitureLaneInputs, furniture_lane_inputs
+from aosr.physics.plan_report_paths import plan_path_table
+from aosr.physics.report_io import ReportInput, ReportOutput, SolverInputs, solver_inputs
 from aosr.physics.report_path_table import build_path_table
+from aosr.physics.report_plan import RoomPlan
 from aosr.physics.report_surfaces import RectangleZone, ZonesByWall, rectangle_zone_at
 from aosr.physics.room_paths import image_source_paths
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.run_views_field import FieldSolve, plane_slices
+from aosr.reporting.run_views_plan import OutlineWall, plan_outline, plan_path_bounces
 
 VIEWS_SCHEMA_VERSION: Literal["aosr.run_views.v1"] = "aosr.run_views.v1"
 # 結果頁反射圖的時間窗與階數（老闆定的結果頁樣子：20 ms、一到三階）；評分不讀這兩格。
@@ -136,6 +139,8 @@ class RunViews(BaseModel):
     reflections: Reflections
     seat_energy: SeatEnergy
     low_frequency_field: LowFrequencyField | None
+    # 非長方形房間（#1450）才有：地板輪廓，逆時針每一段牆；``room_m`` 是它的外框。長方形不寫這一鍵。
+    outline: tuple[OutlineWall, ...] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def _db(value: float) -> float:
@@ -155,6 +160,26 @@ def _zone(wall: str, point: tuple[float, float, float], zones: ZonesByWall | Non
     return rectangle_zone_at(wall, point, rectangles).id if rectangles else None
 
 
+def _plan_geometry(plan: RoomPlan, solved: SolverInputs, furniture: FurnitureLaneInputs | None) -> tuple[Hit, ...]:
+    """非長方形房間：路徑表每一列牆面列的反彈點，一列對一列（牆面還沒有分區，分區那一格一律 None）。"""
+    bounces = plan_path_bounces(plan=plan, room_m=solved.room, source=solved.source, receiver=solved.receiver,
+                                reflection_order_k=REFLECTION_MAX_ORDER, furniture=furniture)
+    ends = (solved.source.as_tuple(), solved.receiver.as_tuple())
+    return tuple((tuple("+".join(names) for names, _ in path),
+                  tuple(tuple((wall, None) for wall in names) for names, _ in path),
+                  tuple(_round(p) for p in (ends[0], *(point for _, point in path), ends[1])))
+                 for path in bounces)
+
+
+def _plan_hit(walls: tuple[Hit, ...], index: int, sequence: tuple[str, ...]) -> Hit:
+    """路徑表第 ``index`` 列的反彈點；兩次列舉只靠列號接起來，所以先核牆名序列對得上（審查 #1450），
+    日後路徑表自己重排或把家具列插進牆面列中間時直接擋下，不把甲路徑的點配上乙路徑的能量。"""
+    hit = walls[index] if index < len(walls) else None
+    if hit is None or tuple(wall for via in reversed(hit[0]) for wall in via.split("+")) != sequence:
+        raise ValueError(f"結果頁反射圖的反彈點跟路徑表第 {index} 列對不上（{'、'.join(sequence)}）")
+    return hit
+
+
 def _geometry(inputs: ReportInput) -> dict[tuple[tuple[str, ...], float], Hit]:
     """同一組鏡像幾何的反彈點與所在分區，用牆名序列與路程當鑰匙（路徑表那一列沒有存反彈點）。"""
     paths = image_source_paths(inputs.room_m, inputs.source_m, inputs.receiver_m, inputs.sound_speed_m_s,
@@ -162,18 +187,22 @@ def _geometry(inputs: ReportInput) -> dict[tuple[tuple[str, ...], float], Hit]:
     zones = inputs.surface_zones_by_wall
     out = {}
     for path in paths:
+        # 鑰匙照路徑表的牆名序列（從接收點那一側往回列）；畫的折線與 via 照聲音走的次序，從喇叭那一側數起。
         walls = tuple(wall for bounce in path.bounces for wall in bounce.walls)
-        points = (inputs.source_m.as_tuple(), *(bounce.point for bounce in path.bounces), inputs.receiver_m.as_tuple())
+        ahead = tuple(reversed(path.bounces))
+        points = (inputs.source_m.as_tuple(), *(bounce.point for bounce in ahead), inputs.receiver_m.as_tuple())
         out[walls, round(path.dist_m, 9)] = (
-            tuple("+".join(b.walls) for b in path.bounces),
-            tuple(tuple((wall, _zone(wall, b.point, zones)) for wall in b.walls) for b in path.bounces),
+            tuple("+".join(b.walls) for b in ahead),
+            tuple(tuple((wall, _zone(wall, b.point, zones)) for wall in b.walls) for b in ahead),
             tuple(_round(p) for p in points))
     return out
 
 
 def _pair_reflections(inputs: ReportInput, report: ReportOutput, *, speaker_id: str, receiver_id: str,
                       role: str, contact_rel: float | None) -> PairReflections:
-    """一到三階、相對直達 :data:`REFLECTION_WINDOW_MS` 內的每一條；大小照路徑表同一支程式在反射頻段算。"""
+    """一到三階、相對直達 :data:`REFLECTION_WINDOW_MS` 內的每一條；大小照路徑表同一支程式在反射頻段算。
+
+    非長方形房間（``inputs.plan``）走房間殼那一支路徑表（:func:`plan_path_table`），反彈點一列對一列另取。"""
     solved = solver_inputs(inputs)
     points = report.points or ()
     band = [(row.frequency_hz, row.scattering) for row in points
@@ -181,20 +210,30 @@ def _pair_reflections(inputs: ReportInput, report: ReportOutput, *, speaker_id: 
     if not band:
         raise ValueError("報表逐點表沒有反射頻段的頻點，結果頁反射圖算不了")
     frequencies = tuple(f for f, _ in band)
+    scattering = tuple(s for _, s in band)
     rho_c = solved.density_kg_m3 * solved.sound_speed_m_s
     furniture = furniture_lane_inputs(inputs.furniture, (solved.room.Lx, solved.room.Ly, solved.room.Lz),
                                       frequencies, rho_c, contact_rel=contact_rel)
-    table = build_path_table(
-        room=solved.room, source=solved.source, receiver=solved.receiver, sound_speed_m_s=solved.sound_speed_m_s,
-        rho_c_pa_s_per_m=rho_c, density_kg_m3=solved.density_kg_m3,
-        materials_by_wall=solved.materials_by_wall if solved.surface_zones_by_wall is None else {},
-        surface_zones_by_wall=solved.surface_zones_by_wall, frequencies_hz=frequencies,
-        scattering_coefficient=tuple(s for _, s in band), reflection_order_k=REFLECTION_MAX_ORDER,
-        source_model=solved.source_model, furniture=furniture)
-    geometry = _geometry(inputs)
+    if inputs.plan is not None:
+        table = plan_path_table(
+            plan=inputs.plan, room_m=solved.room, source=solved.source, receiver=solved.receiver,
+            sound_speed_m_s=solved.sound_speed_m_s, density_kg_m3=solved.density_kg_m3,
+            materials_by_wall=solved.materials_by_wall, frequencies_hz=frequencies,
+            scattering_coefficient=scattering, reflection_order_k=REFLECTION_MAX_ORDER,
+            source_model=solved.source_model, furniture=furniture)
+        plan_walls = _plan_geometry(inputs.plan, solved, furniture)
+    else:
+        table = build_path_table(
+            room=solved.room, source=solved.source, receiver=solved.receiver, sound_speed_m_s=solved.sound_speed_m_s,
+            rho_c_pa_s_per_m=rho_c, density_kg_m3=solved.density_kg_m3,
+            materials_by_wall=solved.materials_by_wall if solved.surface_zones_by_wall is None else {},
+            surface_zones_by_wall=solved.surface_zones_by_wall, frequencies_hz=frequencies,
+            scattering_coefficient=scattering, reflection_order_k=REFLECTION_MAX_ORDER,
+            source_model=solved.source_model, furniture=furniture)
+        box_walls = _geometry(inputs)
     direct = next(row for row in table.rows if row.order == 0)
     paths = []
-    for row in table.rows:
+    for index, row in enumerate(table.rows):
         relative_ms = (row.delay_s - direct.delay_s) * 1000.0
         if relative_ms > REFLECTION_WINDOW_MS:
             continue
@@ -203,8 +242,10 @@ def _pair_reflections(inputs: ReportInput, report: ReportOutput, *, speaker_id: 
             hits: tuple[tuple[tuple[str, str | None], ...], ...] = ((),)
             line: tuple[Vec3, ...] = (_round(solved.source.as_tuple()), _round(row.reflection_point_m),
                                       _round(solved.receiver.as_tuple()))
+        elif inputs.plan is not None:
+            via, hits, line = _plan_hit(plan_walls, index, row.wall_sequence)
         else:
-            via, hits, line = geometry[row.wall_sequence, round(row.distance_m, 9)]
+            via, hits, line = box_walls[row.wall_sequence, round(row.distance_m, 9)]
         paths.append(ReflectionPath(order=row.order, via=via, zones=hits, points=line, t_ms=round(relative_ms, 3),
                                     db=_db(float(np.mean(row.relative_direct_energy)))))
     return PairReflections(speaker_id=speaker_id, receiver_id=receiver_id, role=role,
@@ -261,11 +302,14 @@ def build_views(result: SchemeResult, inputs_by_pair: Mapping[tuple[str, str], R
                 field: FieldSolve | None) -> RunViews:
     """從存好的結果與同一份已驗逐對輸入組結果頁資料；``field`` 是 None（有限元素從分片注入）時沒有聲壓場。
 
-    結果頁還只會畫長方形（反射路徑與聲壓切面都照外框算），非長方形房間在這裡擋下（#1403）。
+    非長方形房間（#1450）：反射照房間殼算、多存一份地板輪廓；聲壓切面還照外框取點，這種房間不收（``field`` 要是 None）。
     """
     scheme = result.scheme
-    if scheme.scene.plan is not None or any(item.plan is not None for item in inputs_by_pair.values()):
-        raise ValueError("結果頁資料還只會算長方形房間，非長方形房間（scene.plan）這一跑不存結果頁")
+    plan = scheme.scene.plan
+    if any(item.plan != plan for item in inputs_by_pair.values()):
+        raise ValueError("逐對輸入的房間平面跟方案不同")
+    if plan is not None and field is not None:
+        raise ValueError("聲壓切面還照長方形外框取點，非長方形房間不收")
     contact_rel = None if scheme.furniture is None else furniture_contact_rel(default_precision_contracts_path())
     room = scheme.scene.room_m
     reflections = tuple(
@@ -282,7 +326,8 @@ def build_views(result: SchemeResult, inputs_by_pair: Mapping[tuple[str, str], R
         reflections=Reflections(window_ms=REFLECTION_WINDOW_MS, max_order=REFLECTION_MAX_ORDER,
                                 level_band_hz=LEVEL_BAND_HZ, pairs=reflections),
         seat_energy=_seat_energy(result),
-        low_frequency_field=None if field is None else _field(field, room, scheme.speakers))
+        low_frequency_field=None if field is None else _field(field, room, scheme.speakers),
+        outline=None if plan is None else plan_outline(plan, room))
 
 
 def views_path(result_path: Path) -> Path:
