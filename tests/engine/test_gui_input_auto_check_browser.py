@@ -217,6 +217,7 @@ def test_a_click_right_after_typing_lands_and_the_check_goes_after_the_press(tmp
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
+        no_autosave(page)  # 考的是點擊與檢查的先後；自動存檔存之前那一問另有考卷
         in_step(page, "#elevation-wall-x0").click()
         show_step(page, "01")
         page.evaluate("""() => {
