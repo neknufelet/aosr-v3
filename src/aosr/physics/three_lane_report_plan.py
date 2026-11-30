@@ -51,7 +51,7 @@ from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.plan_layer_materials import PlanLayerMaterials
 from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
-from aosr.physics.report_surfaces import WallScattering
+from aosr.physics.report_surfaces import WallScattering, report_materials_code
 from aosr.physics.shell_geometric_lane import ShellAcoustics, solve_shell_early_lane, solve_shell_geometric_lane
 from aosr.physics.shell_late_energy import ShellLateGeometry, shell_late_geometry, solve_shell_late_energy_by_order
 from aosr.physics.shell_paths import shell_path_table
@@ -255,9 +255,11 @@ def _prepare_room(room: PlanRoom, materials: tuple[tuple[Wall, SurfaceMaterial],
     )
 
 
-def plan_unchecked_capability(materials_by_wall: Mapping[Wall, SurfaceMaterial]) -> report.ReportCapability:
-    """沒查能力表時的回報（同長方體那一路的 ``_unchecked_capability``），房型寫 plan。"""
-    return replace(report._unchecked_capability(materials_by_wall), room="plan")
+def plan_unchecked_capability(materials_by_wall: Mapping[Wall, SurfaceMaterial],
+                              corner_materials: Sequence[SurfaceMaterial] = ()) -> report.ReportCapability:
+    """沒查能力表時的回報（同長方體那一路的 ``_unchecked_capability``），房型寫 plan；斜牆自己給的材料一起分類。"""
+    return replace(report._unchecked_capability(materials_by_wall), room="plan",
+                   materials=report_materials_code(materials_by_wall, extra_materials=tuple(corner_materials)))
 
 
 def _pair_report(shared: _Shared, source: Point, receiver: Point, fem_energy: tuple[float, ...]) -> report.ThreeLaneReport:
@@ -315,7 +317,9 @@ def solve_plan_reports(
                              tuple(sorted((corner_materials or {}).items())), sound_speed_m_s,
                              density_kg_m3, reflection_order_k, low_frequency_axis)
     shared = _Shared(prepared, scattering_by_wall,
-                     capability if capability is not None else plan_unchecked_capability(materials_by_wall), source_model)
+                     capability if capability is not None else plan_unchecked_capability(
+                         materials_by_wall, tuple(item.material for _, item in sorted((corner_materials or {}).items()))),
+                     source_model)
     if fem_energies is not None:
         from aosr.physics.three_lane_report_batch import _injected_energies
         energies = _injected_energies(fem_energies, sources, receivers, len(prepared.fem_frequencies_hz))

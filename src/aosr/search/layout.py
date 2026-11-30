@@ -209,6 +209,8 @@ def plan_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project:
     if limits.plan is None:
         return project.scene.plan
     _check_unit(unit, settings)
+    if project.scene.plan is not None and project.scene.plan.corner_materials:
+        raise ValueError("房型搜尋還不收斜牆自己的材質（scene.plan.corner_materials），候選平面不會帶它")
     values = dict(zip(PLAN_QUANTITIES, plan_values(project.scene.plan), strict=True))
     for name, span in _plan_spans(settings):
         values[name] = min(span.high, max(span.low, span.low + unit[name] * (span.high - span.low)))

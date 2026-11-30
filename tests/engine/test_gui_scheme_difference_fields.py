@@ -103,6 +103,7 @@ def test_every_scheme_model_field_is_compared_or_has_named_reason(scheme_pair: t
     seen.update(_surface_fields(scheme))
     seen.update(_rectangle_fields(scheme))
     seen.update(_plan_fields(document))
+    seen.update(_corner_material_fields(document))
     seen.update(_zone_scattering_fields())
     assert _leaves(Scheme) == seen | EXEMPTIONS.keys()
     assert all(EXEMPTIONS.values())
@@ -129,6 +130,44 @@ def _plan_fields(document: dict[str, Json]) -> set[str]:
     assert {row.path for row in rows} == {f"scene.plan.{name}" for name in names}
     assert {row.a_text for row in rows} == {"長方形（不推不切）"}
     return {f"scene.plan.{name}" for name in names}
+
+
+def _corner_material_fields(document: dict[str, Json]) -> set[str]:
+    """斜牆自己的材質（#1403 第四刀 a2）：材料照整面一區那一格的同一句白話（``material_summary``）比，所以每一個材料欄位
+    比不比得出來，跟 :func:`_surface_fields` 那一組同一個證明；這裡逐類各改一次證明接上了：一個角一列、散射另一列、
+    沒給的那一邊寫「跟側牆一樣」。實測表斜牆不收（門口擋），那幾格沒有方案改得到。"""
+    cut = {"along_end_m": 0.8, "along_side_m": 0.8}
+    zero = {"along_end_m": 0.0, "along_side_m": 0.0}
+    plan: dict[str, Json] = {"front_wall": "x0", **{part: {"front_inset_m": 0.0, "back_inset_m": 0.0} for part in ("left", "right")},
+                             "front_left": dict(zero), "front_right": dict(zero), "back_left": dict(cut), "back_right": dict(cut)}
+    board: Json = {"kind": "assembly", "layers": [{"kind": "board", "surface_mass_kg_m2": 0.15, "resistance_pa_s_m": 80.0},
+                                                  {"kind": "air", "thickness_m": 0.43}], "backing": "rigid"}
+    data = deepcopy(document)
+    cast(dict[str, Json], data["scene"])["plan"] = plan
+    bare = Scheme.model_validate(data)
+    corner = ("scene", "plan", "corner_materials")
+    one = _change(data, corner, {"back_left": {"material": board}})
+    one_document = cast(dict[str, Json], one.model_dump(mode="json"))
+    left = "scene.plan.corner_materials.back_left"
+    rows = scheme_differences(bare, one)
+    assert [(row.path, row.a_text) for row in rows] == [(f"{left}.material", "跟側牆一樣")]
+    cases: tuple[tuple[tuple[str | int, ...], Json, set[str]], ...] = (
+        ((*corner, "back_left", "material", "layers", 1, "thickness_m"), 0.2, {f"{left}.material"}),
+        ((*corner, "back_left", "material", "layers", 0), {"kind": "air", "thickness_m": 0.1}, {f"{left}.material"}),
+        ((*corner, "back_left", "material"), {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}, {f"{left}.material"}),
+        ((*corner, "back_left", "scattering"), {"value": 0.3, "source": "考卷"}, {f"{left}.scattering"}),
+        ((*corner, "back_right"), {"material": board}, {"scene.plan.corner_materials.back_right.material"}),
+    )
+    for path, value, expected in cases:
+        rows = scheme_differences(one, _change(one_document, path, value))
+        assert {row.path for row in rows} == expected, path
+        assert all(row.a_text != row.b_text and "未設定" not in row.a_text + row.b_text for row in rows), path
+    banded = _change(one_document, (*corner, "back_left", "scattering"),
+                     {"bands": [{"frequency_hz": 500.0, "value": 0.2}, {"frequency_hz": 2000.0, "value": 0.6}], "source": "考卷"})
+    moved = _change(cast(dict[str, Json], banded.model_dump(mode="json")),
+                    (*corner, "back_left", "scattering", "bands", 1, "frequency_hz"), 4000.0)
+    assert {row.path for row in scheme_differences(banded, moved)} == {f"{left}.scattering"}
+    return {leaf for leaf in _leaves(Scheme) if leaf.startswith("scene.plan.corner_materials[].")}
 
 
 def _rectangle_fields(scheme: Scheme) -> set[str]:

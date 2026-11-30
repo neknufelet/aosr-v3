@@ -34,8 +34,7 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.furniture_display import furniture_material_lines
 from aosr.gui.problem_text import field_name, fixed_material_summary, rectangle_zone_summary, wall_zone_rows
 from aosr.gui.wall_words import wall_words
-from aosr.gui.compare_plan import RECTANGLE, collect_plan
-from aosr.materials.scattering import MaterialScattering
+from aosr.gui.compare_plan import collect_plan, plan_missing_text, scattering_words
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.gui.result_view import CategoryView, FrequencyResponse, LABELS, ResultView, ViewModel
 from aosr.reporting.scheme import RoomPlacement, Scheme
@@ -523,12 +522,6 @@ _ZONE_SCATTERING_PREFIX = "scene.zone_scattering."
 _NO_ZONE_SCATTERING = "沒帶（照牆或預設值）"
 
 
-def _scattering_words(scattering: MaterialScattering) -> str:
-    value = (f"{scattering.value:g}" if scattering.bands is None
-             else "、".join(f"{band.frequency_hz:g} Hz {band.value:g}" for band in scattering.bands))
-    return f"{value}（出處：{scattering.source}）"
-
-
 def _zone_scattering_cells(scheme: Scheme, walls: Mapping[str, str]) -> dict[str, tuple[str, str]]:
     """分區材料帶的散射係數一區一格（#1400）：鍵同材料那一格，值是（顯示名、一句白話）；沒帶的不列，
     兩邊都沒帶就不多一列，舊方案比起來跟以前一樣。"""
@@ -539,7 +532,7 @@ def _zone_scattering_cells(scheme: Scheme, walls: Mapping[str, str]) -> dict[str
                 continue
             key = f"{wall}.{zone.id}" if isinstance(zone, RectangleZone) else wall
             name = walls.get(wall, wall) + (f" › 分區 {zone.id}" if isinstance(zone, RectangleZone) else "")
-            cells[key] = (f"{name}散射", _scattering_words(zone.scattering))
+            cells[key] = (f"{name}散射", scattering_words(zone.scattering))
     return cells
 
 
@@ -577,7 +570,7 @@ def scheme_differences(a: Scheme, b: Scheme) -> tuple[SchemeChange, ...]:
                 # 牆面一邊整面、一邊分區（或區代號不同）：缺的那一邊照實說，不寫成「未設定」。
                 missing = (("沒有這一區" if path.count(".") > 2 else "這一面分區（見各區）")
                            if path.startswith(_MATERIAL_PATH_PREFIX)
-                           else RECTANGLE if path.startswith("scene.plan.")
+                           else plan_missing_text(path) if path.startswith("scene.plan.")
                            else _NO_ZONE_SCATTERING if path.startswith(_ZONE_SCATTERING_PREFIX) else "未設定")
                 a_text = _text(left[path], unit) if path in left else missing
                 b_text = _text(right[path], unit) if path in right else missing

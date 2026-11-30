@@ -7,12 +7,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aosr.config.room_plan import room_plan_settings
 from aosr.geometry.plan_walls import CORNERS, CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
 from aosr.geometry.shoebox import Room
-from aosr.materials.construction_models import SurfaceMaterial
+from aosr.materials.construction_models import MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 
 
@@ -59,6 +59,15 @@ class PlanCornerMaterial(BaseModel):
     scattering: MaterialScattering | None = Field(
         default=None, exclude_if=lambda value: value is None,
         description="這面斜牆的散射係數；不給就照側牆那一格")
+
+    @model_validator(mode="after")
+    def _no_measured_table(self) -> PlanCornerMaterial:
+        # 實測表的接縫報告與結果頁的實測段還只認六面（#1445 審查）；斜牆先不收，免得報表少一段而不自知。
+        material = self.material
+        if isinstance(material, MeasuredImpedance) or isinstance(material, MountedOnWall) and isinstance(
+                material.wall, MeasuredImpedance):
+            raise ValueError("斜牆還不收實測表材料（含貼在實測原牆上的構造）")
+        return self
 
 
 # 角名對斜牆材質（引擎各處收這一型；RoomPlan 那一格是它的 dict）。
