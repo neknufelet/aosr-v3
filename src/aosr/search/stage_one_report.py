@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from aosr.reporting.result import ResultOrigin
 from aosr.reporting.stage_one_result import StageOneResult, load_stage_one_result, wall_assumption_text
@@ -49,6 +50,7 @@ class StageOneSearchReport:
     room_range: bool = False
     shortlist_lines: tuple[str, ...] = ()
     refine_state: str | None = None  # 第一階段細算摘要現在的狀態；沒有或讀不回是 None，外圈結論照網頁同一條判過期
+    front_wall: Literal["x0", "xL", "y0", "yL"] | None = None  # 搜尋設定的前牆；房型格判哪個角真的切了要用
 
 
 def _read(store: SearchStore, row: ledger.LedgerRow) -> StageOneReportRow:
@@ -88,7 +90,7 @@ def build_stage_one_report(store: SearchStore) -> StageOneSearchReport:
         tuple(_read(store, row) for row in scored), tuple(_read(store, row) for row in excluded),
         stage_one_refine_lines(store), stage_one_post_check_lines(store), time_limit_lines(store),
         room_range=store.settings.layout.room_range is not None, shortlist_lines=stage_one_shortlist_lines(store),
-        refine_state=_refine_state(store))
+        refine_state=_refine_state(store), front_wall=store.settings.layout.front_wall)
 
 
 def _refine_state(store: SearchStore) -> str | None:
@@ -145,7 +147,7 @@ def render_stage_one_text(report: StageOneSearchReport) -> str:
         "每支喇叭：主項／穩健性；最強峰／最深谷（頻率 Hz、高度 dB 對自己那條直線、寬度八度）"]
     for rank, item in enumerate(report.ranked, 1):
         meters = item.row.params_m
-        room = (f"{meters['room_Lx']:.6f}×{meters['room_Ly']:.6f}×{meters['room_Lz']:.6f}{plan_cells_text(meters)}｜"
+        room = (f"{meters['room_Lx']:.6f}×{meters['room_Ly']:.6f}×{meters['room_Lz']:.6f}{plan_cells_text(meters, report.front_wall)}｜"
                 if report.room_range else "")
         lines.append(f"{rank}｜試算 {item.trial_number}｜{meters['front_distance']:.6f}／"
             f"{meters['spacing']:.6f}／{meters['listening_distance']:.6f}｜{room}{item.row.score}")
@@ -164,7 +166,7 @@ def render_stage_one_text(report: StageOneSearchReport) -> str:
             detail = "缺少結果"
         meters = item.row.params_m
         room = (f"；房間 長×寬×高（公尺）：{meters['room_Lx']:.6f}×{meters['room_Ly']:.6f}×{meters['room_Lz']:.6f}"
-                f"{plan_cells_text(meters)}" if report.room_range else "")
+                f"{plan_cells_text(meters, report.front_wall)}" if report.room_range else "")
         lines.append(f"試算 {item.trial_number}：{label}；{detail}{room}")
     lines.extend(report.time_limit_lines)
     lines.extend(report.refine_lines)

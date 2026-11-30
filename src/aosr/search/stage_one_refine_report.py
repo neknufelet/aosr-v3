@@ -60,7 +60,7 @@ def _row(store: SearchStore, status: StageOneRefineStatus, seat: SelectionSeat, 
                     detail += f"；{refined.reason}"
     if seat.peak_reason is not None:
         detail += f"；搜尋軸大峰量不到：{seat.peak_reason}"
-    room = (f"{meters['room_Lx']:.6f}×{meters['room_Ly']:.6f}×{meters['room_Lz']:.6f}{plan_cells_text(meters)}｜"
+    room = (f"{meters['room_Lx']:.6f}×{meters['room_Ly']:.6f}×{meters['room_Lz']:.6f}{plan_cells_text(meters, store.settings.layout.front_wall)}｜"
             if store.settings.layout.room_range is not None else "")
     return (f"{rank}｜試算 {seat.trial_number}｜{seat.search_rank}｜{roles}｜"
         f"{meters['front_distance']:.6f}／{meters['spacing']:.6f}／{meters['listening_distance']:.6f}｜"
