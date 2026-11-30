@@ -111,7 +111,7 @@ def solve_checked_physics(
     fem = fem_inputs(scheme, solved, materials_by_wall=solved.materials_by_wall)
     before_solve = time.perf_counter()
     if first.plan is not None:
-        raw = _solve_plan(solved, first.plan, fem.sources, fem.receivers, capabilities, fem_energies)
+        raw = _solve_plan(solved, first.plan, fem.sources, fem.receivers, capabilities, fem_energies, contact_rel)
     else:
         raw = _solve_box(solved, fem.room, fem.sources, fem.receivers, capabilities, fem_energies, contact_rel)
     before_output = time.perf_counter()
@@ -128,12 +128,12 @@ def solve_checked_physics(
 
 def _solve_plan(solved: SolverInputs, plan: RoomPlan, sources: Mapping[str, Point], receivers: Mapping[str, Point],
                 capabilities: CapabilityTable, fem_energies: Mapping[tuple[str, str], Sequence[float]] | None,
-                ) -> dict[tuple[str, str], three_lane_report.ThreeLaneReport]:
-    """非長方形房間（#1403）走房間殼那一路；家具、天雲、牆面上的矩形分區還不收（方案門口已擋，這裡再守一次），
-    整面一種材料（含構造與實測）照外框那一面的材料走。"""
+                contact_rel: float | None) -> dict[tuple[str, str], three_lane_report.ThreeLaneReport]:
+    """非長方形房間（#1403）走房間殼那一路；家具與天雲跟長方體那一路同一套（第四刀 b）。牆面上的矩形分區還不收
+    （方案門口已擋，這裡再守一次），整面一種材料（含構造與實測）照外框那一面的材料走。"""
     zones = solved.surface_zones_by_wall or {}
-    if solved.furniture is not None or any(isinstance(cell, RectangleZone) for cells in zones.values() for cell in cells):
-        raise ValueError("非長方形房間還不收家具、天雲與牆面上的矩形分區")
+    if any(isinstance(cell, RectangleZone) for cells in zones.values() for cell in cells):
+        raise ValueError("非長方形房間還不收牆面上的矩形分區")
     return solve_plan_reports(
         room=PlanRoom.of(plan, solved.room), source_model=solved.source_model,
         sources=sources, receivers=receivers, sound_speed_m_s=solved.sound_speed_m_s,
@@ -142,7 +142,8 @@ def _solve_plan(solved: SolverInputs, plan: RoomPlan, sources: Mapping[str, Poin
         capability=report_capability(capabilities, solved.materials_by_wall, solved.surface_zones_by_wall, plan=True,
                                      corner_materials=tuple(item.material for item in (plan.corner_materials or {}).values())),
         reflection_order_k=solved.reflection_order_k, low_frequency_axis=solved.low_frequency_axis,
-        fem_energies=fem_energies, corner_materials=plan.corner_materials)
+        fem_energies=fem_energies, corner_materials=plan.corner_materials,
+        furniture=solved.furniture, contact_rel=contact_rel)
 
 
 def _solve_box(solved: SolverInputs, room: Room, sources: Mapping[str, Point], receivers: Mapping[str, Point],
