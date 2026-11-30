@@ -79,7 +79,7 @@ class StandardsChecklist(BaseModel):
 def _nearest(point: Point, room: Room, walls: tuple[Wall, ...], label: str, plan: RoomPlan | None = None) -> ActualValue:
     """垂直距離取最短；等距時採 Wall（牆面）的固定順序。
 
-    非長方形房間（#1403 第四刀 c）量平面上的那幾面：側牆被推進來就量推進來的那面，切掉的角量斜牆（算它那一側的側牆，
+    非長方形房間（#1403 第四刀 c）量平面上的那幾面（量到牆段）：側牆被推進來就量推進來的那面，切掉的角量斜牆（算它那一側的側牆，
     最近面寫斜牆的名字，斜牆排在六面後面）；地板天花照舊。
     """
     distances = [(abs(point.as_tuple()[wall.axis()] - wall.plane(room)), _SURFACE_ORDER.index(wall.wall_name()),
@@ -92,7 +92,10 @@ def _nearest(point: Point, room: Room, walls: tuple[Wall, ...], label: str, plan
                 continue
             (x0, y0), (x1, y1) = edge.start, edge.end
             name = edge.wall if edge.wall in CORNERS else frame.box_wall(edge.wall)
-            gap = abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0)) / edge.length_m()
+            # 量到牆段（不是無限延長線）：主位那一組不含前牆，前斜牆的延長線可能在前牆外面。
+            dx, dy = x1 - x0, y1 - y0
+            t = min(1.0, max(0.0, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)))
+            gap = math.hypot(x - (x0 + t * dx), y - (y0 + t * dy))
             distances.append((gap, _SURFACE_ORDER.index(name), name))
     gap, _, name = min(distances)
     return ActualValue(label=label, value=gap, unit="m", closest_surface=name)
