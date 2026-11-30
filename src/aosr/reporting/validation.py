@@ -124,7 +124,7 @@ def checked_inputs(document: object, *, capabilities: CapabilityTable,
     """驗方案和每一對輸入；失敗時同一種欄位路徑訊息。
 
     非長方形房間（``scene.plan``）只有第一階段的低頻有限元素與單一方案入口（:func:`checked_scheme_inputs`）
-    算得了（票 #1403），那兩路傳 ``allow_plan=True``；其餘每一路（搜尋、模態解析解、材料梯度、結果頁）都只會
+    算得了（票 #1403），那兩路傳 ``allow_plan=True``；其餘每一路（搜尋、模態解析解、材料梯度）都只會
     算長方形，在這裡擋下，不讓它們把外框當成房間算出一個看起來正常的數字。
     """
     scheme = validated_scheme(document)
