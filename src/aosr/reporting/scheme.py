@@ -8,7 +8,9 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, StrictBool, field_validator, model_validator
 
 from aosr.config.frequency_axis import LowFrequencyAxis
+from aosr.config.room_plan import room_plan_settings
 from aosr.geometry.furniture import FurnitureKind
+from aosr.geometry.plan_walls import CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.report_furniture import (
     AbsoluteFurniture, CardinalYaw, FiniteCoordinate, FurnitureRecord, normalized_furniture,
@@ -57,6 +59,61 @@ class FurnitureSpec(FurnitureRecord):
         return self
 
 
+def plan_limits() -> PlanLimits:
+    """產品設定裡的平面界線（最短牆長與長度容差），平面描法每一處都拿這一份。"""
+    settings = room_plan_settings()
+    return PlanLimits(settings.min_wall_m, settings.length_tolerance_m)
+
+
+class PlanSide(BaseModel):
+    """一面側牆：前端、後端各從外框往內推多少（m）。"""
+
+    model_config = FROZEN
+    front_inset_m: float = Field(ge=0.0)
+    back_inset_m: float = Field(ge=0.0)
+
+
+class PlanCorner(BaseModel):
+    """一個角的斜牆：從真轉角沿前（後）牆量多少、沿側牆量多少（m）；兩個都是零就是沒切。"""
+
+    model_config = FROZEN
+    along_end_m: float = Field(ge=0.0)
+    along_side_m: float = Field(ge=0.0)
+
+
+class RoomPlan(BaseModel):
+    """非長方形房間的平面（票 #1403）：外框就是 ``Scene.room_m``，前牆是它的哪一面，加上八面牆怎麼推。
+
+    描法與座標見 :mod:`aosr.geometry.plan_walls`。房高照外框的高；牆一律直立。
+    """
+
+    model_config = FROZEN
+    front_wall: Literal["x0", "xL", "y0", "yL"]
+    left: PlanSide
+    right: PlanSide
+    front_left: PlanCorner
+    front_right: PlanCorner
+    back_left: PlanCorner
+    back_right: PlanCorner
+
+    def frame(self, room: Room) -> PlanFrame:
+        return PlanFrame(self.front_wall, room)
+
+    def plan_walls(self, room: Room) -> PlanWalls:
+        """換成平面框裡的幾何；外框的前後長、左右寬照前牆是哪一面取。"""
+        depth, width = self.frame(room).depth_width()
+
+        def side(item: PlanSide) -> SideWall:
+            return SideWall(item.front_inset_m, item.back_inset_m)
+
+        def corner(item: PlanCorner) -> CornerCut:
+            return CornerCut(item.along_end_m, item.along_side_m)
+
+        return PlanWalls(depth, width, side(self.left), side(self.right),
+                         (corner(self.front_left), corner(self.front_right),
+                          corner(self.back_left), corner(self.back_right)))
+
+
 class Scene(BaseModel):
     """只收報表輸入的共用場景欄；選填 None 等於未給，交給報表模型補預設。"""
 
@@ -70,6 +127,7 @@ class Scene(BaseModel):
     scattering_by_wall: dict[str, float] | None = None
     reflection_order_k: int | None = None
     low_frequency_axis: LowFrequencyAxis | None = None
+    plan: RoomPlan | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
     @model_validator(mode="wrap")
@@ -77,6 +135,14 @@ class Scene(BaseModel):
     def _normalized_surfaces(cls, value: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
         result = handler(normalized_surfaces(value))
         validate_surface_partition(result.room_m, result.surface_zones_by_wall)
+        if result.plan is not None:
+            if result.surface_zones_by_wall is not None:
+                raise ValueError("非長方形房間還不收牆面分區")
+            limits = plan_limits()
+            short = result.plan.plan_walls(result.room_m).shortfalls(limits)
+            if short:
+                listed = "、".join(f"{item.wall} 剩 {item.length_m:.3f} m" for item in short)
+                raise ValueError(f"房間平面有牆短於 {limits.min_wall_m} m：{listed}")
         return result
 
     def require_whole_walls(self) -> None:
@@ -263,7 +329,8 @@ def pair_input_document(scheme: Scheme, source: Point, receiver: Point,
 
     管線組文件與結果檔的自我一致核對都用這一支，規則只有一份。
     """
-    document = scheme.scene.model_dump(mode="json", exclude_none=True)
+    # 平面（非長方形）不進報表文件：報表那一路只會算長方形，非長方形由 checked_inputs 擋在門口。
+    document = scheme.scene.model_dump(mode="json", exclude_none=True, exclude={"plan"})
     document["source_m"] = {"x": source.x, "y": source.y, "z": source.z}
     document["receiver_m"] = {"x": receiver.x, "y": receiver.y, "z": receiver.z}
     document["source_model"] = source_model

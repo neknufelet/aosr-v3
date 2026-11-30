@@ -1,0 +1,236 @@
+"""第一階段搜尋把房型（票 #1403，每面牆可推可轉、左右對稱）當成可搜的量；期待值都是手算的。"""
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
+from aosr.geometry.shoebox import Point, Wall
+from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.search import ledger
+from aosr.search.constraints import Reason, check
+from aosr.search.labels import COUNT_REASONS, PARAM_LABELS
+from aosr.search.layout import (
+    PLAN_QUANTITIES, LayoutParams, meter_quantities_for, place, plan_from_unit, project_in, room_start, space_for,
+)
+from aosr.search.layout_settings import LayoutSettings, RoomRange
+from aosr.search.run import CandidateJob
+from aosr.search.sampler import Proposal, SamplerAdapter
+from aosr.search.stage_one_worker import StageOneComputed
+from tests.engine import _search_stage_one_cases as search, _stage_one_cases as stage
+from tests.engine._search_room_loop_cases import layout_for
+
+
+NO = {"along_end_m": 0.0, "along_side_m": 0.0}
+PLACEMENT = ("front_distance", "spacing", "listening_distance")
+ROOM_KEYS = ("room_Lx", "room_Ly", "room_Lz")
+
+
+def plan_document(*, side: tuple[float, float] = (0.0, 0.0), front: Mapping[str, float] = NO,
+                  back: Mapping[str, float] = NO, right: tuple[float, float] | None = None,
+                  front_wall: str = "x0") -> dict[str, object]:
+    left_side = {"front_inset_m": side[0], "back_inset_m": side[1]}
+    other = left_side if right is None else {"front_inset_m": right[0], "back_inset_m": right[1]}
+    return {"front_wall": front_wall, "left": left_side, "right": other, "front_left": front,
+            "front_right": front, "back_left": back, "back_right": back}
+
+
+def with_plan(document: dict[str, object]) -> Scheme:
+    """六點與房間照第一階段案例（6.3×4.1×2.9），只加平面。"""
+    item = stage.scheme().model_dump(mode="json")
+    item["scene"]["plan"] = document
+    return Scheme.model_validate(item)
+
+
+def plan_layout(plan: dict[str, object], **fields: object) -> LayoutSettings:
+    return layout_for(room_range={"plan": plan}, **fields)
+
+
+def test_room_range_may_search_only_the_plan() -> None:
+    chosen = RoomRange.model_validate({"plan": {"side_back_inset_m": {"low": 0.0, "high": 1.0}}})
+    assert chosen.Lx is None and chosen.plan is not None
+    # 沒設房型範圍的外框存檔不多一格：舊的搜尋資料夾指紋不變。
+    assert "plan" not in RoomRange.model_validate({"Lx": {"low": 5.0, "high": 8.0}}).model_dump()
+
+
+@pytest.mark.parametrize("document,message", [
+    ({}, "至少一邊或一格房型可調"),
+    ({"plan": {}}, "room_range.plan 至少一格可調"),
+    ({"plan": {"side_front_inset_m": {"low": -0.1, "high": 1.0}}}, "不可小於 0"),
+])
+def test_plan_range_rejects_empty_or_negative(document: dict[str, object], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        RoomRange.model_validate(document)
+
+
+def test_space_and_meters_add_plan_quantities_in_order() -> None:
+    chosen = plan_layout({"back_corner_side_m": {"low": 0.0, "high": 1.0},
+                          "side_front_inset_m": {"low": 0.0, "high": 0.5}})
+    assert tuple(space_for(chosen)) == (*PLACEMENT, "plan_side_front_inset", "plan_back_corner_side")
+    assert meter_quantities_for(chosen) == (*PLACEMENT, *ROOM_KEYS, *PLAN_QUANTITIES)
+    assert all(name in PARAM_LABELS for name in PLAN_QUANTITIES)
+
+
+def test_plan_from_unit_is_symmetric_and_keeps_unsearched_cells() -> None:
+    project = with_plan(plan_document(side=(0.3, 0.0), back={"along_end_m": 0.4, "along_side_m": 0.6}))
+    chosen = plan_layout({"side_back_inset_m": {"low": 0.0, "high": 1.0},
+                          "front_corner_end_m": {"low": 0.25, "high": 1.25}})
+    unit = {"front_distance": 0.5, "spacing": 0.5, "listening_distance": 0.5,
+            "plan_side_back_inset": 0.25, "plan_front_corner_end": 0.5}
+    plan = plan_from_unit(unit, chosen, project)
+    assert plan is not None and plan.front_wall == "x0"
+    assert (plan.left.front_inset_m, plan.left.back_inset_m) == (0.3, 0.25)  # 前端內推抄專案，後端 0+0.25×1
+    assert (plan.front_left.along_end_m, plan.front_left.along_side_m) == (0.75, 0.0)  # 0.25+0.5×1；沿側牆抄專案的 0
+    assert (plan.back_left.along_end_m, plan.back_left.along_side_m) == (0.4, 0.6)
+    assert (plan.right, plan.front_right, plan.back_right) == (plan.left, plan.front_left, plan.back_left)
+
+
+def test_all_zero_plan_is_the_rectangle() -> None:
+    chosen = plan_layout({"side_back_inset_m": {"low": 0.0, "high": 1.0}})
+    unit = {"front_distance": 0.5, "spacing": 0.5, "listening_distance": 0.5, "plan_side_back_inset": 0.0}
+    assert plan_from_unit(unit, chosen, stage.scheme()) is None
+
+
+def _candidate(document: dict[str, object] | None) -> tuple[Scheme, LayoutSettings]:
+    # 主位推到離後牆 0.3 m、往左（y 小）偏 1.2 m，座位才會碰到切掉的後左角。
+    chosen = plan_layout({"side_back_inset_m": {"low": 0.0, "high": 1.0}}, axis_offset_m=-1.2,
+                         listening_distance_m={"low": 0.5, "high": 6.0})
+    project = stage.scheme()
+    plan = None if document is None else RoomPlan.model_validate(document)
+    return project_in(project, project.scene.room_m, plan, replace_plan=True), chosen
+
+
+def test_seat_in_cut_back_corner_is_outside_the_room() -> None:
+    # 主位 (6.0, 0.85)，左邊座位轉到 (6.0, 0.75)、後面 (6.1, 0.85)；後兩角沿兩邊各切 1.2 m，
+    # 斜牆是 y = x − 5.1，兩個座位都在牆外 0.15/√2 m（主位在牆外 0.05/√2 m）。
+    params = LayoutParams(1.0, 1.2, 5.0)
+    rectangle, chosen = _candidate(None)
+    assert check(rectangle, chosen, place(rectangle, chosen, params)) == ()
+    cut, chosen = _candidate(plan_document(back={"along_end_m": 1.2, "along_side_m": 1.2}))
+    violations = check(cut, chosen, place(cut, chosen, params))
+    assert [item.reason for item in violations] == [Reason.SEAT_OUTSIDE_ROOM]
+    assert violations[0].amount_m == pytest.approx(0.15 / math.sqrt(2.0), rel=1e-12)
+
+
+def test_pushed_side_wall_catches_the_cabinet() -> None:
+    # 左喇叭聲學中心 (1.0, 0.25)，箱寬 0.25：箱子最左到 y≈0.125。側牆前端推 0.4 m、後端不推，
+    # 牆線過 (0, 0.4) 與 (6.3, 0)：在 x≈1 那裡牆在 y≈0.337，箱子整個角都在牆外。
+    params = LayoutParams(1.0, 1.2, 2.0)
+    cut, chosen = _candidate(plan_document(side=(0.4, 0.0)))
+    reasons = {item.reason for item in check(cut, chosen, place(cut, chosen, params))}
+    assert Reason.CABINET_OUTSIDE_ROOM in reasons
+
+
+def test_short_wall_is_the_only_reason_and_counts_its_shortfall() -> None:
+    # 兩面側牆前端各推 2.1 m，前牆剩 4.1 − 4.2 = −0.1 m；最短牆 0.5 m，差 0.6 m。
+    cut, chosen = _candidate(plan_document(side=(2.1, 0.0)))
+    violations = check(cut, chosen, place(cut, chosen, LayoutParams(1.0, 1.2, 2.0)))
+    assert [item.reason for item in violations] == [Reason.PLAN_WALL_TOO_SHORT]
+    assert violations[0].amount_m == pytest.approx(0.6, rel=1e-12)
+    assert COUNT_REASONS[Reason.PLAN_WALL_TOO_SHORT] == "房型有牆太短"
+
+
+def test_floor_area_uses_the_plan_area() -> None:
+    # 四角各切 0.5×0.5：面積 6.3×4.1 − 4×0.125 = 25.33 m²；最低 25.5 差 0.17，外框兩邊都不可調，取 0.17÷6.3。
+    document = plan_document(front={"along_end_m": 0.5, "along_side_m": 0.5},
+                             back={"along_end_m": 0.5, "along_side_m": 0.5})
+    chosen = layout_for(room_range={"plan": {"side_back_inset_m": {"low": 0.0, "high": 1.0}},
+                                    "min_floor_area_m2": 25.5})
+    project = stage.scheme()
+    cut = project_in(project, project.scene.room_m, RoomPlan.model_validate(document), replace_plan=True)
+    floor = [item for item in check(cut, chosen, place(cut, chosen, LayoutParams(1.0, 1.2, 2.0)))
+             if item.reason == Reason.FLOOR_AREA_BELOW_MINIMUM]
+    assert len(floor) == 1 and floor[0].amount_m == pytest.approx(0.17 / 6.3, rel=1e-9)
+
+
+@pytest.mark.parametrize("project,layout,message", [
+    (lambda: with_plan(plan_document(side=(0.3, 0.0))), lambda: layout_for(front_wall="xL"), "前牆要跟房間平面的前牆一樣"),
+    (lambda: with_plan(plan_document(side=(0.3, 0.0), right=(0.0, 0.0))),
+     lambda: plan_layout({"side_back_inset_m": {"low": 0.0, "high": 1.0}}), "只做左右對稱"),
+])
+def test_store_refuses_mismatched_plan(tmp_path: Path, project: Callable[[], Scheme],
+                                       layout: Callable[[], LayoutSettings], message: str,
+                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    item = project()
+    monkeypatch.setattr(stage, "scheme", lambda: item)
+    with pytest.raises(ValueError, match=message):
+        search.make_store(tmp_path, layout=layout())
+    assert not (tmp_path / "searches").exists()
+
+
+def test_ledger_accepts_zero_plan_cells_but_not_zero_distances() -> None:
+    row = {"batch_index": 0, "trial_number": 0, "unit_params_hex": {"plan_side_back_inset": (0.0).hex()},
+           "params_m": {"front_distance": 1.0, "plan_side_back_inset": 0.0}, "outcome": "illegal",
+           "score": None, "reason": "plan_wall_too_short", "violation_m": 0.6, "seconds": 0.0, "result_file": None}
+    assert ledger.LedgerRowV2.model_validate(row).params_m["plan_side_back_inset"] == 0.0
+    with pytest.raises(ValidationError, match="finite positive"):
+        ledger.LedgerRowV2.model_validate(row | {"params_m": {"front_distance": 0.0}})
+
+
+def _plan_slices(*, plan: PlanWalls, frame: PlanFrame, limits: PlanLimits,
+                 candidates: Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]],
+                 wall_impedances: Mapping[Wall, float], frequencies_hz: tuple[float, ...],
+                 density_kg_m3: float, sound_speed_m_s: float, frequency_indices: Sequence[int],
+                 ) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
+    """平面那一路的替身：照外框算替身能量，再乘上面積比，分數才分得出房型。"""
+    room = frame.room
+    energies = search.placed_slices(room=room, candidates=candidates, wall_impedances=wall_impedances,
+        frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
+        frequency_indices=frequency_indices)
+    ratio = plan.area_m2(limits) / (room.Lx * room.Ly)
+    return {name: {pair: tuple(value * ratio for value in values) for pair, values in rows.items()}
+            for name, rows in energies.items()}
+
+
+def test_search_builds_each_candidate_plan_and_never_solves_short_walls(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.reporting import fem_slices
+
+    # 側牆前端 0～2.2 m：推過 1.8 m 前牆就短於 0.5 m，那些題只記原因、不求解。
+    chosen = plan_layout({"side_front_inset_m": {"low": 0.0, "high": 2.2},
+                          "back_corner_end_m": {"low": 0.0, "high": 1.0},
+                          "back_corner_side_m": {"low": 0.0, "high": 1.0}})
+    store = search.make_store(tmp_path, budget=24, layout=chosen)
+    start = room_start(store.project, store.settings.layout)
+    assert start is not None and all(start[name] == 0.0 for name in space_for(chosen) if name.startswith("plan_"))
+    fake = search.FakeCompute(store, monkeypatch)
+    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", _plan_slices)
+    proposed: dict[int, Proposal] = {}
+    seen: dict[int, Scheme] = {}
+    ask = SamplerAdapter.ask_batch
+
+    def capture(self: SamplerAdapter, size: int) -> tuple[Proposal, ...]:
+        batch = ask(self, size)
+        proposed.update((proposal.trial_number, proposal) for proposal in batch)
+        return batch
+
+    def compute(jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
+        for job in jobs:
+            assert job.trial_number is not None
+            assert job.scheme.scene.plan == plan_from_unit(proposed[job.trial_number].params, chosen, store.project)
+            seen[job.trial_number] = job.scheme
+        yield from fake(jobs, workers)
+
+    monkeypatch.setattr(SamplerAdapter, "ask_batch", capture)
+    from aosr.config.paths import config_path
+    from aosr.search.stage_one_run import start_stage_one_search
+    status = start_stage_one_search(store, compute=compute, probe=lambda: store.identity,
+        registry_path=config_path("quality_targets.toml"), run_date=stage.run_kwargs()["run_date"],
+        engine_version=store.identity.program_fingerprint)
+    assert status.state == "budget_exhausted"
+    rows = ledger.read_for(store).rows
+    short = [row for row in rows if 4.1 - 2 * row.params_m["plan_side_front_inset"] < 0.5]
+    assert short and all(row.outcome == "illegal" and row.reason == "plan_wall_too_short"
+                         and row.trial_number not in seen for row in short)
+    assert len({scheme.scene.plan for scheme in seen.values()}) > 1
+    for row in rows:
+        assert tuple(row.params_m) == meter_quantities_for(chosen)
+        plan = plan_from_unit(proposed[row.trial_number].params, chosen, store.project)
+        values = (0.0,) * 6 if plan is None else (
+            plan.left.front_inset_m, plan.left.back_inset_m, plan.front_left.along_end_m,
+            plan.front_left.along_side_m, plan.back_left.along_end_m, plan.back_left.along_side_m)
+        assert tuple(row.params_m[name] for name in PLAN_QUANTITIES) == values
