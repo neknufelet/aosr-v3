@@ -23,6 +23,7 @@ from aosr.physics.fem_helmholtz import (
     FrequencyWallImpedances, FrequencyZoneImpedances, Impedance, checked_impedance_rows, checked_zone_impedance_rows,
 )
 from aosr.materials.construction_models import SurfaceMaterial
+from aosr.geometry.plan_walls import CORNERS
 from aosr.physics.plan_layer_materials import PlanLayerMaterials
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
 from aosr.physics.report_surfaces import mesh_partitions
@@ -168,7 +169,8 @@ class FemKey(BaseModel):
         names = [name for name, _row in self.corner_impedance_hex]
         if names != sorted(set(names)):
             raise ValueError("斜牆阻抗的角名要照字母序、不重複")
-        cut = {edge.wall for edge in plan.plan_walls(Room(*(_hex_value(v) for v in self.room_hex))).edges(plan_limits())}
+        cut = {edge.wall for edge in plan.plan_walls(Room(*(_hex_value(v) for v in self.room_hex))).edges(plan_limits())
+               } & set(CORNERS)
         if not set(names) <= cut:
             raise ValueError(f"斜牆阻抗給了沒切的角：{sorted(set(names) - cut)}")
         for _name, row in self.corner_impedance_hex:
