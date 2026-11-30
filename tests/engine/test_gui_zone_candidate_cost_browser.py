@@ -40,7 +40,7 @@ def _open_candidate_table(page: Page) -> Locator:
 
 
 def test_new_search_zone_saves_explicit_builtin_candidates(tmp_path: Path, browser: Browser) -> None:
-    """補既有行為：自編可調材料、剛背構造、固定成品都能用，首次改由程式最佳化仍只存內建玻璃棉和不貼。"""
+    """補既有行為：自編可調材料、剛背構造、固定成品都能用，首次改最佳化材料仍只存內建玻璃棉和不貼。"""
     _prepare_candidates(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page

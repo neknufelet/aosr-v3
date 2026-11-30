@@ -13,6 +13,18 @@ _STEP_01 = ("#room-", "#plan-", "#view-", "#fact-", "#edit-speakers", "#edit-fur
 _STEP_JS = """sel => { if (!document.body.dataset.step) return 'none'; let node = null;
   try { node = document.querySelector(sel); } catch { return null; }
   return !node ? null : node.closest('#wall-section, #input-footer') ? '03' : node.closest('#scheme-section') ? '01' : 'none'; }"""
+# 「這間房貼什麼」開著時整個輸入頁藏著（03 的第一層）：要按輸入頁上的格子，先按它的「切區與尺寸」回到第三層。
+_UNDER_ZONE_PAGE_JS = """sel => { let node = null; try { node = document.querySelector(sel); } catch { return false; }
+  return Boolean(node && node.closest('main') && document.body.classList.contains('zone-page-open')); }"""
+
+
+def leave_zone_page(page: Page) -> None:
+    """「這間房貼什麼」開著就按「切區與尺寸」回到輸入頁（方案選單、儲存、切區都在那裡）；沒開著就不動。
+    開頁還在讀（停在 03 重新整理時，方案開好才打開這一頁）先等讀完，不然剛看完沒開、它才打開。"""
+    page.wait_for_function("document.body.dataset.inputStart !== 'loading'")
+    if page.evaluate("document.body.classList.contains('zone-page-open')"):
+        page.locator("#zone-page-close").click()
+        expect(page.locator("#zone-page")).to_be_hidden()
 
 
 def in_step(page: Page, selector: str, has_text: str | None = None) -> Locator:
@@ -22,10 +34,22 @@ def in_step(page: Page, selector: str, has_text: str | None = None) -> Locator:
         step = "03" if selector.startswith(_STEP_03) else "01" if selector.startswith(_STEP_01) else "none"
     if step != "none" and page.evaluate("document.body.dataset.step ?? null") not in (None, step):
         show_step(page, step)
+    elif page.evaluate(_UNDER_ZONE_PAGE_JS, selector):
+        leave_zone_page(page)
     return page.locator(selector, has_text=has_text)
 
 
-def show_step(page: Page, step: str) -> None:
-    """按頂列那一格換到方案輸入頁的 01 房間或 03 貼什麼（#1342：同一頁分兩步、只露現在那一步，input_steps.js）。"""
+def show_step(page: Page, step: str, *, zones: bool = False) -> None:
+    """按頂列那一格換到方案輸入頁的 01 房間或 03 貼什麼（#1342：同一頁分兩步、只露現在那一步，input_steps.js）。
+
+    03 的第一層是「這間房貼什麼」：``zones`` 為真就停在那裡；不然再按它的「切區與尺寸」進第三層（牆上切區），
+    考題要按的切區、算一次那幾格都在那一段。"""
     page.locator(f'.app-steps a[href="{"/" if step == "01" else "/?step=" + step}"]').click()
     expect(page.locator("body")).to_have_attribute("data-step", step)
+    if step != "03":
+        return
+    close = page.locator("#zone-page-close")
+    expect(close).to_be_visible()
+    if not zones:
+        close.click()
+        expect(page.locator("#wall-section")).to_be_visible()

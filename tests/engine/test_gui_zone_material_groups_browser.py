@@ -182,7 +182,7 @@ def test_changing_only_the_deepest_keeps_a_code_this_face_cannot_take_in_the_lis
 
 
 def test_two_zones_pasted_with_different_materials_keep_their_own_when_picked_together_and_applied(tmp_path: Path, browser: Browser) -> None:
-    """守門題（複查 r2 植錯 M3）：兩區指定貼的是材料庫裡不同的兩筆。一起選：下拉停在「照現在貼的，不換」，不帶出哪一筆；
+    """守門題（複查 r2 植錯 M3）：兩區指定材料的是材料庫裡不同的兩筆。一起選：下拉停在「照現在貼的，不換」，不帶出哪一筆；
     什麼都不動就套用，兩區貼的都不變（第一區的材料不准被貼到第二區）；再一起選、按取消，也不變。"""
     _prepare(tmp_path, SAMPLE_DESIGN)
     pasted = """() => ['yL/z1', 'ceiling/z2'].map(id => { const [wall, key] = id.split('/');
@@ -236,7 +236,7 @@ def test_apply_is_blocked_when_one_of_the_picked_zones_would_be_left_with_nothin
 
 
 def test_the_front_wall_is_set_to_48k_only_and_no_zone_on_another_face_changes(tmp_path: Path, browser: Browser) -> None:
-    """老闆那句話在已經有 15 區由程式最佳化的房間做：前牆五區變成 48K 加不貼，後牆、右牆、天花的清單一個字都不變。"""
+    """老闆那句話在已經有 15 區最佳化材料的房間做：前牆五區變成 48K 加不貼，後牆、右牆、天花的清單一個字都不變。"""
     _prepare(tmp_path, SAMPLE_DESIGN)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -539,7 +539,7 @@ def test_invalid_draft_depth_does_not_block_a_material_change(tmp_path: Path, br
 
 @pytest.mark.parametrize("with_original", [False, True])
 def test_keep_original_words_in_the_right_list_follow_the_ceiling_verdict(tmp_path: Path, browser: Browser, with_original: bool) -> None:
-    """天花那一區不貼、保留原樣：第 2 段右欄那一區那一句（keepWords）照天花讀不讀得出來講（#1265 單元 3 之二收尾改名，原名
+    """天花那一區不貼、初始材質：第 2 段右欄那一區那一句（keepWords）照天花讀不讀得出來講（#1265 單元 3 之二收尾改名，原名
     test_keep_original_table_words_follow_the_ceiling_verdict：舊做法表「不貼」那一格拆了，同一句搬到右欄）。"""
     design: dict[str, object] = {"scheme_id": SAMPLE, "zones": {"ceiling": {"auto1": {"mode": "keep_original"}}}}
     _prepare(tmp_path, design | ({"original_scheme_id": "before"} if with_original else {}))
@@ -560,9 +560,9 @@ def test_keep_original_words_in_the_right_list_follow_the_ceiling_verdict(tmp_pa
         words = "原本的天花「自編天花板」原樣"
         # 舊表「不貼」那一格（#zone-keep-）→ 右欄那一區那一句的開頭（同一支 keepWords）。
         expect(in_step(page, "#wall-zone-what-ceiling-auto1")).to_have_text(
-            re.compile("^" + re.escape(f"{words}，不貼東西。" if with_original else "不貼，保留原樣。")))
+            re.compile("^" + re.escape(f"{words}，不貼東西。" if with_original else "沒圈，用初始材質。")))
         now = page.evaluate('plainNow(zoneList("ceiling").find(z => z.id === "auto1").material, "ceiling", "auto1")')
-        assert now == (f"沒貼東西（{words}）" if with_original else "不貼，保留原樣")
+        assert now == (f"沒貼東西（{words}）" if with_original else "沒圈，用初始材質")
 
 
 def test_fixed_only_card_explains_how_to_fix_it_in_both_views(tmp_path: Path, browser: Browser) -> None:
@@ -576,6 +576,6 @@ def test_fixed_only_card_explains_how_to_fix_it_in_both_views(tmp_path: Path, br
                 page.locator("#zone-group-select").click()
             expect(page.locator("#zone-group-problem")).to_have_text(
                 "只放了固定成品，程式沒得選。加可調材料或「也可以不貼」，或"
-                + ("在選區" if compact else "選這幾區") + "改成「指定貼」。")
+                + ("在選區" if compact else "選這幾區") + "改成「指定材料」。")
             # 那一頁的紅框是一出來就要唸給讀螢幕的人聽的那一種（role=alert；舊做法表那一格原本也考這一條，#1265 單元 3 之二收尾 J）。
             expect(page.locator("#zone-group-problem")).to_have_attribute("role", "alert")

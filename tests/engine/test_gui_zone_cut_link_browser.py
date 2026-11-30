@@ -99,7 +99,7 @@ def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: 
         _click_zone(page, "yL/auto2")
         _click_zone(page, "yL/z1")
         expect(page.locator("#zone-panel")).to_be_visible()
-        page.locator("#zone-panel-mode-search").check()  # 小框動過（兩區原本都不是由程式最佳化）
+        page.locator("#zone-panel-mode-search").check()  # 小框動過（兩區原本都不是最佳化材料）
         shape = _shape(page, "yL/auto2")
         page.locator("#zone-page-close").click()
         in_step(page, "#elevation-wall-yL").click()
