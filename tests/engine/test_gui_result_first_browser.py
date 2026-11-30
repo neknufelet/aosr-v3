@@ -5,11 +5,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import httpx
 from playwright.sync_api import Browser, ConsoleMessage, Page, expect
 
+from aosr.gui.caveats import CaveatItem
+from aosr.gui.result_summary import ResultSummary
 from aosr.reporting.result import SchemeResult
 from tests.engine.test_gui_browser import RUN_ID, _save, _serve, browser as browser, result as result
 
@@ -39,7 +40,7 @@ def test_the_first_screen_is_the_result_and_the_details_open_on_demand(
             for hidden in ("#build-block", "#export-build", "#baseline-box"):
                 expect(page.locator(hidden)).to_be_hidden()
             unsure = [item for item in data["caveats"] if item["kind"] == "uncertainty"]
-            _figures(page, summary, unsure)
+            _figures(page, ResultSummary.model_validate(summary), [CaveatItem.model_validate(item) for item in unsure])
             # 3D：喇叭畫成箱子、主位畫成頭（一個圓加兩耳），沒有要貼的地方。
             expect(page.locator("#result-room circle.rs-mark")).to_have_count(1)
             expect(page.locator("#result-room circle.rs-ear")).to_have_count(2)
@@ -70,19 +71,19 @@ def test_the_first_screen_is_the_result_and_the_details_open_on_demand(
             page.close()
 
 
-def _figures(page: Page, summary: dict[str, Any], unsure: list[dict[str, Any]]) -> None:
+def _figures(page: Page, summary: ResultSummary, unsure: list[CaveatItem]) -> None:
     """五格數字照伺服器那一份；每一格標的是「不確定」裡寫了這一類的那幾條（整份結果都適用的不標在格子上）。"""
     cards = page.locator("#result-figures .rs-figure")
     expect(cards).to_have_count(5)
     assert cards.evaluate_all("nodes => nodes.map(node => [node.dataset.key, node.dataset.verdict])") == [
-        [figure["key"], figure["verdict"]] for figure in summary["figures"]]
-    for card, figure in zip(cards.all(), summary["figures"], strict=True):
-        expect(card.locator(".rs-label")).to_have_text(figure["label"])
-        expect(card.locator(".rs-number")).to_have_text(figure["value_text"])
+        [figure.key, figure.verdict] for figure in summary.figures]
+    for card, figure in zip(cards.all(), summary.figures, strict=True):
+        expect(card.locator(".rs-label")).to_have_text(figure.label)
+        expect(card.locator(".rs-number")).to_have_text(figure.value_text)
         expect(card.locator(".rs-note")).to_contain_text("原牆 未算")
         expect(card.locator(".rs-tag")).to_have_text([f"N{index + 1}" for index, item in enumerate(unsure)
-                                                      if figure["category"] in item["categories"]])
-    tagged = sum(1 for figure in summary["figures"] if any(figure["category"] in item["categories"] for item in unsure))
+                                                      if figure.category in item.categories])
+    tagged = sum(1 for figure in summary.figures if any(figure.category in item.categories for item in unsure))
     expect(page.locator("#unsure-button")).to_have_text(
         f"{tagged} 個數字有可能不準的地方 ▸" if tagged else f"{len(unsure)} 處可能不準 ▸")
-    expect(page.locator("#unsure-list li .rs-why")).to_have_text([f"{item['short']} ▸" for item in unsure])
+    expect(page.locator("#unsure-list li .rs-why")).to_have_text([f"{item.short} ▸" for item in unsure])
