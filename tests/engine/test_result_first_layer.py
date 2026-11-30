@@ -64,13 +64,15 @@ def test_a_room_with_nothing_changed_has_no_build_list() -> None:
     assert build_list(derive_baseline(scheme), scheme, builtin_entries()) is None
 
 
-def test_the_three_figures_and_the_sentence_come_from_the_stored_evaluations(result: SchemeResult) -> None:
+def test_the_five_figures_and_the_sentence_come_from_the_stored_evaluations(result: SchemeResult) -> None:
     targets = config_path("quality_targets.toml")
     registry = load_quality_targets(targets)
     view = build_result_view(result, quality_targets_path=targets)
     summary = build_summary(result, view, registry)
-    reverberation, low, reflection = summary.figures
-    assert [figure.key for figure in summary.figures] == ["reverberation", "low_frequency", "reflection"]
+    reverberation, low, _, reflection, _ = summary.figures
+    assert [figure.key for figure in summary.figures] == ["reverberation", "low_frequency", "seats", "reflection", "flutter"]
+    assert [figure.category for figure in summary.figures] == [
+        "reverberation", "low_frequency_response", "low_frequency_response", "reflections_and_echo", "reflections_and_echo"]
     evaluations = {item.category: item for item in result.candidate.evaluations}
     payload = evaluations[QualityCategory.REVERBERATION].payload
     assert isinstance(payload, ReverberationPayload)
@@ -107,3 +109,18 @@ def test_the_three_figures_and_the_sentence_come_from_the_stored_evaluations(res
         else:
             assert not any(f"一帶{word}" in part for part in parts)
     assert (summary.issues_text == NOTHING_OVER) is (not over and reverberation.verdict not in ("below", "above"))
+
+
+def test_seat_spread_and_flutter_figures_read_the_same_evaluation_and_alerts(result: SchemeResult) -> None:
+    """座位間差異＝低頻評估的「座位間差異」原值（逐聲道平均）；顫動回音＝結果頁那一份的牆間顫動警戒，一對牆一筆。"""
+    targets = config_path("quality_targets.toml")
+    view = build_result_view(result, quality_targets_path=targets)
+    _, _, seats, _, flutter = build_summary(result, view, load_quality_targets(targets)).figures
+    evaluation = next(item for item in result.candidate.evaluations
+                      if item.category is QualityCategory.LOW_FREQUENCY_RESPONSE)
+    spread = next((item.value for item in evaluation.raw_quantities if item.name == "seat_robustness_rms_db"), None)
+    around = sum(1 for point in result.scheme.receiver_set.points if point.role.value == "surrounding")
+    assert (seats.value_text, seats.detail_text) == ("量不到" if spread is None else f"{spread:.1f} dB", f"主位與周圍 {around} 點")
+    names = wall_words(result.scheme)
+    pairs = [f"{names[first]}↔{names[second]}" for first, second in (group.walls for group in view.flutter_groups)]
+    assert (flutter.value_text, flutter.detail_text) == (f"{len(pairs)} 對牆" if pairs else "沒有", "、".join(pairs))

@@ -1,12 +1,14 @@
-"""#1342 04 結果第一層，真瀏覽器：一開頁只看到結論、三個數字、主位頻響、小 3D 與一排「更多」；明細收著，
-按「更多」裡的一顆才打開、捲到那一節，打開與否這台瀏覽器記得；字與數字等於伺服器給的那一份。
-（不是分區的結果：沒有施工清單、沒有原牆那一框；分區的那一條由 test_gui_zone_result_browser 走真算。）"""
+"""#1342 04 結果（設計稿 IA04），真瀏覽器：一開頁看到總覽、一句結論、3D、五格數字（每格標它那一類的「N 處可能不準」編號）、
+「聲學數據」分頁（頻響／低頻／反射／衰減／聽位能量，右邊一直列 N 處可能不準）；全部明細收著，分頁裡的「▸」才打開、捲到那一節，
+打開與否、看哪一頁這台瀏覽器記得；字與數字等於伺服器給的那一份。
+（不是分區的結果：沒有施工表與匯出、沒有原牆那一格；分區的那一條由 test_gui_zone_result_browser 走真算。）"""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import httpx
-from playwright.sync_api import Browser, ConsoleMessage, expect
+from playwright.sync_api import Browser, ConsoleMessage, Page, expect
 
 from aosr.reporting.result import SchemeResult
 from tests.engine.test_gui_browser import RUN_ID, _save, _serve, browser as browser, result as result
@@ -32,36 +34,55 @@ def test_the_first_screen_is_the_result_and_the_details_open_on_demand(
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
             expect(page.locator("#result-first")).to_be_visible()
             expect(page.locator("#result-more")).to_be_hidden()
-            # 不是分區的結果：結論就是伺服器那一句，沒有「貼多少以後」、沒有施工清單與匯出、沒有原牆那一框。
+            # 不是分區的結果：結論就是伺服器那一句，沒有施工表與匯出、沒有原牆那一格。
             expect(page.locator("#result-headline")).to_have_text(summary["issues_text"])
             for hidden in ("#build-block", "#export-build", "#baseline-box"):
                 expect(page.locator(hidden)).to_be_hidden()
-            cards = page.locator("#result-figures .rs-figure")
-            expect(cards).to_have_count(3)
-            assert cards.evaluate_all("nodes => nodes.map(node => [node.dataset.key, node.dataset.verdict])") == [
-                [figure["key"], figure["verdict"]] for figure in summary["figures"]]
-            for card, figure in zip(cards.all(), summary["figures"], strict=True):
-                expect(card.locator(".rs-label")).to_have_text(figure["label"])
-                expect(card.locator(".rs-value")).to_have_text(figure["value_text"])
-                expect(card.locator(".rs-note")).to_contain_text("原牆 還沒算")
-            # 主位頻響：一支喇叭一條；小 3D：每支喇叭一個點加主位一個點，沒有要貼的地方。
-            speakers = {item["role"] for item in data["frequency_responses"]}
-            expect(page.locator("#summary-chart .u-legend .u-series")).to_have_count(len(speakers))
-            expect(page.locator("#result-room circle")).to_have_count(len(data["plan"]["speakers"]) + 1)
-            expect(page.locator("#result-room polygon")).to_have_count(0)
             unsure = [item for item in data["caveats"] if item["kind"] == "uncertainty"]
-            expect(page.locator("#unsure-button")).to_have_text(f"{len(unsure)} 處不確定 ▸")
-            # 「反射 ▸」：打開明細與反射那一摺、捲到它；重新整理還是開著；「收起明細」收回去，第一層還在最上面。
-            page.locator('#result-more-bar button[data-more="reflections-fold"]').click()
+            _figures(page, summary, unsure)
+            # 3D：喇叭畫成箱子、主位畫成頭（一個圓加兩耳），沒有要貼的地方。
+            expect(page.locator("#result-room circle.rs-mark")).to_have_count(1)
+            expect(page.locator("#result-room circle.rs-ear")).to_have_count(2)
+            expect(page.locator("#result-room polygon")).to_have_count(0)
+            # 頻響分頁先開：主位頻響一支喇叭一條，圖例同數。
+            speakers = {item["role"] for item in data["frequency_responses"]}
+            expect(page.locator("#summary-chart .rs-key .rs-swatch")).to_have_count(len(speakers))
+            # 反射分頁：主位的早期反射一條一根，先選最強那一根；換頁這台瀏覽器記得。
+            page.locator('#result-data [data-tab="reflect"]').click()
+            expect(page.locator("#reflect-chart")).to_be_visible()
+            expect(page.locator("#reflect-chart [data-selected=true]")).to_have_count(1)
+            expect(page.locator("#unsure-list li")).to_have_count(len(unsure))
+            # 「逐條路徑 ▸」：打開明細與反射那一摺、捲到它；重新整理還是開著、還在反射分頁；「收起明細」收回去。
+            page.locator('#rs-pane [data-more="reflections-fold"]').click()
             expect(page.locator("#result-more")).to_be_visible()
             assert page.locator("#reflections-fold").evaluate("node => node.open")
             expect(page.locator("#reflections-fold")).to_be_in_viewport()
             page.reload(wait_until="networkidle")
             expect(page.locator("#result-more")).to_be_visible()
+            expect(page.locator('#result-data [data-tab="reflect"]')).to_have_attribute("aria-selected", "true")
             page.locator("#result-more-close").click()
             expect(page.locator("#result-more")).to_be_hidden()
-            page.locator('#result-more-bar button[data-more="unsure-section"]').click()
-            expect(page.locator("#unsure-list li")).to_have_text([item["short"] for item in unsure])
+            for tab, figure in (("decay", "#decay-chart"), ("low", "#low-chart"), ("seats", "#seats-chart")):
+                page.locator(f'#result-data [data-tab="{tab}"]').click()
+                expect(page.locator(figure)).to_be_visible()
             assert errors == []
         finally:
             page.close()
+
+
+def _figures(page: Page, summary: dict[str, Any], unsure: list[dict[str, Any]]) -> None:
+    """五格數字照伺服器那一份；每一格標的是「不確定」裡寫了這一類的那幾條（整份結果都適用的不標在格子上）。"""
+    cards = page.locator("#result-figures .rs-figure")
+    expect(cards).to_have_count(5)
+    assert cards.evaluate_all("nodes => nodes.map(node => [node.dataset.key, node.dataset.verdict])") == [
+        [figure["key"], figure["verdict"]] for figure in summary["figures"]]
+    for card, figure in zip(cards.all(), summary["figures"], strict=True):
+        expect(card.locator(".rs-label")).to_have_text(figure["label"])
+        expect(card.locator(".rs-number")).to_have_text(figure["value_text"])
+        expect(card.locator(".rs-note")).to_contain_text("原牆 未算")
+        expect(card.locator(".rs-tag")).to_have_text([f"N{index + 1}" for index, item in enumerate(unsure)
+                                                      if figure["category"] in item["categories"]])
+    tagged = sum(1 for figure in summary["figures"] if any(figure["category"] in item["categories"] for item in unsure))
+    expect(page.locator("#unsure-button")).to_have_text(
+        f"{tagged} 個數字有可能不準的地方 ▸" if tagged else f"{len(unsure)} 處可能不準 ▸")
+    expect(page.locator("#unsure-list li .rs-why")).to_have_text([f"{item['short']} ▸" for item in unsure])

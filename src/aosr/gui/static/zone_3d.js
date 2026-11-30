@@ -112,8 +112,12 @@ function draw(target, data) {
     if (seat) {
       const from = placed.length ? [placed.reduce((sum, [, item]) => sum + item.x, 0) / placed.length, placed.reduce((sum, [, item]) => sum + item.y, 0) / placed.length] : [0, room.Ly / 2];
       lines.push(...parts.chairLines(seat, from));
-      const [x, y] = at(seat);
-      target.append(svg("circle", {cx: x, cy: y, r: 5, class: "zv3-figure-head"}), svg("text", {x: x + 9, y: y - 6, class: "zv3-mark-word"}, "主位"));
+      const head = parts.headParts(seat, from);
+      lines.push(...head.shoulders);
+      const [x, y] = at(seat), [rx, ry] = at(head.rim), radius = Math.max(4, Math.hypot(rx - x, ry - y));
+      target.append(svg("circle", {cx: x, cy: y, r: radius.toFixed(1), class: "zv3-figure-head"}),
+        ...head.ears.map(ear => { const [ux, uy] = at(ear); return svg("circle", {cx: ux, cy: uy, r: 2, class: "zv3-figure-ear"}); }),
+        svg("text", {x: x + radius + 6, y: y - radius, class: "zv3-mark-word"}, "主位"));
     }
     const figure = svg("path", {class: "zv3-figure", d: lines.map(([a, b]) => { const [x1, y1] = at(a), [x2, y2] = at(b); return `M${x1.toFixed(1)},${y1.toFixed(1)}L${x2.toFixed(1)},${y2.toFixed(1)}`; }).join("")});
     target.insertBefore(figure, target.querySelector(".zv3-mark-word") ?? null);

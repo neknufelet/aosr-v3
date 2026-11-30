@@ -589,6 +589,7 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv3-zone.selected{stroke:#fff;stroke-width:4;stroke-dasharray:none}
 #zone-page .zv3-figure{fill:none;stroke:var(--ink);stroke-width:1.2;pointer-events:none}
 #zone-page .zv3-figure-head{fill:none;stroke:var(--ink);stroke-width:1.2;pointer-events:none}
+#zone-page .zv3-figure-ear{fill:var(--ink);pointer-events:none}
 #zone-page .zv3-name{fill:#8a8e95}
 /* 圖例方塊照圖上畫的 */
 #zone-page .zv-legend .zv-sw{width:30px;height:16px}

@@ -135,13 +135,20 @@ function drawRoom3d() {
   const from = middle.length ? [middle.reduce((s, p) => s + p.x, 0) / middle.length, middle.reduce((s, p) => s + p.y, 0) / middle.length] : [0, Ly / 2];
   stroke(chairLines(seat, from), ink, 1.2);
   // 主位畫成一顆頭：圓、兩邊耳朵、底下一道肩膀（老闆 11-30：不要靶心）。耳朵就是程式量聲音的那一點的高度。
+  const head = headParts(seat, from);
+  stroke(head.shoulders, ink, 1.2);
+  const [ex, ey] = at(seat), [rx, ry] = at(head.rim), radius = Math.max(4, Math.hypot(rx - ex, ry - ey));
+  g.beginPath(); g.setLineDash([]); g.strokeStyle = ink; g.lineWidth = 1.2; g.arc(ex, ey, radius, 0, 2 * Math.PI); g.stroke();
+  for (const ear of head.ears) { const [x, y] = at(ear); g.beginPath(); g.arc(x, y, 2, 0, 2 * Math.PI); g.fillStyle = ink; g.fill(); }
+  g.fillStyle = ink; g.textAlign = "left"; g.fillText("主位", ex + radius + 6, ey - radius);
+}
+
+// 主位的頭：肩膀與脖子兩條線、頭的邊上一點（量半徑用）、兩耳；面向喇叭中點（from → seat）。03、04 的 3D 也用這一個。
+function headParts(seat, from) {
   const facing = heading(from, seat), side = [-facing[1], facing[0]];
   const off = (s, dz) => [seat[0] + side[0] * s, seat[1] + side[1] * s, seat[2] + dz];
-  stroke([[off(-0.21, -0.24), off(0.21, -0.24)], [off(0, -0.24), off(0, -0.11)]], ink, 1.2);
-  const [ex, ey] = at(seat), [rx, ry] = at(off(0.09, 0)), radius = Math.max(4, Math.hypot(rx - ex, ry - ey));
-  g.beginPath(); g.setLineDash([]); g.strokeStyle = ink; g.lineWidth = 1.2; g.arc(ex, ey, radius, 0, 2 * Math.PI); g.stroke();
-  for (const s of [-0.1, 0.1]) { const [x, y] = at(off(s, 0)); g.beginPath(); g.arc(x, y, 2, 0, 2 * Math.PI); g.fillStyle = ink; g.fill(); }
-  g.fillStyle = ink; g.textAlign = "left"; g.fillText("主位", ex + radius + 6, ey - radius);
+  return {shoulders: [[off(-0.21, -0.24), off(0.21, -0.24)], [off(0, -0.24), off(0, -0.11)]],
+          rim: off(0.09, 0), ears: [off(-0.1, 0), off(0.1, 0)]};
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -167,6 +174,6 @@ window.addEventListener("DOMContentLoaded", () => {
 });
 window.drawRoom3d = drawRoom3d;
 // 03 的 3D（zone_3d.js）借這幾支畫同一個樣子的喇叭與椅子。
-window.room3dParts = {speakerLines, chairLines,
+window.room3dParts = {speakerLines, chairLines, headParts,
   cabinetTop: (at, setup) => cabinetBottom(at, setup) + (setup?.cabinet || BOOKSHELF).height_m};
 })();

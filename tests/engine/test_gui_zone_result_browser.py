@@ -109,17 +109,18 @@ def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvem
 
 
 def _first_layer(page: Page, *, baseline_done: bool) -> None:
-    """第一層（#1342 04）：結論接在施工清單那一句後面；改過的那一區一行、小 3D 塗一塊。原牆沒算時按那一框的「算原牆」；
-    算好了那一框收起來，三個數字後面寫原牆的數字（主位頻響多疊原牆那幾條虛線）。"""
-    expect(page.locator("#result-headline")).to_contain_text("貼 1.0 m² 以後：")
+    """第一層（#1342 設計稿 IA04）：總覽一行寫貼幾塊、多少面積；施工表改過的那一區一行、3D 塗一塊。原牆沒算時按那一格的
+    「算原牆」；算好了那一格只說原牆在哪裡看、沒有按鈕，五格數字後面寫原牆的數字（主位頻響多疊原牆那幾條虛線）。"""
+    expect(page.locator("#result-overview")).to_contain_text("貼 1 塊（1.0 m²）")
     expect(page.locator("#build-list tr")).to_have_count(1 + 1)
     expect(page.locator("#result-room polygon")).to_have_count(1)
     if not baseline_done:
         page.locator("#baseline-start").click()
         expect(page.locator("#zone-start-state")).to_contain_text("開始算了", timeout=60_000)
         return
-    expect(page.locator("#baseline-box")).to_be_hidden()
-    expect(page.locator("#result-figures .rs-note").first).not_to_contain_text("還沒算", timeout=120_000)
+    expect(page.locator("#baseline-box")).to_have_attribute("data-state", "done")
+    expect(page.locator("#baseline-start")).to_be_hidden()
+    expect(page.locator("#result-figures .rs-note").first).not_to_contain_text("原牆 未算", timeout=120_000)
 
 
 def _tampered(document: dict[str, object]) -> str:
