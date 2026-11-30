@@ -19,6 +19,7 @@ from tests.engine._construction_cases import construction
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine._zone_panel_steps import choose_fixed, open_alone
+from tests.engine._zone_view import FLAT_ZONE_VIEW
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_input_wall_list_browser import WALL, WOOL, _box, _pair_room
@@ -60,8 +61,8 @@ def _ran_to_the_end(page: Page) -> None:
 
 
 def _y0_cut_in_two(tmp_path: Path) -> None:
-    """_pair_room 那一間，左牆 y0 先切成兩塊（z1、auto1），兩塊都由程式最佳化：跟右牆整面配不成一對（沒配成）。
-    清掉左牆之後左牆回到整面一區（做法沿用由程式最佳化），判決回來就跟右牆整面配成一對。"""
+    """_pair_room 那一間，左牆 y0 先切成兩塊（z1、auto1），兩塊都最佳化材料：跟右牆整面配不成一對（沒配成）。
+    清掉左牆之後左牆回到整面一區（做法沿用最佳化材料），判決回來就跟右牆整面配成一對。"""
     _pair_room(tmp_path)
     path = tmp_path / "schemes" / "room109.json"
     document = cast(Doc, json.loads(path.read_text(encoding="utf-8")))
@@ -76,7 +77,7 @@ def _y0_cut_in_two(tmp_path: Path) -> None:
 
 
 def test_drawing_a_box_on_a_paired_wall_runs_to_the_end(tmp_path: Path, browser: Browser) -> None:
-    """第 1 條之一（畫框）：左右兩面整面都由程式最佳化、配成一對；在左牆畫一個框。切完重畫的時候判決還是上一版（配的是左牆整面），
+    """第 1 條之一（畫框）：左右兩面整面都最佳化材料、配成一對；在左牆畫一個框。切完重畫的時候判決還是上一版（配的是左牆整面），
     不准拿它對新切法而丟錯：整個動作做完（存檔前的改動標記、圖面檢查、限制重判都跑到）。"""
     _pair_room(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -104,7 +105,7 @@ def test_drawing_a_box_on_a_paired_wall_runs_to_the_end(tmp_path: Path, browser:
 
 
 def test_clearing_a_paired_wall_runs_to_the_end_and_offers_undo(tmp_path: Path, browser: Browser) -> None:
-    """第 1 條之二（清掉）：前牆左右兩條 auto1、auto2 由程式最佳化、配成一對；清掉前牆的切法。重畫時判決還是上一版（配的是
+    """第 1 條之二（清掉）：前牆左右兩條 auto1、auto2 最佳化材料、配成一對；清掉前牆的切法。重畫時判決還是上一版（配的是
     已經不在的那兩條），不准丟錯：整個動作做完，復原鈕出現。"""
     _pair_room(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -190,7 +191,7 @@ def test_blanking_the_height_while_a_clear_is_being_checked_never_puts_the_clear
 
 
 def _hold_limits_and_apply(page: Page, wall: str, key: str, mode: str, material: str | None = None) -> list[Route]:
-    """攔住限制檢查，在「這間房貼什麼」小框把那一區改成 mode（指定貼的話選 material）、套用、回輸入頁；判決還在路上就停。"""
+    """攔住限制檢查，在「這間房貼什麼」小框把那一區改成 mode（指定材料的話選 material）、套用、回輸入頁；判決還在路上就停。"""
     held: list[Route] = []
     page.route("**/api/zone-limits", lambda route: held.append(route))
     open_alone(page, wall, key)
@@ -208,8 +209,8 @@ def _hold_limits_and_apply(page: Page, wall: str, key: str, mode: str, material:
 
 
 def test_keep_to_search_says_the_cap_is_being_checked_not_that_there_is_none(tmp_path: Path, browser: Browser) -> None:
-    """第 3 條：前牆整面原本「不貼，保留原樣」，房間預設上限 15 公分；在小框改成由程式最佳化。判決回來之前右欄那一句不准說
-    「沒給上限」（上一版判決對的是保留原樣，沒有上限可講），要說還在核對；判決回來才寫上限。"""
+    """第 3 條：前牆整面原本「沒圈，用初始材質」，房間預設上限 15 公分；在小框改成最佳化材料。判決回來之前右欄那一句不准說
+    「沒給上限」（上一版判決對的是初始材質，沒有上限可講），要說還在核對；判決回來才寫上限。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off", "room_max_depth_m": 0.15,
                                      "zones": {"x0": {"whole_wall": {"mode": "keep_original"}}}})
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -229,8 +230,8 @@ def test_keep_to_search_says_the_cap_is_being_checked_not_that_there_is_none(tmp
 
 
 def test_search_to_fixed_drops_the_group_caps_before_the_verdict_comes_back(tmp_path: Path, browser: Browser) -> None:
-    """第 4 條：前牆整面由程式最佳化、清單裡有一筆自己限制比房間預設深的（判決寫逐組上限）；在小框改成指定貼一種。
-    判決回來之前右欄那一區底下不准還掛著上一版的逐組上限（逐組上限只給由程式最佳化的區）。"""
+    """第 4 條：前牆整面最佳化材料、清單裡有一筆自己限制比房間預設深的（判決寫逐組上限）；在小框改成指定材料。
+    判決回來之前右欄那一區底下不准還掛著上一版的逐組上限（逐組上限只給最佳化材料的區）。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off", "room_max_depth_m": 0.06,
                                      "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k", "none", "deep_rock_wool"]}}}})
     (tmp_path / "materials.json").write_text(_deep_user_library(), encoding="utf-8")
@@ -241,7 +242,7 @@ def test_search_to_fixed_drops_the_group_caps_before_the_verdict_comes_back(tmp_
         _verdict_shown(page)
         expect(in_step(page, "#wall-zone-depths-x0-whole_wall")).to_have_count(1)
         held = _hold_limits_and_apply(page, "x0", "whole_wall", "fixed", "glass_wool_48k_50mm")
-        expect(in_step(page, "#wall-zone-x0-whole_wall .tag")).to_have_text("指定貼一種")
+        expect(in_step(page, "#wall-zone-x0-whole_wall .tag")).to_have_text("指定材料")
         expect(in_step(page, "#wall-zone-depths-x0-whole_wall")).to_have_count(0)
         expect(page.locator("[id^=depth-target-x0-whole_wall-], #depth-cap-x0-whole_wall")).to_have_count(0)
         _release(held)
@@ -253,7 +254,7 @@ def test_search_to_fixed_drops_the_group_caps_before_the_verdict_comes_back(tmp_
 
 
 def test_a_new_deepest_on_a_search_zone_says_checking_until_the_verdict_comes_back(tmp_path: Path, browser: Browser) -> None:
-    """第 3 條同一個訊號（右欄那一區的上限 capWords）：前牆整面由程式最佳化、照房間預設最多 15 公分；在小框把「最深」改成 10。
+    """第 3 條同一個訊號（右欄那一區的上限 capWords）：前牆整面最佳化材料、照房間預設最多 15 公分；在小框把「最深」改成 10。
     判決回來之前右欄不准還寫上一版的「最多 15 公分」，寫還在核對；回來才寫 10 公分（這一塊）。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off", "room_max_depth_m": 0.15,
                                      "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": WOOL}}}})
@@ -287,8 +288,8 @@ def test_a_new_deepest_on_a_search_zone_says_checking_until_the_verdict_comes_ba
 
 
 def test_a_new_deepest_on_a_search_zone_drops_the_group_caps_until_the_verdict_comes_back(tmp_path: Path, browser: Browser) -> None:
-    """逐組上限（depthTargetLines）判決新鮮那一道（#1265 單元 3 之二收尾）：前牆整面由程式最佳化、照房間預設 6 公分，
-    清單裡有一筆自己限制比房間預設深的（判決寫逐組上限）；在小框把「最深」改成 5，做法照樣是由程式最佳化。判決回來之前
+    """逐組上限（depthTargetLines）判決新鮮那一道（#1265 單元 3 之二收尾）：前牆整面最佳化材料、照房間預設 6 公分，
+    清單裡有一筆自己限制比房間預設深的（判決寫逐組上限）；在小框把「最深」改成 5，做法照樣是最佳化材料。判決回來之前
     右欄那一區底下不准還掛著上一版（6 公分）的逐組上限；回來才寫 5 公分（這一塊）的那一份。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off", "room_max_depth_m": 0.06,
                                      "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k", "none", "deep_rock_wool"]}}}})
@@ -310,7 +311,7 @@ def test_a_new_deepest_on_a_search_zone_drops_the_group_caps_until_the_verdict_c
             return !zones.inert && !inputBusy && !(Number(zones.dataset.changing) > 0) && zoneLimitsReceived !== zoneLimitsGeneration; }""")
         page.locator("#zone-page-close").click()
         assert held, "限制檢查應該還在路上"
-        expect(in_step(page, "#wall-zone-x0-whole_wall .tag")).to_have_text("由程式最佳化")
+        expect(in_step(page, "#wall-zone-x0-whole_wall .tag")).to_have_text("最佳化材料")
         expect(in_step(page, "#wall-zone-depths-x0-whole_wall")).to_have_count(0)
         expect(page.locator("[id^=depth-target-x0-whole_wall-], #depth-cap-x0-whole_wall")).to_have_count(0)
         _release(held)
@@ -322,8 +323,8 @@ def test_a_new_deepest_on_a_search_zone_drops_the_group_caps_until_the_verdict_c
 
 
 def test_a_construction_put_back_by_a_new_method_is_not_named_until_the_verdict_comes_back(tmp_path: Path, browser: Browser) -> None:
-    """裸構造身分（constructionAt 讀判決的 picked_constructions）同一個訊號（#1265 單元 3 之二收尾追加第 3 條）：天花整面指定貼
-    一筆自編構造（伺服器認得是材料庫那一筆），再在小框改回由程式最佳化（材料放回原本的天花）。判決回來之前右欄那一句不准還說
+    """裸構造身分（constructionAt 讀判決的 picked_constructions）同一個訊號（#1265 單元 3 之二收尾追加第 3 條）：天花整面指定材料
+    一筆自編構造（伺服器認得是材料庫那一筆），再在小框改回最佳化材料（材料放回原本的天花）。判決回來之前右欄那一句不准還說
     現在存的是那一筆自編構造（上一版判決對的是貼著它的時候）。"""
     built = next(entry["material"] for entry in SAMPLE_USER_ENTRIES if entry["id"] == CEILING)
     document = room109_document()
@@ -662,6 +663,7 @@ def test_a_zones_link_to_a_running_scheme_whose_progress_cannot_be_read_still_op
                {"run_id": "fake-run-1", "scheme_id": "room109", "status": "running", "elapsed_s": 3, "display_text": "計算中"}]
     with _serve(tmp_path) as base:
         page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.add_init_script(FLAT_ZONE_VIEW)
         try:
             errors: list[str] = []
             page.on("pageerror", lambda error: errors.append(str(error)))

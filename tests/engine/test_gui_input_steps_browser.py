@@ -1,4 +1,4 @@
-"""方案輸入頁分 01 房間、03 貼什麼兩步（#1342，input_steps.js）：頂列換步、上一頁、從 02 回 03 都停在對的那一步、那一份方案。"""
+"""方案輸入頁分 01 房間、03 貼什麼兩步（#1342，input_steps.js）：頂列換步、上一頁、從 02 回 03 都停在對的那一步、那一份方案；03 先到「這間房貼什麼」。"""
 from __future__ import annotations
 
 import os
@@ -51,7 +51,7 @@ def test_back_and_forward_follow_the_step(tmp_path: Path, browser: Browser) -> N
         expect(page.locator('.app-steps a[aria-current="page"]')).to_contain_text("房間")
         page.go_forward()
         expect(page.locator("body")).to_have_attribute("data-step", "03")
-        expect(page.locator("#wall-section")).to_be_visible()
+        expect(page.locator("#zone-map")).to_be_visible()  # 03 的第一層
         assert watched.page_errors == []
 
 
@@ -70,4 +70,53 @@ def test_the_top_bar_from_02_opens_the_same_scheme_on_03(tmp_path: Path, browser
         assert _query(page.url).get("scheme") == ["first"]
         expect(page.locator("body")).to_have_attribute("data-step", "03")
         expect(page.locator("#save-id")).to_have_value("first")
+        assert watched.page_errors == []
+
+
+def test_step_03_opens_on_what_goes_where_and_cutting_is_one_layer_down(tmp_path: Path, browser: Browser) -> None:
+    """03 的第一層是「這間房貼什麼」：頂列 03、重新整理都停在那一頁；右欄每一面一列，點一列＝選那一面整面、
+    面板是二選一（不圈是旁邊一個小選項）；「切區與尺寸」進牆上切區，「◂ 回貼什麼」回來。"""
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path)
+        page.locator('.app-steps a[href="/?step=03"]').click()
+        expect(page.locator("#zone-map")).to_be_visible()
+        expect(page.locator("#zone-slot button.zv-face-row")).to_have_count(6)
+        page.reload()
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        expect(page.locator("#zone-map")).to_be_visible()
+        page.locator("#zone-slot button.zv-face-row").first.click()
+        expect(page.locator("#zone-panel")).to_be_visible()
+        expect(page.locator(".zv-modes .zv-segment")).to_have_text(["最佳化材料", "指定材料"])
+        expect(page.locator(".zv-keep-bar #zone-panel-option-keep_original")).to_have_text("不圈，用初始材質")
+        page.locator("#zone-panel-clear").click()
+        page.locator("#zone-page-close").click()
+        expect(page.locator("#wall-section")).to_be_visible()
+        page.locator("#zone-page-open").click()
+        expect(page.locator("#zone-map")).to_be_visible()
+        assert watched.page_errors == []
+
+
+def test_with_no_scheme_the_top_bar_03_stays_on_the_start_card(tmp_path: Path, browser: Browser) -> None:
+    """一份方案都沒有：頂列點 03 不打開「這間房貼什麼」（那會露出開機範本的房間），停在「從一份範本開始」。"""
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.wait_for_function("document.body.dataset.inputStart === 'empty'")
+        page.locator('.app-steps a[href="/?step=03"]').click()
+        expect(page.locator("#empty-start")).to_be_visible()
+        expect(page.locator("#zone-map")).to_have_count(0)
+        assert watched.page_errors == []
+
+
+def test_03_for_a_missing_scheme_stays_where_the_switch_is_said(tmp_path: Path, browser: Browser) -> None:
+    """網址指定的方案打不開、先開了別份：不蓋上「這間房貼什麼」，「打開」旁邊那一句看得到換了哪一份。"""
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path, "kept")
+        page.goto(f"{base}/?step=03&scheme=absent")
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        expect(page.locator("#save-id")).to_have_value("kept")
+        expect(page.locator("#open-note")).to_be_visible()
+        expect(page.locator("#open-note")).to_contain_text("absent")
+        expect(page.locator("#zone-map")).to_be_hidden()
         assert watched.page_errors == []

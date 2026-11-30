@@ -34,7 +34,7 @@ def test_apply_visible_in_every_mode(tmp_path: Path, browser: Browser) -> None:
         for mode in ("search", "fixed", "keep_original"):
             page.locator(f"#zone-panel-mode-{mode}").check()
             if mode == "search":
-                # 由程式最佳化先畫暫定候選、核完再重畫一次：等最後那一版再量按鈕，不量到被換掉的舊按鈕。
+                # 最佳化材料先畫暫定候選、核完再重畫一次：等最後那一版再量按鈕，不量到被換掉的舊按鈕。
                 expect(page.locator("#zone-panel-form")).to_have_attribute("data-candidates", "checked")
             hit = page.locator("#zone-panel-apply").evaluate("""button => {
                 const r = button.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
@@ -86,7 +86,7 @@ def test_result_button_applies_before_search(tmp_path: Path, browser: Browser) -
         _open_zone(page)
         page.locator("#zone-panel-mode-search").check()
         page.locator("#zone-panel-depth").fill("24")
-        expect(page.locator("#zone-page-search")).to_have_text("套用並拿去搜尋")
+        expect(page.locator("#zone-page-search")).to_have_text("套用並拿去挑材料")
         _send_to_search(page)
     settings = _saved_settings(tmp_path)
     assert settings["yL"]["z1"]["mode"] == "search"
@@ -105,13 +105,14 @@ def test_drawer_saves_into_selected_zones(tmp_path: Path, browser: Browser, mode
         before = page.request.get(f"{base}/api/materials").json()["materials"]
         page.locator("#zone-panel-build").click()
         frame = page.frame_locator("#zone-builder iframe")
-        expect(frame.locator("nav")).to_be_hidden()
         expect(frame.locator(f'[name="backing"][value="{backing}"]')).to_be_checked()
+        # 嵌進分區頁時頂列與設計器自己的麵包屑都不露（全站外框 #1342 之後頁上不只一條 nav）。
+        expect(frame.locator("nav:visible")).to_have_count(0)
         original = frame.locator('[name="backing"][value="zone_wall"]')
         if mode == "search":
             expect(original).to_be_disabled()
             reason = original.locator("xpath=ancestor::label").locator("small")
-            expect(reason).to_have_text("由程式最佳化還不收")
+            expect(reason).to_have_text("最佳化材料還不收")
             expect(reason).to_be_in_viewport()
         else:
             expect(original).to_be_enabled()
@@ -214,8 +215,10 @@ def test_segment_shows_only_its_label_and_remains_keyboard_operable(tmp_path: Pa
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/auto1")
-        option = page.locator("#zone-panel-option-keep_original")
-        expect(option).to_have_text("保留原樣")
+        # 二選一在前（最佳化材料、指定材料），「不圈，用初始材質」排在後面的小選項（#1342）；方向鍵照這個順序走。
+        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("不圈，用初始材質")
+        option = page.locator("#zone-panel-option-search")
+        expect(option).to_have_text("最佳化材料")
         expect(option.locator(".zv-sw")).to_have_count(0)
         radio = option.get_by_role("radio")
         expect(radio).to_have_css("width", "1px")
@@ -226,7 +229,7 @@ def test_segment_shows_only_its_label_and_remains_keyboard_operable(tmp_path: Pa
         expect(fixed).to_be_checked()
         expect(fixed).to_be_focused()
         page.keyboard.press("ArrowRight")
-        expect(page.locator("#zone-panel-mode-search")).to_be_focused()
+        expect(page.locator("#zone-panel-mode-keep_original")).to_be_focused()
         page.keyboard.press("ArrowLeft")
         expect(fixed).to_be_focused()
 
@@ -237,7 +240,7 @@ def test_fixed_material_arrows_select_and_wrap(tmp_path: Path, browser: Browser)
         page = watched.page
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
-        rows = page.get_by_role("radiogroup", name="指定貼哪一種").get_by_role("radio")
+        rows = page.get_by_role("radiogroup", name="指定材料哪一種").get_by_role("radio")
         rows.first.focus()
         for key, index in (("ArrowDown", 1), ("ArrowLeft", 0), ("ArrowUp", -1), ("ArrowRight", 0)):
             page.keyboard.press(key)

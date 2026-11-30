@@ -1,5 +1,5 @@
-"""真瀏覽器考每一區的做法（#1105，#1082 第 1-3 段）：「這間房貼什麼」的小框選指定貼一種／不貼／由程式最佳化並改程式可以挑的清單（#1265 單元 3 之二第二趟起舊逐區表拆了）
-（#1176 起改成由程式最佳化就帶好一份明確清單，存檔也寫明確清單）；再切同一面別處，沒動到的區做法照留（跟著自動補滿重編的代號走）；
+"""真瀏覽器考每一區的做法（#1105，#1082 第 1-3 段）：「這間房貼什麼」的小框選指定材料／不貼／最佳化材料並改程式可以挑的清單（#1265 單元 3 之二第二趟起舊逐區表拆了）
+（#1176 起改成最佳化材料就帶好一份明確清單，存檔也寫明確清單）；再切同一面別處，沒動到的區做法照留（跟著自動補滿重編的代號走）；
 存檔再打開，切法、做法、清單、原方案都在；沒設過做法的舊方案存檔不多寫一份設計設定。房間一律用 109 號房的長寬高。"""
 import json
 from pathlib import Path
@@ -25,7 +25,7 @@ LY, LZ = ROOM_109["Ly"], ROOM_109["Lz"]
 PRESET = "glass_wool_48k_50mm"
 # 加進清單尾巴的那一筆固定成品（#1176 起清單只列這一面能貼的：地毯只列在地板，牆上改用一筆牆面的固定成品）。
 WALL_FIXED = "glass_wool_48k_50mm_gap100"
-# 改成由程式最佳化時一開始放的清單：一律是三種內建玻璃棉＋不貼（材料庫多了別的可調材料也不放進來）。
+# 改成最佳化材料時一開始放的清單：一律是三種內建玻璃棉＋不貼（材料庫多了別的可調材料也不放進來）。
 DEFAULT_ALLOWED = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
 
 
@@ -66,7 +66,7 @@ def _write_room109_design(tmp_path: Path, settings: dict[str, object]) -> None:
 
 
 def _first_cut(page: Page, tmp_path: Path) -> tuple[dict[str, dict[str, object]], list[str]]:
-    """x 起點牆不鏡像：左下畫一框 → z1、右邊一大塊 auto1、z1 上面 auto2（三塊都還是原牆）；三塊各選一種做法、由程式最佳化那塊改清單。"""
+    """x 起點牆不鏡像：左下畫一框 → z1、右邊一大塊 auto1、z1 上面 auto2（三塊都還是原牆）；三塊各選一種做法、最佳化材料那塊改清單。"""
     _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
     assert sorted(str(zone["id"]) for zone in _zones(page, "x0")) == ["auto1", "auto2", "z1"]
     wall = _zones(page, "x0")[0]["material"]
@@ -74,7 +74,7 @@ def _first_cut(page: Page, tmp_path: Path) -> tuple[dict[str, dict[str, object]]
     choose_fixed(page, "x0", "z1", PRESET)
     choose_mode(page, "x0", "auto1", "search")
     choose_mode(page, "x0", "auto2", "keep_original")
-    # 改成由程式最佳化就帶好一份清單（不用先全勾再取消）；進小框拿掉一種、加一種。
+    # 改成最佳化材料就帶好一份清單（不用先全勾再取消）；進小框拿掉一種、加一種。
     assert _modes(page, "x0")["auto1"] == {"mode": "search", "allowed": DEFAULT_ALLOWED}
     open_panel(page, "x0", "auto1")
     # 48K 固定成品在可調 48K 已列入時不能新增。先拿掉，再把可調那筆加回。
@@ -87,7 +87,7 @@ def _first_cut(page: Page, tmp_path: Path) -> tuple[dict[str, dict[str, object]]
     page.locator("#zone-panel-picker-search").focus()
     page.locator("#zone-panel-pick-glass_wool_48k").click()
     # 舊做法表底下那一行（#zone-note）講的那一句，表拆了改看那一頁結果列上面那一行（#zone-page-note），回輸入頁前讀。
-    apply_and_return(page, said="1 區改成「由程式最佳化」")
+    apply_and_return(page, said="1 區改成「最佳化材料」")
     # 用號碼與位置名叫那一區（#1176）：109 號房的兩支喇叭都投影在右邊那一大塊。
     expect(in_step(page, "#zone-goto-x0-auto1")).to_have_attribute("aria-label", "到「這間房貼什麼」改前牆 ③「兩支喇叭後面那塊」")
     reveal(page, "#original-scheme").select_option("room109-original")  # #1265 起在第 1 段「指定一份方案當改造前」裡
@@ -300,7 +300,7 @@ def test_opening_a_scheme_swaps_the_form_only_after_its_zone_design_arrives(tmp_
 
 def test_send_to_search_appears_only_with_a_search_zone_saves_then_opens_the_search_page(tmp_path: Path,
                                                                                          browser: Browser) -> None:
-    """「拿去搜尋」：有一區交給搜尋才出現、改回去就收掉；按下去先照畫面存方案與做法，兩樣都存成才跳到
+    """「拿去挑材料」：有一區交給搜尋才出現、改回去就收掉；按下去先照畫面存方案與做法，兩樣都存成才跳到
     /gradient?scheme=<方案>；做法存不成就留在這頁照講（搜尋頁讀的是存好的那一份，不准帶著舊做法過去）。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -311,9 +311,9 @@ def test_send_to_search_appears_only_with_a_search_zone_saves_then_opens_the_sea
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         expect(in_step(page, "#zone-to-search-note")).to_contain_text("這間房貼什麼")
         choose_mode(page, "x0", "whole_wall", "search")
-        expect(in_step(page, "#zone-to-search-note")).to_contain_text("交出橘色的 1 區")
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("交出 1 區最佳化材料")
         in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "to-search.png"))
-        # 改回不交給程式（舊做法表選「指定貼一種」不換材料；小框指定貼一種要選一筆，改選「不貼，保留原樣」，一樣沒有交給程式的區）。
+        # 改回不交給程式（舊做法表選「指定材料」不換材料；小框指定材料要選一筆，改選「沒圈，用初始材質」，一樣沒有交給程式的區）。
         choose_mode(page, "x0", "whole_wall", "keep_original")
         expect(in_step(page, "#zone-to-search")).to_be_visible()
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
@@ -340,7 +340,7 @@ def test_send_to_search_appears_only_with_a_search_zone_saves_then_opens_the_sea
 
 def test_opening_another_scheme_while_send_to_search_saves_is_refused_and_the_jump_goes_to_the_saved_one(
         tmp_path: Path, browser: Browser) -> None:
-    """按「拿去搜尋」存檔途中（設計設定的回覆還沒到）去按「打開」另一份：整頁鎖著、打開被擋下照講（#1187，
+    """按「拿去挑材料」存檔途中（設計設定的回覆還沒到）去按「打開」另一份：整頁鎖著、打開被擋下照講（#1187，
     之前是放它換、晚到的回覆再自己作廢）；放行後存的與跳去的都是按下那一刻那一份。"""
     _write(tmp_path, room109_document())
     _write(tmp_path, room109_document("other"))
@@ -374,7 +374,7 @@ def test_opening_another_scheme_while_send_to_search_saves_is_refused_and_the_ju
 
 def test_another_scheme_cannot_be_opened_between_the_save_of_send_to_search_and_the_jump(
         tmp_path: Path, browser: Browser) -> None:
-    """「拿去搜尋」（舊做法表那一顆）存好、結果清單還在重讀的那一段，頁面還鎖著（#1188 第 5 條；#1187 那時鎖已放開、
+    """「拿去挑材料」（舊做法表那一顆）存好、結果清單還在重讀的那一段，頁面還鎖著（#1188 第 5 條；#1187 那時鎖已放開、
     真人點得到「打開」）：這時連頁面程式自己發的「打開」也被擋下、旁邊照講，表單還是原本那一份。
     清單回來後照常跳到原本那一份的搜尋頁，它的做法存好了，另一份沒被寫到。"""
     _write(tmp_path, room109_document())
@@ -495,7 +495,7 @@ def test_search_zone_says_what_the_scheme_really_holds(tmp_path: Path, browser: 
 def test_with_no_wall_picked_the_footer_button_follows_the_limits_summary(tmp_path: Path, browser: Browser) -> None:
     """頁底「交給程式最佳化 ▸」講整份方案（#1265 單元 3 之二收尾追加第 1 條）：還沒點任何一面牆時，它跟右欄上方的限制總結
     一起重畫——開檔就有紅，鈕要鎖、底下寫超過限制；把上限放寬、紅解掉，鈕要開、那一句換成交出幾區。
-    先在一頁把後牆整面改成指定貼一種、存起來（貼上去 5 公分，房間預設 2 公分 → 紅），再開一頁重開那一份、不點牆。"""
+    先在一頁把後牆整面改成指定材料、存起來（貼上去 5 公分，房間預設 2 公分 → 紅），再開一頁重開那一份、不點牆。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off", "room_max_depth_m": 0.02,
                                      "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k", "none"]}},
                                                "xL": {"whole_wall": {"mode": "fixed"}}}})
@@ -525,7 +525,7 @@ def test_with_no_wall_picked_the_footer_button_follows_the_limits_summary(tmp_pa
             page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
             limits_all_clear(page)
             expect(in_step(page, "#zone-to-search")).to_be_enabled()
-            expect(in_step(page, "#zone-to-search-note")).to_have_text("交出橘色的 1 區；下一頁按「開始搜尋」才開始算")
+            expect(in_step(page, "#zone-to-search-note")).to_have_text("交出 1 區最佳化材料；下一頁按「開始挑材料」才開始算")
             assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -549,12 +549,12 @@ def test_a_footer_reply_is_dropped_once_a_later_verdict_comes_back(tmp_path: Pat
         recheck(page)
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration && zoneLimits.status === 'checked'")
         limits_all_clear(page)
-        expect(note).to_have_text("交出橘色的 1 區；下一頁按「開始搜尋」才開始算")
+        expect(note).to_have_text("交出 1 區最佳化材料；下一頁按「開始挑材料」才開始算")
         assert watched.page_errors == []
 
 
 def test_a_footer_reply_written_after_the_save_survives_the_verdict_that_save_asked_for(tmp_path: Path, browser: Browser) -> None:
-    """同一條的另一半：「拿去搜尋」自己存檔時就問了一次限制判決，做法沒存成那一句寫在那一次問了之後；那一次判決晚一點回來，
+    """同一條的另一半：「拿去挑材料」自己存檔時就問了一次限制判決，做法沒存成那一句寫在那一次問了之後；那一次判決晚一點回來，
     那一句不准被收掉（收的是之後又問的判決，不是按下之後的第一份回覆）。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off",
                                      "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k", "none"]}}}})
@@ -581,7 +581,7 @@ def test_a_footer_reply_written_after_the_save_survives_the_verdict_that_save_as
 
 
 SAVE_FAILED = "每一區的做法沒存成，搜尋頁會讀到舊的做法：先處理好訊息列寫的問題再按一次"
-HANDED = "交出橘色的 1 區；下一頁按「開始搜尋」才開始算"
+HANDED = "交出 1 區最佳化材料；下一頁按「開始挑材料」才開始算"
 
 
 def test_a_save_failure_reply_outlives_the_relabel_after_unlock_and_goes_once_saved(tmp_path: Path, browser: Browser) -> None:
@@ -623,7 +623,7 @@ def test_a_save_failure_reply_outlives_the_relabel_after_unlock_and_goes_once_sa
 
 
 def test_the_zone_page_reply_goes_with_the_footer_reply_once_a_later_verdict_comes_back(tmp_path: Path, browser: Browser) -> None:
-    """#1265 單元 3 之二收尾第二趟 D2：在「這間房貼什麼」按「拿去搜尋」、限制沒檢查成，那一頁寫原因；回輸入頁恢復連線重問一次（改定一格），
+    """#1265 單元 3 之二收尾第二趟 D2：在「這間房貼什麼」按「拿去挑材料」、限制沒檢查成，那一頁寫原因；回輸入頁恢復連線重問一次（改定一格），
     新判決回來，頁底那一句收掉——那一頁的回話（#zone-page-note）是同一句，要一起收，不准再打開那一頁時還掛著。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off",
                                      "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k", "none"]}}}})
@@ -664,7 +664,7 @@ def test_a_save_failure_reply_goes_also_when_the_save_writes_no_design_file(tmp_
         _drag(page, LY, LZ, (0.02, 0.02), (0.8, 1.0))
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         in_step(page, "#zone-goto-x0-z1").click()
-        page.locator("#zone-panel").get_by_role("radio", name="由程式最佳化").check()
+        page.locator("#zone-panel").get_by_role("radio", name="最佳化材料").check()
         page.locator("#zone-panel-apply").click()
         page.locator("#zone-page-close").click()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")

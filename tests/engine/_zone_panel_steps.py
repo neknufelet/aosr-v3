@@ -69,7 +69,7 @@ def open_alone(page: Page, wall: str, key: str, *, one_side: bool = False) -> No
 
 def choose_mode(page: Page, wall: str, key: str, mode: str, *, one_side: bool = False,
                 said: str | None = None, said_part: str | None = None) -> None:
-    """小框把那一區改成某一種做法（由程式最佳化 search、不貼 keep_original、指定貼一種 fixed），套用、回輸入頁。
+    """小框把那一區改成某一種做法（最佳化材料 search、不貼 keep_original、指定材料 fixed），套用、回輸入頁。
     取代舊做法表的做法下拉 `#zone-mode-<牆>-<區>`。"""
     open_alone(page, wall, key, one_side=one_side)
     page.locator(f"#zone-panel-mode-{mode}").check()
@@ -78,8 +78,8 @@ def choose_mode(page: Page, wall: str, key: str, mode: str, *, one_side: bool = 
 
 def choose_fixed(page: Page, wall: str, key: str, material: str, *, one_side: bool = False,
                  said: str | None = None, said_part: str | None = None) -> None:
-    """小框把那一區改成指定貼一種、選那一筆，套用、回輸入頁。
-    取代舊做法表的「指定貼哪一種」下拉 `#zone-fixed-<牆>-<區>`。"""
+    """小框把那一區改成指定材料、選那一筆，套用、回輸入頁。
+    取代舊做法表的「指定材料哪一種」下拉 `#zone-fixed-<牆>-<區>`。"""
     open_alone(page, wall, key, one_side=one_side)
     page.locator("#zone-panel-mode-fixed").check()
     pick_fixed_row(page, material)
@@ -107,7 +107,7 @@ def _peek(page: Page, wall: str, key: str, script: str, *, fixed: bool = False) 
 
 
 def listed(page: Page, wall: str, key: str) -> list[str]:
-    """由程式最佳化那一區的清單，照畫出來的順序：舊做法表那一格的方塊（`#zone-allowed-chips-<牆>-<區> .zone-chip`）
+    """最佳化材料那一區的清單，照畫出來的順序：舊做法表那一格的方塊（`#zone-allowed-chips-<牆>-<區> .zone-chip`）
     → 小框的候選列（`.zv-candidate` 的 data-choice）。"""
     return cast(list[str], _peek(page, wall, key, "panel => [...panel.querySelectorAll('#zone-panel-list .zv-candidate[data-choice]')].map(row => row.dataset.choice)"))
 
@@ -120,11 +120,11 @@ def mode_words(page: Page, wall: str, key: str) -> list[str]:
 
 
 def material_values(page: Page, wall: str, key: str) -> list[str]:
-    """指定貼一種能選的那幾筆（值）：舊做法表的下拉（`#zone-fixed-<牆>-<區> option`）→ 小框的材料下拉。"""
+    """指定材料能選的那幾筆（值）：舊做法表的下拉（`#zone-fixed-<牆>-<區> option`）→ 小框的材料下拉。"""
     return cast(list[str], _peek(page, wall, key,
                                  "panel => [...panel.querySelectorAll('#zone-panel-material [role=radio]')].map(node => node.value)", fixed=True))
 
 
 def fixed_value(page: Page, wall: str, key: str) -> str:
-    """指定貼一種那一區選的是哪一筆：舊做法表的下拉（`#zone-fixed-<牆>-<區>` 的 value）→ 小框的材料下拉。"""
+    """指定材料那一區選的是哪一筆：舊做法表的下拉（`#zone-fixed-<牆>-<區>` 的 value）→ 小框的材料下拉。"""
     return cast(str, _peek(page, wall, key, "panel => panel.querySelector('#zone-panel-material [aria-checked=true]').value"))

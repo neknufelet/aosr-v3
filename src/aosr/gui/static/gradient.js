@@ -338,7 +338,7 @@ function showPreview(data, sent) {
   machineBusy = data.busy || null;
   say("start-message", "");
   const plan = data.plan;
-  // 結論先講（老闆 11-29「這麼多字要幹嘛」）：三種做法各幾區，算法同房間圖的顏色（指定了但沒貼東西的算保留原樣）；
+  // 結論先講（老闆 11-29「這麼多字要幹嘛」）：三種做法各幾區，算法同房間圖的顏色（指定了但沒貼東西的算初始材質）；
   // 家族、步數、背後、用哪個算收在左欄「進階」。
   const shown = data.zone_map ? window.zoneMapItems(data.zone_map).map((item) => item.mode) :
     plan.modes.map((mode) => ({keep_original: "keep"}[mode] || mode));
@@ -346,7 +346,7 @@ function showPreview(data, sent) {
   byId("plan-summary").replaceChildren(
     el("span", {class: "sum-item"}, el("i", {class: "sw search"}), `程式挑 ${count("search")} 區`),
     el("span", {class: "sum-item"}, el("i", {class: "sw fixed"}), `指定 ${count("fixed")} 區`),
-    el("span", {class: "sum-item"}, el("i", {class: "sw keep"}), `保留原樣 ${count("keep")} 區`));
+    el("span", {class: "sum-item"}, el("i", {class: "sw keep"}), `初始材質 ${count("keep")} 區`));
   if (byId("plan-reference")) byId("plan-reference").remove();
   if (data.reference_only) byId("plan-summary").after(referenceNote("div", "plan-reference", data.reference_only));
   showBaseline(data);
@@ -389,7 +389,7 @@ function showZoneCard(item) {
   card.hidden = !item;
   document.querySelector(".app-cols").classList.toggle("with-right", Boolean(item));
   if (!item) return;
-  const rows = [["做法", el("span", {class: `tag ${item.mode}`, text: {search: "程式挑", fixed: "指定", keep: "保留原樣"}[item.mode]})]];
+  const rows = [["做法", el("span", {class: `tag ${item.mode}`, text: {search: "程式挑", fixed: "指定", keep: "初始材質"}[item.mode]})]];
   let section = null;
   if (item.mode === "search") {
     // 上限擋掉、放不下的那幾組照列、劃掉（審查 #1374：不能說成可用）。

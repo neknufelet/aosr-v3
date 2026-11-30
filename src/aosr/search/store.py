@@ -202,7 +202,6 @@ def checked_inputs(project: Scheme, settings: SearchSettings) -> tuple[Scheme, S
     回補上搜尋軸的方案與重新驗過的設定；網頁開跑前的預覽（#700）跟建資料夾走同一支。
     """
     project = Scheme.model_validate(project)
-    project.scene.require_whole_walls()
     if project.scene.low_frequency_axis is None:
         project = project.model_copy(update={"scene": project.scene.model_copy(
             update={"low_frequency_axis": LowFrequencyAxis.SEARCH_48})})
@@ -212,6 +211,8 @@ def checked_inputs(project: Scheme, settings: SearchSettings) -> tuple[Scheme, S
         from aosr.reporting.stage_one_result import check_stage_one_prerequisites
         from aosr.scoring.stage_one_score import stage_one_score_settings
 
+        # 第一階段只收整面牆；第二階段牆面材料固定不動，分區（窗、地毯）照方案原樣進三路計算。
+        project.scene.require_whole_walls()
         check_stage_one_prerequisites(project)
         try:
             stage_one_score_settings(load_quality_targets(config_path("quality_targets.toml")), project.purpose)
