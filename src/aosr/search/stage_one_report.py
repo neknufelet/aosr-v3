@@ -9,7 +9,7 @@ from aosr.scoring.contract import Feature
 from aosr.scoring.contract_base import Flag
 from aosr.scoring.stage_one_low_frequency_contract import IDEAL_SOURCE_ASSUMPTION_TEXT, StageOneSpeakerPayload
 from aosr.search import ledger
-from aosr.search.labels import SEARCH_STATES, counts_text
+from aosr.search.labels import SEARCH_STATES, counts_text, plan_cells_text
 from aosr.search.crossover_record import TITLE as CROSSOVER_TITLE
 from aosr.search.outer_status import conclusion_message
 from aosr.search.report_crossover import STAGE_ONE_OUT_OF_SCOPE as CROSSOVER_OUT_OF_SCOPE
@@ -145,7 +145,7 @@ def render_stage_one_text(report: StageOneSearchReport) -> str:
         "每支喇叭：主項／穩健性；最強峰／最深谷（頻率 Hz、高度 dB 對自己那條直線、寬度八度）"]
     for rank, item in enumerate(report.ranked, 1):
         meters = item.row.params_m
-        room = (f"{meters['room_Lx']:.6f}×{meters['room_Ly']:.6f}×{meters['room_Lz']:.6f}｜"
+        room = (f"{meters['room_Lx']:.6f}×{meters['room_Ly']:.6f}×{meters['room_Lz']:.6f}{plan_cells_text(meters)}｜"
                 if report.room_range else "")
         lines.append(f"{rank}｜試算 {item.trial_number}｜{meters['front_distance']:.6f}／"
             f"{meters['spacing']:.6f}／{meters['listening_distance']:.6f}｜{room}{item.row.score}")
@@ -164,7 +164,7 @@ def render_stage_one_text(report: StageOneSearchReport) -> str:
             detail = "缺少結果"
         meters = item.row.params_m
         room = (f"；房間 長×寬×高（公尺）：{meters['room_Lx']:.6f}×{meters['room_Ly']:.6f}×{meters['room_Lz']:.6f}"
-                if report.room_range else "")
+                f"{plan_cells_text(meters)}" if report.room_range else "")
         lines.append(f"試算 {item.trial_number}：{label}；{detail}{room}")
     lines.extend(report.time_limit_lines)
     lines.extend(report.refine_lines)

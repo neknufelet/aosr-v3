@@ -21,6 +21,7 @@ from aosr.search.store import SearchStore
 
 STOPPED = "入選後檢查已停止，細算結果不受影響"
 REFINE_STATE_TEXT = {"pending": "還沒算", "unreadable": "讀不回"}
+PLAN_UNSUPPORTED = "非長方形房型的入選後檢查（模態診斷）還不支援，這一席沒有算；細算結果不受影響"
 
 
 def _seat_inputs(store: SearchStore, refined: StageOneRefineStatus) -> tuple[list[PostCheckSeat], dict[int, Scheme]]:
@@ -41,6 +42,11 @@ def _seat_inputs(store: SearchStore, refined: StageOneRefineStatus) -> tuple[lis
             # 結果的核對從 candidates 重建工作，不看 verification 的方案檔；送去診斷的這一份要另外對上結果裡的方案。
             if scheme != result.scheme:
                 raise ValueError("細算方案檔跟細算結果裡的方案不同")
+            if scheme.scene.plan is not None:
+                # 模態診斷只會算長方形（#1403）：非長方形的席照實寫還不支援，不送子行程、不算失敗。
+                seat = seat.model_copy(update={"state": "skipped", "reason_text": PLAN_UNSUPPORTED})
+                seats.append(seat)
+                continue
             seat = seat.model_copy(update={"placement_digest": placement_digest(scheme)})
             schemes[number] = scheme
         except (OSError, ValueError, ComputeFailed, IdentityChanged) as error:

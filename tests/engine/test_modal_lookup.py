@@ -236,3 +236,19 @@ def test_modal_code_change_waits_for_693(tmp_path: Path, small: Sample) -> None:
 def test_modal_identity_is_measured_for_real_in_this_module() -> None:
     # 其他引擎考卷的身分有記憶（tests/engine/_identity_memo.py）；考快取與 #693 閘門的這支要看到真的函式。
     assert Path(core.modal_identity.__code__.co_filename).name == "modal_diagnosis.py"
+
+
+def test_plan_room_is_out_of_scope_as_not_rectangle(tmp_path: Path) -> None:
+    # #1403：帶平面的房間就算六面固定阻抗，模態解析也只會算長方形；照「房型不是長方形」回、不開算。
+    from aosr.reporting.display import modal_reason
+    from aosr.reporting.scheme import Scheme
+    document = scheme().model_dump(mode="json")
+    corner = {"along_end_m": 0.0, "along_side_m": 0.0}
+    document["scene"]["plan"] = {"front_wall": "x0", **{side: {"front_inset_m": 0.0, "back_inset_m": 0.0}
+                                 for side in ("left", "right")},
+                                 **{name: corner for name in ("front_left", "front_right", "back_left", "back_right")}}
+    value = Scheme.model_validate(document)
+    assert api.key_from_scheme(value) is None
+    got = api.diagnose_scheme(value, cache_dir=tmp_path, cache_only=False)
+    assert got.state is ModalDiagnosisState.OUT_OF_SCOPE and got.reason_code == "unsupported_room"
+    assert modal_reason(got) == "房型不是長方形"

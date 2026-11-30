@@ -82,9 +82,15 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
   const left = (boxWidth - spanU) / 2;
   const x = (u) => left + (u - frame.u[0]) * scale;
   const y = (v) => boxHeight - 40 - (v - frame.v[0]) * scale;
+  // 房型（#1403）：俯視圖照輪廓畫牆，外框只淡淡畫成虛線；側視圖與放大圖照舊畫外框（牆一律直立）。
+  const outline = !zoomed && !vertical ? plan.outline : null;
   svg.append(svgNode("rect", {x: x(range.u[0]), y: y(range.v[1]),
     width: (range.u[1] - range.u[0]) * scale, height: (range.v[1] - range.v[0]) * scale,
-    fill: "none", stroke: "#334b58", "stroke-width": unit}));
+    fill: "none", stroke: "#334b58", "stroke-width": unit,
+    ...(outline ? {class: "plan-box", opacity: 0.35, "stroke-dasharray": `${4 * unit} ${4 * unit}`} : {})}));
+  if (outline) svg.append(svgNode("polygon", {class: "plan-outline",
+    points: outline.map(([u, v]) => `${x(u)},${y(v)}`).join(" "),
+    fill: "none", stroke: "#334b58", "stroke-width": 1.5 * unit}));
   if (!zoomed) svg.append(svgNode("rect", {x: x(zoomRange.u[0]), y: y(zoomRange.v[1]),
     width: (zoomRange.u[1] - zoomRange.u[0]) * scale,
     height: (zoomRange.v[1] - zoomRange.v[0]) * scale,
