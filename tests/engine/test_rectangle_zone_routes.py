@@ -62,13 +62,22 @@ def test_web_python_load_reads_rectangle_file_with_every_zone(tmp_path: Path) ->
     assert _last_impedance(zones["ceiling"][-1].model_dump(mode="json")) == LAST_IMPEDANCE
 
 
-def test_search_refuses_rectangles_before_creating_folder(tmp_path: Path) -> None:
-    """搜尋建立時就拒收，不能先寫成等待計算的候選。"""
+def test_stage_two_search_keeps_every_zone_and_stage_one_refuses_before_creating_folder(tmp_path: Path) -> None:
+    """第二階段（擺位）牆面材料固定：分區方案原樣收進搜尋資料夾、最後一區也在；第一階段建資料夾前的檢查就拒收。"""
+    from aosr.search.settings import SearchSettings
+    from aosr.search.store import checked_inputs
+    from tests.engine._search_store_cases import settings_document
     from tests.engine.test_scheme_furniture import _store
 
+    document = _last_zone_changed()
+    store = _store(tmp_path / "search", Scheme.model_validate(document))
+    zones = store.project.scene.surface_zones_by_wall or {}
+    assert [zone.model_dump(mode="json") for zone in zones["ceiling"]] == _scene_zones(document)["ceiling"]
+    scheme = Scheme.model_validate(document)
+    stage_one = SearchSettings.model_validate(settings_document() | {"purpose": scheme.purpose,
+                                                                     "stage": "stage_one_fem_only"})
     with pytest.raises(report_surfaces.RectangleZonesUnsupported, match="ceiling.*分區還不支援這一頁／這一路"):
-        _store(tmp_path / "search", Scheme.model_validate(rectangle_document()))
-    assert not (tmp_path / "search").exists()
+        checked_inputs(scheme, stage_one)
 
 
 LAST_IMPEDANCE = 1234.5
