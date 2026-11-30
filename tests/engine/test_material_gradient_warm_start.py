@@ -1,0 +1,142 @@
+"""第三階段線搜尋暖啟動（#1050）：每一步第一個試探步長＝上一步接受的步長 ÷ backtrack_ratio、以 initial_step 封頂。
+
+合成目標（不走替身、父行程單精度）：二維二次式，一個方向曲率大到只收得下 initial_step 的十六分之一附近、另一個方向
+曲率小，走滿步數上限都不會碰到「梯度夠小」。目標裡記下每一次求值的 θ，按順序跟這裡獨立推出來的試探點逐一比對。
+"""
+from __future__ import annotations
+
+import math
+
+import jax
+import numpy as np
+import pytest
+from numpy.typing import NDArray
+
+from aosr.config.material_gradient import DescentSettings, MaterialGradientSettings, load_material_gradient_settings
+from aosr.config.paths import config_path
+from aosr.gradient import material_gradient as gradient_search
+from aosr.gradient.material_gradient_loop import line_search_trials
+from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
+
+# 大曲率方向：Armijo 只收 α ≲ 2(1−c)/曲率 ≈ 1e-3，從 initial_step 0.01 起要回溯四次（收 0.01/16）。
+STEEP = 2000.0
+# 小曲率方向：每步只降一點點，走滿步數上限前投影梯度範數都遠大於下面的停止值。
+SHALLOW = 1.0
+STEPS = 12
+
+
+def _product() -> MaterialGradientSettings:
+    return load_material_gradient_settings(config_path("material_gradient.toml"))
+
+
+def _descent(*, warm_start: bool) -> DescentSettings:
+    base = _product().descent.model_dump()
+    return DescentSettings.model_validate({**base, "max_steps": STEPS, "gradient_norm_stop": 1.0e-9, "warm_start": warm_start})
+
+
+def _aux(value: jax.Array) -> GradientObjectiveArrays:
+    return GradientObjectiveArrays(value[None], value[None], value, value, value, value, value, value)
+
+
+def _objective(theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
+    value = 0.5 * (STEEP * theta[0] * theta[0] + SHALLOW * theta[1] * theta[1])
+    return value, _aux(value)
+
+
+def _run(settings: DescentSettings) -> gradient_search.DescentResult:
+    start = np.asarray([0.5, 0.5], dtype=np.float32)
+    bounds = (np.asarray([-10.0, -10.0]), np.asarray([10.0, 10.0]))
+    return gradient_search.projected_descent(_objective, start, bounds, settings, limits=())
+
+
+def test_first_trial_rule() -> None:
+    """抓忘了封頂、忘了除以比例、或關著也暖啟動：四種情況各給第一個試探。"""
+    warm, cold = _descent(warm_start=True), _descent(warm_start=False)
+    ratio, top = warm.backtrack_ratio, warm.initial_step
+    assert gradient_search.first_trial(warm, None) == top
+    assert gradient_search.first_trial(warm, top) == top
+    assert gradient_search.first_trial(warm, top * ratio ** 3) == top * ratio ** 2
+    assert gradient_search.first_trial(cold, top * ratio ** 3) == top
+
+
+def _recorded_run(settings: DescentSettings) -> tuple[gradient_search.DescentResult, list[NDArray[np.float32]]]:
+    """跑一次下降，順手記下每一次求值的 θ（依實際求值順序）。"""
+    seen: list[NDArray[np.float32]] = []
+
+    def objective(theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
+        jax.debug.callback(lambda value: seen.append(np.array(value)), theta)
+        return _objective(theta)
+
+    start = np.asarray([0.5, 0.5], dtype=np.float32)
+    bounds = (np.asarray([-10.0, -10.0]), np.asarray([10.0, 10.0]))
+    return gradient_search.projected_descent(objective, start, bounds, settings, limits=()), seen
+
+
+@pytest.mark.parametrize("warm_start", (True, False))
+def test_evaluated_points_follow_the_trial_sequence(warm_start: bool) -> None:
+    """抓試探序列錯位或換序：實際求值的每一個 θ，按順序要等於「上一步的點 − 試探步長 × 那一點的梯度」，試探步長
+    由這裡獨立照設定推（第一步與關著從 initial_step 起，開著從上一步接受的 ÷ 比例、最多 initial_step 起，沒過就乘
+    比例），推到接受的那一步為止；每一步不超過 :func:`line_search_trials` 的上界，總數等於求值次數。
+    相鄰兩個試探差兩倍，容許的相對誤差 1e-4 只吸收單精度捨入，換序或從錯的地方起試都會紅。"""
+    settings = _descent(warm_start=warm_start)
+    result, seen = _recorded_run(settings)
+    assert result.stop_reason == gradient_search.STOP_MAX_STEPS
+    assert len(result.steps) == STEPS + 1
+    assert len(seen) == result.evaluations
+    np.testing.assert_array_equal(seen[0], np.asarray(result.steps[0].theta, dtype=np.float32))
+    top, ratio, bound = settings.initial_step, settings.backtrack_ratio, line_search_trials(settings)
+    curvature = np.asarray([STEEP, SHALLOW])
+    cursor, accepted = 1, None
+    for before, step in zip(result.steps, result.steps[1:]):
+        point = np.asarray(before.theta, dtype=np.float64)
+        trial = top if not warm_start or accepted is None else min(top, accepted / ratio)
+        count = 0
+        while True:
+            expected = point - trial * curvature * point
+            np.testing.assert_allclose(seen[cursor], expected, rtol=1e-4, err_msg=f"第 {step.step} 步第 {count + 1} 個試探")
+            cursor, count = cursor + 1, count + 1
+            if trial == step.step_size:
+                break
+            assert trial > step.step_size, f"第 {step.step} 步試過頭了還沒碰到接受的步長"
+            trial *= ratio
+        assert count <= bound
+        accepted = step.step_size
+    assert cursor == result.evaluations
+
+
+def test_warm_start_saves_rejected_trials_and_keeps_descending() -> None:
+    """抓暖啟動沒生效：同一個目標、同步數，開著的求值次數不到關著的一半（關著每步都從 0.01 起回溯三到四次），值照樣單調不增、
+    而且不比關著的差太多（兩邊走的是同一個大小的步，只差前段）。"""
+    warm, cold = _run(_descent(warm_start=True)), _run(_descent(warm_start=False))
+    # 施工時量（2026-11-30）：開著 27 次、關著 54 次。
+    assert 2 * warm.evaluations <= cold.evaluations
+    values = [step.value for step in warm.steps]
+    assert all(later <= earlier for earlier, later in zip(values, values[1:]))
+    assert math.isclose(warm.steps[-1].value, cold.steps[-1].value, rel_tol=0.05)
+
+
+def _record_bytes(result: gradient_search.DescentResult) -> list[object]:
+    """逐位比對用：每一步的數都寫成 ``float.hex``（分得出 +0.0 與 −0.0），秒數拿掉；最後的 θ 帶 dtype 與位元組。"""
+    steps = [(step.step, [value.hex() for value in step.theta], step.value.hex(), step.screening_total.hex(),
+              [value.hex() for value in step.components], step.gradient_norm.hex(), step.step_size.hex())
+             for step in result.steps]
+    theta = np.asarray(result.theta)
+    return [steps, result.stop_reason, result.final_trial_step.hex(), result.evaluations, result.unestimable_trials,
+            theta.dtype.str, theta.tobytes()]
+
+
+def test_warm_start_rerun_is_bitwise_identical() -> None:
+    """抓暖啟動帶進非決定性：同一起點重跑，每一步的 θ、值、分項、範數、步長、停止原因、最後試的步長（帳本最後一列記它）、
+    求值次數與最後 θ 的位元組逐位相同（秒數除外）。"""
+    settings = _descent(warm_start=True)
+    assert _record_bytes(_run(settings)) == _record_bytes(_run(settings))
+
+
+def test_warm_start_switch_moves_fingerprints_only_when_on() -> None:
+    """抓開關沒進指紋：產品檔開著；關掉兩個指紋都變。關著的指紋跟加欄之前逐位相同，由
+    ``test_material_gradient_max_depth.py`` 舊標頭那幾個釘住的雜湊守。"""
+    product = _product()
+    assert product.descent.warm_start is True
+    off = product.model_copy(update={"descent": product.descent.model_copy(update={"warm_start": False})})
+    assert off.fingerprint != product.fingerprint
+    assert off.full_fingerprint != product.full_fingerprint
