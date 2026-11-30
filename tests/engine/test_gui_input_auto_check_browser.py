@@ -140,6 +140,7 @@ def test_every_edit_checks_by_itself_without_pressing_anything(tmp_path: Path, b
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
+        no_autosave(page)  # 考的是每一下改定自己問一次平面圖；自動存檔存之前那一問另有考卷
         in_step(page, "#elevation-wall-x0").click()
         _checks_by_itself(page, lambda: _commit(page, "#room-Lz", "3.05"))
         _checks_by_itself(page, lambda: _commit(page, "#speaker-left-x", "1.2"))
