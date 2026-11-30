@@ -18,30 +18,32 @@
 <body class="app">
 <div class="designer">
   <div class="designer-head">
-    <nav aria-label="麵包屑"><a href="/materials">材料庫</a> › <a href="/materials#param">參數構造</a> › 設計器</nav>
+    <a id="back" class="back" href="/materials#param">← 材料庫</a>
     <input id="name" aria-label="名稱" disabled>
-    <p id="entry-status" role="status">正在讀取材料…</p>
+    <span class="seg kind-seg" role="group" aria-label="哪一種材料"><input type="checkbox" id="product" aria-label="這是買來的或照抄的，不拆"><button type="button" data-product="true" aria-pressed="false">指定材料</button><button type="button" data-product="false" aria-pressed="true">最佳化材料</button></span>
+    <span class="head-end"><button id="copy-designer" type="button" hidden>複製去改</button><button id="save" type="button">儲存</button></span>
   </div>
+  <p id="entry-status" role="status">正在讀取材料…</p>
+  <p id="save-message" role="status"></p>
   <div id="workspace" class="app-cols" hidden>
     <aside class="app-left">
       <section class="stack-side">
-        <h2>疊層 <small>點一層查看或修改參數</small></h2>
-        <div class="end">房間側</div>
+        <div class="add"><h6>加一層</h6><div id="palette"></div></div>
+        <h6>層 · 房間側在上</h6>
         <div id="stack"></div>
-        <div class="add"><strong>加一層</strong> <small>新層會放在最靠牆的位置</small><div id="palette"></div></div>
-        <fieldset class="backs"><legend>背後</legend>
-          <div class="back-options">
-            <label><span><input type="radio" name="backing" value="rigid"> 硬牆</span><small>當成完全不動的牆（例如混凝土）。</small></label>
-            <label><span><input type="radio" name="backing" value="air"> 空氣</span><small>後面是空的。</small></label>
-            <label><span><input type="radio" name="backing" value="zone_wall"> 這一區原本的牆</span><small>貼到哪一區，就接那一區原本的牆（例如輕隔間）；預覽曲線先當硬牆算。</small></label>
-          </div>
-        </fieldset>
-        <p id="tuned-backing" hidden>背後：照第三階段搜尋頁選的裝法（貼在原牆上，或貼在硬底上）；這裡的曲線先當硬底畫</p>
-        <fieldset id="depth-limits" class="geometry" hidden><legend>總深度（選填）</legend><div class="params">
-          <label>總深度上限（mm）<input name="max_total_depth_m" type="number" min="0" step="any"></label>
+        <fieldset id="depth-limits" class="geometry" hidden><legend>合計</legend><div class="params">
+          <label>合計最深（mm）<input name="max_total_depth_m" type="number" min="0" step="any"></label>
           <label>建議總深（mm）<input name="suggested_total_depth_m" type="number" min="0" step="any"></label>
         </div></fieldset>
-        <div class="end">牆側</div>
+        <div id="limits" hidden></div>
+        <p id="tuned-backing" hidden>背後：照第三階段搜尋頁選的裝法（貼在原牆上，或貼在硬底上）；這裡的曲線先當硬底畫</p>
+        <fieldset class="backs"><legend>背後</legend>
+          <div class="back-options">
+            <label title="當成完全不動的牆（例如混凝土）。"><span><input type="radio" name="backing" value="rigid"> 硬牆</span><small>當成完全不動的牆（例如混凝土）。</small></label>
+            <label title="後面是空的。"><span><input type="radio" name="backing" value="air"> 空氣</span><small>後面是空的。</small></label>
+            <label title="貼到哪一區，就接那一區原本的牆（例如輕隔間）；預覽曲線先當硬牆算。"><span><input type="radio" name="backing" value="zone_wall"> 原本的牆</span><small>貼到哪一區，就接那一區原本的牆（例如輕隔間）；預覽曲線先當硬牆算。</small></label>
+          </div>
+        </fieldset>
       </section>
       <section class="where-side"><fieldset class="where"><legend>能貼在哪</legend>
         <label><input type="radio" name="placement" value="wall"> 牆</label>
@@ -49,30 +51,29 @@
         <label><input type="radio" name="placement" value="floor"> 地板</label>
         <label><input type="radio" name="placement" value="door_window"> 門窗</label>
       </fieldset></section>
-      <section class="save-bar"><label><input type="checkbox" id="product"> 這是買來的或照抄的，不拆</label>
-        <button id="copy-designer" type="button" hidden>複製到設計器</button><button id="save" type="button">儲存</button>
-        <p id="save-message" role="status"></p>
-      </section>
     </aside>
     <main class="app-center">
       <section class="view">
-        <h2>示意圖 <small>示意，不是計算結果</small></h2>
+        <h6>剖面 · 合計 <span id="total"></span> · 粗線＝可調</h6>
         <div id="figure"></div>
         <div id="figure-key"></div>
-        <p class="hint">從房間側往牆側看。點一層可查看參數，薄層以最小寬度顯示。</p>
-        <div class="performance">
-          <div><h3>吸音曲線</h3><div id="curve"><span id="curve-state" role="status"></span><div id="curve-chart"></div></div>
-            <ul id="curve-key" class="hint" hidden></ul>
-            <div id="curve-basis"></div><div id="condition"></div><details id="curve-notes" hidden><summary>曲線提醒</summary><ul></ul></details></div>
-          <div><h3>性能表</h3><table><tbody><tr><th>總厚</th><td id="total"></td></tr><tr><th>數據來源</th><td id="source"></td></tr></tbody></table><p id="zone-depth"></p></div>
+        <h6>吸音 · 無規入射</h6>
+        <div id="curve"><span id="curve-state" role="status"></span><div id="curve-chart"></div></div>
+        <ul id="curve-key" class="hint" hidden></ul>
+        <p id="zone-depth"></p>
+        <div class="designer-foot">
+          <span class="layer-tag">第二層</span>
+          <details id="curve-notes" hidden><summary>曲線提醒</summary><ul></ul></details>
+          <details class="curve-more"><summary>曲線怎麼算</summary><div id="curve-basis"></div><div id="condition"></div><p>數據來源　<span id="source"></span></p></details>
+          <span class="layer-tag third">第三層</span>
+          <details class="citation"><summary>出處與註記</summary>
+            <p>數據來源　<strong id="citation-provenance"></strong></p>
+            <label>出處文字<input id="citation-source"></label>
+            <label>網址（每行一個）<textarea id="citation-links" rows="2"></textarea></label>
+            <label>註記<textarea id="citation-notes" rows="3"></textarea></label>
+          </details>
         </div>
       </section>
-      <section class="citation"><details><summary>出處與註記</summary>
-        <p>數據來源　<strong id="citation-provenance"></strong></p>
-        <label>出處文字<input id="citation-source"></label>
-        <label>網址（每行一個）<textarea id="citation-links" rows="2"></textarea></label>
-        <label>註記<textarea id="citation-notes" rows="3"></textarea></label>
-      </details></section>
     </main>
   </div>
 </div>

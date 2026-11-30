@@ -9,6 +9,7 @@ from typing import cast
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.gui import reference_only
+from tests.engine._material_list_steps import material_row
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN, open_groups
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
 from tests.engine._zone_panel_steps import apply_and_return, choose_fixed, choose_mode, edit_candidates, expect_mode, open_panel
@@ -34,7 +35,7 @@ _BAND = """() => {
 
 
 def _open_material(page: Page, material_id: str) -> None:
-    page.locator(f'#panel-fixed [data-id="{material_id}"] button.open').click()
+    material_row(page, material_id).locator(".open").click()
     expect(page.locator("#curve-chart canvas")).to_have_count(1, timeout=COMPUTED_MS)
 
 

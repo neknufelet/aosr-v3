@@ -1,6 +1,8 @@
 "use strict";
 
 const backingLabels = {rigid: "硬牆", air: "空氣", zone_wall: "這一區原本的牆"};
+// 剖面上、加一層按鈕上用的短名（設計稿 IAM3）。
+const shortKind = {porous: "棉", air: "空氣", board: "薄板", fabric: "布", micro_perforated: "微孔板", perforated: "圓孔板", slotted: "長縫板"};
 let elements, dimensionFields, draft;
 let savedSnapshot;
 let uncertainCreate;
@@ -229,9 +231,10 @@ function renderStack(advancedOpen = false) {
 
 function renderFigure() {
   const backing = tuningActive() ? "rigid" : draft.backing;
-  const layers = draft.layers.map(layer => ({name: elementName(layer), texture: materialTexture(layer.kind, layer.material_class),
-    mm: Math.max(0, (layer.thickness_m ?? 0) * 1000)}));
-  byId("figure").replaceChildren(draft.layers.length ? materialCutaway(layers, backing, layers.map(l => l.name).join("、"),
+  const layers = draft.layers.map(layer => ({name: elementName(layer), short: shortKind[layer.kind] ?? kindName(layer.kind),
+    texture: materialTexture(layer.kind, layer.material_class), mm: Math.max(0, (layer.thickness_m ?? 0) * 1000),
+    hasThickness: layer.thickness_m != null || adjustableAir(layer), adjustable: tuningActive() && Boolean(thicknessSpecs.get(layer)?.adjustable)}));
+  byId("figure").replaceChildren(draft.layers.length ? flatSection(layers, backing, layers.map(l => l.name).join("、"),
     {index: selected, pick: selectLayer}) : el("p", {class: "hint", text: "加一層後即可查看剖面"}));
   byId("figure-key").replaceChildren(...layers.map((layer, i) => button(`${i+1}　${layer.name} ${thicknessText(draft.layers[i])}`,
     () => selectLayer(i), {"aria-pressed": String(i === selected)})));
@@ -314,8 +317,8 @@ function renderPalette() {
       draft.layers.push(layer);
       selected = row.first_layer ? -1 : draft.layers.length - 1;
       stackChanged();
-    }, {"data-kind": row.kind});
-    add.append(textureChip(row), row.kind === "porous" ? "棉／泡棉（多孔）" : kindName(row.kind));
+    }, {"data-kind": row.kind, title: row.kind === "porous" ? "棉／泡棉（多孔）" : kindName(row.kind)});
+    add.append("＋" + (shortKind[row.kind] ?? kindName(row.kind)));
     return add;
   }));
 }
@@ -334,7 +337,7 @@ if (zoneEmbed) {
   if (forCandidates) {
     const label = document.querySelector('.backs input[value="zone_wall"]').closest("label");
     label.classList.add("unavailable");
-    label.querySelector("small").textContent = "最佳化材料還不收";
+    label.querySelector("small").textContent = label.title = "最佳化材料還不收";
   }
   byId("save").textContent = forCandidates ? "存入材料庫並加入候選" : "存入材料庫並選它";
   const curveConditions = el("details", {class: "curve-conditions"}, el("summary", {text: "曲線條件"}));
@@ -378,6 +381,7 @@ function renderDesigner() {
   }
   byId("product").checked = draft.product;
   byId("product").disabled = readOnly;
+  showKind();
   renderProvenance();
   for (const key of ["source", "links", "notes"]) {
     const input = byId("citation-" + key);
@@ -388,12 +392,12 @@ function renderDesigner() {
   byId("workspace").hidden = false;
   if (zoneEmbed) byId("entry-status").hidden = true;
   byId("entry-status").textContent = isNew ? "從房間側往牆側疊層，儲存後可在分區頁指定。" :
-    (readOnly ? (draft.product ? "成品唯讀，可複製到設計器" : "內建材料唯讀，可複製到設計器") : "改這一筆，已經貼在分區上的不會跟著變");
+    (readOnly ? (draft.product ? "指定材料唯讀，可複製去改" : "內建材料唯讀，可複製去改") : "改這一筆，已經貼在分區上的不會跟著變");
   byId("palette").closest(".add").hidden = readOnly;
   byId("save").hidden = readOnly;
   byId("copy-designer").hidden = isNew;
   byId("copy-designer").disabled = Boolean(listing.user_file_problem);
-  byId("copy-designer").textContent = readOnly ? "複製到設計器" : "複製一份";
+  byId("copy-designer").textContent = readOnly ? "複製去改" : "複製一份";
   renderTuningOptions();
   renderStack(byId("stack").querySelector(".advanced")?.open);
   renderFigure();
@@ -578,7 +582,7 @@ async function saveConstruction() {
     renderDesigner();
     if (zoneEmbed) parent.postMessage({type: "aosr-material-saved", id: draft.id}, location.origin);
     message.className = "ok";
-    message.textContent = `已存到「${draft.product ? "成品" : "參數構造"}」頁。`;
+    message.textContent = `已存到「${draft.product ? "指定材料" : "最佳化材料"}」頁。`;
   } catch (error) {
     message.className = "notice";
     message.textContent = error.message;
@@ -643,6 +647,21 @@ for (const input of document.querySelectorAll(".backs input, .where input")) {
     }
   });
 }
+// 頂上兩格（設計稿 IAM3）：指定材料＝買來的或照抄的、不拆（product）；最佳化材料＝程式可以調。勾選框留著給鍵盤與讀屏。
+function showKind() {
+  const product = byId("product");
+  for (const choice of document.querySelectorAll(".kind-seg button")) {
+    choice.setAttribute("aria-pressed", String(String(product.checked) === choice.dataset.product));
+    choice.disabled = product.disabled;
+  }
+  byId("back").href = product.checked ? "/materials" : "/materials#param";
+}
+for (const choice of document.querySelectorAll(".kind-seg button")) {
+  choice.addEventListener("click", () => {
+    if (String(byId("product").checked) !== choice.dataset.product) byId("product").click();
+  });
+}
+byId("product").addEventListener("change", showKind);
 byId("product").addEventListener("change", event => {
   const wasTuning = tuningActive();
   draft.product = event.target.checked;
