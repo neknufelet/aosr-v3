@@ -103,14 +103,19 @@ _FIXED_ORDER: tuple[str, ...] = tuple(wall.wall_name() for wall in Wall.all()) +
 
 def _wall_sequence(room: PlanRoom, paths: ShellPathTable, index: int) -> tuple[str, ...]:
     """跟長方體同一個次序（WALL_SEQUENCE_ORDER）：從接收點那一側往回列，房間殼的表是從聲源那一側數起；
-    同一個反彈點（交線、角落）連撞的幾面相鄰並列、照牆的固定排列，不照房間殼鏡射的先後。"""
+    同一個反彈點（交線、角落）連撞的幾面相鄰並列、照牆的固定排列，不照房間殼鏡射的先後。
+
+    「同一點」跟長方體那一路一樣只認真的同一點：房間殼兩次反射各自算交點，正好過交線時只差浮點捨入
+    （幾個 ulp），所以只收差在外框最長邊的 64 個機器 ε 以內的；靠近交線但不同的兩點照鏡射先後列。"""
     order = int(paths.order[index])
     names = [report_wall_name(room, paths.layers[int(layer)]) for layer in paths.bounce_layer[index, :order][::-1]]
     points = paths.bounce_points[index, :order][::-1]
+    box = room.frame.room
+    same_point_m = 64.0 * float(np.finfo(np.float64).eps) * max(box.Lx, box.Ly, box.Lz)
     sequence: list[str] = []
     group: list[str] = []
     for position, name in enumerate(names):
-        if group and float(np.linalg.norm(points[position] - points[position - 1])) > SHELL_GEOMETRY_TOL_M:
+        if group and float(np.linalg.norm(points[position] - points[position - 1])) > same_point_m:
             sequence += sorted(group, key=_FIXED_ORDER.index)
             group = []
         group.append(name)
