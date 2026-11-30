@@ -28,6 +28,7 @@
   <script src="/static/home.js" defer></script>
   <script src="/static/app.js" defer></script>
   <script src="/static/room_search.js" defer></script>
+  <script src="/static/initial_materials.js" defer></script>
 </head>
 <body class="app" data-input-start="loading" data-step="01">
   <main class="input-main">
@@ -92,6 +93,8 @@
           <div class="room-shape"><span class="seg" role="group" aria-label="房型"><button type="button" aria-pressed="true">長方形</button><button type="button" disabled title="之後加">梯形</button><a href="/room-model" id="room-upload" title="上傳自己畫的房間模型">自訂</a></span></div>
           <div class="fact" id="fact-room"><span class="k">尺寸</span>
             <div class="v"><span id="fact-room-text"></span><div id="room-fields" class="room-dims"></div><div id="room-range"></div></div></div>
+          <h3 class="group-title">初始材質</h3>
+          <div id="initial-materials" class="initial-list" role="group" aria-label="初始材質"></div>
           </div><div class="setup-col">
           <h3 class="group-title">喇叭和座位</h3>
           <div class="fact" id="fact-speakers"><span class="k">喇叭位置</span>

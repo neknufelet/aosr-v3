@@ -621,3 +621,11 @@ body:not([data-step="01"]) #room-search-result{display:none}
 #room-search-note{margin:6px 0 0;font-size:13px;color:var(--soft)}
 #room-search-note:empty{display:none}
 @media (max-width:900px){.room-search-cols{grid-template-columns:minmax(0,1fr)}}
+/* 01 初始材質（設計稿 IA01）：一框四列，▸ 打開換一筆；選中那一筆白底缺左上角。 */
+.initial-list{display:flex;flex-direction:column;border:1.5px solid var(--ctl-line);background:var(--ctl)}
+.app .initial-row{display:flex;justify-content:space-between;gap:12px;width:100%;border:0;background:none;padding:6px 12px;font-size:13px;text-align:left}
+.initial-now{color:var(--soft);text-align:right}
+.initial-pick{display:flex;flex-direction:column;padding:4px 0 4px 20px;background:var(--bg)}
+.app .initial-pick button{border:0;background:none;padding:5px 12px;font-size:13px;text-align:left}
+.app .initial-list>*+*{border-top:1px solid var(--line-strong)}
+.app .initial-pick button[aria-pressed=true]{background:linear-gradient(135deg,var(--bg) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}

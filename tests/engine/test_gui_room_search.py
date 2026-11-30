@@ -108,6 +108,10 @@ def test_room_search_passes_the_search_start_checks_and_launches(tmp_path: Path)
     assert snapshot["source_model"] == "omnidirectional" and not snapshot.get("furniture")
     stored = json.loads((tmp_path / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
     assert stored["source_model"] == "product_default" and stored["furniture"]  # 存著的方案不動
+    scene = snapshot["scene"]
+    wall = advanced_default("room_search.wall_rho_c_multiple") * scene["density_kg_m3"] * scene["sound_speed_m_s"]
+    assert scene["impedance_pa_s_per_m_by_wall"] == dict.fromkeys(("floor", "ceiling", "x0", "xL", "y0", "yL"), wall)
+    assert "surface_zones_by_wall" not in scene
     saved = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
     assert saved["stage"] == "stage_one_fem_only"
     assert saved["layout"]["room_range"]["Lx"] == RANGE["Lx"]
@@ -188,3 +192,20 @@ def test_rooms_after_refine_list_top_seats_in_refine_order_with_their_own_number
     assert len(curve[0]["points"]) == len(result["curves"][0]["primary"]["frequencies_hz"])
     with pytest.raises(RoomSearchRefused, match="沒有細算結果"):
         room_curve(store.path, 10 ** 6)
+
+
+def test_initial_materials_stay_in_the_scheme_and_stage_one_uses_the_same_wall_everywhere(tmp_path: Path) -> None:
+    """老闆 11-30 選 B：01 每一面各選的初始材質存在方案裡，第一階段開跑那一份六面一律同一個阻抗，照樣開得了。"""
+    project = ready_project()
+    walls = project.scene.impedance_pa_s_per_m_by_wall
+    assert walls is not None
+    mixed = {wall: value * (index + 1) for index, (wall, value) in enumerate(walls.items())}
+    project = project.model_copy(update={"scene": project.scene.model_copy(update={"impedance_pa_s_per_m_by_wall": mixed})})
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher, project)
+    view = jobs.room_search(NAME, {"room_range": RANGE})
+    snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
+    assert len(set(snapshot["scene"]["impedance_pa_s_per_m_by_wall"].values())) == 1
+    stored = json.loads((tmp_path / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
+    assert stored["scene"]["impedance_pa_s_per_m_by_wall"] == mixed
+    assert len(launcher.launched) == 1

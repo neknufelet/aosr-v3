@@ -106,10 +106,16 @@ def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) 
 
 def stage_one_snapshot(scheme: Scheme) -> Scheme:
     """開跑那一份方案快照照第一階段的前提改：聲源當全向、家具與天雲拿掉（設計稿 01：第一階段有限元素不含家具，
-    家具、天雲到 02 才進來）。存著的方案不動；其餘前提（落地、六面同一材質、主位加六方向）照搜尋那一道檢查講。"""
+    家具、天雲到 02 才進來）、六面牆一律同一個頻率無關阻抗（進階參數幾倍 ρc，用方案自己的密度與聲速；老闆 11-30 選 B：
+    第一階段只比房型，01 的初始材質到第二、三階段才用）。存著的方案不動；其餘前提（主位加六方向）照搜尋那一道檢查講。"""
     if scheme.speaker_setup is not None and scheme.speaker_setup.mount == "desk":
         raise RoomSearchRefused("搜房型只收書架腳架或落地，不收桌面")
     document = scheme.model_dump(mode="json") | {"source_model": "omnidirectional", "furniture": None}
+    scene = scheme.scene
+    impedance = advanced_number("room_search.wall_rho_c_multiple") * scene.density_kg_m3 * scene.sound_speed_m_s
+    walls = ("floor", "ceiling", "x0", "xL", "y0", "yL")
+    document["scene"] = {key: value for key, value in document["scene"].items() if key != "surface_zones_by_wall"} | {
+        "impedance_pa_s_per_m_by_wall": dict.fromkeys(walls, impedance)}
     return Scheme.model_validate(document)
 
 
