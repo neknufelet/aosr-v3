@@ -11,3 +11,36 @@
 /* #1369：選項字很長時下拉選單換到下一行，標籤字不被擠成直排 */
 #previous-row label{flex-wrap:wrap;max-width:100%}
 #previous-pick{max-width:100%}
+/* #1342 定稿 02 喇叭和座位：左邊平面圖（search_plan.js），右欄三個距離、禁區、算多久，其他收在「更多設定」。 */
+.ss-cols{grid-template-columns:minmax(0,1fr) 420px}
+.ss-main{padding:16px 22px}
+.ss-views{display:flex;align-items:baseline;gap:.8rem;margin:0 0 .4rem}
+.ss-view-title{font-size:.8125rem;color:var(--soft)}
+.ss-note{font-size:.8125rem;color:var(--soft)}
+#ss-plan{display:block;width:100%;min-height:240px;color:var(--soft);background:var(--sunk);border:1px solid var(--line)}
+#ss-plan .room{fill:none;stroke:var(--soft);stroke-width:1.5}
+#ss-plan .room-small{fill:none;stroke:var(--soft);stroke-width:1;stroke-dasharray:6 4}
+#ss-plan .front{stroke:var(--ink);stroke-width:4}
+#ss-plan .axis{stroke:var(--soft);stroke-width:1;stroke-dasharray:8 3 2 3}
+#ss-plan .range{fill:none;stroke:var(--ink);stroke-width:1.5}
+#ss-plan .range.mirror{stroke-dasharray:5 4}
+#ss-plan .seat-range{stroke:var(--ink);stroke-width:5}
+#ss-plan .seat{fill:none;stroke:var(--ink);stroke-width:1.5}
+#ss-plan .keep-out{fill:url(#hatch);stroke:var(--soft);stroke-width:1;fill-opacity:1}
+#ss-plan .area{fill:none;stroke:var(--soft);stroke-width:1;stroke-dasharray:4 3}
+#ss-plan .word{fill:var(--ink);font-size:13px}
+.ss-panel{padding:14px 20px}
+.ss-scheme{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.ss-group{font-size:.9375rem;font-weight:600;color:var(--ink);margin:1rem 0 .4rem;padding-top:.75rem;border-top:1px solid var(--line)}
+.ss-group .tip{font-weight:400;color:var(--soft);margin-left:.25rem}
+.ss-stage{display:inline-flex;margin:.5rem 0}
+.ss-stage label{display:flex;align-items:center;gap:.3rem;padding:.35rem .7rem;border:1.5px solid var(--ctl-line);background:var(--ctl);cursor:pointer}
+.ss-stage label:has(input:checked){background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch));color:var(--bg)}
+.ss-stage input{margin:0;accent-color:var(--ink)}
+.ss-ranges label{display:flex;flex-direction:column;gap:.25rem}
+.ss-go{margin:1rem 0 .4rem}
+#preview-block .actions,#preview-block p:has(#start){margin:.6rem 0}
+.ss-panel .box-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:.3rem .35rem;align-items:center;padding:.4rem 0;border-bottom:1px solid var(--line)}
+.ss-panel .box-row input{width:100%}
+.ss-panel .box-row button{grid-column:1/-1;justify-self:start}
+.ss-all{font-size:.8125rem;font-weight:400;margin-left:.6rem;color:var(--ink)}
