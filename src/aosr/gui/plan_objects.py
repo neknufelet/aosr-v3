@@ -171,9 +171,14 @@ def plan_objects(scheme: Scheme, *, mark_blockers: bool = False) -> dict[str, ob
 
 def changed_furniture_keys(a: Scheme, b: Scheme) -> tuple[str, ...]:
     """只比畫出的絕對盒子；材質與相對欄位本身不影響邊線記號。"""
+    def shape(item: AbsoluteFurniture) -> tuple[object, ...]:
+        if item.tilt_deg == 0.0:
+            return (_footprint(item), item.bottom_center_m[2], item.height_m)
+        # 斜天雲比八個角（排好、捨到奈米）：同一塊板換一種寫法（轉 180 度加反向傾角）不算改，只差斜向就算改。
+        return tuple(sorted(tuple(round(value, 9) + 0.0 for value in corner) for corner in _tilted_corners(item)))
+
     def boxes(scheme: Scheme) -> dict[str, tuple[object, ...]]:
-        return {item.furniture_id: (_footprint(item), item.bottom_center_m[2], item.height_m, item.tilt_deg)
-                for item in absolute_furniture(scheme) or ()}
+        return {item.furniture_id: shape(item) for item in absolute_furniture(scheme) or ()}
     first, second = boxes(a), boxes(b)
     return tuple(f"furniture:{name}" for name in sorted(first.keys() | second.keys())
                  if first.get(name) != second.get(name))

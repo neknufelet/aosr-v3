@@ -327,6 +327,12 @@ def test_cabinet_under_the_high_end_of_a_tilted_cloud_is_not_inside_it(tmp_path:
     reasons = {violation.reason for violation in
                check_candidate(scheme, settings, contact_rel=contract_value("furniture_geometry_contact"))}
     assert Reason.CABINET_IN_FURNITURE not in reasons
+    # 天雲只蓋到箱體一角、平面延伸出去會比箱體低：只看真的重疊的那一塊（那裡還空 8 公分多），不算穿入。
+    corner = _cloud_scheme(tmp_path, width_m=1.0, depth_m=2.4,
+                           placement={"bottom_center_m": [1.8, 0.63, 0.99], "tilt_deg": 30.0})
+    reasons = {violation.reason for violation in
+               check_candidate(corner, settings, contact_rel=contract_value("furniture_geometry_contact"))}
+    assert Reason.CABINET_IN_FURNITURE not in reasons
     # 同一片放水平、壓到箱體高度：照樣抓得到穿入（不是整條檢查關掉）。
     low = _cloud_scheme(tmp_path, width_m=1.8, depth_m=2.4, placement={"bottom_center_m": [1.2, 1.3, 1.25]})
     reasons = {violation.reason for violation in
@@ -372,3 +378,9 @@ def test_tilt_change_alone_marks_the_cloud_as_changed(tmp_path: Path) -> None:
     assert changed_furniture_keys(down, up) == ("furniture:cloud",)
     assert changed_furniture_keys(flat, down) == ("furniture:cloud",)
     assert changed_furniture_keys(flat, flat) == ()
+    # 轉 180 度又反向斜：同一塊板，不算改；轉 180 度、傾角不變、挪一個板厚 sin30：外框一樣但斜向反了，算改。
+    first = _furnished(tmp_path, yaw_deg=90, tilt_deg=30.0, bottom_center_m=[2.0, 1.9, 2.0])
+    same = _furnished(tmp_path, yaw_deg=270, tilt_deg=-30.0, bottom_center_m=[2.0, 1.9, 2.0])
+    flipped = _furnished(tmp_path, yaw_deg=270, tilt_deg=30.0, bottom_center_m=[2.025, 1.9, 2.0])
+    assert changed_furniture_keys(first, same) == ()
+    assert changed_furniture_keys(first, flipped) == ("furniture:cloud",)

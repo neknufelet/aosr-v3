@@ -140,10 +140,40 @@ def _furniture_prism(box: FurnitureBox) -> constraints._Prism:
     return constraints._Prism(((x, y), (xx, y), (xx, yy), (x, yy)), z, zz)
 
 
-def _under_tilted(prism: constraints._Prism, box: FurnitureBox, margin: float) -> bool:
-    """斜天雲：柱體頂面在每個平面角上都比天雲底面那個平面低過一份接觸界線，就整個在板子下面。
+def _clipped(polygon: tuple[tuple[float, float], ...], low: tuple[float, float],
+             high: tuple[float, float]) -> list[tuple[float, float]]:
+    """凸多邊形裁進水平長方形（逐邊裁切）；沒有交集回空串列。"""
+    points = list(polygon)
+    for axis in (0, 1):
+        for bound, keep_below in ((low[axis], False), (high[axis], True)):
+            def inside(point: tuple[float, float], axis: int = axis, bound: float = bound,
+                       keep_below: bool = keep_below) -> bool:
+                return point[axis] <= bound if keep_below else point[axis] >= bound
+            kept: list[tuple[float, float]] = []
+            for index, current in enumerate(points):
+                previous = points[index - 1]
+                if inside(current) != inside(previous):
+                    fraction = (bound - previous[axis]) / (current[axis] - previous[axis])
+                    kept.append((previous[0] + fraction * (current[0] - previous[0]),
+                                 previous[1] + fraction * (current[1] - previous[1])))
+                if inside(current):
+                    kept.append(current)
+            points = kept
+            if not points:
+                return []
+    return points
 
-    底面是平面，柱體頂面在多邊形內的最高處落在角上，所以只看角；外框（偏保守）判不出這一種。
+
+def _area(points: list[tuple[float, float]]) -> float:
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1], strict=True))) / 2.0
+
+
+def _under_tilted(prism: constraints._Prism, box: FurnitureBox, margin: float) -> bool:
+    """斜天雲：柱體跟天雲平面重疊的那一塊，頂面處處比天雲下緣低過一份接觸界線，就整個在板子下面。
+
+    只量平面上真的重疊的那一塊（柱體伸到天雲外面的部分不算，那裡上方沒有板子）。重疊落在底面投影內，
+    下緣就是底面那個平面，平面在凸多邊形上的最低處落在角上；落在底面投影外（板厚斜出去的那一條），
+    下緣不低於底面最低的那條邊。外框（偏保守）判不出這一種。
     """
     if not box.tilted:
         return False
@@ -151,7 +181,17 @@ def _under_tilted(prism: constraints._Prism, box: FurnitureBox, margin: float) -
     (cx, cy, cz), (nx, ny, nz) = face.center_m, face.normal
     if nz >= 0.0:
         return False
-    return all(prism.high_z < cz - (nx * (x - cx) + ny * (y - cy)) / nz - margin for x, y in prism.polygon)
+    bottom_corners = [corner for corner in box.corners_m
+                      if abs(nx * (corner[0] - cx) + ny * (corner[1] - cy) + nz * (corner[2] - cz)) <= 1e-9]
+    face_low = (min(c[0] for c in bottom_corners), min(c[1] for c in bottom_corners))
+    face_high = (max(c[0] for c in bottom_corners), max(c[1] for c in bottom_corners))
+    under_face = _clipped(prism.polygon, face_low, face_high)
+    if any(prism.high_z >= cz - (nx * (x - cx) + ny * (y - cy)) / nz - margin for x, y in under_face):
+        return False
+    whole = _clipped(prism.polygon, (box.minimum_m[0], box.minimum_m[1]), (box.maximum_m[0], box.maximum_m[1]))
+    if _area(whole) > _area(under_face) + 1e-12:
+        return prism.high_z < min(c[2] for c in bottom_corners) - margin
+    return True
 
 
 def _contact_penetration(first: constraints._Prism, second: constraints._Prism, margin: float) -> float:
