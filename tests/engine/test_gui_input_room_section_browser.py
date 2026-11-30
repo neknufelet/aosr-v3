@@ -18,7 +18,8 @@ from playwright.sync_api import Browser, Page, Route, expect
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine import _furniture_cases as cases, _speaker_setup_cases as speaker_cases
-from tests.engine._input_page_steps import (archive_scheme, open_example_scheme, open_fact_editor, open_fold, open_scheme, press_save, show_view)
+from tests.engine._input_page_steps import (archive_scheme, no_autosave, open_example_scheme, open_fact_editor, open_fold, open_scheme,
+                                           press_save, show_view)
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_archive_browser import _confirm
 from tests.engine.test_gui_browser import _assert_quiet, _copy_runner, _open, _serve, browser as browser, result as result
@@ -563,6 +564,8 @@ def test_result_line_follows_a_running_then_finished_calculation(tmp_path: Path,
         # （app.js 的 poll）。這中間改了格子，那一筆就算成「開算後改過」、不掛連結，頁底那一句也不會亮（11-27 雲端紅過一次）。
         expect(in_step(page, "#result-link")).to_be_visible()
         # 算完再改一格：頁底那句「設定已修改，這份結果是修改前算的」亮起來，結果那一行也註明（同一份狀態）。
+        # 自動存檔下一秒會把改動存成新的一份、那一句跟著換掉（上一題考的）；這一題考的是存之前那一刻，關掉背景那一秒。
+        no_autosave(page)
         in_step(page, "#room-Lz").fill("3.3")
         expect(in_step(page, "#result-stale")).to_be_visible()
         expect(in_step(page, "#room-result-text")).to_contain_text("（修改前的設定算的）")
