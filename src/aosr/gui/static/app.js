@@ -386,6 +386,8 @@ async function changeInputScheme(load, held = false) {
   // 開檔、家具、快捷、喇叭設定與開機共用交接；等待時三樣都留在原版本。
   if (!held) document.querySelector("main").inert = true;
   try {
+    // 自動存檔在路上（可能正把算過的那一份存成新名字）：等它做完再收表單，名字才不會一邊新一邊舊（審查 #1443 第 4 條）。
+    while (autosaving) await autosaving;
     const resize = window.pendingRoomResize();
     if (resize) await resize;
     const loading = load();
@@ -434,14 +436,15 @@ let refusedBeside = null;
 async function holdInput(work) {
   inputBusy = true;
   refusedBeside = null;
-  // 自動存檔不拿這道鎖（存的時候照樣能打字）：拿鎖的動作先等它存完，兩邊不會同時寫同一份。
-  while (autosaving) await autosaving;
   // 「這間房貼什麼」那一頁（#zone-page，zone_overview.js）不在 main 裡：一起鎖，存檔途中那一頁也點不了、套用不了。
+  // 先鎖再等自動存檔：等的那一段畫面要是還點得到，那一頁的套用會自己拿旗子、做完又把它放掉（審查 #1443 第 1 條）。
   const main = document.querySelector("main"), page = $("zone-page"), focused = document.activeElement;
   main.inert = true; page.inert = true;
   // 做的事自己失敗（伺服器不收這一次存檔）：原因在這裡寫進訊息列——同一句，原本是丟出去給 action 寫，
   // 那會排在下面寫回被擋那一句之後、又把它清掉（#1188 第 7 條）。回 undefined：呼叫的人都當「沒做成」。
   try {
+    // 自動存檔不拿這道鎖（存的時候照樣能打字）：拿鎖的動作先等它存完，兩邊不會同時寫同一份。
+    while (autosaving) await autosaving;
     const resize = window.pendingRoomResize();
     if (resize) await resize;
     return await work();
@@ -564,6 +567,8 @@ function followRoomResize(event) {
     set(id, point.role === "surrounding" ? exact(value + shift) : moved(value));
   }
   if (seatFollowed) seatFollowed = followedSeats(fieldSeats(), seatFollowed);
+  // 程式自己挪的格子不發 input：改動號碼在這裡加一，自動存檔才會把挪過的喇叭與座位一起存（審查 #1443 第 3 條）。
+  ++editRevision; runEdited = true;
 }
 // 改主位，周圍那幾個點跟著主位平移（審查 66a84c20：主位單獨改過 x，六點留在舊位置、離主位 1.6 公尺，聆聽區量的是茶几旁邊）。
 // 周圍點是量「主位附近」的，間距不變；其他座位不動。記的是上一次收下的主位與每個周圍點對主位的位移（seatFollowed）：
@@ -610,6 +615,7 @@ function followPrimaryMove(event) {
     input.value = String(Math.round(moved * 1000) / 1000);
     input.dataset.originalValue = JSON.stringify(moved);
   }
+  ++editRevision; runEdited = true;  // 同 followRoomResize：周圍點是程式挪的，自動存檔要再存一次
   // 主位那一格的 input 已先問過右欄摘要，問的是周圍點還在舊位置的那一份：挪好之後再問一次（審查 #1391 第 2 條）。
   action(updateInputPreview);
 }
@@ -644,10 +650,12 @@ function autosaveTarget() {
   return formRunning() || finishedNames.has(openedId) ? nextFreeName(openedId) : null;
 }
 // study → study-2 → study-3：清單上有的、算過的都跳過。撞到封存區留著的名字（伺服器回 409）由 runAutosave 換下一個再試。
+// 名字最長 200 字（伺服器的上限）：加了尾碼超過就把前面截短；尾碼大到加一不會變（超過安全整數）就從 2 重數。
 function nextFreeName(name, skip = new Set()) {
   const [, base, number] = name.match(/^(.*?)(?:-(\d+))?$/);
-  for (let n = Number(number ?? 1) + 1; ; n += 1) {
-    const next = `${base}-${n}`;
+  const start = Number(number ?? 1) + 1;
+  for (let n = Number.isSafeInteger(start) ? start : 2; ; n += 1) {
+    const tail = `-${n}`, next = base.slice(0, 200 - tail.length) + tail;
     if (!schemeNames.includes(next) && !finishedNames.has(next) && !skip.has(next)) return next;
   }
 }
@@ -670,7 +678,7 @@ async function runAutosave(leaving = false) {
           stored = target ? await storeSchemeAs(target, true) : await storeScheme(true);
           break;
         } catch (error) {
-          if (!target || tries >= 5 || !/已經有叫/.test(errorText(error))) throw error;
+          if (!target || tries >= 20 || !/已經有叫/.test(errorText(error))) throw error;
           skip.add(target); target = nextFreeName(from, skip);
         }
       }
@@ -680,8 +688,8 @@ async function runAutosave(leaving = false) {
       if (autosaveStuck) { stuckAt = mark; return; }
       autosavedAt = new Date();
       if (target) say(`「${from}」算過了，留著比較；改的存成新的一份「${target}」`, "ok");
-      await loadSchemeList();
-      refreshHome();
+      // 存好之後重讀清單：讀不到只是選單晚一點更新，方案已經存好，不能說成「沒自動存成」（審查 #1443）。
+      try { await loadSchemeList(); refreshHome(); } catch { /* 下一次存檔或換頁再讀 */ }
       try { await loadResultList(); } catch { /* 清單讀不到只是選單少一句，方案已經存好 */ }
     } catch (error) {
       autosaveStuck = errorText(error); stuckAt = mark;
@@ -697,9 +705,13 @@ async function runAutosave(leaving = false) {
   return autosaving;
 }
 // 離開這一頁、換方案之前（home.js 的 canLeaveForm），還有沒存的就先存一次；正在存的那一次也等它做完。
+// 存的路上又打了字（快照已經拍了）：再存一輪，最多三輪；存不進去（同一份沒再改）就停，交給離開前那一問（審查 #1443）。
 async function flushAutosave() {
-  while (autosaving) await autosaving;
-  await runAutosave(true);
+  for (let round = 0; round < 3; round += 1) {
+    while (autosaving) await autosaving;
+    if (!autosaveWanted(true) || (autosaveStuck && stuckAt === autosaveMark())) return;
+    await runAutosave(true);
+  }
 }
 window.flushAutosave = flushAutosave;
 window.autosaveStuck = () => autosaveStuck;
@@ -802,6 +814,7 @@ async function openScheme(name, held = false, quiet = false) {
   window.showFrontWall();
   openedId = name;
   runEdited = false; dirtyField = "";
+  autosavedAt = null; autosaveStuck = ""; stuckAt = null;  // 頁底「已自動存好 HH:MM」講的是這一份，不沿用上一份的時間
   $("scheme-archive-notice").hidden = true;
   $("result-link").hidden = true;
   $("result-stale").hidden = true;
@@ -1132,18 +1145,23 @@ async function archiveScheme(name) {
   if (!name) return;
   const preview = await api(`/api/schemes/${encodeURIComponent(name)}/archive-preview`);
   if (!window.confirm(`會把「${name}」的設定檔和 ${preview.result_count} 筆結果一起收起來，下拉和清單都看不到，名字會空出來，之後可以從封存區整包搬回。確定封存嗎？`)) return;
-  const data = await api(`/api/schemes/${encodeURIComponent(name)}/archive`, "POST", {});
+  if (inputBusy) { say(`${busyWords}，沒有封存「${name}」；等它做完再按一次`, "notice"); return; }
+  // 拿鎖封存：先等在路上的自動存檔做完、封存途中也不再起一次，不然晚到的那一次會用原名把剛封存的方案又建回來（審查 #1443 第 8 條）。
+  const data = await holdInput(async () => {
+    const reply = await api(`/api/schemes/${encodeURIComponent(name)}/archive`, "POST", {});
+    if (openedId === name || $("save-id").value === name) {
+      openedId = null;
+      $("scheme-archive-notice").textContent = "這份方案已封存，存檔會用這個名字重新建一份";
+      $("scheme-archive-notice").hidden = false;
+    }
+    return reply;
+  });
+  if (!data) return;
   dropCompare(picked => picked.scheme_id === name || data.result_ids.includes(picked.run_id));
   drawCompareChoice();
   if (data.result_ids.some((id) => $("result-link").getAttribute("href") === `/results/${id}`)) {
     $("result-link").hidden = true;
     $("result-stale").hidden = true;
-  }
-  const onForm = openedId === name || $("save-id").value === name;
-  if (onForm) {
-    openedId = null;
-    $("scheme-archive-notice").textContent = "這份方案已封存，存檔會用這個名字重新建一份";
-    $("scheme-archive-notice").hidden = false;
   }
   await refreshMovedLists(data.message);
 }

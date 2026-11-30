@@ -6,10 +6,10 @@ import json
 import re
 from pathlib import Path
 
-from playwright.sync_api import Browser, Page, Request, expect
+from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import open_scheme, reveal, scheme_open_button
+from tests.engine._input_page_steps import open_scheme, press_save, reveal, scheme_open_button
 from tests.engine._input_step import in_step
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser, result
@@ -167,4 +167,78 @@ def test_switching_right_after_an_edit_saves_it_first_without_asking(
         expect(page.locator("#save-id")).to_have_value(OTHER)
         expect(page.locator("#leave-edits")).to_be_hidden()
         assert json.loads(path.read_text(encoding="utf-8"))["scene"]["room_m"]["Lz"] == 3.6
+        _assert_quiet(watched)
+
+
+def test_speakers_that_follow_a_room_resize_are_saved_too(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """審查 #1443 第 3 條：打了新房長、游標還在那一格時自動存檔已經存了房長；離開那一格喇叭才跟著挪（程式改的格子不發 input），
+    那一次挪動也要再存一次，檔裡的喇叭跟畫面上一樣。"""
+    path = _saved(tmp_path, _named(result, ROOM))
+    before = _stored(tmp_path, ROOM)
+    lx = float(json.loads(path.read_text(encoding="utf-8"))["scene"]["room_m"]["Lx"])
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_room(page, ROOM)
+        field = in_step(page, "#room-Lx")
+        field.fill(str(lx * 1.5))
+        page.wait_for_function("!formHasEdits() && !autosaving")
+        assert json.loads(path.read_text(encoding="utf-8"))["scene"]["room_m"]["Lx"] == lx * 1.5
+        assert _speaker_x(_stored(tmp_path, ROOM)) == _speaker_x(before)
+        field.press("Tab")
+        page.wait_for_function("!formHasEdits() && !autosaving")
+        moved = float(page.locator("#speaker-left-x").evaluate("node => JSON.parse(node.dataset.originalValue)"))
+        assert abs(moved - _speaker_x(before) * 1.5) < 1e-6
+        assert abs(_speaker_x(_stored(tmp_path, ROOM)) - moved) < 1e-9
+        _assert_quiet(watched)
+
+
+def test_leaving_by_the_top_bar_right_after_an_edit_goes_to_the_copy_that_holds_it(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """審查 #1443 第 6 條：算過的那一份改了一格、馬上按頂列「02 喇叭和座位」：離開前那一次自動存檔存成新的一份，02 開的是新的那一份。"""
+    room = _named(result, ROOM)
+    _saved(tmp_path, room)
+    _bundle(tmp_path, room, "1" * 32)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_room(page, ROOM)
+        reveal(page, "#speaker-left-x").fill("1.62")
+        page.locator('.app-steps a[href^="/search-start"]').click()
+        page.wait_for_url(re.compile(rf"/search-start\?scheme={ROOM}-2(&|$)"))
+        assert _speaker_x(_stored(tmp_path, f"{ROOM}-2")) == 1.62
+
+
+def test_a_new_name_already_holding_the_same_scheme_is_still_taken(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """審查 #1443 第 7 條：存成新名字（只准新建）撞到內容一模一樣的檔也算撞名（409），不回「沒有變動」，
+    兩個分頁才不會一起認領同一個 -2、後到的把每一區做法寫進別人那一份。"""
+    _saved(tmp_path, _named(result, ROOM))
+    document = _stored(tmp_path, ROOM)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        reply = watched.page.request.put(f"{base}/api/schemes/{ROOM}", data=document, headers={"If-None-Match": "*"})
+        assert reply.status == 409, reply.text()
+        same = watched.page.request.put(f"{base}/api/schemes/{ROOM}", data=document)
+        assert same.ok and same.json()["message"] == "方案沒有變動"
+
+
+def test_a_locking_action_locks_the_page_while_it_waits_for_the_autosave(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """審查 #1443 第 1 條：自動存檔還在路上時按了拿鎖的動作（這裡用存檔那一段）：等自動存檔的那一段畫面就鎖住，
+    「這間房貼什麼」那一頁的套用拿不到旗子、也不會在做完時把別人的鎖放掉。"""
+    _saved(tmp_path, _named(result, ROOM))
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_room(page, ROOM)
+        held: list[Route] = []
+        page.route("**/api/plan", lambda route: held.append(route) if not held else route.continue_())
+        in_step(page, "#room-Lz").fill("3.6")
+        page.wait_for_function("Boolean(autosaving)")
+        for _ in range(200):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held
+        press_save(page)
+        assert page.evaluate("[inputBusy, document.querySelector('main').inert, document.getElementById('zone-page').inert]") == [True, True, True]
+        held[0].continue_()
+        page.wait_for_function("!inputBusy && !autosaving && !formHasEdits()")
+        assert json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))["scene"]["room_m"]["Lz"] == 3.6
         _assert_quiet(watched)

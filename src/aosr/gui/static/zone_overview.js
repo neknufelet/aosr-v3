@@ -803,6 +803,7 @@ async function applyMethod(items, method, written = () => {}) {
   let results = [];
   if (changes.length) {
     const document_ = wallDocument();
+    if (inputBusy) return false;  // 別的動作拿著鎖（例如開始挑材料正在存）：不搶，也不在做完時把別人的鎖放掉
     inputBusy = true;
     document.querySelector("main").inert = true; $("zone-page").inert = true;
     try {
@@ -1071,6 +1072,7 @@ async function rangesPass(items, method) {
     design.zones[item.wall][item.key] = settledSetting(settingAfter(item, method), zoneSetting(item.wall, item.key).allowed);
   }
   const scheme_ = plannedBacking(items, method, design);
+  if (inputBusy) return false;  // 同上（applyMethod）：別人拿著鎖就不搶
   inputBusy = true;
   document.querySelector("main").inert = true; $("zone-page").inert = true;
   let data;

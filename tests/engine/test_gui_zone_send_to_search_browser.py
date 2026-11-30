@@ -317,10 +317,12 @@ def test_a_scheme_swapped_in_by_the_page_itself_before_the_jump_is_not_what_the_
         _wait_routes(page, results, 1)
         assert page.evaluate("[document.getElementById('zone-page').inert, inputBusy]") == [True, True]
         assert sent == []
-        with page.expect_response("**/api/zone-material/batch") as batch:
-            page.locator("#zone-panel-apply").evaluate("node => node.click()")
-        assert batch.value.ok and len(sent) == 1
-        page.wait_for_function("!inputBusy")
+        # 鎖著時頁面程式自己按套用：不拿別人的鎖、也不在做完時放掉它（審查 #1443 第 1 條），一批都沒送。
+        page.locator("#zone-panel-apply").evaluate("node => node.click()")
+        page.wait_for_timeout(300)
+        assert sent == [] and page.evaluate("[document.getElementById('zone-page').inert, inputBusy]") == [True, True]
+        # 第二道（samePage）：假設鎖還是漏了、頁面換了另一份方案，跳頁那一段照樣認得出來、不跳。
+        page.evaluate("inputBusy = false; document.querySelector('main').inert = false; document.getElementById('zone-page').inert = false")
         scripted_open_scheme(page, OTHER)
         page.wait_for_function("name => scheme.scheme_id === name && !inputBusy", arg=OTHER)
         results[0].continue_()

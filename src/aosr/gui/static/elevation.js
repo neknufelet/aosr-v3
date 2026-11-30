@@ -140,6 +140,12 @@ const resizeProblems = new Map();
 let resizeRequest = null;
 let resizePending = null;
 window.pendingRoomResize = () => resizePending;
+// 存好之後把設計設定換成存下去的那一份（zone_modes.js）：只差名字與整理過的寫法，不算下一個改動，「清掉這一面」的復原照留。
+window.swapZoneDesignKeepingClearUndo = design => {
+  const undoable = clearUndoable();
+  zoneDesign = design;
+  if (undoable) clearedWall.print = undoPrint();
+};
 
 async function applyRoomResize(live, request) {
   const changes = await request;
