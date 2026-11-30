@@ -221,6 +221,9 @@ def checked_inputs(project: Scheme, settings: SearchSettings) -> tuple[Scheme, S
     check_project_furniture_layout(project)
     check_single_cloud(project)
     settings = SearchSettings.model_validate(settings.canonical())
+    from aosr.search.layout import check_cloud_tilt
+
+    check_cloud_tilt(project, settings.layout, stage_one=settings.stage is not None)
     _check_speaker_settings(project, settings.layout)
     from aosr.search.seat_lock import (
         check_desk_reach, check_listening_reach, check_room_plan, check_room_range, check_seat_lock,

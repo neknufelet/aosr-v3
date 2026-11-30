@@ -3,7 +3,9 @@ from dataclasses import dataclass
 from itertools import combinations
 import math
 
-from aosr.geometry.furniture import FurnitureBox, FurnitureKind, Vec3, contact_margin_m
+from aosr.geometry.furniture import (
+    FaceDirection, FurnitureBox, FurnitureKind, Vec3, contact_margin_m, segment_interval,
+)
 from aosr.geometry.shoebox import Point
 from aosr.reporting import furniture_layout
 from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture
@@ -17,8 +19,11 @@ def segment_box_length_m(start: Vec3, end: Vec3, box: FurnitureBox) -> float:
     """逐軸切線段（slab 法），量穿過原盒子的長度；接觸帶只用於上游判定。
 
     t 限在 [0,1]，三軸進入值取最大、離開值取最小，再乘原線段長度。
-    平行軸在面上或面外、單點交集與零長度都回零；不縮盒來少算實際長度。
+    平行軸在面上或面外、單點交集與零長度都回零；不縮盒來少算實際長度。斜天雲在盒子本地座標切。
     """
+    if box.tilted:
+        interval = segment_interval(start, end, box, shrink_m=0.0)
+        return 0.0 if interval is None else (interval[1] - interval[0]) * math.dist(start, end)
     entering, leaving = 0.0, 1.0
     for first, last, low, high in zip(start, end, box.minimum_m, box.maximum_m, strict=True):
         delta = last - first
@@ -51,9 +56,23 @@ def _separation_m(first: FurnitureBox, second: FurnitureBox) -> float:
 
 
 def _point_depth_m(point: Vec3, box: FurnitureBox) -> float:
-    """到六面距離的最小值；盒外或接觸為非正值。"""
+    """到六面距離的最小值；盒外或接觸為非正值。斜天雲照本地座標量。"""
+    if box.tilted:
+        low, high = box.local_bounds
+        return min(min(coordinate - lo, hi - coordinate)
+                   for coordinate, lo, hi in zip(box.local_coordinates(point), low, high, strict=True))
     return min(min(coordinate - low, high - coordinate)
                for coordinate, low, high in zip(point, box.minimum_m, box.maximum_m, strict=True))
+
+
+def _lowest_corner_m(kind: FurnitureKind, size: Vec3, bottom: Vec3, yaw_deg: float, tilt_deg: float) -> float:
+    """斜天雲最低角的高度；只借盒子的轉軸規則（抬高到一定合法再放回），不驗擺放。"""
+    width, depth, height = size
+    lift = 2.0 * (width + depth + height)
+    x, y, z = bottom
+    box = FurnitureBox(kind=kind, width_m=width, depth_m=depth, height_m=height, bottom_center_m=(x, y, z + lift),
+                       yaw_deg=yaw_deg, tilt_deg=tilt_deg, margin_m=0.0)
+    return box.minimum_m[2] - lift
 
 
 def _placement_amount_m(scheme: Scheme, margin: float) -> float:
@@ -64,12 +83,24 @@ def _placement_amount_m(scheme: Scheme, margin: float) -> float:
     items = absolute_furniture(scheme)
     if items is None:
         raise ValueError("家具配置不合法卻沒有家具可量")
-    boxes = tuple(FurnitureBox(kind=item.kind, width_m=item.width_m, depth_m=item.depth_m,
-                               height_m=item.height_m, bottom_center_m=item.bottom_center_m,
-                               yaw_deg=item.yaw_deg, margin_m=margin) for item in items)
+    amounts: list[float] = []
+    built: list[FurnitureBox] = []
+    for item in items:
+        try:
+            built.append(FurnitureBox(kind=item.kind, width_m=item.width_m, depth_m=item.depth_m,
+                                      height_m=item.height_m, bottom_center_m=item.bottom_center_m,
+                                      yaw_deg=item.yaw_deg, tilt_deg=item.tilt_deg, margin_m=margin))
+        except ValueError:
+            if item.tilt_deg == 0.0:
+                raise
+            # 斜天雲垂到地板（含接觸帶）以下：量最低角比接觸帶低多少，這件不再參與其他量。
+            lowest = _lowest_corner_m(item.kind, (item.width_m, item.depth_m, item.height_m), item.bottom_center_m,
+                                      item.yaw_deg, item.tilt_deg)
+            amounts.append(max(margin, margin - lowest))
+    boxes = tuple(built)
     room = scheme.scene.room_m
     room_size = (room.Lx, room.Ly, room.Lz)
-    amounts = [amount for box in boxes if (amount := _outside_m(box, room_size)) > margin]
+    amounts.extend(amount for box in boxes if (amount := _outside_m(box, room_size)) > margin)
     for first, second in combinations(boxes, 2):
         separation = _separation_m(first, second)
         if separation <= margin:
@@ -111,6 +142,60 @@ def _furniture_prism(box: FurnitureBox) -> constraints._Prism:
     return constraints._Prism(((x, y), (xx, y), (xx, yy), (x, yy)), z, zz)
 
 
+def _clipped(polygon: tuple[tuple[float, float], ...], low: tuple[float, float],
+             high: tuple[float, float]) -> list[tuple[float, float]]:
+    """凸多邊形裁進水平長方形（逐邊裁切）；沒有交集回空串列。"""
+    points = list(polygon)
+    for axis in (0, 1):
+        for bound, keep_below in ((low[axis], False), (high[axis], True)):
+            def inside(point: tuple[float, float], axis: int = axis, bound: float = bound,
+                       keep_below: bool = keep_below) -> bool:
+                return point[axis] <= bound if keep_below else point[axis] >= bound
+            kept: list[tuple[float, float]] = []
+            for index, current in enumerate(points):
+                previous = points[index - 1]
+                if inside(current) != inside(previous):
+                    fraction = (bound - previous[axis]) / (current[axis] - previous[axis])
+                    kept.append((previous[0] + fraction * (current[0] - previous[0]),
+                                 previous[1] + fraction * (current[1] - previous[1])))
+                if inside(current):
+                    kept.append(current)
+            points = kept
+            if not points:
+                return []
+    return points
+
+
+def _area(points: list[tuple[float, float]]) -> float:
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1], strict=True))) / 2.0
+
+
+def _under_tilted(prism: constraints._Prism, box: FurnitureBox, margin: float) -> bool:
+    """斜天雲：柱體跟天雲平面重疊的那一塊，頂面處處比天雲下緣低過一份接觸界線，就整個在板子下面。
+
+    只量平面上真的重疊的那一塊（柱體伸到天雲外面的部分不算，那裡上方沒有板子）。重疊落在底面投影內，
+    下緣就是底面那個平面，平面在凸多邊形上的最低處落在角上；落在底面投影外（板厚斜出去的那一條），
+    下緣不低於底面最低的那條邊。外框（偏保守）判不出這一種。
+    """
+    if not box.tilted:
+        return False
+    face = next(face for face in box.faces if face.direction == FaceDirection.BOTTOM)
+    (cx, cy, cz), (nx, ny, nz) = face.center_m, face.normal
+    if nz >= 0.0:
+        return False
+    bottom_corners = [corner for corner in box.corners_m
+                      if abs(nx * (corner[0] - cx) + ny * (corner[1] - cy) + nz * (corner[2] - cz)) <= 1e-9]
+    face_low = (min(c[0] for c in bottom_corners), min(c[1] for c in bottom_corners))
+    face_high = (max(c[0] for c in bottom_corners), max(c[1] for c in bottom_corners))
+    under_face = _clipped(prism.polygon, face_low, face_high)
+    if any(prism.high_z >= cz - (nx * (x - cx) + ny * (y - cy)) / nz - margin for x, y in under_face):
+        return False
+    whole = _clipped(prism.polygon, (box.minimum_m[0], box.minimum_m[1]), (box.maximum_m[0], box.maximum_m[1]))
+    if _area(whole) > _area(under_face) + 1e-12:
+        return prism.high_z < min(c[2] for c in bottom_corners) - margin
+    return True
+
+
 def _contact_penetration(first: constraints._Prism, second: constraints._Prism, margin: float) -> float:
     """高度只作門檻；水平退出距離仍是原幾何量，不扣接觸界線。"""
     if min(first.high_z, second.high_z) - max(first.low_z, second.low_z) <= margin:
@@ -140,11 +225,13 @@ def _placement_hits(scheme: Scheme, cabinet_size: Cabinet, keep_out: tuple[Box, 
         for speaker_id, cabinet in cabinets:
             if item is not table:
                 hits.append((Reason.CABINET_IN_FURNITURE, item.furniture_id, speaker_id,
-                             _contact_penetration(cabinet, prism, boxes.margin_m)))
+                             0.0 if _under_tilted(cabinet, item.box, boxes.margin_m)
+                             else _contact_penetration(cabinet, prism, boxes.margin_m)))
             if setup and setup.mount == "stand":
                 column = constraints._Prism(cabinet.polygon, 0.0, cabinet.low_z)
                 hits.append((Reason.STAND_SPACE_OCCUPIED, item.furniture_id, speaker_id,
-                             _contact_penetration(column, prism, boxes.margin_m)))
+                             0.0 if _under_tilted(column, item.box, boxes.margin_m)
+                             else _contact_penetration(column, prism, boxes.margin_m)))
             if item is table:
                 x, y, _ = item.box.minimum_m
                 xx, yy, _ = item.box.maximum_m
