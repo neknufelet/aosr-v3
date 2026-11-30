@@ -4,7 +4,8 @@
 硬牆是 None），阻抗也用同一支 :func:`~aosr.physics.layer_impedance.normal_impedance` 在高音的頻率軸上算；
 輸出一份 JSON 給網頁畫圖。晚期分格與形狀因子只看房間，算一次；路徑表每支喇叭各算一次。
 
-- 喇叭當全向聲源（自訂房間還沒有喇叭指向性可選）；散射每個圖層都用材料預設值。
+- 喇叭當全向聲源（自訂房間還沒有喇叭指向性可選）。
+- 散射係數跟著每個圖層的材料走（材料庫那一筆的 ``scattering``）；材料沒帶、或選硬牆，就用材料預設值。
 - 「硬牆」那一檔用 :data:`~aosr.config.shell_lane.SHELL_HARD_WALL_IMPEDANCE_RATIO` 倍 ρc。
 - 被擋掉的路徑：同一張路徑表把遮擋拿掉再算一次，多出來的那幾條就是被天雲、板子擋掉的。
 - 嵌在牆上的喇叭（貼著外殼那一面）沿那一面的法線往房內挪 :data:`SPEAKER_WALL_NUDGE_M` 才算得了鏡像。
@@ -33,7 +34,7 @@ from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
 from aosr.geometry.rhino_room import read_rhino_room
 from aosr.geometry.room_shell import MAIN_SEAT, RoomShell, check_room_shell, signed_volume
 from aosr.geometry.shell_faces import ShellFaces, make_occluders, shell_faces
-from aosr.materials.library import LibraryEntry, preview_material
+from aosr.materials.library import LibraryEntry, preview_material, scattering_on_axis
 from aosr.physics.layer_impedance import normal_impedance
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.shell_geometric_lane import ShellAcoustics, scattered_path_pressures, solve_shell_geometric_lane
@@ -99,6 +100,13 @@ def _impedances(chosen: Mapping[str, object], layers: tuple[str, ...], frequenci
     return out
 
 
+def _scatterings(chosen: Mapping[str, object], layers: tuple[str, ...],
+                 frequencies: tuple[float, ...]) -> dict[str, tuple[float, ...]]:
+    """每個圖層逐頻的散射係數：材料自己帶的；沒帶、或硬牆（None），就是材料預設值。"""
+    return {name: scattering_on_axis(None if chosen[name] is None else _ENTRY.validate_python(chosen[name]), frequencies)
+            for name in layers}
+
+
 def _room_volume(room: RoomShell) -> float:
     """空氣體積：外殼圍的減掉每個造型自己的體積。"""
     return abs(signed_volume(room.shell)) - sum(abs(signed_volume(solid.triangles)) for solid in room.solids)
@@ -141,14 +149,17 @@ def _db(values: FloatArray | tuple[float, ...]) -> list[float]:
 
 
 def _speaker(faces: ShellFaces, late: ShellLateGeometry, source: tuple[float, float, float],
-             seat: tuple[float, float, float], impedance: Mapping[str, tuple[complex, ...]], rho_c: float, c: float,
+             seat: tuple[float, float, float], impedance: Mapping[str, tuple[complex, ...]],
+             scattering: Mapping[str, tuple[float, ...]], rho_c: float, c: float,
              frequencies: tuple[float, ...]) -> dict[str, object]:
     table = shell_path_table(faces, source, seat, max_order=REFLECTION_ORDER_K, tol_m=SHELL_GEOMETRY_TOL_M)
     prepared = ShellAcoustics(faces, table, late)
     lane = solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=c, rho_c_pa_s_per_m=rho_c,
-                                      frequencies_hz=frequencies, impedance_by_layer=impedance)
+                                      frequencies_hz=frequencies, impedance_by_layer=impedance,
+                                      scattering_by_layer=scattering)
     pressure = scattered_path_pressures(prepared=prepared, sound_speed_m_s=c, rho_c_pa_s_per_m=rho_c,
-                                        frequencies_hz=frequencies, impedance_by_layer=impedance)
+                                        frequencies_hz=frequencies, impedance_by_layer=impedance,
+                                        scattering_by_layer=scattering)
     band = (np.asarray(frequencies) >= ECHO_BAND_HZ[0]) & (np.asarray(frequencies) <= ECHO_BAND_HZ[1])
     level = np.mean(np.abs(pressure[:, band]) ** 2, axis=1)
     relative = _db(level / level[0])
@@ -215,10 +226,11 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
     frequencies = high_frequencies()
     impedance = _impedances(chosen, faces.layers, frequencies, density=air.air_density_kg_m3, c=c)
     at_decay = _impedances(chosen, faces.layers, (DECAY_FREQUENCY_HZ,), density=air.air_density_kg_m3, c=c)
+    scattering = _scatterings(chosen, faces.layers, frequencies)
     # 先擋掉算不了的（喇叭貼聽位、材料算不出阻抗），再做吃時間的分格與形狀因子。
     late = shell_late_geometry(faces, patch_edge_m=patch_edge_m)
     speakers = [{"label": f"喇叭 {number}（{speaker.kind}）", "position": list(position),
-                 **_speaker(faces, late, position, seat.position, impedance, rho_c, c, frequencies)}
+                 **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
                 for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]
     order = sorted(faces.layers)
     triangles = {name: np.round(faces.corners[faces.layer_of == faces.layers.index(name)], 4).tolist()

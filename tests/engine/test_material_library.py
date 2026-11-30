@@ -25,6 +25,7 @@ from aosr.config.physics_constants import load_physics_constants
 from aosr.materials import library
 from aosr.materials.catalog_absorption import random_incidence_absorption
 from aosr.materials.construction_models import Assembly, MeasuredImpedance, MeasuredImpedancePoint, SurfaceMaterial
+from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
 
@@ -368,3 +369,68 @@ def test_catalog_surface_above_the_paris_peak_off_the_sampling_points_is_refused
                                           "absorption": (surfaces[0].absorption[0], 0.99, *surfaces[0].absorption[2:])})
     with pytest.raises(ValueError, match="clamped"):
         library._catalog_entry(loud, axis, load_physics_constants(config_path("physics_constants.toml")).rho_c)
+
+
+_SCATTER_SOURCE = "考卷自填，不是哪一種真材料的數字"
+
+
+def test_scattering_defaults_when_missing_and_missing_is_not_written_out(tmp_path: Path) -> None:
+    """材料沒帶散射係數：每一點都是預設值；存檔與快照不多一格（舊檔、舊快照逐位不變）。內建材料現在都沒帶。"""
+    axis = (300.0, 1000.0, 4000.0)
+    assert all(entry.scattering is None for entry in library.builtin_entries())
+    assert library.scattering_on_axis(None, axis) == (MATERIAL_SCATTERING_DEFAULT_S,) * 3
+    entry = _ENTRY.validate_python(_fixed())
+    assert library.scattering_on_axis(entry, axis) == (0.1, 0.1, 0.1)
+    assert "scattering" not in entry.model_dump(mode="json")
+    assert "scattering" not in library.dump_user_library((entry,))
+
+
+def test_scattering_one_number_or_bands_round_trips(tmp_path: Path) -> None:
+    """一個數＝每個頻率一樣；逐頻帶＝頻率取對數後線性內插、兩端平延伸。存檔讀回逐位相同。"""
+    flat = _ENTRY.validate_python(_fixed(scattering={"value": 0.4, "source": _SCATTER_SOURCE}))
+    assert library.scattering_on_axis(flat, (300.0, 8000.0)) == (0.4, 0.4)
+    bands = [{"frequency_hz": 500.0, "value": 0.2}, {"frequency_hz": 2000.0, "value": 0.6}]
+    banded = _ENTRY.validate_python(_optimizable(scattering={"bands": bands, "source": _SCATTER_SOURCE}))
+    values = library.scattering_on_axis(banded, (250.0, 500.0, 1000.0, 2000.0, 4000.0))
+    assert values == pytest.approx((0.2, 0.2, 0.4, 0.6, 0.6), abs=1e-12)
+    path = tmp_path / "materials.json"
+    text = library.dump_user_library((flat.model_copy(update={"id": "flat_one", "label": "一個數"}), banded))
+    path.write_text(text, encoding="utf-8")
+    loaded = library.load_user_library(path)
+    assert [item.scattering for item in loaded] == [flat.scattering, banded.scattering]
+    assert library.dump_user_library(loaded) == text
+
+
+@pytest.mark.parametrize(("scattering", "message"), [
+    ({"value": 1.2, "source": _SCATTER_SOURCE}, "less than or equal to 1"),
+    ({"value": -0.1, "source": _SCATTER_SOURCE}, "greater than or equal to 0"),
+    ({"source": _SCATTER_SOURCE}, "恰好一種"),
+    ({"value": 0.3, "bands": [{"frequency_hz": 500.0, "value": 0.2}, {"frequency_hz": 1000.0, "value": 0.3}],
+      "source": _SCATTER_SOURCE}, "恰好一種"),
+    ({"bands": [{"frequency_hz": 1000.0, "value": 0.2}, {"frequency_hz": 500.0, "value": 0.3}],
+      "source": _SCATTER_SOURCE}, "由低到高"),
+    ({"bands": [{"frequency_hz": 500.0, "value": 0.2}], "source": _SCATTER_SOURCE}, "at least 2"),
+    ({"value": 0.3}, "source"),
+    ({"value": 0.3, "source": ""}, "at least 1 character"),
+    ({"value": 0.3, "source": "\u200b"}, "看得見的字"),
+    ({"bands": [{"frequency_hz": 1000.0, "value": 0.0}, {"frequency_hz": 1000.0000000000001, "value": 1.0}],
+      "source": _SCATTER_SOURCE}, "由低到高"),
+])
+def test_bad_scattering_is_refused(scattering: dict[str, object], message: str) -> None:
+    """超出 0 到 1、兩種都給或都沒給、頻帶倒著排（或只差最後一位、取對數分不開）、只有一列、沒寫出處（或只有看不見的字），一律拒收。"""
+    with pytest.raises(ValueError, match=message):
+        _ENTRY.validate_python(_fixed(scattering=scattering))
+
+
+def test_scattering_on_a_band_frequency_is_that_band_and_bad_frequencies_are_refused_alike() -> None:
+    """正好落在某一列的頻率拿到的就是那一列的值（不經內插）；頻率是 0、負數、無限大或 NaN，不管材料帶不帶散射係數都一樣拒收。"""
+    bands = [{"frequency_hz": 500.0, "value": 0.3}, {"frequency_hz": 1000.0, "value": 0.1},
+             {"frequency_hz": 2000.0, "value": 0.7}]
+    banded = _ENTRY.validate_python(_fixed(scattering={"bands": bands, "source": _SCATTER_SOURCE}))
+    assert library.scattering_on_axis(banded, (1000.0,)) == (0.1,)
+    flat = _ENTRY.validate_python(_fixed(scattering={"value": 0.4, "source": _SCATTER_SOURCE}))
+    plain = _ENTRY.validate_python(_fixed())
+    for bad in (0.0, -100.0, float("inf"), float("nan")):
+        for entry in (banded, flat, plain, None):
+            with pytest.raises(ValueError, match="有限正數"):
+                library.scattering_on_axis(entry, (1000.0, bad))
