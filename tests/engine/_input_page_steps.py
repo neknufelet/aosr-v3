@@ -6,7 +6,7 @@ from urllib.parse import quote, urlsplit
 
 from playwright.sync_api import Locator, Page, expect
 
-from tests.engine._input_step import in_step, show_step
+from tests.engine._input_step import in_step, leave_zone_page, show_step
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN
 
 
@@ -15,6 +15,7 @@ def scheme_open_button(page: Page, name: str) -> Locator:
     # 已經展開的選單不會補畫新的那一列（#1265 單元 5b 第二趟審查 6A，整套 -n 8 時逾時；11-27 雲端另存後馬上重開也逾時）。
     page.wait_for_function("name => schemeNames.includes(name)", arg=name)
     close_results(page)
+    leave_zone_page(page)
     if page.locator("#scheme-menu").is_hidden():
         page.locator("#scheme-menu-button").click()
     row = page.locator(f'[data-scheme="{name}"] .home-open')
@@ -34,7 +35,7 @@ def open_scheme(page: Page, name: str) -> None:
 # 限制檢查晚一點回來會把立面圖與分區頁整頁重畫（zone_limits.js 的 showZoneLimits → renderElevation → renderZoneOverview），
 # 在那之前量的元素會被換掉：量位置回 None、點到被換掉的鈕逾時（11-27 雲端底列、立面圖兩支）。
 # 只在沒有攔著 /api/plan 或 /api/zone-limits 的時候用：攔著時檢查回不來，會一直等。
-# 分區頁面板裡「由程式最佳化」那份清單的判決也要回來畫好（_zone_material_steps.CANDIDATES_SHOWN）。
+# 分區頁面板裡「最佳化材料」那份清單的判決也要回來畫好（_zone_material_steps.CANDIDATES_SHOWN）。
 SETTLED = """() => { const zone = document.getElementById('zone-page');
     return !document.querySelector('main').inert && !zone.inert && !inputBusy && !(Number(zone.dataset.changing) > 0)
         && zoneLimitsFresh() && zoneLimitsShown === zoneLimitsGeneration
@@ -48,9 +49,8 @@ def wait_settled(page: Page) -> None:
 
 
 def open_zone_page(page: Page) -> None:
-    """換到 03 貼什麼，按牆上切區右欄那一顆打開「這間房貼什麼」，等到平面圖看得到、頁面靜下來（見 SETTLED）才回來。"""
-    show_step(page, "03")
-    in_step(page, "#zone-page-open").click()
+    """按頂列「03 貼什麼」打開「這間房貼什麼」（03 的第一層），等到平面圖看得到、頁面靜下來（見 SETTLED）才回來。"""
+    show_step(page, "03", zones=True)
     expect(page.locator("#zone-map")).to_be_visible()
     wait_settled(page)
 
@@ -112,6 +112,7 @@ def open_new_scheme_box(page: Page) -> None:
     if page.evaluate("document.body.dataset.inputStart === 'empty'"):
         return
     close_results(page)
+    leave_zone_page(page)
     if page.locator("#template-box").is_hidden():
         page.locator("#scheme-menu-button").click()
         page.locator("#choose-template").click()

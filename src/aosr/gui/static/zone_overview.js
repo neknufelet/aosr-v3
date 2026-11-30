@@ -25,7 +25,7 @@ let seenGeneration = -1;        // 上次畫的時候是第幾份做法（換方
 let changing = 0;               // 做法寫完、平面圖檢查還沒回來的改動有幾個（寫在 #zone-page 的 data-changing，考卷等畫面穩用）
 let unsaved = false;            // 這一頁改過、還沒存進檔案（標題列那一句；存好了由 zone_modes.js 叫 window.zonePageSaved 拿掉）
 let pageSaid = "";              // 輸入頁訊息列最近一句警示（這一頁開著時照抄一份，見 window.zonePageSay）
-let keptSaid = "";              // 「拿去搜尋」被還在路上的改動擋下的那一句：留到使用者下一次按東西為止（見 window.zonePageKeep）
+let keptSaid = "";              // 「拿去挑材料」被還在路上的改動擋下的那一句：留到使用者下一次按東西為止（見 window.zonePageKeep）
 let view = null;                // 最近一次算出來的：{roles, room, faces, byId, inferred, list}
 let pairing = null;             // 最近一次整理好的左右對稱配對（readPairing）
 let symmetryDetail = false;     // 「配對細節」開著（重畫後照樣開著）
@@ -75,9 +75,9 @@ function overviewRoles() {
   return Object.values(named).every(Boolean) ? named : {front: "x0", back: "xL", left: "y0", right: "yL"};
 }
 // 一面的每一區（照號碼排）：做法、材料、號碼與名字、畫面上的框（公尺，a 往右、b 往上）、面積、做法鍵（zone_rules.js）、
-// 圖上畫哪一種顏色。mode／allowed／fixed 三格是交給推法用的：沒寫清單的由程式最佳化照伺服器的意思（全部可調＋不貼）比；
-// 指定貼的是哪一種只看貼上去的（沒貼東西的一律算原牆原樣，跟「不貼」同一個做法）。
-// shown：search 由程式最佳化、fixed 指定貼一種（真的有貼東西）、still 保留原樣（不貼，或指定貼但其實沒貼；地毯也算）、
+// 圖上畫哪一種顏色。mode／allowed／fixed 三格是交給推法用的：沒寫清單的最佳化材料照伺服器的意思（全部可調＋不貼）比；
+// 指定材料的是哪一種只看貼上去的（沒貼東西的一律算原牆原樣，跟「不貼」同一個做法）。
+// shown：search 最佳化材料、fixed 指定材料（真的有貼東西）、still 初始材質（不貼，或指定材料但其實沒貼；地毯也算）、
 // opening 門窗（沒被改成別的做法時畫斜線）、unknown 裸構造與原牆的關係看不出來。
 function faceZones(wall) {
   const {views, wallSize, screenBox} = window.elevationGeometry;
@@ -101,7 +101,7 @@ function faceZones(wall) {
     return item;
   }).sort((left, right) => left.label.number - right.label.number);
 }
-// 第 2 段右欄唯讀清單（wall_section.js，#1265 單元 3）照同一份分組：沒貼東西的「指定貼一種」算保留原樣、門窗另認。
+// 第 2 段右欄唯讀清單（wall_section.js，#1265 單元 3）照同一份分組：沒貼東西的「指定材料」算初始材質、門窗另認。
 window.zoneFaceZones = faceZones;
 // 第 2 段右欄每一區那一句「跟誰一對」（wall_section.js，#1265 單元 3 審查真錯 5）：用這一頁同一份配對（readPairing，伺服器的 pairs），
 // 不另讀幾何鏡像（partners 只配畫的框、不管做法）。回區代號（牆/區）→ {partner: 那一區} 或 {missed: true}；沒算出配對是空的。
@@ -119,7 +119,7 @@ window.zoneShapeFor = (item, width, height, mark) => {
 };
 // 交給推法的那幾區：四面牆照前、後、左、右，每面照號碼，扣掉門窗。
 function ruleZones(faces, roles) { return WALL_ORDER.flatMap(role => faces[roles[role]].filter(item => !item.opening)); }
-// 六面全部由程式最佳化的區（清單卡管的）：四面牆照前後左右，再來天花、地板。
+// 六面全部最佳化材料的區（清單卡管的）：四面牆照前後左右，再來天花、地板。
 function searchZones(faces, roles) {
   return [...WALL_ORDER.map(role => roles[role]), "ceiling", "floor"].flatMap(wall => faces[wall]).filter(item => item.mode === "search");
 }
@@ -162,7 +162,7 @@ function hoverWords(item) {
   const behind = mode === "search" && mapBacking(item) ? `，${mapBacking(item)}` : "";
   return `${zoneWhereText(item)}：${mode === "fixed" ? `${ZONE_MODE_WORDS.fixed}：${pastedWords(item)}` : ZONE_MODE_WORDS[mode]}${behind}${reference}`;
 }
-// 由程式最佳化而背後換成材料庫一筆的區（#1330）：圖上寫「背後 ○○」（短名，同右欄那一格）；沒換背後回 ""。
+// 最佳化材料而背後換成材料庫一筆的區（#1330）：圖上寫「背後 ○○」（短名，同右欄那一格）；沒換背後回 ""。
 // 那一筆從材料庫刪掉了就寫代號，不寫成原牆。
 function mapBacking(item) {
   const id = zoneSetting(item.wall, item.key).backing_entry;
@@ -174,7 +174,7 @@ function mapBacking(item) {
 /* ───── 左右對稱：伺服器算好的配對整理成畫面要的樣子（不在這裡算誰跟誰一對） ───── */
 const PAIR_SHAPES = ["hexagon", "diamond", "triangle", "square", "pentagon", "octagon"];
 function symmetryIsOn() { return zoneDesign?.left_right_symmetry !== "off"; }
-// state：off 關著、pending 還在等伺服器、unavailable 算不了、no-axis 定不出對稱軸、none 沒有由程式最佳化的區、paired 配對算出來了。
+// state：off 關著、pending 還在等伺服器、unavailable 算不了、no-axis 定不出對稱軸、none 沒有最佳化材料的區、paired 配對算出來了。
 // marks：區的 id → {partner, shape}（成對）或 {missed: true}（沒配成）。回覆只收最新那一次問的（跟現在的切法、做法同一份；
 // 還在路上就先寫計算中，不拿上一次的來畫），所以伺服器回的片代號（牆@區）一定對得到現在的區。幾對、幾區各自調都用伺服器回的數。
 function readPairing(byId) {
@@ -215,7 +215,7 @@ function partnerWords(item) { return item.key === "whole_wall" ? `和${wallNames
 function roomyZone(width, height) { return width >= 76 && height >= 96; }
 // 配對記號的中心（drawWall 同面一對拉線用；每次重畫重記）。
 const glyphAt = new Map();
-// 夠大的由程式最佳化區上面幾行字怎麼排：「由程式最佳化」平常在中間偏上；區窄（左上角號碼圈會壓到整句）就挪到號碼圈底下；
+// 夠大的最佳化材料區上面幾行字怎麼排：「最佳化材料」平常在中間偏上；區窄（左上角號碼圈會壓到整句）就挪到號碼圈底下；
 // 背後換過再多一行。記號與那一句跟著往下挪（shift）；放不下背後那一行就不寫（滑過去的說明照樣有）。
 function searchLayout(item, x, y, width, height) {
   const cy = y + height / 2, mark = pairing?.marks.get(item.id);
@@ -227,7 +227,7 @@ function searchLayout(item, x, y, width, height) {
   const top = wide ? cy - 22 : Math.max(cy - 22, y + 44);
   const behind = item.shown === "search" ? mapBacking(item) : "";
   if (behind) { const laid = fits(top, 16); if (laid) return {...laid, behind}; }
-  // 連「由程式最佳化」都排不開：寬的照原位；窄的不寫那一句（底色已經看得出，滑過去的說明照樣有），免得壓到號碼圈。
+  // 連「最佳化材料」都排不開：寬的照原位；窄的不寫那一句（底色已經看得出，滑過去的說明照樣有），免得壓到號碼圈。
   return {...(fits(top, 0) ?? {top: wide ? cy - 22 : null, shift: 0}), behind: ""};
 }
 // 一區的配對記號掛到圖上那一區：成對的掛圖形與「和○牆○一對」，沒配成的掛「沒配成一對」。回這一區有沒有掛。
@@ -272,7 +272,7 @@ function fitWords(text, room, size) {
   while (chars.length > 1 && measuredWidth(chars.join("") + "…", size) > room) chars.pop();
   return chars.join("") + "…";
 }
-// 指定貼的那一塊上面寫材料名：照括號與「＋」斷成幾行，第一行大字（放不下就小一號），後面幾行從頭照順序放到放不下為止；
+// 指定材料的那一塊上面寫材料名：照括號與「＋」斷成幾行，第一行大字（放不下就小一號），後面幾行從頭照順序放到放不下為止；
 // 第一行都放不下就不寫（滑過去的說明照樣有整個名字）。只寫在另外指定的區上：跟著規則的那一大片不重複寫同一個名字。
 function fixedLabel(item, x, y, width, height) {
   const entry = item.construction ?? item.entry;
@@ -339,7 +339,7 @@ function selectedRing(rect) {
   const inset = Math.min(3.5, rect.width / 4, rect.height / 4);
   return svg("rect", {class: "zv-ring", x: rect.x + inset, y: rect.y + inset, width: rect.width - 2 * inset, height: rect.height - 2 * inset});
 }
-// 一區：底色照狀態；門窗加斜線與名字；指定貼的寫材料名、號碼放左上角；其餘號碼放正中間。
+// 一區：底色照狀態；門窗加斜線與名字；指定材料的寫材料名、號碼放左上角；其餘號碼放正中間。
 function zoneShape(item, x, y, width, height) {
   const group = zoneGroup(item, "", {x, y, width, height});
   const cx = x + width / 2, cy = y + height / 2, small = Math.min(width, height) < 22;
@@ -352,7 +352,7 @@ function zoneShape(item, x, y, width, height) {
   } else if (item.shown === "fixed" && width >= 44 && height >= 44) {
     group.append(...ring, badge(x + 16, y + 16, item.label.number, false), fixedLabel(item, x, y, width, height));
   } else if (roomyZone(width, height) && (pairing?.marks.has(item.id) || (item.shown === "search" && mapBacking(item)))) {
-    // 夠大的由程式最佳化區有配對記號或換過背後：號碼挪左上角、中間寫「由程式最佳化」，背後換過的底下再寫「背後 ○○」。
+    // 夠大的最佳化材料區有配對記號或換過背後：號碼挪左上角、中間寫「最佳化材料」，背後換過的底下再寫「背後 ○○」。
     const lay = searchLayout(item, x, y, width, height);
     group.append(...ring, badge(x + 16, y + 16, item.label.number, false));
     if (lay.top !== null) group.append(svg("text", {class: "zv-search-label", x: cx, y: lay.top}, ZONE_MODE_WORDS.search));
@@ -532,12 +532,12 @@ function drawMap(faces, roles, room) {
   const allStill = faces.ceiling.every(item => item.shown === "still");
   places.push(drawTile(map, "floor", faces.floor, tilePlan(roles, room, tileX, row1, tileScale), roles, room, faces, "從上往下看", null),
     drawTile(map, "ceiling", faces.ceiling, tilePlan(roles, room, tileX, tileY2, tileScale), roles, room, faces, "方向同地板圖",
-      allStill && faces.ceiling.length === 1 ? ["保留原樣", originalFace("ceiling")] : null));
+      allStill && faces.ceiling.length === 1 ? ["初始材質", originalFace("ceiling")] : null));
   return {map, legendTop: height, places, underWidth: MAP_WIDTH};
 }
 function legend() {
   const box = el("div", "zv-legend");
-  const entries = [["search", ZONE_MODE_WORDS.search], ["fixed", ZONE_MODE_WORDS.fixed], ["still", "保留原樣"], ["hatch", "門、窗"]];
+  const entries = [["search", ZONE_MODE_WORDS.search], ["fixed", ZONE_MODE_WORDS.fixed], ["still", "初始材質"], ["hatch", "門、窗"]];
   if ([...view.byId.values()].some(item => item.shown === "unknown")) entries.push(["unknown", "看不出"]);
   for (const [className, words] of entries) {
     const item = el("span"); item.append(el("i", `zv-sw ${className}`), words); box.append(item);
@@ -548,13 +548,13 @@ function legend() {
 
 /* ───── 選取與改動 ───── */
 function chosenItems() { return selected.map(id => view.byId.get(id)).filter(Boolean); }
-// 小框裡由程式最佳化那一塊的草稿（#1199），套用才寫進設計檔，取消就丟：
+// 小框裡最佳化材料那一塊的草稿（#1199），套用才寫進設計檔，取消就丟：
 // ticks：使用者在小框裡動過的勾（材料代號 → add 只補、only 只留可貼的區、remove 拿掉）；沒動過的代號不在裡面，套用時那一種各區照目前的；
 // depthText：「最深」那一格打的字（公分；沒動過是 null）；depthBad：打的不成數字；
 // ranges：範圍格子打的字（材料代號 → {porous: [從, 到], cavity: [從, 到]}，棉厚是下拉的值、空腔是公分，沒動過的那一格是 null）；
 // rangeRefused：套用前伺服器判範圍紅的那幾句（改了任何一格就清掉）。
 function untouched() { return {modeChanged: false, materialChanged: false, ticks: {}, history: [], expanded: [], query: null, notice: "", order: null, depthText: null, depthBad: false, ranges: {}, rangeRefused: ""}; }
-// 面板一打開先點在哪一項：選到的區是同一種做法就點那一項（指定貼的：貼的都是同一筆才帶出那一筆），不一樣就都不點。
+// 面板一打開先點在哪一項：選到的區是同一種做法就點那一項（指定材料的：貼的都是同一筆才帶出那一筆），不一樣就都不點。
 function startingDraft() {
   const items = chosenItems();
   const modes = new Set(items.map(item => zoneMethodMode(item.method)));
@@ -740,7 +740,7 @@ document.addEventListener("keydown", event => {
   }
 });
 // 牆名那一行讓出右邊那組鈕（#1262）：「面向它站…」壓到鈕就換短句，還壓到就不寫。量畫出來的字（字型各台不同，估的不準）。
-// 這一面由程式最佳化時寫哪一份清單：照畫面上那一份，這一面貼不了的拿掉（材料庫找不到的代號原樣留著）；一種都不剩就只放不貼。
+// 這一面最佳化材料時寫哪一份清單：照畫面上那一份，這一面貼不了的拿掉（材料庫找不到的代號原樣留著）；一種都不剩就只放不貼。
 // 「鋼板直接貼在棉上」的構造不跟著帶（#1208，carriedList）：拿掉它之後只剩不貼或空了，改用預設的三種玻璃棉＋不貼。
 function listForWall(wall, list) {
   if (!serverDefaultAllowed()) return null;
@@ -749,10 +749,10 @@ function listForWall(wall, list) {
   if (!fit) return defaultAllowed(wall);
   return fit.length ? fit : [ZONE_NONE];
 }
-// 最多區用的那一份清單（清單卡第一張列的）；現在沒有哪一區由程式最佳化就是 null（新的區照「三種玻璃棉＋不貼」起）。
+// 最多區用的那一份清單（清單卡第一張列的）；現在沒有哪一區最佳化材料就是 null（新的區照「三種玻璃棉＋不貼」起）。
 function shownList() { return view.list.common?.zones[0].allowed ?? null; }
-// 一區自己的清單（小框的勾從這裡開始）：已經由程式最佳化的就是它存的那一份，原樣、不照這一面濾；
-// 還不是的，是改成由程式最佳化時會放的那一份（最多區用的那一份照這一面能貼的濾過）。材料庫沒讀全、列不出來時回 null。
+// 一區自己的清單（小框的勾從這裡開始）：已經最佳化材料的就是它存的那一份，原樣、不照這一面濾；
+// 還不是的，是改成最佳化材料時會放的那一份（最多區用的那一份照這一面能貼的濾過）。材料庫沒讀全、列不出來時回 null。
 function ownList(item) { return item.mode === "search" ? item.allowed : listForWall(item.wall, shownList()); }
 // 一區照小框動過的勾加減之後的清單：拿掉的從它自己的清單拿掉；勾上的，它還沒有、這一面又貼得了才加在最後面。
 // 沒動過的代號原封不動（這一面貼不了的、材料庫找不到的照樣留著），順序也不動。
@@ -767,11 +767,11 @@ function tickedList(item, ticks) {
   }
   return next;
 }
-// 把好幾區一次改成同一個做法。method：{mode, materialId（指定貼哪一筆；空的＝照現在貼的不換）, allowed（由程式最佳化的清單：
+// 把好幾區一次改成同一個做法。method：{mode, materialId（指定材料哪一筆；空的＝照現在貼的不換）, allowed（最佳化材料的清單：
 // 規則那條路用，照每一面能貼的濾過再寫）, lists（小框那條路用：區 → 那一區要寫的清單；undefined＝那一區的清單不碰）,
 // depth（最深：undefined 不碰、null 拿掉、數字寫公尺）, ranges（小框那條路用，#1199：區 → 那一區的可調範圍；null 拿掉、
 // 沒給或 undefined 不碰）}。
-// 方案那幾區的材料先交伺服器一批換（指定貼：貼上那一筆；其餘兩種：放回原樣），全部成了才改做法；不成就一區都不動、照講。
+// 方案那幾區的材料先交伺服器一批換（指定材料：貼上那一筆；其餘兩種：放回原樣），全部成了才改做法；不成就一區都不動、照講。
 // 等伺服器回那一批的時候整頁鎖住（inert：點圖、按套用都沒作用），所以同時只會有一批在路上。
 // written：做法寫完之後、第一次重畫之前要同步做的事（這一頁自己的變數在這裡改；平面圖檢查回來之後不准再寫）。
 async function applyMethod(items, method, written = () => {}) {
@@ -779,7 +779,7 @@ async function applyMethod(items, method, written = () => {}) {
   const drafted = items.find(item => measuredDrafts[item.wall]);
   if (drafted) { zoneNote(`${wallNames[drafted.wall]}有還沒套用的實測阻抗草稿：先套用或取消`, "notice"); return false; }
   const preserve = method.mode === null;
-  // 背後（#1330）：由程式最佳化的區背後要換成材料庫一筆就送 backing（method.backing 沒給＝各區照存的）；背後換過的區不管改成什麼，
+  // 背後（#1330）：最佳化材料的區背後要換成材料庫一筆就送 backing（method.backing 沒給＝各區照存的）；背後換過的區不管改成什麼，
   // 原牆都照設計設定記的那一份找（backing_wall）。
   const behind = item => method.mode === "search" ? (method.backing !== undefined ? method.backing : zoneSetting(item.wall, item.key).backing_entry ?? "") : "";
   const changes = items.filter(() => !preserve && (method.mode !== "fixed" || method.materialId)).map(item => ({...(method.mode === "fixed"
@@ -818,7 +818,7 @@ async function applyMethod(items, method, written = () => {}) {
       inputBusy = false;
     }
   }
-  // 選的跟那一區原牆一模一樣（伺服器回 same_as_original，做法變成不貼）：回話照舊做法表當年那一句（sameAsOriginalWords）講，不說成改成指定貼一種
+  // 選的跟那一區原牆一模一樣（伺服器回 same_as_original，做法變成不貼）：回話照舊做法表當年那一句（sameAsOriginalWords）講，不說成改成指定材料
   // （#1265 單元 3 之二第 E 條：回話跟存下來的要對得上）。
   const same = items.filter((item, index) => method.mode === "fixed" && results[index]?.same_as_original);
   // 「選的跟原本一樣」那一區自己寫為什麼（第 2 段右欄那一區底下，#1265 單元 3 之二第二趟）：這一次選到一樣的記下選的那一筆，
@@ -853,11 +853,11 @@ async function applyMethod(items, method, written = () => {}) {
   written();
   changing += 1; showChanging();
   try { await afterZoneChange(); } finally { changing -= 1; showChanging(); }
-  // 原牆不明是正常狀態（沒選原方案就會有）：照現在材料不動、上面那句點名，照樣算套用成功，「套用並拿去搜尋」一次就送（#1334）。
+  // 原牆不明是正常狀態（沒選原方案就會有）：照現在材料不動、上面那句點名，照樣算套用成功，「套用並拿去挑材料」一次就送（#1334）。
   return true;
 }
 // 一區照 method 改過之後的那一份（寫進去之前還要過 setZoneSetting 的收法）；套用與套用前的範圍檢查都用這一支。
-// change.same_as_original：指定貼的那一筆跟這一區原本的面一模一樣（伺服器放回原樣），做法跟著記成不貼。
+// change.same_as_original：指定材料的那一筆跟這一區原本的面一模一樣（伺服器放回原樣），做法跟著記成不貼。
 function settingAfter(item, method, change) {
   const kept = zoneSetting(item.wall, item.key).allowed;
   const next = {...zoneSetting(item.wall, item.key), mode: method.mode};
@@ -869,14 +869,14 @@ function settingAfter(item, method, change) {
     else { delete next.backing_entry; delete next.backing_wall; }
   }
   if (method.mode === "fixed" && change?.same_as_original) next.mode = "keep_original";
-  if (next.mode !== "search") { delete next.backing_entry; delete next.backing_wall; }  // 背後只給由程式最佳化的區
+  if (next.mode !== "search") { delete next.backing_entry; delete next.backing_wall; }  // 背後只給最佳化材料的區
   if (method.mode === "search" && !method.lists) next.allowed = listForWall(item.wall, method.allowed);
   if (method.mode === "search" && method.lists) {
     const list = method.lists.get(item.id);
     if (list) next.allowed = list; else if (list === undefined && item.mode === "search" && kept) next.allowed = kept;
   }
   // 「最深」（小框那一格）：有改才寫——清空就拿掉那一格，填了就寫公尺；沒改的各區照目前的。
-  // 指定貼的那一筆跟原本一樣、做法變成不貼時不寫（不貼不加層：舊表那一格寫「不加層」、小框也不畫，寫進去就看不到也清不掉）。
+  // 指定材料的那一筆跟原本一樣、做法變成不貼時不寫（不貼不加層：舊表那一格寫「不加層」、小框也不畫，寫進去就看不到也清不掉）。
   if (next.mode !== "keep_original") {
     if (method.depth === null) delete next.max_depth_m; else if (method.depth !== undefined) next.max_depth_m = method.depth;
   }
@@ -1077,7 +1077,7 @@ async function rangesPass(items, method) {
   renderZoneOverview();
   return false;
 }
-// 小框現在能不能套用：指定貼與由程式最佳化都檢查最深；由程式最佳化另看每個選中區套用後的清單。
+// 小框現在能不能套用：指定材料與最佳化材料都檢查最深；最佳化材料另看每個選中區套用後的清單。
 function draftProblem(items) {
   if (!draft || draft.mode === "keep_original") return "";
   const ticks = draft.mode === "search" && panelTicks(items);
@@ -1106,11 +1106,11 @@ async function applyDraft() {
     if (method.mode === "fixed" || method.mode === null) method.depth = draftDepth(items);
     return applyMethod(items, method, () => select([]));
   }
-  // 由程式最佳化：只寫選中的區。每一區寫它自己的清單照動過的勾加減之後的那一份；勾都沒動、那一區本來就是由程式最佳化，
+  // 最佳化材料：只寫選中的區。每一區寫它自己的清單照動過的勾加減之後的那一份；勾都沒動、那一區本來就是最佳化材料，
   // 清單就不碰（只改最深時清單一個字都不動）。沒選中的區一律不寫。
   const ticks = draft.ticks, moved = Object.keys(ticks).length > 0;
   const lists = new Map(items.map(item => [item.id, moved || item.mode !== "search" ? tickedList(item, ticks) : undefined]));
-  // 規則本身是由程式最佳化、跟著規則的區全都選中了：清單換了做法鍵跟著換，規則還是那幾區。
+  // 規則本身是最佳化材料、跟著規則的區全都選中了：清單換了做法鍵跟著換，規則還是那幾區。
   const rule = view.inferred.rule;
   const ruled = moved && rule?.mode === "search" && rule.zones.every(item => selected.includes(item.id)) ? rule.zones[0].id : null;
   // 可調範圍（#1199）：改了才寫、只寫選中的區；先交伺服器判一次，紅就不套用（rangesPass）。
@@ -1907,7 +1907,7 @@ function startingListNotes(items, walls, ticks, covered) {
       const names = walls.filter(wall => !usableHere(entry, wall)).map(wall => wallNames[wall]);
       why = `選中的另一面（${names.join("、")}）貼不了這一筆`;
     }
-    const message = `原本指定貼的 ${vprWords(pastedWords(item))} 沒放進清單，${why || "要用可勾選這筆材料"}`;
+    const message = `原本指定材料的 ${vprWords(pastedWords(item))} 沒放進清單，${why || "要用可勾選這筆材料"}`;
     if (!groups.has(message)) groups.set(message, []);
     groups.get(message).push(item);
   }
@@ -2033,7 +2033,7 @@ function openMaterialBuilder() {
         draft.query = "";
         candidateAction(currentItems, panelTicks(currentItems), savedId, "add");
       } else {
-        if (!assignableEntries().includes(entry)) throw new Error("這筆材料只能由程式最佳化");
+        if (!assignableEntries().includes(entry)) throw new Error("這筆材料只能最佳化材料");
         draft.modeChanged = true; draft.materialChanged = true; draft.materialId = savedId; draft.query = ""; markDraftEdited();
         renderZoneOverview();
       }
@@ -2131,7 +2131,7 @@ function panelCard() {
   const modes = ["fixed", "keep_original", "search"];
   const counts = modes.map(mode => items.filter(item => zoneMethodMode(item.method) === mode).length);
   if (counts.filter(Boolean).length > 1) {
-    const labels = ["指定貼", KEEP_WORDS, ZONE_MODE_WORDS.search];
+    const labels = ["指定材料", KEEP_WORDS, ZONE_MODE_WORDS.search];
     content.append(el("p", "zv-method-counts", "現在：" + counts.flatMap((count, index) => count ? [`${count} 區${labels[index]}`] : []).join("、")));
   }
   card.append(header, content);
@@ -2158,22 +2158,27 @@ function panelCard() {
     apply.disabled = !draft || (draft.mode === "fixed" && !draft.materialId && !canKeepMaterial) || Boolean(why);
     if (content.isConnected) $("zone-result")?.replaceWith(resultBar(apply.disabled));
   };
-  for (const [mode, label] of [["keep_original", "保留原樣"], ["fixed", "指定貼"], ["search", ZONE_MODE_WORDS.search]]) {
-    const row = el("label", "zv-segment"); row.id = `zone-panel-option-${mode}`;
+  // 二選一（#1342 定稿）：最佳化材料／指定材料；不圈（用 01 的初始材質）是旁邊一個小選項，不跟兩者並排。
+  const keepBar = el("div", "zv-keep-bar"), modeRow = el("div", "zv-mode-row");
+  modesBar.replaceWith(modeRow); modeRow.append(modesBar, keepBar);
+  // 面板內容照原本的順序長（「目前…」那一行的位置不變）；兩顆主選項與小選項在迴圈之後才照畫面順序放上去。
+  const optionRows = {};
+  for (const [mode, label] of [["keep_original", "不圈，用初始材質"], ["fixed", "指定材料"], ["search", ZONE_MODE_WORDS.search]]) {
+    const row = el("label", mode === "keep_original" ? "zv-segment zv-keep" : "zv-segment"); row.id = `zone-panel-option-${mode}`;
     const radio = el("input"); radio.type = "radio"; radio.name = "zone-panel-mode"; radio.id = `zone-panel-mode-${mode}`; radio.checked = draft?.mode === mode;
-    // 點「指定貼一種」而規則本身就是指定貼：先放規則那一筆（選它＝跟其他牆面一樣），要別的再換。
+    // 點「指定材料」而規則本身就是指定材料：先放規則那一筆（選它＝跟其他牆面一樣），要別的再換。
     radio.onchange = () => choose(mode, mode === "fixed" ? (draft?.mode === "fixed" ? draft.materialId : (sameAs === "fixed" ? ruleMethod()?.materialId ?? "" : "")) : "");
     const words = el("span", "zv-opt-words", label);
     const ruleMaterial = sameAs === "fixed" ? ruleMethod()?.materialId ?? null : null;
     // 下拉停在「照現在貼的，不換」而選到的本來就都跟著規則，也算同一筆（規則貼的不是材料庫裡的成品時只有這條路）。
     const keepsRule = Boolean(rule) && draft?.materialId === "" && items.every(item => item.method === rule.key);
-    // 由程式最佳化也要連清單都跟規則同一份才算：選中的區套用後的清單（照自己的清單加減）有一區跟規則的不一樣就不標。
+    // 最佳化材料也要連清單都跟規則同一份才算：選中的區套用後的清單（照自己的清單加減）有一區跟規則的不一樣就不標。
     const ruleList = sameAs === "search" ? rule.zones[0].allowed : null;
     const listsAsRule = !ruleList || !draft || (panelTicks(items)?.lists.every(list => sameList(list, ruleList)) ?? true);
     const sameHere = sameAs === mode && listsAsRule && (mode !== "fixed" || draft?.mode !== "fixed" || (ruleMaterial !== null && draft.materialId === ruleMaterial) || keepsRule);
     if (sameHere && mode !== "keep_original") { const same = el("span", "zv-same", "＝其他牆面"); same.id = "zone-panel-same"; same.dataset.mode = mode; words.append(same); }
     row.append(radio, words);
-    modesBar.append(row);
+    optionRows[mode] = row;
     for (const mark of nowMark(items, mode)) {
       if (mode === "keep_original") top.insertBefore(mark, top.lastElementChild);
       else content.append(mark);
@@ -2181,7 +2186,7 @@ function panelCard() {
     if (draft?.mode !== mode) continue;
     if (mode === "fixed") {
       const material = el("div"); material.id = "zone-panel-material"; material.setAttribute("role", "radiogroup");
-      material.setAttribute("aria-label", "指定貼哪一種");
+      material.setAttribute("aria-label", "指定材料哪一種");
       material.onkeydown = event => {
         const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
         if (!step || event.isComposing) return;
@@ -2208,6 +2213,7 @@ function panelCard() {
     }
     if (mode === "search" && draft?.mode === "search") content.append(...searchForm(items, walls, sync));
   }
+  modesBar.append(optionRows.search, optionRows.fixed); keepBar.append(optionRows.keep_original);
   if (draft && draft.mode === null) content.append(deepestRow(items, walls, sync));
   const foot = el("div", "zv-editfoot");
   sync();
@@ -2246,7 +2252,7 @@ function ruleRow() {
   };
   row.append(pick);
   if (mode === "fixed") {
-    const material = el("select", "zv-pick zv-pick-material"); material.id = "zone-rule-material"; material.setAttribute("aria-label", "其他牆面指定貼哪一種");
+    const material = el("select", "zv-pick zv-pick-material"); material.id = "zone-rule-material"; material.setAttribute("aria-label", "其他牆面指定材料哪一種");
     const current = ruleDraft ? null : libraryLabel(rule.zones[0].zone.material, rule.zones[0].wall, rule.zones[0].key);
     if (!current) { const now = el("option", null, ruleDraft ? "選要貼哪一種" : `現在：${pastedWords(rule.zones[0])}`); now.value = ""; material.append(now); }
     const walls = WALL_ORDER.map(role => roles[role]);
@@ -2256,7 +2262,7 @@ function ruleRow() {
     material.value = current?.id ?? "";
     material.onchange = () => { if (material.value) action(() => applyRule({mode: "fixed", materialId: material.value})); };
     row.append(material);
-    // 其他牆面已經指定貼一種、跟著它的區裡有任何一區是「鋼板直接貼在棉上」的構造（#1208，貼上去的那一筆或原牆本身）：
+    // 其他牆面已經指定材料、跟著它的區裡有任何一區是「鋼板直接貼在棉上」的構造（#1208，貼上去的那一筆或原牆本身）：
     // 跟著規則的區圖上不寫名字，那兩行沒地方放，提醒寫在這張卡上（面板關著也看得到；伺服器給的那一行）。選到一半不寫。
     if (!ruleDraft && rule.zones.some(item => zoneReferenceOnly(item.zone.material, item.wall, item.key))) {
       const mark = el("p", "zv-rule-ref", zoneReference.map_line); mark.id = "zone-rule-reference"; row.append(mark);
@@ -2293,8 +2299,8 @@ function specialRow() {
   }
   return row;
 }
-function listName(id) { return id === ZONE_NONE ? "也可以不貼（保留原樣）" : vprWords(choiceName(id)); }
-// 這張清單卡管的就是「其他牆面」那一組（規則本身是由程式最佳化）：清單同一份、而且跟著規則的區全在這一張
+function listName(id) { return id === ZONE_NONE ? "也可以不貼（初始材質）" : vprWords(choiceName(id)); }
+// 這張清單卡管的就是「其他牆面」那一組（規則本身是最佳化材料）：清單同一份、而且跟著規則的區全在這一張
 // （#1199：規則那一組被各區自己的範圍拆成幾張時，哪一張都不是整組）。
 function ruleCard(group) {
   const rule = view.inferred.rule;
@@ -2308,8 +2314,8 @@ function zoneRangeDescription(setting, entry, who = "這一區") {
   return `${who}自己的範圍：${rangeWords(ownRange(setting, entry))}（材料頁是${rangeWords(pageRange(entry))}）`;
 }
 window.zoneRangeDescription = zoneRangeDescription;
-// 一張清單卡管哪幾區：這一組就是規則那一組（規則本身是由程式最佳化）就寫「沒另外指定的牆區」，其餘的區點名。
-// alone：全部由程式最佳化的區只有這一組（一張卡）。
+// 一張清單卡管哪幾區：這一組就是規則那一組（規則本身是最佳化材料）就寫「沒另外指定的牆區」，其餘的區點名。
+// alone：全部最佳化材料的區只有這一組（一張卡）。
 function listWho(group, prefix) {
   const {inferred} = view;
   const line = el("div", "zv-who"); line.id = `${prefix}-who`;
@@ -2366,7 +2372,7 @@ function searchGroupRow(group, index) {
   const refused = referenceRefusals().filter(line => ids.includes(`${line.zones[0].wall}/${line.zones[0].zone}`));
   const problem = first.allowed && allowedProblem(first.allowed);
   for (const [suffix, words] of [["reference", refused.map(line => line.text).join("；")],
-    ["problem", problem && problem + "加可調材料或「也可以不貼」，或" + (editing ? "在選區改成「指定貼」。" : "選這幾區改成「指定貼」。")]]) {
+    ["problem", problem && problem + "加可調材料或「也可以不貼」，或" + (editing ? "在選區改成「指定材料」。" : "選這幾區改成「指定材料」。")]]) {
     if (!words) continue;
     const line = el("p", "zv-problem", words);
     line.id = prefix + "-" + suffix; line.setAttribute("role", "alert"); row.append(line);
@@ -2389,7 +2395,7 @@ function detailTable() {
       const flat = wall === "floor" || wall === "ceiling";
       const size = !item.box ? "" : flat ? `${shownMetres(item.box[1] - item.box[0], 2)} × ${shownMetres(item.box[3] - item.box[2], 2)} 公尺`
         : `寬 ${shownMetres(item.box[1] - item.box[0], 2)} × 高 ${shownMetres(item.box[3] - item.box[2], 2)} 公尺`;
-      const what = item.shown === "unknown" ? uncertainWords(item.construction) : item.shown === "search" ? ZONE_MODE_WORDS.search : item.shown === "fixed" ? ZONE_MODE_WORDS.fixed : "保留原樣";
+      const what = item.shown === "unknown" ? uncertainWords(item.construction) : item.shown === "search" ? ZONE_MODE_WORDS.search : item.shown === "fixed" ? ZONE_MODE_WORDS.fixed : "初始材質";
       row.append(el("td", null, zoneWhereText(item)), el("td", null, item.key === "whole_wall" ? "" : `代號 ${item.key}`), el("td", null, size), el("td", null, what));
       table.append(row);
     }
@@ -2438,7 +2444,7 @@ function symmetryBox() {
   const body = el("div", "zv-sym-body");
   if (pairing.state === "pending") body.append(el("div", "zv-sym-quiet", "配對計算中…"));
   else if (pairing.state === "unavailable") body.append(el("div", null, pairing.message));
-  else if (pairing.state === "none") body.append(el("small", null, "沒有由程式最佳化的區可配對"));
+  else if (pairing.state === "none") body.append(el("small", null, "沒有最佳化材料的區可配對"));
   else if (pairing.state === "off") body.append(el("small", null, "每一區各自調"));
   else if (pairing.state === "no-axis") body.append(el("div", null, `${pairing.message}，所以現在每一區各自調。`));
   else if (pairing.state === "paired") {
@@ -2551,14 +2557,14 @@ function resultBar(cannotApply) {
   const part = (shown, words, items) => {
     const item = el("span", "zv-part"); item.id = `zone-result-${shown}`; item.dataset.count = String(items.length);
     item.dataset.zones = items.map(zone => zone.id).join(" ");
-    // 由程式最佳化那一項照單位數寫（#1206）：成對的兩區算一個單位。數字是伺服器回的。
+    // 最佳化材料那一項照單位數寫（#1206）：成對的兩區算一個單位。數字是伺服器回的。
     const units = shown === "search" && pairing?.state === "paired" && pairing.pairs.length
       ? `：${[`${pairing.pairs.length} 對一起調`, ...(pairing.alone ? [`${pairing.alone} 區各自調`] : [])].join("、")}` : "";
-    // 面積寫小字（樣稿）：由程式最佳化那一項多了幾對幾區，整條才放得進一行。
+    // 面積寫小字（樣稿）：最佳化材料那一項多了幾對幾區，整條才放得進一行。
     item.append(el("span", `zv-sw ${shown}`), `${words} `, el("b", null, `${items.length} 區`), units, el("span", "zv-area", `（約 ${area(items)} 平方公尺）`));
     return item;
   };
-  bar.append(part("search", ZONE_MODE_WORDS.search, of("search")), el("span", "zv-sep"), part("fixed", "指定貼", of("fixed")), el("span", "zv-sep"));
+  bar.append(part("search", ZONE_MODE_WORDS.search, of("search")), el("span", "zv-sep"), part("fixed", "指定材料", of("fixed")), el("span", "zv-sep"));
   if (of("unknown").length) bar.append(part("unknown", "看不出", of("unknown")), el("span", "zv-sep"));
   const walls = WALL_ORDER.flatMap(role => faces[roles[role]]);
   const still = [];
@@ -2573,10 +2579,10 @@ function resultBar(cannotApply) {
   if (doors) still.push(`門 ${doors} 扇`);
   if (windows) still.push(`窗 ${windows} 扇`);
   const rest = el("span", "zv-part"); rest.id = "zone-result-still";
-  rest.append(el("span", "zv-sw still"), `保留原樣：${still.length ? still.join("、") : "沒有"}`);
-  // 「拿去搜尋」照輸入頁頁底那一顆（zone_modes.js 的 renderSearchAction）的擋法：沒有區由程式最佳化、有紅框（清單只放了固定成品）、有超過限制的區，都按不下去。
+  rest.append(el("span", "zv-sw still"), `初始材質：${still.length ? still.join("、") : "沒有"}`);
+  // 「拿去挑材料」照輸入頁頁底那一顆（zone_modes.js 的 renderSearchAction）的擋法：沒有區最佳化材料、有紅框（清單只放了固定成品）、有超過限制的區，都按不下去。
   const pending = hasPendingDraft();
-  const go = button("zv-go", pending ? "套用並拿去搜尋" : "拿去搜尋", "zone-page-search", () => action(async () => {
+  const go = button("zv-go", pending ? "套用並拿去挑材料" : "拿去挑材料", "zone-page-search", () => action(async () => {
     if (!pending) { await sendToSearch(); return; }
     const generation = zoneDesignGeneration;
     // 外層鎖涵蓋套用、重查、存檔與跳頁，各步驟仍自行管理內層的輸入鎖。
@@ -2584,14 +2590,14 @@ function resultBar(cannotApply) {
     try {
       if (!await applyDraft()) return;
       if (generation !== zoneDesignGeneration || !overviewOpen) {
-        searchNote("頁面已切換，這次沒有拿去搜尋", "notice"); return;
+        searchNote("頁面已切換，這次沒有拿去挑材料", "notice"); return;
       }
       await sendToSearch();
     } finally { document.body.inert = false; }
   }));
   // 按不下去時旁邊一句講為什麼（細節在上面那一行紅字）。
   const remaining = all.some(item => pending && draft.mode !== null && selected.includes(item.id) ? draft.mode === "search" : item.shown === "search");
-  const why = pending && cannotApply ? "先完成這幾區的設定" : !remaining ? "還沒有由程式最佳化的區" : pending ? "" : stuckZoneNames().length || referenceRefusals().length ? "清單有紅框要先處理" : limitsRedCount() > 0 ? "有超過限制的區要先改" : "";
+  const why = pending && cannotApply ? "先完成這幾區的設定" : !remaining ? "還沒有最佳化材料的區" : pending ? "" : stuckZoneNames().length || referenceRefusals().length ? "清單有紅框要先處理" : limitsRedCount() > 0 ? "有超過限制的區要先改" : "";
   go.disabled = Boolean(why);
   // 原因那一句收在按鈕正下方（小字一行），不跟前面三項搶同一行的寬度。
   const box = el("span", "zv-gobox"); box.append(go);
@@ -2599,13 +2605,13 @@ function resultBar(cannotApply) {
   bar.append(rest, box);
   return bar;
 }
-// 結果列上面那一行：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「拿去搜尋」為什麼按不下去。
+// 結果列上面那一行：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「拿去挑材料」為什麼按不下去。
 function noteLines() {
   const wrap = el("div", "zv-notes");
   const red = limitsRedCount(), stuck = stuckZoneNames();
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑會拒收的那一句（伺服器給的）也寫在這一行。
   const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...referenceRefusals().map(line => line.text),
-    ...(red ? [`有 ${red} 條超過限制，改好之前不能拿去搜尋：${(zoneLimits?.refusals ?? []).join("；")}`] : [])];
+    ...(red ? [`有 ${red} 條超過限制，改好之前不能拿去挑材料：${(zoneLimits?.refusals ?? []).join("；")}`] : [])];
   if (blocked.length) { const line = el("p", "limit-red", blocked.join("；")); line.id = "zone-page-blocked"; wrap.append(line); }
   for (const text of [zoneDesignNote, zoneLibraryProblem].filter(Boolean)) wrap.append(el("p", "notice", text));
   const saidText = saidWords();
@@ -2642,14 +2648,15 @@ function closeOverview() {
 }
 // 這一頁沒有存檔鍵：改動當場套到畫面，但要存檔才進檔案。改過、還沒存的時候標題列講一句怎麼存（兩條路）。
 function unsavedLine() {
-  const line = el("span", "zv-unsaved", "改的還沒存進檔案：回「房間方案輸入」按「儲存」，或按底下的「拿去搜尋」（會先存再跳到搜尋頁，不會自己開始算；到那一頁按「開始搜尋」才會算）");
+  const line = el("span", "zv-unsaved", "改的還沒存進檔案：按「切區與尺寸」回去按「儲存」，或按底下的「拿去挑材料」（先存再跳頁，不會自己開始算）");
   line.id = "zone-page-unsaved"; line.setAttribute("role", "status");
   return line;
 }
 function pageHead() {
   const head = el("div", "zv-head");
   head.append(el("h1", null, "這間房貼什麼"));
-  return {head, back: button("zv-link", "◂ 回房間方案輸入", "zone-page-close", closeOverview)};
+  // 第三層（#1342）：切區工具、每一區的尺寸與代號表在「牆上切區」那一段；這一頁是 03 貼什麼的第一層。
+  return {head, back: button("zv-link zv-deeper", "切區與尺寸 ▸", "zone-page-close", closeOverview)};
 }
 // 整頁先在旁邊組好，組得出來才一次換上去：組到一半丟例外（程式的錯）時畫面留在上一次的樣子、最上面加一句，
 // 沒有上一次的樣子就只放標題與「回房間方案輸入」。例外照樣丟給瀏覽器的錯誤紀錄（不吞掉）。
@@ -2669,7 +2676,7 @@ function renderZoneOverview() {
   try { parts = overviewParts(); } catch (error) {
     if (!page.querySelector("#zone-page-close")) { const {head, back} = pageHead(); head.append(back); page.replaceChildren(head); }
     if (!page.querySelector("#zone-page-broken")) {
-      const line = el("p", "notice", "這一頁畫不出來（程式出錯）：畫面停在上一次的樣子，剛才那一步可能沒顯示出來。先按「回房間方案輸入」，重新整理網頁再試。");
+      const line = el("p", "notice", "這一頁畫不出來（程式出錯）：畫面停在上一次的樣子，剛才那一步可能沒顯示出來。先按「切區與尺寸」，重新整理網頁再試。");
       line.id = "zone-page-broken"; line.setAttribute("role", "alert");
       page.firstElementChild.after(line);
     }
@@ -2754,10 +2761,25 @@ function overviewParts() {
   under.append(groupDetails(), detailTable());
   if (selected.length) side.append(panelCard());
   else {
-    const slot = el("p", "zv-empty", "尚未選區"); slot.id = "zone-slot"; side.append(slot);
+    side.append(faceList(faces, roles));
   }
   body.append(mapWrap, side);
   return [head, body, noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
+}
+// 還沒選區時右欄是每一面的清單（#1342 定稿）：每面幾區最佳化材料、幾區指定材料、幾區沒圈；點一列＝選那一面整面。
+function faceList(faces, roles) {
+  const list = el("div", "zv-faces"); list.id = "zone-slot";
+  for (const wall of [...WALL_ORDER.map(role => roles[role]), "floor", "ceiling"]) {
+    const items = faces[wall] ?? [];
+    const count = shown => items.filter(item => item.shown === shown).length;
+    const parts = [[ZONE_MODE_WORDS.search, count("search")], ["指定材料", count("fixed")], ["沒圈", count("still") + count("opening")]]
+      .filter(([, n]) => n).map(([words, n]) => `${words} ${n}`);
+    const row = button("zv-face-row", "", `zone-face-row-${wall}`, () => pick(wholeFace(wall)));
+    row.append(el("span", "zv-face-name", `${wallNames[wall]} ▸`), el("span", "zv-face-count", parts.join(" · ")));
+    row.disabled = !wholeFace(wall).length;
+    list.append(row);
+  }
+  return list;
 }
 // 同一區隨尺寸移動，讓上次選取的幾何跟上。若先前已經真的重切，保留原快照交 #1262 判斷。
 window.zoneOverviewResized = (wall, zone, next) => {
@@ -2776,7 +2798,7 @@ window.openZoneOverview = id => {
 };
 // 輸入頁訊息列每寫一句（app.js 的 say）就叫一次：警示照抄到這一頁，換成成功的一句就拿掉。
 // 這一頁打開時從空的開始（上面那一行）：打開之前輸入頁講過的話不帶進來。
-// 方案與每一區的做法都存進檔案了（輸入頁按「儲存」、另存，或「拿去搜尋」先存的那一步）：那一句拿掉。
+// 方案與每一區的做法都存進檔案了（輸入頁按「儲存」、另存，或「拿去挑材料」先存的那一步）：那一句拿掉。
 window.zonePageHasEdits = () => unsaved && (seenGeneration === zoneDesignGeneration || symmetryEditGeneration === zoneDesignGeneration);
 window.zonePageSaved = () => { symmetryEditGeneration = null; unsaved = false; renderZoneOverview(); };
 window.zonePageSay = (text, kind) => {
@@ -2786,7 +2808,7 @@ window.zonePageSay = (text, kind) => {
   if (cutting) $("zone-page").querySelector(".zv-notes").replaceWith(noteLines());
   else renderZoneOverview();
 };
-// 「拿去搜尋」被還在路上的一批改動擋下（zone_modes.js 的 sendToSearch，#1188 第 6 條）：那一批落地後平面圖檢查通過，
+// 「拿去挑材料」被還在路上的一批改動擋下（zone_modes.js 的 sendToSearch，#1188 第 6 條）：那一批落地後平面圖檢查通過，
 // 訊息列換成成功的一句、上面那一支會把警示拿掉——被擋的那一次什麼都沒存、沒跳頁，那一句不能跟著不見。
 // 留到使用者下一次真的按到東西（滑鼠或鍵盤按出來的 click；頁面程式自己發的不算）為止。整頁還鎖著的時候按的不算：
 // 那一下什麼都按不到（點擊落在頁面底層），那一批也還在路上，這時清掉、落地後就看不到了。換方案也清（重畫時看做法換過幾次）；

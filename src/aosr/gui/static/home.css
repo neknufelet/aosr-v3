@@ -220,12 +220,12 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 #elevation .zone-red .zone-number circle,#elevation .zone-number.zone-red circle{fill:var(--bad)}
 .zone-drawn{cursor:move}
 .zone.moving rect{fill-opacity:.7;stroke-dasharray:6 3}
-/* 每一區的做法（#1105）：指定貼一種＝青綠（--fix）、保留原牆＝灰、由程式最佳化＝橘（--acc，#1360 起）；立面圖、圖例、第 2 段右欄清單同一套。 */
+/* 每一區的做法（#1105）：指定材料＝青綠（--fix）、保留原牆＝灰、最佳化材料＝橘（--acc，#1360 起）；立面圖、圖例、第 2 段右欄清單同一套。 */
 .zone.zone-mode-keep_original rect,#elevation-frame.zone-mode-keep_original{fill:var(--still-fill);stroke:var(--soft)}
-.zone.zone-mode-search rect,#elevation-frame.zone-mode-search{fill:var(--search-fill);stroke:var(--acc)}
+.zone.zone-mode-search rect,#elevation-frame.zone-mode-search{fill:var(--search-fill);stroke:var(--opt)}
 .zone.zone-mode-search.selected rect{fill:var(--search-strong)}
 .zone.zone-mode-keep_original.selected rect{fill:var(--still-strong)}
-/* 停用的「拿去搜尋」照樣看得清楚（審查 11-15：白字淺底、整顆半透明太淡）：深字淺灰底、不透明；跟旁邊那一句留間隔。 */
+/* 停用的「拿去挑材料」照樣看得清楚（審查 11-15：白字淺底、整顆半透明太淡）：深字淺灰底、不透明；跟旁邊那一句留間隔。 */
 #zone-to-search:disabled{opacity:1;background:var(--line);color:var(--soft);border-color:var(--line)}
 #input-footer #zone-to-search-note{margin:.5rem 0 0}
 /* 超過限制（#1111）：紅框紅底；每一條原因照輕重上色（紅＝擋、橘＝警告、灰＝說明）。 */
@@ -371,7 +371,7 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .legend{display:flex;flex-wrap:wrap;gap:.35rem 1.125rem;font-size:.8125rem;color:var(--soft);margin:.5rem .125rem 0}
 .legend[hidden]{display:none}
 .legend .sw{display:inline-block;width:.75rem;height:.75rem;border-radius:2px;margin-right:.35rem;vertical-align:-1px;border:1px solid var(--line-strong)}
-.legend .sw.zone-mode-search{background:var(--search-fill);border-color:var(--acc)}
+.legend .sw.zone-mode-search{background:var(--search-fill);border-color:var(--opt)}
 .legend .sw.zone-mode-fixed{background:var(--fixed-fill);border-color:var(--fix)}
 .legend .sw.zone-mode-keep_original{background:var(--still-fill);border-color:var(--soft)}
 .legend .sw-mirror{display:inline-block;width:1.5rem;height:2px;margin-right:.35rem;vertical-align:4px;
@@ -393,7 +393,7 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .zone-item .zone-depths .note{color:var(--soft)}
 #elevation-list-notes .notice{margin:.25rem 0 .5rem;font-size:.8125rem;line-height:1.45}
 .tag{display:inline-block;font-size:.8125rem;padding:0 .45rem;border-radius:4px;margin-left:.4rem}
-.tag-search{background:var(--acc-t);color:var(--ink);border:1px solid var(--acc)}
+.tag-search{background:var(--opt-t);color:var(--ink);border:1px solid var(--opt)}
 .tag-fixed{background:var(--fixed-soft);color:var(--ink);border:1px solid var(--fix)}
 .tag-still,.tag-unknown{background:var(--sunk);color:var(--soft);border:1px solid var(--line-strong)}
 #zone-methods-row{margin:.75rem 0 0}
