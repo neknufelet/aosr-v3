@@ -13,43 +13,44 @@ from aosr.config.paths import config_path
 from aosr.config.physics_constants import load_physics_constants
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.geometry.plan_walls import (
-    BACK, CEILING, CORNERS, FLOOR, FRONT, FRONT_LEFT, LEFT, RIGHT, WALLS, CornerCut, PlanWalls, SideWall,
+    BACK, CEILING, CORNERS, FLOOR, FRONT, FRONT_LEFT, LEFT, RIGHT, WALLS, CornerCut, PlanLimits, PlanWalls, SideWall,
 )
 from aosr.geometry.room_shell import Placement, check_room_shell, signed_volume
 from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
 
 MIN_WALL = 0.5
+LIMITS = PlanLimits(MIN_WALL, 1e-9)
 DEPTH, WIDTH, HEIGHT = 6.0, 4.5, 3.0
 
 
 def _walls(plan: PlanWalls) -> list[str]:
-    return [edge.wall for edge in plan.edges(MIN_WALL)]
+    return [edge.wall for edge in plan.edges(LIMITS)]
 
 
 def test_rectangle_is_the_frame() -> None:
     plan = PlanWalls.rectangle(DEPTH, WIDTH)
     assert _walls(plan) == [LEFT, BACK, RIGHT, FRONT]
-    assert plan.area_m2(MIN_WALL) == pytest.approx(DEPTH * WIDTH)
-    assert plan.shortfalls(MIN_WALL) == ()
+    assert plan.area_m2(LIMITS) == pytest.approx(DEPTH * WIDTH)
+    assert plan.shortfalls(LIMITS) == ()
 
 
 def test_front_narrow_trapezoid() -> None:
     """側牆前端各推 0.6 m、後端不推：前牆 3.3 m、後牆 4.5 m，梯形面積＝深 ×（上底＋下底）／2。"""
     plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(0.6, 0.0))
-    edges = {edge.wall: edge for edge in plan.edges(MIN_WALL)}
+    edges = {edge.wall: edge for edge in plan.edges(LIMITS)}
     assert edges[FRONT].length_m() == pytest.approx(3.3)
     assert edges[BACK].length_m() == pytest.approx(4.5)
     assert edges[LEFT].length_m() == pytest.approx(math.hypot(DEPTH, 0.6))
-    assert plan.area_m2(MIN_WALL) == pytest.approx(DEPTH * (3.3 + 4.5) / 2)
+    assert plan.area_m2(LIMITS) == pytest.approx(DEPTH * (3.3 + 4.5) / 2)
 
 
 def test_octagon_cuts_four_right_triangles() -> None:
     """外框不斜、四角各切 0.9 m × 0.9 m：八面牆，面積扣四個直角三角形，斜牆長 0.9√2。"""
     cut = CornerCut(0.9, 0.9)
     plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(0.0, 0.0), front_corner=cut, back_corner=cut)
-    edges = plan.edges(MIN_WALL)
+    edges = plan.edges(LIMITS)
     assert sorted(edge.wall for edge in edges) == sorted(WALLS)
-    assert plan.area_m2(MIN_WALL) == pytest.approx(DEPTH * WIDTH - 4 * 0.9 * 0.9 / 2)
+    assert plan.area_m2(LIMITS) == pytest.approx(DEPTH * WIDTH - 4 * 0.9 * 0.9 / 2)
     corner = next(edge for edge in edges if edge.wall == FRONT_LEFT)
     assert corner.length_m() == pytest.approx(0.9 * math.sqrt(2))
 
@@ -57,7 +58,7 @@ def test_octagon_cuts_four_right_triangles() -> None:
 def test_uneven_legs_turn_the_corner_wall() -> None:
     """沿前牆 1.2、沿側牆 0.6：斜牆跟前牆夾 atan(0.6 ÷ 1.2)，不是 45°。"""
     plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(0.0, 0.0), front_corner=CornerCut(1.2, 0.6))
-    corner = next(edge for edge in plan.edges(MIN_WALL) if edge.wall == FRONT_LEFT)
+    corner = next(edge for edge in plan.edges(LIMITS) if edge.wall == FRONT_LEFT)
     dx, dy = corner.end[0] - corner.start[0], corner.end[1] - corner.start[1]
     assert math.degrees(math.atan2(abs(dx), abs(dy))) == pytest.approx(math.degrees(math.atan(0.6 / 1.2)))
 
@@ -67,7 +68,7 @@ def test_degenerate_or_too_short_corner_is_no_cut(cut: CornerCut) -> None:
     """一邊是零（斜牆躺在另一面牆上）或斜牆短於最短牆長（0.3√2 ≈ 0.42 < 0.5）：當沒切，還是長方形。"""
     plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(0.0, 0.0), front_corner=cut, back_corner=cut)
     assert _walls(plan) == [LEFT, BACK, RIGHT, FRONT]
-    assert plan.area_m2(MIN_WALL) == pytest.approx(DEPTH * WIDTH)
+    assert plan.area_m2(LIMITS) == pytest.approx(DEPTH * WIDTH)
 
 
 def test_corner_length_is_measured_on_the_real_slanted_wall() -> None:
@@ -80,7 +81,7 @@ def test_corner_length_is_measured_on_the_real_slanted_wall() -> None:
     on_side = (0.5 * side_dir[0] / norm, 1.0 + 0.5 * side_dir[1] / norm)
     expected = math.dist((0.0, 1.5), on_side)
     plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(1.0, 0.0), front_corner=CornerCut(0.5, 0.5))
-    corner = next(edge for edge in plan.edges(0.72) if edge.wall == FRONT_LEFT)
+    corner = next(edge for edge in plan.edges(PlanLimits(0.72, 1e-9)) if edge.wall == FRONT_LEFT)
     assert corner.length_m() == pytest.approx(expected)
     assert expected == pytest.approx(0.763, abs=1e-3)
 
@@ -88,17 +89,17 @@ def test_corner_length_is_measured_on_the_real_slanted_wall() -> None:
 def test_eaten_front_wall_is_a_shortfall_not_a_silent_fix() -> None:
     """側牆前端各推 0.2、前角沿前牆各切 1.9：前牆剩 4.1 − 3.8 = 0.3 m，差 0.2 m 才合法。"""
     plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(0.2, 0.0), front_corner=CornerCut(1.9, 0.9))
-    (short,) = plan.shortfalls(MIN_WALL)
+    (short,) = plan.shortfalls(LIMITS)
     assert short.wall == FRONT
     assert short.length_m == pytest.approx(0.3)
     assert short.violation_m() == pytest.approx(0.2)
     with pytest.raises(ValueError, match="牆太短"):
-        plan.edges(MIN_WALL)
+        plan.edges(LIMITS)
 
 
 def test_side_walls_crossing_at_the_front_is_negative_length() -> None:
     plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(2.5, 0.0))
-    (short,) = plan.shortfalls(MIN_WALL)
+    (short,) = plan.shortfalls(LIMITS)
     assert short.wall == FRONT
     assert short.length_m == pytest.approx(-0.5)
     assert short.violation_m() == pytest.approx(1.0)
@@ -107,14 +108,14 @@ def test_side_walls_crossing_at_the_front_is_negative_length() -> None:
 def test_left_and_right_can_differ() -> None:
     """不對稱：只推左側牆前端 1 m；面積＝長方形扣掉左邊一個直角三角形。"""
     plan = PlanWalls(DEPTH, WIDTH, SideWall(1.0, 0.0), SideWall(0.0, 0.0), (CornerCut(0.0, 0.0),) * 4)
-    assert plan.area_m2(MIN_WALL) == pytest.approx(DEPTH * WIDTH - DEPTH * 1.0 / 2)
+    assert plan.area_m2(LIMITS) == pytest.approx(DEPTH * WIDTH - DEPTH * 1.0 / 2)
 
 
 def test_scaled_keeps_shape_and_scales_area() -> None:
     cut = CornerCut(0.9, 0.7)
     plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(0.4, 0.1), front_corner=cut, back_corner=cut)
     factor = 1.1
-    assert plan.scaled(factor).area_m2(MIN_WALL) == pytest.approx(plan.area_m2(MIN_WALL) * factor**2)
+    assert plan.scaled(factor).area_m2(LIMITS) == pytest.approx(plan.area_m2(LIMITS) * factor**2)
     assert _walls(plan.scaled(factor)) == _walls(plan)
 
 
@@ -134,11 +135,11 @@ def test_room_shell_passes_import_check_and_meshes() -> None:
     plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(0.5, 0.0), front_corner=cut, back_corner=cut)
     speakers = tuple(Placement("SPK_BOOKSHELF", (0.9, WIDTH / 2 + dy, 1.1), (1.0, 0.0, 0.0)) for dy in (-1.0, 1.0))
     seat = Placement("SEAT_MAIN", (3.0, WIDTH / 2, 1.2), (-1.0, 0.0, 0.0))
-    room = plan.room_shell(HEIGHT, MIN_WALL, speakers=speakers, seats=(seat,))
+    room = plan.room_shell(HEIGHT, LIMITS, speakers=speakers, seats=(seat,))
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
     report = check_room_shell(room, settings)
     assert report.ok, report.problems
-    area = plan.area_m2(MIN_WALL)
+    area = plan.area_m2(LIMITS)
     assert signed_volume(room.shell) == pytest.approx(-area * HEIGHT)
     assert {name for name, _ in report.area_by_layer} == {*WALLS, FLOOR, CEILING}
     air = load_physics_constants(config_path("physics_constants.toml"))
@@ -154,3 +155,50 @@ def test_room_shell_passes_import_check_and_meshes() -> None:
                 "back_left": back_corner, "back_right": back_corner}
     for corner in CORNERS:
         assert mesh.layer_area_m2(corner) == pytest.approx(expected[corner] * HEIGHT, rel=1e-9)
+
+
+def test_corner_exactly_at_min_wall_is_cut_on_every_corner() -> None:
+    """四角都切 0.3／0.4：斜牆剛好 0.5 m（浮點算出來可能是 0.4999…），四個角都要切、房間左右對稱。"""
+    cut = CornerCut(0.3, 0.4)
+    plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(0.0, 0.0), front_corner=cut, back_corner=cut)
+    assert sorted(_walls(plan)) == sorted(WALLS)
+    assert plan.area_m2(LIMITS) == pytest.approx(DEPTH * WIDTH - 4 * 0.3 * 0.4 / 2)
+
+
+def test_front_wall_left_exactly_at_min_wall_is_legal() -> None:
+    """側牆前端各推 0.1、前角沿前牆各切 1.9：前牆剩 4.3 − 3.8 = 0.5 m，剛好等於最短牆長，算合法。"""
+    plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(0.1, 0.0), front_corner=CornerCut(1.9, 0.9))
+    assert plan.shortfalls(LIMITS) == ()
+    front = next(edge for edge in plan.edges(LIMITS) if edge.wall == FRONT)
+    assert front.length_m() == pytest.approx(0.5)
+
+
+def test_leg_within_tolerance_is_no_cut_and_leaves_no_zero_area_floor() -> None:
+    """一條腿 1e-16（遠小於容差）：當沒切，地板扇形切出來的每個三角形面積都大於零。"""
+    plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(0.0, 0.0), front_corner=CornerCut(1e-16, 2.0))
+    assert _walls(plan) == [LEFT, BACK, RIGHT, FRONT]
+    room = plan.room_shell(HEIGHT, LIMITS)
+    for triangle in room.shell:
+        ab = [b - a for a, b in zip(triangle.a, triangle.b, strict=True)]
+        ac = [c - a for a, c in zip(triangle.a, triangle.c, strict=True)]
+        cross = (ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0])
+        assert math.hypot(*cross) > 0.0
+
+
+def test_collapsed_front_wall_counts_the_corner_legs() -> None:
+    """側牆前端各推 2.25：前牆兩端剛好碰在一起（長 0）。前角沿前牆各切 0.6 量不出斜牆，照給的腿算有切，
+    前牆剩 0 − 1.2 = −1.2 m，差 1.7 m；跟前端各推 2.2499（前牆長 0.0002）時的差額一樣量級，不忽大忽小。"""
+    cut = CornerCut(0.6, 0.6)
+    collapsed = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(2.25, 0.0), front_corner=cut)
+    nearly = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(2.2499, 0.0), front_corner=cut)
+    (short,) = (item for item in collapsed.shortfalls(LIMITS) if item.wall == FRONT)
+    (near,) = (item for item in nearly.shortfalls(LIMITS) if item.wall == FRONT)
+    assert short.length_m == pytest.approx(-1.2)
+    assert short.violation_m() == pytest.approx(1.7)
+    assert near.violation_m() == pytest.approx(short.violation_m(), abs=1e-3)
+
+
+@pytest.mark.parametrize(("min_wall", "tolerance"), [(0.5, 0.0), (0.5, 0.5), (0.0, 1e-9), (math.nan, 1e-9)])
+def test_limits_must_be_sane(min_wall: float, tolerance: float) -> None:
+    with pytest.raises(ValueError):
+        PlanLimits(min_wall, tolerance)
