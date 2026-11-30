@@ -39,6 +39,7 @@ def _fill(page: Page, body: Record) -> None:
         page.fill(f"#{prefix}-low", str(value["low"]))
         page.fill(f"#{prefix}-high", str(value["high"]))
     page.fill("#ear-height", str(layout["ear_height_m"]))
+    page.locator("#more").evaluate("details => { details.open = true; }")  # #1342 02：其他設定收在「更多設定」
     page.locator("#advanced").evaluate("details => { details.open = true; }")
     for selector, key in (("#budget", "budget"), ("#convergence", "convergence_run"), ("#startup", "n_startup_trials"),
                           ("#batch", "batch_size"), ("#workers", "max_workers"), ("#seed", "seed")):
@@ -205,10 +206,11 @@ def test_typing_before_the_previous_search_arrives_is_not_overwritten(browser: B
         expect(page.locator("#scheme-pick")).to_have_value(NAME)
         page.route("**/api/search-jobs/previous", lambda route: held.append(route))
         page.click("#load-scheme")
-        expect(page.locator("#facts-list")).to_be_visible()
+        expect(page.locator("#scheme-facts")).to_be_visible()
         route = _wait_held(page, held)
         typed: dict[str, str] = {}
         if page.locator("#form-block").is_visible():
+            page.locator("#more").evaluate("details => { details.open = true; }")  # #1342 02：其他設定收在「更多設定」
             page.locator("#advanced").evaluate("details => { details.open = true; }")
         for selector, text in (("#front-low", "1.23"), ("#budget", "77"), ("#startup", "99")):
             field = page.locator(selector)
@@ -244,7 +246,7 @@ def test_a_stale_previous_reply_does_not_show_the_form_of_a_failed_newer_read(br
         page.select_option("#scheme-pick", NAME)
         page.route("**/api/search-jobs/previous", lambda route: held.append(route))
         page.click("#load-scheme")
-        expect(page.locator("#facts-list")).to_be_visible()
+        expect(page.locator("#scheme-facts")).to_be_visible()
         route = _wait_held(page, held)
         page.route("**/api/search-jobs/schemes/other", lambda route: route.abort())
         page.select_option("#scheme-pick", "other")
@@ -318,7 +320,7 @@ def test_form_problems_name_the_field_and_busy_blocks_start(browser: Browser, tm
     launcher.active = {"aosr-gradient-elsewhere-0"}
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#facts-list")).to_be_visible()
+        expect(page.locator("#scheme-facts")).to_be_visible()
         _fill(page, _body())
         page.fill("#budget", "")
         page.click("#preview")
@@ -352,7 +354,7 @@ def test_stage_one_and_seat_lock_switch_their_fields(browser: Browser, tmp_path:
     data_dir = _data(tmp_path)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#facts-list")).to_be_visible()
+        expect(page.locator("#scheme-facts")).to_be_visible()
         _fill(page, _body())
         page.check("#seat-locked")
         expect(page.locator("#free-seat")).to_be_hidden()
@@ -375,13 +377,52 @@ def test_stage_one_and_seat_lock_switch_their_fields(browser: Browser, tmp_path:
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "400" not in error])
 
 
+def test_the_plan_draws_only_what_the_check_would_take(browser: Browser, tmp_path: Path) -> None:
+    """#1342 02 的平面圖（search_plan.js）：三個距離都要正數、前小後大才畫喇叭框；禁區六格齊全、每一對前小後大才畫；
+    搜房型畫最大的那一間、虛線是最小的那一間；收在「更多設定」裡的可用區沒填完，檢查時打開「更多設定」。"""
+    data_dir = _data(tmp_path)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#scheme-facts")).to_be_visible()
+        _fill(page, _body())
+        page.locator("#more").evaluate("details => { details.open = false; }")
+        expect(page.locator("#ss-plan polygon.range")).to_have_count(2)
+        page.fill("#spacing-low", "-2")
+        page.fill("#spacing-high", "-1")
+        expect(page.locator("#ss-plan polygon.range")).to_have_count(0)
+        _fill(page, _body())
+        page.locator("#more").evaluate("details => { details.open = false; }")
+        page.click("#add-keep-out")
+        row = page.locator("#keep-out .box-row").last.locator("input")
+        for index, value in enumerate(["1", "2", "1", "2"]):
+            row.nth(index).fill(value)
+        expect(page.locator("#ss-plan polygon.keep-out")).to_have_count(0)
+        row.nth(4).fill("0")
+        row.nth(5).fill("2")
+        expect(page.locator("#ss-plan polygon.keep-out")).to_have_count(1)
+        page.locator("#keep-out .box-row").last.get_by_role("button", name="刪掉這一塊").click()
+        page.check("input[name=stage][value=one]")
+        room = page.evaluate("searchFacts().room_m.Lx")
+        page.fill("#room-x-low", str(room))
+        page.fill("#room-x-high", str(room + 2))
+        expect(page.locator("#ss-plan polygon.room-small")).to_have_count(1)
+        page.check("input[name=stage][value=two]")
+        page.locator("#more").evaluate("details => { details.open = true; }")
+        page.click("#add-speaker-area")
+        page.locator("#more").evaluate("details => { details.open = false; }")
+        page.click("#preview")
+        expect(page.locator("#form-message")).to_contain_text("六格都要填數字")
+        expect(page.locator("#more")).to_have_attribute("open", "")
+        _clean(page, watched.page_errors + [error for error in watched.console_errors if "400" not in error])
+
+
 def test_switching_scheme_voids_the_preview_and_clears_the_form(browser: Browser, tmp_path: Path) -> None:
     """抓換方案讀失敗時還能拿上一份方案預覽過的設定開在新方案上，或換到沒搜過的方案時表單留著上一份的值。"""
     data_dir = _data(tmp_path, "other")
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#facts-list")).to_be_visible()
+        expect(page.locator("#scheme-facts")).to_be_visible()
         _fill(page, _body())
         page.click("#preview")
         expect(page.locator("#preview-list")).to_contain_text(f"方案：「{NAME}」")
@@ -392,7 +433,7 @@ def test_switching_scheme_voids_the_preview_and_clears_the_form(browser: Browser
         expect(page.locator("#preview-block")).to_be_hidden()
         expect(page.locator("#form-block")).to_be_hidden()
         page.evaluate("start()")
-        expect(page.locator("#start-message")).to_contain_text("要先重新預覽")
+        expect(page.locator("#start-message")).to_contain_text("要先重新按「檢查設定」")
         assert launcher.launched == []
         page.unroute("**/api/search-jobs/schemes/other")
         page.click("#load-scheme")

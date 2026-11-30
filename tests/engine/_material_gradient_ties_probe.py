@@ -56,10 +56,11 @@ FIXED = {"floor": SCHEME_MATERIAL, "ceiling": SCHEME_MATERIAL, "x0": SCHEME_MATE
          "yL@b": SCHEME_MATERIAL}
 TIES: Ties = (("y0@a", "yL@a"),)
 MIDDLE_TIES: Ties = (("y0@a", "y0@b"),)
-# 自編設定：三個家族用產品構造預設的樣板代號，其餘數字是這份考卷自己的（輪數與步數刻意小、改善門檻 0.01）。
+# 自編設定：三個家族用產品構造預設的樣板代號，其餘數字是這份考卷自己的（輪數與步數刻意小、改善門檻 0.01）；
+# 暖啟動關著（#1050）：這份考卷守的是綁定，釘住的資料夾名與帳本位元組照主線 7d73a450，關著的指紋與找法都跟加欄之前相同。
 SETTINGS: Record = {
     "descent": {"max_steps": 2, "initial_step": 0.01, "backtrack_ratio": 0.5, "armijo_constant": 0.0001,
-                "gradient_norm_stop": 0.01, "min_step": 1e-06},
+                "gradient_norm_stop": 0.01, "min_step": 1e-06, "warm_start": False},
     "retune": {"steps": 3},
     "candidates": {"max_per_round": 3, "improvement_threshold": 0.01, "max_rounds": 4, "max_evaluations": 2000},
     "templates": {"max_per_round": 2, "max_rounds": 3, "max_evaluations": 1500, "max_seconds": 7200},
