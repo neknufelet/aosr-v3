@@ -9,7 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.placement_standards import Measurement, PlacementStandard, PlacementStandards
 from aosr.geometry.shoebox import Point, Room, Wall, distance
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.plan_walls import CORNERS
+from aosr.reporting.scheme import RoomPlan, Scheme, plan_limits
 from aosr.reporting.scheme import speaker_pair_ids
 
 
@@ -75,12 +76,29 @@ class StandardsChecklist(BaseModel):
     notice: Literal["這張表只列標準有沒有守：沒守的不淘汰，守了也不代表聲學較好"] = NOTICE
 
 
-def _nearest(point: Point, room: Room, walls: tuple[Wall, ...], label: str) -> ActualValue:
-    """垂直距離取最短；等距時採 Wall（牆面）的固定順序。"""
-    distances = tuple((abs(point.as_tuple()[wall.axis()] - wall.plane(room)), wall)
-                      for wall in walls)
-    gap, wall = min(distances, key=lambda item: item[0])
-    return ActualValue(label=label, value=gap, unit="m", closest_surface=wall.wall_name())
+def _nearest(point: Point, room: Room, walls: tuple[Wall, ...], label: str, plan: RoomPlan | None = None) -> ActualValue:
+    """垂直距離取最短；等距時採 Wall（牆面）的固定順序。
+
+    非長方形房間（#1403 第四刀 c）量平面上的那幾面：側牆被推進來就量推進來的那面，切掉的角量斜牆（算它那一側的側牆，
+    最近面寫斜牆的名字，斜牆排在六面後面）；地板天花照舊。
+    """
+    distances = [(abs(point.as_tuple()[wall.axis()] - wall.plane(room)), _SURFACE_ORDER.index(wall.wall_name()),
+                  wall.wall_name()) for wall in walls if plan is None or wall in (Wall.FLOOR, Wall.CEILING)]
+    if plan is not None:
+        frame, names = plan.frame(room), {wall.wall_name() for wall in walls}
+        x, y = frame.to_plan((point.x, point.y))
+        for edge in plan.plan_walls(room).edges(plan_limits()):
+            if frame.box_wall(edge.wall) not in names:
+                continue
+            (x0, y0), (x1, y1) = edge.start, edge.end
+            name = edge.wall if edge.wall in CORNERS else frame.box_wall(edge.wall)
+            gap = abs((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0)) / edge.length_m()
+            distances.append((gap, _SURFACE_ORDER.index(name), name))
+    gap, _, name = min(distances)
+    return ActualValue(label=label, value=gap, unit="m", closest_surface=name)
+
+
+_SURFACE_ORDER: Final = tuple(wall.wall_name() for wall in Wall.all()) + CORNERS
 
 
 def _listener_walls(front_wall: str) -> tuple[Wall, ...]:
@@ -112,7 +130,7 @@ def _measurements(scheme: Scheme, front_wall: str) -> dict[Measurement, tuple[Ac
     left_id, right_id = speaker_pair_ids(scheme)
     left, right = scheme.speakers[left_id], scheme.speakers[right_id]
     primary = Point(*scheme.receiver_set.primary.position_m)
-    room = scheme.scene.room_m
+    room, plan = scheme.scene.room_m, scheme.scene.plan
     speakers = (("左喇叭", left), ("右喇叭", right))
     walls = tuple(wall for wall in Wall.all() if wall not in (Wall.FLOOR, Wall.CEILING))
     base = distance(left, right)
@@ -123,7 +141,7 @@ def _measurements(scheme: Scheme, front_wall: str) -> dict[Measurement, tuple[Ac
     return {
         "height_difference": tuple(ActualValue(label=label, value=point.z - primary.z, unit="m")
                                    for label, point in speakers),
-        "speaker_surfaces": tuple(_nearest(point, room, Wall.all(), label) for label, point in speakers),
+        "speaker_surfaces": tuple(_nearest(point, room, Wall.all(), label, plan) for label, point in speakers),
         "base_width": (ActualValue(label="聲學中心基寬", value=base, unit="m"),),
         "listening_distance": tuple(ActualValue(label=label, value=distance(point, primary), unit="m")
                                     for label, point in speakers),
@@ -135,8 +153,8 @@ def _measurements(scheme: Scheme, front_wall: str) -> dict[Measurement, tuple[Ac
         "inclination": tuple(ActualValue(label=label, unit="deg", value=math.degrees(math.atan2(
             abs(primary.z - point.z), math.hypot(primary.x - point.x, primary.y - point.y))))
             for label, point in speakers),
-        "speaker_walls": tuple(_nearest(point, room, walls, label) for label, point in speakers),
-        "listener_walls": (_nearest(primary, room, listener_walls, "主位"),),
+        "speaker_walls": tuple(_nearest(point, room, walls, label, plan) for label, point in speakers),
+        "listener_walls": (_nearest(primary, room, listener_walls, "主位", plan),),
         "angle_distance": (angle_value, ActualValue(label="水平垂距 h", value=h, unit="m"),
                            ActualValue(label="h／b", value=h / base, unit="1")),
     }
