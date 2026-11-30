@@ -10,6 +10,7 @@ from typing import cast
 import pytest
 from pydantic import ValidationError
 
+from aosr.physics.three_lane_report_materials import _scattering_by_name
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import TwoParameterCurve
 from aosr.config.frequency_axis import GEOMETRIC_BAND_FREQUENCIES_HZ
@@ -323,7 +324,7 @@ def test_report_layer_carries_g_once_and_keeps_on_axis_direct(
         rho_c_pa_s_per_m=solved.sound_speed_m_s * solved.density_kg_m3,
         frequencies_hz=GEOMETRIC_BAND_FREQUENCIES_HZ,
         impedance_by_wall={wall.wall_name(): complex(solved.impedance_by_wall[wall]) for wall in Wall.all()},
-        scattering_by_wall={wall.wall_name(): value for wall, value in (solved.scattering_by_wall or {}).items()},
+        scattering_by_wall=_scattering_by_name(solved.scattering_by_wall or {}, GEOMETRIC_BAND_FREQUENCIES_HZ),
         reflection_order_k=solved.reflection_order_k,
     )
     fully_geometric: list[float] = []
