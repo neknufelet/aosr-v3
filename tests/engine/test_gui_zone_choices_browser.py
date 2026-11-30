@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Page, Route, expect
 from pydantic import TypeAdapter
 
 from aosr.materials.library import LibraryEntry, dump_user_library
@@ -333,7 +333,17 @@ def _open_only_fixed(page: Page, *walls: str) -> None:
     design = {"schema_version": "aosr.zone_design.v1", "scheme_id": "room109",
               "zones": {wall: {"whole_wall": {"mode": "search", "allowed": ["carpet_on_concrete" if wall == "floor" else PLAIN_PRODUCT]}}
                         for wall in walls}}
-    page.route("**/api/designs/room109", lambda route: route.fulfill(json={"design": design, "problems": []}), times=1)
+    served: list[bool] = []
+
+    def serve(route: Route) -> None:
+        # 只換讀的那一次：打開前先把上一份沒存的自動存一次（PUT 同一個網址），那一筆照送伺服器。
+        if route.request.method == "GET" and not served:
+            served.append(True)
+            route.fulfill(json={"design": design, "problems": []})
+        else:
+            route.continue_()
+
+    page.route("**/api/designs/room109", serve)
     before = page.evaluate("zoneDesignGeneration")
     _open_scheme(page, "room109")
     page.wait_for_function("before => zoneDesignGeneration > before && !inputBusy && zoneLimitsShown === zoneLimitsGeneration", arg=before)
