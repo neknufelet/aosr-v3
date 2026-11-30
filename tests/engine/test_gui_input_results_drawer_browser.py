@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from playwright.sync_api import Browser, Dialog, Locator, Page, Route, expect
+from playwright.sync_api import Browser, Dialog, Locator, Page, Response, Route, expect
 
 from aosr.gui.labels import RESULT_RUN_LABELS
 from aosr.reporting.result import SchemeResult
@@ -409,10 +411,10 @@ def test_row_gone_moves_focus_to_next_row_same_button_or_close(
         _dialogs(page)
         order = _order(page, "#results-list", "runId")
         result_row(page, order[1]).get_by_role("button", name="封存").focus()
-        page.keyboard.press("Enter")
+        _relisted(page, lambda: page.keyboard.press("Enter"))
         expect(result_row(page, order[1])).to_have_count(0)
         expect(result_row(page, order[2]).get_by_role("button", name="封存")).to_be_focused()
-        page.keyboard.press("Enter")
+        _relisted(page, lambda: page.keyboard.press("Enter"))
         expect(result_row(page, order[2])).to_have_count(0)
         expect(page.locator("#results-close")).to_be_focused()
         # 已封存那一塊：搬回第一包，游標落到下一包的「搬回」；搬回最後一包，落到關閉鈕。
@@ -425,14 +427,14 @@ def test_row_gone_moves_focus_to_next_row_same_button_or_close(
             return row.get_by_role("button", name="搬回", exact=True)
 
         restore(packages[0]).focus()
-        page.keyboard.press("Enter")
+        _relisted(page, lambda: page.keyboard.press("Enter"))
         expect(restore(packages[0])).to_have_count(0)
         expect(restore(packages[1])).to_be_focused()
-        page.keyboard.press("Enter")
+        _relisted(page, lambda: page.keyboard.press("Enter"))
         expect(restore(packages[1])).to_have_count(0)
         expect(page.locator("#results-close")).to_be_focused()
         # 固定的那一顆被藏起來：游標在「全部清除封存」上按確認，清完那一顆與整塊都藏起來，游標落到關閉鈕。
-        result_row(page, order[0]).get_by_role("button", name="封存").click()
+        _relisted(page, result_row(page, order[0]).get_by_role("button", name="封存").click)
         expect(result_row(page, order[0])).to_have_count(0)
         open_archived(page)
         page.wait_for_load_state("networkidle")
@@ -446,6 +448,21 @@ def test_row_gone_moves_focus_to_next_row_same_button_or_close(
         assert page.evaluate("() => window.whenHidden") == "results-close"
         expect(page.locator("#results-close")).to_be_focused()
         _assert_quiet(watched)
+
+
+def _relisted(page: Page, act: Callable[[], None]) -> None:
+    """封存、搬回要等伺服器搬完檔（那一次 POST），再依序重讀方案、結果清單，最後才是已封存那一塊（/api/archive）：
+    等搬完之後的那一次 /api/archive 回來（重讀的最後一張），再看那一列不見了沒、游標落在哪、封存區有幾包——
+    不拿 expect 的 5 秒去賭伺服器多快（慢機器上會超過，#1436）；只等結果清單也不夠，封存區那時可能還是舊的。"""
+    moved: list[str] = []
+
+    def archive_listed_after_move(response: Response) -> bool:
+        if response.request.method == "POST":
+            moved.append(urlsplit(response.url).path)
+        return bool(moved) and response.request.method == "GET" and urlsplit(response.url).path == "/api/archive"
+
+    with page.expect_response(archive_listed_after_move):
+        act()
 
 
 def _stamp(root: Path, run_id: str, seconds: int) -> None:
@@ -471,7 +488,7 @@ def test_row_gone_lands_on_first_surviving_row_below(tmp_path: Path, browser: Br
         assert _order(page, "#results-list", "runId") == [a1, a2, b1, c1, d1]
         # 游標在 a2（第 2 列）按封存：a1、a2 同一份方案一起收走，剩 [b1, c1, d1]，落到 b1，不是第 2 列的 c1。
         result_row(page, a2).get_by_role("button", name="封存").focus()
-        page.keyboard.press("Enter")
+        _relisted(page, lambda: page.keyboard.press("Enter"))
         expect(result_row(page, a2)).to_have_count(0)
         assert _order(page, "#results-list", "runId") == [b1, c1, d1]
         expect(result_row(page, b1).get_by_role("button", name="封存")).to_be_focused()

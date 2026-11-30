@@ -10,7 +10,7 @@ from playwright.sync_api import Browser, Locator, Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from tests.engine._zone_material_steps import open_groups
-from tests.engine._zone_material_steps import row_options
+from tests.engine._zone_material_steps import row_options, wait_candidates_shown
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
@@ -134,14 +134,26 @@ def test_the_front_wall_is_handed_to_the_program_with_only_48k_or_nothing_in_fiv
         actions.click(page.locator("#zone-whole-yL"), "前牆「選整面」")
         _expect_selected(page, FRONT)
         actions.click(page.locator("#zone-panel-mode-search"), "最佳化材料")
+        # 換成最佳化材料後清單先照勾選畫暫定列，伺服器逐區判決回來再整個重畫：等那一版畫好再滑上去開選單（滑入展開，
+        # 不算使用者的動作）。選單裡的吸音曲線第一次展開才去算，回來會把選單撐高：等它畫好。滑入展開的選單在滑鼠離開
+        # 那一列時收起，除非焦點在選單裡：點擊前的捲動把那一列捲離滑鼠時選單就收了、點擊落到下一列。先把焦點放到按鈕上
+        # （頁面照樣讓選單開著），再用滑鼠按（#1436）。
+        wait_candidates_shown(page)
+        summary = page.locator("#zone-panel-options-glass_wool_48k summary")
+        only = page.locator("#zone-panel-only-glass_wool_48k")
         page.locator("#zone-panel-row-glass_wool_48k").hover()
-        page.locator("#zone-panel-options-glass_wool_48k summary").hover()
-        actions.click(page.locator("#zone-panel-only-glass_wool_48k"), "清掉其他候選")
+        summary.hover()
+        page.wait_for_function("""() => {
+            const plot = document.querySelector('#zone-panel-options-glass_wool_48k .zv-detail-curve');
+            return Boolean(plot?.dataset.detailCurve) && !plot.textContent.includes('計算吸音曲線中');
+        }""")
+        only.focus()
+        actions.click(only, "清掉其他候選")
         actions.fill(page.locator("#zone-panel-depth"), "15")
         expect(page.locator("#zone-panel-apply")).to_have_text("套用到 5 區")
         actions.click(page.locator("#zone-panel-apply"), "套用")
+        _settled(page)  # 套用要等伺服器寫材料：等頁面做完再看小框（同 _apply，#1436）
         expect(page.locator("#zone-panel")).to_have_count(0)
-        _settled(page)
         assert len(actions.done) == 5, actions.done
         # 畫面上：前牆五區都是最佳化材料的顏色，底列數得到五區。
         for zone in FRONT:
