@@ -1,8 +1,7 @@
 """第三階段線搜尋暖啟動（#1050）：每一步第一個試探步長＝上一步接受的步長 ÷ backtrack_ratio、以 initial_step 封頂。
 
 合成目標（不走替身、父行程單精度）：二維二次式，一個方向曲率大到只收得下 initial_step 的十六分之一附近、另一個方向
-曲率小，走滿步數上限都不會碰到「梯度夠小」。每一步試了幾次由接受的步長反推（第一個試探一路乘 backtrack_ratio 到
-接受的那一個），加總必須等於下降交回的求值次數——試探序列錯一格，次數就對不上。
+曲率小，走滿步數上限都不會碰到「梯度夠小」。目標裡記下每一次求值的 θ，按順序跟這裡獨立推出來的試探點逐一比對。
 """
 from __future__ import annotations
 
@@ -11,6 +10,7 @@ import math
 import jax
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from aosr.config.material_gradient import DescentSettings, MaterialGradientSettings, load_material_gradient_settings
 from aosr.config.paths import config_path
@@ -49,17 +49,6 @@ def _run(settings: DescentSettings) -> gradient_search.DescentResult:
     return gradient_search.projected_descent(_objective, start, bounds, settings, limits=())
 
 
-def _trials(first: float, accepted: float, ratio: float) -> int:
-    """從 ``first`` 一路乘 ``ratio`` 到 ``accepted`` 共試了幾次；不在這條序列上就拋錯。"""
-    trial, count = first, 1
-    while trial != accepted:
-        if trial < accepted:
-            raise AssertionError(f"接受的步長 {accepted!r} 不在從 {first!r} 起乘 {ratio} 的序列上")
-        trial *= ratio
-        count += 1
-    return count
-
-
 def test_first_trial_rule() -> None:
     """抓忘了封頂、忘了除以比例、或關著也暖啟動：四種情況各給第一個試探。"""
     warm, cold = _descent(warm_start=True), _descent(warm_start=False)
@@ -70,24 +59,49 @@ def test_first_trial_rule() -> None:
     assert gradient_search.first_trial(cold, top * ratio ** 3) == top
 
 
+def _recorded_run(settings: DescentSettings) -> tuple[gradient_search.DescentResult, list[NDArray[np.float32]]]:
+    """跑一次下降，順手記下每一次求值的 θ（依實際求值順序）。"""
+    seen: list[NDArray[np.float32]] = []
+
+    def objective(theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
+        jax.debug.callback(lambda value: seen.append(np.array(value)), theta)
+        return _objective(theta)
+
+    start = np.asarray([0.5, 0.5], dtype=np.float32)
+    bounds = (np.asarray([-10.0, -10.0]), np.asarray([10.0, 10.0]))
+    return gradient_search.projected_descent(objective, start, bounds, settings, limits=()), seen
+
+
 @pytest.mark.parametrize("warm_start", (True, False))
-def test_trial_sequence_matches_evaluation_count(warm_start: bool) -> None:
-    """抓試探序列錯位：每一步的試探數由「該從哪裡起試」與接受的步長反推，加總加起點那一次要等於求值次數；
-    每一步不超過 :func:`line_search_trials` 的上界（暖啟動開著上界照舊成立）。"""
+def test_evaluated_points_follow_the_trial_sequence(warm_start: bool) -> None:
+    """抓試探序列錯位或換序：實際求值的每一個 θ，按順序要等於「上一步的點 − 試探步長 × 那一點的梯度」，試探步長
+    由這裡獨立照設定推（第一步與關著從 initial_step 起，開著從上一步接受的 ÷ 比例、最多 initial_step 起，沒過就乘
+    比例），推到接受的那一步為止；每一步不超過 :func:`line_search_trials` 的上界，總數等於求值次數。
+    相鄰兩個試探差兩倍，容許的相對誤差 1e-4 只吸收單精度捨入，換序或從錯的地方起試都會紅。"""
     settings = _descent(warm_start=warm_start)
-    result = _run(settings)
+    result, seen = _recorded_run(settings)
     assert result.stop_reason == gradient_search.STOP_MAX_STEPS
     assert len(result.steps) == STEPS + 1
-    bound = line_search_trials(settings)
-    total, previous = 1, None
-    for step in result.steps[1:]:
-        first = gradient_search.first_trial(settings, previous)
-        assert step.step_size <= settings.initial_step
-        count = _trials(first, step.step_size, settings.backtrack_ratio)
+    assert len(seen) == result.evaluations
+    np.testing.assert_array_equal(seen[0], np.asarray(result.steps[0].theta, dtype=np.float32))
+    top, ratio, bound = settings.initial_step, settings.backtrack_ratio, line_search_trials(settings)
+    curvature = np.asarray([STEEP, SHALLOW])
+    cursor, accepted = 1, None
+    for before, step in zip(result.steps, result.steps[1:]):
+        point = np.asarray(before.theta, dtype=np.float64)
+        trial = top if not warm_start or accepted is None else min(top, accepted / ratio)
+        count = 0
+        while True:
+            expected = point - trial * curvature * point
+            np.testing.assert_allclose(seen[cursor], expected, rtol=1e-4, err_msg=f"第 {step.step} 步第 {count + 1} 個試探")
+            cursor, count = cursor + 1, count + 1
+            if trial == step.step_size:
+                break
+            assert trial > step.step_size, f"第 {step.step} 步試過頭了還沒碰到接受的步長"
+            trial *= ratio
         assert count <= bound
-        total += count
-        previous = step.step_size
-    assert result.evaluations == total
+        accepted = step.step_size
+    assert cursor == result.evaluations
 
 
 def test_warm_start_saves_rejected_trials_and_keeps_descending() -> None:
@@ -101,14 +115,21 @@ def test_warm_start_saves_rejected_trials_and_keeps_descending() -> None:
     assert math.isclose(warm.steps[-1].value, cold.steps[-1].value, rel_tol=0.05)
 
 
+def _record_bytes(result: gradient_search.DescentResult) -> list[object]:
+    """逐位比對用：每一步的數都寫成 ``float.hex``（分得出 +0.0 與 −0.0），秒數拿掉；最後的 θ 帶 dtype 與位元組。"""
+    steps = [(step.step, [value.hex() for value in step.theta], step.value.hex(), step.screening_total.hex(),
+              [value.hex() for value in step.components], step.gradient_norm.hex(), step.step_size.hex())
+             for step in result.steps]
+    theta = np.asarray(result.theta)
+    return [steps, result.stop_reason, result.final_trial_step.hex(), result.evaluations, result.unestimable_trials,
+            theta.dtype.str, theta.tobytes()]
+
+
 def test_warm_start_rerun_is_bitwise_identical() -> None:
-    """抓暖啟動帶進非決定性：同一起點重跑，θ、值、步長、停止原因、求值次數逐位相同（秒數除外）。"""
+    """抓暖啟動帶進非決定性：同一起點重跑，每一步的 θ、值、分項、範數、步長、停止原因、最後試的步長（帳本最後一列記它）、
+    求值次數與最後 θ 的位元組逐位相同（秒數除外）。"""
     settings = _descent(warm_start=True)
-    first, again = _run(settings), _run(settings)
-    strip = [(step.theta, step.value, step.step_size, step.gradient_norm) for step in first.steps]
-    assert strip == [(step.theta, step.value, step.step_size, step.gradient_norm) for step in again.steps]
-    assert (first.stop_reason, first.evaluations) == (again.stop_reason, again.evaluations)
-    assert np.array_equal(np.asarray(first.theta), np.asarray(again.theta))
+    assert _record_bytes(_run(settings)) == _record_bytes(_run(settings))
 
 
 def test_warm_start_switch_moves_fingerprints_only_when_on() -> None:
