@@ -117,12 +117,67 @@ def test_uncut_corner_cannot_carry_a_material() -> None:
         _with_plan(item, _cut(front_left=SOFT))
 
 
-def test_fem_slices_refuse_corner_materials(capabilities: CapabilityTable) -> None:
-    """有限元素分片的鑰匙還不帶斜牆阻抗：帶斜牆材質的方案照實擋，不讓舊分片被當成這一份沿用。"""
-    item = _with_plan(_scheme("wall-1"), _cut(back_left=SOFT))
-    with pytest.raises(ValueError, match="還不走有限元素分片"):
-        solve_slice([item], capabilities=capabilities, directivity=DIRECTIVITY, slices=4, slice_index=0,
-                    physics_identity="phys-v1:" + "0" * 64)
+def test_fem_slices_carry_corner_impedance(capabilities: CapabilityTable, monkeypatch: pytest.MonkeyPatch) -> None:
+    """有限元素分片的鑰匙帶斜牆阻抗（第四刀 c2）：分片照斜牆自己的阻抗解，換了斜牆材質舊分片不收；沒給斜牆材質時鑰匙逐字不變。"""
+    from aosr.reporting import fem_slices
+
+    seen: list[object] = []
+
+    def record(**kwargs: object) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
+        seen.append(kwargs["layer_impedances"])
+        candidates = kwargs["candidates"]
+        frequencies = kwargs["frequency_indices"]
+        assert isinstance(candidates, dict) and isinstance(frequencies, tuple)
+        return {name: {(s, r): (1.0,) * len(frequencies) for s in sources for r in receivers}
+                for name, (sources, receivers) in candidates.items()}
+
+    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", record)
+    base = _with_plan(_scheme("wall-1"), _cut())
+    soft = _with_plan(_scheme("wall-1"), _cut(back_left=SOFT))
+    same = _with_plan(_scheme("wall-1"), _cut(back_left=_side_wall_material(base, _cut(), "back_left")))
+    identity = "phys-v1:" + "0" * 64
+
+    def shard(item: Scheme) -> fem_slices.FemShard:
+        return solve_slice([item], capabilities=capabilities, directivity=DIRECTIVITY, slices=1, slice_index=0,
+                           physics_identity=identity)
+
+    plain, own, explicit = shard(base), shard(soft), shard(same)
+    assert seen[0] is None and isinstance(seen[1], dict) and isinstance(seen[2], dict)
+    n = len(own.fem_key.frequency_hex)
+    assert seen[1] == {"back_left": (1200.0,) * n}
+    assert "corner_impedance_hex" not in plain.fem_key.model_dump()  # 沒給斜牆材質：舊鑰匙逐字不變
+    assert [name for name, _row in own.fem_key.corner_impedance_hex] == ["back_left"]
+    assert fem_slices.FemKey.model_validate_json(own.fem_key.model_dump_json()) == own.fem_key
+    assert len({plain.fem_key, own.fem_key, explicit.fem_key}) == 3
+    energies = fem_slices.energies_from_shards([own], scheme=soft, capabilities=capabilities, directivity=DIRECTIVITY,
+                                               physics_identity=identity)
+    assert energies and all(values == (1.0,) * n for values in energies.values())
+    for item, other in ((soft, plain), (soft, explicit), (base, own)):
+        with pytest.raises(ValueError, match="鑰匙與方案不同"):
+            fem_slices.energies_from_shards([other], scheme=item, capabilities=capabilities, directivity=DIRECTIVITY,
+                                            physics_identity=identity)
+
+
+def test_fem_key_checks_corner_impedances(capabilities: CapabilityTable, monkeypatch: pytest.MonkeyPatch) -> None:
+    """鑰匙讀回時核斜牆那一格：沒切的角、沒有平面、角名亂序或重複、列長跟頻率軸不同都擋。"""
+    from aosr.reporting import fem_slices
+
+    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", lambda **kwargs: {
+        name: {(s, r): (1.0,) * len(kwargs["frequency_indices"]) for s in sources for r in receivers}
+        for name, (sources, receivers) in kwargs["candidates"].items()})
+    item = _with_plan(_scheme("wall-1"), _cut(back_left=SOFT, back_right=SOFT))
+    key = solve_slice([item], capabilities=capabilities, directivity=DIRECTIVITY, slices=1, slice_index=0,
+                      physics_identity="phys-v1:" + "0" * 64).fem_key.model_dump(mode="json")
+    rows = key["corner_impedance_hex"]
+    assert [row[0] for row in rows] == ["back_left", "back_right"]
+    for broken, text in (
+            ({"corner_impedance_hex": [["front_left", rows[0][1]]]}, "沒切的角"),
+            ({"corner_impedance_hex": [rows[1], rows[0]]}, "字母序"),
+            ({"corner_impedance_hex": [rows[0], rows[0]]}, "字母序"),
+            ({"corner_impedance_hex": [["back_left", rows[0][1][:-1]]]}, "長度"),
+            ({"plan_hex": []}, "只跟著平面")):
+        with pytest.raises(ValidationError, match=text):
+            fem_slices.FemKey.model_validate(key | broken)
 
 
 def test_capability_counts_corner_materials(capabilities: CapabilityTable) -> None:
