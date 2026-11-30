@@ -201,6 +201,28 @@ def test_screen_rejects_mismatched_band_length_nonascending_axis_and_duplicate_p
         ReflectionScreen.model_validate(document)
 
 
+def test_screen_reads_back_any_pair_order_and_allows_at_most_one_skewed_side_pair() -> None:
+    """舊結果的 pairs 不一定照 x、y、z 排，讀得回來；非長方形房間頂多少側牆那一對（#1403 審查）。"""
+    screen = build_reflection_screen(_inputs(), _FREQUENCIES, materials_by_wall=_flow_inputs(_inputs()).materials_by_wall)
+    document = screen.model_dump()
+    document["pairs"] = (document["pairs"][1], document["pairs"][0], document["pairs"][2])
+    assert [row.pair for row in ReflectionScreen.model_validate(document).pairs] == ["y", "x", "z"]
+
+    document = screen.model_dump()
+    document["pairs"], document["non_parallel_pairs"] = (document["pairs"][0], document["pairs"][2]), ("y",)
+    assert ReflectionScreen.model_validate(document).non_parallel_pairs == ("y",)
+
+    document = screen.model_dump()
+    document["pairs"], document["non_parallel_pairs"] = (document["pairs"][2],), ("x", "y")
+    with pytest.raises(ValidationError, match="頂多一軸"):
+        ReflectionScreen.model_validate(document)
+
+    document = screen.model_dump()
+    document["pairs"], document["non_parallel_pairs"] = (document["pairs"][0], document["pairs"][1]), ("z",)
+    with pytest.raises(ValidationError, match="頂多一軸"):
+        ReflectionScreen.model_validate(document)
+
+
 def test_screen_rejects_nonfinite_values_and_extra_fields() -> None:
     screen = build_reflection_screen(_inputs(), _FREQUENCIES, materials_by_wall=_flow_inputs(_inputs()).materials_by_wall)
     document = screen.model_dump()

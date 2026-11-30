@@ -105,7 +105,10 @@ def _trace(level: _Level, receiver: FloatArray, source: FloatArray, faces: Shell
         along = np.einsum("ij,ij->i", normal, toward)
         safe = np.where(np.abs(along) > 0.0, along, 1.0)
         t = (faces.plane_offsets[plane] - np.einsum("ij,ij->i", normal, point)) / safe
-        valid &= (np.abs(along) > 0.0) & (t > 0.0) & (t < 1.0)
+        # 反射點剛好落在上一個反射點（兩面牆的交線上，t≈0）也算：那是撞在牆角、同一點連撞兩面，
+        # 長方體那一路一樣收（票 #305）。容差換成長度，跟「落在面裡」同一把。
+        reach = t * np.linalg.norm(toward, axis=1)
+        valid &= (np.abs(along) > 0.0) & (reach > -tol_m) & (t < 1.0)
         hit = point + t[:, None] * toward
         live = np.flatnonzero(valid)
         found = locate_on_planes(hit[live], plane[live], faces, tol_m)
@@ -125,6 +128,21 @@ def _trace(level: _Level, receiver: FloatArray, source: FloatArray, faces: Shell
     blocked[live[stopped]] = True
     valid[live[stopped]] = False
     return _Traced(valid, triangles, cos, points, blocked)
+
+
+def _distinct(level: _Level, traced: _Traced, tol_m: float) -> IntArray:
+    """有效路徑照平面序列排好；同一階裡最後鏡像源重合的只留序列最小的那一條。
+
+    兩條序列不同、鏡像源卻同一點又都有效，就是同一條光線在牆角同一點連撞幾面、只差先記哪一面
+    （長方體那一路把它算成一條，票 #305）；凸房間殼裡兩條真的不同的光線不會有同一個鏡像源。
+    """
+    keep = np.flatnonzero(traced.valid)
+    keep = keep[np.lexsort(level.chains[keep].T[::-1])]
+    if len(keep) < 2:
+        return keep
+    cells = np.round(level.images[keep, -1, :] / tol_m).astype(np.int64)
+    _, first = np.unique(cells, axis=0, return_index=True)
+    return np.asarray(keep[np.sort(first)], dtype=np.int64)
 
 
 def _check_point(name: str, point: tuple[float, float, float], faces: ShellFaces, tol_m: float) -> FloatArray:
@@ -164,9 +182,7 @@ def shell_path_table(
                              "請在 Rhino 把模型簡化（合併小面）或降低反射階數")
         traced = _trace(level, rcv, src, faces, tol_m)
         blocked_count += int(traced.blocked.sum())
-        keep = np.flatnonzero(traced.valid)
-        sort = np.lexsort(level.chains[keep].T[::-1])
-        keep = keep[sort]
+        keep = _distinct(level, traced, tol_m)
         rows.append((order, level.chains[keep], traced.triangles[keep], traced.cos[keep], traced.points[keep],
                      level.images[keep, -1, :]))
     return _assemble(faces, src, rcv, max_order, rows, blocked_count)
@@ -201,6 +217,18 @@ def _assemble(faces: ShellFaces, src: FloatArray, rcv: FloatArray, max_order: in
         start = stop
     return ShellPathTable(faces.layers, max_order, _vec(src), _vec(rcv), order, dist, layer, plane, cos,
                           points, departure, blocked_count)
+
+
+def kept_paths(table: ShellPathTable, keep: BoolArray) -> ShellPathTable:
+    """只留 ``keep`` 為真的那幾列（例如被家具擋住的刪掉，#1403 第四刀 b）；直達一定要留，刪掉的算進 ``blocked_count``。"""
+    if keep.shape != (table.path_count,) or not bool(keep[0]):
+        raise ValueError("留哪幾列要一列一個，而且直達那一列一定要留")
+    if bool(keep.all()):
+        return table
+    return ShellPathTable(table.layers, table.max_order, table.source, table.receiver, table.order[keep],
+                          table.dist_m[keep], table.bounce_layer[keep], table.bounce_plane[keep], table.bounce_cos[keep],
+                          table.bounce_points[keep], table.departure[keep],
+                          table.blocked_count + int((~keep).sum()))
 
 
 def _vec(values: FloatArray) -> tuple[float, float, float]:
@@ -249,3 +277,73 @@ def load_path_table(path: Path) -> ShellPathTable:
             data["order"], data["dist_m"], data["bounce_layer"], data["bounce_plane"], data["bounce_cos"],
             data["bounce_points"], data["departure"], int(data["blocked_count"]),
         )
+
+
+@dataclass(frozen=True)
+class ShellWindowPaths:
+    """反射時間窗補算（:func:`shell_window_paths`）的結果。
+
+    ``table`` 只收 ``from_order`` 階以上、``reached_order`` 階以內、總長不超過 ``max_length_m`` 的有效路徑（直達仍排第一）。
+    ``bound_m`` 是比 ``reached_order`` 高階的每一條路徑總長的下界；補到 ``max_order`` 還有沒剪掉的鏡像源就是 None（證明不了）。
+    """
+
+    table: ShellPathTable
+    reached_order: int
+    bound_m: float | None
+
+
+def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], receiver: tuple[float, float, float], *,
+                       from_order: int, max_length_m: float, max_order: int, tol_m: float,
+                       max_images: int = SHELL_MAX_IMAGE_SOURCES) -> ShellWindowPaths:
+    """逐階鏡射，總長一定超過 ``max_length_m`` 的鏡像源連同它往下的整支一起剪掉，剪到某一階一個都不剩為止。
+
+    剪枝的根據（凸房間殼、任何平面皆可）：一條有效路徑依序撞平面 ``f_1…f_m``，``I_j`` 是聲源對前 ``j`` 個平面
+    依序鏡射的鏡像源。前 ``j`` 段的長度等於 ``|I_{j−1}P_j| = |I_jP_j|``（``P_j`` 在第 ``j`` 個平面上），剩下的路
+    至少 ``|P_jR|``，所以總長 ≥ ``|I_jP_j| + |P_jR|`` ≥ ``|I_jR|``——**對每一個 j 都成立**。
+    因此某一個鏡像源離接收點已超過上限，以它為前綴的每一條路徑（不管再撞幾次）都超過上限；某一階剪完一個都不剩，
+    更高階的每一條路徑都在上限外，下界取所有被剪掉的鏡像源離接收點最近的那一個。這是長方體「每一軸最近鏡像距離
+    隨撞牆次數不減」那條性質在凸多面體上的版本（:mod:`aosr.physics.reflection_window` 模組說明要求重新證明的那一條）。
+    """
+    if not 1 <= from_order <= max_order:
+        raise ValueError(f"from_order 要在 1 到 {max_order} 之間，收到 {from_order}")
+    src = _check_point("聲源", source, faces, tol_m)
+    rcv = _check_point("接收點", receiver, faces, tol_m)
+    level = _Level(np.zeros((1, 0), dtype=np.int64), src[None, None, :].copy())
+    rows: list[tuple[int, IntArray, IntArray, FloatArray, FloatArray, FloatArray]] = []
+    blocked_count = 0
+    total = 0
+    pruned = float("inf")
+    for order in range(1, max_order + 1):
+        level = _mirror(level, faces, tol_m)
+        total += len(level.chains)
+        if total > max_images:
+            raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{order} 階）")
+        distance = np.linalg.norm(level.images[:, -1, :] - rcv[None, :], axis=1)
+        over = distance > max_length_m
+        if over.any():
+            pruned = min(pruned, float(distance[over].min()))
+        level = _Level(level.chains[~over], level.images[~over])
+        if not len(level.chains):
+            reached = max(order - 1, from_order)
+            return ShellWindowPaths(_assemble(faces, src, rcv, reached, rows, blocked_count), reached, pruned)
+        if order > from_order:
+            traced = _trace(level, rcv, src, faces, tol_m)
+            blocked_count += int(traced.blocked.sum())
+            keep = _distinct(level, traced, tol_m)
+            rows.append((order, level.chains[keep], traced.triangles[keep], traced.cos[keep], traced.points[keep],
+                         level.images[keep, -1, :]))
+    return ShellWindowPaths(_assemble(faces, src, rcv, max_order, rows, blocked_count), max_order, None)
+
+
+def shell_order_lower_bound_m(faces: ShellFaces, source: tuple[float, float, float],
+                              receiver: tuple[float, float, float], *, order: int, tol_m: float) -> float | None:
+    """``order`` 階以上每一條路徑總長的下界：第 ``order`` 階全部鏡像源離接收點最近的那一個（理由同
+    :func:`shell_window_paths`）；那一階一個鏡像源都沒有就是 None。"""
+    src = _check_point("聲源", source, faces, tol_m)
+    rcv = _check_point("接收點", receiver, faces, tol_m)
+    level = _Level(np.zeros((1, 0), dtype=np.int64), src[None, None, :].copy())
+    for _ in range(order):
+        level = _mirror(level, faces, tol_m)
+    if not len(level.chains):
+        return None
+    return float(np.linalg.norm(level.images[:, -1, :] - rcv[None, :], axis=1).min())

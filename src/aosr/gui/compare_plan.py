@@ -1,8 +1,11 @@
-"""方案比較表的房型列（#1403）：平面的前牆與十二格推切各一列。"""
+"""方案比較表的房型列（#1403）：平面的前牆與十二格推切各一列；斜牆自己的材質與散射各一列（第四刀 a2）。"""
 from __future__ import annotations
 
 from collections.abc import Mapping
 
+from aosr.gui.problem_text import material_summary
+from aosr.gui.wall_words import CORNER_WORDS
+from aosr.materials.scattering import MaterialScattering
 from aosr.reporting.scheme import Scheme
 
 
@@ -16,6 +19,20 @@ _PLAN_CELLS: tuple[tuple[str, str], ...] = (
       for leg in ("end", "side")),
 )
 RECTANGLE = "長方形（不推不切）"
+CORNER_PREFIX = "scene.plan.corner_materials."
+_SAME_AS_SIDE = "跟側牆一樣"
+
+
+def scattering_words(scattering: MaterialScattering) -> str:
+    """一份材料散射係數的白話（整面分區與斜牆共用）。"""
+    value = (f"{scattering.value:g}" if scattering.bands is None
+             else "、".join(f"{band.frequency_hz:g} Hz {band.value:g}" for band in scattering.bands))
+    return f"{value}（出處：{scattering.source}）"
+
+
+def plan_missing_text(path: str) -> str:
+    """一邊有、一邊沒有的房型列：斜牆材質那幾列寫「跟側牆一樣」，其餘是長方形。"""
+    return _SAME_AS_SIDE if path.startswith(CORNER_PREFIX) else RECTANGLE
 
 
 def collect_plan(scheme: Scheme, into: dict[str, object], labels: dict[str, tuple[str, str]],
@@ -30,3 +47,11 @@ def collect_plan(scheme: Scheme, into: dict[str, object], labels: dict[str, tupl
         part, field = cell.split(".")
         into[f"scene.plan.{cell}"] = getattr(getattr(plan, part), field)
         labels[f"scene.plan.{cell}"] = (name, "公尺")
+    # 斜牆自己的材質：材料照整面一區那一格的同一句白話比，散射另列一格；沒給的角不列（兩邊都沒給就不多一列）。
+    for corner, item in (plan.corner_materials or {}).items():
+        name = CORNER_WORDS[corner]
+        into[f"{CORNER_PREFIX}{corner}.material"] = material_summary(item.material)
+        labels[f"{CORNER_PREFIX}{corner}.material"] = (f"{name}材質", "")
+        if item.scattering is not None:
+            into[f"{CORNER_PREFIX}{corner}.scattering"] = scattering_words(item.scattering)
+            labels[f"{CORNER_PREFIX}{corner}.scattering"] = (f"{name}散射", "")

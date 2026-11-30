@@ -18,6 +18,7 @@ from aosr.config.precision_contracts import default_precision_contracts_path, fu
 from aosr.geometry.furniture import FaceDirection, Vec3
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import SurfaceMaterial
+from aosr.physics.report_plan import RoomPlan
 from aosr.physics.report_surfaces import ZonesByWall
 from aosr.physics.wall_reflections import lane_reflection_sources
 from aosr.physics.furniture_paths import FurniturePath, direct_path_blockers, filter_room_paths, single_bounce_furniture_paths
@@ -244,13 +245,25 @@ def build_path_table(
     )
 
 
-def build_path_table_section(report: object, inputs: SolverInputs, *, contact_rel: float | None = None) -> PathTableSection:
-    """只在呼叫端要求時，從同一組求解輸入重建逐路徑資料。"""
+def build_path_table_section(report: object, inputs: SolverInputs, *, contact_rel: float | None = None,
+                             plan: RoomPlan | None = None) -> PathTableSection:
+    """只在呼叫端要求時，從同一組求解輸入重建逐路徑資料；非長方形房間（``plan``，#1403）走房間殼的路徑表。"""
     lane = report.geometric_lane  # type: ignore[attr-defined]  # expires=2027-03-08 reason=output_from_report 已驗過 ThreeLaneReport
+    from aosr.physics.report_io import PathTableSection
+
     if inputs.furniture and contact_rel is None:
         contact_rel = furniture_contact_rel(default_precision_contracts_path())
     furniture = furniture_lane_inputs(inputs.furniture, (inputs.room.Lx, inputs.room.Ly, inputs.room.Lz),
         lane.frequencies_hz, inputs.density_kg_m3 * inputs.sound_speed_m_s, contact_rel=contact_rel)
+    if plan is not None:
+        from aosr.physics.plan_report_paths import plan_path_table
+
+        return PathTableSection.model_validate(asdict(plan_path_table(
+            plan=plan, room_m=inputs.room, source=inputs.source, receiver=inputs.receiver,
+            sound_speed_m_s=inputs.sound_speed_m_s, density_kg_m3=inputs.density_kg_m3,
+            materials_by_wall=inputs.materials_by_wall, frequencies_hz=lane.frequencies_hz,
+            scattering_coefficient=lane.scattering, reflection_order_k=inputs.reflection_order_k,
+            source_model=inputs.source_model, furniture=furniture)))
     built = build_path_table(
         room=inputs.room,
         source=inputs.source,
@@ -265,6 +278,4 @@ def build_path_table_section(report: object, inputs: SolverInputs, *, contact_re
         source_model=inputs.source_model,
         furniture=furniture,
     )
-    from aosr.physics.report_io import PathTableSection
-
     return PathTableSection.model_validate(asdict(built))

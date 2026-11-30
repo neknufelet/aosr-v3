@@ -118,6 +118,8 @@ _WITHOUT_BOUNDS: dict[str, str] = {
     "receiver_m": "同上",
     "furniture": "可省略的家具陣列（#559）；每件的形狀與界限（寬深高為正、角度只收四個直角、種類與材質是封閉集合）"
                  "住在 $defs 的 AbsoluteFurniture，頂層陣列本身沒有數字界限",
+    "plan": "可省略的平面（#1403）；前牆是封閉集合、每格內推與切角量 ≥ 0 住在 $defs 的 RoomPlan、PlanSide、PlanCorner，"
+            "「每面牆至少多長」要看外框才算得出來，格式檔說不出來",
 }
 
 

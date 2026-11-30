@@ -13,7 +13,8 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, generate_shoebox_mesh
 from aosr.physics.fem_shell import assemble_shell_operators, solve_shell_responses_many
 from aosr.physics.fem_helmholtz import (
-    FrequencyWallImpedances, FrequencyZoneImpedances, assemble_p2_operators, point_source_load, solve_frequency_responses_many,
+    FrequencyWallImpedances, FrequencyZoneImpedances, Impedance, assemble_p2_operators, point_source_load,
+    solve_frequency_responses_many,
 )
 
 Candidates = Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]]
@@ -64,11 +65,13 @@ def solve_plan_fem_energies_many(
     *, plan: PlanWalls, frame: PlanFrame, limits: PlanLimits, candidates: Candidates,
     wall_impedances: FrequencyWallImpedances, frequencies_hz: Sequence[float], density_kg_m3: float,
     sound_speed_m_s: float, frequency_indices: Sequence[int] | None = None,
+    layer_impedances: Mapping[str, Impedance | None | Sequence[Impedance | None]] | None = None,
 ) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
     """非長方形房間（票 #1403）：平面描出的直立牆房間殼切一次網格，各候選只讀自己的座位。
 
     網格的頻率上限、每波長格數與亂數種子跟長方體那一路同一組常數；每面平面牆的阻抗照
-    :meth:`PlanFrame.box_wall` 取外框那一面的值（第一階段六面同一個阻抗，所以怎麼對都一樣）。
+    :meth:`PlanFrame.box_wall` 取外框那一面的值（第一階段六面同一個阻抗，所以怎麼對都一樣），
+    ``layer_impedances`` 給了的圖層（斜牆自己的材料，第四刀 a2）用它的。
     能量照長方體那一路逐個純量 ``float(abs(value) ** 2)``。
     """
     if not candidates or any(not sources or not receivers for sources, receivers in candidates.values()):
@@ -80,7 +83,12 @@ def solve_plan_fem_energies_many(
         elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH, sound_speed_m_s=sound_speed_m_s,
         random_seed=FEM_MESH_RANDOM_SEED)
     operators = assemble_shell_operators(mesh)
-    layers = {name: wall_impedances[Wall.from_name(frame.box_wall(name))] for name in mesh.layer_names}
+    own = layer_impedances or {}
+    unknown = sorted(set(own) - set(mesh.layer_names))
+    if unknown:
+        raise ValueError(f"layer_impedances 有網格裡沒有的圖層：{unknown}")
+    layers = {name: own[name] if name in own else wall_impedances[Wall.from_name(frame.box_wall(name))]
+              for name in mesh.layer_names}
     # 全部候選的聲源一起解：每頻只分解一次；不同候選的座位彼此不配對，取值時只挑自己的。
     pressures = solve_shell_responses_many(
         operators, layer_impedances=layers,

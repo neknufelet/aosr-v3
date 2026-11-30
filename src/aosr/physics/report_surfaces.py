@@ -322,10 +322,11 @@ def exclusive_wall_schema(schema: JsonDict) -> None:
 
 
 def report_materials_code(materials_by_wall: Mapping[Wall, SurfaceMaterial],
-                          surface_zones_by_wall: ZonesByWall | None = None) -> str:
-    """查表與未查表的報表標籤使用同一個材料分類。"""
+                          surface_zones_by_wall: ZonesByWall | None = None,
+                          extra_materials: tuple[SurfaceMaterial, ...] = ()) -> str:
+    """查表與未查表的報表標籤使用同一個材料分類；``extra_materials`` 是牆以外也要算進來的（非長方形房間的斜牆）。"""
     materials = (tuple(z.material for cells in surface_zones_by_wall.values() for z in cells)
-                 if surface_zones_by_wall else tuple(materials_by_wall.values()))
+                 if surface_zones_by_wall else tuple(materials_by_wall.values())) + extra_materials
     # 貼在原牆上的構造（#990）照它的原牆分類：原牆是實測表就算實測表那一類，其餘算整面構造。
     if any(isinstance(material, MeasuredImpedance) or isinstance(material, MountedOnWall) and isinstance(material.wall, MeasuredImpedance)
            for material in materials):

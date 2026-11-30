@@ -78,5 +78,21 @@ def test_second_wall_pair_names_cannot_be_reversed() -> None:
     changed = pair.model_copy(update={"walls": (pair.walls[1], pair.walls[0])})
     payload = payload.model_copy(update={"wall_pairs": (
         payload.wall_pairs[0], changed, *payload.wall_pairs[2:])})
-    with pytest.raises(ValidationError, match="必須保留三對平行牆"):
+    with pytest.raises(ValidationError, match="平行牆對只收 x0/xL、y0/yL、地板天花這三對"):
         _revalidate(payload)
+
+
+def test_floor_ceiling_pair_cannot_be_dropped() -> None:
+    """非長方形房間可以少掉不平行的側牆那一對（#1403），地板天花那一對一定要在。"""
+    payload = _real_payload()
+    kept = tuple(pair for pair in payload.wall_pairs if pair.walls != ("floor", "ceiling"))
+    with pytest.raises(ValidationError, match="地板天花一定要在"):
+        _revalidate(payload.model_copy(update={"wall_pairs": kept}))
+
+
+def test_only_one_side_pair_may_be_dropped() -> None:
+    """前後牆一定平行（#1403 審查）：x、y 兩對一起不見就紅，只剩地板天花不算一份篩檢。"""
+    payload = _real_payload()
+    kept = tuple(pair for pair in payload.wall_pairs if pair.walls == ("floor", "ceiling"))
+    with pytest.raises(ValidationError, match="頂多少一對"):
+        _revalidate(payload.model_copy(update={"wall_pairs": kept}))

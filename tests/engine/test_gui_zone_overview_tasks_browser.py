@@ -101,9 +101,11 @@ def _settled(page: Page) -> None:
 
 
 def _apply(page: Page) -> None:
+    """按套用。套用前的檢查、寫材料都要等伺服器回話，按下去那一刻頁面就鎖上（忙碌旗）：先等這一套做完、頁面靜下來，
+    再看小框收起了沒——不拿 expect 的 5 秒去賭伺服器多快（慢機器上會超過，#1436）。"""
     page.locator("#zone-panel-apply").click()
-    expect(page.locator("#zone-panel")).to_have_count(0)
     _settled(page)
+    expect(page.locator("#zone-panel")).to_have_count(0)
 
 
 def _send_to_search(page: Page) -> None:

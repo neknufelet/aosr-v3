@@ -2896,6 +2896,9 @@ window.zoneOverviewResized = (wall, zone, next) => {
     prior.zone = {...zone, ...next};
 };
 window.renderZoneOverview = renderZoneOverview;
+// 候選清單那一次判決（candidatePreview）回來了沒：沒在問、回來了、或問壞了都算。這支程式包在函式裡，外面讀不到那個變數；
+// 考卷點列上的東西、量尺寸之前靠這一支等重畫做完（#1436：讀不到時「等判決」永遠當成已經回來）。
+window.zoneCandidatesSettled = () => candidatePreview === null || candidatePreview.rows !== undefined || candidatePreview.problem !== undefined;
 window.openZoneOverview = id => {
   // 還沒開任何方案（空畫面）：沒有房間可以貼，頂列點 03 也停在「從一份範本開始」，不露開機範本的房間。
   if (document.body.dataset.inputStart === "empty") return;
