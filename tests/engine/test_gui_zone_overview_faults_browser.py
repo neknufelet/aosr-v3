@@ -854,6 +854,12 @@ def test_a_line_says_changes_are_not_in_the_file_yet_until_they_are_saved(tmp_pa
     context.close()
 
 
+def _close_box_then_back(page: Page) -> None:
+    """另存框從頁底往上開（#1342 照稿起存檔那一排在頁底）：看完那一句先收起來，再回「這間房貼什麼」。"""
+    page.keyboard.press("Escape")
+    in_step(page, "#zone-page-open").click()
+
+
 def test_the_not_saved_line_stays_when_a_save_did_not_really_store_everything(tmp_path: Path, browser: Browser) -> None:
     """「改的還沒存進檔案」那一句只在真的都存成之後才拿掉：
     ① 輸入頁按「儲存」，方案存了、每一區的做法被伺服器拒收（500）：訊息列講做法沒存成，再進新頁那一句還在；
@@ -900,7 +906,7 @@ def test_the_not_saved_line_stays_when_a_save_did_not_really_store_everything(tm
         expect(page.locator("#save-as-note")).to_contain_text("已經有叫")
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
         assert len(refused) == 1
-        in_step(page, "#zone-page-open").click()
+        _close_box_then_back(page)
         expect(page.locator("#zone-map")).to_be_visible()
         expect(line).to_be_visible()
         # 放行，正常存一次：那一句不見。

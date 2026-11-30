@@ -88,10 +88,10 @@ def test_home_first_screen_goes_straight_to_the_zone_page_of_the_latest_scheme(
         _first_screen(page)
         _opened(page, latest)
         expect(page.locator("#home-materials")).to_have_count(0)
-        link = page.locator("#nav-zones")
-        expect(link).to_have_text("這間房貼什麼")
+        link = page.locator('.app-steps a[href="/?step=03"]')  # 頂列「03 貼什麼」（#1342 起頁內那一排拿掉）
+        expect(link).to_contain_text("貼什麼")
         assert "第三階段" not in link.inner_text() and "/gradient" not in (link.get_attribute("href") or "")
-        assert _inside(page, "#nav-zones")
+        assert _inside(page, '.app-steps a[href="/?step=03"]')
         link.click()  # 第一下，也是唯一的一下
         _on_zone_page(page, latest, room)
         assert page.evaluate("window.scrollY") == 0
@@ -115,9 +115,10 @@ def test_after_opening_a_scheme_the_way_in_is_on_the_first_screen(tmp_path: Path
         # 碰那顆入口之前量：Playwright 的 click 會自己捲，量在後面就量不出「不用捲」。
         # #1265 單元 3 拿掉方案那一列那顆（派工單細節裁決 5）；第一屏上進那一頁的是頂上導覽列的「這間房貼什麼」
         # （第 2 段右欄那顆在第一屏外，見回報量值）。
-        assert _inside(page, "#nav-zones")
-        expect(page.locator("#nav-zones")).to_have_text("這間房貼什麼")
-        page.locator("#nav-zones").click()
+        top03 = page.locator('.app-steps a[href="/?step=03"]')  # 頂列「03 貼什麼」（#1342 起頁內那一排拿掉）
+        assert _inside(page, '.app-steps a[href="/?step=03"]')
+        expect(top03).to_contain_text("貼什麼")
+        top03.click()
         _on_zone_page(page, SAMPLE, SAMPLE_ROOM)
         _assert_quiet(watched)
 

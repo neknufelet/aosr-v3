@@ -35,6 +35,22 @@ function showView(name) {
     drawing.classList.toggle("shown", drawing.dataset.view === name);
   byId("plan-frame").dataset.view = name;
   if (name === "room-3d") window.drawRoom3d();
+  try { localStorage.setItem(VIEW_KEY, name); } catch { /* 瀏覽器不給存：這一次照樣切 */ }
+}
+// 看哪一張圖記在這台瀏覽器；沒記過是 3D（設計稿 v45）。
+const VIEW_KEY = "aosr-plan-view";
+function rememberedView() {
+  try {
+    const name = localStorage.getItem(VIEW_KEY);
+    return document.querySelector(`#plan-views [data-view="${name}"]`) ? name : "room-3d";
+  } catch { return "room-3d"; }
+}
+// 頂列右邊那一行：長 × 寬 × 高，跟設計稿一樣只寫數字。
+function topRoomSize() {
+  const room = scheme?.scene?.room_m;
+  const sizes = room ? [room.Lx, room.Ly, room.Lz] : [];
+  byId("top-room-size").textContent = sizes.every(Number.isFinite) && sizes.length
+    ? `${sizes.map(value => +value.toFixed(2)).join(" × ")} m` : "";
 }
 
 // 房間、喇叭、主位、家具四行與姿勢：伺服器那一份（每次預覽回來都重畫）。
@@ -47,6 +63,7 @@ function renderRoomFacts() {
   for (const name of Object.keys(inputDefaults?.shortcuts || {}))
     byId(`shortcut-${name}`).setAttribute("aria-pressed", String(facts.posture === name));
   // 喇叭那一行的小字只寫短句；長提示（怎麼改、圖怎麼畫）在「改喇叭與擺法」打開的那一塊裡。名字跟那句同一份名稱表。
+  topRoomSize();
   window.drawRoom3d();  // 3D 圖跟著表單現在那一份重畫（藏著的時候量不到寬度就不畫，切過去時再畫）
   window.renderRoomRange?.();  // 房型範圍那一排（room_range.js）跟著方案那三格
   const setup = scheme?.speaker_setup, names = setup ? speakerSetupNames(setup) : null;
@@ -109,6 +126,8 @@ window.addEventListener("DOMContentLoaded", () => {
   for (const id of Object.keys(EDITORS)) byId(id).addEventListener("click", event => toggleEditor(event.currentTarget));
   for (const button of document.querySelectorAll("#plan-views [data-view]"))
     button.addEventListener("click", () => showView(button.dataset.view));
+  const view = rememberedView();
+  if (view !== "room-3d") showView(view);
   // 方案清單晚到時焦點正在改造前那一塊裡（renderRoomEditors 那次沒換選單）：焦點離開那一塊就補畫一次（審查設計洞 3）。
   // 等焦點真的落到別處再畫（focusout 當下焦點還沒換過去）。
   byId("original-editor").addEventListener("focusout", event => {

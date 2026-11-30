@@ -53,15 +53,20 @@ function build(box) {
     const input = document.createElement("input");
     input.id = `room-max-${key}`; input.type = "number"; input.step = "any";
     input.setAttribute("aria-label", `${word} ${key} 最多（公尺；跟上面一樣＝固定）`);
-    box.append(input);
+    // 一列「長 [方案] ～ [最多] m」（home.css 照輸入代號排到同一列）。
+    const cell = document.createElement("span");
+    cell.className = "room-max"; cell.dataset.key = key;
+    cell.append(input, "m");
+    box.append(cell);
   }
   const area = document.createElement("label");
   area.className = "room-area";
   area.append("地板最少");
   const input = document.createElement("input");
   input.id = "room-min-area"; input.type = "number"; input.step = "any"; input.min = "0";
+  input.placeholder = "不限";  // 選填：空著就是不限地板面積
   input.setAttribute("aria-label", "地板最少（平方公尺）");
-  area.append(input, "平方公尺");
+  area.append(input, "m²");
   const state = document.createElement("p");
   state.id = "room-range-state"; state.className = "room-range-state"; state.setAttribute("aria-live", "polite");
   box.append(area, state);

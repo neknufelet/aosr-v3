@@ -26,7 +26,7 @@ window.addEventListener("DOMContentLoaded", refreshHome);
 // 輸入頁兩條操作列。存檔與計算仍走 app.js 共用的鎖；狀態用同一份表單的改動記號。
 let schemeNames = [], savedTimes = {}, schemeSummaries = new Map(), finishedNames = new Set();
 let activeRuns = [], followedState = null, dirtyField = "", allSchemes = false;
-const copyFirst = "改了以後先按右上「另存新名字」存成新的一份，才能再算";
+const copyFirst = "改了以後先按頁底「另存新名字」存成新的一份，才能再算";
 
 function menuItems() {
   return [...$("scheme-menu").querySelectorAll('[role="menuitem"]')].filter(node => node.offsetHeight);
@@ -111,7 +111,6 @@ async function canLeaveForm() {
   return dialog.returnValue === "discard";
 }
 function bindBars() {
-  $("nav-zones").onclick = event => { event.preventDefault(); window.openZoneOverview(); };
   const guardLeave = event => {
     const link = event.target.closest("a");
     if (!link || link.hash || !formHasEdits() || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -119,7 +118,7 @@ function bindBars() {
     action(async () => { if (await canLeaveForm()) location.assign(link.href); });
   };
   // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問。
-  for (const nav of document.querySelectorAll(".input-nav, .app-top, #step-next, #room-upload")) nav.addEventListener("click", guardLeave);
+  for (const nav of document.querySelectorAll(".app-top, #to-step-02, #room-upload")) nav.addEventListener("click", guardLeave);
   $("scheme-menu-button").onclick = toggleMenu;
   $("scheme-menu-button").disabled = false;
   $("scheme-menu-button").onkeydown = event => {
@@ -289,7 +288,7 @@ function renderInputBars() {
   const dirty = formHasEdits(), state = $("save-state");
   state.dataset.kind = dirty ? "dirty" : locked ? "locked" : openedId ? "saved" : "template";
   state.textContent = dirty ? "有改動還沒存" + (dirtyField ? "：" + dirtyField : "") +
-    (locked ? "。請另存新名字" : "。按右邊「儲存」") : running ? "正在算，這一份已鎖住" :
+    (locked ? "。請另存新名字" : "。按左邊「儲存」") : running ? "正在算，這一份已鎖住" :
     locked ? "算過了，內容鎖住留著比較" : openedId ? "都存好了（還沒算過）" : $("scheme-archive-notice").hidden ? "範本還沒存" : "這份方案已封存";
   $("save").hidden = Boolean(locked);
   $("lock-bar").hidden = !locked;

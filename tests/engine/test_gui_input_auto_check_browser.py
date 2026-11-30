@@ -117,10 +117,10 @@ def test_the_check_button_is_gone_and_the_message_line_sits_in_the_top_bar_behin
         _opened(page)
         expect(page.locator("#check")).to_have_count(0)
         expect(page.locator("main section h2", has_text=re.compile("^檢查$"))).to_have_count(0)
-        expect(page.locator("#input-bars #messages")).to_have_count(1)
+        expect(page.locator("#doc-bar #messages")).to_have_count(1)  # 訊息列在存檔那一排上面（#1342 照稿）
         # 頂條那一句緊接在存檔狀態膠囊後面（同一排）。
         assert page.evaluate("document.getElementById('save-state').nextElementSibling.id") == "check-state"
-        check = page.locator("#input-bars .bar-row #check-state")
+        check = page.locator("#doc-bar #check-state")
         expect(check).to_be_visible()
         expect(check).to_have_text("檢查通過")
         expect(check).to_have_attribute("data-kind", "ok")

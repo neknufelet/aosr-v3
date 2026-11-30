@@ -121,11 +121,12 @@ def test_the_home_note_points_at_buttons_that_are_really_on_the_bar(tmp_path: Pa
         assert "換一個方案" in NO_SCHEME_MATERIALS_NOTE and "這間房貼什麼" in NO_SCHEME_MATERIALS_NOTE
         expect(page.locator("#scheme-menu-button")).to_contain_text("換一個方案")
         expect(page.locator("#scheme-menu-button")).to_be_visible()
-        nav = page.locator("#input-bars nav #nav-zones")
-        expect(nav).to_have_text("這間房貼什麼")
+        # 那一句講的「這間房貼什麼」是 03 的第一層：頂列「03 貼什麼」那一格（#1342 起頁內那一排連結拿掉）。
+        nav = page.locator('.app-steps a[href="/?step=03"]')
+        expect(nav).to_contain_text("貼什麼")
         expect(nav).to_be_visible()
         shots = Path(os.environ.get("AOSR_SHOTS") or tmp_path)
-        page.locator("#input-bars").screenshot(path=str(shots / "u3b-home-note.png"))
+        page.locator(".app-top").screenshot(path=str(shots / "u3b-home-note.png"))
         nav.click()
         expect(page.locator("#zone-page")).to_be_visible()
         _assert_quiet(watched)

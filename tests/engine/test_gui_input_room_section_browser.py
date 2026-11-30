@@ -228,8 +228,8 @@ def test_card_lines_follow_the_coordinates_and_the_posture(tmp_path: Path, brows
         expect(in_step(page, "#fact-speakers-kind")).to_have_text("沒設喇叭類型與擺法")
         expect(in_step(page, "#fact-primary-text")).to_have_text("離前牆 3 公尺，在兩支喇叭的中線上，耳朵高 1.2 公尺")
         expect(in_step(page, "#fact-furniture-text")).to_have_text("沒有家具")
-        # #1265 說明字瘦身：摺疊標題只寫「座標數字」，裡面有哪些點打開就看得到。
-        expect(in_step(page, "#coordinates-summary")).to_have_text("座標數字")
+        # #1265 說明字瘦身：摺疊標題只寫「座標輸入」，裡面有哪些點打開就看得到。
+        expect(in_step(page, "#coordinates-summary")).to_have_text("座標輸入")
         open_fold(page, "coordinates-fold")
         for side in ("left", "right"):
             in_step(page, f"#speaker-{side}-x").fill("0.75")
@@ -353,7 +353,7 @@ def test_an_old_room_depth_limit_becomes_each_zones_own_and_the_card_has_no_dept
 
 
 def test_a_height_warning_from_the_mount_opens_the_coordinates_fold(tmp_path: Path, browser: Browser) -> None:
-    """擺法在「改喇叭與擺法」改；推出的高度跟 z 不同時，提醒寫在「座標數字」裡那一支的 z 旁邊：摺疊收著就自己打開。"""
+    """擺法在「改喇叭與擺法」改；推出的高度跟 z 不同時，提醒寫在「座標輸入」裡那一支的 z 旁邊：摺疊收著就自己打開。"""
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
@@ -633,7 +633,7 @@ def test_a_late_scheme_list_reaches_the_original_choice_once_focus_leaves(tmp_pa
         page.wait_for_function("name => schemeNames.includes(name)", arg=BEFORE)
         expect(select).to_be_focused()
         expect(select.locator(f'option[value="{BEFORE}"]')).to_have_count(0)  # 焦點還在：先不換
-        in_step(page, "#fact-room-text").click()
+        in_step(page, "#fact-speakers-text").click()
         expect(in_step(page, f'#original-scheme option[value="{BEFORE}"]')).to_have_count(1)
         _assert_quiet(watched)
 

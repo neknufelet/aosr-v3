@@ -93,7 +93,8 @@ function drawRoom3d() {
     return x * Math.sin(yaw) * Math.cos(pitch) + y * Math.cos(yaw) * Math.cos(pitch) - (point[2] - Lz / 2) * Math.sin(pitch); };
   let near = 0;
   for (let i = 1; i < 8; i++) if (depth(v(i)) < depth(v(near))) near = i;
-  stroke(box.filter(([a, b]) => a !== near && b !== near).map(([a, b]) => [v(a), v(b)]), soft);
+  // 房間的邊用淡灰細線（設計稿 v45），喇叭、椅子用亮線，房間不搶戲。
+  stroke(box.filter(([a, b]) => a !== near && b !== near).map(([a, b]) => [v(a), v(b)]), "#8a8e95");
   stroke(box.filter(([a, b]) => a === near || b === near).map(([a, b]) => [v(a), v(b)]), faint, 1, [4, 3]);
   // 牆名寫在每一面的中間，被擋在後面的那兩面才寫（看得到裡面的那幾面）。
   g.font = "12px " + css("--sans", "sans-serif"); g.fillStyle = soft; g.textAlign = "center";
@@ -118,9 +119,14 @@ function drawRoom3d() {
   const middle = placed.map(([, speaker]) => speaker);
   const from = middle.length ? [middle.reduce((s, p) => s + p.x, 0) / middle.length, middle.reduce((s, p) => s + p.y, 0) / middle.length] : [0, Ly / 2];
   stroke(chairLines(seat, from), ink, 1.2);
-  const [ex, ey] = at(seat);
-  g.beginPath(); g.setLineDash([]); g.strokeStyle = ink; g.arc(ex, ey, 4, 0, 2 * Math.PI); g.stroke();
-  g.fillStyle = ink; g.textAlign = "left"; g.fillText("主位", ex + 8, ey - 6);
+  // 主位畫成一顆頭：圓、兩邊耳朵、底下一道肩膀（老闆 11-30：不要靶心）。耳朵就是程式量聲音的那一點的高度。
+  const facing = heading(from, seat), side = [-facing[1], facing[0]];
+  const off = (s, dz) => [seat[0] + side[0] * s, seat[1] + side[1] * s, seat[2] + dz];
+  stroke([[off(-0.21, -0.24), off(0.21, -0.24)], [off(0, -0.24), off(0, -0.11)]], ink, 1.2);
+  const [ex, ey] = at(seat), [rx, ry] = at(off(0.09, 0)), radius = Math.max(4, Math.hypot(rx - ex, ry - ey));
+  g.beginPath(); g.setLineDash([]); g.strokeStyle = ink; g.lineWidth = 1.2; g.arc(ex, ey, radius, 0, 2 * Math.PI); g.stroke();
+  for (const s of [-0.1, 0.1]) { const [x, y] = at(off(s, 0)); g.beginPath(); g.arc(x, y, 2, 0, 2 * Math.PI); g.fillStyle = ink; g.fill(); }
+  g.fillStyle = ink; g.textAlign = "left"; g.fillText("主位", ex + radius + 6, ey - radius);
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -141,6 +147,8 @@ window.addEventListener("DOMContentLoaded", () => {
   canvas.addEventListener("pointerup", stop);
   canvas.addEventListener("pointercancel", stop);
   window.addEventListener("resize", drawRoom3d);
+  // 開頁時畫布還藏著（量不到寬度就不畫）：等它真的有大小再畫一次（01 開頁先看 3D）。
+  new ResizeObserver(() => drawRoom3d()).observe(canvas);
 });
 window.drawRoom3d = drawRoom3d;
 })();

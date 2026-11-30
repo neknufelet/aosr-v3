@@ -64,9 +64,12 @@ def test_calculate_with_a_plan_problem_sends_nothing_and_stops_at_the_problem(tm
 
 # 那一塊整個在頂條底下、頁底那條上面（兩條都黏在視窗上）。
 # 01 房間那一步頁底那條藏著（#1342）：算到視窗底。
-PLACES = """selector => { const footer = document.getElementById("input-footer");
-  return [document.querySelector(selector).getBoundingClientRect(), document.getElementById("input-bars").getBoundingClientRect(),
-    footer.getClientRects().length ? footer.getBoundingClientRect() : {top: innerHeight, bottom: innerHeight}]
+PLACES = """selector => {
+  const footer = document.getElementById(document.body.dataset.step === "01" ? "step-next" : "input-footer");
+  const said = document.getElementById("messages");
+  const tops = [innerHeight, ...[footer, said].filter(node => node.getClientRects().length).map(node => node.getBoundingClientRect().top)];
+  return [document.querySelector(selector).getBoundingClientRect(), document.querySelector(".app-top").getBoundingClientRect(),
+    {top: Math.min(...tops), bottom: innerHeight}]
   .map(box => [Math.round(box.top), Math.round(box.bottom)]); }"""
 
 
@@ -77,8 +80,8 @@ def _clear_of_bars(page: Page, selector: str) -> None:
 
 def test_a_jump_from_the_top_bar_lands_below_the_top_bar_even_when_the_message_line_makes_it_taller(
         tmp_path: Path, browser: Browser) -> None:
-    """兩種問題都有、訊息列在頂條折成好幾行（頂條變高）：點「平面圖幾條問題」，第 1 段標題整個露在頂條下面；
-    點「幾條超過限制」，標紅的那一塊整個露在頂條與頁底那條中間。"""
+    """兩種問題都有、訊息列折成好幾行（#1342 起訊息列貼在頁底那一列正上方，好幾行就蓋得更高）：點「平面圖幾條問題」，第 1 段標題整個露在頂列下面；
+    點「幾條超過限制」，標紅的那一塊整個露在頂列與頁底那條中間。"""
     _room(tmp_path, deep_ceiling=True)
     # 900 寬：頂條那一排折行、訊息列那一句折成好幾行，頂條高過第 1 段原本固定的捲動邊距（9rem）。
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=900) as watched:
@@ -89,7 +92,7 @@ def test_a_jump_from_the_top_bar_lands_below_the_top_bar_even_when_the_message_l
         _commit(page, "#speaker-left-x", "20")
         expect(page.locator("#check-state button")).to_have_count(2)
         expect(page.locator("#messages")).to_be_visible()
-        assert cast(float, page.evaluate("document.getElementById('input-bars').getBoundingClientRect().height")) > 160
+        assert cast(float, page.evaluate("document.getElementById('messages').getBoundingClientRect().height")) > 30
         _bottom(page)
         page.locator("#check-plan").click()
         _clear_of_bars(page, "#scheme-section h2")

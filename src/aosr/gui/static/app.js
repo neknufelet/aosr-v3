@@ -363,7 +363,7 @@ function renderInputPreview() {
     const row = document.createElement("li"); row.textContent = item.text; list.append(row);
   }
   for (const name of Object.keys(scheme.speakers)) $( `height-${name}`).textContent = data.height_problems[name] || "";
-  // 喇叭高度跟擺法推出值不同的提醒寫在「座標數字」摺疊裡那一支的 z 旁邊（#1265）：擺法是在「改喇叭與擺法」改的，
+  // 喇叭高度跟擺法推出值不同的提醒寫在「座標輸入」摺疊裡那一支的 z 旁邊（#1265）：擺法是在「改喇叭與擺法」改的，
   // 摺疊收著就看不到；有提醒就自己打開，不讓它藏著。
   if (Object.keys(scheme.speakers).some(name => data.height_problems[name])) $("coordinates-fold").open = true;
   $("stand-height-hint").textContent = data.stand_hint;
@@ -1435,7 +1435,7 @@ async function bootInputPage() {
   await loadZoneLibrary();
   fixedWallDefaults = structuredClone(example.scheme.scene.impedance_pa_s_per_m_by_wall);
   startupWallDefaults = structuredClone(fixedWallDefaults);
-  // 名稱表載不到也照樣畫表單（列名退回代號）；說明寫在第 1 段右卡自己的一行（座標數字摺疊的上面），
+  // 名稱表載不到也照樣畫表單（列名退回代號）；說明寫在第 1 段右卡自己的一行（座標輸入摺疊的上面），
   // 不寫訊息列（訊息列等一下就被「檢查通過」蓋掉，畫面上只剩代號配綠字）。
   // 那一行只講白話；為什麼載不到（伺服器的話、瀏覽器的英文原文）收在底下摺起來的技術細節。
   try { labels = await api("/api/labels"); } catch (error) {

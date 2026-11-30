@@ -31,7 +31,7 @@ from tests.engine.test_scheme_pipeline import shared_control_result
 from tests.engine._modal_cases import runner as modal_test_runner
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from tests.engine._input_step import in_step
-from tests.engine._result_more import RESULT_MORE_OPEN
+from tests.engine._result_more import PLAN_VIEW_PLAN, RESULT_MORE_OPEN
 
 RUN_ID = "c" * 32
 # 畫布上「有顏色」的點：紅綠藍三色最大減最小超過 60。軸線、格線、字是灰黑色，差值接近 0；
@@ -126,6 +126,7 @@ def _open(browser: Browser, url: str, device_scale_factor: float = 1,
     page = browser.new_page(viewport={"width": viewport_width, "height": 1100},
                             device_scale_factor=device_scale_factor, timezone_id=timezone_id)
     page.add_init_script(RESULT_MORE_OPEN)  # 結果頁明細先記成打開（_result_more.py）
+    page.add_init_script(PLAN_VIEW_PLAN)  # 01 先看平面圖（同一份）
     if fake_clock:
         page.clock.install()
     page.add_init_script(FLAT_ZONE_VIEW)  # 分區頁先記成攤平（_zone_view.py）

@@ -120,3 +120,27 @@ def test_03_for_a_missing_scheme_stays_where_the_switch_is_said(tmp_path: Path, 
         expect(page.locator("#open-note")).to_contain_text("absent")
         expect(page.locator("#zone-map")).to_be_hidden()
         assert watched.page_errors == []
+
+
+def test_01_opens_on_the_3d_room_and_remembers_the_view(tmp_path: Path, browser: Browser) -> None:
+    """#1342 照稿：01 開頁先看 3D（畫布真的畫了），頂列右邊寫方案名字與長 × 寬 × 高；切到平面圖，重新整理還是平面圖。
+    （不經 _open：那一支替舊考卷先記成平面圖。）"""
+    with _serve(tmp_path) as base:
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        try:
+            open_example_scheme(page, base, tmp_path)
+            expect(page.locator("#view-room-3d")).to_have_attribute("aria-pressed", "true")
+            expect(page.locator("#room-3d")).to_be_visible()
+            page.wait_for_function("document.getElementById('room-3d').width > 300")
+            room = page.evaluate("scheme.scene.room_m")
+            expect(page.locator(".app-top #save-id")).to_have_value(EXAMPLE)
+            expect(page.locator(".app-top #top-room-size")).to_have_text(
+                " × ".join(f"{room[key]:g}" for key in ("Lx", "Ly", "Lz")) + " m")
+            expect(page.locator(".input-nav")).to_have_count(0)
+            page.locator("#view-plan-xy").click()
+            page.reload()
+            page.wait_for_function("document.body.dataset.inputReady === 'true'")
+            expect(page.locator("#view-plan-xy")).to_have_attribute("aria-pressed", "true")
+            expect(page.locator("#plan-xy")).to_be_visible()
+        finally:
+            page.close()
