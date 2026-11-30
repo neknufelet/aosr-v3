@@ -21,7 +21,7 @@ def _designer(folder: Path, browser: Browser, width: int = 1440) -> Iterator[tup
     with real_server(folder) as base, _open(browser, f"{base}/materials", viewport_width=width) as watched:
         page = watched.page
         page.locator("#tab-optimizable").click()
-        new = page.get_by_role("button", name="新增構造", exact=True)
+        new = page.get_by_role("button", name="＋ 自己做一個", exact=True)
         expect(new).to_be_visible()
         new.click()
         expect(page.get_by_label("名稱", exact=True)).to_be_editable()
@@ -67,7 +67,7 @@ def test_build_move_remove_save_and_reopen(tmp_path: Path, browser: Browser) -> 
         values = [_fields(page, i) for i in range(2)]
         page.locator('input[name="thickness_m"]').fill("63.7")
         values[1] = _fields(page, 1)
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         row = _list_row(page, base, "optimizable", name)
         row.get_by_role("link", name=name, exact=True).click()
         expect(page.get_by_text("改這一筆，已經貼在分區上的不會跟著變")).to_be_visible()
@@ -135,18 +135,18 @@ def test_product_copy_is_a_separate_editable_construction(tmp_path: Path, browse
         page.get_by_label("名稱", exact=True).fill(name)
         _add(page, "fabric")
         page.get_by_label("這是買來的或照抄的，不拆").check()
-        _save(page, "成品")
+        _save(page, "指定材料")
         row = _list_row(page, base, "fixed", name)
-        row.get_by_role("button", name="打開").click()
+        row.locator(".open").click()
         expect(page.get_by_label("名稱", exact=True)).to_be_disabled()
         expect(page.get_by_role("button", name="儲存")).to_be_hidden()
         entries = f"{base}/api/materials"
         original, = [r["entry"] for r in page.request.get(entries).json()["materials"] if r["entry"]["label"] == name]
-        page.get_by_role("button", name="複製到設計器").click()
+        page.get_by_role("button", name="複製去改").click()
         expect(page.get_by_label("名稱", exact=True)).to_have_value(name + "（複本）")
         expect(page.get_by_label("這是買來的或照抄的，不拆")).not_to_be_checked()
         _add(page, "air")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         saved = {r["entry"]["label"]: r["entry"] for r in page.request.get(entries).json()["materials"]}
         assert original["product"] and saved[name] == original
         copy = saved[name + "（複本）"]
@@ -160,7 +160,7 @@ def test_saved_rigid_construction_is_selectable_in_zone(tmp_path: Path, browser:
         name = "自編剛背牆材"
         page.get_by_label("名稱", exact=True).fill(name)
         _add(page, "porous")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         page.goto(base)
         _open_overview(page)
         _click_zone(page, "yL/z3")
@@ -186,7 +186,7 @@ def test_phone_stack_fields_figure_and_save_fit(tmp_path: Path, browser: Browser
         expect(page.locator("#curve canvas")).to_be_visible(timeout=30000)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert page.locator("section").evaluate_all("nodes => nodes.every(n => n.scrollWidth <= n.clientWidth)")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
 
 
 class SavedMaterial(TypedDict):
@@ -215,8 +215,8 @@ def _legacy_copy(page: Page, base: str) -> SavedMaterial:
                       {"kind": "air", "thickness_m": .023}]}}
     assert page.request.put(f"{base}/api/materials/loom_panel", data=old).ok
     row = _list_row(page, base, "fixed", "織房試板")
-    row.get_by_role("button", name="打開").click()
-    page.get_by_role("button", name="複製到設計器").click()
+    row.locator(".open").click()
+    page.get_by_role("button", name="複製去改").click()
     expect(page.locator("#workspace")).to_be_visible()
     return _stored(page, base)["loom_panel"]
 
@@ -234,7 +234,7 @@ def test_converted_units_are_exact_in_saved_material(tmp_path: Path, browser: Br
         page.locator('[name="thickness_m"]').fill("5.1")
         area = page.locator('[name="open_area"]')
         area.fill("1.1")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         entry, = _stored(page, base).values()
         layer, = entry["layers"]
         assert (layer["thickness_m"], layer["open_area"]) == (.0051, .011)
@@ -245,7 +245,7 @@ def test_measured_copy_is_model_with_editable_citation(tmp_path: Path, browser: 
         original = _legacy_copy(page, base)
         _fields(page, 0)
         page.locator('[name="thickness_m"]').fill("41.3")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         copy = _stored(page, base)["loom_panel_copy"]
         assert copy["provenance"] == "model"
         assert copy["source"] == "照「織房試板」改的"
@@ -256,7 +256,7 @@ def test_measured_copy_is_model_with_editable_citation(tmp_path: Path, browser: 
         page.get_by_label("出處文字").fill("自編改版說明")
         page.get_by_label("網址").fill("https://example.org/revised")
         page.get_by_label("註記", exact=True).fill(copy["notes"][0] + "\n另裁一片")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         copy = _stored(page, base)["loom_panel_copy"]
         assert (copy["source"], copy["links"], copy["notes"][1:]) == ("自編改版說明", ["https://example.org/revised"], ["另裁一片"])
         assert _stored(page, base)["loom_panel"] == original
@@ -281,7 +281,7 @@ def test_porous_fields_follow_model(tmp_path: Path, browser: Browser) -> None:
         expect(tortuosity).to_be_hidden()
         model.select_option("miki")
         expect(porosity).to_be_hidden()
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         entry, = _stored(page, base).values()
         assert {"porosity", "tortuosity"}.isdisjoint(entry["layers"][0])
 
@@ -312,7 +312,7 @@ def test_plate_saves_only_selected_geometry(tmp_path: Path, browser: Browser, ki
             cloth.check()
             page.locator('[name="backing_fabric_surface_mass_kg_m2"]').fill("0.13")
             page.locator('[name="backing_fabric_flow_resistance_pa_s_m"]').fill("347")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         entry, = _stored(page, base).values()
         layer = entry["layers"][0]
         assert layer[pitch] == .0342 and {"open_area", "hole_spacing_2_m"}.isdisjoint(layer)
@@ -322,7 +322,7 @@ def test_plate_saves_only_selected_geometry(tmp_path: Path, browser: Browser, ki
         page.locator('[name="open_area"]').fill("8.2")
         if kind != "micro_perforated":
             page.get_by_role("checkbox", name="背面貼布", exact=True).uncheck()
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         layer = _stored(page, base)[entry["id"]]["layers"][0]
         assert layer["open_area"] == .082 and {pitch, "hole_pattern", "hole_spacing_2_m"}.isdisjoint(layer)
         assert not any(key.startswith("backing_fabric_") for key in layer)
@@ -375,13 +375,13 @@ def test_readonly_header(tmp_path: Path, browser: Browser, provenance: str, word
             page.goto(f"{base}/materials/designer?id=linen")
         body = preview.value.post_data_json
         assert isinstance(body, dict) and body["provenance"] == provenance
-        expect(page.locator("#entry-status")).to_have_text("成品唯讀，可複製到設計器")
+        expect(page.locator("#entry-status")).to_have_text("指定材料唯讀，可複製去改")
         page.get_by_text("出處與註記", exact=True).click()
         expect(page.locator("#source")).to_have_text(word)
         expect(page.locator("#citation-provenance")).to_have_text(word)
         expect(page.get_by_label("出處文字")).to_be_disabled()
-        page.get_by_role("button", name="複製到設計器").click()
-        _save(page, "參數構造")
+        page.get_by_role("button", name="複製去改").click()
+        _save(page, "最佳化材料")
         stored = _stored(page, base)
         assert stored["linen"]["provenance"] == provenance
         assert stored["linen_copy"]["provenance"] == "model"
@@ -395,7 +395,7 @@ def test_readonly_header(tmp_path: Path, browser: Browser, provenance: str, word
 def test_dirty_navigation_can_be_cancelled(tmp_path: Path, browser: Browser) -> None:
     with _designer(tmp_path, browser) as (page, _):
         _add(page, "air")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         name = page.get_by_label("名稱", exact=True)
         saved = name.input_value()
         name.fill("暫時改名")
@@ -405,7 +405,7 @@ def test_dirty_navigation_can_be_cancelled(tmp_path: Path, browser: Browser) -> 
             dialog.dismiss()
         page.on("dialog", cancel)
         with page.expect_event("dialog"):
-            page.get_by_role("link", name="參數構造").click(no_wait_after=True)
+            page.get_by_role("link", name="← 材料庫").click(no_wait_after=True)
         expect(name).to_have_value("暫時改名")
         with page.expect_event("dialog"):
             page.evaluate("history.back()")
@@ -415,7 +415,7 @@ def test_dirty_navigation_can_be_cancelled(tmp_path: Path, browser: Browser) -> 
         expect(name).to_have_value("暫時改名")
         assert dialogs == ["beforeunload"] * 3
         name.fill(saved)
-        page.get_by_role("link", name="參數構造").click()
+        page.get_by_role("link", name="← 材料庫").click()
         expect(page.locator("#tab-optimizable")).to_be_visible()
         assert len(dialogs) == 3
 
@@ -452,7 +452,7 @@ def test_own_construction_can_be_duplicated(tmp_path: Path, browser: Browser) ->
     with _designer(tmp_path, browser) as (page, base):
         page.get_by_label("名稱", exact=True).fill("我的襯層")
         _add(page, "air")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         copy = page.get_by_role("button", name="複製一份")
         expect(copy).to_be_visible()
         _fields(page, 0)
@@ -460,7 +460,7 @@ def test_own_construction_can_be_duplicated(tmp_path: Path, browser: Browser) ->
         original, = _stored(page, base).values()
         copy.click()
         expect(page.get_by_label("名稱", exact=True)).to_have_value("我的襯層（複本）")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         entries = _stored(page, base)
         assert entries[original["id"]] == original
         assert entries[original["id"] + "_copy"]["notes"] == original["notes"]
@@ -470,7 +470,7 @@ def test_own_construction_can_be_duplicated(tmp_path: Path, browser: Browser) ->
 def test_old_fixed_multilayer_copies_layers_backing_and_model(tmp_path: Path, browser: Browser) -> None:
     with _designer(tmp_path, browser) as (page, base):
         old = _legacy_copy(page, base)
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         copy = _stored(page, base)["loom_panel_copy"]
         assert copy["layers"] == old["material"]["layers"]
         assert copy["backing"] == old["material"]["backing"]
@@ -517,12 +517,12 @@ def test_inplace_source_recorded_once(tmp_path: Path, browser: Browser, provenan
         page.get_by_label("出處文字").fill("自編修改說明")
         page.get_by_label("網址").fill("https://example.org/revision")
         for _ in range(2):
-            _save(page, "參數構造")
+            _save(page, "最佳化材料")
             saved = _stored(page, base)["woven"]
             assert saved["provenance"] == "model" and saved["source"] == "自編修改說明"
             assert saved["notes"] == [f"原來源：{word}，出處：自編織物筆記，網址：https://example.org/test", "保留這行"]
         page.get_by_role("button", name="複製一份").click()
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         assert _stored(page, base)["woven_copy"]["notes"] == saved["notes"]
 
 
@@ -559,7 +559,7 @@ def test_id_collision_retries_once(tmp_path: Path, browser: Browser, second_coll
             expect(message).to_have_text("自動編號又重複了，請再按一次儲存。")
             assert entries[attempts[1]]["label"] == "同時存入的布2"
             expect(page.get_by_label("名稱", exact=True)).to_have_value("另一片布")
-            _save(page, "參數構造")
+            _save(page, "最佳化材料")
             assert len(attempts) == len(set(attempts)) == 3
         else:
             expect(message).to_contain_text("已存到")
@@ -594,7 +594,7 @@ def test_old_plot_stays_while_waiting(tmp_path: Path, browser: Browser) -> None:
         canvas = page.locator("#curve canvas")
         expect(canvas).to_be_visible()
         previous = canvas.evaluate("c => c.toDataURL()")
-        panel = page.locator(".performance")
+        panel = page.locator("#curve")
         height = panel.evaluate("n => n.offsetHeight")
         held: list[Route] = []
         page.route("**/api/material-curve", lambda route: held.append(route))
@@ -613,7 +613,7 @@ def test_save_keeps_selected_advanced_open(tmp_path: Path, browser: Browser) -> 
         _add(page, "air", "porous")
         _fields(page, 1)
         _advanced(page)
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         expect(page.locator("#stack article").nth(1).locator(".layer-select")).to_have_attribute("aria-expanded", "true")
         assert page.locator(".advanced").evaluate("n => n.open")
 
@@ -644,7 +644,7 @@ def test_inactive_geometry_and_model_values_return(tmp_path: Path, browser: Brow
         page.locator('[name="porosity"]').fill("0.89")
         page.locator('[name="tortuosity"]').fill("1.32")
         model.select_option("miki")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         saved, = _stored(page, base).values()
         porous, plate = saved["layers"]
         assert {"porosity", "tortuosity"}.isdisjoint(porous)
@@ -692,7 +692,7 @@ def _tuning_sample(full: bool = True) -> dict[str, object]:
 
 
 def _open_sample(page: Page, base: str) -> None:
-    _list_row(page, base, "optimizable", "試織棉樣").get_by_role("button", name="打開").click()
+    _list_row(page, base, "optimizable", "試織棉樣").locator(".open").click()
     expect(page.locator("#name")).to_have_value("試織棉樣")
 
 
@@ -707,7 +707,7 @@ def test_tuning_untouched_preserves_file_and_request_order(tmp_path: Path, brows
         _open_sample(page, base)
         expect(page.get_by_role("switch")).to_have_count(2 if full else 1)
         with page.expect_request(lambda r: r.method == "PUT") as sent:
-            _save(page, "參數構造")
+            _save(page, "最佳化材料")
         assert sent.value.post_data == page.evaluate("entry => JSON.stringify(entry)", original)
         assert library.read_bytes() == before
 
@@ -726,7 +726,7 @@ def test_tuning_range_edit_preserves_other_fields(tmp_path: Path, browser: Brows
         body = preview.value.post_data_json
         assert isinstance(body, dict) and body["provenance"] == "literature"
         expect(page.locator("#citation-provenance")).to_have_text("文獻")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         spec = {"range_m": [.037, .081], "initial_m": .037, "adjustable": True, "choices_m": [.037, .081]}
         assert _stored(page, base)["woven_sample"] == before | {"porous_thickness": spec}
 
@@ -743,10 +743,10 @@ def test_tuning_new_air_range_and_copy_on_kind_change(tmp_path: Path, browser: B
         page.get_by_label("範圍上限（mm）").fill("190")
         expect(page.locator(".where")).to_be_hidden()
         expect(page.get_by_text("背後：照第三階段搜尋頁選的裝法（貼在原牆上，或貼在硬底上）；這裡的曲線先當硬底畫")).to_be_visible()
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         before, = _stored(page, base).values()
         assert before["kind"] == "optimizable" and before["cavity"]["range_m"] == [0, .19]
-        _list_row(page, base, "optimizable", "試作空腔").get_by_role("button", name="打開").click()
+        _list_row(page, base, "optimizable", "試作空腔").locator(".open").click()
         expect(switches.nth(0)).not_to_be_checked()
         expect(switches.nth(1)).to_be_checked()
         _fields(page, 1)
@@ -759,7 +759,7 @@ def test_tuning_new_air_range_and_copy_on_kind_change(tmp_path: Path, browser: B
             dialog.accept()
 
         page.once("dialog", confirm)
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         assert dialogs == ["這一筆已經存成可最佳化材料，改成構造只能另存一份新的；原本那筆不動。"]
         entries = _stored(page, base)
         assert json.dumps(entries[before["id"]]) == json.dumps(before)
@@ -767,7 +767,7 @@ def test_tuning_new_air_range_and_copy_on_kind_change(tmp_path: Path, browser: B
         assert copy["label"] == "試作空腔（複本）" and copy["kind"] == "construction"
         switches.nth(1).click()
         page.once("dialog", confirm)
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         assert dialogs[-1] == "這一筆已經存成構造，改成可最佳化材料只能另存一份新的；原本那筆不動。"
         assert _stored(page, base)[copy["id"]] == copy
 
@@ -796,13 +796,13 @@ def test_tuning_builtin_readonly_then_copy(tmp_path: Path, browser: Browser, den
     with _designer(tmp_path, browser) as (page, base):
         key = f"glass_wool_{density}k"
         page.goto(f"{base}/materials#param")
-        page.locator(f'[data-id="{key}"] button.open').click()
+        page.locator(f'[data-id="{key}"] .open').click()
         expect(page.locator("#name")).to_be_disabled()
         expect(page.get_by_role("switch").first).to_be_disabled()
         name = page.locator("#name").input_value()
-        page.get_by_role("button", name="複製到設計器").click()
+        page.get_by_role("button", name="複製去改").click()
         expect(page.locator("#name")).to_have_value(name + "（複本）")
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         assert _stored(page, base)[key + "_copy"]["kind"] == "optimizable"
 
 
@@ -855,7 +855,7 @@ def test_lost_create_response_updates_same_entry_after_rename(tmp_path: Path, br
         first, = _stored(page, base)
         page.locator("#name").fill("斷線後改名")
         with page.expect_request(lambda r: r.method == "GET" and r.url.endswith("/api/materials")):
-            _save(page, "參數構造")
+            _save(page, "最佳化材料")
         entries = _stored(page, base)
         assert list(entries) == [first] and entries[first]["label"] == "斷線後改名"
 
@@ -871,7 +871,7 @@ def test_tuning_invalid_choices_initial_and_total_depths_stop_put(tmp_path: Path
         for field, bad, message, good in [
             (choices, "", "買得到的厚度", "37, 73"),
             (page.locator('[name="thickness_m"]'), "38", "初值", "37"),
-            (page.get_by_label("總深度上限"), "60", "總深度上限", "150"),
+            (page.get_by_label("合計最深"), "60", "合計最深", "150"),
             (page.get_by_label("建議總深"), "170", "建議總深", "85"),
         ]:
             field.fill(bad)
@@ -900,7 +900,7 @@ def test_switch_kind_keeps_original_entry(tmp_path: Path, browser: Browser, comp
         page.locator("#save").click()
         assert library.read_bytes() == before
         page.once("dialog", lambda dialog: dialog.accept())
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         entries = _stored(page, base)
         assert entries["woven_sample_copy"]["kind"] == "construction"
         assert load_user_library(library)[0] == original
@@ -954,7 +954,7 @@ def test_blank_air_depth_names_layer_before_save(tmp_path: Path, browser: Browse
             _fields(page, 2)
             page.get_by_role("button", name="拿掉").click()
         page.get_by_role("switch").nth(1).click()
-        _save(page, "參數構造")
+        _save(page, "最佳化材料")
         saved, = _stored(page, base).values()
         assert saved["kind"] == "optimizable" and saved["cavity"]["adjustable"] and saved["cavity"]["initial_m"] is None
 
@@ -990,10 +990,10 @@ def test_retyping_original_values_preserves_payload_and_file(tmp_path: Path, bro
             if index == 0:
                 page.get_by_label("買得到的厚度（mm）").fill("42")
                 page.get_by_label("買得到的厚度（mm）").fill("37, 73")
-        for label, value in [("總深度上限", "150"), ("建議總深", "85")]:
+        for label, value in [("合計最深", "150"), ("建議總深", "85")]:
             page.get_by_label(label).fill("100")
             page.get_by_label(label).fill(value)
         with page.expect_request(lambda r: r.method == "PUT") as sent:
-            _save(page, "參數構造")
+            _save(page, "最佳化材料")
         assert sent.value.post_data == page.evaluate("entry => JSON.stringify(entry)", original)
         assert library.read_bytes() == before

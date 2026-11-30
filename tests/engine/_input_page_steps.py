@@ -200,7 +200,7 @@ def _unlocked(page: Page) -> None:
 
 
 def open_fold(page: Page, fold: str) -> None:
-    """第 1 段右卡的摺疊（#1265：座標數字 coordinates-fold、進階 advanced-fold）：收著就點標題展開，開著不動。"""
+    """第 1 段右卡的摺疊（#1265：座標輸入 coordinates-fold、進階 advanced-fold）：收著就點標題展開，開著不動。"""
     details = in_step(page, f"#{fold}")
     if not details.evaluate("node => node.open"):
         _unlocked(page)

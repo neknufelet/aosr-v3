@@ -148,7 +148,7 @@ def test_batch_material_pick_shows_the_recorded_construction_note(tmp_path: Path
 def test_task_one_front_panels_fixed_and_the_other_walls_handed_to_the_computer(tmp_path: Path, browser: Browser) -> None:
     """「前牆兩塊板指定材料（合成庫裡名字以 VPR 開頭的那一筆），其他牆面最佳化材料（三種內建玻璃棉、也可以不貼）；
     門、窗、天花、地板不動」：點前牆兩塊 → 指定材料 → 套用；「其他牆面」下拉改成最佳化材料；剩下兩塊原本貼著別的，
-    點它們 → 最佳化材料（標著「＝其他牆面」的那一項）→ 套用；拿去挑材料（先存檔）。"""
+    點它們 → 最佳化材料（標著「＝其他牆面」的那一項）→ 套用；開始挑材料（先存檔）。"""
     _prepare(tmp_path)
     before = _materials_before()
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -217,7 +217,7 @@ def test_task_one_front_panels_fixed_and_the_other_walls_handed_to_the_computer(
 def test_task_two_other_walls_bare_and_only_one_zone_handed_to_the_computer(tmp_path: Path, browser: Browser) -> None:
     """「其他牆面都不貼，只有右牆③最佳化材料；前牆兩塊照舊」：從其他牆面最佳化材料的那份設計開始。「其他牆面」下拉改成
     不貼（前牆兩塊是另外指定的，不動）；後牆清單不一樣的那一區還是另外指定，點它 → 不貼（＝其他牆面）；點右牆③ →
-    最佳化材料 → 套用（清單照畫面上那一份，也就是天花那一區用的）；拿去挑材料。"""
+    最佳化材料 → 套用（清單照畫面上那一份，也就是天花那一區用的）；開始挑材料。"""
     _prepare(tmp_path, SAMPLE_DESIGN)
     before = _materials_before()
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -356,7 +356,7 @@ def test_editing_a_list_card_writes_the_list_into_every_zone_that_shares_it_and_
             "選這幾區改成「指定材料」。")
         expect(page.locator("#zone-group-problem button")).to_have_count(0)
         expect(page.locator("#zone-page-search")).to_be_disabled()
-        expect(page.locator("#zone-page-blocked")).to_contain_text("的紅框（只放了固定成品，程式沒得選），處理好才能拿去挑材料")
+        expect(page.locator("#zone-page-blocked")).to_contain_text("的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料")
         page.locator("#zone-group-select").click()
         row_options(page, PRODUCT)
         page.locator(f"#zone-panel-remove-{PRODUCT}").click()
@@ -668,7 +668,7 @@ def test_the_first_view_shows_the_way_into_the_page(tmp_path: Path, browser: Bro
 
 
 def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, browser: Browser) -> None:
-    """沒看過說明的人只看畫面要讀得出來的四件：另外指定的區圖上有虛線框（不靠顏色與名字）、圖例有講；「拿去挑材料」灰掉時
+    """沒看過說明的人只看畫面要讀得出來的四件：另外指定的區圖上有虛線框（不靠顏色與名字）、圖例有講；「開始挑材料」灰掉時
     旁邊講為什麼；右欄摘要直接點名正在改的是哪一區（號碼塗黑、另起一句），不用跟在清單尾巴的括號；選到最佳化材料時，
     選項底下講程式從哪幾種裡選，套用後寫進去的就是那幾種。"""
     _prepare(tmp_path)
@@ -715,8 +715,8 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
 
 
 def test_no_item_on_the_bottom_bar_breaks_in_the_middle_whether_the_button_is_grey_or_lit(tmp_path: Path, browser: Browser) -> None:
-    """1400×1000 下，「拿去挑材料」灰掉與亮著兩種狀態：底列三項（最佳化材料…、指定材料…、初始材質…）每一項自己都在同一行
-    （括號裡的面積不准掉到下一行；整項換行可以）；灰掉時原因那一句看得到，在按鈕正下方。"""
+    """1400×1000 下，「開始挑材料」灰掉與亮著兩種狀態：底列三項（最佳化材料…、指定材料…、初始材質…）每一項自己都在同一行
+    （括號裡的面積不准掉到下一行；整項換行可以）；灰掉時原因那一句看得到，跟按鈕同一列、在它左邊。"""
     _prepare(tmp_path)
     # 每一項佔幾行：那一項的高除以它自己一行的高（放一個同字型、只有一個字的探針量一行多高）。
     lines = """() => ['search', 'fixed', 'still'].map(key => {
@@ -743,7 +743,8 @@ def test_no_item_on_the_bottom_bar_breaks_in_the_middle_whether_the_button_is_gr
             const box = document.getElementById(id).getBoundingClientRect();
             return {x: box.x, y: box.y, width: box.width, height: box.height};
         })"""))
-        assert why["y"] >= go["y"] + go["height"] and abs((why["x"] + why["width"] / 2) - (go["x"] + go["width"] / 2)) < 2
+        # #1342 照稿（IA03）：原因那一句跟橘鈕同一列、在它左邊，不疊上去。
+        assert why["x"] + why["width"] <= go["x"] and go["y"] - 2 <= why["y"] and why["y"] + why["height"] <= go["y"] + go["height"] + 2, (why, go)
         _click_zone(page, "yL/z3")
         page.locator("#zone-panel-mode-search").check()
         _apply(page)

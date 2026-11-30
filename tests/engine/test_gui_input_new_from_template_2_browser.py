@@ -225,17 +225,14 @@ def test_before_the_page_knows_whether_schemes_exist_only_a_loading_line_shows(
         page.goto(base, wait_until="domcontentloaded")
         page.wait_for_function("() => document.getElementById('room-Lx') !== null && typeof scheme === 'object'"
                                " && !document.querySelector('main').inert && document.getElementById('plan-xy').childElementCount > 0")
-        for gone in ("#scheme-section", "#wall-section", "#input-footer", "#nav-zones", "#save", "#save-as-toggle",
+        for gone in ("#scheme-section", "#wall-section", "#input-footer", "#save", "#save-as-toggle",
                      "#calculate", "#show-results", "#scheme-menu-button"):
             expect(page.locator(gone)).to_be_hidden()
         expect(page.locator("#boot-note")).to_be_visible()
         expect(page.locator("#boot-note")).to_have_text("讀取中…")
-        try:
-            page.locator("#nav-zones").click(timeout=500)
-            clicked = True
-        except Error:
-            clicked = False
-        assert clicked is False
+        # 頂列「03 貼什麼」按得下，但讀取中不打開「這間房貼什麼」（#1342 起頁內那一排連結拿掉）。
+        page.locator('.app-steps a[href="/?step=03"]').click()
+        expect(page.locator("#zone-page")).to_be_hidden()
         held[0].continue_()
         _empty_start(page)
         assert page.evaluate("[document.getElementById('zone-page').hidden, document.querySelector('main').hidden]") == [True, False]

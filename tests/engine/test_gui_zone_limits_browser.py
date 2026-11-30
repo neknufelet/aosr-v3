@@ -1,5 +1,5 @@
 """真瀏覽器考超過限制的區塊標紅（#1111，#1082 第 1-4 段）：每一區的「最深」（在「這間房貼什麼」小框設；房間預設與每面牆
-兩格拿掉了，老闆 11-29），固定區貼得比上限深就在立面圖與表上標紅、寫出哪一條擋的，「拿去挑材料」停用；改好就解除；
+兩格拿掉了，老闆 11-29），固定區貼得比上限深就在立面圖與表上標紅、寫出哪一條擋的，「開始挑材料」停用；改好就解除；
 交給搜尋的區寫出生效的上限；存檔再打開都在；再切同一面，區的上限跟著做法走。舊存檔的房間預設讀進來折進每一區。
 房間一律用 109 號房的長寬高。"""
 import json
@@ -142,7 +142,7 @@ def test_depth_limits_survive_a_reopen_and_a_zone_cap_follows_a_recut(tmp_path: 
 
 
 def test_send_to_search_stays_put_while_red(tmp_path: Path, browser: Browser) -> None:
-    """紅著的時候「拿去挑材料」按不下去；就算繞過按鈕直接叫，也只照講、不存不跳。"""
+    """紅著的時候「開始挑材料」按不下去；就算繞過按鈕直接叫，也只照講、不存不跳。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -154,7 +154,7 @@ def test_send_to_search_stays_put_while_red(tmp_path: Path, browser: Browser) ->
         edit_depth(page, "x0", "z1", "10")
         _red(page, "z1")
         page.evaluate("sendToSearch()")
-        expect(in_step(page, "#zone-to-search-note")).to_contain_text("改好之前不能拿去挑材料")  # 送出那一路的回話（searchNote）
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("改好之前不能開始挑材料")  # 送出那一路的回話（searchNote）
         assert page.url == f"{base}/?step=03"
         assert not (tmp_path / "designs" / "room109.json").exists()
         assert cast(int, page.evaluate("limitsRedCount()")) == 1
@@ -249,7 +249,7 @@ def test_a_verdict_arriving_mid_drag_waits_for_the_mouse_and_replies_out_of_orde
 
 
 def test_send_to_search_waits_for_the_verdict_and_refuses_when_the_check_failed(tmp_path: Path, browser: Browser) -> None:
-    """「拿去挑材料」等最新那次判決；檢查沒做成（斷線）就照講、不存不跳——伺服器開跑那邊雖然還會擋，這頁不先存一份過去。"""
+    """「開始挑材料」等最新那次判決；檢查沒做成（斷線）就照講、不存不跳——伺服器開跑那邊雖然還會擋，這頁不先存一份過去。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -321,7 +321,7 @@ def test_a_plain_click_does_not_leave_drawing_stuck_and_a_limit_still_shows_the_
 
 def test_which_limit_blocks_each_group_and_a_zone_nothing_fits_goes_red(tmp_path: Path, browser: Browser) -> None:
     """#1082 段 2-4：交給搜尋的區逐組寫出生效上限與哪一條擋住（個案哪一層／材料組自己）；比某一組最淺排法還淺，
-    那一組標「不可用」但不擋；准用的組全放不下才紅、擋「拿去挑材料」。用正式網頁入口起、109 號房，截圖存證。"""
+    那一組標「不可用」但不擋；准用的組全放不下才紅、擋「開始挑材料」。用正式網頁入口起、109 號房，截圖存證。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off"})  # 這一題不考左右對稱，明寫關著
     (tmp_path / "materials.json").write_text(_deep_user_library(), encoding="utf-8")
     with real_server(tmp_path) as base, _open(browser, base) as watched:
@@ -350,7 +350,7 @@ def test_which_limit_blocks_each_group_and_a_zone_nothing_fits_goes_red(tmp_path
         expect(unusable).to_have_class("limit-warn")
         shots = Path(os.environ.get("AOSR_SHOTS") or tmp_path)  # 給了資料夾就把截圖存去那裡（證據），沒給存暫存
         in_step(page, "#elevation-panel").screenshot(path=str(shots / "depth-which-limit.png"))
-        # 這一塊 0.03：每一組都放不下（「不貼」不算救）→ 紅、擋拿去挑材料，原文講哪一條擋。
+        # 這一塊 0.03：每一組都放不下（「不貼」不算救）→ 紅、擋開始挑材料，原文講哪一條擋。
         edit_depth(page, "x0", "auto1", "3")
         _red(page, "auto1")
         # 右欄正列著前牆：那一句寫在 auto1 底下（紅字），總述只指過去（#1265 單元 3 之二收尾第二趟 A；原本在總述裡考同樣兩段字）。
@@ -364,7 +364,7 @@ def test_which_limit_blocks_each_group_and_a_zone_nothing_fits_goes_red(tmp_path
 
 def test_changing_the_list_rechecks_the_limits(tmp_path: Path, browser: Browser) -> None:
     """審查 11-15：在小框套用候選清單跟改做法一樣重判限制；不然深度上限那一欄每一組的生效上限、
-    紅燈、「拿去挑材料」停不停用都是改之前的判決（改之前就這樣，這一支把清單變成到處都能改，一起補）。"""
+    紅燈、「開始挑材料」停不停用都是改之前的判決（改之前就這樣，這一支把清單變成到處都能改，一起補）。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off"})  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -379,7 +379,7 @@ def test_changing_the_list_rechecks_the_limits(tmp_path: Path, browser: Browser)
         _settled(page)
         expect(page.locator("#depth-target-x0-z1-0")).to_contain_text("24K 玻璃棉")
         expect(page.locator("#depth-target-x0-z1-2")).to_have_count(0)
-        # 0.03：剩下兩種玻璃棉都放不下→紅、擋拿去挑材料；清單只留「不貼」就不判這一項，紅燈跟著熄、按鈕跟著恢復。
+        # 0.03：剩下兩種玻璃棉都放不下→紅、擋開始挑材料；清單只留「不貼」就不判這一項，紅燈跟著熄、按鈕跟著恢復。
         edit_depth(page, "x0", "z1", "3")
         _red(page, "z1")
         edit_candidates(page, "x0", "z1", remove=("glass_wool_24k",))
@@ -420,7 +420,7 @@ def test_a_zone_where_nothing_fits_says_each_group_once_in_the_whole_right_colum
         refusal = cast(list[str], page.evaluate("zoneLimits.refusals"))
         assert len(sentences) == 4 and len(refusal) == 1, (sentences, refusal)
         summary = page.locator("#zone-limits-summary")
-        head = "有 1 條超過限制（標紅的區），改好之前不能拿去挑材料："
+        head = "有 1 條超過限制（標紅的區），改好之前不能開始挑材料："
         expect(summary).to_have_text(f"{head}前牆「整面」的 1 條寫在那一區底下")
         expect(in_step(page, "#wall-zone-x0-whole_wall #limit-x0-whole_wall-0")).to_contain_text(sentences[0])
         for sentence in sentences:
@@ -453,7 +453,7 @@ def test_while_a_recut_is_checked_the_summary_keeps_the_zone_lines_no_zone_shows
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsReceived !== zoneLimitsGeneration")
         assert held, "限制檢查應該還在路上"
         expect(in_step(page, "#wall-zone-x0-whole_wall")).to_have_count(0)
-        expect(page.locator("#zone-limits-summary")).to_have_text("有 1 條超過限制（標紅的區），改好之前不能拿去挑材料：" + refusal[0])
+        expect(page.locator("#zone-limits-summary")).to_have_text("有 1 條超過限制（標紅的區），改好之前不能開始挑材料：" + refusal[0])
         _release(held)
         page.unroute("**/api/zone-limits")
         _settled(page)
@@ -498,7 +498,7 @@ def test_two_red_zones_with_number_codes_on_one_wall_point_below_and_other_walls
         assert [len(mine["2"]), len(mine["10"]), len(left)] == [1, 1, 1] and len(refusal) == 3, (mine, left, refusal)
         order = cast(list[str], page.evaluate("window.zoneFaceZones('x0').filter(i => ['2', '10'].includes(i.key)).map(i => i.key)"))
         names = [cast(str, page.evaluate(f"zoneCalled('x0', '{key}')")) for key in order]
-        head = "有 3 條超過限制（標紅的區），改好之前不能拿去挑材料："
+        head = "有 3 條超過限制（標紅的區），改好之前不能開始挑材料："
         # 左牆那一條是 refusals 裡最後一條（伺服器照 x0、y0 排），照抄在前；前牆兩區改指到下面。
         summary = page.locator("#zone-limits-summary")
         expect(summary).to_have_text(f"{head}{refusal[2]}；{'、'.join(names)}的 2 條寫在各區底下")

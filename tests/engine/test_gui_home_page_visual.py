@@ -46,7 +46,7 @@ def test_scheme_rows_keep_each_button_beside_its_field(tmp_path: Path, browser: 
         reveal(page, "#plan-legend li").first.wait_for()
         for width in (1280, WIDTH):
             page.set_viewport_size({"width": width, "height": 900})
-            for group in (("#save-id", "#scheme-menu-button", "#save-state"),
+            for group in (("#save-id", "#top-room-size", "#scheme-menu-button"),
                           ("#show-results", "#save-as-toggle", "#save")):
                 first, middle, last = (_box(page, selector) for selector in group)
                 assert max(abs(_middle(first) - _middle(box)) for box in (middle, last)) < SAME_LINE_PX
@@ -242,7 +242,7 @@ def test_save_as_answers_beside_its_row_in_its_own_words(tmp_path: Path, browser
         page.locator("#save-as").click()
         page.wait_for_function("() => document.getElementById('save-as-note').textContent !== ''")
         # 空名字：提示貼在按鈕右邊、同一行，用這一列的字（新名字、另存新名字），游標回到新名字那一格。
-        hint = _box(page, "#save-as-note")
+        hint, button = _box(page, "#save-as-note"), _box(page, "#save-as")  # 框往上長：按鈕跟著動，提示出來以後再量
         assert 0 <= hint["y"] - (button["y"] + button["height"]) < 24
         assert "「新名字」" in note.inner_text() and "「另存新名字」" in note.inner_text() and "代號" not in note.inner_text()
         assert note.get_attribute("class") == "notice"
@@ -298,9 +298,9 @@ def test_save_problems_show_right_under_the_buttons(tmp_path: Path, browser: Bro
         recheck(page)
         page.wait_for_function("() => document.getElementById('messages').textContent !== ''")
         assert page.locator("#messages").inner_text() == shown
-        # 訊息列緊貼在那一排按鈕底下：按的人眼睛就在那裡。#1265 單元 6 起訊息列搬到頂條，「儲存」那一排就是頂條那一排。
-        buttons, messages = _box(page, "#input-bars .bar-row"), _box(page, "#messages")
-        assert 0 <= messages["y"] - (buttons["y"] + buttons["height"]) < 40
+        # 訊息列緊貼在那一排按鈕上面：按的人眼睛就在那裡。#1342 照稿起「儲存」那一排在頁底那一列。
+        buttons, messages = _box(page, "#doc-bar .bar-actions"), _box(page, "#messages")
+        assert 0 <= buttons["y"] - (messages["y"] + messages["height"]) < 40
         assert all("422" in text for text in watched.console_errors), watched.console_errors
         assert watched.page_errors == []
 
@@ -355,7 +355,7 @@ def test_save_as_refuses_unusable_names_beside_its_row(tmp_path: Path, browser: 
             page.wait_for_function("() => document.getElementById('save-as-note').textContent.startsWith('沒有另存')")
             assert note.inner_text() == f"沒有另存：{live}"
             assert page.evaluate("() => document.activeElement.id") == "save-as-id"
-            hint = _box(page, "#save-as-note")
+            hint, button = _box(page, "#save-as-note"), _box(page, "#save-as")
             assert 0 <= hint["y"] - (button["y"] + button["height"]) < 24
         # 收得下的名字打出來，旁邊的提示就收掉；底下的訊息列沒被這些提示蓋掉。
         open_save_as(page)

@@ -1,0 +1,126 @@
+"""#1342 04 結果第一層：施工清單（改過的區照做法併行）與三個數字、一句結論（只讀存下的評估，不另立量法）。"""
+from __future__ import annotations
+
+import pytest
+
+from aosr.config.paths import config_path
+from aosr.config.quality_targets import load_quality_targets
+from aosr.gui.build_list import build_list, depth_m
+from aosr.gui.result_summary import NOTHING_OVER, build_summary
+from aosr.gui.result_view import build_result_view
+from aosr.gui.wall_words import wall_words
+from aosr.gui.zone_result import derive_baseline
+from aosr.materials.construction_models import ConstantImpedance, MountedOnWall
+from aosr.materials.library import builtin_entries
+from aosr.reporting.compare import compare_results
+from aosr.reporting.result import SchemeResult
+from aosr.scoring.contract import QualityCategory, ReverberationPayload
+from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
+from aosr.scoring.review_alert import PeakDipReviewAlert
+from tests.engine._zone_result_cases import design_scheme, mounted, original_x0
+from tests.engine._zoned_report_cases import small_scheme, split_x0, with_x0
+from tests.engine.test_scheme_pipeline import shared_control_result
+
+POROUS_50 = "多孔層 50 mm（流阻 19,100 Pa·s/m²）"
+
+
+@pytest.fixture(scope="module")
+def result(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> SchemeResult:
+    return shared_control_result(tmp_path_factory, worker_id, "wall-1")
+
+
+def _with_gap(wall: ConstantImpedance) -> MountedOnWall:
+    layers = [*mounted(wall).model_dump(mode="json")["layers"], {"kind": "air", "thickness_m": 0.15}]
+    return MountedOnWall.model_validate({"kind": "mounted_on_wall", "layers": layers, "wall": wall.model_dump(mode="json")})
+
+
+def test_build_list_lists_only_the_changed_zone_with_its_depth_place_and_area() -> None:
+    scheme = design_scheme()
+    built = build_list(derive_baseline(scheme), scheme, builtin_entries())
+    assert built is not None and built.lead_text == "貼 1.0 m² 以後"
+    (row,) = built.rows
+    assert (row.depth_text, row.method_text, row.where_text, row.area_text) == (
+        "5 cm", POROUS_50, wall_words(scheme)["x0"], "1.0 m²")
+    assert [(patch.wall, patch.u_m, patch.v_m) for patch in row.patches] == [("x0", (0.0, 2.0 / 3.0), (0.0, 1.5))]
+
+
+def test_one_build_on_two_pieces_is_one_row_and_thicker_builds_come_first() -> None:
+    wall = original_x0()
+    same = with_x0(split_x0(mounted(wall), mounted(wall)))
+    built = build_list(derive_baseline(same), same, builtin_entries())
+    assert built is not None and built.lead_text == "貼 3.0 m² 以後"
+    assert [(row.method_text, row.where_text, row.area_text) for row in built.rows] == [
+        (POROUS_50, f"{wall_words(same)['x0']} 2 塊", "3.0 m²")]
+    mixed = with_x0(split_x0(mounted(wall), _with_gap(wall)))
+    built = build_list(derive_baseline(mixed), mixed, builtin_entries())
+    assert built is not None
+    assert [(row.depth_text, row.method_text) for row in built.rows] == [
+        ("20 cm", f"{POROUS_50}＋150 mm 空腔"), ("5 cm", POROUS_50)]
+    assert depth_m(wall) is None
+
+
+def test_a_room_with_nothing_changed_has_no_build_list() -> None:
+    scheme = small_scheme(zoned=True)
+    assert build_list(derive_baseline(scheme), scheme, builtin_entries()) is None
+
+
+def test_the_five_figures_and_the_sentence_come_from_the_stored_evaluations(result: SchemeResult) -> None:
+    targets = config_path("quality_targets.toml")
+    registry = load_quality_targets(targets)
+    view = build_result_view(result, quality_targets_path=targets)
+    summary = build_summary(result, view, registry)
+    reverberation, low, _, reflection, _ = summary.figures
+    assert [figure.key for figure in summary.figures] == ["reverberation", "low_frequency", "seats", "reflection", "flutter"]
+    assert [figure.category for figure in summary.figures] == [
+        "reverberation", "low_frequency_response", "low_frequency_response", "reflections_and_echo", "reflections_and_echo"]
+    evaluations = {item.category: item for item in result.candidate.evaluations}
+    payload = evaluations[QualityCategory.REVERBERATION].payload
+    assert isinstance(payload, ReverberationPayload)
+    mid = [band.t20.value for band in payload.bands if band.center_frequency_hz in (500.0, 1000.0)]
+    assert all(value is not None for value in mid)
+    assert reverberation.value_text == f"{sum(value for value in mid if value is not None) / len(mid):.2f} 秒"
+    verdicts = {band.verdict for band in view.reverberation.bands if band.center_frequency_hz in (500.0, 1000.0)}
+    assert reverberation.verdict == ("below" if "below_range" in verdicts else "above" if "above_range" in verdicts
+                                     else "within")
+    # 這一份控制組低頻不可估（沒有原值）時寫「量不到」，有就照原值。
+    ripple = next((item.value for item in evaluations[QualityCategory.LOW_FREQUENCY_RESPONSE].raw_quantities
+                   if item.name == "own_line_ripple_rms_db"), None)
+    assert (low.value_text, low.verdict) == ("量不到" if ripple is None else f"{ripple:.1f} dB", "none")
+    reflections = evaluations[QualityCategory.REFLECTIONS_AND_ECHO].payload
+    assert isinstance(reflections, ReflectionsAndEchoPayload)
+    level, strongest = max(((path.broadband_level_db, path) for channel in reflections.channels if channel.is_primary
+                            for path in channel.reflections
+                            if path.within_window and path.broadband_level_db is not None), key=lambda item: item[0])
+    assert reflection.value_text == f"{level:.1f} dB"
+    assert reflection.detail_text.endswith(f"晚 {strongest.relative_direct_delay_s * 1000:.1f} 毫秒")
+    # 結論：殘響不在目標內才講；主位超過警戒線的峰谷各講最超的那一個；都沒有就說沒有。
+    ranking = compare_results((result,), quality_targets=registry, run_date=result.run_date)
+    primary = result.scheme.receiver_set.primary.receiver_id
+    over = [alert for row in tuple(ranking.rankable) + tuple(ranking.eliminated) for alert in row.review_alerts
+            if isinstance(alert, PeakDipReviewAlert) and alert.receiver_id == primary and abs(alert.depth_db) > alert.limit_db]
+    parts = summary.issues_text.split("，")
+    assert ("殘響太短" in parts) is (reverberation.verdict == "below")
+    assert ("殘響太長" in parts) is (reverberation.verdict == "above")
+    for kind, word in (("dip", "凹"), ("peak", "凸")):
+        mine = [alert for alert in over if alert.kind == kind]
+        if mine:
+            worst = max(mine, key=lambda alert: abs(alert.depth_db) - alert.limit_db)
+            assert f"{worst.center_frequency_hz:.0f} Hz 一帶{word} {abs(worst.depth_db):.0f} dB" in parts
+        else:
+            assert not any(f"一帶{word}" in part for part in parts)
+    assert (summary.issues_text == NOTHING_OVER) is (not over and reverberation.verdict not in ("below", "above"))
+
+
+def test_seat_spread_and_flutter_figures_read_the_same_evaluation_and_alerts(result: SchemeResult) -> None:
+    """座位間差異＝低頻評估的「座位間差異」原值（逐聲道平均）；顫動回音＝結果頁那一份的牆間顫動警戒，一對牆一筆。"""
+    targets = config_path("quality_targets.toml")
+    view = build_result_view(result, quality_targets_path=targets)
+    _, _, seats, _, flutter = build_summary(result, view, load_quality_targets(targets)).figures
+    evaluation = next(item for item in result.candidate.evaluations
+                      if item.category is QualityCategory.LOW_FREQUENCY_RESPONSE)
+    spread = next((item.value for item in evaluation.raw_quantities if item.name == "seat_robustness_rms_db"), None)
+    around = sum(1 for point in result.scheme.receiver_set.points if point.role.value == "surrounding")
+    assert (seats.value_text, seats.detail_text) == ("量不到" if spread is None else f"{spread:.1f} dB", f"主位與周圍 {around} 點")
+    names = wall_words(result.scheme)
+    pairs = [f"{names[first]}↔{names[second]}" for first, second in (group.walls for group in view.flutter_groups)]
+    assert (flutter.value_text, flutter.detail_text) == (f"{len(pairs)} 對牆" if pairs else "沒有", "、".join(pairs))
