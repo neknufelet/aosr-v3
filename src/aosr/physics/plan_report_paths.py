@@ -24,7 +24,7 @@ from aosr.geometry.shell_faces import ShellFaces
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics.report_path_table import DirectionAnglesData, PathRowData, PathTableData
-from aosr.physics.report_plan import RoomPlan
+from aosr.physics.report_plan import CornerMaterials, PlanCornerMaterial, RoomPlan
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER
 from aosr.physics.shell_paths import ShellPathTable, path_pressures, shell_order_lower_bound_m, shell_path_table, shell_window_paths
@@ -38,9 +38,11 @@ _SCREEN_AXES: tuple[tuple[PairAxis, tuple[str, str]], ...] = (("x", ("x0", "xL")
 
 def _impedance_table(room: PlanRoom, faces: ShellFaces, materials_by_wall: Mapping[Wall, SurfaceMaterial],
                      frequencies_hz: tuple[float, ...], density_kg_m3: float, sound_speed_m_s: float,
+                     corner_materials: CornerMaterials | None,
                      ) -> np.ndarray[tuple[int, int], np.dtype[np.complex128]]:
     rows = layer_impedance_rows(room, faces.layers, materials_by_wall, frequencies_hz,
-                                density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
+                                density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
+                                corner_materials=corner_materials)
     table = np.empty((len(faces.layers), len(frequencies_hz)), dtype=np.complex128)
     for index, layer in enumerate(faces.layers):
         value = rows[layer]
@@ -101,7 +103,8 @@ def plan_path_table(*, plan: RoomPlan, room_m: Room, source: Point, receiver: Po
     faces = plan_faces(room)
     paths = shell_path_table(faces, source.as_tuple(), receiver.as_tuple(), max_order=reflection_order_k,
                              tol_m=SHELL_GEOMETRY_TOL_M)
-    impedance = _impedance_table(room, faces, materials_by_wall, frequencies_hz, density_kg_m3, sound_speed_m_s)
+    impedance = _impedance_table(room, faces, materials_by_wall, frequencies_hz, density_kg_m3, sound_speed_m_s,
+                                 plan.corner_materials)
     rows = _rows(room, paths, impedance, source_model=source_model, frequencies_hz=frequencies_hz,
                  scattering_coefficient=scattering_coefficient, sound_speed_m_s=sound_speed_m_s,
                  rho_c=density_kg_m3 * sound_speed_m_s)
@@ -124,7 +127,8 @@ def plan_window_rows(*, plan: RoomPlan, room_m: Room, source: Point, receiver: P
     found = shell_window_paths(faces, source.as_tuple(), receiver.as_tuple(), from_order=reflection_order_k,
                                max_length_m=(direct_delay + window_s) * sound_speed_m_s + SHELL_GEOMETRY_TOL_M,
                                max_order=SUPPORTED_MAX_ORDER, tol_m=SHELL_GEOMETRY_TOL_M)
-    impedance = _impedance_table(room, faces, materials_by_wall, frequencies_hz, density_kg_m3, sound_speed_m_s)
+    impedance = _impedance_table(room, faces, materials_by_wall, frequencies_hz, density_kg_m3, sound_speed_m_s,
+                                 plan.corner_materials)
     rows = _rows(room, found.table, impedance, source_model=source_model, frequencies_hz=frequencies_hz,
                  scattering_coefficient=scattering_coefficient, sound_speed_m_s=sound_speed_m_s,
                  rho_c=density_kg_m3 * sound_speed_m_s)

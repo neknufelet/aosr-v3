@@ -60,6 +60,7 @@ CLOSURE = (
     'aosr.physics.geometric_lane',
     'aosr.physics.late_decay',
     'aosr.physics.late_energy',
+    'aosr.physics.plan_layer_materials',
     'aosr.physics.plan_report_paths',
     'aosr.physics.receivers',
     'aosr.physics.reflection_screen',
@@ -147,4 +148,6 @@ PYTHON_MINOR = (3, 12)
 # #1403 第四刀 a 審查修補物理變更：房間殼鏡像法收牆角同一點連撞兩面（同一鏡像源只留一條，自訂房間那一路也是）、
 # 平面房間殼一層一個平面、時間窗剪枝放寬一個長度容差、整面材料放行；正式 physics_identity_parts 重算，閉包與資料清單不變。
 # #1403 第四刀 a 審查修補二：門口改用平面量、報表替身當長方體；併主線後由正式 physics_identity_parts 重算，閉包與資料清單不變。
-CODE_DIGEST = "ff19c02cded45eaa327911f9f07424d25ccd0f7c09c79307cd8840141ea6da40"
+# #1403 第四刀 a2 物理變更（沒給斜牆材質時數字不變）：切出來的斜牆可以自己給材料與散射（scene.plan.corner_materials），
+# 沒給的跟它那一側的側牆一樣；正式 physics_identity_parts 重算，閉包加入 plan_layer_materials，資料清單不變。
+CODE_DIGEST = "e49c6129308b1b924f96bd482290b321f8b0321a5d77a3424b2a0207598fb766"

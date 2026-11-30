@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import ParamSpec, TypeVar
 from aosr.reporting.result import SchemeResult
 from tests.engine.test_scheme_repair import result as result
+from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import ConstructionNote
 from aosr.physics import wall_surfaces
@@ -51,7 +52,8 @@ def test_note_output_is_optional_and_has_facts_and_closed_wall_names() -> None:
     assert {"quantity", "unit", "reference", "validity"} <= facts.keys()
     whole = type(output).model_json_schema()
     schema = whole["properties"]["construction_notes_by_wall"]
-    assert set(schema["propertyNames"]["enum"]) == set(Wall.wall_names())
+    # 六面加非長方形房間四面斜牆（斜牆自己給材質時那一格的註記用角名）。
+    assert set(schema["propertyNames"]["enum"]) == {*Wall.wall_names(), *CORNERS}
     assert whole["$defs"]["ConstructionNote"]["properties"]["frequencies_hz"]["uniqueItems"] is True
     # 型別都對（牆名對頻點元組），錯的是值：拼錯的牆名、沒排序、同一層兩筆、空的、整張空的。
     broken_cases: tuple[dict[str, tuple[ConstructionNote, ...]], ...] = (

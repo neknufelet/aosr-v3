@@ -4,13 +4,16 @@
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.room_plan import room_plan_settings
-from aosr.geometry.plan_walls import CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
+from aosr.geometry.plan_walls import CORNERS, CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
 from aosr.geometry.shoebox import Room
+from aosr.materials.construction_models import SurfaceMaterial
+from aosr.materials.scattering import MaterialScattering
 
 
 FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
@@ -42,6 +45,26 @@ class PlanCorner(BaseModel):
     along_side_m: float = Field(ge=0.0)
 
 
+CornerName = Literal["front_left", "front_right", "back_left", "back_right"]
+
+
+class PlanCornerMaterial(BaseModel):
+    """一面斜牆自己的初始材質（KKT 11-30 選「每面斜牆自己選」）：跟牆面「整面一區」同一型，只是不寫 ``area``。
+
+    沒給的角跟它那一側的側牆同一種材質與散射。
+    """
+
+    model_config = FROZEN
+    material: SurfaceMaterial = Field(description="這面斜牆的材料：構造、固定阻抗或實測")
+    scattering: MaterialScattering | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="這面斜牆的散射係數；不給就照側牆那一格")
+
+
+# 角名對斜牆材質（引擎各處收這一型；RoomPlan 那一格是它的 dict）。
+CornerMaterials = Mapping[CornerName, PlanCornerMaterial]
+
+
 class RoomPlan(BaseModel):
     """非長方形房間的平面：外框是哪一個 ``room_m``、前牆是它的哪一面，加上八面牆怎麼推。"""
 
@@ -53,6 +76,9 @@ class RoomPlan(BaseModel):
     front_right: PlanCorner
     back_left: PlanCorner
     back_right: PlanCorner
+    corner_materials: dict[CornerName, PlanCornerMaterial] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="有切到的斜牆各自的材質（#1403 第四刀 a2）；沒給的角跟它那一側的側牆一樣")
 
     def frame(self, room: Room) -> PlanFrame:
         return PlanFrame(self.front_wall, room)
@@ -73,10 +99,15 @@ class RoomPlan(BaseModel):
 
 
 def plan_shortfall_text(plan: RoomPlan, room: Room) -> str | None:
-    """有牆短於最短牆長就回一句人話（逐面列出剩多長）；都夠長回 None。"""
+    """平面不合法就回一句人話：有牆短於最短牆長（逐面列出剩多長），或給了材質的角其實沒切；都沒事回 None。"""
     limits = plan_limits()
-    short = plan.plan_walls(room).shortfalls(limits)
-    if not short:
-        return None
-    listed = "、".join(f"{item.wall} 剩 {item.length_m:.3f} m" for item in short)
-    return f"房間平面有牆短於 {limits.min_wall_m} m：{listed}"
+    walls = plan.plan_walls(room)
+    short = walls.shortfalls(limits)
+    if short:
+        listed = "、".join(f"{item.wall} 剩 {item.length_m:.3f} m" for item in short)
+        return f"房間平面有牆短於 {limits.min_wall_m} m：{listed}"
+    cut = {edge.wall for edge in walls.edges(limits)} & set(CORNERS)
+    uncut = sorted(set(plan.corner_materials or {}) - cut)
+    if uncut:
+        return f"這幾個角沒有切（或斜牆短於 {limits.min_wall_m} m 當沒切），不能給斜牆材質：{'、'.join(uncut)}"
+    return None
