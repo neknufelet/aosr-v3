@@ -119,8 +119,10 @@ def plan_window_rows(*, plan: RoomPlan, room_m: Room, source: Point, receiver: P
     faces = plan_faces(room)
     # 直達延遲跟路徑表直達那一列同一個算法（評分會逐位對兩邊）。
     direct_delay = float(np.linalg.norm(np.asarray(receiver.as_tuple()) - np.asarray(source.as_tuple()))) / sound_speed_m_s
+    # 剪枝的上限放寬一個長度容差：剛好在窗邊的路徑換成公尺再比會差一個捨入，被剪掉就漏了一列；
+    # 留下來的照樣用跟列同一個算法（延遲相減）判在不在窗內，剪掉的一定在窗外。
     found = shell_window_paths(faces, source.as_tuple(), receiver.as_tuple(), from_order=reflection_order_k,
-                               max_length_m=(direct_delay + window_s) * sound_speed_m_s,
+                               max_length_m=(direct_delay + window_s) * sound_speed_m_s + SHELL_GEOMETRY_TOL_M,
                                max_order=SUPPORTED_MAX_ORDER, tol_m=SHELL_GEOMETRY_TOL_M)
     impedance = _impedance_table(room, faces, materials_by_wall, frequencies_hz, density_kg_m3, sound_speed_m_s)
     rows = _rows(room, found.table, impedance, source_model=source_model, frequencies_hz=frequencies_hz,

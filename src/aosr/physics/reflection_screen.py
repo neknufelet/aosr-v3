@@ -97,8 +97,9 @@ class ReflectionScreen(BaseModel):
         listed = [row.pair for row in self.pairs] + list(self.non_parallel_pairs)
         if set(listed) != set(_FACES) or len(listed) != len(_FACES):
             raise ValueError("pairs 與 non_parallel_pairs 加起來必須是 x、y、z 各一次，不可重複")
-        if tuple(row.pair for row in self.pairs) != tuple(axis for axis in _FACES if axis not in self.non_parallel_pairs):
-            raise ValueError("pairs 必須照 x、y、z 的次序")
+        # 非長方形房間只有兩面側牆可能推得不平行：前後牆、地板天花一定平行，所以頂多少一對、而且不是 z。
+        if len(self.non_parallel_pairs) > 1 or "z" in self.non_parallel_pairs:
+            raise ValueError("non_parallel_pairs 頂多一軸（兩面側牆那一軸），地板天花一定平行")
         for row in self.pairs:
             bands = (*row.face_retained_energy, row.round_trip_retained_energy)
             if any(len(values) != len(self.frequencies_hz) for values in bands):

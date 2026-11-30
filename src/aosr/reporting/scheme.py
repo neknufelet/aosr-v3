@@ -11,12 +11,12 @@ from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.geometry.furniture import FurnitureKind
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.report_plan import PlanCorner as PlanCorner, PlanSide as PlanSide, RoomPlan as RoomPlan
-from aosr.physics.report_plan import plan_limits as plan_limits, plan_shortfall_text
+from aosr.physics.report_plan import PLAN_RECTANGLE_ZONES_TEXT, plan_limits as plan_limits, plan_shortfall_text
 from aosr.physics.report_furniture import (
     AbsoluteFurniture, CardinalYaw, FiniteCoordinate, FurnitureRecord, TiltDegrees, normalized_furniture,
 )
 from aosr.physics.report_surfaces import (
-    ZonesByWall, normalized_surfaces, validation_content, validate_surface_partition, whole_wall_materials,
+    RectangleZone, ZonesByWall, normalized_surfaces, validation_content, validate_surface_partition, whole_wall_materials,
 )
 from aosr.scoring.channel_group import ChannelGroup
 from aosr.scoring.receiver_set import ReceiverSet
@@ -82,8 +82,9 @@ class Scene(BaseModel):
         result = handler(normalized_surfaces(value))
         validate_surface_partition(result.room_m, result.surface_zones_by_wall)
         if result.plan is not None:
-            if result.surface_zones_by_wall is not None:
-                raise ValueError("非長方形房間還不收牆面分區")
+            zones = result.surface_zones_by_wall or {}
+            if any(isinstance(cell, RectangleZone) for cells in zones.values() for cell in cells):
+                raise ValueError(PLAN_RECTANGLE_ZONES_TEXT)
             short = plan_shortfall_text(result.plan, result.room_m)
             if short is not None:
                 raise ValueError(short)

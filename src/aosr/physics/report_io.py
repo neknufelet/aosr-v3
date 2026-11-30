@@ -55,7 +55,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.physics.report_measured import MeasuredSeam
 from aosr.physics.report_furniture import AbsoluteFurniture, normalized_furniture
-from aosr.physics.report_plan import RoomPlan, plan_shortfall_text
+from aosr.physics.report_plan import PLAN_RECTANGLE_ZONES_TEXT, RoomPlan, plan_shortfall_text
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, SUPPORTED_MIN_ORDER
 from aosr.physics.report_path_output import (
     PathFurnitureMaterial as PathFurnitureMaterial,
@@ -323,11 +323,12 @@ class ReportInput(_FactsModel):
 
     @model_validator(mode="after")
     def _plan_walls_long_enough(self) -> Self:
-        """平面每面牆都要夠長；非長方形房間還不收牆面分區（分區切在外框的牆上，對不上平面的牆）。"""
+        """平面每面牆都要夠長；非長方形房間還不收牆面上的矩形分區（矩形切在外框的牆上，對不上平面的牆），整面一種材料可以。"""
         if self.plan is None:
             return self
-        if self.surface_zones_by_wall is not None:
-            raise FieldValueError("plan", "非長方形房間還不收牆面分區")
+        zones = self.surface_zones_by_wall or {}
+        if any(isinstance(cell, RectangleZone) for cells in zones.values() for cell in cells):
+            raise FieldValueError("plan", PLAN_RECTANGLE_ZONES_TEXT)
         short = plan_shortfall_text(self.plan, self.room_m)
         if short is not None:
             raise FieldValueError("plan", short)

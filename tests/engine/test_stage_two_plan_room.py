@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import date
 
 import numpy as np
@@ -17,9 +17,16 @@ from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_freq
 from aosr.config.paths import config_path
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.physics import report_io
+from aosr.geometry.shoebox import Point, Room, Wall
+from aosr.materials.construction_models import ConstantImpedance
+from aosr.physics.plan_report_paths import plan_parallel_pairs, plan_window_rows
+from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.physics.room_paths import image_source_paths
 from aosr.physics.shell_paths import shell_path_table, shell_window_paths
+from aosr.physics.three_lane_report import ThreeLaneReport
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
-from aosr.reporting import pipeline
+from aosr.reporting import physics_stage, pipeline
+from aosr.reporting.run_views import build_views
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs, checked_scheme_inputs
@@ -192,3 +199,91 @@ def test_plan_capability_rows_are_experimental(capabilities: CapabilityTable) ->
     assert rows == {"real_frequency_independent_impedance": "experimental", "assembly_by_wall": "experimental",
                     "measured_impedance_by_wall": "experimental", "complex_impedance_by_wall": "unsupported",
                     "frequency_dependent_impedance": "unsupported"}
+
+
+def test_corner_hits_count_once_like_the_box() -> None:
+    """反射點剛好落在兩面牆的交線（牆角同一點連撞兩面）時，房間殼那一路跟長方體一樣算一條（#1403 審查）。
+
+    4×4×3 m、聲源 (1,1,1.5)、接收點 (2,2,1.5)：先撞 x0 再撞 y0 的那一條正好過牆角；漏掉的話第二階少兩條。
+    """
+    room, source, receiver = Room(4.0, 4.0, 3.0), (1.0, 1.0, 1.5), (2.0, 2.0, 1.5)
+    table = shell_path_table(plan_faces(PlanRoom.of(_plan(), room)), source, receiver, max_order=4,
+                             tol_m=SHELL_GEOMETRY_TOL_M)
+    box = image_source_paths(room, Point(*source), Point(*receiver), 343.0, max_order=4)
+    for order in range(5):
+        shell = np.sort(table.dist_m[table.order == order])
+        expected = np.sort([path.dist_m for path in box if path.order == order])
+        assert shell.shape == expected.shape and np.allclose(shell, expected, rtol=1e-12, atol=0.0), order
+
+
+def test_window_keeps_the_path_exactly_on_the_edge() -> None:
+    """剛好在窗邊（相對直達正好 15 ms）的那一條要留下，下界要在窗外（#1403 審查的反例）。
+
+    10×8×6 m、c = 340 m/s：先撞 x0 再撞 xL 的那一條比直達多走 5.1 m，正好 15 ms。
+    """
+    walls = {wall: ConstantImpedance(impedance_pa_s_m=4000.0) for wall in Wall.all()}
+    rows, reached, direct, bound = plan_window_rows(
+        plan=_plan(), room_m=Room(10.0, 8.0, 6.0), source=Point(0.25, 4.0, 3.0), receiver=Point(7.7, 4.0, 3.0),
+        sound_speed_m_s=340.0, density_kg_m3=1.2, materials_by_wall=walls, frequencies_hz=(1000.0,),
+        scattering_coefficient=(0.1,), reflection_order_k=1, source_model=SourceModelSpec(SourceModelKind.OMNIDIRECTIONAL),
+        window_s=0.015)
+    assert ("xL", "x0") in {row.wall_sequence for row in rows}
+    assert reached == 2 and bound is not None and bound > 0.015
+
+
+def test_shallow_corner_cut_keeps_front_and_back_parallel() -> None:
+    """沿前牆 0.6 m、沿側牆 4 mm 的淺切角（斜牆 0.6 m，合法）：前後牆照樣平行（#1403 審查）。
+
+    房間殼一層一個平面，不照畫圖誤差的界線把淺斜牆併進前牆。
+    """
+    plan = _plan(front_left={"along_end_m": 0.6, "along_side_m": 0.004})
+    parallel, skewed = plan_parallel_pairs(plan, Room(6.0, 4.3, 3.0))
+    assert parallel == {"x": 6.0, "y": 4.3, "z": 3.0} and skewed == ()
+
+
+def test_scheme_gate_refuses_a_point_on_a_plan_wall(capabilities: CapabilityTable) -> None:
+    """貼在牆上的喇叭長方形收（閉區間），非長方形房間的反射那一路算不了：在門口照實擋，不讓求解中途才爆（#1403 審查）。"""
+    document = _with_plan(_scheme("wall-1"), _plan()).model_dump(mode="json")
+    document["speakers"]["left"]["y"] = 0.0
+    with pytest.raises(SchemeValidationError, match="貼在牆"):
+        checked_scheme_inputs(document, capabilities=capabilities, directivity=DIRECTIVITY)
+
+
+def test_plan_report_from_the_box_lane_is_refused(capabilities: CapabilityTable, monkeypatch: pytest.MonkeyPatch) -> None:
+    """帶平面的輸入配上長方體那一路算的報表（把外框當房間算）就紅，不輸出一份看起來正常的結果（#1403 審查）。"""
+    def as_box(solved: report_io.SolverInputs, plan: RoomPlan, sources: Mapping[str, Point],
+               receivers: Mapping[str, Point], table: CapabilityTable,
+               fem_energies: Mapping[tuple[str, str], Sequence[float]] | None) -> dict[tuple[str, str], ThreeLaneReport]:
+        return physics_stage._solve_box(solved, solved.room, sources, receivers, table, fem_energies, None)
+
+    monkeypatch.setattr(physics_stage, "_solve_plan", as_box)
+    with pytest.raises(ValueError, match="平面"):
+        _run(_with_plan(_scheme("wall-1"), _plan()), capabilities)
+
+
+def test_results_page_refuses_a_plan_room(box_and_flat: tuple[SchemeResult, SchemeResult]) -> None:
+    """結果頁資料還只會畫長方形：帶平面的結果直接擋（#1403 審查）。"""
+    _, flat = box_and_flat
+    with pytest.raises(ValueError, match="非長方形"):
+        build_views(flat, {}, None)
+
+
+def test_whole_wall_materials_reach_the_plan_lane(capabilities: CapabilityTable) -> None:
+    """整面一種材料（牆面分區那一格，構造與實測也走這一格）可以進非長方形房間，跑得完、六類照算；
+    牆面上的矩形分區照舊擋（#1403 審查）。構造要雙精度子行程，這裡用固定阻抗的整面分區驗路有通。"""
+    document = _with_plan(_scheme("wall-1"), _plan(back_left=BACK_CUT, back_right=BACK_CUT)).model_dump(mode="json")
+    scene = document["scene"]
+    walls = scene.pop("impedance_pa_s_per_m_by_wall")
+    scene["surface_zones_by_wall"] = {name: [{"area": "whole_wall", "material": {
+        "kind": "constant_impedance", "impedance_pa_s_m": value}}] for name, value in walls.items()}
+    result = _run(Scheme.model_validate(document), capabilities)
+    for pair in result.pairs:
+        assert pair.report.capability.status == "experimental"
+    assert {item.state for item in result.candidate.evaluations
+            if item.category is QualityCategory.REFLECTIONS_AND_ECHO} == {EvaluationState.MEASURED}
+    scene["surface_zones_by_wall"]["ceiling"] = [{"area": "rectangle", "id": "r0", "u_m": [0.0, 1.0], "v_m": [0.0, 4.1],
+        "material": {"kind": "constant_impedance", "impedance_pa_s_m": 2000.0}},
+        {"area": "rectangle", "id": "rest", "u_m": [1.0, 6.3], "v_m": [0.0, 4.1],
+         "material": {"kind": "constant_impedance", "impedance_pa_s_m": 2000.0}}]
+    with pytest.raises(ValueError, match="矩形分區"):
+        Scheme.model_validate(document)

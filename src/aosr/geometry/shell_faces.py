@@ -171,8 +171,14 @@ def _supporting_planes(shell: FloatArray, normals: FloatArray, offsets: FloatArr
     return np.asarray((side >= -tol_m).all(axis=0), dtype=np.bool_)
 
 
-def shell_faces(room: RoomShell, angle_deg: float, offset_m: float, tol_m: float) -> ShellFaces:
-    """把房間殼整理成高音那一路要的面；共平面界線用匯入檢查同一組設定。"""
+def shell_faces(room: RoomShell, angle_deg: float, offset_m: float, tol_m: float, *,
+                planes_by_layer: bool = False) -> ShellFaces:
+    """把房間殼整理成高音那一路要的面；共平面界線用匯入檢查同一組設定。
+
+    ``planes_by_layer`` 給程式自己描出來、每一層正好是一個平面的房間殼（非長方形房間的平面，票 #1403）：
+    一層一個平面，不照畫圖誤差的界線合併——幾毫米深的淺切角跟前牆夾角不到半度，照界線會被併成一面、
+    前牆就歪了。
+    """
     shell = corner_array(room.shell)
     solids = tuple(t for solid in room.solids for t in solid.triangles)
     solid_corners = corner_array(solids)
@@ -187,7 +193,12 @@ def shell_faces(room: RoomShell, angle_deg: float, offset_m: float, tol_m: float
     objects = np.concatenate([np.zeros(len(shell), dtype=np.int64)]
                              + [np.full(len(solid.triangles), number, dtype=np.int64)
                                 for number, solid in enumerate(room.solids, start=1)])
-    plane_of = _group_planes(corners, objects, angle_deg, offset_m)
+    if planes_by_layer:
+        if len(solids):
+            raise ValueError("一層一個平面只給沒有造型的房間殼")
+        plane_of = layer_of.copy()
+    else:
+        plane_of = _group_planes(corners, objects, angle_deg, offset_m)
     count = int(plane_of.max()) + 1
     plane_normals, plane_offsets = _fit_planes(corners, plane_of, count)
     supporting = _supporting_planes(shell, plane_normals, plane_offsets, offset_m)
