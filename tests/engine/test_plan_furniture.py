@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Iterator
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -14,14 +16,19 @@ import pytest
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
-from aosr.geometry.shoebox import Wall
+from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
+from aosr.geometry.shoebox import Point, Wall
 from aosr.physics import report_io
 from aosr.physics.furniture_scene import furniture_adjusted_absorption, furniture_lane_inputs
-from aosr.physics.plan_furniture import furniture_adjusted_layers
+from aosr.physics.plan_furniture import blocked_rows, furniture_adjusted_layers
 from aosr.physics.plan_report_paths import plan_path_table
+from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.physics.report_path_table import PathTableData, build_path_table
+from aosr.physics.report_source import SourceModelKind
+from aosr.physics.shell_paths import shell_path_table
 from aosr.physics.reflection_window import build_reflection_window
 from aosr.physics.report_plan import RoomPlan
-from aosr.physics.three_lane_report_plan import PlanRoom
+from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_scheme_inputs
@@ -65,6 +72,14 @@ def test_flat_plan_with_furniture_matches_the_box_lane(box_and_flat: tuple[Schem
             assert _relative(a.late_energy, b.late_energy) < 0.02
             assert a.t20_s is not None and b.t20_s is not None
             assert _relative(a.t20_s, b.t20_s) < 0.02
+        # 頻帶表的直達、反射、干涉取自密軸；細軸逐點表另比一次，兩條軸的家具聲壓都要對得上。
+        points_box, points_flat = pair_box.report.points, pair_flat.report.points
+        assert points_box is not None and points_flat is not None and len(points_box) == len(points_flat)
+        for point_box, point_flat in zip(points_box, points_flat, strict=True):
+            assert point_box.frequency_hz == point_flat.frequency_hz
+            for name in ("direct_energy", "reflected_energy", "interference_energy"):
+                assert _relative(getattr(point_box, name), getattr(point_flat, name)) < 1e-10, (
+                    name, point_box.frequency_hz)
         assert pair_box.report.top.eyring_t60_by_band_s.keys() == pair_flat.report.top.eyring_t60_by_band_s.keys()
         for band, value in pair_box.report.top.eyring_t60_by_band_s.items():
             assert _relative(value, pair_flat.report.top.eyring_t60_by_band_s[band]) < 1e-12
@@ -86,9 +101,10 @@ def test_flat_plan_with_furniture_path_table_matches(box_and_flat: tuple[SchemeR
             return (getattr(row, "order"), getattr(row, "wall_sequence"), getattr(row, "furniture_id"),
                     getattr(row, "furniture_face"))
 
+        # 先比整張表的列（含重複的列）一樣多，再逐列比數值。
+        assert Counter(map(key, table_box.rows)) == Counter(map(key, table_flat.rows))
         rows_box = {key(row): row for row in table_box.rows}
         rows_flat = {key(row): row for row in table_flat.rows}
-        assert set(rows_box) == set(rows_flat)
         assert "cloud" in {row.furniture_id for row in table_flat.rows}
         for name, row in rows_box.items():
             other = rows_flat[name]
@@ -130,9 +146,15 @@ def test_cut_room_with_furniture_runs_and_decays_faster(capabilities: Capability
     assert isinstance(reflections.payload, ReflectionsAndEchoPayload)
     assert {channel.coverage for channel in reflections.payload.channels} == {"approximate"}
     for pair_plain, pair_furnished in zip(plain.pairs, furnished.pairs, strict=True):
-        table = pair_furnished.report.path_table
-        assert table is not None and table.furniture_ids == ("cloud", "sofa")
+        table, empty = pair_furnished.report.path_table, pair_plain.report.path_table
+        assert table is not None and empty is not None and table.furniture_ids == ("cloud", "sofa")
         assert {"back_left", "back_right"} & {wall for row in table.rows for wall in row.wall_sequence}
+        # 牆面列＝空房那張表扣掉被擋的（只減不補），而且真的有被擋的列與天雲列。
+        blocked = Counter(table.blocked_wall_paths or ())
+        walls = Counter((row.order, row.wall_sequence) for row in table.rows if row.furniture_id is None)
+        assert blocked and walls == Counter((row.order, row.wall_sequence) for row in empty.rows) - Counter(
+            {(len(sequence), sequence): count for sequence, count in blocked.items()})
+        assert "cloud" in {row.furniture_id for row in table.rows}
         for a, b in zip(pair_plain.report.bands, pair_furnished.report.bands, strict=True):
             assert a.t20_s is not None and b.t20_s is not None and b.t20_s < a.t20_s
 
@@ -207,3 +229,77 @@ def test_window_with_furniture_is_approximate_like_the_box() -> None:
     for row in box.rows:
         other = by_key[(row.order, row.wall_sequence)]
         assert np.allclose(row.relative_direct_energy, other.relative_direct_energy, rtol=1e-10, atol=0.0)
+
+
+def _two_tables(inputs: report_io.ReportInput, plan: RoomPlan, furniture: tuple[AbsoluteFurniture, ...], *,
+                source: Point, receiver: Point, order: int) -> tuple[PathTableData, PathTableData]:
+    """同一份輸入、同一組絕對家具：（長方體那一路的路徑表, 房間殼那一路的路徑表）。"""
+    solved = report_io.solver_inputs(inputs)
+    room, frequencies = solved.room, (125.0, 1000.0, 4000.0)
+    rho_c = solved.density_kg_m3 * solved.sound_speed_m_s
+    lane = furniture_lane_inputs(furniture, (room.Lx, room.Ly, room.Lz), frequencies, rho_c,
+                                 contact_rel=furniture_contact_rel(default_precision_contracts_path()))
+    scattering = (0.1, 0.2, 0.3)
+    box = build_path_table(room=room, source=source, receiver=receiver, sound_speed_m_s=solved.sound_speed_m_s,
+                           rho_c_pa_s_per_m=rho_c, density_kg_m3=solved.density_kg_m3,
+                           materials_by_wall=solved.materials_by_wall, frequencies_hz=frequencies,
+                           scattering_coefficient=scattering, reflection_order_k=order,
+                           source_model=solved.source_model, furniture=lane)
+    flat = plan_path_table(plan=plan, room_m=room, source=source, receiver=receiver,
+                           sound_speed_m_s=solved.sound_speed_m_s, density_kg_m3=solved.density_kg_m3,
+                           materials_by_wall=solved.materials_by_wall, frequencies_hz=frequencies,
+                           scattering_coefficient=scattering, reflection_order_k=order,
+                           source_model=solved.source_model, furniture=lane)
+    return box, flat
+
+
+def test_corner_hit_blocked_sequence_names_walls_like_the_box() -> None:
+    """反射點剛好在牆角（同一點連撞兩面）而且被家具擋住：被擋的牆面序列跟長方體一樣照牆的固定排列（審查反例）。"""
+    inputs = _inputs(plan=None)
+    stool = _inputs(SOFA, plan=None).furniture
+    assert stool is not None
+    item = (stool[0].model_copy(update={"furniture_id": "stool", "width_m": 0.4, "depth_m": 0.4, "height_m": 1.5,
+                                        "bottom_center_m": (0.5, 0.5, 0.0), "yaw_deg": 0.0}),)
+    box, flat = _two_tables(inputs, _plan(), item, source=Point(1.0, 1.0, 1.0), receiver=Point(3.0, 3.0, 1.0), order=2)
+    assert box.blocked_wall_paths == (("x0", "y0"),)
+    assert flat.blocked_wall_paths == box.blocked_wall_paths
+    assert Counter((row.order, row.wall_sequence) for row in box.rows) == Counter(
+        (row.order, row.wall_sequence) for row in flat.rows)
+
+
+def test_furniture_rows_use_the_directional_direct_energy(capabilities: CapabilityTable) -> None:
+    """喇叭有指向性時，家具列的分母是乘過指向性的直達能量：兩路的天雲列逐頻一樣（全向的對照分不出來，審查反例）。"""
+    item = _furnished(_scheme("wall-1"), SOFA, CLOUD).model_copy(update={"source_model": "product_default"})
+    pairs = []
+    for plan in (None, _plan()):
+        _, documents = checked_scheme_inputs(item if plan is None else _with_plan(item, plan),
+                                             capabilities=capabilities, directivity=DIRECTIVITY)
+        pairs.append(documents[("left", "front")][1])
+    solved = report_io.solver_inputs(pairs[0])
+    assert solved.source_model.kind is not SourceModelKind.OMNIDIRECTIONAL and pairs[0].furniture is not None
+    box, flat = _two_tables(pairs[0], _plan(), pairs[0].furniture, source=solved.source, receiver=solved.receiver,
+                            order=2)
+    rows_box = [row for row in box.rows if row.furniture_id is not None]
+    rows_flat = [row for row in flat.rows if row.furniture_id is not None]
+    assert rows_box and len(rows_box) == len(rows_flat)
+    for a, b in zip(rows_box, rows_flat, strict=True):
+        assert (a.furniture_id, a.furniture_face) == (b.furniture_id, b.furniture_face)
+        assert np.allclose(a.relative_direct_energy, b.relative_direct_energy, rtol=1e-10, atol=0.0)
+        assert a.departure_off_axis_deg is not None and b.departure_off_axis_deg == a.departure_off_axis_deg
+
+
+def test_blocked_rows_refuses_repeated_furniture_ids() -> None:
+    """同一批家具代號重複照擋（同長方體那一路的 filter_room_paths）。"""
+    inputs = _inputs(plan=None)
+    solved = report_io.solver_inputs(inputs)
+    absolute = _inputs(SOFA, plan=None).furniture
+    assert absolute is not None
+    room = solved.room
+    lane = furniture_lane_inputs(absolute, (room.Lx, room.Ly, room.Lz), (125.0,), 1.2 * 343.0,
+                                 contact_rel=furniture_contact_rel(default_precision_contracts_path()))
+    assert lane is not None
+    doubled = replace(lane, furniture=lane.furniture * 2)
+    table = shell_path_table(plan_faces(PlanRoom.of(_plan(), room)), solved.source.as_tuple(),
+                             solved.receiver.as_tuple(), max_order=1, tol_m=SHELL_GEOMETRY_TOL_M)
+    with pytest.raises(ValueError, match="家具 id 不准重複"):
+        blocked_rows(table, doubled)

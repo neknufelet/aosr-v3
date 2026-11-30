@@ -16,7 +16,7 @@ import numpy as np
 
 from aosr.geometry.furniture import Vec3
 from aosr.geometry.shell_faces import BoolArray
-from aosr.physics.furniture_paths import _segment_blockers, direct_path_blockers
+from aosr.physics.furniture_paths import _ordered_furniture, _segment_blockers, direct_path_blockers
 from aosr.physics.furniture_scene import FurnitureLaneInputs
 from aosr.physics.shell_paths import ShellPathTable, kept_paths
 
@@ -29,8 +29,8 @@ def _vertices(table: ShellPathTable, index: int) -> tuple[Vec3, ...]:
 
 
 def blocked_rows(table: ShellPathTable, furniture: FurnitureLaneInputs) -> BoolArray:
-    """每一列有沒有任何一段被任何一件家具擋住（每件都查，同長方體那一路）。"""
-    ordered = tuple(sorted(furniture.furniture, key=lambda item: item.furniture_id))
+    """每一列有沒有任何一段被任何一件家具擋住（每件都查、代號重複照擋，同長方體那一路）。"""
+    ordered = _ordered_furniture(furniture.furniture)
     blocked = np.zeros(table.path_count, dtype=bool)
     for index in range(table.path_count):
         vertices = _vertices(table, index)

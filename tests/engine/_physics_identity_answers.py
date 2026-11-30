@@ -153,4 +153,4 @@ PYTHON_MINOR = (3, 12)
 # 沒給的跟它那一側的側牆一樣；正式 physics_identity_parts 重算，閉包加入 plan_layer_materials，資料清單不變。
 # #1403 第四刀 b 物理變更（沒家具時數字不變）：家具與天雲進非長方形房間，跟長方體那一路同一套家具算法，
 # 只把牆面路徑換成房間殼的；正式 physics_identity_parts 重算，閉包加入 plan_furniture，資料清單不變。
-CODE_DIGEST = "03c61dbdfe60a9ff9942be8b6665f8ffb136db1cd6ecbf0f7611dbe060ea4324"
+CODE_DIGEST = "5c8c8765a2ce37e550652d8bebcba7d95fde3d2dc2ae0b37feeb8576268a9b00"
