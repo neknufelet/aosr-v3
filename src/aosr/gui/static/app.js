@@ -907,7 +907,9 @@ async function storeSchemeAs(name) {
     return false;
   }
   if (taken.samePage()) {
+    const from = scheme.scheme_id;
     scheme.scheme_id = name; $("save-id").value = name; openedId = name;
+    window.roomRangeRenamed?.(from, name);  // 01 的房型範圍跟著新名字走
     window.forgetClearUndo();  // 另存成新名字：舊方案清掉前的區不准復原進新方案（#1265 單元 3 審查真錯 3）
     $("result-link").hidden = true; $("result-stale").hidden = true;
     $("scheme-archive-notice").hidden = true;
