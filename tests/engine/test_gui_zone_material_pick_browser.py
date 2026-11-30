@@ -10,7 +10,7 @@ from playwright.sync_api import Browser, Locator, Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from tests.engine._zone_material_steps import open_groups
-from tests.engine._zone_material_steps import row_options
+from tests.engine._zone_material_steps import row_options, wait_candidates_shown
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
@@ -134,11 +134,20 @@ def test_the_front_wall_is_handed_to_the_program_with_only_48k_or_nothing_in_fiv
         actions.click(page.locator("#zone-whole-yL"), "前牆「選整面」")
         _expect_selected(page, FRONT)
         actions.click(page.locator("#zone-panel-mode-search"), "最佳化材料")
-        # 換成最佳化材料後清單先照勾選畫暫定列，伺服器逐區判決回來再整個重畫；滑入展開的選單在滑鼠離開那一列時就收起，
-        # 選單裡的吸音曲線晚到也會讓版面跳一下：點擊前一捲動或一跳，選單收起、點擊落到下一列。照共用的開法（等判決畫好、
-        # 點一下「詳情」固定展開，不算使用者的動作）再按，版面跳了點擊也會重試到按鈕上（#1436）。
-        row_options(page, "glass_wool_48k")
+        # 換成最佳化材料後清單先照勾選畫暫定列，伺服器逐區判決回來再整個重畫：等那一版畫好再滑上去開選單（滑入展開，
+        # 不算使用者的動作）。選單裡的吸音曲線第一次展開才去算，回來會把選單撐高：等它畫好。滑入展開的選單在滑鼠離開
+        # 那一列時收起，除非焦點在選單裡：點擊前的捲動把那一列捲離滑鼠時選單就收了、點擊落到下一列。先把焦點放到按鈕上
+        # （頁面照樣讓選單開著），再用滑鼠按（#1436）。
+        wait_candidates_shown(page)
+        summary = page.locator("#zone-panel-options-glass_wool_48k summary")
         only = page.locator("#zone-panel-only-glass_wool_48k")
+        page.locator("#zone-panel-row-glass_wool_48k").hover()
+        summary.hover()
+        page.wait_for_function("""() => {
+            const plot = document.querySelector('#zone-panel-options-glass_wool_48k .zv-detail-curve');
+            return Boolean(plot?.dataset.detailCurve) && !plot.textContent.includes('計算吸音曲線中');
+        }""")
+        only.focus()
         actions.click(only, "清掉其他候選")
         actions.fill(page.locator("#zone-panel-depth"), "15")
         expect(page.locator("#zone-panel-apply")).to_have_text("套用到 5 區")

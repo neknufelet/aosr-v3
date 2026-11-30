@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Browser, Dialog, Locator, Page, Route, expect
+from playwright.sync_api import Browser, Dialog, Locator, Page, Response, Route, expect
 
 from aosr.gui.labels import RESULT_RUN_LABELS
 from aosr.reporting.result import SchemeResult
@@ -451,9 +451,17 @@ def test_row_gone_moves_focus_to_next_row_same_button_or_close(
 
 
 def _relisted(page: Page, act: Callable[[], None]) -> None:
-    """封存、搬回要等伺服器搬完檔、再重讀一次結果清單（loadResultList 的 /api/results）才拿掉那一列：等那一次清單真的回來，
-    再看那一列不見了沒、游標落在哪——不拿 expect 的 5 秒去賭伺服器多快（慢機器上會超過，#1436）。"""
-    with page.expect_response(lambda response: urlsplit(response.url).path == "/api/results"):
+    """封存、搬回要等伺服器搬完檔（那一次 POST），再依序重讀方案、結果清單，最後才是已封存那一塊（/api/archive）：
+    等搬完之後的那一次 /api/archive 回來（重讀的最後一張），再看那一列不見了沒、游標落在哪、封存區有幾包——
+    不拿 expect 的 5 秒去賭伺服器多快（慢機器上會超過，#1436）；只等結果清單也不夠，封存區那時可能還是舊的。"""
+    moved: list[str] = []
+
+    def archive_listed_after_move(response: Response) -> bool:
+        if response.request.method == "POST":
+            moved.append(urlsplit(response.url).path)
+        return bool(moved) and response.request.method == "GET" and urlsplit(response.url).path == "/api/archive"
+
+    with page.expect_response(archive_listed_after_move):
         act()
 
 
