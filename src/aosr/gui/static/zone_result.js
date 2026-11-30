@@ -109,6 +109,7 @@ function drawZoneResult(runId, data) {
   $("zone-improvement-note").textContent = improvement ? improvement.note : "";
   clearTimeout(zonePollTimer);
   if (data.running && data.baseline_run_id) zonePollTimer = setTimeout(() => pollZoneBaseline(runId, data.baseline_run_id), 5000);
+  window.drawFirstLayerZones?.(data);  // 第一層（result_summary.js）：施工清單、原牆那一框
 }
 async function loadZoneResult(runId) {
   let response, data;
@@ -125,7 +126,7 @@ async function loadZoneResult(runId) {
     $("zone-state").textContent = data.server_notice || data.error || `分區附表沒有讀到（網頁伺服器回應 ${response.status}）`;
     return;
   }
-  if (!data.zoned) { $("zone-result").hidden = true; return; }
+  if (!data.zoned) { $("zone-result").hidden = true; window.drawFirstLayerZones?.(data); return; }
   drawZoneResult(runId, data);
 }
 async function pollZoneBaseline(runId, baselineRunId) {

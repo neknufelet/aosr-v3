@@ -64,3 +64,43 @@ td[data-verdict="within_range"]{color:var(--good)}
 #zone-improvement th, #zone-improvement td { white-space: nowrap; }
 #next-materials{margin-left:1.5rem}
 #zone-rows .zone-material-detail div { white-space: pre-line; }
+/* 04 結果第一層（#1342 定稿）：一句結論、三格數字、左施工清單＋小 3D、右主位頻響＋原牆那一框、底下一排「更多」。
+   數字格只是資訊（沒框線、只用分隔線）；按鈕白框；原牆那一框是虛線（還沒有的東西）。 */
+.rs-first{border:1px solid var(--line);background:var(--panel);margin-bottom:18px}
+#result-headline{font-size:1.35rem;font-weight:600;margin:0;padding:16px 20px 12px;line-height:1.4}
+.rs-figures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0 20px 16px;border:1px solid var(--line)}
+.rs-figure{padding:10px 14px;min-width:0}
+.rs-figure+.rs-figure{border-left:1px solid var(--line)}
+.rs-figure p{margin:0}
+.rs-label,.rs-note,.rs-cap{color:var(--faint);font-size:.85rem}
+.rs-value{font-size:1.35rem;font-variant-numeric:tabular-nums;margin:.15rem 0 !important}
+.rs-figure[data-verdict="below"] .rs-value,.rs-figure[data-verdict="above"] .rs-value{color:var(--bad)}
+.rs-figure[data-verdict="within"] .rs-value{color:var(--good)}
+.rs-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-top:1px solid var(--line)}
+.rs-build,.rs-response{padding:14px 20px;min-width:0}
+.rs-response{border-left:1px solid var(--line)}
+.rs-cap{font-weight:400;margin:0 0 .5rem}
+#build-list table{width:100%}
+#build-list td:first-child,#build-list th:first-child{text-align:right;white-space:nowrap;width:5em}
+#build-list td:last-child,#build-list th:last-child{text-align:right;white-space:nowrap}
+.rs-room{display:block;width:100%;max-width:520px;height:auto;margin:10px auto 0;cursor:grab;touch-action:none}
+.rs-room .rs-edge{stroke:var(--soft);stroke-width:1}
+.rs-room .rs-patch{fill:var(--ink);fill-opacity:.82;stroke:var(--ink);stroke-width:1}
+.rs-room .rs-mark{fill:var(--bg);stroke:var(--ink);stroke-width:1.2}
+.rs-room .rs-mark-word{fill:var(--soft);font-size:12px}
+.rs-baseline{border:1px dashed var(--line-strong);padding:12px 14px;margin-top:12px;display:flex;gap:12px;align-items:center;justify-content:space-between}
+.rs-baseline p{margin:0}
+.rs-baseline button{flex:none}
+.rs-more-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 20px;border-top:1px solid var(--line)}
+.rs-layer{color:var(--faint);font-size:.85rem;margin-right:4px}
+.rs-export{margin-left:auto}
+.rs-more-head{margin:0 0 .4rem}
+.rs-link{background:none;border:0;color:var(--fix);text-decoration:underline;text-underline-offset:3px;padding:0;cursor:pointer}
+@media (max-width:900px){.rs-figures,.rs-cols{grid-template-columns:1fr}
+  .rs-figure+.rs-figure{border-left:0;border-top:1px solid var(--line)}.rs-response{border-left:0;border-top:1px solid var(--line)}
+  .rs-export{margin-left:0}}
+/* 第一層的圖不另外框一塊深底（設計稿：圖直接畫在面板上）。 */
+.app .rs-first svg,.app .rs-first canvas{background:none;border:0}
+.rs-room .rs-mark-word{paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round}
+/* 「更多」捲過去的那幾節：停在頂列下面，不被黏著的頂列蓋住標題。 */
+#result-more section,#result-more details{scroll-margin-top:calc(var(--top) + 12px)}
