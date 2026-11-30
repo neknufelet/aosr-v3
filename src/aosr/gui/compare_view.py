@@ -34,6 +34,7 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.furniture_display import furniture_material_lines
 from aosr.gui.problem_text import field_name, fixed_material_summary, rectangle_zone_summary, wall_zone_rows
 from aosr.gui.wall_words import wall_words
+from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.gui.result_view import CategoryView, FrequencyResponse, LABELS, ResultView, ViewModel
 from aosr.reporting.scheme import Scheme
@@ -372,6 +373,9 @@ def _collect_scheme(scheme: Scheme, into: dict[str, object],
             into[path] = wall_values[wall] if wall_values is not None else None
             labels[path] = (f"{walls.get(wall, wall)}{title}", unit)
     if wall_materials:
+        for key, (name, words) in _zone_scattering_cells(scheme, walls).items():
+            into[_ZONE_SCATTERING_PREFIX + key] = words
+            labels[_ZONE_SCATTERING_PREFIX + key] = (name, "")
         for key, summary in _wall_material_summaries(scheme).items():
             wall, _, zone = key.partition(".")
             path = f"{_MATERIAL_PATH_PREFIX}{key}"
@@ -500,10 +504,38 @@ def _wall_material_summaries(scheme: Scheme) -> dict[str, object]:
     整面塞成一格的話，109 那種四區貼牆構造一格就是幾百字，比較頁讀不了。
     """
     if scheme.scene.surface_zones_by_wall is not None:
-        return {f"{wall}.{zone}" if zone else wall: _ZoneCell(value) if isinstance(value, RectangleZone) else value
+        # 散射係數另列一格（:func:`_zone_scattering_cells`），材料那一格不因它變而多一列看不出差在哪的。
+        return {f"{wall}.{zone}" if zone else wall:
+                _ZoneCell(value.model_copy(update={"scattering": None})) if isinstance(value, RectangleZone) else value
                 for wall, zones in scheme.scene.surface_zones_by_wall.items() for zone, value in wall_zone_rows(zones).items()}
     return {wall: fixed_material_summary(value)
             for wall, value in (scheme.scene.impedance_pa_s_per_m_by_wall or {}).items()}
+
+
+_ZONE_SCATTERING_PREFIX = "scene.zone_scattering."
+
+
+_NO_ZONE_SCATTERING = "沒帶（照牆或預設值）"
+
+
+def _scattering_words(scattering: MaterialScattering) -> str:
+    value = (f"{scattering.value:g}" if scattering.bands is None
+             else "、".join(f"{band.frequency_hz:g} Hz {band.value:g}" for band in scattering.bands))
+    return f"{value}（出處：{scattering.source}）"
+
+
+def _zone_scattering_cells(scheme: Scheme, walls: Mapping[str, str]) -> dict[str, tuple[str, str]]:
+    """分區材料帶的散射係數一區一格（#1400）：鍵同材料那一格，值是（顯示名、一句白話）；沒帶的不列，
+    兩邊都沒帶就不多一列，舊方案比起來跟以前一樣。"""
+    cells = {}
+    for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items():
+        for zone in zones:
+            if zone.scattering is None:
+                continue
+            key = f"{wall}.{zone.id}" if isinstance(zone, RectangleZone) else wall
+            name = walls.get(wall, wall) + (f" › 分區 {zone.id}" if isinstance(zone, RectangleZone) else "")
+            cells[key] = (f"{name}散射", _scattering_words(zone.scattering))
+    return cells
 
 
 def scheme_differences(a: Scheme, b: Scheme) -> tuple[SchemeChange, ...]:
@@ -539,7 +571,8 @@ def scheme_differences(a: Scheme, b: Scheme) -> tuple[SchemeChange, ...]:
                 unit = labels[path][1]
                 # 牆面一邊整面、一邊分區（或區代號不同）：缺的那一邊照實說，不寫成「未設定」。
                 missing = (("沒有這一區" if path.count(".") > 2 else "這一面分區（見各區）")
-                           if path.startswith(_MATERIAL_PATH_PREFIX) else "未設定")
+                           if path.startswith(_MATERIAL_PATH_PREFIX)
+                           else _NO_ZONE_SCATTERING if path.startswith(_ZONE_SCATTERING_PREFIX) else "未設定")
                 a_text = _text(left[path], unit) if path in left else missing
                 b_text = _text(right[path], unit) if path in right else missing
         elif left[path] == right[path]:
