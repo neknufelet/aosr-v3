@@ -249,3 +249,74 @@ def load_path_table(path: Path) -> ShellPathTable:
             data["order"], data["dist_m"], data["bounce_layer"], data["bounce_plane"], data["bounce_cos"],
             data["bounce_points"], data["departure"], int(data["blocked_count"]),
         )
+
+
+@dataclass(frozen=True)
+class ShellWindowPaths:
+    """反射時間窗補算（:func:`shell_window_paths`）的結果。
+
+    ``table`` 只收 ``from_order`` 階以上、``reached_order`` 階以內、總長不超過 ``max_length_m`` 的有效路徑（直達仍排第一）。
+    ``bound_m`` 是比 ``reached_order`` 高階的每一條路徑總長的下界；補到 ``max_order`` 還有沒剪掉的鏡像源就是 None（證明不了）。
+    """
+
+    table: ShellPathTable
+    reached_order: int
+    bound_m: float | None
+
+
+def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], receiver: tuple[float, float, float], *,
+                       from_order: int, max_length_m: float, max_order: int, tol_m: float,
+                       max_images: int = SHELL_MAX_IMAGE_SOURCES) -> ShellWindowPaths:
+    """逐階鏡射，總長一定超過 ``max_length_m`` 的鏡像源連同它往下的整支一起剪掉，剪到某一階一個都不剩為止。
+
+    剪枝的根據（凸房間殼、任何平面皆可）：一條有效路徑依序撞平面 ``f_1…f_m``，``I_j`` 是聲源對前 ``j`` 個平面
+    依序鏡射的鏡像源。前 ``j`` 段的長度等於 ``|I_{j−1}P_j| = |I_jP_j|``（``P_j`` 在第 ``j`` 個平面上），剩下的路
+    至少 ``|P_jR|``，所以總長 ≥ ``|I_jP_j| + |P_jR|`` ≥ ``|I_jR|``——**對每一個 j 都成立**。
+    因此某一個鏡像源離接收點已超過上限，以它為前綴的每一條路徑（不管再撞幾次）都超過上限；某一階剪完一個都不剩，
+    更高階的每一條路徑都在上限外，下界取所有被剪掉的鏡像源離接收點最近的那一個。這是長方體「每一軸最近鏡像距離
+    隨撞牆次數不減」那條性質在凸多面體上的版本（:mod:`aosr.physics.reflection_window` 模組說明要求重新證明的那一條）。
+    """
+    if not 1 <= from_order <= max_order:
+        raise ValueError(f"from_order 要在 1 到 {max_order} 之間，收到 {from_order}")
+    src = _check_point("聲源", source, faces, tol_m)
+    rcv = _check_point("接收點", receiver, faces, tol_m)
+    level = _Level(np.zeros((1, 0), dtype=np.int64), src[None, None, :].copy())
+    rows: list[tuple[int, IntArray, IntArray, FloatArray, FloatArray, FloatArray]] = []
+    blocked_count = 0
+    total = 0
+    pruned = float("inf")
+    for order in range(1, max_order + 1):
+        level = _mirror(level, faces, tol_m)
+        total += len(level.chains)
+        if total > max_images:
+            raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{order} 階）")
+        distance = np.linalg.norm(level.images[:, -1, :] - rcv[None, :], axis=1)
+        over = distance > max_length_m
+        if over.any():
+            pruned = min(pruned, float(distance[over].min()))
+        level = _Level(level.chains[~over], level.images[~over])
+        if not len(level.chains):
+            reached = max(order - 1, from_order)
+            return ShellWindowPaths(_assemble(faces, src, rcv, reached, rows, blocked_count), reached, pruned)
+        if order > from_order:
+            traced = _trace(level, rcv, src, faces, tol_m)
+            blocked_count += int(traced.blocked.sum())
+            keep = np.flatnonzero(traced.valid)
+            keep = keep[np.lexsort(level.chains[keep].T[::-1])]
+            rows.append((order, level.chains[keep], traced.triangles[keep], traced.cos[keep], traced.points[keep],
+                         level.images[keep, -1, :]))
+    return ShellWindowPaths(_assemble(faces, src, rcv, max_order, rows, blocked_count), max_order, None)
+
+
+def shell_order_lower_bound_m(faces: ShellFaces, source: tuple[float, float, float],
+                              receiver: tuple[float, float, float], *, order: int, tol_m: float) -> float | None:
+    """``order`` 階以上每一條路徑總長的下界：第 ``order`` 階全部鏡像源離接收點最近的那一個（理由同
+    :func:`shell_window_paths`）；那一階一個鏡像源都沒有就是 None。"""
+    src = _check_point("聲源", source, faces, tol_m)
+    rcv = _check_point("接收點", receiver, faces, tol_m)
+    level = _Level(np.zeros((1, 0), dtype=np.int64), src[None, None, :].copy())
+    for _ in range(order):
+        level = _mirror(level, faces, tol_m)
+    if not len(level.chains):
+        return None
+    return float(np.linalg.norm(level.images[:, -1, :] - rcv[None, :], axis=1).min())

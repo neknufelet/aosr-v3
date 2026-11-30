@@ -15,7 +15,7 @@ from aosr.reporting.evaluation import (
 from aosr.reporting.physics_stage import solve_checked_physics
 from aosr.reporting.result import RESULT_SCHEMA_VERSION, PairResult, ResultOrigin, SchemeResult, Timings
 from aosr.reporting.scheme import Scheme
-from aosr.reporting.validation import checked_inputs
+from aosr.reporting.validation import checked_scheme_inputs
 
 
 def run_scheme(
@@ -27,8 +27,8 @@ def run_scheme(
     """驗每一對、批次求解一次、組零件並評估一份候選。"""
     start = time.perf_counter()
     # 先驗方案與每一對、再讀登記簿、最後求解：錯誤先後跟拆分前一樣。
-    scheme, documents = checked_inputs(scheme, capabilities=capabilities,
-                                       directivity=directivity)
+    scheme, documents = checked_scheme_inputs(scheme, capabilities=capabilities,
+                                              directivity=directivity)
     registry = read_registry_settings(quality_targets_path, scheme.purpose)
     physics = solve_checked_physics(scheme, documents, capabilities=capabilities,
                                     directivity=directivity, fem_energies=fem_energies)

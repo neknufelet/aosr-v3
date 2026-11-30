@@ -26,6 +26,7 @@ CLOSURE = (
     'aosr.config.precision_contracts',
     'aosr.config.room_plan',
     'aosr.config.room_shell_import',
+    'aosr.config.shell_lane',
     'aosr.config.source_reference',
     'aosr.config.speaker_directivity',
     'aosr.config.three_lane_crossover',
@@ -34,6 +35,7 @@ CLOSURE = (
     'aosr.geometry.plan_walls',
     'aosr.geometry.room_shell',
     'aosr.geometry.room_shell_mesh',
+    'aosr.geometry.shell_faces',
     'aosr.geometry.shoebox',
     'aosr.geometry.shoebox_mesh',
     'aosr.materials',
@@ -58,6 +60,7 @@ CLOSURE = (
     'aosr.physics.geometric_lane',
     'aosr.physics.late_decay',
     'aosr.physics.late_energy',
+    'aosr.physics.plan_report_paths',
     'aosr.physics.receivers',
     'aosr.physics.reflection_screen',
     'aosr.physics.report_facts',
@@ -67,18 +70,23 @@ CLOSURE = (
     'aosr.physics.report_output',
     'aosr.physics.report_path_output',
     'aosr.physics.report_path_table',
+    'aosr.physics.report_plan',
     'aosr.physics.report_source',
     'aosr.physics.report_surfaces',
     'aosr.physics.report_validation',
     'aosr.physics.report_zone_seams',
     'aosr.physics.room_path_output',
     'aosr.physics.room_paths',
+    'aosr.physics.shell_geometric_lane',
+    'aosr.physics.shell_late_energy',
+    'aosr.physics.shell_paths',
     'aosr.physics.source_directivity',
     'aosr.physics.third_octave_decay',
     'aosr.physics.three_lane_report',
     'aosr.physics.three_lane_report_batch',
     'aosr.physics.three_lane_report_geometry',
     'aosr.physics.three_lane_report_materials',
+    'aosr.physics.three_lane_report_plan',
     'aosr.physics.three_lane_report_zones',
     'aosr.physics.totals',
     'aosr.physics.wall_reflections',
@@ -134,4 +142,6 @@ PYTHON_MINOR = (3, 12)
 # 由正式 physics_identity_parts 重錄；閉包加入平面描法、房間殼與它的網格與有限元素，資料清單加入平面界線與房間殼焊點設定。
 # #1403 併主線 #1417（#695 斜天雲）與 #1400（分區散射）後由正式 physics_identity_parts 重錄一次。
 # #1403 第三刀（身分換、算法不變）：平面驗證「貼牆算房內」改用平面的長度容差吸收換座標的進位誤差；正式 physics_identity_parts 重算，閉包與資料清單不變。
-CODE_DIGEST = "6ecbad604eec2ca97c8423b2a69636459c4773587ba53f4de2dffff80199d898"
+# #1403 第四刀 a 物理變更（長方形那一路數字不變）：第二階段單一方案收非長方形房間，報表輸入帶平面、反射與晚期改走房間殼；
+# 正式 physics_identity_parts 重算，閉包加入平面輸入、房間殼鏡像法與晚期、非長方形報表與輸出，資料清單不變。
+CODE_DIGEST = "782eec66363da7165f6833e66628e662fff59d49787db294058f84e019749d76"

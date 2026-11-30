@@ -403,6 +403,8 @@ def main(argv: list[str]) -> int:
                 raise RectangleZonesUnsupported(name, reason="分區方案請走 aosr.reporting.scheme_cli run")
         if inputs.furniture is not None:
             raise ValueError(FURNITURE_CLI_UNSUPPORTED)
+        if inputs.plan is not None:
+            raise ValueError("命令列不收非長方形房間（plan）：請走方案入口 aosr.reporting.scheme_cli run")
         solved = report_io.solver_inputs(inputs)
         capability = report_output.report_capability(table, solved.materials_by_wall)
         report = solve_three_lane_report(

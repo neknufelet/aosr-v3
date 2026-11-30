@@ -10,17 +10,19 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
-from aosr.geometry.shoebox import Wall
+from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics import report_io, three_lane_report
 from aosr.physics.reflection_screen import ReflectionScreen, build_reflection_screen
 from aosr.physics.report_io import ReportInput, ReportOutput, SolverInputs
+from aosr.physics.report_plan import RoomPlan
+from aosr.physics.three_lane_report_plan import PlanRoom, solve_plan_reports
 from aosr.physics.report_output import output_from_report, report_capability
 from aosr.physics.report_zone_seams import ZoneSeamTable, zone_measured_seams
 from aosr.physics.third_octave_decay import ThirdOctaveDecay, build_third_octave_decay
 from aosr.reporting.fem_slices import fem_inputs
 from aosr.reporting.scheme import Scheme, expected_pairs
-from aosr.reporting.validation import checked_inputs
+from aosr.reporting.validation import checked_scheme_inputs
 
 
 FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
@@ -87,8 +89,8 @@ def solve_scheme_physics(
     scheme: Scheme | object, *, capabilities: CapabilityTable, directivity: DirectivityDefaults,
 ) -> tuple[Scheme, SchemePhysics]:
     """驗每一對、批次求解一次並組物理零件；回傳已驗方案與原輸入供呼叫端建窗。"""
-    scheme, documents = checked_inputs(scheme, capabilities=capabilities,
-                                       directivity=directivity)
+    scheme, documents = checked_scheme_inputs(scheme, capabilities=capabilities,
+                                              directivity=directivity)
     return scheme, solve_checked_physics(scheme, documents, capabilities=capabilities, directivity=directivity)
 
 
@@ -107,21 +109,10 @@ def solve_checked_physics(
     contact_rel = (None if solved.furniture is None else furniture_contact_rel(default_precision_contracts_path()))
     fem = fem_inputs(scheme, solved, materials_by_wall=solved.materials_by_wall)
     before_solve = time.perf_counter()
-    raw = three_lane_report.solve_three_lane_reports(
-        source_model=solved.source_model, room=fem.room,
-        sources=fem.sources, receivers=fem.receivers,
-        sound_speed_m_s=fem.sound_speed_m_s,
-        density_kg_m3=fem.density_kg_m3,
-        impedance_by_wall=solved.impedance_by_wall, materials_by_wall=solved.materials_by_wall,
-        scattering_by_wall=solved.scattering_by_wall,
-        reflection_order_k=solved.reflection_order_k,
-        low_frequency_axis=solved.low_frequency_axis,
-        capability=(report_capability(capabilities, solved.materials_by_wall) if solved.surface_zones_by_wall is None else
-                    report_capability(capabilities, solved.materials_by_wall, solved.surface_zones_by_wall)),
-        surface_zones_by_wall=solved.surface_zones_by_wall,
-        fem_energies=fem_energies,
-        furniture=solved.furniture, contact_rel=contact_rel,
-    )
+    if first.plan is not None:
+        raw = _solve_plan(solved, first.plan, fem.sources, fem.receivers, capabilities, fem_energies)
+    else:
+        raw = _solve_box(solved, fem.room, fem.sources, fem.receivers, capabilities, fem_energies, contact_rel)
     before_output = time.perf_counter()
     pairs = tuple(_pair(scheme, key, *documents[key], raw[key], solved=solved, contact_rel=contact_rel) for key in documents)
     del raw
@@ -132,3 +123,39 @@ def solve_checked_physics(
         "inputs_by_pair": {key: inputs for key, (_document, inputs) in documents.items()},
         "materials_by_wall": solved.materials_by_wall,
     }, context={"table": capabilities, "directivity": directivity})
+
+
+def _solve_plan(solved: SolverInputs, plan: RoomPlan, sources: Mapping[str, Point], receivers: Mapping[str, Point],
+                capabilities: CapabilityTable, fem_energies: Mapping[tuple[str, str], Sequence[float]] | None,
+                ) -> dict[tuple[str, str], three_lane_report.ThreeLaneReport]:
+    """非長方形房間（#1403）走房間殼那一路；家具、天雲、牆面分區還不收（方案門口已擋，這裡再守一次）。"""
+    if solved.furniture is not None or solved.surface_zones_by_wall is not None:
+        raise ValueError("非長方形房間還不收家具、天雲與牆面分區")
+    return solve_plan_reports(
+        room=PlanRoom.of(plan, solved.room), source_model=solved.source_model,
+        sources=sources, receivers=receivers, sound_speed_m_s=solved.sound_speed_m_s,
+        density_kg_m3=solved.density_kg_m3, materials_by_wall=solved.materials_by_wall,
+        scattering_by_wall=solved.scattering_by_wall,
+        capability=report_capability(capabilities, solved.materials_by_wall, plan=True),
+        reflection_order_k=solved.reflection_order_k, low_frequency_axis=solved.low_frequency_axis,
+        fem_energies=fem_energies)
+
+
+def _solve_box(solved: SolverInputs, room: Room, sources: Mapping[str, Point], receivers: Mapping[str, Point],
+               capabilities: CapabilityTable, fem_energies: Mapping[tuple[str, str], Sequence[float]] | None,
+               contact_rel: float | None) -> dict[tuple[str, str], three_lane_report.ThreeLaneReport]:
+    return three_lane_report.solve_three_lane_reports(
+        source_model=solved.source_model, room=room,
+        sources=sources, receivers=receivers,
+        sound_speed_m_s=solved.sound_speed_m_s,
+        density_kg_m3=solved.density_kg_m3,
+        impedance_by_wall=solved.impedance_by_wall, materials_by_wall=solved.materials_by_wall,
+        scattering_by_wall=solved.scattering_by_wall,
+        reflection_order_k=solved.reflection_order_k,
+        low_frequency_axis=solved.low_frequency_axis,
+        capability=(report_capability(capabilities, solved.materials_by_wall) if solved.surface_zones_by_wall is None else
+                    report_capability(capabilities, solved.materials_by_wall, solved.surface_zones_by_wall)),
+        surface_zones_by_wall=solved.surface_zones_by_wall,
+        fem_energies=fem_energies,
+        furniture=solved.furniture, contact_rel=contact_rel,
+    )

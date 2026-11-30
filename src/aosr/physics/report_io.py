@@ -55,6 +55,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.physics.report_measured import MeasuredSeam
 from aosr.physics.report_furniture import AbsoluteFurniture, normalized_furniture
+from aosr.physics.report_plan import RoomPlan, plan_shortfall_text
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, SUPPORTED_MIN_ORDER
 from aosr.physics.report_path_output import (
     PathFurnitureMaterial as PathFurnitureMaterial,
@@ -211,6 +212,12 @@ class ReportInput(_FactsModel):
         json_schema_extra=facts("家具清單", "1", NO_BASIS_TEXT, NOT_MEASURED),
     )
 
+    plan: RoomPlan | None = Field(
+        default=None, exclude_if=lambda v: v is None,
+        description="非長方形房間的平面（票 #1403）：room_m 是外框，平面說前牆是哪一面、每面牆怎麼推；省略就是長方體",
+        json_schema_extra=facts("房間平面", "m", "外框角落為原點，從外框往內量", NOT_MEASURED),
+    )
+
     @field_validator("furniture")
     @classmethod
     def _normalized_furniture(cls, value: tuple[AbsoluteFurniture, ...] | None) -> tuple[AbsoluteFurniture, ...] | None:
@@ -315,6 +322,18 @@ class ReportInput(_FactsModel):
         return self
 
     @model_validator(mode="after")
+    def _plan_walls_long_enough(self) -> Self:
+        """平面每面牆都要夠長；非長方形房間還不收牆面分區（分區切在外框的牆上，對不上平面的牆）。"""
+        if self.plan is None:
+            return self
+        if self.surface_zones_by_wall is not None:
+            raise FieldValueError("plan", "非長方形房間還不收牆面分區")
+        short = plan_shortfall_text(self.plan, self.room_m)
+        if short is not None:
+            raise FieldValueError("plan", short)
+        return self
+
+    @model_validator(mode="after")
     def _analytic_aim_is_inside_room_and_not_source(self) -> Self:
         if not isinstance(self.source_model, AnalyticAxisymmetricInput):
             return self
@@ -341,6 +360,7 @@ SCENE_FINGERPRINT_FIELDS: Final[tuple[str, ...]] = (
     "reflection_order_k",
     "low_frequency_axis",
     "furniture",
+    "plan",
 )
 
 
@@ -357,10 +377,14 @@ def scene_fingerprint(inputs: ReportInput) -> str:
     兩座標由 :class:`SceneSection` 逐份另帶，不能拆散共享場景的身分。
     ``furniture``（換算後的絕對家具清單）也納入；沒有家具時只拿掉這一個鍵、其他欄位的
     ``null`` 照舊，所以沒有家具的場景指紋跟加家具以前逐位相同（#559 第四支）。
+    ``plan``（非長方形房間的平面）同理：長方體拿掉這一個鍵，指紋跟加平面以前逐位相同；外框一樣、平面不同的
+    兩間房指紋不同（#1403）。
     """
     shared = inputs.model_dump(mode="json", include=set(SCENE_FINGERPRINT_FIELDS))
     if inputs.furniture is None:
         shared.pop("furniture", None)
+    if inputs.plan is None:
+        shared.pop("plan", None)
     canonical = json.dumps(
         shared, sort_keys=True, separators=(",", ":"), allow_nan=False
     )
