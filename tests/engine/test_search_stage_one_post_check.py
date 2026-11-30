@@ -344,3 +344,33 @@ def test_interrupt_on_first_write_closes_as_stopped(tmp_path: Path, monkeypatch:
     saved = StageOnePostCheckSummary.model_validate_json((folder / "summary.json").read_bytes())
     assert hit and result.state == "stopped" and saved == result
     assert result.seats[0].state == "stopped" and result.seats[1:] == first.seats[1:]
+
+
+def test_plan_room_seat_says_not_supported_and_is_not_sent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # #1403：模態診斷只會算長方形。試算 8 換成帶平面的方案（細算結果裡的方案跟方案檔同一份），
+    # 那一席照實寫還不支援、不開子行程、不算失敗；其餘三席照舊診斷。
+    from aosr.reporting.scheme import Scheme
+    from aosr.search import stage_one_post_check as post_check
+    store = prepared(tmp_path, monkeypatch)
+    corner = {"along_end_m": 0.0, "along_side_m": 0.0}
+    side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+    plan = {"front_wall": "x0", "left": side, "right": side, "front_left": corner, "front_right": corner,
+            "back_left": corner, "back_right": corner}
+    load, read = post_check.load_scheme, post_check.read_stage_one_refined_result
+
+    def with_plan(scheme: Scheme) -> Scheme:
+        document = scheme.model_dump(mode="json")
+        document["scene"]["plan"] = plan
+        return Scheme.model_validate(document)
+
+    target = store.scheme_path_for(store.refine_result_path(8))
+    monkeypatch.setattr(post_check, "load_scheme", lambda path: with_plan(load(path)) if path == target else load(path))
+    monkeypatch.setattr(post_check, "read_stage_one_refined_result", lambda store_, number: (
+        read(store_, number).model_copy(update={"scheme": with_plan(read(store_, number).scheme)}) if number == 8
+        else read(store_, number)))
+    result = run(store, tmp_path / "child")
+    assert result.state == "done"
+    assert result.seats[0].state == "skipped" and result.seats[0].reason_text == post_check.PLAN_UNSUPPORTED
+    assert "還不支援" in result.seats[0].reason_text
+    assert [Path(args[0]).name for args in calls(tmp_path / "child")] == [f"trial-{n:06d}-scheme.json" for n in (2, 1, 5)]
+    assert all(seat.state == "diagnosed_not_scored" for seat in result.seats[1:])
