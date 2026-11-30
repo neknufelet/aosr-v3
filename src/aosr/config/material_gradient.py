@@ -17,7 +17,7 @@ import tomllib
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt, StrictStr, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StrictInt, StrictStr, model_validator
 
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
@@ -64,7 +64,13 @@ ExactFloat = Annotated[float, BeforeValidator(_exact_float)]
 
 
 class DescentSettings(BaseModel):
-    """投影梯度下降＋回溯線搜尋（Armijo）的步數、步長與兩個停止值。"""
+    """投影梯度下降＋回溯線搜尋（Armijo）的步數、步長與兩個停止值。
+
+    ``warm_start``（暖啟動，#1050）為真：每一步第一個試探步長取「上一步接受的步長 ÷ ``backtrack_ratio``」、以
+    ``initial_step`` 封頂（每一段的第一步仍從 ``initial_step`` 起）；為假照舊每一步都從 ``initial_step`` 起。
+    開著才進兩個指紋（:func:`_drop_warm_start_off`）：關著的找法跟加欄之前逐位相同，指紋也跟加欄之前逐位相同；
+    開著指紋就變，用舊找法開始的資料夾接續不上。
+    """
 
     model_config = _FROZEN
 
@@ -74,6 +80,7 @@ class DescentSettings(BaseModel):
     armijo_constant: ExactFloat = Field(gt=0.0, lt=1.0)
     gradient_norm_stop: ExactFloat = Field(gt=0.0)
     min_step: ExactFloat = Field(gt=0.0)
+    warm_start: StrictBool
 
     @model_validator(mode="after")
     def _min_below_initial(self) -> Self:
@@ -259,8 +266,10 @@ class MaterialGradientSettings(BaseModel):
     @property
     def fingerprint(self) -> str:
         """庚二以前的欄位（扣掉 ``[templates]`` 與家族的換樣板三欄）驗證後內容的正規化 JSON SHA-256 十六進位指紋，
-        寫進庚二步驟帳本標頭與 ``project.json``；跟加欄之前同一份設定算出來逐位相同。"""
+        寫進庚二步驟帳本標頭與 ``project.json``；跟加欄之前同一份設定算出來逐位相同（``warm_start`` 加欄之後只在關著時成立，
+        開著指紋就變，#1050）。"""
         content = self.model_dump(mode="json", exclude={"templates"})
+        _drop_warm_start_off(content)
         content["family"] = [{key: value for key, value in family.items() if key not in _TEMPLATE_FIELDS}
                              for family in content["family"]]
         return _digest(content)
@@ -268,10 +277,21 @@ class MaterialGradientSettings(BaseModel):
     @property
     def full_fingerprint(self) -> str:
         """全部欄位（含 ``[templates]`` 與家族的換樣板三欄）的指紋，寫進換樣板帳本標頭。"""
-        return _digest(self.model_dump(mode="json"))
+        content = self.model_dump(mode="json")
+        _drop_warm_start_off(content)
+        return _digest(content)
 
 
 _TEMPLATE_FIELDS: Final = frozenset(("template_preset", "initial_thickness_m", "initial_cavity_m"))
+
+
+def _drop_warm_start_off(content: dict[str, object]) -> None:
+    """指紋用的內容就地改：暖啟動關著就拿掉 ``descent.warm_start``（#1050），關著的設定跟加欄之前算出同一個指紋。"""
+    descent = content["descent"]
+    if not isinstance(descent, dict):
+        raise TypeError("descent 必須傾印成表")
+    if descent["warm_start"] is False:
+        content["descent"] = {key: value for key, value in descent.items() if key != "warm_start"}
 
 
 def _digest(content: object) -> str:

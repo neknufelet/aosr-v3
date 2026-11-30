@@ -11,7 +11,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from aosr.config.construction_presets import load_construction_presets
-from aosr.config.material_gradient import load_material_gradient_settings
+from aosr.config.material_gradient import MaterialGradientSettings, load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gradient.surrogate_coverage import family_coverage
 from aosr.gui.gradient_plan import GradientRequest, plan_search
@@ -63,6 +63,10 @@ def legacy_entries() -> tuple[library.LibraryEntry, ...]:
     return tuple(adapter.validate_python(doc) for doc in docs)
 
 
+def _warm_start_off(settings: MaterialGradientSettings) -> MaterialGradientSettings:
+    return settings.model_copy(update={"descent": settings.descent.model_copy(update={"warm_start": False})})
+
+
 def artifacts(directory: Path) -> dict[str, object]:
     entries = legacy_entries()
     user_library_path(directory).write_text(library.dump_user_library(entries), encoding="utf-8")
@@ -78,7 +82,9 @@ def artifacts(directory: Path) -> dict[str, object]:
         "snapshot_family_sha256": hashlib.sha256(search_library.snapshot_bytes(joined.entries)).hexdigest(),
         "snapshot_fixed_sha256": hashlib.sha256(search_library.snapshot_bytes(joined.entries, fixed)).hexdigest(),
         "coverage": [row.model_dump(mode="json") for row in family_coverage(joined.settings, joined.presets)],
-        "fingerprint": joined.settings.fingerprint,
+        # #1050：這份答案錄在搜尋設定加 descent.warm_start 之前；暖啟動關著的指紋跟那時逐位相同，所以這裡比關著的，
+        # 開著會讓指紋變（由 test_material_gradient_warm_start 守）。
+        "fingerprint": _warm_start_off(joined.settings).fingerprint,
         "candidates": [row.model_dump(mode="json") for row in search_library.fixed_candidates(targets, presets, fixed)],
         "listing": listing,
         "zones": {entry.id: {"material": change.material.model_dump(mode="json"), "note": change.note,

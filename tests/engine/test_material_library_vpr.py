@@ -56,8 +56,10 @@ PINNED: dict[str, tuple[str, int]] = {
     "user_library.json": ("dfdbb6d69d52d79dd1a35fba1fe62c7644e5554c713c4ab27ed5f7f7cc99f9d5", 3181),
     "snapshot_v1.json": ("cbb87d20d9335d04fdb1ca08f78cc054b44109ad28faaa5210fcb955e8ed9477", 1014),
     "snapshot_v2.json": ("a8711bcf8dc5580f4eef70b9bcf86b776077d82d7a689bc8235359c6306595a2", 2461),
-    "search_materials.json": ("e779070cfddb3dd095b23eccd93655df06388c0126cbdd516be17038fd76916c", 10428),
-    "plan.json": ("6a743d091e87f5d333f25931f2f7cf106ee90a99dc49ccc1e4d490b253adb831", 2442),
+    # #1050：搜尋設定多 descent.warm_start 一格（產品檔開著），開著兩個指紋跟著變，這兩份照分支重存；
+    # 改成關著、搜尋設定拿掉那一格重算等於 e779070c…（10428）與 6a743d09…，其餘八份一個位元都沒動
+    "search_materials.json": ("180c9070f12f2bea5ac9a3182ce549db5b5be1e73a1c17e300dece056ec17bcf", 10454),
+    "plan.json": ("2f43f439b8f46649668fb8abd7ec2621b2d51c64eb13c27b371f28f3a6045faa", 2442),
     "api_materials_rows.json": ("9cb065dd945b2726d7a3a09fc9e35d08c49cf7ab7640effd0fd67f5c44d99892", 142217),
     "api_materials_old_kind_labels.json": ("3bcd2f32eaaaca4e02ca9633ab80d1fefabdabb428e044fb335d78b9c32bdf8c", 69),
     "api_materials_rest.json": ("f39da21a44d281354d0469e793177a77a8bbfab3f07550becfa307983d10391d", 14634),
