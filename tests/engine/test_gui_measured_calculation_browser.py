@@ -17,6 +17,7 @@ from tests.engine.test_gui_construction_calculation_browser import calculate, re
 from tests.engine.test_gui_input_setup_browser import _save_readback
 from tests.engine.test_gui_measured_input_browser import _filled_draft_preset, apply_draft, start_draft, table_points
 from tests.engine.test_measured_web_input import floor
+from tests.engine._input_step import in_step
 
 
 def check_result_page(page: Page) -> None:
@@ -125,7 +126,7 @@ def test_fill_save_reload_one_real_run_and_result_pages(tmp_path: Path, browser:
         page.locator('#point-floor-0-real_pa_s_m').fill(str(TYPED_REAL))
         page.locator('#layer-floor-0-thickness_m').fill(str(TYPED_BASE_THICKNESS))
         identifier, result = calculate(page, tmp_path, start + 600)
-        assert page.locator('#result-link').get_attribute('href') == f'/results/{identifier}'
+        assert in_step(page, '#result-link').get_attribute('href') == f'/results/{identifier}'
         on_disk = json.loads((tmp_path / 'schemes' / 'measured-a.json').read_text())
         check_typed_values_reached_calculation(on_disk, result)
         check_solver_used_typed_base_thickness(tmp_path, result, preset_thickness)

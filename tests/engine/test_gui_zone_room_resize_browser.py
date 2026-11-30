@@ -17,6 +17,7 @@ from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write, _zones
 from tests.engine.test_gui_zone_overview_browser import SAMPLE, SAMPLE_DESIGN
 from tests.engine.test_gui_zone_overview_tasks_browser import _open_overview, _send_to_search
+from tests.engine._input_step import in_step
 
 
 def _files(tmp_path: Path) -> tuple[Path, Path]:
@@ -43,8 +44,8 @@ def test_resize_saves_each_original_zone(tmp_path: Path, browser: Browser, axis:
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, SAMPLE)
-        page.locator("#room-" + axis).fill(str(value))
-        page.locator("#room-" + axis).press("Tab")
+        in_step(page, "#room-" + axis).fill(str(value))
+        in_step(page, "#room-" + axis).press("Tab")
         page.wait_for_function("!pendingRoomResize()")
         assert json.loads(path.read_text()) == before  # 調整只動網頁上的草稿：沒按儲存，檔案一個字都不變
         page.locator("#save").click()
@@ -58,11 +59,11 @@ def test_resize_saves_each_original_zone(tmp_path: Path, browser: Browser, axis:
         if axis == "Lz":
             # #1265 單元 3 起分區的牆每一區列在第 2 段右欄「每一區的位置與大小」（選中那一面才列；寫寬 × 高，不寫 u／v）：
             # 先點前牆再看第一區（z1，原本落地到頂）的高跟著變成 3.2。
-            page.locator("#elevation-wall-yL").click()
+            in_step(page, "#elevation-wall-yL").click()
             open_fold(page, "zone-numbers-fold")  # 摺疊預設收著：點開、看得見才算（審查：收著時 to_contain_text 也讀得到字）
             expect(page.locator("#zoned-list-yL #zone-size-yL-z1")).to_be_visible()
             expect(page.locator("#zoned-list-yL #zone-size-yL-z1")).to_contain_text("× 3.2")
-            page.locator("#elevation-panel").screenshot(path=tmp_path / "front-saved.png")
+            in_step(page, "#elevation-panel").screenshot(path=tmp_path / "front-saved.png")
 
 
 def test_shrink_keeps_blocked_wall_and_names_its_zone(tmp_path: Path, browser: Browser) -> None:
@@ -71,11 +72,11 @@ def test_shrink_keeps_blocked_wall_and_names_its_zone(tmp_path: Path, browser: B
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, SAMPLE)
-        page.locator("#elevation-wall-xL").click()
+        in_step(page, "#elevation-wall-xL").click()
         right = _zones(page, "xL")
-        page.locator("#room-Ly").fill("5.25")  # 右牆窗旁 auto4 剩 0.15 公尺；地毯放得下
-        page.locator("#room-Ly").press("Tab")
-        size = page.locator("#elevation-size")
+        in_step(page, "#room-Ly").fill("5.25")  # 右牆窗旁 auto4 剩 0.15 公尺；地毯放得下
+        in_step(page, "#room-Ly").press("Tab")
+        size = in_step(page, "#elevation-size")
         expect(size).to_contain_text("0.2 公尺")
         label = page.evaluate("zoneLabels('xL').get('auto4')")
         for word in ("右牆", label["numberText"], label["name"], "先"):
@@ -87,7 +88,7 @@ def test_shrink_keeps_blocked_wall_and_names_its_zone(tmp_path: Path, browser: B
         expect(size).to_be_visible()
         assert path.read_bytes() == before
         size.screenshot(path=tmp_path / "right-blocked.png")
-        page.locator("#room-Ly").fill("5.8")
+        in_step(page, "#room-Ly").fill("5.8")
         page.locator("#save").click()
         expect(page.locator("#messages")).to_have_text("方案已儲存")
         expect(size).not_to_contain_text("0.2 公尺")
@@ -101,7 +102,7 @@ def test_save_locks_the_form_while_resizing(tmp_path: Path, browser: Browser) ->
         _open_scheme(page, SAMPLE)
         held: list[Route] = []
         page.route("**/api/zone-resize", lambda route: held.append(route))
-        page.locator("#room-Lz").fill("3.2")
+        in_step(page, "#room-Lz").fill("3.2")
         page.locator("#save").click()
         for _ in range(200):  # 攔到的那一筆要等瀏覽器送出才進得了清單：最多等 10 秒
             if held:
@@ -120,7 +121,7 @@ def _returned(page: Page, name: str = SAMPLE) -> None:
     page.get_by_role("link", name="回方案輸入頁").click()
     expect(page.locator("#save-id")).to_have_value(name)
     for axis, value in (("Lx", "5.2"), ("Ly", "5.5"), ("Lz", "3.15")):
-        expect(page.locator("#room-" + axis)).to_have_value(value)
+        expect(in_step(page, "#room-" + axis)).to_have_value(value)
     expect(page.locator("#zone-page")).to_be_hidden()
     expect(page.locator("#scheme-menu-button")).to_be_in_viewport()
 

@@ -19,8 +19,8 @@
 .app svg [stroke="#334b58"]{stroke:var(--soft)}
 .app svg [stroke="#167997"]{stroke:var(--c1)}
 .app svg [fill="#167997"]{fill:var(--c1)}
-.app svg [stroke="#db6b3a"]{stroke:var(--acc)}
-.app svg [fill="#db6b3a"]{fill:var(--acc)}
+.app svg [stroke="#db6b3a"]{stroke:var(--ink)}
+.app svg [fill="#db6b3a"]{fill:var(--ink)}
 .app svg [stroke="#697e6a"]{stroke:var(--fix)}
 .app svg [fill="#697e6a"]{fill:var(--fix)}
 .app svg [stroke="#b01b6a"]{stroke:var(--c4)}

@@ -132,7 +132,7 @@ def test_a_search_page_that_never_opens_gives_this_page_back_and_says_so(tmp_pat
         expect(page.locator("#zone-page-note")).to_have_text(
             "方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「拿去搜尋」")
         expect(page.locator("#zone-page-note")).to_have_class("notice")
-        assert page.url == f"{base}/"
+        assert page.url == f"{base}/?step=03"
         answers[0] = 200
         page.locator("#zone-page-search").click()
         page.wait_for_url(f"**/gradient?scheme={SAMPLE}")
@@ -323,7 +323,7 @@ def test_a_scheme_swapped_in_by_the_page_itself_before_the_jump_is_not_what_the_
         results[0].continue_()
         expect(page.locator("#zone-page-note")).to_have_text(f"存檔途中換了方案：「{SAMPLE}」照樣存好，這次不跳搜尋頁")
         page.wait_for_load_state("networkidle")
-        assert jumps == [] and page.url == f"{base}/"
+        assert jumps == [] and page.url == f"{base}/?step=03"
         assert page.evaluate("scheme.scheme_id") == OTHER and watched.page_errors == []
     stored = json.loads((tmp_path / "designs" / f"{SAMPLE}.json").read_text(encoding="utf-8"))["zones"]
     assert stored == {"yL": {"z3": SEARCH}}
@@ -345,7 +345,7 @@ def test_refused_apply_keeps_draft_and_never_sends_search(tmp_path: Path, browse
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "yL/z1")
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         page.wait_for_load_state("networkidle")
-        assert sent == [] and page.url == base + "/"
+        assert sent == [] and page.url == base + "/?step=03"
 
 
 @pytest.mark.parametrize("endpoint", ["plan", "zone-limits"])
@@ -393,5 +393,5 @@ def test_combined_batch_reply_cannot_write_into_replacement_scheme(tmp_path: Pat
         batch.release()
         page.wait_for_function("!document.body.inert")
         assert page.evaluate(state) == before
-        assert page.evaluate("scheme.scheme_id") == OTHER and page.url == base + "/"
+        assert page.evaluate("scheme.scheme_id") == OTHER and page.url == base + "/?step=03"
         assert not (tmp_path / "designs" / f"{OTHER}.json").exists()

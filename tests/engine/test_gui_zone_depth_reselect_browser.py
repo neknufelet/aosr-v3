@@ -14,6 +14,7 @@ from tests.engine.test_gui_zone_elevation_browser import _open_scheme
 from tests.engine.test_gui_zone_limits import _ENTRY, _scheme, _zones
 from tests.engine.test_gui_zone_modes_browser import _save
 from tests.engine.test_gui_zone_overview_tasks_browser import _apply, _click_zone
+from tests.engine._input_step import in_step
 
 
 def test_reselect_rechecks_the_same_zone_cap(tmp_path: Path, browser: Browser) -> None:
@@ -38,7 +39,7 @@ def test_reselect_rechecks_the_same_zone_cap(tmp_path: Path, browser: Browser) -
         page.goto(base)
         _open_scheme(page, name)
         for identifier in ("woven_deep", "woven_slim"):
-            page.locator("#zone-page-open").click()
+            in_step(page, "#zone-page-open").click()
             _click_zone(page, "x0/whole_wall")
             page.locator("#zone-panel-mode-fixed").check()
             pick_fixed_row(page, identifier)

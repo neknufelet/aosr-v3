@@ -16,6 +16,7 @@ from playwright.sync_api import Browser, Page, expect
 from tests.engine._input_page_steps import commit_and_settle, open_example_scheme, open_results, open_save_as, open_scheme, recheck, reveal
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser
+from tests.engine._input_step import in_step
 
 WIDTH = 1440
 # 同一行：兩格的垂直中線差不到幾個像素（按鈕比輸入格高一點，中線仍對齊）。
@@ -78,11 +79,11 @@ def test_plan_views_show_one_drawing_at_a_time_with_readable_labels(tmp_path: Pa
     with _serve(tmp_path) as base, _open(browser, f"{base}/", viewport_width=WIDTH) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        page.locator("#zoom-xz circle").first.wait_for(state="attached")
+        in_step(page, "#zoom-xz circle").first.wait_for(state="attached")
         first = _box(page, PANELS[0])
         every_size: list[float] = []
         for name in PANELS:
-            page.locator(f"#view-{name[1:]}").click()
+            in_step(page, f"#view-{name[1:]}").click()
             expect(page.locator(name)).to_be_visible()
             for other in PANELS:
                 if other != name:
@@ -136,7 +137,7 @@ def test_check_passed_is_green_and_problems_use_notice(tmp_path: Path, browser: 
         top_ok = top.evaluate("node => getComputedStyle(node).color")
         red, green, blue = (int(part) for part in re.findall(r"\d+", top_ok)[:3])
         assert green > red and green > blue, top_ok
-        page.locator("#room-Lx").fill("")
+        in_step(page, "#room-Lx").fill("")
         recheck(page)
         page.wait_for_function("() => document.getElementById('messages').textContent.includes('空著沒填')")
         problem = _message_style(page)
@@ -175,7 +176,7 @@ def test_rows_and_legend_use_chinese_names_from_label_table(tmp_path: Path, brow
         # 喇叭 left 與座位 left 看起來要不一樣。
         assert expected["speaker-left"] != expected["receiver-left"]
         # 平面圖底下的點清單用同一套名字：「標記－中文名（代號）：座標」。
-        legend = dict(page.locator("#plan-legend li").evaluate_all(
+        legend = dict(in_step(page, "#plan-legend li").evaluate_all(
             "nodes => nodes.map(node => [node.dataset.id, node.textContent])"))
         for field_prefix, name in expected.items():
             kind, code = field_prefix.split("-", 1)
@@ -215,7 +216,7 @@ def _blank_and_press(page: Page, button: str, fields: tuple[str, ...], trail: ob
     for field in fields:
         reveal(page, field)
     for field in fields:
-        page.locator(field).fill("")
+        in_step(page, field).fill("")
     # 填了要真的留在格子裡：#1145 那次是按鍵落到頁面本身、格子沒清到，到後面才以別的樣子紅。
     # 全部填完才一起讀：每填一格就讀一次會在兩格之間多一趟來回，正好把那段先後蓋掉、病就看不到了。
     assert all(page.locator(field).input_value() == "" for field in fields), f"清空了沒留住\n{trail}"
@@ -265,7 +266,7 @@ def test_save_as_answers_beside_its_row_in_its_own_words(tmp_path: Path, browser
         page.locator("#save").click()
         page.wait_for_function("() => document.getElementById('save-as-note').textContent === ''")
         for field, value in before.items():
-            page.locator(field).fill(value)
+            in_step(page, field).fill(value)
         assert {field: page.locator(field).input_value() for field in before} == before, f"填回去沒留住\n{trail}"
         open_save_as(page)
         page.locator("#save-as").click()
@@ -380,7 +381,7 @@ def test_open_failure_is_said_right_at_the_open_button(tmp_path: Path, browser: 
         (tmp_path / "schemes" / "outside.json").write_text(json.dumps({**scheme, "scheme_id": "outside"}))
         page.reload(wait_until="networkidle")
         reveal(page, "#plan-legend li").first.wait_for()
-        room = page.locator("#room-Lx").input_value()
+        room = in_step(page, "#room-Lx").input_value()
         open_scheme(page, "outside")
         page.wait_for_function("() => document.getElementById('open-note').textContent !== ''")
         below = page.locator("#messages").inner_text()
@@ -389,7 +390,7 @@ def test_open_failure_is_said_right_at_the_open_button(tmp_path: Path, browser: 
         assert below and note.inner_text() == f"沒有打開「outside」：{below}"
         assert note.get_attribute("class") == "notice"
         assert page.locator("#save-id").input_value() == opened
-        assert page.locator("#room-Lx").input_value() == room
+        assert in_step(page, "#room-Lx").input_value() == room
         # 那句緊跟著「打開」：在按鈕旁邊或正下方，整句落在視窗裡（bounding_box 以目前視窗的左上角為原點）。
         button, hint, viewport = _box(page, "#scheme-menu-button"), _box(page, "#open-note"), page.viewport_size
         assert viewport is not None
@@ -423,7 +424,7 @@ def test_only_the_calculation_cell_carries_the_technical_tooltip(tmp_path: Path,
 
 
 def _multiples(page: Page) -> dict[str, str]:
-    return cast(dict[str, str], page.locator("#walls").evaluate(
+    return cast(dict[str, str], in_step(page, "#walls").evaluate(
         "node => Object.fromEntries([...node.querySelectorAll('span[id^=multiple-]')].map(s => [s.id, s.textContent]))"))
 
 
@@ -438,7 +439,7 @@ def test_impedance_multiple_never_sits_beside_a_changed_or_blank_box(tmp_path: P
         before = _multiples(page)
         assert all(text.startswith("約 ρc 的") for text in before.values()), before
         floor = reveal(page, "#wall-floor").input_value()  # #1265 單元 3 起收在第 2 段「換原本的牆」裡
-        page.locator("#wall-floor").fill("")
+        in_step(page, "#wall-floor").fill("")
         page.wait_for_function("() => document.getElementById('multiple-floor').textContent === ''")
         assert {key: text for key, text in _multiples(page).items() if key != "multiple-floor"} == \
             {key: text for key, text in before.items() if key != "multiple-floor"}

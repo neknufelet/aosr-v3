@@ -24,6 +24,7 @@ from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _open_scheme, _ready_pixel, _write, _zones
 from tests.engine.test_gui_zone_symmetry_browser import _settled
+from tests.engine._input_step import in_step
 
 NAME = "zone-naming-sample"
 FRONT = "yL"
@@ -73,7 +74,7 @@ def _room(tmp_path: Path, browser: Browser, boxes: tuple[CutBox, ...] = (), *, c
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, NAME)
-        page.locator(f"#elevation-wall-{wall}").click()
+        in_step(page, f"#elevation-wall-{wall}").click()
         _settled(page)
         yield page
         assert not watched.page_errors
@@ -88,11 +89,11 @@ def _rect(page: Page, selector: str) -> list[float]:
 
 
 def _shot(page: Page, folder: Path, name: str) -> None:
-    page.locator("#elevation-panel").screenshot(path=folder / f"{name}.png")
+    in_step(page, "#elevation-panel").screenshot(path=folder / f"{name}.png")
 
 
 def _optimize(page: Page) -> None:
-    page.locator("#zone-page-open").click()
+    in_step(page, "#zone-page-open").click()
     _settled(page)
     page.locator("#zone-map [data-wall=yL][data-zone=z1] .zv-fill").click()
     page.locator("#zone-panel-mode-search").check()
@@ -131,14 +132,14 @@ def test_move_resize_delete_preserve_other(tmp_path: Path, browser: Browser) -> 
         moved = _drawn(page)
         assert moved["z2"]["u_m"] == pytest.approx([x - 0.2 for x in SECOND.u_m])
         assert moved["z1"]["u_m"] == pytest.approx([x + 0.2 for x in FIRST.u_m])
-        page.locator("#elevation-width").fill("1.05")
+        in_step(page, "#elevation-width").fill("1.05")
         _cut_by(page, "press:Enter")
         adjusted = _drawn(page)
         assert adjusted["z2"]["u_m"] == pytest.approx([3.1, 4.15])
         assert adjusted["stay"] == moved["stay"] == original["stay"]
         labels = page.evaluate("""['z1','z2'].map(k=>zoneLabels('yL').get(k)).map(l=>l.numberText+'（'+l.name+'）')""")
         _cut_by(page, "#elevation-delete")
-        expect(page.locator("#elevation-note.ok")).to_have_text(f"刪掉 {labels[0]}，{labels[1]} 因為左右對稱一起刪了")
+        expect(in_step(page, "#elevation-note.ok")).to_have_text(f"刪掉 {labels[0]}，{labels[1]} 因為左右對稱一起刪了")
         assert _drawn(page) == {"stay": original["stay"]}
         _shot(page, tmp_path, "deleted-pair")
 
@@ -151,22 +152,22 @@ def test_blocked_then_repair(tmp_path: Path, browser: Browser) -> None:
         found = _drawn(page)
         assert set(found) == {"z1", *before} and all(found[k] == v for k, v in before.items())
         label = page.evaluate("zoneCalled('yL', 'block')")
-        expect(page.locator("#elevation-note")).to_contain_text(label)
+        expect(in_step(page, "#elevation-note")).to_contain_text(label)
         _cut_by(page, "#elevation-complete")
         _shot(page, tmp_path, "blocked")
-        page.locator("#elevation [data-zone-id=block] > rect").click()
-        page.locator("#elevation-height").fill("0.6")
+        in_step(page, "#elevation [data-zone-id=block] > rect").click()
+        in_step(page, "#elevation-height").fill("0.6")
         _cut_by(page, "press:Enter")
-        page.locator("#elevation-bottom").fill("2.3")
+        in_step(page, "#elevation-bottom").fill("2.3")
         _cut_by(page, "press:Enter")
-        page.locator("#elevation [data-zone-id=z1] > rect").click()
-        page.locator("#elevation-complete").scroll_into_view_if_needed()
-        top = page.locator("#elevation-note").evaluate("e=>e.getBoundingClientRect().top")
+        in_step(page, "#elevation [data-zone-id=z1] > rect").click()
+        in_step(page, "#elevation-complete").scroll_into_view_if_needed()
+        top = in_step(page, "#elevation-note").evaluate("e=>e.getBoundingClientRect().top")
         _cut_by(page, "#elevation-complete")
         _settled(page)
         label = page.evaluate("() => { const l = zoneLabels('yL').get('z2'); return l.numberText+'（'+l.name+'）'; }")
-        assert page.locator("#elevation-note").evaluate("e=>e.getBoundingClientRect().top") == pytest.approx(top, abs=1)
-        expect(page.locator("#elevation-note.ok")).to_have_text(f"補好了：{label}")
+        assert in_step(page, "#elevation-note").evaluate("e=>e.getBoundingClientRect().top") == pytest.approx(top, abs=1)
+        expect(in_step(page, "#elevation-note.ok")).to_have_text(f"補好了：{label}")
         _shot(page, tmp_path, "completed-pair")
         assert _drawn(page)["z2"]["u_m"] == pytest.approx(SECOND.u_m)
 
@@ -175,7 +176,7 @@ def test_outside_mirror(tmp_path: Path, browser: Browser) -> None:
     with _room(tmp_path, browser) as page:
         _drag(page, W, H, (4.4, 0.02), (5.19, 1.8))
         assert set(_drawn(page)) == {"z1"}
-        expect(page.locator("#elevation-note")).to_contain_text("超出牆")
+        expect(in_step(page, "#elevation-note")).to_contain_text("超出牆")
 
 
 @pytest.mark.parametrize("centred", [True, False])
@@ -185,9 +186,9 @@ def test_side_walls(tmp_path: Path, browser: Browser, centred: bool) -> None:
         def preview() -> None:
             expect(page.locator(".mirror-preview")).to_have_count(0)
             if centred:
-                expect(page.locator("#elevation-note")).to_have_text("放開後，右牆同一個位置跟著出現")
+                expect(in_step(page, "#elevation-note")).to_have_text("放開後，右牆同一個位置跟著出現")
                 # 滑鼠還按著時不能為了截圖捲頁，否則放開的位置會改變。
-                clip = page.locator("#elevation-panel").evaluate("""e => {const r = e.getBoundingClientRect();
+                clip = in_step(page, "#elevation-panel").evaluate("""e => {const r = e.getBoundingClientRect();
                     return {x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height};}""")
                 page.screenshot(path=tmp_path / "opposite-preview.png", full_page=True, clip=clip)
 
@@ -196,22 +197,22 @@ def test_side_walls(tmp_path: Path, browser: Browser, centred: bool) -> None:
             assert _drawn(page, "xL") == _drawn(page, "x0")
             assert _drawn(page, "x0")["z1"]["v_m"] == pytest.approx(FIRST.v_m)
             _shot(page, tmp_path, "left-wall")
-            page.locator("#elevation-wall-xL").click()
+            in_step(page, "#elevation-wall-xL").click()
             _shot(page, tmp_path, "right-wall")
         else:
             assert _zones(page, "xL") == before
-            expect(page.locator("#elevation-complete")).to_have_count(0)
-            expect(page.locator("#elevation-axis-words")).to_contain_text("離左牆 2.45 公尺；不在正中")
-            expect(page.locator("#elevation-banner")).to_have_text("左牆切成 4 區，右牆仍是整面")
+            expect(in_step(page, "#elevation-complete")).to_have_count(0)
+            expect(in_step(page, "#elevation-axis-words")).to_contain_text("離左牆 2.45 公尺；不在正中")
+            expect(in_step(page, "#elevation-banner")).to_have_text("左牆切成 4 區，右牆仍是整面")
             _shot(page, tmp_path, "side-axis-offset")
 
 
 def test_switch_save_and_single_wall_contract(tmp_path: Path, browser: Browser) -> None:
     with _room(tmp_path, browser, (OTHER,)) as page:
         assert set(_drawn(page)) == {"stay"}
-        assert page.locator("#elevation-symmetry-off").count() == 1
-        page.locator("#elevation-symmetry-off").click()
-        page.locator("#zone-page-open").click()
+        assert in_step(page, "#elevation-symmetry-off").count() == 1
+        in_step(page, "#elevation-symmetry-off").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-symmetry-off")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#zone-page-unsaved")).to_be_visible()
         page.locator("#zone-page-close").click()
@@ -220,8 +221,8 @@ def test_switch_save_and_single_wall_contract(tmp_path: Path, browser: Browser) 
         assert response.value.ok
         page.reload(wait_until="networkidle")
         _open_scheme(page, NAME)
-        page.locator("#elevation-wall-yL").click()
-        expect(page.locator("#elevation-symmetry-off")).to_have_attribute("aria-pressed", "true")
+        in_step(page, "#elevation-wall-yL").click()
+        expect(in_step(page, "#elevation-symmetry-off")).to_have_attribute("aria-pressed", "true")
         original = _drawn(page)
         calls: list[tuple[dict[str, object], dict[str, object]]] = []
         digests: list[tuple[str, str]] = []
@@ -249,7 +250,7 @@ def test_switch_save_and_single_wall_contract(tmp_path: Path, browser: Browser) 
 
 def test_overview_select_and_drop_pair(tmp_path: Path, browser: Browser) -> None:
     with _room(tmp_path, browser, (FIRST, SECOND)) as page:
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         _settled(page)
         first = page.locator("#zone-map [data-wall=yL][data-zone=z1] .zv-fill")
         first.click()
@@ -283,7 +284,7 @@ def test_delayed_cut_then_save(tmp_path: Path, browser: Browser, send: bool) -> 
                                       ("#new-scheme-go", "new-scheme-note", "沒有開新的")):
             page.locator(button).dispatch_event("click")
             expect(page.locator(f"#{note}")).to_contain_text(refused)
-        page.locator("#zone-to-search" if send else "#save").dispatch_event("click")
+        in_step(page, "#zone-to-search" if send else "#save").dispatch_event("click")
         with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{NAME}") and r.request.method == "PUT", timeout=5000):
             pending[0].continue_()
         if send:
@@ -296,7 +297,7 @@ def test_delayed_cut_then_save(tmp_path: Path, browser: Browser, send: bool) -> 
 
 def test_corner_drag_resizes_both(tmp_path: Path, browser: Browser) -> None:
     with _room(tmp_path, browser, (FIRST, SECOND)) as page:
-        page.locator("#elevation [data-zone-id=z1] > rect").click()
+        in_step(page, "#elevation [data-zone-id=z1] > rect").click()
         handle = page.locator(".mirror-resize")
         assert handle.count() == 1
         pixel = _ready_pixel(page, W, H)
@@ -323,19 +324,19 @@ def test_centre_crossing_and_thin_remainder(tmp_path: Path, browser: Browser, st
         _drag(page, W, H, start, end)
         _settled(page)
         assert set(_drawn(page)) == {"z1"}
-        line = page.locator("#elevation-note")
+        line = in_step(page, "#elevation-note")
         if reason:
             expect(line).to_contain_text(reason)
             if reason == "跨在對稱軸上但沒有置中":
                 # #1274：跨在軸上沒置中，補畫一樣放不下：不出「補畫另一邊」，改寫放不下的原因。
-                expect(page.locator("#elevation-complete")).to_have_count(0)
+                expect(in_step(page, "#elevation-complete")).to_have_count(0)
                 expect(page.get_by_text("這一塊沒有另一邊：跨在對稱軸上但沒有置中")).to_be_visible()
             else:
-                expect(page.locator("#elevation-complete")).to_be_visible()
+                expect(in_step(page, "#elevation-complete")).to_be_visible()
         else:
             expect(page.locator(".mirror-axis text")).to_have_text("鏡子：兩支喇叭的中線")
             expect(line).not_to_contain_text("另一邊沒有跟著畫")
-            expect(page.locator("#elevation-complete")).to_have_count(0)
+            expect(in_step(page, "#elevation-complete")).to_have_count(0)
 
 
 def test_axis_unavailable_and_existing_boxes_stay_in_place(tmp_path: Path, browser: Browser) -> None:
@@ -344,7 +345,7 @@ def test_axis_unavailable_and_existing_boxes_stay_in_place(tmp_path: Path, brows
         reveal(page, "#receiver-main-x").fill("2.8")
         page.locator("#receiver-main-x").press("Tab")
         _settled(page)
-        expect(page.locator("#elevation-axis-words")).to_contain_text("主位不在兩支喇叭中間")
+        expect(in_step(page, "#elevation-axis-words")).to_contain_text("主位不在兩支喇叭中間")
         assert not page.locator(".mirror-axis").count()
         assert _drawn(page) == original
 
@@ -352,9 +353,9 @@ def test_axis_unavailable_and_existing_boxes_stay_in_place(tmp_path: Path, brows
             assert not page.locator(".mirror-preview").count()
 
         _drag(page, W, H, (1.8, 2.1), (2.7, 2.8), during=without_preview)
-        expect(page.locator("#elevation-note")).to_contain_text("定不出對稱軸")
-        expect(page.locator("#elevation-complete")).to_have_count(0)
-        expect(page.locator("#elevation-selected")).to_contain_text("定不出對稱軸")
+        expect(in_step(page, "#elevation-note")).to_contain_text("定不出對稱軸")
+        expect(in_step(page, "#elevation-complete")).to_have_count(0)
+        expect(in_step(page, "#elevation-selected")).to_contain_text("定不出對稱軸")
         assert page.evaluate("zoneLimits.symmetry.partners") == {}
         assert set(_drawn(page)) == {"z1", "z2", "z3"}
 
@@ -366,7 +367,7 @@ def test_blocked_side_wall_keeps_every_fill_and_material(tmp_path: Path, browser
         _drag(page, 5.5, H, START, END)
         assert set(_drawn(page, "x0")) == {"z1"}
         assert all(_zones(page, wall) == zones for wall, zones in old.items())
-        expect(page.locator("#elevation-note")).to_contain_text(page.evaluate("zoneCalled('xL','block')"))
+        expect(in_step(page, "#elevation-note")).to_contain_text(page.evaluate("zoneCalled('xL','block')"))
         _cut_by(page, "#elevation-complete")
         assert all(_zones(page, wall) == zones for wall, zones in old.items())
 
@@ -399,9 +400,9 @@ def test_centring_keeps_the_previous_partner(tmp_path: Path, browser: Browser, m
         if method == "move":
             _drag(page, W, H, (0.9, 0.75), (2.4, 0.75))
         else:
-            page.locator("#elevation [data-zone-id=z1] > rect").click()
+            in_step(page, "#elevation [data-zone-id=z1] > rect").click()
             if method == "number":
-                page.locator("#elevation-left").fill("2.05")
+                in_step(page, "#elevation-left").fill("2.05")
                 _cut_by(page, "press:Enter")
             else:
                 pixel = _ready_pixel(page, W, H)
@@ -412,13 +413,13 @@ def test_centring_keeps_the_previous_partner(tmp_path: Path, browser: Browser, m
                     page.mouse.up()
                 _settled(page)
                 assert _drawn(page) == old
-                expect(page.locator("#elevation-note")).to_contain_text("重疊")
+                expect(in_step(page, "#elevation-note")).to_contain_text("重疊")
                 return
         zones = _drawn(page)
         assert zones.get("z2") == old["z2"]
         assert zones["z1"]["u_m"] == pytest.approx((2.05, 2.85))
         names = page.evaluate("['z1','z2'].map(k=>zoneLabels('yL').get(k).numberText)")
-        expect(page.locator("#elevation-note")).to_contain_text(
+        expect(in_step(page, "#elevation-note")).to_contain_text(
             f"{names[0]} 現在跨在對稱軸正中，{names[1]} 不再跟著它；要的話自己刪 {names[1]}")
         if method == "move":
             _shot(page, tmp_path, "centred-kept")
@@ -429,32 +430,32 @@ def test_unpaired_edit_stays_green(tmp_path: Path, browser: Browser, condition: 
     with _room(tmp_path, browser, (FIRST,)) as page:
         reveal(page, "#receiver-main-x")  # #1265 起座標收在第 1 段「座標數字」摺疊裡，點框之前先打開
         if condition == "side":
-            page.locator("#elevation-wall-x0").click()
+            in_step(page, "#elevation-wall-x0").click()
             _drag(page, 5.5, H, START, END)
         else:
-            page.locator("#elevation [data-zone-id=z1] > rect").click()
+            in_step(page, "#elevation [data-zone-id=z1] > rect").click()
             if condition == "axis":
-                page.locator("#receiver-main-x").fill("2.8")
+                reveal(page, "#receiver-main-x").fill("2.8")
                 page.locator("#receiver-main-x").press("Tab")
                 _settled(page)
             else:
                 page.evaluate("scheme.purpose = ''")
-        page.locator("#elevation-height").fill("1.1")
+        in_step(page, "#elevation-height").fill("1.1")
         _cut_by(page, "press:Enter")
         if condition == "side":
-            expect(page.locator("#elevation-banner.ok")).to_have_text("左牆切成 4 區，右牆仍是整面")
-            expect(page.locator("#elevation-note")).to_be_empty()
+            expect(in_step(page, "#elevation-banner.ok")).to_have_text("左牆切成 4 區，右牆仍是整面")
+            expect(in_step(page, "#elevation-note")).to_be_empty()
         else:
-            expect(page.locator("#elevation-note.ok")).to_contain_text("切成")
+            expect(in_step(page, "#elevation-note.ok")).to_contain_text("切成")
         _cut_by(page, "#elevation-delete")
-        expect(page.locator("#elevation-note.ok")).to_contain_text("回到整面一區")
+        expect(in_step(page, "#elevation-note.ok")).to_contain_text("回到整面一區")
 
 
 def test_crossing_mirror_outside_still_cuts_the_source(tmp_path: Path, browser: Browser) -> None:
     with _room(tmp_path, browser) as page:
         _drag(page, W, H, (1.5, 0.02), (5.19, 1.8))
         assert set(_drawn(page)) == {"z1"}
-        expect(page.locator("#elevation-note")).to_contain_text("跨在對稱軸上但沒有置中")
+        expect(in_step(page, "#elevation-note")).to_contain_text("跨在對稱軸上但沒有置中")
 
 
 def test_existing_exact_mirror_completes_pair_quietly(tmp_path: Path, browser: Browser) -> None:
@@ -464,7 +465,7 @@ def test_existing_exact_mirror_completes_pair_quietly(tmp_path: Path, browser: B
         _settled(page)
         assert _drawn(page)["z2"] == old["z2"] and set(_drawn(page)) == {"z1", "z2"}
         assert page.evaluate("zoneLimits.symmetry.partners['yL@z1']") == "yL@z2"
-        expect(page.locator("#elevation-note.ok")).to_contain_text("切成")
+        expect(in_step(page, "#elevation-note.ok")).to_contain_text("切成")
 
 
 @pytest.mark.parametrize("centred", [True, False])
@@ -472,16 +473,16 @@ def test_input_axis_words_and_switch(tmp_path: Path, browser: Browser, centred: 
     with _room(tmp_path, browser, (FIRST,), centred=centred) as page:
         distance = "2.60" if centred else "2.45"
         where = "" if centred else "；不在正中"  # #1265 說明字瘦身：在正中不多講
-        expect(page.locator("#elevation-axis-words")).to_have_text(f"鏡子：喇叭中線，離左牆 {distance} 公尺{where}")
-        page.locator("#elevation [data-zone-id=z1] > rect").click()
-        expect(page.locator("#elevation-selected")).to_contain_text("這一塊沒有另一邊")
-        expect(page.locator("#elevation-complete")).to_be_visible()
+        expect(in_step(page, "#elevation-axis-words")).to_have_text(f"鏡子：喇叭中線，離左牆 {distance} 公尺{where}")
+        in_step(page, "#elevation [data-zone-id=z1] > rect").click()
+        expect(in_step(page, "#elevation-selected")).to_contain_text("這一塊沒有另一邊")
+        expect(in_step(page, "#elevation-complete")).to_be_visible()
 
 
 def test_toggle_only_edits_design_and_shows_both_states(tmp_path: Path, browser: Browser) -> None:
     with _room(tmp_path, browser) as page:
         page.evaluate("runEdited = false")
-        on, off = (page.locator(f"#elevation-symmetry-{v}") for v in ("on", "off"))
+        on, off = (in_step(page, f"#elevation-symmetry-{v}") for v in ("on", "off"))
         for pressed, released in ((on, off), (off, on)):
             pressed.click()
             _settled(page)
@@ -492,13 +493,13 @@ def test_toggle_only_edits_design_and_shows_both_states(tmp_path: Path, browser:
             expect(released).to_have_css("background-color", "rgba(0, 0, 0, 0)")
             expect(pressed).to_have_css("background-image", re.compile(r"linear-gradient\(135deg, rgb\(74, 77, 83\) 0px, rgb\(74, 77, 83\) 14px, rgb\(228, 229, 231\) 14px"))
         assert not page.evaluate("runEdited")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-page-unsaved")).to_be_visible()
 
 
 def test_positions_off_leave_the_limits_verdict_alone(tmp_path: Path, browser: Browser) -> None:
     with _room(tmp_path, browser) as page:
-        page.locator("#elevation-symmetry-off").click()
+        in_step(page, "#elevation-symmetry-off").click()
         _settled(page)
         # 單元 6 起改了就自動檢查，每一次平面圖檢查都重問限制（#1265 單元 6 第二趟審查第 1 條），所以不再比世代號；
         # 對稱關著時座標跟鏡子無關，要守的是限制的判決與頂條那一句都不因改座標而變。
@@ -511,7 +512,7 @@ def test_positions_off_leave_the_limits_verdict_alone(tmp_path: Path, browser: B
             _settled(page)
             assert page.evaluate(verdict) == before
             expect(page.locator("#check-state")).to_have_text(sentence or "")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-page-unsaved")).to_be_visible()
 
 
@@ -521,13 +522,13 @@ def test_opposite_legacy_id_preserves_destination(tmp_path: Path, browser: Brows
         before = _zones(page, "xL")
         _drag(page, 5.5, H, START, END)
         assert set(_drawn(page, "x0")) == {"z1"} and _zones(page, "xL") == before
-        expect(page.locator("#elevation-note")).to_contain_text("代號")
+        expect(in_step(page, "#elevation-note")).to_contain_text("代號")
 
 
 def test_special_edit_selects_its_group_when_off(tmp_path: Path, browser: Browser) -> None:
     with _room(tmp_path, browser, (FIRST, SECOND)) as page:
-        page.locator("#elevation-symmetry-off").click()
-        page.locator("#zone-page-open").click()
+        in_step(page, "#elevation-symmetry-off").click()
+        in_step(page, "#zone-page-open").click()
         open_groups(page)
         _settled(page)
         page.locator("#zone-map [data-wall=yL][data-zone=z1] .zv-fill").click()
@@ -541,7 +542,7 @@ def test_special_edit_selects_its_group_when_off(tmp_path: Path, browser: Browse
 def test_existing_partner_on_protected_wall_needs_no_cut_there(tmp_path: Path, browser: Browser) -> None:
     with _room(tmp_path, browser, wall="x0", centred=True, opposite=(FIRST,)) as page:
         box = FIRST.model_dump(mode="json")
-        response = page.request.post(f"{page.url}api/zone-cut", data={
+        response = page.request.post(page.url.split("?")[0] + "api/zone-cut", data={
             "scheme": page.evaluate("scheme"), "wall": "x0", "boxes": [box],
             "mirror": {"before": None, "after": box, "protected_walls": ["xL"]}})
         assert response.ok, response.text()

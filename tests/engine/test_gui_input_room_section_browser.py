@@ -26,6 +26,7 @@ from tests.engine.test_gui_home_page_visual import LABEL_PX_JS
 from tests.engine.test_gui_input_setup_browser import _filled
 from tests.engine.test_gui_speaker_setup_browser import MOUNTS
 from tests.engine.test_scheme_pipeline import _run_control
+from tests.engine._input_step import in_step
 
 ROOM = "room-facts"
 BEFORE = "room-before"
@@ -85,27 +86,22 @@ def _stored(root: Path, folder: str) -> Doc:
     return cast(Doc, json.loads((root / folder / f"{ROOM}.json").read_text(encoding="utf-8")))
 
 
-def test_size_boxes_sit_on_the_plan_edges_and_a_new_size_saves(tmp_path: Path, browser: Browser) -> None:
+def test_size_boxes_sit_in_the_room_group_beside_the_drawing_and_a_new_size_saves(tmp_path: Path, browser: Browser) -> None:
+    """#1342 定稿 01 房間：長寬高三格住在右邊面板「房間」那一組（尺寸那一列），在圖的右邊、不壓在圖上。"""
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        drawing = _box(page, "#plan-drawings")
-        across, along, height = (_box(page, f"#room-{key}") for key in ("Ly", "Lx", "Lz"))
-        bottom = drawing["y"] + drawing["height"]
-        # 寬 Ly 在圖的左邊（平面圖直的那一軸）、長 Lx 在圖下（橫的那一軸）、高 Lz 在圖下右邊。
-        assert across["x"] + across["width"] <= drawing["x"] and drawing["y"] < across["y"] < bottom
-        assert along["y"] >= bottom and drawing["x"] < along["x"] < drawing["x"] + drawing["width"]
-        assert height["y"] >= bottom and height["x"] > along["x"] + along["width"]
-        expect(page.locator("#fact-room-text")).to_have_text("寬 6（Ly）× 深 7（Lx）× 高 3.2 公尺")
-        page.locator("#room-Lx").fill("7.5")
-        page.locator("#room-Lx").blur()
-        expect(page.locator("#fact-room-text")).to_have_text("寬 6（Ly）× 深 7.5（Lx）× 高 3.2 公尺")
+        _in_room_group(page, "#plan-drawings")
+        expect(in_step(page, "#fact-room-text")).to_have_text("寬 6（Ly）× 深 7（Lx）× 高 3.2 公尺")
+        in_step(page, "#room-Lx").fill("7.5")
+        in_step(page, "#room-Lx").blur()
+        expect(in_step(page, "#fact-room-text")).to_have_text("寬 6（Ly）× 深 7.5（Lx）× 高 3.2 公尺")
         _save(page)
         assert cast(Doc, cast(Doc, _stored(tmp_path, "schemes")["scene"])["room_m"])["Lx"] == 7.5
         _reopen(page, ROOM)
-        expect(page.locator("#room-Lx")).to_have_value("7.5")
-        expect(page.locator("#fact-room-text")).to_have_text("寬 6（Ly）× 深 7.5（Lx）× 高 3.2 公尺")
+        expect(in_step(page, "#room-Lx")).to_have_value("7.5")
+        expect(in_step(page, "#fact-room-text")).to_have_text("寬 6（Ly）× 深 7.5（Lx）× 高 3.2 公尺")
         _assert_quiet(watched)
 
 
@@ -114,12 +110,12 @@ def test_each_view_button_shows_only_its_drawing(tmp_path: Path, browser: Browse
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        page.locator("#zoom-xz circle").first.wait_for(state="attached")
-        expect(page.locator("#view-plan-xy")).to_have_attribute("aria-pressed", "true")
-        page.locator(f"#view-{view}").click()
+        in_step(page, "#zoom-xz circle").first.wait_for(state="attached")
+        expect(in_step(page, "#view-plan-xy")).to_have_attribute("aria-pressed", "true")
+        in_step(page, f"#view-{view}").click()
         for other in VIEWS:
             pressed = "true" if other == view else "false"
-            expect(page.locator(f"#view-{other}")).to_have_attribute("aria-pressed", pressed)
+            expect(in_step(page, f"#view-{other}")).to_have_attribute("aria-pressed", pressed)
             if other == view:
                 expect(page.locator(f"#{other}")).to_be_visible()
             else:
@@ -131,52 +127,36 @@ def test_each_view_button_shows_only_its_drawing(tmp_path: Path, browser: Browse
         marker.focus()
         expect(marker).to_be_focused()
         page.keyboard.press("Enter")
-        expect(page.locator("#plan-detail")).not_to_be_empty()
+        expect(in_step(page, "#plan-detail")).not_to_be_empty()
         _assert_quiet(watched)
 
 
 SIZE_LABELS = {"Lx": "長 Lx（公尺）", "Ly": "寬 Ly（公尺）", "Lz": "高 Lz（公尺）"}
 
 
-def _on_plan_edges(page: Page) -> None:
-    drawing = _box(page, "#plan-xy")
-    across, along, height = (_box(page, f"label:has(#room-{key})") for key in ("Ly", "Lx", "Lz"))
-    bottom = drawing["y"] + drawing["height"]
-    assert across["x"] + across["width"] <= drawing["x"] and drawing["y"] < across["y"] < bottom
-    assert along["y"] >= bottom and drawing["x"] < along["x"] < drawing["x"] + drawing["width"]
-    assert height["y"] >= bottom and height["x"] > along["x"] + along["width"]
+def _in_room_group(page: Page, drawing_selector: str) -> None:
+    drawing = _box(page, drawing_selector)
+    for key in ("Ly", "Lx", "Lz"):
+        expect(in_step(page, f"#fact-room #room-{key}")).to_be_visible()
+        assert _box(page, f"label:has(#room-{key})")["x"] >= drawing["x"] + drawing["width"], key
 
 
-def test_size_boxes_move_under_the_other_drawings_and_back_to_the_plan_edges(tmp_path: Path, browser: Browser) -> None:
-    """側面、聆聽區平面放大、聆聽區側面放大：同一組長寬高三格（同一批元素，不另做一份）排成圖底下一列，
-    看得到、不壓在圖上、各只有一個；改了照樣連動。切回平面圖，三格回到圖邊。"""
+def test_size_boxes_stay_in_the_room_group_in_every_view(tmp_path: Path, browser: Browser) -> None:
+    """換看哪一張圖（側面、兩張放大、3D）：同一組長寬高三格（同一批元素）照樣在面板裡、各只有一個；改了照樣連動。"""
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        _on_plan_edges(page)
-        boxes = {key: page.locator(f"#room-{key}").element_handle() for key in SIZE_LABELS}
-        for view in VIEWS[1:]:
+        boxes = {key: in_step(page, f"#room-{key}").element_handle() for key in SIZE_LABELS}
+        for view in (*VIEWS[1:], "room-3d"):
             show_view(page, view)
-            drawing = _box(page, f"#{view}")
-            bottom = drawing["y"] + drawing["height"]
-            rows = []
+            _in_room_group(page, f"#{view}")
             for key, word in SIZE_LABELS.items():
-                expect(page.locator(f"#room-{key}")).to_have_count(1)
                 expect(page.get_by_label(word)).to_have_count(1)
-                expect(page.locator(f"#room-{key}")).to_be_visible()
                 assert boxes[key].evaluate(f"node => node === document.getElementById('room-{key}')"), (view, key)
-                label = _box(page, f"label:has(#room-{key})")
-                # 在圖底下、橫向不超出圖的左右兩邊：不壓在圖上。
-                assert label["y"] >= bottom, (view, key, label, drawing)
-                assert drawing["x"] - 1 <= label["x"] and label["x"] + label["width"] <= drawing["x"] + drawing["width"] + 1, (view, key)
-                rows.append(label["y"])
-            assert max(rows) - min(rows) < 2, (view, rows)
-        page.locator("#room-Lx").fill("7.5")
-        page.locator("#room-Lx").blur()
-        expect(page.locator("#fact-room-text")).to_have_text("寬 6（Ly）× 深 7.5（Lx）× 高 3.2 公尺")
-        show_view(page, "plan-xy")
-        _on_plan_edges(page)
+        in_step(page, "#room-Lx").fill("7.5")
+        in_step(page, "#room-Lx").blur()
+        expect(in_step(page, "#fact-room-text")).to_have_text("寬 6（Ly）× 深 7.5（Lx）× 高 3.2 公尺")
         _assert_quiet(watched)
 
 
@@ -185,30 +165,30 @@ def test_card_lines_follow_the_coordinates_and_the_posture(tmp_path: Path, brows
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        expect(page.locator("#fact-speakers-text")).to_have_text("兩支在前牆前 1 公尺，相距 2 公尺，高 1.2 公尺")
-        expect(page.locator("#fact-speakers-kind")).to_have_text("沒設喇叭類型與擺法")
-        expect(page.locator("#fact-primary-text")).to_have_text("離前牆 3 公尺，在兩支喇叭的中線上，耳朵高 1.2 公尺")
-        expect(page.locator("#fact-furniture-text")).to_have_text("沒有家具")
+        expect(in_step(page, "#fact-speakers-text")).to_have_text("兩支在前牆前 1 公尺，相距 2 公尺，高 1.2 公尺")
+        expect(in_step(page, "#fact-speakers-kind")).to_have_text("沒設喇叭類型與擺法")
+        expect(in_step(page, "#fact-primary-text")).to_have_text("離前牆 3 公尺，在兩支喇叭的中線上，耳朵高 1.2 公尺")
+        expect(in_step(page, "#fact-furniture-text")).to_have_text("沒有家具")
         # #1265 說明字瘦身：摺疊標題只寫「座標數字」，裡面有哪些點打開就看得到。
-        expect(page.locator("#coordinates-summary")).to_have_text("座標數字")
+        expect(in_step(page, "#coordinates-summary")).to_have_text("座標數字")
         open_fold(page, "coordinates-fold")
         for side in ("left", "right"):
-            page.locator(f"#speaker-{side}-x").fill("0.75")
-        expect(page.locator("#fact-speakers-text")).to_have_text("兩支在前牆前 0.75 公尺，相距 2 公尺，高 1.2 公尺")
+            in_step(page, f"#speaker-{side}-x").fill("0.75")
+        expect(in_step(page, "#fact-speakers-text")).to_have_text("兩支在前牆前 0.75 公尺，相距 2 公尺，高 1.2 公尺")
         # 面向 x 起點牆時左手邊是 y 變小那一邊：y 往大挪 0.25 是偏右。
         page.locator("#receiver-main-y").fill("3.25")
-        expect(page.locator("#fact-primary-text")).to_have_text("離前牆 3 公尺，在兩支喇叭的中線右邊 0.25 公尺，耳朵高 1.2 公尺")
+        expect(in_step(page, "#fact-primary-text")).to_have_text("離前牆 3 公尺，在兩支喇叭的中線右邊 0.25 公尺，耳朵高 1.2 公尺")
         for name in ("working", "listening"):
-            expect(page.locator(f"#shortcut-{name}")).to_have_attribute("aria-pressed", "false")
-        page.locator("#shortcut-listening").click()
-        expect(page.locator("#shortcut-listening")).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#fact-furniture-text")).to_have_text("沙發、茶几")
-        expect(page.locator("#fact-primary-text")).to_contain_text("耳朵高 1.05 公尺")
-        expect(page.locator("#furniture-editor #furniture-notice")).to_contain_text("這份方案有 2 件家具：按「改家具」修改")
-        page.locator("#shortcut-working").click()
-        expect(page.locator("#shortcut-working")).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#shortcut-listening")).to_have_attribute("aria-pressed", "false")
-        expect(page.locator("#fact-furniture-text")).to_have_text("書桌")
+            expect(in_step(page, f"#shortcut-{name}")).to_have_attribute("aria-pressed", "false")
+        in_step(page, "#shortcut-listening").click()
+        expect(in_step(page, "#shortcut-listening")).to_have_attribute("aria-pressed", "true")
+        expect(in_step(page, "#fact-furniture-text")).to_have_text("沙發、茶几")
+        expect(in_step(page, "#fact-primary-text")).to_contain_text("耳朵高 1.05 公尺")
+        expect(in_step(page, "#furniture-editor #furniture-notice")).to_contain_text("這份方案有 2 件家具：按「改家具」修改")
+        in_step(page, "#shortcut-working").click()
+        expect(in_step(page, "#shortcut-working")).to_have_attribute("aria-pressed", "true")
+        expect(in_step(page, "#shortcut-listening")).to_have_attribute("aria-pressed", "false")
+        expect(in_step(page, "#fact-furniture-text")).to_have_text("書桌")
         _assert_quiet(watched)
 
 
@@ -237,17 +217,17 @@ def test_speaker_setup_line_moves_from_none_to_the_set_kind(tmp_path: Path, brow
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        expect(page.locator("#fact-speakers-kind")).to_have_text("沒設喇叭類型與擺法")
+        expect(in_step(page, "#fact-speakers-kind")).to_have_text("沒設喇叭類型與擺法")
         # 長提示住在「改喇叭與擺法」打開的那一塊裡：先打開再看它藏著（收著時看不到不算數）。
         open_fact_editor(page, "edit-speakers")
-        expect(page.locator("#speaker-setup-notice")).to_be_hidden()
-        page.locator("#use-speaker-setup").click()
+        expect(in_step(page, "#speaker-setup-notice")).to_be_hidden()
+        in_step(page, "#use-speaker-setup").click()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && scheme.speaker_setup")
-        expect(page.locator("#fact-speakers-kind")).to_be_visible()
-        expect(page.locator("#fact-speakers-kind")).to_have_text(MOUNTS[0][2])
-        expect(page.locator("#speaker-editor #speaker-setup-notice")).to_be_visible()
-        expect(page.locator("#speaker-setup-notice")).to_have_text(f"這份方案設了喇叭：{MOUNTS[0][2]}；按「改喇叭與擺法」修改，平面圖與側面圖照方案檔畫箱體。")
-        expect(page.locator("#fact-speakers .v #speaker-setup-notice")).to_have_count(0)
+        expect(in_step(page, "#fact-speakers-kind")).to_be_visible()
+        expect(in_step(page, "#fact-speakers-kind")).to_have_text(MOUNTS[0][2])
+        expect(in_step(page, "#speaker-editor #speaker-setup-notice")).to_be_visible()
+        expect(in_step(page, "#speaker-setup-notice")).to_have_text(f"這份方案設了喇叭：{MOUNTS[0][2]}；按「改喇叭與擺法」修改，平面圖與側面圖照方案檔畫箱體。")
+        expect(in_step(page, "#fact-speakers .v #speaker-setup-notice")).to_have_count(0)
         _assert_quiet(watched)
 
 
@@ -263,12 +243,12 @@ def test_speaker_line_is_the_short_name_for_each_mount_and_the_long_notice_waits
         _ready(page)
         for mount, _, title in MOUNTS:
             _opened(page, f"mount-{mount}")
-            expect(page.locator("#fact-speakers-kind")).to_have_text(title)
-            expect(page.locator("#speaker-setup-notice")).to_be_hidden()
+            expect(in_step(page, "#fact-speakers-kind")).to_have_text(title)
+            expect(in_step(page, "#speaker-setup-notice")).to_be_hidden()
             open_fact_editor(page, "edit-speakers")
-            expect(page.locator("#speaker-setup-notice")).to_have_text(f"這份方案設了喇叭：{title}；按「改喇叭與擺法」修改，平面圖與側面圖照方案檔畫箱體。")
-            page.locator("#edit-speakers").click()
-            expect(page.locator("#speaker-editor")).to_be_hidden()
+            expect(in_step(page, "#speaker-setup-notice")).to_have_text(f"這份方案設了喇叭：{title}；按「改喇叭與擺法」修改，平面圖與側面圖照方案檔畫箱體。")
+            in_step(page, "#edit-speakers").click()
+            expect(in_step(page, "#speaker-editor")).to_be_hidden()
         _assert_quiet(watched)
 
 
@@ -281,7 +261,7 @@ def test_speaker_line_falls_back_to_one_phrase_when_the_names_did_not_load(tmp_p
             status=500, content_type="application/json", body='{"error": "名稱表壞了"}'))
         page.goto(base, wait_until="networkidle")
         _opened(page, ROOM)
-        expect(page.locator("#fact-speakers-kind")).to_have_text("設了喇叭類型與擺法（中文名沒載到）")
+        expect(in_step(page, "#fact-speakers-kind")).to_have_text("設了喇叭類型與擺法（中文名沒載到）")
         # 故意讓名稱表回 500，主控台只准出現那一筆；頁面不准有錯。
         assert all("500" in text for text in watched.console_errors), watched.console_errors
         assert watched.page_errors == []
@@ -302,8 +282,8 @@ def test_an_old_room_depth_limit_becomes_each_zones_own_and_the_card_has_no_dept
             expect(page.locator(gone)).to_have_count(0)
         assert page.evaluate("zoneDesign.room_max_depth_m ?? null") is None
         assert page.evaluate("zoneSetting('x0', 'whole_wall').max_depth_m") == 0.15
-        page.locator("#room-Lz").fill("3.3")
-        page.locator("#room-Lz").blur()
+        in_step(page, "#room-Lz").fill("3.3")
+        in_step(page, "#room-Lz").blur()
         _save(page, design=True)
         stored = _stored(tmp_path, "designs")
         assert "room_max_depth_m" not in stored
@@ -318,7 +298,7 @@ def test_a_height_warning_from_the_mount_opens_the_coordinates_fold(tmp_path: Pa
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        fold = page.locator("#coordinates-fold")
+        fold = in_step(page, "#coordinates-fold")
         _filled(page, "#furniture-table-kind", "desk")
         _filled(page, "#use-speaker-setup", True)
         # 放腳架時高度照 z，沒有不同：摺疊照樣收著。
@@ -338,21 +318,21 @@ def test_original_scheme_can_be_chosen_saved_and_cleared(tmp_path: Path, browser
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        text = page.locator("#fact-original-text")
+        text = in_step(page, "#fact-original-text")
         expect(text).to_have_text("每一面都只有原本的牆（沒指定原方案）")
         open_fact_editor(page, "edit-original")
-        expect(page.locator("#original-clear")).to_be_disabled()
-        page.locator("#original-scheme").select_option(BEFORE)
+        expect(in_step(page, "#original-clear")).to_be_disabled()
+        in_step(page, "#original-scheme").select_option(BEFORE)
         expect(text).to_have_text(f"照「{BEFORE}」那一份方案")
         _save(page, design=True)
         assert _stored(tmp_path, "designs")["original_scheme_id"] == BEFORE
         _reopen(page, ROOM)
         expect(text).to_have_text(f"照「{BEFORE}」那一份方案")
         open_fact_editor(page, "edit-original")
-        expect(page.locator("#original-scheme")).to_have_value(BEFORE)
-        page.locator("#original-clear").click()
+        expect(in_step(page, "#original-scheme")).to_have_value(BEFORE)
+        in_step(page, "#original-clear").click()
         expect(text).to_have_text("每一面都只有原本的牆（沒指定原方案）")
-        expect(page.locator("#original-scheme")).to_have_value("")
+        expect(in_step(page, "#original-scheme")).to_have_value("")
         _save(page, design=True)
         assert _stored(tmp_path, "designs")["original_scheme_id"] is None
         _assert_quiet(watched)
@@ -365,14 +345,14 @@ def test_both_folds_start_closed_and_what_is_changed_inside_saves(tmp_path: Path
         _opened(page, ROOM)
         for fold in ("coordinates-fold", "advanced-fold"):
             assert page.locator(f"#{fold}").evaluate("fold => fold.open") is False, fold
-        expect(page.locator("#speaker-right-z")).to_be_hidden()
-        expect(page.locator("#source-model")).to_be_hidden()
+        expect(in_step(page, "#speaker-right-z")).to_be_hidden()
+        expect(in_step(page, "#source-model")).to_be_hidden()
         open_fold(page, "coordinates-fold")
-        page.locator("#speaker-right-z").fill("1.1")
-        expect(page.locator("#fact-speakers-text")).to_have_text(
+        in_step(page, "#speaker-right-z").fill("1.1")
+        expect(in_step(page, "#fact-speakers-text")).to_have_text(
             "兩支在前牆前 1 公尺，相距 2 公尺，高 左聲道喇叭 1.2、右聲道喇叭 1.1 公尺")
         open_fold(page, "advanced-fold")
-        page.locator("#source-model").select_option("omnidirectional")
+        in_step(page, "#source-model").select_option("omnidirectional")
         for line in ("#feature-note", "#rho-c"):
             expect(page.locator(line)).not_to_be_empty()
         _save(page)
@@ -382,30 +362,37 @@ def test_both_folds_start_closed_and_what_is_changed_inside_saves(tmp_path: Path
         _reopen(page, ROOM)
         for fold in ("coordinates-fold", "advanced-fold"):
             assert page.locator(f"#{fold}").evaluate("fold => fold.open") is False, fold
-        expect(page.locator("#speaker-right-z")).to_have_value("1.1")
-        expect(page.locator("#source-model")).to_have_value("omnidirectional")
+        expect(in_step(page, "#speaker-right-z")).to_have_value("1.1")
+        expect(in_step(page, "#source-model")).to_have_value("omnidirectional")
         _assert_quiet(watched)
 
 
-def test_section_one_fits_in_700_pixels_at_1440_by_900(tmp_path: Path, browser: Browser) -> None:
-    """開頁預設（摺疊收著）不超過 700 像素；示意圖那個狀態（沙發、茶几、設了喇叭類型）也一樣。
+def _fits_the_screen(page: Page) -> None:
+    assert page.evaluate("window.scrollY") == 0
+    for selector in ("#plan-frame", "#to-step-02"):
+        box = _box(page, selector)
+        assert box["y"] >= 0 and box["y"] + box["height"] <= 900, (selector, box)
+
+
+def test_step_one_fits_the_screen_at_1440_by_900(tmp_path: Path, browser: Browser) -> None:
+    """#1342 01 房間：開頁預設（摺疊收著）不捲就看得到整張圖與「確認，下一步」；示意圖那個狀態（沙發、茶几、設了喇叭類型）也一樣。
     那個狀態右卡只有短句，兩段長提示收在「改喇叭與擺法」「改家具」各自那一塊裡（收著）。"""
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         page.set_viewport_size({"width": 1440, "height": 900})
         open_example_scheme(page, base, tmp_path)
-        assert _box(page, "#scheme-section")["height"] <= 700
-        page.locator("#shortcut-listening").click()
+        _fits_the_screen(page)
+        in_step(page, "#shortcut-listening").click()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && scheme.furniture?.length === 2")
         open_fact_editor(page, "edit-speakers")
-        page.locator("#use-speaker-setup").click()
+        in_step(page, "#use-speaker-setup").click()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && scheme.speaker_setup")
-        page.locator("#edit-speakers").click()
-        expect(page.locator("#fact-speakers-kind")).to_have_text(MOUNTS[0][2])
-        expect(page.locator("#fact-furniture-text")).to_have_text("沙發、茶几")
-        expect(page.locator("#speaker-setup-notice")).to_be_hidden()
-        expect(page.locator("#furniture-notice")).to_be_hidden()
-        assert _box(page, "#scheme-section")["height"] <= 700
+        in_step(page, "#edit-speakers").click()
+        expect(in_step(page, "#fact-speakers-kind")).to_have_text(MOUNTS[0][2])
+        expect(in_step(page, "#fact-furniture-text")).to_have_text("沙發、茶几")
+        expect(in_step(page, "#speaker-setup-notice")).to_be_hidden()
+        expect(in_step(page, "#furniture-notice")).to_be_hidden()
+        _fits_the_screen(page)
         _assert_quiet(watched)
 
 
@@ -453,13 +440,13 @@ def test_result_line_names_when_this_scheme_was_computed(tmp_path: Path, browser
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         # 開著的範例沒算過。
-        expect(page.locator("#room-result-title")).to_have_text("還沒算過")
-        expect(page.locator("#room-result-text")).to_have_text(NEVER)
-        expect(page.locator("#room-result-link")).to_be_hidden()
+        expect(in_step(page, "#room-result-title")).to_have_text("還沒算過")
+        expect(in_step(page, "#room-result-text")).to_have_text(NEVER)
+        expect(in_step(page, "#room-result-link")).to_be_hidden()
         _opened(page, ROOM)
-        expect(page.locator("#room-result-title")).to_have_text("算好的結果")
-        expect(page.locator("#room-result-text")).to_have_text("2026-11-20 14:05")
-        link = page.locator("#room-result-link")
+        expect(in_step(page, "#room-result-title")).to_have_text("算好的結果")
+        expect(in_step(page, "#room-result-text")).to_have_text("2026-11-20 14:05")
+        link = in_step(page, "#room-result-link")
         expect(link).to_have_text("看結果 ▸")
         expect(link).to_have_attribute("href", f"/results/{RUN}")
         link.click()
@@ -480,14 +467,14 @@ def test_result_line_says_the_result_was_computed_before_an_edit(tmp_path: Path,
         page = watched.page
         _ready(page)
         _opened(page, ROOM)
-        expect(page.locator("#room-result-text")).to_have_text("2026-11-20 14:05")
-        height = page.locator("#room-Lz")
+        expect(in_step(page, "#room-result-text")).to_have_text("2026-11-20 14:05")
+        height = in_step(page, "#room-Lz")
         assert height.input_value() != "3.3"
         height.fill("3.3")
         expect(page.locator("#save-state")).to_contain_text("有改動還沒存")
-        expect(page.locator("#room-result-title")).to_have_text("算好的結果")
-        expect(page.locator("#room-result-text")).to_have_text("2026-11-20 14:05（修改前的設定算的）")
-        expect(page.locator("#room-result-link")).to_have_attribute("href", f"/results/{RUN}")
+        expect(in_step(page, "#room-result-title")).to_have_text("算好的結果")
+        expect(in_step(page, "#room-result-text")).to_have_text("2026-11-20 14:05（修改前的設定算的）")
+        expect(in_step(page, "#room-result-link")).to_have_attribute("href", f"/results/{RUN}")
         _assert_quiet(watched)
 
 
@@ -499,23 +486,23 @@ def test_result_line_follows_a_running_then_finished_calculation(tmp_path: Path,
             _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        page.locator("#calculate").click()
-        expect(page.locator("#room-result-title")).to_have_text("正在算")
+        in_step(page, "#calculate").click()
+        expect(in_step(page, "#room-result-title")).to_have_text("正在算")
         # 秒數是伺服器記到小數一位（jobs.py 的 elapsed_s），頁面每秒輪詢一次照原樣寫：只在剛好落在整秒時才是整數。
         # 第一次輪詢晚了 0.05 秒以上（慢機器），之後每一次都是「已跑 N.1 秒」，只認整數就一直等不到（#1371 雲端紅）。
-        expect(page.locator("#room-result-text")).to_have_text(re.compile(r"^已跑 \d+(\.\d)? 秒；算完這裡會出現「看結果 ▸」$"))
-        expect(page.locator("#next-title")).to_have_text(re.compile(r"^正在算這一份：已跑 \d+(\.\d)? 秒$"))
+        expect(in_step(page, "#room-result-text")).to_have_text(re.compile(r"^已跑 \d+(\.\d)? 秒；算完這裡會出現「看結果 ▸」$"))
+        expect(in_step(page, "#next-title")).to_have_text(re.compile(r"^正在算這一份：已跑 \d+(\.\d)? 秒$"))
         (tmp_path / "release").write_text("", encoding="utf-8")
-        expect(page.locator("#room-result-title")).to_have_text("算好的結果", timeout=20_000)
-        expect(page.locator("#room-result-link")).to_be_visible()
-        expect(page.locator("#room-result-text")).not_to_contain_text("修改前的設定算的")
+        expect(in_step(page, "#room-result-title")).to_have_text("算好的結果", timeout=20_000)
+        expect(in_step(page, "#room-result-link")).to_be_visible()
+        expect(in_step(page, "#room-result-text")).not_to_contain_text("修改前的設定算的")
         # 等頁底「算好了 ▸ 看結果」掛上才改：結果那一行讀的是輪詢的狀態，先寫「算好的結果」；頁底那一顆要等重讀結果清單回來才掛
         # （app.js 的 poll）。這中間改了格子，那一筆就算成「開算後改過」、不掛連結，頁底那一句也不會亮（11-27 雲端紅過一次）。
-        expect(page.locator("#result-link")).to_be_visible()
+        expect(in_step(page, "#result-link")).to_be_visible()
         # 算完再改一格：頁底那句「設定已修改，這份結果是修改前算的」亮起來，結果那一行也註明（同一份狀態）。
-        page.locator("#room-Lz").fill("3.3")
-        expect(page.locator("#result-stale")).to_be_visible()
-        expect(page.locator("#room-result-text")).to_contain_text("（修改前的設定算的）")
+        in_step(page, "#room-Lz").fill("3.3")
+        expect(in_step(page, "#result-stale")).to_be_visible()
+        expect(in_step(page, "#room-result-text")).to_contain_text("（修改前的設定算的）")
         _assert_quiet(watched)
 
 
@@ -526,11 +513,11 @@ def test_result_line_says_why_a_calculation_did_not_finish(tmp_path: Path, brows
     with _serve(tmp_path, runner) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        page.locator("#calculate").click()
-        expect(page.locator("#next-title")).to_have_text("沒算完：考卷房的計算停在一半")
-        expect(page.locator("#room-result-title")).to_have_text("沒算完")
-        expect(page.locator("#room-result-text")).to_have_text("考卷房的計算停在一半；看頁底的出錯紀錄")
-        expect(page.locator("#room-result-link")).to_be_hidden()
+        in_step(page, "#calculate").click()
+        expect(in_step(page, "#next-title")).to_have_text("沒算完：考卷房的計算停在一半")
+        expect(in_step(page, "#room-result-title")).to_have_text("沒算完")
+        expect(in_step(page, "#room-result-text")).to_have_text("考卷房的計算停在一半；看頁底的出錯紀錄")
+        expect(in_step(page, "#room-result-link")).to_be_hidden()
         _assert_quiet(watched)
 
 
@@ -555,12 +542,12 @@ def test_result_line_does_not_say_twice_that_the_result_is_older_than_the_scheme
         page = watched.page
         _ready(page)
         _opened(page, ROOM)
-        text = page.locator("#room-result-text")
+        text = in_step(page, "#room-result-text")
         expect(text).to_have_text("2026-11-20 14:05，改之前的方案算的")
-        height = page.locator("#room-Lz")
+        height = in_step(page, "#room-Lz")
         height.fill(str(round(float(height.input_value()) + 0.1, 2)))
         expect(page.locator("#save-state")).to_contain_text("有改動還沒存")
-        expect(page.locator("#room-result-title")).to_have_text("算好的結果")
+        expect(in_step(page, "#room-result-title")).to_have_text("算好的結果")
         expect(text).to_have_text("2026-11-20 14:05，改之前的方案算的")
         _assert_quiet(watched)
 
@@ -573,7 +560,7 @@ def test_a_late_scheme_list_reaches_the_original_choice_once_focus_leaves(tmp_pa
         page = watched.page
         _opened(page, ROOM)
         open_fact_editor(page, "edit-original")
-        select = page.locator("#original-scheme")
+        select = in_step(page, "#original-scheme")
         expect(select.locator(f'option[value="{BEFORE}"]')).to_have_count(0)
         held: list[Route] = []
         page.route("**/api/schemes", lambda route: held.append(route))
@@ -587,8 +574,8 @@ def test_a_late_scheme_list_reaches_the_original_choice_once_focus_leaves(tmp_pa
         page.wait_for_function("name => schemeNames.includes(name)", arg=BEFORE)
         expect(select).to_be_focused()
         expect(select.locator(f'option[value="{BEFORE}"]')).to_have_count(0)  # 焦點還在：先不換
-        page.locator("#fact-room-text").click()
-        expect(page.locator(f'#original-scheme option[value="{BEFORE}"]')).to_have_count(1)
+        in_step(page, "#fact-room-text").click()
+        expect(in_step(page, f'#original-scheme option[value="{BEFORE}"]')).to_have_count(1)
         _assert_quiet(watched)
 
 
@@ -607,7 +594,7 @@ def test_original_pointing_at_an_archived_scheme_says_it_is_not_in_the_list(tmp_
         archive_scheme(page, BEFORE)
         page.wait_for_function("name => !schemeNames.includes(name)", arg=BEFORE)
         _opened(page, ROOM)
-        expect(page.locator("#fact-original-text")).to_have_text(f"照「{BEFORE}」那一份方案（不在方案清單裡）")
+        expect(in_step(page, "#fact-original-text")).to_have_text(f"照「{BEFORE}」那一份方案（不在方案清單裡）")
         _assert_quiet(watched)
 
 
@@ -625,7 +612,7 @@ def test_a_redraw_before_any_scheme_has_loaded_puts_no_editing_box_on_the_card(t
             assert page.evaluate("scheme === undefined")
             page.evaluate("renderInputBars()")
             expect(page.locator("#depth-room")).to_have_count(0)
-            expect(page.locator("#original-scheme")).to_have_count(0)
+            expect(in_step(page, "#original-scheme")).to_have_count(0)
             assert errors == []
         finally:
             page.close()

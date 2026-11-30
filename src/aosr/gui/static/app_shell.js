@@ -5,15 +5,17 @@
   const STEPS = [
     ["/", "房間", "01"],
     ["/search-start", "喇叭和座位", "02"],
-    ["/gradient", "貼什麼", "03"],
+    ["/?step=03", "貼什麼", "03"],
     ["/searches", "結果", "04"],
   ];
   const MORE = [
     ["/room-model", "自訂房間", "+"],
     ["/materials", "材料庫", "+"],
   ];
-  const ALSO = {"/searches": ["/results/", "/compare/"]};
+  const ALSO = {"/searches": ["/results/", "/compare/"], "/?step=03": ["/gradient"]};
   function current(path) {
+    // 方案輸入頁分 01、03 兩步（input_steps.js），網址記 ?step=03。
+    if (path === "/" && new URLSearchParams(location.search).get("step") === "03") return "/?step=03";
     for (const [href] of [...STEPS, ...MORE]) {
       if (href === "/" ? path === "/" : path === href || path.startsWith(href + "/")) return href;
       if ((ALSO[href] || []).some((prefix) => path.startsWith(prefix))) return href;
@@ -48,6 +50,21 @@
     const tools = document.querySelector("[data-top-tools]");
     if (tools) top.append(tools);
   }
+  // 01、02、03 是同一份方案的三步：按下去的那一刻帶上現在這一份（網址的 ?scheme=，輸入頁上是開著的那一份），
+  // 不然另一頁會開最近存的別份。先接住（capture），比各頁自己的處理先改好網址。
+  function withScheme(event) {
+    const link = event.target.closest?.(".app-steps a");
+    if (!link) return;
+    const url = new URL(link.href, location.href);
+    if (url.pathname !== "/" && url.pathname !== "/search-start") return;
+    if (url.pathname === "/" && location.pathname === "/") return;  // 輸入頁上換 01／03 不換頁（input_steps.js）
+    const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
+    const name = opened || new URLSearchParams(location.search).get("scheme");
+    if (!name) return;
+    url.searchParams.set("scheme", name);
+    link.href = url.pathname + url.search;
+  }
+  document.addEventListener("click", withScheme, true);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", build);
   else build();
 })();

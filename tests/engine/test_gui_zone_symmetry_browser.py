@@ -22,6 +22,7 @@ from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _open_scheme, _write
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN
 from tests.engine.test_gui_zone_material_pick_browser import _TEXT_STYLES
+from tests.engine._input_step import in_step
 
 WOOLS = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
 ALL_CUTS: dict[str, list[Box]] = {"x0": FRONT_PAIR, "y0": SIDE, "yL": SIDE, "ceiling": CENTRED}
@@ -54,7 +55,7 @@ def _settled(page: Page) -> None:
 
 def _open_page(page: Page) -> None:
     _open_scheme(page, NAME)
-    page.locator("#zone-page-open").click()
+    in_step(page, "#zone-page-open").click()
     expect(page.locator("#zone-map")).to_be_visible()
     _settled(page)
     expect(page.locator("#zone-symmetry")).not_to_have_attribute("data-state", "pending")
@@ -384,7 +385,7 @@ def test_off_then_on_then_save_leaves_no_unsaved_banner(tmp_path: Path, browser:
         page.locator("#zone-page-close").click()
         page.locator("#save").click()
         expect(page.locator("#messages")).to_have_text(re.compile("已儲存|方案沒有變動"))
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         _settled(page)
         expect(page.locator("#zone-page-unsaved")).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []
@@ -500,10 +501,10 @@ def _type_the_cut(tmp_path: Path, browser: Browser, boxes: list[Box], zone: str,
         _open_scheme(page, NAME)
         before = cast(Doc, page.evaluate(_PAIRING, design))
         offered = [cast(list[str], item["cuts"]) for item in cast(list[Doc], before["missed"]) if item["kind"] == "position"]
-        page.locator("#elevation-wall-ceiling").click()
-        page.locator(f"#elevation [data-zone-id={zone}] rect").click()
+        in_step(page, "#elevation-wall-ceiling").click()
+        in_step(page, f"#elevation [data-zone-id={zone}] rect").click()
         for field, value in typed:
-            page.locator(f"#elevation-{field}").fill(value)
+            in_step(page, f"#elevation-{field}").fill(value)
             _cut_by(page, "press:Enter")
         after = cast(Doc, page.evaluate(_PAIRING, design))
         assert watched.page_errors == [] and watched.console_errors == []
@@ -533,17 +534,17 @@ def test_a_verdict_landing_after_entering_a_box_never_glues_the_typed_number_ont
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, NAME)
-        page.locator("#elevation-wall-ceiling").click()
-        page.locator("#elevation [data-zone-id=q] rect").click()
+        in_step(page, "#elevation-wall-ceiling").click()
+        in_step(page, "#elevation [data-zone-id=q] rect").click()
         page.wait_for_function("zoneLimitsReceived === zoneLimitsGeneration")
         held: list[Route] = []
         page.route(_HOLD, lambda route: held.append(route))
-        page.locator("#elevation-height").fill("1.00")
+        in_step(page, "#elevation-height").fill("1.00")
         with page.expect_request(_HOLD):          # 第一刀切成之後那一次判決：卡在路上
             _cut_by(page, "press:Enter")
-        page.locator("#elevation-left").focus()
+        in_step(page, "#elevation-left").focus()
         page.keyboard.press("Tab")                # Tab 進「離下緣」：瀏覽器把整格反白
-        expect(page.locator("#elevation-bottom")).to_be_focused()
+        expect(in_step(page, "#elevation-bottom")).to_be_focused()
         with page.expect_response(_HOLD):
             held[0].continue_()
         page.unroute(_HOLD)

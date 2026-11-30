@@ -28,6 +28,7 @@ from tests.engine.test_gui_zone_elevation_browser import _drag, _open_scheme, _w
 from tests.engine.test_gui_zone_mirror_draw_browser import _drawn, _matches_mirror
 from tests.engine.test_gui_zone_overview_tasks_browser import _library
 from tests.engine.test_gui_zone_symmetry_browser import _settled
+from tests.engine._input_step import in_step
 
 WIDTH = 5.0        # 房間寬（左牆到右牆）
 SPREAD = 0.7       # 兩支喇叭各離中線多遠
@@ -64,21 +65,21 @@ def test_the_mirror_sentence_says_where_the_mirror_is(tmp_path: Path, browser: B
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         page.wait_for_function("zoneLimitsGeneration > 0 && zoneLimitsShown === zoneLimitsGeneration")
-        expect(page.locator("#elevation-symmetry-on")).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#elevation-axis-words")).to_have_text(
+        expect(in_step(page, "#elevation-symmetry-on")).to_have_attribute("aria-pressed", "true")
+        expect(in_step(page, "#elevation-axis-words")).to_have_text(
             f"鏡子：喇叭中線，離左牆 {axis.across_m:.2f} 公尺{where}")
-        label = page.locator("#elevation .mirror-axis text")
+        label = in_step(page, "#elevation .mirror-axis text")
         expect(label).to_have_text("鏡子：兩支喇叭的中線")
         # 那幾個字整串落在立面圖裡（線靠右時字不跑出圖外）。
         inside = label.evaluate("""text => { const box = text.getBoundingClientRect(), svg = text.ownerSVGElement.getBoundingClientRect();
             return box.left >= svg.left && box.right <= svg.right && box.top >= svg.top && box.bottom <= svg.bottom; }""")
         assert inside is True
-        expect(page.locator("#elevation-axis-words")).not_to_contain_text("對稱軸")
+        expect(in_step(page, "#elevation-axis-words")).not_to_contain_text("對稱軸")
         shots = Path(os.environ.get("AOSR_SHOTS") or tmp_path)  # 給了資料夾就把截圖存去那裡（證據），沒給存暫存
         if axis.centred:
-            page.locator("#elevation-panel .card.elev").screenshot(path=str(shots / "u3b-mirror-words.png"))
+            in_step(page, "#elevation-panel .card.elev").screenshot(path=str(shots / "u3b-mirror-words.png"))
         _assert_quiet(watched)
 
 
@@ -90,9 +91,9 @@ def test_while_the_mirror_is_being_checked_the_sentence_says_so_in_mirror_words(
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         page.wait_for_function("zoneLimitsGeneration > 0 && zoneLimitsShown === zoneLimitsGeneration")
-        words = page.locator("#elevation-axis-words")
+        words = in_step(page, "#elevation-axis-words")
         expect(words).to_contain_text("鏡子：喇叭中線")
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
@@ -137,8 +138,8 @@ def test_invalid_draft_names_the_field_then_mirrors_again(tmp_path: Path, browse
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-xL").click()
-        expect(page.locator("#elevation-symmetry-on")).to_have_attribute("aria-pressed", "true")
+        in_step(page, "#elevation-wall-xL").click()
+        expect(in_step(page, "#elevation-symmetry-on")).to_have_attribute("aria-pressed", "true")
         field = reveal(page, "#speaker-left-x")
         original = field.input_value()
         with page.expect_response("**/api/plan") as invalid:
@@ -148,11 +149,12 @@ def test_invalid_draft_names_the_field_then_mirrors_again(tmp_path: Path, browse
         assert invalid.value.json()["problems"][0]["text"] == "左聲道喇叭 x 座標：空著沒填"
         _drag(page, WIDTH, 3, (0.35, 0.3), (1.15, 1.2))
         problem = "先改左聲道喇叭 x 座標：空著沒填"
-        expect(page.locator("#elevation-note")).to_have_text("另一邊沒有跟著畫：" + problem)
+        expect(in_step(page, "#elevation-note")).to_have_text("另一邊沒有跟著畫：" + problem)
         assert set(_drawn(page, "xL")) == {"z1"}
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-symmetry")).to_contain_text(problem)
         page.locator("#zone-page-close").click()
+        field = reveal(page, "#speaker-left-x")  # 座標住在 01 房間（#1342）：從 03 換回去再填
         with page.expect_response("**/api/plan") as repaired:
             field.fill(original)
             field.press("Tab")
@@ -183,23 +185,23 @@ def test_offset_window_and_opposite_wall_in_both_views(tmp_path: Path, browser: 
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, NAME)
-        page.locator("#elevation-wall-y0").click()
+        in_step(page, "#elevation-wall-y0").click()
         page.set_viewport_size({"width": 1440, "height": 900})
-        page.locator("#elevation-symmetry-off").click()
-        page.locator("#elevation-symmetry-on").click()
-        expect(page.locator("#elevation-symmetry-title")).to_have_text("兩邊一起畫（只切左牆）")
-        expect(page.locator("#elevation-axis-words")).to_contain_text("離左牆 1.90 公尺")
+        in_step(page, "#elevation-symmetry-off").click()
+        in_step(page, "#elevation-symmetry-on").click()
+        expect(in_step(page, "#elevation-symmetry-title")).to_have_text("兩邊一起畫（只切左牆）")
+        expect(in_step(page, "#elevation-axis-words")).to_contain_text("離左牆 1.90 公尺")
 
         def preview() -> None:
-            expect(page.locator("#elevation-banner")).to_have_text("放開後，只切左牆")
+            expect(in_step(page, "#elevation-banner")).to_have_text("放開後，只切左牆")
 
         _drag(page, LENGTH, HEIGHT, (2.05, 0.85), (2.45, 0.85), during=preview)
         _settled(page)
-        expect(page.locator("#elevation-wall-count-y0")).to_have_text("窗＋3 區")
-        expect(page.locator("#elevation-wall-count-yL")).to_have_text("整面")
+        expect(in_step(page, "#elevation-wall-count-y0")).to_have_text("窗＋3 區")
+        expect(in_step(page, "#elevation-wall-count-yL")).to_have_text("整面")
         _check_offset_result(page, shots)
-        page.locator("#elevation-panel").screenshot(path=shots / "after-input.png")
-        page.locator("#zone-page-open").click()
+        in_step(page, "#elevation-panel").screenshot(path=shots / "after-input.png")
+        in_step(page, "#zone-page-open").click()
         left, right = (page.locator(f"#zone-map .zv-zone[data-wall={face}]") for face in ("y0", "yL"))
         expect(left).to_have_count(4)
         expect(left.locator(".zv-open-label")).to_have_text("窗")
@@ -208,8 +210,8 @@ def test_offset_window_and_opposite_wall_in_both_views(tmp_path: Path, browser: 
         expect(page.locator("#zone-symmetry-missed")).to_contain_text("左右牆不配對，各自調")
         page.screenshot(path=shots / "after-materials.png")
         page.locator("#zone-cut-yL").click()
-        expect(page.locator("#elevation-symmetry-title")).to_have_text("左右對稱（只切右牆）")
-        expect(page.locator("#elevation-axis-words")).to_be_visible()
+        expect(in_step(page, "#elevation-symmetry-title")).to_have_text("左右對稱（只切右牆）")
+        expect(in_step(page, "#elevation-axis-words")).to_be_visible()
         page.screenshot(path=shots / "after-right.png")
         page.get_by_role("button", name="將喇叭與座位一起置中").click()
         _settled(page)
@@ -218,7 +220,7 @@ def test_offset_window_and_opposite_wall_in_both_views(tmp_path: Path, browser: 
         expect(page.locator("#receiver-main-y")).to_have_value("2")
         expect(page.locator("#receiver-left-y")).to_have_value("1.76")
         next_step = "已置中。要補上既有的框，請在原牆選取那一塊，按「補畫另一邊」。"
-        expect(page.locator("#elevation-banner")).to_have_text(next_step)
+        expect(in_step(page, "#elevation-banner")).to_have_text(next_step)
         page.locator("#zone-finish-cut").click()
         expect(right).to_have_count(1)
         expect(page.locator("#zone-page-note")).to_have_text(next_step)
@@ -228,21 +230,21 @@ def test_offset_window_and_opposite_wall_in_both_views(tmp_path: Path, browser: 
 
 
 def _check_offset_result(page: Page, shots: Path) -> None:
-    expect(page.locator("#elevation-banner")).to_have_text("左牆切成 4 區，右牆仍是整面")
-    expect(page.locator("#elevation-note")).to_be_empty()
-    expect(page.locator("#elevation-selected")).not_to_contain_text("主位和兩支喇叭的中點")
-    expect(page.locator("#elevation-panel")).not_to_contain_text("都加上")
+    expect(in_step(page, "#elevation-banner")).to_have_text("左牆切成 4 區，右牆仍是整面")
+    expect(in_step(page, "#elevation-note")).to_be_empty()
+    expect(in_step(page, "#elevation-selected")).not_to_contain_text("主位和兩支喇叭的中點")
+    expect(in_step(page, "#elevation-panel")).not_to_contain_text("都加上")
     expect(page.get_by_role("button", name="將喇叭與座位一起置中")).to_be_visible()
-    page.locator("#elevation-axis-words").evaluate("e => window.scrollBy(0, e.getBoundingClientRect().top - 180)")
+    in_step(page, "#elevation-axis-words").evaluate("e => window.scrollBy(0, e.getBoundingClientRect().top - 180)")
     page.screenshot(path=shots / "input-offset.png")
 
 
 def _complete_window_frame(page: Page) -> None:
     page.locator("#zone-page-close").click()
-    page.locator("#elevation-wall-y0").click()
-    page.locator("#elevation [data-zone-id=window] > rect").click()
-    page.locator("#elevation-complete").click()
-    page.locator("#zone-page-open").click()
+    in_step(page, "#elevation-wall-y0").click()
+    in_step(page, "#elevation [data-zone-id=window] > rect").click()
+    in_step(page, "#elevation-complete").click()
+    in_step(page, "#zone-page-open").click()
     expect(page.locator("#zone-map .zv-zone[data-wall=y0]")).to_have_count(4)
     expect(page.locator("#zone-map .zv-zone[data-wall=yL]")).to_have_count(4)
     mirror, = _drawn(page, "yL").values()
@@ -257,20 +259,20 @@ def test_delete_pair_before_limits_reply(tmp_path: Path, browser: Browser, undo:
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, NAME)
-        page.locator("#elevation-wall-y0").click()
+        in_step(page, "#elevation-wall-y0").click()
         _settled(page)
         if undo:
             # 清掉左牆後，先收下「右框落單」的完整配對表。復原切法時這張表就過期了。
             with page.expect_response("**/api/zone-limits"):
-                page.locator("#elevation-clear").click()
+                in_step(page, "#elevation-clear").click()
             _settled(page)
             assert _zones(page, "y0")[0]["area"] == "whole_wall"
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
         with page.expect_request("**/api/zone-limits"):
             if undo:
-                page.locator("#elevation-undo-clear").click()
-                page.locator("#elevation [data-zone-id=z1] > rect").click()
+                in_step(page, "#elevation-undo-clear").click()
+                in_step(page, "#elevation [data-zone-id=z1] > rect").click()
             else:
                 with page.expect_response("**/api/zone-cut") as cut:
                     _drag(page, LENGTH, HEIGHT, (1.15, 0.45), (2.45, 1.55))
@@ -284,12 +286,12 @@ def test_delete_pair_before_limits_reply(tmp_path: Path, browser: Browser, undo:
         assert invalid.value.status == 422
         assert held
         with page.expect_response("**/api/zone-cut") as deleted:
-            page.locator("#elevation-delete").click()
+            in_step(page, "#elevation-delete").click()
         try:
             edit = "只改了選取的框，另一邊沒跟著改" if undo else "只改了左牆，右牆沒跟著改"
             warning = edit + "：先改左聲道喇叭 x 座標：空著沒填"
             assert deleted.value.json()["message"] == warning
-            expect(page.locator("#elevation-banner")).to_have_text(warning)
+            expect(in_step(page, "#elevation-banner")).to_have_text(warning)
             payload = deleted.value.request.post_data_json
             assert isinstance(payload, dict)
             assert payload["mirror"].get("previous_pair") == (None if undo else "left")
@@ -307,8 +309,8 @@ def test_invalid_draft_reports_side_edit(tmp_path: Path, browser: Browser, delet
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, NAME)
-        page.locator("#elevation-wall-y0").click()
-        page.locator("#elevation [data-zone-id=paired] > rect").click()
+        in_step(page, "#elevation-wall-y0").click()
+        in_step(page, "#elevation [data-zone-id=paired] > rect").click()
         expect(page.locator(".elevation-pair-status")).to_contain_text("左右對稱")
         opposite = _zones(page, "yL")
         field = reveal(page, "#speaker-left-x")
@@ -317,9 +319,9 @@ def test_invalid_draft_reports_side_edit(tmp_path: Path, browser: Browser, delet
             field.press("Tab")
         assert invalid.value.status == 422
         if delete:
-            page.locator("#elevation-delete").click()
+            in_step(page, "#elevation-delete").click()
         else:
-            bottom = page.locator("#elevation-bottom")
+            bottom = in_step(page, "#elevation-bottom")
             bottom.fill("0.65")
             bottom.press("Tab")
         _settled(page)
@@ -328,7 +330,7 @@ def test_invalid_draft_reports_side_edit(tmp_path: Path, browser: Browser, delet
         else:
             assert _drawn(page, "y0")["paired"]["v_m"] == pytest.approx([0.65, 1.85])
         assert _zones(page, "yL") == opposite
-        expect(page.locator("#elevation-banner")).to_have_text("只改了左牆，右牆沒跟著改：先改左聲道喇叭 x 座標：空著沒填")
+        expect(in_step(page, "#elevation-banner")).to_have_text("只改了左牆，右牆沒跟著改：先改左聲道喇叭 x 座標：空著沒填")
 
 
 def test_changing_placement_expires_centring_in_both_views(tmp_path: Path, browser: Browser) -> None:
@@ -337,16 +339,16 @@ def test_changing_placement_expires_centring_in_both_views(tmp_path: Path, brows
         page = watched.page
         page.set_viewport_size({"width": 1440, "height": 900})
         _open_scheme(page, NAME)
-        page.locator("#elevation-wall-y0").click()
+        in_step(page, "#elevation-wall-y0").click()
         page.get_by_role("button", name="將喇叭與座位一起置中").click()
-        expect(page.locator("#elevation-banner")).to_contain_text("已置中")
+        expect(in_step(page, "#elevation-banner")).to_contain_text("已置中")
         for name, value in [("speaker-left-y", "1.25"), ("speaker-right-y", "2.45"), ("receiver-main-y", "1.85")]:
             field = reveal(page, "#" + name)
             field.fill(value)
             field.press("Tab")
-        expect(page.locator("#elevation-axis-words")).to_have_text("鏡子：喇叭中線，離左牆 1.85 公尺；不在正中")
+        expect(in_step(page, "#elevation-axis-words")).to_have_text("鏡子：喇叭中線，離左牆 1.85 公尺；不在正中")
         expect(page.locator("body")).not_to_contain_text("已置中", use_inner_text=True)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-symmetry").get_by_text("鏡子不在正中，左牆 4 區、右牆 1 區，各自切區。", exact=True)).to_be_visible()
         expect(page.locator("#zone-page-note")).to_be_empty()
         expect(page.locator("body")).not_to_contain_text("已置中", use_inner_text=True)

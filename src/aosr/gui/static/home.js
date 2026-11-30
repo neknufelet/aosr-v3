@@ -119,7 +119,7 @@ function bindBars() {
     action(async () => { if (await canLeaveForm()) location.assign(link.href); });
   };
   // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問。
-  for (const nav of document.querySelectorAll(".input-nav, .app-top")) nav.addEventListener("click", guardLeave);
+  for (const nav of document.querySelectorAll(".input-nav, .app-top, #step-next, #room-upload")) nav.addEventListener("click", guardLeave);
   $("scheme-menu-button").onclick = toggleMenu;
   $("scheme-menu-button").disabled = false;
   $("scheme-menu-button").onkeydown = event => {
@@ -281,6 +281,8 @@ function runningFor(name) {
 }
 function formRunning() { return runningFor(openedId); }
 function renderInputBars() {
+  // 01 房間頁底「確認，下一步」：到 02 喇叭和座位，帶著這一份。
+  $("to-step-02").href = openedId ? `/search-start?scheme=${encodeURIComponent(openedId)}` : "/search-start";
   const running = formRunning(), locked = running || finishedNames.has(openedId);
   const job = followedState, failed = job && job.scheme_id === openedId && ["failed", "stopped"].includes(job.status);
   const dirty = formHasEdits(), state = $("save-state");

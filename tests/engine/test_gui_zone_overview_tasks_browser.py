@@ -29,6 +29,7 @@ from tests.engine._zone_naming_room import ZONE_NAMING_LIBRARY, ZONE_NAMING_SCHE
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 from tests.engine.test_gui_zone_overview_browser import SAMPLE, SAMPLE_DESIGN, SHORT, WOOLS
+from tests.engine._input_step import in_step
 
 VPR = "pet60_vpr_steel1p2mm_foam90_sample"
 PRODUCT = "slotted_wood_typ9_absorber40_gap98"  # 內建的一筆一般固定成品（牆面能貼、不被可調玻璃棉包含）
@@ -283,7 +284,7 @@ def test_opening_the_page_and_saving_without_changes_leaves_both_files_byte_iden
             _open_scheme(page, SAMPLE)
             _save(page, design=design is not None)
             saved = (scheme_file.read_bytes(), design_file.read_bytes() if design else None)
-            page.locator("#zone-page-open").click()
+            in_step(page, "#zone-page-open").click()
             expect(page.locator("#zone-map")).to_be_visible()
             _click_zone(page, "y0/auto2")
             _click_zone(page, "ceiling/z2")
@@ -629,7 +630,7 @@ def test_other_walls_never_changes_by_itself_while_zones_are_changed_one_group_a
         page.locator("#zone-page-close").click()
         _save(page, design=True)
         _open_scheme(page, SAMPLE)
-        page.locator("#zone-page-open").click()
+        in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
         assert watched.page_errors == [] and watched.console_errors == []
@@ -645,21 +646,21 @@ def test_the_first_view_shows_the_way_into_the_page(tmp_path: Path, browser: Bro
         open_scheme(page, SAMPLE)
         page.wait_for_function("name => document.getElementById('save-id').value === name", arg=SAMPLE)
         page.wait_for_function("!document.querySelector('main').inert")
-        enter = page.locator("#zone-page-open")
+        enter = in_step(page, "#zone-page-open")
         expect(page.locator("#zone-table-fold")).to_have_count(0)
-        expect(page.locator("#elevation-zones")).to_have_count(0)
+        expect(in_step(page, "#elevation-zones")).to_have_count(0)
         expect(enter).to_be_visible()
         # 按鈕講的是動作（去設定），不是去看。
         expect(enter).to_have_text("設定每一區貼什麼 ▸")
         # #1265 說明字瘦身：按鈕底下那一行說明拿掉，那一列只剩按鈕。
-        expect(page.locator("#zone-methods-row small")).to_have_count(0)
+        expect(in_step(page, "#zone-methods-row small")).to_have_count(0)
         # #1265 單元 3 起按鈕在第 2 段右欄（示意圖 input-page-v3：「前牆這 N 區」清單底下），跟立面圖並排。
-        expect(page.locator("#elevation-panel .card.side #zone-page-open")).to_have_count(1)
+        expect(in_step(page, "#elevation-panel .card.side #zone-page-open")).to_have_count(1)
         top = "selector => document.querySelector(selector).getBoundingClientRect().top"
         assert cast(float, page.evaluate(top, "#elevation-panel")) <= cast(float, page.evaluate(top, "#zone-page-open"))
-        page.locator("#elevation-panel").scroll_into_view_if_needed()
+        in_step(page, "#elevation-panel").scroll_into_view_if_needed()
         page.screenshot(path=str(tmp_path / "first-view.png"))
-        page.locator("#elevation-wall-xL").click()
+        in_step(page, "#elevation-wall-xL").click()
         enter.click()
         expect(page.locator("#zone-map")).to_be_visible()
         assert watched.page_errors == [] and watched.console_errors == []
@@ -770,9 +771,9 @@ def test_fixed_depth_only_keeps_every_material_and_other_zone(tmp_path: Path, br
         page.locator("#zone-panel-depth").fill("12")
         _apply(page)
         page.locator("#zone-page-close").click()
-        page.locator("#elevation-wall-yL").click()
+        in_step(page, "#elevation-wall-yL").click()
         # 舊表那一格「生效：0.12 公尺（這一塊擋的）」跟著表走；改讀右欄那一句（改字：公尺→公分、「擋的」拿掉）。
-        expect(page.locator("#wall-zone-what-yL-z1")).to_contain_text("總厚度最多 12 公分（這一塊）")
+        expect(in_step(page, "#wall-zone-what-yL-z1")).to_contain_text("總厚度最多 12 公分（這一塊）")
         _save(page, design=True)
         zones, materials = _stored(tmp_path)
         before = cast(dict[str, dict[str, object]], SAMPLE_DESIGN["zones"])

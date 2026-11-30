@@ -19,6 +19,7 @@ from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_elevation_browser import _drag, _open_scheme, _write, _zones
 from tests.engine.test_gui_zone_modes_browser import _modes, _write_room109_design, _region, _save
+from tests.engine._input_step import in_step
 
 LY, LZ = ROOM_109["Ly"], ROOM_109["Lz"]
 PRESET = "glass_wool_48k_50mm"          # 總深 0.05 m
@@ -32,14 +33,14 @@ def _settled(page: Page) -> None:
 
 
 def _red(page: Page, zone: str) -> None:
-    expect(page.locator(f"#elevation [data-zone-id={zone}]")).to_have_class(RED)
-    expect(page.locator("#zone-to-search")).to_be_disabled()
+    expect(in_step(page, f"#elevation [data-zone-id={zone}]")).to_have_class(RED)
+    expect(in_step(page, "#zone-to-search")).to_be_disabled()
 
 
 def _clear(page: Page, zone: str) -> None:
-    expect(page.locator(f"#elevation [data-zone-id={zone}]")).not_to_have_class(RED)
+    expect(in_step(page, f"#elevation [data-zone-id={zone}]")).not_to_have_class(RED)
     limits_all_clear(page)
-    expect(page.locator("#zone-to-search")).to_be_enabled()
+    expect(in_step(page, "#zone-to-search")).to_be_enabled()
 
 
 def _no_limit_lines(page: Page, *zones: str) -> None:
@@ -51,13 +52,13 @@ def _no_limit_lines(page: Page, *zones: str) -> None:
 def _red_zone_lines(page: Page, zone: str, *words: str) -> None:
     """紅的那一區底下寫出它的每一條限制（#limit-x0-z1-0：舊做法表那一區底下那幾行的 id，#1265 單元 3 之二收尾 G 搬到第 2 段
     右欄那一區底下），字照判決原文、整頁只一份。"""
-    first = page.locator(f"#wall-zone-x0-{zone} #limit-x0-{zone}-0")
+    first = in_step(page, f"#wall-zone-x0-{zone} #limit-x0-{zone}-0")
     for word in words:
         expect(first).to_contain_text(word)
     expect(first).to_have_class("limit-red")
     expect(page.locator(f"#limit-x0-{zone}-0")).to_have_count(1)
     served = cast(list[str], page.evaluate(f"zoneLimits.zones.x0.{zone}.map(line => line.text)"))
-    expect(page.locator(f"#wall-zone-x0-{zone} .limit-lines p")).to_have_text(served)
+    expect(in_step(page, f"#wall-zone-x0-{zone} .limit-lines p")).to_have_text(served)
 
 
 def test_too_deep_fixed_zone_goes_red_names_the_level_and_blocks_the_search(tmp_path: Path, browser: Browser) -> None:
@@ -66,7 +67,7 @@ def test_too_deep_fixed_zone_goes_red_names_the_level_and_blocks_the_search(tmp_
     with real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
         choose_fixed(page, "x0", "z1", PRESET)
         choose_mode(page, "x0", "auto1", "search")
@@ -91,14 +92,14 @@ def test_too_deep_fixed_zone_goes_red_names_the_level_and_blocks_the_search(tmp_
         _red_zone_lines(page, "z1", "0.15 公尺", "這一塊的上限")
         _no_limit_lines(page, "auto1", "auto2")
         # 立面圖那一塊滑過去的 title 照樣寫同一份（一區全部幾條接在一起，所以比的是「含」）。
-        hover = page.locator("#elevation [data-zone-id=z1] title")
+        hover = in_step(page, "#elevation [data-zone-id=z1] title")
         expect(hover).to_contain_text("0.15 公尺")
         expect(hover).to_contain_text("這一塊的上限")
         expect(page.locator("#zone-limits-summary")).to_contain_text("有 1 條超過限制")
-        expect(page.locator("#zone-to-search-note")).to_contain_text("超過限制")
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("超過限制")
         # 舊表那一格「生效：0.12 公尺（這一塊擋的）」跟著表走；指定貼一種那一區的上限改讀右欄那一句（改字：公尺→公分、「擋的」拿掉）。
-        expect(page.locator("#wall-zone-what-x0-z1")).to_contain_text("總厚度最多 12 公分（這一塊）")
-        page.locator("#elevation-panel").screenshot(path=str(tmp_path / "limits-zone-red.png"))
+        expect(in_step(page, "#wall-zone-what-x0-z1")).to_contain_text("總厚度最多 12 公分（這一塊）")
+        in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "limits-zone-red.png"))
         # 放寬到 20 公分就解除。
         edit_depth(page, "x0", "z1", "20")
         _clear(page, "z1")
@@ -110,7 +111,7 @@ def test_depth_limits_survive_a_reopen_and_a_zone_cap_follows_a_recut(tmp_path: 
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
         choose_fixed(page, "x0", "z1", DEEP)
         choose_mode(page, "x0", "auto1", "search")
@@ -132,11 +133,11 @@ def test_depth_limits_survive_a_reopen_and_a_zone_cap_follows_a_recut(tmp_path: 
         page.reload()
         page.wait_for_function("typeof inputDefaults !== 'undefined' && inputDefaults !== undefined")
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         # 舊表那一格「這一區給 0.08」跟著表走（丙）；同一件事由下一行右欄那一區的個案上限（這一塊 0.08）考。
         expect(page.locator(f"#depth-cap-x0-{right[0]}")).to_have_text("個案上限 0.08 公尺（這一塊）；每一組跟自己的上限取較嚴：")
         _clear(page, "z1")
-        page.locator("#elevation-panel").screenshot(path=str(tmp_path / "limits-reopened.png"))
+        in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "limits-reopened.png"))
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -146,15 +147,15 @@ def test_send_to_search_stays_put_while_red(tmp_path: Path, browser: Browser) ->
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
         choose_fixed(page, "x0", "z1", DEEP, one_side=True)  # 舊做法表只改 z1 一區；小框左右對稱開著會連 z2 一起選，這一題不考左右對稱
         choose_mode(page, "x0", "auto1", "search")
         edit_depth(page, "x0", "z1", "10")
         _red(page, "z1")
         page.evaluate("sendToSearch()")
-        expect(page.locator("#zone-to-search-note")).to_contain_text("改好之前不能拿去搜尋")  # 送出那一路的回話（searchNote）
-        assert page.url == f"{base}/"
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("改好之前不能拿去搜尋")  # 送出那一路的回話（searchNote）
+        assert page.url == f"{base}/?step=03"
         assert not (tmp_path / "designs" / "room109.json").exists()
         assert cast(int, page.evaluate("limitsRedCount()")) == 1
         assert watched.page_errors == [] and watched.console_errors == []
@@ -167,13 +168,13 @@ def test_a_late_verdict_never_eats_a_half_typed_box_size(tmp_path: Path, browser
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
         choose_fixed(page, "x0", "z1", DEEP, one_side=True)  # 只改 z1 一區，這一題不考左右對稱
         choose_mode(page, "x0", "auto1", "search")
         _settled(page)
-        page.locator("#elevation [data-zone-id=z1] rect").click()
-        width = page.locator("#elevation-width")
+        in_step(page, "#elevation [data-zone-id=z1] rect").click()
+        width = in_step(page, "#elevation-width")
         expect(width).to_be_visible()
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
@@ -185,9 +186,9 @@ def test_a_late_verdict_never_eats_a_half_typed_box_size(tmp_path: Path, browser
         page.unroute("**/api/zone-limits")
         page.wait_for_function("zoneLimits !== window.before")   # 判決收下了，但正在打字：不畫
         assert page.evaluate("zoneLimitsShown < zoneLimitsGeneration")
-        expect(page.locator("#elevation-width")).to_have_value("0.5")
-        expect(page.locator("#elevation-width")).to_be_focused()
-        page.locator("#elevation-width").press("Enter")   # 確定：切、重判、畫
+        expect(in_step(page, "#elevation-width")).to_have_value("0.5")
+        expect(in_step(page, "#elevation-width")).to_be_focused()
+        in_step(page, "#elevation-width").press("Enter")   # 確定：切、重判、畫
         # 切那一次要跟伺服器來回：等方案裡 z1 真的變成 0.5 寬再判（直接讀會在忙的機器上讀到切之前那一份）。
         page.wait_for_function("""() => { const z1 = (scheme.scene.surface_zones_by_wall.x0 || []).find(zone => zone.id === 'z1');
             return Boolean(z1) && Math.abs(z1.u_m[1] - z1.u_m[0] - 0.5) < 1e-9; }""")
@@ -203,14 +204,14 @@ def test_a_verdict_arriving_mid_drag_waits_for_the_mouse_and_replies_out_of_orde
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _settled(page)
         held: list[Route] = []
-        page.locator("#elevation-frame").scroll_into_view_if_needed()   # 滑鼠座標以視窗為準
+        in_step(page, "#elevation-frame").scroll_into_view_if_needed()   # 滑鼠座標以視窗為準
         page.route("**/api/zone-limits", lambda route: held.append(route))
         with page.expect_request("**/api/zone-limits"):
             page.evaluate("() => { refreshZoneLimits(); }")
-        frame = page.locator("#elevation-frame").bounding_box()
+        frame = in_step(page, "#elevation-frame").bounding_box()
         assert frame is not None
         page.mouse.move(frame["x"] + 2, frame["y"] + frame["height"] - 2)
         page.mouse.down()
@@ -253,14 +254,14 @@ def test_send_to_search_waits_for_the_verdict_and_refuses_when_the_check_failed(
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
         _settled(page)
         page.route("**/api/zone-limits", lambda route: route.abort())
         page.evaluate("() => { refreshZoneLimits(); }")
-        page.locator("#zone-to-search").click()
-        expect(page.locator("#zone-to-search-note")).to_contain_text("限制沒檢查成")  # 送出那一路的回話（searchNote）
-        assert page.url == f"{base}/"
+        in_step(page, "#zone-to-search").click()
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("限制沒檢查成")  # 送出那一路的回話（searchNote）
+        assert page.url == f"{base}/?step=03"
         assert not (tmp_path / "designs" / "room109.json").exists()
         assert watched.page_errors == []
 
@@ -300,13 +301,13 @@ def test_a_plain_click_does_not_leave_drawing_stuck_and_a_limit_still_shows_the_
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
         choose_fixed(page, "x0", "z1", DEEP, one_side=True)  # 舊做法表只改 z1 一區；小框左右對稱開著會連 z2 一起選，這一題不考左右對稱
         choose_mode(page, "x0", "auto1", "search")
         _settled(page)
-        page.locator("#elevation-frame").scroll_into_view_if_needed()
-        box = page.locator("#elevation [data-zone-id=auto1]").bounding_box()
+        in_step(page, "#elevation-frame").scroll_into_view_if_needed()
+        box = in_step(page, "#elevation [data-zone-id=auto1]").bounding_box()
         assert box is not None
         page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         assert page.evaluate("elevationDrawing()") is False
@@ -326,7 +327,7 @@ def test_which_limit_blocks_each_group_and_a_zone_nothing_fits_goes_red(tmp_path
     with real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
         choose_fixed(page, "x0", "z1", PRESET)
         choose_mode(page, "x0", "auto1", "search")
@@ -348,16 +349,16 @@ def test_which_limit_blocks_each_group_and_a_zone_nothing_fits_goes_red(tmp_path
         expect(unusable).to_have_text("深背岩棉（自填）：不可用——深度上限 0.06 公尺（這一塊的上限）比這一組最淺排法 0.08 公尺還淺（個案上限擋住）")
         expect(unusable).to_have_class("limit-warn")
         shots = Path(os.environ.get("AOSR_SHOTS") or tmp_path)  # 給了資料夾就把截圖存去那裡（證據），沒給存暫存
-        page.locator("#elevation-panel").screenshot(path=str(shots / "depth-which-limit.png"))
+        in_step(page, "#elevation-panel").screenshot(path=str(shots / "depth-which-limit.png"))
         # 這一塊 0.03：每一組都放不下（「不貼」不算救）→ 紅、擋拿去搜尋，原文講哪一條擋。
         edit_depth(page, "x0", "auto1", "3")
         _red(page, "auto1")
         # 右欄正列著前牆：那一句寫在 auto1 底下（紅字），總述只指過去（#1265 單元 3 之二收尾第二趟 A；原本在總述裡考同樣兩段字）。
-        nothing_fits = page.locator("#wall-zone-x0-auto1 .limit-lines")
+        nothing_fits = in_step(page, "#wall-zone-x0-auto1 .limit-lines")
         expect(nothing_fits).to_contain_text("程式能選的材料沒有一種放得進深度上限，這一區什麼都貼不上")
         expect(nothing_fits).to_contain_text("0.03 公尺（這一塊的上限）比這一組最淺排法 0.05 公尺還淺")
         expect(page.locator("#zone-limits-summary")).to_contain_text("的 1 條寫在那一區底下")
-        page.locator("#elevation-panel").screenshot(path=str(shots / "depth-nothing-fits-red.png"))
+        in_step(page, "#elevation-panel").screenshot(path=str(shots / "depth-nothing-fits-red.png"))
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -368,7 +369,7 @@ def test_changing_the_list_rechecks_the_limits(tmp_path: Path, browser: Browser)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
         choose_mode(page, "x0", "z1", "search")
         edit_depth(page, "x0", "z1", "8")
@@ -413,7 +414,7 @@ def test_a_zone_where_nothing_fits_says_each_group_once_in_the_whole_right_colum
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _settled(page)
         sentences = cast(list[str], page.evaluate("zoneLimits.caps.x0.whole_wall.targets.map(target => target.text)"))
         refusal = cast(list[str], page.evaluate("zoneLimits.refusals"))
@@ -421,14 +422,14 @@ def test_a_zone_where_nothing_fits_says_each_group_once_in_the_whole_right_colum
         summary = page.locator("#zone-limits-summary")
         head = "有 1 條超過限制（標紅的區），改好之前不能拿去搜尋："
         expect(summary).to_have_text(f"{head}前牆「整面」的 1 條寫在那一區底下")
-        expect(page.locator("#wall-zone-x0-whole_wall #limit-x0-whole_wall-0")).to_contain_text(sentences[0])
+        expect(in_step(page, "#wall-zone-x0-whole_wall #limit-x0-whole_wall-0")).to_contain_text(sentences[0])
         for sentence in sentences:
             assert _times_in_right_column(page, sentence) == 1, sentence
         expect(page.locator("[id^=depth-target-x0-whole_wall-]")).to_have_count(0)
-        expect(page.locator("#wall-zone-what-x0-whole_wall")).to_contain_text("總厚度最多 3 公分（這一塊）")
-        page.locator("#elevation-wall-y0").click()
+        expect(in_step(page, "#wall-zone-what-x0-whole_wall")).to_contain_text("總厚度最多 3 公分（這一塊）")
+        in_step(page, "#elevation-wall-y0").click()
         expect(summary).to_have_text(head + refusal[0])
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         edit_depth(page, "x0", "whole_wall", "6")
         limits_all_clear(page)
         expect(page.locator("[id^=depth-target-x0-whole_wall-]")).to_have_count(4)
@@ -443,7 +444,7 @@ def test_while_a_recut_is_checked_the_summary_keeps_the_zone_lines_no_zone_shows
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _settled(page)
         refusal = cast(list[str], page.evaluate("zoneLimits.refusals"))
         held: list[Route] = []
@@ -451,7 +452,7 @@ def test_while_a_recut_is_checked_the_summary_keeps_the_zone_lines_no_zone_shows
         _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsReceived !== zoneLimitsGeneration")
         assert held, "限制檢查應該還在路上"
-        expect(page.locator("#wall-zone-x0-whole_wall")).to_have_count(0)
+        expect(in_step(page, "#wall-zone-x0-whole_wall")).to_have_count(0)
         expect(page.locator("#zone-limits-summary")).to_have_text("有 1 條超過限制（標紅的區），改好之前不能拿去搜尋：" + refusal[0])
         _release(held)
         page.unroute("**/api/zone-limits")
@@ -487,7 +488,7 @@ def test_two_red_zones_with_number_codes_on_one_wall_point_below_and_other_walls
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        page.locator("#elevation-wall-x0").click()
+        in_step(page, "#elevation-wall-x0").click()
         _settled(page)
         assert cast(list[str], page.evaluate("Object.keys(zoneLimits.zones.x0)"))[:2] == ["2", "10"], "瀏覽器應該把純數字代號排到前面"
         refusal = cast(list[str], page.evaluate("zoneLimits.refusals"))
@@ -504,12 +505,12 @@ def test_two_red_zones_with_number_codes_on_one_wall_point_below_and_other_walls
         # 三區的那一條原文一字不差（都是房間預設擋住、同一張清單），所以不數整欄出現幾次：總述上面已逐字比過，這裡比每一區底下
         # 各自一條、就是它自己那一條；前牆兩條帶區名的 refusals 原文不在總述裡（上面逐字比已經排除，這裡明寫一次）。
         for key in ("2", "10"):
-            expect(page.locator(f"#wall-zone-x0-{key} .limit-lines p")).to_have_text([mine[key][0]])
+            expect(in_step(page, f"#wall-zone-x0-{key} .limit-lines p")).to_have_text([mine[key][0]])
         assert refusal[0] not in summary.inner_text() and refusal[1] not in summary.inner_text()
-        page.locator("#elevation-wall-y0").click()
+        in_step(page, "#elevation-wall-y0").click()
         _settled(page)
         expect(summary).to_have_text(f"{head}{refusal[0]}；{refusal[1]}；左牆「整面」的 1 條寫在那一區底下")
-        expect(page.locator("#wall-zone-y0-whole_wall #limit-y0-whole_wall-0")).to_have_text(left[0])
+        expect(in_step(page, "#wall-zone-y0-whole_wall #limit-y0-whole_wall-0")).to_have_text(left[0])
         assert watched.page_errors == [] and watched.console_errors == []
 
 
