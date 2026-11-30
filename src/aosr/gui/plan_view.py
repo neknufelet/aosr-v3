@@ -87,10 +87,11 @@ def out_of_room_scheme(document: object) -> Scheme:
         if not isinstance(document, dict):
             raise
         scene = document.get("scene")
-        if not isinstance(scene, dict) or not scene.get("surface_zones_by_wall"):
+        zones = scene.get("surface_zones_by_wall") if isinstance(scene, dict) else None
+        if not isinstance(scene, dict) or not isinstance(zones, dict) or not zones:
             raise
         # 新舊牆面欄位必須恰好給一個：換成一律硬牆（圖面不看牆的材料）。
-        hard = {wall: _DRAWING_WALL_IMPEDANCE for wall in scene["surface_zones_by_wall"]}
+        hard = {wall: _DRAWING_WALL_IMPEDANCE for wall in zones}
         walls = {key: value for key, value in scene.items() if key != "surface_zones_by_wall"}
         return _AnyPlacementScheme.model_validate(
             {**document, "scene": {**walls, "impedance_pa_s_per_m_by_wall": hard}})

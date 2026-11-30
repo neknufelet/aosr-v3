@@ -89,6 +89,16 @@ def test_shrinking_a_room_with_zones_past_their_wall_still_returns_the_drawing(t
     assert {"speaker:left", "speaker:right", "receiver:main"} <= drawn
 
 
+def test_a_malformed_zones_value_is_still_a_422_with_problems_not_a_server_error(tmp_path: Path) -> None:
+    """審查（#1434）：分區那一格不是表（例如 true）時，畫圖退路不准自己丟錯變成 500；照舊回 422 帶問題清單。"""
+    with _client(tmp_path) as client:
+        document = client.get("/api/example").json()["scheme"]
+        document["scene"]["surface_zones_by_wall"] = True
+        response = client.post("/api/plan", json=document)
+    assert response.status_code == 422, response.text
+    assert response.json()["problems"]
+
+
 def _commit(page: Page, selector: str, value: str) -> None:
     field = reveal(page, selector)
     field.fill(value)
