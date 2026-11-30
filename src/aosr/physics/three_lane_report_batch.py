@@ -30,7 +30,8 @@ from aosr.physics.furniture_scene import (
 from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
-from aosr.physics.report_surfaces import WallScattering, ZonesByWall, mesh_partitions, validate_surface_partition
+from aosr.physics.report_surfaces import (
+    WallScattering, ZonesByWall, mesh_partitions, validate_surface_partition, wall_scattering_by_wall)
 from aosr.physics.wall_surfaces import zoned_wall_normal_impedances
 from aosr.physics.fem_batch import solve_fem_energies_many
 
@@ -101,7 +102,7 @@ def _prepare(
         source_model=source_model, room=room, fem_wall_impedances=fem_walls,
         surface_zones_by_wall=surface_zones_by_wall,
         materials_by_wall=materials_by_wall,
-        scattering_by_wall=scattering_by_wall,
+        scattering_by_wall=wall_scattering_by_wall(scattering_by_wall, surface_zones_by_wall),
         sound_speed_m_s=sound_speed_m_s, density_kg_m3=density_kg_m3,
         rho_c_pa_s_per_m=rho_c,
         capability=capability if capability is not None else report._unchecked_capability(materials_by_wall, surface_zones_by_wall),

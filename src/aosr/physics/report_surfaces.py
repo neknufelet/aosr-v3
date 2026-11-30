@@ -77,7 +77,7 @@ WallScattering: TypeAlias = float | MaterialScattering
 """一面牆的散射係數來源：整面填的一個數，或整面分區材料自己帶的散射係數（#1400）。"""
 
 
-def wall_scattering(scattering_by_wall: Mapping[str, float] | None,
+def wall_scattering(scattering_by_wall: Mapping[str, WallScattering] | None,
                     zones_by_wall: Mapping[str, Sequence[SurfaceZone]] | None) -> dict[str, WallScattering] | None:
     """每面牆的散射係數來源：整面一區的材料自己帶了就用它，否則用場景那面牆填的數；兩邊都沒有回 None（照舊用預設值）。
 
@@ -88,6 +88,14 @@ def wall_scattering(scattering_by_wall: Mapping[str, float] | None,
         if len(zones) == 1 and isinstance(zones[0], WholeWallZone) and zones[0].scattering is not None:
             merged[name] = zones[0].scattering
     return merged if scattering_by_wall is not None or merged else None
+
+
+def wall_scattering_by_wall(scattering_by_wall: Mapping[Wall, WallScattering] | None,
+                            zones_by_wall: Mapping[str, Sequence[SurfaceZone]] | None) -> dict[Wall, WallScattering] | None:
+    """同 :func:`wall_scattering`，鍵是 :class:`Wall`：直接帶分區進求解的呼叫者也拿得到整面一區的散射係數。"""
+    named = wall_scattering(None if scattering_by_wall is None else {
+        wall.wall_name(): value for wall, value in scattering_by_wall.items()}, zones_by_wall)
+    return None if named is None else {Wall.from_name(name): value for name, value in named.items()}
 
 
 class RectangleZonesUnsupported(ValueError):

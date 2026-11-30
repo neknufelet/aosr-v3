@@ -651,7 +651,10 @@ def scene_with_materials[K: BoundaryKey](scene: Scene, materials: Mapping[K, Sur
     absent = [wall.wall_name() for wall in Wall.all() if wall not in given]
     if absent:
         raise ValueError(f"方案牆面要六面都有構造；缺或剛性：{absent}（方案格式沒有剛性的寫法）")
-    zones = {wall.wall_name(): (WholeWallZone(area="whole_wall", material=given[wall]),) for wall in Wall.all()}
+    # 整面一區原本帶的散射係數跟著留下（#1400），跟上面矩形那一路一樣：搜尋算分用的就是它。
+    kept = {name: cells[0].scattering for name, cells in (scene.surface_zones_by_wall or {}).items()}
+    zones = {wall.wall_name(): (WholeWallZone(area="whole_wall", material=given[wall], scattering=kept.get(wall.wall_name())),)
+             for wall in Wall.all()}
     content = validation_content(scene)
     if not isinstance(content, dict):
         raise TypeError("場景內容必須是欄位字典")
