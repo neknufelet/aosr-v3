@@ -92,7 +92,7 @@ def fem_inputs(
 def _checked_fem_inputs(scheme: Scheme, *, capabilities: CapabilityTable,
                         directivity: DirectivityDefaults) -> tuple[Scheme, FemInputs]:
     """先過 ``checked_inputs``，再從第一對驗過的輸入取有限元素的值。"""
-    # 有限元素這一路算得了非長方形（票 #1403），所以放行平面；報表文件裡沒有平面，平面直接從方案取。
+    # 有限元素這一路算得了非長方形（票 #1403），所以放行平面；平面直接從驗過的方案取。
     checked, documents = checked_inputs(scheme, capabilities=capabilities, directivity=directivity, allow_plan=True)
     solved = report_io.solver_inputs(next(iter(documents.values()))[1])
     return checked, fem_inputs(checked, solved, materials_by_wall=solved.materials_by_wall)

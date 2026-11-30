@@ -309,8 +309,10 @@ class ReflectionsAndEchoPayload(FrozenModel):
         expected_pairs = {("x0", "xL"), ("y0", "yL"), ("floor", "ceiling")}
         if len({item.walls for item in self.wall_pairs}) != len(self.wall_pairs):
             raise ValueError("平行牆對不可重複")
-        if {item.walls for item in self.wall_pairs} != expected_pairs:
-            raise ValueError("必須保留三對平行牆")
+        walls = {item.walls for item in self.wall_pairs}
+        # 長方體一定三對都在；非長方形房間（#1403）兩面側牆推得不平行時那一對不在篩檢裡，地板天花一定在。
+        if not walls <= expected_pairs or ("floor", "ceiling") not in walls:
+            raise ValueError("平行牆對只收 x0/xL、y0/yL、地板天花這三對，而且地板天花一定要在")
         band_axes = {tuple((band.nominal_center_hz, band.lower_hz,
                             band.frequency_hz, band.upper_hz) for band in pair.bands)
                      for pair in self.wall_pairs}

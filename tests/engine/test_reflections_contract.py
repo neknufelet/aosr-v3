@@ -283,9 +283,10 @@ def test_channel_provenance_must_match_its_identity(field: str) -> None:
 
 
 def test_wall_pairs_require_three_named_axes_and_matching_bands() -> None:
+    """少掉地板天花那一對就紅（非長方形房間只准少掉不平行的側牆那一對，#1403）。"""
     document = deepcopy(_payload().model_dump(mode="python"))
     document["wall_pairs"] = document["wall_pairs"][:-1]
-    with pytest.raises(ValidationError, match="三對平行牆"):
+    with pytest.raises(ValidationError, match="地板天花一定要在"):
         ReflectionsAndEchoPayload.model_validate(document)
 
 

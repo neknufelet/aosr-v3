@@ -235,7 +235,10 @@ def _run(args: argparse.Namespace) -> int:
             args.views_out.unlink(missing_ok=True)
         except OSError as exc:
             sys.stderr.write(f"舊的結果頁資料清不掉：{exc}\n")
-    views = None if args.views_out is None else _views_inputs(scheme, table, directivity, solve_fem=energies is None)
+    if args.views_out is not None and scheme.scene.plan is not None:
+        sys.stderr.write("非長方形房間的結果頁資料還不支援，這一跑只存結果檔\n")
+    views = (None if args.views_out is None or scheme.scene.plan is not None
+             else _views_inputs(scheme, table, directivity, solve_fem=energies is None))
     if views is not None and views[1] is not None:
         energies = views[1].energies
     result = run_scheme(scheme, capabilities=table,
