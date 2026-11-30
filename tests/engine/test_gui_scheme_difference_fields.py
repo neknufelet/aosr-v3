@@ -102,8 +102,32 @@ def test_every_scheme_model_field_is_compared_or_has_named_reason(scheme_pair: t
     seen.update(_speaker_fields(scheme))
     seen.update(_surface_fields(scheme))
     seen.update(_rectangle_fields(scheme))
+    seen.update(_plan_fields(document))
     assert _leaves(Scheme) == seen | EXEMPTIONS.keys()
     assert all(EXEMPTIONS.values())
+
+
+def _plan_fields(document: dict[str, Json]) -> set[str]:
+    """房型（#1403）每一格各改一次，只出那一列；長方形對有平面時，各格那一邊寫長方形，不寫「未設定」。"""
+    # 每格各一份字典：同一份掛在四個角，deepcopy 會保留共用，改一角就四角一起動。
+    plan: Json = {"front_wall": "x0", **{part: {"front_inset_m": 0.0, "back_inset_m": 0.0} for part in ("left", "right")},
+                  **{part: {"along_end_m": 0.0, "along_side_m": 0.0}
+                     for part in ("front_left", "front_right", "back_left", "back_right")}}
+    data = deepcopy(document)
+    cast(dict[str, Json], data["scene"])["plan"] = plan
+    original = Scheme.model_validate(data)
+    names = {"front_wall"} | {f"{part}.{end}_inset_m" for part in ("left", "right") for end in ("front", "back")}
+    names |= {f"{part}.along_{leg}_m" for part in ("front_left", "front_right", "back_left", "back_right")
+              for leg in ("end", "side")}
+    for name in names:
+        value: Json = "y0" if name == "front_wall" else 0.6
+        rows = scheme_differences(original, _change(data, ("scene", "plan", *name.split(".")), value))
+        assert {row.path for row in rows} == {f"scene.plan.{name}"}, name
+        assert all("未設定" not in row.a_text + row.b_text for row in rows), name
+    rows = scheme_differences(Scheme.model_validate(document), original)
+    assert {row.path for row in rows} == {f"scene.plan.{name}" for name in names}
+    assert {row.a_text for row in rows} == {"長方形（不推不切）"}
+    return {f"scene.plan.{name}" for name in names}
 
 
 def _rectangle_fields(scheme: Scheme) -> set[str]:
@@ -186,11 +210,14 @@ def _cloud_fields(scheme: Scheme) -> set[str]:
     assert isinstance(item, dict)
     item.update(kind="ceiling_cloud", material="wood", placement={"bottom_center_m": [2.0, 3.0, 2.0], "yaw_deg": 0})
     cloud = Scheme.model_validate(document)
-    cases: tuple[tuple[str, Json], ...] = (("bottom_center_m", [2.1, 3.0, 2.0]), ("yaw_deg", 90))
+    cases: tuple[tuple[str, Json], ...] = (("bottom_center_m", [2.1, 3.0, 2.0]), ("yaw_deg", 90), ("tilt_deg", 8.0))
     for field, value in cases:
         changes = scheme_differences(cloud, _change(document, ("furniture", 0, "placement", field), value))
         assert {row.path for row in changes} == {f"furniture.seat.placement.{field}"}
-    return {"furniture[].placement.bottom_center_m", "furniture[].placement.yaw_deg"}
+    # 水平那份存檔沒有 tilt_deg 這一格，比較照樣列成 0 對 8，不寫「未設定」（#695）。
+    tilt, = scheme_differences(cloud, _change(document, ("furniture", 0, "placement", "tilt_deg"), 8.0))
+    assert "未設定" not in tilt.a_text + tilt.b_text
+    return {"furniture[].placement.bottom_center_m", "furniture[].placement.yaw_deg", "furniture[].placement.tilt_deg"}
 
 
 def _surface_fields(scheme: Scheme) -> set[str]:

@@ -102,7 +102,8 @@ def _one_furniture_path(source: Vec3, receiver: Vec3, item: Furniture, face: Fur
     d_refl = math.dist(hit, receiver)
     direction: Vec3 = ((hit[0] - source[0]) / d_inc, (hit[1] - source[1]) / d_inc,
                        (hit[2] - source[2]) / d_inc)
-    cosine = abs(sum(normal * ray for normal, ray in zip(face.normal, direction, strict=True)))
+    # 斜面的法向與方向都是浮點單位向量，正入射時內積可能捨入成略大於 1；正放的面不受影響。
+    cosine = min(1.0, abs(sum(normal * ray for normal, ray in zip(face.normal, direction, strict=True))))
     dist_m = d_inc + d_refl
     return FurniturePath(item.furniture_id, face, hit, mirror_point(source, face, margin_m=margin_m),
                          d_inc, d_refl, dist_m, dist_m / c, cosine, direction)

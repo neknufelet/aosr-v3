@@ -36,7 +36,7 @@ from aosr.gui.problem_text import field_name, fixed_material_summary, rectangle_
 from aosr.gui.wall_words import wall_words
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.gui.result_view import CategoryView, FrequencyResponse, LABELS, ResultView, ViewModel
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import RoomPlacement, Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.reflections_cost import comparison_support
 from aosr.scoring.ranking_models import NotComparableRow, RankableRow, RankingResult
@@ -354,6 +354,7 @@ def _collect_scheme(scheme: Scheme, into: dict[str, object],
                     wall_materials: bool = False, walls: Mapping[str, str] = WALLS) -> None:
     room = scheme.scene.room_m
     into.update({f"scene.room_m.{axis}": getattr(room, axis) for axis in ("Lx", "Ly", "Lz")})
+    _collect_plan(scheme, into, labels, walls)
     for field in ("sound_speed_m_s", "density_kg_m3", "reflection_order_k"):
         into[f"scene.{field}"] = getattr(scheme.scene, field)
     low_axis = scheme.scene.low_frequency_axis
@@ -415,6 +416,32 @@ def _collect_scheme(scheme: Scheme, into: dict[str, object],
     _collect_speaker_setup(scheme, into, labels)
 
 
+# 房型（#1403）：前牆是外框哪一面，兩面側牆前後端各推多少、四個角的斜牆兩條邊各多長，一格一列。
+_PLAN_CELLS: tuple[tuple[str, str], ...] = (
+    *((f"{side}.{end}_inset_m", f"{name}側牆{word}端內推") for side, name in (("left", "左"), ("right", "右"))
+      for end, word in (("front", "前"), ("back", "後"))),
+    *((f"{corner}.along_{leg}_m", f"{name}角斜牆沿{end if leg == 'end' else '側'}牆")
+      for corner, name, end in (("front_left", "左前", "前"), ("front_right", "右前", "前"),
+                                ("back_left", "左後", "後"), ("back_right", "右後", "後"))
+      for leg in ("end", "side")),
+)
+_RECTANGLE = "長方形（不推不切）"
+
+
+def _collect_plan(scheme: Scheme, into: dict[str, object], labels: dict[str, tuple[str, str]],
+                  walls: Mapping[str, str]) -> None:
+    """有平面才列各格；另一邊是長方形時那幾格照實寫長方形，不寫成「未設定」。"""
+    plan = scheme.scene.plan
+    if plan is None:
+        return
+    into["scene.plan.front_wall"] = walls.get(plan.front_wall, plan.front_wall)
+    labels["scene.plan.front_wall"] = ("房型前牆", "")
+    for cell, name in _PLAN_CELLS:
+        part, field = cell.split(".")
+        into[f"scene.plan.{cell}"] = getattr(getattr(plan, part), field)
+        labels[f"scene.plan.{cell}"] = (name, "公尺")
+
+
 def _collect_speaker_setup(scheme: Scheme, into: dict[str, object], labels: dict[str, tuple[str, str]]) -> None:
     """喇叭設定逐格列出；另一邊沒設時每格對「未設定」，不落入其他設定。"""
     setup = scheme.speaker_setup
@@ -446,7 +473,10 @@ def _collect_furniture(scheme: Scheme, into: dict[str, object],
             title, unit = FURNITURE_FIELDS[field]
             into[f"{root}.{field}"] = value
             labels[f"{root}.{field}"] = (f"{name} {title}", unit)
-        for field, value in item.placement.model_dump(mode="python").items():
+        # 傾角 0 不寫進存檔（舊方案逐字不變），比較時天雲照樣列出來，水平對斜的才比得到。
+        placement_values = item.placement.model_dump(mode="python") | (
+            {"tilt_deg": item.placement.tilt_deg} if isinstance(item.placement, RoomPlacement) else {})
+        for field, value in placement_values.items():
             title, unit = FURNITURE_FIELDS[field]
             if field == "yaw_deg":
                 room_angle = "bottom_center_m" in type(item.placement).model_fields
@@ -539,7 +569,8 @@ def scheme_differences(a: Scheme, b: Scheme) -> tuple[SchemeChange, ...]:
                 unit = labels[path][1]
                 # 牆面一邊整面、一邊分區（或區代號不同）：缺的那一邊照實說，不寫成「未設定」。
                 missing = (("沒有這一區" if path.count(".") > 2 else "這一面分區（見各區）")
-                           if path.startswith(_MATERIAL_PATH_PREFIX) else "未設定")
+                           if path.startswith(_MATERIAL_PATH_PREFIX)
+                           else _RECTANGLE if path.startswith("scene.plan.") else "未設定")
                 a_text = _text(left[path], unit) if path in left else missing
                 b_text = _text(right[path], unit) if path in right else missing
         elif left[path] == right[path]:

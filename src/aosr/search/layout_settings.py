@@ -112,6 +112,10 @@ class Cabinet(BaseModel):
         return self
 
 
+# 網頁搜尋表單在方案有天雲時預填的傾角範圍（度）；主對話 11-30 建議、等老闆回（#695、#838）。命令列不補。
+DEFAULT_CLOUD_TILT_DEG = Span(low=-15.0, high=15.0)
+
+
 class LayoutSettings(BaseModel):
     """專案指定牆與中軸；未鎖定搜三個距離，鎖定只搜離前牆與間距。
 
@@ -150,6 +154,21 @@ class LayoutSettings(BaseModel):
         default=None, description="主位看左右兩支喇叭聲學中心的水平夾角範圍（度）；"
         "專案規格、每個專案自己設，None＝未限制；不代表空間感已評估",
     )
+    cloud_tilt_deg: Span | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="第二階段天雲前後傾角的搜尋範圍（度，靠喇叭那一端往下為正）；None＝天雲照方案存的角度不搜（#695、#838）",
+    )
+
+    @model_validator(mode="after")
+    def _cloud_tilt_limits(self) -> Self:
+        limits = self.cloud_tilt_deg
+        if limits is None:
+            return self
+        if not -90.0 < limits.low < limits.high < 90.0:
+            raise ValueError("天雲傾角範圍要在 −90 到 90 度之間（不含端點）")
+        if self.room_range is not None:
+            raise ValueError("天雲角度只在第二階段搜：不可與 room_range（第一階段房間尺寸）同設")
+        return self
 
     @model_validator(mode="after")
     def _base_angle_limits(self) -> Self:

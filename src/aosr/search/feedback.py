@@ -35,21 +35,22 @@ class FeedbackEvent(BaseModel):
     def _unit_points(self) -> Self:
         seen: set[tuple[str, ...]] = set()
         for point in self.points:
-            if point.keys() != layout.UNIT_SPACE.keys() and point.keys() != layout.LOCKED_UNIT_SPACE.keys():
+            names = point.keys() - {layout.CLOUD_TILT}
+            if names != layout.UNIT_SPACE.keys() and names != layout.LOCKED_UNIT_SPACE.keys():
                 raise ValueError("回饋點的量名與搜尋空間不同")
             for encoded in point.values():
                 value = float.fromhex(encoded)
                 if not math.isfinite(value) or not 0.0 <= value <= 1.0 or value.hex() != encoded:
                     raise ValueError("回饋點必須是單位空間內的有限 float.hex（十六進位浮點表示）")
-            key = tuple(point[name] for name in layout.SEARCH_QUANTITIES if name in point)
+            key = tuple(point[name] for name in (*layout.SEARCH_QUANTITIES, layout.CLOUD_TILT) if name in point)
             if key in seen:
                 raise ValueError("回饋點不准重複")
             seen.add(key)
         return self
 
     def unit_points(self) -> tuple[dict[str, float], ...]:
-        return tuple({name: float.fromhex(point[name]) for name in layout.SEARCH_QUANTITIES if name in point}
-                     for point in self.points)
+        return tuple({name: float.fromhex(point[name]) for name in (*layout.SEARCH_QUANTITIES, layout.CLOUD_TILT)
+                      if name in point} for point in self.points)
 
 
 def _check_sequence(events: Sequence[FeedbackEvent]) -> None:
@@ -105,7 +106,7 @@ class FeedbackLedger:
 def feedback_points(anchor: ledger.LedgerRow, rows: Sequence[ledger.LedgerRow],
                     offset: float) -> tuple[dict[str, float], ...]:
     """按量序、先負後正；裁邊後以 float.hex（十六進位浮點表示）逐位去重。"""
-    quantities = tuple(name for name in layout.SEARCH_QUANTITIES if name in anchor.unit_params_hex)
+    quantities = tuple(name for name in (*layout.SEARCH_QUANTITIES, layout.CLOUD_TILT) if name in anchor.unit_params_hex)
     center = {name: float.fromhex(anchor.unit_params_hex[name]) for name in quantities}
     seen = {tuple(row.unit_params_hex[name] for name in quantities) for row in (*rows, anchor)}
     points = []

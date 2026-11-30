@@ -13,7 +13,7 @@ from aosr.geometry.furniture import FurnitureKind
 from aosr.geometry.plan_walls import CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.report_furniture import (
-    AbsoluteFurniture, CardinalYaw, FiniteCoordinate, FurnitureRecord, normalized_furniture,
+    AbsoluteFurniture, CardinalYaw, FiniteCoordinate, FurnitureRecord, TiltDegrees, normalized_furniture,
 )
 from aosr.physics.report_surfaces import (
     ZonesByWall, normalized_surfaces, validation_content, validate_surface_partition, whole_wall_materials,
@@ -37,11 +37,12 @@ class ListenerPlacement(BaseModel):
 
 
 class RoomPlacement(BaseModel):
-    """固定天雲的底面中心房間座標與絕對直角轉向。"""
+    """天雲的底面中心房間座標、絕對直角轉向與前後傾角（傾角 0 不寫出，舊方案逐字不變）。"""
 
     model_config = FROZEN
     bottom_center_m: tuple[FiniteCoordinate, FiniteCoordinate, FiniteCoordinate]
     yaw_deg: CardinalYaw
+    tilt_deg: TiltDegrees = Field(default=0.0, exclude_if=lambda value: value == 0.0)
 
 
 class FurnitureSpec(FurnitureRecord):
@@ -309,10 +310,11 @@ def absolute_furniture(scheme: Scheme) -> tuple[AbsoluteFurniture, ...] | None:
                       py + placement.forward_m * fy + placement.left_m * fx, placement.bottom_height_m)
             base = {(0.0, 1.0): 0, (-1.0, 0.0): 90, (0.0, -1.0): 180, (1.0, 0.0): 270}[facing]
             yaw = (base + placement.yaw_deg) % 360
+            tilt = 0.0
         else:
-            bottom, yaw = placement.bottom_center_m, placement.yaw_deg
+            bottom, yaw, tilt = placement.bottom_center_m, placement.yaw_deg, placement.tilt_deg
         absolute.append(AbsoluteFurniture.model_validate(item.model_dump(exclude={"placement"}) |
-                                                         {"bottom_center_m": bottom, "yaw_deg": yaw}))
+                                                         {"bottom_center_m": bottom, "yaw_deg": yaw, "tilt_deg": tilt}))
     return normalized_furniture(tuple(absolute))
 
 

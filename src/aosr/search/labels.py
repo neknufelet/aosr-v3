@@ -70,7 +70,8 @@ PARAM_LABELS = {"front_distance": "喇叭離前牆", "spacing": "兩支喇叭間
                 "room_Lx": "房間長（x 向）", "room_Ly": "房間寬（y 向）", "room_Lz": "房間高",
                 "plan_side_front_inset": "側牆前端內推", "plan_side_back_inset": "側牆後端內推",
                 "plan_front_corner_end": "前角斜牆沿前牆", "plan_front_corner_side": "前角斜牆沿側牆",
-                "plan_back_corner_end": "後角斜牆沿後牆", "plan_back_corner_side": "後角斜牆沿側牆"}
+                "plan_back_corner_end": "後角斜牆沿後牆", "plan_back_corner_side": "後角斜牆沿側牆",
+                "cloud_tilt": "天雲前後傾角（靠喇叭那端往下為正）"}
 STABILITY_LIMITATION = "只移單一個量（單軸），不證明整個 ±2 公分範圍都穩；±2 公分是穩定性測試範圍，不是施工公差；喇叭跟著移位後的主位重新對準"
 STABILITY_MODEL_NOTE = "多半是幾何聲學近似造成的突變，不直接當成真實聲音的變化"
 
