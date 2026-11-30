@@ -105,3 +105,26 @@ def test_fem_inputs_keep_the_old_positional_order(capabilities: CapabilityTable)
                                built.frequencies_hz, built.sources, built.receivers, {}, {})
     assert old.plan is None and old.zone_impedances == {}
     fem_slices.FemKey.from_inputs(old)
+
+
+def test_seat_on_a_plan_wall_is_solved(capabilities: CapabilityTable) -> None:
+    """兩面側牆前後各推 0.25 m，前面座位貼在後牆 x=6.3 上：搜尋與門口都收，有限元素也要算得出有限的正能量。"""
+    from aosr.search.layout import LayoutParams, place, to_scheme
+    from tests.engine._search_room_loop_cases import layout_for
+
+    plan = _with_plan(_plan(left={"front_inset_m": 0.25, "back_inset_m": 0.25},
+                            right={"front_inset_m": 0.25, "back_inset_m": 0.25}))
+    chosen = layout_for(room_range={"plan": {"side_back_inset_m": {"low": 0.0, "high": 1.0}}},
+                        listening_distance_m={"low": 0.5, "high": 6.0})
+    placed = place(plan, chosen, LayoutParams(1.2, 1.2, 5.0))
+    item = to_scheme(plan, placed, "boundary")
+    on_wall = {point.receiver_id for point in item.receiver_set.points if point.position_m[0] == pytest.approx(6.3)}
+    assert on_wall
+    n = len(fem_slices._checked_fem_inputs(item, capabilities=capabilities,
+                                           directivity=DIRECTIVITY)[1].frequencies_hz)
+    shard = fem_slices.solve_slice([item], capabilities=capabilities, directivity=DIRECTIVITY, slices=n,
+                                   slice_index=5, physics_identity=PHYSICS)
+    energies = next(iter(shard.candidates.values())).energies
+    assert {p.receiver_id for p in energies} >= on_wall
+    assert all(math.isfinite(float.fromhex(p.energy_hex[0])) and float.fromhex(p.energy_hex[0]) > 0.0
+               for p in energies)
