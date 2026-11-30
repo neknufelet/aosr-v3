@@ -9,6 +9,8 @@ import math
 from collections.abc import Mapping
 
 from aosr.geometry.shoebox import Wall
+from aosr.materials.scattering import MaterialScattering
+from aosr.physics.report_surfaces import WallScattering
 
 
 def _wall_impedances(
@@ -30,15 +32,19 @@ def _wall_impedances(
 
 
 def _scattering_by_name(
-    scattering_by_wall: Mapping[Wall, float] | None,
-) -> dict[str, float] | None:
+    scattering_by_wall: Mapping[Wall, WallScattering] | None, frequencies_hz: tuple[float, ...],
+) -> dict[str, float | tuple[float, ...]] | None:
+    """牆名 → 散射係數：整面填的一個數原樣交出；整面分區材料自己帶的（#1400）在這一路的頻率軸上取值。"""
     if scattering_by_wall is None:
         return None
     unknown = set(scattering_by_wall) - set(Wall.all())
     if unknown:
         raise ValueError("scattering_by_wall 只能使用 Wall.all() 的牆面")
-    result: dict[str, float] = {}
+    result: dict[str, float | tuple[float, ...]] = {}
     for wall, value in scattering_by_wall.items():
+        if isinstance(value, MaterialScattering):
+            result[wall.wall_name()] = value.on_axis(frequencies_hz)
+            continue
         scattering = float(value)
         if not math.isfinite(scattering) or not 0.0 <= scattering <= 1.0:
             raise ValueError(f"{wall.wall_name()} 的散射係數必須有限且落在 [0,1]")
