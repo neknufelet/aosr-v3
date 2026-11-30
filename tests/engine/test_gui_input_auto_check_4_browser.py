@@ -20,6 +20,7 @@ from tests.engine.test_gui_input_auto_check_3_browser import (
     SETTLED, _ceiling_form, _ceiling_room, _quiet_but_refused_or_previewed, _requests)
 from tests.engine.test_gui_input_auto_check_browser import ROOM, _commit, _hold, _let_go, _opened, _quiet_but_refused, _room, _seen
 from tests.engine._input_step import in_step
+from tests.engine._input_page_steps import no_autosave
 
 OVER = "檢查沒過：1 條超過限制"
 
@@ -37,6 +38,7 @@ def test_search_pressed_right_after_a_wall_form_edit_past_the_limit_uses_the_ver
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
+        no_autosave(page)  # 考的是紅著時開始挑材料不存不跳；自動存檔照存畫面上的草稿，另有考卷
         _ceiling_form(page)
         sent, left = _sent(page), []
 

@@ -178,7 +178,7 @@ def test_a_locked_scheme_still_says_the_check_beside_its_state(tmp_path: Path, b
     with _serve(tmp_path) as base, _open(browser, f"{base}/?scheme=locked-room", viewport_width=1440) as watched:
         page = watched.page
         page.wait_for_function("document.body.dataset.inputReady === 'true' && openedId === 'locked-room'")
-        expect(page.locator("#save-state")).to_have_text("算過了，內容鎖住留著比較")
+        expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
         expect(page.locator("#check-state")).to_have_text("檢查通過")
         _commit(page, "#speaker-left-x", "20")
         expect(page.locator("#check-state")).to_have_text(re.compile(r"^檢查沒過：平面圖 \d+ 條問題$"))

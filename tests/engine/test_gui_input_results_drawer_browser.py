@@ -13,7 +13,7 @@ from playwright.sync_api import Browser, Dialog, Locator, Page, Route, expect
 from aosr.gui.labels import RESULT_RUN_LABELS
 from aosr.reporting.result import SchemeResult
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
-from tests.engine._input_page_steps import check_result, open_archived, open_example_scheme, open_results, open_scheme, result_row
+from tests.engine._input_page_steps import (check_result, no_autosave, open_archived, open_example_scheme, open_results, open_scheme, press_save, result_row)
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
 from tests.engine.test_gui_result_standing import changed_snapshot
@@ -326,6 +326,7 @@ def test_drawer_buttons_do_nothing_while_save_holds_the_page(
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
+        no_autosave(page)  # 考的是拿鎖存檔時抽屜不動；自動存檔另有考卷
         page.locator("#room-Lx").fill("5.5")  # 存好的範例原樣存是「方案沒有變動」：改一格，存的才是新的內容
         held: list[Route] = []
         page.route("**/api/schemes/*", lambda route: held.append(route) if route.request.method == "PUT"
@@ -341,7 +342,7 @@ def test_drawer_buttons_do_nothing_while_save_holds_the_page(
         page.on("dialog", dismiss)
         archive = result_row(page, FIRST).get_by_role("button", name="封存")
         # 存檔途中（伺服器還沒回）：整頁鎖住，抽屜裡的封存按了沒有反應——不問確認、不送封存。
-        page.evaluate("() => { action(save); }")
+        press_save(page)
         page.wait_for_function("document.querySelector('main').inert && inputBusy")
         for _ in range(100):  # 存檔先跑圖面檢查，再送方案：等送方案那一趟被攔住
             if held:
@@ -515,13 +516,14 @@ def test_locked_page_ignores_escape_and_unlock_keeps_focus(
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
+        no_autosave(page)  # 考的是拿鎖存檔時抽屜不動；自動存檔另有考卷
         page.locator("#room-Lx").fill("5.5")  # 存好的範例原樣存是「方案沒有變動」：改一格，存的才是新的內容
         held: list[Route] = []
         page.route("**/api/schemes/*", lambda route: held.append(route) if route.request.method == "PUT"
                    else route.continue_())
         archive = result_row(page, FIRST).get_by_role("button", name="封存")
         archive.focus()
-        page.evaluate("() => { action(save); }")
+        press_save(page)
         page.wait_for_function("document.querySelector('main').inert && inputBusy")
         for _ in range(100):  # 存檔先跑圖面檢查，再送方案：等送方案那一趟被攔住
             if held:

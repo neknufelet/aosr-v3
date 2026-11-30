@@ -19,7 +19,7 @@ from aosr.gui.zone_symmetry import Frame, ZoneFrame, symmetry_axis
 from aosr.reporting.scheme import Scheme
 from tests.engine._zone_material_steps import open_groups
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._input_page_steps import reveal
+from tests.engine._input_page_steps import press_save, reveal, wait_autosaved
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _open_scheme, _ready_pixel, _write, _zones
@@ -214,10 +214,10 @@ def test_switch_save_and_single_wall_contract(tmp_path: Path, browser: Browser) 
         in_step(page, "#elevation-symmetry-off").click()
         in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-symmetry-off")).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#zone-page-unsaved")).to_be_visible()
+        wait_autosaved(page)
         page.locator("#zone-page-close").click()
         with page.expect_response(f"**/api/designs/{NAME}") as response:
-            page.locator("#save").click()
+            press_save(page)
         assert response.value.ok
         page.reload(wait_until="networkidle")
         _open_scheme(page, NAME)
@@ -284,7 +284,10 @@ def test_delayed_cut_then_save(tmp_path: Path, browser: Browser, send: bool) -> 
                                       ("#new-scheme-go", "new-scheme-note", "沒有開新的")):
             page.locator(button).dispatch_event("click")
             expect(page.locator(f"#{note}")).to_contain_text(refused)
-        in_step(page, "#zone-to-search" if send else "#save").dispatch_event("click")
+        if send:
+            in_step(page, "#zone-to-search").dispatch_event("click")
+        else:
+            press_save(page)
         with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{NAME}") and r.request.method == "PUT", timeout=5000):
             pending[0].continue_()
         if send:
@@ -494,7 +497,7 @@ def test_toggle_only_edits_design_and_shows_both_states(tmp_path: Path, browser:
             expect(pressed).to_have_css("background-image", re.compile(r"linear-gradient\(135deg, rgb\(74, 77, 83\) 0px, rgb\(74, 77, 83\) 8.5px, rgb\(228, 229, 231\) 8.5px"))
         assert not page.evaluate("runEdited")
         in_step(page, "#zone-page-open").click()
-        expect(page.locator("#zone-page-unsaved")).to_be_visible()
+        wait_autosaved(page)
 
 
 def test_positions_off_leave_the_limits_verdict_alone(tmp_path: Path, browser: Browser) -> None:
@@ -513,7 +516,7 @@ def test_positions_off_leave_the_limits_verdict_alone(tmp_path: Path, browser: B
             assert page.evaluate(verdict) == before
             expect(page.locator("#check-state")).to_have_text(sentence or "")
         in_step(page, "#zone-page-open").click()
-        expect(page.locator("#zone-page-unsaved")).to_be_visible()
+        wait_autosaved(page)
 
 
 def test_opposite_legacy_id_preserves_destination(tmp_path: Path, browser: Browser) -> None:

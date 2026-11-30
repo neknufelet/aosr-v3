@@ -24,7 +24,7 @@ from playwright.sync_api import Browser, ConsoleMessage, Error, Page, Response, 
 
 from aosr.gui.app import GuiSettings, create_app, repo_root
 from aosr.reporting.result import SchemeResult, save_result
-from tests.engine._input_page_steps import check_result, close_results, open_example_scheme, open_results, open_save_as, open_scheme, recheck, reveal
+from tests.engine._input_page_steps import (autosave, check_result, close_results, open_example_scheme, open_results, open_scheme, press_save_as, recheck, reveal)
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine._zone_view import FLAT_ZONE_VIEW
 from tests.engine.test_scheme_pipeline import shared_control_result
@@ -239,9 +239,7 @@ def test_editing_after_calculation_marks_result_stale(tmp_path: Path, browser: B
         reveal(page, "#speaker-left-x").fill("1.7")
         assert in_step(page, "#result-stale").is_visible()
         assert in_step(page, "#result-link").get_attribute("href") == first
-        open_save_as(page)
-        page.locator("#save-as-id").fill("next")
-        page.locator("#save-as").click()
+        press_save_as(page, "next")
         page.wait_for_function("() => document.querySelector('#save-id').value === 'next'")
         in_step(page, "#calculate").click()
         page.wait_for_function("old => document.querySelector('#result-link').getAttribute('href') !== old", arg=first)
@@ -283,21 +281,16 @@ def test_finished_run_is_not_attached_to_a_different_form(tmp_path: Path, browse
 
 def test_blocked_save_keeps_the_edited_mark(tmp_path: Path, browser: Browser,
                                             result: SchemeResult) -> None:
-    # 正在算的那份改動要保住：另存帶走改動，原本那筆算完也不能把連結掛在新表單旁邊。
+    # 正在算的那份改動要保住：自動存檔把改動存成新的一份（11-30 起），原本那筆算完也不能把連結掛在新表單旁邊。
     with _serve(tmp_path, _copy_runner(tmp_path, result, wait=True)) as base, \
             _open(browser, f"{base}/") as watched:
         open_example_scheme(page := watched.page, base, tmp_path)
         in_step(page, "#calculate").click()
         page.wait_for_function("() => document.querySelector('#run-state').textContent.includes('計算中')")
         in_step(page, "#room-Lx").fill("5.5")
-        assert page.locator("#save").is_hidden() and in_step(page, "#calculate").is_hidden()
-        assert "有改動還沒存：房間長度" in page.locator("#save-state").inner_text()
-        assert page.evaluate("runEdited")
-        open_save_as(page)
-        page.locator("#save-as-id").fill("edited-room")
-        page.locator("#save-as").click()
-        page.wait_for_function("openedId === 'edited-room'")
-        edited = json.loads((tmp_path / "schemes" / "edited-room.json").read_text())
+        in_step(page, "#room-Lx").press("Tab")
+        page.wait_for_function("openedId === 'example-2' && !formHasEdits()")
+        edited = json.loads((tmp_path / "schemes" / "example-2.json").read_text())
         assert edited["scene"]["room_m"]["Lx"] == 5.5
         (tmp_path / "release").touch()
         page.wait_for_function("() => document.querySelector('#messages').textContent.includes('算完了')",
@@ -455,32 +448,27 @@ def test_problem_messages_name_the_form_field_in_chinese(tmp_path: Path, browser
 
 
 def test_open_saved_scheme_then_save_as_keeps_original(tmp_path: Path, browser: Browser) -> None:
+    # 存成新名字之後的改動只進新的那一份（11-30 起自動存檔）；拿已經有的名字存，伺服器回 409、訊息列講撞名。
     with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
         open_example_scheme(page := watched.page, base, tmp_path)
         in_step(page, "#room-Lx").fill("5.5")
-        open_save_as(page)
-        page.locator("#save-as-id").fill("A")
-        page.locator("#save-as").click()
-        page.wait_for_function("() => document.querySelector('#save-id').value === 'A'")
-        before = (tmp_path / "schemes" / "A.json").read_bytes()
-        in_step(page, "#room-Lx").fill("4.5")
-        open_scheme(page, "A")
-        page.wait_for_function("() => document.querySelector('#room-Lx').value === '5.5'")
-        # 打開的那一份還沒有結果：改了按「儲存」要真的存進去，不是當成另存撞名。
+        press_save_as(page, "A")
+        page.wait_for_function("() => document.querySelector('#save-id').value === 'A' && !inputBusy")
         in_step(page, "#room-Lx").fill("5.7")
-        page.locator("#save").click()
-        page.wait_for_function("() => document.querySelector('#messages').textContent === '方案已儲存'")
-        assert (tmp_path / "schemes" / "A.json").read_bytes() != before
+        in_step(page, "#room-Lx").press("Tab")
+        autosave(page)
+        assert json.loads((tmp_path / "schemes" / "A.json").read_text())["scene"]["room_m"]["Lx"] == 5.7
         before = (tmp_path / "schemes" / "A.json").read_bytes()
-        open_save_as(page)
-        page.locator("#save-as-id").fill("b")
-        page.locator("#save-as").click()
-        page.wait_for_function("() => document.querySelector('#save-id').value === 'b'")
+        press_save_as(page, "b")
+        page.wait_for_function("() => document.querySelector('#save-id').value === 'b' && !inputBusy")
         in_step(page, "#room-Lx").fill("5.6")
+        in_step(page, "#room-Lx").press("Tab")
+        autosave(page)
         assert (tmp_path / "schemes" / "A.json").read_bytes() == before
-        open_save_as(page)
-        page.locator("#save-as").click()
+        assert json.loads((tmp_path / "schemes" / "b.json").read_text())["scene"]["room_m"]["Lx"] == 5.6
+        press_save_as(page, "A")
         page.wait_for_function("() => document.querySelector('#messages').textContent.includes('已經有叫')")
+        assert (tmp_path / "schemes" / "A.json").read_bytes() == before
         # 撞名時伺服器照設計回 409，瀏覽器會記一筆「載入失敗」，那是預期的；JS 自己不准拋錯。
         assert all("409" in text for text in watched.console_errors), watched.console_errors
         assert watched.page_errors == []

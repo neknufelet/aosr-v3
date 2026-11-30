@@ -23,14 +23,14 @@ from tests.engine.test_gui_archive import _bundle
 from tests.engine.test_gui_browser import _open, _serve, browser as browser, result as result
 from tests.engine.test_gui_input_open_last_browser import LATEST, MIDDLE, OLDEST, STAMPS, _opened, _template, _three, _write
 
-# 開頁時「打開」旁邊、頂條存檔那一句、訊息列、抽屜上方那一句：開頁那一串寫字只會寫到這幾處。
-_NOTES = ("open-note", "save-feedback", "messages", "results-note", "new-scheme-note", "empty-list-note")
+# 開頁時「打開」旁邊、訊息列、抽屜上方那一句：開頁那一串寫字只會寫到這幾處。
+_NOTES = ("open-note", "messages", "results-note", "new-scheme-note", "empty-list-note")
 _GATE = """() => {
   const shown = id => getComputedStyle(document.getElementById(id)).display !== 'none';
   return {inputStart: document.body.dataset.inputStart ?? null, inputReady: document.body.dataset.inputReady ?? null,
           openNote: document.getElementById('open-note').textContent,
-          openNoteShown: shown('open-note'), saveFeedbackShown: shown('save-feedback'),
-          kept: ['open-note', 'save-feedback', 'messages'].some(id => document.getElementById(id).textContent.includes('保留原方案'))};
+          openNoteShown: shown('open-note'),
+          kept: ['open-note', 'messages'].some(id => document.getElementById(id).textContent.includes('保留原方案'))};
 }"""
 
 
@@ -55,7 +55,7 @@ def test_trying_the_next_scheme_behind_the_gate_writes_nothing_beside_open(tmp_p
             assert state["openNote"] == "", state
             assert not state["kept"], state
             # 兩層分開考：程式不寫（上面），門的樣式也藏（這裡；空的那一格高度本來就是 0，量高度考不出來）。
-            assert not state["openNoteShown"] and not state["saveFeedbackShown"], state
+            assert not state["openNoteShown"], state
             _opened(page, MIDDLE)
             page.wait_for_load_state("networkidle")
             note = page.locator("#open-note")

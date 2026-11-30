@@ -1,0 +1,160 @@
+"""01 房間頁的自動存檔（老闆 11-30 點頭的「存檔與方案 · 簡化」）：沒有「儲存」「另存新名字」，改了就自己存；
+算過的那一份留著比較，改動存成下一個沒用過的名字；存不進去才講、離開時才問。方案與結果都是考卷的臨時資料。"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from playwright.sync_api import Browser, Request, expect
+
+from aosr.reporting.result import SchemeResult
+from tests.engine._input_page_steps import open_scheme, reveal, scheme_open_button
+from tests.engine._input_step import in_step
+from tests.engine.test_gui_archive import _bundle, _saved
+from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser, result
+from tests.engine.test_scheme_pipeline import _run_control
+
+ROOM = "studio-west"
+OTHER = "studio-east"
+
+
+def _named(result: SchemeResult, name: str) -> SchemeResult:
+    return _run_control(result.scheme.model_copy(update={"scheme_id": name}))
+
+
+def _stored(root: Path, name: str) -> dict[str, object]:
+    document: dict[str, object] = json.loads((root / "schemes" / f"{name}.json").read_text(encoding="utf-8"))
+    return document
+
+
+def _speaker_x(document: dict[str, object]) -> float:
+    speakers = document["speakers"]
+    assert isinstance(speakers, dict)
+    return float(speakers["left"]["x"])
+
+
+def test_an_edit_saves_itself_with_no_save_buttons_on_the_page(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    path = _saved(tmp_path, _named(result, ROOM))
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        open_scheme(page, ROOM)
+        expect(page.locator("#save-id")).to_have_value(ROOM)
+        for gone in ("#save", "#save-as-toggle", "#save-as-box", "#lock-bar", "#save-feedback"):
+            expect(page.locator(gone)).to_have_count(0)
+        in_step(page, "#room-Lz").fill("3.7")
+        in_step(page, "#room-Lz").press("Tab")
+        expect(page.locator("#save-state")).to_have_text(re.compile(r"^已自動存好 \d\d:\d\d$"))
+        assert json.loads(path.read_text(encoding="utf-8"))["scene"]["room_m"]["Lz"] == 3.7
+        _assert_quiet(watched)
+
+
+def test_an_edit_to_a_computed_scheme_goes_to_the_next_free_name_and_the_original_stays(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    room = _named(result, ROOM)
+    _saved(tmp_path, room)
+    _bundle(tmp_path, room, "1" * 32)
+    _saved(tmp_path, _named(result, f"{ROOM}-2"))  # 已經有人叫 -2：跳過它
+    before = (tmp_path / "schemes" / f"{ROOM}.json").read_bytes()
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        open_scheme(page, ROOM)
+        expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
+        reveal(page, "#speaker-left-x").fill("1.62")
+        reveal(page, "#speaker-left-x").press("Tab")
+        expect(page.locator("#save-id")).to_have_value(f"{ROOM}-3")
+        expect(page.locator("#messages")).to_have_text(f"「{ROOM}」算過了，留著比較；改的存成新的一份「{ROOM}-3」")
+        expect(page.locator("#save-state")).to_have_text(re.compile(r"^已自動存好 "))
+        assert (tmp_path / "schemes" / f"{ROOM}.json").read_bytes() == before
+        assert _speaker_x(_stored(tmp_path, f"{ROOM}-3")) == 1.62
+        # 新的那一份沒算過：再改就存回它自己，不再長出 -4。
+        reveal(page, "#speaker-left-x").fill("1.64")
+        reveal(page, "#speaker-left-x").press("Tab")
+        page.wait_for_function("name => !formHasEdits() && openedId === name", arg=f"{ROOM}-3")
+        assert _speaker_x(_stored(tmp_path, f"{ROOM}-3")) == 1.64
+        assert not (tmp_path / "schemes" / f"{ROOM}-4.json").exists()
+        _assert_quiet(watched)
+
+
+def test_opening_a_computed_scheme_without_touching_it_makes_no_copy(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    room = _named(result, ROOM)
+    _saved(tmp_path, room)
+    _bundle(tmp_path, room, "1" * 32)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        open_scheme(page, ROOM)
+        expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
+        # 自動存檔每秒看一次：多等幾輪，什麼都沒改就什麼都不存。
+        page.wait_for_timeout(3000)
+        assert sorted(path.name for path in (tmp_path / "schemes").iterdir()) == [f"{ROOM}.json"]
+        expect(page.locator("#save-id")).to_have_value(ROOM)
+        _assert_quiet(watched)
+
+
+def test_an_edit_the_plan_check_refuses_stays_unsaved_and_is_not_rechecked_every_second(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    path = _saved(tmp_path, _named(result, ROOM))
+    before = path.read_bytes()
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        open_scheme(page, ROOM)
+        expect(page.locator("#save-id")).to_have_value(ROOM)
+        reveal(page, "#speaker-left-x").fill("")
+        reveal(page, "#speaker-left-x").press("Tab")
+        expect(page.locator("#save-state")).to_have_text("還沒存：上面那一條改好就自動存")
+        expect(page.locator("#save-state")).to_have_attribute("data-kind", "stuck")
+        checks: list[Request] = []
+        page.on("request", lambda request: checks.append(request) if request.url.endswith("/api/plan") else None)
+        page.wait_for_timeout(3000)
+        assert checks == []
+        assert path.read_bytes() == before
+        reveal(page, "#speaker-left-x").fill("1.62")
+        reveal(page, "#speaker-left-x").press("Tab")
+        expect(page.locator("#save-state")).to_have_text(re.compile(r"^已自動存好 "))
+        assert _speaker_x(json.loads(path.read_text(encoding="utf-8"))) == 1.62
+        _assert_quiet_but_plan_refused(watched)
+
+
+def test_leaving_an_edit_that_cannot_be_saved_asks_only_cancel_or_leave_without_saving(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    path = _saved(tmp_path, _named(result, ROOM))
+    _saved(tmp_path, _named(result, OTHER))
+    before = path.read_bytes()
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        open_scheme(page, ROOM)
+        expect(page.locator("#save-id")).to_have_value(ROOM)
+        reveal(page, "#speaker-left-x").fill("")
+        reveal(page, "#speaker-left-x").press("Tab")
+        expect(page.locator("#save-state")).to_have_attribute("data-kind", "stuck")
+        scheme_open_button(page, OTHER).click()
+        dialog = page.locator("#leave-edits")
+        expect(dialog).to_be_visible()
+        expect(dialog.locator("button")).to_have_text(["取消", "不存走"])
+        expect(page.locator("#leave-note")).not_to_be_empty()
+        dialog.get_by_role("button", name="取消", exact=True).click()
+        expect(page.locator("#save-id")).to_have_value(ROOM)
+        scheme_open_button(page, OTHER).click()
+        dialog.get_by_role("button", name="不存走", exact=True).click()
+        expect(page.locator("#save-id")).to_have_value(OTHER)
+        assert path.read_bytes() == before
+        _assert_quiet_but_plan_refused(watched)
+
+
+def test_switching_right_after_an_edit_saves_it_first_without_asking(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    path = _saved(tmp_path, _named(result, ROOM))
+    _saved(tmp_path, _named(result, OTHER))
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        open_scheme(page, ROOM)
+        expect(page.locator("#save-id")).to_have_value(ROOM)
+        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
+        in_step(page, "#room-Lz").fill("3.6")
+        in_step(page, "#room-Lz").press("Tab")
+        scheme_open_button(page, OTHER).click()
+        expect(page.locator("#save-id")).to_have_value(OTHER)
+        expect(page.locator("#leave-edits")).to_be_hidden()
+        assert json.loads(path.read_text(encoding="utf-8"))["scene"]["room_m"]["Lz"] == 3.6
+        _assert_quiet(watched)

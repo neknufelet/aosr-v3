@@ -56,11 +56,10 @@
         <span id="top-room-size" class="num"></span>
       </div>
       <div id="open-note" aria-live="polite"></div>
-      <div id="save-feedback" aria-live="polite"></div><div id="lock-bar" hidden></div>
     </header>
     <dialog id="leave-edits" aria-labelledby="leave-title"><form method="dialog">
-      <h2 id="leave-title">這一份有改動還沒存</h2><p id="leave-note"></p>
-      <button value="cancel" autofocus>取消</button><button value="discard">不存走</button><button value="save">存了再走</button>
+      <h2 id="leave-title">這一份有改動存不進去</h2><p id="leave-note"></p>
+      <button value="cancel" autofocus>取消</button><button value="discard">不存走</button>
     </form></dialog>
     <p id="boot-note" role="status">讀取中…</p>
     <div id="empty-start" hidden><h2>從一份範本開始</h2>
@@ -164,11 +163,7 @@
       <div id="step-next"><div id="doc-bar"><p id="messages" aria-live="polite"></p>
             <span id="save-state" role="status"></span>
             <span id="check-state" data-kind="pending" aria-live="polite" tabindex="-1">檢查中…</span>
-            <div class="bar-actions"><button id="show-results" type="button">算過的結果與比較 ▸</button>
-              <div class="bar-anchor"><button id="save-as-toggle" aria-expanded="false" aria-controls="save-as-box">另存新名字</button>
-                <form id="save-as-box" class="bar-popup" hidden><label>新名字<input id="save-as-id" autocomplete="off" placeholder="英文字母、數字、_ 或 -"></label>
-                  <button id="save-as" type="submit">確定</button><button id="cancel-save-as" type="button">取消</button><span id="save-as-note" aria-live="polite"></span></form>
-              </div><button id="save">儲存</button></div></div>
+            <div class="bar-actions"><button id="show-results" type="button">算過的結果與比較 ▸</button></div></div>
         <div id="room-search-go"><label id="room-search-budget-box">最多<input id="room-search-budget" type="number" min="1" step="1" aria-label="搜房型最多幾題">題</label><span id="room-search-eta" class="num" aria-live="polite"></span><button id="room-search-stop" type="button" hidden>停止</button><button id="room-search" class="primary" type="button">確認，開始搜房型</button></div>
         <a id="to-step-02" class="button-link" href="/search-start">下一步</a></div>
     </section>
