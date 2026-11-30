@@ -288,12 +288,12 @@ function renderInputBars() {
   const dirty = formHasEdits(), state = $("save-state");
   state.dataset.kind = dirty ? "dirty" : locked ? "locked" : openedId ? "saved" : "template";
   state.textContent = dirty ? "有改動還沒存" + (dirtyField ? "：" + dirtyField : "") +
-    (locked ? "。請另存新名字" : "。按左邊「儲存」") : running ? "正在算，這一份已鎖住" :
+    (locked ? "，要另存新名字" : "") : running ? "正在算，這一份已鎖住" :
     locked ? "算過了，內容鎖住留著比較" : openedId ? "都存好了（還沒算過）" : $("scheme-archive-notice").hidden ? "範本還沒存" : "這份方案已封存";
   $("save").hidden = Boolean(locked);
   $("lock-bar").hidden = !locked;
-  $("lock-bar").textContent = (running ? "這一份正在算，內容鎖住。" : "這一份算過了，內容鎖住，之後拿來跟別份比。") +
-    "要改的話照樣在下面改，改完按「另存新名字」存成新的一份；原來這份不動。";
+  // 設計稿 01 頂列沒有這一行：只留一句（鎖住、改了要另存），細節在頁底那一句。
+  $("lock-bar").textContent = (running ? "這一份正在算，鎖住了" : "這一份算過了，鎖住留著比較") + "；改了要另存新名字。";
   const done = !$("result-link").hidden && !dirty;
   $("calculate-action").hidden = Boolean(running || done);
   $("calculate").disabled = Boolean(locked && dirty);

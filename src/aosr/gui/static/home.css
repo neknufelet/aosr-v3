@@ -633,3 +633,5 @@ body:not([data-step="01"]) #room-search-result{display:none}
 .speaker-sketch{display:flex;flex-direction:column;gap:8px;margin:0 0 10px}
 .speaker-segs{display:flex;flex-wrap:wrap;gap:8px}
 .speaker-sketch svg{display:block;width:100%;max-width:300px;height:auto;font-family:inherit}
+/* 01 圖上拖喇叭與主位（plan_drag.js）：拖得動的那幾點換游標。 */
+svg.draggable g[data-keys^="speaker:"],svg.draggable g[data-keys*="receiver:"]{cursor:grab;touch-action:none}

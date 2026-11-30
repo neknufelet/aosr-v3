@@ -30,6 +30,7 @@
   <script src="/static/room_search.js" defer></script>
   <script src="/static/initial_materials.js" defer></script>
   <script src="/static/speaker_sketch.js" defer></script>
+  <script src="/static/plan_drag.js" defer></script>
 </head>
 <body class="app" data-input-start="loading" data-step="01">
   <main class="input-main">
@@ -74,8 +75,7 @@
       <div class="roomrow app-cols">
         <div class="card room-plan app-center">
           <div class="viewrow"><span id="plan-views" role="group" aria-label="看哪一張圖"><span class="seg">
-            <button type="button" id="view-room-3d" data-view="room-3d" aria-pressed="true">3D</button><button type="button" id="view-plan-xy" data-view="plan-xy" aria-pressed="false">平面</button><button type="button" id="view-plan-xz" data-view="plan-xz" aria-pressed="false">側面</button></span>
-            <span class="view-hint">3D 按住拖曳旋轉</span>
+            <button type="button" id="view-room-3d" data-view="room-3d" aria-pressed="true" title="3D 按住拖曳旋轉；平面拖前後左右、側面拖高度">3D</button><button type="button" id="view-plan-xy" data-view="plan-xy" aria-pressed="false">平面</button><button type="button" id="view-plan-xz" data-view="plan-xz" aria-pressed="false">側面</button></span>
             <span class="zoom-views"><button type="button" id="view-zoom-xy" data-view="zoom-xy" aria-pressed="false">聆聽區平面放大</button><button type="button" id="view-zoom-xz" data-view="zoom-xz" aria-pressed="false">聆聽區側面放大</button></span></span></div>
           <div class="plan-frame" id="plan-frame" data-view="room-3d">
             <div class="drawings" id="plan-drawings">
@@ -97,7 +97,7 @@
           <h3 class="group-title">初始材質</h3>
           <div id="initial-materials" class="initial-list" role="group" aria-label="初始材質"></div>
           </div><div class="setup-col">
-          <h3 class="group-title">喇叭和座位</h3>
+          <h3 class="group-title">喇叭</h3>
           <div id="speaker-sketch" class="speaker-sketch" hidden></div>
           <div class="fact" id="fact-speakers"><span class="k">喇叭位置</span>
             <div class="v"><span id="fact-speakers-text"></span><small id="fact-speakers-kind"></small>
@@ -114,6 +114,7 @@
                 <p>喇叭聲學中心高度在「座標輸入」裡喇叭的 z 格填寫，可以手改；切換擺法會保留原高度。</p>
               </div>
               <p class="note">兩支喇叭放在哪（x、y、z）在下面「座標輸入」改。</p></div></div>
+          <h3 class="group-title">座位</h3>
           <div class="fact" id="fact-primary"><span class="k">主位位置</span>
             <div class="v"><span id="fact-primary-text"></span></div>
             <span class="seg shortcut-actions" role="group" aria-label="姿勢"><button type="button" id="shortcut-working" aria-pressed="false">工作姿勢</button><button type="button" id="shortcut-listening" aria-pressed="false">聆聽姿勢</button></span></div>
