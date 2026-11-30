@@ -190,3 +190,35 @@ def test_speaker_on_the_seat_is_refused_in_words(monkeypatch: pytest.MonkeyPatch
     with pytest.raises(ValueError, match="喇叭 2 跟聽位幾乎在同一點"):
         run({"model_path": str(TEST_ROOM), "material_by_layer": dict.fromkeys(names)},
             engine_commit="a" * 40, patch_edge_m=2.0)
+
+
+def test_scattering_follows_each_layer_material(monkeypatch: pytest.MonkeyPatch) -> None:
+    """散射係數跟著圖層的材料走：牆那一層的材料沒帶散射係數時，結果跟改之前（每層都用預設值）逐位相同；
+    帶了 0.6（考卷自填，不是真牆的數字）以後，每條路徑每撞一次這面牆就少 10·log10((1−0.6)/(1−0.1)) dB，
+    沒撞這面牆的路徑、直達聲都不動，晚期那一份因為房間合成的散射變大而只多不少。"""
+    room, _ = _test_room()
+    names = sorted({t.layer for t in (*room.shell, *(t for s in room.solids for t in s.triangles))})
+    wall = {"kind": "fixed", "id": "wall_test", "label": "考卷的牆", "provenance": "model", "source": "考卷自填",
+            "material": {"kind": "constant_impedance", "impedance_pa_s_m": 8000.0}}  # 固定實數阻抗不走算數函式庫
+    plain = {**dict.fromkeys(names), "Wall_乳膠漆": wall}
+    scattered = {**plain, "Wall_乳膠漆": {**wall, "scattering": {"value": 0.6, "source": "考卷自填"}}}
+    after = run({"model_path": str(TEST_ROOM), "material_by_layer": plain}, engine_commit="a" * 40, patch_edge_m=2.0)
+    changed = run({"model_path": str(TEST_ROOM), "material_by_layer": scattered}, engine_commit="a" * 40, patch_edge_m=2.0)
+    monkeypatch.setattr(room_shell_high_run, "_scatterings", lambda *_: {})  # 改之前：一層都不給，散射全用預設值
+    before = run({"model_path": str(TEST_ROOM), "material_by_layer": plain}, engine_commit="a" * 40, patch_edge_m=2.0)
+    assert {key: value for key, value in after.items() if key != "seconds"} == {
+        key: value for key, value in before.items() if key != "seconds"}
+    step = 10.0 * math.log10((1.0 - 0.6) / (1.0 - 0.1))
+    hits, plain_speakers, scattered_speakers = 0, after["speakers"], changed["speakers"]
+    assert isinstance(plain_speakers, list) and isinstance(scattered_speakers, list)
+    for plain_speaker, scattered_speaker in zip(plain_speakers, scattered_speakers, strict=True):
+        for one, two in zip(plain_speaker["paths"], scattered_speaker["paths"], strict=True):
+            assert one["via"] == two["via"]
+            bounces = one["via"].count("Wall_乳膠漆")
+            hits += bounces
+            assert two["db"] - one["db"] == pytest.approx(bounces * step, abs=0.011), one["via"]
+        energy, more = plain_speaker["energy_db"], scattered_speaker["energy_db"]
+        assert more["direct"] == energy["direct"]
+        rise = [b - a for a, b in zip(energy["late"], more["late"], strict=True)]
+        assert min(rise) >= 0.0 and max(rise) > 0.0, rise  # 兩位小數裡看得出來的頻點不一定每一點都有
+    assert hits > 0

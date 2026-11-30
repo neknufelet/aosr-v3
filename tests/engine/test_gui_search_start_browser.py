@@ -15,7 +15,9 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.gui import search_jobs as search_jobs_module
+from aosr.gui.input_setup import default_furniture
 from aosr.gui.search_jobs import SearchJobs
+from aosr.reporting.scheme import Scheme
 from aosr.search.select import SelectOutcome
 from aosr.search.store import SearchStore
 from tests.engine._search_speaker_setup_cases import flow_project
@@ -195,6 +197,38 @@ def test_previous_search_of_the_same_scheme_fills_the_form(browser: Browser, tmp
         expect(page.locator("#scheme-message")).to_contain_text("表單照你填的留著")
         expect(page.locator("#form-block")).to_be_visible()
         expect(page.locator("#time-budget")).to_have_value("1.5")
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_previous_search_without_cloud_tilt_does_not_turn_it_on(browser: Browser, tmp_path: Path) -> None:
+    """抓帶入一場沒搜天雲角度的設定時，表單偷偷填上預設範圍、這次就變成搜角度（#695 審查第 4 條）。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    jobs = _jobs(data_dir, launcher)
+    project = flow_project("stand")
+    cloud = default_furniture("ceiling_cloud", json.loads(project.model_dump_json()))
+    clouded = Scheme.model_validate(project.model_dump() | {"furniture": [cloud]})
+    (data_dir / "schemes" / f"{NAME}.json").write_text(clouded.model_dump_json(), encoding="utf-8")
+    job_id = cast(str, jobs.start(NAME, _body())["job_id"])
+    _folder(jobs, job_id)
+    launcher.active.clear()
+    _finish(jobs, job_id, 0, start=1, auto=None)
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#previous-message")).to_contain_text("天雲角度：那一場沒搜，這次也不搜")
+        expect(page.locator("#cloud-fields")).to_be_visible()
+        expect(page.locator("#cloud-tilt-low")).to_have_value("")
+        expect(page.locator("#cloud-tilt-high")).to_have_value("")
+        page.click("#preview")
+        expect(page.locator("#preview-list")).to_contain_text("第二階段")
+        expect(page.locator("#preview-list")).not_to_contain_text("天雲前後傾角")
+        assert "cloud_tilt_deg" not in cast(Record, _shown(page)["layout"])
+        # 自己填了範圍才搜。
+        page.fill("#cloud-tilt-low", "-5")
+        page.fill("#cloud-tilt-high", "8")
+        page.click("#preview")
+        expect(page.locator("#preview-list")).to_contain_text("天雲前後傾角")
+        assert cast(Record, _shown(page)["layout"])["cloud_tilt_deg"] == {"low": -5.0, "high": 8.0}
         _clean(page, watched.page_errors + watched.console_errors)
 
 

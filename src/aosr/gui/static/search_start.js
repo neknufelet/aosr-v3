@@ -172,6 +172,10 @@ function readForm() {
   if (range) layout.listening_range_m = range;
   const angle = span("angle-low", "angle-high");
   if (angle) layout.base_angle_deg = angle;
+  if (!one && facts && facts.has_cloud) {
+    const tilt = span("cloud-tilt-low", "cloud-tilt-high");
+    if (tilt) layout.cloud_tilt_deg = tilt;
+  }
   layout.keep_out = boxes("keep-out", "禁區");
   const areas = boxes("speaker-areas", "可用區");
   if (areas.length) layout.speaker_areas = areas;
@@ -236,6 +240,7 @@ function clearForm() {
   byId("front-wall").value = facts.front_wall_guess;
   put("ear-height", facts.primary_m[2]);
   if (!facts.has_speaker_setup) put("speaker-height", facts.speaker_height_m);
+  if (facts.has_cloud) putSpan("cloud-tilt-low", "cloud-tilt-high", facts.cloud_tilt_default);
 }
 
 // 之前一場的設定填回表單；表單沒有的格不偷偷帶，回傳帶不進來的那幾樣（照講給人看）。
@@ -264,6 +269,12 @@ function fillForm(settings) {
   put("wall-gap", layout.wall_gap_m);
   putSpan("range-low", "range-high", layout.listening_range_m);
   putSpan("angle-low", "angle-high", layout.base_angle_deg);
+  // 天雲角度照那一場：那一場有搜就帶它的範圍，沒搜就清空（空白＝這次也不搜），不偷偷換成預設範圍。
+  let tiltNote = "";
+  if (facts && facts.has_cloud) {
+    putSpan("cloud-tilt-low", "cloud-tilt-high", layout.cloud_tilt_deg);
+    if (!settings.stage && !layout.cloud_tilt_deg) tiltNote = "；天雲角度：那一場沒搜，這次也不搜（要搜就填範圍）";
+  }
   byId("keep-out").replaceChildren();
   for (const box of layout.keep_out || []) boxRow("keep-out", box);
   byId("speaker-areas").replaceChildren();
@@ -293,7 +304,7 @@ function fillForm(settings) {
   byId("liar").checked = settings.constant_liar !== false;
   showStage();
   changed();
-  return dropped.length ? `；這幾樣沒帶入：${dropped.join("、")}` : "";
+  return (dropped.length ? `；這幾樣沒帶入：${dropped.join("、")}` : "") + tiltNote;
 }
 
 function showStage() {
@@ -301,6 +312,7 @@ function showStage() {
   byId("room-fields").hidden = !one;
   byId("stage-one-budget").hidden = !one;
   byId("stage-two-budget").hidden = one;
+  byId("cloud-fields").hidden = one || !(facts && facts.has_cloud);
   byId("free-seat").hidden = byId("seat-locked").checked;
   byId("start").textContent = one ? "開始搜房型" : "開始搜擺位";
   window.drawSearchPlan?.();
@@ -336,7 +348,7 @@ function factLines(data) {
   const [x, y, z] = data.primary_m.map(mm);
   return [`房間：x ${mm(room.Lx)} × y ${mm(room.Ly)} × 高 ${mm(room.Lz)} 公尺`, `主位（耳朵）：x ${x}、y ${y}、高 ${z} 公尺`,
     data.speaker_setup || "喇叭：這份方案沒有設喇叭類型與擺法",
-    data.furniture ? `家具：${data.furniture} 件（跟著主位一起移動，不是搜尋變數）` : "家具：沒有",
+    data.furniture ? `家具：${data.furniture} 件（跟著主位一起移動${data.has_cloud ? "；天雲角度可搜" : "，不是搜尋變數"}）` : "家具：沒有",
     `前牆預設：${WALLS[data.front_wall_guess]}（兩支喇叭離這面牆最近；可以改）`];
 }
 
@@ -497,6 +509,7 @@ function previewLines(scheme, settings) {
     `喇叭聲學中心高 ${layout.speaker_height_m} 公尺；箱體 寬 ${layout.cabinet.width_m} × 深 ${layout.cabinet.depth_m} × 高 ${layout.cabinet.height_m} 公尺`,
     `離牆至少 ${layout.wall_gap_m} 公尺；禁區 ${layout.keep_out.length} 塊；喇叭可用區 ${layout.speaker_areas ? `${layout.speaker_areas.length} 塊` : "不限"}`,
     `型號適用聆聽距離 ${spanText(layout.listening_range_m, "公尺")}；水平夾角 ${spanText(layout.base_angle_deg, "度")}`,
+    ...(layout.cloud_tilt_deg ? [`天雲前後傾角 ${spanText(layout.cloud_tilt_deg, "度")}（靠喇叭那端往下為正）`] : []),
     `搜尋 ${settings.budget} 題為上限、連續 ${settings.convergence_run} 個沒改善就停` +
       (settings.search_time_budget_s ? `、搜尋最多 ${settings.search_time_budget_s / 3600} 小時` : "")];
   if (layout.room_range) {

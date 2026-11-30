@@ -38,6 +38,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from aosr.config.paths import config_path
+from aosr.geometry.furniture import FurnitureKind
 from aosr.gui.gradient_exec import StepExit, write_exit
 from aosr.gui.gradient_jobs import (
     REPO_ROOT, SEARCH_UNIT_PREFIX, ActionRefused, LaunchFailed, Launcher, tail_lines, write_text_atomic,
@@ -54,6 +55,7 @@ from aosr.reporting.scheme import Scheme, scheme_from_document
 from aosr.reporting.validation import SchemeValidationError
 from aosr.runtime import child_process_env
 from aosr.search.labels import SEAT_LOCKED_NOTE, speaker_setup_text
+from aosr.search.layout_settings import DEFAULT_CLOUD_TILT_DEG
 from aosr.search.outer_status import snapshot_of
 from aosr.search.run import SearchStatus
 from aosr.search.select import select_refined
@@ -135,8 +137,7 @@ def scheme_facts(scheme: Scheme) -> dict[str, object]:
         scheme.scene.require_whole_walls()
         zoned = None
     except ValueError:
-        zoned = ("這份方案的牆面有矩形分區（第三階段用的切法）；第一、二階段搜尋只收整面牆的方案，"
-                 "預覽會照實拒收。請改用整面牆的那一份方案")
+        zoned = "牆面有分區：第二階段照分區原樣算；第一階段只收整面牆"
     return {"scheme_id": scheme.scheme_id, "purpose": scheme.purpose,
             "speaker_height_m": heights.pop() if len(heights) == 1 else None,
             "room_m": {"Lx": room.Lx, "Ly": room.Ly, "Lz": room.Lz},
@@ -144,6 +145,8 @@ def scheme_facts(scheme: Scheme) -> dict[str, object]:
             "speaker_setup": None if scheme.speaker_setup is None else speaker_setup_text(scheme.speaker_setup),
             "has_speaker_setup": scheme.speaker_setup is not None,
             "furniture": len(scheme.furniture or ()),
+            "has_cloud": any(item.kind == FurnitureKind.CEILING_CLOUD for item in scheme.furniture or ()),
+            "cloud_tilt_default": DEFAULT_CLOUD_TILT_DEG.model_dump(),
             "front_wall_guess": front_wall_guess(scheme), "seat_locked_note": SEAT_LOCKED_NOTE, "zoned": zoned}
 
 

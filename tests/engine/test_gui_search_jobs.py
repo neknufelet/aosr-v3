@@ -612,18 +612,19 @@ def test_exec_constants_match_the_search_folder(tmp_path: Path) -> None:
     assert search_exec.SEARCH_ID.pattern == search_view.SEARCH_ID.pattern
 
 
-def test_zoned_scheme_is_flagged_before_the_form_and_refused_at_preview(tmp_path: Path) -> None:
-    """抓分區牆的方案（第三階段用的切法）沒先講、或預覽照收（第一、二階段搜尋只收整面牆）。"""
+def test_zoned_scheme_is_flagged_before_the_form_and_taken_by_stage_two(tmp_path: Path) -> None:
+    """分區牆的方案：表單前先講一句；第二階段預覽照收（窗、地毯照原樣算），第一階段預覽拒收（只收整面牆）。"""
     from tests.engine.test_gui_gradient_jobs import _scheme_document
 
     jobs = _jobs(tmp_path)
     assert jobs.facts(NAME)["zoned"] is None
     (tmp_path / "schemes" / "zoned.json").write_text(json.dumps(_scheme_document("zoned")), encoding="utf-8")
-    assert "矩形分區" in cast(str, jobs.facts("zoned")["zoned"])
+    assert "第二階段照分區原樣算" in cast(str, jobs.facts("zoned")["zoned"])
     full = settings_document()
     full.pop("purpose")
+    assert jobs.preview("zoned", full)
     with pytest.raises(SettingsRefused, match="分區"):
-        jobs.preview("zoned", full)
+        jobs.preview("zoned", full | {"stage": "stage_one_fem_only"})
 
 
 def test_a_stale_conclusion_counts_as_none(tmp_path: Path) -> None:

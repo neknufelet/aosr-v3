@@ -102,6 +102,16 @@
           "type": "number",
           "unit": "deg",
           "validity": "不是估出來的量測值（這一格是文字、狀態、容器、表上宣告的值或計數，不是估出來的量）"
+        },
+        "tilt_deg": {
+          "default": 0.0,
+          "description": "天雲前後傾角：繞本地寬度軸、以底面中心為支點，正號讓本地 +深度那一端抬高；其他家具只收 0",
+          "quantity": "傾角",
+          "reference": "水平為 0；只有天雲可非零",
+          "title": "Tilt Deg",
+          "type": "number",
+          "unit": "deg",
+          "validity": "不是估出來的量測值（這一格是文字、狀態、容器、表上宣告的值或計數，不是估出來的量）"
         }
       },
       "required": [
