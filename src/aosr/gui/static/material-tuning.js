@@ -134,6 +134,7 @@ function draftDocument() {
   const [porous, air] = layers;
   const original = openedEntry?.kind === "optimizable" ? openedEntry : {};
   const entry = {...original, ...common, kind: "optimizable", porous, porous_thickness: thicknessDocument(porous)};
+  if (!common.scattering) delete entry.scattering;  // 擴散係數清空了：不從原本那一筆帶回來
   if (air || Object.hasOwn(original, "cavity")) entry.cavity = air ? thicknessDocument(air) : null;
   for (const [key, value] of Object.entries(depthLimits)) {
     if (value != null || Object.hasOwn(original, key)) entry[key] = value ?? null;

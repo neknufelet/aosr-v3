@@ -398,3 +398,37 @@ def test_zero_fixed_air_requires_positive_thickness_before_save(tmp_path: Path, 
         assert (page.locator("#save-message").inner_text(), label.endswith("＊"), puts, list(_stored(page, base))) == (
             "第 2 層 空氣層的厚度要大於 0；不要空氣就拿掉這一層", True, [], [])
         assert not (tmp_path / "materials.json").exists()
+
+
+def test_scattering_saves_with_its_source_and_clearing_it_takes_it_out(tmp_path: Path, browser: Browser) -> None:
+    """#1401 擴散係數那一格：填數字才露出處那一格；沒寫出處、或不在 0 到 1 擋下不存；存了寫進材料庫那一筆，
+    清空再存就拿掉（不留舊的）；材料庫清單第三層「細節」寫數字與出處。"""
+    entry = construction(id="reed_lining", label="葦面試板", provenance="model", source="葦面樣片簿")
+    with _designer(tmp_path, browser) as (page, base):
+        url = f"{base}/api/materials/reed_lining"
+        assert page.request.put(url, data=entry, headers={"If-None-Match": "*"}).ok
+        library = tmp_path / "materials.json"
+        page.goto(f"{base}/materials/designer?id=reed_lining")
+        expect(page.locator("#scatter-value")).to_have_value("")
+        expect(page.locator("#scatter-source")).to_be_hidden()
+        page.locator("#scatter-value").fill("0.3")
+        expect(page.locator("#scatter-source")).to_be_visible()
+        page.get_by_role("button", name="儲存", exact=True).click()
+        expect(page.locator("#save-message")).to_have_text("擴散係數要寫出處")
+        page.locator("#scatter-value").fill("1.5")
+        page.locator("#scatter-source").fill("葦面樣片簿第 3 頁")
+        page.get_by_role("button", name="儲存", exact=True).click()
+        expect(page.locator("#save-message")).to_have_text("擴散係數要填 0 到 1 的數字")
+        page.locator("#scatter-value").fill("0.3")
+        _save(page, "最佳化材料")
+        stored, = json.loads(library.read_bytes())["materials"]
+        assert stored["scattering"] == {"value": 0.3, "source": "葦面樣片簿第 3 頁"}
+        row = _list_row(page, base, "optimizable", "葦面試板")
+        expect(row.locator(".material-details dd").last).to_have_text("0.3（葦面樣片簿第 3 頁）", use_inner_text=False)
+        page.goto(f"{base}/materials/designer?id=reed_lining")
+        expect(page.locator("#scatter-value")).to_have_value("0.3")
+        page.locator("#scatter-value").fill("")
+        expect(page.locator("#scatter-source")).to_be_hidden()
+        _save(page, "最佳化材料")
+        stored, = json.loads(library.read_bytes())["materials"]
+        assert "scattering" not in stored

@@ -372,6 +372,26 @@ function renderProvenance() {
   byId("citation-provenance").textContent = provenance;
 }
 
+// 擴散係數（#1399、#1401）：一個數加出處；空白＝沒帶，用產品預設值。逐頻帶的照檔顯示、這裡不改。
+function renderScattering() {
+  const scattering = draft.scattering, bands = Boolean(scattering?.bands);
+  const value = byId("scatter-value"), source = byId("scatter-source");
+  value.hidden = bands;
+  byId("scatter-bands").hidden = !bands;
+  byId("scatter-bands").textContent = bands ? scattering.bands.map(band => `${displayNumber(band.frequency_hz)} Hz ${band.value}`).join("、") : "";
+  if (document.activeElement !== value) value.value = scattering?.value ?? "";
+  if (document.activeElement !== source) source.value = scattering?.source ?? "";
+  source.hidden = byId("scatter-source-label").hidden = !scattering;
+  value.disabled = source.disabled = readOnly || bands;
+}
+
+function scatteringProblem(entry) {
+  const scattering = entry.scattering;
+  if (!scattering || scattering.bands) return "";
+  if (!Number.isFinite(scattering.value) || scattering.value < 0 || scattering.value > 1) return "擴散係數要填 0 到 1 的數字";
+  return scattering.source.trim() ? "" : "擴散係數要寫出處";
+}
+
 function renderDesigner() {
   byId("name").value = draft.label;
   byId("name").disabled = readOnly;
@@ -389,6 +409,7 @@ function renderDesigner() {
     input.disabled = readOnly;
   }
   byId("source").title = draft.source;
+  renderScattering();
   byId("workspace").hidden = false;
   if (zoneEmbed) byId("entry-status").hidden = true;
   byId("entry-status").textContent = isNew ? "從房間側往牆側疊層，儲存後可在分區頁指定。" :
@@ -530,7 +551,7 @@ async function saveConstruction() {
     const unchanged = unchangedOptimizable();
     const document = unchanged ? structuredClone(openedEntry) : draftDocument();
     if (!unchanged) {
-      const problem = missingLayerField() || tuningProblem(document);
+      const problem = missingLayerField() || tuningProblem(document) || scatteringProblem(document);
       if (problem) throw new Error(problem);
     }
     if (forCandidates && document.backing === "zone_wall") throw new Error("最佳化材料整塊構造時，背後須選硬牆或空氣");
@@ -622,6 +643,18 @@ for (const key of ["source", "links", "notes"]) {
     byId("save-message").textContent = "";
   });
 }
+
+byId("scatter-value").addEventListener("input", event => {
+  const text = event.target.value.trim();
+  if (text === "") delete draft.scattering;
+  else draft.scattering = {value: Number(text), source: draft.scattering?.source ?? ""};
+  renderScattering();
+  byId("save-message").textContent = "";
+});
+byId("scatter-source").addEventListener("input", event => {
+  if (draft.scattering) draft.scattering = {...draft.scattering, source: event.target.value};
+  byId("save-message").textContent = "";
+});
 
 byId("save").addEventListener("click", saveConstruction);
 byId("copy-designer").addEventListener("click", () => {

@@ -132,6 +132,13 @@ function rowActions(row) {
 }
 
 // 一列（設計稿 IAM1／IAM1b）：剖面小圖、名稱（點了打開）、吸音小曲線、125 Hz、（最佳化材料）可調範圍。
+// 擴散係數（#1401）：沒帶就是產品預設值；帶了寫數字（或逐頻帶）與出處。
+function scatteringText(scattering) {
+  if (!scattering) return "沒填，用預設值";
+  const value = scattering.bands ? scattering.bands.map(band => `${band.frequency_hz} Hz ${band.value}`).join("、") : String(scattering.value);
+  return `${value}（${scattering.source}）`;
+}
+
 // 種類、算法、出處、能貼在哪收在第三層「細節」，平常不佔版面。
 function catalogRow(row, previews) {
   const {entry, builtin, placement, basis} = row;
@@ -153,6 +160,7 @@ function catalogRow(row, previews) {
     details.append(el("dt", {text: name}), el("dd", {text: value}));
   }
   details.append(el("dt", {text: "數據來源"}), el("dd", {}, sourceBadge(entry.provenance)));
+  details.append(el("dt", {text: "擴散係數"}), el("dd", {text: scatteringText(entry.scattering)}));
   const kind = catalogKind(entry, placement);
   return el("article", {class: "material-item", "data-id": entry.id},
     el("div", {class: "catalog-grid " + kind},

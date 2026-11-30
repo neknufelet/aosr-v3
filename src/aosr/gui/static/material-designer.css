@@ -127,3 +127,8 @@ body.app.embedded-zones{display:block;background:var(--bg)}
 .embedded-zones #zone-depth{margin:.3rem 0}
 .embedded-zones #workspace .app-left{background:var(--bg)}
 @media(max-width:520px){.embedded-zones #workspace:not([hidden]){grid-template-columns:1fr}}
+/* 擴散係數一行：名字、一格數字，填了才露出處那一格。 */
+.app .scatter-row{display:flex;align-items:center;gap:10px;margin:10px 0 0;font-size:13px;color:var(--soft)}
+.app .scatter-row input{width:84px;padding:5px 8px}
+.app .scatter-row #scatter-source{flex:1;width:auto;min-width:0}
+.app .scatter-row [hidden]{display:none}

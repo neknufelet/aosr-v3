@@ -809,8 +809,11 @@ async function applyMethod(items, method, written = () => {}) {
         delete scheme.scene.impedance_pa_s_per_m_by_wall;
       }
       results = data.changes;
+      // 散射係數（#1400）：回覆帶 scattering 就寫進那一區，沒帶就是這一區不帶散射，拿掉原本那一格。
       changes.forEach((change, index) => {
-        scheme.scene.surface_zones_by_wall[change.wall].find(zone => zoneKey(zone) === change.zone).material = results[index].material;
+        const zone = scheme.scene.surface_zones_by_wall[change.wall].find(entry => zoneKey(entry) === change.zone);
+        zone.material = results[index].material;
+        if (results[index].scattering) zone.scattering = results[index].scattering; else delete zone.scattering;
       });
     } catch (error) {
       if (generation === zoneDesignGeneration) zoneNote(`沒有改：${errorText(error)}`, "notice");
