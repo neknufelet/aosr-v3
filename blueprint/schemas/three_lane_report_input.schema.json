@@ -1082,6 +1082,50 @@
       "title": "PerforatedLayer",
       "type": "object"
     },
+    "PlanCorner": {
+      "additionalProperties": false,
+      "description": "一個角的斜牆：從真轉角沿前（後）牆量多少、沿側牆量多少（m）；兩個都是零就是沒切。",
+      "properties": {
+        "along_end_m": {
+          "minimum": 0.0,
+          "title": "Along End M",
+          "type": "number"
+        },
+        "along_side_m": {
+          "minimum": 0.0,
+          "title": "Along Side M",
+          "type": "number"
+        }
+      },
+      "required": [
+        "along_end_m",
+        "along_side_m"
+      ],
+      "title": "PlanCorner",
+      "type": "object"
+    },
+    "PlanSide": {
+      "additionalProperties": false,
+      "description": "一面側牆：前端、後端各從外框往內推多少（m）。",
+      "properties": {
+        "front_inset_m": {
+          "minimum": 0.0,
+          "title": "Front Inset M",
+          "type": "number"
+        },
+        "back_inset_m": {
+          "minimum": 0.0,
+          "title": "Back Inset M",
+          "type": "number"
+        }
+      },
+      "required": [
+        "front_inset_m",
+        "back_inset_m"
+      ],
+      "title": "PlanSide",
+      "type": "object"
+    },
     "PorousLayer": {
       "additionalProperties": false,
       "allOf": [
@@ -1425,6 +1469,51 @@
         "material"
       ],
       "title": "RectangleZone",
+      "type": "object"
+    },
+    "RoomPlan": {
+      "additionalProperties": false,
+      "description": "非長方形房間的平面：外框是哪一個 ``room_m``、前牆是它的哪一面，加上八面牆怎麼推。",
+      "properties": {
+        "front_wall": {
+          "enum": [
+            "x0",
+            "xL",
+            "y0",
+            "yL"
+          ],
+          "title": "Front Wall",
+          "type": "string"
+        },
+        "left": {
+          "$ref": "#/$defs/PlanSide"
+        },
+        "right": {
+          "$ref": "#/$defs/PlanSide"
+        },
+        "front_left": {
+          "$ref": "#/$defs/PlanCorner"
+        },
+        "front_right": {
+          "$ref": "#/$defs/PlanCorner"
+        },
+        "back_left": {
+          "$ref": "#/$defs/PlanCorner"
+        },
+        "back_right": {
+          "$ref": "#/$defs/PlanCorner"
+        }
+      },
+      "required": [
+        "front_wall",
+        "left",
+        "right",
+        "front_left",
+        "front_right",
+        "back_left",
+        "back_right"
+      ],
+      "title": "RoomPlan",
       "type": "object"
     },
     "ScatteringBand": {
@@ -2290,6 +2379,22 @@
       "reference": "沒有基準（只是文字或狀態，不是量測值）",
       "title": "Furniture",
       "unit": "1",
+      "validity": "不是估出來的量測值（這一格是文字、狀態、容器、表上宣告的值或計數，不是估出來的量）"
+    },
+    "plan": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RoomPlan"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "非長方形房間的平面（票 #1403）：room_m 是外框，平面說前牆是哪一面、每面牆怎麼推；省略就是長方體",
+      "quantity": "房間平面",
+      "reference": "外框角落為原點，從外框往內量",
+      "unit": "m",
       "validity": "不是估出來的量測值（這一格是文字、狀態、容器、表上宣告的值或計數，不是估出來的量）"
     }
   },

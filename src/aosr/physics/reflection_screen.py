@@ -3,7 +3,7 @@
 牆對留存是**垂直入射、只算鏡面、逐面各扣自己的散射**（票 #351 第 4 格「兩面的鏡面留存能量相乘、
 散射掉的扣掉」）；路徑表與晚期混響用的是整房合成的散射係數，兩邊的「來回剩多少」刻意不同，
 不能拿來互相驗證。聲源或接收點貼在牆面、牆邊或角落時，下一階幾何那一段會跟路徑表一樣算不出來而報錯。
-牆對留存不扣家具遮擋，家具形成的平行面不在篩查裡。第 K+1 階只算牆面、不扣遮擋、
+牆對留存不扣家具遮擋，家具形成的平行面不在篩查裡。非長方形房間只篩真的平行的那幾對（#1403）。第 K+1 階只算牆面、不扣遮擋、
 不含家具參與的混合路徑；有家具時不是所有未算路徑的到達下界。
 矩形牆先以區面積平均 |R(f,0)|²×(1−s)，再將兩面相乘；出處為主對話 11-08、#562 第 1 段，沿用 #1021 面積加權。
 """
@@ -74,6 +74,9 @@ class ReflectionScreen(BaseModel):
     frequencies_hz: tuple[float, ...] = Field(min_length=1)
     next_order_earliest_delay_s: float | None = Field(default=None, ge=0.0)
     pairs: tuple[WallPairRow, ...]
+    non_parallel_pairs: tuple[PairAxis, ...] = Field(
+        default=(), exclude_if=lambda value: not value,
+        description="非長方形房間裡那一軸的兩面牆不平行，不進篩檢（#1403）；長方體永遠是空的")
 
     @field_validator("source_m", "receiver_m")
     @classmethod
@@ -91,8 +94,12 @@ class ReflectionScreen(BaseModel):
             for left, right in zip(self.frequencies_hz, self.frequencies_hz[1:])
         ) or self.frequencies_hz[0] <= 0.0:
             raise ValueError("frequencies_hz 必須是遞增的正頻率")
-        if {row.pair for row in self.pairs} != set(_FACES) or len(self.pairs) != len(_FACES):
-            raise ValueError("pairs 必須是 x、y、z 各一對，不可重複")
+        listed = [row.pair for row in self.pairs] + list(self.non_parallel_pairs)
+        if set(listed) != set(_FACES) or len(listed) != len(_FACES):
+            raise ValueError("pairs 與 non_parallel_pairs 加起來必須是 x、y、z 各一次，不可重複")
+        # 非長方形房間只有兩面側牆可能推得不平行：前後牆、地板天花一定平行，所以頂多少一對、而且不是 z。
+        if len(self.non_parallel_pairs) > 1 or "z" in self.non_parallel_pairs:
+            raise ValueError("non_parallel_pairs 頂多一軸（兩面側牆那一軸），地板天花一定平行")
         for row in self.pairs:
             bands = (*row.face_retained_energy, row.round_trip_retained_energy)
             if any(len(values) != len(self.frequencies_hz) for values in bands):
@@ -104,7 +111,7 @@ class ReflectionScreen(BaseModel):
 def _wall_pair(
     inputs: ReportInput, frequencies_hz: tuple[float, ...], pair: PairAxis,
     normal_impedances: Mapping[Wall, float | None | tuple[complex, ...]],
-    retained_by_wall: Mapping[str, tuple[float, ...]] | None = None,
+    retained_by_wall: Mapping[str, tuple[float, ...]] | None = None, distance_m: float | None = None,
 ) -> WallPairRow:
     """垂直入射反射能量，逐牆扣除散射後再相乘。"""
     rho_c = inputs.density_kg_m3 * inputs.sound_speed_m_s
@@ -113,7 +120,7 @@ def _wall_pair(
     retained = tuple(retained_by_wall[face] if retained_by_wall is not None and face in retained_by_wall else
         _retained_row(normal_impedances[Wall.from_name(face)],
         _face_scattering(scattering.get(face), frequencies_hz), rho_c, frequencies_hz) for face in faces)
-    distance = getattr(inputs.room_m, f"L{pair}")
+    distance = getattr(inputs.room_m, f"L{pair}") if distance_m is None else distance_m
     return WallPairRow(
         pair=pair,
         faces=faces,
@@ -187,6 +194,8 @@ def build_reflection_screen(
     else:
         normal = wall_normal_impedances(materials_by_wall, frequencies_hz,
             density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s)
+    if inputs.plan is not None:
+        return _plan_screen(inputs, frequencies_hz, normal)
     return ReflectionScreen(
         scene_fingerprint=scene_fingerprint(inputs),
         source_m=inputs.source_m,
@@ -195,4 +204,26 @@ def build_reflection_screen(
         frequencies_hz=frequencies_hz,
         next_order_earliest_delay_s=_next_order_delay(inputs),
         pairs=tuple(_wall_pair(inputs, frequencies_hz, axis, normal, retained) for axis in _FACES),
+    )
+
+
+def _plan_screen(inputs: ReportInput, frequencies_hz: tuple[float, ...],
+                 normal: Mapping[Wall, float | None | tuple[complex, ...]]) -> ReflectionScreen:
+    """非長方形房間（#1403）：只篩真的平行的那幾對，距離用平面量的；第 K+1 階最早到達用房間殼的鏡像源下界。
+
+    兩面牆的材料照外框那一面（斜牆不進篩檢）。
+    """
+    from aosr.physics.plan_report_paths import plan_next_order_delay_s, plan_parallel_pairs
+
+    assert inputs.plan is not None
+    parallel, skewed = plan_parallel_pairs(inputs.plan, inputs.room_m)
+    return ReflectionScreen(
+        scene_fingerprint=scene_fingerprint(inputs), source_m=inputs.source_m, receiver_m=inputs.receiver_m,
+        reflection_order_k=inputs.reflection_order_k, frequencies_hz=frequencies_hz,
+        next_order_earliest_delay_s=plan_next_order_delay_s(
+            plan=inputs.plan, room_m=inputs.room_m, source=inputs.source_m, receiver=inputs.receiver_m,
+            sound_speed_m_s=inputs.sound_speed_m_s, reflection_order_k=inputs.reflection_order_k),
+        pairs=tuple(_wall_pair(inputs, frequencies_hz, axis, normal, distance_m=distance)
+                    for axis, distance in parallel.items()),
+        non_parallel_pairs=skewed,
     )

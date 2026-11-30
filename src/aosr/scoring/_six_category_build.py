@@ -222,6 +222,9 @@ def build_constants(scheme: SchemeInputs, *, pair_inputs: Mapping[tuple[str, str
     """從 Scheme 與 checked_inputs 的逐對輸入建一次 CPU 雙精度常數；不從參數求阻抗。"""
     points, channels = scheme.receiver_set.points, scheme.channel_group.channels
     inputs = tuple(pair_inputs[c.speaker_id, p.receiver_id] for c in channels for p in points)
+    if any(item.plan is not None for item in inputs):
+        # 這裡的鏡像、面片與體積全照外框長方體算（#1403 第三階段才接平面）。
+        raise ValueError("六類常數還只會算長方形房間，非長方形房間（plan）不收")
     first, primary = inputs[0], points.index(scheme.receiver_set.primary)
     solved = [solver_inputs(item) for item in inputs]
     fem, report = low_frequency_axis_frequencies(first.low_frequency_axis)

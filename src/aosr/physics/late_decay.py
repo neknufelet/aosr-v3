@@ -178,6 +178,21 @@ def _order_decay(
     return orders
 
 
+def _order_decay_batched(
+    transfer: NDArray[np.float64],
+    areas: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """同 :func:`_order_decay`，逐頻改用矩陣乘（BLAS）：格數多的房間殼快一個量級，加總次序不同、尾數會差幾個 ulp。"""
+    stacked = np.ascontiguousarray(np.moveaxis(transfer, 2, 0))
+    area_weight = areas / np.sum(areas)
+    energy = np.ones((stacked.shape[0], stacked.shape[1], 1), dtype=np.float64)
+    orders = np.empty((LATE_DECAY_ORDERS, stacked.shape[0]), dtype=np.float64)
+    for index in range(LATE_DECAY_ORDERS):
+        energy = np.matmul(stacked, energy)
+        orders[index] = area_weight @ energy[:, :, 0].T
+    return orders
+
+
 def _decay_level(
     order_energy: NDArray[np.float64],
     roots: NDArray[np.float64],
@@ -262,13 +277,32 @@ def _solve_late_decay(
     include_t30: bool,
 ) -> LateDecayResult:
     problem = _reflection_problem(inputs)
-    collision_frequency = _collision_frequency(inputs, sound_speed_m_s)
-    roots = _exact_roots(problem.transfer)
-    order_energy = _order_decay(problem.transfer, problem.patches.areas)
+    return late_decay_from_transfer(problem.transfer, problem.patches.areas, inputs.frequencies_hz,
+                                    collision_frequency_hz=_collision_frequency(inputs, sound_speed_m_s),
+                                    include_t30=include_t30)
+
+
+def late_decay_from_transfer(
+    transfer: NDArray[np.float64],
+    areas: NDArray[np.float64],
+    frequencies_hz: tuple[float, ...],
+    *,
+    collision_frequency_hz: float,
+    include_t30: bool,
+    batched: bool = False,
+) -> LateDecayResult:
+    """任意分格的反射算子（格數 × 格數 × 頻點數）與各格面積 → 512 階衰減與 T20、T30。
+
+    長方體那一路與房間殼（非長方形房間，票 #1403）共用這一段；碰撞頻率 ``c·S/(4V)`` 由呼叫端用自己房間的量算。
+    ``batched`` 逐階改用矩陣乘（房間殼格數多時用；長方體那一路維持原本的加總次序）。
+    """
+    collision_frequency = collision_frequency_hz
+    roots = _exact_roots(transfer)
+    order_energy = (_order_decay_batched if batched else _order_decay)(transfer, areas)
     level_db = _decay_level(order_energy, roots)
     _require_decay_reaches_lower_bound(
         level_db,
-        inputs.frequencies_hz,
+        frequencies_hz,
         lower_db=ART_WLS_T20_LO_DB,
     )
     t20_fit = _fit_decay(
@@ -279,7 +313,7 @@ def _solve_late_decay(
     if include_t30:
         _require_decay_reaches_lower_bound(
             level_db,
-            inputs.frequencies_hz,
+            frequencies_hz,
             lower_db=ART_WLS_T30_LO_DB,
         )
         t30_fit = _fit_decay(
@@ -307,7 +341,7 @@ def _solve_late_decay(
                 float(t30_fit.weight_sum[index]) if t30_fit is not None else None
             ),
         )
-        for index, frequency in enumerate(inputs.frequencies_hz)
+        for index, frequency in enumerate(frequencies_hz)
     )
     return LateDecayResult(orders_used=LATE_DECAY_ORDERS, bands=bands)
 

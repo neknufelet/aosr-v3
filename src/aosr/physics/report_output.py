@@ -15,6 +15,7 @@ from aosr.config.capabilities import CapabilityTable, capability_for
 from aosr.geometry.shoebox import Room, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics.report_measured import measured_seams
+from aosr.physics.report_plan import RoomPlan
 from aosr.physics.report_surfaces import RectangleZone, ZonesByWall, report_materials_code
 from aosr.physics import report_io
 from aosr.physics.three_lane_report import ReportCapability
@@ -41,14 +42,14 @@ def _whole_wall_zones(surface_zones_by_wall: ZonesByWall | None) -> ZonesByWall 
 
 
 def report_capability(table: CapabilityTable, materials_by_wall: Mapping[Wall, SurfaceMaterial],
-                      surface_zones_by_wall: ZonesByWall | None = None) -> ReportCapability:
-    """依傳下來的材料查三路報表能力列；不支援的條件在求解前拒收。"""
+                      surface_zones_by_wall: ZonesByWall | None = None, *, plan: bool = False) -> ReportCapability:
+    """依傳下來的材料查三路報表能力列；不支援的條件在求解前拒收。非長方形房間（``plan``）查 plan 那幾列。"""
     if surface_zones_by_wall is None and set(materials_by_wall) != set(Wall.all()):
         raise ValueError("materials_by_wall 必須恰好包含六面牆")
     materials = report_materials_code(materials_by_wall, surface_zones_by_wall)
-    if materials == "real_frequency_independent_impedance":
+    if materials == "real_frequency_independent_impedance" and not plan:
         return fixed_report_capability(table)
-    entry, room = report_validation.CAPABILITY_ENTRY, "shoebox"
+    entry, room = report_validation.CAPABILITY_ENTRY, "plan" if plan else "shoebox"
     record = capability_for(table, entry, room=room, materials=materials)
     if record.status == "unsupported":
         raise ValueError(f"{entry} × {room} × {materials}：{record.note}")
@@ -78,9 +79,16 @@ def _capability_section(report: object) -> CapabilitySection:
     )
 
 
-def _top_fields(report: object, room: Room) -> TopFields:
-    """頂層那幾格；Schroeder 帶數從產品設定讀，不寫死第二份。"""
+def _top_fields(report: object, room: Room, plan: RoomPlan | None = None) -> TopFields:
+    """頂層那幾格；Schroeder 帶數從產品設定讀，不寫死第二份。非長方形房間的體積用平面算（#1403）。"""
     from aosr.config.three_lane_crossover import SCHROEDER_T60_BANDS_HZ
+
+    if plan is None:
+        volume = room.Lx * room.Ly * room.Lz
+    else:
+        from aosr.physics.three_lane_report_plan import PlanRoom
+
+        volume = PlanRoom.of(plan, room).volume_m3()
 
     return TopFields(
         f_s_hz=report.f_s_hz,  # type: ignore[attr-defined]  # expires=2027-03-08 reason=同上
@@ -93,7 +101,7 @@ def _top_fields(report: object, room: Room) -> TopFields:
             str(frequency): value
             for frequency, value in report.eyring_t60_by_band_s.items()  # type: ignore[attr-defined]  # expires=2027-03-08 reason=同上
         },
-        room_volume_m3=room.Lx * room.Ly * room.Lz,
+        room_volume_m3=volume,
         schroeder_band_count=len(SCHROEDER_T60_BANDS_HZ),
     )
 
@@ -176,6 +184,12 @@ def output_from_report(
 
     if not isinstance(report, ThreeLaneReport):
         raise ValueError(f"report 不是 ThreeLaneReport：{type(report).__name__}")
+    # 平面只在報表輸入上：拿帶平面的輸入去配長方體那一路算出來的報表（或反過來），就是把外框當房間算了。
+    # 只填了幾格的報表替身（考卷）沒有能力那一格，當長方體。
+    computed_room = getattr(getattr(report, "capability", None), "room", "shoebox")
+    if (inputs.plan is not None) != (computed_room == "plan"):
+        raise ValueError(f"inputs {'有' if inputs.plan is not None else '沒有'}平面，report 卻是 "
+                         f"{computed_room} 那一路算的：這一份輸入不是產出這份報表的那一份")
     if report.reflection_order_k != inputs.reflection_order_k:
         # 報表物件自己不記輸入，能對的只有兩邊都有的這一格；對不上就是拿錯輸入來組輸出。
         raise ValueError(
@@ -202,11 +216,11 @@ def output_from_report(
         measured_seams_by_wall=measured_seams(_whole_wall_zones(inputs.surface_zones_by_wall),
             density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s),
         capability=_capability_section(report),
-        top=_top_fields(report, inputs.room_m),
+        top=_top_fields(report, inputs.room_m, inputs.plan),
         bands=_band_rows(report),
         points=_point_rows(report) if with_points else None,
         path_table=(
-            _build_path_table_section(report, path_table_inputs, contact_rel=contact_rel)
+            _build_path_table_section(report, path_table_inputs, contact_rel=contact_rel, plan=inputs.plan)
             if path_table_inputs is not None
             else None
         ),
