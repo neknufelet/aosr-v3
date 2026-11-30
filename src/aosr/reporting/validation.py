@@ -98,7 +98,8 @@ def _checked_furniture(scheme: Scheme) -> None:
 def check_inside_plan(scheme: Scheme) -> None:
     """喇叭與每個座位都要在平面圍出來的房間裡（外框裡、被切掉的角上不算）。
 
-    跟長方形一樣收閉區間：貼在牆上算在裡面（搜尋的限制檢查用同一個帶號距離，判合法的這裡一定收）。
+    跟長方形一樣收閉區間：貼在牆上算在裡面，斜牆換座標的進位誤差用平面的長度容差吸收
+    （搜尋的限制檢查用同一個帶號距離，判合法的這裡一定收）。
     """
     plan = scheme.scene.plan
     if plan is None:
@@ -110,7 +111,7 @@ def check_inside_plan(scheme: Scheme) -> None:
     points.update({f"receiver_set.{point.receiver_id}": (point.position_m[0], point.position_m[1])
                    for point in scheme.receiver_set.points})
     problems = tuple(SchemeProblem(path, "在房間平面外（外框裡被切掉或推進去的那一塊）")
-                     for path, xy in points.items() if walls.inside_distance(frame.to_plan(xy), limits) < 0.0)
+                     for path, xy in points.items() if walls.inside_distance(frame.to_plan(xy), limits) < -limits.tolerance_m)
     if problems:
         raise SchemeValidationError(problems)
 

@@ -50,6 +50,9 @@ def key_from_scheme(scheme: Scheme) -> ModalKey | None:
 
 
 def scheme_scope_reason(scheme: Scheme) -> str | None:
+    # 帶平面（#1403）的房間不是長方形：模態解析只會算長方形，照「房型不是長方形」說，不開算。
+    if scheme.scene.plan is not None:
+        return "unsupported_room"
     if scheme.scene.surface_zones_by_wall is not None:
         return "construction_walls"
     if not isinstance(scheme.scene.room_m, Room):

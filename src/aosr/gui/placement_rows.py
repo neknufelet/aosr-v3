@@ -1,0 +1,190 @@
+"""02「搜擺位結果」（#1342 設計稿 IA02）：一場第二階段搜擺位的收斂、細算前 5 組，與選中那一組的兩張圖。
+
+收斂：搜尋帳裡每一題的分數（越低越好）、目前第一名是第幾題、之後連續幾題沒更好（照搜尋狀態檔）。
+前 5 組：細算帳裡有分數的照總代價排（原方案也在帳裡就一起排，標「原方案」）；每組列三個距離、合分、
+主位低頻起伏（兩支取較差）、座位間差異（兩支取較差）、主位窗內最強反射（兩支取較強）。
+選中那一組：主位與每一個周圍座位 20～200 Hz 頻響（左右兩支能量平均成一條），主位早期反射每一條一根（牆名照前後左右），
+顫動回音照評分那一道的警戒列出是哪兩面牆。數字都是細算結果檔自己的，這裡不重算。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+from pydantic import TypeAdapter
+
+from aosr.config.quality_targets import QualityPurpose
+from aosr.gui.result_view import frequency_responses_for
+from aosr.gui.search_best import _setting
+from aosr.gui.wall_words import wall_words
+from aosr.reporting.result import PairResult
+from aosr.reporting.scheme import Scheme
+from aosr.scoring.contract import CandidateEvaluation, QualityCategory
+from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
+from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
+from aosr.scoring.reflections_cost import _flutter_scan
+from aosr.search import ledger
+from aosr.search.refine import RefineLedger
+from aosr.search.run import SearchStatus
+from aosr.search.store import SearchStore
+
+TOP = 5
+LOW_HZ, HIGH_HZ = 20.0, 200.0
+ZONES = ("front", "lateral", "rear", "vertical")
+
+
+class PlacementRefused(ValueError):
+    """搜擺位結果讀不出來的原因（白話，直接給人看）。"""
+
+
+def _status(store: SearchStore) -> SearchStatus:
+    try:
+        return SearchStatus.model_validate_json(store.status_path.read_bytes())
+    except FileNotFoundError:
+        return SearchStatus()
+
+
+def _trials(store: SearchStore) -> list[list[float]]:
+    """每一題 [編號, 分數]；沒分數（不合法、排除）的不列。帳還沒建就是空的。"""
+    try:
+        _, rows = ledger.Ledger.read(store.ledger_path)
+    except FileNotFoundError:
+        return []
+    return [[row.trial_number, row.score] for row in rows if row.outcome == "scored" and row.score is not None]
+
+
+def _params(store: SearchStore) -> dict[int, dict[str, float]]:
+    try:
+        _, rows = ledger.Ledger.read(store.ledger_path)
+    except FileNotFoundError:
+        return {}
+    return {row.trial_number: dict(row.params_m) for row in rows}
+
+
+def _document(store: SearchStore, trial: int | None) -> dict[str, object]:
+    document = json.loads(store.refine_result_path(trial).read_bytes())
+    if not isinstance(document, dict):
+        raise PlacementRefused("細算結果檔不是一份結果")
+    return document
+
+
+def _evaluation(document: dict[str, object], category: QualityCategory) -> object:
+    candidate = CandidateEvaluation.model_validate(document["candidate"])
+    found = next((item for item in candidate.evaluations if item.category == category), None)
+    return None if found is None else found.payload
+
+
+def _low_frequency(document: dict[str, object]) -> tuple[float | None, float | None]:
+    """主位低頻起伏與座位間差異（dB），兩支各自量、取較差；這一類沒算出來就空著。"""
+    payload = _evaluation(document, QualityCategory.LOW_FREQUENCY_RESPONSE)
+    if not isinstance(payload, LowFrequencyResponsePayload):
+        return None, None
+    measured = [speaker.payload for speaker in payload.evaluation.speakers if speaker.payload is not None]
+    if not measured:
+        return None, None
+    return max(item.own_line_ripple_rms_db for item in measured), max(item.seat_robustness_rms_db for item in measured)
+
+
+def _strongest(document: dict[str, object]) -> float | None:
+    payload = _evaluation(document, QualityCategory.REFLECTIONS_AND_ECHO)
+    if not isinstance(payload, ReflectionsAndEchoPayload):
+        return None
+    levels = [path.broadband_level_db for channel in payload.channels if channel.is_primary
+              for path in channel.reflections if path.within_window and path.broadband_level_db is not None]
+    return max(levels) if levels else None
+
+
+def placement_rows(folder: Path) -> dict[str, object]:
+    """收斂與細算前 5 組；細算還沒有結果就只回收斂。某一組讀不回就那一列帶原因、不補數字。"""
+    store = SearchStore.open(folder)
+    status = _status(store)
+    progress: dict[str, object] = {"asked": status.asked, "budget": store.settings.budget, "best_trial": status.best_trial,
+                                   "streak": status.streak, "trials": _trials(store)}
+    try:
+        book = RefineLedger.read_status(store.refine_ledger_path)
+    except FileNotFoundError:
+        return {"rows": [], **progress}
+    scored = sorted((row for row in book.rows if row.outcome == "scored" and row.total_cost is not None),
+                    key=lambda row: (row.total_cost, -1 if row.trial_number is None else row.trial_number))
+    params = _params(store)
+    rows: list[dict[str, object]] = []
+    for row in scored[:TOP]:
+        item: dict[str, object] = {"trial": row.trial_number, "total": row.total_cost,
+                                   "params": params.get(row.trial_number) if row.trial_number is not None else None}
+        try:
+            document = _document(store, row.trial_number)
+            ripple, seats = _low_frequency(document)
+            item |= {"ripple_db": ripple, "seats_db": seats, "reflection_db": _strongest(document)}
+        except (OSError, ValueError, KeyError) as error:
+            item["problem"] = f"細算結果讀不到：{error}"
+        rows.append(item)
+    return {"rows": rows, **progress}
+
+
+def _seat_curves(document: dict[str, object]) -> list[dict[str, object]]:
+    """每一個座位一條（主位在前）：左右兩支的能量平均，只留 20～200 Hz。"""
+    scheme = Scheme.model_validate(document["scheme"])
+    pairs = TypeAdapter(tuple[PairResult, ...]).validate_python(document["pairs"])
+    responses = frequency_responses_for(scheme, pairs)
+    primary = scheme.receiver_set.primary.receiver_id
+    seats: dict[str, dict[float, list[float]]] = {}
+    for response in responses:
+        bucket = seats.setdefault(response.receiver_id, {})
+        for point in response.points:
+            if LOW_HZ <= point.frequency_hz <= HIGH_HZ and point.level_db is not None and math.isfinite(point.level_db):
+                bucket.setdefault(point.frequency_hz, []).append(point.level_db)
+    curves = []
+    for receiver, levels in sorted(seats.items(), key=lambda item: (item[0] != primary, item[0])):
+        points = [[frequency, 10 * math.log10(sum(10 ** (db / 10) for db in values) / len(values))]
+                  for frequency, values in sorted(levels.items())]
+        curves.append({"receiver": receiver, "primary": receiver == primary, "points": points})
+    return curves
+
+
+def _reflections(document: dict[str, object], purpose: QualityPurpose) -> dict[str, object]:
+    """主位窗內的每一條反射（兩支喇叭都列）：延遲、比直達聲低多少、是哪幾面牆、有沒有超過那一區的門檻。"""
+    payload = _evaluation(document, QualityCategory.REFLECTIONS_AND_ECHO)
+    if not isinstance(payload, ReflectionsAndEchoPayload):
+        return {"error": "這一組沒有存反射資料"}
+    names = wall_words(Scheme.model_validate(document["scheme"]))
+    thresholds = {zone: _setting(purpose, f"zone_threshold_db.{zone}", "dB") for zone in ZONES}
+    paths = []
+    for channel in payload.channels:
+        if not channel.is_primary:
+            continue
+        for path in channel.reflections:
+            if not path.within_window or path.broadband_level_db is None:
+                continue
+            paths.append({"delay_ms": path.relative_direct_delay_s * 1000, "level_db": path.broadband_level_db,
+                          "order": path.order, "walls": [names.get(wall, wall) for wall in path.wall_sequence],
+                          "over": path.broadband_level_db > thresholds[path.zone.value]})
+    alerts, _ = _flutter_scan(payload, purpose)
+    flutter = sorted({"–".join(names.get(wall, wall) for wall in alert.walls) for alert in alerts})
+    return {"error": "", "window_ms": payload.window_upper_ms, "threshold_db": min(thresholds.values()),
+            "paths": paths, "flutter": flutter}
+
+
+def placement_detail(folder: Path, trial: int | None) -> dict[str, object]:
+    """選中那一組的兩張圖要的數字；只給細算過的那幾組。"""
+    store = SearchStore.open(folder)
+    try:
+        book = RefineLedger.read_status(store.refine_ledger_path)
+    except FileNotFoundError as error:
+        raise PlacementRefused("這一場還沒有細算結果") from error
+    if not any(row.trial_number == trial and row.outcome == "scored" for row in book.rows):
+        raise PlacementRefused(f"試算 {trial} 沒有細算結果")
+    document = _document(store, trial)
+    purpose = QualityPurpose.model_validate(store.identity.purpose_settings.content)
+    return {"curves": _seat_curves(document), "reflections": _reflections(document, purpose),
+            "placed": _placed(document)}
+
+
+def _placed(document: dict[str, object]) -> dict[str, object]:
+    """「用這一組」寫回方案要的：兩支喇叭與每一個座位點（那一組方案自己的座標）。"""
+    scheme = Scheme.model_validate(document["scheme"])
+    return {"speakers": {key: {"x": point.x, "y": point.y, "z": point.z} for key, point in scheme.speakers.items()},
+            "receivers": {point.receiver_id: list(point.position_m) for point in scheme.receiver_set.points},
+            "primary_m": list(scheme.receiver_set.primary.position_m),
+            "furniture": [item.model_dump(mode="json") for item in scheme.furniture or ()]}

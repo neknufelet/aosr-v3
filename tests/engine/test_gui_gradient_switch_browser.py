@@ -103,7 +103,7 @@ def _saved_files(data_dir: Path, folders: tuple[str, ...] = ("schemes", "designs
 @pytest.mark.parametrize("read_new_plan", [False, True], ids=["job", "plan"])
 def test_return_to_input_follows_last_selection(browser: Browser, tmp_path: Path,
                                                 read_new_plan: bool, reload_page: bool) -> None:
-    """從甲拿去挑材料、看乙的舊工作；再讀丙的開跑選項才改回丙。重整前後都實際點回輸入頁。"""
+    """從甲開始挑材料、看乙的舊工作；再讀丙的開跑選項才改回丙。重整前後都實際點回輸入頁。"""
     origin, old, other = "maple-loft", "birch-gallery", "cedar-studio"
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, origin, ONE_ZONE)
@@ -118,7 +118,7 @@ def test_return_to_input_follows_last_selection(browser: Browser, tmp_path: Path
         page.locator("#zone-page-search").click()
         expect(page.locator("#scheme-pick")).to_have_value(origin)
         expect(page.locator("#form-block")).to_be_visible()
-        # 分區頁的「拿去挑材料」會先存設計再換頁。從搜尋頁開始，三類檔案都必須逐位相同。
+        # 分區頁的「開始挑材料」會先存設計再換頁。從搜尋頁開始，三類檔案都必須逐位相同。
         designs_at_search = _saved_files(data_dir, ("designs",))
         page.get_by_role("row").filter(has_text=old).get_by_role("button", name="看這一跑").click()
         title = page.locator("#job-title")

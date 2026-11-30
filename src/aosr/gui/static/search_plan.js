@@ -1,4 +1,5 @@
-// 02 喇叭和座位的平面（#1342 定稿）：照表單現在填的畫出程式能動的範圍，只畫、不改值。
+// 02 喇叭和座位的平面（#1342 定稿）：照表單現在填的畫出程式能動的範圍；白方塊可以拖（設計稿 IA02），拖的就是表單那幾格。
+// 喇叭框四邊各一個（離前牆最近／最遠、間距最窄／最寬），主位粗線兩端（喇叭到主位最近／最遠），禁區整塊拖、右上角拉大小、× 刪掉。
 // 左喇叭一個框（離前牆最近～最遠 × 半個間距最窄～最寬），右喇叭是它的鏡像；主位是中線上一段（喇叭離前牆＋喇叭到主位）；
 // 座位不能搬時畫原方案的主位一點；禁區斜線、喇叭可用區虛線。房間、主位讀方案事實（search_start.js 的 facts）。
 // 座標：x 往右、y 往上，跟 01 的平面圖同一個方向。搜房型時畫最大的那一間（虛線是最小的那一間），兩間對齊前牆與中軸：
@@ -54,8 +55,18 @@ function draw() {
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.style.height = `${height}px`;
   const px = ([x, y]) => [pad + x * scale, pad + (room.Ly - y) * scale];
+  const deepOf = wall[0] === "x" ? room.Lx : room.Ly, wideOf = wall[0] === "x" ? room.Ly : room.Lx;
+  view = {room, wall, offset, pad, scale, deep: deepOf, wide: wideOf, low: window.searchMinDistance?.() ?? 0.05};
+  const handle = (point, kind, extra = {}) => {
+    const [x, y] = px(point);
+    svg.append(node("rect", {x: x - 5, y: y - 5, width: 10, height: 10, class: "handle", "data-drag": kind, ...extra}));
+  };
   const box = (corners, attrs) => svg.append(node("polygon", {points: corners.map(px).map(p => p.join(",")).join(" "), ...attrs}));
-  const text = (point, words, attrs = {}) => { const [x, y] = px(point); svg.append(node("text", {x, y, ...attrs}, words)); };
+  // 靠右邊的字往左對齊（不跑出圖外）。
+  const text = (point, words, attrs = {}) => {
+    const [x, y] = px(point), anchor = x > width * 0.72 ? {"text-anchor": "end"} : {};
+    svg.append(node("text", {x, y, ...attrs, ...anchor}, words));
+  };
   const pattern = node("pattern", {id: "hatch", width: 7, height: 7, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)"});
   pattern.append(node("line", {x1: 0, y1: 0, x2: 0, y2: 7, stroke: "currentColor", "stroke-width": 1.2}));
   const defs = node("defs", {});
@@ -81,8 +92,15 @@ function draw() {
     for (const [side, name] of [[left, "左"], [-left, "右"]]) {
       const [s1, s2] = [side * spacing[0] / 2, side * spacing[1] / 2];
       box([at(front[0], s1), at(front[1], s1), at(front[1], s2), at(front[0], s2)], {class: side === left ? "range" : "range mirror"});
-      text(at((front[0] + front[1]) / 2, side * spacing[1] / 2 + side * 0.25), name, {class: "word", "text-anchor": "middle"});
+      text(at((front[0] + front[1]) / 2, (s1 + s2) / 2), side === left ? name : `${name}（鏡像）`, {class: "word", "text-anchor": "middle", dy: 4});
     }
+    const [s1, s2] = [left * spacing[0] / 2, left * spacing[1] / 2], mid = (front[0] + front[1]) / 2;
+    handle(at(front[0], (s1 + s2) / 2), "front-low");
+    handle(at(front[1], (s1 + s2) / 2), "front-high");
+    handle(at(mid, s1), "spacing-low");
+    handle(at(mid, s2), "spacing-high");
+    text(at(front[1], s2), `離前牆 ${round(front[0])}–${round(front[1])} m · 間距 ${round(spacing[0])}–${round(spacing[1])} m`,
+      {class: "dim", dy: -8, "text-anchor": "middle"});
   }
   const locked = byId("seat-locked").checked, listen = span("listen-low", "listen-high", true);
   if (locked) {
@@ -93,28 +111,155 @@ function draw() {
     // 主位離前牆＝喇叭離前牆＋喇叭連線到主位；超出後牆的那一段不畫（那些候選會被淘汰）。
     const [s1, s2] = [at(Math.min(front[0] + listen[0], deep), 0), at(Math.min(front[1] + listen[1], deep), 0)];
     svg.append(node("line", {x1: px(s1)[0], y1: px(s1)[1], x2: px(s2)[0], y2: px(s2)[1], class: "seat-range"}));
-    text(at((front[0] + listen[0] + front[1] + listen[1]) / 2, 0), "主位", {class: "word", dy: -10, "text-anchor": "middle"});
+    text(at((front[0] + listen[0] + front[1] + listen[1]) / 2, 0), `主位 離喇叭 ${round(listen[0])}–${round(listen[1])} m`,
+      {class: "word", dy: -12, "text-anchor": "middle"});
+    handle(at(Math.min(front[0] + listen[0], deep), 0), "listen-low");
+    handle(at(Math.min(front[1] + listen[1], deep), 0), "listen-high");
+  }
+  // 搜擺位結果點了一組：那一組的兩支喇叭（小方塊）與主位（圓）畫實線。
+  const placed = window.searchChosenPlacement?.();
+  if (placed) {
+    for (const point of Object.values(placed.speakers)) {
+      const [x, y] = px([point.x, point.y]);
+      svg.append(node("rect", {x: x - 7, y: y - 7, width: 14, height: 14, class: "placed"}));
+    }
+    if (placed.primary_m) {
+      const [x, y] = px(placed.primary_m);
+      svg.append(node("circle", {cx: x, cy: y, r: 7, class: "placed"}));
+    }
+  }
+  // 天雲（投影）：中心在兩喇叭中點與主位的正中間（搜尋每一組照自己的重算），這裡取範圍的中間；深邊順面向軸。
+  const cloud = window.searchCloud?.();
+  if (cloud && front) {
+    const speakers = (front[0] + front[1]) / 2;
+    const seat = locked ? {x0: facts.primary_m[0], xL: room.Lx - facts.primary_m[0], y0: facts.primary_m[1], yL: room.Ly - facts.primary_m[1]}[wall]
+      : listen ? (front[0] + listen[0] + front[1] + listen[1]) / 2 : null;
+    if (seat !== null) {
+      const centre = (speakers + seat) / 2, d = cloud.depth_m / 2, w = cloud.width_m / 2;
+      box([at(centre - d, -w), at(centre + d, -w), at(centre + d, w), at(centre - d, w)], {class: "cloud"});
+      text(at(centre + d, -w), "天雲（投影）", {class: "dim", dy: 16, "text-anchor": "end"});
+    }
   }
   for (const [list, kind] of [["keep-out", "keep-out"], ["speaker-areas", "area"]]) {
-    for (const row of byId(list)?.querySelectorAll(".box-row") ?? []) {
+    for (const [index, row] of [...(byId(list)?.querySelectorAll(".box-row") ?? [])].entries()) {
       const values = [...row.querySelectorAll("input")].map(input => input.value.trim() === "" ? NaN : Number(input.value));
       // 六格都填好、每一對前小後大才畫：檢查會拒收的不先畫成一塊。
       if (values.length < 6 || values.some(value => !Number.isFinite(value)) || !(values[0] < values[1] && values[2] < values[3] && values[4] < values[5])) continue;
       const [x1, x2, y1, y2] = values;
-      box([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], {class: kind});
+      box([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], kind === "keep-out" ? {class: kind, "data-drag": "keep-out", "data-row": index} : {class: kind});
+      if (kind === "keep-out") {
+        text([x1, y2], "禁區", {class: "dim", dy: -6});
+        handle([x2, y2], "keep-out-size", {"data-row": index});
+        const [cx, cy] = px([x1, y2]);
+        svg.append(node("text", {x: cx + 5, y: cy + 16, class: "remove", "data-drag": "remove", "data-row": index}, "×"));
+      }
     }
   }
-  byId("plan-note").textContent = front && spacing ? "" : "填了喇叭離前牆與間距就畫出能動的範圍";
+  byId("plan-note").textContent = front && spacing ? "" : "更多設定裡填了喇叭離前牆與間距就畫出能動的範圍";
+}
+// ---- 拖 ----
+const STEP = 0.01;
+let view = null;   // 上一次畫的換算：公尺 ↔ 畫面
+let drag = null;
+const snap = (value) => Math.round(value / STEP) * STEP;
+const round = (value) => String(Number(snap(value).toFixed(2)));
+function setField(id, value) {
+  const input = byId(id);
+  if (!input || input.value === round(value)) return;
+  input.value = round(value);
+  input.dispatchEvent(new Event("input", {bubbles: true}));
+}
+// 指標在房間裡的哪一點：{x, y} 房間座標，{d, a} 離前牆、沿牆離中軸。
+function where(event) {
+  if (!view) return null;
+  const box = byId("ss-plan").getBoundingClientRect();
+  const x = (event.clientX - box.left - view.pad) / view.scale, y = view.room.Ly - (event.clientY - box.top - view.pad) / view.scale;
+  const {room, wall, offset} = view, axis = (wall[0] === "x" ? room.Ly : room.Lx) / 2 + offset;
+  const d = {x0: x, xL: room.Lx - x, y0: y, yL: room.Ly - y}[wall], a = (wall[0] === "x" ? y : x) - axis;
+  return {x, y, d, a};
+}
+function moveTo(at) {
+  const {kind} = drag, min = view.low, deep = view.deep, wide = view.wide;
+  const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value));
+  const gap = 0.05;
+  if (kind === "front-low") setField("front-low", clamp(at.d, min, number("front-high") - gap));
+  else if (kind === "front-high") setField("front-high", clamp(at.d, number("front-low") + gap, deep));
+  else if (kind === "spacing-low") setField("spacing-low", clamp(2 * Math.abs(at.a), min, number("spacing-high") - gap));
+  else if (kind === "spacing-high") setField("spacing-high", clamp(2 * Math.abs(at.a), number("spacing-low") + gap, wide));
+  else if (kind === "listen-low") setField("listen-low", clamp(at.d - number("front-low"), min, number("listen-high") - gap));
+  else if (kind === "listen-high") setField("listen-high", clamp(at.d - number("front-high"), number("listen-low") + gap, deep));
+  else if (kind === "keep-out" || kind === "keep-out-size") {
+    const inputs = [...drag.row.querySelectorAll("input")];
+    const put = (index, value) => { if (inputs[index].value !== round(value)) { inputs[index].value = round(value); } };
+    if (kind === "keep-out") {
+      const w = drag.box[1] - drag.box[0], h = drag.box[3] - drag.box[2];
+      const x0 = clamp(drag.box[0] + at.x - drag.from.x, 0, view.room.Lx - w), y0 = clamp(drag.box[2] + at.y - drag.from.y, 0, view.room.Ly - h);
+      put(0, x0); put(1, x0 + w); put(2, y0); put(3, y0 + h);
+    } else {
+      put(1, clamp(at.x, drag.box[0] + gap, view.room.Lx)); put(3, clamp(at.y, drag.box[2] + gap, view.room.Ly));
+    }
+    inputs[0].dispatchEvent(new Event("input", {bubbles: true}));
+  }
+}
+function down(event) {
+  const handle = event.target.closest?.("[data-drag]");
+  if (!handle || event.button !== 0) return;
+  if (handle.dataset.drag === "remove") {
+    const row = byId("keep-out").querySelectorAll(".box-row")[Number(handle.dataset.row)];
+    row?.querySelector("button")?.click();
+    return;
+  }
+  const at = where(event);
+  if (!at) return;
+  drag = {kind: handle.dataset.drag, pointer: event.pointerId, from: at};
+  if (handle.dataset.row !== undefined) {
+    drag.row = byId("keep-out").querySelectorAll(".box-row")[Number(handle.dataset.row)];
+    drag.box = [...drag.row.querySelectorAll("input")].map((input) => Number(input.value));
+  }
+  byId("ss-plan").setPointerCapture(event.pointerId);
+  event.preventDefault();
+}
+function move(event) {
+  if (!drag || event.pointerId !== drag.pointer) return;
+  const at = where(event);
+  if (at) moveTo(at);
+}
+function up(event) {
+  if (!drag || event.pointerId !== drag.pointer) return;
+  drag = null;
+  byId("ss-plan").dispatchEvent(new Event("change", {bubbles: true}));
 }
 let queued = 0;
 function later() { cancelAnimationFrame(queued); queued = requestAnimationFrame(draw); }
 window.drawSearchPlan = later;
+// 3D 畫這份方案；搜擺位結果選了一組，就畫那一組的喇叭、座位與家具（同平面圖上的實心那一組）。
+window.room3dScheme = () => {
+  const doc = window.searchSchemeDocument?.();
+  const placed = doc && window.searchChosenPlacement?.();
+  if (!placed) return doc ?? null;
+  const speakers = Object.fromEntries(Object.entries(doc.speakers || {}).map(([key, value]) => [key, {...value, ...(placed.speakers?.[key] || {})}]));
+  const points = (doc.receiver_set?.points || []).map((point) => ({...point, position_m: placed.receivers?.[point.receiver_id] ?? point.position_m}));
+  return {...doc, speakers, receiver_set: {...doc.receiver_set, points}, furniture: placed.furniture ?? doc.furniture};
+};
+function show(view) {
+  for (const [id, name] of [["view-plan", "plan"], ["view-3d", "3d"]]) byId(id)?.setAttribute("aria-pressed", String(view === name));
+  byId("ss-plan").toggleAttribute("hidden", view !== "plan");  // svg 沒有 .hidden 這個屬性
+  byId("room-3d").hidden = view !== "3d";
+  byId("add-keep-out").hidden = view !== "plan";
+  if (view === "3d") window.drawRoom3d?.(); else later();
+}
 window.addEventListener("DOMContentLoaded", () => {
+  byId("view-plan")?.addEventListener("click", () => show("plan"));
+  byId("view-3d")?.addEventListener("click", () => show("3d"));
   for (const id of ["form-block", "scheme-block"]) {
     byId(id)?.addEventListener("input", later);
     byId(id)?.addEventListener("change", later);
   }
   byId("form-block")?.addEventListener("click", later);
   window.addEventListener("resize", later);
+  const svg = byId("ss-plan");
+  svg?.addEventListener("pointerdown", down);
+  svg?.addEventListener("pointermove", move);
+  for (const kind of ["pointerup", "pointercancel"]) svg?.addEventListener(kind, up);
 });
 })();

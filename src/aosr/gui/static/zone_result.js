@@ -81,7 +81,7 @@ function zoneImprovementNote(reference) {
   return note;
 }
 // 「這一間挑材料」只給存著的方案；讀不到清單就不給，不猜（#1134）。連到輸入頁、帶著方案名：
-// 那一頁打開這一份再開「這間房貼什麼」（app.js 的 openZonesFromLink，#1198）；第三階段搜尋從那一頁的「拿去挑材料」進。
+// 那一頁打開這一份再開「這間房貼什麼」（app.js 的 openZonesFromLink，#1198）；第三階段搜尋從那一頁的「開始挑材料」進。
 async function showMaterialsLink() {
   try {
     const listing = await (await fetch("/api/schemes")).json();
@@ -109,6 +109,7 @@ function drawZoneResult(runId, data) {
   $("zone-improvement-note").textContent = improvement ? improvement.note : "";
   clearTimeout(zonePollTimer);
   if (data.running && data.baseline_run_id) zonePollTimer = setTimeout(() => pollZoneBaseline(runId, data.baseline_run_id), 5000);
+  window.drawFirstLayerZones?.(data);  // 第一層（result_summary.js）：施工清單、原牆那一框
 }
 async function loadZoneResult(runId) {
   let response, data;
@@ -125,7 +126,7 @@ async function loadZoneResult(runId) {
     $("zone-state").textContent = data.server_notice || data.error || `分區附表沒有讀到（網頁伺服器回應 ${response.status}）`;
     return;
   }
-  if (!data.zoned) { $("zone-result").hidden = true; return; }
+  if (!data.zoned) { $("zone-result").hidden = true; window.drawFirstLayerZones?.(data); return; }
   drawZoneResult(runId, data);
 }
 async function pollZoneBaseline(runId, baselineRunId) {

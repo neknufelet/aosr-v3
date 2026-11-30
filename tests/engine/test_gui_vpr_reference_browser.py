@@ -9,6 +9,7 @@ from typing import cast
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.gui import reference_only
+from tests.engine._material_list_steps import material_row
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN, open_groups
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
 from tests.engine._zone_panel_steps import apply_and_return, choose_fixed, choose_mode, edit_candidates, expect_mode, open_panel
@@ -34,7 +35,7 @@ _BAND = """() => {
 
 
 def _open_material(page: Page, material_id: str) -> None:
-    page.locator(f'#panel-fixed [data-id="{material_id}"] button.open').click()
+    material_row(page, material_id).locator(".open").click()
     expect(page.locator("#curve-chart canvas")).to_have_count(1, timeout=COMPUTED_MS)
 
 
@@ -236,7 +237,8 @@ def test_such_a_construction_is_greyed_out_of_the_panel_list_and_the_add_box_wit
             return boxes.every(box => box.width > 0) ? boxes : null; }""", arg=f"zone-panel-pick-{HIT}").json_value()
         assert isinstance(measured, list), measured
         name, why = cast(list[dict[str, float]], measured)
-        assert name["width"] > 150 and abs(name["left"] - why["left"]) < 1, (name, why)
+        # #1342 起小框住在右欄、比較窄：短名字一行就放得下，「沒被壓窄」改量成寬過 150 像素或整個名字一行。
+        assert (name["width"] > 150 or name["height"] < 24) and abs(name["left"] - why["left"]) < 1, (name, why)
         plain = page.locator(f"#zone-panel-pick-{PLAIN_ID}")
         expect(plain).to_be_enabled()
         expect(plain.locator(".zv-covered-why")).to_have_count(0)
@@ -257,7 +259,7 @@ def test_such_a_construction_is_greyed_out_of_the_panel_list_and_the_add_box_wit
 
 def test_a_stored_list_with_such_a_construction_shows_red_and_the_tick_can_only_be_taken_off(tmp_path: Path, browser: Browser) -> None:
     """存檔的清單裡本來就有命中的那一筆：清單卡那一列照樣寫名字、灰字、寫「清單裡本來有它，程式不會挑」；卡上紅框與頁底紅字
-    寫開跑會拒收的那一句（伺服器原文）、「拿去挑材料」旁邊寫清單有紅框要先處理、直接叫送出也不存不跳頁；面板那一列勾著、可取消，「從下面勾的 N 種」不算它；
+    寫開跑會拒收的那一句（伺服器原文）、「開始挑材料」旁邊寫清單有紅框要先處理、直接叫送出也不存不跳頁；面板那一列勾著、可取消，「從下面勾的 N 種」不算它；
     取消後那一格馬上勾不回來，套用後清單沒有它、紅字消失。"""
     _prepare(tmp_path, {"x0/a": LISTED}, left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -554,7 +556,7 @@ _CARD_SENTENCES = "#zone-page .zv-search-group .zv-problem[id$='-reference']"
 
 
 def _no_old_sentence_anywhere(page: Page) -> None:
-    """卡、頁底、「拿去挑材料」旁邊三處都沒有舊句。"""
+    """卡、頁底、「開始挑材料」旁邊三處都沒有舊句。"""
     expect(page.locator(_CARD_SENTENCES)).to_have_count(0)
     expect(page.locator("#zone-page-blocked")).to_have_count(0)
     expect(page.locator("#zone-page-search-why")).to_have_count(0)

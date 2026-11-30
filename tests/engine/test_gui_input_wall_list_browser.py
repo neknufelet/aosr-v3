@@ -355,7 +355,7 @@ def test_a_whole_wall_verdict_sits_above_the_list_under_the_summary_with_its_old
         expect(line).to_have_class(re.compile(r"\blimit-red\b"))
         expect(line).to_be_visible()
         assert cast(list[str], page.evaluate("zoneLimits.refusals")) == [f"前牆：{GAP_TEXT}", f"左牆：{GAP_TEXT}"]
-        head = "有 2 條超過限制（標紅的區），改好之前不能拿去挑材料："
+        head = "有 2 條超過限制（標紅的區），改好之前不能開始挑材料："
         expect(summary).to_have_text(f"{head}左牆：{GAP_TEXT}；前牆整面的 1 條寫在下面")
         order = cast(list[str], notes.evaluate("area => [...area.querySelectorAll('[id]')].map(node => node.id)"))
         assert order[:2] == ["zone-limits-summary", "limit-wall-x0-0"], order

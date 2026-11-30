@@ -1,0 +1,98 @@
+"""01 頁底搜房型（#1342 設計稿 v50 起）真網頁：按鈕跟著有沒有範圍換字、開跑送的設定、搜房型結果點一間 3D 與頻響一起換、
+「用第 N 間，下一步」把那一間填回表單存好再去 02（不再帶範圍）。
+
+細算完的那一場用考卷的假計算建（test_stage_one_shortlist 的 _finished），答案照考卷自己讀的細算結果檔。"""
+from __future__ import annotations
+
+import json
+import shutil
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from playwright.sync_api import Browser, Route, expect
+
+from aosr.search.store import refine_result_name
+from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
+from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
+from tests.engine.test_stage_one_shortlist import _finished
+
+JOB = "9" * 32
+
+
+def _finished_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> Path:
+    """一場細算完的搜房型，掛在 ROOM 這一份方案底下（網頁的工作檔照 search_jobs.py 的格式）。"""
+    store = _finished(tmp_path / "work", monkeypatch, budget=8, top_n=5)
+    target = data_dir / "searches" / store.path.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(store.path), str(target))
+    job = data_dir / "search-jobs" / JOB
+    (job / "steps").mkdir(parents=True)
+    (job / "job.json").write_text(json.dumps({"schema_version": "aosr.gui.search_job.v1", "job_id": JOB, "scheme_id": ROOM,
+                                              "created_at": time.time(), "stage_one": True, "steps": []}), encoding="utf-8")
+    (job / "search.id").write_text(store.path.name + "\n", encoding="utf-8")
+    return target
+
+
+def _top(folder: Path) -> list[int]:
+    raw = json.loads((folder / "stage_one_refine.json").read_bytes())
+    ranks = {seat["trial_number"]: seat["refine_rank"] for seat in raw["results"]}
+    return sorted((seat["trial_number"] for seat in raw["selection"]["candidates"] if "top_n" in seat["roles"]),
+                  key=lambda number: ranks[number])
+
+
+def test_button_follows_the_range_and_sends_the_whole_room_search(tmp_path: Path, browser: Browser) -> None:
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        go, budget = page.locator("#room-search"), page.locator("#room-search-budget")
+        expect(go).to_have_text("確認，算這間房")
+        expect(budget).to_be_hidden()
+        page.locator("#room-max-Lx").fill("8.5")
+        expect(go).to_have_text("確認，開始搜房型")
+        expect(budget).to_have_value("150")  # 進階參數清單的預設
+        expect(page.locator("#room-search-eta")).to_have_text("約 7 小時")  # 150 × 2.9 分鐘
+        budget.fill("40")
+        expect(page.locator("#room-search-eta")).to_have_text("約 2 小時")
+        sent: list[object] = []
+
+        def fake(route: Route) -> None:
+            sent.append(json.loads(route.request.post_data or "null"))
+            route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "考卷攔下：不真的開跑"}))
+
+        page.route("**/room-search", fake)
+        go.click()
+        expect(page.locator("#messages")).to_contain_text("考卷攔下")
+        assert sent == [{"room_range": {"Lx": {"low": 7, "high": 8.5}}, "budget": 40}]
+        assert watched.page_errors == []
+        assert all("409" in text for text in watched.console_errors), watched.console_errors  # 只有考卷攔下的那一次
+
+
+def test_results_strip_switches_3d_and_curve_and_adopts_the_room(tmp_path: Path, browser: Browser,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    data = tmp_path / "data"
+    _write(data, _room(ROOM))
+    folder = _finished_job(tmp_path, monkeypatch, data)
+    top = _top(folder)
+    rooms = [json.loads((folder / refine_result_name(number)).read_bytes())["scheme"]["scene"]["room_m"] for number in top]
+    with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        rows = page.locator("#room-search-list button")
+        expect(rows).to_have_count(len(top))
+        expect(rows.nth(0)).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#room-search-chart svg polyline")).to_have_count(2)  # 左右聲道各一條
+        rows.nth(1).click()
+        expect(rows.nth(1)).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#to-step-02")).to_have_text("用第 2 間，下一步")
+        assert page.evaluate("window.room3dScheme().scene.room_m") == rooms[1]
+        rows.nth(0).click()
+        chosen = page.evaluate("window.room3dScheme().scene.room_m")
+        with page.expect_request(lambda request: "/search-start?" in request.url) as went:
+            page.locator("#to-step-02").click()
+        assert "Lx" not in parse_qs(urlsplit(went.value.url).query)  # 房間定了：不再帶範圍去 02
+        stored = json.loads((data / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        assert stored["scene"]["room_m"] == pytest.approx(chosen)
+        _assert_quiet(watched)
