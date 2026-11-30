@@ -184,10 +184,12 @@ def output_from_report(
 
     if not isinstance(report, ThreeLaneReport):
         raise ValueError(f"report 不是 ThreeLaneReport：{type(report).__name__}")
-    if (inputs.plan is not None) != (report.capability.room == "plan"):
-        # 平面只在報表輸入上：拿帶平面的輸入去配長方體那一路算出來的報表（或反過來），就是把外框當房間算了。
+    # 平面只在報表輸入上：拿帶平面的輸入去配長方體那一路算出來的報表（或反過來），就是把外框當房間算了。
+    # 只填了幾格的報表替身（考卷）沒有能力那一格，當長方體。
+    computed_room = getattr(getattr(report, "capability", None), "room", "shoebox")
+    if (inputs.plan is not None) != (computed_room == "plan"):
         raise ValueError(f"inputs {'有' if inputs.plan is not None else '沒有'}平面，report 卻是 "
-                         f"{report.capability.room} 那一路算的：這一份輸入不是產出這份報表的那一份")
+                         f"{computed_room} 那一路算的：這一份輸入不是產出這份報表的那一份")
     if report.reflection_order_k != inputs.reflection_order_k:
         # 報表物件自己不記輸入，能對的只有兩邊都有的這一格；對不上就是拿錯輸入來組輸出。
         raise ValueError(

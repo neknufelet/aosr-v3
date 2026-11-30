@@ -7,8 +7,6 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
-import numpy as np
-
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
@@ -16,9 +14,7 @@ from aosr.geometry.furniture import FurnitureKind, contact_margin_m
 from aosr.geometry.shoebox import Point
 from aosr.physics import report_io
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
-from aosr.geometry.shell_faces import points_inside_shell
 from aosr.physics.report_source import default_source_model
-from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 from aosr.reporting.furniture_layout import direct_blockers, furniture_boxes
 from aosr.reporting.scheme import ListenerPlacement, Scheme, expected_pairs, pair_input_document, plan_limits
 
@@ -183,17 +179,23 @@ def checked_scheme_inputs(document: object, *, capabilities: CapabilityTable, di
 def _check_clear_of_shell(scheme: Scheme) -> None:
     """非長方形房間的反射那一路（房間殼鏡像法）要喇叭與座位離每一面（含地板天花）都超過幾何容差。
 
-    :func:`check_inside_plan` 跟長方形一樣收閉區間（貼牆算在裡面），房間殼那一路卻要點在面的朝內一側；
-    這裡用跟求解同一份面、同一個容差判，門口收了的點求解一定收。
+    :func:`check_inside_plan` 跟長方形一樣收閉區間（貼牆算在裡面），房間殼那一路卻要點離每一面超過
+    ``SHELL_GEOMETRY_TOL_M``。這裡用平面量、要離兩倍容差：平面換成房間殼的座標只差捨入（公尺級座標約 1e-15 m），
+    門口收了的點求解一定收。不在這裡建房間殼：有限元素身分的閉包會掃進這一支，房間殼那一路一進來，
+    只改反射或晚期也會換有限元素身分（#1066）。
     """
     plan = scheme.scene.plan
     assert plan is not None
-    faces = plan_faces(PlanRoom.of(plan, scheme.scene.room_m))
-    points: dict[str, tuple[float, ...]] = {f"speakers.{name}": point.as_tuple() for name, point in scheme.speakers.items()}
-    points.update({f"receiver_set.{point.receiver_id}": tuple(point.position_m) for point in scheme.receiver_set.points})
-    inside = points_inside_shell(np.asarray(list(points.values()), dtype=np.float64), faces, SHELL_GEOMETRY_TOL_M)
+    room = scheme.scene.room_m
+    walls, frame, limits = plan.plan_walls(room), plan.frame(room), plan_limits()
+    margin = 2.0 * SHELL_GEOMETRY_TOL_M
+    points = {f"speakers.{name}": point.as_tuple() for name, point in scheme.speakers.items()}
+    points.update({f"receiver_set.{point.receiver_id}": (point.position_m[0], point.position_m[1], point.position_m[2])
+                   for point in scheme.receiver_set.points})
     problems = tuple(SchemeProblem(path, "貼在牆、地板或天花上：非長方形房間的反射要點在房間裡面、不貼面")
-                     for path, ok in zip(points, inside, strict=True) if not ok)
+                     for path, (x, y, z) in points.items()
+                     if walls.inside_distance(frame.to_plan((x, y)), limits) <= margin
+                     or not margin < z < room.Lz - margin)
     if problems:
         raise SchemeValidationError(problems)
 
