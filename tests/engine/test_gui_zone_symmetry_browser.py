@@ -590,3 +590,28 @@ def test_both_missed_pair_summaries_point_to_the_face_cut_button(tmp_path: Path,
             "對稱軸另一邊沒有一樣大小的區，各自調；要配對，按那一面的「切區」，在對稱的位置切出一區",
         }
         assert "回「房間方案輸入」" not in page.locator("#zone-page").inner_text()
+
+
+def test_the_face_view_shows_the_pair_details_and_zones_can_be_picked_by_keyboard(tmp_path: Path, browser: Browser) -> None:
+    """審查（#1425 第 14、15 條）：點一面打開的正視圖上按「配對細節」，細節那一張真的出來；
+    圖上每一區用 Tab 走得到，Enter／空白鍵一區一區加選，跟滑鼠點一樣。"""
+    _prepare(tmp_path, UNEVEN, _design({"x0": ["b", "a"], "y0": ["s"], "yL": ["s"]}))
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_page(page)
+        page.locator("#zone-face-row-x0").click()
+        expect(page.locator("#zone-face-map")).to_be_visible()
+        page.locator("#zone-symmetry-details").click()
+        expect(page.locator("#zone-symmetry-detail")).to_be_visible()
+        expect(page.locator("#zone-symmetry-detail")).to_contain_text("切到離左牆 2.50～3.60 公尺")
+        page.locator("#zone-symmetry-detail-close").click()
+        zones = page.locator("#zone-face-map [data-zone]")
+        zones.nth(0).focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("#zone-face-map [data-selected=true]")).to_have_count(1)
+        expect(page.locator("#zone-panel")).to_be_visible()
+        zones.nth(1).focus()
+        page.keyboard.press(" ")
+        expect(page.locator("#zone-face-map [data-selected=true]")).to_have_count(2)
+        expect(zones.nth(1)).to_have_attribute("aria-pressed", "true")
+        assert watched.page_errors == [] and watched.console_errors == []

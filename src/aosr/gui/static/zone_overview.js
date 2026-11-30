@@ -329,6 +329,14 @@ function zoneGroup(item, extra, rect) {
   group.setAttribute("data-apart", String(!!item.apart));
   group.append(svg("rect", {class: "zv-fill", ...rect}), svg("title", {}, hoverWords(item)));
   group.addEventListener("click", () => toggleSelected(item.id));
+  // 鍵盤也能一區一區點選（Tab 走到那一區，Enter 或空白鍵＝點一下）。
+  Object.entries({tabindex: "0", role: "button", "aria-pressed": String(chosen), "aria-label": hoverWords(item)})
+    .forEach(([key, value]) => group.setAttribute(key, value));
+  group.addEventListener("keydown", event => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    toggleSelected(item.id);
+  });
   return group;
 }
 // 另外指定的區（做法跟「其他牆面」不同）：一圈虛線內框。顏色一樣、名字寫不下的也看得出來；圖例有講。
@@ -809,11 +817,13 @@ async function applyMethod(items, method, written = () => {}) {
         delete scheme.scene.impedance_pa_s_per_m_by_wall;
       }
       results = data.changes;
-      // 散射係數（#1400）：回覆帶 scattering 就寫進那一區，沒帶就是這一區不帶散射，拿掉原本那一格。
+      // 散射係數（#1400）：回覆帶 scattering 就寫進那一區，沒帶就是這一區不帶散射，拿掉原本那一格；
+      // 背後沒重選（keep_backing，只改候選清單）材料原樣留著，散射也照留。
       changes.forEach((change, index) => {
         const zone = scheme.scene.surface_zones_by_wall[change.wall].find(entry => zoneKey(entry) === change.zone);
         zone.material = results[index].material;
-        if (results[index].scattering) zone.scattering = results[index].scattering; else delete zone.scattering;
+        if (results[index].scattering) zone.scattering = results[index].scattering;
+        else if (!change.keep_backing) delete zone.scattering;
       });
     } catch (error) {
       if (generation === zoneDesignGeneration) zoneNote(`沒有改：${errorText(error)}`, "notice");
@@ -2864,6 +2874,7 @@ function faceParts(head, back, faces, roles, room) {
   mapWrap.append(caption, map);
   const side = el("div", "zv-side");
   side.append(symmetryBox());
+  if (symmetryDetail && pairing?.missed?.length) side.append(symmetryDetailCard());  // 正視圖上按「配對細節」也看得到內容
   if (selected.length) side.append(panelCard());
   else {
     side.append(el("p", "zv-face-hint", "點圖上一塊，設定貼什麼"));

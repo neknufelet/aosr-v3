@@ -229,6 +229,10 @@ def test_previous_search_without_cloud_tilt_does_not_turn_it_on(browser: Browser
         _preview(page)
         expect(page.locator("#preview-list")).to_contain_text("天雲前後傾角")
         assert cast(Record, _shown(page)["layout"])["cloud_tilt_deg"] == {"low": -5.0, "high": 8.0}
+        # 傾角那兩格住在右欄天雲那一塊（不在表單裡）：檢查過後再改，一樣要重新檢查才開得了跑（#1425 審查第 5 條）。
+        assert page.evaluate("previewedBody") is not None
+        page.fill("#cloud-tilt-high", "9")
+        assert page.evaluate("previewedBody") is None
         _clean(page, watched.page_errors + watched.console_errors)
 
 

@@ -228,6 +228,8 @@ async function use(event) {
   event.preventDefault();
   const row = data?.rows?.[chosen], name = window.searchSchemeName?.();
   if (!row || !name || byId("use-first").getAttribute("aria-disabled") === "true") return;
+  // 頁上換了方案、這一份的搜尋清單還沒回來：畫著的是上一份的結果，不准寫進這一份。
+  if (job?.scheme_id !== name) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
   note("寫回方案中…");
   try {
     const detail = details.get(`${job.job_id}:${row.trial ?? "baseline"}`)
@@ -236,7 +238,14 @@ async function use(event) {
     const placed = detail.placed;
     scheme.speakers = Object.fromEntries(Object.entries(scheme.speakers).map(([key, point]) => [key, placed.speakers[key] ?? point]));
     for (const point of scheme.receiver_set.points) point.position_m = placed.receivers[point.receiver_id] ?? point.position_m;
-    scheme.furniture = placed.furniture.length ? placed.furniture : scheme.furniture;
+    // 沙發、茶几跟著主位走（座位點寫回就跟著動）；家具清單照現在這一份，只帶回那一組搜出來的天雲傾角
+    // （那一組的整份清單是開跑那時的，照抄會把之後刪掉的家具救回來、改過的尺寸改回去）。
+    const searched = new Map(placed.furniture.map((item) => [item.furniture_id, item]));
+    for (const item of scheme.furniture || []) {
+      const found = searched.get(item.furniture_id);
+      if (item.kind !== "ceiling_cloud" || !found?.placement || !item.placement) continue;
+      if (found.placement.tilt_deg) item.placement.tilt_deg = found.placement.tilt_deg; else delete item.placement.tilt_deg;
+    }
     await getJson(`/api/schemes/${encodeURIComponent(name)}`,
       {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
     location.href = `/?step=03&scheme=${encodeURIComponent(name)}`;

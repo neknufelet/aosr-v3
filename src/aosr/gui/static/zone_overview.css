@@ -664,3 +664,4 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 /* 小框在右欄裡跟著右欄捲：「套用」那一列黏在右欄下緣，候選清單再長也不用捲到底才按得到。 */
 #zone-page .zv-side .zv-edit{overflow:visible}
 #zone-page .zv-side .zv-editfoot{position:sticky;bottom:0;z-index:3;background:var(--panel)}
+#zone-page .zv-side:has(.zv-editfoot){scroll-padding-bottom:72px}

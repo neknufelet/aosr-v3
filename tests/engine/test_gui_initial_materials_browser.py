@@ -81,3 +81,35 @@ def test_rows_follow_the_scheme_and_a_new_wall_material_saves(tmp_path: Path, br
         assert mounted["material"]["layers"] == _material(WOOL)["layers"]  # 貼上去的那幾層不動
         assert walls["floor"][0]["material"] == {"kind": "constant_impedance", "impedance_pa_s_m": original["impedance_pa_s_m"]}
         _assert_quiet(watched)
+
+
+def test_a_zone_assigned_its_own_material_stays_and_a_replaced_zone_drops_the_old_scattering(tmp_path: Path, browser: Browser) -> None:
+    """審查（#1425 第 9、10 條）：後牆切兩區，右半在分區設計裡明寫指定材料（材料剛好跟原牆一樣），換「牆 4 面」時不准被換掉；
+    右牆整面一區原本帶散射係數，換成沒帶散射的材料後那一格要拿掉，不留上一種材料的。"""
+    document, original = _zoned_room()
+    scene = cast(Doc, document["scene"])
+    zones = cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])
+    zones["y0"] = [{"area": "rectangle", "id": "c", "u_m": [0.0, 3.5], "v_m": [0.0, 3.2], "material": original},
+                   {"area": "rectangle", "id": "d", "u_m": [3.5, 7.0], "v_m": [0.0, 3.2], "material": original}]
+    zones["xL"][0]["scattering"] = {"value": 0.4, "source": "考卷自編"}
+    _write(tmp_path, document)
+    (tmp_path / "designs").mkdir(exist_ok=True)
+    design = {"schema_version": "aosr.zone_design.v1", "scheme_id": ROOM,
+              "zones": {"y0": {"c": {"mode": "keep_original"}, "d": {"mode": "fixed"}}}}
+    (tmp_path / "designs" / f"{ROOM}.json").write_text(json.dumps(design), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        rows = page.locator("#initial-materials .initial-row")
+        rows.nth(0).click()
+        page.locator("#initial-materials .initial-pick button").filter(has_text="一般硬牆面").click()
+        expect(rows.nth(0)).to_contain_text("一般硬牆面")
+        _save(page)
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        walls = stored["scene"]["surface_zones_by_wall"]
+        hard = _filled(_material(HARD))
+        plain, assigned = walls["y0"]
+        assert plain["material"] == hard
+        assert assigned["material"] == original  # 明寫指定的那一區不動
+        assert walls["xL"][0]["material"] == hard and "scattering" not in walls["xL"][0]
+        _assert_quiet(watched)

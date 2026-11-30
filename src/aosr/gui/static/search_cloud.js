@@ -84,12 +84,27 @@ async function save(next) {
 
 const later = (task) => { queue = queue.then(task).catch((error) => say(error.message, true)); };
 
+// 每一件改動都從伺服器現在那一份改起（開頁時讀的那份可能已被別的分頁或 01 改過，拿舊的整份存回去會蓋掉）。
+async function current() {
+  const fresh = (await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "GET")).scheme;
+  documentNow = fresh;
+  return fresh;
+}
+
 function flip() {
   later(async () => {
     if (!documentNow) return;
-    const on = !cloudOf(documentNow);
+    const base = await current(), cloud = cloudOf(base);
+    if (cloud && cloud.furniture_id !== "cloud") {
+      // 不是這一頁開的那片（代號不是 cloud，例如手寫的 cloud_a）：伺服器的關閉只認 cloud，這裡直接從清單拿掉。
+      const next = structuredClone(base);
+      next.furniture = next.furniture.filter((item) => item.furniture_id !== cloud.furniture_id);
+      if (!next.furniture.length) next.furniture = null;
+      await save(next);
+      return;
+    }
     const edited = await call("/api/input-edit", "POST",
-      {scheme: documentNow, action: on ? "furniture" : "remove_furniture", value: on ? "ceiling_cloud" : "cloud"});
+      {scheme: base, action: cloud ? "remove_furniture" : "furniture", value: cloud ? "cloud" : "ceiling_cloud"});
     await save(edited.scheme);
   });
 }
@@ -102,7 +117,8 @@ function edit() {
   if (thick >= gap) { say("下緣離天花要比厚度大（天雲上面不能穿過天花）", true); return; }
   later(async () => {
     if (!cloudOf(documentNow)) return;
-    const next = structuredClone(documentNow), cloud = cloudOf(next), room = next.scene.room_m;
+    const next = structuredClone(await current()), cloud = cloudOf(next), room = next.scene.room_m;
+    if (!cloud) { render(); return; }
     Object.assign(cloud, {width_m: width, depth_m: depth, height_m: thick / 100});
     cloud.placement.bottom_center_m[2] = Number((room.Lz - gap / 100).toFixed(4));
     await save(next);

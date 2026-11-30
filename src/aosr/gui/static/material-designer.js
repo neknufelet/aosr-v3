@@ -545,6 +545,8 @@ async function saveConstruction() {
   const message = byId("save-message");
   byId("save").disabled = true;
   byId("workspace").inert = true;
+  // 頂列（複製去改、指定／最佳化、回材料庫）不在 workspace 裡：存檔中一起鎖，免得存到一半換成複本、存完寫回原件。
+  document.querySelector(".designer-head").inert = true;
   byId("name").disabled = true;
   try {
     const recovered = await recoverCreate();
@@ -609,6 +611,7 @@ async function saveConstruction() {
     message.textContent = error.message;
   } finally {
     byId("workspace").inert = false;
+    document.querySelector(".designer-head").inert = false;
     byId("name").disabled = readOnly;
     byId("save").disabled = false;
   }
@@ -644,14 +647,19 @@ for (const key of ["source", "links", "notes"]) {
   });
 }
 
+let keptScatterSource = "";  // 數字清掉時記住打過的出處，再填數字時接回來
 byId("scatter-value").addEventListener("input", event => {
   const text = event.target.value.trim();
-  if (text === "") delete draft.scattering;
-  else draft.scattering = {value: Number(text), source: draft.scattering?.source ?? ""};
+  if (draft.scattering) keptScatterSource = draft.scattering.source;
+  // 打到一半的數字（例如 1e）瀏覽器給空字串、badInput 為真：不當清空，記成擋存檔的壞數字。
+  if (event.target.validity.badInput) draft.scattering = {value: NaN, source: keptScatterSource};
+  else if (text === "") delete draft.scattering;
+  else draft.scattering = {value: Number(text), source: keptScatterSource};
   renderScattering();
   byId("save-message").textContent = "";
 });
 byId("scatter-source").addEventListener("input", event => {
+  keptScatterSource = event.target.value;
   if (draft.scattering) draft.scattering = {...draft.scattering, source: event.target.value};
   byId("save-message").textContent = "";
 });

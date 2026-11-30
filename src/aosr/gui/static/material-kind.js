@@ -10,6 +10,8 @@ function placementOf(entry) {
 function catalogKind(entry, placement = placementOf(entry)) {
   // 設計器做的構造：勾了「買來的或照抄的，不拆」就是指定材料，沒勾就交給程式調（最佳化材料）。
   if (entry.kind === "construction") return entry.product ? "fixed" : "optimizable";
+  // 交給程式調的（可調的棉、可調多層構造）一定是最佳化材料，不看代號猜出來的貼法（例如 floor_wool 會被猜成地板類）。
+  if (entry.kind === "optimizable" || entry.kind === "tunable_layers") return "optimizable";
   if (placement) return SPECIFIED_GROUPS.has(placement.group) ? "fixed" : "optimizable";
   return entry.kind === "fixed" && entry.material?.kind !== "assembly" ? "fixed" : "optimizable";
 }

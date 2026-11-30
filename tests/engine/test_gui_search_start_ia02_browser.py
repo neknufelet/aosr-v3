@@ -8,8 +8,9 @@ import json
 from pathlib import Path
 from typing import cast
 
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Route, expect
 
+from aosr.gui.input_setup import default_furniture
 from aosr.gui.params_view import advanced_default
 from tests.engine._search_speaker_setup_cases import flow_project
 from tests.engine.test_gui_browser import _open, browser as browser
@@ -144,3 +145,73 @@ def test_the_cloud_switch_and_sizes_save_into_the_scheme(browser: Browser, tmp_p
         expect(page.locator("#cloud-fields")).to_be_hidden()
         assert cloud() is None
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_turning_off_a_cloud_with_another_name_removes_it_and_keeps_what_another_tab_saved(browser: Browser, tmp_path: Path) -> None:
+    """審查（#1425 第 3、6 條）：天雲代號不是 cloud（例如手寫的 cloud_a）照樣關得掉；開關從伺服器現在那一份改起，
+    開頁之後別處存的改動（這裡是喇叭位置）不會被開頁時讀的那一份蓋回去。"""
+    data_dir = _data(tmp_path)
+    path = data_dir / "schemes" / f"{NAME}.json"
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.click("#cloud-on")
+        page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
+        document = json.loads(path.read_text(encoding="utf-8"))
+        cloud, = [item for item in document["furniture"] if item["kind"] == "ceiling_cloud"]
+        cloud["furniture_id"] = "cloud_a"
+        speaker = next(iter(document["speakers"]))
+        document["speakers"][speaker]["x"] = round(document["speakers"][speaker]["x"] + 0.05, 6)
+        path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+        page.evaluate("() => document.getElementById('cloud-message').textContent = ''")
+        page.click("#cloud-on")
+        page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        assert not [item for item in stored.get("furniture") or [] if item["kind"] == "ceiling_cloud"]
+        assert stored["speakers"][speaker]["x"] == document["speakers"][speaker]["x"]
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
+        assert watched.page_errors == []
+
+
+def test_using_a_placement_takes_its_cloud_tilt_but_not_its_old_furniture_list(browser: Browser, tmp_path: Path) -> None:
+    """審查（#1425 第 1、4 條）：「用第 1 組，下一步」寫回喇叭、座位與那一組搜出來的天雲傾角；家具清單照現在這一份——
+    那一組開跑時還有、之後刪掉的沙發不會被救回來。搜尋清單是別份方案的就不寫。搜尋端點換成假的回覆（只考寫回）。"""
+    data_dir = _data(tmp_path)
+    path = data_dir / "schemes" / f"{NAME}.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    cloud = default_furniture("ceiling_cloud", document)
+    document["furniture"] = [cloud]
+    path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+    moved = {key: {**point, "x": round(point["x"] + 0.1, 6)} for key, point in document["speakers"].items()}
+    tilted = {**cloud, "placement": {**cast(Record, cloud["placement"]), "tilt_deg": 5.0}}
+    placed = {"speakers": moved, "receivers": {point["receiver_id"]: point["position_m"] for point in document["receiver_set"]["points"]},
+              "primary_m": document["receiver_set"]["points"][0]["position_m"],
+              "furniture": [tilted, default_furniture("sofa", document)]}
+    replies: dict[str, Record] = {
+        "/api/search-jobs": {"jobs": [{"job_id": "j1", "scheme_id": NAME, "stage_one": False, "created_at": 1,
+                                                "state": "done", "search_id": "s1", "actions": {}}]},
+        "/api/search-jobs/j1/placements": {"trials": [[0, 0.5]], "rows": [
+            {"trial": 0, "total": 0.25, "params": {"front_distance": 1.0, "spacing": 2.0, "listening_distance": 3.0},
+             "ripple_db": 1.0, "seats_db": 1.0, "reflection_db": -12.0}]},
+        "/api/search-jobs/j1/placements/0": {"curves": [], "reflections": {"error": "考卷沒給"}, "placed": placed},
+    }
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        def answer(route: Route) -> None:
+            key = route.request.url.removeprefix(url).split("?")[0]
+            if route.request.method == "GET" and key in replies:
+                route.fulfill(json=replies[key])
+            else:
+                route.continue_()
+
+        page.route(f"{url}/api/search-jobs**", answer)
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        go = page.locator("#use-first")
+        expect(go).to_have_text("用第 1 組，下一步")
+        expect(go).to_have_attribute("aria-disabled", "false")
+        with page.expect_navigation():
+            go.click()
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        assert stored["speakers"] == moved
+        clouds = [item for item in stored["furniture"] if item["kind"] == "ceiling_cloud"]
+        assert len(stored["furniture"]) == 1 and clouds[0]["placement"]["tilt_deg"] == 5.0
+        assert watched.page_errors == []

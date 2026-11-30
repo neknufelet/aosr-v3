@@ -163,7 +163,7 @@ def test_the_page_and_its_static_files_are_served(tmp_path: Path) -> None:
     with _client(tmp_path) as client:
         page = client.get("/materials")
         assets = [client.get(f"/static/{name}") for name in ("material-cutaway.js", "material-ui.js", "material-kind.js", "material-list.js", "material-elements.js", "materials.js", "materials.css", *(path.removeprefix(STATIC) for path in CHART_LIBRARY))]
-        home = client.get("/static/app_shell.js")  # #1342 起頂列由全站共用那一支畫，「材料庫」在那裡
+        home, = (client.get(f"/static/{name}") for name in ("app_shell.js",))  # #1342 起頂列由全站共用那一支畫，「材料庫」在那裡
     assert page.status_code == 200
     # 段 2-2b 起多載入畫吸音曲線的圖表庫（跟結果頁同一份內附檔）
     # #1351 起換新外框：第一支是全站共用的頂列與功能列

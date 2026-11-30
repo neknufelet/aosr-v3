@@ -180,8 +180,10 @@ async function follow() {
     const mine = (listing.jobs || []).filter((item) => item.scheme_id === name && item.stage_one)
       .sort((a, b) => b.created_at - a.created_at)[0] || null;
     if (savedName() !== name) return;
+    const found = mine?.search_id ? await getJson(`/api/search-jobs/${mine.job_id}/rooms`) : null;
+    if (savedName() !== name) return;  // 等房型清單時換了方案：這一份是上一份的，不畫、不留
     job = mine;
-    rooms = job?.search_id ? await getJson(`/api/search-jobs/${job.job_id}/rooms`) : null;
+    rooms = found;
   } catch (error) {
     byId("room-search-note").textContent = `搜房型的進度讀不到：${error.message}`;
   }
@@ -250,7 +252,7 @@ function fill(row) {
 document.addEventListener("click", (event) => {
   const link = event.target.closest?.("#to-step-02");
   const row = rooms?.rooms?.[chosen];
-  if (!link || !row?.placed || document.body.dataset.step !== "01") return;
+  if (!link || !row?.placed || document.body.dataset.step !== "01" || job?.scheme_id !== savedName()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
   action(async () => {

@@ -212,7 +212,7 @@ def test_page_and_static_files_are_served(tmp_path: Path) -> None:
     seen: list[httpx.Response] = []
 
     async def scenario(client: httpx.AsyncClient) -> None:
-        for path in ("/gradient", *(f"/static/gradient.{kind}" for kind in ("js", "css")), "/static/zone_modes.js"):
+        for path in ("/gradient", *(f"/static/gradient.{kind}" for kind in ("js", "css")), *(f"/static/{name}" for name in ("zone_modes.js",))):
             seen.append(await client.get(path))
 
     _serve(data_dir, FakeLauncher(), scenario)

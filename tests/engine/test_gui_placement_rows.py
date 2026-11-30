@@ -1,4 +1,4 @@
-"""#1342 02「搜擺位結果」的資料（gui/placement_rows.py）：收斂、細算前幾組、選中那一組的座位頻響與早期反射，
+"""#1342 02「搜擺位結果」的資料（src/aosr/gui/placement_rows.py）：收斂、細算前幾組、選中那一組的座位頻響與早期反射，
 每一個數字都要回到細算結果檔自己存的那一份（控制組結果，考卷用 _gui_best_cases 的搜尋樣本）。"""
 from __future__ import annotations
 
