@@ -121,4 +121,4 @@ PYTHON_MINOR = (3, 12)
 # #1171 物理變更（身分換、既有構造數字不變）：多孔層加骨架壓縮模數與損耗兩格（黏住前面鋼板的 VPR 背襯，骨架彈簧串在板後）；正式 physics_identity_parts 重算，閉包與資料清單不變；改前 24 筆既有材料改後表面阻抗逐位相同。
 # #1354 物理變更（身分換、沒撞到的分區網格逐位不變）：網格前把相鄰牆差不到 1 微米的分界合成一個值；正式 physics_identity_parts 重算，閉包與資料清單不變。
 # #1400 物理變更（身分換、沒帶分區散射的場景數字不變）：分區可帶自己的散射係數（區→牆→0.1），細軸、密軸、反射篩檢與第三階段六類常數都照它算；正式 physics_identity_parts 重算，閉包加入 materials.scattering，資料清單不變。
-CODE_DIGEST = "321ee6e18b80bbb1183b9f725ce4b8a36be3ddad35a4876bed8ee42fbadf13ab"
+CODE_DIGEST = "c4d7368d7c91356f15ca9da65d9eac24009a1e5187bd8964062aaf5839f0e9b3"
