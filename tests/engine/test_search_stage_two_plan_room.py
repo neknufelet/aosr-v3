@@ -119,7 +119,7 @@ def test_standards_checklist_measures_the_plan_walls(tmp_path: Path) -> None:
 
 
 def test_stage_two_takes_slanted_wall_materials(tmp_path: Path) -> None:
-    """斜牆自己給材質的房間也走第二階段（第四刀 c2：有限元素分片的鑰匙帶斜牆阻抗）；搜房型時照舊擋。"""
+    """斜牆自己給材質的房間建得了第二階段搜尋目錄（第四刀 c2）；分片真的照斜牆阻抗解，見 test_plan_corner_materials。"""
     plan = CUT_PLAN | {"corner_materials": {
         "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}
     store, _ = make_store(tmp_path / "work", scene_changes={"plan": plan})
