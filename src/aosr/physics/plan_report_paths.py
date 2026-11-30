@@ -23,6 +23,7 @@ from typing import Literal
 import numpy as np
 
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
+from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shell_faces import ShellFaces
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import SurfaceMaterial
@@ -96,10 +97,24 @@ def _rows(room: PlanRoom, paths: ShellPathTable, impedance: np.ndarray[tuple[int
     return tuple(rows), tuple(float(value) for value in direct)
 
 
+# 同一個反彈點連撞的幾面照長方體那一路的固定排列（Wall 的宣告次序），四個角的斜牆排在後面。
+_FIXED_ORDER: tuple[str, ...] = tuple(wall.wall_name() for wall in Wall.all()) + CORNERS
+
+
 def _wall_sequence(room: PlanRoom, paths: ShellPathTable, index: int) -> tuple[str, ...]:
-    """跟長方體同一個次序（WALL_SEQUENCE_ORDER）：從接收點那一側往回列，房間殼的表是從聲源那一側數起。"""
+    """跟長方體同一個次序（WALL_SEQUENCE_ORDER）：從接收點那一側往回列，房間殼的表是從聲源那一側數起；
+    同一個反彈點（交線、角落）連撞的幾面相鄰並列、照牆的固定排列，不照房間殼鏡射的先後。"""
     order = int(paths.order[index])
-    return tuple(report_wall_name(room, paths.layers[int(layer)]) for layer in paths.bounce_layer[index, :order][::-1])
+    names = [report_wall_name(room, paths.layers[int(layer)]) for layer in paths.bounce_layer[index, :order][::-1]]
+    points = paths.bounce_points[index, :order][::-1]
+    sequence: list[str] = []
+    group: list[str] = []
+    for position, name in enumerate(names):
+        if group and float(np.linalg.norm(points[position] - points[position - 1])) > SHELL_GEOMETRY_TOL_M:
+            sequence += sorted(group, key=_FIXED_ORDER.index)
+            group = []
+        group.append(name)
+    return tuple(sequence + sorted(group, key=_FIXED_ORDER.index))
 
 
 def plan_path_table(*, plan: RoomPlan, room_m: Room, source: Point, receiver: Point, sound_speed_m_s: float,
