@@ -13,12 +13,12 @@ import pytest
 from aosr.config.capabilities import load_capabilities
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
-from aosr.geometry.shoebox import Point, Wall
+from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import three_lane_report_plan
 from aosr.reporting.pipeline import run_scheme
 from aosr.reporting.result import SchemeResult, save_result
 from aosr.reporting.scheme import RoomPlan, Scheme
-from aosr.search.standards_check import _measurements
+from aosr.search.standards_check import _listener_walls, _measurements, _nearest
 from aosr.search.store import SearchIdentity
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._scoring_source_model_control import STAND_INS
@@ -125,3 +125,41 @@ def test_stage_two_refuses_slanted_wall_materials(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="第二階段搜擺位還不收斜牆自己的材質"):
         make_store(tmp_path / "work", scene_changes={"plan": plan})
     assert not (tmp_path / "work" / "searches").exists()
+
+
+def test_listener_wall_distance_stops_at_the_slanted_wall(tmp_path: Path) -> None:
+    """主位那一組不含前牆：前斜牆量到牆段為止，不量到前牆外面的延長線（8 × 10 m、前左角切 1 m、主位貼近前牆）。"""
+    plan = RoomPlan.model_validate(CUT_PLAN | {"front_left": {"along_end_m": 1.0, "along_side_m": 1.0},
+                                               "back_left": NO_CUT, "back_right": NO_CUT})
+    nearest = _nearest(Point(0.8, 5.0, 1.2), Room(8.0, 10.0, 3.0), _listener_walls("x0"), "主位", plan)
+    # 斜牆段的端點 (0, 1) 最近：延長線只有 (0.8 + 5 − 1)／√2 ≈ 3.39 m，那一點在前牆外。
+    assert nearest.closest_surface == "front_left" and nearest.value == pytest.approx(math.hypot(0.8, 4.0), abs=1e-12)
+
+
+def test_furniture_in_a_cut_corner_is_measured_not_crashed(tmp_path: Path) -> None:
+    """跟著主位走的沙發被擺進切掉的角：預篩回「家具擺放不合法」和伸出去的公尺數，不讓整輪搜尋丟錯。"""
+    from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
+    from aosr.reporting.scheme import absolute_furniture
+    from aosr.geometry.furniture import FurnitureBox
+    from aosr.search import constraints, furniture_prefilter, layout
+    from aosr.search.constraints import Reason
+    from aosr.search.layout import LayoutParams
+
+    sofa = {"furniture_id": "sofa", "kind": "sofa", "material": "fabric", "width_m": 0.6, "depth_m": 0.4,
+            "height_m": 0.8, "placement": {"forward_m": -1.5, "left_m": 1.5, "bottom_height_m": 0.0, "yaw_deg": 0}}
+    store, _ = make_store(tmp_path, budget=2, batch=1, scene_changes={"plan": CUT_PLAN}, furniture=[sofa])
+    settings = store.settings.layout
+    placed = layout.place(store.project, settings, LayoutParams(1.0, 1.2, 3.0))
+    assert constraints.check(store.project, settings, placed) == ()  # 喇叭與主位都在平面裡
+    scheme = layout.to_scheme(store.project, placed, "t1")
+    violations = furniture_prefilter.check(scheme, contact_rel=furniture_contact_rel(default_precision_contracts_path()))
+    items = absolute_furniture(scheme)
+    assert items is not None
+    box = FurnitureBox(kind=items[0].kind, width_m=items[0].width_m, depth_m=items[0].depth_m,
+                       height_m=items[0].height_m, bottom_center_m=items[0].bottom_center_m,
+                       yaw_deg=items[0].yaw_deg, tilt_deg=items[0].tilt_deg, margin_m=0.0)
+    # 後右角（x 6、y 0）切 0.8 m：斜牆是 x − y = 5.2，伸出去的量＝最遠那一角到斜牆的垂直距離。
+    expected = max((x - y - 5.2) / math.sqrt(2.0) for x, y, _ in box.corners_m)
+    assert expected > 0.05
+    assert [item.reason for item in violations] == [Reason.FURNITURE_PLACEMENT_INVALID]
+    assert violations[0].amount_m == pytest.approx(expected, abs=1e-12)
