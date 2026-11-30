@@ -19,6 +19,7 @@ from tests.engine._construction_cases import construction
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine._zone_panel_steps import choose_fixed, open_alone
+from tests.engine._zone_view import FLAT_ZONE_VIEW
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_input_wall_list_browser import WALL, WOOL, _box, _pair_room
@@ -662,6 +663,7 @@ def test_a_zones_link_to_a_running_scheme_whose_progress_cannot_be_read_still_op
                {"run_id": "fake-run-1", "scheme_id": "room109", "status": "running", "elapsed_s": 3, "display_text": "計算中"}]
     with _serve(tmp_path) as base:
         page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.add_init_script(FLAT_ZONE_VIEW)
         try:
             errors: list[str] = []
             page.on("pageerror", lambda error: errors.append(str(error)))

@@ -19,6 +19,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._zone_panel_steps import choose_fixed, expect_mode
 from tests.engine._zone_naming_room import ZONE_NAMING_LIBRARY, ZONE_NAMING_SCHEME
+from tests.engine._zone_view import flat_context
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _open_scheme, _write
 from tests.engine.test_gui_zone_overview_browser import SAMPLE, WOOLS
@@ -799,7 +800,7 @@ def test_a_line_says_changes_are_not_in_the_file_yet_until_they_are_saved(tmp_pa
     第一屏看得到一句白話講還沒存、兩條存的路（回輸入頁按儲存、或按拿去挑材料）；標題列與底列都還是一行。
     回輸入頁再進來（還沒存）照樣在；在輸入頁按「儲存」成功之後再進來就沒有了。之後改清單、套用到選中的區又出現。"""
     _prepare(tmp_path)
-    context = browser.new_context(viewport={"width": 1400, "height": 1000})
+    context = flat_context(browser, 1400, 1000)
     with _serve(tmp_path) as base:
         page = context.new_page()
         errors: list[str] = []
@@ -932,7 +933,7 @@ def test_scrolled_to_the_end_nothing_is_left_under_the_bottom_bar(tmp_path: Path
     ② 捲到最底：清單卡、右欄最後一個東西、左邊那張圖都整個在底列上面。
     小框打開、清單卡收起來時兩樣都再考一次。底列仍是一行。"""
     _prepare(tmp_path)
-    context = browser.new_context(viewport={"width": 1400, "height": 700})
+    context = flat_context(browser, 1400, 700)
     with _serve(tmp_path) as base:
         page = context.new_page()
         errors: list[str] = []

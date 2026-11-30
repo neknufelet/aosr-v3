@@ -26,6 +26,7 @@ from aosr.gui.app import GuiSettings, create_app, repo_root
 from aosr.reporting.result import SchemeResult, save_result
 from tests.engine._input_page_steps import check_result, close_results, open_example_scheme, open_results, open_save_as, open_scheme, recheck, reveal
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
+from tests.engine._zone_view import FLAT_ZONE_VIEW
 from tests.engine.test_scheme_pipeline import shared_control_result
 from tests.engine._modal_cases import runner as modal_test_runner
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
@@ -125,6 +126,7 @@ def _open(browser: Browser, url: str, device_scale_factor: float = 1,
                             device_scale_factor=device_scale_factor, timezone_id=timezone_id)
     if fake_clock:
         page.clock.install()
+    page.add_init_script(FLAT_ZONE_VIEW)  # 分區頁先記成攤平（_zone_view.py）
     watched = Watched(page)
 
     def on_console(message: ConsoleMessage) -> None:

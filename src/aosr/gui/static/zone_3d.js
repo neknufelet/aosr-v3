@@ -1,0 +1,149 @@
+// 03 貼什麼的主畫面（#1342 定稿）：可以轉的 3D 房間，每一面照切好的區畫成一塊塊，點一塊＝選它（跟攤平的那張圖同一套選法）。
+// 靠近看的人的兩面牆與天花預設不畫（擋住裡面、也點不到）；上面兩顆鈕打開。最佳化材料白、指定材料灰、沒圈的只有框。
+// 只畫、不改值：選區、面板、套用都在 zone_overview.js；這裡拿它給的面與區（faces）、選了哪些（selected）、點了怎麼辦（toggle）。
+// 座標同方案：x、y 在地上，z 往上；牆面上的區用方案的 u、v（x 牆：u＝y；y 牆：u＝x；地板天花：u＝x、v＝y）。
+(() => {
+const NS = "http://www.w3.org/2000/svg";
+const WIDTH = 898, HEIGHT = 560;
+const state = {yaw: -2.35, pitch: 0.55, ceiling: false, near: false};
+let drag = null, moved = false;
+function svg(tag, attrs = {}, text) {
+  const node = document.createElementNS(NS, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function onFace(wall, room, u, v) {
+  return {x0: [0, u, v], xL: [room.Lx, u, v], y0: [u, 0, v], yL: [u, room.Ly, v], floor: [u, v, 0], ceiling: [u, v, room.Lz]}[wall];
+}
+function faceSize(wall, room) {
+  return wall[0] === "x" ? [room.Ly, room.Lz] : wall[0] === "y" ? [room.Lx, room.Lz] : [room.Lx, room.Ly];
+}
+// 轉過之後的畫面座標與遠近（depth 越小越靠近看的人）。
+function camera(room) {
+  const {yaw, pitch} = state, c = [room.Lx / 2, room.Ly / 2, room.Lz / 2];
+  const turn = ([x, y, z]) => {
+    const dx = x - c[0], dy = y - c[1], dz = z - c[2];
+    const u = dx * Math.cos(yaw) - dy * Math.sin(yaw), w = dx * Math.sin(yaw) + dy * Math.cos(yaw);
+    return {u, v: w * Math.sin(pitch) + dz * Math.cos(pitch), depth: w * Math.cos(pitch) - dz * Math.sin(pitch)};
+  };
+  const corners = [];
+  for (const x of [0, room.Lx]) for (const y of [0, room.Ly]) for (const z of [0, room.Lz]) corners.push(turn([x, y, z]));
+  const us = corners.map(p => p.u), vs = corners.map(p => p.v);
+  const scale = 0.9 * Math.min(WIDTH / (Math.max(...us) - Math.min(...us)), HEIGHT / (Math.max(...vs) - Math.min(...vs)));
+  const mu = (Math.max(...us) + Math.min(...us)) / 2, mv = (Math.max(...vs) + Math.min(...vs)) / 2;
+  const at = point => { const p = turn(point); return [WIDTH / 2 + (p.u - mu) * scale, HEIGHT / 2 - (p.v - mv) * scale]; };
+  return {at, depth: point => turn(point).depth};
+}
+// 靠近看的人的那兩面牆：離視線最近的那個角上的 x 牆與 y 牆。
+function nearWalls(room, depth) {
+  let best = null;
+  for (const x of [0, room.Lx]) for (const y of [0, room.Ly]) {
+    const d = depth([x, y, room.Lz / 2]);
+    if (!best || d < best.d) best = {d, walls: [x ? "xL" : "x0", y ? "yL" : "y0"]};
+  }
+  return best.walls;
+}
+// 一區在那一面上的長方形（u0、u1、v0、v1）；整面一區就是整面。
+function zoneBox(item, wall, room) {
+  const [w, h] = faceSize(wall, room), zone = item.zone ?? {};
+  const u = Array.isArray(zone.u_m) ? zone.u_m : [0, w], v = Array.isArray(zone.v_m) ? zone.v_m : [0, h];
+  return [u[0], u[1], v[0], v[1]];
+}
+function button(text, pressed, onclick, id) {
+  const item = document.createElement("button");
+  item.type = "button"; item.id = id; item.className = "zv-3d-toggle"; item.textContent = text;
+  if (pressed !== null) item.setAttribute("aria-pressed", String(pressed));
+  item.onclick = onclick;
+  return item;
+}
+function draw(target, data) {
+  const {faces, room, names, selected, toggle, words, markers} = data;
+  const {at, depth} = camera(room);
+  const hidden = new Set([...(state.ceiling ? [] : ["ceiling"]), ...(state.near ? [] : nearWalls(room, depth))]);
+  const defs = svg("defs"), hatch = svg("pattern", {id: "zv3-hatch", width: 7, height: 7, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)"});
+  hatch.append(svg("line", {x1: 0, y1: 0, x2: 0, y2: 7, class: "zv3-hatch-line"}));
+  defs.append(hatch);
+  target.replaceChildren(defs);
+  // 房間 12 條邊（淡線），被藏起來的面也看得出房間的形狀。
+  const edges = svg("g", {class: "zv3-edges"});
+  const corner = i => [i & 4 ? room.Lx : 0, i & 2 ? room.Ly : 0, i & 1 ? room.Lz : 0];
+  for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) {
+    const [a, b] = [at(corner(i)), at(corner(i | bit))];
+    edges.append(svg("line", {x1: a[0], y1: a[1], x2: b[0], y2: b[1]}));
+  }
+  target.append(edges);
+  // 遠的面先畫、近的後畫；地板一定先畫（看的人在上面）。
+  const walls = Object.keys(faces).filter(wall => !hidden.has(wall));
+  const centre = wall => { const [w, h] = faceSize(wall, room); return depth(onFace(wall, room, w / 2, h / 2)); };
+  walls.sort((a, b) => (a === "floor" ? -1 : b === "floor" ? 1 : centre(b) - centre(a)));
+  for (const wall of walls) {
+    const face = svg("g", {class: "zv3-face", "data-wall": wall});
+    for (const item of faces[wall]) {
+      const [u0, u1, v0, v1] = zoneBox(item, wall, room);
+      const points = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => at(onFace(wall, room, u, v)).map(n => n.toFixed(1)).join(","));
+      const chosen = selected.includes(item.id);
+      const zone = svg("polygon", {points: points.join(" "), class: `zv3-zone ${item.shown}${chosen ? " selected" : ""}`,
+        "data-wall": wall, "data-zone": item.key, "data-selected": String(chosen), tabindex: 0, role: "button",
+        "aria-label": words(item)});
+      zone.append(svg("title", {}, words(item)));
+      zone.addEventListener("click", () => { if (!moved) toggle(item.id); });
+      zone.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(item.id); } });
+      face.append(zone);
+    }
+    const [w, h] = faceSize(wall, room), [x, y] = at(onFace(wall, room, w / 2, wall === "floor" ? h * 0.12 : h * 0.88));
+    face.append(svg("text", {x, y, class: "zv3-name", "text-anchor": "middle"}, names[wall]));
+    target.append(face);
+  }
+  for (const {point, label} of markers) {
+    const [x, y] = at(point);
+    target.append(svg("circle", {cx: x, cy: y, r: 4, class: "zv3-mark"}), svg("text", {x: x + 7, y: y - 6, class: "zv3-mark-word"}, label));
+  }
+}
+// 整塊（工具列＋圖）：zone_overview.js 每次重畫整頁都叫一次；轉的角度、兩顆鈕的狀態留在這裡，重畫照舊。
+function view(data) {
+  const box = document.createElement("div");
+  box.className = "zv-3d"; box.id = "zone-3d-view";
+  const bar = document.createElement("div");
+  bar.className = "zv-3d-bar";
+  const picture = svg("svg", {id: "zone-3d", class: "zv3", viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: "group", "aria-label": "3D 房間：點一塊選它"});
+  const redraw = () => draw(picture, data);
+  bar.append(
+    button("顯示天花", state.ceiling, () => { state.ceiling = !state.ceiling; data.rerender(); }, "zone-3d-ceiling"),
+    button("顯示靠近的兩面牆", state.near, () => { state.near = !state.near; data.rerender(); }, "zone-3d-near"),
+    Object.assign(document.createElement("small"), {textContent: "沒顯示的面點不到；拖曳可以轉"}),
+    button("攤平看 ▸", null, () => data.flat(true), "zone-view-flat"));
+  picture.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    drag = {x: event.clientX, y: event.clientY, yaw: state.yaw, pitch: state.pitch, id: event.pointerId}; moved = false;
+  });
+  picture.addEventListener("pointermove", event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!moved && Math.hypot(dx, dy) < 4) return;
+    if (!moved) { moved = true; picture.setPointerCapture(event.pointerId); }
+    state.yaw = drag.yaw + dx * 0.01;
+    state.pitch = Math.max(0.08, Math.min(1.45, drag.pitch + dy * 0.01));
+    redraw();
+  });
+  const stop = event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    drag = null;
+    // 拖完放開的那一下不算點：click 在 pointerup 之後才到，等它過去再清掉記號。
+    setTimeout(() => { moved = false; });
+  };
+  picture.addEventListener("pointerup", stop);
+  picture.addEventListener("pointercancel", stop);
+  redraw();
+  box.append(bar, picture);
+  return box;
+}
+// 攤平看或 3D：記在這一台瀏覽器（只是看法的偏好，存不了就每次都是 3D）。
+function flatChosen() {
+  try { return localStorage.getItem("aosr-zone-view") === "flat"; } catch { return false; }
+}
+function chooseFlat(flat) {
+  try { localStorage.setItem("aosr-zone-view", flat ? "flat" : "3d"); } catch { /* 只是偏好 */ }
+}
+window.zone3d = {view, flatChosen, chooseFlat};
+})();
