@@ -266,7 +266,8 @@ class MaterialGradientSettings(BaseModel):
     @property
     def fingerprint(self) -> str:
         """庚二以前的欄位（扣掉 ``[templates]`` 與家族的換樣板三欄）驗證後內容的正規化 JSON SHA-256 十六進位指紋，
-        寫進庚二步驟帳本標頭與 ``project.json``；跟加欄之前同一份設定算出來逐位相同。"""
+        寫進庚二步驟帳本標頭與 ``project.json``；跟加欄之前同一份設定算出來逐位相同（``warm_start`` 加欄之後只在關著時成立，
+        開著指紋就變，#1050）。"""
         content = self.model_dump(mode="json", exclude={"templates"})
         _drop_warm_start_off(content)
         content["family"] = [{key: value for key, value in family.items() if key not in _TEMPLATE_FIELDS}
