@@ -259,16 +259,16 @@ def test_the_list_counts_the_zones_and_each_goto_opens_that_zone(tmp_path: Path,
         _assert_quiet(watched)
 
 
-# 三組各一題：_first_cut 切出的三區各給一種做法（z1 指定貼一種、auto1 由程式最佳化、auto2 保留原樣）。
+# 三組各一題：_first_cut 切出的三區各給一種做法（z1 指定材料、auto1 最佳化材料、auto2 初始材質）。
 GROUPS = {"search": "auto1", "fixed": "z1", "still": "auto2"}
 
 
 @pytest.mark.parametrize("group", list(GROUPS))
 def test_the_list_puts_each_zone_in_its_group_with_words_from_the_data(tmp_path: Path, browser: Browser,
                                                                         group: str) -> None:
-    """右欄清單照做法分組，組的順序照示意圖（由程式最佳化、指定貼一種、保留原樣）；每一區那一句的字從資料來：
-    由程式最佳化寫從幾種裡挑、是哪幾種（那一區存的清單）、現在存的直接算就照它算；指定貼一種寫貼的那一筆（材料庫的名字）；
-    保留原樣寫不貼。號碼與名字跟立面圖上那一塊同一個。"""
+    """右欄清單照做法分組，組的順序照示意圖（最佳化材料、指定材料、初始材質）；每一區那一句的字從資料來：
+    最佳化材料寫從幾種裡挑、是哪幾種（那一區存的清單）、現在存的直接算就照它算；指定材料寫貼的那一筆（材料庫的名字）；
+    初始材質寫不貼。號碼與名字跟立面圖上那一塊同一個。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off"})
     _write(tmp_path, room109_document("room109-original"))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -283,7 +283,7 @@ def test_the_list_puts_each_zone_in_its_group_with_words_from_the_data(tmp_path:
         expect(block.locator(".zone-item")).to_have_count(1)
         row = block.locator(f"#wall-zone-x0-{key}")
         words = cast(dict[str, str], page.evaluate("structuredClone(ZONE_MODE_WORDS)"))
-        expect(row.locator(".tag")).to_have_text({"search": words["search"], "fixed": words["fixed"], "still": "保留原樣"}[group])
+        expect(row.locator(".tag")).to_have_text({"search": words["search"], "fixed": words["fixed"], "still": "初始材質"}[group])
         badge = in_step(page, f"#elevation .zone-number[data-zone-key={key}]")
         expect(row.locator(".zone-num")).to_have_text(cast(str, badge.get_attribute("data-number")))
         expect(row.locator(f"#wall-zone-name-x0-{key}")).to_have_text(
@@ -418,7 +418,7 @@ def test_every_box_in_section_two_lives_in_one_place(tmp_path: Path, browser: Br
             expect(page.get_by_label(label)).to_have_count(1)
             assert page.get_by_label(label).evaluate("node => '#' + node.id") == box, label
         expect(page.locator("#depth-room, [id^='depth-wall-']")).to_have_count(0)
-        expect(page.get_by_role("button", name="設定每一區貼什麼 ▸")).to_have_count(1)
+        expect(page.get_by_role("button", name="◂ 回貼什麼")).to_have_count(1)
         expect(page.locator("#scheme-zone-open")).to_have_count(0)
         expect(page.locator("#zone-table-fold")).to_have_count(0)  # 舊做法表整張拆了（#1265 單元 3 之二第二趟）
         duplicated = page.evaluate("""() => { const ids = [...document.querySelectorAll('[id]')].map(node => node.id);

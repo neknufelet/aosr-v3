@@ -1,10 +1,10 @@
 /* 「這間房貼什麼」（#1176 第 C 支，zone_overview.js）：版面、三種狀態色、字級照第五版樣稿。全部圈在 #zone-page 裡，
    不動方案輸入頁原本的樣式（那一頁的 svg、button、table、label 的通用樣式在這裡一條一條蓋回來）。
    樣稿是固定一屏；真的頁面右欄會比樣稿長（另外指定的區多），所以整頁可以捲，結果列黏在視窗底。 */
-/* #1360 換深底：三種做法照外框色票——由程式最佳化＝橘（--acc）、指定貼一種＝青綠（--fix）、保留原樣＝灰；
+/* #1360 換深底：三種做法照外框色票——最佳化材料＝橘（--acc）、指定材料＝青綠（--fix）、初始材質＝灰；
    圖上的區用淡底＋同色框、字用 --ink，標記與圖例用實色。--ink、--soft、--line 直接用 app.css 的。 */
 #zone-page{--paper:var(--bg);--card:var(--panel);
-  --search:var(--acc);--search-soft:var(--acc-t);--fixed:var(--fix);   /* 淡底、灰、遮罩在 home.css 的 body.app 那一格 */
+  --search:var(--opt);--search-soft:var(--opt-t);--fixed:var(--fix);   /* 淡底、灰、遮罩在 home.css 的 body.app 那一格 */
   width:clamp(1280px,100%,1440px);min-height:100vh;margin:0 auto;background:var(--paper);color:var(--ink);font-size:15px;line-height:1.55;
   font-family:var(--sans)}
 #zone-page *{box-sizing:border-box}
@@ -71,12 +71,12 @@ body.zone-page-open{background:var(--sunk)}
 
 /* 右欄：提示、規則、清單卡 */
 #zone-page .zv-side{display:flex;flex-direction:column;gap:12px;padding-bottom:14px;min-width:0}
-#zone-page .zv-slot{border:1.5px dashed var(--soft);border-radius:10px;padding:11px 16px;font-size:14.5px;line-height:1.6}
+#zone-page .zv-slot{border:1.5px dashed var(--soft);border-radius:0;padding:11px 16px;font-size:14.5px;line-height:1.6}
 #zone-page .zv-slot b{font-weight:600}
-#zone-page .zv-rules{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px 18px 4px}
+#zone-page .zv-rules{background:var(--card);border:1px solid var(--line);border-radius:0;padding:4px 18px 4px}
 #zone-page .zv-rule{padding:10px 0 11px 16px;border-bottom:1px solid var(--line);position:relative}
 #zone-page .zv-rule:last-child{border-bottom:0}
-#zone-page .zv-rule::before{content:"";position:absolute;left:0;top:13px;bottom:13px;width:6px;border-radius:3px}
+#zone-page .zv-rule::before{content:"";position:absolute;left:0;top:13px;bottom:13px;width:6px;border-radius:0}
 #zone-page .zv-rule.search::before{background:var(--search)}
 #zone-page .zv-rule.fixed::before{background:var(--fixed)}
 #zone-page .zv-rule.still::before{background:var(--still-mark)}
@@ -89,7 +89,7 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-muted{color:var(--soft);font-size:13.5px;font-weight:400;margin-left:8px}
 #zone-page .zv-group{position:relative;display:flex;align-items:flex-start;gap:10px;padding:1px 0 2px 16px;margin-top:8px}
 #zone-page .zv-group > div{flex:1;min-width:0}
-#zone-page .zv-bar{position:absolute;left:0;top:4px;bottom:4px;width:6px;border-radius:3px}
+#zone-page .zv-bar{position:absolute;left:0;top:4px;bottom:4px;width:6px;border-radius:0}
 #zone-page .zv-bar.search{background:var(--search)}
 #zone-page .zv-bar.fixed{background:var(--fixed)}
 #zone-page .zv-bar.still{background:var(--still-mark)}
@@ -98,18 +98,18 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-acts{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:9px;padding-left:16px}
 #zone-page .zv-num{display:inline-block;width:19px;height:19px;line-height:17px;border:1.3px solid var(--ink);border-radius:50%;text-align:center;
   font-size:12px;font-weight:600;vertical-align:1px;background:var(--panel)}
-#zone-page select.zv-pick{font:inherit;font-size:15px;color:var(--ink);border:1.5px solid var(--ink);border-radius:7px;background-color:var(--panel);
+#zone-page select.zv-pick{font:inherit;font-size:15px;color:var(--ink);border:1.5px solid var(--ink);border-radius:0;background-color:var(--panel);
   padding:3px 10px 3px 12px;max-width:100%}
 #zone-page select.zv-pick.search{background-color:var(--search-soft)}
 #zone-page select.zv-pick.still{background-color:var(--sunk)}
 #zone-page select.zv-pick-material{display:block;margin-top:7px;font-size:14px}
-#zone-page button.zv-btn{border:1.5px solid var(--ink);border-radius:7px;background:var(--panel);color:var(--ink);font:inherit;font-size:14.5px;
+#zone-page button.zv-btn{border:1.5px solid var(--ink);border-radius:0;background:var(--panel);color:var(--ink);font:inherit;font-size:14.5px;
   padding:4px 12px;white-space:nowrap;cursor:pointer}
 #zone-page .zv-group button.zv-btn{font-size:13.5px;padding:1px 10px;margin-top:2px}
 #zone-page button.zv-link{border:0;border-radius:0;background:none;padding:0;font:inherit;font-size:13.5px;color:var(--fixed);
   text-decoration:underline;text-underline-offset:3px;white-space:nowrap;cursor:pointer}
-/* 清單自己一張卡：管所有由程式最佳化的區 */
-#zone-page .zv-list{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 18px 11px}
+/* 清單自己一張卡：管所有最佳化材料的區 */
+#zone-page .zv-list{background:var(--card);border:1px solid var(--line);border-radius:0;padding:11px 18px 11px}
 #zone-page .zv-list h2{font-size:16px;font-weight:600;margin:0;display:flex;align-items:center;gap:9px}
 #zone-page .zv-list.empty h2{font-weight:400;font-size:15px}
 #zone-page .zv-who{font-size:13.5px;color:var(--soft);margin:2px 0 0 31px}
@@ -129,22 +129,22 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-problem{margin:0;padding:0 18px;color:var(--bad);font-size:13.5px}
 
 /* 最底下：結果列 */
-#zone-page .zv-foot{position:sticky;bottom:10px;min-height:76px;margin:4px 24px 24px;padding:8px 22px;background:var(--sunk);color:var(--ink);border:1px solid var(--line-strong);border-radius:10px;
+#zone-page .zv-foot{position:sticky;bottom:10px;min-height:76px;margin:4px 24px 24px;padding:8px 22px;background:var(--sunk);color:var(--ink);border:1px solid var(--line-strong);border-radius:0;
   display:flex;align-items:center;gap:24px;font-size:16px}
 #zone-page .zv-foot b{font-weight:600;font-size:19px}
 #zone-page .zv-foot .zv-sep{flex:none;width:1px;height:30px;background:var(--line-strong)}
 #zone-page .zv-foot .zv-sw{width:13px;height:13px;margin-right:8px;vertical-align:-1px;border:1.5px solid var(--soft)}
-#zone-page button.zv-go{margin-left:auto;flex:none;background:var(--search);color:var(--sunk);border:0;border-radius:8px;font:inherit;font-size:18px;
+#zone-page button.zv-go{margin-left:auto;flex:none;background:var(--search);color:var(--sunk);border:0;border-radius:0;font:inherit;font-size:18px;
   font-weight:600;padding:10px 26px;cursor:pointer}
 #zone-page button.zv-go:disabled{opacity:1;background:var(--line);color:var(--soft);cursor:default}
 
 /* 選了區之後的面板：固定在右欄最上面，不蓋圖；面板開著時規則與清單卡收成幾行 */
-#zone-page .zv-edit{background:var(--panel);border:2px solid var(--ink);border-radius:10px;padding:11px 14px 12px}
+#zone-page .zv-edit{background:var(--panel);border:2px solid var(--ink);border-radius:0;padding:11px 14px 12px}
 #zone-page .zv-edit h2{margin:0 0 5px;font-size:18px;font-weight:600}
 #zone-page .zv-chip{display:flex;align-items:center;gap:6px;font-size:14.5px;line-height:1.75}
 #zone-page .zv-chip .zv-x{margin-left:auto;color:var(--soft);font-size:13px}
 #zone-page .zv-addmore{font-size:13px;color:var(--soft);margin:3px 0 7px;padding-top:5px;border-top:1px dashed var(--line)}
-#zone-page .zv-opt{display:flex;align-items:flex-start;gap:9px;padding:5px 8px;border-radius:8px;font-size:15px}
+#zone-page .zv-opt{display:flex;align-items:flex-start;gap:9px;padding:5px 8px;border-radius:0;font-size:15px}
 #zone-page .zv-opt.on{background:var(--fixed-soft)}
 #zone-page .zv-opt input[type=radio]{flex:none;width:17px;height:17px;margin:4px 0 0;padding:0;accent-color:var(--ink)}
 #zone-page .zv-opt-body{flex:1;min-width:0}
@@ -155,9 +155,9 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-depth-lost{display:block;font-size:13px;color:var(--bad);line-height:1.4}
 /* 「顯示全部材料」開關與「不是這一面用的」那一句（#1176 舊做法表那一個搬到小框，#1265；舊表後來拆了）。 */
 #zone-page .zv-away{margin:6px 0 0;font-size:13px;color:var(--bad);line-height:1.4}
-#zone-page .zv-same{display:inline-block;margin-left:8px;padding:0 7px;border:1.2px solid var(--ink);border-radius:9px;font-size:12.5px;line-height:18px;
+#zone-page .zv-same{display:inline-block;margin-left:8px;padding:0 7px;border:1.2px solid var(--ink);border-radius:0;font-size:12.5px;line-height:18px;
   vertical-align:2px;background:var(--panel);color:var(--ink);white-space:nowrap}
-#zone-page .zv-show{margin:5px 0 3px;padding:7px 10px 3px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+#zone-page .zv-show{margin:5px 0 3px;padding:7px 10px 3px;border:1px solid var(--line);border-radius:0;background:var(--panel)}
 #zone-page .zv-fullname{font-size:13px;line-height:1.45;margin:0 0 7px}
 #zone-page .zv-show h4{margin:0 0 5px;font-size:13px;font-weight:600}
 #zone-page .zv-show h4 span{font-weight:400;color:var(--soft)}
@@ -168,7 +168,7 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-l-air{flex:1;border:1px dashed var(--soft);background:var(--panel)}
 #zone-page .zv-l-thin{width:6px;background:var(--ink)}
 #zone-page .zv-l-wall{width:52px;background:repeating-linear-gradient(45deg,var(--line-strong) 0 1.5px,var(--sunk) 1.5px 6px);border:1px solid var(--soft);font-weight:600}
-#zone-page .zv-l-wall span,#zone-page .zv-l-foam span,#zone-page .zv-l-air span{background:var(--panel);padding:0 3px;border-radius:3px}
+#zone-page .zv-l-wall span,#zone-page .zv-l-foam span,#zone-page .zv-l-air span{background:var(--panel);padding:0 3px;border-radius:0}
 #zone-page .zv-cap{font-size:11.5px;color:var(--soft);text-align:center;margin-bottom:5px}
 #zone-page svg.zv-curve-chart{display:block;width:304px;height:82px;background:none;border:0}
 #zone-page .zv-grid{stroke:var(--line-strong);stroke-width:1}
@@ -184,7 +184,7 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-brief .zv-rule b{font-weight:600}
 #zone-page .zv-names{display:flex;gap:14px;font-size:13.5px;margin:2px 0 0 31px;flex-wrap:wrap}
 #zone-page .zv-list .zv-problem{padding:0;margin:7px 0 0;font-weight:600}
-/* 結果列上面那一行：剛才那一步的結果、為什麼不能拿去搜尋 */
+/* 結果列上面那一行：剛才那一步的結果、為什麼不能拿去挑材料 */
 #zone-page .zv-notes{margin:0 24px;font-size:14px;min-height:22px}
 #zone-page .zv-notes p{margin:2px 0}
 #zone-page .zv-notes .limit-red{color:var(--bad);font-weight:600}
@@ -205,25 +205,25 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-head:has(.zv-unsaved){display:grid;grid-template-columns:auto 1fr auto;grid-template-rows:auto auto;
   align-content:center;align-items:baseline;gap:0 18px}
 #zone-page .zv-head:has(.zv-unsaved) h1{line-height:1.2}
-#zone-page .zv-head .zv-unsaved{grid-column:1 / 3;justify-self:start;padding:0 8px;border-radius:6px;
+#zone-page .zv-head .zv-unsaved{grid-column:1 / 3;justify-self:start;padding:0 8px;border-radius:0;
   background:var(--search-soft);color:var(--ink);font-size:14px;font-weight:600;white-space:nowrap}
 #zone-page .zv-head .zv-unsaved + .zv-link{grid-column:3;grid-row:1 / 3;align-self:center}
 /* 底列黏在視窗下緣：瀏覽器自己把東西捲進畫面時（跳到某一格、Tab 走到某一格）讓出底列那一段，不讓它停在底列底下 */
 html.zone-page-open{scroll-padding-bottom:112px}
 /* #1199：牆名旁「選整面」（#1262 起跟「切區 ▸」排成一組）、小框標題那一行、整面一行、「目前」小標、取消鈕旁那一句 */
 #zone-page .zv-face-tools{position:absolute;transform:translateX(-100%);display:flex;gap:6px}
-#zone-page button.zv-whole{border:1.5px solid var(--ink);border-radius:7px;background:var(--panel);color:var(--ink);
+#zone-page button.zv-whole{border:1.5px solid var(--ink);border-radius:0;background:var(--panel);color:var(--ink);
   font:inherit;font-size:12.5px;font-weight:600;line-height:19px;padding:0 7px;white-space:nowrap;cursor:pointer}
 #zone-page .zv-ehead{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
 #zone-page .zv-ehead h2{margin:0 0 5px}
 #zone-page .zv-face-line{flex-wrap:wrap;gap:3px;font-weight:600}
 #zone-page .zv-each{font-size:13px;margin:0 0 2px}
 #zone-page .zv-now{margin-top:1px;font-size:12.5px;line-height:1.5;color:var(--soft)}
-#zone-page .zv-now-tag{display:inline-block;margin-right:6px;padding:0 7px;border:1.2px solid var(--ink);border-radius:9px;font-size:12px;line-height:17px;
+#zone-page .zv-now-tag{display:inline-block;margin-right:6px;padding:0 7px;border:1.2px solid var(--ink);border-radius:0;font-size:12px;line-height:17px;
   color:var(--ink);background:var(--panel);white-space:nowrap}
 #zone-page .zv-cancel-note{font-size:12.5px;color:var(--soft)}
-/* #1199：小框選了由程式最佳化之後的材料框（一種一列、範圍只是字）、灰掉的成品、收起來的固定成品、框外兩項 */
-#zone-page .zv-form{margin-top:4px;padding:5px 10px 6px;border:1.5px solid var(--ctl-line);border-radius:8px;background:var(--panel);font-size:14px;line-height:1.45}
+/* #1199：小框選了最佳化材料之後的材料框（一種一列、範圍只是字）、灰掉的成品、收起來的固定成品、框外兩項 */
+#zone-page .zv-form{margin-top:4px;padding:5px 10px 6px;border:1.5px solid var(--ctl-line);border-radius:0;background:var(--panel);font-size:14px;line-height:1.45}
 #zone-page .zv-form-top{display:flex;gap:10px;align-items:baseline;font-size:12.5px;color:var(--soft);padding-bottom:4px;margin-bottom:3px;border-bottom:1px solid var(--acc-t)}
 #zone-page .zv-form-top button.zv-link{font-size:12.5px}
 #zone-page label.zv-mrow{display:flex;align-items:flex-start;gap:8px;margin:0;padding:3px 0;font-size:14px;font-weight:400;line-height:1.45;color:var(--ink);cursor:pointer}
@@ -235,14 +235,14 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-form-note{font-size:12.5px;color:var(--soft);margin:2px 0 3px 24px}
 .zone-candidate-cost{font-size:12.5px;line-height:1.5;color:var(--soft);margin:6px 0}
 #zone-page .zv-form-note a.zv-link{margin-left:8px;font-size:12.5px;color:var(--fixed);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
-#zone-page .zv-form details{margin-top:3px;padding-top:4px;border-top:1px solid var(--acc-t);font-size:12.5px}
+#zone-page .zv-form details{margin-top:3px;padding-top:4px;border-top:1px solid var(--opt-t);font-size:12.5px}
 #zone-page .zv-form details summary{color:var(--ink)}
 #zone-page .zv-fixed-rows{max-height:196px;overflow-y:auto;margin-top:2px}
 #zone-page .zv-fixed-rows label.zv-mrow{font-size:13.5px}
 #zone-page .zv-extra{margin:5px 10px 0}
 #zone-page .zv-deepest{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;font-size:14px}
 #zone-page label.zv-extra-name{margin:0;font-size:14px;font-weight:600;color:var(--ink)}
-#zone-page input.zv-depth{width:66px;font:inherit;font-size:14px;color:var(--ink);border:1.3px solid var(--ink);border-radius:5px;padding:1px 6px;text-align:center;background:var(--panel)}
+#zone-page input.zv-depth{width:66px;font:inherit;font-size:14px;color:var(--ink);border:1.3px solid var(--ink);border-radius:0;padding:1px 6px;text-align:center;background:var(--panel)}
 #zone-page .zv-unit{font-size:12.5px;color:var(--soft)}
 #zone-page .zv-deepest small{flex-basis:100%;font-size:12.5px;color:var(--soft);line-height:1.45}
 #zone-page .zv-panel-problem{margin:7px 0 0;padding:0;font-size:13px;font-weight:600}
@@ -252,7 +252,7 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-mrange{display:flex;flex-wrap:wrap;gap:3px 14px;margin:0 0 4px 24px;font-size:13px;color:var(--ink)}
 #zone-page .zv-rpart{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px}
 #zone-page .zv-rname{font-weight:600}
-#zone-page select.zv-rpick,#zone-page input.zv-rbox{font:inherit;font-size:13px;color:var(--ink);border:1.3px solid var(--ink);border-radius:5px;padding:0 3px;background:var(--panel)}
+#zone-page select.zv-rpick,#zone-page input.zv-rbox{font:inherit;font-size:13px;color:var(--ink);border:1.3px solid var(--ink);border-radius:0;padding:0 3px;background:var(--panel)}
 #zone-page input.zv-rbox{width:54px;text-align:center}
 #zone-page .zv-rpart small.zv-mixed{flex-basis:100%;font-size:12.5px;color:var(--soft)}
 #zone-page .zv-list h2{flex-wrap:wrap}
@@ -270,11 +270,11 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-map .zv-pair-link{stroke:var(--ink);stroke-width:1.6}
 #zone-page .zv-sym-axis{stroke:var(--ink);stroke-width:1.6;stroke-dasharray:7 3 2 3;fill:none}
 #zone-page .zv-map .zv-sym-axis-label,#zone-page .zv-sym-figure .zv-sym-axis-label{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--paper);stroke-width:3px;stroke-dasharray:none}
-#zone-page .zv-sym{background:var(--card);border:1.3px solid var(--ink);border-radius:10px;padding:7px 12px 8px;font-size:14px;line-height:1.5}
+#zone-page .zv-sym{background:var(--card);border:1.3px solid var(--ink);border-radius:0;padding:7px 12px 8px;font-size:14px;line-height:1.5}
 #zone-page .zv-sym-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-bottom:6px;border-bottom:1px solid var(--line)}
 #zone-page .zv-sym-title{font-size:16px;font-weight:600}
 #zone-page .zv-sym-scope{font-size:13px;color:var(--ink)}
-#zone-page .zv-seg{display:inline-flex;border:1.5px solid var(--ink);border-radius:7px;overflow:hidden}
+#zone-page .zv-seg{display:inline-flex;border:1.5px solid var(--ink);border-radius:0;overflow:hidden}
 #zone-page .zv-seg button.zv-seg-item{all:unset;box-sizing:border-box;min-width:34px;padding:1px 9px;font-size:14px;line-height:20px;text-align:center;cursor:pointer;color:var(--ink);background:var(--card)}
 #zone-page .zv-seg button.zv-seg-item[aria-pressed="true"]{background:var(--ink);color:var(--sunk);font-weight:600}
 #zone-page .zv-seg button.zv-seg-item:focus-visible{outline:2px solid var(--search);outline-offset:-2px}
@@ -286,7 +286,7 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-sym-row .zv-link{margin-left:auto;font-size:13.5px}
 #zone-page .zv-sym-tag{display:inline-block;padding:0 7px;background:var(--ink);color:var(--sunk);font-size:12.5px;line-height:20px;font-weight:600}
 #zone-page .zv-sym-quiet{font-size:12.5px;color:var(--soft)}
-#zone-page .zv-sym-detail{border:1.6px solid var(--ink);background:var(--card);border-radius:10px;padding:10px 16px 12px;font-size:14px;line-height:1.6}
+#zone-page .zv-sym-detail{border:1.6px solid var(--ink);background:var(--card);border-radius:0;padding:10px 16px 12px;font-size:14px;line-height:1.6}
 #zone-page .zv-sym-detail-head{display:flex;align-items:baseline;gap:10px}
 #zone-page .zv-sym-detail-head h2{margin:0;font-size:16px;font-weight:600}
 #zone-page .zv-sym-detail-head .zv-link{margin-left:auto;font-size:13.5px}
@@ -328,7 +328,7 @@ html.zone-page-open{scroll-padding-bottom:112px}
   border-top:1px solid var(--line-strong);padding:8px 0}
 #zone-page .zv-candidate > :not(.zv-cutaway){grid-column:2}
 #zone-page .zv-candidate-head{display:flex;align-items:baseline;gap:6px;line-height:1.4;font-size:15px}
-#zone-page .zv-kind{flex:none;padding:0 5px;background:var(--panel);border:1px solid var(--soft);color:var(--soft);border-radius:4px}
+#zone-page .zv-kind{flex:none;padding:0 5px;background:var(--panel);border:1px solid var(--soft);color:var(--soft);border-radius:0}
 #zone-page .zv-kind.fixed{background:var(--fixed-soft);color:var(--fix);border-color:var(--fix)}
 #zone-page .zv-cutaway{grid-column:1;grid-row:1 / span 3;width:33px;height:27px;display:flex;margin-top:3px;align-self:start}
 #zone-page .zv-cutaway:not(:empty)::after{content:"";width:5px;background:repeating-linear-gradient(45deg,var(--line-strong) 0 1px,var(--sunk) 1px 4px);border:1px solid var(--soft)}
@@ -343,18 +343,18 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-candidate-actions:empty,#zone-page .zv-dots:empty{display:none}
 #zone-page .zv-candidate-actions{margin-top:2px}
 #zone-page .zv-candidate-actions button.zv-link,#zone-page .zv-notice button{font-size:13px;color:var(--ink)}
-#zone-page .zv-candidate-actions .zv-mini{font:inherit;font-size:13px;line-height:1.5;padding:1px 7px;color:var(--soft);background:var(--panel);border:1px solid var(--soft);border-radius:5px}
+#zone-page .zv-candidate-actions .zv-mini{font:inherit;font-size:13px;line-height:1.5;padding:1px 7px;color:var(--soft);background:var(--panel);border:1px solid var(--soft);border-radius:0}
 #zone-page .zv-candidate-actions [id^="zone-panel-only-"]{margin-left:auto}
 #zone-page .zv-dots .has{background:var(--ctl);color:var(--ink);border-color:var(--soft)}
 #zone-page .zv-dots .absent{color:var(--soft);border:1.5px dashed var(--soft);background:var(--panel)}
-#zone-page .zv-candidate .zv-mrange{margin:3px 0 0;padding:5px 7px;background:var(--panel);border:1px solid var(--line);border-radius:5px}
+#zone-page .zv-candidate .zv-mrange{margin:3px 0 0;padding:5px 7px;background:var(--panel);border:1px solid var(--line);border-radius:0}
 #zone-page .zv-current-ranges{flex-basis:100%}
 #zone-page .zv-candidate details p{margin:4px 0}
 #zone-page .zv-notice{padding:6px 8px;border-left:3px solid var(--c1);background:var(--sunk);color:var(--ink);font-size:13px;margin:6px 0}
 #zone-page .zv-notice button{margin-left:7px}
-#zone-page button.zv-add-candidate{width:100%;text-align:left;padding:6px 9px;border:1px solid var(--soft);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit}
+#zone-page button.zv-add-candidate{width:100%;text-align:left;padding:6px 9px;border:1px solid var(--soft);border-radius:0;background:var(--panel);color:var(--ink);font:inherit}
 #zone-page .zv-add-candidate::after{content:"▾";float:right}
-#zone-page .zv-picker{background:var(--panel);border:1.5px solid var(--soft);border-radius:6px;margin-top:4px;overflow:hidden}
+#zone-page .zv-picker{background:var(--panel);border:1.5px solid var(--soft);border-radius:0;margin-top:4px;overflow:hidden}
 #zone-page .zv-picker label{display:inline-block;font-size:14px;margin:7px 8px}
 #zone-page .zv-picker input{width:calc(100% - 78px);color:var(--ink);font:inherit;padding:4px 7px}
 #zone-page .zv-picker-results{max-height:310px;overflow:auto}
@@ -379,7 +379,7 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-edit{height:100%;min-height:0;display:flex;flex-direction:column;padding:0;overflow:hidden;border-width:1.5px}
 #zone-page .zv-panel-head{padding:12px 16px 10px;border-bottom:1px solid var(--line)}
 #zone-page .zv-ehead small{font-size:13px;font-weight:400;color:var(--soft);margin-left:.6em}
-#zone-page .zv-modes{display:flex;border:1px solid var(--ink);border-radius:7px;overflow:hidden;margin-top:7px}
+#zone-page .zv-modes{display:flex;border:1px solid var(--ink);border-radius:0;overflow:hidden;margin-top:7px}
 #zone-page .zv-segment{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;position:relative;margin:0;padding:6px 0;color:var(--ink);cursor:pointer}
 #zone-page .zv-segment+.zv-segment{border-left:1px solid var(--ink)}
 #zone-page .zv-segment:has(:checked){background:var(--ink);color:var(--sunk)}
@@ -391,14 +391,14 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-empty{margin:0;color:var(--soft)}
 #zone-page .zv-form{border:0;background:var(--panel);padding:0;margin:0}
 #zone-page .zv-form .zv-deepest,#zone-page .zv-deepest{border:0;margin:4px 0 8px}
-#zone-page .zv-find{width:100%;font:inherit;padding:6px 9px;border:1px solid var(--line-strong);border-radius:6px}
+#zone-page .zv-find{width:100%;font:inherit;padding:6px 9px;border:1px solid var(--line-strong);border-radius:0}
 #zone-page .zv-candidate{display:block;border:0;padding:0}
 #zone-page .zv-material{width:100%;display:grid;grid-template-columns:16px 34px minmax(0,1fr) 72px;gap:8px;align-items:center;
   text-align:left;padding:7px 5px;background:var(--panel);color:var(--ink);border:0;border-bottom:1px solid var(--line-strong);border-radius:0;font:inherit;font-size:14px}
 #zone-page .zv-material[hidden],#zone-page .zv-candidate[hidden]{display:none}
 #zone-page .zv-material:hover,#zone-page .zv-material:focus-visible{background:var(--sunk)}
 #zone-page .zv-material[role=radio][aria-checked=true]{background:var(--sunk)}
-#zone-page .zv-mark{width:16px;height:16px;border:1.5px solid var(--ink);border-radius:3px;display:grid;place-content:center}
+#zone-page .zv-mark{width:16px;height:16px;border:1.5px solid var(--ink);border-radius:0;display:grid;place-content:center}
 #zone-page .zv-material[role=radio] .zv-mark{border-radius:50%}
 #zone-page .zv-material[aria-checked=true] .zv-mark{background:var(--ink);color:var(--sunk)}
 #zone-page .zv-material[role=radio][aria-checked=true] .zv-mark{box-shadow:inset 0 0 0 3px var(--sunk)}
@@ -412,7 +412,7 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page svg.zv-spark{width:72px;height:26px;border:0;background:none;color:var(--c1)}
 #zone-page .zv-form details.zv-row-options{border:0;margin:0;padding:0 5px 2px 63px;background:transparent}
 #zone-page .zv-form .zv-row-options summary{font-size:13px;font-weight:400}
-#zone-page .zv-build{width:100%;margin:10px 0;padding:9px 12px;border:1px dashed var(--line-strong);border-radius:8px;color:var(--ink);background:var(--sunk);text-align:left;font:inherit}
+#zone-page .zv-build{width:100%;margin:10px 0;padding:9px 12px;border:1px dashed var(--line-strong);border-radius:0;color:var(--ink);background:var(--sunk);text-align:left;font:inherit}
 #zone-builder{position:fixed;inset:56px 0 0 auto;margin:0;width:min(700px,100vw);height:calc(100dvh - 56px);
   max-width:100%;max-height:none;box-sizing:border-box;padding:0;border:0;border-left:1px solid var(--soft);background:var(--panel);box-shadow:-12px 0 30px var(--shade)}
 #zone-builder[open]{display:flex;flex-direction:column}
@@ -460,7 +460,7 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page #elevation-centre-axis{grid-column:2;grid-row:1}
 #zone-page #elevation-axis-words{grid-column:1/-1;grid-row:2}
 #zone-page #elevation-symmetry:has(#elevation-centre-axis[hidden]) #elevation-axis-words{display:none}
-#zone-page #elevation-clear,#zone-page .zv-cut-done{padding:5px 12px;border-radius:7px;font-size:14px}
+#zone-page #elevation-clear,#zone-page .zv-cut-done{padding:5px 12px;border-radius:0;font-size:14px}
 #zone-page #elevation-clear{background:var(--panel);color:var(--ink);border:1px solid var(--line-strong);text-decoration:none}
 #zone-page .zv-cut-done{margin-left:auto;background:var(--ink);color:var(--sunk)}
 #zone-page .wallline{margin:2px 0;color:var(--soft)}
@@ -487,7 +487,7 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-material[role=checkbox] .zv-covered-why{grid-column:2/-1}
 #zone-page .zv-filter-tools{display:flex;gap:8px;margin:6px 0}
 #zone-page .zv-filter-tools input{flex:1;min-width:0}
-#zone-page .zv-only-candidates{flex:none;background:var(--panel);color:var(--ink);border:1px solid var(--soft);border-radius:6px;padding:4px 9px;font:inherit;font-size:14px}
+#zone-page .zv-only-candidates{flex:none;background:var(--panel);color:var(--ink);border:1px solid var(--soft);border-radius:0;padding:4px 9px;font:inherit;font-size:14px}
 #zone-page .zv-only-candidates[aria-pressed=true]{color:var(--sunk);background:var(--ink)}
 #zone-page .zv-parameter,#zone-page .zv-member,#zone-page .zv-depth-axis{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 #zone-page .zv-depth-axis{align-items:center;color:var(--soft);font-size:13px;margin:4px 0}
@@ -514,8 +514,49 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-candidate > .zv-description{grid-column:3;grid-row:1}
 #zone-page .zv-candidate > .zv-spark{grid-column:4;grid-row:1;width:48px}
 #zone-page .zv-candidate > details.zv-row-options{grid-column:1/-1}
-/* 背後換成材料庫一筆（#1330）：在由程式最佳化那一格最上面，一個下拉＋選了之後一條剖面 */
-#zone-page .zv-backing{margin:6px 0 4px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:6px;display:flex;flex-direction:column;gap:6px}
+/* 背後換成材料庫一筆（#1330）：在最佳化材料那一格最上面，一個下拉＋選了之後一條剖面 */
+#zone-page .zv-backing{margin:6px 0 4px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:0;display:flex;flex-direction:column;gap:6px}
 #zone-page .zv-backing-pick{width:100%;font-size:14px;padding:4px 6px}
 #zone-page .zv-backing-strip{margin:0}
 #zone-page .zv-front-room{font-size:12.5px;color:var(--soft)}
+
+/* 03 貼什麼定稿（#1342）：這一頁是 03 的第一層。右欄沒選區時是每一面的清單；選了一區是二選一（最佳化材料／指定材料），
+   「不圈，用初始材質」是旁邊一個小選項。往下走的鈕是白框（真的開始算的橘色鈕在挑材料那一頁）。直角、白框＝可以按。 */
+#zone-page .zv-segment:has(:checked){background-color:var(--ink);background-image:linear-gradient(135deg,var(--panel) 0 var(--notch),var(--ink) var(--notch));color:var(--sunk)}
+#zone-page .zv-mode-row{display:flex;align-items:stretch;gap:8px;margin-top:7px}
+#zone-page .zv-mode-row .zv-modes{flex:1;margin-top:0}
+#zone-page .zv-keep-bar{display:flex;flex:none}
+#zone-page .zv-keep-bar .zv-segment.zv-keep{flex:none;justify-content:center;padding:2px 8px;font-size:13px;color:var(--soft);border:1px dashed var(--line-strong)}
+#zone-page .zv-keep-bar .zv-segment.zv-keep:has(:checked){background:none;color:var(--ink);border-style:solid;border-color:var(--ctl-line)}
+#zone-page .zv-faces{border:1px solid var(--ctl-line);background:var(--panel)}
+#zone-page button.zv-face-row{display:flex;width:100%;align-items:baseline;gap:12px;padding:9px 14px;border:0;border-bottom:1px solid var(--line);
+  background:none;color:var(--ink);font:inherit;font-size:14.5px;text-align:left;cursor:pointer}
+#zone-page button.zv-face-row:last-child{border-bottom:0}
+#zone-page button.zv-face-row:hover:not(:disabled){background:var(--ctl)}
+#zone-page button.zv-face-row:disabled{color:var(--faint);cursor:default}
+#zone-page .zv-face-count{margin-left:auto;color:var(--soft);font-size:13.5px}
+#zone-page button.zv-go{background:var(--ctl);color:var(--ink);border:1px solid var(--ctl-line);font-size:16px;padding:9px 22px}
+#zone-page button.zv-go:hover:not(:disabled){background:var(--ctl-hover)}
+#zone-page button.zv-go:disabled{border-color:var(--line)}
+#zone-page .zv-head button.zv-deeper{border:1px dashed var(--line-strong);padding:3px 12px;text-decoration:none;color:var(--ink)}
+
+/* 03 主畫面：可以轉的 3D 房間（zone_3d.js）。最佳化材料白實心、指定材料灰實心、沒圈的只有框；選到的白粗框。 */
+#zone-page .zv-under.zv-under-3d{position:static;margin-top:12px}
+#zone-page .zv-3d-bar{display:flex;align-items:center;gap:10px;margin:0 0 8px}
+#zone-page .zv-3d-bar small{color:var(--soft);font-size:13px}
+#zone-page button.zv-3d-toggle{background:var(--ctl);color:var(--ink);border:1px solid var(--ctl-line);font:inherit;font-size:13.5px;padding:4px 12px;cursor:pointer}
+#zone-page button.zv-3d-toggle[aria-pressed=true]{background-color:var(--ink);background-image:linear-gradient(135deg,var(--ctl) 0 10px,var(--ink) 10px);color:var(--sunk)}
+#zone-page button#zone-view-flat{margin-left:auto;border-style:dashed}
+#zone-page button.zv-to-3d{align-self:flex-start}
+#zone-page svg.zv3{display:block;width:100%;height:auto;background:var(--sunk);border:1px solid var(--line);touch-action:none;cursor:grab}
+#zone-page .zv3-edges line{stroke:var(--line-strong);stroke-width:1;stroke-dasharray:4 3}
+#zone-page .zv3-zone{stroke:var(--soft);stroke-width:1;fill:rgba(228,229,231,.03);cursor:pointer}
+#zone-page .zv3-zone.search{fill:var(--search-fill);stroke:var(--opt)}
+#zone-page .zv3-zone.fixed{fill:var(--fixed-fill);stroke:var(--fix)}
+#zone-page .zv3-zone.opening{fill:url(#zv3-hatch)}
+#zone-page .zv3-hatch-line{stroke:var(--still-mark);stroke-width:1.4}
+#zone-page .zv3-zone:hover,#zone-page .zv3-zone:focus-visible{stroke:var(--ink);stroke-width:2.5;outline:0}
+#zone-page .zv3-zone.selected{stroke:var(--ink);stroke-width:3.5}
+#zone-page .zv3-name{fill:var(--soft);font-size:13px;pointer-events:none}
+#zone-page .zv3-mark{fill:none;stroke:var(--ink);stroke-width:1.5;pointer-events:none}
+#zone-page .zv3-mark-word{fill:var(--ink);font-size:12px;pointer-events:none}

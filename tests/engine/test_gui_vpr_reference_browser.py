@@ -94,7 +94,7 @@ _STATE = "box => box.indeterminate ? 'some' : box.checked ? 'all' : 'none'"
 
 def _prepare(tmp_path: Path, lists: dict[str, list[str]] | None = None, document: dict[str, object] | None = None,
              *, left_right_symmetry: str | None = None) -> None:
-    """自編的假房間（5.0 × 4.0 × 2.7 m，前牆左右各一塊、左右牆各一塊）、自編的兩筆材料；``lists``：哪幾區由程式最佳化、清單各是什麼。"""
+    """自編的假房間（5.0 × 4.0 × 2.7 m，前牆左右各一塊、左右牆各一塊）、自編的兩筆材料；``lists``：哪幾區最佳化材料、清單各是什麼。"""
     _write(tmp_path, document or symmetry_document(CUTS))
     _write_user_library(tmp_path)
     if lists is not None or left_right_symmetry is not None:
@@ -149,8 +149,8 @@ def _map_words(page: Page, zone: str) -> list[str]:
 
 
 def test_pasting_such_a_construction_shades_the_panel_curve_and_marks_the_zone_on_the_map(tmp_path: Path, browser: Browser) -> None:
-    """分區頁指定貼命中的那一筆：面板曲線界線以下淡藍底（寬度照對數橫軸算）、圖下「藍底：」那一句、「為什麼」點開才有原因
-    （含最後「指定貼一種照舊能選」那一句）；套用後面板關了，圖上那一區材料字下面兩行小字照樣在、滑過去的說明也有那一句。
+    """分區頁指定材料命中的那一筆：面板曲線界線以下淡藍底（寬度照對數橫軸算）、圖下「藍底：」那一句、「為什麼」點開才有原因
+    （含最後「指定材料照舊能選」那一句）；套用後面板關了，圖上那一區材料字下面兩行小字照樣在、滑過去的說明也有那一句。
     另一區貼同樣鋼板與棉、背襯沒黏住的那一筆：曲線沒有藍底與那一行，圖上沒有那兩行。照舊貼得上去、存得進方案。"""
     import math
 
@@ -184,7 +184,7 @@ def test_pasting_such_a_construction_shades_the_panel_curve_and_marks_the_zone_o
         note.locator("summary").click()
         expect(note.locator("details p")).to_be_visible()
         expect(note.locator("details p")).to_have_text(cast(str, WORDS["why"]))
-        assert cast(str, WORDS["why"]).endswith("「指定貼一種」照舊能選、能貼，「由程式最佳化」不會挑它。")
+        assert cast(str, WORDS["why"]).endswith("「指定材料」照舊能選、能貼，「最佳化材料」不會挑它。")
         _apply(page)
         # 面板關著：圖上那一區材料字下面兩行，滑過去的說明接那一句。
         assert _map_words(page, "x0/a") == WORDS["map_words"]
@@ -207,7 +207,7 @@ def test_pasting_such_a_construction_shades_the_panel_curve_and_marks_the_zone_o
 
 
 def test_such_a_construction_is_greyed_out_of_the_panel_list_and_the_add_box_with_the_reason(tmp_path: Path, browser: Browser) -> None:
-    """「由程式最佳化」的准用清單：命中的那一筆灰掉、勾不了、小字寫為什麼（從地圖或清單卡選區後的小框）；
+    """「最佳化材料」的准用清單：命中的那一筆灰掉、勾不了、小字寫為什麼（從地圖或清單卡選區後的小框）；
     沒黏住的那一筆照常勾得到、加得進去。"""
     _prepare(tmp_path, left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -257,7 +257,7 @@ def test_such_a_construction_is_greyed_out_of_the_panel_list_and_the_add_box_wit
 
 def test_a_stored_list_with_such_a_construction_shows_red_and_the_tick_can_only_be_taken_off(tmp_path: Path, browser: Browser) -> None:
     """存檔的清單裡本來就有命中的那一筆：清單卡那一列照樣寫名字、灰字、寫「清單裡本來有它，程式不會挑」；卡上紅框與頁底紅字
-    寫開跑會拒收的那一句（伺服器原文）、「拿去搜尋」旁邊寫清單有紅框要先處理、直接叫送出也不存不跳頁；面板那一列勾著、可取消，「從下面勾的 N 種」不算它；
+    寫開跑會拒收的那一句（伺服器原文）、「拿去挑材料」旁邊寫清單有紅框要先處理、直接叫送出也不存不跳頁；面板那一列勾著、可取消，「從下面勾的 N 種」不算它；
     取消後那一格馬上勾不回來，套用後清單沒有它、紅字消失。"""
     _prepare(tmp_path, {"x0/a": LISTED}, left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -365,7 +365,7 @@ def test_a_half_ticked_one_can_only_be_taken_off_and_never_spreads_to_the_other_
 
 
 def test_picking_the_whole_face_never_copies_it_into_the_zones_that_did_not_have_it(tmp_path: Path, browser: Browser) -> None:
-    """整面套用：前牆一區的清單有命中那一筆，其餘幾區還沒交給程式。「選整面」→ 由程式最佳化 → 套用：本來有的那一區照舊有，
+    """整面套用：前牆一區的清單有命中那一筆，其餘幾區還沒交給程式。「選整面」→ 最佳化材料 → 套用：本來有的那一區照舊有，
     其餘每一區的清單都沒有它。"""
     _prepare(tmp_path, {"x0/a": LISTED})
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -382,8 +382,8 @@ def test_picking_the_whole_face_never_copies_it_into_the_zones_that_did_not_have
 
 
 def test_handing_zones_to_the_program_never_carries_it_over_from_the_last_list_or_the_pasted_one(tmp_path: Path, browser: Browser) -> None:
-    """切成由程式最佳化時預帶的清單不准帶它，三條來路：①「其他牆面」規則照畫面上那一份清單套到別區；②剛改過的那一份清單
-    （上一次的組合）帶到下一區；③這一區現在就貼著它，改成由程式最佳化（舊做法表不給「只讓程式決定：這一筆貼或不貼」）。"""
+    """切成最佳化材料時預帶的清單不准帶它，三條來路：①「其他牆面」規則照畫面上那一份清單套到別區；②剛改過的那一份清單
+    （上一次的組合）帶到下一區；③這一區現在就貼著它，改成最佳化材料（舊做法表不給「只讓程式決定：這一筆貼或不貼」）。"""
     _prepare(tmp_path, {"x0/a": LISTED}, left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -400,7 +400,7 @@ def test_handing_zones_to_the_program_never_carries_it_over_from_the_last_list_o
         expect(page.locator(f"#zone-panel-row-{HIT}")).to_have_count(0)
         _apply(page)
         assert HIT not in _allowed(page)["y0/s"] and _allowed(page)["x0/a"] == [HIT, "none"]
-        # ① 規則改成由程式最佳化：沒另外指定的區全部交給程式，一區都不帶它。
+        # ① 規則改成最佳化材料：沒另外指定的區全部交給程式，一區都不帶它。
         page.locator("#zone-rule-mode").select_option("search")
         _settled(page)
         lists = _allowed(page)
@@ -410,7 +410,7 @@ def test_handing_zones_to_the_program_never_carries_it_over_from_the_last_list_o
         assert cast(list[str], page.evaluate("zoneDesign.zones.yL.s.allowed")) == ["none"]
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
-    # ③ 貼著它的區改成由程式最佳化：舊做法表那一路（/api/zone-material）跟著表拆了，改從輸入頁「改這一區 ▸」開小框走
+    # ③ 貼著它的區改成最佳化材料：舊做法表那一路（/api/zone-material）跟著表拆了，改從輸入頁「改這一區 ▸」開小框走
     # （/api/zone-material/batch；跟 ① 從那一頁點卡選區不是同一個入口）。
     _prepare(tmp_path, left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -470,10 +470,10 @@ def test_each_way_of_writing_a_list_keeps_it_out_by_itself_without_the_last_guar
         _open_scheme(page, NAME)
         page.evaluate(_NO_LAST_GUARD)
         in_step(page, "#elevation-wall-x0").click()
-        # ① 動有它的那一份清單，再把另一區改成由程式最佳化：預帶的清單與底下那一句都沒有它。
+        # ① 動有它的那一份清單，再把另一區改成最佳化材料：預帶的清單與底下那一句都沒有它。
         edit_candidates(page, "x0", "a", remove=("glass_wool_48k",))
         assert cast(list[str], page.evaluate("zoneDesign.zones.x0.a.allowed")) == [HIT, "none"]
-        # ①（舊做法表那一路拆了）改從輸入頁「改這一區 ▸」開小框把另一區改成由程式最佳化：小框自己那一道也要擋。
+        # ①（舊做法表那一路拆了）改從輸入頁「改這一區 ▸」開小框把另一區改成最佳化材料：小框自己那一道也要擋。
         choose_mode(page, "x0", "b", "search")
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsShown === zoneLimitsGeneration")
         assert cast(list[str], page.evaluate("zoneDesign.zones.x0.b.allowed")) == WOOLS
@@ -554,7 +554,7 @@ _CARD_SENTENCES = "#zone-page .zv-search-group .zv-problem[id$='-reference']"
 
 
 def _no_old_sentence_anywhere(page: Page) -> None:
-    """卡、頁底、「拿去搜尋」旁邊三處都沒有舊句。"""
+    """卡、頁底、「拿去挑材料」旁邊三處都沒有舊句。"""
     expect(page.locator(_CARD_SENTENCES)).to_have_count(0)
     expect(page.locator("#zone-page-blocked")).to_have_count(0)
     expect(page.locator("#zone-page-search-why")).to_have_count(0)

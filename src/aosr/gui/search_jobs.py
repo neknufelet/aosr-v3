@@ -134,8 +134,7 @@ def scheme_facts(scheme: Scheme) -> dict[str, object]:
         scheme.scene.require_whole_walls()
         zoned = None
     except ValueError:
-        zoned = ("這份方案的牆面有矩形分區（第三階段用的切法）；第一、二階段搜尋只收整面牆的方案，"
-                 "預覽會照實拒收。請改用整面牆的那一份方案")
+        zoned = "牆面有分區：第二階段照分區原樣算；第一階段只收整面牆"
     return {"scheme_id": scheme.scheme_id, "purpose": scheme.purpose,
             "speaker_height_m": heights.pop() if len(heights) == 1 else None,
             "room_m": {"Lx": room.Lx, "Ly": room.Ly, "Lz": room.Lz},

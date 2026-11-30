@@ -133,7 +133,7 @@ def test_switched_on_paired_zones_carry_the_same_shape_and_name_each_other(tmp_p
             expect(shape.locator(".zv-pair-mark")).to_be_visible()
             expect(shape.locator(".zv-pair-words")).to_be_visible()
         expect(page.locator("#zone-map .zv-sym-axis").first).to_be_visible()
-        expect(page.locator("#zone-result-search")).to_contain_text("由程式最佳化 5 區：2 對一起調、1 區各自調")
+        expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 5 區：2 對一起調、1 區各自調")
         rows = cast(list[dict[str, object]], box.evaluate(_TEXT_STYLES))
         assert rows and all(cast(float, row["size"]) >= 12 and cast(float, row["contrast"]) >= 4.5 for row in rows), rows
         expect(page.locator("text=左右對稱 >> visible=true")).to_have_count(1)
@@ -164,7 +164,7 @@ def test_switching_off_clears_the_marks_and_only_then_the_design_file_says_so(tm
         expect(page.locator("#zone-symmetry")).to_contain_text("每一區各自調")
         assert _marks(page) == {}
         expect(page.locator("#zone-map .zv-sym-axis")).to_have_count(0)
-        expect(page.locator("#zone-result-search")).to_contain_text("由程式最佳化 4 區")
+        expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 4 區")
         expect(page.locator("#zone-result-search")).not_to_contain_text("一起調")
         expect(page.locator("#zone-page-unsaved")).to_be_visible()
         _save(page)
@@ -192,11 +192,11 @@ def test_with_no_zone_handed_to_the_program_it_says_there_is_nothing_to_pair(tmp
         box = page.locator("#zone-symmetry")
         expect(box).to_have_attribute("data-state", "none")
         expect(page.locator("#zone-symmetry-on")).to_have_attribute("aria-pressed", "true")
-        expect(box).to_contain_text("沒有由程式最佳化的區可配對")
+        expect(box).to_contain_text("沒有最佳化材料的區可配對")
         assert _marks(page) == {}
         expect(page.locator("#zone-symmetry-details")).to_have_count(0)
         expect(page.locator("#zone-symmetry .limit-red")).to_have_count(0)
-        expect(page.locator("#zone-result-search")).to_contain_text("由程式最佳化 0 區")
+        expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 0 區")
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -222,7 +222,7 @@ def test_zones_that_do_not_mirror_say_so_and_the_details_spell_out_both_cuts(tmp
         expect(page.locator("#zone-symmetry-missed .zv-sym-missed")).to_contain_text(
             "大小不同，各自調；要配對，按那一面的「切區」，切到左右對稱的位置")
         expect(page.locator("#zone-symmetry-pairs")).to_contain_text("配成 1 對")
-        expect(page.locator("#zone-result-search")).to_contain_text("由程式最佳化 4 區：1 對一起調、2 區各自調")
+        expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 4 區：1 對一起調、2 區各自調")
         expect(page.locator("#zone-symmetry-detail")).to_have_count(0)
         expect(page.locator("#zone-page")).not_to_contain_text("2.50～3.60")
         page.locator("#zone-symmetry-details").click()
@@ -246,7 +246,7 @@ def test_zones_that_do_not_mirror_say_so_and_the_details_spell_out_both_cuts(tmp
 
 
 def test_half_a_pair_is_marked_missed_and_the_reason_only_shows_in_the_details(tmp_path: Path, browser: Browser) -> None:
-    """半對兩種（主對話補的規格）：前牆只切了左邊一塊、鏡像位置沒有一樣的區；左牆那一區由程式最佳化、右牆同位置那一區沒交給程式。
+    """半對兩種（主對話補的規格）：前牆只切了左邊一塊、鏡像位置沒有一樣的區；左牆那一區最佳化材料、右牆同位置那一區沒交給程式。
     兩區都掛跟「位置對不上」同一種「沒配成一對」；沒交給程式的那一區自己不掛；那一列寫一句原因，位置數字在「配對細節」。"""
     _prepare(tmp_path, {"x0": [FRONT_PAIR[0]], "y0": SIDE, "yL": SIDE}, _design({"x0": ["b"], "y0": ["s"]}))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -261,14 +261,14 @@ def test_half_a_pair_is_marked_missed_and_the_reason_only_shows_in_the_details(t
         expect(page.locator("#zone-result-search")).not_to_contain_text("一起調")
         # 原因直接寫在那一列（主對話 11-18 更正：以老闆點頭的樣稿為準，不是點開才看得到）。
         expect(page.locator("#zone-symmetry-missed")).to_contain_text("對稱軸另一邊沒有一樣大小的區，各自調")
-        expect(page.locator("#zone-symmetry-missed")).to_contain_text("對稱軸另一邊那一區不是由程式最佳化，各自調")
+        expect(page.locator("#zone-symmetry-missed")).to_contain_text("對稱軸另一邊那一區不是最佳化材料，各自調")
         expect(page.locator("#zone-page")).not_to_contain_text("2.50～3.60")
         page.locator("#zone-symmetry-details").click()
         detail = page.locator("#zone-symmetry-detail")
         expect(detail.locator(".zv-sym-why[data-kind='no_zone']")).to_contain_text("鏡像位置沒有一樣大小的區")
         expect(detail.locator(".zv-sym-why[data-kind='no_zone']")).to_contain_text("離左牆 2.50～3.60 公尺")
-        expect(detail.locator(".zv-sym-why[data-kind='not_search']")).to_contain_text("鏡像位置那一區不是由程式最佳化")
-        expect(detail.locator(".zv-sym-why[data-kind='not_search']")).to_contain_text(re.compile("把.*右牆.*也改成由程式最佳化"))
+        expect(detail.locator(".zv-sym-why[data-kind='not_search']")).to_contain_text("鏡像位置那一區不是最佳化材料")
+        expect(detail.locator(".zv-sym-why[data-kind='not_search']")).to_contain_text(re.compile("把.*右牆.*也改成最佳化材料"))
         expect(detail).not_to_contain_text("{")
         rows = cast(list[dict[str, object]], detail.evaluate(_TEXT_STYLES))
         assert rows and all(cast(float, row["size"]) >= 12 and cast(float, row["contrast"]) >= 4.5 for row in rows), rows
@@ -279,7 +279,7 @@ _HOLD = "**/api/zone-limits"
 
 
 def test_a_reply_still_on_its_way_never_leaves_the_old_pairing_on_screen(tmp_path: Path, browser: Browser) -> None:
-    """不准畫舊回覆（審查 B 的 G 組）：畫著兩對的時候改了做法（前牆②改成保留原樣），新的限制檢查還沒回來。
+    """不准畫舊回覆（審查 B 的 G 組）：畫著兩對的時候改了做法（前牆②改成初始材質），新的限制檢查還沒回來。
     這段時間不准還畫著上一次的配對（那已經不是現在的做法）：寫計算中、圖上沒有記號；回來了才照新的畫。"""
     _prepare(tmp_path, ALL_CUTS, _design({"x0": ["b", "a"], "y0": ["s"], "yL": ["s"]}))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -409,7 +409,7 @@ def test_the_details_link_is_reachable_without_scrolling_at_1440_by_900(tmp_path
         found = cast(dict[str, object], page.evaluate(_HIT))
         assert found["onLink"] is True and found["scrollY"] == 0, found
         assert cast(float, found["barHeight"]) <= 80, found
-        expect(page.locator("#zone-result-search")).to_contain_text("由程式最佳化 5 區：1 對一起調、3 區各自調")
+        expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 5 區：1 對一起調、3 區各自調")
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -485,7 +485,7 @@ _PAIRING = """async design => {
   const response = await fetch('/api/zone-limits', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({scheme: structuredClone(scheme), design})});
   return (await response.json()).symmetry; }"""
-# 天花（抬頭看，畫面的「離下緣」是牆寬 4.0 減掉方案的 y）：p、q 由程式最佳化、差 5 公分；r 保留原樣，在另一欄。
+# 天花（抬頭看，畫面的「離下緣」是牆寬 4.0 減掉方案的 y）：p、q 最佳化材料、差 5 公分；r 初始材質，在另一欄。
 _CEILING: list[Box] = [("p", (1.0, 2.0), (0.5, 1.5)), ("q", (1.0, 2.0), (2.5, 3.55))]
 _NEAR: Box = ("r", (3.0, 4.0), (3.35, 3.75))
 _Q_TO_MIRROR = "把 {second} 切到離左牆 2.50～3.50 公尺，就和 {first} 配成一對"

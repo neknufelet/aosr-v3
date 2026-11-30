@@ -101,7 +101,7 @@ def test_a_jump_from_the_top_bar_lands_below_the_top_bar_even_when_the_message_l
 
 
 def _search_room(tmp_path: Path) -> None:
-    """天花右上那塊很深、指定貼一種；左下那塊交給程式最佳化（頁底那一顆按得下）。沒設上限：開頁時沒有超過。"""
+    """天花右上那塊很深、指定材料；左下那塊交給程式最佳化（頁底那一顆按得下）。沒設上限：開頁時沒有超過。"""
     _room(tmp_path, deep_ceiling=True)
     path = tmp_path / "designs" / f"{ROOM}.json"
     design = json.loads(path.read_text(encoding="utf-8"))
