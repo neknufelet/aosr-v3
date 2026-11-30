@@ -19,7 +19,7 @@
 （每一組的生效上限與哪一條擋住）；不可用的組從 ``--allowed`` 拿掉、起點也跳過它（沒寫清單的區由命令列換樣板時自己濾），
 一組都不可用就不開（「不貼」不算救）。個案上限比材料組自己的上限大不再拒收，命令列取較嚴的那一個。
 
-左右對稱（#1206 第 2 支）：設計設定的開關開著（缺那一格就是開）時，由程式最佳化、對著對稱軸互為鏡像的兩區配成一對
+左右對稱（#1206 第 2 支）：設計設定的開關開著（缺那一格就是開）時，最佳化材料、對著對稱軸互為鏡像的兩區配成一對
 （``zone_symmetry.pair_zones``，分區頁看的也是這一支的結果），每一對在開跑參數多一個 ``--tie A=B``（A 是面序在前那一片）。
 位置對上的每一對先過引擎的開跑前檢查（:func:`_engine_check`：命令列開跑那一組起跑配置 ``cli.start_designs``，再逐對叫
 ``ties.check_ties_against_start``；這裡不另寫一份規則），引擎拒收的不進計畫。關掉、或沒有位置對上的兩區時這一段一行都不跑，
@@ -229,7 +229,7 @@ def _start_preset(wall: str, zone: str, targets: tuple[str, ...] | None, family:
     if targets is None or NONE_TARGET in targets:
         return None
     raise PlanRefused(f"{zone_words(wall, zone, names)}只放了固定成品，程式沒得選：程式要從一個能調的東西開始，請在立面圖這一區加上「不貼」"
-                      "或一種可調材料（例如 48K 玻璃棉），或把做法改成「指定貼一種」")
+                      "或一種可調材料（例如 48K 玻璃棉），或把做法改成「指定材料」")
 
 
 def _allowed(design: DesignSettings | None, targets: DepthTargets, depths: Mapping[str, float]) -> dict[tuple[str, str], tuple[str, ...]]:
@@ -340,7 +340,7 @@ class TieInputs(NamedTuple):
 # 引擎拒收一對時說的是哪一項（``ties.TieRefused.what``）→ 給人看的一句。
 _TIE_WORDS = {"准用清單": "兩區讓程式選的材料不一樣", "家族": "兩區讓程式選的材料不一樣（起點的材料不同）",
               "起跑樣板": "兩區讓程式選的材料不一樣（起點的材料不同）", "θ 上下界": "兩區可調的範圍不一樣",
-              "深度上限": "兩區的最深不一樣", "可調範圍": "兩區可調的範圍不一樣", "裝法": "兩區的裝法不一樣", "fixed": "其中一區不是由程式最佳化",
+              "深度上限": "兩區的最深不一樣", "可調範圍": "兩區可調的範圍不一樣", "裝法": "兩區的裝法不一樣", "fixed": "其中一區不是最佳化材料",
               "missing": "其中一區不在這一份方案的分區裡"}
 
 

@@ -47,7 +47,20 @@ def cardinal_yaw(value: object) -> float:
     return number
 
 
+def cloud_tilt(value: object) -> float:
+    """天雲前後傾角（度）：有限數字、絕對值小於 90；只准天雲非零由模型驗。"""
+    message = "天雲傾角必須是絕對值小於 90 度的有限數字"
+    try:
+        number = finite_number(value)
+    except ValueError as exc:
+        raise ValueError(message) from exc
+    if not -90.0 < number < 90.0:
+        raise ValueError(message)
+    return number
+
+
 FiniteCoordinate: TypeAlias = Annotated[float, BeforeValidator(finite_number)]
+TiltDegrees: TypeAlias = Annotated[float, BeforeValidator(cloud_tilt)]
 PositiveDimension: TypeAlias = Annotated[float, BeforeValidator(positive_dimension), Field(gt=0.0)]
 CardinalYaw: TypeAlias = Annotated[float, BeforeValidator(cardinal_yaw)]
 
@@ -95,6 +108,17 @@ class AbsoluteFurniture(FurnitureRecord):
         json_schema_extra=facts("轉角", "deg", "房間 x 軸為寬度方向，繞垂直軸逆時針", NOT_MEASURED)
         | {"enum": [0.0, 90.0, 180.0, 270.0]},
     )
+    tilt_deg: TiltDegrees = Field(
+        default=0.0, exclude_if=lambda value: value == 0.0,
+        description="天雲前後傾角：繞本地寬度軸、以底面中心為支點，正號讓本地 +深度那一端抬高；其他家具只收 0",
+        json_schema_extra=facts("傾角", "deg", "水平為 0；只有天雲可非零", NOT_MEASURED),
+    )
+
+    @model_validator(mode="after")
+    def tilt_only_for_cloud(self) -> Self:
+        if self.tilt_deg != 0.0 and self.kind != FurnitureKind.CEILING_CLOUD:
+            raise ValueError(f"家具 {self.furniture_id}：只有天雲可以前後傾斜")
+        return self
 
 
 FurnitureT = TypeVar("FurnitureT", bound=FurnitureRecord)

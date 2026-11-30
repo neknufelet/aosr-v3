@@ -53,7 +53,8 @@ FURNITURE_FIELDS = {"width_m": ("寬", "公尺"), "depth_m": ("深", "公尺"),
                     "height_m": ("高", "公尺"), "material": ("材質類型", ""),
                     "kind": ("種類", ""), "forward_m": ("前方", "公尺"),
                     "left_m": ("左方", "公尺"), "bottom_height_m": ("底面離地", "公尺"),
-                    "yaw_deg": ("相對角", "度"), "bottom_center_m": ("底面中心的房間座標", "公尺")}
+                    "yaw_deg": ("相對角", "度"), "bottom_center_m": ("底面中心的房間座標", "公尺"),
+                    "tilt_deg": ("前後傾角", "度")}
 FURNITURE_ROOM_ANGLE = "房間角度"
 APPROXIMATE_TEXT = "近似"
 CONDITIONS_DIFFER_TEXT = "評分條件不同"

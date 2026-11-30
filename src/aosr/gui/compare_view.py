@@ -37,7 +37,7 @@ from aosr.gui.wall_words import wall_words
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.gui.result_view import CategoryView, FrequencyResponse, LABELS, ResultView, ViewModel
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import RoomPlacement, Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.reflections_cost import comparison_support
 from aosr.scoring.ranking_models import NotComparableRow, RankableRow, RankingResult
@@ -450,7 +450,10 @@ def _collect_furniture(scheme: Scheme, into: dict[str, object],
             title, unit = FURNITURE_FIELDS[field]
             into[f"{root}.{field}"] = value
             labels[f"{root}.{field}"] = (f"{name} {title}", unit)
-        for field, value in item.placement.model_dump(mode="python").items():
+        # 傾角 0 不寫進存檔（舊方案逐字不變），比較時天雲照樣列出來，水平對斜的才比得到。
+        placement_values = item.placement.model_dump(mode="python") | (
+            {"tilt_deg": item.placement.tilt_deg} if isinstance(item.placement, RoomPlacement) else {})
+        for field, value in placement_values.items():
             title, unit = FURNITURE_FIELDS[field]
             if field == "yaw_deg":
                 room_angle = "bottom_center_m" in type(item.placement).model_fields

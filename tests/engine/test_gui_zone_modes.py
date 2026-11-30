@@ -250,7 +250,7 @@ def test_one_bad_zone_in_the_middle_refuses_the_whole_batch_and_says_which(clien
     assert data["index"] == 1 and data["wall"] == "x0" and data["zone"] == "auto1"
     assert data["reason"] == "材料庫裡沒有「no_such_material」這一筆"
     assert str(data["error"]).endswith("「自動 auto1」：材料庫裡沒有「no_such_material」這一筆；一區都沒改"), data
-    # 畫面跟方案對不上的區、可最佳化材料當固定、指定貼卻沒給材料、同一區出現兩次：照樣整批不成、點名那一區；
+    # 畫面跟方案對不上的區、可最佳化材料當固定、指定材料卻沒給材料、同一區出現兩次：照樣整批不成、點名那一區；
     # 給人看的那一句牆照表單上的名字叫，不出現座標代號 x0。
     for bad, status_code, words in (({"wall": "x0", "zone": "nope", "choice": "original"}, 400, "沒有「nope」這一區"),
                                     ({"wall": "x0", "zone": "auto2", "choice": "fixed", "material_id": "glass_wool_48k"}, 400, "可最佳化材料"),
@@ -359,7 +359,7 @@ def test_reselecting_a_bare_copy_is_recorded_and_over_depth_without_an_original(
     assert page["picked_constructions"]["x0"]["z1"]["state"] == "picked" and page["red"] == 1
     note = str(picked["note"])
     assert f"記成選上去的「{doc['label']}」" in note and "看不出" not in note
-    assert "如果這一區本來就是它，改選「不貼，保留原樣」或在上面指定原方案" in note
+    assert "如果這一區本來就是它，改選「沒圈，用初始材質」或在上面指定原方案" in note
     assert "picked_construction" not in picked
 
 

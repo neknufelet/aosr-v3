@@ -12,7 +12,8 @@ def test_furniture_entry_declares_experimental_boxes_and_unsupported_angles() ->
     assert entry.module == "aosr.physics.furniture_paths" and find_spec(entry.module) is not None
     rows = {row.materials: row for row in entry.capability}
     absorption = "axis_aligned_boxes_whole_object_absorption_area"
-    assert set(rows) == {"axis_aligned_boxes_estimated_absorption", "tilted_or_non_right_angle_boxes", absorption}
+    assert set(rows) == {"axis_aligned_boxes_estimated_absorption", "tilted_or_non_right_angle_boxes", absorption,
+                         "tilted_cloud_front_back"}
     assert all(row.room == "shoebox" and row.frequency_hz == (20.0, 11166.0) for row in rows.values())
     assert all(not row.evidence for name, row in rows.items() if name != absorption)
     # 家具紙第 23、27 條：整件吸音量進晚期一族，有獨立真值前最多試驗中；宣告手寫整組、每個都是報表真的有的鍵。
@@ -25,8 +26,12 @@ def test_furniture_entry_declares_experimental_boxes_and_unsupported_angles() ->
     assert boxes.status == "experimental"
     assert rows["tilted_or_non_right_angle_boxes"].status == "unsupported"
     assert rows["tilted_or_non_right_angle_boxes"].outputs == ("furniture.yaw_deg",)
-    # 第 2 條原句；說反（例如「任意角度照算」）就紅。
-    assert rows["tilted_or_non_right_angle_boxes"].note == "不支援的方向（傾斜、非直角的轉角）明確拒收，不忽略角度。"
+    # 第 2 條原句（2026-11-30 起天雲可前後傾，#695）；說反（例如「任意角度照算」）就紅。
+    assert rows["tilted_or_non_right_angle_boxes"].note == (
+        "不支援的方向（天雲以外的傾斜、天雲左右歪、非直角的轉角）明確拒收，不忽略角度。")
+    tilted = rows["tilted_cloud_front_back"]
+    assert tilted.status == "experimental" and tilted.outputs == ("furniture.tilt_deg",)
+    assert "不寫成實際天雲精度已驗證" in tilted.note
     # 宣告本身就是答案：手寫整組，少宣告或多宣告一個都紅；每一個都要是報表真的有的鍵。
     assert set(boxes.outputs) == {
         "path_table.furniture_ids", "path_table.furniture_model", "path_table.blocked_wall_paths",

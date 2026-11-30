@@ -62,7 +62,7 @@ def symmetry_document(cuts: dict[str, list[Box]] | None = None, *, across_shift_
 
 
 def searching(zones: dict[str, list[str]], **fields: object) -> Doc:
-    """設計設定：列到的區都由程式最佳化（准用清單不寫，照全部可調材料與不貼）；其餘欄位照 ``fields``。"""
+    """設計設定：列到的區都最佳化材料（准用清單不寫，照全部可調材料與不貼）；其餘欄位照 ``fields``。"""
     return {"schema_version": "aosr.zone_design.v1", "scheme_id": NAME,
             "zones": {wall: {zone: {"mode": "search"} for zone in names} for wall, names in zones.items()}, **fields}
 

@@ -1,4 +1,4 @@
-"""真瀏覽器考「這間房貼什麼」那一頁的「拿去搜尋」從按下到離開這一頁（#1188 第 5、6 條）：存好之後、跳頁之前與跳頁途中
+"""真瀏覽器考「這間房貼什麼」那一頁的「拿去挑材料」從按下到離開這一頁（#1188 第 5、6 條）：存好之後、跳頁之前與跳頁途中
 這一頁都還鎖著（改的東西不會沒存就被帶去搜尋頁）；搜尋頁一直沒打開不會鎖死；被還在路上的改動擋下的那一句，
 那一批落地後還在。方案與材料庫都是考卷自己編的；只攔網路、伺服器是考卷自己起的。"""
 from __future__ import annotations
@@ -37,7 +37,7 @@ def _wait_routes(page: Page, held: list[Route], count: int) -> None:
 
 
 def _press_search_with_one_more_zone_ready(page: Page, sent: list[str]) -> tuple[dict[str, float], dict[str, float]]:
-    """一區已經由程式最佳化；另一區切換做法後又選回原樣。回圖上另一區與套用鈕的位置（等一下拿真滑鼠去點）。"""
+    """一區已經最佳化材料；另一區切換做法後又選回原樣。回圖上另一區與套用鈕的位置（等一下拿真滑鼠去點）。"""
     _open_overview(page)
     _settled(page)
     _click_zone(page, "yL/z3")
@@ -46,7 +46,7 @@ def _press_search_with_one_more_zone_ready(page: Page, sent: list[str]) -> tuple
     _click_zone(page, "y0/auto2")
     page.locator("#zone-panel-mode-search").check()
     page.locator("#zone-panel-mode-keep_original").check()
-    expect(page.locator("#zone-page-search")).to_have_text("拿去搜尋")
+    expect(page.locator("#zone-page-search")).to_have_text("拿去挑材料")
     expect(page.locator("#zone-panel-apply")).to_be_enabled()
     other = page.locator("#zone-map [data-wall='xL'][data-zone='auto1'] .zv-fill").bounding_box()
     button = page.locator("#zone-panel-apply").bounding_box()
@@ -66,7 +66,7 @@ def _mouse_cannot_change_anything(page: Page, boxes: tuple[dict[str, float], dic
 
 
 def test_nothing_can_be_changed_between_the_save_of_send_to_search_and_the_jump(tmp_path: Path, browser: Browser) -> None:
-    """#1188 第 5 條：「拿去搜尋」存好之後還要重讀清單才跳頁。那一段（這裡把結果清單扣住，撐開成必中）這一頁還鎖著：
+    """#1188 第 5 條：「拿去挑材料」存好之後還要重讀清單才跳頁。那一段（這裡把結果清單扣住，撐開成必中）這一頁還鎖著：
     真滑鼠點別區、按套用都沒作用、沒有送出換材料——不然那一批改動沒存就被帶去搜尋頁，搜尋頁讀到的比畫面上少。
     放行後照常跳到搜尋頁，磁碟上是按下那一刻那一份。"""
     _prepare(tmp_path)
@@ -130,7 +130,7 @@ def test_a_search_page_that_never_opens_gives_this_page_back_and_says_so(tmp_pat
         page.clock.fast_forward(60_000)
         _released(page)
         expect(page.locator("#zone-page-note")).to_have_text(
-            "方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「拿去搜尋」")
+            "方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「拿去挑材料」")
         expect(page.locator("#zone-page-note")).to_have_class("notice")
         assert page.url == f"{base}/?step=03"
         answers[0] = 200
@@ -142,9 +142,9 @@ def test_a_search_page_that_never_opens_gives_this_page_back_and_says_so(tmp_pat
 
 
 def test_the_words_of_a_blocked_send_to_search_are_still_there_after_what_blocked_it_lands(tmp_path: Path, browser: Browser) -> None:
-    """#1188 第 6 條：「拿去搜尋」被還在路上的一批改動擋下（見上面那一題）。那一批落地、平面圖檢查通過之後，被擋的那一句還在
+    """#1188 第 6 條：「拿去挑材料」被還在路上的一批改動擋下（見上面那一題）。那一批落地、平面圖檢查通過之後，被擋的那一句還在
     這一頁上——那一次什麼都沒存、沒跳頁，不能在零點幾秒內變回一片乾淨，看起來像按了沒反應。
-    之後再套用一批（新的動作）那一句才拿掉；再按一次「拿去搜尋」照常存、照常跳。"""
+    之後再套用一批（新的動作）那一句才拿掉；再按一次「拿去挑材料」照常存、照常跳。"""
     _prepare(tmp_path)
     blocked = "上一個動作還沒做完，這一次沒有儲存；等它做完再按一次"
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -172,7 +172,7 @@ def test_the_words_of_a_blocked_send_to_search_are_still_there_after_what_blocke
         # 那一批落地（做法寫好了）、它的平面圖檢查還扣著：那一句在。
         batch.release()
         _wait_held(page, plan, 1)
-        expect(page.locator("#zone-page-note")).to_have_text("1 區改成「由程式最佳化」")
+        expect(page.locator("#zone-page-note")).to_have_text("1 區改成「最佳化材料」")
         expect(said).to_have_text(blocked)
         # 平面圖檢查通過（輸入頁訊息列換成成功的一句）：那一句還在。
         with page.expect_response("**/api/plan") as checked:
@@ -202,7 +202,7 @@ OTHER = "send-other"
 
 
 def _blocked_with_the_batch_still_out(page: Page) -> tuple[_Held, _Held]:
-    """走到「拿去搜尋被擋、那一句寫上去了、擋住它的那一批還扣著（整頁鎖著）」。回那一批與它的平面圖檢查兩個扣住器。"""
+    """走到「拿去挑材料被擋、那一句寫上去了、擋住它的那一批還扣著（整頁鎖著）」。回那一批與它的平面圖檢查兩個扣住器。"""
     _open_overview(page)
     _settled(page)
     _click_zone(page, "yL/z3")
@@ -235,7 +235,7 @@ def _land(page: Page, batch: _Held, plan: _Held) -> None:
 
 
 def test_pressing_again_while_the_page_is_still_locked_does_not_drop_the_blocked_words(tmp_path: Path, browser: Browser) -> None:
-    """#1188 第 6 條（審查重現）：被擋那一句剛寫上去、那一批還在路上（整頁鎖著），使用者再按一次「拿去搜尋」——按不到，
+    """#1188 第 6 條（審查重現）：被擋那一句剛寫上去、那一批還在路上（整頁鎖著），使用者再按一次「拿去挑材料」——按不到，
     點擊落在頁面底層。那一下不算「按到東西」：那一批落地後那一句還在，沒存、沒跳頁。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -340,7 +340,7 @@ def test_refused_apply_keeps_draft_and_never_sends_search(tmp_path: Path, browse
         sent = []
         page.on("request", lambda r: sent.append(r.url) if r.method == "PUT" or "/gradient?" in r.url else None)
         page.route("**/api/zone-material/batch", lambda route: route.fulfill(status=400, json={"error": "自編材料遭拒"}))
-        page.get_by_role("button", name="套用並拿去搜尋").click()
+        page.get_by_role("button", name="套用並拿去挑材料").click()
         expect(page.locator("#zone-page-note")).to_contain_text("自編材料遭拒")
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "yL/z1")
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
@@ -360,7 +360,7 @@ def test_combined_search_holds_selection_until_check_finishes(tmp_path: Path, br
         held = _hold(page, f"**/api/{endpoint}")
         saved = []
         page.on("request", lambda r: saved.append(r.url) if r.method == "PUT" else None)
-        page.get_by_role("button", name="套用並拿去搜尋").click()
+        page.get_by_role("button", name="套用並拿去挑材料").click()
         _wait_held(page, held, 1)
         # 核對已卡住後才量此刻地圖上的第二區，點擊實際顯示的位置。
         other = page.locator("#zone-map [data-wall=yL][data-zone=z2] .zv-fill").bounding_box()
@@ -385,7 +385,7 @@ def test_combined_batch_reply_cannot_write_into_replacement_scheme(tmp_path: Pat
         _click_zone(page, "yL/z1")
         page.locator("#zone-panel-mode-search").check()
         batch = _hold(page, "**/api/zone-material/batch")
-        page.get_by_role("button", name="套用並拿去搜尋").click()
+        page.get_by_role("button", name="套用並拿去挑材料").click()
         _wait_held(page, batch, 1)
         assert page.evaluate("name => openScheme(name, true)", OTHER)
         state = "() => [scheme.scene.surface_zones_by_wall, zoneDesign.zones]"

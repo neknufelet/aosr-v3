@@ -40,7 +40,7 @@ from aosr.reporting.scheme import Scheme
 _BASELINE: Final = re.compile(rf"(?P<name>.+){re.escape(SUFFIX)}[0-9a-f]{{8}}\Z")
 _ADOPTED: Final = re.compile(rf"(?P<name>.+)-{ADOPTED_WORD}-[0-9a-f]{{8}}\Z")
 _REFINED: Final = re.compile(r"[0-9a-f]{32}-(?:baseline|trial-(?P<trial>[0-9]+))-verification\Z")
-MATERIALS_NOTE: Final = "每一面牆、每一區：指定貼哪一種、不貼，或交給程式最佳化；設好再從那一頁拿去搜尋"
+MATERIALS_NOTE: Final = "每一面牆、每一區：指定材料哪一種、不貼，或交給程式最佳化；設好再從那一頁拿去挑材料"
 # 方案那一列的「設定每一區貼什麼」單元 3 拿掉了（#1265）：指頂條真的有的兩顆（「換一個方案」選單、導覽列「這間房貼什麼」）。
 NO_SCHEME_MATERIALS_NOTE: Final = "先在頂條按「換一個方案」打開一份方案，再按頂上的「這間房貼什麼」"
 # 「挑材料」進的是首頁上「這間房貼什麼」那一層（#1198）：帶著方案名回首頁，首頁打開那一份再開那一頁（app.js 的 openZonesFromLink）。
@@ -51,8 +51,6 @@ ZONES_PARAMETER: Final = "zones"
 SCHEME_SECTION: Final = "#scheme-section"
 LAYOUT_NOTE: Final = "喇叭和座位放哪裡最好，交給電腦試很多種擺法"
 RESULT_NOTE: Final = "這一間算出來怎樣、比原牆基準好多少"
-ZONED_LAYOUT_NOTE: Final = "這一間的牆面分了區，電腦試擺位目前只能用在牆面沒分區的方案；到那一頁選一份沒分區的"
-NO_WHOLE_LAYOUT_NOTE: Final = "目前用不了：電腦試擺位只能用在牆面沒分區的方案，已存的每一份都分了區"
 
 
 def name_words(scheme_id: str) -> tuple[str, bool]:
@@ -123,17 +121,8 @@ def room_overview(scheme: Scheme, library: Sequence[LibraryEntry]) -> dict[str, 
             "named": front_wall(scheme) is not None}
 
 
-def zoned(scheme: Scheme) -> bool:
-    """牆面有沒有切塊（/search-start 只收整面牆，同 ``require_whole_walls``）。"""
-    try:
-        scheme.scene.require_whole_walls()
-    except ValueError:
-        return True
-    return False
-
-
 def scheme_line(scheme: Scheme, saved: Mapping[str, Scheme]) -> dict[str, object]:
-    """方案清單一列：白話說明、是不是自動存的、/search-start 收不收（不收寫原因）。"""
+    """方案清單一列：白話說明、是不是自動存的。分區的方案一樣進得了 /search-start（第二階段照分區原樣算）。"""
     title, auto = name_words(scheme.scheme_id)
     pieces = sum(1 for items in (scheme.scene.surface_zones_by_wall or {}).values()
                  for zone in items if isinstance(zone, RectangleZone))
@@ -141,8 +130,7 @@ def scheme_line(scheme: Scheme, saved: Mapping[str, Scheme]) -> dict[str, object
     parts.append(treated_words(scheme))
     if any(other.startswith(f"{scheme.scheme_id}-{ADOPTED_WORD}-") and _ADOPTED.fullmatch(other) for other in saved):
         parts.append("電腦挑過材料（第三階段搜尋）")
-    return {"name": scheme.scheme_id, "title": title, "text": "；".join(parts), "auto": auto,
-            "search_start_refused": "牆面分了區，電腦試擺位目前只能用在牆面沒分區的方案" if zoned(scheme) else ""}
+    return {"name": scheme.scheme_id, "title": title, "text": "；".join(parts), "auto": auto}
 
 
 def _with_scheme(url: str, name: str | None) -> str:
@@ -177,15 +165,12 @@ def home_view(latest: tuple[str, Scheme] | None, saved: Mapping[str, Scheme],
     url, scheme = latest
     name = scheme.scheme_id
     stored = name in saved
-    cut = zoned(scheme)
     return {"title": f"最近算的房間：{name_words(name)[0]}",
             "facts": f"{size_words(scheme)}；{treated_words(scheme)}",
             "room": room_overview(scheme, library),
             "links": {"result": {"url": url, "note": RESULT_NOTE},
                       "materials": zones_link(name if stored else None),
-                      "layout": {"url": _with_scheme("/search-start", name if stored and not cut else None),
-                                 "note": LAYOUT_NOTE if not cut else ZONED_LAYOUT_NOTE if any(
-                                     not zoned(other) for other in saved.values()) else NO_WHOLE_LAYOUT_NOTE}},
+                      "layout": {"url": _with_scheme("/search-start", name if stored else None), "note": LAYOUT_NOTE}},
             "schemes": schemes}
 
 

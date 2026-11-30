@@ -36,7 +36,6 @@ CLOSURE = (
     'aosr.materials.construction',
     'aosr.materials.construction_models',
     'aosr.materials.furniture_materials',
-    'aosr.materials.scattering',
     'aosr.materials.scattering_defaults',
     'aosr.materials.transfer_matrix',
     'aosr.physics',
@@ -120,5 +119,5 @@ PYTHON_MINOR = (3, 12)
 # #1066 物理變更（身分換、數字不變）：有限元素分片多一格自己的身分 fem-v1；正式 physics_identity_parts 重算，閉包與資料清單不變；109 原牆注入分片重跑跟 #1062 那份除身分、提交與耗時外逐位相同。
 # #1171 物理變更（身分換、既有構造數字不變）：多孔層加骨架壓縮模數與損耗兩格（黏住前面鋼板的 VPR 背襯，骨架彈簧串在板後）；正式 physics_identity_parts 重算，閉包與資料清單不變；改前 24 筆既有材料改後表面阻抗逐位相同。
 # #1354 物理變更（身分換、沒撞到的分區網格逐位不變）：網格前把相鄰牆差不到 1 微米的分界合成一個值；正式 physics_identity_parts 重算，閉包與資料清單不變。
-# #1400 物理變更（身分換、沒帶分區散射的場景數字不變）：分區可帶自己的散射係數（區→牆→0.1），細軸、密軸、反射篩檢與第三階段六類常數都照它算；正式 physics_identity_parts 重算，閉包加入 materials.scattering，資料清單不變。
-CODE_DIGEST = "c4d7368d7c91356f15ca9da65d9eac24009a1e5187bd8964062aaf5839f0e9b3"
+# #695 物理變更（身分換、傾角 0 時數字逐位不變）：天雲可前後傾斜，斜面鏡射、反射點與遮擋改在盒子本地座標算；正式 physics_identity_parts 重算，閉包與資料清單不變。
+CODE_DIGEST = "086287a884c53fb48375b9f226258b2836c9d094e503def860f33d1422a708c8"

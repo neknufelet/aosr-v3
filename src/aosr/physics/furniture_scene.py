@@ -91,7 +91,7 @@ def furniture_scene(items: Sequence[AbsoluteFurniture], room_size_m: Vec3, *,
     ordered = normalized_furniture(tuple(items)) or ()
     furniture = tuple(Furniture(item.furniture_id, FurnitureBox(
         kind=item.kind, width_m=item.width_m, depth_m=item.depth_m, height_m=item.height_m,
-        bottom_center_m=item.bottom_center_m, yaw_deg=item.yaw_deg, margin_m=margin_m,
+        bottom_center_m=item.bottom_center_m, yaw_deg=item.yaw_deg, tilt_deg=item.tilt_deg, margin_m=margin_m,
     )) for item in ordered)
     return furniture, margin_m
 
