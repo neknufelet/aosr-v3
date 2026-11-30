@@ -12,6 +12,7 @@ from typing import cast
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.gui.material_editor import user_library_path
+from tests.engine._material_list_steps import material_row
 from tests.engine._construction_gui_server import real_server
 from tests.engine.test_gui_browser import RAW_VALUES, _open, browser as browser
 
@@ -40,8 +41,8 @@ def _pixels(page: Page) -> dict[str, int]:
 
 
 def _row(page: Page, kind: str, material_id: str) -> None:
-    page.locator(f"#tab-{kind}").click()
-    page.locator(f'#panel-{kind} [data-id="{material_id}"] button.open').click()
+    del kind  # 哪一頁由清單自己說（material_row）
+    material_row(page, material_id).locator(".open").click()
 
 
 def test_a_builtin_opens_with_its_curve_labels_and_shaded_extrapolation(tmp_path: Path, browser: Browser) -> None:
@@ -183,7 +184,7 @@ def test_new_optimizable_form_labels_the_initial_curve(tmp_path: Path, browser: 
     with real_server(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         page.locator("#tab-optimizable").click()
-        page.get_by_role("button", name="新增可最佳化材料").click()
+        page.get_by_role("button", name="新增一種可調的棉").click()
         page.locator("#provenance").select_option("model")
         page.locator("#source").fill("自編試片紀錄")
         page.locator('#porous-fields input[name="flow_resistivity_pa_s_m2"]').fill("14900")

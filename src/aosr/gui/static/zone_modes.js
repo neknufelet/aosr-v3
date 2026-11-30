@@ -1,7 +1,7 @@
 /* 每一區的做法（#1105，#1082 第 1-3 段）：每一區（畫的、自動補的、整面一區）是「指定材料」「沒圈，用初始材質」「最佳化材料」
    （設計檔裡叫 fixed／keep_original／search）；最佳化材料的區一律存一份明確清單（allowed）。
    #1265 單元 3 之二第二趟起輸入頁那張舊做法表拆了：做法、材料、候選、最深都在「這間房貼什麼」那一頁的小框改（zone_overview.js，
-   換材料走 /api/zone-material/batch），輸入頁第 2 段右欄只列出來看（wall_section.js）；這一支留著做法的狀態、材料庫、共用的字與「拿去挑材料」。
+   換材料走 /api/zone-material/batch），輸入頁第 2 段右欄只列出來看（wall_section.js）；這一支留著做法的狀態、材料庫、共用的字與「開始挑材料」。
    做法存在設計設定（/api/designs，跟方案同名、跟著方案存）。材料選單讀材料庫（/api/materials），不另做一份。
    設計設定整份原樣帶著走（原方案、之後的段加的欄位都不丟），只改做法管的那幾格。 */
 let zoneDesign = null;
@@ -9,7 +9,7 @@ let zoneDesignStored = false;
 let zoneDesignNote = "";
 // 伺服器上那一份設計設定讀不到（壞檔或連不上）：這一頁不准存回去，免得一份空的蓋掉原本每一區的做法。
 let zoneDesignBroken = false;
-// 最近一次存方案時每一區的做法有沒有存成（沒設過、不必寫也算存成）；「拿去挑材料」靠它決定跳不跳。
+// 最近一次存方案時每一區的做法有沒有存成（沒設過、不必寫也算存成）；「開始挑材料」靠它決定跳不跳。
 let zoneDesignSaved = false;
 // 頁面上那一份做法換過幾次（每打開一份方案算一次）：存檔途中使用者換了方案，晚到的回覆不准把舊做法寫回來。
 let zoneDesignGeneration = 0;
@@ -19,7 +19,7 @@ let zoneLibraryProblem = "";
 
 let zoneNoteText = "";
 let zoneNoteKind = "";
-// 「拿去挑材料」（sendToSearch）沒送出去的那一句：{text, kind, generation}。輸入頁寫在頁底那顆鈕底下（zone-to-search-note，
+// 「開始挑材料」（sendToSearch）沒送出去的那一句：{text, kind, generation}。輸入頁寫在頁底那顆鈕底下（zone-to-search-note，
 // renderSearchAction），「這間房貼什麼」那一頁照舊寫在 zone-page-note（同一句，zoneNote 寫的）；下一次有別的回話（zoneNote）、
 // 換牆、換方案就拿掉。兩種句子收的時機不同（#1265 單元 3 之二收尾第二趟 B1）：
 // - 看著限制判決寫的（沒檢查成、超過限制、只放了固定成品、鋼板貼棉）：寫的時候記下那時問到第幾次限制判決（generation），
@@ -92,7 +92,7 @@ function zoneReferenceOnly(material, wall, key) {
   return [libraryLabel(material, wall, key), zoneLibraryMatch(originalMaterial(material), wall, key)].some(entry => entry && zoneReference?.ids.includes(entry.id));
 }
 // 伺服器說開跑會拒收的那幾句（限制檢查順便回的 reference_only：一組一句 {id, zones: [{wall, zone}…], text}，字與順序都是
-// 伺服器排的，這裡不接字）。一句是不是還「活著」只有這一支判斷（清單卡、頁底、兩顆「拿去挑材料」都只吃這裡回的）：
+// 伺服器排的，這裡不接字）。一句是不是還「活著」只有這一支判斷（清單卡、頁底、兩顆「開始挑材料」都只吃這裡回的）：
 // 它點名的區，恰好等於現在最佳化材料、清單去重排序後是同一份的所有區（方案裡有的），而且那份清單還有那一筆。
 // （不是最佳化材料的區沒有清單，自己一堆、對不上任何一句。）
 // 剛改過清單（取消那一筆、拆開、併進來）、新的檢查結果還沒回來時對不上，整句先不顯示，等新的結果回來再畫。
@@ -147,7 +147,7 @@ function zoneNote(text, kind) {
   const line = $("zone-page-note");
   if (line) { line.textContent = text; line.className = kind; }
 }
-// 「拿去挑材料」的回話：那一頁照舊（zoneNote），輸入頁寫在頁底那顆鈕底下（renderSearchAction 讀 zoneSearchSaid）。
+// 「開始挑材料」的回話：那一頁照舊（zoneNote），輸入頁寫在頁底那顆鈕底下（renderSearchAction 讀 zoneSearchSaid）。
 // byVerdict：這一句是看著限制判決寫的（講存檔結果的傳 false，見 zoneSearchSaid 上面）。
 function searchNote(text, kind, byVerdict = true) {
   zoneNote(text, kind);
@@ -225,7 +225,7 @@ function searchZoneCount() {
   }
   return count;
 }
-// 最佳化材料、清單只放了固定成品的區（表上紅框那幾區，只算現在切法裡還在的）：名字列出來，處理好之前不准拿去挑材料（#1176）。
+// 最佳化材料、清單只放了固定成品的區（表上紅框那幾區，只算現在切法裡還在的）：名字列出來，處理好之前不准開始挑材料（#1176）。
 function stuckZoneNames() {
   const names = [];
   for (const [wall, zones] of Object.entries(zoneDesign?.zones || {})) {
@@ -236,8 +236,8 @@ function stuckZoneNames() {
   }
   return names;
 }
-function stuckWords(names) { return `先處理${names.join("、")}的紅框（只放了固定成品，程式沒得選），處理好才能拿去挑材料`; }
-// 「拿去挑材料」：搜尋頁讀的是存好的方案與做法，先照畫面存一份；兩樣都存成才跳過去，沒存成留在這頁照講。
+function stuckWords(names) { return `先處理${names.join("、")}的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料`; }
+// 「開始挑材料」：搜尋頁讀的是存好的方案與做法，先照畫面存一份；兩樣都存成才跳過去，沒存成留在這頁照講。
 // 鎖（app.js 的 holdInput）從存檔一路拿到離開這一頁（#1188 第 5 條，同「計算」把重讀清單包在鎖裡）：存好之後還要重讀清單、
 // 搜尋頁也要一點時間才回來，那一段要是點得到、改得動，改的東西沒存就被帶去搜尋頁，搜尋頁讀到的比畫面上少。
 async function sendToSearch() {
@@ -254,10 +254,10 @@ async function sendToSearch() {
   const limits = await settledZoneLimits();
   // 限制檢查沒過（沒檢查成、有超過的）：不存不跳，頁底照講，並停在問題上（check_state.js：捲到第一個標紅的區、焦點在頂條那一句）。
   if (limits?.status !== "checked") {
-    searchNote(`限制沒檢查成（${limits?.message ?? "還沒檢查"}），先處理好再拿去挑材料`, "notice"); await stopAtCheck("limits", press.pressed); return;
+    searchNote(`限制沒檢查成（${limits?.message ?? "還沒檢查"}），先處理好再開始挑材料`, "notice"); await stopAtCheck("limits", press.pressed); return;
   }
   if (limitsRedCount()) {
-    searchNote(`有 ${limitsRedCount()} 條超過限制（標紅的區），改好之前不能拿去挑材料`, "notice"); await stopAtCheck("limits", press.pressed); return;
+    searchNote(`有 ${limitsRedCount()} 條超過限制（標紅的區），改好之前不能開始挑材料`, "notice"); await stopAtCheck("limits", press.pressed); return;
   }
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑一定被拒收，不存不跳，照伺服器那一句講。
   const refused = referenceRefusals();
@@ -289,14 +289,14 @@ async function leaveForSearch(url) {
     setTimeout(() => resolve(true), LEAVE_WAIT_MS);
     window.location.href = url;
   });
-  if (stayed) searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「拿去挑材料」", "notice", false);
+  if (stayed) searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「開始挑材料」", "notice", false);
 }
 function renderSearchAction() {
   const count = searchZoneCount(), button = $("zone-to-search"), note = $("zone-to-search-note");
   const red = limitsRedCount(), stuck = stuckZoneNames(), refused = referenceRefusals().map(line => line.text);
   const lockedEdit = finishedNames.has(openedId) && formHasEdits();
   button.disabled = !count || !!formRunning() || lockedEdit || red > 0 || stuck.length > 0 || refused.length > 0;
-  const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...refused, ...(red ? [`有 ${red} 條超過限制（標紅的區），改好之前不能拿去挑材料`] : [])];
+  const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...refused, ...(red ? [`有 ${red} 條超過限制（標紅的區），改好之前不能開始挑材料`] : [])];
   // 按了沒送出去的那一句（zoneSearchSaid）排在擋住的理由後面：擋住時那一句就是其中一條，照擋住的寫；沒擋才寫它，不被下一次重畫換掉。
   if (zoneSearchSaid?.generation != null && zoneLimitsShown > zoneSearchSaid.generation) dropSearchSaid();
   // 沒有要交的區（!count）鈕停用了：「…再按一次」那類話不寫在灰掉的鈕底下（審查設計洞 1）。

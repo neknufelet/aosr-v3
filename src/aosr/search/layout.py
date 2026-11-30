@@ -10,7 +10,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Literal
 
 from aosr.geometry.furniture import FurnitureKind
 from aosr.geometry.shoebox import Point, Room, Wall
@@ -212,12 +212,17 @@ def plan_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project:
     values = dict(zip(PLAN_QUANTITIES, plan_values(project.scene.plan), strict=True))
     for name, span in _plan_spans(settings):
         values[name] = min(span.high, max(span.low, span.low + unit[name] * (span.high - span.low)))
+    return plan_from_cells(values, settings.front_wall)
+
+
+def plan_from_cells(values: Mapping[str, float], front_wall: Literal["x0", "xL", "y0", "yL"]) -> RoomPlan | None:
+    """房型六格（公尺，鍵同 :data:`PLAN_QUANTITIES`）換成左右對稱的平面；六格全零回 None（長方形）。"""
     side = PlanSide(front_inset_m=values["plan_side_front_inset"], back_inset_m=values["plan_side_back_inset"])
     front = PlanCorner(along_end_m=values["plan_front_corner_end"], along_side_m=values["plan_front_corner_side"])
     back = PlanCorner(along_end_m=values["plan_back_corner_end"], along_side_m=values["plan_back_corner_side"])
-    if not any(values.values()):
+    if not any(values[name] for name in PLAN_QUANTITIES):
         return None  # 六格全零就是長方形，跟沒有平面的方案同一條計算路。
-    return RoomPlan(front_wall=settings.front_wall, left=side, right=side,
+    return RoomPlan(front_wall=front_wall, left=side, right=side,
                     front_left=front, front_right=front, back_left=back, back_right=back)
 
 

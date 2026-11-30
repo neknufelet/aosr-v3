@@ -10,14 +10,38 @@
   <script src="/static/app_shell.js" defer></script>
   <script src="/static/search_start.js" defer></script>
   <script src="/static/search_plan.js" defer></script>
+  <script src="/static/room3d.js" defer></script>
+  <script src="/static/search_source.js" defer></script>
+  <script src="/static/search_cloud.js" defer></script>
+  <script src="/static/search_results.js" defer></script>
 </head>
 <body class="app">
+<div class="top-scheme ss-source" data-top-tools>
+  <span id="ss-scheme-name" class="ss-name"></span>
+  <div class="bar-anchor"><button id="source-chip" type="button" aria-expanded="false" aria-controls="source-menu">選一份方案 ▾</button>
+    <div id="source-menu" class="bar-popup" hidden>
+      <section id="source-rooms" hidden><p class="lbl">01 搜房型結果 · 前 5 間</p><ol id="source-room-list"></ol></section>
+      <section id="scheme-block">
+        <p class="ss-scheme"><label>方案 <select id="scheme-pick"></select></label>
+          <button id="load-scheme" type="button">讀這份</button></p>
+        <p id="scheme-message" aria-live="polite"></p>
+        <details id="scheme-facts" class="fold" hidden><summary>這份方案</summary>
+          <ul id="facts-list"></ul>
+          <p class="hint">喇叭、座位、家具跟著方案走：回 01 改完存檔，再回這裡重讀。</p>
+        </details>
+      </section>
+      <a id="source-back" class="ss-back" href="/">回 01 換一間 ▸</a>
+    </div></div>
+</div>
 <div class="app-cols ss-cols">
   <main class="app-center ss-main">
-    <div class="ss-views"><span class="ss-view-title">平面</span><span id="plan-note" class="ss-note"></span></div>
+    <div class="ss-views"><span class="seg" role="group" aria-label="圖"><button type="button" id="view-plan" aria-pressed="true">平面</button><button type="button" id="view-3d" aria-pressed="false" title="按住拖曳旋轉">3D</button></span>
+      <button id="add-keep-out" type="button">＋ 禁區</button><span id="plan-note" class="ss-note"></span></div>
     <svg id="ss-plan" role="img" aria-label="喇叭與主位能動的範圍"></svg>
+    <canvas id="room-3d" role="img" aria-label="房間 3D 圖（按住拖曳旋轉）" hidden></canvas>
+  <details id="run-log" class="fold"><summary><span class="l2">第三層</span>執行紀錄 ▸</summary>
   <section id="jobs-block">
-    <h2>搜過的 <a class="ss-all" href="/searches">全部進度 ▸</a></h2>
+    <h2>搜過的 <a class="ss-all" href="/searches">全部進度 ▸</a> <span id="connection" class="ss-note" aria-live="polite">正在讀取…</span></h2>
     <div id="job-list"><p>還沒有從網頁開的擺位搜尋。</p></div>
   </section>
   <section id="job-block" hidden>
@@ -31,26 +55,16 @@
       <button id="job-resume" type="button" hidden>接續</button>
       <button id="job-select" type="button" hidden>把細算第一名放進結果清單、打開結果頁</button>
     </p>
-    <p class="hint">停止：搜尋與細算都在這一批算完才停（停止記號）；正在補低頻診斷等附件時按停，附件會被中斷、搜尋結果不受影響。
-      按停之後就不能接續；搜尋資料夾還沒建好就按停的，要重開一場。</p>
     <p id="job-result" hidden></p>
     <p id="job-message" aria-live="polite"></p>
     <details><summary>每一步的輸出最後幾行</summary><div id="job-steps"></div></details>
   </section>
+  </details>
   </main>
   <aside class="app-right ss-panel">
-    <div data-top-tools><p id="connection" aria-live="polite">正在讀取…</p></div>
-  <section id="scheme-block">
-    <p class="ss-scheme"><label>方案 <select id="scheme-pick"></select></label>
-      <button id="load-scheme" type="button">讀這份</button></p>
-    <p id="scheme-message" aria-live="polite"></p>
-    <details id="scheme-facts" class="fold" hidden><summary>這份方案</summary>
-      <ul id="facts-list"></ul>
-      <p class="hint">喇叭類型、座位、家具跟著方案走：要改回 01 房間改完存檔，再回這裡重讀。</p>
-    </details>
-  </section>
-
   <section id="form-block" hidden>
+    <details id="more" class="fold"><summary><span class="l2">第二層</span>更多設定 ▸</summary>
+    <div class="ss-more">
     <p id="previous-row" hidden><label>帶入之前一場 <select id="previous-pick"></select></label>
       <button id="load-previous" type="button" class="quiet">帶入</button></p>
     <p id="previous-message" class="hint" aria-live="polite"></p>
@@ -70,7 +84,7 @@
       </div>
     </div>
 
-    <h3 class="ss-group">左右一定對稱，座位在中線上 <span class="tip" data-tip="程式只調三個距離：喇叭離前牆、兩支間距、兩支喇叭的連線到主位。">?</span></h3>
+    <h3 class="ss-group">範圍 <span class="tip" data-tip="平面圖上拖框也是改這幾格。程式只調三個距離：喇叭離前牆、兩支間距、兩支喇叭的連線到主位；左右一定對稱，座位在中線上。">?</span></h3>
     <div class="option-grid ss-ranges">
       <label>喇叭離前牆（公尺）<span class="pair"><input id="front-low" type="number" step="any" placeholder="最近">～<input id="front-high" type="number" step="any" placeholder="最遠"></span></label>
       <label>兩支間距（公尺）<span class="pair"><input id="spacing-low" type="number" step="any" placeholder="最窄">～<input id="spacing-high" type="number" step="any" placeholder="最寬"></span></label>
@@ -91,23 +105,13 @@
         <label>聲學中心離箱底（公尺；空白＝箱高一半）<input id="cabinet-above" type="number" step="any"></label>
       </div>
     </div>
-    <div id="cloud-fields" hidden>
-      <h3 class="ss-group">天雲角度 <span class="tip" data-tip="靠喇叭那端往下為正。空白＝照方案的角度，不搜。">?</span></h3>
-      <div class="option-grid ss-ranges">
-        <label>前後傾角（度）<span class="pair"><input id="cloud-tilt-low" type="number" step="any" placeholder="最小">～<input id="cloud-tilt-high" type="number" step="any" placeholder="最大"></span></label>
-      </div>
-    </div>
     <h3 class="ss-group">禁區 <span class="tip" data-tip="門、走道：箱體與座位都不准進。房間座標，公尺。">?</span></h3>
     <div id="keep-out"></div>
-    <p><button id="add-keep-out" type="button">＋ 禁區</button></p>
-    <h3 class="ss-group">算多久 <span class="tip" data-tip="題數上限與「連續幾個沒改善就停」沒有產品預設，一定要填；不確定就從之前的一場帶入。用完預算停下來不代表找到最好的。">?</span></h3>
+    <h3 class="ss-group">停止</h3>
     <div class="option-grid">
-      <label>搜尋題數上限（題）<input id="budget" type="number" min="1" step="1"></label>
       <label>連續幾個沒改善就停（個）<input id="convergence" type="number" min="1" step="1"></label>
       <label>搜尋時間上限（小時；空白＝不限，批界才停、不含細算）<input id="time-budget" type="number" min="0" step="any"></label>
     </div>
-
-    <details id="more" class="fold"><summary>更多設定</summary>
       <div class="option-grid">
         <label>前牆（喇叭靠的那一面）<select id="front-wall">
           <option value="x0">x 起點牆</option><option value="xL">x 終點牆</option>
@@ -145,19 +149,53 @@
       <p><label><input id="liar" type="checkbox"> 同一批互相避開（constant liar：還沒算完的先當成算過了）</label></p>
       <p id="advanced-message" aria-live="polite"></p>
     </details>
+    <p class="ss-check"><button id="preview" type="button">只檢查設定</button></p>
+    <section id="preview-block" hidden>
+      <h3>要跑的設定</h3>
+      <ul id="preview-list"></ul>
+      <details><summary>交給搜尋命令列的設定（JSON）</summary><pre id="preview-json"></pre></details>
+    </section>
+    </div>
     </details>
-    <p class="ss-go"><button id="preview" type="button">檢查設定</button></p>
-    <p id="form-message" aria-live="polite"></p>
   </section>
-  <section id="preview-block" hidden>
-    <h2>要跑的設定</h2>
-    <ul id="preview-list"></ul>
-    <details><summary>交給搜尋命令列的設定（JSON）</summary><pre id="preview-json"></pre></details>
-    <p id="busy-line" class="notice" hidden></p>
-    <p><button id="start" type="button" class="primary">開始搜擺位</button></p>
-    <p id="start-message" aria-live="polite"></p>
+  <section id="cloud-block" class="ss-cloud" hidden aria-labelledby="cloud-title">
+    <h3 id="cloud-title" class="ss-group">天雲和家具</h3>
+    <p class="ss-switch"><button id="cloud-on" type="button" class="switch" aria-pressed="false" aria-label="天雲"><i></i></button>天雲</p>
+    <div id="cloud-fields" class="ss-cloud-grid" hidden>
+      <label for="cloud-width">長</label><input id="cloud-width" type="number" min="0" step="0.05" aria-label="天雲長（公尺）"><span>×</span><input id="cloud-depth" type="number" min="0" step="0.05" aria-label="天雲寬（公尺）"><span>m</span>
+      <label for="cloud-thick">厚</label><input id="cloud-thick" type="number" min="0" step="1" aria-label="天雲厚（公分）"><span class="u">cm</span>
+      <label for="cloud-gap" class="wide">下緣離天花</label><input id="cloud-gap" type="number" min="0" step="1" aria-label="天雲下緣離天花（公分）"><span class="u">cm</span>
+    </div>
+    <div id="cloud-tilt-fields" class="ss-cloud-grid ss-tilt" hidden>
+      <label for="cloud-tilt-low" class="wide">前後傾角 <span class="tip" data-tip="靠喇叭那端往下為正。空白＝照方案的角度，不搜。">?</span></label><input id="cloud-tilt-low" type="number" step="any" placeholder="最小" aria-label="天雲前後傾角最小（度）"><span>～</span><input id="cloud-tilt-high" type="number" step="any" placeholder="最大" aria-label="天雲前後傾角最大（度）"><span class="u">°</span>
+    </div>
+    <p id="cloud-message" class="ss-small" aria-live="polite"></p>
+    <details id="furniture-more" class="fold"><summary><span class="l2">第二層</span>沙發、茶几 ▸</summary>
+      <p class="ss-small"><span id="furniture-list"></span>　<a id="furniture-back" href="/">回 01 改 ▸</a></p>
+    </details>
   </section>
   </aside>
 </div>
+  <section id="placement-result" aria-labelledby="pr-title" hidden>
+    <div class="pr-head"><h3 id="pr-title">搜擺位結果</h3><span id="pr-conv"></span><span id="pr-conv-chart"></span></div>
+    <div id="pr-cols" class="pr-cols">
+      <div><p class="lbl">前 5 組 · 合分 · 低頻起伏 · 最強反射</p><ol id="pr-list"></ol></div>
+      <div id="pr-detail"><p id="pr-pick"></p><p id="pr-facts"></p>
+        <p class="lbl">主位（白）與周圍座位（灰）頻響 · 20–200 Hz</p><div id="pr-lf"></div>
+        <p class="lbl">主位早期反射 · 比直達聲低多少　<span id="pr-refl-sum"></span></p><div id="pr-refl"></div></div>
+    </div>
+  </section>
+<footer id="ss-go" class="ss-go">
+  <p id="form-message" aria-live="polite"></p>
+  <p id="start-message" aria-live="polite"></p>
+  <p id="busy-line" class="notice" hidden></p>
+  <p id="pr-note" aria-live="polite"></p>
+  <span id="pr-progress" class="prog-box" hidden><span class="prog" role="presentation"></span><span id="pr-progress-text" class="num"></span></span>
+  <button id="pr-stop" type="button" hidden>停止</button>
+  <label id="budget-box">最多<input id="budget" type="number" min="1" step="1" aria-label="搜擺位最多幾題">題</label>
+  <span id="ss-eta" class="num" aria-live="polite"></span>
+  <button id="start" type="button" class="primary">開始搜擺位</button>
+  <a id="use-first" class="button-link" href="/?step=03" aria-disabled="true">用第 1 組，下一步</a>
+</footer>
 </body>
 </html>

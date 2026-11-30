@@ -13,18 +13,13 @@
   <script src="/static/capabilities.js" defer></script>
   <script src="/static/modal.js" defer></script>
   <script src="/static/plan.js" defer></script>
+  <script src="/static/room3d.js" defer></script>
   <script src="/static/zone_result.js" defer></script>
+  <script src="/static/result_summary.js" defer></script>
   <script src="/static/results.js" defer></script>
 </head>
 <body class="app">
-<div class="app-cols">
-  <aside class="app-left">
-    <header id="page-head"><h1 id="page-title">房間計算結果</h1><p><a id="back-to-input" href="/">回方案輸入頁</a><a id="next-materials" hidden>這一間挑材料：每一面牆貼什麼</a></p>
-      <p id="identity"></p><p id="room-line"></p><p id="speaker-setup" hidden></p>
-      <p id="fingerprint-status" aria-live="polite"></p>
-      <details id="header-details" hidden><summary>技術細節（計算時間、版本碼）</summary><p id="timings"></p><p id="header-technical"></p></details>
-      <button id="fingerprint-rerun" hidden>用現在的程式重算</button><p id="fingerprint-rerun-state"></p></header>
-  </aside>
+<div class="app-cols rs-page">
   <main class="app-center">
     <p id="server-notice" class="notice" hidden></p><p id="run-notice" class="notice" hidden></p>
     <p id="loading">正在讀取並核對結果（讀回時用存下的資料重評一次，確認分數沒被改過）…</p>
@@ -32,6 +27,47 @@
       <details id="reject-detail" hidden><summary>技術細節</summary><p id="reject-technical"></p></details>
       <button id="rerun">用現在的程式重算</button><p id="rerun-state"></p></section>
     <div id="content" hidden>
+      <div id="standing-box" class="rs-standing" hidden><p id="fingerprint-status" aria-live="polite"></p>
+        <button id="fingerprint-rerun" hidden>用現在的程式重算</button><p id="fingerprint-rerun-state"></p></div>
+      <section id="result-first" class="rs-first" aria-label="結果第一層">
+        <p class="rs-overview"><b>總覽</b><span id="result-overview"></span>
+          <span class="rs-go"><a id="back-to-input" href="/">回 01 改方案</a><a id="next-materials" hidden>這一間挑材料：每一面牆貼什麼</a></span></p>
+        <div class="rs-headrow"><h2 id="result-headline"></h2><button type="button" id="unsure-button" class="rs-link-quiet">不確定 ▸</button></div>
+        <div class="rs-top">
+          <div class="rs-roomcol">
+            <svg id="result-room" class="rs-room" role="img" aria-label="房間：實心是要貼的位置"></svg>
+            <p class="rs-cap" id="result-room-cap">實心＝要貼的位置</p>
+          </div>
+          <div class="rs-grid">
+            <div id="result-figures" class="rs-figures"></div>
+            <div id="baseline-box" class="rs-baseline" hidden><p id="baseline-say" aria-live="polite"></p>
+              <button id="baseline-start" type="button">算原牆</button></div>
+          </div>
+        </div>
+      </section>
+      <section id="result-data" class="rs-data" aria-label="聲學數據">
+        <div class="rs-tabs" role="tablist"><b>聲學數據</b>
+          <button type="button" role="tab" data-tab="response">頻響</button>
+          <button type="button" role="tab" data-tab="low">低頻</button>
+          <button type="button" role="tab" data-tab="reflect">反射</button>
+          <button type="button" role="tab" data-tab="decay">衰減</button>
+          <button type="button" role="tab" data-tab="seats">聽位能量</button>
+        </div>
+        <div class="rs-tabbody">
+          <div class="rs-pane" id="rs-pane"></div>
+          <aside class="rs-unsure" id="unsure-section"><p class="rs-cap" id="unsure-title">不確定的地方</p><ol id="unsure-list"></ol></aside>
+        </div>
+        <div class="rs-more-bar" id="result-more-bar"></div>
+      </section>
+      <section id="build-block" class="rs-build" hidden>
+        <div class="rs-build-head"><h2>施工</h2><span class="rs-cap" id="build-sub"></span>
+          <button type="button" id="build-more" data-more="zone-result">施工總表 ▸</button>
+          <button type="button" id="export-build" class="rs-export" hidden>匯出施工清單</button></div>
+        <div id="build-list"></div>
+      </section>
+      <p class="rs-all"><button type="button" id="result-more-open" class="rs-deeper"><span class="rs-layer">第三層</span>全部明細 ▸</button></p>
+<div id="result-more" hidden>
+      <p class="rs-more-head"><button type="button" id="result-more-close" class="rs-link">收起明細 ▴</button></p>
       <p id="material-research-notice" class="notice" hidden></p>
       <section><h2>各類結果</h2><p id="ranking-state"></p><p id="ranking-approximation" hidden></p><p id="ideal-source-note"></p><p id="cost-note"></p><div id="categories"></div>
         <details id="category-details"><summary>技術細節（評估器版本、原因碼）</summary><div id="category-technical"></div></details></section>
@@ -52,10 +88,10 @@
         </div>
         <p id="result-plan-detail" aria-live="polite"></p><ul id="result-plan-legend"></ul>
       </section>
-      <section><h2>頻響</h2><p>每條曲線只是一支喇叭在一個位置的結果；沒有兩支加總。</p>
+      <section id="response-section"><h2>頻響</h2><p>每條曲線只是一支喇叭在一個位置的結果；沒有兩支加總。</p>
         <p id="frequency-furniture-note" hidden><a href="#furniture"></a></p>
         <div id="speaker-buttons" class="actions"></div><div id="chart"></div></section>
-      <section><h2>聆聽區逐點</h2><p id="listening-scope"></p><p id="listening-status"></p>
+      <section id="listening-section"><h2>聆聽區逐點</h2><p id="listening-scope"></p><p id="listening-status"></p>
         <p>選一對位置，頻響圖只留這兩點的曲線，下面列出兩點差多少；周圍點彼此的配對在下拉選單裡，按「全部位置」回到全部曲線。</p>
         <div id="pair-buttons" class="actions"></div><div id="pair-detail"></div>
         <h3>每組平均差與最差位置對</h3><div id="summary"></div></section>
@@ -66,13 +102,18 @@
         <div id="modal-report"></div></section>
       <details id="alerts-fold" class="raw"><summary>警戒明細（逐筆峰谷、顫動）</summary>
         <section><h2>警戒</h2><div id="alerts"></div></section></details>
-      <section><h2>殘響</h2><p id="reverb-note"></p><p id="reverb-compare-note"></p><div id="reverb"></div></section>
+      <section id="reverb-section"><h2>殘響</h2><p id="reverb-note"></p><p id="reverb-compare-note"></p><div id="reverb"></div></section>
       <details id="reflections-fold" class="raw"><summary>反射明細（逐條路徑）</summary>
         <section><h2>反射</h2><div id="reflections"></div></section></details>
       <section id="furniture" hidden><h2>家具</h2><div id="furniture-list"></div>
         <p id="furniture-reason"></p><div id="furniture-notes"></div></section>
       <section><h2>模型沒算到</h2><ul id="not-modeled"></ul>
         <h2>要人工確認</h2><ul id="manual-checks"></ul></section>
+      </div>
+      <footer id="page-head" class="rs-origin"><h1 id="page-title">房間計算結果</h1>
+        <p id="identity"></p><p id="room-line"></p><p id="speaker-setup" hidden></p>
+        <details id="header-details" hidden><summary>技術細節（計算時間、版本碼）</summary><p id="timings"></p><p id="header-technical"></p></details>
+</footer>
     </div>
   </main>
 </div>

@@ -1,0 +1,115 @@
+"""01「初始材質」（#1342 設計稿 IA01）真網頁：牆 4 面／地板／天花／門窗四列照方案寫，▸ 打開換一筆材料庫裡本身就是一整面的材料，
+存檔後方案那幾面逐欄等於材料庫那一筆；切了區的牆，沒圈的那一區與貼上去那幾層背後的牆一起換，貼上去的那幾層不動。
+
+方案是這裡自編的（_furniture_cases 手定房間；前牆切兩區，一區貼玻璃棉在原牆上）；答案照考卷自己讀的材料庫那一筆。"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import cast
+
+from playwright.sync_api import Browser, expect
+
+from aosr.materials.library import builtin_entries, fixed_surface
+from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
+from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _save, _write
+
+Doc = dict[str, object]
+HARD = "hard_surface_average"
+WOOL = "glass_wool_48k_50mm"
+
+
+def _material(entry_id: str) -> Doc:
+    entry, = [item for item in builtin_entries() if item.id == entry_id]
+    material = fixed_surface(entry)
+    assert material is not None
+    return cast(Doc, material.model_dump(mode="json"))
+
+
+def _filled(material: Doc) -> Doc:
+    """實測表空白的虛部當 0（方案檔不收空白，進物理時本來就這樣補）。"""
+    points = cast(list[Doc], material["points"])
+    return material | {"points": [point | {"imag_pa_s_m": point.get("imag_pa_s_m") or 0.0} for point in points]}
+
+
+def _zoned_room() -> tuple[Doc, Doc]:
+    """六面改成分區寫法；前牆（x0）切左右兩半，左半貼 48K 玻璃棉在原牆上，右半沒圈。回方案與原牆。"""
+    document = _room(ROOM)
+    scene = cast(Doc, document["scene"])
+    impedance = cast(dict[str, float], scene.pop("impedance_pa_s_per_m_by_wall"))
+    zones: dict[str, list[Doc]] = {wall: [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": value}}]
+                                   for wall, value in impedance.items()}
+    original: Doc = {"kind": "constant_impedance", "impedance_pa_s_m": impedance["x0"]}
+    wool = _material(WOOL)
+    zones["x0"] = [{"area": "rectangle", "id": "a", "u_m": [0.0, 3.0], "v_m": [0.0, 3.2],
+                    "material": {"kind": "mounted_on_wall", "layers": wool["layers"], "wall": original}},
+                   {"area": "rectangle", "id": "b", "u_m": [3.0, 6.0], "v_m": [0.0, 3.2], "material": original}]
+    scene["surface_zones_by_wall"] = zones
+    return document, original
+
+
+def test_rows_follow_the_scheme_and_a_new_wall_material_saves(tmp_path: Path, browser: Browser) -> None:
+    document, original = _zoned_room()
+    _write(tmp_path, document)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        rows = page.locator("#initial-materials .initial-row")
+        expect(rows).to_have_count(4)
+        number = f"{cast(float, original['impedance_pa_s_m']):,.12g}"
+        expect(rows.nth(0)).to_contain_text("牆 4 面")
+        expect(rows.nth(0)).to_contain_text(f"固定阻抗 {number}")
+        expect(rows.nth(3)).to_contain_text("門窗")
+        expect(rows.nth(3)).to_contain_text("沒有")  # 貼玻璃棉那一區不是門窗
+        rows.nth(0).click()
+        choices = page.locator("#initial-materials .initial-pick button")
+        expect(choices.filter(has_text="固定阻抗")).to_have_attribute("aria-pressed", "true")
+        expect(choices.filter(has_text="門")).to_have_count(0)  # 門窗不當初始材質
+        expect(choices.filter(has_text="窗")).to_have_count(0)
+        choices.filter(has_text="一般硬牆面").click()
+        expect(rows.nth(0)).to_contain_text("一般硬牆面")
+        expect(rows.nth(1)).to_contain_text("固定阻抗")  # 地板沒動
+        _save(page)
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        walls = stored["scene"]["surface_zones_by_wall"]
+        hard = _filled(_material(HARD))
+        for wall in ("xL", "y0", "yL"):
+            assert walls[wall][0]["material"] == hard
+        mounted, plain = walls["x0"]
+        assert plain["material"] == hard
+        assert mounted["material"]["wall"] == hard
+        assert mounted["material"]["layers"] == _material(WOOL)["layers"]  # 貼上去的那幾層不動
+        assert walls["floor"][0]["material"] == {"kind": "constant_impedance", "impedance_pa_s_m": original["impedance_pa_s_m"]}
+        _assert_quiet(watched)
+
+
+def test_a_zone_assigned_its_own_material_stays_and_a_replaced_zone_drops_the_old_scattering(tmp_path: Path, browser: Browser) -> None:
+    """審查（#1425 第 9、10 條）：後牆切兩區，右半在分區設計裡明寫指定材料（材料剛好跟原牆一樣），換「牆 4 面」時不准被換掉；
+    右牆整面一區原本帶散射係數，換成沒帶散射的材料後那一格要拿掉，不留上一種材料的。"""
+    document, original = _zoned_room()
+    scene = cast(Doc, document["scene"])
+    zones = cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])
+    zones["y0"] = [{"area": "rectangle", "id": "c", "u_m": [0.0, 3.5], "v_m": [0.0, 3.2], "material": original},
+                   {"area": "rectangle", "id": "d", "u_m": [3.5, 7.0], "v_m": [0.0, 3.2], "material": original}]
+    zones["xL"][0]["scattering"] = {"value": 0.4, "source": "考卷自編"}
+    _write(tmp_path, document)
+    (tmp_path / "designs").mkdir(exist_ok=True)
+    design = {"schema_version": "aosr.zone_design.v1", "scheme_id": ROOM,
+              "zones": {"y0": {"c": {"mode": "keep_original"}, "d": {"mode": "fixed"}}}}
+    (tmp_path / "designs" / f"{ROOM}.json").write_text(json.dumps(design), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        rows = page.locator("#initial-materials .initial-row")
+        rows.nth(0).click()
+        page.locator("#initial-materials .initial-pick button").filter(has_text="一般硬牆面").click()
+        expect(rows.nth(0)).to_contain_text("一般硬牆面")
+        _save(page)
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        walls = stored["scene"]["surface_zones_by_wall"]
+        hard = _filled(_material(HARD))
+        plain, assigned = walls["y0"]
+        assert plain["material"] == hard
+        assert assigned["material"] == original  # 明寫指定的那一區不動
+        assert walls["xL"][0]["material"] == hard and "scattering" not in walls["xL"][0]
+        _assert_quiet(watched)
