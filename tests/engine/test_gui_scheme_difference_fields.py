@@ -186,11 +186,14 @@ def _cloud_fields(scheme: Scheme) -> set[str]:
     assert isinstance(item, dict)
     item.update(kind="ceiling_cloud", material="wood", placement={"bottom_center_m": [2.0, 3.0, 2.0], "yaw_deg": 0})
     cloud = Scheme.model_validate(document)
-    cases: tuple[tuple[str, Json], ...] = (("bottom_center_m", [2.1, 3.0, 2.0]), ("yaw_deg", 90))
+    cases: tuple[tuple[str, Json], ...] = (("bottom_center_m", [2.1, 3.0, 2.0]), ("yaw_deg", 90), ("tilt_deg", 8.0))
     for field, value in cases:
         changes = scheme_differences(cloud, _change(document, ("furniture", 0, "placement", field), value))
         assert {row.path for row in changes} == {f"furniture.seat.placement.{field}"}
-    return {"furniture[].placement.bottom_center_m", "furniture[].placement.yaw_deg"}
+    # 水平那份存檔沒有 tilt_deg 這一格，比較照樣列成 0 對 8，不寫「未設定」（#695）。
+    tilt, = scheme_differences(cloud, _change(document, ("furniture", 0, "placement", "tilt_deg"), 8.0))
+    assert "未設定" not in tilt.a_text + tilt.b_text
+    return {"furniture[].placement.bottom_center_m", "furniture[].placement.yaw_deg", "furniture[].placement.tilt_deg"}
 
 
 def _surface_fields(scheme: Scheme) -> set[str]:

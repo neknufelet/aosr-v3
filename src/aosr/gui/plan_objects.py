@@ -11,7 +11,7 @@ from aosr.physics.furniture_paths import Furniture
 from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.reporting.display import furniture_name
 from aosr.reporting.furniture_layout import FurnitureLayout, _box, direct_blockers
-from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture
+from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture, project_facing
 from aosr.search.constraints import _cabinet
 from aosr.search.labels import SPEAKER_SETUP
 from aosr.search.layout_settings import Cabinet
@@ -23,7 +23,38 @@ def _side(polygon: tuple[tuple[float, float], ...], bottom: float, top: float
     return (low, bottom), (high, bottom), (high, top), (low, top)
 
 
+def _hull(points: list[tuple[float, float]]) -> tuple[tuple[float, float], ...]:
+    """凸包（逆時針）；斜天雲的平面與側面投影用。"""
+    ordered = sorted(set(points))
+
+    def turn(o: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower: list[tuple[float, float]] = []
+    upper: list[tuple[float, float]] = []
+    for point in ordered:
+        while len(lower) >= 2 and turn(lower[-2], lower[-1], point) <= 0.0:
+            lower.pop()
+        lower.append(point)
+    for point in reversed(ordered):
+        while len(upper) >= 2 and turn(upper[-2], upper[-1], point) <= 0.0:
+            upper.pop()
+        upper.append(point)
+    return tuple(lower[:-1] + upper[:-1])
+
+
+def _tilted_corners(item: AbsoluteFurniture) -> tuple[tuple[float, float, float], ...]:
+    """斜天雲八個角；只借盒子的轉軸規則，不驗擺放（擺放錯也要畫得出來）。"""
+    lift = 2.0 * (item.width_m + item.depth_m + item.height_m)
+    x, y, z = item.bottom_center_m
+    box = FurnitureBox(kind=item.kind, width_m=item.width_m, depth_m=item.depth_m, height_m=item.height_m,
+                       bottom_center_m=(0.0, 0.0, lift), yaw_deg=item.yaw_deg, tilt_deg=item.tilt_deg, margin_m=0.0)
+    return tuple((cx + x, cy + y, cz - lift + z) for cx, cy, cz in box.corners_m)
+
+
 def _footprint(item: AbsoluteFurniture) -> tuple[tuple[float, float], ...]:
+    if item.tilt_deg != 0.0:
+        return _hull([(cx, cy) for cx, cy, _ in _tilted_corners(item)])
     x, y, _ = item.bottom_center_m
     # 只借貼地原點盒子的尺寸規則，避免擺放驗證擋掉懸空或出界家具的圖。
     width, depth, _ = FurnitureBox(
@@ -33,21 +64,42 @@ def _footprint(item: AbsoluteFurniture) -> tuple[tuple[float, float], ...]:
             (x + width / 2, y + depth / 2), (x - width / 2, y + depth / 2))
 
 
+def _tilt_text(item: AbsoluteFurniture, scheme: Scheme) -> str:
+    """斜天雲照聆聽方向講哪一端低；面向定不出或天雲橫著放時講盒子自己的傾角（帶正負）。"""
+    from aosr.search.layout import _depth_along_facing
+
+    try:
+        along = _depth_along_facing(item.yaw_deg, project_facing(scheme))
+    except ValueError:
+        along = 0.0
+    if along == 0.0:
+        return f"、傾角 {item.tilt_deg:g} 度"
+    down = -item.tilt_deg * along
+    return f"、靠喇叭那端往{'下' if down > 0.0 else '上'} {abs(item.tilt_deg):g} 度"
+
+
 def _furniture(item: AbsoluteFurniture, scheme: Scheme) -> dict[str, object]:
     x, y, bottom = item.bottom_center_m
     polygon = _footprint(item)
     top = bottom + item.height_m
+    side = _side(polygon, bottom, top)
+    tilt_text = ""
+    if item.tilt_deg != 0.0:
+        corners = _tilted_corners(item)
+        bottom, top = min(c[2] for c in corners), max(c[2] for c in corners)
+        side = _hull([(cx, cz) for cx, _, cz in corners])
+        tilt_text = _tilt_text(item, scheme)
     original = next(spec for spec in scheme.furniture or () if spec.furniture_id == item.furniture_id)
     placement = original.placement
     relation = (f"跟著主位，前方 {placement.forward_m:.2f}、左方 {placement.left_m:.2f} 公尺、"
                 f"相對角 {placement.yaw_deg:g} 度" if isinstance(placement, ListenerPlacement)
                 else "固定在房間座標")
     detail = (f"{furniture_name(item.kind, item.furniture_id)}：{relation}；"
-              f"底面中心 x {x:.2f}、y {y:.2f}、z {bottom:.2f} 公尺、房間角度 {item.yaw_deg:g} 度；"
+              f"底面中心 x {x:.2f}、y {y:.2f}、z {item.bottom_center_m[2]:.2f} 公尺、房間角度 {item.yaw_deg:g} 度{tilt_text}；"
               f"寬 {item.width_m:.2f} × 深 {item.depth_m:.2f} × 高 {item.height_m:.2f} 公尺；"
-              f"底面 {bottom:.2f}、頂面 {top:.2f} 公尺")
+              + (f"最低 {bottom:.2f}、最高 {top:.2f} 公尺" if tilt_text else f"底面 {bottom:.2f}、頂面 {top:.2f} 公尺"))
     return {"id": item.furniture_id, "key": f"furniture:{item.furniture_id}", "kind": item.kind,
-            "polygon": polygon, "side_polygon": _side(polygon, bottom, top),
+            "polygon": polygon, "side_polygon": side,
             "bottom_m": bottom, "top_m": top, "detail_text": detail, "blocked": False}
 
 
@@ -119,9 +171,14 @@ def plan_objects(scheme: Scheme, *, mark_blockers: bool = False) -> dict[str, ob
 
 def changed_furniture_keys(a: Scheme, b: Scheme) -> tuple[str, ...]:
     """只比畫出的絕對盒子；材質與相對欄位本身不影響邊線記號。"""
+    def shape(item: AbsoluteFurniture) -> tuple[object, ...]:
+        if item.tilt_deg == 0.0:
+            return (_footprint(item), item.bottom_center_m[2], item.height_m)
+        # 斜天雲比八個角（排好、捨到奈米）：同一塊板換一種寫法（轉 180 度加反向傾角）不算改，只差斜向就算改。
+        return tuple(sorted(tuple(round(value, 9) + 0.0 for value in corner) for corner in _tilted_corners(item)))
+
     def boxes(scheme: Scheme) -> dict[str, tuple[object, ...]]:
-        return {item.furniture_id: (_footprint(item), item.bottom_center_m[2], item.height_m)
-                for item in absolute_furniture(scheme) or ()}
+        return {item.furniture_id: shape(item) for item in absolute_furniture(scheme) or ()}
     first, second = boxes(a), boxes(b)
     return tuple(f"furniture:{name}" for name in sorted(first.keys() | second.keys())
                  if first.get(name) != second.get(name))
