@@ -86,9 +86,11 @@ def test_search_start_script_reads_its_numbers_from_the_registry() -> None:
     body = script[script.index("function defaultAdvanced("):]
     body = body[:body.index("\n}\n")]
     keys = set(re.findall(r'defaults\["([a-z_.]+)"\]', body))
-    assert keys == {"search.n_startup_trials", "search.batch_size", "search.max_workers", "search.constant_liar"}
+    assert keys == {"search.n_startup_trials", "search.batch_size", "search.max_workers", "search.constant_liar",
+                    "placement_search.budget", "placement_search.convergence_run", "placement_search.refine_budget",
+                    "placement_search.refine_convergence"}  # #1342 02 一鍵開跑：沒搜過的方案題數、停止、細算也照清單
     assert all(key in {param.key for param in _registry().param} for key in keys)
-    assert not re.search(r'put\("(startup|batch|workers)",\s*\d', script), "搜尋開跑頁又寫回一份數字"
+    assert not re.search(r'put\("(startup|batch|workers|budget|convergence|refine-budget|refine-convergence)",\s*\d', script), "搜尋開跑頁又寫回一份數字"
     assert "/api/params" in script
     assert 'byId("liar").checked = true' not in script
     assert not re.search(r'id="liar"[^>]*checked', (STATIC / "search_start.html").read_text(encoding="utf-8"))

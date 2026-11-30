@@ -60,7 +60,9 @@ function chairLines(at, from) {
 
 function drawRoom3d() {
   const canvas = byId("room-3d");
-  if (!canvas || typeof scheme === "undefined" || !scheme?.scene?.room_m) return;
+  // 01 搜房型結果選了一間（或搜尋中的第一名）就畫那一間（room_search.js），不然照表單。
+  const drawn = window.room3dScheme?.() || (typeof scheme === "undefined" ? null : scheme);
+  if (!canvas || !drawn?.scene?.room_m) return;
   const width = canvas.clientWidth, height = canvas.clientHeight;
   if (!width || !height) return;
   const ratio = window.devicePixelRatio || 1;
@@ -68,7 +70,7 @@ function drawRoom3d() {
   const g = canvas.getContext("2d");
   g.setTransform(ratio, 0, 0, ratio, 0, 0);
   g.clearRect(0, 0, width, height);
-  const {Lx, Ly, Lz} = scheme.scene.room_m;
+  const {Lx, Ly, Lz} = drawn.scene.room_m;
   if (![Lx, Ly, Lz].every(v => Number.isFinite(v) && v > 0)) return;
   // 房間置中、照轉過之後的外框縮放。
   const corners = [];
@@ -93,7 +95,8 @@ function drawRoom3d() {
     return x * Math.sin(yaw) * Math.cos(pitch) + y * Math.cos(yaw) * Math.cos(pitch) - (point[2] - Lz / 2) * Math.sin(pitch); };
   let near = 0;
   for (let i = 1; i < 8; i++) if (depth(v(i)) < depth(v(near))) near = i;
-  stroke(box.filter(([a, b]) => a !== near && b !== near).map(([a, b]) => [v(a), v(b)]), soft);
+  // 房間的邊用淡灰細線（設計稿 v45），喇叭、椅子用亮線，房間不搶戲。
+  stroke(box.filter(([a, b]) => a !== near && b !== near).map(([a, b]) => [v(a), v(b)]), "#8a8e95");
   stroke(box.filter(([a, b]) => a === near || b === near).map(([a, b]) => [v(a), v(b)]), faint, 1, [4, 3]);
   // 牆名寫在每一面的中間，被擋在後面的那兩面才寫（看得到裡面的那幾面）。
   g.font = "12px " + css("--sans", "sans-serif"); g.fillStyle = soft; g.textAlign = "center";
@@ -103,24 +106,49 @@ function drawRoom3d() {
   const wallMiddle = {x0: [0, Ly / 2], xL: [Lx, Ly / 2], y0: [Lx / 2, 0], yL: [Lx / 2, Ly]}[frontWall];
   if (wallMiddle) label("前牆", [...wallMiddle, Lz * 0.85]);
   label("地板", [Lx * 0.9, Ly / 2, 0]);
-  const primary = scheme.receiver_set?.points?.find(point => point.role === "primary");
+  // 天雲：照方案存的位置畫成一片薄板（02 開了天雲才有）；寬照轉向，0 度沿 x。
+  for (const item of drawn.furniture || []) {
+    const bottom = item?.placement?.bottom_center_m;
+    if (item?.kind !== "ceiling_cloud" || !Array.isArray(bottom)) continue;
+    const turn = (item.placement.yaw_deg || 0) * Math.PI / 180, w = [Math.cos(turn), Math.sin(turn)], d = [-w[1], w[0]];
+    const corner = (a, b, z) => [bottom[0] + w[0] * a * item.width_m / 2 + d[0] * b * item.depth_m / 2,
+                                 bottom[1] + w[1] * a * item.width_m / 2 + d[1] * b * item.depth_m / 2, z];
+    const rings = [bottom[2], bottom[2] + item.height_m].map(z => [corner(-1, -1, z), corner(1, -1, z), corner(1, 1, z), corner(-1, 1, z)]);
+    const edges = [];
+    for (let i = 0; i < 4; i++) edges.push([rings[0][i], rings[0][(i + 1) % 4]], [rings[1][i], rings[1][(i + 1) % 4]], [rings[0][i], rings[1][i]]);
+    stroke(edges, soft, 1);
+    label("天雲", [bottom[0], bottom[1], bottom[2] - 0.15]);
+  }
+  const primary = drawn.receiver_set?.points?.find(point => point.role === "primary");
   const seat = primary ? primary.position_m : [Lx * 0.55, Ly / 2, 1.2];
-  const setup = scheme.speaker_setup;
-  const placed = Object.entries(scheme.speakers || {}).filter(([, speaker]) =>
+  const setup = drawn.speaker_setup;
+  const placed = Object.entries(drawn.speakers || {}).filter(([, speaker]) =>
     speaker && [speaker.x, speaker.y, speaker.z].every(Number.isFinite));  // 格子空著的那一支先不畫，不當成 0
   for (const [id, speaker] of placed) {
     const where = [speaker.x, speaker.y, speaker.z];
     stroke(speakerLines(where, seat, setup), ink, 1.2);
     const [x, y] = at([speaker.x, speaker.y, cabinetBottom(where, setup) + (setup?.cabinet || BOOKSHELF).height_m + 0.12]);
-    const role = scheme.channel_group?.channels?.find(channel => channel.speaker_id === id)?.role;  // 左右照聲道，不照代號
+    const role = drawn.channel_group?.channels?.find(channel => channel.speaker_id === id)?.role;  // 左右照聲道，不照代號
     g.fillStyle = ink; g.fillText(role === "left" ? "左" : role === "right" ? "右" : id, x, y);
   }
   const middle = placed.map(([, speaker]) => speaker);
   const from = middle.length ? [middle.reduce((s, p) => s + p.x, 0) / middle.length, middle.reduce((s, p) => s + p.y, 0) / middle.length] : [0, Ly / 2];
   stroke(chairLines(seat, from), ink, 1.2);
-  const [ex, ey] = at(seat);
-  g.beginPath(); g.setLineDash([]); g.strokeStyle = ink; g.arc(ex, ey, 4, 0, 2 * Math.PI); g.stroke();
-  g.fillStyle = ink; g.textAlign = "left"; g.fillText("主位", ex + 8, ey - 6);
+  // 主位畫成一顆頭：圓、兩邊耳朵、底下一道肩膀（老闆 11-30：不要靶心）。耳朵就是程式量聲音的那一點的高度。
+  const head = headParts(seat, from);
+  stroke(head.shoulders, ink, 1.2);
+  const [ex, ey] = at(seat), [rx, ry] = at(head.rim), radius = Math.max(4, Math.hypot(rx - ex, ry - ey));
+  g.beginPath(); g.setLineDash([]); g.strokeStyle = ink; g.lineWidth = 1.2; g.arc(ex, ey, radius, 0, 2 * Math.PI); g.stroke();
+  for (const ear of head.ears) { const [x, y] = at(ear); g.beginPath(); g.arc(x, y, 2, 0, 2 * Math.PI); g.fillStyle = ink; g.fill(); }
+  g.fillStyle = ink; g.textAlign = "left"; g.fillText("主位", ex + radius + 6, ey - radius);
+}
+
+// 主位的頭：肩膀與脖子兩條線、頭的邊上一點（量半徑用）、兩耳；面向喇叭中點（from → seat）。03、04 的 3D 也用這一個。
+function headParts(seat, from) {
+  const facing = heading(from, seat), side = [-facing[1], facing[0]];
+  const off = (s, dz) => [seat[0] + side[0] * s, seat[1] + side[1] * s, seat[2] + dz];
+  return {shoulders: [[off(-0.21, -0.24), off(0.21, -0.24)], [off(0, -0.24), off(0, -0.11)]],
+          rim: off(0.09, 0), ears: [off(-0.1, 0), off(0.1, 0)]};
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -141,6 +169,11 @@ window.addEventListener("DOMContentLoaded", () => {
   canvas.addEventListener("pointerup", stop);
   canvas.addEventListener("pointercancel", stop);
   window.addEventListener("resize", drawRoom3d);
+  // 開頁時畫布還藏著（量不到寬度就不畫）：等它真的有大小再畫一次（01 開頁先看 3D）。
+  new ResizeObserver(() => drawRoom3d()).observe(canvas);
 });
 window.drawRoom3d = drawRoom3d;
+// 03 的 3D（zone_3d.js）借這幾支畫同一個樣子的喇叭與椅子。
+window.room3dParts = {speakerLines, chairLines, headParts,
+  cabinetTop: (at, setup) => cabinetBottom(at, setup) + (setup?.cabinet || BOOKSHELF).height_m};
 })();

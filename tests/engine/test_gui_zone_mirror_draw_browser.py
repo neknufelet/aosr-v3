@@ -428,7 +428,7 @@ def test_centring_keeps_the_previous_partner(tmp_path: Path, browser: Browser, m
 @pytest.mark.parametrize("condition", ["side", "axis", "scheme"])
 def test_unpaired_edit_stays_green(tmp_path: Path, browser: Browser, condition: str) -> None:
     with _room(tmp_path, browser, (FIRST,)) as page:
-        reveal(page, "#receiver-main-x")  # #1265 起座標收在第 1 段「座標數字」摺疊裡，點框之前先打開
+        reveal(page, "#receiver-main-x")  # #1265 起座標收在第 1 段「座標輸入」摺疊裡，點框之前先打開
         if condition == "side":
             in_step(page, "#elevation-wall-x0").click()
             _drag(page, 5.5, H, START, END)
@@ -491,7 +491,7 @@ def test_toggle_only_edits_design_and_shows_both_states(tmp_path: Path, browser:
             # 深灰（#1342 定稿）：按下的那顆白底深字、左上留一個沒填滿的三角（漸層畫的），沒按的透出切換鈕的底。
             expect(pressed).to_have_css("color", "rgb(47, 49, 53)")  # 色票 --bg
             expect(released).to_have_css("background-color", "rgba(0, 0, 0, 0)")
-            expect(pressed).to_have_css("background-image", re.compile(r"linear-gradient\(135deg, rgb\(74, 77, 83\) 0px, rgb\(74, 77, 83\) 14px, rgb\(228, 229, 231\) 14px"))
+            expect(pressed).to_have_css("background-image", re.compile(r"linear-gradient\(135deg, rgb\(74, 77, 83\) 0px, rgb\(74, 77, 83\) 8.5px, rgb\(228, 229, 231\) 8.5px"))
         assert not page.evaluate("runEdited")
         in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-page-unsaved")).to_be_visible()

@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import json
 import re
 import sys
@@ -43,6 +44,8 @@ from aosr.gui.gradient_jobs import (
     REPO_ROOT, SEARCH_UNIT_PREFIX, ActionRefused, LaunchFailed, Launcher, tail_lines, write_text_atomic,
 )
 from aosr.gui.material_editor import plain_error
+from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
+from aosr.gui.room_search import RoomSearchRefused, room_curve, room_rows, room_search_settings, stage_one_snapshot
 from aosr.gui.search_exec import Chain, ChainStep, StepName
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
 from aosr.gui.wall_words import front_wall_guess
@@ -425,6 +428,9 @@ class SearchJobs:
 
     def start(self, scheme_id: str, body: object) -> dict[str, object]:
         text, scheme = self.inputs(scheme_id)
+        return self._start(scheme_id, text, scheme, body)
+
+    def _start(self, scheme_id: str, text: str, scheme: Scheme, body: object) -> dict[str, object]:
         settings = self.settings(scheme, body)
         with self.launching():
             busy = self.active()
@@ -444,6 +450,62 @@ class SearchJobs:
             self._save(job)
             return self.view(self._launch(job, "start", (("start", start, False), ("auto", self._auto_arguments(), True)),
                                           None))
+
+    def room_search(self, scheme_id: str, body: object) -> dict[str, object]:
+        """01 一鍵搜房型：整間房的第一階段設定照進階參數清單補齊（room_search.py），其餘跟「開始」同一條路。"""
+        _, scheme = self.inputs(scheme_id)
+        try:
+            settings = room_search_settings(scheme, body, today=datetime.date.today())
+            snapshot = stage_one_snapshot(scheme)
+        except RoomSearchRefused as error:
+            raise SettingsRefused(str(error)) from error
+        return self._start(scheme_id, snapshot.model_dump_json(), snapshot, settings)
+
+    def _done_folder(self, job_id: str) -> Path:
+        with self.lock:
+            job = self._job(job_id)
+            folder = self.folder(job)
+        if not job.stage_one or folder is None:
+            raise ActionRefused("這一跑不是搜房型，或搜尋資料夾還沒建好")
+        return folder
+
+    def rooms(self, job_id: str) -> dict[str, object]:
+        try:
+            return room_rows(self._done_folder(job_id))
+        except OSError as error:
+            raise ActionRefused(f"搜房型結果讀不到：{_plain(error)}") from error
+
+    def room_curve(self, job_id: str, trial: str) -> dict[str, object]:
+        if not trial.isdigit():
+            raise ActionRefused("試算編號要是整數")
+        try:
+            return room_curve(self._done_folder(job_id), int(trial))
+        except (RoomSearchRefused, OSError) as error:
+            raise ActionRefused(str(error)) from error
+
+    def _placement_folder(self, job_id: str) -> Path:
+        with self.lock:
+            job = self._job(job_id)
+            folder = self.folder(job)
+        if job.stage_one or folder is None:
+            raise ActionRefused("這一跑不是搜擺位，或搜尋資料夾還沒建好")
+        return folder
+
+    def placements(self, job_id: str) -> dict[str, object]:
+        """02 搜擺位結果帶：收斂與細算前 5 組。"""
+        try:
+            return placement_rows(self._placement_folder(job_id))
+        except (PlacementRefused, OSError, ValueError) as error:
+            raise ActionRefused(f"搜擺位結果讀不到：{_plain(error)}") from error
+
+    def placement(self, job_id: str, trial: str) -> dict[str, object]:
+        """選中那一組（試算編號，或 baseline＝原方案）的座位頻響與早期反射。"""
+        if trial != "baseline" and not trial.isdigit():
+            raise ActionRefused("試算編號要是整數或 baseline")
+        try:
+            return placement_detail(self._placement_folder(job_id), None if trial == "baseline" else int(trial))
+        except (PlacementRefused, OSError, ValueError) as error:
+            raise ActionRefused(str(error)) from error
 
     def get(self, job_id: str) -> dict[str, object]:
         with self.lock:
@@ -566,6 +628,25 @@ class SearchJobHandlers:
     async def previous(self, request: Request) -> Response:
         return await self._respond(self.jobs.previous)
 
+    async def room_search(self, request: Request) -> Response:
+        return await self._with_body(request, self.jobs.room_search)
+
+    async def rooms(self, request: Request) -> Response:
+        job_id = request.path_params["job_id"]
+        return await self._respond(lambda: self.jobs.rooms(job_id))
+
+    async def room_curve(self, request: Request) -> Response:
+        job_id, trial = request.path_params["job_id"], request.path_params["trial"]
+        return await self._respond(lambda: self.jobs.room_curve(job_id, trial))
+
+    async def placements(self, request: Request) -> Response:
+        job_id = request.path_params["job_id"]
+        return await self._respond(lambda: self.jobs.placements(job_id))
+
+    async def placement(self, request: Request) -> Response:
+        job_id, trial = request.path_params["job_id"], request.path_params["trial"]
+        return await self._respond(lambda: self.jobs.placement(job_id, trial))
+
     async def item(self, request: Request) -> Response:
         job_id = request.path_params["job_id"]
         return await self._respond(lambda: self.jobs.get(job_id))
@@ -590,5 +671,10 @@ def search_job_routes(jobs: SearchJobs) -> list[Route]:
             Route("/api/search-jobs/schemes/{name}", handlers.facts),
             Route("/api/search-jobs/schemes/{name}/preview", handlers.preview, methods=["POST"]),
             Route("/api/search-jobs/schemes/{name}/start", handlers.start, methods=["POST"]),
+            Route("/api/search-jobs/schemes/{name}/room-search", handlers.room_search, methods=["POST"]),
             Route("/api/search-jobs/{job_id}", handlers.item),
+            Route("/api/search-jobs/{job_id}/rooms", handlers.rooms),
+            Route("/api/search-jobs/{job_id}/rooms/{trial}", handlers.room_curve),
+            Route("/api/search-jobs/{job_id}/placements", handlers.placements),
+            Route("/api/search-jobs/{job_id}/placements/{trial}", handlers.placement),
             Route("/api/search-jobs/{job_id}/{action}", handlers.action, methods=["POST"])]

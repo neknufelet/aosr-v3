@@ -190,7 +190,7 @@ def test_a_plan_check_that_fails_once_leaves_the_rule_as_set_and_says_so_on_the_
 
 
 def test_a_refused_save_from_send_to_search_is_explained_on_the_page(tmp_path: Path, browser: Browser) -> None:
-    """開著的那一份從選單封存了（表單留著），資料夾裡又有了同名的方案：新頁把牆面最佳化材料、一面指定材料，按「拿去挑材料」，
+    """開著的那一份從選單封存了（表單留著），資料夾裡又有了同名的方案：新頁把牆面最佳化材料、一面指定材料，按「開始挑材料」，
     存檔當成新建、照規矩不蓋掉同名的那一份。被擋的原因要寫在新頁上（不跳頁、不是只寫在藏起來的輸入頁）。"""
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -373,7 +373,7 @@ def test_nothing_on_the_page_reacts_while_a_batch_is_on_its_way(tmp_path: Path, 
 
 
 def test_the_page_is_locked_while_send_to_search_is_saving_and_what_is_stored_is_what_was_there_at_the_press(tmp_path: Path, browser: Browser) -> None:
-    """按了「拿去挑材料」、存方案那一步還沒回來（#1187 的存檔鎖）：這一頁跟輸入頁一起鎖住——圖上點別區、按套用都沒作用、
+    """按了「開始挑材料」、存方案那一步還沒回來（#1187 的存檔鎖）：這一頁跟輸入頁一起鎖住——圖上點別區、按套用都沒作用、
     沒有送出換材料。放行之後存下去的是按下那一刻那一份（切換後選回原樣的那一區沒有寫入），照常跳到搜尋頁。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -387,7 +387,7 @@ def test_the_page_is_locked_while_send_to_search_is_saving_and_what_is_stored_is
         _click_zone(page, "y0/auto2")
         page.locator("#zone-panel-mode-search").check()
         page.locator("#zone-panel-mode-keep_original").check()
-        expect(page.locator("#zone-page-search")).to_have_text("拿去挑材料")
+        expect(page.locator("#zone-page-search")).to_have_text("開始挑材料")
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         other = page.locator("#zone-map [data-wall='xL'][data-zone='auto1'] .zv-fill").bounding_box()
         button = page.locator("#zone-panel-apply").bounding_box()
@@ -411,7 +411,7 @@ def test_the_page_is_locked_while_send_to_search_is_saving_and_what_is_stored_is
 
 
 def test_a_send_to_search_blocked_by_a_change_still_on_its_way_says_so_on_the_page(tmp_path: Path, browser: Browser) -> None:
-    """按了「拿去挑材料」、它還在等限制檢查回來（這時還沒鎖頁），使用者又套用了一批、那一批還在路上：限制檢查回來後存檔被擋
+    """按了「開始挑材料」、它還在等限制檢查回來（這時還沒鎖頁），使用者又套用了一批、那一批還在路上：限制檢查回來後存檔被擋
     （#1187：上一個動作還沒做完）。那一句要寫在這一頁上（輸入頁的訊息列與按鈕旁那一行這時都是藏起來的），不存、不跳頁。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -797,7 +797,7 @@ def _check_unsaved_header_layout(page: Page) -> None:
 
 def test_a_line_says_changes_are_not_in_the_file_yet_until_they_are_saved(tmp_path: Path, browser: Browser) -> None:
     """這一頁沒有存檔鍵，改動當場套到畫面、但要存檔才進檔案。1400×1000 下：剛打開、還沒改過時沒有那一句；改規則之後
-    第一屏看得到一句白話講還沒存、兩條存的路（回輸入頁按儲存、或按拿去挑材料）；標題列與底列都還是一行。
+    第一屏看得到一句白話講還沒存、兩條存的路（回輸入頁按儲存、或按開始挑材料）；標題列與底列都還是一行。
     回輸入頁再進來（還沒存）照樣在；在輸入頁按「儲存」成功之後再進來就沒有了。之後改清單、套用到選中的區又出現。"""
     _prepare(tmp_path)
     context = flat_context(browser, 1400, 1000)
@@ -812,18 +812,17 @@ def test_a_line_says_changes_are_not_in_the_file_yet_until_they_are_saved(tmp_pa
         _settled(page)
         line = page.locator("#zone-page-unsaved")
         expect(line).to_have_count(0)
-        head = page.locator("#zone-page .zv-head").bounding_box()
         page.locator("#zone-rule-mode").select_option("search")
         _settled(page)
         expect(line).to_be_visible()
         text = cast(str, line.text_content())
-        assert text == "改的還沒存進檔案：按「切區與尺寸」回去按「儲存」，或按底下的「拿去挑材料」（先存再跳頁，不會自己開始算）"
+        assert text == "改的還沒存進檔案：按「切區與尺寸」回去按「儲存」，或按底下的「開始挑材料」（先存再跳頁，不會自己開始算）"
         assert not any("a" <= char.lower() <= "z" for char in text)
-        box, back, now = line.bounding_box(), page.locator("#zone-page-close").bounding_box(), page.locator("#zone-page .zv-head").bounding_box()
-        assert box is not None and back is not None and head is not None and now is not None
-        # 第一屏看得到、整句在視窗裡、一行；標題列沒被撐高；「回房間方案輸入」還在它右邊、沒被擠出去。
+        box, back = line.bounding_box(), page.locator("#zone-page-close").bounding_box()
+        assert box is not None and back is not None
+        # 第一屏看得到、整句在視窗裡、一行；「切區與尺寸」（#1342 起在右欄最下面）照樣在視窗裡、沒被擠出去。
         assert box["y"] >= 0 and box["y"] + box["height"] <= 1000 and box["x"] >= 0 and box["height"] < 40
-        assert now["height"] == head["height"] and back["x"] >= box["x"] + box["width"] and back["x"] + back["width"] <= 1400
+        assert back["y"] + back["height"] <= 1000 and back["x"] + back["width"] <= 1400
         _check_unsaved_header_layout(page)
         # 回輸入頁再進來，還沒存：照樣在。
         page.locator("#zone-page-close").click()
@@ -852,6 +851,12 @@ def test_a_line_says_changes_are_not_in_the_file_yet_until_they_are_saved(tmp_pa
         expect(line).to_be_visible()
         assert errors == []
     context.close()
+
+
+def _close_box_then_back(page: Page) -> None:
+    """另存框從頁底往上開（#1342 照稿起存檔那一排在頁底）：看完那一句先收起來，再回「這間房貼什麼」。"""
+    page.keyboard.press("Escape")
+    in_step(page, "#zone-page-open").click()
 
 
 def test_the_not_saved_line_stays_when_a_save_did_not_really_store_everything(tmp_path: Path, browser: Browser) -> None:
@@ -900,7 +905,7 @@ def test_the_not_saved_line_stays_when_a_save_did_not_really_store_everything(tm
         expect(page.locator("#save-as-note")).to_contain_text("已經有叫")
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
         assert len(refused) == 1
-        in_step(page, "#zone-page-open").click()
+        _close_box_then_back(page)
         expect(page.locator("#zone-map")).to_be_visible()
         expect(line).to_be_visible()
         # 放行，正常存一次：那一句不見。
@@ -915,7 +920,9 @@ def test_the_not_saved_line_stays_when_a_save_did_not_really_store_everything(tm
 
 
 # 捲到最底之後：底列的上緣，與清單卡、左右兩欄各自最後一個東西的下緣（px，照視窗量）。
+# #1342 起右欄與圖各自捲動（整頁不捲）：兩欄也各自捲到最底再量。
 _BOTTOMS = """() => { scrollTo(0, document.documentElement.scrollHeight);
+    for (const pane of document.querySelectorAll('#zone-page .zv-side, #zone-page .zv-mapwrap')) pane.scrollTop = pane.scrollHeight;
     const bottom = node => node.getBoundingClientRect().bottom;
     return {bar: document.getElementById('zone-result').getBoundingClientRect().top, list: bottom(document.getElementById('zone-group')),
             side: bottom(document.querySelector('#zone-page .zv-side').lastElementChild),

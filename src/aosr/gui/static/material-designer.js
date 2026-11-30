@@ -1,6 +1,8 @@
 "use strict";
 
 const backingLabels = {rigid: "硬牆", air: "空氣", zone_wall: "這一區原本的牆"};
+// 剖面上、加一層按鈕上用的短名（設計稿 IAM3）。
+const shortKind = {porous: "棉", air: "空氣", board: "薄板", fabric: "布", micro_perforated: "微孔板", perforated: "圓孔板", slotted: "長縫板"};
 let elements, dimensionFields, draft;
 let savedSnapshot;
 let uncertainCreate;
@@ -229,9 +231,10 @@ function renderStack(advancedOpen = false) {
 
 function renderFigure() {
   const backing = tuningActive() ? "rigid" : draft.backing;
-  const layers = draft.layers.map(layer => ({name: elementName(layer), texture: materialTexture(layer.kind, layer.material_class),
-    mm: Math.max(0, (layer.thickness_m ?? 0) * 1000)}));
-  byId("figure").replaceChildren(draft.layers.length ? materialCutaway(layers, backing, layers.map(l => l.name).join("、"),
+  const layers = draft.layers.map(layer => ({name: elementName(layer), short: shortKind[layer.kind] ?? kindName(layer.kind),
+    texture: materialTexture(layer.kind, layer.material_class), mm: Math.max(0, (layer.thickness_m ?? 0) * 1000),
+    hasThickness: layer.thickness_m != null || adjustableAir(layer), adjustable: tuningActive() && Boolean(thicknessSpecs.get(layer)?.adjustable)}));
+  byId("figure").replaceChildren(draft.layers.length ? flatSection(layers, backing, layers.map(l => l.name).join("、"),
     {index: selected, pick: selectLayer}) : el("p", {class: "hint", text: "加一層後即可查看剖面"}));
   byId("figure-key").replaceChildren(...layers.map((layer, i) => button(`${i+1}　${layer.name} ${thicknessText(draft.layers[i])}`,
     () => selectLayer(i), {"aria-pressed": String(i === selected)})));
@@ -314,8 +317,8 @@ function renderPalette() {
       draft.layers.push(layer);
       selected = row.first_layer ? -1 : draft.layers.length - 1;
       stackChanged();
-    }, {"data-kind": row.kind});
-    add.append(textureChip(row), row.kind === "porous" ? "棉／泡棉（多孔）" : kindName(row.kind));
+    }, {"data-kind": row.kind, title: row.kind === "porous" ? "棉／泡棉（多孔）" : kindName(row.kind)});
+    add.append("＋" + (shortKind[row.kind] ?? kindName(row.kind)));
     return add;
   }));
 }
@@ -334,7 +337,7 @@ if (zoneEmbed) {
   if (forCandidates) {
     const label = document.querySelector('.backs input[value="zone_wall"]').closest("label");
     label.classList.add("unavailable");
-    label.querySelector("small").textContent = "最佳化材料還不收";
+    label.querySelector("small").textContent = label.title = "最佳化材料還不收";
   }
   byId("save").textContent = forCandidates ? "存入材料庫並加入候選" : "存入材料庫並選它";
   const curveConditions = el("details", {class: "curve-conditions"}, el("summary", {text: "曲線條件"}));
@@ -369,6 +372,26 @@ function renderProvenance() {
   byId("citation-provenance").textContent = provenance;
 }
 
+// 擴散係數（#1399、#1401）：一個數加出處；空白＝沒帶，用產品預設值。逐頻帶的照檔顯示、這裡不改。
+function renderScattering() {
+  const scattering = draft.scattering, bands = Boolean(scattering?.bands);
+  const value = byId("scatter-value"), source = byId("scatter-source");
+  value.hidden = bands;
+  byId("scatter-bands").hidden = !bands;
+  byId("scatter-bands").textContent = bands ? scattering.bands.map(band => `${displayNumber(band.frequency_hz)} Hz ${band.value}`).join("、") : "";
+  if (document.activeElement !== value) value.value = scattering?.value ?? "";
+  if (document.activeElement !== source) source.value = scattering?.source ?? "";
+  source.hidden = byId("scatter-source-label").hidden = !scattering;
+  value.disabled = source.disabled = readOnly || bands;
+}
+
+function scatteringProblem(entry) {
+  const scattering = entry.scattering;
+  if (!scattering || scattering.bands) return "";
+  if (!Number.isFinite(scattering.value) || scattering.value < 0 || scattering.value > 1) return "擴散係數要填 0 到 1 的數字";
+  return scattering.source.trim() ? "" : "擴散係數要寫出處";
+}
+
 function renderDesigner() {
   byId("name").value = draft.label;
   byId("name").disabled = readOnly;
@@ -378,6 +401,7 @@ function renderDesigner() {
   }
   byId("product").checked = draft.product;
   byId("product").disabled = readOnly;
+  showKind();
   renderProvenance();
   for (const key of ["source", "links", "notes"]) {
     const input = byId("citation-" + key);
@@ -385,15 +409,16 @@ function renderDesigner() {
     input.disabled = readOnly;
   }
   byId("source").title = draft.source;
+  renderScattering();
   byId("workspace").hidden = false;
   if (zoneEmbed) byId("entry-status").hidden = true;
   byId("entry-status").textContent = isNew ? "從房間側往牆側疊層，儲存後可在分區頁指定。" :
-    (readOnly ? (draft.product ? "成品唯讀，可複製到設計器" : "內建材料唯讀，可複製到設計器") : "改這一筆，已經貼在分區上的不會跟著變");
+    (readOnly ? (draft.product ? "指定材料唯讀，可複製去改" : "內建材料唯讀，可複製去改") : "改這一筆，已經貼在分區上的不會跟著變");
   byId("palette").closest(".add").hidden = readOnly;
   byId("save").hidden = readOnly;
   byId("copy-designer").hidden = isNew;
   byId("copy-designer").disabled = Boolean(listing.user_file_problem);
-  byId("copy-designer").textContent = readOnly ? "複製到設計器" : "複製一份";
+  byId("copy-designer").textContent = readOnly ? "複製去改" : "複製一份";
   renderTuningOptions();
   renderStack(byId("stack").querySelector(".advanced")?.open);
   renderFigure();
@@ -520,13 +545,15 @@ async function saveConstruction() {
   const message = byId("save-message");
   byId("save").disabled = true;
   byId("workspace").inert = true;
+  // 頂列（複製去改、指定／最佳化、回材料庫）不在 workspace 裡：存檔中一起鎖，免得存到一半換成複本、存完寫回原件。
+  document.querySelector(".designer-head").inert = true;
   byId("name").disabled = true;
   try {
     const recovered = await recoverCreate();
     const unchanged = unchangedOptimizable();
     const document = unchanged ? structuredClone(openedEntry) : draftDocument();
     if (!unchanged) {
-      const problem = missingLayerField() || tuningProblem(document);
+      const problem = missingLayerField() || tuningProblem(document) || scatteringProblem(document);
       if (problem) throw new Error(problem);
     }
     if (forCandidates && document.backing === "zone_wall") throw new Error("最佳化材料整塊構造時，背後須選硬牆或空氣");
@@ -578,12 +605,13 @@ async function saveConstruction() {
     renderDesigner();
     if (zoneEmbed) parent.postMessage({type: "aosr-material-saved", id: draft.id}, location.origin);
     message.className = "ok";
-    message.textContent = `已存到「${draft.product ? "成品" : "參數構造"}」頁。`;
+    message.textContent = `已存到「${draft.product ? "指定材料" : "最佳化材料"}」頁。`;
   } catch (error) {
     message.className = "notice";
     message.textContent = error.message;
   } finally {
     byId("workspace").inert = false;
+    document.querySelector(".designer-head").inert = false;
     byId("name").disabled = readOnly;
     byId("save").disabled = false;
   }
@@ -619,6 +647,23 @@ for (const key of ["source", "links", "notes"]) {
   });
 }
 
+let keptScatterSource = "";  // 數字清掉時記住打過的出處，再填數字時接回來
+byId("scatter-value").addEventListener("input", event => {
+  const text = event.target.value.trim();
+  if (draft.scattering) keptScatterSource = draft.scattering.source;
+  // 打到一半的數字（例如 1e）瀏覽器給空字串、badInput 為真：不當清空，記成擋存檔的壞數字。
+  if (event.target.validity.badInput) draft.scattering = {value: NaN, source: keptScatterSource};
+  else if (text === "") delete draft.scattering;
+  else draft.scattering = {value: Number(text), source: keptScatterSource};
+  renderScattering();
+  byId("save-message").textContent = "";
+});
+byId("scatter-source").addEventListener("input", event => {
+  keptScatterSource = event.target.value;
+  if (draft.scattering) draft.scattering = {...draft.scattering, source: event.target.value};
+  byId("save-message").textContent = "";
+});
+
 byId("save").addEventListener("click", saveConstruction);
 byId("copy-designer").addEventListener("click", () => {
   const url = designerUrl(draft.id, true);
@@ -643,6 +688,21 @@ for (const input of document.querySelectorAll(".backs input, .where input")) {
     }
   });
 }
+// 頂上兩格（設計稿 IAM3）：指定材料＝買來的或照抄的、不拆（product）；最佳化材料＝程式可以調。勾選框留著給鍵盤與讀屏。
+function showKind() {
+  const product = byId("product");
+  for (const choice of document.querySelectorAll(".kind-seg button")) {
+    choice.setAttribute("aria-pressed", String(String(product.checked) === choice.dataset.product));
+    choice.disabled = product.disabled;
+  }
+  byId("back").href = product.checked ? "/materials" : "/materials#param";
+}
+for (const choice of document.querySelectorAll(".kind-seg button")) {
+  choice.addEventListener("click", () => {
+    if (String(byId("product").checked) !== choice.dataset.product) byId("product").click();
+  });
+}
+byId("product").addEventListener("change", showKind);
 byId("product").addEventListener("change", event => {
   const wasTuning = tuningActive();
   draft.product = event.target.checked;
