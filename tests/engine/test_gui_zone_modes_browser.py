@@ -49,6 +49,7 @@ def _save(page: Page, name: str) -> None:
         press_save(page)
     assert design.value.ok, design.value.text()
     expect(page.locator("#messages")).to_have_class("ok")
+    page.wait_for_function("!inputBusy && !autosaving")  # 接到的那一個可能是背景自動存檔的：等拿鎖那一次也存完再讀檔
 
 
 def _region(zone: dict[str, object]) -> str:

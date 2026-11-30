@@ -44,6 +44,7 @@ def test_resize_saves_each_original_zone(tmp_path: Path, browser: Browser, axis:
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, SAMPLE)
+        no_autosave(page)  # 考的是拿鎖存檔前檔案不動、存了才寫；自動存檔另有考卷
         in_step(page, "#room-" + axis).fill(str(value))
         in_step(page, "#room-" + axis).press("Tab")
         page.wait_for_function("!pendingRoomResize()")

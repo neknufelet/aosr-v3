@@ -139,6 +139,7 @@ def test_existing_measured_base_range_save_is_plain_422(tmp_path: Path, browser:
         with page.expect_response('**/api/input-preview') as preview:
             page.locator('#layer-floor-0-flow_resistivity_pa_s_m2').fill(str(ranges.sample_flow_resistivity_max_pa_s_m2 * 2))
         assert preview.value.status == 400
+        page.locator('#layer-floor-0-flow_resistivity_pa_s_m2').press('Tab')  # 改定了才自動存
         # 自動存檔（11-30 拿掉「儲存」「另存新名字」）：伺服器拒收（422）照講在訊息列、頁底寫「還沒存」，
         # 同一份沒再改就不每秒重送（不然訊息列一直閃）。
         puts: list[str] = []
