@@ -211,9 +211,10 @@ class LedgerRowV2(LedgerRow):
     @field_validator("params_m")
     @classmethod
     def _meter_parameters(cls, value: dict[str, float]) -> dict[str, float]:
-        # 天雲傾角（度）可以是零或負的；其餘都是距離。
-        if any(not math.isfinite(number) or (number <= 0 and name != CLOUD_TILT) for name, number in value.items()):
-            raise ValueError("meter parameters must be finite positive distances")
+        # 天雲傾角（度）可以是零或負的，但要在 −90 到 90 度之間（不含端點）；其餘都是距離。
+        if any(not math.isfinite(number) or (not -90.0 < number < 90.0 if name == CLOUD_TILT else number <= 0)
+               for name, number in value.items()):
+            raise ValueError("meter parameters must be finite positive distances (cloud tilt: strictly within ±90°)")
         return value
 
 

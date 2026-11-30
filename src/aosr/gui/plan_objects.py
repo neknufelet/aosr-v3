@@ -11,7 +11,7 @@ from aosr.physics.furniture_paths import Furniture
 from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.reporting.display import furniture_name
 from aosr.reporting.furniture_layout import FurnitureLayout, _box, direct_blockers
-from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture
+from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture, project_facing
 from aosr.search.constraints import _cabinet
 from aosr.search.labels import SPEAKER_SETUP
 from aosr.search.layout_settings import Cabinet
@@ -64,6 +64,20 @@ def _footprint(item: AbsoluteFurniture) -> tuple[tuple[float, float], ...]:
             (x + width / 2, y + depth / 2), (x - width / 2, y + depth / 2))
 
 
+def _tilt_text(item: AbsoluteFurniture, scheme: Scheme) -> str:
+    """斜天雲照聆聽方向講哪一端低；面向定不出或天雲橫著放時講盒子自己的傾角（帶正負）。"""
+    from aosr.search.layout import _depth_along_facing
+
+    try:
+        along = _depth_along_facing(item.yaw_deg, project_facing(scheme))
+    except ValueError:
+        along = 0.0
+    if along == 0.0:
+        return f"、傾角 {item.tilt_deg:g} 度"
+    down = -item.tilt_deg * along
+    return f"、靠喇叭那端往{'下' if down > 0.0 else '上'} {abs(item.tilt_deg):g} 度"
+
+
 def _furniture(item: AbsoluteFurniture, scheme: Scheme) -> dict[str, object]:
     x, y, bottom = item.bottom_center_m
     polygon = _footprint(item)
@@ -74,7 +88,7 @@ def _furniture(item: AbsoluteFurniture, scheme: Scheme) -> dict[str, object]:
         corners = _tilted_corners(item)
         bottom, top = min(c[2] for c in corners), max(c[2] for c in corners)
         side = _hull([(cx, cz) for cx, _, cz in corners])
-        tilt_text = f"、前後傾 {abs(item.tilt_deg):g} 度"
+        tilt_text = _tilt_text(item, scheme)
     original = next(spec for spec in scheme.furniture or () if spec.furniture_id == item.furniture_id)
     placement = original.placement
     relation = (f"跟著主位，前方 {placement.forward_m:.2f}、左方 {placement.left_m:.2f} 公尺、"
@@ -158,7 +172,7 @@ def plan_objects(scheme: Scheme, *, mark_blockers: bool = False) -> dict[str, ob
 def changed_furniture_keys(a: Scheme, b: Scheme) -> tuple[str, ...]:
     """只比畫出的絕對盒子；材質與相對欄位本身不影響邊線記號。"""
     def boxes(scheme: Scheme) -> dict[str, tuple[object, ...]]:
-        return {item.furniture_id: (_footprint(item), item.bottom_center_m[2], item.height_m)
+        return {item.furniture_id: (_footprint(item), item.bottom_center_m[2], item.height_m, item.tilt_deg)
                 for item in absolute_furniture(scheme) or ()}
     first, second = boxes(a), boxes(b)
     return tuple(f"furniture:{name}" for name in sorted(first.keys() | second.keys())

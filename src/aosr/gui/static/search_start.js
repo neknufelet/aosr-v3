@@ -258,7 +258,12 @@ function fillForm(settings) {
   put("wall-gap", layout.wall_gap_m);
   putSpan("range-low", "range-high", layout.listening_range_m);
   putSpan("angle-low", "angle-high", layout.base_angle_deg);
-  if (layout.cloud_tilt_deg) putSpan("cloud-tilt-low", "cloud-tilt-high", layout.cloud_tilt_deg);
+  // 天雲角度照那一場：那一場有搜就帶它的範圍，沒搜就清空（空白＝這次也不搜），不偷偷換成預設範圍。
+  let tiltNote = "";
+  if (facts && facts.has_cloud) {
+    putSpan("cloud-tilt-low", "cloud-tilt-high", layout.cloud_tilt_deg);
+    if (!settings.stage && !layout.cloud_tilt_deg) tiltNote = "；天雲角度：那一場沒搜，這次也不搜（要搜就填範圍）";
+  }
   byId("keep-out").replaceChildren();
   for (const box of layout.keep_out || []) boxRow("keep-out", box);
   byId("speaker-areas").replaceChildren();
@@ -288,7 +293,7 @@ function fillForm(settings) {
   byId("liar").checked = settings.constant_liar !== false;
   showStage();
   changed();
-  return dropped.length ? `；這幾樣沒帶入：${dropped.join("、")}` : "";
+  return (dropped.length ? `；這幾樣沒帶入：${dropped.join("、")}` : "") + tiltNote;
 }
 
 function showStage() {

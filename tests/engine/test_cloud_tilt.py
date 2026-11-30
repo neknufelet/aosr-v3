@@ -21,13 +21,16 @@ from aosr.geometry.furniture import (
 from aosr.geometry.shoebox import Point
 from aosr.gui.input_setup import default_furniture
 from aosr.physics.finite_reflector import finite_size_energy
+from aosr.physics.furniture_paths import Furniture, furniture_path_amplitude, single_bounce_furniture_paths
 from aosr.reporting.scheme import RoomPlacement, Scheme, absolute_furniture
 from aosr.search import layout
 from aosr.search.layout_settings import LayoutSettings
+from aosr.search.ledger import LedgerRowV2
 from aosr.search.store import checked_inputs
 from tests.engine._search_furniture_cases import enqueue_hand_placements
 from tests.engine._search_refine_cases import SearchCompute
 from tests.engine._search_run_cases import make_store, rows, run
+from tests.engine._precision_contracts import contract_value
 from tests.engine._search_store_cases import reference_project
 
 if TYPE_CHECKING:
@@ -264,7 +267,108 @@ def test_plan_draws_the_slant_and_names_the_angle(tmp_path: Path) -> None:
     # 房間角度 90：深度沿 x，側面（x–z）看是一塊斜板，四個角的高度兩兩不同、不是正放的長方形。
     side = cast(tuple[tuple[float, float], ...], item["side_polygon"])
     assert len(side) == 4 and len({round(z, 9) for _, z in side}) == 4
-    assert "前後傾 10 度" in str(item["detail_text"])
+    assert "靠喇叭那端往下 10 度" in str(item["detail_text"])
+    # 反過來斜：文字照講往上，不是兩個角度講成同一句。
+    opposite = _furnished(tmp_path, tilt_deg=10.0, bottom_center_m=[2.1, 1.9, 2.7])
+    other, = (entry for entry in cast(list[dict[str, object]], plan_objects(opposite)["furniture"]))
+    assert "靠喇叭那端往上 10 度" in str(other["detail_text"])
     facts = scheme_facts(tilted)
     assert facts["has_cloud"] is True and facts["cloud_tilt_default"] == TILT_SPAN
     assert scheme_facts(reference_project(tmp_path))["has_cloud"] is False
+
+
+# ---- 審查抓到的邊角（每條一個會紅的例子） ----
+
+def _cloud_scheme(tmp_path: Path, **fields: object) -> Scheme:
+    project = reference_project(tmp_path)
+    item = default_furniture("ceiling_cloud", json.loads(project.model_dump_json()))
+    placement = cast(dict[str, object], item["placement"])
+    item = item | {key: value for key, value in fields.items() if key != "placement"}
+    item["placement"] = dict(placement) | cast(dict[str, object], fields.get("placement", {}))
+    return Scheme.model_validate(project.model_dump() | {"furniture": [item]})
+
+
+def test_cloud_hanging_below_the_floor_is_measured_not_raised(tmp_path: Path) -> None:
+    from aosr.search.constraints import Reason
+    from aosr.search.furniture_prefilter import check
+
+    # 深 4 公尺、最高點留在 2.90：斜 60 度時底面中心＝2.90−2 sin60−0.05 cos60，最低角再低 2 sin60，約在地板下 0.59。
+    tilt = math.radians(60.0)
+    bottom = 2.90 - 2.0 * math.sin(tilt) - 0.05 * math.cos(tilt)
+    scheme = _cloud_scheme(tmp_path, depth_m=4.0, placement={"bottom_center_m": [3.0, 2.0, bottom], "tilt_deg": -60.0})
+    violation, = check(scheme, contact_rel=contract_value("furniture_geometry_contact"))
+    assert violation.reason == Reason.FURNITURE_PLACEMENT_INVALID
+    below = 2.0 * math.sin(tilt) - bottom
+    assert violation.amount_m == pytest.approx(below, abs=1e-3)
+
+
+def test_normal_incidence_on_a_tilted_cloud_keeps_a_valid_cosine() -> None:
+    box = cloud(8.0, yaw=0.0)
+    face = bottom_face(box)
+    (cx, cy, cz), (nx, ny, nz) = face.center_m, face.normal
+    source = (cx + 1.0 * nx, cy + 1.0 * ny, cz + 1.0 * nz)
+    receiver = (cx + 0.5 * nx, cy + 0.5 * ny, cz + 0.5 * nz)
+    paths = [path for path in single_bounce_furniture_paths(source, receiver, (Furniture("cloud", box),),
+                                                            c=343.0, margin_m=MARGIN)
+             if path.face.direction == FaceDirection.BOTTOM]
+    path, = paths
+    assert 0.0 < path.cos_theta <= 1.0
+    furniture_path_amplitude(path, (125.0, 1000.0), (5000.0, 5000.0), rho_c=413.0, c=343.0)
+
+
+def test_cabinet_under_the_high_end_of_a_tilted_cloud_is_not_inside_it(tmp_path: Path) -> None:
+    from aosr.search.constraints import Reason
+    from aosr.search.furniture_prefilter import check_candidate
+
+    # 天雲 1.8×2.4，中心 (2, 1.9, 1.9)、斜 30 度：靠喇叭（x≈1）那端高約 2.5，箱體頂上還空一公尺，不算穿入。
+    scheme = _cloud_scheme(tmp_path, width_m=1.8, depth_m=2.4,
+                           placement={"bottom_center_m": [2.0, 1.9, 1.9], "tilt_deg": 30.0})
+    settings = _settings(tmp_path)
+    reasons = {violation.reason for violation in
+               check_candidate(scheme, settings, contact_rel=contract_value("furniture_geometry_contact"))}
+    assert Reason.CABINET_IN_FURNITURE not in reasons
+    # 同一片放水平、壓到箱體高度：照樣抓得到穿入（不是整條檢查關掉）。
+    low = _cloud_scheme(tmp_path, width_m=1.8, depth_m=2.4, placement={"bottom_center_m": [1.2, 1.3, 1.25]})
+    reasons = {violation.reason for violation in
+               check_candidate(low, settings, contact_rel=contract_value("furniture_geometry_contact"))}
+    assert Reason.CABINET_IN_FURNITURE in reasons
+
+
+def test_saved_sideways_tilt_is_refused_even_without_a_tilt_search(tmp_path: Path) -> None:
+    store, _ = make_store(tmp_path / "base", budget=1, batch=1)
+    with pytest.raises(ValueError, match="垂直"):
+        checked_inputs(_furnished(tmp_path, yaw_deg=0, tilt_deg=10.0, bottom_center_m=[2.1, 1.9, 2.6]), store.settings)
+    # 水平的橫放天雲照舊收（沒有傾角就沒有左右歪）。
+    checked_inputs(_furnished(tmp_path, yaw_deg=0), store.settings)
+
+
+@pytest.mark.parametrize("span", [{"low": -15.0, "high": 15.0}, {"low": -7.0, "high": 13.0},
+                                  {"low": -0.3, "high": 22.1}, {"low": -14.9, "high": 13.5},
+                                  {"low": 0.0, "high": 9.0}])
+def test_horizontal_start_comes_back_exactly_horizontal(tmp_path: Path, span: dict[str, float]) -> None:
+    tilted = _settings(tmp_path, cloud_tilt_deg=span)
+    start = layout.unit_from_params(layout.LayoutParams(1.0, 1.2, 1.5), tilted)
+    angle = layout.params_from_unit(start, tilted).cloud_tilt_deg
+    assert angle is not None and angle == 0.0 and math.copysign(1.0, angle) == 1.0
+
+
+def test_ledger_refuses_tilts_outside_ninety_degrees() -> None:
+    row = {"batch_index": 0, "trial_number": 0, "unit_params_hex": {layout.CLOUD_TILT: (0.5).hex()},
+           "outcome": "illegal", "score": None, "reason": "wall_gap", "violation_m": 0.1, "seconds": 0.0,
+           "result_file": None}
+    LedgerRowV2.model_validate(row | {"params_m": {"front_distance": 1.0, layout.CLOUD_TILT: -15.0}})
+    for bad in (120.0, 90.0, -90.0):
+        with pytest.raises(ValueError, match="cloud tilt"):
+            LedgerRowV2.model_validate(row | {"params_m": {"front_distance": 1.0, layout.CLOUD_TILT: bad}})
+
+
+def test_tilt_change_alone_marks_the_cloud_as_changed(tmp_path: Path) -> None:
+    from aosr.gui.plan_objects import changed_furniture_keys
+
+    flat = _furnished(tmp_path, bottom_center_m=[2.1, 1.9, 2.7])
+    down = _furnished(tmp_path, tilt_deg=-10.0, bottom_center_m=[2.1, 1.9, 2.7])
+    # 往上斜的那片往前挪一個板厚乘 sin10：平面外框與底面高度都跟往下斜的一樣，只差傾角也要標出來。
+    up = _furnished(tmp_path, tilt_deg=10.0, bottom_center_m=[2.1 - 0.05 * math.sin(math.radians(10.0)), 1.9, 2.7])
+    assert changed_furniture_keys(down, up) == ("furniture:cloud",)
+    assert changed_furniture_keys(flat, down) == ("furniture:cloud",)
+    assert changed_furniture_keys(flat, flat) == ()

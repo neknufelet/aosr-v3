@@ -3,9 +3,12 @@ from dataclasses import dataclass
 from itertools import combinations
 import math
 
-from aosr.geometry.furniture import FurnitureBox, FurnitureKind, Vec3, contact_margin_m, segment_interval
+from aosr.geometry.furniture import (
+    FaceDirection, FurnitureBox, FurnitureKind, Vec3, contact_margin_m, segment_interval,
+)
 from aosr.geometry.shoebox import Point
 from aosr.reporting import furniture_layout
+from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture
 from aosr.reporting.validation import SchemeProblem
 from aosr.search import constraints
@@ -63,6 +66,15 @@ def _point_depth_m(point: Vec3, box: FurnitureBox) -> float:
                for coordinate, low, high in zip(point, box.minimum_m, box.maximum_m, strict=True))
 
 
+def _lowest_corner_m(item: AbsoluteFurniture) -> float:
+    """斜天雲最低角的高度；只借盒子的轉軸規則（抬高到一定合法再放回），不驗擺放。"""
+    lift = 2.0 * (item.width_m + item.depth_m + item.height_m)
+    x, y, z = item.bottom_center_m
+    box = FurnitureBox(kind=item.kind, width_m=item.width_m, depth_m=item.depth_m, height_m=item.height_m,
+                       bottom_center_m=(x, y, z + lift), yaw_deg=item.yaw_deg, tilt_deg=item.tilt_deg, margin_m=0.0)
+    return box.minimum_m[2] - lift
+
+
 def _placement_amount_m(scheme: Scheme, margin: float) -> float:
     """配置入口丟錯後重建原盒子，只量越界、間隙與點內部三種已定義缺口。
 
@@ -71,12 +83,22 @@ def _placement_amount_m(scheme: Scheme, margin: float) -> float:
     items = absolute_furniture(scheme)
     if items is None:
         raise ValueError("家具配置不合法卻沒有家具可量")
-    boxes = tuple(FurnitureBox(kind=item.kind, width_m=item.width_m, depth_m=item.depth_m,
-                               height_m=item.height_m, bottom_center_m=item.bottom_center_m,
-                               yaw_deg=item.yaw_deg, tilt_deg=item.tilt_deg, margin_m=margin) for item in items)
+    amounts: list[float] = []
+    built: list[FurnitureBox] = []
+    for item in items:
+        try:
+            built.append(FurnitureBox(kind=item.kind, width_m=item.width_m, depth_m=item.depth_m,
+                                      height_m=item.height_m, bottom_center_m=item.bottom_center_m,
+                                      yaw_deg=item.yaw_deg, tilt_deg=item.tilt_deg, margin_m=margin))
+        except ValueError:
+            if item.tilt_deg == 0.0:
+                raise
+            # 斜天雲垂到地板（含接觸帶）以下：量最低角比接觸帶低多少，這件不再參與其他量。
+            amounts.append(max(margin, margin - _lowest_corner_m(item)))
+    boxes = tuple(built)
     room = scheme.scene.room_m
     room_size = (room.Lx, room.Ly, room.Lz)
-    amounts = [amount for box in boxes if (amount := _outside_m(box, room_size)) > margin]
+    amounts.extend(amount for box in boxes if (amount := _outside_m(box, room_size)) > margin)
     for first, second in combinations(boxes, 2):
         separation = _separation_m(first, second)
         if separation <= margin:
@@ -118,6 +140,20 @@ def _furniture_prism(box: FurnitureBox) -> constraints._Prism:
     return constraints._Prism(((x, y), (xx, y), (xx, yy), (x, yy)), z, zz)
 
 
+def _under_tilted(prism: constraints._Prism, box: FurnitureBox, margin: float) -> bool:
+    """斜天雲：柱體頂面在每個平面角上都比天雲底面那個平面低過一份接觸界線，就整個在板子下面。
+
+    底面是平面，柱體頂面在多邊形內的最高處落在角上，所以只看角；外框（偏保守）判不出這一種。
+    """
+    if not box.tilted:
+        return False
+    face = next(face for face in box.faces if face.direction == FaceDirection.BOTTOM)
+    (cx, cy, cz), (nx, ny, nz) = face.center_m, face.normal
+    if nz >= 0.0:
+        return False
+    return all(prism.high_z < cz - (nx * (x - cx) + ny * (y - cy)) / nz - margin for x, y in prism.polygon)
+
+
 def _contact_penetration(first: constraints._Prism, second: constraints._Prism, margin: float) -> float:
     """高度只作門檻；水平退出距離仍是原幾何量，不扣接觸界線。"""
     if min(first.high_z, second.high_z) - max(first.low_z, second.low_z) <= margin:
@@ -147,11 +183,13 @@ def _placement_hits(scheme: Scheme, cabinet_size: Cabinet, keep_out: tuple[Box, 
         for speaker_id, cabinet in cabinets:
             if item is not table:
                 hits.append((Reason.CABINET_IN_FURNITURE, item.furniture_id, speaker_id,
-                             _contact_penetration(cabinet, prism, boxes.margin_m)))
+                             0.0 if _under_tilted(cabinet, item.box, boxes.margin_m)
+                             else _contact_penetration(cabinet, prism, boxes.margin_m)))
             if setup and setup.mount == "stand":
                 column = constraints._Prism(cabinet.polygon, 0.0, cabinet.low_z)
                 hits.append((Reason.STAND_SPACE_OCCUPIED, item.furniture_id, speaker_id,
-                             _contact_penetration(column, prism, boxes.margin_m)))
+                             0.0 if _under_tilted(column, item.box, boxes.margin_m)
+                             else _contact_penetration(column, prism, boxes.margin_m)))
             if item is table:
                 x, y, _ = item.box.minimum_m
                 xx, yy, _ = item.box.maximum_m

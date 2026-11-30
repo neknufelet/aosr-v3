@@ -111,7 +111,8 @@ def _edge_distance(row: FurniturePath, box: FurnitureBox) -> float:
         raise ValueError("家具列缺面或反射點")
     if box.tilted:
         face = next(item for item in box.faces if item.direction == FaceDirection(row.furniture_face))
-        return min(length / 2.0 - abs(offset) for offset, length
+        # 跟正放的面一樣量到邊的距離（不帶正負）：接觸帶內落在邊外一點點的反射點也回非負值。
+        return min(abs(length / 2.0 - abs(offset)) for offset, length
                    in zip(face.edge_offsets(row.reflection_point_m), face.edge_lengths_m, strict=True))
     axes = FaceDirection(row.furniture_face).edge_axes
     return min(min(abs(row.reflection_point_m[axis] - box.minimum_m[axis]),

@@ -149,6 +149,8 @@ def params_from_unit(unit: Mapping[str, float], settings: LayoutSettings, *, pro
     if tilt is None:
         return LayoutParams(*values)
     angle = min(tilt.high, max(tilt.low, tilt.low + unit[CLOUD_TILT] * (tilt.high - tilt.low)))
+    if tilt.low <= 0.0 <= tilt.high and unit[CLOUD_TILT] == (0.0 - tilt.low) / (tilt.high - tilt.low):
+        angle = 0.0  # 水平起點來回會差最末幾位；同一個單位值就是水平，走正放盒子那條算式。
     return LayoutParams(values[0], values[1], values[2], cloud_tilt_deg=angle)
 
 
@@ -280,18 +282,20 @@ def cloud_tilt_pose(depth_m: float, height_m: float, bottom_z_m: float, tilt_deg
 
 
 def check_cloud_tilt(project: Scheme, settings: LayoutSettings, *, stage_one: bool) -> None:
-    """設了天雲傾角範圍才查：只在第二階段、方案要有一片天雲、天雲深度要順著聆聽方向（建搜尋前就拒收）。"""
-    if settings.cloud_tilt_deg is None:
-        return
-    if stage_one:
-        raise ValueError("天雲角度只在第二階段搜，第一階段不收 cloud_tilt_deg")
+    """天雲傾角建搜尋前就查：搜角度只在第二階段、方案要有天雲；搜角度或方案存的天雲已經斜著，
+    天雲深度都要順著聆聽方向（斜的方向跟聆聽方向垂直就是左右歪，兩聲道不對稱，不收）。"""
     clouds = [item for item in project.furniture or () if item.kind == FurnitureKind.CEILING_CLOUD]
-    if not clouds:
-        raise ValueError("設了天雲角度範圍，但這份方案沒有天雲")
+    if settings.cloud_tilt_deg is not None:
+        if stage_one:
+            raise ValueError("天雲角度只在第二階段搜，第一階段不收 cloud_tilt_deg")
+        if not clouds:
+            raise ValueError("設了天雲角度範圍，但這份方案沒有天雲")
     wall = Wall.from_name(settings.front_wall)
     facing = (1.0, 0.0) if wall.axis() == 0 else (0.0, 1.0)
     for item in clouds:
         assert isinstance(item.placement, RoomPlacement)  # 方案驗證已保證天雲用房間座標。
+        if settings.cloud_tilt_deg is None and item.placement.tilt_deg == 0.0:
+            continue
         if _depth_along_facing(item.placement.yaw_deg, facing) == 0.0:
             raise ValueError(f"天雲 {item.furniture_id} 的深度方向跟聆聽方向垂直（房間角度 {item.placement.yaw_deg:g} 度），"
                              "前後傾角定不出來；請把天雲轉 90 度")
