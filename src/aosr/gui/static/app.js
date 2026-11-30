@@ -660,8 +660,17 @@ function nextFreeName(name, skip = new Set()) {
   }
 }
 // leaving：換方案、開新的之前那一次（flushAutosave）。「開一份新的」做到一半（newSchemePending）時只有它存得了。
+// 正在打的那一格還沒改定（沒離開、沒按 Enter）就先不存：房間尺寸打到一半，分區、喇叭還沒跟著改，存了圖面檢查必定不過、
+// 訊息列閃一句「外框必須正好蓋滿整面」。改定之後（change）下一秒再存；改尺寸的分區縮放還在路上也等它。離開前那一次照存。
+let typingIn = null;
+document.addEventListener("input", event => {
+  if (event.target.matches?.("input[type=number], input[type=text], input:not([type]), textarea")) typingIn = event.target;
+}, true);
+for (const name of ["change", "focusout"]) document.addEventListener(name, event => { if (event.target === typingIn) typingIn = null; }, true);
+function stillTyping() { return Boolean(typingIn && typingIn.isConnected && document.activeElement === typingIn); }
 function autosaveWanted(leaving) {
-  return Boolean(scheme && openedId !== null && !inputBusy && (leaving || !newSchemePending) && formHasEdits());
+  return Boolean(scheme && openedId !== null && !inputBusy && (leaving || !newSchemePending) && formHasEdits()
+    && (leaving || (!stillTyping() && !window.pendingRoomResize?.())));
 }
 async function runAutosave(leaving = false) {
   if (autosaving) return autosaving;
@@ -669,6 +678,8 @@ async function runAutosave(leaving = false) {
   autosaving = (async () => {
     const stuckBefore = autosaveStuck, mark = autosaveMark();
     try {
+      const resize = window.pendingRoomResize?.();
+      if (resize) await resize;
       const cut = window.pendingMirrorCut();
       if (cut) await cut;
       const from = openedId, skip = new Set();

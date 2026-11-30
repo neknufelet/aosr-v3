@@ -171,24 +171,25 @@ def test_switching_right_after_an_edit_saves_it_first_without_asking(
 
 
 def test_speakers_that_follow_a_room_resize_are_saved_too(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """審查 #1443 第 3 條：打了新房長、游標還在那一格時自動存檔已經存了房長；離開那一格喇叭才跟著挪（程式改的格子不發 input），
-    那一次挪動也要再存一次，檔裡的喇叭跟畫面上一樣。"""
+    """審查 #1443 第 3 條：打了新房長、游標還在那一格時不存（還沒改定）；離開那一格喇叭跟著挪（程式改的格子不發 input），
+    存下去的是新房長加挪過的喇叭，檔裡的喇叭跟畫面上一樣。"""
     path = _saved(tmp_path, _named(result, ROOM))
-    before = _stored(tmp_path, ROOM)
+    before, before_bytes = _stored(tmp_path, ROOM), path.read_bytes()
     lx = float(json.loads(path.read_text(encoding="utf-8"))["scene"]["room_m"]["Lx"])
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_room(page, ROOM)
         field = in_step(page, "#room-Lx")
         field.fill(str(lx * 1.5))
-        page.wait_for_function("!formHasEdits() && !autosaving")
-        assert json.loads(path.read_text(encoding="utf-8"))["scene"]["room_m"]["Lx"] == lx * 1.5
-        assert _speaker_x(_stored(tmp_path, ROOM)) == _speaker_x(before)
+        # 還在那一格裡（沒改定）：分區、喇叭還沒跟著改，不存（存了圖面檢查必定不過）。
+        page.wait_for_timeout(2500)
+        assert path.read_bytes() == before_bytes
         field.press("Tab")
         page.wait_for_function("!formHasEdits() && !autosaving")
         moved = float(page.locator("#speaker-left-x").evaluate("node => JSON.parse(node.dataset.originalValue)"))
         assert abs(moved - _speaker_x(before) * 1.5) < 1e-6
         assert abs(_speaker_x(_stored(tmp_path, ROOM)) - moved) < 1e-9
+        assert json.loads(path.read_text(encoding="utf-8"))["scene"]["room_m"]["Lx"] == lx * 1.5
         _assert_quiet(watched)
 
 
@@ -230,6 +231,7 @@ def test_a_locking_action_locks_the_page_while_it_waits_for_the_autosave(
         held: list[Route] = []
         page.route("**/api/plan", lambda route: held.append(route) if not held else route.continue_())
         in_step(page, "#room-Lz").fill("3.6")
+        in_step(page, "#room-Lz").press("Tab")  # 改定了才自動存
         page.wait_for_function("Boolean(autosaving)")
         for _ in range(200):
             if held:

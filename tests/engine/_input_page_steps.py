@@ -102,7 +102,7 @@ def scripted_open_scheme(page: Page, name: str) -> None:
             await new Promise(done => setTimeout(done, 50));
             const discard = document.querySelector('#leave-edits[open] [value="discard"]');
             if (discard) { discard.click(); return; }
-            if (tick >= 2 && !autosaving) return;
+            if (tick >= 20 && !autosaving) return;  // 詢問要等離開前那一次存檔做完才跳：慢的機器上給一秒
         }
     }""")
 
