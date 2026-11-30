@@ -412,8 +412,25 @@ def test_scattering_one_number_or_bands_round_trips(tmp_path: Path) -> None:
     ({"bands": [{"frequency_hz": 500.0, "value": 0.2}], "source": _SCATTER_SOURCE}, "at least 2"),
     ({"value": 0.3}, "source"),
     ({"value": 0.3, "source": ""}, "at least 1 character"),
+    ({"value": 0.3, "source": "\u200b"}, "看得見的字"),
+    ({"bands": [{"frequency_hz": 1000.0, "value": 0.0}, {"frequency_hz": 1000.0000000000001, "value": 1.0}],
+      "source": _SCATTER_SOURCE}, "由低到高"),
 ])
 def test_bad_scattering_is_refused(scattering: dict[str, object], message: str) -> None:
-    """超出 0 到 1、兩種都給或都沒給、頻帶倒著排、只有一列、沒寫出處，一律拒收。"""
+    """超出 0 到 1、兩種都給或都沒給、頻帶倒著排（或只差最後一位、取對數分不開）、只有一列、沒寫出處（或只有看不見的字），一律拒收。"""
     with pytest.raises(ValueError, match=message):
         _ENTRY.validate_python(_fixed(scattering=scattering))
+
+
+def test_scattering_on_a_band_frequency_is_that_band_and_bad_frequencies_are_refused_alike() -> None:
+    """正好落在某一列的頻率拿到的就是那一列的值（不經內插）；頻率是 0、負數、無限大或 NaN，不管材料帶不帶散射係數都一樣拒收。"""
+    bands = [{"frequency_hz": 500.0, "value": 0.3}, {"frequency_hz": 1000.0, "value": 0.1},
+             {"frequency_hz": 2000.0, "value": 0.7}]
+    banded = _ENTRY.validate_python(_fixed(scattering={"bands": bands, "source": _SCATTER_SOURCE}))
+    assert library.scattering_on_axis(banded, (1000.0,)) == (0.1,)
+    flat = _ENTRY.validate_python(_fixed(scattering={"value": 0.4, "source": _SCATTER_SOURCE}))
+    plain = _ENTRY.validate_python(_fixed())
+    for bad in (0.0, -100.0, float("inf"), float("nan")):
+        for entry in (banded, flat, plain, None):
+            with pytest.raises(ValueError, match="有限正數"):
+                library.scattering_on_axis(entry, (1000.0, bad))

@@ -119,16 +119,21 @@ class MaterialScattering(BaseModel):
 
     @model_validator(mode="after")
     def _one_form(self) -> Self:
+        if not any(char.isprintable() and not char.isspace() for char in self.source):
+            raise ValueError("散射係數的出處要寫看得見的字")
         if (self.value is None) == (self.bands is None):
             raise ValueError("散射係數給一個數（value）或逐頻帶幾列（bands），恰好一種")
         if self.bands is not None:
             frequencies = [band.frequency_hz for band in self.bands]
-            if any(later <= earlier for earlier, later in zip(frequencies, frequencies[1:])):
+            # 內插照對數算：只差最後一位的兩個頻率取對數會變成同一個數，要在對數上也分得開才收。
+            logs = [math.log(frequency) for frequency in frequencies]
+            if any(later <= earlier for earlier, later in zip(logs, logs[1:])):
                 raise ValueError(f"散射係數的頻帶要由低到高、不重複，收到 {frequencies}")
         return self
 
     def on_axis(self, frequencies_hz: tuple[float, ...]) -> tuple[float, ...]:
-        """頻率軸上每一點的散射係數。"""
+        """頻率軸上每一點的散射係數；正好落在某一列的頻率就是那一列的值。"""
+        _check_axis(frequencies_hz)
         if self.bands is None:
             assert self.value is not None
             return (self.value,) * len(frequencies_hz)
@@ -136,8 +141,6 @@ class MaterialScattering(BaseModel):
         values = [band.value for band in self.bands]
         out = []
         for frequency in frequencies_hz:
-            if frequency <= 0.0 or not math.isfinite(frequency):
-                raise ValueError(f"頻率要是有限正數，收到 {frequency}")
             x = math.log(frequency)
             if x <= logs[0]:
                 out.append(values[0])
@@ -146,9 +149,19 @@ class MaterialScattering(BaseModel):
                 out.append(values[-1])
                 continue
             high = next(index for index, item in enumerate(logs) if item >= x)
+            if logs[high] == x:
+                out.append(values[high])
+                continue
             share = (x - logs[high - 1]) / (logs[high] - logs[high - 1])
             out.append(values[high - 1] + share * (values[high] - values[high - 1]))
         return tuple(out)
+
+
+def _check_axis(frequencies_hz: tuple[float, ...]) -> None:
+    """頻率軸每一點要是有限正數；不管材料帶不帶散射係數都一樣擋。"""
+    for frequency in frequencies_hz:
+        if not math.isfinite(frequency) or frequency <= 0.0:
+            raise ValueError(f"頻率要是有限正數，收到 {frequency}")
 
 
 class _EntryBase(BaseModel):
@@ -495,6 +508,7 @@ def _check_distinct(entries: tuple[LibraryEntry, ...]) -> None:
 def scattering_on_axis(entry: LibraryEntry | None, frequencies_hz: tuple[float, ...]) -> tuple[float, ...]:
     """一筆材料在頻率軸上每一點的散射係數；沒有材料（硬牆）或材料沒帶散射係數就是預設值。"""
     if entry is None or entry.scattering is None:
+        _check_axis(frequencies_hz)
         return (MATERIAL_SCATTERING_DEFAULT_S,) * len(frequencies_hz)
     return entry.scattering.on_axis(frequencies_hz)
 
