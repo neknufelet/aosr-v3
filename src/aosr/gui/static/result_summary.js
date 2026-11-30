@@ -67,10 +67,10 @@ function drawFigures() {
   byId("result-figures").replaceChildren(...summary.figures.map((figure) =>
     figureCard(figure, before?.figures.find((item) => item.key === figure.key))), byId("baseline-box"));
   byId("result-headline").textContent = summary.issues_text;
-  const tagged = summary.figures.filter((figure) => tagsFor(figure.category).length).length, count = unsure().length;
-  const link = byId("unsure-button");
+  // 第一層只報一個數，跟點開後的標題同一個（#1425 上線後看到「5 個數字」和「10 處」並存）。
+  const count = unsure().length, link = byId("unsure-button");
   link.hidden = !count;
-  link.textContent = tagged ? `${tagged} 個數字有可能不準的地方 ▸` : `${count} 處可能不準 ▸`;
+  link.textContent = `${count} 處可能不準 ▸`;
 }
 function drawOverview() {
   const size = first.view.plan.room, build = first.zones?.build;
