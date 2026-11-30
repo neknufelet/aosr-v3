@@ -174,7 +174,10 @@ def test_picker_width_and_readability_in_four_panel_states(tmp_path: Path, brows
         _open_overview(page)
         _click_zone(page, "yL/z3")
         panel = page.locator("#zone-panel")
-        assert abs(panel.evaluate("p => p.getBoundingClientRect().width") - 440) <= 1
+        # #1342 照稿（IA03）：小框住在右欄裡，跟右欄的內容一樣寬。
+        assert panel.evaluate("""p => { const side = p.closest('.zv-side'), style = getComputedStyle(side);
+            const inner = side.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            return Math.abs(p.getBoundingClientRect().width - inner) <= 1; }""")
         for state in ("single", "multiple", "range", "picker", "floor"):
             if state == "multiple":
                 _click_zone(page, "yL/auto2")

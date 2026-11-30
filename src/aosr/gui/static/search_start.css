@@ -111,6 +111,8 @@ body.app{display:flex;flex-direction:column;min-height:100vh}
 .ss-switch .switch[aria-pressed=true] i{left:23px;background:var(--bg)}
 .ss-cloud-grid{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr) auto;gap:10px 10px;align-items:center;font-size:13px}
 .ss-cloud-grid[hidden]{display:none}
+.ss-tilt{margin-top:10px}
+.ss-cloud-grid.ss-tilt label.wide,.ss-cloud-grid.ss-tilt .u{grid-column:auto}
 .ss-cloud-grid label{color:var(--soft);margin:0}
 .ss-cloud-grid input{width:100%;min-width:0;text-align:right;padding:8px 12px}
 .ss-cloud-grid span{color:var(--faint)}

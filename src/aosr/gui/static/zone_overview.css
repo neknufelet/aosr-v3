@@ -184,7 +184,7 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-brief .zv-rule b{font-weight:600}
 #zone-page .zv-names{display:flex;gap:14px;font-size:13.5px;margin:2px 0 0 31px;flex-wrap:wrap}
 #zone-page .zv-list .zv-problem{padding:0;margin:7px 0 0;font-weight:600}
-/* 結果列上面那一行：剛才那一步的結果、為什麼不能拿去挑材料 */
+/* 結果列上面那一行：剛才那一步的結果、為什麼不能開始挑材料 */
 #zone-page .zv-notes{margin:0 24px;font-size:14px;min-height:22px}
 #zone-page .zv-notes p{margin:2px 0}
 #zone-page .zv-notes .limit-red{color:var(--bad);font-weight:600}
@@ -565,7 +565,7 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
    沒有標題列（房間在頂列）；圖例照稿子：最佳化＝白實心、指定＝斜線、初始（沒圈）＝虛線框、門窗＝雙線框。 ───── */
 #zone-page{width:100%;min-width:0}
 #zone-page .zv-head{display:none}
-#zone-page .zv-head:has(.zv-unsaved),#zone-page .zv-head:has(.zv-need){display:flex;height:auto;min-height:40px;padding:8px 24px;align-items:center}
+#zone-page .zv-head:has(.zv-unsaved),#zone-page .zv-head:has(.zv-need),#zone-page .zv-head:has(#zone-page-close){display:flex;height:auto;min-height:40px;padding:8px 24px;align-items:center}
 #zone-page .zv-head h1,#zone-page .zv-head > p:not(.zv-need){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #zone-page .zv-main{grid-template-columns:minmax(0,1fr) 380px;gap:0;padding:0;min-height:0;border-bottom:1px solid var(--line)}
 #zone-page .zv-mapwrap{width:auto;min-width:0;padding:18px 24px 20px}
@@ -661,3 +661,6 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-zone.search .zv-fill{fill:rgba(228,229,231,.82);stroke:var(--bg)}
 #zone-page .zv-zone.search text,#zone-page .zv-zone.search .zv-badge text{fill:var(--sunk)}
 #zone-page .zv-zone.search .zv-badge circle{fill:#fff;stroke:var(--sunk)}
+/* 小框在右欄裡跟著右欄捲：「套用」那一列黏在右欄下緣，候選清單再長也不用捲到底才按得到。 */
+#zone-page .zv-side .zv-edit{overflow:visible}
+#zone-page .zv-side .zv-editfoot{position:sticky;bottom:0;z-index:3;background:var(--panel)}

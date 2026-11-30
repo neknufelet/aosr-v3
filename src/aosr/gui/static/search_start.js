@@ -312,7 +312,7 @@ function showStage() {
   byId("room-fields").hidden = !one;
   byId("stage-one-budget").hidden = !one;
   byId("stage-two-budget").hidden = one;
-  byId("cloud-fields").hidden = one || !(facts && facts.has_cloud);
+  byId("cloud-tilt-fields").hidden = one || !(facts && facts.has_cloud);
   byId("free-seat").hidden = byId("seat-locked").checked;
   byId("start").textContent = one ? "開始搜房型" : "開始搜擺位";
   window.drawSearchPlan?.();

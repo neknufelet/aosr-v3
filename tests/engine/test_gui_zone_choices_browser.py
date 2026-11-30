@@ -378,7 +378,7 @@ def test_a_fixed_only_list_points_to_the_panel_for_all_three_repairs(tmp_path: P
 
 
 def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, browser: Browser) -> None:
-    """紅框（只放了固定成品）還在的時候「拿去挑材料」按不下去，旁邊點名是哪幾區的紅框（別面的也算）；處理好一區少一區，
+    """紅框（只放了固定成品）還在的時候「開始挑材料」按不下去，旁邊點名是哪幾區的紅框（別面的也算）；處理好一區少一區，
     全處理好自己恢復。直接叫送出也照樣擋、不存不跳頁。"""
     _write(tmp_path, room109_document())
     _sample_library(tmp_path)
@@ -389,7 +389,7 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
         in_step(page, "#elevation-wall-x0").click()
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         expect(in_step(page, "#zone-to-search-note")).to_have_text(
-            f"先處理{front}「整面」的紅框（只放了固定成品，程式沒得選），處理好才能拿去挑材料")
+            f"先處理{front}「整面」的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料")
         _open_only_fixed(page, "x0", "y0")
         in_step(page, "#elevation-wall-y0").click()
         note = in_step(page, "#zone-to-search-note")
@@ -410,7 +410,7 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
         assert not (tmp_path / "designs" / "room109.json").exists()
 
         edit_candidates(page, "y0", "whole_wall", add=("none",))
-        expect(note).to_have_text(f"先處理{front}「整面」的紅框（只放了固定成品，程式沒得選），處理好才能拿去挑材料")
+        expect(note).to_have_text(f"先處理{front}「整面」的紅框（只放了固定成品，程式沒得選），處理好才能開始挑材料")
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         in_step(page, "#elevation-wall-x0").click()
         edit_candidates(page, "x0", "whole_wall", add=("none",))
@@ -421,7 +421,7 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
 
 def test_an_unknown_name_in_the_list_is_not_counted_as_a_fixed_product(tmp_path: Path, browser: Browser) -> None:
     """紅框只在清單每一種都是材料庫認得的固定成品時出現（#1176）：材料庫找不到的代號（使用者材料庫沒讀全時可能是可調材料）
-    不當固定成品——不出紅框、不擋「拿去挑材料」，照「材料庫找不到」那一行講（開跑時伺服器點名）；拿掉它只剩固定成品才出紅框。"""
+    不當固定成品——不出紅框、不擋「開始挑材料」，照「材料庫找不到」那一行講（開跑時伺服器點名）；拿掉它只剩固定成品才出紅框。"""
     _write(tmp_path, room109_document())
     design = tmp_path / "designs" / "room109.json"
     design.parent.mkdir(exist_ok=True)

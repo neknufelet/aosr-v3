@@ -74,7 +74,7 @@ def test_the_top_bar_from_02_opens_the_same_scheme_on_03(tmp_path: Path, browser
 
 
 def test_step_03_opens_on_what_goes_where_and_cutting_is_one_layer_down(tmp_path: Path, browser: Browser) -> None:
-    """03 的第一層是「這間房貼什麼」：頂列 03、重新整理都停在那一頁；右欄每一面一列，點一列＝選那一面整面、
+    """03 的第一層是「這間房貼什麼」：頂列 03、重新整理都停在那一頁；右欄每一面一列，點一列打開那一面的正視圖、「選整面」選那一面整面、
     面板是二選一（不圈是旁邊一個小選項）；「切區與尺寸」進牆上切區，「◂ 回貼什麼」回來。"""
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -85,7 +85,8 @@ def test_step_03_opens_on_what_goes_where_and_cutting_is_one_layer_down(tmp_path
         page.reload()
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
         expect(page.locator("#zone-map")).to_be_visible()
-        page.locator("#zone-slot button.zv-face-row").first.click()
+        page.locator("#zone-slot button.zv-face-row").first.click()  # 點一面先打開那一面的正視圖（設計稿 IA03b）
+        page.locator("#zone-page button.zv-link", has_text="選整面").click()
         expect(page.locator("#zone-panel")).to_be_visible()
         expect(page.locator(".zv-modes .zv-segment")).to_have_text(["最佳化材料", "指定材料"])
         expect(page.locator(".zv-keep-bar #zone-panel-option-keep_original")).to_have_text("不圈，用初始材質")

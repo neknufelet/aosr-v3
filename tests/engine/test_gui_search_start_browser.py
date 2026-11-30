@@ -216,17 +216,17 @@ def test_previous_search_without_cloud_tilt_does_not_turn_it_on(browser: Browser
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#previous-message")).to_contain_text("天雲角度：那一場沒搜，這次也不搜")
-        expect(page.locator("#cloud-fields")).to_be_visible()
+        expect(page.locator("#cloud-tilt-fields")).to_be_visible()
         expect(page.locator("#cloud-tilt-low")).to_have_value("")
         expect(page.locator("#cloud-tilt-high")).to_have_value("")
-        page.click("#preview")
+        _preview(page)
         expect(page.locator("#preview-list")).to_contain_text("第二階段")
         expect(page.locator("#preview-list")).not_to_contain_text("天雲前後傾角")
         assert "cloud_tilt_deg" not in cast(Record, _shown(page)["layout"])
         # 自己填了範圍才搜。
         page.fill("#cloud-tilt-low", "-5")
         page.fill("#cloud-tilt-high", "8")
-        page.click("#preview")
+        _preview(page)
         expect(page.locator("#preview-list")).to_contain_text("天雲前後傾角")
         assert cast(Record, _shown(page)["layout"])["cloud_tilt_deg"] == {"low": -5.0, "high": 8.0}
         _clean(page, watched.page_errors + watched.console_errors)

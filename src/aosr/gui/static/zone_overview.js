@@ -26,7 +26,7 @@ let seenGeneration = -1;        // 上次畫的時候是第幾份做法（換方
 let changing = 0;               // 做法寫完、平面圖檢查還沒回來的改動有幾個（寫在 #zone-page 的 data-changing，考卷等畫面穩用）
 let unsaved = false;            // 這一頁改過、還沒存進檔案（標題列那一句；存好了由 zone_modes.js 叫 window.zonePageSaved 拿掉）
 let pageSaid = "";              // 輸入頁訊息列最近一句警示（這一頁開著時照抄一份，見 window.zonePageSay）
-let keptSaid = "";              // 「拿去挑材料」被還在路上的改動擋下的那一句：留到使用者下一次按東西為止（見 window.zonePageKeep）
+let keptSaid = "";              // 「開始挑材料」被還在路上的改動擋下的那一句：留到使用者下一次按東西為止（見 window.zonePageKeep）
 let view = null;                // 最近一次算出來的：{roles, room, faces, byId, inferred, list}
 let pairing = null;             // 最近一次整理好的左右對稱配對（readPairing）
 let symmetryDetail = false;     // 「配對細節」開著（重畫後照樣開著）
@@ -503,7 +503,7 @@ function drawTile(map, wall, items, plan, roles, room, faces, heading, note) {
   face.append(title);
   map.append(face);
   // 小圖窄，名字那一行放不下鈕：「切區 ▸」放小圖下緣外的右邊（#1262），讓過後牆門、窗那一行字（下緣外 14 px 的基線）。
-  return {wall, right: px + plan.width, top: py + plan.height + 22, titleRow: false};
+  return {wall, right: px + plan.width, top: py + plan.height + 38, titleRow: false};
 }
 function drawMap(faces, roles, room) {
   const {wallSize} = window.elevationGeometry;
@@ -511,11 +511,11 @@ function drawMap(faces, roles, room) {
   const scale = Math.min((MAP_WIDTH - TILE_WIDTH - 3 * WALL_GAP) / (frontWidth + sideWidth), WALL_ROW_HEIGHT / room.Lz, 80);
   const tileScale = Math.min(TILE_DEPTH / wallSize(roles.left)[0], TILE_WIDTH / frontWidth, 30);
   const rowHeight = room.Lz * scale;
-  const row1 = 30, row2 = row1 + rowHeight + 56;
+  const row1 = 30, row2 = row1 + rowHeight + 70;  // 上排的「地板」字與下排名字那一行的鈕要錯開（#1342 字大了一號）
   const col1 = 2, col2 = col1 + frontWidth * scale + WALL_GAP;
   const tileWidth = frontWidth * tileScale, tileDepth = sideWidth * tileScale;
-  const tileY2 = row1 + tileDepth + 83;
-  const height = Math.max(row2 + rowHeight + 32, tileY2 + tileDepth + 55);  // 小圖底下留後牆門窗那一行字、再一顆「切區 ▸」的高
+  const tileY2 = row1 + tileDepth + 95;
+  const height = Math.max(row2 + rowHeight + 32, tileY2 + tileDepth + 71);  // 小圖底下留後牆門窗那一行字、再一顆「切區 ▸」的高
   const map = svg("svg", {id: "zone-map", class: "zv-map", width: MAP_WIDTH, height, viewBox: `0 0 ${MAP_WIDTH} ${height}`,
                           role: "img", "aria-label": "四面牆、地板、天花"});
   const defs = svg("defs");
@@ -855,7 +855,7 @@ async function applyMethod(items, method, written = () => {}) {
   written();
   changing += 1; showChanging();
   try { await afterZoneChange(); } finally { changing -= 1; showChanging(); }
-  // 原牆不明是正常狀態（沒選原方案就會有）：照現在材料不動、上面那句點名，照樣算套用成功，「套用並拿去挑材料」一次就送（#1334）。
+  // 原牆不明是正常狀態（沒選原方案就會有）：照現在材料不動、上面那句點名，照樣算套用成功，「套用並開始挑材料」一次就送（#1334）。
   return true;
 }
 // 一區照 method 改過之後的那一份（寫進去之前還要過 setZoneSetting 的收法）；套用與套用前的範圍檢查都用這一支。
@@ -2586,7 +2586,7 @@ function resultBar(cannotApply) {
   if (windows) still.push(`窗 ${windows} 扇`);
   const rest = el("span", "zv-part"); rest.id = "zone-result-still";
   rest.append(el("span", "zv-sw still"), `初始材質：${still.length ? still.join("、") : "沒有"}`);
-  // 「拿去挑材料」照輸入頁頁底那一顆（zone_modes.js 的 renderSearchAction）的擋法：沒有區最佳化材料、有紅框（清單只放了固定成品）、有超過限制的區，都按不下去。
+  // 「開始挑材料」照輸入頁頁底那一顆（zone_modes.js 的 renderSearchAction）的擋法：沒有區最佳化材料、有紅框（清單只放了固定成品）、有超過限制的區，都按不下去。
   const pending = hasPendingDraft();
   const go = button("zv-go", pending ? "套用並開始挑材料" : "開始挑材料", "zone-page-search", () => action(async () => {
     if (!pending) { await sendToSearch(); return; }
@@ -2596,7 +2596,7 @@ function resultBar(cannotApply) {
     try {
       if (!await applyDraft()) return;
       if (generation !== zoneDesignGeneration || !overviewOpen) {
-        searchNote("頁面已切換，這次沒有拿去挑材料", "notice"); return;
+        searchNote("頁面已切換，這次沒有開始挑材料", "notice"); return;
       }
       await sendToSearch();
     } finally { document.body.inert = false; }
@@ -2611,13 +2611,13 @@ function resultBar(cannotApply) {
   bar.append(rest, box);
   return bar;
 }
-// 結果列上面那一行：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「拿去挑材料」為什麼按不下去。
+// 結果列上面那一行：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「開始挑材料」為什麼按不下去。
 function noteLines() {
   const wrap = el("div", "zv-notes");
   const red = limitsRedCount(), stuck = stuckZoneNames();
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑會拒收的那一句（伺服器給的）也寫在這一行。
   const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...referenceRefusals().map(line => line.text),
-    ...(red ? [`有 ${red} 條超過限制，改好之前不能拿去挑材料：${(zoneLimits?.refusals ?? []).join("；")}`] : [])];
+    ...(red ? [`有 ${red} 條超過限制，改好之前不能開始挑材料：${(zoneLimits?.refusals ?? []).join("；")}`] : [])];
   if (blocked.length) { const line = el("p", "limit-red", blocked.join("；")); line.id = "zone-page-blocked"; wrap.append(line); }
   for (const text of [zoneDesignNote, zoneLibraryProblem].filter(Boolean)) wrap.append(el("p", "notice", text));
   const saidText = saidWords();
@@ -2655,7 +2655,7 @@ function closeOverview() {
 }
 // 這一頁沒有存檔鍵：改動當場套到畫面，但要存檔才進檔案。改過、還沒存的時候標題列講一句怎麼存（兩條路）。
 function unsavedLine() {
-  const line = el("span", "zv-unsaved", "改的還沒存進檔案：按「切區與尺寸」回去按「儲存」，或按底下的「拿去挑材料」（先存再跳頁，不會自己開始算）");
+  const line = el("span", "zv-unsaved", "改的還沒存進檔案：按「切區與尺寸」回去按「儲存」，或按底下的「開始挑材料」（先存再跳頁，不會自己開始算）");
   line.id = "zone-page-unsaved"; line.setAttribute("role", "status");
   return line;
 }
@@ -2889,7 +2889,7 @@ window.openZoneOverview = id => {
 };
 // 輸入頁訊息列每寫一句（app.js 的 say）就叫一次：警示照抄到這一頁，換成成功的一句就拿掉。
 // 這一頁打開時從空的開始（上面那一行）：打開之前輸入頁講過的話不帶進來。
-// 方案與每一區的做法都存進檔案了（輸入頁按「儲存」、另存，或「拿去挑材料」先存的那一步）：那一句拿掉。
+// 方案與每一區的做法都存進檔案了（輸入頁按「儲存」、另存，或「開始挑材料」先存的那一步）：那一句拿掉。
 window.zonePageHasEdits = () => unsaved && (seenGeneration === zoneDesignGeneration || symmetryEditGeneration === zoneDesignGeneration);
 window.zonePageSaved = () => { symmetryEditGeneration = null; unsaved = false; renderZoneOverview(); };
 window.zonePageSay = (text, kind) => {
@@ -2899,7 +2899,7 @@ window.zonePageSay = (text, kind) => {
   if (cutting) $("zone-page").querySelector(".zv-notes").replaceWith(noteLines());
   else renderZoneOverview();
 };
-// 「拿去挑材料」被還在路上的一批改動擋下（zone_modes.js 的 sendToSearch，#1188 第 6 條）：那一批落地後平面圖檢查通過，
+// 「開始挑材料」被還在路上的一批改動擋下（zone_modes.js 的 sendToSearch，#1188 第 6 條）：那一批落地後平面圖檢查通過，
 // 訊息列換成成功的一句、上面那一支會把警示拿掉——被擋的那一次什麼都沒存、沒跳頁，那一句不能跟著不見。
 // 留到使用者下一次真的按到東西（滑鼠或鍵盤按出來的 click；頁面程式自己發的不算）為止。整頁還鎖著的時候按的不算：
 // 那一下什麼都按不到（點擊落在頁面底層），那一批也還在路上，這時清掉、落地後就看不到了。換方案也清（重畫時看做法換過幾次）；

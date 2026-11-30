@@ -105,12 +105,6 @@
         <label>聲學中心離箱底（公尺；空白＝箱高一半）<input id="cabinet-above" type="number" step="any"></label>
       </div>
     </div>
-    <div id="cloud-fields" hidden>
-      <h3 class="ss-group">天雲角度 <span class="tip" data-tip="靠喇叭那端往下為正。空白＝照方案的角度，不搜。">?</span></h3>
-      <div class="option-grid ss-ranges">
-        <label>前後傾角（度）<span class="pair"><input id="cloud-tilt-low" type="number" step="any" placeholder="最小">～<input id="cloud-tilt-high" type="number" step="any" placeholder="最大"></span></label>
-      </div>
-    </div>
     <h3 class="ss-group">禁區 <span class="tip" data-tip="門、走道：箱體與座位都不准進。房間座標，公尺。">?</span></h3>
     <div id="keep-out"></div>
     <h3 class="ss-group">停止</h3>
@@ -171,6 +165,9 @@
       <label for="cloud-width">長</label><input id="cloud-width" type="number" min="0" step="0.05" aria-label="天雲長（公尺）"><span>×</span><input id="cloud-depth" type="number" min="0" step="0.05" aria-label="天雲寬（公尺）"><span>m</span>
       <label for="cloud-thick">厚</label><input id="cloud-thick" type="number" min="0" step="1" aria-label="天雲厚（公分）"><span class="u">cm</span>
       <label for="cloud-gap" class="wide">下緣離天花</label><input id="cloud-gap" type="number" min="0" step="1" aria-label="天雲下緣離天花（公分）"><span class="u">cm</span>
+    </div>
+    <div id="cloud-tilt-fields" class="ss-cloud-grid ss-tilt" hidden>
+      <label for="cloud-tilt-low" class="wide">前後傾角 <span class="tip" data-tip="靠喇叭那端往下為正。空白＝照方案的角度，不搜。">?</span></label><input id="cloud-tilt-low" type="number" step="any" placeholder="最小" aria-label="天雲前後傾角最小（度）"><span>～</span><input id="cloud-tilt-high" type="number" step="any" placeholder="最大" aria-label="天雲前後傾角最大（度）"><span class="u">°</span>
     </div>
     <p id="cloud-message" class="ss-small" aria-live="polite"></p>
     <details id="furniture-more" class="fold"><summary><span class="l2">第二層</span>沙發、茶几 ▸</summary>

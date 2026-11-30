@@ -207,19 +207,19 @@ def test_adopt_refuses_a_bad_export_or_a_different_scheme_under_the_same_name(tm
 
 
 def test_page_and_static_files_are_served(tmp_path: Path) -> None:
-    """抓頁面網址沒掛、靜態檔沒登記（瀏覽器拿到 404 整頁空白）、首頁沒有連過來。"""
+    """抓頁面網址沒掛、靜態檔沒登記（瀏覽器拿到 404 整頁空白）、03 頁底「開始挑材料」沒有連過來（#1342 起首頁沒有直接的連結）。"""
     data_dir = _data(tmp_path)
     seen: list[httpx.Response] = []
 
     async def scenario(client: httpx.AsyncClient) -> None:
-        for path in ("/gradient", *(f"/static/gradient.{kind}" for kind in ("js", "css")), "/"):
+        for path in ("/gradient", *(f"/static/gradient.{kind}" for kind in ("js", "css")), "/static/zone_modes.js"):
             seen.append(await client.get(path))
 
     _serve(data_dir, FakeLauncher(), scenario)
     page, script, style, home = seen
     assert page.status_code == 200 and "第三階段搜尋" in page.text and 'src="/static/gradient.' in page.text
     assert script.status_code == 200 and "/api/gradient/runs/" in script.text
-    assert style.status_code == 200 and home.status_code == 200 and 'href="/gradient"' in home.text
+    assert style.status_code == 200 and home.status_code == 200 and "`/gradient?scheme=" in home.text
 
 
 def test_web_process_with_this_page_never_imports_jax(tmp_path: Path) -> None:

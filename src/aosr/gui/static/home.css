@@ -225,7 +225,7 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 .zone.zone-mode-search rect,#elevation-frame.zone-mode-search{fill:var(--search-fill);stroke:var(--opt)}
 .zone.zone-mode-search.selected rect{fill:var(--search-strong)}
 .zone.zone-mode-keep_original.selected rect{fill:var(--still-strong)}
-/* 停用的「拿去挑材料」照樣看得清楚（審查 11-15：白字淺底、整顆半透明太淡）：深字淺灰底、不透明；跟旁邊那一句留間隔。 */
+/* 停用的「開始挑材料」照樣看得清楚（審查 11-15：白字淺底、整顆半透明太淡）：深字淺灰底、不透明；跟旁邊那一句留間隔。 */
 #zone-to-search:disabled{opacity:1;background:var(--line);color:var(--soft);border-color:var(--line)}
 #input-footer #zone-to-search-note{margin:.5rem 0 0}
 /* 超過限制（#1111）：紅框紅底；每一條原因照輕重上色（紅＝擋、橘＝警告、灰＝說明）。 */

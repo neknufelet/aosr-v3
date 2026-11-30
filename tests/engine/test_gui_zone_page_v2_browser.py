@@ -86,7 +86,7 @@ def test_result_button_applies_before_search(tmp_path: Path, browser: Browser) -
         _open_zone(page)
         page.locator("#zone-panel-mode-search").check()
         page.locator("#zone-panel-depth").fill("24")
-        expect(page.locator("#zone-page-search")).to_have_text("套用並拿去挑材料")
+        expect(page.locator("#zone-page-search")).to_have_text("套用並開始挑材料")
         _send_to_search(page)
     settings = _saved_settings(tmp_path)
     assert settings["yL"]["z1"]["mode"] == "search"
