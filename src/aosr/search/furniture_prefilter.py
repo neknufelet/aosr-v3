@@ -8,7 +8,6 @@ from aosr.geometry.furniture import (
 )
 from aosr.geometry.shoebox import Point
 from aosr.reporting import furniture_layout
-from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture
 from aosr.reporting.validation import SchemeProblem
 from aosr.search import constraints
@@ -66,12 +65,13 @@ def _point_depth_m(point: Vec3, box: FurnitureBox) -> float:
                for coordinate, low, high in zip(point, box.minimum_m, box.maximum_m, strict=True))
 
 
-def _lowest_corner_m(item: AbsoluteFurniture) -> float:
+def _lowest_corner_m(kind: FurnitureKind, size: Vec3, bottom: Vec3, yaw_deg: float, tilt_deg: float) -> float:
     """斜天雲最低角的高度；只借盒子的轉軸規則（抬高到一定合法再放回），不驗擺放。"""
-    lift = 2.0 * (item.width_m + item.depth_m + item.height_m)
-    x, y, z = item.bottom_center_m
-    box = FurnitureBox(kind=item.kind, width_m=item.width_m, depth_m=item.depth_m, height_m=item.height_m,
-                       bottom_center_m=(x, y, z + lift), yaw_deg=item.yaw_deg, tilt_deg=item.tilt_deg, margin_m=0.0)
+    width, depth, height = size
+    lift = 2.0 * (width + depth + height)
+    x, y, z = bottom
+    box = FurnitureBox(kind=kind, width_m=width, depth_m=depth, height_m=height, bottom_center_m=(x, y, z + lift),
+                       yaw_deg=yaw_deg, tilt_deg=tilt_deg, margin_m=0.0)
     return box.minimum_m[2] - lift
 
 
@@ -94,7 +94,9 @@ def _placement_amount_m(scheme: Scheme, margin: float) -> float:
             if item.tilt_deg == 0.0:
                 raise
             # 斜天雲垂到地板（含接觸帶）以下：量最低角比接觸帶低多少，這件不再參與其他量。
-            amounts.append(max(margin, margin - _lowest_corner_m(item)))
+            lowest = _lowest_corner_m(item.kind, (item.width_m, item.depth_m, item.height_m), item.bottom_center_m,
+                                      item.yaw_deg, item.tilt_deg)
+            amounts.append(max(margin, margin - lowest))
     boxes = tuple(built)
     room = scheme.scene.room_m
     room_size = (room.Lx, room.Ly, room.Lz)

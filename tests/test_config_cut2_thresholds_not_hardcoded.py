@@ -72,6 +72,9 @@ EXEMPTIONS = (
               "T20 積分視窗的下限（art_lane 自己的結構常數），不是感知門檻"),
     Exemption("src/aosr/scoring/reflections.py", "profiles.monitoring.rfz.threshold_db",
               "MetricCell(value={} * math.log10(", "能量比換成分貝的係數（10·log10），不是感知門檻"),
+    Exemption("src/aosr/search/layout_settings.py", "early_reflection.window_ms",
+              "DEFAULT_CLOUD_TILT_DEG = Span(low=-15.0, high={})",
+              "天雲前後傾角預設範圍的上限（度，#695），跟早期反射視窗 15 毫秒只是同一個數字，不是感知門檻"),
 )
 
 # 一個有小數點的浮點字面值（負號可以直接黏在前面），**整個數字 token**，不是子字串：
