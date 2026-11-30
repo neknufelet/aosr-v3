@@ -134,14 +134,17 @@ def test_the_front_wall_is_handed_to_the_program_with_only_48k_or_nothing_in_fiv
         actions.click(page.locator("#zone-whole-yL"), "前牆「選整面」")
         _expect_selected(page, FRONT)
         actions.click(page.locator("#zone-panel-mode-search"), "最佳化材料")
-        page.locator("#zone-panel-row-glass_wool_48k").hover()
-        page.locator("#zone-panel-options-glass_wool_48k summary").hover()
-        actions.click(page.locator("#zone-panel-only-glass_wool_48k"), "清掉其他候選")
+        # 換成最佳化材料後清單先照勾選畫暫定列，伺服器逐區判決回來再整個重畫；滑入展開的選單在滑鼠離開那一列時就收起，
+        # 選單裡的吸音曲線晚到也會讓版面跳一下：點擊前一捲動或一跳，選單收起、點擊落到下一列。照共用的開法（等判決畫好、
+        # 點一下「詳情」固定展開，不算使用者的動作）再按，版面跳了點擊也會重試到按鈕上（#1436）。
+        row_options(page, "glass_wool_48k")
+        only = page.locator("#zone-panel-only-glass_wool_48k")
+        actions.click(only, "清掉其他候選")
         actions.fill(page.locator("#zone-panel-depth"), "15")
         expect(page.locator("#zone-panel-apply")).to_have_text("套用到 5 區")
         actions.click(page.locator("#zone-panel-apply"), "套用")
+        _settled(page)  # 套用要等伺服器寫材料：等頁面做完再看小框（同 _apply，#1436）
         expect(page.locator("#zone-panel")).to_have_count(0)
-        _settled(page)
         assert len(actions.done) == 5, actions.done
         # 畫面上：前牆五區都是最佳化材料的顏色，底列數得到五區。
         for zone in FRONT:
