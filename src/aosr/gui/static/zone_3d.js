@@ -90,10 +90,34 @@ function draw(target, data) {
       zone.addEventListener("click", () => { if (!moved) toggle(item.id); });
       zone.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(item.id); } });
       face.append(zone);
+      if (item.shown === "opening") face.append(svg("polygon", {points: points.join(" "), class: "zv3-open-inner"}));  // 門窗畫雙線框
     }
     const [w, h] = faceSize(wall, room), [x, y] = at(onFace(wall, room, w / 2, wall === "floor" ? h * 0.12 : h * 0.88));
     face.append(svg("text", {x, y, class: "zv3-name", "text-anchor": "middle"}, names[wall]));
     target.append(face);
+  }
+  // 喇叭與主位照 01 的 3D 畫成箱子、腳架與椅子（room3d.js 的 room3dParts）；那一支沒載到就退回點。
+  const parts = window.room3dParts, scene = data.scene;
+  if (parts && scene) {
+    const lines = [];
+    const seat = scene.receiver_set?.points?.find(point => point.role === "primary")?.position_m;
+    const placed = Object.entries(scene.speakers ?? {}).filter(([, item]) => [item?.x, item?.y, item?.z].every(Number.isFinite));
+    for (const [id, item] of placed) {
+      const where = [item.x, item.y, item.z];
+      lines.push(...parts.speakerLines(where, seat ?? [room.Lx / 2, room.Ly / 2, item.z], scene.speaker_setup));
+      const role = scene.channel_group?.channels?.find(channel => channel.speaker_id === id)?.role;
+      const [x, y] = at([item.x, item.y, parts.cabinetTop(where, scene.speaker_setup) + 0.3]);
+      target.append(svg("text", {x, y, class: "zv3-mark-word", "text-anchor": "middle"}, role === "left" ? "左" : role === "right" ? "右" : id));
+    }
+    if (seat) {
+      const from = placed.length ? [placed.reduce((sum, [, item]) => sum + item.x, 0) / placed.length, placed.reduce((sum, [, item]) => sum + item.y, 0) / placed.length] : [0, room.Ly / 2];
+      lines.push(...parts.chairLines(seat, from));
+      const [x, y] = at(seat);
+      target.append(svg("circle", {cx: x, cy: y, r: 5, class: "zv3-figure-head"}), svg("text", {x: x + 9, y: y - 6, class: "zv3-mark-word"}, "主位"));
+    }
+    const figure = svg("path", {class: "zv3-figure", d: lines.map(([a, b]) => { const [x1, y1] = at(a), [x2, y2] = at(b); return `M${x1.toFixed(1)},${y1.toFixed(1)}L${x2.toFixed(1)},${y2.toFixed(1)}`; }).join("")});
+    target.insertBefore(figure, target.querySelector(".zv3-mark-word") ?? null);
+    return;
   }
   for (const {point, label} of markers) {
     const [x, y] = at(point);
@@ -108,11 +132,11 @@ function view(data) {
   bar.className = "zv-3d-bar";
   const picture = svg("svg", {id: "zone-3d", class: "zv3", viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: "group", "aria-label": "3D 房間：點一塊選它"});
   const redraw = () => draw(picture, data);
+  // 兩顆像勾選框（設計稿 IA03）；沒顯示的面點不到、拖曳可以轉，收在滑過去的小字。六面展開圖在右欄。
   bar.append(
     button("顯示天花", state.ceiling, () => { state.ceiling = !state.ceiling; data.rerender(); }, "zone-3d-ceiling"),
-    button("顯示靠近的兩面牆", state.near, () => { state.near = !state.near; data.rerender(); }, "zone-3d-near"),
-    Object.assign(document.createElement("small"), {textContent: "沒顯示的面點不到；拖曳可以轉"}),
-    button("攤平看 ▸", null, () => data.flat(true), "zone-view-flat"));
+    button("顯示靠近的兩面牆", state.near, () => { state.near = !state.near; data.rerender(); }, "zone-3d-near"));
+  picture.append(svg("title", {}, "拖曳可以轉；沒顯示的面點不到"));
   picture.addEventListener("pointerdown", event => {
     if (event.button !== 0) return;
     drag = {x: event.clientX, y: event.clientY, yaw: state.yaw, pitch: state.pitch, id: event.pointerId}; moved = false;

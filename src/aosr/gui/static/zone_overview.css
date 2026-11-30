@@ -560,3 +560,103 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv3-name{fill:var(--soft);font-size:13px;pointer-events:none}
 #zone-page .zv3-mark{fill:none;stroke:var(--ink);stroke-width:1.5;pointer-events:none}
 #zone-page .zv3-mark-word{fill:var(--ink);font-size:12px;pointer-events:none}
+
+/* ───── #1342 設計稿 IA03（03 貼什麼第一層）：跟 02 同一個框架——左邊大圖、右欄 380、頁底一條。
+   沒有標題列（房間在頂列）；圖例照稿子：最佳化＝白實心、指定＝斜線、初始（沒圈）＝虛線框、門窗＝雙線框。 ───── */
+#zone-page{width:100%;min-width:0}
+#zone-page .zv-head{display:none}
+#zone-page .zv-head:has(.zv-unsaved),#zone-page .zv-head:has(.zv-need){display:flex;height:auto;min-height:40px;padding:8px 24px;align-items:center}
+#zone-page .zv-head h1,#zone-page .zv-head > p:not(.zv-need){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#zone-page .zv-main{grid-template-columns:minmax(0,1fr) 380px;gap:0;padding:0;min-height:0;border-bottom:1px solid var(--line)}
+#zone-page .zv-mapwrap{width:auto;min-width:0;padding:18px 24px 20px}
+#zone-page svg.zv-map{width:100%;max-width:898px}
+#zone-page .zv-side{border-left:1px solid var(--line);padding:18px 20px 20px;gap:14px}
+#zone-page .zv-mapwrap > .zv-legend{margin:0 0 12px;font-size:13px;color:var(--soft);gap:6px 22px}
+#zone-page .zv-3d-bar{gap:12px;margin:0 0 6px}
+#zone-page button.zv-3d-toggle{background:none;border:1px solid var(--ctl-line);padding:6px 14px 6px 12px;font-size:13px;display:inline-flex;align-items:center;gap:8px}
+#zone-page button.zv-3d-toggle::before{content:"";width:11px;height:11px;border:1.3px solid var(--ink);box-sizing:border-box}
+#zone-page button.zv-3d-toggle[aria-pressed=true]{background:none;color:var(--ink)}
+#zone-page button.zv-3d-toggle[aria-pressed=true]::before{background:var(--ink);box-shadow:inset 0 0 0 2px var(--bg)}
+#zone-page svg.zv3{background:none;border:0}
+#zone-page .zv3-edges line{stroke:#8a8e95;stroke-dasharray:none}
+#zone-page .zv3-zone{fill:none;stroke:var(--still-mark);stroke-dasharray:4 3}
+#zone-page .zv3-zone.search{fill:rgba(228,229,231,.82);stroke:var(--bg);stroke-width:1.6;stroke-dasharray:none}
+#zone-page .zv3-zone.fixed{fill:url(#zv3-hatch);stroke:var(--soft);stroke-dasharray:none}
+#zone-page .zv3-hatch-line{stroke:var(--ink);stroke-width:1.2}
+#zone-page .zv3-zone.opening{fill:none;stroke:var(--ink);stroke-width:4;stroke-dasharray:none}
+#zone-page .zv3-open-inner{fill:none;stroke:var(--bg);stroke-width:1.6;pointer-events:none}
+#zone-page .zv3-zone:hover,#zone-page .zv3-zone:focus-visible{stroke:var(--ink);stroke-width:2.5;stroke-dasharray:none}
+#zone-page .zv3-zone.selected{stroke:#fff;stroke-width:4;stroke-dasharray:none}
+#zone-page .zv3-figure{fill:none;stroke:var(--ink);stroke-width:1.2;pointer-events:none}
+#zone-page .zv3-figure-head{fill:none;stroke:var(--ink);stroke-width:1.2;pointer-events:none}
+#zone-page .zv3-name{fill:#8a8e95}
+/* 圖例方塊照圖上畫的 */
+#zone-page .zv-legend .zv-sw{width:30px;height:16px}
+#zone-page .zv-legend .zv-sw.search{background:rgba(228,229,231,.82);border-color:var(--ink)}
+#zone-page .zv-legend .zv-sw.fixed{background:repeating-linear-gradient(-45deg,var(--ink) 0 1.2px,transparent 1.2px 6px);border-color:var(--soft)}
+#zone-page .zv-legend .zv-sw.still{background:none;border:1px dashed var(--still-mark)}
+#zone-page .zv-legend .zv-sw.hatch{background:none;border:4px double var(--ink)}
+/* 攤平那張（第二層）也用同一套 */
+#zone-page .zv-zone.fixed .zv-fill{fill:url(#zv-hatch);stroke:var(--soft)}
+#zone-page .zv-zone.still .zv-fill{fill:none;stroke-dasharray:4 3}
+#zone-page .zv-zone.opening .zv-fill{fill:none}
+#zone-page .zv-zone.opening .zv-hatch{fill:none;stroke:var(--ink);stroke-width:3}
+/* 右欄：左右對稱一列、每一面、虛線的深一層 */
+#zone-page .zv-side .zv-sym{background:none;border:0;padding:0}
+#zone-page .zv-side .zv-sym-head{border-bottom:0;padding-bottom:0;justify-content:space-between}
+#zone-page .zv-side .zv-sym-title{font-size:15px;font-weight:400;color:var(--soft)}
+#zone-page .zv-side .zv-seg{border:1px solid var(--ctl-line)}
+#zone-page .zv-side .zv-seg button.zv-seg-item{min-width:52px;padding:6px 14px;font-size:14px}
+#zone-page .zv-side .zv-seg button.zv-seg-item[aria-pressed="true"]{background-color:var(--ink);background-image:linear-gradient(135deg,var(--panel) 0 9px,var(--ink) 9px)}
+#zone-page .zv-side .zv-sym-body{font-size:12.5px;color:var(--soft)}
+#zone-page .zv-side-label{font-size:13px;color:var(--faint);margin-bottom:-6px}
+#zone-page button.zv-face-row{padding:11px 14px;font-size:15px}
+#zone-page button.zv-face-row .zv-face-count{font-size:12.5px;color:var(--faint)}
+#zone-page .zv-side button.zv-deeper{display:flex;align-items:center;gap:10px;width:100%;border:1px dashed var(--line-strong);background:none;
+  color:var(--ink);font:inherit;font-size:14px;padding:12px 14px;text-align:left;text-decoration:none;cursor:pointer}
+#zone-page .zv-side button.zv-deeper:hover{background:var(--ctl)}
+#zone-page .zv-layer{font-size:12px;background:var(--line-strong);color:var(--ink);padding:1px 7px}
+/* 頁底：數字小字靠左，橘鈕「開始挑材料」靠右（大步驟才用橘色） */
+#zone-page .zv-notes{margin:8px 24px 0}
+#zone-page .zv-foot{position:sticky;bottom:0;margin:0;min-height:64px;padding:10px 24px;background:var(--bg);border:0;border-top:1px solid var(--line);gap:10px 16px;font-size:12.5px;color:var(--soft)}
+#zone-page .zv-foot b{font-size:13px;font-weight:600}
+#zone-page .zv-foot .zv-sep{height:14px}
+#zone-page .zv-foot .zv-sw{width:10px;height:10px}
+#zone-page .zv-foot .zv-area{font-size:12px}
+#zone-page .zv-foot .zv-gobox{flex-direction:row-reverse;align-items:center;gap:14px}
+#zone-page button.zv-go{background:var(--acc);border:1px solid var(--acc);color:var(--on-acc);font-weight:700;font-size:15px;min-height:40px;padding:0 24px;
+  clip-path:polygon(12px 0,100% 0,100% 100%,0 100%,0 12px)}
+#zone-page button.zv-go:hover:not(:disabled){background:var(--acc);filter:brightness(1.06)}
+#zone-page button.zv-go:disabled{background:var(--line);border-color:var(--line);color:var(--faint)}
+#zone-page .zv-under.zv-under-3d{gap:6px;margin-top:6px}
+#zone-page .zv-under.zv-under-3d details{margin:0;padding:0}
+#zone-page .zv-under.zv-under-3d .zv-more{margin:0;padding:0}
+#zone-page .zv-under.zv-under-3d summary{font-size:13px;color:var(--soft)}
+/* 03「點了一面之後」（設計稿 IA03b）：上面一條（回 3D、面名尺寸、切法），左邊那一面正視、右欄那一塊的設定 */
+#zone-page .zv-facebar{display:flex;align-items:center;gap:16px;padding:12px 24px;border-bottom:1px solid var(--line)}
+#zone-page button.zv-face-back{background:none;border:1px solid var(--ctl-line);color:var(--ink);font:inherit;font-size:14px;padding:7px 16px;cursor:pointer}
+#zone-page button.zv-face-back:hover{background:var(--ctl)}
+#zone-page .zv-facebar-title{font-size:16px}
+#zone-page .zv-facebar-gap{flex:1}
+#zone-page .zv-facebar-label{font-size:13px;color:var(--soft)}
+#zone-page .zv-facebar .zv-seg{border:1px solid var(--ctl-line)}
+#zone-page .zv-facebar .zv-seg button.zv-seg-item{padding:6px 16px;font-size:14px}
+#zone-page .zv-facebar .zv-seg button.zv-seg-item[aria-pressed="true"]{background-color:var(--ink);background-image:linear-gradient(135deg,var(--panel) 0 9px,var(--ink) 9px)}
+#zone-page .zv-face-caption{display:flex;align-items:center;gap:22px;font-size:13px;color:var(--soft);margin-bottom:8px}
+#zone-page .zv-face-caption .zv-legend{font-size:13px;color:var(--soft)}
+#zone-page svg.zv-face-map{width:100%;max-width:none;height:auto}
+#zone-page .zv-hatch-line{stroke:var(--ink);stroke-width:1.2}
+#zone-page .zv-dim{stroke:var(--soft);stroke-width:1}
+#zone-page .zv-dim-word{fill:var(--soft);font-size:12px}
+#zone-page .zv-face-hint{margin:0;color:var(--soft);font-size:14px}
+#zone-page .zv-face-map .zv-face-name,#zone-page .zv-face-map .zv-mini,#zone-page .zv-face-map .zv-mini-side{display:none}
+#zone-page #elevation-panel{padding:14px 24px 18px;min-width:0}
+#zone-page .zv3-zone,#zone-page .zv-zone > .zv-fill{pointer-events:visible}  /* 沒填色的區（初始、門窗）裡面也點得到 */
+#zone-page .zv-side .zv-sym-fold > summary{cursor:pointer;font-size:12.5px;color:var(--soft)}
+#zone-page .zv-side .zv-sym-fold[open] > summary{margin-bottom:4px}
+#zone-page .zv-side .zv-sym-row{gap:4px 10px}
+#zone-page .zv-side{overflow:auto}
+#zone-page .zv-side .zv-edit{height:auto;flex:1 0 auto;min-height:460px}
+#zone-page .zv-zone.search .zv-fill{fill:rgba(228,229,231,.82);stroke:var(--bg)}
+#zone-page .zv-zone.search text,#zone-page .zv-zone.search .zv-badge text{fill:var(--sunk)}
+#zone-page .zv-zone.search .zv-badge circle{fill:#fff;stroke:var(--sunk)}

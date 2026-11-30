@@ -166,4 +166,7 @@ window.addEventListener("DOMContentLoaded", () => {
   new ResizeObserver(() => drawRoom3d()).observe(canvas);
 });
 window.drawRoom3d = drawRoom3d;
+// 03 的 3D（zone_3d.js）借這幾支畫同一個樣子的喇叭與椅子。
+window.room3dParts = {speakerLines, chairLines,
+  cabinetTop: (at, setup) => cabinetBottom(at, setup) + (setup?.cabinet || BOOKSHELF).height_m};
 })();

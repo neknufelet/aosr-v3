@@ -696,7 +696,7 @@ def test_apply_and_search_goes_on_when_one_zone_keeps_its_unknown_wall(tmp_path:
             _click_zone(page, zone)
         page.locator("#zone-panel-mode-keep_original").check()
         go = page.locator("#zone-page-search")
-        expect(go).to_have_text("套用並拿去挑材料")
+        expect(go).to_have_text("套用並開始挑材料")
         # 原牆不明是正常狀態（#1334 預期行為第 1 條）：按一次就套用並送去搜尋，不用按第二次。
         with page.expect_response(lambda r: r.url.endswith("/api/designs/room109") and r.request.method == "PUT") as design:
             go.click()
@@ -766,7 +766,7 @@ def test_crossing_original_cut_refuses_both_zones_on_each_search_click(tmp_path:
         page.on("request", lambda r: sent.append(r.url) if r.method == "PUT" or r.is_navigation_request() else None)
         for _ in range(2):
             with page.expect_response("**/api/zone-material/batch") as batch:
-                page.get_by_role("button", name="套用並拿去挑材料").click()
+                page.get_by_role("button", name="套用並開始挑材料").click()
             assert batch.value.status == 400
             reason = batch.value.json()
             assert (reason["index"], reason["wall"], reason["zone"]) == (1, "xL", "whole_wall")
