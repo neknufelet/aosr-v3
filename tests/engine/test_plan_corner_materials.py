@@ -159,7 +159,7 @@ def test_fem_slices_carry_corner_impedance(capabilities: CapabilityTable, monkey
 
 
 def test_fem_key_checks_corner_impedances(capabilities: CapabilityTable, monkeypatch: pytest.MonkeyPatch) -> None:
-    """鑰匙讀回時核斜牆那一格：沒切的角、沒有平面、角名亂序或重複、列長跟頻率軸不同都擋。"""
+    """鑰匙讀回時核斜牆那一格：沒切的角、不是角的牆名、沒有平面、角名亂序或重複、列長跟頻率軸不同都擋。"""
     from aosr.reporting import fem_slices
 
     monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", lambda **kwargs: {
@@ -172,6 +172,7 @@ def test_fem_key_checks_corner_impedances(capabilities: CapabilityTable, monkeyp
     assert [row[0] for row in rows] == ["back_left", "back_right"]
     for broken, text in (
             ({"corner_impedance_hex": [["front_left", rows[0][1]]]}, "沒切的角"),
+            ({"corner_impedance_hex": [["left", rows[0][1]]]}, "沒切的角"),  # 一般牆不是角
             ({"corner_impedance_hex": [rows[1], rows[0]]}, "字母序"),
             ({"corner_impedance_hex": [rows[0], rows[0]]}, "字母序"),
             ({"corner_impedance_hex": [["back_left", rows[0][1][:-1]]]}, "長度"),
