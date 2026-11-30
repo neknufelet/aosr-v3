@@ -25,7 +25,7 @@
   標「警告」、不擋（計畫段 2-2b 寫的是「超出可信範圍警告」，物理那邊也照算）。沒傳檢查函式就不判這一項；
   網頁的限制檢查、開跑預覽、開跑與建替身都傳材料頁那一支（正式入口開機釘中央處理器＋雙精度）。
 
-紅的會擋「拿去挑材料」與開跑（``refusals``，``gradient_plan.plan_search`` 也照它擋）；警告與說明只顯示。
+紅的會擋「拿去搜尋」與開跑（``refusals``，``gradient_plan.plan_search`` 也照它擋）；警告與說明只顯示。
 
 「鋼板直接貼在棉上」的構造不進程式最佳化（#1208，判斷與字句在 ``reference_only``）：准用清單裡有這種固定材料的區，
 :func:`reference_only_refusals` 照清單分組、一組一句列出開跑會拒收的那一句（開跑計畫丟的就是第一句）；限制檢查的介面有才多回一格
@@ -587,7 +587,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
                 depth_targets: Callable[[], DepthTargets] | None = None, *, include_candidate_rows: bool = False) -> dict[str, object]:
     """一份方案（草稿也可以）逐面逐區的限制檢查；回 ``zones``（牆 → 區 → 幾條）、``walls``（整面的）、``caps``（每區生效上限；
     搜尋區另有 ``targets``：每一組的生效上限與哪一條擋住）、``red``（擋下的條數）與 ``refusals``（擋下的每一條，給開跑與
-    「拿去挑材料」照講）。``depth_targets`` 用來查裸構造的身分（即使沒有深度上限），也查固定區和搜尋區的深度、可調範圍。
+    「拿去搜尋」照講）。``depth_targets`` 用來查裸構造的身分（即使沒有深度上限），也查固定區和搜尋區的深度、可調範圍。
     這次逐區檢查最多讀一次材料庫。"""
     scheme_id = str(document.get("scheme_id", ""))
     design, top = _design_of(design_value, scheme_id)
@@ -678,7 +678,7 @@ class _ZoneCatalog:
             return self.provider() if self.provider else None
         except ValueError as error:
             self.load_error = Problem(code="materials_unreadable", level="red",
-                                      text=f"查不了最佳化材料的區放不放得下清單裡的材料、也認不出指定材料的區是不是選了材料庫的材料：{error}")
+                                      text=f"查不了由程式最佳化的區放不放得下清單裡的材料、也認不出指定貼一種的區是不是選了材料庫的材料：{error}")
             return None
 
     def fixed_in_front(self, setting: ZoneDesign | None, cap: DepthCap | None) -> list[str]:

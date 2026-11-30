@@ -133,7 +133,7 @@ def test_the_front_wall_is_handed_to_the_program_with_only_48k_or_nothing_in_fiv
         actions = _Actions()
         actions.click(page.locator("#zone-whole-yL"), "前牆「選整面」")
         _expect_selected(page, FRONT)
-        actions.click(page.locator("#zone-panel-mode-search"), "最佳化材料")
+        actions.click(page.locator("#zone-panel-mode-search"), "由程式最佳化")
         page.locator("#zone-panel-row-glass_wool_48k").hover()
         page.locator("#zone-panel-options-glass_wool_48k summary").hover()
         actions.click(page.locator("#zone-panel-only-glass_wool_48k"), "清掉其他候選")
@@ -143,12 +143,12 @@ def test_the_front_wall_is_handed_to_the_program_with_only_48k_or_nothing_in_fiv
         expect(page.locator("#zone-panel")).to_have_count(0)
         _settled(page)
         assert len(actions.done) == 5, actions.done
-        # 畫面上：前牆五區都是最佳化材料的顏色，底列數得到五區。
+        # 畫面上：前牆五區都是由程式最佳化的顏色，底列數得到五區。
         for zone in FRONT:
             wall, key = zone.split("/")
             assert page.locator(f"#zone-map [data-wall='{wall}'][data-zone='{key}']").get_attribute("data-shown") == "search"
         expect(page.locator("#zone-result-search")).to_have_attribute("data-count", "5")
-        expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 5 區")
+        expect(page.locator("#zone-result-search")).to_contain_text("由程式最佳化 5 區")
         # 右欄把這五區寫成一行「前牆整面」，清單卡只剩 48K 玻璃棉與也可以不貼。
         open_groups(page)
         expect(page.locator("#zone-special [data-whole='yL']")).to_have_text("前牆整面 12345")
@@ -203,7 +203,7 @@ def test_select_whole_face_takes_every_zone_of_that_wall_except_doors_and_window
 
 
 def test_the_panel_marks_what_each_picked_zone_is_now_and_cancel_changes_nothing(tmp_path: Path, browser: Browser) -> None:
-    """小框打開時，每一區現在的做法旁邊掛「目前」：選到的都同一種就只有那一項掛（指定材料的寫現在貼的是什麼）；
+    """小框打開時，每一區現在的做法旁邊掛「目前」：選到的都同一種就只有那一項掛（指定貼的寫現在貼的是什麼）；
     做法不同就每一項各掛一個、寫是哪幾區。取消鈕旁寫「取消＝不改」，按了什麼都沒變。"""
     _prepare(tmp_path, SAMPLE_DESIGN)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -212,11 +212,11 @@ def test_the_panel_marks_what_each_picked_zone_is_now_and_cancel_changes_nothing
         state = page.evaluate("() => JSON.stringify([zoneDesign, scheme])")
         _click_zone(page, "yL/z1")
         expect(page.locator("#zone-panel [id^='zone-panel-now-']")).to_have_count(1)
-        expect(page.locator("#zone-panel-now-fixed")).to_have_text("目前指定材料")
+        expect(page.locator("#zone-panel-now-fixed")).to_have_text("目前指定貼一種")
         expect(page.locator("#zone-panel-now-fixed")).to_have_attribute("data-zones", "yL/z1")
         expect(page.locator("#zone-panel-now-fixed + .zv-now-what")).to_contain_text("160 mm")
         assert "原本" not in page.locator("#zone-panel").inner_text()
-        # 再加選一區最佳化材料的、一區不貼的：三項各掛一個「目前」，各寫是哪一區的號碼。
+        # 再加選一區由程式最佳化的、一區不貼的：三項各掛一個「目前」，各寫是哪一區的號碼。
         _click_zone(page, "yL/z3")
         _click_zone(page, "x0/whole_wall")
         expect(page.locator("#zone-panel [id^='zone-panel-now-']")).to_have_count(3)
@@ -236,7 +236,7 @@ def test_the_panel_marks_what_each_picked_zone_is_now_and_cancel_changes_nothing
 
 
 def test_allowed_materials_are_laid_out_one_per_row_with_their_ranges_as_plain_text(tmp_path: Path, browser: Browser) -> None:
-    """選「最佳化材料」：材料框裡可調的一種一列，各寫調什麼、從多少到多少；框裡除了勾選格，只有每一種底下改這一區範圍的那幾格
+    """選「由程式最佳化」：材料框裡可調的一種一列，各寫調什麼、從多少到多少；框裡除了勾選格，只有每一種底下改這一區範圍的那幾格
     （#1199 範圍第 2 支，怎麼改見 ``test_gui_zone_range_browser``）；框上一句說範圍從材料頁帶來、只改這一區，旁邊一條去材料頁的連結。
     「也可以不貼」與「這一區最深」在材料框外面。"""
     _prepare(tmp_path)
@@ -360,7 +360,7 @@ def test_fixed_products_stay_folded_and_the_line_says_how_many_there_are_and_how
 
 
 def test_the_page_says_optimized_by_the_program_everywhere(tmp_path: Path, browser: Browser) -> None:
-    """全頁用「最佳化材料」：圖例、小框的選項、其他牆面的下拉、清單卡、底列、輸入頁進這一頁的那一行，都沒有舊的那一句，
+    """全頁用「由程式最佳化」：圖例、小框的選項、其他牆面的下拉、清單卡、底列、輸入頁進這一頁的那一行，都沒有舊的那一句，
     這一頁講准用清單時也不說「電腦」。"""
     _prepare(tmp_path, SAMPLE_DESIGN)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -371,18 +371,18 @@ def test_the_page_says_optimized_by_the_program_everywhere(tmp_path: Path, brows
         # 圖例選了一面牆才露出來：先點前牆、再看得見的圖例（審查：以前先量，那時圖例還藏著）。
         in_step(page, "#elevation-wall-yL").click()
         expect(in_step(page, "#elevation-legend")).to_be_visible()
-        expect(in_step(page, "#elevation-legend")).to_contain_text("最佳化材料")
-        expect(in_step(page, "#wall-zones-search .tag").first).to_have_text("最佳化材料")
+        expect(in_step(page, "#elevation-legend")).to_contain_text("由程式最佳化")
+        expect(in_step(page, "#wall-zones-search .tag").first).to_have_text("由程式最佳化")
         assert OLD_WORDS not in page.locator("body").inner_text()
         in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
-        expect(page.locator("#zone-page .zv-legend")).to_contain_text("最佳化材料")
-        expect(page.locator("#zone-rule-mode option[value=search]")).to_have_text("最佳化材料")
+        expect(page.locator("#zone-page .zv-legend")).to_contain_text("由程式最佳化")
+        expect(page.locator("#zone-rule-mode option[value=search]")).to_have_text("由程式最佳化")
         expect(page.locator("#zone-result-search")).to_have_attribute("data-count", "15")
-        expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 15 區")
+        expect(page.locator("#zone-result-search")).to_contain_text("由程式最佳化 15 區")
         _click_zone(page, "yL/z1")
-        expect(page.locator("#zone-panel-option-search .zv-opt-words")).to_contain_text("最佳化材料")
+        expect(page.locator("#zone-panel-option-search .zv-opt-words")).to_contain_text("由程式最佳化")
         _pick_search(page)
         for part in ("#zone-page", "#elevation-panel"):  # 舊做法表（#zone-table-fold）拆了，改看它原本在的第 2 段整段
             words = cast(str, page.locator(part).evaluate("element => element.textContent"))
@@ -391,7 +391,7 @@ def test_the_page_says_optimized_by_the_program_everywhere(tmp_path: Path, brows
 
 
 def test_nothing_new_on_the_panel_is_smaller_than_thirteen_pixels_or_too_pale_to_read(tmp_path: Path, browser: Browser) -> None:
-    """小框（選了最佳化材料、固定成品點開、有灰掉的列）與清單卡裡每一段字：不小於 13 px，字色對底色的對比至少 4.5:1。"""
+    """小框（選了由程式最佳化、固定成品點開、有灰掉的列）與清單卡裡每一段字：不小於 13 px，字色對底色的對比至少 4.5:1。"""
     _prepare(tmp_path, SAMPLE_DESIGN)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -476,7 +476,7 @@ def _design(zones: dict[str, dict[str, object]]) -> dict[str, object]:
 
 
 def test_ticking_a_product_on_the_floor_leaves_every_other_zone_with_its_own_list(tmp_path: Path, browser: Browser) -> None:
-    """小框只改選中的區（審查 r1 第一件）：地板一區改最佳化材料、勾地毯、套用——小框只列地板能用的，
+    """小框只改選中的區（審查 r1 第一件）：地板一區改由程式最佳化、勾地毯、套用——小框只列地板能用的，
     另外 15 區（四面牆、天花）的清單一個字都不變，地板那一區是「不貼」加地毯。"""
     _prepare(tmp_path, SAMPLE_DESIGN)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -496,7 +496,7 @@ def test_ticking_a_product_on_the_floor_leaves_every_other_zone_with_its_own_lis
 
 
 def test_unticking_and_ticking_back_on_the_floor_changes_no_other_zone(tmp_path: Path, browser: Browser) -> None:
-    """審查 r1 第一件的另一條路：地板一區 → 最佳化材料 →「也可以不貼」取消再勾回（畫面前後一樣）→ 套用：別區都不變。"""
+    """審查 r1 第一件的另一條路：地板一區 → 由程式最佳化 →「也可以不貼」取消再勾回（畫面前後一樣）→ 套用：別區都不變。"""
     _prepare(tmp_path, SAMPLE_DESIGN)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page

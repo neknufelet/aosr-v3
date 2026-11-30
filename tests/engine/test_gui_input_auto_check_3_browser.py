@@ -54,7 +54,7 @@ def _quiet_but_refused_or_previewed(watched: Watched) -> None:
 
 
 def _ceiling_room(tmp_path: Path, thickness: float) -> None:
-    """天花整面貼一層多孔棉（貼在原本那面固定阻抗上）、指定材料；房間預設總厚度上限 0.2 公尺；前牆整面交給程式最佳化。"""
+    """天花整面貼一層多孔棉（貼在原本那面固定阻抗上）、指定貼一種；房間預設總厚度上限 0.2 公尺；前牆整面交給程式最佳化。"""
     document = room109_document(ROOM)
     zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])[NEW])
     zones["ceiling"] = [{"area": "whole_wall", "material": {"kind": "mounted_on_wall", "layers": [

@@ -1,6 +1,6 @@
 /* 超過限制的區塊標紅（#1111，#1082 第 1-4 段）：每次確定的改動之後（切完一面、換了做法或材料、改了深度上限、
    改了房間尺寸、打開方案、改了第 1 段任一格，#1265 單元 6 起不再有「檢查」鈕）把表單現在的樣子與設計設定交伺服器判（/api/zone-limits），回來的每一條照原文
-   寫在那一區旁邊；紅的擋「拿去挑材料」（開跑那邊伺服器也照同一把再擋一次）。判法只在伺服器一份，這裡只畫。
+   寫在那一區旁邊；紅的擋「拿去搜尋」（開跑那邊伺服器也照同一把再擋一次）。判法只在伺服器一份，這裡只畫。
    不從每個輸入事件發（房間、喇叭、座位每打一個字都會觸發），不鎖頁；晚到的回覆照世代號丟掉。
    回覆到的時候使用者正在立面圖那一區的某一格打字、或正在拖框：先不重畫（重畫會換掉那一格或那張圖，打到一半的字、
    拖到一半的框就沒了），離開那一格、放開滑鼠再畫。 */
@@ -56,7 +56,7 @@ function refreshZoneLimits() {
   if (zoneLimits?.status !== "checked") window.refreshAxisWords();
   return zoneLimitsRequest;
 }
-// 「拿去挑材料」要的是最新那次的判決：還在路上就等它回來（不會丟錯：檢查失敗也是一份判決）。
+// 「拿去搜尋」要的是最新那次的判決：還在路上就等它回來（不會丟錯：檢查失敗也是一份判決）。
 // 手上那一個請求回來了、判決卻還不是最新（中間又出去了一次，或 zoneLimitsRequest 指的是先出去的那一個）：
 // 不能再 await 同一個已經好了的請求——那只讓出微任務、不讓出事件迴圈，整頁會卡死（雲端考卷關分頁時卡住 30 分鐘）。
 // 換等目前的請求；還是同一個就讓出事件迴圈一下再看。
@@ -140,7 +140,7 @@ function depthRefusedWords(subject, blank) { return `${subject}要填大於 0 �
 // #1265 單元 3 之二第 C 條起畫在第 2 段右欄那一區底下（wall_section.js）；整頁一份、id 照舊。
 // 沒有逐組的（固定的區、沒給上限的）回空的：那一區的上限照右欄那一句（capWords、noCapWords）寫。
 // 判決在路上就不畫上一版的（做法剛改、最深剛改、切法剛換，那幾行對的是舊的）。不另判做法（#1265 單元 3 之二收尾）：
-// 伺服器只替最佳化材料的區寫 targets（zone_limits.py 的 zone_limits，mode == "search" 那一段），判決新鮮時它看的就是
+// 伺服器只替由程式最佳化的區寫 targets（zone_limits.py 的 zone_limits，mode == "search" 那一段），判決新鮮時它看的就是
 // 現在這一份做法——改做法的每一條路（小框套用、切牆、清掉再復原）重畫之前都先 staleZoneLimits()，換方案把判決清成 null。
 // 一組都放不下、整區紅的時候（那一區有 depth_no_group 那一條紅）不畫（#1265 單元 3 之二收尾第二趟 A）：那一條紅字就是伺服器把
 // 每一組這一句接起來（zone_limits.py 的 no_group_words），已經寫在這一區底下（limit-<牆>-<區>-<i>），再列一次是同一件事寫兩遍。
@@ -201,7 +201,7 @@ function limitsSummary(wall, keys) {
   const parts = [...zoneLimits.refusals.filter((text, index) => !below(index)),
     ...(whole ? [`${wallNames[wall]}整面的 ${whole} 條寫在下面`] : []),
     ...(inZones ? [`${zoned.map(key => zoneCalled(wall, key)).join("、")}的 ${inZones} 條寫在${zoned.length > 1 ? "各區" : "那一區"}底下`] : [])];
-  line.textContent = `有 ${red} 條超過限制（標紅的區），改好之前不能拿去挑材料：${parts.join("；")}`;
+  line.textContent = `有 ${red} 條超過限制（標紅的區），改好之前不能拿去搜尋：${parts.join("；")}`;
   return line;
 }
 window.refreshZoneLimits = refreshZoneLimits;

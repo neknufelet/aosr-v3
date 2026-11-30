@@ -1,6 +1,6 @@
 """挑材料頁房間圖的原料（zone_map.py；老闆 11-29「auto1 auto2 誰知道是哪一面」）。
 
-抓：區的框、做法、准用、起點、最深沒照開跑計畫排；「指定」或保留原牆的區沒畫成初始材質；
+抓：區的框、做法、准用、起點、最深沒照開跑計畫排；「指定」或保留原牆的區沒畫成保留原樣；
 喇叭與主位沒帶給瀏覽器（號碼與位置名靠它們算）；牆名、切區容差、自動補格前綴沒跟「這間房貼什麼」同一份。
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ def test_search_zones_carry_their_box_allowed_start_and_depth(tmp_path: Path) ->
                              "start": "48K 玻璃棉 50 mm＋50 mm 空腔", "front_m": 0.15}
     # 沒設深度、沒寫准用：不寫最深，准用是 None（全部可調材料都試）。
     assert rows["r1_c1"]["allowed"] is None and "front_m" not in rows["r1_c1"]
-    # 沒交給搜尋的區都是初始材質（原本的牆沒貼東西），不帶准用、起點、最深。
+    # 沒交給搜尋的區都是保留原樣（原本的牆沒貼東西），不帶准用、起點、最深。
     assert rows["r0_c1"] == {"key": "r0_c1", "mode": "keep", "entry": None, "u_m": [2.0, 4.0], "v_m": [0.0, 1.5]}
     assert {row["mode"] for row in walls["ceiling"]} == {"keep"}
     assert walls["floor"] == [{"key": "whole_wall", "mode": "keep", "entry": None}]

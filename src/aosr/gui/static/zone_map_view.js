@@ -6,7 +6,7 @@
 (() => {
 const NS = "http://www.w3.org/2000/svg";
 const ROLE_OF = {"前牆": "front", "後牆": "back", "左牆": "side", "右牆": "side"};
-const MODE_WORDS = {search: "程式挑", fixed: "指定", keep: "初始材質"};
+const MODE_WORDS = {search: "程式挑", fixed: "指定", keep: "保留原樣"};
 const GAP = 34, TITLE = 26, UNDER = 22;
 
 function s(tag, attributes = {}, text) {

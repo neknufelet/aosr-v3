@@ -28,9 +28,8 @@ not_modeled = [
   "喇叭箱體本身的反射（兩支喇叭互相反射也不算）",
   "空氣吸收只進晚期一族（晚期能量、T20／T30、Eyring 與交接頻率），直達聲與鏡像法路徑沒有",
   "非長方形房間",
-  "牆面局部分區（這一版每面只收整面一區）",
 ]
-note = "命令列不收家具：有家具的場景只從方案入口（網頁或 scheme_cli）計算。三路接合物理量報表；輸入 JSON 新舊恰好一個：impedance_pa_s_per_m_by_wall 六面固定阻抗，或 surface_zones_by_wall 六面整面一區的構造／固定阻抗。散射係數 scattering_by_wall 另一種材料形式，逐面一個落在 [0,1] 的係數。聲源模型見 scene.source_model 與能力表 source_directivity 入口。"
+note = "命令列不收家具：有家具的場景只從方案入口（網頁或 scheme_cli）計算。命令列也不收牆面局部分區（每面只收整面一區）；分區方案從方案入口計算（這一句不放 not_modeled：那一格會匯總到方案結果頁，而方案入口收分區）。三路接合物理量報表；輸入 JSON 新舊恰好一個：impedance_pa_s_per_m_by_wall 六面固定阻抗，或 surface_zones_by_wall 六面整面一區的構造／固定阻抗。散射係數 scattering_by_wall 另一種材料形式，逐面一個落在 [0,1] 的係數。聲源模型見 scene.source_model 與能力表 source_directivity 入口。"
 
 [[entry.capability]]
 room = "shoebox"

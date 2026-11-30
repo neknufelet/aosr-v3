@@ -131,18 +131,18 @@ def test_the_band_comes_from_the_registry_and_every_sentence_follows_it(tmp_path
         "map_words": ["300 Hz 以下", "數字只能參考"],
         "map_line": "300 Hz 以下數字只能參考",
         "why": "程式算這類構造用的是簡化算法（一維、鋼板當成整塊一起動）。跟 Fraunhofer 的實測比，算出來的共振偏高、頻寬偏窄。"
-               "數字沒有改，照舊算；「指定材料」照舊能選、能貼，「最佳化材料」不會挑它。",
+               "數字沒有改，照舊算；「指定貼一種」照舊能選、能貼，「由程式最佳化」不會挑它。",
         "why_only": "程式算這類構造用的是簡化算法（一維、鋼板當成整塊一起動）。跟 Fraunhofer 的實測比，算出來的共振偏高、頻寬偏窄。"
                     "數字沒有改，照舊算。",
-        "kind_words": "；這一筆 300 Hz 以下的數字只能參考，所以「最佳化材料」不會挑，要用就在分區頁「指定材料」。",
+        "kind_words": "；這一筆 300 Hz 以下的數字只能參考，所以「由程式最佳化」不會挑，要用就在分區頁「指定貼一種」。",
         "search_why": "這類「鋼板直接貼在棉上」的構造 300 Hz 以下的數字只能參考，程式不調它；要當固定背牆，在上面「背後」選它；"
-                      "要整塊貼，把這一區改成「指定材料」。",
+                      "要整塊貼，把這一區改成「指定貼一種」。",
         "listed_why": "這一區的清單裡本來有它，程式不會挑。這類「鋼板直接貼在棉上」的構造 300 Hz 以下的數字只能參考，"
-                      "程式不調它；要當固定背牆，選了這一區，在右欄「背後」選它；要整塊貼，把這一區改成「指定材料」。",
+                      "程式不調它；要當固定背牆，選了這一區，在右欄「背後」選它；要整塊貼，把這一區改成「指定貼一種」。",
     }
     assert reference_only.plan_refused("前牆「z1」", "自編牆板") == (
         "前牆「z1」的准用清單裡有自編牆板：這類「鋼板直接貼在棉上」的構造 300 Hz 以下的數字只能參考，所以不進程式最佳化；"
-        "請在分區頁取消它，或把這一區改成「指定材料」")
+        "請在分區頁取消它，或把這一區改成「指定貼一種」")
     before = reference_only.words()
     _band_file(tmp_path, monkeypatch, "262.5")
     after = reference_only.words()
@@ -160,11 +160,11 @@ HIT, PLAIN_ID, HIT_LABEL = "own_quiet_panel", "own_plain_panel", "自編牆板"
 USER: list[Doc] = [_fixed(HIT, HIT_LABEL, BONDED_VPR), _fixed(PLAIN_ID, "自編對照板", PLAIN)]
 ENTRIES = tuple(_ENTRY.validate_python(entry) for entry in USER)
 REFUSED = ("前牆「a」的准用清單裡有自編牆板：這類「鋼板直接貼在棉上」的構造 300 Hz 以下的數字只能參考，所以不進程式最佳化；"
-           "請在分區頁取消它，或把這一區改成「指定材料」")
+           "請在分區頁取消它，或把這一區改成「指定貼一種」")
 
 
 def _design(allowed: list[str], **fields: object) -> DesignSettings:
-    """前牆（x0）切兩塊，a 那一塊最佳化材料、清單照給；其餘照預設（指定材料、不動）。"""
+    """前牆（x0）切兩塊，a 那一塊由程式最佳化、清單照給；其餘照預設（指定貼、不動）。"""
     return DesignSettings.model_validate({"schema_version": "aosr.zone_design.v1", "scheme_id": NAME,
                                           "zones": {"x0": {"a": {"mode": "search", "allowed": allowed, **fields}}}})
 
@@ -463,7 +463,7 @@ def _zones_design(zones: dict[str, dict[str, list[str]]]) -> Doc:
 
 def _sentence(zones: str, label: str = HIT_LABEL) -> str:
     return (f"{zones}的准用清單裡有{label}：這類「鋼板直接貼在棉上」的構造 300 Hz 以下的數字只能參考，所以不進程式最佳化；"
-            "請在分區頁取消它，或把這一區改成「指定材料」")
+            "請在分區頁取消它，或把這一區改成「指定貼一種」")
 
 
 def test_zones_sharing_one_list_get_one_sentence_naming_them_all(tmp_path: Path) -> None:
@@ -572,7 +572,7 @@ def test_a_scored_range_that_is_not_a_range_is_an_error(monkeypatch: pytest.Monk
 
 
 def test_a_design_that_does_not_validate_gets_the_ordinary_limits_reply_without_the_field(tmp_path: Path) -> None:
-    """設計設定格式不對（不是最佳化材料的區給了清單，清單裡還是命中那一筆）：限制檢查照樣 200，沒有那一格
+    """設計設定格式不對（不是由程式最佳化的區給了清單，清單裡還是命中那一筆）：限制檢查照樣 200，沒有那一格
     （格式不對這件事限制檢查自己會講）。"""
     _write_user_library(tmp_path)
     design: Doc = {"schema_version": "aosr.zone_design.v1", "scheme_id": NAME,

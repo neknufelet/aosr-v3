@@ -1,4 +1,4 @@
-"""真瀏覽器考「這間房貼什麼」那一頁改每一區自己的可調範圍（#1199 範圍第 2 支）：小框選了最佳化材料，勾著的可調材料
+"""真瀏覽器考「這間房貼什麼」那一頁改每一區自己的可調範圍（#1199 範圍第 2 支）：小框選了由程式最佳化，勾著的可調材料
 每一列底下兩對格子（棉厚兩個下拉、空腔兩格），套用只寫選中的區（設計檔 ``ZoneDesign.ranges``，公尺）；改回材料頁的值就不寫；
 各區不同時空著、不動就照舊；超出材料頁、收窄後放不下照伺服器的原句擋套用；右欄清單卡照範圍分張、寫出每一組的範圍；
 第三階段頁的預覽寫出這一區實際用的範圍；左右對稱那一塊寫出兩區範圍不同那一句；沒動範圍時存檔跟第 1 支逐位相同（控制組）。
@@ -46,7 +46,7 @@ Doc = dict[str, object]
 
 
 def _design(ranges: dict[str, Doc] | None = None, scheme_id: str = SAMPLE) -> Doc:
-    """前牆五區都最佳化材料（三種玻璃棉＋不貼）；``ranges``：區代號 → 那一區的 ranges。"""
+    """前牆五區都由程式最佳化（三種玻璃棉＋不貼）；``ranges``：區代號 → 那一區的 ranges。"""
     zones = {key: {**SEARCH, **({"ranges": (ranges or {})[key]} if key in (ranges or {}) else {})} for key in FRONT}
     return {"schema_version": "aosr.zone_design.v1", "scheme_id": scheme_id, "zones": {"yL": zones}}
 
@@ -87,7 +87,7 @@ def _close_and_save(page: Page) -> None:
 
 
 def test_a_narrowed_range_is_written_in_metres_into_the_picked_zones_only(tmp_path: Path, browser: Browser) -> None:
-    """選前牆兩區、最佳化材料：48K 那一列有棉厚兩個下拉（列材料的產品厚度、帶出材料頁的 5～20 cm）與空腔兩格（0～25 cm），
+    """選前牆兩區、由程式最佳化：48K 那一列有棉厚兩個下拉（列材料的產品厚度、帶出材料頁的 5～20 cm）與空腔兩格（0～25 cm），
     24K 沒有空腔、只有棉厚。棉厚改到 10 cm、空腔改到 15 cm 套用、存檔：只有這兩區多一格 ranges，數字是公尺；其餘三區一個字都不多。"""
     _prepare(tmp_path, _design())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -298,7 +298,7 @@ def test_list_cards_split_by_range_and_read_out_the_range_each_group_uses(tmp_pa
 
 
 def test_switching_a_ranged_zone_away_from_the_program_drops_its_range(tmp_path: Path, browser: Browser) -> None:
-    """有範圍的一區改成「沒圈，用初始材質」：範圍只給最佳化材料的區，那一格跟著拿掉，存得進去（伺服器不收帶範圍的非搜尋區）。"""
+    """有範圍的一區改成「不貼，保留原樣」：範圍只給由程式最佳化的區，那一格跟著拿掉，存得進去（伺服器不收帶範圍的非搜尋區）。"""
     _prepare(tmp_path, _design({"z1": {WOOL: NARROW}}))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -313,7 +313,7 @@ def test_switching_a_ranged_zone_away_from_the_program_drops_its_range(tmp_path:
 
 
 def test_the_stage_three_preview_shows_the_range_the_zone_uses(tmp_path: Path, browser: Browser) -> None:
-    """z3 改範圍（48K 棉 5～10、空腔 0～15；24K 棉 10～20）套用、按「拿去挑材料」：第三階段頁房間圖點那一區，右欄那張卡的「範圍」
+    """z3 改範圍（48K 棉 5～10、空腔 0～15；24K 棉 10～20）套用、按「拿去搜尋」：第三階段頁房間圖點那一區，右欄那張卡的「範圍」
     一種一行「48K 玻璃棉…：棉 5～10 cm、空腔 0～15 cm」「24K 玻璃棉…：棉 10～20 cm」（不調空腔的不寫空腔）；
     沒寫範圍的區沒有這一行（截一張：第三階段預覽）。"""
     _prepare(tmp_path, _design())
@@ -392,7 +392,7 @@ _CONTROL_KEPT = (
 
 
 def test_control_without_touching_ranges_the_saved_design_is_byte_for_byte_part_one(tmp_path: Path, browser: Browser) -> None:
-    """控制組（只用第 1 支就有的畫面）：前牆兩區拿掉 24K、最深 25 cm；左牆改最佳化材料；清單卡第一張拿掉 96K；存檔。
+    """控制組（只用第 1 支就有的畫面）：前牆兩區拿掉 24K、最深 25 cm；左牆改由程式最佳化；清單卡第一張拿掉 96K；存檔。
     設計檔逐位等於第 1 支的前端跑同一條路存出來的那一份。"""
     path = _prepare(tmp_path, _design())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -563,7 +563,7 @@ def test_a_late_limits_answer_redraws_the_page_but_keeps_the_cursor_in_the_range
 
 
 def test_when_ranges_split_the_rule_group_no_card_claims_the_zones_that_follow_the_rule(tmp_path: Path, browser: Browser) -> None:
-    """其他牆面的規則是最佳化材料（考卷那份設計，14 區照規則）：清單卡寫「沒另外指定的牆區」。右牆六區有自己的範圍、規則那一組
+    """其他牆面的規則是由程式最佳化（考卷那份設計，14 區照規則）：清單卡寫「沒另外指定的牆區」。右牆六區有自己的範圍、規則那一組
     拆成兩張：哪一張都沒管全部照規則的區，兩張都照名字點區，不寫「沒另外指定的牆區」（S5）。"""
     plain, split = tmp_path / "plain", tmp_path / "split"
     plain.mkdir()

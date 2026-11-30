@@ -7,7 +7,7 @@
 - 「固定這一組材料」選了材料庫的一筆：門窗與整片天花構造整塊取代分區；一般多層構造貼在原牆上（``MountedOnWall``，最後一層背後接原牆，1-5 的改善基準
   拆得回原牆）；固定阻抗與實測阻抗表本身就是整面的表面阻抗，直接換掉那一區，畫面點明「直接取代、不是貼上」。
   選的多層構造跟這一區原牆一模一樣（例如天花原牆本身就是那一套吊頂）：不貼上去疊兩層，放原牆、回
-  ``same_as_original``，網頁把做法改成「沒圈，用初始材質」（#1175、#1176）。
+  ``same_as_original``，網頁把做法改成「不貼，保留原樣」（#1175、#1176）。
 
 給畫面的那一句照面叫（#1176 用語表）：牆面「原牆」、地板「原本的地板」、天花「原本的天花」（天花地板不叫原牆）；
 下面說明與程式裡的「原牆」是通稱，六面都算。
@@ -76,7 +76,7 @@ def unknown_origin(wall: str | None = None) -> str:
 
 
 class ZoneChoice(BaseModel):
-    """一區選了什麼：哪一面、哪一區、放原牆（``original``）、指定材料庫的哪一筆（``fixed``＋代號），或最佳化材料時
+    """一區選了什麼：哪一面、哪一區、放原牆（``original``）、指定材料庫的哪一筆（``fixed``＋代號），或由程式最佳化時
     背後換成材料庫的哪一筆（``backing``＋代號，#1330：整塊當牆放進方案，程式只調前面的層）。
 
     ``backing_wall``：這一區現在背後已換過時，設計設定記的換之前原牆（網頁照存的送）；原牆照它找
@@ -192,10 +192,10 @@ def zone_material(current: SurfaceMaterial, base: Origin, entry: LibraryEntry | 
         same = base.source != "unknown" and base.material == chosen
     elif isinstance(chosen, Assembly):
         if chosen == base.material and base.source != "unknown":
-            return ZoneChange(base.material, f"選的「{entry.label}」跟這一區{face}一模一樣，當成不貼（初始材質）", True)
+            return ZoneChange(base.material, f"選的「{entry.label}」跟這一區{face}一模一樣，當成不貼（保留原樣）", True)
         note = f"記成選上去的「{entry.label}」，整塊構造直接取代這一區的{face_itself(wall)}。"
         if base.source != "original_scheme":
-            note += "如果這一區本來就是它，改選「沒圈，用初始材質」或在上面指定原方案"
+            note += "如果這一區本來就是它，改選「不貼，保留原樣」或在上面指定原方案"
         return ZoneChange(chosen, note)
     elif chosen is not None:
         note = f"「{entry.label}」是整面的表面阻抗，直接取代這一區的{face_itself(wall)}（不是貼上去）"
@@ -205,7 +205,7 @@ def zone_material(current: SurfaceMaterial, base: Origin, entry: LibraryEntry | 
     else:
         raise ZoneMaterialError(f"「{entry.label}」不能指定成固定材料")
     if same:
-        return ZoneChange(base.material, f"選的「{entry.label}」跟這一區{face}一模一樣，當成不貼（初始材質），不再疊一層", True)
+        return ZoneChange(base.material, f"選的「{entry.label}」跟這一區{face}一模一樣，當成不貼（保留原樣），不再疊一層", True)
     if isinstance(base.material, MountedOnWall):
         raise ZoneMaterialError(f"原方案這一區本身就是貼在{face}上的構造，不能再貼一層；原方案請選貼之前的那一份")
     mounted = MountedOnWall(layers=layers, wall=base.material)
@@ -349,7 +349,7 @@ class ZoneMaterialHandlers:
             comparison = pick.comparison
             if scene.original_walls is not None and comparison.original is None:
                 raise ZoneMaterialError(comparison.reason)
-            # 無法證明裸構造是原牆時要明說，否則重選同一筆會把做法默默改成「初始材質」。
+            # 無法證明裸構造是原牆時要明說，否則重選同一筆會把做法默默改成「保留原樣」。
             base = Origin(current, "unknown") if comparison.original is None else Origin(comparison.original, "original_scheme")
         else:
             base = origin(current, scene.original_walls, choice.wall, choice.zone, box, scene.replacements)

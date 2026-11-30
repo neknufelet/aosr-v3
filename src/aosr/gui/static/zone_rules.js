@@ -3,16 +3,16 @@
 
    算進來的區：前、後、左、右四面牆的區，扣掉門、窗（呼叫的人先濾好，照「前牆、後牆、左牆、右牆」、每面照號碼排好再交進來）。
    每一區一個「做法鍵」（zoneMethodKey）：
-   - 最佳化材料：程式可以選的那幾種當集合比（順序、重複不算）；
-   - 沒圈，用初始材質：一個鍵；
-   - 指定材料：這一區現在是材料庫哪一筆；認不到哪一筆就拿貼上去的那幾層比——指定材料不同的材料算不同的做法；
-   - 指定材料、但材料就是原牆原樣（設計檔沒列到的區照規矩當指定材料，可是上面什麼都沒貼）：跟「沒圈，用初始材質」同一個鍵
+   - 由程式最佳化：程式可以選的那幾種當集合比（順序、重複不算）；
+   - 不貼，保留原樣：一個鍵；
+   - 指定貼一種：這一區現在是材料庫哪一筆；認不到哪一筆就拿貼上去的那幾層比——指定貼不同的材料算不同的做法；
+   - 指定貼、但材料就是原牆原樣（設計檔沒列到的區照規矩當指定貼，可是上面什麼都沒貼）：跟「不貼，保留原樣」同一個鍵
      （老闆看不出差別，畫面上也叫不貼）。只是推法與顯示這樣併，設計檔裡那一區的做法不會因此被改寫。
    規則＝出現最多次的做法鍵；平手取交進來的順序裡最先出現的那一個。另外指定＝做法鍵跟規則不同的區，同一個鍵一組，
    組照最先出現的順序排。
 
-   清單卡（zoneSearchList）：最佳化材料的每一區各存一份清單，清單一樣的區一組、一組一張卡（groups）。排第一的那一組
-   （common）：規則本身是最佳化材料就是規則那一組，不然是最多區用的那一組（平手取最先出現的）；其餘照最先出現的順序。
+   清單卡（zoneSearchList）：由程式最佳化的每一區各存一份清單，清單一樣的區一組、一組一張卡（groups）。排第一的那一組
+   （common）：規則本身是由程式最佳化就是規則那一組，不然是最多區用的那一組（平手取最先出現的）；其餘照最先出現的順序。
    清單跟第一組不同的區另外數出來（different）。
    每一區自己的可調範圍（#1199，設計檔的 ranges）只拆清單卡、不進做法鍵：清單一樣、範圍不同的區分成兩張卡（範圍跟「這一區最深」
    一樣不算另一種做法，「其他牆面」怎麼推、哪幾區算另外指定都照舊）。規則那一組被範圍拆開時，排第一的是其中區數最多的那一張。 */
@@ -26,12 +26,12 @@ function zoneCanonicalJson(value) {
   }
   return JSON.stringify(value);
 }
-// 指定材料的是哪一種：材料庫認得就是那一筆的代號（libraryId）；認不到，貼上去的比那幾層、沒貼東西的比整份材料。
+// 指定貼的是哪一種：材料庫認得就是那一筆的代號（libraryId）；認不到，貼上去的比那幾層、沒貼東西的比整份材料。
 function zoneFixedIdentity(material, libraryId) {
   if (libraryId) return `library:${libraryId}`;
   return material.kind === "mounted_on_wall" ? `layers:${zoneCanonicalJson(material.layers)}` : `bare:${zoneCanonicalJson(material)}`;
 }
-// 一區的做法鍵。zone：{mode, allowed（最佳化材料的清單；讀不出是哪幾種時 null）, fixed（zoneFixedIdentity 的結果）}。
+// 一區的做法鍵。zone：{mode, allowed（由程式最佳化的清單；讀不出是哪幾種時 null）, fixed（zoneFixedIdentity 的結果）}。
 function zoneMethodKey(zone) {
   if (zone.mode === "search") return `search:${zone.allowed ? [...new Set(zone.allowed)].sort().join(",") : "?"}`;
   if (zone.mode === "keep_original") return "keep_original";
@@ -60,8 +60,8 @@ function inferOtherWalls(zones, keptKey = null) {
   if (!rule) for (const group of groups) if (!rule || group.zones.length > rule.zones.length) rule = group;
   return {rule, special: groups.filter(group => group !== rule)};
 }
-// 清單卡：{zones: 全部最佳化材料的區, common: 排第一的那一組或 null, different: 清單跟它不同的區, groups: 每一組（common 在最前）}。
-// ruleKey：規則的做法鍵；規則是最佳化材料、而且真的有區用那一份時，列的就是它。
+// 清單卡：{zones: 全部由程式最佳化的區, common: 排第一的那一組或 null, different: 清單跟它不同的區, groups: 每一組（common 在最前）}。
+// ruleKey：規則的做法鍵；規則是由程式最佳化、而且真的有區用那一份時，列的就是它。
 // 一區自己的可調範圍寫成一個鍵（#1199）：沒寫是空字串；材料代號與欄位排過序，數字一樣字串就一樣。
 function zoneRangesKey(zone) { return zone.ranges ? zoneCanonicalJson(zone.ranges) : ""; }
 function zoneSearchList(zones, ruleKey) {

@@ -19,18 +19,17 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._zone_panel_steps import choose_fixed, expect_mode
 from tests.engine._zone_naming_room import ZONE_NAMING_LIBRARY, ZONE_NAMING_SCHEME
-from tests.engine._zone_view import flat_context
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _open_scheme, _write
 from tests.engine.test_gui_zone_overview_browser import SAMPLE, WOOLS
 from tests.engine.test_gui_zone_overview_tasks_browser import (
     _ALLOWED, _GROUPS, _SELECTED, SEARCH, VPR, _apply, _click_zone, _library, _open_overview, _prepare, _save, _settled)
-from tests.engine._input_step import in_step, show_step
+from tests.engine._input_step import in_step
 
 OTHER = "zone-naming-other"
 _MODES = """() => Object.fromEntries(Object.entries(zoneDesign?.zones ?? {}).flatMap(([wall, zones]) => Object.entries(zones)
     .map(([key, setting]) => [`${wall}/${key}`, setting.mode])))"""
-# 規則是少數那一組時，最佳化材料的那 8 區（見 _minority_rule）。
+# 規則是少數那一組時，由程式最佳化的那 8 區（見 _minority_rule）。
 _SEARCHING = [f"xL/auto{n}" for n in range(1, 7)] + ["y0/auto1", "y0/auto2"]
 
 
@@ -77,7 +76,7 @@ def _modes(page: Page, zones: list[str]) -> dict[str, str]:
 
 
 def _minority_rule(page: Page) -> None:
-    """規則是「沒圈，用初始材質」但照著它的只剩 4 區，最佳化材料的另外指定有 8 區（比規則那一組多）。"""
+    """規則是「不貼，保留原樣」但照著它的只剩 4 區，由程式最佳化的另外指定有 8 區（比規則那一組多）。"""
     _click_zone(page, "yL/auto1")
     pick_fixed_row(page, VPR)
     _apply(page)
@@ -190,7 +189,7 @@ def test_a_plan_check_that_fails_once_leaves_the_rule_as_set_and_says_so_on_the_
 
 
 def test_a_refused_save_from_send_to_search_is_explained_on_the_page(tmp_path: Path, browser: Browser) -> None:
-    """開著的那一份從選單封存了（表單留著），資料夾裡又有了同名的方案：新頁把牆面最佳化材料、一面指定材料，按「拿去挑材料」，
+    """開著的那一份從選單封存了（表單留著），資料夾裡又有了同名的方案：新頁把牆面由程式最佳化、一面指定貼一種，按「拿去搜尋」，
     存檔當成新建、照規矩不蓋掉同名的那一份。被擋的原因要寫在新頁上（不跳頁、不是只寫在藏起來的輸入頁）。"""
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -201,7 +200,7 @@ def test_a_refused_save_from_send_to_search_is_explained_on_the_page(tmp_path: P
         expect(page.locator("#zone-map")).to_be_visible()
         page.locator("#zone-rule-mode").select_option("search")
         _settled(page)
-        # 再指定材料一區：方案跟資料夾裡那一份真的不一樣了（一樣的話存檔算沒變動、不會被擋）。
+        # 再指定貼一區：方案跟資料夾裡那一份真的不一樣了（一樣的話存檔算沒變動、不會被擋）。
         _click_zone(page, "x0/whole_wall")
         pick_fixed_row(page, "glass_wool_48k_50mm")
         _apply(page)
@@ -216,8 +215,8 @@ def test_a_refused_save_from_send_to_search_is_explained_on_the_page(tmp_path: P
 
 
 def test_a_scheme_without_zones_takes_a_rule_change(tmp_path: Path, browser: Browser) -> None:
-    """沒切過區的方案（存好的範例：方案裡還是每面牆一個阻抗、沒有分區那一格）：在新頁改規則成最佳化材料，照樣寫得進去——
-    方案長出分區那一格、四面牆都最佳化材料，天花地板不動。"""
+    """沒切過區的方案（存好的範例：方案裡還是每面牆一個阻抗、沒有分區那一格）：在新頁改規則成由程式最佳化，照樣寫得進去——
+    方案長出分區那一格、四面牆都由程式最佳化，天花地板不動。"""
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
@@ -229,7 +228,7 @@ def test_a_scheme_without_zones_takes_a_rule_change(tmp_path: Path, browser: Bro
         page.locator("#zone-rule-mode").select_option("search")
         _settled(page)
         expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
-        expect(page.locator("#zone-page-note")).to_have_text("4 區改成「最佳化材料」")
+        expect(page.locator("#zone-page-note")).to_have_text("4 區改成「由程式最佳化」")
         assert page.evaluate(_MODES) == {f"{wall}/whole_wall": "search" for wall in ("x0", "xL", "y0", "yL")}
         assert page.evaluate("Object.keys(scheme.scene.surface_zones_by_wall).sort()") == ["ceiling", "floor", "x0", "xL", "y0", "yL"]
         assert page.evaluate("'impedance_pa_s_per_m_by_wall' in scheme.scene") is False
@@ -262,8 +261,8 @@ def test_walls_made_only_of_doors_and_windows_still_let_the_ceiling_be_picked(tm
 
 def test_a_drawing_failure_keeps_the_last_screen_and_the_way_back(tmp_path: Path, browser: Browser) -> None:
     """這一頁組到一半丟了例外（考卷把畫喇叭記號那一步換成會丟的）：
-    ① 第一次打開就畫不出來（沒有上一次的樣子可以留）：只有標題、一句講畫不出來、「切區與尺寸」，按了回得去；
-    ② 畫好之後才壞：畫面停在上一次的樣子（圖、規則都在）、最上面加那一句，「切區與尺寸」照樣按得到；
+    ① 第一次打開就畫不出來（沒有上一次的樣子可以留）：只有標題、一句講畫不出來、「回房間方案輸入」，按了回得去；
+    ② 畫好之後才壞：畫面停在上一次的樣子（圖、規則都在）、最上面加那一句，「回房間方案輸入」照樣按得到；
     修好之後再開，那一句就不在了。例外照樣進瀏覽器的錯誤紀錄，不吞掉。"""
     _prepare(tmp_path)
     breaks = """() => { window.realMarkerItems = window.elevationGeometry.markerItems;
@@ -275,7 +274,7 @@ def test_a_drawing_failure_keeps_the_last_screen_and_the_way_back(tmp_path: Path
         # 錯誤就不是三筆（雲端 81182ee9 第二跑紅過：四筆）。
         page.wait_for_function("() => zoneLimitsGeneration > 0 && zoneLimitsShown === zoneLimitsGeneration")
         page.evaluate(breaks)
-        show_step(page, "03", zones=True)  # 頂列 03 先到這一頁（#1342）：第一次打開就畫不出來
+        in_step(page, "#zone-page-open").click()
         broken = page.locator("#zone-page-broken")
         expect(broken).to_be_visible()
         expect(broken).to_contain_text("這一頁畫不出來")
@@ -310,8 +309,8 @@ def test_a_drawing_failure_keeps_the_last_screen_and_the_way_back(tmp_path: Path
 
 
 def test_opening_another_scheme_forgets_the_rule_and_the_selection_of_the_last_one(tmp_path: Path, browser: Browser) -> None:
-    """兩份方案的區代號一模一樣。第一份把「其他牆面」設成最佳化材料、還選著一區；回輸入頁打開第二份（它只有一區最佳化材料、
-    清單跟第一份的規則同一份，其餘都沒貼）：第二份的規則照它自己的多數推（沒圈，用初始材質），上一份選的區也不算數。"""
+    """兩份方案的區代號一模一樣。第一份把「其他牆面」設成由程式最佳化、還選著一區；回輸入頁打開第二份（它只有一區由程式最佳化、
+    清單跟第一份的規則同一份，其餘都沒貼）：第二份的規則照它自己的多數推（不貼，保留原樣），上一份選的區也不算數。"""
     _prepare(tmp_path)
     _write(tmp_path, {**ZONE_NAMING_SCHEME, "scheme_id": OTHER})
     (tmp_path / "designs").mkdir(exist_ok=True)
@@ -373,7 +372,7 @@ def test_nothing_on_the_page_reacts_while_a_batch_is_on_its_way(tmp_path: Path, 
 
 
 def test_the_page_is_locked_while_send_to_search_is_saving_and_what_is_stored_is_what_was_there_at_the_press(tmp_path: Path, browser: Browser) -> None:
-    """按了「拿去挑材料」、存方案那一步還沒回來（#1187 的存檔鎖）：這一頁跟輸入頁一起鎖住——圖上點別區、按套用都沒作用、
+    """按了「拿去搜尋」、存方案那一步還沒回來（#1187 的存檔鎖）：這一頁跟輸入頁一起鎖住——圖上點別區、按套用都沒作用、
     沒有送出換材料。放行之後存下去的是按下那一刻那一份（切換後選回原樣的那一區沒有寫入），照常跳到搜尋頁。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -387,7 +386,7 @@ def test_the_page_is_locked_while_send_to_search_is_saving_and_what_is_stored_is
         _click_zone(page, "y0/auto2")
         page.locator("#zone-panel-mode-search").check()
         page.locator("#zone-panel-mode-keep_original").check()
-        expect(page.locator("#zone-page-search")).to_have_text("拿去挑材料")
+        expect(page.locator("#zone-page-search")).to_have_text("拿去搜尋")
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         other = page.locator("#zone-map [data-wall='xL'][data-zone='auto1'] .zv-fill").bounding_box()
         button = page.locator("#zone-panel-apply").bounding_box()
@@ -411,7 +410,7 @@ def test_the_page_is_locked_while_send_to_search_is_saving_and_what_is_stored_is
 
 
 def test_a_send_to_search_blocked_by_a_change_still_on_its_way_says_so_on_the_page(tmp_path: Path, browser: Browser) -> None:
-    """按了「拿去挑材料」、它還在等限制檢查回來（這時還沒鎖頁），使用者又套用了一批、那一批還在路上：限制檢查回來後存檔被擋
+    """按了「拿去搜尋」、它還在等限制檢查回來（這時還沒鎖頁），使用者又套用了一批、那一批還在路上：限制檢查回來後存檔被擋
     （#1187：上一個動作還沒做完）。那一句要寫在這一頁上（輸入頁的訊息列與按鈕旁那一行這時都是藏起來的），不存、不跳頁。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -472,7 +471,7 @@ def test_a_refused_batch_changes_nothing_and_the_page_names_the_zone_and_the_rea
 
 
 def test_a_refused_rule_change_puts_other_walls_back_as_it_was_and_says_why(tmp_path: Path, browser: Browser) -> None:
-    """把「其他牆面」選成最佳化材料，伺服器拒收那一批：一區都沒改，「其他牆面」那一條與它的下拉都回到原本的那一種
+    """把「其他牆面」選成由程式最佳化，伺服器拒收那一批：一區都沒改，「其他牆面」那一條與它的下拉都回到原本的那一種
     （下拉不准停在剛選、但沒寫成的那一項），結果列上面那一行講為什麼。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -534,7 +533,7 @@ def _bare_vpr_scheme() -> dict[str, object]:
 
 
 def test_a_pick_that_is_the_wall_itself_writes_no_depth(tmp_path: Path, browser: Browser) -> None:
-    """#1258 2b 審查：小框指定材料、選的跟原牆一模一樣，做法變成「沒圈，用初始材質」；「最深」那一格打的值不寫進去
+    """#1258 2b 審查：小框指定貼一種、選的跟原牆一模一樣，做法變成「不貼，保留原樣」；「最深」那一格打的值不寫進去
     （不貼不加層：舊表那一格寫「不加層」、小框的不貼也不畫最深，寫進去就看不到也清不掉）。"""
     _write(tmp_path, _bare_vpr_scheme())
     _library(tmp_path)
@@ -553,7 +552,7 @@ def test_a_pick_that_is_the_wall_itself_writes_no_depth(tmp_path: Path, browser:
 
 
 def test_picking_what_the_wall_already_is_becomes_keep_original_and_says_so_on_the_list(tmp_path: Path, browser: Browser) -> None:
-    """選的那一筆跟這一區原牆一模一樣（伺服器不疊一層、放回原樣）：新頁把做法記成「沒圈，用初始材質」，不是指定材料。
+    """選的那一筆跟這一區原牆一模一樣（伺服器不疊一層、放回原樣）：新頁把做法記成「不貼，保留原樣」，不是指定貼。
     #1265 單元 3 之二第二趟起舊做法表拆了（這一題原名 …_and_drops_the_old_table_remark）：「選的跟原本一樣，當成不貼」那一句的
     新家是第 2 段右欄那一區（id 照舊），由小框套用時記（從輸入頁「改這一區 ▸」開的跟從新頁點區開的是同一個小框）。
     舊題最後考「新頁改過之後舊表那一句拿掉」：舊表那一句沒了（丙）；新頁再選同一筆之後那一句照樣在（沒被新頁那一下抹掉）。
@@ -584,7 +583,7 @@ def test_picking_what_the_wall_already_is_becomes_keep_original_and_says_so_on_t
 
 
 def test_the_list_written_to_a_face_drops_what_cannot_go_there_and_keeps_ids_the_library_lacks(tmp_path: Path, browser: Browser) -> None:
-    """最佳化材料時寫進每一區的清單照畫面上那一份，但這一面貼不了的拿掉：
+    """由程式最佳化時寫進每一區的清單照畫面上那一份，但這一面貼不了的拿掉：
     ① 清單裡只有天花才用的一筆：寫到牆區時一種都不剩，就只放「不貼」（不准寫一份空清單）；
     ② 清單裡有材料庫找不到的代號（別台機器存的）：原樣留著，不因為這一頁改了別區就被丟掉。"""
     only_ceiling = "ceiling_gypsum9mm_gap300"
@@ -642,8 +641,8 @@ def test_reset_is_refused_with_a_reason_when_the_rule_is_pasted_with_something_o
 
 
 def test_keeping_what_is_pasted_now_applies_without_asking_the_server_to_change_anything(tmp_path: Path, browser: Browser) -> None:
-    """選到的都貼著東西、下拉停在「照現在貼的，不換」：套用按得下去，只把做法記成指定材料，貼著的東西一個字不動、
-    不送換材料的請求（一塊貼著材料庫認不得的、一塊原本設成最佳化材料但方案裡還貼著的，一起選）。"""
+    """選到的都貼著東西、下拉停在「照現在貼的，不換」：套用按得下去，只把做法記成指定貼一種，貼著的東西一個字不動、
+    不送換材料的請求（一塊貼著材料庫認不得的、一塊原本設成由程式最佳化但方案裡還貼著的，一起選）。"""
     scheme = _outside_library_scheme()
     _write(tmp_path, scheme)
     _library(tmp_path)
@@ -664,7 +663,7 @@ def test_keeping_what_is_pasted_now_applies_without_asking_the_server_to_change_
         expect(page.locator("#zone-panel-material [role=radio]").first).to_have_text("照現在貼的，不換")
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         _apply(page)
-        expect(page.locator("#zone-page-note")).to_have_text("2 區改成「指定材料」")
+        expect(page.locator("#zone-page-note")).to_have_text("2 區改成「指定貼一種」")
         assert _modes(page, ["xL/auto1", "xL/auto2"]) == {"xL/auto1": "fixed", "xL/auto2": "fixed"}
         assert sent == [] and page.evaluate("JSON.stringify(scheme.scene.surface_zones_by_wall)") == materials
         assert watched.page_errors == [] and watched.console_errors == []
@@ -713,7 +712,7 @@ def test_a_red_limit_on_this_wall_shows_in_the_right_list_without_unfolding_anyt
 
 
 def test_editing_the_list_keeps_other_walls_handed_to_the_computer(tmp_path: Path, browser: Browser) -> None:
-    """「其他牆面」是最佳化材料、但照著它的區比「不貼」的少：這時改清單（拿掉一種），規則還是最佳化材料、還是那幾區
+    """「其他牆面」是由程式最佳化、但照著它的區比「不貼」的少：這時改清單（拿掉一種），規則還是由程式最佳化、還是那幾區
     （清單換了不等於規則換了）。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -797,10 +796,10 @@ def _check_unsaved_header_layout(page: Page) -> None:
 
 def test_a_line_says_changes_are_not_in_the_file_yet_until_they_are_saved(tmp_path: Path, browser: Browser) -> None:
     """這一頁沒有存檔鍵，改動當場套到畫面、但要存檔才進檔案。1400×1000 下：剛打開、還沒改過時沒有那一句；改規則之後
-    第一屏看得到一句白話講還沒存、兩條存的路（回輸入頁按儲存、或按拿去挑材料）；標題列與底列都還是一行。
+    第一屏看得到一句白話講還沒存、兩條存的路（回輸入頁按儲存、或按拿去搜尋）；標題列與底列都還是一行。
     回輸入頁再進來（還沒存）照樣在；在輸入頁按「儲存」成功之後再進來就沒有了。之後改清單、套用到選中的區又出現。"""
     _prepare(tmp_path)
-    context = flat_context(browser, 1400, 1000)
+    context = browser.new_context(viewport={"width": 1400, "height": 1000})
     with _serve(tmp_path) as base:
         page = context.new_page()
         errors: list[str] = []
@@ -817,7 +816,7 @@ def test_a_line_says_changes_are_not_in_the_file_yet_until_they_are_saved(tmp_pa
         _settled(page)
         expect(line).to_be_visible()
         text = cast(str, line.text_content())
-        assert text == "改的還沒存進檔案：按「切區與尺寸」回去按「儲存」，或按底下的「拿去挑材料」（先存再跳頁，不會自己開始算）"
+        assert text == "改的還沒存進檔案：回「房間方案輸入」按「儲存」，或按底下的「拿去搜尋」（會先存再跳到搜尋頁，不會自己開始算；到那一頁按「開始搜尋」才會算）"
         assert not any("a" <= char.lower() <= "z" for char in text)
         box, back, now = line.bounding_box(), page.locator("#zone-page-close").bounding_box(), page.locator("#zone-page .zv-head").bounding_box()
         assert box is not None and back is not None and head is not None and now is not None
@@ -933,7 +932,7 @@ def test_scrolled_to_the_end_nothing_is_left_under_the_bottom_bar(tmp_path: Path
     ② 捲到最底：清單卡、右欄最後一個東西、左邊那張圖都整個在底列上面。
     小框打開、清單卡收起來時兩樣都再考一次。底列仍是一行。"""
     _prepare(tmp_path)
-    context = flat_context(browser, 1400, 700)
+    context = browser.new_context(viewport={"width": 1400, "height": 700})
     with _serve(tmp_path) as base:
         page = context.new_page()
         errors: list[str] = []

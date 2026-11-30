@@ -2,11 +2,11 @@
 看到什麼（照畫面按、比存檔的那幾題在 ``test_gui_zone_overview_tasks_browser``）。
 
 推法（``zone_rules.js`` 的純函式，在頁面裡餵手造的區）：出現最多次的做法是規則、平手取最先出現的（跨牆照交進來的順序）、
-指定材料不同的材料算不同的做法、沒貼東西的指定材料跟不貼算同一個做法、最佳化材料的清單當集合比；清單卡列哪一份、哪幾區「另外選」。
+指定貼不同的材料算不同的做法、沒貼東西的指定貼跟不貼算同一個做法、由程式最佳化的清單當集合比；清單卡列哪一份、哪幾區「另外選」。
 
 畫面用區名考卷那間假房間（``_zone_naming_room`` 的 zone-naming-sample，數字是考卷自己編的；前牆是 yL、後牆 y0、左牆 x0
-整面一區、右牆 xL 有門有窗）：一題照存檔原樣打開（沒有設計檔，每一區都是指定材料），一題配一份考卷自己寫的設計檔
-（其他牆面最佳化材料、前牆兩塊照舊、後牆一區清單不一樣、左牆不貼、天花一區最佳化材料）。比的是具名的區，不是數量。"""
+整面一區、右牆 xL 有門有窗）：一題照存檔原樣打開（沒有設計檔，每一區都是指定貼），一題配一份考卷自己寫的設計檔
+（其他牆面由程式最佳化、前牆兩塊照舊、後牆一區清單不一樣、左牆不貼、天花一區由程式最佳化）。比的是具名的區，不是數量。"""
 from __future__ import annotations
 
 import json
@@ -27,7 +27,7 @@ SAMPLE = "zone-naming-sample"
 WOOLS = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
 SHORT = ["glass_wool_48k", "none"]
 SEARCH = {"mode": "search", "allowed": WOOLS}
-# 考卷自己寫的設計檔：沒列到的區照設計檔的規矩當指定材料（前牆 z1、z2，右牆的門與窗，天花其餘、地板）。
+# 考卷自己寫的設計檔：沒列到的區照設計檔的規矩當指定貼（前牆 z1、z2，右牆的門與窗，天花其餘、地板）。
 SAMPLE_DESIGN: dict[str, object] = {
     "schema_version": "aosr.zone_design.v1", "scheme_id": SAMPLE,
     "zones": {
@@ -77,7 +77,7 @@ def test_the_method_most_wall_zones_share_is_the_rule_and_the_rest_are_listed_ap
     _write(tmp_path, ZONE_NAMING_SCHEME)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        # 最佳化材料的清單當集合比：順序不同、寫了兩次都算同一種。
+        # 由程式最佳化的清單當集合比：順序不同、寫了兩次都算同一種。
         found = _rules(page, [
             _zone("前1", "fixed", fixed="library:a"), _zone("前2", "search", allowed=["x", "y"]), _zone("前3", "keep_original"),
             _zone("後1", "search", allowed=["y", "x"]), _zone("後2", "keep_original"), _zone("左1", "search", allowed=["x", "y", "x"])])
@@ -99,7 +99,7 @@ def test_a_tie_goes_to_the_method_that_appears_first_across_walls(tmp_path: Path
                       _zone("後1", "search", allowed=["x"]), _zone("後2", "keep_original")]
         assert _rules(page, keep_first) == {"rule": {"mode": "keep_original", "zones": ["前1", "後2"]},
                                             "special": [{"mode": "search", "zones": ["前2", "後1"]}]}
-        # 同樣四區、前牆兩區對調：先出現的換成最佳化材料，規則跟著換。
+        # 同樣四區、前牆兩區對調：先出現的換成由程式最佳化，規則跟著換。
         search_first = [keep_first[1], keep_first[0], keep_first[2], keep_first[3]]
         assert _rules(page, search_first) == {"rule": {"mode": "search", "zones": ["前2", "後1"]},
                                               "special": [{"mode": "keep_original", "zones": ["前1", "後2"]}]}
@@ -114,7 +114,7 @@ def test_fixed_zones_with_different_materials_are_different_methods(tmp_path: Pa
     _write(tmp_path, ZONE_NAMING_SCHEME)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        # 指定材料 a 兩區、指定材料 b 兩區、不貼三區：不分材料的話指定材料有四區會變成規則。
+        # 指定貼 a 兩區、指定貼 b 兩區、不貼三區：不分材料的話指定貼有四區會變成規則。
         found = _rules(page, [
             _zone("前1", "fixed", fixed="library:a"), _zone("前2", "fixed", fixed="library:b"), _zone("後1", "keep_original"),
             _zone("後2", "fixed", fixed="library:a"), _zone("左1", "keep_original"), _zone("右1", "fixed", fixed="library:b"),
@@ -139,8 +139,8 @@ def test_fixed_zones_with_different_materials_are_different_methods(tmp_path: Pa
 
 
 def test_a_fixed_zone_with_nothing_pasted_counts_as_keep_original(tmp_path: Path, browser: Browser) -> None:
-    """設計檔沒列到的區照規矩是指定材料，可是上面什麼都沒貼（材料就是原牆原樣）：跟「沒圈，用初始材質」同一個做法。
-    兩區沒貼的指定材料＋一區不貼＝三區，贏過兩區最佳化材料；分開算的話是 2:2:1，規則會變成最先出現的那一種。"""
+    """設計檔沒列到的區照規矩是指定貼，可是上面什麼都沒貼（材料就是原牆原樣）：跟「不貼，保留原樣」同一個做法。
+    兩區沒貼的指定貼＋一區不貼＝三區，贏過兩區由程式最佳化；分開算的話是 2:2:1，規則會變成最先出現的那一種。"""
     _write(tmp_path, ZONE_NAMING_SCHEME)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -163,7 +163,7 @@ def test_the_list_card_shows_one_list_and_names_the_zones_that_chose_differently
         # 沒有規則可靠：列最多區用的那一份，其餘「另外選」。
         assert page.evaluate(_LIST, [zones, "keep_original"]) == {
             "zones": ["前1", "後1", "後2", "天花1"], "common": ["後1", "後2", "天花1"], "different": ["前1"]}
-        # 規則本身是最佳化材料：列規則那一份，就算別份的區比較多。
+        # 規則本身是由程式最佳化：列規則那一份，就算別份的區比較多。
         assert page.evaluate(_LIST, [zones, "search:x"]) == {
             "zones": ["前1", "後1", "後2", "天花1"], "common": ["前1"], "different": ["後1", "後2", "天花1"]}
         # 兩份一樣多：最先出現的那一份。
@@ -174,7 +174,7 @@ def test_the_list_card_shows_one_list_and_names_the_zones_that_chose_differently
 
 
 def test_the_sample_room_opens_as_saved_with_a_rule_its_exceptions_and_nothing_written(tmp_path: Path, browser: Browser) -> None:
-    """沒有設計檔：每一區照規矩都是指定材料。四面牆扣門窗 17 區裡 13 區沒貼東西，算「沒圈，用初始材質」，那就是規則；
+    """沒有設計檔：每一區照規矩都是指定貼。四面牆扣門窗 17 區裡 13 區沒貼東西，算「不貼，保留原樣」，那就是規則；
     前牆兩塊同一種、前牆一塊、後牆一塊各是另外指定。打開那一頁只看不改：頁面上的方案與做法一個字都不變，也不多出設計檔
     （沒貼的那 13 區不會因為畫面叫它不貼就被寫成不貼）。"""
     _write(tmp_path, ZONE_NAMING_SCHEME)
@@ -189,18 +189,18 @@ def test_the_sample_room_opens_as_saved_with_a_rule_its_exceptions_and_nothing_w
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("main")).to_be_hidden()
         expect(page.locator("#zone-page h1")).to_have_text("這間房貼什麼")
-        # 規則：沒貼東西的那 13 區，畫面上叫不貼（下拉顯示「沒圈，用初始材質」，沒有材料那一格）。
+        # 規則：沒貼東西的那 13 區，畫面上叫不貼（下拉顯示「不貼，保留原樣」，沒有材料那一格）。
         expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "keep_original")
         expect(page.locator("#zone-rule-mode")).to_have_value("keep_original")
-        expect(page.locator("#zone-rule-mode option:checked")).to_have_text("沒圈，用初始材質")
+        expect(page.locator("#zone-rule-mode option:checked")).to_have_text("不貼，保留原樣")
         expect(page.locator("#zone-rule-material")).to_have_count(0)
         groups = cast(list[dict[str, object]], page.evaluate(_GROUPS))
         assert [group["zones"] for group in groups] == [["yL/z1", "yL/z2"], ["yL/z3"], ["y0/z1"]]
-        assert all(cast(str, group["what"]).startswith("指定材料：") for group in groups)
+        assert all(cast(str, group["what"]).startswith("指定貼一種：") for group in groups)
         expect(page.locator("#zone-special h2")).to_have_text("另外指定的 4 區")
         expect(page.locator("#zone-special-reset")).to_have_text("這 4 區改回跟其他牆面一樣")
         expect(page.locator("#zone-special .zv-group").first.locator(".zv-where-line").first).to_have_text("前牆 1 左聲道喇叭後面那塊")
-        # 圖：貼了東西的六塊是指定材料的顏色，門窗畫斜線，沒有哪一區最佳化材料；地毯算初始材質。
+        # 圖：貼了東西的六塊是指定貼的顏色，門窗畫斜線，沒有哪一區由程式最佳化；地毯算保留原樣。
         assert _shown(page, "fixed") == {"yL/z1", "yL/z2", "yL/z3", "y0/z1", "ceiling/z1", "ceiling/z2"}
         assert _shown(page, "opening") == {"xL/door", "xL/window"}
         assert _shown(page, "search") == set()
@@ -210,8 +210,8 @@ def test_the_sample_room_opens_as_saved_with_a_rule_its_exceptions_and_nothing_w
         expect(page.locator("#zone-result-still")).to_contain_text("天花 4 區、地板、門 1 扇、窗 1 扇")
         expect(page.locator("#zone-result-search")).to_have_attribute("data-count", "0")
         assert _dataset_zones(page, "#zone-result-fixed") == _shown(page, "fixed")
-        expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 0 區")
-        expect(page.locator("#zone-result-still")).to_have_text("初始材質：牆面 13 區、天花 4 區、地板、門 1 扇、窗 1 扇")
+        expect(page.locator("#zone-result-search")).to_contain_text("由程式最佳化 0 區")
+        expect(page.locator("#zone-result-still")).to_have_text("保留原樣：牆面 13 區、天花 4 區、地板、門 1 扇、窗 1 扇")
         expect(page.locator("#zone-page-search")).to_be_disabled()
         # 代號與尺寸平常收著，點開才有。
         expect(page.locator("#zone-details table")).to_be_hidden()
@@ -248,13 +248,13 @@ def test_a_design_with_a_search_rule_shows_the_list_card_and_the_zones_that_chos
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        # 規則：最佳化材料（13 區同一份清單）。另外指定照最先出現的順序：前牆兩塊指定材料、後牆清單不一樣的那一區、左牆不貼。
+        # 規則：由程式最佳化（13 區同一份清單）。另外指定照最先出現的順序：前牆兩塊指定貼、後牆清單不一樣的那一區、左牆不貼。
         expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
         expect(page.locator("#zone-rule-mode")).to_have_value("search")
         expect(page.locator("#zone-rule-material")).to_have_count(0)
         groups = cast(list[dict[str, object]], page.evaluate(_GROUPS))
         assert [group["zones"] for group in groups] == [["yL/z1", "yL/z2"], ["y0/auto1"], ["x0/whole_wall"]]
-        assert [cast(str, group["what"]).split("：")[0] for group in groups] == ["指定材料", "最佳化材料", "沒圈，用初始材質"]
+        assert [cast(str, group["what"]).split("：")[0] for group in groups] == ["指定貼一種", "由程式最佳化", "不貼，保留原樣"]
         expect(page.locator("#zone-special h2")).to_have_text("另外指定的 4 區")
         searching = ({f"yL/{key}" for key in ("z3", "auto1", "auto2")} | {f"y0/{key}" for key in ("z1", "auto1", "auto2", "auto3", "auto4")}
                      | {f"xL/auto{n}" for n in range(1, 7)} | {"ceiling/z1"})
@@ -266,11 +266,11 @@ def test_a_design_with_a_search_rule_shows_the_list_card_and_the_zones_that_chos
         expect(page.locator("#zone-page .zv-search-group")).to_have_count(2)
         expect(page.locator("#zone-result-search")).to_have_attribute("data-count", "15")
         expect(page.locator("#zone-group")).to_have_attribute("data-count", "14")
-        expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 15 區")
+        expect(page.locator("#zone-result-search")).to_contain_text("由程式最佳化 15 區")
         expect(page.locator("#zone-group-who")).to_be_visible()
         expect(page.locator("#zone-group-who")).to_have_text("這組有 14 區：沒另外指定的牆區、天花 1 主位上面那塊")
         assert page.locator("#zone-group-choices > [data-choice]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == WOOLS
-        expect(page.locator("#zone-group-choices > [data-choice]").last).to_have_text("也可以不貼（初始材質）")
+        expect(page.locator("#zone-group-choices > [data-choice]").last).to_have_text("也可以不貼（保留原樣）")
         assert _dataset_zones(page, "#zone-group") == searching - {"y0/auto1"}
         expect(page.locator("#zone-result-search")).to_have_attribute("data-count", "15")
         expect(page.locator("#zone-group-2")).to_have_attribute("data-count", "1")

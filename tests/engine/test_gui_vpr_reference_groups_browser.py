@@ -51,7 +51,7 @@ from tests.engine._input_step import in_step
 
 
 def test_the_old_table_search_row_is_stopped_and_says_the_refusal_in_red(tmp_path: Path, browser: Browser) -> None:
-    """舊做法表「拿去挑材料」那一列：清單裡有命中那一筆，按鈕停用、旁邊紅字就是開跑會拒收的那一句（伺服器原文）；
+    """舊做法表「拿去搜尋」那一列：清單裡有命中那一筆，按鈕停用、旁邊紅字就是開跑會拒收的那一句（伺服器原文）；
     從這列進小框拿掉它，按鈕恢復、旁邊回到平常那一句。"""
     _prepare(tmp_path, {"x0/a": LISTED, "x0/b": WOOLS}, left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -66,7 +66,7 @@ def test_the_old_table_search_row_is_stopped_and_says_the_refusal_in_red(tmp_pat
         page.wait_for_function(_UNLOCKED_AND_VERDICT_SHOWN)
         expect(in_step(page, "#zone-to-search")).to_be_enabled()
         expect(in_step(page, "#zone-to-search-note")).to_have_class("note")
-        expect(in_step(page, "#zone-to-search-note")).to_have_text("交出 2 區最佳化材料；下一頁按「開始挑材料」才開始算")
+        expect(in_step(page, "#zone-to-search-note")).to_have_text("交出橘色的 2 區；下一頁按「開始搜尋」才開始算")
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
@@ -102,7 +102,7 @@ def test_zones_sharing_a_list_are_named_in_one_sentence_on_the_card_and_at_the_b
 
 
 def test_the_other_walls_card_carries_the_reminder_when_the_rule_pastes_such_a_construction(tmp_path: Path, browser: Browser) -> None:
-    """「其他牆面」指定材料命中那一筆：跟著規則的區圖上不寫名字，提醒寫在右欄那張卡的材料下面（伺服器給的一行），面板關著就看得到；
+    """「其他牆面」指定貼命中那一筆：跟著規則的區圖上不寫名字，提醒寫在右欄那張卡的材料下面（伺服器給的一行），面板關著就看得到；
     換成沒黏住的那一筆，那一行就沒有。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -160,7 +160,7 @@ def test_a_plain_product_pasted_on_an_original_wall_that_is_such_a_construction_
 
 
 def test_back_to_the_other_walls_says_why_it_cannot_and_changes_nothing(tmp_path: Path, browser: Browser) -> None:
-    """其他牆面是最佳化材料、清單裡有命中那一筆；另外指定的一區按「改回跟其他牆面一樣」：那一筆帶不過來、併不回去，
+    """其他牆面是由程式最佳化、清單裡有命中那一筆；另外指定的一區按「改回跟其他牆面一樣」：那一筆帶不過來、併不回去，
     所以不改，訊息是伺服器那一句（不寫「改好了」）。其他牆面的清單沒有它時照常改得回去。"""
     shared = [zone for zone in _wall_zones() if zone != "y0/s"]
     _prepare(tmp_path, dict.fromkeys(shared, LISTED))
@@ -191,7 +191,7 @@ def test_back_to_the_other_walls_says_why_it_cannot_and_changes_nothing(tmp_path
 
 
 def test_a_carried_list_left_with_only_nothing_falls_back_to_the_three_wools_on_the_page(tmp_path: Path, browser: Browser) -> None:
-    """分區頁（來源：畫面上那一份清單）：那一份是「命中那一筆或不貼」，其他牆面改成最佳化材料時，新的區拿到的不是
+    """分區頁（來源：畫面上那一份清單）：那一份是「命中那一筆或不貼」，其他牆面改成由程式最佳化時，新的區拿到的不是
     「只有不貼」而是預設的三種玻璃棉＋不貼。來源本來就只有「不貼」的，照舊帶「只有不貼」。"""
     _prepare(tmp_path, {"x0/a": [HIT, "none"]})
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -218,7 +218,7 @@ def test_a_carried_list_left_with_only_nothing_falls_back_to_the_three_wools_on_
 
 
 def test_a_carried_list_left_with_only_nothing_falls_back_to_the_three_wools_in_the_panel(tmp_path: Path, browser: Browser) -> None:
-    """上一次改過的組合帶到另一區（小框）：剛改過的那一份剩「命中那一筆或不貼」，再把另一區改成最佳化材料，
+    """上一次改過的組合帶到另一區（小框）：剛改過的那一份剩「命中那一筆或不貼」，再把另一區改成由程式最佳化，
     那一區拿到三種玻璃棉＋不貼。剛改過的那一份沒有命中、只剩「不貼」的，照舊帶「只有不貼」。
     （#1265 單元 3 之二收尾改名，原名 test_a_carried_list_left_with_only_nothing_falls_back_to_the_three_wools_in_the_old_table：
     舊做法表拆了，另一區改從輸入頁「改這一區 ▸」開小框改。）"""
@@ -230,7 +230,7 @@ def test_a_carried_list_left_with_only_nothing_falls_back_to_the_three_wools_in_
             in_step(page, "#elevation-wall-x0").click()
             edit_candidates(page, "x0", "a", remove=("glass_wool_48k",))
             assert cast(list[str], page.evaluate("zoneDesign.zones.x0.a.allowed")) == left
-            # 舊做法表那一路拆了：另一區改從輸入頁「改這一區 ▸」開小框改成最佳化材料（上一次的組合照樣帶）。
+            # 舊做法表那一路拆了：另一區改從輸入頁「改這一區 ▸」開小框改成由程式最佳化（上一次的組合照樣帶）。
             choose_mode(page, "x0", "b", "search")
             page.wait_for_function(_UNLOCKED_AND_VERDICT_SHOWN)
             assert cast(list[str], page.evaluate("zoneDesign.zones.x0.b.allowed")) == (WOOLS if HIT in left else ["none"]), left
@@ -340,7 +340,7 @@ def test_a_design_zone_the_scheme_does_not_have_keeps_the_red_box_on_the_card(tm
 
 @pytest.mark.parametrize("zone", ["x0/a", "x0/b"])
 def test_the_other_walls_card_carries_the_reminder_whichever_following_zone_is_such_a_construction(tmp_path: Path, browser: Browser, zone: str) -> None:
-    """其他牆面指定材料一般成品，跟著它的區裡有一區原牆是命中的構造（圖上不寫名字、那兩行沒地方放）：不管那一區是規則裡的
+    """其他牆面指定貼一般成品，跟著它的區裡有一區原牆是命中的構造（圖上不寫名字、那兩行沒地方放）：不管那一區是規則裡的
     第一區還是不是（兩區各試一次；只看第一區的寫法會漏掉其中一個），卡上都有那一行。"""
     _prepare(tmp_path, document=_scheme_with_original([zone]))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -356,7 +356,7 @@ def test_the_other_walls_card_carries_the_reminder_whichever_following_zone_is_s
 
 
 def test_the_other_walls_card_has_no_reminder_while_the_material_is_still_being_picked(tmp_path: Path, browser: Browser) -> None:
-    """每一面牆每一區的原牆都是命中的構造；其他牆面下拉改成「指定材料」、還沒選貼哪一種：卡上沒有那一行。"""
+    """每一面牆每一區的原牆都是命中的構造；其他牆面下拉改成「指定貼一種」、還沒選貼哪一種：卡上沒有那一行。"""
     _prepare(tmp_path, document=_scheme_with_original(_wall_zones()))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -370,7 +370,7 @@ def test_the_other_walls_card_has_no_reminder_while_the_material_is_still_being_
 
 
 def test_with_the_library_unread_no_list_is_written_for_other_zones_from_the_panel_or_the_rule(tmp_path: Path, browser: Browser) -> None:
-    """材料庫清單那一次沒讀到（認不出哪一筆是這一類）：別區改成最佳化材料（面板套用、其他牆面下拉），都不寫清單
+    """材料庫清單那一次沒讀到（認不出哪一筆是這一類）：別區改成由程式最佳化（面板套用、其他牆面下拉），都不寫清單
     （照材料庫沒讀全的慣例），存著命中那一筆的還是只有原來那一區。"""
     _prepare(tmp_path, {"x0/a": LISTED})
     with _serve(tmp_path) as base, _open(browser, base) as watched:

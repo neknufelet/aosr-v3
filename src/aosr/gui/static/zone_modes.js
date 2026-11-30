@@ -1,7 +1,7 @@
-/* 每一區的做法（#1105，#1082 第 1-3 段）：每一區（畫的、自動補的、整面一區）是「指定材料」「沒圈，用初始材質」「最佳化材料」
-   （設計檔裡叫 fixed／keep_original／search）；最佳化材料的區一律存一份明確清單（allowed）。
+/* 每一區的做法（#1105，#1082 第 1-3 段）：每一區（畫的、自動補的、整面一區）是「指定貼一種」「不貼，保留原樣」「由程式最佳化」
+   （設計檔裡叫 fixed／keep_original／search）；由程式最佳化的區一律存一份明確清單（allowed）。
    #1265 單元 3 之二第二趟起輸入頁那張舊做法表拆了：做法、材料、候選、最深都在「這間房貼什麼」那一頁的小框改（zone_overview.js，
-   換材料走 /api/zone-material/batch），輸入頁第 2 段右欄只列出來看（wall_section.js）；這一支留著做法的狀態、材料庫、共用的字與「拿去挑材料」。
+   換材料走 /api/zone-material/batch），輸入頁第 2 段右欄只列出來看（wall_section.js）；這一支留著做法的狀態、材料庫、共用的字與「拿去搜尋」。
    做法存在設計設定（/api/designs，跟方案同名、跟著方案存）。材料選單讀材料庫（/api/materials），不另做一份。
    設計設定整份原樣帶著走（原方案、之後的段加的欄位都不丟），只改做法管的那幾格。 */
 let zoneDesign = null;
@@ -9,7 +9,7 @@ let zoneDesignStored = false;
 let zoneDesignNote = "";
 // 伺服器上那一份設計設定讀不到（壞檔或連不上）：這一頁不准存回去，免得一份空的蓋掉原本每一區的做法。
 let zoneDesignBroken = false;
-// 最近一次存方案時每一區的做法有沒有存成（沒設過、不必寫也算存成）；「拿去挑材料」靠它決定跳不跳。
+// 最近一次存方案時每一區的做法有沒有存成（沒設過、不必寫也算存成）；「拿去搜尋」靠它決定跳不跳。
 let zoneDesignSaved = false;
 // 頁面上那一份做法換過幾次（每打開一份方案算一次）：存檔途中使用者換了方案，晚到的回覆不准把舊做法寫回來。
 let zoneDesignGeneration = 0;
@@ -19,7 +19,7 @@ let zoneLibraryProblem = "";
 
 let zoneNoteText = "";
 let zoneNoteKind = "";
-// 「拿去挑材料」（sendToSearch）沒送出去的那一句：{text, kind, generation}。輸入頁寫在頁底那顆鈕底下（zone-to-search-note，
+// 「拿去搜尋」（sendToSearch）沒送出去的那一句：{text, kind, generation}。輸入頁寫在頁底那顆鈕底下（zone-to-search-note，
 // renderSearchAction），「這間房貼什麼」那一頁照舊寫在 zone-page-note（同一句，zoneNote 寫的）；下一次有別的回話（zoneNote）、
 // 換牆、換方案就拿掉。兩種句子收的時機不同（#1265 單元 3 之二收尾第二趟 B1）：
 // - 看著限制判決寫的（沒檢查成、超過限制、只放了固定成品、鋼板貼棉）：寫的時候記下那時問到第幾次限制判決（generation），
@@ -30,7 +30,7 @@ let zoneNoteKind = "";
 let zoneSearchSaid = null;
 // 同一份方案上次套用的候選清單，給新開的區當起點。
 let zoneLastAllowed = null;
-// 選的跟原牆一模一樣、做法自己跳成「沒圈，用初始材質」的區（#1175／#1176）：那一區自己寫為什麼（八區的牆上，回話那一行常在畫面外）。
+// 選的跟原牆一模一樣、做法自己跳成「不貼，保留原樣」的區（#1175／#1176）：那一區自己寫為什麼（八區的牆上，回話那一行常在畫面外）。
 // #1265 單元 3 之二第二趟起寫在第 2 段右欄那一區底下（wall_section.js），由「這間房貼什麼」小框套用時記（zone_overview.js 的 applyMethod）。
 // 「牆/區」→ {label：選的那一筆的名字, material：記下時那一區原本那一面的材料}。畫的時候只認 sameAsOriginalLabel：那一區原本那一面
 // 跟記下時一樣才寫（#1265 單元 3 之二收尾追加第 5 條：之後「換原本的牆」、換構造預設、套實測阻抗改了原本那一面，
@@ -48,10 +48,10 @@ function sameAsOriginalLabel(wall, key) {
 }
 const ZONE_NONE = "none";
 const WOOL_48K = "glass_wool_48k";
-// 改成最佳化材料時一開始放的就是這三種內建玻璃棉＋不貼（#1176，跟老闆講好的起點，不隨材料庫多了幾筆而變）。
+// 改成由程式最佳化時一開始放的就是這三種內建玻璃棉＋不貼（#1176，跟老闆講好的起點，不隨材料庫多了幾筆而變）。
 const THREE_WOOLS = [WOOL_48K, "glass_wool_24k", "glass_wool_96k"];
-// 做法名稱六面同一句（#1176 用語表）：天花、地板沒有「原牆」，「不貼」那一種叫「初始材質」。
-const ZONE_MODE_WORDS = {fixed: "指定材料", keep_original: "沒圈，用初始材質", search: "最佳化材料"};
+// 做法名稱六面同一句（#1176 用語表）：天花、地板沒有「原牆」，「不貼」那一種叫「保留原樣」。
+const ZONE_MODE_WORDS = {fixed: "指定貼一種", keep_original: "不貼，保留原樣", search: "由程式最佳化"};
 const KEEP_WORDS = ZONE_MODE_WORDS.keep_original;
 // 這一區原本的面怎麼叫（#1176 用語表）：牆面「原牆」、地板「原本的地板」、天花「原本的天花」；這一面本身叫牆面／地板／天花。
 function originalFace(wall) { return {floor: "原本的地板", ceiling: "原本的天花"}[wall] ?? "原牆"; }
@@ -82,7 +82,7 @@ function zoneSetting(wall, key) { return zoneDesign?.zones?.[wall]?.[key] ?? {mo
 // 這一類不進程式最佳化：一區的清單不准「新加」這種代號，本來就存著的照樣留著、可以拿掉（伺服器開跑時會點名拒收）。
 let zoneReference = null;
 function referenceOnly(id) { return Boolean(zoneReference?.ids.includes(id)) && libraryEntry(id)?.kind !== "construction"; }
-// 最佳化材料的清單裡程式真的會挑的那幾種（#1208：「鋼板直接貼在棉上」那一類不算）；「這間房貼什麼」小框「從 N 種裡選」
+// 由程式最佳化的清單裡程式真的會挑的那幾種（#1208：「鋼板直接貼在棉上」那一類不算）；「這間房貼什麼」小框「從 N 種裡選」
 // 與第 2 段右欄「從 N 種裡挑」同一支（#1265 單元 3 審查設計洞 2）。
 function pickableChoices(list) { return list.filter(id => !referenceOnly(id)); }
 // 一份新清單裡這一類的代號，只留那一區本來就存著的（kept）。每一條會寫清單的路都過這一支。
@@ -92,9 +92,9 @@ function zoneReferenceOnly(material, wall, key) {
   return [libraryLabel(material, wall, key), zoneLibraryMatch(originalMaterial(material), wall, key)].some(entry => entry && zoneReference?.ids.includes(entry.id));
 }
 // 伺服器說開跑會拒收的那幾句（限制檢查順便回的 reference_only：一組一句 {id, zones: [{wall, zone}…], text}，字與順序都是
-// 伺服器排的，這裡不接字）。一句是不是還「活著」只有這一支判斷（清單卡、頁底、兩顆「拿去挑材料」都只吃這裡回的）：
-// 它點名的區，恰好等於現在最佳化材料、清單去重排序後是同一份的所有區（方案裡有的），而且那份清單還有那一筆。
-// （不是最佳化材料的區沒有清單，自己一堆、對不上任何一句。）
+// 伺服器排的，這裡不接字）。一句是不是還「活著」只有這一支判斷（清單卡、頁底、兩顆「拿去搜尋」都只吃這裡回的）：
+// 它點名的區，恰好等於現在由程式最佳化、清單去重排序後是同一份的所有區（方案裡有的），而且那份清單還有那一筆。
+// （不是由程式最佳化的區沒有清單，自己一堆、對不上任何一句。）
 // 剛改過清單（取消那一筆、拆開、併進來）、新的檢查結果還沒回來時對不上，整句先不顯示，等新的結果回來再畫。
 function referenceRefusals() {
   const groups = new Map();
@@ -111,14 +111,14 @@ function referenceRefusals() {
 }
 // 一區要寫進去的那一份，照存檔規矩收好（每一條寫做法的路都過這一支；kept 是這一區原本的清單）：
 // - 最後一道（#1208）：新清單不准多出本來沒有的「鋼板直接貼在棉上」的構造；拿掉之後空了就只放不貼。
-// - 這一區自己的可調範圍（#1199，ranges：材料代號 → {porous_m, cavity_m}）只給最佳化材料的區、只給清單裡有的那幾種：
+// - 這一區自己的可調範圍（#1199，ranges：材料代號 → {porous_m, cavity_m}）只給由程式最佳化的區、只給清單裡有的那幾種：
 //   做法換掉、清單拿掉那一種，那一份跟著拿掉；一種都不剩就整格不寫（伺服器不收空的，存檔也回到沒寫範圍的樣子）。
 function settledSetting(setting, kept) {
   if (setting.mode !== "fixed" && "picked_entry" in setting) {
     setting = {...setting};
     delete setting.picked_entry;
   }
-  if (setting.mode !== "search" && ("backing_entry" in setting || "backing_wall" in setting)) {  // 背後只給最佳化材料的區（#1330）
+  if (setting.mode !== "search" && ("backing_entry" in setting || "backing_wall" in setting)) {  // 背後只給由程式最佳化的區（#1330）
     setting = {...setting};
     delete setting.backing_entry; delete setting.backing_wall;
   }
@@ -147,7 +147,7 @@ function zoneNote(text, kind) {
   const line = $("zone-page-note");
   if (line) { line.textContent = text; line.className = kind; }
 }
-// 「拿去挑材料」的回話：那一頁照舊（zoneNote），輸入頁寫在頁底那顆鈕底下（renderSearchAction 讀 zoneSearchSaid）。
+// 「拿去搜尋」的回話：那一頁照舊（zoneNote），輸入頁寫在頁底那顆鈕底下（renderSearchAction 讀 zoneSearchSaid）。
 // byVerdict：這一句是看著限制判決寫的（講存檔結果的傳 false，見 zoneSearchSaid 上面）。
 function searchNote(text, kind, byVerdict = true) {
   zoneNote(text, kind);
@@ -202,7 +202,7 @@ function prepareZoneDesignSave(name) {
   }
   if (design.original_scheme_id === name) design.original_scheme_id = null;
   if (design.wall_max_depth_m && !Object.keys(design.wall_max_depth_m).length) delete design.wall_max_depth_m;
-  // 最佳化材料的區一律寫明確清單（#1176）：舊的沒寫清單（null）照伺服器的意思寫成全部可調材料＋不貼；材料庫沒讀全就照舊不寫。
+  // 由程式最佳化的區一律寫明確清單（#1176）：舊的沒寫清單（null）照伺服器的意思寫成全部可調材料＋不貼；材料庫沒讀全就照舊不寫。
   const everything = serverDefaultAllowed();
   for (const zones of Object.values(design.zones)) {
     for (const [key, setting] of Object.entries(zones)) {
@@ -225,7 +225,7 @@ function searchZoneCount() {
   }
   return count;
 }
-// 最佳化材料、清單只放了固定成品的區（表上紅框那幾區，只算現在切法裡還在的）：名字列出來，處理好之前不准拿去挑材料（#1176）。
+// 由程式最佳化、清單只放了固定成品的區（表上紅框那幾區，只算現在切法裡還在的）：名字列出來，處理好之前不准拿去搜尋（#1176）。
 function stuckZoneNames() {
   const names = [];
   for (const [wall, zones] of Object.entries(zoneDesign?.zones || {})) {
@@ -236,8 +236,8 @@ function stuckZoneNames() {
   }
   return names;
 }
-function stuckWords(names) { return `先處理${names.join("、")}的紅框（只放了固定成品，程式沒得選），處理好才能拿去挑材料`; }
-// 「拿去挑材料」：搜尋頁讀的是存好的方案與做法，先照畫面存一份；兩樣都存成才跳過去，沒存成留在這頁照講。
+function stuckWords(names) { return `先處理${names.join("、")}的紅框（只放了固定成品，程式沒得選），處理好才能拿去搜尋`; }
+// 「拿去搜尋」：搜尋頁讀的是存好的方案與做法，先照畫面存一份；兩樣都存成才跳過去，沒存成留在這頁照講。
 // 鎖（app.js 的 holdInput）從存檔一路拿到離開這一頁（#1188 第 5 條，同「計算」把重讀清單包在鎖裡）：存好之後還要重讀清單、
 // 搜尋頁也要一點時間才回來，那一段要是點得到、改得動，改的東西沒存就被帶去搜尋頁，搜尋頁讀到的比畫面上少。
 async function sendToSearch() {
@@ -254,10 +254,10 @@ async function sendToSearch() {
   const limits = await settledZoneLimits();
   // 限制檢查沒過（沒檢查成、有超過的）：不存不跳，頁底照講，並停在問題上（check_state.js：捲到第一個標紅的區、焦點在頂條那一句）。
   if (limits?.status !== "checked") {
-    searchNote(`限制沒檢查成（${limits?.message ?? "還沒檢查"}），先處理好再拿去挑材料`, "notice"); await stopAtCheck("limits", press.pressed); return;
+    searchNote(`限制沒檢查成（${limits?.message ?? "還沒檢查"}），先處理好再拿去搜尋`, "notice"); await stopAtCheck("limits", press.pressed); return;
   }
   if (limitsRedCount()) {
-    searchNote(`有 ${limitsRedCount()} 條超過限制（標紅的區），改好之前不能拿去挑材料`, "notice"); await stopAtCheck("limits", press.pressed); return;
+    searchNote(`有 ${limitsRedCount()} 條超過限制（標紅的區），改好之前不能拿去搜尋`, "notice"); await stopAtCheck("limits", press.pressed); return;
   }
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑一定被拒收，不存不跳，照伺服器那一句講。
   const refused = referenceRefusals();
@@ -289,26 +289,26 @@ async function leaveForSearch(url) {
     setTimeout(() => resolve(true), LEAVE_WAIT_MS);
     window.location.href = url;
   });
-  if (stayed) searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「拿去挑材料」", "notice", false);
+  if (stayed) searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「拿去搜尋」", "notice", false);
 }
 function renderSearchAction() {
   const count = searchZoneCount(), button = $("zone-to-search"), note = $("zone-to-search-note");
   const red = limitsRedCount(), stuck = stuckZoneNames(), refused = referenceRefusals().map(line => line.text);
   const lockedEdit = finishedNames.has(openedId) && formHasEdits();
   button.disabled = !count || !!formRunning() || lockedEdit || red > 0 || stuck.length > 0 || refused.length > 0;
-  const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...refused, ...(red ? [`有 ${red} 條超過限制（標紅的區），改好之前不能拿去挑材料`] : [])];
+  const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...refused, ...(red ? [`有 ${red} 條超過限制（標紅的區），改好之前不能拿去搜尋`] : [])];
   // 按了沒送出去的那一句（zoneSearchSaid）排在擋住的理由後面：擋住時那一句就是其中一條，照擋住的寫；沒擋才寫它，不被下一次重畫換掉。
   if (zoneSearchSaid?.generation != null && zoneLimitsShown > zoneSearchSaid.generation) dropSearchSaid();
   // 沒有要交的區（!count）鈕停用了：「…再按一次」那類話不寫在灰掉的鈕底下（審查設計洞 1）。
   const said = !count || formRunning() || lockedEdit || blocked.length ? null : zoneSearchSaid;
   note.className = blocked.length ? "limit-red" : said ? said.kind : "note";
   note.textContent = formRunning() ? "等這一次算完" : lockedEdit ? "先另存新名字" : blocked.length ? blocked.join("；") : said ? said.text :
-    count ? `交出 ${count} 區最佳化材料；下一頁按「開始挑材料」才開始算` : "先到「這間房貼什麼」選區";
+    count ? `交出橘色的 ${count} 區；下一頁按「開始搜尋」才開始算` : "先到「這間房貼什麼」選區";
 
 }
 // 切完一面：自動補的代號每次重編，做法跟著 /api/zone-cut 回的 inherited（每一塊沿用了切之前哪一區的材料）走。
 function remapZoneDesign(wall, inherited) {
-  // 自動補的代號重編了：「改之前指定材料的那一筆」記的是舊代號，這一面的全部丟掉（不然會掛到別一塊上）。
+  // 自動補的代號重編了：「改之前指定貼的那一筆」記的是舊代號，這一面的全部丟掉（不然會掛到別一塊上）。
   for (const name of [...zoneSameAsOriginal.keys()]) if (name.startsWith(`${wall}/`)) zoneSameAsOriginal.delete(name);
   const old = zoneDesign?.zones?.[wall];
   if (!old) return;
@@ -382,7 +382,7 @@ function adjustWords(entry) {
 }
 // 這一區現在的材料是材料庫哪一筆：多層構造比貼上去的那幾層，固定阻抗與實測表比整份。
 // 裸構造只讀這一面、這一區的伺服器判決。上一份草稿的判決不能套到新位置；判決在路上（剛改做法、剛切牆，zoneLimitsFresh）
-// 也不讀上一版的（#1265 單元 3 之二收尾追加第 3 條：改回最佳化材料、材料放回原樣之後，上一版還認得是那一筆構造）。
+// 也不讀上一版的（#1265 單元 3 之二收尾追加第 3 條：改回由程式最佳化、材料放回原樣之後，上一版還認得是那一筆構造）。
 function constructionAt(wall, key) {
   return zoneLimitsFresh() ? zoneLimits.picked_constructions?.[wall]?.[key] : null;
 }
@@ -426,7 +426,7 @@ function nowWords(material, wall, key) {
 function originalMaterial(material) { return material.kind === "mounted_on_wall" ? material.wall : material; }
 // 這一區現在的材料對到材料庫哪一筆：貼上去的（libraryLabel），或這一區本身就是材料庫某一筆多層構造（例如天花那一套吊頂、
 // 門、窗這種整塊就是那一筆、不是貼上去的）。區名認門窗地毯（zone_names.js）與原牆的名字都用它。
-// 「指定材料」選單上這一區選的那一筆照舊只認 libraryLabel（整塊就是門的那一區沒貼東西，選單寫「現在：沒貼東西」）。
+// 「指定貼一種」選單上這一區選的那一筆照舊只認 libraryLabel（整塊就是門的那一區沒貼東西，選單寫「現在：沒貼東西」）。
 function zoneLibraryMatch(material, wall, key) {
   if (!material) return null;
   if (constructionAt(wall, key)?.state === "unknown") return null;
@@ -480,7 +480,7 @@ function fitsHere(id, wall) {
   const entry = libraryEntry(id);
   return id === ZONE_NONE || (entry !== null && entry.backing !== "zone_wall" && usableHere(entry, wall));
 }
-// 改成最佳化材料時一開始放的清單：這一頁上一次改過的組合優先（這一面用不了的拿掉；拿完沒有起點就不用它），
+// 改成由程式最佳化時一開始放的清單：這一頁上一次改過的組合優先（這一面用不了的拿掉；拿完沒有起點就不用它），
 // 不然一律是三種內建玻璃棉＋不貼（材料庫沒有的、不是這一面用的拿掉，地板只剩不貼）；使用者自己加的可調材料要用就在分區頁小框加。
 // 材料庫沒讀全就回 null（照舊不寫清單、照講；使用者材料庫壞了的時候伺服器本來就不准換做法，輪不到這裡）。
 function startingAllowed(wall) {
@@ -538,7 +538,7 @@ function zoneGotoButton(wall, key) {
   go.onclick = () => window.openZoneOverview(`${wall}/${key}`);
   return go;
 }
-// 初始材質的區寫什麼（第 2 段右欄清單那一句）：原本的面叫什麼、不貼東西。
+// 保留原樣的區寫什麼（第 2 段右欄清單那一句）：原本的面叫什麼、不貼東西。
 function keepWords(zone, wall, key) {
   const words = originalWords(originalMaterial(zone.material), wall, key);
   return words === KEEP_WORDS ? words : `${words}，不貼東西`;

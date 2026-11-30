@@ -1,10 +1,10 @@
-"""左右對稱的配對（#1206 第 2 支）：最佳化材料的區，哪兩區對著對稱軸互為鏡像。純函式：不開行程、不寫檔。
+"""左右對稱的配對（#1206 第 2 支）：由程式最佳化的區，哪兩區對著對稱軸互為鏡像。純函式：不開行程、不寫檔。
 
 只有這一份算法：分區頁從伺服器拿它的結果（``/api/zone-limits`` 順便回），開跑計畫（``gradient_plan.plan_search``）
 用它填綁定表。規則（老闆 11-17 選「左右對稱，預設打開」、11-18 對稱軸選「喇叭中點到主位」）：
 
 - **開關**住在設計設定 ``left_right_symmetry``：只存「關」（``off``），缺這一格就是開（:func:`symmetry_on`）。
-- **只管最佳化材料的區**；指定材料、初始材質的區不配、不列。
+- **只管由程式最佳化的區**；指定貼一種、保留原樣的區不配、不列。
 - **對稱軸**＝兩支喇叭的水平中點到主位的連線（``reporting.scheme`` 的 ``project_facing``／``project_midpoint``）。
   定不出前牆、或主位橫向離兩支喇叭中點超過容差：整張不配，照實寫原因。
 - **鏡像**每一邊都在容差內才算：前後牆、地板、天花在同一面裡對著軸鏡像；左右兩面牆同位置對同位置，
@@ -13,9 +13,9 @@
   ``aosr.gradient.ties.check_ties_against_start``），它拒收的那一對算沒配成、原因照它回的那一句。這裡不另寫一份規則。
   檢查分得出兩種沒過：這一對兩區設定不一樣（回一句原因），與整份設定現在開不了搜尋、核不了（回 :class:`Unchecked`，
   那一列不叫人把兩區「設成一樣」——兩區本來可能就一樣）。
-- **沒配成**：最佳化材料的區，沒進一對、也不是自己置中的，都算沒配成、都列原因。兩區的：位置對上但設定不同、
+- **沒配成**：由程式最佳化的區，沒進一對、也不是自己置中的，都算沒配成、都列原因。兩區的：位置對上但設定不同、
   鏡像位置疊到但差超過容差（這一種把兩種切法寫出來，數字是離哪面牆幾公尺）、軸不在正中的左右牆同位置兩區。
-  只有一區的（半對）：鏡像位置那一區不是最佳化材料（指定材料或初始材質，``other`` 記是哪一區，它自己不掛記號）、
+  只有一區的（半對）：鏡像位置那一區不是由程式最佳化（指定貼一種或保留原樣，``other`` 記是哪一區，它自己不掛記號）、
   鏡像位置沒有一樣大小的區、鏡像位置超出牆面、跨在軸上但沒有置中、軸不在正中的左右牆上落單的區。
   每一筆帶一句 ``summary``（「左右對稱」那一塊直接寫出來，老闆 11-18 點頭的樣稿那一列就寫原因）；差幾公分、
   兩種切法在配對細節。切法只列「照做之後兩區真的配成一對」的（:func:`_cut_blocked`）：照「房間方案輸入」真的會做的那樣
@@ -103,7 +103,7 @@ class Figure(BaseModel):
 class Missed(BaseModel):
     """沒配成一對的區（``second`` 是 None 時只有 ``first`` 一區）：``position`` 兩區位置差超過容差（有兩種切法與小圖）、
     ``settings`` 兩區位置對上但設定檢查拒收、``side_walls`` 軸不在正中的左右牆（同位置兩區，或落單一區）、
-    ``not_search`` 鏡像位置那一區（``other``）不是最佳化材料、``no_zone`` 鏡像位置沒有一樣大小的區、
+    ``not_search`` 鏡像位置那一區（``other``）不是由程式最佳化、``no_zone`` 鏡像位置沒有一樣大小的區、
     ``outside`` 鏡像位置超出牆面、``straddle`` 跨在軸上但沒有置中（鏡像位置跟它自己疊在一起）。
     ``summary`` 是「左右對稱」那一塊直接寫出來的一句（為什麼沒配成、要怎麼辦），``reason``／``detail``／``cuts`` 在配對細節。
     ``cuts`` 只列照做之後兩區真的配成一對的切法（:func:`_cut_blocked` 照切牆工具算過一遍；一種都沒有就是空的，
@@ -122,7 +122,7 @@ class Missed(BaseModel):
 
 
 class Symmetry(BaseModel):
-    """配對結果。``searched``：最佳化材料的片（面序）；``centred``：自己跨在軸上的片；``alone``：各自調的區數
+    """配對結果。``searched``：由程式最佳化的片（面序）；``centred``：自己跨在軸上的片；``alone``：各自調的區數
     （沒進任何一對的，含置中的）；``reason``：整張不配的原因（定不出軸）。關掉時 ``enabled`` 是 False、其餘照空的。"""
 
     model_config = _FROZEN
@@ -185,7 +185,7 @@ def _size(scheme: Scheme, wall: str) -> tuple[float, float]:
 
 
 def _zones(scheme: Scheme, design: DesignSettings | None) -> tuple[list[ZoneFrame], list[ZoneFrame]]:
-    """（最佳化材料的區, 其餘的區），各照命令列面片的順序；整面一區的牆照整面的範圍。"""
+    """（由程式最佳化的區, 其餘的區），各照命令列面片的順序；整面一區的牆照整面的範圍。"""
     modes = effective_modes(design, scheme)
     zones_by_wall = scheme.scene.surface_zones_by_wall or {}
     searched: list[ZoneFrame] = []
@@ -475,7 +475,7 @@ def _position_miss(frame: Frame, first: ZoneFrame, second: ZoneFrame) -> Missed:
 
 
 def _lone_miss(frame: Frame, zone: ZoneFrame, others: list[ZoneFrame]) -> Missed:
-    """半對：這一區最佳化材料，鏡像位置沒有最佳化材料的對象。"""
+    """半對：這一區由程式最佳化，鏡像位置沒有由程式最佳化的對象。"""
     if frame.side(zone.wall) and not frame.axis.centred:
         return Missed(first=zone.surface, kind="side_walls", summary=_SIDES_SUMMARY, reason=SIDES_NOT_MIRRORED,
                       detail=f"{{first}} 在左右牆上，但{SIDES_NOT_MIRRORED}，所以沒有對象可以配。")
@@ -483,10 +483,10 @@ def _lone_miss(frame: Frame, zone: ZoneFrame, others: list[ZoneFrame]) -> Missed
     other = next((item for item in others if item.wall == wall and _same(u, item.u) and _same(v, item.v)), None)
     if other is not None:
         return Missed(first=zone.surface, other=other.surface, kind="not_search",
-                      summary="對稱軸另一邊那一區不是最佳化材料，各自調；兩區都改成最佳化材料才配對",
-                      reason="鏡像位置那一區不是最佳化材料",
-                      detail="{first} 對到對稱軸另一邊是 {other}，但 {other} 是指定材料或初始材質，不是最佳化材料。"
-                             "把 {other} 也改成最佳化材料，兩區就配成一對。")
+                      summary="對稱軸另一邊那一區不是由程式最佳化，各自調；兩區都改成由程式最佳化才配對",
+                      reason="鏡像位置那一區不是由程式最佳化",
+                      detail="{first} 對到對稱軸另一邊是 {other}，但 {other} 是指定貼一種或保留原樣，不是由程式最佳化。"
+                             "把 {other} 也改成由程式最佳化，兩區就配成一對。")
     if not frame.inside(wall, u, v):
         return Missed(first=zone.surface, kind="outside", summary="鏡像過去會超出牆面，沒辦法配成一對，各自調",
                       reason="鏡像過去會超出牆面",
@@ -500,7 +500,7 @@ def _lone_miss(frame: Frame, zone: ZoneFrame, others: list[ZoneFrame]) -> Missed
                   summary="對稱軸另一邊沒有一樣大小的區，各自調；要配對，回「房間方案輸入」在對稱的位置切出一區",
                   reason="鏡像位置沒有一樣大小的區",
                   detail=f"{{first}} 對到對稱軸另一邊是{_other_wall(frame, wall, zone)}{where}，那裡沒有剛好這樣大小的一區。"
-                         "在那裡切出一區、也改成最佳化材料，兩區就配成一對。")
+                         "在那裡切出一區、也改成由程式最佳化，兩區就配成一對。")
 
 
 _SIDES_SUMMARY: Final = "對稱軸不在房間正中，左右牆不配對，各自調"
@@ -527,7 +527,7 @@ def _backing_differs(scheme: Scheme, design: DesignSettings | None, first: ZoneF
 
 
 def pair_zones(scheme: Scheme, design: DesignSettings | None, check: SettingsCheck) -> Symmetry:
-    """配對。``check`` 只在兩區都最佳化材料、位置對上的那幾對上叫（關掉、定不出軸、沒有這種對象時一次都不叫）。"""
+    """配對。``check`` 只在兩區都由程式最佳化、位置對上的那幾對上叫（關掉、定不出軸、沒有這種對象時一次都不叫）。"""
     zones, others = _zones(scheme, design)
     searched = tuple(zone.surface for zone in zones)
     if not symmetry_on(design):

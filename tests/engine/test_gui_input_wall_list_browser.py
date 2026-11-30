@@ -43,8 +43,8 @@ def _box(key: str, u: tuple[float, float], v: tuple[float, float]) -> Doc:
 
 def _pair_room(tmp_path: Path) -> None:
     """6 × 4 × 3 公尺、兩支喇叭左右對稱（軸在正中）；前牆兩個畫的框 z1、z2（左右對稱）加七塊自動補的，
-    z1 最佳化材料、z2 初始材質（幾何對稱但做法不同，沒配成一對）；左右兩條 auto1、auto2 都最佳化材料（配成一對）；
-    左右牆整面都最佳化材料（配成一對）。"""
+    z1 由程式最佳化、z2 保留原樣（幾何對稱但做法不同，沒配成一對）；左右兩條 auto1、auto2 都由程式最佳化（配成一對）；
+    左右牆整面都由程式最佳化（配成一對）。"""
     document = room109_document()
     scene = cast(Doc, document["scene"])
     scene["room_m"] = {"Lx": 6.0, "Ly": 4.0, "Lz": 3.0}
@@ -355,7 +355,7 @@ def test_a_whole_wall_verdict_sits_above_the_list_under_the_summary_with_its_old
         expect(line).to_have_class(re.compile(r"\blimit-red\b"))
         expect(line).to_be_visible()
         assert cast(list[str], page.evaluate("zoneLimits.refusals")) == [f"前牆：{GAP_TEXT}", f"左牆：{GAP_TEXT}"]
-        head = "有 2 條超過限制（標紅的區），改好之前不能拿去挑材料："
+        head = "有 2 條超過限制（標紅的區），改好之前不能拿去搜尋："
         expect(summary).to_have_text(f"{head}左牆：{GAP_TEXT}；前牆整面的 1 條寫在下面")
         order = cast(list[str], notes.evaluate("area => [...area.querySelectorAll('[id]')].map(node => node.id)"))
         assert order[:2] == ["zone-limits-summary", "limit-wall-x0-0"], order

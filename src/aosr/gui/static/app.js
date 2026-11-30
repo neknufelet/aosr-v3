@@ -135,6 +135,7 @@ function renderForm() {
        {x: point.position_m[0], y: point.position_m[1], z: point.position_m[2]}]), "receiver", pointName);
   renderInputSetup();
   roomFollowed = {...scheme.scene.room_m};
+  seatFollowed = followedSeats(scheme, seatFollowed);
   formScheme = scheme;
   renderInputPreview();
   action(updateMultiples);
@@ -425,7 +426,7 @@ async function changeInputScheme(load, held = false) {
 // 「儲存」「另存新名字」「計算這個方案」跟換表單（打開、從範本開新的、編輯、切牆、換材料）共用同一道鎖（#1187）：
 // 存到伺服器回覆之前整頁鎖住、換不了表單，換表單的時候也存不了。呼叫的人先看 inputBusy、自己講被擋的那一句。
 // 「儲存」「另存新名字」的鎖只包到伺服器收下方案與做法為止；之後重讀幾份清單不鎖：訊息列已經寫「存好了」，下一下要按得到。
-// 「計算」把重讀清單與開算也包在鎖裡；「拿去挑材料」（zone_modes.js 的 sendToSearch）一路包到離開這一頁（#1188 第 5 條）。
+// 「計算」把重讀清單與開算也包在鎖裡；「拿去搜尋」（zone_modes.js 的 sendToSearch）一路包到離開這一頁（#1188 第 5 條）。
 // 鎖頁會讓游標離開原本那一格：解鎖後放回去（那一格還在、游標也沒被放到別處才放）。
 // 鎖著的時候晚到的預覽一律作廢（updateInputPreview 的 stale）：解鎖後替目前這份補問一次。
 const busyWords = "上一個動作還沒做完";
@@ -559,6 +560,55 @@ function followRoomResize(event) {
     if (!Number.isFinite(value)) continue;
     set(id, point.role === "surrounding" ? exact(value + shift) : moved(value));
   }
+  if (seatFollowed) seatFollowed = followedSeats(fieldSeats(), seatFollowed);
+}
+// 改主位，周圍那幾個點跟著主位平移（審查 66a84c20：主位單獨改過 x，六點留在舊位置、離主位 1.6 公尺，聆聽區量的是茶几旁邊）。
+// 周圍點是量「主位附近」的，間距不變；其他座位不動。記的是上一次收下的主位與每個周圍點對主位的位移（seatFollowed）：
+// 主位改定時周圍點＝新主位＋位移（不一路加減，打錯一個極大值再改回來，位移照舊）；單獨改一個周圍點只改那一點、更新它的位移；
+// 空白或打錯不算，重畫表單時那一格照上一次收下的（審查 #1391 第 1、3、4 條）。
+let seatFollowed = null;
+function fieldSeats() {
+  return {receiver_set: {points: scheme.receiver_set.points.map(point => ({...point, position_m: Object.keys(coordNames)
+    .map(axis => numericInput(`receiver-${point.receiver_id}-${axis}`))}))}};
+}
+function followedSeats(source, previous) {
+  const primary = source.receiver_set.points.find(point => point.role === "primary");
+  if (!primary) return null;
+  const known = (value, old) => Number.isFinite(value) ? value : old ?? null;
+  const axes = Object.keys(coordNames);
+  const main = Object.fromEntries(axes.map((axis, index) => [axis, known(primary.position_m[index], previous?.primary[axis])]));
+  const offsets = {};
+  for (const point of source.receiver_set.points) {
+    if (point.role !== "surrounding") continue;
+    const old = previous?.offsets[point.receiver_id];
+    offsets[point.receiver_id] = Object.fromEntries(axes.map((axis, index) => [axis,
+      Number.isFinite(point.position_m[index]) && Number.isFinite(main[axis]) ? point.position_m[index] - main[axis] : old?.[axis] ?? null]));
+  }
+  return {primary: main, offsets};
+}
+function followPrimaryMove(event) {
+  if (!seatFollowed) return;
+  const id = event.target?.id ?? "";
+  const point = scheme.receiver_set.points.find(item => id.startsWith(`receiver-${item.receiver_id}-`)
+    && Object.hasOwn(coordNames, id.slice(`receiver-${item.receiver_id}-`.length)));
+  if (!point) return;
+  const axis = id.slice(`receiver-${point.receiver_id}-`.length), value = numericInput(id);
+  if (!Number.isFinite(value)) return;
+  if (point.role === "surrounding") {
+    const main = seatFollowed.primary[axis], offsets = seatFollowed.offsets[point.receiver_id];
+    if (offsets && Number.isFinite(main)) offsets[axis] = value - main;
+    return;
+  }
+  if (point.role !== "primary" || value === seatFollowed.primary[axis]) return;
+  seatFollowed.primary[axis] = value;
+  for (const [name, offsets] of Object.entries(seatFollowed.offsets)) {
+    if (!Number.isFinite(offsets[axis])) continue;
+    const moved = value + offsets[axis], input = $(`receiver-${name}-${axis}`);
+    input.value = String(Math.round(moved * 1000) / 1000);
+    input.dataset.originalValue = JSON.stringify(moved);
+  }
+  // 主位那一格的 input 已先問過右欄摘要，問的是周圍點還在舊位置的那一份：挪好之後再問一次（審查 #1391 第 2 條）。
+  action(updateInputPreview);
 }
 function collect() {
   requireInputMatch(true);
@@ -576,7 +626,7 @@ function collect() {
   collectInputSetup();
   return scheme;
 }
-// 回傳存成了沒有；鎖在這裡面拿。「拿去挑材料」（zone_modes.js）不叫這一支：它自己拿鎖、叫 storeScheme，鎖要留到離開這一頁。
+// 回傳存成了沒有；鎖在這裡面拿。「拿去搜尋」（zone_modes.js）不叫這一支：它自己拿鎖、叫 storeScheme，鎖要留到離開這一頁。
 async function save() {
   const cut = window.pendingMirrorCut();
   if (cut) await cut;
@@ -1409,6 +1459,7 @@ async function bootInputPage() {
   // 這裡不再多問一次；還沒套用的實測草稿不改方案，它的 change 在草稿那一塊就攔下（measured.js），走不到這裡。
   // 尺寸那一格改定時先把喇叭與聆聽點挪好（捕獲階段：排在自動檢查與分區縮放前面，兩邊問的都是挪好的座標）。
   $("room-fields").addEventListener("change", followRoomResize, true);
+  $("receivers").addEventListener("change", followPrimaryMove, true);
   for (const id of AUTO_CHECK_AREAS) $(id).addEventListener("change", event => {
     if (event.target instanceof HTMLElement && event.target.onchange) return;
     autoCheck();
@@ -1528,8 +1579,7 @@ async function openStartScheme() {
     // 先寫「打開」旁邊那一句、開該開的那一頁，最後才開門、設 inputReady——inputReady 是「全部就緒」（5c 第二趟，設計洞 4）。
     const said = [...missing, ...unopened];
     if (said.length) sayBeside("open-note", `${said.join("；")}。先開了「${name}」；要別份從「換一個方案」另選`, "notice");
-    // 網址停在 03（重新整理、從別頁點「03 貼什麼」）也進「這間房貼什麼」：那是 03 的第一層（#1342）。
-    const toZones = (name === asked && zones) || document.body.dataset.step === "03";
+    const toZones = name === asked && zones;
     if (toZones) window.openZoneOverview();
     showInputPage();
     // 捲動要在開門之後：門關著時第 1 段藏著，捲不過去。

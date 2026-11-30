@@ -35,7 +35,7 @@ DEEP: dict[str, object] = {"kind": "mounted_on_wall", "layers": [
 
 def _room(tmp_path: Path, design: dict[str, object] | None = None, *, deep_ceiling: bool = False) -> None:
     """109 號房的長寬高、六面整面一區，名字換成考卷自己的；``deep_ceiling`` 時天花切成四塊、右上那塊貼 ``DEEP``（0.3 公尺），
-    每一塊都指定材料。左右對稱關著（這幾題不考鏡子）。"""
+    每一塊都指定貼一種。左右對稱關著（這幾題不考鏡子）。"""
     document = room109_document(ROOM)
     zones: dict[str, object] = {}
     if deep_ceiling:
@@ -224,7 +224,7 @@ def test_a_click_right_after_typing_lands_and_the_check_goes_after_the_press(tmp
           window.fetch = (url, ...rest) => { if (String(url).includes("/api/plan")) order.push("plan"); return fetched(url, ...rest); };
         }""")
         in_step(page, "#room-Ly").fill("")
-        show_step(page, "03", zones=True)  # 打完字馬上按頂列「03 貼什麼」（#1342 起房間尺寸在 01；03 先到「這間房貼什麼」）：那一下照樣落地、檢查排在按完之後
+        show_step(page, "03")  # 打完字馬上按頂列「03 貼什麼」（#1342 起房間尺寸在 01、立面圖在 03）：那一下照樣落地、檢查排在按完之後
         expect(page.locator("#check-state")).to_have_text(PROBLEM)
         assert page.evaluate("order") == ["pointerdown", "pointerup", "plan"]
         in_step(page, "#elevation-wall-floor").click()

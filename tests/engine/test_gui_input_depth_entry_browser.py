@@ -32,7 +32,7 @@ def test_a_thousand_centimetres_stays_in_the_box_without_a_comma(tmp_path: Path,
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        # 小框「最深」：指定材料、填 1000、套用；重開同一區，格子帶出 1000。
+        # 小框「最深」：指定貼一種、填 1000、套用；重開同一區，格子帶出 1000。
         in_step(page, "#zone-goto-x0-whole_wall").click()
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/whole_wall")
         page.locator("#zone-panel-mode-fixed").check()

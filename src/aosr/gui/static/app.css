@@ -21,10 +21,8 @@
   --on-fix:#26282b;
   --good:#9fd08f; --warn:#f0bd6a; --bad:#f7ada2;   /* 紅字在可以按的底 --ctl 上對比 > 4.5 */
   /* 三種做法的淡底／選中的濃底（立面圖、分區圖、圖例同一個值） */
-  /* 03 定稿（#1342）：最佳化材料＝白實心、指定材料＝灰實心、沒圈（初始材質）＝空框；橘色只留給大步驟按鈕 */
-  --opt:#e4e5e7;--opt-t:rgba(228,229,231,.16);
-  --search-fill:rgba(228,229,231,.42);--search-strong:rgba(228,229,231,.7);
-  --fixed-soft:rgba(118,122,128,.24);--fixed-fill:rgba(118,122,128,.5);--fixed-strong:rgba(118,122,128,.75);
+  --search-fill:rgba(243,154,91,.34);--search-strong:rgba(243,154,91,.6);
+  --fixed-soft:rgba(176,179,184,.18);--fixed-fill:rgba(176,179,184,.38);--fixed-strong:rgba(176,179,184,.62);
   --still:#3f4247;--still-mark:#b0b3b8;--still-fill:rgba(228,229,231,.1);--still-strong:rgba(228,229,231,.24);
   --c1:#7fb2e8; --c2:#f39a5b; --c3:#9fd08f; --c4:#c3a8e6;   /* 圖表線 */
   --c5:#ee9cc0; --c6:#6fd0e0; --c7:#e0d56a; --c8:#cdd5e0;   /* 圖表線（多於四條時，#1350） */

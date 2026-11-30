@@ -1,4 +1,4 @@
-// 方案輸入頁分兩步（#1342 定稿）：01 房間（房間、喇叭、座位）與 03 貼什麼（第一層「這間房貼什麼」，第三層牆上切區、算一次）。
+// 方案輸入頁分兩步（#1342 定稿）：01 房間（房間、喇叭、座位）與 03 貼什麼（牆上切區、每一區貼什麼、算一次）。
 // 同一頁、同一份方案，只露現在那一步；網址記 ?step=03（01 不寫），重新整理或從別頁點「03 貼什麼」回來還在那一步。
 // 頂列 01／03 兩格在這一頁按下去不重新載入（沒存的改動不會丟），只換露出的那一段。
 (() => {
@@ -42,10 +42,7 @@ window.addEventListener("DOMContentLoaded", () => {
     event.stopPropagation();
     // 「這間房貼什麼」那一頁開著時整個輸入頁藏著：照它自己的「回房間方案輸入」關掉再換。
     if (document.body.classList.contains("zone-page-open")) document.getElementById("zone-page-close")?.click();
-    const step = url.searchParams.get("step") || "01";
-    showInputStep(step, {push: true});
-    // 03 的第一層是「這間房貼什麼」（#1342）；切區與尺寸是第三層，從那一頁進去。
-    if (step === "03") window.openZoneOverview?.();
+    showInputStep(url.searchParams.get("step") || "01", {push: true});
     window.scrollTo({top: 0});
   }, true);
   // 視窗改大小：平面圖的字照新寬度再畫一次（字量的是畫面上的寬，plan.js）。
@@ -58,11 +55,9 @@ window.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("popstate", () => {
     const step = stepFromUrl();
     if (step === document.body.dataset.step) return;
-    if (step === "01" && document.body.classList.contains("zone-page-open")) document.getElementById("zone-page-close")?.click();
     document.body.dataset.step = step;
     markTop(step);
     if (step === "01") { window.drawShownPlan?.(); window.drawRoom3d?.(); }
-    else window.openZoneOverview?.();
   });
 });
 })();

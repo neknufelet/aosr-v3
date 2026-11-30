@@ -1,5 +1,5 @@
 """真瀏覽器考超過限制的區塊標紅（#1111，#1082 第 1-4 段）：每一區的「最深」（在「這間房貼什麼」小框設；房間預設與每面牆
-兩格拿掉了，老闆 11-29），固定區貼得比上限深就在立面圖與表上標紅、寫出哪一條擋的，「拿去挑材料」停用；改好就解除；
+兩格拿掉了，老闆 11-29），固定區貼得比上限深就在立面圖與表上標紅、寫出哪一條擋的，「拿去搜尋」停用；改好就解除；
 交給搜尋的區寫出生效的上限；存檔再打開都在；再切同一面，區的上限跟著做法走。舊存檔的房間預設讀進來折進每一區。
 房間一律用 109 號房的長寬高。"""
 import json
@@ -77,12 +77,12 @@ def test_too_deep_fixed_zone_goes_red_names_the_level_and_blocks_the_search(tmp_
         edit_depth(page, "x0", "auto1", "10")
         _settled(page)
         _clear(page, "z1")
-        # 不紅的區底下不寫限制（#1265 單元 3 之二收尾 G）：auto2（沒設做法、照預設算指定材料，材料是原本那一面）這時判決裡有一條說明（直接取代牆面、上限比不了，
+        # 不紅的區底下不寫限制（#1265 單元 3 之二收尾 G）：auto2（沒設做法、照預設算指定貼一種，材料是原本那一面）這時判決裡有一條說明（直接取代牆面、上限比不了，
         # 不擋），右欄那一區底下照樣沒有；z1 不紅也沒有。
         _no_limit_lines(page, "auto2", "z1")
         expect(page.locator("#depth-cap-x0-auto1")).to_have_text("個案上限 0.1 公尺（這一塊）；每一組跟自己的上限取較嚴：")
         expect(page.locator("#depth-target-x0-auto1-0")).to_have_text("48K 玻璃棉（可調厚度與空腔）：生效 0.1 公尺（這一塊的上限擋住；材料組自己 0.3 公尺比較寬）")
-        # 指定材料 0.15 的、這一塊 12 公分：紅，寫的是「這一塊」。
+        # 指定貼 0.15 的、這一塊 12 公分：紅，寫的是「這一塊」。
         choose_fixed(page, "x0", "z1", DEEP)
         _settled(page)
         _clear(page, "z1")
@@ -97,7 +97,7 @@ def test_too_deep_fixed_zone_goes_red_names_the_level_and_blocks_the_search(tmp_
         expect(hover).to_contain_text("這一塊的上限")
         expect(page.locator("#zone-limits-summary")).to_contain_text("有 1 條超過限制")
         expect(in_step(page, "#zone-to-search-note")).to_contain_text("超過限制")
-        # 舊表那一格「生效：0.12 公尺（這一塊擋的）」跟著表走；指定材料那一區的上限改讀右欄那一句（改字：公尺→公分、「擋的」拿掉）。
+        # 舊表那一格「生效：0.12 公尺（這一塊擋的）」跟著表走；指定貼一種那一區的上限改讀右欄那一句（改字：公尺→公分、「擋的」拿掉）。
         expect(in_step(page, "#wall-zone-what-x0-z1")).to_contain_text("總厚度最多 12 公分（這一塊）")
         in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "limits-zone-red.png"))
         # 放寬到 20 公分就解除。
@@ -122,7 +122,7 @@ def test_depth_limits_survive_a_reopen_and_a_zone_cap_follows_a_recut(tmp_path: 
         after = {str(zone["id"]): zone for zone in _zones(page, "x0")}
         modes = _modes(page, "x0")
         right = [key for key, zone in after.items() if _region(zone) == "right" and key != "z2"]
-        # #1176 起改成最佳化材料就帶好一份明確清單（三種內建玻璃棉＋不貼）。
+        # #1176 起改成由程式最佳化就帶好一份明確清單（三種內建玻璃棉＋不貼）。
         allowed = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
         assert right and all(modes[key] == {"mode": "search", "allowed": allowed, "max_depth_m": 0.08} for key in right)
         _save(page, "room109")
@@ -142,7 +142,7 @@ def test_depth_limits_survive_a_reopen_and_a_zone_cap_follows_a_recut(tmp_path: 
 
 
 def test_send_to_search_stays_put_while_red(tmp_path: Path, browser: Browser) -> None:
-    """紅著的時候「拿去挑材料」按不下去；就算繞過按鈕直接叫，也只照講、不存不跳。"""
+    """紅著的時候「拿去搜尋」按不下去；就算繞過按鈕直接叫，也只照講、不存不跳。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -154,7 +154,7 @@ def test_send_to_search_stays_put_while_red(tmp_path: Path, browser: Browser) ->
         edit_depth(page, "x0", "z1", "10")
         _red(page, "z1")
         page.evaluate("sendToSearch()")
-        expect(in_step(page, "#zone-to-search-note")).to_contain_text("改好之前不能拿去挑材料")  # 送出那一路的回話（searchNote）
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("改好之前不能拿去搜尋")  # 送出那一路的回話（searchNote）
         assert page.url == f"{base}/?step=03"
         assert not (tmp_path / "designs" / "room109.json").exists()
         assert cast(int, page.evaluate("limitsRedCount()")) == 1
@@ -249,7 +249,7 @@ def test_a_verdict_arriving_mid_drag_waits_for_the_mouse_and_replies_out_of_orde
 
 
 def test_send_to_search_waits_for_the_verdict_and_refuses_when_the_check_failed(tmp_path: Path, browser: Browser) -> None:
-    """「拿去挑材料」等最新那次判決；檢查沒做成（斷線）就照講、不存不跳——伺服器開跑那邊雖然還會擋，這頁不先存一份過去。"""
+    """「拿去搜尋」等最新那次判決；檢查沒做成（斷線）就照講、不存不跳——伺服器開跑那邊雖然還會擋，這頁不先存一份過去。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -321,7 +321,7 @@ def test_a_plain_click_does_not_leave_drawing_stuck_and_a_limit_still_shows_the_
 
 def test_which_limit_blocks_each_group_and_a_zone_nothing_fits_goes_red(tmp_path: Path, browser: Browser) -> None:
     """#1082 段 2-4：交給搜尋的區逐組寫出生效上限與哪一條擋住（個案哪一層／材料組自己）；比某一組最淺排法還淺，
-    那一組標「不可用」但不擋；准用的組全放不下才紅、擋「拿去挑材料」。用正式網頁入口起、109 號房，截圖存證。"""
+    那一組標「不可用」但不擋；准用的組全放不下才紅、擋「拿去搜尋」。用正式網頁入口起、109 號房，截圖存證。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off"})  # 這一題不考左右對稱，明寫關著
     (tmp_path / "materials.json").write_text(_deep_user_library(), encoding="utf-8")
     with real_server(tmp_path) as base, _open(browser, base) as watched:
@@ -350,7 +350,7 @@ def test_which_limit_blocks_each_group_and_a_zone_nothing_fits_goes_red(tmp_path
         expect(unusable).to_have_class("limit-warn")
         shots = Path(os.environ.get("AOSR_SHOTS") or tmp_path)  # 給了資料夾就把截圖存去那裡（證據），沒給存暫存
         in_step(page, "#elevation-panel").screenshot(path=str(shots / "depth-which-limit.png"))
-        # 這一塊 0.03：每一組都放不下（「不貼」不算救）→ 紅、擋拿去挑材料，原文講哪一條擋。
+        # 這一塊 0.03：每一組都放不下（「不貼」不算救）→ 紅、擋拿去搜尋，原文講哪一條擋。
         edit_depth(page, "x0", "auto1", "3")
         _red(page, "auto1")
         # 右欄正列著前牆：那一句寫在 auto1 底下（紅字），總述只指過去（#1265 單元 3 之二收尾第二趟 A；原本在總述裡考同樣兩段字）。
@@ -364,7 +364,7 @@ def test_which_limit_blocks_each_group_and_a_zone_nothing_fits_goes_red(tmp_path
 
 def test_changing_the_list_rechecks_the_limits(tmp_path: Path, browser: Browser) -> None:
     """審查 11-15：在小框套用候選清單跟改做法一樣重判限制；不然深度上限那一欄每一組的生效上限、
-    紅燈、「拿去挑材料」停不停用都是改之前的判決（改之前就這樣，這一支把清單變成到處都能改，一起補）。"""
+    紅燈、「拿去搜尋」停不停用都是改之前的判決（改之前就這樣，這一支把清單變成到處都能改，一起補）。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off"})  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -379,7 +379,7 @@ def test_changing_the_list_rechecks_the_limits(tmp_path: Path, browser: Browser)
         _settled(page)
         expect(page.locator("#depth-target-x0-z1-0")).to_contain_text("24K 玻璃棉")
         expect(page.locator("#depth-target-x0-z1-2")).to_have_count(0)
-        # 0.03：剩下兩種玻璃棉都放不下→紅、擋拿去挑材料；清單只留「不貼」就不判這一項，紅燈跟著熄、按鈕跟著恢復。
+        # 0.03：剩下兩種玻璃棉都放不下→紅、擋拿去搜尋；清單只留「不貼」就不判這一項，紅燈跟著熄、按鈕跟著恢復。
         edit_depth(page, "x0", "z1", "3")
         _red(page, "z1")
         edit_candidates(page, "x0", "z1", remove=("glass_wool_24k",))
@@ -394,7 +394,7 @@ GROUPS_EVERYTHING = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none
 
 
 def _nothing_fits_room(tmp_path: Path) -> None:
-    """前牆整面最佳化材料（三種玻璃棉、不貼、深背岩棉），房間預設上限 3 公分：每一組都放不下，整面紅。"""
+    """前牆整面由程式最佳化（三種玻璃棉、不貼、深背岩棉），房間預設上限 3 公分：每一組都放不下，整面紅。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off", "room_max_depth_m": 0.03,
                                      "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": GROUPS_EVERYTHING}}}})
     (tmp_path / "materials.json").write_text(_deep_user_library(), encoding="utf-8")
@@ -405,7 +405,7 @@ def _times_in_right_column(page: Page, sentence: str) -> int:
 
 
 def test_a_zone_where_nothing_fits_says_each_group_once_in_the_whole_right_column(tmp_path: Path, browser: Browser) -> None:
-    """#1265 單元 3 之二收尾第二趟 A：前牆整面最佳化材料、房間預設上限 3 公分，每一組都放不下（整面紅）。
+    """#1265 單元 3 之二收尾第二趟 A：前牆整面由程式最佳化、房間預設上限 3 公分，每一組都放不下（整面紅）。
     整個右欄（含上方總述）每一組那一句只出現 1 次：寫在那一區底下的紅字；總述不抄、改指到那一區；逐組那幾行不再列一遍。
     上限從哪裡來照樣看得到（舊存檔的房間預設讀進來折成這一塊的，老闆 11-29）。換到左牆，前牆那幾句畫面上看不到，總述照列。
     這一塊放寬到 6 公分：不紅、只有深背岩棉放不下，
@@ -420,7 +420,7 @@ def test_a_zone_where_nothing_fits_says_each_group_once_in_the_whole_right_colum
         refusal = cast(list[str], page.evaluate("zoneLimits.refusals"))
         assert len(sentences) == 4 and len(refusal) == 1, (sentences, refusal)
         summary = page.locator("#zone-limits-summary")
-        head = "有 1 條超過限制（標紅的區），改好之前不能拿去挑材料："
+        head = "有 1 條超過限制（標紅的區），改好之前不能拿去搜尋："
         expect(summary).to_have_text(f"{head}前牆「整面」的 1 條寫在那一區底下")
         expect(in_step(page, "#wall-zone-x0-whole_wall #limit-x0-whole_wall-0")).to_contain_text(sentences[0])
         for sentence in sentences:
@@ -453,7 +453,7 @@ def test_while_a_recut_is_checked_the_summary_keeps_the_zone_lines_no_zone_shows
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsReceived !== zoneLimitsGeneration")
         assert held, "限制檢查應該還在路上"
         expect(in_step(page, "#wall-zone-x0-whole_wall")).to_have_count(0)
-        expect(page.locator("#zone-limits-summary")).to_have_text("有 1 條超過限制（標紅的區），改好之前不能拿去挑材料：" + refusal[0])
+        expect(page.locator("#zone-limits-summary")).to_have_text("有 1 條超過限制（標紅的區），改好之前不能拿去搜尋：" + refusal[0])
         _release(held)
         page.unroute("**/api/zone-limits")
         _settled(page)
@@ -461,7 +461,7 @@ def test_while_a_recut_is_checked_the_summary_keeps_the_zone_lines_no_zone_shows
         assert watched.page_errors == []
 
 def _numbered_zones_room(tmp_path: Path) -> None:
-    """前牆切成四塊，代號有兩個是純數字（"10"、"2"，瀏覽器會把純數字的鍵排到前面），那兩塊最佳化材料；左牆整面也由程式
+    """前牆切成四塊，代號有兩個是純數字（"10"、"2"，瀏覽器會把純數字的鍵排到前面），那兩塊由程式最佳化；左牆整面也由程式
     最佳化。房間預設上限 3 公分：那三區每一組都放不下，都紅（前牆同一面兩區紅）。資料是考卷自己編的。"""
     document = room109_document()
     zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])["surface_zones_by_wall"])
@@ -498,7 +498,7 @@ def test_two_red_zones_with_number_codes_on_one_wall_point_below_and_other_walls
         assert [len(mine["2"]), len(mine["10"]), len(left)] == [1, 1, 1] and len(refusal) == 3, (mine, left, refusal)
         order = cast(list[str], page.evaluate("window.zoneFaceZones('x0').filter(i => ['2', '10'].includes(i.key)).map(i => i.key)"))
         names = [cast(str, page.evaluate(f"zoneCalled('x0', '{key}')")) for key in order]
-        head = "有 3 條超過限制（標紅的區），改好之前不能拿去挑材料："
+        head = "有 3 條超過限制（標紅的區），改好之前不能拿去搜尋："
         # 左牆那一條是 refusals 裡最後一條（伺服器照 x0、y0 排），照抄在前；前牆兩區改指到下面。
         summary = page.locator("#zone-limits-summary")
         expect(summary).to_have_text(f"{head}{refusal[2]}；{'、'.join(names)}的 2 條寫在各區底下")

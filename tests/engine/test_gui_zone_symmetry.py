@@ -44,7 +44,7 @@ SIDES = ("y0@s", "yL@s")
 MAIN_START = "c4dab08ca28e3754ecda2dac75b411fe80984f92de55ccb02d04b113041d833b"
 MAIN_CONFIGURATION = "09899cbca450c900343fc8387be0130e07c90e18baef4e490f6d0879517b0ea8"
 MAIN_PLAN = "1e7e84aa21848465341cd5638630dbe9c7a8d4d9f4cd8297230f5bd6b172e6f3"
-# 同一間房只有前牆 b 一區最佳化材料（沒有對象）時主線算出來的。
+# 同一間房只有前牆 b 一區由程式最佳化（沒有對象）時主線算出來的。
 MAIN_START_LONE = "9eae291c4c5f4976cf5d84459c8fffc9cf92ffb67e28a93ec2914415d8674013"
 MAIN_PLAN_LONE = "ea9a5d85e45febd69cba1340a8c7f41b1cd04754e4ef4cbf9a70d72718dfd7e5"
 # 主線寫出來的舊設計檔（沒有左右對稱那一格）。
@@ -108,8 +108,8 @@ def test_mirrored_search_zones_pair_and_the_earlier_patch_comes_first() -> None:
 
 
 def test_only_zones_handed_to_the_program_take_part() -> None:
-    """抓「只管最佳化材料」被拿掉：鏡像位置上的對象是指定材料或初始材質時，不配、不問引擎；那個對象自己不算
-    最佳化材料的區、也不掛沒配成（沒配成的是交給程式的那一區，見下一題）。"""
+    """抓「只管由程式最佳化」被拿掉：鏡像位置上的對象是指定貼一種或保留原樣時，不配、不問引擎；那個對象自己不算
+    由程式最佳化的區、也不掛沒配成（沒配成的是交給程式的那一區，見下一題）。"""
     design = searching({"x0": ["b"], "y0": ["s"]})
     cast(dict[str, dict[str, object]], design["zones"])["yL"] = {"s": {"mode": "keep_original"}}
     check = _Check()
@@ -119,8 +119,8 @@ def test_only_zones_handed_to_the_program_take_part() -> None:
 
 
 def test_half_a_pair_whose_mirror_zone_is_not_handed_to_the_program_is_missed() -> None:
-    """半對之一：這一區最佳化材料，鏡像位置那一區是指定材料（設計檔沒列）或初始材質：算沒配成，
-    原因講得出是哪一區不是最佳化材料、怎麼改；不問引擎。"""
+    """半對之一：這一區由程式最佳化，鏡像位置那一區是指定貼一種（設計檔沒列）或保留原樣：算沒配成，
+    原因講得出是哪一區不是由程式最佳化、怎麼改；不問引擎。"""
     design = searching({"x0": ["b"], "y0": ["s"]})
     cast(dict[str, dict[str, object]], design["zones"])["yL"] = {"s": {"mode": "keep_original"}}
     check = _Check()
@@ -128,8 +128,8 @@ def test_half_a_pair_whose_mirror_zone_is_not_handed_to_the_program_is_missed() 
     assert _missed(found) == [("x0@b", None, "not_search"), ("y0@s", None, "not_search")] and check.asked == []
     assert [item.other for item in found.missed] == ["x0@a", "yL@s"]
     for item in found.missed:
-        assert item.reason == "鏡像位置那一區不是最佳化材料" and item.cuts == () and item.figure is None
-        assert "{first}" in item.detail and "{other}" in item.detail and "也改成最佳化材料" in item.detail
+        assert item.reason == "鏡像位置那一區不是由程式最佳化" and item.cuts == () and item.figure is None
+        assert "{first}" in item.detail and "{other}" in item.detail and "也改成由程式最佳化" in item.detail
 
 
 def test_half_a_pair_with_no_zone_at_the_mirror_position_is_missed() -> None:
@@ -328,7 +328,7 @@ def test_a_cut_the_wall_tool_would_refuse_is_not_offered() -> None:
 
 SNAPPED_AWAY = "照打數字，框邊會被吸到牆邊或旁邊那一區的邊上，切不到這個位置"
 CEILING_PAIR: list[Box] = [("p", (1.0, 2.0), (0.5, 1.5)), ("q", (1.0, 2.0), (2.5, 3.55))]
-# 另一欄一個初始材質的框：它的一條邊離 q 的鏡像位置的邊只有 15 公分（兩框沒有相對，網頁的吸邊不管這個）。
+# 另一欄一個保留原樣的框：它的一條邊離 q 的鏡像位置的邊只有 15 公分（兩框沒有相對，網頁的吸邊不管這個）。
 CEILING_NEAR: Box = ("r", (3.0, 4.0), (3.35, 3.75))
 
 

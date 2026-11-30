@@ -60,7 +60,7 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] #plan-summary{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 8px}
 [data-page="gradient"] .sum-item{display:inline-flex;align-items:center;gap:6px}
 [data-page="gradient"] .sw{display:inline-block;width:12px;height:12px;border-radius:2px;border:1px solid}
-[data-page="gradient"] .sw.search{background:var(--search-fill);border-color:var(--opt)}
+[data-page="gradient"] .sw.search{background:var(--acc-t);border-color:var(--acc)}
 [data-page="gradient"] .sw.fixed{background:var(--fixed-fill);border-color:var(--fix)}
 [data-page="gradient"] .sw.keep{background:var(--still);border-color:var(--still-mark)}
 [data-page="gradient"] #plan-reference{margin:0 0 8px}
@@ -71,7 +71,7 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] .zm-outline{fill:none;stroke:var(--line-strong);stroke-width:1}
 [data-page="gradient"] .zm-zone{cursor:pointer;outline:none}
 [data-page="gradient"] .zm-zone .zm-fill{stroke-width:1.1}
-[data-page="gradient"] .zm-zone.search .zm-fill{fill:var(--search-fill);stroke:var(--opt)}
+[data-page="gradient"] .zm-zone.search .zm-fill{fill:var(--search-fill);stroke:var(--acc)}
 [data-page="gradient"] .zm-zone.fixed .zm-fill{fill:var(--fixed-fill);stroke:var(--fix)}
 [data-page="gradient"] .zm-zone.keep .zm-fill,[data-page="gradient"] .zm-zone.opening .zm-fill{fill:var(--still);stroke:var(--still-mark)}
 [data-page="gradient"] .zm-zone:hover .zm-fill,[data-page="gradient"] .zm-zone:focus-visible .zm-fill{stroke-width:2}
@@ -87,7 +87,7 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] #zone-card dt{color:var(--soft)}
 [data-page="gradient"] #zone-card dd{margin:0}
 [data-page="gradient"] #zone-card .tag{display:inline-block;padding:1px 8px;border-radius:2px;font-size:12.5px;font-weight:600}
-[data-page="gradient"] #zone-card .tag.search{background:var(--opt-t);color:var(--ink);border:1px solid var(--opt)}
+[data-page="gradient"] #zone-card .tag.search{background:var(--acc-t);color:var(--ink);border:1px solid var(--acc)}
 [data-page="gradient"] #zone-card .tag.fixed{background:var(--fixed-soft);color:var(--ink);border:1px solid var(--fix)}
 [data-page="gradient"] #zone-card .tag.keep{background:var(--line);color:var(--soft)}
 [data-page="gradient"] #zone-card a{color:var(--fix);font-size:13px}

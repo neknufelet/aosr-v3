@@ -86,11 +86,11 @@ class ZoneDesign(BaseModel):
     @model_validator(mode="after")
     def _fields_for_mode(self) -> Self:
         if self.mode != "fixed" and "picked_entry" in self.model_fields_set:
-            raise ValueError("選的構造只給指定材料的區")
+            raise ValueError("選的構造只給指定貼一種的區")
         if (self.backing_entry is None) != (self.backing_wall is None):
             raise ValueError("背後那一筆與換之前的原牆要一起給")
         if self.backing_entry is not None and self.mode != "search":
-            raise ValueError(f"背後換材料只給最佳化材料的區，這一區是「{MODE_WORDS[self.mode]}」")
+            raise ValueError(f"背後換材料只給由程式最佳化的區，這一區是「{MODE_WORDS[self.mode]}」")
         if isinstance(self.backing_wall, MountedOnWall):
             raise ValueError("換之前的原牆不能是貼在牆上的構造")
         if self.allowed is not None:

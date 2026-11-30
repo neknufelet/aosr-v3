@@ -1,4 +1,4 @@
-"""分區頁「最佳化材料」那一格的「背後」（#1330）：背後換成材料庫一筆（VPR 鋼板共振吸音固定當背牆），程式只調前面的層。
+"""分區頁「由程式最佳化」那一格的「背後」（#1330）：背後換成材料庫一筆（VPR 鋼板共振吸音固定當背牆），程式只調前面的層。
 
 用自編房間（``_zone_naming_room``）在真瀏覽器操作：選背後、填最深、套用、存檔、重開，核方案那一區的材料逐欄等於選的那一筆、
 設計設定記得換之前的原牆、開跑預覽的前層上限＝最深－背後總深；換回原牆逐欄放回原本那一面；最深比背後還淺就擋。
@@ -156,7 +156,7 @@ def test_measured_backing_counts_its_base_construction_like_the_server(tmp_path:
 
 
 def test_changing_only_the_backing_rechecks_the_candidates(tmp_path: Path, browser: Browser) -> None:
-    """已存最深 18 公分的最佳化材料區，只把背後換成 VPR：候選照剩下的 8 公分重判，不沿用已存那一份。"""
+    """已存最深 18 公分的由程式最佳化區，只把背後換成 VPR：候選照剩下的 8 公分重判，不沿用已存那一份。"""
     _prepare(tmp_path, {"schema_version": "aosr.zone_design.v1", "scheme_id": SAMPLE,
                         "zones": {ZONE[0]: {ZONE[1]: {"mode": "search", "allowed": ["glass_wool_48k", "none"], "max_depth_m": 0.18}}}})
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -215,7 +215,7 @@ def test_switching_back_and_narrowing_in_one_apply_checks_ranges_against_the_ori
 
 
 def test_own_rigid_construction_as_backing_reads_as_a_normal_search_zone(tmp_path: Path, browser: Browser) -> None:
-    """自己組的剛背構造當背後：選得到（我組的）、套用後那一區照最佳化材料畫，不說看不出；截圖給人看。"""
+    """自己組的剛背構造當背後：選得到（我組的）、套用後那一區照由程式最佳化畫，不說看不出；截圖給人看。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -245,7 +245,7 @@ def test_map_names_the_backing_until_switched_back(tmp_path: Path, browser: Brow
         _vpr_applied(page)
         zone = page.locator(f"#zone-map [data-wall='{ZONE[0]}'][data-zone='{ZONE[1]}']")
         expect(zone.locator(".zv-backing-label")).to_have_text("背後 VPR")
-        expect(zone.locator("title")).to_contain_text("最佳化材料，背後 VPR")
+        expect(zone.locator("title")).to_contain_text("由程式最佳化，背後 VPR")
         _laid_apart(zone)
         _shot(page, "backing-map.png")
         _click_zone(page, "/".join(ZONE))
@@ -283,7 +283,7 @@ def test_long_backing_name_is_cut_inside_the_zone(tmp_path: Path, browser: Brows
 
 
 def test_ceiling_with_a_backing_names_it_on_the_plan(tmp_path: Path, browser: Browser) -> None:
-    """天花那一塊（自編房間裡最大的那塊）最佳化材料、背後換成一筆：天花圖上那一塊也寫「背後 ○○」（#1338 審查：地板、天花另一支畫法）。"""
+    """天花那一塊（自編房間裡最大的那塊）由程式最佳化、背後換成一筆：天花圖上那一塊也寫「背後 ○○」（#1338 審查：地板、天花另一支畫法）。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -350,7 +350,7 @@ def test_leaving_with_an_unapplied_backing_says_so_on_the_input_page(tmp_path: P
         page = watched.page
         _open_search_panel(page)
         page.locator("#zone-panel-backing-pick").select_option(VPR)
-        expect(page.locator("#zone-page-search")).to_have_text("套用並拿去挑材料")
+        expect(page.locator("#zone-page-search")).to_have_text("套用並拿去搜尋")
         page.locator("#zone-details summary").click()
         page.locator("#zone-page-close").click()
         expect(page.locator("#zone-map")).to_be_hidden()
@@ -373,14 +373,14 @@ def test_backing_changed_back_to_the_wall_is_not_unapplied(tmp_path: Path, brows
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_search_panel(page)
-        page.locator("#zone-panel-apply").click()  # 先把「最佳化材料」套用，這一區存的就是背後原牆
-        expect(page.locator("#zone-page-search")).to_have_text("拿去挑材料")
+        page.locator("#zone-panel-apply").click()  # 先把「由程式最佳化」套用，這一區存的就是背後原牆
+        expect(page.locator("#zone-page-search")).to_have_text("拿去搜尋")
         _click_zone(page, "/".join(ZONE))  # 套用後選取清掉了，再點回這一區
         pick = page.locator("#zone-panel-backing-pick")
         pick.select_option(VPR)
-        expect(page.locator("#zone-page-search")).to_have_text("套用並拿去挑材料")
+        expect(page.locator("#zone-page-search")).to_have_text("套用並拿去搜尋")
         pick.select_option("")
-        expect(page.locator("#zone-page-search")).to_have_text("拿去挑材料")
+        expect(page.locator("#zone-page-search")).to_have_text("拿去搜尋")
         page.locator("#zone-page-close").click()
         expect(page.locator("#zone-map")).to_be_hidden()
         expect(page.locator("#zone-pending-note")).to_have_count(0)

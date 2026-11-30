@@ -19,7 +19,6 @@
   <script src="/static/check_state.js" defer></script>
   <script src="/static/zone_rules.js" defer></script>
   <script src="/static/material-kind.js" defer></script>
-  <script src="/static/zone_3d.js" defer></script>
   <script src="/static/zone_overview.js" defer></script>
   <script src="/static/wall_section.js" defer></script>
   <script src="/static/room3d.js" defer></script>
@@ -181,13 +180,13 @@
             <div class="fact-editor" id="wall-original-editor" hidden><div id="walls"></div></div>
             <div id="elevation"><div id="elevation-banner" hidden></div></div>
             <p id="elevation-note" aria-live="polite"></p><div id="elevation-selected"></div>
-            <p class="legend" id="elevation-legend"><span><i class="sw zone-mode-search"></i>最佳化材料</span><span><i class="sw zone-mode-fixed"></i>指定材料</span><span><i class="sw zone-mode-keep_original"></i>初始材質</span><span>實線：畫的框；虛線：自動補的區</span><span><i class="sw-mirror"></i>點劃線：鏡子</span></p>
+            <p class="legend" id="elevation-legend"><span><i class="sw zone-mode-search"></i>由程式最佳化</span><span><i class="sw zone-mode-fixed"></i>指定貼一種</span><span><i class="sw zone-mode-keep_original"></i>保留原樣</span><span>實線：畫的框；虛線：自動補的區</span><span><i class="sw-mirror"></i>點劃線：鏡子</span></p>
           </div>
           <div class="card side app-left" id="elevation-list">
             <h3 id="elevation-list-title"></h3>
             <div id="elevation-list-notes"></div>
             <div id="elevation-list-zones"></div>
-            <p id="zone-methods-row"><button id="zone-page-open" class="go" type="button">◂ 回貼什麼</button></p>
+            <p id="zone-methods-row"><button id="zone-page-open" class="go" type="button">設定每一區貼什麼 ▸</button></p>
             <details class="fold" id="zone-numbers-fold"><summary>每一區的位置與大小（公尺）</summary><div id="zone-numbers"></div></details>
           </div>
         </div>
