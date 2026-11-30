@@ -1,0 +1,38 @@
+diff --git a/tests/engine/test_gui_furniture_drawings_browser.py b/tests/engine/test_gui_furniture_drawings_browser.py
+index 413ceb17..03ef0c2f 100644
+--- a/tests/engine/test_gui_furniture_drawings_browser.py
++++ b/tests/engine/test_gui_furniture_drawings_browser.py
+@@ -9,7 +9,7 @@ from playwright.sync_api import Browser, Page, expect
+ 
+ from aosr.reporting.result import SchemeResult, save_result
+ from aosr.reporting.scheme import Scheme
+-from tests.engine._input_page_steps import open_scheme, recheck, reveal
++from tests.engine._input_page_steps import open_scheme, recheck, reveal, wait_settled
+ from tests.engine._gui_best_cases import best_store
+ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+ from tests.engine._gui_furniture_drawings import listening_document, working_document
+@@ -68,6 +68,8 @@ def test_input_draws_boxes_before_points_and_leaves_zoom_clear(browser: Browser,
+         page = watched.page
+         open_scheme(page, scheme.scheme_id)
+         page.wait_for_selector("#plan-xy [data-cabinet]")
++        # 開頁自動打開的那一次先畫出箱體，按「打開」那一次的平面圖檢查晚一點回來會整張重畫、清掉 #plan-detail：等它靜下來再按。
++        wait_settled(page)
+         names = {item.furniture_id for item in scheme.furniture or ()}
+         _assert_boxes(page, "#plan-xy", "#plan-xz", names)
+         assert page.locator("#zoom-xy polygon, #zoom-xz polygon").all() == []
+@@ -92,12 +94,13 @@ def test_input_draws_boxes_before_points_and_leaves_zoom_clear(browser: Browser,
+                 assert actual == pytest.approx(expected)
+         target = page.locator("#plan-xy [data-furniture]").last
+         detail = target.locator("title").text_content()
++        assert detail
+         target.focus()
+         target.press("Enter")
+-        assert page.locator("#plan-detail").inner_text() == detail
++        expect(page.locator("#plan-detail")).to_have_text(detail)
+         page.locator("#plan-detail").evaluate("node => node.textContent = ''")
+         target.locator("polygon").click(force=True)
+-        assert page.locator("#plan-detail").inner_text() == detail
++        expect(page.locator("#plan-detail")).to_have_text(detail)
+         assert "箱體只做碰撞檢查，反射暫不計" in reveal(page, "#plan-legend").inner_text()
+         target.evaluate("node => node.blur()")
+         page.locator("#plan-drawings").locator("xpath=..").screenshot(path=str(tmp_path / f"input-{'work' if work else 'listen'}.png"))
