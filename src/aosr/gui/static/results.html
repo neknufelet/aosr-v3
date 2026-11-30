@@ -14,6 +14,7 @@
   <script src="/static/modal.js" defer></script>
   <script src="/static/plan.js" defer></script>
   <script src="/static/zone_result.js" defer></script>
+  <script src="/static/result_summary.js" defer></script>
   <script src="/static/results.js" defer></script>
 </head>
 <body class="app">
@@ -32,6 +33,34 @@
       <details id="reject-detail" hidden><summary>技術細節</summary><p id="reject-technical"></p></details>
       <button id="rerun">用現在的程式重算</button><p id="rerun-state"></p></section>
     <div id="content" hidden>
+      <section id="result-first" class="rs-first" aria-label="結果第一層">
+        <h2 id="result-headline"></h2>
+        <div id="result-figures" class="rs-figures"></div>
+        <div class="rs-cols">
+          <div class="rs-build">
+            <div id="build-block" hidden><h3 class="rs-cap">施工清單</h3><div id="build-list"></div></div>
+            <svg id="result-room" class="rs-room" role="img" aria-label="房間：實心是要貼的地方"></svg>
+            <p class="rs-cap" id="result-room-cap">實心＝要貼的地方 · 拖曳可以轉</p>
+          </div>
+          <div class="rs-response">
+            <h3 class="rs-cap">主位頻響</h3><div id="summary-chart"></div>
+            <div id="baseline-box" class="rs-baseline" hidden><p id="baseline-say" aria-live="polite"></p>
+              <button id="baseline-start" type="button">算原牆</button></div>
+          </div>
+        </div>
+        <div class="rs-more-bar" id="result-more-bar">
+          <span class="rs-layer">更多</span>
+          <button type="button" data-more="response-section">低頻 ▸</button>
+          <button type="button" data-more="reflections-fold">反射 ▸</button>
+          <button type="button" data-more="reverb-section">衰減 ▸</button>
+          <button type="button" data-more="listening-section">聽位能量 ▸</button>
+          <button type="button" data-more="unsure-section" id="unsure-button">不確定 ▸</button>
+          <button type="button" id="export-build" class="rs-export" hidden>匯出施工清單</button>
+        </div>
+      </section>
+      <div id="result-more" hidden>
+      <p class="rs-more-head"><button type="button" id="result-more-close" class="rs-link">收起明細 ▴</button></p>
+      <section id="unsure-section"><h2 id="unsure-title">不確定的地方</h2><ul id="unsure-list"></ul></section>
       <p id="material-research-notice" class="notice" hidden></p>
       <section><h2>各類結果</h2><p id="ranking-state"></p><p id="ranking-approximation" hidden></p><p id="ideal-source-note"></p><p id="cost-note"></p><div id="categories"></div>
         <details id="category-details"><summary>技術細節（評估器版本、原因碼）</summary><div id="category-technical"></div></details></section>
@@ -52,10 +81,10 @@
         </div>
         <p id="result-plan-detail" aria-live="polite"></p><ul id="result-plan-legend"></ul>
       </section>
-      <section><h2>頻響</h2><p>每條曲線只是一支喇叭在一個位置的結果；沒有兩支加總。</p>
+      <section id="response-section"><h2>頻響</h2><p>每條曲線只是一支喇叭在一個位置的結果；沒有兩支加總。</p>
         <p id="frequency-furniture-note" hidden><a href="#furniture"></a></p>
         <div id="speaker-buttons" class="actions"></div><div id="chart"></div></section>
-      <section><h2>聆聽區逐點</h2><p id="listening-scope"></p><p id="listening-status"></p>
+      <section id="listening-section"><h2>聆聽區逐點</h2><p id="listening-scope"></p><p id="listening-status"></p>
         <p>選一對位置，頻響圖只留這兩點的曲線，下面列出兩點差多少；周圍點彼此的配對在下拉選單裡，按「全部位置」回到全部曲線。</p>
         <div id="pair-buttons" class="actions"></div><div id="pair-detail"></div>
         <h3>每組平均差與最差位置對</h3><div id="summary"></div></section>
@@ -66,13 +95,14 @@
         <div id="modal-report"></div></section>
       <details id="alerts-fold" class="raw"><summary>警戒明細（逐筆峰谷、顫動）</summary>
         <section><h2>警戒</h2><div id="alerts"></div></section></details>
-      <section><h2>殘響</h2><p id="reverb-note"></p><p id="reverb-compare-note"></p><div id="reverb"></div></section>
+      <section id="reverb-section"><h2>殘響</h2><p id="reverb-note"></p><p id="reverb-compare-note"></p><div id="reverb"></div></section>
       <details id="reflections-fold" class="raw"><summary>反射明細（逐條路徑）</summary>
         <section><h2>反射</h2><div id="reflections"></div></section></details>
       <section id="furniture" hidden><h2>家具</h2><div id="furniture-list"></div>
         <p id="furniture-reason"></p><div id="furniture-notes"></div></section>
       <section><h2>模型沒算到</h2><ul id="not-modeled"></ul>
         <h2>要人工確認</h2><ul id="manual-checks"></ul></section>
+      </div>
     </div>
   </main>
 </div>

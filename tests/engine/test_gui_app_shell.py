@@ -22,7 +22,7 @@ ADOPTED: dict[str, str | tuple[str, ...]] = {  # 已換新外框的頁 → 它�
     "/search-start": "search_start",
     "/materials": "materials",
     "/materials/designer": "material-designer",
-    "/results/" + "b" * 32: "results",
+    "/results/" + "b" * 32: ("results.js", "zone_result.js", "result_summary.js"),
     "/compare/a/b": "compare",
     "/searches": "searches",
     "/params": "params",

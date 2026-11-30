@@ -72,6 +72,7 @@ from aosr.reporting.evaluation import LoadedResult, ResultStanding, load_result
 from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.result import RESULT_SCHEMA_VERSION, SchemeResult
 from aosr.gui.result_view import ResultView, build_result_view
+from aosr.gui.result_summary import build_summary
 from aosr.config.quality_targets import load_quality_targets
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, validate_scheme
 
@@ -96,7 +97,7 @@ STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "roo
                 "searches.html", "searches.js", "searches.css", "search_best.js", "capabilities.js", "modal.js",
                 "material-ui.js", "material-designer.js", "material-designer.css", "material-cutaway.js", "material-kind.js", "material-list.js", "material-elements.js", "materials.js", "materials.css", "zone_result.js", "gradient.js", "gradient.css", "search_start.js", "search_plan.js", "search_start.css",
                 "room_model.js", "room_model.css", "room_model_high.js", "room_model_high.css", "app.css", "app_shell.js",
-                "report_frame.css", "params.js", "params.css"}
+                "report_frame.css", "params.js", "params.css", "result_summary.js"}
 
 
 def repo_root() -> Path:
@@ -733,8 +734,8 @@ class GuiHandlers:
             built = time.perf_counter()
             data = view.model_dump(mode="json")
             data["plan"] = plan_for(result.scheme, self.directivity)
-            data.update(capability_lists(self.capabilities))
-            data.update(run_fields)
+            data["summary"] = (await run_in_threadpool(build_summary, result, view, load_quality_targets(targets))).model_dump()
+            data.update(capability_lists(self.capabilities), **run_fields)
             data["fingerprint_text"] = short_fingerprint(result.physics_identity)
             data["standing"] = loaded_result.standing.value
             data["standing_text"] = STANDING_TEXT[loaded_result.standing]
