@@ -362,8 +362,11 @@ def test_combined_search_holds_selection_until_check_finishes(tmp_path: Path, br
         page.on("request", lambda r: saved.append(r.url) if r.method == "PUT" else None)
         page.get_by_role("button", name="套用並拿去挑材料").click()
         _wait_held(page, held, 1)
-        # 核對已卡住後才量此刻地圖上的第二區，點擊實際顯示的位置。
-        other = page.locator("#zone-map [data-wall=yL][data-zone=z2] .zv-fill").bounding_box()
+        # 核對已卡住後才量此刻地圖上的第二區，點擊實際顯示的位置。這一頁好幾個晚到的回覆（候選預覽、材料庫）都會
+        # 整張重畫地圖：先等第二區真的顯示出來再量，不然可能量到重畫中途的那一塊（#1428）。
+        zone = page.locator("#zone-map [data-wall=yL][data-zone=z2] .zv-fill")
+        expect(zone).to_be_visible()
+        other = zone.bounding_box()
         assert other is not None and other["width"] > 0 and other["height"] > 0
         page.mouse.click(other["x"] + other["width"] / 2, other["y"] + other["height"] / 2)
         expect(page.locator("#zone-panel")).to_have_count(0)
