@@ -8,7 +8,7 @@ from aosr.geometry.furniture import (
 )
 from aosr.geometry.shoebox import Point
 from aosr.reporting import furniture_layout
-from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture
+from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture, plan_limits
 from aosr.reporting.validation import SchemeProblem
 from aosr.search import constraints
 from aosr.search.constraints import Reason, Violation
@@ -44,6 +44,16 @@ def _outside_m(box: FurnitureBox, room_size: Vec3) -> float:
                       in zip(box.minimum_m, box.maximum_m, room_size, strict=True)))
 
 
+def _outside_plan_m(scheme: Scheme, box: FurnitureBox) -> float:
+    """非長方形房間（#1403 第四刀 c）：盒子八個角離平面最遠的那一角伸出去多少；沒有平面回零。"""
+    plan = scheme.scene.plan
+    if plan is None:
+        return 0.0
+    room = scheme.scene.room_m
+    walls, frame, limits = plan.plan_walls(room), plan.frame(room), plan_limits()
+    return max(0.0, *(-walls.inside_distance(frame.to_plan((x, y)), limits) for x, y, _ in box.corners_m))
+
+
 def _separation_m(first: FurnitureBox, second: FurnitureBox) -> float:
     """各軸分離＝較大下緣減較小上緣，取最大；正值是間隙、負值是重疊。
 
@@ -76,7 +86,7 @@ def _lowest_corner_m(kind: FurnitureKind, size: Vec3, bottom: Vec3, yaw_deg: flo
 
 
 def _placement_amount_m(scheme: Scheme, margin: float) -> float:
-    """配置入口丟錯後重建原盒子，只量越界、間隙與點內部三種已定義缺口。
+    """配置入口丟錯後重建原盒子，只量越界（外框與平面）、間隙與點內部三種已定義缺口。
 
     面向、底面或其他結構錯誤仍直接丟錯；不用錯誤文字辨因，也不補假量。
     """
@@ -101,6 +111,7 @@ def _placement_amount_m(scheme: Scheme, margin: float) -> float:
     room = scheme.scene.room_m
     room_size = (room.Lx, room.Ly, room.Lz)
     amounts.extend(amount for box in boxes if (amount := _outside_m(box, room_size)) > margin)
+    amounts.extend(amount for box in boxes if (amount := _outside_plan_m(scheme, box)) > margin)
     for first, second in combinations(boxes, 2):
         separation = _separation_m(first, second)
         if separation <= margin:
