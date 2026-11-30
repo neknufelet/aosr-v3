@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -148,6 +148,45 @@ def solve_shell_responses(
         pressure = solver.solve(load)
         result[row_index] = [complex((probe @ pressure)[0]) for probe in probes]
     return result
+
+
+def solve_shell_responses_many[SourceKey: Hashable, ReceiverKey: Hashable](
+    operators: ShellOperators, *, layer_impedances: LayerImpedances, sources: Mapping[SourceKey, Vec3],
+    receivers: Mapping[ReceiverKey, Vec3], frequencies_hz: Sequence[float], density_kg_m3: float,
+    sound_speed_m_s: float, frequency_indices: Sequence[int] | None = None,
+) -> dict[tuple[SourceKey, ReceiverKey], tuple[complex, ...]]:
+    """好幾個聲源共用每頻一次分解：每一對（聲源, 接收點）一列複數聲壓，只算 ``frequency_indices`` 那幾頻。
+
+    算式、聲源強度、分解與取值跟 :func:`solve_shell_responses` 一樣；差別只在一次分解解好幾個右側
+    （第一階段兩支喇叭共用一張網格）。阻抗照整條頻率軸給，切段只挑要算的那幾頻。
+    """
+    if not sources or not receivers:
+        raise ValueError("聲源與接收點都不能是空的")
+    impedances = _checked(layer_impedances, operators, frequencies_hz)
+    indices = tuple(range(len(frequencies_hz))) if frequency_indices is None else tuple(frequency_indices)
+    if not indices or any(not 0 <= index < len(frequencies_hz) for index in indices):
+        raise ValueError("頻率索引必須非空且在頻率軸範圍內")
+    loads = {name: np.array(POINT_SOURCE_STRENGTH * _probe(operators, point).toarray().ravel(), dtype=np.complex128)
+             for name, point in sources.items()}
+    probes = {name: _probe(operators, point) for name, point in receivers.items()}
+    runtime.preload_mkl()
+    runtime.set_pardiso_threads()
+    from pydiso.mkl_solver import MKLPardisoSolver
+
+    rows: dict[tuple[SourceKey, ReceiverKey], list[complex]] = {(s, r): [] for s in sources for r in receivers}
+    pattern = _Pattern(operators.stiffness, operators.mass, operators.layer_mass)
+    solver = None
+    for index in indices:
+        row_impedances = {name: row[index] for name, row in impedances.items()}
+        system = pattern.system(row_impedances, float(frequencies_hz[index]), density_kg_m3, sound_speed_m_s)
+        if solver is None:
+            solver = MKLPardisoSolver(system, matrix_type="complex_symmetric", factor=False)
+        solver.refactor(system)
+        for source, load in loads.items():
+            pressure = solver.solve(load)
+            for receiver, probe in probes.items():
+                rows[source, receiver].append(complex((probe @ pressure)[0]))
+    return {pair: tuple(values) for pair, values in rows.items()}
 
 
 class _Pattern:
