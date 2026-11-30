@@ -72,10 +72,28 @@ class _AnyPlacementScheme(Scheme):
         return None
 
 
+# 拿掉分區畫圖時暫填的牆面阻抗（帕秒每公尺）：只為了湊齊必填欄，圖面不讀它。
+_DRAWING_WALL_IMPEDANCE = 1.0e6
+
+
 def out_of_room_scheme(document: object) -> Scheme:
     """嚴格驗證不過時畫圖用的方案：再驗一次、只放過點在房間外，別的錯照樣丟 ``ValueError``（長寬高不是數字就畫不出來）。
+    房間縮小、牆面分區跑出牆外時，拿掉分區再畫一次：平面圖本來就不畫分區，房間、喇叭、座位、家具照樣畫得出來
+    （上線後 01 縮房間，平面圖整片空白）；分區超出那一條仍列在問題清單。
     ``Scheme`` 本身的驗證規則不變，存檔、計算、檢查仍只收嚴格的那一份。"""
-    return _AnyPlacementScheme.model_validate(document)
+    try:
+        return _AnyPlacementScheme.model_validate(document)
+    except ValueError:
+        if not isinstance(document, dict):
+            raise
+        scene = document.get("scene")
+        if not isinstance(scene, dict) or not scene.get("surface_zones_by_wall"):
+            raise
+        # 新舊牆面欄位必須恰好給一個：換成一律硬牆（圖面不看牆的材料）。
+        hard = {wall: _DRAWING_WALL_IMPEDANCE for wall in scene["surface_zones_by_wall"]}
+        walls = {key: value for key, value in scene.items() if key != "surface_zones_by_wall"}
+        return _AnyPlacementScheme.model_validate(
+            {**document, "scene": {**walls, "impedance_pa_s_per_m_by_wall": hard}})
 
 
 def _outside_keys(scheme: Scheme) -> list[str]:

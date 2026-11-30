@@ -68,6 +68,27 @@ def test_plan_post_out_of_room_with_furniture_still_draws_and_never_breaks(tmp_p
     assert plan["furniture"]
 
 
+def test_shrinking_a_room_with_zones_past_their_wall_still_returns_the_drawing(tmp_path: Path) -> None:
+    """上線後 01 縮房間平面圖整片空白：房間變窄、地板分區跑出牆外，圖面那一次驗證連分區一起擋，422 不帶圖。
+    現在拿掉分區再畫：房間照新尺寸、喇叭與座位照畫，分區超出那一條照樣在問題清單裡。"""
+    from copy import deepcopy
+
+    from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
+
+    document = deepcopy(ZONE_NAMING_SCHEME)
+    room = cast(dict[str, float], cast(dict[str, object], document["scene"])["room_m"])
+    room["Ly"] = 3.0
+    with _client(tmp_path) as client:
+        response = client.post("/api/plan", json=document)
+    assert response.status_code == 422, response.text
+    payload = response.json()
+    assert any("座標超出牆面範圍" in item["text"] for item in payload["problems"])
+    plan = payload["plan"]
+    assert plan["room"] == {"Lx": 5.2, "Ly": 3.0, "Lz": 3.15}
+    drawn = {key for item in plan["views"]["plan"] for key in item["keys"]}
+    assert {"speaker:left", "speaker:right", "receiver:main"} <= drawn
+
+
 def _commit(page: Page, selector: str, value: str) -> None:
     field = reveal(page, selector)
     field.fill(value)
