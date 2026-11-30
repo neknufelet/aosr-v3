@@ -295,3 +295,15 @@ def test_fixed_floor_area_precheck_uses_the_plan_area() -> None:
     chosen = layout_for(room_range={"Lz": {"low": 2.5, "high": 3.5}, "min_floor_area_m2": 24.0})
     with pytest.raises(ValueError, match=r"專案地板面積 22\.(?:68|679)"):
         check_room_range(project, chosen)
+
+
+def test_report_text_for_plan_cells() -> None:
+    # 帳本沒記房型（只搜長寬高）不多寫；六格全零寫長方形；只列不是零的格，名字跟標籤同一套字。
+    from aosr.search.labels import plan_cells_text
+    from aosr.search.layout import PLAN_QUANTITIES
+    edges = {"room_Lx": 6.0, "room_Ly": 4.0, "room_Lz": 3.0}
+    assert plan_cells_text(edges) == ""
+    zeros = edges | dict.fromkeys(PLAN_QUANTITIES, 0.0)
+    assert plan_cells_text(zeros) == "；房型（左右對稱，公尺）：長方形"
+    cut = zeros | {"plan_side_front_inset": 0.5, "plan_back_corner_end": 1.0, "plan_back_corner_side": 0.75}
+    assert plan_cells_text(cut) == "；房型（左右對稱，公尺）：側牆前端內推 0.500、後角斜牆沿後牆 1.000、後角斜牆沿側牆 0.750"

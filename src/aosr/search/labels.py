@@ -1,5 +1,8 @@
 """搜尋報告與網頁共用的中文對照；報告既有文字不變。"""
 
+from collections.abc import Mapping
+
+from aosr.search.layout import PLAN_QUANTITIES
 from aosr.search.sampler import RankingZone
 from aosr.reporting.scheme import SpeakerSetup
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
@@ -117,3 +120,12 @@ def counts_text(counts: dict[str, int]) -> str:
     """原因或區的數量：不認得的保留代碼，不能冒充已辨識。"""
     return "、".join(f"{COUNT_REASONS.get(key, f'未辨識原因（{key}）')}：{value}"
                     for key, value in counts.items()) or "沒有"
+
+
+def plan_cells_text(meters: Mapping[str, float]) -> str:
+    """報告裡一題的房型（#1403）：帳本記了房型六格才寫，左右對稱只寫一邊；六格全零寫長方形，其餘只列不是零的格（公尺）。"""
+    if not all(name in meters for name in PLAN_QUANTITIES):
+        return ""
+    cells = [f"{PARAM_LABELS[name]} {meters[name]:.3f}" for name in PLAN_QUANTITIES if meters[name]]
+    return "；房型（左右對稱，公尺）：" + ("、".join(cells) if cells else "長方形")
+
