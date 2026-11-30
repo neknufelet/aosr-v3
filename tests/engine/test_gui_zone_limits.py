@@ -443,7 +443,7 @@ def test_route_judges_groups_from_the_library_and_says_when_it_cannot(tmp_path: 
     (tmp_path / "materials.json").write_text("{壞掉", encoding="utf-8")
     response = client.post("/api/zone-limits", json={"scheme": _cut(PRESET), "design": design})
     assert response.status_code == 200 and response.json()["red"] == 1
-    assert "查不了由程式最佳化的區放不放得下清單裡的材料、也認不出指定貼一種的區是不是選了材料庫的材料" in response.json()["refusals"][0]
+    assert "查不了最佳化材料的區放不放得下清單裡的材料、也認不出指定材料的區是不是選了材料庫的材料" in response.json()["refusals"][0]
     fixed_only = _design(zones={"x0": {"auto1": {"mode": "fixed"}}}).model_dump(mode="json")
     assert client.post("/api/zone-limits", json={"scheme": _cut(PRESET), "design": fixed_only}).json()["red"] == 0
 

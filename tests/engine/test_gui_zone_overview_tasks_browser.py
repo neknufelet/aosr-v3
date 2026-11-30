@@ -2,9 +2,9 @@
 
 資料全是合成的：區名考卷那間假房間（``_zone_naming_room`` 的 zone-naming-sample：前牆 yL、後牆 y0、左牆 x0 整面一區、
 右牆 xL 有門有窗）配它的 5 筆假材料，加上合成材料庫 12 筆（``_sample_material_library``，裡面有名字以 VPR 開頭的三筆）。
-假房間的左牆只有一區，所以樣稿那句「只有左牆③由程式最佳化」在這裡改用右牆③（xL 的 auto4）。
+假房間的左牆只有一區，所以樣稿那句「只有左牆③最佳化材料」在這裡改用右牆③（xL 的 auto4）。
 
-兩句任務各一題（按完比設計檔每一區的做法與清單、方案裡那幾區的材料）、打開不改就存逐位不變、改清單寫進每一個由程式最佳化的區、
+兩句任務各一題（按完比設計檔每一區的做法與清單、方案裡那幾區的材料）、打開不改就存逐位不變、改清單寫進每一個最佳化材料的區、
 伺服器回應晚到重畫時選取與剛點的選項還在、VPR 帶中文、選到天花時材料只列天花能貼的。"""
 from __future__ import annotations
 
@@ -145,9 +145,9 @@ def test_batch_material_pick_shows_the_recorded_construction_note(tmp_path: Path
 
 
 def test_task_one_front_panels_fixed_and_the_other_walls_handed_to_the_computer(tmp_path: Path, browser: Browser) -> None:
-    """「前牆兩塊板指定貼一種（合成庫裡名字以 VPR 開頭的那一筆），其他牆面由程式最佳化（三種內建玻璃棉、也可以不貼）；
-    門、窗、天花、地板不動」：點前牆兩塊 → 指定貼一種 → 套用；「其他牆面」下拉改成由程式最佳化；剩下兩塊原本貼著別的，
-    點它們 → 由程式最佳化（標著「＝其他牆面」的那一項）→ 套用；拿去搜尋（先存檔）。"""
+    """「前牆兩塊板指定材料（合成庫裡名字以 VPR 開頭的那一筆），其他牆面最佳化材料（三種內建玻璃棉、也可以不貼）；
+    門、窗、天花、地板不動」：點前牆兩塊 → 指定材料 → 套用；「其他牆面」下拉改成最佳化材料；剩下兩塊原本貼著別的，
+    點它們 → 最佳化材料（標著「＝其他牆面」的那一項）→ 套用；拿去挑材料（先存檔）。"""
     _prepare(tmp_path)
     before = _materials_before()
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -168,7 +168,7 @@ def test_task_one_front_panels_fixed_and_the_other_walls_handed_to_the_computer(
         groups = cast(list[dict[str, object]], page.evaluate(_GROUPS))
         assert groups[0]["zones"] == ["yL/z1", "yL/z2"]
         # VPR 第一次出現帶中文；圖上那一塊「VPR」底下一行小字。
-        assert cast(str, groups[0]["what"]).startswith("指定貼一種：VPR（鋼板共振吸音）＋前面聚酯棉 60 mm")
+        assert cast(str, groups[0]["what"]).startswith("指定材料：VPR（鋼板共振吸音）＋前面聚酯棉 60 mm")
         words = page.locator("#zone-map [data-wall='yL'][data-zone='z1'] .zv-fixed-words text").all_text_contents()
         assert words[:2] == ["VPR", "鋼板共振吸音"], words
         # 改規則：一次寫到所有沒另外指定的區。
@@ -188,7 +188,7 @@ def test_task_one_front_panels_fixed_and_the_other_walls_handed_to_the_computer(
         assert [group["zones"] for group in cast(list[dict[str, object]], page.evaluate(_GROUPS))] == [["yL/z1", "yL/z2"]]
         expect(page.locator("#zone-group-who")).to_have_text("這組有 15 區：沒另外指定的牆區")
         assert page.locator("#zone-group-choices > [data-choice]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == WOOLS
-        expect(page.locator("#zone-result-fixed")).to_contain_text("指定貼 4 區")
+        expect(page.locator("#zone-result-fixed")).to_contain_text("指定材料 4 區")
         page.screenshot(path=str(tmp_path / "task-one-done.png"))
         _send_to_search(page)
         assert watched.page_errors == [] and watched.console_errors == []
@@ -207,16 +207,16 @@ def test_task_one_front_panels_fixed_and_the_other_walls_handed_to_the_computer(
         # 每一層連數值一起比：材料庫那一筆寫的每一格（種類、厚度、流阻、面密度…），存下來的那一層都是同一個值。
         for stored_layer, layer in zip(stored_layers, cast(list[dict[str, object]], vpr_layers)):
             assert {name: stored_layer[name] for name in layer} == layer
-    # 由程式最佳化的區放回原樣（原本貼著東西的那兩塊也是）；門、窗、天花、地板一個字都沒動。
+    # 最佳化材料的區放回原樣（原本貼著東西的那兩塊也是）；門、窗、天花、地板一個字都沒動。
     assert materials["yL"]["z3"]["kind"] == "constant_impedance" and materials["y0"]["z1"]["kind"] == "constant_impedance"
     assert materials["xL"]["door"] == before["xL"]["door"] and materials["xL"]["window"] == before["xL"]["window"]
     assert materials["ceiling"] == before["ceiling"] and materials["floor"] == before["floor"]
 
 
 def test_task_two_other_walls_bare_and_only_one_zone_handed_to_the_computer(tmp_path: Path, browser: Browser) -> None:
-    """「其他牆面都不貼，只有右牆③由程式最佳化；前牆兩塊照舊」：從其他牆面由程式最佳化的那份設計開始。「其他牆面」下拉改成
+    """「其他牆面都不貼，只有右牆③最佳化材料；前牆兩塊照舊」：從其他牆面最佳化材料的那份設計開始。「其他牆面」下拉改成
     不貼（前牆兩塊是另外指定的，不動）；後牆清單不一樣的那一區還是另外指定，點它 → 不貼（＝其他牆面）；點右牆③ →
-    由程式最佳化 → 套用（清單照畫面上那一份，也就是天花那一區用的）；拿去搜尋。"""
+    最佳化材料 → 套用（清單照畫面上那一份，也就是天花那一區用的）；拿去挑材料。"""
     _prepare(tmp_path, SAMPLE_DESIGN)
     before = _materials_before()
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -230,7 +230,7 @@ def test_task_two_other_walls_bare_and_only_one_zone_handed_to_the_computer(tmp_
         page.locator("#zone-special-edit-1").click()
         assert page.evaluate(_SELECTED) == ["y0/auto1"]
         expect(page.locator("#zone-panel-mode-search")).to_be_checked()
-        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("保留原樣")
+        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("不圈，用初始材質")
         expect(page.locator("#zone-panel-same")).to_have_count(0)
         page.locator("#zone-panel-mode-keep_original").check()
         _apply(page)
@@ -272,7 +272,7 @@ def _save(page: Page, *, design: bool) -> None:
 
 
 def test_opening_the_page_and_saving_without_changes_leaves_both_files_byte_identical(tmp_path: Path, browser: Browser) -> None:
-    """打開、看、選一區再取消、關掉，然後存檔：設計檔與方案檔跟沒打開那一頁就存的一模一樣（逐位）。沒貼東西的指定貼區畫面上叫
+    """打開、看、選一區再取消、關掉，然後存檔：設計檔與方案檔跟沒打開那一頁就存的一模一樣（逐位）。沒貼東西的指定材料區畫面上叫
     不貼，但不會被寫成不貼；沒有設計檔的方案也不會多出一份。"""
     for design in (SAMPLE_DESIGN, None):
         folder = tmp_path / ("with-design" if design else "no-design")
@@ -352,10 +352,10 @@ def test_editing_a_list_card_writes_the_list_into_every_zone_that_shares_it_and_
         open_groups(page)
         expect(page.locator("#zone-group-problem")).to_have_text(
             "只放了固定成品，程式沒得選。加可調材料或「也可以不貼」，或"
-            "選這幾區改成「指定貼」。")
+            "選這幾區改成「指定材料」。")
         expect(page.locator("#zone-group-problem button")).to_have_count(0)
         expect(page.locator("#zone-page-search")).to_be_disabled()
-        expect(page.locator("#zone-page-blocked")).to_contain_text("的紅框（只放了固定成品，程式沒得選），處理好才能拿去搜尋")
+        expect(page.locator("#zone-page-blocked")).to_contain_text("的紅框（只放了固定成品，程式沒得選），處理好才能拿去挑材料")
         page.locator("#zone-group-select").click()
         row_options(page, PRODUCT)
         page.locator(f"#zone-panel-remove-{PRODUCT}").click()
@@ -385,7 +385,7 @@ def test_a_late_server_reply_redraws_the_page_but_keeps_the_selection_and_the_op
         page.locator("#zone-panel-mode-keep_original").check()
         page.evaluate("void refreshZoneLimits()")
         page.wait_for_function("zoneLimitsShown !== zoneLimitsGeneration")
-        # 回覆還在路上：再加選一區、改點指定貼一種並選好材料。
+        # 回覆還在路上：再加選一區、改點指定材料並選好材料。
         _click_zone(page, "yL/z2")
         pick_fixed_row(page, VPR)
         expect(page.locator("#zone-panel-mode-fixed")).to_be_checked()
@@ -413,7 +413,7 @@ def test_vpr_gets_its_plain_name_once_per_sentence(tmp_path: Path, browser: Brow
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         words = "text => zoneVprWords(text)"
-        assert page.evaluate(words, "指定貼一種：VPR＋前面吸音棉") == "指定貼一種：VPR（鋼板共振吸音）＋前面吸音棉"
+        assert page.evaluate(words, "指定材料：VPR＋前面吸音棉") == "指定材料：VPR（鋼板共振吸音）＋前面吸音棉"
         assert page.evaluate(words, "VPR 與另一種 VPR") == "VPR（鋼板共振吸音） 與另一種 VPR"
         # 名字自己已經接著括號說明：不重複。
         assert page.evaluate(words, "VPR（複合板共振）＋布") == "VPR（複合板共振）＋布"
@@ -456,7 +456,7 @@ def test_picking_the_ceiling_or_the_floor_lists_only_what_can_go_there_and_has_n
 
 
 def test_same_as_rule_needs_the_same_material_and_a_long_name_wraps_on_the_map(tmp_path: Path, browser: Browser) -> None:
-    """規則是「指定貼一種」某一筆時：選到的區貼的是別筆，「指定貼一種」那一列不准標「＝其他牆面」（改標在下拉裡規則那一筆後面），
+    """規則是「指定材料」某一筆時：選到的區貼的是別筆，「指定材料」那一列不准標「＝其他牆面」（改標在下拉裡規則那一筆後面），
     下拉換成規則那一筆才標。另外指定的區名字太長一行放不下：照空白折行寫在圖上，不是整個不寫。"""
     _prepare(tmp_path)
     option_words = "options => options.map(option => [option.value, option.querySelector('strong').textContent])"
@@ -509,7 +509,7 @@ def test_same_as_rule_needs_the_same_material_and_a_long_name_wraps_on_the_map(t
 
 
 def test_a_rule_pasted_with_something_outside_the_library_still_marks_its_followers_as_same(tmp_path: Path, browser: Browser) -> None:
-    """規則貼的不是材料庫裡的成品（下拉裡沒有那一筆）：點一塊跟著規則的區，「指定貼一種」那一列照樣標「＝其他牆面」
+    """規則貼的不是材料庫裡的成品（下拉裡沒有那一筆）：點一塊跟著規則的區，「指定材料」那一列照樣標「＝其他牆面」
     （下拉停在「照現在貼的，不換」）；下拉換成別筆就不標，換回來又標。
     假房間改一份：右牆六塊空牆都貼上前牆兩塊板那一種（合成的、不在材料庫裡），它就成了牆面裡最多區的做法。"""
     scheme = json.loads(json.dumps(ZONE_NAMING_SCHEME))
@@ -538,7 +538,7 @@ def test_a_rule_pasted_with_something_outside_the_library_still_marks_its_follow
 
 def test_changes_made_on_the_page_are_stored_by_the_ordinary_save_after_going_back(tmp_path: Path, browser: Browser) -> None:
     """新頁沒有自己的存檔鈕：在新頁改完 → 按「◂ 回房間方案輸入」→ 按頁面原本的存檔，改的東西都存進設計檔與方案檔。
-    兩種起點各一次：有設計檔的（改規則、把一區改成跟規則一樣、指定一區由程式最佳化）、沒有設計檔的（指定貼一種、一區不貼）。"""
+    兩種起點各一次：有設計檔的（改規則、把一區改成跟規則一樣、指定一區最佳化材料）、沒有設計檔的（指定材料、一區不貼）。"""
     with_design, no_design = tmp_path / "with-design", tmp_path / "no-design"
     with_design.mkdir()
     no_design.mkdir()
@@ -588,15 +588,15 @@ def test_changes_made_on_the_page_are_stored_by_the_ordinary_save_after_going_ba
         assert watched.page_errors == [] and watched.console_errors == []
     design, materials = _stored(no_design)
     assert cast(dict[str, object], design["y0"]["auto2"])["mode"] == "fixed" and design["yL"]["z3"] == KEEP
-    # 指定貼的那一區：方案檔裡真的貼上了（貼在原牆上），不貼的那一區放回原樣，沒碰的照舊。
+    # 指定材料的那一區：方案檔裡真的貼上了（貼在原牆上），不貼的那一區放回原樣，沒碰的照舊。
     assert materials["y0"]["auto2"]["kind"] == "mounted_on_wall" and materials["y0"]["auto2"] != before["y0"]["auto2"]
     assert materials["yL"]["z3"]["kind"] == "constant_impedance"
     assert materials["yL"]["z1"] == before["yL"]["z1"] and materials["ceiling"] == before["ceiling"]
 
 
 def test_other_walls_never_changes_by_itself_while_zones_are_changed_one_group_at_a_time(tmp_path: Path, browser: Browser) -> None:
-    """「其他牆面」是這次打開後定下來的那一種，使用者沒碰下拉它就不變：一組一組把牆區改成由程式最佳化，改到跟「不貼」剛好一樣多、
-    再改到比它多，下拉都還是「不貼，保留原樣」，改掉的那幾區列在另外指定；存檔後重新打開方案才重推（這時由程式最佳化最多）。"""
+    """「其他牆面」是這次打開後定下來的那一種，使用者沒碰下拉它就不變：一組一組把牆區改成最佳化材料，改到跟「不貼」剛好一樣多、
+    再改到比它多，下拉都還是「沒圈，用初始材質」，改掉的那幾區列在另外指定；存檔後重新打開方案才重推（這時最佳化材料最多）。"""
     _prepare(tmp_path)
     count = "key => [...document.querySelectorAll('#zone-map .zv-zone')].filter(zone => zone.dataset.shown === key && !['floor', 'ceiling'].includes(zone.dataset.wall)).length"
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -604,7 +604,7 @@ def test_other_walls_never_changes_by_itself_while_zones_are_changed_one_group_a
         _open_overview(page)
         open_groups(page)
         expect(page.locator("#zone-rule-mode")).to_have_value("keep_original")
-        # 先讓一塊空牆指定貼一種：剩 12 區不貼。
+        # 先讓一塊空牆指定材料：剩 12 區不貼。
         _click_zone(page, "yL/auto1")
         pick_fixed_row(page, VPR)
         _apply(page)
@@ -619,14 +619,14 @@ def test_other_walls_never_changes_by_itself_while_zones_are_changed_one_group_a
             expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "keep_original")
         groups = [group["zones"] for group in cast(list[dict[str, object]], page.evaluate(_GROUPS))]
         assert [f"xL/auto{n}" for n in range(1, 7)] + ["y0/auto1", "y0/auto2"] in [sorted(cast(list[str], zones)) for zones in groups]
-        # 使用者自己在下拉改規則：規則就是剛設的那一種（照著它的只有 4＋1 區，比由程式最佳化的 8 區少，也不會被搶走）。
+        # 使用者自己在下拉改規則：規則就是剛設的那一種（照著它的只有 4＋1 區，比最佳化材料的 8 區少，也不會被搶走）。
         page.locator("#zone-rule-mode").select_option("fixed")
         page.locator("#zone-rule-material").select_option(VPR)
         _settled(page)
         expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "fixed")
         expect(page.locator("#zone-rule-material")).to_have_value(VPR)
         assert (page.evaluate(count, "fixed"), page.evaluate(count, "search")) == (9, 8)
-        # 重新打開方案才重推：這時由程式最佳化的區最多。
+        # 重新打開方案才重推：這時最佳化材料的區最多。
         page.locator("#zone-page-close").click()
         _save(page, design=True)
         _open_scheme(page, SAMPLE)
@@ -651,7 +651,7 @@ def test_the_first_view_shows_the_way_into_the_page(tmp_path: Path, browser: Bro
         expect(in_step(page, "#elevation-zones")).to_have_count(0)
         expect(enter).to_be_visible()
         # 按鈕講的是動作（去設定），不是去看。
-        expect(enter).to_have_text("設定每一區貼什麼 ▸")
+        expect(enter).to_have_text("◂ 回貼什麼")
         # #1265 說明字瘦身：按鈕底下那一行說明拿掉，那一列只剩按鈕。
         expect(in_step(page, "#zone-methods-row small")).to_have_count(0)
         # #1265 單元 3 起按鈕在第 2 段右欄（示意圖 input-page-v3：「前牆這 N 區」清單底下），跟立面圖並排。
@@ -667,8 +667,8 @@ def test_the_first_view_shows_the_way_into_the_page(tmp_path: Path, browser: Bro
 
 
 def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, browser: Browser) -> None:
-    """沒看過說明的人只看畫面要讀得出來的四件：另外指定的區圖上有虛線框（不靠顏色與名字）、圖例有講；「拿去搜尋」灰掉時
-    旁邊講為什麼；右欄摘要直接點名正在改的是哪一區（號碼塗黑、另起一句），不用跟在清單尾巴的括號；選到由程式最佳化時，
+    """沒看過說明的人只看畫面要讀得出來的四件：另外指定的區圖上有虛線框（不靠顏色與名字）、圖例有講；「拿去挑材料」灰掉時
+    旁邊講為什麼；右欄摘要直接點名正在改的是哪一區（號碼塗黑、另起一句），不用跟在清單尾巴的括號；選到最佳化材料時，
     選項底下講程式從哪幾種裡選，套用後寫進去的就是那幾種。"""
     _prepare(tmp_path)
     framed = "() => [...document.querySelectorAll('#zone-map .zv-zone')].filter(zone => zone.querySelector('.zv-apart')).map(zone => `${zone.dataset.wall}/${zone.dataset.zone}`).sort()"
@@ -681,16 +681,16 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
         apart = sorted(zone for group in cast(list[dict[str, list[str]]], page.evaluate(_GROUPS)) for zone in group["zones"])
         assert apart == ["y0/z1", "yL/z1", "yL/z2", "yL/z3"] and page.evaluate(framed) == apart
         expect(page.locator("#zone-legend-apart")).to_have_text("虛線框：另外指定（跟其他牆面不同）")
-        # 沒有由程式最佳化的區：按鈕灰掉，旁邊講為什麼。
+        # 沒有最佳化材料的區：按鈕灰掉，旁邊講為什麼。
         expect(page.locator("#zone-page-search")).to_be_disabled()
-        expect(page.locator("#zone-page-search-why")).to_have_text("還沒有由程式最佳化的區")
+        expect(page.locator("#zone-page-search-why")).to_have_text("還沒有最佳化材料的區")
         # 選一區：摘要點名是哪一區。
         _click_zone(page, "yL/z3")
         _expect_value(page, marked, ["yL/z3"])
         number = page.locator("#zone-map [data-wall='yL'][data-zone='z3'] .zv-badge text").text_content()
         expect(page.locator("#zone-panel h2")).to_have_text(f"前牆 {number}")
         assert "（正在改）" not in page.locator("#zone-panel h2").inner_text()
-        # 選到由程式最佳化：底下講從哪幾種裡挑；套用後那一區的清單就是那幾種。
+        # 選到最佳化材料：底下講從哪幾種裡挑；套用後那一區的清單就是那幾種。
         expect(page.locator("#zone-panel-search-from")).to_have_count(0)
         page.locator("#zone-panel-mode-search").check()
         # （#1199：是哪幾種改在底下的材料框一種一列勾著，這一句只講幾種。）
@@ -703,7 +703,7 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
         expect(page.locator("#zone-page-search-why")).to_have_count(0)
         expect(page.locator("#zone-page-search")).to_be_enabled()
         assert page.evaluate(marked) == []
-        # 規則改成指定貼一種：跟著規則的區也是指定貼的顏色，但沒有虛線框；有框的還是只有另外指定的那幾區。
+        # 規則改成指定材料：跟著規則的區也是指定材料的顏色，但沒有虛線框；有框的還是只有另外指定的那幾區。
         page.locator("#zone-rule-mode").select_option("fixed")
         page.locator("#zone-rule-material").select_option(VPR)
         _settled(page)
@@ -714,7 +714,7 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
 
 
 def test_no_item_on_the_bottom_bar_breaks_in_the_middle_whether_the_button_is_grey_or_lit(tmp_path: Path, browser: Browser) -> None:
-    """1400×1000 下，「拿去搜尋」灰掉與亮著兩種狀態：底列三項（由程式最佳化…、指定貼…、保留原樣…）每一項自己都在同一行
+    """1400×1000 下，「拿去挑材料」灰掉與亮著兩種狀態：底列三項（最佳化材料…、指定材料…、初始材質…）每一項自己都在同一行
     （括號裡的面積不准掉到下一行；整項換行可以）；灰掉時原因那一句看得到，在按鈕正下方。"""
     _prepare(tmp_path)
     # 每一項佔幾行：那一項的高除以它自己一行的高（放一個同字型、只有一個字的探針量一行多高）。

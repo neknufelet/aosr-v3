@@ -1,8 +1,8 @@
-"""由程式最佳化的區背後換成材料庫一筆（#1330，VPR 固定當背牆、程式只調前面的層）：伺服器那半邊。
+"""最佳化材料的區背後換成材料庫一筆（#1330，VPR 固定當背牆、程式只調前面的層）：伺服器那半邊。
 
-- 設計設定兩格（背後哪一筆、換之前的原牆）：同有同無、只給由程式最佳化的區、原牆不准是貼在牆上的構造；舊檔逐位不變。
+- 設計設定兩格（背後哪一筆、換之前的原牆）：同有同無、只給最佳化材料的區、原牆不准是貼在牆上的構造；舊檔逐位不變。
 - 換分區材料一批（``/api/zone-material/batch``）收 ``backing``：方案那一區放那一筆整塊材料、原牆另回；之後換回原牆、
-  改指定貼都照記的那一份原牆，不把背後那一筆當原牆。
+  改指定材料都照記的那一份原牆，不把背後那一筆當原牆。
 - 深度：最深從原牆往房間量、含背後那一筆，開跑計畫與分區檢查的前層上限都扣掉它；最深比背後還淺就擋、只講那一句。
 - 起跑配置：搜尋那一面的背材逐欄等於選的那一筆。
 - 左右對稱：兩區背後不同不綁。
@@ -110,7 +110,7 @@ def test_backing_fields_come_together_only_for_search_and_never_hold_a_mounted_w
     ZoneDesign.model_validate({"mode": "search", "backing_entry": VPR, "backing_wall": wall})
     with pytest.raises(ValidationError, match="一起給"):
         ZoneDesign.model_validate({"mode": "search", "backing_entry": VPR})
-    with pytest.raises(ValidationError, match="只給由程式最佳化的區"):
+    with pytest.raises(ValidationError, match="只給最佳化材料的區"):
         ZoneDesign.model_validate({"mode": "fixed", "backing_entry": VPR, "backing_wall": wall})
     mounted = {"kind": "mounted_on_wall", "layers": _vpr()["layers"], "wall": wall}
     with pytest.raises(ValidationError, match="不能是貼在牆上的構造"):

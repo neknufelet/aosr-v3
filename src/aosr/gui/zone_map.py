@@ -76,7 +76,7 @@ def section_layers(material: SurfaceMaterial | None) -> list[dict[str, object]] 
 
 
 def _same_as_original(original: ComparisonWalls | OriginalProblem | None, scheme: Scheme, wall: str, zone: object) -> bool:
-    """裸構造（沒貼東西的多層構造）跟指的原本那一份同一個位置一模一樣：是原牆，不是指定貼了東西
+    """裸構造（沒貼東西的多層構造）跟指的原本那一份同一個位置一模一樣：是原牆，不是指定材料了東西
     （同「這間房貼什麼」的判法 ``different_from_original``；審查 #1374）。"""
     material = getattr(zone, "material", None)
     if original is None or not isinstance(material, Assembly):
@@ -137,7 +137,7 @@ def zone_map(scheme: Scheme, design: DesignSettings | None, plan: SearchPlan, li
             mode = modes[surface]
             material = getattr(zone, "material", None)
             entry = None if material is None else registered_entry(material, library)
-            # 「指定」但其實沒貼東西（還是原本的牆）跟「這間房貼什麼」一樣畫成保留原樣；門、窗、地毯也是原本就在的東西；
+            # 「指定」但其實沒貼東西（還是原本的牆）跟「這間房貼什麼」一樣畫成初始材質；門、窗、地毯也是原本就在的東西；
             # 跟原本那一份同一個位置一模一樣的裸構造也是原牆。
             pasted = isinstance(material, MountedOnWall) or (
                 entry is not None and _special(entry, builtin_ids) is None and not _same_as_original(original, scheme, wall, zone))

@@ -1,4 +1,4 @@
-"""材料的位置與分組，供分區頁的指定貼與最佳化清單共用。"""
+"""材料的位置與分組，供分區頁的指定材料與最佳化清單共用。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
