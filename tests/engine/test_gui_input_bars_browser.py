@@ -86,6 +86,7 @@ def test_menu_keyboard_archive_and_template(tmp_path: Path, browser: Browser, re
         expect(page.get_by_role("menu")).to_be_hidden()
         open_scheme(page, ROOM)
         expect(page.locator("#save-id")).to_have_value(ROOM)
+        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")  # 封存拿鎖：打開還沒做完時按會被擋
         page.on("dialog", lambda dialog: dialog.accept())
         archive_scheme(page, ROOM)
         expect(page.locator("#scheme-archive-notice")).to_be_visible()

@@ -92,6 +92,7 @@ def test_search_waiting_for_limits_leaves_alone_a_user_who_moved_to_another_box(
         page = watched.page
         page.set_viewport_size({"width": 1440, "height": 900})
         _opened(page)
+        no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         _ceiling_form(page)
         limits = _hold(page, "**/api/zone-limits")
         _commit(page, "#layer-ceiling-0-thickness_m", "0.27")
@@ -119,6 +120,7 @@ def test_controls_with_their_own_handoff_ask_once_and_a_measured_draft_asks_none
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
+        no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         in_step(page, "#elevation-wall-x0").click()
         in_step(page, "#edit-wall-original").click()
         plans = _requests(page, "/api/plan")
@@ -149,6 +151,7 @@ def test_an_old_plan_answer_landing_while_the_newer_check_waits_for_a_resize_is_
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
+        no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         plans: list[Route] = _hold(page, "**/api/plan")
         _commit(page, "#speaker-left-x", "7.2")
         _seen(page, plans, "搬喇叭那一次平面圖檢查")

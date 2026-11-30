@@ -754,6 +754,7 @@ def test_plan_labels_are_drawn_again_on_the_way_back_after_a_change_made_on_the_
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
+        no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         _settled(page)
         asked: list[str] = []
         page.on("request", lambda request: asked.append(request.url) if request.url.endswith("/api/plan") else None)

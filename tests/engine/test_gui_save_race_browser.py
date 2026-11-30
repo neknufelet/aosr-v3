@@ -504,6 +504,7 @@ def test_why_it_was_not_opened_stays_beside_open_when_the_preview_asked_afterwar
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         # 開機那一份範例：地板換成材料構造、第一層厚度清空，預覽就回 400（同 #1193 那一題）。
+        no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         _kind_settled(page)
         with page.expect_response("**/api/input-preview") as preview:
             page.locator("#layer-floor-0-thickness_m").fill("")
