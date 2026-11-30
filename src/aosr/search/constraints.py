@@ -11,7 +11,7 @@ from aosr.config.precision_contracts import default_precision_contracts_path, fu
 from aosr.geometry.furniture import contact_margin_m
 from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
 from aosr.geometry.shoebox import Point, Room, distance
-from aosr.reporting.scheme import RoomPlan, Scheme, plan_limits
+from aosr.reporting.scheme import PlanCorner, PlanSide, RoomPlan, Scheme, plan_limits
 from aosr.search.layout import Placement, floor_area_m2
 from aosr.search.layout_settings import Box, Cabinet, LayoutSettings
 from aosr.search.sampler import Illegal
@@ -262,13 +262,25 @@ def _floor_area_amount(room: Room, plan: RoomPlan | None, settings: LayoutSettin
     return min(amounts)
 
 
+def _searched_rectangle(settings: LayoutSettings) -> RoomPlan | None:
+    """搜房型時六格全零換回長方形（沒有平面）；最短牆照樣要量，同一個輪廓不准因寫法不同判法不同。"""
+    limits = settings.room_range
+    if limits is None or limits.plan is None:
+        return None
+    side = PlanSide(front_inset_m=0.0, back_inset_m=0.0)
+    corner = PlanCorner(along_end_m=0.0, along_side_m=0.0)
+    return RoomPlan(front_wall=settings.front_wall, left=side, right=side, front_left=corner,
+                    front_right=corner, back_left=corner, back_right=corner)
+
+
 def check(project: Scheme, settings: LayoutSettings, placement: Placement) -> tuple[Violation, ...]:
     """空 tuple＝合法；每種原因只回最大違反量，不建方案、不求解、不評分。"""
     amounts: dict[Reason, float] = {}
     _record(amounts, Reason.BASE_ANGLE_OUT_OF_RANGE, _base_angle_amount(settings, placement))
     room, plan = project.scene.room_m, project.scene.plan
-    if plan is not None:
-        short = plan.plan_walls(room).shortfalls(plan_limits())
+    walls_plan = plan if plan is not None else _searched_rectangle(settings)
+    if walls_plan is not None:
+        short = walls_plan.plan_walls(room).shortfalls(plan_limits())
         if short:
             # 牆太短的平面圍不出房間：只記這一條（加上與房型無關的夾角），其餘幾何量不出來。
             _record(amounts, Reason.PLAN_WALL_TOO_SHORT, max(item.violation_m() for item in short))

@@ -4,7 +4,7 @@ from aosr.geometry.furniture import FurnitureKind, contact_margin_m
 from aosr.geometry.shoebox import Point, Room, Wall, distance
 from aosr.reporting.furniture_layout import furniture_boxes
 from aosr.reporting.scheme import ListenerPlacement, Scheme, project_facing
-from aosr.reporting.validation import SchemeProblem, SchemeValidationError
+from aosr.reporting.validation import SchemeProblem, SchemeValidationError, check_inside_plan
 from aosr.search import constraints, furniture_prefilter, layout
 from aosr.search.layout import LayoutParams, derived_listening_distance
 from aosr.search.layout_settings import Cabinet, LayoutSettings
@@ -220,6 +220,8 @@ def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: boo
         problems.append(SchemeProblem("scene.plan", "房型搜尋目前只做左右對稱，專案平面左右不對稱"))
     if problems:
         raise SchemeValidationError(tuple(problems))
+    if plan is not None:
+        check_inside_plan(project)  # 專案的喇叭與座位落在平面外，求解入口會擋；建目錄前就先擋。
 
 
 def check_room_range(project: Scheme, settings: LayoutSettings) -> None:
@@ -230,9 +232,11 @@ def check_room_range(project: Scheme, settings: LayoutSettings) -> None:
     room = project.scene.room_m
     minimum = limits.min_floor_area_m2
     if minimum is not None:
-        if limits.Lx is None and limits.Ly is None and room.Lx * room.Ly < minimum:
+        # 房型不搜時照專案平面圍出來的面積量（搜房型時上限仍是外框，只擋必定全滅的）。
+        fixed_area = layout.floor_area_m2(room, project.scene.plan if limits.plan is None else None)
+        if limits.Lx is None and limits.Ly is None and fixed_area < minimum:
             raise SchemeValidationError((SchemeProblem("settings.layout.room_range",
-                f"地板兩邊都不可調：專案地板面積 {room.Lx * room.Ly!r} m² 小於最小地板面積 {minimum!r} m²"),))
+                f"地板兩邊都不可調：專案地板面積 {fixed_area!r} m² 小於最小地板面積 {minimum!r} m²"),))
         maximum_x = room.Lx if limits.Lx is None else limits.Lx.high
         maximum_y = room.Ly if limits.Ly is None else limits.Ly.high
         if maximum_x * maximum_y < minimum:

@@ -234,3 +234,64 @@ def test_search_builds_each_candidate_plan_and_never_solves_short_walls(
             plan.left.front_inset_m, plan.left.back_inset_m, plan.front_left.along_end_m,
             plan.front_left.along_side_m, plan.back_left.along_end_m, plan.back_left.along_side_m)
         assert tuple(row.params_m[name] for name in PLAN_QUANTITIES) == values
+
+
+# ── 審查修補（#1411 codex 審查五條）：搜尋判合法的，算的入口也要收；建目錄前的預檢照平面量。──
+
+
+def test_seat_on_a_plan_wall_is_legal_for_search_and_solver() -> None:
+    """兩面側牆前後各推 0.25 m：前面座位轉到 (6.3, 2.05)，剛好貼在後牆上。長方形一向收閉區間，平面也一樣。"""
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.paths import config_path
+    from aosr.reporting.validation import checked_inputs
+    from aosr.search.layout import to_scheme
+    from tests.engine._directivity import DIRECTIVITY
+
+    project = with_plan(plan_document(side=(0.25, 0.25)))
+    chosen = plan_layout({"side_back_inset_m": {"low": 0.0, "high": 1.0}},
+                         listening_distance_m={"low": 0.5, "high": 6.0})
+    placed = place(project, chosen, LayoutParams(1.2, 1.2, 5.0))
+    assert max(seat.x for _, seat in placed.receivers) == pytest.approx(6.3, abs=1e-12)
+    assert check(project, chosen, placed) == ()
+    checked_inputs(to_scheme(project, placed, "boundary"), capabilities=load_capabilities(
+        config_path("capabilities.toml")), directivity=DIRECTIVITY, allow_plan=True)
+
+
+@pytest.mark.parametrize("endpoint", [0.0, 1.0])
+def test_all_zero_plan_still_checks_short_walls(endpoint: float) -> None:
+    """外框寬 0.4 m：前後牆都比最短牆 0.5 m 短 0.1 m。六格全零換回長方形，也一樣要記短牆。"""
+    from aosr.search.layout import params_from_unit, room_from_unit
+
+    original = stage.scheme()
+    chosen = layout_for(room_range={"Ly": {"low": 0.4, "high": 0.6},
+                                    "plan": {"front_corner_end_m": {"low": 0.0, "high": 0.1}}},
+                        spacing_m={"low": 0.1, "high": 0.2},
+                        cabinet={"width_m": 0.05, "depth_m": 0.05, "height_m": 0.1})
+    unit = dict.fromkeys(space_for(chosen), 0.5) | {"room_Ly": 0.0, "plan_front_corner_end": endpoint}
+    room = room_from_unit(unit, chosen, original)
+    candidate = project_in(original, room, plan_from_unit(unit, chosen, original), replace_plan=True)
+    placed = place(candidate, chosen, params_from_unit(unit, chosen, project=original))
+    violations = check(candidate, chosen, placed)
+    assert [item.reason for item in violations] == [Reason.PLAN_WALL_TOO_SHORT]
+    assert violations[0].amount_m == pytest.approx(0.1, rel=1e-9)
+
+
+def test_store_refuses_speaker_outside_a_fixed_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """前左角兩腿各切 2.5 m：左喇叭 (1.15, 0.95) 在切掉的三角形裡。房型不搜，建目錄前就要擋。"""
+    document = plan_document()
+    document["front_left"] = {"along_end_m": 2.5, "along_side_m": 2.5}
+    item = with_plan(document)
+    monkeypatch.setattr(stage, "scheme", lambda: item)
+    with pytest.raises(ValueError, match="speakers.left"):
+        search.make_store(tmp_path, layout=layout_for())
+    assert not (tmp_path / "searches").exists()
+
+
+def test_fixed_floor_area_precheck_uses_the_plan_area() -> None:
+    """兩面側牆各推 0.25 m：地板 6.3 × 3.6 = 22.68 m²，只搜房高、下限 24 m²，每一題都會滅，建目錄前就擋。"""
+    from aosr.search.seat_lock import check_room_range
+
+    project = with_plan(plan_document(side=(0.25, 0.25)))
+    chosen = layout_for(room_range={"Lz": {"low": 2.5, "high": 3.5}, "min_floor_area_m2": 24.0})
+    with pytest.raises(ValueError, match=r"專案地板面積 22\.(?:68|679)"):
+        check_room_range(project, chosen)

@@ -96,3 +96,12 @@ def test_unpushed_plan_matches_the_box_lane(capabilities: CapabilityTable) -> No
     assert set(actual) == set(expected)
     for pair, value in expected.items():
         assert math.isclose(actual[pair], value, rel_tol=1e-3), pair
+
+
+def test_fem_inputs_keep_the_old_positional_order(capabilities: CapabilityTable) -> None:
+    """平面是新加的一格，排在最後：舊的九個位置引數（最後兩個是分區與分區阻抗）意思不變。"""
+    built = fem_slices._checked_fem_inputs(scheme(), capabilities=capabilities, directivity=DIRECTIVITY)[1]
+    old = fem_slices.FemInputs(built.room, built.wall_impedances, built.density_kg_m3, built.sound_speed_m_s,
+                               built.frequencies_hz, built.sources, built.receivers, {}, {})
+    assert old.plan is None and old.zone_impedances == {}
+    fem_slices.FemKey.from_inputs(old)

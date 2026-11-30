@@ -58,8 +58,8 @@ class FemInputs:
     sources: Mapping[str, Point]
     receivers: Mapping[str, Point]
     partitions: Mapping[Wall, tuple[MeshRectangle, ...]] = field(default_factory=dict)
-    plan: RoomPlan | None = None
     zone_impedances: FrequencyZoneImpedances = field(default_factory=dict)
+    plan: RoomPlan | None = None  # 新加的格排最後：舊的位置引數意思不變。
 
 
 def fem_inputs(
