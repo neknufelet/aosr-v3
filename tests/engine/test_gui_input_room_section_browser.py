@@ -180,13 +180,43 @@ def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, brows
         with page.expect_request(lambda request: "/search-start?" in request.url) as went:
             page.locator("#to-step-02").click()
         query = parse_qs(urlsplit(went.value.url).query)
-        assert query == {"scheme": [ROOM], "Lz": ["3.2~3.6"], "area": ["40"]}
+        assert query == {"scheme": [ROOM], "Lz": ["3.6"], "area": ["40"]}  # 只帶「最多」：下限由 02 照方案定
         page.wait_for_function("document.getElementById('form-block') && !document.getElementById('form-block').hidden")
         assert page.locator("input[name=stage][value=one]").is_checked()
         values = [page.locator(f"#room-{axis}").input_value() for axis in ("x-low", "x-high", "z-low", "z-high", "area")]
         assert values == ["", "", "3.2", "3.6", "40"]
         assert "room_range" not in json.dumps(_stored(tmp_path, "schemes"))
         _assert_quiet(watched)
+
+
+def test_a_room_range_max_must_be_bigger_and_only_goes_to_its_own_scheme(tmp_path: Path, browser: Browser) -> None:
+    """#1342 審查：「最多」比現在小是填錯，下一步擋下、游標回那一格；連結本身就帶著範圍（右鍵複製也有）；
+    上面的尺寸改大到超過「最多」，那一格就丟掉，改回來不會冒出舊值；02 只把範圍給網址上那一份方案。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        state, link = page.locator("#room-range-state"), page.locator("#to-step-02")
+        page.locator("#room-max-Ly").fill("5")
+        expect(state).to_have_text("「最多」要比上面的尺寸大（一樣就是固定）")
+        link.click()
+        expect(page.locator("#room-max-Ly")).to_be_focused()
+        assert urlsplit(page.url).path == "/"
+        page.locator("#room-max-Ly").fill("6")
+        expect(state).to_be_hidden()
+        page.locator("#room-max-Lx").fill("8")
+        expect(link).to_have_attribute("href", re.compile(r"[?&]Lx=8(&|$)"))
+        page.locator("#room-Lx").fill("9")
+        expect(page.locator("#room-max-Lx")).to_have_value("9")
+        page.locator("#room-Lx").fill("7")
+        expect(page.locator("#room-max-Lx")).to_have_value("7")
+        expect(state).to_be_hidden()
+        page.goto(f"{base}/search-start?scheme=no-such-room&Lx=9")
+        page.locator("#scheme-pick").select_option(ROOM)
+        page.locator("#load-scheme").click()
+        page.wait_for_function("document.getElementById('form-block') && !document.getElementById('form-block').hidden")
+        assert not page.locator("input[name=stage][value=one]").is_checked()
+        assert page.locator("#room-x-high").input_value() == ""
 
 
 def test_card_lines_follow_the_coordinates_and_the_posture(tmp_path: Path, browser: Browser) -> None:

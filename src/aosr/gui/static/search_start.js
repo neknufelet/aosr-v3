@@ -11,9 +11,14 @@ const byId = (id) => document.getElementById(id);
 const params = new URLSearchParams(window.location.search);
 let schemeId = params.get("scheme");
 let selectedJob = params.get("job");
-// 01 房間帶來的房型範圍（#1342：?Lx=5~7&area=20，room_range.js）：有就預設第一階段（搜房型），讀進方案時只帶一次。
-let roomFromInput = ["Lx", "Ly", "Lz"].some((key) => params.has(key))
-  ? Object.fromEntries(["Lx", "Ly", "Lz", "area"].map((key) => [key, params.get(key)])) : null;
+// 01 房間帶來的房型範圍（#1342：?Lx=7.5&area=20，room_range.js，只帶「最多」）：只給網址上那一份方案、只帶一次；
+// 下限是讀進來的那一份方案的尺寸（不信 01 畫面上沒存的字），最多不比它大的那一邊就是固定。
+const RANGE_KEYS = ["Lx", "Ly", "Lz", "area"];
+const positive = (text) => (text !== null && text.trim() !== "" && Number(text) > 0 ? Number(text) : null);
+let roomFromInput = ["Lx", "Ly", "Lz"].some((key) => positive(params.get(key)) !== null)
+  ? {scheme: params.get("scheme"), ...Object.fromEntries(RANGE_KEYS.map((key) => [key, positive(params.get(key))]))} : null;
+const rangeLink = roomFromInput ? RANGE_KEYS.filter((key) => roomFromInput[key] !== null)
+  .map((key) => `&${key}=${encodeURIComponent(roomFromInput[key])}`).join("") : "";
 let facts = null;
 window.searchFacts = () => facts;  // 02 的平面圖（search_plan.js）讀房間與主位
 let previous = [];
@@ -360,7 +365,9 @@ async function loadScheme() {
     byId("form-block").hidden = false;
     applyRoomFromInput();
   }
-  history.replaceState(null, "", `?scheme=${encodeURIComponent(schemeId)}${selectedJob ? `&job=${selectedJob}` : ""}`);
+  // 01 帶來的範圍留在網址上（重新整理照樣是那一組）；換讀別份方案就不留。
+  const kept = rangeLink && params.get("scheme") === schemeId ? rangeLink : "";
+  history.replaceState(null, "", `?scheme=${encodeURIComponent(schemeId)}${kept}${selectedJob ? `&job=${selectedJob}` : ""}`);
   changed();
 }
 
@@ -368,12 +375,16 @@ function applyRoomFromInput() {
   if (!roomFromInput) return;
   const wanted = roomFromInput;
   roomFromInput = null;
+  if (facts?.scheme_id !== wanted.scheme) return;  // 讀的不是 01 那一份：範圍不套到別間房
+  const spans = [["Lx", "x"], ["Ly", "y"], ["Lz", "z"]].map(([key, axis]) => {
+    const lo = facts.room_m?.[key], hi = wanted[key];
+    return [axis, Number.isFinite(lo) && hi !== null && hi > lo ? {low: lo, high: hi} : null];
+  });
+  if (!spans.some(([, span]) => span)) return;
   document.querySelector("input[name=stage][value=one]").checked = true;
-  for (const [key, axis] of [["Lx", "x"], ["Ly", "y"], ["Lz", "z"]]) {
-    const [lo, hi] = (wanted[key] ?? "").split("~");
-    if (hi !== undefined) putSpan(`room-${axis}-low`, `room-${axis}-high`, {low: lo, high: hi});
-  }
-  if (wanted.area) put("room-area", wanted.area);
+  // 上一場帶入的房型範圍整組換掉：01 說固定的那一邊就是固定，地板下限也照 01（沒填就空）。
+  for (const [axis, span] of spans) putSpan(`room-${axis}-low`, `room-${axis}-high`, span);
+  put("room-area", wanted.area);
 }
 
 async function loadPrevious(read) {
