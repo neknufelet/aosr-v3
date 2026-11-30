@@ -83,7 +83,7 @@ def _figures(page: Page, summary: ResultSummary, unsure: list[CaveatItem]) -> No
         expect(card.locator(".rs-note")).to_contain_text("原牆 未算")
         expect(card.locator(".rs-tag")).to_have_text([f"N{index + 1}" for index, item in enumerate(unsure)
                                                       if figure.category in item.categories])
-    tagged = sum(1 for figure in summary.figures if any(figure.category in item.categories for item in unsure))
-    expect(page.locator("#unsure-button")).to_have_text(
-        f"{tagged} 個數字有可能不準的地方 ▸" if tagged else f"{len(unsure)} 處可能不準 ▸")
+    # 第一層只有一個數，而且等於點開之後的標題與條數（上線後看到「5 個數字」和「10 處」並存才改）。
+    expect(page.locator("#unsure-button")).to_have_text(f"{len(unsure)} 處可能不準 ▸")
+    expect(page.locator("#unsure-title")).to_have_text(f"{len(unsure)} 處可能不準")
     expect(page.locator("#unsure-list li .rs-why")).to_have_text([f"{item.short} ▸" for item in unsure])
