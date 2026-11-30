@@ -39,6 +39,7 @@ def _wait_routes(page: Page, held: list[Route], count: int) -> None:
 def _press_search_with_one_more_zone_ready(page: Page, sent: list[str]) -> tuple[dict[str, float], dict[str, float]]:
     """一區已經最佳化材料；另一區切換做法後又選回原樣。回圖上另一區與套用鈕的位置（等一下拿真滑鼠去點）。"""
     _open_overview(page)
+    no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；背景自動存檔重讀清單會被扣住結果清單那一手接走
     _settled(page)
     _click_zone(page, "yL/z3")
     page.locator("#zone-panel-mode-search").check()

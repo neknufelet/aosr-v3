@@ -260,6 +260,7 @@ def test_delete_pair_before_limits_reply(tmp_path: Path, browser: Browser, undo:
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, NAME)
+        no_autosave(page)  # 下面接「下一筆 /api/plan」；背景自動存檔先問的那一筆不能被它接走
         in_step(page, "#elevation-wall-y0").click()
         _settled(page)
         if undo:
