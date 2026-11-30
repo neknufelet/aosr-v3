@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 
 import numpy as np
@@ -27,8 +27,9 @@ from aosr.physics.report_path_table import PathTableData, build_path_table
 from aosr.physics.report_source import SourceModelKind
 from aosr.physics.shell_paths import shell_path_table
 from aosr.physics.reflection_window import build_reflection_window
+from aosr.physics.report_path_output import PathRow
 from aosr.physics.report_plan import RoomPlan
-from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
+from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces, report_wall_name
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_scheme_inputs
@@ -101,13 +102,14 @@ def test_flat_plan_with_furniture_path_table_matches(box_and_flat: tuple[SchemeR
             return (getattr(row, "order"), getattr(row, "wall_sequence"), getattr(row, "furniture_id"),
                     getattr(row, "furniture_face"))
 
-        # 先比整張表的列（含重複的列）一樣多，再逐列比數值。
+        # 兩張表各自排好（同鍵的重複列照數值排）再一對一比：多一列、少一列、重複列裡哪一列數值錯都會紅。
+        def ordered(rows: Sequence[PathRow]) -> list[PathRow]:
+            return sorted(rows, key=lambda row: (repr(key(row)), row.distance_m, row.relative_direct_energy))
+
         assert Counter(map(key, table_box.rows)) == Counter(map(key, table_flat.rows))
-        rows_box = {key(row): row for row in table_box.rows}
-        rows_flat = {key(row): row for row in table_flat.rows}
         assert "cloud" in {row.furniture_id for row in table_flat.rows}
-        for name, row in rows_box.items():
-            other = rows_flat[name]
+        for row, other in zip(ordered(table_box.rows), ordered(table_flat.rows), strict=True):
+            assert key(row) == key(other)
             assert math.isclose(row.distance_m, other.distance_m, rel_tol=1e-12)
             assert np.allclose(row.direction_vector, other.direction_vector, rtol=0.0, atol=1e-12)
             assert np.allclose(row.relative_direct_energy, other.relative_direct_energy, rtol=1e-10, atol=0.0)
@@ -152,8 +154,8 @@ def test_cut_room_with_furniture_runs_and_decays_faster(capabilities: Capability
         # 牆面列＝空房那張表扣掉被擋的（只減不補），而且真的有被擋的列與天雲列。
         blocked = Counter(table.blocked_wall_paths or ())
         walls = Counter((row.order, row.wall_sequence) for row in table.rows if row.furniture_id is None)
-        assert blocked and walls == Counter((row.order, row.wall_sequence) for row in empty.rows) - Counter(
-            {(len(sequence), sequence): count for sequence, count in blocked.items()})
+        assert blocked and walls + Counter({(len(sequence), sequence): count for sequence, count in blocked.items()}
+                                          ) == Counter((row.order, row.wall_sequence) for row in empty.rows)
         assert "cloud" in {row.furniture_id for row in table.rows}
         for a, b in zip(pair_plain.report.bands, pair_furnished.report.bands, strict=True):
             assert a.t20_s is not None and b.t20_s is not None and b.t20_s < a.t20_s
@@ -265,6 +267,26 @@ def test_corner_hit_blocked_sequence_names_walls_like_the_box() -> None:
     assert flat.blocked_wall_paths == box.blocked_wall_paths
     assert Counter((row.order, row.wall_sequence) for row in box.rows) == Counter(
         (row.order, row.wall_sequence) for row in flat.rows)
+
+
+def test_near_corner_hits_keep_the_mirror_order() -> None:
+    """靠近牆角但不是同一點的兩次反射照鏡射先後列（長方體也是）；斜牆一樣（複查反例）。"""
+    inputs = _inputs(plan=None)
+    box, flat = _two_tables(inputs, _plan(), (), source=Point(1.0, 1.0, 1.0), receiver=Point(3.000001, 3.0, 1.0),
+                            order=2)
+    sequences = Counter((row.order, row.wall_sequence) for row in box.rows)
+    assert sequences[(2, ("y0", "x0"))] == 1 and sequences == Counter((row.order, row.wall_sequence) for row in flat.rows)
+    cut = _plan(front_left={"along_end_m": 1.0, "along_side_m": 1.0})
+    solved = report_io.solver_inputs(inputs)
+    source, receiver = (1.0, 1.0, 1.0), (1.5, 1.5, 2.000001)
+    table = shell_path_table(plan_faces(PlanRoom.of(cut, solved.room)), source, receiver, max_order=2,
+                             tol_m=SHELL_GEOMETRY_TOL_M)
+    mirror = Counter((int(table.order[index]), tuple(report_wall_name(PlanRoom.of(cut, solved.room), table.layers[int(layer)])
+                                                     for layer in table.bounce_layer[index, :int(table.order[index])][::-1]))
+                     for index in range(table.path_count))
+    _, flat_cut = _two_tables(inputs, cut, (), source=Point(*source), receiver=Point(*receiver), order=2)
+    assert mirror[(2, ("front_left", "floor"))] >= 1
+    assert Counter((row.order, row.wall_sequence) for row in flat_cut.rows) == mirror
 
 
 def test_furniture_rows_use_the_directional_direct_energy(capabilities: CapabilityTable) -> None:
