@@ -22,7 +22,7 @@ from typing import BinaryIO, ClassVar, Final, Literal, Self, TypeAlias
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from aosr.search.constraints import ROOM_REASONS, Reason
-from aosr.search.layout import CLOUD_TILT, LOCKED_UNIT_SPACE, UNIT_SPACE, meter_quantities_for, space_for
+from aosr.search.layout import CLOUD_TILT, LOCKED_UNIT_SPACE, PLAN_QUANTITIES, UNIT_SPACE, meter_quantities_for, space_for
 from aosr.search.sampler import Excluded, Illegal, Outcome, Proposal, RankingZone, SamplerSettings, Scored
 from aosr.search.store import CANDIDATES_DIR, SearchStore, candidate_name
 
@@ -211,10 +211,18 @@ class LedgerRowV2(LedgerRow):
     @field_validator("params_m")
     @classmethod
     def _meter_parameters(cls, value: dict[str, float]) -> dict[str, float]:
-        # 天雲傾角（度）可以是零或負的，但要在 −90 到 90 度之間（不含端點）；其餘都是距離。
-        if any(not math.isfinite(number) or (not -90.0 < number < 90.0 if name == CLOUD_TILT else number <= 0)
-               for name, number in value.items()):
-            raise ValueError("meter parameters must be finite positive distances (cloud tilt: strictly within ±90°)")
+        # 天雲傾角（度）可以是零或負的，但要在 −90 到 90 度之間（不含端點）；房型格（PLAN_QUANTITIES）是往外框裡推多少，
+        # 0＝不推，所以可以是 0；其餘距離與邊長必須是正的。
+        def bad(name: str, number: float) -> bool:
+            if not math.isfinite(number):
+                return True
+            if name == CLOUD_TILT:
+                return not -90.0 < number < 90.0
+            return number < 0 or (number == 0 and name not in PLAN_QUANTITIES)
+
+        if any(bad(name, number) for name, number in value.items()):
+            raise ValueError("meter parameters must be finite positive distances "
+                             "(plan insets may be zero; cloud tilt: strictly within ±90°)")
         return value
 
 

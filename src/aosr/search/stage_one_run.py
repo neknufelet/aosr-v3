@@ -85,9 +85,12 @@ class _StageOneRunner(_Runner):
             if self.store.settings.layout.room_range is None:
                 meters[number] = layout.params_to_meters(params)
             else:
-                room = layout.room_from_unit(proposal.params, self.store.settings.layout, project)
-                project = layout.project_in(project, room)
-                meters[number] = layout.params_to_meters(params, room)
+                chosen = self.store.settings.layout
+                room = layout.room_from_unit(proposal.params, chosen, project)
+                plan = layout.plan_from_unit(proposal.params, chosen, project)
+                project = layout.project_in(project, room, plan, replace_plan=True)
+                meters[number] = layout.params_to_meters(params, room, plan=plan,
+                                                         plan_recorded=chosen.room_range is not None and chosen.room_range.plan is not None)
             placement = layout.place(project, self.store.settings.layout, params)
             violations = constraints.check(project, self.store.settings.layout, placement)
             if violations:
