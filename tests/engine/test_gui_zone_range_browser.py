@@ -459,9 +459,20 @@ def test_when_the_range_check_cannot_reach_the_server_nothing_is_applied_and_the
 # ───── 修補 1（審查第 1 輪 S1～S7）：每一處判斷各一題 ─────
 
 def _fake_limits(page: Page, answer: Doc) -> None:
-    """套用前那一次限制檢查改回考卷編的回覆（只這一次；之後的照常交伺服器判）。回覆的形狀照 ``zone_limits.py``。"""
+    """套用前那一次限制檢查改回考卷編的回覆（只這一次；之後的照常交伺服器判）。回覆的形狀照 ``zone_limits.py``。
+    認的是請求本身：套用前那一次（``rangesPass``）不要候選列；背景重判（改了東西順手問）帶 ``include_candidate_rows``，
+    照常交伺服器——不准它剛好先出去、把考卷編的這一份拿走（#1435）。"""
     body = json.dumps(answer, ensure_ascii=False)
-    page.route("**/api/zone-limits", lambda route: route.fulfill(status=200, content_type="application/json", body=body), times=1)
+    used: list[Route] = []
+
+    def answer_once(route: Route) -> None:
+        if used or "include_candidate_rows" in (route.request.post_data_json or {}):
+            route.fallback()
+            return
+        used.append(route)
+        route.fulfill(status=200, content_type="application/json", body=body)
+
+    page.route("**/api/zone-limits", answer_once)
 
 
 def _retype(page: Page, selector: str, text: str) -> None:
@@ -504,7 +515,11 @@ def test_the_apply_check_needs_a_checked_answer_with_no_design_red_and_ignores_r
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         _fake_limits(page, {"status": "checked", "design": [], "walls": {}, "caps": {}, "red": 1, "refusals": [],
                             "zones": {"yL": {"z1": [{"code": "depth_over", "level": "red", "text": "考卷編的：這一區的最深放不下"}]}}})
-        _apply(page)
+        # 套用要走完檢查、寫材料（伺服器真的在算）、整頁重畫才關小框：等寫材料那一次回來了再看，不拿 5 秒去賭（#1435）。
+        with page.expect_response(lambda response: response.url.endswith("/api/zone-material/batch")):
+            page.locator("#zone-panel-apply").click()
+        expect(page.locator("#zone-panel")).to_have_count(0)
+        _settled(page)
         zones = cast(dict[str, dict[str, Doc]], page.evaluate("() => zoneDesign.zones"))
         assert zones["yL"]["z1"] == {**SEARCH, "ranges": {WOOL: {"porous_m": [0.05, 0.2], "cavity_m": [0.0, 0.15]}}}
         assert watched.page_errors == [] and watched.console_errors == []
