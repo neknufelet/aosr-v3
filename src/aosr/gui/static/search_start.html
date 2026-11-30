@@ -10,8 +10,10 @@
   <script src="/static/app_shell.js" defer></script>
   <script src="/static/search_start.js" defer></script>
   <script src="/static/search_plan.js" defer></script>
+  <script src="/static/room3d.js" defer></script>
   <script src="/static/search_source.js" defer></script>
   <script src="/static/search_cloud.js" defer></script>
+  <script src="/static/search_results.js" defer></script>
 </head>
 <body class="app">
 <div class="top-scheme ss-source" data-top-tools>
@@ -33,9 +35,11 @@
 </div>
 <div class="app-cols ss-cols">
   <main class="app-center ss-main">
-    <div class="ss-views"><span class="seg" role="group" aria-label="圖"><button type="button" aria-pressed="true">平面</button></span>
+    <div class="ss-views"><span class="seg" role="group" aria-label="圖"><button type="button" id="view-plan" aria-pressed="true">平面</button><button type="button" id="view-3d" aria-pressed="false" title="按住拖曳旋轉">3D</button></span>
       <button id="add-keep-out" type="button">＋ 禁區</button><span id="plan-note" class="ss-note"></span></div>
     <svg id="ss-plan" role="img" aria-label="喇叭與主位能動的範圍"></svg>
+    <canvas id="room-3d" role="img" aria-label="房間 3D 圖（按住拖曳旋轉）" hidden></canvas>
+  <details id="run-log" class="fold"><summary><span class="l2">第三層</span>執行紀錄 ▸</summary>
   <section id="jobs-block">
     <h2>搜過的 <a class="ss-all" href="/searches">全部進度 ▸</a> <span id="connection" class="ss-note" aria-live="polite">正在讀取…</span></h2>
     <div id="job-list"><p>還沒有從網頁開的擺位搜尋。</p></div>
@@ -55,6 +59,7 @@
     <p id="job-message" aria-live="polite"></p>
     <details><summary>每一步的輸出最後幾行</summary><div id="job-steps"></div></details>
   </section>
+  </details>
   </main>
   <aside class="app-right ss-panel">
   <section id="form-block" hidden>
@@ -168,10 +173,22 @@
   </section>
   </aside>
 </div>
+  <section id="placement-result" aria-labelledby="pr-title" hidden>
+    <div class="pr-head"><h3 id="pr-title">搜擺位結果</h3><span id="pr-conv"></span><span id="pr-conv-chart"></span></div>
+    <div id="pr-cols" class="pr-cols">
+      <div><p class="lbl">前 5 組 · 合分 · 低頻起伏 · 最強反射</p><ol id="pr-list"></ol></div>
+      <div id="pr-detail"><p id="pr-pick"></p><p id="pr-facts"></p>
+        <p class="lbl">主位（白）與周圍座位（灰）頻響 · 20–200 Hz</p><div id="pr-lf"></div>
+        <p class="lbl">主位早期反射 · 比直達聲低多少　<span id="pr-refl-sum"></span></p><div id="pr-refl"></div></div>
+    </div>
+  </section>
 <footer id="ss-go" class="ss-go">
   <p id="form-message" aria-live="polite"></p>
   <p id="start-message" aria-live="polite"></p>
   <p id="busy-line" class="notice" hidden></p>
+  <p id="pr-note" aria-live="polite"></p>
+  <span id="pr-progress" class="prog-box" hidden><span class="prog" role="presentation"></span><span id="pr-progress-text" class="num"></span></span>
+  <button id="pr-stop" type="button" hidden>停止</button>
   <label id="budget-box">最多<input id="budget" type="number" min="1" step="1" aria-label="搜擺位最多幾題">題</label>
   <span id="ss-eta" class="num" aria-live="polite"></span>
   <button id="start" type="button" class="primary">開始搜擺位</button>

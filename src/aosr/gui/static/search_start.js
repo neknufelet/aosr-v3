@@ -382,6 +382,7 @@ async function loadScheme() {
   changed();
   window.drawSearchSource?.();
   window.loadSearchCloud?.();
+  window.followPlacementSearch?.();
 }
 window.reloadSearchScheme = () => loadScheme();
 
@@ -575,6 +576,7 @@ async function start() {
   changed();
   say("form-message", "");
   await refresh();
+  window.followPlacementSearch?.();
 }
 
 function busyWho(busy) {
@@ -697,6 +699,7 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("job-stop").addEventListener("click", () => act("stop"));
   byId("job-resume").addEventListener("click", () => act("resume"));
   byId("job-select").addEventListener("click", () => act("select"));
+  if (selectedJob) byId("run-log").open = true;  // 從別頁點「這一跑」進來：執行紀錄打開
   loadSchemes();
   refresh();
   setInterval(refresh, POLL_MS);

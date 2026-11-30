@@ -62,7 +62,11 @@ function draw() {
     svg.append(node("rect", {x: x - 5, y: y - 5, width: 10, height: 10, class: "handle", "data-drag": kind, ...extra}));
   };
   const box = (corners, attrs) => svg.append(node("polygon", {points: corners.map(px).map(p => p.join(",")).join(" "), ...attrs}));
-  const text = (point, words, attrs = {}) => { const [x, y] = px(point); svg.append(node("text", {x, y, ...attrs}, words)); };
+  // 靠右邊的字往左對齊（不跑出圖外）。
+  const text = (point, words, attrs = {}) => {
+    const [x, y] = px(point), anchor = x > width * 0.72 ? {"text-anchor": "end"} : {};
+    svg.append(node("text", {x, y, ...attrs, ...anchor}, words));
+  };
   const pattern = node("pattern", {id: "hatch", width: 7, height: 7, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)"});
   pattern.append(node("line", {x1: 0, y1: 0, x2: 0, y2: 7, stroke: "currentColor", "stroke-width": 1.2}));
   const defs = node("defs", {});
@@ -111,6 +115,18 @@ function draw() {
       {class: "word", dy: -12, "text-anchor": "middle"});
     handle(at(Math.min(front[0] + listen[0], deep), 0), "listen-low");
     handle(at(Math.min(front[1] + listen[1], deep), 0), "listen-high");
+  }
+  // 搜擺位結果點了一組：那一組的兩支喇叭（小方塊）與主位（圓）畫實線。
+  const placed = window.searchChosenPlacement?.();
+  if (placed) {
+    for (const point of Object.values(placed.speakers)) {
+      const [x, y] = px([point.x, point.y]);
+      svg.append(node("rect", {x: x - 7, y: y - 7, width: 14, height: 14, class: "placed"}));
+    }
+    if (placed.primary_m) {
+      const [x, y] = px(placed.primary_m);
+      svg.append(node("circle", {cx: x, cy: y, r: 7, class: "placed"}));
+    }
   }
   // 天雲（投影）：中心在兩喇叭中點與主位的正中間（搜尋每一組照自己的重算），這裡取範圍的中間；深邊順面向軸。
   const cloud = window.searchCloud?.();
@@ -216,7 +232,25 @@ function up(event) {
 let queued = 0;
 function later() { cancelAnimationFrame(queued); queued = requestAnimationFrame(draw); }
 window.drawSearchPlan = later;
+// 3D 畫這份方案；搜擺位結果選了一組，就畫那一組的喇叭、座位與家具（同平面圖上的實心那一組）。
+window.room3dScheme = () => {
+  const doc = window.searchSchemeDocument?.();
+  const placed = doc && window.searchChosenPlacement?.();
+  if (!placed) return doc ?? null;
+  const speakers = Object.fromEntries(Object.entries(doc.speakers || {}).map(([key, value]) => [key, {...value, ...(placed.speakers?.[key] || {})}]));
+  const points = (doc.receiver_set?.points || []).map((point) => ({...point, position_m: placed.receivers?.[point.receiver_id] ?? point.position_m}));
+  return {...doc, speakers, receiver_set: {...doc.receiver_set, points}, furniture: placed.furniture ?? doc.furniture};
+};
+function show(view) {
+  for (const [id, name] of [["view-plan", "plan"], ["view-3d", "3d"]]) byId(id)?.setAttribute("aria-pressed", String(view === name));
+  byId("ss-plan").toggleAttribute("hidden", view !== "plan");  // svg 沒有 .hidden 這個屬性
+  byId("room-3d").hidden = view !== "3d";
+  byId("add-keep-out").hidden = view !== "plan";
+  if (view === "3d") window.drawRoom3d?.(); else later();
+}
 window.addEventListener("DOMContentLoaded", () => {
+  byId("view-plan")?.addEventListener("click", () => show("plan"));
+  byId("view-3d")?.addEventListener("click", () => show("3d"));
   for (const id of ["form-block", "scheme-block"]) {
     byId(id)?.addEventListener("input", later);
     byId(id)?.addEventListener("change", later);

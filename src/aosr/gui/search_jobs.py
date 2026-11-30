@@ -43,6 +43,7 @@ from aosr.gui.gradient_jobs import (
     REPO_ROOT, SEARCH_UNIT_PREFIX, ActionRefused, LaunchFailed, Launcher, tail_lines, write_text_atomic,
 )
 from aosr.gui.material_editor import plain_error
+from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
 from aosr.gui.room_search import RoomSearchRefused, room_curve, room_rows, room_search_settings, stage_one_snapshot
 from aosr.gui.search_exec import Chain, ChainStep, StepName
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
@@ -479,6 +480,30 @@ class SearchJobs:
         except (RoomSearchRefused, OSError) as error:
             raise ActionRefused(str(error)) from error
 
+    def _placement_folder(self, job_id: str) -> Path:
+        with self.lock:
+            job = self._job(job_id)
+            folder = self.folder(job)
+        if job.stage_one or folder is None:
+            raise ActionRefused("這一跑不是搜擺位，或搜尋資料夾還沒建好")
+        return folder
+
+    def placements(self, job_id: str) -> dict[str, object]:
+        """02 搜擺位結果帶：收斂與細算前 5 組。"""
+        try:
+            return placement_rows(self._placement_folder(job_id))
+        except (PlacementRefused, OSError, ValueError) as error:
+            raise ActionRefused(f"搜擺位結果讀不到：{_plain(error)}") from error
+
+    def placement(self, job_id: str, trial: str) -> dict[str, object]:
+        """選中那一組（試算編號，或 baseline＝原方案）的座位頻響與早期反射。"""
+        if trial != "baseline" and not trial.isdigit():
+            raise ActionRefused("試算編號要是整數或 baseline")
+        try:
+            return placement_detail(self._placement_folder(job_id), None if trial == "baseline" else int(trial))
+        except (PlacementRefused, OSError, ValueError) as error:
+            raise ActionRefused(str(error)) from error
+
     def get(self, job_id: str) -> dict[str, object]:
         with self.lock:
             return self.view(self._job(job_id))
@@ -611,6 +636,14 @@ class SearchJobHandlers:
         job_id, trial = request.path_params["job_id"], request.path_params["trial"]
         return await self._respond(lambda: self.jobs.room_curve(job_id, trial))
 
+    async def placements(self, request: Request) -> Response:
+        job_id = request.path_params["job_id"]
+        return await self._respond(lambda: self.jobs.placements(job_id))
+
+    async def placement(self, request: Request) -> Response:
+        job_id, trial = request.path_params["job_id"], request.path_params["trial"]
+        return await self._respond(lambda: self.jobs.placement(job_id, trial))
+
     async def item(self, request: Request) -> Response:
         job_id = request.path_params["job_id"]
         return await self._respond(lambda: self.jobs.get(job_id))
@@ -639,4 +672,6 @@ def search_job_routes(jobs: SearchJobs) -> list[Route]:
             Route("/api/search-jobs/{job_id}", handlers.item),
             Route("/api/search-jobs/{job_id}/rooms", handlers.rooms),
             Route("/api/search-jobs/{job_id}/rooms/{trial}", handlers.room_curve),
+            Route("/api/search-jobs/{job_id}/placements", handlers.placements),
+            Route("/api/search-jobs/{job_id}/placements/{trial}", handlers.placement),
             Route("/api/search-jobs/{job_id}/{action}", handlers.action, methods=["POST"])]

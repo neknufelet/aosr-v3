@@ -106,6 +106,19 @@ function drawRoom3d() {
   const wallMiddle = {x0: [0, Ly / 2], xL: [Lx, Ly / 2], y0: [Lx / 2, 0], yL: [Lx / 2, Ly]}[frontWall];
   if (wallMiddle) label("前牆", [...wallMiddle, Lz * 0.85]);
   label("地板", [Lx * 0.9, Ly / 2, 0]);
+  // 天雲：照方案存的位置畫成一片薄板（02 開了天雲才有）；寬照轉向，0 度沿 x。
+  for (const item of drawn.furniture || []) {
+    const bottom = item?.placement?.bottom_center_m;
+    if (item?.kind !== "ceiling_cloud" || !Array.isArray(bottom)) continue;
+    const turn = (item.placement.yaw_deg || 0) * Math.PI / 180, w = [Math.cos(turn), Math.sin(turn)], d = [-w[1], w[0]];
+    const corner = (a, b, z) => [bottom[0] + w[0] * a * item.width_m / 2 + d[0] * b * item.depth_m / 2,
+                                 bottom[1] + w[1] * a * item.width_m / 2 + d[1] * b * item.depth_m / 2, z];
+    const rings = [bottom[2], bottom[2] + item.height_m].map(z => [corner(-1, -1, z), corner(1, -1, z), corner(1, 1, z), corner(-1, 1, z)]);
+    const edges = [];
+    for (let i = 0; i < 4; i++) edges.push([rings[0][i], rings[0][(i + 1) % 4]], [rings[1][i], rings[1][(i + 1) % 4]], [rings[0][i], rings[1][i]]);
+    stroke(edges, soft, 1);
+    label("天雲", [bottom[0], bottom[1], bottom[2] - 0.15]);
+  }
   const primary = drawn.receiver_set?.points?.find(point => point.role === "primary");
   const seat = primary ? primary.position_m : [Lx * 0.55, Ly / 2, 1.2];
   const setup = drawn.speaker_setup;

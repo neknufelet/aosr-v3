@@ -127,3 +127,33 @@ body.app{display:flex;flex-direction:column;min-height:100vh}
 .app .ss-cloud details.fold>summary:after{content:none}
 #ss-plan .cloud{fill:none;stroke:var(--soft);stroke-width:1.2;stroke-dasharray:6 4}
 body:has(#form-block[hidden]) #budget-box{visibility:hidden}   /* 表單還沒亮（上一場設定還沒回來）不准先打題數，免得晚到的把它蓋掉（#1188 第 3 條） */
+/* 搜擺位結果帶（跟 01 搜房型結果同一個樣子）：一行收斂＋小圖，左前 5 組、右選中那一組的兩張圖。 */
+#placement-result{margin:0;padding:16px 22px 12px;border-top:1px solid var(--line-strong)}
+#placement-result[hidden]{display:none}
+.pr-head{display:flex;align-items:center;gap:16px;margin:0 0 10px;flex-wrap:wrap}
+.pr-head h3{margin:0;font-size:15px;font-weight:500}
+#pr-conv{font-size:13px;color:var(--soft)}
+#pr-conv-chart svg{display:block;width:300px;height:40px}
+.pr-cols{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:32px;align-items:start}
+.pr-cols[hidden]{display:none}
+#placement-result .lbl{margin:0 0 6px;font-size:12px;color:var(--faint);letter-spacing:.08em}
+#pr-list{list-style:none;margin:0;padding:0;border:1.5px solid var(--ctl-line);background:var(--ctl)}
+#pr-list li+li{border-top:1px solid var(--line-strong)}
+.app #pr-list button{display:flex;justify-content:space-between;gap:12px;width:100%;border:0;background:none;padding:8px 12px;font-size:13px;text-align:left}
+.app #pr-list button[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
+#pr-list .num{font-variant-numeric:tabular-nums;white-space:nowrap}
+#pr-pick{margin:0 0 6px;font-size:15px}
+#pr-pick::before{content:attr(data-index);font-size:12px;color:var(--faint);margin-right:12px}
+#pr-facts{margin:0 0 12px;font-size:13px;color:var(--soft)}
+#pr-lf svg,#pr-refl svg{display:block;width:100%;height:auto;margin-bottom:12px}
+#pr-refl-sum{color:var(--soft);letter-spacing:0}
+.prog-box{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--soft)}
+.prog-box[hidden]{display:none}
+#run-log{margin-top:18px}
+@media (max-width:1100px){.pr-cols{grid-template-columns:minmax(0,1fr)}}
+#ss-plan .placed{fill:var(--bg);stroke:var(--ink);stroke-width:2}
+
+/* 02 的 3D（同 01 那一張，room3d.js）：跟平面圖同一格，切換時另一張藏起來 */
+#room-3d{display:block;width:100%;height:560px;cursor:grab;touch-action:none}
+#room-3d[hidden],#ss-plan[hidden]{display:none}
+.app .ss-views #add-keep-out[hidden]{display:none}

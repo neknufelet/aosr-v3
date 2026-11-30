@@ -4,7 +4,8 @@
 (() => {
 const byId = (id) => document.getElementById(id);
 let documentNow = null;   // 這份方案整份（存回去用）
-let busy = false;
+let saved = 0;            // 存過幾次：讀檔讀到一半又存了，讀回來的那份就舊了、不用
+let queue = Promise.resolve();  // 改動排隊一件一件存，存到一半再改不會被吃掉
 
 const cloudOf = (doc) => (doc?.furniture || []).find((item) => item.kind === "ceiling_cloud") || null;
 const number = (value) => String(Number(Number(value).toFixed(3)));
@@ -36,13 +37,15 @@ function render() {
   const toggle = byId("cloud-on");
   toggle.setAttribute("aria-pressed", String(Boolean(cloud)));
   byId("cloud-fields").hidden = !cloud;
-  if (cloud) {
-    byId("cloud-width").value = number(cloud.width_m);
-    byId("cloud-depth").value = number(cloud.depth_m);
-    byId("cloud-thick").value = number(cloud.height_m * 100);
-    byId("cloud-gap").value = number((room.Lz - cloud.placement.bottom_center_m[2]) * 100);
+  if (cloud) {  // 正在打字的那一格不蓋掉
+    const fill = (id, value) => { if (document.activeElement !== byId(id)) byId(id).value = number(value); };
+    fill("cloud-width", cloud.width_m);
+    fill("cloud-depth", cloud.depth_m);
+    fill("cloud-thick", cloud.height_m * 100);
+    fill("cloud-gap", (room.Lz - cloud.placement.bottom_center_m[2]) * 100);
   }
   window.drawSearchPlan?.();
+  window.drawRoom3d?.();
   const others = (documentNow.furniture || []).filter((item) => item.kind !== "ceiling_cloud");
   const names = {sofa: "沙發", coffee_table: "茶几", desk: "書桌"};
   byId("furniture-list").textContent = others.length
@@ -52,56 +55,58 @@ function render() {
 }
 
 async function load() {
-  const facts = window.searchFacts?.();
-  documentNow = null;
-  if (facts) {
-    try { documentNow = (await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "GET")).scheme; }
-    catch (error) { say(`方案讀不到：${error.message}`, true); }
-  }
+  const facts = window.searchFacts?.(), since = saved;
+  if (!facts) { documentNow = null; render(); return; }
+  try {
+    const fresh = (await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "GET")).scheme;
+    if (since === saved) documentNow = fresh;
+  } catch (error) { say(`方案讀不到：${error.message}`, true); }
   render();
 }
 window.loadSearchCloud = load;
 window.searchCloud = () => cloudOf(documentNow);
+window.searchSchemeDocument = () => documentNow;
 
 // 存回方案，再讓頁面重讀這一份（表單照填的留著）；存不了照伺服器講的（算過的方案要回 01 另存新名字）。
 async function save(next) {
-  if (busy) return;
-  busy = true;
   say("存檔中…");
   try {
     await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "PUT", next);
+    saved += 1;
     documentNow = next;
-    say("");
+    say("已存");
     await window.reloadSearchScheme?.();
   } catch (error) {
     say(error.message, true);
-  } finally {
-    busy = false;
-    render();
   }
+  render();
 }
 
-async function flip() {
-  if (!documentNow || busy) return;
-  const on = !cloudOf(documentNow);
-  try {
+const later = (task) => { queue = queue.then(task).catch((error) => say(error.message, true)); };
+
+function flip() {
+  later(async () => {
+    if (!documentNow) return;
+    const on = !cloudOf(documentNow);
     const edited = await call("/api/input-edit", "POST",
       {scheme: documentNow, action: on ? "furniture" : "remove_furniture", value: on ? "ceiling_cloud" : "cloud"});
     await save(edited.scheme);
-  } catch (error) { say(error.message, true); }
+  });
 }
 
+// 四格照按下那一刻讀（排隊時前一次存完會把格子照存好的那份重填）。
 function edit() {
-  if (!documentNow || busy) return;
-  const next = structuredClone(documentNow), cloud = cloudOf(next), room = next.scene.room_m;
-  const read = (id) => Number(byId(id).value);
-  const values = ["cloud-width", "cloud-depth", "cloud-thick", "cloud-gap"].map(read);
+  const values = ["cloud-width", "cloud-depth", "cloud-thick", "cloud-gap"].map((id) => Number(byId(id).value));
   if (values.some((value) => !Number.isFinite(value) || value <= 0)) { say("天雲的四格都要填大於 0 的數字", true); return; }
   const [width, depth, thick, gap] = values;
   if (thick >= gap) { say("下緣離天花要比厚度大（天雲上面不能穿過天花）", true); return; }
-  Object.assign(cloud, {width_m: width, depth_m: depth, height_m: thick / 100});
-  cloud.placement.bottom_center_m[2] = Number((room.Lz - gap / 100).toFixed(4));
-  save(next);
+  later(async () => {
+    if (!cloudOf(documentNow)) return;
+    const next = structuredClone(documentNow), cloud = cloudOf(next), room = next.scene.room_m;
+    Object.assign(cloud, {width_m: width, depth_m: depth, height_m: thick / 100});
+    cloud.placement.bottom_center_m[2] = Number((room.Lz - gap / 100).toFixed(4));
+    await save(next);
+  });
 }
 
 window.addEventListener("DOMContentLoaded", () => {

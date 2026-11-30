@@ -145,6 +145,7 @@ def test_scheme_to_preview_start_progress_stop_and_result(browser: Browser, tmp_
         expect(page.locator("#job-progress")).to_have_attribute("href", f"/searches/{folder.name}")
         expect(page.locator("#busy-line")).to_contain_text(f"方案「{NAME}」的擺位搜尋")
         _shot(page, "search-start-running")
+        page.locator("#run-log").evaluate("details => { details.open = true; }")  # #1342 02：舊的工作列收在「執行紀錄」
         page.click("#job-stop")
         expect(page.locator("#job-state")).to_contain_text("停止中")
         assert (folder / "stop").is_file() and (folder / "refine-stop").is_file()

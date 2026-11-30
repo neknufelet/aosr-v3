@@ -64,7 +64,7 @@ def test_one_click_start_uses_the_registry_defaults_and_the_whole_room(browser: 
 
 
 def test_dragging_the_plan_writes_the_ranges(browser: Browser, tmp_path: Path) -> None:
-    """抓拖了框格子沒跟著改、拖過頭超出房間或最遠小於最近、＋ 禁區畫不出來或 × 刪不掉。"""
+    """抓拖了框格子沒跟著改、拖過頭超出房間或最遠小於最近、＋ 禁區畫不出來或 × 刪不掉、3D 切不過去或切不回來。"""
     data_dir = _data(tmp_path)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
@@ -79,6 +79,7 @@ def test_dragging_the_plan_writes_the_ranges(browser: Browser, tmp_path: Path) -
             page.mouse.move(x + dx / 2, y + dy / 2)
             page.mouse.move(x + dx, y + dy)
             page.mouse.up()
+            page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")  # 放開後重畫完再量下一個把手
 
         drag("front-high", -300, 0)
         high = float(page.locator("#front-high").input_value())
@@ -91,6 +92,13 @@ def test_dragging_the_plan_writes_the_ranges(browser: Browser, tmp_path: Path) -
         expect(page.locator("#ss-plan polygon.keep-out")).to_have_count(1)
         page.click('#ss-plan [data-drag="remove"]')
         expect(page.locator("#keep-out .box-row")).to_have_count(0)
+        page.click("#view-3d")  # 3D 跟平面同一格：切過去平面藏起來、＋ 禁區也收起來，切回來再出現
+        expect(page.locator("#room-3d")).to_be_visible()
+        expect(page.locator("#ss-plan")).to_be_hidden()
+        expect(page.locator("#add-keep-out")).to_be_hidden()
+        page.click("#view-plan")
+        expect(page.locator("#ss-plan")).to_be_visible()
+        expect(page.locator("#room-3d")).to_be_hidden()
         _clean(page, watched.page_errors + watched.console_errors)
 
 
@@ -113,14 +121,22 @@ def test_the_cloud_switch_and_sizes_save_into_the_scheme(browser: Browser, tmp_p
         assert cloud() is not None
         page.fill("#cloud-thick", "8")
         page.locator("#cloud-thick").dispatch_event("change")
-        expect(page.locator("#cloud-message")).to_be_empty()
-        page.fill("#cloud-gap", "25")
+        page.fill("#cloud-gap", "25")  # 前一次還在存就接著改：排隊存，不被吃掉
         page.locator("#cloud-gap").dispatch_event("change")
+
+        def sizes() -> tuple[float, float] | None:
+            item = cloud()
+            return None if item is None else (cast(float, item["height_m"]),
+                                              cast(list[float], cast(Record, item["placement"])["bottom_center_m"])[2])
+        page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
+        for _ in range(50):
+            if sizes() == (0.08, ROOM["Lz"] - 0.25):
+                break
+            page.wait_for_timeout(100)
+        found = sizes()
+        assert found is not None
+        assert abs(found[0] - 0.08) < 1e-9 and abs(found[1] - (ROOM["Lz"] - 0.25)) < 1e-9, found
         expect(page.locator("#cloud-gap")).to_have_value("25")
-        item = cloud()
-        assert item is not None
-        assert abs(cast(float, item["height_m"]) - 0.08) < 1e-9
-        assert abs(cast(list[float], cast(Record, item["placement"])["bottom_center_m"])[2] - (ROOM["Lz"] - 0.25)) < 1e-9
         page.fill("#cloud-gap", "5")
         page.locator("#cloud-gap").dispatch_event("change")
         expect(page.locator("#cloud-message")).to_contain_text("下緣離天花要比厚度大")
