@@ -106,10 +106,18 @@ function bindBars() {
     const link = event.target.closest("a");
     if (!link || link.hash || !formHasEdits() || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    action(async () => { if (await canLeaveForm()) location.assign(link.href); });
+    // 別的動作拿著鎖（存檔、開算）就不走：canLeaveForm 在鎖著時回真是給「打開」那條路自己講被擋的，連結沒有那一段（審查 #1443 第 5 條）。
+    const busy = () => { if (inputBusy) say(`${busyWords}，等它做完再按一次`, "notice"); return inputBusy; };
+    action(async () => {
+      if (busy() || !await canLeaveForm() || busy()) return;
+      // 離開前那一次自動存檔可能把算過的那一份存成新的名字：帶著方案名字的連結換成現在開著的這一份（審查 #1443 第 6 條）。
+      const target = new URL(link.href, location.href);
+      if (target.searchParams.has("scheme") && openedId) target.searchParams.set("scheme", openedId);
+      location.assign(target.href);
+    });
   };
-  // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問。
-  for (const nav of document.querySelectorAll(".app-top, #to-step-02, #room-upload")) nav.addEventListener("click", guardLeave);
+  // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問；右卡「看結果」也一樣。
+  for (const nav of document.querySelectorAll(".app-top, #to-step-02, #room-upload, #room-result-link")) nav.addEventListener("click", guardLeave);
   $("scheme-menu-button").onclick = toggleMenu;
   $("scheme-menu-button").disabled = false;
   $("scheme-menu-button").onkeydown = event => {

@@ -490,7 +490,8 @@ class GuiHandlers:
                 return _problems_response(problems, document)
             scheme = Scheme.model_validate(document)
             save_as = request.headers.get("if-none-match") == "*"
-            if _same_saved_scheme(path, scheme):
+            # 只准新建時內容一樣也算撞名：兩個分頁同時存成 A-2，後到的換下一個名字（審查 #1443）。
+            if not save_as and _same_saved_scheme(path, scheme):
                 return JSONResponse({"scheme_id": path.stem, "message": "方案沒有變動"})
             busy = self._scheme_in_use(path.stem)
             # 另存撞到名字：方案檔在，或檔不在但這個名字已經有正常完成的結果（完成或沒有計算紀錄）／正在算，

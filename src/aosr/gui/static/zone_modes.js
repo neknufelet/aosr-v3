@@ -195,6 +195,8 @@ function prepareZoneDesignSave(name) {
   // 沒內容、也沒存過：不寫檔。那一頁要是標過「改的還沒存」（例如左右對稱關了又開回來，#1206），這裡一樣要清掉那一句。
   if (!touched && !zoneDesignStored) return async () => { zoneDesignWritten(mark); };
   const design = structuredClone(designForEdit());
+  // 送出那一刻的設計設定長什麼樣：存好回來時畫面上的已經又改過（自動存檔不鎖頁），就不拿送出的那一份蓋回去（審查 #1443 第 2 條）。
+  const sent = JSON.stringify(zoneDesign);
   design.scheme_id = name;
   for (const wall of Object.keys(design.zones)) {
     const keys = new Set(zoneList(wall).map(zoneKey));
@@ -214,7 +216,13 @@ function prepareZoneDesignSave(name) {
   return async () => {
     await api(`/api/designs/${encodeURIComponent(name)}`, "PUT", design);
     zoneDesignWritten(mark);
-    if (generation === zoneDesignGeneration) { zoneDesign = design; zoneDesignStored = true; zoneDesignNote = ""; }
+    if (generation === zoneDesignGeneration) {
+      if (JSON.stringify(zoneDesign) === sent) {
+        // 存好換上的這一份只差名字（自動存成新的一份）與整理過的寫法，不算「下一個改動」：「清掉這一面」的復原照留（審查 #1443 復原那一條）。
+        window.swapZoneDesignKeepingClearUndo(design);
+      }
+      zoneDesignStored = true; zoneDesignNote = "";
+    }
   };
 }
 // 各面交給搜尋的區有幾塊（只算現在切法裡還在的區）。
