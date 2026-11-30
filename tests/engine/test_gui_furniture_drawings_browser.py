@@ -97,10 +97,11 @@ def test_input_draws_boxes_before_points_and_leaves_zoom_clear(browser: Browser,
         assert detail
         target.focus()
         target.press("Enter")
-        expect(page.locator("#plan-detail")).to_have_text(detail)
+        # 逐字比 innerText（保留換行），不用 to_have_text：它會把空白與換行當成一樣。
+        page.wait_for_function("text => document.getElementById('plan-detail').innerText === text", arg=detail)
         page.locator("#plan-detail").evaluate("node => node.textContent = ''")
         target.locator("polygon").click(force=True)
-        expect(page.locator("#plan-detail")).to_have_text(detail)
+        page.wait_for_function("text => document.getElementById('plan-detail').innerText === text", arg=detail)
         assert "箱體只做碰撞檢查，反射暫不計" in reveal(page, "#plan-legend").inner_text()
         target.evaluate("node => node.blur()")
         page.locator("#plan-drawings").locator("xpath=..").screenshot(path=str(tmp_path / f"input-{'work' if work else 'listen'}.png"))
