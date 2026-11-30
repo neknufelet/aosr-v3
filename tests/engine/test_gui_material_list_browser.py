@@ -11,6 +11,7 @@ from playwright.sync_api import Browser, Route, expect
 from aosr.gui.material_editor import user_library_path
 from aosr.materials.library import SCHEMA_VERSION
 from tests.engine._material_list_steps import material_row
+from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._construction_gui_server import real_server
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine._construction_cases import construction
@@ -243,4 +244,17 @@ def test_materials_page_lists_old_product_and_three_construction_backings(tmp_pa
         page.once("dialog", lambda dialog: dialog.accept())
         copy.get_by_role("button", name="刪除").click()
         expect(copy).to_have_count(0)
+        assert watched.page_errors == []
+
+
+def test_an_adjustable_wool_named_like_a_floor_still_goes_to_the_optimizable_page(tmp_path: Path, browser: Browser) -> None:
+    """審查（#1425 第 13 條）：可調的棉代號裡有 floor（貼法照代號猜成地板類）也是交給程式調的，在「最佳化材料」頁。"""
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        wool = {**SAMPLE_USER_ENTRIES[0], "id": "floor_wool_under_desk", "label": "書桌下的可調棉（自編）"}
+        assert page.request.put(f"{base}/api/materials/{wool['id']}", data=wool).ok
+        page.goto(f"{base}/materials")
+        row = material_row(page, "floor_wool_under_desk")
+        expect(row).to_be_visible()
+        assert row.evaluate("node => node.closest('[role=tabpanel]').id") == "panel-optimizable"
         assert watched.page_errors == []

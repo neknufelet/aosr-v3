@@ -567,3 +567,28 @@ def test_applying_the_panel_only_adds_and_removes_what_was_ticked_and_keeps_the_
         _apply(page)
         assert cast(dict[str, list[str]], page.evaluate(_ALLOWED)) == {"yL/auto1": [FLOOR_ONLY, "none", "glass_wool_24k"], "floor/auto1": on_floor}
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_a_button_scrolled_into_view_is_never_hidden_under_the_sticky_apply_bar(tmp_path: Path, browser: Browser) -> None:
+    """雲端那一跑抓到的（#1425）：右欄底部的「套用」列黏在底下，捲進畫面的按鈕不准落在它後面——
+    否則點不到、鍵盤移到那顆也看不見。三種起點都要捲到列的上面。"""
+    _boss_room(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        page.locator("#zone-whole-yL").click()
+        page.locator("#zone-panel-mode-search").click()
+        page.locator("#zone-panel-row-glass_wool_48k").hover()
+        page.locator("#zone-panel-options-glass_wool_48k summary").hover()
+        seen = page.evaluate("""() => {
+          const side = document.querySelector('#zone-page .zv-side');
+          const button = document.querySelector('#zone-panel-only-glass_wool_48k');
+          return [0, 20, 40].map(extra => {
+            side.scrollTop += button.getBoundingClientRect().bottom - side.getBoundingClientRect().bottom + extra;
+            button.scrollIntoView({block: 'nearest'});
+            const box = button.getBoundingClientRect();
+            return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === button;
+          });
+        }""")
+        assert seen == [True, True, True]
+        assert watched.page_errors == []

@@ -419,6 +419,11 @@ def test_scattering_saves_with_its_source_and_clearing_it_takes_it_out(tmp_path:
         page.locator("#scatter-source").fill("葦面樣片簿第 3 頁")
         page.get_by_role("button", name="儲存", exact=True).click()
         expect(page.locator("#save-message")).to_have_text("擴散係數要填 0 到 1 的數字")
+        # 打到一半的數字（1e）瀏覽器給空字串：不當成清空，擋下不存（#1425 審查第 12 條）。
+        page.locator("#scatter-value").fill("")
+        page.locator("#scatter-value").press_sequentially("1e")
+        page.get_by_role("button", name="儲存", exact=True).click()
+        expect(page.locator("#save-message")).to_have_text("擴散係數要填 0 到 1 的數字")
         page.locator("#scatter-value").fill("0.3")
         _save(page, "最佳化材料")
         stored, = json.loads(library.read_bytes())["materials"]

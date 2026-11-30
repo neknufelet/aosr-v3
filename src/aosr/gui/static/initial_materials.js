@@ -92,8 +92,12 @@ async function change(group, entry) {
     const before = wallBase(wall);
     const after = entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[wall]};
     for (const zone of document.scene.surface_zones_by_wall[wall]) {
-      if (sameMaterial(zone.material, before)) zone.material = structuredClone(after);
-      else if (zone.material.kind === "mounted_on_wall" && sameMaterial(zone.material.wall, before)) zone.material.wall = structuredClone(after);
+      // 指定材料的區（門、窗或自己選的那一筆）就算剛好跟初始材質一樣也不動；換掉的區散射照新材料（沒帶就拿掉舊的）。
+      const assigned = zoneDesign?.zones?.[wall]?.[zoneKey(zone)]?.mode === "fixed";  // 明寫指定的才算（沒設過的照舊換）
+      if (!assigned && sameMaterial(zone.material, before)) {
+        zone.material = structuredClone(after);
+        if (entry?.scattering) zone.scattering = structuredClone(entry.scattering); else delete zone.scattering;
+      } else if (zone.material.kind === "mounted_on_wall" && sameMaterial(zone.material.wall, before)) zone.material.wall = structuredClone(after);
     }
   }
   opened = null;

@@ -706,6 +706,8 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("add-speaker-area").addEventListener("click", () => { boxRow("speaker-areas"); changed(); });
   byId("form-block").addEventListener("input", changed);
   byId("form-block").addEventListener("change", changed);
+  // 天雲傾角那兩格住在右欄天雲那一塊（不在表單裡）：改了一樣算表單改過，要重新檢查才開跑。
+  for (const id of ["cloud-tilt-low", "cloud-tilt-high"]) for (const type of ["input", "change"]) byId(id).addEventListener(type, changed);
   byId("budget").addEventListener("input", changed);
   byId("preview").addEventListener("click", preview);
   byId("start").addEventListener("click", start);
