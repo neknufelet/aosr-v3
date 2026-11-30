@@ -1580,7 +1580,8 @@ async function openStartScheme() {
     const said = [...missing, ...unopened];
     if (said.length) sayBeside("open-note", `${said.join("；")}。先開了「${name}」；要別份從「換一個方案」另選`, "notice");
     // 網址停在 03（重新整理、從別頁點「03 貼什麼」）也進「這間房貼什麼」：那是 03 的第一層（#1342）。
-    const toZones = (name === asked && zones) || document.body.dataset.step === "03";
+    // 開的不是指定的那一份時停在輸入頁：「打開」旁邊那一句寫著換了哪一份，總覽會把它整個蓋住。
+    const toZones = !said.length && ((name === asked && zones) || document.body.dataset.step === "03");
     if (toZones) window.openZoneOverview();
     showInputPage();
     // 捲動要在開門之後：門關著時第 1 段藏著，捲不過去。

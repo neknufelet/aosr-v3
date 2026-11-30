@@ -95,3 +95,28 @@ def test_step_03_opens_on_what_goes_where_and_cutting_is_one_layer_down(tmp_path
         page.locator("#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
         assert watched.page_errors == []
+
+
+def test_with_no_scheme_the_top_bar_03_stays_on_the_start_card(tmp_path: Path, browser: Browser) -> None:
+    """一份方案都沒有：頂列點 03 不打開「這間房貼什麼」（那會露出開機範本的房間），停在「從一份範本開始」。"""
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.wait_for_function("document.body.dataset.inputStart === 'empty'")
+        page.locator('.app-steps a[href="/?step=03"]').click()
+        expect(page.locator("#empty-start")).to_be_visible()
+        expect(page.locator("#zone-map")).to_have_count(0)
+        assert watched.page_errors == []
+
+
+def test_03_for_a_missing_scheme_stays_where_the_switch_is_said(tmp_path: Path, browser: Browser) -> None:
+    """網址指定的方案打不開、先開了別份：不蓋上「這間房貼什麼」，「打開」旁邊那一句看得到換了哪一份。"""
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path, "kept")
+        page.goto(f"{base}/?step=03&scheme=absent")
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        expect(page.locator("#save-id")).to_have_value("kept")
+        expect(page.locator("#open-note")).to_be_visible()
+        expect(page.locator("#open-note")).to_contain_text("absent")
+        expect(page.locator("#zone-map")).to_be_hidden()
+        assert watched.page_errors == []

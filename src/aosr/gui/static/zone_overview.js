@@ -2786,7 +2786,8 @@ function faceList(faces, roles) {
   for (const wall of [...WALL_ORDER.map(role => roles[role]), "floor", "ceiling"]) {
     const items = faces[wall] ?? [];
     const count = shown => items.filter(item => item.shown === shown).length;
-    const parts = [[ZONE_MODE_WORDS.search, count("search")], ["指定材料", count("fixed")], ["沒圈", count("still") + count("opening")]]
+    // 門窗另列：指定成門、窗的區不算「沒圈」，也不跟一般指定材料混在一起。
+    const parts = [[ZONE_MODE_WORDS.search, count("search")], ["指定材料", count("fixed")], ["門窗", count("opening")], ["沒圈", count("still")]]
       .filter(([, n]) => n).map(([words, n]) => `${words} ${n}`);
     const row = button("zv-face-row", "", `zone-face-row-${wall}`, () => pick(wholeFace(wall)));
     row.append(el("span", "zv-face-name", `${wallNames[wall]} ▸`), el("span", "zv-face-count", parts.join(" · ")));
@@ -2803,6 +2804,8 @@ window.zoneOverviewResized = (wall, zone, next) => {
 };
 window.renderZoneOverview = renderZoneOverview;
 window.openZoneOverview = id => {
+  // 還沒開任何方案（空畫面）：沒有房間可以貼，頂列點 03 也停在「從一份範本開始」，不露開機範本的房間。
+  if (document.body.dataset.inputStart === "empty") return;
   window.showInputStep?.("03");  // 「這間房貼什麼」屬於 03 貼什麼：關掉回來停在 03
   if (!overviewOpen) overviewReturnY = window.scrollY;
   overviewOpen = true; pageSaid = ""; pendingNote(false);
