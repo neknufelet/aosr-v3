@@ -22,7 +22,7 @@ from typing import BinaryIO, ClassVar, Final, Literal, Self, TypeAlias
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from aosr.search.constraints import ROOM_REASONS, Reason
-from aosr.search.layout import LOCKED_UNIT_SPACE, UNIT_SPACE, meter_quantities_for, space_for
+from aosr.search.layout import LOCKED_UNIT_SPACE, PLAN_QUANTITIES, UNIT_SPACE, meter_quantities_for, space_for
 from aosr.search.sampler import Excluded, Illegal, Outcome, Proposal, RankingZone, SamplerSettings, Scored
 from aosr.search.store import CANDIDATES_DIR, SearchStore, candidate_name
 
@@ -211,8 +211,10 @@ class LedgerRowV2(LedgerRow):
     @field_validator("params_m")
     @classmethod
     def _meter_parameters(cls, value: dict[str, float]) -> dict[str, float]:
-        if any(not math.isfinite(number) or number <= 0 for number in value.values()):
-            raise ValueError("meter parameters must be finite positive distances")
+        # 房型格（PLAN_QUANTITIES）是往外框裡推多少，0＝不推，所以可以是 0；其餘距離與邊長必須是正的。
+        if any(not math.isfinite(number) or number < 0 or (number == 0 and name not in PLAN_QUANTITIES)
+               for name, number in value.items()):
+            raise ValueError("meter parameters must be finite positive distances (plan insets may be zero)")
         return value
 
 

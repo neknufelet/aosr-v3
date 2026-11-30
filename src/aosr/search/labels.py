@@ -67,7 +67,10 @@ STABILITY_STATES = {"running": "進行中", "done": "完成", "skipped": "跳過
 STABILITY_IDENTITIES = {"physics_identity": "物理身分", "program_fingerprint": "整支程式指紋",
                         "purpose_settings": "評分設定"}
 PARAM_LABELS = {"front_distance": "喇叭離前牆", "spacing": "兩支喇叭間距", "listening_distance": "聆聽距離",
-                "room_Lx": "房間長（x 向）", "room_Ly": "房間寬（y 向）", "room_Lz": "房間高"}
+                "room_Lx": "房間長（x 向）", "room_Ly": "房間寬（y 向）", "room_Lz": "房間高",
+                "plan_side_front_inset": "側牆前端內推", "plan_side_back_inset": "側牆後端內推",
+                "plan_front_corner_end": "前角斜牆沿前牆", "plan_front_corner_side": "前角斜牆沿側牆",
+                "plan_back_corner_end": "後角斜牆沿後牆", "plan_back_corner_side": "後角斜牆沿側牆"}
 STABILITY_LIMITATION = "只移單一個量（單軸），不證明整個 ±2 公分範圍都穩；±2 公分是穩定性測試範圍，不是施工公差；喇叭跟著移位後的主位重新對準"
 STABILITY_MODEL_NOTE = "多半是幾何聲學近似造成的突變，不直接當成真實聲音的變化"
 
@@ -89,7 +92,7 @@ REFINE_STOP_REASONS = {
     "candidates_exhausted": "沒有候選可以再細算", "user_stopped": "使用者停止",
 }
 COUNT_REASONS = {
-    "floor_area_below_minimum": "地板面積不足",
+    "floor_area_below_minimum": "地板面積不足", "plan_wall_too_short": "房型有牆太短",
     "cabinet_outside_room": "箱體越界", "wall_gap": "離牆間隙不足",
     "cabinets_overlap": "箱體重疊", "cabinet_in_keep_out": "箱體進入禁區",
     "seat_in_keep_out": "座位進入禁區", "seat_outside_room": "座位越界",

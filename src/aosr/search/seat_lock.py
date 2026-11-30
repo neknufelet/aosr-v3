@@ -203,6 +203,25 @@ def check_listening_reach(project: Scheme, settings: LayoutSettings) -> None:
             f"範圍兩端擺出來的三維距離只有 {nearest!r}～{farthest!r} m"),))
 
 
+def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: bool) -> None:
+    """非長方形房間（專案帶平面或要搜房型，票 #1403）建目錄之前的三條：只接第一階段、前牆一致、搜房型時專案平面左右對稱。"""
+    plan = project.scene.plan
+    searched = settings.room_range is not None and settings.room_range.plan is not None
+    if plan is None and not searched:
+        return
+    problems = []
+    if not stage_one:
+        problems.append(SchemeProblem("scene.plan" if plan is not None else "settings.layout.room_range.plan",
+                                      "非長方形房間目前只接第一階段（低頻有限元素）"))
+    if plan is not None and plan.front_wall != settings.front_wall:
+        problems.append(SchemeProblem("settings.layout.front_wall",
+                                      f"前牆要跟房間平面的前牆一樣（平面是 {plan.front_wall}，設定是 {settings.front_wall}）"))
+    if searched and plan is not None and not layout.is_symmetric(plan):
+        problems.append(SchemeProblem("scene.plan", "房型搜尋目前只做左右對稱，專案平面左右不對稱"))
+    if problems:
+        raise SchemeValidationError(tuple(problems))
+
+
 def check_room_range(project: Scheme, settings: LayoutSettings) -> None:
     """建目錄前只擋外框必定全滅的面積或耳距；專案房間本身不必落在外框內。"""
     limits = settings.room_range
