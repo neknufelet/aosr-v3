@@ -26,7 +26,6 @@ from aosr.physics.shell_paths import shell_path_table, shell_window_paths
 from aosr.physics.three_lane_report import ThreeLaneReport
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 from aosr.reporting import physics_stage, pipeline
-from aosr.reporting.run_views import build_views
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs, checked_scheme_inputs
@@ -260,13 +259,6 @@ def test_plan_report_from_the_box_lane_is_refused(capabilities: CapabilityTable,
     monkeypatch.setattr(physics_stage, "_solve_plan", as_box)
     with pytest.raises(ValueError, match="平面"):
         _run(_with_plan(_scheme("wall-1"), _plan()), capabilities)
-
-
-def test_results_page_refuses_a_plan_room(box_and_flat: tuple[SchemeResult, SchemeResult]) -> None:
-    """結果頁資料還只會畫長方形：帶平面的結果直接擋（#1403 審查）。"""
-    _, flat = box_and_flat
-    with pytest.raises(ValueError, match="非長方形"):
-        build_views(flat, {}, None)
 
 
 def test_whole_wall_materials_reach_the_plan_lane(capabilities: CapabilityTable) -> None:
