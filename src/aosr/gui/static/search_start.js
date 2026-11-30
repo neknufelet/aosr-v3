@@ -78,7 +78,10 @@ function when(epoch) {
 
 // ---- 表單 → 搜尋設定 ----
 
-class FormProblem extends Error {}
+// field：出問題的那一格（或那一組）的 id，收在「更多設定」裡就打開它。
+class FormProblem extends Error {
+  constructor(message, field = null) { super(message); this.field = field; }
+}
 
 function label(id) {
   const node = byId(id).closest("label");
@@ -132,7 +135,7 @@ function boxes(container, word) {
     const inputs = [...row.querySelectorAll("input")];
     const values = inputs.map((input) => input.value.trim());
     if (inputs.some((input) => input.validity.badInput) || values.some((value) => value === "" || !Number.isFinite(Number(value)))) {
-      throw new FormProblem(`第 ${index + 1} 塊${word}的六格都要填數字`);
+      throw new FormProblem(`第 ${index + 1} 塊${word}的六格都要填數字`, container);
     }
     const numbers = values.map(Number);
     return {x: {low: numbers[0], high: numbers[1]}, y: {low: numbers[2], high: numbers[3]}, z: {low: numbers[4], high: numbers[5]}};
@@ -502,7 +505,9 @@ async function preview() {
     say("form-message", error.message, true);
     // 說的那一格收在「更多設定」裡：打開讓人看得到。
     const name = error.message.match(/「(.+?)」/)?.[1];
-    if (name && [...byId("more").querySelectorAll("label")].some((label) => label.textContent.includes(name))) byId("more").open = true;
+    const inMore = error.field ? byId("more").contains(byId(error.field))
+      : Boolean(name) && [...byId("more").querySelectorAll("label")].some((label) => label.textContent.includes(name));
+    if (inMore) byId("more").open = true;
     return;
   }
   say("form-message", "檢查中…");

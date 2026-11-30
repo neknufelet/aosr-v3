@@ -19,6 +19,7 @@
 .ss-note{font-size:.8125rem;color:var(--soft)}
 #ss-plan{display:block;width:100%;min-height:240px;color:var(--soft);background:var(--sunk);border:1px solid var(--line)}
 #ss-plan .room{fill:none;stroke:var(--soft);stroke-width:1.5}
+#ss-plan .room-small{fill:none;stroke:var(--soft);stroke-width:1;stroke-dasharray:6 4}
 #ss-plan .front{stroke:var(--ink);stroke-width:4}
 #ss-plan .axis{stroke:var(--soft);stroke-width:1;stroke-dasharray:8 3 2 3}
 #ss-plan .range{fill:none;stroke:var(--ink);stroke-width:1.5}
