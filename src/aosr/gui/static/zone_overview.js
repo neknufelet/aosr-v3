@@ -2752,10 +2752,24 @@ function overviewParts() {
   const mapWrap = el("div", "zv-mapwrap");
   pairing = readPairing(byId);
   if (!pairing.missed.length) symmetryDetail = false;
-  const {map, legendTop, places, underWidth} = drawMap(faces, roles, room);
-  const under = el("div", "zv-under"); under.style.top = `${legendTop}px`; under.style.width = `${underWidth}px`;
-  under.append(legend(), symmetryBox());
-  mapWrap.append(map, under, ...faceTools(places));
+  // 主畫面是可以轉的 3D 房間（#1342 定稿，zone_3d.js）；長方形房間另有「攤平看」（四面牆、地板、天花攤開），選哪一種記在這台瀏覽器。
+  const flat = window.zone3d ? window.zone3d.flatChosen() : true;
+  const under = el("div", flat ? "zv-under" : "zv-under zv-under-3d");
+  if (flat) {
+    const {map, legendTop, places, underWidth} = drawMap(faces, roles, room);
+    under.style.top = `${legendTop}px`; under.style.width = `${underWidth}px`;
+    const back = window.zone3d ? [button("zv-link zv-to-3d", "看 3D ▸", "zone-view-3d", () => { window.zone3d.chooseFlat(false); renderZoneOverview(); })] : [];
+    under.append(legend(), ...back, symmetryBox());
+    mapWrap.append(map, under, ...faceTools(places));
+  } else {
+    const seat = scheme.receiver_set?.points?.find(point => point.role === "primary")?.position_m;
+    const markers = [...Object.values(scheme.speakers ?? {}).filter(item => [item?.x, item?.y, item?.z].every(Number.isFinite))
+      .map(item => ({point: [item.x, item.y, item.z], label: "喇叭"})), ...(seat ? [{point: seat, label: "主位"}] : [])];
+    const picture = window.zone3d.view({faces, room, names: wallNames, selected, toggle: toggleSelected, words: hoverWords, markers,
+      rerender: renderZoneOverview, flat: () => { window.zone3d.chooseFlat(true); renderZoneOverview(); }});
+    under.append(legend(), symmetryBox());
+    mapWrap.append(picture, under);
+  }
   const side = el("div", "zv-side");
   if (symmetryDetail) under.append(symmetryDetailCard());
   under.append(groupDetails(), detailTable());

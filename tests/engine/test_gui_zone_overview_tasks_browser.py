@@ -26,6 +26,7 @@ from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._zone_naming_room import ZONE_NAMING_LIBRARY, ZONE_NAMING_SCHEME
+from tests.engine._zone_view import flat_context
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 from tests.engine.test_gui_zone_overview_browser import SAMPLE, SAMPLE_DESIGN, SHORT, WOOLS
@@ -726,7 +727,7 @@ def test_no_item_on_the_bottom_bar_breaks_in_the_middle_whether_the_button_is_gr
         probe.remove();
         return Math.round(item.getBoundingClientRect().height / one);
     })"""
-    context = browser.new_context(viewport={"width": 1400, "height": 1000})
+    context = flat_context(browser, 1400, 1000)
     with _serve(tmp_path) as base:
         page = context.new_page()
         errors: list[str] = []

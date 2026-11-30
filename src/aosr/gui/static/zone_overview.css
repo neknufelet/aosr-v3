@@ -539,3 +539,24 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page button.zv-go:hover:not(:disabled){background:var(--ctl-hover)}
 #zone-page button.zv-go:disabled{border-color:var(--line)}
 #zone-page .zv-head button.zv-deeper{border:1px dashed var(--line-strong);padding:3px 12px;text-decoration:none;color:var(--ink)}
+
+/* 03 主畫面：可以轉的 3D 房間（zone_3d.js）。最佳化材料白實心、指定材料灰實心、沒圈的只有框；選到的白粗框。 */
+#zone-page .zv-under.zv-under-3d{position:static;margin-top:12px}
+#zone-page .zv-3d-bar{display:flex;align-items:center;gap:10px;margin:0 0 8px}
+#zone-page .zv-3d-bar small{color:var(--soft);font-size:13px}
+#zone-page button.zv-3d-toggle{background:var(--ctl);color:var(--ink);border:1px solid var(--ctl-line);font:inherit;font-size:13.5px;padding:4px 12px;cursor:pointer}
+#zone-page button.zv-3d-toggle[aria-pressed=true]{background-color:var(--ink);background-image:linear-gradient(135deg,var(--ctl) 0 10px,var(--ink) 10px);color:var(--sunk)}
+#zone-page button#zone-view-flat{margin-left:auto;border-style:dashed}
+#zone-page button.zv-to-3d{align-self:flex-start}
+#zone-page svg.zv3{display:block;width:100%;height:auto;background:var(--sunk);border:1px solid var(--line);touch-action:none;cursor:grab}
+#zone-page .zv3-edges line{stroke:var(--line-strong);stroke-width:1;stroke-dasharray:4 3}
+#zone-page .zv3-zone{stroke:var(--soft);stroke-width:1;fill:rgba(228,229,231,.03);cursor:pointer}
+#zone-page .zv3-zone.search{fill:var(--search-fill);stroke:var(--opt)}
+#zone-page .zv3-zone.fixed{fill:var(--fixed-fill);stroke:var(--fix)}
+#zone-page .zv3-zone.opening{fill:url(#zv3-hatch)}
+#zone-page .zv3-hatch-line{stroke:var(--still-mark);stroke-width:1.4}
+#zone-page .zv3-zone:hover,#zone-page .zv3-zone:focus-visible{stroke:var(--ink);stroke-width:2.5;outline:0}
+#zone-page .zv3-zone.selected{stroke:var(--ink);stroke-width:3.5}
+#zone-page .zv3-name{fill:var(--soft);font-size:13px;pointer-events:none}
+#zone-page .zv3-mark{fill:none;stroke:var(--ink);stroke-width:1.5;pointer-events:none}
+#zone-page .zv3-mark-word{fill:var(--ink);font-size:12px;pointer-events:none}
