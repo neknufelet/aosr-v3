@@ -196,7 +196,10 @@ def apply_candidate(theta_feasible: jax.Array | FloatVector, candidate: Candidat
 # ---- 求值預算 ----
 
 def line_search_trials(settings: DescentSettings) -> int:
-    """一步線搜尋最多試幾次：從 ``initial_step`` 起每次乘 ``backtrack_ratio``、不小於 ``min_step`` 的試探個數。"""
+    """一步線搜尋最多試幾次：從 ``initial_step`` 起每次乘 ``backtrack_ratio``、不小於 ``min_step`` 的試探個數。
+
+    暖啟動（#1050）的第一個試探以 ``initial_step`` 封頂、往下每一個不大於這裡同序號的那一個
+    （:func:`aosr.gradient.material_gradient.first_trial`），所以開著暖啟動這仍是上界。"""
     trials, trial = 0, settings.initial_step
     while trial >= settings.min_step:
         trials += 1
