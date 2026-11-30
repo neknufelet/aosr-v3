@@ -10,6 +10,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from typing import cast
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
@@ -157,6 +158,34 @@ def test_size_boxes_stay_in_the_room_group_in_every_view(tmp_path: Path, browser
         in_step(page, "#room-Lx").fill("7.5")
         in_step(page, "#room-Lx").blur()
         expect(in_step(page, "#fact-room-text")).to_have_text("寬 6（Ly）× 深 7.5（Lx）× 高 3.2 公尺")
+        _assert_quiet(watched)
+
+
+def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, browser: Browser) -> None:
+    """#1342 01 房間：長寬高底下各一格「最多」，跟方案那一格一樣＝固定；大一點就是範圍，「確認，下一步」帶去 02，
+    那一頁直接是第一階段（搜房型）、範圍與地板下限都填好。範圍不寫進方案。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        expect(page.locator("#room-max-Lx")).to_have_value("7")
+        expect(page.locator("#room-range-state")).to_be_hidden()
+        expect(page.locator("#room-min-area")).to_be_hidden()
+        page.locator("#room-max-Lx").fill("8.5")
+        expect(page.locator("#room-range-state")).to_have_text("有一邊是範圍：下一步先搜房型")
+        page.locator("#room-min-area").fill("40")
+        page.locator("#room-max-Lx").fill("7")  # 改回一樣：固定，不帶範圍
+        expect(page.locator("#room-range-state")).to_be_hidden()
+        page.locator("#room-max-Lz").fill("3.6")
+        with page.expect_request(lambda request: "/search-start?" in request.url) as went:
+            page.locator("#to-step-02").click()
+        query = parse_qs(urlsplit(went.value.url).query)
+        assert query == {"scheme": [ROOM], "Lz": ["3.2~3.6"], "area": ["40"]}
+        page.wait_for_function("document.getElementById('form-block') && !document.getElementById('form-block').hidden")
+        assert page.locator("input[name=stage][value=one]").is_checked()
+        values = [page.locator(f"#room-{axis}").input_value() for axis in ("x-low", "x-high", "z-low", "z-high", "area")]
+        assert values == ["", "", "3.2", "3.6", "40"]
+        assert "room_range" not in json.dumps(_stored(tmp_path, "schemes"))
         _assert_quiet(watched)
 
 
