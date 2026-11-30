@@ -259,8 +259,13 @@ def _field(solve: FieldSolve, room: Room, speakers: Mapping[str, Point]) -> LowF
 
 def build_views(result: SchemeResult, inputs_by_pair: Mapping[tuple[str, str], ReportInput],
                 field: FieldSolve | None) -> RunViews:
-    """從存好的結果與同一份已驗逐對輸入組結果頁資料；``field`` 是 None（有限元素從分片注入）時沒有聲壓場。"""
+    """從存好的結果與同一份已驗逐對輸入組結果頁資料；``field`` 是 None（有限元素從分片注入）時沒有聲壓場。
+
+    結果頁還只會畫長方形（反射路徑與聲壓切面都照外框算），非長方形房間在這裡擋下（#1403）。
+    """
     scheme = result.scheme
+    if scheme.scene.plan is not None or any(item.plan is not None for item in inputs_by_pair.values()):
+        raise ValueError("結果頁資料還只會算長方形房間，非長方形房間（scene.plan）這一跑不存結果頁")
     contact_rel = None if scheme.furniture is None else furniture_contact_rel(default_precision_contracts_path())
     room = scheme.scene.room_m
     reflections = tuple(

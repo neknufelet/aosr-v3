@@ -2,7 +2,8 @@
 
 停止依據是鞋盒的幾何性質：每一軸最近鏡像距離隨該軸撞牆次數不減；任一軸少撞
 一次會得到更低階且不更遠的鏡像。因此第 K′+1 階最早路徑已在窗外，所有更高階
-也在窗外。非長方形房（票 #465）落地時必須重新證明此性質。
+也在窗外。非長方形房（票 #465、#1403）用另一條對任何凸房間殼都成立的性質：路徑總長
+不小於接收點到它每一個中間鏡像源的距離（證明寫在 :func:`~aosr.physics.shell_paths.shell_window_paths`）。
 
 「相對直達」一律是 ``path.delay_s - direct.delay_s``，兩者都取自同一次
 ``room_paths.image_source_paths`` 的結果；直達是 ``order == 0`` 的那一條。
@@ -167,6 +168,9 @@ def build_reflection_window(
 ) -> ReflectionWindow:
     """補算至未算路徑全在窗外；逐頻能量直接沿用路徑表同一支程式。"""
     solved = solver_inputs(inputs)
+    if inputs.plan is not None:
+        return _plan_window(inputs, frequencies_hz=frequencies_hz, scattering_coefficient=scattering_coefficient,
+                            window_s=window_s, materials_by_wall=materials_by_wall)
     furniture = furniture_lane_inputs(inputs.furniture,
         (solved.room.Lx, solved.room.Ly, solved.room.Lz), frequencies_hz,
         solved.density_kg_m3 * solved.sound_speed_m_s, contact_rel=contact_rel)
@@ -210,4 +214,32 @@ def build_reflection_window(
         next_uncomputed_earliest_relative_s=next_delay,
         frequencies_hz=frequencies_hz,
         scattering_coefficient=scattering_coefficient, rows=rows,
+    )
+
+
+def _plan_window(inputs: ReportInput, *, frequencies_hz: tuple[float, ...], scattering_coefficient: tuple[float, ...],
+                 window_s: float, materials_by_wall: Mapping[Wall, SurfaceMaterial]) -> ReflectionWindow:
+    """非長方形房間（#1403）：窗外證明改用凸房間殼的鏡像距離下界（:func:`~aosr.physics.shell_paths.shell_window_paths`），
+    補算列與能量照房間殼的路徑表；還不收家具。"""
+    from aosr.physics.plan_report_paths import plan_window_rows
+
+    if inputs.furniture is not None:
+        raise ValueError("非長方形房間的反射時間窗還不收家具")
+    assert inputs.plan is not None
+    solved = solver_inputs(inputs)
+    rows, computed, direct_delay, next_delay = plan_window_rows(
+        plan=inputs.plan, room_m=solved.room, source=solved.source, receiver=solved.receiver,
+        sound_speed_m_s=solved.sound_speed_m_s, density_kg_m3=solved.density_kg_m3,
+        materials_by_wall=materials_by_wall, frequencies_hz=frequencies_hz,
+        scattering_coefficient=scattering_coefficient, reflection_order_k=inputs.reflection_order_k,
+        source_model=solved.source_model, window_s=window_s)
+    return ReflectionWindow(
+        scene_fingerprint=scene_fingerprint(inputs), source_model_kind=solved.source_model.kind,
+        source_m=inputs.source_m, receiver_m=inputs.receiver_m, report_order_k=inputs.reflection_order_k,
+        window_s=window_s, direct_delay_s=direct_delay, computed_order_k=computed,
+        coverage="not_provable" if next_delay is None else "complete",
+        validation="validated" if computed <= NUMERICALLY_GUARDED_ORDER_K else "unvalidated",
+        next_uncomputed_earliest_relative_s=next_delay, frequencies_hz=frequencies_hz,
+        scattering_coefficient=scattering_coefficient,
+        rows=tuple(PathRow.model_validate(asdict(row)) for row in rows),
     )

@@ -7,9 +7,9 @@ from playwright.sync_api import Page
 # 看的是頁面手上那一次判決（zone_overview.js 的 candidatePreview）回來了沒，不看表單上的標記：面板正顯示「正在核對候選」時
 # 還沒有那張表單；判決回來時正在切區或分區頁收著，表單不重畫、標記留在 pending；改「最深」就地送出的新判決不改標記
 # （#1231 審查 1–3）。判決回來那一刻（同一輪微任務）就重畫，等到它就等到了重畫。沒有在問（不是這種清單）就不用等。
-# 沒載入分區頁程式的頁面（typeof 是 undefined）也不用等。
-CANDIDATES_SHOWN = ("(typeof candidatePreview === 'undefined' || candidatePreview === null"
-                    " || candidatePreview.rows !== undefined || candidatePreview.problem !== undefined)")
+# 那個變數包在 zone_overview.js 的函式裡，頁面外讀不到（直接讀 typeof 永遠是 undefined、等於沒在等，#1436），
+# 由頁面交出來的 zoneCandidatesSettled() 判。沒載入分區頁程式的頁面（沒有這一支）不用等。
+CANDIDATES_SHOWN = "(typeof zoneCandidatesSettled !== 'function' || zoneCandidatesSettled())"
 # 限制檢查（/api/zone-limits）晚到也會整頁重畫分區頁（zone_limits.js 的 showZoneLimits），換掉同一個面板（#1231 審查 4）。
 LIMITS_SHOWN = "(typeof zoneLimitsShown === 'undefined' || zoneLimitsShown === zoneLimitsGeneration)"
 

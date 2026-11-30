@@ -18,7 +18,7 @@ T20/T30 仍沿正式細軸，0.5 Hz 早期路不換軸（#435）。
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from aosr.config.art_lane import (
@@ -557,17 +557,10 @@ def _solve_report_late_decay(
     rho_c_pa_s_per_m: float,
     sound_speed_m_s: float,
 ) -> _ReportLateDecay:
-    """逐報表帶求解，只捕捉 ``DecayRangeError`` 轉成不可算欄位。"""
+    """長方體：逐報表帶求解，只捕捉 ``DecayRangeError`` 轉成不可算欄位。"""
     indices = {f: i for i, f in enumerate(LATE_DECAY_FREQUENCIES_HZ)}
-    root_two = math.sqrt(2.0)
-    solved_bands: list[LateDecayBand] = []
-    unavailable_by_center_hz: dict[float, _BandDecayUnavailable] = {}
-    for center in GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ:
-        frequencies_hz = tuple(
-            frequency
-            for frequency in LATE_DECAY_FREQUENCIES_HZ
-            if center / root_two <= frequency < center * root_two
-        )
+
+    def solve(frequencies_hz: tuple[float, ...], include_t30: bool) -> LateDecayResult:
         inputs = LateEnergyInputs(
             room=room,
             rho_c_pa_s_per_m=rho_c_pa_s_per_m,
@@ -580,8 +573,29 @@ def _solve_report_late_decay(
                 for f in frequencies_hz)) for cell in cells) for wall, cells in absorption_by_zone.items()}
                 if absorption_by_zone else None),
         )
+        if include_t30:
+            return solve_late_decay(inputs, sound_speed_m_s=sound_speed_m_s)
+        return solve_late_decay_t20(inputs, sound_speed_m_s=sound_speed_m_s)
+
+    return report_late_decay_by_band(solve)
+
+
+def report_late_decay_by_band(solve: Callable[[tuple[float, ...], bool], LateDecayResult]) -> _ReportLateDecay:
+    """逐報表帶呼叫 ``solve(該帶的衰減頻點, 要不要 T30)``，只捕捉 ``DecayRangeError`` 轉成不可算欄位。
+
+    長方體與房間殼（非長方形房間，票 #1403）共用這一段的帶切法與 T30 不可算時退回只算 T20 的規則。
+    """
+    root_two = math.sqrt(2.0)
+    solved_bands: list[LateDecayBand] = []
+    unavailable_by_center_hz: dict[float, _BandDecayUnavailable] = {}
+    for center in GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ:
+        frequencies_hz = tuple(
+            frequency
+            for frequency in LATE_DECAY_FREQUENCIES_HZ
+            if center / root_two <= frequency < center * root_two
+        )
         try:
-            result = solve_late_decay(inputs, sound_speed_m_s=sound_speed_m_s)
+            result = solve(frequencies_hz, True)
         except DecayRangeError as exc:
             if exc.lower_db == ART_WLS_T20_LO_DB:
                 unavailable_by_center_hz[center] = _BandDecayUnavailable(
@@ -592,9 +606,7 @@ def _solve_report_late_decay(
             if exc.lower_db != ART_WLS_T30_LO_DB:
                 raise
             try:
-                result = solve_late_decay_t20(
-                    inputs, sound_speed_m_s=sound_speed_m_s
-                )
+                result = solve(frequencies_hz, False)
             except DecayRangeError as t20_exc:
                 if t20_exc.lower_db != ART_WLS_T20_LO_DB:
                     raise

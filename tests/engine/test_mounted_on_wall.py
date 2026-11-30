@@ -283,7 +283,7 @@ def test_wall_notes_have_their_own_layer_numbers_and_show_as_wall(tmp_path: Path
     from types import SimpleNamespace
 
     from aosr.geometry.shoebox import Wall
-    from aosr.gui.result_view import _construction_notes
+    from aosr.gui.construction_notes_view import construction_notes as _construction_notes
     from aosr.physics.report_io import ReportInput, ReportOutput
     from aosr.reporting.result import SchemeResult
     from aosr.physics.report_measured_text import construction_note_lines

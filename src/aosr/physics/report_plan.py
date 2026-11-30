@@ -1,0 +1,122 @@
+"""非長方形房間的平面輸入（票 #1403）：方案與報表輸入共用這一份描法，報表那一路才看得到房型。
+
+描法與座標見 :mod:`aosr.geometry.plan_walls`。外框就是報表輸入的 ``room_m``；房高照外框的高，牆一律直立。
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from aosr.config.room_plan import room_plan_settings
+from aosr.geometry.plan_walls import CORNERS, CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
+from aosr.geometry.shoebox import Room
+from aosr.materials.construction_models import MeasuredImpedance, MountedOnWall, SurfaceMaterial
+from aosr.materials.scattering import MaterialScattering
+
+
+FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+
+# 非長方形房間還不收的那一種牆面材料：方案與報表輸入兩個門口同一句。
+PLAN_RECTANGLE_ZONES_TEXT = "非長方形房間還不收牆面上的矩形分區（整面一種材料可以）"
+
+
+def plan_limits() -> PlanLimits:
+    """產品設定裡的平面界線（最短牆長與長度容差），平面描法每一處都拿這一份。"""
+    settings = room_plan_settings()
+    return PlanLimits(settings.min_wall_m, settings.length_tolerance_m)
+
+
+class PlanSide(BaseModel):
+    """一面側牆：前端、後端各從外框往內推多少（m）。"""
+
+    model_config = FROZEN
+    front_inset_m: float = Field(ge=0.0)
+    back_inset_m: float = Field(ge=0.0)
+
+
+class PlanCorner(BaseModel):
+    """一個角的斜牆：從真轉角沿前（後）牆量多少、沿側牆量多少（m）；兩個都是零就是沒切。"""
+
+    model_config = FROZEN
+    along_end_m: float = Field(ge=0.0)
+    along_side_m: float = Field(ge=0.0)
+
+
+CornerName = Literal["front_left", "front_right", "back_left", "back_right"]
+
+
+class PlanCornerMaterial(BaseModel):
+    """一面斜牆自己的初始材質（KKT 11-30 選「每面斜牆自己選」）：跟牆面「整面一區」同一型，只是不寫 ``area``。
+
+    沒給的角跟它那一側的側牆同一種材質與散射。
+    """
+
+    model_config = FROZEN
+    material: SurfaceMaterial = Field(description="這面斜牆的材料：構造、固定阻抗或實測")
+    scattering: MaterialScattering | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="這面斜牆的散射係數；不給就照側牆那一格")
+
+    @model_validator(mode="after")
+    def _no_measured_table(self) -> PlanCornerMaterial:
+        # 實測表的接縫報告與結果頁的實測段還只認六面（#1445 審查）；斜牆先不收，免得報表少一段而不自知。
+        material = self.material
+        if isinstance(material, MeasuredImpedance) or isinstance(material, MountedOnWall) and isinstance(
+                material.wall, MeasuredImpedance):
+            raise ValueError("斜牆還不收實測表材料（含貼在實測原牆上的構造）")
+        return self
+
+
+# 角名對斜牆材質（引擎各處收這一型；RoomPlan 那一格是它的 dict）。
+CornerMaterials = Mapping[CornerName, PlanCornerMaterial]
+
+
+class RoomPlan(BaseModel):
+    """非長方形房間的平面：外框是哪一個 ``room_m``、前牆是它的哪一面，加上八面牆怎麼推。"""
+
+    model_config = FROZEN
+    front_wall: Literal["x0", "xL", "y0", "yL"]
+    left: PlanSide
+    right: PlanSide
+    front_left: PlanCorner
+    front_right: PlanCorner
+    back_left: PlanCorner
+    back_right: PlanCorner
+    corner_materials: dict[CornerName, PlanCornerMaterial] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="有切到的斜牆各自的材質（#1403 第四刀 a2）；沒給的角跟它那一側的側牆一樣")
+
+    def frame(self, room: Room) -> PlanFrame:
+        return PlanFrame(self.front_wall, room)
+
+    def plan_walls(self, room: Room) -> PlanWalls:
+        """換成平面框裡的幾何；外框的前後長、左右寬照前牆是哪一面取。"""
+        depth, width = self.frame(room).depth_width()
+
+        def side(item: PlanSide) -> SideWall:
+            return SideWall(item.front_inset_m, item.back_inset_m)
+
+        def corner(item: PlanCorner) -> CornerCut:
+            return CornerCut(item.along_end_m, item.along_side_m)
+
+        return PlanWalls(depth, width, side(self.left), side(self.right),
+                         (corner(self.front_left), corner(self.front_right),
+                          corner(self.back_left), corner(self.back_right)))
+
+
+def plan_shortfall_text(plan: RoomPlan, room: Room) -> str | None:
+    """平面不合法就回一句人話：有牆短於最短牆長（逐面列出剩多長），或給了材質的角其實沒切；都沒事回 None。"""
+    limits = plan_limits()
+    walls = plan.plan_walls(room)
+    short = walls.shortfalls(limits)
+    if short:
+        listed = "、".join(f"{item.wall} 剩 {item.length_m:.3f} m" for item in short)
+        return f"房間平面有牆短於 {limits.min_wall_m} m：{listed}"
+    cut = {edge.wall for edge in walls.edges(limits)} & set(CORNERS)
+    uncut = sorted(set(plan.corner_materials or {}) - cut)
+    if uncut:
+        return f"這幾個角沒有切（或斜牆短於 {limits.min_wall_m} m 當沒切），不能給斜牆材質：{'、'.join(uncut)}"
+    return None

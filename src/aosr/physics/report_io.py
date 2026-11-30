@@ -51,10 +51,12 @@ from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults, curve_within_allowed_range
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
+from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.physics.report_measured import MeasuredSeam
 from aosr.physics.report_furniture import AbsoluteFurniture, normalized_furniture
+from aosr.physics.report_plan import PLAN_RECTANGLE_ZONES_TEXT, RoomPlan, plan_shortfall_text
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, SUPPORTED_MIN_ORDER
 from aosr.physics.report_path_output import (
     PathFurnitureMaterial as PathFurnitureMaterial,
@@ -211,6 +213,12 @@ class ReportInput(_FactsModel):
         json_schema_extra=facts("家具清單", "1", NO_BASIS_TEXT, NOT_MEASURED),
     )
 
+    plan: RoomPlan | None = Field(
+        default=None, exclude_if=lambda v: v is None,
+        description="非長方形房間的平面（票 #1403）：room_m 是外框，平面說前牆是哪一面、每面牆怎麼推；省略就是長方體",
+        json_schema_extra=facts("房間平面", "m", "外框角落為原點，從外框往內量", NOT_MEASURED),
+    )
+
     @field_validator("furniture")
     @classmethod
     def _normalized_furniture(cls, value: tuple[AbsoluteFurniture, ...] | None) -> tuple[AbsoluteFurniture, ...] | None:
@@ -315,6 +323,19 @@ class ReportInput(_FactsModel):
         return self
 
     @model_validator(mode="after")
+    def _plan_walls_long_enough(self) -> Self:
+        """平面每面牆都要夠長；非長方形房間還不收牆面上的矩形分區（矩形切在外框的牆上，對不上平面的牆），整面一種材料可以。"""
+        if self.plan is None:
+            return self
+        zones = self.surface_zones_by_wall or {}
+        if any(isinstance(cell, RectangleZone) for cells in zones.values() for cell in cells):
+            raise FieldValueError("plan", PLAN_RECTANGLE_ZONES_TEXT)
+        short = plan_shortfall_text(self.plan, self.room_m)
+        if short is not None:
+            raise FieldValueError("plan", short)
+        return self
+
+    @model_validator(mode="after")
     def _analytic_aim_is_inside_room_and_not_source(self) -> Self:
         if not isinstance(self.source_model, AnalyticAxisymmetricInput):
             return self
@@ -341,6 +362,7 @@ SCENE_FINGERPRINT_FIELDS: Final[tuple[str, ...]] = (
     "reflection_order_k",
     "low_frequency_axis",
     "furniture",
+    "plan",
 )
 
 
@@ -357,10 +379,14 @@ def scene_fingerprint(inputs: ReportInput) -> str:
     兩座標由 :class:`SceneSection` 逐份另帶，不能拆散共享場景的身分。
     ``furniture``（換算後的絕對家具清單）也納入；沒有家具時只拿掉這一個鍵、其他欄位的
     ``null`` 照舊，所以沒有家具的場景指紋跟加家具以前逐位相同（#559 第四支）。
+    ``plan``（非長方形房間的平面）同理：長方體拿掉這一個鍵，指紋跟加平面以前逐位相同；外框一樣、平面不同的
+    兩間房指紋不同（#1403）。
     """
     shared = inputs.model_dump(mode="json", include=set(SCENE_FINGERPRINT_FIELDS))
     if inputs.furniture is None:
         shared.pop("furniture", None)
+    if inputs.plan is None:
+        shared.pop("plan", None)
     canonical = json.dumps(
         shared, sort_keys=True, separators=(",", ":"), allow_nan=False
     )
@@ -609,7 +635,7 @@ class ReportOutput(_FactsModel):
         default=None, exclude_if=lambda value: value is None,
         description="三路當次求值的逐牆構造註記；同面同層同代號合併外推頻點",
         json_schema_extra=facts("構造註記", "1", "沒有基準（材料模型適用範圍說明，不是量測值）", NOT_MEASURED) | {
-            "propertyNames": {"enum": list(Wall.wall_names())}, "minProperties": 1,
+            "propertyNames": {"enum": [*Wall.wall_names(), *CORNERS]}, "minProperties": 1,
         },
     )
 
@@ -632,12 +658,12 @@ class ReportOutput(_FactsModel):
 
     @model_validator(mode="after")
     def _construction_notes_are_canonical(self) -> Self:
-        """只收已合併的真牆註記；缺省表示沒有註記，空物件不混作另一種形狀。"""
+        """只收已合併的真牆註記；缺省表示沒有註記，空物件不混作另一種形狀。非長方形房間的斜牆自己給的材料記在角名下（#1403）。"""
         notes = self.construction_notes_by_wall
         if notes is None:
             return self
-        if not notes or not set(notes) <= {wall.wall_name() for wall in Wall.all()}:
-            raise ValueError("構造註記必須使用六面牆名，且不可為空物件")
+        if not notes or not set(notes) <= {*Wall.wall_names(), *CORNERS}:
+            raise ValueError("構造註記必須使用六面牆名（或斜牆的角名），且不可為空物件")
         for wall, items in notes.items():
             keys = [(note.layer_index, note.code) for note in items]
             if not items or len(set(keys)) != len(keys):

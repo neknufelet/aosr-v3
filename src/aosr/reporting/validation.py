@@ -13,6 +13,7 @@ from aosr.config.precision_contracts import default_precision_contracts_path, fu
 from aosr.geometry.furniture import FurnitureKind, contact_margin_m
 from aosr.geometry.shoebox import Point
 from aosr.physics import report_io
+from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.physics.report_source import default_source_model
 from aosr.reporting.furniture_layout import direct_blockers, furniture_boxes
 from aosr.reporting.scheme import ListenerPlacement, Scheme, expected_pairs, pair_input_document, plan_limits
@@ -122,9 +123,9 @@ def checked_inputs(document: object, *, capabilities: CapabilityTable,
                                            tuple[dict[str, object], report_io.ReportInput]]]:
     """驗方案和每一對輸入；失敗時同一種欄位路徑訊息。
 
-    非長方形房間（``scene.plan``）目前只有第一階段的低頻有限元素算得了（票 #1403），那一路傳
-    ``allow_plan=True``；其餘每一路（反射、晚期、模態解析解、材料梯度）都只會算長方形，在這裡擋下，
-    不讓它們把外框當成房間算出一個看起來正常的數字。
+    非長方形房間（``scene.plan``）只有第一階段的低頻有限元素與單一方案入口（:func:`checked_scheme_inputs`）
+    算得了（票 #1403），那兩路傳 ``allow_plan=True``；其餘每一路（搜尋、模態解析解、材料梯度、結果頁）都只會
+    算長方形，在這裡擋下，不讓它們把外框當成房間算出一個看起來正常的數字。
     """
     scheme = validated_scheme(document)
     if scheme.scene.plan is not None:
@@ -163,12 +164,48 @@ def checked_inputs(document: object, *, capabilities: CapabilityTable,
     return scheme, documents
 
 
+def checked_scheme_inputs(document: object, *, capabilities: CapabilityTable, directivity: DirectivityDefaults,
+                          ) -> tuple[Scheme, dict[tuple[str, str], tuple[dict[str, object], report_io.ReportInput]]]:
+    """單一方案入口（第二階段那一跑）的驗證：長方形照舊；非長方形房間（#1403）走房間殼那一路，
+    還不收家具與天雲（牆面分區在方案那一層就擋了）。"""
+    scheme, documents = checked_inputs(document, capabilities=capabilities, directivity=directivity, allow_plan=True)
+    if scheme.scene.plan is not None:
+        if any(inputs.furniture is not None for _, inputs in documents.values()):
+            raise SchemeValidationError((SchemeProblem("furniture", "非長方形房間還不收家具與天雲"),))
+        _check_clear_of_shell(scheme)
+    return scheme, documents
+
+
+def _check_clear_of_shell(scheme: Scheme) -> None:
+    """非長方形房間的反射那一路（房間殼鏡像法）要喇叭與座位離每一面（含地板天花）都超過幾何容差。
+
+    :func:`check_inside_plan` 跟長方形一樣收閉區間（貼牆算在裡面），房間殼那一路卻要點離每一面超過
+    ``SHELL_GEOMETRY_TOL_M``。這裡用平面量、要離兩倍容差：平面換成房間殼的座標只差捨入（公尺級座標約 1e-15 m），
+    門口收了的點求解一定收。不在這裡建房間殼：有限元素身分的閉包會掃進這一支，房間殼那一路一進來，
+    只改反射或晚期也會換有限元素身分（#1066）。
+    """
+    plan = scheme.scene.plan
+    assert plan is not None
+    room = scheme.scene.room_m
+    walls, frame, limits = plan.plan_walls(room), plan.frame(room), plan_limits()
+    margin = 2.0 * SHELL_GEOMETRY_TOL_M
+    points = {f"speakers.{name}": point.as_tuple() for name, point in scheme.speakers.items()}
+    points.update({f"receiver_set.{point.receiver_id}": (point.position_m[0], point.position_m[1], point.position_m[2])
+                   for point in scheme.receiver_set.points})
+    problems = tuple(SchemeProblem(path, "貼在牆、地板或天花上：非長方形房間的反射要點在房間裡面、不貼面")
+                     for path, (x, y, z) in points.items()
+                     if walls.inside_distance(frame.to_plan((x, y)), limits) <= margin
+                     or not margin < z < room.Lz - margin)
+    if problems:
+        raise SchemeValidationError(problems)
+
+
 def validate_scheme(document_or_scheme: object, *, capabilities: CapabilityTable,
                     directivity: DirectivityDefaults) -> tuple[SchemeProblem, ...]:
     """跟執行入口同路驗證，但不求解。"""
     try:
-        checked_inputs(document_or_scheme, capabilities=capabilities,
-                       directivity=directivity)
+        checked_scheme_inputs(document_or_scheme, capabilities=capabilities,
+                              directivity=directivity)
     except SchemeValidationError as exc:
         return exc.problems
     return ()

@@ -17,6 +17,8 @@
 """
 from __future__ import annotations
 
+from typing import Literal
+
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -30,6 +32,7 @@ from aosr.geometry.shell_faces import FloatArray, ShellFaces, shell_faces
 from aosr.geometry.shoebox import Point
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.geometric_lane import (
+    GeometricEarlyResult,
     GeometricLaneResult,
     _geometric_energy,
     _interference_energy,
@@ -37,6 +40,7 @@ from aosr.physics.geometric_lane import (
     _reflected_energy,
 )
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
+from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.shell_late_energy import ShellLateGeometry, shell_late_geometry, solve_shell_late_energy_by_order
 from aosr.physics.shell_paths import ComplexArray, ShellPathTable, path_pressures, shell_path_table
 from aosr.physics.source_directivity import SourceModel, pressure_factor_for_direction, two_parameter_power_ratio
@@ -44,6 +48,9 @@ from aosr.physics.wall_surfaces import impedance_absorption_rows
 
 LayerImpedance = complex | float | Sequence[complex]
 LayerScattering = float | Sequence[float]
+
+
+Retention = Literal["per_face", "room"]
 
 
 @dataclass(frozen=True)
@@ -172,6 +179,36 @@ def scattered_path_pressures(
     return np.asarray(pressure * _retained_by_path(prepared.paths, scattering), dtype=np.complex128)
 
 
+def _pair_pressures(prepared: ShellAcoustics, source_model: SourceModelSpec, sound_speed_m_s: float,
+                    rho_c_pa_s_per_m: float, frequencies_hz: tuple[float, ...],
+                    impedance_by_layer: Mapping[str, LayerImpedance],
+                    scattering_by_layer: Mapping[str, LayerScattering] | None, retention: Retention = "per_face",
+                    ) -> tuple[tuple[complex, ...], tuple[complex, ...], ComplexArray, FloatArray, FloatArray]:
+    """（直達, 反射和, 阻抗表, 散射表, 功率比）：細軸與早期密軸共用的那一段。
+
+    ``retention`` 是鏡面留存怎麼扣：``per_face`` 每一次反彈扣那一面自己的散射（自訂房間那一頁）；
+    ``room`` 跟長方體那一路一樣，k 階路徑乘 ``(1−s_房)^{k/2}``，``s_房`` 是房間合成散射（三路報表的非長方形房間，
+    跟晚期那一欄、路徑表用同一個 s，能量帳才對得上）。
+    """
+    if not frequencies_hz:
+        raise ValueError("frequencies_hz 不可為空")
+    count = len(frequencies_hz)
+    impedance = _impedance_table(prepared, impedance_by_layer, count)
+    scattering = _scattering_table(prepared, scattering_by_layer, count)
+    paths = prepared.paths
+    pressure = path_pressures(paths, impedance, rho_c_pa_s_per_m, sound_speed_m_s, np.asarray(frequencies_hz))
+    factors, power_ratio = _directivity(prepared, source_model, frequencies_hz)
+    if retention == "per_face":
+        kept = _retained_by_path(paths, scattering)
+    else:
+        room_s = _room_scattering(prepared.late.layer_areas(), impedance, scattering, rho_c_pa_s_per_m)
+        kept = np.sqrt(1.0 - room_s)[None, :] ** paths.order[:, None]
+    pressure = pressure * factors * kept
+    direct = tuple(complex(value) for value in pressure[0])
+    reflected = tuple(complex(value) for value in pressure[1:].sum(axis=0))
+    return direct, reflected, impedance, scattering, power_ratio
+
+
 def solve_shell_geometric_lane(
     *,
     prepared: ShellAcoustics,
@@ -181,25 +218,28 @@ def solve_shell_geometric_lane(
     frequencies_hz: tuple[float, ...],
     impedance_by_layer: Mapping[str, LayerImpedance],
     scattering_by_layer: Mapping[str, LayerScattering] | None = None,
+    retention: Retention = "per_face",
+    late_result: LateEnergyOrderResult | None = None,
 ) -> GeometricLaneResult:
-    """每個候選一次：各材料圖層的阻抗與散射 → 報表四欄與幾何能量（細軸逐頻）。"""
-    if not frequencies_hz:
-        raise ValueError("frequencies_hz 不可為空")
-    count = len(frequencies_hz)
-    impedance = _impedance_table(prepared, impedance_by_layer, count)
-    scattering = _scattering_table(prepared, scattering_by_layer, count)
+    """每個候選一次：各材料圖層的阻抗與散射 → 報表四欄與幾何能量（細軸逐頻）。
+
+    ``late_result`` 是同一間房已經算好的逐階晚期能量（三路報表那一路每間房只算一次，晚期吸音另含空氣與家具）；
+    沒給就照各圖層的阻抗自己算。給的那一份頻點與階數要跟這一次一樣。
+    """
+    direct, reflected, impedance, scattering, power_ratio = _pair_pressures(
+        prepared, source_model, sound_speed_m_s, rho_c_pa_s_per_m, frequencies_hz, impedance_by_layer,
+        scattering_by_layer, retention)
     paths = prepared.paths
-    pressure = path_pressures(paths, impedance, rho_c_pa_s_per_m, sound_speed_m_s, np.asarray(frequencies_hz))
-    factors, power_ratio = _directivity(prepared, source_model, frequencies_hz)
-    pressure = pressure * factors * _retained_by_path(paths, scattering)
-    direct = tuple(complex(value) for value in pressure[0])
-    reflected = tuple(complex(value) for value in pressure[1:].sum(axis=0))
-    absorption_rows = impedance_absorption_rows(
-        {layer: tuple(complex(z) for z in row) for layer, row in zip(prepared.faces.layers, impedance, strict=True)},
-        rho_c_pa_s_per_m)
-    absorption = np.asarray([absorption_rows[layer] for layer in prepared.faces.layers], dtype=np.float64)
-    late_result = solve_shell_late_energy_by_order(prepared.late, absorption, frequencies_hz,
-                                                   max_order=paths.max_order)
+    if late_result is None:
+        absorption_rows = impedance_absorption_rows(
+            {layer: tuple(complex(z) for z in row) for layer, row in zip(prepared.faces.layers, impedance, strict=True)},
+            rho_c_pa_s_per_m)
+        absorption = np.asarray([absorption_rows[layer] for layer in prepared.faces.layers], dtype=np.float64)
+        late_result = solve_shell_late_energy_by_order(prepared.late, absorption, frequencies_hz,
+                                                       max_order=paths.max_order)
+    elif (late_result.max_order != paths.max_order
+          or tuple(band.frequency_hz for band in late_result.bands) != frequencies_hz):
+        raise ValueError("給的晚期能量跟這一次的頻點或階數不一樣")
     room_s = _room_scattering(prepared.late.layer_areas(), impedance, scattering, rho_c_pa_s_per_m)
     s_tuple = tuple(float(value) for value in room_s)
     late = tuple(value * float(ratio) for value, ratio in
@@ -216,5 +256,32 @@ def solve_shell_geometric_lane(
         scattering=s_tuple,
         geometric_energy=_geometric_energy(direct_energy, reflected_energy, interference, late),
         reflection_order_k=paths.max_order,
+        source_model=source_model,
+    )
+
+
+def solve_shell_early_lane(
+    *,
+    prepared: ShellAcoustics,
+    source_model: SourceModelSpec,
+    sound_speed_m_s: float,
+    rho_c_pa_s_per_m: float,
+    frequencies_hz: tuple[float, ...],
+    impedance_by_layer: Mapping[str, LayerImpedance],
+    scattering_by_layer: Mapping[str, LayerScattering] | None = None,
+    retention: Retention = "per_face",
+) -> GeometricEarlyResult:
+    """早期那三欄（直達、反射、干涉）加房間散射係數，任意頻率軸；三路報表的密軸早期用這一支。"""
+    direct, reflected, impedance, scattering, _ = _pair_pressures(
+        prepared, source_model, sound_speed_m_s, rho_c_pa_s_per_m, frequencies_hz, impedance_by_layer,
+        scattering_by_layer, retention)
+    room_s = _room_scattering(prepared.late.layer_areas(), impedance, scattering, rho_c_pa_s_per_m)
+    return GeometricEarlyResult(
+        frequencies_hz=frequencies_hz,
+        direct_energy=tuple(abs(value) ** 2 for value in direct),
+        reflected_energy=_reflected_energy(reflected),
+        interference_energy=_interference_energy(direct, reflected),
+        scattering=tuple(float(value) for value in room_s),
+        reflection_order_k=prepared.paths.max_order,
         source_model=source_model,
     )

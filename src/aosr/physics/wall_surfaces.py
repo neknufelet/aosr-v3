@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import TypeVar
 
 import numpy as np
 from numpy.typing import NDArray
@@ -20,6 +21,9 @@ from aosr.materials.catalog_absorption import complex_random_incidence_absorptio
 from aosr.materials.construction_models import Assembly, ConstantImpedance, ConstructionNote, MeasuredImpedance, SurfaceMaterial
 
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, validate_surface_partition, whole_wall_materials
+
+
+_NoteKey = TypeVar("_NoteKey", Wall, str)
 
 
 @dataclass(frozen=True)
@@ -63,10 +67,10 @@ def impedance_materials_code(impedance_by_wall: Mapping[str, Sequence[complex]])
 
 
 def merge_construction_notes(
-    into: dict[Wall, tuple[ConstructionNote, ...]] | None,
-    wall: Wall, notes: tuple[ConstructionNote, ...],
+    into: dict[_NoteKey, tuple[ConstructionNote, ...]] | None,
+    wall: _NoteKey, notes: tuple[ConstructionNote, ...],
 ) -> None:
-    """保留當次材料註記物件，同面同層同代號只合併實際求值的頻點。"""
+    """保留當次材料註記物件，同面同層同代號只合併實際求值的頻點（鍵是牆，或非長方形房間的圖層名）。"""
     if into is None or not notes:
         return
     merged = {(note.layer_index, note.code): note for note in into.get(wall, ())}
