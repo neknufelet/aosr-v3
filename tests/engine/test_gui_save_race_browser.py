@@ -455,7 +455,7 @@ def test_the_refused_words_beside_the_button_outlive_the_preview_asked_after_unl
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         # 開機那一份範例就夠：地板換成材料構造、第一層厚度清空，預覽就回 400（房間尺寸亂填預覽不拒）。
-        _filled(page, "#material-kind-floor", "assembly")
+        _kind_settled(page)
         with page.expect_response("**/api/input-preview") as preview:
             page.locator("#layer-floor-0-thickness_m").fill("")
         assert preview.value.status == 400
@@ -497,6 +497,14 @@ def test_the_refused_words_beside_the_button_outlive_the_preview_asked_after_unl
         assert "地板材料構造 › 第 1 層" in page.locator("#messages").inner_text()
         assert not (tmp_path / "schemes" / f"{COPY}.json").exists()
         assert watched.page_errors == []
+
+
+def _kind_settled(page: Page) -> None:
+    """地板換成材料構造。換種類交接完會自己問一次平面圖（不是自動那一次：回來照樣在訊息列寫「檢查通過」）；
+    等那一次回來、頂條不再是「檢查中…」才動下一格，不然它晚到會蓋掉下一格預覽被拒的那一句（#1428）。"""
+    with page.expect_response(lambda response: response.url.endswith("/api/plan")):
+        _filled(page, "#material-kind-floor", "assembly")
+    page.wait_for_function("document.getElementById('check-state').dataset.kind !== 'pending'")
 
 
 def _watch_messages(page: Page) -> None:
@@ -560,7 +568,7 @@ def test_why_it_was_not_opened_stays_beside_open_when_the_preview_asked_afterwar
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         # 開機那一份範例：地板換成材料構造、第一層厚度清空，預覽就回 400（同 #1193 那一題）。
-        _filled(page, "#material-kind-floor", "assembly")
+        _kind_settled(page)
         with page.expect_response("**/api/input-preview") as preview:
             page.locator("#layer-floor-0-thickness_m").fill("")
         assert preview.value.status == 400
