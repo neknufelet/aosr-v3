@@ -24,6 +24,7 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._input_page_steps import open_scheme
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME, write_zone_naming_library
+from tests.engine._zone_view import FLAT_ZONE_VIEW
 from tests.engine.test_gui_browser import RUN_ID, _assert_quiet, _open, _save, _serve, browser as browser, result as result
 from tests.engine.test_gui_wall_words import _part2d_layout
 from tests.engine.test_gui_zone_elevation_browser import _write
@@ -166,6 +167,7 @@ def test_a_link_arriving_while_the_form_is_busy_does_not_open_the_zone_page(tmp_
     errors: list[str] = []
     with _serve(tmp_path) as base:
         page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.add_init_script(FLAT_ZONE_VIEW)
         try:
             page.on("pageerror", lambda error: errors.append(str(error)))
             # 結果清單那一支卡住：開頁停在「清單還沒載完」；表單改動那一支也卡住：頁面一直鎖著。

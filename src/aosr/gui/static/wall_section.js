@@ -3,8 +3,8 @@
    - 牆那一行兩句：原本的牆（只用牆面表單本來就寫出來的字：種類選單上的名字，多層構造寫預設名字或「自訂構造」那句；
      不從阻抗換算成「硬牆」之類的話）、這一面的總厚度上限（這一面另設／照房間預設／都沒設三種）。
      「換原本的牆」「這一面另設」打開那一面唯一的編輯處（room_facts.js 的 toggleEditor，打開哪一塊記在那一塊自己身上）。
-   - 右欄清單照做法分組（由程式最佳化、指定貼一種、保留原樣；看不出現在是哪一種的另一組），分法跟「這間房貼什麼」
-     那一頁同一份（zone_overview.js 的 faceZones：沒貼東西的「指定貼一種」算保留原樣、門窗算保留原樣）；
+   - 右欄清單照做法分組（最佳化材料、指定材料、初始材質；看不出現在是哪一種的另一組），分法跟「這間房貼什麼」
+     那一頁同一份（zone_overview.js 的 faceZones：沒貼東西的「指定材料」算初始材質、門窗算初始材質）；
      每一區一顆「改這一區 ▸」（zone_modes.js 的 zoneGotoButton，整頁只有這一處）。
    - 摺疊：一區一列，離左、離下（牆面寫離地）、寬 × 高照立面圖畫面上的方向（同選取框那四格），現在貼的照牆面表單的寫法
      （wallText，固定阻抗帶數字與單位），底下接原本那一面的數字。
@@ -21,8 +21,8 @@ function el(tag, className, text) {
   return node;
 }
 const metres = value => Number(value.toFixed(3));
-// 右欄清單的組：順序照示意圖（由程式最佳化排最前）；門窗（opening）跟保留原樣同一組。
-const GROUPS = [["search", ZONE_MODE_WORDS.search], ["fixed", ZONE_MODE_WORDS.fixed], ["still", "保留原樣"],
+// 右欄清單的組：順序照示意圖（最佳化材料排最前）；門窗（opening）跟初始材質同一組。
+const GROUPS = [["search", ZONE_MODE_WORDS.search], ["fixed", ZONE_MODE_WORDS.fixed], ["still", "初始材質"],
                 ["unknown", "看不出現在是哪一種"]];
 const PAIR_WHERE = "（兩邊要不要貼一樣，在「這間房貼什麼」設）";
 
@@ -67,7 +67,7 @@ function capWords(wall, key) {
   if (cap?.backing_m) return `前面最多 ${centimetres(cap.value_m)} 公分（${DEPTH_LEVEL_WORDS[cap.level]}扣掉背後 ${centimetres(cap.backing_m)} 公分）`;
   return cap ? `總厚度最多 ${centimetres(cap.value_m)} 公分（${DEPTH_LEVEL_WORDS[cap.level]}）` : "";
 }
-// 由程式最佳化的區沒有上限時那一句：只有最新那一次限制檢查回來、而且做成了，才講「沒給上限」；還在路上、沒做成照實講
+// 最佳化材料的區沒有上限時那一句：只有最新那一次限制檢查回來、而且做成了，才講「沒給上限」；還在路上、沒做成照實講
 // （左邊牆那一行照設計設定寫上限，這裡不能說沒有；#1265 單元 3 審查真錯 5）。
 function noCapWords() {
   if (!zoneLimitsFresh()) return "總厚度上限還在核對";

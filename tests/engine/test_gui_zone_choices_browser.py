@@ -65,8 +65,8 @@ def test_menus_list_only_what_this_face_can_take(tmp_path: Path, browser: Browse
         page = watched.page
         _open_scheme(page, "room109")
         in_step(page, "#elevation-wall-x0").click()
-        assert mode_words(page, "x0", "whole_wall") == ["保留原樣", "指定貼", "由程式最佳化"]
-        # 指定貼一種：牆上能貼的固定成品（含合成的 VPR），門、窗、天花構造、地毯、示範房一筆都沒有；原牆不寫阻抗數字。
+        assert mode_words(page, "x0", "whole_wall") == ["最佳化材料", "指定材料", "不圈，用初始材質"]
+        # 指定材料：牆上能貼的固定成品（含合成的 VPR），門、窗、天花構造、地毯、示範房一筆都沒有；原牆不寫阻抗數字。
         fixed = material_values(page, "x0", "whole_wall")
         assert "glass_wool_48k_50mm" in fixed and "pet60_vpr_steel1p2mm_foam90_sample" in fixed
         assert not set(HIDDEN_ON_WALLS) & set(fixed)
@@ -149,8 +149,8 @@ def _chips(page: Page, wall: str, key: str) -> list[str]:
 
 
 def test_search_starts_from_a_ready_list_and_panel_edits_carry_to_the_next_face(tmp_path: Path, browser: Browser) -> None:
-    """老闆 11-15「每點一個材料每點一個面都還要重新再勾一次 取消一堆」：改成由程式最佳化直接帶好一份清單（三種內建玻璃棉＋
-    不貼），在小框調成同一份清單；這一頁上一次改過的組合，下一區改成由程式最佳化時優先放（這一面用不了的拿掉）；
+    """老闆 11-15「每點一個材料每點一個面都還要重新再勾一次 取消一堆」：改成最佳化材料直接帶好一份清單（三種內建玻璃棉＋
+    不貼），在小框調成同一份清單；這一頁上一次改過的組合，下一區改成最佳化材料時優先放（這一面用不了的拿掉）；
     地板沒有可調材料，只放「不貼」、不出現玻璃棉的組合。存檔一律寫明確清單。"""
     _write(tmp_path, room109_document())
     _sample_library(tmp_path)
@@ -164,7 +164,7 @@ def test_search_starts_from_a_ready_list_and_panel_edits_carry_to_the_next_face(
         assert _chips(page, "x0", "whole_wall") == ["none", *three[:-1]]
         assert _modes(page, "x0")["whole_wall"] == {"mode": "search", "allowed": three}
         # 舊表方塊上的說明字跟著表走：24K 那一句同字在那一頁清單卡（test_gui_zone_overview_browser.py 同上，乙）；
-        # 「不貼」方塊「保留原樣，程式可以決定這裡不貼」只有舊表寫（丙）。
+        # 「不貼」方塊「初始材質，程式可以決定這裡不貼」只有舊表寫（丙）。
         expect(page.locator("[id^=zone-preset]")).to_have_count(0)
         # 原本的「這一筆或不貼」：先讓小框加得進固定 48K，再加不貼，保留存檔的先後。
         edit_candidates(page, "x0", "whole_wall", remove=("glass_wool_48k", "none"), add=("glass_wool_48k_50mm",))
@@ -180,7 +180,7 @@ def test_search_starts_from_a_ready_list_and_panel_edits_carry_to_the_next_face(
         expect(page.locator("#zone-preset-x0-whole_wall-this_or_none")).to_have_count(0)
         assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_48k"]
 
-        # 下一面改成由程式最佳化：照這一頁上一次的組合（48K＋不貼）。
+        # 下一面改成最佳化材料：照這一頁上一次的組合（48K＋不貼）。
         in_step(page, "#elevation-wall-y0").click()
         choose_mode(page, "y0", "whole_wall", "search")
         assert _modes(page, "y0")["whole_wall"]["allowed"] == ["glass_wool_48k", "none"]
@@ -199,7 +199,7 @@ def test_search_starts_from_a_ready_list_and_panel_edits_carry_to_the_next_face(
 
 
 def test_the_ready_list_is_always_the_three_wools_even_with_more_tunable_materials(tmp_path: Path, browser: Browser) -> None:
-    """起點要可預期（#1176，跟老闆講好「直接帶好三種玻璃棉＋不貼」）：材料庫多了一筆牆上能用的可調材料，改成由程式最佳化照樣
+    """起點要可預期（#1176，跟老闆講好「直接帶好三種玻璃棉＋不貼」）：材料庫多了一筆牆上能用的可調材料，改成最佳化材料照樣
     只帶三種玻璃棉＋不貼；那一筆要用就到小框加進來。"""
     _write(tmp_path, room109_document())
     extra = {**next(entry for entry in SAMPLE_USER_ENTRIES if entry["id"] == "demo109_rockwool60k_capped"),
@@ -231,7 +231,7 @@ def test_the_bottom_message_follows_the_list_and_clears_on_another_face(tmp_path
         note = page.locator("#zone-page-note")
         in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
-        edit_candidates(page, "x0", "whole_wall", remove=("glass_wool_48k",), said="1 區改成「由程式最佳化」")
+        edit_candidates(page, "x0", "whole_wall", remove=("glass_wool_48k",), said="1 區改成「最佳化材料」")
         assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_24k", "glass_wool_96k"]
         in_step(page, "#elevation-wall-floor").click()
         in_step(page, "#zone-page-open").click()
@@ -243,7 +243,7 @@ def test_the_bottom_message_follows_the_list_and_clears_on_another_face(tmp_path
 
 
 def test_the_last_combination_does_not_follow_into_another_scheme(tmp_path: Path, browser: Browser) -> None:
-    """「上一次的組合」只在同一份方案裡帶（審查 11-15）：在這一份改成 48K＋不貼，打開另一份方案再改成由程式最佳化，
+    """「上一次的組合」只在同一份方案裡帶（審查 11-15）：在這一份改成 48K＋不貼，打開另一份方案再改成最佳化材料，
     照樣從三種玻璃棉＋不貼開始（同一份方案裡的別一面才照上一次的組合）；從範本開一份新的也一樣從頭。"""
     _write(tmp_path, room109_document())
     _write(tmp_path, room109_document("room109-b"))
@@ -301,7 +301,7 @@ def test_an_old_zone_without_a_list_shows_and_saves_what_the_server_means(tmp_pa
 
 def test_an_old_zone_without_a_list_stays_without_one_when_the_library_is_unreadable(tmp_path: Path, browser: Browser) -> None:
     """材料庫讀不全（使用者材料庫壞了）：列不出伺服器那份全部可調材料是哪幾種，照講、不猜；存檔照舊不寫清單（不替伺服器縮小範圍）。
-    這時候伺服器連換做法都不換（/api/zone-material 照講拒收、選單放回原樣），所以新改成由程式最佳化的起點清單輪不到。"""
+    這時候伺服器連換做法都不換（/api/zone-material 照講拒收、選單放回原樣），所以新改成最佳化材料的起點清單輪不到。"""
     _write(tmp_path, room109_document())
     (tmp_path / "materials.json").write_text("{not json", encoding="utf-8")
     design = _old_search_design(tmp_path)
@@ -378,7 +378,7 @@ def test_a_fixed_only_list_points_to_the_panel_for_all_three_repairs(tmp_path: P
 
 
 def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, browser: Browser) -> None:
-    """紅框（只放了固定成品）還在的時候「拿去搜尋」按不下去，旁邊點名是哪幾區的紅框（別面的也算）；處理好一區少一區，
+    """紅框（只放了固定成品）還在的時候「拿去挑材料」按不下去，旁邊點名是哪幾區的紅框（別面的也算）；處理好一區少一區，
     全處理好自己恢復。直接叫送出也照樣擋、不存不跳頁。"""
     _write(tmp_path, room109_document())
     _sample_library(tmp_path)
@@ -389,7 +389,7 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
         in_step(page, "#elevation-wall-x0").click()
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         expect(in_step(page, "#zone-to-search-note")).to_have_text(
-            f"先處理{front}「整面」的紅框（只放了固定成品，程式沒得選），處理好才能拿去搜尋")
+            f"先處理{front}「整面」的紅框（只放了固定成品，程式沒得選），處理好才能拿去挑材料")
         _open_only_fixed(page, "x0", "y0")
         in_step(page, "#elevation-wall-y0").click()
         note = in_step(page, "#zone-to-search-note")
@@ -410,18 +410,18 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
         assert not (tmp_path / "designs" / "room109.json").exists()
 
         edit_candidates(page, "y0", "whole_wall", add=("none",))
-        expect(note).to_have_text(f"先處理{front}「整面」的紅框（只放了固定成品，程式沒得選），處理好才能拿去搜尋")
+        expect(note).to_have_text(f"先處理{front}「整面」的紅框（只放了固定成品，程式沒得選），處理好才能拿去挑材料")
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         in_step(page, "#elevation-wall-x0").click()
         edit_candidates(page, "x0", "whole_wall", add=("none",))
         expect(in_step(page, "#zone-to-search")).to_be_enabled()
-        expect(note).to_have_text("交出橘色的 2 區；下一頁按「開始搜尋」才開始算")
+        expect(note).to_have_text("交出 2 區最佳化材料；下一頁按「開始挑材料」才開始算")
         assert watched.page_errors == [] and watched.console_errors == []
 
 
 def test_an_unknown_name_in_the_list_is_not_counted_as_a_fixed_product(tmp_path: Path, browser: Browser) -> None:
     """紅框只在清單每一種都是材料庫認得的固定成品時出現（#1176）：材料庫找不到的代號（使用者材料庫沒讀全時可能是可調材料）
-    不當固定成品——不出紅框、不擋「拿去搜尋」，照「材料庫找不到」那一行講（開跑時伺服器點名）；拿掉它只剩固定成品才出紅框。"""
+    不當固定成品——不出紅框、不擋「拿去挑材料」，照「材料庫找不到」那一行講（開跑時伺服器點名）；拿掉它只剩固定成品才出紅框。"""
     _write(tmp_path, room109_document())
     design = tmp_path / "designs" / "room109.json"
     design.parent.mkdir(exist_ok=True)
@@ -448,7 +448,7 @@ def test_an_unknown_name_in_the_list_is_not_counted_as_a_fixed_product(tmp_path:
 
 def test_picking_what_the_ceiling_already_is_turns_into_keep_original(tmp_path: Path, browser: Browser) -> None:
     """#1175（老闆 11-15 天花選了跟現況同一筆吊頂，存成兩層吊頂疊在一起）：選到跟這一區原牆一模一樣的多層構造，
-    網頁把做法改成「不貼，保留原樣」、說「選的跟原本一樣，當成不貼」，那一區放的還是原本那一份。"""
+    網頁把做法改成「沒圈，用初始材質」、說「選的跟原本一樣，當成不貼」，那一區放的還是原本那一份。"""
     ceiling = "ceiling_fibrecement8mm_wool30_on_board_gap180"
     built = next(entry["material"] for entry in SAMPLE_USER_ENTRIES if entry["id"] == ceiling)
     document = room109_document()
@@ -542,7 +542,7 @@ def test_the_same_as_original_remark_goes_while_a_layer_of_the_original_ceiling_
 
 
 def test_floor_and_ceiling_are_never_called_the_original_wall(tmp_path: Path, browser: Browser) -> None:
-    """#1176 第 B 支（用語表）：做法名稱六面一律「不貼，保留原樣」；地板叫「原本的地板」、天花叫「原本的天花」，不叫原牆——
+    """#1176 第 B 支（用語表）：做法名稱六面一律「沒圈，用初始材質」；地板叫「原本的地板」、天花叫「原本的天花」，不叫原牆——
     表上每一格、底部那一行（伺服器回的那一句也照面叫）、原方案那一列都算。假房間 zone-naming-sample：地板本身是木地板、靠前牆鋪地毯，
     天花本身是那一套吊頂（另外掛一片雲板、一條吊櫃，這裡考後面那塊沒貼東西的）。牆面照舊叫原牆。"""
     _write(tmp_path, ZONE_NAMING_SCHEME)
@@ -560,7 +560,7 @@ def test_floor_and_ceiling_are_never_called_the_original_wall(tmp_path: Path, br
         # 原題考的三處（地板改不貼、地板貼地毯、天花改不貼）照考，回話逐字比，免得空的那一句也算過（#1265 單元 3 之二收尾追加設計洞）。
         said = page.locator("#zone-page-note")
         choose_mode(page, "floor", "rug", "keep_original")
-        expect(said).to_have_text("1 區改成「不貼，保留原樣」")
+        expect(said).to_have_text("1 區改成「沒圈，用初始材質」")
         expect(said).not_to_contain_text("原牆")
         expect(in_step(page, "#wall-zone-what-floor-rug")).to_have_text(re.compile(rf"^原本的地板「{re.escape(wood)}」原樣，不貼東西。"))
         choose_mode(page, "floor", "auto2", "search")
@@ -568,9 +568,9 @@ def test_floor_and_ceiling_are_never_called_the_original_wall(tmp_path: Path, br
         expect(in_step(page, "#wall-zone-what-floor-auto2")).to_contain_text(f"現在存的是「沒貼東西（原本的地板「{wood}」原樣）」")
         # 「貼在原本的地板上（最後一層背後接原本的地板）」也是舊表那一路伺服器回的那一句（丙）。
         choose_fixed(page, "floor", "rug", "carpet_on_concrete")
-        expect(said).to_have_text("1 區改成「指定貼一種：地毯直接鋪混凝土（文獻擬合）」")
+        expect(said).to_have_text("1 區改成「指定材料：地毯直接鋪混凝土（文獻擬合）」")
         expect(said).not_to_contain_text("原牆")
-        assert mode_words(page, "floor", "rug") == ["保留原樣", "指定貼", "由程式最佳化"]
+        assert mode_words(page, "floor", "rug") == ["最佳化材料", "指定材料", "不圈，用初始材質"]
         assert "原牆" not in zones.inner_text()
         in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "floor-words.png"))
 
@@ -578,7 +578,7 @@ def test_floor_and_ceiling_are_never_called_the_original_wall(tmp_path: Path, br
         # 舊表下拉第一項「現在：沒貼東西（…）」→ 右欄那一句（改字：拿掉「現在：」）。
         expect(in_step(page, "#wall-zone-what-ceiling-auto1")).to_contain_text(f"沒貼東西（原本的天花「{built}」原樣）")
         choose_mode(page, "ceiling", "auto1", "keep_original")  # 「：這一區放回原本的天花」同上（丙）
-        expect(said).to_have_text("1 區改成「不貼，保留原樣」")
+        expect(said).to_have_text("1 區改成「沒圈，用初始材質」")
         expect(said).not_to_contain_text("原牆")
         expect(in_step(page, "#wall-zone-what-ceiling-auto1")).to_have_text(re.compile(rf"^原本的天花「{re.escape(built)}」原樣，不貼東西。"))
         expect(in_step(page, "#zone-numbers-ceiling-auto1")).to_contain_text("原本的天花：")
@@ -696,7 +696,7 @@ def test_apply_and_search_goes_on_when_one_zone_keeps_its_unknown_wall(tmp_path:
             _click_zone(page, zone)
         page.locator("#zone-panel-mode-keep_original").check()
         go = page.locator("#zone-page-search")
-        expect(go).to_have_text("套用並拿去搜尋")
+        expect(go).to_have_text("套用並拿去挑材料")
         # 原牆不明是正常狀態（#1334 預期行為第 1 條）：按一次就套用並送去搜尋，不用按第二次。
         with page.expect_response(lambda r: r.url.endswith("/api/designs/room109") and r.request.method == "PUT") as design:
             go.click()
@@ -766,7 +766,7 @@ def test_crossing_original_cut_refuses_both_zones_on_each_search_click(tmp_path:
         page.on("request", lambda r: sent.append(r.url) if r.method == "PUT" or r.is_navigation_request() else None)
         for _ in range(2):
             with page.expect_response("**/api/zone-material/batch") as batch:
-                page.get_by_role("button", name="套用並拿去搜尋").click()
+                page.get_by_role("button", name="套用並拿去挑材料").click()
             assert batch.value.status == 400
             reason = batch.value.json()
             assert (reason["index"], reason["wall"], reason["zone"]) == (1, "xL", "whole_wall")
@@ -795,7 +795,7 @@ def test_search_uses_the_assigned_door_as_backing_and_names_its_zone(tmp_path: P
         page.locator("#zone-panel-mode-search").check()
         page.locator("#zone-panel-apply").click()
         note = page.locator("#zone-page-note")
-        expect(note).to_contain_text("1 區改成「由程式最佳化」")
+        expect(note).to_contain_text("1 區改成「最佳化材料」")
         expect(note).to_contain_text("前牆整面")
         expect(note).to_contain_text(f"「{name}」當作最佳化時背後的牆面")
         expect(page.locator("#zone-panel")).to_have_count(0)

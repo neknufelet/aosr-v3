@@ -156,13 +156,13 @@ def test_mixed_methods_name_the_actual_starting_list_and_previous_product(tmp_pa
         _open_overview(page)
         page.locator("#zone-whole-yL").click()
         panel = page.locator("#zone-panel")
-        expect(panel).to_contain_text("現在：2 區指定貼、3 區由程式最佳化")
+        expect(panel).to_contain_text("現在：2 區指定材料、3 區最佳化材料")
         page.locator("#zone-panel-mode-search").check()
         for number in ("1", "2"):
             choices = panel.locator(".zv-candidate").evaluate_all("""(rows, n) => rows.filter(row =>
                 [...row.querySelectorAll(".zv-num.has")].some(dot => dot.textContent === n)).map(row => row.dataset.choice)""", number)
             assert set(choices) == {WOOLS[0], WOOLS[1], "none"}
-        expect(panel).to_contain_text("①② 原本指定貼的 自編前牆吸音板 沒放進清單")
+        expect(panel).to_contain_text("①② 原本指定材料的 自編前牆吸音板 沒放進清單")
         assert watched.page_errors == []
 
 
@@ -264,14 +264,14 @@ def test_adding_the_previously_pasted_product_clears_its_reminder_until_undo(tmp
         page.locator("#zone-whole-yL").click()
         page.locator("#zone-panel-mode-search").check()
         missing = page.locator("#zone-panel .zv-start-note").filter(has_text="沒放進清單")
-        expect(missing).to_contain_text("①② 原本指定貼的 自編前牆吸音板")
+        expect(missing).to_contain_text("①② 原本指定材料的 自編前牆吸音板")
         _add_candidate(page, "sample_front_panel")
         expect(missing).to_have_count(0)
         expect(page.locator("#zone-panel-row-sample_front_panel")).to_have_attribute("data-state", "all")
         for choice in (WOOLS[0], WOOLS[1], "none"):
             assert {"1", "2"} <= set(page.locator(f"#zone-panel-options-{choice} .zv-num.has").all_text_contents())
         page.locator("#zone-panel-undo").click()
-        expect(missing).to_contain_text("①② 原本指定貼的 自編前牆吸音板")
+        expect(missing).to_contain_text("①② 原本指定材料的 自編前牆吸音板")
 
 
 def test_pasted_reference_explanation_meets_the_panel_font_and_contrast_minimum(tmp_path: Path, browser: Browser) -> None:
@@ -505,8 +505,8 @@ def test_starting_list_names_the_other_face_that_cannot_take_the_previous_produc
         _click_zone(page, "yL/z1")
         _click_zone(page, "floor/auto1")
         page.locator("#zone-panel-mode-search").check()
-        note = page.locator(".zv-start-note").filter(has_text="原本指定貼的 自編前牆吸音板")
-        expect(note).to_have_text("① 原本指定貼的 自編前牆吸音板 沒放進清單，選中的另一面（地板）貼不了這一筆")
+        note = page.locator(".zv-start-note").filter(has_text="原本指定材料的 自編前牆吸音板")
+        expect(note).to_have_text("① 原本指定材料的 自編前牆吸音板 沒放進清單，選中的另一面（地板）貼不了這一筆")
 
 
 def _append_material(tmp_path: Path, entry: dict[str, object]) -> None:
@@ -759,7 +759,7 @@ def test_starting_list_groups_two_pasted_zones_by_the_ineligible_wall(tmp_path: 
             _click_zone(page, zone)
         page.locator("#zone-panel-mode-search").check()
         reason = page.locator(".zv-start-note").filter(has_text="沒放進清單")
-        expect(reason).to_have_text("①② 原本指定貼的 自編前牆吸音板 沒放進清單，前牆那一面貼不了這一筆")
+        expect(reason).to_have_text("①② 原本指定材料的 自編前牆吸音板 沒放進清單，前牆那一面貼不了這一筆")
 
 
 def test_table_links_select_one_zone_and_discard_another_zones_list_draft(tmp_path: Path, browser: Browser) -> None:
@@ -836,9 +836,9 @@ def test_only_fixed_card_points_to_the_editor_while_selected(tmp_path: Path, bro
         _open_overview(page)
         open_groups(page)
         problem = page.locator("#zone-group-problem")
-        expect(problem).to_contain_text("選這幾區改成「指定貼」。")
+        expect(problem).to_contain_text("選這幾區改成「指定材料」。")
         page.locator("#zone-group-select").click()
-        expect(problem).to_contain_text("在選區改成「指定貼」。")
+        expect(problem).to_contain_text("在選區改成「指定材料」。")
 
 
 def test_card_hint_names_the_editor_only_for_an_exact_selection(tmp_path: Path, browser: Browser) -> None:

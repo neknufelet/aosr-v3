@@ -23,7 +23,7 @@ Zones = dict[str, dict[str, list[dict[str, object]]]]
 
 
 def _fixed_panel(page: Page, wall: str) -> None:
-    """輸入頁點那一面、按那一區（整面）的「改這一區 ▸」，小框選「指定貼一種」。"""
+    """輸入頁點那一面、按那一區（整面）的「改這一區 ▸」，小框選「指定材料」。"""
     in_step(page, f"#elevation-wall-{wall}").click()
     open_panel(page, wall, "whole_wall")
     page.locator("#zone-panel-mode-fixed").check()
@@ -118,7 +118,7 @@ def test_picked_door_reopens_with_its_own_backing(tmp_path: Path, browser: Brows
 
 
 def test_picking_what_the_ceiling_already_is_turns_into_keep_original(tmp_path: Path, browser: Browser) -> None:
-    """#1175：天花整面本來就是那一筆吊頂，小框直接選同一筆、套用：做法變成「不貼，保留原樣」、
+    """#1175：天花整面本來就是那一筆吊頂，小框直接選同一筆、套用：做法變成「沒圈，用初始材質」、
     回話說「選的跟原本一樣，當成不貼」，那一區放的還是原本那一份（第 E 條：回話跟存下來的對得上）。"""
     built = next(entry["material"] for entry in SAMPLE_USER_ENTRIES if entry["id"] == CEILING)
     document = room109_document()
@@ -134,7 +134,7 @@ def test_picking_what_the_ceiling_already_is_turns_into_keep_original(tmp_path: 
         pick_fixed_row(page, CEILING)
         _apply(page)
         expect(page.locator("#zone-page-note")).to_contain_text("選的跟原本一樣，當成不貼")
-        expect(page.locator("#zone-page-note")).not_to_contain_text("改成「指定貼一種")
+        expect(page.locator("#zone-page-note")).not_to_contain_text("改成「指定材料")
         assert page.evaluate("structuredClone(scheme.scene.surface_zones_by_wall.ceiling[0].material)") == built
         assert _modes(page, "ceiling") == {"whole_wall": {"mode": "keep_original"}}
         assert watched.page_errors == [] and watched.console_errors == []
