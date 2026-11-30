@@ -38,5 +38,5 @@ def load_room_plan_settings(path: str | Path) -> RoomPlanSettings:
 
 @cache
 def room_plan_settings() -> RoomPlanSettings:
-    """產品那一份（``config/data/room_plan.toml``），整個行程只讀一次。"""
+    """產品那一份（``src/aosr/config/data/room_plan.toml``），整個行程只讀一次。"""
     return load_room_plan_settings(config_path("room_plan.toml"))
