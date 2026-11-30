@@ -239,7 +239,7 @@ def test_web_requests_accept_rectangles_without_browser(tmp_path: Path) -> None:
 
 def test_result_page_notes_on_a_zoned_wall_say_zoned() -> None:
     """結果頁的材料外推提醒：分區的牆不拿第一區的層去對，照註記原文寫「（分區）」。"""
-    from aosr.gui.result_view import _construction_notes
+    from aosr.gui.construction_notes_view import construction_notes as _construction_notes
     from aosr.materials.construction_models import ConstructionNote
     from aosr.reporting.result import SchemeResult
 

@@ -89,7 +89,7 @@ def test_each_wall_response_keeps_the_notes_returned_with_its_values(monkeypatch
 
 def test_saved_pair_notes_read_back_without_a_result_version_change(tmp_path: Path, result: SchemeResult) -> None:
     from aosr.reporting.evaluation import ResultStanding
-    from aosr.gui.result_view import _construction_notes
+    from aosr.gui.construction_notes_view import construction_notes as _construction_notes
     from tests.engine.test_result_reload_compatibility import load_document
 
     pair = result.pairs[0]

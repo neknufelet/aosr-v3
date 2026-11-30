@@ -150,4 +150,4 @@ PYTHON_MINOR = (3, 12)
 # #1403 第四刀 a 審查修補二：門口改用平面量、報表替身當長方體；併主線後由正式 physics_identity_parts 重算，閉包與資料清單不變。
 # #1403 第四刀 a2 物理變更（沒給斜牆材質時數字不變）：切出來的斜牆可以自己給材料與散射（scene.plan.corner_materials），
 # 沒給的跟它那一側的側牆一樣；正式 physics_identity_parts 重算，閉包加入 plan_layer_materials，資料清單不變。
-CODE_DIGEST = "e49c6129308b1b924f96bd482290b321f8b0321a5d77a3424b2a0207598fb766"
+CODE_DIGEST = "47aa68be987a371bcb12e72f1d6f3dd2d9726fd66e75b984e7a75d83f5d33115"
