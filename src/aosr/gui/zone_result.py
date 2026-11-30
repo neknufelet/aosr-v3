@@ -37,6 +37,7 @@ from aosr.gui.problem_text import material_brief, measured_rows, rounded_number
 from aosr.gui.zone_design import MODE_WORDS, WHOLE_WALL_KEY, DesignSettings, effective_modes, mismatches
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
+from aosr.materials.scattering import MaterialScattering
 from aosr.materials.library import BASIS_LABELS, Basis, LibraryEntry, builtin_entries, impedance_basis
 from aosr.physics.report_io import solver_inputs
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
@@ -83,15 +84,18 @@ class BaselineZone:
     design: SurfaceMaterial
     baseline: SurfaceMaterial
     source: BaselineSource
+    design_scattering: MaterialScattering | None = None
+    baseline_scattering: MaterialScattering | None = None
 
 
 @dataclass(frozen=True)
 class OriginalWalls:
-    """原方案鋪原牆要用的三樣：代號、房間尺寸、每一面牆的分區（六個數字的方案已換成整面一區）。"""
+    """原方案鋪原牆要用的：代號、房間尺寸、每一面牆的分區（六個數字的方案已換成整面一區），以及它每面牆填的散射係數。"""
 
     scheme_id: str
     room_m: Room
     zones: Mapping[str, tuple[SurfaceZone, ...]]
+    scattering_by_wall: Mapping[str, float] | None = None
 
 
 def original_walls(original: Scheme, design: Scheme, *, capabilities: CapabilityTable,
@@ -105,7 +109,7 @@ def original_walls(original: Scheme, design: Scheme, *, capabilities: Capability
         raise BaselineRefused(f"原方案「{original.scheme_id}」的房間尺寸跟設計不同，原牆鋪不上去")
     zones = original.scene.surface_zones_by_wall
     if zones is not None:
-        return OriginalWalls(original.scheme_id, original.scene.room_m, dict(zones))
+        return OriginalWalls(original.scheme_id, original.scene.room_m, dict(zones), original.scene.scattering_by_wall)
     try:
         placed = Scheme.model_validate(design.model_copy(update={"scene": original.scene}).model_dump())
         _, documents = checked_inputs(placed, capabilities=capabilities, directivity=directivity)
@@ -114,7 +118,7 @@ def original_walls(original: Scheme, design: Scheme, *, capabilities: Capability
     _, inputs = next(iter(documents.values()))
     return OriginalWalls(original.scheme_id, original.scene.room_m, {
         wall.wall_name(): (WholeWallZone(area="whole_wall", material=material),)
-        for wall, material in solver_inputs(inputs).materials_by_wall.items()})
+        for wall, material in solver_inputs(inputs).materials_by_wall.items()}, original.scene.scattering_by_wall)
 
 
 @dataclass(frozen=True)
@@ -122,10 +126,13 @@ class Baseline:
     scheme: Scheme
     zones: tuple[BaselineZone, ...]
     original_scheme_id: str | None
+    wall_scattering_changed: bool = False
 
     @property
     def changed(self) -> bool:
-        return any(zone.design != zone.baseline for zone in self.zones)
+        """材料或散射係數（逐區或那面牆填的）有任何一處不同就算動過（#1400）。"""
+        return self.wall_scattering_changed or any(
+            zone.design != zone.baseline or zone.design_scattering != zone.baseline_scattering for zone in self.zones)
 
 
 def is_zoned(scheme: Scheme) -> bool:
@@ -145,6 +152,12 @@ def _zone_name(zone_id: str) -> str:
 def original_material(original: OriginalWalls, wall: str, zone_id: str,
                        box: tuple[tuple[float, float], tuple[float, float]]) -> SurfaceMaterial:
     """原方案在這一區的材料：要有一區整個蓋住它（邊照原值精確比，不加容差）；劃過兩區就拒收。"""
+    return original_zone(original, wall, zone_id, box).material
+
+
+def original_zone(original: OriginalWalls, wall: str, zone_id: str,
+                  box: tuple[tuple[float, float], tuple[float, float]]) -> SurfaceZone:
+    """原方案整個蓋住這一區的那一區（材料與它帶的散射係數一起取）；規則同 :func:`original_material`。"""
     zones = original.zones.get(wall)
     if zones is None:
         raise BaselineRefused(f"原方案「{original.scheme_id}」沒有{WALLS[wall]}，原牆鋪不上去")
@@ -153,13 +166,15 @@ def original_material(original: OriginalWalls, wall: str, zone_id: str,
     for zone in zones:
         (a0, a1), (b0, b1) = _box(zone, size)
         if a0 <= u0 and u1 <= a1 and b0 <= v0 and v1 <= b1:
-            return zone.material
+            return zone
     raise BaselineRefused(f"原方案「{original.scheme_id}」在{WALLS[wall]}的切線劃過設計的「{_zone_name(zone_id)}」"
                           "這一區，原牆鋪不上去；把設計這一區沿原方案的切線切開，或改設計設定指的原方案")
 
 
-def _baseline_scheme(design: Scheme, zones: dict[str, tuple[SurfaceZone, ...]]) -> Scheme:
-    scene = design.scene.model_copy(update={"surface_zones_by_wall": zones, "impedance_pa_s_per_m_by_wall": None})
+def _baseline_scheme(design: Scheme, zones: dict[str, tuple[SurfaceZone, ...]],
+                     scattering_by_wall: Mapping[str, float] | None) -> Scheme:
+    scene = design.scene.model_copy(update={"surface_zones_by_wall": zones, "impedance_pa_s_per_m_by_wall": None,
+                                            "scattering_by_wall": scattering_by_wall})
     body = Scheme.model_validate(design.model_copy(update={"scene": scene}).model_dump()).model_dump(mode="json")
     body.pop("scheme_id")
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:8]
@@ -183,17 +198,24 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None) -> Ba
             box = _box(zone, size)
             material: SurfaceMaterial
             source: BaselineSource
+            # 散射係數跟著放回去的那一份走（#1400）：原方案那一區帶的、拆下來的原牆不帶（照牆或預設值）、沒動的照舊。
+            scattering = zone.scattering
             if original is not None:
-                material, source = original_material(original, wall, zone_id, box), "original_scheme"
+                found = original_zone(original, wall, zone_id, box)
+                material, scattering, source = found.material, found.scattering, "original_scheme"
             elif isinstance(zone.material, MountedOnWall):
-                material, source = zone.material.wall, "unwrapped"
+                material, scattering, source = zone.material.wall, None, "unwrapped"
             else:
                 material, source = zone.material, "unchanged"
-            laid.append(zone.model_copy(update={"material": material}))
-            rows.append(BaselineZone(wall, zone_id, box[0], box[1], zone.material, material, source))
+            laid.append(zone.model_copy(update={"material": material, "scattering": scattering}))
+            rows.append(BaselineZone(wall, zone_id, box[0], box[1], zone.material, material, source,
+                                     zone.scattering, scattering))
         laid_by_wall[wall] = tuple(laid)
-    return Baseline(_baseline_scheme(design, laid_by_wall), tuple(rows),
-                    original.scheme_id if original is not None else None)
+    # 指了原方案，每一區都換回原方案那一區，那面牆填的散射係數也跟原方案走；沒指就是設計自己的牆。
+    walls = design.scene.scattering_by_wall if original is None else original.scattering_by_wall
+    return Baseline(_baseline_scheme(design, laid_by_wall, walls), tuple(rows),
+                    original.scheme_id if original is not None else None,
+                    dict(walls or {}) != dict(design.scene.scattering_by_wall or {}))
 
 
 def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Sequence[LibraryEntry]) -> tuple[str, ...]:
