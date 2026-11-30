@@ -186,9 +186,16 @@ def _execute(runner: _StageOneRunner, recorded: ledger.LedgerRead | None = None)
         raise
 
 
+def _require_stage_one(store: SearchStore) -> None:
+    """第二階段的資料夾（可以帶牆面分區、沒走第一階段的建檔檢查）不准交給第一階段跑。"""
+    if store.settings.stage is None:
+        raise ValueError("這個搜尋資料夾是第二階段的，不能用第一階段的流程跑")
+
+
 def start_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunction, probe: IdentityProbe,
                            registry_path: Path, run_date: date, engine_version: str) -> SearchStatus:
     """建立候選帳本，排入取樣起點；不做額外求解。"""
+    _require_stage_one(store)
     runner = _runner(store, compute, probe, registry_path, run_date, engine_version, ledger.create_for(store), WallClock())
     runner.save()
     return _execute(runner)
@@ -197,6 +204,7 @@ def start_stage_one_search(store: SearchStore, *, compute: StageOneComputeFuncti
 def resume_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunction, probe: IdentityProbe,
                             registry_path: Path, run_date: date, engine_version: str) -> SearchStatus:
     """接續先核快照與帳本，再讀釘住的結果；缺檔與身分不合一律中斷。"""
+    _require_stage_one(store)
     try:
         previous = SearchStatus.model_validate_json(store.status_path.read_bytes())
     except FileNotFoundError:
