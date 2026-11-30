@@ -235,10 +235,9 @@ def _run(args: argparse.Namespace) -> int:
             args.views_out.unlink(missing_ok=True)
         except OSError as exc:
             sys.stderr.write(f"舊的結果頁資料清不掉：{exc}\n")
-    if args.views_out is not None and scheme.scene.plan is not None:
-        sys.stderr.write("非長方形房間的結果頁資料還不支援，這一跑只存結果檔\n")
-    views = (None if args.views_out is None or scheme.scene.plan is not None
-             else _views_inputs(scheme, table, directivity, solve_fem=energies is None))
+    # 非長方形房間（#1450）的聲壓切面還照外框取點：不在這裡解有限元素，結果頁少聲壓場那一張，其他照存。
+    views = (None if args.views_out is None
+             else _views_inputs(scheme, table, directivity, solve_fem=energies is None and scheme.scene.plan is None))
     if views is not None and views[1] is not None:
         energies = views[1].energies
     result = run_scheme(scheme, capabilities=table,
@@ -266,8 +265,8 @@ def _views_inputs(scheme: object, table: CapabilityTable, directivity: Directivi
                   solve_fem: bool) -> tuple[dict[tuple[str, str], ReportInput], FieldSolve | None]:
     """結果頁資料要的逐對輸入；這一跑自己解有限元素時改在這裡解（順手取聲壓場），能量再注入主管線。"""
     from aosr.reporting.run_views_field import solve_scheme_fem_with_field
-    from aosr.reporting.validation import checked_inputs
-    checked, documents = checked_inputs(scheme, capabilities=table, directivity=directivity)
+    from aosr.reporting.validation import checked_scheme_inputs
+    checked, documents = checked_scheme_inputs(scheme, capabilities=table, directivity=directivity)
     field = None
     if solve_fem:
         try:
