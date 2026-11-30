@@ -27,6 +27,7 @@
   <script src="/static/room_facts.js" defer></script>
   <script src="/static/home.js" defer></script>
   <script src="/static/app.js" defer></script>
+  <script src="/static/room_search.js" defer></script>
 </head>
 <body class="app" data-input-start="loading" data-step="01">
   <main class="input-main">
@@ -148,6 +149,12 @@
           </div></div>
         </div>
       </div>
+      <section id="room-search-result" aria-labelledby="room-search-title" hidden>
+        <h3 id="room-search-title" class="group-title">搜房型結果</h3>
+        <div class="room-search-cols"><div><p class="lbl">前 5 間 · 主位低頻起伏</p><ol id="room-search-list"></ol></div>
+          <div id="room-search-detail"><p id="room-search-pick"></p><p class="lbl">主位頻響 · 20–200 Hz</p><div id="room-search-chart"></div></div></div>
+        <p id="room-search-note" aria-live="polite"></p>
+      </section>
       <div id="step-next"><div id="doc-bar"><p id="messages" aria-live="polite"></p>
             <span id="save-state" role="status"></span>
             <span id="check-state" data-kind="pending" aria-live="polite" tabindex="-1">檢查中…</span>
@@ -155,7 +162,9 @@
               <div class="bar-anchor"><button id="save-as-toggle" aria-expanded="false" aria-controls="save-as-box">另存新名字</button>
                 <form id="save-as-box" class="bar-popup" hidden><label>新名字<input id="save-as-id" autocomplete="off" placeholder="英文字母、數字、_ 或 -"></label>
                   <button id="save-as" type="submit">確定</button><button id="cancel-save-as" type="button">取消</button><span id="save-as-note" aria-live="polite"></span></form>
-              </div><button id="save">儲存</button></div></div><a id="to-step-02" class="button-link" href="/search-start">確認，下一步</a></div>
+              </div><button id="save">儲存</button></div></div>
+        <div id="room-search-go"><label id="room-search-budget-box">最多<input id="room-search-budget" type="number" min="1" step="1" aria-label="搜房型最多幾題">題</label><span id="room-search-eta" class="num" aria-live="polite"></span><button id="room-search-stop" type="button" hidden>停止</button><button id="room-search" class="primary" type="button">確認，開始搜房型</button></div>
+        <a id="to-step-02" class="button-link" href="/search-start">下一步</a></div>
     </section>
     <section id="wall-section" class="room-step" aria-labelledby="wall-step-title">
       <h2 id="wall-step-title"><span class="step-no" aria-hidden="true">2</span><span class="step-title">牆上切區</span>

@@ -60,7 +60,9 @@ function chairLines(at, from) {
 
 function drawRoom3d() {
   const canvas = byId("room-3d");
-  if (!canvas || typeof scheme === "undefined" || !scheme?.scene?.room_m) return;
+  // 01 搜房型結果選了一間（或搜尋中的第一名）就畫那一間（room_search.js），不然照表單。
+  const drawn = window.room3dScheme?.() || (typeof scheme === "undefined" ? null : scheme);
+  if (!canvas || !drawn?.scene?.room_m) return;
   const width = canvas.clientWidth, height = canvas.clientHeight;
   if (!width || !height) return;
   const ratio = window.devicePixelRatio || 1;
@@ -68,7 +70,7 @@ function drawRoom3d() {
   const g = canvas.getContext("2d");
   g.setTransform(ratio, 0, 0, ratio, 0, 0);
   g.clearRect(0, 0, width, height);
-  const {Lx, Ly, Lz} = scheme.scene.room_m;
+  const {Lx, Ly, Lz} = drawn.scene.room_m;
   if (![Lx, Ly, Lz].every(v => Number.isFinite(v) && v > 0)) return;
   // 房間置中、照轉過之後的外框縮放。
   const corners = [];
@@ -104,16 +106,16 @@ function drawRoom3d() {
   const wallMiddle = {x0: [0, Ly / 2], xL: [Lx, Ly / 2], y0: [Lx / 2, 0], yL: [Lx / 2, Ly]}[frontWall];
   if (wallMiddle) label("前牆", [...wallMiddle, Lz * 0.85]);
   label("地板", [Lx * 0.9, Ly / 2, 0]);
-  const primary = scheme.receiver_set?.points?.find(point => point.role === "primary");
+  const primary = drawn.receiver_set?.points?.find(point => point.role === "primary");
   const seat = primary ? primary.position_m : [Lx * 0.55, Ly / 2, 1.2];
-  const setup = scheme.speaker_setup;
-  const placed = Object.entries(scheme.speakers || {}).filter(([, speaker]) =>
+  const setup = drawn.speaker_setup;
+  const placed = Object.entries(drawn.speakers || {}).filter(([, speaker]) =>
     speaker && [speaker.x, speaker.y, speaker.z].every(Number.isFinite));  // 格子空著的那一支先不畫，不當成 0
   for (const [id, speaker] of placed) {
     const where = [speaker.x, speaker.y, speaker.z];
     stroke(speakerLines(where, seat, setup), ink, 1.2);
     const [x, y] = at([speaker.x, speaker.y, cabinetBottom(where, setup) + (setup?.cabinet || BOOKSHELF).height_m + 0.12]);
-    const role = scheme.channel_group?.channels?.find(channel => channel.speaker_id === id)?.role;  // 左右照聲道，不照代號
+    const role = drawn.channel_group?.channels?.find(channel => channel.speaker_id === id)?.role;  // 左右照聲道，不照代號
     g.fillStyle = ink; g.fillText(role === "left" ? "左" : role === "right" ? "右" : id, x, y);
   }
   const middle = placed.map(([, speaker]) => speaker);

@@ -597,3 +597,27 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
   /* 窄螢幕：頂列換行、底列很高，兩個框都改成貼在畫面上，不跟著按鈕伸出畫面外 */
   .app-top #scheme-menu,.app-top #template-box{position:fixed;top:12vh;left:4vw;right:auto;width:92vw;max-height:76vh;overflow:auto}
   #doc-bar .bar-popup{position:fixed;top:auto;bottom:12vh;left:4vw;right:auto;width:92vw;min-width:0}}
+/* 01 頁底：最多幾題、約多久、橘色「確認，開始搜房型」（設計稿 v50 起）；三邊都固定時換成「確認，算這間房」、不寫題數。 */
+#room-search-go{display:flex;align-items:center;gap:12px}
+#room-search-go[hidden],body:not([data-step="01"]) #room-search-go{display:none}
+#room-search-budget-box{margin:0;gap:6px;font-size:13px;color:var(--soft)}
+#room-search-budget{width:5.5em;text-align:right}
+#room-search-eta{font-size:13px;color:var(--soft);white-space:nowrap}
+/* 搜房型結果：整排寬，左邊前 5 間、右邊選中那一間的房間與主位頻響。搜完才出現（hidden）。 */
+#room-search-result{margin:8px 0 0;padding:12px 20px 8px;border-top:1px solid var(--line-strong)}
+body:not([data-step="01"]) #room-search-result{display:none}
+#room-search-result .group-title{margin:0 0 8px}
+.room-search-cols{display:grid;grid-template-columns:minmax(0,460px) minmax(0,1fr);gap:24px;align-items:start}
+#room-search-result .lbl{margin:0 0 6px;font-size:12px;color:var(--faint);letter-spacing:.08em}
+#room-search-list{list-style:none;margin:0;padding:0;border:1.5px solid var(--ctl-line);background:var(--ctl)}
+#room-search-list li+li{border-top:1px solid var(--line-strong)}
+#room-search-list button{display:flex;justify-content:space-between;gap:12px;width:100%;border:0;background:none;padding:8px 12px;font-size:13.5px;text-align:left}
+#room-search-list button[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
+#room-search-list .num{font-variant-numeric:tabular-nums}
+#room-search-pick{margin:0 0 10px;font-size:14px}
+#room-search-pick b{font-weight:500;margin-right:12px}
+#room-search-pick span{color:var(--soft);font-size:13px}
+#room-search-chart svg{display:block;width:100%;height:auto}
+#room-search-note{margin:6px 0 0;font-size:13px;color:var(--soft)}
+#room-search-note:empty{display:none}
+@media (max-width:900px){.room-search-cols{grid-template-columns:minmax(0,1fr)}}

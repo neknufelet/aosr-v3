@@ -66,6 +66,7 @@ function renderRoomFacts() {
   topRoomSize();
   window.drawRoom3d();  // 3D 圖跟著表單現在那一份重畫（藏著的時候量不到寬度就不畫，切過去時再畫）
   window.renderRoomRange?.();  // 房型範圍那一排（room_range.js）跟著方案那三格
+  window.renderRoomSearch?.();  // 頁底搜房型那一組與搜房型結果（room_search.js）
   const setup = scheme?.speaker_setup, names = setup ? speakerSetupNames(setup) : null;
   byId("fact-speakers-kind").textContent = !setup ? "沒設喇叭類型與擺法"
     : names ? `${names[0]}、放${names[1]}（${names[2]}）` : "設了喇叭類型與擺法（中文名沒載到）";

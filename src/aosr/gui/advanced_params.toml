@@ -53,6 +53,107 @@ min = 0
 min_open = true
 blurb = "每一區的寬與高都要至少這麼長；太碎的話網格與替身會爆。"
 
+# ---- 方案輸入頁：01「確認，開始搜房型」（第一階段整間房搜，#1342 設計稿 v50 起） ----
+# 取樣與工作行程四格跟開始擺位搜尋頁共用下面 search.* 那幾條；這裡只列一鍵開跑另外要的。
+# 題數上限 150、不設時間上限是老闆 11-30 在設計稿那條線回的（「就先150次」「正式算的話 幾小時都還可以」）。
+# 細算前 5、較遠對照 0.8 m、面積對照 10%／15% 是老闆在 #558 定的數字（決策紙
+# docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md），這裡照抄成一鍵的預設。
+
+[[param]]
+key = "room_search.budget"
+page = "input"
+field = "room-search"
+name = "搜房型題數上限"
+unit = "題"
+kind = "integer"
+default = 150
+min = 1
+blurb = "按一次搜房型最多算這麼多題，算完就停、不另設時間上限（老闆 11-30 定先用 150）；正式算要更久就把這格改大。"
+
+[[param]]
+key = "room_search.minutes_per_trial"
+page = "input"
+field = "room-search-eta"
+name = "搜房型每題約幾分鐘"
+unit = "分鐘"
+kind = "number"
+default = 2.9
+min = 0
+min_open = true
+blurb = "按鈕旁邊「約幾小時」用的：10-23 那一場實跑 120 題花了 5 小時 49 分（同時算 6 題）；房間越大越慢，只是估。"
+
+[[param]]
+key = "room_search.convergence_run"
+page = "input"
+field = "room-search"
+name = "連續沒改善就停"
+unit = "題"
+kind = "integer"
+default = 150
+min = 1
+blurb = "連續這麼多題第一名都沒換就提早停；跟題數上限一樣大＝不提早停。"
+
+[[param]]
+key = "room_search.min_distance_m"
+page = "input"
+field = "room-search"
+name = "三個距離的下限"
+unit = "公尺"
+kind = "number"
+default = 0.05
+min = 0
+min_open = true
+blurb = "整間房搜時離前牆、間距、聆聽距離從這裡起；撞牆、出房間由搜尋判成不合法。"
+
+[[param]]
+key = "room_search.top_n"
+page = "input"
+field = "room-search"
+name = "細算幾間"
+unit = "間"
+kind = "integer"
+default = 5
+min = 1
+blurb = "搜完照低頻合分取前幾名，每 1 Hz 細算一次，搜房型結果列的就是這幾間。"
+
+[[param]]
+key = "room_search.far_control_m"
+page = "input"
+field = "room-search"
+name = "較遠對照離前牆至少"
+unit = "公尺"
+kind = "number"
+default = 0.8
+min = 0
+min_open = true
+blurb = "另外留一間喇叭離前牆至少這麼遠的對照一起細算，不占前幾名。"
+
+[[param]]
+key = "room_search.area_spread"
+page = "input"
+field = "room-search"
+name = "面積對照：前幾名跨度不超過"
+unit = "比例"
+kind = "number"
+default = 0.10
+min = 0
+min_open = true
+blurb = "前幾名的地板面積都接近（最大減最小再除以最小不超過這個比例）時，多留一間面積明顯不同的對照。"
+
+[[param]]
+key = "room_search.area_difference"
+page = "input"
+field = "room-search"
+name = "面積對照：明顯不同至少差"
+unit = "比例"
+kind = "number"
+default = 0.15
+min = 0
+min_open = true
+max = 1
+max_open = true
+blurb = "面積對照那一間要比最小的小、或比最大的大這麼多。"
+
 # ---- 開始擺位搜尋：進階（取樣與工作行程） ----
 
 [[param]]

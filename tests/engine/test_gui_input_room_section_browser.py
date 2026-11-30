@@ -162,7 +162,7 @@ def test_size_boxes_stay_in_the_room_group_in_every_view(tmp_path: Path, browser
 
 
 def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, browser: Browser) -> None:
-    """#1342 01 房間：長寬高底下各一格「最多」，跟方案那一格一樣＝固定；大一點就是範圍，「確認，下一步」帶去 02，
+    """#1342 01 房間：長寬高底下各一格「最多」，跟方案那一格一樣＝固定；大一點就是範圍，「下一步」帶去 02，
     那一頁直接是第一階段（搜房型）、範圍與地板下限都填好。範圍不寫進方案。"""
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -171,11 +171,13 @@ def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, brows
         expect(page.locator("#room-max-Lx")).to_have_value("7")
         expect(page.locator("#room-range-state")).to_be_hidden()
         expect(page.locator("#room-min-area")).to_be_hidden()
+        expect(page.locator("#room-search")).to_have_text("確認，算這間房")  # 三邊固定：沒有房型可搜
         page.locator("#room-max-Lx").fill("8.5")
-        expect(page.locator("#room-range-state")).to_have_text("有一邊是範圍：下一步先搜房型")
+        expect(page.locator("#room-search")).to_have_text("確認，開始搜房型")
+        expect(page.locator("#room-range-state")).to_be_hidden()  # 狀態只在填錯時講；有沒有範圍看頁底那顆鈕就知道
         page.locator("#room-min-area").fill("40")
         page.locator("#room-max-Lx").fill("7")  # 改回一樣：固定，不帶範圍
-        expect(page.locator("#room-range-state")).to_be_hidden()
+        expect(page.locator("#room-search")).to_have_text("確認，算這間房")
         page.locator("#room-max-Lz").fill("3.6")
         with page.expect_request(lambda request: "/search-start?" in request.url) as went:
             page.locator("#to-step-02").click()
