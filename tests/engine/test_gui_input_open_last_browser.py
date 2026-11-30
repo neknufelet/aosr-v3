@@ -76,7 +76,7 @@ def test_the_page_opens_the_latest_saved_scheme_the_same_one_the_menu_lists_firs
             expect(page.locator("#open-note")).to_have_text("")
             expect(page.locator("#scheme-section")).to_be_visible()
             # 沒存的開機範本不在表單上：狀態列不是「範本還沒存」。
-            expect(page.locator("#save-state")).to_have_text("都存好了（還沒算過）")
+            expect(page.locator("#save-state")).to_have_text("都存好了")
             _assert_quiet(watched)
 
 
@@ -220,7 +220,7 @@ def test_a_running_calculation_is_picked_up_while_the_latest_scheme_opens(tmp_pa
                 expect(in_step(page, "#run-state")).to_be_visible()
                 expect(in_step(page, "#run-state")).to_contain_text("busy-room")
                 expect(in_step(page, "#followed-stop #stop")).to_be_visible()
-                expect(page.locator("#save-state")).to_have_text("都存好了（還沒算過）")
+                expect(page.locator("#save-state")).to_have_text("都存好了")
                 shots = os.environ.get("AOSR_SHOTS")
                 if shots:
                     page.screenshot(path=str(Path(shots) / "running-other.png"), full_page=True)

@@ -8,7 +8,7 @@ from playwright.sync_api import Browser, Request, Response, Route
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from aosr.reporting.scheme import Scheme
-from tests.engine._input_page_steps import open_example_scheme, open_save_as, open_scheme, recheck, reveal, scheme_open_button
+from tests.engine._input_page_steps import (open_example_scheme, open_scheme, press_save, press_save_as, recheck, reveal, scheme_open_button)
 from tests.engine import _furniture_cases as cases
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -62,11 +62,9 @@ def test_delayed_open_preserves_readonly_same_id_table(browser: Browser, tmp_pat
         held[0].continue_()
         page.wait_for_function("document.getElementById('save-id').value === 'readonly' && !document.querySelector('main').inert")
         page.wait_for_load_state("networkidle")
-        open_save_as(page)
-        page.locator("#save-as-id").fill("kept-readonly")
         with page.expect_response(lambda response: response.url.endswith("/api/schemes/kept-readonly")
                                   and response.request.method == "PUT") as saved:
-            page.locator("#save-as").click()
+            press_save_as(page, "kept-readonly")
         assert saved.value.ok, saved.value.text()
         readback = page.request.get(f"{url}/api/schemes/kept-readonly").json()["scheme"]
         assert readback["furniture"] == [readonly]
@@ -100,10 +98,8 @@ def test_failed_preview_after_cloud_edit_keeps_old_form_and_saves(browser: Brows
         failure_text = page.locator("#messages").inner_text()
         assert_chinese_lines(failure_text.splitlines())
         # 失敗後立即存檔；舊版補問預覽後仍缺天雲格子，這裡會印出英文空元素錯誤。
-        open_save_as(page)
-        page.locator("#save-as-id").fill("kept-without-cloud")
-        page.locator("#save-as").click()
-        page.wait_for_function("document.getElementById('save-as-note').textContent !== ''")
+        press_save_as(page, "kept-without-cloud")
+        page.wait_for_function("!inputBusy")
         assert_chinese_lines(page.locator("#messages").inner_text().splitlines())
         saved = page.request.get(f"{url}/api/schemes/kept-without-cloud")
         assert saved.ok, saved.text()
@@ -139,12 +135,10 @@ def test_failed_preview_keeps_shortcut_and_speaker_setup_old(browser: Browser, t
             assert not page.locator("#furniture-sofa").is_checked(), selector
             assert page.locator("#furniture-table-kind").input_value() == "none", selector
             name = f"unchanged-{index}"
-            open_save_as(page)
-            page.locator("#save-as-id").fill(name)
             def is_save(response: Response, name: str = name) -> bool:
                 return response.url.endswith(f"/api/schemes/{name}") and response.request.method == "PUT"
             with page.expect_response(is_save) as saved:
-                page.locator("#save-as").click()
+                press_save_as(page, name)
             assert saved.value.ok, saved.value.text()
             document = page.request.get(f"{url}/api/schemes/{name}").json()["scheme"]
             assert document["furniture"] is None, selector
@@ -180,7 +174,7 @@ def test_delayed_old_preview_cannot_replace_new_scheme_preview(browser: Browser,
         assert "玻璃" in page.locator("#readonly-furniture").inner_text()
         with page.expect_response(lambda response: response.url.endswith("/api/schemes/readonly")
                                   and response.request.method == "PUT") as saved:
-            page.locator("#save").click()
+            press_save(page)
         assert saved.value.ok, saved.value.text()
         assert page.request.get(f"{url}/api/schemes/readonly").json()["scheme"]["furniture"] == [table]
         assert watched.page_errors == []
@@ -204,11 +198,9 @@ def test_delayed_cloud_edit_keeps_controls_and_fields_old_until_preview(browser:
         assert held
         held[0].continue_()
         page.wait_for_function("document.getElementById('furniture-cloud').checked && !document.querySelector('main').inert")
-        open_save_as(page)
-        page.locator("#save-as-id").fill("confirmed-cloud")
         with page.expect_response(lambda response: response.url.endswith("/api/schemes/confirmed-cloud")
                                   and response.request.method == "PUT") as saved:
-            page.locator("#save-as").click()
+            press_save_as(page, "confirmed-cloud")
         assert saved.value.ok, saved.value.text()
         assert page.request.get(f"{url}/api/schemes/confirmed-cloud").json()["scheme"]["furniture"] == [{
             "furniture_id": "cloud", "kind": "ceiling_cloud", "material": "absorptive_cloud",

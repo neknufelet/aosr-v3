@@ -14,7 +14,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 
-from tests.engine._input_page_steps import reveal
+from tests.engine._input_page_steps import no_autosave, reveal
 from tests.engine._surface_zone_cases import NEW, ROOM_109, room109_document, room109_quarters
 from tests.engine._zone_panel_steps import choose_mode, edit_depth, open_panel
 from tests.engine.test_gui_browser import Watched, _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser as browser
@@ -183,13 +183,14 @@ def test_every_field_area_checks_by_itself_including_the_wall_form(tmp_path: Pat
 
 def test_an_automatic_check_that_cannot_reach_the_server_says_so_without_wiping_the_words_beside_the_buttons(
         tmp_path: Path, browser: Browser) -> None:
-    """自動那一次連不上伺服器（平面圖檢查的請求斷線）：不往外丟錯、不清掉按鈕旁邊那幾句（存檔、打開、開新的、另存那幾行），
+    """自動那一次連不上伺服器（平面圖檢查的請求斷線）：不往外丟錯、不清掉按鈕旁邊那幾句（打開、開新的那兩行），
     頂條那一句不停在「檢查中…」，寫「平面圖沒檢查成」（念得出原因）；訊息列寫連不上。接回來再改一格就回「檢查通過」。"""
     _room(tmp_path)
-    beside = ("save-feedback", "open-note", "new-scheme-note", "save-as-note")
+    beside = ("open-note", "new-scheme-note")
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
+        no_autosave(page)  # 數的是自動檢查那一次的錯；自動存檔另外問的那一次不算在這題
         page.evaluate("ids => ids.forEach(id => { document.getElementById(id).textContent = '旁邊那一句'; })", list(beside))
         page.route("**/api/plan", lambda route: route.abort())
         _commit(page, "#room-Lz", "3.05")
@@ -198,7 +199,7 @@ def test_an_automatic_check_that_cannot_reach_the_server_says_so_without_wiping_
         expect(check).to_have_attribute("data-kind", "problem")
         expect(page.locator("#check-plan")).to_have_attribute("aria-label", re.compile("連不上"))
         expect(page.locator("#messages")).to_contain_text("連不上")
-        assert page.evaluate("ids => ids.map(id => document.getElementById(id).textContent)", list(beside)) == ["旁邊那一句"] * 4
+        assert page.evaluate("ids => ids.map(id => document.getElementById(id).textContent)", list(beside)) == ["旁邊那一句"] * 2
         page.unroute("**/api/plan")
         _commit(page, "#room-Lz", "3.1")
         expect(check).to_have_text("檢查通過")

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from playwright.sync_api import Browser, Error, Page, Route, expect
 
-from tests.engine._input_page_steps import open_save_as
+from tests.engine._input_page_steps import no_autosave, press_save, press_save_as
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
@@ -48,7 +48,7 @@ def _cut_and_clear(page: Page) -> None:
     """前牆畫一個框、存檔，再清掉這一面的切法：復原出現。"""
     in_step(page, "#elevation-wall-x0").click()
     _drag(page, LY, LZ, (0.3, 0.3), (1.3, 1.3))
-    page.locator("#save").click()
+    press_save(page)
     _settled(page)
     _cut_by(page, "#elevation-clear")
     _settled(page)
@@ -62,7 +62,7 @@ def test_saving_after_a_clear_takes_the_undo_away(tmp_path: Path, browser: Brows
         page = watched.page
         _open_scheme(page, "room109")
         _cut_and_clear(page)
-        page.locator("#save").click()
+        press_save(page)
         _settled(page)
         expect(page.locator("#messages")).to_have_class("ok")
         expect(in_step(page, "#elevation-undo-clear")).to_have_count(0)
@@ -77,9 +77,7 @@ def test_saving_as_a_new_name_after_a_clear_takes_the_undo_away(tmp_path: Path, 
         page = watched.page
         _open_scheme(page, "room109")
         _cut_and_clear(page)
-        open_save_as(page)
-        page.locator("#save-as-id").fill("room109-new")
-        page.locator("#save-as").click()
+        press_save_as(page, "room109-new")
         page.wait_for_function("openedId === 'room109-new' && !inputBusy")
         expect(in_step(page, "#elevation-undo-clear")).to_have_count(0)
         expect(in_step(page, "#elevation-clear")).to_have_count(1)
@@ -147,6 +145,7 @@ def test_saving_with_the_room_height_blanked_after_a_clear_draws_no_clear_button
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
+        no_autosave(page)  # 考的是拿鎖存檔被圖面檢查擋下那一次；自動存檔另外問的那一次不算在這題
         in_step(page, "#elevation-wall-x0").click()
         _drag(page, LY, LZ, (0.3, 0.3), (1.3, 1.3))
         _settled(page)
@@ -166,7 +165,7 @@ def test_saving_with_the_room_height_blanked_after_a_clear_draws_no_clear_button
         saved: list[str] = []
         page.on("response", lambda response: refused.append(f"{response.request.method} {response.url}") if response.status == 422 else None)
         page.on("request", lambda request: saved.append(request.url) if request.method == "PUT" and "/api/schemes/" in request.url else None)
-        page.locator("#save").click()
+        press_save(page)
         _settled(page)
         expect(page.locator("#messages")).to_have_class("notice")
         expect(page.locator("#messages")).to_contain_text("高 Lz（公尺）：空著沒填")

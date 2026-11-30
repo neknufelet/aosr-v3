@@ -12,8 +12,7 @@ from playwright.sync_api import Browser, Dialog, Locator, Page, Request, expect
 
 from aosr.geometry.shoebox import Room
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import (archive_scheme, check_result, close_results, open_archived, open_example_scheme, open_results, open_save_as,
-                                            open_scheme, result_row, reveal)
+from tests.engine._input_page_steps import (archive_scheme, check_result, close_results, no_autosave, open_archived, open_example_scheme, open_results, open_scheme, press_save, press_save_as, result_row, reveal)
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import BUTTON_LOOK_JS, _assert_quiet, _open, _serve, browser, result
@@ -53,6 +52,7 @@ def test_open_form_archive_restore_then_save_keeps_unsaved_changes(
             before = (tmp_path / "schemes" / f"{name}.json").read_bytes()
             open_scheme(page, name)
             expect(page.locator("#save-id")).to_have_value(name)
+            no_autosave(page)  # 考的是封存、搬回不動表單上沒存的改動；自動存檔另有考卷
             in_step(page, "#room-Lx").fill("6.7")
             archive_scheme(page, name)
             expect(page.locator("#scheme-archive-notice")).to_be_visible()
@@ -64,11 +64,7 @@ def test_open_form_archive_restore_then_save_keeps_unsaved_changes(
             if run_status == "done":
                 original = tmp_path / "schemes" / f"{name}.json"
                 assert original.read_bytes() == before
-                expect(page.locator("#save")).to_be_hidden()
-                expect(page.locator("#save-as-toggle")).to_be_visible()  # 橘色只給大步驟，另存只要看得到
-                open_save_as(page)
-                page.locator("#save-as-id").fill("restored-copy")
-                page.locator("#save-as").click()
+                press_save_as(page, "restored-copy")
                 expect(page.locator("#save-id")).to_have_value("restored-copy")
                 assert json.loads((original.parent / "restored-copy.json").read_text())["scene"]["room_m"]["Lx"] == 6.7
                 assert original.read_bytes() == before
@@ -77,7 +73,7 @@ def test_open_form_archive_restore_then_save_keeps_unsaved_changes(
                 return request.method == "PUT" and request.url.endswith(f"/api/schemes/{name}")
             close_results(page)
             with page.expect_request(is_save) as saved:
-                page.locator("#save").click()
+                press_save(page)
             assert "if-none-match" not in saved.value.headers, run_status
             expect(page.locator("#messages")).to_have_text("方案已儲存")
             document = page.request.get(f"{base}/api/schemes/{name}").json()["scheme"]
@@ -108,7 +104,7 @@ def test_restore_other_package_does_not_reconnect_open_form(
         expect(page.locator("#save-id")).to_have_value(name)
         expect(in_step(page, "#room-Lx")).to_have_value("6.7")
         close_results(page)
-        page.locator("#save").click()
+        press_save(page)
         expect(page.locator("#messages")).to_have_text("方案已儲存")
         assert page.request.get(f"{base}/api/schemes/{name}").json()["scheme"]["scene"]["room_m"]["Lx"] == float("6.7")
         _assert_quiet(watched)
@@ -234,6 +230,7 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
         open_example_scheme(page, base, tmp_path)
         open_scheme(page, name)
         expect(page.locator("#save-id")).to_have_value(name)
+        no_autosave(page)  # 考的是封存整份方案時表單上沒存的改動留著；自動存檔另有考卷
         in_step(page, "#room-Lx").fill("6.7")
         row = _row(page, "a" * 32)
         archive = row.get_by_role("button", name="封存")
@@ -509,7 +506,7 @@ def test_saving_changed_scheme_marks_archived_row_without_reload(
         page.wait_for_function("id => document.getElementById('save-id').value === id"
                                " && !document.querySelector('main').inert", arg=result.scheme.scheme_id)
         in_step(page, "#room-Lx").fill(str(result.scheme.scene.room_m.Lx + 0.1))
-        page.locator("#save").click()
+        press_save(page)
         open_archived(page)
         expect(_row(page, run_id, True).locator(".scheme-changed")).to_have_text("改之前的方案算的")
         _assert_quiet(watched)
@@ -549,7 +546,9 @@ def test_poll_and_save_survive_list_races_and_failures(tmp_path: Path, browser: 
 
           api = async (path, method) => method === "PUT" ? {message: "方案已儲存"} : {schemes: []};
           refreshPlan = async () => true;
-          found.saved = await save();
+          const stored = await holdInput(() => storeScheme());
+          if (stored) await refreshAfterSave(stored.message);
+          found.saved = Boolean(stored);
           api = realApi; loadResultList = realList;
           return found;
         }""")
@@ -576,7 +575,7 @@ def test_archived_open_form_can_save_same_name_as_new_scheme(
         expect(page.locator("#scheme-archive-notice")).to_be_visible()
         close_results(page)
         in_step(page, "#room-Lx").fill(str(result.scheme.scene.room_m.Lx + 0.1))
-        page.locator("#save").click()
+        press_save(page)
         expect(page.locator("#messages")).to_have_text("方案已儲存")
         expect(page.locator(f'[data-scheme="{name}"] .home-open b')).to_have_text(name)
         expect(page.locator("#scheme-archive-notice")).to_be_hidden()

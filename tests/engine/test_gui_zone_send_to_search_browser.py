@@ -10,7 +10,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
-from tests.engine._input_page_steps import scripted_open_scheme
+from tests.engine._input_page_steps import no_autosave, scripted_open_scheme
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -150,6 +150,7 @@ def test_the_words_of_a_blocked_send_to_search_are_still_there_after_what_blocke
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
+        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         _settled(page)
         _click_zone(page, "yL/z3")
         page.locator("#zone-panel-mode-search").check()
@@ -204,6 +205,7 @@ OTHER = "send-other"
 def _blocked_with_the_batch_still_out(page: Page) -> tuple[_Held, _Held]:
     """走到「開始挑材料被擋、那一句寫上去了、擋住它的那一批還扣著（整頁鎖著）」。回那一批與它的平面圖檢查兩個扣住器。"""
     _open_overview(page)
+    no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
     _settled(page)
     _click_zone(page, "yL/z3")
     page.locator("#zone-panel-mode-search").check()
@@ -304,6 +306,7 @@ def test_a_scheme_swapped_in_by_the_page_itself_before_the_jump_is_not_what_the_
         page = watched.page
         sent: list[str] = []
         _press_search_with_one_more_zone_ready(page, sent)
+        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         results = _hold_gets(page, "**/api/results")
         jumps: list[str] = []
         page.on("request", lambda request: jumps.append(request.url) if "/gradient" in request.url else None)
@@ -354,6 +357,7 @@ def test_combined_search_holds_selection_until_check_finishes(tmp_path: Path, br
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
+        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         _settled(page)
         _click_zone(page, "yL/z1")
         page.locator("#zone-panel-mode-search").check()

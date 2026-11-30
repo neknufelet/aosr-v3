@@ -178,9 +178,9 @@ function applyZoneDesign(state) {
   zoneLastAllowed = null;  // 「上一次的組合」不跨方案（審查 11-15）
 }
 // 做法這一次算存好了（寫了檔，或沒內容也沒存過、不用寫）：每一條這樣的路都只叫這一支（#1265 單元 3 之二收尾第三趟 E1）。
-function zoneDesignWritten() {
+function zoneDesignWritten(mark) {
   zoneDesignSaved = true;
-  window.zonePageSaved?.();  // 「這間房貼什麼」那一頁的「改的還沒存進檔案」那一句（zone_overview.js）
+  window.zonePageSaved?.(mark);  // 「這間房貼什麼」那一頁的「改的還沒存進檔案」那一句（zone_overview.js）
   if (zoneSearchSaid?.generation === null) dropSearchSaid();  // 講存檔結果的那一句（做法沒存成…）：這一次存成了
 }
 // 存方案之後接著存設計設定（整份換上）；對不上方案的區先拿掉（伺服器會整份拒收），原方案指到自己就清掉。
@@ -189,10 +189,11 @@ function zoneDesignWritten() {
 // 中間隔著好幾個等待點，送出去的仍是按下那一刻的做法，不是那時畫面上的。
 function prepareZoneDesignSave(name) {
   zoneDesignSaved = false;
+  const mark = window.zoneEditMark?.();
   if (zoneDesignBroken) return async () => { throw new Error("原本的設計設定讀不到，這次沒存每一區的做法（免得蓋掉原本存的）"); };
   const touched = zoneDesign && designHasContent(zoneDesign);
   // 沒內容、也沒存過：不寫檔。那一頁要是標過「改的還沒存」（例如左右對稱關了又開回來，#1206），這裡一樣要清掉那一句。
-  if (!touched && !zoneDesignStored) return async () => { zoneDesignWritten(); };
+  if (!touched && !zoneDesignStored) return async () => { zoneDesignWritten(mark); };
   const design = structuredClone(designForEdit());
   design.scheme_id = name;
   for (const wall of Object.keys(design.zones)) {
@@ -212,7 +213,7 @@ function prepareZoneDesignSave(name) {
   const generation = zoneDesignGeneration;
   return async () => {
     await api(`/api/designs/${encodeURIComponent(name)}`, "PUT", design);
-    zoneDesignWritten();
+    zoneDesignWritten(mark);
     if (generation === zoneDesignGeneration) { zoneDesign = design; zoneDesignStored = true; zoneDesignNote = ""; }
   };
 }
@@ -302,7 +303,7 @@ function renderSearchAction() {
   // 沒有要交的區（!count）鈕停用了：「…再按一次」那類話不寫在灰掉的鈕底下（審查設計洞 1）。
   const said = !count || formRunning() || lockedEdit || blocked.length ? null : zoneSearchSaid;
   note.className = blocked.length ? "limit-red" : said ? said.kind : "note";
-  note.textContent = formRunning() ? "等這一次算完" : lockedEdit ? "先另存新名字" : blocked.length ? blocked.join("；") : said ? said.text :
+  note.textContent = formRunning() ? "等這一次算完" : lockedEdit ? "改的正在存成新的一份" : blocked.length ? blocked.join("；") : said ? said.text :
     count ? `交出 ${count} 區最佳化材料；下一頁按「開始挑材料」才開始算` : "先到「這間房貼什麼」選區";
 
 }
