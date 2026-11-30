@@ -302,8 +302,15 @@ def test_report_text_for_plan_cells() -> None:
     from aosr.search.labels import plan_cells_text
     from aosr.search.layout import PLAN_QUANTITIES
     edges = {"room_Lx": 6.0, "room_Ly": 4.0, "room_Lz": 3.0}
-    assert plan_cells_text(edges) == ""
+    assert plan_cells_text(edges, "x0") == ""
     zeros = edges | dict.fromkeys(PLAN_QUANTITIES, 0.0)
-    assert plan_cells_text(zeros) == "；房型（左右對稱，公尺）：長方形"
+    assert plan_cells_text(zeros, "x0") == "；房型（左右對稱，公尺）：長方形"
     cut = zeros | {"plan_side_front_inset": 0.5, "plan_back_corner_end": 1.0, "plan_back_corner_side": 0.75}
-    assert plan_cells_text(cut) == "；房型（左右對稱，公尺）：側牆前端內推 0.500、後角斜牆沿後牆 1.000、後角斜牆沿側牆 0.750"
+    assert plan_cells_text(cut, "x0") == "；房型（左右對稱，公尺）：側牆前端內推 0.500、後角斜牆沿後牆 1.000、後角斜牆沿側牆 0.750"
+    # 審查找到的：前角兩條腿各 0.3，斜牆約 0.424 短於最短牆 0.5，幾何當沒切；報告照實註明，不寫成切了。
+    short = zeros | {"plan_front_corner_end": 0.3, "plan_front_corner_side": 0.3}
+    assert plan_cells_text(short, "x0") == (
+        "；房型（左右對稱，公尺）：前角斜牆沿前牆 0.300、前角斜牆沿側牆 0.300（前角只給一邊或斜牆太短，當沒切）")
+    one_leg = cut | {"plan_front_corner_end": 0.8}
+    assert plan_cells_text(one_leg, "y0").endswith("後角斜牆沿側牆 0.750（前角只給一邊或斜牆太短，當沒切）")
+    assert plan_cells_text(short, None).endswith("前角斜牆沿側牆 0.300")

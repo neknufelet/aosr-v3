@@ -80,11 +80,12 @@ def out_of_room_scheme(document: object) -> Scheme:
 
 def _outside_keys(scheme: Scheme) -> list[str]:
     """跑出房間的喇叭與座位（圖上標紅）；判準直接叫 ``Scheme._inside``，跟驗證同一條。
-    帶平面時，外框裡被切掉或推進去的那一塊也算房外，判準跟求解入口（``check_inside_plan``）同一個帶號距離。"""
+    帶平面時，外框裡被切掉或推進去的那一塊也算房外，判準跟求解入口（``check_inside_plan``）同一個帶號距離與容差。"""
     points = [(f"speaker:{name}", point) for name, point in scheme.speakers.items()]
     points += [(f"receiver:{item.receiver_id}", Point(*item.position_m)) for item in scheme.receiver_set.points]
     plan, room = scheme.scene.plan, scheme.scene.room_m
     walls = plan.plan_walls(room) if plan is not None else None
+    limits = plan_limits()
     outside = []
     for key, point in points:
         try:
@@ -93,7 +94,7 @@ def _outside_keys(scheme: Scheme) -> list[str]:
             outside.append(key)
             continue
         if plan is not None and walls is not None and \
-                walls.inside_distance(plan.frame(room).to_plan((point.x, point.y)), plan_limits()) < 0.0:
+                walls.inside_distance(plan.frame(room).to_plan((point.x, point.y)), limits) < -limits.tolerance_m:
             outside.append(key)
     return outside
 
@@ -146,7 +147,7 @@ def plan_for(scheme: Scheme, directivity: DirectivityDefaults, *,
     return {
         **({"outside_keys": outside} if outside else {}),
         "room": {"Lx": room.Lx, "Ly": room.Ly, "Lz": room.Lz},
-        # 帶平面才有這個鍵：俯視圖照它畫牆、外框淡畫；側視圖照舊是外框（牆一律直立）。
+        # 帶平面才有這個鍵：俯視圖照它畫牆、側視圖畫它在 x 方向的投影，外框淡畫（牆一律直立）。
         **({"outline": outline} if (outline := plan_outline(scheme)) is not None else {}),
         "speakers": speakers, "receivers": receivers,
         "views": {"plan": _plan_views(speakers, receivers, False),
