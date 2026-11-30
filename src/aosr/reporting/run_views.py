@@ -139,7 +139,7 @@ class RunViews(BaseModel):
     reflections: Reflections
     seat_energy: SeatEnergy
     low_frequency_field: LowFrequencyField | None
-    # 非長方形房間（#1450）才有：地板輪廓，逆時針每一段牆；``room_m`` 是它的外框。長方形不寫這一鍵，檔案逐字不變。
+    # 非長方形房間（#1450）才有：地板輪廓，逆時針每一段牆；``room_m`` 是它的外框。長方形不寫這一鍵。
     outline: tuple[OutlineWall, ...] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -169,6 +169,15 @@ def _plan_geometry(plan: RoomPlan, solved: SolverInputs, furniture: FurnitureLan
                   tuple(tuple((wall, None) for wall in names) for names, _ in path),
                   tuple(_round(p) for p in (ends[0], *(point for _, point in path), ends[1])))
                  for path in bounces)
+
+
+def _plan_hit(walls: tuple[Hit, ...], index: int, sequence: tuple[str, ...]) -> Hit:
+    """路徑表第 ``index`` 列的反彈點；兩次列舉只靠列號接起來，所以先核牆名序列對得上（審查 #1450），
+    日後路徑表自己重排或把家具列插進牆面列中間時直接擋下，不把甲路徑的點配上乙路徑的能量。"""
+    hit = walls[index] if index < len(walls) else None
+    if hit is None or tuple(wall for via in reversed(hit[0]) for wall in via.split("+")) != sequence:
+        raise ValueError(f"結果頁反射圖的反彈點跟路徑表第 {index} 列對不上（{'、'.join(sequence)}）")
+    return hit
 
 
 def _geometry(inputs: ReportInput) -> dict[tuple[tuple[str, ...], float], Hit]:
@@ -234,7 +243,7 @@ def _pair_reflections(inputs: ReportInput, report: ReportOutput, *, speaker_id: 
             line: tuple[Vec3, ...] = (_round(solved.source.as_tuple()), _round(row.reflection_point_m),
                                       _round(solved.receiver.as_tuple()))
         elif inputs.plan is not None:
-            via, hits, line = plan_walls[index]
+            via, hits, line = _plan_hit(plan_walls, index, row.wall_sequence)
         else:
             via, hits, line = box_walls[row.wall_sequence, round(row.distance_m, 9)]
         paths.append(ReflectionPath(order=row.order, via=via, zones=hits, points=line, t_ms=round(relative_ms, 3),

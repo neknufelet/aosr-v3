@@ -16,7 +16,7 @@ from aosr.physics import three_lane_report_plan
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
 from aosr.physics.three_lane_report_plan import PlanRoom, report_wall_name
-from aosr.reporting import scheme_cli
+from aosr.reporting import run_views, run_views_plan, scheme_cli
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.run_views import REFLECTION_WINDOW_MS, ReflectionPath, RunViews, build_views
 from aosr.reporting.run_views_field import FieldSolve
@@ -138,3 +138,13 @@ def test_scheme_run_saves_plan_views_without_a_field(tmp_path: Path, monkeypatch
     assert calls == ["plan"]
     views = RunViews.model_validate_json(views_path.read_bytes())
     assert views.low_frequency_field is None and views.outline is not None and len(views.outline) == 6
+
+
+def test_bounces_that_do_not_line_up_with_the_path_table_are_refused(
+        capabilities: CapabilityTable, cut_scheme: Scheme, monkeypatch: pytest.MonkeyPatch) -> None:
+    """反彈點與路徑表只靠列號接起來：次序一錯（這裡把牆面列倒過來）就擋下，不把甲路徑的點配上乙路徑的能量。"""
+    result = _run(cut_scheme, capabilities)
+    real = run_views_plan.plan_path_bounces
+    monkeypatch.setattr(run_views, "plan_path_bounces", lambda **kwargs: (real(**kwargs)[0], *real(**kwargs)[:0:-1]))
+    with pytest.raises(ValueError, match="對不上"):
+        _views(result, capabilities)
