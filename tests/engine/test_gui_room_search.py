@@ -1,0 +1,211 @@
+"""01「確認，開始搜房型」的後端（#1342）：整間房的第一階段設定照進階參數清單補齊、過開始擺位搜尋同一道檢查、開跑。
+
+答案照考卷自己讀的方案與進階參數清單算，不拿受測那一支的中間值。
+"""
+from __future__ import annotations
+
+import datetime
+import json
+from pathlib import Path
+
+import pytest
+
+from aosr.gui.params_view import advanced_default
+import threading
+
+from aosr.config.paths import config_path
+from aosr.gui.room_search import RoomSearchRefused, room_rows, room_search_settings, stage_one_snapshot
+from aosr.gui.search_jobs import SearchJobs, SettingsRefused
+from aosr.gui.wall_words import front_wall_guess
+from aosr.reporting.scheme import Scheme
+from aosr.scoring.receiver_set import primary_cross
+from tests.engine._search_speaker_setup_cases import flow_project
+from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+NAME = "room"
+
+DAY = datetime.date(2026, 11, 30)
+RANGE = {"Lx": {"low": 5.0, "high": 6.5}}
+
+
+def ready_project() -> Scheme:
+    """存著的樣子：指向性聲源、帶家具（存著的方案本來就會有），座位是主位加六方向、六面同一個阻抗。"""
+    project = flow_project("floor")
+    walls = project.scene.impedance_pa_s_per_m_by_wall
+    assert walls is not None
+    value = next(iter(walls.values()))
+    scene = project.scene.model_copy(update={"impedance_pa_s_per_m_by_wall": dict.fromkeys(walls, value)})
+    return Scheme.model_validate(project.model_dump(mode="json") | {
+        "scene": scene.model_dump(mode="json"), "source_model": "product_default",
+        "receiver_set": primary_cross(primary_position_m=project.receiver_set.primary.position_m,
+                                      offset_m=0.1).model_dump(mode="json")})
+
+
+def _jobs(tmp_path: Path, launcher: FakeLauncher | None = None, project: Scheme | None = None) -> SearchJobs:
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / f"{NAME}.json").write_text((project or ready_project()).model_dump_json(), encoding="utf-8")
+    return SearchJobs(tmp_path, launcher=launcher or FakeLauncher(), engine_commit="c" * 40,
+                      capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
+
+
+def test_whole_room_spans_follow_the_largest_room_and_registry_defaults() -> None:
+    project = ready_project()
+    body = room_search_settings(project, {"room_range": RANGE}, today=DAY)
+    room = project.scene.room_m
+    front = front_wall_guess(project)
+    depth, width = (6.5, room.Ly) if front in ("x0", "xL") else (room.Lx, room.Ly)
+    low = advanced_default("room_search.min_distance_m")
+    layout = body["layout"]
+    assert isinstance(layout, dict)
+    assert layout["front_wall"] == front
+    assert layout["front_distance_m"] == {"low": low, "high": depth}
+    assert layout["spacing_m"] == {"low": low, "high": width}
+    assert layout["listening_distance_m"] == {"low": low, "high": depth}
+    assert layout["ear_height_m"] == project.receiver_set.primary.position_m[2]
+    assert layout["room_range"] == RANGE
+    assert "keep_out" not in layout and "speaker_areas" not in layout  # 實際限制到 02 才加
+    assert body["stage"] == "stage_one_fem_only"
+    assert body["seed"] == 20261130
+    assert "search_time_budget_s" not in body  # 老闆 11-30：照題數停，不設時間上限
+    assert body["budget"] == advanced_default("room_search.budget")
+    assert body["convergence_run"] == advanced_default("room_search.convergence_run")
+    assert body["stage_one_refine"] == {
+        "top_n": advanced_default("room_search.top_n"),
+        "far_control_min_front_distance_m": advanced_default("room_search.far_control_m"),
+        "area_control_max_spread": advanced_default("room_search.area_spread"),
+        "area_control_min_difference": advanced_default("room_search.area_difference")}
+    for key in ("n_startup_trials", "batch_size", "max_workers"):
+        assert body[key] == advanced_default(f"search.{key}")
+
+
+def test_budget_typed_beside_the_button_wins_and_bad_values_are_refused() -> None:
+    body = room_search_settings(ready_project(), {"room_range": RANGE, "budget": 400}, today=DAY)
+    assert body["budget"] == 400
+    for bad in (0, 1.5, "150", True):
+        with pytest.raises(RoomSearchRefused, match="最多幾題"):
+            room_search_settings(ready_project(), {"room_range": RANGE, "budget": bad}, today=DAY)
+
+
+@pytest.mark.parametrize("body", [{}, {"room_range": {}}, {"room_range": {"min_floor_area_m2": 20}}, []])
+def test_fixed_room_is_refused_with_the_other_button(body: object) -> None:
+    with pytest.raises(RoomSearchRefused, match="確認，算這間房"):
+        room_search_settings(ready_project(), body, today=DAY)
+
+
+def test_scheme_without_speakers_is_refused() -> None:
+    project = ready_project().model_copy(update={"speaker_setup": None})
+    with pytest.raises(RoomSearchRefused, match="先選喇叭"):
+        room_search_settings(project, {"room_range": RANGE}, today=DAY)
+
+
+def test_room_search_passes_the_search_start_checks_and_launches(tmp_path: Path) -> None:
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher)
+    view = jobs.room_search(NAME, {"room_range": RANGE})
+    assert view["stage_one"] is True
+    folder = jobs.root / str(view["job_id"])
+    snapshot = json.loads((folder / "scheme.json").read_text(encoding="utf-8"))
+    assert snapshot["source_model"] == "omnidirectional" and not snapshot.get("furniture")
+    stored = json.loads((tmp_path / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
+    assert stored["source_model"] == "product_default" and stored["furniture"]  # 存著的方案不動
+    scene = snapshot["scene"]
+    wall = advanced_default("room_search.wall_rho_c_multiple") * scene["density_kg_m3"] * scene["sound_speed_m_s"]
+    assert scene["impedance_pa_s_per_m_by_wall"] == dict.fromkeys(("floor", "ceiling", "x0", "xL", "y0", "yL"), wall)
+    assert "surface_zones_by_wall" not in scene
+    saved = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
+    assert saved["stage"] == "stage_one_fem_only"
+    assert saved["layout"]["room_range"]["Lx"] == RANGE["Lx"]
+    assert saved["stage_one_refine"]["top_n"] == advanced_default("room_search.top_n")
+    assert len(launcher.launched) == 1
+
+
+def test_fixed_room_never_launches(tmp_path: Path) -> None:
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher)
+    with pytest.raises(SettingsRefused, match="確認，算這間房"):
+        jobs.room_search(NAME, {})
+    assert not launcher.launched
+
+
+def test_desk_mount_is_refused_before_anything_runs(tmp_path: Path) -> None:
+    with pytest.raises(RoomSearchRefused, match="桌面"):
+        stage_one_snapshot(flow_project("desk"))
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher, flow_project("desk"))
+    with pytest.raises(SettingsRefused, match="桌面"):
+        jobs.room_search(NAME, {"room_range": RANGE})
+    assert not launcher.launched
+
+
+def test_rooms_before_refine_is_an_empty_list(tmp_path: Path) -> None:
+    from aosr.search.settings import SearchSettings
+    from aosr.search.store import SearchIdentity, SearchStore
+    from aosr.reporting.evaluation import purpose_settings
+    jobs = _jobs(tmp_path)
+    view = jobs.room_search(NAME, {"room_range": RANGE})
+    folder = jobs.root / str(view["job_id"])
+    project = Scheme.model_validate_json((folder / "scheme.json").read_text(encoding="utf-8"))
+    settings = SearchSettings.model_validate_json((folder / "settings.json").read_text(encoding="utf-8"))
+    store = SearchStore.create(jobs.searches, project=project, settings=settings, versions={"python": "t", "optuna": "t", "numpy": "t"},
+        identity=SearchIdentity("phys-test", "calc-test", purpose_settings(config_path("quality_targets.toml"), project.purpose)))
+    (folder / "search.id").write_text(store.search_id + "\n", encoding="utf-8")
+    empty = {"rooms": [], "asked": 0, "budget": settings.budget, "best": None}
+    assert room_rows(store.path) == empty
+    assert jobs.rooms(str(view["job_id"])) == empty
+
+
+def test_rooms_after_refine_list_top_seats_in_refine_order_with_their_own_numbers(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.gui.room_search import room_curve
+    from tests.engine.test_stage_one_shortlist import _finished
+    store = _finished(tmp_path, monkeypatch)
+    raw = json.loads((store.path / "stage_one_refine.json").read_bytes())
+    ranks = {seat["trial_number"]: seat["refine_rank"] for seat in raw["results"]}
+    top = sorted((seat["trial_number"] for seat in raw["selection"]["candidates"] if "top_n" in seat["roles"]),
+                 key=lambda number: ranks[number])
+    shown = room_rows(store.path)
+    rows = shown["rooms"]
+    assert isinstance(rows, list)
+    status = json.loads(store.status_path.read_bytes())
+    best = json.loads(store.candidate_path(status["best_trial"]).read_bytes())["scheme"]["scene"]["room_m"]
+    assert (shown["asked"], shown["budget"]) == (status["asked"], store.settings.budget)
+    best_shown = shown["best"]
+    assert isinstance(best_shown, dict) and best_shown["room_m"] == best
+    assert [row["trial"] for row in rows] == top  # 對照不列
+    front = store.settings.layout.front_wall
+    for row in rows:
+        result = json.loads(store.refine_result_path(row["trial"]).read_bytes())
+        room = result["scheme"]["scene"]["room_m"]
+        x, y, z = next(point for point in result["scheme"]["receiver_set"]["points"] if point["role"] == "primary")["position_m"]
+        parts = {item["name"]: item["value_db"] for item in result["score"]["components"]}
+        assert row["room_m"] == [room["Lx"], room["Ly"], room["Lz"]]
+        assert row["placed"]["room_m"] == room
+        assert row["placed"]["speakers"] == result["scheme"]["speakers"]
+        assert row["placed"]["primary_m"] == [x, y, z]
+        assert row["placed"]["receivers"] == {point["receiver_id"]: point["position_m"]
+                                              for point in result["scheme"]["receiver_set"]["points"]}
+        assert row["principal_db"] == parts["own_line_ripple_rms_db"]
+        assert row["seat_from_front_m"] == {"x0": x, "xL": room["Lx"] - x, "y0": y, "yL": room["Ly"] - y}[front]
+    curve = room_curve(store.path, top[0])["curves"]
+    assert isinstance(curve, list) and {item["role"] for item in curve} == {"left", "right"}
+    result = json.loads(store.refine_result_path(top[0]).read_bytes())
+    assert len(curve[0]["points"]) == len(result["curves"][0]["primary"]["frequencies_hz"])
+    with pytest.raises(RoomSearchRefused, match="沒有細算結果"):
+        room_curve(store.path, 10 ** 6)
+
+
+def test_initial_materials_stay_in_the_scheme_and_stage_one_uses_the_same_wall_everywhere(tmp_path: Path) -> None:
+    """老闆 11-30 選 B：01 每一面各選的初始材質存在方案裡，第一階段開跑那一份六面一律同一個阻抗，照樣開得了。"""
+    project = ready_project()
+    walls = project.scene.impedance_pa_s_per_m_by_wall
+    assert walls is not None
+    mixed = {wall: value * (index + 1) for index, (wall, value) in enumerate(walls.items())}
+    project = project.model_copy(update={"scene": project.scene.model_copy(update={"impedance_pa_s_per_m_by_wall": mixed})})
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher, project)
+    view = jobs.room_search(NAME, {"room_range": RANGE})
+    snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
+    assert len(set(snapshot["scene"]["impedance_pa_s_per_m_by_wall"].values())) == 1
+    stored = json.loads((tmp_path / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
+    assert stored["scene"]["impedance_pa_s_per_m_by_wall"] == mixed
+    assert len(launcher.launched) == 1

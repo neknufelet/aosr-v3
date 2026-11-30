@@ -120,7 +120,7 @@ def _check_orientation_and_markers(page: Page) -> None:
     expect(in_step(page, "#elevation-edge-top")).to_have_text("左牆")
 
     # 表單上改了左喇叭的 y（還沒存），立面圖上的記號跟著搬：x 起點牆上往右移。
-    reveal(page, "#speaker-left-y")  # #1265 起座標收在第 1 段「座標數字」摺疊裡，量之前先打開
+    reveal(page, "#speaker-left-y")  # #1265 起座標收在第 1 段「座標輸入」摺疊裡，量之前先打開
     in_step(page, "#elevation-wall-x0").click()
     before = _centre_x(page, "#elevation-speaker-left")
     in_step(page, "#speaker-left-y").fill("2.0")

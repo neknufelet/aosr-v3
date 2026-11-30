@@ -145,6 +145,7 @@ function renderWalls() {
   }
   // 立面圖跟著牆面表單一起重畫：開檔、換範本、切完一面都會走到這裡。
   renderElevation();
+  window.renderInitialMaterials?.();
 }
 function collectWallMaterials() {
   for (const name of formWalls()) {

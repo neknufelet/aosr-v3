@@ -1,7 +1,7 @@
 // 01 房間的房型範圍（#1342 定稿）：長寬高各自「到多少」，跟方案那一格一樣＝固定，比它大＝這一邊要搜；地板面積下限選填。
 // 範圍不是方案的一部分（方案只放一間房）：記在這個分頁（以方案名分開；分頁存不了就只記在這一頁），
-// 「確認，下一步」的連結一直帶著它去 02（?Lx=7.5&area=40，只帶「最多」）：下限由 02 照它讀到的那一份方案的尺寸定，
-// 所以「不存走」、顯示捨入都不會讓下限跟方案對不上。搜房型也要 02 的三個距離，所以從 02 開始，不在這裡開。
+// 頁底「確認，開始搜房型」（room_search.js）照它開整間房搜；「下一步」的連結也帶著它去 02（?Lx=7.5&area=40，只帶「最多」）：
+// 下限由 02 照它讀到的那一份方案的尺寸定，所以「不存走」、顯示捨入都不會讓下限跟方案對不上。
 (() => {
 const byId = (id) => document.getElementById(id);
 const KEYS = [["Lx", "長"], ["Ly", "寬"], ["Lz", "高"]];
@@ -53,15 +53,20 @@ function build(box) {
     const input = document.createElement("input");
     input.id = `room-max-${key}`; input.type = "number"; input.step = "any";
     input.setAttribute("aria-label", `${word} ${key} 最多（公尺；跟上面一樣＝固定）`);
-    box.append(input);
+    // 一列「長 [方案] ～ [最多] m」（home.css 照輸入代號排到同一列）。
+    const cell = document.createElement("span");
+    cell.className = "room-max"; cell.dataset.key = key;
+    cell.append(input, "m");
+    box.append(cell);
   }
   const area = document.createElement("label");
   area.className = "room-area";
   area.append("地板最少");
   const input = document.createElement("input");
   input.id = "room-min-area"; input.type = "number"; input.step = "any"; input.min = "0";
+  input.placeholder = "不限";  // 選填：空著就是不限地板面積
   input.setAttribute("aria-label", "地板最少（平方公尺）");
-  area.append(input, "平方公尺");
+  area.append(input, "m²");
   const state = document.createElement("p");
   state.id = "room-range-state"; state.className = "room-range-state"; state.setAttribute("aria-live", "polite");
   box.append(area, state);
@@ -70,7 +75,7 @@ function build(box) {
 function showState() {
   const open = Object.keys(ranges()).length > 0, state = byId("room-range-state");
   for (const [key] of KEYS) byId(`room-max-${key}`).toggleAttribute("aria-invalid", bad === `room-max-${key}`);
-  state.textContent = bad ? "「最多」要比上面的尺寸大（一樣就是固定）" : open ? "有一邊是範圍：下一步先搜房型" : "";
+  state.textContent = bad ? "「最多」要比上面的尺寸大（一樣就是固定）" : "";
   state.classList.toggle("notice", Boolean(bad));
   byId("room-min-area").closest("label").hidden = !open;
   refreshLink();
@@ -108,9 +113,9 @@ function changed() {
   write(saved);
   showState();
 }
-// 有一格填錯（比現在小、不是數字）：下一步先擋下，游標回那一格，不默默當成固定。
+// 有一格填錯（比現在小、不是數字）：下一步與搜房型先擋下，游標回那一格，不默默當成固定。
 document.addEventListener("click", (event) => {
-  if (!event.target.closest?.("#to-step-02") || !bad) return;
+  if (!event.target.closest?.("#to-step-02, #room-search") || !bad) return;
   event.preventDefault();
   event.stopImmediatePropagation();
   byId(bad)?.focus();

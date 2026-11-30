@@ -93,7 +93,7 @@ def test_a_seat_not_facing_the_speaker_wall_falls_back_to_coordinates(tmp_path: 
     with _app(tmp_path) as client:
         facts = _facts(client, _room("west", primary=(1.5, 0.5, 1.2)))
     assert facts["room"] == "長 7 × 寬 6 × 高 3.2 公尺"
-    assert facts["speakers"] == "兩支相距 2 公尺，高 1.2 公尺（分不出前牆，位置看「座標數字」）"
+    assert facts["speakers"] == "兩支相距 2 公尺，高 1.2 公尺（分不出前牆，位置看「座標輸入」）"
     assert facts["primary"] == "在 x 1.5、y 0.5，耳朵高 1.2 公尺（分不出前牆）"
 
 

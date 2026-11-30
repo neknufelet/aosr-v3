@@ -64,7 +64,7 @@ def test_return_to_editor_after_resizing_on_element_tab(tmp_path: Path, browser:
         page.route("**/api/material-curve*", lambda route: route.fulfill(json={
             "status": "drawn", "frequencies_hz": [80, 160], "absorption": [.2, .4], "warnings": [], "spans": []}))
         page.goto(f"{base}/materials")
-        page.locator("#panel-fixed button.open").first.click()
+        page.locator("#panel-fixed .open").first.click()
         expect(page.locator("#curve-chart canvas")).to_be_visible()
         page.locator("#tab-elements").click()
         expect(page.locator("#editor")).to_be_hidden()

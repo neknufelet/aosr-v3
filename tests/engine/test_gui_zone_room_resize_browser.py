@@ -118,7 +118,7 @@ def test_save_locks_the_form_while_resizing(tmp_path: Path, browser: Browser) ->
 
 
 def _returned(page: Page, name: str = SAMPLE) -> None:
-    page.get_by_role("link", name="回方案輸入頁").click()
+    page.locator("#back-to-input").click()  # 結果頁寫「回 01 改方案」、第三階段頁寫「回方案輸入頁」，同一個代號
     expect(page.locator("#save-id")).to_have_value(name)
     for axis, value in (("Lx", "5.2"), ("Ly", "5.5"), ("Lz", "3.15")):
         expect(in_step(page, "#room-" + axis)).to_have_value(value)

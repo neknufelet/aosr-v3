@@ -1,5 +1,5 @@
-"""03 貼什麼的主畫面是可以轉的 3D 房間（#1342 定稿，zone_3d.js）：點一塊＝選它；天花與靠近的兩面牆預設不畫、兩顆鈕打開；
-「攤平看」換回四面牆攤開的那張圖，選哪一種記在這台瀏覽器。"""
+"""03 貼什麼的主畫面是可以轉的 3D 房間（#1342 定稿，zone_3d.js）：點一塊＝打開那一面的正視圖並選它（設計稿 IA03b）；
+天花與靠近的兩面牆預設不畫、兩顆鈕打開；「六面展開圖」換回四面牆攤開的那張圖，選哪一種記在這台瀏覽器。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -35,11 +35,18 @@ def test_the_3d_room_picks_a_zone_and_remembers_the_view(tmp_path: Path, browser
         page.locator("#zone-3d-ceiling").click()
         wall = zones.and_(page.locator(":not([data-wall=floor]):not([data-wall=ceiling])")).first
         name = wall.get_attribute("data-wall")
-        wall.click()
+        wall.click()  # 點 3D 上一塊＝打開那一面的正視圖（設計稿 IA03b）並選那一塊
         expect(page.locator("#zone-panel")).to_be_visible()
-        expect(picture.locator(f"polygon[data-wall={name}][data-selected=true]")).not_to_have_count(0)
-        page.locator("#zone-panel-clear").click()
+        face = page.locator("#zone-face-map")
+        expect(face.locator(f".zv-zone[data-wall={name}][data-selected=true]")).not_to_have_count(0)
+        expect(picture).to_have_count(0)
+        page.locator("#zone-face-back").click()  # 回 3D：選的那一塊放掉
+        expect(picture).to_be_visible()
         expect(picture.locator("polygon[data-selected=true]")).to_have_count(0)
+        page.locator(f"#zone-face-row-{name}").click()  # 右欄每一面那一列也打開那一面，不選區
+        expect(face).to_be_visible()
+        expect(page.locator("#zone-panel")).to_have_count(0)
+        page.locator("#zone-face-back").click()
         page.reload()
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
         expect(page.locator("#zone-3d")).to_be_visible()

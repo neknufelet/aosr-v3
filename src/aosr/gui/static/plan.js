@@ -82,6 +82,8 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
   const left = (boxWidth - spanU) / 2;
   const x = (u) => left + (u - frame.u[0]) * scale;
   const y = (v) => boxHeight - 40 - (v - frame.v[0]) * scale;
+  // 畫面座標換回公尺要用的（輸入頁拖喇叭、主位，plan_drag.js）：u＝(畫面 x − left)／scale＋u0，v＝(base − 畫面 y)／scale＋v0。
+  svg.dataset.map = JSON.stringify({left, scale, u0: frame.u[0], v0: frame.v[0], base: boxHeight - 40});
   // 房型（#1403）：外框只淡淡畫成虛線；俯視圖照輪廓畫牆，側視圖畫輪廓在 x 方向的投影（牆一律直立）；放大圖照舊畫外框。
   const shape = zoomed ? null : plan.outline;
   svg.append(svgNode("rect", {x: x(range.u[0]), y: y(range.v[1]),

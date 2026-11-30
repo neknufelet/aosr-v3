@@ -1,4 +1,5 @@
 """在自編房間，以實際視窗命中測試與存檔驗分區頁。"""
+import json
 from pathlib import Path
 from typing import cast
 
@@ -9,7 +10,7 @@ from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_material_pick_browser import _design
-from tests.engine.test_gui_zone_overview_browser import WOOLS
+from tests.engine.test_gui_zone_overview_browser import SAMPLE, WOOLS
 from tests.engine.test_gui_zone_overview_tasks_browser import (
     PRODUCT, _apply, _click_zone, _materials_before, _open_overview, _prepare, _save, _send_to_search, _stored,
 )
@@ -86,7 +87,7 @@ def test_result_button_applies_before_search(tmp_path: Path, browser: Browser) -
         _open_zone(page)
         page.locator("#zone-panel-mode-search").check()
         page.locator("#zone-panel-depth").fill("24")
-        expect(page.locator("#zone-page-search")).to_have_text("套用並拿去挑材料")
+        expect(page.locator("#zone-page-search")).to_have_text("套用並開始挑材料")
         _send_to_search(page)
     settings = _saved_settings(tmp_path)
     assert settings["yL"]["z1"]["mode"] == "search"
@@ -412,3 +413,31 @@ def test_composing_escape_in_drawer_leaves_the_editor_open(tmp_path: Path, brows
         name.dispatch_event("keydown", {"key": "Escape", "isComposing": True})
         expect(name).to_be_visible()
         expect(page.locator("#zone-builder-resume")).to_be_hidden()
+
+
+def test_a_material_with_scattering_writes_it_into_the_zone_and_one_without_takes_it_out(tmp_path: Path, browser: Browser) -> None:
+    """#1400：材料庫那一筆帶散射係數，套用到一區、存檔後方案那一區照帶；再換一筆沒帶的，那一格拿掉（不留上一筆的）。"""
+    _prepare(tmp_path)
+    scattering = {"value": 0.35, "source": "考卷自編"}
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        entry = construction("rigid", id="sample_scattering_panel", label="試驗室擴散板") | {"scattering": scattering}
+        plain = construction("rigid", id="sample_plain_panel", label="試驗室平板")
+        for item in (entry, plain):
+            assert page.request.put(f"{base}/api/materials/{item['id']}", data=item).ok
+        page.reload()
+        _open_zone(page)
+        zone = """() => scheme.scene.surface_zones_by_wall.yL.find(entry => entry.id === 'z1')"""
+        for material_id, expected in (("sample_scattering_panel", scattering), ("sample_plain_panel", None)):
+            if material_id == "sample_plain_panel":
+                _click_zone(page, "yL/z1")
+            page.locator("#zone-panel-mode-fixed").check()
+            page.get_by_placeholder("找材料").fill("試驗室")
+            page.locator(f"#zone-panel-material-{material_id}").click()
+            _apply(page)
+            assert page.evaluate(zone).get("scattering") == expected, material_id
+        page.locator("#zone-page-close").click()
+        _save(page, design=True)
+    scheme = json.loads((tmp_path / "schemes" / f"{SAMPLE}.json").read_text(encoding="utf-8"))
+    saved = next(item for item in scheme["scene"]["surface_zones_by_wall"]["yL"] if item.get("id") == "z1")
+    assert "scattering" not in saved and saved["material"]["layers"] == plain["layers"]
