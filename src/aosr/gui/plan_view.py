@@ -8,7 +8,7 @@ from aosr.geometry.shoebox import Point
 from aosr.gui.labels import DIRECTIONS, SPEAKERS, speaker_label
 from aosr.gui.plan_objects import changed_furniture_keys as changed_furniture_keys, plan_objects
 from aosr.physics.report_source import default_source_model
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import Scheme, plan_limits
 
 SPEAKER_MARKERS = {"left": "L", "right": "R"}
 SPEAKER_ROLES = {"left": "左聲道", "right": "右聲道"}
@@ -72,23 +72,60 @@ class _AnyPlacementScheme(Scheme):
         return None
 
 
+# 拿掉分區畫圖時暫填的牆面阻抗（帕秒每公尺）：只為了湊齊必填欄，圖面不讀它。
+_DRAWING_WALL_IMPEDANCE = 1.0e6
+
+
 def out_of_room_scheme(document: object) -> Scheme:
     """嚴格驗證不過時畫圖用的方案：再驗一次、只放過點在房間外，別的錯照樣丟 ``ValueError``（長寬高不是數字就畫不出來）。
+    房間縮小、牆面分區跑出牆外時，拿掉分區再畫一次：平面圖本來就不畫分區，房間、喇叭、座位、家具照樣畫得出來
+    （上線後 01 縮房間，平面圖整片空白）；分區超出那一條仍列在問題清單。
     ``Scheme`` 本身的驗證規則不變，存檔、計算、檢查仍只收嚴格的那一份。"""
-    return _AnyPlacementScheme.model_validate(document)
+    try:
+        return _AnyPlacementScheme.model_validate(document)
+    except ValueError:
+        if not isinstance(document, dict):
+            raise
+        scene = document.get("scene")
+        zones = scene.get("surface_zones_by_wall") if isinstance(scene, dict) else None
+        if not isinstance(scene, dict) or not isinstance(zones, dict) or not zones:
+            raise
+        # 新舊牆面欄位必須恰好給一個：換成一律硬牆（圖面不看牆的材料）。
+        hard = {wall: _DRAWING_WALL_IMPEDANCE for wall in zones}
+        walls = {key: value for key, value in scene.items() if key != "surface_zones_by_wall"}
+        return _AnyPlacementScheme.model_validate(
+            {**document, "scene": {**walls, "impedance_pa_s_per_m_by_wall": hard}})
 
 
 def _outside_keys(scheme: Scheme) -> list[str]:
-    """跑出房間的喇叭與座位（圖上標紅）；判準直接叫 ``Scheme._inside``，跟驗證同一條。"""
+    """跑出房間的喇叭與座位（圖上標紅）；判準直接叫 ``Scheme._inside``，跟驗證同一條。
+    帶平面時，外框裡被切掉或推進去的那一塊也算房外，判準跟求解入口（``check_inside_plan``）同一個帶號距離與容差。"""
     points = [(f"speaker:{name}", point) for name, point in scheme.speakers.items()]
     points += [(f"receiver:{item.receiver_id}", Point(*item.position_m)) for item in scheme.receiver_set.points]
+    plan, room = scheme.scene.plan, scheme.scene.room_m
+    walls = plan.plan_walls(room) if plan is not None else None
+    limits = plan_limits()
     outside = []
     for key, point in points:
         try:
             Scheme._inside(scheme, point, key)
         except ValueError:
             outside.append(key)
+            continue
+        if plan is not None and walls is not None and \
+                walls.inside_distance(plan.frame(room).to_plan((point.x, point.y)), limits) < -limits.tolerance_m:
+            outside.append(key)
     return outside
+
+
+def plan_outline(scheme: Scheme) -> list[list[float]] | None:
+    """房型（#1403）的地板輪廓：房間座標 (x, y) 的角點，逆時針、不重複第一點；沒有平面（長方形）回 None。"""
+    plan = scheme.scene.plan
+    if plan is None:
+        return None
+    room = scheme.scene.room_m
+    frame = plan.frame(room)
+    return [list(frame.to_room(edge.start)) for edge in plan.plan_walls(room).edges(plan_limits())]
 
 
 def plan_for(scheme: Scheme, directivity: DirectivityDefaults, *,
@@ -129,6 +166,8 @@ def plan_for(scheme: Scheme, directivity: DirectivityDefaults, *,
     return {
         **({"outside_keys": outside} if outside else {}),
         "room": {"Lx": room.Lx, "Ly": room.Ly, "Lz": room.Lz},
+        # 帶平面才有這個鍵：俯視圖照它畫牆、側視圖畫它在 x 方向的投影，外框淡畫（牆一律直立）。
+        **({"outline": outline} if (outline := plan_outline(scheme)) is not None else {}),
         "speakers": speakers, "receivers": receivers,
         "views": {"plan": _plan_views(speakers, receivers, False),
                   "side": _plan_views(speakers, receivers, True),

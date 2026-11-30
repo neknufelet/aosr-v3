@@ -44,3 +44,118 @@
 .ss-panel .box-row input{width:100%}
 .ss-panel .box-row button{grid-column:1/-1;justify-self:start}
 .ss-all{font-size:.8125rem;font-weight:400;margin-left:.6rem;color:var(--ink)}
+/* ===== 照設計稿 IA02 修細（#1342）：頂列方案與房型、左平面右欄、頁底最多幾題＋橘鈕；設定全收進「第二層 更多設定」。 ===== */
+.app-top .ss-source{display:flex;align-items:stretch;margin:0;font-size:13px}
+.app-top .ss-name{display:flex;align-items:center;padding:0 12px 0 16px;border-left:1px solid var(--line-strong);color:var(--fix)}
+.app-top .ss-name:empty{display:none}
+.ss-source .bar-anchor{position:relative;display:flex;align-items:center;padding-right:12px}
+.app .ss-source #source-chip{padding:5px 14px;font-size:13px;white-space:nowrap}
+#source-menu{position:absolute;z-index:30;top:100%;right:12px;min-width:20rem;max-width:min(30rem,92vw);padding:12px 14px;
+  background:var(--panel);border:1px solid var(--line-strong);display:flex;flex-direction:column;gap:10px}
+#source-menu[hidden]{display:none}
+#source-menu .lbl{margin:0 0 6px;font-size:12px;color:var(--faint);letter-spacing:.08em}
+#source-room-list{list-style:none;margin:0;padding:0;border:1px solid var(--line-strong)}
+#source-room-list li{display:flex;justify-content:space-between;gap:16px;padding:6px 10px;font-size:13px}
+#source-room-list li+li{border-top:1px solid var(--line)}
+#source-room-list li[aria-current]{background:linear-gradient(135deg,var(--panel) 0 var(--notch),var(--ink) var(--notch));color:var(--bg)}
+#source-room-list .num{font-variant-numeric:tabular-nums}
+#source-menu .ss-scheme{margin:0}
+#source-menu #scheme-message{margin:0;font-size:12.5px;color:var(--soft)}
+#source-menu #scheme-message:empty{display:none}
+#source-menu .ss-back{align-self:flex-end;font-size:13px;color:var(--ink)}
+body.app{display:flex;flex-direction:column;min-height:100vh}
+.ss-cols{flex:1}
+.ss-views{align-items:center;gap:14px;margin:0 0 14px}
+.app .ss-views .seg>button{padding:6px 18px;font-size:13px}
+.app .ss-views #add-keep-out{padding:6px 16px;font-size:13px}
+#ss-plan{background:none;border:0}
+#ss-plan .room{stroke:var(--ink);stroke-width:2}
+.ss-panel .l2,.ss-main .l2{font-size:12px;color:var(--ink);background:#55585e;padding:1px 7px;margin-right:8px;letter-spacing:.04em}
+.app .ss-panel details#more{border:1.5px dashed var(--faint);margin:6px 0 0;background:none}
+.app .ss-panel details#more>summary{background:none;padding:12px 14px;font-size:13.5px;color:var(--soft)}
+.ss-more{padding:4px 14px 14px;border-top:1px solid var(--line)}
+.ss-check{margin:14px 0 6px}
+#jobs-block h2{display:flex;align-items:baseline;gap:12px;font-size:14px;font-weight:500}
+#jobs-block #connection{margin-left:auto;font-size:12px;color:var(--faint)}
+.ss-go{position:sticky;bottom:0;z-index:5;display:flex;align-items:center;justify-content:flex-end;gap:12px;
+  padding:14px 20px;border-top:1px solid var(--line-strong);background:var(--panel)}
+.ss-go>p{margin:0 auto 0 0;font-size:13px;max-width:52rem}
+.ss-go>p:empty,.ss-go>p[hidden]{display:none}
+.ss-go>p~p{margin-left:0}
+#budget-box{display:flex;align-items:center;gap:6px;margin:0;font-size:13px;color:var(--soft)}
+#budget{width:5.5em;text-align:right}
+#ss-eta{font-size:13px;color:var(--soft);white-space:nowrap}
+#ss-eta:empty{display:none}
+.ss-go #use-first{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 22px;background:none;
+  border:2px solid var(--ink);color:var(--ink);font-size:14px;font-weight:500;text-decoration:none}
+.ss-go #use-first[aria-disabled=true]{border-color:var(--line-strong);color:var(--faint);pointer-events:none}
+@media (max-width:900px){.ss-go{flex-wrap:wrap}}
+.ss-cols>.app-right{position:static;height:auto;overflow:visible}
+.app .ss-panel details#more>summary:after{content:none}
+.ss-go>*{flex:none;white-space:nowrap}
+.ss-go>p{flex:1 1 auto;white-space:normal;min-width:0}
+#ss-plan{touch-action:none;user-select:none}
+#ss-plan .handle{fill:var(--ink);stroke:var(--panel);stroke-width:1;cursor:grab}
+#ss-plan .handle:hover{fill:#fff}
+#ss-plan .keep-out[data-drag]{cursor:move}
+#ss-plan .dim{fill:var(--soft);font-size:12px}
+#ss-plan .remove{fill:var(--soft);font-size:15px;cursor:pointer}
+#ss-plan .remove:hover{fill:var(--ink)}
+#ss-plan .seat-range{stroke-width:6;stroke:var(--soft)}
+.ss-cloud{margin-top:18px;padding-top:4px;border-top:1px solid var(--line-strong)}
+.ss-cloud .ss-group{border-top:0;margin-top:10px}
+.ss-switch{display:flex;align-items:center;gap:12px;margin:6px 0 12px;font-size:14px}
+.app .ss-switch .switch{position:relative;width:44px;height:24px;padding:0;background:var(--ctl);border:1.5px solid var(--ctl-line)}
+.ss-switch .switch i{position:absolute;top:3px;left:3px;width:15px;height:15px;background:var(--fix)}
+.app .ss-switch .switch[aria-pressed=true]{background:var(--ink)}
+.ss-switch .switch[aria-pressed=true] i{left:23px;background:var(--bg)}
+.ss-cloud-grid{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr) auto;gap:10px 10px;align-items:center;font-size:13px}
+.ss-cloud-grid[hidden]{display:none}
+.ss-tilt{margin-top:10px}
+.ss-cloud-grid.ss-tilt label.wide,.ss-cloud-grid.ss-tilt .u{grid-column:auto}
+.ss-cloud-grid label{color:var(--soft);margin:0}
+.ss-cloud-grid input{width:100%;min-width:0;text-align:right;padding:8px 12px}
+.ss-cloud-grid span{color:var(--faint)}
+.ss-cloud-grid label[for=cloud-thick]{grid-column:1}
+.ss-cloud-grid #cloud-thick{grid-column:2}
+.ss-cloud-grid .u{grid-column:3/-1}
+.ss-cloud-grid label.wide{grid-column:1/3;white-space:nowrap}
+.ss-cloud-grid #cloud-gap{grid-column:3/5}
+.ss-cloud-grid #cloud-gap+.u{grid-column:5}
+.ss-small{font-size:12.5px;color:var(--soft);margin:8px 0}
+.ss-small:empty{display:none}
+.app .ss-cloud details.fold{border:1.5px dashed var(--faint);background:none;margin-top:12px}
+.app .ss-cloud details.fold>summary{background:none;color:var(--soft);padding:12px 14px}
+.app .ss-cloud details.fold>summary:after{content:none}
+#ss-plan .cloud{fill:none;stroke:var(--soft);stroke-width:1.2;stroke-dasharray:6 4}
+body:has(#form-block[hidden]) #budget-box{visibility:hidden}   /* 表單還沒亮（上一場設定還沒回來）不准先打題數，免得晚到的把它蓋掉（#1188 第 3 條） */
+/* 搜擺位結果帶（跟 01 搜房型結果同一個樣子）：一行收斂＋小圖，左前 5 組、右選中那一組的兩張圖。 */
+#placement-result{margin:0;padding:16px 22px 12px;border-top:1px solid var(--line-strong)}
+#placement-result[hidden]{display:none}
+.pr-head{display:flex;align-items:center;gap:16px;margin:0 0 10px;flex-wrap:wrap}
+.pr-head h3{margin:0;font-size:15px;font-weight:500}
+#pr-conv{font-size:13px;color:var(--soft)}
+#pr-conv-chart svg{display:block;width:300px;height:40px}
+.pr-cols{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:32px;align-items:start}
+.pr-cols[hidden]{display:none}
+#placement-result .lbl{margin:0 0 6px;font-size:12px;color:var(--faint);letter-spacing:.08em}
+#pr-list{list-style:none;margin:0;padding:0;border:1.5px solid var(--ctl-line);background:var(--ctl)}
+#pr-list li+li{border-top:1px solid var(--line-strong)}
+.app #pr-list button{display:flex;justify-content:space-between;gap:12px;width:100%;border:0;background:none;padding:8px 12px;font-size:13px;text-align:left}
+.app #pr-list button[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
+#pr-list .num{font-variant-numeric:tabular-nums;white-space:nowrap}
+#pr-pick{margin:0 0 6px;font-size:15px}
+#pr-pick::before{content:attr(data-index);font-size:12px;color:var(--faint);margin-right:12px}
+#pr-facts{margin:0 0 12px;font-size:13px;color:var(--soft)}
+#pr-lf svg,#pr-refl svg{display:block;width:100%;height:auto;margin-bottom:12px}
+#pr-refl-sum{color:var(--soft);letter-spacing:0}
+.prog-box{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--soft)}
+.prog-box[hidden]{display:none}
+#run-log{margin-top:18px}
+@media (max-width:1100px){.pr-cols{grid-template-columns:minmax(0,1fr)}}
+#ss-plan .placed{fill:var(--bg);stroke:var(--ink);stroke-width:2}
+
+/* 02 的 3D（同 01 那一張，room3d.js）：跟平面圖同一格，切換時另一張藏起來 */
+#room-3d{display:block;width:100%;height:560px;cursor:grab;touch-action:none}
+#room-3d[hidden],#ss-plan[hidden]{display:none}
+.app .ss-views #add-keep-out[hidden]{display:none}

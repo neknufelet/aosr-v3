@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from aosr.reporting.stage_one_result import StageOneResult, stage_one_comparison_identity
+from aosr.search.labels import plan_cells_text
 from aosr.search.run import ComputeFailed, IdentityChanged
 from aosr.search.stage_one_refine_record import (RefinedSeat, StageOneRefineStatus, read_stage_one_refined_result)
 from aosr.search.stage_one_selection_contract import CONTROLS, Role, SelectionSeat, StageOneSelection, big_peak, percent, role_text
@@ -59,7 +60,7 @@ def _row(store: SearchStore, status: StageOneRefineStatus, seat: SelectionSeat, 
                     detail += f"；{refined.reason}"
     if seat.peak_reason is not None:
         detail += f"；搜尋軸大峰量不到：{seat.peak_reason}"
-    room = (f"{meters['room_Lx']:.6f}×{meters['room_Ly']:.6f}×{meters['room_Lz']:.6f}｜"
+    room = (f"{meters['room_Lx']:.6f}×{meters['room_Ly']:.6f}×{meters['room_Lz']:.6f}{plan_cells_text(meters, store.settings.layout.front_wall)}｜"
             if store.settings.layout.room_range is not None else "")
     return (f"{rank}｜試算 {seat.trial_number}｜{seat.search_rank}｜{roles}｜"
         f"{meters['front_distance']:.6f}／{meters['spacing']:.6f}／{meters['listening_distance']:.6f}｜"

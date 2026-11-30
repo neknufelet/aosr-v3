@@ -80,7 +80,7 @@ def _speakers_line(document: dict[str, object], layout: Scheme, front: str | Non
     heights = _each(names, [metres(point.z) for point in points])
     apart = metres(math.hypot(points[0].x - points[1].x, points[0].y - points[1].y))
     if front is None:
-        return f"兩支相距 {apart} 公尺，高 {heights} 公尺（分不出前牆，位置看「座標數字」）"
+        return f"兩支相距 {apart} 公尺，高 {heights} 公尺（分不出前牆，位置看「座標輸入」）"
     depths = _each(names, [metres(_from_front(layout, front, point.x, point.y)) for point in points])
     return f"兩支在前牆前 {depths} 公尺，相距 {apart} 公尺，高 {heights} 公尺"
 

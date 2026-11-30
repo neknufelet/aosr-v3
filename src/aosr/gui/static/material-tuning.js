@@ -89,6 +89,28 @@ function renderTuningOptions() {
     input.value = millimeters(depthLimits[input.name]);
     input.disabled = readOnly;
   }
+  renderLimits(active);
+}
+
+// 上下限表（設計稿 IAM2）：程式會調的每一層一列（層、調什麼、範圍 mm），最後一列合計最深。只看不改的時候取代上面的輸入格。
+function renderLimits(active) {
+  const box = byId("limits");
+  box.hidden = !(active && readOnly);
+  if (box.hidden) return;
+  byId("depth-limits").hidden = true;
+  const range = spec => {
+    const [low, high] = spec.range_m.map(millimeters);
+    const choices = (spec.choices_m ?? []).map(millimeters);
+    return `${low}–${high}` + (choices.length ? `（取 ${choices.join("／")}）` : "");
+  };
+  const rows = draft.layers.flatMap(layer => {
+    const spec = thicknessSpecs.get(layer);
+    return spec?.adjustable ? [[layer.kind === "air" ? "空腔" : elementName(layer).split(/\s{2,}|　/)[0], layer.kind === "air" ? "深度" : "厚度", range(spec)]] : [];
+  });
+  if (depthLimits.max_total_depth_m) rows.push(["合計", "最深", String(millimeters(depthLimits.max_total_depth_m))]);
+  box.replaceChildren(el("h6", {text: "上下限"}), el("table", {class: "limits"},
+    el("thead", {}, el("tr", {}, ...["層", "可調項目", "範圍 · mm"].map(text => el("th", {text})))),
+    el("tbody", {}, ...rows.map(cells => el("tr", {}, ...cells.map(text => el("td", {text})))))));
 }
 
 function thicknessDocument(layer) {
@@ -112,6 +134,7 @@ function draftDocument() {
   const [porous, air] = layers;
   const original = openedEntry?.kind === "optimizable" ? openedEntry : {};
   const entry = {...original, ...common, kind: "optimizable", porous, porous_thickness: thicknessDocument(porous)};
+  if (!common.scattering) delete entry.scattering;  // 擴散係數清空了：不從原本那一筆帶回來
   if (air || Object.hasOwn(original, "cavity")) entry.cavity = air ? thicknessDocument(air) : null;
   for (const [key, value] of Object.entries(depthLimits)) {
     if (value != null || Object.hasOwn(original, key)) entry[key] = value ?? null;
@@ -142,12 +165,12 @@ function tuningProblem(entry) {
   const sum = (a, b) => a + (b ?? 0);
   const low = sum(entry.porous_thickness.range_m[0], entry.cavity?.range_m[0]);
   const high = sum(entry.porous_thickness.range_m[1], entry.cavity?.range_m[1]);
-  if (cap != null && cap <= 0) return "總深度上限要大於 0";
+  if (cap != null && cap <= 0) return "合計最深要大於 0";
   if (cap != null && (low > cap || sum(entry.porous.thickness_m, entry.cavity?.initial_m) > cap)) {
-    return "總深度上限要容得下最薄排法與初值總深";
+    return "合計最深要容得下最薄排法與初值總深";
   }
   if (suggested != null && (suggested <= 0 || suggested < low || suggested > Math.min(high, cap ?? Infinity))) {
-    return "建議總深排不出來，請核對各層範圍與總深度上限";
+    return "建議總深排不出來，請核對各層範圍與合計最深";
   }
   return "";
 }

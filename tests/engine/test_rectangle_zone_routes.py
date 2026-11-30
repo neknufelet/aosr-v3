@@ -2,6 +2,7 @@
 
 只考 Python，不開瀏覽器；收下的考卷一律改最後一區（不是第一區），抓「只讀第一區」的路。
 """
+import json
 import sys
 from copy import deepcopy
 from datetime import date
@@ -89,6 +90,43 @@ def test_stage_two_search_keeps_every_zone_and_stage_one_refuses_before_creating
                            identity=SearchIdentity("phys-test", "program-test", purpose_settings(scheme.purpose)),
                            versions={"python": "test", "numpy": "test", "optuna": "test"})
     assert not (tmp_path / "stage-one").exists()
+
+
+@pytest.mark.parametrize(("stage", "zones"), [(None, "construction"), (None, "constant"), ("stage_one_fem_only", "constant")],
+                         ids=["stage-two-construction", "stage-two-constant", "stage-one-constant"])
+def test_whole_wall_scheme_enters_stage_folder_unchanged(tmp_path: Path, stage: str | None, zones: str) -> None:
+    """整面牆方案（每面一個整面分區）進搜尋資料夾照原樣：重開後 project.json 的 scene 跟方案原樣逐欄相同。
+
+    守現況的考卷：#1412 只把「只收整面牆」那一道移進第一階段那一支，整面牆方案原本就照原樣進資料夾，改動前後都要綠。
+    - 全是固定阻抗的整面分區，方案驗證時就收回六面阻抗欄（scene 裡不留分區），第一、第二階段都收；
+    - 有一面用構造（地板）時分區留著，只有第二階段收——第一階段本來就不收頻變材料（stage_one_result.py 前提），不是分區的事。
+    """
+    from aosr.search.settings import SearchSettings
+    from aosr.search.store import PROJECT_FILE, SearchIdentity, SearchStore
+    from tests.engine._search_store_cases import purpose_settings, settings_document
+    from tests.engine._surface_zone_cases import zone_document
+
+    document = zone_document(mixed=zones == "construction")
+    if stage is not None:
+        document["source_model"] = "omnidirectional"  # 第一階段前提：只收全向聲源
+    scheme = Scheme.model_validate(document)
+    expected = scheme.model_dump(mode="json")["scene"]
+    if zones == "construction":
+        walls = expected["surface_zones_by_wall"]
+        assert len(walls) == 6 and all(len(z) == 1 and z[0]["area"] == "whole_wall" for z in walls.values())
+    else:
+        assert expected.get("surface_zones_by_wall") is None and len(expected["impedance_pa_s_per_m_by_wall"]) == 6
+    settings = SearchSettings.model_validate(settings_document() | {"purpose": scheme.purpose, "stage": stage})
+    created = SearchStore.create(tmp_path / "search", project=scheme, settings=settings,
+                                 identity=SearchIdentity("phys-test", "program-test", purpose_settings(scheme.purpose)),
+                                 versions={"python": "test", "numpy": "test", "optuna": "test"})
+    reopened = SearchStore.open(created.path)
+    assert reopened.settings.stage == stage
+    # 搜尋資料夾建檔時會把低頻軸填成搜尋用的那一條；除此之外 scene 每一欄都跟方案原樣相同。
+    for stored in (reopened.project.model_dump(mode="json")["scene"],
+                   json.loads((created.path / PROJECT_FILE).read_bytes())["scene"]):
+        assert stored.pop("low_frequency_axis") is not None
+        assert stored == {k: v for k, v in expected.items() if k != "low_frequency_axis"}
 
 
 LAST_IMPEDANCE = 1234.5

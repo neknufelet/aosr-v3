@@ -16,11 +16,18 @@ function markTop(step) {
     if (mine) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
 }
+// 存檔那一排（狀態、算過的結果、另存、儲存）住在現在這一步的底列：01 在「確認，下一步」左邊，03 在頁底那一列。
+function placeDocBar(step) {
+  const bar = document.getElementById("doc-bar");
+  const home = step === "01" ? document.getElementById("step-next") : document.querySelector("#input-footer .bar-row");
+  if (bar && home && bar.parentElement !== home) home.prepend(bar);
+}
 // 換到那一步：網址照著改（01 不寫 step，也拿掉 ?zones=，不然重新整理又打開「這間房貼什麼」）；
 // 01 藏著的時候畫的平面圖量不到寬度，回到 01 照同一份再畫一次（app.js 的 drawShownPlan）。
 function showInputStep(step, {push = false} = {}) {
   if (!STEPS.includes(step)) return;
   document.body.dataset.step = step;
+  placeDocBar(step);
   const url = new URL(location.href);
   if (step === "01") { url.searchParams.delete("step"); url.searchParams.delete("zones"); } else url.searchParams.set("step", step);
   if (url.href !== location.href) history[push ? "pushState" : "replaceState"](push ? null : history.state, "", url);
@@ -30,6 +37,7 @@ function showInputStep(step, {push = false} = {}) {
 window.showInputStep = showInputStep;
 window.addEventListener("DOMContentLoaded", () => {
   document.body.dataset.step = stepFromUrl();
+  placeDocBar(document.body.dataset.step);
   // 頂列在 app_shell.js 的 DOMContentLoaded 裡長出來（它先載）；標記等它長好。
   setTimeout(() => markTop(document.body.dataset.step));
   // 先接住（capture）：頁內換步驟不算離開這一頁，不問「要不要先存」。
@@ -45,7 +53,8 @@ window.addEventListener("DOMContentLoaded", () => {
     const step = url.searchParams.get("step") || "01";
     showInputStep(step, {push: true});
     // 03 的第一層是「這間房貼什麼」（#1342）；切區與尺寸是第三層，從那一頁進去。
-    if (step === "03") window.openZoneOverview?.();
+    // 還沒判定有沒有方案（讀取中）、或一份都沒有：不開；讀好以後 app.js 照網址的 step=03 自己開。
+    if (step === "03" && !document.body.dataset.inputStart) window.openZoneOverview?.();
     window.scrollTo({top: 0});
   }, true);
   // 視窗改大小：平面圖的字照新寬度再畫一次（字量的是畫面上的寬，plan.js）。
@@ -60,6 +69,7 @@ window.addEventListener("DOMContentLoaded", () => {
     if (step === document.body.dataset.step) return;
     if (step === "01" && document.body.classList.contains("zone-page-open")) document.getElementById("zone-page-close")?.click();
     document.body.dataset.step = step;
+    placeDocBar(step);
     markTop(step);
     if (step === "01") { window.drawShownPlan?.(); window.drawRoom3d?.(); }
     else window.openZoneOverview?.();
