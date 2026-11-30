@@ -45,8 +45,9 @@ from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_construction import ConstructionPick, OriginalProblem, construction_pick, mismatch_words, read_original
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.gui.zone_limits import zone_words
-from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls
+from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, original_zone
 from aosr.materials.construction_models import Assembly, MountedOnWall, SurfaceMaterial
+from aosr.materials.scattering import MaterialScattering
 from aosr.materials.library import ConstructionEntry, LibraryEntry, TunableLayersEntry, fixed_surface, full_library
 from aosr.geometry.shoebox import Room
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
@@ -216,6 +217,22 @@ def zone_material(current: SurfaceMaterial, base: Origin, entry: LibraryEntry | 
     return ZoneChange(mounted, note)
 
 
+def _zone_scattering(scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone,
+                     box: tuple[tuple[float, float], tuple[float, float]], base: Origin,
+                     entry: LibraryEntry | None) -> MaterialScattering | None:
+    """這一區換完帶哪一份散射係數，跟著朝房間那一面走：放上材料庫的一筆（貼上或取代）帶那一筆的；放回原牆時，
+    原方案那一區帶的照帶、現在的材料原樣留著就留它自己的、拆掉貼層露出的原牆不帶。
+    選的一筆跟原牆一模一樣當成保留原樣（``entry`` 傳 None），散射也照原牆。"""
+    if entry is not None:
+        return entry.scattering
+    if base.source == "original_scheme" and scene.original_walls is not None:
+        try:
+            return original_zone(scene.original_walls, choice.wall, choice.zone, box).scattering
+        except BaselineRefused as exc:
+            raise ZoneMaterialError(str(exc)) from exc
+    return item.scattering if base.source in ("current", "unknown") else None
+
+
 @dataclass(frozen=True)
 class ZoneScene:
     """一次請求（單筆或一批）共用的：驗過的方案、每一面的分區、材料庫、材料庫裡直接取代牆面的那幾種、原方案的原牆、
@@ -318,10 +335,11 @@ class ZoneMaterialHandlers:
             note += "；" + mismatch_words(label)
         result = {"material": _MATERIAL.dump_python(change.material, mode="json"), "note": note, "origin": base.source,
                   "same_as_original": change.same_as_original}
-        # 材料庫那一筆帶了散射係數（#1400）才多這一格，網頁照它寫進這一區；沒有這一格就是這一區不帶（照牆或預設值），
-        # 舊材料都沒帶，所以回覆跟之前逐位相同。
-        if entry is not None and entry.scattering is not None and not change.same_as_original:
-            result["scattering"] = entry.scattering.model_dump(mode="json")
+        # 這一區最後帶的散射係數（#1400）不是空的才多這一格，網頁照它寫進這一區；沒有這一格就是這一區不帶（照牆或預設值），
+        # 舊材料與舊方案都沒帶，所以回覆跟之前逐位相同。
+        scattering = _zone_scattering(scene, choice, item, box, base, None if change.same_as_original else entry)
+        if scattering is not None:
+            result["scattering"] = scattering.model_dump(mode="json")
         # 新頁面每次帶這一區記的代號（可為 null）。舊呼叫端只用舊材料庫時保留原回覆的每個位元組。
         if "picked_entry" in choice.model_fields_set or any(isinstance(item, ConstructionEntry) for item in scene.entries):
             result["picked_entry"] = entry.id if entry and (entry.id in scene.standalone or entry.id in scene.legacy) and not change.same_as_original else None

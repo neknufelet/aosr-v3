@@ -463,3 +463,21 @@ def test_a_library_material_with_scattering_hands_it_to_the_zone_and_one_without
     assert status == 200 and "scattering" not in data, data
     status, data = _post(client, document, "z1", choice="original")
     assert status == 200 and "scattering" not in data, data
+
+
+def test_putting_the_original_wall_back_brings_back_the_scattering_that_wall_carried(client: TestClient,
+                                                                                    tmp_path: Path) -> None:
+    """放回原牆時散射係數跟著原牆走（#1400）：指了原方案，取原方案那一區帶的；沒指、照現在的材料不動，留這一區自己帶的。"""
+    scattering = {"value": 0.4, "source": "考卷自填，不是真材料的數字"}
+    original = _cut_document()
+    original["scheme_id"] = "before-scattering"
+    next(item for item in _zones(original)["x0"] if item.get("id") == "z1")["scattering"] = scattering
+    (tmp_path / "schemes").mkdir(exist_ok=True)
+    (tmp_path / "schemes" / "before-scattering.json").write_text(Scheme.model_validate(original).model_dump_json())
+    document = _cut_document()
+    status, data = _post(client, document, "z1", choice="original", original_scheme_id="before-scattering")
+    assert status == 200 and data["origin"] == "original_scheme" and data["scattering"] == scattering, data
+    status, data = _post(client, original, "z1", choice="original")
+    assert status == 200 and data["origin"] == "current" and data["scattering"] == scattering, data
+    status, data = _post(client, document, "z1", choice="original")
+    assert status == 200 and "scattering" not in data, data

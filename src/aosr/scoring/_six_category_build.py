@@ -200,7 +200,7 @@ def _paris_angles_deg() -> NDArray[np.float64]:
 def _scattering_by_patch(inputs: ReportInput, patch_ids: tuple[str, ...], frequencies_hz: tuple[float, ...]) -> NDArray[np.float64]:
     """每個面片的散射係數：矩形分區的材料自己帶的優先，再來整面分區材料帶的或那面牆填的數，都沒有就是預設值（#1400）。
 
-    沒有任何材料帶散射係數時照舊是一維（每片一個數），陣列逐位跟以前一樣；有就攤成「面片 × 報表頻率」二維。
+    沒有任何材料帶逐頻帶散射係數時照舊是一維（每片一個數），陣列逐位跟以前一樣；有就攤成「面片 × 報表頻率」二維。
     """
     by_wall = wall_scattering(inputs.scattering_by_wall, inputs.surface_zones_by_wall) or {}
     cells = {f"{name}@{zone.id}": zone for name, zones in (inputs.surface_zones_by_wall or {}).items()
@@ -208,7 +208,9 @@ def _scattering_by_patch(inputs: ReportInput, patch_ids: tuple[str, ...], freque
     specs = []
     for patch in patch_ids:
         zone = cells.get(patch)
-        specs.append(zone.scattering if zone is not None and zone.scattering is not None else by_wall.get(patch.partition('@')[0]))
+        spec = zone.scattering if zone is not None and zone.scattering is not None else by_wall.get(patch.partition('@')[0])
+        # 材料只帶一個數的跟牆填一個數同一回事：攤平成數，免得只為一個常數就變二維。
+        specs.append(spec.value if isinstance(spec, MaterialScattering) and spec.value is not None else spec)
     if not any(isinstance(spec, MaterialScattering) for spec in specs):
         return np.asarray([MATERIAL_SCATTERING_DEFAULT_S if spec is None else spec for spec in specs])
     return np.asarray([scattering_row(spec, None, frequencies_hz) if isinstance(spec, MaterialScattering)
