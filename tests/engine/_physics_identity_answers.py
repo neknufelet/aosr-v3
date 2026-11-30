@@ -36,6 +36,7 @@ CLOSURE = (
     'aosr.materials.construction',
     'aosr.materials.construction_models',
     'aosr.materials.furniture_materials',
+    'aosr.materials.scattering',
     'aosr.materials.scattering_defaults',
     'aosr.materials.transfer_matrix',
     'aosr.physics',
@@ -119,4 +120,5 @@ PYTHON_MINOR = (3, 12)
 # #1066 物理變更（身分換、數字不變）：有限元素分片多一格自己的身分 fem-v1；正式 physics_identity_parts 重算，閉包與資料清單不變；109 原牆注入分片重跑跟 #1062 那份除身分、提交與耗時外逐位相同。
 # #1171 物理變更（身分換、既有構造數字不變）：多孔層加骨架壓縮模數與損耗兩格（黏住前面鋼板的 VPR 背襯，骨架彈簧串在板後）；正式 physics_identity_parts 重算，閉包與資料清單不變；改前 24 筆既有材料改後表面阻抗逐位相同。
 # #1354 物理變更（身分換、沒撞到的分區網格逐位不變）：網格前把相鄰牆差不到 1 微米的分界合成一個值；正式 physics_identity_parts 重算，閉包與資料清單不變。
-CODE_DIGEST = "6027f00e8007c0614d7ccd796373f14edda6984e5c706473ddcbc8f012e4ac76"
+# #1400 物理變更（身分換、沒帶分區散射的場景數字不變）：分區可帶自己的散射係數（區→牆→0.1），細軸、密軸、反射篩檢與第三階段六類常數都照它算；正式 physics_identity_parts 重算，閉包加入 materials.scattering，資料清單不變。
+CODE_DIGEST = "321ee6e18b80bbb1183b9f725ce4b8a36be3ddad35a4876bed8ee42fbadf13ab"
