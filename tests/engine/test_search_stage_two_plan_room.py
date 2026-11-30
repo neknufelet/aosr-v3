@@ -158,7 +158,7 @@ def test_furniture_in_a_cut_corner_is_measured_not_crashed(tmp_path: Path) -> No
     box = FurnitureBox(kind=items[0].kind, width_m=items[0].width_m, depth_m=items[0].depth_m,
                        height_m=items[0].height_m, bottom_center_m=items[0].bottom_center_m,
                        yaw_deg=items[0].yaw_deg, tilt_deg=items[0].tilt_deg, margin_m=0.0)
-    # 後右角（x 6、y 0）切 0.8 m：斜牆是 x − y = 5.2，伸出去的量＝最遠那一角到斜牆的垂直距離。
+    # 後左角（x 6、y 0；前牆 x0 時 y0 是左牆）切 0.8 m：斜牆是 x − y = 5.2，伸出去的量＝最遠那一角到斜牆的垂直距離。
     expected = max((x - y - 5.2) / math.sqrt(2.0) for x, y, _ in box.corners_m)
     assert expected > 0.05
     assert [item.reason for item in violations] == [Reason.FURNITURE_PLACEMENT_INVALID]
