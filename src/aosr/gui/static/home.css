@@ -554,7 +554,8 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
 #room-result{background:none;border:0;border-radius:0;padding:10px 0 6px;font-size:13px;justify-content:flex-start}
 #room-result #room-result-link{margin-left:12px}
 .room-shape{gap:6px;margin:0 0 8px}
-.room-shape .button-link{padding:4px 16px}
+.room-shape .seg>a{display:flex;align-items:center;padding:6px 16px;border-left:1px solid var(--line-strong);color:var(--ink);text-decoration:none;font-size:13px}
+.room-shape .seg>a:hover{box-shadow:inset 0 0 0 1px var(--ctl-line)}
 /* 長寬高：一列「長 [方案] ～ [最多] m」，地板最少一列，「兩格一樣＝固定」一行小字。 */
 #scheme-section #fact-room{display:block;padding:0}
 #fact-room>.k,#fact-room-text{display:none}

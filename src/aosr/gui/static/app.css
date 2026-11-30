@@ -55,6 +55,10 @@ body.app{margin:0;font:14px/1.5 var(--sans);color:var(--ink);min-height:100vh;ba
 .app-steps a,.app-more a{display:flex;align-items:center;gap:5px;padding:0 16px;color:var(--fix);text-decoration:none;
   border-right:1px solid var(--line-strong)}
 .app-more a{border-right:0;border-left:1px solid var(--line-strong)}
+/* 材料庫：頂列右邊一顆白框小鈕、前面一個書架小圖示（設計稿 v61 起） */
+.app-more{padding:0 12px;align-items:center;border-left:1px solid var(--line-strong)}
+.app-more a{border:1.5px solid var(--ctl-line);background:var(--ctl);color:var(--ink);padding:3px 12px;gap:6px}
+.app-more a:before{content:"";width:12px;height:11px;flex:none;background:linear-gradient(90deg,currentColor 0 2px,transparent 2px 5px,currentColor 5px 7px,transparent 7px 10px,currentColor 10px 12px)}
 .app-steps a b{font-family:var(--num);font-weight:400;color:inherit}
 .app-steps a:hover,.app-more a:hover{color:var(--ink)}
 .app-steps a[aria-current],.app-more a[aria-current]{color:var(--ink);background:#45484e;position:relative}   /* 現在這一頁：底亮一階 */
