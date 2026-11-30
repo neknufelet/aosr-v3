@@ -13,10 +13,12 @@ from aosr.config.paths import config_path
 from aosr.config.physics_constants import load_physics_constants
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.geometry.plan_walls import (
-    BACK, CEILING, CORNERS, FLOOR, FRONT, FRONT_LEFT, LEFT, RIGHT, WALLS, CornerCut, PlanLimits, PlanWalls, SideWall,
+    BACK, CEILING, CORNERS, FLOOR, FRONT, FRONT_LEFT, LEFT, RIGHT, WALLS, CornerCut, PlanFrame, PlanLimits, PlanWalls,
+    SideWall,
 )
 from aosr.geometry.room_shell import Placement, check_room_shell, signed_volume
 from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
+from aosr.geometry.shoebox import Room
 
 MIN_WALL = 0.5
 LIMITS = PlanLimits(MIN_WALL, 1e-9)
@@ -202,3 +204,51 @@ def test_collapsed_front_wall_counts_the_corner_legs() -> None:
 def test_limits_must_be_sane(min_wall: float, tolerance: float) -> None:
     with pytest.raises(ValueError):
         PlanLimits(min_wall, tolerance)
+
+
+@pytest.mark.parametrize("front", ["x0", "xL", "y0", "yL"])
+def test_frame_round_trip_and_left_hand(front: str) -> None:
+    """四種前牆：平面框來回換算回到原點；前牆中點落在外框那一面上；左側牆落在聆聽者左手那一面。
+
+    聆聽者面向前牆，左手方向照擺位程式：面向 (fx, fy) 的左手是 (−fy, fx)。
+    """
+    room = Room(6.0, 4.5, 3.0)
+    frame = PlanFrame(front, room)
+    depth, width = frame.depth_width()
+    for point in ((0.3, 0.7), (depth, width), (1.9, 2.2)):
+        assert frame.to_plan(frame.to_room(point)) == pytest.approx(point)
+    plane = {"x0": (0, 0.0), "xL": (0, room.Lx), "y0": (1, 0.0), "yL": (1, room.Ly)}
+    axis, value = plane[front]
+    assert frame.to_room((0.0, width / 2))[axis] == pytest.approx(value)
+    facing = {"x0": (-1.0, 0.0), "xL": (1.0, 0.0), "y0": (0.0, -1.0), "yL": (0.0, 1.0)}[front]
+    left_dir = (-facing[1], facing[0])
+    center = frame.to_room((depth / 2, width / 2))
+    on_left = frame.to_room((depth / 2, 0.0))
+    assert (on_left[0] - center[0]) * left_dir[0] + (on_left[1] - center[1]) * left_dir[1] == pytest.approx(width / 2)
+    left_box = frame.box_wall(LEFT)
+    left_axis, left_value = plane[left_box]
+    assert on_left[left_axis] == pytest.approx(left_value)
+    assert frame.box_wall(FRONT) == front and frame.box_wall(FRONT_LEFT) == left_box
+
+
+def test_room_shell_in_room_coordinates_keeps_volume_and_orientation() -> None:
+    """前牆是 yL 的外框：頂點換到房間座標，體積照舊是 −面積×高（法線還是朝房內）。"""
+    room = Room(4.5, 6.0, HEIGHT)
+    cut = CornerCut(0.9, 0.9)
+    plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(0.5, 0.0), front_corner=cut)
+    shell = plan.room_shell(HEIGHT, LIMITS, frame=PlanFrame("yL", room))
+    assert signed_volume(shell.shell) == pytest.approx(-plan.area_m2(LIMITS) * HEIGHT)
+    xs = [v[0] for t in shell.shell for v in (t.a, t.b, t.c)]
+    ys = [v[1] for t in shell.shell for v in (t.a, t.b, t.c)]
+    assert min(xs) >= 0.0 and max(xs) <= room.Lx and min(ys) >= 0.0 and max(ys) <= room.Ly
+    with pytest.raises(ValueError, match="外框"):
+        plan.room_shell(HEIGHT, LIMITS, frame=PlanFrame("x0", room))
+
+
+def test_inside_distance_is_signed_distance_to_nearest_wall() -> None:
+    """八角（四角各切 0.9）：中心離側牆 2.25；角上斜牆外那一點是負的；側牆上那一點是零。"""
+    cut = CornerCut(0.9, 0.9)
+    plan = PlanWalls.symmetric(DEPTH, WIDTH, side=SideWall(0.0, 0.0), front_corner=cut, back_corner=cut)
+    assert plan.inside_distance((DEPTH / 2, WIDTH / 2), LIMITS) == pytest.approx(WIDTH / 2)
+    assert plan.inside_distance((0.2, 0.2), LIMITS) == pytest.approx((0.4 - 0.9) / math.sqrt(2))
+    assert plan.inside_distance((3.0, 0.0), LIMITS) == pytest.approx(0.0)

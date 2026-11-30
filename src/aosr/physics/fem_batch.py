@@ -5,8 +5,13 @@ from collections.abc import Mapping, Sequence
 
 from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SEED
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
+from aosr.config.paths import config_path
+from aosr.config.room_shell_import import load_room_shell_import_settings
+from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
+from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, generate_shoebox_mesh
+from aosr.physics.fem_shell import assemble_shell_operators, solve_shell_responses_many
 from aosr.physics.fem_helmholtz import (
     FrequencyWallImpedances, FrequencyZoneImpedances, assemble_p2_operators, point_source_load, solve_frequency_responses_many,
 )
@@ -53,3 +58,37 @@ def solve_fem_energies_many(
                         pressures[(candidate, source), (candidate, receiver)])
                     for source in sources for receiver in receivers}
         for candidate, (sources, receivers) in candidates.items()}
+
+
+def solve_plan_fem_energies_many(
+    *, plan: PlanWalls, frame: PlanFrame, limits: PlanLimits, candidates: Candidates,
+    wall_impedances: FrequencyWallImpedances, frequencies_hz: Sequence[float], density_kg_m3: float,
+    sound_speed_m_s: float, frequency_indices: Sequence[int] | None = None,
+) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
+    """非長方形房間（票 #1403）：平面描出的直立牆房間殼切一次網格，各候選只讀自己的座位。
+
+    網格的頻率上限、每波長格數與亂數種子跟長方體那一路同一組常數；每面平面牆的阻抗照
+    :meth:`PlanFrame.box_wall` 取外框那一面的值（第一階段六面同一個阻抗，所以怎麼對都一樣）。
+    能量照長方體那一路逐個純量 ``float(abs(value) ** 2)``。
+    """
+    if not candidates or any(not sources or not receivers for sources, receivers in candidates.values()):
+        raise ValueError("候選、聲源與座位都不能是空的")
+    room = plan.room_shell(frame.room.Lz, limits, frame=frame)
+    weld_m = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
+    mesh = generate_room_shell_mesh(
+        room, weld_m=weld_m, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
+        elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH, sound_speed_m_s=sound_speed_m_s,
+        random_seed=FEM_MESH_RANDOM_SEED)
+    operators = assemble_shell_operators(mesh)
+    layers = {name: wall_impedances[Wall.from_name(frame.box_wall(name))] for name in mesh.layer_names}
+    # 全部候選的聲源一起解：每頻只分解一次；不同候選的座位彼此不配對，取值時只挑自己的。
+    pressures = solve_shell_responses_many(
+        operators, layer_impedances=layers,
+        sources={(c, n): p.as_tuple() for c, (sources, _) in candidates.items() for n, p in sources.items()},
+        receivers={(c, n): p.as_tuple() for c, (_, receivers) in candidates.items() for n, p in receivers.items()},
+        frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
+        frequency_indices=frequency_indices)
+    return {candidate: {(source, receiver): tuple(float(abs(value) ** 2)
+                                                  for value in pressures[(candidate, source), (candidate, receiver)])
+                        for source in sources for receiver in receivers}
+            for candidate, (sources, receivers) in candidates.items()}

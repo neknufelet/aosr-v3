@@ -14,13 +14,19 @@ from typing import Final
 
 from aosr.geometry.furniture import FurnitureKind
 from aosr.geometry.shoebox import Point, Room, Wall
-from aosr.reporting.scheme import RoomPlacement, Scheme, project_facing, project_midpoint, speaker_pair_ids
+from aosr.reporting.scheme import (
+    PlanCorner, PlanSide, RoomPlacement, RoomPlan, Scheme, plan_limits, project_facing, project_midpoint,
+    speaker_pair_ids,
+)
 from aosr.scoring.receiver_set import ReceiverSet
 from aosr.search.layout_settings import LayoutSettings, Span
 
 
 SEARCH_QUANTITIES = ("front_distance", "spacing", "listening_distance")
 ROOM_QUANTITIES = ("room_Lx", "room_Ly", "room_Lz")
+# 房型的六格（票 #1403），次序跟 PlanRange.spans() 一樣；左右對稱，所以只記左邊那一組。
+PLAN_QUANTITIES = ("plan_side_front_inset", "plan_side_back_inset", "plan_front_corner_end",
+                   "plan_front_corner_side", "plan_back_corner_end", "plan_back_corner_side")
 # 第二階段天雲前後傾角（度，靠喇叭那一端往下為正）；只在設定給了範圍時進搜尋空間（#695、#838）。
 CLOUD_TILT = "cloud_tilt"
 UNIT_SPACE: Mapping[str, tuple[float, float]] = MappingProxyType(dict.fromkeys(SEARCH_QUANTITIES, (0.0, 1.0)))
@@ -78,29 +84,56 @@ def _room_spans(settings: LayoutSettings) -> tuple[tuple[str, Span], ...]:
                  if span is not None)
 
 
+def _plan_spans(settings: LayoutSettings) -> tuple[tuple[str, Span], ...]:
+    limits = settings.room_range
+    if limits is None or limits.plan is None:
+        return ()
+    return tuple((name, span) for name, span in zip(PLAN_QUANTITIES, limits.plan.spans(), strict=True)
+                 if span is not None)
+
+
 def space_for(settings: LayoutSettings) -> Mapping[str, tuple[float, float]]:
-    """保留擺位量同名同序，再接可調房間邊或天雲傾角；兩樣都沒設回原常數物件。"""
+    """保留擺位量同名同序，再接可調房間邊、可調房型格或天雲傾角；都沒設回原常數物件。"""
     placement = placement_space_for(settings)
     if settings.cloud_tilt_deg is not None:
         return MappingProxyType(dict(placement) | {CLOUD_TILT: (0.0, 1.0)})
     if settings.room_range is None:
         return placement
-    return MappingProxyType(dict(placement) | dict.fromkeys((name for name, _ in _room_spans(settings)), (0.0, 1.0)))
+    names = (*(name for name, _ in _room_spans(settings)), *(name for name, _ in _plan_spans(settings)))
+    return MappingProxyType(dict(placement) | dict.fromkeys(names, (0.0, 1.0)))
 
 
 def meter_quantities_for(settings: LayoutSettings) -> tuple[str, ...]:
-    """擺位一律記三個公尺量；有房間外框時三邊全記，包含不可調邊；搜天雲時另記傾角（度）。"""
+    """擺位一律記三個公尺量；搜天雲時另記傾角（度）；有房間外框時三邊全記，有房型範圍時六格全記，都包含不可調的。"""
     if settings.cloud_tilt_deg is not None:
         return (*SEARCH_QUANTITIES, CLOUD_TILT)
-    return SEARCH_QUANTITIES if settings.room_range is None else (*SEARCH_QUANTITIES, *ROOM_QUANTITIES)
+    if settings.room_range is None:
+        return SEARCH_QUANTITIES
+    plan = PLAN_QUANTITIES if settings.room_range.plan is not None else ()
+    return (*SEARCH_QUANTITIES, *ROOM_QUANTITIES, *plan)
 
 
-def params_to_meters(params: LayoutParams, room: Room | None = None) -> dict[str, float]:
-    """保留擺位量名、順序與浮點值；給房間時另接三邊公尺值；搜天雲時另接傾角（單位是度）。"""
+def plan_values(plan: RoomPlan | None) -> tuple[float, ...]:
+    """房型六格的公尺值（次序同 :data:`PLAN_QUANTITIES`）；沒有平面＝長方形，六格都是 0。只讀左邊那一組。"""
+    if plan is None:
+        return (0.0,) * len(PLAN_QUANTITIES)
+    return (plan.left.front_inset_m, plan.left.back_inset_m, plan.front_left.along_end_m,
+            plan.front_left.along_side_m, plan.back_left.along_end_m, plan.back_left.along_side_m)
+
+
+def is_symmetric(plan: RoomPlan) -> bool:
+    return (plan.left, plan.front_left, plan.back_left) == (plan.right, plan.front_right, plan.back_right)
+
+
+def params_to_meters(params: LayoutParams, room: Room | None = None, *,
+                     plan: RoomPlan | None = None, plan_recorded: bool = False) -> dict[str, float]:
+    """保留擺位量名、順序與浮點值；給房間時另接三邊公尺值，plan_recorded 時再接房型六格（可以是 0）；搜天雲時另接傾角（度）。"""
     meters = dict(zip(SEARCH_QUANTITIES,
                     (params.front_distance_m, params.spacing_m, params.listening_distance_m), strict=True))
     if room is not None:
         meters.update(zip(ROOM_QUANTITIES, (room.Lx, room.Ly, room.Lz), strict=True))
+    if plan_recorded:
+        meters.update(zip(PLAN_QUANTITIES, plan_values(plan), strict=True))
     if params.cloud_tilt_deg is not None:
         meters[CLOUD_TILT] = params.cloud_tilt_deg
     return meters
@@ -165,16 +198,43 @@ def room_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project:
     return Room(*(edges[name] for name in ROOM_QUANTITIES))
 
 
-def project_in(project: Scheme, room: Room) -> Scheme:
-    """略過驗證換房間，只給擺位、硬限制與預檢用；回傳值不准存檔、不准交給計算。
+def plan_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project: Scheme) -> RoomPlan | None:
+    """房型格線性換算並夾回範圍；不可調的格抄專案平面（沒有平面就是 0），一律左右對稱、前牆照設定。
+
+    沒設房型範圍時原樣交回專案的平面（可能是 None＝長方形）。換出來的牆可能太短，交給限制檢查記原因。
+    """
+    limits = settings.room_range
+    if limits is None:
+        raise ValueError("plan_from_unit 需要 room_range")
+    if limits.plan is None:
+        return project.scene.plan
+    _check_unit(unit, settings)
+    values = dict(zip(PLAN_QUANTITIES, plan_values(project.scene.plan), strict=True))
+    for name, span in _plan_spans(settings):
+        values[name] = min(span.high, max(span.low, span.low + unit[name] * (span.high - span.low)))
+    side = PlanSide(front_inset_m=values["plan_side_front_inset"], back_inset_m=values["plan_side_back_inset"])
+    front = PlanCorner(along_end_m=values["plan_front_corner_end"], along_side_m=values["plan_front_corner_side"])
+    back = PlanCorner(along_end_m=values["plan_back_corner_end"], along_side_m=values["plan_back_corner_side"])
+    if not any(values.values()):
+        return None  # 六格全零就是長方形，跟沒有平面的方案同一條計算路。
+    return RoomPlan(front_wall=settings.front_wall, left=side, right=side,
+                    front_left=front, front_right=front, back_left=back, back_right=back)
+
+
+def project_in(project: Scheme, room: Room, plan: RoomPlan | None = None, *, replace_plan: bool = False) -> Scheme:
+    """略過驗證換房間（replace_plan 時連平面一起換），只給擺位、硬限制與預檢用；回傳值不准存檔、不准交給計算。
 
     原座位或喇叭可能在小房外；正式方案必須用 to_scheme 換擺位並整份驗證。
     """
-    return project.model_copy(update={"scene": project.scene.model_copy(update={"room_m": room})})
+    update: dict[str, object] = {"room_m": room}
+    if replace_plan:
+        update["plan"] = plan
+    return project.model_copy(update={"scene": project.scene.model_copy(update=update)})
 
 
-def unit_from_params(params: LayoutParams, settings: LayoutSettings, *, room: Room | None = None) -> Mapping[str, float]:
-    """反算固定比例供起點入列；不裁切範圍外的參數。"""
+def unit_from_params(params: LayoutParams, settings: LayoutSettings, *, room: Room | None = None,
+                     plan: RoomPlan | None = None) -> Mapping[str, float]:
+    """反算固定比例供起點入列；不裁切範圍外的參數。有房型範圍時 plan 是要反算的平面（None＝長方形）。"""
     values = ((params.front_distance_m, params.spacing_m) if settings.seat_locked
               else (params.front_distance_m, params.spacing_m, params.listening_distance_m))
     unit: dict[str, float] = {}
@@ -191,6 +251,15 @@ def unit_from_params(params: LayoutParams, settings: LayoutSettings, *, room: Ro
             if not span.low <= value <= span.high:
                 raise ValueError(f"parameter {name} is outside its search range")
             unit[name] = (value - span.low) / (span.high - span.low)
+        if settings.room_range.plan is not None:
+            if plan is not None and not is_symmetric(plan):
+                raise ValueError("房型搜尋只做左右對稱，平面左右不對稱")
+            cells = dict(zip(PLAN_QUANTITIES, plan_values(plan), strict=True))
+            for name, span in _plan_spans(settings):
+                value = cells[name]
+                if not span.low <= value <= span.high:
+                    raise ValueError(f"parameter {name} is outside its search range")
+                unit[name] = (value - span.low) / (span.high - span.low)
     elif room is not None:
         raise ValueError("未設 room_range 時不可給 room")
     tilt = settings.cloud_tilt_deg
@@ -383,7 +452,8 @@ def _start_rounding_clear(project: Scheme, settings: LayoutSettings, params: Lay
 
     try:
         room = project.scene.room_m if settings.room_range is not None else None
-        actual = params_from_unit(unit_from_params(params, settings, room=room), settings, project=project)
+        unit = unit_from_params(params, settings, room=room, plan=project.scene.plan)
+        actual = params_from_unit(unit, settings, project=project)
     except ValueError:
         return False
     own = {Reason.BASE_ANGLE_OUT_OF_RANGE, Reason.LISTENING_DISTANCE_OUT_OF_RANGE}
@@ -460,24 +530,39 @@ def standard_start(project: Scheme, settings: LayoutSettings) -> LayoutParams | 
     return _validated_start(project, settings, front, math.hypot(left.x - right.x, left.y - right.y), angle)
 
 
+def floor_area_m2(room: Room, plan: RoomPlan | None) -> float:
+    """地板面積：長方形是長乘寬，有平面時是平面圍出來的面積（牆太短的平面先問 shortfalls，這裡會丟錯）。"""
+    if plan is None:
+        return room.Lx * room.Ly
+    return plan.plan_walls(room).area_m2(plan_limits())
+
+
 def room_start(project: Scheme, settings: LayoutSettings) -> Mapping[str, float] | None:
-    """專案房間在外框內且面積夠時，將既有起點加上房間單位座標；來回須逐位保留三邊。"""
+    """專案房間（含平面）在外框與房型範圍內且面積夠時，將既有起點加上房間單位座標；來回須逐位保留三邊與六格。"""
     limits = settings.room_range
     if limits is None:
         raise ValueError("room_start 需要 room_range")
-    room = project.scene.room_m
+    room, plan = project.scene.room_m, project.scene.plan
     edges = dict(zip(ROOM_QUANTITIES, (room.Lx, room.Ly, room.Lz), strict=True))
     if any(not span.low <= edges[name] <= span.high for name, span in _room_spans(settings)):
         return None
-    if limits.min_floor_area_m2 is not None and room.Lx * room.Ly < limits.min_floor_area_m2:
+    if limits.plan is not None:
+        values = dict(zip(PLAN_QUANTITIES, plan_values(plan), strict=True))
+        if any(not span.low <= values[name] <= span.high for name, span in _plan_spans(settings)):
+            return None
+    if limits.min_floor_area_m2 is not None and floor_area_m2(room, plan) < limits.min_floor_area_m2:
         return None
     params = standard_start(project, settings)
     if params is None:
         return None
-    unit = unit_from_params(params, settings, room=room)
+    unit = unit_from_params(params, settings, room=room, plan=plan)
     restored = room_from_unit(unit, settings, project)
     if (restored.Lx.hex(), restored.Ly.hex(), restored.Lz.hex()) != (room.Lx.hex(), room.Ly.hex(), room.Lz.hex()):
         return None
+    if limits.plan is not None:
+        back = plan_values(plan_from_unit(unit, settings, project))
+        if tuple(value.hex() for value in back) != tuple(float(value).hex() for value in plan_values(plan)):
+            return None
     return unit
 
 

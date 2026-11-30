@@ -18,12 +18,12 @@ from aosr.config.frequency_axis import low_frequency_axis_frequencies
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, checked_partitions
 from aosr.physics import report_io
-from aosr.physics.fem_batch import solve_fem_energies_many
+from aosr.physics.fem_batch import solve_fem_energies_many, solve_plan_fem_energies_many
 from aosr.physics.fem_helmholtz import FrequencyWallImpedances, FrequencyZoneImpedances, checked_impedance_rows, checked_zone_impedance_rows
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
 from aosr.physics.report_surfaces import mesh_partitions
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import RoomPlan, Scheme, plan_limits
 from aosr.reporting.validation import checked_inputs
 
 FROZEN = ConfigDict(frozen=True, extra="forbid")
@@ -59,6 +59,7 @@ class FemInputs:
     receivers: Mapping[str, Point]
     partitions: Mapping[Wall, tuple[MeshRectangle, ...]] = field(default_factory=dict)
     zone_impedances: FrequencyZoneImpedances = field(default_factory=dict)
+    plan: RoomPlan | None = None  # 新加的格排最後：舊的位置引數意思不變。
 
 
 def fem_inputs(
@@ -84,13 +85,15 @@ def fem_inputs(
         density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s,
         frequencies_hz=frequencies, sources=scheme.speakers,
         receivers={point.receiver_id: Point(*point.position_m) for point in scheme.receiver_set.points},
-        partitions=mesh_partitions(solved.room, zones) if zones else {}, zone_impedances=zone_impedances)
+        partitions=mesh_partitions(solved.room, zones) if zones else {}, zone_impedances=zone_impedances,
+        plan=scheme.scene.plan)
 
 
 def _checked_fem_inputs(scheme: Scheme, *, capabilities: CapabilityTable,
                         directivity: DirectivityDefaults) -> tuple[Scheme, FemInputs]:
     """先過 ``checked_inputs``，再從第一對驗過的輸入取有限元素的值。"""
-    checked, documents = checked_inputs(scheme, capabilities=capabilities, directivity=directivity)
+    # 有限元素這一路算得了非長方形（票 #1403），所以放行平面；報表文件裡沒有平面，平面直接從方案取。
+    checked, documents = checked_inputs(scheme, capabilities=capabilities, directivity=directivity, allow_plan=True)
     solved = report_io.solver_inputs(next(iter(documents.values()))[1])
     return checked, fem_inputs(checked, solved, materials_by_wall=solved.materials_by_wall)
 
@@ -106,6 +109,8 @@ class FemKey(BaseModel):
     frequency_hex: tuple[str, ...]
     partition_hex: tuple[tuple[str, str, str, str, str, str], ...] = Field(default=(), exclude_if=lambda v: not v)
     zone_impedance_hex: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = Field(default=(), exclude_if=lambda v: not v)
+    # 非長方形房間的平面（票 #1403）：前牆名，接左、右側牆前後端內推，再接前左、前右、後左、後右四個角的兩腿，共 13 格。
+    plan_hex: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _valid_physics(self) -> Self:
@@ -123,6 +128,10 @@ class FemKey(BaseModel):
                            if isinstance(value, tuple) else None if value is None else _hex_value(value))
         checked_impedance_rows(walls, frequencies)
         self._valid_zones(walls, frequencies)
+        if self.plan_hex:
+            if self.partition_hex:
+                raise ValueError("非長方形房間不收牆面分區")
+            plan_from_hex(self.plan_hex, Room(*(_hex_value(v) for v in self.room_hex)))
         return self
 
     def _valid_zones(self, walls: FrequencyWallImpedances, frequencies: tuple[float, ...]) -> None:
@@ -158,7 +167,39 @@ class FemKey(BaseModel):
                    zone_impedance_hex=tuple((wall.wall_name(), name,
                        tuple((complex(z).real.hex(), complex(z).imag.hex()) for z in row))
                        for wall, cells in checked_zone_impedance_rows(inputs.zone_impedances, inputs.frequencies_hz).items()
-                       for name, row in cells.items()))
+                       for name, row in cells.items()),
+                   plan_hex=() if inputs.plan is None else plan_hex(inputs.plan))
+
+
+_PLAN_SIDES = ("left", "right")
+_PLAN_CORNERS = ("front_left", "front_right", "back_left", "back_right")
+
+
+def plan_hex(plan: RoomPlan) -> tuple[str, ...]:
+    """平面寫成鑰匙：前牆名，接兩面側牆的前後端內推，再接四個角的兩腿（float.hex）。"""
+    sides = [getattr(plan, name) for name in _PLAN_SIDES]
+    corners = [getattr(plan, name) for name in _PLAN_CORNERS]
+    return (plan.front_wall,
+            *(float(v).hex() for side in sides for v in (side.front_inset_m, side.back_inset_m)),
+            *(float(v).hex() for corner in corners for v in (corner.along_end_m, corner.along_side_m)))
+
+
+def plan_from_hex(values: tuple[str, ...], room: Room) -> RoomPlan:
+    """鑰匙讀回平面；格數、數值與「牆不准太短」照方案同一套規則驗。"""
+    if len(values) != 1 + 2 * len(_PLAN_SIDES) + 2 * len(_PLAN_CORNERS):
+        raise ValueError("平面鑰匙格數不對")
+    numbers = [_hex_value(value) for value in values[1:]]
+    document: dict[str, object] = {"front_wall": values[0]}
+    for index, name in enumerate(_PLAN_SIDES):
+        document[name] = {"front_inset_m": numbers[2 * index], "back_inset_m": numbers[2 * index + 1]}
+    offset = 2 * len(_PLAN_SIDES)
+    for index, name in enumerate(_PLAN_CORNERS):
+        document[name] = {"along_end_m": numbers[offset + 2 * index], "along_side_m": numbers[offset + 2 * index + 1]}
+    plan = RoomPlan.model_validate(document)
+    limits = plan_limits()
+    if plan.plan_walls(room).shortfalls(limits):
+        raise ValueError(f"平面鑰匙裡有牆短於 {limits.min_wall_m} m")
+    return plan
 
 
 def _impedance_hex(
@@ -275,11 +316,19 @@ def solve_slice(
     zone_args: _ZonedFemArguments = {}
     if first.partitions:
         zone_args = _ZonedFemArguments(partitions=first.partitions, zone_impedances=first.zone_impedances)
-    energies = solve_fem_energies_many(
-        room=first.room, candidates={name: (item.sources, item.receivers) for name, item in inputs.items()},
-        wall_impedances=first.wall_impedances, frequencies_hz=first.frequencies_hz,
-        density_kg_m3=first.density_kg_m3, sound_speed_m_s=first.sound_speed_m_s,
-        frequency_indices=indices, **zone_args)
+    candidates = {name: (item.sources, item.receivers) for name, item in inputs.items()}
+    if first.plan is not None:
+        energies = solve_plan_fem_energies_many(
+            plan=first.plan.plan_walls(first.room), frame=first.plan.frame(first.room),
+            limits=plan_limits(), candidates=candidates,
+            wall_impedances=first.wall_impedances, frequencies_hz=first.frequencies_hz,
+            density_kg_m3=first.density_kg_m3, sound_speed_m_s=first.sound_speed_m_s, frequency_indices=indices)
+    else:
+        energies = solve_fem_energies_many(
+            room=first.room, candidates=candidates,
+            wall_impedances=first.wall_impedances, frequencies_hz=first.frequencies_hz,
+            density_kg_m3=first.density_kg_m3, sound_speed_m_s=first.sound_speed_m_s,
+            frequency_indices=indices, **zone_args)
     return FemShard(
         physics_identity=physics_identity, fem_identity=fem_identity, fem_key=key, slices=slices, slice_index=slice_index,
         indices=indices, frequency_hex=tuple(key.frequency_hex[index] for index in indices),
