@@ -1,7 +1,13 @@
 """搜尋報告與網頁共用的中文對照；報告既有文字不變。"""
 
+from collections.abc import Mapping
+from typing import Literal
+
+from aosr.geometry.plan_walls import BACK_LEFT, FRONT_LEFT
+from aosr.geometry.shoebox import Room
+from aosr.search.layout import PLAN_QUANTITIES, plan_from_cells
 from aosr.search.sampler import RankingZone
-from aosr.reporting.scheme import SpeakerSetup
+from aosr.reporting.scheme import SpeakerSetup, plan_limits
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.three_lane_crossover import CROSSOVER_LOWER_FLOOR_HZ
 from aosr.reporting.display import (
@@ -117,3 +123,32 @@ def counts_text(counts: dict[str, int]) -> str:
     """原因或區的數量：不認得的保留代碼，不能冒充已辨識。"""
     return "、".join(f"{COUNT_REASONS.get(key, f'未辨識原因（{key}）')}：{value}"
                     for key, value in counts.items()) or "沒有"
+
+
+def plan_cells_text(meters: Mapping[str, float], front_wall: Literal["x0", "xL", "y0", "yL"] | None) -> str:
+    """報告裡一題的房型（#1403）：帳本記了房型六格才寫，左右對稱只寫一邊；六格全零寫長方形，其餘只列不是零的格（公尺）。
+
+    有給格、幾何卻當沒切的角（只給一條腿、或斜牆短於最短牆長）照實註明，不讓報告把沒切的角寫成切了；
+    判角要知道前牆是哪一面（``front_wall``），不知道（None）就不註。
+    """
+    if not all(name in meters for name in PLAN_QUANTITIES):
+        return ""
+    cells = [f"{PARAM_LABELS[name]} {meters[name]:.3f}" for name in PLAN_QUANTITIES if meters[name]]
+    if not cells:
+        return "；房型（左右對稱，公尺）：長方形"
+    return "；房型（左右對稱，公尺）：" + "、".join(cells) + (_uncut_text(meters, front_wall) if front_wall else "")
+
+
+def _uncut_text(meters: Mapping[str, float], front_wall: Literal["x0", "xL", "y0", "yL"]) -> str:
+    room = Room(meters["room_Lx"], meters["room_Ly"], meters["room_Lz"])
+    try:
+        plan = plan_from_cells(meters, front_wall)
+        drawn = {edge.wall for edge in plan.plan_walls(room).edges(plan_limits())} if plan is not None else set()
+    except ValueError:
+        return ""  # 牆太短的題不會進報告的名次；量不出來就不加註
+    given = {FRONT_LEFT: ("前角", "plan_front_corner_end", "plan_front_corner_side"),
+             BACK_LEFT: ("後角", "plan_back_corner_end", "plan_back_corner_side")}
+    uncut = [label for corner, (label, *names) in given.items()
+             if any(meters[name] for name in names) and corner not in drawn]
+    return f"（{'、'.join(uncut)}只給一邊或斜牆太短，當沒切）" if uncut else ""
+
