@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from playwright.sync_api import Browser, Request, expect
+from playwright.sync_api import Browser, Page, Request, expect
 
 from aosr.reporting.result import SchemeResult
 from tests.engine._input_page_steps import open_scheme, reveal, scheme_open_button
@@ -34,11 +34,22 @@ def _speaker_x(document: dict[str, object]) -> float:
     return float(speakers["left"]["x"])
 
 
+def _open_room(page: Page, name: str) -> None:
+    """按「打開」並等它真的打開完才回來。開頁時已經自己開著同一份（只有它一份、或它最近存），#save-id 早就是這個名字；
+    按下去之後 openScheme 先等自動存檔（canLeaveForm）再重畫表單，等名字對上就改的話，改的那一格會被重畫蓋掉
+    （本機穩定紅過）。先等開頁做完、在房間高度那一格做記號，按下去等那一格換新、鎖放開。"""
+    page.wait_for_function("document.body.dataset.inputReady === 'true' && !inputBusy && !document.querySelector('main').inert")
+    page.evaluate("document.getElementById('room-Lz').dataset.beforeOpen = 'yes'")
+    open_scheme(page, name)
+    page.wait_for_function("""name => !document.getElementById('room-Lz').dataset.beforeOpen && openedId === name
+        && !inputBusy && !document.querySelector('main').inert""", arg=name)
+
+
 def test_an_edit_saves_itself_with_no_save_buttons_on_the_page(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
     path = _saved(tmp_path, _named(result, ROOM))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        open_scheme(page, ROOM)
+        _open_room(page, ROOM)
         expect(page.locator("#save-id")).to_have_value(ROOM)
         for gone in ("#save", "#save-as-toggle", "#save-as-box", "#lock-bar", "#save-feedback"):
             expect(page.locator(gone)).to_have_count(0)
@@ -58,7 +69,7 @@ def test_an_edit_to_a_computed_scheme_goes_to_the_next_free_name_and_the_origina
     before = (tmp_path / "schemes" / f"{ROOM}.json").read_bytes()
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        open_scheme(page, ROOM)
+        _open_room(page, ROOM)
         expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
         reveal(page, "#speaker-left-x").fill("1.62")
         reveal(page, "#speaker-left-x").press("Tab")
@@ -83,7 +94,7 @@ def test_opening_a_computed_scheme_without_touching_it_makes_no_copy(
     _bundle(tmp_path, room, "1" * 32)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        open_scheme(page, ROOM)
+        _open_room(page, ROOM)
         expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
         # 自動存檔每秒看一次：多等幾輪，什麼都沒改就什麼都不存。
         page.wait_for_timeout(3000)
@@ -98,7 +109,7 @@ def test_an_edit_the_plan_check_refuses_stays_unsaved_and_is_not_rechecked_every
     before = path.read_bytes()
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        open_scheme(page, ROOM)
+        _open_room(page, ROOM)
         expect(page.locator("#save-id")).to_have_value(ROOM)
         reveal(page, "#speaker-left-x").fill("")
         reveal(page, "#speaker-left-x").press("Tab")
@@ -123,7 +134,7 @@ def test_leaving_an_edit_that_cannot_be_saved_asks_only_cancel_or_leave_without_
     before = path.read_bytes()
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        open_scheme(page, ROOM)
+        _open_room(page, ROOM)
         expect(page.locator("#save-id")).to_have_value(ROOM)
         reveal(page, "#speaker-left-x").fill("")
         reveal(page, "#speaker-left-x").press("Tab")
@@ -148,9 +159,8 @@ def test_switching_right_after_an_edit_saves_it_first_without_asking(
     _saved(tmp_path, _named(result, OTHER))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        open_scheme(page, ROOM)
+        _open_room(page, ROOM)
         expect(page.locator("#save-id")).to_have_value(ROOM)
-        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
         in_step(page, "#room-Lz").fill("3.6")
         in_step(page, "#room-Lz").press("Tab")
         scheme_open_button(page, OTHER).click()
