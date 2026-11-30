@@ -166,12 +166,10 @@ def checked_inputs(document: object, *, capabilities: CapabilityTable,
 
 def checked_scheme_inputs(document: object, *, capabilities: CapabilityTable, directivity: DirectivityDefaults,
                           ) -> tuple[Scheme, dict[tuple[str, str], tuple[dict[str, object], report_io.ReportInput]]]:
-    """單一方案入口（第二階段那一跑）的驗證：長方形照舊；非長方形房間（#1403）走房間殼那一路，
-    還不收家具與天雲（牆面分區在方案那一層就擋了）。"""
+    """單一方案入口（第二階段那一跑）的驗證：長方形照舊；非長方形房間（#1403）走房間殼那一路
+    （家具與天雲要整件在平面裡，見 :func:`~aosr.reporting.furniture_layout.furniture_boxes`；牆面分區在方案那一層就擋了）。"""
     scheme, documents = checked_inputs(document, capabilities=capabilities, directivity=directivity, allow_plan=True)
     if scheme.scene.plan is not None:
-        if any(inputs.furniture is not None for _, inputs in documents.values()):
-            raise SchemeValidationError((SchemeProblem("furniture", "非長方形房間還不收家具與天雲"),))
         _check_clear_of_shell(scheme)
     return scheme, documents
 

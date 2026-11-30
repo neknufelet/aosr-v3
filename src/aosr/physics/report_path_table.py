@@ -251,9 +251,11 @@ def build_path_table_section(report: object, inputs: SolverInputs, *, contact_re
     lane = report.geometric_lane  # type: ignore[attr-defined]  # expires=2027-03-08 reason=output_from_report 已驗過 ThreeLaneReport
     from aosr.physics.report_io import PathTableSection
 
+    if inputs.furniture and contact_rel is None:
+        contact_rel = furniture_contact_rel(default_precision_contracts_path())
+    furniture = furniture_lane_inputs(inputs.furniture, (inputs.room.Lx, inputs.room.Ly, inputs.room.Lz),
+        lane.frequencies_hz, inputs.density_kg_m3 * inputs.sound_speed_m_s, contact_rel=contact_rel)
     if plan is not None:
-        if inputs.furniture is not None:
-            raise ValueError("非長方形房間的路徑表還不收家具")
         from aosr.physics.plan_report_paths import plan_path_table
 
         return PathTableSection.model_validate(asdict(plan_path_table(
@@ -261,11 +263,7 @@ def build_path_table_section(report: object, inputs: SolverInputs, *, contact_re
             sound_speed_m_s=inputs.sound_speed_m_s, density_kg_m3=inputs.density_kg_m3,
             materials_by_wall=inputs.materials_by_wall, frequencies_hz=lane.frequencies_hz,
             scattering_coefficient=lane.scattering, reflection_order_k=inputs.reflection_order_k,
-            source_model=inputs.source_model)))
-    if inputs.furniture and contact_rel is None:
-        contact_rel = furniture_contact_rel(default_precision_contracts_path())
-    furniture = furniture_lane_inputs(inputs.furniture, (inputs.room.Lx, inputs.room.Ly, inputs.room.Lz),
-        lane.frequencies_hz, inputs.density_kg_m3 * inputs.sound_speed_m_s, contact_rel=contact_rel)
+            source_model=inputs.source_model, furniture=furniture)))
     built = build_path_table(
         room=inputs.room,
         source=inputs.source,

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -39,6 +39,7 @@ from aosr.physics.geometric_lane import (
     _late_share_energy,
     _reflected_energy,
 )
+from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.shell_late_energy import ShellLateGeometry, shell_late_geometry, solve_shell_late_energy_by_order
@@ -51,6 +52,8 @@ LayerScattering = float | Sequence[float]
 
 
 Retention = Literal["per_face", "room"]
+# 反射和（已乘散射留存）→ 再加上別的鏡面之後的反射和（家具一次反射）。
+ReflectedHook = Callable[[tuple[complex, ...]], tuple[complex, ...]]
 
 
 @dataclass(frozen=True)
@@ -220,15 +223,21 @@ def solve_shell_geometric_lane(
     scattering_by_layer: Mapping[str, LayerScattering] | None = None,
     retention: Retention = "per_face",
     late_result: LateEnergyOrderResult | None = None,
+    added_reflected: ReflectedHook | None = None,
+    furniture: tuple[AbsoluteFurniture, ...] | None = None,
 ) -> GeometricLaneResult:
     """每個候選一次：各材料圖層的阻抗與散射 → 報表四欄與幾何能量（細軸逐頻）。
 
     ``late_result`` 是同一間房已經算好的逐階晚期能量（三路報表那一路每間房只算一次，晚期吸音另含空氣與家具）；
     沒給就照各圖層的阻抗自己算。給的那一份頻點與階數要跟這一次一樣。
+    ``added_reflected`` 把已經乘過散射留存的反射和再加上別的鏡面（家具一次反射，#1403 第四刀 b），不再乘散射；
+    ``furniture`` 原樣帶進結果。
     """
     direct, reflected, impedance, scattering, power_ratio = _pair_pressures(
         prepared, source_model, sound_speed_m_s, rho_c_pa_s_per_m, frequencies_hz, impedance_by_layer,
         scattering_by_layer, retention)
+    if added_reflected is not None:
+        reflected = added_reflected(reflected)
     paths = prepared.paths
     if late_result is None:
         absorption_rows = impedance_absorption_rows(
@@ -257,6 +266,7 @@ def solve_shell_geometric_lane(
         geometric_energy=_geometric_energy(direct_energy, reflected_energy, interference, late),
         reflection_order_k=paths.max_order,
         source_model=source_model,
+        furniture=furniture,
     )
 
 
@@ -270,11 +280,16 @@ def solve_shell_early_lane(
     impedance_by_layer: Mapping[str, LayerImpedance],
     scattering_by_layer: Mapping[str, LayerScattering] | None = None,
     retention: Retention = "per_face",
+    added_reflected: ReflectedHook | None = None,
+    furniture: tuple[AbsoluteFurniture, ...] | None = None,
 ) -> GeometricEarlyResult:
-    """早期那三欄（直達、反射、干涉）加房間散射係數，任意頻率軸；三路報表的密軸早期用這一支。"""
+    """早期那三欄（直達、反射、干涉）加房間散射係數，任意頻率軸；三路報表的密軸早期用這一支。
+    ``added_reflected``、``furniture`` 同 :func:`solve_shell_geometric_lane`。"""
     direct, reflected, impedance, scattering, _ = _pair_pressures(
         prepared, source_model, sound_speed_m_s, rho_c_pa_s_per_m, frequencies_hz, impedance_by_layer,
         scattering_by_layer, retention)
+    if added_reflected is not None:
+        reflected = added_reflected(reflected)
     room_s = _room_scattering(prepared.late.layer_areas(), impedance, scattering, rho_c_pa_s_per_m)
     return GeometricEarlyResult(
         frequencies_hz=frequencies_hz,
@@ -284,4 +299,5 @@ def solve_shell_early_lane(
         scattering=tuple(float(value) for value in room_s),
         reflection_order_k=prepared.paths.max_order,
         source_model=source_model,
+        furniture=furniture,
     )

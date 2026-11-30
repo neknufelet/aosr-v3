@@ -219,6 +219,18 @@ def _assemble(faces: ShellFaces, src: FloatArray, rcv: FloatArray, max_order: in
                           points, departure, blocked_count)
 
 
+def kept_paths(table: ShellPathTable, keep: BoolArray) -> ShellPathTable:
+    """只留 ``keep`` 為真的那幾列（例如被家具擋住的刪掉，#1403 第四刀 b）；直達一定要留，刪掉的算進 ``blocked_count``。"""
+    if keep.shape != (table.path_count,) or not bool(keep[0]):
+        raise ValueError("留哪幾列要一列一個，而且直達那一列一定要留")
+    if bool(keep.all()):
+        return table
+    return ShellPathTable(table.layers, table.max_order, table.source, table.receiver, table.order[keep],
+                          table.dist_m[keep], table.bounce_layer[keep], table.bounce_plane[keep], table.bounce_cos[keep],
+                          table.bounce_points[keep], table.departure[keep],
+                          table.blocked_count + int((~keep).sum()))
+
+
 def _vec(values: FloatArray) -> tuple[float, float, float]:
     return (float(values[0]), float(values[1]), float(values[2]))
 
