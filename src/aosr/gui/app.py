@@ -24,6 +24,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
+from aosr.physics.report_surfaces import OLD_WALL_FIELD
 from aosr.physics.zone_fill import whole_wall_entries
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
@@ -171,7 +172,14 @@ def _problems_response(problems: tuple[SchemeProblem, ...], document: object) ->
 
 # 輸入頁「範本」選單的兩份：第二階段的參考房、第一階段的六面 30ρc 全向聲源範本（#558）。
 # 參考房給網頁用置中那份（兩支喇叭的中線在房間正中，#1276）；考卷與計算身分用的原檔不動。
+# 置中那份六面是一般硬牆面（材料庫 hard_surface_average）：原本跟原檔同是 4ρc 固定阻抗（無規吸音約 0.79，等於整面貼棉），
+# 從它開的新方案沒改原牆就算出 0.1 秒的殘響（搜尋 66a84c20）。
 TEMPLATES = {"reference": "scheme_reference_room_centred.json", "stage_one": "scheme_stage_one_template.json"}
+
+
+def _legacy_fixed_walls() -> dict[str, float]:
+    loaded = json.loads((repo_root() / "blueprint" / "scheme_reference_room.json").read_text(encoding="utf-8"))
+    return cast(dict[str, float], loaded["scene"][OLD_WALL_FIELD])
 
 
 def _bad(exc: Exception, code: int = 400) -> JSONResponse:
@@ -428,7 +436,11 @@ class GuiHandlers:
         # 座位之間（src/aosr/scoring/listening_area.py::_matched_pairs）都用它；
         # 值照範例方案填、未查證為產品預設（docs/decisions/gui-first-local-2d.md 表單那一段）。
         tolerance = scheme.channel_group.feature_match_tolerance_hz
-        return JSONResponse({"scheme": scheme.model_dump(mode="json"),
+        document = scheme.model_dump(mode="json")
+        return JSONResponse({"scheme": document,
+                             # 牆改回「固定阻抗」時格子裡先填的值（app.js 的 fixedWallDefaults）：範本六面是固定阻抗就用它，
+                             # 參考房範本改成一般硬牆面之後沒有六個數字，照舊填考卷用參考房原檔的值。
+                             "fixed_wall_impedance_pa_s_m": document["scene"].get(OLD_WALL_FIELD) or _legacy_fixed_walls(),
                              "rho_c": scheme.scene.density_kg_m3 * scheme.scene.sound_speed_m_s,
                              "rho_c_label": f"ρc：{scheme.scene.density_kg_m3 * scheme.scene.sound_speed_m_s:.1f} 帕·秒／公尺",
                              "feature_match_note": (

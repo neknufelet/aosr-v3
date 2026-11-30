@@ -1431,7 +1431,7 @@ async function bootInputPage() {
   const example = await api("/api/example");
   inputDefaults = await api("/api/input-defaults");
   await loadZoneLibrary();
-  fixedWallDefaults = structuredClone(example.scheme.scene.impedance_pa_s_per_m_by_wall);
+  fixedWallDefaults = structuredClone(example.fixed_wall_impedance_pa_s_m);
   startupWallDefaults = structuredClone(fixedWallDefaults);
   // 名稱表載不到也照樣畫表單（列名退回代號）；說明寫在第 1 段右卡自己的一行（座標數字摺疊的上面），
   // 不寫訊息列（訊息列等一下就被「檢查通過」蓋掉，畫面上只剩代號配綠字）。
