@@ -445,3 +445,21 @@ def test_original_wall_resolution_reports_value_errors(client: TestClient, tmp_p
     monkeypatch.setattr(zone_modes, "original_walls", refuse)
     code, data = _post(client, _cut_document(), "z1", choice="original", original_scheme_id="before")
     assert (code, data["error"]) == (400, "自編原牆換算失敗")
+
+
+def test_a_library_material_with_scattering_hands_it_to_the_zone_and_one_without_does_not(client: TestClient,
+                                                                                         tmp_path: Path) -> None:
+    """材料庫那一筆帶了散射係數（#1400），選它的回覆多一格 ``scattering`` 原樣給網頁寫進這一區；
+    沒帶的（內建材料都沒帶）回覆不多這一格；放回原牆也不帶。"""
+    scattering = {"bands": [{"frequency_hz": 500.0, "value": 0.2}, {"frequency_hz": 2000.0, "value": 0.6}],
+                  "source": "考卷自填，不是真材料的數字"}
+    library = deepcopy(USER_LIBRARY)
+    cast(list[dict[str, object]], library["materials"])[0]["scattering"] = scattering
+    (tmp_path / "materials.json").write_text(json.dumps(library, ensure_ascii=False), encoding="utf-8")
+    document = _cut_document()
+    status, data = _post(client, document, "z1", choice="fixed", material_id="panel_measured")
+    assert status == 200 and data["scattering"] == scattering, data
+    status, data = _post(client, document, "z1", choice="fixed", material_id=PRESET)
+    assert status == 200 and "scattering" not in data, data
+    status, data = _post(client, document, "z1", choice="original")
+    assert status == 200 and "scattering" not in data, data

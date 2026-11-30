@@ -318,6 +318,10 @@ class ZoneMaterialHandlers:
             note += "；" + mismatch_words(label)
         result = {"material": _MATERIAL.dump_python(change.material, mode="json"), "note": note, "origin": base.source,
                   "same_as_original": change.same_as_original}
+        # 材料庫那一筆帶了散射係數（#1400）才多這一格，網頁照它寫進這一區；沒有這一格就是這一區不帶（照牆或預設值），
+        # 舊材料都沒帶，所以回覆跟之前逐位相同。
+        if entry is not None and entry.scattering is not None and not change.same_as_original:
+            result["scattering"] = entry.scattering.model_dump(mode="json")
         # 新頁面每次帶這一區記的代號（可為 null）。舊呼叫端只用舊材料庫時保留原回覆的每個位元組。
         if "picked_entry" in choice.model_fields_set or any(isinstance(item, ConstructionEntry) for item in scene.entries):
             result["picked_entry"] = entry.id if entry and (entry.id in scene.standalone or entry.id in scene.legacy) and not change.same_as_original else None

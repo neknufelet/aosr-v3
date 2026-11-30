@@ -13,11 +13,14 @@ from pydantic.config import JsonDict
 from aosr.geometry.shoebox import Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
+from aosr.materials.scattering import MaterialScattering
 
 
 WHOLE_WALL_ONLY = "每面只收整面一區，或一組蓋滿整面、互不重疊的矩形分區"
 OLD_WALL_FIELD = "impedance_pa_s_per_m_by_wall"
 ZONE_WALL_FIELD = "surface_zones_by_wall"
+ZONE_SCATTERING = ("這一區材料自己的散射係數（材料庫那一筆帶的，一個數或逐頻帶）；沒有就用這面牆的 scattering_by_wall，"
+                   "再沒有就是預設值。空的不寫出來，舊場景逐位不變")
 
 
 class WholeWallZone(BaseModel):
@@ -26,6 +29,8 @@ class WholeWallZone(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     area: Literal["whole_wall"] = Field(description=WHOLE_WALL_ONLY)
     material: SurfaceMaterial = Field(description="牆面材料：構造或固定阻抗")
+    scattering: MaterialScattering | None = Field(default=None, exclude_if=lambda value: value is None,
+                                                  description=ZONE_SCATTERING)
 
 
 class RectangleZone(BaseModel):
@@ -37,6 +42,8 @@ class RectangleZone(BaseModel):
     u_m: tuple[StrictFloat, StrictFloat] = Field(description="u 軸起、迄公尺；floor/ceiling 為 x，x0/xL 為 y，y0/yL 為 x")
     v_m: tuple[StrictFloat, StrictFloat] = Field(description="v 軸起、迄公尺；floor/ceiling 為 y，其餘為 z")
     material: SurfaceMaterial = Field(description="分區材料：構造或固定阻抗")
+    scattering: MaterialScattering | None = Field(default=None, exclude_if=lambda value: value is None,
+                                                  description=ZONE_SCATTERING)
 
     @model_validator(mode="after")
     def _ordered(self) -> Self:
@@ -64,6 +71,23 @@ def _zone_list(value: object) -> object:
 ZonesByWall: TypeAlias = dict[str, Annotated[
     tuple[SurfaceZone, ...], BeforeValidator(_zone_list), Field(min_length=1)]]
 _ZONES = TypeAdapter(ZonesByWall)
+
+
+WallScattering: TypeAlias = float | MaterialScattering
+"""一面牆的散射係數來源：整面填的一個數，或整面分區材料自己帶的散射係數（#1400）。"""
+
+
+def wall_scattering(scattering_by_wall: Mapping[str, float] | None,
+                    zones_by_wall: Mapping[str, Sequence[SurfaceZone]] | None) -> dict[str, WallScattering] | None:
+    """每面牆的散射係數來源：整面一區的材料自己帶了就用它，否則用場景那面牆填的數；兩邊都沒有回 None（照舊用預設值）。
+
+    矩形分區各區自己的散射係數不在這裡，由算反射的那一路逐區讀分區本身。
+    """
+    merged: dict[str, WallScattering] = dict(scattering_by_wall or {})
+    for name, zones in (zones_by_wall or {}).items():
+        if len(zones) == 1 and isinstance(zones[0], WholeWallZone) and zones[0].scattering is not None:
+            merged[name] = zones[0].scattering
+    return merged if scattering_by_wall is not None or merged else None
 
 
 class RectangleZonesUnsupported(ValueError):
@@ -181,9 +205,10 @@ def normalized_surfaces(value: object, *, json_shape: bool = False) -> object:
             "type": PydanticCustomError("wall_input", _located_zone_message(error, new)),
             "loc": (ZONE_WALL_FIELD, *_zone_location(error)), "input": error["input"]}
             for error in _primary_zone_errors(exc)]) from exc
+    # 分區材料帶了散射係數（#1400）的那面不折：折回六個數字就丟了那一格。
     constants = {name: zone[0].material for name, zone in zones.items()
                  if len(zone) == 1 and isinstance(zone[0], WholeWallZone)
-                 and isinstance(zone[0].material, ConstantImpedance)}
+                 and isinstance(zone[0].material, ConstantImpedance) and zone[0].scattering is None}
     if constants.keys() == names:
         document[OLD_WALL_FIELD] = {name: material.impedance_pa_s_m for name, material in constants.items()}
         document.pop(ZONE_WALL_FIELD, None)

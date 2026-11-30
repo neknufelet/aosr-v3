@@ -72,7 +72,7 @@ from aosr.physics.late_decay import (
     solve_late_decay_t20,
 )
 from aosr.physics.late_energy import LateEnergyInputs, LateEnergyOrderResult
-from aosr.physics.report_surfaces import ZonesByWall, report_materials_code
+from aosr.physics.report_surfaces import WallScattering, ZonesByWall, report_materials_code
 from aosr.physics.report_source import SourceModelSpec
 from aosr.physics.three_lane_report_materials import (
     _wall_impedances as _wall_impedances,
@@ -702,7 +702,7 @@ def solve_three_lane_report(
     density_kg_m3: float,
     impedance_by_wall: Mapping[Wall, object] | None,
     materials_by_wall: Mapping[Wall, SurfaceMaterial],
-    scattering_by_wall: Mapping[Wall, float] | None = None,
+    scattering_by_wall: Mapping[Wall, WallScattering] | None = None,
     capability: ReportCapability | None = None,
     reflection_order_k: int = REFLECTION_ORDER_K,
     low_frequency_axis: LowFrequencyAxis = LowFrequencyAxis.SEARCH,
@@ -751,7 +751,7 @@ def solve_three_lane_reports(
     density_kg_m3: float,
     impedance_by_wall: Mapping[Wall, object] | None,
     materials_by_wall: Mapping[Wall, SurfaceMaterial],
-    scattering_by_wall: Mapping[Wall, float] | None = None,
+    scattering_by_wall: Mapping[Wall, WallScattering] | None = None,
     capability: ReportCapability | None = None,
     reflection_order_k: int = REFLECTION_ORDER_K,
     low_frequency_axis: LowFrequencyAxis = LowFrequencyAxis.SEARCH,

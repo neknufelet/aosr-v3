@@ -145,6 +145,12 @@ def _zone_name(zone_id: str) -> str:
 def original_material(original: OriginalWalls, wall: str, zone_id: str,
                        box: tuple[tuple[float, float], tuple[float, float]]) -> SurfaceMaterial:
     """原方案在這一區的材料：要有一區整個蓋住它（邊照原值精確比，不加容差）；劃過兩區就拒收。"""
+    return original_zone(original, wall, zone_id, box).material
+
+
+def original_zone(original: OriginalWalls, wall: str, zone_id: str,
+                  box: tuple[tuple[float, float], tuple[float, float]]) -> SurfaceZone:
+    """原方案整個蓋住這一區的那一區（材料與它帶的散射係數一起取）；規則同 :func:`original_material`。"""
     zones = original.zones.get(wall)
     if zones is None:
         raise BaselineRefused(f"原方案「{original.scheme_id}」沒有{WALLS[wall]}，原牆鋪不上去")
@@ -153,7 +159,7 @@ def original_material(original: OriginalWalls, wall: str, zone_id: str,
     for zone in zones:
         (a0, a1), (b0, b1) = _box(zone, size)
         if a0 <= u0 and u1 <= a1 and b0 <= v0 and v1 <= b1:
-            return zone.material
+            return zone
     raise BaselineRefused(f"原方案「{original.scheme_id}」在{WALLS[wall]}的切線劃過設計的「{_zone_name(zone_id)}」"
                           "這一區，原牆鋪不上去；把設計這一區沿原方案的切線切開，或改設計設定指的原方案")
 
@@ -183,13 +189,16 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None) -> Ba
             box = _box(zone, size)
             material: SurfaceMaterial
             source: BaselineSource
+            # 散射係數跟著放回去的那一份走（#1400）：原方案那一區帶的、拆下來的原牆不帶（照牆或預設值）、沒動的照舊。
+            scattering = zone.scattering
             if original is not None:
-                material, source = original_material(original, wall, zone_id, box), "original_scheme"
+                found = original_zone(original, wall, zone_id, box)
+                material, scattering, source = found.material, found.scattering, "original_scheme"
             elif isinstance(zone.material, MountedOnWall):
-                material, source = zone.material.wall, "unwrapped"
+                material, scattering, source = zone.material.wall, None, "unwrapped"
             else:
                 material, source = zone.material, "unchanged"
-            laid.append(zone.model_copy(update={"material": material}))
+            laid.append(zone.model_copy(update={"material": material, "scattering": scattering}))
             rows.append(BaselineZone(wall, zone_id, box[0], box[1], zone.material, material, source))
         laid_by_wall[wall] = tuple(laid)
     return Baseline(_baseline_scheme(design, laid_by_wall), tuple(rows),

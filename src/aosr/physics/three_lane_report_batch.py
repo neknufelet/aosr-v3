@@ -30,7 +30,7 @@ from aosr.physics.furniture_scene import (
 from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
-from aosr.physics.report_surfaces import ZonesByWall, mesh_partitions, validate_surface_partition
+from aosr.physics.report_surfaces import WallScattering, ZonesByWall, mesh_partitions, validate_surface_partition
 from aosr.physics.wall_surfaces import zoned_wall_normal_impedances
 from aosr.physics.fem_batch import solve_fem_energies_many
 
@@ -40,7 +40,7 @@ class _Shared:
     room: Room
     materials_by_wall: Mapping[Wall, SurfaceMaterial]
     fem_wall_impedances: FrequencyWallImpedances
-    scattering_by_wall: Mapping[Wall, float] | None
+    scattering_by_wall: Mapping[Wall, WallScattering] | None
     sound_speed_m_s: float
     density_kg_m3: float
     rho_c_pa_s_per_m: float
@@ -66,7 +66,7 @@ def _prepare(
     *, source_model: SourceModelSpec, room: Room, sound_speed_m_s: float, density_kg_m3: float,
     impedance_by_wall: Mapping[Wall, object] | None,
     materials_by_wall: Mapping[Wall, SurfaceMaterial],
-    scattering_by_wall: Mapping[Wall, float] | None,
+    scattering_by_wall: Mapping[Wall, WallScattering] | None,
     capability: report.ReportCapability | None,
     reflection_order_k: int, low_frequency_axis: LowFrequencyAxis,
     furniture: tuple[AbsoluteFurniture, ...] | None = None, contact_rel: float | None = None,
@@ -252,7 +252,7 @@ def solve_reports(
     sound_speed_m_s: float, density_kg_m3: float,
     impedance_by_wall: Mapping[Wall, object] | None,
     materials_by_wall: Mapping[Wall, SurfaceMaterial],
-    scattering_by_wall: Mapping[Wall, float] | None,
+    scattering_by_wall: Mapping[Wall, WallScattering] | None,
     capability: report.ReportCapability | None,
     reflection_order_k: int, low_frequency_axis: LowFrequencyAxis,
     batch_fem: bool,

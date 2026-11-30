@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
+from aosr.physics.three_lane_report_materials import _scattering_by_name
 from aosr.runtime import configure_calculation_jax
 
 configure_calculation_jax()
@@ -127,8 +128,7 @@ def _direct(solved: report_io.SolverInputs, axis: tuple[float, ...]) -> geo.Geom
         source=solved.source, receiver=solved.receiver, sound_speed_m_s=solved.sound_speed_m_s,
         rho_c_pa_s_per_m=solved.density_kg_m3 * solved.sound_speed_m_s, frequencies_hz=axis,
         impedance_by_wall=sources.normal_rows(), reflection_sources=sources,
-        scattering_by_wall=None if solved.scattering_by_wall is None else
-        {w.wall_name(): s for w, s in solved.scattering_by_wall.items()},
+        scattering_by_wall=_scattering_by_name(solved.scattering_by_wall, axis),
         reflection_order_k=solved.reflection_order_k)
 
 

@@ -379,6 +379,55 @@
       "title": "LowFrequencyAxis",
       "type": "string"
     },
+    "MaterialScattering": {
+      "additionalProperties": false,
+      "description": "材料自己的散射係數：``value`` 一個數（每個頻率都一樣），或 ``bands`` 逐頻帶幾列（兩者恰好一個）；``source`` 寫出處。\n\n逐頻帶的在頻率軸上取值：相鄰兩列之間照頻率取對數後線性內插，最低一列以下、最高一列以上平延伸最近那一列\n（同文獻吸音率表外的做法）。",
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "value（散射係數，每個頻率同一個，0 到 1）",
+          "title": "Value"
+        },
+        "bands": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ScatteringBand"
+              },
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "bands（逐頻帶的散射係數，至少兩列、由低頻到高頻）",
+          "title": "Bands"
+        },
+        "source": {
+          "description": "source（散射係數的出處與條件）",
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "MaterialScattering",
+      "type": "object"
+    },
     "MeasuredImpedance": {
       "additionalProperties": false,
       "description": "MeasuredImpedance（實測阻抗表）：表外用描述同一面牆的底構造補值。",
@@ -1344,6 +1393,18 @@
             }
           ],
           "title": "Material"
+        },
+        "scattering": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MaterialScattering"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "這一區材料自己的散射係數（材料庫那一筆帶的，一個數或逐頻帶）；沒有就用這面牆的 scattering_by_wall，再沒有就是預設值。空的不寫出來，舊場景逐位不變"
         }
       },
       "required": [
@@ -1354,6 +1415,31 @@
         "material"
       ],
       "title": "RectangleZone",
+      "type": "object"
+    },
+    "ScatteringBand": {
+      "additionalProperties": false,
+      "description": "散射係數的一列：頻率（Hz）與那一點的散射係數（0 到 1）。",
+      "properties": {
+        "frequency_hz": {
+          "description": "frequency_hz（頻率，Hz）",
+          "exclusiveMinimum": 0.0,
+          "title": "Frequency Hz",
+          "type": "number"
+        },
+        "value": {
+          "description": "value（散射係數，0 到 1）",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "frequency_hz",
+        "value"
+      ],
+      "title": "ScatteringBand",
       "type": "object"
     },
     "SlottedLayer": {
@@ -1650,6 +1736,18 @@
             }
           ],
           "title": "Material"
+        },
+        "scattering": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MaterialScattering"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "這一區材料自己的散射係數（材料庫那一筆帶的，一個數或逐頻帶）；沒有就用這面牆的 scattering_by_wall，再沒有就是預設值。空的不寫出來，舊場景逐位不變"
         }
       },
       "required": [

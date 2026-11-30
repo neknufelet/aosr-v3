@@ -21,7 +21,7 @@
 內建的改不到，要改就複製一份新代號。
 
 每一筆都可以帶自己的散射係數 ``scattering``（一個數，或逐頻帶幾列，要寫出處）；沒帶就是
-:data:`~aosr.materials.scattering_defaults.MATERIAL_SCATTERING_DEFAULT_S`。沒帶的那一筆存檔、快照逐位不變
+:data:`~aosr.materials.scattering_defaults.MATERIAL_SCATTERING_DEFAULT_S`（格式住 :mod:`aosr.materials.scattering`）。沒帶的那一筆存檔、快照逐位不變
 （這一格是空的就不寫出來）。內建材料現在都沒帶：沒有查得到出處的數字不填。
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ from aosr.config.material_gradient import NONE_TARGET, FamilySettings, MaterialG
 from aosr.config.paths import config_path
 from aosr.config.product_air import product_air_environment
 from aosr.materials.catalog_absorption import MAX_RANDOM_INCIDENCE_ABSORPTION, CatalogAbsorption, impedance_on_axis
-from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
+from aosr.materials.scattering import MaterialScattering, scattering_row
 from aosr.materials.construction_models import (
     AirLayer,
     Assembly,
@@ -93,75 +93,6 @@ class ThicknessSpec(BaseModel):
             if choices is not None and initial not in choices:
                 raise ValueError(f"初值 {initial} 不是產品厚度 {choices} 之一")
         return self
-
-
-class ScatteringBand(BaseModel):
-    """散射係數的一列：頻率（Hz）與那一點的散射係數（0 到 1）。"""
-
-    model_config = _FROZEN
-
-    frequency_hz: StrictFloat = Field(gt=0.0, description="frequency_hz（頻率，Hz）")
-    value: StrictFloat = Field(ge=0.0, le=1.0, description="value（散射係數，0 到 1）")
-
-
-class MaterialScattering(BaseModel):
-    """材料自己的散射係數：``value`` 一個數（每個頻率都一樣），或 ``bands`` 逐頻帶幾列（兩者恰好一個）；``source`` 寫出處。
-
-    逐頻帶的在頻率軸上取值：相鄰兩列之間照頻率取對數後線性內插，最低一列以下、最高一列以上平延伸最近那一列
-    （同文獻吸音率表外的做法）。
-    """
-
-    model_config = _FROZEN
-
-    value: StrictFloat | None = Field(default=None, ge=0.0, le=1.0, description="value（散射係數，每個頻率同一個，0 到 1）")
-    bands: tuple[ScatteringBand, ...] | None = Field(default=None, min_length=2, description="bands（逐頻帶的散射係數，至少兩列、由低頻到高頻）")
-    source: str = Field(min_length=1, description="source（散射係數的出處與條件）")
-
-    @model_validator(mode="after")
-    def _one_form(self) -> Self:
-        if not any(char.isprintable() and not char.isspace() for char in self.source):
-            raise ValueError("散射係數的出處要寫看得見的字")
-        if (self.value is None) == (self.bands is None):
-            raise ValueError("散射係數給一個數（value）或逐頻帶幾列（bands），恰好一種")
-        if self.bands is not None:
-            frequencies = [band.frequency_hz for band in self.bands]
-            # 內插照對數算：只差最後一位的兩個頻率取對數會變成同一個數，要在對數上也分得開才收。
-            logs = [math.log(frequency) for frequency in frequencies]
-            if any(later <= earlier for earlier, later in zip(logs, logs[1:])):
-                raise ValueError(f"散射係數的頻帶要由低到高、不重複，收到 {frequencies}")
-        return self
-
-    def on_axis(self, frequencies_hz: tuple[float, ...]) -> tuple[float, ...]:
-        """頻率軸上每一點的散射係數；正好落在某一列的頻率就是那一列的值。"""
-        _check_axis(frequencies_hz)
-        if self.bands is None:
-            assert self.value is not None
-            return (self.value,) * len(frequencies_hz)
-        logs = [math.log(band.frequency_hz) for band in self.bands]
-        values = [band.value for band in self.bands]
-        out = []
-        for frequency in frequencies_hz:
-            x = math.log(frequency)
-            if x <= logs[0]:
-                out.append(values[0])
-                continue
-            if x >= logs[-1]:
-                out.append(values[-1])
-                continue
-            high = next(index for index, item in enumerate(logs) if item >= x)
-            if logs[high] == x:
-                out.append(values[high])
-                continue
-            share = (x - logs[high - 1]) / (logs[high] - logs[high - 1])
-            out.append(values[high - 1] + share * (values[high] - values[high - 1]))
-        return tuple(out)
-
-
-def _check_axis(frequencies_hz: tuple[float, ...]) -> None:
-    """頻率軸每一點要是有限正數；不管材料帶不帶散射係數都一樣擋。"""
-    for frequency in frequencies_hz:
-        if not math.isfinite(frequency) or frequency <= 0.0:
-            raise ValueError(f"頻率要是有限正數，收到 {frequency}")
 
 
 class _EntryBase(BaseModel):
@@ -507,10 +438,7 @@ def _check_distinct(entries: tuple[LibraryEntry, ...]) -> None:
 
 def scattering_on_axis(entry: LibraryEntry | None, frequencies_hz: tuple[float, ...]) -> tuple[float, ...]:
     """一筆材料在頻率軸上每一點的散射係數；沒有材料（硬牆）或材料沒帶散射係數就是預設值。"""
-    if entry is None or entry.scattering is None:
-        _check_axis(frequencies_hz)
-        return (MATERIAL_SCATTERING_DEFAULT_S,) * len(frequencies_hz)
-    return entry.scattering.on_axis(frequencies_hz)
+    return scattering_row(None if entry is None else entry.scattering, None, frequencies_hz)
 
 
 def impedance_basis(entry: LibraryEntry) -> Basis:
