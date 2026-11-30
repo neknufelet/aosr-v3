@@ -4,6 +4,7 @@
 """
 import sys
 from copy import deepcopy
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -63,21 +64,31 @@ def test_web_python_load_reads_rectangle_file_with_every_zone(tmp_path: Path) ->
 
 
 def test_stage_two_search_keeps_every_zone_and_stage_one_refuses_before_creating_folder(tmp_path: Path) -> None:
-    """第二階段（擺位）牆面材料固定：分區方案原樣收進搜尋資料夾、最後一區也在；第一階段建資料夾前的檢查就拒收。"""
+    """第二階段（擺位）牆面材料固定：分區方案原樣寫進搜尋資料夾、重開讀回最後一區也在；第一階段建資料夾時就拒收、不留資料夾。"""
     from aosr.search.settings import SearchSettings
-    from aosr.search.store import checked_inputs
-    from tests.engine._search_store_cases import settings_document
+    from aosr.search.stage_one_run import resume_stage_one_search, start_stage_one_search
+    from aosr.search.store import SearchIdentity, SearchStore
+    from tests.engine._search_store_cases import purpose_settings, settings_document
     from tests.engine.test_scheme_furniture import _store
 
     document = _last_zone_changed()
-    store = _store(tmp_path / "search", Scheme.model_validate(document))
-    zones = store.project.scene.surface_zones_by_wall or {}
+    created = _store(tmp_path / "search", Scheme.model_validate(document))
+    zones = SearchStore.open(created.path).project.scene.surface_zones_by_wall or {}
     assert [zone.model_dump(mode="json") for zone in zones["ceiling"]] == _scene_zones(document)["ceiling"]
+    # 直接呼叫函式庫也一樣：第二階段的分區資料夾交給第一階段的開跑與接續，一進門就拒收，不寫任何檔。
+    for entry in (start_stage_one_search, resume_stage_one_search):
+        with pytest.raises(ValueError, match="第二階段的"):
+            entry(created, compute=lambda jobs, workers: iter(()), probe=lambda: created.identity,
+                  registry_path=tmp_path / "registry", run_date=date(2026, 11, 30), engine_version="test")
+    assert not created.status_path.exists() and not created.ledger_path.exists()
     scheme = Scheme.model_validate(document)
     stage_one = SearchSettings.model_validate(settings_document() | {"purpose": scheme.purpose,
                                                                      "stage": "stage_one_fem_only"})
     with pytest.raises(report_surfaces.RectangleZonesUnsupported, match="ceiling.*分區還不支援這一頁／這一路"):
-        checked_inputs(scheme, stage_one)
+        SearchStore.create(tmp_path / "stage-one", project=scheme, settings=stage_one,
+                           identity=SearchIdentity("phys-test", "program-test", purpose_settings(scheme.purpose)),
+                           versions={"python": "test", "numpy": "test", "optuna": "test"})
+    assert not (tmp_path / "stage-one").exists()
 
 
 LAST_IMPEDANCE = 1234.5
