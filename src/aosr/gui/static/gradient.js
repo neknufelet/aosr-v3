@@ -632,7 +632,23 @@ function jobOwner(jobId) {
   return knownJobs.find(job => job.job_id === jobId)?.scheme_id || null;
 }
 
+// 換看另一跑或讀不到這一跑：上一跑的標題、進度與動作鈕先收掉，這一跑讀到了才照它自己的 actions 打開
+// （Astra 補審 #1284-1：乙讀不到時畫面還是甲、「接續」還能按，送出的卻是乙的接續）。
+const JOB_BUTTONS = ["job-stop", "job-resume", "job-endpoint", "job-rebuild", "job-adopt"];
+const JOB_PANELS = ["job-failures", "job-notes", "job-depths", "job-template-tries", "job-adopted", "job-endpoint-note",
+  "job-baseline-warning"];
+function clearJobView() {
+  const block = byId("job-block");
+  block.dataset.state = "";
+  block.dataset.shown = "";
+  byId("job-title").textContent = "這一跑";
+  for (const id of [...JOB_BUTTONS, ...JOB_PANELS]) byId(id).hidden = true;
+  byId("job-progress").replaceChildren();
+  byId("job-steps").replaceChildren();
+}
+
 function selectJob(jobId) {
+  if (byId("job-block").dataset.shown !== jobId) clearJobView();
   selectedJob = jobId;
   returnToJob = true;
   const jobScheme = jobOwner(jobId) || schemeId;
@@ -654,6 +670,7 @@ async function refreshJob() {
   if (job !== selectedJob) return;
   byId("job-block").hidden = false;
   if (!view.ok) {
+    clearJobView();
     say("job-state", `讀不到這一跑：${errorText(view)}`, true);
     if (!byId("back-to-input").hasAttribute("href")) linkToInput(jobOwner(job) || schemeId);
     return;
@@ -761,6 +778,7 @@ function showJob(job, detail, detailError) {
   // 狀態換了，上一個動作留下的話（例如「接續了。」）就過期了，不留著誤導。
   if (byId("job-block").dataset.state && byId("job-block").dataset.state !== `${job.job_id}:${job.state}`) say("job-message", "");
   byId("job-block").dataset.state = `${job.job_id}:${job.state}`;
+  byId("job-block").dataset.shown = job.job_id;
   byId("job-title").textContent = `這一跑：${job.scheme_id}（${job.job_id.slice(0, 8)}，開始 ${when(job.created_at)}）`;
   byId("job-state").textContent = job.state_text;
   byId("job-state").className = ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_interrupted"].includes(job.state) ? "notice" : "";
@@ -813,7 +831,15 @@ function showJob(job, detail, detailError) {
     el("pre", {text: step.log_tail.join("\n")}))));
 }
 
+// 畫面上的那一跑就是要送的那一跑才送；換看別跑、還沒讀到之前一律不送。
+function shownIsSelected() {
+  if (selectedJob && byId("job-block").dataset.shown === selectedJob) return true;
+  say("job-message", "這一跑還沒讀到，等畫面換好再按", true);
+  return false;
+}
+
 async function jobAction(action) {
+  if (!shownIsSelected()) return;
   say("job-message", "送出中…");
   const reply = await api(`/api/gradient/jobs/${selectedJob}/${action}`, {}, "job-message");
   if (!reply.ok) { say("job-message", errorText(reply), true); return; }
@@ -823,6 +849,7 @@ async function jobAction(action) {
 }
 
 async function adopt() {
+  if (!shownIsSelected()) return;
   say("job-message", "正在存成方案、開一般計算…");
   const reply = await api(`/api/gradient/runs/${selectedJob}/adopt`, {}, "job-message");
   if (!reply.ok) { say("job-message", errorText(reply), true); return; }
