@@ -363,6 +363,9 @@ def test_archive_hides_latest_result_link(
         page.reload(wait_until="networkidle")
         open_scheme(page, name)
         expect(page.locator("#save-id")).to_have_value(name)
+        # 考的是封存把結果連結收掉；算完那一下重畫座標格，打著字的那一格被換掉、自動存檔就把改動另存成新的一份，
+        # 「這份結果是修改前算的」那句跟著收掉（自動存檔另有考卷），這裡關掉它。
+        no_autosave(page)
         in_step(page, "#calculate").click()
         expect(in_step(page, "#result-link")).to_be_visible(timeout=20_000)
         reveal(page, "#speaker-left-x").fill("1.7")
