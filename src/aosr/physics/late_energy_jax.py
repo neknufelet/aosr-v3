@@ -84,14 +84,17 @@ def _checked_alpha(geometry: LateEnergyGeometry, alpha: jax.Array) -> jax.Array:
     values = jnp.asarray(alpha)
     if not jnp.issubdtype(values.dtype, jnp.floating):
         raise TypeError(f"吸音率必須是浮點陣列，收到 {values.dtype}")
-    wall_count = len(Wall.all())
+    # 長方體是六面；非長方形房間（#1403 第四刀 e2）一個材料圖層一列，列數照幾何的牆面積（牆面積必須是一維）。
+    if geometry.wall_areas.ndim != 1:
+        raise ValueError(f"牆面積必須是一維，收到 {geometry.wall_areas.shape}")
+    wall_count = geometry.wall_areas.shape[0]
     if values.ndim != 2 or values.shape[0] != wall_count or values.shape[1] == 0:
         raise ValueError(f"吸音率形狀必須是 ({wall_count}, F) 且 F>0，收到 {values.shape}")
     patch_count = geometry.patch_areas.shape[0]
     if geometry.form_factors.shape != (patch_count, patch_count):
         raise ValueError("形狀因子與分格面積的格數不同")
-    if geometry.wall_index.shape != (patch_count,) or geometry.wall_areas.shape != (wall_count,):
-        raise ValueError("牆索引或牆面積的形狀不對")
+    if geometry.wall_index.shape != (patch_count,):
+        raise ValueError("牆索引的形狀不對")
     return values
 
 
@@ -107,7 +110,7 @@ def late_energy_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, *,
                        alpha_by_patch: jax.Array | None = None) -> LateEnergyArrays:
     """逐頻回（面積加權平均吸音率, 原始混響能量, Eyring 比值, 修正後晚期能量）。
 
-    ``alpha`` 形狀 ``(6, F)``，牆的順序照 :meth:`Wall.wall_names`。輸出精度等於 ``alpha``
+    ``alpha`` 形狀 ``(牆數, F)``：長方體六面、牆的順序照 :meth:`Wall.wall_names`；非長方形房間一個材料圖層一列。輸出精度等於 ``alpha``
     的精度。逐頻反射算子 ``R_f[i,j] = (1−α_{w(i),f})·F_ij`` 疊成 ``(F, P, P)`` 一次批次直接解。
 
     ``α > 0`` 的格，``1−α`` 要在工作精度下跟 1 分得開；分不開（吸音被捨掉）時求解沒有定義、
