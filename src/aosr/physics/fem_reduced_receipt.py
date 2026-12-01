@@ -36,7 +36,7 @@ from typing import TypeGuard
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_check import PointHex, ValidationReport, seats_within_contract, within_reduced_contract
 from aosr.physics.fem_reduced_store import (
-    computation_digest, load_operators_stamp, load_reduced, manifest_path, matrices_digest, operators_path,
+    computation_digest, fixed_digest, load_operators_stamp, load_reduced, manifest_path, matrices_digest, operators_path,
 )
 
 RECEIPT_FORMAT_VERSION = 2
@@ -313,6 +313,9 @@ def load_validated_reduced(npz_path: Path, *, rulers: HoldoutRulers, expected_me
             stamp = load_operators_stamp(npz_path)
             if stamp["operators_digest"] != current_operators_digest:
                 raise ValueError("身分不同、完整模型指紋不同，完整模型真的變了、要重建")
+            # 舊程式寫指紋時沒核斜牆材質（#1462 回頭審）：有斜牆的替身，指紋小檔要記著跟替身本身相同的斜牆材質。
+            if stamp.get("fixed_sha256") != (fixed_digest(model) if model.fixed_layers else None):
+                raise ValueError("指紋小檔記的斜牆（固定圖層）材質跟替身的不同或沒記，不能靠指紋沿用、要重建")
         identity = _model_identity(npz_path, model)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ReducedModelNotValidated(f"替身讀不進來或對不上，拒用：{exc}") from exc

@@ -375,17 +375,30 @@ def zoned_wall_normal_impedances(
 ) -> tuple[dict[Wall, float | None | tuple[complex, ...]], dict[Wall, dict[str, float | tuple[complex, ...]]]]:
     """逐區沿用垂直入射求值；分區牆的整面格給 None，絕不以平均阻抗代替分區。"""
     validate_surface_partition(room, {name: tuple(cells) for name, cells in zones_by_wall.items()})
-    base = wall_normal_impedances({Wall.from_name(name): cells[0].material for name, cells in zones_by_wall.items()},
-        frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s, notes_by_wall=notes_by_wall)
+    try:
+        base = wall_normal_impedances({Wall.from_name(name): cells[0].material for name, cells in zones_by_wall.items()},
+            frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s, notes_by_wall=notes_by_wall)
+    except ValueError as exc:
+        # 錯誤訊息開頭是哪一面；那一面第一格是矩形分區時，改寫成那一區（不然看起來是整面牆的材料錯了）。
+        for name, cells in zones_by_wall.items():
+            if str(exc).startswith(f"{name}：") and isinstance(cells[0], RectangleZone):
+                raise ValueError(f"{name} 分區 {cells[0].id}：{str(exc)[len(name) + 1:]}") from exc
+        raise
     rectangles: dict[Wall, dict[str, float | tuple[complex, ...]]] = {}
     for name, cells in zones_by_wall.items():
         wall = Wall.from_name(name)
         for index, cell in enumerate(cells):
             if isinstance(cell, RectangleZone):
                 zone_notes: dict[Wall, tuple[ConstructionNote, ...]] = {}
-                row = base[wall] if index == 0 else wall_normal_impedances(
-                    dict.fromkeys(Wall.all(), cell.material), frequencies_hz, density_kg_m3=density_kg_m3,
-                    sound_speed_m_s=sound_speed_m_s, notes_by_wall=zone_notes)[wall]
+                try:
+                    row = base[wall] if index == 0 else wall_normal_impedances(
+                        dict.fromkeys(Wall.all(), cell.material), frequencies_hz, density_kg_m3=density_kg_m3,
+                        sound_speed_m_s=sound_speed_m_s, notes_by_wall=zone_notes)[wall]
+                except ValueError as exc:
+                    # 六面填同一個材料求值，出錯時開頭是第一面（地板）的名字：改寫成這一區（#1454 回頭審）。
+                    text = str(exc)
+                    prefix = next((f"{item.wall_name()}：" for item in Wall.all() if text.startswith(f"{item.wall_name()}：")), "")
+                    raise ValueError(f"{name} 分區 {cell.id}：{text[len(prefix):]}") from exc
                 merge_construction_notes(notes_by_wall, wall, zone_notes.get(wall, ()))
                 assert row is not None
                 rectangles.setdefault(wall, {})[cell.id] = row
