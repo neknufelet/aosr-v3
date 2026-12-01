@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import ConvexHull
 
@@ -44,6 +45,8 @@ _FREQUENCIES_PER_CHUNK = 8
 # 雙邊縮放停下來之後，每一列的交換量跟面積最多差多少（相對）還算守恆；平衡得了的房間停在 1e-13 量級，
 # 這一格只抓「平衡不了」那種差好幾成的，跟考卷 test_form_factors_keep_reciprocity_and_closure 同一把。
 _CLOSURE_GUARD = 1e-9
+# 縮放第一圈停下來還沒守恆時最多再走幾步；只管時間，平衡得了的慢收斂案例幾百步內就到。
+_EXTRA_BALANCE_STEPS = 5_000
 
 
 def normalized_form_factors(raw: FloatArray, areas: FloatArray) -> FloatArray:
@@ -71,8 +74,19 @@ def normalized_form_factors(raw: FloatArray, areas: FloatArray) -> FloatArray:
             break
         balanced = candidate
         deviation = candidate_deviation
-    # 縮放停下來時列和還對不上（只看得到彼此的兩群格子、面積又不相等，就平衡不了），不准把不守恆的形狀因子
-    # 默默交出去：晚期能量會憑空多出或少掉（Astra 補審 #1311-2）。
+    # 上面那一圈在「這一步沒變好」就停；平衡得了的房間停在捨入量級。停下來時還差很多（夾縫只靠幾個取樣點跟
+    # 房間連著，收斂慢、偶爾一步沒變好），再照同一條式子多走幾步、留最好的那一個（正常房間不走這裡，逐位不變）。
+    candidate = balanced
+    for _step in range(_EXTRA_BALANCE_STEPS if deviation > _CLOSURE_GUARD else 0):
+        row_sum = np.sum(candidate, axis=1)
+        candidate = candidate * np.multiply.outer(np.sqrt(areas / row_sum), np.sqrt(areas / row_sum))
+        candidate_deviation = float(np.max(np.abs(np.sum(candidate, axis=1) - areas) / areas))
+        if candidate_deviation < deviation:
+            balanced, deviation = candidate, candidate_deviation
+            if deviation <= _CLOSURE_GUARD:
+                break
+    # 還是對不上（只看得到彼此的兩群格子、面積又不相等，就平衡不了），不准把不守恆的形狀因子默默交出去：
+    # 晚期能量會憑空多出或少掉（Astra 補審 #1311-2）。
     if not deviation <= _CLOSURE_GUARD:
         raise ValueError(f"形狀因子平衡不了（列和最多差 {deviation:.2%}）：模型裡可能有只看得到彼此的夾縫，請在 Rhino 檢查")
     return np.asarray(balanced / areas[:, None], dtype=np.float64)
@@ -80,7 +94,10 @@ def normalized_form_factors(raw: FloatArray, areas: FloatArray) -> FloatArray:
 
 @dataclass(frozen=True)
 class ShellLateGeometry:
-    """晚期那一路只看幾何的部分：每一格的圖層、面積、中心與交換後的形狀因子。"""
+    """晚期那一路只看幾何的部分：每一格的圖層、面積、中心與交換後的形狀因子。
+
+    ``space_volume_m3`` 只在房間被隔成幾塊、只留聽位那一塊時才有值：那一塊空氣的體積（換算殘響時間要跟留下的
+    面積配同一塊）；沒隔開是 None，體積照整間房算。"""
 
     layers: tuple[str, ...]
     patch_layer: IntArray
@@ -88,6 +105,7 @@ class ShellLateGeometry:
     centroids: FloatArray
     form_factors: FloatArray
     hidden_area_m2: float
+    space_volume_m3: float | None = None
 
     @property
     def patch_count(self) -> int:
@@ -153,10 +171,30 @@ def _blocked_samples(points: FloatArray, a: IntArray, b: IntArray, live: IntArra
     return blocked
 
 
+def _merge_labels(labels: IntArray, first: IntArray, second: IntArray) -> IntArray:
+    """取樣點連通分塊（每一塊的代表是塊裡最小的序號）：把這幾對看得到彼此的取樣點所在的塊併起來。"""
+    left, right = labels[first], labels[second]
+    differ = left != right
+    if not differ.any():
+        return labels
+    nodes = np.unique(np.concatenate((left[differ], right[differ])))
+    graph = coo_matrix((np.ones(int(differ.sum())), (np.searchsorted(nodes, left[differ]),
+                                                     np.searchsorted(nodes, right[differ]))),
+                       shape=(len(nodes), len(nodes)))
+    count, block = connected_components(graph, directed=False)
+    representative = np.full(count, np.iinfo(np.int64).max, dtype=np.int64)
+    np.minimum.at(representative, block, nodes)
+    lookup = np.arange(len(labels), dtype=np.int64)
+    lookup[nodes] = representative[block]
+    return np.asarray(lookup[labels], dtype=np.int64)
+
+
 def _raw_form_factors(corners: FloatArray, samples: FloatArray, normals: FloatArray, areas: FloatArray,
-                      patch_planes: IntArray, occluders: Occluders, tol_m: float) -> tuple[FloatArray, BoolArray]:
+                      patch_planes: IntArray, occluders: Occluders, tol_m: float,
+                      keep: BoolArray | None = None) -> tuple[FloatArray, BoolArray, IntArray]:
     """多點積分的原始形狀因子：``F_ij ≈ Σ_a Σ_b (1/n)·(A_j/n)·cosθ_a·cosθ_b/(π r²)``，被擋的那一對不算；
-    另回每個取樣點有沒有看到任何一格（(格數, n)），用來把格子被蓋住的那一份面積扣掉。"""
+    另回每個取樣點有沒有看到任何一格（(格數, n)），用來把格子被蓋住的那一份面積扣掉；
+    以及取樣點的連通分塊（攤平，每點一個代表序號）。``keep`` 給了就只算兩端都在裡面的取樣點對。"""
     count, per_patch, _ = samples.shape
     points = samples.reshape(-1, 3)
     owner = np.repeat(np.arange(count), per_patch)
@@ -165,6 +203,7 @@ def _raw_form_factors(corners: FloatArray, samples: FloatArray, normals: FloatAr
     patch_box = np.stack((corners.min(axis=1), corners.max(axis=1)), axis=1)
     raw = np.zeros((count, count), dtype=np.float64)
     sees = np.zeros(count * per_patch, dtype=np.bool_)
+    labels = np.arange(count * per_patch, dtype=np.int64)
     pair_i, pair_j = np.nonzero(normals @ normals.T < 1.0 - 1e-12)
     rows = np.repeat(np.arange(per_patch), per_patch)
     cols = np.tile(np.arange(per_patch), per_patch)
@@ -181,6 +220,8 @@ def _raw_form_factors(corners: FloatArray, samples: FloatArray, normals: FloatAr
         # 跟它背後那面牆）在房間轉個角度後只差捨入，只看正負會把捨入當成看得到（Astra 補審 #1319-1）。
         facing = (cos_a > tol_m) & (cos_b > tol_m)
         kernel = np.where(facing, cos_a * cos_b / np.where(facing, r2 * r2, 1.0), 0.0)
+        if keep is not None:
+            kernel[~(keep[a] & keep[b])] = 0.0
         live = np.flatnonzero(kernel > 0)
         if occluders.groups and len(live):
             pair_box = np.stack((np.minimum(patch_box[pi, 0], patch_box[pj, 0]),
@@ -188,10 +229,12 @@ def _raw_form_factors(corners: FloatArray, samples: FloatArray, normals: FloatAr
             hidden = _blocked_samples(points, a, b, live, pair_box, per_patch * per_patch,
                                       (patch_planes[pi], patch_planes[pj]), occluders, tol_m)
             kernel[live[hidden]] = 0.0
-        sees[a[kernel > 0]] = True
+        seeing = kernel > 0
+        sees[a[seeing]] = True
+        labels = _merge_labels(labels, a[seeing], b[seeing])
         contribution = (kernel * weight[b] / np.pi).reshape(len(pi), -1).sum(axis=1)
         np.add.at(raw, (pi, pj), contribution)
-    return raw, sees.reshape(count, per_patch)
+    return raw, sees.reshape(count, per_patch), labels
 
 
 def _patch_normals(corners: FloatArray) -> FloatArray:
@@ -236,7 +279,14 @@ def _merged_flat_groups(faces: ShellFaces, tol_m: float) -> tuple[FloatArray, In
 
 
 def _late_patches(faces: ShellFaces, patch_edge_m: float, tol_m: float, max_patches: int) -> tuple[FloatArray, IntArray]:
-    """分格：每個三角形沿最長邊對切到不超過 ``patch_edge_m``；超過格數上限就先併回大面再切，還超過就停下來。"""
+    """分格：每個三角形沿最長邊對切到不超過 ``patch_edge_m``；超過格數上限就先併回大面再切，還超過就停下來。
+
+    最長邊不超過 ``e`` 的三角形面積最多 ``(√3/4)e²``（正三角形），所以總面積除以它是格數的下界；下界就超過上限，
+    不必切（200×200 公尺的房間切到一半就記憶體不夠，審查第二輪第 8 條）。"""
+    fewest = float(faces.triangle_areas().sum()) / (np.sqrt(3.0) / 4.0 * patch_edge_m ** 2)
+    if fewest > max_patches:
+        raise ValueError(f"晚期能量至少要切 {int(np.ceil(fewest))} 格，超過上限 {max_patches} 格（記憶體不夠）："
+                         "房間太大或分格太細")
     corners, owners = split_longest_edge(faces.corners, np.arange(len(faces.corners), dtype=np.int64), patch_edge_m)
     if len(corners) <= max_patches:
         return corners, owners
@@ -248,27 +298,36 @@ def _late_patches(faces: ShellFaces, patch_edge_m: float, tol_m: float, max_patc
     return corners, owners
 
 
-def _listener_space(raw: FloatArray, centroids: FloatArray, normals: FloatArray, planes: IntArray,
-                    occluders: Occluders, listener: Vec3 | None, tol_m: float) -> BoolArray:
-    """互相交換得到能量的格子連成幾塊；只有一塊就全留，不只一塊就只留聽位看得到的那幾塊。
+def _enclosed_volume(points: FloatArray, normals: FloatArray, weights: FloatArray, kept: BoolArray) -> float:
+    """留下來那一塊的空氣體積：散度定理 ``V = −⅓ ∮ x·n dA``（法線朝空氣），用取樣點當積分點。
 
-    房內造型把房間隔成互不相通的幾塊（例如一道封死的隔牆）時，另一側的格子跟聽位這一側不交換能量，
-    全房平均卻把它們算進去，隔牆另一側換材料就改到聽位的晚期能量（Astra 補審 #1311-1）。
-    聽位那一塊：從聽位看得到中心點（朝向聽位、連線沒被擋）的格子所在的那幾塊。
+    子三角形中心對一次函數的積分是準的，所以整面都看得到時就是精確值；被蓋住、拿掉的取樣點（板子背面與
+    它蓋住的那塊牆）兩兩方向相反，一起拿掉不改體積。"""
+    return float(-np.sum(weights[kept] * np.einsum("ij,ij->i", points[kept], normals[kept])) / 3.0)
+
+
+def _listener_samples(points: FloatArray, normals: FloatArray, planes: IntArray, sees: BoolArray, labels: IntArray,
+                      occluders: Occluders, listener: Vec3 | None, tol_m: float) -> BoolArray | None:
+    """取樣點互相看得到的連成幾塊；只有一塊回 None（全留），不只一塊就只留聽位看得到的那幾塊。
+
+    房內造型把房間隔成互不相通的幾塊（例如一道封死的隔牆）時，另一側跟聽位這一側不交換能量，全房平均卻把它們
+    算進去，隔牆另一側換材料就改到聽位的晚期能量（Astra 補審 #1311-1）。分塊在**取樣點**這一層判：隔牆沒對齊
+    格線時，地板同一格的取樣點落在兩側，先按格加總再判就又連起來了（審查第二輪第 1 條）。
+    聽位那一塊：從聽位看得到（朝向聽位、連線沒被擋）的取樣點所在的那幾塊。
     """
-    count, label = connected_components(raw > 0.0, directed=True, connection="weak")
-    if count == 1:
-        return np.ones(len(raw), dtype=np.bool_)
+    blocks = np.unique(labels[sees])
+    if len(blocks) <= 1:
+        return None
     if listener is None:
-        raise ValueError(f"房間被造型隔成 {count} 塊互不相通的空間（例如封死的隔牆），晚期能量要知道聽位在哪一塊")
+        raise ValueError(f"房間被造型隔成 {len(blocks)} 塊互不相通的空間（例如封死的隔牆），晚期能量要知道聽位在哪一塊")
     point = np.asarray(listener, dtype=np.float64)
-    facing = np.flatnonzero(np.einsum("ij,ij->i", normals, point[None, :] - centroids) > tol_m)
-    blocked = segments_blocked(np.repeat(point[None, :], len(facing), axis=0), centroids[facing], occluders, tol_m,
+    facing = np.flatnonzero(sees & (np.einsum("ij,ij->i", normals, point[None, :] - points) > tol_m))
+    blocked = segments_blocked(np.repeat(point[None, :], len(facing), axis=0), points[facing], occluders, tol_m,
                                None, planes[facing])
-    reached = np.unique(label[facing[~blocked]])
+    reached = np.unique(labels[facing[~blocked]])
     if not len(reached):
         raise ValueError("聽位看不到房間的任何一面，算不了晚期能量")
-    return np.asarray(np.isin(label, reached), dtype=np.bool_)
+    return np.asarray(np.isin(labels, reached), dtype=np.bool_)
 
 
 def shell_late_geometry(
@@ -291,13 +350,22 @@ def shell_late_geometry(
     corners, owners = _late_patches(faces, patch_edge_m, tol_m, max_patches)
     areas = triangle_areas(corners)
     normals = _patch_normals(corners)
-    raw, sees = _raw_form_factors(corners, _midpoint_samples(corners, splits), normals, areas,
-                                  faces.plane_of[owners], faces.occluders, tol_m)
+    samples = _midpoint_samples(corners, splits)
+    planes = faces.plane_of[owners]
+    raw, sees, labels = _raw_form_factors(corners, samples, normals, areas, planes, faces.occluders, tol_m)
+    per_patch = samples.shape[1]
+    points = samples.reshape(-1, 3)
+    keep = _listener_samples(points, np.repeat(normals, per_patch, axis=0), np.repeat(planes, per_patch),
+                             sees.reshape(-1), labels, faces.occluders, listener, tol_m)
+    volume = None
+    if keep is not None:
+        # 隔成幾塊：只留聽位那一塊的取樣點重算一次（沒隔開的房間不走這裡，答案逐位不變）。
+        raw, sees, _labels = _raw_form_factors(corners, samples, normals, areas, planes, faces.occluders, tol_m, keep)
+        volume = _enclosed_volume(points, np.repeat(normals, per_patch, axis=0),
+                                  np.repeat(areas / per_patch, per_patch), sees.reshape(-1))
     # 一格只算看得到的那一份面積（取樣點看得到的比例）：貼牆的板子只蓋住半格，被蓋住的那半格不算進吸音與交換。
     visible_areas = areas * sees.mean(axis=1)
     seen = (raw.sum(axis=1) > 0.0) & (visible_areas > 0.0)
-    seen[seen] = _listener_space(raw[np.ix_(seen, seen)], corners[seen].mean(axis=1), normals[seen],
-                                 faces.plane_of[owners[seen]], faces.occluders, listener, tol_m)
     hidden = float(areas.sum() - visible_areas[seen].sum())
     raw = raw[np.ix_(seen, seen)]
     kept_areas = visible_areas[seen]
@@ -308,6 +376,7 @@ def shell_late_geometry(
         centroids=np.asarray(corners[seen].mean(axis=1), dtype=np.float64),
         form_factors=normalized_form_factors(raw, kept_areas),
         hidden_area_m2=hidden,
+        space_volume_m3=volume,
     )
 
 

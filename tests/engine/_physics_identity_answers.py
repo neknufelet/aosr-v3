@@ -160,4 +160,4 @@ PYTHON_MINOR = (3, 12)
 # 反射篩檢照每一區在平面裡的面積加權；正式 physics_identity_parts 重算，閉包與資料清單不變。
 # #1355 審查修補物理變更（沒撞到的分區網格數字不變）：長方體網格的相鄰牆近分界改成取整到 1 µm 格點（只取整同牆或共邊牆上的近值），
 # 公開分界驗證與建網格共用同一個準備、整數房間尺寸照樣釘點；正式 physics_identity_parts 重算，閉包與資料清單不變。
-CODE_DIGEST = "934f003f3373a6c881adf5b1d0d6bd8914e5c640105c13e1eab9cb2e445699ba"
+CODE_DIGEST = "c10f2a35ee917cde58982c40d60fa0ac86082e0eb1d0333650ff171cc0c3886b"

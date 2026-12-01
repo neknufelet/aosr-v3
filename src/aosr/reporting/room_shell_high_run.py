@@ -134,13 +134,16 @@ def _blocked(faces: ShellFaces, table: ShellPathTable) -> list[dict[str, object]
 
 
 def _off_the_wall(point: tuple[float, float, float], faces: ShellFaces) -> tuple[float, float, float]:
-    """貼著（或差一點點穿出）外殼某一面的點，沿那一面的法線（朝空氣）挪到離面 :data:`SPEAKER_WALL_NUDGE_M`。"""
+    """貼著（或差一點點穿出）外殼某一面的點，沿那一面的法線（朝空氣）挪到離面 :data:`SPEAKER_WALL_NUDGE_M`。
+
+    合過面的淺折牆從它最凸出的頂點（``plane_front``）算起，挪完才過得了路徑表的「在房間裡面」。"""
     moved = np.asarray(point, dtype=np.float64)
     planes = np.unique(faces.plane_of[:faces.shell_triangles])
     for plane in planes[faces.supporting[planes]]:
         height = float(moved @ faces.plane_normals[plane] - faces.plane_offsets[plane])
-        if -SPEAKER_WALL_NUDGE_M < height < SPEAKER_WALL_NUDGE_M:
-            moved = moved + (SPEAKER_WALL_NUDGE_M - height) * faces.plane_normals[plane]
+        limit = float(faces.plane_front[plane]) + SPEAKER_WALL_NUDGE_M
+        if -limit < height < limit:
+            moved = moved + (limit - height) * faces.plane_normals[plane]
     return (float(moved[0]), float(moved[1]), float(moved[2]))
 
 
@@ -237,7 +240,8 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
                  for name in order}
     return {"engine_commit": engine_commit, "frequencies_hz": [round(f, 3) for f in frequencies],
             "seat": list(seat.position), "speakers": speakers,
-            "decay": _decay(late, at_decay, rho_c, c, _room_volume(room)),
+            "decay": _decay(late, at_decay, rho_c, c,
+                            _room_volume(room) if late.space_volume_m3 is None else late.space_volume_m3),
             "layers": [{"name": name, "color": layer_color(i)} for i, name in enumerate(order)],
             "triangles": triangles, "solid_layers": sorted({t.layer for solid in room.solids for t in solid.triangles}),
             "hidden_area_m2": round(late.hidden_area_m2, 2),

@@ -146,16 +146,17 @@ def _retained_by_path(prepared: ShellAcoustics, impedance: ComplexArray, scatter
                      rho_c: float) -> FloatArray:
     """每條路徑每個頻點留在鏡面的壓力比例 ``Π_b √(1−s_b)``；直達是 1。
 
-    房間合成散射權重和為 0 的頻點（每一面垂直入射都不反射，:func:`_room_scattering` 回 0）整欄留 1：
-    晚期那一欄用的 ``s̄`` 是 0、一點都不接，早期這邊再扣掉就是能量憑空不見（Astra 補審 #1319-2）。
+    在房間合成散射裡權重是 0 的圖層（那個頻點垂直入射不反射、或晚期那邊看不到它）那一格當成不散射：它的散射
+    一點都沒進晚期那一欄的 ``s̄``，早期這邊再照它扣掉就是能量憑空不見（Astra 補審 #1319-2；第二輪第 5 條：
+    只有地板一面權重是 0 也一樣）。
     """
     paths = prepared.paths
+    weighted = _scattering_weights(prepared.late.layer_areas(), impedance, rho_c) != 0.0
+    effective = np.where(weighted, scattering, 0.0)
     kept = np.ones((paths.path_count, scattering.shape[1]), dtype=np.float64)
     for bounce in range(paths.max_order):
         hit = paths.bounce_layer[:, bounce] >= 0
-        kept[hit] *= 1.0 - scattering[paths.bounce_layer[hit, bounce]]
-    unweighted = _scattering_weights(prepared.late.layer_areas(), impedance, rho_c).sum(axis=0) == 0.0
-    kept[:, unweighted] = 1.0
+        kept[hit] *= 1.0 - effective[paths.bounce_layer[hit, bounce]]
     return np.asarray(np.sqrt(kept), dtype=np.float64)
 
 
