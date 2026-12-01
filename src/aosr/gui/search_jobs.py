@@ -53,11 +53,12 @@ from aosr.gui.search_view import SEARCH_ID, held_search, search_line
 from aosr.gui.wall_words import front_wall_guess
 from aosr.gui.zone_design import NAME
 from aosr.reporting.evaluation import purpose_settings
-from aosr.reporting.scheme import Scheme, scheme_from_document, speaker_pair_ids
+from aosr.reporting.scheme import RoomPlacement, Scheme, project_facing, scheme_from_document, speaker_pair_ids
 from aosr.reporting.validation import SchemeValidationError
 from aosr.runtime import child_process_env
 from aosr.scoring.receiver_set import ReceiverRole
 from aosr.search.labels import SEAT_LOCKED_NOTE, speaker_setup_text
+from aosr.search.layout import cloud_tilt_stored
 from aosr.search.layout_settings import DEFAULT_CLOUD_TILT_DEG
 from aosr.search.outer_status import snapshot_of
 from aosr.search.run import SearchStatus
@@ -153,6 +154,18 @@ def surrounding_offsets(scheme: Scheme) -> list[dict[str, object]]:
             for point in scheme.receiver_set.points if point.role == ReceiverRole.SURROUNDING]
 
 
+def spoken_cloud_tilt(scheme: Scheme) -> float | None:
+    """天雲現在的傾角，照搜尋那一格的講法（相對聆聽方向，layout.cloud_tilt_stored；±1 的換算來回同一式）：02 固定角度那一格顯示這個。
+    沒有天雲或定不出前後時回 None。"""
+    cloud = next((item for item in scheme.furniture or () if item.kind == FurnitureKind.CEILING_CLOUD), None)
+    if cloud is None or not isinstance(cloud.placement, RoomPlacement):
+        return None
+    try:
+        return cloud_tilt_stored(cloud.placement.yaw_deg, project_facing(scheme), cloud.placement.tilt_deg)
+    except ValueError:
+        return None
+
+
 def scheme_facts(scheme: Scheme) -> dict[str, object]:
     """表單旁邊要給人看的方案事實：房間、主位、兩支喇叭現在在哪、喇叭類型、有沒有家具。"""
     room = scheme.scene.room_m
@@ -178,7 +191,7 @@ def scheme_facts(scheme: Scheme) -> dict[str, object]:
             "surrounding_m": surrounding_offsets(scheme),
             "furniture": len(scheme.furniture or ()),
             "has_cloud": any(item.kind == FurnitureKind.CEILING_CLOUD for item in scheme.furniture or ()),
-            "cloud_tilt_default": DEFAULT_CLOUD_TILT_DEG.model_dump(),
+            "cloud_tilt_default": DEFAULT_CLOUD_TILT_DEG.model_dump(), "cloud_tilt_deg": spoken_cloud_tilt(scheme),
             "front_wall_guess": front, "seat_locked_note": SEAT_LOCKED_NOTE, "zoned": zoned}
 
 

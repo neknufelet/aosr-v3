@@ -29,7 +29,7 @@ from aosr.reporting import furniture_layout
 from aosr.reporting.display import FURNITURE_FIELDS, FURNITURE_KINDS, FURNITURE_MATERIALS
 from aosr.reporting.scheme import FurnitureSpec, Scheme, absolute_furniture, project_facing, speaker_pair_ids
 from aosr.search.furniture_prefilter import PLACEMENT_NAMES, scheme_placement_hits
-from aosr.search.layout import cloud_center_xy
+from aosr.search.layout import cloud_center_xy, cloud_tilt_pose, cloud_tilt_stored
 
 
 # 尺寸與來源只住這裡；下列位置已是施工單指定的相對座標，不在瀏覽器推算。
@@ -73,7 +73,7 @@ class InputEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     scheme: dict[str, object]
     action: Literal["furniture", "remove_furniture", "shortcut", "centre_axis", "setup", "speaker_kind", "representative", "mount", "wall_preset",
-                    "follow_mount_height"]
+                    "follow_mount_height", "cloud_tilt"]
     value: str | bool
     wall: str | None = None
 
@@ -330,6 +330,31 @@ def _follow_mount_height(document: dict[str, object], setup: dict[str, object]) 
         point["z"] = height
 
 
+def _cloud_tilt(document: dict[str, object], value: str | bool) -> None:
+    """02 天雲固定傾角：照搜尋同一條換算（正負照天雲深度方向與聆聽方向，cloud_tilt_stored），最高點留在原高、
+    傾斜那一端往下（cloud_tilt_pose）；以前直接寫裸值，正方向跟搜尋相反、角度大了會穿出天花（Astra 審包三＋四第 5 條）。"""
+    try:
+        wanted = float(str(value))
+    except ValueError as error:
+        raise InputShapeError("傾角要填數字") from error
+    if isinstance(value, bool) or not math.isfinite(wanted) or abs(wanted) >= 90.0:
+        raise InputShapeError("傾角要在 −90° 到 90° 之間")
+    cloud = next((item for item in _items(document) if item.get("kind") == "ceiling_cloud"), None)
+    if cloud is None:
+        raise InputShapeError("這份方案沒有天雲")
+    placement = cast(dict[str, object], cloud["placement"])
+    try:
+        facing = project_facing(Scheme.model_validate(document))
+        tilt = cloud_tilt_stored(float(cast(float, placement["yaw_deg"])), facing, wanted)
+    except (ValidationError, ValueError) as error:
+        raise InputShapeError(f"定不出天雲往哪邊傾：{error}") from error
+    centre = list(cast(list[float], placement["bottom_center_m"]))
+    centre[2] = cloud_tilt_pose(float(cast(float, cloud["depth_m"])), float(cast(float, cloud["height_m"])), float(centre[2]),
+                                float(cast(float, placement.get("tilt_deg") or 0.0)), tilt)
+    placement["bottom_center_m"] = centre
+    placement["tilt_deg"] = tilt
+
+
 def edit_input(request: InputEdit, capabilities: CapabilityTable,
                directivity: DirectivityDefaults) -> dict[str, object]:
     """只回一份填好的方案；不存檔、不改喇叭 z、不改不能編輯的原件。"""
@@ -361,6 +386,8 @@ def edit_input(request: InputEdit, capabilities: CapabilityTable,
         if value not in SHORTCUTS:
             raise InputShapeError("快捷只收工作或聆聽")
         _shortcut(document, str(value))
+    elif action == "cloud_tilt":
+        _cloud_tilt(document, value)
     else:
         _speaker_edit(document, action, value)
     setup = cast(dict[str, object] | None, document.get("speaker_setup"))

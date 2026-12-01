@@ -109,6 +109,15 @@ def _pretend_done(data_dir: Path, launcher: FakeLauncher, jobs: SearchJobs, job_
     _finish(jobs, job_id, 0, start=0, auto=0)
 
 
+def _never_searched(page: Page) -> None:
+    """沒搜過的方案剛讀進來：方案事實寫著書架喇叭、沒有上一場可沿用、喇叭格照方案（不給填）。"""
+    expect(page.locator("#facts-list")).to_contain_text("書架喇叭")
+    expect(page.locator("#form-block")).to_have_attribute("data-previous", "read")
+    expect(page.locator("#previous-message")).to_have_text("")  # 老闆 12-01：沒搜過就不講「還沒搜過」那一句
+    expect(page.locator("#previous-menu")).to_be_hidden()  # 一場都沒有：「沿用之前的設定」整行不出現
+    expect(page.locator("#speaker-fields")).to_be_hidden()
+
+
 def test_scheme_to_preview_start_progress_stop_and_result(browser: Browser, tmp_path: Path,
                                                          monkeypatch: pytest.MonkeyPatch) -> None:
     """抓表單沒照填的送、預覽沒擋改過的表單、開了沒進清單、進度與進度頁連結沒接上、停止沒放記號、做完沒法放進結果清單。"""
@@ -123,11 +132,7 @@ def test_scheme_to_preview_start_progress_stop_and_result(browser: Browser, tmp_
     monkeypatch.setattr(search_jobs_module, "select_refined", fake)
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#facts-list")).to_contain_text("書架喇叭")
-        expect(page.locator("#form-block")).to_have_attribute("data-previous", "read")
-        expect(page.locator("#previous-message")).to_have_text("")  # 老闆 12-01：沒搜過就不講「還沒搜過」那一句
-        expect(page.locator("#previous-menu")).to_be_hidden()  # 一場都沒有：「沿用之前的設定」整行不出現
-        expect(page.locator("#speaker-fields")).to_be_hidden()
+        _never_searched(page)
         body = _body()
         _fill(page, body)
         _preview(page)

@@ -221,8 +221,11 @@ def test_the_cloud_angle_is_fixed_or_searched(browser: Browser, tmp_path: Path) 
         expect(page.locator("#cloud-angle")).to_have_value("0")
         page.fill("#cloud-angle", "5")
         page.locator("#cloud-angle").press("Tab")
-        page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
-        assert tilt() == 5.0
+        # 等這一次真的存好（「已存」可能是上一下加天雲留下的那一句，Astra 審包三＋四低 17）；固定角度跟搜尋同一個正方向：
+        # 這間前牆 x0，搜尋取 +5° 時引擎存的天雲本地轉角是 −5°（Astra 審包三＋四第 5 條），格子照講法顯示 5。
+        page.wait_for_function("window.pendingSaves() === null")
+        assert tilt() == -5.0
+        expect(page.locator("#cloud-angle")).to_have_value("5")
         page.click("#tilt-search")
         expect(page.locator("#cloud-tilt-fields")).to_be_visible()
         expect(page.locator("#cloud-tilt-high")).to_have_value("15")
