@@ -28,6 +28,9 @@ from aosr.geometry.shell_faces import (
 
 ComplexArray = NDArray[np.complex128]
 
+# 鏡射前數鏡像源時一次算幾格「鏡像源 × 平面」的高度；只管記憶體，不影響答案。
+_HEIGHT_CELLS_PER_CHUNK = 4_000_000
+
 
 @dataclass(frozen=True)
 class ShellPathTable:
@@ -64,15 +67,41 @@ class _Level:
     images: FloatArray
 
 
-def _mirror(level: _Level, faces: ShellFaces, tol_m: float) -> _Level:
-    """對每一個平面鏡射一次；同一平面連續兩次、或鏡像源不在平面朝空氣那一側的都不鏡射。"""
+def _mirror(level: _Level, faces: ShellFaces, tol_m: float, room: int) -> _Level | None:
+    """對每一個平面鏡射一次；同一平面連續兩次、或鏡像源不在平面朝空氣那一側的都不鏡射。
+
+    新的鏡像源超過 ``room`` 個就回 None、什麼都不配置：第一趟一段一段只數（每段只配置「這段鏡像源 × 平面數」
+    那麼大，數完就丟），整階沒超過，第二趟才建。整階先建好再數，面多的房一階就是幾百萬個、還沒數到就記憶體
+    不夠（Astra 補審 #1311-5；第二輪第 6 條：第一趟不准留著前幾段的結果）。
+    """
     last = level.images[:, -1, :]
-    heights = last @ faces.plane_normals.T - faces.plane_offsets[None, :]
-    allowed = heights > tol_m
-    if level.chains.shape[1]:
-        allowed[np.arange(len(last)), level.chains[:, -1]] = False
-    parent, plane = np.nonzero(allowed)
-    mirrored = last[parent] - 2.0 * heights[parent, plane][:, None] * faces.plane_normals[plane]
+    step = max(1, _HEIGHT_CELLS_PER_CHUNK // max(1, faces.plane_count))
+
+    def allowed_in(begin: int) -> tuple[FloatArray, BoolArray]:
+        heights = last[begin:begin + step] @ faces.plane_normals.T - faces.plane_offsets[None, :]
+        allowed = heights > tol_m
+        if level.chains.shape[1]:
+            allowed[np.arange(len(heights)), level.chains[begin:begin + step, -1]] = False
+        return heights, allowed
+
+    found = 0
+    for begin in range(0, len(last), step):
+        found += int(np.count_nonzero(allowed_in(begin)[1]))
+        if found > room:
+            return None
+    parent = np.empty(found, dtype=np.int64)
+    plane = np.empty(found, dtype=np.int64)
+    height = np.empty(found, dtype=np.float64)
+    filled = 0
+    for begin in range(0, len(last), step):
+        heights, allowed = allowed_in(begin)
+        chunk_parent, chunk_plane = np.nonzero(allowed)
+        stop = filled + len(chunk_parent)
+        parent[filled:stop] = chunk_parent + begin
+        plane[filled:stop] = chunk_plane
+        height[filled:stop] = heights[chunk_parent, chunk_plane]
+        filled = stop
+    mirrored = last[parent] - 2.0 * height[:, None] * faces.plane_normals[plane]
     chains = np.concatenate((level.chains[parent], plane[:, None]), axis=1)
     images = np.concatenate((level.images[parent], mirrored[:, None, :]), axis=1)
     return _Level(np.asarray(chains, dtype=np.int64), np.asarray(images, dtype=np.float64))
@@ -175,11 +204,12 @@ def shell_path_table(
     blocked_count = 0
     total = 0
     for order in range(1, max_order + 1):
-        level = _mirror(level, faces, tol_m)
-        total += len(level.chains)
-        if total > max_images:
+        mirrored = _mirror(level, faces, tol_m, max_images - total)
+        if mirrored is None:
             raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{max_order} 階）："
                              "請在 Rhino 把模型簡化（合併小面）或降低反射階數")
+        level = mirrored
+        total += len(level.chains)
         traced = _trace(level, rcv, src, faces, tol_m)
         blocked_count += int(traced.blocked.sum())
         keep = _distinct(level, traced, tol_m)
@@ -314,10 +344,11 @@ def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], re
     total = 0
     pruned = float("inf")
     for order in range(1, max_order + 1):
-        level = _mirror(level, faces, tol_m)
-        total += len(level.chains)
-        if total > max_images:
+        mirrored = _mirror(level, faces, tol_m, max_images - total)
+        if mirrored is None:
             raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{order} 階）")
+        level = mirrored
+        total += len(level.chains)
         distance = np.linalg.norm(level.images[:, -1, :] - rcv[None, :], axis=1)
         over = distance > max_length_m
         if over.any():
@@ -336,14 +367,20 @@ def shell_window_paths(faces: ShellFaces, source: tuple[float, float, float], re
 
 
 def shell_order_lower_bound_m(faces: ShellFaces, source: tuple[float, float, float],
-                              receiver: tuple[float, float, float], *, order: int, tol_m: float) -> float | None:
+                              receiver: tuple[float, float, float], *, order: int, tol_m: float,
+                              max_images: int = SHELL_MAX_IMAGE_SOURCES) -> float | None:
     """``order`` 階以上每一條路徑總長的下界：第 ``order`` 階全部鏡像源離接收點最近的那一個（理由同
     :func:`shell_window_paths`）；那一階一個鏡像源都沒有就是 None。"""
     src = _check_point("聲源", source, faces, tol_m)
     rcv = _check_point("接收點", receiver, faces, tol_m)
     level = _Level(np.zeros((1, 0), dtype=np.int64), src[None, None, :].copy())
-    for _ in range(order):
-        level = _mirror(level, faces, tol_m)
+    total = 0
+    for step in range(1, order + 1):
+        mirrored = _mirror(level, faces, tol_m, max_images - total)
+        if mirrored is None:
+            raise ValueError(f"鏡像源超過 {max_images} 個（{faces.plane_count} 個面、{step} 階）")
+        level = mirrored
+        total += len(level.chains)
     if not len(level.chains):
         return None
     return float(np.linalg.norm(level.images[:, -1, :] - rcv[None, :], axis=1).min())
