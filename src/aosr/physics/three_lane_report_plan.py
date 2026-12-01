@@ -18,7 +18,9 @@
 - 晚期分格照房間殼那一支的格邊長，不是長方體那一路的每面 n×n。
 - 家具與天雲（第四刀 b）：跟長方體那一路同一套（:mod:`aosr.physics.plan_furniture`）——牆面路徑濾家具、家具一次反射加在
   已乘散射的反射和上、整件吸音量用同一個 ε 進晚期一族（分母用平面算的各圖層面積），不進有限元素。
-- 還不收：牆面上的矩形分區、剛性牆（材料是 None）。
+- 牆面上的矩形分區（第四刀 d）：照外框那一面的座標切開平面的牆，每一區一個子圖層（:mod:`aosr.geometry.plan_zones`），
+  材料與散射照那一區；鏡像法、晚期分格、有限元素網格都逐圖層，同一面牆的子圖層共用一個平面。
+- 還不收：剛性牆（材料是 None）。
 """
 from __future__ import annotations
 
@@ -41,6 +43,7 @@ from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.shell_lane import SHELL_FORM_FACTOR_SPLITS, SHELL_GEOMETRY_TOL_M, SHELL_PATCH_EDGE_M
 from aosr.config.three_lane_crossover import EYRING_COEFFICIENT_S_PER_M, SCHROEDER_COEFFICIENT_SI, SCHROEDER_T60_BANDS_HZ
 from aosr.geometry.plan_walls import CEILING, CORNERS, FLOOR, PlanFrame, PlanLimits, PlanWalls
+from aosr.geometry.plan_zones import plan_wall_of, zoned_room_shell
 from aosr.geometry.shell_faces import ShellFaces, shell_faces
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstructionNote, SurfaceMaterial
@@ -60,7 +63,7 @@ from aosr.physics.plan_layer_materials import PlanLayerMaterials
 from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
-from aosr.physics.report_surfaces import WallScattering, report_materials_code
+from aosr.physics.report_surfaces import RectangleZone, WallScattering, ZonesByWall, report_materials_code
 from aosr.physics.shell_geometric_lane import ReflectedHook, ShellAcoustics, solve_shell_early_lane, solve_shell_geometric_lane
 from aosr.physics.shell_late_energy import ShellLateGeometry, shell_late_geometry, solve_shell_late_energy_by_order
 from aosr.physics.shell_paths import shell_path_table
@@ -74,11 +77,20 @@ class PlanRoom:
     plan: PlanWalls
     frame: PlanFrame
     limits: PlanLimits
+    # 外框牆名對那一面的矩形分區（只放有矩形的那幾面，照 Wall 的牆名排；第四刀 d）。
+    zones: tuple[tuple[str, tuple[RectangleZone, ...]], ...] = ()
 
     @classmethod
-    def of(cls, plan: RoomPlan, room: Room) -> PlanRoom:
-        """報表輸入那一格平面（外框是 ``room``）換成這一型；界線用產品設定那一份。"""
-        return cls(plan.plan_walls(room), plan.frame(room), plan_limits())
+    def of(cls, plan: RoomPlan, room: Room, zones_by_wall: ZonesByWall | None = None) -> PlanRoom:
+        """報表輸入那一格平面（外框是 ``room``）換成這一型；界線用產品設定那一份，矩形分區照外框牆名收。"""
+        rectangles = tuple(
+            (wall.wall_name(), cells) for wall in Wall.all()
+            if (cells := tuple(cell for cell in (zones_by_wall or {}).get(wall.wall_name(), ())
+                               if isinstance(cell, RectangleZone))))
+        return cls(plan.plan_walls(room), plan.frame(room), plan_limits(), rectangles)
+
+    def zone_map(self) -> dict[str, tuple[RectangleZone, ...]]:
+        return dict(self.zones)
 
     @property
     def height_m(self) -> float:
@@ -91,7 +103,9 @@ class PlanRoom:
         return self.floor_area_m2() * self.height_m
 
     def layer_areas_m2(self) -> dict[str, float]:
-        """每個圖層（平面牆名、地板、天花）的面積。"""
+        """每個圖層（平面牆名、地板、天花；有分區時是子圖層）的面積。"""
+        if self.zones:
+            return _triangle_areas(plan_faces(self))
         areas: dict[str, float] = {}
         for edge in self.plan.edges(self.limits):
             areas[edge.wall] = areas.get(edge.wall, 0.0) + edge.length_m() * self.height_m
@@ -158,18 +172,33 @@ def _schroeder_hz(room: PlanRoom, t60: Mapping[float, float]) -> float:
     return SCHROEDER_COEFFICIENT_SI * math.sqrt((first + second) / 2.0 / room.volume_m3())
 
 
+def _triangle_areas(faces: ShellFaces) -> dict[str, float]:
+    """外殼三角形逐圖層加總的面積（分區子圖層用）。"""
+    corners = faces.corners[:faces.shell_triangles]
+    cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    areas = 0.5 * np.linalg.norm(cross, axis=1)
+    result: dict[str, float] = {}
+    for triangle, layer in enumerate(faces.layer_of[:faces.shell_triangles]):
+        name = faces.layers[int(layer)]
+        result[name] = result.get(name, 0.0) + float(areas[triangle])
+    return result
+
+
 @lru_cache(maxsize=8)
 def plan_faces(room: PlanRoom) -> ShellFaces:
     """平面描出來的房間殼的面（鏡像法用）；同一間房在行程裡只建一次，回傳的東西不准改。"""
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
-    shell = room.plan.room_shell(room.height_m, room.limits, frame=room.frame)
+    shell = (zoned_room_shell(room.plan, room.height_m, room.limits, room.frame, room.zone_map()) if room.zones else
+             room.plan.room_shell(room.height_m, room.limits, frame=room.frame))
     return shell_faces(shell, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M,
                        planes_by_layer=True)
 
 
 def report_wall_name(room: PlanRoom, layer: str) -> str:
-    """報表上的牆名：前後左右四面與地板天花用外框那一面的名字（跟長方體同一套），四個角的斜牆用平面的名字。"""
-    return layer if layer in CORNERS else room.frame.box_wall(layer)
+    """報表上的牆名：前後左右四面與地板天花用外框那一面的名字（跟長方體同一套），四個角的斜牆用平面的名字；
+    分區的子圖層照它那一面牆（路徑表跟長方體那一路一樣不列區代號）。"""
+    wall = plan_wall_of(layer)
+    return wall if wall in CORNERS else room.frame.box_wall(wall)
 
 
 def layer_impedance_rows(room: PlanRoom, layers: Sequence[str], materials_by_wall: Mapping[Wall, SurfaceMaterial],
@@ -177,7 +206,7 @@ def layer_impedance_rows(room: PlanRoom, layers: Sequence[str], materials_by_wal
                          corner_materials: CornerMaterials | None = None,
                          ) -> dict[str, float | tuple[complex, ...]]:
     """每個圖層的垂直入射阻抗（外框那一面的材料，或斜牆自己給的）；剛性牆照實拒收。"""
-    materials = PlanLayerMaterials.of(room.frame, layers, corner_materials)
+    materials = PlanLayerMaterials.of(room.frame, layers, corner_materials, room.zone_map())
     return _finite(materials.normal_impedances(materials_by_wall, frequencies_hz, density_kg_m3=density_kg_m3,
                                                sound_speed_m_s=sound_speed_m_s), materials)
 
@@ -220,7 +249,7 @@ def _prepare_room(room: PlanRoom, materials: tuple[tuple[Wall, SurfaceMaterial],
     faces = plan_faces(room)
     late_geometry = shell_late_geometry(faces, patch_edge_m=SHELL_PATCH_EDGE_M, splits=SHELL_FORM_FACTOR_SPLITS,
                                         tol_m=SHELL_GEOMETRY_TOL_M)
-    layer_materials = PlanLayerMaterials.of(room.frame, faces.layers, dict(corners))
+    layer_materials = PlanLayerMaterials.of(room.frame, faces.layers, dict(corners), room.zone_map())
     fem_frequencies, report_frequencies = low_frequency_axis_frequencies(low_frequency_axis)
     rho_c = density_kg_m3 * sound_speed_m_s
     notes: dict[str, tuple[ConstructionNote, ...]] = {}
@@ -233,7 +262,8 @@ def _prepare_room(room: PlanRoom, materials: tuple[tuple[Wall, SurfaceMaterial],
     fem_walls = wall_normal_impedances(materials_by_wall, fem_frequencies, density_kg_m3=density_kg_m3,
                                        sound_speed_m_s=sound_speed_m_s, notes_by_wall=wall_notes)
     for wall, items in wall_notes.items():
-        merge_construction_notes(notes, wall.wall_name(), items)
+        if wall in layer_materials.used_walls():  # 分了區的牆只拿來墊位，註記照各區自己的
+            merge_construction_notes(notes, wall.wall_name(), items)
     fem_corners = layer_materials.own_normal_impedances(fem_frequencies, density_kg_m3=density_kg_m3,
                                                         sound_speed_m_s=sound_speed_m_s, notes=notes)
     impedance_fine = normal(report_frequencies)
@@ -384,6 +414,6 @@ def solve_plan_reports(
             plan=room.plan, frame=room.frame, limits=room.limits, candidates={"case": (dict(sources), dict(receivers))},
             wall_impedances=prepared.fem_wall_impedances, frequencies_hz=prepared.fem_frequencies_hz,
             density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
-            layer_impedances=prepared.fem_corner_impedances)["case"]
+            layer_impedances=prepared.fem_corner_impedances, zones=room.zone_map() or None)["case"]
     return {(source_name, receiver_name): _pair_report(shared, source, receiver, energies[(source_name, receiver_name)])
             for source_name, source in sources.items() for receiver_name, receiver in receivers.items()}

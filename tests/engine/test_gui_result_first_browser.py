@@ -9,10 +9,14 @@ from pathlib import Path
 import httpx
 from playwright.sync_api import Browser, ConsoleMessage, Page, expect
 
+from aosr.config.capabilities import load_capabilities
+from aosr.config.paths import config_path
 from aosr.gui.caveats import CaveatItem
 from aosr.gui.result_summary import ResultSummary
 from aosr.reporting.result import SchemeResult
 from tests.engine.test_gui_browser import RUN_ID, _save, _serve, browser as browser, result as result
+from tests.engine.test_scheme_pipeline import _scheme
+from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _run, _with_plan
 
 
 def test_the_first_screen_is_the_result_and_the_details_open_on_demand(
@@ -45,6 +49,7 @@ def test_the_first_screen_is_the_result_and_the_details_open_on_demand(
             expect(page.locator("#result-room circle.rs-mark")).to_have_count(1)
             expect(page.locator("#result-room circle.rs-ear")).to_have_count(2)
             expect(page.locator("#result-room polygon")).to_have_count(0)
+            expect(page.locator("#result-room line.rs-edge")).to_have_count(12)  # 長方形：外框 12 條邊
             # 頻響分頁先開：主位頻響一支喇叭一條，圖例同數。
             speakers = {item["role"] for item in data["frequency_responses"]}
             expect(page.locator("#summary-chart .rs-key .rs-swatch")).to_have_count(len(speakers))
@@ -87,3 +92,24 @@ def _figures(page: Page, summary: ResultSummary, unsure: list[CaveatItem]) -> No
     expect(page.locator("#unsure-button")).to_have_text(f"{len(unsure)} 處可能不準 ▸")
     expect(page.locator("#unsure-title")).to_have_text(f"{len(unsure)} 處可能不準")
     expect(page.locator("#unsure-list li .rs-why")).to_have_text([f"{item.short} ▸" for item in unsure])
+
+
+def test_a_cut_room_is_drawn_with_its_real_walls(tmp_path: Path, browser: Browser) -> None:
+    """後兩角各切 0.8 m 的房間（#1450）：3D 照地板輪廓畫，六段牆各三條邊（地板、天花、直立），不是外框的 12 條。"""
+    cut = _run(_with_plan(_scheme("wall-1"), _plan(back_left=BACK_CUT, back_right=BACK_CUT)),
+               load_capabilities(config_path("capabilities.toml")))
+    _save(tmp_path, cut)
+    with _serve(tmp_path) as base:
+        with httpx.Client(base_url=base, trust_env=False, timeout=120) as client:
+            outline = client.get(f"/api/results/{RUN_ID}").json()["plan"]["outline"]
+        assert len(outline) == 6
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            expect(page.locator("#result-room line.rs-edge")).to_have_count(18)
+            expect(page.locator("#result-room circle.rs-mark")).to_have_count(1)
+            assert errors == []
+        finally:
+            page.close()

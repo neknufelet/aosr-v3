@@ -143,8 +143,15 @@ function drawRoom() {
     const points = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => at(onFace(patch.wall, size, u, v)).map((n) => n.toFixed(1)).join(","));
     parts.push(svg("polygon", {points: points.join(" "), class: "rs-patch", "data-wall": patch.wall}));
   }
-  for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) {
-    const [a, b] = [at(corner(i)), at(corner(i | bit))];
+  // 切角或推牆的房間（plan_view 的 outline）照真的地板輪廓畫：地板、天花各一圈，每個角一條直立邊；長方形照外框。
+  const outline = first.view.plan.outline, edges = [];
+  if (outline) outline.forEach(([x, y], i) => {
+    const [nx, ny] = outline[(i + 1) % outline.length];
+    edges.push([[x, y, 0], [nx, ny, 0]], [[x, y, size.Lz], [nx, ny, size.Lz]], [[x, y, 0], [x, y, size.Lz]]);
+  });
+  else for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) edges.push([corner(i), corner(i | bit)]);
+  for (const [from, to] of edges) {
+    const [a, b] = [at(from), at(to)];
     parts.push(svg("line", {x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: "rs-edge"}));
   }
   const xyz = (point) => [point.x, point.y, point.z];

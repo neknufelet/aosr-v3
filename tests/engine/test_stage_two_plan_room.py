@@ -26,7 +26,6 @@ from aosr.physics.shell_paths import shell_path_table, shell_window_paths
 from aosr.physics.three_lane_report import ThreeLaneReport
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 from aosr.reporting import physics_stage, pipeline
-from aosr.reporting.run_views import build_views
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs, checked_scheme_inputs
@@ -262,16 +261,9 @@ def test_plan_report_from_the_box_lane_is_refused(capabilities: CapabilityTable,
         _run(_with_plan(_scheme("wall-1"), _plan()), capabilities)
 
 
-def test_results_page_refuses_a_plan_room(box_and_flat: tuple[SchemeResult, SchemeResult]) -> None:
-    """結果頁資料還只會畫長方形：帶平面的結果直接擋（#1403 審查）。"""
-    _, flat = box_and_flat
-    with pytest.raises(ValueError, match="非長方形"):
-        build_views(flat, {}, None)
-
-
 def test_whole_wall_materials_reach_the_plan_lane(capabilities: CapabilityTable) -> None:
     """整面一種材料（牆面分區那一格，構造與實測也走這一格）可以進非長方形房間，跑得完、六類照算；
-    牆面上的矩形分區照舊擋（#1403 審查）。構造要雙精度子行程，這裡用固定阻抗的整面分區驗路有通。"""
+    牆面上的矩形分區見 test_plan_zones。構造要雙精度子行程，這裡用固定阻抗的整面分區驗路有通。"""
     document = _with_plan(_scheme("wall-1"), _plan(back_left=BACK_CUT, back_right=BACK_CUT)).model_dump(mode="json")
     scene = document["scene"]
     walls = scene.pop("impedance_pa_s_per_m_by_wall")
@@ -282,9 +274,3 @@ def test_whole_wall_materials_reach_the_plan_lane(capabilities: CapabilityTable)
         assert pair.report.capability.status == "experimental"
     assert {item.state for item in result.candidate.evaluations
             if item.category is QualityCategory.REFLECTIONS_AND_ECHO} == {EvaluationState.MEASURED}
-    scene["surface_zones_by_wall"]["ceiling"] = [{"area": "rectangle", "id": "r0", "u_m": [0.0, 1.0], "v_m": [0.0, 4.1],
-        "material": {"kind": "constant_impedance", "impedance_pa_s_m": 2000.0}},
-        {"area": "rectangle", "id": "rest", "u_m": [1.0, 6.3], "v_m": [0.0, 4.1],
-         "material": {"kind": "constant_impedance", "impedance_pa_s_m": 2000.0}}]
-    with pytest.raises(ValueError, match="矩形分區"):
-        Scheme.model_validate(document)
