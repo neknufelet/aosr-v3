@@ -90,7 +90,7 @@ function drawSchemeMenu() {
   $("all-schemes").hidden = allSchemes || names.length <= 5;
   $("all-schemes").textContent = `看全部方案（${names.length} 份）`;
 }
-function formHasEdits() { return runEdited || window.zonePageHasEdits(); }
+function formHasEdits() { return runEdited || designOwed || window.zonePageHasEdits(); }
 // 換方案、離開這一頁之前先把還沒存的自動存一次（app.js 的 flushAutosave）。存不進去（圖面檢查沒過、伺服器不收）才問：
 // 取消（留下來改好）或不存走。回 false 時 leaveProblem 是空字串（使用者按了取消）。
 let leaveProblem = "";
