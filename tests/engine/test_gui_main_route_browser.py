@@ -61,6 +61,8 @@ def test_back_to_01_on_a_computed_scheme_saves_a_copy_and_never_gets_stuck(tmp_p
         page.wait_for_function("!pendingRoomResize()")
         page.wait_for_function(READY)
         expect(page.locator("#save-id")).to_have_value(COPY)
+        # 頂列尺寸跟輸入格同一個數字（逐頁審查第 7 條：以前存不進去時頂列還是舊尺寸）。
+        expect(page.locator("#top-room-size")).to_contain_text(f"{round(room.Ly * 0.7, 2):g}")
         floor = page.locator('#initial-materials .initial-row[data-group="floor"]')
         floor.click()
         page.locator("#initial-materials .initial-pick button").filter(has_text="混凝土地板").click()

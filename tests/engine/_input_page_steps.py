@@ -69,13 +69,14 @@ EXAMPLE = "example"
 
 
 def open_example_scheme(page: Page, base_url: str, data_dir: Path, name: str = EXAMPLE, *,
-                        template: str | None = None) -> dict[str, object]:
+                        template: str | None = None, new_room: bool = False) -> dict[str, object]:
     """開頁先開一份存好的範例（#1265 單元 5a）：向這一台伺服器要 /api/example（範本，``template`` 指定哪一份，
     沒給是開頁預設那份）的方案，只把方案代號換成 ``name``、原樣存成 ``data_dir/schemes/<name>.json``，
     用 ``<base_url>/?scheme=<name>`` 打開；等到表單是那一份、``main`` 沒鎖、``inputBusy``（頁面忙碌旗）為假才回來。
     單元 5 起開頁不再把沒存的範本放進表單，只需要「開著一份方案」的考題都走這一步，起點跟舊開法一樣
     （test_gui_input_open_example_browser 守）。回傳存下去的那一份。"""
-    query = "" if template is None else f"?template={quote(template)}"
+    # new_room：照「開一間新的」那一份要（參考房六面一般硬牆面，12-01）。
+    query = ("" if template is None else f"?template={quote(template)}") + (("&" if template else "?") + "new=1" if new_room else "")
     reply = page.request.get(f"{base_url}/api/example{query}")
     assert reply.ok, reply.text()
     scheme = cast(dict[str, object], reply.json()["scheme"]) | {"scheme_id": name}
