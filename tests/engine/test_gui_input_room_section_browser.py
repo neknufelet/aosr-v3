@@ -652,7 +652,7 @@ def test_original_pointing_at_an_archived_scheme_says_it_is_not_in_the_list(tmp_
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _ready(page)
-        _confirm(page)  # 封存前那一句「確定封存嗎？」按確定
+        _confirm(page)  # 刪掉前那一句確認按確定
         archive_scheme(page, BEFORE)
         page.wait_for_function("name => !schemeNames.includes(name)", arg=BEFORE)
         _opened(page, ROOM)

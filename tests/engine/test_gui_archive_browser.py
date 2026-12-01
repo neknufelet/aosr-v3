@@ -8,11 +8,11 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import Browser, Dialog, Locator, Page, Request, expect
+from playwright.sync_api import Browser, Dialog, Locator, Page, expect
 
 from aosr.geometry.shoebox import Room
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import (archive_scheme, check_result, close_results, no_autosave, open_archived, open_example_scheme, open_results, open_scheme, press_save, press_save_as, result_row, reveal)
+from tests.engine._input_page_steps import (archive_scheme, check_result, close_results, no_autosave, open_archived, open_example_scheme, open_results, open_scheme, press_save, result_row, reveal)
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import BUTTON_LOOK_JS, _assert_quiet, _open, _serve, browser, result
@@ -35,9 +35,10 @@ def _clear_messages(page: Page) -> None:
     page.evaluate("() => { document.getElementById('messages').textContent = ''; }")
 
 
-def test_open_form_archive_restore_then_save_keeps_unsaved_changes(
+def test_deleting_the_open_scheme_drops_its_unsaved_edits_and_opens_another(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """三種結果狀態（沒結果、失敗、算完）在同一頁輪流做（#972 由三格參數合成一題，每格斷言原樣保留）。"""
+    """三種結果狀態（沒結果、失敗、算完）在同一頁輪流做（#972 由三格參數合成一題）。#1264 IA01c 第二刀：頂條「刪掉這一間」
+    刪的是開著的那一份，沒存的改動跟著丟，頁面改開剩下最近存的那一份；救回來的是刪之前存的那一份，不是表單上的。"""
     cases = {run_status: _renamed(result, f"{result.scheme.scheme_id}-{run_status}")
              for run_status in ("no_result", "failed", "done")}
     for index, (run_status, item) in enumerate(cases.items()):
@@ -49,58 +50,42 @@ def test_open_form_archive_restore_then_save_keeps_unsaved_changes(
         _confirm(page)
         for run_status, item in cases.items():
             name = item.scheme.scheme_id
-            before = (tmp_path / "schemes" / f"{name}.json").read_bytes()
+            saved = tmp_path / "schemes" / f"{name}.json"
+            before = saved.read_bytes()
             open_scheme(page, name)
             expect(page.locator("#save-id")).to_have_value(name)
-            no_autosave(page)  # 考的是封存、搬回不動表單上沒存的改動；自動存檔另有考卷
+            no_autosave(page)  # 考的是刪掉時沒存的改動不寫回去；自動存檔另有考卷
             in_step(page, "#room-Lx").fill("6.7")
             archive_scheme(page, name)
-            expect(page.locator("#scheme-archive-notice")).to_be_visible()
+            page.wait_for_function("name => openedId !== null && openedId !== name && !inputBusy"
+                                   " && !document.querySelector('main').inert", arg=name)
+            expect(page.locator("#scheme-name")).to_have_text(page.evaluate("openedId"))
+            assert not saved.exists(), run_status
             _expand_archived(page)
             _package_row(page, name).get_by_role("button", name="搬回", exact=True).click()
-            expect(page.locator("#scheme-archive-notice")).to_be_hidden()
-            expect(in_step(page, "#room-Lx")).to_have_value("6.7")
-            _clear_messages(page)
-            if run_status == "done":
-                original = tmp_path / "schemes" / f"{name}.json"
-                assert original.read_bytes() == before
-                press_save_as(page, "restored-copy")
-                expect(page.locator("#save-id")).to_have_value("restored-copy")
-                assert json.loads((original.parent / "restored-copy.json").read_text())["scene"]["room_m"]["Lx"] == 6.7
-                assert original.read_bytes() == before
-                continue
-            def is_save(request: Request, name: str = name) -> bool:
-                return request.method == "PUT" and request.url.endswith(f"/api/schemes/{name}")
+            expect(page.locator(f'[data-scheme="{name}"] .home-open b')).to_have_text(name)
+            assert saved.read_bytes() == before, run_status
             close_results(page)
-            with page.expect_request(is_save) as saved:
-                press_save(page)
-            assert "if-none-match" not in saved.value.headers, run_status
-            expect(page.locator("#messages")).to_have_text("方案已儲存")
-            document = page.request.get(f"{base}/api/schemes/{name}").json()["scheme"]
-            assert document["scene"]["room_m"]["Lx"] == float("6.7"), run_status
         _assert_quiet(watched)
 
 
-def test_restore_other_package_does_not_reconnect_open_form(
+def test_restoring_a_package_leaves_the_open_scheme_alone(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """救回別間：開著的那一份不換、表單上的改動照留，存檔照樣存進開著的那一份。"""
     name = result.scheme.scheme_id
     _saved(tmp_path, result)
     other = result.model_copy(update={"scheme": result.scheme.model_copy(update={"scheme_id": "other-scheme"})})
     _saved(tmp_path, other)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        open_scheme(page, name)
-        expect(page.locator("#save-id")).to_have_value(name)
-        in_step(page, "#room-Lx").fill("6.7")
         _confirm(page)
-        archive_scheme(page, name)
-        expect(page.locator("#scheme-archive-notice")).to_be_visible()
         archive_scheme(page, "other-scheme")
-        expect(_package_row(page, "other-scheme")).to_be_attached()
+        page.wait_for_function("name => openedId === name && !inputBusy && !document.querySelector('main').inert", arg=name)
+        no_autosave(page)  # 考的是救回不動表單；自動存檔另有考卷
+        in_step(page, "#room-Lx").fill("6.7")
         open_archived(page)
         _package_row(page, "other-scheme").get_by_role("button", name="搬回", exact=True).click()
         expect(_package_row(page, "other-scheme")).not_to_be_attached()
-        expect(page.locator("#scheme-archive-notice")).to_be_visible()
         expect(page.locator("#save-id")).to_have_value(name)
         expect(in_step(page, "#room-Lx")).to_have_value("6.7")
         close_results(page)
@@ -119,6 +104,7 @@ def test_archive_confirmation_uses_server_count_for_broken_result(
         _saved(tmp_path, item)
         _bundle(tmp_path, item, run_id, "failed" if identity_source == "state" else "none")
         _path(tmp_path, "results", run_id).write_text("{")
+    _saved(tmp_path, _renamed(result, "keep"))  # 刪掉開著的那一份會改開別間：留一份，兩格刪完都不回空畫面
     expected_results = ["a" * 32]
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -129,7 +115,6 @@ def test_archive_confirmation_uses_server_count_for_broken_result(
             archive_scheme(page, name)
             expect(page.locator(f'[data-scheme="{name}"] .home-open b')).not_to_be_attached()
             assert f"{len(expected_results)} 筆結果" in messages[index], identity_source
-            expect(page.locator("#messages")).to_contain_text(f"{len(expected_results)} 筆結果")
             _expand_archived(page)
             expect(_package_row(page, name).locator("td").nth(2)).to_have_text(f"{len(expected_results)} 筆")
         _assert_quiet(watched)
@@ -230,7 +215,7 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
         open_example_scheme(page, base, tmp_path)
         open_scheme(page, name)
         expect(page.locator("#save-id")).to_have_value(name)
-        no_autosave(page)  # 考的是封存整份方案時表單上沒存的改動留著；自動存檔另有考卷
+        no_autosave(page)  # 考的是刪掉開著的那一份時沒存的改動不寫回去；自動存檔另有考卷
         in_step(page, "#room-Lx").fill("6.7")
         row = _row(page, "a" * 32)
         archive = row.get_by_role("button", name="封存")
@@ -252,9 +237,11 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
             expect(_row(page, run_id)).to_have_count(0)
         expect(page.locator(f'[data-scheme="{name}"] .home-open b')).to_have_count(0)
         assert messages and f"{len(ids)} 筆結果" in messages[0]
-        assert "設定檔" in messages[0] and "下拉和清單都看不到" in messages[0]
-        expect(page.locator("#scheme-archive-notice")).to_have_text("這份方案已封存，存檔會用這個名字重新建一份")
-        expect(in_step(page, "#room-Lx")).to_have_value("6.7")
+        assert "救回刪掉的" in messages[0]
+        # 刪的是開著的那一份（#1264 IA01c 第二刀）：改開剩下的那一份（開頁存的範例），表單不再留著刪掉的那一份。
+        page.wait_for_function("name => openedId !== null && openedId !== name && !inputBusy"
+                               " && !document.querySelector('main').inert", arg=name)
+        expect(page.locator("#save-id")).not_to_have_value(name)
         open_results(page)
         expect(page.locator("#archived")).to_be_visible()
         open_archived(page)
@@ -270,21 +257,28 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
         open_results(page)
         expect(page.locator("#archived")).to_be_hidden()
         expect(page.locator("#messages")).to_contain_text("已搬回")
+        assert page.request.get(f"{base}/api/schemes/{name}").json()["scheme"]["scene"]["room_m"]["Lx"] != float("6.7")
         _assert_quiet(watched)
 
 
-def test_dropdown_archives_scheme_without_results(
+def test_deleting_the_last_scheme_goes_to_the_empty_start_and_restoring_opens_it(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """只剩一份時「刪掉這一間」：回空畫面（從範本開一份新的那張卡）；卡上「看已封存的方案」救回它，救回來就打開它。"""
     name = result.scheme.scheme_id
     _saved(tmp_path, result)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _confirm(page)
         archive_scheme(page, name)
+        page.wait_for_function("document.body.dataset.inputStart === 'empty' && !inputBusy"
+                               " && !document.querySelector('main').inert")
+        expect(page.locator("#empty-start")).to_be_visible()
         expect(page.locator(f'[data-scheme="{name}"] .home-open b')).to_have_count(0)
-        open_archived(page)
+        page.locator("#empty-archived").click()
         expect(_package_row(page, name).locator("td").nth(2)).to_have_text("0 筆")
         _package_row(page, name).get_by_role("button", name="搬回", exact=True).click()
+        page.wait_for_function("name => openedId === name && document.body.dataset.inputStart === undefined", arg=name)
+        expect(page.locator("#scheme-name")).to_have_text(name)
         expect(page.locator(f'[data-scheme="{name}"] .home-open b')).to_have_text(name)
         _assert_quiet(watched)
 
@@ -558,26 +552,3 @@ def test_poll_and_save_survive_list_races_and_failures(tmp_path: Path, browser: 
         assert "算完了，但結果清單讀不到：封存清單讀不到" in outcome["failed"]["message"]
         assert outcome["failed"]["message"].endswith("；重新整理頁面後在頂條「算過的結果與比較」裡看")
         assert outcome["saved"] is True
-
-
-
-def test_archived_open_form_can_save_same_name_as_new_scheme(
-        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    name, run_id = result.scheme.scheme_id, "a" * 32
-    _saved(tmp_path, result)
-    _bundle(tmp_path, result, run_id)
-    with _serve(tmp_path) as base, _open(browser, base) as watched:
-        page = watched.page
-        _confirm(page)
-        open_scheme(page, name)
-        expect(page.locator("#save-id")).to_have_value(name)
-        _row(page, run_id).get_by_role("button", name="封存").click()
-        expect(page.locator("#scheme-archive-notice")).to_be_visible()
-        close_results(page)
-        in_step(page, "#room-Lx").fill(str(result.scheme.scene.room_m.Lx + 0.1))
-        press_save(page)
-        expect(page.locator("#messages")).to_have_text("方案已儲存")
-        expect(page.locator(f'[data-scheme="{name}"] .home-open b')).to_have_text(name)
-        expect(page.locator("#scheme-archive-notice")).to_be_hidden()
-        expect(_row(page, run_id)).to_have_count(0)
-        _assert_quiet(watched)

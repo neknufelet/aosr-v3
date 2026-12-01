@@ -14,7 +14,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._zone_material_steps import open_groups
 from tests.engine._zone_material_steps import pick_fixed_row
-from tests.engine._input_page_steps import archive_then_recreate, no_autosave, open_example_scheme, open_scheme, reveal
+from tests.engine._input_page_steps import no_autosave, open_example_scheme, open_scheme, reveal, turn_down_saves
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._zone_panel_steps import choose_fixed, expect_mode
@@ -192,12 +192,14 @@ def test_a_plan_check_that_fails_once_leaves_the_rule_as_set_and_says_so_on_the_
 
 
 def test_a_refused_save_from_send_to_search_is_explained_on_the_page(tmp_path: Path, browser: Browser) -> None:
-    """開著的那一份從選單封存了（表單留著），資料夾裡又有了同名的方案：新頁把牆面最佳化材料、一面指定材料，按「開始挑材料」，
-    存檔當成新建、照規矩不蓋掉同名的那一份。被擋的原因要寫在新頁上（不跳頁、不是只寫在藏起來的輸入頁）。"""
+    """伺服器不收這一份的存檔（turn_down_saves：同名的那一份已經算過、不能再改）：新頁把牆面最佳化材料、一面指定材料，
+    按「開始挑材料」，存檔被擋。被擋的原因要寫在新頁上（不跳頁、不是只寫在藏起來的輸入頁）。"""
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         name = cast(str, open_example_scheme(page, base, tmp_path)["scheme_id"])
-        before = archive_then_recreate(page, tmp_path, name)
+        before = (tmp_path / "schemes" / f"{name}.json").read_bytes()
+        no_autosave(page)  # 考的是按「開始挑材料」那一次被擋；背景自動存檔會先撞到同一個拒收
+        turn_down_saves(page, name)
         in_step(page, "#zone-page-open").click()
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
