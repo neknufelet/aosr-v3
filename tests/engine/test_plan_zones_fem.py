@@ -1,0 +1,149 @@
+"""非長方形房間的牆面分區進有限元素分片與第二階段搜擺位（票 #1403 第四刀 d2，#1455）。
+
+分片那一路的鑰匙帶分區的位置與各區阻抗（長方體那一路本來就有），求解時照分區切網格；這裡攔下求解那一支，
+看它拿到的分區與阻抗，網格本身逐區吃阻抗見 ``test_plan_zones.test_fem_splits_the_zoned_ceiling``。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import cast
+
+import pytest
+from pydantic import ValidationError
+
+from aosr.config.capabilities import CapabilityTable, load_capabilities
+from aosr.config.paths import config_path
+from aosr.config.room_shell_import import load_room_shell_import_settings
+from aosr.geometry.plan_walls import CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
+from aosr.geometry.plan_zones import ZoneCell, zoned_room_shell
+from aosr.geometry.shoebox import Room, Wall
+from aosr.materials.construction_models import ConstantImpedance
+from aosr.physics.reflection_screen import build_reflection_screen
+from aosr.physics.report_surfaces import RectangleZone
+from aosr.reporting import fem_slices
+from aosr.reporting.fem_slices import solve_slice
+from aosr.reporting.scheme import Scheme
+from aosr.reporting.validation import checked_scheme_inputs
+from aosr.search.seat_lock import check_room_plan
+from tests.engine._directivity import DIRECTIVITY
+from tests.engine._search_run_cases import make_store
+from tests.engine._surface_zone_cases import NEW, rectangle_scene
+from tests.engine.test_plan_zones import _corner_materials, _zoned_document
+from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _with_plan
+
+IDENTITY = "phys-v1:" + "0" * 64
+Seen = list[dict[str, object]]
+
+
+@pytest.fixture(scope="module")
+def capabilities() -> CapabilityTable:
+    return load_capabilities(config_path("capabilities.toml"))
+
+
+def _cut_zoned(document: dict[str, object] | None = None) -> Scheme:
+    """後兩角切 0.8 m、五面各 2×2（每區阻抗不同）、兩面斜牆自己給材質（側牆分了區就得給）。"""
+    item = Scheme.model_validate(_zoned_document() if document is None else document)
+    return _with_plan(item, _plan(back_left=BACK_CUT, back_right=BACK_CUT,
+                                  corner_materials=_corner_materials("back_left", "back_right")))
+
+
+def _recording(seen: Seen) -> object:
+    def record(**kwargs: object) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
+        seen.append(kwargs)
+        candidates = cast(dict[str, tuple[dict[str, object], dict[str, object]]], kwargs["candidates"])
+        count = len(cast(tuple[int, ...], kwargs["frequency_indices"]))
+        return {name: {(s, r): (1.0,) * count for s in sources for r in receivers}
+                for name, (sources, receivers) in candidates.items()}
+    return record
+
+
+def _shard(item: Scheme, capabilities: CapabilityTable) -> fem_slices.FemShard:
+    return solve_slice([item], capabilities=capabilities, directivity=DIRECTIVITY, slices=1, slice_index=0,
+                       physics_identity=IDENTITY)
+
+
+def test_fem_slices_carry_plan_zones(capabilities: CapabilityTable, monkeypatch: pytest.MonkeyPatch) -> None:
+    """分片照分區切網格、逐區取阻抗；鑰匙存讀一圈不變；換一區的材料鑰匙就不同，舊分片不收。"""
+    seen: Seen = []
+    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", _recording(seen))
+    item = _cut_zoned()
+    shard = _shard(item, capabilities)
+    zones = cast(dict[str, tuple[ZoneCell, ...]], seen[0]["zones"])
+    rows = cast(dict[Wall, dict[str, object]], seen[0]["zone_impedances"])
+    assert set(zones) == {"ceiling", "x0", "xL", "y0", "yL"}
+    assert [cell.id for cell in zones["y0"]] == ["r0_c0", "r0_c1", "r1_c0", "r1_c1"]
+    assert zones["y0"][1] == ZoneCell("r0_c1", (0.43 * 6.0, 6.0), (0.0, 0.57 * 3.0))
+    scene = item.scene.surface_zones_by_wall
+    assert scene is not None
+    expected = {cast(RectangleZone, cell).id: cast(ConstantImpedance, cell.material).impedance_pa_s_m for cell in scene["y0"]}
+    n = len(shard.fem_key.frequency_hex)
+    assert rows[Wall.Y0] == expected  # 固定阻抗整條軸同一個值，照長方體那一路交一個數
+    assert set(cast(dict[str, object], seen[0]["layer_impedances"])) == {"back_left", "back_right"}
+    assert fem_slices.FemKey.model_validate_json(shard.fem_key.model_dump_json()) == shard.fem_key
+    energies = fem_slices.energies_from_shards([shard], scheme=item, capabilities=capabilities,
+                                               directivity=DIRECTIVITY, physics_identity=IDENTITY)
+    assert energies and all(values == (1.0,) * n for values in energies.values())
+    document = _zoned_document()
+    cells = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])[NEW])
+    cells["y0"][0]["material"] = {"kind": "constant_impedance", "impedance_pa_s_m": 420.0}
+    changed = _cut_zoned(document)
+    assert _shard(changed, capabilities).fem_key != shard.fem_key
+    with pytest.raises(ValueError, match="鑰匙與方案不同"):
+        fem_slices.energies_from_shards([shard], scheme=changed, capabilities=capabilities, directivity=DIRECTIVITY,
+                                        physics_identity=IDENTITY)
+
+
+def test_fem_key_needs_slanted_walls_beside_zoned_side_walls(capabilities: CapabilityTable,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """鑰匙讀回時核：側牆分了區，那一側切出來的斜牆要自己有阻抗（同方案門口）。"""
+    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", _recording([]))
+    key = _shard(_cut_zoned(), capabilities).fem_key.model_dump(mode="json")
+    rows = key["corner_impedance_hex"]
+    with pytest.raises(ValidationError, match="斜牆要自己有阻抗"):
+        fem_slices.FemKey.model_validate(key | {"corner_impedance_hex": rows[:1]})
+
+
+def test_zone_outside_the_plan_does_not_weigh_in_the_screen(capabilities: CapabilityTable) -> None:
+    """反射篩檢：左牆最後一區（x 5.6–6.0）整塊在後左斜牆外面（左牆到 x 5.2 就轉成斜牆），把它換成很吸音的，
+    篩檢每一對都不動：分了區的牆只照每一區真的在平面裡的面積加權（#1455；之前照外框整塊面積算）。"""
+    def screen(impedance: float) -> dict[str, object]:
+        document = _zoned_document()
+        zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])[NEW])
+        zones["y0"] = [{"area": "rectangle", "id": name, "u_m": u, "v_m": [0.0, 3.0], "material": {
+            "kind": "constant_impedance", "impedance_pa_s_m": value}}
+            for name, u, value in (("in", [0.0, 5.6], 2000.0), ("out", [5.6, 6.0], impedance))]
+        item = _cut_zoned(document)
+        _, documents = checked_scheme_inputs(item, capabilities=capabilities, directivity=DIRECTIVITY)
+        inputs = next(iter(documents.values()))[1]
+        result = build_reflection_screen(inputs, (125.0, 1000.0), materials_by_wall={})
+        return {row.pair: row.round_trip_retained_energy for row in result.pairs}
+
+    hard, soft = screen(2000.0), screen(420.0)
+    assert "y" in hard and hard == soft
+
+
+def test_stage_two_takes_zones_on_a_plan_room(tmp_path: Path) -> None:
+    """非長方形房間牆面上的矩形分區建得了第二階段搜尋目錄（分片的鑰匙帶分區）。"""
+    store, _ = make_store(tmp_path / "work", scene_changes={"plan": _plan().model_dump(mode="json")})
+    scene = store.project.scene.model_dump(mode="json")
+    scene.pop("impedance_pa_s_per_m_by_wall")
+    scene[NEW] = rectangle_scene(only_wall="ceiling")[NEW]
+    zoned = Scheme.model_validate(store.project.model_dump(mode="json") | {"scene": scene})
+    check_room_plan(zoned, store.settings.layout, stage_one=False)
+
+
+def test_zone_edge_microns_from_a_wall_end_is_snapped_at_the_weld_distance() -> None:
+    """左牆前端內推 1 cm、四角切 0.9 m：左牆端點落在 x≈0.8999984，寫在 0.9 的區界離它 1.6 µm。比網格焊接距離
+    還窄的細條會被網格焊成重疊的面（#1455），房間殼照焊接距離貼齊：左牆只剩中間那一區。"""
+    room = Room(5.3, 4.1, 2.7)
+    frame = PlanFrame("x0", room)
+    depth, width = frame.depth_width()
+    plan = PlanWalls(depth, width, SideWall(0.01, 0.0), SideWall(0.0, 0.0), (CornerCut(0.9, 0.9),) * 4)
+    limits = PlanLimits(0.5, 1e-9)
+    zones = {"y0": tuple(ZoneCell(name, u, (0.0, 2.7))
+                         for name, u in (("a", (0.0, 0.9)), ("b", (0.9, 4.4)), ("c", (4.4, 5.3))))}
+    weld = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
+    loose = {t.layer for t in zoned_room_shell(plan, 2.7, limits, frame, zones).shell}
+    snapped = {t.layer for t in zoned_room_shell(plan, 2.7, limits, frame, zones, snap_m=weld).shell}
+    assert {"left.a", "left.b"} <= loose
+    assert {layer for layer in snapped if layer.startswith("left")} == {"left.b"}

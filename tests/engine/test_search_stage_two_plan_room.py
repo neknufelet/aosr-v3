@@ -128,20 +128,6 @@ def test_stage_two_takes_slanted_wall_materials(tmp_path: Path) -> None:
     assert store.project.scene.plan is not None and store.project.scene.plan.corner_materials
 
 
-def test_stage_two_refuses_zones_on_a_plan_room(tmp_path: Path) -> None:
-    """非長方形房間牆面上的矩形分區：單一方案收了（第四刀 d1），有限元素分片的鑰匙還不帶分區，建目錄前照實擋。"""
-    from aosr.search.seat_lock import check_room_plan
-    from tests.engine._surface_zone_cases import NEW, rectangle_scene
-    store, _ = make_store(tmp_path / "work", scene_changes={"plan": CUT_PLAN})
-    scene = store.project.scene.model_dump(mode="json")
-    scene.pop("impedance_pa_s_per_m_by_wall")
-    scene[NEW] = rectangle_scene(only_wall="ceiling")[NEW]
-    zoned = Scheme.model_validate(store.project.model_dump(mode="json") | {"scene": scene})
-    with pytest.raises(SchemeValidationError, match="矩形分區"):
-        check_room_plan(zoned, store.settings.layout, stage_one=False)
-    check_room_plan(store.project, store.settings.layout, stage_one=False)
-
-
 def test_listener_wall_distance_stops_at_the_slanted_wall(tmp_path: Path) -> None:
     """主位那一組不含前牆：前斜牆量到牆段為止，不量到前牆外面的延長線（8 × 10 m、前左角切 1 m、主位貼近前牆）。"""
     plan = RoomPlan.model_validate(CUT_PLAN | {"front_left": {"along_end_m": 1.0, "along_side_m": 1.0},

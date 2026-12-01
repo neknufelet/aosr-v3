@@ -255,7 +255,7 @@ def test_measured_zone_on_a_plan_is_refused() -> None:
 
 
 def test_fem_splits_the_zoned_ceiling() -> None:
-    """有限元素照分區切網格、逐區吃阻抗：明寫跟外框一樣逐位相同；網格多了區界只差千分之一左右（63 Hz 量到 0.08%），
+    """有限元素照分區切網格、逐區吃阻抗（單一方案給子圖層名、分片給外框牆與區代號，兩種給法逐位相同）：明寫跟外框一樣逐位相同；網格多了區界只差千分之一左右（63 Hz 量到 0.08%），
     比把一區換成吸音的差（約八成）小兩個數量級以上。"""
     room = _scheme("wall-1").scene.room_m
     plan = _plan(back_left=BACK_CUT, back_right=BACK_CUT)
@@ -266,17 +266,21 @@ def test_fem_splits_the_zoned_ceiling() -> None:
                                                 "material": material})
                   for name, u in (("a", [0.0, 2.3]), ("b", [2.3, room.Lx])))
 
-    def solve(zones: dict[str, tuple[RectangleZone, ...]] | None, layers: dict[str, float] | None) -> float:
+    def solve(zones: dict[str, tuple[RectangleZone, ...]] | None, layers: dict[str, float] | None,
+              rows: dict[Wall, dict[str, float]] | None = None) -> float:
         return solve_plan_fem_energies_many(
             plan=plan.plan_walls(room), frame=plan.frame(room), limits=plan_limits(), candidates=candidates,
             wall_impedances=walls, frequencies_hz=(63.0,), density_kg_m3=1.2, sound_speed_m_s=343.0,
-            layer_impedances=layers, zones=zones)["c"]["s", "r"][0]
+            layer_impedances=layers, zones=zones, zone_impedances=rows)["c"]["s", "r"][0]
 
     plain = solve(None, None)
     zoned = solve({"ceiling": cells}, None)
     assert solve({"ceiling": cells}, {"ceiling.b": 2000.0}) == zoned
     absorbing = solve({"ceiling": cells}, {"ceiling.a": 600.0})
     assert abs(zoned - plain) < 0.01 * abs(absorbing - plain)
+    # 有限元素分片那一路（#1455）照「外框牆 → 區代號 → 阻抗」給，逐位同一個答案。
+    walls[Wall.CEILING] = math.nan  # 分了區的那一面整面格不准被取用
+    assert solve({"ceiling": cells}, None, {Wall.CEILING: {"a": 600.0, "b": 2000.0}}) == absorbing
     with pytest.raises(ValueError, match="網格裡沒有的圖層"):
         solve({"ceiling": cells}, {"ceiling": 600.0})
 
