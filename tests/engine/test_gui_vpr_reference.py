@@ -330,7 +330,7 @@ def test_an_unfinished_form_gets_no_field(curves: dict[str, dict[str, Doc]]) -> 
 # 主線（de6f12b2）材料庫清單回覆的鍵與每一筆的鍵：沒有這類構造時一個都不准多。
 LISTING_KEYS = {"materials", "user_file_problem", "material_form", "required_fields", "layer_kinds", "fixed_kinds", "provenance_labels",
                 "entry_kind_labels", "surface_groups", "surface_group_short"}
-ROW_KEYS = {"entry", "builtin", "basis", "placement"}
+ROW_KEYS = {"entry", "builtin", "basis", "placement", "version"}  # version：材料設計器帶版本存（Astra 補審 #1286 第 1 條）
 
 
 def _client(data_dir: Path) -> TestClient:

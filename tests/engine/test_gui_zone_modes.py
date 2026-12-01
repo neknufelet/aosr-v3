@@ -481,3 +481,21 @@ def test_putting_the_original_wall_back_brings_back_the_scattering_that_wall_car
     assert status == 200 and data["origin"] == "current" and data["scattering"] == scattering, data
     status, data = _post(client, document, "z1", choice="original")
     assert status == 200 and "scattering" not in data, data
+
+
+def test_a_bare_construction_whose_pick_left_the_library_is_not_taken_for_the_wall(client: TestClient) -> None:
+    """Astra 補審 #1285 第 1 條：這一區是選上去的裸構造（設計設定記著選了哪一筆），那一筆後來從材料庫刪了、也沒指原方案；
+    再選一筆層序相同、貼在原牆上的構造，修前把現有裸構造當成原牆：回「跟原牆一模一樣」，網頁改成「沒圈，用初始材質」，
+    超深的方案就過關。現在有選料紀錄、又還原不出原牆，就照「看不出原牆」講，不自動當成原牆。"""
+    facing = construction("zone_wall")
+    assert client.put(f"/api/materials/{facing['id']}", json=facing).status_code == 200
+    scheme = _cut_document()
+    bare = {"kind": "assembly", "backing": "air", "layers": facing["layers"]}
+    _put(scheme, "z1", bare)
+    code, data = _post(client, scheme, "z1", choice="fixed", material_id=facing["id"], picked_entry="gone_sample")
+    assert code == 200, data
+    assert data["same_as_original"] is False and data["origin"] == "unknown"
+    assert data["material"] == {"kind": "mounted_on_wall", "layers": facing["layers"], "wall": bare}
+    # 沒有選料紀錄（舊檔、剛切出來的區）照舊：現在的材料就是原牆。
+    code, plain = _post(client, scheme, "z1", choice="fixed", material_id=facing["id"], picked_entry=None)
+    assert code == 200 and plain["same_as_original"] is True and plain["origin"] == "current"
