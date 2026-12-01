@@ -101,6 +101,20 @@ def test_seeds_at_both_ends_reach_the_sampler(seed: int) -> None:
     SamplerAdapter({"x": (0.0, 1.0)}, settings.sampler_settings())
 
 
+def test_params_page_shows_the_seed_range_the_settings_accept() -> None:
+    """#1358 審查：「所有參數」頁的種子上下界與說明要等於設定真正收的範圍（頁面寫「任意整數」時這題要紅）。"""
+    from aosr.gui.params_view import params_listing
+    from aosr.search.settings import SearchSettings
+
+    schema = SearchSettings.model_json_schema()["properties"]["seed"]
+    low, high = schema["minimum"], schema["maximum"]
+    rows = params_listing()["params"]
+    assert isinstance(rows, list)
+    seed, = (row for row in rows if isinstance(row, dict) and row.get("key") == "search.seed")
+    assert (seed["min"], seed["max"], seed["min_open"], seed["max_open"]) == (low, high, False, False)
+    assert seed["kind"] == "integer" and f"{low} 到 {high}" in str(seed["range_note"])
+
+
 def test_settings_are_frozen_and_finite(tmp_path: Path) -> None:
     from aosr.search.settings import SearchSettings
 

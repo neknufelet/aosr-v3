@@ -12,7 +12,7 @@
 # - origin：程式從哪裡改寫來的（跟文獻引用分開）。
 # - 核過的外部書目住檔尾 [[reference]]（verified 寫誰、哪天核的）。書目核過≠aosr 照它實作，所以掛法分三種：
 #   citation.reference（引用，必附 note 講實作對應核了沒）、related（相關文獻：外部對照報告用它比對，aosr 實作是否照它未核對）、
-#   background（背景文獻：aosr 沒實作那個模型）；aosr 沒實作的模型另列 [[unimplemented]]，不掛在任何現有模型下。
+#   background（背景文獻：牆面材料頁沒有開放那個模型，程式裡可能有）；aosr 沒實作的模型另列 [[unimplemented]]，不掛在任何現有模型下。
 # - 每一個範圍、引用、來源都附 at = "檔案:行"（repo 根起算）與 mark（那一行一定含的字；引用的 mark 就是第一作者姓）。
 #   考卷逐筆核：檔在、行在、那一行含 mark。
 
