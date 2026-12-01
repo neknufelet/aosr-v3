@@ -179,10 +179,10 @@ def _plan_slices(*, plan: PlanWalls, frame: PlanFrame, limits: PlanLimits,
                  candidates: Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]],
                  wall_impedances: Mapping[Wall, float], frequencies_hz: tuple[float, ...],
                  density_kg_m3: float, sound_speed_m_s: float, frequency_indices: Sequence[int],
-                 layer_impedances: object = None,
+                 layer_impedances: object = None, zones: object = None, zone_impedances: object = None,
                  ) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
-    """平面那一路的替身：照外框算替身能量，再乘上面積比，分數才分得出房型（搜房型不帶斜牆材質）。"""
-    assert layer_impedances is None
+    """平面那一路的替身：照外框算替身能量，再乘上面積比，分數才分得出房型（搜房型不帶斜牆材質，也沒有分區）。"""
+    assert layer_impedances is None and zones is None and zone_impedances is None
     room = frame.room
     energies = search.placed_slices(room=room, candidates=candidates, wall_impedances=wall_impedances,
         frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,

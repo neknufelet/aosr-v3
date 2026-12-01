@@ -24,6 +24,7 @@ from aosr.physics.fem_helmholtz import (
 )
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.geometry.plan_walls import CORNERS
+from aosr.geometry.plan_zones import ZoneCell
 from aosr.physics.plan_layer_materials import PlanLayerMaterials
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
 from aosr.physics.report_surfaces import mesh_partitions
@@ -156,8 +157,6 @@ class FemKey(BaseModel):
         checked_impedance_rows(walls, frequencies)
         self._valid_zones(walls, frequencies)
         if self.plan_hex:
-            if self.partition_hex:
-                raise ValueError("非長方形房間不收牆面分區")
             plan = plan_from_hex(self.plan_hex, Room(*(_hex_value(v) for v in self.room_hex)))
             self._valid_corners(plan, frequencies)
         elif self.corner_impedance_hex:
@@ -169,10 +168,15 @@ class FemKey(BaseModel):
         names = [name for name, _row in self.corner_impedance_hex]
         if names != sorted(set(names)):
             raise ValueError("斜牆阻抗的角名要照字母序、不重複")
-        cut = {edge.wall for edge in plan.plan_walls(Room(*(_hex_value(v) for v in self.room_hex))).edges(plan_limits())
-               } & set(CORNERS)
+        room = Room(*(_hex_value(v) for v in self.room_hex))
+        cut = {edge.wall for edge in plan.plan_walls(room).edges(plan_limits())} & set(CORNERS)
         if not set(names) <= cut:
             raise ValueError(f"斜牆阻抗給了沒切的角：{sorted(set(names) - cut)}")
+        # 側牆分了區（#1455）：那一側切出來的斜牆沒有「跟側牆一樣」那一格可以跟，要自己有阻抗（同方案門口）。
+        zoned = {name for name, *_rest in self.partition_hex}
+        bare = sorted(corner for corner in cut - set(names) if plan.frame(room).box_wall(corner) in zoned)
+        if bare:
+            raise ValueError(f"側牆分了區，這幾面斜牆要自己有阻抗：{bare}")
         for _name, row in self.corner_impedance_hex:
             values = None if row is None else tuple(complex(_hex_value(real), _hex_value(imag)) for real, imag in row)
             _corner_row(values, frequencies)
@@ -370,7 +374,10 @@ def solve_slice(
             limits=plan_limits(), candidates=candidates,
             wall_impedances=first.wall_impedances, frequencies_hz=first.frequencies_hz,
             density_kg_m3=first.density_kg_m3, sound_speed_m_s=first.sound_speed_m_s, frequency_indices=indices,
-            layer_impedances=first.corner_impedances or None)
+            layer_impedances=first.corner_impedances or None,
+            zones={wall.wall_name(): tuple(ZoneCell(name, u, v) for name, u, v in cells)
+                   for wall, cells in first.partitions.items()} or None,
+            zone_impedances=first.zone_impedances or None)
     else:
         energies = solve_fem_energies_many(
             room=first.room, candidates=candidates,
