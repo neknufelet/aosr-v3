@@ -1764,8 +1764,17 @@ async function openStartScheme() {
   // 一份都沒打開：每一份的原因都寫在卡片上（quiet：「打開」旁邊本來就沒寫）。
   enterEmptyStart(null, unopened, missing);
 }
+// 別頁頂列的「開新房間」帶 ?new 過來：開好最近那一份之後直接打開範本那一塊（空畫面卡片上本來就是那一塊），網址不留 ?new。
+function openNewRoomFromLink() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("new")) return;
+  url.searchParams.delete("new");
+  history.replaceState(history.state, "", url);
+  if (!document.body.dataset.inputStart) $("choose-template").click();
+}
 window.addEventListener("DOMContentLoaded", () => action(async () => {
   try { await bootInputPage(); } catch (error) { say(errorText(error), "notice"); }
+  openNewRoomFromLink();
   // 開頁沒走到判定（範例、預設值讀不到，或表單換不上去）：門不開，訊息列藏在門後，原因改寫在「讀取中…」那一行。
   if (document.body.dataset.inputStart !== "loading") return;
   $("boot-note").textContent = `這一頁沒有讀完：${$("messages").textContent}；先確認本機的網頁伺服器開著，再重新整理這一頁。`;

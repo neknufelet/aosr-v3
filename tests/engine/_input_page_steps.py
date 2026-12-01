@@ -170,13 +170,12 @@ def save_copy(page: Page, name: str) -> None:
 
 
 def open_new_scheme_box(page: Page) -> None:
-    """「從範本開一份新的」那一塊（#1265 單元 5b）：空畫面上它就在卡片裡，不用開；平常從頂條房間名字的選單「開一間新的」打開。"""
+    """「從範本開一份新的」那一塊（#1265 單元 5b）：空畫面上它就在卡片裡，不用開；平常按頂列「開新房間」打開。"""
     if page.evaluate("document.body.dataset.inputStart === 'empty'"):
         return
     close_results(page)
     leave_zone_page(page)
     if page.locator("#template-box").is_hidden():
-        page.locator("#scheme-menu-button").click()
         page.locator("#choose-template").click()
     expect(page.locator("#new-scheme")).to_be_visible()
 
