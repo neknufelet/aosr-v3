@@ -162,12 +162,11 @@ def test_an_old_plan_answer_landing_while_the_newer_check_waits_for_a_resize_is_
         _commit(page, "#speaker-left-x", "7.2")
         _seen(page, plans, "搬喇叭那一次平面圖檢查")
         resizes = _hold(page, "**/api/zone-resize")
-        # 打字那一下就問一次預覽與牆面倍數（分區還是舊尺寸，伺服器回不收的原因、寫進訊息列）：等那一句寫進訊息列才記，
-        # 負載重時它晚到不算舊圖（只等回應到還不夠，頁面程式寫字在回應之後）。
+        # 預覽與牆面倍數等分區縮完才問（app.js 的 afterRoomResize，12-01）：縮放扣在路上時訊息列不寫舊尺寸那一句。
         set_room(page, "Lx", "7.5")
-        page.wait_for_function("document.getElementById('messages').textContent.includes('外框必須正好蓋滿整面')")
-        page.wait_for_load_state("networkidle")
         _seen(page, resizes, "加長那一次分區縮放")
+        page.wait_for_load_state("networkidle")
+        assert "外框必須正好蓋滿整面" not in page.locator("#messages").inner_text()
         said = page.locator("#messages").inner_text()
         with page.expect_response("**/api/plan"):
             plans[0].continue_()
