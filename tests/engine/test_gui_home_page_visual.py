@@ -224,9 +224,11 @@ def test_save_problems_show_right_under_the_buttons(tmp_path: Path, browser: Bro
         recheck(page)
         page.wait_for_function("() => document.getElementById('messages').textContent !== ''")
         assert page.locator("#messages").inner_text() == shown
-        # 訊息列緊貼在那一排按鈕上面：按的人眼睛就在那裡。#1342 照稿起「儲存」那一排在頁底那一列。
-        buttons, messages = _box(page, "#doc-bar .bar-actions"), _box(page, "#messages")
-        assert 0 <= buttons["y"] - (messages["y"] + messages["height"]) < 40
+        # #1264 IA01c 第三刀：同一句寫成底列那一行（跟那一排按鈕同一列），訊息列不再顯示第二次。
+        expect(page.locator("#check-state")).to_have_text(f"{shown} ▸")
+        expect(page.locator("#messages")).to_be_hidden()
+        buttons, line = _box(page, "#doc-bar .bar-actions"), _box(page, "#check-state")
+        assert abs((buttons["y"] + buttons["height"] / 2) - (line["y"] + line["height"] / 2)) < 12
         assert all("422" in text for text in watched.console_errors), watched.console_errors
         assert watched.page_errors == []
 

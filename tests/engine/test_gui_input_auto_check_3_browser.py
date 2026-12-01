@@ -25,8 +25,11 @@ from tests.engine.test_gui_input_auto_check_browser import (
     ROOM, _commit, _hold, _let_go, _opened, _quiet_but_refused, _room, _seen)
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_elevation_browser import _write
-from tests.engine._input_step import in_step
+from tests.engine._input_step import in_step, show_step
 
+# 平面圖只有一條問題：底列那一行就是那一條原因加「 ▸」，不帶「（共 N 條）」（#1264 IA01c 第三刀）。
+# 限制那一句（「N 條超過限制」）與「平面圖沒檢查成」不算（審查 #1459 第 7 條）。
+ONE_PLAN_PROBLEM = re.compile(r"^(?!.*（共 )(?!平面圖沒檢查成 ▸$)(?!\d+ 條超過限制 ▸$)[^；]+ ▸$")
 SETTLED = "!inputBusy && document.getElementById('check-state').dataset.kind !== 'pending'"
 
 
@@ -82,19 +85,19 @@ def test_a_wall_form_edit_past_the_depth_limit_turns_the_top_bar_red_and_holds_b
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
-        expect(page.locator("#check-state")).to_have_text("檢查通過")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
         _ceiling_form(page)
         asked = _requests(page, "/api/zone-limits")
         _commit(page, "#layer-ceiling-0-thickness_m", "0.26")
         page.wait_for_function(SETTLED)
-        expect(page.locator("#check-state")).to_have_text("檢查沒過：1 條超過限制")
+        expect(page.locator("#check-state")).to_have_text("1 條超過限制 ▸")
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         assert asked, "改厚度沒有重問限制"
         asked.clear()
         _commit(page, "#layer-ceiling-0-flow_resistivity_pa_s_m2", "15500")
         page.wait_for_function(SETTLED)
         assert asked, "改流阻沒有重問限制"
-        expect(page.locator("#check-state")).to_have_text("檢查沒過：1 條超過限制")
+        expect(page.locator("#check-state")).to_have_text("1 條超過限制 ▸")
         _quiet_but_refused(watched)
 
 
@@ -104,12 +107,13 @@ def test_a_wall_form_edit_back_under_the_depth_limit_clears_the_red(tmp_path: Pa
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
-        expect(page.locator("#check-state")).to_have_text("檢查沒過：1 條超過限制")
+        show_step(page, "03")  # 限制只在 03 講
+        expect(page.locator("#check-state")).to_have_text("1 條超過限制 ▸")
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         _ceiling_form(page)
         _commit(page, "#layer-ceiling-0-thickness_m", "0.12")
         page.wait_for_function(SETTLED)
-        expect(page.locator("#check-state")).to_have_text("檢查通過")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
         expect(in_step(page, "#zone-to-search")).to_be_enabled()
         _quiet_but_refused(watched)
 
@@ -141,7 +145,7 @@ def test_two_size_edits_whose_resizes_finish_out_of_order_never_leave_the_top_ba
         page.wait_for_timeout(400)
         assert len(plans) == sent_before, "先改的那一次醒來時已經過時，還是送了平面圖檢查"
         _let_go(page, "**/api/plan", plans)
-        expect(page.locator("#check-state")).to_have_text("檢查通過")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
         assert page.evaluate("planVerdict.state") == "ok"
         _quiet_but_refused_or_previewed(watched)
@@ -176,10 +180,10 @@ def test_wall_form_dropdowns_text_boxes_and_measured_rows_check_but_an_unapplied
         hole.select_option("")
         page.wait_for_function(SETTLED)
         assert plans == ["POST"], plans
-        expect(check).to_have_text("檢查沒過：平面圖 1 條問題")
+        expect(check).to_have_text(ONE_PLAN_PROBLEM)
         hole.select_option(restore)
         page.wait_for_function(SETTLED)
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         page.locator("#material-kind-x0").select_option("measured_impedance")
         page.locator("#measured-paste-x0").fill("63 1200 0\n125 1200 0\n250 1200 0")
         page.locator("#measured-source-x0").fill("考卷自己編的阻抗管")
@@ -191,18 +195,22 @@ def test_wall_form_dropdowns_text_boxes_and_measured_rows_check_but_an_unapplied
         assert plans == [], "還沒套用的草稿改了也發平面圖檢查"
         page.locator("#measured-apply-x0").click()
         page.wait_for_function("Boolean(document.getElementById('measured-add-x0')) && " + SETTLED)
-        expect(check).to_have_text("檢查通過")
-        steps: list[tuple[Callable[[], None], str]] = [
-            (partial(_commit, page, "#measured-source-x0", ""), "檢查沒過：平面圖 1 條問題"),
-            (partial(_commit, page, "#measured-source-x0", "考卷自己編的阻抗管"), "檢查通過"),
-            (page.locator("#measured-add-x0").click, "檢查沒過：平面圖 1 條問題"),
-            (page.locator("#measured-delete-x0-3").click, "檢查通過")]
+        expect(check).to_have_attribute("data-kind", "ok")
+        # None：檢查通過（底列不寫字，只看 data-kind）。
+        steps: list[tuple[Callable[[], None], re.Pattern[str] | None]] = [
+            (partial(_commit, page, "#measured-source-x0", ""), ONE_PLAN_PROBLEM),
+            (partial(_commit, page, "#measured-source-x0", "考卷自己編的阻抗管"), None),
+            (page.locator("#measured-add-x0").click, ONE_PLAN_PROBLEM),
+            (page.locator("#measured-delete-x0-3").click, None)]
         for press, words in steps:
             plans.clear()
             press()
             page.wait_for_function(SETTLED)
             assert plans == ["POST"], plans
-            expect(check).to_have_text(words)
+            if words is None:
+                expect(check).to_have_attribute("data-kind", "ok")
+            else:
+                expect(check).to_have_text(words)
         _quiet_but_refused_or_previewed(watched)
 
 
@@ -225,7 +233,7 @@ def test_both_bottom_buttons_stop_at_the_plan_when_its_check_cannot_reach_the_se
             expect(page.locator("#plan-xy")).not_to_be_in_viewport()
             page.locator(button).click()
             page.wait_for_function(FOCUSED, arg="check-plan")
-            expect(page.locator("#check-state")).to_have_text("檢查沒過：平面圖沒檢查成")
+            expect(page.locator("#check-state")).to_have_text("平面圖沒檢查成 ▸")
             # 平面圖住在 01 房間：頁面自己換回 01 再捲過去（考卷不替它換）。
             expect(page.locator("body")).to_have_attribute("data-step", "01")
             expect(page.locator("#plan-xy")).to_be_in_viewport()
@@ -257,7 +265,7 @@ def test_a_stop_at_the_problem_that_comes_back_late_leaves_alone_a_user_who_alre
         _let_go(page, "**/api/zone-limits", limits)
         page.wait_for_function(SETTLED)
         page.wait_for_timeout(300)
-        expect(page.locator("#check-state")).to_have_text("檢查通過")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
         assert page.evaluate("document.activeElement?.id") == "room-Lz"
         assert page.evaluate("[document.body.dataset.step, window.scrollY]") == ["01", where]
         _quiet_but_refused(watched)
@@ -272,7 +280,9 @@ def test_a_limits_check_that_fails_says_so_in_the_top_bar(tmp_path: Path, browse
         page.route("**/api/zone-limits", lambda route: route.fulfill(status=500, content_type="application/json",
                                                                        body='{"error": "考卷讓限制判決壞掉"}'))
         _commit(page, "#room-Lz", "3.05")
-        expect(page.locator("#check-state")).to_have_text("檢查沒過：限制沒檢查成")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")  # 01 不講限制
+        show_step(page, "03")
+        expect(page.locator("#check-state")).to_have_text("限制沒檢查成 ▸")
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "problem")
         expect(page.locator("#check-limits")).to_be_visible()
         assert watched.page_errors == []
@@ -298,7 +308,7 @@ def test_the_focus_falls_back_to_the_whole_sentence_when_its_button_is_not_there
         # 不動焦點、直接讓房間高那一格發改定（別處來的一次平面圖檢查），按下的那一顆還是焦點所在。
         page.evaluate("document.getElementById('room-Lz').dispatchEvent(new Event('change', {bubbles: true}))")
         _seen(page, plans, "又一次平面圖檢查")
-        expect(page.locator("#check-state")).to_have_text("檢查中…")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "pending")
         _let_go(page, "**/api/zone-limits", limits)
         page.wait_for_function(FOCUSED, arg="check-state")
         _let_go(page, "**/api/plan", plans)

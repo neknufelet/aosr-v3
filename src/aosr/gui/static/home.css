@@ -320,7 +320,8 @@ html:has(#input-bars){scroll-padding-bottom:7rem}
 #check-state{font-size:.85rem;color:var(--soft)}
 #check-state[data-kind=ok]{color:var(--good)}
 #check-state[data-kind=problem]{color:var(--bad);font-weight:600}
-#input-bars #check-state .check-go{background:none;border:0;padding:0;color:var(--bad);font:inherit;text-decoration:underline;cursor:pointer}
+#doc-bar #check-state .check-go{background:none;border:0;padding:0;color:var(--bad);font:inherit;font-weight:600;cursor:pointer;text-align:left}
+#doc-bar #check-state .check-go:hover{text-decoration:underline}
 #save-state::before{content:"";display:inline-block;width:.5em;height:.5em;margin-right:.45em;border-radius:50%;background:currentColor;vertical-align:.1em}
 #input-bars,#input-footer{border-inline:0;border-radius:0;padding-inline:22px}
 #input-footer [hidden]{display:none}

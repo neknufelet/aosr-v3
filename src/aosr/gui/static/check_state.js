@@ -1,6 +1,7 @@
-/* 頂條狀態旁那一句檢查結果（#1265 單元 6；示意 draw/homes.md 第 36 列）：平面圖檢查（app.js 的 refreshPlan）與限制檢查
-   （zone_limits.js 的 checkZoneLimits）合成一句。兩邊都有回音之前寫「檢查中…」，不留上一次的那一句；都沒問題寫「檢查通過」；
-   有問題逐種寫一顆可按的字，按了捲到問題那裡（平面圖問題 → 第 1 段平面圖；超過限制 → 第 2 段第一個標紅的區、選那一面牆）。
+/* 底列存檔狀態旁那一行問題（#1265 單元 6；#1264 IA01c 第三刀改成只在擋路時出現）：平面圖檢查（app.js 的 refreshPlan）與
+   限制檢查（zone_limits.js 的 checkZoneLimits）。檢查中、沒問題都不寫字（data-kind 照記 pending／ok）；有問題寫一行，每種一顆
+   可按的字，按了捲到問題那裡（平面圖問題 → 01 平面圖；超過限制 → 03 第一個標紅的區、選那一面牆）。限制是 03 貼的東西：
+   只在 03 講，01 不提。
    頁底兩顆（「照現在牆上貼的算一次」、「交給程式最佳化 ▸」）被檢查擋下時也走這裡：捲過去、焦點放在那一顆字上（stopAtCheck）。
    判法不在這裡：平面圖照伺服器 /api/plan 的回覆，限制照 /api/zone-limits 的判決，這裡只記狀態、只畫。 */
 // 平面圖那一半：pending 在路上、ok 通過、problem 有幾條問題（count）、error 沒檢查成；words 是原因原文（念給讀螢幕的人聽）。
@@ -20,36 +21,55 @@ function limitsVerdict() {
   const red = limitsRedCount();
   return red ? {state: "problem", count: red, words: zoneLimits.refusals.join("；")} : {state: "ok", count: 0, words: ""};
 }
+// 平面圖問題直接寫第一條原因（伺服器寫好的白話）：分號前那一截、拿掉句尾的括號說明（例如「左聲道喇叭：座標超出房間」），
+// 不只寫條數；整句在滑鼠說明與讀屏的名字裡。限制寫條數（原因在 03 圖上標紅的區）。
+const shortWords = line => line.split("；")[0].replace(/（[^（）]*）$/u, "");
 const CHECK_PARTS = {
-  plan: {problem: count => `平面圖 ${count} 條問題`, error: "平面圖沒檢查成", where: "第 1 段平面圖"},
-  limits: {problem: count => `${count} 條超過限制`, error: "限制沒檢查成", where: "第 2 段標紅的區"},
+  plan: {problem: verdict => shortWords(verdict.words.split("\n")[0]) + (verdict.count > 1 ? `（共 ${verdict.count} 條）` : ""),
+         error: "平面圖沒檢查成", where: "01 平面圖"},
+  limits: {problem: verdict => `${verdict.count} 條超過限制`, error: "限制沒檢查成", where: "03 標紅的區"},
 };
 function checkPartWords(name, verdict) {
   const part = CHECK_PARTS[name];
-  return verdict.state === "problem" ? part.problem(verdict.count) : part.error;
+  return verdict.state === "problem" ? part.problem(verdict) : part.error;
 }
+let checkFocusLost = "";  // 檢查中把字收掉那一下，焦點本來在哪一顆（check-plan／check-limits）
 function renderCheckState() {
   const box = document.getElementById("check-state");
   if (!box) return;
-  const verdicts = {plan: planVerdict, limits: limitsVerdict()};
-  if (Object.values(verdicts).some(verdict => verdict.state === "pending")) {
-    box.dataset.kind = "pending"; box.replaceChildren("檢查中…"); return;
+  const verdicts = document.body.dataset.step === "03" ? {plan: planVerdict, limits: limitsVerdict()} : {plan: planVerdict};
+  // 已經知道的問題先寫（另一半還在路上也寫，不然訊息列藏起來、這裡又空著，原因哪裡都看不到，審查 #1459 第 3 條）；
+  // 沒有已知的問題、還有一半在路上才算檢查中。
+  const bad = Object.entries(verdicts).filter(([, verdict]) => !["ok", "pending"].includes(verdict.state));
+  const show = (kind, parts, sig) => {
+    box.dataset.kind = kind;
+    if (box.dataset.sig === sig) return;  // 字一樣不重建：焦點停在那一顆上的人按 Enter 還按得到（審查 #1459 第 5 條）
+    const focused = box.contains(document.activeElement) ? document.activeElement.id : "";
+    box.dataset.sig = sig;
+    box.replaceChildren(...parts);
+    // 焦點在那一顆字上時又檢查一次（中間「檢查中」那一下字收掉、焦點掉回頁面本身）：結果回來同一顆還在，就放回去。
+    if (kind === "pending") { if (focused) checkFocusLost = focused; return; }
+    const want = focused || (document.activeElement === document.body || document.activeElement === null ? checkFocusLost : "");
+    checkFocusLost = "";
+    if (want) document.getElementById(want)?.focus({preventScroll: true});
+  };
+  if (!bad.length) {
+    show(Object.values(verdicts).some(verdict => verdict.state === "pending") ? "pending" : "ok", [], "");
+    return;
   }
-  const bad = Object.entries(verdicts).filter(([, verdict]) => verdict.state !== "ok");
-  if (!bad.length) { box.dataset.kind = "ok"; box.replaceChildren("檢查通過"); return; }
-  box.dataset.kind = "problem";
-  const parts = ["檢查沒過："];
+  const parts = [], sig = [];
   bad.forEach(([name, verdict], index) => {
     const go = document.createElement("button");
     go.type = "button"; go.id = `check-${name}`; go.className = "check-go";
-    go.textContent = checkPartWords(name, verdict);
+    go.textContent = `${checkPartWords(name, verdict)} ▸`;
     go.title = verdict.words;
-    go.setAttribute("aria-label", `${go.textContent}：${verdict.words}；按了捲到${CHECK_PARTS[name].where}`);
+    go.setAttribute("aria-label", `${checkPartWords(name, verdict)}：${verdict.words}；按了捲到${CHECK_PARTS[name].where}`);
     go.onclick = () => goToCheck(name);
     if (index) parts.push("；");
     parts.push(go);
+    sig.push(go.getAttribute("aria-label"));
   });
-  box.replaceChildren(...parts);
+  show("problem", parts, sig.join("\n"));
 }
 // 限制判決裡第一個標紅的地方：照牆的順序（wallNames）找第一面有紅區的牆、那一面第一個紅區；沒有紅區、只有整面紅的，回那一面；
 // 整份方案層級的（設計設定那幾條）沒有牆可指，回 null（捲到第 2 段開頭）。

@@ -26,7 +26,7 @@ ROOM = "check-room"
 LY, LZ = ROOM_109["Ly"], ROOM_109["Lz"]
 READY = "document.body.dataset.inputReady === 'true'"
 UNLOCKED = "!document.querySelector('main').inert && !inputBusy"
-PROBLEM = re.compile(r"^檢查沒過：")
+PROBLEM = re.compile(r" ▸")
 # 天花右上那塊貼的：多孔層加空腔共 0.3 公尺，貼在原本那面固定阻抗的天花上。
 DEEP: dict[str, object] = {"kind": "mounted_on_wall", "layers": [
     {"kind": "porous", "thickness_m": 0.12, "flow_resistivity_pa_s_m2": 10500.0, "model": "komatsu", "material_class": "fibrous"},
@@ -90,16 +90,21 @@ def _commit(page: Page, selector: str, value: str) -> None:
     field.blur()
 
 
-def _checks_by_itself(page: Page, edit: Callable[[], None], after: str | re.Pattern[str] = "檢查通過") -> None:
-    """改一下、不按任何鈕：平面圖檢查自己出去（攔著時頂條寫「檢查中…」，不留上一句），放行後頂條換成結果。"""
+def _checks_by_itself(page: Page, edit: Callable[[], None], after: str | re.Pattern[str] | None = None) -> None:
+    """改一下、不按任何鈕：平面圖檢查自己出去（攔著時底列那一行是「檢查中」、不寫字，不留上一句），放行後換成結果
+    （after 是 None：檢查通過，不寫字）。"""
     check = page.locator("#check-state")
     held = _hold(page, "**/api/plan")
     edit()
     _seen(page, held, "平面圖檢查")
-    expect(check).to_have_text("檢查中…")
     expect(check).to_have_attribute("data-kind", "pending")
+    expect(check).to_have_text("")
     _let_go(page, "**/api/plan", held)
-    expect(check).to_have_text(after)
+    if after is None:
+        expect(check).to_have_attribute("data-kind", "ok")
+        expect(check).to_have_text("")
+    else:
+        expect(check).to_have_text(after)
 
 
 def test_the_check_button_is_gone_and_the_message_line_sits_in_the_top_bar_behind_the_door(tmp_path: Path, browser: Browser) -> None:
@@ -121,16 +126,16 @@ def test_the_check_button_is_gone_and_the_message_line_sits_in_the_top_bar_behin
         # 頂條那一句緊接在存檔狀態膠囊後面（同一排）。
         assert page.evaluate("document.getElementById('save-state').nextElementSibling.id") == "check-state"
         check = page.locator("#doc-bar #check-state")
-        expect(check).to_be_visible()
-        expect(check).to_have_text("檢查通過")
         expect(check).to_have_attribute("data-kind", "ok")
-        # 訊息列照寫伺服器那一句（存檔、另存照抄它），但「檢查通過」頂條已經寫了，不顯示第二次。
+        expect(check).to_be_hidden()  # 通過不寫字（#1264 IA01c 第三刀：問題只在擋路時出現）
+        # 訊息列照寫伺服器那一句（存檔、另存照抄它），但不顯示：通過不必講。
         expect(page.locator("#messages")).to_have_text("檢查通過")
         expect(page.locator("#messages")).to_be_hidden()
         # 第 2 段右欄不寫「限制都沒超過」；限制那一半也真的判過、沒有超過。
         expect(page.locator("#zone-limits-summary")).to_have_count(0)
         assert "限制都沒超過" not in page.locator("body").inner_text()
-        assert page.evaluate("zoneLimitsFresh() && zoneLimits.status === 'checked' && zoneLimits.red === 0")
+        # 01 不等限制（平面圖通過就是 ok）：限制回覆可能還在路上，等它回來再看（審查 #1459 第 8 條）。
+        page.wait_for_function("zoneLimitsFresh() && zoneLimits.status === 'checked' && zoneLimits.red === 0")
         _assert_quiet(watched)
 
 
@@ -154,7 +159,7 @@ def test_every_edit_checks_by_itself_without_pressing_anything(tmp_path: Path, b
         page.on("request", lambda request: asked.append(request.method) if request.url.endswith("/api/plan") else None)
         choose_mode(page, "x0", zone, "keep_original")
         assert asked == ["POST"]
-        expect(page.locator("#check-state")).to_have_text("檢查通過")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
         assert cast(float, page.evaluate("scheme.scene.room_m.Lz")) == 3.05
         _assert_quiet(watched)
 
@@ -178,7 +183,7 @@ def test_every_field_area_checks_by_itself_including_the_wall_form(tmp_path: Pat
         for area in AREAS:
             _checks_by_itself(page, partial(page.evaluate, CHANGE_IN, [area, "input, select"]))
         _checks_by_itself(page, lambda: page.evaluate(CHANGE_IN, ["walls", "input[type=number]"]))
-        expect(page.locator("#check-state")).to_have_text("檢查通過")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
         _assert_quiet(watched)
 
 
@@ -196,14 +201,14 @@ def test_an_automatic_check_that_cannot_reach_the_server_says_so_without_wiping_
         page.route("**/api/plan", lambda route: route.abort())
         _commit(page, "#room-Lz", "3.05")
         check = page.locator("#check-state")
-        expect(check).to_have_text("檢查沒過：平面圖沒檢查成")
+        expect(check).to_have_text("平面圖沒檢查成 ▸")
         expect(check).to_have_attribute("data-kind", "problem")
         expect(page.locator("#check-plan")).to_have_attribute("aria-label", re.compile("連不上"))
         expect(page.locator("#messages")).to_contain_text("連不上")
         assert page.evaluate("ids => ids.map(id => document.getElementById(id).textContent)", list(beside)) == ["旁邊那一句"] * 2
         page.unroute("**/api/plan")
         _commit(page, "#room-Lz", "3.1")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         assert watched.page_errors == []
         # 斷線那一次瀏覽器主控台照例記一行「載入失敗」（net::ERR_FAILED），伺服器沒有回過任何錯。
         assert watched.failed_responses == []
@@ -236,7 +241,8 @@ def test_a_click_right_after_typing_lands_and_the_check_goes_after_the_press(tmp
 
 
 def test_a_plan_problem_turns_the_top_bar_red_and_jumps_to_the_plan(tmp_path: Path, browser: Browser) -> None:
-    """喇叭座標超出房間：頂條紅字寫平面圖幾條問題、念得出原因；捲到頁底再點它，第 1 段平面圖回到眼前；改回來就回「檢查通過」。"""
+    """喇叭座標超出房間：底列那一行紅字直接寫那一條原因的前一截、念得出整句；捲到頁底再點它，平面圖回到眼前；改回來那一行就收掉。
+    同一句訊息列不再顯示第二次（#1264 IA01c 第三刀）。"""
     _room(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -244,12 +250,12 @@ def test_a_plan_problem_turns_the_top_bar_red_and_jumps_to_the_plan(tmp_path: Pa
         _opened(page)
         check = page.locator("#check-state")
         _commit(page, "#speaker-left-x", "20")
-        expect(check).to_have_text(re.compile(r"^檢查沒過：平面圖 \d+ 條問題$"))
+        expect(check).to_have_text("左聲道喇叭：座標超出房間 ▸")
         expect(check).to_have_attribute("data-kind", "problem")
         go = page.locator("#check-state #check-plan")
-        expect(go).to_have_attribute("aria-label", re.compile("座標超出房間"))
+        expect(go).to_have_attribute("aria-label", re.compile("座標超出房間（x、y、z"))
         expect(page.locator("#messages")).to_contain_text("座標超出房間")
-        expect(page.locator("#messages")).to_be_visible()
+        expect(page.locator("#messages")).to_be_hidden()
         page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
         # 先確定平面圖已經捲出畫面（#1360 新外框兩段並排、頁變短，捲到底時平面圖卡底下那一列長寬高格子還露在頂條後面一點，
         # 所以看圖本身）；跳過去之後圖要回到畫面裡。
@@ -257,7 +263,7 @@ def test_a_plan_problem_turns_the_top_bar_red_and_jumps_to_the_plan(tmp_path: Pa
         go.click()
         expect(in_step(page, "#plan-xy")).to_be_in_viewport()
         _commit(page, "#speaker-left-x", "1.2")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         expect(page.locator("#check-plan")).to_have_count(0)
         _quiet_but_refused(watched)
 
@@ -291,10 +297,10 @@ def test_limits_over_turn_the_top_bar_red_select_that_wall_and_jump_to_the_red_z
         page.set_viewport_size({"width": 1440, "height": 900})
         _opened(page)
         check = page.locator("#check-state")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         _red_ceiling(page)
         red = cast(int, page.evaluate("zoneLimits.red"))
-        expect(check).to_have_text(f"檢查沒過：{red} 條超過限制")
+        expect(check).to_have_text(f"{red} 條超過限制 ▸")
         expect(page.locator("#check-limits")).to_have_attribute("aria-label", re.compile("超過"))
         assert page.evaluate("document.getElementById('elevation-wall-ceiling').getAttribute('aria-pressed')") != "true"
         page.evaluate("window.scrollTo(0, 0)")
@@ -306,14 +312,14 @@ def test_limits_over_turn_the_top_bar_red_select_that_wall_and_jump_to_the_red_z
         expect(page.locator("#zone-limits-summary")).to_contain_text(f"有 {red} 條超過限制")
         # 拿掉上限：限制那一半回到沒超過，頂條「檢查通過」，右欄那一句不在。
         _ceiling_cap(page, "")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         expect(page.locator("#zone-limits-summary")).to_have_count(0)
         assert "限制都沒超過" not in page.locator("body").inner_text()
         _assert_quiet(watched)
 
 
 def test_both_kinds_of_problem_at_once_are_both_named(tmp_path: Path, browser: Browser) -> None:
-    """平面圖有問題、又超過限制：頂條兩種都講，各一顆可按的字。"""
+    """平面圖有問題、又超過限制：在 03 那一行兩種都講，各一顆可按的字；在 01 只講平面圖（限制是 03 的事）。"""
     _room(tmp_path, deep_ceiling=True)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -321,7 +327,9 @@ def test_both_kinds_of_problem_at_once_are_both_named(tmp_path: Path, browser: B
         _red_ceiling(page)
         _commit(page, "#speaker-left-x", "20")
         check = page.locator("#check-state")
-        expect(check).to_have_text(re.compile(r"^檢查沒過：平面圖 \d+ 條問題；\d+ 條超過限制$"))
+        expect(check).to_have_text("左聲道喇叭：座標超出房間 ▸")
+        show_step(page, "03")
+        expect(check).to_have_text(re.compile(r"^左聲道喇叭：座標超出房間 ▸；\d+ 條超過限制 ▸$"))
         expect(page.locator("#check-state button")).to_have_count(2)
         _quiet_but_refused(watched)
 
@@ -341,7 +349,7 @@ def test_the_top_bar_does_not_keep_the_old_sentence_while_a_check_is_on_its_way(
         held = _hold(page, "**/api/zone-limits")
         _ceiling_cap(page, "", wait=False)
         _seen(page, held, "限制檢查")
-        expect(check).to_have_text("檢查中…")
+        expect(check).to_have_attribute("data-kind", "pending")
         _let_go(page, "**/api/zone-limits", held)
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         _quiet_but_refused(watched)

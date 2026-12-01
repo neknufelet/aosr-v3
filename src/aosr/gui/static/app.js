@@ -399,6 +399,7 @@ async function changeInputScheme(load, held = false) {
     // 上一份的限制判決對的是上一份方案：先標判決在路上再畫（#1265 單元 3 之二收尾追加設計洞；打開、換牆面材料、
     // 改構造預設、套實測阻抗這幾個呼叫的人換成功之後都接著 refreshPlan，一定會重問；打開時接回計算進度失敗也照問，第二趟 B3）。
     staleZoneLimits();
+    planChecking();  // 平面圖判決也是上一份的：新的這份檢查回來之前不拿舊的指控它（審查 #1459 第 2 條）
     scheme = nextScheme;
     useInputPreview(nextPreview);
     renderForm();
@@ -515,8 +516,9 @@ async function updateMultiples() {
 let saidCount = 0;
 function say(text, kind, besides = true) {
   saidCount += 1;
+  // 同一句已經寫在底列那一行（平面圖檢查先回、預覽晚回同一條原因）：照舊藏著，不顯示第二次（審查 #1459 第 4 條）。
+  if ($("messages").textContent !== text || $("messages").dataset.echo !== "check") delete $("messages").dataset.echo;
   $("messages").textContent = text;
-  delete $("messages").dataset.echo;
   $("messages").className = kind;
   // 「這間房貼什麼」那一頁開著時這一列是藏起來的：警示照抄一份到那一頁（zone_overview.js）。
   window.zonePageSay?.(text, kind);
@@ -1513,7 +1515,11 @@ async function checkPlan(sent, latest, settle, auto, quiet) {
     else for (const name of ["plan-xy", "plan-xz", "zoom-xy", "zoom-xz", "plan-legend", "plan-detail"])
       $(name).replaceChildren();
     planProblems = plan.problems ? problemLines(plan.problems) : (plan.error || "圖面檢查失敗");
-    if (!quiet()) say(planProblems, "notice", !auto);
+    if (!quiet()) {
+      say(planProblems, "notice", !auto);
+      // 同一句底列已經寫成可按的那一行（check_state.js，#1264 IA01c 第三刀）：訊息列照寫（存檔、新頁照抄它），不再顯示第二次。
+      if (plan.problems?.length) $("messages").dataset.echo = "check";
+    }
     settle(plan.problems?.length ? "problem" : "error", plan.problems?.length || 1, planProblems);
     return false;
   }
