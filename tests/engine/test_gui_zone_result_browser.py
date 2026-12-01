@@ -55,9 +55,7 @@ def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvem
     with real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _nothing_started_by_looking(base, tmp_path)
-        # 冷的網頁行程第一次讀回這一份要編譯重評（本機 16.7 秒、熱的 7.4 秒；雲端搶核時超過導覽等網路靜下來的 30 秒，
-        # 11-11 shard-c 紅過）：導覽只等頁面本身，讀回交給下面有寬限的等待。
-        page.goto(f"{base}/results/{DESIGN_RUN}", wait_until="domcontentloaded")
+        _open_and_wait_for_start(page, base)
         expect(page.locator("#zone-result")).to_be_visible(timeout=180_000)
         expect(page.locator("#zone-rows tr")).to_have_count(1 + 7)
         # 第一屏（#1134）：標題寫方案名、開頭一句房間摘要、計算時間收在技術細節裡；改善表排在逐區表前面。
@@ -107,6 +105,17 @@ def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvem
             assert watched.page_errors == [] and watched.console_errors == []
             _shared_with_another_name(tmp_path, client, run, expected.model_dump(mode="json"))
             _later_states(tmp_path, client, run, expected.model_dump(mode="json"))
+
+
+def _open_and_wait_for_start(page: Page, base: str) -> None:
+    """打開結果頁，等頁面自己送的那一次開算（POST）回來，而且是 200。"""
+    # 冷的網頁行程第一次讀回這一份要編譯重評（本機 16.7 秒、熱的 7.4 秒；雲端搶核時超過導覽等網路靜下來的 30 秒，
+    # 11-11 shard-c 紅過）：導覽只等頁面本身，讀回交給下面有寬限的等待。頁面自己送的那一次開算要等它回來再查附表
+    # （雲端搶核時查得比它早，看到的還是「還沒算」，12-01 shard-c 紅過）。
+    with page.expect_response(lambda reply: reply.url.endswith(f"/api/results/{DESIGN_RUN}/zones/baseline")
+                              and reply.request.method == "POST", timeout=180_000) as posted:
+        page.goto(f"{base}/results/{DESIGN_RUN}", wait_until="domcontentloaded")
+    assert posted.value.status == 200, posted.value.text()
 
 
 def _nothing_started_by_looking(base: str, folder: Path) -> None:
