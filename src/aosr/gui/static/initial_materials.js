@@ -71,6 +71,7 @@ function openingChoices(wall) {
 }
 // 一區換成那一筆門窗（或換回這一面的初始材質）：整份方案照 walls.js 同一條路送。
 async function setZoneMaterial(wall, id, entry) {
+  await idle();
   const document = wallDocument();
   const zone = document.scene.surface_zones_by_wall[wall].find(item => item.id === id);
   zone.material = structuredClone(entry ? filled(fixedSurface(entry)) : plainMaterial(wall));
@@ -128,6 +129,7 @@ function carved(wall, opening) {
 }
 // 切不成（例如挖完剩一條太窄）：照 03 寫在立面圖旁邊那一句講。
 async function cutOpening(wall, opening) {
+  await idle();
   if (await cuts().cutWall(wall, carved(wall, opening), null)) return true;
   openingSaid(byId("elevation-note")?.textContent.replace(/^沒有切：/u, "放不下：") || "放不下");
   return false;
@@ -243,8 +245,10 @@ function picker(group, now) {
   return list;
 }
 // 換初始材質：那一面原本是初始材質的每一區都換（沒圈的、交給搜尋的、貼上去那幾層背後的牆）；門窗與指定直接取代的區不動。
+// 自動存檔那一下拿著鎖：等它放開再做，不默默吞掉這一下（老闆 12-01：換了牆再換天花，天花沒變）。
+async function idle() { while (inputBusy) await new Promise(resolve => setTimeout(resolve, 50)); }
 async function change(group, entry) {
-  if (inputBusy) return;
+  await idle();
   const document = wallDocument();
   for (const wall of group.walls) {
     const before = wallBase(wall);
