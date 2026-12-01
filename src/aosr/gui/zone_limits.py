@@ -324,7 +324,7 @@ def _place_problems(room: Room, wall: str, entries: Sequence[Mapping[str, object
         found = zones.setdefault(key, [])
         if not (-EDGE_MERGE_TOL <= u[0] < u[1] <= width + EDGE_MERGE_TOL and -EDGE_MERGE_TOL <= v[0] < v[1] <= height + EDGE_MERGE_TOL):
             found.append(Problem(code="outside", level="red",
-                                 text=f"超出牆面：這一面現在寬 {width:g}、高 {height:g} 公尺（房間尺寸改過）；請改框或清掉這一面的切法"))
+                                 text=f"超出牆面（牆現在寬 {width:g}、高 {height:g} 公尺）"))
         elif too_small(box):
             found.append(Problem(code="too_small", level="red", text=f"太小：寬或高不到最小邊 {MIN_SIDE_M * 100:g} 公分"))
         for other in boxes:

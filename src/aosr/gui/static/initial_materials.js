@@ -1,5 +1,5 @@
 /* 01「初始材質」（#1342 設計稿 IA01）：牆 4 面／地板／天花三列各寫現在是材料庫哪一筆，▸ 打開換一筆（切了區的面，沒圈的那幾區與貼上去那幾層背後的牆一起換）；
-   門窗那一列只數 03 畫了幾個門、幾個窗，點下去到 03。材料照方案那一面整面一區的材料讀，換的時候整份方案照 walls.js 同一條路送。 */
+   門窗那一列就地打開（老闆 12-01：按門窗被帶去 03）：每一個門窗換種類、改大小位置、刪掉，或在哪面牆加一個；牆上切框走 elevation.js 同一條路。材料照方案那一面整面一區的材料讀，換的時候整份方案照 walls.js 同一條路送。 */
 (() => {
 const byId = (id) => document.getElementById(id);
 const GROUPS = [{key: "walls", name: "牆 4 面", walls: ["x0", "xL", "y0", "yL"]},
@@ -45,18 +45,176 @@ function groupNow(group) {
   const each = group.walls.map(wallNow);
   return each.every(item => item.id === each[0].id && item.text === each[0].text) ? each[0] : {id: null, text: "各面不同", title: ""};
 }
-// 門窗：03 畫的每一區對到材料庫的門或窗就數一個。
-function openingsText() {
-  const count = {門: 0, 窗: 0};
-  for (const wall of Object.keys(wallNames)) {
+// 門窗：四面牆上切出來、材料是材料庫的門或窗的那幾區。
+const SIDE_WALLS = ["x0", "xL", "y0", "yL"];
+// 切框與牆面方向住在 elevation.js（同一把鎖、同一個補滿）；它比這一支晚載，用的時候才拿。
+const cuts = () => window.elevationCut, geometry = () => window.elevationGeometry;
+function openings() {
+  const found = [];
+  for (const wall of SIDE_WALLS) {
     for (const zone of scheme.scene.surface_zones_by_wall?.[wall] ?? []) {
       if (zone.area !== "rectangle") continue;
-      const label = zoneLibraryMatch(zone.material, wall, zoneKey(zone))?.label ?? "";
-      if (label.includes("門")) count.門 += 1; else if (label.includes("窗")) count.窗 += 1;
+      const entry = zoneLibraryMatch(zone.material, wall, zoneKey(zone));
+      if (entry && isOpening(entry)) found.push({wall, zone, entry});
     }
   }
+  return found;
+}
+function openingsText() {
+  const count = {門: 0, 窗: 0};
+  for (const {entry} of openings()) count[entry.label.includes("門") ? "門" : "窗"] += 1;
   const parts = Object.entries(count).filter(([, n]) => n).map(([word, n]) => `${word} ${n}`);
   return parts.length ? parts.join(" · ") : "沒有";
+}
+function openingChoices(wall) {
+  return libraryEntries("fixed").filter(entry => entry.placement?.group === "surface_itself" && isOpening(entry) && usableHere(entry, wall));
+}
+// 一區換成那一筆門窗（或換回這一面的初始材質）：整份方案照 walls.js 同一條路送。
+async function setZoneMaterial(wall, id, entry) {
+  const document = wallDocument();
+  const zone = document.scene.surface_zones_by_wall[wall].find(item => item.id === id);
+  zone.material = structuredClone(entry ? filled(fixedSurface(entry)) : plainMaterial(wall));
+  if (entry?.scattering) zone.scattering = structuredClone(entry.scattering); else delete zone.scattering;
+  if (!await changeInputScheme(async () => document)) return false;
+  markStale(); await refreshPlan();
+  return true;
+}
+// 刪掉門窗換回的材料：這一面不是門窗的那幾區裡照 wallBase 的挑法（沒有別區才退回整面的初始材質）。
+function plainMaterial(wall) {
+  const zones = zoneList(wall).filter(zone => !isOpening(zoneLibraryMatch(zone.material, wall, zoneKey(zone)) ?? {label: ""}));
+  const plain = zones.find(zone => ["keep_original", "search"].includes(zoneSetting(wall, zoneKey(zone)).mode)) ?? zones[0];
+  if (!plain) return {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[wall]};
+  return plain.material.kind === "mounted_on_wall" ? plain.material.wall : plain.material;
+}
+// 照畫面方向（站在房間裡看那面牆）的離左、離地、寬、高（公尺）。
+function openingPlace(wall, zone) {
+  const [width, height] = geometry().wallSize(wall);
+  const [a0, a1, b0, b1] = geometry().screenBox(geometry().views[wall], width, height, zone);
+  return {left: a0, bottom: b0, width: a1 - a0, height: b1 - b0};
+}
+function placedBox(wall, id, place) {
+  const [width, height] = geometry().wallSize(wall);
+  const drawn = cuts().wallBox(geometry().views[wall], width, height, place.left, place.left + place.width, place.bottom, place.bottom + place.height, id);
+  // 邊離牆邊或別的框不到最小邊就貼過去（同 03 畫框），挖洞時才不會留一條太窄的縫。
+  const box = cuts().snapEdges(drawn, cuts().drawnBoxes(wall).filter(item => item.id !== id), width, height);
+  const inside = [place.left, place.bottom, place.width, place.height].every(Number.isFinite)
+    && place.left >= 0 && place.bottom >= 0 && place.left + place.width <= width + 1e-9 && place.bottom + place.height <= height + 1e-9;
+  if (!inside) return {problem: `要在牆內：這面牆寬 ${shownNumber(width)}、高 ${shownNumber(height)} 公尺`};
+  if (cuts().boxTooSmall(box)) return {problem: `寬和高都要至少 ${cuts().cutSpec().min_side_m * 100} 公分`};
+  return {box};
+}
+let openingNote = "";
+function openingSaid(text) {
+  openingNote = text;
+  const line = byId("initial-openings-note");
+  if (line) { line.textContent = text; line.className = text ? "notice" : ""; }
+}
+// 門窗挖進這面牆已經切好的區：蓋到的區拆成門窗左右上下剩下的幾塊，第一塊留原代號，其他給新代號
+// （elevation.js 切牆時新代號照中心沿用原區的材料與做法），門窗本身那一塊放最後。
+function carved(wall, opening) {
+  const used = new Set([...(scheme.scene.surface_zones_by_wall?.[wall] ?? []).map(zone => zone.id), opening.id]);
+  const fresh = () => { let n = 1; while (used.has(`z${n}`)) n += 1; used.add(`z${n}`); return `z${n}`; };
+  const [du0, du1] = opening.u_m, [dv0, dv1] = opening.v_m;
+  const pieces = [];
+  for (const box of cuts().drawnBoxes(wall).filter(item => item.id !== opening.id)) {
+    const [u0, u1] = box.u_m, [v0, v1] = box.v_m;
+    if (du0 >= u1 || du1 <= u0 || dv0 >= v1 || dv1 <= v0) { pieces.push(box); continue; }
+    const [cu0, cu1] = [Math.max(u0, du0), Math.min(u1, du1)];
+    [[u0, du0, v0, v1], [du1, u1, v0, v1], [cu0, cu1, v0, dv0], [cu0, cu1, dv1, v1]]
+      .filter(([a0, a1, b0, b1]) => a1 - a0 > 1e-9 && b1 - b0 > 1e-9)
+      .forEach(([a0, a1, b0, b1], index) => pieces.push({id: index ? fresh() : box.id, u_m: [a0, a1], v_m: [b0, b1]}));
+  }
+  return [...pieces, opening];
+}
+// 切不成（例如挖完剩一條太窄）：照 03 寫在立面圖旁邊那一句講。
+async function cutOpening(wall, opening) {
+  if (await cuts().cutWall(wall, carved(wall, opening), null)) return true;
+  openingSaid(byId("elevation-note")?.textContent.replace(/^沒有切：/u, "放不下：") || "放不下");
+  return false;
+}
+async function moveOpening(wall, id, place) {
+  const {box, problem} = placedBox(wall, id, place);
+  if (problem) { openingSaid(problem); renderInitialMaterials(); return; }
+  openingSaid("");
+  await cutOpening(wall, box);
+  renderInitialMaterials();
+}
+// 刪掉：先把那一區換回初始材質，再把框拿掉（補滿的格子照中心沿用材料，不先換回會留一塊門的材料）。
+async function removeOpening(wall, id) {
+  if (!await setZoneMaterial(wall, id, null)) return;
+  await cuts().cutWall(wall, cuts().drawnBoxes(wall).filter(item => item.id !== id), null);
+  renderInitialMaterials();
+}
+// 加一個：門靠左邊、貼地；窗置中、離地 0.9 公尺。放不下就照牆的大小縮。
+async function addOpening(wall, entry) {
+  const [width, height] = geometry().wallSize(wall);
+  const door = entry.label.includes("門");
+  const size = [Math.min(door ? 0.9 : 1.2, width), Math.min(door ? 2.1 : 1.2, height)];
+  const place = {left: door ? Math.min(0.3, width - size[0]) : (width - size[0]) / 2, bottom: door ? 0 : Math.min(0.9, height - size[1]),
+                 width: size[0], height: size[1]};
+  const used = new Set((scheme.scene.surface_zones_by_wall?.[wall] ?? []).map(zone => zone.id));
+  let n = 1;
+  while (used.has(`z${n}`)) n += 1;
+  const id = `z${n}`;
+  const {box, problem} = placedBox(wall, id, place);
+  if (problem) { openingSaid(problem); return; }
+  openingSaid("");
+  if (await cutOpening(wall, box)) await setZoneMaterial(wall, id, entry);
+  renderInitialMaterials();
+}
+function field(text, value, onchange) {
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  input.type = "number"; input.step = "0.05"; input.min = "0"; input.value = String(Number(value.toFixed(3)));
+  input.onchange = () => onchange(Number(input.value));
+  label.append(text, input);
+  return label;
+}
+function select(options, chosen, onchange, name) {
+  const pick = document.createElement("select");
+  pick.setAttribute("aria-label", name);
+  for (const [value, text] of options) pick.append(new Option(text, value, false, value === chosen));
+  pick.onchange = () => onchange(pick.value);
+  return pick;
+}
+function openingsEditor() {
+  const box = document.createElement("div");
+  box.className = "initial-pick initial-openings"; box.setAttribute("role", "group"); box.setAttribute("aria-label", "門窗");
+  for (const {wall, zone, entry} of openings()) {
+    const line = document.createElement("div");
+    line.className = "initial-opening"; line.dataset.wall = wall; line.dataset.zone = zone.id;
+    const place = openingPlace(wall, zone);
+    const kinds = openingChoices(wall);
+    const kind = select(kinds.map(item => [item.id, shortName(item.label)]), entry.id,
+                        value => action(async () => { await setZoneMaterial(wall, zone.id, libraryEntry(value)); renderInitialMaterials(); }), "種類");
+    const sizes = document.createElement("div");
+    sizes.className = "initial-opening-size";
+    for (const [key, text] of [["width", "寬"], ["height", "高"], ["left", "離左"], ["bottom", "離地"]]) {
+      sizes.append(field(text, place[key], value => action(() => moveOpening(wall, zone.id, {...place, [key]: value}))));
+    }
+    const remove = document.createElement("button");
+    remove.type = "button"; remove.textContent = "刪掉";
+    remove.onclick = () => action(() => removeOpening(wall, zone.id));
+    const where = document.createElement("span");
+    where.textContent = wallNames[wall];
+    line.append(where, kind, remove, sizes);
+    box.append(line);
+  }
+  const add = document.createElement("div");
+  add.className = "initial-opening-add";
+  let wall = SIDE_WALLS.find(item => wallNames[item] === "前牆") ?? SIDE_WALLS[0];
+  const kinds = () => openingChoices(wall);
+  const kindPick = select(kinds().map(item => [item.id, shortName(item.label)]), kinds()[0]?.id, () => {}, "加哪一種");
+  const wallPick = select(SIDE_WALLS.map(item => [item, wallNames[item]]), wall, value => { wall = value; }, "加在哪面牆");
+  const go = document.createElement("button");
+  go.type = "button"; go.textContent = "加一個"; go.id = "initial-opening-add";
+  go.onclick = () => action(() => addOpening(wall, libraryEntry(kindPick.value)));
+  add.append(wallPick, kindPick, go);
+  const note = document.createElement("p");
+  note.id = "initial-openings-note"; note.setAttribute("aria-live", "polite");
+  note.textContent = openingNote; note.className = openingNote ? "notice" : "";
+  box.append(add, note);
+  return box;
 }
 
 function row(name, value, title) {
@@ -119,10 +277,12 @@ function renderInitialMaterials() {
     box.append(button);
     if (opened === group.key) box.append(picker(group, now));
   }
-  const doors = row("門窗", openingsText(), "門窗在 03 畫");
+  const doors = row("門窗", openingsText(), "");
   doors.dataset.group = "openings";
-  doors.onclick = () => window.showInputStep?.("03", {push: true});
+  doors.setAttribute("aria-expanded", String(opened === "openings"));
+  doors.onclick = () => { opened = opened === "openings" ? null : "openings"; openingSaid(""); renderInitialMaterials(); };
   box.append(doors);
+  if (opened === "openings") box.append(openingsEditor());
 }
 window.renderInitialMaterials = renderInitialMaterials;
 })();

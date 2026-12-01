@@ -2635,8 +2635,12 @@ function noteLines() {
   const red = limitsRedCount(), stuck = stuckZoneNames();
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑會拒收的那一句（伺服器給的）也寫在這一行。
   const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...referenceRefusals().map(line => line.text),
-    ...(red ? [`有 ${red} 條超過限制，改好之前不能開始挑材料：${(zoneLimits?.refusals ?? []).join("；")}`] : [])];
-  if (blocked.length) { const line = el("p", "limit-red", blocked.join("；")); line.id = "zone-page-blocked"; wrap.append(line); }
+    ...(red ? [LIMITS_RED_WORDS] : [])];
+  if (blocked.length) {
+    const line = el("div", "limit-red"); line.id = "zone-page-blocked";
+    line.append(el("p", null, blocked.join("；")), ...[red ? limitsDetails(limitGroups()) : null].filter(Boolean));
+    wrap.append(line);
+  }
   for (const text of [zoneDesignNote, zoneLibraryProblem].filter(Boolean)) wrap.append(el("p", "notice", text));
   const saidText = saidWords();
   if (saidText) { const said = el("p", "notice", saidText); said.id = "zone-page-said"; said.setAttribute("role", "alert"); wrap.append(said); }
@@ -2683,7 +2687,7 @@ function pageHead() {
   // 第三層（#1342）：切區工具、每一區的尺寸與代號表在「牆上切區」那一段；這一頁是 03 貼什麼的第一層。
   // 設計稿 IA03 沒有標題列（房間大小在頂列）：標題只留給讀螢幕的人，「切區與尺寸」放右欄最下面那一格。
   const back = button("zv-link zv-deeper", "", "zone-page-close", closeOverview);
-  back.append(el("span", "zv-layer", "第三層"), "切區與尺寸 ▸");
+  back.append("切區與尺寸 ▸");
   return {head, back};
 }
 // 整頁先在旁邊組好，組得出來才一次換上去：組到一半丟例外（程式的錯）時畫面留在上一次的樣子、最上面加一句，
@@ -2810,7 +2814,7 @@ function overviewParts() {
   }
   if (!flat) {
     const unfold = button("zv-link zv-deeper", "", "zone-view-flat", () => { window.zone3d.chooseFlat(true); renderZoneOverview(); });
-    unfold.append(el("span", "zv-layer", "第二層"), "六面展開圖 ▸");
+    unfold.append("六面展開圖 ▸");
     side.append(unfold);
   }
   side.append(back);
