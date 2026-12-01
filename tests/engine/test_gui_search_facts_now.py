@@ -38,3 +38,18 @@ def test_facts_carry_where_the_speakers_and_seat_are_now(mirrored: bool) -> None
     setup = scheme.speaker_setup
     assert setup is not None
     assert facts["cabinet_m"] == {"width_m": setup.cabinet.width_m, "depth_m": setup.cabinet.depth_m}
+
+
+def test_facts_carry_the_search_ranges_of_the_work_or_listening_mode() -> None:
+    """老闆 12-01：工作模式（喇叭近）與聆聽模式（喇叭遠）各帶一組 02 擺位搜尋的預設範圍；認不出模式就不帶（照現在位置前後放）。
+    這份是工作模式（耳高 1.2、書桌）；拿掉書桌就認不出模式。"""
+    scheme = flow_project("stand")
+    facts = scheme_facts(scheme)
+    assert facts["posture"] == "working"
+    assert facts["mode_ranges"] == {"front_distance_m": {"low": 0.1, "high": 1.2}, "spacing_m": {"low": 1.0, "high": 2.0},
+                                    "listening_distance_m": {"low": 0.9, "high": 1.5},
+                                    "base_angle_deg": {"low": 50.0, "high": 70.0}}
+    document = json.loads(scheme.model_dump_json())
+    document["furniture"] = None
+    bare = scheme_facts(Scheme.model_validate(document))
+    assert bare["posture"] is None and bare["mode_ranges"] is None
