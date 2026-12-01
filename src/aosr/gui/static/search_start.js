@@ -366,24 +366,27 @@ function factLines(data) {
 }
 
 // 每一次讀方案帶流水號，只收最新那一次：晚到的舊回覆一律丟掉（Astra 審 #1485 五審高 1：新的先到、舊的後到，
-// 舊的把畫面帶回舊模式）。reading 是最新那一次讀的承諾，模式存好後等它落定才換範圍。
+// 舊的把畫面帶回舊模式）。模式存好後等「最新那一次」讀完才換範圍；被取代的舊讀檔掛著不回來也不等它（六審高 4）。
 let readSeq = 0;
-let reading = Promise.resolve();
-function loadScheme() {
-  const run = readScheme();
-  reading = run;
-  return run;
+let readDone = readSeq;  // 讀完的最新那一次是第幾次
+let waitingForRead = [];
+function settledRead() {
+  return readDone === readSeq ? Promise.resolve() : new Promise((resolve) => waitingForRead.push(resolve));
 }
-async function settledRead() {
-  for (let seen = null; seen !== reading;) {
-    seen = reading;
-    try { await seen; } catch { /* 讀失敗照那一次自己講；這裡只等它落定 */ }
-  }
-}
-async function readScheme() {
+async function loadScheme() {
   const wanted = byId("scheme-pick").value;
   if (!wanted) return;
   const mine = ++readSeq;
+  try { await readScheme(wanted, mine); } finally {
+    if (mine === readSeq) {
+      readDone = mine;
+      const waiting = waitingForRead;
+      waitingForRead = [];
+      for (const resolve of waiting) resolve();
+    }
+  }
+}
+async function readScheme(wanted, mine) {
   // 一換方案先作廢預覽、收起表單：讀失敗或還在讀時，不准拿上一份方案預覽過的設定開在這一份上。
   changed();
   schemeId = null;
@@ -877,6 +880,7 @@ async function start() {
 }
 async function startNow() {
   if (!schemeId) { say("start-message", "先在頂列選一份方案", true); return; }
+  const scheme = schemeId;  // 按下去那一刻的方案：等存檔的時候換讀了別份，這一下作廢，不開到別份上（六審高 1）
   // 右欄剛改的位置、喇叭類型、天雲還在存：等存好（存好會重讀方案、作廢舊預覽）再開跑，存不成就不跑
   // （Astra 審包三第 2 條：開跑複製的是當下的方案，先跑後存，這一跑就永遠是舊位置）。等的時候又排進來的也等完。
   for (let saving = window.pendingSaves?.(); saving; saving = window.pendingSaves?.()) {
@@ -886,7 +890,7 @@ async function startNow() {
     say("start-message", "");
     drawBusy();
     if (!stored) { say("start-message", "右欄改的沒存成，沒有開跑；格子已照存著的填回", true); return; }
-    if (!schemeId) return;
+    if (schemeId !== scheme) { say("start-message", "等的時候換了方案，沒有開跑；要開這一份再按一次", true); return; }
   }
   if (unsavedNow()) { say("start-message", UNSAVED_NOW, true); return; }
   if (rangeProblem) return;
