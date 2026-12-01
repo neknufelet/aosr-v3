@@ -4,6 +4,9 @@ let openedId = null;
 // 開著那一份在伺服器上的版本（方案檔加做法檔，/api/schemes 讀與存都回）：存回同一份時帶著（If-Match），別的分頁先存過、
 // 刪掉了就被擋（409、code changed），這一頁的改動另存成新的一份，不蓋掉別人的（Astra 補審 #1443 第 1 條）。
 let openedVersion = null;
+// 方案存好、每一區的做法沒存成（例如「複製這一間」的副本）：算還有沒存的改動，自動存檔再送一次做法、離開前照問，
+// 不讓副本少了做法就放人走（Astra 補審 #1456 第 3 條）。做法存好、換開別份就清掉。
+let designOwed = false;
 let runId;
 let timer;
 let otherTimer;
@@ -748,8 +751,14 @@ window.flushAutosave = flushAutosave;
 window.autosaveStuck = () => autosaveStuck;
 // 方案存好之後送做法：帶著方案那一支回的版本，寫好了換成做法那一支回的版本（做法也算在版本裡）。
 async function sendDesignVersioned(taken, version) {
-  const written = await taken.sendDesign(version);
-  if (taken.samePage() && written?.version) openedVersion = written.version;
+  let written;
+  try { written = await taken.sendDesign(version); } catch (error) {
+    if (taken.samePage()) designOwed = true;
+    throw error;
+  }
+  if (!taken.samePage()) return;
+  designOwed = false;
+  if (written?.version) openedVersion = written.version;
 }
 // 存方案與每一區做法（呼叫的人已經拿著鎖）；存成回方案代號與伺服器那一句，圖面檢查沒過回 null。
 // quiet 是自動存檔那一次：平面圖檢查照自動檢查的規矩寫訊息列，存好了不另外講（頁底那一格寫時間）。
@@ -853,7 +862,7 @@ async function openScheme(name, held = false, quiet = false) {
   renderWalls();
   // 第 2 段先看前牆（#1265 單元 5c，elevation.js 的 showFrontWall；分不出前後就照舊）。
   window.showFrontWall();
-  openedId = name; openedVersion = version;
+  openedId = name; openedVersion = version; designOwed = false;
   runEdited = false; dirtyField = "";
   autosavedAt = null; autosaveStuck = ""; stuckAt = null;  // 頁底「已自動存好 HH:MM」講的是這一份，不沿用上一份的時間
   $("result-link").hidden = true;
@@ -1167,7 +1176,7 @@ function rowButton(row, text, work, danger = false) {
   cell.append(button); row.append(cell);
 }
 async function moveResult(item, restore = false) {
-  if (!restore) return archiveScheme(item.scheme_id);
+  if (!restore) return archiveScheme(item.scheme_id, true);
   const data = await api(`/api/archive/${item.run_id}/restore`, "POST", {});
   await refreshMovedLists(data.message);
 }
@@ -1183,8 +1192,16 @@ async function refreshMovedLists(message, tone = "ok") {
 // 刪掉一份（頂條「刪掉這一間」、結果抽屜那一列的封存）：設定檔與它的結果整包收進封存區，救得回來（#1264 IA01c 第二刀）。
 // 刪的是開著的那一份：按下去那一刻起停掉自動存檔（deleting），先等在路上的那一次存完；同一道鎖裡改開剩下最近存的那一份
 // （openAfterDelete），表單不再留著一份已經刪掉的方案。
-async function archiveScheme(name) {
-  if (!name) return;
+// fixed：從結果抽屜那一列刪的，刪的就是那一列寫的那一份；頂條「刪掉這一間」刪的是開著的那一份（存的路上換了名字就跟著新名字）。
+// 抽屜那一列以前也跟著換：A 正在背景另存成 A-2 時按 A 那一列，問的、刪的都是 A-2，A 還留著（Astra 補審 #1456 第 2 條）。
+// 同一份同一時間只准一個刪除在等確認：預覽還沒回時再按一次又取消，第二次收尾會把第一次還要的「停存」拿掉，
+// 自動存檔就把要刪的改動存成 A-2（Astra 補審 #1456 第 5 條）。別份照樣可以接著刪。
+const deletesPending = new Set();
+async function archiveScheme(name, fixed = false) {
+  if (!name || deletesPending.has(name)) return;
+  const asked = name;
+  deletesPending.add(asked);
+  // 停存只由按下去那一刻刪的是開著那一份的這一次拿、這一次放：同時刪別份（抽屜那一列）收尾不准把它放掉。
   const current = openedId === name;
   if (current) deleting = true;
   try {
@@ -1193,30 +1210,37 @@ async function archiveScheme(name) {
     for (let waited = 0; inputBusy && waited < 3000; waited += 50) await new Promise(done => setTimeout(done, 50));
     if (inputBusy) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
     while (autosaving) await autosaving;
-    // 在路上的那一次把算過的這一份存成了新的一份（study → study-2）：要刪的是現在開著的這一份。
-    if (current && openedId !== name) name = openedId;
+    // 在路上的那一次把算過的這一份存成了新的一份（study → study-2）：頂條要刪的是現在開著的這一份。
+    // 只認自動存檔換的名字（同一家：study、study-2、study-3）；等的時候使用者自己換開了別間，不跟過去刪別間。
+    const family = id => id?.replace(/-\d+$/, "");
+    if (current && !fixed && openedId !== name && family(openedId) === family(name)) name = openedId;
     const preview = await api(`/api/schemes/${encodeURIComponent(name)}/archive-preview`);
     const results = preview.result_count ? `和它的 ${preview.result_count} 筆結果` : "";
     if (!window.confirm(`刪掉「${name}」${results}？之後可以從「打開別間」的「救回刪掉的」拿回來。`)) return;
     if (inputBusy) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
     await deleteHeld(name, current);
-  } finally { deleting = false; }
+  } finally { if (current) deleting = false; deletesPending.delete(asked); }
 }
-async function deleteHeld(name, current) {
+async function deleteHeld(name, stopped) {
   // 拿鎖刪：刪的途中不再起一次自動存檔，不然晚到的那一次會用原名把剛刪掉的方案又建回來（審查 #1443 第 8 條）。
   let listProblem = null;
   const data = await holdInput(async () => {
+    // 開著的是不是要刪的那一份，拿到鎖之後才看：等預覽、等確認的時候使用者可能已經換開了另一份（B），
+    // 刪 A 不准清掉 B 的改動；刪沒開著的 B 時剛好開了 B，也要換開別的，不然下次存檔把 B 建回來（Astra 補審 #1456 第 1 條）。
+    const current = openedId === name;
     const reply = await api(`/api/schemes/${encodeURIComponent(name)}/archive`, "POST", {});
     // 清單先在本機拿掉這一份：等一下重讀失敗，也不會照舊清單去開剛刪掉的那一份（審查 #1456 第 6 條）。
     schemeNames = schemeNames.filter(item => item !== name);
     if (current) {
       // 刪掉的那一份沒存的改動跟著丟。
-      openedId = null; openedVersion = null; runEdited = false; dirtyField = "";
+      openedId = null; openedVersion = null; runEdited = false; dirtyField = ""; designOwed = false;
       try { await loadSchemeList(); } catch (error) { listProblem = errorText(error); }
       await openAfterDelete(listProblem);
     }
     return reply;
   });
+  // 刪好、換開好了就恢復自動存檔：後面重讀清單慢，換開的那一份改的照存（Astra 補審 #1456 第 4 條）。
+  if (stopped) deleting = false;
   if (!data) return;
   dropCompare(picked => picked.scheme_id === name || data.result_ids.includes(picked.run_id));
   drawCompareChoice();
@@ -1275,6 +1299,9 @@ async function copyScheme() {
   });
   if (stored === undefined) return;  // 存檔被拒：holdInput 已經寫進訊息列
   if (stored === null) { sayBeside("open-note", `沒有複製：${planProblems || "圖面檢查沒過"}`, "notice"); return; }
+  // 複製出來的是另一份：在原來那一份清掉的區，不准在副本按「復原」帶回來（Astra 補審 #1456 第 6 條；自動存檔另存成新的一份
+  // 是同一份改動換名字，那條路照留復原）。
+  window.forgetClearUndo();
   // 先講、後重讀清單：重讀慢到時使用者可能已經換去別間，晚到的那一句不能蓋在別間上（審查 #1456 第 5 條）。
   // 方案存好、每一區的做法沒存成（storeSchemeAs 已經在訊息列講了原因）：照講，不說成複製好了（審查 #1456 第 3 條）。
   if (zoneDesignSaved) sayBeside("open-note", `已複製成「${stored.id}」，現在開著它`, "ok");
