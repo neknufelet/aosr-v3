@@ -257,7 +257,9 @@ name = "亂數種子"
 unit = ""
 kind = "integer"
 default_note = "今天日期（年月日八位數）"
-range_note = "任意整數"
+min = 0
+max = 4294967295
+range_note = "0 到 4294967295（2³²−1）"
 blurb = "同一個種子、同一份設定，出的題目一樣。"
 
 [[param]]

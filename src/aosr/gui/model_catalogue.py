@@ -19,7 +19,7 @@ from aosr.materials import construction_models
 NO_RANGE: Final = "未列有效範圍"
 NOT_LISTED: Final = "repo 未列"
 RELATED_NOTE: Final = "相關文獻（外部對照報告用它比對；aosr 實作是否照它：未核對）"
-BACKGROUND_NOTE: Final = "背景文獻（aosr 沒有實作這些模型）"
+BACKGROUND_NOTE: Final = "背景文獻（牆面材料這一頁沒有開放這些模型）"
 _AT = r"^[A-Za-z0-9_./-]+:[1-9][0-9]*$"
 _UNIT = r"無量綱|比例|[A-Za-z0-9·/²³°%]+"
 _CODE = r"^src/aosr/[a-z_/]+\.py::[A-Za-z_][A-Za-z0-9_]*$"
@@ -151,6 +151,13 @@ class ModelCatalogue(_Frozen):
         unknown = sorted(set(used) - known)
         if unknown:
             raise ValueError(f"指到沒登記的外部書目：{unknown}")
+        texts = {item.id: item.text for item in self.reference}
+        for model in self.model:
+            cite = model.citation
+            # 引用年份與核過的書目正文是兩份來源：兩邊都寫了就要對得上，改一邊沒改另一邊載入就拒收（#1358 審查）。
+            if cite is not None and cite.reference is not None and cite.year is not None \
+                    and f"({cite.year})" not in texts[cite.reference]:
+                raise ValueError(f"{model.id}：引用年份 {cite.year} 跟書目 {cite.reference} 正文的年份對不上")
         return self
 
 
@@ -191,8 +198,28 @@ def _bounds(prop: dict[str, object]) -> str:
     return "、".join(parts)
 
 
-def param_row(param: str) -> dict[str, str]:
+def variant_property(param: str, variant: str | None) -> dict[str, object]:
+    """``field_property`` 再併上構造格式綱要裡「model 是這個 variant 時」那一條對這個欄位多加的數字界線。
+
+    例：Mechel 低頻延伸式另要孔隙率 ≤ 1，欄位本身只寫 ＞ 0（#1358 審查）。
+    """
     prop = field_property(param)
+    if variant is None:
+        return prop
+    owner, _, name = param.partition(".")
+    schema = getattr(construction_models, owner).model_json_schema()
+    for clause in schema.get("allOf", ()):
+        model = clause.get("if", {}).get("properties", {}).get("model", {})
+        if model.get("const") != variant and variant not in model.get("enum", ()):
+            continue
+        extra = clause.get("then", {}).get("properties", {}).get(name, {})
+        prop = {**prop, **{key: extra[key] for key in ("exclusiveMinimum", "minimum", "exclusiveMaximum", "maximum")
+                           if key in extra}}
+    return prop
+
+
+def param_row(param: str, variant: str | None = None) -> dict[str, str]:
+    prop = variant_property(param, variant)
     name, unit = described(str(prop.get("description", "")))
     return {"key": param, "name": name, "unit": unit, "bounds": _bounds(prop)}
 
@@ -222,7 +249,7 @@ def catalogue_listing(path: str | Path, ranges_path: str | Path) -> dict[str, li
         row = model.model_dump(mode="json", exclude={"params", "range", "citation", "related", "background"})
         row["related"] = {"note": RELATED_NOTE, "items": [_reference_row(references[ref]) for ref in model.related]}
         row["background"] = {"note": BACKGROUND_NOTE, "items": [_reference_row(references[ref]) for ref in model.background]}
-        row["params"] = [param_row(param) for param in model.params]
+        row["params"] = [param_row(param, model.variant) for param in model.params]
         span = model.range
         row["range"] = {
             "note": "原研究樣品與量測範圍，不是作者訂的有效界線" if span.registry else span.note,
