@@ -12,7 +12,6 @@ from playwright.sync_api import Browser, expect
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._input_page_steps import LIMITS_RED_WORDS, open_zone_page, set_room, show_step
-from tests.engine.test_scheme_pipeline import _run_control
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
 
@@ -24,7 +23,7 @@ Doc = dict[str, object]
 
 
 def _zoned(result: SchemeResult) -> SchemeResult:
-    """控制組房間：地板切一塊地毯區、喇叭後面那面牆切成左中右三區（中間那一區不貼牆邊，房間改小時一定要整面縮）。"""
+    """控制組房間（改名）：地板切一塊地毯區、喇叭後面那面牆切成左中右三區（中間那一區不貼牆邊，房間改小時一定要整面縮）。"""
     document = cast(Doc, json.loads(result.scheme.model_dump_json()))
     document["scheme_id"] = ROOM
     scene = cast(Doc, document["scene"])
@@ -41,7 +40,8 @@ def _zoned(result: SchemeResult) -> SchemeResult:
                       {"area": "rectangle", "id": "rest3", "u_m": [2.0, room["Lx"]], "v_m": [1.0, room["Ly"]], "material": plain["floor"]},
                       {"area": "rectangle", "id": "rest4", "u_m": [1.0, 2.0], "v_m": [2.0, room["Ly"]], "material": plain["floor"]}]
     scene["surface_zones_by_wall"] = zones
-    return _run_control(Scheme.model_validate(document))
+    # 控制組的替身算法不收切區，結果照控制組那一份、方案換成切過區的這一份（考的是畫面與存檔，不是數字）。
+    return result.model_copy(update={"scheme": Scheme.model_validate(document)})
 
 
 def test_back_to_01_on_a_computed_scheme_saves_a_copy_and_never_gets_stuck(tmp_path: Path, browser: Browser,
