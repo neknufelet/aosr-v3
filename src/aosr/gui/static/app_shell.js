@@ -69,37 +69,6 @@
     link.href = url.pathname + url.search;
   }
   document.addEventListener("click", withScheme, true);
-  // 公尺的格子（step="0.1"）按上下鍵、點小箭頭，一律從「現在的值」精確加減 0.1（KKT 12-01）：瀏覽器自己的步進會先對齊
-  // 0.1 的格點（6.65 按上變 6.7、按下變 6.6），兩格範圍一樣時最大會掉到最小底下。打兩位小數照收，只有步進這一下改。
-  const STEP = 0.1, METRE = 'input[type=number][step="0.1"]';
-  const shown = (value) => String(Number(value.toFixed(6)));
-  let last = null, lastValue = "", pressed = null;
-  function remember(event) {
-    if (event.target.matches?.(METRE)) { last = event.target; lastValue = last.value; }
-  }
-  document.addEventListener("focusin", remember, true);
-  document.addEventListener("pointerdown", (event) => { remember(event); pressed = event.target.matches?.(METRE) ? event.target : null; }, true);
-  document.addEventListener("pointerup", () => { pressed = null; }, true);
-  document.addEventListener("keydown", (event) => {
-    const input = event.target;
-    if (!input.matches?.(METRE) || !["ArrowUp", "ArrowDown"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey
-        || input.disabled || input.readOnly || input.value === "" || !Number.isFinite(Number(input.value))) return;
-    event.preventDefault();
-    input.value = shown(Number(input.value) + (event.key === "ArrowUp" ? STEP : -STEP));
-    last = input; lastValue = input.value;
-    input.dispatchEvent(new Event("input", {bubbles: true}));
-    input.dispatchEvent(new Event("change", {bubbles: true}));
-  }, true);
-  // 小箭頭：瀏覽器已經走了一步（對齊過格點），在別人聽到之前照方向改回「上一個值 ± 0.1」；打字的 input 帶 inputType，不碰。
-  document.addEventListener("input", (event) => {
-    const input = event.target;
-    if (!input.matches?.(METRE)) return;
-    if (input === pressed && !event.inputType && input === last && lastValue !== "" && input.value !== "") {
-      const before = Number(lastValue), now = Number(input.value);
-      if (Number.isFinite(before) && Number.isFinite(now) && now !== before) input.value = shown(before + Math.sign(now - before) * STEP);
-    }
-    last = input; lastValue = input.value;
-  }, true);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", build);
   else build();
 })();

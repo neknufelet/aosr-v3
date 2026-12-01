@@ -102,6 +102,12 @@
     }
   }
 
+  // 「長方形」回 01：從 01 按「自訂」過來的，回原本開著的那一份（帶著那一頁的網址），不讓 / 改開最近存的別份。
+  try {
+    const from = new URL(document.referrer);
+    if (from.origin === location.origin && from.pathname === "/") $("shape-box").href = from.pathname + from.search;
+  } catch { /* 沒有來源頁（直接打網址）：照舊回 / */ }
+
   $("file").addEventListener("change", async () => {
     const file = $("file").files[0];
     if (!file) return;
