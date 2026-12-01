@@ -549,3 +549,50 @@ def test_job_buttons_follow_the_actions_and_resume_launches(browser: Browser, tm
         expect(page.locator("#job-message")).to_have_text("已接續")
         assert len(launcher.launched) == 3
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_late_params_reply_for_the_old_scheme_keeps_the_new_menu(browser: Browser, tmp_path: Path) -> None:
+    """#1358 審查：讀甲時甲的 /api/params 晚回；接著讀乙，乙的「之前的搜尋」選單已經出來，甲那一份才回來——
+    不准把乙的選單清空（舊回覆要在動畫面之前就放掉）。"""
+    data_dir = _data(tmp_path, "other")
+    launcher = FakeLauncher()
+    held: list[Route] = []
+    served: list[str] = []
+
+    def listing(route: Route) -> None:
+        # 甲、乙兩次讀到不同的舊搜尋代號：晚回的甲若改到畫面，選單裡會是甲那一個，不只是個數對不對。
+        served.append(f"s-ghost-{'ab'[min(len(served), 1)]}")
+        route.fulfill(json={"searches": [{"search_id": served[-1], "created_at": "2026-12-01T00:00:00Z",
+                                          "scheme_id": "ghost", "stage_one": False, "settings": {}}], "skipped": []})
+
+    def hold_first(route: Route) -> None:
+        if held:
+            route.continue_()
+        else:
+            held.append(route)
+
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start", fake_clock=True) as watched:
+        page = watched.page
+        page.route("**/api/search-jobs/previous", listing)
+        page.route("**/api/params", hold_first)
+        expect(page.locator("#scheme-pick option")).to_have_count(2)
+        _menu(page)
+        page.select_option("#scheme-pick", NAME)
+        page.click("#load-scheme")
+        stale = _wait_held(page, held)
+        _menu(page)
+        page.select_option("#scheme-pick", "other")
+        page.click("#load-scheme")
+        expect(page.locator("#scheme-message")).to_have_text("已讀方案「other」")
+        expect(page.locator("#previous-pick option")).to_have_count(1)
+        expect(page.locator("#previous-pick option")).to_have_attribute("value", "s-ghost-b")
+        assert served == ["s-ghost-a", "s-ghost-b"]
+        with page.expect_response("**/api/params") as landed:
+            stale.continue_()
+        landed.value.finished()
+        # 甲那一份收下之後放掉，畫面上沒有任何東西會變，沒有「處理完了」的訊號可等：等一段真時間（頁面時鐘是假的，
+        # 這一段不受它影響），再斷言選單仍是乙的代號、訊息仍是乙那一份。
+        page.wait_for_timeout(300)
+        expect(page.locator("#previous-pick option")).to_have_count(1)
+        expect(page.locator("#previous-pick option")).to_have_attribute("value", "s-ghost-b")
+        assert served == ["s-ghost-a", "s-ghost-b"] and watched.page_errors == []

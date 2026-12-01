@@ -12,7 +12,7 @@
 # - origin：程式從哪裡改寫來的（跟文獻引用分開）。
 # - 核過的外部書目住檔尾 [[reference]]（verified 寫誰、哪天核的）。書目核過≠aosr 照它實作，所以掛法分三種：
 #   citation.reference（引用，必附 note 講實作對應核了沒）、related（相關文獻：外部對照報告用它比對，aosr 實作是否照它未核對）、
-#   background（背景文獻：aosr 沒實作那個模型）；aosr 沒實作的模型另列 [[unimplemented]]，不掛在任何現有模型下。
+#   background（背景文獻：牆面材料頁沒有開放那個模型，程式裡可能有）；aosr 沒實作的模型另列 [[unimplemented]]，不掛在任何現有模型下。
 # - 每一個範圍、引用、來源都附 at = "檔案:行"（repo 根起算）與 mark（那一行一定含的字；引用的 mark 就是第一作者姓）。
 #   考卷逐筆核：檔在、行在、那一行含 mark。
 
@@ -40,7 +40,7 @@ compute = ["src/aosr/materials/transfer_matrix.py::equivalent_fluid_model", "src
 params = ["PorousLayer.thickness_m", "PorousLayer.flow_resistivity_pa_s_m2", "PorousLayer.material_class"]
 blurb = "棉類經驗式，只靠流阻與厚度；可選、不當預設。"
 range = { note = "未列有效範圍", at = "src/aosr/materials/construction.py:6", mark = "Miki" }
-citation = { authors = ["Miki"], reference = "miki_1990", note = "書目已核；aosr 係數與原文對應未核對", at = "src/aosr/materials/construction.py:6" }
+citation = { authors = ["Miki"], year = 1990, reference = "miki_1990", note = "書目已核；aosr 係數與原文對應未核對", at = "src/aosr/materials/construction.py:6" }
 origin = { text = "改寫自 rinaldipp/tmm（MIT 授權）", at = "src/aosr/materials/transfer_matrix.py:3", mark = "rinaldipp/tmm" }
 
 [[model]]
@@ -177,7 +177,7 @@ name = "實測阻抗表"
 code = "src/aosr/materials/construction_models.py::MeasuredImpedance"
 compute = ["src/aosr/materials/construction.py::_table_impedance"]
 params = ["MeasuredImpedancePoint.frequency_hz", "MeasuredImpedancePoint.real_pa_s_m", "MeasuredImpedancePoint.imag_pa_s_m",
-          "MeasuredImpedance.source_and_conditions"]
+          "MeasuredImpedance.base_assembly", "MeasuredImpedance.source_and_conditions"]
 blurb = "表內照對數頻率內插，表外由同一面牆的底構造補值並標註。"
 range = { note = "未列有效範圍" }
 origin = { text = "aosr 自己的內插與補值規則", at = "src/aosr/materials/construction_models.py:3", mark = "實測阻抗表" }
