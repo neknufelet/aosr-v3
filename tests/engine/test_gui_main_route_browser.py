@@ -82,7 +82,7 @@ def test_back_to_01_on_a_computed_scheme_saves_a_copy_and_never_gets_stuck(tmp_p
         page.screenshot(path=tmp_path / "route-01.png")
         # 往下走到 03：分區照著新房間，沒有紅字那一行；回 01 照樣回得去。
         open_zone_page(page)
-        expect(page.locator("#zone-page-blocked")).not_to_contain_text(LIMITS_RED_WORDS)
+        expect(page.locator("#zone-page")).not_to_contain_text(LIMITS_RED_WORDS)
         page.screenshot(path=tmp_path / "route-03.png")
         show_step(page, "01")
         page.wait_for_function(READY)
