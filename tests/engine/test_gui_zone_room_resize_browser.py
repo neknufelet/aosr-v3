@@ -9,7 +9,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
-from tests.engine._input_page_steps import no_autosave, open_fold, press_save, set_room
+from tests.engine._input_page_steps import LIMITS_RED_WORDS, no_autosave, open_fold, open_zone_page, press_save, set_room
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import RUN_ID, _open, _save, _serve, browser as browser, result as result
@@ -107,11 +107,15 @@ def test_shrinking_so_far_a_zone_gets_too_narrow_still_saves_and_leaves_the_fix_
         _open_scheme(page, SAMPLE)
         set_room(page, "Ly", "2.2")
         page.wait_for_function("!pendingRoomResize()")
-        expect(page.locator("#save-state")).to_have_text("都存好了")
+        expect(page.locator("#save-state")).to_have_attribute("data-kind", "saved")
         assert "分區" not in page.locator("#messages").inner_text(), page.locator("#messages").inner_text()
         saved = json.loads(path.read_text())
         assert saved["scene"]["room_m"]["Ly"] == 2.2
         Scheme.model_validate(saved)
+        open_zone_page(page)
+        expect(page.locator("#zone-page-blocked > p")).to_contain_text(LIMITS_RED_WORDS)
+        page.locator("#zone-page-blocked summary").click()
+        expect(page.locator("#zone-page-blocked li").first).to_contain_text("太小")
         assert watched.page_errors == []
 
 
