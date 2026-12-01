@@ -18,8 +18,8 @@ from playwright.sync_api import Browser, Page, Route, expect
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine import _furniture_cases as cases, _speaker_setup_cases as speaker_cases
-from tests.engine._input_page_steps import (archive_scheme, open_example_scheme, open_fact_editor, open_fold, open_scheme,
-                                            show_view)
+from tests.engine._input_page_steps import (archive_scheme, no_autosave, open_example_scheme, open_fact_editor, open_fold, open_scheme,
+                                           press_save, show_view)
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_archive_browser import _confirm
 from tests.engine.test_gui_browser import _assert_quiet, _copy_runner, _open, _serve, browser as browser, result as result
@@ -72,7 +72,7 @@ def _save(page: Page, *, design: bool = False) -> None:
     """按「儲存」，等方案（要的話連設計設定）的 PUT 回來。"""
     path = f"/api/designs/{ROOM}" if design else f"/api/schemes/{ROOM}"
     with page.expect_response(lambda r: r.url.endswith(path) and r.request.method == "PUT") as saved:
-        page.locator("#save").click()
+        press_save(page)
     assert saved.value.ok, saved.value.text()
     page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
 
@@ -521,7 +521,7 @@ def test_result_line_names_when_this_scheme_was_computed(tmp_path: Path, browser
 
 def test_result_line_says_the_result_was_computed_before_an_edit(tmp_path: Path, browser: Browser,
                                                                  result: SchemeResult) -> None:
-    """算過的那一份改了一格：頂條寫「有改動還沒存」的同一份狀態，結果那一行的字後面註明是修改前的設定算的。"""
+    """算過的那一份改了一格：算過的那一份留著比較，改動自動存成新的一份（11-30 自動存檔），結果那一行換成新的那一份的「還沒算過」。"""
     room = _computed(result)
     _saved(tmp_path, room)
     _bundle(tmp_path, room, RUN)
@@ -535,10 +535,10 @@ def test_result_line_says_the_result_was_computed_before_an_edit(tmp_path: Path,
         height = in_step(page, "#room-Lz")
         assert height.input_value() != "3.3"
         height.fill("3.3")
-        expect(page.locator("#save-state")).to_contain_text("有改動還沒存")
-        expect(in_step(page, "#room-result-title")).to_have_text("算好的結果")
-        expect(in_step(page, "#room-result-text")).to_have_text("2026-11-20 14:05（修改前的設定算的）")
-        expect(in_step(page, "#room-result-link")).to_have_attribute("href", f"/results/{RUN}")
+        height.press("Tab")
+        expect(page.locator("#save-id")).to_have_value(f"{ROOM}-2")
+        expect(in_step(page, "#room-result-title")).to_have_text("還沒算過")
+        expect(in_step(page, "#room-result-link")).to_be_hidden()
         _assert_quiet(watched)
 
 
@@ -564,6 +564,8 @@ def test_result_line_follows_a_running_then_finished_calculation(tmp_path: Path,
         # （app.js 的 poll）。這中間改了格子，那一筆就算成「開算後改過」、不掛連結，頁底那一句也不會亮（11-27 雲端紅過一次）。
         expect(in_step(page, "#result-link")).to_be_visible()
         # 算完再改一格：頁底那句「設定已修改，這份結果是修改前算的」亮起來，結果那一行也註明（同一份狀態）。
+        # 自動存檔下一秒會把改動存成新的一份、那一句跟著換掉（上一題考的）；這一題考的是存之前那一刻，關掉背景那一秒。
+        no_autosave(page)
         in_step(page, "#room-Lz").fill("3.3")
         expect(in_step(page, "#result-stale")).to_be_visible()
         expect(in_step(page, "#room-result-text")).to_contain_text("（修改前的設定算的）")
@@ -590,8 +592,8 @@ def test_result_line_says_why_a_calculation_did_not_finish(tmp_path: Path, brows
 
 def test_result_line_does_not_say_twice_that_the_result_is_older_than_the_scheme(tmp_path: Path, browser: Browser,
                                                                                   result: SchemeResult) -> None:
-    """審查設計洞 1 後半：存著的方案檔在算完之後改過，結果列自己就寫「改之前的方案算的」；表單再改一格，
-    結果那一行不再加「（修改前的設定算的）」——同一件事不講兩次。"""
+    """審查設計洞 1 後半：存著的方案檔在算完之後改過，結果列自己就寫「改之前的方案算的」，結果那一行照抄、
+    不再加「（修改前的設定算的）」——同一件事不講兩次。（表單再改一格的那一半 11-30 起不在：改了就自動存成新的一份。）"""
     room = _computed(result)
     _saved(tmp_path, room)
     _bundle(tmp_path, room, RUN)
@@ -608,11 +610,7 @@ def test_result_line_does_not_say_twice_that_the_result_is_older_than_the_scheme
         _opened(page, ROOM)
         text = in_step(page, "#room-result-text")
         expect(text).to_have_text("2026-11-20 14:05，改之前的方案算的")
-        height = in_step(page, "#room-Lz")
-        height.fill(str(round(float(height.input_value()) + 0.1, 2)))
-        expect(page.locator("#save-state")).to_contain_text("有改動還沒存")
         expect(in_step(page, "#room-result-title")).to_have_text("算好的結果")
-        expect(text).to_have_text("2026-11-20 14:05，改之前的方案算的")
         _assert_quiet(watched)
 
 

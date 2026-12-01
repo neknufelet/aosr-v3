@@ -26,14 +26,13 @@ window.addEventListener("DOMContentLoaded", refreshHome);
 // 輸入頁兩條操作列。存檔與計算仍走 app.js 共用的鎖；狀態用同一份表單的改動記號。
 let schemeNames = [], savedTimes = {}, schemeSummaries = new Map(), finishedNames = new Set();
 let activeRuns = [], followedState = null, dirtyField = "", allSchemes = false;
-const copyFirst = "改了以後先按頁底「另存新名字」存成新的一份，才能再算";
 
 function menuItems() {
   return [...$("scheme-menu").querySelectorAll('[role="menuitem"]')].filter(node => node.offsetHeight);
 }
 function closeBarBoxes() {
-  for (const id of ["scheme-menu", "save-as-box", "template-box"]) $(id).hidden = true;
-  for (const id of ["scheme-menu-button", "save-as-toggle"]) $(id).setAttribute("aria-expanded", "false");
+  for (const id of ["scheme-menu", "template-box"]) $(id).hidden = true;
+  $("scheme-menu-button").setAttribute("aria-expanded", "false");
 }
 function toggleMenu() {
   const open = $("scheme-menu").hidden;
@@ -85,29 +84,21 @@ function drawSchemeMenu() {
   $("all-schemes").textContent = `看全部方案（${names.length} 份）`;
 }
 function formHasEdits() { return runEdited || window.zonePageHasEdits(); }
-// 回 false 時 leaveProblem 分兩種（#1265 單元 5b 第三趟不變式三）：空字串是使用者按了「取消」；不是空字串是按了「存了再走」
-// 但沒存成，寫的是沒存成的原因（save 剛寫進訊息列的那一句）。
+// 換方案、離開這一頁之前先把還沒存的自動存一次（app.js 的 flushAutosave）。存不進去（圖面檢查沒過、伺服器不收）才問：
+// 取消（留下來改好）或不存走。回 false 時 leaveProblem 是空字串（使用者按了取消）。
 let leaveProblem = "";
 async function canLeaveForm() {
   leaveProblem = "";
   // 鎖頁中的程式點擊照走 openScheme 自己的拒收提示。
+  if (inputBusy) return true;
+  await window.flushAutosave();
+  // 等存檔的時候別的動作拿了鎖：照鎖頁那條路走（呼叫的人看 inputBusy 講被擋那一句），不問。
   if (!formHasEdits() || inputBusy) return true;
-  const dialog = $("leave-edits"), locked = formRunning() || finishedNames.has(openedId);
-  dialog.querySelector('[value="save"]').disabled = Boolean(locked);
-  $("leave-note").textContent = locked ? "要留下改動，請取消後按「另存新名字」。" : "要先儲存目前的改動嗎？";
+  const dialog = $("leave-edits");
+  $("leave-note").textContent = window.autosaveStuck() || "改的還沒存好";
   dialog.returnValue = "cancel";
   dialog.showModal();
   await new Promise(resolve => dialog.addEventListener("close", resolve, {once: true}));
-  if (dialog.returnValue === "save") {
-    if (!await save()) { leaveProblem = $("messages").textContent || "存檔沒有成功"; return false; }
-    // 存好了但還有沒存的：方案存好、每一區的做法沒存成（save 的訊息是警示，抄在存檔回饋列），或等的時候又改了別的地方。
-    if (formHasEdits()) {
-      const feedback = $("save-feedback");
-      leaveProblem = feedback.className === "notice" && feedback.textContent ? feedback.textContent : "存的時候又改了別的地方，那幾下還沒存";
-      return false;
-    }
-    return true;
-  }
   return dialog.returnValue === "discard";
 }
 function bindBars() {
@@ -115,10 +106,18 @@ function bindBars() {
     const link = event.target.closest("a");
     if (!link || link.hash || !formHasEdits() || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    action(async () => { if (await canLeaveForm()) location.assign(link.href); });
+    // 別的動作拿著鎖（存檔、開算）就不走：canLeaveForm 在鎖著時回真是給「打開」那條路自己講被擋的，連結沒有那一段（審查 #1443 第 5 條）。
+    const busy = () => { if (inputBusy) say(`${busyWords}，等它做完再按一次`, "notice"); return inputBusy; };
+    action(async () => {
+      if (busy() || !await canLeaveForm() || busy()) return;
+      // 離開前那一次自動存檔可能把算過的那一份存成新的名字：帶著方案名字的連結換成現在開著的這一份（審查 #1443 第 6 條）。
+      const target = new URL(link.href, location.href);
+      if (target.searchParams.has("scheme") && openedId) target.searchParams.set("scheme", openedId);
+      location.assign(target.href);
+    });
   };
-  // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問。
-  for (const nav of document.querySelectorAll(".app-top, #to-step-02, #room-upload")) nav.addEventListener("click", guardLeave);
+  // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問；右卡「看結果」也一樣。
+  for (const nav of document.querySelectorAll(".app-top, #to-step-02, #room-upload, #room-result-link")) nav.addEventListener("click", guardLeave);
   $("scheme-menu-button").onclick = toggleMenu;
   $("scheme-menu-button").disabled = false;
   $("scheme-menu-button").onkeydown = event => {
@@ -146,22 +145,12 @@ function bindBars() {
   $("empty-archived").onclick = showArchived;
   $("empty-results").onclick = () => openResults();
   bindResultsDrawer();
-  $("save-as-toggle").onclick = () => {
-    const open = $("save-as-box").hidden;
-    closeBarBoxes();
-    if (open) {
-      $("save-as-box").hidden = false; $("save-as-toggle").setAttribute("aria-expanded", "true"); $("save-as-id").focus();
-    }
-  };
-  $("cancel-save-as").onclick = () => { closeBarBoxes(); $("save-as-toggle").focus(); };
-  $("save-as-box").onsubmit = event => { event.preventDefault(); action(saveAs); };
   // 「開一份新的」按下去到打開好之前（app.js 的 newSchemePending）：#leave-edits 的點擊、鎖頁中的 Esc 都不關那一塊，
   // 沒開成的原因寫在那一塊裡、要看得到（審查第 1 條）。
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape" || newSchemePending) return;
-    const button = $("save-as-box").hidden ? $("scheme-menu-button") : $("save-as-toggle");
-    if (["scheme-menu", "save-as-box", "template-box"].every(id => $(id).hidden)) return;
-    closeBarBoxes(); button.focus();
+    if (["scheme-menu", "template-box"].every(id => $(id).hidden)) return;
+    closeBarBoxes(); $("scheme-menu-button").focus();
   });
   document.addEventListener("pointerdown", event => {
     if (!event.target.closest?.(".bar-anchor") && !newSchemePending) closeBarBoxes();
@@ -285,16 +274,15 @@ function renderInputBars() {
   $("to-step-02").href = openedId ? `/search-start?scheme=${encodeURIComponent(openedId)}${window.roomRangeQuery?.() ?? ""}` : "/search-start";
   const running = formRunning(), locked = running || finishedNames.has(openedId);
   const job = followedState, failed = job && job.scheme_id === openedId && ["failed", "stopped"].includes(job.status);
-  const dirty = formHasEdits(), state = $("save-state");
-  state.dataset.kind = dirty ? "dirty" : locked ? "locked" : openedId ? "saved" : "template";
-  state.textContent = dirty ? "有改動還沒存" + (dirtyField ? "：" + dirtyField : "") +
-    (locked ? "，要另存新名字" : "") : running ? "正在算，這一份已鎖住" :
-    locked ? "算過了，內容鎖住留著比較" : openedId ? "都存好了（還沒算過）" : $("scheme-archive-notice").hidden ? "範本還沒存" : "這份方案已封存";
-  $("save").hidden = Boolean(locked);
-  $("lock-bar").hidden = !locked;
-  // 設計稿 01 頂列沒有這一行：只留一句（鎖住、改了要另存），細節在頁底那一句。
-  $("lock-bar").textContent = (running ? "這一份正在算，鎖住了" : "這一份算過了，鎖住留著比較") + "；改了要另存新名字。";
-  const done = !$("result-link").hidden && !dirty;
+  const dirty = formHasEdits(), state = $("save-state"), stuck = dirty && window.autosaveStuck();
+  // 自動存檔（app.js 的 runAutosave）：頁底只講存好了沒有。算過、正在算的那一份改了會存成新的一份，不叫人另存。
+  state.dataset.kind = stuck ? "stuck" : dirty ? "dirty" : locked ? "locked" : openedId ? "saved" : "template";
+  const at = autosavedAt && autosavedAt.toLocaleTimeString("zh-TW", {hour: "2-digit", minute: "2-digit", hour12: false});
+  state.textContent = stuck ? "還沒存：上面那一條改好就自動存" : dirty ? "存檔中…" :
+    running ? "正在算，改了會存成新的一份" : locked ? "算過了，改了會存成新的一份" :
+    openedId ? (at ? `已自動存好 ${at}` : "都存好了") : $("scheme-archive-notice").hidden ? "範本還沒存" : "這份方案已封存";
+  // 自動存檔把改動存進同一份之後 dirty 就假了：開算後改過（result-stale 那一句掛著）也不算「算好了」，照樣給「算一次」。
+  const done = !$("result-link").hidden && $("result-stale").hidden && !dirty;
   $("calculate-action").hidden = Boolean(running || done);
   $("calculate").disabled = Boolean(locked && dirty);
   $("calculate").textContent = failed ? "再算一次" : "照現在牆上貼的算一次";
@@ -311,8 +299,8 @@ function renderInputBars() {
     done ? "算好了" : locked ? "這一份已經算過了" : "改好了就選一個往下走";
   $("input-footer").dataset.state = running ? "running" : failed ? "failed" : done ? "done" : locked ? "locked" : "idle";
   $("next-note").textContent = running ? "算的是按下那一刻存好的版本。可以離開這頁，回來再看。" :
-    failed ? "方案已經存好。先看出錯紀錄，再決定要不要再算。" : locked && dirty ? copyFirst :
-    done ? "這一份現在鎖住，留著比較。要再改就另存新名字。" : locked ? "沒改過可以直接再算。要修改這份方案，請另存新名字。" : "";
+    failed ? "方案已經存好。先看出錯紀錄，再決定要不要再算。" :
+    done ? "這一份留著比較；改了會自動存成新的一份。" : locked ? "沒改過可以直接再算；改了會自動存成新的一份。" : "";
   if (scheme) renderSearchAction();
   // 第 1 段右卡（room_facts.js）：結果那一行跟這一條同一份狀態與原因（有沒有改過也是頂條那一份 dirty）；
   // 總厚度上限、改造前跟著設計設定換字。

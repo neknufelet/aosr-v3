@@ -21,7 +21,7 @@ from pydantic import TypeAdapter
 from aosr.materials.library import LibraryEntry, dump_user_library
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN, open_groups
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
-from tests.engine._input_page_steps import open_scheme, open_zone_page
+from tests.engine._input_page_steps import open_scheme, open_zone_page, press_save
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
@@ -266,10 +266,10 @@ def _save(page: Page, *, design: bool) -> None:
     with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as scheme:
         if design:
             with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{SAMPLE}") and r.request.method == "PUT") as stored:
-                page.locator("#save").click()
+                press_save(page)
             assert stored.value.ok
         else:
-            page.locator("#save").click()
+            press_save(page)
     assert scheme.value.ok
     expect(page.locator("#messages")).to_have_text(re.compile("已儲存|方案沒有變動"))
 

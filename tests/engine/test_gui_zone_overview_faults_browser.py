@@ -14,7 +14,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._zone_material_steps import open_groups
 from tests.engine._zone_material_steps import pick_fixed_row
-from tests.engine._input_page_steps import archive_then_recreate, open_example_scheme, open_save_as, open_scheme, reveal
+from tests.engine._input_page_steps import archive_then_recreate, no_autosave, open_example_scheme, open_scheme, reveal
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._zone_panel_steps import choose_fixed, expect_mode
@@ -122,6 +122,7 @@ def test_changing_the_rule_twice_while_the_plan_check_is_slow_never_writes_into_
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
+        no_autosave(page)  # 考的是這一頁自己的檢查慢回來；自動存檔另有考卷
         open_groups(page)
         _settled(page)
         _minority_rule(page)
@@ -152,6 +153,7 @@ def test_a_plan_check_that_fails_once_leaves_the_rule_as_set_and_says_so_on_the_
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
+        no_autosave(page)  # 考的是這一頁自己的檢查斷一次；自動存檔的檢查另有考卷
         open_groups(page)
         _settled(page)
         _minority_rule(page)
@@ -327,7 +329,6 @@ def test_opening_another_scheme_forgets_the_rule_and_the_selection_of_the_last_o
         assert cast(dict[str, list[str]], page.evaluate(_ALLOWED))["xL/auto1"] == WOOLS
         _click_zone(page, "xL/auto2")
         expect(page.locator("#zone-panel")).to_have_count(1)
-        expect(page.locator("#zone-page-unsaved")).to_have_count(1)
         page.locator("#zone-page-close").click()
         _open_scheme(page, OTHER)
         in_step(page, "#zone-page-open").click()
@@ -336,7 +337,6 @@ def test_opening_another_scheme_forgets_the_rule_and_the_selection_of_the_last_o
         expect(page.locator("#zone-panel")).to_have_count(0)
         assert page.evaluate(_SELECTED) == []
         expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "keep_original")
-        # 上一份改了沒存的那一句也不帶過來（這一份沒改過）。
         expect(page.locator("#zone-page-unsaved")).to_have_count(0)
         assert [group["zones"] for group in cast(list[dict[str, object]], page.evaluate(_GROUPS))][-1] == ["xL/auto1"]
         assert watched.page_errors == [] and watched.console_errors == []
@@ -379,6 +379,7 @@ def test_the_page_is_locked_while_send_to_search_is_saving_and_what_is_stored_is
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
+        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         _settled(page)
         _click_zone(page, "yL/z3")
         page.locator("#zone-panel-mode-search").check()
@@ -417,6 +418,7 @@ def test_a_send_to_search_blocked_by_a_change_still_on_its_way_says_so_on_the_pa
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
+        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         _settled(page)
         _click_zone(page, "yL/z3")
         page.locator("#zone-panel-mode-search").check()
@@ -752,6 +754,7 @@ def test_plan_labels_are_drawn_again_on_the_way_back_after_a_change_made_on_the_
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
+        no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         _settled(page)
         asked: list[str] = []
         page.on("request", lambda request: asked.append(request.url) if request.url.endswith("/api/plan") else None)
@@ -795,10 +798,8 @@ def _check_unsaved_header_layout(page: Page) -> None:
     assert max(tops) - min(tops) < 8
 
 
-def test_a_line_says_changes_are_not_in_the_file_yet_until_they_are_saved(tmp_path: Path, browser: Browser) -> None:
-    """這一頁沒有存檔鍵，改動當場套到畫面、但要存檔才進檔案。1400×1000 下：剛打開、還沒改過時沒有那一句；改規則之後
-    第一屏看得到一句白話講還沒存、兩條存的路（回輸入頁按儲存、或按開始挑材料）；標題列與底列都還是一行。
-    回輸入頁再進來（還沒存）照樣在；在輸入頁按「儲存」成功之後再進來就沒有了。之後改清單、套用到選中的區又出現。"""
+def test_changes_on_this_page_save_themselves_and_no_not_saved_line_shows(tmp_path: Path, browser: Browser) -> None:
+    """11-30 起自動存檔：這一頁改了規則，不用回輸入頁按什麼，一會兒就存進檔案；存得進去就不出現「改的還沒存進檔案」。"""
     _prepare(tmp_path)
     context = flat_context(browser, 1400, 1000)
     with _serve(tmp_path) as base:
@@ -812,69 +813,22 @@ def test_a_line_says_changes_are_not_in_the_file_yet_until_they_are_saved(tmp_pa
         _settled(page)
         line = page.locator("#zone-page-unsaved")
         expect(line).to_have_count(0)
-        page.locator("#zone-rule-mode").select_option("search")
-        _settled(page)
-        expect(line).to_be_visible()
-        text = cast(str, line.text_content())
-        assert text == "改的還沒存進檔案：按「切區與尺寸」回去按「儲存」，或按底下的「開始挑材料」（先存再跳頁，不會自己開始算）"
-        assert not any("a" <= char.lower() <= "z" for char in text)
-        box, back = line.bounding_box(), page.locator("#zone-page-close").bounding_box()
-        assert box is not None and back is not None
-        # 第一屏看得到、整句在視窗裡、一行；「切區與尺寸」（#1342 起在右欄最下面）照樣在視窗裡、沒被擠出去。
-        assert box["y"] >= 0 and box["y"] + box["height"] <= 1000 and box["x"] >= 0 and box["height"] < 40
-        assert back["y"] + back["height"] <= 1000 and back["x"] + back["width"] <= 1400
-        _check_unsaved_header_layout(page)
-        # 回輸入頁再進來，還沒存：照樣在。
-        page.locator("#zone-page-close").click()
-        in_step(page, "#zone-page-open").click()
-        open_groups(page)
-        expect(line).to_be_visible()
-        # 輸入頁按儲存（方案與每一區的做法都存成）：再進來就沒有了。
-        page.locator("#zone-page-close").click()
-        _save(page, design=True)
-        in_step(page, "#zone-page-open").click()
-        open_groups(page)
-        expect(page.locator("#zone-map")).to_be_visible()
+        with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{SAMPLE}") and r.request.method == "PUT") as saved:
+            page.locator("#zone-rule-mode").select_option("search")
+        assert saved.value.ok, saved.value.text()
+        page.wait_for_function("!formHasEdits() && !autosaving")
         expect(line).to_have_count(0)
-        # 改清單也算改動；存過之後再改，那一句再出現。
-        page.locator("#zone-group-select").click()
-        page.locator("#zone-panel-pick-glass_wool_96k").click()
-        _apply(page)
-        expect(line).to_be_visible()
-        page.locator("#zone-page-close").click()
-        _save(page, design=True)
-        in_step(page, "#zone-page-open").click()
-        expect(line).to_have_count(0)
-        _click_zone(page, "yL/z1")
-        page.locator("#zone-panel-mode-keep_original").check()
-        _apply(page)
-        expect(line).to_be_visible()
+        assert json.loads((tmp_path / "designs" / f"{SAMPLE}.json").read_text(encoding="utf-8"))["zones"]
         assert errors == []
     context.close()
 
 
-def _close_box_then_back(page: Page) -> None:
-    """另存框從頁底往上開（#1342 照稿起存檔那一排在頁底）：看完那一句先收起來，再回「這間房貼什麼」。"""
-    page.keyboard.press("Escape")
-    in_step(page, "#zone-page-open").click()
-
-
-def test_the_not_saved_line_stays_when_a_save_did_not_really_store_everything(tmp_path: Path, browser: Browser) -> None:
-    """「改的還沒存進檔案」那一句只在真的都存成之後才拿掉：
-    ① 輸入頁按「儲存」，方案存了、每一區的做法被伺服器拒收（500）：訊息列講做法沒存成，再進新頁那一句還在；
-    ② 「另存新名字」撞到已經有的名字（409）、什麼都沒存：那一句還在；
-    ③ 放行之後正常存一次：那一句不見（前面不是因為它永遠不拿掉）。"""
+def test_the_not_saved_line_shows_only_while_the_autosave_could_not_store_everything(tmp_path: Path, browser: Browser) -> None:
+    """「改的還沒存進檔案」只在自動存檔沒存全的時候出現：每一區的做法被伺服器拒收（500）時那一句在、一行、第一屏看得到，
+    而且不每一秒重送；放行之後再改一下，自動存好，那一句不見。"""
     _prepare(tmp_path)
-    _write(tmp_path, {**ZONE_NAMING_SCHEME, "scheme_id": OTHER})
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        _open_overview(page)
-        _settled(page)
-        line = page.locator("#zone-page-unsaved")
-        _click_zone(page, "yL/z3")
-        page.locator("#zone-panel-mode-search").check()
-        _apply(page)
-        expect(line).to_be_visible()
         refused: list[str] = []
 
         def refuse_design(route: Route) -> None:
@@ -885,38 +839,26 @@ def test_the_not_saved_line_stays_when_a_save_did_not_really_store_everything(tm
                 route.continue_()
 
         page.route("**/api/designs/*", refuse_design)
-        page.locator("#zone-page-close").click()
-        with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as scheme:
-            page.locator("#save").click()
-        assert scheme.value.ok
-        expect(page.locator("#messages")).to_contain_text("每一區的做法沒存成：考卷故意不收的做法")
-        page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
-        assert len(refused) == 1
-        in_step(page, "#zone-page-open").click()
-        expect(page.locator("#zone-map")).to_be_visible()
-        expect(line).to_be_visible()
-        # 另存撞名：方案那一步就被擋（409），做法也沒送。
-        page.locator("#zone-page-close").click()
-        open_save_as(page)
-        page.locator("#save-as-id").fill(OTHER)
-        with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{OTHER}") and r.request.method == "PUT") as taken:
-            page.locator("#save-as").click()
-        assert taken.value.status == 409
-        expect(page.locator("#save-as-note")).to_contain_text("已經有叫")
-        page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
-        assert len(refused) == 1
-        _close_box_then_back(page)
-        expect(page.locator("#zone-map")).to_be_visible()
-        expect(line).to_be_visible()
-        # 放行，正常存一次：那一句不見。
+        _open_overview(page)
+        _settled(page)
+        line = page.locator("#zone-page-unsaved")
+        _click_zone(page, "yL/z3")
+        page.locator("#zone-panel-mode-search").check()
+        _apply(page)
+        expect(line).to_be_visible(timeout=15_000)  # 自動存檔每秒一次、先過圖面檢查再存：三支並跑時給寬一點
+        assert line.text_content() == "改的還沒存進檔案"
+        _check_unsaved_header_layout(page)
+        page.set_viewport_size({"width": 1400, "height": 1000})
+        page.wait_for_timeout(2500)
+        assert len(refused) == 1, refused
         page.unroute("**/api/designs/*")
-        page.locator("#zone-page-close").click()
-        _save(page, design=True)
-        in_step(page, "#zone-page-open").click()
-        expect(page.locator("#zone-map")).to_be_visible()
+        _click_zone(page, "yL/z1")
+        page.locator("#zone-panel-mode-keep_original").check()
+        _apply(page)
         expect(line).to_have_count(0)
+        page.wait_for_function("!formHasEdits() && !autosaving")
         assert watched.page_errors == []
-    assert json.loads((tmp_path / "designs" / f"{SAMPLE}.json").read_text(encoding="utf-8"))["zones"] == {"yL": {"z3": SEARCH}}
+    assert json.loads((tmp_path / "designs" / f"{SAMPLE}.json").read_text(encoding="utf-8"))["zones"]["yL"]["z3"] == SEARCH
 
 
 # 捲到最底之後：底列的上緣，與清單卡、左右兩欄各自最後一個東西的下緣（px，照視窗量）。

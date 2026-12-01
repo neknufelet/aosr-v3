@@ -77,7 +77,10 @@ def test_save_as_collision_and_same_content(tmp_path: Path) -> None:
         assert collision.status_code == HTTPStatus.CONFLICT
         assert "已經有叫" in collision.json()["error"]
         assert (tmp_path / "schemes" / "demo.json").read_bytes() == before
-        same = client.put(url, json=document, headers={"If-None-Match": "*"})
+        # 存成新名字只准新建：內容一樣也算撞名（審查 #1443：兩個分頁同時把同一份自動存成 -2，後到的要換下一個名字）。
+        taken = client.put(url, json=document, headers={"If-None-Match": "*"})
+        assert taken.status_code == HTTPStatus.CONFLICT
+        same = client.put(url, json=document)
         assert same.status_code == HTTPStatus.OK
         assert same.json()["message"] == "方案沒有變動"
         assert client.put(url, json=_changed(document)).status_code == HTTPStatus.OK

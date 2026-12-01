@@ -15,7 +15,7 @@ from playwright.sync_api import Browser, Page, expect
 from aosr.gui.reference_only import words
 from aosr.materials.library import builtin_entries
 from aosr.reporting.scheme import Scheme
-from tests.engine._input_page_steps import open_fact_editor, open_fold, open_scheme, reveal
+from tests.engine._input_page_steps import open_fact_editor, open_fold, open_scheme, press_save, reveal
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine._zone_symmetry_room import NAME, symmetry_document
 from tests.engine.test_gui_input_setup_browser import _filled
@@ -142,7 +142,7 @@ def test_change_the_original_wall_opens_only_that_walls_form_and_saves(tmp_path:
         _settled(page)
         expect(in_step(page, "#elevation-original")).to_have_text(f"原本的牆：{preset}")
         with page.expect_response(lambda r: r.url.endswith("/api/schemes/room109") and r.request.method == "PUT") as saved:
-            page.locator("#save").click()
+            press_save(page)
         assert saved.value.ok, saved.value.text()
         assert cast(Doc, _stored_zones(tmp_path, "x0")[0]["material"])["kind"] == "assembly"
         page.reload()

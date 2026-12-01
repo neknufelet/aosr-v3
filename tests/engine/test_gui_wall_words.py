@@ -18,7 +18,7 @@ from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import draft_wall_words, front_wall, wall_words
 from aosr.reporting.scheme import Scheme
 from tests.engine._furniture_cases import reference_document
-from tests.engine._input_page_steps import open_example_scheme, reveal
+from tests.engine._input_page_steps import open_example_scheme, press_save, reveal
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data, _jobs
@@ -183,17 +183,20 @@ def test_a_late_rename_never_swaps_the_wall_box_being_typed_in(tmp_path: Path, b
         page.keyboard.press("Tab")
         assert box.evaluate("node => node.isConnected && node === document.activeElement")
         expect(in_step(page, "#wall-editor-x0")).to_contain_text("前牆材料")
-        # 從牆面表單直接按頂條「儲存」（#1265 單元 6 起沒有「檢查」鈕；儲存前照樣先做同一次圖面檢查）：那一下照樣按得到，
-        # 按的時候換名，表單的值是剛打的那個。
+        # 從牆面表單直接去按頂條（#1265 單元 6 起沒有「檢查」鈕；存檔前照樣先做同一次圖面檢查）：那一下照樣按得到，
+        # 按的時候換名，表單的值是剛打的那個。11-30 拿掉「儲存」鈕之後拿鎖存檔由頁面程式直接叫（press_save），
+        # 不經滑鼠、焦點不會離開表單：先照真的滑鼠按一下頁底存檔狀態那一格（離開表單），再叫存檔。以前只靠鎖頁把焦點擠掉，
+        # 擠不擠得掉看瀏覽器下一次重畫趕不趕在存檔做完之前，雲端偶發紅（#1443）。
         page.locator("#messages").evaluate("node => { node.textContent = ''; }")
-        page.locator("#save").click()
+        page.locator("#save-state").click()
+        press_save(page)
         expect(page.locator("#messages")).to_have_text("寬 Ly（公尺）：空著沒填")
         expect(in_step(page, "#wall-editor-x0")).to_contain_text("x 起點牆材料")
         assert floor.input_value() == "2000"
         # 換過名就沒有擱著的了：再點進來、再離開，不准又整排重畫一次。
         again = floor.element_handle()
         floor.click()
-        page.locator("#save").click()
+        press_save(page)
         # 放開滑鼠時排的那一次（setTimeout 0）先跑完：同樣延遲的計時器照排進去的先後跑。
         page.evaluate("() => new Promise(resolve => setTimeout(resolve, 0))")
         assert again.evaluate("node => node.isConnected")

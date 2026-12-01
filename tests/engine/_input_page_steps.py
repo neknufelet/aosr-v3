@@ -1,5 +1,6 @@
-"""輸入頁的選單、另存框與「從範本開一份新的」那一塊，結果抽屜，第 1 段的摺疊、「改…」與看哪一張圖，第 2 段某一面的牆面表單。鎖頁考題另由頁面程式發點擊。"""
+"""輸入頁的選單、自動存檔與「從範本開一份新的」那一塊，結果抽屜，第 1 段的摺疊、「改…」與看哪一張圖，第 2 段某一面的牆面表單。鎖頁考題另由頁面程式發點擊。"""
 import json
+import re
 from pathlib import Path
 from typing import cast
 from urllib.parse import quote, urlsplit
@@ -93,18 +94,63 @@ def archive_scheme(page: Page, name: str) -> None:
 
 
 def scripted_open_scheme(page: Page, name: str) -> None:
-    """分區頁或鎖頁中，模擬頁面程式換方案，不等滑鼠可以點。"""
-    page.locator(f'[data-scheme="{name}"] .home-open').evaluate("""node => {
+    """分區頁或鎖頁中，模擬頁面程式換方案，不等滑鼠可以點。換之前先等自動存檔把沒存的存一次（非同步），
+    存不進去才跳出詢問：跳出來就按「不存走」；等到沒在存、也沒跳詢問就算這一下做完了。"""
+    page.locator(f'[data-scheme="{name}"] .home-open').evaluate("""async node => {
         node.click();
-        const discard = document.querySelector('#leave-edits[open] [value="discard"]');
-        if (discard) discard.click();
+        for (let tick = 0; tick < 200; tick += 1) {
+            await new Promise(done => setTimeout(done, 50));
+            const discard = document.querySelector('#leave-edits[open] [value="discard"]');
+            if (discard) { discard.click(); return; }
+            if (tick >= 20 && !autosaving) return;  // 詢問要等離開前那一次存檔做完才跳：慢的機器上給一秒
+        }
     }""")
 
 
-def open_save_as(page: Page) -> None:
-    close_results(page)
-    if page.locator("#save-as-box").is_hidden():
-        page.locator("#save-as-toggle").click()
+def autosave(page: Page) -> None:
+    """取代原本按「儲存」（老闆 11-30 點頭拿掉那顆鈕）：不等自動存檔那一秒，叫同一支（app.js 的 flushAutosave）馬上存，
+    等到頁底那一格不是「存檔中…」也不是「還沒存」。存不進去（圖面檢查沒過）的考題自己看訊息列，不叫這一支。"""
+    page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
+    page.evaluate("window.flushAutosave()")
+    expect(page.locator("#save-state")).not_to_have_attribute("data-kind", re.compile("^(dirty|stuck)$"))
+
+
+def no_autosave(page: Page) -> None:
+    """這一題考的不是自動存檔（鎖頁、請求先後那幾題）：把這一頁的自動存檔換成什麼都不做（頁面程式的 runAutosave 是全域函式，
+    每秒那一下與離開前那一次都叫它），背景那一秒的存檔不夾進攔請求的先後。換頁、重新整理後要再叫一次。"""
+    page.evaluate("runAutosave = async () => null")
+
+
+def press_save(page: Page) -> None:
+    """拿鎖存一次、不等它（原本按「儲存」那一下；那顆鈕 11-30 拿掉了）。鎖頁、存檔途中換方案那幾題（#1187）考的是
+    storeScheme 拿鎖那一段，那一段現在由「計算」「開始挑材料」走；考卷用頁面程式直接叫同一段，不經自動存檔的那一秒。"""
+    page.evaluate("""() => { action(async () => {
+        const cut = window.pendingMirrorCut();
+        if (cut) await cut;
+        const stored = await holdInput(() => storeScheme());
+        if (stored) await refreshAfterSave(stored.message);
+    }); }""")
+
+
+def press_save_as(page: Page, name: str) -> None:
+    """拿鎖存成新名字、不等它（原本「另存新名字」框按「確定」那一下）：同 press_save，叫的是 storeSchemeAs。"""
+    page.evaluate("""name => { action(async () => {
+        if (await holdInput(() => storeSchemeAs(name))) { await loadSchemeList(); refreshHome(); }
+    }); }""", name)
+
+
+def wait_autosaved(page: Page) -> None:
+    """改了之後等自動存檔（每秒那一下）真的存好：沒有沒存的改動、也沒在存，「改的還沒存進檔案」那一句不在。"""
+    page.wait_for_function("!formHasEdits() && !autosaving")
+    expect(page.locator("#zone-page-unsaved")).to_have_count(0)
+
+
+def save_copy(page: Page, name: str) -> None:
+    """存成另一個名字並換成開著那一份（取代原本的「另存新名字」框）。第二刀的「複製這一間」上線前，
+    考卷用頁面程式直接叫存新名字那一支（app.js 的 storeSchemeAs，自動存檔算過的方案也走它）。"""
+    page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
+    page.evaluate("async name => { await holdInput(() => storeSchemeAs(name)); await loadSchemeList(); }", name)
+    page.wait_for_function("name => openedId === name && schemeNames.includes(name)", arg=name)
 
 
 def open_new_scheme_box(page: Page) -> None:

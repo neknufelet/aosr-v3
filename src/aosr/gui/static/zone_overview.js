@@ -24,7 +24,10 @@ let keptRule = null;            // 這次打開方案後定下來的「其他牆
 let keptRuleZone = null;        // 剛照規則寫過的一區：下次重畫時規則就是它現在的做法（改規則、改清單之後做法鍵會換）
 let seenGeneration = -1;        // 上次畫的時候是第幾份做法（換方案就把選取清掉）
 let changing = 0;               // 做法寫完、平面圖檢查還沒回來的改動有幾個（寫在 #zone-page 的 data-changing，考卷等畫面穩用）
-let unsaved = false;            // 這一頁改過、還沒存進檔案（標題列那一句；存好了由 zone_modes.js 叫 window.zonePageSaved 拿掉）
+let unsaved = false;            // 這一頁改過、還沒存進檔案（自動存檔沒存成時標題列那一句；存好了由 zone_modes.js 叫 window.zonePageSaved 拿掉）
+// 每改一下加一（markUnsaved）：自動存檔不鎖頁，存的路上又改了，那一次存好時不能把「還沒存」拿掉（zonePageSaved 比這個號碼）。
+let unsavedMark = 0;
+function markUnsaved() { unsaved = true; unsavedMark += 1; }
 let pageSaid = "";              // 輸入頁訊息列最近一句警示（這一頁開著時照抄一份，見 window.zonePageSay）
 let keptSaid = "";              // 「開始挑材料」被還在路上的改動擋下的那一句：留到使用者下一次按東西為止（見 window.zonePageKeep）
 let view = null;                // 最近一次算出來的：{roles, room, faces, byId, inferred, list}
@@ -694,7 +697,7 @@ function restoreElevation() {
   home.replaceWith(panel);
   $("elevation-wall-line").append($("elevation-clear-slot"));
   title.remove(); done.remove();
-  if (revision !== editRevision) unsaved = true;
+  if (revision !== editRevision) markUnsaved();
   renderElevation();
   cutting = null;
 }
@@ -800,6 +803,7 @@ async function applyMethod(items, method, written = () => {}) {
   let results = [];
   if (changes.length) {
     const document_ = wallDocument();
+    if (inputBusy) return false;  // 別的動作拿著鎖（例如開始挑材料正在存）：不搶，也不在做完時把別人的鎖放掉
     inputBusy = true;
     document.querySelector("main").inert = true; $("zone-page").inert = true;
     try {
@@ -864,7 +868,7 @@ async function applyMethod(items, method, written = () => {}) {
   });
   const changed = items.length - same.length - (method.mode === "keep_original" ? unrestored.length : 0);
   zoneNote([...(preserve ? ["已套用最深設定，各區保留目前的做法"] : changed ? [`${changed} 區改成「${what}」`] : []), ...same.map(item => sameAsOriginalWords(item.wall, item.key)), ...pickedNotes, ...unrestored].join(" "), unrestored.length ? "notice" : "ok");
-  unsaved = true;
+  markUnsaved();
   written();
   changing += 1; showChanging();
   try { await afterZoneChange(); } finally { changing -= 1; showChanging(); }
@@ -1068,6 +1072,7 @@ async function rangesPass(items, method) {
     design.zones[item.wall][item.key] = settledSetting(settingAfter(item, method), zoneSetting(item.wall, item.key).allowed);
   }
   const scheme_ = plannedBacking(items, method, design);
+  if (inputBusy) return false;  // 同上（applyMethod）：別人拿著鎖就不搶
   inputBusy = true;
   document.querySelector("main").inert = true; $("zone-page").inert = true;
   let data;
@@ -2427,7 +2432,7 @@ function setSymmetry(on) {
   followed = [];
   const design = designForEdit();
   if (on) delete design.left_right_symmetry; else design.left_right_symmetry = "off";
-  unsaved = true; symmetryEditGeneration = zoneDesignGeneration; symmetryDetail = false;
+  markUnsaved(); symmetryEditGeneration = zoneDesignGeneration; symmetryDetail = false;
   // 先畫後問（同 afterZoneChange）：上一版判決是另一個開關問的，鏡子、配對都對不上（#1265 單元 3 之二收尾追加第 4 條）。
   staleZoneLimits();
   renderInputBars();
@@ -2666,9 +2671,9 @@ function closeOverview() {
   // 捲回打開這一頁之前的地方（從舊表某一列按「改這一區 ▸」進來的，改完回到那一列）。
   window.scrollTo(0, overviewReturnY);
 }
-// 這一頁沒有存檔鍵：改動當場套到畫面，但要存檔才進檔案。改過、還沒存的時候標題列講一句怎麼存（兩條路）。
+// 改動當場套到畫面，自動存檔（app.js 的 runAutosave）每秒存一次：只有存不進去（01 的圖面檢查沒過、伺服器不收）才講一句。
 function unsavedLine() {
-  const line = el("span", "zv-unsaved", "改的還沒存進檔案：按「切區與尺寸」回去按「儲存」，或按底下的「開始挑材料」（先存再跳頁，不會自己開始算）");
+  const line = el("span", "zv-unsaved", "改的還沒存進檔案");
   line.id = "zone-page-unsaved"; line.setAttribute("role", "status");
   return line;
 }
@@ -2747,7 +2752,7 @@ function overviewParts() {
   const roles = overviewRoles();
   const room = {Lx: wallSize("floor")[0], Ly: wallSize("floor")[1], Lz: wallSize("x0")[1]};
   const depth = roles.front[0] === "x" ? room.Lx : room.Ly, across = roles.front[0] === "x" ? room.Ly : room.Lx;
-  head.append(el("p", null, `你的聆聽室，深 ${shownMetres(depth, 2)} × 寬 ${shownMetres(across, 2)} × 高 ${shownMetres(room.Lz, 2)} 公尺`), ...(unsaved ? [unsavedLine()] : []));
+  head.append(el("p", null, `你的聆聽室，深 ${shownMetres(depth, 2)} × 寬 ${shownMetres(across, 2)} × 高 ${shownMetres(room.Lz, 2)} 公尺`), ...(unsaved && window.autosaveStuck?.() ? [unsavedLine()] : []));
   const faces = Object.fromEntries(Object.keys(wallNames).map(wall => [wall, faceZones(wall)]));
   const byId = new Map(Object.values(faces).flat().map(item => [item.id, item]));
   // 「其他牆面」不自己翻：定下來的那一種還有區照著，就一直是它（見 inferOtherWalls）。
@@ -2906,9 +2911,18 @@ window.openZoneOverview = id => {
 };
 // 輸入頁訊息列每寫一句（app.js 的 say）就叫一次：警示照抄到這一頁，換成成功的一句就拿掉。
 // 這一頁打開時從空的開始（上面那一行）：打開之前輸入頁講過的話不帶進來。
-// 方案與每一區的做法都存進檔案了（輸入頁按「儲存」、另存，或「開始挑材料」先存的那一步）：那一句拿掉。
+// 方案與每一區的做法都存進檔案了（自動存檔，或「開始挑材料」先存的那一步）：那一句拿掉。mark 是存的那一刻的改動號碼，
+// 存的路上又改過就照留「還沒存」，下一次自動存檔再存。
 window.zonePageHasEdits = () => unsaved && (seenGeneration === zoneDesignGeneration || symmetryEditGeneration === zoneDesignGeneration);
-window.zonePageSaved = () => { symmetryEditGeneration = null; unsaved = false; renderZoneOverview(); };
+window.zonePageSaved = (mark) => {
+  if (mark !== undefined && mark !== unsavedMark) return;
+  // 只有「改的還沒存進檔案」那一句掛著才重畫：自動存檔每存一次就重畫，會換掉使用者正在點的區、正在打的格子。
+  const shown = unsaved && Boolean(window.autosaveStuck?.());
+  symmetryEditGeneration = null; unsaved = false;
+  if (shown && overviewOpen) renderZoneOverview();
+};
+window.zoneEditMark = () => unsavedMark;
+window.zoneUnsavedLineChanged = () => { if (overviewOpen) renderZoneOverview(); };
 window.zonePageSay = (text, kind) => {
   const next = kind === "notice" ? text : "";
   if (next === pageSaid) return;

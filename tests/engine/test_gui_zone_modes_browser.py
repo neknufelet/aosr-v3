@@ -10,7 +10,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 from aosr.materials.construction_models import Assembly
 from aosr.materials.library import FixedEntry, builtin_entries
 from tests.engine._zone_material_steps import row_options
-from tests.engine._input_page_steps import limits_all_clear, open_example_scheme, recheck, reveal, scheme_open_button, scripted_open_scheme
+from tests.engine._input_page_steps import (limits_all_clear, no_autosave, open_example_scheme, press_save, recheck, reveal, scheme_open_button, scripted_open_scheme)
 from tests.engine._zone_panel_steps import (apply_and_return, choose_fixed, choose_mode, edit_candidates, edit_depth, expect_mode, fixed_value,
                                             listed, open_alone, open_panel)
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -46,9 +46,10 @@ def _modes(page: Page, wall: str) -> dict[str, dict[str, object]]:
 def _save(page: Page, name: str) -> None:
     """按「儲存」，等方案與設計設定兩個 PUT 都回來。"""
     with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{name}") and r.request.method == "PUT") as design:
-        page.locator("#save").click()
+        press_save(page)
     assert design.value.ok, design.value.text()
     expect(page.locator("#messages")).to_have_class("ok")
+    page.wait_for_function("!inputBusy && !autosaving")  # 接到的那一個可能是背景自動存檔的：等拿鎖那一次也存完再讀檔
 
 
 def _region(zone: dict[str, object]) -> str:
@@ -67,6 +68,7 @@ def _write_room109_design(tmp_path: Path, settings: dict[str, object]) -> None:
 
 def _first_cut(page: Page, tmp_path: Path) -> tuple[dict[str, dict[str, object]], list[str]]:
     """x 起點牆不鏡像：左下畫一框 → z1、右邊一大塊 auto1、z1 上面 auto2（三塊都還是原牆）；三塊各選一種做法、最佳化材料那塊改清單。"""
+    no_autosave(page)  # 考的是頁面上的做法表；自動存好後讀回、沒寫的區算「保留原牆」，另有考卷
     _drag(page, LY, LZ, (0.02, 0.02), (1.0, 1.2))
     assert sorted(str(zone["id"]) for zone in _zones(page, "x0")) == ["auto1", "auto2", "z1"]
     wall = _zones(page, "x0")[0]["material"]
@@ -166,7 +168,7 @@ def test_old_scheme_opens_with_every_zone_fixed_and_saving_writes_no_design(tmp_
             in_step(page, f"#elevation-wall-{wall}").click()
             expect_mode(page, wall, "whole_wall", "fixed")
         with page.expect_response(lambda r: r.url.endswith("/api/schemes/plain") and r.request.method == "PUT") as saved:
-            page.locator("#save").click()
+            press_save(page)
         assert saved.value.ok
         expect(page.locator("#messages")).to_have_class("ok")
         assert not (tmp_path / "designs" / "plain.json").exists()
@@ -261,7 +263,7 @@ def test_unreadable_design_is_not_overwritten_and_a_dropped_request_puts_the_men
         page.unroute("**/api/zone-material/batch")
         choose_mode(page, "x0", "whole_wall", "search")
         with page.expect_response(lambda r: r.url.endswith("/api/schemes/room109") and r.request.method == "PUT") as saved:
-            page.locator("#save").click()
+            press_save(page)
         assert saved.value.ok
         expect(page.locator("#messages")).to_contain_text("每一區的做法沒存成")
         assert broken.read_text(encoding="utf-8") == "{not json"
@@ -306,6 +308,7 @@ def test_send_to_search_appears_only_with_a_search_zone_saves_then_opens_the_sea
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
+        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         in_step(page, "#elevation-wall-x0").click()
         expect(in_step(page, "#zone-to-search")).to_be_visible()
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
@@ -347,6 +350,7 @@ def test_opening_another_scheme_while_send_to_search_saves_is_refused_and_the_ju
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
+        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
         open_other = scheme_open_button(page, "other")
@@ -384,6 +388,7 @@ def test_another_scheme_cannot_be_opened_between_the_save_of_send_to_search_and_
         _open_scheme(page, "room109")
         in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
+        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         held: list[Route] = []
         page.route("**/api/results",
                    lambda route: held.append(route) if route.request.method == "GET" and not held else route.continue_())
@@ -505,7 +510,7 @@ def test_with_no_wall_picked_the_footer_button_follows_the_limits_summary(tmp_pa
             _open_scheme(page, "room109")
             in_step(page, "#elevation-wall-xL").click()
             choose_fixed(page, "xL", "whole_wall", PRESET)
-            page.locator("#save").click()
+            press_save(page)
             page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
             expect(page.locator("#messages")).to_have_class("ok")
         with _open(browser, base, viewport_width=1440) as watched:
@@ -615,7 +620,7 @@ def test_a_save_failure_reply_outlives_the_relabel_after_unlock_and_goes_once_sa
         page.unroute("**/api/input-preview")
         page.unroute("**/api/designs/**")
         with page.expect_response(lambda r: r.url.endswith("/api/designs/room109") and r.request.method == "PUT") as design:
-            page.locator("#save").click()
+            press_save(page)
         assert design.value.ok, design.value.text()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsShown === zoneLimitsGeneration")
         expect(note).to_have_text(HANDED)
@@ -659,6 +664,7 @@ def test_a_save_failure_reply_goes_also_when_the_save_writes_no_design_file(tmp_
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
+        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         in_step(page, "#elevation-wall-x0").click()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         _drag(page, LY, LZ, (0.02, 0.02), (0.8, 1.0))
@@ -682,7 +688,7 @@ def test_a_save_failure_reply_goes_also_when_the_save_writes_no_design_file(tmp_
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
         expect(note).to_have_text(NO_SEARCH_ZONE)
         with page.expect_response(lambda r: r.url.endswith("/api/schemes/room109") and r.request.method == "PUT") as stored:
-            page.locator("#save").click()
+            press_save(page)
         assert stored.value.ok, stored.value.text()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsShown === zoneLimitsGeneration")
         expect(page.locator("#messages")).to_have_text("方案已儲存")

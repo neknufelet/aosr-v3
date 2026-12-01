@@ -16,8 +16,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from aosr.gui.app import repo_root
-from tests.engine._input_page_steps import (fill_new_scheme, new_from_template, open_example_scheme,
-                                            open_new_scheme_box, open_save_as, open_scheme, reveal)
+from tests.engine._input_page_steps import (fill_new_scheme, new_from_template, no_autosave, open_example_scheme, open_new_scheme_box, open_scheme, press_save, press_save_as, reveal)
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine._input_step import in_step
 
@@ -87,7 +86,7 @@ def test_a_new_scheme_from_the_menu_is_saved_before_it_opens(tmp_path: Path, bro
         expect(page.locator("#save-id")).to_have_value(name)
         expect(page.locator("#template-box")).to_be_hidden()
         expect(page.locator("#open-note")).to_contain_text(f"開一份新的「{name}」，存好了")
-        expect(page.locator("#save-state")).to_have_text("都存好了（還沒算過）")
+        expect(page.locator("#save-state")).to_have_text("都存好了")
         order = [line for line in seen if line.startswith(("GET /api/example", f"PUT /api/schemes/{name}", f"GET /api/schemes/{name}"))]
         assert order == [f"GET /api/example?template={template}", f"PUT /api/schemes/{name}", f"GET /api/schemes/{name}"]
         _assert_quiet(watched)
@@ -171,27 +170,18 @@ def test_cancel_changes_nothing(tmp_path: Path, browser: Browser) -> None:
         _assert_quiet(watched)
 
 
-def test_unsaved_edits_are_asked_about_before_anything_is_saved(tmp_path: Path, browser: Browser) -> None:
-    """開著那一份有改動沒存：跟「換一個方案」同一道詢問（#leave-edits）；按「取消」什麼都沒存、改動留著，
-    按「不存走」才存新的那一份、打開它。"""
+def test_an_edit_on_the_open_scheme_is_saved_before_the_new_one_opens(tmp_path: Path, browser: Browser) -> None:
+    """開著那一份有改動（11-30 起自動存檔）：按「開一份新的」不問，先把改動存進開著那一份，再存新的那一份、打開它。"""
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         folder = _folder(tmp_path)
         in_step(page, "#room-Lx").fill("5.5")
-        fill_new_scheme(page, "asked", "stage_one")
-        _press_new(page)
-        expect(page.locator("#leave-edits")).to_be_visible()
-        expect(page.locator("#leave-note")).to_have_text("要先儲存目前的改動嗎？")
-        page.locator("#leave-edits").get_by_role("button", name="取消", exact=True).click()
-        expect(page.locator("#leave-edits")).to_be_hidden()
-        page.wait_for_load_state("networkidle")
-        assert _folder(tmp_path) == folder
-        assert in_step(page, "#room-Lx").input_value() == "5.5" and page.evaluate("openedId") == "example"
         new_from_template(page, "asked", "stage_one")
+        expect(page.locator("#leave-edits")).to_be_hidden()
         assert in_step(page, "#room-Lx").input_value() == "6"
         assert set(_folder(tmp_path)) == set(folder) | {"asked.json"}
-        assert _folder(tmp_path)["example.json"] == folder["example.json"]
+        assert json.loads(_folder(tmp_path)["example.json"])["scene"]["room_m"]["Lx"] == 5.5
         _assert_quiet(watched)
 
 
@@ -201,13 +191,14 @@ def test_pressing_while_the_page_is_locked_is_refused_and_sends_nothing(tmp_path
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
+        no_autosave(page)  # 考的是拿鎖存檔途中按「開一份新的」；自動存檔另有考卷
         in_step(page, "#room-Lx").fill("5.5")
         fill_new_scheme(page, "locked-out")
         held: list[Route] = []
         page.route("**/api/plan", lambda route: held.append(route) if not held else route.continue_())
         seen = _sent(page)
         with page.expect_request("**/api/plan"):
-            page.locator("#save").evaluate("node => node.click()")
+            press_save(page)
         page.locator("#new-scheme-go").evaluate("node => node.click()")
         refused = "上一個動作還沒做完，沒有開新的；等它做完再按一次「開一份新的」"
         expect(page.locator("#new-scheme-note")).to_have_text(refused)
@@ -246,7 +237,7 @@ def test_an_empty_folder_shows_only_the_start_card_and_is_ready_once_the_new_sch
         expect(page.locator("#empty-start h2")).to_have_text("從一份範本開始")
         expect(page.locator("#empty-title")).to_have_text("還沒有開任何方案")
         expect(page.locator("#empty-title")).to_be_visible()
-        for gone in ("#save", "#save-as-toggle", "#show-results", "#scheme-section", "#wall-section", "#input-footer",
+        for gone in ("#show-results", "#scheme-section", "#wall-section", "#input-footer",
                      "#save-state", "#save-id", "#scheme-menu-button", "#messages", "#empty-archived", "#new-scheme-cancel",
                      "#nav-zones"):
             expect(page.locator(gone)).to_be_hidden()
@@ -258,7 +249,7 @@ def test_an_empty_folder_shows_only_the_start_card_and_is_ready_once_the_new_sch
         page.evaluate(_WATCH_READY)
         new_from_template(page, "first-room")
         assert page.evaluate("window.readyAt") == [["first-room", True, None]]
-        for back in ("#save", "#save-as-toggle", "#show-results", "#scheme-section", "#wall-section", "#input-footer", "#save-id"):
+        for back in ("#show-results", "#scheme-section", "#wall-section", "#input-footer", "#save-id"):
             expect(in_step(page, back)).to_be_visible()  # 牆與頁底住在 03 貼什麼（#1342），換過去看
         expect(page.locator("#empty-start")).to_be_hidden()
         assert page.locator("#template-box").evaluate("(box, form) => box.contains(form)", page.locator("#new-scheme").element_handle())
@@ -366,9 +357,7 @@ def test_a_new_stage_one_scheme_fills_its_own_wall_value_when_a_wall_goes_back_t
         # 換開一份地板是構造的方案（先開過第一階段那份）：那一面改回固定阻抗填開頁範本的值，不看上一份開過什麼。
         page.locator("#material-kind-floor").select_option("assembly")
         page.wait_for_selector("#wall-editor-floor [data-layer-field]")
-        open_save_as(page)
-        page.locator("#save-as-id").fill("built-floor")
-        page.locator("#save-as").click()
+        press_save_as(page, "built-floor")
         page.wait_for_function("openedId === 'built-floor' && !inputBusy")
         for name in ("stage-a", "built-floor"):
             open_scheme(page, name)

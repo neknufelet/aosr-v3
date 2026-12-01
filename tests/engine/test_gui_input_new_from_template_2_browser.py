@@ -16,7 +16,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Error, Page, Route, expect
 
-from tests.engine._input_page_steps import fill_new_scheme, new_from_template, open_example_scheme
+from tests.engine._input_page_steps import (fill_new_scheme, new_from_template, no_autosave, open_example_scheme, press_save, press_save_as)
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 
 UNLOCKED = "!document.querySelector('main').inert && !inputBusy"
@@ -73,6 +73,7 @@ def test_the_box_stays_open_through_the_leave_question_and_says_why_nothing_open
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
+        no_autosave(page)  # 要一份存不進去的改動，才走得到離開前的詢問
         folder = _folder(tmp_path)
         page.locator("#room-Lx").fill("5.5")
         held: list[Route] = []
@@ -153,7 +154,7 @@ def test_closing_the_drawer_after_the_last_archive_is_gone_puts_the_cursor_on_th
 def test_saving_reloading_the_list_and_opening_stay_locked_so_a_second_press_is_refused(
         tmp_path: Path, browser: Browser) -> None:
     """審查第 4 條：空畫面開新的「first-a」，存好之後重讀清單卡住：整頁還鎖著；這時頁面程式按「開一份新的」（改名
-    first-b）、「儲存」、「另存新名字」、「計算」、「打開」，各自照鎖頁的說法講、什麼都不送；放行之後只有 first-a 一份檔、
+    first-b）、「計算」、「打開」，各自照鎖頁的說法講、什麼都不送；放行之後只有 first-a 一份檔、
     開的是它。"""
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -171,11 +172,6 @@ def test_saving_reloading_the_list_and_opening_stay_locked_so_a_second_press_is_
         page.evaluate("document.getElementById('new-scheme-id').value = 'first-b'")
         page.locator("#new-scheme-go").evaluate("node => node.click()")
         expect(page.locator("#new-scheme-note")).to_have_text(f"{BUSY}，沒有開新的；等它做完再按一次「開一份新的」")
-        page.locator("#save").evaluate("node => node.click()")
-        expect(page.locator("#messages")).to_have_text(f"{BUSY}，這一次沒有儲存；等它做完再按一次")
-        page.evaluate("document.getElementById('save-as-id').value = 'first-c'")
-        page.locator("#save-as").evaluate("node => node.click()")
-        expect(page.locator("#save-as-note")).to_have_text(f"沒有另存：{BUSY}，等它做完再按一次「另存新名字」")
         page.locator("#calculate").evaluate("node => node.click()")
         expect(page.locator("#messages")).to_have_text(f"{BUSY}，這一次沒有開算；等它做完再按一次")
         assert page.evaluate("openScheme('first-a')") is False
@@ -225,7 +221,7 @@ def test_before_the_page_knows_whether_schemes_exist_only_a_loading_line_shows(
         page.goto(base, wait_until="domcontentloaded")
         page.wait_for_function("() => document.getElementById('room-Lx') !== null && typeof scheme === 'object'"
                                " && !document.querySelector('main').inert && document.getElementById('plan-xy').childElementCount > 0")
-        for gone in ("#scheme-section", "#wall-section", "#input-footer", "#save", "#save-as-toggle",
+        for gone in ("#scheme-section", "#wall-section", "#input-footer",
                      "#calculate", "#show-results", "#scheme-menu-button"):
             expect(page.locator(gone)).to_be_hidden()
         expect(page.locator("#boot-note")).to_be_visible()
@@ -295,23 +291,26 @@ def test_restoring_on_the_empty_screen_stays_locked_until_it_opens_and_says_the_
         assert watched.page_errors == []
 
 
-# 第三趟（審查 u5b2 三錯同一個缺口）：「開一份新的」從按下到結束一次只准一個，「存了再走」等清單的那段沒鎖也一樣。
+# 第三趟（審查 u5b2 三錯同一個缺口）：「開一份新的」從按下到結束一次只准一個，離開前那一次自動存檔等清單的那段沒鎖也一樣。
 REFUSED_NEW = f"{BUSY}，沒有開新的；等它做完再按一次「開一份新的」"
 
 
 def _save_then_leave_with_the_list_held(page: Page, base: str, tmp_path: Path, name: str) -> list[Route]:
-    """開著的那一份改了房間長度，從選單開新的「name」，詢問裡按「存了再走」：舊方案存好、鎖已解（save 故意的），
-    重讀結果清單那一趟被攔住，回傳攔住的那一趟。"""
+    """開著的那一份改了房間長度，從選單開新的「name」：自動存檔（離開前那一次，或剛好先到的那一秒）存好舊方案、
+    重讀結果清單那一趟被攔住（這段不拿鎖、newSchemePending 已經是真），回傳攔住的那一趟。"""
     open_example_scheme(page, base, tmp_path)
-    page.locator("#room-Lx").fill("5.5")
     held: list[Route] = []
     page.route(f"{base}/api/results", lambda route: held.append(route) if not held else route.continue_())
+    page.locator("#room-Lx").fill("5.5")
     fill_new_scheme(page, name, "stage_one")
     page.locator("#new-scheme-go").click()
-    expect(page.locator("#leave-edits")).to_be_visible()
-    with page.expect_request(f"{base}/api/results"):
-        page.locator("#leave-edits").get_by_role("button", name="存了再走", exact=True).click()
-    page.wait_for_function("!inputBusy")
+    page.wait_for_function("newSchemePending && !inputBusy")
+    for _ in range(200):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    assert held, "自動存檔沒有去重讀結果清單"
+    expect(page.locator("#leave-edits")).to_be_hidden()
     return held
 
 
@@ -382,34 +381,27 @@ def test_cancel_while_the_old_scheme_is_being_saved_does_not_hide_the_reason(tmp
         assert watched.page_errors == []
 
 
-def test_a_failed_save_in_the_leave_question_says_so_in_the_box_and_cancel_says_nothing(
+def test_an_edit_that_cannot_be_saved_is_asked_about_and_cancel_says_nothing(
         tmp_path: Path, browser: Browser) -> None:
-    """不變式三（審查 u5b2 第 2 條）：房間長度改成 -1，「存了再走」存不成：那一塊開著、提示欄寫「沒有開新的」配舊方案
-    沒存成的原因（跟存檔回饋列同一句），看得到；再按一次、詢問裡按「取消」：提示欄是空的——兩條出口分得出來；
-    取消之後游標回「開一份新的」，不掉到頁面底層。"""
+    """不變式三（11-30 自動存檔後）：房間長度改成 -1，自動存檔存不進去；按「開一份新的」先問（只有「取消」「不存走」），
+    詢問裡寫存不進去的原因；按「取消」：提示欄是空的、什麼都沒存，游標回「開一份新的」，不掉到頁面底層。"""
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         folder = _folder(tmp_path)
         page.locator("#room-Lx").fill("-1")
+        page.locator("#room-Lx").press("Tab")
+        expect(page.locator("#save-state")).to_have_attribute("data-kind", "stuck")
         fill_new_scheme(page, "fresh-x", "stage_one")
         page.locator("#new-scheme-go").click()
-        expect(page.locator("#leave-edits")).to_be_visible()
-        page.locator("#leave-edits").get_by_role("button", name="存了再走", exact=True).click()
-        note = page.locator("#new-scheme-note")
-        expect(note).to_contain_text("沒有開新的：開著的這一份沒有存成")
-        page.wait_for_function(UNLOCKED)
-        page.wait_for_load_state("networkidle")
-        reason = page.locator("#save-feedback").text_content() or ""
-        assert reason != ""
-        expect(note).to_contain_text(reason)
-        expect(page.locator("#template-box")).to_be_visible()
-        expect(note).to_be_visible()
-        page.locator("#new-scheme-go").click()
-        expect(page.locator("#leave-edits")).to_be_visible()
-        page.locator("#leave-edits").get_by_role("button", name="取消", exact=True).click()
-        expect(page.locator("#leave-edits")).to_be_hidden()
+        dialog = page.locator("#leave-edits")
+        expect(dialog).to_be_visible()
+        expect(dialog.locator("button")).to_have_text(["取消", "不存走"])
+        expect(page.locator("#leave-note")).to_contain_text("長")
+        dialog.get_by_role("button", name="取消", exact=True).click()
+        expect(dialog).to_be_hidden()
         page.wait_for_function("!newSchemePending")
+        note = page.locator("#new-scheme-note")
         expect(note).to_have_text("")
         expect(page.locator("#template-box")).to_be_visible()
         expect(page.locator("#new-scheme-go")).to_be_focused()
@@ -417,43 +409,46 @@ def test_a_failed_save_in_the_leave_question_says_so_in_the_box_and_cancel_says_
         assert watched.page_errors == []
 
 
-@pytest.mark.parametrize("case", ["design", "edited"])
-def test_saved_but_still_unsaved_edits_say_the_real_reason(tmp_path: Path, browser: Browser, case: str) -> None:
-    """不變式三（「存了再走」存好方案、表單卻還有沒存的）：design＝每一區的做法沒存成（頁面程式把做法標成讀不到），
-    那一塊寫「沒有存成」配存檔回饋列那一句（做法沒存成的原因），不寫「又改了別的地方」；edited＝重讀清單那段沒鎖時
-    真的又改了房間長度，那一塊寫「又改了別的地方」。兩種都沒存出新的那一份。"""
+def test_a_zone_design_that_did_not_save_is_asked_about_with_its_reason(tmp_path: Path, browser: Browser) -> None:
+    """方案存好、每一區的做法沒存成（頁面程式把做法標成讀不到）：自動存檔算沒存成、不每秒重送；按「開一份新的」先問，
+    詢問裡寫做法沒存成的原因；「不存走」照樣開新的那一份。"""
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
-        if case == "design":
-            open_example_scheme(page, base, tmp_path)
-            page.locator("#room-Lx").fill("5.5")
-            page.evaluate("zoneDesignBroken = true")
-            fill_new_scheme(page, "fresh-d", "stage_one")
-            page.locator("#new-scheme-go").click()
-            page.locator("#leave-edits").get_by_role("button", name="存了再走", exact=True).click()
-        else:
-            held = _save_then_leave_with_the_list_held(page, base, tmp_path, "fresh-d")
-            page.locator("#room-Lx").fill("5.7")
-            held[0].continue_()
-        note = page.locator("#new-scheme-note")
-        expect(note).to_contain_text("沒有開新的：開著的這一份沒有存成")
-        page.wait_for_function(f"!newSchemePending && {UNLOCKED}")
-        if case == "design":
-            expect(note).to_contain_text("每一區的做法沒存成")
-            expect(note).not_to_contain_text("又改了別的地方")
-        else:
-            expect(note).to_contain_text("存的時候又改了別的地方")
-        expect(page.locator("#template-box")).to_be_visible()
-        assert "fresh-d.json" not in _folder(tmp_path)
+        open_example_scheme(page, base, tmp_path)
+        page.evaluate("zoneDesignBroken = true")
+        page.locator("#room-Lx").fill("5.5")
+        page.locator("#room-Lx").press("Tab")
+        expect(page.locator("#save-state")).to_have_attribute("data-kind", "stuck")
+        fill_new_scheme(page, "fresh-d", "stage_one")
+        page.locator("#new-scheme-go").click()
+        expect(page.locator("#leave-edits")).to_be_visible()
+        expect(page.locator("#leave-note")).to_contain_text("每一區的做法沒存成")
+        page.locator("#leave-edits").get_by_role("button", name="不存走", exact=True).click()
+        page.wait_for_function(f"openedId === 'fresh-d' && !newSchemePending && {UNLOCKED}")
+        assert watched.page_errors == []
+
+
+def test_an_edit_made_while_the_old_scheme_is_being_saved_is_saved_too_before_the_new_one_opens(
+        tmp_path: Path, browser: Browser) -> None:
+    """重讀清單那段沒鎖時又改了房間長度：放行後離開前那一次自動存檔把這一下也存進舊方案，再開新的那一份，不問。"""
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        held = _save_then_leave_with_the_list_held(page, base, tmp_path, "fresh-e")
+        page.locator("#room-Lx").fill("5.7")
+        page.locator("#room-Lx").press("Tab")
+        held[0].continue_()
+        page.wait_for_function(f"openedId === 'fresh-e' && !newSchemePending && {UNLOCKED}")
+        expect(page.locator("#leave-edits")).to_be_hidden()
+        assert json.loads((tmp_path / "schemes" / "example.json").read_text())["scene"]["room_m"]["Lx"] == 5.7
         assert watched.page_errors == []
 
 
 @pytest.mark.parametrize("taker", ["save", "save-as"])
 def test_after_the_leave_question_a_lock_taken_meanwhile_refuses_the_new_scheme(
         tmp_path: Path, browser: Browser, taker: str) -> None:
-    """不變式二：「存了再走」存好、重讀清單那段空窗裡頁面程式按了「儲存」或「另存新名字」（copy-b；它的存檔被攔住、鎖著）：
-    詢問回來時看到 inputBusy，照鎖頁那句擋下、不送新方案的請求，那一塊開著寫那一句；放行之後資料夾沒有新的那一份。
-    「儲存」做完那一塊照開著、那一句照留；「另存新名字」存好會自己收掉頂條的彈出塊（storeSchemeAs，原本就這樣），不在這裡守。"""
+    """不變式二：離開前那一次自動存檔存好、重讀清單那段空窗裡頁面程式拿鎖存了一次（save）或存成新名字（save-as，copy-b；
+    它的存檔被攔住、鎖著）：回來時看到 inputBusy，照鎖頁那句擋下、不問、不送新方案的請求，那一塊開著寫那一句；
+    放行之後資料夾沒有新的那一份。"""
     stored = "example" if taker == "save" else "copy-b"
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -463,13 +458,21 @@ def test_after_the_leave_question_a_lock_taken_meanwhile_refuses_the_new_scheme(
         puts: list[Route] = []
         page.route(f"{base}/api/schemes/{stored}", lambda route: puts.append(route) if route.request.method == "PUT"
                    else route.continue_())
-        page.evaluate("document.getElementById('save-as-id').value = 'copy-b'")
-        with page.expect_request(lambda request: request.method == "PUT" and request.url.endswith(f"/{stored}")):
-            page.locator(f"#{taker}").evaluate("node => node.click()")
+        page.locator("#room-Lx").fill("5.6")
+        page.locator("#room-Lx").press("Tab")
+        if taker == "save":
+            press_save(page)
+        else:
+            press_save_as(page, "copy-b")
         assert page.evaluate("inputBusy") is True
         held[0].continue_()
+        for _ in range(200):
+            if puts:
+                break
+            page.wait_for_timeout(50)
+        assert puts, "拿鎖那一次存檔沒有送出去"
         note = page.locator("#new-scheme-note")
-        expect(note).to_have_text(REFUSED_NEW)
+        # 拿鎖那一次的圖面檢查回來時訊息列換句、旁邊的字先清掉；鎖放開時 holdInput 把被擋那一句寫回來（下面最後那一行）。
         page.wait_for_function("!newSchemePending")
         expect(page.locator("#template-box")).to_be_visible()
         puts[0].continue_()
@@ -478,8 +481,7 @@ def test_after_the_leave_question_a_lock_taken_meanwhile_refuses_the_new_scheme(
         assert sent == [], sent
         assert set(_folder(tmp_path)) == {"example.json", f"{stored}.json"}
         expect(note).to_have_text(REFUSED_NEW)
-        if taker == "save":
-            expect(page.locator("#template-box")).to_be_visible()
+        expect(page.locator("#template-box")).to_be_visible()
         assert page.evaluate("openedId") == stored
         assert watched.page_errors == []
 

@@ -16,6 +16,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, CutBox, snap_edges
 from aosr.reporting.scheme import Scheme
+from tests.engine._input_page_steps import press_save, wait_autosaved
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_symmetry_room import CENTRED, FRONT_PAIR, NAME, SIDE, Box, Doc, symmetry_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -64,7 +65,7 @@ def _open_page(page: Page) -> None:
 def _save(page: Page) -> None:
     page.locator("#zone-page-close").click()
     with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{NAME}") and r.request.method == "PUT") as stored:
-        page.locator("#save").click()
+        press_save(page)
     assert stored.value.ok
     expect(page.locator("#messages")).to_have_text(re.compile("已儲存|方案沒有變動"))
 
@@ -166,7 +167,7 @@ def test_switching_off_clears_the_marks_and_only_then_the_design_file_says_so(tm
         expect(page.locator("#zone-map .zv-sym-axis")).to_have_count(0)
         expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 4 區")
         expect(page.locator("#zone-result-search")).not_to_contain_text("一起調")
-        expect(page.locator("#zone-page-unsaved")).to_be_visible()
+        wait_autosaved(page)
         _save(page)
         stored = json.loads(path.read_text(encoding="utf-8"))
         assert stored == design | {"left_right_symmetry": "off", "original_scheme_id": None}
@@ -372,24 +373,25 @@ def test_the_details_close_by_themselves_once_nothing_is_missed(tmp_path: Path, 
 
 
 def test_off_then_on_then_save_leaves_no_unsaved_banner(tmp_path: Path, browser: Browser) -> None:
-    """審查 B 第 3 條：沒有設計檔的方案，「關→開→存」之後回到那一頁，「改的還沒存進檔案」那一句要消；也不多出設計檔。"""
+    """審查 B 第 3 條（11-30 起自動存檔）：沒有設計檔的方案「關→開」，每一下都自動存好，回到那一頁沒有「改的還沒存進檔案」；
+    存下來的設計檔不帶「關」。"""
     _prepare(tmp_path, ALL_CUTS, None)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         page.locator("#zone-symmetry-off").click()
         _settled(page)
-        expect(page.locator("#zone-page-unsaved")).to_be_visible()
+        wait_autosaved(page)
         page.locator("#zone-symmetry-on").click()
         _settled(page)
+        wait_autosaved(page)
         page.locator("#zone-page-close").click()
-        page.locator("#save").click()
-        expect(page.locator("#messages")).to_have_text(re.compile("已儲存|方案沒有變動"))
         in_step(page, "#zone-page-open").click()
         _settled(page)
         expect(page.locator("#zone-page-unsaved")).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []
-    assert not (tmp_path / "designs").exists() or not any((tmp_path / "designs").iterdir())
+    for path in (tmp_path / "designs").glob("*.json") if (tmp_path / "designs").exists() else []:
+        assert "left_right_symmetry" not in json.loads(path.read_text(encoding="utf-8"))
 
 
 _HIT = """() => { const link = document.getElementById('zone-symmetry-details'); const box = link.getBoundingClientRect();

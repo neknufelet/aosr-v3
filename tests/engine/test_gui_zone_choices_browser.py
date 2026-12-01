@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Page, Route, expect
 from pydantic import TypeAdapter
 
 from aosr.materials.library import LibraryEntry, dump_user_library
@@ -336,7 +336,17 @@ def _open_only_fixed(page: Page, *walls: str) -> None:
     # 存檔夾裡只有 room109：開頁自己會先打開它。慢機器上 goto 的「網路靜下來」可能落在開頁途中，這時記下的代數
     # 之後會被開頁那一次加上去、按「打開」又因為頁面還忙被擋下，等不到新的一次（#1436）：先等開頁整個做完。
     page.wait_for_function("document.body.dataset.inputReady === 'true' && !inputBusy")
-    page.route("**/api/designs/room109", lambda route: route.fulfill(json={"design": design, "problems": []}), times=1)
+    served: list[bool] = []
+
+    def serve(route: Route) -> None:
+        # 只換讀的那一次：打開前先把上一份沒存的自動存一次（PUT 同一個網址），那一筆照送伺服器。
+        if route.request.method == "GET" and not served:
+            served.append(True)
+            route.fulfill(json={"design": design, "problems": []})
+        else:
+            route.continue_()
+
+    page.route("**/api/designs/room109", serve)
     before = page.evaluate("zoneDesignGeneration")
     _open_scheme(page, "room109")
     page.wait_for_function("before => zoneDesignGeneration > before && !inputBusy && zoneLimitsShown === zoneLimitsGeneration", arg=before)
