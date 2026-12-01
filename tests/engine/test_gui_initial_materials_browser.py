@@ -113,3 +113,33 @@ def test_a_zone_assigned_its_own_material_stays_and_a_replaced_zone_drops_the_ol
         assert assigned["material"] == original  # 明寫指定的那一區不動
         assert walls["xL"][0]["material"] == hard and "scattering" not in walls["xL"][0]
         _assert_quiet(watched)
+
+
+def test_walls_then_ceiling_save_when_the_original_scheme_was_archived(tmp_path: Path, browser: Browser) -> None:
+    """老闆 12-01 那一次：設計設定的原方案已經封存。01 換牆 4 面，再換天花；兩下都存得進去，左下不跳「每一區的做法沒存成」，
+    天花真的換成石膏板吊頂（以前回「方案沒有變動」、天花還是 1,646.4）。"""
+    document, _original = _zoned_room()
+    _write(tmp_path, document)
+    (tmp_path / "designs").mkdir(exist_ok=True)
+    design = {"schema_version": "aosr.zone_design.v1", "scheme_id": ROOM, "original_scheme_id": "archived-before",
+              "zones": {"ceiling": {"whole_wall": {"mode": "fixed", "max_depth_m": 0.2}}}}
+    (tmp_path / "designs" / f"{ROOM}.json").write_text(json.dumps(design), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        rows = page.locator("#initial-materials .initial-row")
+        picks = page.locator("#initial-materials .initial-pick button")
+        rows.nth(0).click()
+        picks.filter(has_text="石膏板牆").click()
+        expect(rows.nth(0)).to_contain_text("石膏板牆")
+        expect(page.locator("#save-state")).to_have_attribute("data-kind", "saved")
+        ceiling = page.locator('#initial-materials .initial-row[data-group="ceiling"]')
+        ceiling.click()
+        picks.filter(has_text="石膏板吊頂").click()
+        expect(ceiling).to_contain_text("石膏板吊頂")
+        expect(page.locator("#save-state")).to_have_attribute("data-kind", "saved")
+        assert "沒存成" not in page.locator("#messages").inner_text()
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        ceiling_zones = stored["scene"]["surface_zones_by_wall"]["ceiling"]
+        assert [zone["material"] for zone in ceiling_zones] == [_material("plasterboard_ceiling")]
+        _assert_quiet(watched)
