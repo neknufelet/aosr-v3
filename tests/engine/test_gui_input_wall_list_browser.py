@@ -196,6 +196,11 @@ def test_the_clear_slot_and_the_list_are_locked_while_the_room_is_resizing(tmp_p
         in_step(page, "#room-Lz").press("Tab")
         locked = "id => Boolean(document.getElementById(id).closest('[inert]'))"
         page.wait_for_function(f"({locked})('elevation')")
+        # 攔下請求的那一下由考卷這邊的回呼記，頁面鎖住時它可能還沒輪到跑：等它記到，不是鎖住那一刻就斷定。
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
         assert held
         assert page.evaluate(locked, "elevation-clear-slot") and page.evaluate(locked, "elevation-list")
         _release(held)
