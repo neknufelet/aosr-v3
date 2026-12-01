@@ -11,12 +11,13 @@ from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.furniture import FurnitureKind, contact_margin_m
-from aosr.geometry.shoebox import Point
+from aosr.geometry.shoebox import Point, Room
 from aosr.physics import report_io
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.physics.report_source import default_source_model
 from aosr.reporting.furniture_layout import direct_blockers, furniture_boxes
-from aosr.reporting.scheme import ListenerPlacement, Scheme, expected_pairs, pair_input_document, plan_limits
+from aosr.reporting.scheme import (ListenerPlacement, RoomPlan, Scheme, expected_pairs, pair_input_document,
+                                   plan_limits)
 
 
 @dataclass(frozen=True)
@@ -170,30 +171,40 @@ def checked_scheme_inputs(document: object, *, capabilities: CapabilityTable, di
     （家具與天雲要整件在平面裡，見 :func:`~aosr.reporting.furniture_layout.furniture_boxes`；牆面分區在方案那一層就擋了）。"""
     scheme, documents = checked_inputs(document, capabilities=capabilities, directivity=directivity, allow_plan=True)
     if scheme.scene.plan is not None:
-        _check_clear_of_shell(scheme)
+        check_clear_of_shell(scheme)
     return scheme, documents
 
 
-def _check_clear_of_shell(scheme: Scheme) -> None:
-    """非長方形房間的反射那一路（房間殼鏡像法）要喇叭與座位離每一面（含地板天花）都超過幾何容差。
+# 非長方形房間的反射那一路（房間殼鏡像法）要點離每一面（含地板天花）超過這個距離；搜尋預篩、建目錄與求解入口共用。
+SHELL_CLEARANCE_M = 2.0 * SHELL_GEOMETRY_TOL_M
 
-    :func:`check_inside_plan` 跟長方形一樣收閉區間（貼牆算在裡面），房間殼那一路卻要點離每一面超過
-    ``SHELL_GEOMETRY_TOL_M``。這裡用平面量、要離兩倍容差：平面換成房間殼的座標只差捨入（公尺級座標約 1e-15 m），
-    門口收了的點求解一定收。不在這裡建房間殼：有限元素身分的閉包會掃進這一支，房間殼那一路一進來，
-    只改反射或晚期也會換有限元素身分（#1066）。
+
+def shell_clearance_m(plan: RoomPlan, room: Room, point: tuple[float, float, float]) -> float:
+    """點離平面圍出來的每一面牆、地板與天花最近的距離（在房間外是負的）；不大於 :data:`SHELL_CLEARANCE_M` 就是貼面。
+
+    房間殼那一路要點離每一面超過 ``SHELL_GEOMETRY_TOL_M``。這裡用平面量、要離兩倍容差：平面換成房間殼的座標只差捨入
+    （公尺級座標約 1e-15 m），這裡收了的點求解一定收。不在這裡建房間殼：有限元素身分的閉包會掃進這一支，房間殼那一路
+    一進來，只改反射或晚期也會換有限元素身分（#1066）。
+    """
+    x, y, z = point
+    inside = plan.plan_walls(room).inside_distance(plan.frame(room).to_plan((x, y)), plan_limits())
+    return min(inside, z, room.Lz - z)
+
+
+def check_clear_of_shell(scheme: Scheme) -> None:
+    """非長方形房間的喇叭與每個座位都要離每一面超過 :data:`SHELL_CLEARANCE_M`（見 :func:`shell_clearance_m`）。
+
+    :func:`check_inside_plan` 跟長方形一樣收閉區間（貼牆算在裡面），房間殼那一路卻不收貼面的點；
+    單一方案入口與建搜尋目錄都在求解前擋（#1449 回頭審：建目錄放行貼地的測點，要到算原方案才失敗）。
     """
     plan = scheme.scene.plan
     assert plan is not None
     room = scheme.scene.room_m
-    walls, frame, limits = plan.plan_walls(room), plan.frame(room), plan_limits()
-    margin = 2.0 * SHELL_GEOMETRY_TOL_M
     points = {f"speakers.{name}": point.as_tuple() for name, point in scheme.speakers.items()}
     points.update({f"receiver_set.{point.receiver_id}": (point.position_m[0], point.position_m[1], point.position_m[2])
                    for point in scheme.receiver_set.points})
     problems = tuple(SchemeProblem(path, "貼在牆、地板或天花上：非長方形房間的反射要點在房間裡面、不貼面")
-                     for path, (x, y, z) in points.items()
-                     if walls.inside_distance(frame.to_plan((x, y)), limits) <= margin
-                     or not margin < z < room.Lz - margin)
+                     for path, xyz in points.items() if shell_clearance_m(plan, room, xyz) <= SHELL_CLEARANCE_M)
     if problems:
         raise SchemeValidationError(problems)
 

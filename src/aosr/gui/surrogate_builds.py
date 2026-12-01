@@ -39,7 +39,7 @@ from aosr.gradient.surrogate_files import (
 )
 from aosr.gui.gradient_exec import StepExit, write_exit
 from aosr.gui.gradient_jobs import (
-    REPO_ROOT, UNIT_PREFIX, ActionRefused, GradientJobs, JobBusy, LaunchFailed, tail_lines, write_text_atomic,
+    REPO_ROOT, UNIT_PREFIX, ActionRefused, GradientJobs, JobBusy, LaunchFailed, tail_lines, write_snapshot_atomic, write_text_atomic,
 )
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused, configuration_arguments
 from aosr.gui.material_editor import USER_LIBRARY_NAME
@@ -297,7 +297,7 @@ class SurrogateBuilds:
             directory = self._dir(build_id)
             (directory / "steps").mkdir(parents=True)
             snapshot = directory / "scheme.json"
-            write_text_atomic(snapshot, text)
+            write_snapshot_atomic(snapshot, text)
             arguments = ["--scheme", str(snapshot), "--work", str(directory / "work"), "--slot", str(slot),
                          "--capabilities", str(self.jobs.capabilities)]
             if self.jobs.settings_path is not None:

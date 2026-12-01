@@ -260,6 +260,16 @@ def write_text_atomic(path: Path, text: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def write_snapshot_atomic(path: Path, text: str) -> None:
+    """方案快照照位元組寫：不論哪個平台都不轉換行，網頁存的方案原樣進快照（命令列記的 scheme_sha256 對得回原檔）。"""
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_bytes(text.encode("utf-8"))
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def tail_lines(path: Path) -> list[str]:
     if not path.is_file():
         return []
@@ -385,12 +395,16 @@ class GradientJobs:
             path = self.data_dir / "schemes" / f"{scheme_id}.json"
             if not path.is_file():
                 raise FileNotFoundError(f"沒有方案「{scheme_id}」")
-            text = path.read_text(encoding="utf-8")
+            # 照位元組讀：CRLF 換行的方案檔，快照也要逐位元組相同（read_text 會把 \r\n 換成 \n，快照雜湊就跟原檔不同）。
+            text = path.read_bytes().decode("utf-8")
             design = read_design(self.data_dir, scheme_id)
         scheme = checked_scheme(json.loads(text))
         if scheme.scene.low_frequency_axis is None:
             # 方案輸入頁沒有低頻軸這一格，網頁新存的方案是空的；網頁開的搜尋與替身一律用正式擺位搜尋軸（每八度 48 點，
-            # 決策紙 shared-search-flow-v1-stage-two-subset.md 第六節），交給命令列的快照也寫上它（#1348）。方案檔本身不改。
+            # 決策紙 shared-search-flow-v1-stage-two-subset.md 第四節），交給命令列的快照也寫上它（#1348）。方案檔本身不改。
+            # 那張紙「拍板」一節老闆另說第三階段材料最佳化要另外列一項驗證、不直接套用擺位搜尋的結論；第三階段先沿用同一條軸
+            # （替身頻率軸照舊從方案的低頻軸起算），換不換軸等那一項驗證。#831 追的是細算發現漏峰或名次翻轉後怎麼回頭修
+            # （實驗二暫緩），不是選軸本身。
             scheme = scheme.model_copy(update={"scene": scheme.scene.model_copy(
                 update={"low_frequency_axis": LowFrequencyAxis.SEARCH_48})})
             text = scheme.model_dump_json()
@@ -673,7 +687,7 @@ class GradientJobs:
             (directory / "root").mkdir(parents=True)
             (directory / "steps").mkdir()
             snapshot = directory / "scheme.json"
-            write_text_atomic(snapshot, text)
+            write_snapshot_atomic(snapshot, text)
             if design is not None:
                 write_text_atomic(directory / "design.json", design.model_dump_json())
             arguments = ["start", "--scheme", str(snapshot), "--surrogate", str(surrogate), "--purpose", scheme.purpose,
