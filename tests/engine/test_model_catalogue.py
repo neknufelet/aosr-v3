@@ -240,33 +240,50 @@ def test_layers_and_angle_models_outside_the_type_unions_are_listed(model_id: st
 
 def test_measured_impedance_lists_every_field_a_user_must_fill() -> None:
     """#1358 審查：實測阻抗表照目錄填要收得下——必填欄位（沒預設值、不是種類代號）每一格都要列。"""
-    from aosr.materials.construction_models import MeasuredImpedance
+    from aosr.materials.construction_models import MeasuredImpedance, MeasuredImpedancePoint
 
     listed = next(model for model in _catalogue().model if model.id == "measured_impedance").params
-    required = {f"MeasuredImpedance.{name}" for name, field in MeasuredImpedance.model_fields.items()
-                if field.is_required() and name != "points"}
+    required = {f"{owner.__name__}.{name}" for owner in (MeasuredImpedance, MeasuredImpedancePoint)
+                for name, field in owner.model_fields.items() if field.is_required() and name != "points"}
+    assert "MeasuredImpedancePoint.imag_pa_s_m" in required
     assert required <= set(listed), f"漏列 {sorted(required - set(listed))}"
-    assert {"MeasuredImpedancePoint.frequency_hz", "MeasuredImpedancePoint.real_pa_s_m"} <= set(listed)
 
 
-def _listed_models() -> dict[str, dict[str, typing.Any]]:
+def _rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list) and all(isinstance(item, dict) for item in value)
+    return value
+
+
+def _listed_models() -> dict[str, dict[str, object]]:
     """``/api/params`` 那份目錄，按模型代號排。"""
-    models = typing.cast(list[dict[str, typing.Any]], params_listing()["models"])
-    return {model["id"]: model for model in models}
+    return {str(model["id"]): model for model in _rows(params_listing()["models"])}
+
+
+def _bounds(model: dict[str, object]) -> dict[str, object]:
+    return {str(row["key"]): row["bounds"] for row in _rows(model["params"])}
 
 
 def test_mechel_porosity_shows_its_upper_bound() -> None:
     """#1358 審查：Mechel 低頻延伸式另要孔隙率 ≤ 1（綱要裡按模型分的那一條），頁面不能只寫「＞ 0」。"""
     rows = _listed_models()
-    porosity = {row["key"]: row["bounds"] for row in rows["porous_mechel_1976"]["params"]}["PorousLayer.porosity"]
-    assert porosity == "＞ 0、≤ 1"
-    wilson = {row["key"]: row["bounds"] for row in rows["porous_wilson_2015"]["params"]}
-    assert wilson.get("PorousLayer.porosity", "＞ 0") == "＞ 0"
+    assert _bounds(rows["porous_mechel_1976"])["PorousLayer.porosity"] == "＞ 0、≤ 1"
+    assert _bounds(rows["porous_wilson_2015"])["PorousLayer.porosity"] == "＞ 0"
 
 
 def test_citation_year_and_background_note_match_the_program() -> None:
     """#1358 審查：Miki 的書目有 1990 年，年份不寫「repo 未列」；背景那欄不說 aosr 沒實作（Delany–Bazley 程式裡有）。"""
     rows = _listed_models()
-    assert rows["porous_miki"]["citation"]["year"] == 1990
-    note = rows["porous_komatsu"]["background"]["note"]
-    assert "沒有實作" not in note
+    citation, background = rows["porous_miki"]["citation"], rows["porous_komatsu"]["background"]
+    assert isinstance(citation, dict) and citation["year"] == 1990 and "(1990)" in str(citation["reference"])
+    assert isinstance(background, dict) and background["note"] == "背景文獻（牆面材料這一頁沒有開放這些模型）"
+    assert re.search(r"background（背景文獻：[^）]*沒實作", CATALOGUE.read_text(encoding="utf-8")) is None
+
+
+def test_citation_year_must_match_the_verified_reference() -> None:
+    """#1358 審查：只把書目正文的年份改掉、引用年份沒跟著改，目錄要拒收，不讓兩份來源各說各話。"""
+    document = tomllib.loads(CATALOGUE.read_text(encoding="utf-8"))
+    for item in document["reference"]:
+        if item["id"] == "miki_1990":
+            item["text"] = item["text"].replace("(1990)", "(1991)")
+    with pytest.raises(ValidationError, match="年份"):
+        ModelCatalogue.model_validate(document)

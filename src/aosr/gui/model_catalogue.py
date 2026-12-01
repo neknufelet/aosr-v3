@@ -151,6 +151,13 @@ class ModelCatalogue(_Frozen):
         unknown = sorted(set(used) - known)
         if unknown:
             raise ValueError(f"指到沒登記的外部書目：{unknown}")
+        texts = {item.id: item.text for item in self.reference}
+        for model in self.model:
+            cite = model.citation
+            # 引用年份與核過的書目正文是兩份來源：兩邊都寫了就要對得上，改一邊沒改另一邊載入就拒收（#1358 審查）。
+            if cite is not None and cite.reference is not None and cite.year is not None \
+                    and f"({cite.year})" not in texts[cite.reference]:
+                raise ValueError(f"{model.id}：引用年份 {cite.year} 跟書目 {cite.reference} 正文的年份對不上")
         return self
 
 
