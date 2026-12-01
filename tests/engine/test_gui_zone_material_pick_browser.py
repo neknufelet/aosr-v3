@@ -590,6 +590,9 @@ def test_a_button_scrolled_into_view_is_never_hidden_under_the_sticky_apply_bar(
         _open_overview(page)
         page.locator("#zone-whole-yL").click()
         page.locator("#zone-panel-mode-search").click()
+        # 改成最佳化材料之後一秒的自動存檔會重畫右欄：滑鼠停著不動，重畫出來的那一列沒有懸停，選單收起、那顆按鈕看不到
+        # （12-01 #1443 雲端 shard-b 紅；本機四核全滿時 12 次紅 3 次，等存完再懸停 12 次全綠）。先等它存完。
+        page.wait_for_function("!autosaving && !formHasEdits()")
         page.locator("#zone-panel-row-glass_wool_48k").hover()
         page.locator("#zone-panel-options-glass_wool_48k summary").hover()
         seen = page.evaluate("""() => {
