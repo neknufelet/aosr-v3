@@ -340,3 +340,23 @@ def test_create_with_id_of_another_kind_reports_id_conflict(tmp_path: Path) -> N
         reply = client.put("/api/materials/slab_k", json=wool, headers=CREATE)
     assert reply.status_code == 409
     assert reply.json() == {"error": "已經有代號 slab_k 的材料；換一個代號，或打開那一筆再改", "conflict": "id"}
+
+
+def test_an_overwrite_carrying_a_stale_version_is_refused(tmp_path: Path) -> None:
+    """Astra 補審 #1286-1、#1257-5、#1253-6：改回同一筆帶開頁時的版本（If-Match）；檔裡已經改過或刪掉就 409 changed、
+    檔一個位元組都不動；版本對得上照存並回新版本；沒帶版本照舊不核。"""
+    first = _fixed(_assembly(), "panel_a", "板甲")
+    with _client(tmp_path) as client:
+        assert client.put("/api/materials/panel_a", json=first, headers=CREATE).status_code == 200
+        opened = next(row["version"] for row in client.get("/api/materials").json()["materials"] if not row["builtin"])
+        newer = client.put("/api/materials/panel_a", json=_fixed(_assembly(0.08), "panel_a", "板甲"), headers={"If-Match": opened})
+        assert newer.status_code == 200 and newer.json()["version"] != opened
+        before = user_library_path(tmp_path).read_bytes()
+        stale = client.put("/api/materials/panel_a", json=first, headers={"If-Match": opened})
+        assert (stale.status_code, stale.json()["conflict"]) == (409, "changed")
+        assert user_library_path(tmp_path).read_bytes() == before
+        assert client.post("/api/materials/panel_a/delete", json={}).status_code == 200
+        gone = client.put("/api/materials/panel_a", json=first, headers={"If-Match": newer.json()["version"]})
+        assert (gone.status_code, gone.json()["conflict"]) == (409, "changed")
+        assert [entry.id for entry in load_user_library(user_library_path(tmp_path))] == []
+        assert client.put("/api/materials/panel_a", json=first).status_code == 200

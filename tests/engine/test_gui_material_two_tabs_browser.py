@@ -5,12 +5,13 @@ import json
 from pathlib import Path
 from typing import cast
 
+import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._construction_cases import construction
 from tests.engine._construction_gui_server import real_server
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_material_designer_browser import _fields
+from tests.engine.test_gui_material_designer_browser import _fields, _tuning_sample
 
 ID = "two_tab_lining"
 
@@ -77,3 +78,26 @@ def test_a_lost_reply_alone_still_counts_as_saved(tmp_path: Path, browser: Brows
         _press_save(page)
         expect(page.locator("#save-message")).to_contain_text("已存到「最佳化材料」頁")
         assert _air(tmp_path) == 0.07
+
+
+@pytest.mark.parametrize("elsewhere", ["saved", "deleted"])
+def test_an_untouched_stale_tab_neither_reverts_nor_recreates(tmp_path: Path, browser: Browser, elsewhere: str) -> None:
+    """Astra 補審 #1257-5、#1253-6（同一個洞）：A、B 同開一筆；B 把流阻存成 20000（或刪掉），A 什麼都沒改按儲存，
+    修前整筆送回去：流阻退回原值、刪掉的被建回來。現在一樣擋下，檔裡留 B 的樣子。"""
+    library = tmp_path / "materials.json"
+    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/woven_sample", data=_tuning_sample(False),
+                                headers={"If-None-Match": "*"}).ok
+        page.goto(f"{base}/materials/designer?id=woven_sample")
+        expect(page.locator("#name")).to_have_value("試織棉樣")
+        if elsewhere == "saved":
+            newer = _tuning_sample(False)
+            cast(dict[str, object], newer["porous"])["flow_resistivity_pa_s_m2"] = 20000
+            assert page.request.put(f"{base}/api/materials/woven_sample", data=newer).ok
+        else:
+            assert page.request.post(f"{base}/api/materials/woven_sample/delete", data={}).ok
+        after = library.read_bytes()
+        _press_save(page)
+        expect(page.locator("#save-message")).to_contain_text("在別的分頁改過或刪掉了")
+        assert library.read_bytes() == after
