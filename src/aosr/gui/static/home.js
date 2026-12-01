@@ -295,7 +295,7 @@ function renderInputBars() {
   // 自動存檔（app.js 的 runAutosave）：頁底只講存好了沒有。算過、正在算的那一份改了會存成新的一份，不叫人另存。
   state.dataset.kind = stuck ? "stuck" : dirty ? "dirty" : locked ? "locked" : openedId ? "saved" : "template";
   const at = autosavedAt && autosavedAt.toLocaleTimeString("zh-TW", {hour: "2-digit", minute: "2-digit", hour12: false});
-  state.textContent = stuck ? "還沒存：上面那一條改好就自動存" : dirty ? "存檔中…" :
+  state.textContent = stuck ? "還沒存，問題改好就自動存" : dirty ? "存檔中…" :
     running ? "正在算，改了會存成新的一份" : locked ? "算過了，改了會存成新的一份" :
     openedId ? (at ? `已自動存好 ${at}` : "都存好了") : "範本還沒存";
   // 自動存檔把改動存進同一份之後 dirty 就假了：開算後改過（result-stale 那一句掛著）也不算「算好了」，照樣給「算一次」。

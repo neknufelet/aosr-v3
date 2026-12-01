@@ -34,7 +34,7 @@ def test_input_bad_furniture_plan_shows_chinese_problem_lines(browser: Browser, 
         _assert_text_is_formatted(page)
         assert all("422" in error for error in watched.console_errors), watched.console_errors
         assert not watched.page_errors
-        page.locator("#messages").screenshot(path=str(tmp_path / "furniture-problems.png"))
+        page.locator("#check-state").screenshot(path=str(tmp_path / "furniture-problems.png"))  # 平面圖問題寫在底列那一行，訊息列不再顯示第二次（#1264 IA01c 第三刀）
 
 
 def test_input_furniture_notice_is_visible_paragraph_and_save_preserves_furniture(

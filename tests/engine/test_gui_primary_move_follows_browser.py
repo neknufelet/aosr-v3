@@ -36,17 +36,17 @@ def test_moving_the_main_seat_carries_the_surrounding_points_along(tmp_path: Pat
         page.set_viewport_size({"width": 1440, "height": 900})
         open_example_scheme(page, base, tmp_path)
         check = page.locator("#check-state")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         before = _offsets(page)
         _commit(page, "receiver-main-x", "4.6")
         _commit(page, "receiver-main-y", "1.8")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         assert _offsets(page) == before
         assert _value(page, "receiver-front-x") == 4.5 and _value(page, "receiver-back-x") == 4.7
         assert _value(page, "receiver-left-y") == 1.7 and _value(page, "receiver-right-y") == 1.9
         # 主位高度改了，上下兩點跟著走。
         _commit(page, "receiver-main-z", "1.1")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         assert _value(page, "receiver-up-z") == 1.2 and _value(page, "receiver-down-z") == 1.0
         _assert_quiet(watched)
 
@@ -58,7 +58,7 @@ def test_editing_one_surrounding_point_moves_only_that_point(tmp_path: Path, bro
         open_example_scheme(page, base, tmp_path)
         check = page.locator("#check-state")
         _commit(page, "receiver-front-x", "3.0")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         assert _value(page, "receiver-main-x") == 3.2 and _value(page, "receiver-back-x") == 3.3
         _assert_quiet(watched)
 
@@ -71,10 +71,10 @@ def test_a_blank_main_seat_in_between_does_not_count(tmp_path: Path, browser: Br
         open_example_scheme(page, base, tmp_path)
         check = page.locator("#check-state")
         _commit(page, "receiver-main-x", "")
-        expect(check).not_to_have_text("檢查通過")
+        expect(check).not_to_have_attribute("data-kind", "ok")
         assert _value(page, "receiver-front-x") == 3.1
         _commit(page, "receiver-main-x", "4.2")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         assert _value(page, "receiver-front-x") == 4.1 and _value(page, "receiver-back-x") == 4.3
 
 
@@ -86,11 +86,11 @@ def test_a_blank_main_seat_survives_a_form_redraw(tmp_path: Path, browser: Brows
         open_example_scheme(page, base, tmp_path)
         check = page.locator("#check-state")
         _commit(page, "receiver-main-x", " ")
-        expect(check).not_to_have_text("檢查通過")
+        expect(check).not_to_have_attribute("data-kind", "ok")
         reveal(page, "#furniture-sofa").click()
         expect(page.locator("#furniture-sofa-fields")).to_be_visible()
         _commit(page, "receiver-main-x", "4.2")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         assert _value(page, "receiver-front-x") == 4.1 and _value(page, "receiver-back-x") == 4.3
         _commit(page, "receiver-main-x", "4.5")
         assert _value(page, "receiver-front-x") == 4.4 and _value(page, "receiver-back-x") == 4.6
@@ -104,10 +104,10 @@ def test_pushing_the_seat_against_the_wall_and_back_refreshes_the_summary(tmp_pa
         open_example_scheme(page, base, tmp_path)
         check = page.locator("#check-state")
         _commit(page, "receiver-main-x", "5.95")
-        expect(check).not_to_have_text("檢查通過")
+        expect(check).not_to_have_attribute("data-kind", "ok")
         assert _value(page, "receiver-back-x") == 6.05
         _commit(page, "receiver-main-x", "4.2")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         assert _value(page, "receiver-back-x") == 4.3
         expect(page.locator("#fact-primary-text")).not_to_have_text("還沒填完")
         expect(page.locator("#fact-primary-text")).to_contain_text("4.2")

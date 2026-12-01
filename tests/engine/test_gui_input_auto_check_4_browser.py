@@ -19,10 +19,10 @@ from tests.engine.test_gui_input_auto_check_2_browser import _bottom, _sent
 from tests.engine.test_gui_input_auto_check_3_browser import (
     SETTLED, _ceiling_form, _ceiling_room, _quiet_but_refused_or_previewed, _requests)
 from tests.engine.test_gui_input_auto_check_browser import ROOM, _commit, _hold, _let_go, _opened, _quiet_but_refused, _room, _seen
-from tests.engine._input_step import in_step
+from tests.engine._input_step import in_step, show_step
 from tests.engine._input_page_steps import no_autosave
 
-OVER = "檢查沒過：1 條超過限制"
+OVER = "1 條超過限制 ▸"
 
 
 def _saved_thickness(tmp_path: Path) -> float:
@@ -106,10 +106,16 @@ def test_search_waiting_for_limits_leaves_alone_a_user_who_moved_to_another_box(
         _let_go(page, "**/api/zone-limits", limits)
         page.wait_for_function(SETTLED)
         page.wait_for_timeout(300)
-        expect(page.locator("#check-state")).to_have_text(OVER)
+        # 判決是超過，但使用者已經在 01：01 不講限制（#1264 IA01c 第三刀），換到 03 才看得到那一句。
+        assert page.evaluate("zoneLimits.red") > 0
         assert page.evaluate("document.activeElement?.id") == "room-Lz"
         assert page.evaluate("Math.round(window.scrollY)") == 0
         assert sent == []
+        # 01 底列真的沒寫限制（不是只看焦點與捲動；審查 #1459 第 6 條）：平面圖通過，那一行是 ok、空的。
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
+        expect(page.locator("#check-state")).to_have_text("")
+        show_step(page, "03")
+        expect(page.locator("#check-state")).to_have_text(OVER)
         _quiet_but_refused(watched)
 
 
@@ -168,8 +174,35 @@ def test_an_old_plan_answer_landing_while_the_newer_check_waits_for_a_resize_is_
         page.wait_for_timeout(300)
         assert "座標超出房間" not in page.locator("#messages").inner_text(), page.locator("#messages").inner_text()
         assert page.locator("#messages").inner_text() == said
-        expect(page.locator("#check-state")).to_have_text("檢查中…")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "pending")
         page.unroute("**/api/plan")
         _let_go(page, "**/api/zone-resize", resizes)
-        expect(page.locator("#check-state")).to_have_text("檢查通過")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
         _quiet_but_refused_or_previewed(watched)
+
+
+def test_the_over_limit_button_keeps_its_focus_and_stays_on_03_when_going_back(tmp_path: Path, browser: Browser) -> None:
+    """審查 #1459 第 1、5 條：03 那一顆「超過限制」上的焦點，判決照樣重畫（字一樣）時不被換掉；瀏覽器上一頁回 01，
+    底列不把 03 的限制帶回來。"""
+    _ceiling_room(tmp_path, 0.12)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page)
+        no_autosave(page)  # 考的是底列那一行；自動存檔另有考卷
+        _ceiling_form(page)
+        _commit(page, "#layer-ceiling-0-thickness_m", "0.27")
+        page.wait_for_function(SETTLED)
+        expect(page.locator("#check-state")).to_have_text(OVER)
+        page.locator("#check-limits").focus()
+        page.evaluate("renderCheckState()")
+        assert page.evaluate("document.activeElement?.id") == "check-limits"
+        # 又檢查一次：中間「檢查中」那一下字收掉，結果回來同一顆還在，焦點放回去（不掉在頁面本身）。
+        page.evaluate("() => { staleZoneLimits(); refreshZoneLimits(); }")
+        page.wait_for_function(SETTLED)
+        expect(page.locator("#check-state")).to_have_text(OVER)
+        assert page.evaluate("document.activeElement?.id") == "check-limits"
+        page.go_back()
+        expect(page.locator("body")).to_have_attribute("data-step", "01")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
+        expect(page.locator("#check-state")).to_have_text("")
+        _quiet_but_refused(watched)
