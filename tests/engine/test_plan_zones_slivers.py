@@ -6,13 +6,14 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 import pytest
 
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry import plan_zones
-from aosr.geometry.plan_zones import plan_wall_of, zone_of, zoned_room_shell
-from aosr.geometry.room_shell import RoomShell
+from aosr.geometry.plan_zones import ZoneBox, plan_wall_of, zone_of, zoned_room_shell
+from aosr.geometry.room_shell import RoomShell, Vec3
 from aosr.geometry.shoebox import Room
 from aosr.physics.report_surfaces import RectangleZone, ZonesByWall
 from aosr.physics.shell_paths import shell_path_table
@@ -180,8 +181,9 @@ def test_zones_that_leave_part_of_a_face_uncovered_are_refused(monkeypatch: pyte
     """抓：併線哪天又把外緣往內拉，殼上的洞不會無聲留著——各區面積加起來不等於整面就擋下來。"""
     real = plan_zones._flat_lines
 
-    def pulled_in(polygon: object, cells: object, tol_m: float) -> tuple[dict[float, float], dict[float, float]]:
-        xs, ys = real(polygon, cells, tol_m)  # type: ignore[arg-type]
+    def pulled_in(polygon: Sequence[Vec3], cells: Sequence[ZoneBox], tol_m: float,
+                  ) -> tuple[dict[float, float], dict[float, float]]:
+        xs, ys = real(polygon, cells, tol_m)
         return {value: (5.9 if target == 6.0 else target) for value, target in xs.items()}, ys
 
     monkeypatch.setattr(plan_zones, "_flat_lines", pulled_in)
