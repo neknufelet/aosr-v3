@@ -71,6 +71,7 @@ async function load() {
   render();
 }
 window.loadSearchCloud = load;
+window.searchSaveCount = () => saved;  // 讀方案的路上存好過一次，讀回來的那份就舊了（search_start.js 重讀）
 window.searchCloud = () => cloudOf(documentNow);
 window.searchSchemeDocument = () => documentNow;
 
@@ -156,13 +157,26 @@ window.moveSearchLayout = moveLayout;
 // ---- 工作／聆聽模式（老闆 12-01：怎麼坐跟著座位在 02；也換搜尋範圍）：工作＝耳高 1.2＋書桌，聆聽＝耳高 1.05＋沙發與茶几，照 01 同一條 /api/input-edit ----
 // 已經是這個姿勢就不動：快捷會把桌子、沙發換回預設，按亮著的那一顆會蓋掉自己改過的家具（Astra 審包三＋四第 3 條）。
 // 換完喇叭高度跟擺法走（放桌面時桌子換了、喇叭要跟著到新桌面，不然整份存不進去，第 2 條）。
+// 搜尋範圍不在這裡動：方案存好、重讀回來認出新模式，search_start.js 才整組換成那個模式的（存不成就什麼都不變）。
+// 「已經是這個」要跟最後按的那一顆比，不是跟還沒重讀的方案比（Astra 審 #1485 高 3：存檔回來前切回去，最後那一下被當成沒按）。
+// 開跑等存檔的時候不收：開跑複製的方案跟送出去的設定要是同一個模式（高 2）。
+let modeWanted = null;
 function pickPosture(name) {
-  window.searchRangesFollowMode?.();  // 搜尋範圍照模式重放（老闆 12-01：工作近、聆聽遠）；方案存好重讀後照新模式再放一次
-  if (window.searchFacts?.()?.posture === name) return;
+  if (window.searchStarting?.()) return;
+  if ((modeWanted ?? window.searchFacts?.()?.posture) === name) {
+    if (!modeWanted) window.searchRangesFollowMode?.();  // 按亮著的那一顆：範圍放回模式預設，不動方案
+    return;
+  }
+  if (!documentNow) return;
+  modeWanted = name;
   later(async () => {
-    if (!documentNow) return;
-    const base = await current();
-    await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
+    try {
+      if (!documentNow) return;
+      const base = await current();
+      await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
+    } finally {
+      if (modeWanted === name) modeWanted = null;
+    }
   }, "now-message");
 }
 

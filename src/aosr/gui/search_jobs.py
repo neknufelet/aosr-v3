@@ -41,7 +41,7 @@ from aosr.config.paths import config_path
 from aosr.geometry.furniture import FurnitureKind
 from aosr.geometry.shoebox import Wall
 from aosr.gui.gradient_exec import StepExit, write_exit
-from aosr.gui.input_setup import current_posture, mode_ranges
+from aosr.gui.input_setup import current_posture, mode_ears, mode_ranges
 from aosr.gui.gradient_jobs import (
     REPO_ROOT, SEARCH_UNIT_PREFIX, ActionRefused, LaunchFailed, Launcher, tail_lines, write_text_atomic,
 )
@@ -188,7 +188,7 @@ def scheme_facts(scheme: Scheme) -> dict[str, object]:
             "cabinet_m": None if setup is None else {"width_m": setup.cabinet.width_m, "depth_m": setup.cabinet.depth_m},
             "speakers_m": [list(scheme.speakers[name].as_tuple()) for name in speaker_pair_ids(scheme)],
             "now": current_layout(scheme, front),
-            "posture": posture, "mode_ranges": mode_ranges(posture),
+            "posture": posture, "mode_ranges": mode_ranges(posture), "mode_ears": mode_ears(),
             "surrounding_m": surrounding_offsets(scheme),
             "furniture": len(scheme.furniture or ()),
             "has_cloud": any(item.kind == FurnitureKind.CEILING_CLOUD for item in scheme.furniture or ()),
