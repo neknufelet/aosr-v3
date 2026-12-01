@@ -182,10 +182,11 @@ def test_validation_dense_after_full_batch_and_rounding(
         original_exit(batch, exc_type, exc, traceback)
         exited = True
 
-    def evaluate(matrices: ReducedMatrices, k2: float, coefficients: NDArray[np.complex128]) -> NDArray[np.complex128]:
+    def evaluate(matrices: ReducedMatrices, k2: float, coefficients: NDArray[np.complex128],
+                 fixed: NDArray[np.complex128] | None = None) -> NDArray[np.complex128]:
         assert exited, "完整解批次須先結束並收回工人"
         dense_counts.append(_blas_threads())
-        return original_evaluate(matrices, k2, coefficients)
+        return original_evaluate(matrices, k2, coefficients, fixed)
 
     def solve(solver: FullSolver, frequency: float, walls: BoundaryImpedances) -> NDArray[np.complex128]:
         full_counts.append(_blas_threads())

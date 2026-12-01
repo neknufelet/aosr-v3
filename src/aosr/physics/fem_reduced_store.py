@@ -129,6 +129,8 @@ def matrices_digest(matrices: ReducedMatrices) -> str:
     digest = hashlib.sha256()
     for name in _ARRAYS:
         digest.update(_sha(np.ascontiguousarray(getattr(matrices, name)).tobytes()).encode())
+    if matrices.fixed_boundary is not None:  # 非長方形房間的斜牆；沒有斜牆時摘要逐位照舊
+        digest.update(_sha(np.ascontiguousarray(matrices.fixed_boundary).tobytes()).encode())
     return digest.hexdigest()
 
 
@@ -147,7 +149,32 @@ def computation_digest(model: ReducedModel) -> str:
         "mesh_hash": model.mesh_hash, "physics_identity": model.physics_identity, "input_hash": model.input_hash}
     if model.patch_keys != boundary_patches():
         document["patches"] = _patch_document(model.patch_keys)
+    if model.fixed_layers:
+        document["fixed"] = _fixed_document(model)
     return _sha(_canonical(document))
+
+
+def _fixed_document(model: ReducedModel) -> dict[str, object]:
+    """固定圖層（斜牆）的名字與逐頻阻抗（實虛部 hex，硬牆為 None）。"""
+    return {"layers": list(model.fixed_layers),
+            "impedances_hex": [[None if value is None else [complex(value).real.hex(), complex(value).imag.hex()]
+                                for value in row] for row in model.fixed_impedances]}
+
+
+def _fixed_from(document: dict[str, object], axis: int) -> tuple[tuple[str, ...], tuple[tuple[complex | None, ...], ...]]:
+    raw = document.get("fixed")
+    if raw is None:
+        return (), ()
+    if (not isinstance(raw, dict) or not isinstance(raw.get("layers"), list) or not raw["layers"]
+            or not isinstance(raw.get("impedances_hex"), list) or len(raw["impedances_hex"]) != len(raw["layers"])):
+        raise ValueError("替身 manifest 固定圖層格式不符")
+    rows = []
+    for row in raw["impedances_hex"]:
+        if not isinstance(row, list) or len(row) != axis:
+            raise ValueError("替身 manifest 固定圖層阻抗列長度與頻率軸不同")
+        rows.append(tuple(None if cell is None else complex(float.fromhex(str(cell[0])), float.fromhex(str(cell[1])))
+                          for cell in row))
+    return tuple(str(name) for name in raw["layers"]), tuple(rows)
 
 
 def _ledger_document(ledger: BuildLedger) -> dict[str, object]:
@@ -166,6 +193,14 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
         name: np.ascontiguousarray(getattr(model.matrices, name)) for name in _ARRAYS}
     checked_patch_keys(model.patch_keys)
     _check_arrays(arrays, len(model.source_names), len(model.receiver_names), model.ledger.rank, len(model.patch_keys))
+    fixed = model.matrices.fixed_boundary
+    if (fixed is None) != (not model.fixed_layers):
+        raise ValueError("替身的固定圖層名與固定圖層矩陣要一起有或一起沒有")
+    if fixed is not None:
+        rank = model.ledger.rank
+        if fixed.dtype != _FLOAT or fixed.shape != (len(model.fixed_layers), rank, rank):
+            raise ValueError(f"替身陣列 fixed_boundary 必須是 {_FLOAT} {(len(model.fixed_layers), rank, rank)}")
+        arrays["fixed_boundary"] = np.ascontiguousarray(fixed)
     for path in (npz_path, target):
         if path.exists():
             raise FileExistsError(f"替身檔已存在，不覆寫：{path}")
@@ -180,6 +215,7 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
         "density_hex": float(model.density_kg_m3).hex(), "speed_hex": float(model.sound_speed_m_s).hex(),
         "mesh_hash": model.mesh_hash, "physics_identity": model.physics_identity,
         "input_hash": model.input_hash, "ledger": _ledger_document(model.ledger),
+        **({"fixed": _fixed_document(model)} if model.fixed_layers else {}),
         "arrays": {name: {"dtype": str(array.dtype), "shape": list(array.shape), "sha256": _sha(array.tobytes())}
                    for name, array in arrays.items()},
         "npz_sha256": _sha(payload),
@@ -220,7 +256,8 @@ def _arrays(npz_path: Path, document: dict[str, object]) -> dict[str, NDArray[np
         raise ValueError("替身 npz 整份雜湊不符")
     try:
         with np.load(io.BytesIO(payload), allow_pickle=False) as archive:
-            arrays = {name: np.ascontiguousarray(archive[name]) for name in _ARRAYS}
+            names = (*_ARRAYS, "fixed_boundary") if "fixed" in document else _ARRAYS
+            arrays = {name: np.ascontiguousarray(archive[name]) for name in names}
     except (zipfile.BadZipFile, KeyError, OSError) as exc:
         raise ValueError("替身 npz 讀不開") from exc
     recorded = document.get("arrays")
@@ -263,17 +300,23 @@ def load_reduced(npz_path: Path, *, expected_mesh_hash: str | None = None,
     ledger = _ledger(document)
     # 逐陣列雜湊已核過 manifest 記的 dtype／形狀等於實際陣列；這裡再比必須的那一套，不符就拒收、不轉型。
     _check_arrays(arrays, len(source_names), len(receiver_names), ledger.rank, len(keys))
+    fixed_layers, fixed_impedances = _fixed_from(document, len(frequencies))
+    fixed = arrays.get("fixed_boundary")
+    if fixed is not None and (fixed.dtype != _FLOAT or fixed.shape != (len(fixed_layers), ledger.rank, ledger.rank)):
+        raise ValueError("替身陣列 fixed_boundary 型別或形狀不符")
     return ReducedModel(
         matrices=ReducedMatrices(
             stiffness=_floats(arrays["stiffness"]), mass=_floats(arrays["mass"]),
             boundary=_floats(arrays["boundary"]), sources=_complexes(arrays["sources"]),
-            receivers=_floats(arrays["receivers"])),
+            receivers=_floats(arrays["receivers"]),
+            fixed_boundary=None if fixed is None else _floats(fixed)),
         source_names=source_names, receiver_names=receiver_names,
         frequencies_hz=tuple(float.fromhex(str(value)) for value in frequencies),
         density_kg_m3=float.fromhex(str(document["density_hex"])),
         sound_speed_m_s=float.fromhex(str(document["speed_hex"])),
         mesh_hash=str(document["mesh_hash"]), physics_identity=str(document["physics_identity"]),
-        input_hash=str(document["input_hash"]), ledger=ledger, patch_keys=keys)
+        input_hash=str(document["input_hash"]), ledger=ledger, patch_keys=keys,
+        fixed_layers=fixed_layers, fixed_impedances=fixed_impedances)
 
 
 def _floats(array: NDArray[np.generic]) -> NDArray[np.float64]:
