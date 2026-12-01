@@ -84,7 +84,8 @@ def _checked_alpha(geometry: LateEnergyGeometry, alpha: jax.Array) -> jax.Array:
     values = jnp.asarray(alpha)
     if not jnp.issubdtype(values.dtype, jnp.floating):
         raise TypeError(f"吸音率必須是浮點陣列，收到 {values.dtype}")
-    wall_count = len(Wall.all())
+    # 長方體是六面；非長方形房間（#1403 第四刀 e2）一個材料圖層一列，列數照幾何的牆面積。
+    wall_count = geometry.wall_areas.shape[0] if geometry.wall_areas.ndim == 1 else len(Wall.all())
     if values.ndim != 2 or values.shape[0] != wall_count or values.shape[1] == 0:
         raise ValueError(f"吸音率形狀必須是 ({wall_count}, F) 且 F>0，收到 {values.shape}")
     patch_count = geometry.patch_areas.shape[0]
