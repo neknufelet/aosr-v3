@@ -56,7 +56,8 @@ from pydantic import TypeAdapter, BaseModel, ConfigDict, Field, model_validator
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.material_gradient import (
-    MOUNT_ON_WALL, MOUNT_RIGID, MaterialGradientSettings, Mount, is_fixed_target, load_material_gradient_settings, with_max_steps,
+    MOUNT_ON_WALL, MOUNT_RIGID, MaterialGradientSettings, Mount, is_fixed_target, load_material_gradient_settings, target_order,
+    with_max_steps,
 )
 from aosr.config.paths import config_path
 from aosr.config.construction_environment import construction_environment
@@ -93,7 +94,7 @@ from aosr.gradient.material_gradient_loop import LoopResult, resume_rounds, run_
 from aosr.gradient.template_ledger import (
     TEMPLATE_LEDGER_VERSION, LEGACY_TEMPLATE_LEDGER_VERSION, PRE_PROXY_TEMPLATE_LEDGER_VERSION, TemplateHeader, TemplateStart, read_template_ledger, template_progress,
 )
-from aosr.gradient.template_rounds import TemplateContext, target_order
+from aosr.gradient.template_rounds import TemplateContext
 from aosr.gradient.template_segment import (
     TemplateResult, finished_result, resume_template_rounds, run_template_rounds,
 )
