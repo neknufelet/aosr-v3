@@ -71,21 +71,32 @@ window.searchCloud = () => cloudOf(documentNow);
 window.searchSchemeDocument = () => documentNow;
 
 // 存回方案，再讓頁面重讀這一份（表單照填的留著）；存不了照伺服器講的（算過的方案要回 01 另存新名字）。
+let lastFailed = false;
 async function save(next) {
   say("存檔中…");
   try {
     await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "PUT", next);
     saved += 1;
     documentNow = next;
+    lastFailed = false;
     say("已存");
     await window.reloadSearchScheme?.();
   } catch (error) {
+    lastFailed = true;
     say(error.message, true);
   }
   render();
 }
 
-const later = (task) => { queue = queue.then(task).catch((error) => say(error.message, true)); };
+let waiting = 0;  // 排著還沒做完的改動件數
+const later = (task) => {
+  waiting += 1;
+  lastFailed = false;  // 只看這一批排著的有沒有存成，不讓更早的一次失敗擋住
+  queue = queue.then(task).catch((error) => { lastFailed = true; say(error.message, true); }).finally(() => { waiting -= 1; });
+};
+// 頂列「開新房間」離頁前先等排隊的存檔做完（Astra 審 12-01 第 6 條：改了天雲按 Tab、重讀還沒回來就按，離頁後排著的那次存檔
+// 沒送出去，改的尺寸不見）。沒有排著的回 null（照常走）；有的話等完回 false＝這一次沒存成，留在這一頁讓人看那一句。
+window.pendingSaves = () => waiting ? queue.then(() => !lastFailed) : null;
 
 // 每一件改動都從伺服器現在那一份改起（開頁時讀的那份可能已被別的分頁或 01 改過，拿舊的整份存回去會蓋掉）。
 async function current() {

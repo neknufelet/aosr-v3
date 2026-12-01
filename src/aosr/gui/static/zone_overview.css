@@ -616,7 +616,6 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-side button.zv-deeper{display:flex;align-items:center;gap:10px;width:100%;border:1px dashed var(--line-strong);background:none;
   color:var(--ink);font:inherit;font-size:14px;padding:12px 14px;text-align:left;text-decoration:none;cursor:pointer}
 #zone-page .zv-side button.zv-deeper:hover{background:var(--ctl)}
-#zone-page .zv-layer{font-size:12px;background:var(--line-strong);color:var(--ink);padding:1px 7px}
 /* 頁底：數字小字靠左，橘鈕「開始挑材料」靠右（大步驟才用橘色） */
 #zone-page .zv-notes{margin:8px 24px 0}
 #zone-page .zv-foot{position:sticky;bottom:0;margin:0;min-height:64px;padding:10px 24px;background:var(--bg);border:0;border-top:1px solid var(--line);gap:10px 16px;font-size:12.5px;color:var(--soft)}

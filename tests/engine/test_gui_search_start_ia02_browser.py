@@ -219,3 +219,36 @@ def test_using_a_placement_takes_its_cloud_tilt_but_not_its_old_furniture_list(b
         clouds = [item for item in stored["furniture"] if item["kind"] == "ceiling_cloud"]
         assert len(stored["furniture"]) == 1 and clouds[0]["placement"]["tilt_deg"] == 5.0
         assert watched.page_errors == []
+
+
+def test_new_room_waits_for_a_cloud_edit_that_is_still_saving(browser: Browser, tmp_path: Path) -> None:
+    """Astra 審 12-01 第 6 條：改了天雲厚度、存之前那一趟重讀方案還沒回來就按頂列「開新房間」，修前連結馬上離頁，
+    排著的那一次存檔沒送出，改的厚度不見。現在等它存好才走。"""
+    data_dir = _data(tmp_path)
+    path = data_dir / "schemes" / f"{NAME}.json"
+
+    def thickness() -> float | None:
+        furniture = json.loads(path.read_text(encoding="utf-8")).get("furniture") or []
+        return next((cast(float, item["height_m"]) for item in furniture if item["kind"] == "ceiling_cloud"), None)
+
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.click("#cloud-on")
+        page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
+        assert thickness() is not None and thickness() != 0.08
+        held: list[Route] = []
+        page.route(f"**/api/schemes/{NAME}", lambda route: held.append(route)
+                   if route.request.method == "GET" and not held else route.continue_())
+        page.fill("#cloud-thick", "8")
+        page.locator("#cloud-thick").dispatch_event("change")
+        for _ in range(200):
+            if held:
+                break
+            page.wait_for_timeout(25)
+        assert held, "改了厚度沒有去讀方案"
+        page.locator(".app-top").get_by_text("開新房間", exact=True).click()
+        assert "/search-start" in page.url
+        held[0].continue_()
+        page.wait_for_url(lambda address: "/search-start" not in address)
+        assert thickness() == 0.08
+        _clean(page, watched.page_errors + watched.console_errors)

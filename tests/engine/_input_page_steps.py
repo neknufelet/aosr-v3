@@ -170,13 +170,12 @@ def save_copy(page: Page, name: str) -> None:
 
 
 def open_new_scheme_box(page: Page) -> None:
-    """「從範本開一份新的」那一塊（#1265 單元 5b）：空畫面上它就在卡片裡，不用開；平常從頂條房間名字的選單「開一間新的」打開。"""
+    """「從範本開一份新的」那一塊（#1265 單元 5b）：空畫面上它就在卡片裡，不用開；平常按頂列「開新房間」打開。"""
     if page.evaluate("document.body.dataset.inputStart === 'empty'"):
         return
     close_results(page)
     leave_zone_page(page)
     if page.locator("#template-box").is_hidden():
-        page.locator("#scheme-menu-button").click()
         page.locator("#choose-template").click()
     expect(page.locator("#new-scheme")).to_be_visible()
 
@@ -376,6 +375,17 @@ def limits_all_clear(page: Page) -> None:
     都沒問題時 data-kind 是 ok；#1264 IA01c 第三刀起通過不寫字），右欄那一句不在。"""
     expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
     expect(page.locator("#zone-limits-summary")).to_have_count(0)
+
+
+LIMITS_RED_WORDS = "標紅的區超過限制，改好才能開始挑材料"
+
+
+def limits_summary(page: Page) -> list[str]:
+    """右欄上方那一行之下、收在「看是哪幾處」點開裡的每一句（KKT 12-01 起：一行結論，哪幾處收起來；那一面寫在各區底下的
+    不列）。先核那一行的結論字。"""
+    summary = page.locator("#zone-limits-summary")
+    expect(summary.locator(":scope > p")).to_have_text(LIMITS_RED_WORDS)
+    return cast(list[str], summary.locator("li").evaluate_all("items => items.map(item => item.textContent)"))
 
 
 def commit_and_settle(page: Page, selector: str) -> None:
