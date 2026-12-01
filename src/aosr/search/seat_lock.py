@@ -205,7 +205,7 @@ def check_listening_reach(project: Scheme, settings: LayoutSettings) -> None:
 
 def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: bool) -> None:
     """非長方形房間（專案帶平面或要搜房型，票 #1403）建目錄之前的幾條：搜房型只在第一階段、前牆一致、
-    搜房型時專案平面左右對稱；第二階段（第四刀 c）照專案平面擺位，斜牆自己的材質跟著分片的鑰匙走（第四刀 c2）。"""
+    搜房型時專案平面左右對稱；第二階段（第四刀 c）照專案平面擺位，斜牆自己的材質（第四刀 c2）與牆面上的矩形分區（第四刀 d2）跟著分片的鑰匙走。"""
     plan = project.scene.plan
     searched = settings.room_range is not None and settings.room_range.plan is not None
     if plan is None and not searched:
@@ -221,11 +221,6 @@ def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: boo
     if searched and plan is not None and plan.corner_materials:
         # 搜房型時斜牆跟著換長短、可能切沒了；候選平面不帶斜牆材質，算出來會跟專案不是同一間（#1445 審查）。
         problems.append(SchemeProblem("scene.plan.corner_materials", "房型搜尋還不收斜牆自己的材質"))
-    zones = project.scene.surface_zones_by_wall or {}
-    if not stage_one and plan is not None and any(cell.area == "rectangle" for cells in zones.values()
-                                                   for cell in cells):
-        # 有限元素分片的鑰匙還不帶分區（第四刀 d2）；單一方案那一路收得了。
-        problems.append(SchemeProblem("scene.surface_zones_by_wall", "第二階段搜擺位還不收非長方形房間牆面上的矩形分區"))
     if problems:
         raise SchemeValidationError(tuple(problems))
     if plan is not None:
