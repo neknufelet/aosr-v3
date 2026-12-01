@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import math
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -352,3 +353,134 @@ def test_normalization_copy_matches_the_shoebox_lane_bit_for_bit() -> None:
     raw = cos_i * cos_j * patches.areas[None, :] / (np.pi * safe)
     raw = np.where(valid & (raw > 0.0), raw, 0.0)
     assert np.array_equal(normalized_form_factors(raw, patches.areas), late_energy._form_factors(patches))
+
+
+# ── Astra 補審（12-01）自訂房間高音那一路的七個高風險洞，各一題 ─────────────────────
+
+
+def _rotated(room: RoomShell, degrees: float) -> RoomShell:
+    """整間房（外殼連同造型）繞垂直軸轉 ``degrees`` 度。"""
+    angle = math.radians(degrees)
+    cos, sin = math.cos(angle), math.sin(angle)
+
+    def turn(point: Corner) -> Corner:
+        return (cos * point[0] - sin * point[1], sin * point[0] + cos * point[1], point[2])
+
+    def moved(triangles: tuple[LayerTriangle, ...]) -> tuple[LayerTriangle, ...]:
+        return tuple(LayerTriangle(t.layer, turn(t.a), turn(t.b), turn(t.c)) for t in triangles)
+
+    return RoomShell(room.units, moved(room.shell), tuple(Solid(s.name, moved(s.triangles)) for s in room.solids),
+                     (), ())
+
+
+def test_panel_back_stays_hidden_when_the_room_is_rotated(settings: RoomShellImportSettings) -> None:
+    """#1319-1：貼牆板連同房間轉 45°，板背跟牆共平面只差捨入，不准因此變成看得到（修前板背 1 m² 全算看得到）。"""
+    room = _shoebox_shell(1, (_panel_with_back("Back"),))
+    straight = shell_late_geometry(_faces(room, settings))
+    turned = shell_late_geometry(_faces(_rotated(room, 45.0), settings))
+    assert dict(zip(turned.layers, turned.layer_areas(), strict=True))["Back"] == 0.0
+    assert turned.hidden_area_m2 == pytest.approx(straight.hidden_area_m2, rel=1e-12)
+
+
+def test_reflections_are_kept_where_no_face_reflects_at_normal_incidence(settings: RoomShellImportSettings) -> None:
+    """#1319-2：六面阻抗都等於 ρc，房間合成散射是 0、晚期一點都不接；早期那邊就不准再照各面散射扣反射
+    （修前散射 0→1 反射能量 0.0108→0、晚期不變，能量憑空不見）。"""
+    prepared = prepare_shell_acoustics(_shoebox_shell(), SOURCE, RECEIVER, settings, reflection_order_k=1)
+    lanes = [solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C,
+                                        rho_c_pa_s_per_m=RHO_C, frequencies_hz=FREQUENCIES,
+                                        impedance_by_layer={k: RHO_C for k in IMPEDANCE},
+                                        scattering_by_layer={k: value for k in IMPEDANCE})
+             for value in (0.0, 1.0)]
+    assert min(lanes[0].reflected_energy) > 0.0
+    assert lanes[1].reflected_energy == lanes[0].reflected_energy
+    assert lanes[1].geometric_energy == lanes[0].geometric_energy
+
+
+def test_material_behind_a_sealed_partition_does_not_reach_the_seat(settings: RoomShellImportSettings) -> None:
+    """#1311-1：落地頂天、牆到牆的隔牆把房間封成兩半；隔牆另一側（xL 那面牆）換材料，聽位的晚期能量不准動
+    （修前 2000→40000 Pa·s/m 晚期 0.0568→0.0855）。不給聽位就算不了，要說人話停下來。"""
+    partition = _cloud((3.0, 0.0, 0.0), (3.1, W, H), "隔牆")
+    room = _shoebox_shell(1, (partition,))
+    seat = (2.5, 2.3, 1.1)
+    prepared = prepare_shell_acoustics(room, SOURCE, seat, settings, reflection_order_k=1)
+    late = [solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C,
+                                       rho_c_pa_s_per_m=RHO_C, frequencies_hz=FREQUENCIES,
+                                       impedance_by_layer=IMPEDANCE | {"xL": value, "Cloud": 3000.0}).late_energy
+            for value in (2000.0, 40000.0)]
+    assert late[0] == late[1]
+    assert dict(zip(prepared.late.layers, prepared.late.layer_areas(), strict=True))["xL"] == 0.0
+    with pytest.raises(ValueError, match="互不相通"):
+        shell_late_geometry(_faces(room, settings))
+
+
+def test_form_factors_that_cannot_balance_are_refused() -> None:
+    """#1311-2：只看得到彼此、面積又不相等的兩群格子平衡不了；修前默默交出列和 2 與 0.5 的形狀因子。"""
+    raw = np.array([[0.0, 0.5, 0.5], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    with pytest.raises(ValueError, match="平衡不了"):
+        normalized_form_factors(raw, np.array([1.0, 2.0, 2.0]))
+
+
+def _folded_front_wall(depth: float) -> RoomShell:
+    """6×4×3 公尺房間，前牆（x=0）從中線往房內折 ``depth`` 公尺（兩半夾角不到半度，照共平面界線會併成一面）。"""
+    shell = [t for t in _box((0, 0, 0), (L, W, H), 1, inward=True) if t.layer != "x0"]
+    ridge = ((0.0, 0.0), (depth, W / 2), (0.0, W))
+    for p, q in zip(ridge, ridge[1:]):
+        a, b, c, d = (p[0], p[1], 0.0), (q[0], q[1], 0.0), (q[0], q[1], H), (p[0], p[1], H)
+        shell += [LayerTriangle("x0", a, b, c), LayerTriangle("x0", a, c, d)]
+    return RoomShell("m", tuple(shell), (), (), ())
+
+
+def test_shallow_fold_in_a_wall_still_blocks_sound_through_it(settings: RoomShellImportSettings) -> None:
+    """#1311-3：前牆往房內折 3 mm，兩個點都在折線兩邊的房內，直線從折進來的牆後面穿過去；修前合面後判成凸形、
+    一個擋的三角形都沒有，3.6 m 穿牆直達聲照算。離牆遠的一般喇叭、聽位照常有路徑。"""
+    faces = _faces(_folded_front_wall(0.003), settings)
+    assert not faces.shell_convex
+    assert faces.occluders.triangle_count > 0
+    with pytest.raises(ValueError, match="擋住"):
+        shell_path_table(faces, (0.0025, 0.2, 1.2), (0.0025, W - 0.2, 1.2), max_order=1, tol_m=TOL)
+    assert shell_path_table(faces, SOURCE, RECEIVER, max_order=1, tol_m=TOL).path_count == 7
+
+
+def test_finely_meshed_box_merges_back_to_whole_faces(settings: RoomShellImportSettings) -> None:
+    """#1311-4：每面切 64×64 格的長方體（49,152 個三角形，修前第一個密集矩陣就 18 GiB）併回大面再切，
+    格數跟每面一格的同一間房一樣；拼不成凸多邊形的碎面超過格數上限就說人話停下來。"""
+    fine = shell_late_geometry(_faces(_shoebox_shell(64), settings))
+    coarse = shell_late_geometry(_faces(_shoebox_shell(1), settings))
+    assert fine.patch_count == coarse.patch_count
+    assert np.array_equal(fine.layer_areas(), coarse.layer_areas())
+    scattered = _shoebox_shell(8)
+    every_own_layer = RoomShell("m", tuple(LayerTriangle(f"m{i}", t.a, t.b, t.c) for i, t in enumerate(scattered.shell)),
+                                (), (), ())
+    with pytest.raises(ValueError, match="超過上限 500 格"):
+        shell_late_geometry(_faces(every_own_layer, settings), max_patches=500)
+
+
+def _prism(sides: int, radius: float = 3.0) -> RoomShell:
+    """正 ``sides`` 邊形底的直立柱形房間（每面牆一個平面），法線朝內。"""
+    ring = [(radius * math.cos(2 * math.pi * k / sides), radius * math.sin(2 * math.pi * k / sides))
+            for k in range(sides)]
+    triangles = []
+    for k in range(1, sides - 1):
+        a, b, c = ring[0], ring[k], ring[k + 1]
+        triangles.append(LayerTriangle("floor", (a[0], a[1], 0.0), (b[0], b[1], 0.0), (c[0], c[1], 0.0)))
+        triangles.append(LayerTriangle("ceiling", (a[0], a[1], H), (c[0], c[1], H), (b[0], b[1], H)))
+    for k in range(sides):
+        p, q = ring[k], ring[(k + 1) % sides]
+        triangles += [LayerTriangle("wall", (p[0], p[1], 0.0), (q[0], q[1], H), (q[0], q[1], 0.0)),
+                      LayerTriangle("wall", (p[0], p[1], 0.0), (p[0], p[1], H), (q[0], q[1], H))]
+    return RoomShell("m", tuple(triangles), (), (), ())
+
+
+def test_image_source_fuse_trips_before_the_level_is_built(settings: RoomShellImportSettings) -> None:
+    """#1311-5：102 面的柱形房第三階約一百萬個鏡像源；保險絲兩萬個時要在建那一階之前停，
+    修前先把整階建好（峰值 110 MB）才數，面再多一點就是 MemoryError 而不是人話。"""
+    faces = _faces(_prism(100), settings)
+    assert faces.plane_count == 102
+    tracemalloc.start()
+    try:
+        with pytest.raises(ValueError, match="鏡像源超過 20000 個"):
+            shell_path_table(faces, (0.3, 0.2, 1.2), (-0.5, 0.4, 1.1), max_order=3, tol_m=TOL, max_images=20_000)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 40e6
