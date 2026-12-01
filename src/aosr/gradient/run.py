@@ -48,6 +48,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final, Literal, NamedTuple, Protocol, Self, cast
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from pydantic import TypeAdapter, BaseModel, ConfigDict, Field, model_validator
@@ -107,9 +108,9 @@ from aosr.physics.fem_reduced import ReducedModel, checked_axis
 from aosr.physics.fem_reduced_check import PointHex, SurrogateSpotCheck, points_hex
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, load_validated_reduced, receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
-from aosr.reporting.fem_reduced_scheme import scheme_points
+from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields, scheme_points
 from aosr.reporting.scheme import Scheme, load_scheme
-from aosr.reporting.validation import checked_inputs
+from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring.gradient_objective_jax import (
     GradientObjectiveConstants, gradient_objective_constants,
 )
@@ -483,6 +484,12 @@ def check_surrogate_matches_scheme(model: ReducedModel, scheme: Scheme, points: 
         raise ValueError(f"替身建模用的空氣跟方案的不同（替身 密度 {built[0]!r}、聲速 {built[1]!r}；"
                          f"方案 密度 {wanted[0]!r}、聲速 {wanted[1]!r}），拒收")
     _check_same_points(points, scheme_points_hex(scheme), "交給閘門的")
+    # 非長方形房間（#1403 第四刀 e3）：斜牆換材質不換網格，網格雜湊一樣；替身記的斜牆材質要等於這份方案的。
+    # 逐位比只在 CPU 上做：斜牆阻抗是材料模型在 JAX 預設裝置上算的，顯卡工人重算最後一位會跟建替身時不同。顯卡工人是
+    # 開跑或接續的父行程（CPU）比過之後才起的，它自己另核方案檔雜湊與替身 manifest 摘要（check_inputs），同一份方案與替身。
+    if jax.default_backend() == "cpu" and (
+            (model.fixed_layers, model.fixed_impedances) != scheme_fixed_fields(scheme, model.frequencies_hz)):
+        raise ValueError("替身的斜牆（固定圖層）材質跟方案的不同（斜牆換了材質就要重建替身），拒收")
 
 
 def check_surrogate_axis_covers_scoring(model: ReducedModel, scheme: Scheme, score: StageOneScoreSettings) -> None:
@@ -623,7 +630,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
     # 替身聲壓的第一軸照 model.source_names；幾何與評分必須同序，不能只核對喇叭數。
     group = scheme.channel_group.model_copy(update={"channels": tuple(channels[name] for name in model.source_names)})
     score_scheme = scheme.model_copy(update={"purpose": project.purpose, "channel_group": group})
-    _, pairs = checked_inputs(score_scheme, capabilities=load_capabilities(project.capabilities_path),
+    _, pairs = checked_scheme_inputs(score_scheme, capabilities=load_capabilities(project.capabilities_path),
                               directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
     kept = _wall_materials_from_inputs(score_scheme, next(iter(pairs.values()))[1])
     table = project_presets(project)

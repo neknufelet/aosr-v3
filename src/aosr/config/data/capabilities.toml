@@ -474,3 +474,11 @@ evidence = [
   "tests/engine/test_material_gradient_endpoint_cli.py::test_endpoint_record_omits_cpu_defaults_and_keeps_gpu_metadata",
 ]
 note = "雲端以可注入的 scipy complex64 稀疏分解器在小房間真算，驗雙精度殘差、終點與原牆兩段各自分解與修正次數，另驗紀錄 CPU 預設不增位元組（#1069）；正式入口整條（真搜尋後的 endpoint、六類評分次數對齊）在 slow_material_gradient_endpoint_cli，合併前本機跑。本票考卷不宣稱 cuDSS 顯卡實跑或正式房間精度已驗證。完整解殘差上限沿用既有建模設定。"
+
+[[entry.capability]]
+room = "plan"
+materials = "assembly_by_wall"
+frequency_hz = [20.0, 300.0]
+outputs = ["endpoint_report", "baseline", "max_refinement_steps"]
+status = "experimental"
+note = "非長方形房間的第三階段（挑材料，#1403 第四刀 e1–e3）：替身與終點的完整模型用房間殼網格（跟第二階段同一張），設計面片照舊是外框牆整面或分區，切出來的斜牆不挑、照開跑那一刻的初始材質當固定圖層疊進去；網頁開跑前把沒自己給材質的斜牆照那一側側牆寫進方案（寫進去之後每一路的數逐位不變），命令列的方案要自己給齊 corner_materials，沒給就停。替身配不配方案另比斜牆材質（斜牆換材質網格雜湊不變）。六類評分的可微版本跟正式管線對過（四間小房、相對差 1e-15 級）。標 experimental：還沒有在正式房間跑過一整趟搜尋與終點。"
