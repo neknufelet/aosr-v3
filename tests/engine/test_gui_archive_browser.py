@@ -63,7 +63,7 @@ def test_deleting_the_open_scheme_drops_its_unsaved_edits_and_opens_another(
             expect(page.locator("#scheme-name")).to_have_text(page.evaluate("openedId"))
             assert not saved.exists(), run_status
             _expand_archived(page)
-            _package_row(page, name).get_by_role("button", name="搬回", exact=True).click()
+            _package_row(page, name).get_by_role("button", name="救回", exact=True).click()
             expect(page.locator(f'[data-scheme="{name}"] .home-open b')).to_have_text(name)
             assert saved.read_bytes() == before, run_status
             close_results(page)
@@ -127,7 +127,7 @@ def test_restoring_a_package_leaves_the_open_scheme_alone(
         no_autosave(page)  # 考的是救回不動表單；自動存檔另有考卷
         set_room(page, "Lx", "6.7", leave=False)
         open_archived(page)
-        _package_row(page, "other-scheme").get_by_role("button", name="搬回", exact=True).click()
+        _package_row(page, "other-scheme").get_by_role("button", name="救回", exact=True).click()
         expect(_package_row(page, "other-scheme")).not_to_be_attached()
         expect(page.locator("#save-id")).to_have_value(name)
         expect(in_step(page, "#room-Lx")).to_have_value("6.7")
@@ -183,12 +183,12 @@ def test_archive_displays_incomplete_and_corrupt_packages_with_legacy(
         page.reload(wait_until="networkidle")
         open_archived(page)
         expect(_package_row(page, name)).to_contain_text("封存沒做完，請助理檢查")
-        expect(_package_row(page, name).get_by_role("button", name="搬回", exact=True)).to_be_enabled()
+        expect(_package_row(page, name).get_by_role("button", name="救回", exact=True)).to_be_enabled()
         bad_row = page.locator(f'#archived-packages-list tr[data-package-id="{broken_id}"]')
         expect(bad_row).to_contain_text("這一包清單讀不出，請助理檢查")
-        expect(bad_row.get_by_role("button", name="搬回", exact=True)).not_to_be_attached()
-        expect(page.locator("#legacy-archive h3")).to_have_text("舊的單筆封存")
-        _package_row(page, name).get_by_role("button", name="搬回", exact=True).click()
+        expect(bad_row.get_by_role("button", name="救回", exact=True)).not_to_be_attached()
+        expect(page.locator("#legacy-archive h3")).to_have_text("舊的單筆")
+        _package_row(page, name).get_by_role("button", name="救回", exact=True).click()
         expect(_package_row(page, name)).not_to_be_attached()
         expect(bad_row).to_be_visible()
         _assert_quiet(watched)
@@ -261,7 +261,7 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
         no_autosave(page)  # 考的是刪掉開著的那一份時沒存的改動不寫回去；自動存檔另有考卷
         set_room(page, "Lx", "6.7", leave=False)
         row = _row(page, "a" * 32)
-        archive = row.get_by_role("button", name="封存")
+        archive = row.get_by_role("button", name="刪掉")
         assert archive.evaluate(BUTTON_LOOK_JS) == row.get_by_role("link", name="看", exact=True).evaluate(BUTTON_LOOK_JS)
         dismissed: list[str] = []
 
@@ -293,13 +293,13 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
         expect(archived.locator("td").nth(2)).to_have_text(f"{len(ids)} 筆")
         assert page.locator("#archived-packages-list tr").evaluate_all(
             "rows => rows.map(row => row.dataset.schemeId)") == [name]
-        archived.get_by_role("button", name="搬回", exact=True).click()
+        archived.get_by_role("button", name="救回", exact=True).click()
         for run_id in ids:
             expect(_row(page, run_id)).to_be_visible()
         expect(page.locator(f'[data-scheme="{name}"] .home-open b')).to_have_text(name)
         open_results(page)
         expect(page.locator("#archived")).to_be_hidden()
-        expect(page.locator("#messages")).to_contain_text("已搬回")
+        expect(page.locator("#messages")).to_contain_text("已救回")
         assert page.request.get(f"{base}/api/schemes/{name}").json()["scheme"]["scene"]["room_m"]["Lx"] != float("6.7")
         _assert_quiet(watched)
 
@@ -326,7 +326,7 @@ def test_deleting_the_last_scheme_goes_to_the_empty_start_and_restoring_opens_it
         expect(page.locator(f'[data-scheme="{name}"] .home-open b')).to_have_count(0)
         page.locator("#empty-archived").click()
         expect(_package_row(page, name).locator("td").nth(2)).to_have_text("0 筆")
-        _package_row(page, name).get_by_role("button", name="搬回", exact=True).click()
+        _package_row(page, name).get_by_role("button", name="救回", exact=True).click()
         page.wait_for_function("name => openedId === name && document.body.dataset.inputStart === undefined", arg=name)
         expect(page.locator("#scheme-name")).to_have_text(name)
         expect(page.locator(f'[data-scheme="{name}"] .home-open b')).to_have_text(name)
@@ -341,10 +341,10 @@ def test_legacy_single_archive_label_and_restore(
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         open_archived(page)
-        expect(page.locator("#legacy-archive h3")).to_have_text("舊的單筆封存")
+        expect(page.locator("#legacy-archive h3")).to_have_text("舊的單筆")
         row = _row(page, run_id, True)
         expect(row.locator(".run-status")).to_have_text("失敗：內容可能不完整")
-        row.get_by_role("button", name="搬回", exact=True).click()
+        row.get_by_role("button", name="救回", exact=True).click()
         expect(_row(page, run_id)).to_be_visible()
         expect(page.locator("#results-note")).to_contain_text("；在「算過的結果與比較」裡可以查看")
         open_results(page)
@@ -371,14 +371,14 @@ def test_archive_clears_selected_compare_sides(
         check_result(page, first)
         check_result(page, other)
         expect(page.locator("#compare-go")).to_have_attribute("aria-disabled", "false")
-        _row(page, first).get_by_role("button", name="封存").click()
+        _row(page, first).get_by_role("button", name="刪掉").click()
         expect(_marked(page, "B")).to_have_count(0)
         expect(_marked(page, "A")).to_contain_text("other-scheme")
         expect(page.locator("#compare-go")).to_have_attribute("aria-disabled", "true")
         # 原 [B]：封存勾成 B 的那份，B 回到未選、A 不動。
         check_result(page, third)
         expect(page.locator("#compare-go")).to_have_attribute("aria-disabled", "false")
-        _row(page, third).get_by_role("button", name="封存").click()
+        _row(page, third).get_by_role("button", name="刪掉").click()
         expect(_marked(page, "B")).to_have_count(0)
         expect(_marked(page, "A")).to_contain_text("other-scheme")
         expect(page.locator("#compare-go")).to_have_attribute("aria-disabled", "true")
@@ -388,7 +388,7 @@ def test_archive_clears_selected_compare_sides(
         check_result(page, both[0])
         check_result(page, both[1])
         expect(page.locator("#compare-go")).to_have_attribute("aria-disabled", "false")
-        _row(page, both[0]).get_by_role("button", name="封存").click()
+        _row(page, both[0]).get_by_role("button", name="刪掉").click()
         for side in ("A", "B"):
             expect(_marked(page, side)).to_have_count(0)
         expect(page.locator("#compare-go")).to_have_attribute("aria-disabled", "true")
@@ -416,9 +416,13 @@ def test_archive_hides_latest_result_link(
         expect(in_step(page, "#result-stale")).to_be_visible()
         expect(in_step(page, "#result-stale")).to_have_text("設定已修改，這份結果是修改前算的")
         run_id = str(in_step(page, "#result-link").get_attribute("href")).rsplit("/", 1)[1]
-        _row(page, run_id).get_by_role("button", name="封存").click()
-        expect(in_step(page, "#result-link")).to_be_hidden()
-        expect(in_step(page, "#result-stale")).to_be_hidden()
+        _row(page, run_id).get_by_role("button", name="刪掉").click()
+        # 刪掉的是整份（方案連同結果），頁面回到空畫面；那兩句自己也收掉，不是只因為整段藏起來才看不到。
+        page.wait_for_function("document.body.dataset.inputStart === 'empty'")
+        close_results(page)
+        for line in ("result-link", "result-stale"):
+            expect(page.locator(f"#{line}")).to_be_hidden()
+            assert page.evaluate("id => document.getElementById(id).hidden", line), line
         _assert_quiet(watched)
 
 
@@ -449,7 +453,7 @@ def test_long_scheme_table_fits_card_and_date_stays_on_one_line(
             _assert_text_on_one_line(squeezed.locator("td.res-main"))
             _assert_text_on_one_line(squeezed.locator(".finished-date"))
         page.set_viewport_size({"width": 1440, "height": 900})
-        _row(page, "d" * 32).get_by_role("button", name="封存").click()
+        _row(page, "d" * 32).get_by_role("button", name="刪掉").click()
         open_results(page)
         expect(page.locator("#archived")).to_be_visible()
         # 沒有斷點的長名字撐寬第一欄時，帶連字號的名字永遠不會被擠；封存它之後再量一次，
@@ -477,12 +481,12 @@ def test_restore_collision_shows_chinese_message_and_keeps_package(
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _confirm(page)
-        _row(page, run_id).get_by_role("button", name="封存").click()
+        _row(page, run_id).get_by_role("button", name="刪掉").click()
         expect(_row(page, run_id)).to_have_count(0)
         _saved(tmp_path, result)
         open_archived(page)
         row = _package_row(page, name)
-        row.get_by_role("button", name="搬回", exact=True).click()
+        row.get_by_role("button", name="救回", exact=True).click()
         expect(page.locator("#messages")).to_have_text("原位置已有同名方案或同代號結果；請先把現在那份封存或改名，沒有搬動任何檔案")
         expect(row).to_be_visible()
         assert watched.page_errors == []

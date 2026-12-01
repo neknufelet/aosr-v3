@@ -123,8 +123,8 @@ function bindBars() {
       location.assign(target.href);
     });
   };
-  // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問；右卡「看結果」也一樣。
-  for (const nav of document.querySelectorAll(".app-top, #to-step-02, #room-upload, #room-result-link")) nav.addEventListener("click", guardLeave);
+  // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問；右卡「看結果」、04 的「搜尋紀錄 ▸」也一樣。
+  for (const nav of document.querySelectorAll(".app-top, #to-step-02, #room-upload, #room-result-link, #results-searches")) nav.addEventListener("click", guardLeave);
   $("scheme-menu-button").onclick = toggleMenu;
   $("scheme-menu-button").disabled = false;
   $("scheme-menu-button").onkeydown = event => {
@@ -139,7 +139,6 @@ function bindBars() {
     if (next !== undefined) { event.preventDefault(); items[next].focus(); }
     if (event.key === "Tab") { closeBarBoxes(); $("scheme-menu-button").focus(); }
   };
-  $("show-results").onclick = () => openResults();
   $("all-schemes").onclick = () => { allSchemes = true; drawSchemeMenu(); $("home-schemes").querySelector(".home-open")?.focus(); };
   $("open-other").onclick = () => {
     const shown = $("other-schemes").hidden;
@@ -159,7 +158,7 @@ function bindBars() {
   };
   $("show-archived").onclick = showArchived;
   $("empty-archived").onclick = showArchived;
-  $("empty-results").onclick = () => openResults();
+  $("empty-results").onclick = () => window.showInputStep("04", {push: true});
   bindResultsDrawer();
   // 「開一份新的」按下去到打開好之前（app.js 的 newSchemePending）：#leave-edits 的點擊、鎖頁中的 Esc 都不關那一塊，
   // 沒開成的原因寫在那一塊裡、要看得到（審查第 1 條）。
@@ -173,10 +172,10 @@ function bindBars() {
   });
   $("zone-to-search").onclick = () => action(sendToSearch);
 }
-// 頂條選單「看已封存的」與空畫面「看已封存的方案（N 份）」：有封存就展開那一塊、游標到它的標題；沒有封存（第二趟 F5）
-// 照樣打開抽屜，那一塊只寫一句「還沒有封存的結果」，不展開空表。
+// 頂條選單「救回刪掉的」與空畫面「救回刪掉的方案（N 份）」：換到 04 結果，有刪掉的就展開那一塊、游標到它的標題；
+// 沒有（第二趟 F5）只寫一句「還沒有刪掉的結果」，不展開空表。
 function showArchived() {
-  closeBarBoxes(); openResults();
+  closeBarBoxes(); window.showInputStep("04", {push: true});
   archiveAsked = true;
   if ($("archived").hidden) {
     $("archive-none").hidden = false; $("archive-none").focus({preventScroll: true});
@@ -185,38 +184,26 @@ function showArchived() {
   $("archived").open = true;
   $("archived").scrollIntoView({block: "nearest"}); $("archived").querySelector("summary").focus({preventScroll: true});
 }
-// 結果抽屜（#1265 單元 4）：頂條「算過的結果與比較 ▸」打開；關閉鈕、Esc、點遮罩關，關了游標回那顆鈕。
-// 開著時 Tab 只在抽屜裡轉。抽屜住在 main 裡：存檔、計算、開檔、切牆等把 main 鎖住（inert）的時候，
-// 抽屜裡的封存、搬回、刪除也一起按不了（這道鎖不另外接）。
-let archiveAsked = false, drawerOpener = null;
+// 算過的結果與比較（#1265 單元 4 的抽屜；#1264 IA01c 第三刀起是 04 結果那一步，input_steps.js 換到 04 時打開、換走時收起）。
+// 住在 main 裡：存檔、計算、開檔、切牆等把 main 鎖住（inert）的時候，裡面的刪掉、救回、永久刪除也一起按不了（這道鎖不另外接）。
+let archiveAsked = false;
 function openResults() {
-  drawerOpener = document.activeElement;
   closeBarBoxes();
   $("results-note").textContent = ""; $("results-note").className = "";
   archiveAsked = false; $("archive-none").hidden = true;
   drawerFocus = null;
   $("results-drawer").hidden = false;
-  document.documentElement.classList.add("drawer-open");
   drawResultRows();
-  $("results-close").focus();
+  $("results-panel").focus({preventScroll: true});
 }
 function closeResults() {
-  if ($("results-drawer").hidden) return;
   $("results-drawer").hidden = true;
-  document.documentElement.classList.remove("drawer-open");
-  // 空畫面沒有「算過的結果與比較」那顆鈕：游標回卡片上打開抽屜的那一句（#1265 單元 5b；5c 加「看算過的結果」那一句，
-  // 從哪一句打開就回哪一句，那一句藏起來了換另一句）；兩句都藏起來（封存刪光、結果都封存了），就落在卡片裡選中的那個範本
-  // （第二趟，審查第 3 條），不掉到頁面底層。
-  if (document.body.dataset.inputStart !== "empty") { $("show-results").focus(); return; }
-  const back = [drawerOpener, $("empty-results"), $("empty-archived")].find(node => node?.id?.startsWith("empty-") && !node.hidden);
-  if (back) back.focus();
-  else document.querySelector('input[name="new-template"]:checked').focus();
 }
 // 抽屜開著時清單重畫（重讀、封存、搬回、刪除、換方案）或鎖頁解開（第二趟 F1、F3）：節點被換掉、或 main 被鎖住
 // 那一下，游標會無聲掉回 body，不會有 focusin。所以游標進抽屜時先記住它在哪（哪張表、哪一筆、哪一種按鈕，
 // 照按鈕種類認：勾選格、看、封存、搬回、永久刪除），重畫完與解鎖後放回同一筆的同一顆；那一筆不在了，
 // 放到「原本在它下面、現在還在的第一筆」的同一顆（記的是下面那幾筆的代號、照順序，不記數字位置：同一份方案
-// 好幾筆一起封存、上面插進新的一筆都不會落錯，第三趟 G2），都不在了就放到「關閉 ✕」。
+// 好幾筆一起刪掉、上面插進新的一筆都不會落錯，第三趟 G2），都不在了就放到整塊上。
 // main 鎖著時 .focus() 沒作用，留到解鎖再放。
 const drawerLists = {"results-list": "runId", "archived-packages-list": "packageId", "archived-list": "runId"};
 let drawerFocus = null;
@@ -236,6 +223,7 @@ function keepDrawerFocus() {
   const active = document.activeElement;
   if ($("results-drawer").hidden || $("leave-edits").open || document.querySelector("main").inert) return;
   if ($("results-panel").contains(active) && active.getClientRects().length) return;
+  if (active && active !== document.body) return;  // 游標在別處（頂列、房間名字那顆選單）：不搶，只接掉回 body 的那一下
   const key = drawerFocus;
   let target = key?.node?.isConnected ? key.node : null;
   if (key?.list) {
@@ -244,37 +232,12 @@ function keepDrawerFocus() {
     const row = byId(key.id) || key.below.map(byId).find(Boolean);
     target = row && rowStops(row).find(node => drawerKind(node) === key.kind);
   }
-  if (!target || target.disabled || !target.getClientRects().length) target = $("results-close");
+  if (!target || target.disabled || !target.getClientRects().length) target = $("results-panel");
   target.focus({preventScroll: true});
   noteDrawerFocus(target);
 }
-function drawerStops() {
-  return [...$("results-panel").querySelectorAll("button, a[href], input, summary")]
-    .filter(node => !node.disabled && node.getClientRects().length);
-}
 function bindResultsDrawer() {
-  $("results-close").onclick = closeResults;
-  $("results-mask").onclick = closeResults;
-  document.addEventListener("keydown", event => {
-    if ($("results-drawer").hidden || $("leave-edits").open) return;
-    // 整頁鎖著（存檔、計算、換方案…，main.inert）：Esc 不關、Tab 不動，解鎖後游標還在抽屜裡（第二趟 F2）。
-    if (document.querySelector("main").inert) {
-      if (["Escape", "Tab"].includes(event.key)) event.preventDefault();
-      return;
-    }
-    if (event.key === "Escape") { event.preventDefault(); closeResults(); return; }
-    if (event.key !== "Tab") return;
-    const stops = drawerStops(), index = stops.indexOf(document.activeElement);
-    if (!stops.length) return;
-    if (event.shiftKey && index <= 0) { event.preventDefault(); stops.at(-1).focus(); }
-    else if (!event.shiftKey && (index === -1 || index === stops.length - 1)) { event.preventDefault(); stops[0].focus(); }
-  });
-  // 游標被別處搶走（鎖頁解開後放回、點到遮罩外）時拉回抽屜。
-  document.addEventListener("focusin", event => {
-    if (!$("results-drawer").hidden && !$("results-drawer").contains(event.target) &&
-        !$("leave-edits").open) $("results-close").focus();
-    else noteDrawerFocus(event.target);
-  });
+  document.addEventListener("focusin", event => noteDrawerFocus(event.target));
   // 鎖頁解開（main 拿掉 inert）：游標若在鎖住那一下掉回 body，放回記住的那一顆。
   new MutationObserver(keepDrawerFocus).observe(document.querySelector("main"), {attributes: true, attributeFilter: ["inert"]});
 }

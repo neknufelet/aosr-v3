@@ -272,7 +272,7 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 #save-state[data-kind=stuck]{background:var(--sunk);color:var(--warn)}
 #save-state[data-kind=locked]{color:var(--soft);background:var(--sunk)}
 .bar-anchor{position:relative}
-#input-bars button,#show-results{background:var(--panel);border:1px solid var(--line-strong);color:var(--ink);padding:.45rem .75rem;border-radius:6px;font:inherit;text-decoration:none}
+#input-bars button{background:var(--panel);border:1px solid var(--line-strong);color:var(--ink);padding:.45rem .75rem;border-radius:6px;font:inherit;text-decoration:none}
 #calculate{background:var(--ink);color:var(--sunk);border-color:var(--ink)}
 #scheme-menu,.bar-popup{position:absolute;z-index:2;top:calc(100% + .4rem);min-width:18rem;max-width:min(34rem,90vw);background:var(--panel);border:1px solid var(--line-strong);border-radius:.5rem;box-shadow:0 .4rem 1.4rem var(--shade);padding:.75rem}
 #scheme-menu{width:min(26rem,84vw);max-height:60vh;overflow-y:auto}
@@ -310,7 +310,7 @@ html:has(#input-bars){scroll-padding-bottom:7rem}
   #input-bars,#input-footer{padding:0 .5rem}
   .bar-row,.bar-actions{gap:.3rem}
   .bar-actions{flex-wrap:wrap}
-  #input-bars button,#show-results,#input-footer button{font-size:.85rem;padding:.35rem .5rem}
+  #input-bars button,#input-footer button{font-size:.85rem;padding:.35rem .5rem}
   #scheme-menu,#template-box{position:fixed;top:auto;left:4vw;right:auto;min-width:0;width:86vw}
   #input-footer .bar-prompt{flex-basis:100%}
   .input-nav{overflow-x:auto;white-space:nowrap}
@@ -403,16 +403,15 @@ button.lnk{color:var(--ink);margin-left:.4rem}
 .zone-sizes th,.zone-sizes td{padding:.3rem .35rem}
 .zone-sizes td:nth-child(2),.zone-sizes td:nth-child(3),.zone-sizes td:nth-child(4){text-align:right;white-space:nowrap}
 
-/* 結果抽屜（#1265 單元 4，示意圖第三版「算過的結果」）：右側整高一條，底下半透明遮罩，點遮罩關。
-   一列＝一筆結果：勾選格（勾了標 A／B）、名字與一行小字、看與封存；評分設定不同的兩筆勾在一起時兩列標紅。 */
+/* 04 結果：算過的結果與比較（#1265 單元 4 的抽屜，#1264 IA01c 第三刀起是輸入頁的第三步，整頁一欄）。
+   一列＝一筆結果：勾選格（勾了標 A／B）、名字與一行小字、看與刪掉；評分設定不同的兩筆勾在一起時兩列標紅。 */
 #results-drawer[hidden]{display:none}
-#results-mask{position:fixed;inset:0;background:var(--mask);z-index:20}
-#results-panel{position:fixed;top:0;right:0;bottom:0;box-sizing:border-box;width:min(680px,100vw);margin:0;border:0;border-radius:0;
-  z-index:21;background:var(--panel);box-shadow:-10px 0 30px var(--shade);padding:1.25rem 1.5rem;overflow:auto}
-html.drawer-open{overflow:hidden}
-#results-panel .drawer-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem}
+body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-start){display:none}
+#results-panel{box-sizing:border-box;max-width:960px;margin:24px auto;padding:0 16px;background:none}
+#results-panel:focus{outline:none}
+#results-panel .drawer-head{display:flex;align-items:baseline;justify-content:space-between;gap:1rem}
 #results-panel h2{font-size:1.25rem;margin:0 0 .25rem}
-#results-close{background:var(--panel);color:var(--ink);border:1px solid var(--soft);padding:.35rem .7rem;white-space:nowrap}
+#results-searches{color:var(--ink);font-size:13px;white-space:nowrap}
 #results-panel p.say{color:var(--soft);font-size:.8125rem;margin:0 0 .75rem}
 #results-note{white-space:pre-line}
 #results-note:empty{display:none}
@@ -582,7 +581,7 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
 #save-state{background:none!important;padding:0;border-radius:0;font-size:12.5px}
 #check-state{font-size:12.5px}
 #doc-bar .bar-actions{margin-left:0;gap:8px;order:-1}   /* 鈕排最前面：狀態字變長不會把鈕擠走（按下去那一刻跑位） */
-#doc-bar button,#show-results{background:var(--ctl);border:1.5px solid var(--ctl-line);border-radius:0;padding:6px 14px;font-size:13px;color:var(--ink)}
+#doc-bar button{background:var(--ctl);border:1.5px solid var(--ctl-line);border-radius:0;padding:6px 14px;font-size:13px;color:var(--ink)}
 #doc-bar .bar-popup{top:auto;bottom:calc(100% + 6px);left:0;right:auto;border-radius:0;box-shadow:none}
 #step-next #to-step-02{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 22px;background:none;
   border:2px solid var(--ink);color:var(--ink);font-size:14px;font-weight:500}
