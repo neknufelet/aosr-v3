@@ -18,8 +18,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine import _furniture_cases as cases, _speaker_setup_cases as speaker_cases
-from tests.engine._input_page_steps import (archive_scheme, no_autosave, open_example_scheme, open_fact_editor, open_fold, open_scheme,
-                                           press_save, show_view)
+from tests.engine._input_page_steps import (archive_scheme, no_autosave, open_example_scheme, open_fact_editor, open_fold, open_scheme, press_save, put_room_directly, set_room, show_view)
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_archive_browser import _confirm
 from tests.engine.test_gui_browser import _assert_quiet, _copy_runner, _open, _serve, browser as browser, result as result
@@ -95,8 +94,7 @@ def test_size_boxes_sit_in_the_room_group_beside_the_drawing_and_a_new_size_save
         _opened(page, ROOM)
         _in_room_group(page, "#plan-drawings")
         expect(in_step(page, "#fact-room-text")).to_have_text("寬 6（Ly）× 深 7（Lx）× 高 3.2 公尺")
-        in_step(page, "#room-Lx").fill("7.5")
-        in_step(page, "#room-Lx").blur()
+        set_room(page, "Lx", "7.5")
         expect(in_step(page, "#fact-room-text")).to_have_text("寬 6（Ly）× 深 7.5（Lx）× 高 3.2 公尺")
         _save(page)
         assert cast(Doc, cast(Doc, _stored(tmp_path, "schemes")["scene"])["room_m"])["Lx"] == 7.5
@@ -132,14 +130,17 @@ def test_each_view_button_shows_only_its_drawing(tmp_path: Path, browser: Browse
         _assert_quiet(watched)
 
 
-SIZE_LABELS = {"Lx": "長 Lx（公尺）", "Ly": "寬 Ly（公尺）", "Lz": "高 Lz（公尺）"}
+SIZE_LABELS = {"Lx": "長 Lx 最少（公尺）", "Ly": "寬 Ly 最少（公尺）", "Lz": "高 Lz 最少（公尺）"}
 
 
 def _in_room_group(page: Page, drawing_selector: str) -> None:
     drawing = _box(page, drawing_selector)
     for key in ("Ly", "Lx", "Lz"):
-        expect(in_step(page, f"#fact-room #room-{key}")).to_be_visible()
-        assert _box(page, f"label:has(#room-{key})")["x"] >= drawing["x"] + drawing["width"], key
+        # #1264 第四刀：看得到的是範圍兩格，房間本身那一格藏著（只給程式讀寫）。
+        expect(in_step(page, f"#fact-room #room-{key}")).to_be_hidden()
+        for kind in ("min", "max"):
+            expect(page.locator(f"#fact-room #room-{kind}-{key}")).to_be_visible()
+            assert _box(page, f"#room-{kind}-{key}")["x"] >= drawing["x"] + drawing["width"], (kind, key)
 
 
 def test_size_boxes_stay_in_the_room_group_in_every_view(tmp_path: Path, browser: Browser) -> None:
@@ -148,22 +149,21 @@ def test_size_boxes_stay_in_the_room_group_in_every_view(tmp_path: Path, browser
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        boxes = {key: in_step(page, f"#room-{key}").element_handle() for key in SIZE_LABELS}
+        boxes = {key: in_step(page, f"#room-min-{key}").element_handle() for key in SIZE_LABELS}
         for view in (*VIEWS[1:], "room-3d"):
             show_view(page, view)
             _in_room_group(page, f"#{view}")
             for key, word in SIZE_LABELS.items():
                 expect(page.get_by_label(word)).to_have_count(1)
-                assert boxes[key].evaluate(f"node => node === document.getElementById('room-{key}')"), (view, key)
-        in_step(page, "#room-Lx").fill("7.5")
-        in_step(page, "#room-Lx").blur()
+                assert boxes[key].evaluate(f"node => node === document.getElementById('room-min-{key}')"), (view, key)
+        set_room(page, "Lx", "7.5")
         expect(in_step(page, "#fact-room-text")).to_have_text("寬 6（Ly）× 深 7.5（Lx）× 高 3.2 公尺")
         _assert_quiet(watched)
 
 
 def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, browser: Browser) -> None:
-    """#1342 01 房間：長寬高底下各一格「最多」，跟方案那一格一樣＝固定；大一點就是範圍，「下一步」帶去 02，
-    那一頁直接是第一階段（搜房型）、範圍與地板下限都填好。範圍不寫進方案。"""
+    """#1342 01 房間：長寬高各兩格「最少 ～ 最多」，一樣＝固定；不一樣就是範圍，「下一步」帶去 02，
+    那一頁直接是第一階段（搜房型）、範圍與地板下限都填好。範圍不寫進方案，也不改房間本身（#1264 第四刀）。"""
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -179,39 +179,51 @@ def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, brows
         page.locator("#room-max-Lx").fill("7")  # 改回一樣：固定，不帶範圍
         expect(page.locator("#room-search")).to_have_text("確認，算這間房")
         page.locator("#room-max-Lz").fill("3.6")
+        page.locator("#room-min-Lz").fill("3")
+        page.locator("#room-min-Lz").blur()  # 改定那一刻才夾（Fable 審查第 4 條：沒離開就量，這一行紅不了）
+        expect(page.locator("#room-Lz")).to_have_value("3.2")  # 範圍包得住房間：房間不動
         with page.expect_request(lambda request: "/search-start?" in request.url) as went:
             page.locator("#to-step-02").click()
         query = parse_qs(urlsplit(went.value.url).query)
-        assert query == {"scheme": [ROOM], "Lz": ["3.6"], "area": ["40"]}  # 只帶「最多」：下限由 02 照方案定
+        assert query == {"scheme": [ROOM], "Lz": ["3.6"], "Lz_low": ["3"], "area": ["40"]}
         page.wait_for_function("document.getElementById('form-block') && !document.getElementById('form-block').hidden")
         assert page.locator("input[name=stage][value=one]").is_checked()
         values = [page.locator(f"#room-{axis}").input_value() for axis in ("x-low", "x-high", "z-low", "z-high", "area")]
-        assert values == ["", "", "3.2", "3.6", "40"]
+        assert values == ["", "", "3", "3.6", "40"]
         assert "room_range" not in json.dumps(_stored(tmp_path, "schemes"))
         _assert_quiet(watched)
 
 
 def test_a_room_range_max_must_be_bigger_and_only_goes_to_its_own_scheme(tmp_path: Path, browser: Browser) -> None:
-    """#1342 審查：「最多」比現在小是填錯，下一步擋下、游標回那一格；連結本身就帶著範圍（右鍵複製也有）；
-    上面的尺寸改大到超過「最多」，那一格就丟掉，改回來不會冒出舊值；02 只把範圍給網址上那一份方案。"""
+    """#1342 審查、#1264 第四刀：「最多」比「最少」小是填錯，下一步擋下、游標回那一格；連結本身就帶著範圍（右鍵複製也有）；
+    「最少」填得比房間小只是範圍，房間不跟著縮（老闆填 4.6 房間就變小、喇叭跑出房外那一下）；房間被別處改到範圍外，
+    那一邊的範圍就丟掉，改回來不會冒出舊值；02 只把範圍給網址上那一份方案。"""
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
         state, link = page.locator("#room-range-state"), page.locator("#to-step-02")
         page.locator("#room-max-Ly").fill("5")
-        expect(state).to_have_text("「最多」要比上面的尺寸大（一樣就是固定）")
+        expect(state).to_have_text("兩格都要填正數，右邊不比左邊小（一樣就是固定）")
         link.click()
         expect(page.locator("#room-max-Ly")).to_be_focused()
         assert urlsplit(page.url).path == "/"
+        expect(page.locator("#room-Ly")).to_have_value("6")  # 填錯不算：房間不動
         page.locator("#room-max-Ly").fill("6")
         expect(state).to_be_hidden()
         page.locator("#room-max-Lx").fill("8")
-        expect(link).to_have_attribute("href", re.compile(r"[?&]Lx=8(&|$)"))
-        page.locator("#room-Lx").fill("9")
+        expect(link).to_have_attribute("href", re.compile(r"[?&]Lx=8&Lx_low=7(&|$)"))
+        page.locator("#room-min-Lx").fill("4.6")
+        page.locator("#room-min-Lx").blur()
+        expect(link).to_have_attribute("href", re.compile(r"[?&]Lx=8&Lx_low=4.6(&|$)"))
+        expect(page.locator("#room-Lx")).to_have_value("7")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
+        put_room_directly(page, "Lx", "9", leave=True)  # 別處把房間改到範圍外（例如選了搜出來的某一間）
         expect(page.locator("#room-max-Lx")).to_have_value("9")
-        page.locator("#room-Lx").fill("7")
+        expect(page.locator("#room-min-Lx")).to_have_value("9")
+        put_room_directly(page, "Lx", "7", leave=True)
         expect(page.locator("#room-max-Lx")).to_have_value("7")
+        expect(page.locator("#room-min-Lx")).to_have_value("7")
         expect(state).to_be_hidden()
         page.goto(f"{base}/search-start?scheme=no-such-room&Lx=9")
         page.locator("#scheme-pick").select_option(ROOM)
@@ -219,6 +231,63 @@ def test_a_room_range_max_must_be_bigger_and_only_goes_to_its_own_scheme(tmp_pat
         page.wait_for_function("document.getElementById('form-block') && !document.getElementById('form-block').hidden")
         assert not page.locator("input[name=stage][value=one]").is_checked()
         assert page.locator("#room-x-high").input_value() == ""
+
+
+def test_typing_a_range_moves_the_room_only_once_it_is_set_and_a_wrong_pair_never_does(tmp_path: Path, browser: Browser) -> None:
+    """#1264 第四刀審查重播：一個字一個字打「最多 60」，途中的「6」不把房間縮成 6 再放回 7（自動存檔會把沒變的房間另存一份）；
+    「最少」打成比「最多」大，離開那一格房間也不動，連結不帶打到一半的範圍。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        no_autosave(page)  # 考的是房間那一格動不動；有沒有改動看 formHasEdits
+        page.evaluate("window.roomMoves = []; document.getElementById('room-Lx').addEventListener('input', e => roomMoves.push(e.target.value))")
+        page.locator("#room-min-Lx").fill("4")
+        page.locator("#room-max-Lx").fill("")
+        page.locator("#room-max-Lx").press_sequentially("60")
+        expect(page.locator("#room-Lx")).to_have_value("7")
+        page.locator("#room-max-Lx").blur()
+        expect(page.locator("#to-step-02")).to_have_attribute("href", re.compile(r"[?&]Lx=60&Lx_low=4(&|$)"))
+        assert page.evaluate("roomMoves") == []
+        assert page.evaluate("formHasEdits()") is False
+        page.locator("#room-min-Lx").fill("")
+        page.locator("#room-min-Lx").press_sequentially("80")
+        page.locator("#room-min-Lx").blur()
+        expect(page.locator("#room-range-state")).to_have_text("兩格都要填正數，右邊不比左邊小（一樣就是固定）")
+        expect(page.locator("#room-Lx")).to_have_value("7")
+        assert page.evaluate("roomMoves") == []
+        page.locator("#room-min-Lx").fill("7.5")
+        page.locator("#room-min-Lx").blur()
+        expect(page.locator("#room-Lx")).to_have_value("7.5")  # 改定才夾：比最少小就變最少，只動一次
+        assert page.evaluate("roomMoves") == ["7.5"]
+        _assert_quiet(watched)
+
+
+def test_a_redraw_while_typing_a_range_keeps_both_boxes_and_the_room_follows_once_set(tmp_path: Path, browser: Browser) -> None:
+    """Fable 審查第 1 條：最少打完 Tab 到最多、還沒離開時來一次重畫（預覽回覆、分區縮放）：兩格照打的留著、範圍不丟；
+    離開那一格才把房間夾進去；改定時才看出填錯也照樣講、擋下一步。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        no_autosave(page)
+        page.locator("#room-min-Ly").fill("4")
+        page.locator("#room-min-Ly").press("Tab")
+        expect(page.locator("#room-max-Ly")).to_be_focused()
+        page.locator("#room-max-Ly").fill("4")
+        page.evaluate("renderRoomRange()")
+        expect(page.locator("#room-min-Ly")).to_have_value("4")
+        expect(page.locator("#room-max-Ly")).to_have_value("4")
+        page.locator("#room-max-Ly").blur()
+        expect(page.locator("#room-Ly")).to_have_value("4")
+        expect(page.locator("#room-min-Ly")).to_have_value("4")
+        expect(page.locator("#room-range-state")).to_be_hidden()
+        page.locator("#room-max-Lx").focus()
+        page.evaluate("document.getElementById('room-max-Lx').value = '2'")  # 程式換掉格子（不發 input）
+        page.locator("#room-max-Lx").dispatch_event("change")
+        expect(page.locator("#room-range-state")).to_have_text("兩格都要填正數，右邊不比左邊小（一樣就是固定）")
+        expect(page.locator("#room-Lx")).to_have_value("7")
+        _assert_quiet(watched)
 
 
 def test_card_lines_follow_the_coordinates_and_the_posture(tmp_path: Path, browser: Browser) -> None:
@@ -343,8 +412,7 @@ def test_an_old_room_depth_limit_becomes_each_zones_own_and_the_card_has_no_dept
             expect(page.locator(gone)).to_have_count(0)
         assert page.evaluate("zoneDesign.room_max_depth_m ?? null") is None
         assert page.evaluate("zoneSetting('x0', 'whole_wall').max_depth_m") == 0.15
-        in_step(page, "#room-Lz").fill("3.3")
-        in_step(page, "#room-Lz").blur()
+        set_room(page, "Lz", "3.3")
         _save(page, design=True)
         stored = _stored(tmp_path, "designs")
         assert "room_max_depth_m" not in stored
@@ -532,10 +600,8 @@ def test_result_line_says_the_result_was_computed_before_an_edit(tmp_path: Path,
         _ready(page)
         _opened(page, ROOM)
         expect(in_step(page, "#room-result-text")).to_have_text("2026-11-20 14:05")
-        height = in_step(page, "#room-Lz")
-        assert height.input_value() != "3.3"
-        height.fill("3.3")
-        height.press("Tab")
+        assert page.locator("#room-Lz").input_value() != "3.3"
+        set_room(page, "Lz", "3.3")
         expect(page.locator("#save-id")).to_have_value(f"{ROOM}-2")
         expect(in_step(page, "#room-result-title")).to_have_text("還沒算過")
         expect(in_step(page, "#room-result-link")).to_be_hidden()
@@ -566,7 +632,7 @@ def test_result_line_follows_a_running_then_finished_calculation(tmp_path: Path,
         # 算完再改一格：頁底那句「設定已修改，這份結果是修改前算的」亮起來，結果那一行也註明（同一份狀態）。
         # 自動存檔下一秒會把改動存成新的一份、那一句跟著換掉（上一題考的）；這一題考的是存之前那一刻，關掉背景那一秒。
         no_autosave(page)
-        in_step(page, "#room-Lz").fill("3.3")
+        set_room(page, "Lz", "3.3", leave=False)
         expect(in_step(page, "#result-stale")).to_be_visible()
         expect(in_step(page, "#room-result-text")).to_contain_text("（修改前的設定算的）")
         _assert_quiet(watched)

@@ -8,7 +8,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
-from tests.engine._input_page_steps import no_autosave, open_fold, press_save
+from tests.engine._input_page_steps import no_autosave, open_fold, press_save, set_room
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import RUN_ID, _open, _save, _serve, browser as browser, result as result
@@ -45,8 +45,7 @@ def test_resize_saves_each_original_zone(tmp_path: Path, browser: Browser, axis:
         page = watched.page
         _open_scheme(page, SAMPLE)
         no_autosave(page)  # 考的是拿鎖存檔前檔案不動、存了才寫；自動存檔另有考卷
-        in_step(page, "#room-" + axis).fill(str(value))
-        in_step(page, "#room-" + axis).press("Tab")
+        set_room(page, axis, str(value))
         page.wait_for_function("!pendingRoomResize()")
         assert json.loads(path.read_text()) == before  # 調整只動網頁上的草稿：沒按儲存，檔案一個字都不變
         press_save(page)
@@ -76,8 +75,7 @@ def test_shrink_keeps_blocked_wall_and_names_its_zone(tmp_path: Path, browser: B
         no_autosave(page)  # 考的是拿鎖存檔與分區縮放的先後；自動存檔另有考卷
         in_step(page, "#elevation-wall-xL").click()
         right = _zones(page, "xL")
-        in_step(page, "#room-Ly").fill("5.25")  # 右牆窗旁 auto4 剩 0.15 公尺；地毯放得下
-        in_step(page, "#room-Ly").press("Tab")
+        set_room(page, "Ly", "5.25")  # 右牆窗旁 auto4 剩 0.15 公尺；地毯放得下
         size = in_step(page, "#elevation-size")
         expect(size).to_contain_text("0.2 公尺")
         label = page.evaluate("zoneLabels('xL').get('auto4')")
@@ -90,8 +88,7 @@ def test_shrink_keeps_blocked_wall_and_names_its_zone(tmp_path: Path, browser: B
         expect(size).to_be_visible()
         assert path.read_bytes() == before
         size.screenshot(path=tmp_path / "right-blocked.png")
-        in_step(page, "#room-Ly").fill("5.8")
-        in_step(page, "#room-Ly").press("Tab")  # 原本按「儲存」時欄位失焦先送出縮放；按鈕拿掉後由 Tab 代替
+        set_room(page, "Ly", "5.8")  # 原本按「儲存」時欄位失焦先送出縮放；按鈕拿掉後由 Tab 代替
         press_save(page)
         expect(page.locator("#messages")).to_have_text("方案已儲存")
         expect(size).not_to_contain_text("0.2 公尺")
@@ -106,8 +103,7 @@ def test_save_locks_the_form_while_resizing(tmp_path: Path, browser: Browser) ->
         no_autosave(page)  # 考的是拿鎖存檔與分區縮放的先後；自動存檔另有考卷
         held: list[Route] = []
         page.route("**/api/zone-resize", lambda route: held.append(route))
-        in_step(page, "#room-Lz").fill("3.2")
-        in_step(page, "#room-Lz").press("Tab")  # 原本按「儲存」時欄位失焦先送出縮放；按鈕拿掉後由 Tab 代替
+        set_room(page, "Lz", "3.2")  # 原本按「儲存」時欄位失焦先送出縮放；按鈕拿掉後由 Tab 代替
         press_save(page)
         for _ in range(200):  # 攔到的那一筆要等瀏覽器送出才進得了清單：最多等 10 秒
             if held:

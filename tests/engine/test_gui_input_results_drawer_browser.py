@@ -15,7 +15,7 @@ from playwright.sync_api import Browser, Dialog, Locator, Page, Response, Route,
 from aosr.gui.labels import RESULT_RUN_LABELS
 from aosr.reporting.result import SchemeResult
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
-from tests.engine._input_page_steps import (check_result, no_autosave, open_archived, open_example_scheme, open_other_schemes, open_results, open_scheme, press_save, result_row)
+from tests.engine._input_page_steps import (check_result, no_autosave, open_archived, open_example_scheme, open_other_schemes, open_results, open_scheme, press_save, result_row, set_room)
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
 from tests.engine.test_gui_result_standing import changed_snapshot
@@ -329,7 +329,7 @@ def test_drawer_buttons_do_nothing_while_save_holds_the_page(
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         no_autosave(page)  # 考的是拿鎖存檔時抽屜不動；自動存檔另有考卷
-        page.locator("#room-Lx").fill("5.5")  # 存好的範例原樣存是「方案沒有變動」：改一格，存的才是新的內容
+        set_room(page, "Lx", "5.5", leave=False)  # 存好的範例原樣存是「方案沒有變動」：改一格，存的才是新的內容
         held: list[Route] = []
         page.route("**/api/schemes/*", lambda route: held.append(route) if route.request.method == "PUT"
                    else route.continue_())
@@ -534,7 +534,7 @@ def test_locked_page_ignores_escape_and_unlock_keeps_focus(
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         no_autosave(page)  # 考的是拿鎖存檔時抽屜不動；自動存檔另有考卷
-        page.locator("#room-Lx").fill("5.5")  # 存好的範例原樣存是「方案沒有變動」：改一格，存的才是新的內容
+        set_room(page, "Lx", "5.5", leave=False)  # 存好的範例原樣存是「方案沒有變動」：改一格，存的才是新的內容
         held: list[Route] = []
         page.route("**/api/schemes/*", lambda route: held.append(route) if route.request.method == "PUT"
                    else route.continue_())

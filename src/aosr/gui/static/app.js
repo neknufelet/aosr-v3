@@ -664,8 +664,10 @@ function nextFreeName(name, skip = new Set()) {
 // leaving：換方案、開新的之前那一次（flushAutosave）。「開一份新的」做到一半（newSchemePending）時只有它存得了。
 // 正在打的那一格還沒改定（沒離開、沒按 Enter）就先不存：房間尺寸打到一半，分區、喇叭還沒跟著改，存了圖面檢查必定不過、
 // 訊息列閃一句「外框必須正好蓋滿整面」。改定之後（change）下一秒再存；改尺寸的分區縮放還在路上也等它。離開前那一次照存。
+// 房間本身那三格（#room-fields）藏著、沒人打字：它的 input 是範圍那兩格（room_range.js）替它發的，打字的還是範圍那一格。
 let typingIn = null;
 document.addEventListener("input", event => {
+  if (event.target.closest?.("#room-fields")) return;
   if (event.target.matches?.("input[type=number], input[type=text], input:not([type]), textarea")) typingIn = event.target;
 }, true);
 for (const name of ["change", "focusout"]) document.addEventListener(name, event => { if (event.target === typingIn) typingIn = null; }, true);

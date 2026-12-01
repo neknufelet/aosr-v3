@@ -11,7 +11,7 @@ from playwright.sync_api import Browser, Page, expect
 
 from aosr.physics.zone_fill import Box, fill_wall
 from aosr.reporting.scheme import Scheme
-from tests.engine._input_page_steps import open_scheme, reveal, wait_settled
+from tests.engine._input_page_steps import open_scheme, reveal, set_room, wait_settled
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import ASSEMBLY, NEW, ROOM_109, room109_document, room109_quarters
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -217,7 +217,7 @@ def test_thin_strip_is_marked_red_and_walls_can_be_cleared_one_by_one_after_the_
 
         # 房間改矮到 2.5 公尺：x 兩面與 y 終點牆的分區都超出牆面；一面一面清，每一面都清得掉。
         # 先清 y 終點牆：別兩面還壞著、預覽一定被拒，多層構造表單照樣長回來、欄位是方案裡的值。
-        in_step(page, "#room-Lz").fill("2.5")
+        set_room(page, "Lz", "2.5", leave=False)
         in_step(page, "#elevation-wall-x0").click()
         expect(in_step(page, "#elevation-size")).to_contain_text("超出目前的牆面")
         for wall in ("yL", "x0", "xL"):
