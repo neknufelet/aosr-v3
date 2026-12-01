@@ -118,13 +118,12 @@ def test_standards_checklist_measures_the_plan_walls(tmp_path: Path) -> None:
     assert cut["listener_walls"][0].closest_surface == box["listener_walls"][0].closest_surface == "y0"
 
 
-def test_stage_two_refuses_slanted_wall_materials(tmp_path: Path) -> None:
-    """斜牆自己給材質的房間：第二階段的候選走有限元素分片，分片還不帶斜牆阻抗，建目錄前就擋（不寫任何檔）。"""
+def test_stage_two_takes_slanted_wall_materials(tmp_path: Path) -> None:
+    """斜牆自己給材質的房間建得了第二階段搜尋目錄（第四刀 c2）；分片真的照斜牆阻抗解，見 test_plan_corner_materials。"""
     plan = CUT_PLAN | {"corner_materials": {
         "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}
-    with pytest.raises(ValueError, match="第二階段搜擺位還不收斜牆自己的材質"):
-        make_store(tmp_path / "work", scene_changes={"plan": plan})
-    assert not (tmp_path / "work" / "searches").exists()
+    store, _ = make_store(tmp_path / "work", scene_changes={"plan": plan})
+    assert store.project.scene.plan is not None and store.project.scene.plan.corner_materials
 
 
 def test_listener_wall_distance_stops_at_the_slanted_wall(tmp_path: Path) -> None:
