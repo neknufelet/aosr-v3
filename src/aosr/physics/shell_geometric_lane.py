@@ -84,7 +84,7 @@ def prepare_shell_acoustics(
     """每間房一次：同平面合面（用匯入檢查同一組共平面界線）、路徑表、晚期分格與形狀因子。"""
     faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, tol_m)
     paths = shell_path_table(faces, source, receiver, max_order=reflection_order_k, tol_m=tol_m)
-    late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, splits=splits, tol_m=tol_m)
+    late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, splits=splits, tol_m=tol_m, listener=receiver)
     return ShellAcoustics(faces, paths, late)
 
 
@@ -125,10 +125,15 @@ def _scattering_table(prepared: ShellAcoustics, scattering_by_layer: Mapping[str
     return table
 
 
+def _scattering_weights(areas: FloatArray, impedance: ComplexArray, rho_c: float) -> FloatArray:
+    """房間合成散射的權重：每個圖層的面積 × 垂直入射反射能量（圖層數 × 頻點數）。"""
+    return np.asarray(areas[:, None] * np.abs((impedance - rho_c) / (impedance + rho_c)) ** 2, dtype=np.float64)
+
+
 def _room_scattering(areas: FloatArray, impedance: ComplexArray, scattering: FloatArray, rho_c: float) -> FloatArray:
     """同長方體那一路 ``_scattering_at`` 的加權與判斷順序：權重和為 0 回 0、全部一樣回那一個值、其餘照
     面積 × 垂直入射反射能量加權。面積用晚期那邊留下來的（被板子蓋住、看不到的不算）。"""
-    weights = areas[:, None] * np.abs((impedance - rho_c) / (impedance + rho_c)) ** 2
+    weights = _scattering_weights(areas, impedance, rho_c)
     denominator = weights.sum(axis=0)
     blended = np.divide((weights * scattering).sum(axis=0), denominator,
                         out=np.zeros_like(denominator), where=denominator != 0.0)
@@ -137,12 +142,21 @@ def _room_scattering(areas: FloatArray, impedance: ComplexArray, scattering: Flo
     return np.asarray(np.where(denominator == 0.0, 0.0, chosen), dtype=np.float64)
 
 
-def _retained_by_path(paths: ShellPathTable, scattering: FloatArray) -> FloatArray:
-    """每條路徑每個頻點留在鏡面的壓力比例 ``Π_b √(1−s_b)``；直達是 1。"""
+def _retained_by_path(prepared: ShellAcoustics, impedance: ComplexArray, scattering: FloatArray,
+                     rho_c: float) -> FloatArray:
+    """每條路徑每個頻點留在鏡面的壓力比例 ``Π_b √(1−s_b)``；直達是 1。
+
+    在房間合成散射裡權重是 0 的圖層（那個頻點垂直入射不反射、或晚期那邊看不到它）那一格當成不散射：它的散射
+    一點都沒進晚期那一欄的 ``s̄``，早期這邊再照它扣掉就是能量憑空不見（Astra 補審 #1319-2；第二輪第 5 條：
+    只有地板一面權重是 0 也一樣）。
+    """
+    paths = prepared.paths
+    weighted = _scattering_weights(prepared.late.layer_areas(), impedance, rho_c) != 0.0
+    effective = np.where(weighted, scattering, 0.0)
     kept = np.ones((paths.path_count, scattering.shape[1]), dtype=np.float64)
     for bounce in range(paths.max_order):
         hit = paths.bounce_layer[:, bounce] >= 0
-        kept[hit] *= 1.0 - scattering[paths.bounce_layer[hit, bounce]]
+        kept[hit] *= 1.0 - effective[paths.bounce_layer[hit, bounce]]
     return np.asarray(np.sqrt(kept), dtype=np.float64)
 
 
@@ -179,7 +193,8 @@ def scattered_path_pressures(
     impedance = _impedance_table(prepared, impedance_by_layer, count)
     scattering = _scattering_table(prepared, scattering_by_layer, count)
     pressure = path_pressures(prepared.paths, impedance, rho_c_pa_s_per_m, sound_speed_m_s, np.asarray(frequencies_hz))
-    return np.asarray(pressure * _retained_by_path(prepared.paths, scattering), dtype=np.complex128)
+    kept = _retained_by_path(prepared, impedance, scattering, rho_c_pa_s_per_m)
+    return np.asarray(pressure * kept, dtype=np.complex128)
 
 
 def _pair_pressures(prepared: ShellAcoustics, source_model: SourceModelSpec, sound_speed_m_s: float,
@@ -202,7 +217,7 @@ def _pair_pressures(prepared: ShellAcoustics, source_model: SourceModelSpec, sou
     pressure = path_pressures(paths, impedance, rho_c_pa_s_per_m, sound_speed_m_s, np.asarray(frequencies_hz))
     factors, power_ratio = _directivity(prepared, source_model, frequencies_hz)
     if retention == "per_face":
-        kept = _retained_by_path(paths, scattering)
+        kept = _retained_by_path(prepared, impedance, scattering, rho_c_pa_s_per_m)
     else:
         room_s = _room_scattering(prepared.late.layer_areas(), impedance, scattering, rho_c_pa_s_per_m)
         kept = np.sqrt(1.0 - room_s)[None, :] ** paths.order[:, None]
