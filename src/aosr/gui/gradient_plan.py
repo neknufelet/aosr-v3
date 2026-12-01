@@ -455,6 +455,12 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     problems = mismatches(design, scheme) if design is not None else []
     if problems:
         raise PlanRefused("設計設定跟方案對不上（" + "；".join(problems) + "），先在立面圖重存每一區的做法")
+    clashing = sorted(wall for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items()
+                      if any(isinstance(zone, RectangleZone) and zone.id == WHOLE_WALL_KEY for zone in zones))
+    if clashing:
+        # 矩形區叫 whole_wall 時，(牆, 區) 換回面片代號會變成整面的牆名，範圍、上限、准用清單到了命令列都套到整面牆（#1224 審查）。
+        raise PlanRefused(f"{'、'.join(clashing)} 有一塊矩形區代號是 {WHOLE_WALL_KEY}，跟「整面一區」的保留代號撞名，"
+                          "搜尋分不出設定給哪一塊；在立面圖把那一區改名再開")
     targets_for_depth = depth_targets if depth_targets is not None else builtin_depth_targets(settings)
     names = wall_words(scheme)
     document = scheme.model_dump(mode="json")

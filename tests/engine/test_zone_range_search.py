@@ -813,3 +813,17 @@ def test_positive_cavity_floor_on_a_start_template_without_an_air_gap_is_refused
         return
     design = next(design for design in start_designs(plan)[0] if design.surface_id == "ceiling@c")
     assert design.cavity_variable is None and design.legal_thicknesses_m == (0.05, 0.1)
+
+
+def test_a_rectangle_named_whole_wall_is_refused_before_its_range_spreads_over_the_wall() -> None:
+    """抓前牆切成 whole_wall 與 b 兩塊矩形、只給 whole_wall 棉厚 10 cm 時照樣開跑：計畫把範圍寫成整面的牆名
+    ``--range x0=…``，命令列展開到整面牆每一片（#1224 審查）。矩形區撞到「整面一區」的保留代號就在計畫拒收。"""
+    from tests.engine._zone_symmetry_room import searching, symmetry_document
+
+    cuts = {"x0": [("whole_wall", (0.4, 1.5), (0.3, 2.4)), ("b", (2.5, 3.6), (0.3, 2.4))]}
+    design = searching({"x0": ["whole_wall", "b"]})
+    zones = cast(dict[str, dict[str, dict[str, object]]], design["zones"])
+    zones["x0"]["whole_wall"]["ranges"] = {WOOL: {"porous_m": [0.1, 0.1]}}
+    with pytest.raises(PlanRefused, match="x0 有一塊矩形區代號是 whole_wall"):
+        plan_search(Scheme.model_validate(symmetry_document(cuts)), DesignSettings.model_validate(design),
+                    GradientRequest(), SETTINGS)
