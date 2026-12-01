@@ -153,10 +153,11 @@ function moveLayout({wall, changes}) {
 }
 window.moveSearchLayout = moveLayout;
 
-// ---- 姿勢（老闆 12-01：怎麼坐跟著座位在 02）：工作＝耳高 1.2＋書桌，聆聽＝耳高 1.05＋沙發與茶几，照 01 同一條 /api/input-edit ----
+// ---- 工作／聆聽模式（老闆 12-01：怎麼坐跟著座位在 02；也換搜尋範圍）：工作＝耳高 1.2＋書桌，聆聽＝耳高 1.05＋沙發與茶几，照 01 同一條 /api/input-edit ----
 // 已經是這個姿勢就不動：快捷會把桌子、沙發換回預設，按亮著的那一顆會蓋掉自己改過的家具（Astra 審包三＋四第 3 條）。
 // 換完喇叭高度跟擺法走（放桌面時桌子換了、喇叭要跟著到新桌面，不然整份存不進去，第 2 條）。
 function pickPosture(name) {
+  window.searchRangesFollowMode?.();  // 搜尋範圍照模式重放（老闆 12-01：工作近、聆聽遠）；方案存好重讀後照新模式再放一次
   if (window.searchFacts?.()?.posture === name) return;
   later(async () => {
     if (!documentNow) return;

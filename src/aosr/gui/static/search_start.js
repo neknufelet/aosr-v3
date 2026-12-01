@@ -562,18 +562,38 @@ function moveNow() {
   if (Object.keys(changes).length) window.moveSearchLayout?.({wall: frontWall(), changes});
 }
 
-// 沒搜過的方案：範圍從喇叭與主位現在的位置往前後各放 SPREAD 公尺（老闆 12-01：喇叭和座位整組搬到 02，從現在位置 ±0.5 m 起算），
-// 最近不小於清單的最近距離，最遠不超出房間（間距再扣一個箱寬，兩支箱體都在牆內）；方案沒有兩支喇叭與主位就照整間房。
+// 沒搜過的方案：認得出工作／聆聽模式就照那個模式的範圍（老闆 12-01：工作近、聆聽遠；伺服器 input_setup.SHORTCUTS 給，
+// 這裡不另寫數字），連主位看兩支的夾角一起填；認不出模式才從喇叭與主位現在的位置往前後各放 SPREAD 公尺（老闆 12-01 稍早定的 ±0.5 m）。
+// 兩種都是最近不小於清單的最近距離，最遠不超出房間（間距再扣一個箱寬，兩支箱體都在牆內）；方案沒有兩支喇叭與主位就照整間房。
 const SPREAD = 0.5;
 const cm = (value) => Math.round(value * 100) / 100;
 function around(now, low, high) {
   return {low: cm(Math.max(low, now - SPREAD)), high: cm(Math.min(high, now + SPREAD))};
 }
+// 模式範圍裁進房間：放不下時最近會比最遠大，checkRanges 當場紅框，不偷偷換成別的數字。
+function inside(span, low, high) {
+  return {low: cm(Math.max(low, span.low)), high: cm(Math.min(high, span.high))};
+}
+// 按模式鈕＝範圍照那個模式重放，手改過的也換掉（按已亮的那一顆只重放範圍、不動方案）。
+window.searchRangesFollowMode = () => {
+  rangesTouched = false;
+  if (facts && advancedDefaults) defaultRanges(advancedDefaults);
+  checkRanges();
+  changed();
+};
 function defaultRanges(defaults) {
   const low = defaults["room_search.min_distance_m"];
   if (!Number.isFinite(low)) return;
   const {deep, wide} = roomSides();
-  const now = nowFor();
+  const now = nowFor(), mode = facts.mode_ranges;
+  if (mode) {
+    const front = inside(mode.front_distance_m, low, deep);
+    putSpan("front-low", "front-high", front);
+    putSpan("spacing-low", "spacing-high", inside(mode.spacing_m, low, wide - (facts.cabinet_m?.width_m ?? 0)));
+    putSpan("listen-low", "listen-high", inside(mode.listening_distance_m, low, deep - front.high));
+    putSpan("angle-low", "angle-high", mode.base_angle_deg);
+    return;
+  }
   if (!now) {
     putSpan("front-low", "front-high", {low, high: deep});
     putSpan("spacing-low", "spacing-high", {low, high: wide});
@@ -881,7 +901,7 @@ window.addEventListener("DOMContentLoaded", () => {
     changed();
   });
   byId("add-speaker-area").addEventListener("click", () => { boxRow("speaker-areas"); changed(); });
-  for (const id of ["front-low", "front-high", "spacing-low", "spacing-high", "listen-low", "listen-high"])
+  for (const id of ["front-low", "front-high", "spacing-low", "spacing-high", "listen-low", "listen-high", "angle-low", "angle-high"])
     byId(id).addEventListener("input", () => { rangesTouched = true; });
   for (const id of ["now-front", "now-spacing", "now-listen", "ear-height"]) byId(id).addEventListener("change", moveNow);
   byId("around-distance").addEventListener("change", moveAround);
