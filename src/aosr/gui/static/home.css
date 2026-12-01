@@ -265,8 +265,7 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 .bar-row,.bar-actions{display:flex;align-items:center;gap:.65rem}
 .bar-row{padding:.65rem 0}
 .bar-actions{margin-left:auto;white-space:nowrap}
-.scheme-name{display:inline-flex;align-items:center;gap:.5rem;margin:0;min-width:0;font-size:.8rem;color:var(--soft)}
-#save-id{display:block;field-sizing:content;max-width:16rem;min-width:6rem;font-weight:700;font-size:1rem;padding:0;color:var(--ink);border:0;background:transparent;text-overflow:ellipsis}
+#scheme-name{display:inline-block;max-width:16rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 #save-state{background:var(--sunk);color:var(--soft);border-radius:1rem;padding:.3rem .65rem;font-size:.85rem}
 #save-state[data-kind=saved]{background:var(--sunk);color:var(--good)}
 #save-state[data-kind=dirty]{background:var(--sunk);color:var(--soft)}
@@ -284,6 +283,11 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 #scheme-menu button:hover,#scheme-menu button:focus-visible{background:var(--sunk)}
 #scheme-menu [hidden]{display:none}
 #home-schemes small,.bar-row small{display:block;font-size:.82rem;font-weight:400;color:var(--soft)}
+#other-schemes{margin:0 0 .3rem .9rem;padding-left:.6rem;border-left:1px solid var(--line-strong)}
+#scheme-menu button{width:100%;background:none;border-radius:0;padding:.5rem .75rem}
+#scheme-menu button:hover,#scheme-menu button:focus-visible{background:var(--sunk)}
+#scheme-menu #delete-scheme{margin-top:.35rem;border-top:1px solid var(--line-strong)}
+#delete-scheme small{display:inline;margin-left:.6rem;font-size:.8rem;color:var(--soft)}
 #open-note:not(:empty){padding-bottom:.4rem}
 #input-footer .bar-row{align-items:center}
 .bar-prompt{flex:1}
@@ -300,7 +304,7 @@ html:has(#input-bars){scroll-padding-bottom:7rem}
 @media(max-width:1020px){
   #input-bars .bar-row,#input-footer .bar-row{flex-wrap:wrap}
   #input-bars .bar-actions{margin-left:0}
-  #save-id{max-width:12rem}
+  #scheme-name{max-width:12rem}
 }
 @media(max-width:640px){
   #input-bars,#input-footer{padding:0 .5rem}
@@ -455,7 +459,7 @@ html.drawer-open{overflow:hidden}
 body[data-input-start=empty] #empty-title{display:inline}
 /* 開頁的那道門（第二趟，審查第 5 條）："loading" 是還沒判定有沒有存過的方案，跟空畫面藏同一批；只多一行「讀取中…」。
    頂條「打開」旁邊與存檔那一句一起藏（5c 第二趟，審查第 1 條）：門關著時沒有方案開著，那兩句沒有東西可指。訊息列與頂條檢查那一句（#1265 單元 6 搬上頂條）照同一道門藏。 */
-body[data-input-start] :is(main>h1, main>section, #input-footer, .scheme-name, #scheme-menu-button, #save-state, #check-state, .bar-actions, #nav-zones, #open-note, #messages){display:none}
+body[data-input-start] :is(main>h1, main>section, #input-footer, #scheme-menu-button, #save-state, #check-state, .bar-actions, #nav-zones, #open-note, #messages){display:none}
 #boot-note{display:none;max-width:44rem;margin:4rem auto 2rem;color:var(--soft)}
 body[data-input-start=loading] #boot-note{display:block}
 #boot-note.notice{color:var(--bad);font-weight:600}
@@ -507,15 +511,13 @@ body[data-step="03"] #scheme-section{display:none}
 @media (max-width:900px){#scheme-section .roomrow.app-cols{grid-template-columns:minmax(0,1fr)}#scheme-section .app-cols>.app-left{grid-column:1;border-left:0}}
 
 /* ===== 照設計稿 v45 修細（#1342，老闆 11-30「之前的好細膩」）：01 房間與輸入頁外框，跟稿子同寬並排逐格對過。 ===== */
-/* 頂列右邊：方案名字、長 × 寬 × 高、換一個方案（以前頁內那一條方案列與第二排連結都拿掉）。 */
+/* 頂列右邊：房間名字（按了是方案選單）、長 × 寬 × 高（以前頁內那一條方案列與第二排連結都拿掉）。 */
 .app-top .top-scheme{display:flex;align-items:stretch;gap:0;margin:0;padding:0;font-size:13px}
 .app-top .top-scheme>*{display:flex;align-items:center}
-.app-top .scheme-name{font-size:0;gap:0;margin:0;padding-left:16px;border-left:1px solid var(--line-strong)}   /* 「房間方案」三個字只留給讀屏 */
-.app-top #save-id{font-size:13px;font-weight:400;color:var(--ink);padding:0;max-width:14rem}
 .app-top #top-room-size{order:1;padding:0 16px 0 10px;color:var(--fix);white-space:nowrap}
 .app-top #top-room-size:empty{display:none}
-.app-top .top-scheme .bar-anchor{order:2;align-self:stretch}
-.app-top #scheme-menu-button{height:100%;background:none;border:0;border-left:1px solid var(--line-strong);padding:0 14px;color:var(--fix);font-size:13px}
+.app-top .top-scheme .bar-anchor{align-self:stretch}
+.app-top #scheme-menu-button{height:100%;background:none;border:0;border-left:1px solid var(--line-strong);padding:0 10px 0 16px;color:var(--ink);font-size:13px}
 .app-top #scheme-menu-button:hover:not(:disabled){color:var(--ink);box-shadow:none}
 .app-top #scheme-menu,.app-top #template-box{top:100%;right:0;border-radius:0;box-shadow:none;border:1px solid var(--line-strong)}
 .app-top #empty-title{padding:0 16px;color:var(--fix)}

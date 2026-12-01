@@ -2923,6 +2923,8 @@ window.zonePageSaved = (mark) => {
 };
 window.zoneEditMark = () => unsavedMark;
 window.zoneUnsavedLineChanged = () => { if (overviewOpen) renderZoneOverview(); };
+// 刪掉開著的那一份（app.js 的 openAfterDelete）：這一頁畫的是刪掉的那一份，先關掉回輸入頁。
+window.closeZoneOverview = () => { if (overviewOpen) closeOverview(); };
 window.zonePageSay = (text, kind) => {
   const next = kind === "notice" ? text : "";
   if (next === pageSaid) return;

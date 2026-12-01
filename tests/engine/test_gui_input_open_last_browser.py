@@ -18,7 +18,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import open_results, open_scheme
+from tests.engine._input_page_steps import open_other_schemes, open_results, open_scheme
 from tests.engine.test_gui_archive import _bundle
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result
 from tests.engine._input_step import in_step
@@ -59,7 +59,7 @@ def _opened(page: Page, name: str) -> None:
 
 
 def _menu_order(page: Page) -> list[str]:
-    page.locator("#scheme-menu-button").click()
+    open_other_schemes(page)
     names = cast(list[str], page.locator("#home-schemes [data-scheme]").evaluate_all("rows => rows.map(row => row.dataset.scheme)"))
     page.keyboard.press("Escape")
     return names
@@ -107,7 +107,7 @@ def test_a_link_to_a_scheme_that_is_not_saved_says_so_and_opens_the_latest(tmp_p
             note = page.locator("#open-note")
             expect(note).to_be_visible()
             expect(note).to_have_text("沒有打開「ghost-room」：已存的方案裡沒有這一份（可能封存了或改了名字）。"
-                                      f"先開了「{LATEST}」；要別份從「換一個方案」另選")
+                                      f"先開了「{LATEST}」；要別份按頂條房間名字另選")
             expect(page.locator("#zone-page")).to_be_hidden()
             expect(page.locator("#scheme-section")).to_be_visible()
             _assert_quiet(watched)
@@ -260,7 +260,7 @@ def test_the_scheme_menu_still_says_what_each_scheme_has(tmp_path: Path, browser
             page = watched.page
             _opened(page, LATEST)
             page.wait_for_load_state("networkidle")
-            page.locator("#scheme-menu-button").click()
+            open_other_schemes(page)
             expect(page.locator(f'#home-schemes [data-scheme="{LATEST}"]')).to_contain_text("沒貼吸音材料")
             _assert_quiet(watched)
 
