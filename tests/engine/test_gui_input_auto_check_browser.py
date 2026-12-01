@@ -310,7 +310,7 @@ def test_limits_over_turn_the_top_bar_red_select_that_wall_and_jump_to_the_red_z
         zone = in_step(page, "#elevation [data-zone-id=u1v1]")
         expect(zone).to_have_class(re.compile(r"\bzone-red\b"))
         expect(zone).to_be_in_viewport()
-        expect(page.locator("#zone-limits-summary")).to_contain_text(f"有 {red} 條超過限制")
+        expect(page.locator("#zone-limits-summary")).to_contain_text("標紅的區超過限制")
         # 拿掉上限：限制那一半回到沒超過，頂條「檢查通過」，右欄那一句不在。
         _ceiling_cap(page, "")
         expect(check).to_have_attribute("data-kind", "ok")

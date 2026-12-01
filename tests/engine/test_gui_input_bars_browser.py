@@ -74,7 +74,7 @@ READY = "document.body.dataset.inputReady === 'true' && !inputBusy && !document.
 
 
 def test_menu_keyboard_delete_and_template(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """頂條那顆就是房間名字（#1264 IA01c 第二刀）：方向鍵走四項，「打開別間 ▸」展開清單與「救回刪掉的」；
+    """頂條那顆就是房間名字（#1264 IA01c 第二刀）：方向鍵走過「複製這一間」到「打開別間 ▸」，它展開清單與「救回刪掉的」；
     刪掉唯一的一份回空畫面，卡上看得到封存的那一包，再從範本開新的。"""
     _saved(tmp_path, _studio(result))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -85,7 +85,7 @@ def test_menu_keyboard_delete_and_template(tmp_path: Path, browser: Browser, res
         page.wait_for_function(READY)  # 刪掉拿鎖：開頁還沒做完時按會被擋
         expect(trigger).to_have_text(f"{ROOM} ▾")
         trigger.press("ArrowDown")
-        for name in ("開一間新的", "複製這一間", "打開別間 ▸"):
+        for name in ("複製這一間", "打開別間 ▸"):
             expect(page.get_by_role("menuitem", name=name, exact=True)).to_be_focused()
             if name != "打開別間 ▸":
                 page.keyboard.press("ArrowDown")
