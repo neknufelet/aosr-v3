@@ -38,7 +38,8 @@ def _press(page: Page, name: str) -> None:
 
 
 def test_switching_back_before_the_save_returns_ends_on_the_last_pressed_mode(browser: Browser, tmp_path: Path) -> None:
-    """高 3：工作按聆聽，存檔回來前再按工作——最後按的是工作，畫面、範圍、方案都要停在工作。"""
+    """高 3、三審：工作按聆聽，存檔回來前模式鈕灰掉、再按不到（快速切回、連按都不會跟存檔搶先後）；存好之後才收下一下，
+    畫面、範圍、方案每一步都是同一個模式。"""
     data_dir = _data(tmp_path)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
@@ -46,8 +47,14 @@ def test_switching_back_before_the_save_returns_ends_on_the_last_pressed_mode(br
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
             _press(page, "聆聽模式")
-        _press(page, "工作模式")
+        for name in ("工作模式", "聆聽模式"):
+            expect(page.locator("#posture").get_by_role("button", name=name)).to_be_disabled()
+        page.evaluate("() => document.querySelector('#posture [data-posture=working]').click()")
         held.pop().continue_()
+        _settled(page)
+        _shows(page, "聆聽模式", LISTENING)
+        assert _ear(data_dir) == 1.05
+        _press(page, "工作模式")
         _settled(page)
         _shows(page, "工作模式", WORKING)
         assert _ear(data_dir) == 1.2
@@ -206,7 +213,7 @@ def test_the_mode_ranges_do_not_need_the_advanced_parameter_list(browser: Browse
 
 
 def test_a_mode_still_saving_on_one_room_does_not_press_a_button_on_another(browser: Browser, tmp_path: Path) -> None:
-    """複審新高 1：甲按聆聽、存檔還在路上時改讀乙，按乙亮著的工作——不准被當成要換模式、把乙自己改寬的書桌換回預設。"""
+    """複審新高 1：甲按聆聽、存檔還在路上時改讀乙，乙的模式鈕也灰著；硬按乙亮著的工作不准被當成要換模式、把乙自己改寬的書桌換回預設。"""
     data_dir = _data(tmp_path)
     other = f"{NAME}-b"
     document = _stored(data_dir) | {"scheme_id": other}
@@ -222,30 +229,13 @@ def test_a_mode_still_saving_on_one_room_does_not_press_a_button_on_another(brow
         page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", other)
         page.wait_for_function("name => window.searchSchemeName() === name", arg=other)
         _shows(page, "工作模式", WORKING)
-        _press(page, "工作模式")
+        expect(page.locator("#posture").get_by_role("button", name="工作模式")).to_be_disabled()  # 甲還在存：一次只收一下
+        page.evaluate("() => document.querySelector('#posture [data-posture=working]').click()")
         held.pop().continue_()
         _settled(page)
         assert _ear(data_dir) == 1.05
         stored = cast(Record, json.loads((data_dir / "schemes" / f"{other}.json").read_text(encoding="utf-8")))
         assert cast(list[Record], stored["furniture"])[0]["width_m"] == 1.73
-        _clean(page, watched.page_errors + watched.console_errors)
-
-
-def test_four_quick_presses_end_on_the_last_one(browser: Browser, tmp_path: Path) -> None:
-    """複審第 3 條：第一筆存檔扣住時連按「聆聽、工作、聆聽、工作」——最後存著的、亮著的都是工作。"""
-    data_dir = _data(tmp_path)
-    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
-        page = watched.page
-        _shows(page, "工作模式", WORKING)
-        held = _hold_puts(page, NAME)
-        with page.expect_request(lambda request: request.method == "PUT"):
-            _press(page, "聆聽模式")
-        for name in ("工作模式", "聆聽模式", "工作模式"):
-            _press(page, name)
-        held.pop().continue_()
-        _settled(page)
-        _shows(page, "工作模式", WORKING)
-        assert _ear(data_dir) == 1.2
         _clean(page, watched.page_errors + watched.console_errors)
 
 
@@ -263,4 +253,6 @@ def test_coming_back_into_a_mode_by_ear_height_keeps_the_ranges_typed_by_hand(br
             _settled(page)
         expect(page.locator("#posture").get_by_role("button", name="工作模式")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#spacing-high")).to_have_value("1.8")
+        expect(page.locator("#angle-low")).to_have_value("50")  # 夾角沒手改過：回到模式就帶回模式的（三審中）
+        expect(page.locator("#angle-high")).to_have_value("70")
         _clean(page, watched.page_errors + watched.console_errors)

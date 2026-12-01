@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import math
+import tomllib
 from copy import deepcopy
+from pathlib import Path
 from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -51,18 +53,11 @@ FURNITURE_DEFAULTS: dict[str, dict[str, object]] = {
                       "description": "尺寸與底面在天花板下 0.15 公尺：老闆 2026-10-10；材質、中心與角度規則：主對話估，中心在兩喇叭水平中點與主位的中間，深邊順面向軸；勾選時照現況算一次，搜尋時每個候選照自己的喇叭與座位重算水平中心（老闆 2026-10-26），高度與角度照這裡存的值。"},
 }
 CLOUD_CEILING_GAP_M = 0.15
-# 工作／聆聽兩種模式（老闆 12-01）：除了耳高與家具，也帶 02 擺位搜尋的預設範圍（公尺；夾角是度）。
-# 範圍數字老闆 12-01 給（工作近、聆聽遠）；夾角 50–70° 照 stereo_layout.toml 原有的下限與搜尋上限，老闆沒改。
-# 範圍只是搜尋從哪裡找起，不改物理；02 會再裁到房間裡。
+# 工作／聆聽兩種模式（老闆 12-01）：除了耳高與家具，也帶 02 擺位搜尋的預設範圍；範圍數字住 listening_modes.toml。
+MODE_RANGES_FILE = Path(__file__).with_name("listening_modes.toml")
 SHORTCUTS: dict[str, dict[str, object]] = {
-    "working": {"label": "工作", "ear_height_m": 1.20, "sofa": False, "table": "desk",
-                "ranges": {"front_distance_m": {"low": 0.1, "high": 1.2}, "spacing_m": {"low": 1.0, "high": 2.0},
-                           "listening_distance_m": {"low": 0.9, "high": 1.5},
-                           "base_angle_deg": {"low": 50.0, "high": 70.0}}},
-    "listening": {"label": "聆聽", "ear_height_m": 1.05, "sofa": True, "table": "coffee_table",
-                  "ranges": {"front_distance_m": {"low": 0.5, "high": 2.0}, "spacing_m": {"low": 2.0, "high": 4.0},
-                             "listening_distance_m": {"low": 1.5, "high": 3.5},
-                             "base_angle_deg": {"low": 50.0, "high": 70.0}}},
+    "working": {"label": "工作", "ear_height_m": 1.20, "sofa": False, "table": "desk"},
+    "listening": {"label": "聆聽", "ear_height_m": 1.05, "sofa": True, "table": "coffee_table"},
 }
 # 角色、可編輯的種類與相對角；座椅及非零相對角無法由此表單完整表達，保留唯讀。
 ROLES: dict[str, list[str]] = {"sofa": ["sofa"], "table": ["coffee_table", "desk"], "cloud": ["ceiling_cloud"]}
@@ -515,7 +510,10 @@ def mode_ears() -> dict[str, float]:
 
 def mode_ranges(posture: str | None) -> object:
     """這個模式的 02 擺位搜尋預設範圍；認不出模式回 None（02 照現在位置前後放）。"""
-    return None if posture is None else deepcopy(SHORTCUTS[posture]["ranges"])
+    if posture is None:
+        return None
+    with MODE_RANGES_FILE.open("rb") as handle:
+        return tomllib.load(handle)[posture]
 
 
 def current_posture(document: dict[str, object]) -> str | None:

@@ -517,8 +517,8 @@ const NOW = [["now-front", "front_distance_m", "front"], ["now-spacing", "spacin
 let rangesTouched = false;  // 三組距離人手改過（夾角另記：只改夾角不讓距離停止跟著現在位置，Astra 審 #1485 中 9）
 let angleTouched = false;
 let rangesFrom = null;  // 範圍格子是照哪個模式放的（null＝照現在位置或那一場）
-let modeAsked = null;   // {scheme, name}：按了模式鈕、還沒重讀回來的那一下
-window.searchModeAsked = (scheme, name) => { modeAsked = {scheme, name}; };
+let modeAsked = null;   // {scheme, name}：按了模式鈕、還沒做完的那一下（一次只有一下，search_cloud.js 做完就清）
+window.searchModeAsked = (asked) => { modeAsked = asked; };
 window.searchChanged = () => changed();
 // 量法照伺服器 search_jobs.current_layout（layout.py 的 place 倒推）：離前牆取兩支的平均、間距是兩支沿前牆的距離、
 // 離喇叭是主位到兩支連線。讀（這幾格）跟寫（search_cloud.js 搬喇叭）用同一條式子、同一面前牆（Astra 審包三第 3 條：
@@ -624,9 +624,11 @@ function followMode(force = false) {
   const mode = facts.posture ?? null;
   // 手改過的只在「按了模式鈕、存好回來就是那個模式」時整組換；只改耳高剛好變成某個模式，手改的留著（複審新中 2）。
   const pressed = modeAsked?.scheme === schemeId && modeAsked.name === mode;
-  if (pressed) modeAsked = null;
   if (force || pressed) { rangesTouched = false; angleTouched = false; }
-  else if (mode !== rangesFrom && !mode && !angleTouched) putSpan("angle-low", "angle-high", null);
+  else if (mode !== rangesFrom && !angleTouched) {
+    // 只改耳高進出模式：手改的距離留著；夾角沒手改過就跟著模式（進模式帶入、離開清掉）。
+    putSpan("angle-low", "angle-high", mode ? facts.mode_ranges.base_angle_deg : null);
+  }
   if (!rangesTouched) defaultRanges(advancedDefaults);
   rangesFrom = mode;
   checkRanges();
@@ -688,7 +690,11 @@ function checkRanges() {
       else if (lo !== null && hi !== null && lo === hi) flag([lowId, highId], "最近和最遠一樣");  // 搜尋要一段，不收一個點
     };
     // 「現在」那幾格是取到公分顯示的：比的時候讓半公分（複審新中 5：真的間距沒出界，顯示的 3.80 比 3.796 大就擋）。
-    const one = (id, top, word) => { const v = value(id); if (v !== null && (v <= 0 || v > top + 0.005)) flag([id], word); };
+    // 只放過沒動過的那一格（照方案填的）；人手打的照實比（三審：手填 3.80 越過 3.796 不准放行）。
+    const one = (id, top, word) => {
+      const v = value(id), slack = v === nowShown[id] ? 0.005 : 1e-9;
+      if (v !== null && (v <= 0 || v > top + slack)) flag([id], word);
+    };
     one("now-front", deep, "喇叭超出房間");
     one("now-spacing", wide - cabinet, "兩支喇叭超出側牆");
     if (!bad.has("now-front")) one("now-listen", deep - (value("now-front") ?? 0), "座位超出後牆");
@@ -830,7 +836,7 @@ let starting = false;
 window.searchStarting = () => starting;
 function holdModes(on) {  // 開跑那一段模式鈕灰掉（複審新低 7：看起來能按、按了卻沒反應）
   starting = on;
-  for (const button of document.querySelectorAll("#posture button")) button.disabled = on;
+  window.drawSearchModes?.();
 }
 async function start() {
   if (starting) return;
