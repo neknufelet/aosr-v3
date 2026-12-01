@@ -529,15 +529,9 @@ def _at_moving_edge(value: float, old: float, new: float) -> bool:
     return new != old and abs(value - old) <= RESIZE_EDGE_M + math.ulp(old)
 
 
-def _resize_wall(entries: list[dict[str, object]], wall: str, width: float, height: float) -> dict[str, object]:
-    """方案座標沿房間正軸；每面用仍保留的分區外緣當舊尺寸，縮不下的面可在下一次重新調。"""
-    rectangles = _old_rectangles(entries)
-    if len(rectangles) != len(entries):
-        raise ZoneCutError(SHAPE_ERROR)
-    old_w = max(box.u_m[1] for box, _ in rectangles)
-    old_h = max(box.v_m[1] for box, _ in rectangles)
-    if (width, height) == (old_w, old_h):
-        return {}
+def _anchored(rectangles: Sequence[MaterialBox], width: float, height: float, old_w: float,
+              old_h: float) -> list[MaterialBox] | None:
+    """貼著移動那一邊的區跟著伸縮，其餘不動（框的大小不變）；放不進新的牆面、縮得太窄或會碰到鄰區回 None（改整面照比例縮）。"""
     resized: list[MaterialBox] = []
     for box, material in rectangles:
         key = box.id
@@ -546,12 +540,40 @@ def _resize_wall(entries: list[dict[str, object]], wall: str, width: float, heig
         new = Box(key, (u0, width if _at_moving_edge(u1, old_w, width) else u1),
                   (v0, height if _at_moving_edge(v1, old_h, height) else v1))
         if u0 >= width or v0 >= height or new.u_m[1] > width or new.v_m[1] > height:
-            return {"blocked": key, "reason": "超出目前的牆面"}
+            return None
         if (width < old_w or height < old_h) and too_small(new):
-            return {"blocked": key, "reason": f"寬或高不到最小邊 {MIN_SIDE_M:g} 公尺"}
+            return None
         if (u0 > 0 and _at_moving_edge(u0, old_w, width)) or (v0 > 0 and _at_moving_edge(v0, old_h, height)):
-            return {"blocked": key, "reason": "距牆邊在 1 毫米內，調整後會與鄰區重疊"}
+            return None
         resized.append((new, material))
+    return resized
+
+
+def _scaled(rectangles: Sequence[MaterialBox], width: float, height: float, old_w: float,
+            old_h: float) -> list[MaterialBox]:
+    """整面照比例縮放（房間改小、框放不進去時）：相鄰的區共用同一條邊，照同一個算式換算還是同一條，蓋滿不重疊照舊；
+    原本貼著牆邊的那一條正好落在新的牆邊。縮完太窄的區照樣縮（03 的限制標紅，KKT 12-01：03 的問題不准擋 01 存檔）。"""
+    def at(value: float, old: float, new: float) -> float:
+        return value if old == new else new if value == old else value * new / old
+    return [(Box(box.id, (at(box.u_m[0], old_w, width), at(box.u_m[1], old_w, width)),
+                 (at(box.v_m[0], old_h, height), at(box.v_m[1], old_h, height))), material)
+            for box, material in rectangles]
+
+
+def _resize_wall(entries: list[dict[str, object]], wall: str, width: float, height: float) -> dict[str, object]:
+    """方案座標沿房間正軸；每面用仍保留的分區外緣當舊尺寸。先照舊只動貼著移動那一邊的區；放不進新的牆面（房間改小、
+    中間的框超出去）就整面照比例縮進牆內（回 ``scaled``），不叫人一區一區改；縮完太窄的區留給 03 標紅，不擋。"""
+    rectangles = _old_rectangles(entries)
+    if len(rectangles) != len(entries):
+        raise ZoneCutError(SHAPE_ERROR)
+    old_w = max(box.u_m[1] for box, _ in rectangles)
+    old_h = max(box.v_m[1] for box, _ in rectangles)
+    if (width, height) == (old_w, old_h):
+        return {}
+    resized = _anchored(rectangles, width, height, old_w, old_h)
+    scaled = resized is None
+    if resized is None:
+        resized = _scaled(rectangles, width, height, old_w, old_h)
     # 跟畫框共用補滿。用調整後的矩形辨認原區，讓自動代號、材料和做法一起沿用；
     # 匯入的方案可能手動細分過補滿格，這些既有接縫也必須保留。
     moved = [box for box, _ in resized]
@@ -563,7 +585,8 @@ def _resize_wall(entries: list[dict[str, object]], wall: str, width: float, heig
     if filled.problems or any((box.u_m, box.v_m) not in bounds for box in filled.zones):
         return {"blocked": moved[0].id, "reason": "調整後的分區無法無縫蓋滿這一面"}
     sources = _inherited(filled, resized, resized[0][1])
-    return {"zones": {sources[box.id][0]: {"u_m": box.u_m, "v_m": box.v_m} for box in filled.zones}}
+    return {"zones": {sources[box.id][0]: {"u_m": box.u_m, "v_m": box.v_m} for box in filled.zones},
+            **({"scaled": True} if scaled else {})}
 
 
 async def zone_resize(request: Request) -> Response:

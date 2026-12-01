@@ -53,6 +53,23 @@
     // 頁面自己的頂列小工具（輸入頁：房間名字那顆選單、尺寸）排在材料庫左邊。
     const tools = document.querySelector("[data-top-tools]");
     if (tools) top.insertBefore(tools, more);
+    // 「開新房間」每一頁都在頂列（老闆 12-01 找不到）：輸入頁自己有那一顆（打開範本那一塊），別頁是一顆白框連結，
+    // 回輸入頁、開頁就打開那一塊（app.js 看網址的 ?new）。
+    if (!document.getElementById("choose-template")) {
+      const fresh = Object.assign(document.createElement("a"), {className: "top-new", href: "/?new=1", textContent: "開新房間"});
+      // 這一頁還有排隊沒存完的改動（02 的天雲，search_cloud.js 的 pendingSaves）：先等存好再走，存不成就留下。
+      // 只接一般的左鍵；新分頁開、按著鍵點照瀏覽器自己的。
+      fresh.addEventListener("click", async (event) => {
+        const waiting = window.pendingSaves?.();
+        if (!waiting || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        fresh.setAttribute("aria-busy", "true");
+        const saved = await waiting;
+        fresh.removeAttribute("aria-busy");
+        if (saved) location.assign(fresh.href);
+      });
+      top.insertBefore(fresh, more);
+    }
   }
   // 01、02、03 是同一份方案的三步：按下去的那一刻帶上現在這一份（網址的 ?scheme=，輸入頁上是開著的那一份），
   // 不然另一頁會開最近存的別份。先接住（capture），比各頁自己的處理先改好網址。
