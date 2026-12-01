@@ -918,7 +918,7 @@ async function newSchemeSteps(name, template, label) {
   // 要範本、存檔、重讀清單、打開一路鎖著（審查第 4 條）：中間不留空窗給第二下「開一份新的」「打開」「儲存」「另存」「計算」。
   const opened = await holdInput(async () => {
     try {
-      const example = await api(`/api/example?template=${encodeURIComponent(template)}`);
+      const example = await api(`/api/example?template=${encodeURIComponent(template)}&new=1`);
       await api(`/api/schemes/${encodeURIComponent(name)}`, "PUT", {...example.scheme, scheme_id: name}, {"If-None-Match": "*"});
     } catch (error) { problem = errorText(error); return false; }
     stored = true;

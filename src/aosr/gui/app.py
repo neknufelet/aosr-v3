@@ -67,6 +67,7 @@ from aosr.reporting.display import impedance_multiple
 from aosr.reporting.compare import comparison_problems
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint, short_fingerprint
 from aosr.materials.construction_models import ConstantImpedance
+from aosr.materials.library import builtin_entries, fixed_surface
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.evaluation import LoadedResult, ResultStanding, load_result
 from aosr.reporting.physics_identity import physics_identity
@@ -173,6 +174,22 @@ def _problems_response(problems: tuple[SchemeProblem, ...], document: object) ->
 # 輸入頁「範本」選單的兩份：第二階段的參考房、第一階段的六面 30ρc 全向聲源範本（#558）。
 # 參考房給網頁用置中那份（兩支喇叭的中線在房間正中，#1276）；考卷與計算身分用的原檔不動。
 TEMPLATES = {"reference": "scheme_reference_room_centred.json", "stage_one": "scheme_stage_one_template.json"}
+# 開一間新的（?new=1）時參考範本六面換成這一筆（老闆 11-30：初始材質預設一般硬牆面，不帶範本測試用的 4ρc）。
+NEW_ROOM_SURFACE = "hard_surface_average"
+
+
+def _on_hard_walls(scheme: Scheme) -> Scheme:
+    """六面各整面一區、材料是 ``NEW_ROOM_SURFACE`` 那一筆；其他照範本。"""
+    entry, = [item for item in builtin_entries() if item.id == NEW_ROOM_SURFACE]
+    surface = fixed_surface(entry)
+    if surface is None:
+        raise ValueError(f"材料庫的「{NEW_ROOM_SURFACE}」不是整面的材料")
+    document = scheme.model_dump(mode="json")
+    scene = document["scene"]
+    walls = scene.pop("impedance_pa_s_per_m_by_wall") or {}
+    material = surface.model_dump(mode="json")
+    scene["surface_zones_by_wall"] = {wall: [{"area": "whole_wall", "material": material}] for wall in walls}
+    return Scheme.model_validate(document)
 
 
 def _bad(exc: Exception, code: int = 400) -> JSONResponse:
@@ -424,6 +441,8 @@ class GuiHandlers:
             return _bad(ValueError(f"不認得的範本：{name}"))
         loaded: object = json.loads((repo_root() / "blueprint" / TEMPLATES[name]).read_text(encoding="utf-8"))
         scheme = Scheme.model_validate(loaded)
+        if name == "reference" and request.query_params.get("new") == "1":
+            scheme = _on_hard_walls(scheme)
         # 峰谷配對容差：同種的兩個峰（或兩個谷）中心頻率相差不超過它就算同一個，
         # 左右聲道之間（src/aosr/scoring/channel_matching.py::_matched_features）與
         # 座位之間（src/aosr/scoring/listening_area.py::_matched_pairs）都用它；
