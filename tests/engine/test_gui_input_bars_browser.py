@@ -9,7 +9,7 @@ from pathlib import Path
 from playwright.sync_api import Browser, expect
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import archive_scheme, close_results, new_from_template, open_example_scheme, open_save_as, open_scheme, reveal, scheme_open_button
+from tests.engine._input_page_steps import archive_scheme, close_results, new_from_template, open_scheme, reveal, scheme_open_button
 from tests.engine.test_scheme_pipeline import _run_control
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _copy_runner, _open, _serve, browser, result
@@ -38,11 +38,9 @@ def test_saved_idle_and_sticky_results_jump(tmp_path: Path, browser: Browser, re
         page.set_viewport_size({"width": 1440, "height": 900})
         open_scheme(page, ROOM)
         expect(page.locator("#save-id")).to_have_value(ROOM)
-        expect(page.locator("#save-state")).to_have_text("都存好了（還沒算過）")
+        expect(page.locator("#save-state")).to_have_text("都存好了")
         expect(in_step(page, "#next-title")).to_have_text("改好了就選一個往下走")
         expect(in_step(page, "#zone-to-search-note")).to_contain_text("交出 1 區最佳化材料")
-        page.locator("#save").click()
-        expect(page.locator("#save-feedback")).to_have_text("方案沒有變動")
         page.locator("#show-results").click()
         expect(page.locator("#results-title")).to_be_in_viewport()
         close_results(page)
@@ -52,27 +50,7 @@ def test_saved_idle_and_sticky_results_jump(tmp_path: Path, browser: Browser, re
         _assert_quiet(watched)
 
 
-def test_dirty_copy_cancel_and_save(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    path = _saved(tmp_path, _studio(result))
-    with _serve(tmp_path) as base, _open(browser, base) as watched:
-        page = watched.page
-        open_example_scheme(page, base, tmp_path)
-        open_scheme(page, ROOM)
-        expect(page.locator("#save-id")).to_have_value(ROOM)
-        in_step(page, "#room-Lz").fill("3.7")
-        expect(page.locator("#save-state")).to_have_text("有改動還沒存：房間高度")
-        open_save_as(page)
-        page.locator("#save-as-id").fill("無效名字")
-        expect(page.locator("#save-as-note")).to_contain_text("中文")
-        page.locator("#cancel-save-as").click()
-        expect(page.locator("#save-as-id")).to_be_hidden()
-        page.locator("#save").click()
-        expect(page.locator("#save-state")).to_have_text("都存好了（還沒算過）")
-        assert json.loads(path.read_text())["scene"]["room_m"]["Lz"] == 3.7
-        _assert_quiet(watched)
-
-
-def test_locked_then_edited_requires_a_copy(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+def test_locked_then_edited_saves_as_a_new_name(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
     room = _studio(result)
     _saved(tmp_path, room)
     _bundle(tmp_path, room, "1" * 32)
@@ -81,15 +59,14 @@ def test_locked_then_edited_requires_a_copy(tmp_path: Path, browser: Browser, re
         page = watched.page
         open_scheme(page, ROOM)
         expect(page.locator("#save-id")).to_have_value(ROOM)
-        expect(page.locator("#save-state")).to_have_text("算過了，內容鎖住留著比較")
-        expect(page.locator("#lock-bar")).to_contain_text("鎖住留著比較")
-        expect(page.locator("#save")).to_be_hidden()
+        expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
         expect(in_step(page, "#calculate")).to_be_enabled()
         expect(in_step(page, "#zone-to-search")).to_be_enabled()
         reveal(page, "#speaker-left-x").fill("1.62")
-        expect(in_step(page, "#calculate")).to_be_disabled()
-        expect(in_step(page, "#zone-to-search")).to_be_disabled()
-        expect(in_step(page, "#next-note")).to_have_text("改了以後先按頁底「另存新名字」存成新的一份，才能再算")
+        reveal(page, "#speaker-left-x").press("Tab")
+        expect(page.locator("#save-id")).to_have_value(f"{ROOM}-2")
+        expect(in_step(page, "#calculate")).to_be_enabled()
+        expect(in_step(page, "#zone-to-search")).to_be_enabled()
         _assert_quiet(watched)
 
 
@@ -107,8 +84,11 @@ def test_menu_keyboard_archive_and_template(tmp_path: Path, browser: Browser, re
         page.keyboard.press("Escape")
         expect(trigger).to_be_focused()
         expect(page.get_by_role("menu")).to_be_hidden()
-        open_scheme(page, ROOM)
+        # 只存了這一份：開頁就開著它，不再按一次「打開」。以前多按的那一次跟封存賽跑——名字本來就對，等名字等不到
+        # 「打開做完」；封存先寫上「已封存」，晚到的打開收尾又把那一句藏起來（12-01 主線 shard-e 紅）。
         expect(page.locator("#save-id")).to_have_value(ROOM)
+        page.wait_for_function("document.body.dataset.inputReady === 'true' && !inputBusy"
+                               " && !document.querySelector('main').inert")  # 封存拿鎖：開頁還沒做完時按會被擋
         page.on("dialog", lambda dialog: dialog.accept())
         archive_scheme(page, ROOM)
         expect(page.locator("#scheme-archive-notice")).to_be_visible()
@@ -117,7 +97,7 @@ def test_menu_keyboard_archive_and_template(tmp_path: Path, browser: Browser, re
         expect(page.locator("#archived-packages-list")).to_contain_text(ROOM)
         new_from_template(page, "stage-copy", "stage_one")
         expect(page.locator("#open-note")).to_have_text("已從範本「第一階段範本」開一份新的「stage-copy」，存好了")
-        expect(page.locator("#save-state")).to_have_text("都存好了（還沒算過）")
+        expect(page.locator("#save-state")).to_have_text("都存好了")
         expect(page.locator("#scheme-archive-notice")).to_be_hidden()
         _assert_quiet(watched)
 
@@ -130,8 +110,7 @@ def test_running_pill_and_stop(tmp_path: Path, browser: Browser, result: SchemeR
         open_scheme(page, ROOM)
         expect(page.locator("#save-id")).to_have_value(ROOM)
         in_step(page, "#calculate").click()
-        expect(page.locator("#save-state")).to_have_text("正在算，這一份已鎖住")
-        expect(page.locator("#lock-bar")).to_contain_text("這一份正在算")
+        expect(page.locator("#save-state")).to_have_text("正在算，改了會存成新的一份")
         expect(in_step(page, "#next-title")).to_contain_text("正在算這一份：已跑")
         expect(in_step(page, "#calculate")).to_be_hidden()
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
@@ -150,7 +129,7 @@ def test_done_opens_this_result(tmp_path: Path, browser: Browser, result: Scheme
         in_step(page, "#calculate").click()
         link = page.get_by_role("link", name="算好了 ▸ 看結果")
         expect(link).to_be_visible()
-        expect(page.locator("#save-state")).to_have_text("算過了，內容鎖住留著比較")
+        expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
         href = link.get_attribute("href")
         assert href and href.startswith("/results/")
         link.click()
@@ -167,40 +146,12 @@ def test_failed_shows_reason_log_and_retry(tmp_path: Path, browser: Browser, res
         expect(page.locator("#save-id")).to_have_value(ROOM)
         in_step(page, "#calculate").click()
         expect(in_step(page, "#next-title")).to_have_text("沒算完：測試房的計算被中斷")
-        expect(page.locator("#save-state")).to_have_text("都存好了（還沒算過）")
+        expect(page.locator("#save-state")).to_have_text("都存好了")
         page.get_by_text("看出錯紀錄", exact=True).click()
         expect(in_step(page, "#run-log-text")).to_have_text("測試房的計算被中斷")
-        expect(page.locator("#save")).to_be_visible()
         with page.expect_response(lambda r: r.url.endswith("/api/runs") and r.request.method == "POST") as retry:
             page.get_by_role("button", name="再算一次").click()
         assert retry.value.ok
-        _assert_quiet(watched)
-
-
-def test_switching_dirty_scheme_can_cancel_discard_or_save(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    first = _saved(tmp_path, _studio(result))
-    _saved(tmp_path, result)
-    other = result.scheme.scheme_id
-    with _serve(tmp_path) as base, _open(browser, base) as watched:
-        page = watched.page
-        open_scheme(page, ROOM)
-        expect(page.locator("#save-id")).to_have_value(ROOM)
-        in_step(page, "#room-Lz").fill("3.6")
-        original = first.read_bytes()
-        scheme_open_button(page, other).click()
-        page.get_by_role("dialog").get_by_text("取消").click()
-        expect(in_step(page, "#room-Lz")).to_have_value("3.6")
-        scheme_open_button(page, other).click()
-        page.get_by_role("dialog").get_by_text("不存走").click()
-        expect(page.locator("#save-id")).to_have_value(other)
-        assert first.read_bytes() == original
-        open_scheme(page, ROOM)
-        expect(page.locator("#save-id")).to_have_value(ROOM)
-        in_step(page, "#room-Lz").fill("3.8")
-        scheme_open_button(page, other).click()
-        page.get_by_role("dialog").get_by_text("存了再走").click()
-        expect(page.locator("#save-id")).to_have_value(other)
-        assert json.loads(first.read_text())["scene"]["room_m"]["Lz"] == 3.8
         _assert_quiet(watched)
 
 

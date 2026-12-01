@@ -10,7 +10,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
-from tests.engine._input_page_steps import scripted_open_scheme
+from tests.engine._input_page_steps import no_autosave, scripted_open_scheme
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -39,6 +39,7 @@ def _wait_routes(page: Page, held: list[Route], count: int) -> None:
 def _press_search_with_one_more_zone_ready(page: Page, sent: list[str]) -> tuple[dict[str, float], dict[str, float]]:
     """一區已經最佳化材料；另一區切換做法後又選回原樣。回圖上另一區與套用鈕的位置（等一下拿真滑鼠去點）。"""
     _open_overview(page)
+    no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；背景自動存檔重讀清單會被扣住結果清單那一手接走
     _settled(page)
     _click_zone(page, "yL/z3")
     page.locator("#zone-panel-mode-search").check()
@@ -150,6 +151,7 @@ def test_the_words_of_a_blocked_send_to_search_are_still_there_after_what_blocke
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
+        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         _settled(page)
         _click_zone(page, "yL/z3")
         page.locator("#zone-panel-mode-search").check()
@@ -204,6 +206,7 @@ OTHER = "send-other"
 def _blocked_with_the_batch_still_out(page: Page) -> tuple[_Held, _Held]:
     """走到「開始挑材料被擋、那一句寫上去了、擋住它的那一批還扣著（整頁鎖著）」。回那一批與它的平面圖檢查兩個扣住器。"""
     _open_overview(page)
+    no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
     _settled(page)
     _click_zone(page, "yL/z3")
     page.locator("#zone-panel-mode-search").check()
@@ -304,6 +307,7 @@ def test_a_scheme_swapped_in_by_the_page_itself_before_the_jump_is_not_what_the_
         page = watched.page
         sent: list[str] = []
         _press_search_with_one_more_zone_ready(page, sent)
+        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         results = _hold_gets(page, "**/api/results")
         jumps: list[str] = []
         page.on("request", lambda request: jumps.append(request.url) if "/gradient" in request.url else None)
@@ -314,10 +318,12 @@ def test_a_scheme_swapped_in_by_the_page_itself_before_the_jump_is_not_what_the_
         _wait_routes(page, results, 1)
         assert page.evaluate("[document.getElementById('zone-page').inert, inputBusy]") == [True, True]
         assert sent == []
-        with page.expect_response("**/api/zone-material/batch") as batch:
-            page.locator("#zone-panel-apply").evaluate("node => node.click()")
-        assert batch.value.ok and len(sent) == 1
-        page.wait_for_function("!inputBusy")
+        # 鎖著時頁面程式自己按套用：不拿別人的鎖、也不在做完時放掉它（審查 #1443 第 1 條），一批都沒送。
+        page.locator("#zone-panel-apply").evaluate("node => node.click()")
+        page.wait_for_timeout(300)
+        assert sent == [] and page.evaluate("[document.getElementById('zone-page').inert, inputBusy]") == [True, True]
+        # 第二道（samePage）：假設鎖還是漏了、頁面換了另一份方案，跳頁那一段照樣認得出來、不跳。
+        page.evaluate("inputBusy = false; document.querySelector('main').inert = false; document.getElementById('zone-page').inert = false")
         scripted_open_scheme(page, OTHER)
         page.wait_for_function("name => scheme.scheme_id === name && !inputBusy", arg=OTHER)
         results[0].continue_()
@@ -354,6 +360,7 @@ def test_combined_search_holds_selection_until_check_finishes(tmp_path: Path, br
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
+        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
         _settled(page)
         _click_zone(page, "yL/z1")
         page.locator("#zone-panel-mode-search").check()

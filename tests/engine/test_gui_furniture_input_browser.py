@@ -5,7 +5,7 @@ from playwright.sync_api import Browser
 from typing import cast
 
 from aosr.reporting.scheme import Scheme
-from tests.engine._input_page_steps import open_example_scheme, open_scheme, reveal
+from tests.engine._input_page_steps import open_example_scheme, open_scheme, press_save, reveal
 from tests.engine import _furniture_cases as schemes
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _assert_quiet, _assert_text_is_formatted, _open, _serve, browser as browser
@@ -66,7 +66,7 @@ def test_input_furniture_notice_is_visible_paragraph_and_save_preserves_furnitur
             "其餘唯讀列出並原樣保留。平面圖與側面圖照方案檔畫。")
         with page.expect_response(lambda response: response.url.endswith("/api/schemes/loaded")
                                   and response.request.method == "PUT") as saved:
-            page.locator("#save").click()
+            press_save(page)
         assert saved.value.ok
         assert Scheme.model_validate_json(path.read_text()).furniture == scheme.furniture
         _assert_quiet(watched)
@@ -97,7 +97,7 @@ def test_input_furniture_notice_is_cleared_when_a_plain_scheme_is_opened_next(br
         before = Scheme.model_validate_json(plain.read_text())
         with page.expect_response(lambda response: response.url.endswith("/api/schemes/plain")
                                   and response.request.method == "PUT") as saved:
-            page.locator("#save").click()
+            press_save(page)
         assert saved.value.ok
         assert before.furniture is None
         assert Scheme.model_validate_json(plain.read_text()).furniture == before.furniture

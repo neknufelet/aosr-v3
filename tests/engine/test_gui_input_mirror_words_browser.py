@@ -19,7 +19,7 @@ from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.gui.zone_symmetry import Axis, symmetry_axis
 from aosr.reporting.scheme import Scheme
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._input_page_steps import reveal
+from tests.engine._input_page_steps import no_autosave, reveal
 from tests.engine._surface_zone_cases import room109_document
 from tests.engine._zone_symmetry_room import HEIGHT, LENGTH, NAME, searching, symmetry_document
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
@@ -260,6 +260,7 @@ def test_delete_pair_before_limits_reply(tmp_path: Path, browser: Browser, undo:
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, NAME)
+        no_autosave(page)  # 下面接「下一筆 /api/plan」；背景自動存檔先問的那一筆不能被它接走
         in_step(page, "#elevation-wall-y0").click()
         _settled(page)
         if undo:
@@ -340,6 +341,7 @@ def test_changing_placement_expires_centring_in_both_views(tmp_path: Path, brows
         page = watched.page
         page.set_viewport_size({"width": 1440, "height": 900})
         _open_scheme(page, NAME)
+        no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         in_step(page, "#elevation-wall-y0").click()
         page.get_by_role("button", name="將喇叭與座位一起置中").click()
         expect(in_step(page, "#elevation-banner")).to_contain_text("已置中")

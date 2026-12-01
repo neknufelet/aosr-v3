@@ -153,9 +153,8 @@ input[readonly]{background:var(--sunk);border-color:var(--line-strong);color:var
 /* 「打開」與「另存新名字」的結果寫在按鈕旁邊（這兩列在頁面最上面，底下的訊息列看不到）：按鈕右邊留得下
    28 字寬就貼著按鈕、長句在那裡折行（多條問題一條一行）；「打開」那一列右邊只剩一小段，擠進去會折成
    四、五行窄條，就整句換到這一列正下方、用整列的寬。顏色用共用的 .ok／.notice。 */
-#open-note,#save-as-note{flex:1 1 28rem;white-space:pre-line}
+#open-note{flex:1 1 28rem;white-space:pre-line}
 /* 新名字格裡的灰字提示（收哪些字）整句看得到。 */
-#save-as-id{min-width:14em}
 /* 名稱表載不到的說明：白話那一句用警示色；技術細節摺起來，打開後是一般字。 */
 #labels-notice{margin-bottom:.75rem}
 #labels-notice p{margin:.3rem 0}
@@ -270,12 +269,12 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 #save-id{display:block;field-sizing:content;max-width:16rem;min-width:6rem;font-weight:700;font-size:1rem;padding:0;color:var(--ink);border:0;background:transparent;text-overflow:ellipsis}
 #save-state{background:var(--sunk);color:var(--soft);border-radius:1rem;padding:.3rem .65rem;font-size:.85rem}
 #save-state[data-kind=saved]{background:var(--sunk);color:var(--good)}
-#save-state[data-kind=dirty]{background:var(--sunk);color:var(--warn)}
-#save-state[data-kind=locked],#lock-bar{color:var(--soft);background:var(--sunk)}
-#lock-bar{padding:.45rem 1rem;margin:0 -1rem;font-size:.94rem}
+#save-state[data-kind=dirty]{background:var(--sunk);color:var(--soft)}
+#save-state[data-kind=stuck]{background:var(--sunk);color:var(--warn)}
+#save-state[data-kind=locked]{color:var(--soft);background:var(--sunk)}
 .bar-anchor{position:relative}
 #input-bars button,#show-results{background:var(--panel);border:1px solid var(--line-strong);color:var(--ink);padding:.45rem .75rem;border-radius:6px;font:inherit;text-decoration:none}
-#input-bars #save-as,#calculate{background:var(--ink);color:var(--sunk);border-color:var(--ink)}
+#calculate{background:var(--ink);color:var(--sunk);border-color:var(--ink)}
 #scheme-menu,.bar-popup{position:absolute;z-index:2;top:calc(100% + .4rem);min-width:18rem;max-width:min(34rem,90vw);background:var(--panel);border:1px solid var(--line-strong);border-radius:.5rem;box-shadow:0 .4rem 1.4rem var(--shade);padding:.75rem}
 #scheme-menu{width:min(26rem,84vw);max-height:60vh;overflow-y:auto}
 #scheme-menu strong{font-size:.85rem;color:var(--soft)}
@@ -285,10 +284,7 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 #scheme-menu button:hover,#scheme-menu button:focus-visible{background:var(--sunk)}
 #scheme-menu [hidden]{display:none}
 #home-schemes small,.bar-row small{display:block;font-size:.82rem;font-weight:400;color:var(--soft)}
-#save-as-box{right:0;white-space:normal;min-width:min(25rem,88vw)}
-#save-as-box label{display:block}
-#save-as-note:not(:empty){display:block;margin:.5rem 0}
-#open-note:not(:empty),#save-feedback:not(:empty){padding-bottom:.4rem}
+#open-note:not(:empty){padding-bottom:.4rem}
 #input-footer .bar-row{align-items:center}
 .bar-prompt{flex:1}
 #input-footer small{margin-top:.2rem;max-width:30rem}
@@ -311,7 +307,7 @@ html:has(#input-bars){scroll-padding-bottom:7rem}
   .bar-row,.bar-actions{gap:.3rem}
   .bar-actions{flex-wrap:wrap}
   #input-bars button,#show-results,#input-footer button{font-size:.85rem;padding:.35rem .5rem}
-  #scheme-menu,#template-box,#save-as-box{position:fixed;top:auto;left:4vw;right:auto;min-width:0;width:86vw}
+  #scheme-menu,#template-box{position:fixed;top:auto;left:4vw;right:auto;min-width:0;width:86vw}
   #input-footer .bar-prompt{flex-basis:100%}
   .input-nav{overflow-x:auto;white-space:nowrap}
 }
@@ -323,7 +319,6 @@ html:has(#input-bars){scroll-padding-bottom:7rem}
 #input-bars #check-state .check-go{background:none;border:0;padding:0;color:var(--bad);font:inherit;text-decoration:underline;cursor:pointer}
 #save-state::before{content:"";display:inline-block;width:.5em;height:.5em;margin-right:.45em;border-radius:50%;background:currentColor;vertical-align:.1em}
 #input-bars,#input-footer{border-inline:0;border-radius:0;padding-inline:22px}
-#lock-bar{margin-inline:-22px;padding-inline:22px}
 #input-footer [hidden]{display:none}
 #input-footer[data-state=done] #next-title{color:var(--good)}
 #input-footer[data-state=failed] #next-title{color:var(--bad)}
@@ -460,7 +455,7 @@ html.drawer-open{overflow:hidden}
 body[data-input-start=empty] #empty-title{display:inline}
 /* 開頁的那道門（第二趟，審查第 5 條）："loading" 是還沒判定有沒有存過的方案，跟空畫面藏同一批；只多一行「讀取中…」。
    頂條「打開」旁邊與存檔那一句一起藏（5c 第二趟，審查第 1 條）：門關著時沒有方案開著，那兩句沒有東西可指。訊息列與頂條檢查那一句（#1265 單元 6 搬上頂條）照同一道門藏。 */
-body[data-input-start] :is(main>h1, main>section, #input-footer, .scheme-name, #scheme-menu-button, #save-state, #check-state, .bar-actions, #lock-bar, #nav-zones, #open-note, #messages, #save-feedback){display:none}
+body[data-input-start] :is(main>h1, main>section, #input-footer, .scheme-name, #scheme-menu-button, #save-state, #check-state, .bar-actions, #nav-zones, #open-note, #messages){display:none}
 #boot-note{display:none;max-width:44rem;margin:4rem auto 2rem;color:var(--soft)}
 body[data-input-start=loading] #boot-note{display:block}
 #boot-note.notice{color:var(--bad);font-weight:600}
@@ -524,10 +519,9 @@ body[data-step="03"] #scheme-section{display:none}
 .app-top #scheme-menu-button:hover:not(:disabled){color:var(--ink);box-shadow:none}
 .app-top #scheme-menu,.app-top #template-box{top:100%;right:0;border-radius:0;box-shadow:none;border:1px solid var(--line-strong)}
 .app-top #empty-title{padding:0 16px;color:var(--fix)}
-/* 頁頂只剩訊息與「算過了、鎖住」一行小字：不再是一整條帶底色的橫條。 */
+/* 頁頂只剩「打開」沒成的那一句：不再是一整條帶底色的橫條。 */
 #input-bars{position:static;background:none;border:0;box-shadow:none;border-radius:0;padding:0 20px}
-#input-bars:not(:has(:is(#open-note,#save-feedback):not(:empty),#lock-bar:not([hidden]))){display:none}
-#lock-bar{background:none;margin:0!important;padding:8px 0 0!important;font-size:12.5px;color:var(--faint)}
+#input-bars:not(:has(#open-note:not(:empty))){display:none}
 /* 01：左圖右欄，右欄 640 分兩小欄，段與段只用一條細線分開。 */
 #scheme-section .roomrow.app-cols{grid-template-columns:minmax(0,1fr) 640px}
 #scheme-section .app-cols>.app-center{padding:18px 20px;display:flex;flex-direction:column;gap:8px;background:none}

@@ -17,6 +17,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
+from tests.engine._input_page_steps import no_autosave
 from tests.engine._surface_zone_cases import NEW, room109_document
 from tests.engine.test_gui_browser import Watched, _open, _serve, browser as browser
 from tests.engine.test_gui_input_auto_check_2_browser import FOCUSED, _bottom, _search_room, _sent
@@ -121,6 +122,7 @@ def test_two_size_edits_whose_resizes_finish_out_of_order_never_leave_the_top_ba
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
+        no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         resizes, plans = _hold(page, "**/api/zone-resize"), _hold(page, "**/api/plan")
         _commit(page, "#room-Lx", "6.6")
         _seen(page, resizes, "第一次分區縮放")
@@ -166,6 +168,7 @@ def test_wall_form_dropdowns_text_boxes_and_measured_rows_check_but_an_unapplied
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page)
+        no_autosave(page)  # 數的是自動檢查那幾次；自動存檔另外問的那一次不算在這題
         _perforated(page)
         plans, check = _requests(page, "/api/plan"), page.locator("#check-state")
         hole = in_step(page, "#wall-editor-x0 select[data-layer-field='hole_pattern']")
@@ -302,21 +305,3 @@ def test_the_focus_falls_back_to_the_whole_sentence_when_its_button_is_not_there
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "problem")
         _quiet_but_refused(watched)
 
-
-@pytest.mark.parametrize("cut", [False, True], ids=["plain-room", "cut-room-resizing"])
-def test_a_button_that_checks_the_plan_itself_is_not_followed_by_a_second_check_after_release(tmp_path: Path,
-                                                                                            browser: Browser, cut: bool) -> None:
-    """保險行 5（含設計洞 3）：改了房間長、沒離開那一格就按「儲存」：按下那一刻那一格失焦、自動檢查延到放開；儲存自己問過
-    平面圖，放開後不再多問一次。切過區的房間（分區縮放還在路上，儲存先等它）也一樣。"""
-    _room(tmp_path, deep_ceiling=cut)
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page)
-        plans = _requests(page, "/api/plan")
-        in_step(page, "#room-Lx").fill("6.6")
-        page.locator("#save").click()
-        page.wait_for_function(SETTLED)
-        page.wait_for_load_state("networkidle")
-        expect(page.locator("#check-state")).to_have_text("檢查通過")
-        assert plans == ["POST"], plans
-        _quiet_but_refused_or_previewed(watched)

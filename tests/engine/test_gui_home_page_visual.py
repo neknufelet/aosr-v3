@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import Browser, Page, expect
 
-from tests.engine._input_page_steps import commit_and_settle, open_example_scheme, open_results, open_save_as, open_scheme, recheck, reveal
+from tests.engine._input_page_steps import (commit_and_settle, open_example_scheme, open_results, open_scheme, press_save, recheck, reveal)
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser
 from tests.engine._input_step import in_step
@@ -47,7 +47,7 @@ def test_scheme_rows_keep_each_button_beside_its_field(tmp_path: Path, browser: 
         for width in (1280, WIDTH):
             page.set_viewport_size({"width": width, "height": 900})
             for group in (("#save-id", "#top-room-size", "#scheme-menu-button"),
-                          ("#show-results", "#save-as-toggle", "#save")):
+                          ("#show-results", "#save-state", "#check-state")):
                 first, middle, last = (_box(page, selector) for selector in group)
                 assert max(abs(_middle(first) - _middle(box)) for box in (middle, last)) < SAME_LINE_PX
                 assert first["x"] + first["width"] <= middle["x"] < last["x"]
@@ -186,31 +186,6 @@ def test_rows_and_legend_use_chinese_names_from_label_table(tmp_path: Path, brow
         _assert_quiet(watched)
 
 
-# 考卷紅的時候畫面上那幾格各是什麼：訊息列、另存旁邊那句、方案代號、兩格被清空又填回的值、游標在哪一格。
-SHOWN_JS = """() => Object.fromEntries([['messages', 'textContent'], ['save-as-note', 'textContent'], ['save-id', 'value'],
-  ['room-Ly', 'value'], ['wall-floor', 'value']].map(([id, key]) => [id, document.getElementById(id)?.[key]])
-  .concat([['focus', document.activeElement?.id || document.activeElement?.tagName]]))"""
-
-
-class _Trail:
-    """這一頁的 /api/ 請求照送出、回來的先後記下，考卷紅的時候連畫面上那幾格一起印（#1145）。
-
-    兩種偶發紅都是「哪一份回覆比哪一下按鍵早到」的先後問題；只印「等 30 秒逾時」看不出是哪一種。
-    """
-
-    def __init__(self, page: Page) -> None:
-        self.page, self.lines = page, list[str]()
-        page.on("request", lambda request: self._note(f"送 {request.method}", request.url))
-        page.on("response", lambda response: self._note(f"回 {response.status} {response.request.method}", response.url))
-
-    def _note(self, head: str, url: str) -> None:
-        if (path := urlsplit(url).path).startswith("/api/"):
-            self.lines.append(f"{head} {path}")
-
-    def __str__(self) -> str:
-        return f"畫面：{self.page.evaluate(SHOWN_JS)}\n請求先後：\n" + "\n".join(self.lines)
-
-
 def _blank_and_press(page: Page, button: str, fields: tuple[str, ...], trail: object = "") -> None:
     # #1265 單元 3 起牆面表單收在第 2 段「換原本的牆」裡：先全部打開，清空那幾下之間才不夾別的操作。
     for field in fields:
@@ -223,60 +198,11 @@ def _blank_and_press(page: Page, button: str, fields: tuple[str, ...], trail: ob
     # #1265 單元 6 起離開一格就自動檢查：先離開最後一格、等那一次回來，再清訊息列、按鈕（考的是按鈕自己的回話）。
     commit_and_settle(page, fields[-1])
     page.locator("#messages").evaluate("node => { node.textContent = ''; }")
-    if button == "#save-as":
-        open_save_as(page)
-    page.locator(button).click()
+    if button == "#save":
+        press_save(page)
+    else:
+        page.locator(button).click()
     page.wait_for_function("() => document.getElementById('messages').textContent !== ''")
-
-
-def test_save_as_answers_beside_its_row_in_its_own_words(tmp_path: Path, browser: Browser) -> None:
-    # 「另存新名字」在頁面最上面；以前空名字的提示、檢查沒過的問題都只寫在最底下的訊息列，按了像沒反應，
-    # 空名字的提示還寫「新代號」，跟這一列的「新名字」對不上。
-    with _serve(tmp_path) as base, _open(browser, f"{base}/", viewport_width=WIDTH) as watched:
-        page = watched.page
-        open_example_scheme(page, base, tmp_path)
-        trail = _Trail(page)
-        reveal(page, "#plan-legend li").first.wait_for()
-        open_save_as(page)
-        note, button = page.locator("#save-as-note"), _box(page, "#save-as")
-        page.locator("#save-as").click()
-        page.wait_for_function("() => document.getElementById('save-as-note').textContent !== ''")
-        # 空名字：提示貼在按鈕右邊、同一行，用這一列的字（新名字、另存新名字），游標回到新名字那一格。
-        hint, button = _box(page, "#save-as-note"), _box(page, "#save-as")  # 框往上長：按鈕跟著動，提示出來以後再量
-        assert 0 <= hint["y"] - (button["y"] + button["height"]) < 24
-        assert "「新名字」" in note.inner_text() and "「另存新名字」" in note.inner_text() and "代號" not in note.inner_text()
-        assert note.get_attribute("class") == "notice"
-        assert page.evaluate("() => document.activeElement.id") == "save-as-id"
-        # 開始打字，提示就收掉。
-        open_save_as(page)
-        page.locator("#save-as-id").fill("next")
-        assert note.inner_text() == ""
-        # 檢查沒過：問題（伺服器寫好的白話，同一句只一行、列出哪幾格）寫在按鈕旁邊，也寫在底下的訊息列。
-        before = {field: page.locator(field).input_value() for field in ("#room-Ly", "#wall-floor")}
-        _blank_and_press(page, "#save-as", tuple(before), trail)
-        below = page.locator("#messages").inner_text()
-        assert below.split("\n") == ["寬 Ly（公尺）、地板阻抗：空著沒填"], f"{trail}"
-        assert note.inner_text() == f"沒有另存：{below}", f"{trail}"
-        # 按鈕旁邊那句不用捲動就看得到：整句落在視窗裡（bounding_box 以目前視窗的左上角為原點）。
-        hint, viewport = _box(page, "#save-as-note"), page.viewport_size
-        assert note.is_visible() and viewport is not None
-        assert hint["y"] >= 0 and hint["y"] + hint["height"] <= viewport["height"]
-        assert not (tmp_path / "schemes" / "next.json").exists()
-        # 之後底下換了新的一句（例如按「儲存」；#1265 單元 6 起沒有「檢查」鈕，改定一格自動檢查不清按鈕旁邊的字），旁邊那句就過時了，一起清掉。
-        page.locator("#save").click()
-        page.wait_for_function("() => document.getElementById('save-as-note').textContent === ''")
-        for field, value in before.items():
-            in_step(page, field).fill(value)
-        assert {field: page.locator(field).input_value() for field in before} == before, f"填回去沒留住\n{trail}"
-        open_save_as(page)
-        page.locator("#save-as").click()
-        # 存好了、沒存成（「沒有另存：…」）都寫在旁邊：等旁邊有字就是有結局，沒存成立刻紅、印出原因，不空等逾時。
-        page.wait_for_function("() => document.getElementById('save-as-note').textContent !== ''")
-        assert note.inner_text() == "「next」：方案已儲存" and note.get_attribute("class") == "ok", f"{trail}"
-        assert page.locator("#save-id").input_value() == "next", f"{trail}"
-        assert (tmp_path / "schemes" / "next.json").exists()
-        assert all("422" in text for text in watched.console_errors), watched.console_errors
-        assert watched.page_errors == []
 
 
 def test_save_problems_show_right_under_the_buttons(tmp_path: Path, browser: Browser) -> None:
@@ -327,46 +253,6 @@ def test_browser_errors_are_said_in_plain_chinese(tmp_path: Path, browser: Brows
         assert watched.page_errors == []
 
 
-# 伺服器收不下的名字（方案代號的規則：英文字母、數字、_、-，第一個字是英文字母或數字）。
-REFUSED_NAMES = ("客廳一號", "my room", "a/b", "..", "-x")
-
-
-def test_save_as_refuses_unusable_names_beside_its_row(tmp_path: Path, browser: Browser) -> None:
-    # 老闆第一個會打的是中文名字：以前送到伺服器才被擋，旁邊寫的卻是上面那一列「方案代號」的規則；
-    # 有 / 或 .. 的名字更只拿到英文的「Not Found」。現在打字時就在旁邊說，按下去也不送出。
-    with _serve(tmp_path) as base, _open(browser, f"{base}/", viewport_width=WIDTH) as watched:
-        page = watched.page
-        open_example_scheme(page, base, tmp_path)
-        reveal(page, "#plan-legend li").first.wait_for()
-        before = {path.name: path.read_bytes() for path in (tmp_path / "schemes").glob("*.json")}
-        sent: list[str] = []
-        page.on("request", lambda request: sent.append(request.url) if request.method == "PUT" else None)
-        open_save_as(page)
-        note, button = page.locator("#save-as-note"), _box(page, "#save-as")
-        for name in REFUSED_NAMES:
-            open_save_as(page)
-            page.locator("#save-as-id").fill(name)
-            # 一邊打就說：用這一列的字（新名字），講得出收哪些字、中文不收，不提別列的「方案代號」。
-            live = note.inner_text()
-            assert "「新名字」" in live and "中文" in live and "代號" not in live, live
-            assert not re.search(r"[A-Za-z]{3,}", live), live
-            assert note.get_attribute("class") == "notice"
-            page.locator("#save-as").click()
-            page.wait_for_function("() => document.getElementById('save-as-note').textContent.startsWith('沒有另存')")
-            assert note.inner_text() == f"沒有另存：{live}"
-            assert page.evaluate("() => document.activeElement.id") == "save-as-id"
-            hint, button = _box(page, "#save-as-note"), _box(page, "#save-as")
-            assert 0 <= hint["y"] - (button["y"] + button["height"]) < 24
-        # 收得下的名字打出來，旁邊的提示就收掉；底下的訊息列沒被這些提示蓋掉。
-        open_save_as(page)
-        page.locator("#save-as-id").fill("living-room_2")
-        assert note.inner_text() == ""
-        assert page.locator("#messages").inner_text() == "檢查通過"
-        assert not sent, sent
-        assert {path.name: path.read_bytes() for path in (tmp_path / "schemes").glob("*.json")} == before
-        _assert_quiet(watched)
-
-
 def test_open_failure_is_said_right_at_the_open_button(tmp_path: Path, browser: Browser) -> None:
     # 存著的方案現在檢查不過時按「打開」：以前原因只寫在頁面最底下的訊息列，最上面看起來像沒反應。
     with _serve(tmp_path) as base, _open(browser, f"{base}/", viewport_width=WIDTH) as watched:
@@ -397,7 +283,7 @@ def test_open_failure_is_said_right_at_the_open_button(tmp_path: Path, browser: 
         assert button["y"] <= hint["y"] + hint["height"] and hint["y"] < button["y"] + button["height"] + 24
         assert hint["y"] >= 0 and hint["y"] + hint["height"] <= viewport["height"]
         # 之後底下換了新的一句（按「儲存」；#1265 單元 6 起沒有「檢查」鈕，改定一格自動檢查不清按鈕旁邊的字），旁邊那句就過時了，一起清掉。
-        page.locator("#save").click()
+        press_save(page)
         page.wait_for_function("() => document.getElementById('open-note').textContent === ''")
         assert all("422" in text for text in watched.console_errors), watched.console_errors
         assert watched.page_errors == []

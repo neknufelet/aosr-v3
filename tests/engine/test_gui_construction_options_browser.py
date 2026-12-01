@@ -5,7 +5,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
-from tests.engine._input_page_steps import back_to_wall, open_example_scheme, open_save_as, page_origin, picked_wall, scheme_open_button
+from tests.engine._input_page_steps import (back_to_wall, open_example_scheme, page_origin, picked_wall, press_save_as, scheme_open_button)
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_construction_options import P1, first_layer
@@ -17,10 +17,8 @@ S2 = "slotted_wood_typ9_absorber40_gap98"
 
 
 def save_reload(page: Page, name: str) -> dict[str, object]:
-    open_save_as(page)
-    page.locator("#save-as-id").fill(name)
     with page.expect_response(lambda reply: reply.url.endswith(f"/api/schemes/{name}") and reply.request.method == "PUT") as reply:
-        page.locator("#save-as").click()
+        press_save_as(page, name)
     assert reply.value.ok, reply.value.text()
     saved = page.request.get(f"{page_origin(page)}/api/schemes/{name}").json()["scheme"]
     wall = picked_wall(page)

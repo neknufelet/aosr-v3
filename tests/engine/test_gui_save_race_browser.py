@@ -1,4 +1,5 @@
-"""真瀏覽器考首頁存檔途中換方案（#1187）：按「儲存」「另存新名字」「計算這個方案」到伺服器回覆之前，
+"""真瀏覽器考首頁存檔途中換方案（#1187）：拿鎖存檔（「計算這個方案」、「開始挑材料」先存的那一步；11-30 起沒有「儲存」
+「另存新名字」兩顆鈕，考卷用頁面程式叫同一段，見 _input_page_steps 的 press_save）到伺服器回覆之前，
 「打開」「開一份新的」（從範本開一份新的）換不了表單；存進去的方案與每一區做法是按下那一刻那一份；另存成功後首頁「已存的方案」馬上有新名字。
 兩份方案與做法都是考卷自己編的（房間尺寸、深度上限、清單都不是任何真資料）；只攔網路、伺服器是考卷自己起的。"""
 import json
@@ -9,7 +10,7 @@ from urllib.parse import urlsplit
 import pytest
 from playwright.sync_api import Browser, Locator, Page, Request, Route, expect
 
-from tests.engine._input_page_steps import archive_then_recreate, commit_and_settle, open_example_scheme, open_save_as, open_scheme, scheme_open_button
+from tests.engine._input_page_steps import (archive_then_recreate, commit_and_settle, no_autosave, open_example_scheme, open_scheme, press_save, press_save_as, scheme_open_button)
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import zone_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -60,7 +61,7 @@ def _control_save(page: Page, tmp_path: Path) -> tuple[bytes, bytes]:
     _open_scheme(page, A)
     page.wait_for_load_state("networkidle")
     with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")) as design:
-        page.locator("#save").click()
+        press_save(page)
     assert design.value.ok, design.value.text()
     _settle(page)
     return _files(tmp_path, A)
@@ -121,7 +122,7 @@ def test_opening_another_scheme_while_saving_is_refused_and_the_saved_design_is_
         held = _hold_first(page, f"**/api/schemes/{A}", "PUT")
         seen = _requests(page)
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
-            page.locator("#save").click()
+            press_save(page)
         _try_open_b(page, open_b)
         _assert_open_was_refused(page, seen)
         with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")) as design:
@@ -145,12 +146,10 @@ def test_loading_a_template_while_saving_as_is_refused_and_the_copy_is_the_press
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         scheme_a, design_a = (json.loads(content) for content in _control_save(page, tmp_path))
-        open_save_as(page)
-        page.locator("#save-as-id").fill(COPY)
         held = _hold_first(page, "**/api/plan", "POST")
         seen = _requests(page)
         with page.expect_request("**/api/plan"):
-            page.locator("#save-as").click()
+            press_save_as(page, COPY)
         _press(page, "#new-scheme-go")
         page.wait_for_function("document.getElementById('new-scheme-note').textContent !== ''")
         assert page.evaluate("document.querySelector('main').inert") is True
@@ -163,13 +162,12 @@ def test_loading_a_template_while_saving_as_is_refused_and_the_copy_is_the_press
                 "node => { node.value = '3.3'; node.dispatchEvent(new Event('input', {bubbles: true})); }")
         assert page.evaluate("scheme.scene.room_m.Ly") == 3.3
         held[0].continue_()
-        page.wait_for_function("name => document.getElementById('save-as-note').textContent.includes(name)", arg=COPY)
+        page.wait_for_function("name => openedId === name && !inputBusy", arg=COPY)
         _settle(page)
         stored_scheme, stored_design = (json.loads(content) for content in _files(tmp_path, COPY))
         assert stored_scheme == scheme_a | {"scheme_id": COPY}
         assert stored_design == design_a | {"scheme_id": COPY}
         assert page.evaluate("[scheme.scheme_id, zoneDesign.scheme_id, document.getElementById('save-id').value]") == [COPY, COPY, COPY]
-        expect(page.locator("#save-as-note")).to_have_class("ok")
         expect(page.locator("#new-scheme-note")).to_contain_text("沒有開新的")
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -208,10 +206,8 @@ def test_save_as_shows_the_new_name_on_the_home_screen_without_a_reload(tmp_path
         page.wait_for_load_state("networkidle")
         expect(page.locator(f"#home-schemes [data-scheme='{A}']")).to_have_count(1)
         expect(page.locator(f"#home-schemes [data-scheme='{COPY}']")).to_have_count(0)
-        open_save_as(page)
-        page.locator("#save-as-id").fill(COPY)
         with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{COPY}")) as saved:
-            page.locator("#save-as").click()
+            press_save_as(page, COPY)
         assert saved.value.ok, saved.value.text()
         expect(page.locator(f"#home-schemes [data-scheme='{COPY}']")).to_have_count(1)
         expect(page.locator(f'[data-scheme="{COPY}"] .home-open')).to_have_attribute("aria-current", "true")
@@ -228,7 +224,7 @@ def test_fields_changed_behind_the_lock_do_not_leak_into_the_save(tmp_path: Path
         control = _control_save(page, tmp_path)
         held = _hold_first(page, "**/api/plan", "POST")
         with page.expect_request("**/api/plan"):
-            page.locator("#save").click()
+            press_save(page)
         with page.expect_request("**/api/validate"):
             page.evaluate("""() => {
                 const field = document.getElementById('room-Lx');
@@ -248,7 +244,7 @@ def test_fields_changed_behind_the_lock_do_not_leak_into_the_save(tmp_path: Path
 
 
 def test_saving_while_another_scheme_is_being_opened_is_refused(tmp_path: Path, browser: Browser) -> None:
-    """鎖的另一半：「打開」B 卡在半路（表單正在換）時按「另存新名字」「儲存」「計算這個方案」，三樣都被擋下照講、
+    """鎖的另一半：「打開」B 卡在半路（表單正在換）時按「計算這個方案」，被擋下照講、
     一個存檔或開算的請求都沒送；放行後照樣換成 B（別人拿著的鎖沒被存檔那幾支放掉），磁碟上四個檔沒被動。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -256,24 +252,18 @@ def test_saving_while_another_scheme_is_being_opened_is_refused(tmp_path: Path, 
         _open_scheme(page, A)
         page.wait_for_load_state("networkidle")
         before = (_files(tmp_path, A), _files(tmp_path, B))
-        open_save_as(page)
-        page.locator("#save-as-id").fill(COPY)
         open_b = scheme_open_button(page, B)
         held = _hold_first(page, f"**/api/schemes/{B}", "GET")
         seen = _requests(page)
         with page.expect_request(f"**/api/schemes/{B}"):
             open_b.click()
-        _press(page, "#save-as")
-        expect(page.locator("#save-as-note")).to_have_text("沒有另存：上一個動作還沒做完，等它做完再按一次「另存新名字」")
-        _press(page, "#save")
-        expect(page.locator("#messages")).to_have_text("上一個動作還沒做完，這一次沒有儲存；等它做完再按一次")
         _press(page, "#calculate")
         expect(page.locator("#messages")).to_have_text("上一個動作還沒做完，這一次沒有開算；等它做完再按一次")
         assert page.evaluate("[document.querySelector('main').inert, inputBusy, scheme.scheme_id]") == [True, True, A]
         held[0].continue_()
         page.wait_for_function("name => document.getElementById('save-id').value === name", arg=B)
         _settle(page)
-        # 被擋下的三次一個請求都沒送；圖面檢查只有打開 B 成功後自己問的那一次。
+        # 被擋下的那一次一個請求都沒送；圖面檢查只有打開 B 成功後自己問的那一次。
         assert not [line for line in seen if line.startswith(("PUT ", "POST /api/runs"))]
         assert seen.count("POST /api/plan") == 1
         assert (_files(tmp_path, A), _files(tmp_path, B)) == before
@@ -339,14 +329,12 @@ def test_a_save_as_reply_does_not_rename_a_page_that_was_swapped_behind_the_lock
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         scheme_a, design_a = (json.loads(content) for content in _control_save(page, tmp_path))
-        open_save_as(page)
-        page.locator("#save-as-id").fill(COPY)
         held = _hold_first(page, f"**/api/schemes/{COPY}", "PUT")
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{COPY}")):
-            page.locator("#save-as").click()
+            press_save_as(page, COPY)
         page.evaluate(_SWAP_TO_B, [B, DESIGN_B])
         held[0].continue_()
-        page.wait_for_function("name => document.getElementById('save-as-note').textContent.includes(name)", arg=COPY)
+        page.wait_for_function("!inputBusy")
         _settle(page)
         assert page.evaluate(_PAGE_NAMES) == [B, B, B, B, 0.23]
         stored_scheme, stored_design = (json.loads(content) for content in _files(tmp_path, COPY))
@@ -365,7 +353,7 @@ def test_a_save_reply_does_not_put_the_old_design_back_on_a_page_swapped_behind_
         control = _control_save(page, tmp_path)
         held = _hold_first(page, f"**/api/designs/{A}", "PUT")
         with page.expect_request(lambda r: _is_put(r, f"/api/designs/{A}")):
-            page.locator("#save").click()
+            press_save(page)
         page.evaluate(_SWAP_TO_B, [B, DESIGN_B])
         with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")) as design:
             held[0].continue_()
@@ -388,7 +376,7 @@ def test_a_save_reply_does_not_change_which_scheme_is_open_on_a_page_swapped_beh
         control = _control_save(page, tmp_path)
         held = _hold_first(page, f"**/api/schemes/{A}", "PUT")
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
-            page.locator("#save").click()
+            press_save(page)
         page.evaluate(_SWAP_TO_B, [B, DESIGN_B])
         with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")) as design:
             held[0].continue_()
@@ -401,17 +389,16 @@ def test_a_save_reply_does_not_change_which_scheme_is_open_on_a_page_swapped_beh
 
 def test_the_cursor_goes_back_to_where_it_was_after_a_save(tmp_path: Path, browser: Browser) -> None:
     """鎖頁會讓游標離開原本那一格：存完放回去。游標在房間長度那一格時存檔（頁面程式發的點擊不搬游標），
-    卡住時游標不在任何一格，放行後回到那一格、接著打的字進得去；用滑鼠按「儲存」則回到「儲存」那一顆。"""
+    卡住時游標不在任何一格，放行後回到那一格、接著打的字進得去。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _control_save(page, tmp_path)
-        assert page.evaluate("document.activeElement.id") == "save"
         held = _hold_first(page, f"**/api/schemes/{A}", "PUT")
         in_step(page, "#room-Lx").click()
         assert page.evaluate("document.activeElement.id") == "room-Lx"
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
-            _press(page, "#save")
+            press_save(page)
         assert page.evaluate("document.activeElement.tagName") == "BODY"
         with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")):
             held[0].continue_()
@@ -434,7 +421,7 @@ def test_a_field_changed_during_the_save_gets_its_preview_once_the_page_unlocks(
         held = _hold_first(page, f"**/api/schemes/{A}", "PUT")
         seen = _requests(page)
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
-            page.locator("#save").click()
+            press_save(page)
         with page.expect_request("**/api/validate"):
             in_step(page, "#room-Lx").evaluate(
                 "node => { node.value = '5.5'; node.dispatchEvent(new Event('input', {bubbles: true})); }")
@@ -444,58 +431,6 @@ def test_a_field_changed_during_the_save_gets_its_preview_once_the_page_unlocks(
         page.wait_for_function("inputPreview.field_values['room-Lx'].value === 5.5")
         _settle(page)
         assert seen.count("POST /api/input-preview") == 1
-        assert watched.page_errors == []
-
-
-def test_the_refused_words_beside_the_button_outlive_the_preview_asked_after_unlock(tmp_path: Path, browser: Browser) -> None:
-    """#1193：表單有一格收不下（預覽回 400）時按「另存新名字」，卡在圖面檢查那一步去按「開一份新的」：被擋下、旁邊照講。
-    放行後另存被拒、頁面解鎖、替目前這份補問一次預覽（也是 400，訊息列再換一次）：等那一次回覆處理完，
-    「開一份新的」那一塊裡被擋的那一句與「另存新名字」旁邊沒有另存的原因都還在，訊息列講的是表單的問題。"""
-    with _serve(tmp_path) as base, _open(browser, base) as watched:
-        page = watched.page
-        open_example_scheme(page, base, tmp_path)
-        # 開機那一份範例就夠：地板換成材料構造、第一層厚度清空，預覽就回 400（房間尺寸亂填預覽不拒）。
-        _kind_settled(page)
-        with page.expect_response("**/api/input-preview") as preview:
-            page.locator("#layer-floor-0-thickness_m").fill("")
-        assert preview.value.status == 400
-        expect(page.locator("#messages")).to_have_class("notice")
-        # #1265 單元 6 起離開一格就自動檢查：先離開那一格、等那一次回來，下面攔的才是「另存新名字」自己那一次。
-        commit_and_settle(page, "#layer-floor-0-thickness_m")
-        open_save_as(page)
-        page.locator("#save-as-id").fill(COPY)
-        held = _hold_first(page, "**/api/plan", "POST")
-        asked_again: list[Route] = []
-        page.route("**/api/input-preview", lambda route: asked_again.append(route))
-        with page.expect_request("**/api/plan"):
-            page.locator("#save-as").click()
-        _press(page, "#new-scheme-go")
-        page.wait_for_function("document.getElementById('new-scheme-note').textContent !== ''")
-        refused = REFUSED_NEW
-        assert page.locator("#new-scheme-note").inner_text() == refused
-        # 補問那個請求攔在半路：這時另存自己的話都寫完了，才開始盯訊息列，放行後它一被改寫就是補問的回覆處理完了。
-        with page.expect_request("**/api/input-preview"):
-            held[0].continue_()
-        page.wait_for_function(UNLOCKED)
-        not_saved = page.locator("#save-as-note").inner_text()
-        assert not_saved.startswith("沒有另存：") and page.locator("#new-scheme-note").inner_text() == refused
-        page.evaluate("""() => {
-            window.saidAfterUnlock = false;
-            new MutationObserver(() => { window.saidAfterUnlock = true; }).observe(
-                document.getElementById("messages"), {childList: true, characterData: true, subtree: true, attributes: true});
-        }""")
-        assert len(asked_again) == 1
-        with page.expect_response("**/api/input-preview") as reply:
-            asked_again[0].continue_()
-        assert reply.value.status == 400
-        page.wait_for_function("window.saidAfterUnlock")
-        assert page.locator("#new-scheme-note").inner_text() == refused
-        assert page.locator("#new-scheme-note").get_attribute("class") == "notice"
-        assert page.locator("#save-as-note").inner_text() == not_saved
-        assert page.locator("#save-as-note").get_attribute("class") == "notice"
-        assert page.locator("#messages").get_attribute("class") == "notice"
-        assert "地板材料構造 › 第 1 層" in page.locator("#messages").inner_text()
-        assert not (tmp_path / "schemes" / f"{COPY}.json").exists()
         assert watched.page_errors == []
 
 
@@ -516,16 +451,17 @@ def _watch_messages(page: Page) -> None:
     }""")
 
 
-@pytest.mark.parametrize("button", ["#save", "#calculate"])
+@pytest.mark.parametrize("button", ["#calculate"])
 def test_the_refused_words_beside_the_button_outlive_a_save_the_server_turns_down(
         tmp_path: Path, browser: Browser, button: str) -> None:
-    """#1188 第 7 條：「儲存」（「計算」先存的那一步同一條路）卡在圖面檢查時按「開一份新的」：被擋下、那一塊裡照講。
+    """#1188 第 7 條：「計算」先存的那一步卡在圖面檢查時按「開一份新的」：被擋下、那一塊裡照講。
     放行後伺服器不收這一次存檔（開著的那一份從選單封存了、表單留著，資料夾裡又有了同名的方案，存檔當成新建，照規矩不蓋掉）：
     訊息列寫伺服器的原因，「開一份新的」那一塊裡被擋的那一句還在——不能因為存檔自己也失敗，那一下就看起來像沒按到。"""
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         example = open_example_scheme(page, base, tmp_path)
         name = cast(str, example["scheme_id"])
+        no_autosave(page)  # 考的是拿鎖存檔被伺服器拒收；背景那一秒的自動存檔會先撞到同一個拒收
         before = archive_then_recreate(page, tmp_path, name)
         with page.expect_response("**/api/input-preview") as preview:
             in_step(page, "#room-Lx").fill(str(cast(dict[str, dict[str, float]], example["scene"])["room_m"]["Lx"] + 0.5))
@@ -568,6 +504,7 @@ def test_why_it_was_not_opened_stays_beside_open_when_the_preview_asked_afterwar
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         # 開機那一份範例：地板換成材料構造、第一層厚度清空，預覽就回 400（同 #1193 那一題）。
+        no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         _kind_settled(page)
         with page.expect_response("**/api/input-preview") as preview:
             page.locator("#layer-floor-0-thickness_m").fill("")
@@ -643,8 +580,8 @@ def _hold_follow_and_save_plan(page: Page, mode: str, attack: dict[str, bool]) -
 
 def _turned_down_while_another_scheme_finishes_opening(tmp_path: Path, browser: Browser, mode: str) -> dict[str, str]:
     """#1265 單元 5c 第三趟（複查第 1 條）：開一份有計算在跑的方案、接進度那一步還沒回來時改出一格檢查不過的（房長 -1），
-    按「儲存」或「另存新名字」；存檔那一次圖面檢查攔在半路，等「打開」尾端自己的那一次圖面檢查也送出去了才放行存檔那一次。
-    存檔那一次回來時已經不是最新的一次——帶著送出去那一份的檢查照樣要算數。回訊息列、頂條存檔那一句、另存旁那一句。"""
+    拿鎖存一次（原本按「儲存」）；存檔那一次圖面檢查攔在半路，等「打開」尾端自己的那一次圖面檢查也送出去了才放行存檔那一次。
+    存檔那一次回來時已經不是最新的一次——帶著送出去那一份的檢查照樣要算數。回訊息列那一句與它的樣子。"""
     with _serve(tmp_path) as base:
         doc = _ol_template(base)
         _ol_write(tmp_path, "s-main", doc, OL_STAMPS[OL_LATEST])
@@ -662,12 +599,7 @@ def _turned_down_while_another_scheme_finishes_opening(tmp_path: Path, browser: 
             page.locator('#home-schemes [data-scheme="s-other"] button.home-open').click()
             _held(page, held_follow, "接進度那一步的請求")
             in_step(page, "#room-Lx").fill("-1")
-            if mode == "save":
-                page.locator("#save").click()
-            else:
-                page.locator("#save-as-toggle").click()
-                page.locator("#save-as-id").fill("copy-one")
-                page.locator("#save-as").click()
+            press_save(page)
             _held(page, held_save_plan, "存檔那一次圖面檢查")
             held_open_plan: list[Route] = []
             page.unroute("**/api/plan")
@@ -679,12 +611,10 @@ def _turned_down_while_another_scheme_finishes_opening(tmp_path: Path, browser: 
             with page.expect_response("**/api/plan") as checked:
                 held_save_plan[0].continue_()
             assert checked.value.status == 422, checked.value.status
-            # 存檔那一支做完（解鎖、頂條或另存旁邊寫好）才讀；「打開」那一次還攔著，蓋不到這幾處。
-            done = "#save-feedback" if mode == "save" else "#save-as-note"
-            page.wait_for_function("id => !inputBusy && document.querySelector(id).textContent !== ''", arg=done)
-            said = cast(dict[str, str], page.evaluate("""() => Object.fromEntries(
-                ['save-feedback', 'save-as-note', 'messages'].flatMap(id => [[id, document.getElementById(id).textContent],
-                    [id + '-class', document.getElementById(id).className]]))"""))
+            # 存檔那一支做完（解鎖、訊息列寫好）才讀；「打開」那一次還攔著，蓋不到這裡。
+            page.wait_for_function("!inputBusy && document.getElementById('messages').textContent !== ''")
+            said = cast(dict[str, str], page.evaluate("""() => ({messages: document.getElementById('messages').textContent,
+                'messages-class': document.getElementById('messages').className})"""))
             held_open_plan[0].continue_()
             page.wait_for_load_state("networkidle")
             assert not (tmp_path / "schemes" / "copy-one.json").exists()
@@ -694,17 +624,8 @@ def _turned_down_while_another_scheme_finishes_opening(tmp_path: Path, browser: 
 
 def test_a_save_turned_down_by_the_plan_check_says_why_even_when_a_newer_check_is_on_its_way(
         tmp_path: Path, browser: Browser) -> None:
-    """複查第 1 條（儲存）：頂條存檔那一句是紅字、寫圖面檢查的原因，不是上一次留下的綠字「檢查通過」。"""
+    """複查第 1 條（儲存）：訊息列是警示、寫圖面檢查的原因，不是上一次留下的綠字「檢查通過」。"""
     said = _turned_down_while_another_scheme_finishes_opening(tmp_path, browser, "save")
-    assert said["save-feedback-class"] == "notice", said
-    assert "座標超出房間" in said["save-feedback"] and "檢查通過" not in said["save-feedback"], said
-    assert said["messages"] == said["save-feedback"], said
+    assert said["messages-class"] == "notice", said
+    assert "座標超出房間" in said["messages"] and "檢查通過" not in said["messages"], said
 
-
-def test_a_save_as_turned_down_by_the_plan_check_says_why_even_when_a_newer_check_is_on_its_way(
-        tmp_path: Path, browser: Browser) -> None:
-    """複查第 1 條（另存新名字）：另存旁邊寫「沒有另存：」加上圖面檢查的原因，不是斷尾；訊息列也是那個原因，不是清空。"""
-    said = _turned_down_while_another_scheme_finishes_opening(tmp_path, browser, "saveAs")
-    assert said["save-as-note-class"] == "notice", said
-    assert said["save-as-note"].startswith("沒有另存：") and "座標超出房間" in said["save-as-note"], said
-    assert "座標超出房間" in said["messages"], said

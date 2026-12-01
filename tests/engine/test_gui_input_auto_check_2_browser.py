@@ -19,6 +19,7 @@ from tests.engine.test_gui_input_auto_check_browser import (
     ROOM, _ceiling_cap, _commit, _hold, _let_go, _opened, _quiet_but_refused, _red_ceiling, _room, _seen)
 from tests.engine.test_scheme_pipeline import _run_control
 from tests.engine._input_step import in_step
+from tests.engine._input_page_steps import no_autosave
 
 FOCUSED = "name => document.activeElement?.id === name"
 
@@ -120,6 +121,7 @@ def test_search_with_limits_over_sends_nothing_and_stops_at_the_red_zone(tmp_pat
         page = watched.page
         page.set_viewport_size({"width": 1440, "height": 900})
         _opened(page)
+        no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         expect(page.locator("#check-state")).to_have_text("檢查通過")
         expect(in_step(page, "#zone-to-search")).to_be_enabled()
         held = _hold(page, "**/api/zone-limits")
@@ -178,7 +180,7 @@ def test_a_locked_scheme_still_says_the_check_beside_its_state(tmp_path: Path, b
     with _serve(tmp_path) as base, _open(browser, f"{base}/?scheme=locked-room", viewport_width=1440) as watched:
         page = watched.page
         page.wait_for_function("document.body.dataset.inputReady === 'true' && openedId === 'locked-room'")
-        expect(page.locator("#save-state")).to_have_text("算過了，內容鎖住留著比較")
+        expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
         expect(page.locator("#check-state")).to_have_text("檢查通過")
         _commit(page, "#speaker-left-x", "20")
         expect(page.locator("#check-state")).to_have_text(re.compile(r"^檢查沒過：平面圖 \d+ 條問題$"))
