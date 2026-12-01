@@ -91,6 +91,8 @@ def frequency_batch_for(requested: int | None, model: ReducedModel, *, single_pr
     """使用者填了就照填；沒填照目前裝置的記憶體上限與這一份替身自動算。"""
     if requested is not None:
         return requested
-    return automatic_frequency_batch(rank=model.matrices.stiffness.shape[0], patches=model.matrices.boundary.shape[0],
+    # 非長方形房間的斜牆（固定圖層）跟面片一樣是常駐的 r×r，也一樣每頻多一份複數 r×r，照面片數一起算。
+    patches = model.matrices.boundary.shape[0] + len(model.fixed_layers)
+    return automatic_frequency_batch(rank=model.matrices.stiffness.shape[0], patches=patches,
                                      frequencies=len(model.frequencies_hz), complex_bytes=8 if single_precision else 16,
                                      budget_bytes=device_memory_budget())

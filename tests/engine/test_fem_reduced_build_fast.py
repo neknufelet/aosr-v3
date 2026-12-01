@@ -148,7 +148,9 @@ def test_projection_matches_full_support_control(
     for field in dataclasses.fields(reference):
         expected = getattr(reference, field.name)
         actual = getattr(model.matrices, field.name)
-        if field.name == "boundary":
+        if expected is None:  # 長方體沒有斜牆（固定圖層）
+            assert actual is None, field.name
+        elif field.name == "boundary":
             assert np.max(np.abs(actual - expected)) <= ROUNDING * np.max(np.abs(expected))
         else:
             assert actual.tobytes() == expected.tobytes()
@@ -240,10 +242,11 @@ def test_validation_report_bitwise_matches_interleaved_control(workers: int, mon
             consumed.append(solution.shape)
             yield solution
 
-    def evaluate(matrices: ReducedMatrices, k_squared: float, coefficients: NDArray[np.complex128]) -> NDArray[np.complex128]:
+    def evaluate(matrices: ReducedMatrices, k_squared: float, coefficients: NDArray[np.complex128],
+                 fixed: NDArray[np.complex128] | None = None) -> NDArray[np.complex128]:
         if workers > 1:
             assert len(consumed) == len(holdouts) * len(axis), "替身求值擋住完整解回收"
-        return original_evaluate(matrices, k_squared, coefficients)
+        return original_evaluate(matrices, k_squared, coefficients, fixed)
 
     monkeypatch.setattr(FullSolveBatch, "map", mapped)
     monkeypatch.setattr(check, "evaluate_reduced", evaluate)
