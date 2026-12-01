@@ -106,7 +106,7 @@ def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) 
 
 def stage_one_snapshot(scheme: Scheme) -> Scheme:
     """開跑那一份方案快照照第一階段的前提改：聲源當全向、家具與天雲拿掉（設計稿 01：第一階段有限元素不含家具，
-    家具、天雲到 02 才進來）、六面牆與斜牆一律同一個頻率無關阻抗（進階參數幾倍 ρc，用方案自己的密度與聲速；老闆 11-30 選 B：
+    家具、天雲到 02 才進來）、六面牆一律同一個頻率無關阻抗（進階參數幾倍 ρc，用方案自己的密度與聲速；老闆 11-30 選 B：
     第一階段只比房型，01 的初始材質到第二、三階段才用）。存著的方案不動；其餘前提（主位加六方向）照搜尋那一道檢查講。"""
     if scheme.speaker_setup is not None and scheme.speaker_setup.mount == "desk":
         raise RoomSearchRefused("搜房型只收書架腳架或落地，不收桌面")
@@ -116,10 +116,6 @@ def stage_one_snapshot(scheme: Scheme) -> Scheme:
     walls = ("floor", "ceiling", "x0", "xL", "y0", "yL")
     document["scene"] = {key: value for key, value in document["scene"].items() if key != "surface_zones_by_wall"} | {
         "impedance_pa_s_per_m_by_wall": dict.fromkeys(walls, impedance)}
-    plan = document["scene"].get("plan")
-    if isinstance(plan, dict):
-        # 斜牆也照六面同一個阻抗（老闆 11-30 選 B）：01 給斜牆的初始材質到第二、三階段才用。
-        document["scene"]["plan"] = {key: value for key, value in plan.items() if key != "corner_materials"}
     return Scheme.model_validate(document)
 
 

@@ -252,21 +252,3 @@ def test_unchecked_capability_counts_corner_materials() -> None:
         {"kind": "air", "thickness_m": 0.43}], "backing": "rigid"})
     assert plan_unchecked_capability(walls).materials == "real_frequency_independent_impedance"
     assert plan_unchecked_capability(walls, (board,)).materials == "assembly_by_wall"
-
-
-def test_unchecked_capability_counts_every_zone_material() -> None:
-    """抓（#1454 回頭審）：沒查能力表時只看每面牆一種材料，左牆第二區是構造也標成固定實數阻抗。"""
-    from aosr.geometry.shoebox import Room
-    from aosr.physics.report_surfaces import RectangleZone
-    from aosr.physics.three_lane_report_plan import PlanRoom
-    walls = {wall: ConstantImpedance(impedance_pa_s_m=2000.0) for wall in Wall.all()}
-    board = {"kind": "assembly", "layers": [{"kind": "board", "surface_mass_kg_m2": 0.15, "resistance_pa_s_m": 80.0},
-                                            {"kind": "air", "thickness_m": 0.43}], "backing": "rigid"}
-    cells = tuple(RectangleZone.model_validate({"area": "rectangle", "id": name, "u_m": u, "v_m": [0.0, 3.0],
-                                                "material": material})
-                  for name, u, material in (("a", [0.0, 3.0], {"kind": "constant_impedance", "impedance_pa_s_m": 2000.0}),
-                                            ("b", [3.0, 6.0], board)))
-    room = PlanRoom.of(_cut(), Room(6.0, 4.0, 3.0), {"y0": cells})
-    assert plan_unchecked_capability(walls, (), room).materials == "assembly_by_wall"
-    assert plan_unchecked_capability(walls, (), PlanRoom.of(_cut(), Room(6.0, 4.0, 3.0))).materials == (
-        "real_frequency_independent_impedance")

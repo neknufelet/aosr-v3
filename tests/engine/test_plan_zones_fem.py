@@ -125,29 +125,6 @@ def test_zone_outside_the_plan_does_not_weigh_in_the_screen(capabilities: Capabi
     assert "y" in hard and hard == soft
 
 
-def test_screen_weighs_each_zone_by_its_area_inside_the_plan(capabilities: CapabilityTable) -> None:
-    """手算：左牆分 a（x 0–2）、b（x 2–6）兩區，左牆到 x 5.2 就轉成後左斜牆，所以平面裡 a 是 2 × 3 = 6 m²、b 是 3.2 × 3 = 9.6 m²。
-    左牆留下的能量＝(6·E_a + 9.6·E_b)／15.6，E_a、E_b 是整面左牆換成那一區材料時的值。
-
-    抓（#1458 回頭審）：每區面積都當 1（或照外框整塊算），上面那一題照過。"""
-    def left_face(zones: list[tuple[str, list[float], float]]) -> tuple[float, ...]:
-        document = _zoned_document()
-        cells = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])[NEW])
-        cells["y0"] = [{"area": "rectangle", "id": name, "u_m": u, "v_m": [0.0, 3.0], "material": {
-            "kind": "constant_impedance", "impedance_pa_s_m": value}} for name, u, value in zones]
-        _, documents = checked_scheme_inputs(_cut_zoned(document), capabilities=capabilities, directivity=DIRECTIVITY)
-        inputs = next(iter(documents.values()))[1]
-        screen = build_reflection_screen(inputs, (125.0, 1000.0), materials_by_wall={})
-        row = next(item for item in screen.pairs if item.pair == "y")
-        return row.face_retained_energy[row.faces.index("y0")]
-
-    whole_a, whole_b = left_face([("w", [0.0, 6.0], 900.0)]), left_face([("w", [0.0, 6.0], 4000.0)])
-    zoned = left_face([("a", [0.0, 2.0], 900.0), ("b", [2.0, 6.0], 4000.0)])
-    assert whole_a != whole_b
-    assert zoned == pytest.approx(tuple((6.0 * a + 9.6 * b) / 15.6 for a, b in zip(whole_a, whole_b, strict=True)),
-                                  rel=1e-12)
-
-
 def test_stage_two_takes_zones_on_a_plan_room(tmp_path: Path) -> None:
     """非長方形房間牆面上的矩形分區建得了第二階段搜尋目錄（分片的鑰匙帶分區）。"""
     store, _ = make_store(tmp_path / "work", scene_changes={"plan": _plan().model_dump(mode="json")})

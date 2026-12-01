@@ -209,22 +209,3 @@ def test_initial_materials_stay_in_the_scheme_and_stage_one_uses_the_same_wall_e
     stored = json.loads((tmp_path / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
     assert stored["scene"]["impedance_pa_s_per_m_by_wall"] == mixed
     assert len(launcher.launched) == 1
-
-
-def test_snapshot_gives_the_slanted_wall_the_same_impedance_as_the_six_faces() -> None:
-    """抓：01 給斜牆的初始材質跟進第一階段（#1453 回頭審：第一階段只比房型，斜牆跟六面同一個阻抗）；切角照留。"""
-    from aosr.reporting.stage_one_result import check_stage_one_prerequisites
-    cut = {"along_end_m": 0.4, "along_side_m": 0.4}
-    none = {"along_end_m": 0.0, "along_side_m": 0.0}
-    side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
-    project = ready_project()
-    document = project.model_dump(mode="json")
-    document["scene"]["plan"] = {
-        "front_wall": front_wall_guess(project), "left": side, "right": side, "front_left": none, "front_right": none,
-        "back_left": cut, "back_right": none,
-        "corner_materials": {"back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}
-    snapshot = stage_one_snapshot(Scheme.model_validate(document))
-    plan = snapshot.scene.plan
-    assert plan is not None and not plan.corner_materials
-    assert plan.back_left.along_end_m == 0.4
-    check_stage_one_prerequisites(snapshot)

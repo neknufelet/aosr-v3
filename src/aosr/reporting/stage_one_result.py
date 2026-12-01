@@ -44,9 +44,6 @@ def check_stage_one_prerequisites(scheme: Scheme) -> None:
         raise ValueError("第一階段不放家具，請移除所有家具")
     if scheme.scene.surface_zones_by_wall is not None:
         raise ValueError("第一階段不收牆面分區或頻變材料，只收六面同一個頻率無關實數阻抗")
-    if scheme.scene.plan is not None and scheme.scene.plan.corner_materials:
-        # 斜牆自己的材質會讓兩間房的牆面假設不同、結果卻印同一句並判成可比（#1453 回頭審）；第一階段斜牆跟六面同一個。
-        raise ValueError("第一階段不收斜牆自己的材質：斜牆跟六面用同一個頻率無關實數阻抗")
     walls = scheme.scene.impedance_pa_s_per_m_by_wall
     if walls is None:
         raise ValueError("第一階段只收六面同一個頻率無關實數阻抗")

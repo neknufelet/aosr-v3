@@ -16,7 +16,7 @@ from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstructionNote
-from aosr.physics import plan_corner_impedances, plan_layer_materials
+from aosr.physics import plan_layer_materials
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
 from aosr.physics.report_plan import plan_limits
 from aosr.physics.report_surfaces import RectangleZone, ZonesByWall
@@ -305,7 +305,7 @@ def test_zone_construction_notes_fold_into_the_box_wall(monkeypatch: pytest.Monk
         notes_by_wall[Wall.X0] = (note,)
         return {Wall.X0: 2000.0}
 
-    monkeypatch.setattr(plan_corner_impedances, "wall_normal_impedances", fake)
+    monkeypatch.setattr(plan_layer_materials, "wall_normal_impedances", fake)
     notes: dict[str, tuple[ConstructionNote, ...]] = {}
     rows = materials.own_normal_impedances((20.0,), density_kg_m3=1.2, sound_speed_m_s=343.0, notes=notes)
     assert set(rows) == {"ceiling.a", "ceiling.b"} and notes == {"ceiling": (note,)}
@@ -313,6 +313,6 @@ def test_zone_construction_notes_fold_into_the_box_wall(monkeypatch: pytest.Monk
     def broken(*_args: object, **_kwargs: object) -> dict[Wall, float]:
         raise ValueError("x0：第 1 層：壞了")
 
-    monkeypatch.setattr(plan_corner_impedances, "wall_normal_impedances", broken)
+    monkeypatch.setattr(plan_layer_materials, "wall_normal_impedances", broken)
     with pytest.raises(ValueError, match="^ceiling 分區 a：第 1 層：壞了$"):
         materials.own_normal_impedances((20.0,), density_kg_m3=1.2, sound_speed_m_s=343.0)

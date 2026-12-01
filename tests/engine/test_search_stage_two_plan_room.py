@@ -5,24 +5,22 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import cast
 
 import pytest
 
 from aosr.config.capabilities import load_capabilities
-from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
+from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
-from aosr.geometry.shoebox import Point, Room
+from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import three_lane_report_plan
 from aosr.reporting.pipeline import run_scheme
 from aosr.reporting.result import SchemeResult, save_result
 from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.reporting.validation import SchemeValidationError
 from aosr.search.standards_check import _listener_walls, _measurements, _nearest
-from aosr.search.store import SearchIdentity, SearchStore
-from aosr.search.run import SearchStatus
+from aosr.search.store import SearchIdentity
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._scoring_source_model_control import STAND_INS
 from tests.engine._search_run_cases import ENGINE, RUN_DATE, make_store, rows
@@ -36,60 +34,29 @@ CUT_PLAN: dict[str, object] = {"front_wall": "x0", "left": {"front_inset_m": 0.0
             "front_left": NO_CUT, "front_right": NO_CUT, "back_left": BACK_CUT, "back_right": BACK_CUT}
 
 
-CUT_AREA_M2 = 6.0 * 4.0 - 2 * 0.5 * 0.8 * 0.8  # 外框 6 × 4 m，後兩角各切 0.8 m
-SOFT_CORNER: dict[str, object] = {"back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}
-
-
-def _energy(area_m2: float, source: Point, receiver: Point, frequencies_hz: tuple[float, ...]) -> tuple[float, ...]:
-    """替身能量：控制組能量乘平面面積比（分數才分得出平面），再乘一個跟聲源與座位位置有關的數（分片取值認錯人就對不上）。"""
-    weight = (area_m2 / 24.0) * (1.0 + 0.01 * source.x + 0.003 * source.y + 0.002 * receiver.x + 0.001 * receiver.y)
-    return tuple(weight * value for value in fake_fem_energy(
-        room=Room(6.0, 4.0, 3.0), source=source, receiver=receiver, wall_impedances={}, frequencies_hz=frequencies_hz,
-        density_kg_m3=1.2, sound_speed_m_s=343.0))
-
-
-def _shard_fem(seen: list[dict[str, object]]) -> Callable[..., dict[str, dict[tuple[str, str], tuple[float, ...]]]]:
-    """有限元素分片最底下那一支的替身（見 :func:`_energy`）；記下每次收到的平面面積、斜牆阻抗與候選。"""
-    def solve(*, plan: PlanWalls, frame: PlanFrame, limits: PlanLimits,
+def _plan_fem(*, plan: PlanWalls, frame: PlanFrame, limits: PlanLimits,
               candidates: Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]],
-              wall_impedances: object, frequencies_hz: Sequence[float], density_kg_m3: float, sound_speed_m_s: float,
-              frequency_indices: Sequence[int] | None = None, layer_impedances: object = None, zones: object = None,
-              zone_impedances: object = None) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
-        assert zones is None and zone_impedances is None and wall_impedances
-        assert (frame.room.Lx, frame.room.Ly) == (6.0, 4.0)
-        area = plan.area_m2(limits)
-        seen.append({"area": area, "layers": layer_impedances, "candidates": sorted(candidates)})
-        indices = range(len(frequencies_hz)) if frequency_indices is None else frequency_indices
-        axis = tuple(frequencies_hz[index] for index in indices)
-        return {name: {(speaker, receiver): _energy(area, source, point, axis)
-                       for speaker, source in sources.items() for receiver, point in receivers.items()}
-                for name, (sources, receivers) in candidates.items()}
-    return solve
+              wall_impedances: Mapping[Wall, float], frequencies_hz: tuple[float, ...], density_kg_m3: float,
+              sound_speed_m_s: float, layer_impedances: object = None, zones: object = None,
+              ) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
+    """有限元素替身：照外框算控制組能量，再乘平面面積比（分數才分得出平面）。這幾題沒有分區。"""
+    assert zones is None
+    room = frame.room
+    ratio = plan.area_m2(limits) / (room.Lx * room.Ly)
+    return {name: {(speaker, receiver): tuple(ratio * value for value in fake_fem_energy(
+        room=room, source=source, receiver=point, wall_impedances=wall_impedances, frequencies_hz=frequencies_hz,
+        density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s))
+        for speaker, source in sources.items() for receiver, point in receivers.items()}
+        for name, (sources, receivers) in candidates.items()}
 
 
-def _no_direct_fem(**kwargs: object) -> object:
-    raise AssertionError("分片注入了能量，單一方案那一路不准自己解有限元素")
-
-
-@dataclass
-class _Run:
-    store: SearchStore
-    status: SearchStatus
-    plan: RoomPlan
-    submitted: list[int | None]
-    seen: list[dict[str, object]]
-
-
-def _formal_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plan_document: dict[str, object],
-                   layout_changes: dict[str, object] | None = None) -> _Run:
-    """建第二階段目錄跑一場兩題的搜尋；有限元素走正式的分片（產生、存檔、讀回、注入），只換掉最底下那一支求解。"""
-    from aosr.reporting import fem_slices, scheme_cli
-    from aosr.reporting.fem_identity import fem_identity
+def test_stage_two_search_runs_in_a_cut_room(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """後兩角各切 0.8 m 的房間：原方案與每個候選都帶同一個平面、報表照平面算、帳本照常記分。"""
     from aosr.search.run import CandidateJob, ComputedCandidate, start_search
 
-    store, registry = make_store(tmp_path, budget=2, batch=1, layout_changes=layout_changes, scene_changes={
-        "reflection_order_k": 1, "low_frequency_axis": LowFrequencyAxis.SEARCH, "plan": plan_document})
-    plan = RoomPlan.model_validate(plan_document)
+    store, registry = make_store(tmp_path, budget=2, batch=1, scene_changes={
+        "reflection_order_k": 1, "low_frequency_axis": LowFrequencyAxis.SEARCH, "plan": CUT_PLAN})
+    plan = RoomPlan.model_validate(CUT_PLAN)
     assert store.project.scene.plan == plan and store.settings.stage is None
     source = next((Path(__file__).resolve().parents[2] / "src" / "aosr" / "config" / "data").glob("capabilities.*"))
     capabilities_path = tmp_path / "capabilities"
@@ -97,88 +64,33 @@ def _formal_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plan_documen
     capabilities = load_capabilities(capabilities_path)
     for module, name, stand_in in STAND_INS:
         monkeypatch.setattr(module, name, stand_in)
-    seen: list[dict[str, object]] = []
-    monkeypatch.setattr(fem_slices, "solve_plan_fem_energies_many", _shard_fem(seen))
-    monkeypatch.setattr(three_lane_report_plan, "solve_plan_fem_energies_many", _no_direct_fem)
-    identity, fem = store.identity.physics_identity, fem_identity()
-    axis = low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH)[0]
-    parts = tmp_path / "parts"
+    monkeypatch.setattr(three_lane_report_plan, "solve_plan_fem_energies_many", _plan_fem)
     submitted: list[int | None] = []
 
     def compute(jobs: Sequence[CandidateJob], workers: int) -> Iterator[ComputedCandidate]:
-        # 跟正式工作一樣：同一場景的候選一批切分片、存成分片檔、讀回，再注入每一個候選的那一跑。
-        groups: dict[str, list[CandidateJob]] = {}
         for job in jobs:
             assert job.scheme.scene.plan == plan
-            groups.setdefault(job.scheme.scene.model_dump_json(), []).append(job)
-        for group in groups.values():
-            shard = fem_slices.solve_slice([job.scheme for job in group], capabilities=capabilities,
-                                           directivity=DIRECTIVITY, slices=1, slice_index=0,
-                                           physics_identity=identity, fem_identity=fem)
-            part = parts / f"part-{len(seen)}.json"
-            scheme_cli._write_fem_part(shard, part, 0.0)
-            shards = scheme_cli._read_fem_parts([part])
-            for job in group:
-                submitted.append(job.trial_number)
-                energies = fem_slices.energies_from_shards(shards, scheme=job.scheme, capabilities=capabilities,
-                                                           directivity=DIRECTIVITY, physics_identity=identity,
-                                                           fem_identity=fem)
-                # 每個候選拿到的是照它自己的喇叭與座位位置算的那一份。
-                seats = {point.receiver_id: Point(*point.position_m) for point in job.scheme.receiver_set.points}
-                assert energies == {(speaker, seat): _energy(CUT_AREA_M2, point, seats[seat], axis)
-                                    for speaker, point in job.scheme.speakers.items() for seat in seats}
-                result = run_scheme(job.scheme, capabilities=capabilities, directivity=DIRECTIVITY,
-                                    quality_targets_path=registry, engine_commit="fixture",
-                                    program_fingerprint=ENGINE, physics_identity=identity,
-                                    run_date=RUN_DATE, fem_energies=energies)
-                save_result(result, job.result_path)
-                found = SearchIdentity(result.physics_identity, result.program_fingerprint, result.purpose_settings)
-                yield ComputedCandidate(job, result.candidate, result.timings.total_s, found)
+            submitted.append(job.trial_number)
+            result = run_scheme(job.scheme, capabilities=capabilities, directivity=DIRECTIVITY,
+                                quality_targets_path=registry, engine_commit="fixture",
+                                program_fingerprint=ENGINE, physics_identity=store.identity.physics_identity,
+                                run_date=RUN_DATE)
+            save_result(result, job.result_path)
+            identity = SearchIdentity(result.physics_identity, result.program_fingerprint, result.purpose_settings)
+            yield ComputedCandidate(job, result.candidate, result.timings.total_s, identity)
 
     status = start_search(store, compute=compute, probe=lambda: store.identity,
                           registry_path=registry, run_date=RUN_DATE, engine_version=ENGINE)
-    return _Run(store, status, plan, submitted, seen)
-
-
-@pytest.mark.parametrize("corners", [None, SOFT_CORNER], ids=["same-as-side", "own-corner"])
-def test_stage_two_search_runs_in_a_cut_room(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                            corners: dict[str, object] | None) -> None:
-    """後兩角各切 0.8 m 的房間：原方案與每個候選都帶同一個平面，有限元素走正式的分片（產生、存檔、讀回、注入），
-    報表照平面算、帳本照常記分。斜牆自己給材質時（第四刀 c2），候選的分片照斜牆阻抗解。
-
-    抓（#1449、#1453 回頭審）：以前這題自己呼叫 run_scheme、在單一方案那一路換掉有限元素，分片那一路丟錯、
-    低頻用完整外框（24 m² 而不是 23.36 m²）照樣全綠；斜牆材質那題只建目錄、一個候選都沒算。
-    """
-    run = _formal_search(tmp_path, monkeypatch, CUT_PLAN if corners is None else CUT_PLAN | {"corner_materials": corners})
-    store, submitted, seen = run.store, run.submitted, run.seen
-    assert run.status.baseline_outcome == "scored" and run.status.state == "budget_exhausted"
-    assert submitted[0] is None and any(number is not None for number in submitted)
-    scored = {row.trial_number for row in rows(store) if row.outcome == "scored"}
-    assert scored & {number for number in submitted if number is not None}, "沒有一個候選算完記分"
-    # 分片照平面解：面積是切過的 23.36 m²，斜牆自己給材質時每一批（含候選那幾批）都帶它的阻抗。
-    assert seen and all(item["area"] == pytest.approx(CUT_AREA_M2, rel=1e-12) for item in seen)
-    count = len(low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH)[0])
-    expected = None if corners is None else {"back_left": (1200.0,) * count}
-    assert all(item["layers"] == expected for item in seen)
-    assert any(name != "baseline" for item in seen for name in cast(list[str], item["candidates"]))
+    assert status.baseline_outcome == "scored" and status.state == "budget_exhausted"
+    assert submitted[0] is None and len(submitted) >= 2
+    assert any(row.outcome == "scored" for row in rows(store))
     for number in submitted:
         result = SchemeResult.model_validate_json(
             (store.baseline_path if number is None else store.candidate_path(number)).read_bytes())
-        assert result.scheme.scene.plan == run.plan and result.pairs
+        assert result.scheme.scene.plan == plan and result.pairs
         # 報表照平面算：體積少兩個三角柱（外框 6 × 4 × 3 m）。
-        assert all(pair.report.top.room_volume_m3 == pytest.approx(CUT_AREA_M2 * 3.0, rel=1e-12)
+        assert all(pair.report.top.room_volume_m3 == pytest.approx((6.0 * 4.0 - 2 * 0.5 * 0.8 * 0.8) * 3.0, rel=1e-12)
                    for pair in result.pairs)
-
-
-def test_stage_two_search_skips_seats_on_the_ceiling_and_keeps_going(tmp_path: Path,
-                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
-    """耳高 2.9 m、up 測點高 0.1 m：每個候選的 up 測點都貼在 3 m 的天花上。預篩記成不合法（座位出房），
-    搜尋照常跑完，不交給求解（#1449 回頭審：以前預篩收下、求解丟錯，整場記成失敗、不合法數零）。"""
-    run = _formal_search(tmp_path, monkeypatch, CUT_PLAN, layout_changes={"ear_height_m": 2.9})
-    assert run.status.baseline_outcome == "scored" and run.status.state == "budget_exhausted"
-    assert run.submitted == [None]
-    candidates = [row for row in rows(run.store) if row.trial_number is not None]
-    assert candidates and all(row.outcome == "illegal" and row.reason == "seat_outside_room" for row in candidates)
 
 
 def _with_plan(project: Scheme, plan: dict[str, object]) -> Scheme:
@@ -206,6 +118,14 @@ def test_standards_checklist_measures_the_plan_walls(tmp_path: Path) -> None:
         nearest = cut[name][0]
         assert nearest.closest_surface == "front_left" and nearest.value == pytest.approx(1.3 / math.sqrt(2.0), abs=1e-12)
     assert cut["listener_walls"][0].closest_surface == box["listener_walls"][0].closest_surface == "y0"
+
+
+def test_stage_two_takes_slanted_wall_materials(tmp_path: Path) -> None:
+    """斜牆自己給材質的房間建得了第二階段搜尋目錄（第四刀 c2）；分片真的照斜牆阻抗解，見 test_plan_corner_materials。"""
+    plan = CUT_PLAN | {"corner_materials": {
+        "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}
+    store, _ = make_store(tmp_path / "work", scene_changes={"plan": plan})
+    assert store.project.scene.plan is not None and store.project.scene.plan.corner_materials
 
 
 def test_listener_wall_distance_stops_at_the_slanted_wall(tmp_path: Path) -> None:

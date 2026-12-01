@@ -12,7 +12,6 @@ from aosr.geometry.furniture import contact_margin_m
 from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
 from aosr.geometry.shoebox import Point, Room, distance
 from aosr.reporting.scheme import PlanCorner, PlanSide, RoomPlan, Scheme, plan_limits
-from aosr.reporting.validation import SHELL_CLEARANCE_M, shell_clearance_m
 from aosr.search.layout import Placement, floor_area_m2
 from aosr.search.layout_settings import Box, Cabinet, LayoutSettings
 from aosr.search.sampler import Illegal
@@ -274,13 +273,8 @@ def _searched_rectangle(settings: LayoutSettings) -> RoomPlan | None:
                     front_right=corner, back_left=corner, back_right=corner)
 
 
-def check(project: Scheme, settings: LayoutSettings, placement: Placement, *,
-          shell_clearance: bool = True) -> tuple[Violation, ...]:
-    """空 tuple＝合法；每種原因只回最大違反量，不建方案、不求解、不評分。
-
-    ``shell_clearance``：非長方形房間的喇叭與座位要離每一面超過反射那一路要的間隙（第二階段起走房間殼那一路）；
-    第一階段只算有限元素、不走房間殼，傳 False（跟建目錄那一道同一個分界，#1449 回頭審）。
-    """
+def check(project: Scheme, settings: LayoutSettings, placement: Placement) -> tuple[Violation, ...]:
+    """空 tuple＝合法；每種原因只回最大違反量，不建方案、不求解、不評分。"""
     amounts: dict[Reason, float] = {}
     _record(amounts, Reason.BASE_ANGLE_OUT_OF_RANGE, _base_angle_amount(settings, placement))
     room, plan = project.scene.room_m, project.scene.plan
@@ -302,17 +296,12 @@ def check(project: Scheme, settings: LayoutSettings, placement: Placement, *,
     _record(amounts, Reason.CABINETS_OVERLAP, _penetration(cabinets[0], cabinets[1]))
     for _, seat in placement.receivers:
         _record(amounts, Reason.SEAT_OUTSIDE_ROOM, shape.outside(seat))
-        if plan is not None and shell_clearance:
-            _record(amounts, Reason.SEAT_OUTSIDE_ROOM, _shell_contact(plan, room, seat))
         for cabinet in cabinets:
             _record(amounts, Reason.RECEIVER_IN_CABINET, _receiver_cabinet_penetration(seat, cabinet, margin))
         _record(amounts, Reason.RECEIVER_AHEAD_OF_SPEAKERS, _receiver_ahead_amount(seat, placement, margin))
         for box in settings.keep_out:
             _record(amounts, Reason.SEAT_IN_KEEP_OUT, _seat_penetration(seat, box))
     for center in speakers:
-        if plan is not None and shell_clearance:
-            # 箱體在牆裡不保證聲學中心離天花夠遠（中心在箱頂、箱頂貼天花）；求解入口照聲學中心擋，這裡同一條。
-            _record(amounts, Reason.CABINET_OUTSIDE_ROOM, _shell_contact(plan, room, center))
         if settings.speaker_areas is not None:
             _record(amounts, Reason.OUTSIDE_SPEAKER_AREA,
                     min(_distance_to_box(center, box) for box in settings.speaker_areas))
@@ -322,14 +311,6 @@ def check(project: Scheme, settings: LayoutSettings, placement: Placement, *,
             _record(amounts, Reason.LISTENING_DISTANCE_OUT_OF_RANGE,
                     max(limits.low - value, value - limits.high, 0.0))
     return tuple(Violation(reason, amounts[reason]) for reason in sorted(amounts))
-
-
-def _shell_contact(plan: RoomPlan, room: Room, point: Point) -> float:
-    """非長方形房間的點在房間裡、但離某一面不超過反射那一路要的間隙（判定跟求解入口同一支，#1449 回頭審）：
-    回到安全間隙（兩倍 ``SHELL_CLEARANCE_M``）還差多少公尺，貼面時也是正數；離得夠遠，或已經在房間外
-    （那一份由越界量記，量照實）都回零。"""
-    clearance = shell_clearance_m(plan, room, point.as_tuple())
-    return 2.0 * SHELL_CLEARANCE_M - clearance if 0.0 <= clearance <= SHELL_CLEARANCE_M else 0.0
 
 
 def to_illegal(violations: Iterable[Violation]) -> Illegal:

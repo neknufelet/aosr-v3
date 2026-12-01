@@ -25,7 +25,7 @@ from aosr.physics.fem_helmholtz import (
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.plan_zones import ZoneCell
-from aosr.physics.plan_corner_impedances import own_normal_impedance
+from aosr.physics.plan_layer_materials import PlanLayerMaterials
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
 from aosr.physics.report_surfaces import mesh_partitions
 from aosr.reporting.scheme import RoomPlan, Scheme, plan_limits
@@ -103,27 +103,15 @@ def _corner_impedances(room: Room, plan: RoomPlan | None, frequencies: tuple[flo
     """斜牆自己給的材質在有限元素頻率軸上的阻抗列，跟單一方案那一路（``three_lane_report_plan``）同一支求值。"""
     if plan is None or not plan.corner_materials:
         return {}
-    # 只匯入斜牆阻抗那一支，不匯入整個圖層材料（帶晚期吸音）：只改晚期不准換有限元素身分（#1453 回頭審）。
-    layers = {edge.wall for edge in plan.plan_walls(room).edges(plan_limits())}
-    missing = sorted(set(plan.corner_materials) - layers)
-    if missing:
-        raise ValueError(f"這幾個角沒有切，不能給斜牆材質：{'、'.join(missing)}")
-    return {corner: _corner_row(own_normal_impedance(item.material, frequencies, density_kg_m3=density_kg_m3,
-                                                     sound_speed_m_s=sound_speed_m_s, label=corner)[0], frequencies, corner)
-            for corner, item in sorted(plan.corner_materials.items())}
+    layers = tuple(edge.wall for edge in plan.plan_walls(room).edges(plan_limits()))
+    own = PlanLayerMaterials.of(plan.frame(room), layers, plan.corner_materials).own_normal_impedances(
+        frequencies, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
+    return {corner: _corner_row(value, frequencies) for corner, value in sorted(own.items())}
 
 
-def _corner_row(value: Impedance | None | Sequence[Impedance | None], frequencies: Sequence[float],
-                corner: str) -> CornerRow:
-    """一個角的阻抗攤成整條軸，借六面那一支驗（有限、實部非負、不為零；剛性整條是 None）；錯誤訊息點名那一面斜牆。"""
-    padded: dict[Wall, Impedance | None | Sequence[Impedance | None]] = dict.fromkeys(Wall.all(), None)
-    padded[Wall.X0] = value
-    try:
-        return checked_impedance_rows(padded, frequencies)[Wall.X0]
-    except ValueError as exc:
-        text = str(exc)
-        prefix = Wall.X0.wall_name()
-        raise ValueError(f"斜牆 {corner}{text[len(prefix):] if text.startswith(prefix) else '：' + text}") from exc
+def _corner_row(value: Impedance | None | Sequence[Impedance | None], frequencies: Sequence[float]) -> CornerRow:
+    """一個角的阻抗攤成整條軸，借六面那一支驗（有限、實部非負、不為零；剛性整條是 None）。"""
+    return checked_impedance_rows(dict.fromkeys(Wall.all(), value), frequencies)[Wall.X0]
 
 
 def _checked_fem_inputs(scheme: Scheme, *, capabilities: CapabilityTable,
@@ -189,9 +177,9 @@ class FemKey(BaseModel):
         bare = sorted(corner for corner in cut - set(names) if plan.frame(room).box_wall(corner) in zoned)
         if bare:
             raise ValueError(f"側牆分了區，這幾面斜牆要自己有阻抗：{bare}")
-        for name, row in self.corner_impedance_hex:
+        for _name, row in self.corner_impedance_hex:
             values = None if row is None else tuple(complex(_hex_value(real), _hex_value(imag)) for real, imag in row)
-            _corner_row(values, frequencies, name)
+            _corner_row(values, frequencies)
 
     def _valid_zones(self, walls: FrequencyWallImpedances, frequencies: tuple[float, ...]) -> None:
         """分片鑰匙同時驗分界、區代號與全軸阻抗，不接受單邊缺資料。"""
@@ -221,20 +209,17 @@ class FemKey(BaseModel):
                    impedance_hex=_impedance_hex(inputs.wall_impedances, inputs.frequencies_hz),
                    density_hex=float(inputs.density_kg_m3).hex(), speed_hex=float(inputs.sound_speed_m_s).hex(),
                    frequency_hex=tuple(float(value).hex() for value in inputs.frequencies_hz),
-                   # 牆照固定牆序寫（同一份方案，分區寫的先後不能讓鑰匙變，#1458 回頭審）；同一面的區照方案的先後。
                    partition_hex=tuple((wall.wall_name(), name, float(u[0]).hex(), float(u[1]).hex(), float(v_range[0]).hex(), float(v_range[1]).hex())
-                       for wall in Wall.all() for name, u, v_range in inputs.partitions.get(wall, ())),
+                       for wall, cells in inputs.partitions.items() for name, u, v_range in cells),
                    zone_impedance_hex=tuple((wall.wall_name(), name,
                        tuple((complex(z).real.hex(), complex(z).imag.hex()) for z in row))
-                       for wall, cells in sorted(checked_zone_impedance_rows(inputs.zone_impedances, inputs.frequencies_hz).items(),
-                                                 key=lambda item: Wall.all().index(item[0]))
+                       for wall, cells in checked_zone_impedance_rows(inputs.zone_impedances, inputs.frequencies_hz).items()
                        for name, row in cells.items()),
                    plan_hex=() if inputs.plan is None else plan_hex(inputs.plan),
                    corner_impedance_hex=tuple(
                        (name, None if row[0] is None else tuple(
                            (complex(z).real.hex(), complex(z).imag.hex()) for z in row if z is not None))
-                       for name, row in ((name, _corner_row(row, inputs.frequencies_hz, name))
-                                         for name, row in sorted(inputs.corner_impedances.items()))))
+                       for name, row in sorted(inputs.corner_impedances.items())))
 
 
 _PLAN_SIDES = ("left", "right")

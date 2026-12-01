@@ -17,13 +17,15 @@ from aosr.geometry.plan_zones import plan_wall_of, zone_of
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import ConstructionNote, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.plan_corner_impedances import CARRIER, LayerImpedance, own_normal_impedance, renamed
 from aosr.physics.report_plan import CornerMaterials, PlanCornerMaterial
 from aosr.physics.report_surfaces import RectangleZone, WallScattering, ZonesByWall
 from aosr.physics.three_lane_report_materials import _scattering_by_name
 from aosr.physics.wall_surfaces import merge_construction_notes, wall_normal_impedances, wall_surface_response
 
-_CARRIER = CARRIER
+# 斜牆借用六面求值函式時，求值的那一面放在這一格；錯誤訊息裡的這個牆名換成斜牆的名字。
+_CARRIER = Wall.X0
+
+LayerImpedance = float | None | tuple[complex, ...]
 
 
 class OwnMaterial(Protocol):
@@ -75,22 +77,12 @@ class PlanLayerMaterials:
         """真的有圖層照外框那一面取材料的那幾面（分了區的牆與只剩斜牆自己給的不算）。"""
         return frozenset(wall for layer, wall in self.box_wall.items() if layer not in self.own)
 
-    def _evaluated(self, materials_by_wall: Mapping[Wall, SurfaceMaterial]) -> dict[Wall, SurfaceMaterial]:
-        """六面一起求值時，沒有圖層照外框取材料的那幾面（分了區的牆只是墊位）改墊一個真的會用到的材料：
-        墊位以前是那一面第一區的材料，那一區整塊裁到平面外時，它的材料錯了就讓整面報錯、而且報成整面牆（#1454 回頭審）。
-        用到的那幾面照舊，數字逐位不變。"""
-        used = self.used_walls()
-        stand_in = next((materials_by_wall[wall] for wall in Wall.all() if wall in used), None)
-        if stand_in is None:
-            stand_in = next(iter(self.own.values())).material
-        return {wall: materials_by_wall[wall] if wall in used else stand_in for wall in Wall.all()}
-
     def normal_impedances(self, materials_by_wall: Mapping[Wall, SurfaceMaterial], frequencies_hz: tuple[float, ...], *,
                           density_kg_m3: float, sound_speed_m_s: float,
                           notes: dict[str, tuple[ConstructionNote, ...]] | None = None) -> dict[str, LayerImpedance]:
         """每個圖層的垂直入射阻抗 Z(f,0°)；六面照舊一次求完，斜牆自己的材料各求一次。"""
         wall_notes: dict[Wall, tuple[ConstructionNote, ...]] = {}
-        walls = wall_normal_impedances(self._evaluated(materials_by_wall), frequencies_hz, density_kg_m3=density_kg_m3,
+        walls = wall_normal_impedances(materials_by_wall, frequencies_hz, density_kg_m3=density_kg_m3,
                                        sound_speed_m_s=sound_speed_m_s, notes_by_wall=wall_notes)
         own = self.own_normal_impedances(frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
                                          notes=notes)
@@ -108,16 +100,20 @@ class PlanLayerMaterials:
         """只求斜牆自己給的那幾格（有限元素那一路六面另外照舊求）。"""
         rows: dict[str, LayerImpedance] = {}
         for layer, item in self.own.items():
-            rows[layer], own_notes = own_normal_impedance(item.material, frequencies_hz, density_kg_m3=density_kg_m3,
-                                                          sound_speed_m_s=sound_speed_m_s, label=self._label(layer))
-            _merge(notes, self._note_key(layer), own_notes)
+            scratch: dict[Wall, tuple[ConstructionNote, ...]] = {}
+            padded: dict[Wall, SurfaceMaterial | None] = {w: item.material if w is _CARRIER else None for w in Wall.all()}
+            try:
+                rows[layer] = wall_normal_impedances(padded, frequencies_hz, density_kg_m3=density_kg_m3,
+                                                     sound_speed_m_s=sound_speed_m_s, notes_by_wall=scratch)[_CARRIER]
+            except ValueError as exc:
+                raise ValueError(_renamed(exc, self._label(layer))) from exc
+            _merge(notes, self._note_key(layer), scratch.get(_CARRIER, ()))
         return rows
 
     def random_absorption(self, materials_by_wall: Mapping[Wall, SurfaceMaterial], frequencies_hz: tuple[float, ...], *,
                           density_kg_m3: float, sound_speed_m_s: float,
                           notes: dict[str, tuple[ConstructionNote, ...]] | None = None) -> dict[str, tuple[float, ...]]:
         """每個圖層的無規入射吸音率（晚期與 Eyring 用）；六面照舊一次求完，斜牆自己的材料各求一次。"""
-        materials_by_wall = self._evaluated(materials_by_wall)
         surfaces = wall_surface_response(materials_by_wall, frequencies_hz, density_kg_m3=density_kg_m3,
                                          sound_speed_m_s=sound_speed_m_s)
         rows: dict[str, tuple[float, ...]] = {}
@@ -175,4 +171,7 @@ def _merge(into: dict[str, tuple[ConstructionNote, ...]] | None, name: str, note
     merge_construction_notes(into, name, notes)
 
 
-_renamed = renamed
+def _renamed(exc: ValueError, layer: str) -> str:
+    text = str(exc)
+    prefix = f"{_CARRIER.wall_name()}："
+    return f"{layer}：{text[len(prefix):] if text.startswith(prefix) else text}"

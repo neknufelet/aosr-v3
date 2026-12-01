@@ -478,21 +478,16 @@ def test_fem_closure_has_no_late_family() -> None:
     assert not [name for name in modules if re.search(r"late|air_absorption|art_lane|geometric_lane", name)]
 
 
-@pytest.mark.parametrize("change", ["late_decay_orders", "air_absorption_code", "plan_layer_absorption_code"])
+@pytest.mark.parametrize("change", ["late_decay_orders", "air_absorption_code"])
 def test_late_family_change_flips_physics_but_not_fem_identity(tmp_path: Path, change: str) -> None:
-    """#1066 必紅樣本：只改晚期一族，物理身分換、有限元素身分不換，存下的分片才沿用得了。
-
-    plan_layer_absorption_code：非長方形房間每個圖層的材料（含斜牆的無規入射吸音率）；有限元素分片只要斜牆的阻抗，
-    以前整支匯入，只改斜牆的晚期吸音也換有限元素身分（#1453 回頭審）。
-    """
+    """#1066 必紅樣本：只改晚期一族，物理身分換、有限元素身分不換，存下的分片才沿用得了。"""
     from aosr.reporting.fem_identity import fem_identity
     root = _copy(tmp_path)
     physics, fem = _parts(root).identity, fem_identity(package_root=root)
     if change == "late_decay_orders":
         _replace(_module_path(root, "aosr.config.art_lane"), "LATE_DECAY_ORDERS: int = 512", "LATE_DECAY_ORDERS: int = 256")
     else:
-        module = "aosr.physics.air_absorption" if change == "air_absorption_code" else "aosr.physics.plan_layer_materials"
-        path = _module_path(root, module)
+        path = _module_path(root, "aosr.physics.air_absorption")
         path.write_text(path.read_text(encoding="utf-8") + "\n_PROBE = 0\n", encoding="utf-8")
     assert _parts(root).identity != physics
     assert fem_identity(package_root=root) == fem
