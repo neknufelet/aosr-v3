@@ -221,11 +221,13 @@ class FemKey(BaseModel):
                    impedance_hex=_impedance_hex(inputs.wall_impedances, inputs.frequencies_hz),
                    density_hex=float(inputs.density_kg_m3).hex(), speed_hex=float(inputs.sound_speed_m_s).hex(),
                    frequency_hex=tuple(float(value).hex() for value in inputs.frequencies_hz),
+                   # 牆照固定牆序寫（同一份方案，分區寫的先後不能讓鑰匙變，#1458 回頭審）；同一面的區照方案的先後。
                    partition_hex=tuple((wall.wall_name(), name, float(u[0]).hex(), float(u[1]).hex(), float(v_range[0]).hex(), float(v_range[1]).hex())
-                       for wall, cells in inputs.partitions.items() for name, u, v_range in cells),
+                       for wall in Wall.all() for name, u, v_range in inputs.partitions.get(wall, ())),
                    zone_impedance_hex=tuple((wall.wall_name(), name,
                        tuple((complex(z).real.hex(), complex(z).imag.hex()) for z in row))
-                       for wall, cells in checked_zone_impedance_rows(inputs.zone_impedances, inputs.frequencies_hz).items()
+                       for wall, cells in sorted(checked_zone_impedance_rows(inputs.zone_impedances, inputs.frequencies_hz).items(),
+                                                 key=lambda item: Wall.all().index(item[0]))
                        for name, row in cells.items()),
                    plan_hex=() if inputs.plan is None else plan_hex(inputs.plan),
                    corner_impedance_hex=tuple(

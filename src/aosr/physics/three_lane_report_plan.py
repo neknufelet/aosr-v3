@@ -317,10 +317,13 @@ def _check_direct_paths(lane: FurnitureLaneInputs, sources: Mapping[str, Point],
 
 
 def plan_unchecked_capability(materials_by_wall: Mapping[Wall, SurfaceMaterial],
-                              corner_materials: Sequence[SurfaceMaterial] = ()) -> report.ReportCapability:
-    """沒查能力表時的回報（同長方體那一路的 ``_unchecked_capability``），房型寫 plan；斜牆自己給的材料一起分類。"""
+                              corner_materials: Sequence[SurfaceMaterial] = (),
+                              room: PlanRoom | None = None) -> report.ReportCapability:
+    """沒查能力表時的回報（同長方體那一路的 ``_unchecked_capability``），房型寫 plan；斜牆自己給的材料與牆面上每一區的材料
+    一起分類（``materials_by_wall`` 分了區的牆只放得下一種，第二區以後的構造會漏掉，#1454 回頭審）。"""
+    zones = () if room is None else tuple(cell.material for _, cells in room.zones for cell in cells)
     return replace(report._unchecked_capability(materials_by_wall), room="plan",
-                   materials=report_materials_code(materials_by_wall, extra_materials=tuple(corner_materials)))
+                   materials=report_materials_code(materials_by_wall, extra_materials=(*corner_materials, *zones)))
 
 
 def _pair_report(shared: _Shared, source: Point, receiver: Point, fem_energy: tuple[float, ...]) -> report.ThreeLaneReport:
@@ -403,7 +406,8 @@ def solve_plan_reports(
                                     GEOMETRIC_BAND_FREQUENCIES_HZ, prepared.rho_c_pa_s_per_m, contact_rel=contact_rel)
     shared = _Shared(prepared, scattering_by_wall,
                      capability if capability is not None else plan_unchecked_capability(
-                         materials_by_wall, tuple(item.material for _, item in sorted((corner_materials or {}).items()))),
+                         materials_by_wall, tuple(item.material for _, item in sorted((corner_materials or {}).items())),
+                         room),
                      source_model, lanes)
     if lanes is not None:
         _check_direct_paths(lanes.fine, sources, receivers)
