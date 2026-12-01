@@ -630,6 +630,16 @@ body:not([data-step="01"]) #room-search-result{display:none}
 .initial-pick{display:flex;flex-direction:column;padding:4px 0 4px 20px;background:var(--bg)}
 .app .initial-pick button{border:0;background:none;padding:5px 12px;font-size:13px;text-align:left}
 .app .initial-list>*+*{border-top:1px solid var(--line-strong)}
+/* 01 門窗就地改（12-01）：一個門窗一行（牆、種類、刪掉），下一行寬高與位置；最後一行加一個。 */
+.initial-openings{gap:8px;padding:8px 12px 10px 20px}
+.initial-opening{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 10px;font-size:13px}
+.initial-opening-size{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.initial-opening-size label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--soft)}
+.initial-opening-size input{width:100%}
+.initial-opening-add{display:flex;gap:8px;align-items:center;padding-top:6px;border-top:1px solid var(--line-strong)}
+.app .initial-openings button{border:1.5px solid var(--ctl-line);background:var(--ctl);padding:4px 12px}
+#initial-openings-note{margin:0;font-size:12.5px}
+#initial-openings-note:empty{display:none}
 .app .initial-pick button[aria-pressed=true]{background:linear-gradient(135deg,var(--bg) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
 /* 01 喇叭（設計稿 IA01）：類型、擺法兩排，底下箱子正面與側面小圖。 */
 .speaker-sketch{display:flex;flex-direction:column;gap:8px;margin:0 0 10px}
