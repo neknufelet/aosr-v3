@@ -9,7 +9,7 @@
 凸出來的那幾面才拿來擋（外殼是凸的時候就只剩造型）。
 繞過板子邊緣的繞射不算（計畫第 9 條，已知限制）。
 
-這一支只做純幾何、只用 numpy（凸包用 scipy）；不讀檔、不碰材料與物理。
+這一支只做純幾何、只用 numpy；不讀檔、不碰材料與物理。
 """
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from typing import TypeAlias
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.spatial import ConvexHull
 
 from aosr.geometry.plan_zones import plan_wall_of
 from aosr.geometry.room_shell import LayerTriangle, RoomShell, _inside_mask
@@ -71,7 +70,9 @@ class ShellFaces:
     法線朝空氣。``occluders`` 是會擋線段的三角形（造型全部；外殼只有不在支撐平面上的那些）。
     同一個平面只收同一個物件（外殼、或某一個造型）的三角形。
     ``corners`` 前 ``shell_triangles`` 個是外殼，其餘是房內造型；``supporting`` 是每個平面是不是
-    整個外殼都在它朝空氣那一側（:func:`_supporting_planes`）。
+    整個外殼都在它朝空氣那一側（:func:`_supporting_planes`）。``plane_front`` 是每個平面的成員頂點最多
+    凸出擬合平面多少（朝空氣那一側，公尺；共平面畫得剛好時是 0）：照共平面界線併起來的淺折牆，
+    真正的牆面最多到這裡，聲源、聽位要在它前面（:func:`points_inside_shell`）。
     """
 
     corners: FloatArray
@@ -84,6 +85,7 @@ class ShellFaces:
     shell_convex: bool
     shell_triangles: int
     supporting: BoolArray
+    plane_front: FloatArray
 
     @property
     def plane_count(self) -> int:
@@ -173,18 +175,13 @@ def _supporting_planes(shell: FloatArray, normals: FloatArray, offsets: FloatArr
     return np.asarray((side >= -tol_m).all(axis=0), dtype=np.bool_)
 
 
-def _raw_supporting_triangles(shell: FloatArray, tol_m: float) -> BoolArray:
-    """外殼每個**原始**三角形：外殼全部頂點都在它自己那個平面朝空氣那一側（差不到 ``tol_m``）嗎。
-
-    合面之後的平面是擬合出來的，幾毫米的淺折（前牆往房內折 3 毫米）會被併成一面、擬合平面又落在折線中間，
-    只看擬合平面會判成凸形、折進來的那一塊牆就不拿來擋，穿牆的直達聲留下來（Astra 補審 #1311-3）。
-    頂點只拿凸包上的那幾個比：離一個平面最遠的頂點一定在凸包上，答案一樣、只是快。
-    """
-    points = np.unique(shell.reshape(-1, 3), axis=0)
-    hull = points[ConvexHull(points).vertices]
-    normals, _areas = _unit_normals(shell)
-    offsets = np.einsum("ij,ij->i", normals, shell[:, 0])
-    return np.asarray((hull @ normals.T - offsets[None, :] >= -tol_m).all(axis=0), dtype=np.bool_)
+def _plane_front(corners: FloatArray, plane_of: IntArray, normals: FloatArray, offsets: FloatArray,
+                 tol_m: float) -> FloatArray:
+    """每個平面的成員頂點最多凸出擬合平面多少（朝空氣那一側）；不到 ``tol_m`` 的捨入記成 0。"""
+    heights = np.einsum("tvk,tk->tv", corners, normals[plane_of]) - offsets[plane_of][:, None]
+    front = np.zeros(len(normals), dtype=np.float64)
+    np.maximum.at(front, plane_of, heights.max(axis=1))
+    return np.asarray(np.where(front > tol_m, front, 0.0), dtype=np.float64)
 
 
 def shell_faces(room: RoomShell, angle_deg: float, offset_m: float, tol_m: float, *,
@@ -220,29 +217,28 @@ def shell_faces(room: RoomShell, angle_deg: float, offset_m: float, tol_m: float
     count = int(plane_of.max()) + 1
     plane_normals, plane_offsets = _fit_planes(corners, plane_of, count)
     supporting = _supporting_planes(shell, plane_normals, plane_offsets, offset_m)
-    # 外殼的平面還要每一個原始三角形本身都撐得住，合面的界線不准把真的凹進來的牆當成平的（#1311-3）。
-    raw_ok = _raw_supporting_triangles(shell, tol_m)
-    for plane in np.unique(plane_of[:len(shell)][~raw_ok]):
-        supporting[plane] = False
     convex = bool(supporting[np.unique(plane_of[:len(shell)])].all())
     # 擋得到東西的：造型的全部三角形，加上外殼躺在「非支撐平面」上的那些（凹進去、凸出來的部分）。
     shell_planes = set(plane_of[:len(shell)].tolist())
     groups = [(int(plane), corners[plane_of == plane]) for plane in np.unique(plane_of)
               if int(plane) not in shell_planes or not supporting[plane]]
     return ShellFaces(corners, layers, layer_of, plane_of, plane_normals, plane_offsets,
-                      make_occluders(tuple(groups)), convex, len(shell), supporting)
+                      make_occluders(tuple(groups)), convex, len(shell), supporting,
+                      _plane_front(corners, plane_of, plane_normals, plane_offsets, tol_m))
 
 
 def points_inside_shell(points: FloatArray, faces: ShellFaces, tol_m: float) -> BoolArray:
     """每個點是不是在外殼裡面、而且離外殼每一面都超過 ``tol_m``。
 
-    先看支撐平面（整個外殼都在它同一側的那些）：在任何一個的背面或貼著它就不在房內。外殼不是凸的
+    先看支撐平面（整個外殼都在它同一側的那些）：在任何一個的背面或貼著它就不在房內。合過面的平面要再讓過
+    成員頂點凸出的那一段（``plane_front``）：前牆往房內淺折 3 毫米、併成一面時擬合平面在折線中間，
+    點放在那一段裡就可能在真牆後面，兩點的直線從牆後穿過去（Astra 補審 #1311-3）。外殼不是凸的
     時候再用匯入檢查同一支射線奇偶判斷補上凹進去的那幾塊。
     """
     shell_planes = np.unique(faces.plane_of[:faces.shell_triangles])
     support = shell_planes[faces.supporting[shell_planes]]
     heights = points @ faces.plane_normals[support].T - faces.plane_offsets[support][None, :]
-    inside = np.asarray((heights > tol_m).all(axis=1), dtype=np.bool_)
+    inside = np.asarray((heights > faces.plane_front[support][None, :] + tol_m).all(axis=1), dtype=np.bool_)
     if faces.shell_convex or not inside.any():
         return inside
     triangles = [LayerTriangle("", tuple(a), tuple(b), tuple(c)) for a, b, c in faces.corners[:faces.shell_triangles]]

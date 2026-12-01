@@ -70,31 +70,37 @@ class _Level:
 def _mirror(level: _Level, faces: ShellFaces, tol_m: float, room: int) -> _Level | None:
     """對每一個平面鏡射一次；同一平面連續兩次、或鏡像源不在平面朝空氣那一側的都不鏡射。
 
-    新的鏡像源超過 ``room`` 個就回 None、什麼都不配置：先一段一段數（每段只配置「這段鏡像源 × 平面數」那麼大），
-    沒超過才建這一階。整階先建好再數，面多的房一階就是幾百萬個、還沒數到就記憶體不夠（Astra 補審 #1311-5）。
+    新的鏡像源超過 ``room`` 個就回 None、什麼都不配置：第一趟一段一段只數（每段只配置「這段鏡像源 × 平面數」
+    那麼大，數完就丟），整階沒超過，第二趟才建。整階先建好再數，面多的房一階就是幾百萬個、還沒數到就記憶體
+    不夠（Astra 補審 #1311-5；第二輪第 6 條：第一趟不准留著前幾段的結果）。
     """
     last = level.images[:, -1, :]
     step = max(1, _HEIGHT_CELLS_PER_CHUNK // max(1, faces.plane_count))
-    parents: list[IntArray] = []
-    planes: list[IntArray] = []
-    distances: list[FloatArray] = []
-    found = 0
-    for begin in range(0, len(last), step):
+
+    def allowed_in(begin: int) -> tuple[FloatArray, BoolArray]:
         heights = last[begin:begin + step] @ faces.plane_normals.T - faces.plane_offsets[None, :]
         allowed = heights > tol_m
         if level.chains.shape[1]:
             allowed[np.arange(len(heights)), level.chains[begin:begin + step, -1]] = False
-        found += int(np.count_nonzero(allowed))
+        return heights, allowed
+
+    found = 0
+    for begin in range(0, len(last), step):
+        found += int(np.count_nonzero(allowed_in(begin)[1]))
         if found > room:
             return None
+    parent = np.empty(found, dtype=np.int64)
+    plane = np.empty(found, dtype=np.int64)
+    height = np.empty(found, dtype=np.float64)
+    filled = 0
+    for begin in range(0, len(last), step):
+        heights, allowed = allowed_in(begin)
         chunk_parent, chunk_plane = np.nonzero(allowed)
-        parents.append(chunk_parent + begin)
-        planes.append(chunk_plane)
-        distances.append(heights[chunk_parent, chunk_plane])
-    if not parents:
-        return _Level(np.zeros((0, level.chains.shape[1] + 1), dtype=np.int64),
-                      np.zeros((0, level.images.shape[1] + 1, 3), dtype=np.float64))
-    parent, plane, height = np.concatenate(parents), np.concatenate(planes), np.concatenate(distances)
+        stop = filled + len(chunk_parent)
+        parent[filled:stop] = chunk_parent + begin
+        plane[filled:stop] = chunk_plane
+        height[filled:stop] = heights[chunk_parent, chunk_plane]
+        filled = stop
     mirrored = last[parent] - 2.0 * height[:, None] * faces.plane_normals[plane]
     chains = np.concatenate((level.chains[parent], plane[:, None]), axis=1)
     images = np.concatenate((level.images[parent], mirrored[:, None, :]), axis=1)
