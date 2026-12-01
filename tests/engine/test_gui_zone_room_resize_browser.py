@@ -97,6 +97,24 @@ def test_shrinking_past_a_middle_zone_fits_the_wall_in_proportion_instead_of_blo
         assert watched.page_errors == []
 
 
+def test_shrinking_so_far_a_zone_gets_too_narrow_still_saves_and_leaves_the_fix_to_03(tmp_path: Path, browser: Browser) -> None:
+    """KKT 12-01（「左下角會出現錯誤訊息…弄到一堆回不去」）：01 把房間改到很小，照比例縮完有一條不到最小邊。以前整面擋下、
+    分區留在舊尺寸，01 自動存檔卡住、左下角寫「分區 … 超出牆面」。03 的問題不准擋 01：照樣縮進牆內、存得進去，
+    01 不講分區；太窄那一區到 03 才標紅。"""
+    path, _design = _files(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, SAMPLE)
+        set_room(page, "Ly", "2.2")
+        page.wait_for_function("!pendingRoomResize()")
+        expect(page.locator("#save-state")).to_have_text("都存好了")
+        assert "分區" not in page.locator("#messages").inner_text(), page.locator("#messages").inner_text()
+        saved = json.loads(path.read_text())
+        assert saved["scene"]["room_m"]["Ly"] == 2.2
+        Scheme.model_validate(saved)
+        assert watched.page_errors == []
+
+
 def test_save_locks_the_form_while_resizing(tmp_path: Path, browser: Browser) -> None:
     path, _design = _files(tmp_path)
     before = json.loads(path.read_text())
