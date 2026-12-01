@@ -76,6 +76,25 @@ def test_unpartitioned_mesh_and_operators_are_bitwise_control() -> None:
     assert mesh.boundary_zone_ids.tolist() == [""] * len(mesh.boundary_triangles)
 
 
+# 分區網格的主線對照組：#1355 審查修補之前的主線（ef49e1bd）在雲端容器實量；沒撞到的分區網格合成規則改了也要逐位相同。
+ZONED_CONTROL = {
+    "nodes": ("float64", (135, 3), "45bfd2cdb6d1a75634da99bbc0ef03923aa397496f2af09a2ed57bf7ac19d8bb"),
+    "tetrahedra": ("int64", (371, 4), "b8f913f11dd323f15e09b03d83f4276f7d6590ab449f63d5b4e74941cf4b8c30"),
+    "boundary_triangles": ("int64", (248, 3), "0c2554e3a92f6d0421c3fc59ac656bfabea61c3631346b55da2fd0f47c7e78f4"),
+    "boundary_wall_indices": ("int64", (248,), "1225b8483efdc47224f87b2d11ad58759e8eb02f1cb26233114ea20b89414f02"),
+    "boundary_zone_ids": ("<U4", (248,), "743ccff837615d08d02f21fb7c88429a446f5eed69a702942af7f2f9a7fb4649"),
+}
+
+
+def test_partition_mesh_matches_the_mainline_control() -> None:
+    """#1355 審查第二輪第 6 條：只比同一版本兩次輸出守不住「沒撞到的逐位不變」，改釘主線量到的型別、形狀與摘要。"""
+    mesh = _mesh(True)
+    for field, (dtype, shape, digest) in ZONED_CONTROL.items():
+        value = getattr(mesh, field)
+        assert (str(value.dtype), value.shape) == (dtype, shape), field
+        assert hashlib.sha256(value.tobytes()).hexdigest() == digest, field
+
+
 def test_partition_mesh_is_bitwise_deterministic() -> None:
     first = _mesh(True)
     second = generate_shoebox_mesh(ROOM, max_frequency_hz=80.0, elements_per_wavelength=5,
@@ -302,71 +321,148 @@ def test_zone_edges_off_by_rounding_on_neighbouring_walls_still_mesh() -> None:
     assert corner.sum() == 1
     assert mesh.nodes[corner, 0][0] == 1.9
     # 合成之後每一區仍在分界正確的那一側：區名對調就紅（#1355 審查）。
-    _assert_zone_sides(mesh, Wall.FLOOR, {"a": (0.0, 1.9), "b": (1.9, 6.6)})
-    _assert_zone_sides(mesh, Wall.YL, {"c": (0.0, 1.9), "d": (1.9, 6.6)})
+    _assert_zone_sides(mesh, Wall.FLOOR, 0, {"a": (0.0, 1.9), "b": (1.9, 6.6)})
+    _assert_zone_sides(mesh, Wall.YL, 0, {"c": (0.0, 1.9), "d": (1.9, 6.6)})
 
 
-def _assert_zone_sides(mesh: ShoeboxMesh, wall: Wall, spans: dict[str, tuple[float, float]]) -> None:
-    """某面牆每一區的三角形頂點都落在該區沿 x 的閉區間裡，而且碰得到兩端。"""
+BACK_ROOM = Room(6.6, 4.3, 2.8)
+# 每一軸挑兩面共用一條邊的牆（兩面都沿這一軸切）：x 地板與後牆、y 地板與右牆、z 左牆與後牆。
+NEIGHBOURS = {0: (Wall.FLOOR, Wall.YL), 1: (Wall.FLOOR, Wall.XL), 2: (Wall.X0, Wall.YL)}
+
+
+def _cut(room: Room, wall: Wall, axis: int, cuts: list[float], prefix: str) -> list[MeshRectangle]:
+    """沿 ``axis`` 把整面牆在 ``cuts`` 切成幾條，另一個方向整條。"""
+    u_axis, v_axis = [a for a in range(3) if a != wall.axis()]
+    edges = [0.0, *cuts, room.length(axis)]
+    other = (0.0, room.length(v_axis if axis == u_axis else u_axis))
+    return [(f"{prefix}{i}", (lo, hi), other) if axis == u_axis else (f"{prefix}{i}", other, (lo, hi))
+            for i, (lo, hi) in enumerate(zip(edges, edges[1:]))]
+
+
+def _assert_zone_sides(mesh: ShoeboxMesh, wall: Wall, axis: int,
+                       spans: dict[str, tuple[float, float]], slack: float = 0.0) -> None:
+    """某面牆每一區的三角形頂點沿 ``axis`` 落在該區的區間裡、碰得到兩端（取整最多移 ``slack``）。"""
     assert mesh.boundary_zone_ids is not None
     on_wall = mesh.boundary_wall_indices == Wall.all().index(wall)
     for name, (lo, hi) in spans.items():
-        x = mesh.nodes[mesh.boundary_triangles[on_wall & (mesh.boundary_zone_ids == name)]][:, :, 0]
+        x = mesh.nodes[mesh.boundary_triangles[on_wall & (mesh.boundary_zone_ids == name)]][:, :, axis]
         assert x.size, name
-        assert lo <= x.min() and x.max() <= hi, name
-        assert x.min() == lo and x.max() == hi, name
+        assert x.min() < x.max(), name
+        assert abs(x.min() - lo) <= slack and abs(x.max() - hi) <= slack, (name, x.min(), x.max())
 
 
-def _back_room_mesh(partitions: dict[Wall, list[MeshRectangle]]) -> ShoeboxMesh:
-    return generate_shoebox_mesh(Room(6.6, 4.3, 2.8), max_frequency_hz=80.0, elements_per_wavelength=5,
+def _back_room_mesh(partitions: dict[Wall, list[MeshRectangle]], room: Room = BACK_ROOM) -> ShoeboxMesh:
+    return generate_shoebox_mesh(room, max_frequency_hz=80.0, elements_per_wavelength=5,
                                  sound_speed_m_s=343.0, random_seed=1, partitions=partitions)
 
 
-def test_zone_edges_fifty_nanometres_apart_on_neighbouring_walls_still_mesh() -> None:
-    """#1354 原本那類錯誤的尺度：地板與後牆的分界差 50 nm，合成同一個值，網格照建（門檻調小就紅）。"""
-    off = 1.9 + 5e-8
-    mesh = _back_room_mesh({
-        Wall.FLOOR: [("a", (0.0, 1.9), (0.0, 4.3)), ("b", (1.9, 6.6), (0.0, 4.3))],
-        Wall.YL: [("c", (0.0, off), (0.0, 2.8)), ("d", (off, 6.6), (0.0, 2.8))],
-    })
-    _assert_zone_sides(mesh, Wall.FLOOR, {"a": (0.0, 1.9), "b": (1.9, 6.6)})
-    _assert_zone_sides(mesh, Wall.YL, {"c": (0.0, 1.9), "d": (1.9, 6.6)})
+def _shared_edge_nodes(mesh: ShoeboxMesh, first: Wall, second: Wall, axis: int, near: float) -> list[float]:
+    """兩面牆共用那條邊上、沿 ``axis`` 離 ``near`` 不到 1e-5 的節點座標。"""
+    on_edge = np.ones(len(mesh.nodes), dtype=bool)
+    for wall in (first, second):
+        on_edge &= np.abs(mesh.nodes[:, wall.axis()] - wall.plane(BACK_ROOM)) < 1e-12
+    return [float(x) for x in mesh.nodes[on_edge & (np.abs(mesh.nodes[:, axis] - near) < 1e-5), axis]]
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("gap", [2 * 2.2e-16, 5e-8])
+def test_zone_edges_off_by_rounding_on_neighbouring_walls_still_mesh_on_every_axis(axis: int, gap: float) -> None:
+    """#1354 那一類，三軸都考（#1355 審查：只修 x 軸要紅）：相鄰兩面牆在共用邊上差幾個尾數或 50 nm。
+
+    兩個值合成同一點，共用邊上只有一個節點；門檻調小到 1e-8 時 50 nm 那幾題會紅。
+    """
+    first, second = NEIGHBOURS[axis]
+    mesh = _back_room_mesh({first: _cut(BACK_ROOM, first, axis, [1.9], "a"),
+                            second: _cut(BACK_ROOM, second, axis, [1.9 + gap], "b")})
+    end = BACK_ROOM.length(axis)
+    _assert_zone_sides(mesh, first, axis, {"a0": (0.0, 1.9), "a1": (1.9, end)})
+    _assert_zone_sides(mesh, second, axis, {"b0": (0.0, 1.9), "b1": (1.9, end)})
+    assert _shared_edge_nodes(mesh, first, second, axis, 1.9) == [1.9]
+
+
+def test_a_third_wall_near_the_shared_edge_does_not_bring_back_1354() -> None:
+    """#1355 審查第二輪第 1 條：地板 6.6−4.7、後牆 1.9、天花板 1.899999。
+
+    只按整軸最小值分段時，天花板把地板拉進前一段、後牆落到下一段，#1354 復發；現在地板與後牆在共用邊上是同一點。
+    """
+    mesh = _back_room_mesh({Wall.FLOOR: _cut(BACK_ROOM, Wall.FLOOR, 0, [6.6 - 4.7], "f"),
+                            Wall.YL: _cut(BACK_ROOM, Wall.YL, 0, [1.9], "b"),
+                            Wall.CEILING: _cut(BACK_ROOM, Wall.CEILING, 0, [1.8999989999999998], "c")})
+    assert _shared_edge_nodes(mesh, Wall.FLOOR, Wall.YL, 0, 1.9) == [1.9]
+    _assert_zone_sides(mesh, Wall.CEILING, 0, {"c0": (0.0, 1.899999), "c1": (1.899999, 6.6)}, slack=5e-7)
 
 
 def test_near_edges_do_not_chain_a_narrow_legal_zone_away() -> None:
     """#1355 審查：地板切 1.9 與 1.9000015（1.5 µm 寬的一區）、後牆切 1.90000075。
 
-    改前三個值被一路串成一個，地板中間那區合成零寬而拒收；改後只把後牆那條併到離它不到門檻的 1.9，
-    1.9000015 那條不動，三區都在、各在自己那一側。
+    改前三個值被一路串成一個，地板中間那區合成零寬而拒收；現在三區都在、各在自己那一側（取整最多移半個間距）。
     """
     far = 1.9000015
-    mesh = _back_room_mesh({
-        Wall.FLOOR: [("a", (0.0, 1.9), (0.0, 4.3)), ("n", (1.9, far), (0.0, 4.3)), ("b", (far, 6.6), (0.0, 4.3))],
-        Wall.YL: [("c", (0.0, 1.90000075), (0.0, 2.8)), ("d", (1.90000075, 6.6), (0.0, 2.8))],
-    })
-    _assert_zone_sides(mesh, Wall.FLOOR, {"a": (0.0, 1.9), "n": (1.9, far), "b": (far, 6.6)})
-    _assert_zone_sides(mesh, Wall.YL, {"c": (0.0, 1.9), "d": (1.9, 6.6)})
+    mesh = _back_room_mesh({Wall.FLOOR: _cut(BACK_ROOM, Wall.FLOOR, 0, [1.9, far], "f"),
+                            Wall.YL: _cut(BACK_ROOM, Wall.YL, 0, [1.90000075], "b")})
+    _assert_zone_sides(mesh, Wall.FLOOR, 0, {"f0": (0.0, 1.9), "f1": (1.9, far), "f2": (far, 6.6)}, slack=5e-7)
+    _assert_zone_sides(mesh, Wall.YL, 0, {"b0": (0.0, 1.90000075), "b1": (1.90000075, 6.6)}, slack=5e-7)
+
+
+def test_a_legal_micron_zone_is_not_squeezed_by_a_neighbouring_cut() -> None:
+    """#1355 審查第二輪第 2 條：地板切 1.9000000002 與 1.90000101（約 1 µm 寬）、後牆切 1.90000097。
+
+    挑代表值時地板左界被拉到後牆那條，只剩 40 nm，網格工具建不出線；現在那一區至少還有半個間距寬。
+    """
+    mesh = _back_room_mesh({Wall.FLOOR: _cut(BACK_ROOM, Wall.FLOOR, 0, [1.9000000002, 1.90000101], "f"),
+                            Wall.YL: _cut(BACK_ROOM, Wall.YL, 0, [1.90000097], "b")})
+    _assert_zone_sides(mesh, Wall.FLOOR, 0, {"f1": (1.9000000002, 1.90000101)}, slack=5e-7)
 
 
 def test_near_edges_on_opposite_walls_are_left_alone() -> None:
-    """#1355 審查：地板切 1.9、天花板切 1.9000005；兩面沒有共用邊，天花板的分界不被拉到 1.9。"""
-    mesh = _back_room_mesh({
-        Wall.FLOOR: [("a", (0.0, 1.9), (0.0, 4.3)), ("b", (1.9, 6.6), (0.0, 4.3))],
-        Wall.CEILING: [("c", (0.0, 1.9000005), (0.0, 4.3)), ("d", (1.9000005, 6.6), (0.0, 4.3))],
-    })
-    _assert_zone_sides(mesh, Wall.FLOOR, {"a": (0.0, 1.9), "b": (1.9, 6.6)})
-    _assert_zone_sides(mesh, Wall.CEILING, {"c": (0.0, 1.9000005), "d": (1.9000005, 6.6)})
+    """#1355 審查：地板切 1.9、天花板切 1.9000005；兩面沒有共用邊，兩條分界都一位不動。"""
+    mesh = _back_room_mesh({Wall.FLOOR: _cut(BACK_ROOM, Wall.FLOOR, 0, [1.9], "a"),
+                            Wall.CEILING: _cut(BACK_ROOM, Wall.CEILING, 0, [1.9000005], "c")})
+    _assert_zone_sides(mesh, Wall.FLOOR, 0, {"a0": (0.0, 1.9), "a1": (1.9, 6.6)})
+    _assert_zone_sides(mesh, Wall.CEILING, 0, {"c0": (0.0, 1.9000005), "c1": (1.9000005, 6.6)})
+
+
+def test_a_third_wall_does_not_pull_the_opposite_wall_onto_the_floor() -> None:
+    """#1355 審查第二輪第 3 條：地板 1.9、後牆 1.90000005、天花板 1.9000009；天花板不被拉到 1.9。"""
+    mesh = _back_room_mesh({Wall.FLOOR: _cut(BACK_ROOM, Wall.FLOOR, 0, [1.9], "f"),
+                            Wall.YL: _cut(BACK_ROOM, Wall.YL, 0, [1.90000005], "b"),
+                            Wall.CEILING: _cut(BACK_ROOM, Wall.CEILING, 0, [1.9000009], "c")})
+    assert _shared_edge_nodes(mesh, Wall.FLOOR, Wall.YL, 0, 1.9) == [1.9]
+    ceiling = mesh.boundary_wall_indices == Wall.all().index(Wall.CEILING)
+    assert mesh.boundary_zone_ids is not None
+    x = mesh.nodes[mesh.boundary_triangles[ceiling & (mesh.boundary_zone_ids == "c0")]][:, :, 0]
+    assert x.max() != 1.9 and abs(x.max() - 1.9000009) <= 5e-7
+
+
+def test_cuts_in_different_bands_of_one_wall_keep_their_order() -> None:
+    """#1355 審查第二輪第 4 條：地板 y=0..1 切 1.9、y=3..4.3 切 1.9000008，天花板切 1.9000004；整軸映射不反序。"""
+    floor: list[MeshRectangle] = [("a", (0.0, 1.9), (0.0, 1.0)), ("b", (1.9, 6.6), (0.0, 1.0)),
+                                  ("c", (0.0, 6.6), (1.0, 3.0)),
+                                  ("d", (0.0, 1.9000008), (3.0, 4.3)), ("e", (1.9000008, 6.6), (3.0, 4.3))]
+    mesh = _back_room_mesh({Wall.FLOOR: floor, Wall.CEILING: _cut(BACK_ROOM, Wall.CEILING, 0, [1.9000004], "c")})
+    _assert_zone_sides(mesh, Wall.FLOOR, 0, {"a": (0.0, 1.9), "b": (1.9, 6.6),
+                                             "d": (0.0, 1.9000008), "e": (1.9000008, 6.6)}, slack=5e-7)
+    on_floor = mesh.boundary_wall_indices == Wall.all().index(Wall.FLOOR)
+    assert mesh.boundary_zone_ids is not None
+    a_right = mesh.nodes[mesh.boundary_triangles[on_floor & (mesh.boundary_zone_ids == "a")]][:, :, 0].max()
+    d_right = mesh.nodes[mesh.boundary_triangles[on_floor & (mesh.boundary_zone_ids == "d")]][:, :, 0].max()
+    assert a_right <= d_right
+
+
+def test_integer_room_sizes_pin_like_float_ones() -> None:
+    """#1355 審查第二輪第 5 條：Room(6, 4, 3) 地板切 1.9，釘點上限不能是整數陣列（1.9 會被截成 1）。"""
+    room = Room(6, 4, 3)
+    mesh = _back_room_mesh({Wall.FLOOR: [("a", (0.0, 1.9), (0.0, 4.0)), ("b", (1.9, 6.0), (0.0, 4.0))]}, room)
+    _assert_zone_sides(mesh, Wall.FLOOR, 0, {"a": (0.0, 1.9), "b": (1.9, 6.0)})
 
 
 def test_public_partition_check_refuses_what_the_mesh_would_refuse() -> None:
-    """#1355 審查：地板切 1.9 與 1.9000008，公開驗證（分片鑰匙用的那一支）跟建網格一樣拒收，不等到建網格才爆。"""
-    room = Room(6.6, 4.3, 2.8)
-    partitions: dict[Wall, list[MeshRectangle]] = {
-        Wall.FLOOR: [("a", (0.0, 1.9), (0.0, 4.3)), ("s", (1.9, 1.9000008), (0.0, 4.3)),
-                     ("b", (1.9000008, 6.6), (0.0, 4.3))],
-    }
+    """#1355 審查：地板切 1.9 與 1.9000003（兩條都取整到 1.9），公開驗證（分片鑰匙用的那一支）跟建網格一樣拒收。"""
+    partitions: dict[Wall, list[MeshRectangle]] = {Wall.FLOOR: _cut(BACK_ROOM, Wall.FLOOR, 0, [1.9, 1.9000003], "f")}
     with pytest.raises(ValueError, match="分區邊界太近"):
-        checked_partitions(room, partitions)
+        checked_partitions(BACK_ROOM, partitions)
+    with pytest.raises(ValueError, match="分區邊界太近"):
+        _back_room_mesh(partitions)
 
 
 def test_zone_edges_that_collapse_a_zone_to_nothing_are_refused() -> None:

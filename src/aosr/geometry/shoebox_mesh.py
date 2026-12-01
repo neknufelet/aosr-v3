@@ -80,22 +80,20 @@ def _checked_partitions(room: Room, partitions: WallPartitions) -> None:
 
 
 def _merged_near_edges(room: Room, partitions: WallPartitions) -> WallPartitions:
-    """相鄰兩面牆在同一軸上差不到 ``_COINCIDENT_EDGE_M`` 的分界合成一個值（#1354）。
+    """同一軸上離別的分界不到 ``_COINCIDENT_EDGE_M`` 的分界，取整到這個間距的格點（#1354、#1355 審查）。
 
     例如地板切在 x=1.9、後牆切在 x=1.8999999999999986：兩點在牆角邊上會被網格工具合成同一點，
-    釘座標時兩個閉區間互斥。只改真的撞在一起的那幾個值，其他座標一位不變。
-    一組裡每個值離組裡最小的那個都不到門檻（不連鎖拉遠），而且只合同一面牆或共用一條邊的牆上的值；
-    合成後若某一區寬度變零就拒絕，不默默吃掉那一區——見 :func:`_coincident_groups`。
+    釘座標時兩個閉區間互斥；兩個都取整成 1.9 就是同一點。離其他分界都夠遠的值一位不變。
+    取整不連鎖、不挑代表：同一個值永遠取到同一個格點，所以跨牆一致、整軸單調，
+    第三面牆、中間的值都不會把別的值拉遠（審查抓到的連鎖與代表值問題都是「合成一組、挑一個代表」造成的）。
+    只取整會在網格裡碰到的近值（同一面牆或共用一條邊的牆，見 :func:`_near_edge_mapping`）。
+    取整後相鄰兩格至少差一個間距，沒取整的值離取整後的值至少半個間距，網格工具不會再把它們合成一點。
+    離盒子兩端不到間距的值併到端點。取整後某一區寬度變零就拒絕，不默默吃掉那一區。
     """
-    replace: list[dict[float, float]] = []
+    replace = []
     for axis in range(3):
-        mapping: dict[float, float] = {}
         ends = (0.0, room.length(axis))
-        for group in _coincident_groups(axis, ends, partitions):
-            in_ends = [x for x in group if x in ends]
-            keep = in_ends[0] if in_ends else min(group, key=lambda x: (abs(x - round(x, 9)), x))
-            mapping.update({x: keep for x in group if x != keep})
-        replace.append(mapping)
+        replace.append(_near_edge_mapping(ends, _edge_values(axis, ends, partitions)))
     if not any(replace):
         return partitions
     merged: dict[Wall, list[MeshRectangle]] = {}
@@ -111,18 +109,9 @@ def _merged_near_edges(room: Room, partitions: WallPartitions) -> WallPartitions
     return merged
 
 
-def _coincident_groups(
-    axis: int, ends: tuple[float, float], partitions: WallPartitions,
-) -> list[list[float]]:
-    """某一軸上要合成同一值的分界組；每組至少兩個值。
-
-    先照大小掃過，下一個值離目前這一段最小的值不到門檻才併進同一段，否則另起一段——不連鎖拉遠
-    （#1355 審查：1.9、1.90000075、1.9000015 不會被一路串成一個值，吃掉 1.5 µm 寬的合法區）。
-    段裡再只合真的會在網格裡碰到的值：同一面牆上的，或兩面共用一條邊的牆（法向不同）上的；
-    地板與天花板、左牆與右牆沒有共用邊，只有它們的值不合（#1355 審查）。盒子兩端屬於每一面牆。
-    """
-    carriers = [wall for wall in Wall.all() if wall.axis() != axis]
-    owners: dict[float, set[Wall]] = {end: set(carriers) for end in ends}
+def _edge_values(axis: int, ends: tuple[float, float], partitions: WallPartitions) -> dict[float, set[Wall]]:
+    """某一軸上每個分界值落在哪幾面牆；盒子兩端屬於每一面沿這一軸的牆。"""
+    owners: dict[float, set[Wall]] = {end: {w for w in Wall.all() if w.axis() != axis} for end in ends}
     for wall, rectangles in partitions.items():
         if wall.axis() == axis:
             continue
@@ -130,29 +119,38 @@ def _coincident_groups(
         for _, u, v in rectangles:
             for x in u if along_u else v:
                 owners.setdefault(x, set()).add(wall)
-    spans: list[list[float]] = []
-    for x in sorted(owners):
-        if spans and x - spans[-1][0] < _COINCIDENT_EDGE_M:
-            spans[-1].append(x)
-        else:
-            spans.append([x])
-    groups: list[list[float]] = []
-    for span in spans:
-        parent = list(range(len(span)))
+    return owners
 
-        def root(i: int) -> int:
-            while parent[i] != i:
-                i = parent[i]
-            return i
 
-        for i, j in ((i, j) for i in range(len(span)) for j in range(i + 1, len(span))):
-            if any(p is q or p.axis() != q.axis() for p in owners[span[i]] for q in owners[span[j]]):
-                parent[root(j)] = root(i)
-        members: dict[int, list[float]] = {}
-        for i, x in enumerate(span):
-            members.setdefault(root(i), []).append(x)
-        groups.extend(group for group in members.values() if len(group) > 1)
-    return groups
+def _near_edge_mapping(ends: tuple[float, float], owners: Mapping[float, set[Wall]]) -> dict[float, float]:
+    """會在網格裡碰到的近值 → 端點或格點；其他值不在表裡（不動）。
+
+    「碰到」＝差不到間距，而且在同一面牆、或在共用一條邊的兩面牆（法向不同）上；
+    地板與天花板、左牆與右牆沒有共用邊，只有它們之間的近值不動（#1355 審查）。
+    """
+    digits = round(-math.log10(_COINCIDENT_EDGE_M))
+    ordered = sorted(owners)
+    mapping: dict[float, float] = {}
+    for index, x in enumerate(ordered):
+        if x in ends:
+            continue
+        lo = index
+        while lo > 0 and x - ordered[lo - 1] < _COINCIDENT_EDGE_M:
+            lo -= 1
+        hi = index
+        while hi + 1 < len(ordered) and ordered[hi + 1] - x < _COINCIDENT_EDGE_M:
+            hi += 1
+        window = ordered[lo:hi + 1]
+        if not any(y != x and _share_an_edge(owners[x], owners[y]) for y in window):
+            continue
+        end = [e for e in ends if abs(e - x) < _COINCIDENT_EDGE_M]
+        mapping[x] = end[0] if end else round(x, digits)
+    return {x: y for x, y in mapping.items() if x != y}
+
+
+def _share_an_edge(first: set[Wall], second: set[Wall]) -> bool:
+    """兩組牆裡有同一面、或有兩面法向不同（共用一條邊）。"""
+    return any(p is q or p.axis() != q.axis() for p in first for q in second)
 
 
 def _fragment_wall_rectangles(room: Room, partitions: WallPartitions) -> list[_FragmentPatch]:
@@ -187,7 +185,7 @@ def _pin_fragment_nodes(
     只有已知曲面上的點受矩形限制；體內節點只受盒子範圍限制。
     """
     lower = np.zeros_like(nodes)
-    upper = np.broadcast_to(np.asarray([room.Lx, room.Ly, room.Lz]), nodes.shape).copy()
+    upper = np.broadcast_to(np.asarray([room.Lx, room.Ly, room.Lz], dtype=nodes.dtype), nodes.shape).copy()
     for wall, (_, u, v), surfaces in patches:
         axes = [axis for axis in range(3) if axis != wall.axis()]
         bounds = [u, v]
