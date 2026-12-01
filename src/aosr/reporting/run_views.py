@@ -161,12 +161,13 @@ def _zone(wall: str, point: tuple[float, float, float], zones: ZonesByWall | Non
 
 
 def _plan_geometry(plan: RoomPlan, solved: SolverInputs, furniture: FurnitureLaneInputs | None) -> tuple[Hit, ...]:
-    """非長方形房間：路徑表每一列牆面列的反彈點，一列對一列（牆面還沒有分區，分區那一格一律 None）。"""
+    """非長方形房間：路徑表每一列牆面列的反彈點，一列對一列；分區照外框那一面的座標查（斜牆不分區，那一格是 None）。"""
+    zones = solved.surface_zones_by_wall
     bounces = plan_path_bounces(plan=plan, room_m=solved.room, source=solved.source, receiver=solved.receiver,
-                                reflection_order_k=REFLECTION_MAX_ORDER, furniture=furniture)
+                                reflection_order_k=REFLECTION_MAX_ORDER, furniture=furniture, zones_by_wall=zones)
     ends = (solved.source.as_tuple(), solved.receiver.as_tuple())
     return tuple((tuple("+".join(names) for names, _ in path),
-                  tuple(tuple((wall, None) for wall in names) for names, _ in path),
+                  tuple(tuple((wall, _zone(wall, point, zones)) for wall in names) for names, point in path),
                   tuple(_round(p) for p in (ends[0], *(point for _, point in path), ends[1])))
                  for path in bounces)
 
@@ -220,7 +221,8 @@ def _pair_reflections(inputs: ReportInput, report: ReportOutput, *, speaker_id: 
             sound_speed_m_s=solved.sound_speed_m_s, density_kg_m3=solved.density_kg_m3,
             materials_by_wall=solved.materials_by_wall, frequencies_hz=frequencies,
             scattering_coefficient=scattering, reflection_order_k=REFLECTION_MAX_ORDER,
-            source_model=solved.source_model, furniture=furniture)
+            source_model=solved.source_model, furniture=furniture,
+            surface_zones_by_wall=solved.surface_zones_by_wall)
         plan_walls = _plan_geometry(inputs.plan, solved, furniture)
     else:
         table = build_path_table(

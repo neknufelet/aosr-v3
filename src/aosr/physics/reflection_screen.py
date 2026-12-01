@@ -195,7 +195,7 @@ def build_reflection_screen(
         normal = wall_normal_impedances(materials_by_wall, frequencies_hz,
             density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s)
     if inputs.plan is not None:
-        return _plan_screen(inputs, frequencies_hz, normal)
+        return _plan_screen(inputs, frequencies_hz, normal, retained)
     return ReflectionScreen(
         scene_fingerprint=scene_fingerprint(inputs),
         source_m=inputs.source_m,
@@ -208,10 +208,11 @@ def build_reflection_screen(
 
 
 def _plan_screen(inputs: ReportInput, frequencies_hz: tuple[float, ...],
-                 normal: Mapping[Wall, float | None | tuple[complex, ...]]) -> ReflectionScreen:
+                 normal: Mapping[Wall, float | None | tuple[complex, ...]],
+                 retained: Mapping[str, tuple[float, ...]]) -> ReflectionScreen:
     """非長方形房間（#1403）：只篩真的平行的那幾對，距離用平面量的；第 K+1 階最早到達用房間殼的鏡像源下界。
 
-    兩面牆的材料照外框那一面（斜牆不進篩檢）。
+    兩面牆的材料照外框那一面（斜牆不進篩檢）；分了區的牆跟長方體那一路一樣照整面的分區面積加權（第四刀 d）。
     """
     from aosr.physics.plan_report_paths import plan_next_order_delay_s, plan_parallel_pairs
 
@@ -223,7 +224,7 @@ def _plan_screen(inputs: ReportInput, frequencies_hz: tuple[float, ...],
         next_order_earliest_delay_s=plan_next_order_delay_s(
             plan=inputs.plan, room_m=inputs.room_m, source=inputs.source_m, receiver=inputs.receiver_m,
             sound_speed_m_s=inputs.sound_speed_m_s, reflection_order_k=inputs.reflection_order_k),
-        pairs=tuple(_wall_pair(inputs, frequencies_hz, axis, normal, distance_m=distance)
+        pairs=tuple(_wall_pair(inputs, frequencies_hz, axis, normal, retained, distance_m=distance)
                     for axis, distance in parallel.items()),
         non_parallel_pairs=skewed,
     )

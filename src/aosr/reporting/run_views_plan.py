@@ -15,6 +15,7 @@ from aosr.physics.furniture_scene import FurnitureLaneInputs
 from aosr.physics.plan_furniture import unblocked_paths
 from aosr.physics.plan_report_paths import _FIXED_ORDER
 from aosr.physics.report_plan import RoomPlan, plan_limits
+from aosr.physics.report_surfaces import ZonesByWall
 from aosr.physics.shell_paths import ShellPathTable, shell_path_table
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces, report_wall_name
 
@@ -58,9 +59,11 @@ def _bounces(room: PlanRoom, paths: ShellPathTable, index: int) -> tuple[Bounce,
 
 
 def plan_path_bounces(*, plan: RoomPlan, room_m: Room, source: Point, receiver: Point, reflection_order_k: int,
-                      furniture: FurnitureLaneInputs | None) -> tuple[tuple[Bounce, ...], ...]:
-    """路徑表每一列牆面列的反彈點，一列對一列（第 0 列是直達、沒有反彈點）；家具列自己帶反射點，不在這裡。"""
-    room = PlanRoom.of(plan, room_m)
+                      furniture: FurnitureLaneInputs | None, zones_by_wall: ZonesByWall | None = None,
+                      ) -> tuple[tuple[Bounce, ...], ...]:
+    """路徑表每一列牆面列的反彈點，一列對一列（第 0 列是直達、沒有反彈點）；家具列自己帶反射點，不在這裡。
+    有矩形分區時用同一個照分區切開的房間殼（跟路徑表那一支同一份）。"""
+    room = PlanRoom.of(plan, room_m, zones_by_wall)
     every = shell_path_table(plan_faces(room), source.as_tuple(), receiver.as_tuple(), max_order=reflection_order_k,
                              tol_m=SHELL_GEOMETRY_TOL_M)
     paths, _ = unblocked_paths(every, furniture, direct_message="直達路徑不存在或被家具擋住，不符合擺位要求：")

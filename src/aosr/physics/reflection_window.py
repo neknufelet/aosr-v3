@@ -234,7 +234,8 @@ def _plan_window(inputs: ReportInput, *, frequencies_hz: tuple[float, ...], scat
         sound_speed_m_s=solved.sound_speed_m_s, density_kg_m3=solved.density_kg_m3,
         materials_by_wall=materials_by_wall, frequencies_hz=frequencies_hz,
         scattering_coefficient=scattering_coefficient, reflection_order_k=inputs.reflection_order_k,
-        source_model=solved.source_model, window_s=window_s, furniture=furniture)
+        source_model=solved.source_model, window_s=window_s, furniture=furniture,
+        surface_zones_by_wall=inputs.surface_zones_by_wall)
     return ReflectionWindow(
         scene_fingerprint=scene_fingerprint(inputs), source_model_kind=solved.source_model.kind,
         source_m=inputs.source_m, receiver_m=inputs.receiver_m, report_order_k=inputs.reflection_order_k,
