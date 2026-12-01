@@ -14,7 +14,7 @@ import rhino3dm
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import RoomShellImportSettings, load_room_shell_import_settings
 from aosr.geometry import room_shell
-from aosr.geometry.rhino_room import RhinoRoomError, read_rhino_room
+from aosr.geometry.rhino_room import RhinoRoomError, mesh_triangles, read_rhino_room
 from aosr.geometry.room_shell import (
     ImportReport, LayerTriangle, Placement, RoomShell, Solid, Vec3, check_room_shell, plane_groups, signed_volume,
 )
@@ -488,3 +488,49 @@ def test_millimeter_file_is_blocked_on_readback(settings: RoomShellImportSetting
     room = read_rhino_room(edited, settings.max_file_bytes)
     assert room.units == "Millimeters"
     assert_blocked(check_room_shell(room, settings), "units")
+
+
+# ── Astra 補審（12-01）讀 Rhino 檔的兩個高風險洞，各一題 ─────────────────────────
+
+
+def test_concave_quad_splits_along_the_inside_diagonal() -> None:
+    """凹在頂點 3 的四邊形（飛鏢形）手算面積 1.5 m²；固定沿 0–2 拆會多出一塊不存在的面變 2.5 m²。
+    凸四邊形照舊沿 0–2 拆（既有的房間答案不動）。"""
+    def area(triangle: LayerTriangle) -> float:
+        a, b, c = triangle.a, triangle.b, triangle.c
+        u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+        v = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+        cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        return float(sum(x * x for x in cross) ** 0.5 / 2.0)
+
+    def quad(points: tuple[Vec3, ...]) -> rhino3dm.Mesh:
+        mesh = rhino3dm.Mesh()
+        for point in points:
+            mesh.Vertices.Add(*point)
+        mesh.Faces.AddFace(0, 1, 2, 3)
+        return mesh
+
+    dart = mesh_triangles(quad(((0.0, 0.0, 0.0), (2.0, 1.0, 0.0), (0.0, 2.0, 0.0), (0.5, 1.0, 0.0))), "Wall")
+    assert sum(area(t) for t in dart) == pytest.approx(1.5, abs=1e-12)
+    square = mesh_triangles(quad(((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0))), "Wall")
+    assert [t.c for t in square] == [(1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
+
+
+def test_page_space_seat_is_not_the_main_seat(settings: RoomShellImportSettings, tmp_path: Path) -> None:
+    """圖紙空間（出圖的版面配置）裡放了一個主聽位元件：它不在房間裡，不准被讀成第二個主聽位。"""
+    model = rhino3dm.File3dm.Read(str(TEST_ROOM))
+    assert model is not None
+    seat_layer = _layer_index(model, "SEAT")
+    reference = next(obj.Geometry for obj in model.Objects if obj.Attributes.LayerIndex == seat_layer
+                     and isinstance(obj.Geometry, rhino3dm.InstanceReference))
+    before = read_rhino_room(TEST_ROOM, settings.max_file_bytes).seats
+    attrs = rhino3dm.ObjectAttributes()
+    attrs.LayerIndex = seat_layer
+    attrs.ActiveSpace = rhino3dm.ActiveSpace.PageSpace
+    model.Objects.AddInstanceObject(
+        rhino3dm.InstanceReference(reference.ParentIdefId, rhino3dm.Transform.Translation(9.0, 9.0, 0.0)), attrs)
+    edited = tmp_path / "page-space-seat.3dm"
+    assert model.Write(str(edited), 8)
+    room = read_rhino_room(edited, settings.max_file_bytes)
+    assert room.seats == before
+    assert any("圖紙空間" in note for note in room.skipped)

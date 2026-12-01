@@ -11,6 +11,11 @@ class UnitSystem:
     @property
     def name(self) -> str: ...
 
+class ActiveSpace:
+    ModelSpace: ActiveSpace
+    PageSpace: ActiveSpace
+    def __init__(self, value: int) -> None: ...
+
 class ObjectMode:
     Normal: ObjectMode
     InstanceDefinitionObject: ObjectMode
@@ -43,7 +48,7 @@ class MeshVertexList:
 class MeshFaceList:
     def __len__(self) -> int: ...
     def __getitem__(self, arg0: int) -> tuple[int, int, int, int]: ...
-    def AddFace(self, vertex1: int, vertex2: int, vertex3: int) -> int: ...
+    def AddFace(self, vertex1: int, vertex2: int, vertex3: int, vertex4: int = ...) -> int: ...
 
 class Mesh(GeometryBase):
     Vertices: MeshVertexList
@@ -59,6 +64,7 @@ class ObjectAttributes:
     LayerIndex: int
     Name: str
     Mode: ObjectMode
+    ActiveSpace: ActiveSpace
     def __init__(self) -> None: ...
 
 class File3dmObject:
