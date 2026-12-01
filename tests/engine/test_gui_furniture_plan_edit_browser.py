@@ -1,0 +1,153 @@
+"""01 家具在平面圖上直接擺（老闆 12-01 畫布留言）真網頁：點一件選中、拖它移動、拖角改大小、天雲轉 90 度、對中，
+一次 0.1 m、不拖出房間；右欄只露選中那一件的數字；3D 照存的家具畫出來（有沙發就不畫預設椅子）。
+
+房間是「開一間新的」參考房（長 6、寬 4、高 3；喇叭靠 x 起點牆，左右中線 y＝2；主位 x 3.2、y 2），按「聆聽姿勢」放沙發與茶几。
+人面向 −x：前方＝−x、左方＝−y。沙發（寬 1.8 沿 y、深 0.75 沿 x）底面中心 x 3.125、y 2；茶几（寬 1.2、深 0.6）中心 x 2.05、y 2。
+答案照考卷自己換算的前方、左方。"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import cast
+
+import pytest
+from playwright.sync_api import Browser, Page, expect
+
+from tests.engine._input_page_steps import add_furniture, open_example_scheme, pick_furniture, wait_settled
+from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
+
+SCREEN = """([u, v]) => {
+  const svg = document.getElementById('plan-xy'), map = JSON.parse(svg.dataset.map);
+  const point = new DOMPoint(map.left + (u - map.u0) * map.scale, map.base - (v - map.v0) * map.scale).matrixTransform(svg.getScreenCTM());
+  return [point.x, point.y];
+}"""
+
+
+def _listening_room(page: Page, url: str, tmp_path: Path) -> None:
+    open_example_scheme(page, url, tmp_path, "furnished", new_room=True)
+    wait_settled(page)
+    with page.expect_response(lambda response: response.url.endswith("/api/input-edit")) as edited:
+        page.locator("#shortcut-listening").click()
+    assert edited.value.ok
+    wait_settled(page)
+
+
+def _item(page: Page, furniture_id: str) -> dict[str, object]:
+    return cast(dict[str, object], page.evaluate("id => scheme.furniture.find(item => item.furniture_id === id)", furniture_id))
+
+
+def _drag(page: Page, start: tuple[float, float], end: tuple[float, float]) -> None:
+    """照公尺換成畫面上的點拖；放開後等寫回那幾格、自動檢查重畫完。"""
+    x0, y0 = page.evaluate(SCREEN, list(start))
+    x1, y1 = page.evaluate(SCREEN, list(end))
+    page.mouse.move(x0, y0)
+    page.mouse.down()
+    page.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, steps=4)
+    page.mouse.move(x1, y1, steps=4)
+    page.mouse.up()
+    wait_settled(page)
+
+
+def _handle(page: Page, name: str) -> tuple[float, float]:
+    box = page.locator(f'#plan-xy [data-furniture-handle="{name}"]').bounding_box()
+    assert box is not None
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def test_drag_moves_in_tenth_metre_steps_and_stops_at_the_wall(tmp_path: Path, browser: Browser) -> None:
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        _listening_room(page, url, tmp_path)
+        pick_furniture(page, "sofa")
+        # 抓沙發靠角的一點（正中間是主位那一點），往 +x 0.33、往 −y 0.27：一次 0.1 m，變成 +0.3、−0.3。
+        # 前方＝−x，所以前方 0.075 − 0.3；左方＝−y，所以左方 0 + 0.3。
+        _drag(page, (3.4, 2.8), (3.73, 2.53))
+        assert cast(dict[str, float], _item(page, "sofa")["placement"]) == {
+            "forward_m": pytest.approx(-0.225), "left_m": pytest.approx(0.3), "bottom_height_m": 0, "yaw_deg": 0}
+        # 再往後牆拖 5 m：沙發後緣停在後牆 x 6（現在 x 3.05～3.8，最多再走 2.2）。
+        _drag(page, (3.7, 2.5), (8.7, 2.5))
+        assert cast(dict[str, float], _item(page, "sofa")["placement"])["forward_m"] == pytest.approx(-2.425)
+        # 數字格跟著寫好（右欄只露沙發那一組）。
+        expect(page.locator("#furniture-sofa-forward_m")).to_have_value("-2.425")
+        expect(page.locator("#furniture-sofa-fields")).to_be_visible()
+        expect(page.locator("#furniture-table-fields")).to_be_hidden()
+        _assert_quiet(watched)
+
+
+def test_corner_resize_then_centre_puts_the_table_back_on_the_speakers_line(tmp_path: Path, browser: Browser) -> None:
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        _listening_room(page, url, tmp_path)
+        pick_furniture(page, "table")
+        # 茶几 x 1.75～2.35、y 1.4～2.6；右上角（x、y 都大的那一角）拉 +0.26、+0.14 → +0.3、+0.1。
+        # 沿 x 0.9（深）、沿 y 1.3（寬）；中心挪 +0.15、+0.05 → 前方 1.15 − 0.15、左方 0 − 0.05。
+        x, y = _handle(page, "ne")
+        x1, y1 = page.evaluate(SCREEN, [2.35 + 0.26, 2.6 + 0.14])
+        x0, y0 = page.evaluate(SCREEN, [2.35, 2.6])
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + (x1 - x0), y + (y1 - y0), steps=6)
+        page.mouse.up()
+        wait_settled(page)
+        table = _item(page, "table")
+        assert [table["width_m"], table["depth_m"]] == pytest.approx([1.3, 0.9])
+        placement = cast(dict[str, float], table["placement"])
+        assert [placement["forward_m"], placement["left_m"]] == pytest.approx([1.0, -0.05])
+        # 對中：兩支喇叭的中線 y 2 → 左方回到 0，前後不動。
+        page.locator("#furniture-centre").click()
+        wait_settled(page)
+        placement = cast(dict[str, float], _item(page, "table")["placement"])
+        assert [placement["forward_m"], placement["left_m"]] == pytest.approx([1.0, 0])
+        _assert_quiet(watched)
+
+
+def test_cloud_turns_a_quarter_and_clicking_empty_floor_drops_the_selection(tmp_path: Path, browser: Browser) -> None:
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        _listening_room(page, url, tmp_path)
+        add_furniture(page, "ceiling_cloud")  # 放下去就換到平面圖、選中它
+        expect(page.locator("#furniture-cloud-fields")).to_be_visible()
+        expect(page.locator("#furniture-picked-name")).to_have_text("天雲")
+        before = cast(dict[str, object], _item(page, "cloud")["placement"])
+        assert before["yaw_deg"] == 90
+        page.mouse.click(*_handle(page, "turn"))
+        wait_settled(page)
+        after = cast(dict[str, object], _item(page, "cloud")["placement"])
+        assert after == {**before, "yaw_deg": 180}  # 中心不動（轉完還在房間裡），寬深對調
+        expect(page.locator("#furniture-cloud-yaw_deg")).to_have_value("180")
+        # 點空白地板：取消選取，右欄不留數字，只剩一句怎麼改。
+        x, y = page.evaluate(SCREEN, [5.5, 0.3])
+        page.mouse.click(x, y)
+        page.wait_for_function("window.furniturePicked() === null")
+        for role in ("sofa", "table", "cloud"):
+            expect(page.locator(f"#furniture-{role}-fields")).to_be_hidden()
+        expect(page.locator("#furniture-picked")).to_be_hidden()
+        expect(page.locator("#furniture-pick-hint")).to_be_visible()
+        _assert_quiet(watched)
+
+
+# 3D 每畫一條線就是一次 lineTo：沙發 48 條（座、椅背、兩邊扶手各一個盒子）、茶几 16 條（桌板 12 加 4 支腳），
+# 坐沙發時不畫預設椅子（11 條：座面 4 邊、4 支腳、椅背 3 條）。
+LINES = """() => {
+  let count = 0;
+  const original = CanvasRenderingContext2D.prototype.lineTo;
+  CanvasRenderingContext2D.prototype.lineTo = function (...args) { count += 1; return original.apply(this, args); };
+  try { window.drawRoom3d(); } finally { CanvasRenderingContext2D.prototype.lineTo = original; }
+  return count;
+}"""
+
+
+def test_room_3d_draws_the_stored_furniture_instead_of_the_default_chair(tmp_path: Path, browser: Browser) -> None:
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        open_example_scheme(page, url, tmp_path, "bare", new_room=True)
+        wait_settled(page)
+        page.locator("#view-room-3d").click()
+        bare = cast(int, page.evaluate(LINES))
+        with page.expect_response(lambda response: response.url.endswith("/api/input-edit")):
+            page.locator("#shortcut-listening").click()
+        wait_settled(page)
+        page.wait_for_function("(document.getElementById('plan-xy').querySelectorAll('g[data-furniture]').length === 2)")
+        page.locator("#view-room-3d").click()
+        assert page.evaluate(LINES) == bare + 48 + 16 - 11
+        page.locator("#plan-frame").screenshot(path=str(tmp_path / "room-3d-furniture.png"))
+        _assert_quiet(watched)

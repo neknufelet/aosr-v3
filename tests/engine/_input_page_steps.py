@@ -320,7 +320,9 @@ _HOLDER_JS = """node => {
   if (wall) return ['wall', wall.id.slice('wall-editor-'.length)];
   const fold = node.closest('details.fold');
   if (fold) return ['fold', fold.id];
-  const area = node.closest('.fact-editor');
+  const piece = node.closest('.furniture-fields');
+  if (piece) return ['furniture', piece.id.replace(/^furniture-|-fields$/g, '')];
+  const area = node.closest('.fact-editor:not(#furniture-editor)');
   if (area) return ['editor', document.querySelector(`[aria-controls="${area.id}"]`).id];
   const drawing = node.closest('#plan-drawings .drawing');
   return drawing ? ['view', drawing.dataset.view] : null;
@@ -342,8 +344,50 @@ def reveal(page: Page, selector: str) -> Locator:
     assert holder is None or holder[0] != "detached", f"{selector} 一直是已經換掉的舊格子"
     if holder is not None:
         kind, name = holder
-        {"wall": show_wall_form, "fold": open_fold, "editor": open_fact_editor, "view": show_view}[kind](page, name)
+        {"wall": show_wall_form, "fold": open_fold, "editor": open_fact_editor, "view": show_view,
+         "furniture": pick_furniture}[kind](page, name)
     return target
+
+
+def pick_furniture(page: Page, furniture_id: str) -> None:
+    """01 家具在平面圖上點那一件（老闆 12-01：圖上直接擺）：換到平面圖、點它的框，右欄只露它自己的數字。
+    點框的左上角，不點中間：主位那一點常常就在沙發正中間，點中間會拖到主位。"""
+    if page.evaluate("window.furniturePicked?.() ?? null") == furniture_id:
+        return
+    _unlocked(page)
+    show_view(page, "plan-xy")
+    page.locator(f'#plan-xy g[data-furniture="{furniture_id}"] polygon').click(position={"x": 4, "y": 4})
+    page.wait_for_function("id => window.furniturePicked() === id", arg=furniture_id)
+
+
+def press_add_furniture(page: Page, kind: str) -> None:
+    """只按「＋ 家具」選那一種，不等（考預覽失敗、鎖頁那幾題自己等）。"""
+    _unlocked(page)
+    in_step(page, "#add-furniture").click()
+    page.locator(f'#add-furniture-menu button[data-kind="{kind}"]').click()
+
+
+def has_furniture(page: Page, furniture_id: str) -> bool:
+    """表單現在那一份方案有沒有這一件（以前看「沙發」勾選、「前方桌面」選單；12-01 起沒有勾選了）。"""
+    return cast(bool, page.evaluate("id => (scheme.furniture || []).some(item => item.furniture_id === id)", furniture_id))
+
+
+def add_furniture(page: Page, kind: str) -> None:
+    """01「＋ 家具」放一件（沙發、茶几、書桌、天雲）：等交接完、那一件被選中（換到平面圖、右欄露它的數字）。"""
+    with page.expect_response(lambda response: response.url.endswith("/api/input-edit")) as response:
+        press_add_furniture(page, kind)
+    assert response.value.ok, response.value.text()
+    page.wait_for_function("kind => !inputBusy && window.furniturePicked() === inputDefaults.furniture[kind].item.furniture_id",
+                           arg=kind)
+
+
+def remove_furniture(page: Page, furniture_id: str) -> None:
+    """選中那一件、按「移除」：等交接完。"""
+    pick_furniture(page, furniture_id)
+    with page.expect_response(lambda response: response.url.endswith("/api/input-edit")) as response:
+        page.locator("#furniture-remove").click()
+    assert response.value.ok, response.value.text()
+    page.wait_for_function("id => !inputBusy && !(scheme.furniture || []).some(item => item.furniture_id === id)", arg=furniture_id)
 
 
 def set_room(page: Page, key: str, value: str, *, leave: bool = True) -> None:

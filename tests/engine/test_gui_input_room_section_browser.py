@@ -18,7 +18,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine import _furniture_cases as cases, _speaker_setup_cases as speaker_cases
-from tests.engine._input_page_steps import (archive_scheme, no_autosave, open_example_scheme, open_fact_editor, open_fold, open_scheme, press_save, put_room_directly, set_room, show_view)
+from tests.engine._input_page_steps import (add_furniture, archive_scheme, no_autosave, open_example_scheme, open_fact_editor, open_fold, open_scheme, press_save, put_room_directly, set_room, show_view)
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_archive_browser import _confirm
 from tests.engine.test_gui_browser import _assert_quiet, _copy_runner, _open, _serve, browser as browser, result as result
@@ -314,7 +314,8 @@ def test_card_lines_follow_the_coordinates_and_the_posture(tmp_path: Path, brows
         expect(in_step(page, "#shortcut-listening")).to_have_attribute("aria-pressed", "true")
         expect(in_step(page, "#fact-furniture-text")).to_have_text("沙發、茶几")
         expect(in_step(page, "#fact-primary-text")).to_contain_text("耳朵高 1.05 公尺")
-        expect(in_step(page, "#furniture-editor #furniture-notice")).to_contain_text("這份方案有 2 件家具：按「改家具」修改")
+        # 兩件都能在圖上改：不另寫說明（12-01 起只有改不了的原件才講一句）。
+        expect(in_step(page, "#furniture-notice")).to_be_hidden()
         in_step(page, "#shortcut-working").click()
         expect(in_step(page, "#shortcut-working")).to_have_attribute("aria-pressed", "true")
         expect(in_step(page, "#shortcut-listening")).to_have_attribute("aria-pressed", "false")
@@ -324,7 +325,7 @@ def test_card_lines_follow_the_coordinates_and_the_posture(tmp_path: Path, brows
 
 @pytest.mark.parametrize("button,area,first", [
     ("edit-speakers", "speaker-editor", "use-speaker-setup"),
-    ("edit-furniture", "furniture-editor", "furniture-sofa"), ("edit-original", "original-editor", "original-scheme"),
+    ("edit-original", "original-editor", "original-scheme"),
 ])
 def test_each_change_button_opens_its_one_editor_with_focus_inside(tmp_path: Path, browser: Browser,
                                                                     button: str, area: str, first: str) -> None:
@@ -428,7 +429,7 @@ def test_a_height_warning_from_the_mount_opens_the_coordinates_fold(tmp_path: Pa
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         fold = in_step(page, "#coordinates-fold")
-        _filled(page, "#furniture-table-kind", "desk")
+        add_furniture(page, "desk")
         _filled(page, "#use-speaker-setup", True)
         # 放腳架時高度照 z，沒有不同：摺疊照樣收著。
         assert fold.evaluate("fold => fold.open") is False
@@ -527,9 +528,9 @@ def test_step_one_fits_the_screen_at_1440_by_900(tmp_path: Path, browser: Browse
 
 # 搬進第 1 段的格子：每一格只住一個地方（以前散在四段的同一批格子搬走就刪）。
 MOVED = ("room-Lx", "room-Ly", "room-Lz", "source-model", "use-scattering", "scatter-floor", "speaker-left-x",
-         "receiver-main-z", "shortcut-working", "furniture-sofa", "furniture-table-kind", "use-speaker-setup",
+         "receiver-main-z", "shortcut-working", "add-furniture", "use-speaker-setup",
          "original-scheme")
-LABEL_WORDS = ("長 Lx（公尺）", "寬 Ly（公尺）", "高 Lz（公尺）", "聲源模型", "填入六面散射係數", "沙發", "前方桌面", "天雲",
+LABEL_WORDS = ("長 Lx（公尺）", "寬 Ly（公尺）", "高 Lz（公尺）", "聲源模型", "填入六面散射係數",
                "設定喇叭箱體與擺法", "改造前用哪一份方案")
 
 
@@ -539,7 +540,7 @@ def test_every_moved_box_lives_in_one_place(tmp_path: Path, browser: Browser) ->
         open_example_scheme(page, base, tmp_path)
         for fold in ("coordinates-fold", "advanced-fold"):
             open_fold(page, fold)
-        for button in ("edit-speakers", "edit-furniture", "edit-original"):
+        for button in ("edit-speakers", "edit-original"):
             open_fact_editor(page, button)
         ids = cast(list[str], page.evaluate("() => [...document.querySelectorAll('[id]')].map(node => node.id)"))
         assert sorted({name for name in ids if ids.count(name) > 1}) == []

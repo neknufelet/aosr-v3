@@ -31,6 +31,7 @@
   <script src="/static/initial_materials.js" defer></script>
   <script src="/static/speaker_sketch.js" defer></script>
   <script src="/static/plan_drag.js" defer></script>
+  <script src="/static/furniture_edit.js" defer></script>
 </head>
 <body class="app" data-input-start="loading" data-step="01">
   <main class="input-main">
@@ -122,15 +123,13 @@
           <h3 class="group-title">家具</h3>
           <div class="fact" id="fact-furniture"><span class="k">家具</span>
             <div class="v"><span id="fact-furniture-text"></span></div>
-            <button type="button" class="mini" id="edit-furniture" aria-expanded="false" aria-controls="furniture-editor">改家具</button>
-            <div class="fact-editor" id="furniture-editor" hidden>
+            <span class="menu-anchor"><button type="button" class="mini" id="add-furniture" aria-haspopup="menu" aria-expanded="false" aria-controls="add-furniture-menu">＋ 家具</button>
+              <span id="add-furniture-menu" role="menu" aria-label="放一件家具" hidden></span></span>
+            <div class="fact-editor" id="furniture-editor">
               <p id="furniture-notice" class="notice fact-note" hidden></p>
-              <div class="fields">
-                <label><input id="furniture-sofa" type="checkbox">沙發</label>
-                <label>前方桌面<select id="furniture-table-kind"><option value="none">無</option><option value="coffee_table">茶几</option><option value="desk">書桌</option></select></label>
-                <label><input id="furniture-cloud" type="checkbox">天雲</label>
-              </div>
-              <p>沙發與桌面填相對主位的位置，旁邊顯示房間底面中心；天雲填固定房間座標。</p>
+              <p id="furniture-pick-hint" class="note" hidden>在平面圖上點一件就能拖、拉角改大小</p>
+              <div id="furniture-picked" hidden><strong id="furniture-picked-name"></strong>
+                <button type="button" class="mini" id="furniture-centre" title="移到兩支喇叭的中線上">對中</button><button type="button" class="mini" id="furniture-remove">移除</button></div>
               <div id="furniture-sofa-fields" class="furniture-fields" hidden></div>
               <div id="furniture-table-fields" class="furniture-fields" hidden></div>
               <div id="furniture-cloud-fields" class="furniture-fields" hidden></div>

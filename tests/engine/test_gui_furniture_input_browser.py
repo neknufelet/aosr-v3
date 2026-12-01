@@ -52,7 +52,7 @@ def test_input_furniture_notice_is_visible_paragraph_and_save_preserves_furnitur
     with _serve(tmp_path) as url, _open(browser, url) as watched:
         page = watched.page
         open_example_scheme(page, url, tmp_path)
-        reveal(page, "#furniture-notice")  # #1265 起家具提示收在「改家具」打開的那一塊裡，先打開
+        reveal(page, "#furniture-notice")
         assert not page.locator("#furniture-notice").is_visible()
         open_scheme(page, "loaded")
         page.wait_for_function("document.getElementById('save-id').value === 'loaded'")
@@ -60,10 +60,8 @@ def test_input_furniture_notice_is_visible_paragraph_and_save_preserves_furnitur
         assert notice.is_visible()
         assert notice.evaluate("el => el.hidden") is False
         assert notice.evaluate("el => el.tagName") == "P"
-        # 第八支第三步之二已提供編輯器：提示改為固定角色可改、其他原件唯讀保留。
-        assert notice.inner_text() == (
-            f"這份方案有 {len(scheme.furniture)} 件家具：按「改家具」修改本頁支援的家具；"
-            "其餘唯讀列出並原樣保留。平面圖與側面圖照方案檔畫。")
+        # 12-01 起能改的在平面圖上點了就改，提示只講改不了的原件（代號 seat 的沙發；天雲能改，不算）。
+        assert notice.inner_text() == "1 件這裡改不了，照原樣留著"
         with page.expect_response(lambda response: response.url.endswith("/api/schemes/loaded")
                                   and response.request.method == "PUT") as saved:
             press_save(page)
@@ -82,14 +80,14 @@ def test_input_furniture_notice_is_cleared_when_a_plain_scheme_is_opened_next(br
             Scheme.model_validate(document | {"scheme_id": name}).model_dump_json())
     with _serve(tmp_path) as url, _open(browser, url) as watched:
         page = watched.page
-        notice = reveal(page, "#furniture-notice")  # #1265 起家具提示收在「改家具」打開的那一塊裡，先打開
+        notice = reveal(page, "#furniture-notice")
         assert not notice.is_visible()
         for name, shown in (("furnished", True), ("plain", False)):
             open_scheme(page, name)
             page.wait_for_function(f"document.getElementById('save-id').value === '{name}'")
             assert notice.is_visible() is shown and notice.evaluate("el => el.hidden") is not shown
             assert notice.evaluate("el => el.tagName") == "P"
-            assert ("這份方案有 2 件家具" in notice.inner_text()) is shown
+            assert ("1 件這裡改不了" in notice.inner_text()) is shown
         # 空的段落高度是 0，is_visible 本來就回 False；沒家具時要真的藏起來（hidden），畫面不多一行空白。
         assert notice.inner_text() == ""
         # 沒家具那一份存回去，家具照原樣是沒有：前一份的家具不准被帶進來（#972 由提示題的沒家具那一格併入）。
