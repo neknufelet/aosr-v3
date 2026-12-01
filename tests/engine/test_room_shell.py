@@ -493,31 +493,57 @@ def test_millimeter_file_is_blocked_on_readback(settings: RoomShellImportSetting
 # ── Astra 補審（12-01）讀 Rhino 檔的兩個高風險洞，各一題 ─────────────────────────
 
 
+def _triangle_area(triangle: LayerTriangle) -> float:
+    a, b, c = triangle.a, triangle.b, triangle.c
+    u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    v = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+    cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    return float(sum(x * x for x in cross) ** 0.5 / 2.0)
+
+
+def _quad_mesh(points: tuple[Vec3, ...], faces: tuple[tuple[int, int, int, int], ...] = ((0, 1, 2, 3),)) -> rhino3dm.Mesh:
+    mesh = rhino3dm.Mesh()
+    for point in points:
+        mesh.Vertices.Add(*point)
+    for a, b, c, d in faces:
+        mesh.Faces.AddFace(a, b, c, d)
+    return mesh
+
+
 def test_concave_quad_splits_along_the_inside_diagonal() -> None:
     """凹在頂點 3 的四邊形（飛鏢形）手算面積 1.5 m²；固定沿 0–2 拆會多出一塊不存在的面變 2.5 m²。
     凸四邊形照舊沿 0–2 拆（既有的房間答案不動）。"""
-    def area(triangle: LayerTriangle) -> float:
-        a, b, c = triangle.a, triangle.b, triangle.c
-        u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
-        v = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
-        cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
-        return float(sum(x * x for x in cross) ** 0.5 / 2.0)
-
-    def quad(points: tuple[Vec3, ...]) -> rhino3dm.Mesh:
-        mesh = rhino3dm.Mesh()
-        for point in points:
-            mesh.Vertices.Add(*point)
-        mesh.Faces.AddFace(0, 1, 2, 3)
-        return mesh
-
-    dart = mesh_triangles(quad(((0.0, 0.0, 0.0), (2.0, 1.0, 0.0), (0.0, 2.0, 0.0), (0.5, 1.0, 0.0))), "Wall")
-    assert sum(area(t) for t in dart) == pytest.approx(1.5, abs=1e-12)
-    square = mesh_triangles(quad(((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0))), "Wall")
+    dart = mesh_triangles(_quad_mesh(((0.0, 0.0, 0.0), (2.0, 1.0, 0.0), (0.0, 2.0, 0.0), (0.5, 1.0, 0.0))), "Wall")
+    assert sum(_triangle_area(t) for t in dart) == pytest.approx(1.5, abs=1e-12)
+    square = mesh_triangles(_quad_mesh(((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0))), "Wall")
     assert [t.c for t in square] == [(1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
 
 
-def test_page_space_seat_is_not_the_main_seat(settings: RoomShellImportSettings, tmp_path: Path) -> None:
-    """圖紙空間（出圖的版面配置）裡放了一個主聽位元件：它不在房間裡，不准被讀成第二個主聽位。"""
+def test_review_concave_prism_counts_its_true_area() -> None:
+    """審查的原案：底面 (1,1)(2,1.5)(3,1)(1,3)（凹在頂點 1）、高 0.5 m 的柱體，全用四邊形網格。
+    手算：上下各 1.5 m²、側面周長 7.0645 × 0.5，合計 6.53225 m²（修前 8.53225）。"""
+    outline = ((1.0, 1.0), (2.0, 1.5), (3.0, 1.0), (1.0, 3.0))
+    points = tuple((x, y, z) for z in (0.0, 0.5) for x, y in outline)
+    faces = ((3, 2, 1, 0), (4, 5, 6, 7), *((k, (k + 1) % 4, (k + 1) % 4 + 4, k + 4) for k in range(4)))
+    triangles = mesh_triangles(_quad_mesh(points, faces), "Cloud")
+    perimeter = sum(((outline[k][0] - outline[k - 1][0]) ** 2 + (outline[k][1] - outline[k - 1][1]) ** 2) ** 0.5
+                    for k in range(4))
+    assert sum(_triangle_area(t) for t in triangles) == pytest.approx(2 * 1.5 + 0.5 * perimeter, abs=1e-12)
+
+
+def test_folded_quad_keeps_the_old_diagonal() -> None:
+    """審查第二輪：不共平面的屋頂四邊形說不清哪一條對角線才對，照舊沿 0–2 拆（換邊會把屋頂形狀換掉）。"""
+    roof = mesh_triangles(_quad_mesh(((0.0, 0.0, 1.0), (1.0, -1.0, 2.0), (3.0, 0.0, 1.0), (1.0, 1.0, 5.0))), "Ceiling")
+    assert [(t.a, t.b, t.c) for t in roof] == [((0.0, 0.0, 1.0), (1.0, -1.0, 2.0), (3.0, 0.0, 1.0)),
+                                               ((0.0, 0.0, 1.0), (3.0, 0.0, 1.0), (1.0, 1.0, 5.0))]
+
+
+@pytest.mark.parametrize("space", [rhino3dm.ActiveSpace.PageSpace, rhino3dm.ActiveSpace(3), rhino3dm.ActiveSpace(4)],
+                         ids=["page", "uv-editor", "block-editor"])
+def test_seat_outside_model_space_is_not_the_main_seat(settings: RoomShellImportSettings, tmp_path: Path,
+                                                        space: rhino3dm.ActiveSpace) -> None:
+    """圖紙空間（出圖的版面配置）、UV 編輯器、元件編輯器裡的主聽位元件都不在房間裡：加一個不准變成第二個主聽位，
+    把唯一的主聽位搬過去，房間就沒有主聽位、擋下來。"""
     model = rhino3dm.File3dm.Read(str(TEST_ROOM))
     assert model is not None
     seat_layer = _layer_index(model, "SEAT")
@@ -526,11 +552,31 @@ def test_page_space_seat_is_not_the_main_seat(settings: RoomShellImportSettings,
     before = read_rhino_room(TEST_ROOM, settings.max_file_bytes).seats
     attrs = rhino3dm.ObjectAttributes()
     attrs.LayerIndex = seat_layer
-    attrs.ActiveSpace = rhino3dm.ActiveSpace.PageSpace
+    attrs.ActiveSpace = space
     model.Objects.AddInstanceObject(
         rhino3dm.InstanceReference(reference.ParentIdefId, rhino3dm.Transform.Translation(9.0, 9.0, 0.0)), attrs)
-    edited = tmp_path / "page-space-seat.3dm"
+    edited = tmp_path / "extra-seat.3dm"
     assert model.Write(str(edited), 8)
     room = read_rhino_room(edited, settings.max_file_bytes)
     assert room.seats == before
-    assert any("圖紙空間" in note for note in room.skipped)
+    assert any("不在模型空間" in note for note in room.skipped)
+    for obj in model.Objects:
+        if obj.Attributes.LayerIndex == seat_layer:
+            obj.Attributes.ActiveSpace = space
+    moved = tmp_path / "moved-seat.3dm"
+    assert model.Write(str(moved), 8)
+    assert_blocked(check_room_shell(read_rhino_room(moved, settings.max_file_bytes), settings), "main_seat_count")
+
+
+def test_page_space_object_without_a_layer_is_skipped(settings: RoomShellImportSettings, tmp_path: Path) -> None:
+    """圖紙空間裡圖層序號是 -1 的物件：先篩空間再查圖層，不准整份檔讀不了。"""
+    model = rhino3dm.File3dm.Read(str(TEST_ROOM))
+    assert model is not None
+    attrs = rhino3dm.ObjectAttributes()
+    attrs.ActiveSpace = rhino3dm.ActiveSpace.PageSpace
+    attrs.LayerIndex = -1
+    model.Objects.AddPoint(rhino3dm.Point3d(1.0, 1.0, 1.0), attrs)
+    edited = tmp_path / "page-point.3dm"
+    assert model.Write(str(edited), 8)
+    room = read_rhino_room(edited, settings.max_file_bytes)
+    assert room.seats == read_rhino_room(TEST_ROOM, settings.max_file_bytes).seats
