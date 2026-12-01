@@ -44,6 +44,8 @@ from aosr.config.material_gradient import (
 )
 from aosr.config.surrogate_training import load_surrogate_training_settings
 from aosr.config.paths import config_path
+from aosr.config.capabilities import load_capabilities
+from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gradient.surrogate_coverage import (
     NOT_TRAINED_TEXT, FixedTarget, SurrogateNotTrainedOn, check_covers, fixed_targets, reachable_families,
@@ -392,7 +394,8 @@ class GradientJobs:
             scheme = scheme.model_copy(update={"scene": scheme.scene.model_copy(
                 update={"low_frequency_axis": LowFrequencyAxis.SEARCH_48})})
             text = scheme.model_dump_json()
-        pinned = pinned_corner_materials(scheme)
+        pinned = pinned_corner_materials(scheme, capabilities=load_capabilities(self.capabilities),
+                                         directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
         if pinned is not scheme:
             # 非長方形房間（#1403 第四刀 e3）：沒自己給材質的斜牆照這一刻側牆的初始材質寫進快照，第三階段換側牆時斜牆不跟著換。
             # 建替身與開搜尋都從這裡拿快照，兩邊同一份；方案檔本身不改。
