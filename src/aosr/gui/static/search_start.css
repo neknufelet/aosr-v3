@@ -70,7 +70,6 @@ body.app{display:flex;flex-direction:column;min-height:100vh}
 .app .ss-views #add-keep-out{padding:6px 16px;font-size:13px}
 #ss-plan{background:none;border:0}
 #ss-plan .room{stroke:var(--ink);stroke-width:2}
-.ss-panel .l2,.ss-main .l2{font-size:12px;color:var(--ink);background:#55585e;padding:1px 7px;margin-right:8px;letter-spacing:.04em}
 .app .ss-panel details#more{border:1.5px dashed var(--faint);margin:6px 0 0;background:none}
 .app .ss-panel details#more>summary{background:none;padding:12px 14px;font-size:13.5px;color:var(--soft)}
 .ss-more{padding:4px 14px 14px;border-top:1px solid var(--line)}
