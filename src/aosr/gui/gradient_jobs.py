@@ -254,7 +254,7 @@ class GradientJob(BaseModel):
 def write_text_atomic(path: Path, text: str) -> None:
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        temporary.write_text(text, encoding="utf-8")
+        temporary.write_text(text, encoding="utf-8", newline="")
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -385,12 +385,15 @@ class GradientJobs:
             path = self.data_dir / "schemes" / f"{scheme_id}.json"
             if not path.is_file():
                 raise FileNotFoundError(f"沒有方案「{scheme_id}」")
-            text = path.read_text(encoding="utf-8")
+            # 照位元組讀：CRLF 換行的方案檔，快照也要逐位元組相同（read_text 會把 \r\n 換成 \n，快照雜湊就跟原檔不同）。
+            text = path.read_bytes().decode("utf-8")
             design = read_design(self.data_dir, scheme_id)
         scheme = checked_scheme(json.loads(text))
         if scheme.scene.low_frequency_axis is None:
             # 方案輸入頁沒有低頻軸這一格，網頁新存的方案是空的；網頁開的搜尋與替身一律用正式擺位搜尋軸（每八度 48 點，
             # 決策紙 shared-search-flow-v1-stage-two-subset.md 第六節），交給命令列的快照也寫上它（#1348）。方案檔本身不改。
+            # 那張紙只替擺位搜尋拍板，老闆另說第三階段材料最佳化要另外驗證、不直接套用；第三階段先沿用同一條軸（替身頻率軸
+            # 照舊從方案的低頻軸起算），驗證題住 #831，驗完要換軸就改這裡。
             scheme = scheme.model_copy(update={"scene": scheme.scene.model_copy(
                 update={"low_frequency_axis": LowFrequencyAxis.SEARCH_48})})
             text = scheme.model_dump_json()
