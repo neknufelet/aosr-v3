@@ -59,7 +59,7 @@ def test_package_delete_cancel_then_accept(tmp_path: Path, browser: Browser, res
         expect(row).not_to_be_attached()
         open_results(page)
         expect(page.locator("#archived")).to_be_hidden()
-        expect(page.locator("#archived summary")).to_have_text("看已封存的結果（0 包方案、0 筆舊的單筆封存）")
+        expect(page.locator("#archived summary")).to_have_text("救回刪掉的（0 份方案、0 筆舊的單筆）")
         assert not folder.exists()
         _assert_quiet(watched)
 
@@ -104,14 +104,14 @@ def test_clear_keeps_skipped_packages_and_tables_fit(
                 }""")
         for date in page.locator("#archived .finished-date").all():
             _assert_text_on_one_line(date)
-        page.get_by_role("button", name="全部清除封存", exact=True).click()
+        page.get_by_role("button", name="全部永久刪除", exact=True).click()
         expect(page.locator(f'tr[data-package-id="{complete["package_id"]}"]')).not_to_be_attached()
         expect(_row(page, "a" * 32, True)).not_to_be_attached()
         expect(page.locator("#messages")).to_have_class("notice")
         expect(page.locator("#messages")).to_contain_text("跳過")
-        assert WARNING in messages[-1] and "1 包方案（共 0 筆結果）和 1 筆舊的單筆封存" in messages[-1]
-        assert "另有 2 包" in messages[-1]
-        expect(page.get_by_role("button", name="全部清除封存", exact=True)).to_be_hidden()
+        assert WARNING in messages[-1] and "1 份方案（共 0 筆結果）和 1 筆舊的單筆" in messages[-1]
+        assert "另有 2 份" in messages[-1]
+        expect(page.get_by_role("button", name="全部永久刪除", exact=True)).to_be_hidden()
         expect(page.locator("#archived")).to_be_visible()
         for package_id in (incomplete["package_id"], broken.name):
             expect(page.locator(f'tr[data-package-id="{package_id}"]')).to_be_visible()
@@ -161,15 +161,15 @@ def test_clear_cancel_then_accept_hides_empty_archive(
         assert page.request.get(f"{base}/api/archive").ok
         page.once("dialog", cancel)
         with page.expect_event("dialog"):
-            page.get_by_role("button", name="全部清除封存", exact=True).click()
+            page.get_by_role("button", name="全部永久刪除", exact=True).click()
         assert page.request.get(f"{base}/api/archive").ok
         assert page.evaluate("window.archivePosts") == []
         assert sent == [] and _tree(tmp_path) == before
-        assert WARNING in messages[0] and "舊的單筆封存" in messages[0]
+        assert WARNING in messages[0] and "舊的單筆" in messages[0]
         assert WARNING in messages[1] and "確定全部刪除嗎" in messages[1]
         expect(page.locator("#archived")).to_be_visible()
         _confirm(page)
-        page.get_by_role("button", name="全部清除封存", exact=True).click()
+        page.get_by_role("button", name="全部永久刪除", exact=True).click()
         open_results(page)
         expect(page.locator("#archived")).to_be_hidden()
         listing = page.request.get(f"{base}/api/archive").json()
@@ -240,7 +240,7 @@ def test_partial_delete_refreshes_row_and_disables_restore(
             expect(page.locator("#messages")).to_have_class("notice")
             expect(page.locator("#messages")).to_contain_text("還剩")
         expect(row).to_be_visible()
-        expect(row.get_by_role("button", name="搬回", exact=True)).not_to_be_attached()
+        expect(row.get_by_role("button", name="救回", exact=True)).not_to_be_attached()
         expect(row.get_by_role("button", name="永久刪除", exact=True)).to_be_visible()
         status = "這一筆刪到一半" if legacy else "這一包缺少檔案"
         expect(row).to_contain_text(f"{status}，不能搬回；可以按永久刪除，或請助理檢查")

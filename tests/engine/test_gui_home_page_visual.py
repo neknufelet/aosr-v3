@@ -47,7 +47,7 @@ def test_scheme_rows_keep_each_button_beside_its_field(tmp_path: Path, browser: 
         for width in (1280, WIDTH):
             page.set_viewport_size({"width": width, "height": 900})
             for group in (("#scheme-menu-button", "#top-room-size", ".app-more"),
-                          ("#show-results", "#save-state", "#check-state")):
+                          ("#save-state", "#room-search", "#to-step-02")):
                 first, middle, last = (_box(page, selector) for selector in group)
                 assert max(abs(_middle(first) - _middle(box)) for box in (middle, last)) < SAME_LINE_PX
                 assert first["x"] + first["width"] <= middle["x"] < last["x"]
@@ -227,7 +227,7 @@ def test_save_problems_show_right_under_the_buttons(tmp_path: Path, browser: Bro
         # #1264 IA01c 第三刀：同一句寫成底列那一行（跟那一排按鈕同一列），訊息列不再顯示第二次。
         expect(page.locator("#check-state")).to_have_text(f"{shown} ▸")
         expect(page.locator("#messages")).to_be_hidden()
-        buttons, line = _box(page, "#doc-bar .bar-actions"), _box(page, "#check-state")
+        buttons, line = _box(page, "#to-step-02"), _box(page, "#check-state")  # 01 那一排的按鈕是「下一步」
         assert abs((buttons["y"] + buttons["height"] / 2) - (line["y"] + line["height"] / 2)) < 12
         assert all("422" in text for text in watched.console_errors), watched.console_errors
         assert watched.page_errors == []

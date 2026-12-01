@@ -34,6 +34,7 @@ let inputBusy = false;
 let previewAsked = 0;
 // 結果清單最近一次讀到的那幾列（新到舊）：第 1 段右卡結果那一行拿這一份找「這一份」最新算好的那一列（room_facts.js）。
 let resultRows = [];
+let resultsListed = false;  // 結果清單讀到過一次：之前 04 不寫「還沒有算過」（網址直接開 ?step=04 那一下清單還在路上）
 // 開頁範本六面的固定阻抗：打開一份方案時，不是整面固定阻抗的那幾面改回固定阻抗就填這個（openScheme）。
 let startupWallDefaults = {};
 
@@ -1127,8 +1128,8 @@ function drawerRow(item) {
   // 「看」是連到結果頁的連結，外觀跟同一列的「封存」按鈕一樣（home.css）。
   link.className = "button-link"; link.href = item.result_url; link.textContent = "看";
   const archive = document.createElement("button");
-  archive.type = "button"; archive.textContent = "封存"; archive.className = "res-archive";
-  archive.setAttribute("aria-label", `封存 ${item.scheme_id}（${item.finished_text}）`);
+  archive.type = "button"; archive.textContent = "刪掉"; archive.className = "res-archive";
+  archive.setAttribute("aria-label", `刪掉 ${item.scheme_id}（${item.finished_text}）`);
   archive.onclick = () => action(() => moveResult(item));
   acts.append(link, archive);
   row.append(pick, main, acts);
@@ -1259,7 +1260,7 @@ async function movePackage(item) {
   // 搬回、重讀清單、打開一路鎖著（第二趟追加，跟 newFromTemplate 同一套 held）：中間不留空窗給「開一份新的」，
   // 沒打開時寫 changeInputScheme 剛寫進訊息列的那一句（見 openScheme 上面）。
   if (document.body.dataset.inputStart === "empty") {
-    if (inputBusy) { say(`${busyWords}，沒有搬回「${item.scheme_id}」；等它做完再按一次「搬回」`, "notice"); return; }
+    if (inputBusy) { say(`${busyWords}，沒有救回「${item.scheme_id}」；等它做完再按一次「救回」`, "notice"); return; }
     let restored = false, problem = "", results = 0, withScheme = true, listProblem = null;
     const opened = await holdInput(async () => {
       const data = await api(`/api/archive/packages/${item.package_id}/restore`, "POST", {});
@@ -1284,19 +1285,19 @@ async function movePackage(item) {
     });
     // 搬回本身沒成：holdInput 已把原因寫進訊息列，抽屜開著時照抄在抽屜上方，抽屜不關。
     if (!restored) return;
-    closeResults();
+    window.showInputStep("01", {push: true});  // 救回了：回 01 看打開的那一份（或空畫面卡片上那一句），結果頁跟著收起
     // 開好了：鎖著時被擋下的「開一份新的」那一句（holdInput 的 finally 剛寫回去）已經過時，清掉（不變式四）。
     // 清單重讀失敗（5c 第三趟，複查第 3 條）：訊息列在空畫面被門藏著，原因寫在看得到的地方——開好了寫訊息列（門已開），
     // 沒開好寫卡片；只有結果的包不再指去「看算過的結果」（那顆照舊清單畫，可能藏著）。
-    const reread = listProblem === null ? "" : `已經搬回，但清單更新不了，請重新整理這一頁：${listProblem}`;
+    const reread = listProblem === null ? "" : `已經救回，但清單更新不了，請重新整理這一頁：${listProblem}`;
     if (opened) {
       sayBeside("new-scheme-note", "", ""); leaveEmptyStart();
       if (reread) say(`「${item.scheme_id}」${reread}`, "notice");
     } else if (!withScheme) sayBeside("new-scheme-note", reread ? `「${item.scheme_id}」的 ${results} 筆結果${reread}` :
-      `「${item.scheme_id}」的 ${results} 筆結果已經搬回；這一包裡沒有方案檔，沒有打開方案。結果在下面「看算過的結果」裡`,
+      `「${item.scheme_id}」的 ${results} 筆結果已經救回；這一包裡沒有方案檔，沒有打開方案。結果在「04 結果」裡`,
       reread ? "notice" : "ok");
     else if (reread) sayBeside("new-scheme-note", `「${item.scheme_id}」${reread}${problem ? `；沒有打開：${problem}` : ""}`, "notice");
-    else sayBeside("new-scheme-note", `「${item.scheme_id}」已經搬回，但沒有打開：${problem}`, "notice");
+    else sayBeside("new-scheme-note", `「${item.scheme_id}」已經救回，但沒有打開：${problem}`, "notice");
     return;
   }
   const data = await api(`/api/archive/packages/${item.package_id}/restore`, "POST", {});
@@ -1304,8 +1305,8 @@ async function movePackage(item) {
 }
 async function deleteArchive(item, isPackage = true) {
   const label = isPackage
-    ? `封存的「${item.scheme_id}」（${item.archived_text} 封存、${item.result_count} 筆結果、${item.size_text}）`
-    : `舊的單筆封存「${item.scheme_id}」（${item.finished_text} 算完、${item.size_text}）`;
+    ? `刪掉的「${item.scheme_id}」（${item.archived_text} 刪掉、${item.result_count} 筆結果、${item.size_text}）`
+    : `舊的單筆「${item.scheme_id}」（${item.finished_text} 算完、${item.size_text}）`;
   if (!window.confirm(`會永久刪除${label}。這個資料夾沒有備份，刪了救不回來。確定刪除嗎？`)) return;
   const path = isPackage ? `packages/${item.package_id}` : item.run_id;
   try {
@@ -1316,14 +1317,14 @@ async function deleteArchive(item, isPackage = true) {
   }
 }
 async function clearArchive(preview) {
-  let message = `會永久刪除封存區的 ${preview.package_count} 包方案（共 ${preview.result_count} 筆結果）和 ${preview.legacy_count} 筆舊的單筆封存，${preview.size_text}。清單上現在的方案和結果不受影響。這個資料夾沒有備份，刪了救不回來。確定全部刪除嗎？`;
-  if (preview.skipped.length) message += `\n另有 ${preview.skipped.length} 包封存沒做完或清單讀不出，不會刪，請助理檢查。`;
+  let message = `會永久刪除刪掉的 ${preview.package_count} 份方案（共 ${preview.result_count} 筆結果）和 ${preview.legacy_count} 筆舊的單筆，${preview.size_text}。清單上現在的方案和結果不受影響。這個資料夾沒有備份，刪了救不回來。確定全部刪除嗎？`;
+  if (preview.skipped.length) message += `\n另有 ${preview.skipped.length} 份刪到一半或清單讀不出，不會刪，請助理檢查。`;
   if (!window.confirm(message)) return;
   const data = await api("/api/archive/clear", "POST", {
     package_ids: preview.package_ids, run_ids: preview.run_ids});
   // 確認框已說不刪的包仍在；伺服器只處理這次送去的代號。
   const skipped = preview.skipped.length;
-  const note = skipped ? `\n另有 ${skipped} 包封存已跳過，請助理檢查。` : "";
+  const note = skipped ? `\n另有 ${skipped} 份已跳過，請助理檢查。` : "";
   await refreshMovedLists(data.message + note, skipped || data.skipped.length || data.failed.length ? "notice" : "ok");
 }
 async function loadArchiveList() {
@@ -1335,7 +1336,7 @@ async function loadArchiveList() {
   $("clear-archive").onclick = () => action(() => clearArchive(preview));
   archive.hidden = !packages.length && !data.results.length;
   if (archive.hidden) archive.open = false;  // 清空就收合，之後再封存一筆時它是收著出現的（第三趟，審查建議 1）
-  archive.querySelector("summary").textContent = `看已封存的結果（${packages.length} 包方案、${data.results.length} 筆舊的單筆封存）`;
+  archive.querySelector("summary").textContent = `救回刪掉的（${packages.length} 份方案、${data.results.length} 筆舊的單筆）`;
   $("archive-say").hidden = archive.hidden;
   // 頂條「看已封存的」問過、而且真的一包也沒有：寫一句（home.js）；滑動提示只在真有表格時出現（第二趟 F5）。
   $("archive-none").hidden = !(archiveAsked && archive.hidden);
@@ -1346,8 +1347,8 @@ async function loadArchiveList() {
   // 空畫面卡片那一句（5c 第二趟，設計洞 3）：只有舊的單筆封存結果（archive/results/）也要打得開抽屜。
   const legacy = data.results.length;
   $("empty-archived").hidden = !packages.length && !legacy;
-  $("empty-archived").textContent = !legacy ? `看已封存的方案（${packages.length} 份）` :
-    !packages.length ? `看已封存的結果（${legacy} 筆）` : `看已封存的方案（${packages.length} 份）與結果（${legacy} 筆）`;
+  $("empty-archived").textContent = !legacy ? `救回刪掉的方案（${packages.length} 份）` :
+    !packages.length ? `救回刪掉的結果（${legacy} 筆）` : `救回刪掉的方案（${packages.length} 份）與結果（${legacy} 筆）`;
   for (const item of packages) {
     const row = document.createElement("tr"); row.dataset.packageId = item.package_id;
     row.dataset.schemeId = item.scheme_id;
@@ -1361,7 +1362,7 @@ async function loadArchiveList() {
       note.textContent = item.status_text; row.children[0].append(note);
       row.classList.add("not-finished");
     }
-    if (item.restore_available) rowButton(row, "搬回", () => movePackage(item));
+    if (item.restore_available) rowButton(row, "救回", () => movePackage(item));
     else row.append(document.createElement("td"));
     if (item.delete_available) rowButton(row, "永久刪除", () => deleteArchive(item), true);
     else row.append(document.createElement("td"));
@@ -1371,7 +1372,7 @@ async function loadArchiveList() {
   list.replaceChildren();
   for (const item of data.results) {
     const row = resultRow(item, true);
-    if (item.restore_available) rowButton(row, "搬回", () => moveResult(item, true));
+    if (item.restore_available) rowButton(row, "救回", () => moveResult(item, true));
     else row.append(document.createElement("td"));
     rowButton(row, "永久刪除", () => deleteArchive(item, false), true);
     list.append(row);
@@ -1385,7 +1386,7 @@ async function loadResultList() {
   $("server-notice").hidden = !data.server_notice;
   $("server-notice").textContent = data.server_notice || "";
   finishedNames = new Set(data.results.filter(runFinished).map(row => row.scheme_id));
-  resultRows = data.results;
+  resultRows = data.results; resultsListed = true;
   renderInputBars();
   drawResultRows();
   await loadArchiveList();
@@ -1400,11 +1401,11 @@ function drawResultRows() {
   noteDrawerFocus();
   $("results-list").replaceChildren(...resultRows.map(item => resultRow(item)));
   const empty = !resultRows.length;
-  $("results-empty").hidden = !empty;
+  $("results-empty").hidden = !empty || !resultsListed;
   // 空畫面（#1265 單元 5c）：頁底那顆「照現在牆上貼的算一次」不在畫面上，那一句改指卡片；有結果時卡片底下多一句打開抽屜。
   const start = document.body.dataset.inputStart === "empty";
   $("results-empty").textContent = start ? "還沒有算過的結果；先從範本開一份方案，算好就列在這裡。" :
-    "還沒有算過的結果；在頁底按「照現在牆上貼的算一次」，算好就列在這裡。";
+    "還沒有算過的結果；在 03 頁底按「照現在牆上貼的算一次」，算好就列在這裡。";
   $("empty-results").hidden = empty;
   $("empty-results").textContent = `看算過的結果（${resultRows.length} 筆）`;
   $("results-table").hidden = empty;
@@ -1702,7 +1703,7 @@ function linkedScheme() {
 // 網址帶的名字不在清單裡那一句（沒帶、或在清單裡就沒有）。
 function missingFromLink() {
   const {asked} = linkedScheme();
-  return asked && !schemeNames.includes(asked) ? [`沒有打開「${asked}」：已存的方案裡沒有這一份（可能封存了或改了名字）`] : [];
+  return asked && !schemeNames.includes(asked) ? [`沒有打開「${asked}」：已存的方案裡沒有這一份（可能刪掉了或改了名字）`] : [];
 }
 // 有存過的方案時開頁先開哪一份（#1265 單元 5c）：網址帶的那一份（?scheme=、?zones=）在清單裡就先開它；沒帶、帶了不在、
 // 或它打不開，照選單「最近的方案」同一個排序（home.js 的 schemesNewestFirst）從最近存的那一份往下試，開好一份為止。
