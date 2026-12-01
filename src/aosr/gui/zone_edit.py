@@ -124,8 +124,17 @@ def _old_entries(document: dict[str, object], wall: str) -> list[dict[str, objec
 type MaterialBox = tuple[Box, dict[str, object]]
 
 
+def _surface(entry: dict[str, object]) -> dict[str, object]:
+    """一區除了位置以外跟著區走的東西：材料，與有寫的話那一區的散射係數（Astra 補審 #1272-3：重切只帶材料，對面沒動的
+    區散射係數就不見了）。"""
+    kept = {"material": entry["material"]}
+    if entry.get("scattering") is not None:
+        kept["scattering"] = entry["scattering"]
+    return kept
+
+
 def _old_rectangles(entries: Sequence[dict[str, object]]) -> list[MaterialBox]:
-    """切之前這一面的矩形區（座標讀不出來的跳過，只拿來找材料）。"""
+    """切之前這一面的矩形區（座標讀不出來的跳過，只拿來找材料與散射係數）。"""
     found = []
     for entry in entries:
         if entry.get("area") != "rectangle":
@@ -139,7 +148,7 @@ def _old_rectangles(entries: Sequence[dict[str, object]]) -> list[MaterialBox]:
             continue
         box = Box(id=identifier, u_m=(float(cast(list[float], u)[0]), float(cast(list[float], u)[1])),
                   v_m=(float(cast(list[float], v)[0]), float(cast(list[float], v)[1])))
-        found.append((box, cast(dict[str, object], entry["material"])))
+        found.append((box, _surface(entry)))
     return found
 
 
@@ -229,10 +238,10 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
     drawn = _pulled(boxes, width, height)
     _check_drawn(wall, drawn)
     previous = _old_rectangles(entries)
-    whole = cast(dict[str, object], entries[0]["material"])
+    whole = _surface(entries[0])
     if not drawn:
-        source, material = _source_at(previous, width / 2, height / 2, whole)
-        return {"zones": [{"area": "whole_wall", "material": deepcopy(material)}], "filled_ids": [],
+        source, surface = _source_at(previous, width / 2, height / 2, whole)
+        return {"zones": [{"area": "whole_wall", **deepcopy(surface)}], "filled_ids": [],
                 "inherited": {WHOLE_WALL_KEY: source}}
     # 窄條自己判（最小邊扣掉容差：0.7 − 0.5 在浮點不到 0.2，不能因此說它太窄），補滿只管不重疊、不留空。
     result = fill_wall(wall, width, height, drawn, min_side_m=0.0)
@@ -247,10 +256,10 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
     zones: list[dict[str, object]] = []
     inherited: dict[str, str] = {}
     for zone in result.zones:
-        source, material = sources[zone.id]
+        source, surface = sources[zone.id]
         inherited[zone.id] = source
         zones.append({"area": "rectangle", "id": zone.id, "u_m": list(zone.u_m), "v_m": list(zone.v_m),
-                      "material": deepcopy(material)})
+                      **deepcopy(surface)})
     try:
         # 只核這一面的蓋滿與不重疊（同方案那一把精確判法）；材料參數不在這裡核。
         validate_surface_partition(room, {wall: tuple(RectangleZone.model_construct(
@@ -258,6 +267,40 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
     except ValidationError as exc:
         raise ZoneCutError("；".join(str(error["msg"]) for error in exc.errors())) from exc
     return {"zones": zones, "filled_ids": list(result.filled_ids), "inherited": inherited}
+
+
+type Span = tuple[tuple[float, float], tuple[float, float]]
+
+
+def _surface_at(zones: Sequence[dict[str, object]], width: float, height: float, u: float, v: float) -> dict[str, object] | None:
+    for zone in zones:
+        span = ((0.0, width), (0.0, height)) if zone.get("area") == "whole_wall" else (zone.get("u_m"), zone.get("v_m"))
+        (u0, u1), (v0, v1) = cast(Span, span)
+        if u0 < u < u1 and v0 < v < v1:
+            return _surface(zone)
+    return None
+
+
+def changes_outside(document: dict[str, object], wall: WallName, zones: Sequence[dict[str, object]],
+                    spared: Sequence[Span]) -> bool:
+    """重切這一面後，``spared``（這一次畫、搬、刪的框）以外的地方有沒有哪裡材料或散射係數變了（Astra 補審 #1272-1）。
+    重切會整面重補框外的區，新補的一塊跨過兩種舊材料時只認中心那一種，另一半就默默換了材料。切前切後的區邊與
+    ``spared`` 的邊一起把牆切成格子，逐格比中心點；讀不出位置的舊區不比。"""
+    width, height = wall_size_m(draft_room(document), wall)
+    before = _old_entries(document, wall)
+    spans = [cast(Span, ((0.0, width), (0.0, height)) if zone.get("area") == "whole_wall" else (zone.get("u_m"), zone.get("v_m")))
+             for zone in (*before, *zones)]
+    spans = [span for span in spans if all(isinstance(pair, list | tuple) and len(pair) == 2 for pair in span)]
+    us = sorted({0.0, width, *(edge for span in (*spans, *spared) for edge in span[0])})
+    vs = sorted({0.0, height, *(edge for span in (*spans, *spared) for edge in span[1])})
+    for (u0, u1), (v0, v1) in ((pair_u, pair_v) for pair_u in zip(us, us[1:]) for pair_v in zip(vs, vs[1:])):
+        u, v = (u0 + u1) / 2, (v0 + v1) / 2
+        if any(a < u < b and c < v < d for (a, b), (c, d) in spared):
+            continue
+        old = _surface_at(before, width, height, u, v)
+        if old is not None and old != _surface_at(zones, width, height, u, v):
+            return True
+    return False
 
 
 def _drawn(document: dict[str, object], wall: str) -> list[CutBox]:
@@ -429,6 +472,11 @@ def _cut_partner(body: ZoneCut, change: MirrorChange, source: list[CutBox], part
         other_cut = cut_wall(doc, target, boxes)
     except ZoneCutError as exc:
         return source_only(f"翻過去切不成（{exc}）", fix="請調整框邊後再試。")
+    spared = [(box.u_m, box.v_m) for box in (change.before, change.after) if box is not None and target == wall]
+    spared += [(u, v)] + [(box.u_m, box.v_m) for box in peers if box.id == partner_id]
+    if changes_outside(doc, target, cast(list[dict[str, object]], other_cut["zones"]), spared):
+        return source_only("翻過去重切對面時，會改到框外別的區的材料",
+                           fix="要的話請在對面自己畫這一塊。")
     walls = {} if target == wall or change.complete else {wall: cut_wall(doc, wall, source)}
     if preview:
         return {"reason": "", "paired": f"{target}@{identifier}" if change.after else None}
