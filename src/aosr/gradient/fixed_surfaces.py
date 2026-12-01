@@ -317,6 +317,10 @@ def designs_with_ranges(designs: Sequence[SurfaceDesign], settings: MaterialGrad
         problem = range_problem(family, given, settings.export)
         if problem is not None:
             raise ValueError(f"面 {design.surface_id} 的 {family.id}：{problem}")
+        if design.cavity_variable is None and given.cavity_m is not None and given.cavity_m[0] > 0.0:
+            # 家族調空腔、這一面的起跑樣板卻沒有空氣層：收窄時空腔界沒處放，終點會交出空腔 0，違反範圍下限（#1237 審查）。
+            raise ValueError(f"面 {design.surface_id} 的起跑樣板 {design.preset_id} 沒有空氣層，可調範圍卻要空腔至少 "
+                             f"{given.cavity_m[0]:.6g} m；換一個有空氣層的樣板，或把空腔下限改成 0")
         result.append(narrowed_design(design, given))
     return tuple(result)
 
