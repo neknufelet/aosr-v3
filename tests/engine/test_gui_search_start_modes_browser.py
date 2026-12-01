@@ -256,3 +256,67 @@ def test_coming_back_into_a_mode_by_ear_height_keeps_the_ranges_typed_by_hand(br
         expect(page.locator("#angle-low")).to_have_value("50")  # 夾角沒手改過：回到模式就帶回模式的（三審中）
         expect(page.locator("#angle-high")).to_have_value("70")
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_mode_saved_while_a_read_was_on_the_way_still_brings_its_ranges(browser: Browser, tmp_path: Path) -> None:
+    """四審高 1：工作模式手改間距最寬 1.8；按聆聽（存檔扣住）、再按「讀這份」（讀檔也扣住）；先放存檔、再放讀檔——
+    存著的是聆聽，範圍要整組換成聆聽的，不准耳高聆聽、距離還是工作的。"""
+    data_dir = _data(tmp_path)
+    late: list[tuple[Route, APIResponse]] = []
+    seen: list[str] = []
+
+    def hold_read(route: Route) -> None:
+        if not seen:
+            seen.append(route.request.url)
+            late.append((route, route.fetch()))
+        else:
+            route.continue_()
+
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        _shows(page, "工作模式", WORKING)
+        page.fill("#spacing-high", "1.8")
+        held = _hold_puts(page, NAME)
+        with page.expect_request(lambda request: request.method == "PUT"):
+            _press(page, "聆聽模式")
+        page.route(f"**/api/search-jobs/schemes/{NAME}", hold_read)
+        page.evaluate("() => document.getElementById('load-scheme').click()")
+        for _ in range(100):
+            if late:
+                break
+            page.wait_for_timeout(50)
+        assert late, "沒有扣到「讀這份」那一次讀檔"
+        held.pop().continue_()
+        _settled(page)
+        route, response = late.pop()
+        route.fulfill(response=response)
+        _shows(page, "聆聽模式", LISTENING)
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_the_back_wall_check_uses_the_stored_front_distance_not_the_rounded_one(browser: Browser, tmp_path: Path) -> None:
+    """四審高 2：房深 6.007、喇叭離前牆 1.006（格子顯示 1.01）；主位離喇叭填 5 還在房間裡（最多 5.001），
+    不准拿顯示的 1.01 算成只剩 4.997 而不存。"""
+    data_dir = _data(tmp_path)
+
+    def deeper(document: Record) -> None:
+        cast(Record, cast(Record, document["scene"])["room_m"])["Lx"] = 6.007
+        for speaker in cast(dict[str, Record], document["speakers"]).values():
+            speaker["x"] = cast(float, speaker["x"]) + 0.006
+        points = cast(list[Record], cast(Record, document["receiver_set"])["points"])
+        primary, = [point for point in points if point["role"] == "primary"]
+        for point in points:
+            if point["role"] == "surrounding":  # 周圍點放到主位前面，主位貼後牆時它還在房裡
+                position, centre = cast(list[float], point["position_m"]), cast(list[float], primary["position_m"])
+                position[0] = 2 * centre[0] - position[0]
+
+    _edit(data_dir, deeper)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#now-front")).to_have_value("1.01")
+        page.fill("#now-listen", "5")
+        page.locator("#now-listen").press("Tab")
+        expect(page.locator("#now-listen")).not_to_have_attribute("aria-invalid", "true")
+        page.wait_for_function("Math.abs(window.searchFacts()?.now?.listening_distance_m - 5) < 1e-6")
+        _settled(page)
+        _clean(page, watched.page_errors + watched.console_errors)

@@ -170,12 +170,15 @@ function pickPosture(name) {
   window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
     try {
-      if (!documentNow) return;
+      if (!documentNow) { window.searchModeAsked?.(null); return; }
       const base = await current();
       await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
-    } finally {
-      window.searchModeAsked?.(null);  // 這一下做完（存好重讀過或沒存成）就不再算數
+    } catch (error) {
+      window.searchModeAsked?.(null);  // 沒存成：這一下不算數
+      throw error;
     }
+    // 存成了：記號留給 search_start.js——這一份方案下一次讀回來認出這個模式時才用掉。存好當下那次重讀可能被別的讀檔頂掉
+    // （四審高 1：存檔途中按了「讀這份」，重讀晚到），不能在這裡先清。
   }, "now-message");
 }
 // 模式鈕灰不灰：開跑那一段、右欄有改動還在存的時候灰。

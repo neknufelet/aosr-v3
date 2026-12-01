@@ -517,8 +517,15 @@ const NOW = [["now-front", "front_distance_m", "front"], ["now-spacing", "spacin
 let rangesTouched = false;  // 三組距離人手改過（夾角另記：只改夾角不讓距離停止跟著現在位置，Astra 審 #1485 中 9）
 let angleTouched = false;
 let rangesFrom = null;  // 範圍格子是照哪個模式放的（null＝照現在位置或那一場）
-let modeAsked = null;   // {scheme, name}：按了模式鈕、還沒做完的那一下（一次只有一下，search_cloud.js 做完就清）
+// {scheme, name}：按了模式鈕、存成了但範圍還沒換的那一下（一次只有一下）。這一份方案讀回來認出這個模式時用掉
+// （followMode 或 defaultRanges），沒存成由 search_cloud.js 清掉。
+let modeAsked = null;
 window.searchModeAsked = (asked) => { modeAsked = asked; };
+function takeModeAsked() {
+  const hit = modeAsked?.scheme === schemeId && modeAsked.name === (facts?.posture ?? null);
+  if (hit) modeAsked = null;
+  return hit;
+}
 window.searchChanged = () => changed();
 // 量法照伺服器 search_jobs.current_layout（layout.py 的 place 倒推）：離前牆取兩支的平均、間距是兩支沿前牆的距離、
 // 離喇叭是主位到兩支連線。讀（這幾格）跟寫（search_cloud.js 搬喇叭）用同一條式子、同一面前牆（Astra 審包三第 3 條：
@@ -623,7 +630,7 @@ function followMode(force = false) {
   if (!facts) return;
   const mode = facts.posture ?? null;
   // 手改過的只在「按了模式鈕、存好回來就是那個模式」時整組換；只改耳高剛好變成某個模式，手改的留著（複審新中 2）。
-  const pressed = modeAsked?.scheme === schemeId && modeAsked.name === mode;
+  const pressed = takeModeAsked();
   if (force || pressed) { rangesTouched = false; angleTouched = false; }
   else if (mode !== rangesFrom && !angleTouched) {
     // 只改耳高進出模式：手改的距離留著；夾角沒手改過就跟著模式（進模式帶入、離開清掉）。
@@ -640,6 +647,7 @@ function defaultRanges(defaults) {
   const mode = facts.mode_ranges;
   rangesFrom = facts.posture ?? null;
   if (mode) {  // 模式範圍不靠進階參數清單：清單讀不到照樣換（Astra 審 #1485 中 15）
+    takeModeAsked();  // 整組照模式放了：按的那一下用掉，之後只動喇叭不再重設
     const ranges = modeRanges(mode, Number.isFinite(floor) ? floor : 0);
     putSpan("front-low", "front-high", ranges.front);
     putSpan("spacing-low", "spacing-high", ranges.spacing);
@@ -697,7 +705,9 @@ function checkRanges() {
     };
     one("now-front", deep, "喇叭超出房間");
     one("now-spacing", wide - cabinet, "兩支喇叭超出側牆");
-    if (!bad.has("now-front")) one("now-listen", deep - (value("now-front") ?? 0), "座位超出後牆");
+    // 離前牆那一格沒動過就拿存著的原值算後牆（四審高 2：顯示取到公分的 1.01 比原值 1.006 大，合法的座位被擋）。
+    const front = value("now-front") === nowShown["now-front"] ? nowFor()?.front_distance_m ?? 0 : value("now-front") ?? 0;
+    if (!bad.has("now-front")) one("now-listen", deep - front, "座位超出後牆");
     pair("front-low", "front-high", deep, "喇叭超出房間");
     pair("spacing-low", "spacing-high", wide - cabinet, "兩支喇叭超出側牆");
     if (!byId("seat-locked").checked && !bad.has("front-high")) {  // 喇叭已經出界就先講喇叭，不連座位一起紅
