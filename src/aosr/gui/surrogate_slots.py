@@ -4,6 +4,7 @@
 格子代號是方案裡「匯出完整模型、核替身會用到的那幾格」的雜湊（照 ``export_operators`` 與搜尋命令列的准用閘門讀）：
 房間尺寸、每面牆的分區矩形（代號、座標、順序都算：閘門照名字與順序比面片）、喇叭與座位座標（座位照座位組的順序）、
 空氣（密度、聲速）、低頻軸（替身的頻率軸要算得了它）。材料、用途、散射、反射階數都不算：同一份切法換材料共用同一份替身。
+非長方形房間另算平面（牆怎麼推）與斜牆的材料（斜牆照固定材質疊進替身，換了就是另一份替身；斜牆的散射不算）。
 
 物理身分刻意不算進來：程式改了物理身分，舊替身由命令列的准用閘門判（核得過就沿用、不行就拒收並講原因），網頁不自己猜。
 這裡只回答「去哪裡找」；准不准用一律交給命令列的閘門（網格雜湊、物理身分、座標、空氣、頻率軸逐項核），不拿別份切法的替身頂替。
@@ -42,6 +43,11 @@ def slot_document(scheme: Scheme) -> dict[str, object]:
         "receivers": [[point.receiver_id, list(point.position_m)] for point in scheme.receiver_set.points],
         "density_kg_m3": scene.density_kg_m3, "sound_speed_m_s": scene.sound_speed_m_s,
         "low_frequency_axis": None if scene.low_frequency_axis is None else scene.low_frequency_axis.value,
+        # 非長方形房間（#1403 第四刀 e3）：平面決定網格，斜牆材質疊進替身（固定圖層）；長方體沒有這一格，格子代號照舊。
+        **({} if scene.plan is None else {
+            "plan": scene.plan.model_dump(mode="json", exclude={"corner_materials"}),
+            "corner_materials": {name: item.material.model_dump(mode="json")
+                                 for name, item in sorted((scene.plan.corner_materials or {}).items())}}),
     }
 
 

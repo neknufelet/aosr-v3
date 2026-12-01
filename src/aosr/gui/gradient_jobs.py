@@ -81,6 +81,7 @@ from aosr.materials.search_library import (
 )
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 from aosr.reporting.scheme import Scheme
+from aosr.reporting.stage_three_plan import pinned_corner_materials
 from aosr.runtime import child_process_env
 
 JOBS_DIR: Final = "gradient"
@@ -391,6 +392,11 @@ class GradientJobs:
             scheme = scheme.model_copy(update={"scene": scheme.scene.model_copy(
                 update={"low_frequency_axis": LowFrequencyAxis.SEARCH_48})})
             text = scheme.model_dump_json()
+        pinned = pinned_corner_materials(scheme)
+        if pinned is not scheme:
+            # 非長方形房間（#1403 第四刀 e3）：沒自己給材質的斜牆照這一刻側牆的初始材質寫進快照，第三階段換側牆時斜牆不跟著換。
+            # 建替身與開搜尋都從這裡拿快照，兩邊同一份；方案檔本身不改。
+            scheme, text = pinned, pinned.model_dump_json()
         return text, scheme, design
 
     def _surrogate(self, scheme: Scheme) -> Path:
