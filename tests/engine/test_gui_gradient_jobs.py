@@ -29,7 +29,7 @@ from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.gradient import folder_files
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
-from aosr.gradient.cli import EXIT_STOPPED
+from aosr.gradient.cli import EXIT_STOPPED, _start_scheme
 from aosr.gui import gradient_exec
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.gradient_jobs import (
@@ -84,9 +84,8 @@ class FakeLauncher:
 
 def _scheme_document(kind: str) -> dict[str, object]:
     """whole：舊格式六面固定阻抗；zoned：五面 2×2、地板整面；single：x0 一塊矩形蓋滿整面、其餘整面。"""
-    if kind == "whole":
-        return reference_document() | {"scheme_id": NAME}
-    document = rectangle_document() | {"scheme_id": NAME}
+    # whole 也要往下走到補軸那一段：提早回傳的話替身放進空軸那格，預覽查的卻是 48 點那格。
+    document = (reference_document() if kind == "whole" else rectangle_document()) | {"scheme_id": NAME}
     if kind == "single":
         scene = cast(dict[str, object], deepcopy(document["scene"]))
         zones = cast(dict[str, list[dict[str, object]]], scene[NEW])
@@ -509,6 +508,54 @@ def test_restarted_web_server_reattaches_from_files(tmp_path: Path) -> None:
     assert [item["job_id"] for item in listed] == [view["job_id"]] and listed[0]["state"] == "searching"
     again.stop(str(view["job_id"]))
     assert (folder / folder_files.STOP_FILE).is_file()
+
+
+def _without_axis(data_dir: Path) -> bytes:
+    """把磁碟上的方案改成網頁方案輸入頁存的樣子（沒有低頻軸）；替身照舊在 48 點那格。回改好的原檔位元組。"""
+    saved = data_dir / "schemes" / f"{NAME}.json"
+    document = json.loads(saved.read_text(encoding="utf-8"))
+    document["scene"].pop("low_frequency_axis", None)
+    saved.write_text(json.dumps(document), encoding="utf-8")
+    return saved.read_bytes()
+
+
+@pytest.mark.parametrize(("kind", "design"), [("zoned", SEARCH), ("whole", {"x0": {"whole_wall": "search"}})])
+def test_a_scheme_without_an_axis_previews_and_starts_on_the_formal_search_axis(
+        tmp_path: Path, kind: str, design: dict[str, dict[str, str]]) -> None:
+    """抓網頁存的空軸方案（分區與舊格式整面牆兩種）：預覽找不到 48 點那格的替身、開跑拋要先建替身，
+    或開跑把空軸的原檔寫進快照（命令列開跑前一定拒收，#1348）；方案檔本身不准改。
+    舊格式夾具以前提早回傳、沒補軸，替身放進空軸那格，這條路就沒人考到（#1349 審查）。"""
+    data_dir = _data(tmp_path, kind, design)
+    assert _scheme(kind).scene.low_frequency_axis is LowFrequencyAxis.SEARCH_48
+    before = _without_axis(data_dir)
+    launcher = FakeLauncher()
+    jobs = _jobs(data_dir, launcher)
+    assert cast(Record, jobs.preview(NAME, GradientRequest())["surrogate"])["found"] is True
+    view = jobs.start(NAME, GradientRequest())
+    argv = launcher.launched[0][1]
+    snapshot = Path(argv[argv.index("--scheme") + 1])
+    assert snapshot == data_dir / "gradient" / str(view["job_id"]) / "scheme.json"
+    accepted = _start_scheme(data_dir / "gradient" / str(view["job_id"]) / "root", snapshot)
+    assert accepted.scene.low_frequency_axis is LowFrequencyAxis.SEARCH_48 and accepted == _scheme(kind)
+    assert argv[argv.index("--surrogate") + 1] == str(surrogate_path(data_dir, _scheme(kind)))
+    assert (data_dir / "schemes" / f"{NAME}.json").read_bytes() == before
+
+
+def mixed_newlines(document: object) -> bytes:
+    """同一份 JSON 混用 LF、CRLF、單獨 CR：照文字讀（萬用換行）會全變 LF，快照就跟原檔不同。"""
+    lines = json.dumps(document, indent=2).split("\n")
+    ends = ("\n", "\r\n", "\r")
+    return "".join(line + ends[index % 3] for index, line in enumerate(lines)).encode()
+
+
+def test_snapshot_keeps_the_saved_bytes(tmp_path: Path) -> None:
+    """抓換行混雜的方案檔：快照被讀寫換成 LF，雜湊跟原檔不同（命令列記的 scheme_sha256 對不回網頁存的那一份）。"""
+    data_dir = _data(tmp_path)
+    saved = data_dir / "schemes" / f"{NAME}.json"
+    raw = mixed_newlines(json.loads(saved.read_text(encoding="utf-8")))
+    saved.write_bytes(raw)
+    view = _jobs(data_dir, FakeLauncher()).start(NAME, GradientRequest())
+    assert (data_dir / "gradient" / str(view["job_id"]) / "scheme.json").read_bytes() == raw
 
 
 def test_saved_scheme_changes_do_not_touch_the_running_snapshot(tmp_path: Path) -> None:

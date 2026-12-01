@@ -92,41 +92,106 @@ def test_stage_two_search_keeps_every_zone_and_stage_one_refuses_before_creating
     assert not (tmp_path / "stage-one").exists()
 
 
+# 第二階段那兩題每面牆給不同的阻抗，存進去兩面牆對調就紅（#1423 審查）；第一階段只收六面同值，那一題照參考方案。
+DISTINCT_IMPEDANCES = {"floor": 1001.0, "ceiling": 1102.0, "x0": 1203.0, "xL": 1304.0, "y0": 1405.0, "yL": 1506.0}
+
+
 @pytest.mark.parametrize(("stage", "zones"), [(None, "construction"), (None, "constant"), ("stage_one_fem_only", "constant")],
                          ids=["stage-two-construction", "stage-two-constant", "stage-one-constant"])
 def test_whole_wall_scheme_enters_stage_folder_unchanged(tmp_path: Path, stage: str | None, zones: str) -> None:
-    """整面牆方案（每面一個整面分區）進搜尋資料夾照原樣：重開後 project.json 的 scene 跟方案原樣逐欄相同。
+    """整面牆方案（每面一個整面分區）進搜尋資料夾照原樣：重開後 project.json 跟方案逐欄相同，只多填低頻軸。
 
     守現況的考卷：#1412 只把「只收整面牆」那一道移進第一階段那一支，整面牆方案原本就照原樣進資料夾，改動前後都要綠。
-    - 全是固定阻抗的整面分區，方案驗證時就收回六面阻抗欄（scene 裡不留分區），第一、第二階段都收；
+    - 全是固定阻抗的整面分區，方案驗證時就收回六面阻抗欄（scene 裡不留分區）；第二階段每面值可以不同，
+      第一階段（`stage_one_fem_only`）另要六面同值、只收全向聲源，所以那一題照參考方案六面 1646.4；
     - 有一面用構造（地板）時分區留著，只有第二階段收——第一階段本來就不收頻變材料（stage_one_result.py 前提），不是分區的事。
+    預期值直接從原始輸入取（不從驗證後的輸出取），驗證或存檔改了任何一面的材料都會紅（#1423 審查）。
     """
+    from aosr.config.frequency_axis import LowFrequencyAxis
     from aosr.search.settings import SearchSettings
     from aosr.search.store import PROJECT_FILE, SearchIdentity, SearchStore
     from tests.engine._search_store_cases import purpose_settings, settings_document
-    from tests.engine._surface_zone_cases import zone_document
+    from tests.engine._surface_zone_cases import ASSEMBLY, zone_document
 
     document = zone_document(mixed=zones == "construction")
-    if stage is not None:
-        document["source_model"] = "omnidirectional"  # 第一階段前提：只收全向聲源
-    scheme = Scheme.model_validate(document)
-    expected = scheme.model_dump(mode="json")["scene"]
-    if zones == "construction":
-        walls = expected["surface_zones_by_wall"]
-        assert len(walls) == 6 and all(len(z) == 1 and z[0]["area"] == "whole_wall" for z in walls.values())
+    raw_zones = _scene_zones(document)
+    if stage is None:
+        for wall, zone_list in raw_zones.items():
+            material = cast(dict[str, object], zone_list[0]["material"])
+            if material["kind"] == "constant_impedance":
+                material["impedance_pa_s_m"] = DISTINCT_IMPEDANCES[wall]
     else:
-        assert expected.get("surface_zones_by_wall") is None and len(expected["impedance_pa_s_per_m_by_wall"]) == 6
+        document["source_model"] = "omnidirectional"  # 第一階段前提：只收全向聲源
+    raw = deepcopy(document)
+    scheme = Scheme.model_validate(document)
+    expected = scheme.model_dump(mode="json")
     settings = SearchSettings.model_validate(settings_document() | {"purpose": scheme.purpose, "stage": stage})
     created = SearchStore.create(tmp_path / "search", project=scheme, settings=settings,
                                  identity=SearchIdentity("phys-test", "program-test", purpose_settings(scheme.purpose)),
                                  versions={"python": "test", "numpy": "test", "optuna": "test"})
     reopened = SearchStore.open(created.path)
     assert reopened.settings.stage == stage
-    # 搜尋資料夾建檔時會把低頻軸填成搜尋用的那一條；除此之外 scene 每一欄都跟方案原樣相同。
-    for stored in (reopened.project.model_dump(mode="json")["scene"],
-                   json.loads((created.path / PROJECT_FILE).read_bytes())["scene"]):
-        assert stored.pop("low_frequency_axis") is not None
-        assert stored == {k: v for k, v in expected.items() if k != "low_frequency_axis"}
+    for stored in (reopened.project.model_dump(mode="json"), json.loads((created.path / PROJECT_FILE).read_bytes())):
+        scene = cast(dict[str, object], stored["scene"])
+        # 搜尋資料夾建檔時把低頻軸填成正式擺位搜尋那一條（每八度 48 點）；不是隨便一條非空的軸。
+        assert scene.pop("low_frequency_axis") == LowFrequencyAxis.SEARCH_48.value
+        # 整份方案（含 source_model 等 scene 以外的欄）除了低頻軸跟驗證後的方案逐欄相同。
+        assert stored == expected | {"scene": {k: v for k, v in cast(dict[str, object], expected["scene"]).items()
+                                               if k != "low_frequency_axis"}}
+        assert stored["source_model"] == raw["source_model"]
+        # 每一面牆的材料直接對原始輸入，不經驗證那一手；牆名一面不多一面不少，分區整份相同（不准憑空多欄，例如散射）。
+        if zones == "construction":
+            assert _scene_zones(stored) == _scene_zones(raw)
+        else:
+            assert scene.get("surface_zones_by_wall") is None
+            assert scene["impedance_pa_s_per_m_by_wall"] == {
+                wall: cast(dict[str, object], zone_list[0]["material"])["impedance_pa_s_m"]
+                for wall, zone_list in _scene_zones(raw).items()}
+        if zones == "construction":
+            floor = cast(dict[str, object], _scene_zones(stored)["floor"][0]["material"])
+            assert floor == ASSEMBLY | {k: v for k, v in floor.items() if k not in ASSEMBLY}
+            assert cast(list[dict[str, object]], floor["layers"])[1]["thickness_m"] == 0.43
+
+
+@pytest.mark.parametrize("case", ["scattered", "distinct"])
+@pytest.mark.parametrize("stage", [None, "stage_one_fem_only"], ids=["stage-two", "stage-one"])
+def test_whole_wall_constants_fold_only_without_scattering(tmp_path: Path, case: str, stage: str | None) -> None:
+    """說明裡「全是固定阻抗的整面分區就收回六面阻抗欄」的兩個前提各釘一題、各送兩個階段（#1423 審查第 5 條）：
+    - scattered：分區附了散射係數就不折（折了會丟那一格），分區照原樣進第二階段資料夾，第一階段拒收（不收分區）；
+    - distinct：沒附散射、六面不同值照折成六個數字，第二階段收、第一階段拒收（要六面同值）。
+    兩案都改成全向聲源，第一階段拒收的理由只會是牆面那一條。"""
+    from aosr.search.settings import SearchSettings
+    from aosr.search.store import SearchIdentity, SearchStore
+    from tests.engine._search_store_cases import purpose_settings, settings_document
+    from tests.engine._surface_zone_cases import zone_document
+
+    document = zone_document() | {"source_model": "omnidirectional"}
+    raw_zones = _scene_zones(document)
+    for wall, zone_list in raw_zones.items():
+        material = cast(dict[str, object], zone_list[0]["material"])
+        assert material["kind"] == "constant_impedance"
+        material["impedance_pa_s_m"] = DISTINCT_IMPEDANCES[wall] if case == "distinct" else 1646.4
+    if case == "scattered":
+        raw_zones["x0"][0]["scattering"] = {"value": 0.3, "source": "考卷用"}
+    raw = deepcopy(document)
+    scheme = Scheme.model_validate(document)
+    settings = SearchSettings.model_validate(settings_document() | {"purpose": scheme.purpose, "stage": stage})
+
+    def create() -> SearchStore:
+        return SearchStore.create(tmp_path / "search", project=scheme, settings=settings,
+                                  identity=SearchIdentity("phys-test", "program-test", purpose_settings(scheme.purpose)),
+                                  versions={"python": "test", "numpy": "test", "optuna": "test"})
+
+    if stage is not None:
+        with pytest.raises(ValueError, match="不收牆面分區" if case == "scattered" else "六面必須使用同一個"):
+            create()
+        return
+    scene = cast(dict[str, object], SearchStore.open(create().path).project.model_dump(mode="json")["scene"])
+    if case == "scattered":
+        assert scene.get("impedance_pa_s_per_m_by_wall") is None and _scene_zones({"scene": scene}) == _scene_zones(raw)
+    else:
+        assert scene.get("surface_zones_by_wall") is None
+        assert scene["impedance_pa_s_per_m_by_wall"] == DISTINCT_IMPEDANCES
 
 
 LAST_IMPEDANCE = 1234.5
