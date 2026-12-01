@@ -230,3 +230,43 @@ def test_api_shows_references_with_their_caveats(tmp_path: Path) -> None:
 def test_bad_reference_id_refuses_to_load(tmp_path: Path) -> None:
     with pytest.raises(ValidationError):
         load_model_catalogue(_bad_sample(tmp_path, 'range = { note = "未列有效範圍" }\nrelated = ["nobody_2000"]'))
+
+
+@pytest.mark.parametrize("model_id", ["vpr", "backing_fabric", "oblique_tmm", "paris_random_incidence"])
+def test_layers_and_angle_models_outside_the_type_unions_are_listed(model_id: str) -> None:
+    """#1358 審查：這四項不在 ``Layer``／``SurfaceMaterial`` 兩個聯合裡，型別推不出來，拿掉也沒有別題會紅，一個一個釘。"""
+    assert model_id in {model.id for model in _catalogue().model}
+
+
+def test_measured_impedance_lists_every_field_a_user_must_fill() -> None:
+    """#1358 審查：實測阻抗表照目錄填要收得下——必填欄位（沒預設值、不是種類代號）每一格都要列。"""
+    from aosr.materials.construction_models import MeasuredImpedance
+
+    listed = next(model for model in _catalogue().model if model.id == "measured_impedance").params
+    required = {f"MeasuredImpedance.{name}" for name, field in MeasuredImpedance.model_fields.items()
+                if field.is_required() and name != "points"}
+    assert required <= set(listed), f"漏列 {sorted(required - set(listed))}"
+    assert {"MeasuredImpedancePoint.frequency_hz", "MeasuredImpedancePoint.real_pa_s_m"} <= set(listed)
+
+
+def _listed_models() -> dict[str, dict[str, typing.Any]]:
+    """``/api/params`` 那份目錄，按模型代號排。"""
+    models = typing.cast(list[dict[str, typing.Any]], params_listing()["models"])
+    return {model["id"]: model for model in models}
+
+
+def test_mechel_porosity_shows_its_upper_bound() -> None:
+    """#1358 審查：Mechel 低頻延伸式另要孔隙率 ≤ 1（綱要裡按模型分的那一條），頁面不能只寫「＞ 0」。"""
+    rows = _listed_models()
+    porosity = {row["key"]: row["bounds"] for row in rows["porous_mechel_1976"]["params"]}["PorousLayer.porosity"]
+    assert porosity == "＞ 0、≤ 1"
+    wilson = {row["key"]: row["bounds"] for row in rows["porous_wilson_2015"]["params"]}
+    assert wilson.get("PorousLayer.porosity", "＞ 0") == "＞ 0"
+
+
+def test_citation_year_and_background_note_match_the_program() -> None:
+    """#1358 審查：Miki 的書目有 1990 年，年份不寫「repo 未列」；背景那欄不說 aosr 沒實作（Delany–Bazley 程式裡有）。"""
+    rows = _listed_models()
+    assert rows["porous_miki"]["citation"]["year"] == 1990
+    note = rows["porous_komatsu"]["background"]["note"]
+    assert "沒有實作" not in note
