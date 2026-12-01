@@ -139,22 +139,59 @@ def test_whole_wall_scheme_enters_stage_folder_unchanged(tmp_path: Path, stage: 
         assert stored == expected | {"scene": {k: v for k, v in cast(dict[str, object], expected["scene"]).items()
                                                if k != "low_frequency_axis"}}
         assert stored["source_model"] == raw["source_model"]
-        # 每一面牆的材料直接對原始輸入，不經驗證那一手。
-        for wall, zone_list in _scene_zones(raw).items():
-            material = cast(dict[str, object], zone_list[0]["material"])
-            if zones == "construction":
-                stored_zone = _scene_zones(stored)[wall]
-                assert len(stored_zone) == 1 and stored_zone[0]["area"] == "whole_wall"
-                stored_material = cast(dict[str, object], stored_zone[0]["material"])
-                assert {k: stored_material[k] for k in material} == material, wall
-            else:
-                assert scene.get("surface_zones_by_wall") is None
-                walls = cast(dict[str, float], scene["impedance_pa_s_per_m_by_wall"])
-                assert walls[wall] == material["impedance_pa_s_m"], wall
+        # 每一面牆的材料直接對原始輸入，不經驗證那一手；牆名一面不多一面不少，分區整份相同（不准憑空多欄，例如散射）。
+        if zones == "construction":
+            assert _scene_zones(stored) == _scene_zones(raw)
+        else:
+            assert scene.get("surface_zones_by_wall") is None
+            assert scene["impedance_pa_s_per_m_by_wall"] == {
+                wall: cast(dict[str, object], zone_list[0]["material"])["impedance_pa_s_m"]
+                for wall, zone_list in _scene_zones(raw).items()}
         if zones == "construction":
             floor = cast(dict[str, object], _scene_zones(stored)["floor"][0]["material"])
             assert floor == ASSEMBLY | {k: v for k, v in floor.items() if k not in ASSEMBLY}
             assert cast(list[dict[str, object]], floor["layers"])[1]["thickness_m"] == 0.43
+
+
+@pytest.mark.parametrize("case", ["scattered", "distinct"])
+@pytest.mark.parametrize("stage", [None, "stage_one_fem_only"], ids=["stage-two", "stage-one"])
+def test_whole_wall_constants_fold_only_without_scattering(tmp_path: Path, case: str, stage: str | None) -> None:
+    """說明裡「全是固定阻抗的整面分區就收回六面阻抗欄」的兩個前提各釘一題、各送兩個階段（#1423 審查第 5 條）：
+    - scattered：分區附了散射係數就不折（折了會丟那一格），分區照原樣進第二階段資料夾，第一階段拒收（不收分區）；
+    - distinct：沒附散射、六面不同值照折成六個數字，第二階段收、第一階段拒收（要六面同值）。
+    兩案都改成全向聲源，第一階段拒收的理由只會是牆面那一條。"""
+    from aosr.search.settings import SearchSettings
+    from aosr.search.store import SearchIdentity, SearchStore
+    from tests.engine._search_store_cases import purpose_settings, settings_document
+    from tests.engine._surface_zone_cases import zone_document
+
+    document = zone_document() | {"source_model": "omnidirectional"}
+    raw_zones = _scene_zones(document)
+    for wall, zone_list in raw_zones.items():
+        material = cast(dict[str, object], zone_list[0]["material"])
+        assert material["kind"] == "constant_impedance"
+        material["impedance_pa_s_m"] = DISTINCT_IMPEDANCES[wall] if case == "distinct" else 1646.4
+    if case == "scattered":
+        raw_zones["x0"][0]["scattering"] = {"value": 0.3, "source": "考卷用"}
+    raw = deepcopy(document)
+    scheme = Scheme.model_validate(document)
+    settings = SearchSettings.model_validate(settings_document() | {"purpose": scheme.purpose, "stage": stage})
+
+    def create() -> SearchStore:
+        return SearchStore.create(tmp_path / "search", project=scheme, settings=settings,
+                                  identity=SearchIdentity("phys-test", "program-test", purpose_settings(scheme.purpose)),
+                                  versions={"python": "test", "numpy": "test", "optuna": "test"})
+
+    if stage is not None:
+        with pytest.raises(ValueError, match="不收牆面分區" if case == "scattered" else "六面必須使用同一個"):
+            create()
+        return
+    scene = cast(dict[str, object], SearchStore.open(create().path).project.model_dump(mode="json")["scene"])
+    if case == "scattered":
+        assert scene.get("impedance_pa_s_per_m_by_wall") is None and _scene_zones({"scene": scene}) == _scene_zones(raw)
+    else:
+        assert scene.get("surface_zones_by_wall") is None
+        assert scene["impedance_pa_s_per_m_by_wall"] == DISTINCT_IMPEDANCES
 
 
 LAST_IMPEDANCE = 1234.5
