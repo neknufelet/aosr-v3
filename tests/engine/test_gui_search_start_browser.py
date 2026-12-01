@@ -549,3 +549,40 @@ def test_job_buttons_follow_the_actions_and_resume_launches(browser: Browser, tm
         expect(page.locator("#job-message")).to_have_text("已接續")
         assert len(launcher.launched) == 3
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_late_params_reply_for_the_old_scheme_keeps_the_new_menu(browser: Browser, tmp_path: Path) -> None:
+    """#1358 審查：讀甲時甲的 /api/params 晚回；接著讀乙，乙的「之前的搜尋」選單已經出來，甲那一份才回來——
+    不准把乙的選單清空（舊回覆要在動畫面之前就放掉）。"""
+    data_dir = _data(tmp_path, "other")
+    launcher = FakeLauncher()
+    held: list[Route] = []
+    listing = {"searches": [{"search_id": "s-ghost", "created_at": "2026-12-01T00:00:00Z", "scheme_id": "ghost",
+                             "stage_one": False, "settings": {}}], "skipped": []}
+
+    def hold_first(route: Route) -> None:
+        if held:
+            route.continue_()
+        else:
+            held.append(route)
+
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start", fake_clock=True) as watched:
+        page = watched.page
+        page.route("**/api/search-jobs/previous", lambda route: route.fulfill(json=listing))
+        page.route("**/api/params", hold_first)
+        expect(page.locator("#scheme-pick option")).to_have_count(2)
+        _menu(page)
+        page.select_option("#scheme-pick", NAME)
+        page.click("#load-scheme")
+        stale = _wait_held(page, held)
+        _menu(page)
+        page.select_option("#scheme-pick", "other")
+        page.click("#load-scheme")
+        expect(page.locator("#scheme-message")).to_have_text("已讀方案「other」")
+        expect(page.locator("#previous-pick option")).to_have_count(1)
+        with page.expect_response("**/api/params") as landed:
+            stale.continue_()
+        landed.value.finished()
+        page.wait_for_timeout(300)
+        expect(page.locator("#previous-pick option")).to_have_count(1)
+        assert watched.page_errors == []

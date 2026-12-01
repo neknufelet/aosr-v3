@@ -80,6 +80,8 @@ def test_fingerprint_tracks_every_setting(tmp_path: Path, field: str, value: obj
 @pytest.mark.parametrize("field,value", [
     ("purpose", ""), ("purpose", "   "), ("unexpected", True), ("seed", True),
     ("n_startup_trials", 1.5), ("constant_liar", 1), ("max_workers", "2"),
+    # #1358 審查：取樣器只收 0～2³²−1，超出的種子在設定驗證就擋（預覽時就講），不等開跑才爆。
+    ("seed", -1), ("seed", 2**32),
 ])
 def test_settings_reject_invalid_fields(tmp_path: Path, field: str, value: object) -> None:
     from aosr.search.settings import SearchSettings
@@ -87,6 +89,16 @@ def test_settings_reject_invalid_fields(tmp_path: Path, field: str, value: objec
     with pytest.raises(ValidationError):
         SearchSettings.model_validate(settings_document() | {field: value})
     assert tmp_path.is_dir()
+
+
+@pytest.mark.parametrize("seed", [0, 2**32 - 1])
+def test_seeds_at_both_ends_reach_the_sampler(seed: int) -> None:
+    """#1358 審查：種子範圍的兩端，設定收下、取樣器也建得起來（範圍跟取樣器真正收的一樣）。"""
+    from aosr.search.sampler import SamplerAdapter
+    from aosr.search.settings import SearchSettings
+
+    settings = SearchSettings.model_validate(settings_document() | {"seed": seed})
+    SamplerAdapter({"x": (0.0, 1.0)}, settings.sampler_settings())
 
 
 def test_settings_are_frozen_and_finite(tmp_path: Path) -> None:
