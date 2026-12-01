@@ -39,7 +39,7 @@ function showOtherSchemes(shown) {
   $("other-schemes").hidden = !shown;
   $("open-other").setAttribute("aria-expanded", String(shown));
 }
-// 頂條那顆按鈕就是房間名字（#1264 IA01c 第二刀）：開一間新的、複製這一間、打開別間、刪掉這一間都在它底下。
+// 頂條那顆按鈕就是房間名字（#1264 IA01c 第二刀）：複製這一間、打開別間、刪掉這一間都在它底下；「開新房間」是旁邊自己一顆（12-01）。
 function renderSchemeName() {
   $("scheme-name").textContent = $("save-id").value;
   for (const id of ["copy-scheme", "delete-scheme"]) $(id).hidden = !openedId;
@@ -90,7 +90,7 @@ function drawSchemeMenu() {
   $("all-schemes").hidden = allSchemes || names.length <= 5;
   $("all-schemes").textContent = `看全部方案（${names.length} 份）`;
 }
-function formHasEdits() { return runEdited || designOwed || window.zonePageHasEdits(); }
+function formHasEdits() { return runEdited || window.zonePageHasEdits(); }
 // 換方案、離開這一頁之前先把還沒存的自動存一次（app.js 的 flushAutosave）。存不進去（圖面檢查沒過、伺服器不收）才問：
 // 取消（留下來改好）或不存走。回 false 時 leaveProblem 是空字串（使用者按了取消）。
 let leaveProblem = "";
@@ -110,9 +110,8 @@ async function canLeaveForm() {
 }
 function bindBars() {
   const guardLeave = event => {
-    const link = event.target.closest?.("a[href]");
-    if (!link || event.defaultPrevented || link.hash || link.target === "_blank" || link.hasAttribute("download") || !formHasEdits()
-        || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest("a");
+    if (!link || link.hash || !formHasEdits() || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     // 別的動作拿著鎖（存檔、開算）就不走：canLeaveForm 在鎖著時回真是給「打開」那條路自己講被擋的，連結沒有那一段（審查 #1443 第 5 條）。
     const busy = () => { if (inputBusy) say(`${busyWords}，等它做完再按一次`, "notice"); return inputBusy; };
@@ -124,10 +123,8 @@ function bindBars() {
       location.assign(target.href);
     });
   };
-  // 同一個分頁離開這一頁的每一個連結（外框頂列、左功能列、右卡「看結果」、04 的「搜尋紀錄 ▸」、結果抽屜每一列的「看」…）
-  // 都先問：掛在整頁上，後來才長出來的連結也攔得到——以前一個一個掛，抽屜的「看」漏了，沒存的改動直接丟掉（Astra 補審 #1443 第 3 條）。
-  // 頁內自己處理的連結（先 preventDefault 的）不管。
-  document.addEventListener("click", guardLeave);
+  // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問；右卡「看結果」、04 的「搜尋紀錄 ▸」也一樣。
+  for (const nav of document.querySelectorAll(".app-top, #to-step-02, #room-upload, #room-result-link, #results-searches")) nav.addEventListener("click", guardLeave);
   $("scheme-menu-button").onclick = toggleMenu;
   $("scheme-menu-button").disabled = false;
   $("scheme-menu-button").onkeydown = event => {

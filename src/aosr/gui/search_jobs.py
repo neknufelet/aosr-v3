@@ -39,7 +39,9 @@ from starlette.routing import Route
 
 from aosr.config.paths import config_path
 from aosr.geometry.furniture import FurnitureKind
+from aosr.geometry.shoebox import Wall
 from aosr.gui.gradient_exec import StepExit, write_exit
+from aosr.gui.input_setup import current_posture
 from aosr.gui.gradient_jobs import (
     REPO_ROOT, SEARCH_UNIT_PREFIX, ActionRefused, LaunchFailed, Launcher, tail_lines, write_text_atomic,
 )
@@ -51,9 +53,10 @@ from aosr.gui.search_view import SEARCH_ID, held_search, search_line
 from aosr.gui.wall_words import front_wall_guess
 from aosr.gui.zone_design import NAME
 from aosr.reporting.evaluation import purpose_settings
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.reporting.scheme import Scheme, scheme_from_document, speaker_pair_ids
 from aosr.reporting.validation import SchemeValidationError
 from aosr.runtime import child_process_env
+from aosr.scoring.receiver_set import ReceiverRole
 from aosr.search.labels import SEAT_LOCKED_NOTE, speaker_setup_text
 from aosr.search.layout_settings import DEFAULT_CLOUD_TILT_DEG
 from aosr.search.outer_status import snapshot_of
@@ -129,9 +132,32 @@ def _plain(error: Exception) -> str:
     return plain_error(error)
 
 
+def current_layout(scheme: Scheme, front: str) -> dict[str, float]:
+    """兩支喇叭與主位現在在哪，換成搜尋的三個距離（從 front 那面牆量）：02 的範圍從這裡往外各放一段。
+
+    算法照 ``place`` 倒推：離前牆取兩支的平均、間距是兩支沿前牆的距離、離喇叭是主位到兩支連線（沿面向軸）。"""
+    wall = Wall.from_name(front)
+    axis, plane = wall.axis(), wall.plane(scheme.scene.room_m)
+    inward = 1.0 if wall.kind() == "zero" else -1.0
+    left, right = (scheme.speakers[name].as_tuple() for name in speaker_pair_ids(scheme))
+    along = ((left[axis] - plane) * inward + (right[axis] - plane) * inward) / 2.0
+    seat = (scheme.receiver_set.primary.position_m[axis] - plane) * inward
+    return {"front_distance_m": along, "spacing_m": abs(left[1 - axis] - right[1 - axis]), "listening_distance_m": seat - along}
+
+
+def surrounding_offsets(scheme: Scheme) -> list[dict[str, object]]:
+    """周圍座位離主位的位移（02 寫「周圍點離主位多遠」、平面圖畫小點；房間外的標出來）。"""
+    primary = scheme.receiver_set.primary.position_m
+    return [{"receiver_id": point.receiver_id, "direction": point.direction_relative_to_primary,
+             "offset_m": [a - b for a, b in zip(point.position_m, primary, strict=True)]}
+            for point in scheme.receiver_set.points if point.role == ReceiverRole.SURROUNDING]
+
+
 def scheme_facts(scheme: Scheme) -> dict[str, object]:
-    """表單旁邊要給人看的方案事實：房間、主位、喇叭擺法（改擺法回方案輸入頁）、有沒有家具。"""
+    """表單旁邊要給人看的方案事實：房間、主位、兩支喇叭現在在哪、喇叭類型、有沒有家具。"""
     room = scheme.scene.room_m
+    front = front_wall_guess(scheme)
+    setup = scheme.speaker_setup
     heights = {point.z for point in scheme.speakers.values()}
     try:
         scheme.scene.require_whole_walls()
@@ -143,11 +169,17 @@ def scheme_facts(scheme: Scheme) -> dict[str, object]:
             "room_m": {"Lx": room.Lx, "Ly": room.Ly, "Lz": room.Lz},
             "primary_m": list(scheme.receiver_set.primary.position_m),
             "speaker_setup": None if scheme.speaker_setup is None else speaker_setup_text(scheme.speaker_setup),
-            "has_speaker_setup": scheme.speaker_setup is not None,
+            "has_speaker_setup": setup is not None,
+            "speaker_kind": None if setup is None else setup.kind, "speaker_mount": None if setup is None else setup.mount,
+            "cabinet_m": None if setup is None else {"width_m": setup.cabinet.width_m, "depth_m": setup.cabinet.depth_m},
+            "speakers_m": [list(scheme.speakers[name].as_tuple()) for name in speaker_pair_ids(scheme)],
+            "now": current_layout(scheme, front),
+            "posture": current_posture(json.loads(scheme.model_dump_json())),
+            "surrounding_m": surrounding_offsets(scheme),
             "furniture": len(scheme.furniture or ()),
             "has_cloud": any(item.kind == FurnitureKind.CEILING_CLOUD for item in scheme.furniture or ()),
             "cloud_tilt_default": DEFAULT_CLOUD_TILT_DEG.model_dump(),
-            "front_wall_guess": front_wall_guess(scheme), "seat_locked_note": SEAT_LOCKED_NOTE, "zoned": zoned}
+            "front_wall_guess": front, "seat_locked_note": SEAT_LOCKED_NOTE, "zoned": zoned}
 
 
 class SearchJobs:

@@ -44,7 +44,7 @@ from aosr.gui.gradient_jobs import (
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused, configuration_arguments
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.surrogate_slots import SLOTS_DIR, SURROGATE_FILE, missing_parts, slot_dir, slot_key
-from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, load_library_snapshot
+from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, load_user_library
 from aosr.runtime import child_process_env
 
 BUILDS_DIR: Final = "builds"
@@ -116,10 +116,12 @@ class SurrogateBuild(BaseModel):
 
 def _labels(library: Path) -> dict[str, str]:
     """材料代號→顯示名：內建＋這一次建模帶的那份使用者材料庫（建模資料夾裡的快照；沒有或讀不進來就只用內建）。"""
-    try:
-        entries = load_library_snapshot(library)
-    except (OSError, ValueError):
-        entries = builtin_entries()
+    entries: tuple[LibraryEntry, ...] = builtin_entries()
+    if library.is_file():
+        try:
+            entries += load_user_library(library)
+        except (OSError, ValueError):
+            pass
     return {entry.id: entry.label for entry in entries}
 
 

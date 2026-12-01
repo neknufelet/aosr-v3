@@ -1,0 +1,166 @@
+"""第二階段搜擺位收非長方形房間（票 #1403 第四刀 c）：房型固定，照專案平面擺喇叭與座位、每個候選走房間殼那一路。
+
+只替換有限元素（替身照外框算、乘面積比）與聲源模型控制組；擺位、方案、報表、評估、排名與帳本走真的。
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
+
+import pytest
+
+from aosr.config.capabilities import load_capabilities
+from aosr.config.frequency_axis import LowFrequencyAxis
+from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
+from aosr.geometry.shoebox import Point, Room, Wall
+from aosr.physics import three_lane_report_plan
+from aosr.reporting.pipeline import run_scheme
+from aosr.reporting.result import SchemeResult, save_result
+from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.reporting.validation import SchemeValidationError
+from aosr.search.standards_check import _listener_walls, _measurements, _nearest
+from aosr.search.store import SearchIdentity
+from tests.engine._directivity import DIRECTIVITY
+from tests.engine._scoring_source_model_control import STAND_INS
+from tests.engine._search_run_cases import ENGINE, RUN_DATE, make_store, rows
+from tests.engine._search_store_cases import reference_project
+from tests.engine._source_model_control import fake_fem_energy
+
+NO_CUT = {"along_end_m": 0.0, "along_side_m": 0.0}
+BACK_CUT = {"along_end_m": 0.8, "along_side_m": 0.8}
+CUT_PLAN: dict[str, object] = {"front_wall": "x0", "left": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+            "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+            "front_left": NO_CUT, "front_right": NO_CUT, "back_left": BACK_CUT, "back_right": BACK_CUT}
+
+
+def _plan_fem(*, plan: PlanWalls, frame: PlanFrame, limits: PlanLimits,
+              candidates: Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]],
+              wall_impedances: Mapping[Wall, float], frequencies_hz: tuple[float, ...], density_kg_m3: float,
+              sound_speed_m_s: float, layer_impedances: object = None, zones: object = None,
+              ) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
+    """有限元素替身：照外框算控制組能量，再乘平面面積比（分數才分得出平面）。這幾題沒有分區。"""
+    assert zones is None
+    room = frame.room
+    ratio = plan.area_m2(limits) / (room.Lx * room.Ly)
+    return {name: {(speaker, receiver): tuple(ratio * value for value in fake_fem_energy(
+        room=room, source=source, receiver=point, wall_impedances=wall_impedances, frequencies_hz=frequencies_hz,
+        density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s))
+        for speaker, source in sources.items() for receiver, point in receivers.items()}
+        for name, (sources, receivers) in candidates.items()}
+
+
+def test_stage_two_search_runs_in_a_cut_room(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """後兩角各切 0.8 m 的房間：原方案與每個候選都帶同一個平面、報表照平面算、帳本照常記分。"""
+    from aosr.search.run import CandidateJob, ComputedCandidate, start_search
+
+    store, registry = make_store(tmp_path, budget=2, batch=1, scene_changes={
+        "reflection_order_k": 1, "low_frequency_axis": LowFrequencyAxis.SEARCH, "plan": CUT_PLAN})
+    plan = RoomPlan.model_validate(CUT_PLAN)
+    assert store.project.scene.plan == plan and store.settings.stage is None
+    source = next((Path(__file__).resolve().parents[2] / "src" / "aosr" / "config" / "data").glob("capabilities.*"))
+    capabilities_path = tmp_path / "capabilities"
+    capabilities_path.write_bytes(source.read_bytes())
+    capabilities = load_capabilities(capabilities_path)
+    for module, name, stand_in in STAND_INS:
+        monkeypatch.setattr(module, name, stand_in)
+    monkeypatch.setattr(three_lane_report_plan, "solve_plan_fem_energies_many", _plan_fem)
+    submitted: list[int | None] = []
+
+    def compute(jobs: Sequence[CandidateJob], workers: int) -> Iterator[ComputedCandidate]:
+        for job in jobs:
+            assert job.scheme.scene.plan == plan
+            submitted.append(job.trial_number)
+            result = run_scheme(job.scheme, capabilities=capabilities, directivity=DIRECTIVITY,
+                                quality_targets_path=registry, engine_commit="fixture",
+                                program_fingerprint=ENGINE, physics_identity=store.identity.physics_identity,
+                                run_date=RUN_DATE)
+            save_result(result, job.result_path)
+            identity = SearchIdentity(result.physics_identity, result.program_fingerprint, result.purpose_settings)
+            yield ComputedCandidate(job, result.candidate, result.timings.total_s, identity)
+
+    status = start_search(store, compute=compute, probe=lambda: store.identity,
+                          registry_path=registry, run_date=RUN_DATE, engine_version=ENGINE)
+    assert status.baseline_outcome == "scored" and status.state == "budget_exhausted"
+    assert submitted[0] is None and len(submitted) >= 2
+    assert any(row.outcome == "scored" for row in rows(store))
+    for number in submitted:
+        result = SchemeResult.model_validate_json(
+            (store.baseline_path if number is None else store.candidate_path(number)).read_bytes())
+        assert result.scheme.scene.plan == plan and result.pairs
+        # 報表照平面算：體積少兩個三角柱（外框 6 × 4 × 3 m）。
+        assert all(pair.report.top.room_volume_m3 == pytest.approx((6.0 * 4.0 - 2 * 0.5 * 0.8 * 0.8) * 3.0, rel=1e-12)
+                   for pair in result.pairs)
+
+
+def _with_plan(project: Scheme, plan: dict[str, object]) -> Scheme:
+    document = project.model_dump(mode="json")
+    document["scene"]["plan"] = plan
+    return Scheme.model_validate(document)
+
+
+def test_standards_checklist_measures_the_plan_walls(tmp_path: Path) -> None:
+    """擺位標準表的離牆距離量平面上的牆：零切角跟長方體一樣；左牆推進 0.5 m 就量推進來的那面；前左角切 1 m 量斜牆。"""
+    project = reference_project(tmp_path)  # 6 × 4 × 3 m，前牆 x0；左喇叭 (1.0, 1.3, 1.2)，主位 (3.2, 1.9, 1.2)
+    box = _measurements(project, "x0")
+    flat = _measurements(_with_plan(project, CUT_PLAN | {"back_left": NO_CUT, "back_right": NO_CUT}), "x0")
+    assert flat.keys() == box.keys()
+    for name, values in box.items():
+        assert [(item.label, item.closest_surface) for item in values] == [
+            (item.label, item.closest_surface) for item in flat[name]]
+        assert [item.value for item in flat[name]] == pytest.approx([item.value for item in values], abs=1e-12)
+    pushed = _measurements(_with_plan(project, CUT_PLAN | {"left": {"front_inset_m": 0.5, "back_inset_m": 0.5}}), "x0")
+    left = pushed["speaker_walls"][0]
+    assert left.closest_surface == "y0" and left.value == pytest.approx(0.8, abs=1e-12)
+    assert box["speaker_walls"][0].closest_surface == "x0" and box["speaker_walls"][0].value == pytest.approx(1.0)
+    cut = _measurements(_with_plan(project, CUT_PLAN | {"front_left": {"along_end_m": 1.0, "along_side_m": 1.0}}), "x0")
+    for name in ("speaker_walls", "speaker_surfaces"):
+        nearest = cut[name][0]
+        assert nearest.closest_surface == "front_left" and nearest.value == pytest.approx(1.3 / math.sqrt(2.0), abs=1e-12)
+    assert cut["listener_walls"][0].closest_surface == box["listener_walls"][0].closest_surface == "y0"
+
+
+def test_stage_two_takes_slanted_wall_materials(tmp_path: Path) -> None:
+    """斜牆自己給材質的房間建得了第二階段搜尋目錄（第四刀 c2）；分片真的照斜牆阻抗解，見 test_plan_corner_materials。"""
+    plan = CUT_PLAN | {"corner_materials": {
+        "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}
+    store, _ = make_store(tmp_path / "work", scene_changes={"plan": plan})
+    assert store.project.scene.plan is not None and store.project.scene.plan.corner_materials
+
+
+def test_listener_wall_distance_stops_at_the_slanted_wall(tmp_path: Path) -> None:
+    """主位那一組不含前牆：前斜牆量到牆段為止，不量到前牆外面的延長線（8 × 10 m、前左角切 1 m、主位貼近前牆）。"""
+    plan = RoomPlan.model_validate(CUT_PLAN | {"front_left": {"along_end_m": 1.0, "along_side_m": 1.0},
+                                               "back_left": NO_CUT, "back_right": NO_CUT})
+    nearest = _nearest(Point(0.8, 5.0, 1.2), Room(8.0, 10.0, 3.0), _listener_walls("x0"), "主位", plan)
+    # 斜牆段的端點 (0, 1) 最近：延長線只有 (0.8 + 5 − 1)／√2 ≈ 3.39 m，那一點在前牆外。
+    assert nearest.closest_surface == "front_left" and nearest.value == pytest.approx(math.hypot(0.8, 4.0), abs=1e-12)
+
+
+def test_furniture_in_a_cut_corner_is_measured_not_crashed(tmp_path: Path) -> None:
+    """跟著主位走的沙發被擺進切掉的角：預篩回「家具擺放不合法」和伸出去的公尺數，不讓整輪搜尋丟錯。"""
+    from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
+    from aosr.reporting.scheme import absolute_furniture
+    from aosr.geometry.furniture import FurnitureBox
+    from aosr.search import constraints, furniture_prefilter, layout
+    from aosr.search.constraints import Reason
+    from aosr.search.layout import LayoutParams
+
+    sofa = {"furniture_id": "sofa", "kind": "sofa", "material": "fabric", "width_m": 0.6, "depth_m": 0.4,
+            "height_m": 0.8, "placement": {"forward_m": -1.5, "left_m": 1.5, "bottom_height_m": 0.0, "yaw_deg": 0}}
+    store, _ = make_store(tmp_path, budget=2, batch=1, scene_changes={"plan": CUT_PLAN}, furniture=[sofa])
+    settings = store.settings.layout
+    placed = layout.place(store.project, settings, LayoutParams(1.0, 1.2, 3.0))
+    assert constraints.check(store.project, settings, placed) == ()  # 喇叭與主位都在平面裡
+    scheme = layout.to_scheme(store.project, placed, "t1")
+    violations = furniture_prefilter.check(scheme, contact_rel=furniture_contact_rel(default_precision_contracts_path()))
+    items = absolute_furniture(scheme)
+    assert items is not None
+    box = FurnitureBox(kind=items[0].kind, width_m=items[0].width_m, depth_m=items[0].depth_m,
+                       height_m=items[0].height_m, bottom_center_m=items[0].bottom_center_m,
+                       yaw_deg=items[0].yaw_deg, tilt_deg=items[0].tilt_deg, margin_m=0.0)
+    # 後左角（x 6、y 0；前牆 x0 時 y0 是左牆）切 0.8 m：斜牆是 x − y = 5.2，伸出去的量＝最遠那一角到斜牆的垂直距離。
+    expected = max((x - y - 5.2) / math.sqrt(2.0) for x, y, _ in box.corners_m)
+    assert expected > 0.05
+    assert [item.reason for item in violations] == [Reason.FURNITURE_PLACEMENT_INVALID]
+    assert violations[0].amount_m == pytest.approx(expected, abs=1e-12)

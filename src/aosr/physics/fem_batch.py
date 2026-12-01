@@ -8,6 +8,7 @@ from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
+from aosr.geometry.plan_zones import ZoneBox, plan_wall_of, zone_of, zoned_room_shell
 from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, generate_shoebox_mesh
@@ -66,18 +67,23 @@ def solve_plan_fem_energies_many(
     wall_impedances: FrequencyWallImpedances, frequencies_hz: Sequence[float], density_kg_m3: float,
     sound_speed_m_s: float, frequency_indices: Sequence[int] | None = None,
     layer_impedances: Mapping[str, Impedance | None | Sequence[Impedance | None]] | None = None,
+    zones: Mapping[str, Sequence[ZoneBox]] | None = None,
+    zone_impedances: FrequencyZoneImpedances | None = None,
 ) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
     """非長方形房間（票 #1403）：平面描出的直立牆房間殼切一次網格，各候選只讀自己的座位。
 
     網格的頻率上限、每波長格數與亂數種子跟長方體那一路同一組常數；每面平面牆的阻抗照
     :meth:`PlanFrame.box_wall` 取外框那一面的值（第一階段六面同一個阻抗，所以怎麼對都一樣），
-    ``layer_impedances`` 給了的圖層（斜牆自己的材料，第四刀 a2）用它的。
+    ``layer_impedances`` 給了的圖層（斜牆自己的材料，第四刀 a2；分區的子圖層，第四刀 d）用它的。
+    ``zones`` 是外框牆名對矩形分區（只看位置），給了就照分區切開房間殼（:func:`~aosr.geometry.plan_zones.zoned_room_shell`）；
+    分區子圖層沒在 ``layer_impedances`` 裡的，照 ``zone_impedances``（外框牆 → 區代號 → 阻抗，有限元素分片那一路，#1455）取。
     能量照長方體那一路逐個純量 ``float(abs(value) ** 2)``。
     """
     if not candidates or any(not sources or not receivers for sources, receivers in candidates.values()):
         raise ValueError("候選、聲源與座位都不能是空的")
-    room = plan.room_shell(frame.room.Lz, limits, frame=frame)
     weld_m = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
+    room = (zoned_room_shell(plan, frame.room.Lz, limits, frame, zones, snap_m=weld_m) if zones else
+            plan.room_shell(frame.room.Lz, limits, frame=frame))
     mesh = generate_room_shell_mesh(
         room, weld_m=weld_m, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
         elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH, sound_speed_m_s=sound_speed_m_s,
@@ -87,7 +93,7 @@ def solve_plan_fem_energies_many(
     unknown = sorted(set(own) - set(mesh.layer_names))
     if unknown:
         raise ValueError(f"layer_impedances 有網格裡沒有的圖層：{unknown}")
-    layers = {name: own[name] if name in own else wall_impedances[Wall.from_name(frame.box_wall(name))]
+    layers = {name: own[name] if name in own else _layer_impedance(name, frame, wall_impedances, zone_impedances)
               for name in mesh.layer_names}
     # 全部候選的聲源一起解：每頻只分解一次；不同候選的座位彼此不配對，取值時只挑自己的。
     pressures = solve_shell_responses_many(
@@ -100,3 +106,17 @@ def solve_plan_fem_energies_many(
                                                   for value in pressures[(candidate, source), (candidate, receiver)])
                         for source in sources for receiver in receivers}
             for candidate, (sources, receivers) in candidates.items()}
+
+
+def _layer_impedance(name: str, frame: PlanFrame, wall_impedances: FrequencyWallImpedances,
+                     zone_impedances: FrequencyZoneImpedances | None,
+                     ) -> Impedance | None | Sequence[Impedance | None]:
+    """沒自己給的圖層：給了 ``zone_impedances`` 時分區子圖層照那一區（缺了就停），其餘照外框那一面。"""
+    wall = Wall.from_name(frame.box_wall(plan_wall_of(name)))
+    zone = zone_of(name)
+    if zone is None or zone_impedances is None:
+        return wall_impedances[wall]
+    rows = zone_impedances.get(wall, {})
+    if zone not in rows:
+        raise ValueError(f"分區圖層 {name} 沒有阻抗（外框 {wall.wall_name()} 那一面沒有 {zone} 這一區）")
+    return rows[zone]

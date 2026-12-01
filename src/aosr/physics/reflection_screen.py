@@ -182,10 +182,12 @@ def build_reflection_screen(
     if partition and any(isinstance(z, RectangleZone) for cells in partition.values() for z in cells):
         normal, zones = zoned_wall_normal_impedances(inputs.room_m, partition, frequencies_hz,
             density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s)
+        clipped = None if inputs.plan is None else _plan_zone_areas(inputs)
         for wall, rows in zones.items():
             name = wall.wall_name()
             cells = tuple(z for z in partition[name] if isinstance(z, RectangleZone))
-            areas = tuple((z.u_m[1]-z.u_m[0])*(z.v_m[1]-z.v_m[0]) for z in cells)
+            areas = tuple((z.u_m[1]-z.u_m[0])*(z.v_m[1]-z.v_m[0]) if clipped is None else clipped.get((name, z.id), 0.0)
+                          for z in cells)
             wall_value = (inputs.scattering_by_wall or {}).get(name)
             energy = tuple(_retained_row(rows[z.id], _face_scattering(z.scattering if z.scattering is not None else wall_value,
                 frequencies_hz), inputs.density_kg_m3*inputs.sound_speed_m_s, frequencies_hz) for z in cells)
@@ -195,7 +197,7 @@ def build_reflection_screen(
         normal = wall_normal_impedances(materials_by_wall, frequencies_hz,
             density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s)
     if inputs.plan is not None:
-        return _plan_screen(inputs, frequencies_hz, normal)
+        return _plan_screen(inputs, frequencies_hz, normal, retained)
     return ReflectionScreen(
         scene_fingerprint=scene_fingerprint(inputs),
         source_m=inputs.source_m,
@@ -207,11 +209,28 @@ def build_reflection_screen(
     )
 
 
+def _plan_zone_areas(inputs: ReportInput) -> dict[tuple[str, str], float]:
+    """非長方形房間每一區真的在平面裡的面積（外框牆名, 區代號）：平面外面那一截不算，整塊在外面的是 0（#1455）。"""
+    from aosr.geometry.plan_zones import plan_wall_of, zone_of
+    from aosr.physics.three_lane_report_plan import PlanRoom
+
+    assert inputs.plan is not None
+    room = PlanRoom.of(inputs.plan, inputs.room_m, inputs.surface_zones_by_wall)
+    areas: dict[tuple[str, str], float] = {}
+    for layer, area in room.layer_areas_m2().items():
+        zone = zone_of(layer)
+        if zone is not None:
+            key = (room.frame.box_wall(plan_wall_of(layer)), zone)
+            areas[key] = areas.get(key, 0.0) + area
+    return areas
+
+
 def _plan_screen(inputs: ReportInput, frequencies_hz: tuple[float, ...],
-                 normal: Mapping[Wall, float | None | tuple[complex, ...]]) -> ReflectionScreen:
+                 normal: Mapping[Wall, float | None | tuple[complex, ...]],
+                 retained: Mapping[str, tuple[float, ...]]) -> ReflectionScreen:
     """非長方形房間（#1403）：只篩真的平行的那幾對，距離用平面量的；第 K+1 階最早到達用房間殼的鏡像源下界。
 
-    兩面牆的材料照外框那一面（斜牆不進篩檢）。
+    兩面牆的材料照外框那一面（斜牆不進篩檢）；分了區的牆照每一區真的在平面裡的面積加權（第四刀 d，#1455）。
     """
     from aosr.physics.plan_report_paths import plan_next_order_delay_s, plan_parallel_pairs
 
@@ -223,7 +242,7 @@ def _plan_screen(inputs: ReportInput, frequencies_hz: tuple[float, ...],
         next_order_earliest_delay_s=plan_next_order_delay_s(
             plan=inputs.plan, room_m=inputs.room_m, source=inputs.source_m, receiver=inputs.receiver_m,
             sound_speed_m_s=inputs.sound_speed_m_s, reflection_order_k=inputs.reflection_order_k),
-        pairs=tuple(_wall_pair(inputs, frequencies_hz, axis, normal, distance_m=distance)
+        pairs=tuple(_wall_pair(inputs, frequencies_hz, axis, normal, retained, distance_m=distance)
                     for axis, distance in parallel.items()),
         non_parallel_pairs=skewed,
     )

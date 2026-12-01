@@ -18,6 +18,7 @@ from aosr.physics.furniture_paths import single_bounce_furniture_paths
 from aosr.scoring.reflections_jax import reflection_setting
 from aosr.reporting.validation import checked_inputs
 from aosr.scoring import _six_category_build as builder
+from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS
 from aosr.scoring.reverberation_cost import target_intervals
 from tests.engine._directivity import DIRECTIVITY
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
@@ -41,6 +42,10 @@ def fingerprint_check() -> None:
     original = _fingerprint(c, c._fields)
     for name, value in zip(c._fields, c, strict=True):
         assert isinstance(value, (np.ndarray, int, float, complex, bool))
+        if name in PLAN_ONLY_FIELDS:
+            # 斜牆三欄長方體是空的（非長方形房間那一份考卷另外守，test_six_category_plan）。
+            assert np.asarray(value).size == 0, name
+            continue
         changed = np.asarray(value).copy()
         assert changed.dtype.kind != 'O' and changed.size > 0, name
         if changed.dtype.kind == 'b':

@@ -560,25 +560,3 @@ def test_user_fixed_assembly_reopens_and_saves_in_place(tmp_path: Path, browser:
         assert (watched.console_errors, watched.page_errors) == ([], [])
     material = _materials(tmp_path)["woven_pair"]["material"]
     assert isinstance(material, dict) and material["layers"][0]["thickness_m"] == .076
-
-
-def test_reopening_the_entry_being_saved_and_a_failed_list_reload_keeps_what_was_saved(tmp_path: Path, browser: Browser) -> None:
-    """Astra 補審 #1197-1：等存檔回覆時在清單上重開正在存的那一筆（編輯器變回舊名字「硬牆」），存檔成功、清單重讀卻 500；
-    修前編輯器留著舊名字、還說「已儲存『很硬的牆』」，再按儲存把舊名字寫回去。現在換成確定寫進去的那一份。"""
-    held: list[Route] = []
-    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
-        page = watched.page
-        _hard_wall(page)
-        _hold_once(page, held, "put")
-        page.locator("#save").click()
-        route = _wait_held(page, held)
-        _row(page, "fixed", "hard_wall", "open")
-        expect(page.locator("#material-label")).to_have_value("硬牆")
-        page.route("**/api/materials", lambda listing: listing.fulfill(status=500, json={"error": "考卷：清單讀不到"})
-                   if listing.request.method == "GET" else listing.continue_(), times=1)
-        route.continue_()
-        expect(page.locator("#list-state")).to_contain_text("讀不到材料庫")
-        expect(page.locator("#material-label")).to_have_value("很硬的牆")
-        _saved(page)
-        assert watched.page_errors == []
-    assert _materials(tmp_path)["hard_wall"]["label"] == "很硬的牆"

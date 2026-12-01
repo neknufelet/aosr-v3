@@ -4,32 +4,23 @@ from __future__ import annotations
 import json
 import os
 import re
-import sys
 import tempfile
-import threading
 import time
-from collections.abc import Callable
-from contextlib import AbstractContextManager
 from http import HTTPStatus
 from pathlib import Path
 from typing import cast
 
-import httpx
 import pytest
-from starlette.responses import Response
 from starlette.testclient import TestClient
 
 from tests.engine._gui_cache import gui_startup_identity_memo
 from aosr.config.paths import config_path
-import aosr.gui.app as app_module
-from aosr.gui import scheme_store
 from aosr.gui.app import STATIC, GuiSettings, create_app
 from aosr.gui.jobs import ResultStatus
 from aosr.gui.result_list import ResultList, summarize_result
 from aosr.reporting.calculation_fingerprint import short_fingerprint
 from aosr.reporting.evaluation import purpose_settings, quality_targets_fingerprint
 from aosr.reporting.result import SchemeResult, save_result
-from aosr.reporting.scheme import Scheme
 from tests.engine.test_scheme_pipeline import shared_control_result
 
 
@@ -109,74 +100,10 @@ def test_save_as_does_not_overwrite_file_written_meanwhile(tmp_path: Path,
             path.write_text(racer)
             return real_mkstemp(dir=dir, prefix=prefix, suffix=suffix)
 
-        monkeypatch.setattr("aosr.gui.scheme_store.tempfile.mkstemp", mkstemp_after_racer)
+        monkeypatch.setattr("aosr.gui.app.tempfile.mkstemp", mkstemp_after_racer)
         response = client.put("/api/schemes/demo", json=document, headers={"If-None-Match": "*"})
         assert response.status_code == HTTPStatus.CONFLICT
         assert path.read_text() == racer
-
-
-def test_save_as_racing_the_same_content_is_still_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Astra 補審 #1443 第 4 條：查的時候還沒有、建的那一瞬間別人先存了同名而且內容一樣，以前回 200「沒有變動」，
-    # 兩個寫入的人就認領同一個名字、各自接著寫自己的做法。只准新建就是只准新建，一律 409。
-    with _client(tmp_path) as client:
-        document = client.get("/api/example").json()["scheme"]
-        document["scheme_id"] = "demo"
-        path = tmp_path / "schemes" / "demo.json"
-        real_mkstemp = tempfile.mkstemp
-
-        def mkstemp_after_same(dir: Path, prefix: str, suffix: str) -> tuple[int, str]:
-            path.write_text(json.dumps(document))
-            return real_mkstemp(dir=dir, prefix=prefix, suffix=suffix)
-
-        monkeypatch.setattr("aosr.gui.scheme_store.tempfile.mkstemp", mkstemp_after_same)
-        response = client.put("/api/schemes/demo", json=document, headers={"If-None-Match": "*"})
-        assert response.status_code == HTTPStatus.CONFLICT, response.json()
-        assert "已經有叫" in response.json()["error"]
-
-
-def test_overwrite_names_the_version_it_opened(tmp_path: Path) -> None:
-    # Astra 補審 #1443 第 1 條：兩個分頁開同一份，後存的那頁拿開頁時的舊表單蓋掉先存的。網頁開的時候拿到版本，
-    # 存的時候帶回來（If-Match）；磁碟上已經不是那一份就 409、code changed，檔案不動。
-    with _client(tmp_path) as client:
-        document = client.get("/api/example").json()["scheme"]
-        document["scheme_id"] = "demo"
-        url = "/api/schemes/demo"
-        assert client.put(url, json=document).status_code == HTTPStatus.OK
-        opened = client.get(url).json()["version"]
-        first = client.put(url, json=_changed(document), headers={"If-Match": opened})
-        assert first.status_code == HTTPStatus.OK
-        assert first.json()["version"] not in {None, opened}
-        saved = (tmp_path / "schemes" / "demo.json").read_bytes()
-        stale = client.put(url, json=document, headers={"If-Match": opened})
-        assert stale.status_code == HTTPStatus.CONFLICT
-        assert stale.json()["code"] == "changed"
-        assert (tmp_path / "schemes" / "demo.json").read_bytes() == saved
-        # 做法也算在版本裡：別的分頁只改了做法，這一頁舊的版本照樣對不上。
-        design = {"scheme_id": "demo", "left_right_symmetry": "off"}
-        now = first.json()["version"]
-        written = client.put("/api/designs/demo", json=design, headers={"If-Match": now})
-        assert written.status_code == HTTPStatus.OK
-        assert client.put("/api/designs/demo", json={"scheme_id": "demo"},
-                          headers={"If-Match": now}).json()["code"] == "changed"
-        assert client.put(url, json=_changed(document), headers={"If-Match": now}).json()["code"] == "changed"
-        # 別的分頁刪掉了：帶著版本的存檔不准把它建回來。
-        (tmp_path / "schemes" / "demo.json").unlink()
-        gone = client.put(url, json=document, headers={"If-Match": written.json()["version"]})
-        assert gone.json()["code"] == "changed"
-        assert not (tmp_path / "schemes" / "demo.json").exists()
-
-
-def test_design_of_a_scheme_with_results_is_frozen_too(tmp_path: Path, result: SchemeResult) -> None:
-    # Astra 補審 #1443 第 2 條：方案沒變、只改做法（關掉左右對稱）時，方案那一支回「沒有變動」，做法那一支以前照寫，
-    # 改掉了已經算好、要留著比較的那一份。做法改了一樣 409、code busy；同一份做法再送一次照收。
-    with _client(tmp_path) as client:
-        _files(tmp_path, result)
-        assert client.put("/api/schemes/wall-1", json=result.scheme.model_dump(mode="json")).status_code == HTTPStatus.OK
-        refused = client.put("/api/designs/wall-1", json={"scheme_id": "wall-1", "left_right_symmetry": "off"})
-        assert refused.status_code == HTTPStatus.CONFLICT
-        assert refused.json()["code"] == "busy"
-        assert not (tmp_path / "designs" / "wall-1.json").exists()
-        assert client.put("/api/designs/wall-1", json={"scheme_id": "wall-1"}).status_code == HTTPStatus.OK
 
 
 def test_summary_names_same_or_different_calculation_and_registry(tmp_path: Path) -> None:
@@ -483,85 +410,3 @@ def test_page_uses_safe_dom_and_finds_all_lists() -> None:
     assert "innerHTML" not in script
     assert {"If-None-Match", "/api/schemes", "/api/results", "/api/runs"} <= set(
         re.findall(r"If-None-Match|/api/(?:schemes|results|runs)", script))
-
-
-def test_opening_reads_the_content_and_its_version_together(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Astra 再審 #1443 第 1 條：打開一份先讀內容、再讀一次算版本；中間別的分頁存進去（這裡直接把檔換掉），
-    # 拿到的是舊內容配新版本，原樣存回去就把別人剛存的蓋掉。現在內容與版本同一次讀，舊內容配的是舊版本，存回去被擋。
-    with _client(tmp_path) as client:
-        document = client.get("/api/example").json()["scheme"]
-        document["scheme_id"] = "demo"
-        url = "/api/schemes/demo"
-        assert client.put(url, json=document).status_code == HTTPStatus.OK
-        scheme_file = tmp_path / "schemes" / "demo.json"
-        newer = json.dumps(_changed(document)).encode("utf-8")
-        armed = [True]
-        real_bytes, real_text = Path.read_bytes, Path.read_text
-
-        def elsewhere(path: Path) -> None:
-            if armed and path == scheme_file:
-                armed.clear()
-                staged = scheme_file.with_suffix(".tmp")
-                staged.write_bytes(newer)
-                staged.replace(scheme_file)
-
-        def read_bytes(path: Path) -> bytes:
-            data = real_bytes(path)
-            elsewhere(path)
-            return data
-
-        def read_text(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
-            data = real_text(path, encoding, errors)
-            elsewhere(path)
-            return data
-
-        monkeypatch.setattr(Path, "read_bytes", read_bytes)
-        monkeypatch.setattr(Path, "read_text", read_text)
-        opened = client.get(url).json()
-        monkeypatch.undo()
-        assert not armed
-        stale = client.put(url, json=opened["scheme"], headers={"If-Match": opened["version"]})
-        assert stale.status_code == HTTPStatus.CONFLICT, "舊內容配新版本，存回去蓋掉了別的分頁剛存的"
-        assert scheme_file.read_bytes() == newer
-
-
-def test_a_save_between_the_check_and_the_start_does_not_slip_under_a_run(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Astra 再審 #1443 第 2 條：B 的存檔查過「沒在算」、還沒換檔；A 這時開算（帶自己剛存好的版本），修前照開，
-    # B 接著把方案檔換掉，算的跟檔裡的不是同一份。現在開算跟存檔同一把鎖：B 換完，A 的版本對不上、不開。
-    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path,
-                           runner=(sys.executable, "-c", "import time; time.sleep(30)"))
-    with TestClient(create_app(settings), base_url="http://localhost") as client:
-        document = client.get("/api/example").json()["scheme"]
-        document["scheme_id"] = "study"
-        url = "/api/schemes/study"
-        mine = client.put(url, json=document).json()["version"]
-        started: list[httpx.Response] = []
-        real_store = scheme_store.store_scheme
-
-        def store(data_dir: Path, lock: AbstractContextManager[object], in_use: Callable[[str], str | None], path: Path,
-                  scheme: Scheme, save_as: bool, wanted: str | None) -> Response:
-            def checked(name: str) -> str | None:
-                busy = in_use(name)
-                if not started:
-                    worker = threading.Thread(target=lambda: started.append(
-                        client.post("/api/runs", json={"scheme_id": "study"}, headers={"If-Match": mine})))
-                    worker.start()
-                    worker.join(timeout=1.5)
-                return busy
-            return real_store(data_dir, lock, checked, path, scheme, save_as, wanted)
-
-        monkeypatch.setattr(app_module, "store_scheme", store)
-        theirs = client.put(url, json=_changed(document))
-        monkeypatch.undo()
-        for _ in range(100):
-            if started:
-                break
-            time.sleep(0.05)
-        run = started[0]
-        if run.status_code == HTTPStatus.OK:
-            client.post(f"/api/runs/{run.json()['run_id']}/stop")
-        assert theirs.status_code == HTTPStatus.OK
-        assert run.status_code == HTTPStatus.CONFLICT, "開算插在核對與換檔中間：算的跟檔裡的不是同一份"
-        assert run.json()["code"] == "changed"
-        assert client.get("/api/runs").json()["running"] == []

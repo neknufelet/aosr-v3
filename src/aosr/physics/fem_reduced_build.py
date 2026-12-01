@@ -29,7 +29,7 @@ from aosr.physics.fem_full_batch import FullSolveBatch, checked_workers
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 from aosr.physics.fem_reduced import (
     BuildLedger, FullOperators, FullSolver, GreedyRound, ImpedanceRows, ReducedMatrices, ReducedModel,
-    checked_axis, elapsed_since, even_indices, impedance_rows, input_hash, project,
+    checked_axis, elapsed_since, even_indices, fixed_fields, impedance_rows, input_hash, project,
     snapshot_basis, system_coefficients, walls_at,
 )
 
@@ -121,15 +121,18 @@ class _Build:
         k_squared, coefficients = system_coefficients(
             self.axis[index], walls, density_kg_m3=operators.density_kg_m3,
             sound_speed_m_s=operators.sound_speed_m_s, patch_keys=operators.patch_keys)
-        coordinates = np.linalg.solve(
-            matrices.stiffness - k_squared * matrices.mass + np.tensordot(coefficients, matrices.boundary, axes=1),
-            matrices.sources.T)
+        fixed = operators.fixed_coefficients(self.axis[index])
+        system = matrices.stiffness - k_squared * matrices.mass + np.tensordot(coefficients, matrices.boundary, axes=1)
+        if matrices.fixed_boundary is not None and len(fixed):  # 非長方形房間的斜牆（#1403 第四刀 e1）
+            system = system + np.tensordot(fixed, matrices.fixed_boundary, axes=1)
+        coordinates = np.linalg.solve(system, matrices.sources.T)
         # 一次實數乘法重建實、虛部，避免 N×r 基底整份升成複數暫存。
         parts = basis @ np.concatenate((coordinates.real, coordinates.imag), axis=1)
         columns = coordinates.shape[1]
         fields = parts[:, :columns] + 1j * parts[:, columns:]
         product = operators.stiffness @ fields - k_squared * (operators.mass @ fields)
-        for coefficient, boundary in zip(coefficients, operators.boundary, strict=True):
+        for coefficient, boundary in zip((*coefficients, *fixed), (*operators.boundary, *operators.fixed_boundary),
+                                         strict=True):
             if coefficient != 0:
                 product += coefficient * (boundary @ fields)
         return max(float(np.linalg.norm(load - product[:, column]) / np.linalg.norm(load))
@@ -281,12 +284,13 @@ class ReducedModelBuilder:
             full_solves=build.solves, snapshots=len(build.snapshots), rank=basis.shape[1],
             rounds=tuple(build.rounds), stop_reason=stop,
             seconds={**build.seconds, "total": elapsed_since(self.started)}, settings=settings)
+        fixed_layers, fixed_impedances = fixed_fields(operators, self.axis)
         return ReducedModel(
             matrices=matrices, source_names=tuple(operators.sources), receiver_names=tuple(operators.receivers),
             frequencies_hz=self.axis, density_kg_m3=operators.density_kg_m3, sound_speed_m_s=operators.sound_speed_m_s,
             mesh_hash=operators.mesh_hash, physics_identity=operators.physics_identity,
             input_hash=input_hash(operators, self.axis, build.training, settings), ledger=ledger,
-            patch_keys=operators.patch_keys)
+            patch_keys=operators.patch_keys, fixed_layers=fixed_layers, fixed_impedances=fixed_impedances)
 
 
 def build_reduced_model(

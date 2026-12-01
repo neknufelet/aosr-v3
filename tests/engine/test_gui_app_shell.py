@@ -89,3 +89,11 @@ def test_text_colors_are_readable_on_every_background() -> None:
         for ground in ("bg", "panel", "sunk"):
             light, dark = sorted((_luminance(token[text]), _luminance(token[ground])), reverse=True)
             assert (light + 0.05) / (dark + 0.05) >= 4.5, (text, ground)
+
+
+def test_no_page_prints_the_design_layer_tags() -> None:
+    """「第二層」「第三層」是設計稿的註記，不是給使用者看的字（老闆 12-01 看到 02、03 畫面上印著）：頁面與腳本的字串裡不准有。"""
+    tags = re.compile(r'>\s*第[二三]層\s*<|["\']第[二三]層["\']')
+    shown = [path.name for path in sorted(STATIC.iterdir()) if path.suffix in (".html", ".js")
+             and tags.search(path.read_text(encoding="utf-8"))]
+    assert shown == []

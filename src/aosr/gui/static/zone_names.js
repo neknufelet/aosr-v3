@@ -42,12 +42,9 @@ function zoneNumberText(number) { return number >= 1 && number <= 20 ? String.fr
 // 材料庫那一筆是不是門、窗、地毯（分組照材料庫那邊的規則：門窗是背後是空氣的那一組，地毯是地板組裡代號含 carpet 的）；不是回 null。
 function zoneSpecialName(entry) {
   if (!entry?.placement) return null;
-  // 門窗組的每一筆都是門或窗：照分類認，不靠顯示名（Astra 補審 #1203-1：窗改名成「Studio glazing」，修前就不算窗，
-  // 「選整面」把它選進去、下一次套用改掉窗）。名字看不出是哪一種時，代號帶 door 的算門，其餘算窗。
   if (entry.placement.group === "door_window") {
     if (entry.label.includes("門")) return "門";
     if (entry.label.includes("窗")) return "窗";
-    return /door/i.test(entry.id) ? "門" : "窗";
   }
   if (entry.placement.group === "floor" && entry.id.includes("carpet")) return "地毯";
   return null;

@@ -416,22 +416,3 @@ def test_baseline_warning_before_adoption_matches_the_library_snapshot_of_that_r
     warning = _follow(data_dir, launcher).detail(str(view["job_id"]))["baseline_warning"]
     assert isinstance(warning, str) and f"「{OLD_PANEL}」" in warning and "r0_c1" in warning
     assert NEW_PANEL not in warning
-
-
-def test_a_builtin_added_later_under_the_same_id_does_not_drop_the_run_snapshot(tmp_path: Path,
-                                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
-    """Astra 補審 #1201-1（12-01）：舊那一場的快照有使用者材料（代號 FIXED、舊名），之後內建新增了同代號的另一筆。
-    修前拿今天的內建去核舊快照，代號撞到就整份丟掉，舊分數配上內建的新名字、還沒有那一句提醒。
-    快照只核它自己的格式與內部重複，同代號照快照寫的那一筆。"""
-    data_dir = _data(tmp_path)
-    launcher = FakeLauncher()
-    job_id = _tried_job(data_dir, launcher, (f"fixed:{FIXED}",))
-    (data_dir / "gradient" / job_id / USER_LIBRARY_NAME).write_text(library.dump_user_library((_fixed(),)),
-                                                                     encoding="utf-8")
-    today = library.builtin_entries()
-    added = _ENTRY.validate_python(_fixed().model_dump(mode="json") | {"label": "後來內建的同代號"})
-    monkeypatch.setattr(library, "builtin_entries", lambda: (*today, added))
-    monkeypatch.setattr(follow_module, "builtin_entries", lambda: (*today, added))
-    detail = _follow(data_dir, launcher).detail(job_id)
-    assert _tried_labels(detail) == [f"{OLD_PANEL}（固定，整塊選或不選）"]
-    assert detail["template_names_note"] is None

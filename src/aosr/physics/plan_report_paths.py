@@ -29,11 +29,13 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics.furniture_scene import FurnitureLaneInputs
 from aosr.physics.plan_furniture import unblocked_paths
+from aosr.physics.plan_layer_materials import plan_wall_materials
 from aosr.physics.report_path_table import (
     DirectionAnglesData, PathRowData, PathTableData, _furniture_materials, _furniture_rows,
 )
 from aosr.physics.report_plan import CornerMaterials, PlanCornerMaterial, RoomPlan
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
+from aosr.physics.report_surfaces import ZonesByWall
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER
 from aosr.physics.shell_paths import ShellPathTable, path_pressures, shell_order_lower_bound_m, shell_path_table, shell_window_paths
 from aosr.physics.source_directivity import SourceModel, off_axis_degrees, pressure_factor_for_direction, speaker_axis
@@ -126,18 +128,19 @@ def plan_path_table(*, plan: RoomPlan, room_m: Room, source: Point, receiver: Po
                     density_kg_m3: float, materials_by_wall: Mapping[Wall, SurfaceMaterial],
                     frequencies_hz: tuple[float, ...], scattering_coefficient: tuple[float, ...],
                     reflection_order_k: int, source_model: SourceModelSpec,
-                    furniture: FurnitureLaneInputs | None = None) -> PathTableData:
+                    furniture: FurnitureLaneInputs | None = None,
+                    surface_zones_by_wall: ZonesByWall | None = None) -> PathTableData:
     """非長方形房間的路徑表：直達＋ ``reflection_order_k`` 階以內每一條看得到、沒被家具擋住的鏡面路徑，家具列接在最後。"""
     if len(frequencies_hz) != len(scattering_coefficient):
         raise ValueError("路徑表的頻率軸與散射係數數量不同")
     metadata = _furniture_materials(furniture)
-    room = PlanRoom.of(plan, room_m)
+    room = PlanRoom.of(plan, room_m, surface_zones_by_wall)
     faces = plan_faces(room)
     every = shell_path_table(faces, source.as_tuple(), receiver.as_tuple(), max_order=reflection_order_k,
                              tol_m=SHELL_GEOMETRY_TOL_M)
     paths, blocked = unblocked_paths(every, furniture, direct_message="直達路徑不存在或被家具擋住，不符合擺位要求：")
-    impedance = _impedance_table(room, faces, materials_by_wall, frequencies_hz, density_kg_m3, sound_speed_m_s,
-                                 plan.corner_materials)
+    impedance = _impedance_table(room, faces, plan_wall_materials(materials_by_wall, surface_zones_by_wall),
+                                 frequencies_hz, density_kg_m3, sound_speed_m_s, plan.corner_materials)
     rho_c = density_kg_m3 * sound_speed_m_s
     rows, direct_energy = _rows(room, paths, impedance, source_model=source_model, frequencies_hz=frequencies_hz,
                                 scattering_coefficient=scattering_coefficient, sound_speed_m_s=sound_speed_m_s, rho_c=rho_c)
@@ -158,12 +161,12 @@ def plan_window_rows(*, plan: RoomPlan, room_m: Room, source: Point, receiver: P
                      density_kg_m3: float, materials_by_wall: Mapping[Wall, SurfaceMaterial],
                      frequencies_hz: tuple[float, ...], scattering_coefficient: tuple[float, ...],
                      reflection_order_k: int, source_model: SourceModelSpec, window_s: float,
-                     furniture: FurnitureLaneInputs | None = None,
+                     furniture: FurnitureLaneInputs | None = None, surface_zones_by_wall: ZonesByWall | None = None,
                      ) -> tuple[tuple[PathRowData, ...], int, float, float | None]:
     """時間窗補算：（K 階以上、窗內的有效路徑列, 補到第幾階, 直達延遲, 沒算的路徑最早相對直達多久到；證明不了是 None）。
 
     有家具時只濾牆面列、不加家具列（同長方體那一路）；窗外證明照舊用沒過濾的全集（濾掉只會少，不會更早）。"""
-    room = PlanRoom.of(plan, room_m)
+    room = PlanRoom.of(plan, room_m, surface_zones_by_wall)
     faces = plan_faces(room)
     # 直達延遲跟路徑表直達那一列同一個算法（評分會逐位對兩邊）。
     direct_delay = float(np.linalg.norm(np.asarray(receiver.as_tuple()) - np.asarray(source.as_tuple()))) / sound_speed_m_s
@@ -173,8 +176,8 @@ def plan_window_rows(*, plan: RoomPlan, room_m: Room, source: Point, receiver: P
                                max_length_m=(direct_delay + window_s) * sound_speed_m_s + SHELL_GEOMETRY_TOL_M,
                                max_order=SUPPORTED_MAX_ORDER, tol_m=SHELL_GEOMETRY_TOL_M)
     table, _ = unblocked_paths(found.table, furniture, direct_message="直達路徑被家具擋住，不符合擺位要求：")
-    impedance = _impedance_table(room, faces, materials_by_wall, frequencies_hz, density_kg_m3, sound_speed_m_s,
-                                 plan.corner_materials)
+    impedance = _impedance_table(room, faces, plan_wall_materials(materials_by_wall, surface_zones_by_wall),
+                                 frequencies_hz, density_kg_m3, sound_speed_m_s, plan.corner_materials)
     rows, _ = _rows(room, table, impedance, source_model=source_model, frequencies_hz=frequencies_hz,
                  scattering_coefficient=scattering_coefficient, sound_speed_m_s=sound_speed_m_s,
                  rho_c=density_kg_m3 * sound_speed_m_s)

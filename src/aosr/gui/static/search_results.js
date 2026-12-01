@@ -234,7 +234,7 @@ async function use(event) {
   try {
     const detail = details.get(`${job.job_id}:${row.trial ?? "baseline"}`)
       || await getJson(`/api/search-jobs/${job.job_id}/placements/${row.trial ?? "baseline"}`);
-    const {scheme, version} = await getJson(`/api/schemes/${encodeURIComponent(name)}`);
+    const {scheme} = await getJson(`/api/schemes/${encodeURIComponent(name)}`);
     const placed = detail.placed;
     scheme.speakers = Object.fromEntries(Object.entries(scheme.speakers).map(([key, point]) => [key, placed.speakers[key] ?? point]));
     for (const point of scheme.receiver_set.points) point.position_m = placed.receivers[point.receiver_id] ?? point.position_m;
@@ -247,8 +247,7 @@ async function use(event) {
       if (found.placement.tilt_deg) item.placement.tilt_deg = found.placement.tilt_deg; else delete item.placement.tilt_deg;
     }
     await getJson(`/api/schemes/${encodeURIComponent(name)}`,
-      {method: "PUT", headers: {"content-type": "application/json", ...(version ? {"if-match": version} : {})},
-       body: JSON.stringify(scheme)});
+      {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
     location.href = `/?step=03&scheme=${encodeURIComponent(name)}`;
   } catch (error) { note(`寫不回方案：${error.message}`); }
 }

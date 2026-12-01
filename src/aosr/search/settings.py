@@ -58,7 +58,8 @@ class SearchSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     purpose: str = Field(min_length=1)
     layout: LayoutSettings
-    seed: int = Field(strict=True)
+    # 亂數種子交給取樣器（numpy 的亂數產生器只收 0～2³²−1）；超出範圍在設定驗證就擋，不等到開跑才爆（#1358 審查）。
+    seed: int = Field(ge=0, le=2**32 - 1, strict=True)
     n_startup_trials: int = Field(ge=1, strict=True)
     constant_liar: bool = Field(default=True, strict=True)
     batch_size: int = Field(ge=1, strict=True, description="同一個 K 才保證單行程與多行程逐位相同")

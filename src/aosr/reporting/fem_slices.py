@@ -19,8 +19,13 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, checked_partitions
 from aosr.physics import report_io
 from aosr.physics.fem_batch import solve_fem_energies_many, solve_plan_fem_energies_many
-from aosr.physics.fem_helmholtz import FrequencyWallImpedances, FrequencyZoneImpedances, checked_impedance_rows, checked_zone_impedance_rows
+from aosr.physics.fem_helmholtz import (
+    FrequencyWallImpedances, FrequencyZoneImpedances, Impedance, checked_impedance_rows, checked_zone_impedance_rows,
+)
 from aosr.materials.construction_models import SurfaceMaterial
+from aosr.geometry.plan_walls import CORNERS
+from aosr.geometry.plan_zones import ZoneCell
+from aosr.physics.plan_layer_materials import PlanLayerMaterials
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
 from aosr.physics.report_surfaces import mesh_partitions
 from aosr.reporting.scheme import RoomPlan, Scheme, plan_limits
@@ -29,6 +34,7 @@ from aosr.reporting.validation import checked_inputs
 FROZEN = ConfigDict(frozen=True, extra="forbid")
 HexPoint = tuple[str, str, str]
 Index = Annotated[int, Field(strict=True, ge=0)]
+CornerRow = tuple[Impedance | None, ...]
 
 
 class _ZonedFemArguments(TypedDict):
@@ -60,6 +66,8 @@ class FemInputs:
     partitions: Mapping[Wall, tuple[MeshRectangle, ...]] = field(default_factory=dict)
     zone_impedances: FrequencyZoneImpedances = field(default_factory=dict)
     plan: RoomPlan | None = None  # 新加的格排最後：舊的位置引數意思不變。
+    # 斜牆自己給的材質（第四刀 c2）：角名 → 整條軸的垂直入射阻抗；沒給的角跟側牆同一格，不進這裡。
+    corner_impedances: Mapping[str, CornerRow] = field(default_factory=dict)
 
 
 def fem_inputs(
@@ -86,17 +94,31 @@ def fem_inputs(
         frequencies_hz=frequencies, sources=scheme.speakers,
         receivers={point.receiver_id: Point(*point.position_m) for point in scheme.receiver_set.points},
         partitions=mesh_partitions(solved.room, zones) if zones else {}, zone_impedances=zone_impedances,
-        plan=scheme.scene.plan)
+        plan=scheme.scene.plan, corner_impedances=_corner_impedances(solved.room, scheme.scene.plan, frequencies,
+            density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s))
+
+
+def _corner_impedances(room: Room, plan: RoomPlan | None, frequencies: tuple[float, ...], *, density_kg_m3: float,
+                       sound_speed_m_s: float) -> dict[str, CornerRow]:
+    """斜牆自己給的材質在有限元素頻率軸上的阻抗列，跟單一方案那一路（``three_lane_report_plan``）同一支求值。"""
+    if plan is None or not plan.corner_materials:
+        return {}
+    layers = tuple(edge.wall for edge in plan.plan_walls(room).edges(plan_limits()))
+    own = PlanLayerMaterials.of(plan.frame(room), layers, plan.corner_materials).own_normal_impedances(
+        frequencies, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
+    return {corner: _corner_row(value, frequencies) for corner, value in sorted(own.items())}
+
+
+def _corner_row(value: Impedance | None | Sequence[Impedance | None], frequencies: Sequence[float]) -> CornerRow:
+    """一個角的阻抗攤成整條軸，借六面那一支驗（有限、實部非負、不為零；剛性整條是 None）。"""
+    return checked_impedance_rows(dict.fromkeys(Wall.all(), value), frequencies)[Wall.X0]
 
 
 def _checked_fem_inputs(scheme: Scheme, *, capabilities: CapabilityTable,
                         directivity: DirectivityDefaults) -> tuple[Scheme, FemInputs]:
     """先過 ``checked_inputs``，再從第一對驗過的輸入取有限元素的值。"""
-    # 有限元素這一路算得了非長方形（票 #1403），所以放行平面；平面直接從驗過的方案取。
+    # 有限元素這一路算得了非長方形（票 #1403），所以放行平面；平面直接從驗過的方案取。斜牆自己的材質進鑰匙（第四刀 c2）。
     checked, documents = checked_inputs(scheme, capabilities=capabilities, directivity=directivity, allow_plan=True)
-    if checked.scene.plan is not None and checked.scene.plan.corner_materials:
-        # 分片鑰匙還沒帶斜牆的阻抗；收了會讓舊分片被當成這一份沿用（第四刀 a2 只在單一方案入口內算有限元素）。
-        raise ValueError("斜牆自己的材質（scene.plan.corner_materials）還不走有限元素分片，請不帶分片直接跑單一方案")
     solved = report_io.solver_inputs(next(iter(documents.values()))[1])
     return checked, fem_inputs(checked, solved, materials_by_wall=solved.materials_by_wall)
 
@@ -114,6 +136,9 @@ class FemKey(BaseModel):
     zone_impedance_hex: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = Field(default=(), exclude_if=lambda v: not v)
     # 非長方形房間的平面（票 #1403）：前牆名，接左、右側牆前後端內推，再接前左、前右、後左、後右四個角的兩腿，共 13 格。
     plan_hex: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
+    # 斜牆自己給的材質（第四刀 c2）：角名照字母序，接整條軸的實虛部 hex；剛性記 None。沒給就不寫，舊鑰匙逐字不變。
+    corner_impedance_hex: tuple[tuple[str, tuple[tuple[str, str], ...] | None], ...] = Field(
+        default=(), exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _valid_physics(self) -> Self:
@@ -132,10 +157,29 @@ class FemKey(BaseModel):
         checked_impedance_rows(walls, frequencies)
         self._valid_zones(walls, frequencies)
         if self.plan_hex:
-            if self.partition_hex:
-                raise ValueError("非長方形房間不收牆面分區")
-            plan_from_hex(self.plan_hex, Room(*(_hex_value(v) for v in self.room_hex)))
+            plan = plan_from_hex(self.plan_hex, Room(*(_hex_value(v) for v in self.room_hex)))
+            self._valid_corners(plan, frequencies)
+        elif self.corner_impedance_hex:
+            raise ValueError("斜牆阻抗只跟著平面")
         return self
+
+    def _valid_corners(self, plan: RoomPlan, frequencies: tuple[float, ...]) -> None:
+        """斜牆阻抗：角名照字母序不重複、那個角真的有切，每一列整條軸照六面同一套驗。"""
+        names = [name for name, _row in self.corner_impedance_hex]
+        if names != sorted(set(names)):
+            raise ValueError("斜牆阻抗的角名要照字母序、不重複")
+        room = Room(*(_hex_value(v) for v in self.room_hex))
+        cut = {edge.wall for edge in plan.plan_walls(room).edges(plan_limits())} & set(CORNERS)
+        if not set(names) <= cut:
+            raise ValueError(f"斜牆阻抗給了沒切的角：{sorted(set(names) - cut)}")
+        # 側牆分了區（#1455）：那一側切出來的斜牆沒有「跟側牆一樣」那一格可以跟，要自己有阻抗（同方案門口）。
+        zoned = {name for name, *_rest in self.partition_hex}
+        bare = sorted(corner for corner in cut - set(names) if plan.frame(room).box_wall(corner) in zoned)
+        if bare:
+            raise ValueError(f"側牆分了區，這幾面斜牆要自己有阻抗：{bare}")
+        for _name, row in self.corner_impedance_hex:
+            values = None if row is None else tuple(complex(_hex_value(real), _hex_value(imag)) for real, imag in row)
+            _corner_row(values, frequencies)
 
     def _valid_zones(self, walls: FrequencyWallImpedances, frequencies: tuple[float, ...]) -> None:
         """分片鑰匙同時驗分界、區代號與全軸阻抗，不接受單邊缺資料。"""
@@ -171,7 +215,11 @@ class FemKey(BaseModel):
                        tuple((complex(z).real.hex(), complex(z).imag.hex()) for z in row))
                        for wall, cells in checked_zone_impedance_rows(inputs.zone_impedances, inputs.frequencies_hz).items()
                        for name, row in cells.items()),
-                   plan_hex=() if inputs.plan is None else plan_hex(inputs.plan))
+                   plan_hex=() if inputs.plan is None else plan_hex(inputs.plan),
+                   corner_impedance_hex=tuple(
+                       (name, None if row[0] is None else tuple(
+                           (complex(z).real.hex(), complex(z).imag.hex()) for z in row if z is not None))
+                       for name, row in sorted(inputs.corner_impedances.items())))
 
 
 _PLAN_SIDES = ("left", "right")
@@ -325,7 +373,11 @@ def solve_slice(
             plan=first.plan.plan_walls(first.room), frame=first.plan.frame(first.room),
             limits=plan_limits(), candidates=candidates,
             wall_impedances=first.wall_impedances, frequencies_hz=first.frequencies_hz,
-            density_kg_m3=first.density_kg_m3, sound_speed_m_s=first.sound_speed_m_s, frequency_indices=indices)
+            density_kg_m3=first.density_kg_m3, sound_speed_m_s=first.sound_speed_m_s, frequency_indices=indices,
+            layer_impedances=first.corner_impedances or None,
+            zones={wall.wall_name(): tuple(ZoneCell(name, u, v) for name, u, v in cells)
+                   for wall, cells in first.partitions.items()} or None,
+            zone_impedances=first.zone_impedances or None)
     else:
         energies = solve_fem_energies_many(
             room=first.room, candidates=candidates,

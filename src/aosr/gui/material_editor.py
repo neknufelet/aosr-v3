@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import tempfile
@@ -77,12 +76,6 @@ class MaterialEditError(ValueError):
         super().__init__(message)
         self.status = status
         self.conflict = conflict
-
-
-def entry_version(entry: LibraryEntry) -> str:
-    """一筆使用者材料現在的樣子（雜湊）。設計器打開時記下、改回同一筆時帶回來核對（If-Match）：兩個分頁改同一筆，
-    後存的那頁不准拿舊草稿蓋掉先存的（Astra 補審 #1286 第 1 條，同 #1443 第 1 條）。"""
-    return hashlib.sha256(entry.model_dump_json().encode("utf-8")).hexdigest()[:24]
 
 
 def user_library_path(data_dir: Path) -> Path:
@@ -216,8 +209,7 @@ class MaterialStore:
         except MaterialEditError as exc:
             user, problem = (), str(exc)
         rows = [{"entry": entry.model_dump(mode="json"), "builtin": builtin, "basis": basis_label(entry),
-                 "placement": placement(entry, builtin=builtin).to_json(),
-                 "version": None if builtin else entry_version(entry)}
+                 "placement": placement(entry, builtin=builtin).to_json()}
                 for entries, builtin in ((builtin_entries(), True), (user, False)) for entry in entries]
         # 「鋼板直接貼在棉上」的固定材料（#1208）：命中的代號與畫面要的字另放一格、不塞進每一筆材料裡（分區頁會把材料那一筆
         # 原樣送回曲線介面，這一頁會把它存回材料庫檔）；一筆都沒有就不多這一格，回覆跟之前逐位相同。
@@ -239,10 +231,8 @@ class MaterialStore:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def save(self, material_id: str, document: object, *, create: bool = False, wanted: str | None = None) -> LibraryEntry:
-        """新增（``create``：代號已在就拒收，不默默蓋掉）或改一筆使用者材料；內建代號、網址代號跟內文對不上、檢查不過一律不寫。
-        ``wanted``：設計器打開這一筆時的版本（If-Match）；檔裡那一筆已經不是那個樣子（別的分頁改過、刪掉了）就 409、
-        conflict 是 changed，不蓋過去。沒帶版本照舊不核。"""
+    def save(self, material_id: str, document: object, *, create: bool = False) -> LibraryEntry:
+        """新增（``create``：代號已在就拒收，不默默蓋掉）或改一筆使用者材料；內建代號、網址代號跟內文對不上、檢查不過一律不寫。"""
         if material_id in {entry.id for entry in builtin_entries()}:
             raise MaterialEditError("內建材料唯讀，要改請先複製成新材料", 403)
         try:
@@ -254,9 +244,6 @@ class MaterialStore:
         with self._lock:
             current = self._user_entries()
             existing = next((item for item in current if item.id == material_id), None)
-            if wanted is not None and not create and (existing is None or entry_version(existing) != wanted):
-                raise MaterialEditError("這一筆在別的分頁改過或刪掉了，這一頁的草稿沒有蓋過去；重新打開這一筆再改", 409,
-                                        conflict="changed")
             taken = next((item for item in (*builtin_entries(), *current)
                           if item.id != material_id and item.label == entry.label), None)
             if existing and existing.kind != entry.kind and not create:
@@ -320,12 +307,11 @@ def material_routes(data_dir: Path, search_settings: Callable[[], MaterialGradie
         material_id = request.path_params["material_id"]
         document = cast(object, await request.json())
         create = request.headers.get("if-none-match") == "*"
-        wanted = request.headers.get("if-match")
         try:
-            entry = await run_in_threadpool(lambda: store.save(material_id, document, create=create, wanted=wanted))
+            entry = await run_in_threadpool(lambda: store.save(material_id, document, create=create))
         except MaterialEditError as exc:
             return failed(exc)
-        return JSONResponse({"material_id": entry.id, "message": "材料已儲存", "version": entry_version(entry)})
+        return JSONResponse({"material_id": entry.id, "message": "材料已儲存"})
 
     async def delete(request: Request) -> Response:
         try:

@@ -33,6 +33,7 @@ CLOSURE = (
     'aosr.geometry',
     'aosr.geometry.furniture',
     'aosr.geometry.plan_walls',
+    'aosr.geometry.plan_zones',
     'aosr.geometry.room_shell',
     'aosr.geometry.room_shell_mesh',
     'aosr.geometry.shell_faces',
@@ -153,4 +154,10 @@ PYTHON_MINOR = (3, 12)
 # 沒給的跟它那一側的側牆一樣；正式 physics_identity_parts 重算，閉包加入 plan_layer_materials，資料清單不變。
 # #1403 第四刀 b 物理變更（沒家具時數字不變）：家具與天雲進非長方形房間，跟長方體那一路同一套家具算法，
 # 只把牆面路徑換成房間殼的；正式 physics_identity_parts 重算，閉包加入 plan_furniture，資料清單不變。
-CODE_DIGEST = "bf2131f5c5f92912c9acfa0e94ee795e565ffddd396186862c7b6b2afdb4de34"
+# #1403 第四刀 d1 物理變更（沒有矩形分區時數字不變）：非長方形房間收牆面上的矩形分區，房間殼照分區切成子圖層；
+# 正式 physics_identity_parts 重算，閉包加入 plan_zones，資料清單不變；審查修補（區界貼牆端的長度容差）後再算一次。
+# #1403 第四刀 d2 物理變更（沒有矩形分區時數字不變）：分區進有限元素分片（鑰匙帶分區、求解照分區切網格），區界照網格焊接距離貼牆端，
+# 反射篩檢照每一區在平面裡的面積加權；正式 physics_identity_parts 重算，閉包與資料清單不變。
+# #1355 審查修補物理變更（沒撞到的分區網格數字不變）：長方體網格的相鄰牆近分界改成取整到 1 µm 格點（只取整同牆或共邊牆上的近值），
+# 公開分界驗證與建網格共用同一個準備、整數房間尺寸照樣釘點；正式 physics_identity_parts 重算，閉包與資料清單不變。
+CODE_DIGEST = "d1269efb06e8c27da8a0b6a439a1c739055674ea2f311f1550bbb04f03765adf"

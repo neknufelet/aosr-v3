@@ -31,12 +31,10 @@
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 import tempfile
-from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -129,39 +127,6 @@ def design_relative(scheme_id: str) -> Path:
     return Path("designs") / f"{scheme_id}.json"
 
 
-def read_versioned(data_dir: Path, scheme_id: str) -> tuple[bytes, str]:
-    """方案檔的位元組，加上方案檔與設計檔現在的樣子（兩個檔的位元組雜湊）；方案檔不在丟 FileNotFoundError。
-    內容與版本出自同一次讀檔：呼叫的人在寫入鎖裡叫，打開的那一份跟它的版本才不會一半新一半舊
-    （Astra 再審 #1443 第 1 條：讀內容、再讀一次算版本，中間別的分頁存進去，拿到舊內容配新版本）。
-    設計檔讀不到（權限之類）不擋方案：記成讀不到那個樣子，方案照開、做法那一支自己講讀不到（再審第 9 條）。"""
-    body = (data_dir / "schemes" / f"{scheme_id}.json").read_bytes()
-    try:
-        extra = (data_dir / design_relative(scheme_id)).read_bytes()
-    except FileNotFoundError:
-        extra = b""
-    except OSError:
-        extra = b"\0unreadable"
-    return body, hashlib.sha256(body + b"\0" + extra).hexdigest()[:24]
-
-
-def saved_version(data_dir: Path, scheme_id: str) -> str | None:
-    """方案檔加它的設計檔現在的樣子；方案檔不在回 None。網頁打開時記下、存的時候帶回來核對：
-    兩個分頁開同一份，後存的那頁不准拿開頁時的舊表單蓋掉先存的（Astra 補審 #1443 第 1 條）。"""
-    try:
-        return read_versioned(data_dir, scheme_id)[1]
-    except FileNotFoundError:
-        return None
-
-
-def changed_since(data_dir: Path, scheme_id: str, wanted: str | None) -> JSONResponse | None:
-    """網頁帶了開頁時的版本（If-Match）而磁碟上的已經不是那一份（別的分頁改過或刪掉了）：回 409、code 是 changed，
-    網頁照這個代號把這一頁的改動另存成新的一份，不蓋過去。沒帶版本（舊網頁、考卷直接打端點）照舊不核。"""
-    if wanted is None or saved_version(data_dir, scheme_id) == wanted:
-        return None
-    return JSONResponse({"error": f"「{scheme_id}」在別的分頁改過或刪掉了，這一頁的改動沒有蓋過去", "code": "changed"},
-                        status_code=409)
-
-
 def zone_keys(scheme: Scheme) -> dict[str, list[str]]:
     """方案每一面牆的區代號，順序同方案；整面一區的牆只有一個保留字。
 
@@ -247,11 +212,9 @@ class DesignHandlers:
     方案被封存走，留下包外的孤立設計檔（審查第 B 條，考卷 test_write_racing_an_archive_leaves_no_orphan）。
     """
 
-    def __init__(self, data_dir: Path, lock: AbstractContextManager[object],
-                 busy: Callable[[str], str | None] = lambda _: None) -> None:
+    def __init__(self, data_dir: Path, lock: AbstractContextManager[object]) -> None:
         self.data_dir = data_dir
         self.lock = lock
-        self.busy = busy
 
     def _scheme(self, name: str) -> Scheme:
         if not NAME.fullmatch(name):
@@ -271,31 +234,20 @@ class DesignHandlers:
                     settings = read_design(self.data_dir, name)
                     # 網頁只看得到每一區的深度上限：房間、每面牆兩層先折進去（對不上方案那幾條照舊用原檔列）。
                     shown = fold_depths(settings, scheme) if settings is not None else DesignSettings(scheme_id=name)
-                    # 版本跟方案那一支同一把鎖裡算：網頁拿兩支的版本對，對不上就是中間有人存過，重讀一次。
                     return JSONResponse({
-                        "design": shown.model_dump(mode="json"), "version": saved_version(self.data_dir, name),
+                        "design": shown.model_dump(mode="json"),
                         "modes": effective_modes(settings, scheme), "mode_words": MODE_WORDS,
                         "problems": mismatches(settings, scheme) if settings is not None else []})
                 settings = DesignSettings.model_validate(body)
                 if settings.scheme_id != name:
                     return _error("設計設定的方案代號跟網址不同", 400)
-                if settings.original_scheme_id is not None:
-                    if settings.original_scheme_id == name:
-                        return _error("原方案不能是這一份自己", 400)
-                    self._scheme(settings.original_scheme_id)
-                conflict = changed_since(self.data_dir, name, request.headers.get("if-match"))
-                if conflict is not None:
-                    return conflict
-                # 正在算、或已經算好的那一份是比較基準：做法改了也不准寫回去（方案沒變、只改做法時，方案那一支照回「沒有變動」），
-                # 網頁照 code 另存成新的一份（Astra 補審 #1443 第 2 條）。同一份做法再送一次照收。
-                busy = self.busy(name)
-                if busy and (read_design(self.data_dir, name) or DesignSettings(scheme_id=name)) != settings:
-                    return JSONResponse({"error": f"「{name}」{busy}，每一區的做法不能再改", "code": "busy"},
-                                        status_code=409)
+                # 原方案只擋指到自己；那一份被封存了照存、代號留著（還原就接得上，01 寫「不在方案清單裡」）：
+                # 做法存不進去會連方案的改動一起卡住（老闆 12-01）。用到原方案的地方各自講它不在。
+                if settings.original_scheme_id == name:
+                    return _error("原方案不能是這一份自己", 400)
                 write_design(self.data_dir, settings, scheme)
                 return JSONResponse({"scheme_id": name, "message": "設計設定已儲存",
-                                     "modes": effective_modes(settings, scheme),
-                                     "version": saved_version(self.data_dir, name)})
+                                     "modes": effective_modes(settings, scheme)})
         except FileNotFoundError as exc:
             return _error(str(exc), 404)
         except ValidationError as exc:
@@ -304,7 +256,6 @@ class DesignHandlers:
             return _error(str(exc), 400)
 
 
-def design_routes(data_dir: Path, lock: AbstractContextManager[object],
-                  busy: Callable[[str], str | None] = lambda _: None) -> list[Route]:
-    handlers = DesignHandlers(data_dir, lock, busy)
+def design_routes(data_dir: Path, lock: AbstractContextManager[object]) -> list[Route]:
+    handlers = DesignHandlers(data_dir, lock)
     return [Route("/api/designs/{name}", handlers.item, methods=["GET", "PUT"])]

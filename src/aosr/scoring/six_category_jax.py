@@ -22,7 +22,7 @@ from aosr.physics.late_decay_jax import LateDecayGeometry, late_decay_arrays
 from aosr.physics.late_energy_jax import LateEnergyGeometry, ZonedLateEnergyGeometry
 from aosr.physics.late_family_jax import constant_absorption_arrays, paris_absorption_arrays, late_family_arrays
 from aosr.physics.reflection_energy_jax import reflection_path_energy
-from aosr.scoring._six_category_constants import SixCategoryConstants as SixCategoryConstants
+from aosr.scoring._six_category_constants import PLAN_ONLY_FIELDS as PLAN_ONLY_FIELDS, SixCategoryConstants as SixCategoryConstants
 from aosr.scoring._six_category_build import build_constants as build_constants
 from aosr.scoring._six_category_build import constant_absorption_mask as constant_absorption_mask, constant_material_flags as constant_material_flags
 from aosr.scoring.gradient_objective_jax import gradient_objective_from_pressures
@@ -58,11 +58,18 @@ class SixCategoryArrays(NamedTuple):
 
 def path_table(c: SixCategoryConstants, index: int) -> amplitude.PathTable:
     start, end = (int(v) for v in c.path_offsets[index:index+2])
-    angles = tuple(c.angles_deg[int(a):int(b)] for a, b in zip(c.angle_offsets[:-1], c.angle_offsets[1:], strict=True))
-    cosines = tuple(c.cosines[int(a):int(b)] for a, b in zip(c.angle_offsets[:-1], c.angle_offsets[1:], strict=True))
+    fixed = _fixed_count(c)
+    # 斜牆（非長方形房間的固定面片）每片一個角：垂直入射，跟房間殼那一路的局部反應同一條式子。
+    angles = tuple(c.angles_deg[int(a):int(b)] for a, b in zip(c.angle_offsets[:-1], c.angle_offsets[1:], strict=True))+(np.zeros(1),)*fixed
+    cosines = tuple(c.cosines[int(a):int(b)] for a, b in zip(c.angle_offsets[:-1], c.angle_offsets[1:], strict=True))+(np.ones(1),)*fixed
     return amplitude.PathTable(c.frequencies_hz, c.order[start:end], c.dist_m[start:end], c.delay_s[start:end],
         c.bounce_wall[start:end], c.bounce_cos[start:end], c.bounce_mask[start:end], c.inverse_distance[start:end],
-        c.phase[start:end], tuple(str(x) for x in c.patch_ids), c.bounce_patch[start:end], c.bounce_angle[start:end], cosines, angles)
+        c.phase[start:end], c.path_patch_ids(), c.bounce_patch[start:end], c.bounce_angle[start:end], cosines, angles)
+
+
+def _fixed_count(c: SixCategoryConstants) -> int:
+    """斜牆幾片；長方體是 0（每一段都跳過，算式逐位照舊）。"""
+    return int(np.asarray(c.fixed_patch_ids).size)
 
 
 def geometric_early_table(c: SixCategoryConstants) -> early.GeometricEarlyTable:
@@ -85,6 +92,8 @@ def _late(c: SixCategoryConstants, z: jax.Array, scattering: jax.Array, constant
     # (N,) 是整列同一個入口（逐位照舊）；(N, F_union) 是實測表的表內／表外逐頻分流（constant_absorption_mask）。
     mask = constant_material[:, None] if constant_material.ndim == 1 else constant_material
     alpha = jnp.where(mask, constant.values, paris.values)
+    if _fixed_count(c):
+        alpha = jnp.concatenate((alpha, jnp.asarray(c.fixed_late_alpha, dtype=alpha.dtype)), axis=0)
     geometry = ZonedLateEnergyGeometry(LateEnergyGeometry(c.form_factors, c.late_patch_areas, c.late_wall_index, c.wall_areas),
                                       c.patch_weights, c.wall_weights)
     s = jnp.zeros(len(c.union_frequencies_hz), dtype=z.real.dtype).at[jnp.asarray(c.report_indices)].set(scattering)
@@ -160,7 +169,14 @@ def _six_category_costs(c: SixCategoryConstants, impedance_fem: jax.Array, imped
             or constant_material.dtype != jnp.bool_):
         raise ValueError("constant_material 必須是逐面片的布林 (N,) 陣列，或實測表逐頻分流的 (N, F_union)")
     rows = tuple(impedance_early[:, int(a):int(b)] for a, b in zip(c.angle_offsets[:-1], c.angle_offsets[1:], strict=True))
-    geo = early.solve_geometric_early(geometric_early_table(c), rows, impedance_normal, jnp.asarray(c.scattering_by_patch))
+    normal = impedance_normal
+    if _fixed_count(c):
+        # 精度跟呼叫端走；阻抗是複數，實數輸入就升成同精度的複數，不丟虛部。
+        fixed = jnp.asarray(c.fixed_normal, dtype=jnp.result_type(impedance_normal.dtype, jnp.complex64))
+        early_dtype = jnp.result_type(impedance_early.dtype, jnp.complex64)
+        rows = rows+tuple(fixed[i][:, None].astype(early_dtype) for i in range(_fixed_count(c)))
+        normal = jnp.concatenate((impedance_normal, fixed), axis=0)
+    geo = early.solve_geometric_early(geometric_early_table(c), rows, normal, jnp.asarray(c.scattering_by_patch))
     scattering = geo.scattering[0, 0]
     late, walls, patches = _late(c, impedance_paris, scattering, constant_material)
     t60 = eyring_t60_arrays(c.wall_areas, float(c.volume_m3), walls[:, jnp.asarray(c.midband_indices)])

@@ -46,7 +46,8 @@ from aosr.gradient.boundary import partition_identity
 from aosr.gradient.surrogate_guard import require_matching_patches
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.scoring.gradient_objective_jax import GradientObjectiveConstants
-from aosr.scoring.six_category_jax import SixCategoryConstants
+from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
+
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, ZoneRanges
 from aosr.gradient.ties import Ties, check_ties_in_surfaces
@@ -57,6 +58,8 @@ from aosr.gradient.material_gradient import (
 from aosr.gradient.endpoint import design_digest, material_digest
 
 
+# 評分常數裡跟著 JAX 裝置變最後一位的欄（非長方形房間斜牆的固定材料；#1403 第四刀 e3 審查）。
+DEVICE_DEPENDENT_FIELDS: Final = ("fixed_normal", "fixed_late_alpha")
 LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v6"
 # 六類之前的低頻版（已有大峰代理項）：唯讀，接續與寫入拒收。
 LEGACY_LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v5"
@@ -422,9 +425,13 @@ def objective_fingerprint(constants: GradientObjectiveConstants | SixCategoryCon
     digest = hashlib.sha256()
     for name, value in zip(constants._fields, constants, strict=True):
         array = np.asarray(value)
+        if name in PLAN_ONLY_FIELDS and array.size == 0:
+            continue  # 長方體沒有斜牆：空欄不餵，指紋跟加欄之前一樣
+        # 斜牆的阻抗與吸音率是材料模型在當下的 JAX 裝置上算的：顯卡工人（搜尋）跟 CPU 的終點最後一位會不同，只餵名字、
+        # dtype 與形狀。斜牆材質換了另有兩道擋：方案檔雜湊（project.json）與替身配方案時比的斜牆阻抗（CPU 上比）。
+        values = b"" if name in DEVICE_DEPENDENT_FIELDS else np.ascontiguousarray(array).tobytes()
         for part in (name.encode("utf-8"), str(array.dtype).encode("ascii"),
-                     ",".join(str(size) for size in array.shape).encode("ascii"),
-                     np.ascontiguousarray(array).tobytes()):
+                     ",".join(str(size) for size in array.shape).encode("ascii"), values):
             digest.update(len(part).to_bytes(8, "big"))
             digest.update(part)
     return digest.hexdigest()

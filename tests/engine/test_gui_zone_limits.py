@@ -969,23 +969,3 @@ def test_depth_and_material_pick_both_include_builtin_constructions(tmp_path: Pa
                                                          "choice": "fixed", "material_id": entry.id})
     assert chosen.json()["picked_entry"] == entry.id
     assert entry.id in _jobs(tmp_path, FakeLauncher()).depth_targets().standalone_constructions
-
-
-def test_a_table_gone_from_the_library_is_still_judged_against_a_different_original(tmp_path: Path) -> None:
-    """Astra 補審 #1285 第 2 條：固定區選了材料庫的實測表（底構造 0.05 m，上限 0.04 m），正常選不記選料代號；材料庫有那一筆時
-    照底構造判超深擋下。只把那一筆從材料庫刪掉，修前就認不出是選上去的，降成「比不了」的提醒、超深的方案放行。
-    現在指了原方案、比得出跟原牆不同，就照方案裡存的底構造量深度；跟原牆一樣的照舊不判。"""
-    from tests.engine.test_material_gradient_allowed import _measured
-
-    table = _measured(imaginary=False)
-    current = _picked(table)
-    design = _design(zones={"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.04}}}, original_scheme_id="original")
-    (tmp_path / "schemes").mkdir()
-    (tmp_path / "schemes" / "original.json").write_text(_scheme(room109_document("original")).model_dump_json())
-    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
-        page = client.post("/api/zone-limits", json={"scheme": current, "design": design.model_dump(mode="json")}).json()
-        assert [(row["level"], row["code"]) for row in _lines(page, "x0", "z1")] == [("red", "depth_over")], page
-        same = deepcopy(current) | {"scheme_id": "original"}
-        (tmp_path / "schemes" / "original.json").write_text(json.dumps(same))
-        kept = client.post("/api/zone-limits", json={"scheme": current, "design": design.model_dump(mode="json")}).json()
-    assert [row["code"] for row in _lines(kept, "x0", "z1")] == ["depth_not_comparable"]

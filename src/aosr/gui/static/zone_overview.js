@@ -610,8 +610,6 @@ async function pick(next, toggled = null) {
   const added = [];
   for (const id of next) {
     const other = partner(id);
-    // 鏡像對面是門窗、這一區不是（Astra 補審 #1272-2）：不當夥伴加進來，不然「選整面」扣掉的門又被加回、套用時改掉門。
-    if (other && view.byId.has(other) && Boolean(view.byId.get(other).opening) !== Boolean(view.byId.get(id)?.opening)) continue;
     if (other && view.byId.has(other) && !next.includes(other) && !added.includes(other)) added.push(other);
   }
   next = [...next, ...added];
@@ -1065,15 +1063,7 @@ function plannedBacking(items, method, design) {
   }
   return document_;
 }
-// 套用前先重讀材料庫（Astra 補審 #1225-1）：「跟材料頁一樣就不寫」要照材料頁現在的範圍；別的分頁剛改了材料頁，拿這一頁
-// 打開時的那一份比，會把這一區的範圍拿掉、搜尋照新的跑。改了範圍的那幾種材料頁變了：換上新的、這一次不套用，回那一句。
-function movedPages(edits, library) {
-  return [...edits.values()].filter(({entry}) => {
-    const now = library.find(row => row.id === entry.id);
-    return !now || JSON.stringify(pageRange(now)) !== JSON.stringify(pageRange(entry));
-  }).map(({entry}) => `「${shortLabel(entry)}」`);
-}
-async function rangesPass(items, method, edits) {
+async function rangesPass(items, method) {
   const generation = zoneDesignGeneration;
   const design = structuredClone(zoneDesign ?? freshZoneDesign());
   design.zones ??= {};
@@ -1085,14 +1075,9 @@ async function rangesPass(items, method, edits) {
   if (inputBusy) return false;  // 同上（applyMethod）：別人拿著鎖就不搶
   inputBusy = true;
   document.querySelector("main").inert = true; $("zone-page").inert = true;
-  let data, moved = [];
+  let data;
   try {
-    const read = ++libraryRead, fresh = await fetchZoneLibrary();
-    if (generation !== zoneDesignGeneration || read !== libraryRead) return false;
-    if (fresh.problem) throw new Error(fresh.problem);
-    moved = movedPages(edits, fresh.library);
-    if (moved.length) applyZoneLibrary(fresh);
-    else ({data} = await reply(fetch("/api/zone-limits", {method: "POST", headers: {"Content-Type": "application/json"},
+    ({data} = await reply(fetch("/api/zone-limits", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({scheme: scheme_, design})})));
   } catch (error) {
     if (generation === zoneDesignGeneration) zoneNote(`範圍沒檢查成，這次沒有套用：${errorText(error)}`, "notice");
@@ -1102,11 +1087,6 @@ async function rangesPass(items, method, edits) {
     inputBusy = false;
   }
   if (generation !== zoneDesignGeneration) return false;
-  if (moved.length) {
-    renderZoneOverview();
-    zoneNote(`材料頁剛改過${moved.join("")}的範圍，這次沒有套用；格子照現在的重帶了，看過再按一次`, "notice");
-    return false;
-  }
   if (data.status !== "checked") { zoneNote(`範圍沒檢查成，這次沒有套用：${data.message ?? data.error ?? "限制檢查失敗"}`, "notice"); return false; }
   const who = item => items.length > 1 ? `${zoneWhereText(item)}：` : "";
   const red = [...(data.design ?? []).filter(line => line.level === "red").map(line => line.text),
@@ -1155,10 +1135,9 @@ async function applyDraft() {
   const ruled = moved && rule?.mode === "search" && rule.zones.every(item => selected.includes(item.id)) ? rule.zones[0].id : null;
   // 可調範圍（#1199）：改了才寫、只寫選中的區；先交伺服器判一次，紅就不套用（rangesPass）。
   const ticked = panelTicks(items);
-  const edits = ticked ? rangeEdits(items, ticked).edits ?? new Map() : new Map();
-  const ranges = ticked ? plannedRanges(items, ticked.lists, edits) : undefined;
+  const ranges = ticked ? plannedRanges(items, ticked.lists, rangeEdits(items, ticked).edits ?? new Map()) : undefined;
   const method = {mode: "search", lists, depth: draftDepth(items), ranges, backing: draft.backing};
-  if (ranges && !await rangesPass(items, method, edits)) return false;
+  if (ranges && !await rangesPass(items, method)) return false;
   return applyMethod(items, method, () => {
     if (ruled) keptRuleZone = ruled;
     if (moved && lists.get(items[0].id)) zoneLastAllowed = [...lists.get(items[0].id)];
@@ -2656,8 +2635,12 @@ function noteLines() {
   const red = limitsRedCount(), stuck = stuckZoneNames();
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑會拒收的那一句（伺服器給的）也寫在這一行。
   const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...referenceRefusals().map(line => line.text),
-    ...(red ? [`有 ${red} 條超過限制，改好之前不能開始挑材料：${(zoneLimits?.refusals ?? []).join("；")}`] : [])];
-  if (blocked.length) { const line = el("p", "limit-red", blocked.join("；")); line.id = "zone-page-blocked"; wrap.append(line); }
+    ...(red ? [LIMITS_RED_WORDS] : [])];
+  if (blocked.length) {
+    const line = el("div", "limit-red"); line.id = "zone-page-blocked";
+    line.append(el("p", null, blocked.join("；")), ...[red ? limitsDetails(limitGroups()) : null].filter(Boolean));
+    wrap.append(line);
+  }
   for (const text of [zoneDesignNote, zoneLibraryProblem].filter(Boolean)) wrap.append(el("p", "notice", text));
   const saidText = saidWords();
   if (saidText) { const said = el("p", "notice", saidText); said.id = "zone-page-said"; said.setAttribute("role", "alert"); wrap.append(said); }
@@ -2704,7 +2687,7 @@ function pageHead() {
   // 第三層（#1342）：切區工具、每一區的尺寸與代號表在「牆上切區」那一段；這一頁是 03 貼什麼的第一層。
   // 設計稿 IA03 沒有標題列（房間大小在頂列）：標題只留給讀螢幕的人，「切區與尺寸」放右欄最下面那一格。
   const back = button("zv-link zv-deeper", "", "zone-page-close", closeOverview);
-  back.append(el("span", "zv-layer", "第三層"), "切區與尺寸 ▸");
+  back.append("切區與尺寸 ▸");
   return {head, back};
 }
 // 整頁先在旁邊組好，組得出來才一次換上去：組到一半丟例外（程式的錯）時畫面留在上一次的樣子、最上面加一句，
@@ -2831,7 +2814,7 @@ function overviewParts() {
   }
   if (!flat) {
     const unfold = button("zv-link zv-deeper", "", "zone-view-flat", () => { window.zone3d.chooseFlat(true); renderZoneOverview(); });
-    unfold.append(el("span", "zv-layer", "第二層"), "六面展開圖 ▸");
+    unfold.append("六面展開圖 ▸");
     side.append(unfold);
   }
   side.append(back);

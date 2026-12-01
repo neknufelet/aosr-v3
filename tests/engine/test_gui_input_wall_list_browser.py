@@ -16,7 +16,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 
-from tests.engine._input_page_steps import limits_all_clear, open_example_scheme, open_fact_editor, put_room_directly, reveal, set_room
+from tests.engine._input_page_steps import limits_all_clear, limits_summary, open_example_scheme, open_fact_editor, put_room_directly, reveal, set_room
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_input_clear_undo_browser import _release
@@ -357,22 +357,21 @@ def test_a_whole_wall_verdict_sits_above_the_list_under_the_summary_with_its_old
         expect(line).to_have_class(re.compile(r"\blimit-red\b"))
         expect(line).to_be_visible()
         assert cast(list[str], page.evaluate("zoneLimits.refusals")) == [f"前牆：{GAP_TEXT}", f"左牆：{GAP_TEXT}"]
-        head = "有 2 條超過限制（標紅的區），改好之前不能開始挑材料："
-        expect(summary).to_have_text(f"{head}左牆：{GAP_TEXT}；前牆整面的 1 條寫在下面")
+        assert limits_summary(page) == [f"左牆：{GAP_TEXT}"]
         order = cast(list[str], notes.evaluate("area => [...area.querySelectorAll('[id]')].map(node => node.id)"))
         assert order[:2] == ["zone-limits-summary", "limit-wall-x0-0"], order
-        assert notes.inner_text().count(GAP_TEXT) == 2  # 前牆一次（底下那一行）、左牆一次（總結裡）
+        assert notes.inner_text().count(GAP_TEXT) == 1  # 看得到的只有前牆底下那一行；左牆那一句收在點開裡
         # 換到左牆：底下換成左牆那一行，總結改抄前牆那一句。
         in_step(page, "#elevation-wall-y0").click()
         _settled(page)
         expect(notes.locator("#limit-wall-y0-0")).to_have_text(GAP_TEXT)
         expect(page.locator("#limit-wall-x0-0")).to_have_count(0)
-        expect(summary).to_have_text(f"{head}前牆：{GAP_TEXT}；左牆整面的 1 條寫在下面")
-        assert notes.inner_text().count(GAP_TEXT) == 2
+        assert limits_summary(page) == [f"前牆：{GAP_TEXT}"]
+        assert notes.inner_text().count(GAP_TEXT) == 1
         # 換到沒問題的後牆：底下沒有整面那幾行，總結兩句都寫（總結講整份方案）。
         in_step(page, "#elevation-wall-xL").click()
         _settled(page)
         expect(page.locator("[id^=limit-wall-]")).to_have_count(0)
-        expect(summary).to_have_text(f"{head}前牆：{GAP_TEXT}；左牆：{GAP_TEXT}")
-        assert notes.inner_text().count(GAP_TEXT) == 2
+        assert limits_summary(page) == [f"前牆：{GAP_TEXT}", f"左牆：{GAP_TEXT}"]
+        assert notes.inner_text().count(GAP_TEXT) == 0  # 兩句都收在點開裡
         _assert_quiet(watched)

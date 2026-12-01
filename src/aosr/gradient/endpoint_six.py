@@ -31,7 +31,7 @@ from aosr.reporting.pipeline import run_scheme
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
 from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.scheme import Scheme
-from aosr.reporting.validation import checked_inputs
+from aosr.reporting.validation import checked_scheme_inputs
 from aosr.runtime import configure_calculation_jax
 from aosr.scoring.gradient_objective_jax import gradient_objective_from_pressures
 from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, build_constants, constant_absorption_mask, six_category_costs
@@ -110,7 +110,7 @@ def scoring_context(scheme: Scheme, model: ReducedModel, purpose: str, *, capabi
     channels = {channel.speaker_id: channel for channel in scheme.channel_group.channels}
     group = scheme.channel_group.model_copy(update={'channels': tuple(channels[name] for name in model.source_names)})
     scored = scheme.model_copy(update={'purpose': purpose, 'channel_group': group})
-    _, pairs = checked_inputs(scored, capabilities=capabilities, directivity=directivity)
+    _, pairs = checked_scheme_inputs(scored, capabilities=capabilities, directivity=directivity)
     constants = build_constants(scored, pair_inputs={key: value[1] for key, value in pairs.items()},
                                 quality_targets_path=config_path('quality_targets.toml'))
     require_matching_sources(model, constants.source_ids)
@@ -216,7 +216,7 @@ def score_comparison(context: ScoringContext, model: ReducedModel, designs: tupl
         for index, frequency in enumerate(model.frequencies_hz):
             k2, coefficients = system_coefficients(frequency, dict(zip(model.patch_keys, rows[:, index], strict=True)),
                 density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s, patch_keys=model.patch_keys)
-            reduced_rows.append(evaluate_reduced(model.matrices, k2, coefficients))
+            reduced_rows.append(evaluate_reduced(model.matrices, k2, coefficients, model.fixed_coefficients_at(frequency)))
         reduced = np.asarray(reduced_rows)
     cpu = jax.local_devices(backend="cpu")[0]
     z_fem, z_normal, z_early, z_paris = (jax.device_put(jnp.asarray(z, dtype=jnp.complex128), device=cpu) for z in impedances)
