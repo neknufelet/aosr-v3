@@ -103,11 +103,20 @@ function wallIsRed(wall) { return wallLimitLines(wall).some(line => line.level =
 function zoneCap(wall, key) { return zoneLimits?.caps?.[wall]?.[key] ?? null; }
 function limitsRedCount() { return zoneLimits?.red ?? 0; }
 
+// 「每一組都放不下」那一句（depth_no_group）後面逐組列為什麼，一長串（KKT 12-01：先講結果）：結論那一句照寫，
+// 逐組的收進「看每一種為什麼」。伺服器那一句不改（開跑擋的也是它）。
+function limitParts(line) {
+  const at = line.code === "depth_no_group" ? line.text.indexOf("：") : -1;
+  return at < 0 ? {head: line.text, rest: []} : {head: line.text.slice(0, at), rest: line.text.slice(at + 1).split("；")};
+}
 function limitLine(line, id) {
-  const item = document.createElement("p");
+  const {head, rest} = limitParts(line);
+  const item = document.createElement(rest.length ? "div" : "p");
   item.className = `limit-${line.level}`;
   if (id) item.id = id;
-  item.textContent = line.text;
+  if (!rest.length) { item.textContent = head; return item; }
+  const words = document.createElement("p"); words.textContent = head;
+  item.append(words, limitsDetails(rest, "看每一種為什麼"));
   return item;
 }
 function limitLinesBlock(lines, idPrefix) {
@@ -191,7 +200,7 @@ function limitGroups(skip = () => false) {
   for (const line of zoneLimits?.design ?? []) if (line.level === "red") add("", line.text, "");
   for (const [wall, lines] of Object.entries(zoneLimits?.walls ?? {})) {
     if (skip(wall, null)) continue;
-    for (const line of lines) if (line.level === "red") add(wall, line.text, "");
+    for (const line of lines) if (line.level === "red") add(wall, limitParts(line).head, "");
   }
   for (const [wall, items] of Object.entries(zoneLimits?.zones ?? {})) {
     const number = key => zoneLabels(wall).get(key)?.number ?? 0;
@@ -199,16 +208,16 @@ function limitGroups(skip = () => false) {
       if (skip(wall, key)) continue;
       const label = key === "whole_wall" ? null : zoneLabels(wall).get(key);
       const name = key === "whole_wall" ? "整面" : label ? `${label.numberText}「${label.name}」` : "一區";
-      for (const line of lines) if (line.level === "red") add(wall, line.text, name);
+      for (const line of lines) if (line.level === "red") add(wall, limitParts(line).head, name);
     }
   }
   return [...groups.values()].map(({wall, text, names}) =>
     wall ? `${wallNames[wall]}${names.length ? " " + names.join("、") : ""}：${text}` : text);
 }
-function limitsDetails(lines) {
+function limitsDetails(lines, title = `看是哪幾處（${lines.length}）`) {
   if (!lines.length) return null;
   const details = document.createElement("details"); details.className = "limit-details";
-  const summary = document.createElement("summary"); summary.textContent = `看是哪幾處（${lines.length}）`;
+  const summary = document.createElement("summary"); summary.textContent = title;
   const list = document.createElement("ul");
   for (const text of lines) { const item = document.createElement("li"); item.textContent = text; list.append(item); }
   details.append(summary, list);

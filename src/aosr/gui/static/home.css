@@ -231,6 +231,12 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 .zone.zone-red rect,#elevation-frame.zone-red,#elevation-frame.wall-red{fill:var(--bad-t);stroke:var(--bad);stroke-width:3}
 .limit-lines p{margin:.15rem 0}
 .limit-red{color:var(--bad);font-weight:600}
+/* 超過限制收起來的那幾句（KKT 12-01：先講結果）：結論紅字，點開的明細用一般字重、淡一階 */
+#zone-limits-summary>p,#zone-page-blocked>p{margin:0}
+.limit-details{margin:4px 0 0;font-weight:400}
+.limit-details>summary{color:var(--soft);font-size:13px;font-weight:400;padding:2px 0}
+.limit-details ul{margin:4px 0 0;padding:0 0 0 14px;color:var(--soft);font-size:13px;line-height:1.55}
+.limit-details li{margin:2px 0}
 .limit-warn{color:var(--warn)}
 .limit-note{color:var(--soft)}
 .zone-thin{fill:none;stroke:var(--bad);stroke-width:3;stroke-dasharray:5 3}
