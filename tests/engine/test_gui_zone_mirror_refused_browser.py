@@ -11,7 +11,7 @@ from aosr.gui.zone_edit import CutBox, WallName
 from aosr.gui.zone_symmetry import Frame, symmetry_axis
 from aosr.reporting.scheme import Scheme
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._input_page_steps import reveal
+from tests.engine._input_page_steps import reveal, set_room
 from tests.engine.test_gui_browser import browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag
 from tests.engine.test_gui_zone_mirror_draw_browser import (
@@ -272,8 +272,7 @@ def _resize_keeping_speakers(page: Page, width: float) -> None:
     ids = page.evaluate("[...Object.keys(scheme.speakers).map(n => `speaker-${n}-x`),"
                         " ...scheme.receiver_set.points.map(p => `receiver-${p.receiver_id}-x`)]")
     keep = {field: page.evaluate(f"numericInput('{field}')") for field in ids}
-    in_step(page, "#room-Lx").fill(str(width))
-    in_step(page, "#room-Lx").press("Tab")
+    set_room(page, "Lx", str(width))
     page.evaluate("pendingRoomResize()")
     for field, x in keep.items():
         box = reveal(page, f"#{field}")

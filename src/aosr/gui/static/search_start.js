@@ -13,9 +13,9 @@ const byId = (id) => document.getElementById(id);
 const params = new URLSearchParams(window.location.search);
 let schemeId = params.get("scheme");
 let selectedJob = params.get("job");
-// 01 房間帶來的房型範圍（#1342：?Lx=7.5&area=20，room_range.js，只帶「最多」）：只給網址上那一份方案、只帶一次；
-// 下限是讀進來的那一份方案的尺寸（不信 01 畫面上沒存的字），最多不比它大的那一邊就是固定。
-const RANGE_KEYS = ["Lx", "Ly", "Lz", "area"];
+// 01 房間帶來的房型範圍（#1342、#1264 第四刀：?Lx=7.5&Lx_low=5&area=20，room_range.js）：只給網址上那一份方案、只帶一次；
+// 沒帶最少的那一邊照讀進來的那一份方案的尺寸，最多不比最少大的那一邊就是固定。
+const RANGE_KEYS = ["Lx", "Ly", "Lz", "Lx_low", "Ly_low", "Lz_low", "area"];
 const positive = (text) => (text !== null && text.trim() !== "" && Number(text) > 0 ? Number(text) : null);
 let roomFromInput = ["Lx", "Ly", "Lz"].some((key) => positive(params.get(key)) !== null)
   ? {scheme: params.get("scheme"), ...Object.fromEntries(RANGE_KEYS.map((key) => [key, positive(params.get(key))]))} : null;
@@ -404,7 +404,7 @@ function applyRoomFromInput() {
   roomFromInput = null;
   if (facts?.scheme_id !== wanted.scheme) return;  // 讀的不是 01 那一份：範圍不套到別間房
   const spans = [["Lx", "x"], ["Ly", "y"], ["Lz", "z"]].map(([key, axis]) => {
-    const lo = facts.room_m?.[key], hi = wanted[key];
+    const lo = wanted[`${key}_low`] ?? facts.room_m?.[key], hi = wanted[key];
     return [axis, Number.isFinite(lo) && hi !== null && hi > lo ? {low: lo, high: hi} : null];
   });
   if (!spans.some(([, span]) => span)) return;

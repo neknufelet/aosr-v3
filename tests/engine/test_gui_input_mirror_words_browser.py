@@ -141,6 +141,9 @@ def test_invalid_draft_names_the_field_then_mirrors_again(tmp_path: Path, browse
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
+        # 座標空著時背景自動存檔每一下都過不了圖面檢查，又順手重問一次限制、重畫立面圖：機器忙時剛好落在下面量牆框那一下，
+        # 牆框被換掉就量不到。這一題考的是鏡像那一句，不是自動存檔（另有考卷）。
+        no_autosave(page)
         in_step(page, "#elevation-wall-xL").click()
         expect(in_step(page, "#elevation-symmetry-on")).to_have_attribute("aria-pressed", "true")
         field = reveal(page, "#speaker-left-x")

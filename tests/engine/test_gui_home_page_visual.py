@@ -137,8 +137,8 @@ def test_check_passed_is_green_and_problems_use_notice(tmp_path: Path, browser: 
         top_ok = top.evaluate("node => getComputedStyle(node).color")
         red, green, blue = (int(part) for part in re.findall(r"\d+", top_ok)[:3])
         assert green > red and green > blue, top_ok
-        in_step(page, "#room-Lx").fill("")
-        recheck(page)
+        reveal(page, "#speaker-left-y").fill("")  # 房間那幾格（#1264 第四刀起只是範圍）填空不改方案：清一格喇叭座標
+        recheck(page, "#speaker-left-y")
         page.wait_for_function("() => document.getElementById('messages').textContent.includes('空著沒填')")
         problem = _message_style(page)
         assert problem["kind"] == "notice"
@@ -214,9 +214,9 @@ def test_save_problems_show_right_under_the_buttons(tmp_path: Path, browser: Bro
         reveal(page, "#plan-legend li").first.wait_for()
         name = page.locator("#save-id").input_value()
         before = {path.name: path.read_bytes() for path in (tmp_path / "schemes").glob("*.json")}
-        _blank_and_press(page, "#save", ("#room-Ly", "#speaker-right-y"))
+        _blank_and_press(page, "#save", ("#speaker-left-y", "#speaker-right-y"))
         shown = page.locator("#messages").inner_text()
-        assert shown.split("\n") == ["寬 Ly（公尺）、右聲道喇叭 y 座標：空著沒填"], shown
+        assert shown.split("\n") == ["左聲道喇叭 y 座標、右聲道喇叭 y 座標：空著沒填"], shown
         assert page.locator("#messages").get_attribute("class") == "notice"
         assert {path.name: path.read_bytes() for path in (tmp_path / "schemes").glob("*.json")} == before
         assert set(before) == {f"{name}.json"}

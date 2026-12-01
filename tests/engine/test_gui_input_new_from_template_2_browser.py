@@ -16,7 +16,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Error, Page, Route, expect
 
-from tests.engine._input_page_steps import (fill_new_scheme, new_from_template, no_autosave, open_example_scheme, press_save, press_save_as)
+from tests.engine._input_page_steps import (fill_new_scheme, new_from_template, no_autosave, open_example_scheme, press_save, press_save_as, put_room_directly, set_room)
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 
 UNLOCKED = "!document.querySelector('main').inert && !inputBusy"
@@ -75,7 +75,7 @@ def test_the_box_stays_open_through_the_leave_question_and_says_why_nothing_open
         open_example_scheme(page, base, tmp_path)
         no_autosave(page)  # 要一份存不進去的改動，才走得到離開前的詢問
         folder = _folder(tmp_path)
-        page.locator("#room-Lx").fill("5.5")
+        set_room(page, "Lx", "5.5", leave=False)
         held: list[Route] = []
         page.route("**/api/schemes/fresh", lambda route: held.append(route) if route.request.method == "PUT" else route.continue_())
         fill_new_scheme(page, "fresh", "stage_one")
@@ -301,7 +301,7 @@ def _save_then_leave_with_the_list_held(page: Page, base: str, tmp_path: Path, n
     open_example_scheme(page, base, tmp_path)
     held: list[Route] = []
     page.route(f"{base}/api/results", lambda route: held.append(route) if not held else route.continue_())
-    page.locator("#room-Lx").fill("5.5")
+    set_room(page, "Lx", "5.5", leave=False)
     fill_new_scheme(page, name, "stage_one")
     page.locator("#new-scheme-go").click()
     page.wait_for_function("newSchemePending && !inputBusy")
@@ -389,8 +389,7 @@ def test_an_edit_that_cannot_be_saved_is_asked_about_and_cancel_says_nothing(
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         folder = _folder(tmp_path)
-        page.locator("#room-Lx").fill("-1")
-        page.locator("#room-Lx").press("Tab")
+        put_room_directly(page, "Lx", "-1", leave=True)  # 畫面上的範圍填不出負的房間：直接改藏著的那一格
         expect(page.locator("#save-state")).to_have_attribute("data-kind", "stuck")
         fill_new_scheme(page, "fresh-x", "stage_one")
         page.locator("#new-scheme-go").click()
@@ -416,8 +415,7 @@ def test_a_zone_design_that_did_not_save_is_asked_about_with_its_reason(tmp_path
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         page.evaluate("zoneDesignBroken = true")
-        page.locator("#room-Lx").fill("5.5")
-        page.locator("#room-Lx").press("Tab")
+        set_room(page, "Lx", "5.5")
         expect(page.locator("#save-state")).to_have_attribute("data-kind", "stuck")
         fill_new_scheme(page, "fresh-d", "stage_one")
         page.locator("#new-scheme-go").click()
@@ -434,8 +432,7 @@ def test_an_edit_made_while_the_old_scheme_is_being_saved_is_saved_too_before_th
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         held = _save_then_leave_with_the_list_held(page, base, tmp_path, "fresh-e")
-        page.locator("#room-Lx").fill("5.7")
-        page.locator("#room-Lx").press("Tab")
+        set_room(page, "Lx", "5.7")
         held[0].continue_()
         page.wait_for_function(f"openedId === 'fresh-e' && !newSchemePending && {UNLOCKED}")
         expect(page.locator("#leave-edits")).to_be_hidden()
@@ -458,8 +455,7 @@ def test_after_the_leave_question_a_lock_taken_meanwhile_refuses_the_new_scheme(
         puts: list[Route] = []
         page.route(f"{base}/api/schemes/{stored}", lambda route: puts.append(route) if route.request.method == "PUT"
                    else route.continue_())
-        page.locator("#room-Lx").fill("5.6")
-        page.locator("#room-Lx").press("Tab")
+        set_room(page, "Lx", "5.6")
         if taker == "save":
             press_save(page)
         else:
