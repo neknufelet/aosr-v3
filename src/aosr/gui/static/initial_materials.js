@@ -94,7 +94,9 @@ function openingPlace(wall, zone) {
 }
 function placedBox(wall, id, place) {
   const [width, height] = geometry().wallSize(wall);
-  const box = cuts().wallBox(geometry().views[wall], width, height, place.left, place.left + place.width, place.bottom, place.bottom + place.height, id);
+  const drawn = cuts().wallBox(geometry().views[wall], width, height, place.left, place.left + place.width, place.bottom, place.bottom + place.height, id);
+  // 邊離牆邊或別的框不到最小邊就貼過去（同 03 畫框），挖洞時才不會留一條太窄的縫。
+  const box = cuts().snapEdges(drawn, cuts().drawnBoxes(wall).filter(item => item.id !== id), width, height);
   const inside = [place.left, place.bottom, place.width, place.height].every(Number.isFinite)
     && place.left >= 0 && place.bottom >= 0 && place.left + place.width <= width + 1e-9 && place.bottom + place.height <= height + 1e-9;
   if (!inside) return {problem: `要在牆內：這面牆寬 ${shownNumber(width)}、高 ${shownNumber(height)} 公尺`};
@@ -107,11 +109,34 @@ function openingSaid(text) {
   const line = byId("initial-openings-note");
   if (line) { line.textContent = text; line.className = text ? "notice" : ""; }
 }
+// 門窗挖進這面牆已經切好的區：蓋到的區拆成門窗左右上下剩下的幾塊，第一塊留原代號，其他給新代號
+// （elevation.js 切牆時新代號照中心沿用原區的材料與做法），門窗本身那一塊放最後。
+function carved(wall, opening) {
+  const used = new Set([...(scheme.scene.surface_zones_by_wall?.[wall] ?? []).map(zone => zone.id), opening.id]);
+  const fresh = () => { let n = 1; while (used.has(`z${n}`)) n += 1; used.add(`z${n}`); return `z${n}`; };
+  const [du0, du1] = opening.u_m, [dv0, dv1] = opening.v_m;
+  const pieces = [];
+  for (const box of cuts().drawnBoxes(wall).filter(item => item.id !== opening.id)) {
+    const [u0, u1] = box.u_m, [v0, v1] = box.v_m;
+    if (du0 >= u1 || du1 <= u0 || dv0 >= v1 || dv1 <= v0) { pieces.push(box); continue; }
+    const [cu0, cu1] = [Math.max(u0, du0), Math.min(u1, du1)];
+    [[u0, du0, v0, v1], [du1, u1, v0, v1], [cu0, cu1, v0, dv0], [cu0, cu1, dv1, v1]]
+      .filter(([a0, a1, b0, b1]) => a1 - a0 > 1e-9 && b1 - b0 > 1e-9)
+      .forEach(([a0, a1, b0, b1], index) => pieces.push({id: index ? fresh() : box.id, u_m: [a0, a1], v_m: [b0, b1]}));
+  }
+  return [...pieces, opening];
+}
+// 切不成（例如挖完剩一條太窄）：照 03 寫在立面圖旁邊那一句講。
+async function cutOpening(wall, opening) {
+  if (await cuts().cutWall(wall, carved(wall, opening), null)) return true;
+  openingSaid(byId("elevation-note")?.textContent.replace(/^沒有切：/u, "放不下：") || "放不下");
+  return false;
+}
 async function moveOpening(wall, id, place) {
   const {box, problem} = placedBox(wall, id, place);
   if (problem) { openingSaid(problem); renderInitialMaterials(); return; }
   openingSaid("");
-  await cuts().cutWall(wall, [...cuts().drawnBoxes(wall).filter(item => item.id !== id), box], null);
+  await cutOpening(wall, box);
   renderInitialMaterials();
 }
 // 刪掉：先把那一區換回初始材質，再把框拿掉（補滿的格子照中心沿用材料，不先換回會留一塊門的材料）。
@@ -127,11 +152,14 @@ async function addOpening(wall, entry) {
   const size = [Math.min(door ? 0.9 : 1.2, width), Math.min(door ? 2.1 : 1.2, height)];
   const place = {left: door ? Math.min(0.3, width - size[0]) : (width - size[0]) / 2, bottom: door ? 0 : Math.min(0.9, height - size[1]),
                  width: size[0], height: size[1]};
-  const id = cuts().newBoxId(wall);
+  const used = new Set((scheme.scene.surface_zones_by_wall?.[wall] ?? []).map(zone => zone.id));
+  let n = 1;
+  while (used.has(`z${n}`)) n += 1;
+  const id = `z${n}`;
   const {box, problem} = placedBox(wall, id, place);
   if (problem) { openingSaid(problem); return; }
   openingSaid("");
-  if (await cuts().cutWall(wall, [...cuts().drawnBoxes(wall), box], null)) await setZoneMaterial(wall, id, entry);
+  if (await cutOpening(wall, box)) await setZoneMaterial(wall, id, entry);
   renderInitialMaterials();
 }
 function field(text, value, onchange) {
