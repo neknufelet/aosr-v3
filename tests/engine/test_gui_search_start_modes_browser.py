@@ -496,3 +496,81 @@ def test_coming_back_to_a_room_after_its_mode_saved_elsewhere_keeps_what_is_type
         expect(page.locator("#spacing-high")).to_have_value("2.8")
         assert cast(Record, _preview_layout(page)["spacing_m"])["high"] == 2.8
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_start_waiting_for_a_mode_save_is_dropped_when_another_room_is_read(browser: Browser, tmp_path: Path) -> None:
+    """六審高 1：甲按聆聽（存檔扣住）、按開跑（等存檔），改讀乙（乙的讀檔也扣住）；先放存檔、再放乙——
+    這一下開跑是甲的：換到乙就作廢，不准拿甲的表單開在乙上。"""
+    data_dir = _data(tmp_path)
+    other = f"{NAME}-b"
+    (data_dir / "schemes" / f"{other}.json").write_text(json.dumps(_stored(data_dir) | {"scheme_id": other}), encoding="utf-8")
+    launcher = FakeLauncher()
+    reads: list[tuple[Route, APIResponse]] = []
+    seen: list[str] = []
+
+    def hold_first(route: Route) -> None:
+        if not seen:
+            seen.append(route.request.url)
+            reads.append((route, route.fetch()))
+        else:
+            route.continue_()
+
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        _shows(page, "工作模式", WORKING)
+        held = _hold_puts(page, NAME)
+        with page.expect_request(lambda request: request.method == "PUT"):
+            _press(page, "聆聽模式")
+        page.click("#start")
+        expect(page.locator("#start-message")).to_have_text("等右欄改的存好…")
+        page.route(f"**/api/search-jobs/schemes/{other}", hold_first)
+        page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", other)
+        _wait_for(page, cast(list[object], reads))
+        saves = page.evaluate("window.searchSaveCount()")
+        held.pop().continue_()
+        page.wait_for_function("saves => window.searchSaveCount() > saves", arg=saves)
+        route, response = reads.pop()
+        route.fulfill(response=response)
+        page.wait_for_function("name => window.searchSchemeName() === name", arg=other)
+        _settled(page)
+        expect(page.locator("#start-message")).to_contain_text("換了方案")
+        assert launcher.launched == []
+        assert _ear(data_dir) == 1.05
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_an_old_read_left_hanging_does_not_hold_the_buttons_once_the_newest_read_is_in(browser: Browser, tmp_path: Path) -> None:
+    """六審高 4：按聆聽（存檔扣住）、按「讀這份」（舊回覆一直扣著）、放存檔、再按一次「讀這份」讀完——
+    最新那一次讀完就能操作：模式鈕恢復、排隊的存檔做完，不等那個被取代、還掛著的舊讀檔。"""
+    data_dir = _data(tmp_path)
+    late: list[tuple[Route, APIResponse]] = []
+    seen: list[str] = []
+
+    def hold_read(route: Route) -> None:
+        if not seen:
+            seen.append(route.request.url)
+            late.append((route, route.fetch()))
+        else:
+            route.continue_()
+
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        _shows(page, "工作模式", WORKING)
+        held = _hold_puts(page, NAME)
+        with page.expect_request(lambda request: request.method == "PUT"):
+            _press(page, "聆聽模式")
+        page.route(f"**/api/search-jobs/schemes/{NAME}", hold_read)
+        page.evaluate("() => document.getElementById('load-scheme').click()")
+        _wait_for(page, cast(list[object], late))
+        saves = page.evaluate("window.searchSaveCount()")
+        held.pop().continue_()
+        page.wait_for_function("saves => window.searchSaveCount() > saves", arg=saves)
+        page.evaluate("() => document.getElementById('load-scheme').click()")
+        _settled(page)
+        _shows(page, "聆聽模式", LISTENING)
+        expect(page.locator("#posture").get_by_role("button", name="工作模式")).to_be_enabled()
+        route, response = late.pop()
+        route.fulfill(response=response)  # 舊的最後才回來：丟掉，畫面不動
+        page.wait_for_timeout(300)
+        _shows(page, "聆聽模式", LISTENING)
+        _clean(page, watched.page_errors + watched.console_errors)
