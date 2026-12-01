@@ -63,7 +63,7 @@ from aosr import runtime
 from aosr.physics.fem_full_batch import checked_workers, checked_device_workers
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
-from aosr.config.material_gradient import MOUNT_RIGID, MOUNTS, fixed_target_id, target_order
+from aosr.config.material_gradient import MOUNT_RIGID, MOUNTS, fixed_target_id
 from aosr.materials.search_library import (
     SNAPSHOT_FILE, MaterialsRefused, PresetMaterial, SearchMaterials, approximate_notes, cavity_notes, fixed_candidates,
     read_user_entries, refuse_fixed_as_family, snapshot_bytes, user_fixed_entries, with_user_materials,
@@ -365,7 +365,7 @@ def start_designs(scheme: Scheme, settings: MaterialGradientSettings, table: tup
                               ranges=ranges)
     expanded = _checked_allowed(allowed, designs, settings, fixed, caps, table, ranges)
     check_ties_against_start(ties, designs, expanded, expanded_ranges(ranges, [design.surface_id for design in designs]),
-                             default_allowed=target_order(settings))
+                             settings=settings)
     return designs, expanded
 
 

@@ -481,10 +481,11 @@ def project_to_limits(moved: FloatVector, lower: FloatVector, upper: FloatVector
             # 厚度停在空腔下界那條邊的角上：空腔就是下界（不讓「上限減厚度」的捨入多出一格，角要恰好落在下界上）。
             cavity = low[cavity_index]
         if cavity < low[cavity_index]:
-            # 空腔切到下界：空腔就放在下界（角上，下界那條限制也要判得到作用），厚度回算成「上限減下界」的
-            # 最大可行值；這個角離上限在捨入量級內，on_depth_edge 判得到貼斜邊（#561 審查 B1）。
+            # 空腔切到下界：空腔就放在下界（角上，下界那條限制也要判得到作用），厚度取「加上下界不超過上限」的
+            # 最大可行值（就是上面那個角，已夾進盒界）；這個角離上限在捨入量級內，on_depth_edge 判得到貼斜邊（#561 審查 B1）。
+            # 不用減法回算：0.25 − 0.225 會捨到 0.024999999999999994，把厚度推出 0.025 的下界（#1224 補審再審）。
             cavity = low[cavity_index]
-            thickness = min(_depth_room(top, cavity), high[thickness_index])
+            thickness = thickness_high
         result[thickness_index], result[cavity_index] = thickness, cavity
     return result
 
@@ -692,10 +693,17 @@ def _depth_room(max_total: np.floating, thickness: np.floating) -> np.floating:
 
 
 def _largest_part(max_total: np.floating, other: np.floating) -> np.floating:
-    """在 θ 的精度下，加上 ``other`` 不超過總深度上限的最大值（:func:`_depth_room` 只往下找，這裡再往上補到最大）。"""
+    """在 θ 的精度下，加上 ``other`` 不超過總深度上限的最大值（:func:`_depth_room` 只往下找，這裡再往上補到最大）。
+
+    往上補的步子從上限那一格的間距起、每次不成就減半，減到 ``part`` 自己那一格的間距為止：步數有上限。
+    逐格 ``nextafter`` 在 ``part`` 接近 0 時（空腔下界等於總深）要走天文數字那麼多格（#1224 補審再審）。"""
     part = _depth_room(max_total, other)
-    while (bigger := np.nextafter(part, np.inf)) + other <= max_total:
-        part = bigger
+    step = np.spacing(max_total)
+    while step > 0 and step >= abs(np.spacing(part)):
+        if (bigger := part + step) + other <= max_total:
+            part = bigger
+        else:
+            step = step / 2
     return part
 
 
