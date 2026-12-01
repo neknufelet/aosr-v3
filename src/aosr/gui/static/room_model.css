@@ -1,5 +1,7 @@
 /* 自訂房間頁（#1315；#1342 換新外框）：左邊模型圖與結果、右邊房間設定（跟 01 同一個排法，KKT 12-01 不換邊）；色塊對得上圖上的顏色。 */
 .rm-cols{grid-template-columns:minmax(0,1fr) min(640px,40vw)}
+.rm-cols>.app-center{grid-column:1;grid-row:1}
+.rm-cols>.app-right{grid-column:2;grid-row:1}
 .rm-cols>.app-right{padding:4px 20px 18px}
 .rm-settings .group-title{font-size:14px;font-weight:500;margin:0;padding:14px 0 8px;border-top:1px solid var(--line-strong)}
 .rm-settings .group-title:first-child{border-top:0}
@@ -24,6 +26,6 @@
 .rm-settings td{padding:5px 4px;word-break:break-all}
 #layers select{width:100%}
 #preview svg,#mesh svg{width:100%;height:auto}
-#preview:empty::before{content:"按右邊「上傳」選一個 Rhino 檔（.3dm），模型會畫在這裡。";display:flex;align-items:center;justify-content:center;
+#preview:empty::before{content:"按「上傳」選一個 Rhino 檔（.3dm），模型會畫在這裡。";display:flex;align-items:center;justify-content:center;
   min-height:60vh;color:var(--soft);border:1px dashed var(--line);border-radius:2px}
-@media (max-width:900px){.rm-cols{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:900px){.rm-cols{grid-template-columns:minmax(0,1fr)}.rm-cols>.app-center,.rm-cols>.app-right{grid-column:1;grid-row:auto}}
