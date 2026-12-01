@@ -6,10 +6,14 @@ import json
 from pathlib import Path
 from typing import cast
 
-from playwright.sync_api import Browser, Locator, Page, expect
+from playwright.sync_api import Browser, Locator, Page, Route, expect
 
 from aosr.materials.library import builtin_entries, fixed_surface
-from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
+from aosr.reporting.result import SchemeResult
+from aosr.reporting.scheme import Scheme
+from tests.engine._input_page_steps import reveal
+from tests.engine.test_gui_archive import _bundle, _saved
+from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _save, _write
 
 Doc = dict[str, object]
@@ -102,4 +106,117 @@ def test_an_opening_that_does_not_fit_says_why_and_keeps_the_wall(tmp_path: Path
         height.press("Tab")
         expect(page.locator("#initial-openings-note")).to_contain_text("要在牆內")
         expect(editor.locator(".initial-opening").get_by_label("高")).to_have_value("2.1")
+        _assert_quiet(watched)
+
+
+SCATTER = {"value": 0.6, "source": "考卷自己編的"}
+PLAIN = {"kind": "constant_impedance", "impedance_pa_s_m": 1646.4}
+
+
+def _scattered_room() -> Doc:
+    """六面都是整面一區；前牆那一區帶一筆散射係數（切牆的回覆只帶材料，考 01 改門窗之後還在不在）。"""
+    document = _room(ROOM)
+    scene = cast(Doc, document["scene"])
+    impedance = cast(dict[str, float], scene.pop("impedance_pa_s_per_m_by_wall"))
+    scene["surface_zones_by_wall"] = {wall: [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": value}}]
+                                      for wall, value in impedance.items()}
+    cast(dict[str, list[Doc]], scene["surface_zones_by_wall"])["x0"][0]["scattering"] = SCATTER
+    return document
+
+
+def test_two_doors_a_move_and_a_delete_leave_exactly_those_doors_and_the_wall_around_them(tmp_path: Path, browser: Browser) -> None:
+    """Astra 審 12-01 第 1、3、4、5 條：同一面按兩次「加一個」第二扇蓋掉第一扇；搬一扇門，空出來那一塊（補滿格子的中心落在
+    舊門上）也拿到門的材料、多一扇從地到頂的門；搬或刪之後其他區的散射係數不見。刪掉也只切一次牆（不再先換材料、再切）。"""
+    _write(tmp_path, _scattered_room())
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _row(page).click()
+        editor = page.locator(".initial-openings")
+        editor.get_by_label("加在哪面牆").select_option(label="前牆")
+        editor.get_by_label("加哪一種").select_option(DOOR)
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("門 1")
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("門 2")
+        _save(page)
+        doors = _openings(tmp_path, DOOR)
+        assert len(doors) == 2 and doors[0]["u_m"] != doors[1]["u_m"], doors
+        second = editor.locator(".initial-opening").nth(1).get_by_label("離左")
+        second.fill("4")
+        second.press("Tab")
+        expect(editor.locator(".initial-opening").nth(1).get_by_label("離左")).to_have_value("4")
+        _save(page)
+        assert len(_openings(tmp_path, DOOR)) == 2, _front(tmp_path)
+        rest = [zone for zone in _front(tmp_path) if zone["material"] != _material(DOOR)]
+        assert rest and all(zone["material"] == PLAIN and zone.get("scattering") == SCATTER for zone in rest), rest
+        cuts: list[str] = []
+        page.on("request", lambda request: cuts.append(request.url) if request.url.endswith("/api/zone-cut") else None)
+        editor.locator(".initial-opening").first.get_by_role("button", name="刪掉").click()
+        expect(_row(page)).to_contain_text("門 1")
+        _save(page)
+        assert len(cuts) == 1, cuts
+        assert len(_openings(tmp_path, DOOR)) == 1
+        rest = [zone for zone in _front(tmp_path) if zone["material"] != _material(DOOR)]
+        assert rest and all(zone["material"] == PLAIN and zone.get("scattering") == SCATTER for zone in rest), rest
+        _assert_quiet(watched)
+
+
+COMPUTED = "computed-door"
+READY = "document.body.dataset.inputReady === 'true' && !inputBusy && !document.querySelector('main').inert"
+
+
+def _computed_with_a_door(result: SchemeResult) -> SchemeResult:
+    """控制組房間（改名）：前牆左邊已經有一扇門（其餘三塊自動補滿）。結果照控制組那一份，考的是畫面與存檔。"""
+    document = cast(Doc, json.loads(result.scheme.model_dump_json()))
+    document["scheme_id"] = COMPUTED
+    scene = cast(Doc, document["scene"])
+    room = cast(dict[str, float], scene["room_m"])
+    impedance = cast(dict[str, float], scene.pop("impedance_pa_s_per_m_by_wall"))
+    plain = {wall: {"kind": "constant_impedance", "impedance_pa_s_m": value} for wall, value in impedance.items()}
+    zones: dict[str, list[Doc]] = {wall: [{"area": "whole_wall", "material": material}] for wall, material in plain.items()}
+    width, height = room["Ly"], room["Lz"]
+    zones["x0"] = [{"area": "rectangle", "id": "z1", "u_m": [0.3, 1.2], "v_m": [0.0, 2.1], "material": _material(DOOR)},
+                   {"area": "rectangle", "id": "auto1", "u_m": [0.0, 0.3], "v_m": [0.0, height], "material": plain["x0"]},
+                   {"area": "rectangle", "id": "auto2", "u_m": [1.2, width], "v_m": [0.0, height], "material": plain["x0"]},
+                   {"area": "rectangle", "id": "auto3", "u_m": [0.3, 1.2], "v_m": [2.1, height], "material": plain["x0"]}]
+    scene["surface_zones_by_wall"] = zones
+    return result.model_copy(update={"scheme": Scheme.model_validate(document)})
+
+
+def test_changing_a_door_while_a_computed_room_autosaves_as_a_copy_stays_on_the_copy(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """Astra 審 12-01 第 2 條：算過的房間改了一格、自動存成「-2」的請求還在路上，這時把門換成窗。修前換的那一份在等存檔之前
+    就拿了（名字還是原名），存好後表單被切回原名，之後的存檔被拒、門窗的改動存不進去。"""
+    computed = _computed_with_a_door(result)
+    original = _saved(tmp_path, computed).read_text(encoding="utf-8")
+    _bundle(tmp_path, computed, "1" * 32)
+    copy = f"{COMPUTED}-2"
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.goto(base + f"/?scheme={COMPUTED}")
+        page.wait_for_function(READY)
+        expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
+        _row(page).click()
+        expect(_row(page)).to_contain_text("門 1")
+        held: list[Route] = []
+        page.route(f"**/api/schemes/{copy}", lambda route: held.append(route)
+                   if route.request.method == "PUT" and not held else route.continue_())
+        reveal(page, "#speaker-left-x").fill("1.62")
+        reveal(page, "#speaker-left-x").press("Tab")
+        for _ in range(200):
+            if held:
+                break
+            page.wait_for_timeout(25)
+        assert held, "改了喇叭位置沒有自動存成新的一份"
+        page.locator(".initial-opening").get_by_label("種類").select_option(WINDOW)
+        held[0].continue_()
+        expect(_row(page)).to_contain_text("窗 1")
+        page.wait_for_function(READY)
+        expect(page.locator("#save-id")).to_have_value(copy)
+        page.wait_for_function("name => !formHasEdits() && openedId === name", arg=copy)
+        stored = json.loads((tmp_path / "schemes" / f"{copy}.json").read_text(encoding="utf-8"))
+        front = stored["scene"]["surface_zones_by_wall"]["x0"]
+        assert [zone["id"] for zone in front if zone["material"] == _material(WINDOW)] == ["z1"], front
+        assert (tmp_path / "schemes" / f"{COMPUTED}.json").read_text(encoding="utf-8") == original
         _assert_quiet(watched)

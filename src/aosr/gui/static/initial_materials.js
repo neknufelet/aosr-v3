@@ -69,22 +69,28 @@ function openingsText() {
 function openingChoices(wall) {
   return libraryEntries("fixed").filter(entry => entry.placement?.group === "surface_itself" && isOpening(entry) && usableHere(entry, wall));
 }
-// 一區換成那一筆門窗（或換回這一面的初始材質）：整份方案照 walls.js 同一條路送。
+// 一區換成那一筆門窗：整份方案照 walls.js 同一條路送。方案在 changeInputScheme 等完自動存檔之後才拿（Astra 審 12-01 第 2 條：
+// 先拿的話，算過的房間正自動另存成新名字時，送去換的是舊名字那一份，表單被切回舊名、之後存檔被拒）。
 async function setZoneMaterial(wall, id, entry) {
-  const document = wallDocument();
-  const zone = document.scene.surface_zones_by_wall[wall].find(item => item.id === id);
-  zone.material = structuredClone(entry ? filled(fixedSurface(entry)) : plainMaterial(wall));
-  if (entry?.scattering) zone.scattering = structuredClone(entry.scattering); else delete zone.scattering;
-  if (!await changeInputScheme(async () => document)) return false;
+  if (!await changeInputScheme(async () => {
+    const document = wallDocument();
+    const zone = document.scene.surface_zones_by_wall[wall]?.find(item => item.id === id);
+    if (!zone) throw new Error("這一個門窗已經不在這面牆上了");
+    zone.material = structuredClone(filled(fixedSurface(entry)));
+    if (entry.scattering) zone.scattering = structuredClone(entry.scattering); else delete zone.scattering;
+    return document;
+  })) return false;
   markStale(); await refreshPlan();
   return true;
 }
-// 刪掉門窗換回的材料：這一面不是門窗的那幾區裡照 wallBase 的挑法（沒有別區才退回整面的初始材質）。
-function plainMaterial(wall) {
+// 門窗拿掉、搬走後空出來的地方換回的東西：這一面不是門窗的那幾區裡照 wallBase 的挑法（沒有別區才退回整面的初始材質），
+// 連同那一區的散射係數。
+function plainSurface(wall) {
   const zones = zoneList(wall).filter(zone => !isOpening(zoneLibraryMatch(zone.material, wall, zoneKey(zone)) ?? {label: ""}));
   const plain = zones.find(zone => ["keep_original", "search"].includes(zoneSetting(wall, zoneKey(zone)).mode)) ?? zones[0];
-  if (!plain) return {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[wall]};
-  return plain.material.kind === "mounted_on_wall" ? plain.material.wall : plain.material;
+  if (!plain) return {material: {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[wall]}};
+  if (plain.material.kind === "mounted_on_wall") return {material: plain.material.wall};
+  return {material: plain.material, scattering: plain.scattering};
 }
 // 照畫面方向（站在房間裡看那面牆）的離左、離地、寬、高（公尺）。
 function openingPlace(wall, zone) {
@@ -101,7 +107,13 @@ function placedBox(wall, id, place) {
     && place.left >= 0 && place.bottom >= 0 && place.left + place.width <= width + 1e-9 && place.bottom + place.height <= height + 1e-9;
   if (!inside) return {problem: `要在牆內：這面牆寬 ${shownNumber(width)}、高 ${shownNumber(height)} 公尺`};
   if (cuts().boxTooSmall(box)) return {problem: `寬和高都要至少 ${cuts().cutSpec().min_side_m * 100} 公分`};
+  // 壓到同一面另一個門窗就不切（Astra 審 12-01 第 4 條：挖洞會把蓋到的門窗整塊裁掉，原來那一扇就不見了）。
+  const hit = openings().find(item => item.wall === wall && item.zone.id !== id && overlaps(box, item.zone));
+  if (hit) return {problem: `會壓到${wallNames[wall]}的「${shortName(hit.entry.label)}」：先搬開或刪掉那一個`};
   return {box};
+}
+function overlaps(a, b) {
+  return a.u_m[0] < b.u_m[1] - 1e-9 && a.u_m[1] > b.u_m[0] + 1e-9 && a.v_m[0] < b.v_m[1] - 1e-9 && a.v_m[1] > b.v_m[0] + 1e-9;
 }
 let openingNote = "";
 function openingSaid(text) {
@@ -126,9 +138,25 @@ function carved(wall, opening) {
   }
   return [...pieces, opening];
 }
-// 切不成（例如挖完剩一條太窄）：照 03 寫在立面圖旁邊那一句講。
-async function cutOpening(wall, opening) {
-  if (await cuts().cutWall(wall, carved(wall, opening), null)) return true;
+// 門窗的加、搬、刪都只切一次牆（Astra 審 12-01 第 1、3、5 條）：切牆的回覆一寫進方案（還在同一段、沒有等待點）就照
+// 「每一塊沿用誰」改材料，不再先切再換、或先換再切兩趟送——兩趟之間鎖會放開，人換了房間第二趟就改到別間，失敗還留半成品。
+// 伺服器補滿的格子照中心沿用舊區：中心落在舊門窗那一塊（搬走、刪掉）的換回這一面的初始材質，不然多一塊從地到頂的門；
+// 新加的那一區換成門窗；其他區照沿用的那一塊放回散射係數（切牆的回覆只帶材料）。
+async function cutOpening(wall, boxes, added = null) {
+  const before = new Map(zoneList(wall).map(zone => [zoneKey(zone), zone]));
+  const doors = new Set(openings().filter(item => item.wall === wall).map(item => item.zone.id));
+  const plain = plainSurface(wall);
+  const settle = (data) => {
+    for (const zone of data.zones) {
+      const key = zoneKey(zone), source = data.inherited?.[key];
+      const surface = added && key === added.id ? {material: filled(fixedSurface(added.entry)), scattering: added.entry.scattering}
+        : doors.has(source) && source !== key ? plain : {material: zone.material, scattering: before.get(source)?.scattering};
+      zone.material = structuredClone(surface.material);
+      if (surface.scattering) zone.scattering = structuredClone(surface.scattering); else delete zone.scattering;
+    }
+  };
+  if (await cuts().cutWall(wall, boxes, settle)) return true;
+  // 切不成（例如挖完剩一條太窄）：照 03 寫在立面圖旁邊那一句講。
   openingSaid(byId("elevation-note")?.textContent.replace(/^沒有切：/u, "放不下：") || "放不下");
   return false;
 }
@@ -136,16 +164,15 @@ async function moveOpening(wall, id, place) {
   const {box, problem} = placedBox(wall, id, place);
   if (problem) { openingSaid(problem); renderInitialMaterials(); return; }
   openingSaid("");
-  await cutOpening(wall, box);
+  await cutOpening(wall, carved(wall, box));
   renderInitialMaterials();
 }
-// 刪掉：先把那一區換回初始材質，再把框拿掉（補滿的格子照中心沿用材料，不先換回會留一塊門的材料）。
 async function removeOpening(wall, id) {
-  if (!await setZoneMaterial(wall, id, null)) return;
-  await cuts().cutWall(wall, cuts().drawnBoxes(wall).filter(item => item.id !== id), null);
+  openingSaid("");
+  await cutOpening(wall, cuts().drawnBoxes(wall).filter(item => item.id !== id));
   renderInitialMaterials();
 }
-// 加一個：門靠左邊、貼地；窗置中、離地 0.9 公尺。放不下就照牆的大小縮。
+// 加一個：門靠左邊、貼地；窗置中、離地 0.9 公尺。放不下就照牆的大小縮。那裡已經有門窗就往右挪到它右邊 30 公分試，都放不下才講。
 async function addOpening(wall, entry) {
   const [width, height] = geometry().wallSize(wall);
   const door = entry.label.includes("門");
@@ -156,10 +183,13 @@ async function addOpening(wall, entry) {
   let n = 1;
   while (used.has(`z${n}`)) n += 1;
   const id = `z${n}`;
-  const {box, problem} = placedBox(wall, id, place);
+  const lefts = [place.left, ...openings().filter(item => item.wall === wall)
+    .map(item => openingPlace(wall, item.zone)).map(spot => spot.left + spot.width + 0.3).sort((a, b) => a - b)];
+  const tries = lefts.map(left => placedBox(wall, id, {...place, left}));
+  const {box, problem} = tries.find(item => item.box) ?? tries[0];
   if (problem) { openingSaid(problem); return; }
   openingSaid("");
-  if (await cutOpening(wall, box)) await setZoneMaterial(wall, id, entry);
+  await cutOpening(wall, carved(wall, box), {id, entry});
   renderInitialMaterials();
 }
 function field(text, value, onchange) {
