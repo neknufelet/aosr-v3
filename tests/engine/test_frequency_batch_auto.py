@@ -59,7 +59,7 @@ def test_rejects_non_positive_inputs(field: str) -> None:
 
 def _model(rank: int, patches: int, frequencies: int) -> ReducedModel:
     matrices = SimpleNamespace(stiffness=np.zeros((rank, rank)), boundary=np.zeros((patches, 1, 1)))
-    return cast(ReducedModel, SimpleNamespace(matrices=matrices, frequencies_hz=np.zeros(frequencies)))
+    return cast(ReducedModel, SimpleNamespace(matrices=matrices, frequencies_hz=np.zeros(frequencies), fixed_layers=()))
 
 
 def test_requested_batch_wins(monkeypatch: pytest.MonkeyPatch) -> None:
