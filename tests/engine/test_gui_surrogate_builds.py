@@ -61,7 +61,7 @@ from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._local_launcher import LocalLauncher
 from tests.engine._material_gradient_zones_case import scheme
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine.test_gui_gradient_jobs import FakeLauncher, mixed_newlines
 from tests.engine.test_material_gradient_library import _ENTRY, FIXED, USER, _fixed, _optimizable
 
 NAME = "zoned"
@@ -470,6 +470,17 @@ def test_a_scheme_saved_without_a_low_frequency_axis_builds_on_the_formal_search
     assert snapshot.scene.low_frequency_axis is LowFrequencyAxis.SEARCH_48 and snapshot == formal
     assert argv[argv.index("--slot") + 1] == str(slot_dir(data_dir, formal)) and view["slot_key"] == slot_key(formal)
     assert (data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8") == saved
+
+
+def test_build_snapshot_keeps_the_saved_bytes(tmp_path: Path) -> None:
+    """抓換行混雜的方案檔：建替身的快照被讀寫換成 LF（跟搜尋開跑同一個讀法，#1349 審查）。"""
+    data_dir, launcher, _, builds = _fake(tmp_path)
+    saved = data_dir / "schemes" / f"{NAME}.json"
+    raw = mixed_newlines(json.loads(saved.read_text(encoding="utf-8")))
+    saved.write_bytes(raw)
+    builds.start(NAME, QUICK)
+    argv = launcher.launched[0][1]
+    assert Path(argv[argv.index("--scheme") + 1]).read_bytes() == raw
 
 
 def test_states_from_files_and_service(tmp_path: Path) -> None:
