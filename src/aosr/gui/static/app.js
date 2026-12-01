@@ -1,6 +1,9 @@
 /* 只收表單並畫伺服器給的座標；圖形運算只做 SVG 縮放。 */
 let scheme;
 let openedId = null;
+// 開著那一份在伺服器上的版本（方案檔加做法檔，/api/schemes 讀與存都回）：存回同一份時帶著（If-Match），別的分頁先存過、
+// 刪掉了就被擋（409、code changed），這一頁的改動另存成新的一份，不蓋掉別人的（Astra 補審 #1443 第 1 條）。
+let openedVersion = null;
 let runId;
 let timer;
 let otherTimer;
@@ -52,7 +55,8 @@ async function reply(pending) {
 async function api(path, method = "GET", body, headers = {}) {
   const {response, data} = await reply(fetch(path, {method, headers: {"Content-Type": "application/json", ...headers},
     body: body === undefined ? undefined : JSON.stringify(body)}));
-  if (!response.ok) throw new Error(data.error || problemLines(data.problems));
+  // code：伺服器給的代號（changed 別的分頁改過、busy 正在算或算好了），自動存檔照它另存成新的一份。
+  if (!response.ok) throw Object.assign(new Error(data.error || problemLines(data.problems)), {code: data.code, status: response.status});
   return data;
 }
 function errorText(error) {
@@ -653,11 +657,12 @@ function autosaveTarget() {
   return formRunning() || finishedNames.has(openedId) ? nextFreeName(openedId) : null;
 }
 // study → study-2 → study-3：清單上有的、算過的都跳過。撞到封存區留著的名字（伺服器回 409）由 runAutosave 換下一個再試。
-// 名字最長 200 字（伺服器的上限）：加了尾碼超過就把前面截短；尾碼大到加一不會變（超過安全整數）就從 2 重數。
+// 名字最長 200 字（伺服器的上限）：加了尾碼超過就把前面截短。尾碼用 BigInt 數：一般數字到 2^53 加一不會變，
+// 換名字重試時就一直拿到同一個、分頁卡死（Astra 補審 #1443 第 8 條）；尾碼長到放不進名字才從 2 重數。
 function nextFreeName(name, skip = new Set()) {
   const [, base, number] = name.match(/^(.*?)(?:-(\d+))?$/);
-  const start = Number(number ?? 1) + 1;
-  for (let n = Number.isSafeInteger(start) ? start : 2; ; n += 1) {
+  const start = BigInt(number ?? 1) + 1n;
+  for (let n = String(start).length < 190 ? start : 2n; ; n += 1n) {
     const tail = `-${n}`, next = base.slice(0, 200 - tail.length) + tail;
     if (!schemeNames.includes(next) && !finishedNames.has(next) && !skip.has(next)) return next;
   }
@@ -679,9 +684,10 @@ function autosaveWanted(leaving) {
   return Boolean(scheme && openedId !== null && !inputBusy && !deleting && (leaving || !newSchemePending) && formHasEdits()
     && (leaving || (!stillTyping() && !window.pendingRoomResize?.())));
 }
-async function runAutosave(leaving = false) {
+// retry：明確離開（換方案、開新的）前那一次，上一次沒存成、之後沒再改也再試一次——服務恢復了就存得進去（Astra 補審 #1443 第 6 條）。
+async function runAutosave(leaving = false, retry = false) {
   if (autosaving) return autosaving;
-  if (!autosaveWanted(leaving) || (autosaveStuck && stuckAt === autosaveMark())) return null;
+  if (!autosaveWanted(leaving) || (!retry && autosaveStuck && stuckAt === autosaveMark())) return null;
   autosaving = (async () => {
     const stuckBefore = autosaveStuck, mark = autosaveMark();
     try {
@@ -690,22 +696,28 @@ async function runAutosave(leaving = false) {
       const cut = window.pendingMirrorCut();
       if (cut) await cut;
       const from = openedId, skip = new Set();
-      let target = autosaveTarget(), stored;
+      let target = autosaveTarget(), stored, kept = null;
       for (let tries = 0; ; tries += 1) {
         try {
           stored = target ? await storeSchemeAs(target, true) : await storeScheme(true);
           break;
         } catch (error) {
+          // 存回原名被擋：別的分頁改過或刪掉了（changed）、別的分頁開算了（busy）。這一頁的改動另存成新的一份，
+          // 不蓋過去、也不卡在「沒存成」（Astra 補審 #1443 第 1、2 條）。
+          if (!target && tries < 20 && ["changed", "busy"].includes(error.code)) { kept = error.code; target = nextFreeName(from, skip); continue; }
           if (!target || tries >= 20 || !/已經有叫/.test(errorText(error))) throw error;
           skip.add(target); target = nextFreeName(from, skip);
         }
       }
+      // 存的路上又改了（舊的那一份圖面檢查晚到沒過）：不算卡住，下一秒照新的再存（Astra 補審 #1443 第 5 條）。
+      if (!stored && autosaveMark() !== mark) return;
       if (!stored) { autosaveStuck = planProblems || "圖面檢查沒過"; stuckAt = mark; return; }
       // 方案存好、每一區的做法沒存成（storeScheme 已經在訊息列講了原因）：照「沒存成」算，不每秒重送。
       autosaveStuck = zoneDesignSaved ? "" : $("messages").textContent || "每一區的做法沒存成";
       if (autosaveStuck) { stuckAt = mark; return; }
       autosavedAt = new Date();
-      if (target) say(`「${from}」算過了，留著比較；改的存成新的一份「${target}」`, "ok");
+      if (kept === "changed") say(`「${from}」在別的分頁改過或刪掉了；這一頁的改動另存成「${target}」`, "notice");
+      else if (target) say(`「${from}」算過了，留著比較；改的存成新的一份「${target}」`, "ok");
       // 存好之後重讀清單：讀不到只是選單晚一點更新，方案已經存好，不能說成「沒自動存成」（審查 #1443）。
       try { await loadSchemeList(); refreshHome(); } catch { /* 下一次存檔或換頁再讀 */ }
       try { await loadResultList(); } catch { /* 清單讀不到只是選單少一句，方案已經存好 */ }
@@ -728,35 +740,43 @@ async function runAutosave(leaving = false) {
 async function flushAutosave() {
   for (let round = 0; round < 3; round += 1) {
     while (autosaving) await autosaving;
-    if (!autosaveWanted(true) || (autosaveStuck && stuckAt === autosaveMark())) return;
-    await runAutosave(true);
+    if (!autosaveWanted(true) || (round > 0 && autosaveStuck && stuckAt === autosaveMark())) return;
+    await runAutosave(true, round === 0);
   }
 }
 window.flushAutosave = flushAutosave;
 window.autosaveStuck = () => autosaveStuck;
+// 方案存好之後送做法：帶著方案那一支回的版本，寫好了換成做法那一支回的版本（做法也算在版本裡）。
+async function sendDesignVersioned(taken, version) {
+  const written = await taken.sendDesign(version);
+  if (taken.samePage() && written?.version) openedVersion = written.version;
+}
 // 存方案與每一區做法（呼叫的人已經拿著鎖）；存成回方案代號與伺服器那一句，圖面檢查沒過回 null。
 // quiet 是自動存檔那一次：平面圖檢查照自動檢查的規矩寫訊息列，存好了不另外講（頁底那一格寫時間）。
 async function storeScheme(quiet = false) {
   const taken = pressedCopy();
   const document = taken.document;
-  const headers = openedId === null || openedId !== document.scheme_id ? {"If-None-Match": "*"} : {};
+  const same = openedId !== null && openedId === document.scheme_id;
+  const headers = !same ? {"If-None-Match": "*"} : openedVersion ? {"If-Match": openedVersion} : {};
   // 圖面檢查連不上也算沒過（#1265 單元 6 第二趟發現 4）：原因寫進訊息列，一樣回 null。
   let passed;
-  try { passed = quiet ? await autosavePlanCheck(document) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
+  try { passed = quiet ? await autosavePlanCheck(document, taken) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
   if (!passed) return null;
   const saved = await api(`/api/schemes/${encodeURIComponent(document.scheme_id)}`, "PUT", document, headers);
   if (taken.samePage()) {
-    openedId = document.scheme_id;
+    openedId = document.scheme_id; openedVersion = saved.version ?? null;
     // 按下去的存檔（計算、開始挑材料）存好了：「清掉這一面的切法」的復原只到下一個改動之前（#1265 單元 3 審查真錯 3）。
     // 自動存檔不收：清掉之後一秒內就存了，復原那一句要留到下一個改動（復原了再自動存一次就好）。
     if (!quiet) window.forgetClearUndo();
   }
   if (!quiet) say(saved.message, "ok");
   // 每一區的做法跟著方案存（#1105）；方案已經存好，做法沒存成要照講、不算存檔失敗。
+  // 做法被擋在「別的分頁改過」「正在算」（changed、busy）就往上丟：自動存檔照代號另存成新的一份（Astra 補審 #1443 第 2 條）。
   try {
-    await taken.sendDesign();
+    await sendDesignVersioned(taken, saved.version);
     if (taken.samePage() && taken.sameEdits()) { runEdited = false; dirtyField = ""; }
   } catch (error) {
+    if (["changed", "busy"].includes(error.code)) throw error;
     say(`${saved.message}；每一區的做法沒存成：${errorText(error)}`, "notice");
   }
   renderInputBars();
@@ -805,12 +825,12 @@ async function openScheme(name, held = false, quiet = false) {
   }
   // 每一區的做法跟著方案讀（#1105）；材料庫可能在別的分頁改過，一起重讀。三樣都在鎖頁期間讀完，
   // 成功才同步套上：不准在表單已換、做法還沒換的空檔放使用者按「儲存」。
-  let zoneState;
+  let zoneState, version = null;
   if (!await changeInputScheme(async () => {
     // 方案讀得到才讀做法：做法那一頁要拿方案比對分區，方案壞了它也只會回錯，不多打一個注定失敗的請求。
     const opened = await api(`/api/schemes/${encodeURIComponent(name)}`);
     const [design, library] = await Promise.all([fetchZoneDesign(name), fetchZoneLibrary()]);
-    zoneState = {design, library};
+    zoneState = {design, library}; version = opened.version ?? null;
     return opened.scheme;
   }, held)) {
     // 存著的那一份現在檢查不過（或讀不出）：表單維持原樣，原因寫在訊息列（changeInputScheme 剛寫的），也寫在「打開」旁邊。
@@ -830,7 +850,7 @@ async function openScheme(name, held = false, quiet = false) {
   renderWalls();
   // 第 2 段先看前牆（#1265 單元 5c，elevation.js 的 showFrontWall；分不出前後就照舊）。
   window.showFrontWall();
-  openedId = name;
+  openedId = name; openedVersion = version;
   runEdited = false; dirtyField = "";
   autosavedAt = null; autosaveStuck = ""; stuckAt = null;  // 頁底「已自動存好 HH:MM」講的是這一份，不沿用上一份的時間
   $("result-link").hidden = true;
@@ -974,13 +994,13 @@ function markInputReady() {
 async function storeSchemeAs(name, quiet = false) {
   // 先抄、後等：存成新名字的是那一刻表單上那一份（#1187）。
   const taken = pressedCopy(name);
-  if (!await (quiet ? autosavePlanCheck(taken.document) : refreshPlan(taken.document))) return null;
+  if (!await (quiet ? autosavePlanCheck(taken.document, taken) : refreshPlan(taken.document))) return null;
   // 方案代號欄只顯示現在開著哪一份：伺服器存好了才換成新名字，存失敗就維持原樣。
   const saved = await api(`/api/schemes/${encodeURIComponent(name)}`, "PUT",
     {...taken.document, scheme_id: name}, {"If-None-Match": "*"});
   if (taken.samePage()) {
     const from = scheme.scheme_id;
-    scheme.scheme_id = name; $("save-id").value = name; openedId = name;
+    scheme.scheme_id = name; $("save-id").value = name; openedId = name; openedVersion = saved.version ?? null;
     window.roomRangeRenamed?.(from, name);  // 01 的房型範圍跟著新名字走
     // 拿鎖存成新名字：舊方案清掉前的區不准復原進新方案（#1265 單元 3 審查真錯 3）。自動存檔存成新的一份（算過的留著比較）
     // 是同一份表單換名字，清掉前的區就是這一份的，復原照留。
@@ -989,7 +1009,7 @@ async function storeSchemeAs(name, quiet = false) {
   }
   if (!quiet) say(saved.message, "ok");
   try {
-    await taken.sendDesign();
+    await sendDesignVersioned(taken, saved.version);
     if (taken.samePage() && taken.sameEdits()) { runEdited = false; dirtyField = ""; }
   } catch (error) {
     say(`${saved.message}；每一區的做法沒存成：${errorText(error)}`, "notice");
@@ -1188,7 +1208,7 @@ async function deleteHeld(name, current) {
     schemeNames = schemeNames.filter(item => item !== name);
     if (current) {
       // 刪掉的那一份沒存的改動跟著丟。
-      openedId = null; runEdited = false; dirtyField = "";
+      openedId = null; openedVersion = null; runEdited = false; dirtyField = "";
       try { await loadSchemeList(); } catch (error) { listProblem = errorText(error); }
       await openAfterDelete(listProblem);
     }
@@ -1479,10 +1499,13 @@ let planSeq = 0;
 // 自動存檔存之前的那一次平面圖檢查：只問伺服器收不收，不動畫面（不換頂條判決的序號、不重問限制、不重畫平面圖、不寫訊息列）。
 // 畫面上的判決由改定那一下的自動檢查（refreshPlan）負責；自動存檔要是也走那一條，會把使用者那一次檢查作廢、
 // 重畫正在打字的那一格（雲端 verify 三跑看到的）。沒過才照一般那一條畫出來講原因（同一份沒再改就不再問，見 runAutosave）。
-async function autosavePlanCheck(document) {
+// taken：拍快照那一份（pressedCopy）。沒過、而回覆晚到時表單已經又改了：舊快照的問題不畫上去——refreshPlan 會拿到最新的序號，
+// 把新版的檢查結果換成舊問題、平面圖清掉（Astra 補審 #1443 第 5 條）。下一秒照新的再存、再檢查。
+async function autosavePlanCheck(document, taken) {
   const {response} = await reply(fetch("/api/plan", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify(document)}));
   if (response.ok) return true;
+  if (taken && !(taken.samePage() && taken.sameEdits())) return false;
   await refreshPlan(document, true);
   return false;
 }

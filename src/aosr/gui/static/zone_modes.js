@@ -193,7 +193,7 @@ function prepareZoneDesignSave(name) {
   if (zoneDesignBroken) return async () => { throw new Error("原本的設計設定讀不到，這次沒存每一區的做法（免得蓋掉原本存的）"); };
   const touched = zoneDesign && designHasContent(zoneDesign);
   // 沒內容、也沒存過：不寫檔。那一頁要是標過「改的還沒存」（例如左右對稱關了又開回來，#1206），這裡一樣要清掉那一句。
-  if (!touched && !zoneDesignStored) return async () => { zoneDesignWritten(mark); };
+  if (!touched && !zoneDesignStored) return async () => { zoneDesignWritten(mark); return null; };
   const design = structuredClone(designForEdit());
   // 送出那一刻的設計設定長什麼樣：存好回來時畫面上的已經又改過（自動存檔不鎖頁），就不拿送出的那一份蓋回去（審查 #1443 第 2 條）。
   const sent = JSON.stringify(zoneDesign);
@@ -213,8 +213,9 @@ function prepareZoneDesignSave(name) {
     }
   }
   const generation = zoneDesignGeneration;
-  return async () => {
-    await api(`/api/designs/${encodeURIComponent(name)}`, "PUT", design);
+  // version：方案那一支剛存好回的版本（做法也算在裡面），帶著它寫，別的分頁先改過就被擋（Astra 補審 #1443 第 1 條）；回伺服器那一句。
+  return async version => {
+    const written = await api(`/api/designs/${encodeURIComponent(name)}`, "PUT", design, version ? {"If-Match": version} : {});
     zoneDesignWritten(mark);
     if (generation === zoneDesignGeneration) {
       if (JSON.stringify(zoneDesign) === sent) {
@@ -223,6 +224,7 @@ function prepareZoneDesignSave(name) {
       }
       zoneDesignStored = true; zoneDesignNote = "";
     }
+    return written;
   };
 }
 // 各面交給搜尋的區有幾塊（只算現在切法裡還在的區）。

@@ -18,8 +18,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from tests.engine._gui_cache import gui_startup_identity_memo
 from tests.engine._input_page_steps import open_example_scheme
-from aosr.gui.app import (STATIC, GuiSettings, _is_json_media_type, _read_scheme,
+from aosr.gui.app import (STATIC, GuiSettings, _is_json_media_type,
                           _require_scheme_id, create_app, repo_root)
+from aosr.gui.scheme_store import read_scheme as _read_scheme
 from aosr.gui.jobs import JobManager
 from aosr.reporting.validation import SchemeValidationError
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
