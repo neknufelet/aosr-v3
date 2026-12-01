@@ -54,7 +54,7 @@ def test_existing_whole_construction_guards_also_refuse_rectangles() -> None:
 
 def test_web_python_load_reads_rectangle_file_with_every_zone(tmp_path: Path) -> None:
     """讀磁碟上的分區方案（#1083）：每一區原樣讀回，最後一區改過的材料也在，不是只留第一區。"""
-    from aosr.gui.app import _read_scheme
+    from aosr.gui.scheme_store import read_scheme as _read_scheme
 
     document = _last_zone_changed()
     path = tmp_path / "rectangles.json"

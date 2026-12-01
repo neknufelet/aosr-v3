@@ -231,13 +231,17 @@ def test_zone_routes_refuse_whole_walls_old_physics_cut_originals_and_missing_or
         assert client.post(start, json={}).status_code == 409
         six = Scheme.model_validate(small_scheme().model_dump(mode="json") | {"scheme_id": "orig6"})
         (tmp_path / "schemes" / "orig6.json").write_text(six.model_dump_json())
-        pointed = DesignSettings(scheme_id=design.scheme.scheme_id, original_scheme_id="orig6").model_dump(mode="json")
-        assert client.put(f"/api/designs/{design.scheme.scheme_id}", json=pointed).status_code == 200
+        # 這一份已經有結果（算好的那一份是比較基準）：做法端點不准改它（Astra 補審 #1443 第 2 條），考卷照存檔的樣子直接寫做法檔。
+        designs = tmp_path / "designs"
+        designs.mkdir(exist_ok=True)
+        pointed = DesignSettings(scheme_id=design.scheme.scheme_id, original_scheme_id="orig6")
+        (designs / f"{design.scheme.scheme_id}.json").write_text(pointed.model_dump_json())
+        assert client.put(f"/api/designs/{design.scheme.scheme_id}",
+                          json=pointed.model_dump(mode="json") | {"original_scheme_id": "orig"}).json()["code"] == "busy"
         laid = client.get(zones).json()  # 六個數字的原方案照它的牆鋪（不用表單外重建材料），逐區表照出
         assert laid["state"] == "design_stale" and any("照原方案「orig6」" in row["baseline_source"] for row in laid["rows"])
         settings = DesignSettings(scheme_id=design.scheme.scheme_id, original_scheme_id="orig")
-        saved = client.put(f"/api/designs/{design.scheme.scheme_id}", json=settings.model_dump(mode="json"))
-        assert saved.status_code == 200, saved.text
+        (designs / f"{design.scheme.scheme_id}.json").write_text(settings.model_dump_json())
         refused = client.get(zones).json()
         assert refused["state"] == "refused" and "劃過設計的「b」" in refused["state_text"] and not refused["can_start"]
         assert {(row["baseline"], row["baseline_source"]) for row in refused["rows"]} == {("—", "—")}

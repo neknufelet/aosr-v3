@@ -110,8 +110,9 @@ async function canLeaveForm() {
 }
 function bindBars() {
   const guardLeave = event => {
-    const link = event.target.closest("a");
-    if (!link || link.hash || !formHasEdits() || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest?.("a[href]");
+    if (!link || event.defaultPrevented || link.hash || link.target === "_blank" || link.hasAttribute("download") || !formHasEdits()
+        || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     // 別的動作拿著鎖（存檔、開算）就不走：canLeaveForm 在鎖著時回真是給「打開」那條路自己講被擋的，連結沒有那一段（審查 #1443 第 5 條）。
     const busy = () => { if (inputBusy) say(`${busyWords}，等它做完再按一次`, "notice"); return inputBusy; };
@@ -123,8 +124,10 @@ function bindBars() {
       location.assign(target.href);
     });
   };
-  // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問；右卡「看結果」、04 的「搜尋紀錄 ▸」也一樣。
-  for (const nav of document.querySelectorAll(".app-top, #to-step-02, #room-upload, #room-result-link, #results-searches")) nav.addEventListener("click", guardLeave);
+  // 同一個分頁離開這一頁的每一個連結（外框頂列、左功能列、右卡「看結果」、04 的「搜尋紀錄 ▸」、結果抽屜每一列的「看」…）
+  // 都先問：掛在整頁上，後來才長出來的連結也攔得到——以前一個一個掛，抽屜的「看」漏了，沒存的改動直接丟掉（Astra 補審 #1443 第 3 條）。
+  // 頁內自己處理的連結（先 preventDefault 的）不管。
+  document.addEventListener("click", guardLeave);
   $("scheme-menu-button").onclick = toggleMenu;
   $("scheme-menu-button").disabled = false;
   $("scheme-menu-button").onkeydown = event => {
