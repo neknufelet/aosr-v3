@@ -16,6 +16,10 @@ from aosr.scoring.timbre_jax import ResponseConstants
 from aosr.scoring.timbre_cost_jax import CostConstants, PairConstants, ShapeConstants
 
 
+# 只有非長方形房間才有內容的欄：空的時候不進評分常數指紋，長方體那一路的指紋照舊（舊帳本續跑照收）。
+PLAN_ONLY_FIELDS = ('fixed_patch_ids', 'fixed_normal', 'fixed_late_alpha')
+
+
 class SixCategoryConstants(NamedTuple):
     """面片、路徑、兩組低頻尺與各類設定，沒有巢狀欄位。"""
 
@@ -133,6 +137,16 @@ class SixCategoryConstants(NamedTuple):
     reverb_jump_scale: NDArray[np.float64]
     reverb_logarithm_base: NDArray[np.float64]
     reverb_weights: NDArray[np.float64]
+    # 非長方形房間（#1403 第四刀 e2）的斜牆：第三階段照固定材質，不是設計面片；長方體三欄都是空的。
+    # 路徑表與晚期幾何的面片序是 patch_ids 接 fixed_patch_ids；早期每片一個角（垂直入射，局部反應），
+    # fixed_normal 是報表軸的垂直入射阻抗 (C,F_report)、fixed_late_alpha 是聯集軸的無規入射吸音率 (C,F_union)。
+    fixed_patch_ids: NDArray[np.str_]
+    fixed_normal: NDArray[np.complex128]
+    fixed_late_alpha: NDArray[np.float64]
+
+    def path_patch_ids(self) -> tuple[str, ...]:
+        """路徑表與晚期幾何的面片序：設計面片接斜牆。"""
+        return (*(str(x) for x in self.patch_ids), *(str(x) for x in self.fixed_patch_ids))
 
     def response(self) -> ResponseConstants:
         """重建既有核心吃的常數，不重新求值。"""

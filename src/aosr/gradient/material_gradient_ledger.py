@@ -46,7 +46,7 @@ from aosr.gradient.boundary import partition_identity
 from aosr.gradient.surrogate_guard import require_matching_patches
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.scoring.gradient_objective_jax import GradientObjectiveConstants
-from aosr.scoring.six_category_jax import SixCategoryConstants
+from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, ZoneRanges
 from aosr.gradient.ties import Ties, check_ties_in_surfaces
@@ -422,6 +422,8 @@ def objective_fingerprint(constants: GradientObjectiveConstants | SixCategoryCon
     digest = hashlib.sha256()
     for name, value in zip(constants._fields, constants, strict=True):
         array = np.asarray(value)
+        if name in PLAN_ONLY_FIELDS and array.size == 0:
+            continue  # 長方體沒有斜牆：空欄不餵，指紋跟加欄之前一樣
         for part in (name.encode("utf-8"), str(array.dtype).encode("ascii"),
                      ",".join(str(size) for size in array.shape).encode("ascii"),
                      np.ascontiguousarray(array).tobytes()):
