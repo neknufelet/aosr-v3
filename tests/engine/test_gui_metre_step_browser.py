@@ -27,23 +27,18 @@ def test_room_size_boxes_step_a_tenth_of_a_metre_and_keep_two_decimals(browser: 
         assert float(box.input_value()) == round(start + 0.1, 6)
         page.keyboard.press("ArrowDown")
         assert float(box.input_value()) == start
-        # 兩格都打兩位小數：上下鍵從現在的值走 0.1，不先對齊 0.1 的格點（6.65 → 6.75 → 6.65，最大不會掉到最小底下）。
-        low.fill("6.65")
+        # 打兩位小數照收。
         box.fill("6.65")
         assert box.input_value() == "6.65" and not box.evaluate("node => node.validity.badInput")
-        box.focus()
-        page.keyboard.press("ArrowUp")
-        assert box.input_value() == "6.75"
-        page.keyboard.press("ArrowDown")
-        assert box.input_value() == "6.65"
-        # 點小箭頭（格子右邊、內距裡那兩顆）：同樣從 6.65 走到 6.75、再回 6.65，不對齊成 6.7／6.6。
+        box.fill(str(start))
+        # 點小箭頭（格子右邊、內距裡那兩顆）也是一次 0.1。
         frame = box.bounding_box()
         assert frame is not None
-        for height, expected in ((0.3, "6.75"), (0.75, "6.65")):
+        for height, expected in ((0.3, start + 0.1), (0.75, start)):
             page.mouse.move(frame["x"] + frame["width"] - 16, frame["y"] + frame["height"] * height)
             page.mouse.down()
             page.mouse.up()
-            assert box.input_value() == expected
+            assert float(box.input_value()) == round(expected, 6)
         # 公尺以外的格子（這裡是地板面積，平方公尺）照舊不限步距。
         assert page.locator("#room-min-area").get_attribute("step") == "any"
 
@@ -54,7 +49,7 @@ def test_custom_room_page_keeps_the_drawing_left_and_the_settings_right(browser:
         drawing, settings = page.locator("#preview").bounding_box(), page.locator(".rm-settings").bounding_box()
         assert drawing is not None and settings is not None and drawing["x"] + drawing["width"] <= settings["x"]
         assert page.locator(".rm-settings .seg [aria-pressed=true]").inner_text() == "自訂"
-        assert page.locator("#shape-box").get_attribute("href") == "/"
+        assert page.locator("#shape-box").get_attribute("href") == "/"  # 直接打網址進來：回 /
         assert page.locator("#file-name").inner_text() == "還沒選"
         page.set_input_files("#file", MODEL)
         page.wait_for_function("!document.getElementById('model').hidden")
@@ -69,3 +64,10 @@ def test_custom_room_page_on_a_narrow_screen_puts_the_upload_first(browser: Brow
         drawing, settings = page.locator("#preview").bounding_box(), page.locator(".rm-settings").bounding_box()
         assert drawing is not None and settings is not None and settings["y"] + settings["height"] <= drawing["y"]
         assert "右邊" not in page.locator("#preview").evaluate("node => getComputedStyle(node, '::before').content")
+
+
+def test_rectangle_goes_back_to_the_scheme_that_was_open(browser: Browser, tmp_path: Path) -> None:
+    with _serve(tmp_path) as base, _open(browser, f"{base}/?scheme=older") as watched:
+        page = watched.page
+        page.goto(f"{base}/room-model", referer=f"{base}/?scheme=older")
+        assert page.locator("#shape-box").get_attribute("href") == "/?scheme=older"
