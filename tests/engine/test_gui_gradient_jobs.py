@@ -510,22 +510,24 @@ def test_restarted_web_server_reattaches_from_files(tmp_path: Path) -> None:
     assert (folder / folder_files.STOP_FILE).is_file()
 
 
-def test_whole_wall_fixture_finds_its_surrogate(tmp_path: Path) -> None:
-    """抓舊格式夾具把替身放進空軸那格、預覽查 48 點那格（found=False），整面一區那條路就沒人考到開跑。"""
-    data_dir = _data(tmp_path, "whole", {"x0": {"whole_wall": "search"}})
-    assert _scheme("whole").scene.low_frequency_axis is LowFrequencyAxis.SEARCH_48
-    surrogate = cast(Record, _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())["surrogate"])
-    assert surrogate["found"] is True
-
-
-def test_a_scheme_without_an_axis_previews_and_starts_on_the_formal_search_axis(tmp_path: Path) -> None:
-    """抓網頁存的空軸方案：預覽找不到 48 點那格的替身，或開跑把空軸的原檔寫進快照（命令列開跑前一定拒收，#1348）。"""
-    data_dir = _data(tmp_path)
+def _without_axis(data_dir: Path) -> bytes:
+    """把磁碟上的方案改成網頁方案輸入頁存的樣子（沒有低頻軸）；替身照舊在 48 點那格。回改好的原檔位元組。"""
     saved = data_dir / "schemes" / f"{NAME}.json"
     document = json.loads(saved.read_text(encoding="utf-8"))
-    document["scene"]["low_frequency_axis"] = None
+    document["scene"].pop("low_frequency_axis", None)
     saved.write_text(json.dumps(document), encoding="utf-8")
-    before = saved.read_bytes()
+    return saved.read_bytes()
+
+
+@pytest.mark.parametrize(("kind", "design"), [("zoned", SEARCH), ("whole", {"x0": {"whole_wall": "search"}})])
+def test_a_scheme_without_an_axis_previews_and_starts_on_the_formal_search_axis(
+        tmp_path: Path, kind: str, design: dict[str, dict[str, str]]) -> None:
+    """抓網頁存的空軸方案（分區與舊格式整面牆兩種）：預覽找不到 48 點那格的替身、開跑拋要先建替身，
+    或開跑把空軸的原檔寫進快照（命令列開跑前一定拒收，#1348）；方案檔本身不准改。
+    舊格式夾具以前提早回傳、沒補軸，替身放進空軸那格，這條路就沒人考到（#1349 審查）。"""
+    data_dir = _data(tmp_path, kind, design)
+    assert _scheme(kind).scene.low_frequency_axis is LowFrequencyAxis.SEARCH_48
+    before = _without_axis(data_dir)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
     assert cast(Record, jobs.preview(NAME, GradientRequest())["surrogate"])["found"] is True
@@ -533,21 +535,27 @@ def test_a_scheme_without_an_axis_previews_and_starts_on_the_formal_search_axis(
     argv = launcher.launched[0][1]
     snapshot = Path(argv[argv.index("--scheme") + 1])
     assert snapshot == data_dir / "gradient" / str(view["job_id"]) / "scheme.json"
-    root = data_dir / "gradient" / str(view["job_id"]) / "root"
-    accepted = _start_scheme(root, snapshot)
-    assert accepted.scene.low_frequency_axis is LowFrequencyAxis.SEARCH_48 and accepted == _scheme()
-    assert argv[argv.index("--surrogate") + 1] == str(surrogate_path(data_dir, _scheme()))
-    assert saved.read_bytes() == before
+    accepted = _start_scheme(data_dir / "gradient" / str(view["job_id"]) / "root", snapshot)
+    assert accepted.scene.low_frequency_axis is LowFrequencyAxis.SEARCH_48 and accepted == _scheme(kind)
+    assert argv[argv.index("--surrogate") + 1] == str(surrogate_path(data_dir, _scheme(kind)))
+    assert (data_dir / "schemes" / f"{NAME}.json").read_bytes() == before
+
+
+def mixed_newlines(document: object) -> bytes:
+    """同一份 JSON 混用 LF、CRLF、單獨 CR：照文字讀（萬用換行）會全變 LF，快照就跟原檔不同。"""
+    lines = json.dumps(document, indent=2).split("\n")
+    ends = ("\n", "\r\n", "\r")
+    return "".join(line + ends[index % 3] for index, line in enumerate(lines)).encode()
 
 
 def test_snapshot_keeps_the_saved_bytes(tmp_path: Path) -> None:
-    """抓 CRLF 換行的方案檔：快照被讀寫換成 LF，雜湊跟原檔不同（命令列記的 scheme_sha256 對不回網頁存的那一份）。"""
+    """抓換行混雜的方案檔：快照被讀寫換成 LF，雜湊跟原檔不同（命令列記的 scheme_sha256 對不回網頁存的那一份）。"""
     data_dir = _data(tmp_path)
     saved = data_dir / "schemes" / f"{NAME}.json"
-    crlf = json.dumps(json.loads(saved.read_text(encoding="utf-8")), indent=2).replace("\n", "\r\n").encode()
-    saved.write_bytes(crlf)
+    raw = mixed_newlines(json.loads(saved.read_text(encoding="utf-8")))
+    saved.write_bytes(raw)
     view = _jobs(data_dir, FakeLauncher()).start(NAME, GradientRequest())
-    assert (data_dir / "gradient" / str(view["job_id"]) / "scheme.json").read_bytes() == crlf
+    assert (data_dir / "gradient" / str(view["job_id"]) / "scheme.json").read_bytes() == raw
 
 
 def test_saved_scheme_changes_do_not_touch_the_running_snapshot(tmp_path: Path) -> None:
