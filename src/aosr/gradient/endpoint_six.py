@@ -216,7 +216,7 @@ def score_comparison(context: ScoringContext, model: ReducedModel, designs: tupl
         for index, frequency in enumerate(model.frequencies_hz):
             k2, coefficients = system_coefficients(frequency, dict(zip(model.patch_keys, rows[:, index], strict=True)),
                 density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s, patch_keys=model.patch_keys)
-            reduced_rows.append(evaluate_reduced(model.matrices, k2, coefficients))
+            reduced_rows.append(evaluate_reduced(model.matrices, k2, coefficients, model.fixed_coefficients_at(frequency)))
         reduced = np.asarray(reduced_rows)
     cpu = jax.local_devices(backend="cpu")[0]
     z_fem, z_normal, z_early, z_paris = (jax.device_put(jnp.asarray(z, dtype=jnp.complex128), device=cpu) for z in impedances)

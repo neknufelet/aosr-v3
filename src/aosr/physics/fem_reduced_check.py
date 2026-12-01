@@ -113,7 +113,7 @@ def spot_check_reduced(model: ReducedModel, operators: FullOperators, impedances
             k_squared, coefficients = system_coefficients(
                 frequency, walls, density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s,
                 patch_keys=model.patch_keys)
-            reduced.append(evaluate_reduced(model.matrices, k_squared, coefficients))
+            reduced.append(evaluate_reduced(model.matrices, k_squared, coefficients, model.fixed_coefficients_at(frequency)))
     with np.errstate(divide="ignore", invalid="ignore"):
         difference = np.abs(20.0 * np.log10(np.abs(reduced) / np.abs(full)))
     maximum = float(np.max(difference))
@@ -229,7 +229,8 @@ def _compared(model: ReducedModel, operators: FullOperators, holdouts: Sequence[
                 k_squared, coefficients = system_coefficients(
                     frequency, walls_at(rows, index), density_kg_m3=model.density_kg_m3,
                     sound_speed_m_s=model.sound_speed_m_s, patch_keys=model.patch_keys)
-                reduced[material, index] = evaluate_reduced(model.matrices, k_squared, coefficients)
+                reduced[material, index] = evaluate_reduced(model.matrices, k_squared, coefficients,
+                                                            model.fixed_coefficients_at(frequency))
     frequency_db = np.max(np.abs(20.0 * np.log10(np.abs(reduced) / np.abs(full))), axis=(0, 1, 2))
     bands = third_octave_bands(axis)
     complete = _band_db(bands, full, reduced, partial=False)
