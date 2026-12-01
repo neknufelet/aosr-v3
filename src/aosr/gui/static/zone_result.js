@@ -1,7 +1,8 @@
 /* 結果頁的分區附表（#1092）：逐區表、原牆基準、改善多少。字與數字都由伺服器排好，這裡只照印。
    node／tableElement 借 results.js 的（同一頁的一般腳本共用全域）。
-   查附表（GET）不會開算；只有按「算原牆基準」才開。算中只輪詢那一筆計算的狀態（輕），算完才重讀整份附表。 */
-let zonePollTimer;
+   查附表（GET）不會開算。原牆自動算（KKT 12-01，沒有按鈕）：伺服器說 auto_start（還沒有可比的那一份、也不是自動重開過
+   還沒算成的）就由這一頁自己送一次開算，同一次打開只送一次。算中只輪詢那一筆計算的狀態（輕），算完才重讀整份附表。 */
+let zonePollTimer, zoneAutoStarted = false;
 // 位置與尺寸、原牆基準與它怎麼來，各併成一格兩行（伺服器的字照原樣接，不另外算）。
 // 材料兩格先寫名字，收位後的工程參數收在「參數」裡（#1119）；沒有參數的格（同左、—）不出細節。
 function materialDetail(cell, detail) {
@@ -96,10 +97,7 @@ function drawZoneResult(runId, data) {
   $("zone-notes").replaceChildren(...data.notes.map((text) => node("p", text)));
   $("zone-rows").replaceChildren(zoneRowsTable(data.rows));
   $("zone-state").textContent = data.state_text;
-  if (!data.running) $("zone-start-state").textContent = "";
-  $("zone-baseline-start").hidden = !data.can_start;
-  $("zone-baseline-start").disabled = false;
-  $("zone-baseline-start").onclick = () => startZoneBaseline(runId);
+  if (data.state === "done") $("zone-start-state").textContent = "";
   $("zone-baseline-link").hidden = !data.baseline_result_url;
   if (data.baseline_result_url) $("zone-baseline-link").querySelector("a").href = data.baseline_result_url;
   const improvement = data.improvement;
@@ -110,6 +108,7 @@ function drawZoneResult(runId, data) {
   clearTimeout(zonePollTimer);
   if (data.running && data.baseline_run_id) zonePollTimer = setTimeout(() => pollZoneBaseline(runId, data.baseline_run_id), 5000);
   window.drawFirstLayerZones?.(data);  // 第一層（result_summary.js）：施工清單、原牆那一框
+  if (data.auto_start && !zoneAutoStarted) { zoneAutoStarted = true; startZoneBaseline(runId); }
 }
 async function loadZoneResult(runId) {
   let response, data;
@@ -139,22 +138,22 @@ async function pollZoneBaseline(runId, baselineRunId) {
   }
   loadZoneResult(runId);
 }
-// 按下就停用：再按一次會多開一份半小時的計算；沒開始才放回來。
+// 自己開一次原牆（同一次打開只開一次）：開了、或伺服器說現在不用開（409：別人剛開了、已經在算）都重讀附表，
+// 照伺服器的狀態走；其餘開不了的把原因寫在原牆那一行（第一層）與這一節。
 async function startZoneBaseline(runId) {
-  const trigger = $("zone-baseline-start");
-  trigger.disabled = true;
-  $("zone-start-state").textContent = "正在送出…";
   let response, data;
   try {
     response = await fetch(`/api/results/${runId}/zones/baseline`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
     data = await response.json();
   } catch {
-    trigger.disabled = false;
-    $("zone-start-state").textContent = "沒有送出：連不上網頁伺服器；確認伺服器開著再按一次";
+    zoneStartRefused("原牆沒有開始算：連不上網頁伺服器，確認伺服器開著再重新整理這一頁");
     return;
   }
-  $("zone-start-state").textContent = response.ok ? "原牆基準開始算了；算完這一節會自己換成改善多少。" :
-    (data.server_notice || data.error || `原牆基準沒有開始（網頁伺服器回應 ${response.status}）`);
-  if (!response.ok) { trigger.disabled = false; return; }
-  loadZoneResult(runId);
+  if (response.ok || response.status === 409) { loadZoneResult(runId); return; }
+  zoneStartRefused(data.server_notice || data.error || `原牆沒有開始算（網頁伺服器回應 ${response.status}）`);
+}
+function zoneStartRefused(text) {
+  $("zone-start-state").textContent = text;
+  const say = document.getElementById("baseline-say");
+  if (say) say.textContent = text;
 }

@@ -423,6 +423,48 @@ def _wait_finished(jobs: JobManager, run_id: str) -> None:
         time.sleep(0.05)
 
 
+def test_starting_or_rerunning_a_zoned_design_from_the_web_also_starts_its_baseline_once(tmp_path: Path) -> None:
+    """原牆自動算（KKT 12-01）：首頁開算分區設計、結果頁「用現在的程式重算」，同時開原牆基準（記上是哪一跑的）；
+    同內容的那一份還在算就不開第二份；每一區都跟原牆一樣的方案只開設計那一跑。計算程式等放行檔才結束，只看開了幾筆。"""
+    import sys
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    for name in ("runs", "results", "schemes"):
+        (tmp_path / name).mkdir()
+    waits = ("import sys, time; from pathlib import Path\n"
+             "release = next(up for up in Path(sys.argv[1]).resolve().parents if (up / 'runs').is_dir()) / 'release'\n"
+             "deadline = time.monotonic() + 60\n"
+             "while not release.exists() and time.monotonic() < deadline: time.sleep(0.02)")
+    design, unchanged = design_scheme(), small_scheme()
+    for scheme in (design, unchanged):
+        (tmp_path / "schemes" / f"{scheme.scheme_id}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+
+    def records() -> list[dict[str, object]]:
+        return [json.loads(path.read_text(encoding="utf-8")) for path in (tmp_path / "runs").glob("*.json")]
+
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, runner=(sys.executable, "-c", waits)))
+    try:
+        with TestClient(app, base_url="http://localhost") as client:
+            started = client.post("/api/runs", json={"scheme_id": design.scheme_id})
+            assert started.status_code == 200, started.text
+            design_run = started.json()["run_id"]
+            baseline_id = derive_baseline(design).scheme.scheme_id
+            (baseline,) = [record for record in records() if record["run_id"] != design_run]
+            assert (baseline["scheme_id"], baseline["zone_baseline_for"]) == (baseline_id, design_run)
+            (tmp_path / "results" / f"{'d' * 32}.json").write_text(
+                json.dumps({"scheme": design.model_dump(mode="json")}), encoding="utf-8")
+            rerun = client.post(f"/api/results/{'d' * 32}/rerun", json={})
+            assert rerun.status_code == 200, rerun.text
+            assert [record["scheme_id"] for record in records()].count(baseline_id) == 1  # 還在算：不開第二份
+            assert len(records()) == 3
+            plain = client.post("/api/runs", json={"scheme_id": unchanged.scheme_id})
+            assert plain.status_code == 200, plain.text
+            assert len(records()) == 4
+    finally:
+        (tmp_path / "release").touch()
+
+
 def test_adopting_a_zoned_design_starts_its_baseline_once_and_not_for_an_unchanged_one(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """第三階段「拿去算結果頁」同時開原牆基準：開一份、記上是哪一跑的基準；同內容的還在算、或有一筆算好可比就不開第二份；
