@@ -36,16 +36,37 @@ def _point(vertex: rhino3dm.Point3d) -> Vec3:
     return (float(vertex.X), float(vertex.Y), float(vertex.Z))
 
 
+def _normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3:
+    u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    v = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+    return (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+
+
+def _same_side(first: Vec3, second: Vec3) -> bool:
+    return first[0] * second[0] + first[1] * second[1] + first[2] * second[2] > 0.0
+
+
 def mesh_triangles(mesh: rhino3dm.Mesh, layer: str) -> tuple[LayerTriangle, ...]:
-    """網格的每個面拆成三角形；四邊形照 0-1-2、0-2-3 拆，頂點順序保留法線方向。"""
+    """網格的每個面拆成三角形，頂點順序保留法線方向。
+
+    四邊形照 0-1-2、0-2-3 拆；這條對角線落在四邊形外面（凹在頂點 1 或 3 的四邊形，拆出來的兩個三角形
+    一正一反）就改照 0-1-3、1-2-3 拆。固定沿 0–2 拆，凹四邊形會多出一塊不存在的面、材料面積多算
+    （Astra 補審 #1301-1）。
+    """
     # 用雙精度取點：``Vertices[i]`` 回的是單精度，離原點遠時會差到焊點距離的量級。
     points = [_point(mesh.Vertices.Point3dAt(i)) for i in range(len(mesh.Vertices))]
     triangles = []
     for index in range(len(mesh.Faces)):
         a, b, c, d = mesh.Faces[index]
-        triangles.append(LayerTriangle(layer, points[a], points[b], points[c]))
-        if c != d:
-            triangles.append(LayerTriangle(layer, points[a], points[c], points[d]))
+        if c == d:
+            triangles.append(LayerTriangle(layer, points[a], points[b], points[c]))
+            continue
+        pa, pb, pc, pd = points[a], points[b], points[c], points[d]
+        if (not _same_side(_normal(pa, pb, pc), _normal(pa, pc, pd))
+                and _same_side(_normal(pa, pb, pd), _normal(pb, pc, pd))):
+            triangles.extend((LayerTriangle(layer, pa, pb, pd), LayerTriangle(layer, pb, pc, pd)))
+        else:
+            triangles.extend((LayerTriangle(layer, pa, pb, pc), LayerTriangle(layer, pa, pc, pd)))
     return tuple(triangles)
 
 
@@ -89,6 +110,10 @@ def read_rhino_room(path: Path, max_file_bytes: int) -> RoomShell:
             # 元件定義裡面的物件（喇叭外形、標示線）不是場景裡的東西，座標也是元件自己的局部座標。
             continue
         full_path = model.Layers[obj.Attributes.LayerIndex].FullPath
+        if obj.Attributes.ActiveSpace == rhino3dm.ActiveSpace.PageSpace:
+            # 圖紙空間（出圖的版面配置）裡的東西不在房間裡，座標是紙上的；當成主聽位或牆就錯了（Astra 補審 #1301-2）。
+            skipped.append(f"圖紙空間（版面配置）裡的物件（{full_path}）")
+            continue
         top, material = _split_layer(full_path)
         geometry = obj.Geometry
         if top in (SHELL_LAYER, SOLID_LAYER):
