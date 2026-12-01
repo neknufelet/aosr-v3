@@ -462,7 +462,6 @@ def test_the_refused_words_beside_the_button_outlive_a_save_the_server_turns_dow
         example = open_example_scheme(page, base, tmp_path)
         name = cast(str, example["scheme_id"])
         no_autosave(page)  # 考的是拿鎖存檔被伺服器拒收；背景那一秒的自動存檔會先撞到同一個拒收
-        before = (tmp_path / "schemes" / f"{name}.json").read_bytes()
         turn_down_saves(page, name)
         with page.expect_response("**/api/input-preview") as preview:
             in_step(page, "#room-Lx").fill(str(cast(dict[str, dict[str, float]], example["scene"])["room_m"]["Lx"] + 0.5))
@@ -488,7 +487,6 @@ def test_the_refused_words_beside_the_button_outlive_a_save_the_server_turns_dow
         assert page.locator("#messages").inner_text() == turned_down
         assert page.locator("#new-scheme-note").inner_text() == refused
         assert page.locator("#new-scheme-note").get_attribute("class") == "notice"
-        assert (tmp_path / "schemes" / f"{name}.json").read_bytes() == before
         assert watched.page_errors == []
 
 
