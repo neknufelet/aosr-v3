@@ -332,6 +332,8 @@ function collectInputSetup() {
 }
 async function updateInputPreview() {
   if (inputBusy) return;
+  await afterRoomResize();
+  if (inputBusy) return;
   requireInputMatch(true);
   const asked = ++previewAsked;
   const sentScheme = scheme;
@@ -494,8 +496,18 @@ async function editInput(actionName, value, wall, held = false) {
   await refreshPlan();
   return true;
 }
+// 房間尺寸改定時（room_range.js 的 committed）先發 input（這兩支聽它）、緊接著發 change（elevation.js 的 resizeRoom 才開始縮分區）：
+// 先讓那一下發完，分區還在縮就等縮完再問。拿新房間配舊分區去問，回來一句過時的「座標超出牆面範圍」寫進訊息列，縮完那一次
+// 問好了也不會把它擦掉（KKT 12-01 截圖頁底那一行）。
+async function afterRoomResize() {
+  await null;
+  const resize = window.pendingRoomResize?.();
+  if (resize) { try { await resize; } catch { /* 縮放自己講失敗 */ } }
+}
 async function updateMultiples() {
   const asked = ++multiplesAsked;
+  await afterRoomResize();
+  if (asked !== multiplesAsked) return;
   const walls = formWalls().filter(name => wallMaterial(name).kind === "constant_impedance" && !measuredDrafts[name]);
   const sent = Object.fromEntries(walls.map((name) => [name, $(`wall-${name}`).value]));
   const checked = await api("/api/validate", "POST", collect());

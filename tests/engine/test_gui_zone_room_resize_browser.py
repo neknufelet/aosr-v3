@@ -81,6 +81,9 @@ def test_shrinking_past_a_middle_zone_fits_the_wall_in_proportion_instead_of_blo
         set_room(page, "Ly", "5.25")
         page.wait_for_function("!pendingRoomResize()")
         expect(in_step(page, "#elevation-size")).to_have_text("右牆 寬 5.25 × 高 3.15 公尺。分區照比例縮進牆內了")
+        # 改定房間那一下先發 input、才發 change 開始縮：照 input 先問的倍數與預覽拿新房間配舊分區，會在訊息列留一句過時的
+        # 「座標超出牆面範圍」，縮完也不擦（KKT 12-01 截圖頁底那一行）。現在等縮完才問。
+        expect(page.locator("#messages")).to_have_text("檢查通過")
         zones = _zones(page, "xL")
         assert {zone.get("id"): zone["material"] for zone in zones} == right
         assert max(cast(list[float], zone["u_m"])[1] for zone in zones) == 5.25

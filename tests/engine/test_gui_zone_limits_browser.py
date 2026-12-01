@@ -428,7 +428,7 @@ def test_a_zone_where_nothing_fits_says_each_group_once_in_the_whole_right_colum
         expect(page.locator("[id^=depth-target-x0-whole_wall-]")).to_have_count(0)
         expect(in_step(page, "#wall-zone-what-x0-whole_wall")).to_contain_text("總厚度最多 3 公分（這一塊）")
         in_step(page, "#elevation-wall-y0").click()
-        assert limits_summary(page) == [f"前牆 整面：{sentences[0]}"]
+        assert limits_summary(page) == [refusal[0].replace("前牆「整面」：", "前牆 整面：")]
         in_step(page, "#elevation-wall-x0").click()
         edit_depth(page, "x0", "whole_wall", "6")
         limits_all_clear(page)
