@@ -12,10 +12,13 @@ import pytest
 from pydantic import ValidationError
 
 from aosr.config.capabilities import CapabilityTable, load_capabilities
+from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SEED
+from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.geometry.plan_walls import CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
 from aosr.geometry.plan_zones import ZoneCell, zoned_room_shell
+from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
 from aosr.geometry.shoebox import Room, Wall
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.physics.reflection_screen import build_reflection_screen
@@ -134,7 +137,7 @@ def test_stage_two_takes_zones_on_a_plan_room(tmp_path: Path) -> None:
 
 def test_zone_edge_microns_from_a_wall_end_is_snapped_at_the_weld_distance() -> None:
     """左牆前端內推 1 cm、四角切 0.9 m：左牆端點落在 x≈0.8999984，寫在 0.9 的區界離它 1.6 µm。比網格焊接距離
-    還窄的細條會被網格焊成重疊的面（#1455），房間殼照焊接距離貼齊：左牆只剩中間那一區。"""
+    還窄的細條會被網格焊成重疊的面（#1455），房間殼照焊接距離貼齊：左牆只剩中間那一區，網格建得起來。"""
     room = Room(5.3, 4.1, 2.7)
     frame = PlanFrame("x0", room)
     depth, width = frame.depth_width()
@@ -144,6 +147,10 @@ def test_zone_edge_microns_from_a_wall_end_is_snapped_at_the_weld_distance() -> 
                          for name, u in (("a", (0.0, 0.9)), ("b", (0.9, 4.4)), ("c", (4.4, 5.3))))}
     weld = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
     loose = {t.layer for t in zoned_room_shell(plan, 2.7, limits, frame, zones).shell}
-    snapped = {t.layer for t in zoned_room_shell(plan, 2.7, limits, frame, zones, snap_m=weld).shell}
+    room_shell = zoned_room_shell(plan, 2.7, limits, frame, zones, snap_m=weld)
     assert {"left.a", "left.b"} <= loose
-    assert {layer for layer in snapped if layer.startswith("left")} == {"left.b"}
+    assert {t.layer for t in room_shell.shell if t.layer.startswith("left")} == {"left.b"}
+    mesh = generate_room_shell_mesh(room_shell, weld_m=weld, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
+                                    elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH, sound_speed_m_s=343.0,
+                                    random_seed=FEM_MESH_RANDOM_SEED)
+    assert "left.b" in mesh.layer_names  # 之前網格產生器在這裡報重疊的面停下

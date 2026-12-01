@@ -109,8 +109,9 @@ def zoned_room_shell(plan: PlanWalls, height_m: float, limits: PlanLimits, frame
 
 
 def _snap(value: float, targets: Sequence[float], tol_m: float) -> float:
-    """離某個端點不到 ``tol_m`` 就當成那個端點：平面的牆端是算出來的（差一個進位），人寫的區界常常正好對著切角。"""
-    return next((target for target in targets if abs(value - target) <= tol_m), value)
+    """離某個端點不到 ``tol_m`` 就當成最近的那個端點：平面的牆端是算出來的（差一個進位），人寫的區界常常正好對著切角。"""
+    return min((target for target in targets if abs(value - target) <= tol_m), key=lambda target: abs(value - target),
+               default=value)
 
 
 def _wall_cells(wall: str, box: str, quad: tuple[Vec3, ...], cells: Sequence[ZoneBox], height_m: float,
