@@ -263,7 +263,7 @@ def build_path_table_section(report: object, inputs: SolverInputs, *, contact_re
             sound_speed_m_s=inputs.sound_speed_m_s, density_kg_m3=inputs.density_kg_m3,
             materials_by_wall=inputs.materials_by_wall, frequencies_hz=lane.frequencies_hz,
             scattering_coefficient=lane.scattering, reflection_order_k=inputs.reflection_order_k,
-            source_model=inputs.source_model, furniture=furniture)))
+            source_model=inputs.source_model, furniture=furniture, surface_zones_by_wall=inputs.surface_zones_by_wall)))
     built = build_path_table(
         room=inputs.room,
         source=inputs.source,
