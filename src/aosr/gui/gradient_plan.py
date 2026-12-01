@@ -359,6 +359,7 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
         from aosr.gradient.cli import start_designs
         from aosr.gradient.fixed_surfaces import expanded_ranges, fixed_targets_of
         from aosr.gradient.start_config import presets_table
+        from aosr.gradient.template_rounds import target_order
         from aosr.gradient.ties import TieRefused, check_ties_against_start
         from aosr.materials.search_library import fixed_candidates, user_fixed_entries
 
@@ -383,7 +384,8 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
         if isinstance(start, Unchecked):
             return start
         try:
-            check_ties_against_start(((first, second),), *start)  # 起跑設計、准用清單、可調範圍（都展開到面片）
+            # 起跑設計、准用清單、可調範圍（都展開到面片）；沒寫准用清單的區照換樣板實際用的那一份比（#1213 審查）。
+            check_ties_against_start(((first, second),), *start, default_allowed=target_order(settings))
         except TieRefused as error:
             return _TIE_WORDS.get(error.what, f"兩區的{error.what}不一樣")
         return None
