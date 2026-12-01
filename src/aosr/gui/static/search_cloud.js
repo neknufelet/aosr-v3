@@ -154,11 +154,14 @@ function moveLayout({wall, changes}) {
 window.moveSearchLayout = moveLayout;
 
 // ---- 姿勢（老闆 12-01：怎麼坐跟著座位在 02）：工作＝耳高 1.2＋書桌，聆聽＝耳高 1.05＋沙發與茶几，照 01 同一條 /api/input-edit ----
+// 已經是這個姿勢就不動：快捷會把桌子、沙發換回預設，按亮著的那一顆會蓋掉自己改過的家具（Astra 審包三＋四第 3 條）。
+// 換完喇叭高度跟擺法走（放桌面時桌子換了、喇叭要跟著到新桌面，不然整份存不進去，第 2 條）。
 function pickPosture(name) {
+  if (window.searchFacts?.()?.posture === name) return;
   later(async () => {
     if (!documentNow) return;
     const base = await current();
-    await save((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme);
+    await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
   }, "now-message");
 }
 
@@ -269,7 +272,8 @@ function drawAngle(cloud) {
   byId("tilt-search").setAttribute("aria-pressed", String(search));
   byId("cloud-angle-fields").hidden = !cloud || search;
   byId("cloud-tilt-fields").hidden = !search;
-  if (cloud && document.activeElement !== byId("cloud-angle")) byId("cloud-angle").value = number(cloud.placement.tilt_deg ?? 0);
+  // 顯示照搜尋那一格的講法（伺服器換算好的 cloud_tilt_deg），不是方案裡天雲本地的裸轉角。
+  if (cloud && document.activeElement !== byId("cloud-angle")) byId("cloud-angle").value = number(window.searchFacts?.()?.cloud_tilt_deg ?? 0);
 }
 function setTiltMode(search) {
   const low = byId("cloud-tilt-low"), high = byId("cloud-tilt-high"), preset = window.searchFacts?.()?.cloud_tilt_default;
@@ -279,14 +283,15 @@ function setTiltMode(search) {
   render();
 }
 function editAngle() {
-  const angle = Number(byId("cloud-angle").value);
+  const text = byId("cloud-angle").value.trim(), angle = Number(text);
+  if (text === "") { render(); return; }  // 清空不是 0 度：照方案現在的角度填回
   if (!Number.isFinite(angle) || Math.abs(angle) >= 90) { say("傾角要在 −90° 到 90° 之間", true); return; }
+  // 跟搜尋同一條換算（伺服器 cloud_tilt：正負照天雲朝向與聆聽方向、最高點留在原高），不直接寫裸值（Astra 審包三＋四第 5 條）。
   later(async () => {
     if (!cloudOf(documentNow)) return;
-    const next = structuredClone(await current()), cloud = cloudOf(next);
-    if (!cloud) { render(); return; }
-    cloud.placement.tilt_deg = angle;
-    await save(next);
+    const base = await current();
+    if (!cloudOf(base)) { render(); return; }
+    await save((await call("/api/input-edit", "POST", {scheme: base, action: "cloud_tilt", value: String(angle)})).scheme);
   });
 }
 

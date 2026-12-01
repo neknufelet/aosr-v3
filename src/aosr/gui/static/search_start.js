@@ -253,7 +253,9 @@ function fillForm(settings) {
   if (facts && !layout.seat_locked && layout.ear_height_m !== facts.primary_m[2]) dropped.push("耳高（照現在的座位）");
   if (settings.stage && settings.refine) dropped.push("細算上限（第一階段不用）");
   if (settings.stage && settings.feedback) dropped.push("回饋偏移（第一階段不用）");
-  document.querySelector(`input[name=stage][value=${settings.stage ? "one" : "two"}]`).checked = true;
+  // 02 只搜擺位（搜房型在 01）：第一階段那一場的範圍照帶，「搜什麼」不跟著切過去（Astra 審包三＋四第 1 條：切過去畫面上切不回來）。
+  if (settings.stage) dropped.push("搜房型（02 只搜擺位；搜房型回 01）");
+  document.querySelector("input[name=stage][value=two]").checked = true;
   byId("front-wall").value = layout.front_wall;
   if (facts) fillNow();  // 「現在」那幾格照這一場的前牆量
   put("axis-offset", layout.axis_offset_m);
@@ -451,7 +453,7 @@ async function loadPrevious(read) {
       byId("previous-menu").open = false;
     }}}))));
   const skipped = reply.body.skipped.length ? `；${reply.body.skipped.length} 場讀不懂、沒列出來` : "";
-  const same = previous.find((item) => item.scheme_id === read.scheme_id);
+  const same = previous.find((item) => item.scheme_id === read.scheme_id && !item.stage_one);
   if (same) {
     pick.value = same.search_id;
     const dropped = fillForm(same.settings);
@@ -486,7 +488,9 @@ async function fillCabinetDefaults(read) {
   if (!defaultCabinet) return;
   const fields = {"cabinet-width": "width_m", "cabinet-depth": "depth_m", "cabinet-height": "height_m",
     "cabinet-behind": "acoustic_center_behind_front_m", "cabinet-above": "acoustic_center_above_bottom_m"};
-  for (const [id, key] of Object.entries(fields)) if (byId(id).value.trim() === "") put(id, defaultCabinet[key]);
+  // 上一場已經帶入箱體（哪怕只填幾格、聲學中心留白＝箱高一半）就不補：補了會跟那一場的箱高對不上（Astra 審包三＋四第 4 條）。
+  if (Object.keys(fields).some((id) => byId(id).value.trim() !== "")) return;
+  for (const [id, key] of Object.entries(fields)) put(id, defaultCabinet[key]);
   window.drawSearchCloud?.();
 }
 
