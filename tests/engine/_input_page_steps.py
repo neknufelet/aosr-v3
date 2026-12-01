@@ -353,9 +353,9 @@ def recheck(page: Page, field: str = "#room-Lx") -> None:
 
 
 def limits_all_clear(page: Page) -> None:
-    """限制都沒超過：#1265 單元 6 起第 2 段右欄不再寫「限制都沒超過」，改看頂條狀態旁那一句（平面圖與最新那次限制判決都回來、
-    都沒問題才寫「檢查通過」），右欄那一句不在。"""
-    expect(page.locator("#check-state")).to_have_text("檢查通過")
+    """限制都沒超過：#1265 單元 6 起第 2 段右欄不再寫「限制都沒超過」，改看底列那一行檢查（平面圖與最新那次限制判決都回來、
+    都沒問題時 data-kind 是 ok；#1264 IA01c 第三刀起通過不寫字），右欄那一句不在。"""
+    expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
     expect(page.locator("#zone-limits-summary")).to_have_count(0)
 
 

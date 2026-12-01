@@ -32,6 +32,7 @@ function showInputStep(step, {push = false} = {}) {
   if (step === "01") { url.searchParams.delete("step"); url.searchParams.delete("zones"); } else url.searchParams.set("step", step);
   if (url.href !== location.href) history[push ? "pushState" : "replaceState"](push ? null : history.state, "", url);
   markTop(step);
+  window.renderCheckState?.();  // 限制只在 03 講（check_state.js）
   if (step === "01") { window.drawShownPlan?.(); window.drawRoom3d?.(); }
 }
 window.showInputStep = showInputStep;
