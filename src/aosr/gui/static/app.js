@@ -64,7 +64,7 @@ function problemLines(problems) {
   return (problems || []).map((problem) => problem.text).join("\n");
 }
 // 公尺的格子按上下鍵一次走 0.1 m（KKT 12-01），直接打兩位小數照收；其他單位（阻抗、散射、層厚、實測表）照舊 any。
-const METRE_FIELD = /^(room-L[xyz]|(speaker|receiver)-.+-[xyz]|cabinet-.+|furniture-.+_m|furniture-cloud-[xyz])$/;
+const METRE_FIELD = /^(room-L[xyz]|(speaker|receiver)-.+-[xyz]|cabinet-.+|furniture-.+_m|furniture-cloud-[xyz])$/s;  // s：代號裡有分行字也比得到
 function numberField(id, label, value) {
   const wrap = document.createElement("label");
   wrap.textContent = label;
