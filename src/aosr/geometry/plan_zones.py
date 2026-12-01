@@ -108,12 +108,6 @@ def zoned_room_shell(plan: PlanWalls, height_m: float, limits: PlanLimits, frame
     return RoomShell(base.units, triangles, base.solids, base.speakers, base.seats)
 
 
-def _snap(value: float, targets: Sequence[float], tol_m: float) -> float:
-    """離某個端點不到 ``tol_m`` 就當成最近的那個端點：平面的牆端是算出來的（差一個進位），人寫的區界常常正好對著切角。"""
-    return min((target for target in targets if abs(value - target) <= tol_m), key=lambda target: abs(value - target),
-               default=value)
-
-
 def _wall_cells(wall: str, box: str, quad: tuple[Vec3, ...], cells: Sequence[ZoneBox], height_m: float,
                 tol_m: float) -> list[_Face]:
     """一面直立牆照外框那一面的分區切：u 是外框牆沿牆那一軸（x0／xL 是 y，y0／yL 是 x），v 是高。
@@ -125,17 +119,20 @@ def _wall_cells(wall: str, box: str, quad: tuple[Vec3, ...], cells: Sequence[Zon
     if span == 0.0:
         raise ValueError(f"{wall} 這面牆垂直於外框 {box} 的 u 軸，分區切不出來")
     low_u, high_u = sorted((start[axis], end[axis]))
+    # 區界彼此或離牆端不到一個容差的併成同一條（牆端優先）：細條兩邊的區接在同一條線上，細條本身變成零寬不留，牆面不留洞。
+    u_line = _merged_bounds([value for cell in cells for value in cell.u_m], (low_u, high_u), tol_m)
+    v_line = _merged_bounds([value for cell in cells for value in cell.v_m], (0.0, height_m), tol_m)
     faces = []
     for cell in cells:
-        ends = (low_u, high_u)
-        u0, u1 = max(_snap(cell.u_m[0], ends, tol_m), low_u), min(_snap(cell.u_m[1], ends, tol_m), high_u)
-        z0, z1 = max(cell.v_m[0], 0.0), min(cell.v_m[1], height_m)
+        u0, u1 = max(u_line[cell.u_m[0]], low_u), min(u_line[cell.u_m[1]], high_u)
+        z0, z1 = max(v_line[cell.v_m[0]], 0.0), min(v_line[cell.v_m[1]], height_m)
         if u1 - u0 <= tol_m or z1 - z0 <= tol_m:
             continue
         a, b = sorted(((u0 - start[axis]) / span, (u1 - start[axis]) / span))
         p, q = _along(start, end, axis, a, u0 if span > 0 else u1), _along(start, end, axis, b, u1 if span > 0 else u0)
         faces.append(_Face(zone_layer(wall, cell.id), ((p[0], p[1], z0), (p[0], p[1], z1), (q[0], q[1], z1),
                                                        (q[0], q[1], z0)), None))
+    _check_covered(wall, quad, faces)
     return faces
 
 
@@ -154,17 +151,86 @@ def _flat_cells(name: str, polygon: tuple[Vec3, ...], cells: Sequence[ZoneBox], 
     """地板或天花照分區（x、y 兩軸的矩形）裁出凸多邊形。
 
     區界離多邊形某個頂點的那一軸座標不到一個長度容差就貼過去（同 :func:`_wall_cells`）；裁完在任一軸窄於容差的不留。"""
+    lines = _flat_lines(polygon, cells, tol_m)
     faces = []
     for cell in cells:
         clipped = list(polygon)
         for axis, bound, keep_above in ((0, cell.u_m[0], True), (0, cell.u_m[1], False),
                                         (1, cell.v_m[0], True), (1, cell.v_m[1], False)):
-            clipped = _clip(clipped, axis, _snap(bound, [point[axis] for point in polygon], tol_m), keep_above)
+            clipped = _clip(clipped, axis, lines[axis][bound], keep_above)
             if len(clipped) < 3:
                 break
-        if len(clipped) >= 3 and all(max(p[k] for p in clipped) - min(p[k] for p in clipped) > tol_m for k in (0, 1)):
+        if len(clipped) >= 3 and _area(clipped) > _rounding(polygon) * _perimeter(clipped):
             faces.append(_Face(zone_layer(name, cell.id), tuple(clipped), None))
+    _check_covered(name, polygon, faces)
     return faces
+
+
+def _rounding(polygon: Sequence[Vec3]) -> float:
+    """這一面座標的捨入量級：比它還小的寬度只是浮點捨入。"""
+    return 1e-9 * max(abs(value) for point in polygon for value in point)
+
+
+def _perimeter(ring: Sequence[Vec3]) -> float:
+    return sum(math.dist(ring[index - 1], ring[index]) for index in range(len(ring)))
+
+
+def _check_covered(name: str, polygon: Sequence[Vec3], faces: Sequence[_Face]) -> None:
+    """各區裁完的面積加起來要等於整面（差不超過捨入）：區界併線把外緣往內拉、或細條被捨掉，殼上就留洞（#1458 回頭審）。"""
+    whole, parts = _area(polygon), sum(_area(face.points) for face in faces)
+    if abs(whole - parts) > _rounding(polygon) * _perimeter(polygon) * (len(faces) + 1):
+        raise ValueError(f"{name} 的分區沒有剛好蓋滿整面（差 {whole - parts!r} m²）")
+
+
+def _merged_bounds(values: Sequence[float], anchors: Sequence[float], tol_m: float,
+                   weak: Sequence[float] = ()) -> dict[float, float]:
+    """一軸上的區界併線：彼此相距不到 ``tol_m`` 的（連鎖算）併成一串。那一串裡有錨點（牆端、平面頂點）就各自貼到最近的
+    錨點；沒有錨點、有弱錨點（另一軸界線跟平面邊的交點）就貼到最近的弱錨點；都沒有就取最小的那個。回每個區界值併到哪裡；
+    結果只看值，跟區的順序無關。
+
+    錨點優先、而且錨點本身不動：平面頂點是面的外緣，交點只差一點點就貼過去，外緣那一條就往內縮，留下沒有區蓋到的細條
+    （#1458 回頭審的審查：天花 x 外緣 6 被拉到陡斜牆的交點 5.999925）。"""
+    strong = {float(value) for value in anchors}
+    soft = {float(value) for value in weak} - strong
+    points = sorted({*(float(value) for value in values), *strong, *soft})
+    merged: dict[float, float] = {}
+    group: list[float] = []
+    for value in [*points, math.inf]:
+        if group and value - group[-1] > tol_m:
+            pool = [item for item in group if item in strong] or [item for item in group if item in soft]
+            for item in group:
+                merged[item] = min(pool, key=lambda target: (abs(target - item), target)) if pool else group[0]
+            group = []
+        group.append(value)
+    return merged
+
+
+def _flat_lines(polygon: Sequence[Vec3], cells: Sequence[ZoneBox], tol_m: float) -> tuple[dict[float, float], dict[float, float]]:
+    """地板天花兩軸的區界併線（同 :func:`_merged_bounds`）。錨點是平面頂點；弱錨點是另一軸區界跟平面邊的交點：
+    區界寫得離切角跟另一條區界的交點只差一點點（0.40005 對 0.4），不貼過去就裁出比焊接距離還小的三角形、
+    捨掉又在殼上留洞（#1458 回頭審）。"""
+    us, vs = [v for cell in cells for v in cell.u_m], [v for cell in cells for v in cell.v_m]
+    # 先 x 貼頂點，y 再貼頂點與「已定的 x 界線」跟平面邊的交點，最後 x 照「已定的 y 界線」的交點再貼一次；
+    # 兩軸同時互貼會互相追（x 去貼 y 還沒貼過去的交點），所以固定先後。
+    vertex_x, vertex_y = [point[0] for point in polygon], [point[1] for point in polygon]
+    xs = _merged_bounds(us, vertex_x, tol_m)
+    ys = _merged_bounds(vs, vertex_y, tol_m,
+                        [v for value in sorted(set(xs.values())) for v in _crossings(polygon, 0, value)])
+    xs = _merged_bounds(us, vertex_x, tol_m,
+                        [v for value in sorted(set(ys.values())) for v in _crossings(polygon, 1, value)])
+    return xs, ys
+
+
+def _crossings(polygon: Sequence[Vec3], axis: int, value: float) -> list[float]:
+    """平面邊跨過 ``axis`` 那一軸 = ``value`` 的地方，另一軸的座標（端點剛好在線上的不算，那是頂點，已經是錨點）。"""
+    other = 1 - axis
+    found = []
+    for index, here in enumerate(polygon):
+        before = polygon[index - 1]
+        if (before[axis] - value) * (here[axis] - value) < 0.0:
+            t = (value - before[axis]) / (here[axis] - before[axis])
+            found.append(before[other] + t * (here[other] - before[other]))
+    return found
 
 
 def _clip(points: list[Vec3], axis: int, bound: float, keep_above: bool) -> list[Vec3]:
@@ -192,6 +258,7 @@ def _scale(triangles: Sequence[LayerTriangle]) -> float:
 def _conforming(faces: Sequence[_Face], scale: float) -> tuple[LayerTriangle, ...]:
     """補上落在別塊邊上的頂點，再切三角形；沒切也沒補點的面沿用原本的三角形。"""
     tol = 1e-9 * scale
+    faces = _welded(faces, tol)
     vertices = sorted({point for face in faces for point in face.points})
     triangles: list[LayerTriangle] = []
     for face in faces:
@@ -208,6 +275,47 @@ def _conforming(faces: Sequence[_Face], scale: float) -> tuple[LayerTriangle, ..
             continue
         triangles.extend(_fan(face.layer, ring))
     return tuple(triangles)
+
+
+def _welded(faces: Sequence[_Face], tol: float) -> list[_Face]:
+    """相距不到 ``tol`` 的頂點併成同一點（各面分別裁切的交點只差浮點捨入），再把併完退化的面拿掉。
+
+    代表點先取沒切的面（照原本三角形的那幾面）的頂點，所以它們逐位不變；併完少於三個點或面積只剩捨入的面不留
+    （它們本來就是零面積，留著會在接縫補出零面積三角形，反射命中判斷挑錯區，#1454 回頭審）。"""
+    canonical: dict[Vec3, Vec3] = {}
+    buckets: dict[tuple[int, int, int], list[Vec3]] = {}
+    ordered = [face for face in faces if face.plain is not None] + [face for face in faces if face.plain is None]
+    for face in ordered:
+        for point in face.points:
+            if point in canonical:
+                continue
+            cell = tuple(math.floor(value / tol) for value in point)
+            near = [other for dx in (-1, 0, 1) for dy in (-1, 0, 1) for dz in (-1, 0, 1)
+                    for other in buckets.get((cell[0] + dx, cell[1] + dy, cell[2] + dz), ())
+                    if math.dist(other, point) <= tol]
+            canonical[point] = near[0] if near else point
+            if not near:
+                buckets.setdefault((cell[0], cell[1], cell[2]), []).append(point)
+    result = []
+    for face in faces:
+        points = [canonical[point] for point in face.points]
+        ring = [point for index, point in enumerate(points) if point != points[index - 1]]
+        if points == list(face.points):
+            result.append(face)
+        elif len(ring) >= 3 and _area(ring) > tol * sum(math.dist(ring[k - 1], ring[k]) for k in range(len(ring))):
+            result.append(_Face(face.layer, tuple(ring), None))
+    return result
+
+
+def _area(ring: Sequence[Vec3]) -> float:
+    """平面多邊形面積（Newell 法向量長度的一半）。"""
+    nx = ny = nz = 0.0
+    for index, here in enumerate(ring):
+        after = ring[(index + 1) % len(ring)]
+        nx += (here[1] - after[1]) * (here[2] + after[2])
+        ny += (here[2] - after[2]) * (here[0] + after[0])
+        nz += (here[0] - after[0]) * (here[1] + after[1])
+    return math.hypot(nx, ny, nz) / 2.0
 
 
 def _on_segment(a: Vec3, b: Vec3, vertices: Sequence[Vec3], tol: float) -> list[Vec3]:

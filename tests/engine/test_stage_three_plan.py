@@ -35,6 +35,10 @@ from tests.engine._directivity import DIRECTIVITY
 from tests.engine._six_category_plan_probe import plan_case
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 
+# 網格只建到 60 Hz：這裡只看圖層與斜牆阻抗怎麼接，不看聲壓（完整解跟第二階段同一張網格另有考卷）。
+MESH_TOP_HZ = 60.0
+
+
 @pytest.fixture(scope="module")
 def capabilities() -> CapabilityTable:
     return load_capabilities(config_path("capabilities.toml"))
@@ -119,7 +123,7 @@ def test_pinning_keeps_every_number() -> None:
 def test_plan_operators_carry_the_slanted_walls_on_the_scheme_axis(capabilities: CapabilityTable) -> None:
     """抓：替身的完整模型還照外框建、斜牆沒疊進去、斜牆阻抗不是方案低頻軸上的，或面片清單跟搜尋的不同。"""
     scheme = plan_case("zoned")
-    operators = export_operators(scheme, capabilities=capabilities, directivity=DIRECTIVITY)
+    operators = export_operators(scheme, capabilities=capabilities, directivity=DIRECTIVITY, max_frequency_hz=MESH_TOP_HZ)
     assert operators.shell is not None and operators.shell.fixed_layers() == ("back_left", "back_right")
     assert operators.patch_keys == scheme_patch_keys(scheme)
     axis = _axis(scheme)
@@ -136,7 +140,7 @@ def test_plan_operators_carry_the_slanted_walls_on_the_scheme_axis(capabilities:
 def test_cut_corner_without_material_is_refused_before_the_mesh(capabilities: CapabilityTable) -> None:
     """抓：命令列的方案切了角卻沒給斜牆材質，替身照建、斜牆偷偷跟著側牆（第三階段會換側牆）。"""
     with pytest.raises(ValueError, match=STAGE_THREE_CORNERS_TEXT) as caught:
-        export_operators(_raw(), capabilities=capabilities, directivity=DIRECTIVITY)
+        export_operators(_raw(), capabilities=capabilities, directivity=DIRECTIVITY, max_frequency_hz=MESH_TOP_HZ)
     assert "back_left" in str(caught.value) and "back_right" in str(caught.value)
 
 

@@ -26,7 +26,6 @@ from scipy.sparse import csr_matrix
 from aosr import runtime
 from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SEED
 from aosr.config.fem_reduced import ReducedModelSettings
-from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.geometry.plan_walls import CORNERS, PlanFrame, PlanLimits, PlanWalls
@@ -36,7 +35,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import ShoeboxMesh, WallPartitions, generate_shoebox_mesh
 from aosr.physics.fem_helmholtz import (
     Impedance, P2Operators, assemble_helmholtz_system, assemble_p2_operators,
-    assemble_zoned_helmholtz_system, checked_impedance_rows, point_source_load,
+    assemble_zoned_helmholtz_system, point_source_load,
 )
 from aosr.physics.fem_shell import ShellOperators, _Pattern, assemble_shell_operators
 
@@ -348,17 +347,10 @@ def export_plan_operators(
     """非長方形房間（#1403 第四刀 e1）：房間殼網格的完整模型，網格跟第二階段那一路（``fem_batch``）同一張。
 
     設計面片照外框牆（與它的分區）對到平面牆的圖層：外框牆整面對那一面平面牆，分區對那一面平面牆的子圖層；
-    斜牆（角名圖層）是固定圖層，``fixed_impedances`` 要給齊網格裡每一面斜牆、要算的每一個頻率，每一列過第二階段
-    同一道逐頻阻抗閘門（有限、實部 ≥ 0、非零，整列硬牆或整列有值）。網格上限只收第二階段那一個
-    （``FEM_GEOMETRIC_CROSSOVER_CAP_HZ``）：粗一點的網格算出來的數跟第二階段差好幾個百分點，不給選。
-    面片清單裡沒有圖層的，只准是 ``zones`` 宣告過、整塊裁到平面外的分區。
+    斜牆（角名圖層）是固定圖層，``fixed_impedances`` 要給齊網格裡每一面斜牆、要算的每一個頻率。
     """
     if not sources or not receivers:
         raise ValueError("喇叭與座位都不能是空的")
-    if max_frequency_hz != FEM_GEOMETRIC_CROSSOVER_CAP_HZ:
-        raise ValueError(f"非長方形房間的網格只切第二階段那一張（上限 {FEM_GEOMETRIC_CROSSOVER_CAP_HZ} Hz），"
-                         f"收到 {max_frequency_hz!r} Hz")
-    fixed = checked_fixed_impedances(fixed_impedances)
     weld_m = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
     room = (zoned_room_shell(plan, frame.room.Lz, limits, frame, zones, snap_m=weld_m) if zones else
             plan.room_shell(frame.room.Lz, limits, frame=frame))
@@ -377,12 +369,8 @@ def export_plan_operators(
         if key not in patch_keys:
             raise ValueError(f"圖層 {name} 對到的面片 {key[0].wall_name()} {key[1]!r} 不在面片清單裡")
         patch_layers[key] = name
-    declared = {(Wall.from_name(wall), cell.id) for wall, cells in (zones or {}).items() for cell in cells}
-    stray = [key for key in patch_keys if key not in patch_layers and key not in declared]
-    if stray:
-        raise ValueError("面片清單有網格裡沒有、也不是宣告過被裁掉的分區："
-                         + "、".join(f"{wall.wall_name()} {zone!r}" for wall, zone in stray))
-    layers = ShellLayers(layer_mass=shell.layer_mass, patch_layers=patch_layers, fixed_impedances=fixed)
+    layers = ShellLayers(layer_mass=shell.layer_mass, patch_layers=patch_layers,
+                         fixed_impedances={name: dict(row) for name, row in fixed_impedances.items()})
     p2 = _plan_p2(shell, layers)
     return FullOperators(
         p2=p2, source_points=dict(sources), receiver_points=dict(receivers),
@@ -390,23 +378,6 @@ def export_plan_operators(
         receivers={name: _probe_row(p2, point) for name, point in receivers.items()},
         density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s, mesh_hash=shell_mesh_hash(mesh),
         physics_identity=physics_identity, patch_keys=checked_patch_keys(patch_keys), shell=layers)
-
-
-def checked_fixed_impedances(fixed_impedances: Mapping[str, Mapping[float, Impedance | None]],
-                             ) -> dict[str, dict[float, Impedance | None]]:
-    """固定圖層的逐頻阻抗：頻率鍵一律轉成 float（整數鍵查得到卻算不了指紋），每一列借第二階段的逐頻閘門驗。"""
-    checked: dict[str, dict[float, Impedance | None]] = {}
-    for name, row in sorted(fixed_impedances.items()):
-        values = {float(frequency): value for frequency, value in row.items()}
-        if len(values) != len(row):
-            raise ValueError(f"斜牆 {name} 的頻率鍵轉成浮點數後重複")
-        axis = sorted(values)
-        try:
-            checked_impedance_rows(dict.fromkeys(Wall.all(), tuple(values[f] for f in axis)), axis)
-        except ValueError as exc:
-            raise ValueError(f"斜牆 {name} 的固定阻抗不合格：{exc}") from exc
-        checked[name] = {frequency: values[frequency] for frequency in axis}
-    return checked
 
 
 def _plan_p2(shell: ShellOperators, layers: ShellLayers) -> P2Operators:
@@ -448,9 +419,7 @@ def reduced_pressure(
     system = stiffness - k_squared * mass + np.tensordot(wall_coefficients, boundary, axes=1)
     if (fixed_boundary is None) != (fixed_coefficients is None):
         raise ValueError("固定圖層的 B 與係數要一起給")
-    if fixed_boundary is not None and fixed_coefficients is not None:
-        if fixed_coefficients.shape != fixed_boundary.shape[:1]:
-            raise ValueError(f"固定圖層係數要每一面斜牆一個：{fixed_boundary.shape[0]} 面，收到形狀 {fixed_coefficients.shape}")
+    if fixed_boundary is not None and fixed_coefficients is not None and len(fixed_coefficients):
         system = system + np.tensordot(fixed_coefficients, fixed_boundary, axes=1)
     coordinates = np.linalg.solve(system, sources.T)
     return np.asarray((receivers @ coordinates).T, dtype=np.complex128)

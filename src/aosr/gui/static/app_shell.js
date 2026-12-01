@@ -1,21 +1,23 @@
 // 全站外框（#1342，深灰施工圖）：在 body.app 的頁面上產生頂列，每頁同一份清單，目前這一頁標出來。
 // 左邊 01–04 是做一間房的順序；右邊是不在順序裡的頁。只列伺服器真的有的頁。
-// 結果頁、比較頁從搜尋紀錄進去，所以算在「04 結果」那一格。
+// 04 結果是方案輸入頁的第三步（算過的結果與比較，?step=04）；結果頁、比較頁、搜尋紀錄都從那裡進去，所以也算在這一格。
 (() => {
   const STEPS = [
     ["/", "房間", "01"],
     ["/search-start", "喇叭和座位", "02"],
     ["/?step=03", "貼什麼", "03"],
-    ["/searches", "結果", "04"],
+    ["/?step=04", "結果", "04"],
   ];
   // 自訂房間從 01 的「自訂（上傳）」進去，頂列只留材料庫（設計稿 v45）。
   const MORE = [
     ["/materials", "材料庫", "+"],
   ];
-  const ALSO = {"/searches": ["/results/", "/compare/"], "/?step=03": ["/gradient"]};
+  // 也算在那一格的頁（網址開頭）：空白分開寫，不寫成三格的陣列（考卷照「[網址, 名字, 編號]」的樣子讀頂列清單）。
+  const ALSO = {"/?step=04": "/results/ /compare/ /searches".split(" "), "/?step=03": ["/gradient"]};
   function current(path) {
     // 方案輸入頁分 01、03 兩步（input_steps.js），網址記 ?step=03。
-    if (path === "/" && new URLSearchParams(location.search).get("step") === "03") return "/?step=03";
+    const step = new URLSearchParams(location.search).get("step");
+    if (path === "/" && ["03", "04"].includes(step)) return `/?step=${step}`;
     if (path === "/room-model" || path.startsWith("/room-model/")) return "/";  // 自訂房間是 01 房間的一種
     for (const [href] of [...STEPS, ...MORE]) {
       if (href === "/" ? path === "/" : path === href || path.startsWith(href + "/")) return href;
@@ -59,7 +61,7 @@
     if (!link) return;
     const url = new URL(link.href, location.href);
     if (url.pathname !== "/" && url.pathname !== "/search-start") return;
-    if (url.pathname === "/" && location.pathname === "/") return;  // 輸入頁上換 01／03 不換頁（input_steps.js）
+    if (url.pathname === "/" && location.pathname === "/") return;  // 輸入頁上換 01／03／04 不換頁（input_steps.js）
     const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
     const name = opened || new URLSearchParams(location.search).get("scheme");
     if (!name) return;

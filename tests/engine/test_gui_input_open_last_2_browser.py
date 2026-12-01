@@ -19,6 +19,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
+from tests.engine._input_page_steps import close_results
 from tests.engine.test_gui_archive import _bundle
 from tests.engine.test_gui_browser import _open, _serve, browser as browser, result as result
 from tests.engine.test_gui_input_open_last_browser import LATEST, MIDDLE, OLDEST, STAMPS, _opened, _template, _three, _write
@@ -75,7 +76,7 @@ def test_an_empty_screen_link_to_a_missing_scheme_is_said_on_the_card(tmp_path: 
         page.wait_for_load_state("networkidle")
         card = page.locator("#empty-list-note")
         expect(card).to_be_visible()
-        expect(card).to_have_text("沒有打開「ghost-room」：已存的方案裡沒有這一份（可能封存了或改了名字）。")
+        expect(card).to_have_text("沒有打開「ghost-room」：已存的方案裡沒有這一份（可能刪掉了或改了名字）。")
         state = page.evaluate(_GATE)
         assert state["openNote"] == "" and not state["openNoteShown"], state
         assert state["inputReady"] is None, state
@@ -196,12 +197,12 @@ def test_moving_back_a_package_with_only_results_on_the_empty_screen(tmp_path: P
         page.wait_for_load_state("networkidle")
         page.locator("#empty-results").click()
         page.once("dialog", lambda dialog: dialog.accept())
-        page.locator(f'#results-list tr[data-run-id="{run_id}"]').get_by_role("button", name="封存").click()
+        page.locator(f'#results-list tr[data-run-id="{run_id}"]').get_by_role("button", name="刪掉").click()
         page.wait_for_function("document.querySelectorAll('#archived-packages-list tr').length === 1")
         expect(page.locator("#empty-results")).to_be_hidden()
         asked.clear()
         page.locator("#archived summary").click()
-        page.locator("#archived-packages-list tr button", has_text="搬回").first.click()
+        page.locator("#archived-packages-list tr button", has_text="救回").first.click()
         page.wait_for_function("document.getElementById('results-drawer').hidden")
         page.wait_for_load_state("networkidle")
         notes = cast(dict[str, str], page.evaluate(
@@ -209,7 +210,7 @@ def test_moving_back_a_package_with_only_results_on_the_empty_screen(tmp_path: P
         assert page.evaluate("document.body.dataset.inputStart") == "empty"
         assert page.evaluate("document.body.dataset.inputReady") is None
         assert asked == [], asked
-        assert notes["new-scheme-note"] == "「gone-one」的 1 筆結果已經搬回；這一包裡沒有方案檔，沒有打開方案。結果在下面「看算過的結果」裡", notes
+        assert notes["new-scheme-note"] == "「gone-one」的 1 筆結果已經救回；這一包裡沒有方案檔，沒有打開方案。結果在「04 結果」裡", notes
         expect(page.locator("#new-scheme-note")).to_be_visible()
         link = page.locator("#empty-results")
         expect(link).to_be_visible()
@@ -236,19 +237,18 @@ def test_an_empty_screen_with_only_single_archived_results_opens_the_drawer(tmp_
         expect(page.locator("#empty-results")).to_be_hidden()
         link = page.locator("#empty-archived")
         expect(link).to_be_visible()
-        expect(link).to_have_text("看已封存的結果（1 筆）")
+        expect(link).to_have_text("救回刪掉的結果（1 筆）")
         link.click()
         expect(page.locator("#results-panel")).to_be_visible()
         expect(page.locator("#archived")).to_have_attribute("open", "")
         row = page.locator("#archived-list tr")
         expect(row).to_have_count(1)
         expect(row).to_contain_text("old-one")
-        row.get_by_role("button", name="搬回").click()
+        row.get_by_role("button", name="救回").click()
         expect(page.locator("#archived-list tr")).to_have_count(0)
-        page.locator("#results-close").click()
+        close_results(page)
         expect(link).to_be_hidden()
         expect(page.locator("#empty-results")).to_have_text("看算過的結果（1 筆）")
-        expect(page.locator("#empty-results")).to_be_focused()
         assert page.evaluate("document.body.dataset.inputReady") is None
         assert watched.page_errors == []
 
@@ -268,7 +268,7 @@ def _move_back_on_the_empty_screen(page: Page, fail: dict[str, bool]) -> dict[st
     page.wait_for_load_state("networkidle")
     page.locator("#empty-archived").click()
     fail["on"] = True
-    page.locator("#archived-packages-list tr button", has_text="搬回").first.click()
+    page.locator("#archived-packages-list tr button", has_text="救回").first.click()
     page.wait_for_function("document.getElementById('results-drawer').hidden && !inputBusy")
     page.wait_for_load_state("networkidle")
     return cast(dict[str, str], page.evaluate("""() => ({
@@ -325,7 +325,7 @@ def test_moving_back_only_results_on_the_empty_screen_says_when_the_lists_cannot
             state = _move_back_on_the_empty_screen(page, fail)
             assert state["inputStart"] == "empty", state
             assert state["noteClass"] == "notice", state
-            assert "結果已經搬回，但清單更新不了，請重新整理這一頁：" in state["note"] and "清單壞了" in state["note"], state
+            assert "結果已經救回，但清單更新不了，請重新整理這一頁：" in state["note"] and "清單壞了" in state["note"], state
             assert "看算過的結果" not in state["note"], state
             assert watched.page_errors == []
 
@@ -343,6 +343,6 @@ def test_moving_back_a_scheme_on_the_empty_screen_says_when_the_lists_cannot_be_
             state = _move_back_on_the_empty_screen(page, fail)
             assert state["openedId"] == "has-scheme" and state["inputStart"] is None, state
             assert state["messagesClass"] == "notice", state
-            assert "已經搬回，但清單更新不了，請重新整理這一頁：" in state["messages"] and "清單壞了" in state["messages"], state
+            assert "已經救回，但清單更新不了，請重新整理這一頁：" in state["messages"] and "清單壞了" in state["messages"], state
             assert "沒有打開" not in state["note"], state
             assert watched.page_errors == []

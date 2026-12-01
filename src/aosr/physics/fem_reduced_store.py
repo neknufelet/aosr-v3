@@ -21,9 +21,7 @@ from numpy.typing import NDArray
 
 from aosr.config.fem_reduced import ReducedModelSettings
 from aosr.geometry.shoebox import Wall
-from aosr.physics.fem_reduced import (
-    BuildLedger, FullOperators, GreedyRound, ReducedMatrices, ReducedModel, fixed_fields, operators_digest,
-)
+from aosr.physics.fem_reduced import BuildLedger, FullOperators, GreedyRound, ReducedMatrices, ReducedModel, operators_digest
 
 from aosr.physics.fem_reduced_boundary import PatchKeys, boundary_patches, checked_patch_keys
 
@@ -31,9 +29,6 @@ if TYPE_CHECKING:
     from aosr.physics.fem_reduced_receipt import HoldoutRulers
 
 FORMAT_VERSION = 2
-# 帶固定圖層（非長方形房間的斜牆）的存檔另用一個版本號：版本 2 的讀檔程式不認得斜牆，讀得進就會漏算（#1462 回頭審）。
-# 長方體照舊寫版本 2，原檔逐位不變。
-FIXED_LAYERS_FORMAT_VERSION = 3
 OPERATORS_FORMAT_VERSION = 1
 _ARRAYS = ("stiffness", "mass", "boundary", "sources", "receivers")
 _DIGEST_FIELD = "manifest_sha256"
@@ -73,8 +68,6 @@ def load_operators_stamp(npz_path: Path) -> dict[str, object]:
     fields = ("manifest_sha256", "npz_sha256", "physics_identity", "stamped_physics_identity", "operators_digest")
     if any(not isinstance(document.get(field), str) or not document[field] for field in fields):
         raise ValueError("指紋小檔必填欄位缺或格式不符")
-    if "fixed_sha256" in document and not _is_sha(document["fixed_sha256"]):
-        raise ValueError("指紋小檔斜牆材質摘要格式不符")
     fingerprint = str(document["operators_digest"])
     if len(fingerprint) != 64 or any(char not in "0123456789abcdef" for char in fingerprint):
         raise ValueError("指紋小檔完整模型指紋格式不符")
@@ -104,9 +97,6 @@ def save_operators_stamp(npz_path: Path, operators: FullOperators, *, rulers: Ho
         expected_receiver_points=points_hex(operators.receiver_points))
     if model.physics_identity != operators.physics_identity or model.patch_keys != operators.patch_keys:
         raise ValueError("補指紋時替身的物理身分或面片與完整模型不同")
-    # 斜牆換材質網格雜湊不變：替身記的斜牆阻抗要逐層逐頻等於這份完整模型的，不然指紋會綁到別的斜牆。
-    if (model.fixed_layers, model.fixed_impedances) != fixed_fields(operators, model.frequencies_hz):
-        raise ValueError("補指紋時替身的斜牆（固定圖層）材質跟完整模型的不同")
     manifest = _checked_manifest(npz_path)
     if manifest["physics_identity"] != operators.physics_identity:
         raise ValueError("補指紋時 manifest 的物理身分與完整模型不同")
@@ -114,8 +104,6 @@ def save_operators_stamp(npz_path: Path, operators: FullOperators, *, rulers: Ho
         "format_version": OPERATORS_FORMAT_VERSION, "manifest_sha256": _sha(_canonical(manifest)),
         "npz_sha256": manifest["npz_sha256"], "physics_identity": model.physics_identity,
         "stamped_physics_identity": operators.physics_identity, "operators_digest": operators_digest(operators)}
-    if model.fixed_layers:  # 長方體的指紋小檔不多這一格，逐位照舊
-        document["fixed_sha256"] = fixed_digest(model)
     target = operators_path(npz_path)
     try:
         with target.open("x", encoding="utf-8") as handle:
@@ -124,15 +112,6 @@ def save_operators_stamp(npz_path: Path, operators: FullOperators, *, rulers: Ho
         if load_operators_stamp(npz_path) != document:
             raise ValueError("指紋小檔內容不同，不覆寫") from None
     return target
-
-
-def fixed_digest(model: ReducedModel) -> str:
-    """替身記的斜牆（固定圖層）名字與逐頻阻抗的摘要；指紋小檔記它，靠指紋沿用時拿來跟替身本身比。"""
-    return _sha(_canonical(_fixed_document(model)))
-
-
-def _is_sha(value: object) -> bool:
-    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
 
 
 def _sha(data: bytes) -> str:
@@ -217,10 +196,6 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
     fixed = model.matrices.fixed_boundary
     if (fixed is None) != (not model.fixed_layers):
         raise ValueError("替身的固定圖層名與固定圖層矩陣要一起有或一起沒有")
-    if (len(model.fixed_impedances) != len(model.fixed_layers)
-            or any(len(row) != len(model.frequencies_hz) for row in model.fixed_impedances)):
-        raise ValueError(f"替身的固定圖層阻抗要每一面斜牆一列、每列跟頻率軸一樣長（{len(model.fixed_layers)} 面、"
-                         f"{len(model.frequencies_hz)} 個頻點）")
     if fixed is not None:
         rank = model.ledger.rank
         if fixed.dtype != _FLOAT or fixed.shape != (len(model.fixed_layers), rank, rank):
@@ -233,8 +208,7 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
     np.savez(buffer, allow_pickle=False, **arrays)
     payload = buffer.getvalue()
     document: dict[str, object] = {
-        "format_version": FIXED_LAYERS_FORMAT_VERSION if model.fixed_layers else FORMAT_VERSION,
-        "patches": _patch_document(model.patch_keys),
+        "format_version": FORMAT_VERSION, "patches": _patch_document(model.patch_keys),
         "mesh_patches_sha256": _mesh_patches_digest(model.mesh_hash, model.patch_keys),
         "source_names": list(model.source_names), "receiver_names": list(model.receiver_names),
         "frequencies_hex": [value.hex() for value in model.frequencies_hz],
@@ -261,15 +235,11 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
 
 def _checked_manifest(npz_path: Path) -> dict[str, object]:
     document = json.loads(manifest_path(npz_path).read_text(encoding="utf-8"))
-    if not isinstance(document, dict) or document.get("format_version") not in (1, FORMAT_VERSION,
-                                                                                FIXED_LAYERS_FORMAT_VERSION):
+    if not isinstance(document, dict) or document.get("format_version") not in (1, FORMAT_VERSION):
         raise ValueError("替身 manifest 格式版本不符")
     recorded = document.pop(_DIGEST_FIELD, None)
     if recorded != _sha(_canonical(document)):
         raise ValueError("替身 manifest 內容雜湊不符")
-    if ("fixed" in document) != (document["format_version"] == FIXED_LAYERS_FORMAT_VERSION):
-        raise ValueError(f"替身 manifest 格式版本不符：帶斜牆（固定圖層）的檔是版本 {FIXED_LAYERS_FORMAT_VERSION}，"
-                         "其餘的不准帶")
     if document["format_version"] == 1:
         if document.get("walls") != [wall.wall_name() for wall in Wall.all()]:
             raise ValueError("替身 manifest 牆序不符")

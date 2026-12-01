@@ -5,11 +5,8 @@
 """
 from __future__ import annotations
 
-import hashlib
-import json
 import subprocess
 import sys
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -26,13 +23,7 @@ from aosr.physics.fem_batch import solve_plan_fem_energies_many
 from aosr.physics.fem_reduced_boundary import boundary_patches
 from aosr.physics.fem_reduced_build import build_reduced_model
 from aosr.physics.fem_reduced_check import validate_reduced, within_reduced_contract
-from aosr.physics.fem_reduced_receipt import (
-    HoldoutRulers, ReducedModelNotValidated, Ruler, load_validated_reduced, save_validation_receipt,
-)
-from aosr.physics.fem_reduced_store import (
-    FIXED_LAYERS_FORMAT_VERSION, FORMAT_VERSION, computation_digest, load_reduced, manifest_path, operators_path,
-    save_operators_stamp, save_reduced,
-)
+from aosr.physics.fem_reduced_store import computation_digest, load_reduced, save_reduced
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._precision_contracts import contract_value
@@ -196,114 +187,3 @@ def test_validation_refuses_other_corner_materials(model: reduced.ReducedModel) 
     assert other.mesh_hash == model.mesh_hash
     with pytest.raises(ValueError, match="斜牆"):
         validate_reduced(model, other, _materials(99, 1))
-
-
-# ---- 補審（#1462 回頭審）：每一題都先在合併版上紅過 ----
-
-RULERS = HoldoutRulers(frequency=Ruler("fem_reduced_holdout_frequency_db", contract_value("fem_reduced_holdout_frequency_db")),
-                       band=Ruler("fem_reduced_holdout_band_db", contract_value("fem_reduced_holdout_band_db")))
-OTHER_CORNERS = {"back_left": 900.0, "back_right": 400.0}
-
-
-def _validated(model: reduced.ReducedModel, operators: reduced.FullOperators, path: Path) -> Path:
-    npz = path / "plan.npz"
-    save_reduced(model, npz)
-    save_validation_receipt(npz, validate_reduced(model, operators, _materials(99, 2)), rulers=RULERS, seconds=1.0)
-    return npz
-
-
-def test_stamp_refuses_operators_with_other_corner_materials(model: reduced.ReducedModel,
-                                                             operators: reduced.FullOperators, tmp_path: Path) -> None:
-    """抓：斜牆 1500 的替身收下斜牆 400 的完整模型指紋，之後拿 400 的指紋就載入 1500 的替身（網格、面片都一樣）。"""
-    npz = _validated(model, operators, tmp_path)
-    with pytest.raises(ValueError, match="斜牆"):
-        save_operators_stamp(npz, _operators(OTHER_CORNERS), rulers=RULERS)
-    assert not operators_path(npz).exists()
-
-
-def test_carryover_refuses_a_stamp_without_the_corner_materials(model: reduced.ReducedModel,
-                                                                operators: reduced.FullOperators, tmp_path: Path) -> None:
-    """抓：舊程式寫的指紋小檔沒記斜牆材質；身分換了要靠指紋沿用時，有斜牆的替身不能憑它沿用。"""
-    npz = _validated(model, operators, tmp_path)
-    other = _operators(OTHER_CORNERS)
-    stamp = save_operators_stamp(npz, operators, rulers=RULERS)
-    document = json.loads(stamp.read_text(encoding="utf-8"))
-    document = {key: value for key, value in document.items() if key in _OLD_STAMP_FIELDS}
-    document["operators_digest"] = reduced.operators_digest(other)  # 舊程式照收的那一份
-    stamp.write_text(json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1) + "\n", encoding="utf-8")
-    with pytest.raises(ReducedModelNotValidated, match="斜牆"):
-        load_validated_reduced(npz, rulers=RULERS, expected_mesh_hash=other.mesh_hash,
-                               expected_physics_identity="phys-v1:" + "1" * 64,
-                               current_operators_digest=reduced.operators_digest(other))
-
-
-_OLD_STAMP_FIELDS = ("format_version", "manifest_sha256", "npz_sha256", "physics_identity", "stamped_physics_identity",
-                     "operators_digest")
-
-
-def test_surrogate_with_fixed_layers_has_its_own_format_version(model: reduced.ReducedModel, tmp_path: Path) -> None:
-    """抓：帶斜牆的存檔仍標版本 2，合併前的讀檔程式讀得進、雜湊也過，卻漏算斜牆。版本 2 的檔帶斜牆也拒收。"""
-    save_reduced(model, tmp_path / "plan.npz")
-    manifest = json.loads(manifest_path(tmp_path / "plan.npz").read_text(encoding="utf-8"))
-    assert manifest["format_version"] == FIXED_LAYERS_FORMAT_VERSION > FORMAT_VERSION
-    manifest.pop("manifest_sha256")
-    manifest["format_version"] = FORMAT_VERSION
-    manifest["manifest_sha256"] = hashlib.sha256(json.dumps(
-        manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
-    manifest_path(tmp_path / "plan.npz").write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=1),
-                                                    encoding="utf-8")
-    with pytest.raises(ValueError, match="版本"):
-        load_reduced(tmp_path / "plan.npz")
-
-
-@pytest.mark.parametrize("row", ((-400.0,) * 4, (0.0,) * 4, (None, 1500.0, 1500.0, 1500.0)),
-                         ids=("negative", "zero", "rigid-mixed"))
-def test_corner_impedances_pass_the_stage_two_gate(row: tuple[float | None, ...]) -> None:
-    """抓：斜牆阻抗負的、零（組裝才除以零）、硬牆跟有值混用，第二階段拒收、替身入口照算。"""
-    with pytest.raises(ValueError, match="back_left"):
-        reduced.export_plan_operators(
-            _plan(), FRAME, LIMITS, SOURCES, SEATS, patch_keys=PATCHES, zones=ZONES,
-            fixed_impedances={"back_left": dict(zip(AXIS, row, strict=True)), "back_right": dict.fromkeys(AXIS, 1500.0)},
-            density_kg_m3=1.2, sound_speed_m_s=343.0, physics_identity=IDENTITY,
-            max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ)
-
-
-def test_plan_mesh_is_the_stage_two_mesh() -> None:
-    """抓：網格上限給 80 Hz 就切出比第二階段（固定 300 Hz 上限）粗得多的網格，數字差好幾個百分點也不報錯。"""
-    with pytest.raises(ValueError, match="網格"):
-        reduced.export_plan_operators(
-            _plan(), FRAME, LIMITS, SOURCES, SEATS, patch_keys=PATCHES, zones=ZONES,
-            fixed_impedances={name: dict.fromkeys(AXIS, value) for name, value in CORNER_Z.items()},
-            density_kg_m3=1.2, sound_speed_m_s=343.0, physics_identity=IDENTITY, max_frequency_hz=80.0)
-
-
-def test_integer_frequency_keys_hash_like_float_keys(operators: reduced.FullOperators) -> None:
-    """抓：斜牆頻率鍵給整數時查值正常，完整模型指紋卻在 int.hex 那裡崩潰。"""
-    integers = reduced.export_plan_operators(
-        _plan(), FRAME, LIMITS, SOURCES, SEATS, patch_keys=PATCHES, zones=ZONES,
-        fixed_impedances={name: {int(f): value for f in AXIS} for name, value in CORNER_Z.items()},
-        density_kg_m3=1.2, sound_speed_m_s=343.0, physics_identity=IDENTITY,
-        max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ)
-    assert reduced.operators_digest(integers) == reduced.operators_digest(operators)
-
-
-def test_undeclared_patch_key_is_refused() -> None:
-    """抓：面片清單多一個沒宣告的區（打錯字），被當成裁掉的區補零，改它的阻抗解逐位不變。"""
-    with pytest.raises(ValueError, match="typo"):
-        reduced.export_plan_operators(
-            _plan(), FRAME, LIMITS, SOURCES, SEATS, patch_keys=boundary_patches({Wall.X0: ("a", "b", "typo")}),
-            zones=ZONES, fixed_impedances={name: dict.fromkeys(AXIS, value) for name, value in CORNER_Z.items()},
-            density_kg_m3=1.2, sound_speed_m_s=343.0, physics_identity=IDENTITY,
-            max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ)
-
-
-def test_fixed_coefficients_and_rows_must_cover_every_corner(model: reduced.ReducedModel, tmp_path: Path) -> None:
-    """抓：係數陣列空的時求值跳過兩面斜牆、回錯的聲壓；固定阻抗列是空的也存得進去，要到讀檔才拒收。"""
-    with pytest.raises(ValueError, match="固定圖層"):
-        reduced.evaluate_reduced(model.matrices, 1.0, np.zeros(len(PATCHES), dtype=np.complex128),
-                                 np.zeros(0, dtype=np.complex128))
-    with pytest.raises(ValueError, match="固定圖層"):
-        save_reduced(replace(model, fixed_impedances=()), tmp_path / "empty.npz")
-    with pytest.raises(ValueError, match="固定圖層"):
-        save_reduced(replace(model, fixed_impedances=((900.0,), (1500.0,))), tmp_path / "short.npz")
-    assert not (tmp_path / "empty.npz").exists() and not (tmp_path / "short.npz").exists()

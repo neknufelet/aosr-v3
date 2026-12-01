@@ -217,18 +217,18 @@ def turn_down_saves(page: Page, name: str) -> None:
 
 
 def open_results(page: Page) -> None:
-    """頂條「算過的結果與比較 ▸」打開結果抽屜（#1265 單元 4：結果清單、比較、已封存都搬進去）；
-    已經開著就不動（再叫一次不會關掉），叫完一定看得見，抽屜裡的否定斷言才不會因為整塊藏著而假綠。"""
+    """按頂列「04 結果」換到算過的結果與比較（#1265 單元 4 的抽屜；#1264 IA01c 第三刀起是輸入頁的第 04 步）；
+    已經在那一步就不動，叫完一定看得見，裡面的否定斷言才不會因為整塊藏著而假綠。"""
     if page.locator("#results-panel").is_hidden():
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
-        page.locator("#show-results").click()
+        show_step(page, "04")
     expect(page.locator("#results-panel")).to_be_visible()
 
 
 def close_results(page: Page) -> None:
-    """按抽屜的「關閉 ✕」；本來就關著不動。抽屜蓋著整頁，要點頁面上別的東西前先關。"""
+    """從 04 結果換回 01 房間；本來就不在 04 不動。"""
     if page.locator("#results-panel").is_visible():
-        page.locator("#results-close").click()
+        show_step(page, "01")
         expect(page.locator("#results-panel")).to_be_hidden()
 
 

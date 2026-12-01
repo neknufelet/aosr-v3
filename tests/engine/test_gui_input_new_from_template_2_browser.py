@@ -16,7 +16,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Error, Page, Route, expect
 
-from tests.engine._input_page_steps import (fill_new_scheme, new_from_template, no_autosave, open_example_scheme, press_save, press_save_as, put_room_directly, set_room)
+from tests.engine._input_page_steps import (close_results, fill_new_scheme, new_from_template, no_autosave, open_example_scheme, press_save, press_save_as, put_room_directly, set_room)
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 
 UNLOCKED = "!document.querySelector('main').inert && !inputBusy"
@@ -123,16 +123,16 @@ def test_the_plan_is_redrawn_once_section_one_shows_so_no_label_sits_on_a_receiv
         page = watched.page
         _empty_start(page)
         page.locator("#empty-archived").click()
-        page.locator('#archived-packages-list tr[data-scheme-id="from-empty"]').get_by_role("button", name="搬回").click()
+        page.locator('#archived-packages-list tr[data-scheme-id="from-empty"]').get_by_role("button", name="救回").click()
         page.wait_for_function(f"openedId === 'from-empty' && document.body.dataset.inputReady === 'true' && {UNLOCKED}")
         assert _zoom_overlaps(page) == []
         _assert_quiet(watched)
 
 
-def test_closing_the_drawer_after_the_last_archive_is_gone_puts_the_cursor_on_the_chosen_template(
+def test_leaving_results_after_the_last_deleted_scheme_is_gone_shows_the_empty_card_again(
         tmp_path: Path, browser: Browser) -> None:
-    """審查第 3 條：空畫面打開封存抽屜、永久刪掉最後一包、關抽屜：「看已封存的方案」那一句已經藏起來，游標落在
-    卡片裡選中的範本單選；再按 Tab 走到卡片下一格（新方案的名字），不掉到頁面底層。"""
+    """審查第 3 條：空畫面從「救回刪掉的方案」進 04、永久刪掉最後一包、回 01：那一句已經藏起來，卡片照樣在。
+    （#1264 IA01c 第三刀起 04 是一步、不是蓋在頁上的抽屜，換步不搬游標。）"""
     with _serve(tmp_path) as base:
         _store(base, tmp_path, "kept")
         _archive(base, "kept")
@@ -143,11 +143,9 @@ def test_closing_the_drawer_after_the_last_archive_is_gone_puts_the_cursor_on_th
         page.once("dialog", lambda dialog: dialog.accept())
         page.locator('#archived-packages-list tr[data-scheme-id="kept"]').get_by_role("button", name="永久刪除").click()
         expect(page.locator("#empty-archived")).to_be_hidden()
-        page.locator("#results-close").click()
+        close_results(page)
         expect(page.locator("#results-drawer")).to_be_hidden()
-        expect(page.locator("#new-template-reference")).to_be_focused()
-        page.keyboard.press("Tab")
-        expect(page.locator("#new-scheme-id")).to_be_focused()
+        expect(page.locator("#empty-start")).to_be_visible()
         _assert_quiet(watched)
 
 
@@ -222,7 +220,7 @@ def test_before_the_page_knows_whether_schemes_exist_only_a_loading_line_shows(
         page.wait_for_function("() => document.getElementById('room-Lx') !== null && typeof scheme === 'object'"
                                " && !document.querySelector('main').inert && document.getElementById('plan-xy').childElementCount > 0")
         for gone in ("#scheme-section", "#wall-section", "#input-footer",
-                     "#calculate", "#show-results", "#scheme-menu-button"):
+                     "#calculate", "#scheme-menu-button"):
             expect(page.locator(gone)).to_be_hidden()
         expect(page.locator("#boot-note")).to_be_visible()
         expect(page.locator("#boot-note")).to_have_text("讀取中…")
@@ -247,7 +245,7 @@ def test_before_the_page_knows_whether_schemes_exist_only_a_loading_line_shows(
 def test_restoring_on_the_empty_screen_stays_locked_until_it_opens_and_says_the_real_reason(
         tmp_path: Path, browser: Browser) -> None:
     """第二趟追加（回報第 6 點第 2 條，跟第 4 條同一套）：空畫面從封存區搬回，搬回、重讀清單、打開一路鎖著。
-    搬回的那一份讀檔被攔成 500：卡片那一塊寫「已經搬回，但沒有打開」配伺服器那一句，不抄訊息列的舊句「檢查通過」；
+    搬回的那一份讀檔被攔成 500：卡片那一塊寫「已經救回，但沒有打開」配伺服器那一句，不抄訊息列的舊句「檢查通過」；
     另一包搬回、重讀清單卡住時，頁面程式按「開一份新的」照鎖頁的說法擋、一個請求都不送，放行後開的是搬回的那一份。"""
     with _serve(tmp_path) as base:
         for name in ("broken", "kept"):
@@ -260,9 +258,9 @@ def test_restoring_on_the_empty_screen_stays_locked_until_it_opens_and_says_the_
                    if route.request.method == "GET" else route.continue_())
         page.evaluate("document.getElementById('messages').textContent = '檢查通過'")
         page.locator("#empty-archived").click()
-        page.locator('#archived-packages-list tr[data-scheme-id="broken"]').get_by_role("button", name="搬回").click()
+        page.locator('#archived-packages-list tr[data-scheme-id="broken"]').get_by_role("button", name="救回").click()
         note = page.locator("#new-scheme-note")
-        expect(note).to_contain_text("「broken」已經搬回，但沒有打開：")
+        expect(note).to_contain_text("「broken」已經救回，但沒有打開：")
         page.wait_for_function(UNLOCKED)
         expect(note).to_contain_text("讀不出這一份")
         expect(note).not_to_contain_text("檢查通過")
@@ -275,7 +273,7 @@ def test_restoring_on_the_empty_screen_stays_locked_until_it_opens_and_says_the_
         page.on("request", lambda request: sent.append(request.url) if request.method == "PUT" or "template=" in request.url else None)
         page.locator("#empty-archived").click()
         with page.expect_request(f"{base}/api/schemes"):
-            page.locator('#archived-packages-list tr[data-scheme-id="kept"]').get_by_role("button", name="搬回").click()
+            page.locator('#archived-packages-list tr[data-scheme-id="kept"]').get_by_role("button", name="救回").click()
         assert page.evaluate("[inputBusy, document.querySelector('main').inert]") == [True, True]
         page.evaluate("document.getElementById('new-scheme-id').value = 'second-try'")
         page.locator("#new-scheme-go").evaluate("node => node.click()")
