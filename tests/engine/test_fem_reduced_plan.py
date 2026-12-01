@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import json
 import subprocess
 import sys
@@ -307,3 +308,13 @@ def test_fixed_coefficients_and_rows_must_cover_every_corner(model: reduced.Redu
     with pytest.raises(ValueError, match="固定圖層"):
         save_reduced(replace(model, fixed_impedances=((900.0,), (1500.0,))), tmp_path / "short.npz")
     assert not (tmp_path / "empty.npz").exists() and not (tmp_path / "short.npz").exists()
+
+
+def test_greedy_rounds_measure_residuals_on_unsolved_points(operators: reduced.FullOperators) -> None:
+    """抓（#1462 回頭審第 8 條）：上面那個模型 8 種材料 ×4 頻點全是起點快照，貪婪那一步一個候選都沒有，殘差換成丟錯照過。
+
+    這裡多兩種材料（預算只夠起點快照）：第一輪一定要在那 8 個沒解過的點量殘差，量到的是有限的正數。"""
+    model = build_reduced_model(operators, AXIS, _materials(1, 8) + _materials(5, 2), settings=SETTINGS)
+    first = model.ledger.rounds[0]
+    assert first.candidates == 2 * len(AXIS)
+    assert math.isfinite(first.max_residual) and 0.0 < first.median_residual <= first.max_residual
