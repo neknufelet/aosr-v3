@@ -47,8 +47,14 @@ class ShoeboxMesh:
 
 
 def checked_partitions(room: Room, partitions: WallPartitions) -> None:
-    """公開的純資料分界驗證入口；網格內部仍共用原驗證。"""
+    """公開的純資料分界驗證入口：跟建網格走同一個準備（驗證＋合成近邊），收下的一定建得出分區。"""
+    prepared_partitions(room, partitions)
+
+
+def prepared_partitions(room: Room, partitions: WallPartitions) -> WallPartitions:
+    """驗證分區、再把相鄰牆上撞在一起的分界合成一個值；建網格與公開驗證共用這一個入口。"""
     _checked_partitions(room, partitions)
+    return _merged_near_edges(room, partitions)
 
 
 def _checked_partitions(room: Room, partitions: WallPartitions) -> None:
@@ -74,33 +80,20 @@ def _checked_partitions(room: Room, partitions: WallPartitions) -> None:
 
 
 def _merged_near_edges(room: Room, partitions: WallPartitions) -> WallPartitions:
-    """同一軸上差不到 ``_COINCIDENT_EDGE_M`` 的分界合成一個值（#1354）。
+    """同一軸上離別的分界不到 ``_COINCIDENT_EDGE_M`` 的分界，取整到這個間距的格點（#1354、#1355 審查）。
 
     例如地板切在 x=1.9、後牆切在 x=1.8999999999999986：兩點在牆角邊上會被網格工具合成同一點，
-    釘座標時兩個閉區間互斥。只改真的撞在一起的那幾個值，其他座標一位不變；
-    合成後若某一區寬度變零就拒絕，不默默吃掉那一區。
+    釘座標時兩個閉區間互斥；兩個都取整成 1.9 就是同一點。離其他分界都夠遠的值一位不變。
+    取整不連鎖、不挑代表：同一個值永遠取到同一個格點，所以跨牆一致、整軸單調，
+    第三面牆、中間的值都不會把別的值拉遠（審查抓到的連鎖與代表值問題都是「合成一組、挑一個代表」造成的）。
+    只取整會在網格裡碰到的近值（同一面牆或共用一條邊的牆，見 :func:`_near_edge_mapping`）。
+    取整後相鄰兩格至少差一個間距，沒取整的值離取整後的值至少半個間距，網格工具不會再把它們合成一點。
+    離盒子兩端不到間距的值併到端點。取整後某一區寬度變零就拒絕，不默默吃掉那一區。
     """
-    values: list[set[float]] = [{0.0, room.length(axis)} for axis in range(3)]
-    for wall, rectangles in partitions.items():
-        axes = [axis for axis in range(3) if axis != wall.axis()]
-        for _, u, v in rectangles:
-            values[axes[0]].update(u)
-            values[axes[1]].update(v)
-    replace: list[dict[float, float]] = []
-    for axis, found in enumerate(values):
-        mapping: dict[float, float] = {}
-        ordered = sorted(found)
-        start = 0
-        for index in range(1, len(ordered) + 1):
-            if index < len(ordered) and ordered[index] - ordered[index - 1] < _COINCIDENT_EDGE_M:
-                continue
-            group = ordered[start:index]
-            if len(group) > 1:
-                ends = [x for x in group if x in (0.0, room.length(axis))]
-                keep = ends[0] if ends else min(group, key=lambda x: (abs(x - round(x, 9)), x))
-                mapping.update({x: keep for x in group})
-            start = index
-        replace.append(mapping)
+    replace = []
+    for axis in range(3):
+        ends = (0.0, room.length(axis))
+        replace.append(_near_edge_mapping(ends, _edge_values(axis, ends, partitions)))
     if not any(replace):
         return partitions
     merged: dict[Wall, list[MeshRectangle]] = {}
@@ -114,6 +107,50 @@ def _merged_near_edges(room: Room, partitions: WallPartitions) -> WallPartitions
                 raise ValueError(f"分區邊界太近：{wall.value} 的 {name} 合成後寬度為零")
             merged[wall].append((name, u, v))
     return merged
+
+
+def _edge_values(axis: int, ends: tuple[float, float], partitions: WallPartitions) -> dict[float, set[Wall]]:
+    """某一軸上每個分界值落在哪幾面牆；盒子兩端屬於每一面沿這一軸的牆。"""
+    owners: dict[float, set[Wall]] = {end: {w for w in Wall.all() if w.axis() != axis} for end in ends}
+    for wall, rectangles in partitions.items():
+        if wall.axis() == axis:
+            continue
+        along_u = [a for a in range(3) if a != wall.axis()][0] == axis
+        for _, u, v in rectangles:
+            for x in u if along_u else v:
+                owners.setdefault(x, set()).add(wall)
+    return owners
+
+
+def _near_edge_mapping(ends: tuple[float, float], owners: Mapping[float, set[Wall]]) -> dict[float, float]:
+    """會在網格裡碰到的近值 → 端點或格點；其他值不在表裡（不動）。
+
+    「碰到」＝差不到間距，而且在同一面牆、或在共用一條邊的兩面牆（法向不同）上；
+    地板與天花板、左牆與右牆沒有共用邊，只有它們之間的近值不動（#1355 審查）。
+    """
+    digits = round(-math.log10(_COINCIDENT_EDGE_M))
+    ordered = sorted(owners)
+    mapping: dict[float, float] = {}
+    for index, x in enumerate(ordered):
+        if x in ends:
+            continue
+        lo = index
+        while lo > 0 and x - ordered[lo - 1] < _COINCIDENT_EDGE_M:
+            lo -= 1
+        hi = index
+        while hi + 1 < len(ordered) and ordered[hi + 1] - x < _COINCIDENT_EDGE_M:
+            hi += 1
+        window = ordered[lo:hi + 1]
+        if not any(y != x and _share_an_edge(owners[x], owners[y]) for y in window):
+            continue
+        end = [e for e in ends if abs(e - x) < _COINCIDENT_EDGE_M]
+        mapping[x] = end[0] if end else round(x, digits)
+    return {x: y for x, y in mapping.items() if x != y}
+
+
+def _share_an_edge(first: set[Wall], second: set[Wall]) -> bool:
+    """兩組牆裡有同一面、或有兩面法向不同（共用一條邊）。"""
+    return any(p is q or p.axis() != q.axis() for p in first for q in second)
 
 
 def _fragment_wall_rectangles(room: Room, partitions: WallPartitions) -> list[_FragmentPatch]:
@@ -148,7 +185,7 @@ def _pin_fragment_nodes(
     只有已知曲面上的點受矩形限制；體內節點只受盒子範圍限制。
     """
     lower = np.zeros_like(nodes)
-    upper = np.broadcast_to(np.asarray([room.Lx, room.Ly, room.Lz]), nodes.shape).copy()
+    upper = np.broadcast_to(np.asarray([room.Lx, room.Ly, room.Lz], dtype=nodes.dtype), nodes.shape).copy()
     for wall, (_, u, v), surfaces in patches:
         axes = [axis for axis in range(3) if axis != wall.axis()]
         bounds = [u, v]
@@ -278,8 +315,7 @@ def generate_shoebox_mesh(
         sound_speed_m_s / max_frequency_hz / elements_per_wavelength
     )
     if partitions:
-        _checked_partitions(room, partitions)
-        partitions = _merged_near_edges(room, partitions)
+        partitions = prepared_partitions(room, partitions)
     gmsh.initialize(readConfigFiles=False)
     try:
         gmsh.option.setNumber("General.Terminal", 0.0)
