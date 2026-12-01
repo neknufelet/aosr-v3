@@ -204,8 +204,7 @@ window.room3dScheme = () => {
 };
 
 function roomRangeBody() {
-  const open = window.roomRanges(), range = {};
-  for (const [key, high] of Object.entries(open)) range[key] = {low: Number(byId(`room-${key}`).value), high};
+  const range = {...window.roomRanges()};
   const area = Number(new URLSearchParams((window.roomRangeQuery?.() || "").replace(/^&/, "")).get("area"));
   if (Number.isFinite(area) && area > 0) range.min_floor_area_m2 = area;
   return range;
@@ -262,7 +261,7 @@ document.addEventListener("click", (event) => {
     const stored = await storeThen(press, async (saved) => saved);
     if (!stored) return;
     const url = new URL(link.href, location.href);
-    for (const key of ["Lx", "Ly", "Lz", "area"]) url.searchParams.delete(key);
+    for (const key of ["Lx", "Ly", "Lz", "Lx_low", "Ly_low", "Lz_low", "area"]) url.searchParams.delete(key);
     location.href = url.pathname + url.search;
   });
 }, true);

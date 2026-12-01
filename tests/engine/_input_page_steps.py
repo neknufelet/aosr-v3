@@ -346,6 +346,24 @@ def reveal(page: Page, selector: str) -> Locator:
     return target
 
 
+def set_room(page: Page, key: str, value: str, *, leave: bool = True) -> None:
+    """把房間的一邊改成 ``value``：#1264 IA01c 第四刀起 01 的長寬高兩格都只是搜房型的範圍、房間本身那一格藏著，
+    兩格都填 ``value``（一樣＝固定，房間就是它）；``leave`` 再離開那一格（瀏覽器發 change，算改定）。"""
+    for kind in ("min", "max"):
+        in_step(page, f"#room-{kind}-{key}").fill(value)
+    if leave:
+        page.locator(f"#room-max-{key}").blur()
+
+
+def put_room_directly(page: Page, key: str, value: str, *, leave: bool = False) -> None:
+    """直接改藏著的房間那一格（#1264 IA01c 第四刀起畫面上只有範圍兩格，填空、填錯都不改房間）：只給考「房間尺寸不完整時」
+    那幾道防線用（存回來的方案、別處寫進來的尺寸），照一格一格改的路發 input；``leave`` 再發 change（算改定）。"""
+    in_step(page, f"#room-min-{key}")  # 先換到房間那一步
+    page.evaluate("""([key, value, leave]) => { const box = document.getElementById(`room-${key}`); box.value = value;
+        box.dispatchEvent(new Event('input', {bubbles: true}));
+        if (leave) box.dispatchEvent(new Event('change', {bubbles: true})); }""", [key, value, leave])
+
+
 def recheck(page: Page, field: str = "#room-Lx") -> None:
     """#1265 單元 6 起沒有「檢查」鈕：改定一格（瀏覽器發 change）就自動重問平面圖與限制。以前按「檢查」重問的考卷改成對那一格
     發一次 change——跟離開一格時瀏覽器發的是同一個事件；沒改東西、只要重問一次的（例如連線恢復後重試），值不變。"""

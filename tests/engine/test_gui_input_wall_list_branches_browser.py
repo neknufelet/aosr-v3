@@ -22,7 +22,7 @@ from tests.engine._zone_material_steps import pick_fixed_row
 from tests.engine._bonded_backing_cases import MELAMINE_100
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._input_page_steps import open_fact_editor
+from tests.engine._input_page_steps import open_fact_editor, put_room_directly
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
@@ -145,7 +145,7 @@ def test_blanking_the_room_height_after_a_clear_shows_neither_clear_nor_undo(tmp
         _cut_by(page, "#elevation-clear")
         _settled(page)
         expect(in_step(page, "#elevation-undo-clear")).to_have_count(1)
-        in_step(page, "#room-Lz").fill("")
+        put_room_directly(page, "Lz", "")  # 畫面上的範圍填不出空的房間：直接清藏著的那一格
         expect(in_step(page, "#elevation-size")).to_have_text("先把房間的長、寬、高都填好正數，才畫得出這一面。")
         expect(in_step(page, "#elevation-clear-slot")).to_be_empty()
         assert watched.page_errors == []
