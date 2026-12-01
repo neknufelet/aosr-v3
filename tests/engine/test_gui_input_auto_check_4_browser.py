@@ -19,10 +19,10 @@ from tests.engine.test_gui_input_auto_check_2_browser import _bottom, _sent
 from tests.engine.test_gui_input_auto_check_3_browser import (
     SETTLED, _ceiling_form, _ceiling_room, _quiet_but_refused_or_previewed, _requests)
 from tests.engine.test_gui_input_auto_check_browser import ROOM, _commit, _hold, _let_go, _opened, _quiet_but_refused, _room, _seen
-from tests.engine._input_step import in_step
+from tests.engine._input_step import in_step, show_step
 from tests.engine._input_page_steps import no_autosave
 
-OVER = "檢查沒過：1 條超過限制"
+OVER = "1 條超過限制 ▸"
 
 
 def _saved_thickness(tmp_path: Path) -> float:
@@ -106,10 +106,13 @@ def test_search_waiting_for_limits_leaves_alone_a_user_who_moved_to_another_box(
         _let_go(page, "**/api/zone-limits", limits)
         page.wait_for_function(SETTLED)
         page.wait_for_timeout(300)
-        expect(page.locator("#check-state")).to_have_text(OVER)
+        # 判決是超過，但使用者已經在 01：01 不講限制（#1264 IA01c 第三刀），換到 03 才看得到那一句。
+        assert page.evaluate("zoneLimits.red") > 0
         assert page.evaluate("document.activeElement?.id") == "room-Lz"
         assert page.evaluate("Math.round(window.scrollY)") == 0
         assert sent == []
+        show_step(page, "03")
+        expect(page.locator("#check-state")).to_have_text(OVER)
         _quiet_but_refused(watched)
 
 
@@ -168,8 +171,8 @@ def test_an_old_plan_answer_landing_while_the_newer_check_waits_for_a_resize_is_
         page.wait_for_timeout(300)
         assert "座標超出房間" not in page.locator("#messages").inner_text(), page.locator("#messages").inner_text()
         assert page.locator("#messages").inner_text() == said
-        expect(page.locator("#check-state")).to_have_text("檢查中…")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "pending")
         page.unroute("**/api/plan")
         _let_go(page, "**/api/zone-resize", resizes)
-        expect(page.locator("#check-state")).to_have_text("檢查通過")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
         _quiet_but_refused_or_previewed(watched)

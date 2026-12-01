@@ -113,7 +113,7 @@ def test_an_edit_the_plan_check_refuses_stays_unsaved_and_is_not_rechecked_every
         expect(page.locator("#save-id")).to_have_value(ROOM)
         reveal(page, "#speaker-left-x").fill("")
         reveal(page, "#speaker-left-x").press("Tab")
-        expect(page.locator("#save-state")).to_have_text("還沒存：上面那一條改好就自動存")
+        expect(page.locator("#save-state")).to_have_text("還沒存，問題改好就自動存")
         expect(page.locator("#save-state")).to_have_attribute("data-kind", "stuck")
         checks: list[Request] = []
         page.on("request", lambda request: checks.append(request) if request.url.endswith("/api/plan") else None)

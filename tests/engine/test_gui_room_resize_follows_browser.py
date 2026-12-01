@@ -32,10 +32,10 @@ def test_shrinking_the_room_carries_speakers_and_listeners_along_and_the_check_s
         page.set_viewport_size({"width": 1440, "height": 900})
         open_example_scheme(page, base, tmp_path)
         check = page.locator("#check-state")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         for field, value in SHRINK:
             _commit(page, field, value)
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         assert _value(page, "speaker-left-x") == 0.417 and _value(page, "speaker-right-x") == 0.417
         assert _value(page, "speaker-left-y") == 1.05 and _value(page, "speaker-right-y") == 1.95
         assert _value(page, "receiver-main-x") == 1.333 and _value(page, "receiver-main-y") == 1.5
@@ -56,10 +56,10 @@ def test_a_low_ceiling_brings_heights_down_only_when_they_no_longer_fit(tmp_path
         open_example_scheme(page, base, tmp_path)
         check = page.locator("#check-state")
         _commit(page, "room-Lz", "2.4")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         assert _value(page, "speaker-left-z") == 1.2 and _value(page, "receiver-main-z") == 1.2
         _commit(page, "room-Lz", "1")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         # 1.2 放不下 1 公尺高：照比例（1 / 2.4）降；主位上下兩點跟著主位平移、間距 0.1 不變。
         assert _value(page, "speaker-left-z") == 0.5 and _value(page, "receiver-main-z") == 0.5
         assert _value(page, "receiver-up-z") == 0.6 and _value(page, "receiver-down-z") == 0.4
@@ -74,13 +74,13 @@ def test_a_blank_or_bad_size_in_between_does_not_count_and_growing_back_restores
         open_example_scheme(page, base, tmp_path)
         check = page.locator("#check-state")
         _commit(page, "room-Lx", "")
-        expect(check).not_to_have_text("檢查通過")
+        expect(check).not_to_have_attribute("data-kind", "ok")
         assert _value(page, "receiver-main-x") == 3.2
         _commit(page, "room-Lx", "3")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         assert _value(page, "receiver-main-x") == 1.6 and _value(page, "speaker-left-x") == 0.5
         _commit(page, "room-Lx", "6")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         assert _value(page, "receiver-main-x") == 3.2 and _value(page, "speaker-left-x") == 1.0
         assert _value(page, "receiver-front-x") == 3.1
 
@@ -93,8 +93,8 @@ def test_a_speaker_already_outside_stays_put_while_the_room_grows_to_fit_it(tmp_
         open_example_scheme(page, base, tmp_path)
         check = page.locator("#check-state")
         _commit(page, "speaker-left-x", "7.2")
-        expect(check).not_to_have_text("檢查通過")
+        expect(check).not_to_have_attribute("data-kind", "ok")
         _commit(page, "room-Lx", "7.5")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         assert _value(page, "speaker-left-x") == 7.2 and _value(page, "speaker-right-x") == 1.25
         assert _value(page, "receiver-main-x") == 4.0

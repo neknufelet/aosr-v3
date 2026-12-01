@@ -1510,7 +1510,11 @@ async function checkPlan(sent, latest, settle, auto, quiet) {
     else for (const name of ["plan-xy", "plan-xz", "zoom-xy", "zoom-xz", "plan-legend", "plan-detail"])
       $(name).replaceChildren();
     planProblems = plan.problems ? problemLines(plan.problems) : (plan.error || "圖面檢查失敗");
-    if (!quiet()) say(planProblems, "notice", !auto);
+    if (!quiet()) {
+      say(planProblems, "notice", !auto);
+      // 同一句底列已經寫成可按的那一行（check_state.js，#1264 IA01c 第三刀）：訊息列照寫（存檔、新頁照抄它），不再顯示第二次。
+      if (plan.problems?.length) $("messages").dataset.echo = "check";
+    }
     settle(plan.problems?.length ? "problem" : "error", plan.problems?.length || 1, planProblems);
     return false;
   }

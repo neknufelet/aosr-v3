@@ -18,7 +18,7 @@ from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser 
 from tests.engine.test_gui_input_auto_check_browser import (
     ROOM, _ceiling_cap, _commit, _hold, _let_go, _opened, _quiet_but_refused, _red_ceiling, _room, _seen)
 from tests.engine.test_scheme_pipeline import _run_control
-from tests.engine._input_step import in_step
+from tests.engine._input_step import in_step, show_step
 from tests.engine._input_page_steps import no_autosave
 
 FOCUSED = "name => document.activeElement?.id === name"
@@ -49,7 +49,7 @@ def test_calculate_with_a_plan_problem_sends_nothing_and_stops_at_the_problem(tm
         page.set_viewport_size({"width": 1440, "height": 900})
         _opened(page)
         _commit(page, "#speaker-left-x", "20")
-        expect(page.locator("#check-state")).to_have_text(re.compile(r"^檢查沒過：平面圖 \d+ 條問題$"))
+        expect(page.locator("#check-state")).to_have_text(re.compile(r"^[^；]+ ▸$"))
         _bottom(page)
         expect(in_step(page, "#plan-xy")).not_to_be_in_viewport()
         sent = _sent(page)
@@ -81,8 +81,8 @@ def _clear_of_bars(page: Page, selector: str) -> None:
 
 def test_a_jump_from_the_top_bar_lands_below_the_top_bar_even_when_the_message_line_makes_it_taller(
         tmp_path: Path, browser: Browser) -> None:
-    """兩種問題都有、訊息列折成好幾行（#1342 起訊息列貼在頁底那一列正上方，好幾行就蓋得更高）：點「平面圖幾條問題」，第 1 段標題整個露在頂列下面；
-    點「幾條超過限制」，標紅的那一塊整個露在頂列與頁底那條中間。"""
+    """兩種問題都有（窄視窗，頂列折行）：點平面圖那一條，第 1 段標題整個露在頂列下面；到 03 點「幾條超過限制」，標紅的那一塊
+    整個露在頂列與頁底那條中間。#1264 IA01c 第三刀起平面圖問題不再在訊息列寫第二次，訊息列不會因它折成好幾行。"""
     _room(tmp_path, deep_ceiling=True)
     # 900 寬：頂條那一排折行、訊息列那一句折成好幾行，頂條高過第 1 段原本固定的捲動邊距（9rem）。
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=900) as watched:
@@ -91,12 +91,12 @@ def test_a_jump_from_the_top_bar_lands_below_the_top_bar_even_when_the_message_l
         _opened(page)
         _red_ceiling(page)
         _commit(page, "#speaker-left-x", "20")
-        expect(page.locator("#check-state button")).to_have_count(2)
-        expect(page.locator("#messages")).to_be_visible()
-        assert cast(float, page.evaluate("document.getElementById('messages').getBoundingClientRect().height")) > 30
+        expect(page.locator("#check-state button")).to_have_count(1)  # 01 只講平面圖
         _bottom(page)
         page.locator("#check-plan").click()
         _clear_of_bars(page, "#scheme-section h2")
+        show_step(page, "03")
+        expect(page.locator("#check-state button")).to_have_count(2)
         page.evaluate("window.scrollTo(0, 0)")
         page.locator("#check-limits").click()
         expect(in_step(page, "#elevation-wall-ceiling")).to_have_attribute("aria-pressed", "true")
@@ -122,19 +122,19 @@ def test_search_with_limits_over_sends_nothing_and_stops_at_the_red_zone(tmp_pat
         page.set_viewport_size({"width": 1440, "height": 900})
         _opened(page)
         no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
-        expect(page.locator("#check-state")).to_have_text("檢查通過")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
         expect(in_step(page, "#zone-to-search")).to_be_enabled()
         held = _hold(page, "**/api/zone-limits")
         _ceiling_cap(page, "20", wait=False)
         _seen(page, held, "限制檢查")
-        expect(page.locator("#check-state")).to_have_text("檢查中…")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "pending")
         page.evaluate("window.scrollTo(0, 0)")
         sent = _sent(page)
         in_step(page, "#zone-to-search").click()
         _let_go(page, "**/api/zone-limits", held)
         page.wait_for_function(FOCUSED, arg="check-limits")
         red = cast(int, page.evaluate("zoneLimits.red"))
-        expect(page.locator("#check-limits")).to_have_text(f"{red} 條超過限制")
+        expect(page.locator("#check-limits")).to_have_text(f"{red} 條超過限制 ▸")
         expect(in_step(page, "#elevation-wall-ceiling")).to_have_attribute("aria-pressed", "true")
         expect(in_step(page, "#elevation [data-zone-id=u1v1]")).to_be_in_viewport()
         expect(in_step(page, "#zone-to-search-note")).to_contain_text("超過限制")
@@ -150,7 +150,7 @@ def test_calculate_is_not_held_back_by_limits_and_search_is_held_back_by_a_plan_
         page.set_viewport_size({"width": 1440, "height": 900})
         _opened(page)
         _commit(page, "#speaker-left-x", "20")
-        expect(page.locator("#check-state")).to_have_text(re.compile("平面圖"))
+        expect(page.locator("#check-state")).to_have_text(re.compile("座標超出房間"))
         _bottom(page)
         sent = _sent(page)
         in_step(page, "#zone-to-search").click()
@@ -181,9 +181,9 @@ def test_a_locked_scheme_still_says_the_check_beside_its_state(tmp_path: Path, b
         page = watched.page
         page.wait_for_function("document.body.dataset.inputReady === 'true' && openedId === 'locked-room'")
         expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
-        expect(page.locator("#check-state")).to_have_text("檢查通過")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
         _commit(page, "#speaker-left-x", "20")
-        expect(page.locator("#check-state")).to_have_text(re.compile(r"^檢查沒過：平面圖 \d+ 條問題$"))
+        expect(page.locator("#check-state")).to_have_text(re.compile(r"^[^；]+ ▸$"))
         expect(in_step(page, "#calculate")).to_be_disabled()
         _quiet_but_refused(watched)
 
@@ -213,7 +213,7 @@ def test_the_whole_page_with_the_check_in_the_top_bar_fits_in_two_screens(tmp_pa
         page.wait_for_function("document.body.dataset.inputReady === 'true' && openedId === 'zone-naming-sample' && !inputBusy")
         page.wait_for_load_state("networkidle")
         expect(in_step(page, "#elevation-wall-yL")).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#check-state")).not_to_have_text("檢查中…")
+        expect(page.locator("#check-state")).not_to_have_attribute("data-kind", "pending")
         assert page.evaluate("[...document.querySelectorAll('details')].filter(node => node.open).length") == 0
         height = cast(int, page.evaluate("document.documentElement.scrollHeight"))
         assert height <= 2 * 900, f"整頁 {height} 像素，{height / 900:.2f} 屏"
