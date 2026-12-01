@@ -123,8 +123,8 @@ function bindBars() {
       location.assign(target.href);
     });
   };
-  // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問；右卡「看結果」也一樣。
-  for (const nav of document.querySelectorAll(".app-top, #to-step-02, #room-upload, #room-result-link")) nav.addEventListener("click", guardLeave);
+  // 外框的頂列與左功能列（app_shell.js 先載、先長出來）跟頁內那一排一樣：有沒存的改動先問；右卡「看結果」、04 的「搜尋紀錄 ▸」也一樣。
+  for (const nav of document.querySelectorAll(".app-top, #to-step-02, #room-upload, #room-result-link, #results-searches")) nav.addEventListener("click", guardLeave);
   $("scheme-menu-button").onclick = toggleMenu;
   $("scheme-menu-button").disabled = false;
   $("scheme-menu-button").onkeydown = event => {
