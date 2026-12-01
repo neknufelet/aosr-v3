@@ -25,7 +25,7 @@ from aosr.physics.fem_reduced_boundary import boundary_patches
 from aosr.physics.report_io import ReportInput, solver_inputs
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
-from aosr.reporting.validation import checked_inputs
+from aosr.reporting.validation import checked_scheme_inputs
 
 
 def presets_table() -> tuple[ConstructionPreset, ...]:
@@ -35,11 +35,11 @@ def presets_table() -> tuple[ConstructionPreset, ...]:
 
 def scene_wall_materials(scheme: Scheme, *, capabilities: CapabilityTable,
                          directivity: DirectivityDefaults) -> dict[BoundaryKey, SurfaceMaterial]:
-    """沿 ``export_operators`` 的 checked_inputs 第一對輸入取材料；分區直接取每片的 material。
+    """沿 ``export_operators`` 的驗證（非長方形房間走單一方案那一關）第一對輸入取材料；分區直接取每片的 material。
 
     整面仍交 solver_inputs 取 materials_by_wall，不另轉固定阻抗；分區鍵與序由 boundary_patches 共用。
     """
-    _, documents = checked_inputs(scheme, capabilities=capabilities, directivity=directivity)
+    _, documents = checked_scheme_inputs(scheme, capabilities=capabilities, directivity=directivity)
     return _wall_materials_from_inputs(scheme, next(iter(documents.values()))[1])
 
 
