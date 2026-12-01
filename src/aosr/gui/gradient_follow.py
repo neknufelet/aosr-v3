@@ -330,7 +330,7 @@ class GradientFollow:
         return None if latest is None else latest[1]
 
     def _start_baseline(self, scheme: Scheme, run_id: str) -> None:
-        """原牆基準沒開成不擋設計那一跑：結果頁照舊看得到狀態、可以按按鈕再開。同一份內容開過的不會再開第二份。"""
+        """原牆基準沒開成不擋設計那一跑：結果頁照舊看得到狀態，打開時會自己再開。同一份內容開過的不會再開第二份。"""
         if self.after_adopt is None:
             return
         try:

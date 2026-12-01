@@ -1,6 +1,9 @@
 """結果頁分區附表的兩個入口（#1092）：查（GET）與開算原牆基準（POST）。
 
-查的時候絕不開算：109 那種房一場要半小時，只有按鈕（POST）才開。開算前先核三件事：設計結果是現在這一版物理
+原牆自動算（KKT 12-01 定）：開算設計的那一刻同時開原牆基準（:func:`start_baseline_alongside`，第三階段「拿去算結果頁」、
+首頁開算與「用現在的程式重算」都走它）；結果頁打開時要是還沒有可比的那一份，頁面自己送一次 POST（``auto_start``），
+沒有按鈕。查（GET）本身照舊不開算。沒算完的那一份只自動再開一次（``attempt``），再不行就照講原因、不一直重開。
+開算前先核三件事：設計結果是現在這一版物理
 算的（不然基準跟它比不得）、基準跟設計真的有一區不同、同一份基準沒有正在算或已經算好。開算用的就是查的那一次
 推出來的基準；鎖裡再核一次最新一筆基準計算還是查的時候看到的那一筆，中間有人開了新的一份就不再開。基準方案過不過
 得了檢查交給計算行程自己判，過不了會記成「上一次沒算完」並附上原因。
@@ -47,6 +50,9 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 
 RUN_ID_LENGTH = 32
+# 同一份內容的原牆基準連續沒算成，自動開到第幾次為止（第一次＋自動再開一次）；超過就照講原因、不再自己開。
+AUTO_ATTEMPTS = 2
+RETRY_STATES = ("failed", "baseline_rejected")
 State = Literal["same", "refused", "design_stale", "none", "running", "failed",
                 "baseline_stale", "baseline_rejected", "cannot_compare", "done"]
 BASELINE_LINE = ("原牆基準：同一套切法（每一區的位置與代號都不動，低頻網格才一樣）、每一區換回原牆，"
@@ -90,6 +96,8 @@ class ZoneResultView(BaseModel):
     state: State | None = None
     state_text: str = ""
     can_start: bool = False
+    # 結果頁打開時要不要自己送一次開算（沒有按鈕，KKT 12-01）：可以開、而且不是已經自動重開過還沒算成的那一份。
+    auto_start: bool = False
     running: bool = False
     baseline_run_id: str | None = None
     baseline_result_url: str | None = None
@@ -188,8 +196,8 @@ def _status(deps: ZoneResultDeps, design: SchemeResult, baseline: Baseline) -> t
     if not baseline.changed:
         return "same", "每一區都跟原牆基準一樣，沒有東西可比。", None
     if design.physics_identity != deps.physics_identity:
-        return ("design_stale", "這一份設計結果是舊版物理算的；原牆基準要跟它同一版才比得。"
-                "先按上面「用現在的程式重算」，到新的結果頁再算原牆基準。", None)
+        return ("design_stale", "這一份是舊版程式算的，原牆要跟它同一版才比得；按上面「用現在的程式重算」，原牆會跟著一起算。",
+                None)
     found = _find(deps, baseline)
     if found is None:
         minutes = max(1, round(design.timings.total_s / 60)) if design.timings.total_s else None
@@ -212,7 +220,8 @@ def _status(deps: ZoneResultDeps, design: SchemeResult, baseline: Baseline) -> t
     return "done", "", found
 
 
-def _compare(deps: ZoneResultDeps, view: ZoneResultView, design_path: Path, baseline_path: Path) -> ZoneResultView:
+def _compare(deps: ZoneResultDeps, view: ZoneResultView, design_path: Path, baseline_path: Path,
+             attempt: int) -> ZoneResultView:
     """兩份走結果頁同一條讀回再比；讀回被拒收、或比較檢查不過，照講原因、不出數字。"""
     targets = config_path("quality_targets.toml")
     try:
@@ -223,12 +232,19 @@ def _compare(deps: ZoneResultDeps, view: ZoneResultView, design_path: Path, base
         baseline = deps.load_result(baseline_path, targets).result
     except (ValueError, ValidationError, json.JSONDecodeError, OSError) as exc:
         return view.model_copy(update={"state": "baseline_rejected", "can_start": True,
+                                       "auto_start": attempt < AUTO_ATTEMPTS,
                                        "state_text": f"原牆基準的結果讀回時被拒收，不比：{exc}"})
     problems = comparison_problems((design, baseline))
     if problems:
         return view.model_copy(update={"state": "cannot_compare", "state_text": "比不得：" + "；".join(problems)})
     registry = load_quality_targets(targets)
     return view.model_copy(update={"improvement": improvement(design, baseline, registry)})
+
+
+def _attempt(found: Found | None) -> int:
+    """這一筆基準計算是同一份內容連續第幾次開（舊紀錄沒記就當第一次）。"""
+    value = None if found is None else found.state.get("attempt")
+    return value if isinstance(value, int) and value > 0 else 1
 
 
 def build_zone_view(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> ZoneResultView:
@@ -273,23 +289,24 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
                               state_text=f"原牆基準推不出來：{exc}", build=build_list(unwrapped, scheme, library)), None
     notes = [PLACE_NOTE, BASELINE_LINE, *library_notes, *unwrap_notes(original, scheme, settings, library)]
     state, text, found = _status(deps, design, baseline)
+    can_start = state in ("none", "failed", "baseline_stale", "baseline_rejected")
     view = ZoneResultView(zoned=True, rows=zone_rows(baseline, settings, scheme, library=library), notes=tuple(notes),
                           state=state, build=build_list(baseline, scheme, library),
-                          state_text=text, running=state == "running",
-                          can_start=state in ("none", "failed", "baseline_stale", "baseline_rejected"),
+                          state_text=text, running=state == "running", can_start=can_start,
+                          auto_start=can_start and (state not in RETRY_STATES or _attempt(found) < AUTO_ATTEMPTS),
                           baseline_run_id=str(found.state["run_id"]) if found is not None else None,
                           baseline_result_url=(f"/results/{found.state['run_id']}"
                                                if found is not None and found.result is not None else None))
     if state != "done" or found is None or found.path is None:
         return view, baseline
-    return _compare(deps, view, design_path, found.path), baseline
+    return _compare(deps, view, design_path, found.path, _attempt(found)), baseline
 
 
 def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: str) -> str | None:
     """第三階段「拿去算結果頁」開設計那一跑的同時開原牆基準，結果頁一打開就有前後對照，不用再按一次、再等一場。
 
     兩跑同時算（各自單緒），等的時間跟只算設計那一跑差不多。推不出基準、每一區都跟原牆一樣、或同一份內容的基準已經在算
-    或算好了，就不開（回 None）；那些情況照舊在結果頁看狀態、要重算再按按鈕。
+    或算好了，就不開（回 None）；那些情況照舊在結果頁看狀態，要重算時結果頁打開會自己開（``auto_start``）。
     """
     if not is_zoned(scheme):
         return None
@@ -307,6 +324,18 @@ def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: 
         started = deps.jobs.start_snapshot(baseline.scheme.model_dump_json(), baseline.scheme.scheme_id,
                                            job_fields=fields)
         return str(started["run_id"])
+
+
+def with_baseline(deps: BaselineDeps, scheme: Scheme, started: dict[str, object]) -> dict[str, object]:
+    """首頁開算與「用現在的程式重算」開了設計那一跑之後同時開原牆基準（KKT 12-01：原牆自動算），回設計那一跑的狀態。
+    沒開成不擋設計那一跑：結果頁打開時看到還沒有可比的那一份會自己再開（``auto_start``）。"""
+    run_id = started.get("run_id")
+    if isinstance(run_id, str):
+        try:
+            start_baseline_alongside(deps, scheme, run_id)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, OverflowError):
+            pass
+    return started
 
 
 def _usable_run_exists(deps: BaselineDeps, baseline: Baseline) -> bool:
@@ -383,6 +412,16 @@ class ZoneResultHandlers:
         except (ValueError, ValidationError, json.JSONDecodeError, OSError) as exc:
             return JSONResponse({"error": f"分區附表讀不出來：{exc}"}, status_code=400)
 
+    def _next_attempt(self, view: ZoneResultView) -> int:
+        """上一筆沒算成（失敗或拿不來比）就接著數；第一次開、或舊版物理要重算都從 1 數起。"""
+        if view.state not in RETRY_STATES or view.baseline_run_id is None:
+            return 1
+        try:
+            previous = self.deps.jobs.read_state(view.baseline_run_id).get("attempt")
+        except (OSError, ValueError):
+            previous = None
+        return (previous if isinstance(previous, int) and previous > 0 else 1) + 1
+
     def _start(self, run_id: str) -> tuple[int, dict[str, object]]:
         """重的檢查（讀回設計結果）在鎖外做；鎖裡只重查最新一筆基準計算再開：兩個人同時按，只開一份。"""
         view, baseline = self._view(run_id)
@@ -392,7 +431,8 @@ class ZoneResultHandlers:
             refusal = lock_refusal(view, _latest_run(self.deps, baseline.scheme.scheme_id))
             if refusal is not None:
                 return 409, refusal
-            fields: dict[str, object] = {"display_label": f"原牆基準（{baseline.scheme.scheme_id}）", "zone_baseline_for": run_id}
+            fields: dict[str, object] = {"display_label": f"原牆基準（{baseline.scheme.scheme_id}）", "zone_baseline_for": run_id,
+                                         "attempt": self._next_attempt(view)}
             # 參考時間照設計那一場量到的（同一套切法、同一間房；#1128：固定的 360 秒跟實際約 21 分差太多）。
             seconds = self.deps.jobs.run_seconds(run_id)
             if seconds is not None:

@@ -1,8 +1,9 @@
-// 04 結果的第一層與第二層（#1342 設計稿 IA04）：總覽一行、一句結論、左邊 3D（實心＝要貼的位置）、右邊五個數字加「算原牆」，
+// 04 結果的第一層與第二層（#1342 設計稿 IA04）：總覽一行、一句結論、左邊 3D（實心＝要貼的位置）、右邊五個數字（原牆 → 改後）加原牆那一行，
 // 底下「聲學數據」分頁（頻響／低頻／反射／衰減／聽位能量，右邊一直是「N 處可能不準」）、最下面施工表。
 // 字與數字都由伺服器給（結果頁的 summary、caveats、分區附表的 build）；這裡只排版與畫圖。
 // 第三層是底下原本那幾節（全部明細），每一頁的「▸」打開明細並捲到那一節；打開與否、看哪一頁記在這台瀏覽器（只是看法的偏好）。
-// node／tableElement／speakerName／pointName／AXIS 借 results.js 的；startZoneBaseline 借 zone_result.js 的（同一頁的一般腳本共用全域）。
+// node／tableElement／speakerName／pointName／AXIS 借 results.js 的（同一頁的一般腳本共用全域）。
+// 原牆自動算（KKT 12-01）：開算設計時一起開、結果頁打開時沒有就由 zone_result.js 自己開；這裡沒有按鈕，只照狀態寫一行。
 (() => {
 const NS = "http://www.w3.org/2000/svg";
 const MORE_KEY = "aosr-result-more", TAB_KEY = "aosr-result-tab";
@@ -53,12 +54,14 @@ function tagsFor(category) {
 }
 function tag(index) { return element("span", "rs-tag", `N${index + 1}`); }
 
+// 原牆算好了：數字寫成「原牆 → 改後」（原牆那個小一號、淡一點）；還沒算好只寫改後，原牆的狀態只在原牆那一格講一次。
 function figureCard(figure, before) {
   const card = element("div", "rs-figure");
   card.dataset.key = figure.key; card.dataset.verdict = figure.verdict;
   const value = element("p", "rs-value");
+  if (before) value.append(element("span", "rs-before", before.value_text), element("span", "rs-arrow", "→"));
   value.append(element("span", "rs-number", figure.value_text), ...tagsFor(figure.category).map(({index}) => tag(index)));
-  const notes = [figure.target_text, figure.detail_text, before ? `原牆 ${before.value_text}` : "原牆 未算"].filter(Boolean);
+  const notes = [figure.target_text, figure.detail_text].filter(Boolean);
   card.append(element("p", "rs-label", figure.label), value, element("p", "rs-note", notes.join(" · ")));
   return card;
 }
@@ -266,7 +269,6 @@ function paneResponse(pane) {
   const before = first.baseline ? curves(first.baseline, (item) => item.receiver_role === "primary") : [];
   chart(box, [...after.map((curve, index) => ({...curve, label: `${speakerName(curve.role)}（改造後）`, stroke: shade(index)})),
     ...before.map((curve, index) => ({...curve, label: `${speakerName(curve.role)}（原牆）`, stroke: shade(index), width: 1, dash: [5, 4]}))]);
-  if (!first.baseline) pane.append(element("p", "rs-cap", "原牆：未算"));
   pane.append(moreLink("response-section", "每個位置的頻響"));
 }
 // 低頻：上面兩個數字（起伏、座位差異），底下 20–300 Hz：主位白線、淡帶＝主位與周圍各點的範圍（REDI 樣本報告那一種）；左右喇叭切換。
@@ -398,18 +400,16 @@ function drawPane() {
   PANES[first.tab](pane);
 }
 
-// 原牆那一格：還沒算就說要等多久、給「算原牆」；在算就說在算；算好就把原牆那一份讀來疊。
+// 原牆那一格：算好了講一次怎麼讀（每一格「原牆 → 改後」、頻響虛線＝原牆）；在算或正要自己開就只寫「原牆計算中」；
+// 開不了（舊版程式算的、原牆推不出來、自動重開過還沒算成）照伺服器那一句講原因。沒有按鈕。
 function drawBaseline() {
   const zones = first.zones, box = byId("baseline-box");
   const show = Boolean(zones?.zoned) && zones.state !== "same";
   box.hidden = !show;
   box.dataset.state = zones?.state ?? "";
   if (!show) return;
-  // 算好了：這一格只說原牆在哪裡看（每一格的「原牆」與頻響的虛線），不再給按鈕。
-  byId("baseline-say").textContent = zones.state === "done" ? "原牆算好了：每一格寫原牆多少，頻響疊虛線"
-    : zones.can_start ? `想看改了多少：${zones.state_text}` : zones.state_text;
-  byId("baseline-start").hidden = !zones.can_start;
-  byId("baseline-start").disabled = false;
+  byId("baseline-say").textContent = zones.state === "done" && first.baseline ? "每一格：原牆 → 改後 · 頻響虛線＝原牆"
+    : zones.state === "done" || zones.running || zones.auto_start ? "原牆計算中" : zones.state_text;
 }
 async function loadBaseline() {
   const id = first.zones?.state === "done" ? first.zones.baseline_run_id : null;
@@ -420,7 +420,7 @@ async function loadBaseline() {
     if (!response.ok) return;
     first.baseline = await response.json();
   } catch { return; }
-  drawFigures(); drawPane();
+  drawFigures(); drawPane(); drawBaseline();
 }
 
 // results.js 讀到結果時叫（view）；zone_result.js 每次讀到分區附表時叫（zones）。
@@ -448,15 +448,6 @@ window.addEventListener("DOMContentLoaded", () => {
     side.classList.remove("rs-flash"); void side.offsetWidth; side.classList.add("rs-flash");
   };
   byId("export-build").onclick = exportBuild;
-  // 開算借分區附表那一支（同一個入口、同一套防連按）；沒開成就把它的那句話搬上來、按鈕放回來。
-  byId("baseline-start").onclick = async () => {
-    byId("baseline-start").disabled = true;
-    await startZoneBaseline(location.pathname.split("/").pop());
-    if (!byId("zone-baseline-start").disabled) {
-      byId("baseline-say").textContent = byId("zone-start-state").textContent;
-      byId("baseline-start").disabled = false;
-    }
-  };
   dragRoom(byId("result-room"));
 });
 })();
