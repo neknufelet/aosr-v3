@@ -36,6 +36,9 @@ ONE_FAULT = {
     "case-by-design-marker-not-at-start": (f"{PROBE}:8 ", RIDING),
     # 登記的全名定義兩次（模組層一個、if 底下一個），標記壓在第二個：處數對得上，紅的是歧義那一件（#1239 審查）。
     "case-by-design-name-defined-twice": (f"{PROBE} 的 probe 有 2 個定義（第 7、12 行）", "分不出准的是哪一個"),
+    # 同一個全名換成類別、或巢狀函式裡定義兩次，一樣是歧義（#1239 補審再審：認定義時略過類別、或只記最外層，前一份照綠）。
+    "case-by-design-name-redefined-as-class": (f"{PROBE} 的 probe 有 2 個定義（第 7、11 行）", "分不出准的是哪一個"),
+    "case-by-design-nested-name-defined-twice": (f"{PROBE} 的 outer.probe 有 2 個定義（第 8、12 行）", "分不出准的是哪一個"),
 }
 # 登記函式裡唯一那一處搬進 if／try 底下一支沒登記的巢狀函式（#1236）。那一行屬於巢狀函式，照放行判（缺兩格）；
 # 登記的 probe 因此一處都沒有。認函式時不穿過 if／try，那一行會被算成 probe、處數剛好對上，整份放行。
