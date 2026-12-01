@@ -6,13 +6,14 @@ const byId = (id) => document.getElementById(id);
 let documentNow = null;   // 這份方案整份（存回去用）
 let saved = 0;            // 存過幾次：讀檔讀到一半又存了，讀回來的那份就舊了、不用
 let queue = Promise.resolve();  // 改動排隊一件一件存，存到一半再改不會被吃掉
+let baseVersion = null;   // 改動起點那一份的版本：存回去時帶著，中間別的分頁存過就不蓋（Astra 再審 #1443 第 3 條）
 
 const cloudOf = (doc) => (doc?.furniture || []).find((item) => item.kind === "ceiling_cloud") || null;
 const number = (value) => String(Number(Number(value).toFixed(3)));
 
-async function call(path, method, body) {
+async function call(path, method, body, guard = {}) {
   const reply = await fetch(path, {method, cache: "no-store",
-    headers: body === undefined ? {} : {"content-type": "application/json"}, body: body === undefined ? undefined : JSON.stringify(body)});
+    headers: body === undefined ? {} : {"content-type": "application/json", ...guard}, body: body === undefined ? undefined : JSON.stringify(body)});
   let data = {};
   try { data = await reply.json(); } catch { data = {error: `伺服器出錯（狀態 ${reply.status}）`}; }
   if (!reply.ok) {
@@ -74,7 +75,8 @@ window.searchSchemeDocument = () => documentNow;
 async function save(next) {
   say("存檔中…");
   try {
-    await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "PUT", next);
+    await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "PUT", next,
+      baseVersion ? {"if-match": baseVersion} : {});
     saved += 1;
     documentNow = next;
     say("已存");
@@ -89,9 +91,10 @@ const later = (task) => { queue = queue.then(task).catch((error) => say(error.me
 
 // 每一件改動都從伺服器現在那一份改起（開頁時讀的那份可能已被別的分頁或 01 改過，拿舊的整份存回去會蓋掉）。
 async function current() {
-  const fresh = (await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "GET")).scheme;
-  documentNow = fresh;
-  return fresh;
+  const reply = await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "GET");
+  documentNow = reply.scheme;
+  baseVersion = reply.version ?? null;
+  return reply.scheme;
 }
 
 function flip() {

@@ -165,7 +165,7 @@ async function fetchZoneDesign(name) {
     const data = await api(`/api/designs/${encodeURIComponent(name)}`);
     const stored = designHasContent(data.design);
     const note = data.problems.length ? `設計設定有幾條跟方案對不上（下次儲存時拿掉）：${data.problems.join("；")}` : "";
-    return {design: data.design, stored, broken: false, note};
+    return {design: data.design, stored, broken: false, note, version: data.version ?? null};
   } catch (error) {
     return {design: null, stored: false, broken: true,
             note: `每一區的做法讀不到（${errorText(error)}）：這一頁改的做法不會存回去，免得蓋掉原本存的；先處理好再重新打開方案`};

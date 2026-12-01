@@ -55,7 +55,7 @@ from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, 
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.result_list import ResultList, ResultSummary
 from aosr.gui.scheme_store import read_scheme as _read_scheme, store_scheme
-from aosr.gui.zone_design import design_routes, saved_version
+from aosr.gui.zone_design import design_routes, read_versioned, saved_version
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
 from aosr.gui.zone_modes import zone_material_routes
@@ -459,8 +459,7 @@ class GuiHandlers:
         try:
             path = _scheme_path(self.data_dir, request.path_params["name"])
             if request.method == "GET":
-                return JSONResponse({"scheme": _read_scheme(path).model_dump(mode="json"),
-                                     "version": saved_version(self.data_dir, path.stem)})
+                return JSONResponse(await run_in_threadpool(self._opened_scheme, path))
             document = cast(object, await request.json())
             _require_scheme_id(path, document)
             problems = web_scheme_problems(document, capabilities=self.capabilities,
@@ -475,6 +474,12 @@ class GuiHandlers:
                                            path, scheme, save_as, request.headers.get("if-match"))
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
+
+    def _opened_scheme(self, path: Path) -> dict[str, object]:
+        """打開一份：內容與版本在工作鎖裡同一次讀出來（Astra 再審 #1443 第 1 條）。"""
+        with self.jobs._lock:
+            body, version = read_versioned(self.data_dir, path.stem)
+        return {"scheme": checked_scheme(json.loads(body)).model_dump(mode="json"), "version": version}
 
     def _scheme_in_use(self, name: str) -> str | None:
         """這個代號正在算或已有正常完成的結果就凍結；失敗與停止產物留作診斷。"""
@@ -520,14 +525,23 @@ class GuiHandlers:
             return _bad(ValueError("需要 scheme_id"))
         try:
             path = _scheme_path(self.data_dir, body["scheme_id"])
+            return await run_in_threadpool(self._start_checked, path, request.headers.get("if-match"))
+        except (ValueError, FileNotFoundError, OSError) as exc:
+            return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
+
+    def _start_checked(self, path: Path, wanted: str | None) -> Response:
+        """開算：核版本、讀方案、開行程、記成正在算，在工作鎖裡一口氣做完。別的分頁的存檔（同一把鎖）不是在這之前寫完
+        （版本對不上，這一次不開），就是在這之後看到正在算（不准寫）；不會開了算、方案檔又被換掉
+        （Astra 再審 #1443 第 2 條）。``wanted``：網頁剛存好的那一份的版本（If-Match）；沒帶照舊不核。"""
+        with self.jobs._lock:
+            if wanted is not None and saved_version(self.data_dir, path.stem) != wanted:
+                return JSONResponse({"error": f"「{path.stem}」剛在別的分頁改過，這一次沒有開算；再按一次", "code": "changed"},
+                                    status_code=409)
             scheme = _read_scheme(path)
-            problems = validate_scheme(scheme, capabilities=self.capabilities,
-                                       directivity=self.directivity)
+            problems = validate_scheme(scheme, capabilities=self.capabilities, directivity=self.directivity)
             if problems:
                 return _problems_response(problems, scheme)
             return JSONResponse(self.jobs.start(path))
-        except (ValueError, FileNotFoundError, OSError) as exc:
-            return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
     async def run_item(self, request: Request) -> Response:
         run_id = request.path_params["run_id"]

@@ -828,10 +828,13 @@ async function openScheme(name, held = false, quiet = false) {
   let zoneState, version = null;
   if (!await changeInputScheme(async () => {
     // 方案讀得到才讀做法：做法那一頁要拿方案比對分區，方案壞了它也只會回錯，不多打一個注定失敗的請求。
-    const opened = await api(`/api/schemes/${encodeURIComponent(name)}`);
-    const [design, library] = await Promise.all([fetchZoneDesign(name), fetchZoneLibrary()]);
-    zoneState = {design, library}; version = opened.version ?? null;
-    return opened.scheme;
+    // 方案與做法分兩支讀：兩支的版本對不上就是中間有人存過，重讀，不拿一半舊一半新的配一個版本（Astra 再審 #1443 第 1 條）。
+    for (let round = 0; ; round += 1) {
+      const opened = await api(`/api/schemes/${encodeURIComponent(name)}`);
+      const [design, library] = await Promise.all([fetchZoneDesign(name), fetchZoneLibrary()]);
+      zoneState = {design, library}; version = opened.version ?? null;
+      if (design.broken || design.version === version || round === 2) return opened.scheme;
+    }
   }, held)) {
     // 存著的那一份現在檢查不過（或讀不出）：表單維持原樣，原因寫在訊息列（changeInputScheme 剛寫的），也寫在「打開」旁邊。
     if (!quiet) sayBeside("open-note", `沒有打開「${name}」：${$("messages").textContent}`, "notice");
@@ -1695,7 +1698,8 @@ async function bootInputPage() {
     // 存之前那一次平面圖檢查沒過（含連不上）：沒存、沒送，storeThen 停在問題上。限制只擋搜尋，這裡不看。
     const state = await storeThen(press, async stored => {
       await refreshAfterSave(stored.message);
-      return api("/api/runs", "POST", {scheme_id: stored.id});
+      // 帶剛存好的那一份的版本：存好到開算之間別的分頁又存了，伺服器不開（Astra 再審 #1443 第 2 條）。
+      return api("/api/runs", "POST", {scheme_id: stored.id}, openedVersion ? {"If-Match": openedVersion} : {});
     });
     if (!state) return;
     followedState = state;
