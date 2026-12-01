@@ -81,24 +81,28 @@ window.searchSchemeDocument = () => documentNow;
 let lastFailed = false;
 let owner = null;  // 正在做的這一件是排進來那一刻的哪一份方案
 const here = () => owner === window.searchSchemeName();
+// 回 true＝存進去了（模式鈕照這個才換範圍；這一頁是不是還在這一份、正在讀，由 search_start.js 等讀檔落定再看）。
 async function save(next) {
   if (here()) say("存檔中…");
   try {
     await call(`/api/schemes/${encodeURIComponent(owner)}`, "PUT", next);
     saved += 1;
     lastFailed = false;
-    if (!here()) return;
+    if (!here()) return true;
     documentNow = next;
     say(sayAt === "cloud-message" ? "已存" : "");
     await window.reloadSearchScheme?.();
   } catch (error) {
     lastFailed = true;
-    if (!here()) return;
+    if (!here()) return false;
     say(error.message, true);
     await window.reloadSearchScheme?.();
     window.searchRefillNow?.();
+    render();
+    return false;
   }
   render();
+  return true;
 }
 
 let waiting = 0;  // 排著還沒做完的改動件數
@@ -158,27 +162,20 @@ window.moveSearchLayout = moveLayout;
 // ---- 工作／聆聽模式（老闆 12-01：怎麼坐跟著座位在 02；也換搜尋範圍）：工作＝耳高 1.2＋書桌，聆聽＝耳高 1.05＋沙發與茶几，照 01 同一條 /api/input-edit ----
 // 已經是這個姿勢就不動：快捷會把桌子、沙發換回預設，按亮著的那一顆會蓋掉自己改過的家具（Astra 審包三＋四第 3 條）。
 // 換完喇叭高度跟擺法走（放桌面時桌子換了、喇叭要跟著到新桌面，不然整份存不進去，第 2 條）。
-// 一次只收一下：按了之後到存好、重讀回來之前，模式鈕灰掉（右欄其他改動還在存的時候也一樣）。範圍不在這裡動：
-// 重讀回來認出新模式，search_start.js 才整組換成那個模式的；存不成什麼都不變。
-// （Astra 審 #1485 三輪：記「還沒存好的那一下」每補一次就多一種先後順序出錯——快速切回、換方案、連按、跟開跑搶，乾脆不收第二下。）
+// 一次只收一下：按了之後到存好、重讀回來之前，模式鈕灰掉（右欄其他改動還在存的時候也一樣）。
+// 範圍只在這一下存成時換：search_start.js 等最新那一次讀檔落定，頁面還是這一份、認出是這個模式才整組換；
+// 存不成、或落定時已經換到別份，什麼都不換，也不留任何「按過」的記號（Astra 審 #1485 五審：記號每補一次就多一種先後順序出錯）。
 function pickPosture(name) {
   if (window.searchStarting?.() || waiting) return;
   if (window.searchFacts?.()?.posture === name) { window.searchRangesFollowMode?.(); return; }  // 亮著的：範圍放回模式預設，不動方案
   if (!documentNow) return;
   const scheme = window.searchSchemeName();
-  window.searchModeAsked?.({scheme, name});  // 重讀回來是這個模式，範圍就整組換（手改過的也換）
   window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
-    try {
-      if (!documentNow) { window.searchModeAsked?.(null); return; }
-      const base = await current();
-      await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
-    } catch (error) {
-      window.searchModeAsked?.(null);  // 沒存成：這一下不算數
-      throw error;
-    }
-    // 存成了：記號留給 search_start.js——這一份方案下一次讀回來認出這個模式時才用掉。存好當下那次重讀可能被別的讀檔頂掉
-    // （四審高 1：存檔途中按了「讀這份」，重讀晚到），不能在這裡先清。
+    if (!documentNow) return;
+    const base = await current();
+    const stored = await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
+    if (stored) await window.searchModeSaved?.(scheme, name);
   }, "now-message");
 }
 // 模式鈕灰不灰：開跑那一段、右欄有改動還在存的時候灰。
