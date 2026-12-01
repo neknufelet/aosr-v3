@@ -36,11 +36,12 @@ from aosr.physics.furniture_scene import FurnitureLaneInputs, furniture_lane_inp
 from aosr.physics.late_decay_jax import late_decay_geometry
 from aosr.physics.late_energy_jax import zoned_late_energy_geometry
 from aosr.physics.reflection_window import _coverage_from_geometry
-from aosr.physics.report_io import ReportInput, solver_inputs
+from aosr.physics.report_io import ReportInput, SolverInputs, solver_inputs
 from aosr.physics.report_path_table import _furniture_rows
 from aosr.physics.report_surfaces import RectangleZone, ZonesByWall, wall_scattering
 from aosr.physics.source_directivity import two_parameter_power_ratio
 from aosr.physics.wall_surfaces import RectangleAbsorption
+from aosr.scoring import _six_category_plan as plan
 from aosr.scoring._six_category_constants import SixCategoryConstants
 from aosr.scoring.channel_group import ChannelGroup
 from aosr.scoring.direction_zones import DirectionZone, classify, listening_angles, listening_axis, zone_limits
@@ -155,8 +156,11 @@ def _costs(scheme: SchemeInputs, frequencies: np.ndarray, fem: tuple[float, ...]
 
 
 def _reflection_constants(pairs: tuple[early.EarlyPairTable, ...], inputs: tuple[ReportInput, ...], purpose: str,
-                          path: Path, furniture: FurnitureLaneInputs | None) -> dict[str, np.ndarray]:
-    """反射窗含家具固定列；家具不乘房間散射，和正式路徑表同義。"""
+                          path: Path, furniture: FurnitureLaneInputs | None,
+                          plan_directions: tuple[np.ndarray, ...] | None = None) -> dict[str, np.ndarray]:
+    """反射窗含家具固定列；家具不乘房間散射，和正式路徑表同義。
+
+    ``plan_directions`` 是非長方形房間每一對已經算好的到達方向（房間殼那一路）；沒給就照外框鏡像重算（長方體）。"""
     settings = load_quality_targets(path).purpose(purpose)
     axis = listening_axis(tuple(item.source_m.as_tuple() for item in inputs), inputs[0].receiver_m.as_tuple())
     geometries, fixed = [], []
@@ -164,12 +168,15 @@ def _reflection_constants(pairs: tuple[early.EarlyPairTable, ...], inputs: tuple
     window_value = reflection_setting(settings, 'window_upper_ms').value
     assert not isinstance(window_value, tuple)
     window = float(window_value) / 1000.0
-    for pair, item in zip(pairs, inputs, strict=True):
+    for index, (pair, item) in enumerate(zip(pairs, inputs, strict=True)):
         solved, table = solver_inputs(item), pair.paths
-        raw = image_source_paths(item.room_m, item.source_m, item.receiver_m, item.sound_speed_m_s, max_order=int(max(table.order)))
-        if furniture is not None:
-            raw = list(_unblocked_room_paths(tuple(raw), item.source_m, item.receiver_m, furniture))
-        directions = np.asarray([[(p.image[i]-item.receiver_m.as_tuple()[i])/p.dist_m for i in range(3)] for p in raw])
+        if plan_directions is not None:
+            directions = plan_directions[index]
+        else:
+            raw = image_source_paths(item.room_m, item.source_m, item.receiver_m, item.sound_speed_m_s, max_order=int(max(table.order)))
+            if furniture is not None:
+                raw = list(_unblocked_room_paths(tuple(raw), item.source_m, item.receiver_m, furniture))
+            directions = np.asarray([[(p.image[i]-item.receiver_m.as_tuple()[i])/p.dist_m for i in range(3)] for p in raw])
         geometries.append(reflection_geometry(table, directions, axis, settings))
         maxima = np.zeros((len(DirectionZone), len(table.frequencies_hz)))
         if furniture is not None:
@@ -217,15 +224,68 @@ def _scattering_by_patch(inputs: ReportInput, patch_ids: tuple[str, ...], freque
                        else scattering_row(None, spec, frequencies_hz) for spec in specs])
 
 
+def _box_values(first: ReportInput, solved: Sequence[SolverInputs], channels: int, points: int,
+                primary_inputs: tuple[ReportInput, ...], expected: tuple[str, ...],
+                zones: Mapping[Wall, tuple[RectangleZone, ...]], report: tuple[float, ...], union: tuple[float, ...],
+                rho: float, furniture: FurnitureLaneInputs | None, window: float, purpose: str,
+                path: Path) -> tuple[dict[str, np.ndarray], list[tuple[int, float, float | None]]]:
+    """長方體：外框鏡像、六面輻射度與外框體積（逐位照舊）。"""
+    data = early.build_geometric_early_table(room=first.room_m, sources=[solved[i*points].source for i in range(channels)],
+        receivers=[s.receiver for s in solved[:points]], source_models=[solved[i*points].source_model for i in range(channels)],
+        sound_speed_m_s=first.sound_speed_m_s, rho_c_pa_s_per_m=rho, frequencies_hz=report,
+        reflection_order_k=first.reflection_order_k, rectangle_zones_by_wall=zones, furniture=furniture)
+    if data.patch_ids != expected:
+        raise ValueError('幾何早期表與方案面片順序不同')
+    coverage = [_coverage_from_geometry(item, window) for item in primary_inputs]
+    reflection = tuple(early.build_early_pair_table(first.room_m, item.source_m, item.receiver_m, solver_inputs(item).source_model,
+        first.sound_speed_m_s, rho, report, cov[0], zones, furniture) for item, cov in zip(primary_inputs, coverage, strict=True))
+    pairs = early.shared_incidence_angles((*data.pairs, *reflection))
+    values = _paths(data, pairs) | _geometry(first, data.patch_ids)
+    values.update(_reflection_constants(pairs[len(data.pairs):], primary_inputs, purpose, path, furniture))
+    values.update(patch_areas_m2=data.patch_areas_m2,
+        direct_distances_m=np.asarray([p.paths.dist_m[p.paths.direct_index()] for p in data.pairs]),
+        volume_m3=np.asarray(first.room_m.Lx*first.room_m.Ly*first.room_m.Lz),
+        air_absorption_fraction=room_air_absorption_fraction(first.room_m, union),
+        scattering_by_patch=_scattering_by_patch(first, data.patch_ids, report),
+        fixed_patch_ids=np.zeros(0, dtype=np.str_), fixed_normal=np.zeros((0, len(report)), dtype=np.complex128),
+        fixed_late_alpha=np.zeros((0, len(union)), dtype=np.float64))
+    return values, coverage
+
+
+def _plan_values(first: ReportInput, inputs: tuple[ReportInput, ...], primary_inputs: tuple[ReportInput, ...],
+                 expected: tuple[str, ...], report: tuple[float, ...], union: tuple[float, ...], rho: float,
+                 furniture: FurnitureLaneInputs | None, window: float, purpose: str,
+                 path: Path) -> tuple[dict[str, np.ndarray], list[tuple[int, float, float | None]]]:
+    """非長方形房間（#1403 第四刀 e2）：房間殼鏡像、房間殼晚期分格與平面體積，斜牆照固定材質（見 _six_category_plan）。"""
+    shell = plan.plan_shell(first, expected)
+    pairs = tuple(plan.plan_pair(shell, item, report, rho, furniture) for item in inputs)
+    reflection = tuple(plan.plan_pair(shell, item, report, rho, furniture, window_s=window) for item in primary_inputs)
+    data = early.GeometricEarlyTable(tuple(p.early for p in pairs), (len(primary_inputs), len(inputs)//len(primary_inputs), len(report)),
+                                     np.zeros(len(shell.all_patch_ids)), rho, first.reflection_order_k)
+    values = _paths(data, (*data.pairs, *(p.early for p in reflection)))
+    count = len(expected)
+    # 早期每片一個 0° 角；呼叫端只求設計面片那幾片，斜牆的垂直入射阻抗在 fixed_normal。
+    values.update(patch_ids=np.asarray(expected), angle_offsets=np.arange(count+1), angles_deg=np.zeros(count), cosines=np.ones(count))
+    values.update(plan.plan_geometry(shell, first.sound_speed_m_s) | plan.plan_room_values(shell, first, report, union))
+    values.update(_reflection_constants(tuple(p.early for p in reflection), primary_inputs, purpose, path, furniture,
+                                        plan_directions=tuple(p.directions for p in reflection)))
+    values['direct_distances_m'] = np.asarray([p.early.paths.dist_m[p.early.paths.direct_index()] for p in pairs])
+    coverage = [p.coverage for p in reflection]
+    if any(item is None for item in coverage):
+        raise AssertionError('反射窗補算一定回覆蓋')
+    return values, [item for item in coverage if item is not None]
+
+
 def build_constants(scheme: SchemeInputs, *, pair_inputs: Mapping[tuple[str, str], ReportInput],
                     quality_targets_path: Path = config_path('quality_targets.toml')) -> SixCategoryConstants:
-    """從 Scheme 與 checked_inputs 的逐對輸入建一次 CPU 雙精度常數；不從參數求阻抗。"""
+    """從 Scheme 與 checked_inputs 的逐對輸入建一次 CPU 雙精度常數；不從參數求阻抗。
+
+    非長方形房間（``plan``）的幾何走房間殼那一路（#1403 第四刀 e2），斜牆照固定材質另存三欄。"""
     points, channels = scheme.receiver_set.points, scheme.channel_group.channels
     inputs = tuple(pair_inputs[c.speaker_id, p.receiver_id] for c in channels for p in points)
-    if any(item.plan is not None for item in inputs):
-        # 這裡的鏡像、面片與體積全照外框長方體算（#1403 第三階段才接平面）。
-        raise ValueError("六類常數還只會算長方形房間，非長方形房間（plan）不收")
     first, primary = inputs[0], points.index(scheme.receiver_set.primary)
+    if any((item.plan is None) != (first.plan is None) for item in inputs):
+        raise ValueError("同一個方案的每一對要同一種房型")
     solved = [solver_inputs(item) for item in inputs]
     fem, report = low_frequency_axis_frequencies(first.low_frequency_axis)
     union = tuple(sorted(set(report) | set(LATE_DECAY_FREQUENCIES_HZ) | set(SCHROEDER_T60_BANDS_HZ)))
@@ -234,38 +294,32 @@ def build_constants(scheme: SchemeInputs, *, pair_inputs: Mapping[tuple[str, str
     rho = first.density_kg_m3*first.sound_speed_m_s
     furniture = furniture_lane_inputs(first.furniture, (first.room_m.Lx, first.room_m.Ly, first.room_m.Lz), report, rho,
         contact_rel=furniture_contact_rel(default_precision_contracts_path()) if first.furniture else None)
-    data = early.build_geometric_early_table(room=first.room_m, sources=[solved[i*len(points)].source for i in range(len(channels))],
-        receivers=[s.receiver for s in solved[:len(points)]], source_models=[solved[i*len(points)].source_model for i in range(len(channels))],
-        sound_speed_m_s=first.sound_speed_m_s, rho_c_pa_s_per_m=rho, frequencies_hz=report,
-        reflection_order_k=first.reflection_order_k, rectangle_zones_by_wall=zones, furniture=furniture)
     scheme_zones = {Wall.from_name(name): tuple(z.id for z in cells if isinstance(z, RectangleZone))
         for name, cells in (scheme.scene.surface_zones_by_wall or {}).items() if any(isinstance(z, RectangleZone) for z in cells)}
     expected = tuple(w.wall_name()+('@'+z if z else '') for w, z in boundary_patches(scheme_zones))
-    if data.patch_ids != expected:
-        raise ValueError('幾何早期表與方案面片順序不同')
     settings = load_quality_targets(quality_targets_path).purpose(scheme.purpose)
     window_value = reflection_setting(settings, 'window_upper_ms').value
     assert not isinstance(window_value, tuple)
     window = float(window_value)/1000.0
     primary_inputs = tuple(inputs[i*len(points)+primary] for i in range(len(channels)))
-    coverage = [_coverage_from_geometry(item, window) for item in primary_inputs]
-    reflection = tuple(early.build_early_pair_table(first.room_m, item.source_m, item.receiver_m, solver_inputs(item).source_model,
-        first.sound_speed_m_s, rho, report, cov[0], zones, furniture) for item, cov in zip(primary_inputs, coverage, strict=True))
-    pairs = early.shared_incidence_angles((*data.pairs, *reflection))
-    values = _paths(data, pairs) | _geometry(first, data.patch_ids) | _costs(scheme, np.asarray(report), fem, quality_targets_path, first.sound_speed_m_s)
-    values.update(_reflection_constants(pairs[len(data.pairs):], primary_inputs, scheme.purpose, quality_targets_path, furniture))
+    if first.plan is not None:
+        values, coverage = _plan_values(first, inputs, primary_inputs, expected, report, union, rho, furniture,
+                                        window, scheme.purpose, quality_targets_path)
+    else:
+        values, coverage = _box_values(first, solved, len(channels), len(points), primary_inputs, expected, zones,
+                                       report, union, rho, furniture, window, scheme.purpose, quality_targets_path)
+    values.update(_costs(scheme, np.asarray(report), fem, quality_targets_path, first.sound_speed_m_s))
     ratios = [np.ones(len(report)) if s.source_model.parameters is None else two_parameter_power_ratio(report, s.source_model.parameters) for s in solved[::len(points)]]
     values.update(frequencies_hz=np.asarray(report), fem_frequencies_hz=np.asarray(fem), union_frequencies_hz=np.asarray(union),
         source_ids=np.asarray([channel.speaker_id for channel in channels], dtype=np.str_),
         report_indices=np.asarray([union.index(f) for f in report]), decay_indices=np.asarray([union.index(f) for f in LATE_DECAY_FREQUENCIES_HZ]),
         midband_indices=np.asarray([union.index(f) for f in SCHROEDER_T60_BANDS_HZ]), paris_angles_deg=_paris_angles_deg(),
-        patch_areas_m2=data.patch_areas_m2, rho_c=np.asarray(rho), reflection_order_k=np.asarray(first.reflection_order_k),
-        primary_pair_indices=np.arange(len(data.pairs), len(pairs)), reflection_coverage=values['reflection_coverage'] & np.asarray([c[2] is not None for c in coverage]),
-        direct_distances_m=np.asarray([p.paths.dist_m[p.paths.direct_index()] for p in data.pairs]).reshape(len(channels), len(points)),
-        volume_m3=np.asarray(first.room_m.Lx*first.room_m.Ly*first.room_m.Lz), has_furniture=np.asarray(first.furniture is not None),
-        air_absorption_fraction=room_air_absorption_fraction(first.room_m, union),
+        rho_c=np.asarray(rho), reflection_order_k=np.asarray(first.reflection_order_k),
+        primary_pair_indices=np.arange(len(inputs), len(inputs)+len(channels)),
+        reflection_coverage=values['reflection_coverage'] & np.asarray([c[2] is not None for c in coverage]),
+        direct_distances_m=values['direct_distances_m'].reshape(len(channels), len(points)),
+        has_furniture=np.asarray(first.furniture is not None),
         furniture_absorption_area_m2=np.asarray(furniture_absorption_area_m2(first.furniture, union, rho)) if first.furniture else np.zeros(len(union)),
-        scattering_by_patch=_scattering_by_patch(first, data.patch_ids, report),
         source_power_ratio=np.stack(ratios))
     centers = tuple(target_intervals(settings))
     if centers != GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ:
