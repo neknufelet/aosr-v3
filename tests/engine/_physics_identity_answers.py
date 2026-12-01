@@ -61,6 +61,7 @@ CLOSURE = (
     'aosr.physics.geometric_lane',
     'aosr.physics.late_decay',
     'aosr.physics.late_energy',
+    'aosr.physics.plan_corner_impedances',
     'aosr.physics.plan_furniture',
     'aosr.physics.plan_layer_materials',
     'aosr.physics.plan_report_paths',
@@ -160,4 +161,10 @@ PYTHON_MINOR = (3, 12)
 # 反射篩檢照每一區在平面裡的面積加權；正式 physics_identity_parts 重算，閉包與資料清單不變。
 # #1355 審查修補物理變更（沒撞到的分區網格數字不變）：長方體網格的相鄰牆近分界改成取整到 1 µm 格點（只取整同牆或共邊牆上的近值），
 # 公開分界驗證與建網格共用同一個準備、整數房間尺寸照樣釘點；正式 physics_identity_parts 重算，閉包與資料清單不變。
-CODE_DIGEST = "c10f2a35ee917cde58982c40d60fa0ac86082e0eb1d0333650ff171cc0c3886b"
+# #1403 回頭審（#1449、#1453）物理變更（身分換、數字不變）：預篩、建檔、反射求解共用同一個離面判定，第一階段擋斜牆自己的材質，
+# 斜牆阻抗求值拆成獨立模組（晚期吸音不再進有限元素分片身分）；正式 physics_identity_parts 重算，閉包加入 plan_corner_impedances，資料清單不變。
+# #1403 回頭審（#1454、#1458）物理變更（身分換、沒碰到細縫與界線的分區數字不變）：區界併線改成固定先後、平面頂點不動、
+# 裁完的面焊接並核整面蓋滿；反射圖照求解命中的區標；有限元素鑰匙固定牆序；正式 physics_identity_parts 重算，閉包與資料清單不變。
+# #1468 Astra 回頭審高風險修補（#1311、#1319、#1301）物理變更（一般房間數字不變）：自訂房間殼面朝向要過容差、形狀因子平衡不了就擋、
+# 封死隔間後面的材質不算進座位那一區、鏡像源先數再建、晚期面片有上限；正式 physics_identity_parts 重算，閉包與資料清單不變。
+CODE_DIGEST = "d4a0095a2a42aa784a6c8d49200a9fca0be3dd509305cefcd1f743ebc9baaa0d"
