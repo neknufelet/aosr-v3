@@ -28,7 +28,7 @@ from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _open_s
 from tests.engine.test_gui_zone_limits_browser import _deep_user_library
 from tests.engine.test_gui_zone_modes_browser import _write_room109_design
 from tests.engine.test_gui_zone_panel_show_all_browser import CEILING
-from tests.engine._input_page_steps import limits_all_clear, open_other_schemes, recheck
+from tests.engine._input_page_steps import limits_all_clear, no_autosave, open_other_schemes, put_room_directly, recheck, set_room
 from tests.engine._input_step import in_step
 
 Doc = dict[str, object]
@@ -172,9 +172,7 @@ def test_blanking_the_height_while_a_clear_is_being_checked_never_puts_the_clear
         assert held_plan, "圖面檢查應該還在路上"
         # 審查設計洞 1：切完那一刻就畫「已清掉…｜復原」，不等圖面檢查回來（檢查丟錯也看得到復原）。
         expect(in_step(page, "#elevation-undo-clear")).to_be_visible()
-        in_step(page, "#room-Lz").click()
-        page.keyboard.press("Control+A")
-        page.keyboard.press("Backspace")
+        put_room_directly(page, "Lz", "")
         expect(in_step(page, "#elevation-size")).to_have_text("先把房間的長、寬、高都填好正數，才畫得出這一面。")
         page.evaluate("() => { window.planBefore = shownPlan; }")
         _release(held_plan)
@@ -394,8 +392,7 @@ def test_a_room_resize_does_not_reuse_the_verdict_while_the_new_one_is_on_its_wa
         expect(what).to_contain_text("和右牆整面一對")
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
-        in_step(page, "#room-Lx").fill("6.2")
-        in_step(page, "#room-Lx").press("Tab")
+        set_room(page, "Lx", "6.2")
         page.wait_for_function("!document.getElementById('elevation-list').inert && !window.pendingRoomResize()")
         page.wait_for_function("zoneLimitsReceived !== zoneLimitsGeneration")
         assert held, "限制檢查應該還在路上"
@@ -563,16 +560,18 @@ def test_the_mirror_sentence_asks_for_the_room_size_when_the_height_is_blanked_n
         _verdict_shown(page)
         words = in_step(page, "#elevation-axis-words")
         expect(words).to_contain_text("鏡子：喇叭中線")
+        # 藏著的房間格沒人打字（#1264 IA01c 第四刀），背景那一秒的自動存檔不會等它：存之前那一次平面圖檢查會把空的高度
+        # 判成問題。這一題考的是「只打了字、還沒改定」那一段，關掉自動存檔。
+        no_autosave(page)
         held: list[Route] = []
         page.route("**/api/input-preview", lambda route: held.append(route))
         asked: list[str] = []
         page.on("request", lambda request: asked.append(request.url) if request.url.endswith("/api/zone-limits") else None)
-        height = in_step(page, "#room-Lz")
-        typed = height.input_value()
-        height.fill("")
+        typed = page.locator("#room-Lz").input_value()
+        put_room_directly(page, "Lz", "")
         expect(words).to_have_text("先把房間的長、寬、高都填好正數，才算得出鏡子在哪")
         assert asked == [] and page.evaluate("zoneLimitsFresh()") is True
-        height.fill(typed)
+        put_room_directly(page, "Lz", typed)
         expect(words).to_contain_text("鏡子：喇叭中線")
         _release(held)
         page.unroute("**/api/input-preview")

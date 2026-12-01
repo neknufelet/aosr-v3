@@ -14,7 +14,7 @@ from playwright.sync_api import Browser, Page, expect
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
-from tests.engine._input_page_steps import open_example_scheme, reveal, show_view
+from tests.engine._input_page_steps import open_example_scheme, reveal, set_room, show_view
 from tests.engine.test_gui_browser import _assert_quiet_but_plan_refused, _open, _serve, browser as browser
 
 RED = "#c62828"
@@ -147,7 +147,7 @@ def test_short_room_keeps_drawing_room_speakers_and_listener_with_the_outside_on
         open_example_scheme(page, base, tmp_path)
         check = page.locator("#check-state")
         expect(check).to_have_attribute("data-kind", "ok")
-        _commit(page, "#room-Lx", "2.5")
+        set_room(page, "Lx", "2.5")
         expect(page.locator("#receiver-main-x")).to_have_value("1.333")
         _commit(page, "#receiver-main-x", "3.2")
         expect(check).to_have_text(PROBLEM)

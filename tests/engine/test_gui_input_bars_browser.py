@@ -9,7 +9,7 @@ from pathlib import Path
 from playwright.sync_api import Browser, expect
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import archive_scheme, close_results, new_from_template, open_other_schemes, open_scheme, reveal, scheme_open_button
+from tests.engine._input_page_steps import (archive_scheme, close_results, new_from_template, open_other_schemes, open_scheme, reveal, scheme_open_button, set_room)
 from tests.engine.test_scheme_pipeline import _run_control
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _copy_runner, _open, _serve, browser, result
@@ -119,7 +119,7 @@ def test_copy_this_room_keeps_the_original_and_opens_the_copy(tmp_path: Path, br
         expect(page.locator("#save-id")).to_have_value(ROOM)
         page.wait_for_function(READY)
         width = str(result.scheme.scene.room_m.Lx + 0.3)
-        in_step(page, "#room-Lx").fill(width)
+        set_room(page, "Lx", width, leave=False)
         page.locator("#scheme-menu-button").click()
         page.locator("#copy-scheme").click()
         copy = f"{ROOM}-2"

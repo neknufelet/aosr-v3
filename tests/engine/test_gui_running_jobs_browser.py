@@ -11,7 +11,7 @@ from playwright.sync_api import Browser, Page
 
 from aosr.reporting.result import SchemeResult, save_result
 from aosr.reporting.scheme import Scheme
-from tests.engine._input_page_steps import open_example_scheme, press_save_as
+from tests.engine._input_page_steps import open_example_scheme, press_save_as, set_room
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
 from tests.engine._input_step import in_step
 
@@ -226,9 +226,8 @@ def test_each_calculation_runs_the_form_on_screen(tmp_path: Path, browser: Brows
         links = []
         for step, (lx, save_as) in enumerate(((None, None), ("5.5", None), ("5.6", "next"))):
             if lx is not None:
-                in_step(page, "#room-Lx").fill(lx)
                 # 離開那一格才算改定：喇叭與聆聽點這時跟著房間挪（#1265），下面記的表單才是開算那一刻的樣子。
-                in_step(page, "#room-Lx").press("Tab")
+                set_room(page, "Lx", lx)
             if save_as is not None:
                 press_save_as(page, save_as)
                 page.wait_for_function("name => document.querySelector('#save-id').value === name", arg=save_as)

@@ -16,7 +16,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from aosr.gui.app import repo_root
-from tests.engine._input_page_steps import (fill_new_scheme, new_from_template, no_autosave, open_example_scheme, open_new_scheme_box, open_scheme, press_save, press_save_as, reveal)
+from tests.engine._input_page_steps import (fill_new_scheme, new_from_template, no_autosave, open_example_scheme, open_new_scheme_box, open_scheme, press_save, press_save_as, reveal, set_room)
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine._input_step import in_step
 
@@ -176,7 +176,7 @@ def test_an_edit_on_the_open_scheme_is_saved_before_the_new_one_opens(tmp_path: 
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         folder = _folder(tmp_path)
-        in_step(page, "#room-Lx").fill("5.5")
+        set_room(page, "Lx", "5.5", leave=False)
         new_from_template(page, "asked", "stage_one")
         expect(page.locator("#leave-edits")).to_be_hidden()
         assert in_step(page, "#room-Lx").input_value() == "6"
@@ -192,7 +192,7 @@ def test_pressing_while_the_page_is_locked_is_refused_and_sends_nothing(tmp_path
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         no_autosave(page)  # 考的是拿鎖存檔途中按「開一份新的」；自動存檔另有考卷
-        in_step(page, "#room-Lx").fill("5.5")
+        set_room(page, "Lx", "5.5", leave=False)
         fill_new_scheme(page, "locked-out")
         held: list[Route] = []
         page.route("**/api/plan", lambda route: held.append(route) if not held else route.continue_())
@@ -378,7 +378,7 @@ def test_a_new_stage_one_scheme_replaces_the_whole_form_and_never_overwrites_a_s
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        in_step(page, "#room-Lx").fill("5.5")
+        set_room(page, "Lx", "5.5", leave=False)
         reveal(page, "#material-kind-ceiling").select_option("measured_impedance")
         page.wait_for_selector("#measured-cancel-ceiling")
         page.evaluate("() => { for (const id of ['result-link', 'result-stale'])"

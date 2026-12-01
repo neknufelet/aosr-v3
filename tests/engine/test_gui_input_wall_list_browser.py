@@ -16,7 +16,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 
-from tests.engine._input_page_steps import limits_all_clear, open_example_scheme, open_fact_editor, reveal
+from tests.engine._input_page_steps import limits_all_clear, open_example_scheme, open_fact_editor, put_room_directly, reveal, set_room
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_input_clear_undo_browser import _release
@@ -192,8 +192,7 @@ def test_the_clear_slot_and_the_list_are_locked_while_the_room_is_resizing(tmp_p
         failed: list[str] = []
         page.on("response", lambda response: failed.append(f"{response.status} {response.url}") if response.status >= 400 else None)
         page.route("**/api/zone-resize", lambda route: held.append(route))
-        in_step(page, "#room-Lz").fill("3.4")
-        in_step(page, "#room-Lz").press("Tab")
+        set_room(page, "Lz", "3.4")
         locked = "id => Boolean(document.getElementById(id).closest('[inert]'))"
         page.wait_for_function(f"({locked})('elevation')")
         # 攔下請求的那一下由考卷這邊的回呼記，頁面鎖住時它可能還沒輪到跑：等它記到，不是鎖住那一刻就斷定。
@@ -253,8 +252,7 @@ def test_blanking_the_room_size_keeps_only_an_open_wall_editor_line_so_it_can_be
         for button, area in (("edit-wall-original", "wall-original-editor"),):
             open_fact_editor(page, button)
             expect(page.locator(f"#{area}")).to_be_visible()
-            in_step(page, "#room-Lx").fill("")
-            in_step(page, "#room-Lx").press("Tab")
+            put_room_directly(page, "Lx", "", leave=True)  # 畫面上的範圍填不出空的房間：直接清藏著的那一格
             expect(in_step(page, "#elevation-size")).to_have_text("先把房間的長、寬、高都填好正數，才畫得出這一面。")
             expect(page.locator(lines[area])).to_be_visible()
             expect(page.locator(f"#{button}")).to_be_visible()
@@ -264,8 +262,7 @@ def test_blanking_the_room_size_keeps_only_an_open_wall_editor_line_so_it_can_be
             expect(page.locator(f"#{area}")).to_be_hidden()
             expect(page.locator(f"#{button}")).to_have_attribute("aria-expanded", "false")
             expect(page.locator(lines[area])).to_be_hidden()
-            in_step(page, "#room-Lx").fill(str(ROOM_109["Lx"]))
-            in_step(page, "#room-Lx").press("Tab")
+            set_room(page, "Lx", str(ROOM_109["Lx"]))
             _settled(page)
             expect(in_step(page, "#elevation-original-line")).to_be_visible()
             expect(page.locator(f"#{area}")).to_be_hidden()

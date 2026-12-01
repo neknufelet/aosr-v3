@@ -18,7 +18,7 @@ from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import draft_wall_words, front_wall, wall_words
 from aosr.reporting.scheme import Scheme
 from tests.engine._furniture_cases import reference_document
-from tests.engine._input_page_steps import open_example_scheme, press_save, reveal
+from tests.engine._input_page_steps import open_example_scheme, press_save, put_room_directly, reveal
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data, _jobs
@@ -135,11 +135,12 @@ def test_home_form_renames_walls_when_the_speakers_move_to_the_other_end(tmp_pat
 
 
 def _late_rename(page: Page) -> list[Route]:
-    """清空寬 Ly，把伺服器回的牆名扣在路上（房間不完整推不出前牆，回的是座標名）；回傳扣住的那一份。"""
+    """清空寬 Ly，把伺服器回的牆名扣在路上（房間不完整推不出前牆，回的是座標名）；回傳扣住的那一份。
+    #1264 第四刀起畫面上填空不改房間，直接清藏著的那一格。"""
     held: list[Route] = []
     page.route("**/api/input-preview", lambda route: held.append(route))
     with page.expect_request("**/api/input-preview"):
-        in_step(page, "#room-Ly").fill("")
+        put_room_directly(page, "Ly", "")
     return held
 
 
@@ -310,7 +311,7 @@ def test_a_late_rename_never_swaps_the_elevation_box_being_typed_in(tmp_path: Pa
         page.wait_for_function("() => wallNames.x0 === '後牆'")
         assert box.evaluate("node => node.isConnected && node === document.activeElement")
         expect(in_step(page, "#elevation-wall-x0 .wall-name")).to_have_text("前牆")
-        in_step(page, "#room-Lx").focus()
+        in_step(page, "#room-min-Lx").focus()
         expect(in_step(page, "#elevation-wall-x0 .wall-name")).to_have_text("後牆")
         _assert_quiet_but_plan_refused(watched)
 

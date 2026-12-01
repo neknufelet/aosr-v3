@@ -12,7 +12,7 @@ from pathlib import Path
 
 from playwright.sync_api import Browser, Error, Page, Route, expect
 
-from tests.engine._input_page_steps import no_autosave, press_save, press_save_as
+from tests.engine._input_page_steps import no_autosave, press_save, press_save_as, put_room_directly
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
@@ -152,12 +152,10 @@ def test_saving_with_the_room_height_blanked_after_a_clear_draws_no_clear_button
         _cut_by(page, "#elevation-clear")
         _settled(page)
         expect(in_step(page, "#elevation-undo-clear")).to_have_count(1)
-        in_step(page, "#room-Lz").click()
-        page.keyboard.press("Control+A")
-        page.keyboard.press("Backspace")
-        # 房高住在 01 房間、立面圖住在 03（#1342）：先離開那一格（自動檢查照樣回 422），再換到 03 看那一格。
+        # 房高住在 01 房間、立面圖住在 03（#1342）：清掉房高、改定（自動檢查照樣回 422），再換到 03 看那一格。
+        # #1264 第四刀起畫面上的長寬高只是範圍，填空不改房間：直接清藏著的房間那一格。
         with page.expect_response("**/api/plan"):
-            page.keyboard.press("Tab")
+            put_room_directly(page, "Lz", "", leave=True)
         _settled(page)
         expect(in_step(page, "#elevation-clear-slot button")).to_have_count(0)
         before = (tmp_path / "schemes" / "room109.json").read_bytes()
