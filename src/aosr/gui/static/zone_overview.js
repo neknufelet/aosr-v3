@@ -610,6 +610,8 @@ async function pick(next, toggled = null) {
   const added = [];
   for (const id of next) {
     const other = partner(id);
+    // 鏡像對面是門窗、這一區不是（Astra 補審 #1272-2）：不當夥伴加進來，不然「選整面」扣掉的門又被加回、套用時改掉門。
+    if (other && view.byId.has(other) && Boolean(view.byId.get(other).opening) !== Boolean(view.byId.get(id)?.opening)) continue;
     if (other && view.byId.has(other) && !next.includes(other) && !added.includes(other)) added.push(other);
   }
   next = [...next, ...added];
