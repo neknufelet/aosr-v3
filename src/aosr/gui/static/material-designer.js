@@ -6,6 +6,9 @@ const shortKind = {porous: "棉", air: "空氣", board: "薄板", fabric: "布",
 let elements, dimensionFields, draft;
 let savedSnapshot;
 let uncertainCreate;
+// 打開的那一筆在材料庫檔裡的版本（清單每一筆帶 version）：改回同一筆時帶著（If-Match），別的分頁先改過就被擋，
+// 不拿這一頁的舊草稿蓋過去（Astra 補審 #1286 第 1 條）。新的一筆、複製出來的沒有版本。
+let openedVersion = null;
 let copiedOptimizable;
 let selected = -1;
 let readOnly = false;
@@ -444,6 +447,7 @@ function makeCopy(original) {
   const citation = copiedOptimizable ? {} : modelCopyCitation(openedEntry ?? original, original.notes, original.label);
   draft = {...draft, ...copyIdentity(original), ...citation, product: false};
   openedEntry = null;
+  openedVersion = null;
   uncertainCreate = null;
   isNew = true;
   readOnly = false;
@@ -472,6 +476,7 @@ async function initDesigner() {
     if (!row) throw new Error(listing.user_file_problem || "材料庫找不到這一筆材料");
     const entry = row.entry;
     openedEntry = entry;
+    openedVersion = row.version ?? null;
     if (entry.kind === "optimizable") {
       draft = optimizableDraft(entry);
     } else if (entry.kind === "construction") {
@@ -501,8 +506,9 @@ async function initDesigner() {
 async function putConstruction(document, create) {
   // 斷線時只記這一頁剛送出的那份；收到明確拒收就不是遺失回覆。
   if (create) uncertainCreate = structuredClone(document);
+  const guard = create ? {"If-None-Match": "*"} : openedVersion ? {"If-Match": openedVersion} : {};
   const reply = await api("/api/materials/" + encodeURIComponent(document.id), {method: "PUT",
-    headers: {"Content-Type": "application/json", ...(create ? {"If-None-Match": "*"} : {})}, body: JSON.stringify(document)});
+    headers: {"Content-Type": "application/json", ...guard}, body: JSON.stringify(document)});
   if (reply.ok && !reply.body.material_id) throw new Error(reply.body.error || "沒有收到存檔回覆");
   if (reply.ok || (create && reply.status < 500)) uncertainCreate = null;
   return reply;
@@ -522,6 +528,17 @@ function comparableEntry(entry) {
       .filter(key => fields[key] != null && !(Array.isArray(fields[key]) && !fields[key].length))
       .map(key => [key, fields[key]]));
   });
+}
+
+// 改回同一筆被擋在「別的分頁改過」：先核對檔裡那一筆。就是這一頁剛送的這一份（上一次存進去了、回覆丟了）就算存好，
+// 換上新版本；不是就照講，草稿留著不蓋（Astra 補審 #1286 第 1 條：回覆遺失先核對）。
+async function changedElsewhere(document, refused) {
+  const reply = await api("/api/materials");
+  const row = reply.ok ? reply.body.materials?.find(item => item.entry.id === document.id && !item.builtin) : null;
+  if (row && comparableEntry(row.entry) === comparableEntry(document)) {
+    return {ok: true, status: 200, body: {material_id: document.id, version: row.version}};
+  }
+  return refused;
 }
 
 async function recoverCreate() {
@@ -588,7 +605,9 @@ async function saveConstruction() {
         throw new Error("自動編號又重複了，請再按一次儲存。");
       }
     }
+    if (reply.status === 409 && reply.body.conflict === "changed") reply = await changedElsewhere(document, reply);
     if (!reply.ok) throw new Error(reply.body.error || String(reply.status));
+    openedVersion = reply.body.version ?? null;
     if (copy) Object.assign(draft, copy);
     draft.id = document.id;
     draft.provenance = document.provenance;
@@ -596,8 +615,8 @@ async function saveConstruction() {
     openedEntry = structuredClone(document);
     copiedOptimizable = null;
     const row = listing.materials.find(item => item.entry.id === draft.id);
-    if (row) row.entry = openedEntry;
-    else listing.materials.push({entry: openedEntry, builtin: false});
+    if (row) Object.assign(row, {entry: openedEntry, version: openedVersion});
+    else listing.materials.push({entry: openedEntry, builtin: false, version: openedVersion});
     isNew = false;
     savedSnapshot = snapshot();
     readOnly = draft.product;
