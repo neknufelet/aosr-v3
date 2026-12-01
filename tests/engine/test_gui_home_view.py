@@ -25,6 +25,7 @@ from aosr.materials.construction_models import Assembly
 from aosr.materials.library import builtin_entries
 from aosr.reporting.scheme import Scheme
 from tests.engine._surface_zone_cases import ROOM_109, room109_quarters
+from tests.engine._input_page_steps import open_other_schemes
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser
 from tests.engine.test_gui_wall_words import Doc, _part2d_layout, _turned
 
@@ -215,7 +216,7 @@ def test_home_first_screen_opens_a_saved_scheme_into_the_form(tmp_path: Path, br
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
         expect(page.locator("#save-id")).to_have_value("newer")
         expect(page.locator("#home")).to_have_count(0)
-        page.locator("#scheme-menu-button").click()
+        open_other_schemes(page)
         row = page.locator('#home-schemes [data-scheme="mine"]')
         expect(row).to_contain_text("貼了吸音材料：後牆整面")
         assert page.locator("#save-id").input_value() != "mine"

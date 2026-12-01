@@ -115,7 +115,7 @@ def test_names_the_box_refuses_are_said_in_it_and_nothing_is_sent(tmp_path: Path
         page.locator("#new-scheme-id").fill("taken")
         expect(note).to_have_text("")
         _press_new(page)
-        expect(note).to_have_text("沒有開新的：已經有叫「taken」的方案；換一個名字（要改那一份，從「換一個方案」打開它）")
+        expect(note).to_have_text("沒有開新的：已經有叫「taken」的方案；換一個名字（要改那一份，按頂條房間名字、從「打開別間」打開它）")
         expect(note).to_have_class("notice")
         assert page.locator("#template-box").evaluate("(box, note) => box.contains(note)", note.element_handle())
         expect(note).to_be_visible()
@@ -249,7 +249,7 @@ def test_an_empty_folder_shows_only_the_start_card_and_is_ready_once_the_new_sch
         page.evaluate(_WATCH_READY)
         new_from_template(page, "first-room")
         assert page.evaluate("window.readyAt") == [["first-room", True, None]]
-        for back in ("#show-results", "#scheme-section", "#wall-section", "#input-footer", "#save-id"):
+        for back in ("#show-results", "#scheme-section", "#wall-section", "#input-footer", "#scheme-menu-button"):
             expect(in_step(page, back)).to_be_visible()  # 牆與頁底住在 03 貼什麼（#1342），換過去看
         expect(page.locator("#empty-start")).to_be_hidden()
         assert page.locator("#template-box").evaluate("(box, form) => box.contains(form)", page.locator("#new-scheme").element_handle())
@@ -381,7 +381,7 @@ def test_a_new_stage_one_scheme_replaces_the_whole_form_and_never_overwrites_a_s
         in_step(page, "#room-Lx").fill("5.5")
         reveal(page, "#material-kind-ceiling").select_option("measured_impedance")
         page.wait_for_selector("#measured-cancel-ceiling")
-        page.evaluate("() => { for (const id of ['result-link', 'result-stale', 'scheme-archive-notice'])"
+        page.evaluate("() => { for (const id of ['result-link', 'result-stale'])"
                       " document.getElementById(id).hidden = false; }")
         new_from_template(page, "stage-copy", "stage_one")
         assert in_step(page, "#source-model").input_value() == raw["source_model"]
@@ -389,7 +389,7 @@ def test_a_new_stage_one_scheme_replaces_the_whole_form_and_never_overwrites_a_s
         for wall, value in walls.items():
             assert float(reveal(page, f"#wall-{wall}").input_value()) == value
         assert page.evaluate("() => document.getElementById('measured-cancel-ceiling')") is None
-        for hidden in ("result-link", "result-stale", "scheme-archive-notice"):
+        for hidden in ("result-link", "result-stale"):
             assert page.evaluate("id => document.getElementById(id).hidden", hidden) is True, hidden
         saved = tmp_path / "schemes" / "stage-copy.json"
         before = saved.read_bytes()
