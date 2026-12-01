@@ -34,6 +34,8 @@ ONE_FAULT = {
     "case-by-design-codes-appended-with-space": (f"{PROBE}:10 ", RIDING),
     "case-by-design-marker-riding-along": (f"{PROBE}:10 ", RIDING),
     "case-by-design-marker-not-at-start": (f"{PROBE}:8 ", RIDING),
+    # 登記的全名定義兩次（模組層一個、if 底下一個），標記壓在第二個：處數對得上，紅的是歧義那一件（#1239 審查）。
+    "case-by-design-name-defined-twice": (f"{PROBE} 的 probe 有 2 個定義（第 7、12 行）", "分不出准的是哪一個"),
 }
 # 登記函式裡唯一那一處搬進 if／try 底下一支沒登記的巢狀函式（#1236）。那一行屬於巢狀函式，照放行判（缺兩格）；
 # 登記的 probe 因此一處都沒有。認函式時不穿過 if／try，那一行會被算成 probe、處數剛好對上，整份放行。
