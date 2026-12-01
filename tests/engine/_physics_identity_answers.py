@@ -156,4 +156,6 @@ PYTHON_MINOR = (3, 12)
 # 只把牆面路徑換成房間殼的；正式 physics_identity_parts 重算，閉包加入 plan_furniture，資料清單不變。
 # #1403 第四刀 d1 物理變更（沒有矩形分區時數字不變）：非長方形房間收牆面上的矩形分區，房間殼照分區切成子圖層；
 # 正式 physics_identity_parts 重算，閉包加入 plan_zones，資料清單不變；審查修補（區界貼牆端的長度容差）後再算一次。
-CODE_DIGEST = "096239259094da2c97cd0e65bf82d5c79318984a6c7a5a4ae20b6e5fc53ef500"
+# #1403 第四刀 d2 物理變更（沒有矩形分區時數字不變）：分區進有限元素分片（鑰匙帶分區、求解照分區切網格），區界照網格焊接距離貼牆端，
+# 反射篩檢照每一區在平面裡的面積加權；正式 physics_identity_parts 重算，閉包與資料清單不變。
+CODE_DIGEST = "cd2aad168dccd3e23258ad7cfe1c67ec8f8291bb384736d3df16a3cf1850a781"
