@@ -27,7 +27,8 @@ def problem(count: int) -> tuple[ReducedConstants, jax.Array, jax.Array]:
         sources=rng.normal(size=(2, rank)).astype(np.complex128), receivers=rng.normal(size=(3, rank)),
         frequencies_hz=axis, density_kg_m3=np.asarray(1.2), sound_speed_m_s=np.asarray(343.0),
         k_squared=np.linspace(0.1, 0.9, count), wall_numerator=np.asarray(1j * axis, dtype=np.complex128),
-        partition_mask=np.zeros(patches, dtype=np.bool_))
+        partition_mask=np.zeros(patches, dtype=np.bool_), fixed_boundary=np.zeros((0, rank, rank)),
+        fixed_coefficients=np.zeros((count, 0), dtype=np.complex128))
     z = jnp.asarray(1000.0 + rng.uniform(0.0, 1000.0, (patches, count)) + 200j)
     return constants, z, jnp.asarray([False, True, False, False, True, False])
 

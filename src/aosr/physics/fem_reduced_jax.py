@@ -33,7 +33,11 @@ _HIGHEST = jax.lax.Precision.HIGHEST
 
 
 class ReducedConstants(NamedTuple):
-    """材料無關的 numpy 常數；partition_mask 是分區片布林列，sources 為（喇叭,r）、receivers 為（座位,r）。"""
+    """材料無關的 numpy 常數；partition_mask 是分區片布林列，sources 為（喇叭,r）、receivers 為（座位,r）。
+
+    ``fixed_boundary``（固定圖層,r,r）與 ``fixed_coefficients``（頻率,固定圖層）是非長方形房間的斜牆（#1403 第四刀 e1）：
+    材質固定、不是設計變數，係數先算好；沒有斜牆時固定圖層數是 0，求值時整段跳過，算式逐位照舊。
+    """
 
     stiffness: NDArray[np.float64] | jax.Array
     mass: NDArray[np.float64] | jax.Array
@@ -46,6 +50,8 @@ class ReducedConstants(NamedTuple):
     k_squared: NDArray[np.float64] | jax.Array
     wall_numerator: NDArray[np.complex128] | jax.Array
     partition_mask: NDArray[np.bool_] | jax.Array
+    fixed_boundary: NDArray[np.float64] | jax.Array
+    fixed_coefficients: NDArray[np.complex128] | jax.Array
 
 
 class TemplateImpedances(NamedTuple):
@@ -64,8 +70,10 @@ def reduced_constants(model: ReducedModel) -> ReducedConstants:
     if (rank == 0 or m.stiffness.shape != (rank, rank) or m.mass.shape != (rank, rank)
             or m.boundary.shape != (len(keys), rank, rank)
             or m.sources.shape != (len(model.source_names), rank)
-            or m.receivers.shape != (len(model.receiver_names), rank)):
-        raise ValueError("替身矩陣形狀與基底、面片、喇叭或座位數不同")
+            or m.receivers.shape != (len(model.receiver_names), rank)
+            or (m.fixed_boundary is None) != (not model.fixed_layers)
+            or (m.fixed_boundary is not None and m.fixed_boundary.shape != (len(model.fixed_layers), rank, rank))):
+        raise ValueError("替身矩陣形狀與基底、面片、固定圖層、喇叭或座位數不同")
     coefficients = [system_coefficients(f, dict.fromkeys(keys, 1.0),
         density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s, patch_keys=keys) for f in axis]
     return ReducedConstants(
@@ -76,7 +84,11 @@ def reduced_constants(model: ReducedModel) -> ReducedConstants:
         sound_speed_m_s=np.asarray(model.sound_speed_m_s, dtype=np.float64),
         k_squared=np.asarray([pair[0] for pair in coefficients], dtype=np.float64),
         wall_numerator=np.asarray([pair[1][0] for pair in coefficients], dtype=np.complex128),
-        partition_mask=np.asarray([bool(zone) for _, zone in keys], dtype=np.bool_))
+        partition_mask=np.asarray([bool(zone) for _, zone in keys], dtype=np.bool_),
+        fixed_boundary=(np.zeros((0, rank, rank), dtype=np.float64) if m.fixed_boundary is None else
+                        np.asarray(m.fixed_boundary, dtype=np.float64)),
+        fixed_coefficients=np.asarray([model.fixed_coefficients(index) for index in range(len(axis))],
+                                      dtype=np.complex128).reshape((len(axis), len(model.fixed_layers))))
 
 
 def _checked_impedances(constants: ReducedConstants, impedance_by_wall: jax.Array) -> jax.Array:
@@ -129,17 +141,25 @@ def reduced_pressures(constants: ReducedConstants, impedance_by_wall: jax.Array,
     sources = jnp.asarray(constants.sources, dtype=z.dtype)
     receivers = jnp.asarray(constants.receivers, dtype=real_dtype)
     k_squared = jnp.asarray(constants.k_squared, dtype=real_dtype)
-    def solve(k2: jax.Array, walls: jax.Array) -> jax.Array:
+    fixed_boundary = jnp.asarray(constants.fixed_boundary, dtype=real_dtype)
+    fixed_coefficients = jnp.asarray(constants.fixed_coefficients, dtype=z.dtype)
+    has_fixed = fixed_boundary.shape[0] > 0  # 形狀是靜態的：沒有斜牆時這一段不進計算圖
+
+    def solve(k2: jax.Array, walls: jax.Array, fixed: jax.Array) -> jax.Array:
         # 實部、虛部各乘一次實數邊界算子：複數乘實數若直接交給 tensordot，會先把整份邊界算子（面片 × 階數²）
         # 轉成複數副本，階數 3674 時單精度就多 2.7 GB；分開乘數學一樣、不多那一份。
         loss = jax.lax.complex(jnp.tensordot(walls.real, boundary, axes=1, precision=_HIGHEST),
                                jnp.tensordot(walls.imag, boundary, axes=1, precision=_HIGHEST))
         system = stiffness - k2 * mass + loss
+        if has_fixed:
+            system = system + jax.lax.complex(jnp.tensordot(fixed.real, fixed_boundary, axes=1, precision=_HIGHEST),
+                                              jnp.tensordot(fixed.imag, fixed_boundary, axes=1, precision=_HIGHEST))
         coordinates = jnp.linalg.solve(system, sources.T)
         return jnp.matmul(receivers, coordinates, precision=_HIGHEST).T
     if frequency_batch is None:
-        return jax.vmap(solve)(k_squared, coefficients)
-    return cast(jax.Array, jax.lax.map(lambda pair: jax.checkpoint(solve)(*pair), (k_squared, coefficients),
+        return jax.vmap(solve)(k_squared, coefficients, fixed_coefficients)
+    return cast(jax.Array, jax.lax.map(lambda items: jax.checkpoint(solve)(*items),
+                                     (k_squared, coefficients, fixed_coefficients),
                                      batch_size=min(frequency_batch, k_squared.shape[0])))
 
 
