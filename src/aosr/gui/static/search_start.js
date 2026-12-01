@@ -416,9 +416,9 @@ function applyRoomFromInput() {
 
 async function loadPrevious(read) {
   const [reply, defaults] = await Promise.all([api("/api/search-jobs/previous"), readAdvancedDefaults()]);
+  if (read !== facts) return;  // 等回覆時又讀了別份方案：這一份回覆不用，連選單都不碰（#1358 審查：晚回的會清掉新那份的選單）
   const pick = byId("previous-pick");
   pick.replaceChildren();
-  if (read !== facts) return;  // 等回覆時又讀了別份方案：這一份回覆不用
   // 回 200 但內容不是清單（例如不是 JSON）也當讀失敗：照講一句、補預設，表單照樣亮得出來。
   if (!reply.ok || !Array.isArray(reply.body.searches) || !Array.isArray(reply.body.skipped)) {
     say("previous-message", reply.body.error || "之前的搜尋讀不懂（伺服器回的內容不對），預算與停止那幾格要自己填", true);
