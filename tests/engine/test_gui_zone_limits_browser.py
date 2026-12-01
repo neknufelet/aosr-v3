@@ -10,7 +10,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 
-from tests.engine._input_page_steps import limits_all_clear, no_autosave
+from tests.engine._input_page_steps import limits_all_clear, limits_summary, no_autosave
 from tests.engine._zone_panel_steps import choose_fixed, choose_mode, edit_candidates, edit_depth
 from tests.engine._construction_gui_server import real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -95,7 +95,7 @@ def test_too_deep_fixed_zone_goes_red_names_the_level_and_blocks_the_search(tmp_
         hover = in_step(page, "#elevation [data-zone-id=z1] title")
         expect(hover).to_contain_text("0.15 公尺")
         expect(hover).to_contain_text("這一塊的上限")
-        expect(page.locator("#zone-limits-summary")).to_contain_text("有 1 條超過限制")
+        assert limits_summary(page) == []  # 那一條寫在 z1 底下，點開的清單不再列
         expect(in_step(page, "#zone-to-search-note")).to_contain_text("超過限制")
         # 舊表那一格「生效：0.12 公尺（這一塊擋的）」跟著表走；指定材料那一區的上限改讀右欄那一句（改字：公尺→公分、「擋的」拿掉）。
         expect(in_step(page, "#wall-zone-what-x0-z1")).to_contain_text("總厚度最多 12 公分（這一塊）")
@@ -155,7 +155,7 @@ def test_send_to_search_stays_put_while_red(tmp_path: Path, browser: Browser) ->
         edit_depth(page, "x0", "z1", "10")
         _red(page, "z1")
         page.evaluate("sendToSearch()")
-        expect(in_step(page, "#zone-to-search-note")).to_contain_text("改好之前不能開始挑材料")  # 送出那一路的回話（searchNote）
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("改好才能開始挑材料")  # 送出那一路的回話（searchNote）
         assert page.url == f"{base}/?step=03"
         assert not (tmp_path / "designs" / "room109.json").exists()
         assert cast(int, page.evaluate("limitsRedCount()")) == 1
@@ -359,7 +359,7 @@ def test_which_limit_blocks_each_group_and_a_zone_nothing_fits_goes_red(tmp_path
         nothing_fits = in_step(page, "#wall-zone-x0-auto1 .limit-lines")
         expect(nothing_fits).to_contain_text("程式能選的材料沒有一種放得進深度上限，這一區什麼都貼不上")
         expect(nothing_fits).to_contain_text("0.03 公尺（這一塊的上限）比這一組最淺排法 0.05 公尺還淺")
-        expect(page.locator("#zone-limits-summary")).to_contain_text("的 1 條寫在那一區底下")
+        assert limits_summary(page) == []
         in_step(page, "#elevation-panel").screenshot(path=str(shots / "depth-nothing-fits-red.png"))
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -421,16 +421,14 @@ def test_a_zone_where_nothing_fits_says_each_group_once_in_the_whole_right_colum
         sentences = cast(list[str], page.evaluate("zoneLimits.caps.x0.whole_wall.targets.map(target => target.text)"))
         refusal = cast(list[str], page.evaluate("zoneLimits.refusals"))
         assert len(sentences) == 4 and len(refusal) == 1, (sentences, refusal)
-        summary = page.locator("#zone-limits-summary")
-        head = "有 1 條超過限制（標紅的區），改好之前不能開始挑材料："
-        expect(summary).to_have_text(f"{head}前牆「整面」的 1 條寫在那一區底下")
+        assert limits_summary(page) == []
         expect(in_step(page, "#wall-zone-x0-whole_wall #limit-x0-whole_wall-0")).to_contain_text(sentences[0])
         for sentence in sentences:
             assert _times_in_right_column(page, sentence) == 1, sentence
         expect(page.locator("[id^=depth-target-x0-whole_wall-]")).to_have_count(0)
         expect(in_step(page, "#wall-zone-what-x0-whole_wall")).to_contain_text("總厚度最多 3 公分（這一塊）")
         in_step(page, "#elevation-wall-y0").click()
-        expect(summary).to_have_text(head + refusal[0])
+        assert limits_summary(page) == [f"前牆 整面：{sentences[0]}"]
         in_step(page, "#elevation-wall-x0").click()
         edit_depth(page, "x0", "whole_wall", "6")
         limits_all_clear(page)
@@ -455,11 +453,12 @@ def test_while_a_recut_is_checked_the_summary_keeps_the_zone_lines_no_zone_shows
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsReceived !== zoneLimitsGeneration")
         assert held, "限制檢查應該還在路上"
         expect(in_step(page, "#wall-zone-x0-whole_wall")).to_have_count(0)
-        expect(page.locator("#zone-limits-summary")).to_have_text("有 1 條超過限制（標紅的區），改好之前不能開始挑材料：" + refusal[0])
+        line = refusal[0].replace("前牆「整面」：", "前牆 整面：")
+        assert limits_summary(page) == [line]
         _release(held)
         page.unroute("**/api/zone-limits")
         _settled(page)
-        expect(page.locator("#zone-limits-summary")).not_to_contain_text(refusal[0])
+        assert line not in limits_summary(page)
         assert watched.page_errors == []
 
 def _numbered_zones_room(tmp_path: Path) -> None:
@@ -499,11 +498,10 @@ def test_two_red_zones_with_number_codes_on_one_wall_point_below_and_other_walls
         left = cast(list[str], page.evaluate("zoneLimits.zones.y0.whole_wall.filter(l => l.level === 'red').map(l => l.text)"))
         assert [len(mine["2"]), len(mine["10"]), len(left)] == [1, 1, 1] and len(refusal) == 3, (mine, left, refusal)
         order = cast(list[str], page.evaluate("window.zoneFaceZones('x0').filter(i => ['2', '10'].includes(i.key)).map(i => i.key)"))
-        names = [cast(str, page.evaluate(f"zoneCalled('x0', '{key}')")) for key in order]
-        head = "有 3 條超過限制（標紅的區），改好之前不能開始挑材料："
-        # 左牆那一條是 refusals 裡最後一條（伺服器照 x0、y0 排），照抄在前；前牆兩區改指到下面。
+        names = [cast(str, page.evaluate(f"zoneCalled('x0', '{key}')")).removeprefix("前牆 ") for key in order]
+        # 正在看前牆：前牆兩區寫在各區底下，點開的清單只列左牆那一條；不露代號。
         summary = page.locator("#zone-limits-summary")
-        expect(summary).to_have_text(f"{head}{refusal[2]}；{'、'.join(names)}的 2 條寫在各區底下")
+        assert limits_summary(page) == [f"左牆 整面：{left[0]}"]
         # 三區的那一條原文一字不差（都是房間預設擋住、同一張清單），所以不數整欄出現幾次：總述上面已逐字比過，這裡比每一區底下
         # 各自一條、就是它自己那一條；前牆兩條帶區名的 refusals 原文不在總述裡（上面逐字比已經排除，這裡明寫一次）。
         for key in ("2", "10"):
@@ -511,7 +509,9 @@ def test_two_red_zones_with_number_codes_on_one_wall_point_below_and_other_walls
         assert refusal[0] not in summary.inner_text() and refusal[1] not in summary.inner_text()
         in_step(page, "#elevation-wall-y0").click()
         _settled(page)
-        expect(summary).to_have_text(f"{head}{refusal[0]}；{refusal[1]}；左牆「整面」的 1 條寫在那一區底下")
+        # 換到左牆：前牆兩區同一句，併成一句、照號碼列名。
+        assert mine["2"] == mine["10"]
+        assert limits_summary(page) == [f"前牆 {'、'.join(names)}：{mine['2'][0]}"]
         expect(in_step(page, "#wall-zone-y0-whole_wall #limit-y0-whole_wall-0")).to_have_text(left[0])
         assert watched.page_errors == [] and watched.console_errors == []
 

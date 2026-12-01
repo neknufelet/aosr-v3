@@ -378,6 +378,17 @@ def limits_all_clear(page: Page) -> None:
     expect(page.locator("#zone-limits-summary")).to_have_count(0)
 
 
+LIMITS_RED_WORDS = "標紅的區超過限制，改好才能開始挑材料"
+
+
+def limits_summary(page: Page) -> list[str]:
+    """右欄上方那一行之下、收在「看是哪幾處」點開裡的每一句（KKT 12-01 起：一行結論，哪幾處收起來；那一面寫在各區底下的
+    不列）。先核那一行的結論字。"""
+    summary = page.locator("#zone-limits-summary")
+    expect(summary.locator(":scope > p")).to_have_text(LIMITS_RED_WORDS)
+    return cast(list[str], summary.locator("li").evaluate_all("items => items.map(item => item.textContent)"))
+
+
 def commit_and_settle(page: Page, selector: str) -> None:
     """離開剛改的那一格（瀏覽器發 change，#1265 單元 6 起就自動檢查），等那一次檢查回來（頂條那一句不再是「檢查中…」）。
     考「按一顆鈕之後怎樣」的考卷先這樣做：不然按鈕那一下才離開那一格，自動檢查跟按鈕自己的檢查擠在同一刻。"""

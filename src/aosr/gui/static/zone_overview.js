@@ -2635,8 +2635,12 @@ function noteLines() {
   const red = limitsRedCount(), stuck = stuckZoneNames();
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑會拒收的那一句（伺服器給的）也寫在這一行。
   const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...referenceRefusals().map(line => line.text),
-    ...(red ? [`有 ${red} 條超過限制，改好之前不能開始挑材料：${(zoneLimits?.refusals ?? []).join("；")}`] : [])];
-  if (blocked.length) { const line = el("p", "limit-red", blocked.join("；")); line.id = "zone-page-blocked"; wrap.append(line); }
+    ...(red ? [LIMITS_RED_WORDS] : [])];
+  if (blocked.length) {
+    const line = el("div", "limit-red"); line.id = "zone-page-blocked";
+    line.append(el("p", null, blocked.join("；")), ...[red ? limitsDetails(limitGroups()) : null].filter(Boolean));
+    wrap.append(line);
+  }
   for (const text of [zoneDesignNote, zoneLibraryProblem].filter(Boolean)) wrap.append(el("p", "notice", text));
   const saidText = saidWords();
   if (saidText) { const said = el("p", "notice", saidText); said.id = "zone-page-said"; said.setAttribute("role", "alert"); wrap.append(said); }

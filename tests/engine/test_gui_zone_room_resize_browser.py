@@ -2,6 +2,7 @@
 import json
 from copy import deepcopy
 from pathlib import Path
+from typing import cast
 
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
@@ -66,32 +67,31 @@ def test_resize_saves_each_original_zone(tmp_path: Path, browser: Browser, axis:
             in_step(page, "#elevation-panel").screenshot(path=tmp_path / "front-saved.png")
 
 
-def test_shrink_keeps_blocked_wall_and_names_its_zone(tmp_path: Path, browser: Browser) -> None:
+def test_shrinking_past_a_middle_zone_fits_the_wall_in_proportion_instead_of_blocking(tmp_path: Path, browser: Browser) -> None:
+    """KKT 12-01（「這種字有人會想看嗎」）：房間改小、中間的框放不進去時，以前整面擋下、要人先改回尺寸一區一區改，畫面各處
+    重複講好幾遍。現在整面照比例縮進新的牆面：右牆窗旁那一條（auto4）只剩 0.15 公尺，照舊會擋；改成整面一起縮，
+    每一區還是各自的材料、蓋滿不重疊，講一句就好，存得進去。"""
     path, _design = _files(tmp_path)
-    before = path.read_bytes()
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, SAMPLE)
-        no_autosave(page)  # 考的是拿鎖存檔與分區縮放的先後；自動存檔另有考卷
+        no_autosave(page)  # 考的是縮完存得進去；自動存檔另有考卷
         in_step(page, "#elevation-wall-xL").click()
-        right = _zones(page, "xL")
-        set_room(page, "Ly", "5.25")  # 右牆窗旁 auto4 剩 0.15 公尺；地毯放得下
-        size = in_step(page, "#elevation-size")
-        expect(size).to_contain_text("0.2 公尺")
-        label = page.evaluate("zoneLabels('xL').get('auto4')")
-        for word in ("右牆", label["numberText"], label["name"], "先"):
-            expect(size).to_contain_text(word)
-        assert _zones(page, "xL") == right
-        assert next(z for z in _zones(page, "floor") if z["id"] == "rug")["v_m"] == [3.6, 5.25]
-        press_save(page)
-        expect(page.locator("#messages")).to_contain_text("超出牆面範圍")
-        expect(size).to_be_visible()
-        assert path.read_bytes() == before
-        size.screenshot(path=tmp_path / "right-blocked.png")
-        set_room(page, "Ly", "5.8")  # 原本按「儲存」時欄位失焦先送出縮放；按鈕拿掉後由 Tab 代替
+        right = {zone.get("id"): zone["material"] for zone in _zones(page, "xL")}
+        set_room(page, "Ly", "5.25")
+        page.wait_for_function("!pendingRoomResize()")
+        expect(in_step(page, "#elevation-size")).to_have_text("右牆 寬 5.25 × 高 3.15 公尺。分區照比例縮進牆內了")
+        zones = _zones(page, "xL")
+        assert {zone.get("id"): zone["material"] for zone in zones} == right
+        assert max(cast(list[float], zone["u_m"])[1] for zone in zones) == 5.25
+        assert next(z for z in _zones(page, "floor") if z["id"] == "rug")["v_m"] == [3.6, 5.25]  # 貼著牆邊的照舊跟著伸縮
         press_save(page)
         expect(page.locator("#messages")).to_have_text("方案已儲存")
-        expect(size).not_to_contain_text("0.2 公尺")
+        saved = json.loads(path.read_text())
+        Scheme.model_validate(saved)  # 方案驗證逐格核六面無重疊、無空隙
+        assert saved["scene"]["room_m"]["Ly"] == 5.25
+        in_step(page, "#elevation-panel").screenshot(path=tmp_path / "right-fitted.png")
+        assert watched.page_errors == []
 
 
 def test_save_locks_the_form_while_resizing(tmp_path: Path, browser: Browser) -> None:

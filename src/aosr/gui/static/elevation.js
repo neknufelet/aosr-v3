@@ -151,6 +151,7 @@ async function applyRoomResize(live, request) {
   const changes = await request;
   if (live !== scheme || request !== resizeRequest) return;
   for (const [wall, change] of Object.entries(changes)) {
+    if (change.scaled) resizeFitted.set(wall, zoneDesignGeneration); else resizeFitted.delete(wall);
     if (change.blocked) {
       resizeProblems.set(wall, {...change, generation: zoneDesignGeneration});
       continue;
@@ -197,12 +198,16 @@ function resizeRoom() {
   });
 }
 
+// 房間改小、框放不進去：伺服器整面照比例縮進牆內（KKT 12-01：能自己解就不要叫人一區一區改），那一面的尺寸那一行講一句。
+// 跟擋下的那一句一樣只認同一版分區（切過、換過做法就不再講）。
+const resizeFitted = new Map();
+function resizeFittedWords(wall) {
+  return resizeFitted.get(wall) === zoneDesignGeneration ? "分區照比例縮進牆內了" : "";
+}
 function resizeProblem(wall) {
   const issue = resizeProblems.get(wall);
   if (!issue || issue.generation !== zoneDesignGeneration || !wallZones(wall).some(zone => zone.id === issue.blocked)) return "";
-  const where = zoneCalled(wall, issue.blocked);
-  const fix = issue.blocked.startsWith(cutSpec().fill_prefix) ? "調整旁邊畫的框" : "把這一區的框改窄、移開或刪掉";
-  return `${where}${issue.reason}，這一面的分區保留原位。請先恢復原尺寸，${fix}，再改房間尺寸。`;
+  return `${zoneCalled(wall, issue.blocked)}${issue.reason}，這一面的分區沒有跟著改`;
 }
 // 交伺服器切這一面；成功才原地換掉這一面的分區。等回覆時整頁鎖住（同交接），免得半路又改了別格被畫面蓋掉。
 let pendingMirror = null;
@@ -1063,8 +1068,8 @@ function renderElevation() {
   area.replaceChildren($("elevation-banner"));
   $("elevation-selected").replaceChildren();
   $("elevation-clear-slot").replaceChildren();
-  const problems = Object.keys(wallNames).map(resizeProblem).filter(Boolean).join(" ");
-  if (!elevationWall) { $("elevation-size").textContent = problems || "選一面牆打開立面圖。"; renderZoneTable(null); return; }
+  if (!elevationWall) { $("elevation-size").textContent = "選一面牆打開立面圖。"; renderZoneTable(null); return; }
+  const problems = resizeProblem(elevationWall);
   const wall = elevationWall, view = views[wall], size = wallSize(wall);
   if (!size) { $("elevation-size").textContent = "先把房間的長、寬、高都填好正數，才畫得出這一面。"; renderZoneTable(wall); return; }
   const [width, height] = size;
@@ -1134,7 +1139,7 @@ function renderElevation() {
   // 選中那一面的一行（#1265 單元 3）：牆名、寬高；幾區寫在上面那一排牆名鈕上。
   const name = document.createElement("b"); name.textContent = wallNames[wall];
   $("elevation-size").replaceChildren(name, ` 寬 ${metres(width)} × 高 ${metres(height)} 公尺` +
-    (problems ? "。" + problems : outside ? "。這一面有分區超出目前的牆面（房間尺寸改過）：請改框或清掉這一面的切法" : ""));
+    (problems ? "。" + problems : outside ? "。有分區超出牆面" : resizeFittedWords(wall) ? "。" + resizeFittedWords(wall) : ""));
   selectedEditor(wall, view, width, height);
   renderClearSlot(wall);
   renderZoneTable(wall);
