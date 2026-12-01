@@ -15,7 +15,7 @@ import json
 import math
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -26,18 +26,25 @@ from scipy.sparse import csr_matrix
 from aosr import runtime
 from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SEED
 from aosr.config.fem_reduced import ReducedModelSettings
+from aosr.config.paths import config_path
+from aosr.config.room_shell_import import load_room_shell_import_settings
+from aosr.geometry.plan_walls import CORNERS, PlanFrame, PlanLimits, PlanWalls
+from aosr.geometry.plan_zones import ZoneBox, plan_wall_of, zone_of, zoned_room_shell
+from aosr.geometry.room_shell_mesh import ShellMesh, generate_room_shell_mesh
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import ShoeboxMesh, WallPartitions, generate_shoebox_mesh
 from aosr.physics.fem_helmholtz import (
     Impedance, P2Operators, assemble_helmholtz_system, assemble_p2_operators,
     assemble_zoned_helmholtz_system, point_source_load,
 )
+from aosr.physics.fem_shell import ShellOperators, _Pattern, assemble_shell_operators
 
 if TYPE_CHECKING:
     from pydiso.mkl_solver import MKLPardisoSolver
 
 from aosr.physics.fem_reduced_boundary import (
-    BoundaryImpedances, FrequencyBoundaryImpedances, PatchKeys, checked_patch_rows, patch_values,
+    BoundaryImpedances, FrequencyBoundaryImpedances, PatchKey, PatchKeys, checked_patch_keys, checked_patch_rows,
+    patch_values,
 )
 from aosr.physics.fem_reduced_boundary import (
     FrequencyPatchImpedances as FrequencyPatchImpedances, ImpedanceRows as ImpedanceRows,
@@ -45,6 +52,39 @@ from aosr.physics.fem_reduced_boundary import (
 )
 
 _MESH_FIELDS = ("nodes", "tetrahedra", "boundary_triangles", "boundary_wall_indices")
+_SHELL_MESH_FIELDS = ("nodes", "tetrahedra", "boundary_triangles", "boundary_layers")
+
+
+@dataclass(frozen=True)
+class ShellLayers:
+    """非長方形房間（#1403 第四刀 e1）的房間殼網格：每個圖層的邊界質量、設計面片各是哪一個圖層、固定圖層的逐頻阻抗。
+
+    設計面片（外框牆整面或分區）一個對一個圖層；斜牆不是設計面片，照固定材質疊進系統（第三階段斜牆先不挑）。
+    固定圖層的阻抗照頻率值查（匯出時照要算的頻率軸列好），查不到就停，不猜。
+    """
+
+    layer_mass: Mapping[str, csr_matrix[np.float64]]
+    patch_layers: Mapping[PatchKey, str]
+    fixed_impedances: Mapping[str, Mapping[float, Impedance | None]]
+
+    def __post_init__(self) -> None:
+        design = list(self.patch_layers.values())
+        if len(set(design)) != len(design):
+            raise ValueError("兩個設計面片不能對到同一個圖層")
+        if set(design) & set(self.fixed_impedances):
+            raise ValueError("固定圖層不能同時是設計面片")
+        if set(design) | set(self.fixed_impedances) != set(self.layer_mass):
+            raise ValueError("網格的每個圖層都要是設計面片或固定圖層，恰好一次")
+
+    def fixed_layers(self) -> tuple[str, ...]:
+        return tuple(sorted(self.fixed_impedances))
+
+    def fixed_at(self, frequency_hz: float) -> tuple[Impedance | None, ...]:
+        """固定圖層照 :meth:`fixed_layers` 的順序，在這個頻率的阻抗（None＝硬牆）。"""
+        try:
+            return tuple(self.fixed_impedances[name][float(frequency_hz)] for name in self.fixed_layers())
+        except KeyError:
+            raise ValueError(f"固定圖層沒有 {frequency_hz!r} Hz 的阻抗（匯出時沒列這個頻率）") from None
 
 
 @dataclass(frozen=True)
@@ -61,6 +101,7 @@ class FullOperators:
     mesh_hash: str
     physics_identity: str
     patch_keys: PatchKeys = boundary_patches()
+    shell: ShellLayers | None = None
 
     @property
     def stiffness(self) -> csr_matrix[np.float64]:
@@ -72,9 +113,33 @@ class FullOperators:
 
     @property
     def boundary(self) -> tuple[csr_matrix[np.float64], ...]:
-        """面片邊界質量，順序由方案的 ``patch_keys`` 指定。"""
+        """面片邊界質量，順序由方案的 ``patch_keys`` 指定；房間殼照面片對到的圖層取。"""
+        if self.shell is not None:
+            # 分區整塊落在平面外面（或窄到被捨掉）就沒有圖層：那一片的 B 是零。
+            empty = csr_matrix(self.p2.stiffness.shape, dtype=np.float64)
+            return tuple(self.shell.layer_mass[self.shell.patch_layers[key]] if key in self.shell.patch_layers else empty
+                         for key in self.patch_keys)
         return tuple(self.p2.zone_boundary_mass[wall][zone] if zone else self.p2.boundary_mass[wall]
                      for wall, zone in self.patch_keys)
+
+    @property
+    def fixed_boundary(self) -> tuple[csr_matrix[np.float64], ...]:
+        """固定圖層（斜牆）的邊界質量，照 :meth:`ShellLayers.fixed_layers` 的順序；長方體沒有。"""
+        return () if self.shell is None else tuple(self.shell.layer_mass[name] for name in self.shell.fixed_layers())
+
+    def fixed_coefficients(self, frequency_hz: float) -> NDArray[np.complex128]:
+        """固定圖層在這個頻率的 ``jωρ/Z``（硬牆為 0）；長方體是空的。"""
+        if self.shell is None:
+            return np.zeros(0, dtype=np.complex128)
+        return fixed_coefficients(frequency_hz, self.shell.fixed_at(frequency_hz), density_kg_m3=self.density_kg_m3)
+
+
+def fixed_coefficients(frequency_hz: float, impedances: Sequence[Impedance | None], *,
+                       density_kg_m3: float) -> NDArray[np.complex128]:
+    """固定圖層的 ``jωρ/Z``，算式跟 :func:`system_coefficients` 同一個（硬牆為 0）。"""
+    omega = 2.0 * math.pi * frequency_hz
+    return np.asarray([0j if value is None else 1j * omega * density_kg_m3 / value for value in impedances],
+                      dtype=np.complex128)
 
 
 def operators_digest(operators: FullOperators) -> str:
@@ -110,21 +175,44 @@ def operators_digest(operators: FullOperators) -> str:
         for name in sorted(values):
             array(label + "." + name, values[name], dtype)
     feed("patch_keys", json.dumps([[wall.wall_name(), zone] for wall, zone in operators.patch_keys]).encode())
+    if operators.shell is not None:  # 長方體不多收這幾格，原指紋逐位不變
+        shell = operators.shell
+        feed("shell.patch_layers", json.dumps([shell.patch_layers[key] for key in operators.patch_keys]).encode())
+        feed("shell.fixed", json.dumps(_fixed_document(shell)).encode())
+        for name, matrix in zip(shell.fixed_layers(), operators.fixed_boundary, strict=True):
+            normalized = matrix.copy()
+            normalized.sum_duplicates()
+            normalized.sort_indices()
+            normalized.eliminate_zeros()
+            feed(f"F.{name}.indptr", np.asarray(normalized.indptr, dtype="<i8").tobytes())
+            feed(f"F.{name}.indices", np.asarray(normalized.indices, dtype="<i8").tobytes())
+            array(f"F.{name}", normalized.data, np.dtype(np.float64))
     feed("density", float(operators.density_kg_m3).hex().encode())
     feed("sound_speed", float(operators.sound_speed_m_s).hex().encode())
     feed("mesh_hash", operators.mesh_hash.encode())
     return digest.hexdigest()
 
 
+def _fixed_document(shell: ShellLayers) -> dict[str, list[list[object]]]:
+    """固定圖層逐頻阻抗的正規寫法：頻率與實虛部都用 hex，頻率由低到高。"""
+    return {name: [[frequency.hex(), None if value is None else [complex(value).real.hex(), complex(value).imag.hex()]]
+                   for frequency, value in sorted(shell.fixed_impedances[name].items())]
+            for name in shell.fixed_layers()}
+
+
 @dataclass(frozen=True)
 class ReducedMatrices:
-    """投影後的小矩陣：K_r、M_r（r×r）、B_r（面片數×r×r）、f_r（喇叭×r）、c_r（座位×r）。"""
+    """投影後的小矩陣：K_r、M_r（r×r）、B_r（面片數×r×r）、f_r（喇叭×r）、c_r（座位×r）。
+
+    ``fixed_boundary`` 是非長方形房間固定圖層（斜牆）的 B_r（固定圖層數×r×r）；沒有斜牆（含長方體）是 None。
+    """
 
     stiffness: NDArray[np.float64]
     mass: NDArray[np.float64]
     boundary: NDArray[np.float64]
     sources: NDArray[np.complex128]
     receivers: NDArray[np.float64]
+    fixed_boundary: NDArray[np.float64] | None = None
 
 
 @dataclass(frozen=True)
@@ -173,6 +261,21 @@ class ReducedModel:
     input_hash: str
     ledger: BuildLedger
     patch_keys: PatchKeys = boundary_patches()
+    fixed_layers: tuple[str, ...] = ()
+    fixed_impedances: tuple[tuple[Impedance | None, ...], ...] = ()
+
+    def fixed_coefficients(self, index: int) -> NDArray[np.complex128]:
+        """第 ``index`` 個頻點固定圖層的 ``jωρ/Z``；長方體是空的。"""
+        return fixed_coefficients(self.frequencies_hz[index], [row[index] for row in self.fixed_impedances],
+                                  density_kg_m3=self.density_kg_m3)
+
+    def fixed_coefficients_at(self, frequency_hz: float) -> NDArray[np.complex128] | None:
+        """照頻率值取固定圖層係數，交給 :func:`evaluate_reduced`；沒有斜牆回 None，頻率不在替身軸上就停。"""
+        if not self.fixed_layers:
+            return None
+        if frequency_hz not in self.frequencies_hz:
+            raise ValueError(f"{frequency_hz!r} Hz 不在替身的頻率軸上")
+        return self.fixed_coefficients(self.frequencies_hz.index(frequency_hz))
 
 
 def mesh_hash(mesh: ShoeboxMesh) -> str:
@@ -190,6 +293,19 @@ def mesh_hash(mesh: ShoeboxMesh) -> str:
         digest.update(str(array.dtype).encode())
         digest.update(np.asarray(array.shape, dtype="<i8").tobytes())
         digest.update(array.tobytes())
+    return digest.hexdigest()
+
+
+def shell_mesh_hash(mesh: ShellMesh) -> str:
+    """房間殼網格：四個陣列（名稱、dtype、形狀、C 順序位元組）加圖層名，SHA-256。"""
+    digest = hashlib.sha256()
+    for name in _SHELL_MESH_FIELDS:
+        array = np.ascontiguousarray(getattr(mesh, name))
+        digest.update(name.encode())
+        digest.update(str(array.dtype).encode())
+        digest.update(np.asarray(array.shape, dtype="<i8").tobytes())
+        digest.update(array.tobytes())
+    digest.update(json.dumps(list(mesh.layer_names), ensure_ascii=False).encode())
     return digest.hexdigest()
 
 
@@ -221,6 +337,61 @@ def export_room_operators(
                                     {wall: tuple(item[0] for item in zones) for wall, zones in partitions.items()}))
 
 
+def export_plan_operators(
+    plan: PlanWalls, frame: PlanFrame, limits: PlanLimits, sources: Mapping[str, Point], receivers: Mapping[str, Point],
+    *, patch_keys: PatchKeys, zones: Mapping[str, Sequence[ZoneBox]] | None,
+    fixed_impedances: Mapping[str, Mapping[float, Impedance | None]], density_kg_m3: float, sound_speed_m_s: float,
+    physics_identity: str, max_frequency_hz: float,
+) -> FullOperators:
+    """非長方形房間（#1403 第四刀 e1）：房間殼網格的完整模型，網格跟第二階段那一路（``fem_batch``）同一張。
+
+    設計面片照外框牆（與它的分區）對到平面牆的圖層：外框牆整面對那一面平面牆，分區對那一面平面牆的子圖層；
+    斜牆（角名圖層）是固定圖層，``fixed_impedances`` 要給齊網格裡每一面斜牆、要算的每一個頻率。
+    """
+    if not sources or not receivers:
+        raise ValueError("喇叭與座位都不能是空的")
+    weld_m = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
+    room = (zoned_room_shell(plan, frame.room.Lz, limits, frame, zones, snap_m=weld_m) if zones else
+            plan.room_shell(frame.room.Lz, limits, frame=frame))
+    mesh = generate_room_shell_mesh(
+        room, weld_m=weld_m, max_frequency_hz=max_frequency_hz, elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH,
+        sound_speed_m_s=sound_speed_m_s, random_seed=FEM_MESH_RANDOM_SEED)
+    shell = assemble_shell_operators(mesh)
+    patch_layers: dict[PatchKey, str] = {}
+    for name in mesh.layer_names:
+        wall = plan_wall_of(name)
+        if wall in CORNERS:
+            if zone_of(name) is not None:
+                raise ValueError(f"斜牆不切分區：{name}")
+            continue
+        key = (Wall.from_name(frame.box_wall(wall)), zone_of(name) or "")
+        if key not in patch_keys:
+            raise ValueError(f"圖層 {name} 對到的面片 {key[0].wall_name()} {key[1]!r} 不在面片清單裡")
+        patch_layers[key] = name
+    layers = ShellLayers(layer_mass=shell.layer_mass, patch_layers=patch_layers,
+                         fixed_impedances={name: dict(row) for name, row in fixed_impedances.items()})
+    p2 = _plan_p2(shell, layers)
+    return FullOperators(
+        p2=p2, source_points=dict(sources), receiver_points=dict(receivers),
+        sources={name: point_source_load(p2, point) for name, point in sources.items()},
+        receivers={name: _probe_row(p2, point) for name, point in receivers.items()},
+        density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s, mesh_hash=shell_mesh_hash(mesh),
+        physics_identity=physics_identity, patch_keys=checked_patch_keys(patch_keys), shell=layers)
+
+
+def _plan_p2(shell: ShellOperators, layers: ShellLayers) -> P2Operators:
+    """房間殼的 P2 算子包成長方體那一路的樣子（點源與取值只用基底）；每面外框牆的邊界質量是它各圖層的和。"""
+    empty = csr_matrix(shell.stiffness.shape, dtype=np.float64)
+    walls: dict[Wall, csr_matrix[np.float64]] = {wall: empty for wall in Wall.all()}
+    zoned: dict[Wall, dict[str, csr_matrix[np.float64]]] = {}
+    for (wall, zone), name in layers.patch_layers.items():
+        walls[wall] = walls[wall] + shell.layer_mass[name]
+        if zone:
+            zoned.setdefault(wall, {})[zone] = shell.layer_mass[name]
+    return P2Operators(basis=shell.basis, stiffness=shell.stiffness, mass=shell.mass, boundary_mass=walls,
+                       zone_boundary_mass=zoned)
+
+
 def system_coefficients(
     frequency_hz: float, wall_impedances: BoundaryImpedances, *,
     density_kg_m3: float, sound_speed_m_s: float, patch_keys: PatchKeys = boundary_patches(),
@@ -238,19 +409,33 @@ def reduced_pressure(
     stiffness: NDArray[np.float64], mass: NDArray[np.float64], boundary: NDArray[np.float64],
     sources: NDArray[np.complex128], receivers: NDArray[np.float64],
     k_squared: float, wall_coefficients: NDArray[np.complex128],
+    fixed_boundary: NDArray[np.float64] | None = None, fixed_coefficients: NDArray[np.complex128] | None = None,
 ) -> NDArray[np.complex128]:
-    """純陣列：``(K_r − k²M_r + Σ c_w B_r,w) q = f_r``，回 (喇叭, 座位) 複數聲壓；沒有 IO 與全域狀態。"""
+    """純陣列：``(K_r − k²M_r + Σ c_w B_r,w + Σ c_f B_r,f) q = f_r``，回 (喇叭, 座位) 複數聲壓；沒有 IO 與全域狀態。
+
+    固定圖層（非長方形房間的斜牆）兩格要一起給或一起不給；長方體不給，算式逐位照舊。
+    """
     system = stiffness - k_squared * mass + np.tensordot(wall_coefficients, boundary, axes=1)
+    if (fixed_boundary is None) != (fixed_coefficients is None):
+        raise ValueError("固定圖層的 B 與係數要一起給")
+    if fixed_boundary is not None and fixed_coefficients is not None and len(fixed_coefficients):
+        system = system + np.tensordot(fixed_coefficients, fixed_boundary, axes=1)
     coordinates = np.linalg.solve(system, sources.T)
     return np.asarray((receivers @ coordinates).T, dtype=np.complex128)
 
 
 def evaluate_reduced(
     model: ReducedMatrices, k_squared: float, wall_coefficients: NDArray[np.complex128],
+    fixed_coefficients: NDArray[np.complex128] | None = None,
 ) -> NDArray[np.complex128]:
-    """一個頻點的替身聲壓 (喇叭, 座位)；``wall_coefficients`` 順序與面片邊界矩陣相同。"""
+    """一個頻點的替身聲壓 (喇叭, 座位)；``wall_coefficients`` 順序與面片邊界矩陣相同。
+
+    有固定圖層的替身（非長方形房間）要給 ``fixed_coefficients``（:meth:`ReducedModel.fixed_coefficients`），沒有的不准給。
+    """
+    if (model.fixed_boundary is None) != (fixed_coefficients is None):
+        raise ValueError("有固定圖層的替身要給固定圖層係數，沒有的不准給")
     return reduced_pressure(model.stiffness, model.mass, model.boundary, model.sources,
-                            model.receivers, k_squared, wall_coefficients)
+                            model.receivers, k_squared, wall_coefficients, model.fixed_boundary, fixed_coefficients)
 
 
 class FullSolver:
@@ -261,11 +446,14 @@ class FullSolver:
         self._limit = max_relative_residual
         self._anchor: csr_matrix[np.complex128] | None = None
         self._solver: MKLPardisoSolver | None = None
+        self._pattern: _Pattern | None = None
         self.solves = 0
 
     def system(self, frequency_hz: float, walls: BoundaryImpedances) -> csr_matrix[np.complex128]:
         operators = self._operators
         values = patch_values(walls, operators.patch_keys)
+        if operators.shell is not None:
+            return self._shell_system(frequency_hz, values, operators.shell)
         if operators.patch_keys != boundary_patches():
             zones: dict[Wall, dict[str, Impedance]] = {}
             for (wall, zone), value in values.items():
@@ -285,6 +473,18 @@ class FullSolver:
             operators.p2, frequency_hz=frequency_hz,
             wall_impedances={wall: values[(wall, "")] for wall in Wall.all()},
             density_kg_m3=operators.density_kg_m3, sound_speed_m_s=operators.sound_speed_m_s)
+
+    def _shell_system(self, frequency_hz: float, values: Mapping[PatchKey, Impedance | None],
+                      shell: ShellLayers) -> csr_matrix[np.complex128]:
+        """房間殼：設計面片的阻抗給它對到的圖層、固定圖層照表，跟第二階段那一路同一個逐圖層組裝。"""
+        if any(zone and value is None for (_, zone), value in values.items()):
+            raise ValueError("分區一定要有材料阻抗")
+        operators = self._operators
+        if self._pattern is None:
+            self._pattern = _Pattern(operators.stiffness, operators.mass, shell.layer_mass)
+        layers: dict[str, complex | None] = {name: values[key] for key, name in shell.patch_layers.items()}
+        layers.update(zip(shell.fixed_layers(), shell.fixed_at(frequency_hz), strict=True))
+        return self._pattern.system(layers, frequency_hz, operators.density_kg_m3, operators.sound_speed_m_s)
 
     def _refactored(self, system: csr_matrix[np.complex128]) -> MKLPardisoSolver:
         if self._solver is None or self._anchor is None:
@@ -344,11 +544,17 @@ def project(operators: FullOperators, basis: NDArray[np.float64]) -> ReducedMatr
         local_matrix = matrix[indices][:, indices]
         return np.asarray(local_basis.T @ (local_matrix @ local_basis), dtype=np.float64)
 
+    rank = basis.shape[1]
+    fixed = (None if not operators.fixed_boundary else
+             np.asarray([boundary_squeeze(matrix) for matrix in operators.fixed_boundary], dtype=np.float64)
+             .reshape((len(operators.fixed_boundary), rank, rank)))
     return ReducedMatrices(
         stiffness=squeeze(operators.stiffness), mass=squeeze(operators.mass),
-        boundary=np.asarray([boundary_squeeze(matrix) for matrix in operators.boundary], dtype=np.float64),
+        boundary=np.asarray([boundary_squeeze(matrix) if matrix.nnz else np.zeros((rank, rank))
+                             for matrix in operators.boundary], dtype=np.float64),
         sources=np.asarray([basis.T @ load for load in operators.sources.values()], dtype=np.complex128),
-        receivers=np.asarray([row @ basis for row in operators.receivers.values()], dtype=np.float64))
+        receivers=np.asarray([row @ basis for row in operators.receivers.values()], dtype=np.float64),
+        fixed_boundary=fixed)
 
 
 def checked_axis(frequencies_hz: Sequence[float]) -> tuple[float, ...]:
@@ -396,8 +602,21 @@ def input_hash(operators: FullOperators, axis: tuple[float, ...], training: tupl
     }
     if operators.patch_keys != boundary_patches():
         document["patches"] = [[wall.wall_name(), zone] for wall, zone in operators.patch_keys]
+    if operators.shell is not None:  # 長方體不多收，原雜湊逐位不變
+        rows = list(zip(*(operators.shell.fixed_at(f) for f in axis), strict=True))
+        document["fixed"] = {name: [None if value is None else [complex(value).real.hex(), complex(value).imag.hex()]
+                                    for value in row] for name, row in zip(operators.shell.fixed_layers(), rows, strict=True)}
     text = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def fixed_fields(operators: FullOperators, axis: tuple[float, ...],
+                 ) -> tuple[tuple[str, ...], tuple[tuple[Impedance | None, ...], ...]]:
+    """替身要記的固定圖層：名字與它們在替身頻率軸上的阻抗列；長方體兩格都是空的（替身欄位的預設）。"""
+    if operators.shell is None or not operators.shell.fixed_layers():
+        return (), ()
+    shell = operators.shell
+    return shell.fixed_layers(), tuple(zip(*(shell.fixed_at(f) for f in axis), strict=True))
 
 
 def even_indices(count: int, size: int) -> tuple[int, ...]:
