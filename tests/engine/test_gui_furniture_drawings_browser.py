@@ -236,7 +236,7 @@ def test_input_outside_and_blocked_furniture_remains_visible(browser: Browser, t
         # 平面圖驗證照設計拒收為 422；只准這一種網路錯，頁面程式不能拋例外。
         assert not watched.page_errors
         assert all("422" in error for error in watched.console_errors), watched.console_errors
-        page.locator("#messages").screenshot(path=str(tmp_path / "outside-blocked-messages.png"))
+        page.locator("#check-state").screenshot(path=str(tmp_path / "outside-blocked-messages.png"))  # 平面圖問題寫在底列那一行，訊息列不再顯示第二次（#1264 IA01c 第三刀）
         page.locator("#plan-drawings").locator("xpath=..").screenshot(path=str(tmp_path / "outside-blocked-plan.png"))
 
 
