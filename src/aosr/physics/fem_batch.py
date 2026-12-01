@@ -81,6 +81,12 @@ def solve_plan_fem_energies_many(
     """
     if not candidates or any(not sources or not receivers for sources, receivers in candidates.values()):
         raise ValueError("候選、聲源與座位都不能是空的")
+    declared = {(Wall.from_name(wall), cell.id) for wall, cells in (zones or {}).items() for cell in cells}
+    stray = sorted(f"{wall.wall_name()}.{name}" for wall, rows in (zone_impedances or {}).items() for name in rows
+                   if (wall, name) not in declared)
+    if stray:
+        # 給了阻抗卻不在分區清單裡的區不會進網格；悄悄略過會讓結果跟沒給一樣（#1458 回頭審）。
+        raise ValueError(f"zone_impedances 有分區清單裡沒有的區：{'、'.join(stray)}")
     weld_m = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
     room = (zoned_room_shell(plan, frame.room.Lz, limits, frame, zones, snap_m=weld_m) if zones else
             plan.room_shell(frame.room.Lz, limits, frame=frame))
