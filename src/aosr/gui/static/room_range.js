@@ -1,12 +1,14 @@
-// 01 房間的房型範圍（#1342 定稿）：長寬高各自「到多少」，跟方案那一格一樣＝固定，比它大＝這一邊要搜；地板面積下限選填。
+// 01 房間的長寬高（#1264 IA01c 第四刀）：每一邊兩格「最少 ～ 最多」都只是搜房型的範圍，兩格一樣＝固定；地板面積下限選填。
+// 房間本身（方案的 room_m）住在藏起來的 #room-Lx／Ly／Lz（app.js 照舊讀寫它）：改範圍不會把房間改小到把喇叭擠出去，
+// 房間只跟著夾進範圍裡（比最少小就變最少、比最多大就變最多；從開始改這一格那時的尺寸夾，打字打到一半不會一路縮）。
 // 範圍不是方案的一部分（方案只放一間房）：記在這個分頁（以方案名分開；分頁存不了就只記在這一頁），
-// 頁底「確認，開始搜房型」（room_search.js）照它開整間房搜；「下一步」的連結也帶著它去 02（?Lx=7.5&area=40，只帶「最多」）：
-// 下限由 02 照它讀到的那一份方案的尺寸定，所以「不存走」、顯示捨入都不會讓下限跟方案對不上。
+// 頁底「確認，開始搜房型」（room_search.js）照它開整間房搜；「下一步」的連結也帶著它去 02（?Lx=7.5&Lx_low=5&area=40）。
 (() => {
 const byId = (id) => document.getElementById(id);
 const KEYS = [["Lx", "長"], ["Ly", "寬"], ["Lz", "高"]];
-const memory = new Map();  // 方案名 → {Lx, Ly, Lz, area}；分頁存不了時以這裡為準
-let bad = null;  // 填了但不比現在大的那一格（id），下一步先擋下
+const memory = new Map();  // 方案名 → {Lx: {low, high}, …, area}；分頁存不了時以這裡為準
+let bad = null;  // 填錯的那一格（空的、不是正數、最多比最少小）的 id，下一步先擋下
+let base = null;  // 開始改範圍那一刻的房間尺寸：房間從這一份夾進範圍
 const schemeName = () => (typeof scheme === "undefined" ? "" : scheme?.scheme_id ?? "");
 function read(name = schemeName()) {
   if (memory.has(name)) return {...memory.get(name)};
@@ -19,23 +21,31 @@ function write(value, name = schemeName()) {
     else sessionStorage.removeItem(`room-range:${name}`);
   } catch { /* 存不了就只記在這一頁 */ }
 }
-function low(key) {
-  const value = Number(byId(`room-${key}`)?.value);
-  return byId(`room-${key}`)?.value !== "" && Number.isFinite(value) && value > 0 ? value : null;
+const positive = (input) => {
+  const value = Number(input?.value);
+  return input && input.value !== "" && !input.validity?.badInput && Number.isFinite(value) && value > 0 ? value : null;
+};
+const roomOf = (key) => positive(byId(`room-${key}`));
+// 記著的那一邊範圍；舊的記法只有「最多」（那時最少就是房間本身）。
+function spanOf(saved, key) {
+  const value = saved[key];
+  if (Number.isFinite(value?.low) && Number.isFinite(value?.high)) return {low: value.low, high: value.high};
+  const room = roomOf(key);
+  return Number.isFinite(value) && room !== null ? {low: room, high: value} : null;
 }
-// 真的是範圍的那幾邊：{Lx: 最多}；最多那一格不比方案那一格大就是固定。
+// 真的是範圍的那幾邊：{Lx: {low, high}}；兩格一樣就是固定，不在這裡。
 function ranges() {
   const saved = read(), out = {};
   for (const [key] of KEYS) {
-    const lo = low(key), hi = saved[key];
-    if (lo !== null && Number.isFinite(hi) && hi > lo) out[key] = hi;
+    const span = spanOf(saved, key);
+    if (span && span.high > span.low) out[key] = span;
   }
   return out;
 }
-// 連結要帶的那一段（「&Lx=7.5&area=40」；沒有範圍就是空字串）：app.js 重寫連結時也接上它（存了再走、右鍵複製都帶得到）。
+// 連結要帶的那一段（「&Lx=7.5&Lx_low=5&area=40」；沒有範圍就是空字串）：app.js 重寫連結時也接上它。
 function query() {
   const open = ranges(), params = new URLSearchParams();
-  for (const [key, hi] of Object.entries(open)) params.set(key, String(hi));
+  for (const [key, span] of Object.entries(open)) { params.set(key, String(span.high)); params.set(`${key}_low`, String(span.low)); }
   const area = read().area;
   if (Object.keys(open).length && Number.isFinite(area) && area > 0) params.set("area", String(area));
   const text = params.toString();
@@ -45,20 +55,23 @@ function refreshLink() {
   const link = byId("to-step-02");
   if (!link) return;
   const url = new URL(link.href, location.href);
-  for (const key of ["Lx", "Ly", "Lz", "area"]) url.searchParams.delete(key);
+  for (const key of ["Lx", "Ly", "Lz", "Lx_low", "Ly_low", "Lz_low", "area"]) url.searchParams.delete(key);
   link.href = url.pathname + url.search + (url.search ? query() : query().replace(/^&/, "?"));
 }
-function build(box) {
-  for (const [key, word] of KEYS) {
-    const input = document.createElement("input");
-    input.id = `room-max-${key}`; input.type = "number"; input.step = "any";
-    input.setAttribute("aria-label", `${word} ${key} 最多（公尺；跟上面一樣＝固定）`);
-    // 一列「長 [方案] ～ [最多] m」（home.css 照輸入代號排到同一列）。
-    const cell = document.createElement("span");
-    cell.className = "room-max"; cell.dataset.key = key;
-    cell.append(input, "m");
-    box.append(cell);
-  }
+function box(kind, key, label) {
+  const input = document.createElement("input");
+  input.id = `room-${kind}-${key}`; input.type = "number"; input.step = "any";
+  input.setAttribute("aria-label", label);
+  const cell = document.createElement("span");
+  cell.className = `room-${kind}`; cell.dataset.key = key;
+  cell.append(input);
+  if (kind === "max") cell.append("m");
+  return cell;
+}
+function build(where) {
+  // 一列「長 [最少] ～ [最多] m」（home.css 照輸入代號排到同一列）。
+  for (const [key, word] of KEYS)
+    where.append(box("min", key, `${word} ${key} 最少（公尺）`), box("max", key, `${word} ${key} 最多（公尺；兩格一樣＝固定）`));
   const area = document.createElement("label");
   area.className = "room-area";
   area.append("地板最少");
@@ -69,51 +82,88 @@ function build(box) {
   area.append(input, "m²");
   const state = document.createElement("p");
   state.id = "room-range-state"; state.className = "room-range-state"; state.setAttribute("aria-live", "polite");
-  box.append(area, state);
-  box.addEventListener("input", changed);
+  where.append(area, state);
+  where.addEventListener("input", changed);
+  where.addEventListener("change", committed);
+  where.addEventListener("focusin", () => { base ??= Object.fromEntries(KEYS.map(([key]) => [key, roomOf(key)])); });
+  where.addEventListener("focusout", (event) => { if (!where.contains(event.relatedTarget)) base = null; });
 }
 function showState() {
   const open = Object.keys(ranges()).length > 0, state = byId("room-range-state");
-  for (const [key] of KEYS) byId(`room-max-${key}`).toggleAttribute("aria-invalid", bad === `room-max-${key}`);
-  state.textContent = bad ? "「最多」要比上面的尺寸大（一樣就是固定）" : "";
+  for (const [key] of KEYS) for (const kind of ["min", "max"])
+    byId(`room-${kind}-${key}`).toggleAttribute("aria-invalid", bad === `room-${kind}-${key}`);
+  state.textContent = bad ? "兩格都要填正數，右邊不比左邊小（一樣就是固定）" : "";
   state.classList.toggle("notice", Boolean(bad));
   byId("room-min-area").closest("label").hidden = !open;
   refreshLink();
 }
-// 重畫（換方案、改了上面的尺寸）：不再比現在大的「最多」直接丟掉，不留著等尺寸改小又冒出來。
+// 重畫（換方案、房間被別處改了）：房間已經不在記著的範圍裡就丟掉那一邊的範圍（變固定），不留著等它又冒出來。
 function render() {
-  const box = byId("room-range");
-  if (!box || typeof scheme === "undefined" || !scheme) return;
-  if (!box.childElementCount) build(box);
+  const where = byId("room-range");
+  if (!where || typeof scheme === "undefined" || !scheme) return;
+  if (!where.childElementCount) build(where);
   const saved = read();
-  let pruned = false;
+  let rewritten = false;
   for (const [key] of KEYS) {
-    const lo = low(key);
-    if (key in saved && !(lo !== null && saved[key] > lo)) { delete saved[key]; pruned = true; }
+    if (!(key in saved)) continue;
+    const span = spanOf(saved, key), room = roomOf(key);
+    if (!span || span.high <= span.low || room === null || room < span.low || room > span.high) delete saved[key];
+    else if (!Number.isFinite(saved[key]?.low)) saved[key] = span;  // 舊記法換成新記法
+    else continue;
+    rewritten = true;
   }
-  if (pruned) write(saved);
+  if (rewritten) write(saved);
   for (const [key] of KEYS) {
-    const input = byId(`room-max-${key}`), lo = low(key);
-    if (document.activeElement === input || bad === input.id) continue;
-    input.value = key in saved ? saved[key] : lo ?? "";
+    const span = spanOf(saved, key), room = roomOf(key);
+    for (const kind of ["min", "max"]) {
+      const input = byId(`room-${kind}-${key}`);
+      if (document.activeElement === input || bad === input.id) continue;
+      input.value = span ? span[kind === "min" ? "low" : "high"] : room ?? "";
+    }
   }
   if (document.activeElement !== byId("room-min-area")) byId("room-min-area").value = saved.area ?? "";
   showState();
 }
-function changed() {
-  const saved = {};
-  bad = null;
-  for (const [key] of KEYS) {
-    const input = byId(`room-max-${key}`), text = input.value, value = Number(text), lo = low(key);
-    if (input.validity.badInput || (text !== "" && !(Number.isFinite(value) && lo !== null && value >= lo))) bad ??= input.id;
-    else if (text !== "" && value > lo) saved[key] = value;
+// 房間那一格換成新尺寸，照一格一格改的路發 input（自動存、預覽、立面圖都聽這個）。
+function moveRoom(key, value, kind) {
+  const input = byId(`room-${key}`);
+  input.value = String(value);
+  input.dispatchEvent(new Event(kind, {bubbles: true}));
+}
+function changed(event) {
+  const saved = read();
+  if (event.target.id === "room-min-area") {
+    const area = Number(event.target.value);
+    if (event.target.value !== "" && area > 0) saved.area = area; else delete saved.area;
+    write(saved);
+    showState();
+    return;
   }
-  const area = Number(byId("room-min-area").value);
-  if (byId("room-min-area").value !== "" && area > 0) saved.area = area;
+  bad = null;
+  const moves = [];
+  for (const [key] of KEYS) {
+    const min = byId(`room-min-${key}`), max = byId(`room-max-${key}`), low = positive(min), high = positive(max);
+    if (low === null || high === null || high < low) {
+      bad ??= low === null ? min.id : high === null ? max.id : [min.id, max.id].includes(event.target.id) ? event.target.id : max.id;
+      continue;
+    }
+    if (high > low) saved[key] = {low, high}; else delete saved[key];
+    const from = base?.[key] ?? roomOf(key), room = from === null ? low : Math.min(high, Math.max(low, from));
+    if (room !== roomOf(key)) moves.push([key, room]);
+  }
   write(saved);
+  for (const [key, room] of moves) moveRoom(key, room, "input");
   showState();
 }
-// 有一格填錯（比現在小、不是數字）：下一步與搜房型先擋下，游標回那一格，不默默當成固定。
+// 改定（離開那一格、按 Enter）：房間真的變了才替它發 change（喇叭跟著挪、分區縮放、自動檢查都等這一下）。
+function committed(event) {
+  if (event.target.id === "room-min-area" || !base) return;
+  for (const [key] of KEYS) {
+    const room = roomOf(key);
+    if (room !== null && room !== base[key]) { byId(`room-${key}`).dispatchEvent(new Event("change", {bubbles: true})); base[key] = room; }
+  }
+}
+// 有一格填錯：下一步與搜房型先擋下，游標回那一格，不默默當成固定。
 document.addEventListener("click", (event) => {
   if (!event.target.closest?.("#to-step-02, #room-search") || !bad) return;
   event.preventDefault();

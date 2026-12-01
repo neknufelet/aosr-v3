@@ -553,20 +553,18 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
 .room-shape{gap:6px;margin:0 0 8px}
 .room-shape .seg>a{display:flex;align-items:center;padding:6px 16px;border-left:1px solid var(--line-strong);color:var(--ink);text-decoration:none;font-size:13px}
 .room-shape .seg>a:hover{box-shadow:inset 0 0 0 1px var(--ctl-line)}
-/* 長寬高：一列「長 [方案] ～ [最多] m」，地板最少一列，「兩格一樣＝固定」一行小字。 */
+/* 長寬高：一列「長 [最少] ～ [最多] m」，地板最少一列，「兩格一樣＝固定」一行小字；房間本身那三格（#room-fields）藏著，只給程式讀寫。 */
 #scheme-section #fact-room{display:block;padding:0}
-#fact-room>.k,#fact-room-text{display:none}
+#fact-room>.k,#fact-room-text,#scheme-section #fact-room #room-fields{display:none}
 #scheme-section #fact-room>.v{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:6px 4px;align-items:center;font-size:13px}
-#scheme-section .facts #fact-room #room-fields,#scheme-section #fact-room #room-range{display:contents}
-#scheme-section .facts #fact-room #room-fields label{display:flex;flex-direction:row;align-items:center;gap:0;margin:0;font-size:0;grid-column:1;white-space:nowrap}
-#fact-room #room-fields label::before{flex:none;width:28px;font-size:13px;color:var(--fix)}
-#fact-room #room-fields label::after{content:"～";flex:none;width:20px;text-align:center;font-size:13px;color:var(--faint)}
-#fact-room #room-fields label:has(#room-Lx){grid-row:1}#fact-room #room-fields label:has(#room-Lx)::before{content:"長"}
-#fact-room #room-fields label:has(#room-Ly){grid-row:2}#fact-room #room-fields label:has(#room-Ly)::before{content:"寬"}
-#fact-room #room-fields label:has(#room-Lz){grid-row:3}#fact-room #room-fields label:has(#room-Lz)::before{content:"高"}
+#scheme-section #fact-room #room-range{display:contents}
+#fact-room .room-min{grid-column:1;display:flex;align-items:center;white-space:nowrap}
+#fact-room .room-min::before{flex:none;width:28px;font-size:13px;color:var(--fix)}
+#fact-room .room-min::after{content:"～";flex:none;width:20px;text-align:center;font-size:13px;color:var(--faint)}
+#fact-room .room-min[data-key=Lx]::before{content:"長"}#fact-room .room-min[data-key=Ly]::before{content:"寬"}#fact-room .room-min[data-key=Lz]::before{content:"高"}
 #scheme-section #fact-room input{flex:1;min-width:0;width:auto;max-width:none;font-size:13px;text-align:right;padding:8px 12px}
 #fact-room .room-max{grid-column:2;display:flex;align-items:center;gap:4px;color:var(--faint)}
-#fact-room .room-max[data-key=Lx]{grid-row:1}#fact-room .room-max[data-key=Ly]{grid-row:2}#fact-room .room-max[data-key=Lz]{grid-row:3}
+#fact-room :is(.room-min,.room-max)[data-key=Lx]{grid-row:1}#fact-room :is(.room-min,.room-max)[data-key=Ly]{grid-row:2}#fact-room :is(.room-min,.room-max)[data-key=Lz]{grid-row:3}
 #fact-room .room-max::after{content:"";width:12px}
 #room-range::before{content:"兩格一樣＝固定";grid-column:1/-1;grid-row:6;font-size:12px;color:var(--faint)}
 #fact-room #room-range .room-area{grid-column:1/-1;grid-row:4;margin:2px 0 0;font-size:13px;color:var(--fix);gap:8px}
