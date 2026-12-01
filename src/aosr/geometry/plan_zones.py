@@ -37,6 +37,15 @@ class ZoneBox(Protocol):
     def v_m(self) -> tuple[float, float]: ...
 
 
+@dataclass(frozen=True)
+class ZoneCell:
+    """只看位置的一區（有限元素分片那一路從鑰匙讀回來的分界用它）。"""
+
+    id: str
+    u_m: tuple[float, float]
+    v_m: tuple[float, float]
+
+
 def zone_layer(wall: str, zone: str) -> str:
     """子圖層名：平面牆名接句點接區代號。"""
     if ZONE_SEPARATOR in zone:
@@ -64,8 +73,12 @@ class _Face:
 
 def zoned_room_shell(plan: PlanWalls, height_m: float, limits: PlanLimits, frame: PlanFrame,
                      zones: Mapping[str, Sequence[ZoneBox]], *, speakers: Sequence[Placement] = (),
-                     seats: Sequence[Placement] = ()) -> RoomShell:
-    """照分區切開的房間殼；``zones`` 的鍵是外框牆名（``x0``…``ceiling``），只放有矩形分區的那幾面。"""
+                     seats: Sequence[Placement] = (), snap_m: float = 0.0) -> RoomShell:
+    """照分區切開的房間殼；``zones`` 的鍵是外框牆名（``x0``…``ceiling``），只放有矩形分區的那幾面。
+
+    區界離牆端（地板天花是離平面頂點）不到 ``snap_m`` 與平面長度容差兩者較大的那個，就貼過去；比它窄的細條不留。
+    房間殼與有限元素都傳網格的焊接距離：比焊接距離還窄的細條，網格會焊成重疊的面（#1455）。"""
+    tol_m = max(limits.tolerance_m, snap_m)
     base = plan.room_shell(height_m, limits, frame=frame, speakers=speakers, seats=seats)
     if not zones:
         return base
@@ -81,14 +94,14 @@ def zoned_room_shell(plan: PlanWalls, height_m: float, limits: PlanLimits, frame
                 (end[0], end[1], 0.0))
         box = frame.box_wall(edge.wall)
         if box in zones and edge.wall not in CORNERS:  # 斜牆不切分區
-            faces.extend(_wall_cells(edge.wall, box, quad, zones[box], height_m, limits.tolerance_m))
+            faces.extend(_wall_cells(edge.wall, box, quad, zones[box], height_m, tol_m))
         else:
             faces.append(_Face(edge.wall, quad, tuple(by_layer[edge.wall])))
     floor = tuple((x, y, 0.0) for x, y in corners)
     ceiling = tuple((x, y, height_m) for x, y in reversed(corners))
     for name, polygon in ((FLOOR, floor), (CEILING, ceiling)):
         if name in zones:
-            faces.extend(_flat_cells(name, polygon, zones[name], limits.tolerance_m))
+            faces.extend(_flat_cells(name, polygon, zones[name], tol_m))
         else:
             faces.append(_Face(name, polygon, tuple(by_layer[name])))
     triangles = _conforming(faces, _scale(base.shell))
@@ -96,8 +109,9 @@ def zoned_room_shell(plan: PlanWalls, height_m: float, limits: PlanLimits, frame
 
 
 def _snap(value: float, targets: Sequence[float], tol_m: float) -> float:
-    """離某個端點不到 ``tol_m`` 就當成那個端點：平面的牆端是算出來的（差一個進位），人寫的區界常常正好對著切角。"""
-    return next((target for target in targets if abs(value - target) <= tol_m), value)
+    """離某個端點不到 ``tol_m`` 就當成最近的那個端點：平面的牆端是算出來的（差一個進位），人寫的區界常常正好對著切角。"""
+    return min((target for target in targets if abs(value - target) <= tol_m), key=lambda target: abs(value - target),
+               default=value)
 
 
 def _wall_cells(wall: str, box: str, quad: tuple[Vec3, ...], cells: Sequence[ZoneBox], height_m: float,
