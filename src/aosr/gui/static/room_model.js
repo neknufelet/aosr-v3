@@ -105,6 +105,7 @@
   $("file").addEventListener("change", async () => {
     const file = $("file").files[0];
     if (!file) return;
+    $("file-name").textContent = file.name;
     // 一選新檔就放掉舊房：還在路上的起算回應、輪詢、較早的上傳回應都對不上，不會畫到新房上。
     const mine = ++upload;
     model = null;

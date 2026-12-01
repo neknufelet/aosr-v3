@@ -1,0 +1,48 @@
+"""公尺的格子上下鍵一次 0.1 m、打兩位小數照收，自訂房間頁圖在左、設定在右（KKT 12-01 畫布留言）。
+
+方案用伺服器自己的範本（/api/example）存一份；Rhino 檔用考卷資料夾裡的測試房（room_shell_test_room.3dm）。"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from playwright.sync_api import Browser
+
+from tests.engine._input_page_steps import no_autosave, open_example_scheme
+from tests.engine._input_step import in_step
+from tests.engine.test_gui_browser import _open, _serve, browser as browser
+
+MODEL = Path(__file__).parent / "data" / "room_shell_test_room.3dm"
+
+
+def test_room_size_boxes_step_a_tenth_of_a_metre_and_keep_two_decimals(browser: Browser, tmp_path: Path) -> None:
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path)
+        no_autosave(page)
+        box = in_step(page, "#room-max-Lx")
+        assert box.get_attribute("step") == "0.1"
+        start = float(box.input_value())
+        box.focus()
+        page.keyboard.press("ArrowUp")
+        assert abs(float(box.input_value()) - (start + 0.1)) < 1e-9
+        page.keyboard.press("ArrowDown")
+        assert abs(float(box.input_value()) - start) < 1e-9
+        box.fill("6.65")
+        assert box.input_value() == "6.65" and not box.evaluate("node => node.validity.badInput")
+        # 公尺以外的格子（這裡是地板面積，平方公尺）照舊不限步距。
+        assert page.locator("#room-min-area").get_attribute("step") == "any"
+
+
+def test_custom_room_page_keeps_the_drawing_left_and_the_settings_right(browser: Browser, tmp_path: Path) -> None:
+    with _serve(tmp_path) as base, _open(browser, f"{base}/room-model") as watched:
+        page = watched.page
+        drawing, settings = page.locator("#preview").bounding_box(), page.locator(".rm-settings").bounding_box()
+        assert drawing is not None and settings is not None and drawing["x"] + drawing["width"] <= settings["x"]
+        assert page.locator(".rm-settings .seg [aria-pressed=true]").inner_text() == "自訂"
+        assert page.locator("#shape-box").get_attribute("href") == "/"
+        assert page.locator("#file-name").inner_text() == "還沒選"
+        page.set_input_files("#file", MODEL)
+        page.wait_for_function("!document.getElementById('model').hidden")
+        assert page.locator("#file-name").inner_text() == MODEL.name
+        drawing = page.locator("#preview svg").bounding_box()
+        assert drawing is not None and drawing["x"] + drawing["width"] <= settings["x"]

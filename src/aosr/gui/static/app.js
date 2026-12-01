@@ -63,11 +63,13 @@ function errorText(error) {
 function problemLines(problems) {
   return (problems || []).map((problem) => problem.text).join("\n");
 }
+// 公尺的格子按上下鍵一次走 0.1 m（KKT 12-01），直接打兩位小數照收；其他單位（阻抗、散射、層厚、實測表）照舊 any。
+const METRE_FIELD = /^(room-L[xyz]|(speaker|receiver)-.+-[xyz]|cabinet-.+|furniture-.+_m|furniture-cloud-[xyz])$/;
 function numberField(id, label, value) {
   const wrap = document.createElement("label");
   wrap.textContent = label;
   const input = document.createElement("input");
-  input.id = id; input.type = "number"; input.step = "any";
+  input.id = id; input.type = "number"; input.step = METRE_FIELD.test(id) ? "0.1" : "any";
   const shown = inputValues[id];
   input.value = shown?.value === value ? shown.text : value;
   input.dataset.originalValue = JSON.stringify(value);
