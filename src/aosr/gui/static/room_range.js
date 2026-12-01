@@ -1,6 +1,7 @@
 // 01 房間的長寬高（#1264 IA01c 第四刀）：每一邊兩格「最少 ～ 最多」都只是搜房型的範圍，兩格一樣＝固定；地板面積下限選填。
 // 房間本身（方案的 room_m）住在藏起來的 #room-Lx／Ly／Lz（app.js 照舊讀寫它）：改範圍不會把房間改小到把喇叭擠出去，
-// 房間只跟著夾進範圍裡（比最少小就變最少、比最多大就變最多；從開始改這一格那時的尺寸夾，打字打到一半不會一路縮）。
+// 房間只跟著夾進範圍裡（比最少小就變最少、比最多大就變最多）；改定（離開那一格、按 Enter）才夾，從開始改那時的尺寸夾：
+// 打字打到一半（例如最多打 60 時先出現的 6）不會把房間一路縮了又放回來、讓自動存檔把沒變的房間另存一份。
 // 範圍不是方案的一部分（方案只放一間房）：記在這個分頁（以方案名分開；分頁存不了就只記在這一頁），
 // 頁底「確認，開始搜房型」（room_search.js）照它開整間房搜；「下一步」的連結也帶著它去 02（?Lx=7.5&Lx_low=5&area=40）。
 (() => {
@@ -9,6 +10,7 @@ const KEYS = [["Lx", "長"], ["Ly", "寬"], ["Lz", "高"]];
 const memory = new Map();  // 方案名 → {Lx: {low, high}, …, area}；分頁存不了時以這裡為準
 let bad = null;  // 填錯的那一格（空的、不是正數、最多比最少小）的 id，下一步先擋下
 let base = null;  // 開始改範圍那一刻的房間尺寸：房間從這一份夾進範圍
+let shownFor = null;  // 格子現在畫的是哪一份方案：換了方案，上一份填錯的那一格、開始改那時的尺寸都不算數
 const schemeName = () => (typeof scheme === "undefined" ? "" : scheme?.scheme_id ?? "");
 function read(name = schemeName()) {
   if (memory.has(name)) return {...memory.get(name)};
@@ -102,12 +104,14 @@ function render() {
   const where = byId("room-range");
   if (!where || typeof scheme === "undefined" || !scheme) return;
   if (!where.childElementCount) build(where);
+  if (shownFor !== schemeName()) { shownFor = schemeName(); bad = null; base = null; }
   const saved = read();
   let rewritten = false;
   for (const [key] of KEYS) {
     if (!(key in saved)) continue;
     const span = spanOf(saved, key), room = roomOf(key);
-    if (!span || span.high <= span.low || room === null || room < span.low || room > span.high) delete saved[key];
+    if (room === null) continue;  // 房間那一格空著（還沒填好）：量不出在不在範圍裡，範圍先留著
+    if (!span || span.high <= span.low || room < span.low || room > span.high) delete saved[key];
     else if (!Number.isFinite(saved[key]?.low)) saved[key] = span;  // 舊記法換成新記法
     else continue;
     rewritten = true;
@@ -140,28 +144,31 @@ function changed(event) {
     return;
   }
   bad = null;
-  const moves = [];
   for (const [key] of KEYS) {
-    const min = byId(`room-min-${key}`), max = byId(`room-max-${key}`), low = positive(min), high = positive(max);
-    if (low === null || high === null || high < low) {
-      bad ??= low === null ? min.id : high === null ? max.id : [min.id, max.id].includes(event.target.id) ? event.target.id : max.id;
-      continue;
-    }
-    if (high > low) saved[key] = {low, high}; else delete saved[key];
-    const from = base?.[key] ?? roomOf(key), room = from === null ? low : Math.min(high, Math.max(low, from));
-    if (room !== roomOf(key)) moves.push([key, room]);
+    const span = typed(key);
+    if (span.bad) { bad ??= span.bad; continue; }
+    if (span.high > span.low) saved[key] = {low: span.low, high: span.high}; else delete saved[key];
   }
   write(saved);
-  for (const [key, room] of moves) moveRoom(key, room, "input");
   showState();
 }
-// 改定（離開那一格、按 Enter）：房間真的變了才替它發 change（喇叭跟著挪、分區縮放、自動檢查都等這一下）。
+// 那一邊兩格現在填的：{low, high}，或填錯時 {bad: 該指著的那一格 id}。
+function typed(key) {
+  const min = byId(`room-min-${key}`), max = byId(`room-max-${key}`), low = positive(min), high = positive(max);
+  if (low !== null && high !== null && high >= low) return {low, high};
+  const target = document.activeElement?.id;
+  return {bad: low === null ? min.id : high === null ? max.id : [min.id, max.id].includes(target) ? target : max.id};
+}
+// 改定（離開那一格、按 Enter）：只動改的那一邊；房間從開始改那時的尺寸夾進範圍，真的變了才照一格一格改的路發 input 再發 change
+// （預覽、立面圖聽 input；喇叭跟著挪、分區縮放、自動檢查等 change）。填錯的那一邊不動房間。
 function committed(event) {
-  if (event.target.id === "room-min-area" || !base) return;
-  for (const [key] of KEYS) {
-    const room = roomOf(key);
-    if (room !== null && room !== base[key]) { byId(`room-${key}`).dispatchEvent(new Event("change", {bubbles: true})); base[key] = room; }
-  }
+  const key = event.target.closest?.("[data-key]")?.dataset.key;
+  if (!key) return;
+  const span = typed(key);
+  if (span.bad) return;
+  const from = base?.[key] ?? roomOf(key), room = from === null ? span.low : Math.min(span.high, Math.max(span.low, from));
+  if (room !== roomOf(key)) { moveRoom(key, room, "input"); byId(`room-${key}`).dispatchEvent(new Event("change", {bubbles: true})); }
+  if (base) base[key] = room;
 }
 // 有一格填錯：下一步與搜房型先擋下，游標回那一格，不默默當成固定。
 document.addEventListener("click", (event) => {

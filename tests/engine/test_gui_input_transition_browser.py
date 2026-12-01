@@ -161,7 +161,7 @@ def test_delayed_old_preview_cannot_replace_new_scheme_preview(browser: Browser,
         held: list[Route] = []
         page.route("**/api/input-preview", lambda route: held.append(route), times=1)
         with page.expect_request(lambda request: request.url.endswith("/api/input-preview")):
-            set_room(page, "Lx", "6.5", leave=False)  # 房間真的變了才問預覽
+            set_room(page, "Lx", "6.5")  # 改定那一刻房間真的變了才問預覽（#1264 IA01c 第四刀：打字途中不動房間）
         open_scheme(page, "readonly")
         page.wait_for_function("document.getElementById('save-id').value === 'readonly' && !document.querySelector('main').inert")
         assert held
