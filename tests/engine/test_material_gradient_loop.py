@@ -869,3 +869,11 @@ def test_projection_with_a_cavity_floor_equal_to_the_depth_limit_answers_at_once
     low = np.asarray([0.0, 0.25], dtype=dtype)
     projected = gradient_search.project_to_limits(np.asarray([0.05, 0.25], dtype=dtype), low, high, (limit,))
     assert bool(np.all(projected >= low)) and projected[0] + projected[1] <= dtype(0.25)
+
+
+def test_projection_accepts_a_pinned_cavity_whose_subtraction_rounds_up() -> None:
+    """抓空腔上下界都是 7.5 cm（範圍把空腔定死）、總深上限 22.5 cm、棉厚 5～30 cm：厚度下端用減法 0.225 − 0.075
+    ＝ 0.15000000000000002，比上端 0.15 多一格，把可行的 (0.15, 0.075) 判成沒有交集（#1224 補審再審）。"""
+    low, high = np.asarray([0.05, 0.075]), np.asarray([0.3, 0.075])
+    projected = gradient_search.project_to_limits(np.asarray([0.3, 0.2]), low, high, (gradient_search.DepthLimit(0, 1, 0.225),))
+    assert bool(np.all(projected >= low)) and bool(np.all(projected <= high)) and projected[0] + projected[1] <= 0.225
