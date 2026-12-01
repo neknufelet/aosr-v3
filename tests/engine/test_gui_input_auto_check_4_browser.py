@@ -111,6 +111,9 @@ def test_search_waiting_for_limits_leaves_alone_a_user_who_moved_to_another_box(
         assert page.evaluate("document.activeElement?.id") == "room-min-Lz"
         assert page.evaluate("Math.round(window.scrollY)") == 0
         assert sent == []
+        # 01 底列真的沒寫限制（不是只看焦點與捲動；審查 #1459 第 6 條）：平面圖通過，那一行是 ok、空的。
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
+        expect(page.locator("#check-state")).to_have_text("")
         show_step(page, "03")
         expect(page.locator("#check-state")).to_have_text(OVER)
         _quiet_but_refused(watched)
@@ -176,3 +179,25 @@ def test_an_old_plan_answer_landing_while_the_newer_check_waits_for_a_resize_is_
         _let_go(page, "**/api/zone-resize", resizes)
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
         _quiet_but_refused_or_previewed(watched)
+
+
+def test_the_over_limit_button_keeps_its_focus_and_stays_on_03_when_going_back(tmp_path: Path, browser: Browser) -> None:
+    """審查 #1459 第 1、5 條：03 那一顆「超過限制」上的焦點，判決照樣重畫（字一樣）時不被換掉；瀏覽器上一頁回 01，
+    底列不把 03 的限制帶回來。"""
+    _ceiling_room(tmp_path, 0.12)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page)
+        no_autosave(page)  # 考的是底列那一行；自動存檔另有考卷
+        _ceiling_form(page)
+        _commit(page, "#layer-ceiling-0-thickness_m", "0.27")
+        page.wait_for_function(SETTLED)
+        expect(page.locator("#check-state")).to_have_text(OVER)
+        page.locator("#check-limits").focus()
+        page.evaluate("renderCheckState()")
+        assert page.evaluate("document.activeElement?.id") == "check-limits"
+        page.go_back()
+        expect(page.locator("body")).to_have_attribute("data-step", "01")
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
+        expect(page.locator("#check-state")).to_have_text("")
+        _quiet_but_refused(watched)
