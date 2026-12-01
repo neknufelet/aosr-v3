@@ -14,16 +14,16 @@ import pytest
 
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
-from aosr.geometry.shoebox import Point, Wall
+from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstructionNote
 from aosr.physics import plan_layer_materials
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
 from aosr.physics.report_plan import plan_limits
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.physics.report_surfaces import RectangleZone, ZonesByWall
 from aosr.geometry.plan_zones import plan_wall_of, zone_layer, zone_of, zoned_room_shell
 from aosr.physics.three_lane_report_plan import PlanRoom
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme import RoomPlan, Scheme
 from tests.engine._surface_zone_cases import NEW, zone_document
 from tests.engine.test_run_views_plan import _by_route, _views
 from tests.engine.test_scheme_pipeline import _scheme
@@ -86,7 +86,10 @@ def test_zone_layer_names_round_trip() -> None:
 
 
 def test_zoned_shell_is_closed_and_conforming() -> None:
-    """後兩角切 0.8 m、五面各 2×2：每條邊恰好兩個三角形用（反向），體積與各面面積對得上平面。"""
+    """後兩角切 0.8 m、五面各 2×2：每條邊恰好兩個三角形用（反向），體積與各面面積對得上平面。
+
+    逐位比邊只在側牆沒內推時成立；側牆內推（斜的側牆）時天花裁切與牆面切點會差一個進位，有限元素網格照焊接距離
+    （0.1 mm）接起來，那一種由 test_fem_splits_the_zoned_ceiling 與房間殼檢查守。"""
     item = _with_plan(_zoned_scheme(), _plan(back_left=BACK_CUT, back_right=BACK_CUT,
                                              corner_materials=_corner_materials("back_left", "back_right")))
     plan, room = item.scene.plan, item.scene.room_m
@@ -120,6 +123,32 @@ def test_zoned_shell_is_closed_and_conforming() -> None:
     assert math.isclose(areas["back_left"], 0.8 * math.sqrt(2.0) * room.Lz, rel_tol=1e-12)
     assert math.isclose(sum(value for layer, value in areas.items() if plan_wall_of(layer) == "ceiling"),
                         floor_area, rel_tol=1e-12)
+
+
+@pytest.mark.parametrize("front_wall", ["x0", "xL", "y0", "yL"])
+def test_zone_edges_typed_at_the_cut_leave_no_sliver(front_wall: str) -> None:
+    """四角各切 0.9 m，每面直立牆的區界正好寫在切角那裡（0.9 與牆長減 0.9）：平面的牆端是算出來的、差一個進位，
+    不貼過去就會留下寬 1e-16 m 的假圖層、甚至頂點重複而爆掉（#1454 審查）。兩端那兩區整個在平面外面，一塊都不留。"""
+    room = Room(5.3, 4.1, 2.7)
+    cut = {"along_end_m": 0.9, "along_side_m": 0.9}
+    plan = RoomPlan.model_validate(_plan(front_left=cut, front_right=cut, back_left=cut, back_right=cut).model_dump(
+        mode="json") | {"front_wall": front_wall})
+    material = {"kind": "constant_impedance", "impedance_pa_s_m": 2000.0}
+
+    def cells(length: float) -> tuple[RectangleZone, ...]:
+        edges = (0.0, 0.9, round(length - 0.9, 10), length)
+        return tuple(RectangleZone.model_validate({"area": "rectangle", "id": name, "u_m": [edges[k], edges[k + 1]],
+                                                   "v_m": [0.0, room.Lz], "material": material})
+                     for k, name in enumerate("abc"))
+
+    zones: ZonesByWall = {"x0": cells(room.Ly), "xL": cells(room.Ly), "y0": cells(room.Lx), "yL": cells(room.Lx)}
+    zoned = PlanRoom.of(plan, room, zones)
+    shell = zoned_room_shell(zoned.plan, zoned.height_m, zoned.limits, zoned.frame, zoned.zone_map())
+    layers = {triangle.layer for triangle in shell.shell}
+    assert {zone_of(layer) for layer in layers if zone_of(layer) is not None} == {"b"}
+    assert {plan_wall_of(layer) for layer in layers if zone_of(layer) == "b"} == {"front", "back", "left", "right"}
+    areas = zoned.layer_areas_m2()
+    assert min(areas.values()) > 0.1
 
 
 def test_unzoned_shell_is_the_plain_shell() -> None:

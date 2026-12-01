@@ -18,6 +18,7 @@ from aosr.physics import three_lane_report_plan
 from aosr.reporting.pipeline import run_scheme
 from aosr.reporting.result import SchemeResult, save_result
 from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.reporting.validation import SchemeValidationError
 from aosr.search.standards_check import _listener_walls, _measurements, _nearest
 from aosr.search.store import SearchIdentity
 from tests.engine._directivity import DIRECTIVITY
@@ -125,6 +126,20 @@ def test_stage_two_takes_slanted_wall_materials(tmp_path: Path) -> None:
         "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}
     store, _ = make_store(tmp_path / "work", scene_changes={"plan": plan})
     assert store.project.scene.plan is not None and store.project.scene.plan.corner_materials
+
+
+def test_stage_two_refuses_zones_on_a_plan_room(tmp_path: Path) -> None:
+    """非長方形房間牆面上的矩形分區：單一方案收了（第四刀 d1），有限元素分片的鑰匙還不帶分區，建目錄前照實擋。"""
+    from aosr.search.seat_lock import check_room_plan
+    from tests.engine._surface_zone_cases import NEW, rectangle_scene
+    store, _ = make_store(tmp_path / "work", scene_changes={"plan": CUT_PLAN})
+    scene = store.project.scene.model_dump(mode="json")
+    scene.pop("impedance_pa_s_per_m_by_wall")
+    scene[NEW] = rectangle_scene(only_wall="ceiling")[NEW]
+    zoned = Scheme.model_validate(store.project.model_dump(mode="json") | {"scene": scene})
+    with pytest.raises(SchemeValidationError, match="矩形分區"):
+        check_room_plan(zoned, store.settings.layout, stage_one=False)
+    check_room_plan(store.project, store.settings.layout, stage_one=False)
 
 
 def test_listener_wall_distance_stops_at_the_slanted_wall(tmp_path: Path) -> None:
