@@ -253,6 +253,14 @@ function stuckWords(names) { return `先處理${names.join("、")}的紅框（�
 // 搜尋頁也要一點時間才回來，那一段要是點得到、改得動，改的東西沒存就被帶去搜尋頁，搜尋頁讀到的比畫面上少。
 async function sendToSearch() {
   const press = bottomPressed();
+  // 按下那一刻開著的是哪一份：底下等縮放、等判決的時候人可能換開了別份，換了就不存不跳
+  // （Astra 補審 #1268 第 4 條：在 A 按、等的時候開好 B，修前存 B、跳 B 的搜尋頁）。
+  const pressedGeneration = zoneDesignGeneration;
+  const switched = () => {
+    if (zoneDesignGeneration === pressedGeneration) return false;
+    searchNote("等檢查的時候換了方案，這一次沒有開始挑材料；要挑就在這一份再按一次", "notice", false);
+    return true;
+  };
   const cut = window.pendingMirrorCut?.();
   if (cut) await cut;
   const stuck = stuckZoneNames();
@@ -263,6 +271,7 @@ async function sendToSearch() {
   // 按下那一刻延後的那一次自動檢查（bottomPressed）先做完：它重問過限制，底下等到的才不是按下之前就收下的判決。
   await press.flushed;
   const limits = await settledZoneLimits();
+  if (switched()) return;
   // 限制檢查沒過（沒檢查成、有超過的）：不存不跳，頁底照講，並停在問題上（check_state.js：捲到第一個標紅的區、焦點在頂條那一句）。
   if (limits?.status !== "checked") {
     searchNote(`限制沒檢查成（${limits?.message ?? "還沒檢查"}），先處理好再開始挑材料`, "notice"); await stopAtCheck("limits", press.pressed); return;
@@ -288,7 +297,7 @@ async function sendToSearch() {
     if (generation !== zoneDesignGeneration) { searchNote(`存檔途中換了方案：「${name}」照樣存好，這次不跳搜尋頁`, "notice", false); return; }
     if (!zoneDesignSaved) { searchNote("每一區的做法沒存成，搜尋頁會讀到舊的做法：先處理好訊息列寫的問題再按一次", "notice", false); return; }
     await leaveForSearch(`/gradient?scheme=${encodeURIComponent(scheme.scheme_id)}`);
-  }, () => ({generation: zoneDesignGeneration, name: $("save-id").value}));
+  }, () => ({generation: pressedGeneration, name: $("save-id").value}));
 }
 // 送出跳頁、等到離開這一頁（呼叫的人拿著鎖）：搜尋頁回來之前舊的這一頁還在畫面上。離開了這個等待就不會回來，鎖跟著頁面一起消失；
 // 兩種情況會回來、把鎖放開：按「上一頁」時瀏覽器把這一頁原樣搬回來（pageshow），或等了一陣子還在這一頁（搜尋頁沒打開成；
