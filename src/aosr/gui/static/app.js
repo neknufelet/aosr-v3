@@ -683,6 +683,9 @@ for (const name of ["change", "focusout"]) document.addEventListener(name, event
 function stillTyping() { return Boolean(typingIn && typingIn.isConnected && document.activeElement === typingIn); }
 // deleting：按了刪掉開著的那一份、確認還沒答完（archiveScheme）。這段不存：存了會用原名或新名字把要刪的改動又存一份（審查 #1456 第 1 條）。
 let deleting = false;
+// 自動存檔最近一次把改動另存成新名字：從哪一份換到哪一份。頂條刪除只跟這一次換名（名字長的會被截短，不能靠去掉尾碼認）
+// （Astra 再審 #1456 第 1 條：200 字的 A 另存成截短的 A-2，修前認不出是同一家，刪到算過的原件）。
+let autosaveMoved = null;
 function autosaveWanted(leaving) {
   return Boolean(scheme && openedId !== null && !inputBusy && !deleting && (leaving || !newSchemePending) && formHasEdits()
     && (leaving || (!stillTyping() && !window.pendingRoomResize?.())));
@@ -719,6 +722,7 @@ async function runAutosave(leaving = false, retry = false) {
       autosaveStuck = zoneDesignSaved ? "" : $("messages").textContent || "每一區的做法沒存成";
       if (autosaveStuck) { stuckAt = mark; return; }
       autosavedAt = new Date();
+      if (target) autosaveMoved = {from, to: target};
       if (kept === "changed") say(`「${from}」在別的分頁改過或刪掉了；這一頁的改動另存成「${target}」`, "notice");
       else if (target) say(`「${from}」算過了，留著比較；改的存成新的一份「${target}」`, "ok");
       // 存好之後重讀清單：讀不到只是選單晚一點更新，方案已經存好，不能說成「沒自動存成」（審查 #1443）。
@@ -1200,10 +1204,13 @@ const deletesPending = new Set();
 async function archiveScheme(name, fixed = false) {
   if (!name || deletesPending.has(name)) return;
   const asked = name;
+  let followed = null;
   deletesPending.add(asked);
-  // 停存只由按下去那一刻刪的是開著那一份的這一次拿、這一次放：同時刪別份（抽屜那一列）收尾不准把它放掉。
+  // 停存只由按下去那一刻刪的是開著那一份的這一次拿、這一次放：同時刪別份（抽屜那一列）收尾不准把它放掉；
+  // 前一次刪除晚收尾也不准放掉這一次的（Astra 再審 #1456 第 4 條）：停存記的是這一次自己的記號。
   const current = openedId === name;
-  if (current) deleting = true;
+  const stopper = current ? Symbol(name) : null;
+  if (current) deleting = stopper;
   try {
     // 剛打完一格就按：離開那一格順手做的事（改尺寸的分區縮放之類）還拿著鎖。等它做完再刪，不擋下——擋下那一句
     // 會被它接著寫的「檢查通過」蓋掉，看起來像沒按到。等了還是忙（真的在做大事）才照講。
@@ -1212,14 +1219,22 @@ async function archiveScheme(name, fixed = false) {
     while (autosaving) await autosaving;
     // 在路上的那一次把算過的這一份存成了新的一份（study → study-2）：頂條要刪的是現在開著的這一份。
     // 只認自動存檔換的名字（同一家：study、study-2、study-3）；等的時候使用者自己換開了別間，不跟過去刪別間。
-    const family = id => id?.replace(/-\d+$/, "");
-    if (current && !fixed && openedId !== name && family(openedId) === family(name)) name = openedId;
+    if (current && !fixed && openedId !== name && autosaveMoved?.from === name && autosaveMoved.to === openedId) {
+      // 換過去的那一份也登記成正在刪：再按一次頂條（現在開著的是新名字）不會又問一次（Astra 再審 #1456 第 2 條）。
+      if (deletesPending.has(openedId)) return;
+      name = followed = openedId;
+      deletesPending.add(followed);
+    }
     const preview = await api(`/api/schemes/${encodeURIComponent(name)}/archive-preview`);
     const results = preview.result_count ? `和它的 ${preview.result_count} 筆結果` : "";
     if (!window.confirm(`刪掉「${name}」${results}？之後可以從「打開別間」的「救回刪掉的」拿回來。`)) return;
     if (inputBusy) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
-    await deleteHeld(name, current);
-  } finally { if (current) deleting = false; deletesPending.delete(asked); }
+    await deleteHeld(name, stopper);
+  } finally {
+    if (stopper && deleting === stopper) deleting = false;
+    deletesPending.delete(asked);
+    if (followed) deletesPending.delete(followed);
+  }
 }
 async function deleteHeld(name, stopped) {
   // 拿鎖刪：刪的途中不再起一次自動存檔，不然晚到的那一次會用原名把剛刪掉的方案又建回來（審查 #1443 第 8 條）。
@@ -1240,7 +1255,7 @@ async function deleteHeld(name, stopped) {
     return reply;
   });
   // 刪好、換開好了就恢復自動存檔：後面重讀清單慢，換開的那一份改的照存（Astra 補審 #1456 第 4 條）。
-  if (stopped) deleting = false;
+  if (stopped && deleting === stopped) deleting = false;
   if (!data) return;
   dropCompare(picked => picked.scheme_id === name || data.result_ids.includes(picked.run_id));
   drawCompareChoice();
