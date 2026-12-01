@@ -21,7 +21,12 @@ def _material(entry_id: str) -> Doc:
     entry, = [item for item in builtin_entries() if item.id == entry_id]
     material = fixed_surface(entry)
     assert material is not None
-    return cast(Doc, material.model_dump(mode="json"))
+    dumped = cast(Doc, material.model_dump(mode="json"))
+    if dumped.get("kind") != "measured_impedance":
+        return dumped
+    # 實測表空白的虛部當 0（方案檔不收空白，進物理時本來就這樣補）。
+    points = cast(list[Doc], dumped["points"])
+    return dumped | {"points": [point | {"imag_pa_s_m": point.get("imag_pa_s_m") or 0.0} for point in points]}
 
 
 def _front(tmp_path: Path) -> list[Doc]:

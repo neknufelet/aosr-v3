@@ -47,6 +47,8 @@ function groupNow(group) {
 }
 // 門窗：四面牆上切出來、材料是材料庫的門或窗的那幾區。
 const SIDE_WALLS = ["x0", "xL", "y0", "yL"];
+// 切框與牆面方向住在 elevation.js（同一把鎖、同一個補滿）；它比這一支晚載，用的時候才拿。
+const cuts = () => window.elevationCut, geometry = () => window.elevationGeometry;
 function openings() {
   const found = [];
   for (const wall of SIDE_WALLS) {
@@ -86,17 +88,17 @@ function plainMaterial(wall) {
 }
 // 照畫面方向（站在房間裡看那面牆）的離左、離地、寬、高（公尺）。
 function openingPlace(wall, zone) {
-  const [width, height] = wallSize(wall);
-  const [a0, a1, b0, b1] = screenBox(views[wall], width, height, zone);
+  const [width, height] = geometry().wallSize(wall);
+  const [a0, a1, b0, b1] = geometry().screenBox(geometry().views[wall], width, height, zone);
   return {left: a0, bottom: b0, width: a1 - a0, height: b1 - b0};
 }
 function placedBox(wall, id, place) {
-  const [width, height] = wallSize(wall);
-  const box = wallBox(views[wall], width, height, place.left, place.left + place.width, place.bottom, place.bottom + place.height, id);
+  const [width, height] = geometry().wallSize(wall);
+  const box = cuts().wallBox(geometry().views[wall], width, height, place.left, place.left + place.width, place.bottom, place.bottom + place.height, id);
   const inside = [place.left, place.bottom, place.width, place.height].every(Number.isFinite)
     && place.left >= 0 && place.bottom >= 0 && place.left + place.width <= width + 1e-9 && place.bottom + place.height <= height + 1e-9;
   if (!inside) return {problem: `要在牆內：這面牆寬 ${shownNumber(width)}、高 ${shownNumber(height)} 公尺`};
-  if (boxTooSmall(box)) return {problem: `寬和高都要至少 ${cutSpec().min_side_m * 100} 公分`};
+  if (cuts().boxTooSmall(box)) return {problem: `寬和高都要至少 ${cuts().cutSpec().min_side_m * 100} 公分`};
   return {box};
 }
 let openingNote = "";
@@ -109,27 +111,27 @@ async function moveOpening(wall, id, place) {
   const {box, problem} = placedBox(wall, id, place);
   if (problem) { openingSaid(problem); renderInitialMaterials(); return; }
   openingSaid("");
-  await cutWall(wall, [...drawnBoxes(wall).filter(item => item.id !== id), box], null);
+  await cuts().cutWall(wall, [...cuts().drawnBoxes(wall).filter(item => item.id !== id), box], null);
   renderInitialMaterials();
 }
 // 刪掉：先把那一區換回初始材質，再把框拿掉（補滿的格子照中心沿用材料，不先換回會留一塊門的材料）。
 async function removeOpening(wall, id) {
   if (!await setZoneMaterial(wall, id, null)) return;
-  await cutWall(wall, drawnBoxes(wall).filter(item => item.id !== id), null);
+  await cuts().cutWall(wall, cuts().drawnBoxes(wall).filter(item => item.id !== id), null);
   renderInitialMaterials();
 }
 // 加一個：門靠左邊、貼地；窗置中、離地 0.9 公尺。放不下就照牆的大小縮。
 async function addOpening(wall, entry) {
-  const [width, height] = wallSize(wall);
+  const [width, height] = geometry().wallSize(wall);
   const door = entry.label.includes("門");
   const size = [Math.min(door ? 0.9 : 1.2, width), Math.min(door ? 2.1 : 1.2, height)];
   const place = {left: door ? Math.min(0.3, width - size[0]) : (width - size[0]) / 2, bottom: door ? 0 : Math.min(0.9, height - size[1]),
                  width: size[0], height: size[1]};
-  const id = newBoxId(wall);
+  const id = cuts().newBoxId(wall);
   const {box, problem} = placedBox(wall, id, place);
   if (problem) { openingSaid(problem); return; }
   openingSaid("");
-  if (await cutWall(wall, [...drawnBoxes(wall), box], null)) await setZoneMaterial(wall, id, entry);
+  if (await cuts().cutWall(wall, [...cuts().drawnBoxes(wall), box], null)) await setZoneMaterial(wall, id, entry);
   renderInitialMaterials();
 }
 function field(text, value, onchange) {
