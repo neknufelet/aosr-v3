@@ -107,7 +107,7 @@ def test_an_old_read_arriving_after_the_mode_is_saved_does_not_bring_the_old_mod
 
 
 def test_a_mode_pressed_while_the_start_waits_does_not_split_the_run_from_its_scheme(browser: Browser, tmp_path: Path) -> None:
-    """高 2：按聆聽（存檔延遲）、按開跑、再按工作——開跑那一份方案的耳高要跟送出去的設定一樣，不准方案是一個模式、設定是另一個。"""
+    """高 2：按聆聽（存檔延遲）、按開跑、再按工作——開跑那一段模式鈕灰掉不收；開跑那一份方案的耳高要跟送出去的設定一樣。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
@@ -118,7 +118,8 @@ def test_a_mode_pressed_while_the_start_waits_does_not_split_the_run_from_its_sc
             _press(page, "聆聽模式")
         page.click("#start")
         expect(page.locator("#start-message")).to_have_text("等右欄改的存好…")
-        _press(page, "工作模式")
+        expect(page.locator("#posture").get_by_role("button", name="工作模式")).to_be_disabled()  # 開跑那一段模式鈕不收
+        page.evaluate("() => document.querySelector('#posture [data-posture=working]').click()")
         held.pop().continue_()
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         _settled(page)
@@ -202,3 +203,64 @@ def test_the_mode_ranges_do_not_need_the_advanced_parameter_list(browser: Browse
         _press(page, "聆聽模式")
         _shows(page, "聆聽模式", LISTENING)
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "503" not in error])
+
+
+def test_a_mode_still_saving_on_one_room_does_not_press_a_button_on_another(browser: Browser, tmp_path: Path) -> None:
+    """複審新高 1：甲按聆聽、存檔還在路上時改讀乙，按乙亮著的工作——不准被當成要換模式、把乙自己改寬的書桌換回預設。"""
+    data_dir = _data(tmp_path)
+    other = f"{NAME}-b"
+    document = _stored(data_dir) | {"scheme_id": other}
+    desk, = cast(list[Record], document["furniture"])
+    desk["width_m"] = 1.73
+    (data_dir / "schemes" / f"{other}.json").write_text(json.dumps(document), encoding="utf-8")
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        _shows(page, "工作模式", WORKING)
+        held = _hold_puts(page, NAME)
+        with page.expect_request(lambda request: request.method == "PUT"):
+            _press(page, "聆聽模式")
+        page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", other)
+        page.wait_for_function("name => window.searchSchemeName() === name", arg=other)
+        _shows(page, "工作模式", WORKING)
+        _press(page, "工作模式")
+        held.pop().continue_()
+        _settled(page)
+        assert _ear(data_dir) == 1.05
+        stored = cast(Record, json.loads((data_dir / "schemes" / f"{other}.json").read_text(encoding="utf-8")))
+        assert cast(list[Record], stored["furniture"])[0]["width_m"] == 1.73
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_four_quick_presses_end_on_the_last_one(browser: Browser, tmp_path: Path) -> None:
+    """複審第 3 條：第一筆存檔扣住時連按「聆聽、工作、聆聽、工作」——最後存著的、亮著的都是工作。"""
+    data_dir = _data(tmp_path)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        _shows(page, "工作模式", WORKING)
+        held = _hold_puts(page, NAME)
+        with page.expect_request(lambda request: request.method == "PUT"):
+            _press(page, "聆聽模式")
+        for name in ("工作模式", "聆聽模式", "工作模式"):
+            _press(page, name)
+        held.pop().continue_()
+        _settled(page)
+        _shows(page, "工作模式", WORKING)
+        assert _ear(data_dir) == 1.2
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_coming_back_into_a_mode_by_ear_height_keeps_the_ranges_typed_by_hand(browser: Browser, tmp_path: Path) -> None:
+    """複審新中 2：手改間距最寬 1.8，耳高改 1.1（離開模式）再改回 1.2（又是工作）——沒按模式鈕，手改的 1.8 要留著。"""
+    data_dir = _data(tmp_path)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        _shows(page, "工作模式", WORKING)
+        page.fill("#spacing-high", "1.8")
+        for ear in ("1.1", "1.2"):
+            page.fill("#ear-height", ear)
+            page.locator("#ear-height").press("Tab")
+            page.wait_for_function(f"window.searchFacts()?.primary_m?.[2] === {ear}")
+            _settled(page)
+        expect(page.locator("#posture").get_by_role("button", name="工作模式")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#spacing-high")).to_have_value("1.8")
+        _clean(page, watched.page_errors + watched.console_errors)

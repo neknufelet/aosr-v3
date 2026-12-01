@@ -158,24 +158,30 @@ window.moveSearchLayout = moveLayout;
 // 已經是這個姿勢就不動：快捷會把桌子、沙發換回預設，按亮著的那一顆會蓋掉自己改過的家具（Astra 審包三＋四第 3 條）。
 // 換完喇叭高度跟擺法走（放桌面時桌子換了、喇叭要跟著到新桌面，不然整份存不進去，第 2 條）。
 // 搜尋範圍不在這裡動：方案存好、重讀回來認出新模式，search_start.js 才整組換成那個模式的（存不成就什麼都不變）。
-// 「已經是這個」要跟最後按的那一顆比，不是跟還沒重讀的方案比（Astra 審 #1485 高 3：存檔回來前切回去，最後那一下被當成沒按）。
-// 開跑等存檔的時候不收：開跑複製的方案跟送出去的設定要是同一個模式（高 2）。
-let modeWanted = null;
+// 「已經是這個」要跟這一份方案最後按的那一顆比，不是跟還沒重讀的方案比（Astra 審 #1485 高 3：存檔回來前切回去，最後那一下被當成沒按）；
+// 記的是哪一份方案按的（複審新高 1：甲還在存，乙按自己亮著的那一顆，被當成要換、乙的書桌被換回預設）。
+// 開跑等存檔、送出的時候不收：開跑複製的方案跟送出去的設定要是同一個模式（高 2）；那段時間鈕是灰的（複審新低 7）。
+let modeWanted = null;  // {scheme, name}：排著還沒存好的那一下
 function pickPosture(name) {
   if (window.searchStarting?.()) return;
-  if ((modeWanted ?? window.searchFacts?.()?.posture) === name) {
-    if (!modeWanted) window.searchRangesFollowMode?.();  // 按亮著的那一顆：範圍放回模式預設，不動方案
+  const scheme = window.searchSchemeName();
+  const wanted = modeWanted?.scheme === scheme ? modeWanted.name : null;
+  if ((wanted ?? window.searchFacts?.()?.posture) === name) {
+    if (!wanted) window.searchRangesFollowMode?.();  // 按亮著的那一顆：範圍放回模式預設，不動方案
     return;
   }
   if (!documentNow) return;
-  modeWanted = name;
+  const asked = {scheme, name};
+  modeWanted = asked;
+  window.searchModeAsked?.(scheme, name);  // 重讀回來是這個模式，範圍就整組換（手改過的也換）
+  window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢（複審新中 3）
   later(async () => {
     try {
       if (!documentNow) return;
       const base = await current();
       await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
     } finally {
-      if (modeWanted === name) modeWanted = null;
+      if (modeWanted === asked) modeWanted = null;  // 認這一下本身，不認名字（複審第 3 條：連按四下第一筆存好就清掉第三筆的記號）
     }
   }, "now-message");
 }
