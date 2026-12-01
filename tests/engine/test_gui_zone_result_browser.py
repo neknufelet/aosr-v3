@@ -229,14 +229,30 @@ def _later_states(folder: Path, client: httpx.Client, run: Path, expected: objec
         result_path.write_text(text, encoding="utf-8")
         view = client.get(f"/api/results/{DESIGN_RUN}/zones").json()
         assert (view["state"], view["can_start"], view["improvement"]) == (state, True, None) and words in view["state_text"]
+        assert view["auto_start"] is True
+    # 頁面跟著較舊那筆算好的（結果讀不出），較新一筆是第 2 次也沒算成：次數照全部紀錄的最大值，不再自己開（astra #1）。
+    newer = folder / "runs" / f"{'1' * 32}.json"
+    newer.write_text(json.dumps(record | {"run_id": "1" * 32, "status": "failed", "exit_code": 1, "attempt": 2,
+                                          "started_at": float(record["started_at"]) + 60}), encoding="utf-8")
+    capped = client.get(zones).json()
+    assert (capped["state"], capped["baseline_run_id"], capped["auto_start"]) == ("baseline_rejected", run.stem, False), capped
+    newer.unlink()
     run.write_text(json.dumps(record | {"status": "failed", "exit_code": 1}), encoding="utf-8")
-    failed = client.get(f"/api/results/{DESIGN_RUN}/zones").json()
+    failed = client.get(zones).json()
     assert (failed["state"], failed["can_start"]) == ("failed", True) and "沒算完" in failed["state_text"]
-    # 沒算成的那一份頁面自動再開一次（第 2 次）；第 2 次也沒算成就不再自己開，照講原因（按 POST 仍收）。
+    # 沒算成的那一份頁面自動再開一次（第 2 次）；過期的請求（帶來的那一筆跟現在不同，另一個分頁剛開過）不開（astra #2）。
     assert failed["auto_start"] is True
-    run.write_text(json.dumps(record | {"status": "failed", "exit_code": 1, "attempt": 2}), encoding="utf-8")
-    again = client.get(f"/api/results/{DESIGN_RUN}/zones").json()
-    assert (again["state"], again["can_start"], again["auto_start"]) == ("failed", True, False), again
+    count = len(_runs(folder))
+    for seen in ("2" * 32, None):
+        assert client.post(f"{zones}/baseline", json={"seen": seen}).status_code == 409
+    assert len(_runs(folder)) == count
+    # 第 2 次也沒算成、或使用者自己停掉的：不再自己開，照講原因。
+    for extra in ({"status": "failed", "exit_code": 1, "attempt": 2}, {"status": "stopped", "exit_code": -15}):
+        run.write_text(json.dumps(record | extra), encoding="utf-8")
+        again = client.get(zones).json()
+        assert (again["state"], again["can_start"], again["auto_start"]) == ("failed", True, False), again
+        assert client.post(f"{zones}/baseline", json={"seen": run.stem}).status_code == 409
+    assert len(_runs(folder)) == count
 
 
 def test_zone_routes_refuse_whole_walls_old_physics_cut_originals_and_missing_originals(

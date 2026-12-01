@@ -8,7 +8,7 @@
 const NS = "http://www.w3.org/2000/svg";
 const MORE_KEY = "aosr-result-more", TAB_KEY = "aosr-result-tab";
 const TABS = ["response", "low", "reflect", "decay", "seats"];
-const first = {view: null, zones: null, baseline: null, baselineFor: null, charts: [], tab: "response", role: null, path: null};
+const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "response", role: null, path: null};
 const room = {yaw: -2.35, pitch: 0.55, drag: null};
 const byId = (id) => document.getElementById(id);
 const ink = () => css("--ink", "#e4e5e7"), soft = () => css("--soft", "#a0a7ad");
@@ -401,25 +401,35 @@ function drawPane() {
 }
 
 // 原牆那一格：算好了講一次怎麼讀（每一格「原牆 → 改後」、頻響虛線＝原牆）；在算或正要自己開就只寫「原牆計算中」；
-// 開不了（舊版程式算的、原牆推不出來、自動重開過還沒算成）照伺服器那一句講原因。沒有按鈕。
+// 開不了（舊版程式算的、原牆推不出來、沒算成已到次數、伺服器要重開、算好卻讀不到）照那一句講原因。沒有按鈕。
 function drawBaseline() {
   const zones = first.zones, box = byId("baseline-box");
   const show = Boolean(zones?.zoned) && zones.state !== "same";
   box.hidden = !show;
   box.dataset.state = zones?.state ?? "";
   if (!show) return;
-  byId("baseline-say").textContent = zones.state === "done" && first.baseline ? "每一格：原牆 → 改後 · 頻響虛線＝原牆"
-    : zones.state === "done" || zones.running || zones.auto_start ? "原牆計算中" : zones.state_text;
+  const problem = window.zoneBaselineProblem;
+  byId("baseline-say").textContent = zones.state === "done"
+    ? (first.baseline ? "每一格：原牆 → 改後 · 頻響虛線＝原牆" : first.baselineError || "原牆讀取中")
+    : problem ? problem : zones.running || zones.auto_start ? "原牆計算中" : zones.state_text;
 }
+// 讀原牆那一份的數字；讀不到就照講、下一次讀到附表時再試（不記成讀過）。
 async function loadBaseline() {
   const id = first.zones?.state === "done" ? first.zones.baseline_run_id : null;
   if (!id || first.baselineFor === id) return;
   first.baselineFor = id;
+  first.baselineError = "";
+  let response = null, got = null;
   try {
-    const response = await fetch(`/api/results/${id}`);
-    if (!response.ok) return;
-    first.baseline = await response.json();
-  } catch { return; }
+    response = await fetch(`/api/results/${id}`);
+    if (response.ok) got = await response.json();
+  } catch { got = null; }
+  if (first.baselineFor !== id) return;  // 讀的時候換了一份
+  first.baseline = got;
+  if (!got) {
+    first.baselineFor = null;
+    first.baselineError = `原牆算好了，但數字讀不到（${response ? `網頁伺服器回應 ${response.status}` : "連不上網頁伺服器"}）；重新整理這一頁再試`;
+  }
   drawFigures(); drawPane(); drawBaseline();
 }
 
@@ -427,7 +437,9 @@ async function loadBaseline() {
 window.drawFirstLayer = (view) => {
   first.view = view;
   drawOverview(); drawFigures(); drawUnsure(); drawBuild(); drawRoom(); drawPane();
+  if (first.zones) { drawBaseline(); loadBaseline(); }  // 附表比結果先到時，原牆那一格在這裡補畫
 };
+window.drawFirstLayerBaseline = () => { if (first.view) drawBaseline(); };
 window.drawFirstLayerZones = (zones) => {
   first.zones = zones;
   if (!first.view) return;
