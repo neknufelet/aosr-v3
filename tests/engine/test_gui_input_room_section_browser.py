@@ -232,6 +232,36 @@ def test_a_room_range_max_must_be_bigger_and_only_goes_to_its_own_scheme(tmp_pat
         assert page.locator("#room-x-high").input_value() == ""
 
 
+def test_typing_a_range_moves_the_room_only_once_it_is_set_and_a_wrong_pair_never_does(tmp_path: Path, browser: Browser) -> None:
+    """#1264 第四刀審查重播：一個字一個字打「最多 60」，途中的「6」不把房間縮成 6 再放回 7（自動存檔會把沒變的房間另存一份）；
+    「最少」打成比「最多」大，離開那一格房間也不動，連結不帶打到一半的範圍。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        no_autosave(page)  # 考的是房間那一格動不動；有沒有改動看 formHasEdits
+        page.evaluate("window.roomMoves = []; document.getElementById('room-Lx').addEventListener('input', e => roomMoves.push(e.target.value))")
+        page.locator("#room-min-Lx").fill("4")
+        page.locator("#room-max-Lx").fill("")
+        page.locator("#room-max-Lx").press_sequentially("60")
+        expect(page.locator("#room-Lx")).to_have_value("7")
+        page.locator("#room-max-Lx").blur()
+        expect(page.locator("#to-step-02")).to_have_attribute("href", re.compile(r"[?&]Lx=60&Lx_low=4(&|$)"))
+        assert page.evaluate("roomMoves") == []
+        assert page.evaluate("formHasEdits()") is False
+        page.locator("#room-min-Lx").fill("")
+        page.locator("#room-min-Lx").press_sequentially("80")
+        page.locator("#room-min-Lx").blur()
+        expect(page.locator("#room-range-state")).to_have_text("兩格都要填正數，右邊不比左邊小（一樣就是固定）")
+        expect(page.locator("#room-Lx")).to_have_value("7")
+        assert page.evaluate("roomMoves") == []
+        page.locator("#room-min-Lx").fill("7.5")
+        page.locator("#room-min-Lx").blur()
+        expect(page.locator("#room-Lx")).to_have_value("7.5")  # 改定才夾：比最少小就變最少，只動一次
+        assert page.evaluate("roomMoves") == ["7.5"]
+        _assert_quiet(watched)
+
+
 def test_card_lines_follow_the_coordinates_and_the_posture(tmp_path: Path, browser: Browser) -> None:
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:

@@ -348,7 +348,8 @@ def reveal(page: Page, selector: str) -> Locator:
 
 def set_room(page: Page, key: str, value: str, *, leave: bool = True) -> None:
     """把房間的一邊改成 ``value``：#1264 IA01c 第四刀起 01 的長寬高兩格都只是搜房型的範圍、房間本身那一格藏著，
-    兩格都填 ``value``（一樣＝固定，房間就是它）；``leave`` 再離開那一格（瀏覽器發 change，算改定）。"""
+    兩格都填 ``value``（一樣＝固定，房間就是它）；``leave`` 再離開那一格（瀏覽器發 change，算改定）。
+    房間那一格改定才跟著動：``leave=False`` 只是打了字，房間、預覽、自動檢查都還沒動，等之後離開或按了別的按鈕。"""
     for kind in ("min", "max"):
         in_step(page, f"#room-{kind}-{key}").fill(value)
     if leave:
