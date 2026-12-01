@@ -74,60 +74,80 @@ window.loadSearchCloud = load;
 window.searchCloud = () => cloudOf(documentNow);
 window.searchSchemeDocument = () => documentNow;
 
-// 存回方案，再讓頁面重讀這一份（表單照填的留著）；存不了照伺服器講的（算過的方案要回 01 另存新名字）。
+// 存回方案，再讓頁面重讀這一份（表單照填的留著）；存不了照伺服器講的（算過的方案要回 01 另存新名字），
+// 「現在」那幾格照存著的填回去。存的是排進來那一刻的方案（owner）；等的時候頁面換了別份，照樣存回原來那份，
+// 但不碰這一頁的畫面（Astra 審包三第 1 條：排著的第二筆等到輪到才查方案名字，改到換過去的那一份）。
 let lastFailed = false;
+let owner = null;  // 正在做的這一件是排進來那一刻的哪一份方案
+const here = () => owner === window.searchSchemeName();
 async function save(next) {
-  say("存檔中…");
+  if (here()) say("存檔中…");
   try {
-    await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "PUT", next);
+    await call(`/api/schemes/${encodeURIComponent(owner)}`, "PUT", next);
     saved += 1;
-    documentNow = next;
     lastFailed = false;
+    if (!here()) return;
+    documentNow = next;
     say(sayAt === "cloud-message" ? "已存" : "");
     await window.reloadSearchScheme?.();
   } catch (error) {
     lastFailed = true;
+    if (!here()) return;
     say(error.message, true);
+    await window.reloadSearchScheme?.();
+    window.searchRefillNow?.();
   }
   render();
 }
 
 let waiting = 0;  // 排著還沒做完的改動件數
 const later = (task, where = "cloud-message") => {
+  const name = window.searchSchemeName();
   waiting += 1;
   lastFailed = false;  // 只看這一批排著的有沒有存成，不讓更早的一次失敗擋住
-  queue = queue.then(() => { sayAt = where; return task(); })
-    .catch((error) => { lastFailed = true; say(error.message, true); }).finally(() => { waiting -= 1; });
+  queue = queue.then(() => { if (!name) return undefined; owner = name; sayAt = where; return task(); })
+    .catch((error) => {
+      lastFailed = true;
+      if (owner === window.searchSchemeName()) { say(error.message, true); window.searchRefillNow?.(); }
+    }).finally(() => { waiting -= 1; });
 };
-// 頂列「開新房間」離頁前先等排隊的存檔做完（Astra 審 12-01 第 6 條：改了天雲按 Tab、重讀還沒回來就按，離頁後排著的那次存檔
+// 頂列「開新房間」離頁前、橘鈕開跑前先等排隊的存檔做完（Astra 審 12-01 第 6 條：改了天雲按 Tab、重讀還沒回來就按，離頁後排著的那次存檔
 // 沒送出去，改的尺寸不見）。沒有排著的回 null（照常走）；有的話等完回 false＝這一次沒存成，留在這一頁讓人看那一句。
 window.pendingSaves = () => waiting ? queue.then(() => !lastFailed) : null;
 
 // ---- 喇叭與主位現在在哪 ----
-// 照搜尋擺法同一套量法（layout.py 的 place）：兩支喇叭離前牆一樣遠、沿前牆對稱在原來的中點兩邊，主位在中點正後方
-// 「離前牆＋離喇叭」那麼遠、高度是耳高；周圍座位跟主位一起平移。喇叭高度不動（擺法決定的照擺法）。
+// 只動人改過的那幾格（changes：front／spacing／listen／ear），從伺服器現在那一份量起（search_start.js 的 measureLayout，
+// 跟「現在」那幾格同一條式子、同一面前牆）：離前牆改了兩支一起沿面向軸平移、主位跟著（離喇叭不變）；間距改了兩支沿前牆
+// 對稱拉開或收攏；離喇叭、耳高改了只搬主位。沒改的座標不動、不取位（不對稱的兩支保持原樣，Astra 審包三第 4 條）。
+// 主位搬了，跟著平移的只有周圍那幾點；別的座位不動（同 01，Astra 審包三第 5 條）。
 const WALL = {x0: [0, 1], xL: [0, -1], y0: [1, 1], yL: [1, -1]};  // 垂直哪一軸、往房內是正還是負
 const LEFT = {x0: -1, xL: 1, y0: 1, yL: -1};  // 面向前牆時左手往沿牆那一軸的哪一邊（同 search_plan.js）
-function moveLayout({wall, front, spacing, listen, ear}) {
+function moveLayout({wall, changes}) {
   later(async () => {
     if (!documentNow) return;
     const next = structuredClone(await current());
     const [axis, inward] = WALL[wall], across = 1 - axis, keys = ["x", "y"];
-    const room = next.scene.room_m, plane = inward > 0 ? 0 : (axis === 0 ? room.Lx : room.Ly);
     const roles = Object.fromEntries(next.channel_group.channels.map((channel) => [channel.role, channel.speaker_id]));
     const left = next.speakers[roles.left], right = next.speakers[roles.right];
-    const middle = (left[keys[across]] + right[keys[across]]) / 2;
-    const tidy = (value) => Number(value.toFixed(6));  // 公尺取到微米：不讓 1.2000000000000002 這種尾巴進方案
-    const along = tidy(plane + inward * front);
-    left[keys[axis]] = along; right[keys[axis]] = along;
-    left[keys[across]] = tidy(middle + LEFT[wall] * spacing / 2);
-    right[keys[across]] = tidy(middle - LEFT[wall] * spacing / 2);
     const points = next.receiver_set.points, primary = points.find((point) => point.role === "primary");
-    const target = [...primary.position_m];
-    target[axis] = plane + inward * (front + listen);
-    target[2] = ear;
-    const shift = target.map((value, index) => value - primary.position_m[index]);
-    for (const point of points) point.position_m = point.position_m.map((value, index) => tidy(value + shift[index]));
+    const xyz = (speaker) => [speaker.x, speaker.y, speaker.z];
+    const now = window.measureLayout(next.scene.room_m, xyz(left), xyz(right), primary.position_m, wall);
+    const tidy = (value) => Number(value.toFixed(6));  // 公尺取到微米：不讓 1.2000000000000002 這種尾巴進方案
+    const front = "front" in changes ? changes.front - now.front_distance_m : 0;
+    if (front) for (const speaker of [left, right]) speaker[keys[axis]] = tidy(speaker[keys[axis]] + inward * front);
+    if ("spacing" in changes) {
+      const half = (changes.spacing - now.spacing_m) / 2, side = Math.sign(left[keys[across]] - right[keys[across]]) || LEFT[wall];
+      left[keys[across]] = tidy(left[keys[across]] + side * half);
+      right[keys[across]] = tidy(right[keys[across]] - side * half);
+    }
+    const shift = [0, 0, 0];
+    shift[axis] = inward * (front + ("listen" in changes ? changes.listen - now.listening_distance_m : 0));
+    if ("ear" in changes) shift[2] = changes.ear - primary.position_m[2];
+    if (shift.some((value) => value)) {
+      for (const point of points.filter((item) => item.role === "primary" || item.role === "surrounding")) {
+        point.position_m = point.position_m.map((value, index) => (shift[index] ? tidy(value + shift[index]) : value));
+      }
+    }
     await save(next);
   }, "now-message");
 }
@@ -211,8 +231,8 @@ function pickMount(mount) {
 
 // 每一件改動都從伺服器現在那一份改起（開頁時讀的那份可能已被別的分頁或 01 改過，拿舊的整份存回去會蓋掉）。
 async function current() {
-  const fresh = (await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "GET")).scheme;
-  documentNow = fresh;
+  const fresh = (await call(`/api/schemes/${encodeURIComponent(owner)}`, "GET")).scheme;
+  if (here()) documentNow = fresh;
   return fresh;
 }
 

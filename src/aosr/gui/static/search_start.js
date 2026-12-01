@@ -255,6 +255,7 @@ function fillForm(settings) {
   if (settings.stage && settings.feedback) dropped.push("回饋偏移（第一階段不用）");
   document.querySelector(`input[name=stage][value=${settings.stage ? "one" : "two"}]`).checked = true;
   byId("front-wall").value = layout.front_wall;
+  if (facts) fillNow();  // 「現在」那幾格照這一場的前牆量
   put("axis-offset", layout.axis_offset_m);
   putSpan("front-low", "front-high", layout.front_distance_m);
   putSpan("spacing-low", "spacing-high", layout.spacing_m);
@@ -491,11 +492,37 @@ async function fillCabinetDefaults(read) {
 
 // 喇叭與主位現在在哪（老闆 12-01：喇叭、座位改在 02 設；數字就在平面圖旁邊，不用打開座標）：改了就搬方案裡的兩支喇叭與座位、存回去，
 // 範圍沒手動改過就跟著現在位置重新放。正在打字的那一格不蓋掉。
-const NOW = [["now-front", "front_distance_m"], ["now-spacing", "spacing_m"], ["now-listen", "listening_distance_m"]];
+const NOW = [["now-front", "front_distance_m", "front"], ["now-spacing", "spacing_m", "spacing"],
+  ["now-listen", "listening_distance_m", "listen"]];
 let rangesTouched = false;
-function fillNow() {
-  const show = (id, value) => { if (document.activeElement !== byId(id)) put(id, value === null || value === undefined ? null : cm(value)); };
-  for (const [id, key] of NOW) show(id, facts.now?.[key]);
+// 量法照伺服器 search_jobs.current_layout（layout.py 的 place 倒推）：離前牆取兩支的平均、間距是兩支沿前牆的距離、
+// 離喇叭是主位到兩支連線。讀（這幾格）跟寫（search_cloud.js 搬喇叭）用同一條式子、同一面前牆（Astra 審包三第 3 條：
+// 讀照猜的前牆、寫照表單選的前牆，只改耳高就把整組搬到對面）。left、right、primary 是 [x, y, z]。
+function measureLayout(room, left, right, primary, wall) {
+  const axis = wall[0] === "x" ? 0 : 1, inward = wall[1] === "0" ? 1 : -1;
+  const plane = inward > 0 ? 0 : (axis === 0 ? room.Lx : room.Ly);
+  const along = ((left[axis] - plane) * inward + (right[axis] - plane) * inward) / 2;
+  return {front_distance_m: along, spacing_m: Math.abs(left[1 - axis] - right[1 - axis]),
+          listening_distance_m: (primary[axis] - plane) * inward - along};
+}
+window.measureLayout = measureLayout;
+const frontWall = () => byId("front-wall").value || facts.front_wall_guess;
+function nowFor() {
+  if (!facts) return null;
+  if (facts.speakers_m?.length !== 2) return facts.now ?? null;
+  return measureLayout(facts.room_m, facts.speakers_m[0], facts.speakers_m[1], facts.primary_m, frontWall());
+}
+// 每一格上一次照方案填的值（公分）：「改過」是跟這個比，不是跟剛讀回的那份比——01 或別的分頁剛存的值，
+// 這一頁沒動的格子不准拿舊的蓋回去（Astra 審包三第 4 條）。正在打字的那一格不蓋字，基準照樣更新。
+let nowShown = {};
+function fillNow(force = false) {
+  const now = nowFor();
+  const show = (id, value) => {
+    const shown = value === null || value === undefined ? null : cm(value);
+    nowShown[id] = shown;
+    if (force || document.activeElement !== byId(id)) put(id, shown);
+  };
+  for (const [id, key] of NOW) show(id, now?.[key]);
   show("ear-height", facts.primary_m[2]);
   for (const button of document.querySelectorAll("#posture button")) button.setAttribute("aria-pressed", String(facts.posture === button.dataset.posture));
   // 周圍點離主位：每一點一樣遠才寫數字，不一樣就空著（改了全部照同一個距離放）。
@@ -518,13 +545,17 @@ function moveAround() {
   if (outside) { say("now-message", "這麼遠周圍點會超出房間", true); return; }
   window.moveSearchAround?.(distance);
 }
+// 存不成：四格照存著的填回去（連正在打字的那格），畫面不留沒存進去的位置（Astra 審包三第 2 條）。
+window.searchRefillNow = () => { if (facts) { fillNow(true); checkRanges(); window.drawSearchPlan?.(); } };
 function moveNow() {
   checkRanges();
-  if (!facts?.now || ["now-front", "now-spacing", "now-listen", "ear-height"].some((id) => byId(id).getAttribute("aria-invalid") === "true")) return;
+  if (!nowFor() || ["now-front", "now-spacing", "now-listen", "ear-height"].some((id) => byId(id).getAttribute("aria-invalid") === "true")) return;
   const value = (id) => Number(byId(id).value);
   if (["now-front", "now-spacing", "now-listen", "ear-height"].some((id) => byId(id).value.trim() === "" || !Number.isFinite(value(id)))) return;
-  window.moveSearchLayout?.({wall: byId("front-wall").value || facts.front_wall_guess, front: value("now-front"),
-    spacing: value("now-spacing"), listen: value("now-listen"), ear: value("ear-height")});
+  // 只送人改過的那幾格：沒動的不重算、不取位（不對稱的兩支喇叭只改耳高不會被拉成對稱）。
+  const changes = {};
+  for (const [id, , key] of [...NOW, ["ear-height", null, "ear"]]) if (value(id) !== nowShown[id]) changes[key] = value(id);
+  if (Object.keys(changes).length) window.moveSearchLayout?.({wall: frontWall(), changes});
 }
 
 // 沒搜過的方案：範圍從喇叭與主位現在的位置往前後各放 SPREAD 公尺（老闆 12-01：喇叭和座位整組搬到 02，從現在位置 ±0.5 m 起算），
@@ -538,7 +569,7 @@ function defaultRanges(defaults) {
   const low = defaults["room_search.min_distance_m"];
   if (!Number.isFinite(low)) return;
   const {deep, wide} = roomSides();
-  const now = facts.now;
+  const now = nowFor();
   if (!now) {
     putSpan("front-low", "front-high", {low, high: deep});
     putSpan("spacing-low", "spacing-high", {low, high: wide});
@@ -553,7 +584,7 @@ function defaultRanges(defaults) {
 
 // 前牆那一軸多深、沿前牆多寬（照表單選的前牆）。
 function roomSides() {
-  const room = facts.room_m, wall = byId("front-wall").value || facts.front_wall_guess;
+  const room = facts.room_m, wall = frontWall();
   return wall[0] === "x" ? {deep: room.Lx, wide: room.Ly} : {deep: room.Ly, wide: room.Lx};
 }
 
@@ -700,6 +731,18 @@ async function preview() {
 // 頁底橘鈕：還沒檢查過（或改過）就先檢查，過了直接開跑；檢查沒過照講哪一格。
 async function start() {
   if (!schemeId) { say("start-message", "先在頂列選一份方案", true); return; }
+  // 右欄剛改的位置、喇叭類型、天雲還在存：等存好（存好會重讀方案、作廢舊預覽）再開跑，存不成就不跑
+  // （Astra 審包三第 2 條：開跑複製的是當下的方案，先跑後存，這一跑就永遠是舊位置）。
+  const saving = window.pendingSaves?.();
+  if (saving) {
+    byId("start").disabled = true;
+    say("start-message", "等右欄改的存好…");
+    const stored = await saving;
+    say("start-message", "");
+    drawBusy();
+    if (!stored) { say("start-message", "右欄改的沒存成，沒有開跑；格子已照存著的填回", true); return; }
+    if (!schemeId) return;
+  }
   if (rangeProblem) return;
   if (previewedBody === null || previewedScheme === null || previewedScheme !== schemeId) {
     byId("start").disabled = true;
@@ -838,6 +881,12 @@ window.addEventListener("DOMContentLoaded", () => {
     byId(id).addEventListener("input", () => { rangesTouched = true; });
   for (const id of ["now-front", "now-spacing", "now-listen", "ear-height"]) byId(id).addEventListener("change", moveNow);
   byId("around-distance").addEventListener("change", moveAround);
+  // 換前牆：「現在」那幾格改從新的前牆量；範圍沒手改過就跟著重放。
+  byId("front-wall").addEventListener("change", () => {
+    if (!facts) return;
+    fillNow(true);
+    if (!rangesTouched && advancedDefaults) defaultRanges(advancedDefaults);
+  });
   byId("form-block").addEventListener("input", changed);
   byId("form-block").addEventListener("change", changed);
   // 天雲傾角那兩格住在右欄天雲那一塊（不在表單裡）：改了一樣算表單改過，要重新檢查才開跑。
