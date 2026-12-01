@@ -84,9 +84,11 @@ def test_menu_keyboard_archive_and_template(tmp_path: Path, browser: Browser, re
         page.keyboard.press("Escape")
         expect(trigger).to_be_focused()
         expect(page.get_by_role("menu")).to_be_hidden()
-        open_scheme(page, ROOM)
+        # 只存了這一份：開頁就開著它，不再按一次「打開」。以前多按的那一次跟封存賽跑——名字本來就對，等名字等不到
+        # 「打開做完」；封存先寫上「已封存」，晚到的打開收尾又把那一句藏起來（12-01 主線 shard-e 紅）。
         expect(page.locator("#save-id")).to_have_value(ROOM)
-        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")  # 封存拿鎖：打開還沒做完時按會被擋
+        page.wait_for_function("document.body.dataset.inputReady === 'true' && !inputBusy"
+                               " && !document.querySelector('main').inert")  # 封存拿鎖：開頁還沒做完時按會被擋
         page.on("dialog", lambda dialog: dialog.accept())
         archive_scheme(page, ROOM)
         expect(page.locator("#scheme-archive-notice")).to_be_visible()
