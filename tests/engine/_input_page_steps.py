@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import quote, urlsplit
 
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Locator, Page, Route, expect
 
 from tests.engine._input_step import in_step, leave_zone_page, show_step
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN
@@ -17,12 +17,20 @@ def scheme_open_button(page: Page, name: str) -> Locator:
     page.wait_for_function("name => schemeNames.includes(name)", arg=name)
     close_results(page)
     leave_zone_page(page)
-    if page.locator("#scheme-menu").is_hidden():
-        page.locator("#scheme-menu-button").click()
+    open_other_schemes(page)
     row = page.locator(f'[data-scheme="{name}"] .home-open')
     if row.is_hidden() and page.locator("#all-schemes").is_visible():
         page.locator("#all-schemes").click()
     return row
+
+
+def open_other_schemes(page: Page) -> None:
+    """頂條房間名字那顆選單（#1264 IA01c 第二刀）打開、再按「打開別間 ▸」，方案清單才看得到。"""
+    if page.locator("#scheme-menu").is_hidden():
+        page.locator("#scheme-menu-button").click()
+    if page.locator("#other-schemes").is_hidden():
+        page.locator("#open-other").click()
+    expect(page.locator("#other-schemes")).to_be_visible()
 
 
 def open_scheme(page: Page, name: str) -> None:
@@ -89,8 +97,16 @@ def page_origin(page: Page) -> str:
 
 
 def archive_scheme(page: Page, name: str) -> None:
-    scheme_open_button(page, name)
-    page.get_by_role("menuitem", name=f"封存 {name}", exact=True).click()
+    """頂條選單「刪掉這一間」（#1264 IA01c 第二刀，以前每一列的「封存」）：只刪得了開著的那一份，不是開著的先打開它。
+    確認那一句呼叫的人自己答；刪的是開著的那一份，頁面接著打開剩下最近存的那一份（或回空畫面）。"""
+    if page.evaluate("openedId") != name:
+        open_scheme(page, name)
+        page.wait_for_function("name => openedId === name && !inputBusy && !document.querySelector('main').inert", arg=name)
+    close_results(page)
+    leave_zone_page(page)
+    if page.locator("#scheme-menu").is_hidden():
+        page.locator("#scheme-menu-button").click()
+    page.locator("#delete-scheme").click()
 
 
 def scripted_open_scheme(page: Page, name: str) -> None:
@@ -154,7 +170,7 @@ def save_copy(page: Page, name: str) -> None:
 
 
 def open_new_scheme_box(page: Page) -> None:
-    """「從範本開一份新的」那一塊（#1265 單元 5b）：空畫面上它就在卡片裡，不用開；平常從頂條「換一個方案 ▾」打開。"""
+    """「從範本開一份新的」那一塊（#1265 單元 5b）：空畫面上它就在卡片裡，不用開；平常從頂條房間名字的選單「開一間新的」打開。"""
     if page.evaluate("document.body.dataset.inputStart === 'empty'"):
         return
     close_results(page)
@@ -186,21 +202,18 @@ def new_from_template(page: Page, name: str, template: str = "reference") -> Non
     page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
 
 
-def archive_then_recreate(page: Page, data_dir: Path, name: str) -> bytes:
-    """把開著的 ``name`` 從選單封存（表單留著、寫「這份方案已封存，存檔會用這個名字重新建一份」），再在磁碟上放回一份
-    同名的方案檔，頁面不知道：之後從這張表單存檔會當成新建（If-None-Match: *），伺服器照規矩不蓋掉同名的那一份、回 409。
-    回傳放回去那一份的位元組。"""
-    path = data_dir / "schemes" / f"{name}.json"
-    content = path.read_bytes()
-    page.once("dialog", lambda dialog: dialog.accept())
-    archive_scheme(page, name)
-    expect(page.locator("#scheme-archive-notice")).to_be_visible()
-    page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
-    page.wait_for_load_state("networkidle")
-    assert not path.exists()
-    path.write_bytes(content)
-    return content
+def turn_down_saves(page: Page, name: str) -> None:
+    """之後存 ``name`` 都在瀏覽器這一端被擋下、回 409（跟同名方案已經算過時同一句）：考的只是頁面怎麼講被擋的原因。
+    存檔請求到不了伺服器，所以考不到「伺服器拒收時有沒有寫檔」（那是伺服器考卷的事），用它的考卷不比磁碟。
+    以前用「封存開著那一份、磁碟上再放回同名檔」做出這個狀況；第二刀起刪掉開著的那一份會改開別間，表單不再留著它。"""
+    text = f"已經有叫「{name}」的方案，而且它算過了，不能再改；考卷擋下的這一次存檔"
 
+    def refuse(route: Route) -> None:
+        if route.request.method == "PUT":
+            route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": text}, ensure_ascii=False))
+        else:
+            route.continue_()
+    page.route(f"**/api/schemes/{quote(name, safe='')}", refuse)
 
 
 def open_results(page: Page) -> None:
@@ -333,6 +346,25 @@ def reveal(page: Page, selector: str) -> Locator:
     return target
 
 
+def set_room(page: Page, key: str, value: str, *, leave: bool = True) -> None:
+    """把房間的一邊改成 ``value``：#1264 IA01c 第四刀起 01 的長寬高兩格都只是搜房型的範圍、房間本身那一格藏著，
+    兩格都填 ``value``（一樣＝固定，房間就是它）；``leave`` 再離開那一格（瀏覽器發 change，算改定）。
+    房間那一格改定才跟著動：``leave=False`` 只是打了字，房間、預覽、自動檢查都還沒動，等之後離開或按了別的按鈕。"""
+    for kind in ("min", "max"):
+        in_step(page, f"#room-{kind}-{key}").fill(value)
+    if leave:
+        page.locator(f"#room-max-{key}").blur()
+
+
+def put_room_directly(page: Page, key: str, value: str, *, leave: bool = False) -> None:
+    """直接改藏著的房間那一格（#1264 IA01c 第四刀起畫面上只有範圍兩格，填空、填錯都不改房間）：只給考「房間尺寸不完整時」
+    那幾道防線用（存回來的方案、別處寫進來的尺寸），照一格一格改的路發 input；``leave`` 再發 change（算改定）。"""
+    in_step(page, f"#room-min-{key}")  # 先換到房間那一步
+    page.evaluate("""([key, value, leave]) => { const box = document.getElementById(`room-${key}`); box.value = value;
+        box.dispatchEvent(new Event('input', {bubbles: true}));
+        if (leave) box.dispatchEvent(new Event('change', {bubbles: true})); }""", [key, value, leave])
+
+
 def recheck(page: Page, field: str = "#room-Lx") -> None:
     """#1265 單元 6 起沒有「檢查」鈕：改定一格（瀏覽器發 change）就自動重問平面圖與限制。以前按「檢查」重問的考卷改成對那一格
     發一次 change——跟離開一格時瀏覽器發的是同一個事件；沒改東西、只要重問一次的（例如連線恢復後重試），值不變。"""
@@ -340,9 +372,9 @@ def recheck(page: Page, field: str = "#room-Lx") -> None:
 
 
 def limits_all_clear(page: Page) -> None:
-    """限制都沒超過：#1265 單元 6 起第 2 段右欄不再寫「限制都沒超過」，改看頂條狀態旁那一句（平面圖與最新那次限制判決都回來、
-    都沒問題才寫「檢查通過」），右欄那一句不在。"""
-    expect(page.locator("#check-state")).to_have_text("檢查通過")
+    """限制都沒超過：#1265 單元 6 起第 2 段右欄不再寫「限制都沒超過」，改看底列那一行檢查（平面圖與最新那次限制判決都回來、
+    都沒問題時 data-kind 是 ok；#1264 IA01c 第三刀起通過不寫字），右欄那一句不在。"""
+    expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
     expect(page.locator("#zone-limits-summary")).to_have_count(0)
 
 

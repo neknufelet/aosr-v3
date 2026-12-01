@@ -14,11 +14,11 @@ from playwright.sync_api import Browser, Page, expect
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
-from tests.engine._input_page_steps import open_example_scheme, reveal, show_view
+from tests.engine._input_page_steps import open_example_scheme, reveal, set_room, show_view
 from tests.engine.test_gui_browser import _assert_quiet_but_plan_refused, _open, _serve, browser as browser
 
 RED = "#c62828"
-PROBLEM = re.compile(r"^檢查沒過：")
+PROBLEM = re.compile(r" ▸")
 VIEWS = ("plan-xy", "plan-xz", "zoom-xy", "zoom-xz")
 # 預設參考房的七個聆聽點（主位加六個周圍點）x 都在 3.1～3.3 公尺，喇叭在 x 1.0：長度改 2.5 時只有喇叭還在房裡。
 LISTENERS = {f"receiver:{name}" for name in ("main", "front", "back", "left", "right", "up", "down")}
@@ -146,8 +146,8 @@ def test_short_room_keeps_drawing_room_speakers_and_listener_with_the_outside_on
         page.set_viewport_size({"width": 1440, "height": 900})
         open_example_scheme(page, base, tmp_path)
         check = page.locator("#check-state")
-        expect(check).to_have_text("檢查通過")
-        _commit(page, "#room-Lx", "2.5")
+        expect(check).to_have_attribute("data-kind", "ok")
+        set_room(page, "Lx", "2.5")
         expect(page.locator("#receiver-main-x")).to_have_value("1.333")
         _commit(page, "#receiver-main-x", "3.2")
         expect(check).to_have_text(PROBLEM)
@@ -172,7 +172,7 @@ def test_short_room_keeps_drawing_room_speakers_and_listener_with_the_outside_on
         legend = reveal(page, "#plan-legend li[data-id='receiver:main']")
         assert "x 3.20" in legend.inner_text()
         _commit(page, "#receiver-main-x", "1.333")
-        expect(check).to_have_text("檢查通過")
+        expect(check).to_have_attribute("data-kind", "ok")
         for view in VIEWS:
             assert _red_keys(page, view) == set(), view
         _assert_quiet_but_plan_refused(watched)

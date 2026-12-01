@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import pytest
 from playwright.sync_api import Browser, Locator, Page, Request, Route, expect
 
-from tests.engine._input_page_steps import (archive_then_recreate, commit_and_settle, no_autosave, open_example_scheme, open_scheme, press_save, press_save_as, scheme_open_button)
+from tests.engine._input_page_steps import (commit_and_settle, no_autosave, open_example_scheme, open_other_schemes, open_scheme, press_save, press_save_as, put_room_directly, scheme_open_button, set_room, turn_down_saves)
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import zone_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -395,18 +395,18 @@ def test_the_cursor_goes_back_to_where_it_was_after_a_save(tmp_path: Path, brows
         page = watched.page
         _control_save(page, tmp_path)
         held = _hold_first(page, f"**/api/schemes/{A}", "PUT")
-        in_step(page, "#room-Lx").click()
-        assert page.evaluate("document.activeElement.id") == "room-Lx"
+        in_step(page, "#room-min-Lx").click()
+        assert page.evaluate("document.activeElement.id") == "room-min-Lx"
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
             press_save(page)
         assert page.evaluate("document.activeElement.tagName") == "BODY"
         with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")):
             held[0].continue_()
         _settle(page)
-        assert page.evaluate("document.activeElement.id") == "room-Lx"
+        assert page.evaluate("document.activeElement.id") == "room-min-Lx"
         page.keyboard.press("ControlOrMeta+A")
         page.keyboard.insert_text("5.3")
-        assert in_step(page, "#room-Lx").input_value() == "5.3"
+        assert in_step(page, "#room-min-Lx").input_value() == "5.3"
         assert watched.page_errors == []
 
 
@@ -455,20 +455,19 @@ def _watch_messages(page: Page) -> None:
 def test_the_refused_words_beside_the_button_outlive_a_save_the_server_turns_down(
         tmp_path: Path, browser: Browser, button: str) -> None:
     """#1188 第 7 條：「計算」先存的那一步卡在圖面檢查時按「開一份新的」：被擋下、那一塊裡照講。
-    放行後伺服器不收這一次存檔（開著的那一份從選單封存了、表單留著，資料夾裡又有了同名的方案，存檔當成新建，照規矩不蓋掉）：
+    放行後伺服器不收這一次存檔（turn_down_saves：同名的那一份已經算過、不能再改）：
     訊息列寫伺服器的原因，「開一份新的」那一塊裡被擋的那一句還在——不能因為存檔自己也失敗，那一下就看起來像沒按到。"""
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         example = open_example_scheme(page, base, tmp_path)
         name = cast(str, example["scheme_id"])
         no_autosave(page)  # 考的是拿鎖存檔被伺服器拒收；背景那一秒的自動存檔會先撞到同一個拒收
-        before = archive_then_recreate(page, tmp_path, name)
-        with page.expect_response("**/api/input-preview") as preview:
-            in_step(page, "#room-Lx").fill(str(cast(dict[str, dict[str, float]], example["scene"])["room_m"]["Lx"] + 0.5))
-        assert preview.value.ok
+        turn_down_saves(page, name)
         # 先離開那一格、讓自動檢查做完：按鈕按下那一刻不再有延後的那一次，攔住的第一個平面圖檢查就是存檔自己那一次。
-        with page.expect_response("**/api/plan"):
-            in_step(page, "#room-Lx").blur()
+        # （#1264 IA01c 第四刀：範圍兩格改定那一刻才動房間，預覽與自動檢查都在離開時。）
+        with page.expect_response("**/api/plan"), page.expect_response("**/api/input-preview") as preview:
+            set_room(page, "Lx", str(cast(dict[str, dict[str, float]], example["scene"])["room_m"]["Lx"] + 0.5))
+        assert preview.value.ok
         page.wait_for_load_state("networkidle")
         held = _hold_first(page, "**/api/plan", "POST")
         with page.expect_request("**/api/plan"):
@@ -487,7 +486,6 @@ def test_the_refused_words_beside_the_button_outlive_a_save_the_server_turns_dow
         assert page.locator("#messages").inner_text() == turned_down
         assert page.locator("#new-scheme-note").inner_text() == refused
         assert page.locator("#new-scheme-note").get_attribute("class") == "notice"
-        assert (tmp_path / "schemes" / f"{name}.json").read_bytes() == before
         assert watched.page_errors == []
 
 
@@ -595,10 +593,10 @@ def _turned_down_while_another_scheme_finishes_opening(tmp_path: Path, browser: 
             page.wait_for_load_state("networkidle")
             attack["on"] = True
             page.evaluate(f'() => {{ activeRuns = [{{run_id: "{_RUN_ID}", scheme_id: "s-other", status: "running", display_text: "計算中"}}]; }}')
-            page.locator("#scheme-menu-button").click()
+            open_other_schemes(page)
             page.locator('#home-schemes [data-scheme="s-other"] button.home-open').click()
             _held(page, held_follow, "接進度那一步的請求")
-            in_step(page, "#room-Lx").fill("-1")
+            put_room_directly(page, "Lx", "-1")  # 畫面上的範圍填不出負的房間：直接改藏著的那一格
             press_save(page)
             _held(page, held_save_plan, "存檔那一次圖面檢查")
             held_open_plan: list[Route] = []

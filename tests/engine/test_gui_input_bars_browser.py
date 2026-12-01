@@ -9,7 +9,7 @@ from pathlib import Path
 from playwright.sync_api import Browser, expect
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import archive_scheme, close_results, new_from_template, open_scheme, reveal, scheme_open_button
+from tests.engine._input_page_steps import (archive_scheme, close_results, new_from_template, open_other_schemes, open_scheme, reveal, scheme_open_button, set_room)
 from tests.engine.test_scheme_pipeline import _run_control
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _copy_runner, _open, _serve, browser, result
@@ -70,35 +70,65 @@ def test_locked_then_edited_saves_as_a_new_name(tmp_path: Path, browser: Browser
         _assert_quiet(watched)
 
 
-def test_menu_keyboard_archive_and_template(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+READY = "document.body.dataset.inputReady === 'true' && !inputBusy && !document.querySelector('main').inert"
+
+
+def test_menu_keyboard_delete_and_template(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """頂條那顆就是房間名字（#1264 IA01c 第二刀）：方向鍵走四項，「打開別間 ▸」展開清單與「救回刪掉的」；
+    刪掉唯一的一份回空畫面，卡上看得到封存的那一包，再從範本開新的。"""
     _saved(tmp_path, _studio(result))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         trigger = page.locator("#scheme-menu-button")
+        # 只存了這一份：開頁就開著它，不再按一次「打開」（12-01 主線 shard-e 紅：多按的那一次跟封存賽跑）。
+        expect(page.locator("#save-id")).to_have_value(ROOM)
+        page.wait_for_function(READY)  # 刪掉拿鎖：開頁還沒做完時按會被擋
+        expect(trigger).to_have_text(f"{ROOM} ▾")
         trigger.press("ArrowDown")
-        row = page.get_by_role("menuitem", name=ROOM, exact=True)
-        expect(row).to_be_focused()
-        expect(row).to_contain_text("存的，還沒算過")
+        for name in ("開一間新的", "複製這一間", "打開別間 ▸"):
+            expect(page.get_by_role("menuitem", name=name, exact=True)).to_be_focused()
+            if name != "打開別間 ▸":
+                page.keyboard.press("ArrowDown")
+        expect(page.locator("#other-schemes")).to_be_hidden()
+        page.keyboard.press("Enter")
+        expect(page.get_by_role("menuitem", name=ROOM, exact=True)).to_contain_text("現在開著；")
+        expect(page.locator("#show-archived")).to_be_focused()  # 只有開著的這一份：游標落在「救回刪掉的」
         page.keyboard.press("ArrowDown")
-        expect(page.get_by_role("menuitem", name=f"封存 {ROOM}")).to_be_focused()
+        expect(page.locator("#delete-scheme")).to_be_focused()
         page.keyboard.press("Escape")
         expect(trigger).to_be_focused()
         expect(page.get_by_role("menu")).to_be_hidden()
-        # 只存了這一份：開頁就開著它，不再按一次「打開」。以前多按的那一次跟封存賽跑——名字本來就對，等名字等不到
-        # 「打開做完」；封存先寫上「已封存」，晚到的打開收尾又把那一句藏起來（12-01 主線 shard-e 紅）。
-        expect(page.locator("#save-id")).to_have_value(ROOM)
-        page.wait_for_function("document.body.dataset.inputReady === 'true' && !inputBusy"
-                               " && !document.querySelector('main').inert")  # 封存拿鎖：開頁還沒做完時按會被擋
         page.on("dialog", lambda dialog: dialog.accept())
         archive_scheme(page, ROOM)
-        expect(page.locator("#scheme-archive-notice")).to_be_visible()
-        trigger.click()
-        page.locator("#show-archived").click()
+        page.wait_for_function("document.body.dataset.inputStart === 'empty' && !inputBusy")
+        page.locator("#empty-archived").click()
         expect(page.locator("#archived-packages-list")).to_contain_text(ROOM)
+        close_results(page)
         new_from_template(page, "stage-copy", "stage_one")
         expect(page.locator("#open-note")).to_have_text("已從範本「第一階段範本」開一份新的「stage-copy」，存好了")
         expect(page.locator("#save-state")).to_have_text("都存好了")
-        expect(page.locator("#scheme-archive-notice")).to_be_hidden()
+        expect(trigger).to_have_text("stage-copy ▾")
+        _assert_quiet(watched)
+
+
+def test_copy_this_room_keeps_the_original_and_opens_the_copy(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """「複製這一間」：表單上改的先自動存進原來那一份，再存成下一個沒用過的名字（studio-west → studio-west-2）並開著它。"""
+    _saved(tmp_path, _studio(result))
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        expect(page.locator("#save-id")).to_have_value(ROOM)
+        page.wait_for_function(READY)
+        width = str(result.scheme.scene.room_m.Lx + 0.3)
+        set_room(page, "Lx", width, leave=False)
+        page.locator("#scheme-menu-button").click()
+        page.locator("#copy-scheme").click()
+        copy = f"{ROOM}-2"
+        expect(page.locator("#open-note")).to_have_text(f"已複製成「{copy}」，現在開著它")
+        page.wait_for_function(READY)
+        expect(page.locator("#scheme-menu-button")).to_have_text(f"{copy} ▾")
+        for name in (ROOM, copy):
+            saved = json.loads((tmp_path / "schemes" / f"{name}.json").read_text(encoding="utf-8"))
+            assert saved["scheme_id"] == name and saved["scene"]["room_m"]["Lx"] == float(width), name
         _assert_quiet(watched)
 
 
@@ -164,7 +194,7 @@ def test_menu_lists_newest_five_then_opens_older_scheme(tmp_path: Path, browser:
         os.utime(saved, (when, when))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        page.locator("#scheme-menu-button").click()
+        open_other_schemes(page)
         visible = page.locator("#home-schemes .home-open:visible b")
         expect(visible).to_have_text(names[:0:-1])
         page.get_by_role("menuitem", name="看全部方案（6 份）").click()

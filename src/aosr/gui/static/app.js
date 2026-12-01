@@ -399,6 +399,7 @@ async function changeInputScheme(load, held = false) {
     // 上一份的限制判決對的是上一份方案：先標判決在路上再畫（#1265 單元 3 之二收尾追加設計洞；打開、換牆面材料、
     // 改構造預設、套實測阻抗這幾個呼叫的人換成功之後都接著 refreshPlan，一定會重問；打開時接回計算進度失敗也照問，第二趟 B3）。
     staleZoneLimits();
+    planChecking();  // 平面圖判決也是上一份的：新的這份檢查回來之前不拿舊的指控它（審查 #1459 第 2 條）
     scheme = nextScheme;
     useInputPreview(nextPreview);
     renderForm();
@@ -515,8 +516,9 @@ async function updateMultiples() {
 let saidCount = 0;
 function say(text, kind, besides = true) {
   saidCount += 1;
+  // 同一句已經寫在底列那一行（平面圖檢查先回、預覽晚回同一條原因）：照舊藏著，不顯示第二次（審查 #1459 第 4 條）。
+  if ($("messages").textContent !== text || $("messages").dataset.echo !== "check") delete $("messages").dataset.echo;
   $("messages").textContent = text;
-  delete $("messages").dataset.echo;
   $("messages").className = kind;
   // 「這間房貼什麼」那一頁開著時這一列是藏起來的：警示照抄一份到那一頁（zone_overview.js）。
   window.zonePageSay?.(text, kind);
@@ -662,14 +664,18 @@ function nextFreeName(name, skip = new Set()) {
 // leaving：換方案、開新的之前那一次（flushAutosave）。「開一份新的」做到一半（newSchemePending）時只有它存得了。
 // 正在打的那一格還沒改定（沒離開、沒按 Enter）就先不存：房間尺寸打到一半，分區、喇叭還沒跟著改，存了圖面檢查必定不過、
 // 訊息列閃一句「外框必須正好蓋滿整面」。改定之後（change）下一秒再存；改尺寸的分區縮放還在路上也等它。離開前那一次照存。
+// 房間本身那三格（#room-fields）藏著、沒人打字：它的 input 是範圍那兩格（room_range.js）替它發的，打字的還是範圍那一格。
 let typingIn = null;
 document.addEventListener("input", event => {
+  if (event.target.closest?.("#room-fields")) return;
   if (event.target.matches?.("input[type=number], input[type=text], input:not([type]), textarea")) typingIn = event.target;
 }, true);
 for (const name of ["change", "focusout"]) document.addEventListener(name, event => { if (event.target === typingIn) typingIn = null; }, true);
 function stillTyping() { return Boolean(typingIn && typingIn.isConnected && document.activeElement === typingIn); }
+// deleting：按了刪掉開著的那一份、確認還沒答完（archiveScheme）。這段不存：存了會用原名或新名字把要刪的改動又存一份（審查 #1456 第 1 條）。
+let deleting = false;
 function autosaveWanted(leaving) {
-  return Boolean(scheme && openedId !== null && !inputBusy && (leaving || !newSchemePending) && formHasEdits()
+  return Boolean(scheme && openedId !== null && !inputBusy && !deleting && (leaving || !newSchemePending) && formHasEdits()
     && (leaving || (!stillTyping() && !window.pendingRoomResize?.())));
 }
 async function runAutosave(leaving = false) {
@@ -740,7 +746,6 @@ async function storeScheme(quiet = false) {
   const saved = await api(`/api/schemes/${encodeURIComponent(document.scheme_id)}`, "PUT", document, headers);
   if (taken.samePage()) {
     openedId = document.scheme_id;
-    $("scheme-archive-notice").hidden = true;
     // 按下去的存檔（計算、開始挑材料）存好了：「清掉這一面的切法」的復原只到下一個改動之前（#1265 單元 3 審查真錯 3）。
     // 自動存檔不收：清掉之後一秒內就存了，復原那一句要留到下一個改動（復原了再自動存一次就好）。
     if (!quiet) window.forgetClearUndo();
@@ -827,7 +832,6 @@ async function openScheme(name, held = false, quiet = false) {
   openedId = name;
   runEdited = false; dirtyField = "";
   autosavedAt = null; autosaveStuck = ""; stuckAt = null;  // 頁底「已自動存好 HH:MM」講的是這一份，不沿用上一份的時間
-  $("scheme-archive-notice").hidden = true;
   $("result-link").hidden = true;
   $("result-stale").hidden = true;
   renderInputBars();
@@ -861,7 +865,7 @@ async function newFromTemplate() {
   if (inputBusy || newSchemePending) { refuseWhileBusy(note, refusedNew); return; }
   const refused = !name ? "「新方案的名字」這一格還空著：先填名字，再按「開一份新的」" :
     !newNameShape.test(name) ? newNameHint.replace("「新名字」", "「新方案的名字」") :
-    schemeNames.includes(name) ? `已經有叫「${name}」的方案；換一個名字（要改那一份，從「換一個方案」打開它）` : "";
+    schemeNames.includes(name) ? `已經有叫「${name}」的方案；換一個名字（要改那一份，按頂條房間名字、從「打開別間」打開它）` : "";
   if (refused) {
     sayBeside(note, `沒有開新的：${refused}`, "notice");
     $("new-scheme-id").focus();
@@ -875,7 +879,7 @@ async function newFromTemplate() {
   catch (error) { outcome = {text: `沒有開新的：${errorText(error)}`}; }
   finally { newSchemePending = false; $("new-scheme").inert = false; }
   if (!outcome) return;
-  // 每一條沒開成的出口都在那一塊裡講（不變式三）：等的時候那一塊被別的按鈕（換一個方案、另存新名字…）收起來，
+  // 每一條沒開成的出口都在那一塊裡講（不變式三）：等的時候那一塊被別的按鈕（頂條房間名字的選單…）收起來，
   // 也打開回來，原因不寫在看不見的地方。
   if (document.body.dataset.inputStart !== "empty") { closeBarBoxes(); $("template-box").hidden = false; }
   // 詢問裡按了取消：什麼都沒做，游標回「開一份新的」（關詢問的時候那一塊還 inert，瀏覽器放不回去）。
@@ -890,7 +894,7 @@ async function newFromTemplate() {
 async function newSchemeSteps(name, template, label) {
   const note = "new-scheme-note";
   sayBeside(note, "", "");
-  // 開著的那一份有改動沒存：跟「換一個方案」同一道詢問；問在存新檔之前，按「取消」就什麼都沒有存。
+  // 開著的那一份有改動沒存：跟「打開別間」同一道詢問；問在存新檔之前，按「取消」就什麼都沒有存。
   const left = await canLeaveForm();
   // 等詢問的時候（離開前那一次自動存檔沒鎖）別的動作拿了鎖：照鎖頁那句擋下，不疊鎖（不變式二）。
   // 使用者按了取消就不講話；存檔沒成跟取消分開講（不變式三，leaveProblem 見 home.js 的 canLeaveForm）。
@@ -981,7 +985,6 @@ async function storeSchemeAs(name, quiet = false) {
     // 是同一份表單換名字，清掉前的區就是這一份的，復原照留。
     if (!quiet) window.forgetClearUndo();
     $("result-link").hidden = true; $("result-stale").hidden = true;
-    $("scheme-archive-notice").hidden = true;
   }
   if (!quiet) say(saved.message, "ok");
   try {
@@ -1153,18 +1156,40 @@ async function refreshMovedLists(message, tone = "ok") {
   }
   return null;
 }
+// 刪掉一份（頂條「刪掉這一間」、結果抽屜那一列的封存）：設定檔與它的結果整包收進封存區，救得回來（#1264 IA01c 第二刀）。
+// 刪的是開著的那一份：按下去那一刻起停掉自動存檔（deleting），先等在路上的那一次存完；同一道鎖裡改開剩下最近存的那一份
+// （openAfterDelete），表單不再留著一份已經刪掉的方案。
 async function archiveScheme(name) {
   if (!name) return;
-  const preview = await api(`/api/schemes/${encodeURIComponent(name)}/archive-preview`);
-  if (!window.confirm(`會把「${name}」的設定檔和 ${preview.result_count} 筆結果一起收起來，下拉和清單都看不到，名字會空出來，之後可以從封存區整包搬回。確定封存嗎？`)) return;
-  if (inputBusy) { say(`${busyWords}，沒有封存「${name}」；等它做完再按一次`, "notice"); return; }
-  // 拿鎖封存：先等在路上的自動存檔做完、封存途中也不再起一次，不然晚到的那一次會用原名把剛封存的方案又建回來（審查 #1443 第 8 條）。
+  const current = openedId === name;
+  if (current) deleting = true;
+  try {
+    // 剛打完一格就按：離開那一格順手做的事（改尺寸的分區縮放之類）還拿著鎖。等它做完再刪，不擋下——擋下那一句
+    // 會被它接著寫的「檢查通過」蓋掉，看起來像沒按到。等了還是忙（真的在做大事）才照講。
+    for (let waited = 0; inputBusy && waited < 3000; waited += 50) await new Promise(done => setTimeout(done, 50));
+    if (inputBusy) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
+    while (autosaving) await autosaving;
+    // 在路上的那一次把算過的這一份存成了新的一份（study → study-2）：要刪的是現在開著的這一份。
+    if (current && openedId !== name) name = openedId;
+    const preview = await api(`/api/schemes/${encodeURIComponent(name)}/archive-preview`);
+    const results = preview.result_count ? `和它的 ${preview.result_count} 筆結果` : "";
+    if (!window.confirm(`刪掉「${name}」${results}？之後可以從「打開別間」的「救回刪掉的」拿回來。`)) return;
+    if (inputBusy) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
+    await deleteHeld(name, current);
+  } finally { deleting = false; }
+}
+async function deleteHeld(name, current) {
+  // 拿鎖刪：刪的途中不再起一次自動存檔，不然晚到的那一次會用原名把剛刪掉的方案又建回來（審查 #1443 第 8 條）。
+  let listProblem = null;
   const data = await holdInput(async () => {
     const reply = await api(`/api/schemes/${encodeURIComponent(name)}/archive`, "POST", {});
-    if (openedId === name || $("save-id").value === name) {
-      openedId = null;
-      $("scheme-archive-notice").textContent = "這份方案已封存，存檔會用這個名字重新建一份";
-      $("scheme-archive-notice").hidden = false;
+    // 清單先在本機拿掉這一份：等一下重讀失敗，也不會照舊清單去開剛刪掉的那一份（審查 #1456 第 6 條）。
+    schemeNames = schemeNames.filter(item => item !== name);
+    if (current) {
+      // 刪掉的那一份沒存的改動跟著丟。
+      openedId = null; runEdited = false; dirtyField = "";
+      try { await loadSchemeList(); } catch (error) { listProblem = errorText(error); }
+      await openAfterDelete(listProblem);
     }
     return reply;
   });
@@ -1175,7 +1200,62 @@ async function archiveScheme(name) {
     $("result-link").hidden = true;
     $("result-stale").hidden = true;
   }
-  await refreshMovedLists(data.message);
+  // 從頂條刪的不另外講（清單少了那一間、頂條換了名字就是回報）；從結果抽屜刪的，抽屜上方照講伺服器那一句。
+  if (!$("results-drawer").hidden) { await refreshMovedLists(data.message); refreshHome(); return; }
+  const problems = listProblem === null ? [] : [listProblem];
+  for (const load of [loadSchemeList, loadResultList]) {
+    try { await load(); } catch (error) { problems.push(errorText(error)); }
+  }
+  refreshHome();
+  if (!problems.length) return;
+  // 回到空畫面時訊息列藏在門後：原因寫在卡片上（審查 #1456 第 6 條）。
+  const text = `「${name}」已經刪掉，但清單更新不了，請重新整理這一頁：${[...new Set(problems)].join("；")}`;
+  if (document.body.dataset.inputStart === "empty") { $("empty-list-note").textContent = text; $("empty-list-note").hidden = false; }
+  else say(text, "notice");
+}
+// 刪掉開著的那一份之後（呼叫的人拿著鎖）：先關掉「這間房貼什麼」（它畫的是刪掉的那一份，審查 #1456 第 2 條），
+// 照開頁同一個排序（最近存的先）打開剩下的一份；一份都打不開就回空畫面，卡片上寫每一份為什麼沒打開。
+async function openAfterDelete(listProblem) {
+  window.closeZoneOverview?.();
+  const unopened = [];
+  for (const name of schemesNewestFirst()) {
+    let opened = false;
+    try { opened = await openScheme(name, true, true); } catch (error) {
+      opened = openedId === name;
+      if (opened) say(errorText(error), "notice");
+      else { $("messages").textContent = errorText(error); delete $("messages").dataset.echo; }
+    }
+    if (opened) return;
+    unopened.push(`沒有打開「${name}」：${$("messages").textContent.replace(/^方案與預覽換不過去：/u, "")}`);
+  }
+  enterEmptyStart(listProblem, unopened);
+}
+// 「複製這一間」：表單上這一份存成下一個沒用過的名字（study → study-2）並開著它；原來那一份先照自動存檔存好、留著不動。
+async function copyScheme() {
+  closeBarBoxes(); $("scheme-menu-button").focus();
+  if (!openedId) return;
+  const refused = `${busyWords}，沒有複製；等它做完再按一次「複製這一間」`;
+  if (inputBusy) { refuseWhileBusy("open-note", refused); return; }
+  if (!await canLeaveForm()) return;
+  if (inputBusy) { refuseWhileBusy("open-note", refused); return; }
+  const from = openedId, skip = new Set();
+  const stored = await holdInput(async () => {
+    for (let tries = 0; ; tries += 1) {
+      const target = nextFreeName(from, skip);
+      try { return await storeSchemeAs(target, true); } catch (error) {
+        // 撞到封存區留著的名字（伺服器回 409）：換下一個再試，跟自動存檔同一個判法。
+        if (tries >= 20 || !/已經有叫/.test(errorText(error))) throw error;
+        skip.add(target);
+      }
+    }
+  });
+  if (stored === undefined) return;  // 存檔被拒：holdInput 已經寫進訊息列
+  if (stored === null) { sayBeside("open-note", `沒有複製：${planProblems || "圖面檢查沒過"}`, "notice"); return; }
+  // 先講、後重讀清單：重讀慢到時使用者可能已經換去別間，晚到的那一句不能蓋在別間上（審查 #1456 第 5 條）。
+  // 方案存好、每一區的做法沒存成（storeSchemeAs 已經在訊息列講了原因）：照講，不說成複製好了（審查 #1456 第 3 條）。
+  if (zoneDesignSaved) sayBeside("open-note", `已複製成「${stored.id}」，現在開著它`, "ok");
+  else sayBeside("open-note", `已複製成「${stored.id}」，但每一區的做法沒存成：${$("messages").textContent}`, "notice");
+  try { await loadSchemeList(); refreshHome(); } catch { /* 清單晚一點更新，複製的那一份已經存好 */ }
 }
 async function movePackage(item) {
   // 空畫面（還沒開任何方案）搬回一份：直接打開搬回的那一份（#1265 單元 5b）；表單上藏著的開機範本不算開著。
@@ -1223,10 +1303,6 @@ async function movePackage(item) {
     return;
   }
   const data = await api(`/api/archive/packages/${item.package_id}/restore`, "POST", {});
-  if ($("save-id").value === item.scheme_id) {
-    openedId = item.scheme_id;
-    $("scheme-archive-notice").hidden = true;
-  }
   await refreshMovedLists(data.message);
 }
 async function deleteArchive(item, isPackage = true) {
@@ -1441,7 +1517,11 @@ async function checkPlan(sent, latest, settle, auto, quiet) {
     else for (const name of ["plan-xy", "plan-xz", "zoom-xy", "zoom-xz", "plan-legend", "plan-detail"])
       $(name).replaceChildren();
     planProblems = plan.problems ? problemLines(plan.problems) : (plan.error || "圖面檢查失敗");
-    if (!quiet()) say(planProblems, "notice", !auto);
+    if (!quiet()) {
+      say(planProblems, "notice", !auto);
+      // 同一句底列已經寫成可按的那一行（check_state.js，#1264 IA01c 第三刀）：訊息列照寫（存檔、新頁照抄它），不再顯示第二次。
+      if (plan.problems?.length) $("messages").dataset.echo = "check";
+    }
     settle(plan.problems?.length ? "problem" : "error", plan.problems?.length || 1, planProblems);
     return false;
   }
@@ -1608,7 +1688,7 @@ async function bootInputPage() {
   try { await loadSchemeList(); } catch (error) { listProblem = errorText(error); }
   for (const load of [loadResultList, resumeRuns]) await action(load);
   // 已存的方案一份都沒有（網址帶的那一份當然也不在）或清單讀不到：整頁換成空畫面，不把藏著的開機範本攤出來。
-  // 網址帶了名字（?scheme=、?zones=）而一份方案都沒有：那一句寫在空畫面卡片上，不寫頂條「打開」旁邊——「換一個方案」那顆
+  // 網址帶了名字（?scheme=、?zones=）而一份方案都沒有：那一句寫在空畫面卡片上，不寫頂條「打開」旁邊——房間名字那顆
   // 在空畫面看不到（5c 第二趟，設計洞 5）。清單讀不到時不知道有沒有那一份，不講。
   if (listProblem !== null || !schemeNames.length) {
     enterEmptyStart(listProblem, [], listProblem === null ? missingFromLink() : []);
@@ -1658,7 +1738,7 @@ async function openStartScheme() {
     // openScheme 回來時這一份的平面圖已經回來（晚到的舊平面圖由 refreshPlan 的序號丟掉）。下面這一串中間沒有等待點：
     // 先寫「打開」旁邊那一句、開該開的那一頁，最後才開門、設 inputReady——inputReady 是「全部就緒」（5c 第二趟，設計洞 4）。
     const said = [...missing, ...unopened];
-    if (said.length) sayBeside("open-note", `${said.join("；")}。先開了「${name}」；要別份從「換一個方案」另選`, "notice");
+    if (said.length) sayBeside("open-note", `${said.join("；")}。先開了「${name}」；要別份按頂條房間名字另選`, "notice");
     // 網址停在 03（重新整理、從別頁點「03 貼什麼」）也進「這間房貼什麼」：那是 03 的第一層（#1342）。
     // 開的不是指定的那一份時停在輸入頁：「打開」旁邊那一句寫著換了哪一份，總覽會把它整個蓋住。
     const toZones = !said.length && ((name === asked && zones) || document.body.dataset.step === "03");

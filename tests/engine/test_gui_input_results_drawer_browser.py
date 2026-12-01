@@ -15,7 +15,7 @@ from playwright.sync_api import Browser, Dialog, Locator, Page, Response, Route,
 from aosr.gui.labels import RESULT_RUN_LABELS
 from aosr.reporting.result import SchemeResult
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
-from tests.engine._input_page_steps import (check_result, no_autosave, open_archived, open_example_scheme, open_results, open_scheme, press_save, result_row)
+from tests.engine._input_page_steps import (check_result, no_autosave, open_archived, open_example_scheme, open_other_schemes, open_results, open_scheme, press_save, result_row, set_room)
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
 from tests.engine.test_gui_result_standing import changed_snapshot
@@ -267,13 +267,13 @@ def test_archive_restore_and_delete_from_drawer_keep_confirm_words(
     _saved(tmp_path, item)
     _bundle(tmp_path, item, FIRST)
     _bundle(tmp_path, _renamed(result, "room-stays"), SECOND)
+    _saved(tmp_path, _renamed(result, "room-stays"))  # 刪掉開著的那一份會改開別間：留一份，抽屜不跟著空畫面收起來
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         messages = _dialogs(page)
         result_row(page, FIRST).get_by_role("button", name="封存").click()
         expect(result_row(page, FIRST)).to_have_count(0)
-        assert messages[0] == (f"會把「{name}」的設定檔和 1 筆結果一起收起來，下拉和清單都看不到，名字會空出來，"
-                               "之後可以從封存區整包搬回。確定封存嗎？")
+        assert messages[0] == f"刪掉「{name}」和它的 1 筆結果？之後可以從「打開別間」的「救回刪掉的」拿回來。"
         # 訊息列被抽屜蓋著：回話照抄在抽屜上方。
         expect(page.locator("#results-note")).to_have_text(page.locator("#messages").inner_text())
         expect(page.locator("#archived summary")).to_have_text("看已封存的結果（1 包方案、0 筆舊的單筆封存）")
@@ -304,7 +304,7 @@ def test_menu_show_archived_opens_drawer_on_archive(tmp_path: Path, browser: Bro
         assert page.request.post(f"{base}/api/schemes/{name}/archive", data={}).ok
         page.reload(wait_until="networkidle")
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
-        page.locator("#scheme-menu-button").click()
+        open_other_schemes(page)
         page.locator("#show-archived").click()
         expect(page.locator("#results-panel")).to_be_visible()
         expect(page.locator("#archived")).to_have_attribute("open", "")
@@ -329,7 +329,7 @@ def test_drawer_buttons_do_nothing_while_save_holds_the_page(
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         no_autosave(page)  # 考的是拿鎖存檔時抽屜不動；自動存檔另有考卷
-        page.locator("#room-Lx").fill("5.5")  # 存好的範例原樣存是「方案沒有變動」：改一格，存的才是新的內容
+        set_room(page, "Lx", "5.5", leave=False)  # 存好的範例原樣存是「方案沒有變動」：改一格，存的才是新的內容
         held: list[Route] = []
         page.route("**/api/schemes/*", lambda route: held.append(route) if route.request.method == "PUT"
                    else route.continue_())
@@ -361,7 +361,7 @@ def test_drawer_buttons_do_nothing_while_save_holds_the_page(
         # 解鎖之後同一顆按得到（這次按取消，不封存）。
         with page.expect_event("dialog"):
             _click_center(page, archive)
-        assert len(dialogs) == 1 and "確定封存嗎" in dialogs[0]
+        assert len(dialogs) == 1 and dialogs[0].startswith("刪掉「")
         expect(result_row(page, FIRST)).to_be_visible()
         _assert_quiet(watched)
 
@@ -534,7 +534,7 @@ def test_locked_page_ignores_escape_and_unlock_keeps_focus(
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         no_autosave(page)  # 考的是拿鎖存檔時抽屜不動；自動存檔另有考卷
-        page.locator("#room-Lx").fill("5.5")  # 存好的範例原樣存是「方案沒有變動」：改一格，存的才是新的內容
+        set_room(page, "Lx", "5.5", leave=False)  # 存好的範例原樣存是「方案沒有變動」：改一格，存的才是新的內容
         held: list[Route] = []
         page.route("**/api/schemes/*", lambda route: held.append(route) if route.request.method == "PUT"
                    else route.continue_())
@@ -590,7 +590,7 @@ def test_show_archived_with_nothing_archived_says_so(tmp_path: Path, browser: Br
 
         def show_archived() -> None:
             page.wait_for_function("document.body.dataset.inputReady === 'true'")
-            page.locator("#scheme-menu-button").click()
+            open_other_schemes(page)
             page.locator("#show-archived").click()
             expect(page.locator("#results-panel")).to_be_visible()
 

@@ -16,7 +16,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from aosr.gui.app import repo_root
-from tests.engine._input_page_steps import (fill_new_scheme, new_from_template, no_autosave, open_example_scheme, open_new_scheme_box, open_scheme, press_save, press_save_as, reveal)
+from tests.engine._input_page_steps import (fill_new_scheme, new_from_template, no_autosave, open_example_scheme, open_new_scheme_box, open_scheme, press_save, press_save_as, reveal, set_room)
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine._input_step import in_step
 
@@ -115,7 +115,7 @@ def test_names_the_box_refuses_are_said_in_it_and_nothing_is_sent(tmp_path: Path
         page.locator("#new-scheme-id").fill("taken")
         expect(note).to_have_text("")
         _press_new(page)
-        expect(note).to_have_text("沒有開新的：已經有叫「taken」的方案；換一個名字（要改那一份，從「換一個方案」打開它）")
+        expect(note).to_have_text("沒有開新的：已經有叫「taken」的方案；換一個名字（要改那一份，按頂條房間名字、從「打開別間」打開它）")
         expect(note).to_have_class("notice")
         assert page.locator("#template-box").evaluate("(box, note) => box.contains(note)", note.element_handle())
         expect(note).to_be_visible()
@@ -176,7 +176,7 @@ def test_an_edit_on_the_open_scheme_is_saved_before_the_new_one_opens(tmp_path: 
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         folder = _folder(tmp_path)
-        in_step(page, "#room-Lx").fill("5.5")
+        set_room(page, "Lx", "5.5", leave=False)
         new_from_template(page, "asked", "stage_one")
         expect(page.locator("#leave-edits")).to_be_hidden()
         assert in_step(page, "#room-Lx").input_value() == "6"
@@ -192,7 +192,7 @@ def test_pressing_while_the_page_is_locked_is_refused_and_sends_nothing(tmp_path
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         no_autosave(page)  # 考的是拿鎖存檔途中按「開一份新的」；自動存檔另有考卷
-        in_step(page, "#room-Lx").fill("5.5")
+        set_room(page, "Lx", "5.5", leave=False)
         fill_new_scheme(page, "locked-out")
         held: list[Route] = []
         page.route("**/api/plan", lambda route: held.append(route) if not held else route.continue_())
@@ -249,7 +249,7 @@ def test_an_empty_folder_shows_only_the_start_card_and_is_ready_once_the_new_sch
         page.evaluate(_WATCH_READY)
         new_from_template(page, "first-room")
         assert page.evaluate("window.readyAt") == [["first-room", True, None]]
-        for back in ("#show-results", "#scheme-section", "#wall-section", "#input-footer", "#save-id"):
+        for back in ("#show-results", "#scheme-section", "#wall-section", "#input-footer", "#scheme-menu-button"):
             expect(in_step(page, back)).to_be_visible()  # 牆與頁底住在 03 貼什麼（#1342），換過去看
         expect(page.locator("#empty-start")).to_be_hidden()
         assert page.locator("#template-box").evaluate("(box, form) => box.contains(form)", page.locator("#new-scheme").element_handle())
@@ -378,10 +378,10 @@ def test_a_new_stage_one_scheme_replaces_the_whole_form_and_never_overwrites_a_s
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        in_step(page, "#room-Lx").fill("5.5")
+        set_room(page, "Lx", "5.5", leave=False)
         reveal(page, "#material-kind-ceiling").select_option("measured_impedance")
         page.wait_for_selector("#measured-cancel-ceiling")
-        page.evaluate("() => { for (const id of ['result-link', 'result-stale', 'scheme-archive-notice'])"
+        page.evaluate("() => { for (const id of ['result-link', 'result-stale'])"
                       " document.getElementById(id).hidden = false; }")
         new_from_template(page, "stage-copy", "stage_one")
         assert in_step(page, "#source-model").input_value() == raw["source_model"]
@@ -389,7 +389,7 @@ def test_a_new_stage_one_scheme_replaces_the_whole_form_and_never_overwrites_a_s
         for wall, value in walls.items():
             assert float(reveal(page, f"#wall-{wall}").input_value()) == value
         assert page.evaluate("() => document.getElementById('measured-cancel-ceiling')") is None
-        for hidden in ("result-link", "result-stale", "scheme-archive-notice"):
+        for hidden in ("result-link", "result-stale"):
             assert page.evaluate("id => document.getElementById(id).hidden", hidden) is True, hidden
         saved = tmp_path / "schemes" / "stage-copy.json"
         before = saved.read_bytes()

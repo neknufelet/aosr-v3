@@ -9,7 +9,7 @@ from pathlib import Path
 from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import open_scheme, press_save, reveal, scheme_open_button
+from tests.engine._input_page_steps import open_scheme, press_save, reveal, scheme_open_button, set_room
 from tests.engine._input_step import in_step
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser, result
@@ -53,8 +53,7 @@ def test_an_edit_saves_itself_with_no_save_buttons_on_the_page(tmp_path: Path, b
         expect(page.locator("#save-id")).to_have_value(ROOM)
         for gone in ("#save", "#save-as-toggle", "#save-as-box", "#lock-bar", "#save-feedback"):
             expect(page.locator(gone)).to_have_count(0)
-        in_step(page, "#room-Lz").fill("3.7")
-        in_step(page, "#room-Lz").press("Tab")
+        set_room(page, "Lz", "3.7")
         expect(page.locator("#save-state")).to_have_text(re.compile(r"^已自動存好 \d\d:\d\d$"))
         assert json.loads(path.read_text(encoding="utf-8"))["scene"]["room_m"]["Lz"] == 3.7
         _assert_quiet(watched)
@@ -113,7 +112,7 @@ def test_an_edit_the_plan_check_refuses_stays_unsaved_and_is_not_rechecked_every
         expect(page.locator("#save-id")).to_have_value(ROOM)
         reveal(page, "#speaker-left-x").fill("")
         reveal(page, "#speaker-left-x").press("Tab")
-        expect(page.locator("#save-state")).to_have_text("還沒存：上面那一條改好就自動存")
+        expect(page.locator("#save-state")).to_have_text("還沒存，問題改好就自動存")
         expect(page.locator("#save-state")).to_have_attribute("data-kind", "stuck")
         checks: list[Request] = []
         page.on("request", lambda request: checks.append(request) if request.url.endswith("/api/plan") else None)
@@ -161,8 +160,7 @@ def test_switching_right_after_an_edit_saves_it_first_without_asking(
         page = watched.page
         _open_room(page, ROOM)
         expect(page.locator("#save-id")).to_have_value(ROOM)
-        in_step(page, "#room-Lz").fill("3.6")
-        in_step(page, "#room-Lz").press("Tab")
+        set_room(page, "Lz", "3.6")
         scheme_open_button(page, OTHER).click()
         expect(page.locator("#save-id")).to_have_value(OTHER)
         expect(page.locator("#leave-edits")).to_be_hidden()
@@ -179,12 +177,11 @@ def test_speakers_that_follow_a_room_resize_are_saved_too(tmp_path: Path, browse
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_room(page, ROOM)
-        field = in_step(page, "#room-Lx")
-        field.fill(str(lx * 1.5))
+        set_room(page, "Lx", str(lx * 1.5), leave=False)
         # 還在那一格裡（沒改定）：分區、喇叭還沒跟著改，不存（存了圖面檢查必定不過）。
         page.wait_for_timeout(2500)
         assert path.read_bytes() == before_bytes
-        field.press("Tab")
+        page.locator("#room-max-Lx").press("Tab")
         page.wait_for_function("!formHasEdits() && !autosaving")
         moved = float(page.locator("#speaker-left-x").evaluate("node => JSON.parse(node.dataset.originalValue)"))
         assert abs(moved - _speaker_x(before) * 1.5) < 1e-6
@@ -230,8 +227,7 @@ def test_a_locking_action_locks_the_page_while_it_waits_for_the_autosave(
         _open_room(page, ROOM)
         held: list[Route] = []
         page.route("**/api/plan", lambda route: held.append(route) if not held else route.continue_())
-        in_step(page, "#room-Lz").fill("3.6")
-        in_step(page, "#room-Lz").press("Tab")  # 改定了才自動存
+        set_room(page, "Lz", "3.6")  # 改定了才自動存
         page.wait_for_function("Boolean(autosaving)")
         for _ in range(200):
             if held:

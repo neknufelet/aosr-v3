@@ -46,7 +46,7 @@ def test_scheme_rows_keep_each_button_beside_its_field(tmp_path: Path, browser: 
         reveal(page, "#plan-legend li").first.wait_for()
         for width in (1280, WIDTH):
             page.set_viewport_size({"width": width, "height": 900})
-            for group in (("#save-id", "#top-room-size", "#scheme-menu-button"),
+            for group in (("#scheme-menu-button", "#top-room-size", ".app-more"),
                           ("#show-results", "#save-state", "#check-state")):
                 first, middle, last = (_box(page, selector) for selector in group)
                 assert max(abs(_middle(first) - _middle(box)) for box in (middle, last)) < SAME_LINE_PX
@@ -137,8 +137,8 @@ def test_check_passed_is_green_and_problems_use_notice(tmp_path: Path, browser: 
         top_ok = top.evaluate("node => getComputedStyle(node).color")
         red, green, blue = (int(part) for part in re.findall(r"\d+", top_ok)[:3])
         assert green > red and green > blue, top_ok
-        in_step(page, "#room-Lx").fill("")
-        recheck(page)
+        reveal(page, "#speaker-left-y").fill("")  # 房間那幾格（#1264 第四刀起只是範圍）填空不改方案：清一格喇叭座標
+        recheck(page, "#speaker-left-y")
         page.wait_for_function("() => document.getElementById('messages').textContent.includes('空著沒填')")
         problem = _message_style(page)
         assert problem["kind"] == "notice"
@@ -214,9 +214,9 @@ def test_save_problems_show_right_under_the_buttons(tmp_path: Path, browser: Bro
         reveal(page, "#plan-legend li").first.wait_for()
         name = page.locator("#save-id").input_value()
         before = {path.name: path.read_bytes() for path in (tmp_path / "schemes").glob("*.json")}
-        _blank_and_press(page, "#save", ("#room-Ly", "#speaker-right-y"))
+        _blank_and_press(page, "#save", ("#speaker-left-y", "#speaker-right-y"))
         shown = page.locator("#messages").inner_text()
-        assert shown.split("\n") == ["寬 Ly（公尺）、右聲道喇叭 y 座標：空著沒填"], shown
+        assert shown.split("\n") == ["左聲道喇叭 y 座標、右聲道喇叭 y 座標：空著沒填"], shown
         assert page.locator("#messages").get_attribute("class") == "notice"
         assert {path.name: path.read_bytes() for path in (tmp_path / "schemes").glob("*.json")} == before
         assert set(before) == {f"{name}.json"}
@@ -224,9 +224,11 @@ def test_save_problems_show_right_under_the_buttons(tmp_path: Path, browser: Bro
         recheck(page)
         page.wait_for_function("() => document.getElementById('messages').textContent !== ''")
         assert page.locator("#messages").inner_text() == shown
-        # 訊息列緊貼在那一排按鈕上面：按的人眼睛就在那裡。#1342 照稿起「儲存」那一排在頁底那一列。
-        buttons, messages = _box(page, "#doc-bar .bar-actions"), _box(page, "#messages")
-        assert 0 <= buttons["y"] - (messages["y"] + messages["height"]) < 40
+        # #1264 IA01c 第三刀：同一句寫成底列那一行（跟那一排按鈕同一列），訊息列不再顯示第二次。
+        expect(page.locator("#check-state")).to_have_text(f"{shown} ▸")
+        expect(page.locator("#messages")).to_be_hidden()
+        buttons, line = _box(page, "#doc-bar .bar-actions"), _box(page, "#check-state")
+        assert abs((buttons["y"] + buttons["height"] / 2) - (line["y"] + line["height"] / 2)) < 12
         assert all("422" in text for text in watched.console_errors), watched.console_errors
         assert watched.page_errors == []
 

@@ -60,7 +60,10 @@ async function load() {
   try {
     const fresh = (await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "GET")).scheme;
     if (since === saved) documentNow = fresh;
-  } catch (error) { say(`方案讀不到：${error.message}`, true); }
+  } catch (error) {
+    // 讀的路上又存好了一次：這一份讀失敗已經不要緊，不准蓋掉後來那一句「已存」。
+    if (since === saved) say(`方案讀不到：${error.message}`, true);
+  }
   render();
 }
 window.loadSearchCloud = load;

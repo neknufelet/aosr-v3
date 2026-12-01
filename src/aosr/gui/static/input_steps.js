@@ -32,6 +32,7 @@ function showInputStep(step, {push = false} = {}) {
   if (step === "01") { url.searchParams.delete("step"); url.searchParams.delete("zones"); } else url.searchParams.set("step", step);
   if (url.href !== location.href) history[push ? "pushState" : "replaceState"](push ? null : history.state, "", url);
   markTop(step);
+  window.renderCheckState?.();  // 限制只在 03 講（check_state.js）
   if (step === "01") { window.drawShownPlan?.(); window.drawRoom3d?.(); }
 }
 window.showInputStep = showInputStep;
@@ -71,6 +72,7 @@ window.addEventListener("DOMContentLoaded", () => {
     document.body.dataset.step = step;
     placeDocBar(step);
     markTop(step);
+    window.renderCheckState?.();  // 跟 showInputStep 一樣：限制只在 03 講（審查 #1459 第 1 條）
     if (step === "01") { window.drawShownPlan?.(); window.drawRoom3d?.(); }
     else window.openZoneOverview?.();
   });
