@@ -14,6 +14,7 @@ import json
 import math
 from pathlib import Path
 
+from aosr.gui.input_setup import default_speaker_setup
 from aosr.gui.params_view import advanced_default, advanced_number
 from aosr.gui.search_best import _stage_one_frequency
 from aosr.gui.wall_words import front_wall_guess
@@ -72,8 +73,6 @@ def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) 
     """01 的房型範圍 → 第一階段搜尋設定（還沒驗；開跑時照開始擺位搜尋頁同一支驗）。"""
     room_range = _room_range(body)
     assert isinstance(body, dict)
-    if scheme.speaker_setup is None:
-        raise RoomSearchRefused("先選喇叭（書架或落地）：搜房型要知道箱子多大、喇叭多高")
     room = scheme.scene.room_m
     largest = {edge: _high(room_range.get(edge), getattr(room, edge)) for edge in EDGES}
     front = front_wall_guess(scheme)
@@ -111,6 +110,10 @@ def stage_one_snapshot(scheme: Scheme) -> Scheme:
     if scheme.speaker_setup is not None and scheme.speaker_setup.mount == "desk":
         raise RoomSearchRefused("搜房型只收書架腳架或落地，不收桌面")
     document = scheme.model_dump(mode="json") | {"source_model": "omnidirectional", "furniture": None}
+    # 01 只放空間（老闆 12-01：喇叭在 02 設）：還沒設喇叭就照 02 勾喇叭設定的同一組補代表書架、放腳架，不叫人去設看不到的格子
+    # （Astra 審 01 只放空間第 1 條）。
+    if scheme.speaker_setup is None:
+        document["speaker_setup"] = default_speaker_setup()
     scene = scheme.scene
     impedance = advanced_number("room_search.wall_rho_c_multiple") * scene.density_kg_m3 * scene.sound_speed_m_s
     walls = ("floor", "ceiling", "x0", "xL", "y0", "yL")

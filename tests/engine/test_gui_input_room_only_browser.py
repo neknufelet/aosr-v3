@@ -95,3 +95,23 @@ def test_one_wall_row_changes_only_that_wall_and_a_missing_original_never_blocks
         assert _stored(tmp_path, "designs")["original_scheme_id"] == "room-gone"
         assert "沒有方案" not in page.locator("#messages").inner_text()
         _assert_quiet(watched)
+
+
+def test_a_lower_room_keeps_the_point_above_the_seat_inside_and_still_saves(tmp_path: Path, browser: Browser) -> None:
+    """Astra 審 01 只放空間第 2 條：主位耳高 2.0 m、主位上方那一點 2.1 m，房高 3.2 m 改成 2.05 m。主位放得下不動，上方那一點
+    跟著主位平移也留在 2.1 m、跑出天花板；01 看不到座位格子，修前存檔被擋、也沒地方改。改了要收回房間裡（貼天花板也算），照存。"""
+    document = _room(ROOM)
+    points = cast(list[Doc], cast(Doc, document["receiver_set"])["points"])
+    points[0]["position_m"] = [3.0, 3.0, 2.0]
+    points[1] |= {"position_m": [3.0, 3.0, 2.1], "direction_relative_to_primary": "up"}
+    _write(tmp_path, document)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        set_room(page, "Lz", "2.05")
+        page.wait_for_function("!pendingRoomResize()")
+        _save(page)
+        stored = cast(list[Doc], cast(Doc, _stored(tmp_path, "schemes")["receiver_set"])["points"])
+        heights = {cast(str, point["receiver_id"]): cast(list[float], point["position_m"])[2] for point in stored}
+        assert heights["main"] == 2.0 and 2.0 < heights["side"] <= 2.05, heights
+        _assert_quiet(watched)

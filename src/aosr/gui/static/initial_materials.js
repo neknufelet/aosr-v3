@@ -309,15 +309,19 @@ async function idle() {
 }
 async function change(group, entry) {
   if (!await idle()) return false;
-  const document = wallDocument();
+  opened = null;
+  // 方案在 changeInputScheme 等完自動存檔之後才抄（同門窗那一條；Astra 審 01 只放空間第 3 條：先抄的話，算過的房間正自動另存成
+  // 新名字時，送去換的是舊名字那一份，表單被切回舊名、之後存檔被拒）。
+  if (await changeInputScheme(async () => changed(wallDocument(), group, entry))) { markStale(); await refreshPlan(); }
+  renderInitialMaterials();
+  return true;
+}
+function changed(document, group, entry) {
   if (group.corner) {
     const own = {material: entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[group.walls[0]]}};
     if (entry?.scattering) own.scattering = structuredClone(entry.scattering);
     document.scene.plan.corner_materials = {...(document.scene.plan.corner_materials ?? {}), [group.corner]: own};
-    opened = null;
-    if (await changeInputScheme(async () => document)) { markStale(); await refreshPlan(); }
-    renderInitialMaterials();
-    return true;
+    return document;
   }
   for (const wall of group.walls) {
     const before = wallBase(wall);
@@ -333,9 +337,7 @@ async function change(group, entry) {
       } else if (zone.material.kind === "mounted_on_wall" && sameMaterial(zone.material.wall, before)) zone.material.wall = structuredClone(after);
     }
   }
-  opened = null;
-  if (await changeInputScheme(async () => document)) { markStale(); await refreshPlan(); }
-  renderInitialMaterials();
+  return document;
 }
 
 function renderInitialMaterials() {
