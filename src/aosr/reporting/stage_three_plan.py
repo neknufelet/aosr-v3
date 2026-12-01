@@ -8,13 +8,16 @@ from __future__ import annotations
 
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shoebox import Room, Wall
-from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
+from aosr.config.capabilities import CapabilityTable
+from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.fem_helmholtz import Impedance, checked_impedance_rows
-from aosr.physics.plan_layer_materials import PlanLayerMaterials
+from aosr.physics.plan_layer_materials import PlanLayerMaterials, plan_wall_materials
+from aosr.physics.report_io import solver_inputs
 from aosr.physics.report_plan import PlanCornerMaterial, RoomPlan
-from aosr.physics.report_surfaces import WholeWallZone, wall_scattering
+from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme, plan_limits
+from aosr.reporting.validation import checked_scheme_inputs
 
 STAGE_THREE_CORNERS_TEXT = "第三階段的斜牆照固定材質，每一面切出來的斜牆都要自己給材質（不跟著側牆換）："
 
@@ -22,10 +25,12 @@ STAGE_THREE_CORNERS_TEXT = "第三階段的斜牆照固定材質，每一面切�
 SIDE_WALL_SCATTERING_SOURCE = "跟這一側的側牆一樣（第三階段開跑時照初始材質固定）"
 
 
-def pinned_corner_materials(scheme: Scheme) -> Scheme:
+def pinned_corner_materials(scheme: Scheme, *, capabilities: CapabilityTable, directivity: DirectivityDefaults) -> Scheme:
     """切了角卻沒自己給材質的斜牆，照那一側側牆的初始材質與散射寫進 ``corner_materials``；長方體或都給了原樣交回。
 
-    側牆分了區的那一側，斜牆本來就要自己給（方案驗證那一關擋了）；側牆是實測表的，斜牆還不收實測表，照實拒收。
+    材質與散射從驗過的求解輸入取（:func:`~aosr.physics.report_io.solver_inputs`，固定阻抗唯一的出生地；散射已併進整面
+    分區材料自己帶的），跟第二階段那一路「斜牆照側牆」取的是同一份。側牆分了區的那一側，斜牆本來就要自己給
+    （方案驗證那一關擋了）；側牆是實測表的，斜牆還不收實測表，照實拒收。
     """
     scene = scheme.scene
     plan = scene.plan
@@ -34,30 +39,24 @@ def pinned_corner_materials(scheme: Scheme) -> Scheme:
     missing = corners_without_material(plan, scene.room_m)
     if not missing:
         return scheme
+    _, documents = checked_scheme_inputs(scheme, capabilities=capabilities, directivity=directivity)
+    solved = solver_inputs(next(iter(documents.values()))[1])
+    zones = solved.surface_zones_by_wall or {}
+    materials = plan_wall_materials(solved.materials_by_wall, solved.surface_zones_by_wall)
+    scattering = solved.scattering_by_wall or {}
     frame = plan.frame(scene.room_m)
-    zones = scene.surface_zones_by_wall or {}
-    scattering = wall_scattering(scene.scattering_by_wall, scene.surface_zones_by_wall) or {}
     added: dict[str, PlanCornerMaterial] = {}
     for corner in missing:
-        wall = frame.box_wall(corner)
-        cells = zones.get(wall)
-        material: SurfaceMaterial
-        if cells is not None:
-            if len(cells) != 1 or not isinstance(cells[0], WholeWallZone):
-                raise ValueError(f"{corner} 那一側的側牆 {wall} 分了區，斜牆要自己給材質（corner_materials）")
-            material = cells[0].material
-        else:
-            fixed = scene.impedance_pa_s_per_m_by_wall
-            if fixed is None or wall not in fixed:
-                raise ValueError(f"方案沒有側牆 {wall} 的材料，{corner} 的斜牆取不到初始材質")
-            material = ConstantImpedance(impedance_pa_s_m=fixed[wall])
+        wall = Wall.from_name(frame.box_wall(corner))
+        if any(isinstance(cell, RectangleZone) for cell in zones.get(wall.wall_name(), ())):
+            raise ValueError(f"{corner} 那一側的側牆 {wall.wall_name()} 分了區，斜牆要自己給材質（corner_materials）")
         value = scattering.get(wall)
         given = (value if value is None or isinstance(value, MaterialScattering)
                  else MaterialScattering(value=float(value), source=SIDE_WALL_SCATTERING_SOURCE))
         try:
-            added[corner] = PlanCornerMaterial(material=material, scattering=given)
+            added[corner] = PlanCornerMaterial(material=materials[wall], scattering=given)
         except ValueError as exc:
-            raise ValueError(f"{corner} 的斜牆照側牆 {wall} 取初始材質，取不進來：{exc}") from exc
+            raise ValueError(f"{corner} 的斜牆照側牆 {wall.wall_name()} 取初始材質，取不進來：{exc}") from exc
     pinned = plan.model_copy(update={"corner_materials": {**(plan.corner_materials or {}), **added}})
     document = scheme.model_dump(mode="json")
     document["scene"]["plan"] = pinned.model_dump(mode="json")
