@@ -7,7 +7,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.config.paths import config_path
 from aosr.config.porous_model_ranges import load_porous_model_ranges
-from tests.engine._input_page_steps import open_example_scheme, reveal, scheme_open_button
+from tests.engine._input_page_steps import autosave, open_example_scheme, reveal, scheme_open_button
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_input_setup_browser import _filled, _save_readback
@@ -135,6 +135,8 @@ def test_existing_measured_base_range_save_is_plain_422(tmp_path: Path, browser:
         start_draft(page)
         _filled_draft_preset(page, 'glass_wool_96k_50mm')
         apply_draft(page)
+        # 套上的草稿先存好（每秒那一下）：不然機器忙時那一次 200 的存檔晚到，會被下面等「拒收那一次」的接走。
+        autosave(page)
         ranges = load_porous_model_ranges(config_path('porous_model_ranges.toml')).komatsu
         with page.expect_response('**/api/input-preview') as preview:
             page.locator('#layer-floor-0-flow_resistivity_pa_s_m2').fill(str(ranges.sample_flow_resistivity_max_pa_s_m2 * 2))
