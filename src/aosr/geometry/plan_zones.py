@@ -81,22 +81,30 @@ def zoned_room_shell(plan: PlanWalls, height_m: float, limits: PlanLimits, frame
                 (end[0], end[1], 0.0))
         box = frame.box_wall(edge.wall)
         if box in zones and edge.wall not in CORNERS:  # 斜牆不切分區
-            faces.extend(_wall_cells(edge.wall, box, quad, zones[box], height_m))
+            faces.extend(_wall_cells(edge.wall, box, quad, zones[box], height_m, limits.tolerance_m))
         else:
             faces.append(_Face(edge.wall, quad, tuple(by_layer[edge.wall])))
     floor = tuple((x, y, 0.0) for x, y in corners)
     ceiling = tuple((x, y, height_m) for x, y in reversed(corners))
     for name, polygon in ((FLOOR, floor), (CEILING, ceiling)):
         if name in zones:
-            faces.extend(_flat_cells(name, polygon, zones[name]))
+            faces.extend(_flat_cells(name, polygon, zones[name], limits.tolerance_m))
         else:
             faces.append(_Face(name, polygon, tuple(by_layer[name])))
     triangles = _conforming(faces, _scale(base.shell))
     return RoomShell(base.units, triangles, base.solids, base.speakers, base.seats)
 
 
-def _wall_cells(wall: str, box: str, quad: tuple[Vec3, ...], cells: Sequence[ZoneBox], height_m: float) -> list[_Face]:
-    """一面直立牆照外框那一面的分區切：u 是外框牆沿牆那一軸（x0／xL 是 y，y0／yL 是 x），v 是高。"""
+def _snap(value: float, targets: Sequence[float], tol_m: float) -> float:
+    """離某個端點不到 ``tol_m`` 就當成那個端點：平面的牆端是算出來的（差一個進位），人寫的區界常常正好對著切角。"""
+    return next((target for target in targets if abs(value - target) <= tol_m), value)
+
+
+def _wall_cells(wall: str, box: str, quad: tuple[Vec3, ...], cells: Sequence[ZoneBox], height_m: float,
+                tol_m: float) -> list[_Face]:
+    """一面直立牆照外框那一面的分區切：u 是外框牆沿牆那一軸（x0／xL 是 y，y0／yL 是 x），v 是高。
+
+    區界離牆端不到一個長度容差就貼到牆端；裁完窄於容差的區不留（不然會留下寬 1e-16 m 的假圖層）。"""
     axis = 1 if box in ("x0", "xL") else 0
     start, end = quad[0], quad[3]
     span = end[axis] - start[axis]
@@ -105,9 +113,10 @@ def _wall_cells(wall: str, box: str, quad: tuple[Vec3, ...], cells: Sequence[Zon
     low_u, high_u = sorted((start[axis], end[axis]))
     faces = []
     for cell in cells:
-        u0, u1 = max(cell.u_m[0], low_u), min(cell.u_m[1], high_u)
+        ends = (low_u, high_u)
+        u0, u1 = max(_snap(cell.u_m[0], ends, tol_m), low_u), min(_snap(cell.u_m[1], ends, tol_m), high_u)
         z0, z1 = max(cell.v_m[0], 0.0), min(cell.v_m[1], height_m)
-        if u0 >= u1 or z0 >= z1:
+        if u1 - u0 <= tol_m or z1 - z0 <= tol_m:
             continue
         a, b = sorted(((u0 - start[axis]) / span, (u1 - start[axis]) / span))
         p, q = _along(start, end, axis, a, u0 if span > 0 else u1), _along(start, end, axis, b, u1 if span > 0 else u0)
@@ -127,17 +136,19 @@ def _along(start: Vec3, end: Vec3, axis: int, t: float, u: float) -> tuple[float
     return (u, value) if axis == 0 else (value, u)
 
 
-def _flat_cells(name: str, polygon: tuple[Vec3, ...], cells: Sequence[ZoneBox]) -> list[_Face]:
-    """地板或天花照分區（x、y 兩軸的矩形）裁出凸多邊形。"""
+def _flat_cells(name: str, polygon: tuple[Vec3, ...], cells: Sequence[ZoneBox], tol_m: float) -> list[_Face]:
+    """地板或天花照分區（x、y 兩軸的矩形）裁出凸多邊形。
+
+    區界離多邊形某個頂點的那一軸座標不到一個長度容差就貼過去（同 :func:`_wall_cells`）；裁完在任一軸窄於容差的不留。"""
     faces = []
     for cell in cells:
         clipped = list(polygon)
         for axis, bound, keep_above in ((0, cell.u_m[0], True), (0, cell.u_m[1], False),
                                         (1, cell.v_m[0], True), (1, cell.v_m[1], False)):
-            clipped = _clip(clipped, axis, bound, keep_above)
+            clipped = _clip(clipped, axis, _snap(bound, [point[axis] for point in polygon], tol_m), keep_above)
             if len(clipped) < 3:
                 break
-        if len(clipped) >= 3 and _area(clipped) > 0.0:
+        if len(clipped) >= 3 and all(max(p[k] for p in clipped) - min(p[k] for p in clipped) > tol_m for k in (0, 1)):
             faces.append(_Face(zone_layer(name, cell.id), tuple(clipped), None))
     return faces
 
@@ -158,16 +169,6 @@ def _clip(points: list[Vec3], axis: int, bound: float, keep_above: bool) -> list
         if inside(here):
             result.append(here)
     return [point for index, point in enumerate(result) if point != result[index - 1]]
-
-
-def _area(points: Sequence[Vec3]) -> float:
-    total = [0.0, 0.0, 0.0]
-    for index, here in enumerate(points):
-        after = points[(index + 1) % len(points)]
-        cross = (here[1] * after[2] - here[2] * after[1], here[2] * after[0] - here[0] * after[2],
-                 here[0] * after[1] - here[1] * after[0])
-        total = [total[k] + cross[k] for k in range(3)]
-    return math.hypot(*total) / 2.0
 
 
 def _scale(triangles: Sequence[LayerTriangle]) -> float:
