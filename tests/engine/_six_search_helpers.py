@@ -36,6 +36,9 @@ def ledger_constants(low: GradientObjectiveConstants) -> SixCategoryConstants:
     values = {name: np.asarray(0.) for name in SixCategoryConstants._fields}
     values.update({'objective_'+name: np.asarray(value) for name, value in zip(low._fields, low, strict=True)})
     values['category_weights'] = np.asarray(weights())
+    # 長方體沒有斜牆：斜牆三欄照正式長方體常數給空陣列（指紋不餵空欄，帳本標頭跟加欄之前一樣）。
+    values.update(fixed_patch_ids=np.zeros(0, dtype=np.str_), fixed_normal=np.zeros((0, 0), dtype=np.complex128),
+                  fixed_late_alpha=np.zeros((0, 0)))
     return SixCategoryConstants(**values)
 
 
