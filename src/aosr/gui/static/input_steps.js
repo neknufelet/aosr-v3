@@ -1,8 +1,9 @@
-// 方案輸入頁分兩步（#1342 定稿）：01 房間（房間、喇叭、座位）與 03 貼什麼（第一層「這間房貼什麼」，第三層牆上切區、算一次）。
-// 同一頁、同一份方案，只露現在那一步；網址記 ?step=03（01 不寫），重新整理或從別頁點「03 貼什麼」回來還在那一步。
-// 頂列 01／03 兩格在這一頁按下去不重新載入（沒存的改動不會丟），只換露出的那一段。
+// 方案輸入頁分三步（#1342 定稿）：01 房間（房間、喇叭、座位）、03 貼什麼（第一層「這間房貼什麼」，第三層牆上切區、算一次）
+// 與 04 結果（算過的結果與比較，#1264 IA01c 第三刀從 01 的抽屜搬來）。
+// 同一頁只露現在那一步；網址記 ?step=03／04（01 不寫），重新整理或從別頁點頂列回來還在那一步。
+// 頂列 01／03／04 在這一頁按下去不重新載入（沒存的改動不會丟），只換露出的那一段。
 (() => {
-const STEPS = ["01", "03"];
+const STEPS = ["01", "03", "04"];
 function stepFromUrl() {
   // ?zones= 直接打開「這間房貼什麼」時由 zone_overview.js 打開那一頁的時候換到 03；那一份沒打開就留在 01。
   const step = new URLSearchParams(location.search).get("step");
@@ -33,12 +34,22 @@ function showInputStep(step, {push = false} = {}) {
   if (url.href !== location.href) history[push ? "pushState" : "replaceState"](push ? null : history.state, "", url);
   markTop(step);
   window.renderCheckState?.();  // 限制只在 03 講（check_state.js）
+  showResults(step);
   if (step === "01") { window.drawShownPlan?.(); window.drawRoom3d?.(); }
+}
+// 04 結果：換到那一步就打開「算過的結果與比較」（重讀現在那一份的列），換走就收起來（home.js）。
+function showResults(step) {
+  // 「這間房貼什麼」那一頁開著時整個 main 藏著，結果清單也住在 main 裡：到 04 先關那一頁（上一頁／下一頁、選單「救回刪掉的」，Fable 審查第 2 條）。
+  if (step === "04" && document.body.classList.contains("zone-page-open")) document.getElementById("zone-page-close")?.click();
+  const open = !document.getElementById("results-drawer")?.hidden;
+  if (step === "04" && !open) window.openResults?.();
+  else if (step !== "04" && open) window.closeResults?.();
 }
 window.showInputStep = showInputStep;
 window.addEventListener("DOMContentLoaded", () => {
   document.body.dataset.step = stepFromUrl();
   placeDocBar(document.body.dataset.step);
+  showResults(document.body.dataset.step);
   // 頂列在 app_shell.js 的 DOMContentLoaded 裡長出來（它先載）；標記等它長好。
   setTimeout(() => markTop(document.body.dataset.step));
   // 先接住（capture）：頁內換步驟不算離開這一頁，不問「要不要先存」。
@@ -73,8 +84,9 @@ window.addEventListener("DOMContentLoaded", () => {
     placeDocBar(step);
     markTop(step);
     window.renderCheckState?.();  // 跟 showInputStep 一樣：限制只在 03 講（審查 #1459 第 1 條）
+    showResults(step);
     if (step === "01") { window.drawShownPlan?.(); window.drawRoom3d?.(); }
-    else window.openZoneOverview?.();
+    else if (step === "03") window.openZoneOverview?.();
   });
 });
 })();

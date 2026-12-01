@@ -9,7 +9,7 @@ from pathlib import Path
 from playwright.sync_api import Browser, expect
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import (archive_scheme, close_results, new_from_template, open_other_schemes, open_scheme, reveal, scheme_open_button, set_room)
+from tests.engine._input_page_steps import (archive_scheme, close_results, new_from_template, open_other_schemes, open_results, open_scheme, reveal, scheme_open_button, set_room)
 from tests.engine.test_scheme_pipeline import _run_control
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _copy_runner, _open, _serve, browser, result
@@ -41,7 +41,7 @@ def test_saved_idle_and_sticky_results_jump(tmp_path: Path, browser: Browser, re
         expect(page.locator("#save-state")).to_have_text("都存好了")
         expect(in_step(page, "#next-title")).to_have_text("改好了就選一個往下走")
         expect(in_step(page, "#zone-to-search-note")).to_contain_text("交出 1 區最佳化材料")
-        page.locator("#show-results").click()
+        open_results(page)
         expect(page.locator("#results-title")).to_be_in_viewport()
         close_results(page)
         page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
