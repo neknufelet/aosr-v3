@@ -47,7 +47,7 @@ from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.gui.zone_design import DesignSettings, read_design, write_design
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
-from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_user_library
+from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_library_snapshot
 from aosr.reporting.scheme import Scheme
 
 PAGE: Final = Path(__file__).resolve().parent / "static" / "gradient.html"
@@ -232,7 +232,7 @@ class GradientFollow:
         if not path.is_file():
             return builtin_entries(), SNAPSHOT_ABSENT
         try:
-            return (*builtin_entries(), *load_user_library(path)), None
+            return load_library_snapshot(path), None
         except (OSError, ValueError):
             return builtin_entries(), SNAPSHOT_UNREADABLE
 
