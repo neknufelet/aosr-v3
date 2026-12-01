@@ -1,0 +1,16 @@
+# 02 喇叭和座位頁「工作模式／聆聽模式」各自的擺位搜尋預設範圍（老闆 12-01 定：工作近、聆聽遠）。
+# 住 gui 底下、不放 aosr/config/data：只有網頁在讀，搜尋本身照表單送去的範圍跑，不進計算指紋。
+# 單位：公尺；夾角是度（主位看左右兩支聲學中心的水平夾角，照 config/data/stereo_layout.toml 原有的下限與搜尋上限，老闆沒改）。
+# 只是搜尋從哪裡找起，不改物理；02 會再裁進房間。耳高與家具照 input_setup.SHORTCUTS。
+
+[working]
+front_distance_m = {low = 0.1, high = 1.2}
+spacing_m = {low = 1.0, high = 2.0}
+listening_distance_m = {low = 0.9, high = 1.5}
+base_angle_deg = {low = 50.0, high = 70.0}
+
+[listening]
+front_distance_m = {low = 0.5, high = 2.0}
+spacing_m = {low = 2.0, high = 4.0}
+listening_distance_m = {low = 1.5, high = 3.5}
+base_angle_deg = {low = 50.0, high = 70.0}
