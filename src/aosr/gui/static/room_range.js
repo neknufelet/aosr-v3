@@ -88,7 +88,8 @@ function build(where) {
   where.addEventListener("input", changed);
   where.addEventListener("change", committed);
   where.addEventListener("focusin", () => { base ??= Object.fromEntries(KEYS.map(([key]) => [key, roomOf(key)])); });
-  where.addEventListener("focusout", (event) => { if (!where.contains(event.relatedTarget)) base = null; });
+  // 離開這幾格：改定已經做完（change 先到），補畫一次中途略過的重畫。
+  where.addEventListener("focusout", (event) => { if (!where.contains(event.relatedTarget)) { base = null; render(); } });
 }
 function showState() {
   const open = Object.keys(ranges()).length > 0, state = byId("room-range-state");
@@ -105,12 +106,16 @@ function render() {
   if (!where || typeof scheme === "undefined" || !scheme) return;
   if (!where.childElementCount) build(where);
   if (shownFor !== schemeName()) { shownFor = schemeName(); bad = null; base = null; }
+  // 正在改範圍（游標在這幾格裡，base 記著）：房間要等改定才夾進去，這一段房間本來就可能在範圍外。
+  // 中途來的重畫（預覽回覆、分區縮放、另存新名字）不丟範圍、不改格子，只更新狀態（Fable 審查第 1 條）。
+  if (base) { showState(); return; }
   const saved = read();
   let rewritten = false;
   for (const [key] of KEYS) {
     if (!(key in saved)) continue;
     const span = spanOf(saved, key), room = roomOf(key);
     if (room === null) continue;  // 房間那一格空著（還沒填好）：量不出在不在範圍裡，範圍先留著
+    if (bad?.endsWith(`-${key}`)) continue;  // 這一邊填錯還沒改好：記著的是打到一半的範圍，房間沒夾進去，不算被別處改掉
     if (!span || span.high <= span.low || room < span.low || room > span.high) delete saved[key];
     else if (!Number.isFinite(saved[key]?.low)) saved[key] = span;  // 舊記法換成新記法
     else continue;
@@ -165,7 +170,7 @@ function committed(event) {
   const key = event.target.closest?.("[data-key]")?.dataset.key;
   if (!key) return;
   const span = typed(key);
-  if (span.bad) return;
+  if (span.bad) { bad ??= span.bad; showState(); return; }  // 改定時才看出填錯（例如格子被程式換過）：照樣講、擋下一步
   const from = base?.[key] ?? roomOf(key), room = from === null ? span.low : Math.min(span.high, Math.max(span.low, from));
   if (room !== roomOf(key)) { moveRoom(key, room, "input"); byId(`room-${key}`).dispatchEvent(new Event("change", {bubbles: true})); }
   if (base) base[key] = room;

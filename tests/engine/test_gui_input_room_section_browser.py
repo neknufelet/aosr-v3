@@ -180,6 +180,7 @@ def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, brows
         expect(page.locator("#room-search")).to_have_text("確認，算這間房")
         page.locator("#room-max-Lz").fill("3.6")
         page.locator("#room-min-Lz").fill("3")
+        page.locator("#room-min-Lz").blur()  # 改定那一刻才夾（Fable 審查第 4 條：沒離開就量，這一行紅不了）
         expect(page.locator("#room-Lz")).to_have_value("3.2")  # 範圍包得住房間：房間不動
         with page.expect_request(lambda request: "/search-start?" in request.url) as went:
             page.locator("#to-step-02").click()
@@ -259,6 +260,33 @@ def test_typing_a_range_moves_the_room_only_once_it_is_set_and_a_wrong_pair_neve
         page.locator("#room-min-Lx").blur()
         expect(page.locator("#room-Lx")).to_have_value("7.5")  # 改定才夾：比最少小就變最少，只動一次
         assert page.evaluate("roomMoves") == ["7.5"]
+        _assert_quiet(watched)
+
+
+def test_a_redraw_while_typing_a_range_keeps_both_boxes_and_the_room_follows_once_set(tmp_path: Path, browser: Browser) -> None:
+    """Fable 審查第 1 條：最少打完 Tab 到最多、還沒離開時來一次重畫（預覽回覆、分區縮放）：兩格照打的留著、範圍不丟；
+    離開那一格才把房間夾進去；改定時才看出填錯也照樣講、擋下一步。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        no_autosave(page)
+        page.locator("#room-min-Ly").fill("4")
+        page.locator("#room-min-Ly").press("Tab")
+        expect(page.locator("#room-max-Ly")).to_be_focused()
+        page.locator("#room-max-Ly").fill("4")
+        page.evaluate("renderRoomRange()")
+        expect(page.locator("#room-min-Ly")).to_have_value("4")
+        expect(page.locator("#room-max-Ly")).to_have_value("4")
+        page.locator("#room-max-Ly").blur()
+        expect(page.locator("#room-Ly")).to_have_value("4")
+        expect(page.locator("#room-min-Ly")).to_have_value("4")
+        expect(page.locator("#room-range-state")).to_be_hidden()
+        page.locator("#room-max-Lx").focus()
+        page.evaluate("document.getElementById('room-max-Lx').value = '2'")  # 程式換掉格子（不發 input）
+        page.locator("#room-max-Lx").dispatch_event("change")
+        expect(page.locator("#room-range-state")).to_have_text("兩格都要填正數，右邊不比左邊小（一樣就是固定）")
+        expect(page.locator("#room-Lx")).to_have_value("7")
         _assert_quiet(watched)
 
 
