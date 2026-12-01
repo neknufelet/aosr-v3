@@ -225,3 +225,43 @@ def test_undo_after_a_copy_does_not_bring_back_the_cleared_cut(tmp_path: Path, b
         page.wait_for_function(f"openedId === '{A}-2' && !inputBusy")
         expect(in_step(page, "#elevation-undo-clear")).to_have_count(0)
         expect(in_step(page, "#elevation-clear")).to_have_count(1)
+
+
+def test_a_long_name_saved_as_a_shortened_copy_deletes_the_copy(tmp_path: Path, browser: Browser,
+                                                                result: SchemeResult) -> None:
+    """Astra 再審 #1456 第 1 條：200 字的 A 算過了，改了之後自動存檔另存成截短的 A-2（存檔還在路上）；這時按頂條「刪掉這一間」，
+    修前靠「去掉尾碼」認同一家，截短的認不出來，問的、刪的都是算過的原件 A，副本留著。現在跟著自動存檔換的那一次走，刪的是副本。"""
+    name = "a" * 200
+    renamed = result.model_copy(update={"scheme": result.scheme.model_copy(update={"scheme_id": name})})
+    _saved(tmp_path, renamed)
+    _bundle(tmp_path, renamed, "c" * 32)
+    asked: list[str] = []
+
+    def answer(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        dialog.accept()
+
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.on("dialog", answer)
+        _open_scheme(page, name)
+        copy = cast(str, page.evaluate("nextFreeName(openedId)"))
+        assert len(copy) == 200 and copy.endswith("-2")
+        held: list[Route] = []
+        page.route(f"**/api/schemes/{copy}", lambda route: held.append(route) if route.request.method == "PUT"
+                   else route.continue_())
+        _commit(page, "#speaker-left-x", str(round(_left_x(tmp_path, name) + 0.1, 3)))
+        _wait_held(page, held)
+        _menu(page, "#delete-scheme")
+        page.wait_for_timeout(300)
+        held[0].continue_()
+        page.wait_for_function("copy => openedId === copy", arg=copy)
+        page.unroute(f"**/api/schemes/{copy}")
+        for _ in range(200):
+            if asked:
+                break
+            page.wait_for_timeout(25)
+        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
+        assert asked and f"刪掉「{copy}」" in asked[0], asked
+        assert (tmp_path / "schemes" / f"{name}.json").exists(), "刪到算過的原件"
+        assert not (tmp_path / "schemes" / f"{copy}.json").exists()
