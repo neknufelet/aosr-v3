@@ -1159,10 +1159,13 @@ async function refreshMovedLists(message, tone = "ok") {
 // （openAfterDelete），表單不再留著一份已經刪掉的方案。
 async function archiveScheme(name) {
   if (!name) return;
-  if (inputBusy) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
   const current = openedId === name;
   if (current) deleting = true;
   try {
+    // 剛打完一格就按：離開那一格順手做的事（改尺寸的分區縮放之類）還拿著鎖。等它做完再刪，不擋下——擋下那一句
+    // 會被它接著寫的「檢查通過」蓋掉，看起來像沒按到。等了還是忙（真的在做大事）才照講。
+    for (let waited = 0; inputBusy && waited < 3000; waited += 50) await new Promise(done => setTimeout(done, 50));
+    if (inputBusy) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
     while (autosaving) await autosaving;
     // 在路上的那一次把算過的這一份存成了新的一份（study → study-2）：要刪的是現在開著的這一份。
     if (current && openedId !== name) name = openedId;
