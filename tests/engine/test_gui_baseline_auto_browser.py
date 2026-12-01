@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from playwright.sync_api import Browser, Page, Route, expect
@@ -26,12 +26,16 @@ def _zones(state: str, **extra: object) -> dict[str, object]:
             "improvement": None, "build": None} | extra
 
 
-def _routes(page: Page, views: list[dict[str, object]], starts: list[tuple[int, dict[str, object]]],
+def _routes(page: Page, views: Sequence[dict[str, object] | tuple[int, dict[str, object]]], starts: list[tuple[int, dict[str, object]]],
             sent: list[object], extra: Callable[[Page], None] | None = None) -> None:
-    """附表依序回 ``views``（最後一份一直回）；開算依序回 ``starts``，送來的 seen 記在 ``sent``。"""
+    """附表依序回 ``views``（最後一份一直回；寫成 (狀態碼, 內文) 的那一份照那個狀態碼回）；開算依序回 ``starts``，
+    送來的 seen 記在 ``sent``。"""
+    queue = list(views)
+
     def zones(route: Route) -> None:
-        body = views.pop(0) if len(views) > 1 else views[0]
-        route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+        reply = queue.pop(0) if len(queue) > 1 else queue[0]
+        status, body = reply if isinstance(reply, tuple) else (200, reply)
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(body))
 
     def start(route: Route) -> None:
         sent.append(json.loads(route.request.post_data or "{}").get("seen", "（沒帶）"))
@@ -104,4 +108,22 @@ def test_a_finished_baseline_that_cannot_be_read_says_so_instead_of_computing(
             "原牆算好了，但數字讀不到（網頁伺服器回應 503）；重新整理這一頁再試", timeout=60_000)
         expect(page.locator("#result-figures .rs-before")).to_have_count(0)
         assert sent == []
+        assert watched.page_errors == []
+
+
+def test_someone_else_started_it_but_the_table_then_cannot_be_read_says_why(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """自己送開算，伺服器回一般的 409（別人剛開了）就重讀附表；附表那一次讀不到（500），第一層照講那一句，
+    不停在「原牆計算中」（astra 複查 #5 殘留）。"""
+    _save(tmp_path, result)
+    sent: list[object] = []
+    broken = "分區附表讀不出來：考卷故意的"
+    with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
+        page = watched.page
+        _routes(page, [_zones("none", can_start=True, auto_start=True), (500, {"error": broken})],
+                [(409, {"error": "原牆基準已經在算了", "state": "running"})], sent)
+        page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        expect(page.locator("#baseline-say")).to_have_text(broken, timeout=60_000)
+        expect(page.locator("#zone-state")).to_have_text(broken)
+        assert sent == [None]
         assert watched.page_errors == []

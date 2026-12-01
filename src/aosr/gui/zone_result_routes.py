@@ -2,8 +2,9 @@
 
 原牆自動算（KKT 12-01 定）：開算設計的那一刻同時開原牆基準（:func:`start_baseline_alongside`，第三階段「拿去算結果頁」、
 首頁開算與「用現在的程式重算」都走它）；結果頁打開時要是還沒有可比的那一份，頁面自己送一次 POST（``auto_start``），
-沒有按鈕。查（GET）本身照舊不開算。沒算完的那一份只自動再開一次（``attempt``，看同一份內容每一筆紀錄的最大值），
-再不行就照講原因、不一直重開；使用者自己停掉的不自動重開。頁面送來它看到的那一筆（``seen``），跟現在不同就不開。
+沒有按鈕。查（GET）本身照舊不開算。同一份內容、同一版物理的原牆最多自動開 :data:`AUTO_ATTEMPTS` 次（紀錄記
+``attempt`` 與 ``physics_identity``；次數在鎖裡再數一次），再不行就照講原因、不一直重開；使用者自己停掉的不自動重開。
+頁面送來它看到的那一筆（``seen``），跟現在不同就不開。
 開算前先核三件事：設計結果是現在這一版物理
 算的（不然基準跟它比不得）、基準跟設計真的有一區不同、同一份基準沒有正在算或已經算好。開算用的就是查的那一次
 推出來的基準；鎖裡再核一次最新一筆基準計算還是查的時候看到的那一筆，中間有人開了新的一份就不再開。基準方案過不過
@@ -51,9 +52,8 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 
 RUN_ID_LENGTH = 32
-# 同一份內容的原牆基準連續沒算成，自動開到第幾次為止（第一次＋自動再開一次）；超過就照講原因、不再自己開。
+# 同一份內容、同一版物理的原牆基準自動開到第幾次為止（第一次＋自動再開一次）；到了就照講原因、不再自己開。
 AUTO_ATTEMPTS = 2
-RETRY_STATES = ("failed", "baseline_rejected")
 State = Literal["same", "refused", "design_stale", "none", "running", "failed",
                 "baseline_stale", "baseline_rejected", "cannot_compare", "done"]
 BASELINE_LINE = ("原牆基準：同一套切法（每一區的位置與代號都不動，低頻網格才一樣）、每一區換回原牆，"
@@ -99,6 +99,8 @@ class ZoneResultView(BaseModel):
     can_start: bool = False
     # 結果頁打開時要不要自己送一次開算（沒有按鈕，KKT 12-01）：可以開、而且不是已經自動重開過還沒算成的那一份。
     auto_start: bool = False
+    # 同一份內容、同一版物理的原牆已經開過幾次：頁面拿它跟看到的那一筆一起當「送過沒有」的記號（同一筆換了次數可以再送）。
+    attempts: int = 0
     running: bool = False
     baseline_run_id: str | None = None
     baseline_result_url: str | None = None
@@ -247,10 +249,11 @@ def _compare(deps: ZoneResultDeps, view: ZoneResultView, design_path: Path, base
 
 
 def attempts_so_far(deps: BaselineDeps | ZoneResultDeps, baseline_id: str) -> int:
-    """同一份內容的原牆基準開到第幾次：每一筆同內容紀錄記的 ``attempt`` 取最大（舊紀錄沒記算 1）；一筆都沒有是 0。
+    """同一份內容、這一版物理的原牆基準開到第幾次：同內容而且紀錄的 ``physics_identity`` 是現在這一版的那幾筆，
+    ``attempt`` 取最大；一筆都沒有是 0（沒記物理身分的舊紀錄、舊版物理開的都不算：物理換了要重算，重新數）。
 
-    取最大、不只看頁面跟著走的那一筆：較舊那筆算好了（結果檔後來不見）、較新那幾筆都沒算成時，頁面跟著較舊那筆，
-    只看它會一直當成第一次、每次打開都再開一跑。"""
+    取最大、不只看頁面跟著走的那一筆：較舊那筆算好了（結果檔後來不見、或是舊版物理），較新那幾筆都沒算成時，
+    頁面跟著較舊那筆，只看它會一直當成第一次、每次打開都再開一跑。"""
     most = 0
     for path in (deps.jobs.data_dir / "runs").glob("*.json"):
         if len(path.stem) != RUN_ID_LENGTH:
@@ -259,20 +262,20 @@ def attempts_so_far(deps: BaselineDeps | ZoneResultDeps, baseline_id: str) -> in
             state = deps.jobs.read_state(path.stem)
         except (OSError, ValueError):
             continue
-        if same_content(state, baseline_id):
+        if same_content(state, baseline_id) and state.get("physics_identity") == deps.physics_identity:
             value = state.get("attempt")
             most = max(most, value if isinstance(value, int) and value > 0 else 1)
     return most
 
 
 def auto_allowed(state: State, found: Found | None, attempts: int) -> bool:
-    """頁面打開要不要自己開：還沒有、或舊版物理要重算就開；沒算成的只到第 :data:`AUTO_ATTEMPTS` 次；
-    使用者自己停掉的（紀錄是 stopped）不自己重開。"""
+    """頁面打開要不要自己開：還沒有、沒算成、拿不來比、舊版物理要重算，而且這一版物理開過的次數還沒到
+    :data:`AUTO_ATTEMPTS`；使用者自己停掉的（紀錄是 stopped）不自己重開。"""
     if state not in ("none", "failed", "baseline_stale", "baseline_rejected"):
         return False
     if found is not None and found.state.get("status") == "stopped":
         return False
-    return state not in RETRY_STATES or attempts < AUTO_ATTEMPTS
+    return attempts < AUTO_ATTEMPTS
 
 
 def build_zone_view(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> ZoneResultView:
@@ -322,7 +325,7 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
     view = ZoneResultView(zoned=True, rows=zone_rows(baseline, settings, scheme, library=library), notes=tuple(notes),
                           state=state, build=build_list(baseline, scheme, library),
                           state_text=text, running=state == "running", can_start=can_start,
-                          auto_start=auto_allowed(state, found, attempts),
+                          auto_start=auto_allowed(state, found, attempts), attempts=attempts,
                           baseline_run_id=str(found.state["run_id"]) if found is not None else None,
                           baseline_result_url=(f"/results/{found.state['run_id']}"
                                                if found is not None and found.result is not None else None))
@@ -349,7 +352,8 @@ def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: 
         if _usable_run_exists(deps, baseline):
             return None
         fields: dict[str, object] = {"display_label": f"原牆基準（{baseline.scheme.scheme_id}）",
-                                     "zone_baseline_for": design_run_id}
+                                     "zone_baseline_for": design_run_id, "attempt": attempts_so_far(deps, baseline.scheme.scheme_id) + 1,
+                                     "physics_identity": deps.physics_identity}
         started = deps.jobs.start_snapshot(baseline.scheme.model_dump_json(), baseline.scheme.scheme_id,
                                            job_fields=fields)
         return str(started["run_id"])
@@ -455,9 +459,11 @@ class ZoneResultHandlers:
             refusal = lock_refusal(view, _latest_run(self.deps, baseline.scheme.scheme_id))
             if refusal is not None:
                 return 409, refusal
+            attempts = attempts_so_far(self.deps, baseline.scheme.scheme_id)  # 鎖裡再數：兩個請求交錯也不會超過次數
+            if attempts >= AUTO_ATTEMPTS:
+                return 409, {"error": view.state_text or "原牆已經自動開過，不再自己開", "state": view.state}
             fields: dict[str, object] = {"display_label": f"原牆基準（{baseline.scheme.scheme_id}）", "zone_baseline_for": run_id,
-                                         "attempt": (attempts_so_far(self.deps, baseline.scheme.scheme_id) + 1
-                                                     if view.state in RETRY_STATES else 1)}
+                                         "attempt": attempts + 1, "physics_identity": self.deps.physics_identity}
             # 參考時間照設計那一場量到的（同一套切法、同一間房；#1128：固定的 360 秒跟實際約 21 分差太多）。
             seconds = self.deps.jobs.run_seconds(run_id)
             if seconds is not None:
