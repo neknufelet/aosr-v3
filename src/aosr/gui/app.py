@@ -569,7 +569,7 @@ class GuiHandlers:
                                        directivity=self.directivity)
             if problems:
                 return _problems_response(problems, scheme)
-            return JSONResponse(with_baseline(self.baseline_deps, scheme, self.jobs.start(path)))
+            return JSONResponse(await run_in_threadpool(with_baseline, self.baseline_deps, scheme, self.jobs.start(path)))
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
@@ -904,7 +904,7 @@ class GuiHandlers:
             # 代號只拿來顯示：過白名單才照原樣記，不合格就記「代號無效」（路徑一律不用它）。
             label = (scheme.scheme_id if SAFE_ID.fullmatch(scheme.scheme_id) and len(scheme.scheme_id) <= 200
                      else "（代號無效）")
-            return JSONResponse(with_baseline(self.baseline_deps, scheme, self.jobs.start_snapshot(scheme.model_dump_json(), label)))
+            return JSONResponse(await run_in_threadpool(with_baseline, self.baseline_deps, scheme, self.jobs.start_snapshot(scheme.model_dump_json(), label)))
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
