@@ -539,6 +539,7 @@ async function save() {
       const row = listed ? listing.materials.find((item) => item.entry.id === reply.body.material_id) : null;
       const location = row ? "：" + revealSavedEntry(row.entry) : "";
       if (row) openEntry(row, false, false);
+      else if (current && !current.isNew) current.version = reply.body.version ?? null;  // 清單沒讀到：下一次存照剛存的版本核對。
       say(`已儲存「${document.label}」${location}`, "ok");
       byId("editor-message").scrollIntoView({block: "nearest"});
     } else {
