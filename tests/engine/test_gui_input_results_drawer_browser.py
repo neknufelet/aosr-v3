@@ -16,6 +16,7 @@ from playwright.sync_api import Browser, Dialog, Locator, Page, Response, Route,
 from aosr.gui.labels import RESULT_RUN_LABELS
 from aosr.reporting.result import SchemeResult
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
+from tests.engine._input_step import show_step
 from tests.engine._input_page_steps import (check_result, close_results, no_autosave, open_archived, open_example_scheme, open_other_schemes, open_results, open_scheme, press_save, result_row, set_room)
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
@@ -85,6 +86,47 @@ def test_results_live_on_step_04_and_leave_with_it(tmp_path: Path, browser: Brow
         expect(result_row(page, FIRST)).to_be_visible()
         # 頂列「04 結果」底下另有搜尋紀錄。
         expect(page.locator("#results-searches")).to_have_attribute("href", "/searches")
+        _assert_quiet(watched)
+
+
+def test_a_direct_04_load_does_not_flash_empty_and_04_leaves_the_zone_page(tmp_path: Path, browser: Browser,
+                                                                           result: SchemeResult) -> None:
+    """Fable 審查第 2、3 條：直接開 ?step=04 時清單還沒讀到不寫「還沒有算過」；03 那一頁開著時到 04、上一頁、下一頁，
+    那一頁關掉、結果清單看得到。"""
+    _three(tmp_path, result)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path)
+        open_results(page)
+        panel = page.locator("#results-panel")
+        # 直接開 ?step=04、清單還在路上：不先閃一句「還沒有算過的結果」（Fable 審查第 3 條）。
+        held: list[Route] = []
+        page.route("**/api/results", lambda route: held.append(route))
+        page.reload()
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held
+        expect(panel).to_be_visible()
+        expect(page.locator("#results-empty")).to_be_hidden()
+        for route in held:
+            route.continue_()
+        page.unroute("**/api/results")
+        expect(result_row(page, FIRST)).to_be_visible()
+        # 03「這間房貼什麼」開著時到 04、上一頁、下一頁：那一頁關掉，結果清單看得到（Fable 審查第 2 條）。
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        show_step(page, "03", zones=True)
+        page.locator('.app-steps a[href="/?step=04"]').click()
+        expect(panel).to_be_visible()
+        page.go_back()
+        expect(page.locator("body")).to_have_attribute("data-step", "03")
+        expect(page.locator("#zone-page")).to_be_visible()
+        page.go_forward()
+        expect(page.locator("body")).to_have_attribute("data-step", "04")
+        expect(page.locator("#zone-page")).to_be_hidden()
+        expect(panel).to_be_visible()
+        expect(result_row(page, FIRST)).to_be_visible()
         _assert_quiet(watched)
 
 
