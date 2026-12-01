@@ -47,8 +47,14 @@ class ShoeboxMesh:
 
 
 def checked_partitions(room: Room, partitions: WallPartitions) -> None:
-    """公開的純資料分界驗證入口；網格內部仍共用原驗證。"""
+    """公開的純資料分界驗證入口：跟建網格走同一個準備（驗證＋合成近邊），收下的一定建得出分區。"""
+    prepared_partitions(room, partitions)
+
+
+def prepared_partitions(room: Room, partitions: WallPartitions) -> WallPartitions:
+    """驗證分區、再把相鄰牆上撞在一起的分界合成一個值；建網格與公開驗證共用這一個入口。"""
     _checked_partitions(room, partitions)
+    return _merged_near_edges(room, partitions)
 
 
 def _checked_partitions(room: Room, partitions: WallPartitions) -> None:
@@ -74,32 +80,21 @@ def _checked_partitions(room: Room, partitions: WallPartitions) -> None:
 
 
 def _merged_near_edges(room: Room, partitions: WallPartitions) -> WallPartitions:
-    """同一軸上差不到 ``_COINCIDENT_EDGE_M`` 的分界合成一個值（#1354）。
+    """相鄰兩面牆在同一軸上差不到 ``_COINCIDENT_EDGE_M`` 的分界合成一個值（#1354）。
 
     例如地板切在 x=1.9、後牆切在 x=1.8999999999999986：兩點在牆角邊上會被網格工具合成同一點，
-    釘座標時兩個閉區間互斥。只改真的撞在一起的那幾個值，其他座標一位不變；
-    合成後若某一區寬度變零就拒絕，不默默吃掉那一區。
+    釘座標時兩個閉區間互斥。只改真的撞在一起的那幾個值，其他座標一位不變。
+    一組裡每個值離組裡最小的那個都不到門檻（不連鎖拉遠），而且只合同一面牆或共用一條邊的牆上的值；
+    合成後若某一區寬度變零就拒絕，不默默吃掉那一區——見 :func:`_coincident_groups`。
     """
-    values: list[set[float]] = [{0.0, room.length(axis)} for axis in range(3)]
-    for wall, rectangles in partitions.items():
-        axes = [axis for axis in range(3) if axis != wall.axis()]
-        for _, u, v in rectangles:
-            values[axes[0]].update(u)
-            values[axes[1]].update(v)
     replace: list[dict[float, float]] = []
-    for axis, found in enumerate(values):
+    for axis in range(3):
         mapping: dict[float, float] = {}
-        ordered = sorted(found)
-        start = 0
-        for index in range(1, len(ordered) + 1):
-            if index < len(ordered) and ordered[index] - ordered[index - 1] < _COINCIDENT_EDGE_M:
-                continue
-            group = ordered[start:index]
-            if len(group) > 1:
-                ends = [x for x in group if x in (0.0, room.length(axis))]
-                keep = ends[0] if ends else min(group, key=lambda x: (abs(x - round(x, 9)), x))
-                mapping.update({x: keep for x in group})
-            start = index
+        ends = (0.0, room.length(axis))
+        for group in _coincident_groups(axis, ends, partitions):
+            in_ends = [x for x in group if x in ends]
+            keep = in_ends[0] if in_ends else min(group, key=lambda x: (abs(x - round(x, 9)), x))
+            mapping.update({x: keep for x in group if x != keep})
         replace.append(mapping)
     if not any(replace):
         return partitions
@@ -114,6 +109,50 @@ def _merged_near_edges(room: Room, partitions: WallPartitions) -> WallPartitions
                 raise ValueError(f"分區邊界太近：{wall.value} 的 {name} 合成後寬度為零")
             merged[wall].append((name, u, v))
     return merged
+
+
+def _coincident_groups(
+    axis: int, ends: tuple[float, float], partitions: WallPartitions,
+) -> list[list[float]]:
+    """某一軸上要合成同一值的分界組；每組至少兩個值。
+
+    先照大小掃過，下一個值離目前這一段最小的值不到門檻才併進同一段，否則另起一段——不連鎖拉遠
+    （#1355 審查：1.9、1.90000075、1.9000015 不會被一路串成一個值，吃掉 1.5 µm 寬的合法區）。
+    段裡再只合真的會在網格裡碰到的值：同一面牆上的，或兩面共用一條邊的牆（法向不同）上的；
+    地板與天花板、左牆與右牆沒有共用邊，只有它們的值不合（#1355 審查）。盒子兩端屬於每一面牆。
+    """
+    carriers = [wall for wall in Wall.all() if wall.axis() != axis]
+    owners: dict[float, set[Wall]] = {end: set(carriers) for end in ends}
+    for wall, rectangles in partitions.items():
+        if wall.axis() == axis:
+            continue
+        along_u = [a for a in range(3) if a != wall.axis()][0] == axis
+        for _, u, v in rectangles:
+            for x in u if along_u else v:
+                owners.setdefault(x, set()).add(wall)
+    spans: list[list[float]] = []
+    for x in sorted(owners):
+        if spans and x - spans[-1][0] < _COINCIDENT_EDGE_M:
+            spans[-1].append(x)
+        else:
+            spans.append([x])
+    groups: list[list[float]] = []
+    for span in spans:
+        parent = list(range(len(span)))
+
+        def root(i: int) -> int:
+            while parent[i] != i:
+                i = parent[i]
+            return i
+
+        for i, j in ((i, j) for i in range(len(span)) for j in range(i + 1, len(span))):
+            if any(p is q or p.axis() != q.axis() for p in owners[span[i]] for q in owners[span[j]]):
+                parent[root(j)] = root(i)
+        members: dict[int, list[float]] = {}
+        for i, x in enumerate(span):
+            members.setdefault(root(i), []).append(x)
+        groups.extend(group for group in members.values() if len(group) > 1)
+    return groups
 
 
 def _fragment_wall_rectangles(room: Room, partitions: WallPartitions) -> list[_FragmentPatch]:
@@ -278,8 +317,7 @@ def generate_shoebox_mesh(
         sound_speed_m_s / max_frequency_hz / elements_per_wavelength
     )
     if partitions:
-        _checked_partitions(room, partitions)
-        partitions = _merged_near_edges(room, partitions)
+        partitions = prepared_partitions(room, partitions)
     gmsh.initialize(readConfigFiles=False)
     try:
         gmsh.option.setNumber("General.Terminal", 0.0)

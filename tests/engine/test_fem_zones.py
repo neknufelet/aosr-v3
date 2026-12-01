@@ -14,7 +14,7 @@ from aosr.config.paths import config_path
 from aosr.config.physics_constants import load_physics_constants
 from aosr.config.precision_contracts import default_precision_contracts_path, load_precision_contracts
 from aosr.geometry.shoebox import Point, Room, Wall, wall_grid_cell
-from aosr.geometry.shoebox_mesh import MeshRectangle, ShoeboxMesh, generate_shoebox_mesh
+from aosr.geometry.shoebox_mesh import MeshRectangle, ShoeboxMesh, checked_partitions, generate_shoebox_mesh
 from aosr.physics import fem_helmholtz as fem
 from aosr.physics import report_surfaces
 from aosr.physics.fem_reduced import mesh_hash
@@ -301,6 +301,72 @@ def test_zone_edges_off_by_rounding_on_neighbouring_walls_still_mesh() -> None:
         & (np.abs(mesh.nodes[:, 0] - 1.9) < 1e-9)
     assert corner.sum() == 1
     assert mesh.nodes[corner, 0][0] == 1.9
+    # 合成之後每一區仍在分界正確的那一側：區名對調就紅（#1355 審查）。
+    _assert_zone_sides(mesh, Wall.FLOOR, {"a": (0.0, 1.9), "b": (1.9, 6.6)})
+    _assert_zone_sides(mesh, Wall.YL, {"c": (0.0, 1.9), "d": (1.9, 6.6)})
+
+
+def _assert_zone_sides(mesh: ShoeboxMesh, wall: Wall, spans: dict[str, tuple[float, float]]) -> None:
+    """某面牆每一區的三角形頂點都落在該區沿 x 的閉區間裡，而且碰得到兩端。"""
+    assert mesh.boundary_zone_ids is not None
+    on_wall = mesh.boundary_wall_indices == Wall.all().index(wall)
+    for name, (lo, hi) in spans.items():
+        x = mesh.nodes[mesh.boundary_triangles[on_wall & (mesh.boundary_zone_ids == name)]][:, :, 0]
+        assert x.size, name
+        assert lo <= x.min() and x.max() <= hi, name
+        assert x.min() == lo and x.max() == hi, name
+
+
+def _back_room_mesh(partitions: dict[Wall, list[MeshRectangle]]) -> ShoeboxMesh:
+    return generate_shoebox_mesh(Room(6.6, 4.3, 2.8), max_frequency_hz=80.0, elements_per_wavelength=5,
+                                 sound_speed_m_s=343.0, random_seed=1, partitions=partitions)
+
+
+def test_zone_edges_fifty_nanometres_apart_on_neighbouring_walls_still_mesh() -> None:
+    """#1354 原本那類錯誤的尺度：地板與後牆的分界差 50 nm，合成同一個值，網格照建（門檻調小就紅）。"""
+    off = 1.9 + 5e-8
+    mesh = _back_room_mesh({
+        Wall.FLOOR: [("a", (0.0, 1.9), (0.0, 4.3)), ("b", (1.9, 6.6), (0.0, 4.3))],
+        Wall.YL: [("c", (0.0, off), (0.0, 2.8)), ("d", (off, 6.6), (0.0, 2.8))],
+    })
+    _assert_zone_sides(mesh, Wall.FLOOR, {"a": (0.0, 1.9), "b": (1.9, 6.6)})
+    _assert_zone_sides(mesh, Wall.YL, {"c": (0.0, 1.9), "d": (1.9, 6.6)})
+
+
+def test_near_edges_do_not_chain_a_narrow_legal_zone_away() -> None:
+    """#1355 審查：地板切 1.9 與 1.9000015（1.5 µm 寬的一區）、後牆切 1.90000075。
+
+    改前三個值被一路串成一個，地板中間那區合成零寬而拒收；改後只把後牆那條併到離它不到門檻的 1.9，
+    1.9000015 那條不動，三區都在、各在自己那一側。
+    """
+    far = 1.9000015
+    mesh = _back_room_mesh({
+        Wall.FLOOR: [("a", (0.0, 1.9), (0.0, 4.3)), ("n", (1.9, far), (0.0, 4.3)), ("b", (far, 6.6), (0.0, 4.3))],
+        Wall.YL: [("c", (0.0, 1.90000075), (0.0, 2.8)), ("d", (1.90000075, 6.6), (0.0, 2.8))],
+    })
+    _assert_zone_sides(mesh, Wall.FLOOR, {"a": (0.0, 1.9), "n": (1.9, far), "b": (far, 6.6)})
+    _assert_zone_sides(mesh, Wall.YL, {"c": (0.0, 1.9), "d": (1.9, 6.6)})
+
+
+def test_near_edges_on_opposite_walls_are_left_alone() -> None:
+    """#1355 審查：地板切 1.9、天花板切 1.9000005；兩面沒有共用邊，天花板的分界不被拉到 1.9。"""
+    mesh = _back_room_mesh({
+        Wall.FLOOR: [("a", (0.0, 1.9), (0.0, 4.3)), ("b", (1.9, 6.6), (0.0, 4.3))],
+        Wall.CEILING: [("c", (0.0, 1.9000005), (0.0, 4.3)), ("d", (1.9000005, 6.6), (0.0, 4.3))],
+    })
+    _assert_zone_sides(mesh, Wall.FLOOR, {"a": (0.0, 1.9), "b": (1.9, 6.6)})
+    _assert_zone_sides(mesh, Wall.CEILING, {"c": (0.0, 1.9000005), "d": (1.9000005, 6.6)})
+
+
+def test_public_partition_check_refuses_what_the_mesh_would_refuse() -> None:
+    """#1355 審查：地板切 1.9 與 1.9000008，公開驗證（分片鑰匙用的那一支）跟建網格一樣拒收，不等到建網格才爆。"""
+    room = Room(6.6, 4.3, 2.8)
+    partitions: dict[Wall, list[MeshRectangle]] = {
+        Wall.FLOOR: [("a", (0.0, 1.9), (0.0, 4.3)), ("s", (1.9, 1.9000008), (0.0, 4.3)),
+                     ("b", (1.9000008, 6.6), (0.0, 4.3))],
+    }
+    with pytest.raises(ValueError, match="分區邊界太近"):
+        checked_partitions(room, partitions)
 
 
 def test_zone_edges_that_collapse_a_zone_to_nothing_are_refused() -> None:
