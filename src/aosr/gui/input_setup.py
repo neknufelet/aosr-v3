@@ -508,6 +508,11 @@ def placement_warnings(document: dict[str, object]) -> list[str]:
     return lines
 
 
+def mode_ears() -> dict[str, float]:
+    """每個模式的耳高：02 拿來認之前那一場是哪個模式搜的（設定檔沒存模式，只存耳高）。"""
+    return {name: cast(float, preset["ear_height_m"]) for name, preset in SHORTCUTS.items()}
+
+
 def mode_ranges(posture: str | None) -> object:
     """這個模式的 02 擺位搜尋預設範圍；認不出模式回 None（02 照現在位置前後放）。"""
     return None if posture is None else deepcopy(SHORTCUTS[posture]["ranges"])
