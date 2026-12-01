@@ -28,6 +28,8 @@ let previewedRequest = null;
 // 每按一次「讀這份方案的開跑選項」（含頁面開啟、從舊場次跳去重建）加一：換方案那一刻起，之前的預覽與還在路上的回覆都不算數
 // （#1188 第 1 條）。每一份預覽記它是哪一份方案、第幾次讀的（previewedFor）；開跑只認跟現在對得上的那一份。
 let planSeq = 0;
+// 建替身那一格現在是哪一份、哪一次讀出來的（loadSurrogatePlan 落地才記）。
+let surrogateFor = null;
 let previewedFor = null;
 // 伺服器最後一次說的整機忙碌（一跑代號或服務名）；建替身那一顆按鈕的停用要同時看它，不被建模狀態蓋掉。
 let machineBusy = null;
@@ -252,6 +254,10 @@ async function readPlan() {
   // 上一份排好還沒送的自動預覽、「原本的房間」那一格、右欄那張卡都是上一份的：一起收掉（審查 #1374）。
   clearTimeout(previewTimer);
   for (const id of [...PLAN_BLOCKS, "baseline-block"]) byId(id).hidden = true;
+  // 建替身那一格也是上一份的（預算、要不要換掉舊替身）：這一份的建模選項回來（loadSurrogatePlan）才再打開
+  // （Astra 補審 #1204-1：修前 /plan 先回來就看得到上一份的表單，按下去送這一份卻帶上一份的預算與 replace）。
+  byId("surrogate-build-form").hidden = true;
+  surrogateFor = null;
   showZoneCard(null);
   say("form-message", "");
   refreshStart();
@@ -483,6 +489,7 @@ async function loadSurrogatePlan(replace) {
   if (target !== schemeId || seq !== planSeq) return false;
   if (!reply.ok) { say("surrogate-message", `建不了替身：${errorText(reply)}`, true); return false; }
   const data = reply.body;
+  surrogateFor = {scheme: target, seq};
   byId("surrogate-build-form").hidden = false;
   byId("build-surrogate").dataset.replace = String(Boolean(replace || data.exists));
   surrogateDefaults = data.defaults;
@@ -505,6 +512,11 @@ async function loadSurrogatePlan(replace) {
 }
 
 async function buildSurrogate() {
+  // 表單是這一份、這一次讀出來的建模選項才送；換了方案、還在讀就不送。
+  if (!surrogateFor || surrogateFor.scheme !== schemeId || surrogateFor.seq !== planSeq) {
+    say("surrogate-message", "這份方案的建替身選項還沒讀到，等一下再按", true);
+    return;
+  }
   const body = {replace: byId("build-surrogate").dataset.replace === "true"};
   // 准用清單有固定材料時，建替身照開跑選項的起跑配置先核過才裝（#1082 段 2-8）。送表單上現在的那一份（#1128）：
   // 沒先按預覽、或預覽之後改過選項，也是開跑會用的這一組，不送預設、不送舊預覽。

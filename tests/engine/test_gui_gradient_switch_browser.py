@@ -470,3 +470,34 @@ def test_switching_schemes_takes_the_old_baseline_row_and_zone_card_away_until_t
         _release(page, held, SECOND)
         expect(page.locator("#zone-card")).to_be_visible()
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_the_build_form_of_the_last_scheme_does_not_build_the_next_one(browser: Browser, tmp_path: Path) -> None:
+    """Astra 補審 #1204-1：甲的建替身表單填了完整解上限 999，換到乙；乙的開跑選項回來了、建模選項還在路上，
+    修前甲那一格還開著，按「建替身」送的是乙、帶的卻是甲的 999。現在換方案就收起來，乙的建模選項回來才打開。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        page.locator("#max-full-solves").fill("999")
+        builds: list[str] = []
+        page.on("request", lambda request: builds.append(f"{urlsplit(request.url).path} {request.post_data}")
+                if request.method == "POST" and request.url.endswith("/surrogate") else None)
+        held: list[Route] = []
+        page.route(f"**/api/gradient/schemes/{SECOND}/surrogate/plan", lambda route: held.append(route), times=1)
+        _switch(page, SECOND)
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        for _ in range(200):
+            if held:
+                break
+            page.wait_for_timeout(25)
+        expect(page.locator("#surrogate-build-form")).to_be_hidden()
+        page.evaluate("buildSurrogate()")
+        _flush(page)
+        assert builds == [], f"乙還沒讀到建模選項就送了建替身：{builds}"
+        held[0].continue_()
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        assert launcher.launched == []
+        _clean(page, watched.page_errors + watched.console_errors)
