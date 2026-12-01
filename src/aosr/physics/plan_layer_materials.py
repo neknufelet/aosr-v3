@@ -3,17 +3,22 @@
 沒給的斜牆跟它那一側的側牆同一種材料與散射（:meth:`~aosr.geometry.plan_walls.PlanFrame.box_wall`），所以不給這一格時
 每一個數都跟第四刀 a 逐位相同。斜牆自己的材料借用六面的求值函式：那一面以外填剛性（不求值），只取那一面的結果，
 長方體那一路一行都不動。
+
+牆面上的矩形分區（第四刀 d）：照分區切出來的子圖層（「平面牆名.區代號」）也是「自己給」的那一種，材料與散射照那一區。
 """
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 from aosr.geometry.plan_walls import CORNERS, PlanFrame
+from aosr.geometry.plan_zones import plan_wall_of, zone_of
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import ConstructionNote, SurfaceMaterial
+from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_plan import CornerMaterials, PlanCornerMaterial
-from aosr.physics.report_surfaces import WallScattering
+from aosr.physics.report_surfaces import RectangleZone, WallScattering, ZonesByWall
 from aosr.physics.three_lane_report_materials import _scattering_by_name
 from aosr.physics.wall_surfaces import merge_construction_notes, wall_normal_impedances, wall_surface_response
 
@@ -23,24 +28,54 @@ _CARRIER = Wall.X0
 LayerImpedance = float | None | tuple[complex, ...]
 
 
+class OwnMaterial(Protocol):
+    """一個圖層自己給的材料：斜牆的 :class:`PlanCornerMaterial`，或分區的 :class:`RectangleZone`。"""
+
+    @property
+    def material(self) -> SurfaceMaterial: ...
+    @property
+    def scattering(self) -> MaterialScattering | None: ...
+
+
 @dataclass(frozen=True)
 class PlanLayerMaterials:
     """每個圖層的材料來源：外框那一面（``box_wall``），或斜牆自己給的那一格（``own``）。"""
 
     box_wall: dict[str, Wall]
-    own: dict[str, PlanCornerMaterial]
+    own: dict[str, OwnMaterial]
 
     @classmethod
-    def of(cls, frame: PlanFrame, layers: Sequence[str],
-           corner_materials: CornerMaterials | None) -> PlanLayerMaterials:
-        given: dict[str, PlanCornerMaterial] = {str(key): value for key, value in (corner_materials or {}).items()}
+    def of(cls, frame: PlanFrame, layers: Sequence[str], corner_materials: CornerMaterials | None,
+           zones: Mapping[str, Sequence[RectangleZone]] | None = None) -> PlanLayerMaterials:
+        """``zones`` 是外框牆名對那一面的矩形分區（只放有矩形的那幾面）；子圖層照區代號取那一區。"""
+        given: dict[str, OwnMaterial] = {str(key): value for key, value in (corner_materials or {}).items()}
         if not set(given) <= set(CORNERS):
             raise ValueError(f"斜牆材質只收四個角名，拿到 {sorted(set(given) - set(CORNERS))}")
         missing = sorted(set(given) - set(layers))
         if missing:
             raise ValueError(f"這幾個角沒有切，不能給斜牆材質：{'、'.join(missing)}")
-        return cls({layer: Wall.from_name(frame.box_wall(layer)) for layer in layers},
-                   {layer: given[layer] for layer in layers if layer in given})
+        box = {layer: Wall.from_name(frame.box_wall(plan_wall_of(layer))) for layer in layers}
+        cells = {wall: {cell.id: cell for cell in items} for wall, items in (zones or {}).items()}
+        for layer in layers:
+            zone = zone_of(layer)
+            if zone is not None:
+                given[layer] = cells[box[layer].wall_name()][zone]
+            elif box[layer].wall_name() in cells and layer not in given:
+                raise ValueError(f"{layer} 在分了區的那一面外框牆上，要自己給材質")
+        return cls(box, {layer: given[layer] for layer in layers if layer in given})
+
+    def _note_key(self, layer: str) -> str:
+        """構造註記記在哪個名下：分區的子圖層併回外框那一面（同長方體那一路），斜牆記在角名下。"""
+        return self.box_wall[layer].wall_name() if zone_of(layer) is not None else layer
+
+    def _label(self, layer: str) -> str:
+        """錯誤訊息裡的名字：分區寫成「外框牆 分區 代號」（同長方體那一路），其餘照圖層名。"""
+        zone = zone_of(layer)
+        return layer if zone is None else f"{self.box_wall[layer].wall_name()} 分區 {zone}"
+
+    def used_walls(self) -> frozenset[Wall]:
+        """真的有圖層照外框那一面取材料的那幾面（分了區的牆與只剩斜牆自己給的不算）。"""
+        return frozenset(wall for layer, wall in self.box_wall.items() if layer not in self.own)
 
     def normal_impedances(self, materials_by_wall: Mapping[Wall, SurfaceMaterial], frequencies_hz: tuple[float, ...], *,
                           density_kg_m3: float, sound_speed_m_s: float,
@@ -71,8 +106,8 @@ class PlanLayerMaterials:
                 rows[layer] = wall_normal_impedances(padded, frequencies_hz, density_kg_m3=density_kg_m3,
                                                      sound_speed_m_s=sound_speed_m_s, notes_by_wall=scratch)[_CARRIER]
             except ValueError as exc:
-                raise ValueError(_renamed(exc, layer)) from exc
-            _merge(notes, layer, scratch.get(_CARRIER, ()))
+                raise ValueError(_renamed(exc, self._label(layer))) from exc
+            _merge(notes, self._note_key(layer), scratch.get(_CARRIER, ()))
         return rows
 
     def random_absorption(self, materials_by_wall: Mapping[Wall, SurfaceMaterial], frequencies_hz: tuple[float, ...], *,
@@ -94,9 +129,9 @@ class PlanLayerMaterials:
                 own = wall_surface_response(padded, frequencies_hz, density_kg_m3=density_kg_m3,
                                             sound_speed_m_s=sound_speed_m_s)
             except ValueError as exc:
-                raise ValueError(_renamed(exc, layer)) from exc
+                raise ValueError(_renamed(exc, self._label(layer))) from exc
             rows[layer] = own.absorption_by_wall[_CARRIER]
-            _merge(notes, layer, own.notes_by_wall.get(_CARRIER, ()))
+            _merge(notes, self._note_key(layer), own.notes_by_wall.get(_CARRIER, ()))
         return rows
 
     def scattering_on_axis(self, scattering_by_wall: Mapping[Wall, WallScattering] | None, frequencies_hz: tuple[float, ...],
@@ -114,7 +149,22 @@ class PlanLayerMaterials:
 
     def materials(self, materials_by_wall: Mapping[Wall, SurfaceMaterial]) -> tuple[SurfaceMaterial, ...]:
         """全部實際用到的材料（能力表分類用）：六面加上斜牆自己給的。"""
-        return (*materials_by_wall.values(), *(item.material for item in self.own.values()))
+        return (*(materials_by_wall[wall] for wall in Wall.all() if wall in self.used_walls()),
+                *(item.material for item in self.own.values()))
+
+
+def plan_wall_materials(materials_by_wall: Mapping[Wall, SurfaceMaterial],
+                        zones_by_wall: ZonesByWall | None) -> dict[Wall, SurfaceMaterial]:
+    """非長方形房間的六面材料（第四刀 d）：有矩形分區時求解輸入的 ``materials_by_wall`` 是空的，整面一區的牆照它的材料，
+    分了區的牆墊那一面第一區的材料——只墊位（六面一起求值的函式要六面齊），不會被任何圖層取用（見 :meth:`used_walls`）。"""
+    if materials_by_wall and set(materials_by_wall) == set(Wall.all()):
+        return dict(materials_by_wall)
+    zones = zones_by_wall or {}
+    missing = [wall.wall_name() for wall in Wall.all() if wall not in materials_by_wall and not zones.get(wall.wall_name())]
+    if missing:
+        raise ValueError(f"這幾面牆沒有材料：{'、'.join(missing)}")
+    return {wall: materials_by_wall[wall] if wall in materials_by_wall else zones[wall.wall_name()][0].material
+            for wall in Wall.all()}
 
 
 def _merge(into: dict[str, tuple[ConstructionNote, ...]] | None, name: str, notes: tuple[ConstructionNote, ...]) -> None:
