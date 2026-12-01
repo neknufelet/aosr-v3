@@ -129,18 +129,28 @@ def design_relative(scheme_id: str) -> Path:
     return Path("designs") / f"{scheme_id}.json"
 
 
-def saved_version(data_dir: Path, scheme_id: str) -> str | None:
-    """方案檔加它的設計檔現在的樣子（兩個檔的位元組雜湊）；方案檔不在回 None。網頁打開時記下、存的時候帶回來核對：
-    兩個分頁開同一份，後存的那頁不准拿開頁時的舊表單蓋掉先存的（Astra 補審 #1443 第 1 條）。"""
-    try:
-        body = (data_dir / "schemes" / f"{scheme_id}.json").read_bytes()
-    except FileNotFoundError:
-        return None
+def read_versioned(data_dir: Path, scheme_id: str) -> tuple[bytes, str]:
+    """方案檔的位元組，加上方案檔與設計檔現在的樣子（兩個檔的位元組雜湊）；方案檔不在丟 FileNotFoundError。
+    內容與版本出自同一次讀檔：呼叫的人在寫入鎖裡叫，打開的那一份跟它的版本才不會一半新一半舊
+    （Astra 再審 #1443 第 1 條：讀內容、再讀一次算版本，中間別的分頁存進去，拿到舊內容配新版本）。
+    設計檔讀不到（權限之類）不擋方案：記成讀不到那個樣子，方案照開、做法那一支自己講讀不到（再審第 9 條）。"""
+    body = (data_dir / "schemes" / f"{scheme_id}.json").read_bytes()
     try:
         extra = (data_dir / design_relative(scheme_id)).read_bytes()
     except FileNotFoundError:
         extra = b""
-    return hashlib.sha256(body + b"\0" + extra).hexdigest()[:24]
+    except OSError:
+        extra = b"\0unreadable"
+    return body, hashlib.sha256(body + b"\0" + extra).hexdigest()[:24]
+
+
+def saved_version(data_dir: Path, scheme_id: str) -> str | None:
+    """方案檔加它的設計檔現在的樣子；方案檔不在回 None。網頁打開時記下、存的時候帶回來核對：
+    兩個分頁開同一份，後存的那頁不准拿開頁時的舊表單蓋掉先存的（Astra 補審 #1443 第 1 條）。"""
+    try:
+        return read_versioned(data_dir, scheme_id)[1]
+    except FileNotFoundError:
+        return None
 
 
 def changed_since(data_dir: Path, scheme_id: str, wanted: str | None) -> JSONResponse | None:
@@ -261,8 +271,9 @@ class DesignHandlers:
                     settings = read_design(self.data_dir, name)
                     # 網頁只看得到每一區的深度上限：房間、每面牆兩層先折進去（對不上方案那幾條照舊用原檔列）。
                     shown = fold_depths(settings, scheme) if settings is not None else DesignSettings(scheme_id=name)
+                    # 版本跟方案那一支同一把鎖裡算：網頁拿兩支的版本對，對不上就是中間有人存過，重讀一次。
                     return JSONResponse({
-                        "design": shown.model_dump(mode="json"),
+                        "design": shown.model_dump(mode="json"), "version": saved_version(self.data_dir, name),
                         "modes": effective_modes(settings, scheme), "mode_words": MODE_WORDS,
                         "problems": mismatches(settings, scheme) if settings is not None else []})
                 settings = DesignSettings.model_validate(body)

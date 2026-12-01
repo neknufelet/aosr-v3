@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import cast
 
@@ -218,4 +219,27 @@ def test_using_a_placement_takes_its_cloud_tilt_but_not_its_old_furniture_list(b
         assert stored["speakers"] == moved
         clouds = [item for item in stored["furniture"] if item["kind"] == "ceiling_cloud"]
         assert len(stored["furniture"]) == 1 and clouds[0]["placement"]["tilt_deg"] == 5.0
+        assert watched.page_errors == []
+
+
+def test_the_cloud_switch_does_not_put_back_a_room_another_tab_just_saved(browser: Browser, tmp_path: Path) -> None:
+    """Astra 再審 #1443 第 3 條：02 開天雲是讀現在那一份 → 問 /api/input-edit → 整份存回去；修前存回去不帶版本，
+    問的路上 01 那一頁把房高存成別的，存回去就把房高改回舊的、兩頁都說存好。現在帶讀的那一份的版本，對不上就不蓋。"""
+    data_dir = _data(tmp_path)
+    path = data_dir / "schemes" / f"{NAME}.json"
+    held: list[Route] = []
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
+        page.route("**/api/input-edit", lambda route: held.append(route), times=1)
+        with page.expect_request("**/api/input-edit"):
+            page.click("#cloud-on")
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["scene"]["room_m"]["Lz"] = round(document["scene"]["room_m"]["Lz"] + 0.4, 6)
+        assert page.request.put(f"{url}/api/schemes/{NAME}", data=document).ok
+        taller = path.read_bytes()
+        held[0].continue_()
+        expect(page.locator("#cloud-message")).to_have_class(re.compile("notice"))
+        expect(page.locator("#cloud-message")).to_contain_text("在別的分頁改過")
+        assert path.read_bytes() == taller, "02 開天雲把 01 剛存的房高蓋回舊的"
         assert watched.page_errors == []
