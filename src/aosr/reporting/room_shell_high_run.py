@@ -228,7 +228,7 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
     at_decay = _impedances(chosen, faces.layers, (DECAY_FREQUENCY_HZ,), density=air.air_density_kg_m3, c=c)
     scattering = _scatterings(chosen, faces.layers, frequencies)
     # 先擋掉算不了的（喇叭貼聽位、材料算不出阻抗），再做吃時間的分格與形狀因子。
-    late = shell_late_geometry(faces, patch_edge_m=patch_edge_m)
+    late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, listener=seat.position)
     speakers = [{"label": f"喇叭 {number}（{speaker.kind}）", "position": list(position),
                  **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
                 for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]

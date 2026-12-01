@@ -9,7 +9,7 @@
 凸出來的那幾面才拿來擋（外殼是凸的時候就只剩造型）。
 繞過板子邊緣的繞射不算（計畫第 9 條，已知限制）。
 
-這一支只做純幾何、只用 numpy；不讀檔、不碰材料與物理。
+這一支只做純幾何、只用 numpy（凸包用 scipy）；不讀檔、不碰材料與物理。
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from typing import TypeAlias
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial import ConvexHull
 
 from aosr.geometry.plan_zones import plan_wall_of
 from aosr.geometry.room_shell import LayerTriangle, RoomShell, _inside_mask
@@ -172,6 +173,20 @@ def _supporting_planes(shell: FloatArray, normals: FloatArray, offsets: FloatArr
     return np.asarray((side >= -tol_m).all(axis=0), dtype=np.bool_)
 
 
+def _raw_supporting_triangles(shell: FloatArray, tol_m: float) -> BoolArray:
+    """外殼每個**原始**三角形：外殼全部頂點都在它自己那個平面朝空氣那一側（差不到 ``tol_m``）嗎。
+
+    合面之後的平面是擬合出來的，幾毫米的淺折（前牆往房內折 3 毫米）會被併成一面、擬合平面又落在折線中間，
+    只看擬合平面會判成凸形、折進來的那一塊牆就不拿來擋，穿牆的直達聲留下來（Astra 補審 #1311-3）。
+    頂點只拿凸包上的那幾個比：離一個平面最遠的頂點一定在凸包上，答案一樣、只是快。
+    """
+    points = np.unique(shell.reshape(-1, 3), axis=0)
+    hull = points[ConvexHull(points).vertices]
+    normals, _areas = _unit_normals(shell)
+    offsets = np.einsum("ij,ij->i", normals, shell[:, 0])
+    return np.asarray((hull @ normals.T - offsets[None, :] >= -tol_m).all(axis=0), dtype=np.bool_)
+
+
 def shell_faces(room: RoomShell, angle_deg: float, offset_m: float, tol_m: float, *,
                 planes_by_layer: bool = False) -> ShellFaces:
     """把房間殼整理成高音那一路要的面；共平面界線用匯入檢查同一組設定。
@@ -205,6 +220,10 @@ def shell_faces(room: RoomShell, angle_deg: float, offset_m: float, tol_m: float
     count = int(plane_of.max()) + 1
     plane_normals, plane_offsets = _fit_planes(corners, plane_of, count)
     supporting = _supporting_planes(shell, plane_normals, plane_offsets, offset_m)
+    # 外殼的平面還要每一個原始三角形本身都撐得住，合面的界線不准把真的凹進來的牆當成平的（#1311-3）。
+    raw_ok = _raw_supporting_triangles(shell, tol_m)
+    for plane in np.unique(plane_of[:len(shell)][~raw_ok]):
+        supporting[plane] = False
     convex = bool(supporting[np.unique(plane_of[:len(shell)])].all())
     # 擋得到東西的：造型的全部三角形，加上外殼躺在「非支撐平面」上的那些（凹進去、凸出來的部分）。
     shell_planes = set(plane_of[:len(shell)].tolist())
