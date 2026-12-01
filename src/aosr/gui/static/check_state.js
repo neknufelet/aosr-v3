@@ -37,13 +37,22 @@ function renderCheckState() {
   const box = document.getElementById("check-state");
   if (!box) return;
   const verdicts = document.body.dataset.step === "03" ? {plan: planVerdict, limits: limitsVerdict()} : {plan: planVerdict};
-  if (Object.values(verdicts).some(verdict => verdict.state === "pending")) {
-    box.dataset.kind = "pending"; box.replaceChildren(); return;
+  // 已經知道的問題先寫（另一半還在路上也寫，不然訊息列藏起來、這裡又空著，原因哪裡都看不到，審查 #1459 第 3 條）；
+  // 沒有已知的問題、還有一半在路上才算檢查中。
+  const bad = Object.entries(verdicts).filter(([, verdict]) => !["ok", "pending"].includes(verdict.state));
+  const show = (kind, parts, sig) => {
+    box.dataset.kind = kind;
+    if (box.dataset.sig === sig) return;  // 字一樣不重建：焦點停在那一顆上的人按 Enter 還按得到（審查 #1459 第 5 條）
+    const focused = box.contains(document.activeElement) ? document.activeElement.id : "";
+    box.dataset.sig = sig;
+    box.replaceChildren(...parts);
+    if (focused) document.getElementById(focused)?.focus({preventScroll: true});
+  };
+  if (!bad.length) {
+    show(Object.values(verdicts).some(verdict => verdict.state === "pending") ? "pending" : "ok", [], "");
+    return;
   }
-  const bad = Object.entries(verdicts).filter(([, verdict]) => verdict.state !== "ok");
-  if (!bad.length) { box.dataset.kind = "ok"; box.replaceChildren(); return; }
-  box.dataset.kind = "problem";
-  const parts = [];
+  const parts = [], sig = [];
   bad.forEach(([name, verdict], index) => {
     const go = document.createElement("button");
     go.type = "button"; go.id = `check-${name}`; go.className = "check-go";
@@ -53,8 +62,9 @@ function renderCheckState() {
     go.onclick = () => goToCheck(name);
     if (index) parts.push("；");
     parts.push(go);
+    sig.push(go.getAttribute("aria-label"));
   });
-  box.replaceChildren(...parts);
+  show("problem", parts, sig.join("\n"));
 }
 // 限制判決裡第一個標紅的地方：照牆的順序（wallNames）找第一面有紅區的牆、那一面第一個紅區；沒有紅區、只有整面紅的，回那一面；
 // 整份方案層級的（設計設定那幾條）沒有牆可指，回 null（捲到第 2 段開頭）。

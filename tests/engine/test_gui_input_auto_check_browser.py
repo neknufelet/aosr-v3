@@ -134,7 +134,8 @@ def test_the_check_button_is_gone_and_the_message_line_sits_in_the_top_bar_behin
         # 第 2 段右欄不寫「限制都沒超過」；限制那一半也真的判過、沒有超過。
         expect(page.locator("#zone-limits-summary")).to_have_count(0)
         assert "限制都沒超過" not in page.locator("body").inner_text()
-        assert page.evaluate("zoneLimitsFresh() && zoneLimits.status === 'checked' && zoneLimits.red === 0")
+        # 01 不等限制（平面圖通過就是 ok）：限制回覆可能還在路上，等它回來再看（審查 #1459 第 8 條）。
+        page.wait_for_function("zoneLimitsFresh() && zoneLimits.status === 'checked' && zoneLimits.red === 0")
         _assert_quiet(watched)
 
 

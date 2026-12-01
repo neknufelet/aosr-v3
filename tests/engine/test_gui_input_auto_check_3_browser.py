@@ -28,7 +28,8 @@ from tests.engine.test_gui_zone_elevation_browser import _write
 from tests.engine._input_step import in_step, show_step
 
 # 平面圖只有一條問題：底列那一行就是那一條原因加「 ▸」，不帶「（共 N 條）」（#1264 IA01c 第三刀）。
-ONE_PLAN_PROBLEM = re.compile(r"^(?!.*（共 )[^；]+ ▸$")
+# 限制那一句（「N 條超過限制」）與「平面圖沒檢查成」不算（審查 #1459 第 7 條）。
+ONE_PLAN_PROBLEM = re.compile(r"^(?!.*（共 )(?!平面圖沒檢查成 ▸$)(?!\d+ 條超過限制 ▸$)[^；]+ ▸$")
 SETTLED = "!inputBusy && document.getElementById('check-state').dataset.kind !== 'pending'"
 
 
