@@ -648,7 +648,7 @@ class GuiHandlers:
         with self.jobs._lock:
             package = self.scheme_archive.archive(name, [])
             return {**package.summary(),
-                    "message": f"已封存方案「{name}」與 {len(package.result_ids)} 筆結果；在下面「已封存」可以整包搬回"}
+                    "message": f"已刪掉方案「{name}」與 {len(package.result_ids)} 筆結果；在「救回刪掉的」可以救回"}
 
     async def archive_preview(self, request: Request) -> Response:
         try:
@@ -669,7 +669,7 @@ class GuiHandlers:
         try:
             package = self.scheme_archive.restore(request.path_params["package_id"])
             return JSONResponse({**package.summary(),
-                                 "message": f"已搬回方案「{package.scheme_id}」與 {len(package.result_ids)} 筆結果"})
+                                 "message": f"已救回方案「{package.scheme_id}」與 {len(package.result_ids)} 筆結果"})
         except (ValueError, OSError) as exc:
             return self._move_error(exc)
 
@@ -704,8 +704,8 @@ class GuiHandlers:
                 label = f"「{item.scheme_id}」" if item else "這一筆結果"
                 if item and item.finished_text != "讀不出":
                     label += f"（{item.finished_text} 算完）"
-                message = (f"已搬回{label}；在「算過的結果與比較」裡可以查看" if restore else
-                           f"已封存{label}；在下面「已封存」可以搬回")
+                message = (f"已救回{label}；在「算過的結果與比較」裡可以查看" if restore else
+                           f"已刪掉{label}；在「救回刪掉的」可以救回")
                 return JSONResponse({"message": message})
         except ResultMoveConflict as exc:
             return _bad(exc, 409)
