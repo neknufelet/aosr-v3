@@ -49,6 +49,11 @@ def _raw(name: str = "whole") -> Scheme:
     return plan_case(name, corners={})
 
 
+def _pin(scheme: Scheme) -> Scheme:
+    return pinned_corner_materials(scheme, capabilities=load_capabilities(config_path("capabilities.toml")),
+                                   directivity=DIRECTIVITY)
+
+
 def _axis(scheme: Scheme) -> tuple[float, ...]:
     assert scheme.scene.low_frequency_axis is not None
     return tuple(low_frequency_axis_frequencies(scheme.scene.low_frequency_axis)[0])
@@ -57,7 +62,7 @@ def _axis(scheme: Scheme) -> tuple[float, ...]:
 def test_pinning_writes_each_cut_corner_from_its_side_wall() -> None:
     """抓：漏寫一面斜牆、寫了沒切的角、取錯那一側的側牆，或側牆填的散射數沒跟過去。"""
     raw = _raw()
-    pinned = pinned_corner_materials(raw)
+    pinned = _pin(raw)
     assert pinned.scene.plan is not None and raw.scene.plan is not None
     corners = pinned.scene.plan.corner_materials or {}
     assert sorted(corners) == ["back_left", "back_right"]
@@ -76,17 +81,17 @@ def test_pinning_writes_each_cut_corner_from_its_side_wall() -> None:
         assert item.scattering.source == SIDE_WALL_SCATTERING_SOURCE
     # 兩面側牆不同：兩面斜牆各跟自己那一側。
     assert corners["back_left"] != corners["back_right"]
-    assert pinned_corner_materials(pinned) is pinned
+    assert _pin(pinned) is pinned
 
 
 def test_pinning_leaves_given_corners_and_box_rooms_alone() -> None:
     """抓：蓋掉使用者自己給的斜牆材質，或長方體也被改（方案檔雜湊與替身格子代號會跟著變）。"""
     given = plan_case("whole")
-    assert pinned_corner_materials(given) is given
+    assert _pin(given) is given
     box = cases.scheme_case("whole")
-    assert pinned_corner_materials(box) is box
+    assert _pin(box) is box
     one = plan_case("whole", corners={"back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1300.0}}})
-    pinned = pinned_corner_materials(one)
+    pinned = _pin(one)
     assert pinned.scene.plan is not None and one.scene.plan is not None
     corners = pinned.scene.plan.corner_materials or {}
     assert corners["back_left"] == (one.scene.plan.corner_materials or {})["back_left"]
@@ -98,7 +103,7 @@ def test_pinning_keeps_every_number() -> None:
 
     早期、晚期、殘響、反射照正式管線整條比（有限元素注入同一份聲壓）；有限元素那一路比斜牆阻抗列跟側牆的逐位相同。"""
     raw = _raw()
-    pinned = pinned_corner_materials(raw)
+    pinned = _pin(raw)
     pressure = np.ones((2, len(raw.receiver_set.points), len(_axis(raw))))
     before, total_before = cases.numpy_costs(cases.numpy_result(raw, pressure))
     after, total_after = cases.numpy_costs(cases.numpy_result(pinned, pressure))
