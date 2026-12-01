@@ -231,11 +231,13 @@ def test_editing_after_calculation_marks_result_stale(tmp_path: Path, browser: B
         assert first.rsplit("/", 1)[1] not in finished and "/" not in finished and ".json" not in finished
         assert in_step(page, "#result-stale").is_hidden()
         # 訊息叫人「按」查看結果頁，它就要長得像按鈕：跟結果清單的「查看」同一種樣子，沒有底線。
+        # 清單在 04、連結在 03（#1264 IA01c 第三刀 b）：各在自己那一步量，不量藏著的那一個。
         open_results(page)
         page.locator("#results-list tr a").first.wait_for()
-        look = in_step(page, "#result-link").evaluate(BUTTON_LOOK_JS)
-        assert look[5] == "none" and look == page.locator("#results-list tr a").first.evaluate(BUTTON_LOOK_JS)
+        listed = page.locator("#results-list tr a").first.evaluate(BUTTON_LOOK_JS)
         close_results(page)
+        look = in_step(page, "#result-link").evaluate(BUTTON_LOOK_JS)
+        assert look[5] == "none" and look == listed
         reveal(page, "#speaker-left-x").fill("1.7")
         assert in_step(page, "#result-stale").is_visible()
         assert in_step(page, "#result-link").get_attribute("href") == first
