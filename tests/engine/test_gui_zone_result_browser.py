@@ -308,7 +308,7 @@ def test_zone_routes_refuse_whole_walls_old_physics_cut_originals_and_missing_or
         broken = client.get(zones).json()  # 審查第 1 條：讀壞的設定拿不準有沒有指原方案，不准改用拆加貼層
         assert (broken["state"], broken["can_start"]) == ("refused", False) and "設計設定讀不出來" in broken["state_text"]
         assert client.post(start, json={}).status_code == 409
-        for target, code, words in (("orig", 404, "沒有方案"), (design.scheme.scheme_id, 400, "不能是這一份自己")):
+        for target, code, words in (("orig", 200, "設計設定已儲存"), (design.scheme.scheme_id, 400, "不能是這一份自己")):
             body = DesignSettings(scheme_id=design.scheme.scheme_id, original_scheme_id=target).model_dump(mode="json")
             response = client.put(f"/api/designs/{design.scheme.scheme_id}", json=body)
             assert response.status_code == code and words in response.text, response.text

@@ -51,7 +51,7 @@ from aosr.gui.labels import RESULT_WAITING_TEXT, label_tables
 from aosr.gui.material_curves import material_curve_routes, range_check
 from aosr.gui.material_editor import material_routes
 from aosr.gui.params_view import params_routes
-from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, edit_input, input_defaults, input_preview
+from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, edit_input, input_defaults, input_preview, on_hard_walls
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.result_list import ResultList, ResultSummary
 from aosr.gui.zone_design import design_routes
@@ -170,8 +170,7 @@ def _problems_response(problems: tuple[SchemeProblem, ...], document: object) ->
     return JSONResponse({"problems": plain_problems(problems, document)}, status_code=422)
 
 
-# 輸入頁「範本」選單的兩份：第二階段的參考房、第一階段的六面 30ρc 全向聲源範本（#558）。
-# 參考房給網頁用置中那份（兩支喇叭的中線在房間正中，#1276）；考卷與計算身分用的原檔不動。
+# 輸入頁「範本」選單的兩份：第二階段的參考房（網頁用置中那份，#1276；考卷與計算身分用的原檔不動）、第一階段的六面 30ρc 範本（#558）。
 TEMPLATES = {"reference": "scheme_reference_room_centred.json", "stage_one": "scheme_stage_one_template.json"}
 
 
@@ -424,6 +423,7 @@ class GuiHandlers:
             return _bad(ValueError(f"不認得的範本：{name}"))
         loaded: object = json.loads((repo_root() / "blueprint" / TEMPLATES[name]).read_text(encoding="utf-8"))
         scheme = Scheme.model_validate(loaded)
+        scheme = on_hard_walls(scheme) if name == "reference" and request.query_params.get("new") == "1" else scheme  # 開新房間
         # 峰谷配對容差：同種的兩個峰（或兩個谷）中心頻率相差不超過它就算同一個，
         # 左右聲道之間（src/aosr/scoring/channel_matching.py::_matched_features）與
         # 座位之間（src/aosr/scoring/listening_area.py::_matched_pairs）都用它；

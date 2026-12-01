@@ -72,6 +72,7 @@ function openingChoices(wall) {
 // 一區換成那一筆門窗：整份方案照 walls.js 同一條路送。方案在 changeInputScheme 等完自動存檔之後才拿（Astra 審 12-01 第 2 條：
 // 先拿的話，算過的房間正自動另存成新名字時，送去換的是舊名字那一份，表單被切回舊名、之後存檔被拒）。
 async function setZoneMaterial(wall, id, entry) {
+  if (!await idle()) return false;
   if (!await changeInputScheme(async () => {
     const document = wallDocument();
     const zone = document.scene.surface_zones_by_wall[wall]?.find(item => item.id === id);
@@ -161,6 +162,7 @@ async function cutOpening(wall, boxes, added = null) {
   return false;
 }
 async function moveOpening(wall, id, place) {
+  if (!await idle()) return false;
   const {box, problem} = placedBox(wall, id, place);
   if (problem) { openingSaid(problem); renderInitialMaterials(); return; }
   openingSaid("");
@@ -168,12 +170,14 @@ async function moveOpening(wall, id, place) {
   renderInitialMaterials();
 }
 async function removeOpening(wall, id) {
+  if (!await idle()) return false;
   openingSaid("");
   await cutOpening(wall, cuts().drawnBoxes(wall).filter(item => item.id !== id));
   renderInitialMaterials();
 }
 // 加一個：門靠左邊、貼地；窗置中、離地 0.9 公尺。放不下就照牆的大小縮。那裡已經有門窗就往右挪到它右邊 30 公分試，都放不下才講。
 async function addOpening(wall, entry) {
+  if (!await idle()) return false;
   const [width, height] = geometry().wallSize(wall);
   const door = entry.label.includes("門");
   const size = [Math.min(door ? 0.9 : 1.2, width), Math.min(door ? 2.1 : 1.2, height)];
@@ -273,15 +277,26 @@ function picker(group, now) {
   return list;
 }
 // 換初始材質：那一面原本是初始材質的每一區都換（沒圈的、交給搜尋的、貼上去那幾層背後的牆）；門窗與指定直接取代的區不動。
+// 自動存檔那一下拿著鎖：等它放開再做，不默默吞掉這一下（老闆 12-01：換了牆再換天花，天花沒變）。
+// 回 false＝等的期間打開了別份方案（開檔才會讓 zoneDesignGeneration 加一，一般編輯與自動另存不會）：這一下是按給上一份的，不套到新的那份
+// （Astra 審介面包二第 2 條）。
+async function idle() {
+  const generation = zoneDesignGeneration;
+  while (inputBusy) await new Promise(resolve => setTimeout(resolve, 50));
+  return generation === zoneDesignGeneration;
+}
 async function change(group, entry) {
-  if (inputBusy) return;
+  if (!await idle()) return false;
   const document = wallDocument();
   for (const wall of group.walls) {
     const before = wallBase(wall);
     const after = entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[wall]};
     for (const zone of document.scene.surface_zones_by_wall[wall]) {
       // 指定材料的區（門、窗或自己選的那一筆）就算剛好跟初始材質一樣也不動；換掉的區散射照新材料（沒帶就拿掉舊的）。
-      const assigned = zoneDesign?.zones?.[wall]?.[zoneKey(zone)]?.mode === "fixed";  // 明寫指定的才算（沒設過的照舊換）
+      // 明寫指定的才算（沒設過的照舊換）。只管一面的那一列（地板、天花）按下去就是要換那一面：整面一區一定換（老闆 12-01：天花整面寫著指定，
+      // 換不動）；「牆 4 面」那一列不蓋 03 給單面牆整面寫的指定（Astra 審介面包二第 1 條）。
+      const whole = zone.area !== "rectangle" && group.walls.length === 1;
+      const assigned = !whole && zoneDesign?.zones?.[wall]?.[zoneKey(zone)]?.mode === "fixed";
       if (!assigned && sameMaterial(zone.material, before)) {
         zone.material = structuredClone(after);
         if (entry?.scattering) zone.scattering = structuredClone(entry.scattering); else delete zone.scattering;
