@@ -196,6 +196,11 @@ def test_the_over_limit_button_keeps_its_focus_and_stays_on_03_when_going_back(t
         page.locator("#check-limits").focus()
         page.evaluate("renderCheckState()")
         assert page.evaluate("document.activeElement?.id") == "check-limits"
+        # 又檢查一次：中間「檢查中」那一下字收掉，結果回來同一顆還在，焦點放回去（不掉在頁面本身）。
+        page.evaluate("() => { staleZoneLimits(); refreshZoneLimits(); }")
+        page.wait_for_function(SETTLED)
+        expect(page.locator("#check-state")).to_have_text(OVER)
+        assert page.evaluate("document.activeElement?.id") == "check-limits"
         page.go_back()
         expect(page.locator("body")).to_have_attribute("data-step", "01")
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
