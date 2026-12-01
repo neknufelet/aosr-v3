@@ -151,10 +151,11 @@ def test_floor_area_uses_the_plan_area() -> None:
     (lambda: with_plan(plan_document(side=(0.3, 0.0))), lambda: layout_for(front_wall="xL"), "前牆要跟房間平面的前牆一樣"),
     (lambda: with_plan(plan_document(side=(0.3, 0.0), right=(0.0, 0.0))),
      lambda: plan_layout({"side_back_inset_m": {"low": 0.0, "high": 1.0}}), "只做左右對稱"),
-    # 搜房型時候選平面不帶斜牆材質，算出來會跟專案不是同一間：建目錄前就擋（#1445 審查）。
+    # 搜房型時候選平面不帶斜牆材質，算出來會跟專案不是同一間：建目錄前就擋（#1445 審查）。第一階段一律不收斜牆
+    # 自己的材質（#1453 回頭審），所以先被第一階段的前提擋下。
     (lambda: with_plan(plan_document(back={"along_end_m": 0.8, "along_side_m": 0.8}) | {"corner_materials": {
         "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}),
-     lambda: plan_layout({"back_corner_side_m": {"low": 0.7, "high": 0.9}}), "房型搜尋還不收斜牆自己的材質"),
+     lambda: plan_layout({"back_corner_side_m": {"low": 0.7, "high": 0.9}}), "第一階段不收斜牆自己的材質"),
 ])
 def test_store_refuses_mismatched_plan(tmp_path: Path, project: Callable[[], Scheme],
                                        layout: Callable[[], LayoutSettings], message: str,
@@ -245,11 +246,14 @@ def test_search_builds_each_candidate_plan_and_never_solves_short_walls(
 # ── 審查修補（#1411 codex 審查五條）：搜尋判合法的，算的入口也要收；建目錄前的預檢照平面量。──
 
 
-def test_seat_on_a_plan_wall_is_legal_for_search_and_solver() -> None:
-    """兩面側牆前後各推 0.25 m：前面座位轉到 (6.3, 2.05)，剛好貼在後牆上。長方形一向收閉區間，平面也一樣。"""
+def test_seat_on_a_plan_wall_is_legal_for_room_search_only() -> None:
+    """兩面側牆前後各推 0.25 m：前面座位轉到 (6.3, 2.05)，剛好貼在後牆上。
+
+    搜房型（第一階段，只有低頻有限元素）收閉區間，跟長方形一樣；第二階段起反射走房間殼，點要離面，預篩跟反射求解
+    同一個判定都擋（#1449 回頭審：以前預篩收下、算的時候才丟錯，整場搜尋記成失敗）。"""
     from aosr.config.capabilities import load_capabilities
     from aosr.config.paths import config_path
-    from aosr.reporting.validation import checked_inputs
+    from aosr.reporting.validation import SchemeValidationError, check_clear_of_shell, checked_inputs
     from aosr.search.layout import to_scheme
     from tests.engine._directivity import DIRECTIVITY
 
@@ -258,9 +262,13 @@ def test_seat_on_a_plan_wall_is_legal_for_search_and_solver() -> None:
                          listening_distance_m={"low": 0.5, "high": 6.0})
     placed = place(project, chosen, LayoutParams(1.2, 1.2, 5.0))
     assert max(seat.x for _, seat in placed.receivers) == pytest.approx(6.3, abs=1e-12)
-    assert check(project, chosen, placed) == ()
-    checked_inputs(to_scheme(project, placed, "boundary"), capabilities=load_capabilities(
+    assert check(project, chosen, placed, shell_clearance=False) == ()
+    scheme = to_scheme(project, placed, "boundary")
+    checked_inputs(scheme, capabilities=load_capabilities(
         config_path("capabilities.toml")), directivity=DIRECTIVITY, allow_plan=True)
+    assert [item.reason for item in check(project, chosen, placed)] == [Reason.SEAT_OUTSIDE_ROOM]
+    with pytest.raises(SchemeValidationError, match="貼在牆、地板或天花上"):
+        check_clear_of_shell(scheme)
 
 
 @pytest.mark.parametrize("endpoint", [0.0, 1.0])
