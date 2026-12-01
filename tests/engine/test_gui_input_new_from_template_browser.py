@@ -237,7 +237,7 @@ def test_an_empty_folder_shows_only_the_start_card_and_is_ready_once_the_new_sch
         expect(page.locator("#empty-start h2")).to_have_text("從一份範本開始")
         expect(page.locator("#empty-title")).to_have_text("還沒有開任何方案")
         expect(page.locator("#empty-title")).to_be_visible()
-        for gone in ("#show-results", "#scheme-section", "#wall-section", "#input-footer",
+        for gone in ("#scheme-section", "#wall-section", "#input-footer",
                      "#save-state", "#save-id", "#scheme-menu-button", "#messages", "#empty-archived", "#new-scheme-cancel",
                      "#nav-zones"):
             expect(page.locator(gone)).to_be_hidden()
@@ -249,7 +249,7 @@ def test_an_empty_folder_shows_only_the_start_card_and_is_ready_once_the_new_sch
         page.evaluate(_WATCH_READY)
         new_from_template(page, "first-room")
         assert page.evaluate("window.readyAt") == [["first-room", True, None]]
-        for back in ("#show-results", "#scheme-section", "#wall-section", "#input-footer", "#scheme-menu-button"):
+        for back in ("#scheme-section", "#wall-section", "#input-footer", "#scheme-menu-button"):
             expect(in_step(page, back)).to_be_visible()  # 牆與頁底住在 03 貼什麼（#1342），換過去看
         expect(page.locator("#empty-start")).to_be_hidden()
         assert page.locator("#template-box").evaluate("(box, form) => box.contains(form)", page.locator("#new-scheme").element_handle())
@@ -273,14 +273,14 @@ def test_the_empty_screen_shows_archived_schemes_and_a_restored_one_opens_straig
         page = watched.page
         _empty_start(page)
         archived = page.locator("#empty-archived")
-        expect(archived).to_have_text("看已封存的方案（2 份）")
+        expect(archived).to_have_text("救回刪掉的方案（2 份）")
         archived.click()
         expect(page.locator("#results-panel")).to_be_visible()
         expect(page.locator("#archived")).to_have_attribute("open", "")
         row = page.locator('#archived-packages-list tr[data-scheme-id="kept"]')
         expect(row).to_be_visible()
         page.evaluate(_WATCH_READY)
-        row.get_by_role("button", name="搬回").click()
+        row.get_by_role("button", name="救回").click()
         page.wait_for_function("openedId === 'kept' && document.body.dataset.inputReady === 'true'")
         page.wait_for_function(UNLOCKED)
         assert page.evaluate("window.readyAt") == [["kept", True, None]]
@@ -298,7 +298,7 @@ def test_a_link_to_a_scheme_that_is_not_there_on_an_empty_folder(tmp_path: Path,
         expect(page.locator("#empty-start")).to_be_visible()
         # #1265 單元 5c 第二趟（設計洞 5）：那一句搬到空畫面卡片上；頂條「打開」旁邊不寫也藏著（「換一個方案」那顆在空畫面看不到）。
         expect(page.locator("#empty-list-note")).to_have_text(
-            "沒有打開「ghost」：已存的方案裡沒有這一份（可能封存了或改了名字）。")
+            "沒有打開「ghost」：已存的方案裡沒有這一份（可能刪掉了或改了名字）。")
         expect(page.locator("#open-note")).to_have_text("")
         expect(page.locator("#open-note")).to_be_hidden()
         expect(page.locator("#scheme-section")).to_be_hidden()

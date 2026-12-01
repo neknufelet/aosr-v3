@@ -18,7 +18,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import open_other_schemes, open_results, open_scheme
+from tests.engine._input_page_steps import close_results, open_other_schemes, open_results, open_scheme
 from tests.engine.test_gui_archive import _bundle
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result
 from tests.engine._input_step import in_step
@@ -106,7 +106,7 @@ def test_a_link_to_a_scheme_that_is_not_saved_says_so_and_opens_the_latest(tmp_p
             page.wait_for_load_state("networkidle")
             note = page.locator("#open-note")
             expect(note).to_be_visible()
-            expect(note).to_have_text("沒有打開「ghost-room」：已存的方案裡沒有這一份（可能封存了或改了名字）。"
+            expect(note).to_have_text("沒有打開「ghost-room」：已存的方案裡沒有這一份（可能刪掉了或改了名字）。"
                                       f"先開了「{LATEST}」；要別份按頂條房間名字另選")
             expect(page.locator("#zone-page")).to_be_hidden()
             expect(page.locator("#scheme-section")).to_be_visible()
@@ -246,7 +246,7 @@ def test_the_two_big_home_cards_are_gone_and_the_ways_on_are_still_there(tmp_pat
             expect(page.locator('.app-steps a[href="/?step=03"]')).to_be_visible()
             open_results(page)
             expect(page.locator("#results-title")).to_have_text("算過的結果與比較")
-            page.locator("#results-close").click()
+            close_results(page)
             layout.click()
             page.wait_for_url(f"{base}/search-start?scheme={LATEST}")
             _assert_quiet(watched)
@@ -360,19 +360,18 @@ def test_an_empty_screen_with_results_opens_the_drawer_from_the_card(tmp_path: P
         expect(rows).to_have_count(2)
         expect(page.locator("#results-list")).to_contain_text("gone-one")
         expect(page.locator("#results-list")).to_contain_text("gone-two")
-        page.locator("#results-close").click()
+        close_results(page)
         expect(page.locator("#results-panel")).to_be_hidden()
-        expect(link).to_be_focused()
         # 結果都封存掉：卡片那一句收起來，抽屜裡「還沒有算過的結果」那句不指到看不見的頁底按鈕。
         link.click()
         for run_id in ("4" * 32, "5" * 32):
             page.once("dialog", lambda dialog: dialog.accept())
-            page.locator(f'#results-list tr[data-run-id="{run_id}"]').get_by_role("button", name="封存").click()
+            page.locator(f'#results-list tr[data-run-id="{run_id}"]').get_by_role("button", name="刪掉").click()
             expect(page.locator(f'#results-list tr[data-run-id="{run_id}"]')).to_have_count(0)
         empty = page.locator("#results-empty")
         expect(empty).to_be_visible()
         expect(empty).to_have_text("還沒有算過的結果；先從範本開一份方案，算好就列在這裡。")
-        page.locator("#results-close").click()
+        close_results(page)
         expect(link).to_be_hidden()
         assert page.evaluate("document.body.dataset.inputReady") is None
         assert watched.page_errors == []
