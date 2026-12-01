@@ -829,3 +829,16 @@ def test_settings_have_candidates_section() -> None:
     assert set(settings.candidates.model_dump()) == {"max_per_round", "improvement_threshold", "max_rounds",
                                                      "max_evaluations"}
     assert _with_candidates(max_rounds=settings.candidates.max_rounds + 1).fingerprint != settings.fingerprint
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_projection_accepts_a_corner_that_sits_exactly_on_the_depth_limit(dtype: type[np.floating]) -> None:
+    """抓 5 cm 棉＋20 cm 空腔、總深上限 25 cm 這種剛好貼上限的角：開跑的可行判準（加法）收，投影卻用減法
+    0.25 − 0.20 ＝ 0.04999999999999999 判成「跟盒界沒有交集」拋錯（#1224 審查）。投完要落在那個角、而且可行。"""
+    low, high = np.asarray([0.05, 0.20], dtype=dtype), np.asarray([0.1, 0.25], dtype=dtype)
+    limit = gradient_search.DepthLimit(0, 1, 0.25)
+    top = dtype(0.25)
+    assert low[0] + low[1] <= top  # 這個角本身可行（跟 is_feasible 同一條加法）
+    projected = gradient_search.project_to_limits(np.asarray([0.1, 0.25], dtype=dtype), low, high, (limit,))
+    assert projected.dtype == dtype and projected[0] == low[0] and projected[1] == low[1]
+    assert projected[0] + projected[1] <= top
