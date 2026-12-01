@@ -1543,8 +1543,12 @@ async function checkPlan(sent, latest, settle, auto, quiet) {
   if (!response.ok) {
     shownPlan = plan.plan ?? null;
     if (shownPlan) drawShownPlan();
-    else for (const name of ["plan-xy", "plan-xz", "zoom-xy", "zoom-xz", "plan-legend", "plan-detail"])
-      $(name).replaceChildren();
+    else {
+      for (const name of ["plan-xy", "plan-xz", "zoom-xy", "zoom-xz", "plan-legend", "plan-detail"])
+        $(name).replaceChildren();
+      // 圖清掉了：3D 與圖上擺家具那一層照樣聽 plan-drawn（plan 是 null），不留舊的家具。
+      $("plan-xy").dispatchEvent(new CustomEvent("plan-drawn", {bubbles: true, detail: {plan: null}}));
+    }
     planProblems = plan.problems ? problemLines(plan.problems) : (plan.error || "圖面檢查失敗");
     if (!quiet()) {
       say(planProblems, "notice", !auto);

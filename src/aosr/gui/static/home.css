@@ -658,9 +658,10 @@ svg.draggable g[data-keys^="speaker:"],svg.draggable g[data-keys*="receiver:"]{c
 #add-furniture-menu button:disabled{color:var(--soft);opacity:.55}
 #furniture-editor{border-left:0;padding-left:0}
 .furniture-fields:not(.picked){display:none}
-#furniture-picked{display:flex;align-items:center;gap:.4rem;margin:.25rem 0 0}
-#furniture-picked[hidden],#furniture-pick-hint[hidden]{display:none}
-#furniture-picked strong{flex:1;font-weight:600}
+#furniture-list,#furniture-picked{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:.25rem 0 0}
+#furniture-list[hidden],#furniture-picked[hidden],#furniture-pick-hint[hidden]{display:none}
+#furniture-list button[aria-pressed=true]{background:linear-gradient(135deg,var(--bg) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
+#furniture-picked{justify-content:flex-end}
 #furniture-pick-hint{font-size:.8125rem;margin:.25rem 0 0}
 #furniture-editor .furniture-fields{border-top:0;padding:.4rem 0 .2rem}
 #plan-xy g[data-furniture]{cursor:move}

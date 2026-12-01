@@ -181,17 +181,18 @@ function drawRoom3d() {
     const spec = (drawn.furniture || []).find(entry => entry.furniture_id === item.id);
     stroke(furnitureLines(item, spec, from), soft, 1);
   }
-  const desks = pieces.filter(item => item.kind === "desk");
+  // 喇叭放桌面而且真的站在一張桌（書桌或茶几）的頂面上（平面蓋得到、箱底等於桌頂）：桌子上面畫過了，不另畫小桌面。
+  const tables = pieces.filter(item => item.kind === "desk" || item.kind === "coffee_table");
   for (const [id, speaker] of placed) {
     const where = [speaker.x, speaker.y, speaker.z];
-    const onDesk = desks.some(item => inside(item.polygon, where));
+    const onDesk = tables.some(item => inside(item.polygon, where) && Math.abs(cabinetBottom(where, setup) - item.top_m) < 0.02);
     stroke(speakerLines(where, seat, setup, onDesk), ink, 1.2);
     const [x, y] = at([speaker.x, speaker.y, cabinetBottom(where, setup) + (setup?.cabinet || BOOKSHELF).height_m + 0.12]);
     const role = drawn.channel_group?.channels?.find(channel => channel.speaker_id === id)?.role;  // 左右照聲道，不照代號
     g.fillStyle = ink; g.fillText(role === "left" ? "左" : role === "right" ? "右" : id, x, y);
   }
-  // 坐沙發（聆聽姿勢）就不另畫椅子；沒有沙發或座椅（工作姿勢）畫預設那張椅子。
-  if (!pieces.some(item => item.kind === "sofa" || item.kind === "chair")) stroke(chairLines(seat, from), ink, 1.2);
+  // 主位坐在沙發或座椅上（平面蓋得到主位）就不另畫椅子；沒有（工作姿勢、沙發擺在別處）畫預設那張椅子。
+  if (!pieces.some(item => (item.kind === "sofa" || item.kind === "chair") && inside(item.polygon, seat))) stroke(chairLines(seat, from), ink, 1.2);
   // 主位畫成一顆頭：圓、兩邊耳朵、底下一道肩膀（老闆 11-30：不要靶心）。耳朵就是程式量聲音的那一點的高度。
   const head = headParts(seat, from);
   stroke(head.shoulders, ink, 1.2);
@@ -229,7 +230,7 @@ window.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("resize", drawRoom3d);
   // 開頁時畫布還藏著（量不到寬度就不畫）：等它真的有大小再畫一次（01 開頁先看 3D）。
   new ResizeObserver(() => drawRoom3d()).observe(canvas);
-  // 平面圖每畫一次（改了任何一格、自動檢查回來）家具位置可能變了：記下那一份、3D 跟著重畫。
+  // 平面圖每畫一次（改了任何一格、自動檢查回來）家具位置可能變了：記下那一份、3D 跟著重畫；圖畫不出來（plan 是 null）就先不畫家具。
   document.addEventListener("plan-drawn", event => {
     if (event.target.id !== "plan-xy") return;
     planShown = event.detail.plan;

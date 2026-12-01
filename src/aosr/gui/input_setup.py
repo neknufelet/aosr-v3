@@ -489,12 +489,8 @@ def input_preview(document: dict[str, object], capabilities: CapabilityTable,
                     heights[identifier] = str(plain_problems((problem,), document)[0]["text"])
     coordinates: dict[str, str] = {}
     hint = ""
-    facing: list[float] | None = None
     try:
         scheme = Scheme.model_validate(document)
-        # 圖上拖跟著主位的家具：位移換回「前方、左方」要用的面向，照家具換算那一條（project_facing），頁面不自己猜。
-        if scheme.furniture:
-            facing = list(project_facing(scheme))
         for item in absolute_furniture(scheme) or ():
             x, y, z = item.bottom_center_m
             coordinates[item.furniture_id] = f"房間底面中心：x {x:.12g}、y {y:.12g}、z {z:.12g} 公尺"
@@ -505,7 +501,7 @@ def input_preview(document: dict[str, object], capabilities: CapabilityTable,
         pass
     open_areas = material_open_area_texts(document)
     return {**({"open_area_texts": open_areas} if open_areas else {}),
-            "readonly": readonly, "coordinates": coordinates, "height_problems": heights, "facing": facing,
+            "readonly": readonly, "coordinates": coordinates, "height_problems": heights,
             "placement_warnings": placement_warnings(document),
             "furniture_items": furniture_items, "furniture_controls": controls,
             "field_values": input_field_values(document),
