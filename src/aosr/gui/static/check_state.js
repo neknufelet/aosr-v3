@@ -33,6 +33,7 @@ function checkPartWords(name, verdict) {
   const part = CHECK_PARTS[name];
   return verdict.state === "problem" ? part.problem(verdict) : part.error;
 }
+let checkFocusLost = "";  // 檢查中把字收掉那一下，焦點本來在哪一顆（check-plan／check-limits）
 function renderCheckState() {
   const box = document.getElementById("check-state");
   if (!box) return;
@@ -46,7 +47,11 @@ function renderCheckState() {
     const focused = box.contains(document.activeElement) ? document.activeElement.id : "";
     box.dataset.sig = sig;
     box.replaceChildren(...parts);
-    if (focused) document.getElementById(focused)?.focus({preventScroll: true});
+    // 焦點在那一顆字上時又檢查一次（中間「檢查中」那一下字收掉、焦點掉回頁面本身）：結果回來同一顆還在，就放回去。
+    if (kind === "pending") { if (focused) checkFocusLost = focused; return; }
+    const want = focused || (document.activeElement === document.body || document.activeElement === null ? checkFocusLost : "");
+    checkFocusLost = "";
+    if (want) document.getElementById(want)?.focus({preventScroll: true});
   };
   if (!bad.length) {
     show(Object.values(verdicts).some(verdict => verdict.state === "pending") ? "pending" : "ok", [], "");
