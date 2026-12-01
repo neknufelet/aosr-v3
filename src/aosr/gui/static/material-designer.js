@@ -557,6 +557,9 @@ async function recoverCreate() {
   if (found && !found.builtin && comparableEntry(found.entry) === comparableEntry(uncertainCreate)) {
     if (!isNew) return found;  // 換種類另存的複本已在檔內，畫面仍編輯原草稿；帶著它的版本改回去。
     openedEntry = found.entry;
+    // 找回的那一筆的版本也要記：改名重送照它核對（Astra 審第三批第 1 條：修前沒記，重送不帶版本，
+    // 另一分頁剛存的被蓋回去、剛刪的被建回來）。
+    openedVersion = found.version ?? null;
     isNew = false;
   }
   uncertainCreate = null;

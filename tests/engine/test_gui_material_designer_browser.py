@@ -860,6 +860,45 @@ def test_lost_create_response_updates_same_entry_after_rename(tmp_path: Path, br
         assert list(entries) == [first] and entries[first]["label"] == "斷線後改名"
 
 
+
+@pytest.mark.parametrize("elsewhere", ["saved", "deleted"])
+def test_a_recovered_create_renamed_after_another_tab_changed_it_is_refused(tmp_path: Path, browser: Browser,
+                                                                            elsewhere: str) -> None:
+    """Astra 審第三批第 1 條（12-01）：新增寫進去了、回覆丟了；另一分頁接著把那一筆改存（或刪掉），這一頁改名再存。
+    修前找回那一筆時沒記它的版本，改名重送不帶版本，把另一分頁的改動蓋回去（刪掉的建回來）。現在擋下、照講。"""
+    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
+        page = watched.page
+        _add(page, "porous")
+
+        def lose_reply(route: Route) -> None:
+            assert route.fetch().ok
+            route.abort()
+
+        page.route("**/api/materials/*", lose_reply, times=1)
+        page.locator("#save").click()
+        expect(page.locator("#save-message")).not_to_be_empty()
+        first, = _stored(page, base)
+        newer = dict(_stored(page, base)[first], label="另一分頁改的")
+
+        def change_after_the_check(route: Route) -> None:
+            """這一頁核對上次存檔的那一次清單：讀到那一筆之後、改名送出之前，另一分頁才改存（或刪掉）。"""
+            listed = route.fetch()
+            if elsewhere == "saved":
+                assert page.request.put(f"{base}/api/materials/{first}", data=newer).ok
+            else:
+                assert page.request.post(f"{base}/api/materials/{first}/delete", data={}).ok
+            route.fulfill(response=listed)
+
+        page.route("**/api/materials", change_after_the_check, times=1)
+        page.locator("#name").fill("斷線後改名")
+        page.locator("#save").click()
+        expect(page.locator("#save-message")).to_contain_text("在別的分頁改過或刪掉了")
+        entries = _stored(page, base)
+        if elsewhere == "saved":
+            assert entries[first]["label"] == "另一分頁改的"
+        else:
+            assert first not in entries, "刪掉的那一筆被建回來了"
+
 def test_tuning_invalid_choices_initial_and_total_depths_stop_put(tmp_path: Path, browser: Browser) -> None:
     with _designer(tmp_path, browser) as (page, base):
         assert page.request.put(f"{base}/api/materials/woven_sample", data=_tuning_sample()).ok
