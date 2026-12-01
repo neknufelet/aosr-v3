@@ -68,6 +68,14 @@ def test_slanted_walls_are_fixed_patches_with_their_own_material(measured: dict[
     assert np.any(np.abs(swapped-actual) > _tolerances(np.asarray(record['reference'], dtype=float)))
 
 
+def test_gpu_wrapper_feeds_the_slanted_wall_arrays_as_dynamic_arguments(measured: dict[str, object]) -> None:
+    """抓：照裝置包裝的規則（score_array_names）把斜牆兩欄當動態入參餵進去後算式變了，或兩欄沒進動態入參、悄悄嵌進編譯圖。"""
+    record = _record(measured, 'whole')
+    assert record['dynamic_names'] == ['fixed_normal', 'fixed_late_alpha']
+    expected = np.asarray(record['compiled'], dtype=float)
+    assert np.all(np.abs(np.asarray(record['dynamic'], dtype=float)-expected) <= _tolerances(expected))
+
+
 def test_both_totals_gradient_matches_central_difference(measured: dict[str, object]) -> None:
     """抓：房間殼那一路任何一段斷梯度（分區、斜牆接在設計面片後面）；交接權重照設計不帶導數，所以這一題硬切。"""
     record = cast(dict[str, object], measured['gradients'])

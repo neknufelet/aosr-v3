@@ -14,6 +14,7 @@ import numpy as np
 
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
+from aosr.gradient.six_category_gpu import double_precision_score_arrays, score_array_names
 from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring.six_category_jax import SixCategoryConstants, build_constants, six_category_costs
@@ -56,8 +57,12 @@ def measure(name: str) -> dict[str, object]:
     reference = cases.numpy_result(scheme, np.asarray(inputs[4]))
     values, total = cases.numpy_costs(reference)
     swapped = six_category_costs(c._replace(fixed_normal=c.fixed_normal[::-1], fixed_late_alpha=c.fixed_late_alpha[::-1]), *inputs)
+    names = score_array_names(c)
+    dynamic = jax.jit(lambda arrays, *args: six_category_costs(c._replace(**dict(zip(names, arrays, strict=True))), *args))(
+        double_precision_score_arrays(c), *inputs) if name == 'whole' else None
     return dict(reference=values.tolist(), reference_total=total, double=np.asarray(result[:6]).tolist(),
-        compiled=np.asarray(compiled[:6]).tolist(), product_total=float(result.product_total), flags=np.asarray(result[6:12]).tolist(),
+        compiled=np.asarray(compiled[:6]).tolist(), dynamic=None if dynamic is None else np.asarray(dynamic[:6]).tolist(),
+        dynamic_names=[n for n in names if n.startswith('fixed_')], product_total=float(result.product_total), flags=np.asarray(result[6:12]).tolist(),
         swapped=np.asarray(swapped[:6]).tolist(), weights=c.category_weights.tolist(),
         patch_ids=[str(x) for x in c.patch_ids], fixed_patch_ids=[str(x) for x in c.fixed_patch_ids],
         angles=c.angles_deg.tolist(), angle_offsets=c.angle_offsets.tolist(),
