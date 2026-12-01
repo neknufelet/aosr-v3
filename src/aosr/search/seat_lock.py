@@ -4,7 +4,7 @@ from aosr.geometry.furniture import FurnitureKind, contact_margin_m
 from aosr.geometry.shoebox import Point, Room, Wall, distance
 from aosr.reporting.furniture_layout import furniture_boxes
 from aosr.reporting.scheme import ListenerPlacement, Scheme, project_facing
-from aosr.reporting.validation import SchemeProblem, SchemeValidationError, check_inside_plan
+from aosr.reporting.validation import SchemeProblem, SchemeValidationError, check_clear_of_shell, check_inside_plan
 from aosr.search import constraints, furniture_prefilter, layout
 from aosr.search.layout import LayoutParams, derived_listening_distance
 from aosr.search.layout_settings import Cabinet, LayoutSettings
@@ -225,6 +225,9 @@ def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: boo
         raise SchemeValidationError(tuple(problems))
     if plan is not None:
         check_inside_plan(project)  # 專案的喇叭與座位落在平面外，求解入口會擋；建目錄前就先擋。
+        if not stage_one:
+            # 第二階段起原方案走房間殼那一路：貼牆、貼地或貼天花的點求解入口會擋，建目錄前就先擋（#1449 回頭審）。
+            check_clear_of_shell(project)
 
 
 def check_room_range(project: Scheme, settings: LayoutSettings) -> None:

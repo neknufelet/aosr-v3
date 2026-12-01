@@ -17,15 +17,13 @@ from aosr.geometry.plan_zones import plan_wall_of, zone_of
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import ConstructionNote, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
+from aosr.physics.plan_corner_impedances import CARRIER, LayerImpedance, own_normal_impedance, renamed
 from aosr.physics.report_plan import CornerMaterials, PlanCornerMaterial
 from aosr.physics.report_surfaces import RectangleZone, WallScattering, ZonesByWall
 from aosr.physics.three_lane_report_materials import _scattering_by_name
 from aosr.physics.wall_surfaces import merge_construction_notes, wall_normal_impedances, wall_surface_response
 
-# 斜牆借用六面求值函式時，求值的那一面放在這一格；錯誤訊息裡的這個牆名換成斜牆的名字。
-_CARRIER = Wall.X0
-
-LayerImpedance = float | None | tuple[complex, ...]
+_CARRIER = CARRIER
 
 
 class OwnMaterial(Protocol):
@@ -100,14 +98,9 @@ class PlanLayerMaterials:
         """只求斜牆自己給的那幾格（有限元素那一路六面另外照舊求）。"""
         rows: dict[str, LayerImpedance] = {}
         for layer, item in self.own.items():
-            scratch: dict[Wall, tuple[ConstructionNote, ...]] = {}
-            padded: dict[Wall, SurfaceMaterial | None] = {w: item.material if w is _CARRIER else None for w in Wall.all()}
-            try:
-                rows[layer] = wall_normal_impedances(padded, frequencies_hz, density_kg_m3=density_kg_m3,
-                                                     sound_speed_m_s=sound_speed_m_s, notes_by_wall=scratch)[_CARRIER]
-            except ValueError as exc:
-                raise ValueError(_renamed(exc, self._label(layer))) from exc
-            _merge(notes, self._note_key(layer), scratch.get(_CARRIER, ()))
+            rows[layer], own_notes = own_normal_impedance(item.material, frequencies_hz, density_kg_m3=density_kg_m3,
+                                                          sound_speed_m_s=sound_speed_m_s, label=self._label(layer))
+            _merge(notes, self._note_key(layer), own_notes)
         return rows
 
     def random_absorption(self, materials_by_wall: Mapping[Wall, SurfaceMaterial], frequencies_hz: tuple[float, ...], *,
@@ -171,7 +164,4 @@ def _merge(into: dict[str, tuple[ConstructionNote, ...]] | None, name: str, note
     merge_construction_notes(into, name, notes)
 
 
-def _renamed(exc: ValueError, layer: str) -> str:
-    text = str(exc)
-    prefix = f"{_CARRIER.wall_name()}："
-    return f"{layer}：{text[len(prefix):] if text.startswith(prefix) else text}"
+_renamed = renamed
