@@ -177,7 +177,8 @@ def operators_digest(operators: FullOperators) -> str:
     feed("patch_keys", json.dumps([[wall.wall_name(), zone] for wall, zone in operators.patch_keys]).encode())
     if operators.shell is not None:  # 長方體不多收這幾格，原指紋逐位不變
         shell = operators.shell
-        feed("shell.patch_layers", json.dumps([shell.patch_layers[key] for key in operators.patch_keys]).encode())
+        # 整塊被裁掉的分區沒有圖層（B 是零），記成 null。
+        feed("shell.patch_layers", json.dumps([shell.patch_layers.get(key) for key in operators.patch_keys]).encode())
         feed("shell.fixed", json.dumps(_fixed_document(shell)).encode())
         for name, matrix in zip(shell.fixed_layers(), operators.fixed_boundary, strict=True):
             normalized = matrix.copy()

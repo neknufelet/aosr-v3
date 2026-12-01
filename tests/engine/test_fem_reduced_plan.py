@@ -165,3 +165,25 @@ def test_jax_matches_numpy_with_fixed_layers(model: reduced.ReducedModel, tmp_pa
     assert not np.allclose(without, reference[0], rtol=1e-6)  # 斜牆真的有進算式
     with pytest.raises(ValueError, match="固定圖層係數"):
         reduced.evaluate_reduced(model.matrices, 1.0, np.zeros(len(PATCHES), dtype=np.complex128))
+
+
+def test_zone_clipped_away_has_zero_boundary_and_still_hashes() -> None:
+    """左牆（外框 y0）到 x 1.6 就轉成斜牆：寫在 1.65–2.0 的那一區整塊在平面外，沒有圖層，B 是零，指紋照算（審查）。"""
+    zones = {"y0": tuple(ZoneCell(n, u, (0.0, 1.1)) for n, u in (("a", (0.0, 1.0)), ("b", (1.0, 1.65)), ("c", (1.65, 2.0))))}
+    patches = boundary_patches({Wall.Y0: ("a", "b", "c")})
+    clipped = reduced.export_plan_operators(
+        _plan(), FRAME, LIMITS, SOURCES, SEATS, patch_keys=patches, zones=zones,
+        fixed_impedances={name: dict.fromkeys(AXIS, value) for name, value in CORNER_Z.items()},
+        density_kg_m3=1.2, sound_speed_m_s=343.0, physics_identity=IDENTITY,
+        max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ)
+    assert clipped.shell is not None and (Wall.Y0, "c") not in clipped.shell.patch_layers
+    assert clipped.boundary[patches.index((Wall.Y0, "c"))].nnz == 0
+    assert len(reduced.operators_digest(clipped)) == 64
+
+
+def test_validation_refuses_other_corner_materials(model: reduced.ReducedModel) -> None:
+    """斜牆換材質網格雜湊不變，替身跟完整模型配對時另比固定圖層，不同就停（審查）。"""
+    other = _operators({"back_left": 900.0, "back_right": 400.0})
+    assert other.mesh_hash == model.mesh_hash
+    with pytest.raises(ValueError, match="斜牆"):
+        validate_reduced(model, other, _materials(99, 1))

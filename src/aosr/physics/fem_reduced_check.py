@@ -24,7 +24,8 @@ from aosr.physics.dense_threads import checked_dense_threads, dense_blas_threads
 from aosr.geometry.shoebox import Point
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 from aosr.physics.fem_reduced import (
-    FullOperators, ImpedanceRows, ReducedModel, checked_axis, evaluate_reduced, impedance_rows, system_coefficients,
+    FullOperators, ImpedanceRows, ReducedModel, checked_axis, evaluate_reduced, fixed_fields, impedance_rows,
+    system_coefficients,
     walls_at,
 )
 from aosr.physics.fem_reduced_store import computation_digest, matrices_digest
@@ -149,6 +150,9 @@ def _checked_pairing(model: ReducedModel, operators: FullOperators) -> None:
     if (model.density_kg_m3 != operators.density_kg_m3
             or model.sound_speed_m_s != operators.sound_speed_m_s):
         raise ValueError("替身的空氣條件跟完整模型不同")
+    # 斜牆換材質不換網格：網格雜湊一樣，要另比固定圖層的名字與替身頻率軸上的阻抗（#1403 第四刀 e1 審查）。
+    if (model.fixed_layers, model.fixed_impedances) != fixed_fields(operators, model.frequencies_hz):
+        raise ValueError("替身的斜牆（固定圖層）材質跟完整模型不同")
 
 
 def _band_db(bands: Sequence[Band], full: NDArray[np.complex128], reduced: NDArray[np.complex128],
