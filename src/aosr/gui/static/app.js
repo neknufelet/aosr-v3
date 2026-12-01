@@ -668,8 +668,10 @@ document.addEventListener("input", event => {
 }, true);
 for (const name of ["change", "focusout"]) document.addEventListener(name, event => { if (event.target === typingIn) typingIn = null; }, true);
 function stillTyping() { return Boolean(typingIn && typingIn.isConnected && document.activeElement === typingIn); }
+// deleting：按了刪掉開著的那一份、確認還沒答完（archiveScheme）。這段不存：存了會用原名或新名字把要刪的改動又存一份（審查 #1456 第 1 條）。
+let deleting = false;
 function autosaveWanted(leaving) {
-  return Boolean(scheme && openedId !== null && !inputBusy && (leaving || !newSchemePending) && formHasEdits()
+  return Boolean(scheme && openedId !== null && !inputBusy && !deleting && (leaving || !newSchemePending) && formHasEdits()
     && (leaving || (!stillTyping() && !window.pendingRoomResize?.())));
 }
 async function runAutosave(leaving = false) {
@@ -1151,22 +1153,36 @@ async function refreshMovedLists(message, tone = "ok") {
   return null;
 }
 // 刪掉一份（頂條「刪掉這一間」、結果抽屜那一列的封存）：設定檔與它的結果整包收進封存區，救得回來（#1264 IA01c 第二刀）。
-// 刪的是開著的那一份：同一道鎖裡改開剩下最近存的那一份（openAfterDelete），表單不再留著一份已經刪掉的方案。
+// 刪的是開著的那一份：按下去那一刻起停掉自動存檔（deleting），先等在路上的那一次存完；同一道鎖裡改開剩下最近存的那一份
+// （openAfterDelete），表單不再留著一份已經刪掉的方案。
 async function archiveScheme(name) {
   if (!name) return;
-  const preview = await api(`/api/schemes/${encodeURIComponent(name)}/archive-preview`);
-  const results = preview.result_count ? `和它的 ${preview.result_count} 筆結果` : "";
-  if (!window.confirm(`刪掉「${name}」${results}？之後可以從「打開別間」的「救回刪掉的」拿回來。`)) return;
   if (inputBusy) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
-  // 拿鎖刪：先等在路上的自動存檔做完、刪的途中也不再起一次，不然晚到的那一次會用原名把剛刪掉的方案又建回來（審查 #1443 第 8 條）。
   const current = openedId === name;
+  if (current) deleting = true;
+  try {
+    while (autosaving) await autosaving;
+    // 在路上的那一次把算過的這一份存成了新的一份（study → study-2）：要刪的是現在開著的這一份。
+    if (current && openedId !== name) name = openedId;
+    const preview = await api(`/api/schemes/${encodeURIComponent(name)}/archive-preview`);
+    const results = preview.result_count ? `和它的 ${preview.result_count} 筆結果` : "";
+    if (!window.confirm(`刪掉「${name}」${results}？之後可以從「打開別間」的「救回刪掉的」拿回來。`)) return;
+    if (inputBusy) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
+    await deleteHeld(name, current);
+  } finally { deleting = false; }
+}
+async function deleteHeld(name, current) {
+  // 拿鎖刪：刪的途中不再起一次自動存檔，不然晚到的那一次會用原名把剛刪掉的方案又建回來（審查 #1443 第 8 條）。
+  let listProblem = null;
   const data = await holdInput(async () => {
     const reply = await api(`/api/schemes/${encodeURIComponent(name)}/archive`, "POST", {});
+    // 清單先在本機拿掉這一份：等一下重讀失敗，也不會照舊清單去開剛刪掉的那一份（審查 #1456 第 6 條）。
+    schemeNames = schemeNames.filter(item => item !== name);
     if (current) {
-      // 刪掉的那一份沒存的改動跟著丟：之後不再自動存（不然會用原名把它建回來）。
+      // 刪掉的那一份沒存的改動跟著丟。
       openedId = null; runEdited = false; dirtyField = "";
-      try { await loadSchemeList(); } catch { /* 清單讀不到：openAfterDelete 照舊的清單試，打不開的跳過 */ }
-      await openAfterDelete();
+      try { await loadSchemeList(); } catch (error) { listProblem = errorText(error); }
+      await openAfterDelete(listProblem);
     }
     return reply;
   });
@@ -1178,15 +1194,22 @@ async function archiveScheme(name) {
     $("result-stale").hidden = true;
   }
   // 從頂條刪的不另外講（清單少了那一間、頂條換了名字就是回報）；從結果抽屜刪的，抽屜上方照講伺服器那一句。
-  if (!$("results-drawer").hidden) await refreshMovedLists(data.message);
-  else {
-    try { await loadSchemeList(); await loadResultList(); } catch (error) { say(`清單更新不了，請重新整理這一頁：${errorText(error)}`, "notice"); }
+  if (!$("results-drawer").hidden) { await refreshMovedLists(data.message); refreshHome(); return; }
+  const problems = listProblem === null ? [] : [listProblem];
+  for (const load of [loadSchemeList, loadResultList]) {
+    try { await load(); } catch (error) { problems.push(errorText(error)); }
   }
   refreshHome();
+  if (!problems.length) return;
+  // 回到空畫面時訊息列藏在門後：原因寫在卡片上（審查 #1456 第 6 條）。
+  const text = `「${name}」已經刪掉，但清單更新不了，請重新整理這一頁：${[...new Set(problems)].join("；")}`;
+  if (document.body.dataset.inputStart === "empty") { $("empty-list-note").textContent = text; $("empty-list-note").hidden = false; }
+  else say(text, "notice");
 }
-// 刪掉開著的那一份之後（呼叫的人拿著鎖）：照開頁同一個排序（最近存的先）打開剩下的一份；一份都打不開就回空畫面，
-// 卡片上寫每一份為什麼沒打開。
-async function openAfterDelete() {
+// 刪掉開著的那一份之後（呼叫的人拿著鎖）：先關掉「這間房貼什麼」（它畫的是刪掉的那一份，審查 #1456 第 2 條），
+// 照開頁同一個排序（最近存的先）打開剩下的一份；一份都打不開就回空畫面，卡片上寫每一份為什麼沒打開。
+async function openAfterDelete(listProblem) {
+  window.closeZoneOverview?.();
   const unopened = [];
   for (const name of schemesNewestFirst()) {
     let opened = false;
@@ -1198,7 +1221,7 @@ async function openAfterDelete() {
     if (opened) return;
     unopened.push(`沒有打開「${name}」：${$("messages").textContent.replace(/^方案與預覽換不過去：/u, "")}`);
   }
-  enterEmptyStart(null, unopened);
+  enterEmptyStart(listProblem, unopened);
 }
 // 「複製這一間」：表單上這一份存成下一個沒用過的名字（study → study-2）並開著它；原來那一份先照自動存檔存好、留著不動。
 async function copyScheme() {
@@ -1221,8 +1244,11 @@ async function copyScheme() {
   });
   if (stored === undefined) return;  // 存檔被拒：holdInput 已經寫進訊息列
   if (stored === null) { sayBeside("open-note", `沒有複製：${planProblems || "圖面檢查沒過"}`, "notice"); return; }
+  // 先講、後重讀清單：重讀慢到時使用者可能已經換去別間，晚到的那一句不能蓋在別間上（審查 #1456 第 5 條）。
+  // 方案存好、每一區的做法沒存成（storeSchemeAs 已經在訊息列講了原因）：照講，不說成複製好了（審查 #1456 第 3 條）。
+  if (zoneDesignSaved) sayBeside("open-note", `已複製成「${stored.id}」，現在開著它`, "ok");
+  else sayBeside("open-note", `已複製成「${stored.id}」，但每一區的做法沒存成：${$("messages").textContent}`, "notice");
   try { await loadSchemeList(); refreshHome(); } catch { /* 清單晚一點更新，複製的那一份已經存好 */ }
-  sayBeside("open-note", `已複製成「${stored.id}」，現在開著它`, "ok");
 }
 async function movePackage(item) {
   // 空畫面（還沒開任何方案）搬回一份：直接打開搬回的那一份（#1265 單元 5b）；表單上藏著的開機範本不算開著。

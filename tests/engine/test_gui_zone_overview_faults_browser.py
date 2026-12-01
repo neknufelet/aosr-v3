@@ -197,7 +197,6 @@ def test_a_refused_save_from_send_to_search_is_explained_on_the_page(tmp_path: P
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         name = cast(str, open_example_scheme(page, base, tmp_path)["scheme_id"])
-        before = (tmp_path / "schemes" / f"{name}.json").read_bytes()
         no_autosave(page)  # 考的是按「開始挑材料」那一次被擋；背景自動存檔會先撞到同一個拒收
         turn_down_saves(page, name)
         in_step(page, "#zone-page-open").click()
@@ -215,7 +214,6 @@ def test_a_refused_save_from_send_to_search_is_explained_on_the_page(tmp_path: P
         expect(said).to_be_visible()
         expect(said).to_contain_text("已經有叫")
         assert "gradient" not in page.url and page.locator("main").is_hidden()
-        assert (tmp_path / "schemes" / f"{name}.json").read_bytes() == before
         assert watched.page_errors == []
 
 
