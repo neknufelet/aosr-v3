@@ -241,10 +241,10 @@ class DesignHandlers:
                 settings = DesignSettings.model_validate(body)
                 if settings.scheme_id != name:
                     return _error("設計設定的方案代號跟網址不同", 400)
-                if settings.original_scheme_id is not None:
-                    if settings.original_scheme_id == name:
-                        return _error("原方案不能是這一份自己", 400)
-                    self._scheme(settings.original_scheme_id)
+                # 原方案只擋指到自己；那一份被封存了照存、代號留著（還原就接得上，01 寫「不在方案清單裡」）：
+                # 做法存不進去會連方案的改動一起卡住（老闆 12-01）。用到原方案的地方各自講它不在。
+                if settings.original_scheme_id == name:
+                    return _error("原方案不能是這一份自己", 400)
                 write_design(self.data_dir, settings, scheme)
                 return JSONResponse({"scheme_id": name, "message": "設計設定已儲存",
                                      "modes": effective_modes(settings, scheme)})
