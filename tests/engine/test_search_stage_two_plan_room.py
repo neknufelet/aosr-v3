@@ -36,9 +36,10 @@ CUT_PLAN: dict[str, object] = {"front_wall": "x0", "left": {"front_inset_m": 0.0
 def _plan_fem(*, plan: PlanWalls, frame: PlanFrame, limits: PlanLimits,
               candidates: Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]],
               wall_impedances: Mapping[Wall, float], frequencies_hz: tuple[float, ...], density_kg_m3: float,
-              sound_speed_m_s: float, layer_impedances: object = None,
+              sound_speed_m_s: float, layer_impedances: object = None, zones: object = None,
               ) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
-    """有限元素替身：照外框算控制組能量，再乘平面面積比（分數才分得出平面）。"""
+    """有限元素替身：照外框算控制組能量，再乘平面面積比（分數才分得出平面）。這幾題沒有分區。"""
+    assert zones is None
     room = frame.room
     ratio = plan.area_m2(limits) / (room.Lx * room.Ly)
     return {name: {(speaker, receiver): tuple(ratio * value for value in fake_fem_energy(

@@ -33,6 +33,7 @@ CLOSURE = (
     'aosr.geometry',
     'aosr.geometry.furniture',
     'aosr.geometry.plan_walls',
+    'aosr.geometry.plan_zones',
     'aosr.geometry.room_shell',
     'aosr.geometry.room_shell_mesh',
     'aosr.geometry.shell_faces',
@@ -153,4 +154,6 @@ PYTHON_MINOR = (3, 12)
 # 沒給的跟它那一側的側牆一樣；正式 physics_identity_parts 重算，閉包加入 plan_layer_materials，資料清單不變。
 # #1403 第四刀 b 物理變更（沒家具時數字不變）：家具與天雲進非長方形房間，跟長方體那一路同一套家具算法，
 # 只把牆面路徑換成房間殼的；正式 physics_identity_parts 重算，閉包加入 plan_furniture，資料清單不變。
-CODE_DIGEST = "6f31e3de6b6171ef5122f042198740f657a2205ad50265a9e4c90d78a016955a"
+# #1403 第四刀 d1 物理變更（沒有矩形分區時數字不變）：非長方形房間收牆面上的矩形分區，房間殼照分區切成子圖層；
+# 正式 physics_identity_parts 重算，閉包加入 plan_zones，資料清單不變。
+CODE_DIGEST = "c29c635f165acd366ea96867f781f045075123998cb6ae5f606eecc77e681afe"

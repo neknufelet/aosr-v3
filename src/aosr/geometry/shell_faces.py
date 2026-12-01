@@ -20,6 +20,7 @@ from typing import TypeAlias
 import numpy as np
 from numpy.typing import NDArray
 
+from aosr.geometry.plan_zones import plan_wall_of
 from aosr.geometry.room_shell import LayerTriangle, RoomShell, _inside_mask
 
 
@@ -176,7 +177,7 @@ def shell_faces(room: RoomShell, angle_deg: float, offset_m: float, tol_m: float
     """把房間殼整理成高音那一路要的面；共平面界線用匯入檢查同一組設定。
 
     ``planes_by_layer`` 給程式自己描出來、每一層正好是一個平面的房間殼（非長方形房間的平面，票 #1403）：
-    一層一個平面，不照畫圖誤差的界線合併——幾毫米深的淺切角跟前牆夾角不到半度，照界線會被併成一面、
+    一層一個平面（同一面牆的分區子圖層算同一層），不照畫圖誤差的界線合併——幾毫米深的淺切角跟前牆夾角不到半度，照界線會被併成一面、
     前牆就歪了。
     """
     shell = corner_array(room.shell)
@@ -196,7 +197,9 @@ def shell_faces(room: RoomShell, angle_deg: float, offset_m: float, tol_m: float
     if planes_by_layer:
         if len(solids):
             raise ValueError("一層一個平面只給沒有造型的房間殼")
-        plane_of = layer_of.copy()
+        # 同一面牆照分區切出來的子圖層（「牆名.區代號」，第四刀 d）共用一個平面；沒有分區時平面序就是圖層序。
+        walls = sorted({plan_wall_of(layer) for layer in layers})
+        plane_of = np.array([walls.index(plan_wall_of(layers[index])) for index in layer_of], dtype=np.int64)
     else:
         plane_of = _group_planes(corners, objects, angle_deg, offset_m)
     count = int(plane_of.max()) + 1
