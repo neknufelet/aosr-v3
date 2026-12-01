@@ -501,3 +501,29 @@ def test_the_build_form_of_the_last_scheme_does_not_build_the_next_one(browser: 
         expect(page.locator("#surrogate-build-form")).to_be_visible()
         assert launcher.launched == []
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_rebuild_from_another_schemes_job_does_not_carry_this_schemes_budget(browser: Browser, tmp_path: Path) -> None:
+    """Astra 第六批補審第 3 條：甲的建替身表單打了完整解上限 999，從乙被拒收的舊工作按「重建替身」。重建先把代號與選單都換成
+    乙才讀，loadPlan 看不出換過方案，「預算打過」那一格沒清，乙的建模選項回來也不回填，送出去的是甲的 999。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    jobs = _jobs(data_dir, launcher)
+    view = jobs.start(SECOND, GradientRequest())
+    job_id = str(view["job_id"])
+    (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
+    _finish(data_dir, launcher, view, 1)
+    with _serve(data_dir, launcher) as url, \
+            _open(browser, f"{url}/gradient?scheme={NAME}&job={job_id}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#job-state")).to_contain_text("替身核不過")
+        page.locator("#max-full-solves").evaluate("(field) => { field.value = '999'; field.dispatchEvent(new Event('input')); }")
+        with page.expect_response(lambda response: urlsplit(response.url).path.endswith(f"/{SECOND}/surrogate/plan")) as event:
+            page.locator("#job-rebuild").click()
+        defaults = event.value.json()["defaults"]
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        _flush(page)
+        assert str(defaults["max_full_solves"]) != "999"
+        expect(page.locator("#max-full-solves")).to_have_value(str(defaults["max_full_solves"]))
+        _clean(page, watched.page_errors + watched.console_errors)

@@ -872,6 +872,9 @@ async function adopt() {
 async function rebuild() {
   const reply = await api(`/api/gradient/jobs/${selectedJob}`);
   if (!reply.ok) { say("job-message", errorText(reply), true); return; }
+  // 換方案的預算旗標要在這裡清：下面先把代號與選單都換成這一跑的方案，loadPlan 比選單跟代號就看不出換過，上一份打的
+  // 預算會原樣送去這一份（Astra 第六批補審第 3 條：甲填 999、從乙的舊工作按重建，送出的是 999）。
+  if (reply.body.scheme_id !== schemeId) budgetTyped = false;
   schemeId = reply.body.scheme_id;
   byId("scheme-pick").value = schemeId;
   // 這一份沒落地（讀不到，或等的時候人換到別份）就停在這裡：不拿別份方案去問「換掉舊替身」（#1188 第 1 條）。
