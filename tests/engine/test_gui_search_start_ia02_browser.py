@@ -156,12 +156,16 @@ def test_turning_off_a_cloud_with_another_name_removes_it_and_keeps_what_another
         page = watched.page
         page.click("#cloud-on")
         page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
+        page.wait_for_load_state("networkidle")  # 存好之後那一趟重讀也做完，「別的分頁」才來存
         document = json.loads(path.read_text(encoding="utf-8"))
         cloud, = [item for item in document["furniture"] if item["kind"] == "ceiling_cloud"]
         cloud["furniture_id"] = "cloud_a"
         speaker = next(iter(document["speakers"]))
         document["speakers"][speaker]["x"] = round(document["speakers"][speaker]["x"] + 0.05, 6)
-        path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+        # 別的分頁存檔是整份換上去（伺服器寫暫存檔再換名）：照樣整份換，頁面讀不到寫一半的檔。
+        staged = path.with_suffix(".tmp")
+        staged.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+        staged.replace(path)
         page.evaluate("() => document.getElementById('cloud-message').textContent = ''")
         page.click("#cloud-on")
         page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
