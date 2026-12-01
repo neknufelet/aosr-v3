@@ -39,8 +39,9 @@ def _settings(data_dir: Path) -> Record:
     return cast(Record, json.loads((job / "settings.json").read_text(encoding="utf-8")))
 
 
-def test_one_click_start_uses_the_registry_defaults_and_the_whole_room(browser: Browser, tmp_path: Path) -> None:
-    """抓沒搜過的方案按橘鈕還要人填格子、題數或細算沒照清單、範圍不是整間房（x0 前牆：深 6、寬 4）。"""
+def test_one_click_start_uses_the_registry_defaults_and_ranges_around_where_things_are_now(browser: Browser, tmp_path: Path) -> None:
+    """抓沒搜過的方案按橘鈕還要人填格子、題數或細算沒照清單、範圍不是從現在的位置前後各 0.5 m 起算
+    （老闆 12-01；這間：喇叭離 x0 前牆 1 m、兩支間距 1.2 m、主位離喇叭 2.2 m）。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
@@ -48,15 +49,17 @@ def test_one_click_start_uses_the_registry_defaults_and_the_whole_room(browser: 
         expect(page.locator("#source-chip")).to_contain_text("6 × 4 × 3 m")
         expect(page.locator("#budget")).to_have_value(str(_default("placement_search.budget")))
         expect(page.locator("#more")).not_to_have_attribute("open", "")
+        for selector in ("#front-low", "#spacing-low", "#listen-low", "#ear-height"):
+            expect(page.locator(selector)).to_be_visible()  # 不用打開「進階」就看得到
+        expect(page.locator("#ss-plan .now")).to_have_count(3)  # 現在的兩支喇叭與主位
         page.click("#start")
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         assert len(launcher.launched) == 1
         settings = _settings(data_dir)
-        low = _default("room_search.min_distance_m")
         layout = cast(Record, settings["layout"])
-        assert layout["front_distance_m"] == {"low": low, "high": ROOM["Lx"]}
-        assert layout["spacing_m"] == {"low": low, "high": ROOM["Ly"]}
-        assert layout["listening_distance_m"] == {"low": low, "high": ROOM["Lx"]}
+        assert layout["front_distance_m"] == {"low": 0.5, "high": 1.5}
+        assert layout["spacing_m"] == {"low": 0.7, "high": 1.7}
+        assert layout["listening_distance_m"] == {"low": 1.7, "high": 2.7}
         assert settings["budget"] == _default("placement_search.budget")
         assert settings["convergence_run"] == _default("placement_search.convergence_run")
         assert settings["refine"] == {"budget": _default("placement_search.refine_budget"),
@@ -69,7 +72,7 @@ def test_dragging_the_plan_writes_the_ranges(browser: Browser, tmp_path: Path) -
     data_dir = _data(tmp_path)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#front-high")).to_have_value("6")
+        expect(page.locator("#front-high")).to_have_value("1.5")
 
         def drag(kind: str, dx: float, dy: float) -> None:
             box = page.locator(f'#ss-plan [data-drag="{kind}"]').first.bounding_box()
@@ -82,9 +85,9 @@ def test_dragging_the_plan_writes_the_ranges(browser: Browser, tmp_path: Path) -
             page.mouse.up()
             page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")  # 放開後重畫完再量下一個把手
 
-        drag("front-high", -300, 0)
+        drag("front-high", 300, 0)
         high = float(page.locator("#front-high").input_value())
-        assert 0.5 < high < ROOM["Lx"]
+        assert 1.5 < high < ROOM["Lx"]
         drag("front-low", 2000, 0)  # 拖過頭：停在最遠減 5 公分
         assert abs(float(page.locator("#front-low").input_value()) - (high - 0.05)) < 1e-9
         drag("listen-high", 5000, 0)  # 主位最遠到房間後牆：離喇叭最遠 ≤ 深 6

@@ -1,5 +1,6 @@
 // 02 喇叭和座位的平面（#1342 定稿）：照表單現在填的畫出程式能動的範圍；白方塊可以拖（設計稿 IA02），拖的就是表單那幾格。
 // 喇叭框四邊各一個（離前牆最近／最遠、間距最窄／最寬），主位粗線兩端（喇叭到主位最近／最遠），禁區整塊拖、右上角拉大小、× 刪掉。
+// 範圍的數字只寫在右欄那幾格（圖上不再寫一次）；現在的兩支喇叭與主位畫實心小方塊。
 // 左喇叭一個框（離前牆最近～最遠 × 半個間距最窄～最寬），右喇叭是它的鏡像；主位是中線上一段（喇叭離前牆＋喇叭到主位）；
 // 座位不能搬時畫原方案的主位一點；禁區斜線、喇叭可用區虛線。房間、主位讀方案事實（search_start.js 的 facts）。
 // 座標：x 往右、y 往上，跟 01 的平面圖同一個方向。搜房型時畫最大的那一間（虛線是最小的那一間），兩間對齊前牆與中軸：
@@ -7,6 +8,7 @@
 (() => {
 const byId = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
+const SEAT = 0.4;  // 主位畫成多大的椅子（公尺，只是示意）
 function node(tag, attrs, text) {
   const item = document.createElementNS(SVG, tag);
   for (const [key, value] of Object.entries(attrs)) item.setAttribute(key, String(value));
@@ -92,15 +94,12 @@ function draw() {
     for (const [side, name] of [[left, "左"], [-left, "右"]]) {
       const [s1, s2] = [side * spacing[0] / 2, side * spacing[1] / 2];
       box([at(front[0], s1), at(front[1], s1), at(front[1], s2), at(front[0], s2)], {class: side === left ? "range" : "range mirror"});
-      text(at((front[0] + front[1]) / 2, (s1 + s2) / 2), side === left ? name : `${name}（鏡像）`, {class: "word", "text-anchor": "middle", dy: 4});
     }
     const [s1, s2] = [left * spacing[0] / 2, left * spacing[1] / 2], mid = (front[0] + front[1]) / 2;
     handle(at(front[0], (s1 + s2) / 2), "front-low");
     handle(at(front[1], (s1 + s2) / 2), "front-high");
     handle(at(mid, s1), "spacing-low");
     handle(at(mid, s2), "spacing-high");
-    text(at(front[1], s2), `離前牆 ${round(front[0])}–${round(front[1])} m · 間距 ${round(spacing[0])}–${round(spacing[1])} m`,
-      {class: "dim", dy: -8, "text-anchor": "middle"});
   }
   const locked = byId("seat-locked").checked, listen = span("listen-low", "listen-high", true);
   if (locked) {
@@ -111,10 +110,31 @@ function draw() {
     // 主位離前牆＝喇叭離前牆＋喇叭連線到主位；超出後牆的那一段不畫（那些候選會被淘汰）。
     const [s1, s2] = [at(Math.min(front[0] + listen[0], deep), 0), at(Math.min(front[1] + listen[1], deep), 0)];
     svg.append(node("line", {x1: px(s1)[0], y1: px(s1)[1], x2: px(s2)[0], y2: px(s2)[1], class: "seat-range"}));
-    text(at((front[0] + listen[0] + front[1] + listen[1]) / 2, 0), `主位 離喇叭 ${round(listen[0])}–${round(listen[1])} m`,
-      {class: "word", dy: -12, "text-anchor": "middle"});
     handle(at(Math.min(front[0] + listen[0], deep), 0), "listen-low");
     handle(at(Math.min(front[1] + listen[1], deep), 0), "listen-high");
+  }
+  // 現在的兩支喇叭（箱體寬 × 深，沒設箱體畫 0.25 m 見方）與主位（0.4 m 見方的椅子）：照右欄「現在」那幾格畫（打字、拖都即時跟著），
+  // 沿前牆以方案裡兩支的中點為準；拖得動（拖完存回方案）。第一支是左聲道（方案事實照左、右排）。房型搜尋時房間會變，不畫。
+  view.now = null;
+  const nowF = number("now-front"), nowS = number("now-spacing"), nowL = number("now-listen");
+  if (!small && facts.speakers_m?.length === 2 && nowF > 0 && nowS > 0) {
+    const along = wall[0] === "x" ? 0 : 1, across = 1 - along, inward = wall[1] === "0" ? 1 : -1;
+    const plane = inward > 0 ? 0 : (along === 0 ? room.Lx : room.Ly);
+    const mid = (facts.speakers_m[0][across] + facts.speakers_m[1][across]) / 2, left = {x0: -1, xL: 1, y0: 1, yL: -1}[wall];
+    const point = (d, a) => (along === 0 ? [plane + inward * d, mid + a] : [mid + a, plane + inward * d]);
+    view.now = {mid, across};
+    const cab = facts.cabinet_m, d = (cab?.depth_m ?? 0.25) / 2, w = (cab?.width_m ?? 0.25) / 2;
+    const square = ([x, y], a, b, attrs) => box([[x - a, y - b], [x + a, y - b], [x + a, y + b], [x - a, y + b]], attrs);
+    [[left, "左"], [-left, "右"]].forEach(([side, name]) => {
+      const at2 = point(nowF, side * nowS / 2), [a, b] = along === 0 ? [d, w] : [w, d];
+      square(at2, a, b, {class: "now", "data-drag": "now-speaker"});
+      text([at2[0] + a, at2[1]], name, {class: "word", dx: 6, dy: 4});
+    });
+    if (!locked && nowL > 0) {
+      const seat = point(nowF + nowL, facts.primary_m[across] - mid);
+      square(seat, SEAT / 2, SEAT / 2, {class: "now", "data-drag": "now-seat"});
+      text([seat[0], seat[1] + SEAT / 2], "主位", {class: "word", dy: -6, "text-anchor": "middle"});
+    }
   }
   // 搜擺位結果點了一組：那一組的兩支喇叭（小方塊）與主位（圓）畫實線。
   const placed = window.searchChosenPlacement?.();
@@ -155,7 +175,7 @@ function draw() {
       }
     }
   }
-  byId("plan-note").textContent = front && spacing ? "" : "更多設定裡填了喇叭離前牆與間距就畫出能動的範圍";
+  byId("plan-note").textContent = front && spacing ? "" : "填了離前牆與間距就畫出能動的範圍";
 }
 // ---- 拖 ----
 const STEP = 0.01;
@@ -188,6 +208,11 @@ function moveTo(at) {
   else if (kind === "spacing-high") setField("spacing-high", clamp(2 * Math.abs(at.a), number("spacing-low") + gap, wide));
   else if (kind === "listen-low") setField("listen-low", clamp(at.d - number("front-low"), min, number("listen-high") - gap));
   else if (kind === "listen-high") setField("listen-high", clamp(at.d - number("front-high"), number("listen-low") + gap, deep));
+  else if (kind === "now-speaker" && view.now) {
+    const front = clamp(at.d, min, deep), across = view.now.across === 0 ? at.x : at.y;
+    setField("now-front", front);
+    setField("now-spacing", clamp(2 * Math.abs(across - view.now.mid), min, wide));
+  } else if (kind === "now-seat" && view.now) setField("now-listen", clamp(at.d - (number("now-front") ?? 0), min, deep));
   else if (kind === "keep-out" || kind === "keep-out-size") {
     const inputs = [...drag.row.querySelectorAll("input")];
     const put = (index, value) => { if (inputs[index].value !== round(value)) { inputs[index].value = round(value); } };
@@ -226,8 +251,11 @@ function move(event) {
 }
 function up(event) {
   if (!drag || event.pointerId !== drag.pointer) return;
+  const moved = drag.kind.startsWith("now-");
   drag = null;
-  byId("ss-plan").dispatchEvent(new Event("change", {bubbles: true}));
+  // 拖的是現在的喇叭或主位：放開才存回方案（search_start.js 聽「現在」那幾格的 change）。
+  if (moved) byId("now-front").dispatchEvent(new Event("change", {bubbles: true}));
+  else byId("ss-plan").dispatchEvent(new Event("change", {bubbles: true}));
 }
 let queued = 0;
 function later() { cancelAnimationFrame(queued); queued = requestAnimationFrame(draw); }

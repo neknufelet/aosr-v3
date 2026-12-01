@@ -72,7 +72,8 @@ class InputEdit(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     scheme: dict[str, object]
-    action: Literal["furniture", "remove_furniture", "shortcut", "centre_axis", "setup", "speaker_kind", "representative", "mount", "wall_preset"]
+    action: Literal["furniture", "remove_furniture", "shortcut", "centre_axis", "setup", "speaker_kind", "representative", "mount", "wall_preset",
+                    "follow_mount_height"]
     value: str | bool
     wall: str | None = None
 
@@ -300,6 +301,9 @@ def _speaker_edit(document: dict[str, object], action: str, value: str | bool) -
         if not isinstance(value, bool):
             raise InputShapeError("代表模型要填真假值")
         setup["representative"] = value
+    elif action == "follow_mount_height":
+        _follow_mount_height(document, setup)
+        return
     elif action == "mount":
         if value not in mount_options(document, str(setup["kind"])):
             raise InputShapeError("這種擺法不能選；放桌面要先選前方桌面，書架放腳架或桌面、落地放地面")
@@ -307,6 +311,23 @@ def _speaker_edit(document: dict[str, object], action: str, value: str | bool) -
     if action in ("speaker_kind", "representative") and setup["representative"]:
         models = cast(dict[str, dict[str, object]], input_defaults()["representative_speakers"])
         setup["cabinet"] = models[str(setup["kind"])]["cabinet"]
+
+
+def _follow_mount_height(document: dict[str, object], setup: dict[str, object]) -> None:
+    """落地、放桌面的喇叭高度由擺法決定（validation 的 _speaker_height_problems 同一條式子）：兩支都搬到那個高度。
+    02 換類型時用（老闆 12-01 喇叭搬到 02，那裡沒有座標格可以手改 z）；腳架高度人定，不動。"""
+    if setup["mount"] == "stand":
+        return
+    centre = float(cast(float, cast(dict[str, object], setup["cabinet"])["acoustic_center_above_bottom_m"]))
+    height = centre
+    if setup["mount"] == "desk":
+        table = next((item for item in _items(document) if item.get("kind") in ("coffee_table", "desk")), None)
+        placement = None if table is None else cast(dict[str, object], table["placement"])
+        if table is None or placement is None or "bottom_height_m" not in placement:
+            raise InputShapeError("放桌面要先有跟著主位的桌子")
+        height = float(cast(float, placement["bottom_height_m"])) + float(cast(float, table["height_m"])) + centre
+    for point in cast(dict[str, dict[str, object]], document["speakers"]).values():
+        point["z"] = height
 
 
 def edit_input(request: InputEdit, capabilities: CapabilityTable,

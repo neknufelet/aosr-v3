@@ -63,7 +63,31 @@
   </main>
   <aside class="app-right ss-panel">
   <section id="form-block" hidden>
-    <details id="more" class="fold"><summary>更多設定 ▸</summary>
+    <h3 class="ss-group">喇叭</h3>
+    <div class="ss-kind"><span class="seg" id="speaker-kind" role="group" aria-label="喇叭類型"><button type="button" data-kind="floorstanding" aria-pressed="false">落地</button><button type="button" data-kind="bookshelf" aria-pressed="false">書架</button></span>
+      <span class="seg" id="speaker-mount" role="group" aria-label="書架喇叭放哪" hidden><button type="button" data-mount="stand" aria-pressed="false">腳架</button><button type="button" data-mount="desk" aria-pressed="false">桌面</button></span></div>
+    <p id="speaker-kind-message" class="ss-small" aria-live="polite"></p>
+    <div class="ss-span-grid ss-now">
+      <label for="now-front">離前牆</label><input id="now-front" class="one" type="number" step="any" aria-label="喇叭現在離前牆（公尺）"><span class="u wide">m</span>
+      <label for="now-spacing">兩支間距</label><input id="now-spacing" class="one" type="number" step="any" aria-label="兩支喇叭現在的間距（公尺）"><span class="u wide">m</span>
+    </div>
+    <p class="ss-sub">搜尋範圍</p>
+    <div class="ss-span-grid">
+      <label for="front-low">離前牆</label><input id="front-low" type="number" step="any" aria-label="喇叭離前牆最近（公尺）"><span>～</span><input id="front-high" type="number" step="any" aria-label="喇叭離前牆最遠（公尺）"><span class="u">m</span>
+      <label for="spacing-low">兩支間距</label><input id="spacing-low" type="number" step="any" aria-label="兩支間距最窄（公尺）"><span>～</span><input id="spacing-high" type="number" step="any" aria-label="兩支間距最寬（公尺）"><span class="u">m</span>
+    </div>
+    <h3 class="ss-group">座位</h3>
+    <div class="ss-span-grid ss-now">
+      <label for="now-listen">離喇叭</label><input id="now-listen" class="one" type="number" step="any" aria-label="主位現在離喇叭（公尺）"><span class="u wide">m</span>
+      <label for="ear-height">耳高</label><input id="ear-height" class="one" type="number" step="any" aria-label="耳高（公尺）"><span class="u wide">m</span>
+    </div>
+    <p class="ss-sub" id="seat-range-title">搜尋範圍</p>
+    <div class="ss-span-grid" id="free-seat">
+      <label for="listen-low">離喇叭</label><input id="listen-low" type="number" step="any" aria-label="主位離喇叭最近（公尺）"><span>～</span><input id="listen-high" type="number" step="any" aria-label="主位離喇叭最遠（公尺）"><span class="u">m</span>
+    </div>
+    <p id="now-message" class="ss-small" aria-live="polite"></p>
+    <p id="range-message" class="ss-small notice" aria-live="polite"></p>
+    <details id="more" class="fold"><summary>進階 ▸</summary>
     <div class="ss-more">
     <p id="previous-row" hidden><label>帶入之前一場 <select id="previous-pick"></select></label>
       <button id="load-previous" type="button" class="quiet">帶入</button></p>
@@ -84,18 +108,9 @@
       </div>
     </div>
 
-    <h3 class="ss-group">範圍 <span class="tip" data-tip="平面圖上拖框也是改這幾格。程式只調三個距離：喇叭離前牆、兩支間距、兩支喇叭的連線到主位；左右一定對稱，座位在中線上。">?</span></h3>
-    <div class="option-grid ss-ranges">
-      <label>喇叭離前牆（公尺）<span class="pair"><input id="front-low" type="number" step="any" placeholder="最近">～<input id="front-high" type="number" step="any" placeholder="最遠"></span></label>
-      <label>兩支間距（公尺）<span class="pair"><input id="spacing-low" type="number" step="any" placeholder="最窄">～<input id="spacing-high" type="number" step="any" placeholder="最寬"></span></label>
-    </div>
     <p><label><input id="seat-locked" type="checkbox"> 座位不能搬（只搜離前牆與間距）</label></p>
-    <div class="option-grid ss-ranges" id="free-seat">
-      <label>喇叭連線到主位（水平，公尺）<span class="pair"><input id="listen-low" type="number" step="any" placeholder="最近">～<input id="listen-high" type="number" step="any" placeholder="最遠"></span></label>
-      <label>耳高（公尺）<input id="ear-height" type="number" step="any"></label>
-    </div>
     <div id="speaker-fields" hidden>
-      <h3 class="ss-group">喇叭 <span class="tip" data-tip="這份方案沒有設喇叭類型與擺法：高度與箱體在這裡填，或回 01 房間設好。">?</span></h3>
+      <h3 class="ss-group">喇叭高與箱體 <span class="tip" data-tip="這份方案沒有設喇叭類型：上面選落地或書架，或在這裡填。">?</span></h3>
       <div class="option-grid">
         <label>喇叭聲學中心高度（公尺）<input id="speaker-height" type="number" step="any"></label>
         <label>箱寬（公尺）<input id="cabinet-width" type="number" step="any"></label>
@@ -162,7 +177,7 @@
     <h3 id="cloud-title" class="ss-group">天雲和家具</h3>
     <p class="ss-switch"><button id="cloud-on" type="button" class="switch" aria-pressed="false" aria-label="天雲"><i></i></button>天雲</p>
     <div id="cloud-fields" class="ss-cloud-grid" hidden>
-      <label for="cloud-width">長</label><input id="cloud-width" type="number" min="0" step="0.05" aria-label="天雲長（公尺）"><span>×</span><input id="cloud-depth" type="number" min="0" step="0.05" aria-label="天雲寬（公尺）"><span>m</span>
+      <label for="cloud-width">長</label><input id="cloud-width" type="number" min="0" step="any" aria-label="天雲長（公尺）"><span>×</span><input id="cloud-depth" type="number" min="0" step="any" aria-label="天雲寬（公尺）"><span>m</span>
       <label for="cloud-thick">厚</label><input id="cloud-thick" type="number" min="0" step="1" aria-label="天雲厚（公分）"><span class="u">cm</span>
       <label for="cloud-gap" class="wide">下緣離天花</label><input id="cloud-gap" type="number" min="0" step="1" aria-label="天雲下緣離天花（公分）"><span class="u">cm</span>
     </div>

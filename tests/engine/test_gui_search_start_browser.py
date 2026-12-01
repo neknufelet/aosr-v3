@@ -30,7 +30,9 @@ def _data(tmp_path: Path, *names: str) -> Path:
     data_dir = tmp_path / "data"
     (data_dir / "schemes").mkdir(parents=True)
     for name in (NAME, *names):
-        (data_dir / "schemes" / f"{name}.json").write_text(flow_project("stand").model_dump_json(), encoding="utf-8")
+        # 檔名就是方案代號（02 改喇叭、座位、天雲時照這個名字存回去）。
+        document = flow_project("stand").model_dump(mode="json") | {"scheme_id": name}
+        (data_dir / "schemes" / f"{name}.json").write_text(json.dumps(document), encoding="utf-8")
     return data_dir
 
 
@@ -178,6 +180,7 @@ def test_previous_search_of_the_same_scheme_fills_the_form(browser: Browser, tmp
         page = watched.page
         expect(page.locator("#previous-message")).to_contain_text("同一份方案")
         expect(page.locator("#previous-message")).to_contain_text("喇叭高與箱體")
+        expect(page.locator("#previous-message")).to_contain_text("耳高（照現在的座位）")  # 老闆 12-01：耳高是座位現在的高度
         # 秒換小時：3607 秒顯示成 1.0019… 小時（不是 3607，也不是分鐘）。
         assert abs(float(page.locator("#time-budget").input_value()) * 3600 - 3607) < 1e-6
         expect(page.locator("#budget")).to_have_value("40")
@@ -185,7 +188,9 @@ def test_previous_search_of_the_same_scheme_fills_the_form(browser: Browser, tmp
         expect(page.locator("#speaker-areas .box-row")).to_have_count(1)
         _preview(page)
         expect(page.locator("#preview-list")).to_contain_text("禁區 1 塊；喇叭可用區 1 塊")
-        assert _shown(page) == _without_none(SearchStore.open(folder).settings.model_dump(mode="json"))
+        wanted = cast(Record, _without_none(SearchStore.open(folder).settings.model_dump(mode="json")))
+        cast(Record, wanted["layout"])["ear_height_m"] = flow_project("stand").receiver_set.primary.position_m[2]
+        assert _shown(page) == wanted
         # 手填的小時照乘 3600 送秒數。
         page.fill("#time-budget", "1.5")
         _preview(page)
@@ -357,7 +362,7 @@ def test_reading_the_first_scheme_again_while_the_second_is_loading_fills_it_afr
         expect(page.locator("#form-block")).to_be_visible()
         expect(page.locator("#scheme-message")).to_have_text(f"已讀方案「{NAME}」")
         expect(page.locator("#startup")).to_have_value("12")
-        expect(page.locator("#front-low")).to_have_value("0.05")
+        expect(page.locator("#front-low")).to_have_value("0.5")  # 甲的喇叭離前牆 1 m，往前放 0.5 m
         assert watched.page_errors == []
 
 
@@ -510,8 +515,8 @@ def test_switching_scheme_voids_the_preview_and_clears_the_form(browser: Browser
         _menu(page)
         page.click("#load-scheme")
         expect(page.locator("#scheme-message")).to_have_text("已讀方案「other」")
-        # 沒搜過的方案：範圍是整間房（x0 是前牆：深 6、寬 4），題數照清單 150，不留上一份方案填的。
-        for selector, value in (("#front-low", "0.05"), ("#spacing-high", "4"), ("#listen-low", "0.05"), ("#budget", "150")):
+        # 沒搜過的方案：範圍從現在的位置前後各 0.5 m（離前牆 1、間距 1.2、離喇叭 2.2），題數照清單 150，不留上一份方案填的。
+        for selector, value in (("#front-low", "0.5"), ("#spacing-high", "1.7"), ("#listen-low", "1.7"), ("#budget", "150")):
             expect(page.locator(selector)).to_have_value(value)
         expect(page.locator("#ear-height")).to_have_value("1.2")
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "ERR_FAILED" not in error])
