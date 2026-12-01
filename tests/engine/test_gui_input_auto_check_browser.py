@@ -14,7 +14,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 
-from tests.engine._input_page_steps import no_autosave, reveal
+from tests.engine._input_page_steps import no_autosave, reveal, set_room
 from tests.engine._surface_zone_cases import NEW, ROOM_109, room109_document, room109_quarters
 from tests.engine._zone_panel_steps import choose_mode, edit_depth, open_panel
 from tests.engine.test_gui_browser import Watched, _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser as browser
@@ -146,7 +146,7 @@ def test_every_edit_checks_by_itself_without_pressing_anything(tmp_path: Path, b
         _opened(page)
         no_autosave(page)  # 考的是每一下改定自己問一次平面圖；自動存檔存之前那一問另有考卷
         in_step(page, "#elevation-wall-x0").click()
-        _checks_by_itself(page, lambda: _commit(page, "#room-Lz", "3.05"))
+        _checks_by_itself(page, lambda: set_room(page, "Lz", "3.05"))
         _checks_by_itself(page, lambda: _commit(page, "#speaker-left-x", "1.2"))
         _checks_by_itself(page, lambda: _commit(page, "#receiver-main-y", "2.2"))
         _checks_by_itself(page, lambda: _drag(page, LY, LZ, (0.3, 0.3), (1.3, 1.3)))
@@ -198,7 +198,7 @@ def test_an_automatic_check_that_cannot_reach_the_server_says_so_without_wiping_
         no_autosave(page)  # 數的是自動檢查那一次的錯；自動存檔另外問的那一次不算在這題
         page.evaluate("ids => ids.forEach(id => { document.getElementById(id).textContent = '旁邊那一句'; })", list(beside))
         page.route("**/api/plan", lambda route: route.abort())
-        _commit(page, "#room-Lz", "3.05")
+        set_room(page, "Lz", "3.05")
         check = page.locator("#check-state")
         expect(check).to_have_text("平面圖沒檢查成 ▸")
         expect(check).to_have_attribute("data-kind", "problem")
@@ -206,7 +206,7 @@ def test_an_automatic_check_that_cannot_reach_the_server_says_so_without_wiping_
         expect(page.locator("#messages")).to_contain_text("連不上")
         assert page.evaluate("ids => ids.map(id => document.getElementById(id).textContent)", list(beside)) == ["旁邊那一句"] * 2
         page.unroute("**/api/plan")
-        _commit(page, "#room-Lz", "3.1")
+        set_room(page, "Lz", "3.1")
         expect(check).to_have_attribute("data-kind", "ok")
         assert watched.page_errors == []
         # 斷線那一次瀏覽器主控台照例記一行「載入失敗」（net::ERR_FAILED），伺服器沒有回過任何錯。
@@ -224,13 +224,14 @@ def test_a_click_right_after_typing_lands_and_the_check_goes_after_the_press(tmp
         no_autosave(page)  # 考的是點擊與檢查的先後；自動存檔存之前那一問另有考卷
         in_step(page, "#elevation-wall-x0").click()
         show_step(page, "01")
+        field = reveal(page, "#speaker-left-y")  # 先打開座標那一塊：打開那一下不算在下面的先後裡
         page.evaluate("""() => {
           window.order = [];
           for (const kind of ["pointerdown", "pointerup"]) document.addEventListener(kind, () => order.push(kind), true);
           const fetched = window.fetch;
           window.fetch = (url, ...rest) => { if (String(url).includes("/api/plan")) order.push("plan"); return fetched(url, ...rest); };
         }""")
-        in_step(page, "#room-Ly").fill("")
+        field.fill("")  # 房間那幾格（#1264 第四刀起只是範圍）填空不改方案：清一格喇叭座標
         show_step(page, "03", zones=True)  # 打完字馬上按頂列「03 貼什麼」（#1342 起房間尺寸在 01；03 先到「這間房貼什麼」）：那一下照樣落地、檢查排在按完之後
         expect(page.locator("#check-state")).to_have_text(PROBLEM)
         assert page.evaluate("order") == ["pointerdown", "pointerup", "plan"]

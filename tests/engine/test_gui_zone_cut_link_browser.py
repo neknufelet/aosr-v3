@@ -10,7 +10,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, expect
 
-from tests.engine._input_page_steps import open_scheme
+from tests.engine._input_page_steps import open_scheme, set_room
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -169,8 +169,7 @@ def test_changing_room_size_keeps_the_selection(tmp_path: Path, browser: Browser
         chosen = sorted(cast(list[str], page.evaluate(_SELECTED)))
         assert chosen == ["x0/whole_wall", "xL/auto3"]
         page.locator("#zone-page-close").click()
-        in_step(page, "#room-Lz").fill("3.2")
-        in_step(page, "#room-Lz").press("Tab")
+        set_room(page, "Lz", "3.2")
         page.wait_for_function("!pendingRoomResize() && !document.querySelector('main').inert")
         _back_to_overview(page)
         assert sorted(cast(list[str], page.evaluate(_SELECTED))) == chosen
@@ -178,8 +177,7 @@ def test_changing_room_size_keeps_the_selection(tmp_path: Path, browser: Browser
         expect(page.locator("#zone-panel")).to_be_visible()
         # 再改右牆那個方向的長度：右牆是鏡像面，xL/auto3 的畫面座標跟著變，方案座標沒變，照樣選著。
         page.locator("#zone-page-close").click()
-        in_step(page, "#room-Ly").fill("5.6")
-        in_step(page, "#room-Ly").press("Tab")
+        set_room(page, "Ly", "5.6")
         page.wait_for_function("!pendingRoomResize() && !document.querySelector('main').inert")
         _back_to_overview(page)
         assert sorted(cast(list[str], page.evaluate(_SELECTED))) == chosen

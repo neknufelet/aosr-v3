@@ -13,7 +13,7 @@ from playwright.sync_api import Browser, Dialog, Locator, Page, Route, expect
 
 from aosr.geometry.shoebox import Room
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import (archive_scheme, check_result, close_results, no_autosave, open_archived, open_example_scheme, open_results, open_scheme, open_zone_page, press_save, result_row, reveal)
+from tests.engine._input_page_steps import (archive_scheme, check_result, close_results, no_autosave, open_archived, open_example_scheme, open_results, open_scheme, open_zone_page, press_save, result_row, reveal, set_room)
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import BUTTON_LOOK_JS, _assert_quiet, _open, _serve, browser, result
@@ -56,7 +56,7 @@ def test_deleting_the_open_scheme_drops_its_unsaved_edits_and_opens_another(
             open_scheme(page, name)
             expect(page.locator("#save-id")).to_have_value(name)
             no_autosave(page)  # 考的是刪掉時沒存的改動不寫回去；自動存檔另有考卷
-            in_step(page, "#room-Lx").fill("6.7")
+            set_room(page, "Lx", "6.7", leave=False)
             archive_scheme(page, name)
             page.wait_for_function("name => openedId !== null && openedId !== name && !inputBusy"
                                    " && !document.querySelector('main').inert", arg=name)
@@ -87,9 +87,7 @@ def test_delete_stops_the_pending_autosave_and_opens_the_newest_other(
         page.wait_for_function("openedId === 'room-doomed' && finishedNames.has('room-doomed') && !inputBusy"
                                " && !document.querySelector('main').inert")
         page.clock.pause_at(cast(int, page.evaluate("Date.now()")) + 50)
-        field = in_step(page, "#room-Lx")
-        field.fill(str(result.scheme.scene.room_m.Lx + 0.2))
-        field.press("Tab")  # 改定了：自動存檔等的就是這一刻，下一次計時器就會存
+        set_room(page, "Lx", str(result.scheme.scene.room_m.Lx + 0.2))  # 改定了：自動存檔等的就是這一刻，下一次計時器就會存
         assert page.evaluate("autosaveWanted(false)")
         # 刪之前要先問伺服器有幾筆結果（確認那一句要寫）：把那一問攔住，讓計時器在這段空檔真的走過好幾次。
         held: list[Route] = []
@@ -127,7 +125,7 @@ def test_restoring_a_package_leaves_the_open_scheme_alone(
         archive_scheme(page, "other-scheme")
         page.wait_for_function("name => openedId === name && !inputBusy && !document.querySelector('main').inert", arg=name)
         no_autosave(page)  # 考的是救回不動表單；自動存檔另有考卷
-        in_step(page, "#room-Lx").fill("6.7")
+        set_room(page, "Lx", "6.7", leave=False)
         open_archived(page)
         _package_row(page, "other-scheme").get_by_role("button", name="搬回", exact=True).click()
         expect(_package_row(page, "other-scheme")).not_to_be_attached()
@@ -261,7 +259,7 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
         open_scheme(page, name)
         expect(page.locator("#save-id")).to_have_value(name)
         no_autosave(page)  # 考的是刪掉開著的那一份時沒存的改動不寫回去；自動存檔另有考卷
-        in_step(page, "#room-Lx").fill("6.7")
+        set_room(page, "Lx", "6.7", leave=False)
         row = _row(page, "a" * 32)
         archive = row.get_by_role("button", name="封存")
         assert archive.evaluate(BUTTON_LOOK_JS) == row.get_by_role("link", name="看", exact=True).evaluate(BUTTON_LOOK_JS)
@@ -554,7 +552,7 @@ def test_saving_changed_scheme_marks_archived_row_without_reload(
         open_scheme(page, result.scheme.scheme_id)
         page.wait_for_function("id => document.getElementById('save-id').value === id"
                                " && !document.querySelector('main').inert", arg=result.scheme.scheme_id)
-        in_step(page, "#room-Lx").fill(str(result.scheme.scene.room_m.Lx + 0.1))
+        set_room(page, "Lx", str(result.scheme.scene.room_m.Lx + 0.1), leave=False)
         press_save(page)
         open_archived(page)
         expect(_row(page, run_id, True).locator(".scheme-changed")).to_have_text("改之前的方案算的")

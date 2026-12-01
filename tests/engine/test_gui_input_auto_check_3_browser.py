@@ -17,7 +17,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
-from tests.engine._input_page_steps import no_autosave
+from tests.engine._input_page_steps import no_autosave, set_room
 from tests.engine._surface_zone_cases import NEW, room109_document
 from tests.engine.test_gui_browser import Watched, _open, _serve, browser as browser
 from tests.engine.test_gui_input_auto_check_2_browser import FOCUSED, _bottom, _search_room, _sent
@@ -127,9 +127,9 @@ def test_two_size_edits_whose_resizes_finish_out_of_order_never_leave_the_top_ba
         _opened(page)
         no_autosave(page)  # 考的是檢查與請求的先後；自動存檔每秒那一下另有考卷
         resizes, plans = _hold(page, "**/api/zone-resize"), _hold(page, "**/api/plan")
-        _commit(page, "#room-Lx", "6.6")
+        set_room(page, "Lx", "6.6")
         _seen(page, resizes, "第一次分區縮放")
-        _commit(page, "#room-Ly", "4.55")
+        set_room(page, "Ly", "4.55")
         for _ in range(250):
             if len(resizes) >= 2:
                 break
@@ -257,7 +257,7 @@ def test_a_stop_at_the_problem_that_comes_back_late_leaves_alone_a_user_who_alre
         _seen(page, limits, "限制判決")
         page.wait_for_function("!inputBusy")
         _commit(page, "#speaker-left-x", "1.2")
-        in_step(page, "#room-Lz").focus()
+        in_step(page, "#room-min-Lz").focus()
         # 焦點留在房間高那一格（#1342 起在 01 房間，整步一屏放得下）：判決回來不准換步、不准捲、不搶焦點。
         page.evaluate("window.scrollTo(0, 40)")
         where = page.evaluate("window.scrollY")
@@ -265,7 +265,7 @@ def test_a_stop_at_the_problem_that_comes_back_late_leaves_alone_a_user_who_alre
         page.wait_for_function(SETTLED)
         page.wait_for_timeout(300)
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
-        assert page.evaluate("document.activeElement?.id") == "room-Lz"
+        assert page.evaluate("document.activeElement?.id") == "room-min-Lz"
         assert page.evaluate("[document.body.dataset.step, window.scrollY]") == ["01", where]
         _quiet_but_refused(watched)
 
@@ -278,7 +278,7 @@ def test_a_limits_check_that_fails_says_so_in_the_top_bar(tmp_path: Path, browse
         _opened(page)
         page.route("**/api/zone-limits", lambda route: route.fulfill(status=500, content_type="application/json",
                                                                        body='{"error": "考卷讓限制判決壞掉"}'))
-        _commit(page, "#room-Lz", "3.05")
+        set_room(page, "Lz", "3.05")
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")  # 01 不講限制
         show_step(page, "03")
         expect(page.locator("#check-state")).to_have_text("限制沒檢查成 ▸")

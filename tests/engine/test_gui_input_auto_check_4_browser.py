@@ -20,7 +20,7 @@ from tests.engine.test_gui_input_auto_check_3_browser import (
     SETTLED, _ceiling_form, _ceiling_room, _quiet_but_refused_or_previewed, _requests)
 from tests.engine.test_gui_input_auto_check_browser import ROOM, _commit, _hold, _let_go, _opened, _quiet_but_refused, _room, _seen
 from tests.engine._input_step import in_step, show_step
-from tests.engine._input_page_steps import no_autosave
+from tests.engine._input_page_steps import no_autosave, set_room
 
 OVER = "1 條超過限制 ▸"
 
@@ -101,14 +101,14 @@ def test_search_waiting_for_limits_leaves_alone_a_user_who_moved_to_another_box(
         sent = _sent(page)
         in_step(page, "#zone-to-search").click()
         page.wait_for_timeout(100)
-        in_step(page, "#room-Lz").focus()
+        in_step(page, "#room-min-Lz").focus()
         page.evaluate("window.scrollTo(0, 0)")
         _let_go(page, "**/api/zone-limits", limits)
         page.wait_for_function(SETTLED)
         page.wait_for_timeout(300)
         # 判決是超過，但使用者已經在 01：01 不講限制（#1264 IA01c 第三刀），換到 03 才看得到那一句。
         assert page.evaluate("zoneLimits.red") > 0
-        assert page.evaluate("document.activeElement?.id") == "room-Lz"
+        assert page.evaluate("document.activeElement?.id") == "room-min-Lz"
         assert page.evaluate("Math.round(window.scrollY)") == 0
         assert sent == []
         show_step(page, "03")
@@ -161,7 +161,7 @@ def test_an_old_plan_answer_landing_while_the_newer_check_waits_for_a_resize_is_
         resizes = _hold(page, "**/api/zone-resize")
         # 打字那一下就問一次預覽與牆面倍數（分區還是舊尺寸，伺服器回不收的原因、寫進訊息列）：等那一句寫進訊息列才記，
         # 負載重時它晚到不算舊圖（只等回應到還不夠，頁面程式寫字在回應之後）。
-        _commit(page, "#room-Lx", "7.5")
+        set_room(page, "Lx", "7.5")
         page.wait_for_function("document.getElementById('messages').textContent.includes('外框必須正好蓋滿整面')")
         page.wait_for_load_state("networkidle")
         _seen(page, resizes, "加長那一次分區縮放")

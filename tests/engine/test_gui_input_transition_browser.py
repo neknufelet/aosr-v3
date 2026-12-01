@@ -8,7 +8,7 @@ from playwright.sync_api import Browser, Request, Response, Route
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from aosr.reporting.scheme import Scheme
-from tests.engine._input_page_steps import (open_example_scheme, open_scheme, press_save, press_save_as, recheck, reveal, scheme_open_button)
+from tests.engine._input_page_steps import (open_example_scheme, open_scheme, press_save, press_save_as, recheck, reveal, scheme_open_button, set_room)
 from tests.engine import _furniture_cases as cases
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -54,7 +54,7 @@ def test_delayed_open_preserves_readonly_same_id_table(browser: Browser, tmp_pat
                                  and _posted_scheme(request)["scheme_id"] == "readonly"):
             open_button.click()
         # 真鍵盤嘗試修改任一數字格：新版 inert（暫停互動）擋住，舊版會收舊桌子格進新方案。
-        page.locator("#room-Lx").evaluate("node => node.focus()")
+        page.locator("#room-min-Lx").evaluate("node => node.focus()")
         page.keyboard.press("ControlOrMeta+A")
         page.keyboard.insert_text("9")
         during = page.evaluate("({locked: document.querySelector('main').inert, id: scheme.scheme_id, shown: document.getElementById('save-id').value, furniture: scheme.furniture})")
@@ -109,7 +109,7 @@ def test_failed_preview_after_cloud_edit_keeps_old_form_and_saves(browser: Brows
         assert page.locator("#furniture-cloud-fields input").all() == []
         assert "換不過去" in failure_text
         # 再改數字也要能收值，不留下缺格子的方案／預覽組合。
-        page.locator("#room-Lx").fill(page.locator("#room-Lx").input_value())
+        set_room(page, "Lx", page.locator("#room-Lx").input_value(), leave=False)
         recheck(page)
         page.wait_for_function("document.getElementById('messages').textContent === '檢查通過'")
         assert watched.page_errors == []
@@ -161,7 +161,7 @@ def test_delayed_old_preview_cannot_replace_new_scheme_preview(browser: Browser,
         held: list[Route] = []
         page.route("**/api/input-preview", lambda route: held.append(route), times=1)
         with page.expect_request(lambda request: request.url.endswith("/api/input-preview")):
-            page.locator("#room-Lx").fill("6")
+            set_room(page, "Lx", "6.5", leave=False)  # 房間真的變了才問預覽
         open_scheme(page, "readonly")
         page.wait_for_function("document.getElementById('save-id').value === 'readonly' && !document.querySelector('main').inert")
         assert held
