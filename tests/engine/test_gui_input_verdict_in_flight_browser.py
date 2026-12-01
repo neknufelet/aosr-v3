@@ -28,7 +28,7 @@ from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _open_s
 from tests.engine.test_gui_zone_limits_browser import _deep_user_library
 from tests.engine.test_gui_zone_modes_browser import _write_room109_design
 from tests.engine.test_gui_zone_panel_show_all_browser import CEILING
-from tests.engine._input_page_steps import limits_all_clear, open_other_schemes, put_room_directly, recheck, set_room
+from tests.engine._input_page_steps import limits_all_clear, no_autosave, open_other_schemes, put_room_directly, recheck, set_room
 from tests.engine._input_step import in_step
 
 Doc = dict[str, object]
@@ -560,6 +560,9 @@ def test_the_mirror_sentence_asks_for_the_room_size_when_the_height_is_blanked_n
         _verdict_shown(page)
         words = in_step(page, "#elevation-axis-words")
         expect(words).to_contain_text("鏡子：喇叭中線")
+        # 藏著的房間格沒人打字（#1264 IA01c 第四刀），背景那一秒的自動存檔不會等它：存之前那一次平面圖檢查會把空的高度
+        # 判成問題。這一題考的是「只打了字、還沒改定」那一段，關掉自動存檔。
+        no_autosave(page)
         held: list[Route] = []
         page.route("**/api/input-preview", lambda route: held.append(route))
         asked: list[str] = []
