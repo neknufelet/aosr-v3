@@ -1,8 +1,8 @@
 /* 結果頁的分區附表（#1092）：逐區表、原牆基準、改善多少。字與數字都由伺服器排好，這裡只照印。
    node／tableElement 借 results.js 的（同一頁的一般腳本共用全域）。
    查附表（GET）不會開算。原牆自動算（KKT 12-01，沒有按鈕）：伺服器說 auto_start（還沒有可比的那一份、沒算成而且還沒
-   到自動重開的次數）就由這一頁自己送開算，帶著它看到的那一筆（seen）；同一筆只送一次，自己開的那一跑沒算成、伺服器說
-   還可以再開時再送一次（次數由伺服器數）。算中只輪詢那一筆計算的狀態（輕），算完才重讀整份附表。
+   到自動重開的次數）就由這一頁自己送開算，帶著它看到的那一筆（seen）；同一筆、同一個次數（attempts）只送一次——
+   自己開的那一跑沒算成，伺服器數到的次數就變了，還沒到上限時再送一次（次數由伺服器在鎖裡數，頁面不數）。算中只輪詢那一筆計算的狀態（輕），算完才重讀整份附表。
    開不了的原因記在 window.zoneBaselineProblem，第一層原牆那一行照它講（不停在「原牆計算中」）。 */
 let zonePollTimer;
 const zoneAutoSent = new Set();
@@ -96,6 +96,7 @@ async function showMaterialsLink() {
 }
 function drawZoneResult(runId, data) {
   $("zone-result").hidden = false;
+  window.zoneBaselineProblem = null;  // 讀到新的一份附表：之前讀不到的那一句作廢，照這一份講
   showMaterialsLink();
   $("zone-notes").replaceChildren(...data.notes.map((text) => node("p", text)));
   $("zone-rows").replaceChildren(zoneRowsTable(data.rows));
@@ -111,8 +112,8 @@ function drawZoneResult(runId, data) {
   clearTimeout(zonePollTimer);
   if (data.running && data.baseline_run_id) zonePollTimer = setTimeout(() => pollZoneBaseline(runId, data.baseline_run_id), 5000);
   window.drawFirstLayerZones?.(data);  // 第一層（result_summary.js）：施工清單、原牆那一框
-  const seen = data.baseline_run_id ?? null;
-  if (data.auto_start && !zoneAutoSent.has(seen)) { zoneAutoSent.add(seen); startZoneBaseline(runId, seen); }
+  const seen = data.baseline_run_id ?? null, mark = `${seen}|${data.attempts}`;
+  if (data.auto_start && !zoneAutoSent.has(mark)) { zoneAutoSent.add(mark); startZoneBaseline(runId, seen); }
 }
 async function loadZoneResult(runId) {
   let response, data;
@@ -120,13 +121,11 @@ async function loadZoneResult(runId) {
     response = await fetch(`/api/results/${runId}/zones`);
     data = await response.json();
   } catch {
-    $("zone-result").hidden = false;
-    $("zone-state").textContent = "分區附表沒有讀到：連不上網頁伺服器，重新整理這一頁再試";
+    zoneUnread("分區附表沒有讀到：連不上網頁伺服器，重新整理這一頁再試");
     return;
   }
   if (!response.ok) {
-    $("zone-result").hidden = false;
-    $("zone-state").textContent = data.server_notice || data.error || `分區附表沒有讀到（網頁伺服器回應 ${response.status}）`;
+    zoneUnread(data.server_notice || data.error || `分區附表沒有讀到（網頁伺服器回應 ${response.status}）`);
     return;
   }
   if (!data.zoned) { $("zone-result").hidden = true; window.drawFirstLayerZones?.(data); return; }
@@ -157,6 +156,13 @@ async function startZoneBaseline(runId, seen) {
   }
   if (response.ok || (response.status === 409 && !data.server_notice)) { loadZoneResult(runId); return; }
   zoneStartRefused(data.server_notice || data.error || `原牆沒有開始算（網頁伺服器回應 ${response.status}）`);
+}
+// 附表讀不到：這一節照講；第一層原牆那一行也講同一句（不停在「原牆計算中」）。
+function zoneUnread(text) {
+  $("zone-result").hidden = false;
+  $("zone-state").textContent = text;
+  window.zoneBaselineProblem = text;
+  window.drawFirstLayerBaseline?.();
 }
 function zoneStartRefused(text) {
   window.zoneBaselineProblem = text;
