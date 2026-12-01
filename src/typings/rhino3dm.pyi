@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from typing import overload
 from uuid import UUID
 
 __version__: str
@@ -48,7 +49,10 @@ class MeshVertexList:
 class MeshFaceList:
     def __len__(self) -> int: ...
     def __getitem__(self, arg0: int) -> tuple[int, int, int, int]: ...
-    def AddFace(self, vertex1: int, vertex2: int, vertex3: int, vertex4: int = ...) -> int: ...
+    @overload
+    def AddFace(self, vertex1: int, vertex2: int, vertex3: int) -> int: ...
+    @overload
+    def AddFace(self, vertex1: int, vertex2: int, vertex3: int, vertex4: int) -> int: ...
 
 class Mesh(GeometryBase):
     Vertices: MeshVertexList
