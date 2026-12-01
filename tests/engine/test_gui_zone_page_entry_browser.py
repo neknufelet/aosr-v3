@@ -22,7 +22,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
-from tests.engine._input_page_steps import open_scheme
+from tests.engine._input_page_steps import open_other_schemes, open_scheme
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME, write_zone_naming_library
 from tests.engine._zone_view import FLAT_ZONE_VIEW
 from tests.engine.test_gui_browser import RUN_ID, _assert_quiet, _open, _save, _serve, browser as browser, result as result
@@ -107,7 +107,7 @@ def test_after_opening_a_scheme_the_way_in_is_on_the_first_screen(tmp_path: Path
         page = watched.page
         _first_screen(page)
         if way == "home-row":
-            page.locator("#scheme-menu-button").click()
+            open_other_schemes(page)
             page.locator(f'#home-schemes [data-scheme="{SAMPLE}"] button.home-open').click()
         else:
             open_scheme(page, SAMPLE)
@@ -150,7 +150,7 @@ def test_a_link_to_a_scheme_that_cannot_open_says_why_and_stays_off_the_zone_pag
             refused = page.request.get(f"{base}/api/schemes/{name}")
             assert refused.status == 422, refused.text()
             reason = "\n".join(problem["text"] for problem in refused.json()["problems"])
-            assert note.text_content() == f"沒有打開「{name}」：{reason}。先開了「{SAMPLE}」；要別份從「換一個方案」另選", note.text_content()
+            assert note.text_content() == f"沒有打開「{name}」：{reason}。先開了「{SAMPLE}」；要別份按頂條房間名字另選", note.text_content()
         expect(page.locator("#zone-page")).to_be_hidden()
         expect(page.locator("main")).to_be_visible()
         assert page.locator("#save-id").input_value() != name

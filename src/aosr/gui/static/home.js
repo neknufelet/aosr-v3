@@ -1,4 +1,4 @@
-/* 頂條「換一個方案 ▾」選單每份方案底下那一句白話（#1134 起由伺服器排好，/api/home 的 schemes）。#1265 單元 5c 拿掉 #home
+/* 頂條房間名字那顆選單（「打開別間 ▸」）每份方案底下那一句白話（#1134 起由伺服器排好，/api/home 的 schemes）。#1265 單元 5c 拿掉 #home
    兩張大卡後，這一支只剩填那一句：名字照舊叫 refreshHome（存檔、另存、從範本開新的之後都叫它）。 */
 function homeElement(tag, text = "", className = "") {
   const node = document.createElement(tag);
@@ -34,11 +34,23 @@ function closeBarBoxes() {
   for (const id of ["scheme-menu", "template-box"]) $(id).hidden = true;
   $("scheme-menu-button").setAttribute("aria-expanded", "false");
 }
+// 「打開別間 ▸」：選單打開時收著，按了才列出方案（新到舊）與「救回刪掉的」。
+function showOtherSchemes(shown) {
+  $("other-schemes").hidden = !shown;
+  $("open-other").setAttribute("aria-expanded", String(shown));
+}
+// 頂條那顆按鈕就是房間名字（#1264 IA01c 第二刀）：開一間新的、複製這一間、打開別間、刪掉這一間都在它底下。
+function renderSchemeName() {
+  $("scheme-name").textContent = $("save-id").value;
+  for (const id of ["copy-scheme", "delete-scheme"]) $(id).hidden = !openedId;
+}
 function toggleMenu() {
   const open = $("scheme-menu").hidden;
   closeBarBoxes();
   if (!open) return;
   allSchemes = false;
+  showOtherSchemes(false);
+  renderSchemeName();
   drawSchemeMenu();
   $("scheme-menu").hidden = false;
   $("scheme-menu-button").setAttribute("aria-expanded", "true");
@@ -55,12 +67,12 @@ function drawSchemeMenu() {
     const row = document.createElement("div");
     row.dataset.scheme = name;
     row.hidden = !allSchemes && index >= 5;
-    const open = homeElement("button"), archive = homeElement("button", "封存");
-    for (const button of [open, archive]) button.setAttribute("role", "menuitem");
-    open.className = "home-open"; open.tabIndex = archive.tabIndex = -1;
+    const open = homeElement("button");
+    open.setAttribute("role", "menuitem");
+    open.className = "home-open"; open.tabIndex = -1;
     const saved = savedTimes[name];
     const when = saved ? new Date(saved * 1000).toLocaleString("zh-TW", {hour12: false}) + " 存的，" : "";
-    const status = runningFor(name) ? "正在算" : finishedNames.has(name) ? "算過，鎖住" : "還沒算過";
+    const status = runningFor(name) ? "正在算" : finishedNames.has(name) ? "算過" : "還沒算過";
     open.append(homeElement("b", name), homeElement("small", (name === openedId ? "現在開著；" : "") + when + status));
     if (schemeSummaries.get(name)) open.append(homeElement("small", schemeSummaries.get(name)));
     open.setAttribute("aria-label", name);
@@ -72,12 +84,7 @@ function drawSchemeMenu() {
       if (!inputBusy) $("scheme-section").scrollIntoView();
       await openScheme(name);
     });
-    archive.setAttribute("aria-label", "封存 " + name);
-    archive.title = "收起來、拿得回來";
-    archive.onclick = () => action(async () => {
-      closeBarBoxes(); $("scheme-menu-button").focus(); await archiveScheme(name);
-    });
-    row.append(open, archive);
+    row.append(open);
     return row;
   }));
   $("all-schemes").hidden = allSchemes || names.length <= 5;
@@ -133,7 +140,16 @@ function bindBars() {
     if (event.key === "Tab") { closeBarBoxes(); $("scheme-menu-button").focus(); }
   };
   $("show-results").onclick = () => openResults();
-  $("all-schemes").onclick = () => { allSchemes = true; drawSchemeMenu(); menuItems()[0]?.focus(); };
+  $("all-schemes").onclick = () => { allSchemes = true; drawSchemeMenu(); $("home-schemes").querySelector(".home-open")?.focus(); };
+  $("open-other").onclick = () => {
+    const shown = $("other-schemes").hidden;
+    showOtherSchemes(shown);
+    (shown ? $("home-schemes").querySelector(".home-open:not([aria-current=true])") || $("show-archived") : $("open-other")).focus();
+  };
+  $("copy-scheme").onclick = () => action(copyScheme);
+  $("delete-scheme").onclick = () => action(async () => {
+    closeBarBoxes(); $("scheme-menu-button").focus(); await archiveScheme(openedId);
+  });
   // 「從範本開一份新的…」：打開那一塊（範本、新方案的名字、開一份新的；app.js 的 newFromTemplate），游標到選中的範本。
   // 每次打開那一塊提示欄都是空的（第三趟不變式四）；「開一份新的」還沒做完時只把那一塊叫回來，不清它要寫的原因。
   $("choose-template").onclick = () => {
@@ -269,6 +285,7 @@ function runningFor(name) {
 }
 function formRunning() { return runningFor(openedId); }
 function renderInputBars() {
+  renderSchemeName();
   // 01 房間頁底「確認，下一步」：到 02 喇叭和座位，帶著這一份。
   // 01 填了房型範圍（room_range.js）：連結一直帶著「最多」，存了再走、右鍵複製都帶得到。
   $("to-step-02").href = openedId ? `/search-start?scheme=${encodeURIComponent(openedId)}${window.roomRangeQuery?.() ?? ""}` : "/search-start";
@@ -280,7 +297,7 @@ function renderInputBars() {
   const at = autosavedAt && autosavedAt.toLocaleTimeString("zh-TW", {hour: "2-digit", minute: "2-digit", hour12: false});
   state.textContent = stuck ? "還沒存：上面那一條改好就自動存" : dirty ? "存檔中…" :
     running ? "正在算，改了會存成新的一份" : locked ? "算過了，改了會存成新的一份" :
-    openedId ? (at ? `已自動存好 ${at}` : "都存好了") : $("scheme-archive-notice").hidden ? "範本還沒存" : "這份方案已封存";
+    openedId ? (at ? `已自動存好 ${at}` : "都存好了") : "範本還沒存";
   // 自動存檔把改動存進同一份之後 dirty 就假了：開算後改過（result-stale 那一句掛著）也不算「算好了」，照樣給「算一次」。
   const done = !$("result-link").hidden && $("result-stale").hidden && !dirty;
   $("calculate-action").hidden = Boolean(running || done);

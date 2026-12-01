@@ -2,7 +2,7 @@
 
 - 輸入頁第 2 段「兩邊一起畫」開關底下那一句講成鏡子（示意圖 input-page-v3 第 2 段）：離左牆幾公尺、在不在房間正中都照
   伺服器算的對稱軸（zone_symmetry.symmetry_axis）；立面圖上那條線的字是「鏡子：兩支喇叭的中線」。
-- 首頁「挑材料」沒有帶得過去的那一份時那一句小字：指的兩顆（「換一個方案」、「這間房貼什麼」）頂條上真的有。
+- 首頁「挑材料」沒有帶得過去的那一份時那一句小字：指的兩樣（房間名字選單的「打開別間」、「這間房貼什麼」）頂條上真的有。
 
 房間是考卷自己編的：109 號房改寬 5 公尺，兩支喇叭與座位一起左右挪，一間挪到正中、一間不在正中。"""
 from __future__ import annotations
@@ -109,7 +109,7 @@ def test_while_the_mirror_is_being_checked_the_sentence_says_so_in_mirror_words(
 
 
 def test_the_home_note_points_at_buttons_that_are_really_on_the_bar(tmp_path: Path, browser: Browser) -> None:
-    """還沒算過任何一份：原本首頁「挑材料」底下那一句（NO_SCHEME_MATERIALS_NOTE）講「換一個方案」「這間房貼什麼」兩顆；
+    """還沒算過任何一份：原本首頁「挑材料」底下那一句（NO_SCHEME_MATERIALS_NOTE）講「打開別間」「這間房貼什麼」兩樣；
     #1265 單元 5c 拿掉 #home 兩張大卡，那一句不再上頁面（/api/home 還排它，home_view 的題守字）。這裡照舊守它講的兩顆
     都在頂條上、看得到，按頂上的「這間房貼什麼」真的進那一頁。"""
     _write(tmp_path, room109_document())
@@ -118,9 +118,11 @@ def test_the_home_note_points_at_buttons_that_are_really_on_the_bar(tmp_path: Pa
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
         expect(page.locator("#home-materials")).to_have_count(0)
         assert "設定每一區貼什麼" not in NO_SCHEME_MATERIALS_NOTE
-        assert "換一個方案" in NO_SCHEME_MATERIALS_NOTE and "這間房貼什麼" in NO_SCHEME_MATERIALS_NOTE
-        expect(page.locator("#scheme-menu-button")).to_contain_text("換一個方案")
-        expect(page.locator("#scheme-menu-button")).to_be_visible()
+        assert "打開別間" in NO_SCHEME_MATERIALS_NOTE and "這間房貼什麼" in NO_SCHEME_MATERIALS_NOTE
+        page.locator("#scheme-menu-button").click()
+        expect(page.locator("#open-other")).to_have_text("打開別間 ▸")
+        expect(page.locator("#open-other")).to_be_visible()
+        page.keyboard.press("Escape")
         # 那一句講的「這間房貼什麼」是 03 的第一層：頂列「03 貼什麼」那一格（#1342 起頁內那一排連結拿掉）。
         nav = page.locator('.app-steps a[href="/?step=03"]')
         expect(nav).to_contain_text("貼什麼")

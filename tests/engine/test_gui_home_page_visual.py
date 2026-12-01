@@ -46,7 +46,7 @@ def test_scheme_rows_keep_each_button_beside_its_field(tmp_path: Path, browser: 
         reveal(page, "#plan-legend li").first.wait_for()
         for width in (1280, WIDTH):
             page.set_viewport_size({"width": width, "height": 900})
-            for group in (("#save-id", "#top-room-size", "#scheme-menu-button"),
+            for group in (("#scheme-menu-button", "#top-room-size", ".app-more"),
                           ("#show-results", "#save-state", "#check-state")):
                 first, middle, last = (_box(page, selector) for selector in group)
                 assert max(abs(_middle(first) - _middle(box)) for box in (middle, last)) < SAME_LINE_PX

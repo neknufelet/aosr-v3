@@ -48,7 +48,7 @@
     const more = links("app-more", "其他頁", MORE, here, false);
     top.append(brand, links("app-steps", "做一間房的步驟", STEPS, here, true), title, slot, more);
     body.prepend(top);
-    // 頁面自己的頂列小工具（輸入頁：方案名字、尺寸、換一個方案）排在材料庫左邊。
+    // 頁面自己的頂列小工具（輸入頁：房間名字那顆選單、尺寸）排在材料庫左邊。
     const tools = document.querySelector("[data-top-tools]");
     if (tools) top.insertBefore(tools, more);
   }

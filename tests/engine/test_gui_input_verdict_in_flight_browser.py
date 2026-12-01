@@ -28,7 +28,7 @@ from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _open_s
 from tests.engine.test_gui_zone_limits_browser import _deep_user_library
 from tests.engine.test_gui_zone_modes_browser import _write_room109_design
 from tests.engine.test_gui_zone_panel_show_all_browser import CEILING
-from tests.engine._input_page_steps import limits_all_clear, recheck
+from tests.engine._input_page_steps import limits_all_clear, open_other_schemes, recheck
 from tests.engine._input_step import in_step
 
 Doc = dict[str, object]
@@ -508,7 +508,7 @@ def test_a_running_scheme_whose_progress_cannot_be_read_still_gets_its_limits_ch
                                                                           body=json.dumps({"error": "考卷編的：讀不到進度"})))
         asked: list[str] = []
         page.on("request", lambda request: asked.append(request.url) if request.url.endswith("/api/zone-limits") else None)
-        page.locator("#scheme-menu-button").click()
+        open_other_schemes(page)
         page.locator('#home-schemes [data-scheme="room109"] .home-open').click()
         page.wait_for_function("document.getElementById('save-id').value === 'room109'")
         _settled(page)
@@ -639,7 +639,7 @@ def test_a_running_scheme_whose_progress_and_plan_both_fail_keeps_both_reasons(t
         page.route("**/api/plan", lambda route: route.fulfill(**fulfill))
         asked: list[str] = []
         page.on("request", lambda request: asked.append(request.url) if request.url.endswith("/api/zone-limits") else None)
-        page.locator("#scheme-menu-button").click()
+        open_other_schemes(page)
         page.locator('#home-schemes [data-scheme="room109"] .home-open').click()
         page.wait_for_function("document.getElementById('save-id').value === 'room109'")
         _settled(page)
