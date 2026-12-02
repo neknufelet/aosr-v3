@@ -13,6 +13,7 @@
   <script src="/static/room3d.js" defer></script>
   <script src="/static/search_source.js" defer></script>
   <script src="/static/search_cloud.js" defer></script>
+  <script src="/static/speaker_sketch.js" defer></script>
   <script src="/static/search_results.js" defer></script>
 </head>
 <body class="app">
@@ -39,7 +40,7 @@
       <button id="add-keep-out" type="button">＋ 禁區</button><span id="plan-note" class="ss-note"></span></div>
     <svg id="ss-plan" role="img" aria-label="喇叭與主位能動的範圍"></svg>
     <canvas id="room-3d" role="img" aria-label="房間 3D 圖（按住拖曳旋轉）" hidden></canvas>
-  <details id="run-log" class="fold"><summary><span class="l2">第三層</span>執行紀錄 ▸</summary>
+  <details id="run-log" class="fold"><summary>執行紀錄 ▸</summary>
   <section id="jobs-block">
     <h2>搜過的 <a class="ss-all" href="/searches">全部進度 ▸</a> <span id="connection" class="ss-note" aria-live="polite">正在讀取…</span></h2>
     <div id="job-list"><p>還沒有從網頁開的擺位搜尋。</p></div>
@@ -63,83 +64,80 @@
   </main>
   <aside class="app-right ss-panel">
   <section id="form-block" hidden>
-    <details id="more" class="fold"><summary><span class="l2">第二層</span>更多設定 ▸</summary>
+    <details id="previous-menu" class="ss-previous" hidden><summary>沿用之前的設定 ▾</summary><ol id="previous-list"></ol></details>
+    <p id="previous-message" class="ss-small" aria-live="polite"></p>
+    <h3 class="ss-group">喇叭</h3>
+    <div class="ss-kind"><span class="seg" id="speaker-kind" role="group" aria-label="喇叭類型"><button type="button" data-kind="floorstanding" aria-pressed="false">落地</button><button type="button" data-kind="bookshelf" aria-pressed="false">書架</button></span>
+      <span class="seg" id="speaker-mount" role="group" aria-label="書架喇叭放哪" hidden><button type="button" data-mount="stand" aria-pressed="false">腳架</button><button type="button" data-mount="desk" aria-pressed="false">桌面</button></span></div>
+    <details id="speaker-box" class="ss-speaker"><summary id="speaker-summary"></summary><div id="speaker-sketch-02"></div></details>
+    <p id="speaker-kind-message" class="ss-small" aria-live="polite"></p>
+    <div class="ss-span-grid ss-now">
+      <label for="now-front">離前牆</label><input id="now-front" class="one" type="number" step="0.1" aria-label="喇叭現在離前牆（公尺）"><span class="u wide">m</span>
+      <label for="now-spacing">兩支間距</label><input id="now-spacing" class="one" type="number" step="0.1" aria-label="兩支喇叭現在的間距（公尺）"><span class="u wide">m</span>
+    </div>
+    <p class="ss-sub">搜尋範圍</p>
+    <div class="ss-span-grid">
+      <label for="front-low">離前牆</label><input id="front-low" type="number" step="0.1" aria-label="喇叭離前牆最近（公尺）"><span>～</span><input id="front-high" type="number" step="0.1" aria-label="喇叭離前牆最遠（公尺）"><span class="u">m</span>
+      <label for="spacing-low">兩支間距</label><input id="spacing-low" type="number" step="0.1" aria-label="兩支間距最窄（公尺）"><span>～</span><input id="spacing-high" type="number" step="0.1" aria-label="兩支間距最寬（公尺）"><span class="u">m</span>
+    </div>
+    <h3 class="ss-group">座位</h3>
+    <div class="ss-kind"><span class="seg" id="posture" role="group" aria-label="姿勢"><button type="button" data-posture="working" aria-pressed="false">工作姿勢</button><button type="button" data-posture="listening" aria-pressed="false">聆聽姿勢</button></span></div>
+    <div class="ss-span-grid ss-now">
+      <label for="now-listen">離喇叭</label><input id="now-listen" class="one" type="number" step="0.1" aria-label="主位現在離喇叭（公尺）"><span class="u wide">m</span>
+      <label for="ear-height">耳高</label><input id="ear-height" class="one" type="number" step="0.1" aria-label="耳高（公尺）"><span class="u wide">m</span>
+      <label for="around-distance">周圍點離主位</label><input id="around-distance" class="one" type="number" min="0.1" step="0.1" aria-label="周圍點離主位多遠（公尺）"><span class="u wide">m</span>
+    </div>
+    <p id="around-message" class="ss-small notice" aria-live="polite"></p>
+    <p class="ss-sub" id="seat-range-title">搜尋範圍</p>
+    <div class="ss-span-grid" id="free-seat">
+      <label for="listen-low">離喇叭</label><input id="listen-low" type="number" step="0.1" aria-label="主位離喇叭最近（公尺）"><span>～</span><input id="listen-high" type="number" step="0.1" aria-label="主位離喇叭最遠（公尺）"><span class="u">m</span>
+    </div>
+    <p id="now-message" class="ss-small" aria-live="polite"></p>
+    <p id="range-message" class="ss-small notice" aria-live="polite"></p>
+    <details id="more" class="fold"><summary>進階 ▸</summary>
     <div class="ss-more">
-    <p id="previous-row" hidden><label>帶入之前一場 <select id="previous-pick"></select></label>
-      <button id="load-previous" type="button" class="quiet">帶入</button></p>
-    <p id="previous-message" class="hint" aria-live="polite"></p>
-
-    <div class="seg ss-stage" role="radiogroup" aria-label="搜什麼">
-      <label><input type="radio" name="stage" value="two" checked> 搜擺位</label>
-      <label><input type="radio" name="stage" value="one"> 搜房型（只算低頻）</label>
-    </div>
-    <div id="room-fields" hidden>
-      <h3>房間尺寸範圍（第一階段；空白的邊照方案的房間）</h3>
-      <p class="hint">房間尺寸一起搜時，不能同時鎖座位、設禁區或喇叭可用區（那幾樣用房間的絕對座標）。</p>
-      <div class="option-grid">
-        <label>x 方向長（公尺）<span class="pair"><input id="room-x-low" type="number" step="any">～<input id="room-x-high" type="number" step="any"></span></label>
-        <label>y 方向寬（公尺）<span class="pair"><input id="room-y-low" type="number" step="any">～<input id="room-y-high" type="number" step="any"></span></label>
-        <label>高（公尺）<span class="pair"><input id="room-z-low" type="number" step="any">～<input id="room-z-high" type="number" step="any"></span></label>
-        <label>地板面積下限（平方公尺；空白＝不限）<input id="room-area" type="number" step="any"></label>
-      </div>
-    </div>
-
-    <h3 class="ss-group">範圍 <span class="tip" data-tip="平面圖上拖框也是改這幾格。程式只調三個距離：喇叭離前牆、兩支間距、兩支喇叭的連線到主位；左右一定對稱，座位在中線上。">?</span></h3>
-    <div class="option-grid ss-ranges">
-      <label>喇叭離前牆（公尺）<span class="pair"><input id="front-low" type="number" step="any" placeholder="最近">～<input id="front-high" type="number" step="any" placeholder="最遠"></span></label>
-      <label>兩支間距（公尺）<span class="pair"><input id="spacing-low" type="number" step="any" placeholder="最窄">～<input id="spacing-high" type="number" step="any" placeholder="最寬"></span></label>
-    </div>
     <p><label><input id="seat-locked" type="checkbox"> 座位不能搬（只搜離前牆與間距）</label></p>
-    <div class="option-grid ss-ranges" id="free-seat">
-      <label>喇叭連線到主位（水平，公尺）<span class="pair"><input id="listen-low" type="number" step="any" placeholder="最近">～<input id="listen-high" type="number" step="any" placeholder="最遠"></span></label>
-      <label>耳高（公尺）<input id="ear-height" type="number" step="any"></label>
-    </div>
-    <div id="speaker-fields" hidden>
-      <h3 class="ss-group">喇叭 <span class="tip" data-tip="這份方案沒有設喇叭類型與擺法：高度與箱體在這裡填，或回 01 房間設好。">?</span></h3>
       <div class="option-grid">
-        <label>喇叭聲學中心高度（公尺）<input id="speaker-height" type="number" step="any"></label>
-        <label>箱寬（公尺）<input id="cabinet-width" type="number" step="any"></label>
-        <label>箱深（公尺）<input id="cabinet-depth" type="number" step="any"></label>
-        <label>箱高（公尺）<input id="cabinet-height" type="number" step="any"></label>
-        <label>聲學中心離前面板（公尺）<input id="cabinet-behind" type="number" step="any" placeholder="0"></label>
-        <label>聲學中心離箱底（公尺；空白＝箱高一半）<input id="cabinet-above" type="number" step="any"></label>
+        <label>前牆（喇叭靠的那一面）<select id="front-wall">
+          <option value="x0">x 起點牆</option><option value="xL">x 終點牆</option>
+          <option value="y0">y 起點牆</option><option value="yL">y 終點牆</option></select></label>
+        <label>中軸偏移（公尺；0＝前牆正中）<input id="axis-offset" type="number" step="0.1" value="0"></label>
+      </div>
+    <h3>硬限制（空白＝不限制）</h3>
+    <div class="option-grid">
+      <label>箱體離四面牆至少（公尺）<input id="wall-gap" type="number" step="0.1" placeholder="0"></label>
+      <label>型號適用的聆聽距離（三維，公尺）<span class="pair"><input id="range-low" type="number" step="0.1">～<input id="range-high" type="number" step="0.1"></span></label>
+      <label>主位看左右兩支的水平夾角（度）<span class="pair"><input id="angle-low" type="number" step="any">～<input id="angle-high" type="number" step="any"></span></label>
+    </div>
+    <h3 class="ss-group">禁區 <span class="tip" data-tip="門、走道：箱體與座位都不准進。房間座標，公尺。平面圖上「＋ 禁區」也是加在這裡。">?</span></h3>
+    <div id="keep-out"></div>
+    <h4>喇叭可用區（聲學中心只准在這些盒子裡；一塊都沒有＝不限制）</h4>
+    <div id="speaker-areas"></div>
+    <p><button id="add-speaker-area" type="button" class="quiet">加一塊可用區</button></p>
+    <div id="speaker-fields" hidden>
+      <h3 class="ss-group">喇叭高與箱體 <span class="tip" data-tip="這份方案沒有設喇叭類型：上面選落地或書架，或在這裡填。">?</span></h3>
+      <div class="option-grid">
+        <label>喇叭聲學中心高度（公尺）<input id="speaker-height" type="number" step="0.1"></label>
+        <label>箱寬（公尺）<input id="cabinet-width" type="number" step="0.1"></label>
+        <label>箱深（公尺）<input id="cabinet-depth" type="number" step="0.1"></label>
+        <label>箱高（公尺）<input id="cabinet-height" type="number" step="0.1"></label>
+        <label>聲學中心離前面板（公尺）<input id="cabinet-behind" type="number" step="0.1" placeholder="0"></label>
+        <label>聲學中心離箱底（公尺；空白＝箱高一半）<input id="cabinet-above" type="number" step="0.1"></label>
       </div>
     </div>
-    <h3 class="ss-group">禁區 <span class="tip" data-tip="門、走道：箱體與座位都不准進。房間座標，公尺。">?</span></h3>
-    <div id="keep-out"></div>
+    <details id="advanced"><summary>搜尋參數 ▸</summary>
+      <p class="ss-small">預設照<a href="/params">參數頁</a>；這裡改只算這一次。</p>
     <h3 class="ss-group">停止</h3>
     <div class="option-grid">
       <label>連續幾個沒改善就停（個）<input id="convergence" type="number" min="1" step="1"></label>
       <label>搜尋時間上限（小時；空白＝不限，批界才停、不含細算）<input id="time-budget" type="number" min="0" step="any"></label>
     </div>
-      <div class="option-grid">
-        <label>前牆（喇叭靠的那一面）<select id="front-wall">
-          <option value="x0">x 起點牆</option><option value="xL">x 終點牆</option>
-          <option value="y0">y 起點牆</option><option value="yL">y 終點牆</option></select></label>
-        <label>中軸偏移（公尺；0＝前牆正中）<input id="axis-offset" type="number" step="any" value="0"></label>
-      </div>
-    <h3>硬限制（空白＝不限制）</h3>
-    <div class="option-grid">
-      <label>箱體離四面牆至少（公尺）<input id="wall-gap" type="number" step="any" placeholder="0"></label>
-      <label>型號適用的聆聽距離（三維，公尺）<span class="pair"><input id="range-low" type="number" step="any">～<input id="range-high" type="number" step="any"></span></label>
-      <label>主位看左右兩支的水平夾角（度）<span class="pair"><input id="angle-low" type="number" step="any">～<input id="angle-high" type="number" step="any"></span></label>
-    </div>
-    <h4>喇叭可用區（聲學中心只准在這些盒子裡；一塊都沒有＝不限制）</h4>
-    <div id="speaker-areas"></div>
-    <p><button id="add-speaker-area" type="button" class="quiet">加一塊可用區</button></p>
     <div id="stage-two-budget" class="option-grid">
       <label>細算上限（個；空白＝不細算）<input id="refine-budget" type="number" min="1" step="1"></label>
       <label>細算第一名連續幾個沒換就停（個）<input id="refine-convergence" type="number" min="1" step="1"></label>
       <label>回饋偏移（0～0.5；空白＝不回饋）<input id="feedback-offset" type="number" min="0" max="0.5" step="any"></label>
     </div>
-    <div id="stage-one-budget" class="option-grid" hidden>
-      <label>每個候選的搜尋時間上限（秒；空白＝600）<input id="candidate-cap" type="number" min="1" step="any"></label>
-      <label>細算保留名額（前幾名；空白＝不細算）<input id="top-n" type="number" min="1" step="1"></label>
-      <label>較遠對照：離前牆至少（公尺）<input id="far-control" type="number" step="any"></label>
-      <label>面積對照：前幾名面積跨度不超過（比例）<input id="area-spread" type="number" step="any"></label>
-      <label>面積對照：明顯不同至少差（比例）<input id="area-difference" type="number" step="any"></label>
-    </div>
-    <details id="advanced"><summary>進階（取樣與工作行程）</summary>
+
       <div class="option-grid">
         <label>起點隨機題數（題）<input id="startup" type="number" min="1" step="1"></label>
         <label>每批題數（題）<input id="batch" type="number" min="1" step="1"></label>
@@ -155,22 +153,50 @@
       <ul id="preview-list"></ul>
       <details><summary>交給搜尋命令列的設定（JSON）</summary><pre id="preview-json"></pre></details>
     </section>
+    <div hidden>    <p id="previous-row" hidden><label>帶入之前一場 <select id="previous-pick"></select></label>
+      <button id="load-previous" type="button" class="quiet">帶入</button></p>
+    <div class="seg ss-stage" role="radiogroup" aria-label="搜什麼">
+      <label><input type="radio" name="stage" value="two" checked> 搜擺位</label>
+      <label><input type="radio" name="stage" value="one"> 搜房型（只算低頻）</label>
+    </div>
+    <div id="room-fields" hidden>
+      <h3>房間尺寸範圍（第一階段；空白的邊照方案的房間）</h3>
+      <p class="hint">房間尺寸一起搜時，不能同時鎖座位、設禁區或喇叭可用區（那幾樣用房間的絕對座標）。</p>
+      <div class="option-grid">
+        <label>x 方向長（公尺）<span class="pair"><input id="room-x-low" type="number" step="any">～<input id="room-x-high" type="number" step="any"></span></label>
+        <label>y 方向寬（公尺）<span class="pair"><input id="room-y-low" type="number" step="any">～<input id="room-y-high" type="number" step="any"></span></label>
+        <label>高（公尺）<span class="pair"><input id="room-z-low" type="number" step="any">～<input id="room-z-high" type="number" step="any"></span></label>
+        <label>地板面積下限（平方公尺；空白＝不限）<input id="room-area" type="number" step="any"></label>
+      </div>
+    </div>
+    <div id="stage-one-budget" class="option-grid" hidden>
+      <label>每個候選的搜尋時間上限（秒；空白＝600）<input id="candidate-cap" type="number" min="1" step="any"></label>
+      <label>細算保留名額（前幾名；空白＝不細算）<input id="top-n" type="number" min="1" step="1"></label>
+      <label>較遠對照：離前牆至少（公尺）<input id="far-control" type="number" step="0.1"></label>
+      <label>面積對照：前幾名面積跨度不超過（比例）<input id="area-spread" type="number" step="any"></label>
+      <label>面積對照：明顯不同至少差（比例）<input id="area-difference" type="number" step="any"></label>
+    </div>
+    </div>
     </div>
     </details>
   </section>
   <section id="cloud-block" class="ss-cloud" hidden aria-labelledby="cloud-title">
     <h3 id="cloud-title" class="ss-group">天雲和家具</h3>
-    <p class="ss-switch"><button id="cloud-on" type="button" class="switch" aria-pressed="false" aria-label="天雲"><i></i></button>天雲</p>
+    <div class="ss-kind"><span class="seg" role="group" aria-label="天雲"><button id="cloud-on" type="button" aria-pressed="false">有天雲</button><button id="cloud-off" type="button" aria-pressed="true">沒有</button></span></div>
     <div id="cloud-fields" class="ss-cloud-grid" hidden>
-      <label for="cloud-width">長</label><input id="cloud-width" type="number" min="0" step="0.05" aria-label="天雲長（公尺）"><span>×</span><input id="cloud-depth" type="number" min="0" step="0.05" aria-label="天雲寬（公尺）"><span>m</span>
+      <label for="cloud-width">長</label><input id="cloud-width" type="number" min="0" step="0.1" aria-label="天雲長（公尺）"><span>×</span><input id="cloud-depth" type="number" min="0" step="0.1" aria-label="天雲寬（公尺）"><span>m</span>
       <label for="cloud-thick">厚</label><input id="cloud-thick" type="number" min="0" step="1" aria-label="天雲厚（公分）"><span class="u">cm</span>
       <label for="cloud-gap" class="wide">下緣離天花</label><input id="cloud-gap" type="number" min="0" step="1" aria-label="天雲下緣離天花（公分）"><span class="u">cm</span>
+    </div>
+    <div id="cloud-angle-row" class="ss-kind" hidden><span class="seg" role="group" aria-label="天雲角度"><button id="tilt-fixed" type="button" aria-pressed="false">角度固定</button><button id="tilt-search" type="button" aria-pressed="false">程式搜角度</button></span></div>
+    <div id="cloud-angle-fields" class="ss-cloud-grid ss-tilt" hidden>
+      <label for="cloud-angle" class="wide">前後傾角</label><input id="cloud-angle" type="number" step="any" aria-label="天雲前後傾角（度）"><span class="u">°</span>
     </div>
     <div id="cloud-tilt-fields" class="ss-cloud-grid ss-tilt" hidden>
       <label for="cloud-tilt-low" class="wide">前後傾角 <span class="tip" data-tip="靠喇叭那端往下為正。空白＝照方案的角度，不搜。">?</span></label><input id="cloud-tilt-low" type="number" step="any" placeholder="最小" aria-label="天雲前後傾角最小（度）"><span>～</span><input id="cloud-tilt-high" type="number" step="any" placeholder="最大" aria-label="天雲前後傾角最大（度）"><span class="u">°</span>
     </div>
     <p id="cloud-message" class="ss-small" aria-live="polite"></p>
-    <details id="furniture-more" class="fold"><summary><span class="l2">第二層</span>沙發、茶几 ▸</summary>
+    <details id="furniture-more" class="fold"><summary>沙發、茶几 ▸</summary>
       <p class="ss-small"><span id="furniture-list"></span>　<a id="furniture-back" href="/">回 01 改 ▸</a></p>
     </details>
   </section>

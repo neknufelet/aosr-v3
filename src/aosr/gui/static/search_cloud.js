@@ -1,6 +1,7 @@
 // 02 右欄「天雲和家具」（#1342 設計稿 IA02）：天雲開關、長 × 寬（公尺）、厚與下緣離天花（公分）；改了就存回方案。
 // 天雲的尺寸在這裡定死，03 只指定材料；水平中心不填：搜尋時每一組照自己的喇叭與主位重算（老闆 10-26），
 // 開關打開那一刻照方案現在的位置算一次（跟 01 同一條路：/api/input-edit）。沙發、茶几收在第二層，回 01 改。
+// 喇叭類型（落地／書架，書架再分腳架／桌面）也在這裡改、存回方案（老闆 12-01：喇叭和座位整組搬到 02）；跟天雲排同一條隊。
 (() => {
 const byId = (id) => document.getElementById(id);
 let documentNow = null;   // 這份方案整份（存回去用）
@@ -22,21 +23,24 @@ async function call(path, method, body) {
   return data;
 }
 
+let sayAt = "cloud-message";  // 這一件改動的話講在哪一行：天雲那一塊或喇叭類型底下
 function say(text, bad = false) {
-  const line = byId("cloud-message");
+  const line = byId(sayAt);
   line.textContent = text;
   line.classList.toggle("notice", bad);
 }
 
 function render() {
+  drawSpeakerKind();
   const box = byId("cloud-block");
   if (!box) return;
   box.hidden = !documentNow;
   if (!documentNow) return;
   const cloud = cloudOf(documentNow), room = documentNow.scene.room_m;
-  const toggle = byId("cloud-on");
-  toggle.setAttribute("aria-pressed", String(Boolean(cloud)));
+  byId("cloud-on").setAttribute("aria-pressed", String(Boolean(cloud)));
+  byId("cloud-off").setAttribute("aria-pressed", String(!cloud));
   byId("cloud-fields").hidden = !cloud;
+  drawAngle(cloud);
   if (cloud) {  // 正在打字的那一格不蓋掉
     const fill = (id, value) => { if (document.activeElement !== byId(id)) byId(id).value = number(value); };
     fill("cloud-width", cloud.width_m);
@@ -70,34 +74,177 @@ window.loadSearchCloud = load;
 window.searchCloud = () => cloudOf(documentNow);
 window.searchSchemeDocument = () => documentNow;
 
-// 存回方案，再讓頁面重讀這一份（表單照填的留著）；存不了照伺服器講的（算過的方案要回 01 另存新名字）。
+// 存回方案，再讓頁面重讀這一份（表單照填的留著）；存不了照伺服器講的（算過的方案要回 01 另存新名字），
+// 「現在」那幾格照存著的填回去。存的是排進來那一刻的方案（owner）；等的時候頁面換了別份，照樣存回原來那份，
+// 但不碰這一頁的畫面（Astra 審包三第 1 條：排著的第二筆等到輪到才查方案名字，改到換過去的那一份）。
+let lastFailed = false;
+let owner = null;  // 正在做的這一件是排進來那一刻的哪一份方案
+const here = () => owner === window.searchSchemeName();
 async function save(next) {
-  say("存檔中…");
+  if (here()) say("存檔中…");
   try {
-    await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "PUT", next);
+    await call(`/api/schemes/${encodeURIComponent(owner)}`, "PUT", next);
     saved += 1;
+    lastFailed = false;
+    if (!here()) return;
     documentNow = next;
-    say("已存");
+    say(sayAt === "cloud-message" ? "已存" : "");
     await window.reloadSearchScheme?.();
   } catch (error) {
+    lastFailed = true;
+    if (!here()) return;
     say(error.message, true);
+    await window.reloadSearchScheme?.();
+    window.searchRefillNow?.();
   }
   render();
 }
 
-const later = (task) => { queue = queue.then(task).catch((error) => say(error.message, true)); };
+let waiting = 0;  // 排著還沒做完的改動件數
+const later = (task, where = "cloud-message") => {
+  const name = window.searchSchemeName();
+  waiting += 1;
+  lastFailed = false;  // 只看這一批排著的有沒有存成，不讓更早的一次失敗擋住
+  queue = queue.then(() => { if (!name) return undefined; owner = name; sayAt = where; return task(); })
+    .catch((error) => {
+      lastFailed = true;
+      if (owner === window.searchSchemeName()) { say(error.message, true); window.searchRefillNow?.(); }
+    }).finally(() => { waiting -= 1; });
+};
+// 頂列「開新房間」離頁前、橘鈕開跑前先等排隊的存檔做完（Astra 審 12-01 第 6 條：改了天雲按 Tab、重讀還沒回來就按，離頁後排著的那次存檔
+// 沒送出去，改的尺寸不見）。沒有排著的回 null（照常走）；有的話等完回 false＝這一次沒存成，留在這一頁讓人看那一句。
+window.pendingSaves = () => waiting ? queue.then(() => !lastFailed) : null;
+
+// ---- 喇叭與主位現在在哪 ----
+// 只動人改過的那幾格（changes：front／spacing／listen／ear），從伺服器現在那一份量起（search_start.js 的 measureLayout，
+// 跟「現在」那幾格同一條式子、同一面前牆）：離前牆改了兩支一起沿面向軸平移、主位跟著（離喇叭不變）；間距改了兩支沿前牆
+// 對稱拉開或收攏；離喇叭、耳高改了只搬主位。沒改的座標不動、不取位（不對稱的兩支保持原樣，Astra 審包三第 4 條）。
+// 主位搬了，跟著平移的只有周圍那幾點；別的座位不動（同 01，Astra 審包三第 5 條）。
+const WALL = {x0: [0, 1], xL: [0, -1], y0: [1, 1], yL: [1, -1]};  // 垂直哪一軸、往房內是正還是負
+const LEFT = {x0: -1, xL: 1, y0: 1, yL: -1};  // 面向前牆時左手往沿牆那一軸的哪一邊（同 search_plan.js）
+function moveLayout({wall, changes}) {
+  later(async () => {
+    if (!documentNow) return;
+    const next = structuredClone(await current());
+    const [axis, inward] = WALL[wall], across = 1 - axis, keys = ["x", "y"];
+    const roles = Object.fromEntries(next.channel_group.channels.map((channel) => [channel.role, channel.speaker_id]));
+    const left = next.speakers[roles.left], right = next.speakers[roles.right];
+    const points = next.receiver_set.points, primary = points.find((point) => point.role === "primary");
+    const xyz = (speaker) => [speaker.x, speaker.y, speaker.z];
+    const now = window.measureLayout(next.scene.room_m, xyz(left), xyz(right), primary.position_m, wall);
+    const tidy = (value) => Number(value.toFixed(6));  // 公尺取到微米：不讓 1.2000000000000002 這種尾巴進方案
+    const front = "front" in changes ? changes.front - now.front_distance_m : 0;
+    if (front) for (const speaker of [left, right]) speaker[keys[axis]] = tidy(speaker[keys[axis]] + inward * front);
+    if ("spacing" in changes) {
+      const half = (changes.spacing - now.spacing_m) / 2, side = Math.sign(left[keys[across]] - right[keys[across]]) || LEFT[wall];
+      left[keys[across]] = tidy(left[keys[across]] + side * half);
+      right[keys[across]] = tidy(right[keys[across]] - side * half);
+    }
+    const shift = [0, 0, 0];
+    shift[axis] = inward * (front + ("listen" in changes ? changes.listen - now.listening_distance_m : 0));
+    if ("ear" in changes) shift[2] = changes.ear - primary.position_m[2];
+    if (shift.some((value) => value)) {
+      for (const point of points.filter((item) => item.role === "primary" || item.role === "surrounding")) {
+        point.position_m = point.position_m.map((value, index) => (shift[index] ? tidy(value + shift[index]) : value));
+      }
+    }
+    await save(next);
+  }, "now-message");
+}
+window.moveSearchLayout = moveLayout;
+
+// ---- 姿勢（老闆 12-01：怎麼坐跟著座位在 02）：工作＝耳高 1.2＋書桌，聆聽＝耳高 1.05＋沙發與茶几，照 01 同一條 /api/input-edit ----
+// 已經是這個姿勢就不動：快捷會把桌子、沙發換回預設，按亮著的那一顆會蓋掉自己改過的家具（Astra 審包三＋四第 3 條）。
+// 換完喇叭高度跟擺法走（放桌面時桌子換了、喇叭要跟著到新桌面，不然整份存不進去，第 2 條）。
+function pickPosture(name) {
+  if (window.searchFacts?.()?.posture === name) return;
+  later(async () => {
+    if (!documentNow) return;
+    const base = await current();
+    await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
+  }, "now-message");
+}
+
+// 周圍點離主位多遠：每一點照原來的方向拉到同一個距離（老闆 12-01，02 一格）。
+function moveAround(distance) {
+  later(async () => {
+    if (!documentNow) return;
+    const next = structuredClone(await current());
+    const primary = next.receiver_set.points.find((point) => point.role === "primary").position_m;
+    for (const point of next.receiver_set.points) {
+      if (point.role !== "surrounding") continue;
+      const offset = point.position_m.map((value, index) => value - primary[index]), length = Math.hypot(...offset);
+      if (length > 0) point.position_m = offset.map((value, index) => Number((primary[index] + value * distance / length).toFixed(6)));
+    }
+    await save(next);
+  }, "now-message");
+}
+window.moveSearchAround = moveAround;
+
+// ---- 喇叭類型 ----
+// 方案沒設喇叭類型：搜尋照書架、腳架的代表箱體（search_start.js 填進進階那幾格），兩排按鈕就亮在書架、腳架，不用人填（老闆 12-01）。
+const SHOWN = {kind: "bookshelf", mount: "stand"};
+const NAMES = {bookshelf: "書架喇叭", floorstanding: "落地喇叭", stand: "放腳架", desk: "放桌面", floor: ""};
+function drawSpeakerKind() {
+  const setup = documentNow?.speaker_setup ?? null, shown = setup ?? SHOWN;
+  for (const button of document.querySelectorAll("#speaker-kind button")) {
+    button.setAttribute("aria-pressed", String(shown.kind === button.dataset.kind));
+    button.disabled = !documentNow;
+  }
+  const mounts = byId("speaker-mount");
+  if (!mounts) return;
+  mounts.hidden = shown.kind !== "bookshelf";
+  for (const button of mounts.querySelectorAll("button")) button.setAttribute("aria-pressed", String(shown.mount === button.dataset.mount));
+  // 一行摘要（類型・擺法　聲學中心離地多高），點開才看箱體側視圖。
+  const z = Number(documentNow?.speakers?.[Object.keys(documentNow?.speakers ?? {})[0]]?.z);
+  // 產品預設指向的喇叭搜尋時每一組都朝主位重新對準（老闆 12-01：預設就朝聽的人），摘要照講；全向聲源沒有朝向。
+  const aimed = documentNow?.source_model === "product_default" ? "朝向主位" : "";
+  const words = [NAMES[shown.kind], NAMES[shown.mount], aimed].filter(Boolean).join("・");
+  byId("speaker-summary").textContent = documentNow ? `${words}　聲學中心 ${Number.isFinite(z) ? z.toFixed(2) : "—"} m${setup ? "" : "（代表箱體）"}` : "";
+  const sketch = byId("speaker-sketch-02");
+  sketch.replaceChildren();
+  const cabinet = setup?.cabinet ?? window.searchDefaultCabinet?.();
+  if (documentNow && cabinet && window.speakerSketchSvg) sketch.append(window.speakerSketchSvg({...shown, cabinet}, documentNow));
+}
+
+// 落地、放桌面的高度由擺法決定：兩支喇叭跟著搬到那個高度（02 沒有座標格可以手改）。
+async function followHeight(next) {
+  return (await call("/api/input-edit", "POST", {scheme: next, action: "follow_mount_height", value: true})).scheme;
+}
+
+// 照 01 同一條路改（/api/input-edit）：沒設過喇叭先設一組代表箱體，再換類型；書架預設腳架，桌面要先有書桌（伺服器講）。
+function pickKind(kind) {
+  later(async () => {
+    if (!documentNow) return;
+    let next = await current();
+    if (next.speaker_setup?.kind === kind) return;
+    if (!next.speaker_setup) next = (await call("/api/input-edit", "POST", {scheme: next, action: "setup", value: true})).scheme;
+    next = (await call("/api/input-edit", "POST", {scheme: next, action: "speaker_kind", value: kind})).scheme;
+    await save(await followHeight(next));
+  }, "speaker-kind-message");
+}
+function pickMount(mount) {
+  later(async () => {
+    if (!documentNow) return;
+    const base = await current();
+    if (!base.speaker_setup || base.speaker_setup.mount === mount) return;
+    await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "mount", value: mount})).scheme));
+  }, "speaker-kind-message");
+}
 
 // 每一件改動都從伺服器現在那一份改起（開頁時讀的那份可能已被別的分頁或 01 改過，拿舊的整份存回去會蓋掉）。
 async function current() {
-  const fresh = (await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "GET")).scheme;
-  documentNow = fresh;
+  const fresh = (await call(`/api/schemes/${encodeURIComponent(owner)}`, "GET")).scheme;
+  if (here()) documentNow = fresh;
   return fresh;
 }
 
-function flip() {
+// 天雲有沒有（老闆 12-01：「有／沒有」一排，按已經是的那一顆不動）。
+function setCloud(wanted) {
   later(async () => {
     if (!documentNow) return;
     const base = await current(), cloud = cloudOf(base);
+    if (Boolean(cloud) === wanted) { render(); return; }
     if (cloud && cloud.furniture_id !== "cloud") {
       // 不是這一頁開的那片（代號不是 cloud，例如手寫的 cloud_a）：伺服器的關閉只認 cloud，這裡直接從清單拿掉。
       const next = structuredClone(base);
@@ -109,6 +256,42 @@ function flip() {
     const edited = await call("/api/input-edit", "POST",
       {scheme: base, action: cloud ? "remove_furniture" : "furniture", value: cloud ? "cloud" : "ceiling_cloud"});
     await save(edited.scheme);
+    if (!cloud && cloudOf(documentNow)) setTiltMode(true);  // 新加的天雲照預設範圍搜角度
+  });
+}
+
+// 有天雲時第二排：角度固定（一格，存進方案的天雲傾角）或程式搜（02 搜尋範圍兩格，預設 ±15°，老闆 11-30）。
+// 兩格空白＝不搜、照方案的角度；所以「固定」就是把兩格清空。
+function searching() {
+  return byId("cloud-tilt-low").value.trim() !== "" || byId("cloud-tilt-high").value.trim() !== "";
+}
+function drawAngle(cloud) {
+  byId("cloud-angle-row").hidden = !cloud;
+  const search = Boolean(cloud) && searching();
+  byId("tilt-fixed").setAttribute("aria-pressed", String(Boolean(cloud) && !search));
+  byId("tilt-search").setAttribute("aria-pressed", String(search));
+  byId("cloud-angle-fields").hidden = !cloud || search;
+  byId("cloud-tilt-fields").hidden = !search;
+  // 顯示照搜尋那一格的講法（伺服器換算好的 cloud_tilt_deg），不是方案裡天雲本地的裸轉角。
+  if (cloud && document.activeElement !== byId("cloud-angle")) byId("cloud-angle").value = number(window.searchFacts?.()?.cloud_tilt_deg ?? 0);
+}
+function setTiltMode(search) {
+  const low = byId("cloud-tilt-low"), high = byId("cloud-tilt-high"), preset = window.searchFacts?.()?.cloud_tilt_default;
+  if (search && !searching() && preset) { low.value = String(preset.low); high.value = String(preset.high); }
+  if (!search) { low.value = ""; high.value = ""; }
+  low.dispatchEvent(new Event("change"));
+  render();
+}
+function editAngle() {
+  const text = byId("cloud-angle").value.trim(), angle = Number(text);
+  if (text === "") { render(); return; }  // 清空不是 0 度：照方案現在的角度填回
+  if (!Number.isFinite(angle) || Math.abs(angle) >= 90) { say("傾角要在 −90° 到 90° 之間", true); return; }
+  // 跟搜尋同一條換算（伺服器 cloud_tilt：正負照天雲朝向與聆聽方向、最高點留在原高），不直接寫裸值（Astra 審包三＋四第 5 條）。
+  later(async () => {
+    if (!cloudOf(documentNow)) return;
+    const base = await current();
+    if (!cloudOf(base)) { render(); return; }
+    await save((await call("/api/input-edit", "POST", {scheme: base, action: "cloud_tilt", value: String(angle)})).scheme);
   });
 }
 
@@ -128,8 +311,17 @@ function edit() {
   });
 }
 
+window.drawSearchCloud = render;  // 02 換了表單（帶入前一場、清空）時重畫天雲角度那兩排
 window.addEventListener("DOMContentLoaded", () => {
-  byId("cloud-on")?.addEventListener("click", flip);
+  byId("cloud-on")?.addEventListener("click", () => setCloud(true));
+  byId("cloud-off")?.addEventListener("click", () => setCloud(false));
+  byId("tilt-fixed")?.addEventListener("click", () => setTiltMode(false));
+  byId("tilt-search")?.addEventListener("click", () => setTiltMode(true));
+  byId("cloud-angle")?.addEventListener("change", editAngle);
+  for (const id of ["cloud-tilt-low", "cloud-tilt-high"]) byId(id)?.addEventListener("change", () => drawAngle(cloudOf(documentNow)));
+  for (const button of document.querySelectorAll("#speaker-kind button")) button.addEventListener("click", () => pickKind(button.dataset.kind));
+  for (const button of document.querySelectorAll("#speaker-mount button")) button.addEventListener("click", () => pickMount(button.dataset.mount));
+  for (const button of document.querySelectorAll("#posture button")) button.addEventListener("click", () => pickPosture(button.dataset.posture));
   for (const id of ["cloud-width", "cloud-depth", "cloud-thick", "cloud-gap"]) byId(id)?.addEventListener("change", edit);
 });
 })();

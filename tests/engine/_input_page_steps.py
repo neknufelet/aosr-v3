@@ -69,13 +69,14 @@ EXAMPLE = "example"
 
 
 def open_example_scheme(page: Page, base_url: str, data_dir: Path, name: str = EXAMPLE, *,
-                        template: str | None = None) -> dict[str, object]:
+                        template: str | None = None, new_room: bool = False) -> dict[str, object]:
     """開頁先開一份存好的範例（#1265 單元 5a）：向這一台伺服器要 /api/example（範本，``template`` 指定哪一份，
     沒給是開頁預設那份）的方案，只把方案代號換成 ``name``、原樣存成 ``data_dir/schemes/<name>.json``，
     用 ``<base_url>/?scheme=<name>`` 打開；等到表單是那一份、``main`` 沒鎖、``inputBusy``（頁面忙碌旗）為假才回來。
     單元 5 起開頁不再把沒存的範本放進表單，只需要「開著一份方案」的考題都走這一步，起點跟舊開法一樣
     （test_gui_input_open_example_browser 守）。回傳存下去的那一份。"""
-    query = "" if template is None else f"?template={quote(template)}"
+    # new_room：照「開一間新的」那一份要（參考房六面一般硬牆面，12-01）。
+    query = ("" if template is None else f"?template={quote(template)}") + (("&" if template else "?") + "new=1" if new_room else "")
     reply = page.request.get(f"{base_url}/api/example{query}")
     assert reply.ok, reply.text()
     scheme = cast(dict[str, object], reply.json()["scheme"]) | {"scheme_id": name}
@@ -170,13 +171,12 @@ def save_copy(page: Page, name: str) -> None:
 
 
 def open_new_scheme_box(page: Page) -> None:
-    """「從範本開一份新的」那一塊（#1265 單元 5b）：空畫面上它就在卡片裡，不用開；平常從頂條房間名字的選單「開一間新的」打開。"""
+    """「從範本開一份新的」那一塊（#1265 單元 5b）：空畫面上它就在卡片裡，不用開；平常按頂列「開新房間」打開。"""
     if page.evaluate("document.body.dataset.inputStart === 'empty'"):
         return
     close_results(page)
     leave_zone_page(page)
     if page.locator("#template-box").is_hidden():
-        page.locator("#scheme-menu-button").click()
         page.locator("#choose-template").click()
     expect(page.locator("#new-scheme")).to_be_visible()
 
@@ -376,6 +376,17 @@ def limits_all_clear(page: Page) -> None:
     都沒問題時 data-kind 是 ok；#1264 IA01c 第三刀起通過不寫字），右欄那一句不在。"""
     expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")
     expect(page.locator("#zone-limits-summary")).to_have_count(0)
+
+
+LIMITS_RED_WORDS = "標紅的區超過限制，改好才能開始挑材料"
+
+
+def limits_summary(page: Page) -> list[str]:
+    """右欄上方那一行之下、收在「看是哪幾處」點開裡的每一句（KKT 12-01 起：一行結論，哪幾處收起來；那一面寫在各區底下的
+    不列）。先核那一行的結論字。"""
+    summary = page.locator("#zone-limits-summary")
+    expect(summary.locator(":scope > p")).to_have_text(LIMITS_RED_WORDS)
+    return cast(list[str], summary.locator("li").evaluate_all("items => items.map(item => item.textContent)"))
 
 
 def commit_and_settle(page: Page, selector: str) -> None:

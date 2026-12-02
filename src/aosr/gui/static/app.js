@@ -334,6 +334,8 @@ function collectInputSetup() {
 }
 async function updateInputPreview() {
   if (inputBusy) return;
+  await afterRoomResize();
+  if (inputBusy) return;
   requireInputMatch(true);
   const asked = ++previewAsked;
   const sentScheme = scheme;
@@ -496,8 +498,18 @@ async function editInput(actionName, value, wall, held = false) {
   await refreshPlan();
   return true;
 }
+// 房間尺寸改定時（room_range.js 的 committed）先發 input（這兩支聽它）、緊接著發 change（elevation.js 的 resizeRoom 才開始縮分區）：
+// 先讓那一下發完，分區還在縮就等縮完再問。拿新房間配舊分區去問，回來一句過時的「座標超出牆面範圍」寫進訊息列，縮完那一次
+// 問好了也不會把它擦掉（KKT 12-01 截圖頁底那一行）。
+async function afterRoomResize() {
+  await null;
+  const resize = window.pendingRoomResize?.();
+  if (resize) { try { await resize; } catch { /* 縮放自己講失敗 */ } }
+}
 async function updateMultiples() {
   const asked = ++multiplesAsked;
+  await afterRoomResize();
+  if (asked !== multiplesAsked) return;
   const walls = formWalls().filter(name => wallMaterial(name).kind === "constant_impedance" && !measuredDrafts[name]);
   const sent = Object.fromEntries(walls.map((name) => [name, $(`wall-${name}`).value]));
   const checked = await api("/api/validate", "POST", collect());
@@ -908,7 +920,7 @@ async function newSchemeSteps(name, template, label) {
   // 要範本、存檔、重讀清單、打開一路鎖著（審查第 4 條）：中間不留空窗給第二下「開一份新的」「打開」「儲存」「另存」「計算」。
   const opened = await holdInput(async () => {
     try {
-      const example = await api(`/api/example?template=${encodeURIComponent(template)}`);
+      const example = await api(`/api/example?template=${encodeURIComponent(template)}${template === "reference" ? "&new=1" : ""}`);
       await api(`/api/schemes/${encodeURIComponent(name)}`, "PUT", {...example.scheme, scheme_id: name}, {"If-None-Match": "*"});
     } catch (error) { problem = errorText(error); return false; }
     stored = true;
@@ -1754,8 +1766,17 @@ async function openStartScheme() {
   // 一份都沒打開：每一份的原因都寫在卡片上（quiet：「打開」旁邊本來就沒寫）。
   enterEmptyStart(null, unopened, missing);
 }
+// 別頁頂列的「開新房間」帶 ?new 過來：開好最近那一份之後直接打開範本那一塊（空畫面卡片上本來就是那一塊），網址不留 ?new。
+function openNewRoomFromLink() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("new")) return;
+  url.searchParams.delete("new");
+  history.replaceState(history.state, "", url);
+  if (!document.body.dataset.inputStart) $("choose-template").click();
+}
 window.addEventListener("DOMContentLoaded", () => action(async () => {
   try { await bootInputPage(); } catch (error) { say(errorText(error), "notice"); }
+  openNewRoomFromLink();
   // 開頁沒走到判定（範例、預設值讀不到，或表單換不上去）：門不開，訊息列藏在門後，原因改寫在「讀取中…」那一行。
   if (document.body.dataset.inputStart !== "loading") return;
   $("boot-note").textContent = `這一頁沒有讀完：${$("messages").textContent}；先確認本機的網頁伺服器開著，再重新整理這一頁。`;

@@ -32,7 +32,9 @@ def _raw(template: str) -> dict[str, object]:
 
 
 def _served_template(base: str, template: str) -> dict[str, object]:
-    reply = json.loads(urllib.request.urlopen(f"{base}/api/example?template={template}").read())
+    # 開新的那一份參考房六面換成一般硬牆面（?new=1，12-01）；第一階段範本照原樣。
+    fresh = "&new=1" if template == "reference" else ""
+    reply = json.loads(urllib.request.urlopen(f"{base}/api/example?template={template}{fresh}").read())
     return cast(dict[str, object], reply["scheme"])
 
 
@@ -88,7 +90,8 @@ def test_a_new_scheme_from_the_menu_is_saved_before_it_opens(tmp_path: Path, bro
         expect(page.locator("#open-note")).to_contain_text(f"開一份新的「{name}」，存好了")
         expect(page.locator("#save-state")).to_have_text("都存好了")
         order = [line for line in seen if line.startswith(("GET /api/example", f"PUT /api/schemes/{name}", f"GET /api/schemes/{name}"))]
-        assert order == [f"GET /api/example?template={template}", f"PUT /api/schemes/{name}", f"GET /api/schemes/{name}"]
+        fresh = "&new=1" if template == "reference" else ""
+        assert order == [f"GET /api/example?template={template}{fresh}", f"PUT /api/schemes/{name}", f"GET /api/schemes/{name}"]
         _assert_quiet(watched)
 
 

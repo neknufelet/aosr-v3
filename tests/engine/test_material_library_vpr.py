@@ -7,7 +7,9 @@
   材料頁清單（``/api/materials``）、分區頁限制檢查（``/api/zone-limits``）——每一樣的 SHA-256 與長度釘在 ``PINNED``
   （在主線 aff9e22e 的產品程式上用同一支 :func:`artifacts` 存的；內建材料多了 12 筆文獻硬面之後，
   ``builtin.json`` 與 ``api_materials_rows.json`` 兩份清單照新的內建材料重存，其餘八份一個位元都沒動；#1326 分組之後材料頁每一列的 ``placement`` 多一格 ``family``（四組之一），整面類與舊門窗換了能用的面，
-  ``api_materials_rows.json`` 再照分支重存一次，其餘九份照舊）。材料庫裡多一筆可調 VPR 時同樣這幾樣也要等於釘的值
+  ``api_materials_rows.json`` 再照分支重存一次，其餘九份照舊；Astra 補審 #1286 第 1 條之後材料頁每一列多一格 ``version``
+  （內建 null、使用者材料是那一筆的雜湊，設計器存回時核對），拿掉那一格逐位等於前一個釘值 9cb065dd…（142217），
+  ``api_materials_rows.json`` 照分支重存，其餘九份照舊）。材料庫裡多一筆可調 VPR 時同樣這幾樣也要等於釘的值
   （使用者材料庫與材料頁清單先拿掉那一筆再比）。
 - 新格式：每一條拒收理由一題；轉家族；交給第三階段時計畫那一步用白話拒收。
 
@@ -60,7 +62,7 @@ PINNED: dict[str, tuple[str, int]] = {
     # 改成關著、搜尋設定拿掉那一格重算等於 e779070c…（10428）與 6a743d09…，其餘八份一個位元都沒動
     "search_materials.json": ("180c9070f12f2bea5ac9a3182ce549db5b5be1e73a1c17e300dece056ec17bcf", 10454),
     "plan.json": ("2f43f439b8f46649668fb8abd7ec2621b2d51c64eb13c27b371f28f3a6045faa", 2442),
-    "api_materials_rows.json": ("9cb065dd945b2726d7a3a09fc9e35d08c49cf7ab7640effd0fd67f5c44d99892", 142217),
+    "api_materials_rows.json": ("c9cd47ac1aa492ee00f5e80cda55a00479453e54b078d82c4fae0c826406edfe", 143019),
     "api_materials_old_kind_labels.json": ("3bcd2f32eaaaca4e02ca9633ab80d1fefabdabb428e044fb335d78b9c32bdf8c", 69),
     "api_materials_rest.json": ("f39da21a44d281354d0469e793177a77a8bbfab3f07550becfa307983d10391d", 14634),
     "api_zone_limits.json": ("c481a05b047016e09044d100b8b184b0eade65002be412f7b7c596cefb0081ff", 3446),

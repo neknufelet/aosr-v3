@@ -23,12 +23,13 @@ from aosr.gui.wall_words import draft_layout, draft_wall_words
 from aosr.gui.zone_edit import zone_cut_defaults
 from aosr.gui.zone_symmetry import symmetry_axis
 from aosr.materials.construction_models import Assembly
+from aosr.materials.library import builtin_entries, fixed_surface
 from aosr.physics.report_surfaces import ZONE_WALL_FIELD
 from aosr.reporting import furniture_layout
 from aosr.reporting.display import FURNITURE_FIELDS, FURNITURE_KINDS, FURNITURE_MATERIALS
 from aosr.reporting.scheme import FurnitureSpec, Scheme, absolute_furniture, project_facing, speaker_pair_ids
 from aosr.search.furniture_prefilter import PLACEMENT_NAMES, scheme_placement_hits
-from aosr.search.layout import cloud_center_xy
+from aosr.search.layout import cloud_center_xy, cloud_tilt_pose, cloud_tilt_stored
 
 
 # 尺寸與來源只住這裡；下列位置已是施工單指定的相對座標，不在瀏覽器推算。
@@ -71,7 +72,8 @@ class InputEdit(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     scheme: dict[str, object]
-    action: Literal["furniture", "remove_furniture", "shortcut", "centre_axis", "setup", "speaker_kind", "representative", "mount", "wall_preset"]
+    action: Literal["furniture", "remove_furniture", "shortcut", "centre_axis", "setup", "speaker_kind", "representative", "mount", "wall_preset",
+                    "follow_mount_height", "cloud_tilt"]
     value: str | bool
     wall: str | None = None
 
@@ -299,6 +301,9 @@ def _speaker_edit(document: dict[str, object], action: str, value: str | bool) -
         if not isinstance(value, bool):
             raise InputShapeError("代表模型要填真假值")
         setup["representative"] = value
+    elif action == "follow_mount_height":
+        _follow_mount_height(document, setup)
+        return
     elif action == "mount":
         if value not in mount_options(document, str(setup["kind"])):
             raise InputShapeError("這種擺法不能選；放桌面要先選前方桌面，書架放腳架或桌面、落地放地面")
@@ -306,6 +311,48 @@ def _speaker_edit(document: dict[str, object], action: str, value: str | bool) -
     if action in ("speaker_kind", "representative") and setup["representative"]:
         models = cast(dict[str, dict[str, object]], input_defaults()["representative_speakers"])
         setup["cabinet"] = models[str(setup["kind"])]["cabinet"]
+
+
+def _follow_mount_height(document: dict[str, object], setup: dict[str, object]) -> None:
+    """落地、放桌面的喇叭高度由擺法決定（validation 的 _speaker_height_problems 同一條式子）：兩支都搬到那個高度。
+    02 換類型時用（老闆 12-01 喇叭搬到 02，那裡沒有座標格可以手改 z）；腳架高度人定，不動。"""
+    if setup["mount"] == "stand":
+        return
+    centre = float(cast(float, cast(dict[str, object], setup["cabinet"])["acoustic_center_above_bottom_m"]))
+    height = centre
+    if setup["mount"] == "desk":
+        table = next((item for item in _items(document) if item.get("kind") in ("coffee_table", "desk")), None)
+        placement = None if table is None else cast(dict[str, object], table["placement"])
+        if table is None or placement is None or "bottom_height_m" not in placement:
+            raise InputShapeError("放桌面要先有跟著主位的桌子")
+        height = float(cast(float, placement["bottom_height_m"])) + float(cast(float, table["height_m"])) + centre
+    for point in cast(dict[str, dict[str, object]], document["speakers"]).values():
+        point["z"] = height
+
+
+def _cloud_tilt(document: dict[str, object], value: str | bool) -> None:
+    """02 天雲固定傾角：照搜尋同一條換算（正負照天雲深度方向與聆聽方向，cloud_tilt_stored），最高點留在原高、
+    傾斜那一端往下（cloud_tilt_pose）；以前直接寫裸值，正方向跟搜尋相反、角度大了會穿出天花（Astra 審包三＋四第 5 條）。"""
+    try:
+        wanted = float(str(value))
+    except ValueError as error:
+        raise InputShapeError("傾角要填數字") from error
+    if isinstance(value, bool) or not math.isfinite(wanted) or abs(wanted) >= 90.0:
+        raise InputShapeError("傾角要在 −90° 到 90° 之間")
+    cloud = next((item for item in _items(document) if item.get("kind") == "ceiling_cloud"), None)
+    if cloud is None:
+        raise InputShapeError("這份方案沒有天雲")
+    placement = cast(dict[str, object], cloud["placement"])
+    try:
+        facing = project_facing(Scheme.model_validate(document))
+        tilt = cloud_tilt_stored(float(cast(float, placement["yaw_deg"])), facing, wanted)
+    except (ValidationError, ValueError) as error:
+        raise InputShapeError(f"定不出天雲往哪邊傾：{error}") from error
+    centre = list(cast(list[float], placement["bottom_center_m"]))
+    centre[2] = cloud_tilt_pose(float(cast(float, cloud["depth_m"])), float(cast(float, cloud["height_m"])), float(centre[2]),
+                                float(cast(float, placement.get("tilt_deg") or 0.0)), tilt)
+    placement["bottom_center_m"] = centre
+    placement["tilt_deg"] = tilt
 
 
 def edit_input(request: InputEdit, capabilities: CapabilityTable,
@@ -339,6 +386,8 @@ def edit_input(request: InputEdit, capabilities: CapabilityTable,
         if value not in SHORTCUTS:
             raise InputShapeError("快捷只收工作或聆聽")
         _shortcut(document, str(value))
+    elif action == "cloud_tilt":
+        _cloud_tilt(document, value)
     else:
         _speaker_edit(document, action, value)
     setup = cast(dict[str, object] | None, document.get("speaker_setup"))
@@ -509,3 +558,22 @@ def input_preview(document: dict[str, object], capabilities: CapabilityTable,
             # 輸入頁右卡「這間房現在」的四句與姿勢（#1265），字由這裡排。
             "room_facts": {**room_facts(document), "posture": current_posture(document)},
             "stand_hint": hint, "mounts": mount_options(document, str(setup["kind"])) if setup else []}
+
+
+# 開一間新的房間（「開新房間」選參考範本，/api/example?template=reference&new=1）：老闆 11-30 初始材質預設一般硬牆面，
+# 不帶範本測試用的 4ρc（1,646.4 Pa·s/m）；範本檔本身不動（考卷與計算身分用它）。
+NEW_ROOM_SURFACE = "hard_surface_average"
+
+
+def on_hard_walls(scheme: Scheme) -> Scheme:
+    """六面各整面一區、材料是 ``NEW_ROOM_SURFACE`` 那一筆；其他照範本。"""
+    entry, = [item for item in builtin_entries() if item.id == NEW_ROOM_SURFACE]
+    surface = fixed_surface(entry)
+    if surface is None:
+        raise ValueError(f"材料庫的「{NEW_ROOM_SURFACE}」不是整面的材料")
+    document = scheme.model_dump(mode="json")
+    scene = document["scene"]
+    walls = scene.pop("impedance_pa_s_per_m_by_wall") or {}
+    material = surface.model_dump(mode="json")
+    scene["surface_zones_by_wall"] = {wall: [{"area": "whole_wall", "material": material}] for wall in walls}
+    return Scheme.model_validate(document)
