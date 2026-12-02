@@ -20,7 +20,7 @@ import pytest
 from pydantic import ValidationError
 
 from aosr.geometry.shoebox import Wall
-from aosr.gradient import cli, fixed_candidates
+from aosr.gradient import check_identity, cli, fixed_candidates
 from aosr.physics import fem_reduced
 from aosr.gradient.fixed_candidates import (
     FixedCandidateCheck, candidate_material_digest, candidate_surfaces, holdout_ruler_values,
@@ -262,7 +262,7 @@ def test_check_code_that_changes_during_the_build_writes_an_old_format_record(tm
     found: dict[str, tuple[FixedChecksRecord | None, str]] = {}
     for label, now in (("same", CODE), ("changed", "fixcheck-v1:" + "9" * 64)):
         path.unlink(missing_ok=True)
-        monkeypatch.setattr(fixed_candidates, "check_code_identity", lambda now=now: now)
+        monkeypatch.setattr(check_identity, "check_code_identity", lambda now=now: now)
         stderr = io.StringIO()
         with redirect_stderr(stderr):
             write(job, npz, verdicts, prepared, AXIS)
@@ -305,7 +305,7 @@ def _start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, record: FixedChec
 
     monkeypatch.setattr(fixed_candidates, "candidate_configurations", configurations)
     monkeypatch.setattr(fixed_candidates, "check_fixed_candidates", recheck)
-    monkeypatch.setattr(fixed_candidates, "check_code_identity", lambda: CODE)
+    monkeypatch.setattr(check_identity, "check_code_identity", lambda: CODE)
     monkeypatch.setattr(fem_reduced, "operators_digest", lambda operators: OPERATORS)
     model = SimpleNamespace(frequencies_hz=AXIS)
     scheme = SimpleNamespace(scene=SimpleNamespace(density_kg_m3=1.2, sound_speed_m_s=343.0))
@@ -418,11 +418,11 @@ def test_code_identity_follows_the_check_code(tmp_path: Path) -> None:
     package = Path(fixed_candidates.__file__).resolve().parents[1]
     copy = tmp_path / "aosr"
     shutil.copytree(package, copy, ignore=shutil.ignore_patterns("__pycache__"))
-    same = fixed_candidates.check_code_identity(package_root=copy)
-    assert same == fixed_candidates.check_code_identity(package_root=package)
+    same = check_identity.check_code_identity(package_root=copy)
+    assert same == check_identity.check_code_identity(package_root=package)
     target = copy / "physics" / "fem_reduced_check.py"
     target.write_text(target.read_text(encoding="utf-8") + "\n\ndef _changed() -> int:\n    return 1\n", encoding="utf-8")
-    assert fixed_candidates.check_code_identity(package_root=copy) != same
+    assert check_identity.check_code_identity(package_root=copy) != same
 
 
 def test_code_identity_follows_its_data_files_and_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -438,10 +438,10 @@ def test_code_identity_follows_its_data_files_and_environment(tmp_path: Path, mo
     monkeypatch.setattr(import_closure, "scan_import_closure",
                         lambda root, module: (SimpleNamespace(data_files=("probe.toml",)),))
     monkeypatch.setattr(import_closure, "environment_digest", lambda: environment[0])
-    first = fixed_candidates.check_code_identity(package_root=tmp_path)
-    assert first == fixed_candidates.check_code_identity(package_root=tmp_path)
+    first = check_identity.check_code_identity(package_root=tmp_path)
+    assert first == check_identity.check_code_identity(package_root=tmp_path)
     (data / "probe.toml").write_bytes(b"a = 2\n")
-    second = fixed_candidates.check_code_identity(package_root=tmp_path)
+    second = check_identity.check_code_identity(package_root=tmp_path)
     assert second != first
     environment[0] = "environment-2"
-    assert fixed_candidates.check_code_identity(package_root=tmp_path) != second
+    assert check_identity.check_code_identity(package_root=tmp_path) != second

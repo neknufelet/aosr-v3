@@ -550,8 +550,9 @@ def _reusable(model: ReducedModel, operators: FullOperators, designs: tuple[Surf
     """這一次的身分跟建替身時的核對紀錄逐欄比（:func:`aosr.gradient.surrogate_fixed_checks.reused_rows`）：回沿用得了的
     紀錄列或沒沿用的原因，以及這一次算的核對配置（沒沿用就直接拿去重核，不算第二次；``ranged`` 那幾面起點照範圍投影）。"""
     from aosr.gradient.fixed_candidates import (
-        candidate_configurations, candidate_material_digest, candidate_surfaces, check_code_identity, holdout_ruler_values,
+        candidate_configurations, candidate_material_digest, candidate_surfaces, holdout_ruler_values,
     )
+    from aosr.gradient.check_identity import check_code_identity
     from aosr.physics.fem_reduced import operators_digest
     from aosr.gradient.fixed_surfaces import fixed_targets_of
     from aosr.gradient.surrogate_coverage import fixed_targets
