@@ -109,6 +109,33 @@ def test_an_opening_that_does_not_fit_says_why_and_keeps_the_wall(tmp_path: Path
         _assert_quiet(watched)
 
 
+def test_a_redraw_while_typing_an_opening_size_keeps_what_was_typed(tmp_path: Path, browser: Browser) -> None:
+    """打到一半，背景重畫（每次預覽回來、加門窗那一下收尾都會重畫這一塊）不准把格子換回舊數字：雲端擠時，加完門打的 9
+    被收尾那一下換回 2.1，按 Tab 就什麼都沒發生。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _row(page).click()
+        editor = page.locator(".initial-openings")
+        editor.get_by_label("加在哪面牆").select_option(label="前牆")
+        editor.get_by_label("加哪一種").select_option(DOOR)
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("門 1")
+        page.wait_for_function("!inputBusy")
+        height = editor.locator(".initial-opening").get_by_label("高")
+        height.fill("9")
+        page.evaluate("window.renderInitialMaterials()")
+        expect(height).to_have_value("9")
+        expect(height).to_be_focused()
+        height.press("Tab")
+        expect(page.locator("#initial-openings-note")).to_contain_text("要在牆內")
+        expect(editor.locator(".initial-opening").get_by_label("高")).to_have_value("2.1")
+        # 重畫完焦點留在 Tab 到的那一格，不掉回頁面本身。
+        expect(editor.locator(".initial-opening").get_by_label("離左")).to_be_focused()
+        _assert_quiet(watched)
+
+
 SCATTER = {"value": 0.6, "source": "考卷自己編的"}
 PLAIN = {"kind": "constant_impedance", "impedance_pa_s_m": 1646.4}
 
