@@ -219,3 +219,26 @@ async def _folded(tmp_path: Path, client: httpx.AsyncClient) -> None:
     # 網頁存回去：只剩每一區，限制照舊。
     assert (await client.put(f"/api/designs/{NAME}", json=design)).status_code == 200
     assert (await client.get(f"/api/designs/{NAME}")).json()["design"] == design
+
+
+def test_a_design_file_written_for_another_scheme_is_neither_used_nor_written_through(tmp_path: Path) -> None:
+    """Astra 補審 #1087（第十二批第 17 條）：方案 zoned 的設計設定檔內文寫的是另一份方案（other）的設計；修前讀 zoned 照用
+    other 的做法，指原方案時還照檔內代號寫回、蓋掉 other 自己的設計。現在讀與寫都拒收，other 的設計一個位元組都不動。"""
+    _run(tmp_path, lambda client: _crossed_file(tmp_path, client))
+
+
+async def _crossed_file(tmp_path: Path, client: httpx.AsyncClient) -> None:
+    _write_scheme(tmp_path, rectangle_document())
+    for name in ("other", "before"):
+        (tmp_path / "schemes" / f"{name}.json").write_text(
+            Scheme.model_validate(rectangle_document() | {"scheme_id": name}).model_dump_json())
+    (tmp_path / "designs").mkdir(exist_ok=True)
+    (tmp_path / "designs" / f"{NAME}.json").write_text(json.dumps(_design({"ceiling": {"r1_c1": {"mode": "search"}}}, "other")))
+    others = tmp_path / "designs" / "other.json"
+    others.write_text(json.dumps(_design({"floor": {"whole_wall": {"mode": "keep_original"}}}, "other")))
+    before = others.read_bytes()
+    read = await client.get(f"/api/designs/{NAME}")
+    assert read.status_code == 400 and "other" in read.text, read.text
+    pointed = await client.post(f"/api/gradient/schemes/{NAME}/baseline", json={"original_scheme_id": "before"})
+    assert pointed.status_code >= 400, pointed.text
+    assert others.read_bytes() == before

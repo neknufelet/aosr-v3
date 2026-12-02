@@ -188,7 +188,12 @@ def read_design(data_dir: Path, scheme_id: str) -> DesignSettings | None:
     path = data_dir / design_relative(scheme_id)
     if not path.is_file():
         return None
-    return DesignSettings.model_validate_json(path.read_text(encoding="utf-8"))
+    settings = DesignSettings.model_validate_json(path.read_text(encoding="utf-8"))
+    # 檔名與內文代號錯配（搬檔、手改）：不拿別份方案的做法用，也不讓之後照內文代號寫回去蓋掉那一份（Astra 補審 #1087，第十二批第 17 條）。
+    if settings.scheme_id != scheme_id:
+        raise ValueError(f"設計設定檔 {design_relative(scheme_id).as_posix()} 裡寫的是方案「{settings.scheme_id}」的設計，不是「{scheme_id}」的；"
+                         "這份檔被搬過或手改過，網頁不會蓋掉它，請助理把它改正或移走")
+    return settings
 
 
 def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme) -> None:

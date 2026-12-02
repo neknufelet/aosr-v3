@@ -13,7 +13,7 @@ from tests.engine.test_wall_surfaces import _CPU_PIN_VARS
 
 
 @pytest.mark.parametrize("case", ["anchor", "environment", "parent_death", "gate_death",
-                                  "prefix_error", "failed_reuse", "cancel", "budget"])
+                                  "prefix_error", "failed_reuse", "cancel", "budget", "wakeup_race"])
 def test_parallel_review_regressions(case: str, tmp_path: Path) -> None:
     env = runtime.child_process_env(threads=1)
     runtime.configure_jax(platforms="cpu", enable_x64=True, env=env)
