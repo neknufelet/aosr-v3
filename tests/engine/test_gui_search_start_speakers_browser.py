@@ -14,7 +14,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
-from tests.engine.test_gui_search_start_ia02_browser import _data
+from tests.engine.test_gui_search_start_ia02_browser import _data, _no_mode
 
 
 def test_a_range_outside_the_room_turns_red_and_holds_the_start_button(browser: Browser, tmp_path: Path) -> None:
@@ -74,8 +74,8 @@ def test_the_speaker_kind_is_picked_on_02_and_saved_into_the_scheme(browser: Bro
 
 def test_where_things_are_now_is_set_on_02_and_the_ranges_follow(browser: Browser, tmp_path: Path) -> None:
     """喇叭與主位現在的位置就在平面圖旁邊改（不用勾設定、不用打開座標）：改了搬方案裡的兩支喇叭與座位（周圍座位一起平移），
-    範圍沒手動改過就跟著現在位置重放；手動改過的範圍不被蓋掉。拖平面圖上的喇叭也一樣。"""
-    data_dir = _data(tmp_path)
+    認不出工作或聆聽模式時，範圍沒手動改過就跟著現在位置重放；手動改過的範圍不被蓋掉。拖平面圖上的喇叭也一樣。"""
+    data_dir = _no_mode(_data(tmp_path))
     path = data_dir / "schemes" / f"{NAME}.json"
 
     def stored() -> Record:
@@ -132,8 +132,9 @@ def test_where_things_are_now_is_set_on_02_and_the_ranges_follow(browser: Browse
 def test_every_range_handle_drags_both_ways_in_tenths(browser: Browser, tmp_path: Path, kind: str, which: int,
                                                      dx: int, dy: int, grows: bool) -> None:
     """KKT 12-01「不能拉」：每個把手往兩邊都拖得動、0.1 m 一格、把手不疊在一起（這間 x0 前牆：往右離前牆變遠；
-    左喇叭在下面，它的框往下拉間距變寬、往中線拉變窄；上面那一支往上拉一樣變寬）。"""
-    data_dir = _data(tmp_path)
+    左喇叭在下面，它的框往下拉間距變寬、往中線拉變窄；上面那一支往上拉一樣變寬）。範圍照現在位置前後 0.5 m（認不出模式），
+    離前牆最近不貼著清單的下限，往前牆拖還有整格可走。"""
+    data_dir = _no_mode(_data(tmp_path))
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator(f"#{kind}")).not_to_have_value("")
@@ -177,15 +178,15 @@ def test_a_scheme_without_a_speaker_type_starts_with_no_typing(browser: Browser,
 
 
 def test_the_posture_is_picked_on_02(browser: Browser, tmp_path: Path) -> None:
-    """姿勢那一排搬到 02（老闆 12-01）：這份是工作姿勢（耳高 1.2、書桌）；按聆聽換成沙發、茶几、耳高 1.05 存回方案。"""
+    """模式那一排搬到 02（老闆 12-01）：這份是工作模式（耳高 1.2、書桌）；按聆聽換成沙發、茶几、耳高 1.05 存回方案。"""
     data_dir = _data(tmp_path)
     path = data_dir / "schemes" / f"{NAME}.json"
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         posture = page.locator("#posture")
-        expect(posture.get_by_role("button", name="工作姿勢")).to_have_attribute("aria-pressed", "true")
-        posture.get_by_role("button", name="聆聽姿勢").click()
-        expect(posture.get_by_role("button", name="聆聽姿勢")).to_have_attribute("aria-pressed", "true")
+        expect(posture.get_by_role("button", name="工作模式")).to_have_attribute("aria-pressed", "true")
+        posture.get_by_role("button", name="聆聽模式").click()
+        expect(posture.get_by_role("button", name="聆聽模式")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#ear-height")).to_have_value("1.05")
         stored = cast(Record, json.loads(path.read_text(encoding="utf-8")))
         kinds = sorted(str(cast(Record, item)["kind"]) for item in cast(list[object], stored["furniture"]))
