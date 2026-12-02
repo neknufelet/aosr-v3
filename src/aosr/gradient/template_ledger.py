@@ -41,7 +41,8 @@ from aosr.gradient.fixed_surfaces import AllowedTargets, FixedSurfaces, MaxDepth
 from aosr.gradient.ties import Ties, check_ties_in_surfaces, tie_followers
 from aosr.gradient.template_rounds import (
     CANDIDATE_SEPARATOR, TEMPLATE_STOP_MAX_EVALUATIONS, TEMPLATE_STOP_MAX_ROUNDS,
-    TEMPLATE_STOP_MAX_SECONDS, TEMPLATE_STOP_NO_ALTERNATIVES, TEMPLATE_STOP_NO_IMPROVEMENT, TEMPLATE_STOP_REASONS,
+    TEMPLATE_STOP_MAX_SECONDS, TEMPLATE_STOP_NO_ALTERNATIVES, TEMPLATE_STOP_NO_IMPROVEMENT,
+    TEMPLATE_STOP_NO_IMPROVEMENT_TIED, TEMPLATE_STOP_REASONS,
     QuickScore, Surfaces, alternatives, next_round_bound, preset_for_target, retune_count, target_of,
 )
 
@@ -550,7 +551,7 @@ def _check_stop_reason(label: str, row: TemplateRow, decision: TemplateDecision)
     if not opened:
         allowed = {TEMPLATE_STOP_NO_ALTERNATIVES: False, TEMPLATE_STOP_MAX_EVALUATIONS: True}
     elif decision.accepted is None:
-        allowed = {TEMPLATE_STOP_NO_IMPROVEMENT: False}
+        allowed = {TEMPLATE_STOP_NO_IMPROVEMENT: False, TEMPLATE_STOP_NO_IMPROVEMENT_TIED: False}
     else:
         allowed = {None: True, TEMPLATE_STOP_MAX_ROUNDS: False, TEMPLATE_STOP_MAX_SECONDS: False,
                    TEMPLATE_STOP_MAX_EVALUATIONS: True}
@@ -579,7 +580,8 @@ def _check_settings(label: str, row: TemplateRow, decision: TemplateDecision, pr
         expected = TEMPLATE_STOP_NO_ALTERNATIVES if count == 0 else (
             TEMPLATE_STOP_MAX_EVALUATIONS if bound > limits.max_evaluations - previous_total else None)
     elif decision.accepted is None:
-        expected = TEMPLATE_STOP_NO_IMPROVEMENT
+        # 舊帳本有綁定時也寫「單牆候選」，讀回時照收。
+        expected = TEMPLATE_STOP_NO_IMPROVEMENT_TIED if ties and reason != TEMPLATE_STOP_NO_IMPROVEMENT else TEMPLATE_STOP_NO_IMPROVEMENT
     elif row.round + 1 >= limits.max_rounds:
         expected = TEMPLATE_STOP_MAX_ROUNDS
     elif seconds > limits.max_seconds:

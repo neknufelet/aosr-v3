@@ -348,6 +348,14 @@ def _context(ties: Ties) -> rounds.TemplateContext:
     return probe.problem("zero", ties).templates
 
 
+def test_tied_cells_keeps_pairs_from_a_one_shot_iterator() -> None:
+    """#1207-f：同一份綁定表用一次性迭代器交進去，厚度與空腔的配對都要保留。"""
+    from aosr.gradient.ties import tied_cells
+
+    designs = probe.designs()
+    assert tied_cells(designs, iter(TIES)) == tied_cells(designs, TIES) == CELLS
+
+
 def test_pair_is_one_template_unit_and_swaps_together() -> None:
     """抓換樣板各片各列、只換一片、預算照片數：成對只列面序在前那一片的目標；換過去兩片同一個樣板、θ 相等；
     下一輪最壞求值數照單位（6 個快速評分）不是照片（9 個）。"""
