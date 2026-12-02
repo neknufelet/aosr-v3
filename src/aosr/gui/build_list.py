@@ -1,8 +1,8 @@
 """結果頁第一層的施工清單（#1342 04 結果）：改過的區照「做法＋總厚度」併成一行，寫貼哪裡與面積。
 
 只讀原牆基準推出來的逐區（:class:`~aosr.gui.zone_result.Baseline`），跟逐區表同一份；設計跟原牆一樣的區不列。
-名字照逐區表的叫法（材料庫對得到就用材料庫的名字，對不到就照層的參數組）。厚度只加有厚度的層（棉、空腔、孔板），
-薄板、布、固定阻抗、實測表沒有厚度，那一格空著。數字只是給人看的收位，不進任何計算。
+名字照逐區表的叫法（材料庫對得到就用材料庫的名字，對不到就照層的參數組）。厚度只加有厚度的層（棉、空腔、孔板、填了板厚的薄板），
+沒填板厚的薄板、布、固定阻抗、實測表沒有厚度，那一格空著。數字只是給人看的收位，不進任何計算。
 """
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from aosr.gui.material_names import material_name
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_result import Baseline, BaselineZone
 from aosr.materials.construction_models import (
-    AirLayer, Assembly, Layer, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer,
-    SurfaceMaterial)
+    AirLayer, Assembly, BoardLayer, Layer, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer,
+    SurfaceMaterial, layer_depth_m)
 from aosr.materials.library import LibraryEntry
 from aosr.reporting.scheme import Scheme
 
@@ -55,9 +55,10 @@ def _layers(material: SurfaceMaterial) -> tuple[Layer, ...]:
 
 
 def depth_m(material: SurfaceMaterial) -> float | None:
-    """從牆面算出來多厚：有厚度的層加起來；一層都沒有厚度（固定阻抗、實測表、薄板）回 None。"""
-    thick = tuple(layer.thickness_m for layer in _layers(material)
-                  if isinstance(layer, PorousLayer | AirLayer | MicroPerforatedLayer | PerforatedLayer | SlottedLayer))
+    """從牆面算出來多厚：有厚度的層加起來（薄板填了板厚也算）；一層都沒有厚度（固定阻抗、實測表、沒填板厚的薄板）回 None。"""
+    thick = tuple(layer_depth_m(layer) for layer in _layers(material)
+                  if isinstance(layer, PorousLayer | AirLayer | MicroPerforatedLayer | PerforatedLayer | SlottedLayer)
+                  or (isinstance(layer, BoardLayer) and layer.thickness_m is not None))
     return sum(thick) if thick else None
 
 

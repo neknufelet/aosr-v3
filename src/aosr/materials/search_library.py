@@ -38,7 +38,7 @@ from typing import Final, Literal, NamedTuple, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.material_gradient import ExportSettings, FamilySettings, MaterialGradientSettings, VprFamilySettings
-from aosr.materials.construction_models import BoardLayer, MeasuredImpedance, PorousLayer
+from aosr.materials.construction_models import BoardLayer, MeasuredImpedance, PorousLayer, layer_depth_m
 from aosr.materials.library import (
     BASIS_LABELS, ConstructionEntry, FixedEntry, LibraryEntry, OptimizableEntry, TunableLayersEntry, fixed_surface, impedance_basis, initial_assembly,
     load_user_library, template_assembly,
@@ -158,7 +158,7 @@ def vpr_family(entry: TunableLayersEntry) -> tuple[VprFamilySettings, LibraryPre
         raise MaterialsRefused(f"{_name(entry)}不是可調 VPR，轉不成 VPR 家族")  # 材料庫那一筆驗過，走不到
     mass, thickness = entry.variable(plate_index, "surface_mass_kg_m2"), entry.variable(backing_index, "thickness_m")
     initial_mass, initial_thickness = float(plate.surface_mass_kg_m2), float(backing.thickness_m)
-    front = math.fsum(float(getattr(layer, "thickness_m", 0.0)) for layer in entry.layers[:plate_index])
+    front = math.fsum(layer_depth_m(layer) for layer in entry.layers[:plate_index])
     depth = entry.max_total_depth_m if entry.max_total_depth_m is not None else entry.depth_bounds()[1]
     family = VprFamilySettings(
         id=entry.id, plate_density_kg_m3=entry.plate_density_kg_m3,
