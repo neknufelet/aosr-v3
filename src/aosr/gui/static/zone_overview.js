@@ -796,7 +796,8 @@ async function applyMethod(items, method, written = () => {}) {
     ? {wall: item.wall, zone: item.key, choice: "fixed", material_id: method.materialId}
     : behind(item) ? {wall: item.wall, zone: item.key, choice: "backing", material_id: behind(item),
       ...(behind(item) === zoneSetting(item.wall, item.key).backing_entry ? {keep_backing: true} : {})} : {wall: item.wall, zone: item.key, choice: "original"}),
-  ...(zoneSetting(item.wall, item.key).backing_wall ? {backing_wall: zoneSetting(item.wall, item.key).backing_wall} : {})}));
+  ...(zoneSetting(item.wall, item.key).backing_wall ? {backing_wall: zoneSetting(item.wall, item.key).backing_wall} : {}),
+  ...(zoneSetting(item.wall, item.key).backing_scattering ? {backing_scattering: zoneSetting(item.wall, item.key).backing_scattering} : {})}));
   let results = [];
   if (changes.length) {
     const document_ = wallDocument();
@@ -837,6 +838,9 @@ async function applyMethod(items, method, written = () => {}) {
   // 選的跟那一區原牆一模一樣（伺服器回 same_as_original，做法變成不貼）：回話照舊做法表當年那一句（sameAsOriginalWords）講，不說成改成指定材料
   // （#1265 單元 3 之二第 E 條：回話跟存下來的要對得上）。
   const same = items.filter((item, index) => method.mode === "fixed" && results[index]?.same_as_original);
+  // 看不出原牆、那一塊又是之前選上去的裸構造（伺服器回了選料代號）：交給搜尋會把它當成牆、在前面再加層，深度上限量不到它，
+  // 這一區不改（做法與紀錄留著），上面那句點名（第 4 包複審 H2）。門那種直接取代牆面的沒有紀錄，照舊當背後的牆。
+  const pickedBlock = index => method.mode === "search" && results[index]?.origin === "unknown" && Boolean(results[index]?.picked_entry);
   // 「選的跟原本一樣」那一區自己寫為什麼（第 2 段右欄那一區底下，#1265 單元 3 之二第二趟）：這一次選到一樣的記下選的那一筆，
   // 其餘這一次改到的區拿掉（再改做法、選別的就不寫）。
   items.forEach((item, index) => {
@@ -849,21 +853,27 @@ async function applyMethod(items, method, written = () => {}) {
       return;
     }
     if (method.mode === "keep_original" && results[index]?.origin === "unknown") return;
+    if (pickedBlock(index)) return;
     setZoneSetting(item.wall, item.key, settingAfter(item, method, results[index]));
     if (same.includes(item)) rememberSameAsOriginal(item.wall, item.key, libraryEntry(method.materialId).label);
     else zoneSameAsOriginal.delete(item.id);
   });
   const what = method.mode === "fixed" && method.materialId ? vprWords(`${ZONE_MODE_WORDS.fixed}：${libraryEntry(method.materialId).label}`) : ZONE_MODE_WORDS[method.mode];
-  const pickedNotes = new Set(results.filter(change => change.picked_entry || change.backing_entry ||
+  const pickedNotes = new Set(results.filter((change, index) => !pickedBlock(index)).filter(change => change.picked_entry || change.backing_entry ||
     (method.mode === "keep_original" && change.origin === "original_scheme")).map(change => change.note));
   const unrestored = results.flatMap((change, index) => {
     if (changes[index].choice !== "original" || change.origin !== "unknown") return [];
     const item = items[index];
     const material = item.entry ? `「${item.entry.label}」` : "目前材料";
+    if (pickedBlock(index)) {
+      return [`${zoneWhereText(item)}：${material}是之前選上去的，看不出${faceWord(item.wall)}；交給最佳化會把它當成${faceWord(item.wall)}、` +
+        `深度上限量不到它，這一區沒改。要交給最佳化，請在上面「原方案」選切之前那一份方案`];
+    }
     const backing = method.mode === "search" ? `。把${material}當作最佳化時背後的${faceWord(item.wall)}` : "";
     return [`${zoneWhereText(item)}：${change.note}${backing}`];
   });
-  const changed = items.length - same.length - (method.mode === "keep_original" ? unrestored.length : 0);
+  const changed = items.length - same.length - (method.mode === "keep_original" ? unrestored.length : 0) -
+    items.filter((item, index) => pickedBlock(index)).length;
   zoneNote([...(preserve ? ["已套用最深設定，各區保留目前的做法"] : changed ? [`${changed} 區改成「${what}」`] : []), ...same.map(item => sameAsOriginalWords(item.wall, item.key)), ...pickedNotes, ...unrestored].join(" "), unrestored.length ? "notice" : "ok");
   markUnsaved();
   written();
@@ -880,12 +890,14 @@ function settingAfter(item, method, change) {
   delete next.allowed;
   if (change) {
     if (change.picked_entry) next.picked_entry = change.picked_entry; else delete next.picked_entry;
-    // 背後（#1330）：伺服器回了就照記（哪一筆、換之前的原牆），沒回就是背後放原牆了，兩格一起拿掉。
-    if (change.backing_entry) { next.backing_entry = change.backing_entry; next.backing_wall = change.backing_wall; }
-    else { delete next.backing_entry; delete next.backing_wall; }
+    // 背後（#1330）：伺服器回了就照記（哪一筆、換之前的原牆與散射），沒回就是背後放原牆了，幾格一起拿掉。
+    if (change.backing_entry) {
+      next.backing_entry = change.backing_entry; next.backing_wall = change.backing_wall;
+      if (change.backing_scattering) next.backing_scattering = change.backing_scattering; else delete next.backing_scattering;
+    } else { delete next.backing_entry; delete next.backing_wall; delete next.backing_scattering; }
   }
   if (method.mode === "fixed" && change?.same_as_original) next.mode = "keep_original";
-  if (next.mode !== "search") { delete next.backing_entry; delete next.backing_wall; }  // 背後只給最佳化材料的區
+  if (next.mode !== "search") { delete next.backing_entry; delete next.backing_wall; delete next.backing_scattering; }  // 背後只給最佳化材料的區
   if (method.mode === "search" && !method.lists) next.allowed = listForWall(item.wall, method.allowed);
   if (method.mode === "search" && method.lists) {
     const list = method.lists.get(item.id);
@@ -1052,9 +1064,10 @@ function plannedBacking(items, method, design) {
     if (!zone) continue;
     if (!method.backing) {
       if (saved.backing_wall) zone.material = saved.backing_wall;
-      delete setting.backing_entry; delete setting.backing_wall;
+      delete setting.backing_entry; delete setting.backing_wall; delete setting.backing_scattering;
     } else {
       setting.backing_entry = method.backing; setting.backing_wall = saved.backing_wall ?? zone.material;
+      if (!saved.backing_wall && zone.scattering) setting.backing_scattering = zone.scattering;
       zone.material = fixedSurface(libraryEntry(method.backing) ?? {}) ?? zone.material;
     }
   }
