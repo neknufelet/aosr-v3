@@ -17,7 +17,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from aosr.config.construction_environment import construction_environment
-from aosr.gradient import endpoint, material_gradient as old, six_category_chain as chain
+from aosr.gradient import endpoint, endpoint_six, material_gradient as old, six_category_chain as chain
+from aosr.gradient.six_category_gpu import double_precision_score_arrays
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.search_library import FixedCandidate
@@ -26,6 +27,8 @@ from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.six_category_jax import SixCategoryConstants, six_category_costs
 from tests.engine import _six_category_jax_cases as cases
+from tests.engine._directivity import DIRECTIVITY
+from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._six_category_chain_probe import candidate_designs, model_for
 from tests.engine._six_category_measured_probe import _scheme as zoned_scheme
 from tests.engine.test_material_gradient import _settings
@@ -80,6 +83,15 @@ def measure(scheme: Scheme, model: ReducedModel, c: SixCategoryConstants, carrie
                                       'scene': endpoint.exported_scene(scheme.scene, designs, np.asarray(theta), _settings()).model_dump()})
     zone = next(z for z in (exported.scene.surface_zones_by_wall or {})['x0'] if getattr(z, 'id', '') == 'a')
     costs, total = cases.numpy_costs(cases.numpy_result(exported, np.asarray(inputs[4])))
+    # 終點評分那一條（endpoint_six.score_comparison）：同一份聲壓、同一份匯出方案，JAX 與 numpy 兩邊。
+    pressure = np.transpose(np.asarray(inputs[4]), (2, 0, 1))
+    context = endpoint_six.ScoringContext(scheme, c, CAPABILITIES, DIRECTIVITY, 'calc-v1:' + '0' * 64, 'phys-v1:' + '0' * 64, 'test')
+    ending = endpoint_six.score_comparison(context, model, designs, np.asarray(theta), pressure, pressure, exported)
+    # 顯卡那條（單精度包裝）：搜尋開跑時每個候選共用一份雙精度評分陣列（run.load_problem），跟自己建的那份要同一個值。
+    single = {name: float(chain.six_category_chain_objective(model, designs, c.objective(), c, air=air, ranges=ranges,
+                                                              frequencies=model.frequencies_hz, single_precision=True,
+                                                              score_arrays=arrays)(theta)[0])
+              for name, arrays in (('shared', double_precision_score_arrays(c)), ('own', None))}
     report = np.asarray(c.union_frequencies_hz)[np.asarray(c.report_indices)]
     return dict(
         exported=None if zone.scattering is None else zone.scattering.model_dump(mode='json'),
@@ -89,7 +101,9 @@ def measure(scheme: Scheme, model: ReducedModel, c: SixCategoryConstants, carrie
         expected_row=(list(carried.on_axis(tuple(float(f) for f in report))) if carried is not None
                       else _two_d(c.scattering_by_patch, report)[row].tolist()),
         chain=np.asarray(result.categories[:6]).tolist(), chain_product=float(result.product_total),
-        reference=costs.tolist(), reference_product=total, weights=c.category_weights.tolist())
+        reference=costs.tolist(), reference_product=total, weights=c.category_weights.tolist(),
+        endpoint=list(ending.full.categories), endpoint_product=ending.full.product_total,
+        endpoint_numpy=list(ending.numpy_categories), endpoint_numpy_product=ending.numpy_total, single=single)
 
 
 def main(output: Path) -> None:

@@ -109,3 +109,23 @@ def test_the_materials_scattering_moves_the_score(measured: dict[str, dict[str, 
     """抓考卷自己沒考到：換成 0.85 跟留 0.12 的六類要真的不同（不然上面那幾題對不對都看不出來）。"""
     carried, kept = np.asarray(measured['value']['reference']), np.asarray(measured['none']['reference'])
     assert np.any(np.abs(carried - kept) > _tolerances(kept)), (carried, kept)
+
+
+@pytest.mark.parametrize('form', ('value', 'bands', 'none'))
+def test_endpoint_scores_use_the_same_scattering_as_the_exported_scheme(measured: dict[str, dict[str, object]], form: str) -> None:
+    """抓終點評分（endpoint.json 的完整模型那一欄）仍用原區散射、numpy 那一欄用匯出方案：兩邊對同一把尺（審查）。"""
+    record = measured[form]
+    numpy_side = np.asarray(record['endpoint_numpy'], dtype=float)
+    tolerance = _tolerances(numpy_side)
+    jax_side = np.asarray(record['endpoint'], dtype=float)
+    assert np.all(np.abs(jax_side - numpy_side) <= tolerance), (form, jax_side - numpy_side, tolerance)
+    bound = float(np.dot(np.asarray(record['weights']), tolerance))
+    assert abs(cast(float, record['endpoint_product']) - cast(float, record['endpoint_numpy_product'])) <= bound
+
+
+@pytest.mark.parametrize('form', ('value', 'bands'))
+def test_gpu_chain_with_shared_score_arrays_keeps_the_materials_scattering(measured: dict[str, dict[str, object]], form: str) -> None:
+    """抓顯卡那條（單精度包裝）拿整場共用的雙精度評分陣列重綁時，把換過的散射蓋回原區的（審查：搜尋 0.12、匯出 0.85）。"""
+    single = cast(dict[str, float], measured[form]['single'])
+    assert single['shared'] == single['own'], single
+    assert single['own'] != cast(dict[str, float], measured['none']['single'])['own']

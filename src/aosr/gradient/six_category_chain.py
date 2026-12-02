@@ -21,7 +21,7 @@ from aosr.gradient.material_gradient import (
 )
 from aosr.gradient.surrogate_guard import require_matching_frequencies, require_matching_patches, require_matching_sources
 from aosr.gradient.impedance_angles import impedance_at_angles_or_empty
-from aosr.gradient.six_category_gpu import ScoreArrays, SixCategorySinglePrecisionObjective
+from aosr.gradient.six_category_gpu import ScoreArrays, SixCategorySinglePrecisionObjective, score_array_names
 from aosr.materials.construction_diff import (
     ConstructionTemplate, build_template, measured_table_impedance, measured_table_template, on_axis,
     surface_impedance_from_parameters,
@@ -213,6 +213,11 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
     frozen_designs = tuple(designs)
     _check_inputs(model, frozen_designs, objective_constants, six_category_constants, frequencies)
     c = design_scattering(frozen_designs, six_category_constants)
+    if score_arrays is not None and c is not six_category_constants:
+        # 單精度包裝在呼叫時用共用的雙精度陣列重綁每一個數值欄：散射換過的這一份要換成自己的那一格，不然又被共用的
+        # 原牆散射蓋回去（審查：顯卡那條搜尋照舊用原區散射、匯出卻寫材料的）。其餘欄照共用。
+        score_arrays = tuple(jax.device_put(c.scattering_by_patch) if name == 'scattering_by_patch' else array
+                             for name, array in zip(score_array_names(c), score_arrays, strict=True))
     impedance_for = _impedance_function(frozen_designs, c, air=air, ranges=ranges, single_precision=single_precision)
     flags = constant_absorption_mask(_materials(frozen_designs), c.union_frequencies_hz)
     constants = reduced_constants(model)
