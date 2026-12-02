@@ -132,11 +132,10 @@ def test_the_cloud_switch_and_sizes_save_into_the_scheme(browser: Browser, tmp_p
             item = cloud()
             return None if item is None else (cast(float, item["height_m"]),
                                               cast(list[float], cast(Record, item["placement"])["bottom_center_m"])[2])
-        page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
-        for _ in range(50):
-            if sizes() == (0.08, ROOM["Lz"] - 0.25):
-                break
-            page.wait_for_timeout(100)
+        # 等排著的存檔全部存完（不是第一筆存好、再固定等 5 秒）：改厚度那一格離開時瀏覽器自己又發一次 change，一共排三筆，每筆都要
+        # 讀、存、重讀方案；慢的雲端機器上第三筆（下緣 25 公分）超過 5 秒才存好，讀到的是第二筆的舊下緣（#1492、#1485 shard-e）。
+        page.wait_for_function("window.pendingSaves() === null")
+        expect(page.locator("#cloud-message")).to_have_text("已存")
         found = sizes()
         assert found is not None
         assert abs(found[0] - 0.08) < 1e-9 and abs(found[1] - (ROOM["Lz"] - 0.25)) < 1e-9, found

@@ -754,7 +754,7 @@ async function storeScheme(quiet = false) {
   const headers = openedId === null || openedId !== document.scheme_id ? {"If-None-Match": "*"} : {};
   // 圖面檢查連不上也算沒過（#1265 單元 6 第二趟發現 4）：原因寫進訊息列，一樣回 null。
   let passed;
-  try { passed = quiet ? await autosavePlanCheck(document) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
+  try { passed = quiet ? await autosavePlanCheck(taken) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
   if (!passed) return null;
   const saved = await api(`/api/schemes/${encodeURIComponent(document.scheme_id)}`, "PUT", document, headers);
   if (taken.samePage()) {
@@ -986,7 +986,7 @@ function markInputReady() {
 async function storeSchemeAs(name, quiet = false) {
   // 先抄、後等：存成新名字的是那一刻表單上那一份（#1187）。
   const taken = pressedCopy(name);
-  if (!await (quiet ? autosavePlanCheck(taken.document) : refreshPlan(taken.document))) return null;
+  if (!await (quiet ? autosavePlanCheck(taken) : refreshPlan(taken.document))) return null;
   // 方案代號欄只顯示現在開著哪一份：伺服器存好了才換成新名字，存失敗就維持原樣。
   const saved = await api(`/api/schemes/${encodeURIComponent(name)}`, "PUT",
     {...taken.document, scheme_id: name}, {"If-None-Match": "*"});
@@ -1491,11 +1491,14 @@ let planSeq = 0;
 // 自動存檔存之前的那一次平面圖檢查：只問伺服器收不收，不動畫面（不換頂條判決的序號、不重問限制、不重畫平面圖、不寫訊息列）。
 // 畫面上的判決由改定那一下的自動檢查（refreshPlan）負責；自動存檔要是也走那一條，會把使用者那一次檢查作廢、
 // 重畫正在打字的那一格（雲端 verify 三跑看到的）。沒過才照一般那一條畫出來講原因（同一份沒再改就不再問，見 runAutosave）。
-async function autosavePlanCheck(document) {
+// 照一般那一條＝問表單現況、晚到就丟（不帶 sent）。抄下來之後表單又改過、或換了方案（taken 是 pressedCopy 那一份）：這一份的
+// 「沒過」已經不是畫面上那一份的事，改定那一下自己檢查、自己寫頂條，這裡不再問——照抄的那一份再問一次會搶走最新那一把
+// 序號，改好之後頂條又換回舊的紅字（#1472、#1473 雲端紅：喇叭 x 從 20 改回 1.2，頂條留著「座標超出房間」）。
+async function autosavePlanCheck(taken) {
   const {response} = await reply(fetch("/api/plan", {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(document)}));
+    body: JSON.stringify(taken.document)}));
   if (response.ok) return true;
-  await refreshPlan(document, true);
+  if (taken.sameEdits() && taken.samePage()) await refreshPlan(undefined, true);
   return false;
 }
 async function refreshPlan(sent, auto = false) {
