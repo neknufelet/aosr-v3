@@ -264,13 +264,18 @@ async function follow() {
   timer = null;
   const name = window.searchSchemeName?.();
   if (!name) return;
+  let switchedJob = false;
   try {
     const listing = await getJson("/api/search-jobs");
     const mine = (listing.jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
       .sort((a, b) => b.created_at - a.created_at)[0] || null;
     if (window.searchSchemeName?.() !== name) return;
     // 最新那一份換了就先丟掉上一份的落點，新那一份的清單讀不到也不准把舊的留著給人套用（Astra 補審第九批 #1137 r2-N1）。
-    if (mine?.job_id !== job?.job_id) { drawnFor = null; chosen = 0; data = null; }
+    // 換了就重畫下方按鈕與平面圖：不然「用第 N 組」與停止鈕還是上一份的樣子（審查回合）。
+    if (mine?.job_id !== job?.job_id) {
+      drawnFor = null; chosen = 0; data = null; switchedJob = true;
+      window.drawSearchPlan?.(); window.drawRoom3d?.();
+    }
     job = mine;
     data = job?.search_id ? await getJson(`/api/search-jobs/${job.job_id}/placements`) : null;
   } catch (error) { note(`搜擺位結果讀不到：${error.message}`); }
@@ -281,7 +286,7 @@ async function follow() {
     byId("pr-cols").hidden = !(data.rows || []).length;
     renderList();
   }
-  if (data || !job) renderGo();
+  if (data || !job || switchedJob) renderGo();
   if (running()) timer = setTimeout(follow, POLL_MS);
 }
 window.followPlacementSearch = follow;

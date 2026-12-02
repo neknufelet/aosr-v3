@@ -789,7 +789,13 @@ async function start() {
     if (reply.status === 409 && !reply.body.busy) {
       // 方案在檢查之後被改存：舊的檢查先作廢（下面重讀不成也不准再拿它送）；開跑的那一份還是畫面上、下拉選的那一份才重讀
       // （同名重讀表單照你填的留著，房間事實與「現在」那幾格換成新的），人看過再按一次。下拉換過別份就不替人讀那一份。
-      changed();
+      // 預覽已經換成別份方案的（人在等的時候讀了別份、按了檢查）就不作廢那一份，訊息寫明是哪一份被拒。
+      if (previewedScheme === null || previewedScheme === previewedSchemeAtStart) changed();
+      if (schemeId !== previewedSchemeAtStart) {
+        say("start-message", `方案「${previewedSchemeAtStart}」沒有開跑：${reply.body.error}`, true);
+        drawBusy();
+        return;
+      }
       if (schemeId === previewedSchemeAtStart && byId("scheme-pick").value === previewedSchemeAtStart) await loadScheme();
       say("start-message", reply.body.error, true);
       drawBusy();

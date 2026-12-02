@@ -242,4 +242,5 @@ def test_a_newer_run_whose_list_cannot_be_read_does_not_offer_the_older_runs_pla
             page.wait_for_timeout(500)
         assert path.read_bytes() == before, "B 的清單讀不到，卻把 A 那一組的座標寫進了方案"
         expect(page.locator("#placement-result")).to_be_hidden()
+        expect(go).to_have_attribute("aria-disabled", "true")
         assert watched.page_errors == []

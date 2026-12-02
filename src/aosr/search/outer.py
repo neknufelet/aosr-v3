@@ -80,6 +80,9 @@ def auto_search(store: SearchStore, *, compute: Compute, probe: IdentityProbe,
             return conclude(store, status, terminal)
         if status.state == "running":
             entry = resume_search
+        elif store.settings.refine is None:
+            # 開跑頁「細算上限」留白＝不細算：搜尋停下就收尾，不排一步一定被細算拒跑的細算，把整場判失敗（Astra 補審第十批 #1130 r2-A）。
+            return conclude(store, status, "refine_not_configured")
         elif status.refine.state in ("not_started", "running") or status.refine.round < status.round:
             entry = partial(refine_search, keep_stop_marker=True)
         else:
