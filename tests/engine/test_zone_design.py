@@ -222,7 +222,7 @@ async def _folded(tmp_path: Path, client: httpx.AsyncClient) -> None:
 
 
 def test_a_design_file_written_for_another_scheme_is_neither_used_nor_written_through(tmp_path: Path) -> None:
-    """Astra 補審 #1087（第十二批第 17 條）：designs/zoned.json 內文寫的是另一份方案（other）的設計；修前讀 zoned 照用
+    """Astra 補審 #1087（第十二批第 17 條）：方案 zoned 的設計設定檔內文寫的是另一份方案（other）的設計；修前讀 zoned 照用
     other 的做法，指原方案時還照檔內代號寫回、蓋掉 other 自己的設計。現在讀與寫都拒收，other 的設計一個位元組都不動。"""
     _run(tmp_path, lambda client: _crossed_file(tmp_path, client))
 
