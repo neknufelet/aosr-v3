@@ -327,19 +327,23 @@ def _annotation(comment: str) -> dict[str, object]:
     return found
 
 
-def _scopes(text: str, rel: str) -> dict[int, str]:
+def _scopes(text: str, rel: str) -> tuple[dict[int, str], dict[str, list[int]]]:
     """每一行落在哪個函式：行號 → 函式全名（類別與巢狀函式用點連起來；不在任何函式裡的行不在表上）。
 
     走全部子節點，只有進到函式或類別時才把名字接上去：``if``、``try``、``with``、``for``、``while``、
     ``match`` 底下定義的函式（模組層的也一樣），裡面的行算那支函式，不算外層（#1236）。外層的行範圍
     先寫、巢狀的後寫蓋上去；同一層的定義行範圍不重疊，所以走的先後不影響結果。用一疊待走的節點
     而不是遞迴：要走進運算式，很深的運算式不准把這支檢查撐爆。
+
+    第二個回傳值是每個全名對到哪幾行定義：同一個全名可以定義兩次（模組層一個、``if`` 底下一個，或換成類別），
+    登記只寫全名時就分不出准的是哪一個，呼叫端拿它報歧義（#1239 審查）。
     """
     try:
         tree = ast.parse(text, filename=rel)
     except SyntaxError as exc:
         raise ToolBroken(f"{rel} 第 {exc.lineno} 行剖不開（{exc.msg}）——我沒看懂就不出結論") from exc
     out: dict[int, str] = {}
+    defined: dict[str, list[int]] = {}
     pending: list[tuple[ast.AST, tuple[str, ...]]] = [(tree, ())]
     while pending:
         node, chain = pending.pop()
@@ -348,10 +352,11 @@ def _scopes(text: str, rel: str) -> dict[int, str]:
                 inner = (*chain, child.name)
                 for line in range(child.lineno, (child.end_lineno or child.lineno) + 1):
                     out[line] = ".".join(inner)
+                defined.setdefault(".".join(inner), []).append(child.lineno)
                 pending.append((child, inner))
             else:
                 pending.append((child, chain))
-    return out
+    return out, {name: sorted(lines) for name, lines in defined.items()}
 
 
 def _bare(text: str) -> str:
@@ -440,9 +445,17 @@ def _python_hits(
     designed_lines = set(marked)
     marked += _skip_marks(text, rel, _names(settings, "skip_markers"))
     mine = {(function, text_): n for (path_, function, text_), n in designed.items() if path_ == rel}
-    scopes = _scopes(text, rel) if mine else {}
+    scopes, defined = _scopes(text, rel) if mine else ({}, {})
 
     bad: list[str] = []
+    for function in sorted({function for function, _ in mine}):
+        lines = defined.get(function, [])
+        if len(lines) > 1:
+            bad.append(
+                f"{rel} 的 {function} 有 {len(lines)} 個定義（第 {'、'.join(map(str, lines))} 行），"
+                f"卡 {CARD_ID} 頂層的 [[by_design]] 只寫全名、分不出准的是哪一個——標記搬到另一個同名定義也會被放行；"
+                "改名讓全名唯一，或把多的那個拿掉"
+            )
     for lineno, marker in sorted(marked):
         where = f"{rel}:{lineno} 的 {marker} 標記"
         if mine and (lineno, marker) in designed_lines:
