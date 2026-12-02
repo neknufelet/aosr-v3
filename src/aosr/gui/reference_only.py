@@ -88,8 +88,12 @@ def registry_band_hz(registry: QualityTargets) -> float:
     return found.pop()
 
 
+def _format_hz(frequency: float) -> str:
+    return repr(frequency).removesuffix(".0")
+
+
 def _band(edge: float | None = None) -> str:
-    return repr(band_hz() if edge is None else edge).removesuffix(".0")
+    return _format_hz(band_hz() if edge is None else edge)
 
 
 def sentence(*, edge: float | None = None) -> str:
@@ -278,13 +282,15 @@ def stage_three_block(walls: Sequence[str], registry: QualityTargets, purpose: s
         raise TypeError(f"{GRADIENT_RANGE_KEY} 不是一段頻率範圍")
     low, high = (float(value) for value in entry.value)
     edge = registry_band_hz(registry)
+    span = f"{_format_hz(low)}～{_format_hz(high)} Hz"
+    band = _band(edge)
     if low >= edge:
-        raise ValueError(f"{GRADIENT_RANGE_KEY}（低頻頻響那一類的範圍）{low:g}～{high:g} Hz 沒有一段在 {edge:g} Hz 以下，"
+        raise ValueError(f"{GRADIENT_RANGE_KEY}（低頻頻響那一類的範圍）{span} 沒有一段在 {band} Hz 以下，"
                          "第三階段那一句的理由不成立")
     where = "整段在" if high <= edge else "有一段在"
     # 畫面上只留結論一句（老闆 11-29「這麼多字要幹嘛」）；推理整段收進「為什麼」。
     reason = (f"{'、'.join(walls)}有 VPR（鋼板共振吸音）{_KIND}：第三階段的合分是六類加起來的，"
-              f"其中「低頻頻響」那一類算 {low:g}～{high:g} Hz，{where} {edge:g} Hz 以下，所以這一跑的數字都只能參考。")
+              f"其中「低頻頻響」那一類算 {span}，{where} {band} Hz 以下，所以這一跑的數字都只能參考。")
     sentence = f"{'、'.join(walls)}有 VPR：這一跑的分數只能參考"
     return {"sentence": sentence, "why_label": "為什麼", "why": f"{reason}{_WHY}。"}
 

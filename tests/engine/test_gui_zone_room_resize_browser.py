@@ -135,10 +135,12 @@ def test_save_locks_the_form_while_resizing(tmp_path: Path, browser: Browser) ->
         _open_scheme(page, SAMPLE)
         no_autosave(page)  # 考的是拿鎖存檔與分區縮放的先後；自動存檔另有考卷
         held: list[Route] = []
-        scheme_puts: list[str] = []
+        events: list[str] = []
+        resize_url = f"{base}/api/zone-resize"
         scheme_url = f"{base}/api/schemes/{SAMPLE}"
-        page.on("request", lambda r: scheme_puts.append(r.url) if r.method == "PUT" and r.url == scheme_url else None)
-        page.route("**/api/zone-resize", lambda route: held.append(route))
+        page.on("response", lambda r: events.append("縮放回覆") if r.request.method == "POST" and r.url == resize_url else None)
+        page.on("request", lambda r: events.append("存檔 PUT") if r.method == "PUT" and r.url == scheme_url else None)
+        page.route(resize_url, lambda route: held.append(route))
         height = 3.2
         set_room(page, "Lz", str(height))  # 原本按「儲存」時欄位失焦先送出縮放；按鈕拿掉後由 Tab 鍵代替
         press_save(page)
@@ -149,10 +151,10 @@ def test_save_locks_the_form_while_resizing(tmp_path: Path, browser: Browser) ->
         assert held
         try:
             assert page.locator("main").evaluate("node => node.inert")
-            assert scheme_puts == []
         finally:
             held[0].continue_()
         expect(page.locator("#messages")).to_have_text("方案已儲存")
+        assert events == ["縮放回覆", "存檔 PUT"]
         saved = json.loads(path.read_text())
         assert saved["speakers"] == before["speakers"]
         scene = saved["scene"]

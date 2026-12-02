@@ -257,6 +257,19 @@ def test_the_range_is_the_one_the_gradient_objective_reads_and_a_bad_one_is_an_e
             reference_only.stage_three_block(["前牆"], registry, PURPOSE)
 
 
+def test_stage_three_keeps_frequency_precision_in_reason_and_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reference_only, "registry_band_hz", lambda _registry: 300.0001)
+    within = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[30.0001, 300.0001]", "[[stage_one]]")
+    block = reference_only.stage_three_block(["前牆"], within, PURPOSE)
+    assert block is not None
+    assert "30.0001～300.0001 Hz，整段在 300.0001 Hz 以下" in cast(str, block["why"])
+
+    above = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[300.0001, 400.0001]", "[[stage_one]]")
+    with pytest.raises(ValueError) as error:
+        reference_only.stage_three_block(["前牆"], above, PURPOSE)
+    assert "300.0001～400.0001 Hz 沒有一段在 300.0001 Hz 以下" in str(error.value)
+
+
 def test_walls_of_several_schemes_are_joined_in_face_order_and_named_once() -> None:
     plain_scheme = _scheme()
 
