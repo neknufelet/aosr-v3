@@ -8,6 +8,8 @@ from __future__ import annotations
 from typing import Final
 
 from aosr.gui.wall_words import wall_words
+from aosr.gui.zone_areas import zone_areas
+from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.zone_fill import wall_size_m
@@ -34,13 +36,16 @@ def size_words(scheme: Scheme) -> str:
 
 
 def treated_zones(scheme: Scheme) -> dict[str, list[tuple[tuple[float, float], SurfaceMaterial]]]:
-    """每一面有貼東西的區（沿牆的 u 範圍與材料）；整面的 u 是整面寬。"""
+    """每一面有貼東西的區（沿牆的 u 範圍與材料）；整面的 u 是整面寬。整塊被非長方形房間的平面裁掉的區不算
+    （Astra 補審第九批 #1140 r2-N1）。"""
     room = scheme.scene.room_m
+    areas = zone_areas(scheme)
     found: dict[str, list[tuple[tuple[float, float], SurfaceMaterial]]] = {}
     for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items():
         width = wall_size_m(room, wall)[0]
         for zone in zones:
-            if treated(zone.material):
+            key = (wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY)
+            if treated(zone.material) and areas.get(key, 0.0) > 0.0:
                 span = zone.u_m if isinstance(zone, RectangleZone) else (0.0, width)
                 found.setdefault(wall, []).append((span, zone.material))
     return found

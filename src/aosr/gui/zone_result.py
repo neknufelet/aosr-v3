@@ -34,6 +34,7 @@ from aosr.gui.labels import LABELS, WALLS
 from aosr.gui.wall_words import wall_words
 from aosr.gui.material_names import original_wall_words, plain_words, registered_entry, zone_material_words
 from aosr.gui.problem_text import material_brief, measured_rows, rounded_number
+from aosr.gui.zone_areas import zone_areas
 from aosr.gui.zone_design import MODE_WORDS, WHOLE_WALL_KEY, DesignSettings, effective_modes, mismatches
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
@@ -86,6 +87,8 @@ class BaselineZone:
     source: BaselineSource
     design_scattering: MaterialScattering | None = None
     baseline_scattering: MaterialScattering | None = None
+    # 真的在房間殼上的面積：非長方形房間裁掉平面外那一截，整塊被裁掉是 0（Astra 補審第九批 #1140 r2-N1）。
+    area_m2: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -190,6 +193,7 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None) -> Ba
         raise BaselineRefused(f"原方案「{original.scheme_id}」的房間尺寸跟設計不同，原牆鋪不上去")
     rows: list[BaselineZone] = []
     laid_by_wall: dict[str, tuple[SurfaceZone, ...]] = {}
+    areas = zone_areas(design)
     for wall, zones in design.scene.surface_zones_by_wall.items():
         size = wall_size_m(design.scene.room_m, wall)
         laid: list[SurfaceZone] = []
@@ -209,7 +213,7 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None) -> Ba
                 material, source = zone.material, "unchanged"
             laid.append(zone.model_copy(update={"material": material, "scattering": scattering}))
             rows.append(BaselineZone(wall, zone_id, box[0], box[1], zone.material, material, source,
-                                     zone.scattering, scattering))
+                                     zone.scattering, scattering, areas.get((wall, zone_id), 0.0)))
         laid_by_wall[wall] = tuple(laid)
     # 指了原方案，每一區都換回原方案那一區，那面牆填的散射係數也跟原方案走；沒指就是設計自己的牆。
     walls = design.scene.scattering_by_wall if original is None else original.scattering_by_wall
@@ -369,7 +373,7 @@ def zone_rows(baseline: Baseline, settings: DesignSettings | None, scheme: Schem
         rows.append(ZoneRow(
             wall=walls[zone.wall], zone=_zone_name(zone.zone_id),
             place=f"{first} {u0:.2f}–{u1:.2f}、{second} {v0:.2f}–{v1:.2f}",
-            size=f"{u1 - u0:.2f} × {v1 - v0:.2f} m", area=f"{(u1 - u0) * (v1 - v0):.2f} m²",
+            size=f"{u1 - u0:.2f} × {v1 - v0:.2f} m", area=f"{zone.area_m2:.2f} m²",
             mode=MODE_WORDS[mode] if mode is not None else "—",
             design=(original_wall_words(zone.design, names) if mode == "keep_original"
                     else zone_material_words(zone.design, names)),

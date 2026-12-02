@@ -195,6 +195,11 @@ def plan_faces(room: PlanRoom) -> ShellFaces:
                        planes_by_layer=True)
 
 
+def layer_areas(room: PlanRoom) -> dict[str, float]:
+    """房間殼逐圖層的面積（平方公尺）：分區子圖層是裁過平面之後真的在殼上的那一塊，整塊被裁掉的區不在裡面。"""
+    return _triangle_areas(plan_faces(room))
+
+
 def report_wall_name(room: PlanRoom, layer: str) -> str:
     """報表上的牆名：前後左右四面與地板天花用外框那一面的名字（跟長方體同一套），四個角的斜牆用平面的名字；
     分區的子圖層照它那一面牆（路徑表跟長方體那一路一樣不列區代號）。"""

@@ -18,6 +18,8 @@ let labels = {speakers: {}, listening_points: {}, speaker_setup: {}};
 const $ = (id) => document.getElementById(id);
 // 六面牆的名字：先用座標名，伺服器依喇叭與主位排出前後左右後換掉（#1134，useWallNames）；鍵與順序不變。
 const wallNames = {floor: "地板", ceiling: "天花", x0: "x 起點牆", xL: "x 終點牆", y0: "y 起點牆", yL: "y 終點牆"};
+// 不靠前牆的中性牆名：牆名預覽沒拿到時退回這一份（Astra 補審第九批 #1135 r1-1）。
+const NEUTRAL_WALL_NAMES = Object.freeze({...wallNames});
 const coordNames = {x: "x", y: "y", z: "z"};
 // 新名字要是伺服器收得下的方案代號（跟伺服器同一個規則）：第一個字是英文字母或數字，後面英文字母、數字、_ 或 -。
 // 伺服器仍會再檢查一次；這裡先擋，是為了用「新名字」這一列自己的字眼講，不讓中文名換到一句講「方案代號」的話。
@@ -347,6 +349,9 @@ async function updateInputPreview() {
     // 過期那一次的失敗不報：已經有更新的交接或預覽，舊錯誤蓋掉新訊息只會誤導（複查三）。
     if (stale()) return;
     document.querySelectorAll("[data-open-area]").forEach(node => { node.textContent = ""; });
+    // 前牆是照這一次的喇叭位置現算的：沒拿到就不知道哪一面是前牆，欄位不准還掛著舊的「前牆」（換了位置可能已經是後牆，
+    // 照字填的值會落到另一面）。退回中性牆名，下一次預覽成功再換回來（Astra 補審第九批 #1135 r1-1）。
+    if (useWallNames(NEUTRAL_WALL_NAMES)) relabelWalls();
     throw error;
   }
   if (stale()) return;
