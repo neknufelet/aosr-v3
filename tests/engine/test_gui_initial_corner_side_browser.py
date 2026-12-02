@@ -61,9 +61,9 @@ def test_the_slanted_wall_follows_the_side_wall_the_engine_uses(tmp_path: Path, 
 def test_the_editors_corner_side_table_is_the_engines() -> None:
     """編輯器那張「前牆 → 左右側牆」表逐格等於引擎 PlanFrame.box_wall（兩邊各寫一份，這一題守它們不分家）。"""
     import re
-    from aosr.config.paths import config_path
+    import aosr.gui
     from aosr.geometry.shoebox import Room
-    source = (config_path("material_gradient.toml").parents[2] / "gui" / "static" / "initial_materials.js").read_text(encoding="utf-8")
+    source = (Path(aosr.gui.__file__).parent / "static" / "initial_materials.js").read_text(encoding="utf-8")
     found = re.search(r"const CORNER_SIDE = (\{[^}]*\});", source)
     assert found is not None
     table = json.loads(re.sub(r"(\w+):", r'"\1":', found.group(1)))
