@@ -264,12 +264,16 @@ def _request_trail(page: Page) -> list[str]:
 
 
 def _saves_done(page: Page, trail: list[str]) -> None:
-    """等排著的天雲存檔全部做完；等不到就連同請求紀錄與兩行訊息一起紅（#1510 雲端紅過一次 30 秒，本機重現不出來）。"""
+    """等排著的天雲存檔全部做完；等不到就連同請求紀錄、兩行訊息與頁面上天雲的狀態一起紅（#1510 雲端紅過一次 30 秒，本機重現不出來）。
+    每 100 毫秒問一次（計時器），不靠畫面一格一格的重畫來問：等的是存檔佇列，跟重畫無關。"""
     try:
-        page.wait_for_function("window.pendingSaves() === null")
+        page.wait_for_function("window.pendingSaves() === null", polling=100)
     except PlaywrightTimeoutError as error:
-        said = page.evaluate("['cloud-message', 'scheme-message'].map(id => document.getElementById(id)?.textContent)")
-        raise AssertionError(f"排著的存檔沒做完；訊息：{said}\n" + "\n".join(trail)) from error
+        state = page.evaluate("""() => ({
+            messages: ['cloud-message', 'scheme-message'].map(id => document.getElementById(id)?.textContent),
+            queued: window.pendingSaves() !== null, scheme: window.searchSchemeName(),
+            cloud: Boolean(window.searchCloud()), fields: ['cloud-thick', 'cloud-gap'].map(id => document.getElementById(id)?.value)})""")
+        raise AssertionError(f"排著的存檔沒做完；頁面：{state}\n" + "\n".join(trail)) from error
 
 
 def test_an_edit_queued_while_the_reread_after_a_save_fails_is_still_saved(browser: Browser, tmp_path: Path) -> None:
@@ -298,8 +302,10 @@ def test_an_edit_queued_while_the_reread_after_a_save_fails_is_still_saved(brows
         page.fill("#cloud-gap", "25")
         page.locator("#cloud-gap").dispatch_event("change")
         held[0].fulfill(status=500, json={"error": "重讀失敗"})
-        page.unroute(f"**/api/search-jobs/schemes/{NAME}")
+        # 排著的那一筆在 500 回來的同一刻就出發讀方案；這時解除攔截（瀏覽器那一側整個關掉攔截）會跟它的請求撞在一起，
+        # 雲端紅過一次：之後一個請求都沒有、佇列停住 30 秒。所以存完才解除；這中間再讀同一份，上面那一支照常放行。
         _saves_done(page, trail)
+        page.unroute(f"**/api/search-jobs/schemes/{NAME}")
         cloud = next(item for item in json.loads(path.read_text(encoding="utf-8"))["furniture"] if item["kind"] == "ceiling_cloud")
         assert abs(cloud["height_m"] - 0.08) < 1e-9 and abs(cloud["placement"]["bottom_center_m"][2] - (ROOM["Lz"] - 0.25)) < 1e-9, cloud
         # 瀏覽器自己把那一次 500 記成一行主控台錯誤；只准有這一行。
