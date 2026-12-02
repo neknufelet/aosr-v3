@@ -55,6 +55,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
 from typing import TYPE_CHECKING, Final
@@ -287,7 +288,10 @@ def _start(args: argparse.Namespace) -> int:
 
     fixed, caps, allowed, ties, ranges = parse_fixed_surfaces(args.fixed_surface), parse_max_depths(args.max_depth), parse_allowed_targets(args.allowed), parse_ties(args.tie), parse_ranges(args.range)
     scheme_path, surrogate, settings_path = args.scheme.resolve(), args.surrogate.resolve(), args.settings.resolve()
-    scheme = _start_scheme(args.root, scheme_path)
+    # 方案檔與替身格子各只認開頭這一刻的那一份（Astra 補審第十一批 #1103 r2-N1、第九批 #1146 r1-2）：專案記的摘要、沿用
+    # 核對紀錄比的摘要都用這一份；寫 project.json 之前再量一次，途中被換過（同路徑改指別份方案、--replace 裝了別份替身）就不開。
+    inputs = StartInputs.read(scheme_path, surrogate)
+    scheme = _start_scheme(args.root, scheme_path, inputs.scheme_bytes)
     materials, settings, snapshot, materials_sha = _start_materials(args, settings_path, allowed)
     capabilities, directivity = load_capabilities(args.capabilities), load_directivity_defaults(config_path("directivity_defaults.toml"))
     designs, expanded = start_designs(scheme, settings, materials.presets, args.presets, mount=args.mount, fixed=fixed,
@@ -312,14 +316,16 @@ def _start(args: argparse.Namespace) -> int:
     configuration = configuration_document(presets=args.presets, mount=args.mount, fixed_surfaces=fixed, max_depths=caps,
                                            allowed=allowed, scene_json=scheme.scene.model_dump_json())
     checks = _fixed_candidate_checks(model, full_operators, designs, expanded, materials.presets, scheme, args.workers,
-                                     surrogate, configuration=configuration, carryover=fingerprint is not None, ranges=ranges)
+                                     surrogate, configuration=configuration, carryover=fingerprint is not None, ranges=ranges,
+                                     manifest_file_sha256=inputs.manifest_file_sha256)
     del full_operators
     spot = None
     if fingerprint is not None:
         spot = _carryover_spot_check(model, operators, designs, scheme, ranges)
         del operators
     del model
-    hashes = {"scheme_sha256": run.file_sha256(scheme_path), "surrogate_manifest_sha256": run.manifest_sha256(surrogate)}
+    inputs.require_unchanged(scheme_path, surrogate)
+    hashes = {"scheme_sha256": inputs.scheme_sha256, "surrogate_manifest_sha256": inputs.manifest_sha256}
     identity = run.gradient_id(**hashes, presets=args.presets, purpose=args.purpose,
                                settings_fingerprint=settings.fingerprint, physics_identity=physics,
                                objective_settings_fingerprint=objective.fingerprint, mount=args.mount, fixed_surfaces=fixed,
@@ -330,7 +336,7 @@ def _start(args: argparse.Namespace) -> int:
         format_version=run.PROJECT_VERSION, gradient_id=identity, scheme_path=str(scheme_path),
         scheme_sha256=hashes["scheme_sha256"], surrogate_manifest_sha256=hashes["surrogate_manifest_sha256"],
         surrogate_path=str(surrogate), receipt_path=str(fem_reduced_receipt.receipt_path(surrogate)),
-        receipt_sha256=run.file_sha256(fem_reduced_receipt.receipt_path(surrogate)), presets=args.presets, purpose=args.purpose,
+        receipt_sha256=inputs.receipt_sha256, presets=args.presets, purpose=args.purpose,
         settings_path=str(settings_path), settings_fingerprint=settings.fingerprint,
         capabilities_path=str(args.capabilities.resolve()), physics_identity=physics, mesh_hash=mesh,
         source_points=points.sources, receiver_points=points.receivers, engine_commit=args.engine_commit, started_at=run.now_text(),
@@ -396,13 +402,53 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
     check_covers(surrogate.parent / TRAINING_FILE, materials, fixed_targets(allowed, materials.presets), reachable=reachable)
 
 
-def _start_scheme(root: Path, scheme_path: Path) -> Scheme:
-    """開跑前兩條：資料夾根不在網頁讀的 searches/ 底下；方案場景要有低頻軸（終點量大峰要它）。"""
-    from aosr.reporting.scheme import load_scheme
+@dataclass(frozen=True)
+class StartInputs:
+    """開跑開頭讀到的方案檔位元組與替身格子的三個摘要（manifest 整份檔、manifest 自己記的那一格、驗證收據檔）。"""
+
+    scheme_bytes: bytes
+    scheme_sha256: str
+    manifest_file_sha256: str
+    manifest_sha256: str
+    receipt_sha256: str
+
+    @classmethod
+    def read(cls, scheme_path: Path, surrogate: Path) -> StartInputs:
+        """格子缺檔或讀不懂時先記空字串，交給後面的准用閘門照它自己的話拒收；閘門過了而開頭沒讀到，寫專案前那一道會擋。"""
+        content = scheme_path.read_bytes()
+        try:
+            slot = _slot_digests(surrogate)
+        except (OSError, ValueError):
+            slot = {"manifest_file_sha256": "", "manifest_sha256": "", "receipt_sha256": ""}
+        return cls(scheme_bytes=content, scheme_sha256=hashlib.sha256(content).hexdigest(), **slot)
+
+    def require_unchanged(self, scheme_path: Path, surrogate: Path) -> None:
+        """方案檔或替身格子跟開頭讀到的不同就拋 ValueError：算出來的核對、物理身分是舊的那一份，專案卻會記新的那一份。"""
+        if hashlib.sha256(scheme_path.read_bytes()).hexdigest() != self.scheme_sha256:
+            raise ValueError(f"方案檔 {scheme_path} 在開跑途中被改過（SHA-256 跟開頭讀的不同），這次不開；照現在的方案再開一次")
+        if _slot_digests(surrogate) != {"manifest_file_sha256": self.manifest_file_sha256,
+                                        "manifest_sha256": self.manifest_sha256, "receipt_sha256": self.receipt_sha256}:
+            raise ValueError(f"替身格子 {surrogate.parent} 在開跑途中換過（manifest 或驗證收據跟開頭讀的不同），這次不開；"
+                             "照現在的替身再開一次")
+
+
+def _slot_digests(surrogate: Path) -> dict[str, str]:
+    from aosr.gradient import run
+    from aosr.physics.fem_reduced_receipt import receipt_path
+    from aosr.physics.fem_reduced_store import manifest_path
+
+    return {"manifest_file_sha256": hashlib.sha256(manifest_path(surrogate).read_bytes()).hexdigest(),
+            "manifest_sha256": run.manifest_sha256(surrogate), "receipt_sha256": run.file_sha256(receipt_path(surrogate))}
+
+
+def _start_scheme(root: Path, scheme_path: Path, content: bytes | None = None) -> Scheme:
+    """開跑前兩條：資料夾根不在網頁讀的 searches/ 底下；方案場景要有低頻軸（終點量大峰要它）。
+    ``content`` 是開頭讀好的方案檔位元組（照它解析，不再讀一次檔）；沒給才讀檔。"""
+    from aosr.reporting.scheme import load_scheme, scheme_from_document
 
     if SEARCHES_DIR in root.resolve().parts:
         raise ValueError(f"--root 不能在 {SEARCHES_DIR}/ 底下：網頁會把裡面的資料夾當擺位搜尋讀、報讀取錯誤")
-    scheme = load_scheme(scheme_path)
+    scheme = load_scheme(scheme_path) if content is None else scheme_from_document(json.loads(content))
     if scheme.scene.low_frequency_axis is None:
         raise ValueError("方案場景沒有 low_frequency_axis（低頻軸）：搜尋跑完之後終點量大峰要它，開始前就拒收")
     return scheme
@@ -448,6 +494,7 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
                             allowed: dict[str, tuple[str, ...]], table: tuple[PresetMaterial, ...], scheme: Scheme,
                             workers: int, surrogate: Path, *, configuration: Mapping[str, object],
                             carryover: bool, ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None,
+                            manifest_file_sha256: str | None = None,
                             ) -> tuple[FixedCandidateCheck, ...]:
     """准用清單有固定材料：表外補值照實印、每一個各做一組替身留出驗證（全部核完、有沒過的就拒收）；沒有就什麼都不做。
     替身旁訓練說明記過的固定材料算「訓練過」（拒收的句子說訓練過但在哪個頻率不夠準，不說沒學過）。
@@ -474,7 +521,8 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
     if carryover:
         sys.stderr.write("注意：替身是接續（carry-over）沿用的，不沿用建替身時核過的固定材料數字，開跑前照舊重核\n")
     else:
-        found, configurations = _reusable(model, operators, designs, allowed, table, scheme, surrogate, configuration, ranged)
+        found, configurations = _reusable(model, operators, designs, allowed, table, scheme, surrogate, configuration, ranged,
+                                          manifest_file_sha256=manifest_file_sha256)
         if not isinstance(found, str):
             checks = tuple(reused_check(row) for row in found)
             for check in checks:
@@ -497,7 +545,7 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
 def _reusable(model: ReducedModel, operators: FullOperators, designs: tuple[SurfaceDesign, ...],
               allowed: dict[str, tuple[str, ...]],
               table: tuple[PresetMaterial, ...], scheme: Scheme, surrogate: Path, configuration: Mapping[str, object],
-              ranged: Set[str] = frozenset(),
+              ranged: Set[str] = frozenset(), *, manifest_file_sha256: str | None = None,
               ) -> tuple[tuple[FixedCheckRow, ...] | str, dict[str, FrequencyBoundaryImpedances]]:
     """這一次的身分跟建替身時的核對紀錄逐欄比（:func:`aosr.gradient.surrogate_fixed_checks.reused_rows`）：回沿用得了的
     紀錄列或沒沿用的原因，以及這一次算的核對配置（沒沿用就直接拿去重核，不算第二次；``ranged`` 那幾面起點照範圍投影）。"""
@@ -522,7 +570,9 @@ def _reusable(model: ReducedModel, operators: FullOperators, designs: tuple[Surf
                                          impedances_sha256=impedances_sha256(configurations[target]))
                        for target in fixed_targets_of(allowed))
     found = reused_rows(read_record(surrogate.parent / FIXED_CHECKS_FILE),
-                        manifest_sha256=manifest_digest(manifest_path(surrogate)),  # 准用閘門讀過、一定在
+                        # 開跑開頭讀到的那一份（給了就用它，不在這裡再讀一次檔；途中換格子由開跑寫專案前那一道擋）。
+                        manifest_sha256=(manifest_file_sha256 if manifest_file_sha256 is not None
+                                         else manifest_digest(manifest_path(surrogate))),
                         configuration=configuration, frequencies_hz=axis, rulers=holdout_ruler_values(),
                         operators_digest=operators_digest(operators), code_identity=check_code_identity(),
                         candidates=candidates)

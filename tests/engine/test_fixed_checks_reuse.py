@@ -282,7 +282,8 @@ def test_check_code_that_changes_during_the_build_writes_an_old_format_record(tm
 # ---- 開跑那一道（命令列 _fixed_candidate_checks）：沿用、或照舊重核 ----
 
 def _start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, record: FixedChecksRecord | None,
-           carryover: bool = False) -> tuple[tuple[FixedCandidateCheck, ...], str, list[object]]:
+           carryover: bool = False, swap_slot: bool = False,
+           ) -> tuple[tuple[FixedCandidateCheck, ...], str, list[object]]:
     """命令列開跑那一道：核對配置照 :func:`_impedances`、重核換成記下呼叫的樁；替身旁放 ``record``。回核對、輸出、重核呼叫。"""
     surrogate = tmp_path / "surrogate.npz"
     manifest_path(surrogate).write_text('{"manifest": 1}\n', encoding="utf-8")
@@ -310,9 +311,12 @@ def _start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, record: FixedChec
     scheme = SimpleNamespace(scene=SimpleNamespace(density_kg_m3=1.2, sound_speed_m_s=343.0))
     stderr = io.StringIO()
     gate: Callable[..., tuple[FixedCandidateCheck, ...]] = cli._fixed_candidate_checks  # 替身、完整模型、方案是樁
+    started = manifest_digest(manifest_path(surrogate))  # 開跑開頭讀到的那一份
+    if swap_slot:
+        manifest_path(surrogate).write_text('{"manifest": 2}\n', encoding="utf-8")
     with redirect_stderr(stderr):
         checks = gate(model, object(), (), ALLOWED, _table(), scheme, 1, surrogate, configuration=CONFIGURATION,
-                      carryover=carryover)
+                      carryover=carryover, manifest_file_sha256=started)
     assert len(built) == (0 if carryover else 1)  # 核對配置只算一次；沒沿用就把同一份交給重核
     assert carryover or all(given is built[0] for given in rechecked)
     return checks, stderr.getvalue(), rechecked
@@ -346,6 +350,14 @@ def test_start_rechecks_when_not_the_same(tmp_path: Path, monkeypatch: pytest.Mo
     words = {"carryover": "替身是接續（carry-over）沿用的", "v1": "舊格式", "none": "沒有建替身時的核對紀錄",
              "other_configuration": "起跑配置跟建替身時核的那一組不同"}[case]
     assert words in stderr and "開跑前照舊重核" in stderr and "沿用建替身時核過的數字（" not in stderr, stderr
+
+
+def test_start_compares_the_record_with_the_slot_it_read_at_the_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 補審第九批 #1146 r1-2：沿用判斷按路徑再讀一次 manifest，跟開頭讀的、專案記的不一定是同一份。這一道只比
+    開頭讀到的那一份（格子途中換成 B，沿用的仍是跟開頭那一份 A 對得上的紀錄；換過由開跑寫專案前那一道擋，
+    見 ``test_gradient_start_inputs.py``）。"""
+    checks, _, rechecked = _start(tmp_path, monkeypatch, record=_record(), swap_slot=True)
+    assert rechecked == [] and all(check.reused for check in checks) and len(checks) == 2
 
 
 def test_project_json_keeps_its_bytes_when_not_reused() -> None:
