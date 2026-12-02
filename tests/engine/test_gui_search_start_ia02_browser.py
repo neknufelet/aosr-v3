@@ -5,10 +5,12 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import cast
 
-from playwright.sync_api import Browser, Route, expect
+from playwright.sync_api import Browser, Page, Route, TimeoutError as PlaywrightTimeoutError, expect
 
 from aosr.gui.input_setup import default_furniture
 from aosr.gui.params_view import advanced_default
@@ -16,6 +18,7 @@ from tests.engine._search_speaker_setup_cases import flow_project
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_search_jobs import NAME, Record
 
 ROOM = {"Lx": 6.0, "Ly": 4.0, "Lz": 3.0}
@@ -179,11 +182,10 @@ def test_the_cloud_switch_and_sizes_save_into_the_scheme(browser: Browser, tmp_p
             item = cloud()
             return None if item is None else (cast(float, item["height_m"]),
                                               cast(list[float], cast(Record, item["placement"])["bottom_center_m"])[2])
-        page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
-        for _ in range(50):
-            if sizes() == (0.08, ROOM["Lz"] - 0.25):
-                break
-            page.wait_for_timeout(100)
+        # 等排著的存檔全部存完（不是第一筆存好、再固定等 5 秒）：改厚度那一格離開時瀏覽器自己又發一次 change，一共排三筆，每筆都要
+        # 讀、存、重讀方案；慢的雲端機器上第三筆（下緣 25 公分）超過 5 秒才存好，讀到的是第二筆的舊下緣（#1492、#1485 shard-e）。
+        page.wait_for_function("window.pendingSaves() === null")
+        expect(page.locator("#cloud-message")).to_have_text("已存")
         found = sizes()
         assert found is not None
         assert abs(found[0] - 0.08) < 1e-9 and abs(found[1] - (ROOM["Lz"] - 0.25)) < 1e-9, found
@@ -196,6 +198,203 @@ def test_the_cloud_switch_and_sizes_save_into_the_scheme(browser: Browser, tmp_p
         page.click("#cloud-off")
         expect(page.locator("#cloud-fields")).to_be_hidden()
         assert cloud() is None
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_the_cloud_line_does_not_say_saved_while_another_edit_is_still_waiting_to_be_saved(browser: Browser, tmp_path: Path) -> None:
+    """改了厚度、還在存就接著改下緣：第一筆存好、後面那一筆還排著（攔住第一筆存好之後那一趟重讀方案，排著的就一直排著），
+    天雲那一行不准先寫「已存」——人看到「已存」就關頁或重新整理，排著的那一筆（下緣 25 公分）就沒存到。全部存完才寫「已存」。"""
+    data_dir = _data(tmp_path)
+    path = data_dir / "schemes" / f"{NAME}.json"
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        message = page.locator("#cloud-message")
+        page.click("#cloud-on")
+        expect(message).to_have_text("已存")
+        page.wait_for_load_state("networkidle")
+        put: list[str] = []
+        held: list[Route] = []
+        page.on("request", lambda request: put.append(request.url) if request.method == "PUT" else None)
+        # 存好之後那一趟重讀（先讀這份方案的搜尋現況）：第一筆存好之後的那一次先攔著，排著的那一筆就一直排著。
+        page.route(f"**/api/search-jobs/schemes/{NAME}",
+                   lambda route: held.append(route) if put and not held else route.continue_())
+        page.fill("#cloud-thick", "8")
+        page.locator("#cloud-thick").dispatch_event("change")
+        page.fill("#cloud-gap", "25")
+        page.locator("#cloud-gap").dispatch_event("change")
+        for _ in range(500):
+            if held:
+                break
+            page.wait_for_timeout(20)
+        assert held and len(put) == 1, (put, held)
+        assert page.evaluate("window.pendingSaves() !== null")
+        expect(message).to_have_text("存檔中…")
+        _release(held)  # 先放行再解除攔截（#1307）；只攔一次，之後的本來就直接過。頁面自己放棄的那一次不用再放
+        page.unroute(f"**/api/search-jobs/schemes/{NAME}")
+        page.wait_for_function("window.pendingSaves() === null")
+        expect(message).to_have_text("已存")
+        cloud = next(item for item in json.loads(path.read_text(encoding="utf-8"))["furniture"] if item["kind"] == "ceiling_cloud")
+        assert abs(cloud["height_m"] - 0.08) < 1e-9 and abs(cloud["placement"]["bottom_center_m"][2] - (ROOM["Lz"] - 0.25)) < 1e-9, cloud
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_cloud_edit_made_while_the_page_rereads_the_scheme_after_a_save_is_still_saved(browser: Browser, tmp_path: Path) -> None:
+    """改了厚度、存好之後頁面重讀方案（那一趟還沒回來）時接著改下緣：這一筆不准被默默丟掉。
+    重讀的時候方案名字暫時讀不到，排進來的這一筆以前記成「沒有方案」、輪到時直接跳過：下緣 25 公分沒存到，這一題天雲那一行
+    照樣寫「已存」（第一筆存好時已經沒有別的排著）；跟別的改動擠在一起時則一直停在「存檔中…」——12-02 #1492、#1508
+    雲端紅在這一檔另外兩題，就是慢機器上有一筆剛好排在重讀期間。"""
+    data_dir = _data(tmp_path)
+    path = data_dir / "schemes" / f"{NAME}.json"
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        message = page.locator("#cloud-message")
+        page.click("#cloud-on")
+        expect(message).to_have_text("已存")
+        page.wait_for_load_state("networkidle")
+        put: list[str] = []
+        held: list[Route] = []
+        page.on("request", lambda request: put.append(request.url) if request.method == "PUT" else None)
+        page.route(f"**/api/search-jobs/schemes/{NAME}",
+                   lambda route: held.append(route) if put and not held else route.continue_())
+        page.fill("#cloud-thick", "8")
+        page.locator("#cloud-thick").dispatch_event("change")
+        for _ in range(500):
+            if held:
+                break
+            page.wait_for_timeout(20)
+        assert held and len(put) == 1, (put, held)
+        # 第一筆存好、重讀還攔著：這時才改下緣。
+        page.fill("#cloud-gap", "25")
+        page.locator("#cloud-gap").dispatch_event("change")
+        _release(held)  # 先放行再解除攔截（#1307）
+        page.unroute(f"**/api/search-jobs/schemes/{NAME}")
+        page.wait_for_function("window.pendingSaves() === null")
+        expect(message).to_have_text("已存")
+        cloud = next(item for item in json.loads(path.read_text(encoding="utf-8"))["furniture"] if item["kind"] == "ceiling_cloud")
+        assert abs(cloud["height_m"] - 0.08) < 1e-9 and abs(cloud["placement"]["bottom_center_m"][2] - (ROOM["Lz"] - 0.25)) < 1e-9, cloud
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_scheme_that_fails_to_load_does_not_leave_the_old_cloud_editable(browser: Browser, tmp_path: Path) -> None:
+    """審查（12-02 天雲漏存修補）：換讀另一份方案讀失敗時，頁面已經不算開著任何方案；上一份的天雲格子不准還留著給人改——
+    留著的話改下去會默默存回上一份（沒有「存檔中…」、沒有「已存」、也沒有錯誤）。讀失敗就跟沒讀到方案一樣收起來。"""
+    data_dir = _data(tmp_path)
+    (data_dir / "schemes" / "other.json").write_text((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"), encoding="utf-8")
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.click("#cloud-on")
+        expect(page.locator("#cloud-message")).to_have_text("已存")
+        expect(page.locator("#cloud-block")).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        page.route("**/api/search-jobs/schemes/other",
+                   lambda route: route.fulfill(status=404, json={"error": "沒有這份方案：other"}))
+        page.click("#source-chip")  # 頂列的方案框收著；打開才換得到
+        page.select_option("#scheme-pick", "other")
+        page.click("#load-scheme")
+        expect(page.locator("#scheme-message")).to_have_text("沒有這份方案：other")
+        expect(page.locator("#cloud-block")).to_be_hidden()
+        page.unroute("**/api/search-jobs/schemes/other")
+        # 瀏覽器自己把那一次 404 記成一行主控台錯誤；只准有這一行。
+        assert watched.console_errors == ["Failed to load resource: the server responded with a status of 404 (Not Found)"]
+        _clean(page, watched.page_errors)
+
+
+def _request_trail(page: Page) -> list[str]:
+    """這一頁每個請求出發、回來、斷掉的時間與狀態（秒，從這一刻算），紅的時候印出來看卡在哪一個。"""
+    start, trail = time.monotonic(), []
+    def note(mark: str, method: str, url: str, status: object = "") -> None:
+        trail.append(f"{time.monotonic() - start:6.2f} {mark} {method} {urlsplit(url).path} {status}".rstrip())
+    page.on("request", lambda request: note("→", request.method, request.url))
+    page.on("response", lambda response: note("←", response.request.method, response.url, response.status))
+    page.on("requestfailed", lambda request: note("✕", request.method, request.url, request.failure))
+    return trail
+
+
+def _saves_done(page: Page, trail: list[str]) -> None:
+    """等排著的天雲存檔全部做完；等不到就連同請求紀錄與兩行訊息一起紅（#1510 雲端紅過一次 30 秒，本機重現不出來）。"""
+    try:
+        page.wait_for_function("window.pendingSaves() === null")
+    except PlaywrightTimeoutError as error:
+        said = page.evaluate("['cloud-message', 'scheme-message'].map(id => document.getElementById(id)?.textContent)")
+        raise AssertionError(f"排著的存檔沒做完；訊息：{said}\n" + "\n".join(trail)) from error
+
+
+def test_an_edit_queued_while_the_reread_after_a_save_fails_is_still_saved(browser: Browser, tmp_path: Path) -> None:
+    """審查（12-02 Fable 第 1 條）：存好第一筆之後重讀同一份方案失敗（伺服器回 500），排在後面的那一筆照樣要存回這一份；
+    讀失敗只在換讀別份方案時才把天雲那一塊收起來，重讀同一份失敗不准順手把排著的改動丟掉。"""
+    data_dir = _data(tmp_path)
+    path = data_dir / "schemes" / f"{NAME}.json"
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.click("#cloud-on")
+        expect(page.locator("#cloud-message")).to_have_text("已存")
+        page.wait_for_load_state("networkidle")
+        trail = _request_trail(page)
+        put: list[str] = []
+        held: list[Route] = []
+        page.on("request", lambda request: put.append(request.url) if request.method == "PUT" else None)
+        page.route(f"**/api/search-jobs/schemes/{NAME}",
+                   lambda route: held.append(route) if put and not held else route.continue_())
+        page.fill("#cloud-thick", "8")
+        page.locator("#cloud-thick").dispatch_event("change")
+        for _ in range(500):
+            if held:
+                break
+            page.wait_for_timeout(20)
+        assert held and len(put) == 1, (put, held)
+        page.fill("#cloud-gap", "25")
+        page.locator("#cloud-gap").dispatch_event("change")
+        held[0].fulfill(status=500, json={"error": "重讀失敗"})
+        page.unroute(f"**/api/search-jobs/schemes/{NAME}")
+        _saves_done(page, trail)
+        cloud = next(item for item in json.loads(path.read_text(encoding="utf-8"))["furniture"] if item["kind"] == "ceiling_cloud")
+        assert abs(cloud["height_m"] - 0.08) < 1e-9 and abs(cloud["placement"]["bottom_center_m"][2] - (ROOM["Lz"] - 0.25)) < 1e-9, cloud
+        # 瀏覽器自己把那一次 500 記成一行主控台錯誤；只准有這一行。
+        assert watched.console_errors == ["Failed to load resource: the server responded with a status of 500 (Internal Server Error)"]
+        _clean(page, watched.page_errors)
+
+
+def test_a_save_to_the_old_scheme_landing_while_the_new_one_is_read_does_not_keep_the_old_document(browser: Browser, tmp_path: Path) -> None:
+    """審查（12-02 Fable 第 2 條）：換讀另一份方案的路上改了畫面上還是舊方案的天雲，那一筆存回舊方案；它若剛好在讀新方案那一趟
+    回來之前存好，新方案讀回來的那一份不准被當成「舊的、不要」丟掉——不然畫面停在舊方案的天雲，下一次改格子就把舊方案的尺寸寫進新方案。"""
+    data_dir = _data(tmp_path)
+    document = json.loads((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
+    (data_dir / "schemes" / "other.json").write_text(json.dumps(document | {"scheme_id": "other"}), encoding="utf-8")
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.click("#cloud-on")
+        expect(page.locator("#cloud-message")).to_have_text("已存")
+        page.wait_for_load_state("networkidle")
+        facts: list[Route] = []
+        writes: list[Route] = []
+        reads: list[Route] = []
+        page.route("**/api/search-jobs/schemes/other", lambda route: facts.append(route))
+        page.route(f"**/api/schemes/{NAME}", lambda route: writes.append(route) if route.request.method == "PUT" else route.continue_())
+        page.route("**/api/schemes/other", lambda route: reads.append(route) if route.request.method == "GET" else route.continue_())
+
+        def until(found: list[Route]) -> None:
+            for _ in range(500):
+                if found:
+                    return
+                page.wait_for_timeout(20)
+            raise AssertionError("等不到那一個請求")
+
+        page.click("#source-chip")
+        page.select_option("#scheme-pick", "other")
+        page.click("#load-scheme")
+        until(facts)
+        page.fill("#cloud-thick", "8")  # 畫面上還是舊方案的天雲：這一筆存回舊方案
+        page.locator("#cloud-thick").dispatch_event("change")
+        until(writes)
+        _release(facts)  # 新方案的方案資訊回來，接著讀新方案整份
+        until(reads)
+        _release(writes)  # 舊方案那一筆在讀新方案的路上存好
+        page.wait_for_function("window.pendingSaves() === null")
+        _release(reads)
+        page.unroute("**/api/search-jobs/schemes/other")
+        page.unroute(f"**/api/schemes/{NAME}")
+        page.unroute("**/api/schemes/other")
+        page.wait_for_function("window.searchSchemeDocument()?.scheme_id === 'other'")
         _clean(page, watched.page_errors + watched.console_errors)
 
 

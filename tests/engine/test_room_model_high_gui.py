@@ -150,7 +150,7 @@ def _check_room_fields(result: dict[str, object], names: list[str]) -> None:
 
 def _test_room() -> tuple[RoomShell, ShellFaces]:
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
-    room = read_rhino_room(TEST_ROOM, settings.max_file_bytes)
+    room = read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg)
     return room, shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
 
 
