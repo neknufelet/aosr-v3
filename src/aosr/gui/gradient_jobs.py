@@ -356,6 +356,10 @@ class GradientJobs:
         materials, entries = self._materials()
         listed = () if design is None else tuple(target for zones in design.zones.values() for item in zones.values()
                                                  for target in item.allowed or ())
+        clash = sorted({family.id for family in self.search_settings().family} & {entry.id for entry in entries})
+        if clash:
+            raise PlanRefused(
+                "材料庫裡的「" + "」、「".join(clash) + "」跟搜尋設定的家族同代號，分不出要用哪一個；請到材料庫把那一筆改個代號")
         try:
             refuse_fixed_as_family((request.family,), entries)
             refuse_zone_wall(listed, entries)
