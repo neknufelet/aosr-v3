@@ -120,26 +120,35 @@ class TargetFit:
     shallowest_m: float | None = None
 
 
-def family_shallowest_m(family: FamilySettings) -> float:
-    """家族排得出的最淺總深（公尺）：最薄棉加空腔下界（樣板沒有空氣層的家族不加）。"""
-    return family.thicknesses_m[0] + (family.cavity_range_m[0] if family.initial_cavity_m is not None else 0.0)
+def _has_cavity(family: FamilySettings, cavity: bool | None) -> bool:
+    """這一組構造有沒有空氣層：``cavity`` 給了照它（起跑那一份構造自己有沒有，#1118 r1-2），沒給照家族的換樣板構造。"""
+    return family.initial_cavity_m is not None if cavity is None else cavity
 
 
-def family_fit(family: FamilySettings, cap: float) -> TargetFit:
+def family_shallowest_m(family: FamilySettings, *, cavity: bool | None = None) -> float:
+    """家族排得出的最淺總深（公尺）：最薄棉加空腔下界（沒有空氣層的構造不加）。``cavity`` 同 :func:`family_fit`。"""
+    return family.thicknesses_m[0] + (family.cavity_range_m[0] if _has_cavity(family, cavity) else 0.0)
+
+
+def family_fit(family: FamilySettings, cap: float, *, cavity: bool | None = None) -> TargetFit:
     """家族對個案上限：最淺排法放不進就不可用（個案擋）；放得下時生效上限取兩邊較嚴的那一個，一樣大算個案定的。
 
     「放得進」照搜尋取規格的同一條算式判（``material_gradient.snap_to_specs``：生效上限減最薄棉、在精度下往下修到
     不超過，要不小於空腔下界），在 θ 的精度（float64）下算——十進位剛好、浮點放不進的邊界判不可用，
-    不讓換樣板在快速評分中途丟錯。"""
-    shallowest = family_shallowest_m(family)
+    不讓換樣板在快速評分中途丟錯。
+
+    ``cavity`` 沒給時判的是家族的換樣板構造（換過去會用的那一份）；起跑那一面已經有自己的構造，要照它有沒有空氣層判
+    （Astra 補審第十一批 #1118 r1-2：起跑是無空腔 50 mm 棉板、換樣板有空腔，上限 60 mm 被判成至少 80 mm 拒收；
+    反過來起跑有空腔、換樣板沒有，入口放行、取規格才報放不下）。"""
+    shallowest = family_shallowest_m(family, cavity=cavity)
     blocker: Literal["case", "material"] = "case" if cap <= family.max_total_depth_m else "material"
     effective = cap if blocker == "case" else family.max_total_depth_m
-    if not _snap_fits(family, effective):
+    if not _snap_fits(family, effective, cavity=cavity):
         return TargetFit(family.id, False, "shallower_than_family", None, "case", family.max_total_depth_m, shallowest)
     return TargetFit(family.id, True, "fits", effective, blocker, family.max_total_depth_m, shallowest)
 
 
-def _snap_fits(family: FamilySettings, max_total: float) -> bool:
+def _snap_fits(family: FamilySettings, max_total: float, *, cavity: bool | None = None) -> bool:
     """最薄棉放得進 ``max_total``：空腔留得下下界（樣板沒有空氣層的家族下界當 0）。
     算法逐字同 ``material_gradient._depth_room``，在 θ 的精度 float64 下算（``baseline_theta`` 建 float64、
     取規格與換樣板都跟著 θ 的型別；顯卡只在評分 kernel 裡轉單精度）。那支在載入 JAX 的模組裡，網頁行程不能匯入；考卷核兩邊同答案。"""
@@ -147,7 +156,7 @@ def _snap_fits(family: FamilySettings, max_total: float) -> bool:
     room = total - thickness
     while thickness + room > total:
         room = np.nextafter(room, -np.inf)
-    low = np.float64(family.cavity_range_m[0]) if family.initial_cavity_m is not None else np.float64(0.0)
+    low = np.float64(family.cavity_range_m[0]) if _has_cavity(family, cavity) else np.float64(0.0)
     return bool(room >= low)
 
 
