@@ -31,6 +31,7 @@
   <script src="/static/initial_materials.js" defer></script>
   <script src="/static/speaker_sketch.js" defer></script>
   <script src="/static/furniture_edit.js" defer></script>
+  <script src="/static/opening_elevation.js" defer></script>
 </head>
 <body class="app" data-input-start="loading" data-step="01">
   <main class="input-main">
@@ -76,13 +77,15 @@
       <div class="roomrow app-cols">
         <div class="card room-plan app-center">
           <div class="viewrow"><span id="plan-views" role="group" aria-label="看哪一張圖"><span class="seg">
-            <button type="button" id="view-room-3d" data-view="room-3d" aria-pressed="true" title="3D 按住拖曳旋轉；平面拖前後左右、側面拖高度">3D</button><button type="button" id="view-plan-xy" data-view="plan-xy" aria-pressed="false">平面</button><button type="button" id="view-plan-xz" data-view="plan-xz" aria-pressed="false">側面</button></span>
+            <button type="button" id="view-room-3d" data-view="room-3d" aria-pressed="true" title="3D 按住拖曳旋轉；平面拖前後左右、側面拖高度">3D</button><button type="button" id="view-plan-xy" data-view="plan-xy" aria-pressed="false">平面</button><button type="button" id="view-plan-xz" data-view="plan-xz" aria-pressed="false">側面</button><button type="button" id="view-opening-wall" data-view="opening-wall" aria-pressed="false" title="門窗在牆上的位置：拖著搬、拉角改大小">牆面</button></span>
             <span class="zoom-views" hidden><button type="button" id="view-zoom-xy" data-view="zoom-xy" aria-pressed="false">聆聽區平面放大</button><button type="button" id="view-zoom-xz" data-view="zoom-xz" aria-pressed="false">聆聽區側面放大</button></span></span></div>
           <div class="plan-frame" id="plan-frame" data-view="room-3d">
             <div class="drawings" id="plan-drawings" data-people="faint">
               <div class="drawing shown" data-view="room-3d"><h3>3D（按住拖曳旋轉）</h3><canvas id="room-3d" role="img" aria-label="房間 3D 圖"></canvas></div>
               <div class="drawing" data-view="plan-xy"><h3>平面圖 x–y</h3><svg id="plan-xy" viewBox="0 0 600 400" role="img" aria-label="平面圖"></svg></div>
               <div class="drawing" data-view="plan-xz"><h3>側面圖 x–z</h3><svg id="plan-xz" viewBox="0 0 600 400" role="img" aria-label="側面圖"></svg></div>
+              <div class="drawing" data-view="opening-wall"><h3>牆面（站在房間裡看）</h3><span id="opening-walls" class="seg" role="group" aria-label="看哪一面牆"></span>
+                <svg id="opening-wall" viewBox="0 0 600 400" tabindex="0" role="img" aria-label="牆面圖：門窗在牆上的位置"></svg></div>
               <div class="drawing" data-view="zoom-xy"><h3>聆聽區平面放大</h3><svg id="zoom-xy" viewBox="0 0 600 400" role="img" aria-label="聆聽區平面放大"></svg></div>
               <div class="drawing" data-view="zoom-xz"><h3>聆聽區側面放大</h3><svg id="zoom-xz" viewBox="0 0 600 400" role="img" aria-label="聆聽區側面放大"></svg></div></div>
           </div>
