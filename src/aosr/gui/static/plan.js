@@ -154,6 +154,8 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
   // 躲字只躲實心點；改動外框不算障礙，不然改過的點字會被推到下方，同一張圖標法不一致。
   const circles = [...svg.querySelectorAll("circle:not(.changed-ring)")];
   for (const [caption, circle] of captions) separateLabels(labels, caption, circles, circle, 16 * unit);
+  // 畫好了：圖上直接擺家具（furniture_edit.js）補上選取框，3D（room3d.js）跟著換家具。
+  svg.dispatchEvent(new CustomEvent("plan-drawn", {bubbles: true, detail: {plan, vertical, zoomed, unit}}));
 }
 function drawPlan(plan, targets, scaleRoom = plan.room, changedKeys = []) {
   targets.detail.textContent = "";

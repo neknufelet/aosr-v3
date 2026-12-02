@@ -6,7 +6,8 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.scheme import Scheme
-from tests.engine._input_page_steps import (back_to_wall, open_example_scheme, open_scheme, page_origin, picked_wall, press_save_as, reveal)
+from tests.engine._input_page_steps import (add_furniture, back_to_wall, open_example_scheme, open_scheme, page_origin, picked_wall,
+                                         pick_furniture, press_save_as, remove_furniture, reveal)
 from tests.engine import _furniture_cases as cases
 from tests.engine._gui_input_answers import CABINETS, FURNITURE
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -50,11 +51,11 @@ def test_edit_furniture_mount_cloud_coordinates_and_roundtrip(browser: Browser, 
     with _serve(tmp_path) as url, _open(browser, url) as watched:
         page = watched.page
         open_example_scheme(page, url, tmp_path)
-        _filled(page, "#furniture-sofa", True)
-        _filled(page, "#furniture-table-kind", "desk")
+        add_furniture(page, "sofa")
+        add_furniture(page, "desk")
         _filled(page, "#use-speaker-setup", True)
         _filled(page, "#speaker-mount", "desk")
-        _filled(page, "#furniture-cloud", True)
+        add_furniture(page, "ceiling_cloud")
         page.wait_for_function("document.getElementById('height-left').textContent.includes('0.955 m')")
         assert page.locator("#height-left").inner_text() == (
             "左聲道喇叭 z 座標：高度 1.2 m 跟擺法推出值不同：桌面頂 0.75 m＋聲學中心離箱底 0.205 m＝0.955 m")
@@ -64,26 +65,26 @@ def test_edit_furniture_mount_cloud_coordinates_and_roundtrip(browser: Browser, 
         reveal(page, "#speaker-left-z").fill("0.955")
         page.locator("#speaker-right-z").fill("0.955")
         page.wait_for_function("document.getElementById('height-left').textContent === ''")
+        pick_furniture(page, "table")
         assert page.locator("#furniture-table-coordinate").inner_text() == "房間底面中心：x 2.375、y 2、z 0.72 公尺"
         saved = _save_readback(page, "furnished")
         expected_cloud = FURNITURE["ceiling_cloud"] | {"placement": {"bottom_center_m": [2.1, 2.0, 2.85], "yaw_deg": 90}}
         assert saved["furniture"] == [expected_cloud, FURNITURE["sofa"], FURNITURE["desk"]]
-        # 每格都能改；材質選單只准用表那一組，平面角不露出。
+        # 每格都能改；材質選單只准用表那一組。跟著主位的家具不露角度（朝向跟著人），只有天雲有房間角度（直角）。
         assert page.locator("#furniture-sofa-material option").evaluate_all("nodes => nodes.map(n => n.textContent)") == ["布面", "皮面"]
         assert page.locator("#furniture-table-material option").evaluate_all("nodes => nodes.map(n => n.textContent)") == ["木質", "玻璃"]
         assert page.locator("#furniture-cloud-material option").evaluate_all("nodes => nodes.map(n => n.textContent)") == ["木質", "吸音天雲"]
-        assert page.locator('#input-setup input[id*="yaw"], #input-setup select[id*="yaw"]').all() == []
+        assert page.locator('#input-setup [id*="yaw"]').evaluate_all("nodes => nodes.map(node => node.id)") == ["furniture-cloud-yaw_deg"]
         # 選完以後尺寸、材質、相對位置及天雲房間座標都可覆寫，存回逐欄相等。
         for role, values in {
             "sofa": {"width_m": "1.7", "depth_m": "0.7", "height_m": "0.6", "forward_m": "0.1", "left_m": "0.1", "bottom_height_m": "0"},
             "table": {"width_m": "1.5", "depth_m": "0.8", "height_m": "0.04", "forward_m": "0.9", "left_m": "0.1", "bottom_height_m": "0.71"},
             "cloud": {"width_m": "1.4", "depth_m": "1.7", "height_m": "0.06", "x": "2.2", "y": "2", "z": "2.8"},
         }.items():
+            pick_furniture(page, role)  # 右欄只露圖上選中那一件的數字
             for key, value in values.items():
                 page.locator(f"#furniture-{role}-{key}").fill(value)
-        page.locator("#furniture-sofa-material").select_option("leather")
-        page.locator("#furniture-table-material").select_option("glass")
-        page.locator("#furniture-cloud-material").select_option("wood")
+            page.locator(f"#furniture-{role}-material").select_option({"sofa": "leather", "table": "glass", "cloud": "wood"}[role])
         edited = _save_readback(page, "custom-furniture")
         items = {item["furniture_id"]: item for item in cast(list[dict[str, object]], edited["furniture"])}
         assert items["table"] == {"furniture_id": "table", "kind": "desk", "material": "glass",
@@ -129,9 +130,9 @@ def test_without_table_cannot_choose_desk_and_stand_hint_does_not_block_save(bro
         page.wait_for_function("document.getElementById('stand-height-hint').textContent !== ''")
         assert page.locator("#stand-height-hint").inner_text() == "搜尋只用一個高度，兩支要一樣"
         _save_readback(page, "different-height")
-        _filled(page, "#furniture-table-kind", "desk")
+        add_furniture(page, "desk")
         _filled(page, "#speaker-mount", "desk")
-        _filled(page, "#furniture-table-kind", "none")
+        remove_furniture(page, "table")
         assert page.locator("#speaker-mount").input_value() == "stand"
         assert page.locator("#speaker-left-z").input_value() == "1.21"
         assert watched.page_errors == []
@@ -149,7 +150,7 @@ def test_readonly_extra_item_survives_browser_collect_and_save(browser: Browser,
         page.wait_for_function("document.getElementById('readonly-furniture').textContent.includes('舊座椅')")
         assert "這一頁不能改" in page.locator("#readonly-furniture").inner_text()
         assert_chinese_lines(page.locator("#readonly-furniture").inner_text().splitlines())
-        _filled(page, "#furniture-table-kind", "desk")
+        add_furniture(page, "desk")
         saved = _save_readback(page, "with-extra")
         items = {item["furniture_id"]: item for item in cast(list[dict[str, object]], saved["furniture"])}
         assert items["舊座椅"] == extra and items["另一片天雲"] == cast(list[dict[str, object]], document["furniture"])[1]
@@ -222,11 +223,12 @@ def test_readonly_table_mount_drawn_and_preserved_through_shortcuts(browser: Bro
         page = watched.page
         open_scheme(page, "readonly-desk")
         page.wait_for_function("document.getElementById('save-id').value === 'readonly-desk'")
-        assert page.locator("#furniture-table-kind").is_disabled()
+        assert page.locator('#add-furniture-menu button[data-kind="desk"]').is_disabled()
+        assert page.locator('#add-furniture-menu button[data-kind="coffee_table"]').is_disabled()
         assert page.locator("#speaker-mount").input_value() == "desk"
         assert page.locator('#speaker-mount option[value="desk"]').is_enabled()
-        _filled(page, "#furniture-sofa", True)
-        _filled(page, "#furniture-cloud", True)
+        add_furniture(page, "sofa")
+        add_furniture(page, "ceiling_cloud")
         for shortcut in ("working", "listening"):
             with page.expect_response(lambda response: response.url.endswith("/api/input-edit")) as changed:
                 reveal(page, f"#shortcut-{shortcut}").click()
@@ -259,7 +261,7 @@ def test_browser_draws_server_editability_and_mount_choices(browser: Browser, tm
 
         page.route("**/api/input-preview", preview)
         _filled(page, "#use-speaker-setup", True)
-        assert page.locator("#furniture-sofa").is_disabled()
+        assert page.locator('#add-furniture-menu button[data-kind="sofa"]').is_disabled()
         assert page.locator("#speaker-mount option").evaluate_all("nodes => nodes.map(node => node.value)") == ["stand", "desk"]
         assert watched.page_errors == []
 

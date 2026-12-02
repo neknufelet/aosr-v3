@@ -650,3 +650,23 @@ body:not([data-step="01"]) #room-search-result{display:none}
 .speaker-sketch svg{display:block;width:100%;max-width:300px;height:auto;font-family:inherit}
 /* 01 圖上拖喇叭與主位（plan_drag.js）：拖得動的那幾點換游標。 */
 svg.draggable g[data-keys^="speaker:"],svg.draggable g[data-keys*="receiver:"]{cursor:grab;touch-action:none}
+/* 01 家具：圖上直接擺（furniture_edit.js）。右欄只露選中那一件的數字；「＋ 家具」是一個小選單。 */
+.menu-anchor{position:relative}
+#add-furniture-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:5;display:flex;flex-direction:column;min-width:6.5rem;background:var(--panel);border:1px solid var(--line-strong)}
+#add-furniture-menu[hidden]{display:none}
+#add-furniture-menu button{background:none;border:0;border-radius:0;color:var(--ink);text-align:left;padding:.4rem .8rem;font-size:.8125rem}
+#add-furniture-menu button:hover:not(:disabled),#add-furniture-menu button:focus-visible{background:var(--ctl)}
+#add-furniture-menu button:disabled{color:var(--soft);opacity:.55}
+#furniture-editor{border-left:0;padding-left:0}
+.furniture-fields:not(.picked){display:none}
+#furniture-list,#furniture-picked{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:.25rem 0 0}
+#furniture-list[hidden],#furniture-picked[hidden],#furniture-pick-hint[hidden]{display:none}
+#furniture-list button[aria-pressed=true]{background:linear-gradient(135deg,var(--bg) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
+#furniture-picked{justify-content:flex-end}
+#furniture-pick-hint{font-size:.8125rem;margin:.25rem 0 0}
+#furniture-editor .furniture-fields{border-top:0;padding:.4rem 0 .2rem}
+#plan-xy g[data-furniture]{cursor:move}
+#furniture-editor .furniture-fields .fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.45rem .6rem;margin:0 0 .45rem}
+#furniture-editor .furniture-fields label{font-size:.8125rem;color:var(--soft);gap:.2rem;margin:0}
+#furniture-editor .furniture-fields input,#furniture-editor .furniture-fields select{width:100%;min-width:0;font-size:.875rem;color:var(--ink)}
+#furniture-editor .furniture-fields .note{font-size:.75rem;margin:.2rem 0 0}
