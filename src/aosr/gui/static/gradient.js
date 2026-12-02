@@ -489,7 +489,7 @@ function changeBaseline() {
 
 // 回傳有沒有落地：等的時候換了方案（或同一份重讀），回覆是上一份的，整個丟掉（審查 #1374：不然會在別份底下問「換掉舊替身」）。
 async function loadSurrogatePlan(replace) {
-  const target = schemeId, seq = planSeq;
+  const target = schemeId, seq = planSeq, watching = watchedBuild;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(target)}/surrogate/plan`, {replace});
   if (target !== schemeId || seq !== planSeq) return false;
   if (!reply.ok) { say("surrogate-message", `建不了替身：${errorText(reply)}`, true); return false; }
@@ -506,6 +506,9 @@ async function loadSurrogatePlan(replace) {
   byId("surrogate-history").textContent = (last ?
     `這台機器上一次建替身花了 ${duration(last.total_seconds)}（${last.patches} 區、完整解 ${last.full_solves} 次）。` :
     "這台機器還沒建過替身，開建前推不出要多久。") + data.estimate_note;
+  // 等回覆的時候這一頁開建了（或改看另一份建模）：這份回覆是開建之前讀的，裡面的「最新一份、機器忙不忙」都舊了，
+  // 不拿它把畫面換回上一份建模、也不寫舊的忙碌話；畫面歸開建那一次與之後的輪詢管。
+  if (watchedBuild !== watching) return true;
   machineBusy = data.busy || null;
   refreshStart();
   // 忙的正是下面畫的這一份建模：進度就在下面，不另寫一句（舊的那句也清掉，免得留著別份的話）。
