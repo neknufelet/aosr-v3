@@ -433,8 +433,13 @@ class ZoneMaterialHandlers:
             if scene.original_walls is not None and comparison.original is None:
                 raise ZoneMaterialError(comparison.reason)
             # 無法證明裸構造是原牆時要明說，否則重選同一筆會把做法默默改成「初始材質」。
+            # 選上去的是多層構造（凸進房間的那種，不是門窗）時，那一筆還在材料庫也把紀錄留著：貼上「貼在原牆上」那一筆，
+            # 回覆的選料代號是空的，紀錄一丟，下一次拆貼層就回「拆出原牆」（Fable 複審第 4 包 H1：63 mm 一樣繞過 50 mm 上限）。
+            # 舊的固定材料（門、窗）照舊不留：交給搜尋時那一塊就是背後的牆。
             if comparison.original is None:
-                return Origin(current, "unknown"), pick, choice.picked_entry if gone else None
+                keep = gone or any(isinstance(entry, ConstructionEntry) and entry.id == choice.picked_entry
+                                   and entry.placement != "door_window" for entry in scene.entries)
+                return Origin(current, "unknown"), pick, choice.picked_entry if keep else None
             return Origin(comparison.original, "original_scheme"), pick, None
         if isinstance(current, MountedOnWall) and choice.picked_entry is not None and scene.original_walls is None:
             # 貼層背後那一塊是之前選上去的裸構造（選料紀錄還在），不是原牆：拆掉貼層也只拆得出它，照「看不出原牆」講。

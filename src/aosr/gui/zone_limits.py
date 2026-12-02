@@ -419,6 +419,13 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
     if cap is None:
         return []
     depth = added_depth(material) if isinstance(material, MountedOnWall) else None
+    if (depth is not None and construction is not None and construction.under_counts
+            and isinstance(material, MountedOnWall) and isinstance(material.wall, Assembly)):
+        total = math.fsum(float(getattr(layer, "thickness_m", 0.0)) for layer in (*material.wall.layers, *material.layers))
+        if total > cap.value_m + EDGE_MERGE_TOL:
+            return [Problem(code="depth_over", level="red",
+                            text=f"貼上去總深 {total:g} 公尺（連背後之前選上去的那一塊），超過深度上限 {cap.words()}")]
+        return []
     if depth is None:
         if construction is not None:
             # 有選料紀錄或已比出跟原牆不同，直接量方案裡保存的實物。

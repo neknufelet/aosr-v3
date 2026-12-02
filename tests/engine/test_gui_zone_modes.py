@@ -432,7 +432,11 @@ def test_recorded_id_preserves_the_four_material_reply_fields(client: TestClient
     for recorded in (None, entry["id"], "missing_sample"):
         status, data = _post(client, scheme, "z1", **args, picked_entry=recorded)
         assert status == code, recorded
-        assert [data[key] for key in fields] == [plain[key] for key in fields], recorded
+        expected = [plain[key] for key in fields]
+        if bare and original is None and recorded == entry["id"] and choice != entry["id"]:
+            # 第 4 包複審 H1：看不出原牆、這一塊是記著選上去的那一筆：紀錄跟著回，下一次拆貼層或交給搜尋才認得出它不是原牆。
+            expected[3] = recorded
+        assert [data[key] for key in fields] == expected, recorded
 
 
 def test_original_wall_resolution_reports_value_errors(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

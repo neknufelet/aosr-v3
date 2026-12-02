@@ -1039,6 +1039,55 @@ def test_an_unknown_bare_construction_stays_checked_after_a_layer_goes_on_and_co
     assert plan == "REFUSED"
 
 
+@pytest.mark.parametrize("case", ["still-in-library", "thin-layer-left-on"])
+def test_a_picked_bare_construction_still_counts_once_a_layer_goes_on(case: str) -> None:
+    """第 4 包複審 H1、M1：固定區選了 63 mm 的裸構造「整塊面板」（沒指原方案），上限 50 mm，先是紅的。
+    H1：那一筆還在材料庫，再貼上「貼在原牆上」的另一筆、再按「用初始材質」：修前貼上時回的選料代號是空的、紀錄丟了，
+    拆貼層回「拆出原牆」，網頁記成用初始材質，63 mm 照過。M1：那一筆刪了，貼上 10 mm 的薄層就停：修前只量貼上的
+    10 mm，紅變成一句「對不上」的提醒，開跑放行。兩條都要照擋：背後那一塊是選上去的，連它一起量。"""
+    from aosr.gui.zone_modes import ZoneChoice, ZoneMaterialHandlers, ZoneScene
+    from aosr.materials.library import fixed_surface
+
+    document = _cut(None)
+    z1 = next(zone for zone in _zones(document)["x0"] if zone.get("id") == "z1")
+    bare = _ENTRY.validate_python(construction("air", id="bare_panel", label="整塊面板"))
+    facing_doc = construction("zone_wall", id="facing", label="貼層")
+    if case == "thin-layer-left-on":
+        facing_doc["layers"] = [{"kind": "fabric", "surface_mass_kg_m2": 0.19, "flow_resistance_pa_s_m": 180.0},
+                                {"kind": "air", "thickness_m": 0.01}]
+    facing = _ENTRY.validate_python(facing_doc)
+    assert isinstance(bare, library.ConstructionEntry) and isinstance(facing, library.ConstructionEntry)
+    block = fixed_surface(bare)
+    assert block is not None
+    z1["material"] = _SURFACE.dump_python(block, mode="json")
+    kept = case == "still-in-library"
+    entries = (bare, facing) if kept else (facing,)
+    standalone = {bare.id: block} if kept else {}
+    targets = _library_targets(*entries)
+    setting: dict[str, object] = {"mode": "fixed", "max_depth_m": 0.05, "picked_entry": bare.id}
+    assert "depth_over" in _verdict(document, _design(zones={"x0": {"z1": setting, "auto1": {"mode": "search"}}}), targets)[0]
+    steps: tuple[tuple[Literal["fixed", "original"], str], ...] = (
+        (("fixed", "fixed"), ("original", "keep_original")) if kept else (("fixed", "fixed"),))
+    for choice, mode in steps:
+        scheme = _scheme(document)
+        scene = ZoneScene(scheme, scheme.scene.surface_zones_by_wall or {}, entries, (), standalone, {}, None, {"x0": "前牆"})
+        result = object.__new__(ZoneMaterialHandlers)._one(scene, ZoneChoice(
+            wall="x0", zone="z1", choice=choice, picked_entry=cast(str | None, setting.get("picked_entry")),
+            material_id=facing.id if choice == "fixed" else None))
+        z1["material"] = result["material"]
+        if mode == "keep_original" and result["origin"] == "unknown":
+            continue  # 網頁照舊（zone_overview.js applyMethod）：看不出原牆就不改做法與紀錄
+        setting = {**setting, "mode": mode}
+        if result["picked_entry"]:
+            setting["picked_entry"] = result["picked_entry"]
+        else:
+            setting.pop("picked_entry", None)
+    assert setting["mode"] == "fixed"
+    codes, plan = _verdict(document, _design(zones={"x0": {"z1": setting, "auto1": {"mode": "search"}}}), targets)
+    assert "depth_over" in codes and "depth_pick_mismatch" not in codes
+    assert plan == "REFUSED"
+
+
 @pytest.mark.parametrize("case", ["deleted-impedance", "cut-across-the-zone"])
 def test_a_changed_zone_is_still_judged_against_the_original_when_identity_is_lost(case: str) -> None:
     """#1472 r1-2：原牆 1646.4、固定區換成 5000 的固定阻抗（正常選不記選料代號），上限 40 mm。只把材料庫那一筆刪掉，

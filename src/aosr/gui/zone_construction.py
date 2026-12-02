@@ -135,6 +135,8 @@ class ConstructionPick:
     identifier: str | None
     comparison: ConstructionComparison
     mismatch: str = ""
+    # 貼層背後那一塊是之前選上去的裸構造（不是原牆）：量深度要連它一起算。
+    under_counts: bool = False
 
 
 def construction_pick(material: ComparisonMaterial, standalone: Mapping[str, object], recorded: str | None,
@@ -144,7 +146,13 @@ def construction_pick(material: ComparisonMaterial, standalone: Mapping[str, obj
     if recorded is None and not isinstance(material, Assembly):
         return None
     if isinstance(material, MountedOnWall):
-        # 舊代號記的是裸構造；現有加貼層一定要量，不需讀原牆。
+        # 舊代號記的是裸構造；現有加貼層一定要量。沒指原方案、貼層背後就是記的那一塊（那一筆刪了認不出，也照它算）：
+        # 背後那一塊是選上去的，連它一起量，不是「對不上」（Fable 複審第 4 包 M1：修前只量貼上的 10 mm，63 mm 的那一塊
+        # 降成一句提醒，超過 50 mm 上限照放）。指了原方案時換材料那一支會從原牆貼，背後照舊當原牆。
+        under = material.wall
+        if (recorded is not None and isinstance(under, Assembly) and standalone.get(recorded, under) == under
+                and different_from_original(original(), room, wall, key, box, under).state == "unknown"):
+            return ConstructionPick(None, ConstructionComparison("picked"), under_counts=True)
         return ConstructionPick(None, ConstructionComparison("picked"), recorded or "")
     identifier = matching_construction(material, standalone)
     comparison = different_from_original(original(), room, wall, key, box, material)
