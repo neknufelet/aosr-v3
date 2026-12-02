@@ -108,7 +108,7 @@ class RoomModels:
         if fresh:
             path.write_bytes(content)
         try:
-            room = read_rhino_room(path, self.settings.max_file_bytes)
+            room = read_rhino_room(path, self.settings.max_file_bytes, self.settings.coplanar_angle_deg)
         except ValueError:
             if fresh:  # 讀不了的檔不留在磁碟上；資料夾只在這次新建的才拿掉
                 path.unlink()
