@@ -283,14 +283,19 @@ class MaterialStore:
                 raise MaterialEditError(plain_error(exc)) from exc
         return entry
 
-    def delete(self, material_id: str) -> None:
-        """刪一筆使用者材料；內建不准刪。"""
+    def delete(self, material_id: str, *, wanted: str | None = None) -> None:
+        """刪一筆使用者材料；內建不准刪。``wanted``：清單上按刪除的那一列的版本（If-Match）；檔裡那一筆已經不是那個樣子
+        （別的分頁刪了又用同一個代號建了另一筆、或改過）就 409，不刪（Astra 補審 #1472 r1-4）。沒帶版本照舊不核。"""
         if material_id in {entry.id for entry in builtin_entries()}:
             raise MaterialEditError("內建材料唯讀，不能刪", 403)
         with self._lock:
             current = self._user_entries()
-            if material_id not in {item.id for item in current}:
+            existing = next((item for item in current if item.id == material_id), None)
+            if existing is None:
                 raise MaterialEditError(f"沒有這筆使用者材料：{material_id}", 404)
+            if wanted is not None and entry_version(existing) != wanted:
+                raise MaterialEditError("這一筆在別的分頁改過或換成了另一筆，沒有刪；清單重讀後再決定要不要刪", 409,
+                                        conflict="changed")
             self._write(tuple(item for item in current if item.id != material_id))
 
 
@@ -329,7 +334,8 @@ def material_routes(data_dir: Path, search_settings: Callable[[], MaterialGradie
 
     async def delete(request: Request) -> Response:
         try:
-            await run_in_threadpool(store.delete, request.path_params["material_id"])
+            wanted = request.headers.get("if-match")
+            await run_in_threadpool(lambda: store.delete(request.path_params["material_id"], wanted=wanted))
         except MaterialEditError as exc:
             return failed(exc)
         return JSONResponse({"material_id": request.path_params["material_id"], "message": "材料已刪除"})

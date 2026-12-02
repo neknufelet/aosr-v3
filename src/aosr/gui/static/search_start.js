@@ -25,6 +25,8 @@ let previous = [];
 // 表單改過或換方案就要重新預覽，畫面上的預覽才是真的會跑的。
 let previewedBody = null;
 let previewedScheme = null;
+let previewedVersion = null;  // 檢查時伺服器讀到的方案檔版本：開跑帶回去核，中間被改存就不跑（Astra 補審 #1130 r1-1）
+let schemeRead = 0;           // 第幾次按「讀這份方案」：晚到的舊回覆不准蓋掉新的（同名也算，#1130 r1-4）
 // 表單每改一次加一：預覽回覆回來時表單已經又改過，那一份回覆就丟掉。
 let formVersion = 0;
 // 帶入的那一場的時間上限（秒）與表單上那一格當時的字：沒改過就原樣送回，不經過小時來回換算。
@@ -240,6 +242,8 @@ function clearForm() {
   delete byId("form-block").dataset.previous;
   byId("front-wall").value = facts.front_wall_guess;
   rangesTouched = false;
+  angleTouched = false;
+  rangesFrom = null;
   fillNow();
   if (!facts.has_speaker_setup) put("speaker-height", facts.speaker_height_m);
   if (facts.has_cloud) putSpan("cloud-tilt-low", "cloud-tilt-high", facts.cloud_tilt_default);
@@ -264,6 +268,9 @@ function fillForm(settings) {
   byId("seat-locked").checked = Boolean(layout.seat_locked);
   putSpan("listen-low", "listen-high", layout.listening_distance_m);
   rangesTouched = true;  // 帶入的範圍是那一場的，現在位置改了也不跟著搬
+  const modeAngle = facts?.mode_ranges?.base_angle_deg;  // 那一場的夾角就是模式預設：不算手改（複審第 8 條）
+  angleTouched = Boolean(layout.base_angle_deg) && !(modeAngle && layout.base_angle_deg.low === modeAngle.low && layout.base_angle_deg.high === modeAngle.high);
+  rangesFrom = facts?.posture ?? null;
   if (facts && !facts.has_speaker_setup) {
     put("speaker-height", layout.speaker_height_m);
     put("cabinet-width", layout.cabinet.width_m);
@@ -329,6 +336,7 @@ function changed() {
   formVersion += 1;
   previewedBody = null;
   previewedScheme = null;
+  previewedVersion = null;
   byId("preview-block").hidden = true;
   say("start-message", "");
   showStage();
@@ -360,19 +368,56 @@ function factLines(data) {
     `前牆預設：${WALLS[data.front_wall_guess]}（兩支喇叭離這面牆最近；可以改）`];
 }
 
+// 每一次讀方案帶流水號，只收最新那一次：晚到的舊回覆一律丟掉（Astra 審 #1485 五審高 1：新的先到、舊的後到，
+// 舊的把畫面帶回舊模式）。模式存好後等「最新那一次」讀完才換範圍；被取代的舊讀檔掛著不回來也不等它（六審高 4）。
+let readSeq = 0;
+let readDone = readSeq;  // 讀完的最新那一次是第幾次
+let waitingForRead = [];
+function settledRead() {
+  return readDone === readSeq ? Promise.resolve() : new Promise((resolve) => waitingForRead.push(resolve));
+}
 async function loadScheme() {
   const wanted = byId("scheme-pick").value;
   if (!wanted) return;
+  const mine = ++readSeq;
+  try { await readScheme(wanted, mine); } finally {
+    if (mine === readSeq) {
+      readDone = mine;
+      const waiting = waitingForRead;
+      waitingForRead = [];
+      for (const resolve of waiting) resolve();
+    }
+  }
+}
+async function readScheme(wanted, mine) {
+  const switching = wanted !== loadedScheme;  // 換讀別份（不是存好之後重讀同一份）
   // 一換方案先作廢預覽、收起表單：讀失敗或還在讀時，不准拿上一份方案預覽過的設定開在這一份上。
   changed();
   schemeId = null;
   facts = null;
-  byId("form-block").hidden = true;
+  showForm(false);
   byId("scheme-facts").hidden = true;
   say("scheme-message", `正在讀方案「${wanted}」…`);
+  const savesAtSend = window.searchSaveCount?.();
+  const read = ++schemeRead;
   const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(wanted)}`);
-  if (byId("scheme-pick").value !== wanted) { say("scheme-message", "讀的時候下拉換過了，請再按「讀這份方案」", true); return; }
-  if (!reply.ok) { say("scheme-message", reply.body.error, true); loadedScheme = null; return; }
+  // 等的時候又按了一次「讀這份方案」（同名也算：別的分頁可能剛改存過）：這一次的回覆是舊的，整個不用（#1130 r1-4；Astra 審 #1485 五審高 1）。
+  if (mine !== readSeq || read !== schemeRead) return;
+  // 換讀別份讀不成：天雲那一塊也收起來（留著上一份的格子給人改，會默默存回上一份）。存好之後重讀同一份失敗不收：
+  // 排在後面的改動照樣要存回這一份，收起來會把它們丟掉（12-02 Fable 審查第 1 條）。
+  if (byId("scheme-pick").value !== wanted) {
+    say("scheme-message", "讀的時候下拉換過了，請再按「讀這份方案」", true);
+    if (switching) window.loadSearchCloud?.();
+    return;
+  }
+  // 讀的路上右欄存好過一次（例如換了模式）：這一份是存之前的，重讀（Astra 審 #1485 高 1：舊回覆把畫面帶回舊模式）。
+  if (savesAtSend !== window.searchSaveCount?.()) { await loadScheme(); return; }
+  // 讀失敗：表單收起來，但裡面打的字還是這一份的（loadedScheme 不動）；再讀成功就照你填的留著，不換回上一場設定（#1130 r1-3）。
+  if (!reply.ok) {
+    say("scheme-message", reply.body.error, true);
+    if (switching) window.loadSearchCloud?.();
+    return;
+  }
   facts = reply.body;
   schemeId = wanted;
   say("scheme-message", `已讀方案「${schemeId}」`);
@@ -382,8 +427,8 @@ async function loadScheme() {
   byId("speaker-fields").hidden = facts.has_speaker_setup;
   if (loadedScheme === schemeId) {
     fillNow();
-    if (!rangesTouched && advancedDefaults) defaultRanges(advancedDefaults);
-    byId("form-block").hidden = false;
+    followMode();
+    showForm(true);
     say("scheme-message", `已重讀方案「${schemeId}」；表單照你填的留著`);
   } else {
     // 表單等上一場設定（沒搜過或讀失敗時是進階四格的預設）填好才亮出來：先亮的話，人一打字，
@@ -393,9 +438,11 @@ async function loadScheme() {
     clearForm();
     await Promise.all([loadPrevious(reply.body), fillCabinetDefaults(reply.body)]);
     // 等的時候又讀了一次方案（或讀失敗）：表單亮不亮歸後來那一次管，這一次到此為止。
-    if (facts !== reply.body) return;
+    if (facts !== reply.body || mine !== readSeq) return;
+    // 代表箱體跟範圍一起到：範圍放的時候箱寬還沒填，間距最寬再照箱寬放一次（Astra 審 #1485 中 13）。
+    if (!rangesTouched && !facts.has_speaker_setup) { defaultRanges(advancedDefaults); checkRanges(); }
     loadedScheme = schemeId;
-    byId("form-block").hidden = false;
+    showForm(true);
     applyRoomFromInput();
   }
   // 01 帶來的範圍留在網址上（重新整理照樣是那一組）；換讀別份方案就不留。
@@ -407,6 +454,13 @@ async function loadScheme() {
   window.followPlacementSearch?.();
 }
 window.reloadSearchScheme = () => loadScheme();
+
+// 表單亮不亮：「＋ 禁區」在平面圖上（不在表單裡），表單收著（還在等上一場設定）時一起停用——那時加的那一塊，
+// 上一場設定回來就會被整排換掉（Astra 補審 #1130 r2-C）。
+function showForm(on) {
+  byId("form-block").hidden = !on;
+  byId("add-keep-out").disabled = !on;
+}
 
 function applyRoomFromInput() {
   if (!roomFromInput) return;
@@ -456,7 +510,13 @@ async function loadPrevious(read) {
   const same = previous.find((item) => item.scheme_id === read.scheme_id && !item.stage_one);
   if (same) {
     pick.value = same.search_id;
-    const dropped = fillForm(same.settings);
+    let dropped = fillForm(same.settings);
+    // 那一場是另一個模式搜的（耳高是另一個模式的）：距離與夾角照現在的模式，不拿那一場的（Astra 審 #1485 中 5）。
+    const thenMode = Object.keys(facts.mode_ears ?? {}).find((name) => Math.abs(facts.mode_ears[name] - same.settings.layout.ear_height_m) < 0.005);
+    if (facts.posture && thenMode && thenMode !== facts.posture) {
+      followMode(true);
+      dropped += `；範圍照現在的${facts.posture === "working" ? "工作" : "聆聽"}模式`;
+    }
     say("previous-message", `已帶入 ${when(same.created_at)} 那一場（同一份方案）的設定，可以再改${dropped}${skipped}`);
   } else {
     say("previous-message", "");
@@ -498,7 +558,18 @@ async function fillCabinetDefaults(read) {
 // 範圍沒手動改過就跟著現在位置重新放。正在打字的那一格不蓋掉。
 const NOW = [["now-front", "front_distance_m", "front"], ["now-spacing", "spacing_m", "spacing"],
   ["now-listen", "listening_distance_m", "listen"]];
-let rangesTouched = false;
+let rangesTouched = false;  // 三組距離人手改過（夾角另記：只改夾角不讓距離停止跟著現在位置，Astra 審 #1485 中 9）
+let angleTouched = false;
+let rangesFrom = null;  // 範圍格子是照哪個模式放的（null＝照現在位置或那一場）
+// 按了模式鈕、存成了（search_cloud.js 只在存成、這一頁還是那一份時叫）：等最新那一次讀檔落定，方案還是這一份、認得出是這個模式，
+// 範圍整組換成這個模式的（手改過的也換：按模式就是用那一組）。沒存成、換了方案就不叫，不留任何記號（五審高 3、4）。
+window.searchModeSaved = async (scheme, name) => {
+  await settledRead();
+  if (schemeId !== scheme || facts?.posture !== name) return;
+  followMode(true);
+  changed();
+};
+window.searchChanged = () => changed();
 // 量法照伺服器 search_jobs.current_layout（layout.py 的 place 倒推）：離前牆取兩支的平均、間距是兩支沿前牆的距離、
 // 離喇叭是主位到兩支連線。讀（這幾格）跟寫（search_cloud.js 搬喇叭）用同一條式子、同一面前牆（Astra 審包三第 3 條：
 // 讀照猜的前牆、寫照表單選的前牆，只改耳高就把整組搬到對面）。left、right、primary 是 [x, y, z]。
@@ -550,28 +621,93 @@ function moveAround() {
   window.moveSearchAround?.(distance);
 }
 // 存不成：四格照存著的填回去（連正在打字的那格），畫面不留沒存進去的位置（Astra 審包三第 2 條）。
+// 「現在」那幾格有沒存進方案的數字（紅框擋下、或還沒存完）：檢查與開跑都不送，不拿方案裡沒有的耳高去搜（五審高 2）。
+const NOW_FIELDS = ["now-front", "now-spacing", "now-listen", "ear-height"];
+function unsavedNow() {
+  return NOW_FIELDS.some((id) => {
+    const text = byId(id).value.trim();
+    return (text === "" ? null : Number(text)) !== (nowShown[id] ?? null);
+  });
+}
+const UNSAVED_NOW = "喇叭與座位「現在」那幾格改了還沒存（紅框的先改好），先不檢查";
 window.searchRefillNow = () => { if (facts) { fillNow(true); checkRanges(); window.drawSearchPlan?.(); } };
 function moveNow() {
   checkRanges();
-  if (!nowFor() || ["now-front", "now-spacing", "now-listen", "ear-height"].some((id) => byId(id).getAttribute("aria-invalid") === "true")) return;
+  if (!nowFor() || NOW_FIELDS.some((id) => byId(id).getAttribute("aria-invalid") === "true")) return;
   const value = (id) => Number(byId(id).value);
-  if (["now-front", "now-spacing", "now-listen", "ear-height"].some((id) => byId(id).value.trim() === "" || !Number.isFinite(value(id)))) return;
+  if (NOW_FIELDS.some((id) => byId(id).value.trim() === "" || !Number.isFinite(value(id)))) return;
   // 只送人改過的那幾格：沒動的不重算、不取位（不對稱的兩支喇叭只改耳高不會被拉成對稱）。
   const changes = {};
   for (const [id, , key] of [...NOW, ["ear-height", null, "ear"]]) if (value(id) !== nowShown[id]) changes[key] = value(id);
   if (Object.keys(changes).length) window.moveSearchLayout?.({wall: frontWall(), changes});
 }
 
-// 沒搜過的方案：範圍從喇叭與主位現在的位置往前後各放 SPREAD 公尺（老闆 12-01：喇叭和座位整組搬到 02，從現在位置 ±0.5 m 起算），
-// 最近不小於清單的最近距離，最遠不超出房間（間距再扣一個箱寬，兩支箱體都在牆內）；方案沒有兩支喇叭與主位就照整間房。
+// 沒搜過的方案：認得出工作／聆聽模式就照那個模式的範圍（老闆 12-01：工作近、聆聽遠；伺服器 input_setup.SHORTCUTS 給，
+// 這裡不另寫數字），連主位看兩支的夾角一起填；認不出模式才從喇叭與主位現在的位置往前後各放 SPREAD 公尺（老闆 12-01 稍早定的 ±0.5 m）。
+// 兩種都是最近不小於清單的最近距離，最遠不超出房間（間距再扣一個箱寬，兩支箱體都在牆內）；方案沒有兩支喇叭與主位就照整間房。
 const SPREAD = 0.5;
+const STEP = 0.1;  // 公尺格一格（同平面圖拖曳）
 const cm = (value) => Math.round(value * 100) / 100;
+const cmUp = (value) => Math.ceil(value * 100 - 1e-9) / 100;     // 最近往裡收到公分，不越過下限
+const cmDown = (value) => Math.floor(value * 100 + 1e-9) / 100;  // 最遠往裡收到公分，不推回牆外（Astra 審 #1485 中 12）
 function around(now, low, high) {
   return {low: cm(Math.max(low, now - SPREAD)), high: cm(Math.min(high, now + SPREAD))};
 }
+// 箱寬：方案的喇叭設定，沒有就是搜尋會用的代表箱體（進階那一格）；兩樣都還沒有才當 0（Astra 審 #1485 中 13）。
+function cabinetWidth() {
+  const typed = Number(byId("cabinet-width").value);
+  return facts.cabinet_m?.width_m ?? (byId("cabinet-width").value.trim() !== "" && typed > 0 ? typed : 0);
+}
+// 模式的範圍裁進房間。房間淺時先讓座位放得下最近的聆聽距離：離前牆最遠往前收（Astra 審 #1485 中 10、11）；
+// 座位不能搬時，離前牆最遠停在主位前一格（中 14）。還是放不下就照實填，checkRanges 當場紅框，不偷偷換成別的數字。
+function modeRanges(mode, low) {
+  const {deep, wide} = roomSides(), now = nowFor(), locked = byId("seat-locked").checked;
+  const listen = mode.listening_distance_m;
+  let frontTop = Math.min(mode.front_distance_m.high, deep);
+  if (locked && now) frontTop = Math.min(frontTop, now.front_distance_m + now.listening_distance_m - STEP);
+  else {  // 座位留一格的範圍；房間連一格都留不下，就把剩下的對半分給喇叭與座位（複審第 10 條：淺房不准裁成倒過來）
+    const room = deep - Math.max(low, listen.low) - Math.max(low, mode.front_distance_m.low);
+    frontTop = Math.min(frontTop, deep - Math.max(low, listen.low) - Math.min(STEP, Math.max(room, 0) / 2));
+  }
+  const front = {low: cmUp(Math.max(low, mode.front_distance_m.low)), high: cmDown(frontTop)};
+  return {front,
+    spacing: {low: cmUp(Math.max(low, mode.spacing_m.low)), high: cmDown(Math.min(mode.spacing_m.high, wide - cabinetWidth()))},
+    listen: {low: cmUp(Math.max(low, listen.low)), high: cmDown(Math.min(listen.high, deep - front.high))}};
+}
+// 重讀回來：模式換了（耳高或家具改過）——沒手改的夾角跟著模式（進模式帶入、離開清掉，中 8），沒手改的距離照新的模式或現在位置放；
+// 手改過的留著（只改耳高剛好變成某個模式不算按鈕，複審新中 2）。模式沒換：沒手改過就照現在重放。
+// force＝按了模式鈕（存成之後，或按亮著的那一顆）：不管手改過沒有，整組照現在的模式重放（存檔途中手填的也換，Astra 審 #1485 高 4）。
+function followMode(force = false) {
+  if (!facts) return;
+  const mode = facts.posture ?? null;
+  if (force) { rangesTouched = false; angleTouched = false; }
+  else if (mode !== rangesFrom && !angleTouched) {
+    // 只改耳高進出模式：手改的距離留著；夾角沒手改過就跟著模式（進模式帶入、離開清掉）。
+    putSpan("angle-low", "angle-high", mode ? facts.mode_ranges.base_angle_deg : null);
+  }
+  if (!rangesTouched) defaultRanges(advancedDefaults);
+  rangesFrom = mode;
+  checkRanges();
+}
+// 按已亮的那一顆模式鈕：範圍放回模式預設（手改過的也換掉），不動方案。
+window.searchRangesFollowMode = () => { followMode(true); changed(); };
 function defaultRanges(defaults) {
-  const low = defaults["room_search.min_distance_m"];
-  if (!Number.isFinite(low)) return;
+  const floor = defaults?.["room_search.min_distance_m"];
+  const mode = facts.mode_ranges;
+  rangesFrom = facts.posture ?? null;
+  if (mode) {  // 模式範圍不靠進階參數清單：清單讀不到照樣換（Astra 審 #1485 中 15）
+    const ranges = modeRanges(mode, Number.isFinite(floor) ? floor : 0);
+    putSpan("front-low", "front-high", ranges.front);
+    putSpan("spacing-low", "spacing-high", ranges.spacing);
+    putSpan("listen-low", "listen-high", ranges.listen);
+    if (!angleTouched) putSpan("angle-low", "angle-high", mode.base_angle_deg);
+    return;
+  }
+  const low = floor;
+  if (!Number.isFinite(low)) {  // 清單讀不到又沒有模式：留白、擋下，不拿上一個模式的數字當這一次的（複審新中 6）
+    for (const [a, b] of [["front-low", "front-high"], ["spacing-low", "spacing-high"], ["listen-low", "listen-high"]]) putSpan(a, b, null);
+    return;
+  }
   const {deep, wide} = roomSides();
   const now = nowFor();
   if (!now) {
@@ -582,7 +718,7 @@ function defaultRanges(defaults) {
   }
   const front = around(now.front_distance_m, low, deep);
   putSpan("front-low", "front-high", front);
-  putSpan("spacing-low", "spacing-high", around(now.spacing_m, low, wide - (facts.cabinet_m?.width_m ?? 0)));
+  putSpan("spacing-low", "spacing-high", around(now.spacing_m, low, wide - cabinetWidth()));
   putSpan("listen-low", "listen-high", around(now.listening_distance_m, low, deep - now.front_distance_m));
 }
 
@@ -599,7 +735,7 @@ function checkRanges() {
     "now-front", "now-spacing", "now-listen"];
   const bad = new Set(), words = [];
   if (facts && !stageOne()) {
-    const {deep, wide} = roomSides(), cabinet = facts.cabinet_m?.width_m ?? 0;
+    const {deep, wide} = roomSides(), cabinet = cabinetWidth();
     const value = (id) => { const text = byId(id).value.trim(); return text === "" ? null : Number(text); };
     const flag = (ids, word) => { ids.forEach((id) => bad.add(id)); if (!words.includes(word)) words.push(word); };
     const pair = (lowId, highId, top, word) => {
@@ -607,11 +743,19 @@ function checkRanges() {
       if (lo !== null && lo < 0) flag([lowId], word);
       if (hi !== null && hi > top + 1e-9) flag([highId], word);
       if (lo !== null && hi !== null && lo > hi) flag([lowId, highId], "最近比最遠大");
+      else if (lo !== null && hi !== null && lo === hi) flag([lowId, highId], "最近和最遠一樣");  // 搜尋要一段，不收一個點
     };
-    const one = (id, top, word) => { const v = value(id); if (v !== null && (v <= 0 || v > top + 1e-9)) flag([id], word); };
+    // 「現在」那幾格是取到公分顯示的：比的時候讓半公分（複審新中 5：真的間距沒出界，顯示的 3.80 比 3.796 大就擋）。
+    // 只放過沒動過的那一格（照方案填的）；人手打的照實比（三審：手填 3.80 越過 3.796 不准放行）。
+    const one = (id, top, word) => {
+      const v = value(id), slack = v === nowShown[id] ? 0.005 : 1e-9;
+      if (v !== null && (v <= 0 || v > top + slack)) flag([id], word);
+    };
     one("now-front", deep, "喇叭超出房間");
     one("now-spacing", wide - cabinet, "兩支喇叭超出側牆");
-    if (!bad.has("now-front")) one("now-listen", deep - (value("now-front") ?? 0), "座位超出後牆");
+    // 離前牆那一格沒動過就拿存著的原值算後牆（四審高 2：顯示取到公分的 1.01 比原值 1.006 大，合法的座位被擋）。
+    const front = value("now-front") === nowShown["now-front"] ? nowFor()?.front_distance_m ?? 0 : value("now-front") ?? 0;
+    if (!bad.has("now-front")) one("now-listen", deep - front, "座位超出後牆");
     pair("front-low", "front-high", deep, "喇叭超出房間");
     pair("spacing-low", "spacing-high", wide - cabinet, "兩支喇叭超出側牆");
     if (!byId("seat-locked").checked && !bad.has("front-high")) {  // 喇叭已經出界就先講喇叭，不連座位一起紅
@@ -637,6 +781,7 @@ function defaultAdvanced(defaults) {
     for (const id of ["startup", "batch", "workers", "budget", "convergence", "refine-budget", "refine-convergence"]) put(id, null);
     byId("liar").checked = false;
     say("advanced-message", "進階參數清單讀不到，題數、停止、取樣與工作行程那幾格要自己填", true);
+    if (facts) defaultRanges(null);  // 模式的範圍不靠清單（Astra 審 #1485 中 15）
     return;
   }
   say("advanced-message", "");
@@ -703,6 +848,17 @@ function withoutNulls(key, value) {
 }
 
 async function preview() {
+  // 右欄剛改的（例如換了模式）還在存：等存好、重讀完再檢查，不先給一份舊模式的預覽（Astra 審 #1485 中 7）。
+  // 等的時候換讀了別份方案：這一下作廢，不拿別份的表單在別份上報成功（複審新中 4）。
+  const saving = window.pendingSaves?.(), asked = schemeId;
+  if (saving) {
+    say("form-message", "等右欄改的存好…");
+    const stored = await saving;
+    if (asked !== schemeId) { say("form-message", "等的時候換了方案，要再按一次", true); return; }
+    if (!stored) { say("form-message", "右欄改的沒存成；格子已照存著的填回", true); return; }
+    say("form-message", "");
+  }
+  if (unsavedNow()) { say("form-message", UNSAVED_NOW, true); return; }
   let body;
   try { body = readForm(); } catch (error) {
     if (!(error instanceof FormProblem)) throw error;
@@ -725,6 +881,7 @@ async function preview() {
   say("start-message", "");
   previewedBody = text;
   previewedScheme = scheme;
+  previewedVersion = reply.body.scheme_version;
   byId("preview-list").replaceChildren(...previewLines(scheme, reply.body.settings).map((line) => el("li", {text: line})));
   byId("preview-json").textContent = JSON.stringify(reply.body.settings, withoutNulls, 1);
   byId("preview-block").hidden = false;
@@ -733,12 +890,32 @@ async function preview() {
 }
 
 // 頁底橘鈕：還沒檢查過（或改過）就先檢查，過了直接開跑；檢查沒過照講哪一格。
+// 開跑從按下到伺服器收下這一段，模式鈕不收（search_cloud.js 的 pickPosture 問這個）：開跑複製的方案跟送出去的設定要是同一個模式
+// （Astra 審 #1485 高 2）。
+let starting = false;
+window.searchStarting = () => starting;
+function holdModes(on) {  // 開跑那一段模式鈕灰掉（複審新低 7：看起來能按、按了卻沒反應）
+  starting = on;
+  window.drawSearchModes?.();
+}
 async function start() {
+  if (starting) return;
+  holdModes(true);
+  try { await startNow(); } finally { holdModes(false); }
+}
+async function startNow() {
   if (!schemeId) { say("start-message", "先在頂列選一份方案", true); return; }
+  // 按下去那一刻是哪一份方案：等存檔、等檢查的時候換讀了別份，就不拿那一份開跑（Astra 補審 #1130 r2-B）。
+  const wanted = schemeId;
+  const switched = () => {
+    if (schemeId === wanted) return false;
+    say("start-message", `等的時候換讀了別份方案，「${wanted}」這次沒有開跑；要跑現在這一份就再按一次`, true);
+    drawBusy();
+    return true;
+  };
   // 右欄剛改的位置、喇叭類型、天雲還在存：等存好（存好會重讀方案、作廢舊預覽）再開跑，存不成就不跑
-  // （Astra 審包三第 2 條：開跑複製的是當下的方案，先跑後存，這一跑就永遠是舊位置）。
-  const saving = window.pendingSaves?.();
-  if (saving) {
+  // （Astra 審包三第 2 條：開跑複製的是當下的方案，先跑後存，這一跑就永遠是舊位置）。等的時候又排進來的也等完。
+  for (let saving = window.pendingSaves?.(); saving; saving = window.pendingSaves?.()) {
     byId("start").disabled = true;
     say("start-message", "等右欄改的存好…");
     const stored = await saving;
@@ -746,18 +923,39 @@ async function start() {
     drawBusy();
     if (!stored) { say("start-message", "右欄改的沒存成，沒有開跑；格子已照存著的填回", true); return; }
     if (!schemeId) return;
+    if (switched()) return;
   }
+  if (unsavedNow()) { say("start-message", UNSAVED_NOW, true); return; }
   if (rangeProblem) return;
   if (previewedBody === null || previewedScheme === null || previewedScheme !== schemeId) {
     byId("start").disabled = true;
     await preview();
     drawBusy();
+    if (switched()) return;
     if (previewedBody === null || previewedScheme !== schemeId || machineBusy || busyProblem) return;
   }
   byId("start").disabled = true;
   say("start-message", "開跑中…");
-  const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(previewedScheme)}/start`, previewedBody);
+  const checked = previewedVersion ? `?checked=${encodeURIComponent(previewedVersion)}` : "";
+  const previewedSchemeAtStart = previewedScheme;
+  const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(previewedSchemeAtStart)}/start${checked}`, previewedBody);
   if (!reply.ok) {
+    // 方案在檢查之後被改存（409）：舊的檢查作廢，再按一次就照現在的方案重新檢查。
+    if (reply.status === 409 && !reply.body.busy) {
+      // 方案在檢查之後被改存：舊的檢查先作廢（下面重讀不成也不准再拿它送）；開跑的那一份還是畫面上、下拉選的那一份才重讀
+      // （同名重讀表單照你填的留著，房間事實與「現在」那幾格換成新的），人看過再按一次。下拉換過別份就不替人讀那一份。
+      // 預覽已經換成別份方案的（人在等的時候讀了別份、按了檢查）就不作廢那一份，訊息寫明是哪一份被拒。
+      if (previewedScheme === previewedSchemeAtStart) changed();
+      if (schemeId !== previewedSchemeAtStart) {
+        say("start-message", `方案「${previewedSchemeAtStart}」沒有開跑：${reply.body.error}`, true);
+        drawBusy();
+        return;
+      }
+      if (byId("scheme-pick").value === previewedSchemeAtStart) await loadScheme();
+      say("start-message", reply.body.error, true);
+      drawBusy();
+      return;
+    }
     say("start-message", reply.body.error, true);
     drawBusy();
     return;
@@ -833,11 +1031,14 @@ function drawJob() {
     el("pre", {text: step.log_tail.join("\n") || "（沒有輸出：搜尋命令列平常不印東西，進度看上面幾行與進度頁；出錯時這裡會有原文）"}))));
 }
 
+// 按鈕打到畫面上那一跑（drawnJob），不是 selectedJob：開跑之後 selectedJob 先換成新的那一跑，清單回來重畫之前畫面還是上一跑
+// 的按鈕，按下去不准打到剛開的那一跑（Astra 補審 #1130 r1-2）。
 async function act(action) {
-  const job = selectedJob;
+  const job = drawnJob;
+  if (!job) return;
   say("job-message", "送出中…");
   const reply = await api(`/api/search-jobs/${job}/${action}`, {});
-  if (job !== selectedJob) return;  // 回覆到之前換看了另一跑：不把這一跑的結果寫到那一跑底下
+  if (job !== drawnJob) return;  // 回覆到之前換看了另一跑：不把這一跑的結果寫到那一跑底下
   if (!reply.ok) { say("job-message", reply.body.error, true); return; }
   if (action === "select") {
     const result = byId("job-result");
@@ -883,13 +1084,16 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("add-speaker-area").addEventListener("click", () => { boxRow("speaker-areas"); changed(); });
   for (const id of ["front-low", "front-high", "spacing-low", "spacing-high", "listen-low", "listen-high"])
     byId(id).addEventListener("input", () => { rangesTouched = true; });
+  for (const id of ["angle-low", "angle-high"]) byId(id).addEventListener("input", () => { angleTouched = true; });
+  // 勾「座位不能搬」：模式的離前牆最遠要停在主位前面，沒手改過就重放（複審第 14 條）。
+  byId("seat-locked").addEventListener("change", () => { if (facts && !rangesTouched) defaultRanges(advancedDefaults); });
   for (const id of ["now-front", "now-spacing", "now-listen", "ear-height"]) byId(id).addEventListener("change", moveNow);
   byId("around-distance").addEventListener("change", moveAround);
   // 換前牆：「現在」那幾格改從新的前牆量；範圍沒手改過就跟著重放。
   byId("front-wall").addEventListener("change", () => {
     if (!facts) return;
     fillNow(true);
-    if (!rangesTouched && advancedDefaults) defaultRanges(advancedDefaults);
+    if (!rangesTouched) { defaultRanges(advancedDefaults); checkRanges(); }
   });
   byId("form-block").addEventListener("input", changed);
   byId("form-block").addEventListener("change", changed);

@@ -238,3 +238,18 @@ def test_stop_marker_precedes_simultaneous_compute_failure(tmp_path: Path, monke
     assert after.outer.conclusion == "user_stopped"
     assert store.refine_stop_path.exists()
     assert after.state == "failed" and "同時停止與失敗" in after.message
+
+
+def test_auto_without_refine_settings_concludes_instead_of_failing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 補審第十批 #1130 r2-A：開跑頁「細算上限」留白＝不細算，auto 卻照樣排細算、細算拒跑，整場判失敗。
+    沒設細算就搜完收尾：搜尋停下的狀態留著，細算沒開過，外圈結論寫「沒設細算」，不是失敗。"""
+    store, registry = make_store(tmp_path, batch=2, budget=40, convergence=7)
+    assert store.settings.refine is None
+    ledger.create_for(store)
+    _write_status(store, SearchStatus())
+    exit_code = invoke(store, registry, monkeypatch)
+    after = SearchStatus.model_validate_json(store.status_path.read_bytes())
+    assert exit_code == 0
+    assert after.state in ("converged", "budget_exhausted")
+    assert after.refine.state == "not_started"
+    assert after.outer.conclusion == "refine_not_configured"

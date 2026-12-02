@@ -42,12 +42,25 @@ ONE_FAULT = {
 }
 # 登記函式裡唯一那一處搬進 if／try 底下一支沒登記的巢狀函式（#1236）。那一行屬於巢狀函式，照放行判（缺兩格）；
 # 登記的 probe 因此一處都沒有。認函式時不穿過 if／try，那一行會被算成 probe、處數剛好對上，整份放行。
+# 同一份考卷還收「標記壓在巢狀函式裝飾器那一行」與「壓在本體尾端的獨立註解行」兩筆（#1239-2）：
+# 那一行也屬於巢狀函式，照放行判、probe 少一處，兩筆剛好（行號照各樣本檔實際位置寫）。
 MOVED_INTO_NESTED = {
-    case: ((f"{PROBE}:10 ", "缺 expires"), (f"{PROBE} 的 probe 有 0 處 ", "登記 1 處"))
-    for case in (
-        "case-by-design-line-in-nested-function-under-if",
-        "case-by-design-line-in-nested-function-under-try",
-    )
+    "case-by-design-line-in-nested-function-under-if": (
+        (f"{PROBE}:10 ", "缺 expires"),
+        (f"{PROBE} 的 probe 有 0 處 ", "登記 1 處"),
+    ),
+    "case-by-design-line-in-nested-function-under-try": (
+        (f"{PROBE}:10 ", "缺 expires"),
+        (f"{PROBE} 的 probe 有 0 處 ", "登記 1 處"),
+    ),
+    "case-by-design-marker-on-nested-decorator": (
+        (f"{PROBE}:13 ", "缺 expires"),
+        (f"{PROBE} 的 probe 有 0 處 ", "登記 1 處"),
+    ),
+    "case-by-design-marker-after-nested-body": (
+        (f"{PROBE}:11 ", "缺 expires"),
+        (f"{PROBE} 的 probe 有 0 處 ", "登記 1 處"),
+    ),
 }
 
 

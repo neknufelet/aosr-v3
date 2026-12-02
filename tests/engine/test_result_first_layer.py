@@ -8,12 +8,19 @@ from aosr.config.quality_targets import load_quality_targets
 from aosr.gui.build_list import build_list, depth_m
 from aosr.gui.result_summary import NOTHING_OVER, build_summary
 from aosr.gui.result_view import build_result_view
+from aosr.gui.room_words import treated_words
 from aosr.gui.wall_words import wall_words
-from aosr.gui.zone_result import derive_baseline
+from aosr.gui.zone_areas import zone_areas
+from aosr.gui.zone_result import derive_baseline, zone_rows
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall
 from aosr.materials.library import builtin_entries
 from aosr.reporting.compare import compare_results
+from aosr.geometry.plan_walls import CORNERS
+from aosr.geometry.plan_zones import plan_wall_of
+from aosr.physics.report_surfaces import RectangleZone
+from aosr.physics.three_lane_report_plan import PlanRoom
 from aosr.reporting.result import SchemeResult
+from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
 from aosr.scoring.review_alert import PeakDipReviewAlert
@@ -124,3 +131,72 @@ def test_seat_spread_and_flutter_figures_read_the_same_evaluation_and_alerts(res
     names = wall_words(result.scheme)
     pairs = [f"{names[first]}↔{names[second]}" for first, second in (group.walls for group in view.flutter_groups)]
     assert (flutter.value_text, flutter.detail_text) == (f"{len(pairs)} 對牆" if pairs else "沒有", "、".join(pairs))
+
+
+def _plate(wall: ConstantImpedance, thickness_m: float) -> MountedOnWall:
+    return MountedOnWall.model_validate({"kind": "mounted_on_wall", "layers": [
+        {"kind": "perforated", "thickness_m": thickness_m, "hole_diameter_m": 0.010, "open_area": 0.31},
+        {"kind": "air", "thickness_m": 0.05}], "wall": wall.model_dump(mode="json")})
+
+
+def test_two_plates_of_different_thickness_are_two_rows_with_their_own_depth_and_area() -> None:
+    """Astra 補審第十批 #1120 r2-N1：同一面牆兩區貼孔徑、開孔率一樣、厚度 6 mm 與 24 mm 的圓孔板，名字一樣就併成一行，
+    面積全掛在第一塊的厚度底下。做法不一樣就各自一行，各自的總深與面積。"""
+    wall = original_x0()
+    scheme = with_x0(split_x0(_plate(wall, 0.006), _plate(wall, 0.024)))
+    built = build_list(derive_baseline(scheme), scheme, builtin_entries())
+    assert built is not None and built.lead_text == "貼 3.0 m² 以後"
+    rows = [(row.depth_text, row.area_text) for row in built.rows]
+    assert rows == [("7.4 cm", "2.0 m²"), ("5.6 cm", "1.0 m²")]
+
+
+def _front_inset_scheme(cut_m: float) -> Scheme:
+    """小房兩側牆前端各內移 0.6 m（前牆剩 y 0.6～1.4）；前牆切成 a（0～cut_m 貼棉）與 b（其餘照原牆）。"""
+    wall = original_x0()
+    scheme = with_x0((RectangleZone(area="rectangle", id="a", u_m=(0.0, cut_m), v_m=(0.0, 1.5), material=mounted(wall)),
+                      RectangleZone(area="rectangle", id="b", u_m=(cut_m, 2.0), v_m=(0.0, 1.5), material=wall)))
+    none = {"along_end_m": 0.0, "along_side_m": 0.0}
+    plan = RoomPlan.model_validate({"front_wall": "x0", "left": {"front_inset_m": 0.6, "back_inset_m": 0.0},
+                                    "right": {"front_inset_m": 0.6, "back_inset_m": 0.0}, "front_left": none,
+                                    "front_right": none, "back_left": none, "back_right": none})
+    document = scheme.model_dump(mode="json")
+    document["scene"]["plan"] = plan.model_dump(mode="json")
+    return Scheme.model_validate(document)
+
+
+def test_a_zone_cut_away_by_the_plan_is_not_counted_and_a_partly_cut_one_counts_what_is_left() -> None:
+    """Astra 補審第九批 #1140 r2-N1：兩側牆前端各內移 0.6 m，前牆 0～0.4 m 那一區整塊在平面外（平面圖上看不到），
+    摘要卻說前牆貼了 1 塊、施工清單列 0.6 m²。整塊裁掉的不算；0～0.8 m 那一區只剩 0.6～0.8 m，照 0.3 m² 算。"""
+    gone = _front_inset_scheme(0.4)
+    assert build_list(derive_baseline(gone), gone, builtin_entries()) is None
+    assert treated_words(gone) == "牆面都是原樣，沒貼吸音材料"
+    assert [row.area for row in zone_rows(derive_baseline(gone), None, gone) if row.zone == "a"] == ["0.00 m²"]
+    part = _front_inset_scheme(0.8)
+    built = build_list(derive_baseline(part), part, builtin_entries())
+    assert built is not None and [row.area_text for row in built.rows] == ["0.3 m²"] and built.lead_text == "貼 0.3 m² 以後"
+    assert treated_words(part) == "貼了吸音材料：前牆 1 塊"
+
+
+def test_the_same_layers_on_two_different_original_walls_are_one_build_row() -> None:
+    """審查回合：做法的鍵只看貼上去的那幾層，原牆不同、貼的一樣照樣併成一行（名字與總深也都只看貼上去的層）。"""
+    wall = original_x0()
+    other = wall.model_copy(update={"impedance_pa_s_m": wall.impedance_pa_s_m * 3})
+    scheme = with_x0(split_x0(mounted(wall), mounted(other)))
+    built = build_list(derive_baseline(scheme), scheme, builtin_entries())
+    assert built is not None and [(row.depth_text, row.area_text) for row in built.rows] == [("5 cm", "3.0 m²")]
+
+
+def test_a_cut_corner_without_its_own_material_counts_with_its_side_wall() -> None:
+    """審查回合：切出來的斜牆沒自己給材質就跟那一側的外框牆同一種材料，面積算進那一面整面一區；
+    全部區加起來等於房間殼的總面積，一塊不漏、不重複。"""
+    scheme = _front_inset_scheme(0.8)
+    document = scheme.model_dump(mode="json")
+    document["scene"]["plan"]["left"] = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+    document["scene"]["plan"]["right"] = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+    document["scene"]["plan"]["back_left"] = {"along_end_m": 0.5, "along_side_m": 0.5}
+    cut = Scheme.model_validate(document)
+    plan = cut.scene.plan
+    assert plan is not None and not plan.corner_materials
+    shell = PlanRoom.of(plan, cut.scene.room_m, cut.scene.surface_zones_by_wall).layer_areas_m2()
+    assert any(plan_wall_of(layer) in CORNERS for layer in shell)
+    assert sum(zone_areas(cut).values()) == pytest.approx(sum(shell.values()))

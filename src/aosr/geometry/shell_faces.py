@@ -249,9 +249,13 @@ def locate_on_planes(points: FloatArray, planes: IntArray, faces: ShellFaces, to
     """每個點（已在它那個平面上）落在該平面的哪個三角形裡；不在任何一個裡回 -1。
 
     重心座標的餘裕換成長度：邊長乘無因次餘裕再加上長度容差，剛好落在兩個三角形共邊上的點兩邊都算，
-    取序號小的那一個。
+    取「最在裡面」的那一個（三個重心座標最小的那一格換成長度最大；剛好平手時取圖層名排在前面的、再取序號小的，
+    剛好落在兩區界線上的點也跟宣告順序無關）。第一版一律取序號小的：
+    同一面牆上兩區的界線旁邊 0.1 µm、明明在 b 區裡的反射點，只要 a 區的三角形排在前面就用 a 的材料，分區宣告順序
+    一倒過來 1000 Hz 能量差約 12 倍（Astra 再審 #1470 r1-1）。
     """
     result = np.full(len(points), -1, dtype=np.int64)
+    name_rank = np.argsort(np.argsort(np.asarray(faces.layers, dtype=object), kind="stable"), kind="stable")
     for plane in np.unique(planes):
         members = np.flatnonzero(faces.plane_of == plane)
         which = np.flatnonzero(planes == plane)
@@ -269,8 +273,11 @@ def locate_on_planes(points: FloatArray, planes: IntArray, faces: ShellFaces, to
         slack = _BARYCENTRIC_SLACK + tol_m / np.sqrt(np.maximum(d00, d11))
         inside = (v >= -slack) & (w >= -slack) & (v + w <= 1.0 + slack)
         hit = inside.any(axis=1)
-        first = np.argmax(inside, axis=1)
-        result[which[hit]] = members[first[hit]]
+        depth = np.where(inside, np.minimum(np.minimum(v, w), 1.0 - v - w) * np.sqrt(np.maximum(d00, d11))[None, :],
+                         -np.inf)
+        tied = depth == depth.max(axis=1, keepdims=True)
+        best = np.argmin(np.where(tied, name_rank[faces.layer_of[members]][None, :], len(faces.layers)), axis=1)
+        result[which[hit]] = members[best[hit]]
     return result
 
 

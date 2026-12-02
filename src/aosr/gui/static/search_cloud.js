@@ -5,6 +5,7 @@
 (() => {
 const byId = (id) => document.getElementById(id);
 let documentNow = null;   // 這份方案整份（存回去用）
+let documentName = null;  // documentNow 是哪一份方案（load 讀進來時記下）
 let saved = 0;            // 存過幾次：讀檔讀到一半又存了，讀回來的那份就舊了、不用
 let queue = Promise.resolve();  // 改動排隊一件一件存，存到一半再改不會被吃掉
 
@@ -55,15 +56,17 @@ function render() {
   byId("furniture-list").textContent = others.length
     ? others.map((item) => `${names[item.kind] || item.kind} ${number(item.width_m)} × ${number(item.depth_m)} m`).join("、")
     : "沒有";
-  byId("furniture-back").href = `/?scheme=${encodeURIComponent(window.searchSchemeName() ?? "")}`;
+  byId("furniture-back").href = `/?scheme=${encodeURIComponent(window.searchSchemeName() ?? documentName ?? "")}`;
 }
 
 async function load() {
-  const facts = window.searchFacts?.(), since = saved;
-  if (!facts) { documentNow = null; render(); return; }
+  const facts = window.searchFacts?.(), since = saved, name = window.searchSchemeName();
+  if (!facts) { documentNow = null; documentName = null; render(); return; }
   try {
-    const fresh = (await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "GET")).scheme;
-    if (since === saved) documentNow = fresh;
+    const fresh = (await call(`/api/schemes/${encodeURIComponent(name)}`, "GET")).scheme;
+    // 讀的路上頁面又換了方案：歸後來那一次管。讀的路上又存好了一次：同一份才算這一份讀舊了；
+    // 存的是別份（換讀的路上改了舊方案），這一份照收，不然畫面停在舊方案（12-02 Fable 審查第 2 條）。
+    if (name === window.searchSchemeName() && (since === saved || name !== documentName)) { documentNow = fresh; documentName = name; }
   } catch (error) {
     // 讀的路上又存好了一次：這一份讀失敗已經不要緊，不准蓋掉後來那一句「已存」。
     if (since === saved) say(`方案讀不到：${error.message}`, true);
@@ -71,6 +74,7 @@ async function load() {
   render();
 }
 window.loadSearchCloud = load;
+window.searchSaveCount = () => saved;  // 讀方案的路上存好過一次，讀回來的那份就舊了（search_start.js 重讀）
 window.searchCloud = () => cloudOf(documentNow);
 window.searchSchemeDocument = () => documentNow;
 
@@ -80,13 +84,14 @@ window.searchSchemeDocument = () => documentNow;
 let lastFailed = false;
 let owner = null;  // 正在做的這一件是排進來那一刻的哪一份方案
 const here = () => owner === window.searchSchemeName();
+// 回 true＝存進去了（模式鈕照這個才換範圍；這一頁是不是還在這一份、正在讀，由 search_start.js 等讀檔落定再看）。
 async function save(next) {
   if (here()) say("存檔中…");
   try {
     await call(`/api/schemes/${encodeURIComponent(owner)}`, "PUT", next);
     saved += 1;
     lastFailed = false;
-    if (!here()) return;
+    if (!here()) return true;
     documentNow = next;
     // 後面還有排著的改動（waiting 含這一件）就照寫「存檔中…」，全部存完才寫「已存」：人看到「已存」就關頁、重新整理，
     // 排著的那一筆就沒存到（12-02 雲端考卷：改厚度、接著改下緣，第一筆存好就寫了「已存」）。
@@ -94,24 +99,30 @@ async function save(next) {
     await window.reloadSearchScheme?.();
   } catch (error) {
     lastFailed = true;
-    if (!here()) return;
+    if (!here()) return false;
     say(error.message, true);
     await window.reloadSearchScheme?.();
     window.searchRefillNow?.();
+    render();
+    return false;
   }
   render();
+  return true;
 }
 
 let waiting = 0;  // 排著還沒做完的改動件數
+// 存好之後頁面重讀方案的那段時間 searchSchemeName() 暫時是 null；這時改的格子仍是畫面上那一份的（documentName），
+// 照它排，不准記成「沒有方案」被默默跳過（12-02：改完厚度接著改下緣，下緣沒存到）。
 const later = (task, where = "cloud-message") => {
-  const name = window.searchSchemeName();
+  const name = window.searchSchemeName() ?? documentName;
   waiting += 1;
+  drawModes();
   lastFailed = false;  // 只看這一批排著的有沒有存成，不讓更早的一次失敗擋住
   queue = queue.then(() => { if (!name) return undefined; owner = name; sayAt = where; return task(); })
     .catch((error) => {
       lastFailed = true;
       if (owner === window.searchSchemeName()) { say(error.message, true); window.searchRefillNow?.(); }
-    }).finally(() => { waiting -= 1; });
+    }).finally(() => { waiting -= 1; drawModes(); });
 };
 // 頂列「開新房間」離頁前、橘鈕開跑前先等排隊的存檔做完（Astra 審 12-01 第 6 條：改了天雲按 Tab、重讀還沒回來就按，離頁後排著的那次存檔
 // 沒送出去，改的尺寸不見）。沒有排著的回 null（照常走）；有的話等完回 false＝這一次沒存成，留在這一頁讓人看那一句。
@@ -155,17 +166,31 @@ function moveLayout({wall, changes}) {
 }
 window.moveSearchLayout = moveLayout;
 
-// ---- 姿勢（老闆 12-01：怎麼坐跟著座位在 02）：工作＝耳高 1.2＋書桌，聆聽＝耳高 1.05＋沙發與茶几，照 01 同一條 /api/input-edit ----
+// ---- 工作／聆聽模式（老闆 12-01：怎麼坐跟著座位在 02；也換搜尋範圍）：工作＝耳高 1.2＋書桌，聆聽＝耳高 1.05＋沙發與茶几，照 01 同一條 /api/input-edit ----
 // 已經是這個姿勢就不動：快捷會把桌子、沙發換回預設，按亮著的那一顆會蓋掉自己改過的家具（Astra 審包三＋四第 3 條）。
 // 換完喇叭高度跟擺法走（放桌面時桌子換了、喇叭要跟著到新桌面，不然整份存不進去，第 2 條）。
+// 一次只收一下：按了之後到存好、重讀回來之前，模式鈕灰掉（右欄其他改動還在存的時候也一樣）。
+// 範圍只在這一下存成時換：search_start.js 等最新那一次讀檔落定，頁面還是這一份、認出是這個模式才整組換；
+// 存不成、或落定時已經換到別份，什麼都不換，也不留任何「按過」的記號（Astra 審 #1485 五審：記號每補一次就多一種先後順序出錯）。
 function pickPosture(name) {
-  if (window.searchFacts?.()?.posture === name) return;
+  if (window.searchStarting?.() || waiting) return;
+  if (window.searchFacts?.()?.posture === name) { window.searchRangesFollowMode?.(); return; }  // 亮著的：範圍放回模式預設，不動方案
+  if (!documentNow) return;
+  const scheme = window.searchSchemeName() ?? documentName;
+  window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
     if (!documentNow) return;
     const base = await current();
-    await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
+    const stored = await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
+    if (stored) await window.searchModeSaved?.(scheme, name);
   }, "now-message");
 }
+// 模式鈕灰不灰：開跑那一段、右欄有改動還在存的時候灰。
+function drawModes() {
+  const off = Boolean(window.searchStarting?.()) || waiting > 0;
+  for (const button of document.querySelectorAll("#posture button")) button.disabled = off;
+}
+window.drawSearchModes = drawModes;
 
 // 周圍點離主位多遠：每一點照原來的方向拉到同一個距離（老闆 12-01，02 一格）。
 function moveAround(distance) {

@@ -596,6 +596,9 @@ def test_a_button_scrolled_into_view_is_never_hidden_under_the_sticky_apply_bar(
         # 改成最佳化材料之後一秒的自動存檔會重畫右欄：滑鼠停著不動，重畫出來的那一列沒有懸停，選單收起、那顆按鈕看不到
         # （12-01 #1443 雲端 shard-b 紅；本機四核全滿時 12 次紅 3 次，等存完再懸停 12 次全綠）。先等它存完。
         page.wait_for_function("!autosaving && !formHasEdits()")
+        # 伺服器逐區判決（/api/zone-candidates）與限制檢查回來也會整塊重畫：懸停在暫定那一版上，判決一到選單就收起、量到的
+        # 全是 False（12-02 #1505 雲端 shard-e；本機攔住判決、懸停後才放行，2 次都紅）。等判決畫好再懸停，同上一題（#1436）。
+        wait_candidates_shown(page)
         page.locator("#zone-panel-row-glass_wool_48k").hover()
         page.locator("#zone-panel-options-glass_wool_48k summary").hover()
         seen = page.evaluate("""() => {

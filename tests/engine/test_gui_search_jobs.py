@@ -651,3 +651,42 @@ def test_no_resume_when_a_stop_marker_is_already_there(tmp_path: Path, marker: s
     assert cast(Record, jobs.get(job_id)["actions"])["resume"] is True
     (folder / marker).touch()
     assert cast(Record, jobs.get(job_id)["actions"])["resume"] is False
+
+
+@pytest.mark.parametrize("target", ["project", "settings"])
+def test_cli_start_refuses_an_id_file_that_is_its_own_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str) -> None:
+    """Astra 補審第十批 #1129 r1-3：命令列把 --id-file 指到方案檔（或設定檔）本身，建完資料夾就把整份方案換成一行代號。
+    代號檔跟輸入是同一個檔就先拒，方案與設定一個位元都不動，也不建資料夾。"""
+    project = flow_project("stand")
+    project_path, settings_path = tmp_path / "project.json", tmp_path / "settings.json"
+    project_path.write_text(project.model_dump_json(), encoding="utf-8")
+    settings_path.write_text(json.dumps(_body() | {"purpose": project.purpose}), encoding="utf-8")
+    before = {path: path.read_bytes() for path in (project_path, settings_path)}
+    identity = SearchIdentity("phys-test", "calc-test", purpose_settings(config_path("quality_targets.toml"), project.purpose))
+    monkeypatch.setattr(cli, "_identity", lambda purpose, capabilities: identity)
+    # 換個寫法指到同一個檔：符號連結（pathlib 會把 ``./`` 直接收掉，考不到）。
+    aimed = tmp_path / "link.json"
+    aimed.symlink_to(project_path if target == "project" else settings_path)
+    with pytest.raises(ValueError, match="代號檔"):
+        cli._create(argparse.Namespace(project=project_path, settings=settings_path, root=tmp_path / "searches",
+                                       capabilities=CAPABILITIES, id_file=aimed))
+    assert {path: path.read_bytes() for path in before} == before
+    assert not (tmp_path / "searches").exists() or not any((tmp_path / "searches").iterdir())
+
+
+def test_cli_start_id_file_leaves_a_neighbouring_temporary_file_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 補審第十批 #1129 r2-N1：寫代號檔先寫固定名字的暫存檔 ``.search.id.tmp``，旁邊剛好有同名檔就被蓋掉、換名帶走。"""
+    project = flow_project("stand")
+    project_path, settings_path = tmp_path / "project.json", tmp_path / "settings.json"
+    project_path.write_text(project.model_dump_json(), encoding="utf-8")
+    settings_path.write_text(json.dumps(_body() | {"purpose": project.purpose}), encoding="utf-8")
+    neighbour = tmp_path / ".search.id.tmp"
+    neighbour.write_text("別人的檔\n", encoding="utf-8")
+    identity = SearchIdentity("phys-test", "calc-test", purpose_settings(config_path("quality_targets.toml"), project.purpose))
+    monkeypatch.setattr(cli, "_identity", lambda purpose, capabilities: identity)
+    store = cli._create(argparse.Namespace(project=project_path, settings=settings_path, root=tmp_path / "searches",
+                                           capabilities=CAPABILITIES, id_file=tmp_path / "search.id"))
+    assert (tmp_path / "search.id").read_text(encoding="utf-8") == store.search_id + "\n"
+    assert neighbour.read_text(encoding="utf-8") == "別人的檔\n"
+    assert sorted(path.name for path in tmp_path.iterdir()) == [".search.id.tmp", "project.json", "search.id", "searches",
+                                                               "settings.json"]

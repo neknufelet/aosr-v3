@@ -45,6 +45,7 @@ from aosr.gui.gradient_plan import GradientRequest, PlanRefused, configuration_a
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.surrogate_slots import SLOTS_DIR, SURROGATE_FILE, missing_parts, slot_dir, slot_key
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, load_library_snapshot
+from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env
 
 BUILDS_DIR: Final = "builds"
@@ -265,9 +266,11 @@ class SurrogateBuilds:
 
     def preview(self, scheme_id: str, request: SurrogateRequest) -> dict[str, object]:
         """不開建：格子在哪、已經有沒有、這份切法最近一次建模、預設值、前幾次花了多久、現在忙不忙。"""
-        _, slot, key, _, _, _ = self._checked(scheme_id, request.search)
+        text, slot, key, _, _, _ = self._checked(scheme_id, request.search)
         sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
-        reduced = load_reduced_model_settings(config_path("fem_reduced.toml"))
+        # 非長方形房間沒填停止殘差時命令列改用 [plan_room] 那一格（#1503），這裡顯示的預設跟它同一份。
+        plan_room = Scheme.model_validate_json(text).scene.plan is not None
+        reduced = load_reduced_model_settings(config_path("fem_reduced.toml"), plan_room=plan_room)
         with self.jobs.lock:
             busy = self.jobs.active_job()
             latest = self._latest(key)
