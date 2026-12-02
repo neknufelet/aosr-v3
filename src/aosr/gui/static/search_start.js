@@ -25,6 +25,8 @@ let previous = [];
 // 表單改過或換方案就要重新預覽，畫面上的預覽才是真的會跑的。
 let previewedBody = null;
 let previewedScheme = null;
+let previewedVersion = null;  // 檢查時伺服器讀到的方案檔版本：開跑帶回去核，中間被改存就不跑（Astra 補審 #1130 r1-1）
+let schemeRead = 0;           // 第幾次按「讀這份方案」：晚到的舊回覆不准蓋掉新的（同名也算，#1130 r1-4）
 // 表單每改一次加一：預覽回覆回來時表單已經又改過，那一份回覆就丟掉。
 let formVersion = 0;
 // 帶入的那一場的時間上限（秒）與表單上那一格當時的字：沒改過就原樣送回，不經過小時來回換算。
@@ -329,6 +331,7 @@ function changed() {
   formVersion += 1;
   previewedBody = null;
   previewedScheme = null;
+  previewedVersion = null;
   byId("preview-block").hidden = true;
   say("start-message", "");
   showStage();
@@ -368,10 +371,13 @@ async function loadScheme() {
   changed();
   schemeId = null;
   facts = null;
-  byId("form-block").hidden = true;
+  showForm(false);
   byId("scheme-facts").hidden = true;
   say("scheme-message", `正在讀方案「${wanted}」…`);
+  const read = ++schemeRead;
   const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(wanted)}`);
+  // 等的時候又按了一次「讀這份方案」（同名也算：別的分頁可能剛改存過）：這一次的回覆是舊的，整個不用（#1130 r1-4）。
+  if (read !== schemeRead) return;
   // 換讀別份讀不成：天雲那一塊也收起來（留著上一份的格子給人改，會默默存回上一份）。存好之後重讀同一份失敗不收：
   // 排在後面的改動照樣要存回這一份，收起來會把它們丟掉（12-02 Fable 審查第 1 條）。
   if (byId("scheme-pick").value !== wanted) {
@@ -379,8 +385,9 @@ async function loadScheme() {
     if (switching) window.loadSearchCloud?.();
     return;
   }
+  // 讀失敗：表單收起來，但裡面打的字還是這一份的（loadedScheme 不動）；再讀成功就照你填的留著，不換回上一場設定（#1130 r1-3）。
   if (!reply.ok) {
-    say("scheme-message", reply.body.error, true); loadedScheme = null;
+    say("scheme-message", reply.body.error, true);
     if (switching) window.loadSearchCloud?.();
     return;
   }
@@ -394,7 +401,7 @@ async function loadScheme() {
   if (loadedScheme === schemeId) {
     fillNow();
     if (!rangesTouched && advancedDefaults) defaultRanges(advancedDefaults);
-    byId("form-block").hidden = false;
+    showForm(true);
     say("scheme-message", `已重讀方案「${schemeId}」；表單照你填的留著`);
   } else {
     // 表單等上一場設定（沒搜過或讀失敗時是進階四格的預設）填好才亮出來：先亮的話，人一打字，
@@ -406,7 +413,7 @@ async function loadScheme() {
     // 等的時候又讀了一次方案（或讀失敗）：表單亮不亮歸後來那一次管，這一次到此為止。
     if (facts !== reply.body) return;
     loadedScheme = schemeId;
-    byId("form-block").hidden = false;
+    showForm(true);
     applyRoomFromInput();
   }
   // 01 帶來的範圍留在網址上（重新整理照樣是那一組）；換讀別份方案就不留。
@@ -418,6 +425,13 @@ async function loadScheme() {
   window.followPlacementSearch?.();
 }
 window.reloadSearchScheme = () => loadScheme();
+
+// 表單亮不亮：「＋ 禁區」在平面圖上（不在表單裡），表單收著（還在等上一場設定）時一起停用——那時加的那一塊，
+// 上一場設定回來就會被整排換掉（Astra 補審 #1130 r2-C）。
+function showForm(on) {
+  byId("form-block").hidden = !on;
+  byId("add-keep-out").disabled = !on;
+}
 
 function applyRoomFromInput() {
   if (!roomFromInput) return;
@@ -736,6 +750,7 @@ async function preview() {
   say("start-message", "");
   previewedBody = text;
   previewedScheme = scheme;
+  previewedVersion = reply.body.scheme_version;
   byId("preview-list").replaceChildren(...previewLines(scheme, reply.body.settings).map((line) => el("li", {text: line})));
   byId("preview-json").textContent = JSON.stringify(reply.body.settings, withoutNulls, 1);
   byId("preview-block").hidden = false;
@@ -746,6 +761,14 @@ async function preview() {
 // 頁底橘鈕：還沒檢查過（或改過）就先檢查，過了直接開跑；檢查沒過照講哪一格。
 async function start() {
   if (!schemeId) { say("start-message", "先在頂列選一份方案", true); return; }
+  // 按下去那一刻是哪一份方案：等存檔、等檢查的時候換讀了別份，就不拿那一份開跑（Astra 補審 #1130 r2-B）。
+  const wanted = schemeId;
+  const switched = () => {
+    if (schemeId === wanted) return false;
+    say("start-message", `等的時候換讀了別份方案，「${wanted}」這次沒有開跑；要跑現在這一份就再按一次`, true);
+    drawBusy();
+    return true;
+  };
   // 右欄剛改的位置、喇叭類型、天雲還在存：等存好（存好會重讀方案、作廢舊預覽）再開跑，存不成就不跑
   // （Astra 審包三第 2 條：開跑複製的是當下的方案，先跑後存，這一跑就永遠是舊位置）。
   const saving = window.pendingSaves?.();
@@ -757,18 +780,38 @@ async function start() {
     drawBusy();
     if (!stored) { say("start-message", "右欄改的沒存成，沒有開跑；格子已照存著的填回", true); return; }
     if (!schemeId) return;
+    if (switched()) return;
   }
   if (rangeProblem) return;
   if (previewedBody === null || previewedScheme === null || previewedScheme !== schemeId) {
     byId("start").disabled = true;
     await preview();
     drawBusy();
+    if (switched()) return;
     if (previewedBody === null || previewedScheme !== schemeId || machineBusy || busyProblem) return;
   }
   byId("start").disabled = true;
   say("start-message", "開跑中…");
-  const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(previewedScheme)}/start`, previewedBody);
+  const checked = previewedVersion ? `?checked=${encodeURIComponent(previewedVersion)}` : "";
+  const previewedSchemeAtStart = previewedScheme;
+  const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(previewedSchemeAtStart)}/start${checked}`, previewedBody);
   if (!reply.ok) {
+    // 方案在檢查之後被改存（409）：舊的檢查作廢，再按一次就照現在的方案重新檢查。
+    if (reply.status === 409 && !reply.body.busy) {
+      // 方案在檢查之後被改存：舊的檢查先作廢（下面重讀不成也不准再拿它送）；開跑的那一份還是畫面上、下拉選的那一份才重讀
+      // （同名重讀表單照你填的留著，房間事實與「現在」那幾格換成新的），人看過再按一次。下拉換過別份就不替人讀那一份。
+      // 預覽已經換成別份方案的（人在等的時候讀了別份、按了檢查）就不作廢那一份，訊息寫明是哪一份被拒。
+      if (previewedScheme === previewedSchemeAtStart) changed();
+      if (schemeId !== previewedSchemeAtStart) {
+        say("start-message", `方案「${previewedSchemeAtStart}」沒有開跑：${reply.body.error}`, true);
+        drawBusy();
+        return;
+      }
+      if (byId("scheme-pick").value === previewedSchemeAtStart) await loadScheme();
+      say("start-message", reply.body.error, true);
+      drawBusy();
+      return;
+    }
     say("start-message", reply.body.error, true);
     drawBusy();
     return;
@@ -844,11 +887,14 @@ function drawJob() {
     el("pre", {text: step.log_tail.join("\n") || "（沒有輸出：搜尋命令列平常不印東西，進度看上面幾行與進度頁；出錯時這裡會有原文）"}))));
 }
 
+// 按鈕打到畫面上那一跑（drawnJob），不是 selectedJob：開跑之後 selectedJob 先換成新的那一跑，清單回來重畫之前畫面還是上一跑
+// 的按鈕，按下去不准打到剛開的那一跑（Astra 補審 #1130 r1-2）。
 async function act(action) {
-  const job = selectedJob;
+  const job = drawnJob;
+  if (!job) return;
   say("job-message", "送出中…");
   const reply = await api(`/api/search-jobs/${job}/${action}`, {});
-  if (job !== selectedJob) return;  // 回覆到之前換看了另一跑：不把這一跑的結果寫到那一跑底下
+  if (job !== drawnJob) return;  // 回覆到之前換看了另一跑：不把這一跑的結果寫到那一跑底下
   if (!reply.ok) { say("job-message", reply.body.error, true); return; }
   if (action === "select") {
     const result = byId("job-result");
