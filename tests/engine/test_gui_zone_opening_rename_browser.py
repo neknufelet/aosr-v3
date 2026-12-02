@@ -20,6 +20,7 @@ from tests.engine._zone_symmetry_room import FRONT_PAIR, NAME as SYMMETRY, symme
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 from tests.engine.test_gui_zone_overview_tasks_browser import _SELECTED, _library, _open_overview, _prepare, _settled
 from tests.engine._input_step import in_step
+from tests.engine.test_gui_input_clear_undo_browser import _release
 
 
 def test_a_renamed_window_is_still_left_out_of_the_whole_face(tmp_path: Path, browser: Browser) -> None:
@@ -123,7 +124,8 @@ def test_the_whole_face_waits_for_the_verdict_before_leaving_out_a_designed_wind
         in_step(page, "#zone-page-open").click()
         assert page.evaluate("zoneLimitsFresh()") is False
         page.locator("#zone-whole-x0").click()
-        page.unroute("**/api/zone-limits")   # 之後的照常放行；攔著的那幾個交回預設處理（放行）
+        _release(held)   # 扣著的先放行，再拿掉攔截：攔截一直開著，拿掉不會順手放行（test_gui_browser._open）
+        page.unroute("**/api/zone-limits")   # 之後的照常放行
         _settled(page)
         expect(page.locator("#zone-map [data-selected=true]").first).to_be_attached()
         picked = set(cast(list[str], page.evaluate(_SELECTED)))
