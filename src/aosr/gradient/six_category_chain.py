@@ -23,7 +23,8 @@ from aosr.gradient.surrogate_guard import require_matching_frequencies, require_
 from aosr.gradient.impedance_angles import impedance_at_angles_or_empty
 from aosr.gradient.six_category_gpu import ScoreArrays, SixCategorySinglePrecisionObjective
 from aosr.materials.construction_diff import (
-    ConstructionTemplate, build_template, measured_table_impedance, measured_table_template, surface_impedance_from_parameters,
+    ConstructionTemplate, build_template, measured_table_impedance, measured_table_template, on_axis,
+    surface_impedance_from_parameters,
 )
 from aosr.materials.construction import _outside_table
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, SurfaceMaterial
@@ -100,26 +101,33 @@ def _impedance_function(designs: tuple[SurfaceDesign, ...], c: SixCategoryConsta
 
     fem_sides, report_sides, union_sides = (sides(c.fem_frequencies_hz), sides(c.frequencies_hz), sides(c.union_frequencies_hz))
 
+    def bound(group: Sequence[ConstructionTemplate | None], axis: NDArray[np.float64]) -> tuple[ConstructionTemplate | None, ...]:
+        # 貼在實測表原牆上的樣板：原牆表內外也照這條軸的雙精度值判一次（Astra 補審第十批 #1121 r1-1），三條軸各綁各的。
+        return tuple(None if template is None else on_axis(template, axis) for template in group)
+
+    fem_templates, fem_angle = bound(templates, c.fem_frequencies_hz), bound(angle_templates, c.fem_frequencies_hz)
+    report_angle, union_angle = bound(angle_templates, c.frequencies_hz), bound(angle_templates, c.union_frequencies_hz)
+
     def impedances(theta: jax.Array, arrays: SixCategoryConstants = c) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
         parameters = surface_parameters(designs, theta)
         fem_axis = jnp.asarray(arrays.fem_frequencies_hz, dtype=theta.dtype)
-        fem = (patch_impedances(templates, parameters, fem_axis, air=air) if zoned else
-               wall_impedances_from_templates(templates, parameters, fem_axis, air=air)).values
+        fem = (patch_impedances(fem_templates, parameters, fem_axis, air=air) if zoned else
+               wall_impedances_from_templates(fem_templates, parameters, fem_axis, air=air)).values
         for index, row in kept:
             # 舊 CPU 雙精度沿用預算列；新單精度鏈的保留構造也實跑 float32 TMM，不能只降型。
-            value = (_angle_impedance(materials[index],angle_templates[index],parameters[index],fem_axis,None,air=air,outside=fem_sides[index])
+            value = (_angle_impedance(materials[index],fem_angle[index],parameters[index],fem_axis,None,air=air,outside=fem_sides[index])
                      if single_precision and not isinstance(materials[index],ConstantImpedance) else jnp.asarray(row,dtype=fem.dtype))
             fem = fem.at[index].set(value)
         report_axis = jnp.asarray(arrays.frequencies_hz, dtype=theta.dtype)
         union_axis = jnp.asarray(arrays.union_frequencies_hz, dtype=theta.dtype)
         normal, oblique, paris = [], [], []
-        for i, (material, template, values) in enumerate(zip(materials, angle_templates, parameters, strict=True)):
+        for i, (material, template, values) in enumerate(zip(materials, report_angle, parameters, strict=True)):
             a, b = (int(x) for x in c.angle_offsets[i:i+2])
             normal.append(_angle_impedance(material, template, values, report_axis, None, air=air, outside=report_sides[i]))
             oblique.append(_angle_impedance(material, template, values, report_axis, _angles(arrays.angles_deg[a:b], theta.dtype), air=air,
                                             outside=report_sides[i]))
-            paris.append(_angle_impedance(material, template, values, union_axis, _angles(arrays.paris_angles_deg, theta.dtype), air=air,
-                                          outside=union_sides[i]))
+            paris.append(_angle_impedance(material, union_angle[i], values, union_axis, _angles(arrays.paris_angles_deg, theta.dtype),
+                                          air=air, outside=union_sides[i]))
         return fem, jnp.stack(normal), jnp.concatenate(oblique, axis=1), jnp.stack(paris)
 
     return impedances

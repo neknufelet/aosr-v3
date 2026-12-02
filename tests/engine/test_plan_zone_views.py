@@ -86,3 +86,43 @@ def test_reflection_map_names_the_zone_the_solver_hit(
     assert shown == [((wall, zone_of(hit[0])),)]
     if wall == "ceiling":
         assert zone_of(hit[0]) == "b"
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["a-first", "b-first"])
+def test_reflection_just_inside_a_zone_uses_that_zone_whatever_the_order(reverse: bool) -> None:
+    """Astra 再審 #1470 r1-1：前牆沿 y=2 分 a、b，喇叭與主位放成前牆那條一次反射落在 b 裡面 0.1 µm（比長度容差還近）。
+    兩邊的三角形都算命中，第一版一律取排在前面的那一個：a 先宣告就用 a 的材料，宣告順序一倒過來 1000 Hz 能量差約
+    12 倍。要取點真正落在裡面的那一區，跟宣告順序無關。"""
+    cells = _front(2.0)[::-1] if reverse else _front(2.0)
+    scheme = _scheme(1.2, "x0", cells, (1.0, 1.0000001), (1.0, 3.0000001))
+    plan, room = scheme.scene.plan, scheme.scene.room_m
+    assert plan is not None
+    shell = PlanRoom.of(plan, room, scheme.scene.surface_zones_by_wall)
+    main = next(point.position_m for point in scheme.receiver_set.points if point.receiver_id == "main")
+    table = shell_path_table(plan_faces(shell), (1.0, 1.0000001, 1.2), main, max_order=1, tol_m=SHELL_GEOMETRY_TOL_M)
+    hit = [table.layers[int(table.bounce_layer[index, 0])] for index in range(table.path_count)
+           if int(table.order[index]) == 1
+           and report_wall_name(shell, table.layers[int(table.bounce_layer[index, 0])]) == "x0"]
+    assert [zone_of(layer) for layer in hit] == ["b"]
+
+
+@pytest.mark.parametrize("height_m", [1.2, 0.7, 1.5])
+def test_reflection_exactly_on_a_zone_boundary_picks_the_same_zone_whatever_the_order(height_m: float) -> None:
+    """Fable 審 #1470 再審修補第 2 點：喇叭與主位對稱放在前牆 y=2 分界兩邊，前牆那條一次反射正好打在分界上，
+    兩區落在裡面的深度一樣（都是 0）。上一版平手時取排在前面的那一個，宣告順序一倒過來材料就換了。
+    平手時照圖層名排序取第一個，跟宣告順序無關。"""
+    picked = []
+    for reverse in (False, True):
+        cells = _front(2.0)[::-1] if reverse else _front(2.0)
+        scheme = _scheme(height_m, "x0", cells, SOURCE, SEAT)
+        plan, room = scheme.scene.plan, scheme.scene.room_m
+        assert plan is not None
+        shell = PlanRoom.of(plan, room, scheme.scene.surface_zones_by_wall)
+        main = next(point.position_m for point in scheme.receiver_set.points if point.receiver_id == "main")
+        table = shell_path_table(plan_faces(shell), (SOURCE[0], SOURCE[1], height_m), main, max_order=1,
+                                 tol_m=SHELL_GEOMETRY_TOL_M)
+        picked.append([zone_of(table.layers[int(table.bounce_layer[index, 0])]) for index in range(table.path_count)
+                       if int(table.order[index]) == 1
+                       and report_wall_name(shell, table.layers[int(table.bounce_layer[index, 0])]) == "x0"])
+    assert len(picked[0]) == 1
+    assert picked[0] == picked[1]

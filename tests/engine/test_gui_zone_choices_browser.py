@@ -793,6 +793,35 @@ def test_crossing_original_cut_refuses_both_zones_on_each_search_click(tmp_path:
             assert sent == []
 
 
+def test_search_leaves_a_picked_bare_panel_alone_when_the_original_wall_is_unknown(tmp_path: Path, browser: Browser) -> None:
+    """第 4 包複審 H2：前牆整面選了 63 mm 的裸構造（沒指原方案，看不出原牆），再交給搜尋：修前網頁改成最佳化、
+    選料紀錄丟掉，把那一塊當成牆在前面再加層，深度上限量不到它；下一次「用初始材質」就記成原牆。
+    門那種直接取代牆面的照舊當背後的牆（上一題）；選上去的裸構造不准，這一區留在指定材料、紀錄留著，上面那句點名。"""
+    from tests.engine._construction_cases import construction
+
+    panel = construction("air", id="bare_panel", label="自編整塊面板")
+    _write(tmp_path, room109_document())
+    _sample_library(tmp_path, panel)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, "room109")
+        in_step(page, "#elevation-wall-x0").click()
+        choose_fixed(page, "x0", "whole_wall", "bare_panel")
+        assert page.evaluate("zoneSetting('x0', 'whole_wall')")["picked_entry"] == "bare_panel"
+        in_step(page, "#zone-page-open").click()
+        _click_zone(page, "x0/whole_wall")
+        page.locator("#zone-panel-mode-search").check()
+        with page.expect_response("**/api/zone-material/batch") as batch:
+            page.locator("#zone-panel-apply").click()
+        assert batch.value.json()["changes"][0]["origin"] == "unknown"
+        note = page.locator("#zone-page-note")
+        expect(note).to_contain_text("前牆整面")
+        expect(note).to_contain_text("「自編整塊面板」是之前選上去的")
+        expect(note).not_to_contain_text("改成「最佳化材料」")
+        setting = page.evaluate("zoneSetting('x0', 'whole_wall')")
+        assert (setting["mode"], setting.get("picked_entry")) == ("fixed", "bare_panel")
+
+
 def test_search_uses_the_assigned_door_as_backing_and_names_its_zone(tmp_path: Path, browser: Browser) -> None:
     _write(tmp_path, room109_document())
     _sample_library(tmp_path)

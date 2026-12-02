@@ -185,10 +185,24 @@ async function cutOpening(wall, boxes, added = null) {
 async function moveOpening(wall, id, place) {
   if (!await idle()) return false;
   const {box, problem} = placedBox(wall, id, place);
-  if (problem) { openingSaid(problem); renderInitialMaterials(); return; }
+  // 放不下：那一句原地寫、四格當場改回原來的數字，不重畫這一塊。change 在離開格子的途中觸發，這時重畫會把 Tab 要去的那一格
+  // 換掉（焦點落空），或把滑鼠正按著的「刪掉」換掉（那一下點擊被吃掉，審 #1496 第二輪第 2 條）。
+  if (problem) { openingSaid(problem); putBack(wall, id); return; }
   openingSaid("");
   await cutOpening(wall, carved(wall, box));
   renderInitialMaterials();
+  // 切牆鎖頁（main.inert）時瀏覽器會把焦點從鎖住的格子拿掉，鎖期間這一塊又被換新，app.js 的鎖放不回去；切完焦點還在頁面
+  // 本身，就放回 Tab 到的那一格。鎖著的期間人點不到別處，所以這時落在頁面本身的焦點一定是被鎖弄掉的。
+  if (document.activeElement === document.body) focusKey(lastSizeFocus);
+}
+function putBack(wall, id) {
+  const now = openings().find(item => item.wall === wall && item.zone.id === id);
+  if (!now) return;
+  const place = openingPlace(wall, now.zone);
+  for (const input of document.querySelectorAll("#initial-materials input[data-key]")) {
+    const [w, z, key] = input.dataset.key.split(":");
+    if (w === wall && z === id) input.value = input.dataset.shown = String(Number(place[key].toFixed(3)));
+  }
 }
 async function removeOpening(wall, id) {
   if (!await idle()) return false;
@@ -217,21 +231,32 @@ async function addOpening(wall, entry) {
   await cutOpening(wall, carved(wall, box), {id, entry});
   renderInitialMaterials();
 }
-function field(text, value, onchange) {
+// 送出一格時另外三格照方案現在那一份重算，不用畫這一塊那時候的快照：打字中這一塊延後重畫，那段時間門可能在別處被改過
+// （立面圖縮放、改房高），用快照會把另外三格的舊數字一起寫回去（審 #1496 第 1 條）。門已經不在了就不送。
+function moveSize(wall, id, key, value) {
+  const now = openings().find(item => item.wall === wall && item.zone.id === id);
+  if (!now) return undefined;
+  return moveOpening(wall, id, {...openingPlace(wall, now.zone), [key]: value});
+}
+function field(text, value, onchange, key) {
   const label = document.createElement("label");
   const input = document.createElement("input");
   input.type = "number"; input.step = "0.05"; input.min = "0"; input.value = String(Number(value.toFixed(3)));
-  input.onchange = () => onchange(Number(input.value));
+  input.dataset.shown = input.value; input.dataset.key = key;
+  // 送出等這一下 Tab 的焦點先落定：change 在離開格子的途中觸發，同一輪就送的話，切牆鎖頁（main.inert）會比焦點先到，
+  // Tab 要去的那一格鎖著進不去，焦點掉回頁面本身（審 #1496 第二輪第 1 條）。
+  input.onchange = () => { input.dataset.shown = input.value; const value = Number(input.value); setTimeout(() => onchange(value)); };
   label.append(text, input);
   return label;
 }
-function select(options, chosen, onchange, name) {
+function select(options, chosen, onchange, name, key = name) {
   const pick = document.createElement("select");
-  pick.setAttribute("aria-label", name);
+  pick.setAttribute("aria-label", name); pick.dataset.key = key;
   for (const [value, text] of options) pick.append(new Option(text, value, false, value === chosen));
   pick.onchange = () => onchange(pick.value);
   return pick;
 }
+const addChoice = {wall: null, kind: null};
 function openingsEditor() {
   const box = document.createElement("div");
   box.className = "initial-pick initial-openings"; box.setAttribute("role", "group"); box.setAttribute("aria-label", "門窗");
@@ -241,11 +266,12 @@ function openingsEditor() {
     const place = openingPlace(wall, zone);
     const kinds = openingChoices(wall);
     const kind = select(kinds.map(item => [item.id, shortName(item.label)]), entry.id,
-                        value => action(async () => { await setZoneMaterial(wall, zone.id, libraryEntry(value)); renderInitialMaterials(); }), "種類");
+                        value => action(async () => { await setZoneMaterial(wall, zone.id, libraryEntry(value)); renderInitialMaterials(); }), "種類",
+                        `${wall}:${zone.id}:kind`);
     const sizes = document.createElement("div");
     sizes.className = "initial-opening-size";
     for (const [key, text] of [["width", "寬"], ["height", "高"], ["left", "離左"], ["bottom", "離地"]]) {
-      sizes.append(field(text, place[key], value => action(() => moveOpening(wall, zone.id, {...place, [key]: value}))));
+      sizes.append(field(text, place[key], value => action(() => moveSize(wall, zone.id, key, value)), `${wall}:${zone.id}:${key}`));
     }
     const remove = document.createElement("button");
     remove.type = "button"; remove.textContent = "刪掉";
@@ -257,10 +283,12 @@ function openingsEditor() {
   }
   const add = document.createElement("div");
   add.className = "initial-opening-add";
-  let wall = SIDE_WALLS.find(item => wallNames[item] === "前牆") ?? SIDE_WALLS[0];
+  // 選好的牆與種類記在這一塊外面：背景重畫（預覽回來）不把它們打回前牆、第一種，不然按「加一個」會加到別面牆。
+  let wall = SIDE_WALLS.includes(addChoice.wall) ? addChoice.wall : SIDE_WALLS.find(item => wallNames[item] === "前牆") ?? SIDE_WALLS[0];
   const kinds = () => openingChoices(wall);
-  const kindPick = select(kinds().map(item => [item.id, shortName(item.label)]), kinds()[0]?.id, () => {}, "加哪一種");
-  const wallPick = select(SIDE_WALLS.map(item => [item, wallNames[item]]), wall, value => { wall = value; }, "加在哪面牆");
+  const kindNow = kinds().some(item => item.id === addChoice.kind) ? addChoice.kind : kinds()[0]?.id;
+  const kindPick = select(kinds().map(item => [item.id, shortName(item.label)]), kindNow, value => { addChoice.kind = value; }, "加哪一種");
+  const wallPick = select(SIDE_WALLS.map(item => [item, wallNames[item]]), wall, value => { wall = value; addChoice.wall = value; }, "加在哪面牆");
   const go = document.createElement("button");
   go.type = "button"; go.textContent = "加一個"; go.id = "initial-opening-add";
   go.onclick = () => action(() => addOpening(wall, libraryEntry(kindPick.value)));
@@ -340,9 +368,23 @@ function changed(document, group, entry) {
   return document;
 }
 
+// 門窗尺寸格打到一半（焦點在格子裡、數字跟畫上去時不同）先不重畫：每次預覽回來、加門窗收尾都會叫這裡，重畫會把打的數字
+// 換回舊的，按 Tab 就什麼都沒發生（雲端擠時加完門打的 9 被換回 2.1）。離開這一塊、焦點落定後補畫。
+// 還沒打字只是停在格子裡的照樣重畫，畫完焦點放回同一格、整格選起來（不然焦點掉回頁面本身，接著打的字不見）。
+let redrawLater = false;
+function typingSize(box) {
+  const input = document.activeElement;
+  return input instanceof HTMLInputElement && box.contains(input) && input.dataset.shown !== undefined && input.value !== input.dataset.shown;
+}
 function renderInitialMaterials() {
   const box = byId("initial-materials");
   if (!box) return;
+  if (typingSize(box)) {
+    if (!redrawLater) box.addEventListener("focusout", () => setTimeout(() => { redrawLater = false; renderInitialMaterials(); }), {once: true});
+    redrawLater = true;
+    return;
+  }
+  const staying = box.contains(document.activeElement) ? document.activeElement.dataset?.key : undefined;
   box.replaceChildren();
   if (typeof scheme === "undefined" || !scheme?.scene) return;
   for (const group of groups()) {
@@ -361,8 +403,19 @@ function renderInitialMaterials() {
   doors.onclick = () => { opened = opened === "openings" ? null : "openings"; openingSaid(""); renderInitialMaterials(); };
   box.append(doors);
   if (opened === "openings") box.append(openingsEditor());
+  focusKey(staying);
+}
+function focusKey(key) {
+  const box = byId("initial-materials");
+  const again = key && box && [...box.querySelectorAll("[data-key]")].find(node => node.dataset.key === key);
+  if (again) { again.focus({preventScroll: true}); if (again instanceof HTMLInputElement) again.select(); }
 }
 window.renderInitialMaterials = renderInitialMaterials;
+// 這一塊裡最後拿到焦點的那一格（門窗尺寸送出、切完牆後放回焦點用）。
+let lastSizeFocus;
+document.addEventListener("focusin", event => {
+  if (byId("initial-materials")?.contains(event.target)) lastSizeFocus = event.target.dataset?.key;
+});
 // 3D 圖上點一面（room3d.js 送來）：那一面的那一列框起來；點空白就放掉。
 window.addEventListener("room3d-face", (event) => {
   picked = event.detail;

@@ -50,7 +50,8 @@ def _context(material: SurfaceMaterial) -> str:
         elif isinstance(layer, AirLayer):
             descriptions.append(f"{prefix}：空氣層，厚度 {layer.thickness_m} m")
         elif isinstance(layer, BoardLayer):
-            descriptions.append(f"{prefix}：板層，面密度 {layer.surface_mass_kg_m2} kg/m²、面阻力 {layer.resistance_pa_s_m} Pa·s/m")
+            descriptions.append(f"{prefix}：板層，面密度 {layer.surface_mass_kg_m2} kg/m²、面阻力 {layer.resistance_pa_s_m} Pa·s/m"
+                                + ("" if layer.thickness_m is None else f"、板厚 {layer.thickness_m} m（只算總深）"))
         elif isinstance(layer, FabricLayer):
             descriptions.append(f"{prefix}：布層，面密度 {layer.surface_mass_kg_m2} kg/m²、面流阻 {layer.flow_resistance_pa_s_m} Pa·s/m")
         elif isinstance(layer, MicroPerforatedLayer):

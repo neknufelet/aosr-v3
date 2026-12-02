@@ -1,11 +1,12 @@
 """結果頁第一層的施工清單（#1342 04 結果）：改過的區照「做法＋總厚度」併成一行，寫貼哪裡與面積。
 
 只讀原牆基準推出來的逐區（:class:`~aosr.gui.zone_result.Baseline`），跟逐區表同一份；設計跟原牆一樣的區不列。
-名字照逐區表的叫法（材料庫對得到就用材料庫的名字，對不到就照層的參數組）。厚度只加有厚度的層（棉、空腔、孔板），
-薄板、布、固定阻抗、實測表沒有厚度，那一格空著。數字只是給人看的收位，不進任何計算。
+名字照逐區表的叫法（材料庫對得到就用材料庫的名字，對不到就照層的參數組）。厚度只加有厚度的層（棉、空腔、孔板、填了板厚的薄板），
+沒填板厚的薄板、布、固定阻抗、實測表沒有厚度，那一格空著。數字只是給人看的收位，不進任何計算。
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict
@@ -14,8 +15,8 @@ from aosr.gui.material_names import material_name
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_result import Baseline, BaselineZone
 from aosr.materials.construction_models import (
-    AirLayer, Assembly, Layer, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer,
-    SurfaceMaterial)
+    AirLayer, Assembly, BoardLayer, Layer, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer,
+    SurfaceMaterial, layer_depth_m)
 from aosr.materials.library import LibraryEntry
 from aosr.reporting.scheme import Scheme
 
@@ -54,15 +55,16 @@ def _layers(material: SurfaceMaterial) -> tuple[Layer, ...]:
 
 
 def depth_m(material: SurfaceMaterial) -> float | None:
-    """從牆面算出來多厚：有厚度的層加起來；一層都沒有厚度（固定阻抗、實測表、薄板）回 None。"""
-    thick = tuple(layer.thickness_m for layer in _layers(material)
-                  if isinstance(layer, PorousLayer | AirLayer | MicroPerforatedLayer | PerforatedLayer | SlottedLayer))
+    """從牆面算出來多厚：有厚度的層加起來（薄板填了板厚也算）；一層都沒有厚度（固定阻抗、實測表、沒填板厚的薄板）回 None。"""
+    thick = tuple(layer_depth_m(layer) for layer in _layers(material)
+                  if isinstance(layer, PorousLayer | AirLayer | MicroPerforatedLayer | PerforatedLayer | SlottedLayer)
+                  or (isinstance(layer, BoardLayer) and layer.thickness_m is not None))
     return sum(thick) if thick else None
 
 
 def _area(zone: BaselineZone) -> float:
-    (u0, u1), (v0, v1) = zone.u_m, zone.v_m
-    return (u1 - u0) * (v1 - v0)
+    """真的在房間殼上的面積（非長方形房間裁掉平面外那一截；Astra 補審第九批 #1140 r2-N1）。"""
+    return zone.area_m2
 
 
 def _where(zones: Sequence[BaselineZone], names: dict[str, str]) -> str:
@@ -77,25 +79,35 @@ def _cm(value_m: float) -> str:
     return f"{float(f'{value_m * 100:.1f}'):g} cm"
 
 
+def _method_key(material: SurfaceMaterial) -> str:
+    """同一個做法的鍵：貼在原牆上的只看貼上去的那幾層（原牆不一樣、貼的一樣，照樣是同一行施工），其餘看整份材料。"""
+    if isinstance(material, MountedOnWall):
+        return json.dumps([layer.model_dump(mode="json") for layer in material.layers], sort_keys=True)
+    return material.model_dump_json()
+
+
 def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntry]) -> BuildList | None:
     """改過的區併成施工清單：同一個做法（名字一樣）一行，厚的排前面、沒有厚度的排最後。"""
-    changed = tuple(zone for zone in baseline.zones if zone.design != zone.baseline)
+    # 整塊被平面裁掉的區不用施工，不進清單（#1140 r2-N1）。
+    changed = tuple(zone for zone in baseline.zones if zone.design != zone.baseline and zone.area_m2 > 0.0)
     if not changed:
         return None
-    groups: dict[str, list[BaselineZone]] = {}
+    # 名字一樣、做法不一樣（例如孔徑開孔率相同、厚度不同的圓孔板）不准併成一行：總深只照第一塊、面積全掛在它底下
+    # （Astra 補審第十批 #1120 r2-N1）。一行＝同一個名字而且同一份做法。
+    groups: dict[tuple[str, str], list[BaselineZone]] = {}
     for zone in changed:
-        groups.setdefault(material_name(zone.design, library).text, []).append(zone)
+        groups.setdefault((material_name(zone.design, library).text, _method_key(zone.design)), []).append(zone)
     names = wall_words(scheme)
 
-    def order(item: tuple[str, list[BaselineZone]]) -> tuple[float, str]:
+    def order(item: tuple[tuple[str, str], list[BaselineZone]]) -> tuple[float, str, str]:
         depth = depth_m(item[1][0].design)
-        return (-(depth if depth is not None else -1.0), item[0])
+        return (-(depth if depth is not None else -1.0), *item[0])
 
     rows = tuple(BuildRow(
         depth_text="" if (depth := depth_m(zones[0].design)) is None else _cm(depth),
-        method_text=method, where_text=_where(zones, names),
+        method_text=key[0], where_text=_where(zones, names),
         area_text=f"{sum(_area(zone) for zone in zones):.1f} m²",
         patches=tuple(BuildPatch(wall=zone.wall, u_m=zone.u_m, v_m=zone.v_m) for zone in zones))
-        for method, zones in sorted(groups.items(), key=order))
+        for key, zones in sorted(groups.items(), key=order))
     total = sum(_area(zone) for zone in changed)
     return BuildList(lead_text=f"貼 {total:.1f} m² 以後", rows=rows)

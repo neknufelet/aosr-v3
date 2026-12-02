@@ -34,6 +34,7 @@ let previewedFor = null;
 // 伺服器最後一次說的整機忙碌（一跑代號或服務名）；建替身那一顆按鈕的停用要同時看它，不被建模狀態蓋掉。
 let machineBusy = null;
 let watchedBuild = null;
+let shownBuild = null;  // 畫面上「建替身進度」那一格現在畫的是哪一份建模：停止鈕打它（Astra 補審 #1126 r2-新1）
 let surrogateDefaults = null;
 let busyProblem = null;
 let watchedBuildState = null;
@@ -258,6 +259,10 @@ async function readPlan() {
   // （Astra 補審 #1204-1：修前 /plan 先回來就看得到上一份的表單，按下去送這一份卻帶上一份的預算與 replace）。
   byId("surrogate-build-form").hidden = true;
   surrogateFor = null;
+  // 上一份按建替身留下的「正在開建…」也是上一份的，不留在這一份底下。
+  say("surrogate-message", "");
+  // 上一份的建模在建、預算兩格被它鎖著：換方案就放開（這一份的建模選項回來會照這一份重填；Astra 補審 #1126 r1-1）。
+  releaseBudget();
   showZoneCard(null);
   say("form-message", "");
   refreshStart();
@@ -484,7 +489,7 @@ function changeBaseline() {
 
 // 回傳有沒有落地：等的時候換了方案（或同一份重讀），回覆是上一份的，整個丟掉（審查 #1374：不然會在別份底下問「換掉舊替身」）。
 async function loadSurrogatePlan(replace) {
-  const target = schemeId, seq = planSeq;
+  const target = schemeId, seq = planSeq, watching = watchedBuild;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(target)}/surrogate/plan`, {replace});
   if (target !== schemeId || seq !== planSeq) return false;
   if (!reply.ok) { say("surrogate-message", `建不了替身：${errorText(reply)}`, true); return false; }
@@ -501,6 +506,9 @@ async function loadSurrogatePlan(replace) {
   byId("surrogate-history").textContent = (last ?
     `這台機器上一次建替身花了 ${duration(last.total_seconds)}（${last.patches} 區、完整解 ${last.full_solves} 次）。` :
     "這台機器還沒建過替身，開建前推不出要多久。") + data.estimate_note;
+  // 等回覆的時候這一頁開建了（或改看另一份建模）：這份回覆是開建之前讀的，裡面的「最新一份、機器忙不忙」都舊了，
+  // 不拿它把畫面換回上一份建模、也不寫舊的忙碌話；畫面歸開建那一次與之後的輪詢管。
+  if (watchedBuild !== watching) return true;
   machineBusy = data.busy || null;
   refreshStart();
   // 忙的正是下面畫的這一份建模：進度就在下面，不另寫一句（舊的那句也清掉，免得留著別份的話）。
@@ -513,6 +521,7 @@ async function loadSurrogatePlan(replace) {
 
 async function buildSurrogate() {
   // 表單是這一份、這一次讀出來的建模選項才送；換了方案、還在讀就不送。
+  const target = schemeId;
   if (!surrogateFor || surrogateFor.scheme !== schemeId || surrogateFor.seq !== planSeq) {
     say("surrogate-message", "這份方案的建替身選項還沒讀到，等一下再按", true);
     return;
@@ -527,18 +536,24 @@ async function buildSurrogate() {
   if (residual !== "" && Number(residual) !== surrogateDefaults.stop_residual) body.stop_residual = Number(residual);
   say("surrogate-message", "正在開建…");
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/surrogate`, body, "surrogate-message");
+  // 回覆到之前換了方案：這一份的畫面歸後來那一次管，不拿上一份的建模鎖這一份的預算格（Astra 補審 #1126 r1-1）；
+  // 那一份照樣在建，頂上「看建替身進度」看得到。同一份方案只是重讀過：建模就是這一份的，照樣接手看它、鎖預算。
+  if (target !== schemeId) return;
   if (!reply.ok) { say("surrogate-message", errorText(reply), true); return; }
   say("surrogate-message", "開建了。");
   watchedBuild = reply.body.build_id;
   showBuild(reply.body);
 }
 
-// 這一份實際用的完整解上限與停止殘差（#1119）：開建時另填的照它，沒填的是設定檔預設。建模中重開頁面也照這一份印，
+// 這一份實際用的完整解上限與停止殘差（#1119）：開建時另填的照它，沒填的照建模進度檔記的那一份（命令列實際用的；
+// 非長方形房間的預設跟長方體不同，#1503），進度檔還沒寫才退回這一頁的預設。建模中重開頁面也照這一份印，
 // 兩格輸入在建模中換成這一份的值並鎖住；建完放回預設值，下一次開建不會悄悄沿用這一份另填的數字。
 function buildBudget(build) {
   const given = build.request || {};
-  const solves = given.max_full_solves ?? (surrogateDefaults ? surrogateDefaults.max_full_solves : null);
-  const residual = given.stop_residual ?? (surrogateDefaults ? surrogateDefaults.stop_residual : null);
+  const used = build.progress || {};
+  const fallback = (name) => used[name] ?? (surrogateDefaults ? surrogateDefaults[name] : null);
+  const solves = given.max_full_solves ?? fallback("max_full_solves");
+  const residual = given.stop_residual ?? fallback("stop_residual");
   const word = (value, unit, own) => `${value === null ? "照設定檔預設" : `${value}${unit}`}（${own ? "這一份另填" : "預設"}）`;
   return {solves, residual,
     text: `完整解上限 ${word(solves, " 次", given.max_full_solves != null)}、停止殘差 ${word(residual, "", given.stop_residual != null)}`};
@@ -560,14 +575,34 @@ function holdBudget(build, budget) {
   budgetHeldByBuild = running;
 }
 
+// 不是這一份方案的建模（換方案之前在看的、或從頂上「看建替身進度」點進來的）：兩格預算是這一份的，不鎖、不換數字。
+// 鎖著的時候格子裡是那一份建模的數字、不是人填的：放開就放回預設，下一次開建不會悄悄沿用那一份另填的數字（#1119）。
+function releaseBudget() {
+  if (!budgetHeldByBuild) return;
+  if (surrogateDefaults) {
+    byId("max-full-solves").value = surrogateDefaults.max_full_solves;
+    byId("stop-residual").value = surrogateDefaults.stop_residual;
+  }
+  budgetTyped = false;
+  byId("max-full-solves").disabled = false;
+  byId("stop-residual").disabled = false;
+  budgetHeldByBuild = false;
+}
+
 function showBuild(build) {
   const before = seenBuilds.has(build.build_id) ? seenBuilds.get(build.build_id).state : null;
+  // 同一份建模已經畫過做完的樣子：較早送出、晚到的回覆還寫著建模中，不准倒回去（Astra 補審 #1126 r2-新2）。
+  if (before !== null && !RUNNING_BUILD.has(before) && RUNNING_BUILD.has(build.state)) return;
   seenBuilds.set(build.build_id, build);
+  shownBuild = build.build_id;
   byId("surrogate-build").hidden = false;
   watchedBuildState = build.state;
   const budget = buildBudget(build);
-  holdBudget(build, budget);
-  byId("build-state").textContent = `${build.state_text}（開建 ${when(build.created_at)}；${budget.text}）`;
+  const ours = build.scheme_id === schemeId;
+  if (ours) holdBudget(build, budget); else releaseBudget();
+  // 別份方案的建模照樣畫（停止鈕也在），但寫明是哪一份的，免得以為停的是這一份（Astra 補審 #1143 r2-N1）。
+  const owner = ours ? "" : `方案「${build.scheme_id}」的建模：`;
+  byId("build-state").textContent = `${owner}${build.state_text}（開建 ${when(build.created_at)}；${budget.text}）`;
   byId("build-state").className = ["failed", "not_validated", "gate_refused", "interrupted"].includes(build.state) ? "notice" : "";
   const estimate = build.estimate;
   if (estimate) {
@@ -589,11 +624,13 @@ function showBuild(build) {
   if (build.state === "installed" && RUNNING_BUILD.has(before) && previewHolds() && !lastPreview.surrogate.found) preview();
 }
 
+// 停的是畫面上那一份（shownBuild），不是最後一次要看的那一份：兩者在舊回覆晚到時會不一樣（Astra 補審 #1126 r2-新1）。
 async function stopBuild() {
-  if (!watchedBuild) return;
-  const reply = await api(`/api/gradient/surrogates/${watchedBuild}/stop`, {}, "surrogate-message");
+  const build = shownBuild;
+  if (!build) return;
+  const reply = await api(`/api/gradient/surrogates/${build}/stop`, {}, "surrogate-message");
   if (!reply.ok) { say("surrogate-message", errorText(reply), true); return; }
-  showBuild(reply.body);
+  if (shownBuild === build) showBuild(reply.body);
 }
 
 // ---- 5. 開跑 ----
@@ -902,8 +939,10 @@ async function poll() {
       await refreshJobs();
       if (selectedJob) await refreshJob();
       if (watchedBuild) {
-        const reply = await api(`/api/gradient/surrogates/${watchedBuild}`);
-        if (reply.ok) showBuild(reply.body);
+        const asked = watchedBuild;
+        const reply = await api(`/api/gradient/surrogates/${asked}`);
+        // 等的時候改看別份建模了（換方案、開建了新的一份）：這一份的舊回覆不畫（Astra 補審 #1126 r2-新1）。
+        if (reply.ok && asked === watchedBuild) showBuild(reply.body);
       }
     } while (pollAgain);
   } finally {

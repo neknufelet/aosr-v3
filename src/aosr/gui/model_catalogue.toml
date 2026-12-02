@@ -146,7 +146,7 @@ compute = ["src/aosr/materials/construction.py::_backed_sheet"]
 params = ["PerforatedLayer.backing_fabric_surface_mass_kg_m2", "PerforatedLayer.backing_fabric_flow_resistance_pa_s_m"]
 blurb = "工程近似：板阻抗加布面流阻除板開孔率，布當不會動，面密度只記錄；沒有一手出處。"
 range = { note = "未列有效範圍" }
-origin = { text = "aosr 自己的工程近似，沒有一手出處", at = "src/aosr/materials/construction_models.py:232", mark = "沒有一手出處" }
+origin = { text = "aosr 自己的工程近似，沒有一手出處", at = "src/aosr/materials/construction_models.py:240", mark = "沒有一手出處" }
 
 [[model]]
 id = "vpr"
@@ -157,7 +157,7 @@ params = ["BoardLayer.surface_mass_kg_m2", "BoardLayer.resistance_pa_s_m", "Poro
           "PorousLayer.frame_loss_factor", "PorousLayer.thickness_m"]
 blurb = "多孔層整面黏在薄板後、背後是牆：骨架當彈簧串在板後；板當活塞，不算板彎曲與邊緣進聲。"
 range = { note = "未列有效範圍" }
-origin = { text = "aosr 自己的式子（#1171）", at = "src/aosr/materials/construction.py:154", mark = "VPR" }
+origin = { text = "aosr 自己的式子（#1171）", at = "src/aosr/materials/construction.py:155", mark = "VPR" }
 
 # ---- 整面寫法 ----
 

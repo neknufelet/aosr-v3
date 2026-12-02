@@ -76,6 +76,8 @@ def _shot(page: Page, name: str) -> None:
 
 def test_backing_swaps_the_zone_wall_keeps_the_original_and_counts_in_the_depth(tmp_path: Path, browser: Browser) -> None:
     _prepare(tmp_path)
+    # 這一題要讀開跑前的預覽，預覽會問整台機器有沒有一跑在算：給假的那一層，不問跑考卷那台機器的 systemctl
+    # （沒有使用者服務匯流排的機器上整個預覽回錯；在老闆的機器上會讀到真的在跑的服務）。
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_search_panel(page)

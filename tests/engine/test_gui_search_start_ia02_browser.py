@@ -33,6 +33,15 @@ def _data(tmp_path: Path) -> Path:
     return data_dir
 
 
+def _no_mode(data_dir: Path) -> Path:
+    """拿掉書桌：耳高與家具對不上工作或聆聽模式，02 的範圍照現在位置前後各 0.5 m（老闆 12-01 稍早定的那一條）。"""
+    path = data_dir / "schemes" / f"{NAME}.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["furniture"] = None
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return data_dir
+
+
 def _default(key: str) -> object:
     return advanced_default(key)
 
@@ -43,9 +52,9 @@ def _settings(data_dir: Path) -> Record:
 
 
 def test_one_click_start_uses_the_registry_defaults_and_ranges_around_where_things_are_now(browser: Browser, tmp_path: Path) -> None:
-    """抓沒搜過的方案按橘鈕還要人填格子、題數或細算沒照清單、範圍不是從現在的位置前後各 0.5 m 起算
+    """抓沒搜過的方案按橘鈕還要人填格子、題數或細算沒照清單、認不出模式時範圍不是從現在的位置前後各 0.5 m 起算
     （老闆 12-01；這間：喇叭離 x0 前牆 1 m、兩支間距 1.2 m、主位離喇叭 2.2 m）。"""
-    data_dir = _data(tmp_path)
+    data_dir = _no_mode(_data(tmp_path))
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
@@ -63,6 +72,7 @@ def test_one_click_start_uses_the_registry_defaults_and_ranges_around_where_thin
         assert layout["front_distance_m"] == {"low": 0.5, "high": 1.5}
         assert layout["spacing_m"] == {"low": 0.7, "high": 1.7}
         assert layout["listening_distance_m"] == {"low": 1.7, "high": 2.7}
+        assert "base_angle_deg" not in layout
         assert settings["budget"] == _default("placement_search.budget")
         assert settings["convergence_run"] == _default("placement_search.convergence_run")
         assert settings["refine"] == {"budget": _default("placement_search.refine_budget"),
@@ -70,9 +80,46 @@ def test_one_click_start_uses_the_registry_defaults_and_ranges_around_where_thin
         _clean(page, watched.page_errors + watched.console_errors)
 
 
+def test_the_work_and_listening_modes_set_the_search_ranges(browser: Browser, tmp_path: Path) -> None:
+    """老闆 12-01：工作模式喇叭近、聆聽模式喇叭遠，各帶一組搜尋範圍（連主位看兩支的夾角）。這份是工作模式；
+    手改過範圍再按聆聽模式，整組換成聆聽的、裁進房間（寬 4 m 扣一個箱寬）；再按已亮的那一顆只把範圍放回來、不動方案。"""
+    data_dir = _data(tmp_path)
+    path = data_dir / "schemes" / f"{NAME}.json"
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        modes = page.locator("#posture")
+        expect(modes.get_by_role("button", name="工作模式")).to_have_attribute("aria-pressed", "true")
+        spans = (("front", "0.1", "1.2"), ("spacing", "1", "2"), ("listen", "0.9", "1.5"), ("angle", "50", "70"))
+        for name, low, high in spans:
+            expect(page.locator(f"#{name}-low")).to_have_value(low)
+            expect(page.locator(f"#{name}-high")).to_have_value(high)
+        page.fill("#spacing-high", "1.8")  # 手改過
+        modes.get_by_role("button", name="聆聽模式").click()
+        expect(modes.get_by_role("button", name="聆聽模式")).to_have_attribute("aria-pressed", "true")
+        spans = (("front", "0.5", "2"), ("spacing", "2", "3.79"), ("listen", "1.5", "3.5"), ("angle", "50", "70"))
+        for name, low, high in spans:
+            expect(page.locator(f"#{name}-low")).to_have_value(low)
+            expect(page.locator(f"#{name}-high")).to_have_value(high)
+        page.fill("#listen-high", "3")
+        before = path.read_text(encoding="utf-8")
+        modes.get_by_role("button", name="聆聽模式").click()
+        expect(page.locator("#listen-high")).to_have_value("3.5")
+        assert path.read_text(encoding="utf-8") == before
+        expect(page.locator("#range-message")).to_have_text("")
+        page.click("#start")
+        expect(page.locator("#job-state")).to_contain_text("開跑中")
+        layout = cast(Record, _settings(data_dir)["layout"])
+        assert layout["front_distance_m"] == {"low": 0.5, "high": 2.0}
+        assert layout["spacing_m"] == {"low": 2.0, "high": 3.79}
+        assert layout["listening_distance_m"] == {"low": 1.5, "high": 3.5}
+        assert layout["base_angle_deg"] == {"low": 50.0, "high": 70.0}
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
 def test_dragging_the_plan_writes_the_ranges(browser: Browser, tmp_path: Path) -> None:
     """抓拖了框格子沒跟著改、拖過頭超出房間或最遠小於最近、＋ 禁區畫不出來或 × 刪不掉、3D 切不過去或切不回來。"""
-    data_dir = _data(tmp_path)
+    data_dir = _no_mode(_data(tmp_path))
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#front-high")).to_have_value("1.5")
@@ -264,12 +311,16 @@ def _request_trail(page: Page) -> list[str]:
 
 
 def _saves_done(page: Page, trail: list[str]) -> None:
-    """等排著的天雲存檔全部做完；等不到就連同請求紀錄與兩行訊息一起紅（#1510 雲端紅過一次 30 秒，本機重現不出來）。"""
+    """等排著的天雲存檔全部做完；等不到就連同請求紀錄、兩行訊息與頁面上天雲的狀態一起紅（#1510 雲端紅過一次 30 秒，本機重現不出來）。
+    每 100 毫秒問一次（計時器），不靠畫面一格一格的重畫來問：等的是存檔佇列，跟重畫無關。"""
     try:
-        page.wait_for_function("window.pendingSaves() === null")
+        page.wait_for_function("window.pendingSaves() === null", polling=100)
     except PlaywrightTimeoutError as error:
-        said = page.evaluate("['cloud-message', 'scheme-message'].map(id => document.getElementById(id)?.textContent)")
-        raise AssertionError(f"排著的存檔沒做完；訊息：{said}\n" + "\n".join(trail)) from error
+        state = page.evaluate("""() => ({
+            messages: ['cloud-message', 'scheme-message'].map(id => document.getElementById(id)?.textContent),
+            queued: window.pendingSaves() !== null, scheme: window.searchSchemeName(),
+            cloud: Boolean(window.searchCloud()), fields: ['cloud-thick', 'cloud-gap'].map(id => document.getElementById(id)?.value)})""")
+        raise AssertionError(f"排著的存檔沒做完；頁面：{state}\n" + "\n".join(trail)) from error
 
 
 def test_an_edit_queued_while_the_reread_after_a_save_fails_is_still_saved(browser: Browser, tmp_path: Path) -> None:
@@ -298,8 +349,11 @@ def test_an_edit_queued_while_the_reread_after_a_save_fails_is_still_saved(brows
         page.fill("#cloud-gap", "25")
         page.locator("#cloud-gap").dispatch_event("change")
         held[0].fulfill(status=500, json={"error": "重讀失敗"})
-        page.unroute(f"**/api/search-jobs/schemes/{NAME}")
+        # 排著的那一筆在 500 回來的同一刻就出發讀方案；這時解除攔截（瀏覽器那一側整個關掉攔截）會跟它的請求撞在一起。
+        # 雲端紅過一次：之後一個請求都沒有、佇列停 30 秒。撞上時 Playwright 漏報那一個請求有重現（1600 次 4 次），佇列停住沒重現，
+        # 推測同一個原因；所以存完才解除。再紅就看上面印的頁面狀態：佇列還在＝真的停住，不在＝等的那一側沒看到。
         _saves_done(page, trail)
+        page.unroute(f"**/api/search-jobs/schemes/{NAME}")
         cloud = next(item for item in json.loads(path.read_text(encoding="utf-8"))["furniture"] if item["kind"] == "ceiling_cloud")
         assert abs(cloud["height_m"] - 0.08) < 1e-9 and abs(cloud["placement"]["bottom_center_m"][2] - (ROOM["Lz"] - 0.25)) < 1e-9, cloud
         # 瀏覽器自己把那一次 500 記成一行主控台錯誤；只准有這一行。
