@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
@@ -789,7 +789,9 @@ def _saved_original_for_comparison(case: str, material: Doc) -> str:
 
 @pytest.mark.parametrize(("case", "state", "reason"), [
     ("none", "unknown", "沒指原方案"), ("changed", "picked", ""), ("explicit_walls", "picked", ""), ("same", "original", ""),
-    ("crossed", "unknown", "切線劃過"), ("resized", "unknown", "房間尺寸"), ("legacy", "picked", ""),
+    # 原方案的切線劃過這一區、蓋到的原牆每一區都跟現在不同：一定換過，照換過的判（Astra 再審 #1472 r2-N3；修前回「看不出」
+    # 只給提醒）；換材料那一支還是找不到一整塊原牆可貼，照舊請使用者沿切線切開。
+    ("crossed", "picked", "切線劃過"), ("resized", "unknown", "房間尺寸"), ("legacy", "picked", ""),
     ("missing_face", "unknown", "缺少牆面"), ("missing_other_face", "unknown", "缺少牆面"), ("gone", "unknown", "不在"),
     ("invalid_scheme", "unknown", "缺這一格"), ("invalid_impedance", "unknown", "阻抗"),
 ])
@@ -802,7 +804,7 @@ def test_saved_construction_verdict_agrees_across_page_launch_preview_and_materi
     current = _cut(None)
     next(zone for zone in _zones(current)["x0"] if zone["id"] == "z1")["material"] = material
     original_id = None if case == "none" else "original"
-    unusable = original_id is not None and state == "unknown"
+    unusable = original_id is not None and (state == "unknown" or case == "crossed")
     modes = {"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.05}, "auto1": {"mode": "search"}}}
     design = _design(zones=modes, original_scheme_id=original_id)
     scheme = _scheme(current)
@@ -989,3 +991,97 @@ def test_a_table_gone_from_the_library_is_still_judged_against_a_different_origi
         (tmp_path / "schemes" / "original.json").write_text(json.dumps(same))
         kept = client.post("/api/zone-limits", json={"scheme": current, "design": design.model_dump(mode="json")}).json()
     assert [row["code"] for row in _lines(kept, "x0", "z1")] == ["depth_not_comparable"]
+
+
+# ---- Astra 再審 #1472、往前補審 #1185：深度上限還漏的路 ----
+
+def _verdict(document: Doc, design: DesignSettings, targets: DepthTargets) -> tuple[list[str], str]:
+    """（z1 那一區的判決代號, 開跑計畫：REFUSED 或 z1 那一格放什麼）。"""
+    codes = _codes(zone_limits(document, design.model_dump(), depth_targets=lambda: targets), "x0", "z1")
+    try:
+        plan = plan_search(_scheme(document), design, GradientRequest(), SETTINGS, depth_targets=targets, pair=False)
+    except PlanRefused:
+        return codes, "REFUSED"
+    return codes, str(plan.fixed_surfaces["x0@z1"])
+
+
+def test_an_unknown_bare_construction_stays_checked_after_a_layer_goes_on_and_comes_off() -> None:
+    """#1472 r1-1：固定區存著 63 mm 的裸構造（之前選上去、材料庫那一筆已刪，沒指原方案），上限 50 mm。先選同層序的
+    「貼在原牆上」那一筆再按「用初始材質」：修前第一步把選料紀錄清掉，第二步拆貼層回「拆出原牆」，網頁記成用初始材質，
+    63 mm 就過了 50 mm 上限、開跑計畫照放。現在第二步照「看不出原牆」講、紀錄留著，網頁照舊留在指定材料，照擋。"""
+    from aosr.gui.zone_modes import ZoneChoice, ZoneMaterialHandlers, ZoneScene
+
+    document = _cut(None)
+    z1 = next(zone for zone in _zones(document)["x0"] if zone.get("id") == "z1")
+    entry = _ENTRY.validate_python(construction("zone_wall"))
+    assert isinstance(entry, library.ConstructionEntry)
+    z1["material"] = {"kind": "assembly", "backing": "air", "layers": [layer.model_dump() for layer in entry.layers]}
+    setting: dict[str, object] = {"mode": "fixed", "max_depth_m": 0.05, "picked_entry": "gone_sample"}
+    steps: tuple[tuple[Literal["fixed", "original"], str], ...] = (("fixed", "fixed"), ("original", "keep_original"))
+    for choice, mode in steps:
+        scheme = _scheme(document)
+        scene = ZoneScene(scheme, scheme.scene.surface_zones_by_wall or {}, (entry,), (), {}, {}, None, {"x0": "前牆"})
+        result = object.__new__(ZoneMaterialHandlers)._one(scene, ZoneChoice(
+            wall="x0", zone="z1", choice=choice, picked_entry=cast(str | None, setting.get("picked_entry")),
+            material_id=entry.id if choice == "fixed" else None))
+        z1["material"] = result["material"]
+        if mode == "keep_original" and result["origin"] == "unknown":
+            continue  # 網頁照舊（zone_overview.js applyMethod）：看不出原牆就不改做法與紀錄
+        setting = {**setting, "mode": mode}
+        if result["picked_entry"]:
+            setting["picked_entry"] = result["picked_entry"]
+        else:
+            setting.pop("picked_entry", None)
+    assert setting["mode"] == "fixed"
+    design = _design(zones={"x0": {"z1": setting, "auto1": {"mode": "search"}}})
+    codes, plan = _verdict(document, design, TARGETS)
+    assert "depth_over" in codes
+    assert plan == "REFUSED"
+
+
+@pytest.mark.parametrize("case", ["deleted-impedance", "cut-across-the-zone"])
+def test_a_changed_zone_is_still_judged_against_the_original_when_identity_is_lost(case: str) -> None:
+    """#1472 r1-2：原牆 1646.4、固定區換成 5000 的固定阻抗（正常選不記選料代號），上限 40 mm。只把材料庫那一筆刪掉，
+    修前就從紅的「看不出多深」降成提醒、開跑放行。#1472 r2-N3：固定區換成實測表（底構造 50 mm），原方案整面同一個
+    阻抗、只多一條切線劃過這一區，修前原牆比對回「看不出」、一樣降成提醒放行。兩條都要照擋。"""
+    from tests.engine.test_material_gradient_allowed import _measured
+    from tests.engine.test_material_gradient_library import _fixed
+    from aosr.gui.zone_construction import comparison_walls
+    from dataclasses import replace
+
+    design = _design(zones={"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.04}, "auto1": {"mode": "search"}}},
+                     original_scheme_id="original")
+    if case == "deleted-impedance":
+        current, original = _picked(_fixed()), _cut(None)
+    else:
+        current, original = _picked(_measured(imaginary=False)), room109_document()
+        _zones(original)["x0"] = cast(list[dict[str, object]], cut_wall(
+            original, "x0", [CutBox(id="half", u_m=(0.0, 0.5), v_m=(0.0, 1.2))])["zones"])
+    walls = comparison_walls(_scheme(original))
+    codes, plan = _verdict(current, design, replace(_library_targets(), read_original=lambda _: walls))
+    assert codes == ["depth_unknown" if case == "deleted-impedance" else "depth_over"]
+    assert plan == "REFUSED"
+    same = _verdict(current, design, replace(_library_targets(), read_original=lambda _: comparison_walls(_scheme(current))))
+    assert same[0] == ["depth_not_comparable"]
+
+
+def test_a_rectangle_named_like_the_whole_wall_is_refused_before_its_cap_spreads() -> None:
+    """#1185 r1-4、r2-N1：地板切四區都交給搜尋，只給第一區 0.16 m 上限。那一區代號剛好叫 whole_wall 時，開跑計畫把
+    它當成整面，上限套到另外三區、預覽也找不到它。這個代號留給整面，矩形取這個名字就標紅、開跑照擋。"""
+    from tests.engine._surface_zone_cases import room109_quarters
+
+    for key, refused in (("tile", False), ("whole_wall", True)):
+        document = room109_document("review")
+        room109_quarters(document, "floor", (2400.0, 2700.0, 3100.0, 3400.0))
+        cells = _zones(document)["floor"]
+        cells[0]["id"] = key
+        zones: dict[str, dict[str, object]] = {str(cell["id"]): {"mode": "search"} for cell in cells}
+        zones[key]["max_depth_m"] = 0.16
+        design = _design(scheme_id="review", zones={"floor": zones})
+        codes = _codes(zone_limits(document, design.model_dump(), depth_targets=lambda: TARGETS), "floor", key)
+        assert ("reserved_key" in codes) is refused
+        if refused:
+            with pytest.raises(PlanRefused, match="whole_wall 留給整面"):
+                plan_search(_scheme(document), design, GradientRequest(), SETTINGS)
+        else:
+            assert plan_search(_scheme(document), design, GradientRequest(), SETTINGS).max_depths == {"floor@tile": 0.16}

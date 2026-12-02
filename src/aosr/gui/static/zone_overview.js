@@ -799,7 +799,8 @@ async function applyMethod(items, method, written = () => {}) {
     ? {wall: item.wall, zone: item.key, choice: "fixed", material_id: method.materialId}
     : behind(item) ? {wall: item.wall, zone: item.key, choice: "backing", material_id: behind(item),
       ...(behind(item) === zoneSetting(item.wall, item.key).backing_entry ? {keep_backing: true} : {})} : {wall: item.wall, zone: item.key, choice: "original"}),
-  ...(zoneSetting(item.wall, item.key).backing_wall ? {backing_wall: zoneSetting(item.wall, item.key).backing_wall} : {})}));
+  ...(zoneSetting(item.wall, item.key).backing_wall ? {backing_wall: zoneSetting(item.wall, item.key).backing_wall} : {}),
+  ...(zoneSetting(item.wall, item.key).backing_scattering ? {backing_scattering: zoneSetting(item.wall, item.key).backing_scattering} : {})}));
   let results = [];
   if (changes.length) {
     const document_ = wallDocument();
@@ -883,12 +884,14 @@ function settingAfter(item, method, change) {
   delete next.allowed;
   if (change) {
     if (change.picked_entry) next.picked_entry = change.picked_entry; else delete next.picked_entry;
-    // 背後（#1330）：伺服器回了就照記（哪一筆、換之前的原牆），沒回就是背後放原牆了，兩格一起拿掉。
-    if (change.backing_entry) { next.backing_entry = change.backing_entry; next.backing_wall = change.backing_wall; }
-    else { delete next.backing_entry; delete next.backing_wall; }
+    // 背後（#1330）：伺服器回了就照記（哪一筆、換之前的原牆與散射），沒回就是背後放原牆了，幾格一起拿掉。
+    if (change.backing_entry) {
+      next.backing_entry = change.backing_entry; next.backing_wall = change.backing_wall;
+      if (change.backing_scattering) next.backing_scattering = change.backing_scattering; else delete next.backing_scattering;
+    } else { delete next.backing_entry; delete next.backing_wall; delete next.backing_scattering; }
   }
   if (method.mode === "fixed" && change?.same_as_original) next.mode = "keep_original";
-  if (next.mode !== "search") { delete next.backing_entry; delete next.backing_wall; }  // 背後只給最佳化材料的區
+  if (next.mode !== "search") { delete next.backing_entry; delete next.backing_wall; delete next.backing_scattering; }  // 背後只給最佳化材料的區
   if (method.mode === "search" && !method.lists) next.allowed = listForWall(item.wall, method.allowed);
   if (method.mode === "search" && method.lists) {
     const list = method.lists.get(item.id);
@@ -1055,9 +1058,10 @@ function plannedBacking(items, method, design) {
     if (!zone) continue;
     if (!method.backing) {
       if (saved.backing_wall) zone.material = saved.backing_wall;
-      delete setting.backing_entry; delete setting.backing_wall;
+      delete setting.backing_entry; delete setting.backing_wall; delete setting.backing_scattering;
     } else {
       setting.backing_entry = method.backing; setting.backing_wall = saved.backing_wall ?? zone.material;
+      if (!saved.backing_wall && zone.scattering) setting.backing_scattering = zone.scattering;
       zone.material = fixedSurface(libraryEntry(method.backing) ?? {}) ?? zone.material;
     }
   }

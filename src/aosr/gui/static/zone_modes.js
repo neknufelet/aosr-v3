@@ -118,9 +118,9 @@ function settledSetting(setting, kept) {
     setting = {...setting};
     delete setting.picked_entry;
   }
-  if (setting.mode !== "search" && ("backing_entry" in setting || "backing_wall" in setting)) {  // 背後只給最佳化材料的區（#1330）
+  if (setting.mode !== "search" && ("backing_entry" in setting || "backing_wall" in setting || "backing_scattering" in setting)) {  // 背後只給最佳化材料的區（#1330）
     setting = {...setting};
-    delete setting.backing_entry; delete setting.backing_wall;
+    delete setting.backing_entry; delete setting.backing_wall; delete setting.backing_scattering;
   }
   if (setting.allowed) {
     const allowed = keepReferenceOut(setting.allowed, kept);
