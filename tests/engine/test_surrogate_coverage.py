@@ -300,3 +300,31 @@ def test_member_checks_follow_the_reachable_families_too(tmp_path: Path) -> None
     check_covers(training, joined._replace(settings=mixed), reachable={"glass_wool_24k", USER})
     with pytest.raises(SurrogateNotTrainedOn, match="家族 glass_wool_48k 的構造 glass_wool_24k_50mm"):
         check_covers(training, joined._replace(settings=mixed), reachable={"glass_wool_48k"})
+
+
+def test_a_fixed_surface_construction_outside_the_trained_ranges_is_refused(tmp_path: Path) -> None:
+    """Astra 補審第十批 #1123 r1-2：命令列固定面只交構造代號，閘門只核它的家族（家族設定的範圍），不核那份構造本身：
+    替身只訓練過空腔 0～0.061 m、棉 5 cm，固定面放 10 cm 空腔或 10 cm 棉的成員照樣放行，替身每一步都在沒驗過的地方算。
+    構造本身的棉厚與空腔也要在訓練過的範圍裡；在範圍裡的成員照舊放行。"""
+    family = BASE.family[0]
+    assert family.id == "glass_wool_48k"
+    narrow = BASE.model_copy(update={"family": (family.model_copy(update={"thicknesses_m": (0.05,), "cavity_range_m": (0.0, 0.061)}),
+                                                *BASE.family[1:])})
+    materials = _materials(settings=narrow)
+    training = trained_on(tmp_path / "surrogate.npz", materials)
+    for preset, refused in (("glass_wool_48k_50mm", None), ("glass_wool_48k_50mm_gap100", "空腔"), ("glass_wool_48k_100mm", "棉")):
+        reachable = reachable_families(narrow, [], {}, (preset,))
+        if refused is None:
+            check_covers(training, materials, reachable=reachable, fixed_presets=(preset,))
+            continue
+        with pytest.raises(SurrogateNotTrainedOn, match=f"固定面的構造 {preset}.*{refused}"):
+            check_covers(training, materials, reachable=reachable, fixed_presets=(preset,))
+
+
+def test_a_v2_note_without_its_coverage_section_is_refused(tmp_path: Path) -> None:
+    """Astra 補審第十批 #1123 r2-N1：訓練說明寫著 v2（有涵蓋紀錄的那一版）卻缺 ``coverage`` 那一節，被當成舊替身
+    （照產品家族放行），只訓練過一部分範圍的替身就在沒驗過的範圍評分。v2 缺這一節是壞掉的說明，拒收。"""
+    path = tmp_path / TRAINING_FILE
+    path.write_text(json.dumps({"version": COVERAGE_VERSION, "families": [family.id for family in BASE.family]}) + "\n",
+                    encoding="utf-8")
+    _refused(path, _materials(), "讀不懂")

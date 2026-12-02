@@ -219,6 +219,9 @@ def read_coverage(training: Path) -> Coverage | None:
     try:
         document = json.loads(training.read_text(encoding="utf-8"))
         section = document.get("coverage") if isinstance(document, dict) else None
+        if section is None and isinstance(document, dict) and document.get("version") == COVERAGE_VERSION:
+            # v2 一定帶涵蓋紀錄：缺這一節是壞掉的說明，不准當成舊替身照產品家族放行（Astra 補審第十批 #1123 r2-N1）。
+            raise ValueError("訓練說明是 v2 卻沒有 coverage 那一節")
         return None if section is None else Coverage.model_validate(section)
     except (OSError, ValueError, ValidationError) as error:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明 {training} 讀不懂（{type(error).__name__}），"
@@ -266,12 +269,41 @@ def _fixed_problems(wanted: Sequence[FixedTarget], trained: Sequence[FixedCovera
     return problems
 
 
+def _fixed_preset_problems(settings: MaterialGradientSettings, presets: Sequence[PresetMaterial],
+                           fixed_presets: Iterable[str], trained: Sequence[FamilyCoverage]) -> list[str]:
+    """固定面固定成某個家族的構造（命令列 ``--fixed-surface``）：替身每一步都算那一份構造本身，它的棉厚與空腔也要在
+    訓練過的範圍裡（Astra 補審第十批 #1123 r1-2：修前只核家族設定的範圍，10 cm 空腔的成員照樣放行）。
+    不屬於任何家族的構造（方案自己的材料等）不在這一條。家族沒訓練過由 :func:`_problems` 點名，這裡不重複。"""
+    table = {preset.id: preset for preset in presets}
+    by_id = {family.id: family for family in trained}
+    problems = []
+    for preset_id in dict.fromkeys(fixed_presets):
+        family = settings.family_of(preset_id)
+        seen = by_id.get(family.id) if family is not None else None
+        if family is None or seen is None or preset_id not in table:
+            continue
+        layers = _layers(table[preset_id].material)
+        for layer in layers:
+            thickness = layer.get("thickness_m")
+            if not isinstance(thickness, (int, float)):
+                continue
+            if layer.get("kind") == "porous" and not seen.thickness_m[0] <= thickness <= seen.thickness_m[1]:
+                problems.append(f"固定面的構造 {preset_id} 的棉厚 {thickness:g} m 超出訓練過的 {list(seen.thickness_m)}")
+            elif layer.get("kind") == "air" and seen.cavity_m is None:
+                problems.append(f"固定面的構造 {preset_id} 有 {thickness:g} m 空腔，替身沒訓練過空腔")
+            elif layer.get("kind") == "air" and seen.cavity_m is not None and not seen.cavity_m[0] <= thickness <= seen.cavity_m[1]:
+                problems.append(f"固定面的構造 {preset_id} 的空腔 {thickness:g} m 超出訓練過的 {list(seen.cavity_m)}")
+    return problems
+
+
 def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[FixedTarget] = (), *,
-                 reachable: Collection[str] | None = None) -> None:
+                 reachable: Collection[str] | None = None, fixed_presets: Iterable[str] = ()) -> None:
     """開跑前核這一場的家族與固定材料候選都在替身訓練過的範圍裡；不在就拋 :class:`SurrogateNotTrainedOn`（點名哪一個、哪一格）。
 
     ``training`` 是替身旁的訓練說明（``surrogate.npz`` 同資料夾的 ``training.json``）；``fixed`` 是這一場准用清單的固定材料候選；
-    ``reachable`` 是這一場走得到的家族（:func:`reachable_families`），給了就只核那幾個，沒給核全部（建模進格子前那一次）。"""
+    ``reachable`` 是這一場走得到的家族（:func:`reachable_families`），給了就只核那幾個，沒給核全部（建模進格子前那一次）；
+    ``fixed_presets`` 是固定面固定成的構造代號（命令列 ``--fixed-surface`` 的值），屬於家族的那幾份本身也要在訓練範圍裡。"""
+    fixed_presets = tuple(fixed_presets)
     trained = read_coverage(training)
     wanted = [row for row in family_coverage(materials.settings, materials.presets, reachable=True)
               if reachable is None or row.id in reachable]
@@ -283,13 +315,15 @@ def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[Fix
         product = family_coverage(load_material_gradient_settings(config_path("material_gradient.toml")),
                                   load_construction_presets(config_path("construction_presets.toml")))
         extra = (_problems(wanted, product) + _member_problems(materials.settings, materials.presets, reachable)
-                 + _fixed_problems(fixed, ()))
+                 + _fixed_problems(fixed, ())
+                 + _fixed_preset_problems(materials.settings, materials.presets, fixed_presets, product))
         if not extra:
             # 舊替身當作照產品設定檔家族訓練過：這一場只把產品家族收窄或拿掉幾個（照 v2 同一條「相同或更窄」），照舊收下。
             return
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：這份替身沒記訓練過哪些材料（材料庫接進搜尋之前建的，"
                                     f"只用產品設定檔的家族訓練過），這一場{'；'.join(extra)}")
     problems = (_problems(wanted, trained.families) + _member_problems(materials.settings, materials.presets, reachable)
-                + _fixed_problems(fixed, trained.fixed))
+                + _fixed_problems(fixed, trained.fixed)
+                + _fixed_preset_problems(materials.settings, materials.presets, fixed_presets, trained.families))
     if problems:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")
