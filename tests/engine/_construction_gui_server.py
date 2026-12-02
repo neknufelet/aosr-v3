@@ -4,7 +4,6 @@ from __future__ import annotations
 import signal
 import json
 import os
-import socket
 import subprocess
 import sys
 import time
@@ -52,34 +51,67 @@ def _stop_calculations(folder: Path, base: str) -> None:
         raise RuntimeError("計算收尾未確認：" + "；".join(left))
 
 
+def _own_listening_port(pid: int) -> int | None:
+    """這個行程自己拿著、正在聽的 127.0.0.1 埠；還沒開始聽（或行程已經不在）回 None。
+
+    埠交給子行程自己向核心要（``--port 0``），父行程從 /proc 讀它真的聽在哪：不先借埠再放掉，
+    免得子行程開機那幾秒，並行的另一份服務拿走同一個埠、健康檢查打到別人的服務。"""
+    sockets = set()
+    try:
+        descriptors = list(Path(f"/proc/{pid}/fd").iterdir())
+    except FileNotFoundError:
+        return None
+    for descriptor in descriptors:
+        try:
+            sockets.add(str(descriptor.readlink()))
+        except FileNotFoundError:
+            continue
+    for line in Path("/proc/net/tcp").read_text().splitlines()[1:]:
+        fields = line.split()
+        address, port = fields[1].split(":")
+        # 0A＝LISTEN；0100007F＝127.0.0.1（/proc/net/tcp 按本機位元組序寫）。
+        if fields[3] == "0A" and address == "0100007F" and f"socket:[{fields[9]}]" in sockets:
+            return int(port, 16)
+    return None
+
+
 @contextmanager
 def real_server(folder: Path) -> Iterator[str]:
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        port = listener.getsockname()[1]
-    base = f"http://127.0.0.1:{port}"
+    base = None
     log = folder / "gui.stderr"
     with log.open("wb") as stream:
         child = subprocess.Popen([sys.executable, "-B", "-m", "aosr.gui", "--engine-commit", "a" * 40,
-            "--data-dir", str(folder), "--port", str(port)], cwd=folder,
+            "--data-dir", str(folder), "--port", "0"], cwd=folder,
             env=child_process_env(threads=1), stdout=subprocess.DEVNULL, stderr=stream)
         try:
             deadline = time.monotonic() + 30
             with httpx.Client(trust_env=False) as client:
                 while True:
                     if child.poll() is not None or time.monotonic() > deadline:
-                        raise RuntimeError(f"正式網頁沒有起來：{log.read_text()}")
+                        where = "子行程一直沒聽上埠" if base is None else f"{base} 健康檢查沒過"
+                        raise RuntimeError(f"正式網頁沒有起來（{where}）：{log.read_text()}")
+                    if base is None:
+                        port = _own_listening_port(child.pid)
+                        if port is None:
+                            time.sleep(.05)
+                            continue
+                        base = f"http://127.0.0.1:{port}"
                     try:
                         response = client.get(f"{base}/api/input-defaults", timeout=1)
                     except httpx.TransportError:
                         time.sleep(.05)
                         continue
                     response.raise_for_status()
+                    # 回 200 的那一刻子行程還拿著這個埠，才確定回話的是它（讀到埠之後它若死掉、埠被別人拿走，就不算）。
+                    if child.poll() is not None or _own_listening_port(child.pid) != port:
+                        raise RuntimeError(f"正式網頁沒有起來（{base} 回話時子行程已不在聽）：{log.read_text()}")
                     break
             yield base
         finally:
             try:
-                _stop_calculations(folder, base)
+                # 還沒聽上埠就沒有人能從網頁開計算，沒有東西要停。
+                if base is not None:
+                    _stop_calculations(folder, base)
             finally:
                 child.send_signal(signal.SIGINT)
                 try:

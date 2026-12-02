@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from aosr.config.capabilities import load_capabilities
-from aosr.config.material_gradient import MaterialGradientSettings
+from aosr.config.material_gradient import MaterialGradientSettings, target_order
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ
 from aosr.config.paths import config_path
@@ -795,3 +795,133 @@ def test_zone_range_search_cap_refusal_names_the_narrowed_thinnest_wool() -> Non
         run.designs_for((PRESET,) * 6, SETTINGS, kept=_kept(), max_depths={"x0": 0.08}, ranges={"x0": {WOOL: ZoneRange(porous_m=(0.1, 0.2))}})
     assert str(refused.value) == ("面 x0 的深度上限 0.08 m 放不下家族 glass_wool_48k 最淺排法 0.1 m（最薄棉 0.1 m 加空腔下界）："
                                   "這一組在這一面不可用，起跑換一組或不貼")
+
+
+@pytest.mark.parametrize(("cavity", "refused"), [((0.001, 0.002), True), ((0.0, 0.002), False)])
+def test_positive_cavity_floor_on_a_start_template_without_an_air_gap_is_refused(
+        cavity: tuple[float, float], refused: bool) -> None:
+    """抓起跑樣板沒有空氣層（48K 50 mm）、範圍卻要空腔正下限時照樣開跑：收窄沒處放空腔界，終點交出空腔 0，
+    違反範圍下限（#1237 審查）。下限是 0 照收（空腔 0 本來就在範圍裡）。不綁定的天花那一區，免得綁定先拒收。"""
+    plan = control_plan()
+    index = plan.surfaces.index("ceiling@c")
+    presets = tuple("glass_wool_48k_50mm" if k == index else preset for k, preset in enumerate(plan.presets))
+    plan = plan.model_copy(update={"presets": presets,
+                                   "ranges": {"ceiling@c": {WOOL: ZoneRange(porous_m=(0.05, 0.1), cavity_m=cavity)}}})
+    if refused:
+        with pytest.raises(ValueError, match="ceiling@c 的起跑樣板 glass_wool_48k_50mm 沒有空氣層"):
+            start_designs(plan)
+        return
+    design = next(design for design in start_designs(plan)[0] if design.surface_id == "ceiling@c")
+    assert design.cavity_variable is None and design.legal_thicknesses_m == (0.05, 0.1)
+
+
+def _start_whole_wall_cut(plan: SearchPlan, scheme: Scheme) -> tuple[search.SurfaceDesign, ...]:
+    return cli.start_designs(scheme, SETTINGS, run.presets_table(), plan.presets, mount=plan.request.mount,
+                             fixed=dict(plan.fixed_surfaces), caps=dict(plan.max_depths), allowed=dict(plan.allowed),
+                             capabilities=load_capabilities(config_path("capabilities.toml")),
+                             directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ties=plan.ties,
+                             ranges=plan.ranges)[0]
+
+
+def test_a_rectangle_named_whole_wall_keeps_its_range_on_its_own_patch() -> None:
+    """抓前牆切成 whole_wall 與 b 兩塊矩形、只給 whole_wall 棉厚 10 cm：計畫把範圍寫成整面的牆名 ``--range x0=…``，
+    命令列展開到整面牆，b 也只剩 10 cm（#1224 審查）。範圍要寫在方案實際的面片 x0@whole_wall 上，只收窄那一塊。"""
+    from tests.engine._zone_symmetry_room import searching, symmetry_document
+
+    cuts = {"x0": [("whole_wall", (0.4, 1.5), (0.3, 2.4)), ("b", (2.5, 3.6), (0.3, 2.4))]}
+    scheme = Scheme.model_validate(symmetry_document(cuts))
+    design = searching({"x0": ["whole_wall", "b"]})
+    zones = cast(dict[str, dict[str, dict[str, object]]], design["zones"])
+    zones["x0"]["whole_wall"]["ranges"] = {WOOL: {"porous_m": [0.1, 0.1]}}
+    plan = plan_search(scheme, DesignSettings.model_validate(design), GradientRequest(), SETTINGS)
+    assert plan.ranges == {"x0@whole_wall": {WOOL: ZoneRange(porous_m=(0.1, 0.1))}}
+    legal = {item.surface_id: item.legal_thicknesses_m for item in _start_whole_wall_cut(plan, scheme)}
+    assert legal["x0@whole_wall"] == (0.1,) and legal["x0@b"] != (0.1,)
+    # 開跑預覽的房間圖跟計畫同一次算：也要照計畫的面片對回去，不准猜成整面牆名而丟 KeyError。
+    from aosr.gui.zone_map import zone_map
+
+    walls = cast(dict[str, list[dict[str, object]]], zone_map(scheme, DesignSettings.model_validate(design), plan, (),
+                                                              frozenset(), {})["walls"])
+    assert [row["key"] for row in walls["x0"]][:2] == ["whole_wall", "b"]
+
+
+def test_a_fixed_rectangle_named_whole_wall_does_not_stop_a_search_elsewhere() -> None:
+    """抓前牆兩塊（whole_wall、b）都固定、只搜天花、不給範圍：主線照開，不能因為區名撞到保留代號就整場拒收
+    （#1224 補審再審：那一版的修法拒收太寬）。"""
+    from tests.engine._zone_symmetry_room import searching, symmetry_document
+
+    cuts = {"x0": [("whole_wall", (0.4, 1.5), (0.3, 2.4)), ("b", (2.5, 3.6), (0.3, 2.4))]}
+    scheme = Scheme.model_validate(symmetry_document(cuts))
+    plan = plan_search(scheme, DesignSettings.model_validate(searching({"ceiling": ["whole_wall"]})), GradientRequest(), SETTINGS)
+    modes = dict(zip(plan.surfaces, plan.modes, strict=True))
+    assert modes["ceiling"] == "search" and modes["x0@whole_wall"] == "fixed" and modes["x0@b"] == "fixed"
+    _start_whole_wall_cut(plan, scheme)
+
+
+@pytest.mark.parametrize(("listed", "paired"), [(None, True), (["glass_wool_48k", "none"], False)])
+def test_a_pair_with_one_list_omitted_ties_the_same_as_after_saving_it(listed: list[str] | None, paired: bool) -> None:
+    """抓鏡像兩區 b 明列准用清單（等於全部可調材料與不貼）、a 省略：有效選擇一樣，分區頁卻說兩區材料不一樣、
+    計畫沒綁；存檔替 a 補上同一份清單後計畫多了 --tie，使用者沒改候選、搜尋自由度卻變了（#1213 審查）。
+    存檔前後的綁定要相同；b 只列一部分時兩區真的不一樣，照舊不綁。"""
+    every = list(target_order(SETTINGS))
+    own = every if listed is None else listed
+
+    def ties(a_listed: bool) -> tuple[tuple[str, str], ...]:
+        design = control_design()
+        zones = cast(dict[str, dict[str, dict[str, object]]], design["zones"])
+        zones["x0"]["b"]["allowed"] = own
+        if a_listed:
+            zones["x0"]["a"]["allowed"] = every
+        else:
+            zones["x0"]["a"].pop("allowed", None)
+        plan = control_plan(design)
+        start_designs(plan)  # 命令列開跑那一道也要收同一份綁定（不只預覽）：省略那一側照有效清單比
+        return plan.ties
+
+    before = ties(False)
+    assert (FRONT in before) is paired
+    if listed is None:
+        assert before == ties(True)
+
+
+def test_a_cavity_floor_inherited_from_the_family_is_refused_on_a_start_template_without_an_air_gap() -> None:
+    """抓 48K 家族自己的空腔下限是 1 mm、範圍只寫棉厚不寫空腔、起跑樣板 48K 50 mm 沒有空氣層：開跑照收，
+    終點交出空腔 0（#1237 補審再審：上一版只核範圍寫出來的空腔下限）。下限從家族繼承來的也要點名拒收。"""
+    family = SETTINGS.family_by_id(WOOL).model_copy(update={"cavity_range_m": (0.001, 0.25)})
+    settings = SETTINGS.model_copy(update={"family": tuple(family if item.id == WOOL else item for item in SETTINGS.family)})
+    plan = control_plan()
+    index = plan.surfaces.index("ceiling@c")
+    presets = tuple("glass_wool_48k_50mm" if k == index else preset for k, preset in enumerate(plan.presets))
+    with pytest.raises(ValueError, match="ceiling@c 的起跑樣板 glass_wool_48k_50mm 沒有空氣層，可調範圍卻要空腔至少 0.001 m"):
+        cli.start_designs(control_scheme(), settings, run.presets_table(), presets, mount=plan.request.mount,
+                          fixed=dict(plan.fixed_surfaces), caps=dict(plan.max_depths), allowed=dict(plan.allowed),
+                          capabilities=load_capabilities(config_path("capabilities.toml")),
+                          directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ties=plan.ties,
+                          ranges={"ceiling@c": {WOOL: ZoneRange(porous_m=(0.05, 0.1))}})
+
+
+@pytest.mark.parametrize(("b_listed", "tied"), [(("glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"), True),
+                                                (("glass_wool_48k", "none"), False)])
+def test_a_pair_with_one_list_omitted_compares_what_fits_under_the_cap(b_listed: tuple[str, ...], tied: bool) -> None:
+    """抓多一族最薄 20 cm 的 deep_wool、鏡像兩區都限深 10 cm：b 明列（網頁存檔照上限篩過，沒有 deep_wool）、a 省略，
+    兩區實際都換不到 deep_wool，開跑卻拿沒篩過的整份順序比 a，判成准用清單不同；存檔替 a 補上清單後綁定才收（#1213 補審再審）。
+    兩邊都照上限篩過再比；b 真的只列一部分時照舊拒收。"""
+    deep = SETTINGS.family_by_id("glass_wool_24k").model_copy(update={"id": "deep_wool", "thicknesses_m": (0.2,),
+                                                                       "initial_thickness_m": 0.2})
+    settings = SETTINGS.model_copy(update={"family": (*SETTINGS.family, deep)})
+    plan = control_plan()
+    allowed = {key: value for key, value in plan.allowed.items() if key != "x0@a"} | {"x0@b": b_listed}
+    caps = dict(plan.max_depths) | {"x0@a": 0.1, "x0@b": 0.1}
+
+    def start() -> object:
+        return cli.start_designs(control_scheme(), settings, run.presets_table(), plan.presets, mount=plan.request.mount,
+                                 fixed=dict(plan.fixed_surfaces), caps=caps, allowed=allowed,
+                                 capabilities=load_capabilities(config_path("capabilities.toml")),
+                                 directivity=load_directivity_defaults(config_path("directivity_defaults.toml")),
+                                 ties=(FRONT,), ranges=plan.ranges)
+
+    if tied:
+        start()
+        return
+    with pytest.raises(TieRefused, match="准用清單不同"):
+        start()
