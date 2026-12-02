@@ -3,8 +3,8 @@
    圖、3D 都等伺服器排好的那一份再重畫；數字格只當備用。
    不綁頁面：window.furnitureEdit.bind(svg, host) 掛在任何畫了 data-furniture 家具的平面圖上（plan.js 畫完發 plan-drawn），
    host 給「能不能改、忙不忙、寫回」三件事；01 的接線在檔尾（02 之後拖書桌、沙發、茶几用同一支）。
-   座標：跟著主位的家具（沙發、茶几、書桌）存「主位前方、左方」，天雲存房間座標；這裡只把圖上量到的位移換回去，
-   存的那組數與面向都照畫這張圖的同一份回覆（plan_objects.py 的 placement、facing），不自己猜。 */
+   座標：格子一律寫房間座標 x、y（老闆 12-02）；跟著主位的家具（沙發、茶几、書桌）存檔時由 app.js 換回「主位前方、左方」，
+   所以 02 移主位時照樣跟著人走。圖、存的那組數、面向都照畫這張圖的同一份回覆（plan_objects.py 的 placement、facing）。 */
 (() => {
 const STEP = 0.1, SMALLEST = 0.2, NS = "http://www.w3.org/2000/svg";
 const CORNERS = {sw: [-1, -1], se: [1, -1], ne: [1, 1], nw: [-1, 1]};
@@ -41,13 +41,6 @@ function fits(box, plan) {
     return corners.every(([x, y]) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) >= -tol);
   });
 }
-// 寫回的值換成房間座標的哪一軸：天雲直接是 x、y；跟著主位的家具，沿面向那一軸是「前方」、另一軸是「左方」（左＝面向轉 90 度）。
-function axisKey(axis, facing) {
-  const [fx, fy] = facing;
-  if (axis === 0) return fx !== 0 ? ["forward_m", fx] : ["left_m", -fy];
-  return fy !== 0 ? ["forward_m", fy] : ["left_m", fx];
-}
-
 function bind(svg, host) {
   let picked = null, drag = null, plan = null, unit = 1;
   const map = () => JSON.parse(svg.dataset.map || "null");
@@ -140,25 +133,26 @@ function bind(svg, host) {
   // 位置照畫這張圖時存的那一組數加位移（不是頁面上已經又改過的數），連按兩次、圖還沒回來也不會疊兩次。
   function values(id, from, to, resized) {
     const place = placed(id), cloud = roomPlaced(id), out = {};
-    if (!place || (!cloud && !plan.facing)) return null;
+    if (!place) return null;
     let ex = to.x1 - to.x0, ey = to.y1 - to.y0;
     if (resized) {
       ex = floor4(ex); ey = floor4(ey);
       const alongX = widthAlongX(id);
       out.width_m = alongX ? ex : ey; out.depth_m = alongX ? ey : ex;
     }
+    // 位置一律寫房間座標 x、y（老闆 12-02）：天雲照它存的底面中心加位移，跟著主位那幾件照圖上那一件的中心加位移
+    // （存檔時 app.js 換回前方、左方）。位置照畫這張圖的那一份加位移，連按兩次、圖還沒回來也不會疊兩次。
     for (const axis of [0, 1]) {
       const [low, high, size] = axis ? [to.y0, to.y1, plan.room.Ly] : [to.x0, to.x1, plan.room.Lx];
-      const d = (low + high - (axis ? from.y0 + from.y1 : from.x0 + from.x1)) / 2;
+      const before = (axis ? from.y0 + from.y1 : from.x0 + from.x1) / 2, d = (low + high) / 2 - before;
       if (Math.abs(d) < 1e-9) continue;
-      const [key, sign] = cloud ? [axis ? "y" : "x", 1] : axisKey(axis, plan.facing);
-      const base = cloud ? place.bottom_center_m[axis] : place[key];
-      let stored = round(base + sign * d);
+      const base = cloud ? place.bottom_center_m[axis] : before;
+      let stored = round(base + d);
       // 捨到小數四位可能讓貼牆那一邊多出一點點：往裡收 0.0001。
-      const centre = (low + high) / 2 + sign * (stored - base) - d, half = (axis ? ey : ex) / 2;
-      if (centre + half > size + 1e-9 && high <= size + 1e-9) stored = round(stored - sign * 1e-4);
-      else if (centre - half < -1e-9 && low >= -1e-9) stored = round(stored + sign * 1e-4);
-      out[key] = stored;
+      const centre = before + (stored - base), half = (axis ? ey : ex) / 2;
+      if (centre + half > size + 1e-9 && high <= size + 1e-9) stored = round(stored - 1e-4);
+      else if (centre - half < -1e-9 && low >= -1e-9) stored = round(stored + 1e-4);
+      out[axis ? "y" : "x"] = stored;
     }
     return out;
   }
