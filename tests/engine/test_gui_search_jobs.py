@@ -664,7 +664,9 @@ def test_cli_start_refuses_an_id_file_that_is_its_own_input(tmp_path: Path, monk
     before = {path: path.read_bytes() for path in (project_path, settings_path)}
     identity = SearchIdentity("phys-test", "calc-test", purpose_settings(config_path("quality_targets.toml"), project.purpose))
     monkeypatch.setattr(cli, "_identity", lambda purpose, capabilities: identity)
-    aimed = tmp_path / "." / (project_path.name if target == "project" else settings_path.name)
+    # 換個寫法指到同一個檔：符號連結（pathlib 會把 ``./`` 直接收掉，考不到）。
+    aimed = tmp_path / "link.json"
+    aimed.symlink_to(project_path if target == "project" else settings_path)
     with pytest.raises(ValueError, match="代號檔"):
         cli._create(argparse.Namespace(project=project_path, settings=settings_path, root=tmp_path / "searches",
                                        capabilities=CAPABILITIES, id_file=aimed))

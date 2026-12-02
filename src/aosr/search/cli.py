@@ -179,8 +179,11 @@ def _write_id_file(path: Path, search_id: str) -> None:
     handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     temporary = Path(name)
     try:
-        os.fchmod(handle, 0o644)  # mkstemp 只給 0600；照舊讓同機的網頁與命令列都讀得到
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            # mkstemp 只給 0600；照舊跟著 umask（跟原本 write_text 開新檔一樣的權限），同機的網頁與命令列都讀得到。
+            mask = os.umask(0)
+            os.umask(mask)
+            os.fchmod(stream.fileno(), 0o666 & ~mask)
             stream.write(search_id + "\n")
         temporary.replace(path)
     except BaseException:

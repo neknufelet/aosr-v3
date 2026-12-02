@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict
@@ -77,6 +78,13 @@ def _cm(value_m: float) -> str:
     return f"{float(f'{value_m * 100:.1f}'):g} cm"
 
 
+def _method_key(material: SurfaceMaterial) -> str:
+    """同一個做法的鍵：貼在原牆上的只看貼上去的那幾層（原牆不一樣、貼的一樣，照樣是同一行施工），其餘看整份材料。"""
+    if isinstance(material, MountedOnWall):
+        return json.dumps([layer.model_dump(mode="json") for layer in material.layers], sort_keys=True)
+    return material.model_dump_json()
+
+
 def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntry]) -> BuildList | None:
     """改過的區併成施工清單：同一個做法（名字一樣）一行，厚的排前面、沒有厚度的排最後。"""
     # 整塊被平面裁掉的區不用施工，不進清單（#1140 r2-N1）。
@@ -87,7 +95,7 @@ def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntr
     # （Astra 補審第十批 #1120 r2-N1）。一行＝同一個名字而且同一份做法。
     groups: dict[tuple[str, str], list[BaselineZone]] = {}
     for zone in changed:
-        groups.setdefault((material_name(zone.design, library).text, zone.design.model_dump_json()), []).append(zone)
+        groups.setdefault((material_name(zone.design, library).text, _method_key(zone.design)), []).append(zone)
     names = wall_words(scheme)
 
     def order(item: tuple[tuple[str, str], list[BaselineZone]]) -> tuple[float, str, str]:
