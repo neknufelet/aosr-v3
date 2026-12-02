@@ -10,8 +10,19 @@
 
 - 鏡像法那一邊每條路徑乘 ``Π_b √(1−s_b)``——每一次反彈用打到那一面材料自己的散射係數；
   全部材料同一個 s 時就是長方體那一路的 ``(1−s)^{k/2}``。
-- 晚期那一邊的 ``s̄`` 用長方體那一路同一條加權（面積 × 垂直入射反射能量）把各材料的 s 合成一個；
-  ``A_k`` 是整間房平均的逐階能量，分不出是哪幾面，所以只能用合成的那一個（已知近似）。
+- 晚期那一邊的 ``s̄`` 把各材料的 s 合成一個：``A_k`` 是整間房平均的逐階能量，分不出是哪幾面，所以只能用合成的
+  那一個（已知近似）。加權是「面積 × 無規入射反射能量 ``1−α``」——``α`` 就是晚期那一欄自己用的那個吸音率
+  （晚期是漫射場模型，決策紙 ``late-energy-random-incidence-reciprocal-air-absorption.md``），每一面在漫射場裡
+  反射出去多少能量就佔多少份量。早期這邊每一次反彈照那一面自己的 s 扣，跟晚期看不看得到那一面、圖層叫什麼都無關。
+
+  以前這一格照長方體那一路用「面積 × 垂直入射反射能量 ``|R(0°)|²``」，早期再把權重是 0 的面當成不散射
+  （#1319-2 的修法）。阻抗剛好等於 ρc 的面垂直入射不反射、斜入射照樣反射，權重卻是 0：阻抗差 1e-6 反射就整條
+  出現或消失；晚期取樣漏掉的裸牆（例如 5 mm 夾縫裡那一塊）散射係數 0→1 早期也不變，改個圖層名又變（Astra 補審
+  #1480 第一輪第 3、4 條）。無規入射吸音率對有限阻抗一定小於 1，權重不會是 0，逐面扣散射的這一種對阻抗連續。
+
+  三路報表的非長方形房間（``retention="room"``）早期、晚期共用同一個 ``s̄``，照舊跟長方體那一路同一條加權，
+  兩路逐位對得上；所以那一種（跟長方體那一路一樣）在「每一面阻抗都剛好等於 ρc」時 ``s̄`` 仍從 0 跳到面積平均，
+  早期、晚期一起跳、能量帳對得上，要改得連長方體那一路的決策紙一起改，不在這裡改。
 
 材料沒填散射係數就用 0.1（:data:`aosr.materials.scattering_defaults.MATERIAL_SCATTERING_DEFAULT_S`）。
 """
@@ -131,8 +142,9 @@ def _scattering_weights(areas: FloatArray, impedance: ComplexArray, rho_c: float
 
 
 def _room_scattering(areas: FloatArray, impedance: ComplexArray, scattering: FloatArray, rho_c: float) -> FloatArray:
-    """同長方體那一路 ``_scattering_at`` 的加權與判斷順序：權重和為 0 回 0、全部一樣回那一個值、其餘照
-    面積 × 垂直入射反射能量加權。面積用晚期那邊留下來的（被板子蓋住、看不到的不算）。"""
+    """``retention="room"`` 那一種（早期、晚期共用）：同長方體那一路 ``_scattering_at`` 的加權與判斷順序——權重和
+    為 0 回 0、全部一樣回那一個值、其餘照面積 × 垂直入射反射能量加權。面積用晚期那邊留下來的（被板子蓋住、
+    看不到的不算）。逐面扣散射的那一種晚期改用 :func:`_late_scattering`。"""
     weights = _scattering_weights(areas, impedance, rho_c)
     denominator = weights.sum(axis=0)
     blended = np.divide((weights * scattering).sum(axis=0), denominator,
@@ -142,22 +154,59 @@ def _room_scattering(areas: FloatArray, impedance: ComplexArray, scattering: Flo
     return np.asarray(np.where(denominator == 0.0, 0.0, chosen), dtype=np.float64)
 
 
-def _retained_by_path(prepared: ShellAcoustics, impedance: ComplexArray, scattering: FloatArray,
-                     rho_c: float) -> FloatArray:
+def _absorption_table(prepared: ShellAcoustics, impedance: ComplexArray, rho_c: float) -> FloatArray:
+    """各圖層的無規入射吸音率（圖層數 × 頻點數）：晚期那一欄用的同一個換算。"""
+    rows = impedance_absorption_rows(
+        {layer: tuple(complex(z) for z in row) for layer, row in zip(prepared.faces.layers, impedance, strict=True)},
+        rho_c)
+    return np.asarray([rows[layer] for layer in prepared.faces.layers], dtype=np.float64)
+
+
+def _late_scattering(areas: FloatArray, absorption: FloatArray, scattering: FloatArray) -> FloatArray:
+    """逐面扣散射（``per_face``）時晚期那一欄的合成散射：每個圖層的面積 × 無規入射反射能量 ``1−α`` 加權。
+
+    面積用晚期那邊留下來的（被板子蓋住、看不到的不算）；全部一樣回那一個值（逐位）。有限阻抗的 ``α`` 一定小於 1，
+    房間又一定有看得到的面，權重和不會是 0；真的是 0 就回 0（同 :func:`_room_scattering`）。
+
+    晚期看不到的面（面積 0）在漫射場裡不反射能量，它的散射不進 ``s̄``；早期剛好有路徑打到它時，那幾條路徑扣掉的
+    那一份晚期不另外補——跟「某一面的 s 比平均高或低」同一類，是 ``A_k`` 分不出哪幾面的已知近似。
+    """
+    weights = areas[:, None] * (1.0 - absorption)
+    denominator = weights.sum(axis=0)
+    blended = np.divide((weights * scattering).sum(axis=0), denominator,
+                        out=np.zeros_like(denominator), where=denominator != 0.0)
+    same = (scattering == scattering[:1]).all(axis=0)
+    return np.asarray(np.where(same, scattering[0], blended), dtype=np.float64)
+
+
+def _retained_by_path(prepared: ShellAcoustics, scattering: FloatArray) -> FloatArray:
     """每條路徑每個頻點留在鏡面的壓力比例 ``Π_b √(1−s_b)``；直達是 1。
 
-    在房間合成散射裡權重是 0 的圖層（那個頻點垂直入射不反射、或晚期那邊看不到它）那一格當成不散射：它的散射
-    一點都沒進晚期那一欄的 ``s̄``，早期這邊再照它扣掉就是能量憑空不見（Astra 補審 #1319-2；第二輪第 5 條：
-    只有地板一面權重是 0 也一樣）。
+    每一次反彈照打到那一面的材料自己的散射係數扣，只看路徑碰到哪幾面：晚期看不看得到那一面、那一面的阻抗是不是
+    剛好等於 ρc、圖層叫什麼都不改它（Astra 補審 #1480 第一輪第 3、4 條）。扣掉的那一份由晚期那一欄照
+    :func:`_late_scattering` 接手：晚期看得到的面權重一定大於 0，阻抗等於 ρc 的面也一樣，所以不會像 #1319-2 那樣
+    整份不見；只有晚期看不到的面（面積 0）扣掉的那一份不補，見 :func:`_late_scattering` 的已知近似。
     """
     paths = prepared.paths
-    weighted = _scattering_weights(prepared.late.layer_areas(), impedance, rho_c) != 0.0
-    effective = np.where(weighted, scattering, 0.0)
     kept = np.ones((paths.path_count, scattering.shape[1]), dtype=np.float64)
     for bounce in range(paths.max_order):
         hit = paths.bounce_layer[:, bounce] >= 0
-        kept[hit] *= 1.0 - effective[paths.bounce_layer[hit, bounce]]
+        kept[hit] *= 1.0 - scattering[paths.bounce_layer[hit, bounce]]
     return np.asarray(np.sqrt(kept), dtype=np.float64)
+
+
+def _combined_scattering(prepared: ShellAcoustics, impedance: ComplexArray, scattering: FloatArray, rho_c: float,
+                         retention: Retention, absorption: FloatArray | None = None) -> FloatArray:
+    """晚期那一欄（與 ``room`` 那一種的早期）用的房間合成散射；``absorption`` 已經算過就帶進來，不再換算一次。
+
+    ``per_face`` 的權重只用牆面自己的吸音率（由阻抗換算）；呼叫端另給的 ``late_result`` 若含空氣、家具吸音，
+    權重不含那兩項（空氣、家具不是會散射的面）。"""
+    areas = prepared.late.layer_areas()
+    if retention == "room":
+        return _room_scattering(areas, impedance, scattering, rho_c)
+    if absorption is None:
+        absorption = _absorption_table(prepared, impedance, rho_c)
+    return _late_scattering(areas, absorption, scattering)
 
 
 def _directivity(prepared: ShellAcoustics, source_model: SourceModelSpec,
@@ -193,7 +242,7 @@ def scattered_path_pressures(
     impedance = _impedance_table(prepared, impedance_by_layer, count)
     scattering = _scattering_table(prepared, scattering_by_layer, count)
     pressure = path_pressures(prepared.paths, impedance, rho_c_pa_s_per_m, sound_speed_m_s, np.asarray(frequencies_hz))
-    kept = _retained_by_path(prepared, impedance, scattering, rho_c_pa_s_per_m)
+    kept = _retained_by_path(prepared, scattering)
     return np.asarray(pressure * kept, dtype=np.complex128)
 
 
@@ -217,7 +266,7 @@ def _pair_pressures(prepared: ShellAcoustics, source_model: SourceModelSpec, sou
     pressure = path_pressures(paths, impedance, rho_c_pa_s_per_m, sound_speed_m_s, np.asarray(frequencies_hz))
     factors, power_ratio = _directivity(prepared, source_model, frequencies_hz)
     if retention == "per_face":
-        kept = _retained_by_path(prepared, impedance, scattering, rho_c_pa_s_per_m)
+        kept = _retained_by_path(prepared, scattering)
     else:
         room_s = _room_scattering(prepared.late.layer_areas(), impedance, scattering, rho_c_pa_s_per_m)
         kept = np.sqrt(1.0 - room_s)[None, :] ** paths.order[:, None]
@@ -254,17 +303,15 @@ def solve_shell_geometric_lane(
     if added_reflected is not None:
         reflected = added_reflected(reflected)
     paths = prepared.paths
+    absorption = None
     if late_result is None:
-        absorption_rows = impedance_absorption_rows(
-            {layer: tuple(complex(z) for z in row) for layer, row in zip(prepared.faces.layers, impedance, strict=True)},
-            rho_c_pa_s_per_m)
-        absorption = np.asarray([absorption_rows[layer] for layer in prepared.faces.layers], dtype=np.float64)
+        absorption = _absorption_table(prepared, impedance, rho_c_pa_s_per_m)
         late_result = solve_shell_late_energy_by_order(prepared.late, absorption, frequencies_hz,
                                                        max_order=paths.max_order)
     elif (late_result.max_order != paths.max_order
           or tuple(band.frequency_hz for band in late_result.bands) != frequencies_hz):
         raise ValueError("給的晚期能量跟這一次的頻點或階數不一樣")
-    room_s = _room_scattering(prepared.late.layer_areas(), impedance, scattering, rho_c_pa_s_per_m)
+    room_s = _combined_scattering(prepared, impedance, scattering, rho_c_pa_s_per_m, retention, absorption)
     s_tuple = tuple(float(value) for value in room_s)
     late = tuple(value * float(ratio) for value, ratio in
                  zip(_late_share_energy(late_result.bands, s_tuple), power_ratio, strict=True))
@@ -305,7 +352,7 @@ def solve_shell_early_lane(
         scattering_by_layer, retention)
     if added_reflected is not None:
         reflected = added_reflected(reflected)
-    room_s = _room_scattering(prepared.late.layer_areas(), impedance, scattering, rho_c_pa_s_per_m)
+    room_s = _combined_scattering(prepared, impedance, scattering, rho_c_pa_s_per_m, retention)
     return GeometricEarlyResult(
         frequencies_hz=frequencies_hz,
         direct_energy=tuple(abs(value) ** 2 for value in direct),
