@@ -375,7 +375,9 @@ def test_an_autosave_check_of_the_old_form_coming_back_late_does_not_bring_back_
         page = watched.page
         _opened(page)
         check = page.locator("#check-state")
-        held = _hold(page, "**/api/plan")
+        held: list[Route] = []
+        holding = {"on": True}  # 收尾時先關掉再放行、最後才解除攔截（#1307：放行一定在解除攔截之前），之後來的直接過
+        page.route("**/api/plan", lambda route: held.append(route) if holding["on"] else route.continue_())
         _commit(page, "#speaker-left-x", "20")
         _held_count(page, held, 2, "改成 20 的自動檢查與自動存檔那一次檢查")
         held[0].continue_()
@@ -392,8 +394,9 @@ def test_an_autosave_check_of_the_old_form_coming_back_late_does_not_bring_back_
             page.wait_for_timeout(20)
         else:
             raise AssertionError("自動存檔那一次放行之後約 10 秒既沒收工、也沒再問平面圖")
-        page.unroute("**/api/plan")
+        holding["on"] = False
         _release(held[2:])
+        page.unroute("**/api/plan")
         expect(check).to_have_attribute("data-kind", "ok")
         expect(check).to_have_text("")
         _quiet_but_refused(watched)

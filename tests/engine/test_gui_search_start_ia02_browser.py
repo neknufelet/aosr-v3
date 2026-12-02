@@ -180,8 +180,8 @@ def test_the_cloud_line_does_not_say_saved_while_another_edit_is_still_waiting_t
         assert held and len(put) == 1, (put, held)
         assert page.evaluate("window.pendingSaves() !== null")
         expect(message).to_have_text("存檔中…")
+        _release(held)  # 先放行再解除攔截（#1307）；只攔一次，之後的本來就直接過。頁面自己放棄的那一次不用再放
         page.unroute(f"**/api/search-jobs/schemes/{NAME}")
-        _release(held)  # 頁面自己換掉、已經放棄的那一次不用再放
         page.wait_for_function("window.pendingSaves() === null")
         expect(message).to_have_text("已存")
         cloud = next(item for item in json.loads(path.read_text(encoding="utf-8"))["furniture"] if item["kind"] == "ceiling_cloud")
