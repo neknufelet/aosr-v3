@@ -36,18 +36,26 @@ def _anchor_before_goto(text: str) -> bool:
     return bool(anchors and gotos) and min(anchors) < min(gotos)
 
 
+def _is_anchor(argument: ast.expr) -> bool:
+    """那一條的名字，或照抄它的字串。"""
+    return (isinstance(argument, ast.Name) and argument.id == "NEVER_MATCHES") or (
+        isinstance(argument, ast.Constant) and argument.value == "**/__aosr_keep_intercepting__")
+
+
 def _anchor_dropped(text: str) -> list[int]:
     return [call.lineno for call in _calls(ast.parse(text)) if _name(call) == "unroute_all" or (
-        _name(call) == "unroute" and call.args and isinstance(call.args[0], ast.Name) and call.args[0].id == "NEVER_MATCHES")]
+        _name(call) == "unroute" and call.args and _is_anchor(call.args[0]))]
 
 
 def _own_pages_dropping_routes(text: str) -> list[int]:
+    """自己開頁的函式裡拿掉 route 的那幾行；呼叫同一檔裡會拿掉 route 的小工具也算（拿掉寫在小工具裡一樣會卡）。"""
+    functions = [node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.FunctionDef)]
+    droppers = {node.name for node in functions if any(_drops_a_route(call) for call in _calls(node))}
     found = []
-    for node in ast.walk(ast.parse(text)):
-        if isinstance(node, ast.FunctionDef) and node.name != "_open":
-            calls = _calls(node)
-            if any(_name(call) in OWN_PAGE for call in calls):
-                found += [call.lineno for call in calls if _drops_a_route(call)]
+    for node in functions:
+        calls = _calls(node)
+        if node.name != "_open" and any(_name(call) in OWN_PAGE for call in calls):
+            found += [call.lineno for call in calls if _drops_a_route(call) or _name(call) in droppers]
     return sorted(set(found))
 
 
@@ -67,8 +75,12 @@ def test_the_scans_catch_the_bad_shapes_and_let_the_good_ones_pass() -> None:
     late_open = 'def _open(page):\n    page.goto(url)\n    page.route(NEVER_MATCHES, f)\n'
     no_anchor = 'def _open(page):\n    page.goto(url)\n'
     assert _anchor_before_goto(good_open) and not _anchor_before_goto(late_open) and not _anchor_before_goto(no_anchor)
-    assert _anchor_dropped('page.unroute_all()\npage.unroute(NEVER_MATCHES)\npage.unroute("**/x")\n') == [1, 2]
+    assert _anchor_dropped('page.unroute_all()\npage.unroute(NEVER_MATCHES)\npage.unroute("**/x")\n'
+                           'page.unroute("**/__aosr_keep_intercepting__")\n') == [1, 2, 4]
     own = ('def test_a(browser):\n    page = browser.new_page()\n    page.route("**/a", f, times=1)\n    page.unroute("**/a")\n'
            'def test_b(browser):\n    with _open(browser, url) as watched:\n        watched.page.unroute("**/a")\n'
            'def test_c(browser):\n    page = browser.new_page()\n    page.route("**/a", f)\n')
     assert _own_pages_dropping_routes(own) == [3, 4]
+    helper = ('def _let_go(page):\n    page.unroute("**/a")\n'
+              'def test_d(browser):\n    page = browser.new_page()\n    _let_go(page)\n')
+    assert _own_pages_dropping_routes(helper) == [5]
