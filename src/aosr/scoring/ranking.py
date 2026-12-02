@@ -321,24 +321,32 @@ def _settle(evaluation: CategoryEvaluation, rules: _Rules) -> CategoryEvaluation
     return evaluation
 
 
+def category_identity(evaluation: CategoryEvaluation) -> ComparisonIdentity:
+    """一條已算代價的評估的比較身分：排名表同表核的就是這一格（評估器、聲源模型指紋、兩份設定、實際計入的支撐）。
+
+    改善表逐類也拿它核（Astra 補審第十二批 #1096 第 5 條）：兩邊身分不同（例如計入的殘響頻帶不同）就不能直接相減。"""
+    cost = evaluation.category_cost
+    if cost is None:
+        raise ValueError("只有 costed 評估有比較身分")
+    registration = CATEGORY_REGISTRY.get(evaluation.category)
+    return ComparisonIdentity(
+        category=evaluation.category,
+        evaluator_version=evaluation.evaluator_version,
+        source_model_fingerprint=evaluation.source_model_fingerprint,
+        settings_fingerprint=evaluation.settings_fingerprint,
+        cost_settings_fingerprint=cost.cost_settings_fingerprint,
+        assessed_support="" if registration is None else registration.comparison_support(evaluation),
+    )
+
+
 def _category_line(evaluation: CategoryEvaluation, rules: _Rules) -> CategoryLine:
     """一條 costed 評估換成排名表的一類；類權重缺了就報錯，不補 1。"""
     cost = evaluation.category_cost
     if cost is None:
         raise ValueError("只有 costed 評估能進排名表")
     weight = rules.category_weights[evaluation.category.value]
-    registration = CATEGORY_REGISTRY.get(evaluation.category)
     return CategoryLine(
-        identity=ComparisonIdentity(
-            category=evaluation.category,
-            evaluator_version=evaluation.evaluator_version,
-            source_model_fingerprint=evaluation.source_model_fingerprint,
-            settings_fingerprint=evaluation.settings_fingerprint,
-            cost_settings_fingerprint=cost.cost_settings_fingerprint,
-            assessed_support=""
-            if registration is None
-            else registration.comparison_support(evaluation),
-        ),
+        identity=category_identity(evaluation),
         category_cost=cost.value,
         category_weight=weight,
         weighted_cost=cost.value * weight,

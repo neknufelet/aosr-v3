@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -71,7 +72,7 @@ from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import wall_words
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.gui.zone_construction import ComparisonWalls, comparison_walls, read_original
-from aosr.gui.zone_design import NAME, DesignSettings, read_design, write_design
+from aosr.gui.zone_design import NAME, DesignSettings, moved_text, moved_zones, read_design, read_places, write_design
 from aosr.gui import reference_only
 from aosr.gui.zone_result import baseline_warning
 from aosr.gui.zone_limits import DepthTargets
@@ -167,6 +168,11 @@ Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
 def _run(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(list(command), capture_output=True, text=True, timeout=30, check=False)
+
+
+def material_name(entry: LibraryEntry) -> str:
+    """材料庫一筆點名的格式「材料「顯示名」（代號）」，跟 materials 層 ``search_library._name`` 同一種寫法（這裡不 import 那個私有函式）。"""
+    return f"材料「{entry.label}」（{entry.id}）"
 
 
 class SystemdLauncher:
@@ -337,12 +343,20 @@ class GradientJobs:
     # ---- 讀輸入 ----
 
     def _materials(self) -> tuple[SearchMaterials, tuple[LibraryEntry, ...]]:
-        """搜尋設定接上使用者材料庫的可最佳化材料（#1082 段 2-3a），與使用者材料本身；材料庫讀不進來照講原因、不開。"""
+        """搜尋設定接上使用者材料庫的可最佳化材料（#1082 段 2-3a），與使用者材料本身；材料庫讀不進來照講原因、不開。
+
+        接材料庫之前先比材料代號與家族代號的重疊（#1202-2）：撞名就拒收。擋在這裡，``plan`` 與 ``depth_targets``
+        都拿到同一句話，也走在 ``with_user_materials`` 的家族驗證之前——可最佳化材料撞名才不會先丟出 pydantic 的原始錯誤。"""
         settings = self.search_settings()
         try:
             entries = load_user_library(user_library_path(self.data_dir))
         except (OSError, ValueError, ValidationError) as error:
             raise PlanRefused(f"使用者材料庫（{USER_LIBRARY_NAME}）讀不進來，搜尋不開：{plain_error(error)}") from error
+        family_ids = {family.id for family in settings.family}
+        clash = sorted((entry for entry in entries if entry.id in family_ids), key=lambda entry: entry.id)
+        if clash:
+            raise PlanRefused("、".join(material_name(entry) for entry in clash)
+                              + "的代號跟搜尋設定的材料家族同名，請到材料庫改代號")
         try:
             return with_user_materials(settings, load_construction_presets(config_path("construction_presets.toml")),
                                        entries), entries
@@ -398,7 +412,12 @@ class GradientJobs:
             # 照位元組讀：CRLF 換行的方案檔，快照也要逐位元組相同（read_text 會把 \r\n 換成 \n，快照雜湊就跟原檔不同）。
             text = path.read_bytes().decode("utf-8")
             design = read_design(self.data_dir, scheme_id)
+            places = read_places(self.data_dir, scheme_id) if design is not None else None
         scheme = checked_scheme(json.loads(text))
+        moved = moved_zones(design, scheme, places) if design is not None else []
+        if moved:
+            # 重新切過區、設計設定還沒跟著重存：舊做法不照名字套到別處那一區（Astra 補審 #1087，第十二批第 16 條）。
+            raise ValueError("設計設定跟方案對不上（" + "；".join(moved_text(*pair) for pair in moved) + "），先在立面圖重存每一區的做法")
         if scheme.scene.low_frequency_axis is None:
             # 方案輸入頁沒有低頻軸這一格，網頁新存的方案是空的；網頁開的搜尋與替身一律用正式擺位搜尋軸（每八度 48 點，
             # 決策紙 shared-search-flow-v1-stage-two-subset.md 第四節），交給命令列的快照也寫上它（#1348）。方案檔本身不改。
@@ -625,12 +644,13 @@ class GradientJobs:
                     raise FileNotFoundError(f"沒有方案「{name}」")
             scheme = checked_scheme(json.loads((schemes / f"{scheme_id}.json").read_text(encoding="utf-8")))
             design = read_design(self.data_dir, scheme_id) or DesignSettings(scheme_id=scheme_id)
-            write_design(self.data_dir, design.model_copy(update={"original_scheme_id": original}), scheme)
+            # 只改原方案這一格：每一區的位置那一份原樣不動，不替沒重看過的做法蓋上現在的切法。
+            write_design(self.data_dir, design.model_copy(update={"original_scheme_id": original}), scheme, stamp=False)
         return {"scheme_id": scheme_id, "original_scheme_id": original}
 
     def preview(self, scheme_id: str, request: GradientRequest) -> dict[str, object]:
         """不開跑：轉好的參數、替身在不在、預設值、現在有沒有一跑在算。"""
-        _, scheme, design = self.inputs(scheme_id)
+        text, scheme, design = self.inputs(scheme_id)
         plan, materials, entries = self.plan(scheme, design, request)
         settings = materials.settings
         path = surrogate_path(self.data_dir, scheme)
@@ -668,10 +688,17 @@ class GradientJobs:
                 "defaults": {"max_steps": settings.descent.max_steps, "family": settings.family[0].id,
                              "families": [family.id for family in settings.family], "mount": GradientRequest().mount,
                              "device": GradientRequest().device},
+                # 預覽的是方案與設計設定的哪一版：開跑時帶回來核（:meth:`start` 的 ``checked``）。
+                "input_version": input_version(text, design),
                 "busy": busy}
 
-    def start(self, scheme_id: str, request: GradientRequest) -> dict[str, object]:
+    def start(self, scheme_id: str, request: GradientRequest, checked: str | None = None) -> dict[str, object]:
+        """``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
+        （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
         text, scheme, design = self.inputs(scheme_id)
+        if checked is not None and checked != input_version(text, design):
+            raise ActionRefused("方案或每一區的做法在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
+                                "已照現在的內容重新預覽，看過再按一次")
         plan, materials, entries = self.plan(scheme, design, request)
         surrogate = self._surrogate(scheme)
         fixed = plan_fixed(plan, materials, entries)
@@ -778,6 +805,12 @@ class GradientJobs:
 
 # ---- 網址 ----
 
+def input_version(text: str, design: DesignSettings | None) -> str:
+    """開跑輸入這一版的指紋：方案快照與設計設定（沒有就空字串）的 SHA-256。預覽與開跑之間有沒有被改存，就比這一格。"""
+    payload = json.dumps([text, None if design is None else design.model_dump_json()], ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _error(message: str, code: int, **extra: object) -> JSONResponse:
     return JSONResponse({"error": message, **extra}, status_code=code)
 
@@ -827,7 +860,8 @@ class GradientHandlers:
         return await self._with_body(request, self.jobs.preview)
 
     async def start(self, request: Request) -> Response:
-        return await self._with_body(request, self.jobs.start)
+        checked = request.query_params.get("checked")
+        return await self._with_body(request, lambda name, body: self.jobs.start(name, body, checked))
 
     async def baseline(self, request: Request) -> Response:
         try:

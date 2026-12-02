@@ -18,7 +18,7 @@ from pydantic import AfterValidator
 
 from aosr.config.material_gradient import NONE_TARGET, is_fixed_target, target_order
 from aosr.gradient.boundary import patch_key
-from aosr.gradient.depth_fit import family_fits
+from aosr.gradient.depth_fit import ZoneRange, family_fits, narrowed_family
 
 if TYPE_CHECKING:
     from aosr.config.material_gradient import MaterialGradientSettings
@@ -76,14 +76,15 @@ def parse_ties(values: Sequence[str]) -> TiePairs:
 
 
 def check_ties_against_start(ties: Iterable[Sequence[str]], designs: Sequence[SurfaceDesign],
-                             allowed: Mapping[str, Sequence[str]], ranges: Mapping[str, object] | None = None, *,
+                             allowed: Mapping[str, Sequence[str]],
+                             ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None, *,
                              settings: MaterialGradientSettings | None = None) -> None:
     """開跑前把綁定表跟起跑配置對一次，點名拒收，不悄悄拿掉綁定。``allowed`` 是展開到每一片的准用清單。
 
     兩片都要在這一場的面片清單裡、都要是交給搜尋的片（固定面不是）；成對兩片的家族、起跑樣板、θ 上下界、
     深度上限（家族與個案取嚴之後的總深度，以及個案上限本身）、裝法、准用清單要完全相同。
-    ``ranges`` 是展開到每一片的可調範圍（#1199，片 → 家族 → 範圍）：兩片的整份範圍（每一族，不只起跑那一族）也要完全相同
-    ——θ 上下界只看得到起跑那一族收窄後的界，換樣板換到別族時兩片要一起換、範圍不同就對不齊。
+    ``ranges`` 是展開到每一片的可調範圍（#1199，片 → 家族 → 範圍）：每一族的有效產品厚度與空腔範圍都要相同。
+    有 ``settings`` 材料設定時，整族或空腔範圍沒寫就沿用材料頁（#1224）。θ 上下界只看得到起跑那一族收窄後的界。
     ``settings`` 給了時比的是兩片換樣板實際走得到的候選（#1213 審查）：沒寫准用清單的片照 ``target_order``，
     兩邊都拿掉個案上限放不下的家族（同 ``template_rounds.alternatives`` 的判法）。一片明列、另一片省略但兩邊實際一樣時算相同
     ——不然存檔替省略的那片補上清單（網頁存檔照上限篩過），綁定就憑空多一條。沒給 ``settings`` 只比原文。
@@ -101,6 +102,18 @@ def check_ties_against_start(ties: Iterable[Sequence[str]], designs: Sequence[Su
         # 明列的清單在 expanded_allowed_targets 已排成固定順序，順序不帶意思：兩邊都排好再比。
         return tuple(sorted(reachable))
 
+    def effective_ranges(name: str) -> Mapping[str, object] | None:
+        listed = (ranges or {}).get(name)
+        if settings is None or not ranges:
+            return listed
+        given = listed or {}
+        effective: dict[str, object] = dict(given)
+        for family in settings.family:
+            override = given.get(family.id)
+            actual = family if override is None else narrowed_family(family, override)
+            effective[family.id] = (actual.thicknesses_m, actual.cavity_range_m)
+        return effective
+
     for first, second in checked_ties(ties):
         label = f"綁定 {first}={second}"
         for name in (first, second):
@@ -114,7 +127,7 @@ def check_ties_against_start(ties: Iterable[Sequence[str]], designs: Sequence[Su
             ("θ 上下界", (left.lower, left.upper), (right.lower, right.upper)),
             ("深度上限", (left.max_total_depth_m, left.max_depth_m), (right.max_total_depth_m, right.max_depth_m)),
             ("裝法", left.mount, right.mount), ("准用清單", effective(first), effective(second)),
-            ("可調範圍", (ranges or {}).get(first), (ranges or {}).get(second)))
+            ("可調範圍", effective_ranges(first), effective_ranges(second)))
         for words, mine, theirs in compared:
             if mine != theirs:
                 raise TieRefused(f"{label}：{words}不同（{first} 是 {mine!r}，{second} 是 {theirs!r}）；"
@@ -131,9 +144,10 @@ def check_ties_in_surfaces(ties: Iterable[Sequence[str]], names: Sequence[str], 
 def tie_followers(ties: Iterable[Sequence[str]], names: Sequence[str]) -> dict[str, str]:
     """成對裡面序在後的那一片 → 面序在前的那一片（``names`` 是面序）；表是空的回空表。"""
     order = {name: index for index, name in enumerate(names)}
-    check_ties_in_surfaces(ties, names, "這一場")
+    pairs = tuple(ties)
+    check_ties_in_surfaces(pairs, names, "這一場")
     found: dict[str, str] = {}
-    for pair in ties:
+    for pair in pairs:
         leader, follower = sorted(pair, key=lambda name: order[name])
         found[follower] = leader
     return found

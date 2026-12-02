@@ -16,8 +16,10 @@ import argparse
 import dataclasses
 import functools
 import hashlib
+import inspect
 import json
 import math
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -347,6 +349,14 @@ def _context(ties: Ties) -> rounds.TemplateContext:
     return probe.problem("zero", ties).templates
 
 
+def test_tied_cells_keeps_pairs_from_a_one_shot_iterator() -> None:
+    """#1207-f：同一份綁定表用一次性迭代器交進去，厚度與空腔的配對都要保留。"""
+    from aosr.gradient.ties import tied_cells
+
+    designs = probe.designs()
+    assert tied_cells(designs, iter(TIES)) == tied_cells(designs, TIES) == CELLS
+
+
 def test_pair_is_one_template_unit_and_swaps_together() -> None:
     """抓換樣板各片各列、只換一片、預算照片數：成對只列面序在前那一片的目標；換過去兩片同一個樣板、θ 相等；
     下一輪最壞求值數照單位（6 個快速評分）不是照片（9 個）。"""
@@ -668,8 +678,15 @@ def test_tampered_ledger_stops_the_resume_with_a_non_zero_exit_error(runs: tuple
     broken = cast(Record, runs[1]["broken"])
     assert broken["error"] == "TieBroken" and broken["is_value_error"] is False
     assert "yL@a" in str(broken["message"]) and "成對" in str(broken["message"])
-    assert str(broken["message"]).startswith("接續起點（帳本前段最後一列）")
+    assert str(broken["message"]).startswith("帳本前段最後一列（重播與接續都從這一點開始）")
     assert broken["ledger_unchanged"] is True and broken["result_written"] is False
+
+
+def test_replay_names_the_last_pre_loop_row(runs: tuple[Path, Record]) -> None:
+    from aosr.gradient.ties import TieBroken
+
+    with pytest.raises(TieBroken, match="帳本前段最後一列（重播與接續都從這一點開始）"):
+        ledger.read_ledger(runs[0] / "tied-broken" / run.LEDGER_FILE)
 
 
 class _PastTheGate(Exception):
@@ -722,3 +739,201 @@ def test_endpoint_accepts_the_tied_ledgers_at_the_result_gate(runs: tuple[Path, 
         endpoint_run.run_endpoint(folder)
     assert given == [TIES]
     assert {path.name: path.read_bytes() for path in folder.iterdir()} == before
+
+
+def test_resume_rejects_missing_ties_before_creating_the_first_ledger(
+        model: ReducedModel, request: pytest.FixtureRequest, tmp_path: Path) -> None:
+    from tests.engine.test_material_gradient_cli import _env
+
+    folder = tmp_path / "missing-ties"
+    started = _command_line_start(folder, model, request, "floor=x0")
+    assert started.returncode == 0, started.stderr
+    project = folder / run.PROJECT_FILE
+    document = json.loads(project.read_bytes())
+    assert document.pop("ties") == [["floor", "x0"]]
+    project.write_text(json.dumps(document), encoding="utf-8")
+    before = {item.name: item.read_bytes() for item in folder.iterdir() if item.is_file()}
+    done = subprocess.run([sys.executable, "-m", "tests.engine._material_gradient_carryover_probe", "resume", str(folder)],
+                          env=forward_cpu_pins(_env(folder)), capture_output=True, text=True, timeout=120)
+    assert done.returncode != 0, f"接續回 {done.returncode}，帳本已建立：{(folder / run.LEDGER_FILE).exists()}"
+    assert "搜尋身分" in done.stderr and "綁定" in done.stderr
+    assert {item.name: item.read_bytes() for item in folder.iterdir() if item.is_file()} == before
+
+
+def test_resume_requires_rebuilt_identity_and_rejects_a_mismatch(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = probe.project(TIES)
+    run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
+    case = probe.problem("zero", TIES)
+    rebuilt = run.GradientProblem(case.designs, case.settings, case.objective, case.header, case.kept,
+                                  case.templates, rebuilt_id=probe.identity())
+    assert rebuilt.rebuilt_id != project.gradient_id
+    monkeypatch.setattr(run, "load_problem", lambda _: rebuilt)
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="搜尋身分不符"):
+        run.resume_search(tmp_path, should_stop=None)
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+    assert inspect.signature(run.GradientProblem).parameters["rebuilt_id"].default is inspect.Parameter.empty
+
+
+def _set_cell(row: Record, names: Sequence[str], name: str, value: float) -> None:
+    cast(list[str], row["theta_hex"])[names.index(name)] = value.hex()
+
+
+def _write_rows(path: Path, header: ledger.MaterialGradientHeader | templates.TemplateHeader, rows: Sequence[Record]) -> None:
+    content = [header.model_dump_json(), *(json.dumps(row, ensure_ascii=False) for row in rows)]
+    path.write_text("\n".join(content) + "\n", encoding="utf-8")
+
+
+def _resume_templates(folder: Path, case: run.GradientProblem) -> None:
+    from aosr.gradient.template_segment import resume_template_rounds
+
+    base = folder / run.LEDGER_FILE
+    header, rows = ledger.read_ledger(base, expected_header=case.header)
+    expected = run.template_header_for(header, case.settings, case.kept, base_ledger_sha256=run.file_sha256(base))
+    resume_template_rounds(case.templates, folder / run.TEMPLATES_FILE, expected, run.template_start(header, rows))
+
+
+def _chosen_rows(rows: list[Record], decision: Record) -> tuple[Record, Record]:
+    accepted = cast(Record, decision["decision"])["accepted"]
+    phase = "baseline_retune" if accepted is None else "candidate_retune"
+    end = next(row for row in reversed(rows) if row["round"] == decision["round"] and row["phase"] == phase
+               and row["candidate"] == accepted)
+    return end, decision
+
+
+def test_template_resume_preserves_partial_round_when_start_breaks_ties(runs: tuple[Path, Record], tmp_path: Path) -> None:
+    from aosr.gradient.ties import TieBroken
+
+    folder = tmp_path / "partial"
+    probe._cut(runs[0] / "tied", folder, probe._after_first_decision("template_decision"), run.TEMPLATES_FILE)
+    path = folder / run.TEMPLATES_FILE
+    header, _ = templates.read_template_ledger(path)
+    rows = _rows(path)
+    decision = next(row for row in rows if row["phase"] == "template_decision")
+    assert rows[-1]["phase"] == "quick_score" and rows[-1]["round"] != decision["round"]
+    setting = probe.settings()
+    for row in _chosen_rows(rows, decision):
+        _set_cell(row, cast(list[str], row["variable_names"]), "yL@a.layer1.thickness_m",
+                  setting.family_by_id("glass_wool_96k").thicknesses_m[1])
+    _write_rows(path, header, rows)
+    before = path.read_bytes()
+    with pytest.raises(TieBroken, match="成對.*y0@a.*yL@a"):
+        _resume_templates(folder, probe.problem("bowl", TIES))
+    assert path.read_bytes() == before, "拒收前截掉了下一輪的快速評分列"
+
+
+def test_template_resume_checks_decision_feasibility_before_truncating(
+        runs: tuple[Path, Record], tmp_path: Path) -> None:
+    folder = tmp_path / "partial-infeasible"
+    probe._cut(runs[0] / "tied", folder, probe._after_first_decision("template_decision"), run.TEMPLATES_FILE)
+    path = folder / run.TEMPLATES_FILE
+    header, _ = templates.read_template_ledger(path)
+    rows = _rows(path)
+    decision = next(row for row in rows if row["phase"] == "template_decision")
+    assert decision["stop_reason"] is None
+    assert rows[-1]["phase"] == "quick_score" and rows[-1]["round"] != decision["round"]
+    case = probe.problem("bowl", TIES)
+    surfaces = tuple((face, preset) for face, preset in cast(list[tuple[str, str | None]], decision["surfaces"]))
+    designs = rounds.designs_for_surfaces(surfaces, case.templates)
+    names = search.design_names(designs)
+    left, right = (f"{face}.layer1.thickness_m" for face in TIES[0])
+    _, upper = search.design_bounds(designs)
+    assert upper[names.index(left)] == upper[names.index(right)]
+    outside = math.nextafter(upper[names.index(left)], math.inf)
+    for row in _chosen_rows(rows, decision):
+        _set_cell(row, names, left, outside)
+        _set_cell(row, names, right, outside)
+    _write_rows(path, header, rows)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="θ 超出盒界"):
+        _resume_templates(folder, case)
+    assert path.read_bytes() == before, "拒收前截掉了下一輪的快速評分列"
+
+
+def _replay(folder: Path, header: ledger.MaterialGradientHeader, template: templates.TemplateHeader) -> run.GradientResult:
+    return run.result_from_ledger(folder, probe.settings(), probe.kept_patches(), expected_header=header,
+                                  expected_template_header=template)
+
+
+@pytest.mark.parametrize("file", (run.LEDGER_FILE, run.TEMPLATES_FILE))
+def test_result_replay_rejects_an_interior_row_that_breaks_ties(file: str, runs: tuple[Path, Record], tmp_path: Path) -> None:
+    from aosr.gradient.ties import TieBroken
+
+    folder = tmp_path / "replay"
+    shutil.copytree(runs[0] / "tied", folder)
+    base, template = folder / run.LEDGER_FILE, folder / run.TEMPLATES_FILE
+    header, _ = ledger.read_ledger(base)
+    template_header, _ = templates.read_template_ledger(template)
+    path = folder / file
+    rows = _rows(path)
+    phase = "descent" if path == base else "baseline_retune"
+    segment = [row for row in rows if row["phase"] == phase]
+    row = segment[1]
+    position = header.variable_names if path == base else cast(list[str], row["variable_names"])
+    name = "yL@a.layer2.thickness_m"
+    value = float.fromhex(cast(list[str], row["theta_hex"])[position.index(name)])
+    _set_cell(row, position, name, math.nextafter(value, math.inf))
+    _write_rows(path, header if path == base else template_header, rows)
+    if path == base:
+        template_header = template_header.model_copy(update={"base_ledger_sha256": run.file_sha256(base)})
+        _write_rows(template, template_header, _rows(template))
+    with pytest.raises(TieBroken, match=rf"第 {row['step']} 列.*y0@a.*yL@a"):
+        _replay(folder, header, template_header)
+
+
+def test_broken_tie_reaches_worker_process_exit(runs: tuple[Path, Record], tmp_path: Path) -> None:
+    from aosr.gradient.worker import EXIT_FAILED
+    from tests.engine.test_material_gradient_cli import _env
+
+    folder = tmp_path / "worker"
+    shutil.copytree(runs[0] / "tied-broken", folder)
+    path = folder / run.LEDGER_FILE
+    before = path.read_bytes()
+    done = subprocess.run([sys.executable, "-m", "tests.engine._material_gradient_ties_probe", str(folder), "broken-worker"],
+                          env=forward_cpu_pins(_env(folder)), capture_output=True, text=True, timeout=120)
+    assert done.returncode == EXIT_FAILED, f"工作行程離開碼 {done.returncode}\n{done.stderr}"
+    assert "TieBroken" in done.stderr and "yL@a" in done.stderr
+    assert json.loads((folder / run.STATUS_FILE).read_bytes())["state"] == "failed"
+    assert path.read_bytes() == before and not (folder / run.RESULT_FILE).exists()
+
+
+@pytest.mark.parametrize("entry", ("resume", "replay"))
+def test_closed_template_rejects_cavity_outside_zone_range(entry: str, runs: tuple[Path, Record], tmp_path: Path) -> None:
+    from aosr.gradient.depth_fit import ZoneRange
+
+    folder = tmp_path / "ranged"
+    shutil.copytree(runs[0] / "tied", folder)
+    base, template = folder / run.LEDGER_FILE, folder / run.TEMPLATES_FILE
+    header, _ = ledger.read_ledger(base)
+    template_header, _ = templates.read_template_ledger(template)
+    case = probe.problem("bowl", TIES)
+    family = case.settings.family_by_id("glass_wool_48k")
+    face = "y0@b"
+    zone = ZoneRange(porous_m=(family.thicknesses_m[0], family.thicknesses_m[-1]), cavity_m=(0.0, 0.08))
+    ranges = {face: {family.id: zone}}
+    header = header.model_copy(update={"ranges": ranges})
+    _write_rows(base, header, _rows(base))
+    template_header = template_header.model_copy(update={"ranges": ranges, "base_ledger_sha256": run.file_sha256(base)})
+    case = case._replace(header=header, templates=case.templates._replace(ranges=ranges))
+    rows = _rows(template)
+    assert rows[-1]["stop_reason"] is not None and zone.cavity_m is not None
+    for row in _chosen_rows(rows, rows[-1]):
+        _set_cell(row, cast(list[str], row["variable_names"]), f"{face}.layer2.thickness_m",
+                  math.nextafter(zone.cavity_m[-1], math.inf))
+    _write_rows(template, template_header, rows)
+    before = template.read_bytes()
+    with pytest.raises(ValueError, match=rf"θ 超出盒界.*{face}"):
+        if entry == "resume":
+            _resume_templates(folder, case)
+        else:
+            _replay(folder, header, template_header)
+    assert template.read_bytes() == before
+
+
+@pytest.mark.parametrize("file", (run.LEDGER_FILE, run.TEMPLATES_FILE))
+def test_valid_resume_reproduces_search_files_byte_for_byte(file: str, runs: tuple[Path, Record]) -> None:
+    directory = runs[0]
+    label = "rounds" if file == run.LEDGER_FILE else "templates"
+    assert all((directory / "tied" / name).read_bytes() == (directory / f"tied-resume-{label}" / name).read_bytes()
+               for name in probe.FILES)

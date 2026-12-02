@@ -32,14 +32,17 @@ STEPS = "demo_wool_steps"
 # 改動前主線（46b1ea3d）對 ``_zone_range_control`` 那一份沒寫範圍的輸入算出來的（計畫存檔＋開跑參數＋建替身那一份參數、
 # 起跑設計、兩份帳本標頭＋資料夾名＋project.json、網頁預覽回覆、分區頁限制檢查回覆），各自位元組的 SHA-256。
 MAIN = {"plan": "5ad63e325f1be6ebe6e2667ff0aae32fcdd0f5e566363606787b82d79a6490aa",
-        "designs": "5e1e59739d1601558b2d67efc73e45180e1ec00039deb2fb1c6b453261a4d3c2",
+        # #1121 r2-N4：起跑設計（SurfaceDesign）多了 scattering 一格（固定材料自己帶的散射），repr 每面多「, scattering=None」；
+        # 拿掉這一段重算等於 5e1e5973…，其餘逐位元組不變
+        "designs": "9befbeb69dd4f62da185b9ea9659dc19f67be1d1d0b9cb5d6e150e8f6c7df85a",
         # #1050：搜尋設定多 descent.warm_start（產品檔開著）進設定指紋、帳本標頭跟著變；關著重算等於 baaf346e…，其餘逐位元組不變
         "ledger": "a93f48815f92abe8670ec930561090c56783bc36cf61c5e46628207630748b05",
         # #1323：labels 多了 12 筆文獻硬面的名字；#1330：再多擬合 VPR 一筆名字（拿掉它重算等於 727dec6c…，其餘逐位元組不變）
         # #1348：控制組方案的低頻軸由空的變成正式擺位搜尋軸（網頁搜尋讀到空的會補上），替身格子代號跟著換；
         # 逐欄比對改動前主線（caee5adb…）只差 surrogate.slot 那一格的格子代號，其餘逐位元組不變
         # #1373：預覽多了 zone_map（房間圖）與 original_scheme_id 兩格；拿掉這兩格重算等於 d3120314…，其餘逐位元組不變
-        "preview": "fafcbcaf8b8ca6d8025d00a5ebdc7298e2257e166ba4d0e14efa6b8eca7d3c18",
+        # #1108 r1-2（#1468 第十一批）：預覽多了 input_version（開跑時帶回來核的輸入版本）一格；拿掉這格重算等於 fafcbcaf…，其餘逐位元組不變
+        "preview": "69799afa0192839f86460b667f28bb3332952555717d879d25cfd622a9cfa9fc",
         "limits": "634c0333b9cdda95b933e4c21ffc2ecbd07e6f047b8265a2f5fa48ee0d008aa8"}
 
 

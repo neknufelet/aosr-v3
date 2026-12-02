@@ -40,7 +40,7 @@ RESULT = ("有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」�
 MARKED_ROWS = ["音色平衡", "聆聽區穩定性", "低頻頻響", "殘響", "聲道匹配"]
 # 兩個回覆的每一個鍵（預覽多了房間圖與原方案那兩格，老闆 11-29）。
 PREVIEW_KEYS = {"plan", "arguments", "labels", "wall_names", "fixed_depths", "baseline_warning", "surrogate", "defaults", "busy",
-                "original_scheme_id", "zone_map"}
+                "original_scheme_id", "zone_map", "input_version"}
 DETAIL_KEYS = {"job_id", "state", "max_steps", "descent_steps", "notes", "failures", "baseline_warning", "template_tries",
                "template_names_note", "adopted"}
 

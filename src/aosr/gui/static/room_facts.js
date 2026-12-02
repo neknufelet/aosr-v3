@@ -7,7 +7,7 @@
 (() => {
 const byId = (id) => document.getElementById(id);
 // 第 2 段牆那一行的兩顆（#1265 單元 3）也走同一條：打開那一面唯一的編輯處（牆面表單只露選中那一面，elevation.js）。
-const EDITORS = {"edit-speakers": "speaker-editor", "edit-furniture": "furniture-editor",
+const EDITORS = {"edit-speakers": "speaker-editor",
                  "edit-original": "original-editor", "edit-wall-original": "wall-original-editor"};
 const NOT_FILLED = "還沒填完";
 
