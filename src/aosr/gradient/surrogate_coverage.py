@@ -39,7 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    FamilySettings, MaterialGradientSettings, is_fixed_target, load_material_gradient_settings,
+    SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, is_fixed_target, load_material_gradient_settings,
 )
 from aosr.config.paths import config_path
 from aosr.gradient.depth_fit import fitting_thicknesses
@@ -319,6 +319,31 @@ def _fixed_preset_problems(settings: MaterialGradientSettings, presets: Sequence
     return problems
 
 
+def _fixed_surface_problems(settings: MaterialGradientSettings, fixed_surfaces: Mapping[str, str],
+                            trained: Sequence[FixedCoverage]) -> list[str]:
+    """固定面固定成不屬於任何家族的構造（命令列 ``--fixed-surface``，例如微孔板；Astra 補審第十一批 #1113 r2-A）：替身每一步都
+    算那一片放它，訓練卻只放原牆、方案存檔、家族樣板與准用清單的固定材料候選。跟准用清單的固定材料同一條：訓練放過同內容
+    （產品構造清單那一份，:func:`aosr.gradient.fixed_surfaces.fixed_materials` 同一份）的固定材料、而且放過這幾片才收。
+    方案自己的材料（保留字，網頁的固定面一律是它）不在這一條；屬於家族的見 :func:`_fixed_preset_problems`。"""
+    wanted: dict[str, list[str]] = {}
+    for surface, preset_id in sorted(fixed_surfaces.items()):
+        if preset_id != SCHEME_MATERIAL and settings.family_of(preset_id) is None:
+            wanted.setdefault(preset_id, []).append(surface)
+    if not wanted:
+        return []
+    table = {preset.id: preset for preset in load_construction_presets(config_path("construction_presets.toml"))}
+    placed: dict[str, set[str]] = {}
+    for item in trained:
+        placed.setdefault(item.material_sha256, set()).update(item.surfaces)
+    problems = []
+    for preset_id, surfaces in wanted.items():
+        seen = placed.get(template_sha256(table[preset_id].material), set()) if preset_id in table else set()
+        if missing := [surface for surface in surfaces if surface not in seen]:
+            problems.append(f"固定面 {missing} 放的 {preset_id} 不屬於任何家族，替身沒在這幾片訓練過它（建替身時把 "
+                            f"fixed:{preset_id} 列進這幾片的准用清單，訓練才會放它）")
+    return problems
+
+
 def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], seen: FamilyCoverage) -> list[str]:
     """一份固定構造對上它家族訓練過的盒子：每層棉厚、空腔（沒有空氣層算空腔 0），加上棉＋空腔的總深度不超過訓練時的上限
     （訓練照同一條「厚度＋空腔不超過上限」抽樣，盒子不是整塊長方形；Fable 審第二包 B1、B2）。"""
@@ -340,13 +365,15 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
 
 
 def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[FixedTarget] = (), *,
-                 reachable: Collection[str] | None = None, fixed_presets: Iterable[str] = ()) -> None:
+                 reachable: Collection[str] | None = None, fixed_surfaces: Mapping[str, str] | None = None) -> None:
     """開跑前核這一場的家族與固定材料候選都在替身訓練過的範圍裡；不在就拋 :class:`SurrogateNotTrainedOn`（點名哪一個、哪一格）。
 
     ``training`` 是替身旁的訓練說明（``surrogate.npz`` 同資料夾的 ``training.json``）；``fixed`` 是這一場准用清單的固定材料候選；
     ``reachable`` 是這一場走得到的家族（:func:`reachable_families`），給了就只核那幾個，沒給核全部（建模進格子前那一次）；
-    ``fixed_presets`` 是固定面固定成的構造代號（命令列 ``--fixed-surface`` 的值），屬於家族的那幾份本身也要在訓練範圍裡。"""
-    fixed_presets = tuple(fixed_presets)
+    ``fixed_surfaces`` 是固定面（展開到面片）→ 固定成的構造代號（命令列 ``--fixed-surface``）：屬於家族的那幾份本身也要在
+    訓練範圍裡，不屬於家族的要訓練真的在那幾片放過（:func:`_fixed_surface_problems`）。"""
+    fixed_surfaces = dict(fixed_surfaces or {})
+    fixed_presets = tuple(fixed_surfaces.values())
     trained = read_coverage(training)
     wanted = [row for row in family_coverage(materials.settings, materials.presets, reachable=True)
               if reachable is None or row.id in reachable]
@@ -359,7 +386,8 @@ def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[Fix
                                   load_construction_presets(config_path("construction_presets.toml")))
         extra = (_problems(wanted, product, materials.settings.export.min_cavity_m) + _member_problems(materials.settings, materials.presets, reachable)
                  + _fixed_problems(fixed, ())
-                 + _fixed_preset_problems(materials.settings, materials.presets, fixed_presets, product))
+                 + _fixed_preset_problems(materials.settings, materials.presets, fixed_presets, product)
+                 + _fixed_surface_problems(materials.settings, fixed_surfaces, ()))
         if not extra:
             # 舊替身當作照產品設定檔家族訓練過：這一場只把產品家族收窄或拿掉幾個（照 v2 同一條「相同或更窄」），照舊收下。
             return
@@ -367,6 +395,7 @@ def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[Fix
                                     f"只用產品設定檔的家族訓練過），這一場{'；'.join(extra)}")
     problems = (_problems(wanted, trained.families, materials.settings.export.min_cavity_m) + _member_problems(materials.settings, materials.presets, reachable)
                 + _fixed_problems(fixed, trained.fixed)
-                + _fixed_preset_problems(materials.settings, materials.presets, fixed_presets, trained.families))
+                + _fixed_preset_problems(materials.settings, materials.presets, fixed_presets, trained.families)
+                + _fixed_surface_problems(materials.settings, fixed_surfaces, trained.fixed))
     if problems:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")

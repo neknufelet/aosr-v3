@@ -26,7 +26,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -299,11 +299,11 @@ def plan_reachable(plan: SearchPlan, settings: MaterialGradientSettings) -> froz
 
 
 def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[FixedTarget, ...],
-                 reachable: frozenset[str], fixed_presets: tuple[str, ...] = ()) -> str | None:
+                 reachable: frozenset[str], fixed_surfaces: Mapping[str, str] | None = None) -> str | None:
     """這一場走得到的家族（``reachable``）或固定材料候選超出替身訓練過的就回拒收原因（跟命令列開跑同一支 ``check_covers``；
     網頁先講，不等背景開跑才失敗）。"""
     try:
-        check_covers(surrogate.parent / TRAINING_FILE, materials, fixed, reachable=reachable, fixed_presets=fixed_presets)
+        check_covers(surrogate.parent / TRAINING_FILE, materials, fixed, reachable=reachable, fixed_surfaces=fixed_surfaces)
     except SurrogateNotTrainedOn as error:
         return str(error)
     return None
@@ -650,7 +650,7 @@ class GradientJobs:
         missing = missing_parts(path)
         fixed = plan_fixed(plan, materials, entries)
         refused = None if missing else (_not_trained(path, materials, fixed, plan_reachable(plan, materials.settings),
-                                                              tuple(plan.fixed_surfaces.values()))
+                                                              plan.fixed_surfaces)
                                         or _unchecked(path, plan, scheme, fixed))
         with self.lock:
             busy = self.active_job()
@@ -689,7 +689,7 @@ class GradientJobs:
         surrogate = self._surrogate(scheme)
         fixed = plan_fixed(plan, materials, entries)
         refused = (_not_trained(surrogate, materials, fixed, plan_reachable(plan, materials.settings),
-                                  tuple(plan.fixed_surfaces.values()))
+                                  plan.fixed_surfaces)
                    or _unchecked(surrogate, plan, scheme, fixed))
         if refused is not None:
             raise NeedsSurrogate(refused, surrogate.parent)
