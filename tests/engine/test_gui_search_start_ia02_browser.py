@@ -5,10 +5,12 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import cast
 
-from playwright.sync_api import Browser, Route, expect
+from playwright.sync_api import Browser, Page, Route, TimeoutError as PlaywrightTimeoutError, expect
 
 from aosr.gui.input_setup import default_furniture
 from aosr.gui.params_view import advanced_default
@@ -250,6 +252,26 @@ def test_a_scheme_that_fails_to_load_does_not_leave_the_old_cloud_editable(brows
         _clean(page, watched.page_errors)
 
 
+def _request_trail(page: Page) -> list[str]:
+    """這一頁每個請求出發、回來、斷掉的時間與狀態（秒，從這一刻算），紅的時候印出來看卡在哪一個。"""
+    start, trail = time.monotonic(), []
+    def note(mark: str, method: str, url: str, status: object = "") -> None:
+        trail.append(f"{time.monotonic() - start:6.2f} {mark} {method} {urlsplit(url).path} {status}".rstrip())
+    page.on("request", lambda request: note("→", request.method, request.url))
+    page.on("response", lambda response: note("←", response.request.method, response.url, response.status))
+    page.on("requestfailed", lambda request: note("✕", request.method, request.url, request.failure))
+    return trail
+
+
+def _saves_done(page: Page, trail: list[str]) -> None:
+    """等排著的天雲存檔全部做完；等不到就連同請求紀錄與兩行訊息一起紅（#1510 雲端紅過一次 30 秒，本機重現不出來）。"""
+    try:
+        page.wait_for_function("window.pendingSaves() === null")
+    except PlaywrightTimeoutError as error:
+        said = page.evaluate("['cloud-message', 'scheme-message'].map(id => document.getElementById(id)?.textContent)")
+        raise AssertionError(f"排著的存檔沒做完；訊息：{said}\n" + "\n".join(trail)) from error
+
+
 def test_an_edit_queued_while_the_reread_after_a_save_fails_is_still_saved(browser: Browser, tmp_path: Path) -> None:
     """審查（12-02 Fable 第 1 條）：存好第一筆之後重讀同一份方案失敗（伺服器回 500），排在後面的那一筆照樣要存回這一份；
     讀失敗只在換讀別份方案時才把天雲那一塊收起來，重讀同一份失敗不准順手把排著的改動丟掉。"""
@@ -260,6 +282,7 @@ def test_an_edit_queued_while_the_reread_after_a_save_fails_is_still_saved(brows
         page.click("#cloud-on")
         expect(page.locator("#cloud-message")).to_have_text("已存")
         page.wait_for_load_state("networkidle")
+        trail = _request_trail(page)
         put: list[str] = []
         held: list[Route] = []
         page.on("request", lambda request: put.append(request.url) if request.method == "PUT" else None)
@@ -276,7 +299,7 @@ def test_an_edit_queued_while_the_reread_after_a_save_fails_is_still_saved(brows
         page.locator("#cloud-gap").dispatch_event("change")
         held[0].fulfill(status=500, json={"error": "重讀失敗"})
         page.unroute(f"**/api/search-jobs/schemes/{NAME}")
-        page.wait_for_function("window.pendingSaves() === null")
+        _saves_done(page, trail)
         cloud = next(item for item in json.loads(path.read_text(encoding="utf-8"))["furniture"] if item["kind"] == "ceiling_cloud")
         assert abs(cloud["height_m"] - 0.08) < 1e-9 and abs(cloud["placement"]["bottom_center_m"][2] - (ROOM["Lz"] - 0.25)) < 1e-9, cloud
         # 瀏覽器自己把那一次 500 記成一行主控台錯誤；只准有這一行。
