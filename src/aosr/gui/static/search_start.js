@@ -19,6 +19,8 @@ const rangeLink = "";
 let facts = null;
 window.searchFacts = () => facts;  // 02 的平面圖（search_plan.js）讀房間與主位
 window.searchSchemeName = () => (facts ? schemeId : null);  // 方案檔的名字（頂列與天雲照這個讀、存）
+// 右欄改了要存回哪一份：重讀方案的路上（還不知道讀回來的是不是同一份）照畫面上那一份，不丟掉那一下（雲端 verify 抓到的天雲兩格接著改）。
+window.searchEditTarget = () => (facts ? schemeId : loadedScheme);
 window.searchMinDistance = () => advancedDefaults?.["room_search.min_distance_m"];  // 平面圖拖框的最近距離
 let previous = [];
 // 最後一次預覽成功送出的設定（JSON 字串）與它是哪一份方案的：開始只把這一份送到那一份方案；
