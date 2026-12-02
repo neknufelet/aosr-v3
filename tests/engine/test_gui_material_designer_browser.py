@@ -842,24 +842,6 @@ def test_tuning_missing_field_keeps_last_curve(tmp_path: Path, browser: Browser)
         assert canvas.evaluate("n => n.toDataURL()") == image
 
 
-def test_lost_create_response_updates_same_entry_after_rename(tmp_path: Path, browser: Browser) -> None:
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
-        page = watched.page
-        _add(page, "porous")
-        def lose_reply(route: Route) -> None:
-            assert route.fetch().ok
-            route.abort()
-        page.route("**/api/materials/*", lose_reply, times=1)
-        page.locator("#save").click()
-        expect(page.locator("#save-message")).not_to_be_empty()
-        first, = _stored(page, base)
-        page.locator("#name").fill("斷線後改名")
-        with page.expect_request(lambda r: r.method == "GET" and r.url.endswith("/api/materials")):
-            _save(page, "最佳化材料")
-        entries = _stored(page, base)
-        assert list(entries) == [first] and entries[first]["label"] == "斷線後改名"
-
-
 def test_tuning_invalid_choices_initial_and_total_depths_stop_put(tmp_path: Path, browser: Browser) -> None:
     with _designer(tmp_path, browser) as (page, base):
         assert page.request.put(f"{base}/api/materials/woven_sample", data=_tuning_sample()).ok

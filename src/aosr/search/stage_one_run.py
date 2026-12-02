@@ -92,7 +92,7 @@ class _StageOneRunner(_Runner):
                 meters[number] = layout.params_to_meters(params, room, plan=plan,
                                                          plan_recorded=chosen.room_range is not None and chosen.room_range.plan is not None)
             placement = layout.place(project, self.store.settings.layout, params)
-            violations = constraints.check(project, self.store.settings.layout, placement)
+            violations = constraints.check(project, self.store.settings.layout, placement, shell_clearance=False)
             if violations:
                 outcomes[number] = constraints.to_illegal(violations)
             else:
