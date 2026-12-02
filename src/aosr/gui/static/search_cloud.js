@@ -107,7 +107,7 @@ async function save(next) {
 
 let waiting = 0;  // 排著還沒做完的改動件數
 const later = (task, where = "cloud-message") => {
-  const name = window.searchSchemeName();
+  const name = window.searchEditTarget?.() ?? window.searchSchemeName();
   waiting += 1;
   drawModes();
   lastFailed = false;  // 只看這一批排著的有沒有存成，不讓更早的一次失敗擋住
@@ -169,7 +169,7 @@ function pickPosture(name) {
   if (window.searchStarting?.() || waiting) return;
   if (window.searchFacts?.()?.posture === name) { window.searchRangesFollowMode?.(); return; }  // 亮著的：範圍放回模式預設，不動方案
   if (!documentNow) return;
-  const scheme = window.searchSchemeName();
+  const scheme = window.searchEditTarget?.() ?? window.searchSchemeName();
   window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
     if (!documentNow) return;

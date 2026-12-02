@@ -574,3 +574,41 @@ def test_an_old_read_left_hanging_does_not_hold_the_buttons_once_the_newest_read
         page.wait_for_timeout(300)
         _shows(page, "聆聽模式", LISTENING)
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_cloud_edit_made_while_the_page_rereads_the_room_is_still_saved(browser: Browser, tmp_path: Path) -> None:
+    """雲端 verify 抓到的不穩（天雲兩格接著改）：厚度存好、頁面重讀方案還沒回來時改下緣離天花——那一下不准因為
+    「正在讀、還不知道是哪一份」被丟掉；存回正在看的這一份。"""
+    data_dir = _data(tmp_path)
+    reads: list[Route] = []
+
+    def cloud() -> Record:
+        furniture = cast(list[Record], _stored(data_dir).get("furniture") or [])
+        item, = [entry for entry in furniture if entry["kind"] == "ceiling_cloud"]
+        return item
+
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.click("#cloud-on")
+        _settled(page)
+        seen: list[str] = []
+
+        def hold_first(route: Route) -> None:
+            if not seen:
+                seen.append(route.request.url)
+                reads.append(route)
+            else:
+                route.continue_()
+
+        page.route(f"**/api/search-jobs/schemes/{NAME}", hold_first)
+        page.fill("#cloud-thick", "8")
+        page.locator("#cloud-thick").dispatch_event("change")
+        _wait_for(page, cast(list[object], reads))  # 厚度存好了，重讀方案扣在路上
+        page.fill("#cloud-gap", "25")
+        page.locator("#cloud-gap").dispatch_event("change")
+        reads.pop().continue_()
+        _settled(page)
+        placement = cast(Record, cloud()["placement"])
+        assert cloud()["height_m"] == 0.08
+        assert abs(cast(list[float], placement["bottom_center_m"])[2] - 2.75) < 1e-9
+        _clean(page, watched.page_errors + watched.console_errors)
