@@ -124,13 +124,16 @@ async def _archive_round_trip(tmp_path: Path, client: httpx.AsyncClient) -> None
     saved = design.read_bytes()
     preview = (await client.get(f"/api/schemes/{NAME}/archive-preview")).json()
     assert f"designs/{NAME}.json" in preview["paths"]
+    places = tmp_path / "designs" / "places" / f"{NAME}.json"
+    stamped = places.read_bytes()  # 分區位置跟著設計設定一起搬（第十二批第 16 條）
+    assert f"designs/places/{NAME}.json" in preview["paths"]
     archived = await client.post(f"/api/schemes/{NAME}/archive", json={})
     assert archived.status_code == 200, archived.text
-    assert not design.exists()
+    assert not design.exists() and not places.exists()
     assert (await client.get(f"/api/designs/{NAME}")).status_code == 404
     restored = await client.post(f"/api/archive/packages/{archived.json()['package_id']}/restore", json={})
     assert restored.status_code == 200, restored.text
-    assert design.read_bytes() == saved
+    assert design.read_bytes() == saved and places.read_bytes() == stamped
     again = await client.post(f"/api/schemes/{NAME}/archive", json={})
     package = again.json()["package_id"]
     assert (tmp_path / "archive" / "packages" / package / "designs" / f"{NAME}.json").read_bytes() == saved
@@ -222,7 +225,7 @@ async def _folded(tmp_path: Path, client: httpx.AsyncClient) -> None:
 
 
 def test_a_design_file_written_for_another_scheme_is_neither_used_nor_written_through(tmp_path: Path) -> None:
-    """Astra 補審 #1087（第十二批第 17 條）：designs/zoned.json 內文寫的是另一份方案（other）的設計；修前讀 zoned 照用
+    """Astra 補審 #1087（第十二批第 17 條）：方案 zoned 的設計設定檔內文寫的是另一份方案（other）的設計；修前讀 zoned 照用
     other 的做法，指原方案時還照檔內代號寫回、蓋掉 other 自己的設計。現在讀與寫都拒收，other 的設計一個位元組都不動。"""
     _run(tmp_path, lambda client: _crossed_file(tmp_path, client))
 
@@ -242,3 +245,41 @@ async def _crossed_file(tmp_path: Path, client: httpx.AsyncClient) -> None:
     pointed = await client.post(f"/api/gradient/schemes/{NAME}/baseline", json={"original_scheme_id": "before"})
     assert pointed.status_code >= 400, pointed.text
     assert others.read_bytes() == before
+
+
+def test_a_zone_recut_to_another_place_does_not_inherit_the_old_settings(tmp_path: Path) -> None:
+    """Astra 補審 #1087（第十二批第 16 條）：自動補滿的代號每次重切都重編，同名的區可能換到牆上別處。方案已存、做法還沒跟著
+    重存（或第二步失敗）時，修前舊做法（交給搜尋）照名字套到位置完全不同的那一區；現在列成對不上、開跑擋下，設計設定檔位元組不變。
+    只改原方案那一格不替舊做法蓋上新切法；網頁照這一刻的切法重存一次才放行。"""
+    _run(tmp_path, lambda client: _recut(tmp_path, client))
+
+
+async def _recut(tmp_path: Path, client: httpx.AsyncClient) -> None:
+    document = rectangle_document()
+    _write_scheme(tmp_path, document)
+    (tmp_path / "schemes" / "before.json").write_text(
+        Scheme.model_validate(rectangle_document() | {"scheme_id": "before"}).model_dump_json())
+    body = _design({"ceiling": {"r1_c1": {"mode": "search"}}, "floor": {"whole_wall": {"mode": "keep_original"}}})
+    assert (await client.put(f"/api/designs/{NAME}", json=body)).status_code == 200
+    saved = (tmp_path / "designs" / f"{NAME}.json").read_bytes()
+    assert "u_m" not in saved.decode() and "places" not in saved.decode()  # 設計設定檔照舊：位置另存，不寫進這一份
+    zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])[NEW])["ceiling"]
+    first, second = (next(zone for zone in zones if zone["id"] == key) for key in ("r1_c0", "r1_c1"))
+    first["u_m"], second["u_m"] = second["u_m"], first["u_m"]  # 同名的兩區換了位置：方案存了，做法還是舊的
+    _write_scheme(tmp_path, document)
+    moved = "設計設定的 ceiling 分區 r1_c1 是在牆上另一個位置存的（重新切過區），做法不套到現在這一區"
+    read = (await client.get(f"/api/designs/{NAME}")).json()
+    assert read["problems"] == [moved]
+    # 網頁拿到的沒有那一區的舊做法（照預設固定），其餘照舊。
+    assert "r1_c1" not in read["design"]["zones"]["ceiling"] and read["modes"]["ceiling"]["r1_c1"] == "fixed"
+    assert read["design"]["zones"]["floor"] == {"whole_wall": {"mode": "keep_original"}}
+    planned = await client.post(f"/api/gradient/schemes/{NAME}/plan", json={})
+    assert planned.status_code == 400 and moved in planned.text, planned.text
+    pointed = await client.post(f"/api/gradient/schemes/{NAME}/baseline", json={"original_scheme_id": "before"})
+    assert pointed.status_code == 200, pointed.text
+    assert (await client.get(f"/api/designs/{NAME}")).json()["problems"] == [moved]
+    again = await client.put(f"/api/designs/{NAME}", json=read["design"])  # 網頁照它拿到的存回去：舊做法不跟著回來
+    assert again.status_code == 200, again.text
+    after = (await client.get(f"/api/designs/{NAME}")).json()
+    assert after["problems"] == [] and after["modes"]["ceiling"]["r1_c1"] == "fixed"
+    assert "search" not in (tmp_path / "designs" / f"{NAME}.json").read_text(encoding="utf-8")
