@@ -14,14 +14,17 @@
   <script src="/static/room_model_high.js" defer></script>
 </head>
 <body class="app">
-<div class="app-cols">
-  <aside class="app-left">
-    <h6>模型檔</h6>
-    <label class="file">Rhino 檔 <input id="file" type="file" accept=".3dm"></label>
+<!-- 圖永遠在左、設定永遠在右（KKT 12-01）：跟 01 同一個排法，按「自訂」過來不換邊。設定先寫：窄螢幕排成一欄時上傳在最上面，鍵盤順序跟畫面一樣。 -->
+<div class="app-cols rm-cols">
+  <aside class="app-right rm-settings" aria-label="這間房">
+    <h3 class="group-title">房間</h3>
+    <div class="room-shape"><span class="seg" role="group" aria-label="房型"><a href="/" id="shape-box">長方形</a><button type="button" disabled title="之後加">梯形</button><button type="button" aria-pressed="true">自訂</button></span></div>
+    <div class="rm-file"><span class="k">Rhino 檔</span><span id="file-name" class="rm-file-name">還沒選</span>
+      <label class="rm-upload" for="file">上傳</label><input id="file" type="file" accept=".3dm" aria-label="上傳 Rhino 檔（.3dm）"></div>
     <p id="state" aria-live="polite"></p>
     <section id="model" hidden>
       <ul id="problems" class="problems"></ul>
-      <h6>圖層 → 材料</h6>
+      <h3 class="group-title">圖層 → 材料</h3>
       <table><thead><tr><th>圖層</th><th>面積 m²</th><th>材料</th></tr></thead><tbody id="layers"></tbody></table>
       <div class="actions"><button id="run" type="button" class="primary">算低頻</button><button id="run-high" type="button" disabled>算高音</button></div>
     </section>
