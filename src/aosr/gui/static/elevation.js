@@ -239,6 +239,12 @@ function cutZoneLabel(surface, wall) {
   return `${label.numberText}（${face === wall ? "" : wallNames[face] + " "}${label.name}）`;
 }
 
+// 切牆時一起送每一區記的做法：框外重補時做法不同的兩區不併成一塊（Astra 再審 #1473 r1-2：修前併了，一角的做法跟上限掉了）。
+// 只送有記做法的那幾面；一面都沒有就不送，請求跟以前逐位相同。
+function cutZoneSettings() {
+  const walls = Object.entries(zoneDesign?.zones ?? {}).filter(([, zones]) => zones && Object.keys(zones).length);
+  return walls.length ? Object.fromEntries(walls) : null;
+}
 async function applyCut(wall, boxes, done, mirror, repairing) {
   if (measuredDrafts[wall]) { note(`${wallNames[wall]}有還沒套用的實測阻抗草稿：先套用或取消，再切這一面`, "notice"); return; }
   const draft = wallDocument();
@@ -247,6 +253,8 @@ async function applyCut(wall, boxes, done, mirror, repairing) {
   document.querySelector("main").inert = true;
   let data, changedWalls, message = "", kind = "ok", fields = "", repairBefore = null;
   const payload = {scheme: draft, wall, boxes};
+  const settings = cutZoneSettings();
+  if (settings) payload.zone_settings = settings;
   if (mirror) payload.mirror = {...mirror, protected_walls: Object.keys(measuredDrafts)};
   if (mirror?.before && !mirror.complete) payload.mirror.previous_pair = previousPair(wall, mirror.before.id);
   try {
@@ -454,7 +462,8 @@ function drawMirrorPreview(svg, wall, g, mirror, reason) {
 // 每次拖曳只取一次草稿，一次最多一個請求。等待時的新落點取代舊的；放開、取消或換圖後，舊回覆失效。
 function checkPlacement(scheme, wall, boxes, before, after, complete = false) {
   const mirror = {before, after, complete, protected_walls: Object.keys(measuredDrafts)};
-  return api("/api/zone-mirror-check", "POST", {scheme, wall, boxes, mirror});
+  const settings = cutZoneSettings();
+  return api("/api/zone-mirror-check", "POST", {scheme, wall, boxes, mirror, ...(settings ? {zone_settings: settings} : {})});
 }
 function mirrorPreview(svg, wall, g, before = null) {
   let draft, others, latest, checking = false;

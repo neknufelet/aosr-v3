@@ -67,3 +67,27 @@ def test_a_recovered_create_renamed_after_another_tab_changed_it_is_refused(tmp_
             assert entries[first]["label"] == "另一分頁改的"
         else:
             assert first not in entries, "刪掉的那一筆被建回來了"
+
+
+def test_a_lost_create_deleted_elsewhere_is_not_silently_created_again(tmp_path: Path, browser: Browser) -> None:
+    """Astra 補審 #1472 r1-5（12-02）：新增寫進去了、回覆丟了；另一分頁在這一頁再按儲存之前就把它刪了。修前核對找不到那一筆，
+    照新增送出、把別分頁剛刪的建回來。現在分不出「沒寫進去」還是「被刪了」就照講、不送；人再按一次儲存才建。"""
+    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
+        page = watched.page
+        _add(page, "porous")
+
+        def lose_reply(route: Route) -> None:
+            assert route.fetch().ok
+            route.abort()
+
+        page.route("**/api/materials/*", lose_reply, times=1)
+        page.locator("#save").click()
+        expect(page.locator("#save-message")).not_to_be_empty()
+        first, = _stored(page, base)
+        assert page.request.post(f"{base}/api/materials/{first}/delete", data={}).ok
+        page.locator("#name").fill("斷線後改名")
+        page.locator("#save").click()
+        expect(page.locator("#save-message")).to_contain_text("可能沒存進去，也可能別的分頁刪掉了")
+        assert _stored(page, base) == {}, "別分頁刪掉的那一筆被默默建回來了"
+        _save(page, "最佳化材料")
+        assert [entry["label"] for entry in _stored(page, base).values()] == ["斷線後改名"]
