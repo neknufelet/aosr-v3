@@ -75,3 +75,23 @@ def test_web_preview_shows_the_default_the_build_will_use(tmp_path: Path, plan_r
     assert isinstance(defaults, dict)
     assert defaults["stop_residual"] == build_settings(case, max_full_solves=None, stop_residual=None).stop_residual
     assert defaults["stop_residual"] == (1e-4 if plan_room else 1e-3)
+
+
+@pytest.mark.parametrize("plan_room", [False, True])
+def test_build_opening_writes_the_room_default_into_progress_and_settings(tmp_path: Path, plan_room: bool) -> None:
+    """抓：命令列開建那一步沒走 ``build_settings``（切角房間照長方體那一格建），或進度檔記的不是實際用的那一格
+    （網頁照進度檔印這一份用的停止殘差）。只開建、不算。"""
+    from aosr.gradient import surrogate_build
+    from aosr.gradient.surrogate_files import PROGRESS_FILE, SurrogateProgress
+
+    case = _plan() if plan_room else scheme()
+    path = tmp_path / "scheme.json"
+    path.write_text(case.model_dump_json(), encoding="utf-8")
+    args = surrogate_build._parser().parse_args([
+        "--scheme", str(path), "--work", str(tmp_path / "work"), "--slot", str(tmp_path / "slot"),
+        "--capabilities", str(config_path("capabilities.toml"))])
+    job = surrogate_build._open(args)
+    expected = 1e-4 if plan_room else 1e-3
+    assert job.settings.stop_residual == expected
+    written = SurrogateProgress.model_validate_json((tmp_path / "work" / PROGRESS_FILE).read_text(encoding="utf-8"))
+    assert written.stop_residual == expected
