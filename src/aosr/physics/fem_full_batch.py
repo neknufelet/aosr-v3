@@ -7,13 +7,12 @@ import threading
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures import process as futures_process
 from contextlib import ExitStack, contextmanager
 from functools import partial
 from itertools import islice
 from multiprocessing.synchronize import Event
 from types import TracebackType
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -81,34 +80,6 @@ def _spawn_initialize(factory: Callable[[], object], gate: Event, parent_pid: in
     _WORKER_SLOT = factory()
 
 
-class _LockedWakeup(futures_process._ThreadWakeup):
-    """工人池的喚醒管道，關與寫同一把鎖（Python 3.12.3 的標準庫沒有這把鎖）。
-
-    出錯不等工人時，行程結束的 _python_exit 不拿鎖就寫這條管道，管理緒同時把它關掉，
-    就寫到已關的管道（Bad file descriptor）；例外打斷結束流程，管理緒拿著 shutdown_lock 被丟下，
-    執行器被回收時 weakref_cb 等那把鎖，整個行程卡死不退。關與寫同一把鎖就撞不到。
-    """
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._guard = threading.Lock()
-
-    def close(self) -> None:
-        with self._guard:
-            super().close()
-
-    def wakeup(self) -> None:
-        with self._guard:
-            super().wakeup()
-
-
-def _lock_wakeup(pool: ProcessPoolExecutor) -> None:
-    """在管理緒啟動（第一次 submit）之前把喚醒管道換成上鎖的那一種；執行器裡別處也拿著同一個物件，所以換類別不換物件。"""
-    wakeup = pool._executor_manager_thread_wakeup
-    wakeup.__class__ = _LockedWakeup
-    cast(_LockedWakeup, wakeup)._guard = threading.Lock()
-
-
 @contextmanager
 def spawn_pool(workers: int, *, factory: Callable[[], object]) -> Iterator[ProcessPoolExecutor]:
     """以 spawn（獨立啟動）開工人；工人跟父行程同一份環境，這裡不讀寫環境。
@@ -117,14 +88,12 @@ def spawn_pool(workers: int, *, factory: Callable[[], object]) -> Iterator[Proce
     JAX 兩格與 CPU 三格也直接繼承。工人區域槽只在工人行程裡被設。
     執行器以原例外傳回工作錯誤，不重試；正常等待回收，出錯取消可取消的未開始工作並回傳。
     正在算的工作不會被中斷，可能在背景算完；錯誤返回不代表工人已全部收回。
-    出錯不等工人就回傳，所以喚醒管道要上鎖，行程隨後結束才不會卡死（見 _LockedWakeup）。
     """
     checked_workers(workers)
     context = multiprocessing.get_context("spawn")
     gate = context.Event()
     pool = ProcessPoolExecutor(max_workers=workers, mp_context=context,
                                initializer=partial(_spawn_initialize, factory, gate, os.getpid()))
-    _lock_wakeup(pool)
     try:
         try:
             ready = [pool.submit(_spawn_ready) for _ in range(workers)]

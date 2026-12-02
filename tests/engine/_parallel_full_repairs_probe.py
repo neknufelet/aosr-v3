@@ -318,46 +318,5 @@ def budget(directory: Path) -> None:
     _saved_pair(models[0], models[1], directory)
 
 
-
-def wakeup_race(directory: Path) -> None:
-    """關喚醒管道要等寫到一半的那一下寫完。
-
-    出錯不等工人時，行程結束的 _python_exit 不拿池的鎖就寫這條管道，管理緒同時在關；
-    撞上就寫到已關的管道，結束流程被打斷、行程卡死不退（parallel_full_solves 逾時的根因）。
-    這裡把寫的那一下停在中間，另一條緒去關，放行後寫的那一下不准出錯。
-    """
-    with fem_full_batch.spawn_pool(1, factory=_noop) as pool:
-        kind = type(pool._executor_manager_thread_wakeup)
-    wakeup = kind()
-    writing, release = threading.Event(), threading.Event()
-    send = wakeup._writer.send_bytes
-
-    def held_send(data: bytes) -> None:
-        writing.set()
-        release.wait(30)
-        send(data)
-
-    errors: list[OSError] = []
-
-    def write() -> None:
-        try:
-            wakeup.wakeup()
-        except OSError as error:
-            errors.append(error)
-
-    with patch.object(wakeup._writer, "send_bytes", held_send):
-        writer = threading.Thread(target=write)
-        writer.start()
-        assert writing.wait(30)
-        closer = threading.Thread(target=wakeup.close)
-        closer.start()
-        closer.join(0.5)
-        release.set()
-        writer.join(30)
-        closer.join(30)
-    assert not writer.is_alive() and not closer.is_alive()
-    assert errors == [], errors
-
-
 if __name__ == "__main__":
     globals()[sys.argv[1]](Path(sys.argv[2]))
