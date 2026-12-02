@@ -37,8 +37,11 @@ function sameAsEntry(entry, material) {
   return sameMaterial(filled(chosen), material) || sameMaterial(chosen, material);
 }
 // 一面的初始材質（沒圈的地方是什麼）：整面一區就是那一區；切了區的面取沒圈、交給搜尋的那一區，再來是貼上去那幾層背後的牆。
+// 門窗那幾區不算（加了門之後前牆那一列寫成「實心木門」，換前牆材質還會把門一起換掉）；整面都是門窗才退回全部。
 function wallBase(wall) {
-  const zones = zoneList(wall);
+  const all = zoneList(wall);
+  const walls = all.filter(zone => !isOpening(zoneLibraryMatch(zone.material, wall, zoneKey(zone)) ?? {label: ""}));
+  const zones = walls.length ? walls : all;
   const under = (material) => material.kind === "mounted_on_wall" ? material.wall : material;
   if (zones.length === 1) return under(zones[0].material);
   const plain = zones.find(zone => ["keep_original", "search"].includes(zoneSetting(wall, zoneKey(zone)).mode));
@@ -138,6 +141,9 @@ function overlaps(a, b) {
   return a.u_m[0] < b.u_m[1] - 1e-9 && a.u_m[1] > b.u_m[0] + 1e-9 && a.v_m[0] < b.v_m[1] - 1e-9 && a.v_m[1] > b.v_m[0] + 1e-9;
 }
 let openingNote = "";
+// 牆面圖（opening_elevation.js）現在看哪一面、選中哪一個門窗（{wall, id}）；右欄只露選中那一個的格子。
+let openingWall = null, openingPicked = null;
+const frontWall = () => SIDE_WALLS.find(item => wallNames[item] === "前牆") ?? SIDE_WALLS[0];
 function openingSaid(text) {
   openingNote = text;
   const line = byId("initial-openings-note");
@@ -193,6 +199,7 @@ async function moveOpening(wall, id, place) {
 async function removeOpening(wall, id) {
   if (!await idle()) return false;
   openingSaid("");
+  if (openingPicked?.wall === wall && openingPicked.id === id) openingPicked = null;
   await cutOpening(wall, cuts().drawnBoxes(wall).filter(item => item.id !== id));
   renderInitialMaterials();
 }
@@ -214,7 +221,8 @@ async function addOpening(wall, entry) {
   const {box, problem} = tries.find(item => item.box) ?? tries[0];
   if (problem) { openingSaid(problem); return; }
   openingSaid("");
-  await cutOpening(wall, carved(wall, box), {id, entry});
+  // 加好就在牆面圖上選中它，接著直接拖。
+  if (await cutOpening(wall, carved(wall, box), {id, entry})) { openingWall = wall; openingPicked = {wall, id}; }
   renderInitialMaterials();
 }
 function field(text, value, onchange) {
@@ -235,7 +243,10 @@ function select(options, chosen, onchange, name) {
 function openingsEditor() {
   const box = document.createElement("div");
   box.className = "initial-pick initial-openings"; box.setAttribute("role", "group"); box.setAttribute("aria-label", "門窗");
-  for (const {wall, zone, entry} of openings()) {
+  const all = openings();
+  if (openingPicked && !all.some(item => item.wall === openingPicked.wall && item.zone.id === openingPicked.id)) openingPicked = null;
+  for (const {wall, zone, entry} of all) {
+    if (openingPicked?.wall !== wall || openingPicked.id !== zone.id) continue;
     const line = document.createElement("div");
     line.className = "initial-opening"; line.dataset.wall = wall; line.dataset.zone = zone.id;
     const place = openingPlace(wall, zone);
@@ -257,14 +268,20 @@ function openingsEditor() {
   }
   const add = document.createElement("div");
   add.className = "initial-opening-add";
-  let wall = SIDE_WALLS.find(item => wallNames[item] === "前牆") ?? SIDE_WALLS[0];
+  let wall = openingWall ?? frontWall();
   const kinds = () => openingChoices(wall);
   const kindPick = select(kinds().map(item => [item.id, shortName(item.label)]), kinds()[0]?.id, () => {}, "加哪一種");
-  const wallPick = select(SIDE_WALLS.map(item => [item, wallNames[item]]), wall, value => { wall = value; }, "加在哪面牆");
+  // 加在哪面牆跟著牆面圖看的那一面；換了這裡，牆面圖也換過去。
+  const wallPick = select(SIDE_WALLS.map(item => [item, wallNames[item]]), wall, value => { wall = value; openingWall = value; window.drawOpeningWall?.(); }, "加在哪面牆");
   const go = document.createElement("button");
   go.type = "button"; go.textContent = "加一個"; go.id = "initial-opening-add";
   go.onclick = () => action(() => addOpening(wall, libraryEntry(kindPick.value)));
   add.append(wallPick, kindPick, go);
+  if (!openingPicked && all.length) {
+    const hint = document.createElement("p");
+    hint.className = "note"; hint.id = "initial-openings-hint"; hint.textContent = "在牆面圖上點一個門窗就能拖、拉角改大小";
+    box.append(hint);
+  }
   const note = document.createElement("p");
   note.id = "initial-openings-note"; note.setAttribute("aria-live", "polite");
   note.textContent = openingNote; note.className = openingNote ? "notice" : "";
@@ -358,11 +375,29 @@ function renderInitialMaterials() {
   const doors = row("門窗", openingsText(), "");
   doors.dataset.group = "openings";
   doors.setAttribute("aria-expanded", String(opened === "openings"));
-  doors.onclick = () => { opened = opened === "openings" ? null : "openings"; openingSaid(""); renderInitialMaterials(); };
+  doors.onclick = () => {
+    opened = opened === "openings" ? null : "openings"; openingSaid("");
+    // 打開門窗：左邊那一格就地換成牆面圖（老闆 12-01：門窗在這裡加，跑出跟 03 一樣的立面圖）。
+    if (opened === "openings") byId("view-opening-wall")?.click();
+    renderInitialMaterials();
+  };
   box.append(doors);
   if (opened === "openings") box.append(openingsEditor());
+  window.drawOpeningWall?.();
 }
 window.renderInitialMaterials = renderInitialMaterials;
+// 牆面圖（opening_elevation.js）用的門窗：畫面座標（離左、離地、寬、高，公尺）、選取與搬動都走這裡同一條路。
+window.initialOpenings = {
+  wall: () => (SIDE_WALLS.includes(openingWall) ? openingWall : frontWall()),
+  walls: () => [...SIDE_WALLS].sort((a, b) => FACE_ORDER.indexOf(wallNames[a]) - FACE_ORDER.indexOf(wallNames[b])),
+  items: (wall) => openings().filter(item => item.wall === wall)
+    .map(({zone, entry}) => ({id: zone.id, place: openingPlace(wall, zone), door: entry.label.includes("門"), name: shortName(entry.label)})),
+  picked: () => openingPicked,
+  minSide: () => cuts().cutSpec().min_side_m,
+  setWall(wall) { openingWall = wall; if (openingPicked?.wall !== wall) openingPicked = null; renderInitialMaterials(); },
+  select(wall, id) { openingWall = wall; openingPicked = id ? {wall, id} : null; renderInitialMaterials(); },
+  move: (wall, id, place) => action(() => moveOpening(wall, id, place)),
+};
 // 3D 圖上點一面（room3d.js 送來）：那一面的那一列框起來；點空白就放掉。
 window.addEventListener("room3d-face", (event) => {
   picked = event.detail;
