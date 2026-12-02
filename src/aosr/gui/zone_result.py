@@ -22,9 +22,9 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
@@ -41,7 +41,8 @@ from aosr.materials.construction_models import ConstantImpedance, MeasuredImpeda
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.library import BASIS_LABELS, Basis, LibraryEntry, builtin_entries, impedance_basis
 from aosr.physics.report_io import solver_inputs
-from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan, plan_zone_text
+from aosr.geometry.plan_walls import CORNERS
+from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan, plan_limits, plan_zone_text
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
 from aosr.physics.zone_fill import wall_size_m
 from aosr.reporting.compare import compare_results
@@ -207,13 +208,35 @@ def _shape(plan: RoomPlan | None) -> dict[str, object] | None:
     return plan.model_dump(mode="json", exclude={"corner_materials"})
 
 
+def _filled_corners(plan: RoomPlan, room: Room, zones_by_wall: Mapping[str, Sequence[SurfaceZone]],
+                    given: Mapping[CornerName, PlanCornerMaterial] | None) -> dict[CornerName, PlanCornerMaterial]:
+    """有切到的每一面斜牆實際用的材質：自己給了就是它；沒給的跟它那一側的側牆（整面一區）同一種材料與那一區帶的散射。
+
+    原方案常常沒給（斜牆跟側牆走），設計的側牆一分區網頁就把斜牆寫死；基準要補成原方案側牆那一種，不然分了區的側牆旁
+    斜牆沒材質、基準鋪不上去，比「動過沒」也會把寫死成同一種的斜牆當成動過（審查）。側牆分了區、或是實測表（斜牆不收）就不補。"""
+    found: dict[CornerName, PlanCornerMaterial] = dict(given or {})
+    frame = plan.frame(room)
+    cut = {edge.wall for edge in plan.plan_walls(room).edges(plan_limits())} & set(CORNERS)
+    for corner in sorted(cut - set(found)):
+        zones = tuple(zones_by_wall.get(frame.box_wall(corner), ()))
+        if len(zones) == 1 and isinstance(zones[0], WholeWallZone):
+            try:
+                found[cast(CornerName, corner)] = PlanCornerMaterial(material=zones[0].material,
+                                                                     scattering=zones[0].scattering)
+            except ValidationError:
+                continue
+    return found
+
+
 def _baseline_corners(design: Scheme, original: OriginalWalls | None) -> dict[CornerName, PlanCornerMaterial] | None:
     """基準的斜牆：指了原方案就換回原方案的（形狀要一樣，不一樣就拒比）；沒指就跟逐區同一條，構造拆回原牆、不帶散射。"""
     plan = design.scene.plan
     if original is not None:
         if _shape(original.plan) != _shape(plan):
             raise BaselineRefused(f"原方案「{original.scheme_id}」的平面（推牆、切角）跟設計不同，斜牆對不上，原牆鋪不上去")
-        return original.plan.corner_materials if original.plan is not None else None
+        if original.plan is None:
+            return None
+        return _filled_corners(original.plan, original.room_m, original.zones, original.plan.corner_materials)
     if plan is None or plan.corner_materials is None:
         return None
     return {name: PlanCornerMaterial(material=item.material.wall) if isinstance(item.material, MountedOnWall) else item
@@ -225,7 +248,7 @@ def _baseline_scheme(design: Scheme, zones: dict[str, tuple[SurfaceZone, ...]],
                      corners: Mapping[CornerName, PlanCornerMaterial] | None) -> Scheme:
     plan = design.scene.plan
     if plan is not None:
-        plan = plan.model_copy(update={"corner_materials": dict(corners) if corners else None})
+        plan = plan.model_copy(update={"corner_materials": None if corners is None else dict(corners)})
         refused = plan_zone_text(plan, design.scene.room_m, zones)
         if refused is not None:
             raise BaselineRefused(f"原牆基準的斜牆鋪不上去：{refused}")
@@ -272,11 +295,13 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None) -> Ba
     walls = design.scene.scattering_by_wall if original is None else original.scattering_by_wall
     # 切角房的斜牆也換回原牆（Astra 補審第十二批 #1096 第 7 條）：材料或散射不同就算動過。
     corners = _baseline_corners(design, original)
-    designed = design.scene.plan.corner_materials if design.scene.plan is not None else None
+    plan, room = design.scene.plan, design.scene.room_m
+    corner_changed = plan is not None and (_filled_corners(plan, room, design.scene.surface_zones_by_wall, plan.corner_materials)
+                                           != _filled_corners(plan, room, laid_by_wall, corners))
     return Baseline(_baseline_scheme(design, laid_by_wall, walls, corners), tuple(rows),
                     original.scheme_id if original is not None else None,
                     dict(walls or {}) != dict(design.scene.scattering_by_wall or {}),
-                    dict(corners or {}) != dict(designed or {}))
+                    corner_changed)
 
 
 def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Sequence[LibraryEntry]) -> tuple[str, ...]:
@@ -487,7 +512,7 @@ def _change(baseline: float | None, design: float | None) -> tuple[str, Verdict]
 
 
 _Costs = dict[QualityCategory, tuple[float | None, ComparisonIdentity | None]]
-INCOMPARABLE_TEXT = "評分頻帶不同，不能直接比"
+INCOMPARABLE_TEXT = "評分條件不同（例如計入的頻帶），不能直接比"
 
 
 def _side(result: SchemeResult, registry: QualityTargets) -> tuple[_Costs, float | None, CandidateStatus]:
