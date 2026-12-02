@@ -16,6 +16,7 @@ import argparse
 import dataclasses
 import functools
 import hashlib
+import inspect
 import json
 import math
 import shutil
@@ -677,8 +678,15 @@ def test_tampered_ledger_stops_the_resume_with_a_non_zero_exit_error(runs: tuple
     broken = cast(Record, runs[1]["broken"])
     assert broken["error"] == "TieBroken" and broken["is_value_error"] is False
     assert "yL@a" in str(broken["message"]) and "成對" in str(broken["message"])
-    assert str(broken["message"]).startswith("接續起點（帳本前段最後一列）")
+    assert str(broken["message"]).startswith("帳本前段最後一列（重播與接續都從這一點開始）")
     assert broken["ledger_unchanged"] is True and broken["result_written"] is False
+
+
+def test_replay_names_the_last_pre_loop_row(runs: tuple[Path, Record]) -> None:
+    from aosr.gradient.ties import TieBroken
+
+    with pytest.raises(TieBroken, match="帳本前段最後一列（重播與接續都從這一點開始）"):
+        ledger.read_ledger(runs[0] / "tied-broken" / run.LEDGER_FILE)
 
 
 class _PastTheGate(Exception):
@@ -752,6 +760,22 @@ def test_resume_rejects_missing_ties_before_creating_the_first_ledger(
     assert {item.name: item.read_bytes() for item in folder.iterdir() if item.is_file()} == before
 
 
+def test_resume_requires_rebuilt_identity_and_rejects_a_mismatch(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = probe.project(TIES)
+    run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
+    case = probe.problem("zero", TIES)
+    rebuilt = run.GradientProblem(case.designs, case.settings, case.objective, case.header, case.kept,
+                                  case.templates, rebuilt_id=probe.identity())
+    assert rebuilt.rebuilt_id != project.gradient_id
+    monkeypatch.setattr(run, "load_problem", lambda _: rebuilt)
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="搜尋身分不符"):
+        run.resume_search(tmp_path, should_stop=None)
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+    assert inspect.signature(run.GradientProblem).parameters["rebuilt_id"].default is inspect.Parameter.empty
+
+
 def _set_cell(row: Record, names: Sequence[str], name: str, value: float) -> None:
     cast(list[str], row["theta_hex"])[names.index(name)] = value.hex()
 
@@ -796,6 +820,34 @@ def test_template_resume_preserves_partial_round_when_start_breaks_ties(runs: tu
     before = path.read_bytes()
     with pytest.raises(TieBroken, match="成對.*y0@a.*yL@a"):
         _resume_templates(folder, probe.problem("bowl", TIES))
+    assert path.read_bytes() == before, "拒收前截掉了下一輪的快速評分列"
+
+
+def test_template_resume_checks_decision_feasibility_before_truncating(
+        runs: tuple[Path, Record], tmp_path: Path) -> None:
+    folder = tmp_path / "partial-infeasible"
+    probe._cut(runs[0] / "tied", folder, probe._after_first_decision("template_decision"), run.TEMPLATES_FILE)
+    path = folder / run.TEMPLATES_FILE
+    header, _ = templates.read_template_ledger(path)
+    rows = _rows(path)
+    decision = next(row for row in rows if row["phase"] == "template_decision")
+    assert decision["stop_reason"] is None
+    assert rows[-1]["phase"] == "quick_score" and rows[-1]["round"] != decision["round"]
+    case = probe.problem("bowl", TIES)
+    surfaces = tuple((face, preset) for face, preset in cast(list[tuple[str, str | None]], decision["surfaces"]))
+    designs = rounds.designs_for_surfaces(surfaces, case.templates)
+    names = search.design_names(designs)
+    left, right = (f"{face}.layer1.thickness_m" for face in TIES[0])
+    _, upper = search.design_bounds(designs)
+    assert upper[names.index(left)] == upper[names.index(right)]
+    outside = math.nextafter(upper[names.index(left)], math.inf)
+    for row in _chosen_rows(rows, decision):
+        _set_cell(row, names, left, outside)
+        _set_cell(row, names, right, outside)
+    _write_rows(path, header, rows)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="θ 超出盒界"):
+        _resume_templates(folder, case)
     assert path.read_bytes() == before, "拒收前截掉了下一輪的快速評分列"
 
 

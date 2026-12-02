@@ -29,7 +29,7 @@ from aosr.gradient.ties import TieBroken, TieRefused, check_ties_against_start, 
 from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
 from tests.engine import _material_gradient_ties_probe as probe
 from tests.engine.test_material_gradient_ties import (
-    TIES, Record, _aux, _context, _one_ulp_off, _rows, _shared, _snapped, runs as runs,
+    TIES, Record, _aux, _context, _one_ulp_off, _rows, _shared, _snapped, plain as plain, runs as runs,
 )
 
 MIDDLE = probe.MIDDLE_TIES
@@ -234,6 +234,30 @@ def test_tied_template_stop_names_the_swap_and_replays_old_wording(tmp_path: Pat
     assert replayed.stop_reason == old_reason
     assert path.read_bytes() == old_bytes
     assert result.stop_reason == rows[-1].stop_reason == "在本輪已確認的換樣板候選與計算預算內，未找到超過改善門檻的方案"
+
+
+def test_untied_template_ledger_refuses_tied_stop_without_settings(plain: tuple[Path, Record], tmp_path: Path) -> None:
+    header, rows = templates.read_template_ledger(plain[0] / "plain" / run.TEMPLATES_FILE)
+    assert not header.ties and rows[-1].stop_reason == rounds.TEMPLATE_STOP_NO_IMPROVEMENT
+    last = rows[-1].model_copy(update={"stop_reason": rounds.TEMPLATE_STOP_NO_IMPROVEMENT_TIED})
+    path = tmp_path / run.TEMPLATES_FILE
+    lines = [header.model_dump_json(), *(row.model_dump_json() for row in (*rows[:-1], last))]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="不可記停止原因.*換樣板候選"):
+        templates.read_template_ledger(path)
+
+
+def test_template_resume_checks_ties_at_the_origin_of_an_empty_ledger(tmp_path: Path) -> None:
+    case = probe.problem("zero", TIES)
+    header = run.template_header_for(case.header, case.settings, case.kept, base_ledger_sha256="e" * 64)
+    theta = tuple(float(value).hex() for value in _one_ulp_off(_snapped()))
+    origin = templates.TemplateStart(header.initial_surfaces, theta, 0.0, 0.0, (0.0,) * len(search.COMPONENT_NAMES))
+    path = tmp_path / run.TEMPLATES_FILE
+    templates.create_template_ledger(path, header)
+    before = path.read_bytes()
+    with pytest.raises(TieBroken, match="^換樣板接續或開跑的起點：成對"):
+        template_segment.resume_template_rounds(case.templates, path, header, origin)
+    assert path.read_bytes() == before
 
 
 def test_tied_large_finite_gradients_stop_at_the_lower_bound() -> None:

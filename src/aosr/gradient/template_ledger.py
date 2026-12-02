@@ -508,7 +508,7 @@ def _check_round(block: Sequence[TemplateRow], start: TemplateRow | TemplateStar
 
 
 def _check_decision(label: str, parts: _Round, start: TemplateRow | TemplateStart | None, previous_total: int,
-                    is_last: bool) -> TemplateDecision:
+                    is_last: bool, ties: Ties) -> TemplateDecision:
     """決定列跟前面的列一致：快速評分數、候選結果、基準值、交出去的點、求值次數、停止原因與下一輪最壞值。"""
     row = parts.decision
     if row is None or row.decision is None:
@@ -537,13 +537,13 @@ def _check_decision(label: str, parts: _Round, start: TemplateRow | TemplateStar
         parts.baseline, *(segment for _, segment in parts.candidates)) if item)
     if decision.round_evaluations != spent or decision.total_evaluations != previous_total + spent:
         raise ValueError(f"{label}：求值次數跟快速評分數加各段重調記的對不上（或累計沒有逐輪相加）")
-    _check_stop_reason(label, row, decision)
+    _check_stop_reason(label, row, decision, ties)
     if row.stop_reason is not None and not is_last:
         raise ValueError(f"{label}：帶停止原因的決定列必須是整本帳的最後一列")
     return decision
 
 
-def _check_stop_reason(label: str, row: TemplateRow, decision: TemplateDecision) -> None:
+def _check_stop_reason(label: str, row: TemplateRow, decision: TemplateDecision, ties: Ties) -> None:
     """停止原因要跟決定內容對得上：沒開的輪只能是「沒有可換的樣板」（不記下一輪最壞值）或「求值到上限」（記）；
     開了沒接受只能是「未找到超過門檻」；接受了只能沒有、輪數、總時間或求值到上限，沒停與停在求值上限要記下一輪最壞值。"""
     reason, opened = row.stop_reason, decision.quick_count > 0
@@ -551,7 +551,9 @@ def _check_stop_reason(label: str, row: TemplateRow, decision: TemplateDecision)
     if not opened:
         allowed = {TEMPLATE_STOP_NO_ALTERNATIVES: False, TEMPLATE_STOP_MAX_EVALUATIONS: True}
     elif decision.accepted is None:
-        allowed = {TEMPLATE_STOP_NO_IMPROVEMENT: False, TEMPLATE_STOP_NO_IMPROVEMENT_TIED: False}
+        allowed = {TEMPLATE_STOP_NO_IMPROVEMENT: False}
+        if ties:
+            allowed[TEMPLATE_STOP_NO_IMPROVEMENT_TIED] = False
     else:
         allowed = {None: True, TEMPLATE_STOP_MAX_ROUNDS: False, TEMPLATE_STOP_MAX_SECONDS: False,
                    TEMPLATE_STOP_MAX_EVALUATIONS: True}
@@ -633,7 +635,7 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
                              header.max_depths, header.ties)
         if parts.decision is None:
             continue
-        decision = _check_decision(label, parts, previous, total, parts.decision is rows[-1])
+        decision = _check_decision(label, parts, previous, total, parts.decision is rows[-1], header.ties)
         seconds += parts.decision.seconds
         if settings is not None:
             _check_settings(label, parts.decision, decision, total, seconds, settings, header.fixed_surfaces,

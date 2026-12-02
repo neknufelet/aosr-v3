@@ -704,7 +704,7 @@ def check_rows(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRo
         if header.ties:
             where = f"第 {index} 列"
             if row.phase == "retune" and row.stop_reason is not None:
-                where = f"接續起點（帳本前段最後一列）{where}"
+                where = f"帳本前段最後一列（重播與接續都從這一點開始）{where}"
             check_row_ties(header.ties, header.variable_names, row.theta_hex, where)
     _check_segments(rows)
     pre_loop = _check_pre_loop(rows, surface_ids)

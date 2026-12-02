@@ -26,7 +26,7 @@ def _scenario(directory: Path, resume_weight: float) -> dict[str, object]:
     resuming = False
     objectives: list[gradient.ChainObjective] = []
 
-    def load(_: run.GradientProject) -> run.GradientProblem:
+    def load(project: run.GradientProject) -> run.GradientProblem:
         original = synthetic_objective(designs, [0])
         factor = resume_weight if resuming else 1.0
 
@@ -36,7 +36,7 @@ def _scenario(directory: Path, resume_weight: float) -> dict[str, object]:
 
         objectives.append(objective)
         context = _context(settings)._replace(objective_for=lambda _: objective)
-        return run.GradientProblem(designs, settings, objective, header, {}, context)
+        return run.GradientProblem(designs, settings, objective, header, {}, context, rebuilt_id=project.gradient_id)
 
     def after_descent() -> bool:
         path = directory / run.LEDGER_FILE

@@ -325,7 +325,7 @@ class GradientProblem(NamedTuple):
     header: MaterialGradientHeader
     kept: dict[BoundaryKey, SurfaceMaterial]
     templates: TemplateContext
-    rebuilt_id: str | None = None
+    rebuilt_id: str
 
 
 class Layout(Protocol):
@@ -783,8 +783,8 @@ def resume_search(folder: Path, *, should_stop: StopCheck | None) -> GradientRes
     problem = load_problem(project)
 
     def preflight() -> None:
-        rebuilt_id = getattr(problem, "rebuilt_id", None)
-        if rebuilt_id is not None and rebuilt_id != project.gradient_id:
+        rebuilt_id = problem.rebuilt_id
+        if rebuilt_id != project.gradient_id:
             raise ValueError(f"搜尋身分不符：存檔記的是 {project.gradient_id}，按輸入與綁定表重算是 {rebuilt_id}，不接續")
         ensure_start_precision(folder, project, problem)
 

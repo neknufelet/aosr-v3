@@ -175,7 +175,7 @@ def problem(kind: str, ties: Ties = ()) -> run.GradientProblem:
     context = rounds.TemplateContext(setting, run.presets_table(), named_materials(kept), factory,
                                      fixed_surfaces=expanded_fixed_surfaces(FIXED, NAMES), max_depths={}, ties=ties)
     wide: dict[BoundaryKey, SurfaceMaterial] = {key: material for key, material in kept.items()}
-    return run.GradientProblem(made, setting, factory(made), header(ties), wide, context)
+    return run.GradientProblem(made, setting, factory(made), header(ties), wide, context, rebuilt_id=identity(ties))
 
 
 def _search(folder: Path, case: run.GradientProblem, ties: Ties) -> None:
