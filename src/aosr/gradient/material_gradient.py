@@ -46,7 +46,7 @@ from aosr.gradient.surface_design import _THICKNESS
 from aosr.gradient.surrogate_guard import require_matching_patches
 from aosr.gradient.ties import Cells, check_tied_equal, check_ties_hold, tied_cells
 from aosr.materials.construction import surface_impedance
-from aosr.materials.construction_diff import ConstructionTemplate, build_template, surface_impedance_from_parameters
+from aosr.materials.construction_diff import ConstructionTemplate, build_template, on_axis, surface_impedance_from_parameters
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_jax import ReducedConstants, TemplateImpedances, reduced_constants, reduced_pressures, wall_impedances_from_templates
 from aosr.scoring.gradient_objective_jax import (
@@ -310,10 +310,11 @@ def kept_impedance_rows(designs: Sequence[SurfaceDesign], frequencies: Sequence[
 def design_templates(designs: Sequence[SurfaceDesign], frequencies_hz: jax.Array, *, air: PhysicsConstants,
                      ranges: PorousModelRanges) -> tuple[ConstructionTemplate | None, ...]:
     """每面的可微樣板（:func:`design_template_material` 那份構造、設計變數照 ``design.variables``）；沒有樣板的面 None。
-    用具體值建，要在雙精度已開的行程裡呼叫。"""
+    用具體值建，要在雙精度已開的行程裡呼叫。樣板綁在建它的這條軸上（:func:`on_axis`：實測表原牆的表內外照雙精度判，
+    單精度求值不換邊，Astra 補審第十批 #1121 r1-1）；在別條軸上求值要重綁。"""
     return tuple(
         None if (material := design_template_material(design)) is None
-        else build_template(material, frequencies_hz, air=air, ranges=ranges, variables=design.variables)
+        else on_axis(build_template(material, frequencies_hz, air=air, ranges=ranges, variables=design.variables), frequencies_hz)
         for design in designs)
 
 

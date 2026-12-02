@@ -1049,7 +1049,9 @@ function rangeEdits(items, ticks) {
   return {edits};
 }
 function samePair(left, right) { return Boolean(left) && Boolean(right) && left[0] === right[0] && left[1] === right[1]; }
-// 每一區套用後的範圍：只寫套用後清單裡有那一種的區；改回跟材料頁一樣的那一種不寫，一種都不剩是 null（整格拿掉）。
+// 每一區套用後的範圍：只寫套用後清單裡有那一種的區；一種都不剩是 null（整格拿掉）。
+// 小框裡親手改過的那一格就記下來，跟材料頁一樣也記（老闆 12-02 選「記住我填的數字」，Astra 再審 #1473 r1-6：修前跟材料頁
+// 一樣就不寫，之後材料頁從 25 cm 放寬到 30 cm，這一區跟著變 30 cm）。沒改過、也沒記過的照舊跟材料頁走。
 // 回 Map（區 → 那一份或 null）；一格都沒改回 undefined（各區的範圍一個字都不碰）。
 function plannedRanges(items, lists, edits) {
   if (!edits.size) return undefined;
@@ -1057,15 +1059,49 @@ function plannedRanges(items, lists, edits) {
     const next = {...(item.ranges ?? {})};
     for (const [id, edit] of edits) {
       if (!lists[index].includes(id)) continue;
-      const own = ownRange(item, edit.entry), page = pageRange(edit.entry);
+      const own = ownRange(item, edit.entry), stored = item.ranges?.[id];
       const porous = edit.porous ?? own.porous, cavity = edit.cavity ?? own.cavity;
-      const sameCavity = !cavity || samePair(cavity, page.cavity);
-      if (samePair(porous, page.porous) && sameCavity) delete next[id];
-      else next[id] = {porous_m: [...porous], ...(sameCavity ? {} : {cavity_m: [...cavity]})};
+      // 棉厚是必填的那一格：只改空腔也要連棉厚一起寫（寫的是這一區現在用的那一份）。
+      const keepCavity = Boolean(cavity) && (Boolean(edit.cavity) || Boolean(stored?.cavity_m));
+      next[id] = {porous_m: [...porous], ...(keepCavity ? {cavity_m: [...cavity]} : {})};
     }
     return [item.id, Object.keys(next).length ? next : null];
   }));
 }
+// 左右對稱開著：成對兩區的可調範圍要一模一樣才綁得起來（ties.py 比的是存下來的原文）。點一區只連帶選畫的框的對面（pick），
+// 自動補的區、整面牆只選到一邊；那一邊改了範圍，對面那一區整份照寫這一邊套用後的範圍（對面清單裡有的那幾種），不然兩邊看起來
+// 一樣、那一對卻因為「兩區可調的範圍不一樣」拆開各自調（Astra 再審 #1473 r1-6 修補的副作用）。對面是位置對上的那一區：
+// 配成的一對，或只差在可調範圍沒配成的——伺服器那一句 ranges_differ，而且兩區的清單、最深都一樣（θ 上下界不同也是那一句，
+// 它只保證起點材料一樣，Fable 複審第 1 條）；別的設定不同、開跑前檢查沒過的不碰，那是人自己設的。
+// 門窗不當對面（同 pick，Astra 補審 #1272-2）。回 Map（對面那一區 → {item, ranges}）；寫不出一種、或本來就一樣的不收。
+function mirroredRanges(items, ranges) {
+  const out = new Map();
+  if (!ranges || !symmetryIsOn()) return out;
+  const found = readPairing(view.byId), partners = new Map(), differ = zoneLimits?.symmetry?.ranges_differ;
+  const alike = (first, second) => {
+    const left = zoneSetting(first.wall, first.key), right = zoneSetting(second.wall, second.key);
+    return JSON.stringify([left.allowed ?? null, left.max_depth_m ?? null]) === JSON.stringify([right.allowed ?? null, right.max_depth_m ?? null]);
+  };
+  const matched = [...found.pairs, ...found.missed.filter(entry => entry.kind === "settings" && differ && entry.reason === differ &&
+    entry.firstItem && entry.secondItem && alike(entry.firstItem, entry.secondItem))
+    .map(entry => ({first: entry.firstItem, second: entry.secondItem}))];
+  for (const {first, second} of matched) {
+    if (first && second) { partners.set(first.id, second); partners.set(second.id, first); }
+  }
+  const chosen = new Set(items.map(item => item.id));
+  for (const item of items) {
+    const other = partners.get(item.id), mine = ranges.get(item.id);
+    if (!other || chosen.has(other.id) || other.mode !== "search" || !mine || Boolean(other.opening) !== Boolean(item.opening)) continue;
+    const {allowed, ranges: stored} = zoneSetting(other.wall, other.key);
+    // 整份照寫（不只這一次改的那幾種）：只差在範圍而沒配成的一對，另外幾種不同也要一起對齊才配得回去（Fable 複審第 2 條）。
+    const next = Object.fromEntries(Object.entries(mine).filter(([id]) => !allowed || allowed.includes(id)).map(([id, range]) => [id, structuredClone(range)]));
+    if (!Object.keys(next).length || JSON.stringify(next) === JSON.stringify(stored ?? {})) continue;
+    out.set(other.id, {item: other, ranges: next});
+  }
+  return out;
+}
+const PAIRING_WAIT_ROUNDS = 200;  // 套用前等配對判決：每一輪最多再等 50 毫秒，約 10 秒等不到就不套用
+function mirroredSetting(other, ranges) { return settledSetting({...zoneSetting(other.wall, other.key), ranges}, zoneSetting(other.wall, other.key).allowed); }
 // 改了範圍才走這一步：把套用後的那一份（清單、最深、範圍都照小框，只動選中的區）交伺服器的限制檢查判一次；選中的區有範圍的紅
 // （超出材料頁、收窄後放不下）就不套用，照伺服器的原句寫在小框、套用鈕停用（改了任何一格才再試）。判法只在伺服器一份。
 // 等回覆時整頁鎖住（同 applyMethod 換材料那一步）。回 true＝可以套用。
@@ -1090,8 +1126,8 @@ function plannedBacking(items, method, design) {
   }
   return document_;
 }
-// 套用前先重讀材料庫（Astra 補審 #1225-1）：「跟材料頁一樣就不寫」要照材料頁現在的範圍；別的分頁剛改了材料頁，拿這一頁
-// 打開時的那一份比，會把這一區的範圍拿掉、搜尋照新的跑。改了範圍的那幾種材料頁變了：換上新的、這一次不套用，回那一句。
+// 套用前先重讀材料庫（Astra 補審 #1225-1）：別的分頁剛改了材料頁，小框裡帶出來、沒改的那一格是打開時的舊範圍，照寫就把
+// 舊的材料頁範圍記成這一區的。改了範圍的那幾種材料頁變了：換上新的、這一次不套用，回那一句。
 function movedPages(edits, library) {
   return [...edits.values()].filter(({entry}) => {
     const now = library.find(row => row.id === entry.id);
@@ -1105,6 +1141,10 @@ async function rangesPass(items, method, edits) {
   for (const item of items) {
     design.zones[item.wall] ??= {};
     design.zones[item.wall][item.key] = settledSetting(settingAfter(item, method), zoneSetting(item.wall, item.key).allowed);
+  }
+  for (const {item, ranges} of method.mirrored?.values() ?? []) {
+    design.zones[item.wall] ??= {};
+    design.zones[item.wall][item.key] = mirroredSetting(item, ranges);
   }
   const scheme_ = plannedBacking(items, method, design);
   if (inputBusy) return false;  // 同上（applyMethod）：別人拿著鎖就不搶
@@ -1133,9 +1173,11 @@ async function rangesPass(items, method, edits) {
     return false;
   }
   if (data.status !== "checked") { zoneNote(`範圍沒檢查成，這次沒有套用：${data.message ?? data.error ?? "限制檢查失敗"}`, "notice"); return false; }
-  const who = item => items.length > 1 ? `${zoneWhereText(item)}：` : "";
+  const mirrors = [...method.mirrored?.values() ?? []].map(entry => entry.item), checked = [...items, ...mirrors];
+  const who = item => mirrors.includes(item) ? `${zoneWhereText(item)}（左右對稱的另一半，跟著寫同一份範圍）：`
+    : checked.length > 1 ? `${zoneWhereText(item)}：` : "";
   const red = [...(data.design ?? []).filter(line => line.level === "red").map(line => line.text),
-    ...items.flatMap(item => (data.zones?.[item.wall]?.[item.key] ?? [])
+    ...checked.flatMap(item => (data.zones?.[item.wall]?.[item.key] ?? [])
       .filter(line => line.level === "red" && line.code.startsWith("range_")).map(line => `${who(item)}${line.text}`))];
   if (!red.length) return true;
   draft.rangeRefused = red.join("；");
@@ -1182,9 +1224,28 @@ async function applyDraft() {
   const ticked = panelTicks(items);
   const edits = ticked ? rangeEdits(items, ticked).edits ?? new Map() : new Map();
   const ranges = ticked ? plannedRanges(items, ticked.lists, edits) : undefined;
-  const method = {mode: "search", lists, depth: draftDepth(items), ranges, backing: draft.backing};
+  if (ranges && symmetryIsOn() && !zoneLimitsFresh()) {
+    // 對面是哪一區照最新的配對認：判決還在路上就先等它回來（同 pickWholeFace：標了舊的、新的還沒送出去那一下也再等）。
+    // 等的時候換了方案、切了牆、換了選區或又改了小框就不套用（拿舊的草稿套到舊的選區）；等不到就不套用、照講，不只寫一邊。
+    const generation = zoneDesignGeneration, beforeCut = cutGeneration;
+    const shape = () => draft ? JSON.stringify([draftRevision, selected, draft.ranges, draft.ticks, draft.depthText, draft.backing ?? null]) : "";
+    const before = shape();
+    const changed = () => !overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || shape() !== before;
+    for (let round = 0; !zoneLimitsFresh(); round++) {
+      if (round >= PAIRING_WAIT_ROUNDS) { zoneNote("左右對稱的配對還沒確認好，這次沒有套用；等一下再按一次", "notice"); return false; }
+      await settledZoneLimits();
+      if (changed()) return false;
+      if (!zoneLimitsFresh()) await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    if (changed()) return false;
+  }
+  const mirrored = mirroredRanges(items, ranges);
+  const method = {mode: "search", lists, depth: draftDepth(items), ranges, backing: draft.backing, mirrored};
   if (ranges && !await rangesPass(items, method, edits)) return false;
   return applyMethod(items, method, () => {
+    for (const {item, ranges: mirror} of mirrored.values()) setZoneSetting(item.wall, item.key, mirroredSetting(item, mirror));
+    // 沒選的那一區也改了：回話點名（不然只看到「N 區改成…」，不知道對面也動了）。
+    if (mirrored.size) zoneNote(`${zoneNoteText} ${[...mirrored.values()].map(({item}) => zoneWhereText(item)).join("、")}是左右對稱的另一半，範圍跟著寫成同一份`.trim(), zoneNoteKind);
     if (ruled) keptRuleZone = ruled;
     if (moved && lists.get(items[0].id)) zoneLastAllowed = [...lists.get(items[0].id)];
     select([]);

@@ -49,6 +49,8 @@ def _preview(page: Page) -> None:
 
 
 def _fill(page: Page, body: Record) -> None:
+    # 等「之前的搜尋」處理完（進階預設與模式範圍填好）才填：晚到的預設會蓋掉填到一半的格子，預覽就拿到一半一半的設定。
+    expect(page.locator("#form-block")).to_have_attribute("data-previous", "read")
     layout = cast(Record, body["layout"])
     page.locator("#more").evaluate("details => { details.open = true; }")  # #1342 02：其他設定收在「進階」
     page.locator("#advanced").evaluate("details => { details.open = true; }")  # 12-01：停止、細算、取樣收在「進階 › 搜尋參數」
@@ -57,6 +59,13 @@ def _fill(page: Page, body: Record) -> None:
         page.fill(f"#{prefix}-low", str(value["low"]))
         page.fill(f"#{prefix}-high", str(value["high"]))
     page.fill("#ear-height", str(layout["ear_height_m"]))
+    # 耳高一改就存回方案、重讀（重讀會作廢預覽）：等重讀完再往下填，預覽才不會被晚到的重讀收掉。
+    page.locator("#ear-height").press("Tab")
+    page.wait_for_function(f"window.searchFacts()?.primary_m?.[2] === {layout['ear_height_m']}")
+    # 工作／聆聽模式會先填主位看兩支的夾角（老闆 12-01）：考卷的設定沒寫就清空，送出去的跟考卷那一份一樣。
+    angle = cast(dict[str, float] | None, layout.get("base_angle_deg"))
+    page.fill("#angle-low", str(angle["low"]) if angle else "")
+    page.fill("#angle-high", str(angle["high"]) if angle else "")
     # 沒搜過的方案細算預設 5 組（進階參數清單）：考卷的設定沒寫就清空，送出去的跟考卷那一份一樣。
     refine = cast(dict[str, int] | None, body.get("refine"))
     page.fill("#refine-budget", str(refine["budget"]) if refine else "")
@@ -374,7 +383,7 @@ def test_reading_the_first_scheme_again_while_the_second_is_loading_fills_it_afr
         expect(page.locator("#form-block")).to_be_visible()
         expect(page.locator("#scheme-message")).to_have_text(f"已讀方案「{NAME}」")
         expect(page.locator("#startup")).to_have_value("12")
-        expect(page.locator("#front-low")).to_have_value("0.5")  # 甲的喇叭離前牆 1 m，往前放 0.5 m
+        expect(page.locator("#front-low")).to_have_value("0.1")  # 甲是工作模式：離前牆從模式的 0.1 m 起
         assert watched.page_errors == []
 
 
@@ -511,8 +520,8 @@ def test_switching_scheme_voids_the_preview_and_clears_the_form(browser: Browser
         _menu(page)
         page.click("#load-scheme")
         expect(page.locator("#scheme-message")).to_have_text("已讀方案「other」")
-        # 沒搜過的方案：範圍從現在的位置前後各 0.5 m（離前牆 1、間距 1.2、離喇叭 2.2），題數照清單 150，不留上一份方案填的。
-        for selector, value in (("#front-low", "0.5"), ("#spacing-high", "1.7"), ("#listen-low", "1.7"), ("#budget", "150")):
+        # 沒搜過的方案：範圍照工作模式（老闆 12-01：離前牆 0.1–1.2、間距 1–2、離喇叭 0.9–1.5），題數照清單 150，不留上一份方案填的。
+        for selector, value in (("#front-low", "0.1"), ("#spacing-high", "2"), ("#listen-low", "0.9"), ("#budget", "150")):
             expect(page.locator(selector)).to_have_value(value)
         expect(page.locator("#ear-height")).to_have_value("1.2")
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "ERR_FAILED" not in error])
