@@ -95,21 +95,6 @@ def artifacts(directory: Path) -> dict[str, object]:
     }
 
 
-def assert_old_fields(actual: object, expected: object) -> None:
-    """API 可加鍵；原有的每一格仍逐值相同。"""
-    if isinstance(expected, dict):
-        assert isinstance(actual, dict)
-        for key, value in expected.items():
-            assert key in actual
-            assert_old_fields(actual[key], value)
-    elif isinstance(expected, list):
-        assert isinstance(actual, list) and len(actual) == len(expected)
-        for left, right in zip(actual, expected, strict=True):
-            assert_old_fields(left, right)
-    else:
-        assert actual == expected
-
-
 def test_legacy_materials_match_pre_construction_main(tmp_path: Path) -> None:
     expected = json.loads(ANSWER.read_text(encoding="utf-8"))
     actual = artifacts(tmp_path)
@@ -118,7 +103,13 @@ def test_legacy_materials_match_pre_construction_main(tmp_path: Path) -> None:
     catalog = {entry.id for entry in library.catalog_entries()}
     assert isinstance(listing, dict) and isinstance(listing["materials"], list)
     listing["materials"] = [row for row in listing["materials"] if row["entry"]["id"] not in catalog | set(FITTED_VPR_IDS)]
-    assert_old_fields(listing, expected.pop("listing"))
+    # 清單回覆可附參考用途提示、新構造類別標籤、列的版本與擺放分類；舊材料條目逐鍵逐值比對。
+    listing.pop("reference_only", None)
+    listing["entry_kind_labels"].pop("construction", None)
+    for row in listing["materials"]:
+        row.pop("version", None)
+        row["placement"].pop("family", None)
+    assert listing == expected.pop("listing")
     assert actual == expected
 
 

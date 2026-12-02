@@ -1,8 +1,10 @@
 """#1266、#1267：假房間改尺寸後比對落地檔，從搜尋與結果頁實際點回同一份。"""
 import json
+import os
 from copy import deepcopy
 from pathlib import Path
 from typing import cast
+from urllib.parse import quote, urljoin
 
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
@@ -133,8 +135,12 @@ def test_save_locks_the_form_while_resizing(tmp_path: Path, browser: Browser) ->
         _open_scheme(page, SAMPLE)
         no_autosave(page)  # 考的是拿鎖存檔與分區縮放的先後；自動存檔另有考卷
         held: list[Route] = []
+        scheme_puts: list[str] = []
+        scheme_url = f"{base}/api/schemes/{SAMPLE}"
+        page.on("request", lambda r: scheme_puts.append(r.url) if r.method == "PUT" and r.url == scheme_url else None)
         page.route("**/api/zone-resize", lambda route: held.append(route))
-        set_room(page, "Lz", "3.2")  # 原本按「儲存」時欄位失焦先送出縮放；按鈕拿掉後由 Tab 代替
+        height = 3.2
+        set_room(page, "Lz", str(height))  # 原本按「儲存」時欄位失焦先送出縮放；按鈕拿掉後由 Tab 鍵代替
         press_save(page)
         for _ in range(200):  # 攔到的那一筆要等瀏覽器送出才進得了清單：最多等 10 秒
             if held:
@@ -143,18 +149,42 @@ def test_save_locks_the_form_while_resizing(tmp_path: Path, browser: Browser) ->
         assert held
         try:
             assert page.locator("main").evaluate("node => node.inert")
+            assert scheme_puts == []
         finally:
             held[0].continue_()
         expect(page.locator("#messages")).to_have_text("方案已儲存")
-        assert json.loads(path.read_text())["speakers"] == before["speakers"]
+        saved = json.loads(path.read_text())
+        assert saved["speakers"] == before["speakers"]
+        scene = saved["scene"]
+        assert scene["room_m"]["Lz"] == height
+        top_zone = next(zone for zone in scene["surface_zones_by_wall"]["yL"] if zone["id"] == "z1")
+        assert top_zone["v_m"][1] == height
+
+
+def _write_newer_scheme(tmp_path: Path, target: str) -> None:
+    """另存一份更新的方案，讓沒帶方案名稱的返回網址會開錯間。"""
+    name = "newer-room"
+    _write(tmp_path, ZONE_NAMING_SCHEME | {"scheme_id": name})
+    folder = tmp_path / "schemes"
+    stamp = (folder / f"{target}.json").stat().st_mtime + 1
+    os.utime(folder / f"{name}.json", (stamp, stamp))
 
 
 def _returned(page: Page, name: str = SAMPLE) -> None:
-    page.locator("#back-to-input").click()  # 結果頁寫「回 01 改方案」、第三階段頁寫「回方案輸入頁」，同一個代號
+    back = page.locator("#back-to-input")  # 結果頁寫「回 01 改方案」、第三階段頁寫「回方案輸入頁」，同一個代號
+    href = f"/?scheme={quote(name, safe='')}"
+    expect(back).to_have_attribute("href", href)
+    destination = urljoin(page.url, href)
+    back.click()
+    expect(page).to_have_url(destination)
+    body = page.locator("body")
+    expect(body).to_have_attribute("data-input-ready", "true")
+    expect(body).to_have_attribute("data-step", "01")
+    expect(page.locator("#zone-page")).to_have_js_property("hidden", True)
+    expect(page.locator("#zone-page")).to_be_hidden()
     expect(page.locator("#save-id")).to_have_value(name)
     for axis, value in (("Lx", "5.2"), ("Ly", "5.5"), ("Lz", "3.15")):
-        expect(in_step(page, "#room-" + axis)).to_have_value(value)
-    expect(page.locator("#zone-page")).to_be_hidden()
+        expect(page.locator("#room-" + axis)).to_have_value(value)
     expect(page.locator("#scheme-menu-button")).to_be_in_viewport()
 
 
@@ -165,6 +195,7 @@ def test_return_from_gradient_opens_saved_input(tmp_path: Path, browser: Browser
         _open_overview(page)
         _send_to_search(page)
         expect(page.locator("#form-block")).to_be_visible()
+        _write_newer_scheme(tmp_path, SAMPLE)
         _returned(page)
         page.screenshot(path=tmp_path / "returned-input.png")
 
@@ -172,6 +203,7 @@ def test_return_from_gradient_opens_saved_input(tmp_path: Path, browser: Browser
 def test_return_from_result_opens_saved_input(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
     name = result.scheme.scheme_id
     _write(tmp_path, ZONE_NAMING_SCHEME | {"scheme_id": name})
+    _write_newer_scheme(tmp_path, name)
     _save(tmp_path, result)
     with _serve(tmp_path) as base, _open(browser, f"{base}/results/{RUN_ID}") as watched:
         expect(watched.page.locator("#page-title")).to_contain_text(name)
