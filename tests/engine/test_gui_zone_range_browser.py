@@ -617,11 +617,34 @@ def test_narrowing_only_the_wool_thickness_writes_no_cavity(tmp_path: Path, brow
 
 
 _HOLD = "**/api/zone-limits"
+# 焦點足跡（只記、不改頁面的行為）：游標離開「這間房貼什麼」小框裡的一格時記下去了哪裡，正有焦點的那一格被哪一段程式拆掉時記下
+# 那一段的呼叫堆疊。雲端偶發「重畫後焦點沒回到新畫的那一格」（#1473 b279e5c7、#1483 b7b52201 shard-d），本機八十次重現不出來：
+# 下次紅的時候失敗訊息直接帶出是哪一條路把焦點拿走、沒放回去。
+_FOCUS_TRAIL = """() => {
+  if (window.focusTrail) return;
+  window.focusTrail = [];
+  const note = (what, node, now) => window.focusTrail.push(
+      `${what} ${node.id} → ${now?.id || now?.tagName || '（無）'} @ ${new Error().stack.split('\\n').slice(3, 8).map(line => line.trim()).join(' < ')}`);
+  document.addEventListener('focusout', event => {
+    if (event.target.id?.startsWith('zone-panel-')) note('離開', event.target, event.relatedTarget);
+  }, true);
+  for (const [owner, names] of [[Element.prototype, ['replaceChildren', 'replaceWith', 'remove']], [Node.prototype, ['removeChild', 'replaceChild']]])
+    for (const name of names) {
+      const original = owner[name];
+      owner[name] = function (...args) {
+        const before = document.activeElement;
+        const out = original.apply(this, args);
+        if (before?.id?.startsWith('zone-panel-') && !before.isConnected) note(`拆掉（${name}）`, before, document.activeElement);
+        return out;
+      };
+    }
+}"""
 
 
 def _late_verdict_redraws(page: Page, box: str, enter: Callable[[], None]) -> None:
     """一次限制判決卡在路上的時候 ``enter``（游標進 ``box`` 那一格、做完該做的），再放行、等判決落地；回來前核過整頁真的重畫了
-    （那一格換成新畫的一個）而且焦點還在那一格。"""
+    （那一格換成新畫的一個）而且焦點還在那一格。焦點不在時，失敗訊息附上焦點足跡（_FOCUS_TRAIL）與那一刻焦點在誰身上。"""
+    page.evaluate(_FOCUS_TRAIL)
     held: list[Route] = []
     page.route(_HOLD, lambda route: held.append(route))
     with page.expect_request(_HOLD):
@@ -633,7 +656,12 @@ def _late_verdict_redraws(page: Page, box: str, enter: Callable[[], None]) -> No
     page.unroute(_HOLD)
     page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
     assert not old.evaluate("node => node.isConnected")
-    expect(page.locator(box)).to_be_focused()
+    try:
+        expect(page.locator(box)).to_be_focused()
+    except AssertionError as error:
+        where = page.evaluate("""() => [document.activeElement?.id || document.activeElement?.tagName, document.hasFocus(),
+            window.focusTrail.slice(-12)]""")
+        raise AssertionError(f"焦點沒回到 {box}：此刻在 {where[0]}（文件有焦點：{where[1]}）；足跡：{where[2]}") from error
 
 
 def _tab_into(page: Page, box: str) -> None:
