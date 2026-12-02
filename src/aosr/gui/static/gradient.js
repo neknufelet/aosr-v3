@@ -620,16 +620,14 @@ async function start() {
   say("start-message", "正在開跑…");
   byId("start").disabled = true;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(target)}/start`, JSON.parse(previewedRequest), "start-message", wanted);
-  if (!wanted()) {
-    if (reply.ok) refreshJobs();
-    return;
-  }
   if (!reply.ok) {
+    if (target !== schemeId) return;
     refreshStart();
     say("start-message", errorText(reply), true);
     if (reply.body.needs === "surrogate") loadSurrogatePlan(false);
     return;
   }
+  if (!wanted()) { refreshJobs(); return; }
   say("start-message", "");
   selectJob(reply.body.job_id, reply.body.scheme_id);
 }
@@ -924,8 +922,14 @@ async function rebuild() {
   if (job !== selectedJob || seq !== selectionSeq) return;
   if (!reply.ok) { say("job-message", errorText(reply), true); return; }
   byId("scheme-pick").value = reply.body.scheme_id;
+  const loading = loadPlan();
+  // 選單沒有這一跑的方案時，loadPlan 會立即還原選擇，回傳 false 表示沒發出讀取請求。
+  if (loading === false) {
+    say("job-message", "這份方案開不了第三階段搜尋：這一跑的方案已不在清單上。", true);
+    return;
+  }
   // 這一份沒落地（讀不到，或等的時候人換到別份）就停在這裡：不拿別份方案去問「換掉舊替身」（#1188 第 1 條）。
-  if (!await loadPlan()) return;
+  if (!await loading) return;
   if (!await loadSurrogatePlan(true)) return;
   byId("surrogate-block").hidden = false;
   byId("surrogate-block").scrollIntoView();
