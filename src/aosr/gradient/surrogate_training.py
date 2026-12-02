@@ -41,7 +41,8 @@ from aosr.config.surrogate_training import SurrogateTrainingSettings
 from aosr.gradient import run
 from aosr.gradient.boundary import BoundaryKey, surface_id
 from aosr.gradient.endpoint import material_impedances, materials_from_surfaces
-from aosr.gradient.material_gradient import SurfaceDesign, checked_theta, depth_limits, depth_room
+from aosr.gradient.material_gradient import (SurfaceDesign, checked_theta, depth_limits, depth_room, fitted_cavity,
+                                             thickness_fits)
 from aosr.gradient.surrogate_coverage import COVERAGE_VERSION, TRAINING_VERSION, Coverage, FixedTarget
 from aosr.materials.search_library import PresetMaterial
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
@@ -89,11 +90,17 @@ class _FamilyBox:
         return max(1, int(self.thickness[1] > self.thickness[0]) + int(self.cavity is not None))
 
     def room(self, thickness: float) -> float:
-        """這個厚度底下空腔最多到哪（家族空腔上界與總深度上限取小）。"""
+        """這個厚度底下空腔最多到哪（家族空腔上界與總深度上限取小）。
+
+        放得進（「厚度＋空腔下界 ≤ 上限」）時跟取規格同一條（:func:`fitted_cavity`）：相減捨入掉到下界以下就放在下界，
+        不讓角點與亂抽落到盒外（0.25 − 0.20 ＝ 0.04999… 小於 0.05，Astra 補審第十二批 #1101 第 1 條審查）。"""
         assert self.cavity is not None
         if self.max_total_m is None:
             return self.cavity[1]
-        return min(self.cavity[1], float(depth_room(np.float64(self.max_total_m), np.float64(thickness))))
+        total, depth, low = np.float64(self.max_total_m), np.float64(thickness), np.float64(self.cavity[0])
+        if thickness_fits(total, depth, low):
+            return float(fitted_cavity(total, depth, np.float64(self.cavity[1]), low))
+        return min(self.cavity[1], float(depth_room(total, depth)))
 
 
 ORIGINAL = FaceSpec("original")

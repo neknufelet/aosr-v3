@@ -81,3 +81,12 @@ def test_family_with_the_thinnest_at_the_edge_is_usable(legal: tuple[float, ...]
     settings, _ = _setup(legal, low, cap)
     family = settings.family[0].model_copy(update={"thicknesses_m": (edge,)})
     assert family_fit(family, cap).usable
+
+
+@pytest.mark.parametrize(("legal", "low", "cap", "edge"), EDGES)
+def test_surrogate_sampling_box_never_puts_the_cavity_below_its_floor(legal: tuple[float, ...], low: float, cap: float,
+                                                                        edge: float) -> None:
+    """抓替身抽樣的空腔上界仍用相減：貼上限那一格的上界捨入到空腔下界以下，角點與亂抽都落在盒外（審查）。"""
+    from aosr.gradient.surrogate_training import _FamilyBox
+    box = _FamilyBox(thickness=(edge, edge), cavity=(low, 0.25), max_total_m=cap)
+    assert low <= box.room(edge) and edge + box.room(edge) <= cap
