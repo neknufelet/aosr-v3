@@ -467,9 +467,8 @@ def input_field_values(document: dict[str, object]) -> dict[str, dict[str, objec
         if role == "cloud":
             for axis, value in zip("xyz", cast(list[object], placement["bottom_center_m"]), strict=True):
                 values[f"furniture-{role}-{axis}"] = value
-        else:
-            for key in ("forward_m", "left_m", "bottom_height_m"):
-                values[f"furniture-{role}-{key}"] = placement[key]
+        else:  # 跟著主位那幾件的 x、y 照預覽換算的房間座標寫（app.js 的 showFurnitureCoordinates），這裡只給底面高
+            values[f"furniture-{role}-bottom_height_m"] = placement["bottom_height_m"]
     setup = cast(dict[str, object] | None, document.get("speaker_setup"))
     if setup:
         for key, value in cast(dict[str, object], setup["cabinet"]).items():
@@ -556,13 +555,14 @@ def input_preview(document: dict[str, object], capabilities: CapabilityTable,
             for identifier in cast(dict[str, object], document["speakers"]):
                 if problem.path == f"speakers.{identifier}.z":
                     heights[identifier] = str(plain_problems((problem,), document)[0]["text"])
-    coordinates: dict[str, str] = {}
+    # 每件家具的房間底面中心（x、y、z 公尺）：沙發、茶几存的是跟著主位的前方、左方，01 的格子照這一份寫房間座標（老闆 12-02）。
+    coordinates: dict[str, list[float]] = {}
     hint = ""
     try:
         scheme = Scheme.model_validate(document)
         for item in absolute_furniture(scheme) or ():
             x, y, z = item.bottom_center_m
-            coordinates[item.furniture_id] = f"房間底面中心：x {x:.12g}、y {y:.12g}、z {z:.12g} 公尺"
+            coordinates[item.furniture_id] = [x, y, z]
         if setup and setup["mount"] == "stand" and len({point.z for point in scheme.speakers.values()}) > 1:
             hint = "搜尋只用一個高度，兩支要一樣"
     except ValueError:

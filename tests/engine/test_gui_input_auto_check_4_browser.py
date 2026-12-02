@@ -15,6 +15,7 @@ from playwright.sync_api import Browser, Route, expect
 
 from tests.engine._surface_zone_cases import NEW
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
+from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_input_auto_check_2_browser import _bottom, _sent
 from tests.engine.test_gui_input_auto_check_3_browser import (
     SETTLED, _ceiling_form, _ceiling_room, _quiet_but_refused_or_previewed, _requests)
@@ -105,6 +106,9 @@ def test_search_waiting_for_limits_leaves_alone_a_user_who_moved_to_another_box(
         page.evaluate("window.scrollTo(0, 0)")
         _let_go(page, "**/api/zone-limits", limits)
         page.wait_for_function(SETTLED)
+        # SETTLED 只等平面圖檢查，不等限制判決：雲端算判決慢時，它先成立、判決還沒回來，底下全都考不到（主線紅過）。
+        # 等到按下那一顆真的走到「超過、不存不跳」那一句，再看有沒有捲、有沒有搶焦點。
+        page.wait_for_function("zoneSearchSaid?.text === LIMITS_RED_WORDS")
         page.wait_for_timeout(300)
         # 判決是超過，但使用者已經在 01：01 不講限制（#1264 IA01c 第三刀），換到 03 才看得到那一句。
         assert page.evaluate("zoneLimits.red") > 0
@@ -174,6 +178,7 @@ def test_an_old_plan_answer_landing_while_the_newer_check_waits_for_a_resize_is_
         assert "座標超出房間" not in page.locator("#messages").inner_text(), page.locator("#messages").inner_text()
         assert page.locator("#messages").inner_text() == said
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "pending")
+        _release(plans)  # 扣著的整份放掉再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
         page.unroute("**/api/plan")
         _let_go(page, "**/api/zone-resize", resizes)
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")

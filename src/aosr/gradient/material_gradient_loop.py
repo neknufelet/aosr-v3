@@ -28,7 +28,7 @@ from aosr.config.material_gradient import DescentSettings, MaterialGradientSetti
 from aosr.gradient.material_gradient import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
     ChainObjective, Components, DescentResult, FloatVector, LoopStopReason, StopCheck, SurfaceDesign, check_stop, checked_theta,
-    depth_room, compiled_evaluator, is_feasible, retune_cavities,
+    compiled_evaluator, fitted_cavity, is_feasible, retune_cavities, thickness_fits,
 )
 from aosr.gradient.material_gradient_ledger import (
     CandidateJump, CandidateOutcome, MaterialGradientHeader, MaterialGradientRow, RoundDecision, append_rows,
@@ -124,7 +124,7 @@ def candidates_from_gradient(theta_feasible: jax.Array | FloatVector, gradient: 
     """在可行 θ 用「梯度 · 整個可行位移」估每面換到相鄰合法厚度的變化，取最負的前 ``max_per_round`` 個。
 
     兩個以上合法厚度的面往薄一格、往厚一格各一個（到底、到頂那一邊沒有）；只有一個合法厚度的面沒有候選。
-    位移是整個可行位移：厚度跳到相鄰合法值，空腔照取規格同一條規則切到「上限減新厚度」（切到下界仍放不下就不是候選）。
+    位移是整個可行位移：厚度跳到相鄰合法值，空腔照取規格同一條規則切到「上限減新厚度」、捨入掉到下界以下就放在下界（「新厚度＋空腔下界」超過上限就不是候選）。
     排序：預測變化由小到大、同值照面序、再照薄先厚後。在 θ 的精度下算。
     ``ties`` 是綁定表（#1206）：成對兩片算一個單位，只由面序在前的那一片出候選（代號用它），位移兩片的格都填同一個值，
     預測變化就是兩片加起來的。
@@ -154,15 +154,15 @@ def candidates_from_gradient(theta_feasible: jax.Array | FloatVector, gradient: 
             if not 0 <= current + shift < len(legal):
                 continue
             thickness = legal[current + shift]
-            room = depth_room(dtype(design.max_total_depth_m), thickness)
+            max_total = dtype(design.max_total_depth_m)
             cavity_low = dtype(design.lower[1]) if has_cavity else dtype(0.0)
-            if room < cavity_low:
+            if not thickness_fits(max_total, thickness, cavity_low):  # 同取規格那一條加法判準（#1101 第 1 條）
                 continue
             delta = np.zeros_like(values)
             delta[mates] = thickness - values[offset]
             cavity: float | None = None
             if has_cavity:
-                new_cavity = min(values[offset + 1], room)
+                new_cavity = fitted_cavity(max_total, thickness, values[offset + 1], cavity_low)
                 delta[[mate + 1 for mate in mates]] = new_cavity - values[offset + 1]
                 cavity = float(new_cavity)
             predicted = float(np.dot(slope, delta))

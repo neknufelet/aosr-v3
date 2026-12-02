@@ -120,10 +120,11 @@ function rows(target, entries, prefix, naming) {
 }
 function renderForm() {
   requireInputMatch();
-  const furnitureCount = scheme.furniture?.length ?? 0;
-  $("furniture-notice").hidden = furnitureCount === 0;
-  // 第八支已能編輯固定角色；其他原件在「改家具」打開的那一塊唯讀列出，存檔仍完整保留。
-  $("furniture-notice").textContent = furnitureCount ? `這份方案有 ${furnitureCount} 件家具：按「改家具」修改本頁支援的家具；其餘唯讀列出並原樣保留。平面圖與側面圖照方案檔畫。` : "";
+  // 這一頁改不了的原件（座椅、轉了角度的桌子…）唯讀列在下面，存檔原樣保留；能改的在平面圖上點了就改，不另寫說明。
+  const fixedCount = (scheme.furniture || []).filter(item => !inputPreview.furniture_items
+    .find(entry => entry.furniture_id === item.furniture_id)?.editable).length;
+  $("furniture-notice").hidden = fixedCount === 0;
+  $("furniture-notice").textContent = fixedCount ? `${fixedCount} 件這裡改不了，照原樣留著` : "";
   renderSpeakerSetupNotice();
   $("save-id").value = scheme.scheme_id;
   $("source-model").value = scheme.source_model;
@@ -257,15 +258,16 @@ function chooseOptions(select, choices, names, current) {
   }
   select.value = current;
 }
+// 每一件的數字格都畫著（收表單、圖上拖完寫回都靠它們），右欄只露圖上選中的那一件（furniture_edit.js 加 picked）。
 function renderFurnitureFields(role, item) {
   const area = $(`furniture-${role}-fields`); area.hidden = !item; area.replaceChildren();
   if (!item) return;
-  const heading = document.createElement("h4");
-  heading.textContent = lookUp(labels.furniture_kinds || {}, item.kind, "家具"); area.append(heading);
   const fields = document.createElement("div"); fields.className = "fields"; area.append(fields);
+  // 名字只留一兩個字（寬、深、前方…）：這一組全是公尺，單位不每格重寫。
+  const short = (title) => title.replace("（公尺）", "");
   for (const key of ["width_m", "depth_m", "height_m"]) {
-    let title = lookUp(labels.furniture_fields || {}, key, "尺寸（公尺）");
-    if (key === "height_m" && role !== "sofa") title = "板厚（公尺）";
+    let title = short(lookUp(labels.furniture_fields || {}, key, "尺寸"));
+    if (key === "height_m" && role !== "sofa") title = "板厚";
     fields.append(numberField(`furniture-${role}-${key}`, title, item[key]));
   }
   const material = document.createElement("label"); material.textContent = "材質";
@@ -275,27 +277,89 @@ function renderFurnitureFields(role, item) {
   const positions = document.createElement("div"); positions.className = "fields"; area.append(positions);
   if (role === "cloud") {
     for (const [index, axis] of Object.keys(coordNames).entries())
-      positions.append(numberField(`furniture-${role}-${axis}`, `底面中心 ${axis}（公尺）`, item.placement.bottom_center_m[index]));
+      positions.append(numberField(`furniture-${role}-${axis}`, axis === "z" ? "底面高" : axis, item.placement.bottom_center_m[index]));
+    // 天雲的房間角度只收直角（圖上那顆小圓點一次轉 90 度，這一格是備用）。
+    const turn = document.createElement("label"); turn.textContent = "角度";
+    const angle = document.createElement("select"); angle.id = `furniture-${role}-yaw_deg`;
+    for (const degrees of [0, 90, 180, 270]) {
+      const option = document.createElement("option"); option.value = String(degrees); option.textContent = `${degrees}°`;
+      angle.append(option);
+    }
+    angle.value = String(item.placement.yaw_deg); turn.append(angle); positions.append(turn);
   } else {
-    for (const key of ["forward_m", "left_m", "bottom_height_m"])
-      positions.append(numberField(`furniture-${role}-${key}`, lookUp(labels.furniture_fields || {}, key, "位置（公尺）"), item.placement[key]));
+    // 跟著主位的家具也只寫房間座標（老闆 12-02：全站都用絕對座標）：存檔時照主位與面向換回前方、左方（collectInputSetup），
+    // 所以 02 移主位時它照樣跟著人走。
+    const at = inputPreview.coordinates?.[item.furniture_id];
+    for (const [index, axis] of ["x", "y"].entries()) {
+      const field = numberField(`furniture-${role}-${axis}`, axis, at ? roomText(at[index]) : "");
+      const input = field.querySelector("input");
+      input.step = "0.1"; input.dataset.shown = input.value;  // 跟其他公尺格一樣，方向鍵一次 0.1
+      positions.append(field);
+    }
+    positions.append(numberField(`furniture-${role}-bottom_height_m`, "底面高", item.placement.bottom_height_m));
   }
-  const coordinate = document.createElement("p"); coordinate.id = `furniture-${role}-coordinate`;
-  coordinate.setAttribute("aria-live", "polite"); area.append(coordinate);
-  const note = document.createElement("p"); note.className = "note";
-  note.textContent = inputDefaults.furniture[item.kind].description; area.append(note);
+}
+// 房間座標的 x、y 格：dataset.shown 是最後一次「收下」的字（預覽寫上去的、或存檔時換算過的）；格子裡的字跟它不同，
+// 就是人打了還沒收下的新位置（Astra 審 #1501：只靠游標在不在格子裡判斷，會把收下過的值再換一次、或把改回原值當成沒改）。
+const roomText = (value) => String(Math.round(value * 1e4) / 1e4);
+// 預覽回來：跟著主位那幾件的 x、y 照伺服器換算的那一份重寫（主位換了也對得上）；打了還沒收下的那一格不動。
+// 定不出位置（例如面向定不出來）就清空，不留舊的數字假裝算好了。
+function showFurnitureCoordinates(data) {
+  for (const entry of data.furniture_items || []) {
+    if (!entry.editable || entry.role === "cloud") continue;
+    const at = data.coordinates?.[entry.furniture_id];
+    for (const [index, axis] of ["x", "y"].entries()) {
+      const input = $(`furniture-${entry.role}-${axis}`);
+      if (!input || input.value !== input.dataset.shown) continue;
+      input.value = input.dataset.shown = at ? roomText(at[index]) : "";
+    }
+  }
+}
+// 主位與面向：面向＝兩喇叭中點相對主位、絕對值大的那一軸（同 reporting/scheme.py 的 project_facing），左方＝面向逆時針轉 90 度。
+function seatFrame() {
+  const ids = Object.fromEntries(scheme.channel_group.channels.map(channel => [channel.role, channel.speaker_id]));
+  const left = scheme.speakers[ids.left], right = scheme.speakers[ids.right];
+  const seat = scheme.receiver_set.points.find(point => point.role === "primary")?.position_m;
+  if (!left || !right || !seat) return null;
+  const dx = (left.x + right.x) / 2 - seat[0], dy = (left.y + right.y) / 2 - seat[1];
+  if (![dx, dy, seat[0], seat[1]].every(Number.isFinite) || Math.abs(dx) === Math.abs(dy)) return null;
+  const forward = Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
+  return {seat, forward, left: [-forward[1], forward[0]]};
+}
+// 打過的房間座標換回跟著主位的前方、左方。只換打過的那一軸：另一軸照存的前方、左方在現在的主位算（主位剛挪、
+// 預覽還沒回來時，格子裡另一軸還是舊位置）。沒打過、空著或定不出面向就不動原本的前方、左方。
+function placeFromRoom(item, role) {
+  const inputs = ["x", "y"].map(axis => $(`furniture-${role}-${axis}`));
+  const typed = inputs.map(input => input.value !== input.dataset.shown);
+  if (!typed.some(Boolean)) return;
+  const frame = seatFrame();
+  if (!frame) return;
+  const {seat, forward, left} = frame, placement = item.placement;
+  const target = [0, 1].map(i => typed[i] ? numericInput(inputs[i].id)
+    : seat[i] + placement.forward_m * forward[i] + placement.left_m * left[i]);
+  if (!target.every(Number.isFinite)) return;
+  const away = [target[0] - seat[0], target[1] - seat[1]];
+  placement.forward_m = Math.round((away[0] * forward[0] + away[1] * forward[1]) * 1e9) / 1e9 + 0;
+  placement.left_m = Math.round((away[0] * left[0] + away[1] * left[1]) * 1e9) / 1e9 + 0;
+  for (const [i, input] of inputs.entries()) if (typed[i]) input.dataset.shown = input.value;  // 收下了
 }
 function renderInputSetup() {
   if (!inputDefaults) return;
   requireInputMatch();
-  for (const role of Object.keys(inputDefaults.roles)) {
+  // 「＋ 家具」選單：每種一件，已經有了（或同代號是改不了的原件）就灰掉；要換茶几成書桌，先移除再放。
+  const menu = $("add-furniture-menu"); menu.replaceChildren();
+  for (const [role, kinds] of Object.entries(inputDefaults.roles)) {
     const item = furnitureByRole(role);
-    const control = $(role === "table" ? "furniture-table-kind" : `furniture-${role}`);
-    if (role === "table") control.value = item?.kind || "none";
-    else control.checked = Boolean(item);
-    control.disabled = !inputPreview.furniture_controls[role];
+    for (const kind of kinds) {
+      const button = document.createElement("button");
+      button.type = "button"; button.setAttribute("role", "menuitem"); button.dataset.kind = kind;
+      button.textContent = lookUp(labels.furniture_kinds || {}, kind, kind);
+      button.disabled = Boolean(item) || !inputPreview.furniture_controls[role];
+      menu.append(button);
+    }
     renderFurnitureFields(role, item);
   }
+  window.showFurniturePicked?.();
   const setup = scheme.speaker_setup;
   $("use-speaker-setup").checked = Boolean(setup);
   $("speaker-setup-fields").hidden = !setup;
@@ -327,9 +391,13 @@ function collectInputSetup() {
     if (!item) continue;
     for (const key of ["width_m", "depth_m", "height_m"]) item[key] = numericInput(`furniture-${role}-${key}`);
     item.material = $(`furniture-${role}-material`).value;
-    if (role === "cloud") item.placement.bottom_center_m = Object.keys(coordNames).map((axis) => numericInput(`furniture-${role}-${axis}`));
-    else for (const key of ["forward_m", "left_m", "bottom_height_m"])
-      item.placement[key] = numericInput(`furniture-${role}-${key}`);
+    if (role === "cloud") {
+      item.placement.bottom_center_m = Object.keys(coordNames).map((axis) => numericInput(`furniture-${role}-${axis}`));
+      item.placement.yaw_deg = Number($(`furniture-${role}-yaw_deg`).value);
+    } else {
+      item.placement.bottom_height_m = numericInput(`furniture-${role}-bottom_height_m`);
+      placeFromRoom(item, role);
+    }
   }
   if (scheme.speaker_setup) for (const key of Object.keys(scheme.speaker_setup.cabinet))
     scheme.speaker_setup.cabinet[key] = numericInput(`cabinet-${key}`);
@@ -364,10 +432,7 @@ function renderInputPreview() {
   document.querySelectorAll("[data-open-area]").forEach(node => { node.textContent = data.open_area_texts?.[node.id] || ""; });
   if (scheme.speaker_setup)
     chooseOptions($("speaker-mount"), data.mounts, labels.speaker_setup || {}, scheme.speaker_setup.mount);
-  for (const role of Object.keys(inputDefaults.roles)) {
-    const label = $(`furniture-${role}-coordinate`);
-    if (label) label.textContent = data.coordinates[role] || "位置尚未換算，請填好欄位後檢查";
-  }
+  showFurnitureCoordinates(data);
   const list = $("readonly-furniture"); list.replaceChildren(); list.hidden = !data.readonly.length;
   for (const item of data.readonly) {
     const row = document.createElement("li"); row.textContent = item.text; list.append(row);
@@ -1549,8 +1614,12 @@ async function checkPlan(sent, latest, settle, auto, quiet) {
   if (!response.ok) {
     shownPlan = plan.plan ?? null;
     if (shownPlan) drawShownPlan();
-    else for (const name of ["plan-xy", "plan-xz", "zoom-xy", "zoom-xz", "plan-legend", "plan-detail"])
-      $(name).replaceChildren();
+    else {
+      for (const name of ["plan-xy", "plan-xz", "zoom-xy", "zoom-xz", "plan-legend", "plan-detail"])
+        $(name).replaceChildren();
+      // 圖清掉了：3D 與圖上擺家具那一層照樣聽 plan-drawn（plan 是 null），不留舊的家具。
+      $("plan-xy").dispatchEvent(new CustomEvent("plan-drawn", {bubbles: true, detail: {plan: null}}));
+    }
     planProblems = plan.problems ? problemLines(plan.problems) : (plan.error || "圖面檢查失敗");
     if (!quiet()) {
       say(planProblems, "notice", !auto);
@@ -1670,9 +1739,6 @@ async function bootInputPage() {
   for (const id of ["walls", "elevation-panel"]) $(id).addEventListener("focusout", relabelWallsOnLeave);
   document.addEventListener("pointerdown", () => { pressing = true; }, true);
   for (const kind of ["pointerup", "pointercancel"]) document.addEventListener(kind, relabelWallsAfterPress, true);
-  $("furniture-sofa").onchange = () => action(() => editInput($("furniture-sofa").checked ? "furniture" : "remove_furniture", "sofa"));
-  $("furniture-cloud").onchange = () => action(() => editInput($("furniture-cloud").checked ? "furniture" : "remove_furniture", $("furniture-cloud").checked ? "ceiling_cloud" : "cloud"));
-  $("furniture-table-kind").onchange = () => action(() => editInput($("furniture-table-kind").value === "none" ? "remove_furniture" : "furniture", $("furniture-table-kind").value === "none" ? "table" : $("furniture-table-kind").value));
   $("use-speaker-setup").onchange = () => action(() => editInput("setup", $("use-speaker-setup").checked));
   $("speaker-kind").onchange = () => action(() => editInput("speaker_kind", $("speaker-kind").value));
   $("speaker-mount").onchange = () => action(() => editInput("mount", $("speaker-mount").value));

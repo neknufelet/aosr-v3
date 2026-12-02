@@ -720,6 +720,21 @@ def depth_room(max_total: np.floating, thickness: np.floating) -> np.floating:
     return _depth_room(max_total, thickness)
 
 
+def thickness_fits(max_total: np.floating, thickness: np.floating, cavity_low: np.floating) -> bool:
+    """這個厚度放不放得進總深度上限：「厚度＋空腔下界 ≤ 上限」，跟 :func:`is_feasible` 同一條加法判準（在 θ 的精度下算）。
+
+    不用「上限減厚度 ≥ 空腔下界」：0.12 − 0.11 ＝ 0.009999999999999995 小於 0.01，11 cm 棉＋1 cm 空腔、上限 12 cm 本來
+    可行（0.11 ＋ 0.01 ≤ 0.12），取規格卻退到較薄的、相鄰候選也找不到（Astra 補審第十二批 #1101 第 1 條）。"""
+    return bool(thickness + cavity_low <= max_total)
+
+
+def fitted_cavity(max_total: np.floating, thickness: np.floating, cavity: np.floating,
+                  cavity_low: np.floating) -> np.floating:
+    """厚度放得進時的空腔：切到「上限減厚度」（:func:`_depth_room`）；那一格因捨入掉到下界以下時就放在下界——
+    :func:`thickness_fits` 判過厚度＋下界不超過上限，下界那一格一定可行。"""
+    return min(cavity, max(_depth_room(max_total, thickness), cavity_low))
+
+
 def snap_to_specs(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesign],
                   ties: Sequence[tuple[str, str]] = ()) -> SnapResult:
     """棉板厚度取可行的最近合法值，空腔維持連續、總深度上限在取規格時一起滿足。
@@ -747,9 +762,8 @@ def snap_to_specs(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesig
         chosen: int | None = None
         new_cavity = cavity
         for index in range(nearest, -1, -1):
-            room = _depth_room(max_total, legal[index])
-            if room >= cavity_low:
-                chosen, new_cavity = index, min(cavity, room)
+            if thickness_fits(max_total, legal[index], cavity_low):
+                chosen, new_cavity = index, fitted_cavity(max_total, legal[index], cavity, cavity_low)
                 break
         if chosen is None:
             raise ValueError(f"面 {design.surface_id} 沒有一個合法厚度放得進總深度上限")
@@ -784,7 +798,7 @@ def is_feasible(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesign]
 
 def retune_bounds(theta_feasible: jax.Array | FloatVector,
                   designs: Sequence[SurfaceDesign]) -> tuple[FloatVector, FloatVector]:
-    """重調用的盒界（與 θ 同精度）：厚度上下界都釘在取到的規格；空腔上界再收到「總深度上限減厚度」。"""
+    """重調用的盒界（與 θ 同精度）：厚度上下界都釘在取到的規格；空腔上界再收到「總深度上限減厚度」，但不低於起點自己的空腔。"""
     values = checked_theta(theta_feasible, designs)
     if not is_feasible(values, designs):
         raise ValueError("重調的起點必須是取過規格的可行 θ")
@@ -796,7 +810,9 @@ def retune_bounds(theta_feasible: jax.Array | FloatVector,
             continue
         lower[offset] = upper[offset] = values[offset]
         if design.cavity_variable is not None:
-            upper[offset + 1] = min(upper[offset + 1], _depth_room(dtype(design.max_total_depth_m), values[offset]))
+            # 上界不低於起點自己的空腔（起點已核可行；「上限減厚度」捨入掉一格時不把起點擠出盒界，#1101 第 1 條）。
+            upper[offset + 1] = min(upper[offset + 1], max(_depth_room(dtype(design.max_total_depth_m), values[offset]),
+                                                           values[offset + 1]))
         offset += len(design.variables)
     return lower, upper
 

@@ -133,6 +133,59 @@ def design_relative(scheme_id: str) -> Path:
     return Path("designs") / f"{scheme_id}.json"
 
 
+def places_relative(scheme_id: str) -> Path:
+    """存設計設定那一刻每一個矩形分區在牆上的位置（u、v 起迄公尺），跟設計設定檔分開存：設計設定檔格式與位元組不動。
+
+    自動補滿的代號（auto1…）每次重切都重編，同名的區可能已經換到牆上別處；方案存了、設計設定還沒跟著重存（或第二步失敗）時，
+    照名字會把舊做法套到位置完全不同的那一區（Astra 補審 #1087，第十二批第 16 條）。沒有這一份（舊資料）就不核。"""
+    return Path("designs") / "places" / f"{scheme_id}.json"
+
+
+Places = dict[str, dict[str, list[list[float]]]]
+
+
+def zone_places(scheme: Scheme) -> Places:
+    """方案每一面牆每一個矩形分區的位置；整面一區的牆沒有位置。"""
+    zones_by_wall = scheme.scene.surface_zones_by_wall or {}
+    return {wall: {zone.id: [list(zone.u_m), list(zone.v_m)] for zone in zones if isinstance(zone, RectangleZone)}
+            for wall, zones in zones_by_wall.items()}
+
+
+def read_places(data_dir: Path, scheme_id: str) -> Places | None:
+    path = data_dir / places_relative(scheme_id)
+    if not path.is_file():
+        return None
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        return {str(wall): {str(key): [[float(a), float(b)] for a, b in place] for key, place in zones.items()}
+                for wall, zones in loaded.items()}
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError(f"分區位置檔 {places_relative(scheme_id).as_posix()} 讀不出來；請助理檢查") from exc
+
+
+def moved_zones(settings: DesignSettings, scheme: Scheme, places: Places | None) -> list[tuple[str, str]]:
+    """設計設定寫了做法、而且存的時候位置跟方案現在不同的那幾區（牆、區代號）：重新切過區，做法不套到現在這一區。"""
+    if places is None:
+        return []
+    now = zone_places(scheme)
+    return [(wall, zone_id) for wall, zones in settings.zones.items() for zone_id in zones
+            if zone_id in places.get(wall, {}) and zone_id in now.get(wall, {}) and places[wall][zone_id] != now[wall][zone_id]]
+
+
+def moved_text(wall: str, zone_id: str) -> str:
+    return f"設計設定的 {wall} 分區 {zone_id} 是在牆上另一個位置存的（重新切過區），做法不套到現在這一區"
+
+
+def without_zones(settings: DesignSettings, dropped: list[tuple[str, str]]) -> DesignSettings:
+    """拿掉這幾區的做法（那幾區回到預設的固定）：網頁拿到的就沒有它們，下一次存檔才不會把舊做法連同新位置一起存回去。"""
+    # 拿空的牆照樣留著（不收掉那一格）：只剩那一區的設計設定，網頁才會認得「有存過」、下一次照樣送出去蓋掉舊檔與舊位置。
+    if not dropped:
+        return settings
+    gone = set(dropped)
+    zones = {wall: {key: item for key, item in items.items() if (wall, key) not in gone} for wall, items in settings.zones.items()}
+    return settings.model_copy(update={"zones": zones})
+
+
 def zone_keys(scheme: Scheme) -> dict[str, list[str]]:
     """方案每一面牆的區代號，順序同方案；整面一區的牆只有一個保留字。
 
@@ -196,17 +249,27 @@ def read_design(data_dir: Path, scheme_id: str) -> DesignSettings | None:
     return settings
 
 
-def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme) -> None:
-    """先核對方案再整份換上；對不上就丟 ValueError、不寫。"""
+def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, stamp: bool = True) -> None:
+    """先核對方案再整份換上；對不上就丟 ValueError、不寫。
+
+    設計設定寫好之後才照這一刻的方案寫分區位置（:func:`places_relative`）。``stamp=False`` 位置那一份原樣不動（沒有就照樣沒有）：
+    只改設計設定別的欄、沒重看每一區做法的呼叫端用，免得把舊做法蓋章成新切法的。位置那一步失敗只會讓兩份對不上、開跑被擋，不會放行。"""
     problems = mismatches(settings, scheme)
     if problems:
         raise ValueError("；".join(problems))
-    path = data_dir / design_relative(settings.scheme_id)
-    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{settings.scheme_id}.", suffix=".tmp")
+    _replace(data_dir / design_relative(settings.scheme_id), settings.model_dump_json())
+    if stamp:
+        target = data_dir / places_relative(settings.scheme_id)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _replace(target, json.dumps(zone_places(scheme), ensure_ascii=False, sort_keys=True))
+
+
+def _replace(path: Path, text: str) -> None:
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
     temporary = Path(name)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            stream.write(settings.model_dump_json())
+            stream.write(text)
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -243,12 +306,16 @@ class DesignHandlers:
                 scheme = self._scheme(name)
                 if request.method == "GET":
                     settings = read_design(self.data_dir, name)
+                    # 重新切過、位置對不上的那幾區不交給網頁（也不算進做法）：網頁下一次存檔就拿掉它們，不會連同新位置把舊做法存回去。
+                    moved = moved_zones(settings, scheme, read_places(self.data_dir, name)) if settings is not None else []
+                    kept = without_zones(settings, moved) if settings is not None else None
                     # 網頁只看得到每一區的深度上限：房間、每面牆兩層先折進去（對不上方案那幾條照舊用原檔列）。
-                    shown = fold_depths(settings, scheme) if settings is not None else DesignSettings(scheme_id=name)
+                    shown = fold_depths(kept, scheme) if kept is not None else DesignSettings(scheme_id=name)
                     return JSONResponse({
                         "design": shown.model_dump(mode="json"),
-                        "modes": effective_modes(settings, scheme), "mode_words": MODE_WORDS,
-                        "problems": mismatches(settings, scheme) if settings is not None else []})
+                        "modes": effective_modes(kept, scheme), "mode_words": MODE_WORDS,
+                        "problems": [*mismatches(settings, scheme), *(moved_text(*pair) for pair in moved)]
+                        if settings is not None else []})
                 settings = DesignSettings.model_validate(body)
                 if settings.scheme_id != name:
                     return _error("設計設定的方案代號跟網址不同", 400)
