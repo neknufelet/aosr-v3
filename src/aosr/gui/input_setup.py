@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import math
+import tomllib
 from copy import deepcopy
+from pathlib import Path
 from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -51,6 +53,8 @@ FURNITURE_DEFAULTS: dict[str, dict[str, object]] = {
                       "description": "尺寸與底面在天花板下 0.15 公尺：老闆 2026-10-10；材質、中心與角度規則：主對話估，中心在兩喇叭水平中點與主位的中間，深邊順面向軸；勾選時照現況算一次，搜尋時每個候選照自己的喇叭與座位重算水平中心（老闆 2026-10-26），高度與角度照這裡存的值。"},
 }
 CLOUD_CEILING_GAP_M = 0.15
+# 工作／聆聽兩種模式（老闆 12-01）：除了耳高與家具，也帶 02 擺位搜尋的預設範圍；範圍數字住 listening_modes.toml。
+MODE_RANGES_FILE = Path(__file__).with_name("listening_modes.toml")
 SHORTCUTS: dict[str, dict[str, object]] = {
     "working": {"label": "工作", "ear_height_m": 1.20, "sofa": False, "table": "desk"},
     "listening": {"label": "聆聽", "ear_height_m": 1.05, "sofa": True, "table": "coffee_table"},
@@ -501,6 +505,19 @@ def placement_warnings(document: dict[str, object]) -> list[str]:
                      f"（{FURNITURE_KINDS.get(kinds.get(hit.furniture_id, ''), '家具')}，{hit.furniture_id}），"
                      f"差 {hit.amount_m:.12g} 公尺。存檔與計算照常；建搜尋時這個擺法會被拒收。" for hit in hits)
     return lines
+
+
+def mode_ears() -> dict[str, float]:
+    """每個模式的耳高：02 拿來認之前那一場是哪個模式搜的（設定檔沒存模式，只存耳高）。"""
+    return {name: cast(float, preset["ear_height_m"]) for name, preset in SHORTCUTS.items()}
+
+
+def mode_ranges(posture: str | None) -> object:
+    """這個模式的 02 擺位搜尋預設範圍；認不出模式回 None（02 照現在位置前後放）。"""
+    if posture is None:
+        return None
+    with MODE_RANGES_FILE.open("rb") as handle:
+        return tomllib.load(handle)[posture]
 
 
 def current_posture(document: dict[str, object]) -> str | None:

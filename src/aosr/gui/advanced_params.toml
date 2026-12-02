@@ -354,4 +354,4 @@ min = 0
 min_open = true
 max = 1
 max_open = true
-blurb = "替身誤差小到這個值就停止加點。"
+blurb = "替身誤差小到這個值就停止加點；非長方形房間沒填時改用設定檔另一格更嚴的預設。"

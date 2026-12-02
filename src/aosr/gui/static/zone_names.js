@@ -49,6 +49,13 @@ function zoneSpecialName(entry) {
     if (entry.label.includes("窗")) return "窗";
     return /door/i.test(entry.id) ? "門" : "窗";
   }
+  // 內建的門與玻璃窗是固定阻抗／實測表，材料庫歸在「牆面地面本身」那一組（整面換掉的表面），不在門窗組；那一組裡名字帶門、窗
+  // （同初始材質那一頁 isOpening 的認法）或代號帶 door、window 的也是門窗（Astra 再審 #1473 r1-3：修前「選整面」把內建的窗選進去，
+  // 下一次套用把窗換掉）。
+  if (entry.placement.group === "surface_itself") {
+    if (entry.label.includes("門") || /(?:^|_)door(?:_|$)/i.test(entry.id)) return "門";
+    if (entry.label.includes("窗") || /(?:^|_)window(?:_|$)/i.test(entry.id)) return "窗";
+  }
   if (entry.placement.group === "floor" && entry.id.includes("carpet")) return "地毯";
   return null;
 }
