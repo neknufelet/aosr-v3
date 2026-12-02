@@ -605,6 +605,8 @@ async function pick(next, toggled = null) {
   const added = [];
   for (const id of next) {
     const other = partner(id);
+    // 鏡像對面是門窗、這一區不是（Astra 補審 #1272-2）：不當夥伴加進來，不然「選整面」扣掉的門又被加回、套用時改掉門。
+    if (other && view.byId.has(other) && Boolean(view.byId.get(other).opening) !== Boolean(view.byId.get(id)?.opening)) continue;
     if (other && view.byId.has(other) && !next.includes(other) && !added.includes(other)) added.push(other);
   }
   next = [...next, ...added];
@@ -1058,7 +1060,15 @@ function plannedBacking(items, method, design) {
   }
   return document_;
 }
-async function rangesPass(items, method) {
+// 套用前先重讀材料庫（Astra 補審 #1225-1）：「跟材料頁一樣就不寫」要照材料頁現在的範圍；別的分頁剛改了材料頁，拿這一頁
+// 打開時的那一份比，會把這一區的範圍拿掉、搜尋照新的跑。改了範圍的那幾種材料頁變了：換上新的、這一次不套用，回那一句。
+function movedPages(edits, library) {
+  return [...edits.values()].filter(({entry}) => {
+    const now = library.find(row => row.id === entry.id);
+    return !now || JSON.stringify(pageRange(now)) !== JSON.stringify(pageRange(entry));
+  }).map(({entry}) => `「${shortLabel(entry)}」`);
+}
+async function rangesPass(items, method, edits) {
   const generation = zoneDesignGeneration;
   const design = structuredClone(zoneDesign ?? freshZoneDesign());
   design.zones ??= {};
@@ -1070,9 +1080,14 @@ async function rangesPass(items, method) {
   if (inputBusy) return false;  // 同上（applyMethod）：別人拿著鎖就不搶
   inputBusy = true;
   document.querySelector("main").inert = true; $("zone-page").inert = true;
-  let data;
+  let data, moved = [];
   try {
-    ({data} = await reply(fetch("/api/zone-limits", {method: "POST", headers: {"Content-Type": "application/json"},
+    const read = ++libraryRead, fresh = await fetchZoneLibrary();
+    if (generation !== zoneDesignGeneration || read !== libraryRead) return false;
+    if (fresh.problem) throw new Error(fresh.problem);
+    moved = movedPages(edits, fresh.library);
+    if (moved.length) applyZoneLibrary(fresh);
+    else ({data} = await reply(fetch("/api/zone-limits", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({scheme: scheme_, design})})));
   } catch (error) {
     if (generation === zoneDesignGeneration) zoneNote(`範圍沒檢查成，這次沒有套用：${errorText(error)}`, "notice");
@@ -1082,6 +1097,11 @@ async function rangesPass(items, method) {
     inputBusy = false;
   }
   if (generation !== zoneDesignGeneration) return false;
+  if (moved.length) {
+    renderZoneOverview();
+    zoneNote(`材料頁剛改過${moved.join("")}的範圍，這次沒有套用；格子照現在的重帶了，看過再按一次`, "notice");
+    return false;
+  }
   if (data.status !== "checked") { zoneNote(`範圍沒檢查成，這次沒有套用：${data.message ?? data.error ?? "限制檢查失敗"}`, "notice"); return false; }
   const who = item => items.length > 1 ? `${zoneWhereText(item)}：` : "";
   const red = [...(data.design ?? []).filter(line => line.level === "red").map(line => line.text),
@@ -1130,9 +1150,10 @@ async function applyDraft() {
   const ruled = moved && rule?.mode === "search" && rule.zones.every(item => selected.includes(item.id)) ? rule.zones[0].id : null;
   // 可調範圍（#1199）：改了才寫、只寫選中的區；先交伺服器判一次，紅就不套用（rangesPass）。
   const ticked = panelTicks(items);
-  const ranges = ticked ? plannedRanges(items, ticked.lists, rangeEdits(items, ticked).edits ?? new Map()) : undefined;
+  const edits = ticked ? rangeEdits(items, ticked).edits ?? new Map() : new Map();
+  const ranges = ticked ? plannedRanges(items, ticked.lists, edits) : undefined;
   const method = {mode: "search", lists, depth: draftDepth(items), ranges, backing: draft.backing};
-  if (ranges && !await rangesPass(items, method)) return false;
+  if (ranges && !await rangesPass(items, method, edits)) return false;
   return applyMethod(items, method, () => {
     if (ruled) keptRuleZone = ruled;
     if (moved && lists.get(items[0].id)) zoneLastAllowed = [...lists.get(items[0].id)];
