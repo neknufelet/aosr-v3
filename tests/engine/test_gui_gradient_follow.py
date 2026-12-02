@@ -435,3 +435,30 @@ def test_a_builtin_added_later_under_the_same_id_does_not_drop_the_run_snapshot(
     detail = _follow(data_dir, launcher).detail(job_id)
     assert _tried_labels(detail) == [f"{OLD_PANEL}（固定，整塊選或不選）"]
     assert detail["template_names_note"] is None
+
+
+def test_adopt_retried_after_the_run_failed_to_start_keeps_the_design_saved_meanwhile(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 補審 #1471 r2-N1（12-02）：存成方案、一般計算開不起來；人在新方案上把深度上限改成 8 cm 存好，再按一次。
+    修前重按又拿這一跑的設計快照整份寫回去，上限變回沒設；現在新方案已經有設計設定就不再覆寫。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    job_id = _done_job(data_dir, launcher, _exported())
+    follow = _follow(data_dir, launcher)
+    start = follow.jobs.start
+
+    def refuse_once(*args: object, **kwargs: object) -> dict[str, object]:
+        monkeypatch.setattr(follow.jobs, "start", start)
+        raise RuntimeError("模擬一般計算開不起來")
+
+    monkeypatch.setattr(follow.jobs, "start", refuse_once)
+    with pytest.raises(RuntimeError, match="開不起來"):
+        follow.adopt(job_id)
+    name = adopted_name(NAME, job_id)
+    scheme = Scheme.model_validate_json((data_dir / "schemes" / f"{name}.json").read_text(encoding="utf-8"))
+    saved = read_design(data_dir, name)
+    assert saved is not None and saved.room_max_depth_m is None
+    write_design(data_dir, saved.model_copy(update={"room_max_depth_m": 0.08}), scheme)
+    follow.adopt(job_id)
+    design = read_design(data_dir, name)
+    assert design is not None and design.room_max_depth_m == 0.08, "重按存成方案，把人剛存的深度上限蓋回快照"
