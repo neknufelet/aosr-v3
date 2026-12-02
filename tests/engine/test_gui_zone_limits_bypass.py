@@ -148,12 +148,13 @@ def test_a_changed_zone_is_still_judged_against_the_original_when_identity_is_lo
     assert same[0] == ["depth_not_comparable"]
 
 
-def test_a_rectangle_named_like_the_whole_wall_is_refused_before_its_cap_spreads() -> None:
-    """#1185 r1-4、r2-N1：地板切四區都交給搜尋，只給第一區 0.16 m 上限。那一區代號剛好叫 whole_wall 時，開跑計畫把
-    它當成整面，上限套到另外三區、預覽也找不到它。這個代號留給整面，矩形取這個名字就標紅、開跑照擋。"""
+def test_a_rectangle_named_like_the_whole_wall_keeps_its_cap_on_its_own_patch() -> None:
+    """#1185 r1-4、r2-N1：地板切四區都交給搜尋，只給第一區 0.16 m 上限。那一區代號剛好叫 whole_wall 時，修前開跑計畫
+    把它當成整面，上限套到另外三區、預覽也找不到它。主線（#1224 補審、#1490）讓矩形照方案實際的面片代號走、
+    不拒收這個名字：上限只落在那一塊，跟叫別的名字一樣。"""
     from tests.engine._surface_zone_cases import room109_quarters
 
-    for key, refused in (("tile", False), ("whole_wall", True)):
+    for key in ("tile", "whole_wall"):
         document = room109_document("review")
         room109_quarters(document, "floor", (2400.0, 2700.0, 3100.0, 3400.0))
         cells = _zones(document)["floor"]
@@ -161,10 +162,5 @@ def test_a_rectangle_named_like_the_whole_wall_is_refused_before_its_cap_spreads
         zones: dict[str, dict[str, object]] = {str(cell["id"]): {"mode": "search"} for cell in cells}
         zones[key]["max_depth_m"] = 0.16
         design = _design(scheme_id="review", zones={"floor": zones})
-        codes = _codes(zone_limits(document, design.model_dump(), depth_targets=lambda: TARGETS), "floor", key)
-        assert ("reserved_key" in codes) is refused
-        if refused:
-            with pytest.raises(PlanRefused, match="whole_wall 留給整面"):
-                plan_search(_scheme(document), design, GradientRequest(), SETTINGS)
-        else:
-            assert plan_search(_scheme(document), design, GradientRequest(), SETTINGS).max_depths == {"floor@tile": 0.16}
+        assert _codes(zone_limits(document, design.model_dump(), depth_targets=lambda: TARGETS), "floor", key) == []
+        assert plan_search(_scheme(document), design, GradientRequest(), SETTINGS).max_depths == {f"floor@{key}": 0.16}

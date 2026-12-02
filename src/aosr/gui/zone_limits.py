@@ -323,11 +323,6 @@ def _place_problems(room: Room, wall: str, entries: Sequence[Mapping[str, object
             continue
         box = Box(id=key, u_m=u, v_m=v)
         found = zones.setdefault(key, [])
-        if key == WHOLE_WALL_KEY:
-            # 介面與搜尋計畫拿代號 whole_wall 當「整面」：矩形叫這個名字，它一區的上限會套到整面、預覽也找不到它
-            # （Astra 往前補審 #1185 r1-4、r2-N1：只給一區 0.16 m，計畫把四區都限成 0.16 m）。
-            found.append(Problem(code="reserved_key", level="red",
-                                 text=f"代號 {WHOLE_WALL_KEY} 留給整面一區，矩形分區請換一個代號（重切這一面會重新命名）"))
         if not (-EDGE_MERGE_TOL <= u[0] < u[1] <= width + EDGE_MERGE_TOL and -EDGE_MERGE_TOL <= v[0] < v[1] <= height + EDGE_MERGE_TOL):
             found.append(Problem(code="outside", level="red",
                                  text=f"超出牆面（牆現在寬 {width:g}、高 {height:g} 公尺）"))
