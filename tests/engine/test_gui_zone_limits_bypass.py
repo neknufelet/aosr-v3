@@ -73,7 +73,7 @@ def test_an_unknown_bare_construction_stays_checked_after_a_layer_goes_on_and_co
     assert plan == "REFUSED"
 
 
-@pytest.mark.parametrize("case", ["still-in-library", "thin-layer-left-on"])
+@pytest.mark.parametrize("case", ["still-in-library", "thin-layer-left-on", "board-on-top"])
 def test_a_picked_bare_construction_still_counts_once_a_layer_goes_on(case: str) -> None:
     """第 4 包複審 H1、M1：固定區選了 63 mm 的裸構造「整塊面板」（沒指原方案），上限 50 mm，先是紅的。
     H1：那一筆還在材料庫，再貼上「貼在原牆上」的另一筆、再按「用初始材質」：修前貼上時回的選料代號是空的、紀錄丟了，
@@ -88,6 +88,11 @@ def test_a_picked_bare_construction_still_counts_once_a_layer_goes_on(case: str)
     facing_doc = construction("zone_wall", id="facing", label="貼層")
     if case == "thin-layer-left-on":
         facing_doc["layers"] = [{"kind": "fabric", "surface_mass_kg_m2": 0.19, "flow_resistance_pa_s_m": 180.0},
+                                {"kind": "air", "thickness_m": 0.01}]
+    if case == "board-on-top":
+        # 四支物理修補併成一支時複審抓到（#1174 板厚 × #1472 這條路）：貼上去的有一層沒填板厚的薄板，
+        # 修前加總深那一行對薄板的 None 板厚丟 TypeError；現在跟別把尺一樣沒填當 0。
+        facing_doc["layers"] = [{"kind": "board", "surface_mass_kg_m2": 5.0, "resistance_pa_s_m": 0.0},
                                 {"kind": "air", "thickness_m": 0.01}]
     facing = _ENTRY.validate_python(facing_doc)
     assert isinstance(bare, library.ConstructionEntry) and isinstance(facing, library.ConstructionEntry)

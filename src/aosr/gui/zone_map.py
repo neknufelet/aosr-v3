@@ -21,7 +21,7 @@ from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_edit import EDGE_MERGE_TOL
 from aosr.gui.zone_construction import ComparisonWalls, OriginalProblem, different_from_original
 from aosr.gui.zone_limits import backing_depth_m, depth_cap
-from aosr.materials.construction_models import Assembly, Layer, MountedOnWall, SurfaceMaterial
+from aosr.materials.construction_models import Assembly, Layer, MountedOnWall, SurfaceMaterial, layer_depth_m
 from aosr.materials.library import LibraryEntry
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.zone_fill import FILL_PREFIX, wall_size_m
@@ -58,13 +58,13 @@ _FACINGS = {"perforated": "孔板", "micro_perforated": "微孔板", "slotted": 
 
 
 def _layer_json(layer: Layer) -> dict[str, object]:
-    """右欄剖面圖一層：種類（畫法）、一兩個字的名字、厚度（公尺；板與布沒有厚度欄，畫成一條線）。"""
+    """右欄剖面圖一層：種類（畫法）、一兩個字的名字、厚度（公尺；布與沒填板厚的板當 0，畫成一條線）。"""
     if layer.kind == "porous":
         return {"kind": "porous", "word": "泡棉" if layer.material_class == "foam" else "棉", "m": layer.thickness_m}
     if layer.kind == "air":
         return {"kind": "air", "word": "空腔", "m": layer.thickness_m}
     if layer.kind == "board" or layer.kind == "fabric":
-        return {"kind": "sheet", "word": "板" if layer.kind == "board" else "布", "m": 0.0}
+        return {"kind": "sheet", "word": "板" if layer.kind == "board" else "布", "m": layer_depth_m(layer)}
     return {"kind": "facing", "word": _FACINGS[layer.kind], "m": layer.thickness_m}
 
 

@@ -19,7 +19,7 @@ _HOLES = ("thickness_m", "hole_diameter_m", "hole_spacing_m", "hole_pattern", "h
 _DIMENSIONS = {
     "porous": ("thickness_m",), "fabric": (), "micro_perforated": _HOLES, "perforated": _HOLES,
     "slotted": ("thickness_m", "slot_width_m", "slot_spacing_m", "open_area", "surface_mass_kg_m2"),
-    "board": (), "air": ("thickness_m",),
+    "board": ("thickness_m",), "air": ("thickness_m",),
 }
 Value = float | str
 Fields = dict[str, dict[str, object]]
