@@ -28,7 +28,7 @@ from aosr.config.material_gradient import DescentSettings, MaterialGradientSetti
 from aosr.gradient.material_gradient import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
     ChainObjective, Components, DescentResult, FloatVector, LoopStopReason, StopCheck, SurfaceDesign, check_stop, checked_theta,
-    depth_room, compiled_evaluator, is_feasible, retune_cavities,
+    compiled_evaluator, fitted_cavity, is_feasible, retune_cavities, thickness_fits,
 )
 from aosr.gradient.material_gradient_ledger import (
     CandidateJump, CandidateOutcome, MaterialGradientHeader, MaterialGradientRow, RoundDecision, append_rows,
@@ -154,15 +154,15 @@ def candidates_from_gradient(theta_feasible: jax.Array | FloatVector, gradient: 
             if not 0 <= current + shift < len(legal):
                 continue
             thickness = legal[current + shift]
-            room = depth_room(dtype(design.max_total_depth_m), thickness)
+            max_total = dtype(design.max_total_depth_m)
             cavity_low = dtype(design.lower[1]) if has_cavity else dtype(0.0)
-            if room < cavity_low:
+            if not thickness_fits(max_total, thickness, cavity_low):  # 同取規格那一條加法判準（#1101 第 1 條）
                 continue
             delta = np.zeros_like(values)
             delta[mates] = thickness - values[offset]
             cavity: float | None = None
             if has_cavity:
-                new_cavity = min(values[offset + 1], room)
+                new_cavity = fitted_cavity(max_total, thickness, values[offset + 1], cavity_low)
                 delta[[mate + 1 for mate in mates]] = new_cavity - values[offset + 1]
                 cavity = float(new_cavity)
             predicted = float(np.dot(slope, delta))
