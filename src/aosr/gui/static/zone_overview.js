@@ -629,6 +629,23 @@ async function pick(next, toggled = null) {
 function toggleSelected(id) { pick([], id); }
 // 一面牆的「整面」（#1199）：那一面全部的區扣掉門、窗（跟推「其他牆面」時扣的一樣），照號碼排。
 function wholeFace(wall) { return view.faces[wall].filter(item => !item.opening).map(item => item.id); }
+// 按「選整面」（Astra 補審 #1473 r1-4）：設計器做的窗要等限制檢查回來、認出「選上去的就是這一筆」才知道它是窗；
+// 判決還在路上就先等它回來、照新畫好的那一份算整面。等的時候頁面換了（關掉、重切、改了做法）就不選。
+// 「標了舊的不算、新的還沒送出去」（staleZoneLimits 之後、refreshZoneLimits 之前）那一下 settledZoneLimits 會馬上回來：
+// 回來還不是最新就讓出事件迴圈再看（Fable 審 #1468 包 5–7 第 3 條），等不到（約 10 秒）就不選，不拿舊的算。
+const WHOLE_FACE_WAIT_ROUNDS = 200;
+async function pickWholeFace(wall) {
+  const generation = zoneDesignGeneration, beforeCut = cutGeneration;
+  for (let round = 0; !zoneLimitsFresh(); round++) {
+    if (round >= WHOLE_FACE_WAIT_ROUNDS) return;
+    await settledZoneLimits();
+    if (!overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || !view?.faces?.[wall]) return;
+    if (!zoneLimitsFresh()) await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  // 等過了就再核一次：等的那一下頁面關了、又切了一刀，就不選。
+  if (!overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || !view?.faces?.[wall]) return;
+  pick(wholeFace(wall));
+}
 // 每一面一組鈕（疊在圖上，靠右對齊 place.right）：「切區 ▸」在本頁立面圖畫框；
 // 四面牆再加「選整面」（#1199），一次選那一面全部的區。
 // 整面都是門窗的牆沒有「選整面」，「切區 ▸」照樣有（門窗也要能重切）。
@@ -647,7 +664,7 @@ function faceTools(places) {
     cut.setAttribute("aria-label", `${wallNames[place.wall]}切區：在這一頁的立面圖畫框`);
     tools.append(cut);
     if (place.titleRow && wholeFace(place.wall).length) {
-      const whole = button("zv-whole", "選整面", `zone-whole-${place.wall}`, () => pick(wholeFace(place.wall)));
+      const whole = button("zv-whole", "選整面", `zone-whole-${place.wall}`, () => pickWholeFace(place.wall));
       whole.setAttribute("aria-label", `${wallNames[place.wall]}選整面`);
       tools.append(whole);
     }
@@ -2912,7 +2929,7 @@ function faceParts(head, back, faces, roles, room) {
   if (selected.length) side.append(panelCard());
   else {
     side.append(el("p", "zv-face-hint", "點圖上一塊，設定貼什麼"));
-    if (wholeFace(wall).length) side.append(button("zv-link", "選整面", `zone-whole-${wall}`, () => pick(wholeFace(wall))));
+    if (wholeFace(wall).length) side.append(button("zv-link", "選整面", `zone-whole-${wall}`, () => pickWholeFace(wall)));
   }
   side.append(back);
   body.append(mapWrap, side);

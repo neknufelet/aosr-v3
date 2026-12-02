@@ -17,8 +17,9 @@
 """
 from __future__ import annotations
 
+import json
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
 from functools import partial
 from typing import TYPE_CHECKING, Literal, cast
@@ -81,6 +82,9 @@ class ZoneCut(BaseModel):
     wall: WallName
     boxes: list[CutBox] = Field(max_length=MAX_BOXES)
     mirror: MirrorChange | None = None
+    # 網頁每一面每一區記的做法（設計設定，牆 → 區代號 → 那一區的設定，內容不在這裡核）：重補框外時，做法不同的兩區不併成一塊
+    # （Astra 再審 #1473 r1-2）。舊呼叫端不送就只看材料與散射係數。
+    zone_settings: dict[str, dict[str, object]] | None = None
 
 
 class ZoneCutError(ValueError):
@@ -167,6 +171,68 @@ def _source_at(rectangles: Sequence[MaterialBox], u: float, v: float,
     return box.id, material
 
 
+def _split_lines(start: float, end: float, edges: Iterable[float]) -> list[float]:
+    """一塊補滿從 start 到 end，沿舊自動區的邊要切的線（含兩端）。離兩端或已經要切的線不到最小邊的不切：切了就剩一條
+    窄條、整個框切不下去（Fable 審 #1468 包 5–7 第 1 條：舊兩區的界線離新框 10 公分，修前照切、修後被拒）；
+    那一條窄的照中心所在的原區認，跟修前一樣。"""
+    reach = MIN_SIDE_M - EDGE_MERGE_TOL
+    lines = [start]
+    for edge in sorted(set(edges)):
+        if edge - lines[-1] >= reach and end - edge >= reach:
+            lines.append(edge)
+    return [*lines, end]
+
+
+def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
+                settings: Mapping[str, object] | None) -> FillResult:
+    """補滿的每一塊沿著切之前那幾區的邊切成格，相鄰的格材料、散射係數與記的做法都一樣才併（併法同補滿：先沿 u 併最長、
+    再往 v 疊）。修前一塊跨過兩區只認中心那一區，框外另一半默默換了材料、散射或做法（Astra 再審 #1473 r1-1、r1-2、r2-N1；
+    #1272-1 只替鏡像重切對面加了檢查）。代號照補滿的規矩重編。"""
+    # 只看切之前自動補的那幾區：畫的框原樣在的話整塊都在新的框裡；搬走、改小或刪掉的框空出來的地方不另外切成一條
+    # （不然搬 5 公分就剩一條窄條切不下去），跟修前一樣照那一塊中心所在的原區認（_inherited）。
+    rectangles = [(box, surface) for box, surface in rectangles if box.id.startswith(FILL_PREFIX)]
+    if not rectangles:
+        return result
+    def key(source: str, surface: dict[str, object]) -> str:
+        setting = settings.get(source) if settings else None
+        return json.dumps([surface, setting], sort_keys=True, ensure_ascii=False, default=str)
+    drawn = [zone for zone in result.zones if zone.id not in result.filled_ids]
+    pieces: list[tuple[float, float, float, float]] = []
+    for zone in result.zones:
+        if zone.id not in result.filled_ids:
+            continue
+        (u0, u1), (v0, v1) = zone.u_m, zone.v_m
+        us = _split_lines(u0, u1, (edge for box, _ in rectangles for edge in box.u_m))
+        vs = _split_lines(v0, v1, (edge for box, _ in rectangles for edge in box.v_m))
+        cells = [[key(*_source_at(rectangles, (us[i] + us[i + 1]) / 2, (vs[j] + vs[j + 1]) / 2, whole))
+                  for j in range(len(vs) - 1)] for i in range(len(us) - 1)]
+        taken = [[False] * (len(vs) - 1) for _ in range(len(us) - 1)]
+        for j in range(len(vs) - 1):
+            for i in range(len(us) - 1):
+                if taken[i][j]:
+                    continue
+                i_end = i
+                while i_end + 1 < len(us) - 1 and not taken[i_end + 1][j] and cells[i_end + 1][j] == cells[i][j]:
+                    i_end += 1
+                j_end = j
+                while j_end + 1 < len(vs) - 1 and all(not taken[k][j_end + 1] and cells[k][j_end + 1] == cells[i][j]
+                                                      for k in range(i, i_end + 1)):
+                    j_end += 1
+                for k in range(i, i_end + 1):
+                    for m in range(j, j_end + 1):
+                        taken[k][m] = True
+                pieces.append((us[i], us[i_end + 1], vs[j], vs[j_end + 1]))
+    used = {zone.id for zone in drawn}
+    filled: list[Box] = []
+    counter = 0
+    for u0, u1, v0, v1 in pieces:
+        counter += 1
+        while f"{FILL_PREFIX}{counter}" in used:
+            counter += 1
+        filled.append(Box(id=f"{FILL_PREFIX}{counter}", u_m=(u0, u1), v_m=(v0, v1)))
+    return FillResult(zones=(*drawn, *filled), filled_ids=tuple(box.id for box in filled), problems=())
+
+
 def _inherited(result: FillResult, rectangles: Sequence[MaterialBox],
                whole: dict[str, object]) -> dict[str, tuple[str, dict[str, object]]]:
     """畫框與尺寸調整用同一份歸屬：原來畫的框認代號，自動補滿的框認中心所在的原區。"""
@@ -230,8 +296,10 @@ def _check_drawn(wall: str, boxes: Sequence[Box]) -> None:
             raise ZoneCutError(f"牆面 {wall} 分區 {box.id}：框的寬或高不到最小邊 {MIN_SIDE_M:g} 公尺")
 
 
-def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox]) -> dict[str, object]:
-    """切一面牆，回 ``zones``（這一面新的分區清單）、``filled_ids``（自動補的代號）、``inherited``（每一塊沿用誰的材料）。"""
+def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox],
+             settings: Mapping[str, Mapping[str, object]] | None = None) -> dict[str, object]:
+    """切一面牆，回 ``zones``（這一面新的分區清單）、``filled_ids``（自動補的代號）、``inherited``（每一塊沿用誰的材料）。
+    ``settings`` 是網頁每一面每一區記的做法（牆 → 區代號 → 設定）：框外重補時做法不同的區不併。"""
     room = draft_room(document)
     entries = _old_entries(document, wall)
     width, height = wall_size_m(room, wall)
@@ -247,6 +315,7 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
     result = fill_wall(wall, width, height, drawn, min_side_m=0.0)
     if result.problems:
         raise ZoneCutError("；".join(result.problems), result.problems)
+    result = _kept_apart(result, previous, whole, settings.get(wall) if settings else None)
     thin = [zone for zone in result.zones if zone.id in result.filled_ids and too_small(zone)]
     if thin:
         problems = [f"牆面 {wall}：補滿後剩一條 u {box.u_m[0]:.3f}–{box.u_m[1]:.3f}、v {box.v_m[0]:.3f}–{box.v_m[1]:.3f} 公尺的窄條，"
@@ -334,7 +403,7 @@ def _changed_boxes(body: ZoneCut, change: MirrorChange) -> tuple[str, list[CutBo
 def _source_cut(body: ZoneCut, change: MirrorChange, key: str, source: list[CutBox],
                 reason: str = "", other: str = "", fix: str = "", *, preview: bool = False) -> dict[str, object]:
     """鏡像不能切時仍套用手畫的那一面；補畫只動鏡像，失敗時兩面都保留。"""
-    walls = {} if change.complete else {body.wall: cut_wall(body.scheme, body.wall, source)}
+    walls = {} if change.complete else {body.wall: cut_wall(body.scheme, body.wall, source, body.zone_settings)}
     if preview:
         return {"reason": reason, "other": other}
     verb = "畫" if change.after else "刪"
@@ -469,7 +538,7 @@ def _cut_partner(body: ZoneCut, change: MirrorChange, source: list[CutBox], part
             return source_only("對面的畫框數量已滿", fix="請先刪除多餘的框，再補畫另一邊。")
         boxes, identifier = _place_partner(peers, partner_id, u, v)
     try:
-        other_cut = cut_wall(doc, target, boxes)
+        other_cut = cut_wall(doc, target, boxes, body.zone_settings)
     except ZoneCutError as exc:
         return source_only(f"翻過去切不成（{exc}）", fix="請調整框邊後再試。")
     spared = [(box.u_m, box.v_m) for box in (change.before, change.after) if box is not None and target == wall]
@@ -477,7 +546,7 @@ def _cut_partner(body: ZoneCut, change: MirrorChange, source: list[CutBox], part
     if changes_outside(doc, target, cast(list[dict[str, object]], other_cut["zones"]), spared):
         return source_only("翻過去重切對面時，會改到框外別的區的材料",
                            fix="要的話請在對面自己畫這一塊。")
-    walls = {} if target == wall or change.complete else {wall: cut_wall(doc, wall, source)}
+    walls = {} if target == wall or change.complete else {wall: cut_wall(doc, wall, source, body.zone_settings)}
     if preview:
         return {"reason": "", "paired": f"{target}@{identifier}" if change.after else None}
     walls[target] = other_cut
@@ -505,7 +574,7 @@ def cut_mirrored(body: ZoneCut, change: MirrorChange, *, preview: bool = False) 
             walls[wall] = changes[wall]["zones"]
         else:
             _, source = _changed_boxes(body, change)
-            walls[wall] = cut_wall(body.scheme, wall, source)["zones"]
+            walls[wall] = cut_wall(body.scheme, wall, source, body.zone_settings)["zones"]
     document = {**body.scheme, "scene": {**scene, ZONE_FIELD: walls}}
     scheme = Scheme.model_validate(document)
     axis = symmetry_axis(scheme)
@@ -519,7 +588,8 @@ def cut_mirrored(body: ZoneCut, change: MirrorChange, *, preview: bool = False) 
         trial = MirrorChange(before=before, after=candidate, protected_walls=change.protected_walls)
         updated = [candidate if box.id == before.id else box for box in boxes]
         try:
-            verdict = _try_mirror(ZoneCut(scheme=document, wall=wall, boxes=updated, mirror=trial), trial, preview=True)
+            verdict = _try_mirror(ZoneCut(scheme=document, wall=wall, boxes=updated, mirror=trial, zone_settings=body.zone_settings),
+                                  trial, preview=True)
         except ZoneCutError as exc:
             errors.append(str(exc))
             continue
@@ -549,7 +619,7 @@ async def zone_cut(request: Request) -> Response:
     try:
         if body.mirror is not None:
             return JSONResponse(cut_mirrored(body, body.mirror))
-        return JSONResponse(cut_wall(body.scheme, body.wall, body.boxes))
+        return JSONResponse(cut_wall(body.scheme, body.wall, body.boxes, body.zone_settings))
     except ZoneCutError as exc:
         return JSONResponse({"error": str(exc), "problems": [{"text": text} for text in exc.problems],
                              "thin": [{"u_m": list(box.u_m), "v_m": list(box.v_m)} for box in exc.thin]},
