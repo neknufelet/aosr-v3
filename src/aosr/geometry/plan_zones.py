@@ -184,24 +184,38 @@ def _check_covered(name: str, polygon: Sequence[Vec3], faces: Sequence[_Face]) -
 
 def _merged_bounds(values: Sequence[float], anchors: Sequence[float], tol_m: float,
                    weak: Sequence[float] = ()) -> dict[float, float]:
-    """一軸上的區界併線：彼此相距不到 ``tol_m`` 的（連鎖算）併成一串。那一串裡有錨點（牆端、平面頂點）就各自貼到最近的
-    錨點；沒有錨點、有弱錨點（另一軸界線跟平面邊的交點）就貼到最近的弱錨點；都沒有就取最小的那個。回每個區界值併到哪裡；
-    結果只看值，跟區的順序無關。
+    """一軸上的區界併線：每個區界值貼到離它不超過兩個 ``tol_m`` 的落點，落點彼此相距都超過兩個 ``tol_m``。回每個區界值
+    併到哪裡；結果只看值，跟區的順序無關。
 
-    錨點優先、而且錨點本身不動：平面頂點是面的外緣，交點只差一點點就貼過去，外緣那一條就往內縮，留下沒有區蓋到的細條
-    （#1458 回頭審的審查：天花 x 外緣 6 被拉到陡斜牆的交點 5.999925）。"""
-    strong = {float(value) for value in anchors}
-    soft = {float(value) for value in weak} - strong
-    points = sorted({*(float(value) for value in values), *strong, *soft})
-    merged: dict[float, float] = {}
-    group: list[float] = []
-    for value in [*points, math.inf]:
-        if group and value - group[-1] > tol_m:
-            pool = [item for item in group if item in strong] or [item for item in group if item in soft]
-            for item in group:
-                merged[item] = min(pool, key=lambda target: (abs(target - item), target)) if pool else group[0]
-            group = []
-        group.append(value)
+    落點的先後：錨點（牆端、平面頂點）優先、而且錨點本身不動；其次是已經有人貼過去的落點；再其次是弱錨點（另一軸界線
+    跟平面邊的交點，而且它離已有的落點都超過兩個 ``tol_m``）；都沒有就自己當一個落點。照值由小到大排，所以同一組值
+    永遠得到同一組落點。
+
+    錨點優先：平面頂點是面的外緣，交點只差一點點就貼過去，外緣那一條就往內縮，留下沒有區蓋到的細條
+    （#1458 回頭審的審查：天花 x 外緣 6 被拉到陡斜牆的交點 5.999925）。
+    每個值最多移兩個 ``tol_m``：第一版把彼此相距不到 ``tol_m`` 的值連鎖成一串、整串貼到最小的那個，3、3.00009、
+    3.00018、3.00027 四條互不相接的天花界線被拉到 3，最遠的移了 0.27 mm（焊接距離 0.1 mm），反射點落在原本那一區、
+    殼上卻換到隔壁區，能量差 4.77 倍（Astra 再審 #1470 r1-2）。
+    落點相距超過兩個 ``tol_m``：只隔一個 ``tol_m`` 的話，兩軸都這樣切出來的小方格（0.12 mm 見方）扇形中心離四個角都
+    不到焊接距離，網格一焊就塌掉、整個方案在求解前被拒（修補審查第 1 條）。"""
+    strong = sorted({float(value) for value in anchors})
+    soft = sorted({float(value) for value in weak} - set(strong))
+    merged: dict[float, float] = {value: value for value in strong}
+    landed: list[float] = []  # 錨點以外、已經有人貼過去的落點
+
+    reach = 2.0 * tol_m
+
+    def near(value: float, pool: Sequence[float]) -> list[float]:
+        return [target for target in pool if abs(target - value) <= reach]
+
+    for value in sorted({*(float(item) for item in values), *soft} - set(strong)):
+        pick = near(value, strong) or near(value, landed)
+        if not pick:
+            pick = [item for item in near(value, soft) if not near(item, [*strong, *landed])]
+        target = min(pick, key=lambda item: (abs(item - value), item)) if pick else value
+        merged[value] = target
+        if target not in strong and target not in landed:
+            landed.append(target)
     return merged
 
 

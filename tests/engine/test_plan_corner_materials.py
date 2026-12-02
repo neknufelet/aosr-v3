@@ -210,7 +210,7 @@ def test_fem_uses_the_corner_impedance() -> None:
     inherited = solve(None)
     assert solve({"back_left": 2000.0}) == inherited
     assert solve({"back_left": 1200.0}) != inherited
-    with pytest.raises(ValueError, match="網格裡沒有的圖層"):
+    with pytest.raises(ValueError, match="房間殼裡沒有的圖層"):
         solve({"front_left": 1200.0})
 
 
