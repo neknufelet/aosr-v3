@@ -20,16 +20,26 @@ from governance.shard_timing import first_parent_chain, history_sha, nearest_suc
 from governance.status.shard_balance import read_timing_junits
 
 
-# 平台一時回 5xx，先再讀幾次才退回（#1531 那一跑一次 502 就退回預設分法，分片撞 30 分上限）。
-# 每次等的秒數依序是 PLATFORM_RETRY_WAITS；用完仍失敗才交給整跑退回。逾時、4xx 與格式錯不重讀：
-# 逾時一次就 30 秒，耗時前置工作上限 10 分鐘；任何一次讀取失敗整跑就退回，所以最多只多等一輪。
+# 平台一時回 5xx，先再讀幾次才退回（#1531 那一跑一次 502 就退回預設分法，分片撞 30 分上限；票 #1536）。
+# 同一個讀取每次等的秒數依序是 PLATFORM_RETRY_WAITS；整跑所有讀取加起來最多重讀 PLATFORM_RETRY_BUDGET 次，
+# 用完就照舊交給整跑退回。逾時、4xx 與格式錯不重讀。最壞多花：每次重讀等 15 秒加讀 30 秒逾時，乘總次數，
+# 約 3 分鐘，耗時前置工作上限 10 分鐘裝得下；沒有總次數，十幾個讀取各自時好時壞，會把前置工作拖到被砍、整跑變紅。
 PLATFORM_RETRY_WAITS = (5.0, 15.0)
+PLATFORM_RETRY_BUDGET = 4
 TRANSIENT = re.compile(r'HTTP 5\d\d')
 
 
+class RetryBudget:
+    """整跑共用的重讀次數；每個讀取各自的等法照 PLATFORM_RETRY_WAITS，但總數不超過這一份。"""
+
+    def __init__(self, retries: int = PLATFORM_RETRY_BUDGET) -> None:
+        self.left = retries
+
+
 def command(argv: list[str], *, run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
-            sleep: Callable[[float], None] = time.sleep) -> str:
-    """只讀平台指令；平台一時回 5xx 先重讀，其餘網路、逾時、非零交給整跑退回處理。"""
+            sleep: Callable[[float], None] = time.sleep, budget: RetryBudget | None = None) -> str:
+    """只讀平台指令；平台一時回 5xx 先重讀（整跑共用次數），其餘網路、逾時、非零交給整跑退回處理。"""
+    shared = RetryBudget() if budget is None else budget
     for wait in (*PLATFORM_RETRY_WAITS, None):
         try:
             result = run(argv, capture_output=True, text=True, timeout=30)
@@ -42,6 +52,9 @@ def command(argv: list[str], *, run: Callable[..., subprocess.CompletedProcess[s
             raise ToolBroken(failure)
         if wait is None:
             raise ToolBroken(f'{failure}（重讀 {len(PLATFORM_RETRY_WAITS)} 次仍失敗）')
+        if shared.left <= 0:
+            raise ToolBroken(f'{failure}（整跑重讀 {PLATFORM_RETRY_BUDGET} 次已用完）')
+        shared.left -= 1
         _clear_download(argv)
         sleep(wait)
     raise AssertionError('不會走到這裡')
@@ -49,7 +62,7 @@ def command(argv: list[str], *, run: Callable[..., subprocess.CompletedProcess[s
 
 def _clear_download(argv: list[str]) -> None:
     """下載到一半壞掉的資料夾先清掉，重讀才不會撞到半份舊檔。"""
-    if argv[:3] == ['gh', 'run', 'download'] and '--dir' in argv:
+    if argv[:3] == ['gh', 'run', 'download'] and '--dir' in argv[:-1]:
         shutil.rmtree(argv[argv.index('--dir') + 1], ignore_errors=True)
 
 
@@ -136,10 +149,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         repository = os.environ['GITHUB_REPOSITORY']
         branch = os.environ['AOSR_DEFAULT_BRANCH']
         files = tuple(sorted(path.as_posix() for path in Path('tests').rglob('test_*.py')))
+        budget = RetryBudget()
+        def call(argv: list[str]) -> str:
+            return command(argv, budget=budget)
         def reader(sha: str) -> tuple[str, dict[str, float]]:
-            return read_cloud(sha, repository, branch, files, call=command)
+            return read_cloud(sha, repository, branch, files, call=call)
         def ancestor(sha: str) -> str:
-            return locate(sha, repository, branch, call=command)
+            return locate(sha, repository, branch, call=call)
         snapshot = resolve_snapshot(cast(dict[str, object], event), reader, ancestor)
         encoded = json.dumps(snapshot, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
         with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as stream:

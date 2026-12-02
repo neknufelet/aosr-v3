@@ -71,7 +71,7 @@ def test_cli_network_failure_writes_one_fallback_and_returns_zero(tmp_path: Path
     for key, value in {'GITHUB_EVENT_PATH': str(event), 'GITHUB_OUTPUT': str(output),
                        'GITHUB_REPOSITORY': 'owner/repo', 'AOSR_DEFAULT_BRANCH': 'main'}.items():
         monkeypatch.setenv(key, value)
-    def broken(argv: list[str]) -> str:
+    def broken(argv: list[str], *, budget: subject.RetryBudget) -> str:
         raise ToolBroken('網路失敗')
     monkeypatch.setattr(subject, 'command', broken)
     monkeypatch.chdir(tmp_path)
@@ -123,7 +123,9 @@ def test_cli_names_the_ancestor_whose_seconds_it_used(tmp_path: Path, monkeypatc
     for key, value in {'GITHUB_EVENT_PATH': str(event), 'GITHUB_OUTPUT': str(output),
                        'GITHUB_REPOSITORY': 'owner/repo', 'AOSR_DEFAULT_BRANCH': 'main'}.items():
         monkeypatch.setenv(key, value)
-    def call(argv: list[str]) -> str:
+    budgets: set[int] = set()
+    def call(argv: list[str], *, budget: subject.RetryBudget) -> str:
+        budgets.add(id(budget))   # 整跑每個讀取共用同一份重讀次數
         if argv[:2] == ['gh', 'api'] and '/commits?' in argv[2]:
             return json.dumps([{'sha': base, 'parents': [{'sha': SHA}]}, {'sha': SHA, 'parents': []}])
         return transport(argv)
@@ -136,6 +138,7 @@ def test_cli_names_the_ancestor_whose_seconds_it_used(tmp_path: Path, monkeypatc
     snapshot = json.loads(output.read_text().removeprefix('snapshot='))
     assert (snapshot['timing_source'], snapshot['sha'], snapshot['run_id']) == ('history', SHA, '42')
     assert f'起點 {base}' in capsys.readouterr().err
+    assert len(budgets) == 1
 
 
 def _replies(*codes: tuple[int, str]) -> tuple[list[list[str]], Callable[..., subprocess.CompletedProcess[str]]]:
@@ -188,3 +191,39 @@ def test_a_retried_download_starts_from_an_empty_folder(tmp_path: Path) -> None:
         return subprocess.CompletedProcess(argv, 0, '', '')
     subject.command(['gh', 'run', 'download', '42', '--dir', str(folder)], run=run, sleep=lambda _: None)
     assert calls == [False, False]
+
+
+@pytest.mark.parametrize('stderr', [
+    'HTTP 502: Server Error (https://api.github.com/repos/o/r/actions/workflows/verify.yml/runs?branch=main)',
+    'error downloading receipts-1-1-shard-f: HTTP 503: 503 Egress is over the account limit. (https://example.invalid/a)',
+])
+def test_the_list_and_download_wording_of_5xx_is_read_again(stderr: str) -> None:
+    waits: list[float] = []
+    seen, run = _replies((1, stderr), (0, ''))
+    assert subject.command(['gh', 'run', 'list', 'x'], run=run, sleep=waits.append) == 'ok'
+    assert len(seen) == 2 and waits == [subject.PLATFORM_RETRY_WAITS[0]]
+
+
+def test_a_timeout_falls_back_at_once() -> None:
+    attempts: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        attempts.append(argv)
+        raise subprocess.TimeoutExpired(argv, 30)
+    with pytest.raises(ToolBroken):
+        subject.command(['gh', 'api', 'x'], run=run, sleep=lambda _: None)
+    assert len(attempts) == 1
+
+
+def test_all_reads_of_a_run_share_one_retry_budget() -> None:
+    """十幾個讀取各自時好時壞，加起來不准把耗時前置工作拖到被砍：整跑重讀總數有上限，用完就退回。"""
+    budget = subject.RetryBudget()
+    waits: list[float] = []
+    flaky = (1, 'gh: Server Error (HTTP 502)')
+    for _ in range(subject.PLATFORM_RETRY_BUDGET // len(subject.PLATFORM_RETRY_WAITS)):
+        _, run = _replies(*[flaky] * len(subject.PLATFORM_RETRY_WAITS), (0, ''))
+        assert subject.command(['gh', 'api', 'x'], run=run, sleep=waits.append, budget=budget) == 'ok'
+    seen, run = _replies(flaky, (0, ''))
+    with pytest.raises(ToolBroken, match='已用完'):
+        subject.command(['gh', 'api', 'x'], run=run, sleep=waits.append, budget=budget)
+    assert len(seen) == 1 and len(waits) == subject.PLATFORM_RETRY_BUDGET

@@ -16,7 +16,7 @@ permissions:
   # 寫回 GitHub 的權限（重開票）不在這裡，那是票務守衛自己那一份 workflow 的事。
   issues: read
 
-# 七台分攤考卷（#996 五台，#1363 加第六台，#1439 加第七台）：每片獨立清點與分配，收尾 verify（驗證工作）判決。
+# 七台分攤考卷（#996 五台，#1363 加第六台，#1536 加第七台）：每片獨立清點與分配，收尾 verify（驗證工作）判決。
 jobs:
   timing-history:
     runs-on: ubuntu-24.04
