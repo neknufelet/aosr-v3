@@ -2,6 +2,7 @@
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TypedDict, cast
 
@@ -362,7 +363,7 @@ def test_chart_ticks_legend_basis_and_debounce(tmp_path: Path, browser: Browser)
         page.clock.install()
         # 裝上之後頁面時間照真時間走；停住，只讓 run_for 推時間。不停的話雲端慢時兩次 fill 之間真的過了 0.5 秒，
         # 第一次的計時器自己到點送出曲線請求（#1535 shard-d 紅過），考的就不是「停手 0.5 秒才算」了。
-        page.clock.pause_at(cast(int, page.evaluate("Date.now()")) + 100)
+        page.clock.pause_at(datetime.now() + timedelta(seconds=1))   # 同 test_gui_vpr_stage3_browser._ready
         page.get_by_label("名稱", exact=True).fill("只改標題")
         page.locator("#product").check()
         page.clock.run_for(1000)
