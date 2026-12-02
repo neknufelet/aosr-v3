@@ -14,6 +14,9 @@ from aosr.gui.params_view import advanced_default
 import threading
 
 from aosr.config.paths import config_path
+from aosr.config.representative_speakers import load_representative_speakers
+from aosr.gui.app import TEMPLATES, repo_root
+from aosr.gui.input_setup import on_hard_walls
 from aosr.gui.room_search import RoomSearchRefused, room_rows, room_search_settings, stage_one_snapshot
 from aosr.gui.search_jobs import SearchJobs, SettingsRefused
 from aosr.gui.wall_words import front_wall_guess
@@ -92,10 +95,21 @@ def test_fixed_room_is_refused_with_the_other_button(body: object) -> None:
         room_search_settings(ready_project(), body, today=DAY)
 
 
-def test_scheme_without_speakers_is_refused() -> None:
-    project = ready_project().model_copy(update={"speaker_setup": None})
-    with pytest.raises(RoomSearchRefused, match="先選喇叭"):
-        room_search_settings(project, {"room_range": RANGE}, today=DAY)
+def test_a_new_room_without_speakers_searches_with_the_representative_bookshelf(tmp_path: Path) -> None:
+    """01 只放空間（老闆 12-01）：喇叭在 02 設，01 看不到喇叭那幾格。開新房間（參考房、六面一般硬牆）還沒設喇叭就按搜房型，
+    不准叫人「先選喇叭」（Astra 審 01 只放空間第 1 條）：開跑那一份照 02 勾喇叭設定的同一組補代表書架、放腳架；存著的方案不動。"""
+    loaded = json.loads((repo_root() / "blueprint" / TEMPLATES["reference"]).read_text(encoding="utf-8"))
+    fresh = on_hard_walls(Scheme.model_validate(loaded))
+    assert fresh.speaker_setup is None
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher, fresh)
+    view = jobs.room_search(NAME, {"room_range": RANGE})
+    snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
+    cabinet = load_representative_speakers(config_path("representative_speakers.toml")).bookshelf.cabinet_fields_m()
+    assert snapshot["speaker_setup"] == {"kind": "bookshelf", "mount": "stand", "representative": True, "cabinet": cabinet}
+    stored = json.loads((tmp_path / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
+    assert stored.get("speaker_setup") is None  # 存著的方案不動
+    assert len(launcher.launched) == 1
 
 
 def test_room_search_passes_the_search_start_checks_and_launches(tmp_path: Path) -> None:
