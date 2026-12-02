@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +67,24 @@ def test_start_records_carryover_only_when_identity_changes(
         assert "沿用" not in stderr
         assert not {"surrogate_physics_identity", "operators_digest", "surrogate_spot_check"} & document.keys()
         assert written == _legacy_project_bytes(project)
+
+
+@pytest.mark.parametrize(("swap", "words"), (("swap-scheme", "方案檔 .* 在開跑途中被改過"),
+                                             ("swap-slot", "替身格子 .* 在開跑途中換過")))
+def test_start_that_sees_the_scheme_or_slot_swapped_before_writing_the_project_does_not_start(
+        chain_data: tuple[ReducedModel, FullOperators, ValidationReport], tmp_path: Path, swap: str, words: str) -> None:
+    """Astra 補審第十一批 #1103 r2-N1、第九批 #1146 r1-2：真的走 ``cli.main(["start", …])``，准用閘門核過之後方案檔或
+    替身格子的驗證收據被換掉。修前專案照寫、記的是換過的那一份（核過的是開頭那一份）；修後不開、不留資料夾。"""
+    chain, _, report = chain_data
+    scheme_path, surrogate = tmp_path / "scheme.json", tmp_path / "rom.npz"
+    scheme_path.write_text(_schemes()["scheme.json"].model_dump_json())
+    store.save_reduced(chain, surrogate)
+    save_validation_receipt(surrogate, report, rulers=run.holdout_rulers(), seconds=1.0)
+    done = subprocess.run([sys.executable, "-m", "tests.engine._material_gradient_carryover_probe", swap, str(tmp_path)],
+                          env=_env(tmp_path), capture_output=True, text=True, timeout=120)
+    assert done.returncode == cli.EXIT_FAILED, done.stderr
+    assert re.search(words, done.stderr), done.stderr
+    assert not list(tmp_path.glob("*/" + run.PROJECT_FILE)) and not (tmp_path / run.PROJECT_FILE).exists()
 
 
 def _legacy_project_bytes(project: run.GradientProject) -> bytes:

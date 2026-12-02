@@ -263,15 +263,15 @@ class _Prepared:
     expanded: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
-def _open(args: argparse.Namespace) -> _Run:
+def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     from aosr.config.fem_reduced import load_reduced_model_settings
     from aosr.config.paths import config_path
     from aosr.config.material_gradient import load_material_gradient_settings
     from aosr.config.surrogate_training import load_surrogate_training_settings
     from aosr.config.material_gradient import fixed_target_id
     from aosr.gradient.boundary import scheme_patch_keys, surface_ids
+    from aosr.gradient.check_identity import check_code_identity
     from aosr.gradient.cli import user_entries
-    from aosr.gradient.fixed_candidates import check_code_identity
     from aosr.gradient.fixed_surfaces import (
         expanded_allowed_targets, fixed_targets_of, parse_allowed_targets, parse_fixed_surfaces, parse_max_depths,
     )
@@ -314,7 +314,8 @@ def _open(args: argparse.Namespace) -> _Run:
         # 跑主 repo 那份程式，建模途中主線可能拉了新提交）；算不出來也在長計算之前就停。
         start = _Start(presets=args.presets, mount=args.mount, fixed_surfaces=parse_fixed_surfaces(args.fixed_surface),
                        max_depths=parse_max_depths(args.max_depth), allowed=parse_allowed_targets(args.allowed),
-                       table=(*materials.presets, *candidates), code_identity=check_code_identity())
+                       table=(*materials.presets, *candidates),
+                       code_identity=code_identity if code_identity is not None else check_code_identity())
     progress = _Progress(work / PROGRESS_FILE, SurrogateProgress(
         phase="preparing", started_at=started, phase_started_at=started, updated_at=started, workers=workers,
         dense_threads=args.dense_threads, patches=len(scheme_patch_keys(scheme)),
@@ -573,7 +574,8 @@ def _fixed_record(job: _Run, npz: Path, verdicts: Mapping[str, CandidateVerdict]
     要比的身分：頻率軸（裝進去那份替身自己的）、完整模型指紋、算核對的程式身分（建模一開頭量的那一個）、每個候選准用的片、
     材料身分摘要、完整解次數、核對配置的阻抗摘要。寫之前再量一次程式身分：跟開頭不同（建模途中程式或環境換過，數字是
     哪一份程式算的說不準）就寫成舊格式 v1——網頁預覽照讀，開跑那一道照舊重核。"""
-    from aosr.gradient.fixed_candidates import candidate_material_digest, check_code_identity, holdout_ruler_values
+    from aosr.gradient.check_identity import check_code_identity
+    from aosr.gradient.fixed_candidates import candidate_material_digest, holdout_ruler_values
     from aosr.physics.fem_reduced import operators_digest
     from aosr.gradient.surrogate_fixed_checks import (
         FIXED_CHECKS_FILE, FIXED_CHECKS_VERSION_V2, FixedCheckRow, FixedChecksRecord, axis_hex, configuration_document,
@@ -628,14 +630,27 @@ def _built(job: _Run, prepared: _Prepared) -> tuple[ReducedModel, _Extension | N
     return extension.model, extension
 
 
+def _identity_before_loading() -> str | None:
+    """算核對的程式身分，要在載入核對閉包的任何一支之前量（Astra 補審第九批 #1146 r1-1）：:func:`build` 一 import，
+    閉包就照磁碟那一刻的版本載入了；先量才量得到「這個行程會用來算數字的那一份」。量不出來先不擋，准用清單有
+    固定材料時 ``_open`` 會再量一次、照它的話停。"""
+    from aosr.gradient.check_identity import check_code_identity
+
+    try:
+        return check_code_identity()
+    except (OSError, ValueError):
+        return None
+
+
 def build(args: argparse.Namespace) -> int:
+    code_identity = _identity_before_loading()  # 先量、再載入（#1146 r1-1）
     from aosr.gradient import run
     from aosr.physics.fem_reduced_check import points_hex, validate_reduced, within_reduced_contract
     from aosr.physics.fem_reduced_receipt import save_validation_receipt
     from aosr.gradient.surrogate_coverage import check_covers
     from aosr.physics.fem_reduced_store import save_operators_stamp, save_reduced
 
-    job = _open(args)
+    job = _open(args, code_identity)
     prepared = _prepare(job, args.capabilities)
     operators, axis, holdout = prepared.operators, prepared.axis, prepared.holdout
     built = _built(job, prepared)
