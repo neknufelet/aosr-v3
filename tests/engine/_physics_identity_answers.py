@@ -167,4 +167,4 @@ PYTHON_MINOR = (3, 12)
 # 裁完的面焊接並核整面蓋滿；反射圖照求解命中的區標；有限元素鑰匙固定牆序；正式 physics_identity_parts 重算，閉包與資料清單不變。
 # #1468 Astra 回頭審高風險修補（#1311、#1319、#1301）物理變更（一般房間數字不變）：自訂房間殼面朝向要過容差、形狀因子平衡不了就擋、
 # 封死隔間後面的材質不算進座位那一區、鏡像源先數再建、晚期面片有上限；正式 physics_identity_parts 重算，閉包與資料清單不變。
-CODE_DIGEST = "d4a0095a2a42aa784a6c8d49200a9fca0be3dd509305cefcd1f743ebc9baaa0d"
+CODE_DIGEST = "1bcdb9262a6a0a1268290cae5788c6f1084a82878c5e87e2cc0c74cc36f5b28a"
