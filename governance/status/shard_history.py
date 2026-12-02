@@ -5,9 +5,11 @@ import argparse
 import json
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,15 +20,37 @@ from governance.shard_timing import first_parent_chain, history_sha, nearest_suc
 from governance.status.shard_balance import read_timing_junits
 
 
-def command(argv: list[str]) -> str:
-    """只讀平台指令；網路、逾時與非零交給整跑退回處理。"""
-    try:
-        result = subprocess.run(argv, capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ToolBroken(f'歷史收據平台讀取失敗：{exc}') from exc
-    if result.returncode:
-        raise ToolBroken(f'歷史收據平台讀取回 {result.returncode}：{result.stderr[:300]}')
-    return result.stdout
+# 平台一時回 5xx，先再讀幾次才退回（#1531 那一跑一次 502 就退回預設分法，分片撞 30 分上限）。
+# 每次等的秒數依序是 PLATFORM_RETRY_WAITS；用完仍失敗才交給整跑退回。逾時、4xx 與格式錯不重讀：
+# 逾時一次就 30 秒，耗時前置工作上限 10 分鐘；任何一次讀取失敗整跑就退回，所以最多只多等一輪。
+PLATFORM_RETRY_WAITS = (5.0, 15.0)
+TRANSIENT = re.compile(r'HTTP 5\d\d')
+
+
+def command(argv: list[str], *, run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+            sleep: Callable[[float], None] = time.sleep) -> str:
+    """只讀平台指令；平台一時回 5xx 先重讀，其餘網路、逾時、非零交給整跑退回處理。"""
+    for wait in (*PLATFORM_RETRY_WAITS, None):
+        try:
+            result = run(argv, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ToolBroken(f'歷史收據平台讀取失敗：{exc}') from exc
+        if not result.returncode:
+            return result.stdout
+        failure = f'歷史收據平台讀取回 {result.returncode}：{result.stderr[:300]}'
+        if not TRANSIENT.search(result.stderr):
+            raise ToolBroken(failure)
+        if wait is None:
+            raise ToolBroken(f'{failure}（重讀 {len(PLATFORM_RETRY_WAITS)} 次仍失敗）')
+        _clear_download(argv)
+        sleep(wait)
+    raise AssertionError('不會走到這裡')
+
+
+def _clear_download(argv: list[str]) -> None:
+    """下載到一半壞掉的資料夾先清掉，重讀才不會撞到半份舊檔。"""
+    if argv[:3] == ['gh', 'run', 'download'] and '--dir' in argv:
+        shutil.rmtree(argv[argv.index('--dir') + 1], ignore_errors=True)
 
 
 # 起點那顆主線驗證沒成功時，連起點看幾顆（#1059）：11-10 主線往回第二十顆是 11-06 合的，約四天；再往前的秒數多半已經過時。

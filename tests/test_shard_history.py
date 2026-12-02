@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import hashlib
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -134,3 +136,55 @@ def test_cli_names_the_ancestor_whose_seconds_it_used(tmp_path: Path, monkeypatc
     snapshot = json.loads(output.read_text().removeprefix('snapshot='))
     assert (snapshot['timing_source'], snapshot['sha'], snapshot['run_id']) == ('history', SHA, '42')
     assert f'起點 {base}' in capsys.readouterr().err
+
+
+def _replies(*codes: tuple[int, str]) -> tuple[list[list[str]], Callable[..., subprocess.CompletedProcess[str]]]:
+    """依序回合成的平台結果（離開碼、stderr）；成功那一次 stdout 固定為 ok。"""
+    seen: list[list[str]] = []
+    queue = list(codes)
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        code, stderr = queue.pop(0)
+        return subprocess.CompletedProcess(argv, code, 'ok' if code == 0 else '', stderr)
+    return seen, run
+
+
+def test_a_passing_5xx_is_read_again_before_falling_back() -> None:
+    waits: list[float] = []
+    seen, run = _replies((1, 'gh: Server Error (HTTP 502)'), (1, 'gh: HTTP 503'), (0, ''))
+    assert subject.command(['gh', 'api', 'x'], run=run, sleep=waits.append) == 'ok'
+    assert len(seen) == 3 and waits == list(subject.PLATFORM_RETRY_WAITS)
+
+
+def test_5xx_that_never_clears_still_falls_back_after_the_registered_reads() -> None:
+    waits: list[float] = []
+    codes = [(1, 'gh: Server Error (HTTP 502)')] * (len(subject.PLATFORM_RETRY_WAITS) + 1)
+    seen, run = _replies(*codes)
+    with pytest.raises(ToolBroken, match='HTTP 502'):
+        subject.command(['gh', 'api', 'x'], run=run, sleep=waits.append)
+    assert len(seen) == len(codes) and waits == list(subject.PLATFORM_RETRY_WAITS)
+
+
+@pytest.mark.parametrize('stderr', ['gh: Not Found (HTTP 404)', 'error connecting to api.github.com'])
+def test_other_failures_fall_back_at_once(stderr: str) -> None:
+    waits: list[float] = []
+    seen, run = _replies((1, stderr))
+    with pytest.raises(ToolBroken):
+        subject.command(['gh', 'api', 'x'], run=run, sleep=waits.append)
+    assert len(seen) == 1 and waits == []
+
+
+def test_a_retried_download_starts_from_an_empty_folder(tmp_path: Path) -> None:
+    folder = tmp_path / 'download' / 'shard-a'
+    calls: list[bool] = []
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        calls.append(folder.exists())
+        if len(calls) == 1:
+            (folder / 'shard').mkdir(parents=True)
+            (folder / 'shard' / 'junit.xml').write_text('half')
+            return subprocess.CompletedProcess(argv, 1, '', 'gh: Server Error (HTTP 502)')
+        return subprocess.CompletedProcess(argv, 0, '', '')
+    subject.command(['gh', 'run', 'download', '42', '--dir', str(folder)], run=run, sleep=lambda _: None)
+    assert calls == [False, False]
