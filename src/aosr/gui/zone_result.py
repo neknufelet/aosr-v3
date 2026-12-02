@@ -48,10 +48,11 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs
 from aosr.scoring.contract import QualityCategory
-from aosr.scoring.ranking_models import CandidateStatus
+from aosr.scoring.ranking import category_identity
+from aosr.scoring.ranking_models import CandidateStatus, ComparisonIdentity
 
 BaselineSource = Literal["original_scheme", "unwrapped", "unchanged"]
-Verdict = Literal["better", "worse", "same", "missing"]
+Verdict = Literal["better", "worse", "same", "missing", "incomparable"]
 SUFFIX = "-orig-"
 SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 # 分區座標兩軸的白話：軸向同 RectangleZone 的說明（地板與天花 u＝x、v＝y；x 牆 u＝y；y 牆 u＝x；牆的 v＝z）。
@@ -442,20 +443,26 @@ def _change(baseline: float | None, design: float | None) -> tuple[str, Verdict]
     return f"{word} {amount}{share}", verdict
 
 
-def _side(result: SchemeResult, registry: QualityTargets
-          ) -> tuple[dict[QualityCategory, float | None], float | None, CandidateStatus]:
-    """跟結果頁同一個取法：可排名就取排名表的逐類代價與總分，不然取評估裡算得出的那幾類、沒有總分。"""
+_Costs = dict[QualityCategory, tuple[float | None, ComparisonIdentity | None]]
+INCOMPARABLE_TEXT = "評分頻帶不同，不能直接比"
+
+
+def _side(result: SchemeResult, registry: QualityTargets) -> tuple[_Costs, float | None, CandidateStatus]:
+    """跟結果頁同一個取法：可排名就取排名表的逐類代價與總分，不然取評估裡算得出的那幾類、沒有總分。
+
+    每類連同比較身分一起回（排名表同表核的那一格），改善表逐類要先核兩邊身分相同才相減。"""
     ranking = compare_results((result,), quality_targets=registry, run_date=result.run_date)
     name = result.scheme.scheme_id
     status = ranking.status_of(name)
     row = next((item for item in ranking.rankable if item.candidate_id == name), None)
     if row is not None:
-        return {line.identity.category: line.category_cost for line in row.categories}, row.total_cost, status
+        return ({line.identity.category: (line.category_cost, line.identity) for line in row.categories},
+                row.total_cost, status)
     unranked = [item.evaluations for item in ranking.eliminated if item.candidate_id == name]
     unranked += [item.evaluations for item in ranking.not_evaluated if item.candidate_id == name]
     evaluations = unranked[0] if unranked else result.candidate.evaluations
-    return ({item.category: item.category_cost.value if item.category_cost else None for item in evaluations},
-            None, status)
+    return ({item.category: (item.category_cost.value, category_identity(item)) if item.category_cost else (None, None)
+             for item in evaluations}, None, status)
 
 
 def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityTargets) -> Improvement:
@@ -472,8 +479,12 @@ def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityT
     for category in QualityCategory:
         if category not in design_costs and category not in baseline_costs:
             continue
-        before, after = baseline_costs.get(category), design_costs.get(category)
+        (before, before_identity), (after, after_identity) = (baseline_costs.get(category, (None, None)),
+                                                              design_costs.get(category, (None, None)))
         change, verdict = _change(before, after)
+        # 兩邊都算得出、比較身分卻不同（例如計入的殘響頻帶不同）：並列兩邊、不相減（Astra 補審第十二批 #1096 第 5 條）。
+        if None not in (before, after) and before_identity != after_identity:
+            change, verdict = INCOMPARABLE_TEXT, "incomparable"
         rows.append(ImprovementRow(category=LABELS.get(category.value, category.value), baseline=_cost_text(before),
                                    design=_cost_text(after), change=change, verdict=verdict))
         # 這一列有沒有算出代價：任一邊有數字就算（那一邊的數字就是受影響的數字）。
