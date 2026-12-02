@@ -22,7 +22,7 @@ import math
 from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
 from functools import partial
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.requests import Request
@@ -53,11 +53,15 @@ ROOM_ERROR = "先把房間的長、寬、高都填好正數，才能切牆面"
 SHAPE_ERROR = "這一面的分區資料不完整，網頁讀不出來；請重新打開方案"
 
 
+# 畫的框代號最多幾個字：跟 CutBox.id 的正則用同一個數（#1468 L2，別處講這條上限也來拿它，不寫死第二遍）。
+CUT_ID_MAX_CHARS: Final = 64
+
+
 class CutBox(BaseModel):
     """網頁畫的一個框：代號與兩軸公尺座標（軸向同方案的矩形分區）。"""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    id: str = Field(pattern=rf"^[A-Za-z0-9_-]{{1,{CUT_ID_MAX_CHARS}}}$")
     u_m: tuple[float, float]
     v_m: tuple[float, float]
 
