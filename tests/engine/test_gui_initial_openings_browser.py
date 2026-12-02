@@ -162,7 +162,8 @@ def test_a_size_sent_after_the_door_changed_elsewhere_keeps_the_other_three(tmp_
         width.fill("1.2")
         # 別處把門改矮（照 elevation.js 縮放那一下直接改方案裡那一區），收尾重畫這一塊：正在打字，延後。
         page.evaluate("""() => {
-          const door = scheme.scene.surface_zones_by_wall.x0.find(zone => zone.area === "rectangle" && zone.v_m[1] > 2);
+          const id = document.querySelector(".initial-opening").dataset.zone;
+          const door = scheme.scene.surface_zones_by_wall.x0.find(zone => zone.id === id);
           door.v_m = [0, 1.5];
           window.renderInitialMaterials();
         }""")
@@ -177,6 +178,55 @@ def test_a_size_sent_after_the_door_changed_elsewhere_keeps_the_other_three(tmp_
         line = editor.locator(".initial-opening")
         expect(line.get_by_label("寬")).to_have_value("1.2")
         expect(line.get_by_label("高")).to_have_value("1.5")
+        _assert_quiet(watched)
+
+
+def test_after_a_size_is_taken_the_cursor_is_in_the_next_field(tmp_path: Path, browser: Browser) -> None:
+    """寬打 1 按 Tab：切牆那一段整頁鎖著，Tab 到的「高」會失焦；切完焦點要回到「高」，接著打的數字才進得去。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _row(page).click()
+        editor = page.locator(".initial-openings")
+        editor.get_by_label("加在哪面牆").select_option(label="前牆")
+        editor.get_by_label("加哪一種").select_option(DOOR)
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("門 1")
+        page.wait_for_function("!inputBusy")
+        width = editor.locator(".initial-opening").get_by_label("寬")
+        width.fill("1")
+        width.press("Tab")
+        expect(editor.locator(".initial-opening").get_by_label("寬")).to_have_value("1")
+        page.wait_for_function("!inputBusy")
+        expect(editor.locator(".initial-opening").get_by_label("高")).to_be_focused()
+        _assert_quiet(watched)
+
+
+def test_a_redraw_put_off_while_typing_is_drawn_when_leaving(tmp_path: Path, browser: Browser) -> None:
+    """打到一半被延後的那一次重畫，離開這一塊時要補畫：打了又改回原數字（沒有 change）就走開，別處改過的門高要畫出來。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _row(page).click()
+        editor = page.locator(".initial-openings")
+        editor.get_by_label("加在哪面牆").select_option(label="前牆")
+        editor.get_by_label("加哪一種").select_option(DOOR)
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("門 1")
+        page.wait_for_function("!inputBusy")
+        width = editor.locator(".initial-opening").get_by_label("寬")
+        width.fill("1.2")
+        page.evaluate("""() => {
+          const id = document.querySelector(".initial-opening").dataset.zone;
+          scheme.scene.surface_zones_by_wall.x0.find(zone => zone.id === id).v_m = [0, 1.5];
+          window.renderInitialMaterials();
+        }""")
+        expect(editor.locator(".initial-opening").get_by_label("高")).to_have_value("2.1")
+        width.fill("0.9")
+        _row(page).focus()
+        expect(editor.locator(".initial-opening").get_by_label("高")).to_have_value("1.5")
         _assert_quiet(watched)
 
 
