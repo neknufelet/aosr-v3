@@ -10,6 +10,7 @@ from typing import Literal, cast
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
+from starlette.responses import JSONResponse
 
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
@@ -29,6 +30,7 @@ from aosr.physics.report_zone_seams import ZoneSeamTable
 from aosr.physics.report_surfaces import RectangleZone, WholeWallZone
 from aosr.physics.zone_fill import wall_size_m
 from aosr.reporting.compare import compare_results
+from aosr.reporting.evaluation import LoadedResult
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import validate_scheme
@@ -421,6 +423,142 @@ def _wait_finished(jobs: JobManager, run_id: str) -> None:
     while jobs.get(run_id)["status"] == "running":
         assert time.monotonic() < deadline, "假計算程式一分鐘內沒結束"
         time.sleep(0.05)
+
+
+def test_starting_or_rerunning_a_zoned_design_from_the_web_also_starts_its_baseline_once(tmp_path: Path) -> None:
+    """原牆自動算（KKT 12-01）：結果頁「用現在的程式重算」、首頁開算分區設計，各自都同時開原牆基準（記上是哪一跑的）；
+    同內容的那一份還在算就不開第二份；每一區都跟原牆一樣的方案只開設計那一跑。先考重算（那時還沒有別的一份可沿用），
+    再考首頁開算（換一份內容不同的設計）。計算程式等放行檔才結束，只看開了幾筆。"""
+    import sys
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    for name in ("runs", "results", "schemes"):
+        (tmp_path / name).mkdir()
+    waits = ("import sys, time; from pathlib import Path\n"
+             "release = next(up for up in Path(sys.argv[1]).resolve().parents if (up / 'runs').is_dir()) / 'release'\n"
+             "deadline = time.monotonic() + 60\n"
+             "while not release.exists() and time.monotonic() < deadline: time.sleep(0.02)")
+    design, unchanged = design_scheme(), small_scheme()
+    harder = original_x0().model_copy(update={"impedance_pa_s_m": original_x0().impedance_pa_s_m * 2})
+    other = Scheme.model_validate(with_x0(split_x0(mounted(harder), harder)).model_dump(mode="json")
+                                  | {"scheme_id": "zone-design-other"})  # 原牆不同：基準內容不同，不共用
+    for scheme in (other, unchanged):
+        (tmp_path / "schemes" / f"{scheme.scheme_id}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+
+    def baselines() -> list[dict[str, object]]:
+        found = [json.loads(path.read_text(encoding="utf-8")) for path in (tmp_path / "runs").glob("*.json")]
+        return [record for record in found if "zone_baseline_for" in record]
+
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, runner=(sys.executable, "-c", waits)))
+    try:
+        with TestClient(app, base_url="http://localhost") as client:
+            (tmp_path / "results" / f"{'d' * 32}.json").write_text(
+                json.dumps({"scheme": design.model_dump(mode="json")}), encoding="utf-8")
+            rerun = client.post(f"/api/results/{'d' * 32}/rerun", json={})
+            assert rerun.status_code == 200, rerun.text
+            (made,) = baselines()
+            assert (made["scheme_id"], made["zone_baseline_for"]) == (derive_baseline(design).scheme.scheme_id,
+                                                                      rerun.json()["run_id"])
+            assert client.post(f"/api/results/{'d' * 32}/rerun", json={}).status_code == 200
+            assert len(baselines()) == 1  # 還在算：不開第二份
+            started = client.post("/api/runs", json={"scheme_id": other.scheme_id})
+            assert started.status_code == 200, started.text
+            assert [(record["scheme_id"], record["zone_baseline_for"]) for record in baselines()
+                    if record["scheme_id"] != made["scheme_id"]] == [
+                (derive_baseline(other).scheme.scheme_id, started.json()["run_id"])]
+            assert client.post("/api/runs", json={"scheme_id": unchanged.scheme_id}).status_code == 200
+            assert len(baselines()) == 2
+    finally:
+        (tmp_path / "release").touch()
+
+
+def test_a_result_with_a_doctored_scheme_id_never_reads_settings_outside_the_designs_folder(tmp_path: Path) -> None:
+    """結果檔裡的方案代號可能被動過（../）：設計設定只存給合格代號，這種代號當沒有設定，不拿它組路徑去讀（astra #3）。"""
+    from aosr.gui.zone_result_routes import BaselineDeps, _settings
+    (tmp_path / "designs").mkdir()
+    (tmp_path / "evil.json").write_text("not json", encoding="utf-8")  # 真被讀到會因讀不出來而拒收
+    deps = BaselineDeps(tmp_path, cast(JobManager, None), CAPABILITIES, DIRECTIVITY, "phys")
+    doctored = design_scheme().model_copy(update={"scheme_id": "../evil"})
+    assert _settings(deps, doctored) is None
+
+
+@pytest.mark.parametrize(("state", "status", "attempts", "auto"), [
+    ("none", None, 0, True), ("baseline_stale", "done", 0, True), ("baseline_stale", "done", 2, False), ("failed", "failed", 1, True),
+    ("baseline_rejected", "done", 1, True), ("failed", "failed", 2, False), ("baseline_rejected", "done", 2, False),
+    ("failed", "stopped", 1, False), ("running", "running", 1, False), ("done", "done", 1, False),
+    ("design_stale", None, 0, False), ("refused", None, 0, False), ("same", None, 0, False)])
+def test_the_page_starts_the_baseline_itself_only_while_it_has_not_failed_twice_or_been_stopped(
+        state: str, status: str | None, attempts: int, auto: bool) -> None:
+    """自己開的條件：還沒有、沒算成、拿不來比、舊版物理，而且這一版物理開過的次數（attempts_so_far）還沒到 2；
+    使用者停掉的不開；其餘不開。"""
+    from aosr.gui.zone_result_routes import Found, auto_allowed
+    found = None if status is None else Found({"status": status})
+    assert auto_allowed(cast(Literal["none"], state), found, attempts) is auto
+
+
+def test_attempts_take_the_largest_count_over_every_record_of_the_same_content(tmp_path: Path) -> None:
+    """頁面跟著較舊那筆算好的走時，較新那幾筆沒算成的次數照樣算進來（astra #1）；只算這一版物理開的（舊版物理、
+    沒記物理身分的舊紀錄不算，物理換了重新數，astra 複查 B），沒記次數算 1、別份內容不算。"""
+    from aosr.gui.zone_result_routes import BaselineDeps, attempts_so_far
+    (tmp_path / "runs").mkdir()
+    jobs = JobManager(tmp_path, (sys_executable(), "-c", "pass"), "a" * 40, config_path("capabilities.toml"))
+    deps = BaselineDeps(tmp_path, jobs, CAPABILITIES, DIRECTIVITY, "phys")
+    baseline_id = derive_baseline(design_scheme()).scheme.scheme_id
+    assert attempts_so_far(deps, baseline_id) == 0
+    for run_id, fields in (("a" * 32, {"scheme_id": baseline_id, "status": "done", "physics_identity": "phys"}),
+                           ("b" * 32, {"scheme_id": baseline_id, "status": "failed", "attempt": 2, "physics_identity": "phys"}),
+                           ("c" * 32, {"scheme_id": "other-orig-12345678", "status": "failed", "attempt": 5,
+                                       "physics_identity": "phys"}),
+                           ("d" * 32, {"scheme_id": baseline_id, "status": "failed", "attempt": 7, "physics_identity": "old"}),
+                           ("e" * 32, {"scheme_id": baseline_id, "status": "failed", "attempt": 9})):
+        (tmp_path / "runs" / f"{run_id}.json").write_text(json.dumps({"run_id": run_id} | fields), encoding="utf-8")
+    assert attempts_so_far(deps, baseline_id) == 2
+    (tmp_path / "runs" / f"{'b' * 32}.json").unlink()
+    assert attempts_so_far(deps, baseline_id) == 1
+
+
+def test_a_page_retry_records_the_next_attempt_and_the_cap_is_counted_again_inside_the_lock(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """頁面自己開（POST）：上一筆這一版物理開的第 1 次沒算成，新開的那一筆記 attempt 2 與物理身分（astra 複查考卷缺口）；
+    鎖外看到的附表還說可以開、鎖裡數到已經 2 次就不開（兩個請求交錯，astra 複查 A）；舊版物理開的不算次數。"""
+    from aosr.gui import zone_result_routes
+    from aosr.gui.zone_result_routes import ZoneResultDeps, ZoneResultHandlers
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "results").mkdir()
+    jobs = JobManager(tmp_path, (sys_executable(), "-c", "pass"), "a" * 40, config_path("capabilities.toml"))
+    deps = ZoneResultDeps(tmp_path, jobs, CAPABILITIES, DIRECTIVITY, "phys", lambda: False,
+                          lambda: cast(JSONResponse, None), lambda *_: cast(LoadedResult, None))
+    baseline = derive_baseline(design_scheme())
+    failed = "f" * 32
+
+    def record(run_id: str, **fields: object) -> None:
+        (tmp_path / "runs" / f"{run_id}.json").write_text(json.dumps(
+            {"run_id": run_id, "scheme_id": baseline.scheme.scheme_id, "status": "failed", "started_at": 1.0,
+             "zone_baseline_for": "d" * 32, "exit_code": 1, "stderr_path": str(tmp_path / "runs" / f"{run_id}.stderr")}
+            | fields), encoding="utf-8")
+
+    record("0" * 32, attempt=5, physics_identity="old")
+    record(failed, attempt=1, physics_identity="phys", started_at=2.0)
+    view = ZoneResultView(zoned=True, state="failed", can_start=True, auto_start=True, attempts=1, baseline_run_id=failed)
+    monkeypatch.setattr(ZoneResultHandlers, "_view", lambda _self, _run_id: (view, baseline))
+    handlers = ZoneResultHandlers(deps)
+    code, started = handlers._start("d" * 32, failed)
+    assert code == 200, started
+    made = jobs.read_state(str(started["run_id"]))
+    assert (made["attempt"], made["physics_identity"], made["zone_baseline_for"]) == (2, "phys", "d" * 32)
+    _wait_finished(jobs, str(started["run_id"]))
+    # 鎖外那一份附表是開之前看的（還說可以開、還是跟著第 1 次那一筆）：鎖裡最新那一筆換了，就照過期請求拒收；
+    # 就算最新那一筆剛好還是它（另一個請求看到的同一份），鎖裡數到 2 次也不開。
+    monkeypatch.setattr(zone_result_routes, "lock_refusal", lambda _view, _latest: None)
+    code, refused = handlers._start("d" * 32, failed)
+    assert code == 409, refused
+    assert len(list((tmp_path / "runs").glob("*.json"))) == 3
+
+
+def sys_executable() -> str:
+    import sys
+    return sys.executable
 
 
 def test_adopting_a_zoned_design_starts_its_baseline_once_and_not_for_an_unchanged_one(
