@@ -169,3 +169,24 @@ def test_a_rectangle_named_like_the_whole_wall_keeps_its_cap_on_its_own_patch() 
         design = _design(scheme_id="review", zones={"floor": zones})
         assert _codes(zone_limits(document, design.model_dump(), depth_targets=lambda: TARGETS), "floor", key) == []
         assert plan_search(_scheme(document), design, GradientRequest(), SETTINGS).max_depths == {f"floor@{key}": 0.16}
+
+
+def test_a_library_impedance_on_a_whole_wall_is_judged_the_same_once_the_scheme_saves_six_numbers() -> None:
+    """Astra 補審第十批 #1123 r1-3：六面都整面固定阻抗，方案存檔時正規化成六個數。前牆固定成材料庫 5000 Pa·s/m 那一筆、
+    上限 40 mm：草稿（逐區材料）判「看不出多深」標紅，存好的方案（六個數）卻走「只記了阻抗值」的提醒，開跑照放。
+    兩邊要同一條判：存好的也標紅、開跑擋。"""
+    from tests.engine.test_material_gradient_library import _fixed
+
+    targets = _library_targets(_fixed())
+    design = _design(zones={"x0": {"whole_wall": {"mode": "fixed", "max_depth_m": 0.04}},
+                            "y0": {"whole_wall": {"mode": "search"}}})
+    draft = room109_document()
+    _zones(draft)["x0"][0]["material"] = {"kind": "constant_impedance", "impedance_pa_s_m": 5000.0}
+    saved = _scheme(draft).model_dump(mode="json")
+    scene = cast(Doc, saved["scene"])
+    assert "surface_zones_by_wall" not in scene and cast(Doc, scene["impedance_pa_s_per_m_by_wall"])["x0"] == 5000.0
+    for document in (draft, saved):
+        codes = _codes(zone_limits(document, design.model_dump(), depth_targets=lambda: targets), "x0", "whole_wall")
+        assert codes == ["depth_unknown"], document
+    with pytest.raises(PlanRefused, match="前牆「整面」"):
+        plan_search(_scheme(draft), design, GradientRequest(), SETTINGS, depth_targets=targets, pair=False)

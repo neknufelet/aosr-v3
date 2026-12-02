@@ -394,10 +394,12 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
     """固定區照已判的裸構造身分給深度與原因；其他直接取代牆面的材料有上限時才查。"""
     if mode != "fixed":
         return []
-    # 有上限的裸構造也要能查材料庫；讀取失敗由 required 記進拒收理由。
-    if cap is not None and isinstance(material, (Assembly, ConstantImpedance, MeasuredImpedance)):
+    # 有上限的裸構造也要能查材料庫；讀取失敗由 required 記進拒收理由。六面都整面固定阻抗的方案存成六個數（浮點），
+    # 跟草稿那一份（逐區的固定阻抗）同一條認材料庫（Astra 補審第十批 #1123 r1-3：修前存好的那一份只給提醒、開跑照放）。
+    named = ConstantImpedance(impedance_pa_s_m=material) if isinstance(material, float) else material
+    if cap is not None and isinstance(named, (Assembly, ConstantImpedance, MeasuredImpedance)):
         loaded = targets()
-        if loaded is not None and (picked := picked_entry(material, loaded)) is not None:
+        if loaded is not None and (picked := picked_entry(named, loaded)) is not None:
             return _picked_problems(picked, cap, loaded)
     if construction is not None and construction.comparison.state == "original":
         return []
