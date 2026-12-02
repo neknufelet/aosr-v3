@@ -5,6 +5,7 @@
 (() => {
 const byId = (id) => document.getElementById(id);
 let documentNow = null;   // 這份方案整份（存回去用）
+let documentName = null;  // documentNow 是哪一份方案（load 讀進來時記下）
 let saved = 0;            // 存過幾次：讀檔讀到一半又存了，讀回來的那份就舊了、不用
 let queue = Promise.resolve();  // 改動排隊一件一件存，存到一半再改不會被吃掉
 
@@ -55,15 +56,15 @@ function render() {
   byId("furniture-list").textContent = others.length
     ? others.map((item) => `${names[item.kind] || item.kind} ${number(item.width_m)} × ${number(item.depth_m)} m`).join("、")
     : "沒有";
-  byId("furniture-back").href = `/?scheme=${encodeURIComponent(window.searchSchemeName() ?? "")}`;
+  byId("furniture-back").href = `/?scheme=${encodeURIComponent(window.searchSchemeName() ?? documentName ?? "")}`;
 }
 
 async function load() {
-  const facts = window.searchFacts?.(), since = saved;
-  if (!facts) { documentNow = null; render(); return; }
+  const facts = window.searchFacts?.(), since = saved, name = window.searchSchemeName();
+  if (!facts) { documentNow = null; documentName = null; render(); return; }
   try {
-    const fresh = (await call(`/api/schemes/${encodeURIComponent(window.searchSchemeName())}`, "GET")).scheme;
-    if (since === saved) documentNow = fresh;
+    const fresh = (await call(`/api/schemes/${encodeURIComponent(name)}`, "GET")).scheme;
+    if (since === saved) { documentNow = fresh; documentName = name; }
   } catch (error) {
     // 讀的路上又存好了一次：這一份讀失敗已經不要緊，不准蓋掉後來那一句「已存」。
     if (since === saved) say(`方案讀不到：${error.message}`, true);
@@ -103,8 +104,10 @@ async function save(next) {
 }
 
 let waiting = 0;  // 排著還沒做完的改動件數
+// 存好之後頁面重讀方案的那段時間 searchSchemeName() 暫時是 null；這時改的格子仍是畫面上那一份的（documentName），
+// 照它排，不准記成「沒有方案」被默默跳過（12-02：改完厚度接著改下緣，下緣沒存到）。
 const later = (task, where = "cloud-message") => {
-  const name = window.searchSchemeName();
+  const name = window.searchSchemeName() ?? documentName;
   waiting += 1;
   lastFailed = false;  // 只看這一批排著的有沒有存成，不讓更早的一次失敗擋住
   queue = queue.then(() => { if (!name) return undefined; owner = name; sayAt = where; return task(); })

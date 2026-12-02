@@ -371,8 +371,11 @@ async function loadScheme() {
   byId("scheme-facts").hidden = true;
   say("scheme-message", `正在讀方案「${wanted}」…`);
   const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(wanted)}`);
-  if (byId("scheme-pick").value !== wanted) { say("scheme-message", "讀的時候下拉換過了，請再按「讀這份方案」", true); return; }
-  if (!reply.ok) { say("scheme-message", reply.body.error, true); loadedScheme = null; return; }
+  // 讀不成：頁面不算開著任何方案，天雲那一塊也收起來（留著上一份的格子給人改，會默默存回上一份）。
+  if (byId("scheme-pick").value !== wanted) {
+    say("scheme-message", "讀的時候下拉換過了，請再按「讀這份方案」", true); window.loadSearchCloud?.(); return;
+  }
+  if (!reply.ok) { say("scheme-message", reply.body.error, true); loadedScheme = null; window.loadSearchCloud?.(); return; }
   facts = reply.body;
   schemeId = wanted;
   say("scheme-message", `已讀方案「${schemeId}」`);

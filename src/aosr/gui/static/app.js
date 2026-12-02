@@ -63,11 +63,13 @@ function errorText(error) {
 function problemLines(problems) {
   return (problems || []).map((problem) => problem.text).join("\n");
 }
+// 公尺的格子按上下鍵一次走 0.1 m（KKT 12-01），直接打兩位小數照收；其他單位（阻抗、散射、層厚、實測表）照舊 any。
+const METRE_FIELD = /^(room-L[xyz]|(speaker|receiver)-.+-[xyz]|cabinet-.+|furniture-.+_m|furniture-cloud-[xyz])$/s;  // s：代號裡有分行字也比得到
 function numberField(id, label, value) {
   const wrap = document.createElement("label");
   wrap.textContent = label;
   const input = document.createElement("input");
-  input.id = id; input.type = "number"; input.step = "any";
+  input.id = id; input.type = "number"; input.step = METRE_FIELD.test(id) ? "0.1" : "any";
   const shown = inputValues[id];
   input.value = shown?.value === value ? shown.text : value;
   input.dataset.originalValue = JSON.stringify(value);
@@ -579,7 +581,10 @@ function followRoomResize(event) {
   for (const point of points) {
     const id = `receiver-${point.receiver_id}-${axis}`, value = numericInput(id);
     if (!Number.isFinite(value)) continue;
-    set(id, point.role === "surrounding" ? exact(value + shift) : moved(value));
+    // 周圍點平移後跑出新房間（例：主位放得下不動、上方那一點高過新天花板）就收到牆面上：01 看不到座位格子（老闆 12-01：座位在 02 設），
+    // 留在外面存檔會被擋、也沒地方改（Astra 審 01 只放空間第 2 條）。原本就在舊房間外面的照樣不動。
+    const kept = (next) => value < 0 || value > before ? next : Math.min(Math.max(next, 0), after);
+    set(id, point.role === "surrounding" ? kept(exact(value + shift)) : moved(value));
   }
   if (seatFollowed) seatFollowed = followedSeats(fieldSeats(), seatFollowed);
   // 程式自己挪的格子不發 input：改動號碼在這裡加一，自動存檔才會把挪過的喇叭與座位一起存（審查 #1443 第 3 條）。

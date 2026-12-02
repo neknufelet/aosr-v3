@@ -634,36 +634,21 @@ def test_zoom_labels_legend_and_marker_detail(tmp_path: Path, browser: Browser) 
             listening = {point["key"] for point in plan["receivers"]
                          if point["role"] in {"primary", "surrounding"}}
             assert {key for keys, _ in drawn for key in keys} == listening
+        # 01 的喇叭與座位按不到（老闆 12-01：在 02 設），明細照樣寫在每一點的滑過說明裡。
         marker = in_step(page, "#zoom-xy g[data-keys]").first
-        detail = marker.locator("title").text_content()
-        marker.locator("circle").click()
-        assert in_step(page, "#plan-detail").inner_text() == detail
+        assert marker.locator("title").text_content() and marker.get_attribute("pointer-events") == "none"
         _assert_quiet(watched)
-
-
-def _click_until_detail_stays(page: Page) -> None:
-    """點放大圖第一個圓點，直到明細有字、而且 300 毫秒後還在。改一格之後頁面還會照同一份圖再畫幾次
-    （頂條、訊息列換行讓版面變了），每畫一次就清掉明細；負載重時那一下可能落在點完之後。"""
-    for _ in range(10):
-        in_step(page, "#zoom-xy g[data-keys]").first.locator("circle").click()
-        page.wait_for_timeout(300)
-        if in_step(page, "#plan-detail").inner_text():
-            return
-    raise AssertionError("點了十次圓點，明細都沒留住")
 
 
 def test_plan_refresh_clears_stale_detail_and_legend(tmp_path: Path, browser: Browser) -> None:
     with _serve(tmp_path) as base, _open(browser, f"{base}/") as watched:
         open_example_scheme(page := watched.page, base, tmp_path)
-        reveal(page, "#zoom-xy g[data-keys]").first.locator("circle").click()
-        assert in_step(page, "#plan-detail").inner_text()
+        reveal(page, "#zoom-xy g[data-keys]").first.wait_for()
         reveal(page, "#receiver-front-x").fill("3.0")
         recheck(page)
         # 等到畫的是改完 x 的那一次（明細清空不夠：更早一次重畫也會清，之後這一次才落地、又把剛點出來的明細清掉）。
         page.wait_for_function("""() => document.querySelector('#plan-detail').textContent === ''
           && (document.querySelector("#plan-legend li[data-id='receiver:front']")?.textContent ?? '').includes('x 3.00')""")
-        # 失敗那一支也要清明細：先再點一次，讓明細有字，才考得到。
-        _click_until_detail_stays(page)
         put_room_directly(page, "Lx", "")  # 畫面上的範圍填不出空的房間：直接清藏著的那一格
         recheck(page)
         page.wait_for_function("() => document.querySelector('#messages').textContent.includes('空著沒填')")
