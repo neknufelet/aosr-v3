@@ -46,3 +46,29 @@ def test_switching_rooms_while_the_search_press_waits_does_not_send_the_other_ro
         assert "/gradient" not in page.url, "在 A 按的，跳去 B 的搜尋頁"
         assert puts == [], puts
         assert watched.page_errors == []
+
+
+def test_a_search_page_that_answers_too_late_no_longer_takes_the_page_away(tmp_path: Path, browser: Browser) -> None:
+    """Astra 補審 #1196-2：存好跳搜尋頁，搜尋頁超過等待時間才回；修前計時器放開鎖讓人接著改，跳頁卻沒取消，
+    慢到的搜尋頁還是把頁面帶走（人以為留在原頁改，搜尋讀的是先前存的那一份）。現在超時先取消跳頁。"""
+    _write_room109_design(tmp_path, {"zones": {}})
+    with _serve(tmp_path) as base, _open(browser, base, fake_clock=True) as watched:
+        page = watched.page
+        _open_scheme(page, A)
+        held: list[Route] = []
+        page.route("**/gradient?*", lambda route: held.append(route), times=1)
+        page.evaluate(f"() => {{ window.leaving = leaveForSearch('/gradient?scheme={A}'); }}")
+        for _ in range(200):
+            if held:
+                break
+            page.wait_for_timeout(25)
+        assert held, "沒有送出跳頁"
+        page.clock.run_for(10_500)
+        page.evaluate("() => window.leaving")
+        try:
+            held[0].continue_()
+        except Exception:  # 跳頁已取消：瀏覽器那一頭的請求不在了
+            pass
+        page.wait_for_timeout(500)
+        assert "/gradient" not in page.url, "超時放開了鎖，慢到的搜尋頁還是把頁面帶走"
+        assert watched.page_errors == []
