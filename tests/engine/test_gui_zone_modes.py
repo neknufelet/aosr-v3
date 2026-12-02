@@ -200,6 +200,22 @@ def _batch(client: TestClient, document: dict[str, object], *changes: Mapping[st
     return response.status_code, cast(dict[str, object], response.json())
 
 
+@pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
+def test_original_missing_purpose_explains_the_problem_in_chinese(client: TestClient, tmp_path: Path, batch: bool) -> None:
+    original = room109_document("before")
+    del original["purpose"]
+    folder = tmp_path / "schemes"
+    folder.mkdir(exist_ok=True)
+    (folder / "before.json").write_text(json.dumps(original))
+    draft = _cut_document()
+    if batch:
+        status, result = _batch(client, draft, {"wall": "x0", "zone": "z1", "choice": "original"}, original_scheme_id="before")
+    else:
+        status, result = _post(client, draft, "z1", choice="original", original_scheme_id="before")
+    expected = "原方案「before」讀不進來：方案用途：缺這一格" + ("；一區都沒改" if batch else "")
+    assert (status, result["error"]) == (400, expected)
+
+
 def _files(root: Path) -> list[tuple[str, bytes]]:
     return sorted((str(path.relative_to(root)), path.read_bytes()) for path in root.rglob("*") if path.is_file())
 

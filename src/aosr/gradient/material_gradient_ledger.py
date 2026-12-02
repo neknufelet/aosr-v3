@@ -50,7 +50,7 @@ from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
 
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, ZoneRanges
-from aosr.gradient.ties import Ties, check_ties_in_surfaces
+from aosr.gradient.ties import TieBroken, Ties, check_ties_in_surfaces
 from aosr.gradient.material_gradient import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
     LOOP_STOP_REASONS, STOP_REASONS, Components, DescentResult, SnapResult, SurfaceDesign, design_names, designs_mount,
@@ -670,6 +670,22 @@ def _check_decision(label: str, row: MaterialGradientRow, start: MaterialGradien
         raise ValueError(f"{label}：沒有接受任何候選的輪一定要停、要帶停止原因")
 
 
+def check_row_ties(ties: Ties, names: Sequence[str], theta_hex: Sequence[str], where: str) -> None:
+    """依這一列的變數名配對，比對保留每一位的十六進位數字。"""
+    by_face: dict[str, list[tuple[str, str]]] = {}
+    for name, value in zip(names, theta_hex, strict=True):
+        face, _, variable = name.partition(".")
+        by_face.setdefault(face, []).append((variable, value))
+    for left, right in ties:
+        mine, theirs = by_face.get(left, []), by_face.get(right, [])
+        if [name for name, _ in mine] != [name for name, _ in theirs]:
+            raise TieBroken(f"{where}：成對的 {left} 與 {right} 的變數不同")
+        for (variable, value), (_, paired_value) in zip(mine, theirs, strict=True):
+            if value != paired_value:
+                raise TieBroken(f"{where}：成對的 {left}.{variable} 與 {right}.{variable}不相等"
+                                f"（{value} 對 {paired_value}）；成對兩片每一步都要逐位相等")
+
+
 def check_rows(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRow]) -> None:
     """全帳本連號、θ 長度等於變數數、前段階段不倒退、每段下降的停止原因恰在最後一列、迴圈一輪一輪的列序與決定一致、
     累計求值次數逐輪相加。最後一輪可以沒寫完（寫到一半斷掉的帳本，接續時丟掉那半輪）。"""
@@ -685,6 +701,11 @@ def check_rows(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRo
             raise ValueError(f"第 {index} 列的 θ 長度 {len(row.theta_hex)} 不等於變數數 {len(header.variable_names)}")
         if row.jump is not None and len(row.jump.delta_hex) != len(header.variable_names):
             raise ValueError(f"第 {index} 列的 Δθ 長度不等於變數數")
+        if header.ties:
+            where = f"第 {index} 列"
+            if row.phase == "retune" and row.stop_reason is not None:
+                where = f"帳本前段最後一列（重播與接續都從這一點開始）{where}"
+            check_row_ties(header.ties, header.variable_names, row.theta_hex, where)
     _check_segments(rows)
     pre_loop = _check_pre_loop(rows, surface_ids)
     start = rows[pre_loop - 1] if pre_loop else None
