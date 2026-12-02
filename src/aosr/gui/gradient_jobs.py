@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -630,7 +631,7 @@ class GradientJobs:
 
     def preview(self, scheme_id: str, request: GradientRequest) -> dict[str, object]:
         """不開跑：轉好的參數、替身在不在、預設值、現在有沒有一跑在算。"""
-        _, scheme, design = self.inputs(scheme_id)
+        text, scheme, design = self.inputs(scheme_id)
         plan, materials, entries = self.plan(scheme, design, request)
         settings = materials.settings
         path = surrogate_path(self.data_dir, scheme)
@@ -667,10 +668,17 @@ class GradientJobs:
                 "defaults": {"max_steps": settings.descent.max_steps, "family": settings.family[0].id,
                              "families": [family.id for family in settings.family], "mount": GradientRequest().mount,
                              "device": GradientRequest().device},
+                # 預覽的是方案與設計設定的哪一版：開跑時帶回來核（:meth:`start` 的 ``checked``）。
+                "input_version": input_version(text, design),
                 "busy": busy}
 
-    def start(self, scheme_id: str, request: GradientRequest) -> dict[str, object]:
+    def start(self, scheme_id: str, request: GradientRequest, checked: str | None = None) -> dict[str, object]:
+        """``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
+        （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
         text, scheme, design = self.inputs(scheme_id)
+        if checked is not None and checked != input_version(text, design):
+            raise ActionRefused("方案或每一區的做法在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
+                                "已照現在的內容重新預覽，看過再按一次")
         plan, materials, entries = self.plan(scheme, design, request)
         surrogate = self._surrogate(scheme)
         fixed = plan_fixed(plan, materials, entries)
@@ -776,6 +784,12 @@ class GradientJobs:
 
 # ---- 網址 ----
 
+def input_version(text: str, design: DesignSettings | None) -> str:
+    """開跑輸入這一版的指紋：方案快照與設計設定（沒有就空字串）的 SHA-256。預覽與開跑之間有沒有被改存，就比這一格。"""
+    payload = json.dumps([text, None if design is None else design.model_dump_json()], ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _error(message: str, code: int, **extra: object) -> JSONResponse:
     return JSONResponse({"error": message, **extra}, status_code=code)
 
@@ -825,7 +839,8 @@ class GradientHandlers:
         return await self._with_body(request, self.jobs.preview)
 
     async def start(self, request: Request) -> Response:
-        return await self._with_body(request, self.jobs.start)
+        checked = request.query_params.get("checked")
+        return await self._with_body(request, lambda name, body: self.jobs.start(name, body, checked))
 
     async def baseline(self, request: Request) -> Response:
         try:

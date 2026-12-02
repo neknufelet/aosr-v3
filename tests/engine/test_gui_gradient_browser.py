@@ -426,7 +426,7 @@ def test_server_errors_and_a_long_wait_are_said_plainly(browser: Browser, tmp_pa
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#start")).to_be_enabled()
-        start = "**/api/gradient/schemes/*/start"
+        start = "**/api/gradient/schemes/*/start*"
         page.route(start, lambda route: route.fulfill(status=500, body="Internal Server Error", content_type="text/plain"))
         page.locator("#start").click()
         expect(page.locator("#start-message")).to_contain_text("伺服器出錯（狀態 500）")
