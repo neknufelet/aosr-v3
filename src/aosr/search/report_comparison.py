@@ -13,6 +13,7 @@ from aosr.config.precision_contracts import load_precision_contracts
 from aosr.config.quality_targets import QualityTargets
 from aosr.reporting.compare import compare_results, comparison_problems
 from aosr.reporting.result import SchemeResult
+from aosr.reporting.scheme import plan_limits
 from aosr.reporting.display import furniture_ranking_note
 from aosr.reporting.validation import furniture_problems
 from aosr.search.labels import BASELINE_BLOCKED, BASELINE_BLOCKED_TEXT
@@ -168,7 +169,7 @@ def placement_report(store: SearchStore, status: SearchStatus, rows: tuple[Refin
             return None, missing
         try:
             return check_placement_standards(result.scheme, store.settings.layout.front_wall, standards,
-                                             boundary_rel=boundary), ""
+                                             boundary_rel=boundary, plan_limits=plan_limits()), ""
         except ValueError as error:
             return None, f"幾何算不出來，沒檢查：{error}"
 

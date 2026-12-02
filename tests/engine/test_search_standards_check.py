@@ -701,3 +701,54 @@ def test_scaled_entry_at_its_lower_bound_keeps_numeric_threshold(tmp_path: Path,
     assert all(item.judged_upper_factor is None for item in found.actual)
     line = next(line for line in render_checklist_text(checklist).splitlines() if line.startswith(identity + " |"))
     assert f"照 {lower} 判" in line and "×B" not in line
+
+
+ZERO_PLAN: dict[str, object] = {
+    "front_wall": "y0",
+    "left": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+    "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+    "front_left": {"along_end_m": 0.0, "along_side_m": 0.0},
+    "front_right": {"along_end_m": 0.0, "along_side_m": 0.0},
+    "back_left": {"along_end_m": 0.0, "along_side_m": 0.0},
+    "back_right": {"along_end_m": 0.0, "along_side_m": 0.0},
+}
+
+
+def _with_plan(project: Scheme, plan: dict[str, object]) -> Scheme:
+    document = project.model_dump(mode="json")
+    document["scene"]["plan"] = plan
+    return Scheme.model_validate(document)
+
+
+def test_plan_check_is_read_only_when_limits_are_preloaded(
+    tmp_path: Path, standards: PlacementStandards, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """冷快取也純函式：預先載好平面界線再擋住開檔，帶零切角平面的方案要跑得完、不偷偷回去讀設定（#1449-4）。"""
+    from aosr.config.room_plan import room_plan_settings
+    from aosr.physics.report_plan import plan_limits
+    from aosr.search.standards_check import check_placement_standards
+
+    limits = plan_limits()  # 呼叫端先載好平面界線（PlanLimits）
+    scheme = _with_plan(make_scheme(tmp_path), ZERO_PLAN)  # 驗方案時也會讀界線，所以快取要等它之後才清
+    # 把設定的快取清空：檢查裡只要有一處回頭叫 plan_limits()，就得開 room_plan.toml，下面擋開檔會抓到（#1449-4）。
+    room_plan_settings.cache_clear()
+
+    def forbidden(*args: object, **kwargs: object) -> object:
+        raise AssertionError("純函式不應開檔")
+
+    monkeypatch.setattr("builtins.open", forbidden)
+    monkeypatch.setattr(Path, "open", forbidden)
+    checklist = check_placement_standards(scheme, "y0", standards,
+                                          boundary_rel=contract_value("placement_standard_boundary"),
+                                          plan_limits=limits)
+    assert checklist.rows
+
+
+def test_plan_without_limits_is_rejected(tmp_path: Path, standards: PlacementStandards) -> None:
+    """帶平面的方案必須由呼叫端傳已載入的平面界線；缺了一定擲錯，不准回頭讀設定。"""
+    from aosr.search.standards_check import check_placement_standards
+
+    scheme = _with_plan(make_scheme(tmp_path), ZERO_PLAN)
+    with pytest.raises(ValueError, match="平面界線"):
+        check_placement_standards(scheme, "y0", standards,
+                                  boundary_rel=contract_value("placement_standard_boundary"))

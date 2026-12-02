@@ -9,8 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.placement_standards import Measurement, PlacementStandard, PlacementStandards
 from aosr.geometry.shoebox import Point, Room, Wall, distance
-from aosr.geometry.plan_walls import CORNERS
-from aosr.reporting.scheme import RoomPlan, Scheme, plan_limits
+from aosr.geometry.plan_walls import CORNERS, PlanLimits
+from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.reporting.scheme import speaker_pair_ids
 
 
@@ -76,18 +76,22 @@ class StandardsChecklist(BaseModel):
     notice: Literal["這張表只列標準有沒有守：沒守的不淘汰，守了也不代表聲學較好"] = NOTICE
 
 
-def _nearest(point: Point, room: Room, walls: tuple[Wall, ...], label: str, plan: RoomPlan | None = None) -> ActualValue:
+def _nearest(point: Point, room: Room, walls: tuple[Wall, ...], label: str, plan: RoomPlan | None = None,
+             plan_limits: PlanLimits | None = None) -> ActualValue:
     """垂直距離取最短；等距時採 Wall（牆面）的固定順序。
 
     非長方形房間（#1403 第四刀 c）量平面上的那幾面（量到牆段）：側牆被推進來就量推進來的那面，切掉的角量斜牆（算它那一側的側牆，
-    最近面寫斜牆的名字，斜牆排在六面後面）；地板天花照舊。
+    最近面寫斜牆的名字，斜牆排在六面後面）；地板天花照舊。座標轉換的浮點尾差會把等距的兩面算成差一點點（#1449-3），
+    所以平面那一支在長度容差以內都當等距，再照 :data:`_SURFACE_ORDER` 取排第一個的面；長方體（plan 是 None）不變。
     """
     distances = [(abs(point.as_tuple()[wall.axis()] - wall.plane(room)), _SURFACE_ORDER.index(wall.wall_name()),
                   wall.wall_name()) for wall in walls if plan is None or wall in (Wall.FLOOR, Wall.CEILING)]
     if plan is not None:
+        if plan_limits is None:
+            raise ValueError("帶平面（非長方形）的方案必須由呼叫端傳入已載入的平面界線（PlanLimits）")
         frame, names = plan.frame(room), {wall.wall_name() for wall in walls}
         x, y = frame.to_plan((point.x, point.y))
-        for edge in plan.plan_walls(room).edges(plan_limits()):
+        for edge in plan.plan_walls(room).edges(plan_limits):
             if frame.box_wall(edge.wall) not in names:
                 continue
             (x0, y0), (x1, y1) = edge.start, edge.end
@@ -97,7 +101,14 @@ def _nearest(point: Point, room: Room, walls: tuple[Wall, ...], label: str, plan
             t = min(1.0, max(0.0, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)))
             gap = math.hypot(x - (x0 + t * dx), y - (y0 + t * dy))
             distances.append((gap, _SURFACE_ORDER.index(name), name))
-    gap, _, name = min(distances)
+        selected = min(distances)
+        # 長度容差由呼叫端傳進來（#1449-4，本來就是同一份 PlanLimits）；距離差在容差內視為等距，
+        # 照 _SURFACE_ORDER 取排第一個的面，回報那一面自己的距離。
+        selected = min((item for item in distances if item[0] <= selected[0] + plan_limits.tolerance_m),
+                       key=lambda item: item[1])
+    else:
+        selected = min(distances)
+    gap, _, name = selected
     return ActualValue(label=label, value=gap, unit="m", closest_surface=name)
 
 
@@ -127,7 +138,7 @@ def _horizontal_geometry(left: Point, right: Point, primary: Point) -> tuple[flo
     return angle, h
 
 
-def _measurements(scheme: Scheme, front_wall: str) -> dict[Measurement, tuple[ActualValue, ...]]:
+def _measurements(scheme: Scheme, front_wall: str, plan_limits: PlanLimits | None = None) -> dict[Measurement, tuple[ActualValue, ...]]:
     """只從聲學中心、主位耳點、座位清單與房間尺寸量幾何。"""
     listener_walls = _listener_walls(front_wall)
     left_id, right_id = speaker_pair_ids(scheme)
@@ -144,7 +155,8 @@ def _measurements(scheme: Scheme, front_wall: str) -> dict[Measurement, tuple[Ac
     return {
         "height_difference": tuple(ActualValue(label=label, value=point.z - primary.z, unit="m")
                                    for label, point in speakers),
-        "speaker_surfaces": tuple(_nearest(point, room, Wall.all(), label, plan) for label, point in speakers),
+        "speaker_surfaces": tuple(_nearest(point, room, Wall.all(), label, plan, plan_limits)
+                                  for label, point in speakers),
         "base_width": (ActualValue(label="聲學中心基寬", value=base, unit="m"),),
         "listening_distance": tuple(ActualValue(label=label, value=distance(point, primary), unit="m")
                                     for label, point in speakers),
@@ -156,8 +168,8 @@ def _measurements(scheme: Scheme, front_wall: str) -> dict[Measurement, tuple[Ac
         "inclination": tuple(ActualValue(label=label, unit="deg", value=math.degrees(math.atan2(
             abs(primary.z - point.z), math.hypot(primary.x - point.x, primary.y - point.y))))
             for label, point in speakers),
-        "speaker_walls": tuple(_nearest(point, room, walls, label, plan) for label, point in speakers),
-        "listener_walls": (_nearest(primary, room, listener_walls, "主位", plan),),
+        "speaker_walls": tuple(_nearest(point, room, walls, label, plan, plan_limits) for label, point in speakers),
+        "listener_walls": (_nearest(primary, room, listener_walls, "主位", plan, plan_limits),),
         "angle_distance": (angle_value, ActualValue(label="水平垂距 h", value=h, unit="m"),
                            ActualValue(label="h／b", value=h / base, unit="1")),
     }
@@ -219,15 +231,16 @@ def _judge(entry: PlacementStandard, actual: tuple[ActualValue, ...], base: floa
 
 
 def check_placement_standards(scheme: Scheme, front_wall: str, standards: PlacementStandards, *,
-                              boundary_rel: float) -> StandardsChecklist:
+                              boundary_rel: float, plan_limits: PlanLimits | None = None) -> StandardsChecklist:
     """純函式：逐條列實際值與判定，不改方案或任何結果檔。
 
     boundary_rel 由呼叫端從精度契約登記簿 placement_standard_boundary 讀進來（#614）；
+    平面界線 plan_limits 也是呼叫端先載好再傳進來（#1449-4），帶平面的方案缺了 ``_nearest`` 一定擲錯、不准回頭讀設定；
     列出的實際值照原值，不跟著放回門檻。
     """
     if not math.isfinite(boundary_rel) or boundary_rel < 0.0:
         raise ValueError("門檻邊界的相對範圍必須是有限的非負數")
-    measurements = _measurements(scheme, front_wall)
+    measurements = _measurements(scheme, front_wall, plan_limits)
     base = measurements["base_width"][0].value
     rows = []
     for entry in standards.entries:
