@@ -27,6 +27,7 @@ import json
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Final, Literal, NamedTuple, cast
 
@@ -42,7 +43,9 @@ from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.material_surfaces import legacy_replacement
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.wall_words import draft_wall_words
-from aosr.gui.zone_construction import ConstructionPick, OriginalProblem, construction_pick, mismatch_words, read_original
+from aosr.gui.zone_construction import (
+    ConstructionPick, OriginalProblem, construction_pick, mismatch_words, read_original, resolve_original_walls,
+)
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.gui.zone_limits import zone_words
 from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, original_zone
@@ -328,15 +331,11 @@ class ZoneMaterialHandlers:
         legacy = {item.id: fixed_surface(item) for item in entries if legacy_replacement(item)}
         prior = None
         if original_scheme_id is not None:
-            def resolve(original: Scheme) -> OriginalWalls:
-                try:
-                    return original_walls(original, scheme, capabilities=self.capabilities, directivity=self.directivity)
-                except ValueError as exc:
-                    raise ZoneMaterialError(str(exc).partition("\n")[0]) from exc
-
+            resolve = partial(resolve_original_walls, design=scheme, capabilities=self.capabilities,
+                              directivity=self.directivity, convert=original_walls)
             resolved = read_original(self.data_dir, original_scheme_id, self.lock, resolve)
             if isinstance(resolved, OriginalProblem):
-                raise ZoneMaterialError(resolved.error or resolved.reason, resolved.status)
+                raise ZoneMaterialError(resolved.reason, resolved.status)
             prior = resolved
         return ZoneScene(scheme, walls, entries, replacements, standalone, legacy, prior, draft_wall_words(document))
 

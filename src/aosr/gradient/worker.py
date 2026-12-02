@@ -37,6 +37,7 @@ from aosr.gradient.run import (
     LEDGER_FILE, STATUS_FILE, GradientStatus, State, ledger_progress, now_text, resume_search, run_search,
     read_project, stop_requested, template_ledger_progress, write_json_atomic,
 )
+from aosr.gradient.ties import TieBroken
 
 if TYPE_CHECKING:
     from aosr.gradient.gpu import Device
@@ -56,12 +57,12 @@ def _status(folder: Path, state: State, started_at: str, message: str | None = N
     ``stop_reason`` 照舊是庚二迴圈收尾的停止原因；換樣板那段的進度是另兩欄（停止原因在 ``result.json``）。"""
     try:
         _, rows = read_ledger(folder / LEDGER_FILE)
-    except (OSError, ValueError):
+    except (OSError, ValueError, TieBroken):
         rows = ()
     evaluations, rounds, value, reason = ledger_progress(rows)
     try:
         template_evaluations, template_rounds, _ = template_ledger_progress(folder)
-    except (OSError, ValueError):
+    except (OSError, ValueError, TieBroken):
         template_evaluations, template_rounds = 0, 0
     write_json_atomic(folder / STATUS_FILE, GradientStatus(
         state=state, started_at=started_at, updated_at=now_text(), evaluations=evaluations, rounds_done=rounds,

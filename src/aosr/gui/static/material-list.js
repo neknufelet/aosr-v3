@@ -126,7 +126,7 @@ function rowActions(row) {
   else if (entry.kind === "construction" || entry.kind === "optimizable") {
     actions.append(el("button", {type: "button", class: "copy quiet", text: "複製去改", disabled: locked,
       on: {click: () => location.assign(designerUrl(entry.id, true))}}));
-  } else actions.append(el("button", {type: "button", class: "copy quiet", text: "複製", disabled: locked, on: {click: () => copyEntry(entry)}}));
+  } else actions.append(el("button", {type: "button", class: "copy quiet", text: "複製", disabled: locked, on: {click: () => copyFromList(entry)}}));
   if (!builtin) actions.append(el("button", {type: "button", class: "delete danger", text: "刪除", on: {click: () => deleteEntry(entry, row.version)}}));
   return actions;
 }

@@ -151,7 +151,8 @@ def test_preflight_precedes_search_and_records_values(tmp_path: Path, monkeypatc
     project = run.GradientProject.model_validate({**_project().model_dump(), "device": "gpu"})
     run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
     monkeypatch.setattr(gpu_preflight, "measure_start", lambda project, problem: comparison)
-    monkeypatch.setattr(run, "load_problem", lambda project: cast(run.GradientProblem, SimpleNamespace(header=None)))
+    monkeypatch.setattr(run, "load_problem", lambda project: cast(run.GradientProblem, SimpleNamespace(
+        header=None, rebuilt_id=project.gradient_id)))
     class SearchReached(Exception):
         pass
     def reached(*args: object, **kwargs: object) -> None:

@@ -16,6 +16,7 @@ from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.geometry.shoebox import Wall
 from aosr.gradient import cli, run
 from aosr.gradient.endpoint import material_impedances
+from aosr.gradient.material_gradient import SearchStopped
 from aosr.materials.construction_models import AirLayer, Assembly, ConstantImpedance
 from aosr.physics.fem_reduced import ReducedModel, export_room_operators, impedance_rows
 from aosr.physics.fem_reduced_receipt import receipt_path
@@ -93,7 +94,18 @@ def problem_ties(directory: Path) -> int:
     return 0
 
 
+def resume_until_evaluation(directory: Path) -> int:
+    """走正式接續入口，在第一次求值前停下，讓拒收錯誤照原樣離開子行程。"""
+    try:
+        run.resume_search(directory, should_stop=lambda: True)
+    except SearchStopped:
+        return 0
+    raise AssertionError("接續沒有在求值前停下")
+
+
 if __name__ == "__main__":
     mode, location, *more = sys.argv[1:]  # 第三個以後原樣接在 start 命令列後面（#1206 的 --tie 用）
-    raise SystemExit(problem_ties(Path(location)) if mode == "problem" else projected_start(Path(location)) if mode == "projected"
-                     else start(Path(location), mode == "carryover", tuple(more), swap=mode if mode.startswith("swap") else ""))
+    folder = Path(location)
+    probes = {"problem": problem_ties, "projected": projected_start, "resume": resume_until_evaluation}
+    raise SystemExit(probes[mode](folder) if mode in probes
+                     else start(folder, mode == "carryover", tuple(more), swap=mode if mode.startswith("swap") else ""))

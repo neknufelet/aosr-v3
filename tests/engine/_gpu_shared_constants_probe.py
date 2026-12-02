@@ -55,7 +55,8 @@ def load_problem(room: ReducedModel, patch: pytest.MonkeyPatch, batch: int | Non
     from aosr.gradient.template_rounds import TemplateContext
     settings = _settings()
     kept: dict[BoundaryKey, SurfaceMaterial] = dict.fromkeys(Wall.all(), ConstantImpedance(impedance_pa_s_m=1500.0))
-    designs = run.designs_for(_project().presets, settings, kept=kept)
+    project = _project()
+    designs = run.designs_for(project.presets, settings, kept=kept)
     low = _objective_constants(room)
     air, ranges = construction_environment(density_kg_m3=room.density_kg_m3, sound_speed_m_s=room.sound_speed_m_s)
     arrays = single_precision_constants(reduced_constants(room))
@@ -66,7 +67,8 @@ def load_problem(room: ReducedModel, patch: pytest.MonkeyPatch, batch: int | Non
     def factory(items: tuple[search.SurfaceDesign, ...]) -> search.ChainObjective:
         return initial if items == designs else build(items)
     context = TemplateContext(settings, run.presets_table(), {str(w.wall_name()):m for w,m in kept.items() if isinstance(w, Wall)}, factory)
-    return run.GradientProblem(designs, settings, initial, header_for(room, designs, settings, objective_constants=low), kept, context)
+    return run.GradientProblem(designs, settings, initial, header_for(room, designs, settings, objective_constants=low),
+                               kept, context, rebuilt_id=project.gradient_id)
 
 
 def candidates(problem: run.GradientProblem) -> list[tuple[search.SurfaceDesign, ...]]:
