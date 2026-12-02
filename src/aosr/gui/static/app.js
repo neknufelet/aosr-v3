@@ -1498,7 +1498,8 @@ async function follow(id) {
 let planSeq = 0;
 // 自動存檔存之前的那一次平面圖檢查：只問伺服器收不收，不動畫面（不換頂條判決的序號、不重問限制、不重畫平面圖、不寫訊息列）。
 // 畫面上的判決由改定那一下的自動檢查（refreshPlan）負責；自動存檔要是也走那一條，會把使用者那一次檢查作廢、
-// 重畫正在打字的那一格（雲端 verify 三跑看到的）。沒過才照一般那一條畫出來講原因（同一份沒再改就不再問，見 runAutosave）。
+// 重畫正在打字的那一格（雲端 verify 三跑看到的）。沒過才照一般那一條畫出來講原因（同一份沒再改就不再問，見 runAutosave；
+// 頂條已經寫著同一次改動的「沒過」也不再問，見下面）。
 // 照一般那一條＝問表單現況、晚到就丟（不帶 sent）。抄下來之後表單又改過、或換了方案（taken 是 pressedCopy 那一份）：這一份的
 // 「沒過」已經不是畫面上那一份的事，改定那一下自己檢查、自己寫頂條，這裡不再問——照抄的那一份再問一次會搶走最新那一把
 // 序號，改好之後頂條又換回舊的紅字（#1472、#1473 雲端紅：喇叭 x 從 20 改回 1.2，頂條留著「座標超出房間」）。
@@ -1506,13 +1507,18 @@ async function autosavePlanCheck(taken) {
   const {response} = await reply(fetch("/api/plan", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify(taken.document)}));
   if (response.ok) return true;
-  if (taken.sameEdits() && taken.samePage()) await refreshPlan(undefined, true);
+  // 頂條已經寫著這一份、這一次改動的「沒過」（改定那一下的自動檢查畫的）：原因都畫好了，不再問一次——再問會把頂條閃回
+  // 「檢查中」（灰）、重問限制再寫回同一句紅字（12-02 #1513 那支合併請求的雲端那一跑，首頁考卷在閃的那一下讀到灰色）。
+  const shown = planVerdict.state === "problem" && planShownFor.scheme === scheme && planShownFor.revision === editRevision;
+  if (taken.sameEdits() && taken.samePage() && !shown) await refreshPlan(undefined, true);
   return false;
 }
+let planShownFor = {scheme: null, revision: -1};  // 頂條平面圖那一半是哪一份方案、第幾次改動時問的
 async function refreshPlan(sent, auto = false) {
-  const turn = ++planSeq, saidAt = saidCount;
+  const turn = ++planSeq, saidAt = saidCount, asked = {scheme, revision: editRevision};
   const latest = () => turn === planSeq;
-  const settle = (state, count, words) => { if (latest()) planChecked(state, count, words); };
+  // 只記問表單現況的那幾次（不帶 sent）：帶 sent 的是按下那一刻抄的那一份，晚到時會改寫 planProblems，不算頂條畫的這一份。
+  const settle = (state, count, words) => { if (latest()) { if (!sent) planShownFor = asked; planChecked(state, count, words); } };
   const quiet = () => auto && saidCount !== saidAt;
   planChecking();
   try { return await checkPlan(sent, latest, settle, auto, quiet); } catch (error) {
