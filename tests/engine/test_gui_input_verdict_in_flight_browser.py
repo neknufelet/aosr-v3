@@ -21,7 +21,7 @@ from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine._zone_panel_steps import choose_fixed, open_alone
 from tests.engine._zone_view import FLAT_ZONE_VIEW
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser as browser
-from tests.engine.test_gui_input_clear_undo_browser import _release
+from tests.engine.test_gui_input_clear_undo_browser import _release, _until_held
 from tests.engine.test_gui_input_wall_list_browser import WALL, WOOL, _box, _pair_room
 from tests.engine.test_gui_zone_choices_browser import _sample_library
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _open_scheme, _write
@@ -91,7 +91,7 @@ def test_drawing_a_box_on_a_paired_wall_runs_to_the_end(tmp_path: Path, browser:
         page.route("**/api/zone-limits", lambda route: held.append(route))
         _drag(page, 6.0, 3.0, (0.5, 0.5), (1.5, 1.5))
         _settled(page)
-        assert held, "限制檢查應該還在路上"
+        _until_held(page, held, "限制檢查應該還在路上")
         words = _in_flight_words(page, "y0")
         assert len(words) > 1 and all("總厚度上限還在核對" in text for text in words), words
         _release(held)
@@ -138,7 +138,7 @@ def test_undoing_a_clear_on_a_paired_wall_runs_to_the_end(tmp_path: Path, browse
         page.route("**/api/zone-limits", lambda route: held.append(route))
         in_step(page, "#elevation-undo-clear").click()
         _settled(page)
-        assert held, "限制檢查應該還在路上"
+        _until_held(page, held, "限制檢查應該還在路上")
         words = _in_flight_words(page, "y0")
         assert len(words) == 2 and all("總厚度上限還在核對" in text for text in words), words
         _release(held)
@@ -201,7 +201,7 @@ def _hold_limits_and_apply(page: Page, wall: str, key: str, mode: str, material:
     page.wait_for_function("""() => { const zones = document.getElementById('zone-page');
         return !zones.inert && !inputBusy && !(Number(zones.dataset.changing) > 0) && zoneLimitsReceived !== zoneLimitsGeneration; }""")
     page.locator("#zone-page-close").click()
-    assert held, "限制檢查應該還在路上"
+    _until_held(page, held, "限制檢查應該還在路上")
     assert page.evaluate("zoneLimitsReceived !== zoneLimitsGeneration")
     return held
 
@@ -274,7 +274,7 @@ def test_a_new_deepest_on_a_search_zone_says_checking_until_the_verdict_comes_ba
         page.wait_for_function("""() => { const zones = document.getElementById('zone-page');
             return !zones.inert && !inputBusy && !(Number(zones.dataset.changing) > 0) && zoneLimitsReceived !== zoneLimitsGeneration; }""")
         page.locator("#zone-page-close").click()
-        assert held, "限制檢查應該還在路上"
+        _until_held(page, held, "限制檢查應該還在路上")
         expect(what).to_contain_text("總厚度上限還在核對")
         expect(what).not_to_contain_text("15 公分")
         expect(depths).to_have_count(0)
@@ -308,7 +308,7 @@ def test_a_new_deepest_on_a_search_zone_drops_the_group_caps_until_the_verdict_c
         page.wait_for_function("""() => { const zones = document.getElementById('zone-page');
             return !zones.inert && !inputBusy && !(Number(zones.dataset.changing) > 0) && zoneLimitsReceived !== zoneLimitsGeneration; }""")
         page.locator("#zone-page-close").click()
-        assert held, "限制檢查應該還在路上"
+        _until_held(page, held, "限制檢查應該還在路上")
         expect(in_step(page, "#wall-zone-x0-whole_wall .tag")).to_have_text("最佳化材料")
         expect(in_step(page, "#wall-zone-depths-x0-whole_wall")).to_have_count(0)
         expect(page.locator("[id^=depth-target-x0-whole_wall-], #depth-cap-x0-whole_wall")).to_have_count(0)
@@ -371,7 +371,7 @@ def test_turning_symmetry_on_does_not_blame_the_seat_before_the_verdict_comes_ba
         expect(in_step(page, "#elevation-axis-words")).to_have_text("正在確認鏡子在哪…")
         status = page.locator(".elevation-pair-status")
         expect(status).to_have_text("")
-        assert held, "限制檢查應該還在路上"
+        _until_held(page, held, "限制檢查應該還在路上")
         _release(held)
         page.unroute("**/api/zone-limits")
         _verdict_shown(page)
@@ -395,7 +395,7 @@ def test_a_room_resize_does_not_reuse_the_verdict_while_the_new_one_is_on_its_wa
         set_room(page, "Lx", "6.2")
         page.wait_for_function("!document.getElementById('elevation-list').inert && !window.pendingRoomResize()")
         page.wait_for_function("zoneLimitsReceived !== zoneLimitsGeneration")
-        assert held, "限制檢查應該還在路上"
+        _until_held(page, held, "限制檢查應該還在路上")
         words = _in_flight_words(page, "y0")
         assert all("總厚度上限還在核對" in text for text in words), words
         _release(held)
@@ -467,7 +467,7 @@ def test_the_mirror_sentence_says_not_confirmed_when_the_check_fails_not_still_c
         in_step(page, "#elevation-symmetry-off").click()
         in_step(page, "#elevation-symmetry-on").click()
         expect(words).to_have_text("正在確認鏡子在哪…")
-        assert held, "限制檢查應該還在路上"
+        _until_held(page, held, "限制檢查應該還在路上")
         for route in held:  # 先斷再 unroute（unroute 會把還扣著的放掉）；關掉那一下問的那一次已經被蓋掉、頁面自己放棄了，不用再斷
             try:
                 route.abort()
@@ -484,7 +484,7 @@ def test_the_mirror_sentence_says_not_confirmed_when_the_check_fails_not_still_c
         in_step(page, "#elevation-symmetry-off").click()
         in_step(page, "#elevation-symmetry-on").click()
         expect(words).to_have_text("正在確認鏡子在哪…")
-        assert held, "限制檢查應該還在路上"
+        _until_held(page, held, "限制檢查應該還在路上")
         _release(held)
         page.unroute("**/api/zone-limits")
         _verdict_shown(page)
@@ -541,7 +541,8 @@ def test_the_mirror_sentence_says_checking_again_while_a_retry_after_a_failure_i
         recheck(page)
         page.wait_for_function("zoneLimitsReceived !== zoneLimitsGeneration")
         expect(words).to_have_text("正在確認鏡子在哪…")
-        assert held, "重試應該還在路上"
+        # 扣住的回呼要等 Playwright 下一次收訊息才跑：那一句先換好、held 還是空的（#1496 雲端紅過一次）。
+        _until_held(page, held, "重試應該還在路上")
         _release(held)
         page.unroute("**/api/zone-limits")
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration && zoneLimits.status === 'checked'")
