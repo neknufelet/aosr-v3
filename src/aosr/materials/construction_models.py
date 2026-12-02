@@ -109,6 +109,14 @@ class BoardLayer(_ConstructionRecord):
     kind: Literal["board"] = Field(default="board", description="kind（層種類代號，board 表示薄板層）")
     surface_mass_kg_m2: _PositiveNumber = Field(description="surface_mass_kg_m2（面密度，kg/m²）")
     resistance_pa_s_m: _NonnegativeNumber = Field(description="resistance_pa_s_m（面阻力，Pa·s/m）")
+    thickness_m: _PositiveNumber | None = Field(default=None, exclude_if=lambda value: value is None, description="thickness_m（板厚，m；選填，只算進總深、不進聲學計算：薄板照壓力跳躍算，跟厚度無關；沒填當 0，舊檔照舊）")
+
+
+def layer_depth_m(layer: object) -> float:
+    """一層佔的深度（公尺）：有厚度欄的照寫；薄板填了板厚照板厚、沒填當 0；布沒有厚度欄當 0。
+    量總深的每一把尺（搜尋端、分區頁、施工清單、可調構造）都走這一支，薄板厚度才不會有的算有的不算（Astra #1174 r1-1）。"""
+    thickness = getattr(layer, "thickness_m", None)
+    return 0.0 if thickness is None else float(thickness)
 
 
 _OpeningNumber = TypeVar("_OpeningNumber", float, "jax.Array")

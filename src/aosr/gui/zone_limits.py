@@ -62,7 +62,9 @@ from aosr.gui.zone_construction import (
     different_from_original, mismatch_words,
 )
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_room, too_small
-from aosr.materials.construction_models import Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial
+from aosr.materials.construction_models import (
+    Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial, layer_depth_m,
+)
 from aosr.materials.library import MeasuredTable
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.physics.zone_fill import FILL_PREFIX, Box, wall_size_m
@@ -241,7 +243,7 @@ def added_depth(material: SurfaceMaterial) -> float | None:
     """貼上去的總深（公尺）：只算得出貼在原牆上的構造；直接取代牆面的材料回 None（看不出貼了多深）。"""
     if not isinstance(material, MountedOnWall):
         return None
-    return math.fsum(float(getattr(layer, "thickness_m", 0.0)) for layer in material.layers)
+    return math.fsum(layer_depth_m(layer) for layer in material.layers)
 
 
 def _number_pair(value: object) -> tuple[float, float] | None:

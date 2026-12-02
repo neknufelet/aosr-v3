@@ -14,8 +14,8 @@ from aosr.gui.material_names import material_name
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_result import Baseline, BaselineZone
 from aosr.materials.construction_models import (
-    AirLayer, Assembly, Layer, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer,
-    SurfaceMaterial)
+    AirLayer, Assembly, BoardLayer, Layer, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer,
+    SurfaceMaterial, layer_depth_m)
 from aosr.materials.library import LibraryEntry
 from aosr.reporting.scheme import Scheme
 
@@ -54,9 +54,10 @@ def _layers(material: SurfaceMaterial) -> tuple[Layer, ...]:
 
 
 def depth_m(material: SurfaceMaterial) -> float | None:
-    """從牆面算出來多厚：有厚度的層加起來；一層都沒有厚度（固定阻抗、實測表、薄板）回 None。"""
-    thick = tuple(layer.thickness_m for layer in _layers(material)
-                  if isinstance(layer, PorousLayer | AirLayer | MicroPerforatedLayer | PerforatedLayer | SlottedLayer))
+    """從牆面算出來多厚：有厚度的層加起來（薄板填了板厚也算）；一層都沒有厚度（固定阻抗、實測表、沒填板厚的薄板）回 None。"""
+    thick = tuple(layer_depth_m(layer) for layer in _layers(material)
+                  if isinstance(layer, PorousLayer | AirLayer | MicroPerforatedLayer | PerforatedLayer | SlottedLayer)
+                  or (isinstance(layer, BoardLayer) and layer.thickness_m is not None))
     return sum(thick) if thick else None
 
 
