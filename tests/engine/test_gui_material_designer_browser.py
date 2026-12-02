@@ -666,7 +666,9 @@ def test_bonded_warning_only_in_legend(tmp_path: Path, browser: Browser) -> None
             {"kind": "porous", "thickness_m": .043, "flow_resistivity_pa_s_m2": 18311, "material_class": "fibrous",
              "frame_compression_modulus_pa": 27100, "frame_loss_factor": .21}])
         assert page.request.put(f"{base}/api/materials/bonded_weave", data=entry).ok
-        with page.expect_response("**/api/material-curve") as response:
+        # 只接這一筆自己的曲線：前一頁空白草稿那一發若剛好在換頁前回來，接到它就讀不到內容（雲端兩次）。
+        with page.expect_response(lambda r: r.url.endswith("/api/material-curve")
+                                  and (r.request.post_data_json or {}).get("id") == "bonded_weave") as response:
             page.goto(f"{base}/materials/designer?id=bonded_weave")
         reply = response.value.json()
         for key in ("sentence", "why_only"):

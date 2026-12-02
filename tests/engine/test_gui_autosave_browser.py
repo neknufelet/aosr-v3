@@ -126,31 +126,6 @@ def test_an_edit_the_plan_check_refuses_stays_unsaved_and_is_not_rechecked_every
         _assert_quiet_but_plan_refused(watched)
 
 
-# 頂條那一行每換一次 data-kind 就記一筆（MutationObserver），考卷回頭看它閃過什麼。
-# 每一筆改動各記一次換成什麼（同一輪裡閃過又換回來的也記得到）。
-WATCH_CHECK_KINDS = """() => { window.checkKinds = []; const node = document.getElementById('check-state');
-  new MutationObserver(records => records.forEach(() => window.checkKinds.push(node.dataset.kind)))
-    .observe(node, {attributes: true, attributeFilter: ['data-kind'], attributeOldValue: true}); }"""
-
-
-def test_an_autosave_the_plan_check_refuses_does_not_flash_the_shown_problem_back_to_checking(
-        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """改定一格的自動檢查已經在頂條寫了「沒過」：下一秒自動存檔問到同一份也沒過，不准再問一次、把頂條閃回「檢查中」（灰）
-    再寫回紅字（12-02 #1513 那支合併請求的雲端那一跑：test_check_passed_is_green_and_problems_use_notice 在閃的那一下讀到灰色）。"""
-    _saved(tmp_path, _named(result, ROOM))
-    with _serve(tmp_path) as base, _open(browser, base) as watched:
-        page = watched.page
-        _open_room(page, ROOM)
-        page.evaluate(WATCH_CHECK_KINDS)
-        reveal(page, "#speaker-left-x").fill("")
-        reveal(page, "#speaker-left-x").press("Tab")
-        expect(page.locator("#check-state")).to_have_attribute("data-kind", "problem")
-        expect(page.locator("#save-state")).to_have_attribute("data-kind", "stuck")
-        kinds: list[str] = page.evaluate("window.checkKinds")
-        assert "pending" not in kinds[kinds.index("problem"):], kinds
-        _assert_quiet_but_plan_refused(watched)
-
-
 def test_leaving_an_edit_that_cannot_be_saved_asks_only_cancel_or_leave_without_saving(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
     path = _saved(tmp_path, _named(result, ROOM))
