@@ -60,6 +60,7 @@ import re
 import sys
 import tokenize
 import tomllib
+from bisect import bisect_right
 from datetime import date
 from pathlib import Path
 
@@ -306,6 +307,8 @@ def _skip_marks(text: str, rel: str, markers: list[str]) -> list[tuple[int, str]
         tree = ast.parse(text, filename=rel)
     except SyntaxError as exc:
         raise ToolBroken(f"{rel} 第 {exc.lineno} 行剖不開（{exc.msg}）——我沒看懂就不出結論") from exc
+    except (RecursionError, MemoryError) as exc:
+        raise ToolBroken(f"{rel} 剖不開（語法太深或記憶體不足）——我沒看懂就不出結論") from exc
     found: set[tuple[int, str]] = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Attribute, ast.Name)):
@@ -333,18 +336,21 @@ def _annotation(comment: str) -> dict[str, object]:
     return found
 
 
-def _scope_line_span(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, lines: list[str], total: int) -> tuple[int, int]:
+def _scope_line_span(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, lines: list[str],
+                     decorator_lines: list[int]) -> tuple[int, int]:
     """這支函式（或類別）的行範圍：回傳 (起點, 終點)。
 
     起點從最前面的裝飾器算起（裝飾器那一行的標記屬於這支函式）；終點是 ``end_lineno`` 之後緊接著、
     只有註解或空白的那幾行（縮排不小於函式本體第一個敘述的縮排），遇到第一個縮排更小或不是註解的非空行就停——
     尾端獨立的註解行（像是 ``# trailing``）還算這支函式（#1239-2）。用原始碼的行文字判斷，不再另外剖析。
     """
-    decorators = getattr(node, "decorator_list", None)
-    start = decorators[0].lineno if decorators else node.lineno
+    start = node.lineno
+    if node.decorator_list:
+        # 第一個裝飾器的運算式可能從括號內才起算，往前取最近的裝飾器開頭。
+        start = decorator_lines[bisect_right(decorator_lines, node.decorator_list[0].lineno) - 1]
     end = node.end_lineno or node.lineno
     indent = node.body[0].col_offset if node.body else 0
-    for extra in range(end + 1, total + 1):
+    for extra in range(end + 1, len(lines) + 1):
         text_line = lines[extra - 1]
         if not text_line.strip():
             continue
@@ -369,16 +375,20 @@ def _scopes(text: str, rel: str) -> tuple[dict[int, str], dict[str, list[int]]]:
         tree = ast.parse(text, filename=rel)
     except SyntaxError as exc:
         raise ToolBroken(f"{rel} 第 {exc.lineno} 行剖不開（{exc.msg}）——我沒看懂就不出結論") from exc
+    except (RecursionError, MemoryError) as exc:
+        raise ToolBroken(f"{rel} 剖不開（語法太深或記憶體不足）——我沒看懂就不出結論") from exc
     out: dict[int, str] = {}
     defined: dict[str, list[int]] = {}
     pending: list[tuple[ast.AST, tuple[str, ...]]] = [(tree, ())]
-    lines = text.splitlines()
+    # 只照 ast 認的換行（\n、\r\n、\r）切行；``str.splitlines`` 還會在換頁字元（form feed）等地方切開，行號就跟 ast 對不上（#1468 P5-1）。
+    lines = [line.removesuffix("\n") for line in io.StringIO(text, newline=None)]
+    decorator_lines = [lineno for lineno, line in enumerate(lines, start=1) if line.lstrip().startswith("@")]
     while pending:
         node, chain = pending.pop()
         for child in ast.iter_child_nodes(node):
             if isinstance(child, SCOPE_NODES):
                 inner = (*chain, child.name)
-                start, end = _scope_line_span(child, lines, len(lines))
+                start, end = _scope_line_span(child, lines, decorator_lines)
                 for line in range(start, end + 1):
                     out[line] = ".".join(inner)
                 defined.setdefault(".".join(inner), []).append(child.lineno)

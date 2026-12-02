@@ -15,10 +15,11 @@ from aosr.config.paths import config_path
 from aosr.gui.gradient_plan import GradientRequest, plan_search, plan_symmetry
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_design import DesignSettings
-from aosr.gui.zone_edit import CutBox, WallName, cut_wall, snap_edges
-from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Symmetry, pair_zones
+from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, CutBox, WallName, cut_wall, snap_edges
+from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Symmetry, Unchecked, pair_zones
+from aosr.physics.zone_fill import FILL_PREFIX
 from aosr.reporting.scheme import Scheme
-from tests.engine._zone_symmetry_room import HEIGHT, NAME, Box, Doc, searching, symmetry_document
+from tests.engine._zone_symmetry_room import HEIGHT, LENGTH, NAME, Box, Doc, searching, symmetry_document
 
 SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml"))
 
@@ -173,3 +174,50 @@ def test_a_lone_zone_with_a_drawable_mirror_is_still_told_to_draw() -> None:
     item = [item for item in found.missed if item.kind == "no_zone"][0]
     assert "2.50～3.50" in item.detail, item.detail
     assert "切出一區" in item.summary, item.summary
+
+
+def test_lone_max_length_id_can_suggest_drawing_a_mirror() -> None:
+    """原區代號已經用滿長度，這一面也有試切的預設代號，仍可在鏡像位置補畫。"""
+    key = "z" * CUT_ID_MAX_CHARS
+    document = symmetry_document({"x0": [(key, (0.5, 1.5), (0.3, 2.4)), ("mirror_try", (0.0, 0.5), (0.0, HEIGHT))]})
+    design = searching({"x0": [key]})
+    found = pair_zones(Scheme.model_validate(document), DesignSettings.model_validate(design), _Check())
+    item = found.missed[0]
+    assert (item.first, item.kind) == (f"x0@{key}", "no_zone"), item
+    assert "在那裡切出一區" in item.detail, item.detail
+
+
+def test_lone_auto_filled_zone_can_suggest_drawing_a_mirror() -> None:
+    """左側牆只搜尋自動補滿的區，右側整面牆能畫出同樣的框。"""
+    document = symmetry_document({"y0": [("drawn", (1.0, LENGTH), (0.0, HEIGHT))]})
+    key = next(cast(str, zone["id"]) for zone in _wall_zones(document, "y0") if cast(str, zone["id"]).startswith(FILL_PREFIX))
+    design = searching({"y0": [key]})
+    found = pair_zones(Scheme.model_validate(document), DesignSettings.model_validate(design), _Check())
+    item = found.missed[0]
+    assert (item.first, item.kind) == (f"y0@{key}", "no_zone"), item
+    assert "在那裡切出一區" in item.detail, item.detail
+
+
+def test_cuts_do_not_round_the_unprinted_axis_before_snapping() -> None:
+    """右牆的下緣保留 0.3149 時會被吸到 0.51，先取到小數第二位卻不會。逐句照做後仍應配成一對。"""
+    document = symmetry_document({"y0": [("a", (1.0, 3.0), (0.305, 2.2))],
+                                  "yL": [("b", (1.0, 2.8), (0.3149, 2.2)), ("c", (3.2, 3.8), (0.51, 0.8))]})
+    design = searching({"y0": ["a"], "yL": ["b"]})
+    found = pair_zones(Scheme.model_validate(document), DesignSettings.model_validate(design), _Check())
+    item = next(item for item in found.missed if item.kind == "position")
+    assert item.second is not None and item.cuts, item
+    for words in item.cuts:
+        moved, stays = (item.second, item.first) if words.startswith("把 {second}") else (item.first, item.second)
+        _do_the_cut(found, document, design, moved, stays, words)
+
+
+def test_unchecked_near_pair_does_not_claim_that_a_cut_cannot_pair() -> None:
+    """位置只差一點，設定暫時核不了時，不列切法，細節保留配對結果的未知。"""
+    document = symmetry_document({"x0": [("b", (0.4, 1.5), (0.3, 2.4)), ("a", (2.5, 3.4), (0.3, 2.4))]})
+    design = searching({"x0": ["b", "a"]})
+    unchecked = Unchecked("這份設定現在開不了搜尋", "這份設定現在開不了搜尋：缺少起跑配置。")
+    found = pair_zones(Scheme.model_validate(document), DesignSettings.model_validate(design), lambda _first, _second: unchecked)
+    item = next(item for item in found.missed if item.kind == "position")
+    assert item.cuts == (), item
+    assert all(mark not in item.detail for mark in ("。，", "，。", "。。")), item.detail
+    assert "配不成" not in item.detail, item.detail

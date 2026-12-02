@@ -21,8 +21,8 @@
 
 左右對稱（#1206 第 2 支）：設計設定的開關開著（缺那一格就是開）時，最佳化材料、對著對稱軸互為鏡像的兩區配成一對
 （``zone_symmetry.pair_zones``，分區頁看的也是這一支的結果），每一對在開跑參數多一個 ``--tie A=B``（A 是面序在前那一片）。
-位置對上的每一對先過引擎的開跑前檢查（:func:`_engine_check`：命令列開跑那一組起跑配置 ``cli.start_designs``，再逐對叫
-``ties.check_ties_against_start``；這裡不另寫一份規則），引擎拒收的不進計畫。關掉、或沒有位置對上的兩區時這一段一行都不跑，
+位置對上或只差一點的兩區先過引擎的開跑前檢查（:func:`_engine_check` 組出命令列開跑用的起跑配置，再逐對核對設定）。
+位置對上的要過檢查才能進計畫，位置只差一點的要過檢查才會列切法。關掉或沒有這類候選時不叫引擎，
 計畫與參數跟沒有這一格之前逐位相同。``--tie`` 只加在 :func:`start_arguments`，不進 :func:`configuration_arguments`
 （建替身照那一份核固定材料）。
 
@@ -342,10 +342,10 @@ _TIE_WORDS = {"准用清單": "兩區讓程式選的材料不一樣", "家族": 
 
 
 def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSettings, inputs: TieInputs) -> SettingsCheck:
-    """位置對上的一對能不能綁：問引擎的開跑前檢查（``aosr.gradient.ties.check_ties_against_start``），這裡不另寫規則。
+    """位置對上或只差一點的兩區設定是否相同，交給引擎的開跑前檢查 ``aosr.gradient.ties.check_ties_against_start``。
 
     起跑配置用命令列開跑同一支（``cli.start_designs``，構造清單照命令列的接法），第一次被問才建（要載入搜尋那一層，
-    沒有位置對上的兩區就不載入）；起跑配置本身引擎就不收時，每一對都算沒配成，回 :class:`Unchecked`
+    沒有位置對上或只差一點的兩區就不載入）；起跑配置本身引擎就不收時，每一對都算沒配成，回 :class:`Unchecked`
     （不是這一對設定不一樣；例外原文只進伺服器記錄）。"""
     built: list[tuple[tuple[SurfaceDesign, ...], dict[str, tuple[str, ...]], dict[str, dict[str, ZoneRange]]] | Unchecked] = []
 
@@ -401,7 +401,7 @@ def draft_symmetry(document: object, design_value: object,
                    ) -> dict[str, object]:
     """分區頁要的配對（表單草稿＋還沒存的設計設定）：算得出來回 ``available: True`` 加 :class:`Symmetry` 的每一格；
     草稿還不是一份合法方案、或設計設定格式不對，回 ``available: False`` 與一句原因。``plan`` 回不帶綁定的計畫
-    （:func:`plan_search` 的 ``pair=False``）、搜尋設定與 :class:`TieInputs`，只在有位置對上的兩區時才叫；
+    （:func:`plan_search` 的 ``pair=False``）、搜尋設定與 :class:`TieInputs`，只在有位置對上或只差一點的兩區時才叫；
     它說開不了（:class:`PlanRefused`）時那幾對照那個原因算沒配成。"""
     try:
         scheme = checked_scheme(document)

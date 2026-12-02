@@ -9,8 +9,8 @@
   定不出前牆、或主位橫向離兩支喇叭中點超過容差：整張不配，照實寫原因。
 - **鏡像**每一邊都在容差內才算：前後牆、地板、天花在同一面裡對著軸鏡像；左右兩面牆同位置對同位置，
   而且只有軸在房間正中（差在容差內）時才互為鏡像。自己跨在軸上、左右置中的區不用配。
-- **設定也要一樣**：位置對上的每一對交給呼叫端給的檢查（開跑計畫給的是引擎的開跑前檢查
-  ``aosr.gradient.ties.check_ties_against_start``），它拒收的那一對算沒配成、原因照它回的那一句。這裡不另寫一份規則。
+- **設定也要一樣**：位置對上或只差一點的兩區交給呼叫端給的檢查（開跑計畫給的是引擎的開跑前檢查
+  ``aosr.gradient.ties.check_ties_against_start``）。位置對上的要過檢查才能配成一對，位置只差一點的要過檢查才會列切法。
   檢查分得出兩種沒過：這一對兩區設定不一樣（回一句原因），與整份設定現在開不了搜尋、核不了（回 :class:`Unchecked`，
   那一列不叫人把兩區「設成一樣」——兩區本來可能就一樣）。
 - **沒配成**：最佳化材料的區，沒進一對、也不是自己置中的，都算沒配成、都列原因。兩區的：位置對上但設定不同、
@@ -411,13 +411,17 @@ _GO_CUT: Final = "要配對，回「房間方案輸入」切到左右對稱的�
 _SNAP_AWAY: Final = "照打數字，框邊會被吸到牆邊或旁邊那一區的邊上，切不到這個位置"
 
 
-def _send_and_cut(frame: Frame, key: str, to: tuple[str, Span, Span], others: list[CutBox]) -> "tuple[CutBox, dict[str, object]] | str":
-    """把一個要切（或新畫）的框照人打的數字（四捨五入到 ``_PRINTED`` 位）建起、過網頁吸邊、交給 ``zone_edit.cut_wall``
-    真的切一次：會回 (切的那塊框, 切完的結果)；不會回一句白話原因（代號太長、被吸邊、疊到別的框、切牆工具拒收）。"""
+def _send_and_cut(frame: Frame, key: str, to: tuple[str, Span, Span], others: list[CutBox],
+                  which: tuple[bool, bool]) -> "tuple[CutBox, dict[str, object]] | str":
+    """照人打的數字建框，經網頁吸邊後交給 ``zone_edit.cut_wall`` 切牆。
+
+    ``which`` 指定印出的軸，取到 ``_PRINTED`` 指定的小數位數。沒印的軸沿用原值。
+    切成功回 (切的那塊框, 切完的結果)，失敗回一句白話原因。"""
     wall, u, v = to
+    typed_u = (round(u[0], _PRINTED), round(u[1], _PRINTED)) if which[0] else u
+    typed_v = (round(v[0], _PRINTED), round(v[1], _PRINTED)) if which[1] else v
     try:
-        typed = CutBox(id=key, u_m=(round(u[0], _PRINTED), round(u[1], _PRINTED)),
-                       v_m=(round(v[0], _PRINTED), round(v[1], _PRINTED)))
+        typed = CutBox(id=key, u_m=typed_u, v_m=typed_v)
     except ValidationError:
         return _ID_TOO_LONG
     sent = snap_edges(typed, others, *frame.sizes[wall])
@@ -432,7 +436,8 @@ def _send_and_cut(frame: Frame, key: str, to: tuple[str, Span, Span], others: li
     return sent, cut
 
 
-def _cut_blocked(frame: Frame, moved: ZoneFrame, to: tuple[str, Span, Span], stays: ZoneFrame, stays_word: str) -> str | None:
+def _cut_blocked(frame: Frame, moved: ZoneFrame, to: tuple[str, Span, Span], stays: ZoneFrame, stays_word: str,
+                 which: tuple[bool, bool]) -> str | None:
     """「把 ``moved`` 切到 ``to``、``stays`` 留著不動」照做之後兩區會不會真的配成一對：會回 None，不會回一句為什麼。
 
     照「房間方案輸入」真的會做的那樣算：網頁送給切牆工具的是這一面畫的框（矩形區扣掉自動補滿的，``elevation.js`` 的
@@ -458,7 +463,7 @@ def _cut_blocked(frame: Frame, moved: ZoneFrame, to: tuple[str, Span, Span], sta
     except ValidationError:
         return _ID_TOO_LONG
     # 人打的是句子印出來的數字（公分），網頁送出之前還會吸邊（``zone_edit.snap_edges``）：照那樣算出真的會送的框。
-    outcome = _send_and_cut(frame, key, to, others)
+    outcome = _send_and_cut(frame, key, to, others, which)
     if isinstance(outcome, str):
         return outcome
     sent, cut = outcome
@@ -482,12 +487,12 @@ def _position_miss(frame: Frame, first: ZoneFrame, second: ZoneFrame, scheme: Sc
     detail = (f"{{first}} 對到對稱軸另一邊是{frame.words(wall, u, v, which)}；{{second}} 是"
               f"{frame.words(wall, second.u, second.v, which)}。把 {{first}} 翻過去跟 {{second}} 疊著比："
               f"{frame.gaps(wall, u, v, second)}。每一邊都要在 {limit}以內才算一對。")
-    # 兩區位置差一點，但設定（含背後換的材料）不同、或引擎開跑前檢查核不了時，切到同一個位置也配不成一對：不給任何切法。
+    # 兩區位置差一點時先核設定（含背後換的材料），設定檢查通過才試切。
     refused = _backing_differs(scheme, design, first, second) or check(first.surface, second.surface)
     if refused is not None:
         if isinstance(refused, Unchecked):
             summary = f"位置差一點；{refused.reason}，等開得了再看兩區的設定一不一樣"
-            detail += f"位置差一點，但{refused.because}，切到同一個位置也配不成一對。"
+            detail += f"位置差一點，但{refused.because.rstrip('。')}。切到同一個位置能不能配成一對，要等搜尋開得了再確認。"
             reason = refused.reason
         else:
             summary = f"位置差一點，而且兩區設定不同（{refused}），切到同一個位置也配不成一對；先把兩區設成一樣"
@@ -501,9 +506,9 @@ def _position_miss(frame: Frame, first: ZoneFrame, second: ZoneFrame, scheme: Sc
     second_to = (wall, u if which[0] else second.u, v if which[1] else second.v)
     first_to = (back_wall, back_u if which[0] else first.u, back_v if which[1] else first.v)
     tried = ((f"把 {{second}} 切到{frame.words(wall, u, v, which)}", "{first}",
-              _cut_blocked(frame, second, second_to, first, "{first}")),
+              _cut_blocked(frame, second, second_to, first, "{first}", which)),
              (f"把 {{first}} 切到{frame.words(back_wall, back_u, back_v, which)}", "{second}",
-              _cut_blocked(frame, first, first_to, second, "{second}")))
+              _cut_blocked(frame, first, first_to, second, "{second}", which)))
     cuts = tuple(f"{move}，就和 {partner} 配成一對" for move, partner, blocked in tried if blocked is None)
     if cuts:
         sized = all(_near(mine[1] - mine[0], theirs[1] - theirs[0]) for mine, theirs in ((u, second.u), (v, second.v)))
@@ -540,14 +545,19 @@ def _lone_miss(frame: Frame, zone: ZoneFrame, others: list[ZoneFrame]) -> Missed
     where = frame.words(wall, u, v, (True, True))
     # 給「在那裡切出一區」之前先照切牆工具試一遍：照打的數字建框、吸邊、切牆，切完那一塊還在原位（``_cut_blocked`` 同一套）；
     # 試不過（被吸到牆邊、太窄被拒收……）就照實講做不到，不空口叫人去切。
-    key = f"{zone.surface.partition('@')[2] or WHOLE_WALL_KEY}_mirror_try"[:CUT_ID_MAX_CHARS]
     scene = cast(dict[str, object], frame.document()["scene"])
     entries = cast(dict[str, list[dict[str, object]]], scene["surface_zones_by_wall"]).get(wall, [])
+    used = {entry.get("id") for entry in entries}
+    key = base = "mirror_try"
+    suffix = 0
+    while key in used:
+        suffix += 1
+        key = f"{base}{suffix}"
     drawn = [entry for entry in entries if entry["area"] == "rectangle" and not cast(str, entry["id"]).startswith(FILL_PREFIX)]
     try:
         boxes = [CutBox(id=cast(str, entry["id"]), u_m=cast(Span, tuple(cast(list[float], entry["u_m"]))),
                         v_m=cast(Span, tuple(cast(list[float], entry["v_m"])))) for entry in drawn]
-        blocked = _send_and_cut(frame, key, (wall, u, v), boxes)
+        blocked = _send_and_cut(frame, key, (wall, u, v), boxes, (True, True))
     except ValidationError:
         blocked = _ID_TOO_LONG
     if not isinstance(blocked, str) and not any(
