@@ -465,13 +465,13 @@ function plainNow(material, wall, key) {
   if (verdict?.state === "picked") return materialWords(material, wall, key);
   return material.kind === "mounted_on_wall" ? `已貼 ${nowWords(material, wall, key)}` : `沒貼東西（${originalWords(material, wall, key)}）`;
 }
-// 固定成品的總厚（每層有厚度的加起來，所以寫「約」）：薄板只給面密度、沒有厚度，有薄板就註明不含（不然跟顯示名裡
+// 固定成品的總厚（每層有厚度的加起來，所以寫「約」）：薄板填了板厚就算進去，有沒填板厚的薄板才註明不含（不然跟顯示名裡
 // 「總厚約 14 cm」這種把鋼板算進去的數字打架）；不是多層構造的（固定阻抗、實測表）沒有厚度可寫，回空字串。
 function fixedDepthWords(entry) {
   const layers = fixedLayers(entry);
   const depth = layers.reduce((sum, layer) => sum + (typeof layer.thickness_m === "number" ? layer.thickness_m : 0), 0);
   if (!(depth > 0)) return "";
-  return `總厚約 ${centimetres(depth)} cm${layers.some(layer => layer.kind === "board") ? "（不含薄板）" : ""}`;
+  return `總厚約 ${centimetres(depth)} cm${layers.some(layer => layer.kind === "board" && typeof layer.thickness_m !== "number") ? "（不含薄板）" : ""}`;
 }
 
 async function afterZoneChange() {
