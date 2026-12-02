@@ -13,7 +13,7 @@
 腳本不另寫一份。這一支不載入 JAX，不算物理，數字一個都不改。
 
 結果頁（第 2 支）：存的方案裡有這類構造時，「各類結果」表上方多一句、頻率範圍含界線以下的那幾列多一個小標籤
-（:func:`result_block`）。哪一類讀登記簿哪幾格寫在 :data:`RESULT_RANGES`，跟評分程式實際讀的那幾格對（每一格旁邊註明是哪一支讀的）。
+（:func:`result_block`）。各類量測的登記範圍寫在 :data:`RESULT_RANGES`，再依各類的計分方式取用並換算範圍下界。
 
 第三階段頁與「逐區表與改善多少」（第 3 支）：哪幾面命中一律看方案每一區的材料（:func:`scheme_walls`；第三階段的設計設定
 不存材料，固定、保留原牆、交給搜尋的區的材料都住在方案裡）。交給搜尋的區不分裝法都看：貼在原牆上時搜尋貼的層背後接它
@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from math import sqrt
 from typing import Final, Literal
 
 from aosr.config.paths import config_path
@@ -87,18 +88,18 @@ def registry_band_hz(registry: QualityTargets) -> float:
     return found.pop()
 
 
-def _band() -> str:
-    return f"{band_hz():g}"
+def _band(edge: float | None = None) -> str:
+    return repr(band_hz() if edge is None else edge).removesuffix(".0")
 
 
-def sentence() -> str:
-    return f"VPR（鋼板共振吸音）{_KIND}：{_band()} Hz 以下的數字只能參考。"
+def sentence(*, edge: float | None = None) -> str:
+    return f"VPR（鋼板共振吸音）{_KIND}：{_band(edge)} Hz 以下的數字只能參考。"
 
 
-def search_why(where: str = "在上面「背後」選它") -> str:
+def search_why(where: str = "在上面「背後」選它", *, edge: float | None = None) -> str:
     # #1340：分區頁「最佳化材料」有「背後」那一格（#1330），這類構造可以在那裡選成固定背牆；先講那一條路。
     # listed_why 也出現在清單卡，那時右欄可能還沒選區、「背後」不在畫面上，所以先講「選了這一區」。
-    return f"{_KIND} {_band()} Hz 以下的數字只能參考，程式不調它；要當固定背牆，{where}；要整塊貼，把這一區改成「指定材料」。"
+    return f"{_KIND} {_band(edge)} Hz 以下的數字只能參考，程式不調它；要當固定背牆，{where}；要整塊貼，把這一區改成「指定材料」。"
 
 
 def plan_refused(zone: str, name: str) -> str:
@@ -110,18 +111,19 @@ def plan_refused(zone: str, name: str) -> str:
 
 def words() -> dict[str, object]:
     """畫面要的每一句（鍵名就是用在哪）：材料庫頁與分區頁都從這一份拿。"""
-    band = _band()
+    edge = band_hz()
+    band = _band(edge)
     return {
-        "band_hz": band_hz(),
-        "sentence": sentence(),
+        "band_hz": edge,
+        "sentence": sentence(edge=edge),
         "band_words": f"{band} Hz 以下只能參考",
         "map_words": [f"{band} Hz 以下", "數字只能參考"],
         "map_line": f"{band} Hz 以下數字只能參考",
         "why": f"{_WHY}；{_WHY_PICK}",
         "why_only": f"{_WHY}。",
         "kind_words": f"；這一筆 {band} Hz 以下的數字只能參考，所以「最佳化材料」不會挑，要用就在分區頁「指定材料」。",
-        "search_why": search_why(),
-        "listed_why": f"這一區的清單裡本來有它，程式不會挑。{search_why('選了這一區，在右欄「背後」選它')}",
+        "search_why": search_why(edge=edge),
+        "listed_why": f"這一區的清單裡本來有它，程式不會挑。{search_why('選了這一區，在右欄「背後」選它', edge=edge)}",
     }
 
 
@@ -143,27 +145,35 @@ def listing_block(entries: Iterable[LibraryEntry]) -> dict[str, object] | None:
 
 # ---- 結果頁「各類結果」（第 2 支） ----
 
-# 一格怎麼讀：``range`` 是一段 [下界, 上界]（剛好兩個數）；``centers`` 是一串遞增的頻帶中心（下界取最低那一個中心）。
+# 一格怎麼讀：``range`` 是一段 [下界, 上界]（剛好兩個數）；``centers`` 是一串遞增的八度帶中心。
 _Read = Literal["range", "centers"]
 # 那一格住登記簿哪一段：``purpose`` 是用途那一段，``stage_one`` 是同一個用途的第一階段那一段。
 _Section = Literal["purpose", "stage_one"]
-# 類別（``QualityCategory`` 的值）→ 它計分時讀的每一段頻率（段、鍵名、讀法）。每一格後面註明評分程式哪一支讀它。
+_TILT_RANGE_KEY: Final = "timbre_balance.tilt_fit_range_hz"
+_FEATURE_RANGE_KEY: Final = "timbre_balance.feature_range_hz"
+_SMOOTHING_WIDTHS: Final = {
+    _TILT_RANGE_KEY: "smoothing_width_octave_tilt",
+    "timbre_balance.ripple_range_hz": "smoothing_width_octave_ripple",
+    _FEATURE_RANGE_KEY: "smoothing_width_octave_ripple",
+    "channel_matching.ripple_range_hz": "smoothing_width_octave_ripple",
+}
+# 類別（``QualityCategory`` 的值）→ 量測設定的原始頻率範圍（段、鍵名、讀法）。跨類依賴與純診斷範圍在標記時處理。
 # 不計分、尚未評估的類寫空的＝不標。少一類、多一類都報錯（:func:`marked_categories`）。
 RESULT_RANGES: Final[dict[str, tuple[tuple[_Section, str, _Read], ...]]] = {
     "timbre_balance": (
         ("purpose", "timbre_balance.coverage_range_hz", "range"),   # src/aosr/scoring/timbre.py::load_timbre_settings
-        ("purpose", "timbre_balance.tilt_fit_range_hz", "range"),   # 同上
+        ("purpose", _TILT_RANGE_KEY, "range"),                     # 同上
         ("purpose", "timbre_balance.ripple_range_hz", "range"),     # 同上
-        ("purpose", "timbre_balance.feature_range_hz", "range"),    # 同上
+        ("purpose", _FEATURE_RANGE_KEY, "range"),                  # 同上
     ),
     "listening_area_stability": (
         # 位置之間的整體音量差：src/aosr/reporting/evaluation.py::read_registry_settings（BROADBAND_KEY）
         # → src/aosr/scoring/listening_area.py::evaluate_listening_area
         ("purpose", "channel_matching.broadband_range_hz", "range"),
         # 位置之間的斜率差、起伏差、峰谷對不對得上，拿的是逐點音色評估的結果：src/aosr/scoring/timbre.py::load_timbre_settings
-        ("purpose", "timbre_balance.tilt_fit_range_hz", "range"),
+        ("purpose", _TILT_RANGE_KEY, "range"),
         ("purpose", "timbre_balance.ripple_range_hz", "range"),
-        ("purpose", "timbre_balance.feature_range_hz", "range"),
+        ("purpose", _FEATURE_RANGE_KEY, "range"),
     ),
     # src/aosr/scoring/stage_one_score.py::stage_one_settings_from_section（第一階段那一段）
     "low_frequency_response": (("stage_one", SCORED_RANGE_KEY, "range"),),
@@ -184,11 +194,23 @@ _COSTED: Final = ("measured", "costed")
 
 def _lower_hz(section: QualityPurpose, key: str, read: _Read) -> float:
     """那一格的下界（Hz）；登記簿沒有這一格（KeyError）、不是量法設定、或讀不出一段頻率就報錯，不當成沒有。"""
+    from aosr.scoring import timbre
+
     entry = section.entry(key)
     value = entry.value if isinstance(entry, SettingEntry) else None
-    if not isinstance(value, tuple) or (read == "range" and len(value) != 2):
+    if not isinstance(value, tuple) or not value or (read == "range" and len(value) != 2):
         raise TypeError(f"{key} 讀不出一段頻率範圍")
-    return float(value[0])
+    lower = float(value[0])
+    if read == "centers":
+        # three_lane_report._select_band（報表選取帶內衰減頻點）用中心除以根號二當八度帶下緣。
+        return lower / sqrt(2.0)
+    width_key = _SMOOTHING_WIDTHS.get(key)
+    if width_key is None:
+        return lower
+    # timbre._dependency_ranges（音色實際依賴頻段）以同一個平滑半窗換算下界，含捨入護欄。
+    width = timbre._scalar_value(timbre._setting_entry(section, width_key, "oct"))
+    factor = float(2.0 ** timbre._smoothing_half_width_octave(width))
+    return lower / factor
 
 
 def marked_categories(states: Mapping[str, str], registry: QualityTargets, purpose: str, band: float) -> list[str]:
@@ -199,8 +221,13 @@ def marked_categories(states: Mapping[str, str], registry: QualityTargets, purpo
     if set(RESULT_RANGES) != {category.value for category in QualityCategory}:
         raise ValueError("RESULT_RANGES 要剛好列出每一個品質類別")
     sections: dict[str, QualityPurpose] = {"purpose": registry.purpose(purpose), "stage_one": registry.stage_one(purpose)}
+    ranges = dict(RESULT_RANGES)
+    # listening_area_cost._listening_area_components（聆聽區偏差代價）只算斜率、起伏和音量。
+    ranges["listening_area_stability"] = tuple(span for span in ranges["listening_area_stability"] if span[1] != _FEATURE_RANGE_KEY)
+    # channel_matching._measured_point（單點比較）還讀取左右聲道各自的音色斜率。
+    ranges["channel_matching"] += (("purpose", _TILT_RANGE_KEY, "range"),)
     lowest = {category: [_lower_hz(sections[section], key, read) for section, key, read in spans]
-              for category, spans in RESULT_RANGES.items()}
+              for category, spans in ranges.items()}
     return [category for category, state in states.items()
             if state in _COSTED and any(lower < band for lower in lowest[category])]
 
@@ -212,10 +239,10 @@ def result_block(walls: Sequence[str], states: Mapping[str, str], registry: Qual
     if not walls:
         return None
     edge = registry_band_hz(registry)
-    band = f"{edge:g}"
+    band = _band(edge)
     return {
         "sentence": (f"{'、'.join(walls)}有 VPR（鋼板共振吸音）{_KIND}：{band} Hz 以下的數字只能參考；"
-                     f"下表標了「含 {band} Hz 以下」的幾列都受影響。"),
+                     f"下表標了「含 {band} Hz 以下」的幾列，計分範圍涵蓋這段低頻。"),
         "why_label": "為什麼",
         "why": f"{_WHY}。",
         "tag": f"含 {band} Hz 以下",
