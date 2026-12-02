@@ -1,8 +1,10 @@
 """算固定材料核對那一道的程式身分（#1142），住在核對閉包外面（Astra 補審第九批 #1146 r1-1）。
 
 建替身的行程要在載入核對那幾支程式「之前」先量一次身分：數字是這個行程載入的那一份程式算的，量的卻是磁碟；
-放在 ``fixed_candidates`` 裡，一 import 它就先載入了閉包，量到的可能已經是之後換上去的那一份。這一檔只引入不在閉包裡的
-工具（``aosr.reporting.import_closure`` 照路徑掃原始碼，不載入），量的時候閉包一支都還沒載入。"""
+放在 ``fixed_candidates`` 裡，一 import 它就先載入了閉包，量到的可能已經是之後換上去的那一份。這一檔只引入掃原始碼的工具
+（``aosr.reporting.import_closure`` 照路徑掃，不載入）。量的時候閉包裡已經載入的只剩幾個套件入口檔、``aosr.runtime``、
+``aosr.config.material_gradient``（建替身那一檔開頭就引入）與掃描工具自己，核對的判決、完整解、替身求值、比對、阻抗鏈都還沒載入；
+清單由 ``test_fixed_check_identity_first.py`` 釘住。"""
 from __future__ import annotations
 
 from pathlib import Path

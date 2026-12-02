@@ -54,3 +54,11 @@ def test_a_slot_unreadable_at_the_start_never_passes_the_last_check(tmp_path: Pa
     _slot(tmp_path, "a")
     with pytest.raises(ValueError, match="替身格子"):
         inputs.require_unchanged(scheme, surrogate)
+
+
+def test_scheme_bytes_are_parsed_as_strict_utf8_like_the_worker_reads_them(tmp_path: Path) -> None:
+    """審查第 3 條：位元組直接交給 ``json.loads`` 會自己猜編碼、收下帶 BOM 的檔；工作行程照嚴格 UTF-8 讀會失敗，留下死資料夾。"""
+    scheme = tmp_path / "scheme.json"
+    scheme.write_bytes(b"\xef\xbb\xbf{}")
+    with pytest.raises(ValueError, match="BOM"):
+        cli._start_scheme(tmp_path / "root", scheme, scheme.read_bytes())

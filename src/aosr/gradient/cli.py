@@ -437,8 +437,9 @@ def _slot_digests(surrogate: Path) -> dict[str, str]:
     from aosr.physics.fem_reduced_receipt import receipt_path
     from aosr.physics.fem_reduced_store import manifest_path
 
-    return {"manifest_file_sha256": hashlib.sha256(manifest_path(surrogate).read_bytes()).hexdigest(),
-            "manifest_sha256": run.manifest_sha256(surrogate), "receipt_sha256": run.file_sha256(receipt_path(surrogate))}
+    manifest = manifest_path(surrogate).read_bytes()  # 讀一次，兩個摘要都從這一份算（途中換過不會拿到一新一舊）
+    return {"manifest_file_sha256": hashlib.sha256(manifest).hexdigest(), "manifest_sha256": run.manifest_sha256_of(manifest),
+            "receipt_sha256": run.file_sha256(receipt_path(surrogate))}
 
 
 def _start_scheme(root: Path, scheme_path: Path, content: bytes | None = None) -> Scheme:
@@ -448,7 +449,7 @@ def _start_scheme(root: Path, scheme_path: Path, content: bytes | None = None) -
 
     if SEARCHES_DIR in root.resolve().parts:
         raise ValueError(f"--root 不能在 {SEARCHES_DIR}/ 底下：網頁會把裡面的資料夾當擺位搜尋讀、報讀取錯誤")
-    scheme = load_scheme(scheme_path) if content is None else scheme_from_document(json.loads(content))
+    scheme = load_scheme(scheme_path) if content is None else scheme_from_document(json.loads(content.decode("utf-8")))
     if scheme.scene.low_frequency_axis is None:
         raise ValueError("方案場景沒有 low_frequency_axis（低頻軸）：搜尋跑完之後終點量大峰要它，開始前就拒收")
     return scheme
