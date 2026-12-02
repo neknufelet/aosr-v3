@@ -263,19 +263,8 @@ class _Prepared:
     expanded: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
-def build_settings(scheme: Scheme, *, max_full_solves: int | None, stop_residual: float | None) -> ReducedModelSettings:
-    """這一次建模的設定：照 ``fem_reduced.toml``，非長方形房間的預設停止殘差用 ``[plan_room]`` 那一格（#1503）；
-    命令列給了的那幾格照給的，只在這一次生效。"""
-    from aosr.config.fem_reduced import load_reduced_model_settings
-    from aosr.config.paths import config_path
-
-    settings = load_reduced_model_settings(config_path("fem_reduced.toml"), plan_room=scheme.scene.plan is not None)
-    overrides = {name: value for name, value in (("max_full_solves", max_full_solves),
-                                                 ("stop_residual", stop_residual)) if value is not None}
-    return type(settings).model_validate({**settings.model_dump(), **overrides}) if overrides else settings
-
-
 def _open(args: argparse.Namespace) -> _Run:
+    from aosr.config.fem_reduced import load_reduced_model_settings
     from aosr.config.paths import config_path
     from aosr.config.material_gradient import load_material_gradient_settings
     from aosr.config.surrogate_training import load_surrogate_training_settings
@@ -301,12 +290,16 @@ def _open(args: argparse.Namespace) -> _Run:
         raise FileExistsError(f"替身格子 {slot} 已經有東西；要換掉舊的得給 --replace")
     work.mkdir(parents=True, exist_ok=True)
     sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
-    scheme = load_scheme(args.scheme.resolve())
-    settings = build_settings(scheme, max_full_solves=args.max_full_solves, stop_residual=args.stop_residual)
+    settings = load_reduced_model_settings(config_path("fem_reduced.toml"))
+    overrides = {name: value for name, value in (("max_full_solves", args.max_full_solves),
+                                                 ("stop_residual", args.stop_residual)) if value is not None}
+    if overrides:
+        settings = type(settings).model_validate({**settings.model_dump(), **overrides})
     workers = sampling.compute.workers if args.workers is None else args.workers
     settings_path = config_path("material_gradient.toml") if args.settings is None else args.settings.resolve()
     entries = () if args.materials is None else user_entries(args.materials)
     materials = with_user_materials(load_material_gradient_settings(settings_path), presets_table(), entries)
+    scheme = load_scheme(args.scheme.resolve())
     allowed = expanded_allowed_targets(parse_allowed_targets(args.allowed), surface_ids(scheme_patch_keys(scheme)))
     targets = fixed_targets_of(allowed)
     candidates = fixed_candidates(targets, materials.presets,
