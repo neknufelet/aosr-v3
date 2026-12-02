@@ -10,7 +10,6 @@ from pathlib import Path
 from playwright.sync_api import Browser, expect
 
 from tests.engine import _speaker_setup_cases as speaker_cases
-from tests.engine._input_step import reveal_carriers
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _write
 
@@ -28,7 +27,6 @@ def test_sketch_shows_the_cabinet_and_the_kind_buttons_switch_the_speaker(tmp_pa
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        reveal_carriers(page)  # 01 不露喇叭（老闆 12-01 搬到 02）；這一塊仍收在 01 帶著方案的喇叭欄，打開來核它自己
         sketch = page.locator("#speaker-sketch")
         expect(sketch).to_be_visible()
         for part, key in (("width", "width_m"), ("depth", "depth_m"), ("height", "height_m")):

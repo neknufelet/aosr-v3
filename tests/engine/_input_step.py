@@ -18,19 +18,6 @@ _UNDER_ZONE_PAGE_JS = """sel => { let node = null; try { node = document.querySe
   return Boolean(node && node.closest('main') && document.body.classList.contains('zone-page-open')); }"""
 
 
-# 01 的喇叭、座位、座標、進階、原方案搬到 02 之後（老闆 12-01），那幾格留在 01 當方案的載體、藏著（#setup-carriers）；
-# 考那條資料路的考卷要按它們時先露出來（畫面上看不到它們由 test_gui_input_room_only_browser 考）。
-_CARRIER = ("#edit-speakers", "#edit-original", "#speaker", "#receiver", "#coordinates", "#advanced", "#shortcut-", "#use-",
-            "#source-model", "#scattering", "#representative", "#cabinet", "#original-", "#placement-", "#zoom-", "#view-zoom",
-            "#stand-height", "#labels-", "#fact-speakers", "#fact-primary", "#fact-original", "#speakers", "#receivers")
-REVEAL_JS = """() => { document.getElementById('setup-carriers').hidden = false; document.querySelector('.zoom-views').hidden = false; }"""
-
-
-def reveal_carriers(page: Page) -> None:
-    if page.evaluate("Boolean(document.getElementById('setup-carriers'))"):
-        page.evaluate(REVEAL_JS)
-
-
 def leave_zone_page(page: Page) -> None:
     """「這間房貼什麼」開著就按「切區與尺寸」回到輸入頁（方案選單、儲存、切區都在那裡）；沒開著就不動。
     開頁還在讀（停在 03 重新整理時，方案開好才打開這一頁）先等讀完，不然剛看完沒開、它才打開。"""
@@ -49,8 +36,6 @@ def in_step(page: Page, selector: str, has_text: str | None = None) -> Locator:
         show_step(page, step)
     elif page.evaluate(_UNDER_ZONE_PAGE_JS, selector):
         leave_zone_page(page)
-    if selector.startswith(_CARRIER):
-        reveal_carriers(page)
     return page.locator(selector, has_text=has_text)
 
 

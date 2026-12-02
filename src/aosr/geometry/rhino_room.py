@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import rhino3dm
@@ -28,6 +29,10 @@ SEAT_LAYER = "SEAT"
 UNREAD_LAYERS: tuple[str, ...] = ("REF", "00_NOTES")
 
 
+# 判四邊形共平面的無因次餘裕（乘對角線長度變成距離）：只吸收雙精度存檔的捨入，不是畫圖誤差的界線。
+_PLANAR_SLACK = 1e-9
+
+
 class RhinoRoomError(ValueError):
     """整份檔讀不了；訊息是給人看的白話。"""
 
@@ -36,16 +41,50 @@ def _point(vertex: rhino3dm.Point3d) -> Vec3:
     return (float(vertex.X), float(vertex.Y), float(vertex.Z))
 
 
+def _normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3:
+    u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    v = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+    return (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+
+
+def _dot(first: Vec3, second: Vec3) -> float:
+    return first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
+
+
+def _planar(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> bool:
+    """四個點共平面嗎：第四點離前三點平面的距離不超過對角線長度乘 :data:`_PLANAR_SLACK`。"""
+    normal = _normal(a, b, c)
+    size = math.sqrt(_dot(normal, normal))
+    diagonal = math.sqrt(max(_dot(_sub(c, a), _sub(c, a)), _dot(_sub(d, b), _sub(d, b))))
+    return size > 0.0 and abs(_dot(normal, _sub(d, a))) / size <= _PLANAR_SLACK * diagonal
+
+
+def _sub(first: Vec3, second: Vec3) -> Vec3:
+    return (first[0] - second[0], first[1] - second[1], first[2] - second[2])
+
+
 def mesh_triangles(mesh: rhino3dm.Mesh, layer: str) -> tuple[LayerTriangle, ...]:
-    """網格的每個面拆成三角形；四邊形照 0-1-2、0-2-3 拆，頂點順序保留法線方向。"""
+    """網格的每個面拆成三角形，頂點順序保留法線方向。
+
+    四邊形照 0-1-2、0-2-3 拆；**共平面**的四邊形這條對角線落在外面（凹在頂點 1 或 3，拆出來的兩個三角形
+    一正一反）就改照 0-1-3、1-2-3 拆。固定沿 0–2 拆，凹四邊形會多出一塊不存在的面、材料面積多算
+    （Astra 補審 #1301-1）。不共平面的四邊形本來就說不清哪一條對角線才是那個面，照舊沿 0–2 拆——
+    換邊會把整個屋頂的形狀換掉（審查第二輪第 1 條：體積 5.5 變 8.0 m³）。
+    """
     # 用雙精度取點：``Vertices[i]`` 回的是單精度，離原點遠時會差到焊點距離的量級。
     points = [_point(mesh.Vertices.Point3dAt(i)) for i in range(len(mesh.Vertices))]
     triangles = []
     for index in range(len(mesh.Faces)):
         a, b, c, d = mesh.Faces[index]
-        triangles.append(LayerTriangle(layer, points[a], points[b], points[c]))
-        if c != d:
-            triangles.append(LayerTriangle(layer, points[a], points[c], points[d]))
+        if c == d:
+            triangles.append(LayerTriangle(layer, points[a], points[b], points[c]))
+            continue
+        pa, pb, pc, pd = points[a], points[b], points[c], points[d]
+        if (_planar(pa, pb, pc, pd) and _dot(_normal(pa, pb, pc), _normal(pa, pc, pd)) <= 0.0
+                and _dot(_normal(pa, pb, pd), _normal(pb, pc, pd)) > 0.0):
+            triangles.extend((LayerTriangle(layer, pa, pb, pd), LayerTriangle(layer, pb, pc, pd)))
+        else:
+            triangles.extend((LayerTriangle(layer, pa, pb, pc), LayerTriangle(layer, pa, pc, pd)))
     return tuple(triangles)
 
 
@@ -87,6 +126,11 @@ def read_rhino_room(path: Path, max_file_bytes: int) -> RoomShell:
     for obj in model.Objects:
         if obj.Attributes.Mode == rhino3dm.ObjectMode.InstanceDefinitionObject:
             # 元件定義裡面的物件（喇叭外形、標示線）不是場景裡的東西，座標也是元件自己的局部座標。
+            continue
+        if obj.Attributes.ActiveSpace != rhino3dm.ActiveSpace.ModelSpace:
+            # 只收模型空間：圖紙空間（出圖的版面配置）、UV 編輯器、元件編輯器裡的東西都不在房間裡，座標也不是房間的；
+            # 當成主聽位或牆就錯了（Astra 補審 #1301-2）。先篩再查圖層：那些物件的圖層序號可能是 -1。
+            skipped.append(f"不在模型空間裡的物件（{obj.Attributes.Name or type(obj.Geometry).__name__}）")
             continue
         full_path = model.Layers[obj.Attributes.LayerIndex].FullPath
         top, material = _split_layer(full_path)

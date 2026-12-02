@@ -113,8 +113,7 @@ def test_switched_on_paired_zones_carry_the_same_shape_and_name_each_other(tmp_p
         expect(page.locator("#zone-map [data-pair]:not([data-shown=search])")).to_have_count(0)
         expect(page.locator("#zone-result-search")).to_contain_text("2 對一起調")
         expect(page.locator("#zone-map .zv-sym-axis-label").first).to_have_text("對稱軸")
-        expect(page.locator("#zone-symmetry-pairs")).to_contain_text("配成 2 對")
-        expect(page.locator(".zv-side .zv-sym-pair")).to_have_count(0)  # 老闆 12-01：右欄不列每一對，對子只畫在立面與 3D 上
+        expect(page.locator("#zone-symmetry-pairs .zv-sym-pair")).to_have_count(2)
         marks = _marks(page)
         assert set(marks) == {"x0/b", "x0/a", "y0/s", "yL/s"}
         assert marks["x0/b"]["pair"] == "x0/a" and marks["x0/a"]["pair"] == "x0/b"
@@ -259,7 +258,7 @@ def test_half_a_pair_is_marked_missed_and_the_reason_only_shows_in_the_details(t
         assert set(marks) == {"x0/b", "y0/s"}
         assert all(mark["missed"] == "true" and mark["pair"] is None and mark["words"] == "沒配成一對" for mark in marks.values())
         expect(page.locator("#zone-symmetry-missed .zv-sym-missed")).to_have_count(2)
-        expect(page.locator("#zone-symmetry-pairs")).to_contain_text("沒有配成的對")
+        expect(page.locator("#zone-symmetry-pairs .zv-sym-pair")).to_have_count(0)
         expect(page.locator("#zone-result-search")).not_to_contain_text("一起調")
         # 原因直接寫在那一列（主對話 11-18 更正：以老闆點頭的樣稿為準，不是點開才看得到）。
         expect(page.locator("#zone-symmetry-missed")).to_contain_text("對稱軸另一邊沒有一樣大小的區，各自調")
@@ -363,7 +362,7 @@ def test_the_details_close_by_themselves_once_nothing_is_missed(tmp_path: Path, 
         page.evaluate("""() => { const zones = designForEdit().zones; zones.yL = {s: structuredClone(zones.y0.s)};
             refreshZoneLimits(); renderZoneOverview(); }""")
         _settled(page)
-        expect(page.locator("#zone-symmetry-pairs")).to_contain_text("配成 1 對")
+        expect(page.locator("#zone-symmetry-pairs .zv-sym-pair")).to_have_count(1)
         expect(page.locator("#zone-symmetry-detail")).to_have_count(0)
         expect(page.locator("#zone-symmetry-details")).to_have_count(0)
         page.evaluate("() => { delete designForEdit().zones.yL; refreshZoneLimits(); renderZoneOverview(); }")

@@ -104,7 +104,7 @@ def test_size_boxes_sit_in_the_room_group_beside_the_drawing_and_a_new_size_save
         _assert_quiet(watched)
 
 
-@pytest.mark.parametrize("view", ("plan-xy", "plan-xz"))
+@pytest.mark.parametrize("view", VIEWS)
 def test_each_view_button_shows_only_its_drawing(tmp_path: Path, browser: Browser, view: str) -> None:
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -112,18 +112,21 @@ def test_each_view_button_shows_only_its_drawing(tmp_path: Path, browser: Browse
         in_step(page, "#zoom-xz circle").first.wait_for(state="attached")
         expect(in_step(page, "#view-plan-xy")).to_have_attribute("aria-pressed", "true")
         in_step(page, f"#view-{view}").click()
-        for other in ("plan-xy", "plan-xz"):  # 聆聽區放大那兩張不在 01 了（老闆 12-01）
+        for other in VIEWS:
             pressed = "true" if other == view else "false"
             expect(in_step(page, f"#view-{other}")).to_have_attribute("aria-pressed", pressed)
             if other == view:
                 expect(page.locator(f"#{other}")).to_be_visible()
             else:
                 expect(page.locator(f"#{other}")).to_be_hidden()
-        # 露出來的那一張字照樣量得到、不小於 12 像素；喇叭與座位淡淡畫、按不到也拿不到焦點（01 只設空間，老闆 12-01）。
+        # 露出來的那一張字照樣量得到、不小於 12 像素；圖上的點拿得到焦點，按 Enter 寫出那一點的明細。
         sizes = cast(list[float], page.locator(f"#{view}").evaluate(LABEL_PX_JS))
         assert sizes and all(size >= 12 for size in sizes), sizes
         marker = page.locator(f"#{view} g[data-keys]").first
-        assert marker.get_attribute("tabindex") is None and marker.get_attribute("pointer-events") == "none"
+        marker.focus()
+        expect(marker).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(in_step(page, "#plan-detail")).not_to_be_empty()
         _assert_quiet(watched)
 
 
@@ -319,8 +322,10 @@ def test_card_lines_follow_the_coordinates_and_the_posture(tmp_path: Path, brows
         _assert_quiet(watched)
 
 
-# 01 只剩「改家具」看得到（老闆 12-01：喇叭和座位搬到 02，改喇叭、改造前收起來）。
-@pytest.mark.parametrize("button,area,first", [("edit-furniture", "furniture-editor", "furniture-sofa")])
+@pytest.mark.parametrize("button,area,first", [
+    ("edit-speakers", "speaker-editor", "use-speaker-setup"),
+    ("edit-furniture", "furniture-editor", "furniture-sofa"), ("edit-original", "original-editor", "original-scheme"),
+])
 def test_each_change_button_opens_its_one_editor_with_focus_inside(tmp_path: Path, browser: Browser,
                                                                     button: str, area: str, first: str) -> None:
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:

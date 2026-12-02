@@ -165,7 +165,7 @@ def test_shortcut_browser_and_saved_fields(browser: Browser, tmp_path: Path, sho
         page = watched.page
         open_example_scheme(page, url, tmp_path)
         with page.expect_response(lambda response: response.url.endswith("/api/input-edit")) as response:
-            reveal(page, f"#shortcut-{shortcut}").click()
+            page.locator(f"#shortcut-{shortcut}").click()
         assert response.value.ok
         page.wait_for_function("!document.getElementById('input-setup').hasAttribute('aria-busy')")
         saved = _save_readback(page, shortcut)
@@ -229,7 +229,7 @@ def test_readonly_table_mount_drawn_and_preserved_through_shortcuts(browser: Bro
         _filled(page, "#furniture-cloud", True)
         for shortcut in ("working", "listening"):
             with page.expect_response(lambda response: response.url.endswith("/api/input-edit")) as changed:
-                reveal(page, f"#shortcut-{shortcut}").click()
+                page.locator(f"#shortcut-{shortcut}").click()
             assert changed.value.ok
             assert changed.value.json()["scheme"]["speaker_setup"] == setup
             page.wait_for_function("!document.getElementById('input-setup').hasAttribute('aria-busy')")

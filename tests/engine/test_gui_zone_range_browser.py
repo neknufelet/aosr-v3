@@ -351,7 +351,7 @@ def test_a_mirrored_pair_with_different_ranges_says_why_in_the_symmetry_box(tmp_
         in_step(page, "#zone-page-open").click()
         _settled(page)
         expect(page.locator("#zone-symmetry")).to_have_attribute("data-state", "paired")
-        expect(page.locator("#zone-symmetry-pairs")).to_contain_text("配成 1 對")
+        expect(page.locator("#zone-symmetry-pairs .zv-sym-pair")).to_have_count(1)
         for zone in ("x0/b", "x0/a"):
             page.locator("#zone-symmetry-off").click()
             _settled(page)
@@ -363,11 +363,11 @@ def test_a_mirrored_pair_with_different_ranges_says_why_in_the_symmetry_box(tmp_
             _settled(page)
             expect(page.locator("#zone-symmetry")).to_have_attribute("data-state", "paired")
             if zone == "x0/b":
-                expect(page.locator("#zone-symmetry-pairs")).to_contain_text("沒有配成的對")
+                expect(page.locator("#zone-symmetry-pairs .zv-sym-pair")).to_have_count(0)
                 expect(page.locator("#zone-symmetry-missed")).to_contain_text("兩區可調的範圍不一樣，各自調；兩區設成一樣就配成一對")
                 zones = cast(dict[str, dict[str, Doc]], page.evaluate("() => zoneDesign.zones"))
                 assert zones["x0"]["b"]["ranges"] == {WOOL: NARROW} and "ranges" not in zones["x0"]["a"]
-        expect(page.locator("#zone-symmetry-pairs")).to_contain_text("配成 1 對")
+        expect(page.locator("#zone-symmetry-pairs .zv-sym-pair")).to_have_count(1)
         expect(page.locator("#zone-symmetry-missed")).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []
 

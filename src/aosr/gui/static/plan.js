@@ -82,7 +82,7 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
   const left = (boxWidth - spanU) / 2;
   const x = (u) => left + (u - frame.u[0]) * scale;
   const y = (v) => boxHeight - 40 - (v - frame.v[0]) * scale;
-  // 畫面座標換回公尺要用的：u＝(畫面 x − left)／scale＋u0，v＝(base − 畫面 y)／scale＋v0。
+  // 畫面座標換回公尺要用的（輸入頁拖喇叭、主位，plan_drag.js）：u＝(畫面 x − left)／scale＋u0，v＝(base − 畫面 y)／scale＋v0。
   svg.dataset.map = JSON.stringify({left, scale, u0: frame.u[0], v0: frame.v[0], base: boxHeight - 40});
   // 房型（#1403）：外框只淡淡畫成虛線；俯視圖照輪廓畫牆，側視圖畫輪廓在 x 方向的投影（牆一律直立）；放大圖照舊畫外框。
   const shape = zoomed ? null : plan.outline;
@@ -99,9 +99,7 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
       width: (high - low) * scale, height: (range.v[1] - range.v[0]) * scale,
       fill: "none", stroke: "#334b58", "stroke-width": 1.5 * unit}));
   }
-  // 01 只看房間：喇叭與座位淡淡畫、按不到，不畫聆聽區那一框（老闆 12-01：喇叭、座位在 02 設）。
-  const faint = Boolean(svg.closest("[data-people=faint]"));
-  if (!zoomed && !faint) svg.append(svgNode("rect", {x: x(zoomRange.u[0]), y: y(zoomRange.v[1]),
+  if (!zoomed) svg.append(svgNode("rect", {x: x(zoomRange.u[0]), y: y(zoomRange.v[1]),
     width: (zoomRange.u[1] - zoomRange.u[0]) * scale,
     height: (zoomRange.v[1] - zoomRange.v[0]) * scale,
     fill: "none", stroke: "#167997", "stroke-width": unit, "stroke-dasharray": `${5 * unit} ${4 * unit}`}));
@@ -128,8 +126,7 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
     // 跑出房間的點跟擋路的家具同一種紅（#1265），明細多一行講原因。
     const away = item.keys.some(key => outside.has(key));
     const detail = [...item.detail_lines, ...(away ? ["超出房間"] : [])].join("\n");
-    const group = svgNode("g", {"data-keys": item.keys.join(" "), ...(faint ? {opacity: 0.4, "pointer-events": "none"} : {tabindex: 0}),
-      ...(away ? {class: "outside-room"} : {})});
+    const group = svgNode("g", {"data-keys": item.keys.join(" "), tabindex: 0, ...(away ? {class: "outside-room"} : {})});
     const title = svgNode("title", {}); title.textContent = detail; group.append(title);
     const circle = svgNode("circle", {cx: x(item.u), cy: y(item.v), r: 5 * unit,
       fill: away ? "#c62828" : item.kind === "receiver" ? "#167997" : "#db6b3a"});
