@@ -110,6 +110,7 @@ def test_a_keep_out_added_while_the_previous_search_is_on_its_way_is_not_dropped
         expect(page.locator("#facts-list li")).not_to_have_count(0)
         route = _wait_held(page, held)
         button = page.locator("#add-keep-out")
+        expect(button).to_be_disabled()  # 表單還收著：這時加的那一塊上一場設定回來就會被換掉，先不給按
         added = button.is_visible() and button.is_enabled()
         if added:
             button.click()
@@ -156,6 +157,9 @@ def test_a_scheme_saved_again_after_the_check_is_not_started_unchecked(browser: 
         page.click("#start")
         expect(page.locator("#start-message")).to_contain_text("檢查之後改過")
         assert launcher.launched == []
+        # 擋下來之後頁面照新的那一份重讀（Fable 審第 1 條）：房間事實與耳高換成 1.61，再按一次跑的才是看得到的那一份。
+        expect(page.locator("#facts-list")).to_contain_text("高 1.61 公尺")
+        expect(page.locator("#ear-height")).to_have_value("1.61")
         assert watched.page_errors == []
 
 

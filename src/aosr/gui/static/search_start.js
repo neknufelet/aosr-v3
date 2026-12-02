@@ -785,7 +785,13 @@ async function start() {
   const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(previewedScheme)}/start${checked}`, previewedBody);
   if (!reply.ok) {
     // 方案在檢查之後被改存（409）：舊的檢查作廢，再按一次就照現在的方案重新檢查。
-    if (reply.status === 409 && !reply.body.busy) { previewedBody = null; previewedScheme = null; previewedVersion = null; byId("preview-block").hidden = true; }
+    if (reply.status === 409 && !reply.body.busy) {
+      // 方案在檢查之後被改存：重讀一次（同名重讀表單照你填的留著，房間事實與「現在」那幾格換成新的），人看過再按一次。
+      await loadScheme();
+      say("start-message", reply.body.error, true);
+      drawBusy();
+      return;
+    }
     say("start-message", reply.body.error, true);
     drawBusy();
     return;
