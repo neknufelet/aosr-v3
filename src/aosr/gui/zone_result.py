@@ -22,9 +22,9 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
@@ -41,6 +41,8 @@ from aosr.materials.construction_models import ConstantImpedance, MeasuredImpeda
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.library import BASIS_LABELS, Basis, LibraryEntry, builtin_entries, impedance_basis
 from aosr.physics.report_io import solver_inputs
+from aosr.geometry.plan_walls import CORNERS
+from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan, plan_limits, plan_zone_text
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
 from aosr.physics.zone_fill import wall_size_m
 from aosr.reporting.compare import compare_results
@@ -48,10 +50,11 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs
 from aosr.scoring.contract import QualityCategory
-from aosr.scoring.ranking_models import CandidateStatus
+from aosr.scoring.ranking import category_identity
+from aosr.scoring.ranking_models import CandidateStatus, ComparisonIdentity
 
 BaselineSource = Literal["original_scheme", "unwrapped", "unchanged"]
-Verdict = Literal["better", "worse", "same", "missing"]
+Verdict = Literal["better", "worse", "same", "missing", "incomparable"]
 SUFFIX = "-orig-"
 SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 # 分區座標兩軸的白話：軸向同 RectangleZone 的說明（地板與天花 u＝x、v＝y；x 牆 u＝y；y 牆 u＝x；牆的 v＝z）。
@@ -99,6 +102,8 @@ class OriginalWalls:
     room_m: Room
     zones: Mapping[str, tuple[SurfaceZone, ...]]
     scattering_by_wall: Mapping[str, float] | None = None
+    # 原方案的平面（推牆、切角與斜牆材質）；長方體是 None。基準的斜牆照它換回去（Astra 補審第十二批 #1096 第 7 條）。
+    plan: RoomPlan | None = None
 
 
 def original_walls(original: Scheme, design: Scheme, *, capabilities: CapabilityTable,
@@ -112,7 +117,8 @@ def original_walls(original: Scheme, design: Scheme, *, capabilities: Capability
         raise BaselineRefused(f"原方案「{original.scheme_id}」的房間尺寸跟設計不同，原牆鋪不上去")
     zones = original.scene.surface_zones_by_wall
     if zones is not None:
-        return OriginalWalls(original.scheme_id, original.scene.room_m, dict(zones), original.scene.scattering_by_wall)
+        return OriginalWalls(original.scheme_id, original.scene.room_m, dict(zones), original.scene.scattering_by_wall,
+                             original.scene.plan)
     try:
         placed = Scheme.model_validate(design.model_copy(update={"scene": original.scene}).model_dump())
         _, documents = checked_inputs(placed, capabilities=capabilities, directivity=directivity)
@@ -121,7 +127,8 @@ def original_walls(original: Scheme, design: Scheme, *, capabilities: Capability
     _, inputs = next(iter(documents.values()))
     return OriginalWalls(original.scheme_id, original.scene.room_m, {
         wall.wall_name(): (WholeWallZone(area="whole_wall", material=material),)
-        for wall, material in solver_inputs(inputs).materials_by_wall.items()}, original.scene.scattering_by_wall)
+        for wall, material in solver_inputs(inputs).materials_by_wall.items()}, original.scene.scattering_by_wall,
+        original.scene.plan)
 
 
 @dataclass(frozen=True)
@@ -130,11 +137,13 @@ class Baseline:
     zones: tuple[BaselineZone, ...]
     original_scheme_id: str | None
     wall_scattering_changed: bool = False
+    # 切角房的斜牆（材料或散射）跟基準不同（Astra 補審第十二批 #1096 第 7 條）。
+    corner_changed: bool = False
 
     @property
     def changed(self) -> bool:
-        """材料或散射係數（逐區或那面牆填的）有任何一處不同就算動過（#1400）。"""
-        return self.wall_scattering_changed or any(
+        """材料或散射係數（逐區、那面牆填的、或切角房的斜牆）有任何一處不同就算動過（#1400）。"""
+        return self.wall_scattering_changed or self.corner_changed or any(
             zone.design != zone.baseline or zone.design_scattering != zone.baseline_scattering for zone in self.zones)
 
 
@@ -187,10 +196,64 @@ def overlapping_zones(original: OriginalWalls, wall: str,
     return tuple(found)
 
 
+def _shape(plan: RoomPlan | None) -> dict[str, object] | None:
+    """平面的形狀（推牆、切角；不含斜牆材質）；沒推沒切的平面跟長方體同一個形狀。"""
+    if plan is None:
+        return None
+    sides = (plan.left.front_inset_m, plan.left.back_inset_m, plan.right.front_inset_m, plan.right.back_inset_m)
+    cuts = tuple(value for corner in (plan.front_left, plan.front_right, plan.back_left, plan.back_right)
+                 for value in (corner.along_end_m, corner.along_side_m))
+    if not any((*sides, *cuts)):
+        return None
+    return plan.model_dump(mode="json", exclude={"corner_materials"})
+
+
+def _filled_corners(plan: RoomPlan, room: Room, zones_by_wall: Mapping[str, Sequence[SurfaceZone]],
+                    given: Mapping[CornerName, PlanCornerMaterial] | None) -> dict[CornerName, PlanCornerMaterial]:
+    """有切到的每一面斜牆實際用的材質：自己給了就是它；沒給的跟它那一側的側牆（整面一區）同一種材料與那一區帶的散射。
+
+    原方案常常沒給（斜牆跟側牆走），設計的側牆一分區網頁就把斜牆寫死；基準要補成原方案側牆那一種，不然分了區的側牆旁
+    斜牆沒材質、基準鋪不上去，比「動過沒」也會把寫死成同一種的斜牆當成動過（審查）。側牆分了區、或是實測表（斜牆不收）就不補。"""
+    found: dict[CornerName, PlanCornerMaterial] = dict(given or {})
+    frame = plan.frame(room)
+    cut = {edge.wall for edge in plan.plan_walls(room).edges(plan_limits())} & set(CORNERS)
+    for corner in sorted(cut - set(found)):
+        zones = tuple(zones_by_wall.get(frame.box_wall(corner), ()))
+        if len(zones) == 1 and isinstance(zones[0], WholeWallZone):
+            try:
+                found[cast(CornerName, corner)] = PlanCornerMaterial(material=zones[0].material,
+                                                                     scattering=zones[0].scattering)
+            except ValidationError:
+                continue
+    return found
+
+
+def _baseline_corners(design: Scheme, original: OriginalWalls | None) -> dict[CornerName, PlanCornerMaterial] | None:
+    """基準的斜牆：指了原方案就換回原方案的（形狀要一樣，不一樣就拒比）；沒指就跟逐區同一條，構造拆回原牆、不帶散射。"""
+    plan = design.scene.plan
+    if original is not None:
+        if _shape(original.plan) != _shape(plan):
+            raise BaselineRefused(f"原方案「{original.scheme_id}」的平面（推牆、切角）跟設計不同，斜牆對不上，原牆鋪不上去")
+        if original.plan is None:
+            return None
+        return _filled_corners(original.plan, original.room_m, original.zones, original.plan.corner_materials)
+    if plan is None or plan.corner_materials is None:
+        return None
+    return {name: PlanCornerMaterial(material=item.material.wall) if isinstance(item.material, MountedOnWall) else item
+            for name, item in plan.corner_materials.items()}
+
+
 def _baseline_scheme(design: Scheme, zones: dict[str, tuple[SurfaceZone, ...]],
-                     scattering_by_wall: Mapping[str, float] | None) -> Scheme:
+                     scattering_by_wall: Mapping[str, float] | None,
+                     corners: Mapping[CornerName, PlanCornerMaterial] | None) -> Scheme:
+    plan = design.scene.plan
+    if plan is not None:
+        plan = plan.model_copy(update={"corner_materials": None if corners is None else dict(corners)})
+        refused = plan_zone_text(plan, design.scene.room_m, zones)
+        if refused is not None:
+            raise BaselineRefused(f"原牆基準的斜牆鋪不上去：{refused}")
     scene = design.scene.model_copy(update={"surface_zones_by_wall": zones, "impedance_pa_s_per_m_by_wall": None,
-                                            "scattering_by_wall": scattering_by_wall})
+                                            "scattering_by_wall": scattering_by_wall, "plan": plan})
     body = Scheme.model_validate(design.model_copy(update={"scene": scene}).model_dump()).model_dump(mode="json")
     body.pop("scheme_id")
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:8]
@@ -230,9 +293,15 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None) -> Ba
         laid_by_wall[wall] = tuple(laid)
     # 指了原方案，每一區都換回原方案那一區，那面牆填的散射係數也跟原方案走；沒指就是設計自己的牆。
     walls = design.scene.scattering_by_wall if original is None else original.scattering_by_wall
-    return Baseline(_baseline_scheme(design, laid_by_wall, walls), tuple(rows),
+    # 切角房的斜牆也換回原牆（Astra 補審第十二批 #1096 第 7 條）：材料或散射不同就算動過。
+    corners = _baseline_corners(design, original)
+    plan, room = design.scene.plan, design.scene.room_m
+    corner_changed = plan is not None and (_filled_corners(plan, room, design.scene.surface_zones_by_wall, plan.corner_materials)
+                                           != _filled_corners(plan, room, laid_by_wall, corners))
+    return Baseline(_baseline_scheme(design, laid_by_wall, walls, corners), tuple(rows),
                     original.scheme_id if original is not None else None,
-                    dict(walls or {}) != dict(design.scene.scattering_by_wall or {}))
+                    dict(walls or {}) != dict(design.scene.scattering_by_wall or {}),
+                    corner_changed)
 
 
 def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Sequence[LibraryEntry]) -> tuple[str, ...]:
@@ -442,20 +511,26 @@ def _change(baseline: float | None, design: float | None) -> tuple[str, Verdict]
     return f"{word} {amount}{share}", verdict
 
 
-def _side(result: SchemeResult, registry: QualityTargets
-          ) -> tuple[dict[QualityCategory, float | None], float | None, CandidateStatus]:
-    """跟結果頁同一個取法：可排名就取排名表的逐類代價與總分，不然取評估裡算得出的那幾類、沒有總分。"""
+_Costs = dict[QualityCategory, tuple[float | None, ComparisonIdentity | None]]
+INCOMPARABLE_TEXT = "評分條件不同（例如計入的頻帶），不能直接比"
+
+
+def _side(result: SchemeResult, registry: QualityTargets) -> tuple[_Costs, float | None, CandidateStatus]:
+    """跟結果頁同一個取法：可排名就取排名表的逐類代價與總分，不然取評估裡算得出的那幾類、沒有總分。
+
+    每類連同比較身分一起回（排名表同表核的那一格），改善表逐類要先核兩邊身分相同才相減。"""
     ranking = compare_results((result,), quality_targets=registry, run_date=result.run_date)
     name = result.scheme.scheme_id
     status = ranking.status_of(name)
     row = next((item for item in ranking.rankable if item.candidate_id == name), None)
     if row is not None:
-        return {line.identity.category: line.category_cost for line in row.categories}, row.total_cost, status
+        return ({line.identity.category: (line.category_cost, line.identity) for line in row.categories},
+                row.total_cost, status)
     unranked = [item.evaluations for item in ranking.eliminated if item.candidate_id == name]
     unranked += [item.evaluations for item in ranking.not_evaluated if item.candidate_id == name]
     evaluations = unranked[0] if unranked else result.candidate.evaluations
-    return ({item.category: item.category_cost.value if item.category_cost else None for item in evaluations},
-            None, status)
+    return ({item.category: (item.category_cost.value, category_identity(item)) if item.category_cost else (None, None)
+             for item in evaluations}, None, status)
 
 
 def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityTargets) -> Improvement:
@@ -472,8 +547,12 @@ def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityT
     for category in QualityCategory:
         if category not in design_costs and category not in baseline_costs:
             continue
-        before, after = baseline_costs.get(category), design_costs.get(category)
+        (before, before_identity), (after, after_identity) = (baseline_costs.get(category, (None, None)),
+                                                              design_costs.get(category, (None, None)))
         change, verdict = _change(before, after)
+        # 兩邊都算得出、比較身分卻不同（例如計入的殘響頻帶不同）：並列兩邊、不相減（Astra 補審第十二批 #1096 第 5 條）。
+        if None not in (before, after) and before_identity != after_identity:
+            change, verdict = INCOMPARABLE_TEXT, "incomparable"
         rows.append(ImprovementRow(category=LABELS.get(category.value, category.value), baseline=_cost_text(before),
                                    design=_cost_text(after), change=change, verdict=verdict))
         # 這一列有沒有算出代價：任一邊有數字就算（那一邊的數字就是受影響的數字）。

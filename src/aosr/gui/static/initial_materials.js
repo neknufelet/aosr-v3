@@ -5,13 +5,17 @@ const byId = (id) => document.getElementById(id);
 // 一面一列（老闆 12-01：不要「牆 4 面」）：前、後、左、右照伺服器排的牆名（app.js 的 wallNames），再來地板、天花、切了角的斜牆。
 const FACE_ORDER = ["前牆", "後牆", "左牆", "右牆"];
 const CORNERS = {front_left: "前左斜牆", front_right: "前右斜牆", back_left: "後左斜牆", back_right: "後右斜牆"};
+// 平面前牆 → [左側牆, 右側牆]（geometry/plan_walls.py PlanFrame.box_wall；考卷逐格對引擎那一張）。
+const CORNER_SIDE = {x0: ["y0", "yL"], xL: ["yL", "y0"], y0: ["xL", "x0"], yL: ["x0", "xL"]};
 function groups() {
   const sides = ["x0", "xL", "y0", "yL"];
   const named = FACE_ORDER.map(name => sides.find(wall => wallNames[wall] === name));
   const order = named.every(Boolean) ? named : sides;
   const faces = [...order, "floor", "ceiling"].map(wall => ({key: wall, name: wallNames[wall], walls: [wall]}));
   const plan = scheme.scene.plan;
-  const side = (corner) => order[corner.endsWith("left") ? 2 : 3];
+  // 斜牆跟哪一面外框側牆走，照平面自己的前牆（引擎 PlanFrame.box_wall 同一張表），不照聆聽者的左右手：兩者可以不同
+  // （Astra 補審 #1135 r2-N2：前牆 y0、喇叭朝 x0，前左斜牆引擎跟 xL 走，這裡曾取 y0）。
+  const side = (corner) => CORNER_SIDE[plan?.front_wall]?.[corner.endsWith("left") ? 0 : 1] ?? order[corner.endsWith("left") ? 2 : 3];
   const cut = Object.keys(CORNERS).filter(corner => plan?.[corner]?.along_end_m > 0 && plan?.[corner]?.along_side_m > 0);
   return [...faces, ...cut.map(corner => ({key: corner, name: CORNERS[corner], walls: [side(corner)], corner}))];
 }

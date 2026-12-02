@@ -43,6 +43,7 @@ from aosr.materials.library import (
     BASIS_LABELS, ConstructionEntry, FixedEntry, LibraryEntry, OptimizableEntry, TunableLayersEntry, fixed_surface, impedance_basis, initial_assembly,
     load_user_library, template_assembly,
 )
+from aosr.materials.scattering import MaterialScattering
 
 SNAPSHOT_VERSION: Final = "aosr.material_gradient_materials.v1"
 # v2（#1082 段 2-3b）：快照裡另有准用清單點名的使用者固定材料；只在有那種材料時寫，沒有照舊寫 v1（逐位不變）。
@@ -103,6 +104,9 @@ class FixedCandidate(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     id: str
     material: dict[str, object]
+    # 材料庫那一筆自己帶的散射係數（#1400）：換上去的那一片評分與匯出都用它（Astra 補審 #1103 r2-N2＝#1121 r2-N4）；
+    # 沒帶是 None、不寫出來，沒帶散射的材料快照與資料夾名逐位不變。
+    scattering: MaterialScattering | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def _name(entry: LibraryEntry) -> str:
@@ -279,13 +283,15 @@ def fixed_candidates(targets: Sequence[str], presets: Sequence[PresetMaterial],
     found: dict[str, FixedCandidate] = {}
     for target in sorted(set(targets)):
         material_id = fixed_target_id(target)
+        scattering = None
         if material_id in users:
             material = fixed_surface(users[material_id]).model_dump(mode="json")
+            scattering = users[material_id].scattering
         elif material_id in builtin and not isinstance(builtin[material_id], LibraryPreset):
             material = dict(builtin[material_id].material)
         else:
             raise MaterialsRefused(f"准用清單的固定材料 {material_id} 不在材料庫（內建構造預設或使用者的固定材料）裡，搜尋不開")
-        found[target] = FixedCandidate(id=target, material=material)
+        found[target] = FixedCandidate(id=target, material=material, scattering=scattering)
     return tuple(found.values())
 
 
