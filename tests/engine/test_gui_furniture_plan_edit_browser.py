@@ -15,7 +15,7 @@ from urllib.parse import quote
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
-from tests.engine._input_page_steps import add_furniture, open_example_scheme, pick_furniture, wait_settled
+from tests.engine._input_page_steps import add_furniture, open_example_scheme, pick_furniture, reveal, wait_settled
 from tests.engine._input_step import in_step
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 
@@ -77,14 +77,14 @@ def test_drag_moves_in_tenth_metre_steps_and_stops_at_the_wall(tmp_path: Path, b
         # 前方＝−x，所以前方 0.075 − 0.3；左方＝−y，所以左方 0 + 0.3。
         # 按住拖的時候只挪畫面，數字格要等放開才寫。
         _drag(page, (3.4, 2.8), (3.73, 2.53),
-              held=lambda: expect(page.locator("#furniture-sofa-forward_m")).to_have_value("0.075"))
+              held=lambda: expect(page.locator("#furniture-sofa-x")).to_have_value("3.125"))
         assert cast(dict[str, float], _item(page, "sofa")["placement"]) == {
             "forward_m": pytest.approx(-0.225), "left_m": pytest.approx(0.3), "bottom_height_m": 0, "yaw_deg": 0}
         # 再往後牆拖 5 m：沙發後緣停在後牆 x 6（現在 x 3.05～3.8，最多再走 2.2）。
         _drag(page, (3.7, 2.5), (8.7, 2.5))
         assert cast(dict[str, float], _item(page, "sofa")["placement"])["forward_m"] == pytest.approx(-2.425)
-        # 數字格跟著寫好（右欄只露沙發那一組）。
-        expect(page.locator("#furniture-sofa-forward_m")).to_have_value("-2.425")
+        # 數字格跟著寫好、寫的是房間座標（右欄只露沙發那一組）。
+        expect(page.locator("#furniture-sofa-x")).to_have_value("5.625")
         expect(page.locator("#furniture-sofa-fields")).to_be_visible()
         expect(page.locator("#furniture-table-fields")).to_be_hidden()
         _assert_quiet(watched)
@@ -256,4 +256,68 @@ def test_room_3d_draws_the_stored_furniture_instead_of_the_default_chair(tmp_pat
         page.locator("#view-room-3d").click()
         after = cast(list[str], page.evaluate(POINTS))
         assert len(after) == len(before) and after != before
+        _assert_quiet(watched)
+
+
+def _commit(page: Page, selector: str, value: str) -> None:
+    field = reveal(page, selector)
+    field.fill(value)
+    field.press("Tab")
+    wait_settled(page)
+
+
+def test_seat_furniture_fields_are_room_xy_and_still_follow_the_seat(tmp_path: Path, browser: Browser) -> None:
+    """老闆 12-02：沙發、茶几的格子跟天雲一樣只寫房間 x、y；存檔照舊是「主位前方、左方」，02 移主位時跟著人走。
+    右欄捲到最下面，平面圖還留在畫面上（拉到茶几就看不到圖了）。"""
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        _listening_room(page, url, tmp_path)
+        pick_furniture(page, "table")
+        expect(page.locator("#furniture-table-x")).to_have_value("2.05")
+        expect(page.locator("#furniture-table-y")).to_have_value("2")
+        assert page.locator("#furniture-table-forward_m").count() == 0
+        # 打房間座標 x 2.2、y 1.7（不碰沙發）：人在 x 3.2、y 2、面向 −x，所以前方 1、左方 0.3。
+        _commit(page, "#furniture-table-x", "2.2")
+        _commit(page, "#furniture-table-y", "1.7")
+        placement = cast(dict[str, float], _item(page, "table")["placement"])
+        assert [placement["forward_m"], placement["left_m"]] == pytest.approx([1.0, 0.3])
+        # 主位往後牆挪 0.3：茶几跟著走，格子照新的房間座標寫，存的前方、左方不變。
+        _commit(page, "#receiver-main-x", "3.5")
+        expect(page.locator("#furniture-table-x")).to_have_value("2.5")
+        expect(page.locator("#furniture-table-y")).to_have_value("1.7")
+        placement = cast(dict[str, float], _item(page, "table")["placement"])
+        assert [placement["forward_m"], placement["left_m"]] == pytest.approx([1.0, 0.3])
+        # 畫面矮到右欄要捲：捲到底，平面圖還在頂列下面。
+        page.set_viewport_size({"width": 1440, "height": 640})
+        page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+        assert cast(int, page.evaluate("scrollY")) > 100
+        box, bar = page.locator("#plan-xy").bounding_box(), page.locator(".app-top").bounding_box()
+        assert box is not None and bar is not None and bar["y"] + bar["height"] - 1 <= box["y"] < 200
+        _assert_quiet(watched)
+
+
+def test_typed_room_xy_is_taken_once_and_only_on_the_typed_axis(tmp_path: Path, browser: Browser) -> None:
+    """Astra 審 #1501：x 改了又改回原值要算數；主位剛挪、預覽還沒回來時只改 y，x 照存的前方在新主位算，不拿格子裡的舊 x。
+    茶几在主位（x 3.2、y 2）前方 1.15（x 2.05），人面向 −x：前方＝3.2 − x、左方＝2 − y。"""
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        _listening_room(page, url, tmp_path)
+        pick_furniture(page, "table")
+        _commit(page, "#furniture-table-x", "2.25")
+        assert cast(dict[str, float], _item(page, "table")["placement"])["forward_m"] == pytest.approx(0.95)
+        _commit(page, "#furniture-table-x", "2.05")
+        assert cast(dict[str, float], _item(page, "table")["placement"])["forward_m"] == pytest.approx(1.15)
+        placement = cast(dict[str, float], page.evaluate("""() => {
+          const typed = (id, value) => {
+            const input = document.getElementById(id);
+            input.value = value; input.dispatchEvent(new Event('input', {bubbles: true}));
+          };
+          typed('receiver-main-x', '3.5'); typed('furniture-table-y', '1.75');
+          collect();
+          return structuredClone(scheme.furniture.find(item => item.furniture_id === 'table').placement);
+        }"""))
+        assert [placement["forward_m"], placement["left_m"]] == pytest.approx([1.15, 0.25])
+        wait_settled(page)
+        expect(page.locator("#furniture-table-x")).to_have_value("2.35")
+        expect(page.locator("#furniture-table-y")).to_have_value("1.75")
         _assert_quiet(watched)

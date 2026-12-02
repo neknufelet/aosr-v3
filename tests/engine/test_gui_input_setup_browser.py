@@ -66,7 +66,8 @@ def test_edit_furniture_mount_cloud_coordinates_and_roundtrip(browser: Browser, 
         page.locator("#speaker-right-z").fill("0.955")
         page.wait_for_function("document.getElementById('height-left').textContent === ''")
         pick_furniture(page, "table")
-        assert page.locator("#furniture-table-coordinate").inner_text() == "房間底面中心：x 2.375、y 2、z 0.72 公尺"
+        # 跟著主位的家具也只寫房間座標（老闆 12-02）：茶几在主位（x 3.2、y 2）前方 0.825，人面向 −x。
+        assert [page.locator(f"#furniture-table-{axis}").input_value() for axis in ("x", "y")] == ["2.375", "2"]
         saved = _save_readback(page, "furnished")
         expected_cloud = FURNITURE["ceiling_cloud"] | {"placement": {"bottom_center_m": [2.1, 2.0, 2.85], "yaw_deg": 90}}
         assert saved["furniture"] == [expected_cloud, FURNITURE["sofa"], FURNITURE["desk"]]
@@ -75,10 +76,10 @@ def test_edit_furniture_mount_cloud_coordinates_and_roundtrip(browser: Browser, 
         assert page.locator("#furniture-table-material option").evaluate_all("nodes => nodes.map(n => n.textContent)") == ["木質", "玻璃"]
         assert page.locator("#furniture-cloud-material option").evaluate_all("nodes => nodes.map(n => n.textContent)") == ["木質", "吸音天雲"]
         assert page.locator('#input-setup [id*="yaw"]').evaluate_all("nodes => nodes.map(node => node.id)") == ["furniture-cloud-yaw_deg"]
-        # 選完以後尺寸、材質、相對位置及天雲房間座標都可覆寫，存回逐欄相等。
+        # 選完以後尺寸、材質、房間座標都可覆寫；跟著主位的那幾件存回前方、左方（前方＝3.2 − x、左方＝2 − y）。
         for role, values in {
-            "sofa": {"width_m": "1.7", "depth_m": "0.7", "height_m": "0.6", "forward_m": "0.1", "left_m": "0.1", "bottom_height_m": "0"},
-            "table": {"width_m": "1.5", "depth_m": "0.8", "height_m": "0.04", "forward_m": "0.9", "left_m": "0.1", "bottom_height_m": "0.71"},
+            "sofa": {"width_m": "1.7", "depth_m": "0.7", "height_m": "0.6", "x": "3.1", "y": "1.9", "bottom_height_m": "0"},
+            "table": {"width_m": "1.5", "depth_m": "0.8", "height_m": "0.04", "x": "2.3", "y": "1.9", "bottom_height_m": "0.71"},
             "cloud": {"width_m": "1.4", "depth_m": "1.7", "height_m": "0.06", "x": "2.2", "y": "2", "z": "2.8"},
         }.items():
             pick_furniture(page, role)  # 右欄只露圖上選中那一件的數字
@@ -90,6 +91,7 @@ def test_edit_furniture_mount_cloud_coordinates_and_roundtrip(browser: Browser, 
         assert items["table"] == {"furniture_id": "table", "kind": "desk", "material": "glass",
                                   "width_m": 1.5, "depth_m": 0.8, "height_m": 0.04,
                                   "placement": {"forward_m": 0.9, "left_m": 0.1, "bottom_height_m": 0.71, "yaw_deg": 0}}
+        assert items["sofa"]["placement"] == {"forward_m": 0.1, "left_m": 0.1, "bottom_height_m": 0, "yaw_deg": 0}
         assert items["cloud"]["placement"] == {"bottom_center_m": [2.2, 2, 2.8], "yaw_deg": 90}
         _assert_text_is_formatted(page)
         assert watched.page_errors == []
