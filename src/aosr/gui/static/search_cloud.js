@@ -108,6 +108,9 @@ async function save(next) {
 let waiting = 0;  // 排著還沒做完的改動件數
 // 存好之後頁面重讀方案的那段時間 searchSchemeName() 暫時是 null；這時改的格子仍是畫面上那一份的（documentName），
 // 照它排，不准記成「沒有方案」被默默跳過（12-02：改完厚度接著改下緣，下緣沒存到）。
+// 排進來的每一件只認排進來那一刻的方案名字、輪到時從伺服器那一份改起，不看這一頁手上那一份（documentNow）還在不在：
+// 存好後重讀失敗、再讀又失敗時頁面會把手上那一份清掉，修前排著的改動輪到時看見「沒有」就默默跳過（12-02 審查順帶讀到，
+// 下緣 25 公分沒存到）。這一份沒有天雲、喇叭等條件照伺服器那一份判。
 const later = (task, where = "cloud-message") => {
   const name = window.searchSchemeName() ?? documentName;
   waiting += 1;
@@ -131,7 +134,6 @@ const WALL = {x0: [0, 1], xL: [0, -1], y0: [1, 1], yL: [1, -1]};  // 垂直哪�
 const LEFT = {x0: -1, xL: 1, y0: 1, yL: -1};  // 面向前牆時左手往沿牆那一軸的哪一邊（同 search_plan.js）
 function moveLayout({wall, changes}) {
   later(async () => {
-    if (!documentNow) return;
     const next = structuredClone(await current());
     const [axis, inward] = WALL[wall], across = 1 - axis, keys = ["x", "y"];
     const roles = Object.fromEntries(next.channel_group.channels.map((channel) => [channel.role, channel.speaker_id]));
@@ -166,7 +168,6 @@ window.moveSearchLayout = moveLayout;
 function pickPosture(name) {
   if (window.searchFacts?.()?.posture === name) return;
   later(async () => {
-    if (!documentNow) return;
     const base = await current();
     await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
   }, "now-message");
@@ -175,7 +176,6 @@ function pickPosture(name) {
 // 周圍點離主位多遠：每一點照原來的方向拉到同一個距離（老闆 12-01，02 一格）。
 function moveAround(distance) {
   later(async () => {
-    if (!documentNow) return;
     const next = structuredClone(await current());
     const primary = next.receiver_set.points.find((point) => point.role === "primary").position_m;
     for (const point of next.receiver_set.points) {
@@ -222,7 +222,6 @@ async function followHeight(next) {
 // 照 01 同一條路改（/api/input-edit）：沒設過喇叭先設一組代表箱體，再換類型；書架預設腳架，桌面要先有書桌（伺服器講）。
 function pickKind(kind) {
   later(async () => {
-    if (!documentNow) return;
     let next = await current();
     if (next.speaker_setup?.kind === kind) return;
     if (!next.speaker_setup) next = (await call("/api/input-edit", "POST", {scheme: next, action: "setup", value: true})).scheme;
@@ -232,7 +231,6 @@ function pickKind(kind) {
 }
 function pickMount(mount) {
   later(async () => {
-    if (!documentNow) return;
     const base = await current();
     if (!base.speaker_setup || base.speaker_setup.mount === mount) return;
     await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "mount", value: mount})).scheme));
@@ -249,7 +247,6 @@ async function current() {
 // 天雲有沒有（老闆 12-01：「有／沒有」一排，按已經是的那一顆不動）。
 function setCloud(wanted) {
   later(async () => {
-    if (!documentNow) return;
     const base = await current(), cloud = cloudOf(base);
     if (Boolean(cloud) === wanted) { render(); return; }
     if (cloud && cloud.furniture_id !== "cloud") {
@@ -295,7 +292,6 @@ function editAngle() {
   if (!Number.isFinite(angle) || Math.abs(angle) >= 90) { say("傾角要在 −90° 到 90° 之間", true); return; }
   // 跟搜尋同一條換算（伺服器 cloud_tilt：正負照天雲朝向與聆聽方向、最高點留在原高），不直接寫裸值（Astra 審包三＋四第 5 條）。
   later(async () => {
-    if (!cloudOf(documentNow)) return;
     const base = await current();
     if (!cloudOf(base)) { render(); return; }
     await save((await call("/api/input-edit", "POST", {scheme: base, action: "cloud_tilt", value: String(angle)})).scheme);
@@ -309,7 +305,6 @@ function edit() {
   const [width, depth, thick, gap] = values;
   if (thick >= gap) { say("下緣離天花要比厚度大（天雲上面不能穿過天花）", true); return; }
   later(async () => {
-    if (!cloudOf(documentNow)) return;
     const next = structuredClone(await current()), cloud = cloudOf(next), room = next.scene.room_m;
     if (!cloud) { render(); return; }
     Object.assign(cloud, {width_m: width, depth_m: depth, height_m: thick / 100});

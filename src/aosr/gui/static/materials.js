@@ -70,6 +70,15 @@ function newEntry(kind) {
   return {...common, kind, material: {kind: "assembly", backing: "rigid", layers: [{...defaultsFor("porous"), material_class: "fibrous"}]}};
 }
 
+// 清單上按「複製」或編輯器的「複製」：要複製的正是編輯器開著、改到一半的那一筆自己的材料時，從草稿複製（不然複本換掉編輯器，
+// 剛改的全不見，Astra 補審 #1090，第十二批第 14 條）；草稿有一格填不對就講出來、不複製，草稿原樣留著。
+function copyFromList(entry) {
+  if (!current || current.builtin || current.isNew || current.entry.id !== entry.id) { copyEntry(entry); return; }
+  let draft;
+  try { draft = collect(); } catch (error) { say(`沒有複製：${error.message}`, "notice"); return; }
+  copyEntry({...draft, id: current.entry.id});
+}
+
 function copyEntry(entry) {
   const copy = clone(entry);
   copy.id = freeId(`${entry.id}_copy`);
@@ -130,9 +139,19 @@ function layerFields(kind, values, readonly, skip = new Set()) {
   return box;
 }
 
-function readFields(box) {
+// 數字打到一半（例如只打了「.」）瀏覽器給空字串、badInput 為真：不當成沒填，擋下這次存檔（Astra 補審 #1090，第十二批第 11 條；
+// 修前硬深度上限因此被拿掉）。
+function unfinished(input) {
+  if (!input.validity || !input.validity.badInput) return;
+  const name = input.closest("label")?.firstChild?.textContent?.trim() || "有一格";
+  throw new Error(`${name}的數字還沒打完；打完再存`);
+}
+
+function readFields(box, strict = true) {
   const values = {};
   for (const input of box.querySelectorAll("input[name], select[name]")) {
+    if (strict) unfinished(input);
+    else if (input.validity?.badInput) continue;  // 換層種類時沿用同名格子：打到一半的那一格不帶過去，不擋換種類
     if (input.value === "") continue;
     values[input.name] = input.type === "number" ? Number(input.value) : input.value;
   }
@@ -148,6 +167,7 @@ function labelled(text, input, hint = null) {
 }
 
 function readNumber(id) {
+  unfinished(byId(id));
   const text = byId(id).value;
   return text === "" ? null : Number(text);
 }
@@ -185,7 +205,7 @@ function layerEditor(id, layers, readonly) {
     const item = el("li", {class: "layer"});
     kindSelect.addEventListener("change", () => {
       // 換種類：同名的格子（例如厚度）留著，其餘換成新種類的預設。
-      const kept = readFields(fields);
+      const kept = readFields(fields, false);
       const next = layerFields(kindSelect.value, {...defaultsFor(kindSelect.value), ...kept}, readonly);
       fields.replaceWith(next);
       fields = next;
@@ -501,6 +521,11 @@ function collect() {
     document.material = {kind, impedance_pa_s_m: readNumber("impedance")};
   } else {
     const points = byId("points").value.split("\n").map((line) => line.trim()).filter(Boolean).map((line, index) => {
+      // 兩個分隔號中間空著（「100,,300」）是漏了一格，不吞掉：修前虛部被當成實部存進去（Astra 補審 #1090，第十二批第 10 條）。
+      // 從試算表貼來的列以 Tab 分格：每一個 Tab 都是一格的邊界，連著兩個 Tab 就是中間那一格空著。
+      if (line.split(/[ \u3000]*[,，、\t][ \u3000]*|[ \u3000]+/).some((cell) => cell === "")) {
+        throw new Error(`實測表第 ${index + 1} 列有一格空著：照「頻率 實部 [虛部]」的順序填，每一格都要有數字`);
+      }
       const numbers = numberList(line, `實測表第 ${index + 1} 列`);
       if (numbers.length < 2 || numbers.length > 3) throw new Error(`實測表第 ${index + 1} 列要寫兩或三個數字：頻率 實部 [虛部]`);
       const row = {frequency_hz: numbers[0], real_pa_s_m: numbers[1]};
@@ -590,7 +615,9 @@ byId("new-construction").addEventListener("click", () => location.assign("/mater
 byId("new-optimizable").addEventListener("click", () => { openEntry({entry: newEntry("optimizable"), builtin: false}, true); say("新材料，還沒存。", ""); });
 byId("new-fixed").addEventListener("click", () => { openEntry({entry: newEntry("fixed"), builtin: false}, true); say("新材料，還沒存。", ""); });
 byId("save").addEventListener("click", save);
-byId("copy").addEventListener("click", () => current && copyEntry(current.entry));
+// 自己的材料從畫面上正在改的那一份複製，不是打開時那一份（Astra 補審 #1090，第十二批第 14 條：修前剛改的全不見）；
+// 草稿有一格填不對就講出來、不複製，草稿原樣留著。內建唯讀，打開時那一份就是畫面上那一份。
+byId("copy").addEventListener("click", () => current && copyFromList(current.entry));
 byId("close").addEventListener("click", closeEditor);
 byId("curve-redraw").addEventListener("click", redrawCurve);
 function noteEdit() { editRevision += 1; markCurveStale(); }

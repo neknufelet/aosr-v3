@@ -570,11 +570,25 @@ def preview_material(entry: LibraryEntry) -> StandaloneSurface:
     return entry.surface_material()
 
 
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """同一層不准有兩個同名的鍵：照讀只留後一個，改一筆存回去前一組就整批不見（Astra 補審 #1090，第十二批第 15 條）。"""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"材料庫檔同一層有兩個「{key}」鍵")
+        result[key] = value
+    return result
+
+
+def _read_library_file(path: Path) -> tuple[LibraryEntry, ...]:
+    return _LibraryFile.model_validate(json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)).materials
+
+
 def load_user_library(path: Path) -> tuple[LibraryEntry, ...]:
     """使用者材料庫；檔案不在就是空的。代號或顯示名跟內建撞到就拒收（內建唯讀）。"""
     if not path.exists():
         return ()
-    entries = _LibraryFile.model_validate(json.loads(path.read_text(encoding="utf-8"))).materials
+    entries = _read_library_file(path)
     _check_distinct((*builtin_entries(), *entries))
     return entries
 
@@ -584,7 +598,7 @@ def load_library_snapshot(path: Path) -> tuple[LibraryEntry, ...]:
     不拿今天的內建去比（內建之後新增同代號，舊快照照樣讀得進來）；同代號以快照寫的那一筆為準。檔案不在就只有內建。"""
     if not path.exists():
         return builtin_entries()
-    entries = _LibraryFile.model_validate(json.loads(path.read_text(encoding="utf-8"))).materials
+    entries = _read_library_file(path)
     _check_distinct(entries)
     ids = {entry.id for entry in entries}
     return (*(entry for entry in builtin_entries() if entry.id not in ids), *entries)
