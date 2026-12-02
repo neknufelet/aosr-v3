@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AbstractContextManager
 from copy import deepcopy
 from pathlib import Path
 from typing import cast
@@ -43,7 +44,6 @@ from aosr.physics.fem_reduced_store import manifest_path
 from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
-from tests.engine._fake_launcher import FakeLauncher as FakeLauncher
 from tests.engine._furniture_cases import reference_document
 from tests.engine._surface_zone_cases import NEW, rectangle_document
 
@@ -51,6 +51,35 @@ NAME = "zoned"
 SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml"))
 TEMPLATE = SETTINGS.family[0].template_preset
 Record = dict[str, object]
+
+
+class FakeLauncher:
+    """記下每一次開、查、停；``active`` 是考卷說「還在」的服務名；開跑鎖是一把執行緒鎖（共用這個假的就共用這把）。"""
+
+    def __init__(self) -> None:
+        self.launched: list[tuple[str, list[str], dict[str, str], Path]] = []
+        self.stopped: list[str] = []
+        self.active: set[str] = set()
+        self.fail: str | None = None
+        self.start_lock = threading.Lock()
+
+    def starting(self) -> AbstractContextManager[object]:
+        return self.start_lock
+
+    def launch(self, unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
+        if self.fail is not None:
+            raise LaunchFailed(self.fail)
+        self.launched.append((unit, list(argv), env, cwd))
+        self.active.add(unit)
+
+    def is_active(self, unit: str) -> bool:
+        return unit in self.active
+
+    def active_units(self) -> set[str]:
+        return set(self.active)
+
+    def stop(self, unit: str) -> None:
+        self.stopped.append(unit)
 
 
 def _scheme_document(kind: str) -> dict[str, object]:

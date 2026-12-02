@@ -20,6 +20,7 @@ from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine.test_gui_zone_range_browser import _cell
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
+from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
 from tests.engine.test_gui_zone_overview_tasks_browser import (
     _apply, _click_zone, _materials_before, _open_overview, _prepare, _save, _stored,
@@ -78,7 +79,7 @@ def test_backing_swaps_the_zone_wall_keeps_the_original_and_counts_in_the_depth(
     _prepare(tmp_path)
     # 這一題要讀開跑前的預覽，預覽會問整台機器有沒有一跑在算：給假的那一層，不問跑考卷那台機器的 systemctl
     # （沒有使用者服務匯流排的機器上整個預覽回錯；在老闆的機器上會讀到真的在跑的服務）。
-    with _serve(tmp_path) as base, _open(browser, base) as watched:
+    with _serve(tmp_path, launcher=FakeLauncher()) as base, _open(browser, base) as watched:
         page = watched.page
         _open_search_panel(page)
         expect(page.locator("#zone-panel-backing-pick")).to_have_value("")
