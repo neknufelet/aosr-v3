@@ -289,42 +289,57 @@ function renderFurnitureFields(role, item) {
     // 所以 02 移主位時它照樣跟著人走。
     const at = inputPreview.coordinates?.[item.furniture_id];
     for (const [index, axis] of ["x", "y"].entries()) {
-      const field = numberField(`furniture-${role}-${axis}`, axis, at ? Math.round(at[index] * 1e4) / 1e4 : null);
-      field.querySelector("input").dataset.shown = JSON.stringify(at ? at[index] : null);
+      const field = numberField(`furniture-${role}-${axis}`, axis, at ? roomText(at[index]) : "");
+      const input = field.querySelector("input");
+      input.step = "0.1"; input.dataset.shown = input.value;  // 跟其他公尺格一樣，方向鍵一次 0.1
       positions.append(field);
     }
     positions.append(numberField(`furniture-${role}-bottom_height_m`, "底面高", item.placement.bottom_height_m));
   }
 }
-// 預覽回來：跟著主位那幾件的 x、y 照伺服器換算的那一份重寫（正在打的那一格不動），主位換了也對得上。
+// 房間座標的 x、y 格：dataset.shown 是最後一次「收下」的字（預覽寫上去的、或存檔時換算過的）；格子裡的字跟它不同，
+// 就是人打了還沒收下的新位置（Astra 審 #1501：只靠游標在不在格子裡判斷，會把收下過的值再換一次、或把改回原值當成沒改）。
+const roomText = (value) => String(Math.round(value * 1e4) / 1e4);
+// 預覽回來：跟著主位那幾件的 x、y 照伺服器換算的那一份重寫（主位換了也對得上）；打了還沒收下的那一格不動。
+// 定不出位置（例如面向定不出來）就清空，不留舊的數字假裝算好了。
 function showFurnitureCoordinates(data) {
   for (const entry of data.furniture_items || []) {
+    if (!entry.editable || entry.role === "cloud") continue;
     const at = data.coordinates?.[entry.furniture_id];
-    if (!entry.editable || entry.role === "cloud" || !at) continue;
     for (const [index, axis] of ["x", "y"].entries()) {
       const input = $(`furniture-${entry.role}-${axis}`);
-      if (!input || input === document.activeElement) continue;
-      input.value = String(Math.round(at[index] * 1e4) / 1e4);
-      input.dataset.originalValue = input.dataset.shown = JSON.stringify(at[index]);
+      if (!input || input.value !== input.dataset.shown) continue;
+      input.value = input.dataset.shown = at ? roomText(at[index]) : "";
     }
   }
 }
-// 房間座標換回跟著主位的前方、左方：面向＝兩喇叭中點相對主位、絕對值大的那一軸（同 reporting/scheme.py 的 project_facing），
-// 左方＝面向逆時針轉 90 度。x、y 沒改過（還是預覽寫上去那一份）、空著或定不出面向就不動原本的前方、左方。
-function placeFromRoom(item, role) {
-  const x = numericInput(`furniture-${role}-x`), y = numericInput(`furniture-${role}-y`);
-  const shown = ["x", "y"].map(axis => $(`furniture-${role}-${axis}`).dataset.shown);
-  if (x === null || y === null || (JSON.stringify(x) === shown[0] && JSON.stringify(y) === shown[1])) return;
+// 主位與面向：面向＝兩喇叭中點相對主位、絕對值大的那一軸（同 reporting/scheme.py 的 project_facing），左方＝面向逆時針轉 90 度。
+function seatFrame() {
   const ids = Object.fromEntries(scheme.channel_group.channels.map(channel => [channel.role, channel.speaker_id]));
   const left = scheme.speakers[ids.left], right = scheme.speakers[ids.right];
   const seat = scheme.receiver_set.points.find(point => point.role === "primary")?.position_m;
-  if (!left || !right || !seat) return;
+  if (!left || !right || !seat) return null;
   const dx = (left.x + right.x) / 2 - seat[0], dy = (left.y + right.y) / 2 - seat[1];
-  if (Math.abs(dx) === Math.abs(dy) || ![dx, dy, x, y].every(Number.isFinite)) return;
-  const [fx, fy] = Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
-  const ax = x - seat[0], ay = y - seat[1];
-  item.placement.forward_m = Math.round((ax * fx + ay * fy) * 1e9) / 1e9 + 0;
-  item.placement.left_m = Math.round((-ax * fy + ay * fx) * 1e9) / 1e9 + 0;
+  if (![dx, dy, seat[0], seat[1]].every(Number.isFinite) || Math.abs(dx) === Math.abs(dy)) return null;
+  const forward = Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
+  return {seat, forward, left: [-forward[1], forward[0]]};
+}
+// 打過的房間座標換回跟著主位的前方、左方。只換打過的那一軸：另一軸照存的前方、左方在現在的主位算（主位剛挪、
+// 預覽還沒回來時，格子裡另一軸還是舊位置）。沒打過、空著或定不出面向就不動原本的前方、左方。
+function placeFromRoom(item, role) {
+  const inputs = ["x", "y"].map(axis => $(`furniture-${role}-${axis}`));
+  const typed = inputs.map(input => input.value !== input.dataset.shown);
+  if (!typed.some(Boolean)) return;
+  const frame = seatFrame();
+  if (!frame) return;
+  const {seat, forward, left} = frame, placement = item.placement;
+  const target = [0, 1].map(i => typed[i] ? numericInput(inputs[i].id)
+    : seat[i] + placement.forward_m * forward[i] + placement.left_m * left[i]);
+  if (!target.every(Number.isFinite)) return;
+  const away = [target[0] - seat[0], target[1] - seat[1]];
+  placement.forward_m = Math.round((away[0] * forward[0] + away[1] * forward[1]) * 1e9) / 1e9 + 0;
+  placement.left_m = Math.round((away[0] * left[0] + away[1] * left[1]) * 1e9) / 1e9 + 0;
+  for (const [i, input] of inputs.entries()) if (typed[i]) input.dataset.shown = input.value;  // 收下了
 }
 function renderInputSetup() {
   if (!inputDefaults) return;

@@ -291,6 +291,33 @@ def test_seat_furniture_fields_are_room_xy_and_still_follow_the_seat(tmp_path: P
         page.set_viewport_size({"width": 1440, "height": 640})
         page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
         assert cast(int, page.evaluate("scrollY")) > 100
-        box = page.locator("#plan-xy").bounding_box()
-        assert box is not None and 0 <= box["y"] < 200
+        box, bar = page.locator("#plan-xy").bounding_box(), page.locator(".app-top").bounding_box()
+        assert box is not None and bar is not None and bar["y"] + bar["height"] - 1 <= box["y"] < 200
+        _assert_quiet(watched)
+
+
+def test_typed_room_xy_is_taken_once_and_only_on_the_typed_axis(tmp_path: Path, browser: Browser) -> None:
+    """Astra 審 #1501：x 改了又改回原值要算數；主位剛挪、預覽還沒回來時只改 y，x 照存的前方在新主位算，不拿格子裡的舊 x。
+    茶几在主位（x 3.2、y 2）前方 1.15（x 2.05），人面向 −x：前方＝3.2 − x、左方＝2 − y。"""
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        _listening_room(page, url, tmp_path)
+        pick_furniture(page, "table")
+        _commit(page, "#furniture-table-x", "2.25")
+        assert cast(dict[str, float], _item(page, "table")["placement"])["forward_m"] == pytest.approx(0.95)
+        _commit(page, "#furniture-table-x", "2.05")
+        assert cast(dict[str, float], _item(page, "table")["placement"])["forward_m"] == pytest.approx(1.15)
+        placement = cast(dict[str, float], page.evaluate("""() => {
+          const typed = (id, value) => {
+            const input = document.getElementById(id);
+            input.value = value; input.dispatchEvent(new Event('input', {bubbles: true}));
+          };
+          typed('receiver-main-x', '3.5'); typed('furniture-table-y', '1.75');
+          collect();
+          return structuredClone(scheme.furniture.find(item => item.furniture_id === 'table').placement);
+        }"""))
+        assert [placement["forward_m"], placement["left_m"]] == pytest.approx([1.15, 0.25])
+        wait_settled(page)
+        expect(page.locator("#furniture-table-x")).to_have_value("2.35")
+        expect(page.locator("#furniture-table-y")).to_have_value("1.75")
         _assert_quiet(watched)
