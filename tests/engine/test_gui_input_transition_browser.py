@@ -222,7 +222,7 @@ def test_failed_handover_refreshes_preview_for_edited_values(browser: Browser, t
         open_scheme(page, "desk-scheme")
         page.wait_for_function("document.getElementById('save-id').value === 'desk-scheme' && !document.querySelector('main').inert")
         page.wait_for_load_state("networkidle")
-        assert "y 3.825" in page.locator("#furniture-table-coordinate").inner_text()
+        assert page.locator("#furniture-table-y").input_value() == "3.825"
         held: list[Route] = []
 
         def hold_then_fail_cloud(route: Route) -> None:
@@ -242,7 +242,7 @@ def test_failed_handover_refreshes_preview_for_edited_values(browser: Browser, t
         page.wait_for_function("!document.querySelector('main').inert && document.getElementById('messages').textContent.includes('換不過去')")
         assert held
         held[0].continue_()
-        page.wait_for_function("document.getElementById('furniture-table-coordinate').textContent.includes('y 4.325')")
+        page.wait_for_function("document.getElementById('furniture-table-y').value === '4.325'")
         assert page.locator("#receiver-main-y").input_value() == "3.5"
         assert not has_furniture(page, "cloud")
         assert watched.page_errors == []

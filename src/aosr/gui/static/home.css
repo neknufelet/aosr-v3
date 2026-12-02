@@ -539,6 +539,8 @@ body:not([data-input-start])[data-step="01"] .input-main{min-height:calc(100vh -
 body:not([data-input-start])[data-step="01"] #scheme-section{flex:1;display:flex;flex-direction:column;margin:0}
 body[data-step="01"] #scheme-section>.roomrow{flex:1}
 #scheme-section .app-cols>.app-left{position:static;height:auto;overflow:visible;padding:4px 20px 18px;background:none;border-left:1px solid var(--line-strong)}
+/* 右欄比畫面長時整頁往下捲，圖要留在眼前（老闆 12-02：拉到茶几就看不到平面圖了）：圖那一欄黏在頂列下面。 */
+@media (min-width:1101px){#scheme-section .app-cols>.app-center{position:sticky;top:var(--top);align-self:start}}
 .viewrow{gap:14px;margin:0;font-size:13px}
 #plan-views{display:flex;align-items:center;gap:14px;flex:1;flex-wrap:wrap}
 .view-hint{font-size:12.5px;color:var(--fix)}
