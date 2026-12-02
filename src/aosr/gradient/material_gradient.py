@@ -468,12 +468,18 @@ def project_to_limits(moved: FloatVector, lower: FloatVector, upper: FloatVector
         if result[thickness_index] + result[cavity_index] <= top:
             continue
         thickness_low = max(low[thickness_index], top - high[cavity_index])
-        thickness_high = min(high[thickness_index], top - low[cavity_index])
+        # 厚度上端用「加上空腔下界不超過上限的最大厚度」，跟 :func:`is_feasible` 同一條加法判準；直接相減會差一個捨入
+        # （0.25 − 0.20 ＝ 0.04999999999999999），把 5 cm 棉＋20 cm 空腔這種剛好貼上限的可行角判成沒有交集（#1224 審查）。
+        corner = _largest_part(top, low[cavity_index])
+        thickness_high = min(high[thickness_index], corner)
         if thickness_low > thickness_high:
             raise ValueError(f"總深度限制 {limit} 跟盒界沒有交集")
         along = (values[thickness_index] + top - values[cavity_index]) / dtype(2.0)
         thickness = min(max(along, thickness_low), thickness_high)
         cavity = min(_depth_room(top, thickness), high[cavity_index])
+        if thickness == corner:
+            # 厚度停在空腔下界那條邊的角上：空腔就是下界（不讓「上限減厚度」的捨入多出一格，角要恰好落在下界上）。
+            cavity = low[cavity_index]
         if cavity < low[cavity_index]:
             # 空腔切到下界：空腔就放在下界（角上，下界那條限制也要判得到作用），厚度回算成「上限減下界」的
             # 最大可行值；這個角離上限在捨入量級內，on_depth_edge 判得到貼斜邊（#561 審查 B1）。
@@ -683,6 +689,14 @@ def _depth_room(max_total: np.floating, thickness: np.floating) -> np.floating:
     while thickness + room > max_total:
         room = np.nextafter(room, -np.inf)
     return room
+
+
+def _largest_part(max_total: np.floating, other: np.floating) -> np.floating:
+    """在 θ 的精度下，加上 ``other`` 不超過總深度上限的最大值（:func:`_depth_room` 只往下找，這裡再往上補到最大）。"""
+    part = _depth_room(max_total, other)
+    while (bigger := np.nextafter(part, np.inf)) + other <= max_total:
+        part = bigger
+    return part
 
 
 def depth_room(max_total: np.floating, thickness: np.floating) -> np.floating:
