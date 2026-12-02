@@ -1506,13 +1506,17 @@ async function autosavePlanCheck(taken) {
   const {response} = await reply(fetch("/api/plan", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify(taken.document)}));
   if (response.ok) return true;
-  if (taken.sameEdits() && taken.samePage()) await refreshPlan(undefined, true);
+  // 頂條已經寫著這一份、這一次改動的「沒過」（改定那一下的自動檢查畫的）：原因都畫好了，不再問一次——再問會把頂條閃回
+  // 「檢查中」（灰）、重問限制再寫回同一句紅字（12-02 #1513 雲端考卷在閃的那一下讀到灰色）。
+  const shown = planVerdict.state === "problem" && planShownFor.scheme === scheme && planShownFor.revision === editRevision;
+  if (taken.sameEdits() && taken.samePage() && !shown) await refreshPlan(undefined, true);
   return false;
 }
+let planShownFor = {scheme: null, revision: -1};  // 頂條平面圖那一半是哪一份方案、第幾次改動時問的
 async function refreshPlan(sent, auto = false) {
-  const turn = ++planSeq, saidAt = saidCount;
+  const turn = ++planSeq, saidAt = saidCount, asked = {scheme, revision: editRevision};
   const latest = () => turn === planSeq;
-  const settle = (state, count, words) => { if (latest()) planChecked(state, count, words); };
+  const settle = (state, count, words) => { if (latest()) { planShownFor = asked; planChecked(state, count, words); } };
   const quiet = () => auto && saidCount !== saidAt;
   planChecking();
   try { return await checkPlan(sent, latest, settle, auto, quiet); } catch (error) {
