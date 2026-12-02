@@ -363,7 +363,6 @@ function factLines(data) {
 async function loadScheme() {
   const wanted = byId("scheme-pick").value;
   if (!wanted) return;
-  const switching = wanted !== loadedScheme;  // 換讀別份（不是存好之後重讀同一份）
   // 一換方案先作廢預覽、收起表單：讀失敗或還在讀時，不准拿上一份方案預覽過的設定開在這一份上。
   changed();
   schemeId = null;
@@ -372,18 +371,8 @@ async function loadScheme() {
   byId("scheme-facts").hidden = true;
   say("scheme-message", `正在讀方案「${wanted}」…`);
   const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(wanted)}`);
-  // 換讀別份讀不成：天雲那一塊也收起來（留著上一份的格子給人改，會默默存回上一份）。存好之後重讀同一份失敗不收：
-  // 排在後面的改動照樣要存回這一份，收起來會把它們丟掉（12-02 Fable 審查第 1 條）。
-  if (byId("scheme-pick").value !== wanted) {
-    say("scheme-message", "讀的時候下拉換過了，請再按「讀這份方案」", true);
-    if (switching) window.loadSearchCloud?.();
-    return;
-  }
-  if (!reply.ok) {
-    say("scheme-message", reply.body.error, true); loadedScheme = null;
-    if (switching) window.loadSearchCloud?.();
-    return;
-  }
+  if (byId("scheme-pick").value !== wanted) { say("scheme-message", "讀的時候下拉換過了，請再按「讀這份方案」", true); return; }
+  if (!reply.ok) { say("scheme-message", reply.body.error, true); loadedScheme = null; return; }
   facts = reply.body;
   schemeId = wanted;
   say("scheme-message", `已讀方案「${schemeId}」`);
