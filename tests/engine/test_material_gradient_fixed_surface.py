@@ -51,7 +51,7 @@ def _problem(fixed: dict[str, str] | None = None) -> run.GradientProblem:
     context = rounds.TemplateContext(settings, _presets(), kept, factory, fixed_surfaces=fixed)
     header = _header(designs, settings).model_copy(update={"score_constants": SYNTHETIC_SCORES})
     return run.GradientProblem(designs, settings, factory(designs), header,
-                               {wall: kept[wall.wall_name()] for wall in Wall.all()}, context)
+                               {wall: kept[wall.wall_name()] for wall in Wall.all()}, context, rebuilt_id=_project().gradient_id)
 
 
 

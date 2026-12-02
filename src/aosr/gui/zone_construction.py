@@ -2,23 +2,26 @@
 from __future__ import annotations
 
 import json
-import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Literal, Protocol, TypeVar
 
 from pydantic import ValidationError
 
+from aosr.config.capabilities import CapabilityTable, load_capabilities
+from aosr.config.directivity_defaults import DirectivityDefaults
+from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Room
-from aosr.gui.labels import WALLS
-from aosr.gui.problem_text import plain_problems
+from aosr.gui.problem_text import plain_problem, plain_problems
 from aosr.gui.zone_design import NAME
-from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, overlapping_zones
+from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, overlapping_zones
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MountedOnWall, SurfaceMaterial
+from aosr.physics.report_surfaces import OLD_WALL_FIELD, ZONE_WALL_FIELD
+from aosr.physics.report_validation import FieldValueError, _wall_numbers
 from aosr.reporting.scheme import Scheme
-from aosr.reporting.validation import SchemeProblem
+from aosr.reporting.validation import SchemeProblem, SchemeValidationError
 
 Bounds = tuple[tuple[float, float], tuple[float, float]]
 
@@ -27,7 +30,6 @@ Bounds = tuple[tuple[float, float], tuple[float, float]]
 class OriginalProblem:
     reason: str
     status: int = 400
-    error: str = ""
 
 
 @dataclass(frozen=True)
@@ -44,19 +46,76 @@ OriginalReader = Callable[[str], ComparisonWalls]
 _Walls = TypeVar("_Walls", OriginalWalls, OriginalWalls | ImpedanceWalls)
 
 
+def validate_original_walls(scheme: Scheme, *, capabilities: CapabilityTable | None = None) -> None:
+    """分區由方案模型驗過；六面數字沿用報表的阻抗與散射驗證，只看原方案的牆。"""
+    scene = scheme.scene
+    if scene.impedance_pa_s_per_m_by_wall is None and scene.scattering_by_wall is None:
+        return
+    table = capabilities if capabilities is not None else load_capabilities(config_path("capabilities.toml"))
+    for field, numbers, scattering in ((OLD_WALL_FIELD, scene.impedance_pa_s_per_m_by_wall, False),
+                                       ("scattering_by_wall", scene.scattering_by_wall, True)):
+        if numbers is None:
+            continue
+        try:
+            _wall_numbers(numbers, where=field, allow_zero=scattering, table=table)
+        except ValueError as exc:
+            path = exc.field if isinstance(exc, FieldValueError) else field
+            message = "Field required" if path != field and path.removeprefix(f"{field}.") not in numbers else str(exc)
+            fields, reason = plain_problem(SchemeProblem(f"scene.{path}", message), scheme)
+            label = "、".join(fields) + ("係數" if scattering else "")
+            raise BaselineRefused(f"原方案「{scheme.scheme_id}」讀不進來：{label}：{reason}") from exc
+
+
 def comparison_walls(scheme: Scheme) -> OriginalWalls | ImpedanceWalls:
+    validate_original_walls(scheme)
     zones = scheme.scene.surface_zones_by_wall
     if zones is None:
-        numbers = scheme.scene.impedance_pa_s_per_m_by_wall or {}
-        if numbers.keys() != WALLS.keys() or not all(math.isfinite(value) and value > 0 for value in numbers.values()):
-            raise BaselineRefused(f"原方案「{scheme.scheme_id}」讀不進來：六面牆各要填一個大於零的有限阻抗")
-        return ImpedanceWalls(scheme.scene.room_m, numbers)
+        return ImpedanceWalls(scheme.scene.room_m, scheme.scene.impedance_pa_s_per_m_by_wall or {})
     return OriginalWalls(scheme.scheme_id, scheme.scene.room_m, zones)
+
+
+class _WallConverter(Protocol):
+    def __call__(self, original: Scheme, design: Scheme, *, capabilities: CapabilityTable,
+                 directivity: DirectivityDefaults) -> OriginalWalls: ...
+
+
+def resolve_original_walls(original: Scheme, design: Scheme, *, capabilities: CapabilityTable,
+                           directivity: DirectivityDefaults, convert: _WallConverter = original_walls) -> OriginalWalls:
+    """用設計的場景與擺位驗原牆，保留原方案的房間尺寸供鋪牆前比對。"""
+    validate_original_walls(original, capabilities=capabilities)
+    scene = design.scene.model_copy(update={"room_m": original.scene.room_m,
+                                           OLD_WALL_FIELD: original.scene.impedance_pa_s_per_m_by_wall,
+                                           ZONE_WALL_FIELD: original.scene.surface_zones_by_wall,
+                                           "scattering_by_wall": original.scene.scattering_by_wall})
+    placed = design.model_copy(update={"scene": scene, "scheme_id": original.scheme_id})
+    try:
+        return convert(placed, design, capabilities=capabilities, directivity=directivity)
+    except BaselineRefused as exc:
+        cause = exc.__cause__
+        if isinstance(cause, SchemeValidationError):
+            problems = cause.problems
+        elif isinstance(cause, ValidationError):
+            problems = _model_problems(cause)
+        else:
+            raise
+        reasons = _problem_text(problems, placed)
+        raise BaselineRefused(f"原方案「{original.scheme_id}」的牆放進設計的擺位過不了檢查：{reasons}") from exc
+    except ValueError as exc:
+        raise BaselineRefused(str(exc).partition("\n")[0]) from exc
+
+
+def _model_problems(exc: ValidationError) -> tuple[SchemeProblem, ...]:
+    return tuple(SchemeProblem(".".join(map(str, error["loc"])), error["msg"].removeprefix("Value error, "))
+                 for error in exc.errors(include_input=False))
+
+
+def _problem_text(problems: Sequence[SchemeProblem], document: object) -> str:
+    return "、".join(str(row["text"]) for row in plain_problems(problems, document))
 
 
 def read_original(data_dir: Path, name: str, lock: AbstractContextManager[object],
                   resolve: Callable[[Scheme], _Walls]) -> _Walls | OriginalProblem:
-    """只有整份原方案通過驗證，才能用它的牆辨認構造。"""
+    """讀出原方案檔，檔案缺席與讀取失敗各帶原因。"""
     if not NAME.fullmatch(name):
         return OriginalProblem("原方案代號只收英數字、底線與連字號")
     try:
@@ -66,21 +125,24 @@ def read_original(data_dir: Path, name: str, lock: AbstractContextManager[object
         return OriginalProblem(f"指的原方案「{name}」不在了；在上面「原方案」重選", 404)
     except OSError:
         return OriginalProblem(f"原方案「{name}」讀不進來")
+    return read_original_document(document, name, resolve)
+
+
+def read_original_document(document: bytes, name: str, resolve: Callable[[Scheme], _Walls]) -> _Walls | OriginalProblem:
+    """將讀到的原方案驗成方案模型，再取原牆或回覆中文原因。"""
     try:
         scheme = Scheme.model_validate_json(document)
     except ValidationError as exc:
         try:
             fields = json.loads(document)
         except (ValueError, UnicodeError):
-            return OriginalProblem(f"原方案「{name}」讀不進來：檔案格式不對", error=str(exc).splitlines()[0])
-        problems = [SchemeProblem(".".join(map(str, error["loc"])), error["msg"].removeprefix("Value error, "))
-                    for error in exc.errors(include_input=False)]
-        reasons = "、".join(str(row["text"]) for row in plain_problems(problems, fields))
-        return OriginalProblem(f"原方案「{name}」讀不進來：{reasons}", error=str(exc).splitlines()[0])
+            return OriginalProblem(f"原方案「{name}」讀不進來：檔案格式不對")
+        reasons = _problem_text(_model_problems(exc), fields)
+        return OriginalProblem(f"原方案「{name}」讀不進來：{reasons}")
     try:
         return resolve(scheme)
     except BaselineRefused as exc:
-        return OriginalProblem(str(exc), error=str(exc).partition("\n")[0])
+        return OriginalProblem(str(exc))
 
 
 def matching_construction(material: ComparisonMaterial, standalone: Mapping[str, object]) -> str | None:

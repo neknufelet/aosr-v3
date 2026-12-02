@@ -33,6 +33,7 @@ from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._material_gradient_zones_case import scheme
 from tests.engine._zone_rom_case import SETTINGS
+from tests.engine.test_material_gradient_mount import _project
 from tests.engine.test_material_gradient import DIFFERENCE_STEP, _gradient_settings, _settings, _numpy_score
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
@@ -97,7 +98,6 @@ def _identities(model: reduced.ReducedModel, designs: tuple[gradient.SurfaceDesi
 def _saved_result_report(directory: Path, base: Scheme, problem: run.GradientProblem) -> None:
     from aosr.config.paths import config_path
     from aosr.gradient.report import render_report
-    from tests.engine.test_material_gradient_mount import _project
 
     scheme_path = directory / "scheme.json"
     scheme_path.write_text(base.model_dump_json(), encoding="utf-8")
@@ -207,7 +207,7 @@ def _problem(model: reduced.ReducedModel) -> run.GradientProblem:
     header = six_header_for(model, designs, settings, objective_constants=constants)
     fixed_patches = expanded_fixed_surfaces(fixed, tuple(d.surface_id for d in designs))
     context = TemplateContext(settings, run.presets_table(), named_materials(kept), objective_for, "rigid", fixed_patches)
-    return run.GradientProblem(designs, settings, objective, header, kept, context)
+    return run.GradientProblem(designs, settings, objective, header, kept, context, rebuilt_id=_project().gradient_id)
 
 
 def _chain(model: reduced.ReducedModel, problem: run.GradientProblem) -> list[float]:

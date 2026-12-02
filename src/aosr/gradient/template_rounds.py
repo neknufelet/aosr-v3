@@ -8,8 +8,8 @@
 （同步數）。重調是全部面的空腔一起走（決策紙「決定」第 3 條：所有牆的空腔做有限步數的梯度重調、基準同步數），
 換過去那面若沒有空腔變數（24K、96K 的樣板沒有空氣層；「不貼」沒有變數），它本身沒有可重調的變數，
 重調照步數走其他面的空腔（整房都沒有空腔時是同一點重複求值）。改善＝基準重調後的值減候選重調後的值，最好的「超過」``[candidates].improvement_threshold``
-才接受、交出它重調後的配置與 θ；都沒超過就交出重調後的基準、停在 :data:`TEMPLATE_STOP_NO_IMPROVEMENT`（字面照老闆的話：
-只說在本輪已確認的單牆候選與預算內沒找到，不說排除了單牆換樣板，也沒涵蓋兩面一起換）。
+才接受、交出它重調後的配置與 θ；都沒超過就交出重調後的基準。停止字樣字面照老闆的話、只說在本輪已確認的候選與預算內
+沒找到，不說排除了換樣板：空表寫「單牆候選」（2026-10-28），有綁定表寫「換樣板候選」（老闆 2026-12-03 回「對，用換樣板候選」）。
 
 不同配置是不同的設計清單、不同的目標函式：每個（面, 目標）用 ``TemplateContext.objective_for`` 重建一份
 ``chain_objective``，編譯版掛在那份目標函式自己身上（``compiled_evaluator``），配置之間不共用快取、不會撞；
@@ -48,15 +48,16 @@ from aosr.gradient.material_gradient import objective_reading, estimable, Unesti
 
 TEMPLATE_STOP_NO_ALTERNATIVES: Final = "沒有可換的樣板"
 TEMPLATE_STOP_NO_IMPROVEMENT: Final = "在本輪已確認的單牆候選與計算預算內，未找到超過改善門檻的方案"
+TEMPLATE_STOP_NO_IMPROVEMENT_TIED: Final = "在本輪已確認的換樣板候選與計算預算內，未找到超過改善門檻的方案"
 TEMPLATE_STOP_MAX_EVALUATIONS: Final = "換樣板求值到上限"
 TEMPLATE_STOP_MAX_ROUNDS: Final = "換樣板輪數到上限"
 TEMPLATE_STOP_MAX_SECONDS: Final = "換樣板總時間到上限"
 TemplateStopReason = Literal[
     "沒有可換的樣板", "在本輪已確認的單牆候選與計算預算內，未找到超過改善門檻的方案", "換樣板求值到上限",
-    "換樣板輪數到上限", "換樣板總時間到上限"]
+    "換樣板輪數到上限", "換樣板總時間到上限", "在本輪已確認的換樣板候選與計算預算內，未找到超過改善門檻的方案"]
 TEMPLATE_STOP_REASONS: Final[tuple[TemplateStopReason, ...]] = (
     TEMPLATE_STOP_NO_ALTERNATIVES, TEMPLATE_STOP_NO_IMPROVEMENT, TEMPLATE_STOP_MAX_EVALUATIONS,
-    TEMPLATE_STOP_MAX_ROUNDS, TEMPLATE_STOP_MAX_SECONDS)
+    TEMPLATE_STOP_MAX_ROUNDS, TEMPLATE_STOP_MAX_SECONDS, TEMPLATE_STOP_NO_IMPROVEMENT_TIED)
 CANDIDATE_SEPARATOR: Final = "->"
 
 Surfaces = tuple[tuple[str, str | None], ...]
@@ -359,7 +360,7 @@ def template_round(objective: ChainObjective, point: TemplatePoint, context: Tem
 
     ``objective`` 是 ``point`` 那個配置的目標函式。沒有可換的就不開、記 :data:`TEMPLATE_STOP_NO_ALTERNATIVES`；
     最壞求值數（:func:`template_round_bound`）大於 ``budget_left`` 就不開、不求值，記 :data:`TEMPLATE_STOP_MAX_EVALUATIONS`。
-    最好的候選改善「超過」門檻才接受；都沒超過交出重調後的基準、記 :data:`TEMPLATE_STOP_NO_IMPROVEMENT`。
+    最好的候選改善「超過」門檻才接受；都沒超過交出重調後的基準，停止字樣依綁定表記候選的範圍。
     """
     if isinstance(budget_left, bool) or budget_left < 0:
         raise ValueError("剩下的求值次數必須是非負整數")
@@ -404,6 +405,7 @@ def template_round(objective: ChainObjective, point: TemplatePoint, context: Tem
     if isinstance(objective, (SinglePrecisionObjective, SixCategorySinglePrecisionObjective)):
         # 淘汰目標不必隨帳本數值活到下一輪；勝出者由 accepted 與 objective 繼續持有。
         retuned = [item if item is accepted else item._replace(objective=None) for item in retuned]
+    no_improvement: TemplateStopReason = TEMPLATE_STOP_NO_IMPROVEMENT_TIED if context.ties else TEMPLATE_STOP_NO_IMPROVEMENT
     return TemplateRoundResult(True, bound, scores, baseline, tuple(retuned), accepted, chosen, chosen_objective,
                                evaluations, time.perf_counter() - clock,
-                               None if accepted is not None else TEMPLATE_STOP_NO_IMPROVEMENT)
+                               None if accepted is not None else no_improvement)

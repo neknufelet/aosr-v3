@@ -26,6 +26,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 import jax
 import jax.numpy as jnp
@@ -40,6 +41,7 @@ from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import material_gradient_loop as loop
 from aosr.gradient import run
 from aosr.gradient import template_rounds as rounds
+from aosr.gradient import worker
 from aosr.gradient.boundary import BoundaryKey, named_materials, partition_identity, patch_key
 from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
@@ -173,7 +175,7 @@ def problem(kind: str, ties: Ties = ()) -> run.GradientProblem:
     context = rounds.TemplateContext(setting, run.presets_table(), named_materials(kept), factory,
                                      fixed_surfaces=expanded_fixed_surfaces(FIXED, NAMES), max_depths={}, ties=ties)
     wide: dict[BoundaryKey, SurfaceMaterial] = {key: material for key, material in kept.items()}
-    return run.GradientProblem(made, setting, factory(made), header(ties), wide, context)
+    return run.GradientProblem(made, setting, factory(made), header(ties), wide, context, rebuilt_id=identity(ties))
 
 
 def _search(folder: Path, case: run.GradientProblem, ties: Ties) -> None:
@@ -198,9 +200,14 @@ def _cut(source: Path, target: Path, keep: Callable[[list[Record]], int], file: 
 
 
 def _resume(folder: Path, case: run.GradientProblem) -> None:
-    run._resume(case, folder / run.LEDGER_FILE, None)
-    run._template_segment(case, folder, None)
-    run.write_result(folder, case)
+    with patch.object(run, "load_problem", return_value=case):
+        run.resume_search(folder, should_stop=None)
+
+
+def _broken_worker(folder: Path) -> int:
+    """合成目標代替方案與替身，接續、工作行程入口和離開碼沿用產品程式。"""
+    with patch.object(run, "load_problem", return_value=problem("bowl", TIES)):
+        return worker.main([str(folder), "resume"])
 
 
 def _after_first_decision(phase: str) -> Callable[[list[Record]], int]:
@@ -273,6 +280,8 @@ def _presnap(directory: Path, case: run.GradientProblem) -> Record:
 
 def main(argv: list[str]) -> int:
     directory, parts = Path(argv[0]), argv[1:]
+    if parts == ["broken-worker"]:
+        return _broken_worker(directory)
     for module in (gradient_search, loop, rounds, run):
         setattr(module, "time", _Clock)
     output: Record = {}

@@ -152,7 +152,8 @@ def worker_case(directory: Path, phase: str) -> dict[str,object]:
     def objective(theta: jax.Array) -> tuple[jax.Array,g.ObjectiveAux]:
         value = 4.+(jnp.sqrt(jnp.sum((theta-initial)**2)) if phase=='gradient' else jnp.sqrt(jnp.sum(theta-initial)) if phase=='gradient_inf' else jnp.sum(theta*0.))
         return value,aux(value,jnp.asarray(phase!='start'))
-    problem = run.GradientProblem(designs,settings,objective,synthetic_header(designs,settings),{},_context())
+    problem = run.GradientProblem(designs,settings,objective,synthetic_header(designs,settings),{},_context(),
+                                  rebuilt_id=project.gradient_id)
     output = io.StringIO()
     codes=[]
     with patch.object(run,'load_problem',return_value=problem),contextlib.redirect_stderr(output):
