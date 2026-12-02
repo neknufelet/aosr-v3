@@ -127,7 +127,7 @@
   "coverage": [
     {
       "cavity_m": [
-        0.0,
+        0.001,
         0.25
       ],
       "id": "glass_wool_48k",
@@ -178,7 +178,7 @@
     },
     {
       "cavity_m": [
-        0.0,
+        0.001,
         0.1
       ],
       "id": "pin_family_true",
