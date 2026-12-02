@@ -323,6 +323,11 @@ def _place_problems(room: Room, wall: str, entries: Sequence[Mapping[str, object
             continue
         box = Box(id=key, u_m=u, v_m=v)
         found = zones.setdefault(key, [])
+        if key == WHOLE_WALL_KEY:
+            # 介面與搜尋計畫拿代號 whole_wall 當「整面」：矩形叫這個名字，它一區的上限會套到整面、預覽也找不到它
+            # （Astra 往前補審 #1185 r1-4、r2-N1：只給一區 0.16 m，計畫把四區都限成 0.16 m）。
+            found.append(Problem(code="reserved_key", level="red",
+                                 text=f"代號 {WHOLE_WALL_KEY} 留給整面一區，矩形分區請換一個代號（重切這一面會重新命名）"))
         if not (-EDGE_MERGE_TOL <= u[0] < u[1] <= width + EDGE_MERGE_TOL and -EDGE_MERGE_TOL <= v[0] < v[1] <= height + EDGE_MERGE_TOL):
             found.append(Problem(code="outside", level="red",
                                  text=f"超出牆面（牆現在寬 {width:g}、高 {height:g} 公尺）"))
@@ -414,6 +419,13 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
     if cap is None:
         return []
     depth = added_depth(material) if isinstance(material, MountedOnWall) else None
+    if (depth is not None and construction is not None and construction.under_counts
+            and isinstance(material, MountedOnWall) and isinstance(material.wall, Assembly)):
+        total = math.fsum(float(getattr(layer, "thickness_m", 0.0)) for layer in (*material.wall.layers, *material.layers))
+        if total > cap.value_m + EDGE_MERGE_TOL:
+            return [Problem(code="depth_over", level="red",
+                            text=f"貼上去總深 {total:g} 公尺（連背後之前選上去的那一塊），超過深度上限 {cap.words()}")]
+        return []
     if depth is None:
         if construction is not None:
             # 有選料紀錄或已比出跟原牆不同，直接量方案裡保存的實物。
@@ -719,9 +731,10 @@ class _ZoneCatalog:
                      material: ComparisonMaterial, setting: ZoneDesign | None,
                      lines: list[Problem]) -> ConstructionPick | None:
         recorded = setting.picked_entry if setting else None
-        if isinstance(material, MeasuredImpedance) and recorded is None and self.original_id:
-            # 實測表正常選上去不記選料代號：材料庫那一筆刪掉之後就認不出是選上去的。指了原方案、比得出跟原牆不同，
-            # 就是換過的，照方案裡存的底構造量深度（Astra 補審 #1285 第 2 條：修前降成提醒，超深的方案放行）。
+        if isinstance(material, (MeasuredImpedance, ConstantImpedance)) and recorded is None and self.original_id:
+            # 實測表與固定阻抗正常選上去不記選料代號：材料庫那一筆刪掉之後就認不出是選上去的。指了原方案、比得出跟原牆
+            # 不同，就是換過的，照方案裡存的量深度（Astra 補審 #1285 第 2 條；固定阻抗是再審 #1472 r1-2：修前降成提醒，
+            # 超深的方案放行；固定阻抗看不出厚度，照「看不出多深」擋）。
             comparison = different_from_original(self.original, room, wall, key, _zone_bounds(room, wall, entry), material)
             return ConstructionPick(None, comparison) if comparison.state == "picked" else None
         if not isinstance(material, Assembly) and recorded is None:
