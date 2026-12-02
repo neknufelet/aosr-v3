@@ -118,9 +118,9 @@ function settledSetting(setting, kept) {
     setting = {...setting};
     delete setting.picked_entry;
   }
-  if (setting.mode !== "search" && ("backing_entry" in setting || "backing_wall" in setting)) {  // 背後只給最佳化材料的區（#1330）
+  if (setting.mode !== "search" && ("backing_entry" in setting || "backing_wall" in setting || "backing_scattering" in setting)) {  // 背後只給最佳化材料的區（#1330）
     setting = {...setting};
-    delete setting.backing_entry; delete setting.backing_wall;
+    delete setting.backing_entry; delete setting.backing_wall; delete setting.backing_scattering;
   }
   if (setting.allowed) {
     const allowed = keepReferenceOut(setting.allowed, kept);
@@ -304,7 +304,9 @@ const LEAVE_WAIT_MS = 10000;
 async function leaveForSearch(url) {
   const stayed = await new Promise(resolve => {
     window.addEventListener("pageshow", () => resolve(false), {once: true});
-    setTimeout(() => resolve(true), LEAVE_WAIT_MS);
+    // 等太久：先把還在路上的跳頁取消，才放開鎖讓人接著改；不取消的話慢到的搜尋頁仍會把頁面帶走，
+    // 搜尋讀到的是先前存的那一份（Astra 補審 #1196-2）。
+    setTimeout(() => { window.stop(); resolve(true); }, LEAVE_WAIT_MS);
     window.location.href = url;
   });
   if (stayed) searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「開始挑材料」", "notice", false);

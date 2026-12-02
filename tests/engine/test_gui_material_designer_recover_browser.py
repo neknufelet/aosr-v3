@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from playwright.sync_api import Browser, Route, expect
+from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._construction_gui_server import real_server
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_material_designer_browser import _add, _save, _stored
+from tests.engine.test_gui_material_designer_browser import _add, _save, _saving_done, _stored
 
 
 def test_lost_create_response_updates_same_entry_after_rename(tmp_path: Path, browser: Browser) -> None:
@@ -21,6 +21,7 @@ def test_lost_create_response_updates_same_entry_after_rename(tmp_path: Path, br
             route.abort()
         page.route("**/api/materials/*", lose_reply, times=1)
         page.locator("#save").click()
+        _saving_done(page)
         expect(page.locator("#save-message")).not_to_be_empty()
         first, = _stored(page, base)
         page.locator("#name").fill("斷線後改名")
@@ -45,6 +46,7 @@ def test_a_recovered_create_renamed_after_another_tab_changed_it_is_refused(tmp_
 
         page.route("**/api/materials/*", lose_reply, times=1)
         page.locator("#save").click()
+        _saving_done(page)
         expect(page.locator("#save-message")).not_to_be_empty()
         first, = _stored(page, base)
         newer = dict(_stored(page, base)[first], label="另一分頁改的")
@@ -61,6 +63,7 @@ def test_a_recovered_create_renamed_after_another_tab_changed_it_is_refused(tmp_
         page.route("**/api/materials", change_after_the_check, times=1)
         page.locator("#name").fill("斷線後改名")
         page.locator("#save").click()
+        _saving_done(page)
         expect(page.locator("#save-message")).to_contain_text("在別的分頁改過或刪掉了")
         entries = _stored(page, base)
         if elsewhere == "saved":

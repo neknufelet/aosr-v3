@@ -605,6 +605,8 @@ async function pick(next, toggled = null) {
   const added = [];
   for (const id of next) {
     const other = partner(id);
+    // 鏡像對面是門窗、這一區不是（Astra 補審 #1272-2）：不當夥伴加進來，不然「選整面」扣掉的門又被加回、套用時改掉門。
+    if (other && view.byId.has(other) && Boolean(view.byId.get(other).opening) !== Boolean(view.byId.get(id)?.opening)) continue;
     if (other && view.byId.has(other) && !next.includes(other) && !added.includes(other)) added.push(other);
   }
   next = [...next, ...added];
@@ -794,7 +796,8 @@ async function applyMethod(items, method, written = () => {}) {
     ? {wall: item.wall, zone: item.key, choice: "fixed", material_id: method.materialId}
     : behind(item) ? {wall: item.wall, zone: item.key, choice: "backing", material_id: behind(item),
       ...(behind(item) === zoneSetting(item.wall, item.key).backing_entry ? {keep_backing: true} : {})} : {wall: item.wall, zone: item.key, choice: "original"}),
-  ...(zoneSetting(item.wall, item.key).backing_wall ? {backing_wall: zoneSetting(item.wall, item.key).backing_wall} : {})}));
+  ...(zoneSetting(item.wall, item.key).backing_wall ? {backing_wall: zoneSetting(item.wall, item.key).backing_wall} : {}),
+  ...(zoneSetting(item.wall, item.key).backing_scattering ? {backing_scattering: zoneSetting(item.wall, item.key).backing_scattering} : {})}));
   let results = [];
   if (changes.length) {
     const document_ = wallDocument();
@@ -835,6 +838,9 @@ async function applyMethod(items, method, written = () => {}) {
   // 選的跟那一區原牆一模一樣（伺服器回 same_as_original，做法變成不貼）：回話照舊做法表當年那一句（sameAsOriginalWords）講，不說成改成指定材料
   // （#1265 單元 3 之二第 E 條：回話跟存下來的要對得上）。
   const same = items.filter((item, index) => method.mode === "fixed" && results[index]?.same_as_original);
+  // 看不出原牆、那一塊又是之前選上去的裸構造（伺服器回了選料代號）：交給搜尋會把它當成牆、在前面再加層，深度上限量不到它，
+  // 這一區不改（做法與紀錄留著），上面那句點名（第 4 包複審 H2）。門那種直接取代牆面的沒有紀錄，照舊當背後的牆。
+  const pickedBlock = index => method.mode === "search" && results[index]?.origin === "unknown" && Boolean(results[index]?.picked_entry);
   // 「選的跟原本一樣」那一區自己寫為什麼（第 2 段右欄那一區底下，#1265 單元 3 之二第二趟）：這一次選到一樣的記下選的那一筆，
   // 其餘這一次改到的區拿掉（再改做法、選別的就不寫）。
   items.forEach((item, index) => {
@@ -847,21 +853,27 @@ async function applyMethod(items, method, written = () => {}) {
       return;
     }
     if (method.mode === "keep_original" && results[index]?.origin === "unknown") return;
+    if (pickedBlock(index)) return;
     setZoneSetting(item.wall, item.key, settingAfter(item, method, results[index]));
     if (same.includes(item)) rememberSameAsOriginal(item.wall, item.key, libraryEntry(method.materialId).label);
     else zoneSameAsOriginal.delete(item.id);
   });
   const what = method.mode === "fixed" && method.materialId ? vprWords(`${ZONE_MODE_WORDS.fixed}：${libraryEntry(method.materialId).label}`) : ZONE_MODE_WORDS[method.mode];
-  const pickedNotes = new Set(results.filter(change => change.picked_entry || change.backing_entry ||
+  const pickedNotes = new Set(results.filter((change, index) => !pickedBlock(index)).filter(change => change.picked_entry || change.backing_entry ||
     (method.mode === "keep_original" && change.origin === "original_scheme")).map(change => change.note));
   const unrestored = results.flatMap((change, index) => {
     if (changes[index].choice !== "original" || change.origin !== "unknown") return [];
     const item = items[index];
     const material = item.entry ? `「${item.entry.label}」` : "目前材料";
+    if (pickedBlock(index)) {
+      return [`${zoneWhereText(item)}：${material}是之前選上去的，看不出${faceWord(item.wall)}；交給最佳化會把它當成${faceWord(item.wall)}、` +
+        `深度上限量不到它，這一區沒改。要交給最佳化，請在上面「原方案」選切之前那一份方案`];
+    }
     const backing = method.mode === "search" ? `。把${material}當作最佳化時背後的${faceWord(item.wall)}` : "";
     return [`${zoneWhereText(item)}：${change.note}${backing}`];
   });
-  const changed = items.length - same.length - (method.mode === "keep_original" ? unrestored.length : 0);
+  const changed = items.length - same.length - (method.mode === "keep_original" ? unrestored.length : 0) -
+    items.filter((item, index) => pickedBlock(index)).length;
   zoneNote([...(preserve ? ["已套用最深設定，各區保留目前的做法"] : changed ? [`${changed} 區改成「${what}」`] : []), ...same.map(item => sameAsOriginalWords(item.wall, item.key)), ...pickedNotes, ...unrestored].join(" "), unrestored.length ? "notice" : "ok");
   markUnsaved();
   written();
@@ -878,12 +890,14 @@ function settingAfter(item, method, change) {
   delete next.allowed;
   if (change) {
     if (change.picked_entry) next.picked_entry = change.picked_entry; else delete next.picked_entry;
-    // 背後（#1330）：伺服器回了就照記（哪一筆、換之前的原牆），沒回就是背後放原牆了，兩格一起拿掉。
-    if (change.backing_entry) { next.backing_entry = change.backing_entry; next.backing_wall = change.backing_wall; }
-    else { delete next.backing_entry; delete next.backing_wall; }
+    // 背後（#1330）：伺服器回了就照記（哪一筆、換之前的原牆與散射），沒回就是背後放原牆了，幾格一起拿掉。
+    if (change.backing_entry) {
+      next.backing_entry = change.backing_entry; next.backing_wall = change.backing_wall;
+      if (change.backing_scattering) next.backing_scattering = change.backing_scattering; else delete next.backing_scattering;
+    } else { delete next.backing_entry; delete next.backing_wall; delete next.backing_scattering; }
   }
   if (method.mode === "fixed" && change?.same_as_original) next.mode = "keep_original";
-  if (next.mode !== "search") { delete next.backing_entry; delete next.backing_wall; }  // 背後只給最佳化材料的區
+  if (next.mode !== "search") { delete next.backing_entry; delete next.backing_wall; delete next.backing_scattering; }  // 背後只給最佳化材料的區
   if (method.mode === "search" && !method.lists) next.allowed = listForWall(item.wall, method.allowed);
   if (method.mode === "search" && method.lists) {
     const list = method.lists.get(item.id);
@@ -1050,15 +1064,24 @@ function plannedBacking(items, method, design) {
     if (!zone) continue;
     if (!method.backing) {
       if (saved.backing_wall) zone.material = saved.backing_wall;
-      delete setting.backing_entry; delete setting.backing_wall;
+      delete setting.backing_entry; delete setting.backing_wall; delete setting.backing_scattering;
     } else {
       setting.backing_entry = method.backing; setting.backing_wall = saved.backing_wall ?? zone.material;
+      if (!saved.backing_wall && zone.scattering) setting.backing_scattering = zone.scattering;
       zone.material = fixedSurface(libraryEntry(method.backing) ?? {}) ?? zone.material;
     }
   }
   return document_;
 }
-async function rangesPass(items, method) {
+// 套用前先重讀材料庫（Astra 補審 #1225-1）：「跟材料頁一樣就不寫」要照材料頁現在的範圍；別的分頁剛改了材料頁，拿這一頁
+// 打開時的那一份比，會把這一區的範圍拿掉、搜尋照新的跑。改了範圍的那幾種材料頁變了：換上新的、這一次不套用，回那一句。
+function movedPages(edits, library) {
+  return [...edits.values()].filter(({entry}) => {
+    const now = library.find(row => row.id === entry.id);
+    return !now || JSON.stringify(pageRange(now)) !== JSON.stringify(pageRange(entry));
+  }).map(({entry}) => `「${shortLabel(entry)}」`);
+}
+async function rangesPass(items, method, edits) {
   const generation = zoneDesignGeneration;
   const design = structuredClone(zoneDesign ?? freshZoneDesign());
   design.zones ??= {};
@@ -1070,9 +1093,14 @@ async function rangesPass(items, method) {
   if (inputBusy) return false;  // 同上（applyMethod）：別人拿著鎖就不搶
   inputBusy = true;
   document.querySelector("main").inert = true; $("zone-page").inert = true;
-  let data;
+  let data, moved = [];
   try {
-    ({data} = await reply(fetch("/api/zone-limits", {method: "POST", headers: {"Content-Type": "application/json"},
+    const read = ++libraryRead, fresh = await fetchZoneLibrary();
+    if (generation !== zoneDesignGeneration || read !== libraryRead) return false;
+    if (fresh.problem) throw new Error(fresh.problem);
+    moved = movedPages(edits, fresh.library);
+    if (moved.length) applyZoneLibrary(fresh);
+    else ({data} = await reply(fetch("/api/zone-limits", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({scheme: scheme_, design})})));
   } catch (error) {
     if (generation === zoneDesignGeneration) zoneNote(`範圍沒檢查成，這次沒有套用：${errorText(error)}`, "notice");
@@ -1082,6 +1110,11 @@ async function rangesPass(items, method) {
     inputBusy = false;
   }
   if (generation !== zoneDesignGeneration) return false;
+  if (moved.length) {
+    renderZoneOverview();
+    zoneNote(`材料頁剛改過${moved.join("")}的範圍，這次沒有套用；格子照現在的重帶了，看過再按一次`, "notice");
+    return false;
+  }
   if (data.status !== "checked") { zoneNote(`範圍沒檢查成，這次沒有套用：${data.message ?? data.error ?? "限制檢查失敗"}`, "notice"); return false; }
   const who = item => items.length > 1 ? `${zoneWhereText(item)}：` : "";
   const red = [...(data.design ?? []).filter(line => line.level === "red").map(line => line.text),
@@ -1130,9 +1163,10 @@ async function applyDraft() {
   const ruled = moved && rule?.mode === "search" && rule.zones.every(item => selected.includes(item.id)) ? rule.zones[0].id : null;
   // 可調範圍（#1199）：改了才寫、只寫選中的區；先交伺服器判一次，紅就不套用（rangesPass）。
   const ticked = panelTicks(items);
-  const ranges = ticked ? plannedRanges(items, ticked.lists, rangeEdits(items, ticked).edits ?? new Map()) : undefined;
+  const edits = ticked ? rangeEdits(items, ticked).edits ?? new Map() : new Map();
+  const ranges = ticked ? plannedRanges(items, ticked.lists, edits) : undefined;
   const method = {mode: "search", lists, depth: draftDepth(items), ranges, backing: draft.backing};
-  if (ranges && !await rangesPass(items, method)) return false;
+  if (ranges && !await rangesPass(items, method, edits)) return false;
   return applyMethod(items, method, () => {
     if (ruled) keptRuleZone = ruled;
     if (moved && lists.get(items[0].id)) zoneLastAllowed = [...lists.get(items[0].id)];

@@ -63,11 +63,13 @@ function errorText(error) {
 function problemLines(problems) {
   return (problems || []).map((problem) => problem.text).join("\n");
 }
+// 公尺的格子按上下鍵一次走 0.1 m（KKT 12-01），直接打兩位小數照收；其他單位（阻抗、散射、層厚、實測表）照舊 any。
+const METRE_FIELD = /^(room-L[xyz]|(speaker|receiver)-.+-[xyz]|cabinet-.+|furniture-.+_m|furniture-cloud-[xyz])$/s;  // s：代號裡有分行字也比得到
 function numberField(id, label, value) {
   const wrap = document.createElement("label");
   wrap.textContent = label;
   const input = document.createElement("input");
-  input.id = id; input.type = "number"; input.step = "any";
+  input.id = id; input.type = "number"; input.step = METRE_FIELD.test(id) ? "0.1" : "any";
   const shown = inputValues[id];
   input.value = shown?.value === value ? shown.text : value;
   input.dataset.originalValue = JSON.stringify(value);
@@ -715,6 +717,9 @@ async function runAutosave(leaving = false) {
           skip.add(target); target = nextFreeName(from, skip);
         }
       }
+      // 沒過的是抄下來那一份；那之後表單又改過（autosavePlanCheck 沒再問，planProblems 可能是更早那一次的原因）：
+      // 不記「沒存成」、不寫舊原因，下一秒照現在這一份再試（審查 #1495 第 1 條）。
+      if (!stored && autosaveMark() !== mark) return;
       if (!stored) { autosaveStuck = planProblems || "圖面檢查沒過"; stuckAt = mark; return; }
       // 方案存好、每一區的做法沒存成（storeScheme 已經在訊息列講了原因）：照「沒存成」算，不每秒重送。
       autosaveStuck = zoneDesignSaved ? "" : $("messages").textContent || "每一區的做法沒存成";
@@ -757,7 +762,7 @@ async function storeScheme(quiet = false) {
   const headers = openedId === null || openedId !== document.scheme_id ? {"If-None-Match": "*"} : {};
   // 圖面檢查連不上也算沒過（#1265 單元 6 第二趟發現 4）：原因寫進訊息列，一樣回 null。
   let passed;
-  try { passed = quiet ? await autosavePlanCheck(document) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
+  try { passed = quiet ? await autosavePlanCheck(taken) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
   if (!passed) return null;
   const saved = await api(`/api/schemes/${encodeURIComponent(document.scheme_id)}`, "PUT", document, headers);
   if (taken.samePage()) {
@@ -989,7 +994,7 @@ function markInputReady() {
 async function storeSchemeAs(name, quiet = false) {
   // 先抄、後等：存成新名字的是那一刻表單上那一份（#1187）。
   const taken = pressedCopy(name);
-  if (!await (quiet ? autosavePlanCheck(taken.document) : refreshPlan(taken.document))) return null;
+  if (!await (quiet ? autosavePlanCheck(taken) : refreshPlan(taken.document))) return null;
   // 方案代號欄只顯示現在開著哪一份：伺服器存好了才換成新名字，存失敗就維持原樣。
   const saved = await api(`/api/schemes/${encodeURIComponent(name)}`, "PUT",
     {...taken.document, scheme_id: name}, {"If-None-Match": "*"});
@@ -1493,18 +1498,27 @@ async function follow(id) {
 let planSeq = 0;
 // 自動存檔存之前的那一次平面圖檢查：只問伺服器收不收，不動畫面（不換頂條判決的序號、不重問限制、不重畫平面圖、不寫訊息列）。
 // 畫面上的判決由改定那一下的自動檢查（refreshPlan）負責；自動存檔要是也走那一條，會把使用者那一次檢查作廢、
-// 重畫正在打字的那一格（雲端 verify 三跑看到的）。沒過才照一般那一條畫出來講原因（同一份沒再改就不再問，見 runAutosave）。
-async function autosavePlanCheck(document) {
+// 重畫正在打字的那一格（雲端 verify 三跑看到的）。沒過才照一般那一條畫出來講原因（同一份沒再改就不再問，見 runAutosave；
+// 頂條已經寫著同一次改動的「沒過」也不再問，見下面）。
+// 照一般那一條＝問表單現況、晚到就丟（不帶 sent）。抄下來之後表單又改過、或換了方案（taken 是 pressedCopy 那一份）：這一份的
+// 「沒過」已經不是畫面上那一份的事，改定那一下自己檢查、自己寫頂條，這裡不再問——照抄的那一份再問一次會搶走最新那一把
+// 序號，改好之後頂條又換回舊的紅字（#1472、#1473 雲端紅：喇叭 x 從 20 改回 1.2，頂條留著「座標超出房間」）。
+async function autosavePlanCheck(taken) {
   const {response} = await reply(fetch("/api/plan", {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(document)}));
+    body: JSON.stringify(taken.document)}));
   if (response.ok) return true;
-  await refreshPlan(document, true);
+  // 頂條已經寫著這一份、這一次改動的「沒過」（改定那一下的自動檢查畫的）：原因都畫好了，不再問一次——再問會把頂條閃回
+  // 「檢查中」（灰）、重問限制再寫回同一句紅字（12-02 #1513 那支合併請求的雲端那一跑，首頁考卷在閃的那一下讀到灰色）。
+  const shown = planVerdict.state === "problem" && planShownFor.scheme === scheme && planShownFor.revision === editRevision;
+  if (taken.sameEdits() && taken.samePage() && !shown) await refreshPlan(undefined, true);
   return false;
 }
+let planShownFor = {scheme: null, revision: -1};  // 頂條平面圖那一半是哪一份方案、第幾次改動時問的
 async function refreshPlan(sent, auto = false) {
-  const turn = ++planSeq, saidAt = saidCount;
+  const turn = ++planSeq, saidAt = saidCount, asked = {scheme, revision: editRevision};
   const latest = () => turn === planSeq;
-  const settle = (state, count, words) => { if (latest()) planChecked(state, count, words); };
+  // 只記問表單現況的那幾次（不帶 sent）：帶 sent 的是按下那一刻抄的那一份，晚到時會改寫 planProblems，不算頂條畫的這一份。
+  const settle = (state, count, words) => { if (latest()) { if (!sent) planShownFor = asked; planChecked(state, count, words); } };
   const quiet = () => auto && saidCount !== saidAt;
   planChecking();
   try { return await checkPlan(sent, latest, settle, auto, quiet); } catch (error) {
