@@ -150,11 +150,6 @@ class TargetLine(BaseModel):
     text: str
 
 
-def surface_of(wall: str, zone: str) -> str:
-    """設計設定的（牆, 區代號）→ 命令列的面片代號：整面一區是牆名，矩形是「牆@區」。"""
-    return wall if zone == WHOLE_WALL_KEY else f"{wall}@{zone}"
-
-
 def zone_of(surface: str) -> tuple[str, str]:
     wall, separator, zone = surface.partition("@")
     return wall, zone if separator else WHOLE_WALL_KEY

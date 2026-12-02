@@ -467,7 +467,8 @@ def project_to_limits(moved: FloatVector, lower: FloatVector, upper: FloatVector
             continue
         if result[thickness_index] + result[cavity_index] <= top:
             continue
-        thickness_low = max(low[thickness_index], top - high[cavity_index])
+        # 厚度下端也用加法判準：空腔上下界相同（範圍把空腔定死）時，相減的捨入會讓下端比上端多一格，把可行的點判成沒有交集。
+        thickness_low = max(low[thickness_index], min(top - high[cavity_index], _largest_part(top, high[cavity_index])))
         # 厚度上端用「加上空腔下界不超過上限的最大厚度」，跟 :func:`is_feasible` 同一條加法判準；直接相減會差一個捨入
         # （0.25 − 0.20 ＝ 0.04999999999999999），把 5 cm 棉＋20 cm 空腔這種剛好貼上限的可行角判成沒有交集（#1224 審查）。
         corner = _largest_part(top, low[cavity_index])
@@ -696,7 +697,8 @@ def _largest_part(max_total: np.floating, other: np.floating) -> np.floating:
     """在 θ 的精度下，加上 ``other`` 不超過總深度上限的最大值（:func:`_depth_room` 只往下找，這裡再往上補到最大）。
 
     往上補的步子從上限那一格的間距起、每次不成就減半，減到 ``part`` 自己那一格的間距為止：步數有上限。
-    逐格 ``nextafter`` 在 ``part`` 接近 0 時（空腔下界等於總深）要走天文數字那麼多格（#1224 補審再審）。"""
+    逐格 ``nextafter`` 在 ``part`` 接近 0 時（空腔下界等於總深）要走天文數字那麼多格（#1224 補審再審）。
+    ``part`` 不是負的時是精確的最大值；負的時可能差一格（呼叫端遇到負的角一律拒收，不靠這一格）。"""
     part = _depth_room(max_total, other)
     step = np.spacing(max_total)
     while step > 0 and step >= abs(np.spacing(part)):

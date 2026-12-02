@@ -837,6 +837,12 @@ def test_a_rectangle_named_whole_wall_keeps_its_range_on_its_own_patch() -> None
     assert plan.ranges == {"x0@whole_wall": {WOOL: ZoneRange(porous_m=(0.1, 0.1))}}
     legal = {item.surface_id: item.legal_thicknesses_m for item in _start_whole_wall_cut(plan, scheme)}
     assert legal["x0@whole_wall"] == (0.1,) and legal["x0@b"] != (0.1,)
+    # 開跑預覽的房間圖跟計畫同一次算：也要照計畫的面片對回去，不准猜成整面牆名而丟 KeyError。
+    from aosr.gui.zone_map import zone_map
+
+    walls = cast(dict[str, list[dict[str, object]]], zone_map(scheme, DesignSettings.model_validate(design), plan, (),
+                                                              frozenset(), {})["walls"])
+    assert [row["key"] for row in walls["x0"]][:2] == ["whole_wall", "b"]
 
 
 def test_a_fixed_rectangle_named_whole_wall_does_not_stop_a_search_elsewhere() -> None:
