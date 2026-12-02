@@ -323,9 +323,9 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
     try:
         settings = _settings(deps, scheme)
         original = _original(deps, settings, scheme)
-        baseline = derive_baseline(scheme, original)
+        baseline = derive_baseline(scheme, original, settings=settings)
     except BaselineRefused as exc:
-        unwrapped = derive_baseline(scheme)
+        unwrapped = derive_baseline(scheme, settings=settings)
         rows = zone_rows(unwrapped, settings, scheme, baseline_known=False, library=library)
         text = str(exc) if isinstance(exc, _OriginalContentRefused) else f"原牆基準推不出來：{exc}"
         return ZoneResultView(zoned=True, rows=rows, notes=(PLACE_NOTE, *library_notes), state="refused",
@@ -355,7 +355,8 @@ def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: 
     if not is_zoned(scheme):
         return None
     try:
-        baseline = derive_baseline(scheme, _original(deps, _settings(deps, scheme), scheme))
+        settings = _settings(deps, scheme)
+        baseline = derive_baseline(scheme, _original(deps, settings, scheme), settings=settings)
     except BaselineRefused:
         return None
     if not baseline.changed:
