@@ -11,6 +11,7 @@ import socketserver
 import subprocess
 import threading
 from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler
 from typing import IO
 from pathlib import Path
 
@@ -22,15 +23,20 @@ from tests.engine._construction_gui_server import real_server
 from tests.engine.test_gui_material_designer_browser import _tuning_sample
 
 
-class _Squatter(socketserver.StreamRequestHandler):
+class _Squatter(BaseHTTPRequestHandler):
     """冒名服務：不管問什麼都回 200 和一份空的材料清單（跟並行的另一份網頁服務一樣，健康檢查分不出來）。"""
 
     def handle(self) -> None:
-        while self.rfile.readline() not in (b"\r\n", b"\n", b""):
-            continue
+        self.raw_requestline = self.rfile.readline()
+        if not self.parse_request():
+            return
         body = json.dumps({"materials": [], "squatter": True}).encode()
-        self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
-                         + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+        self.send_response_only(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
 
 
 def _port_argument(command: list[str]) -> int:
