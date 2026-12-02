@@ -71,7 +71,7 @@ from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import wall_words
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.gui.zone_construction import ComparisonWalls, comparison_walls, read_original
-from aosr.gui.zone_design import NAME, DesignSettings, read_design, write_design
+from aosr.gui.zone_design import NAME, DesignSettings, moved_text, moved_zones, read_design, read_places, write_design
 from aosr.gui import reference_only
 from aosr.gui.zone_result import baseline_warning
 from aosr.gui.zone_limits import DepthTargets
@@ -398,7 +398,12 @@ class GradientJobs:
             # 照位元組讀：CRLF 換行的方案檔，快照也要逐位元組相同（read_text 會把 \r\n 換成 \n，快照雜湊就跟原檔不同）。
             text = path.read_bytes().decode("utf-8")
             design = read_design(self.data_dir, scheme_id)
+            places = read_places(self.data_dir, scheme_id) if design is not None else None
         scheme = checked_scheme(json.loads(text))
+        moved = moved_zones(design, scheme, places) if design is not None else []
+        if moved:
+            # 重新切過區、設計設定還沒跟著重存：舊做法不照名字套到別處那一區（Astra 補審 #1087，第十二批第 16 條）。
+            raise ValueError("設計設定跟方案對不上（" + "；".join(moved_text(*pair) for pair in moved) + "），先在立面圖重存每一區的做法")
         if scheme.scene.low_frequency_axis is None:
             # 方案輸入頁沒有低頻軸這一格，網頁新存的方案是空的；網頁開的搜尋與替身一律用正式擺位搜尋軸（每八度 48 點，
             # 決策紙 shared-search-flow-v1-stage-two-subset.md 第四節），交給命令列的快照也寫上它（#1348）。方案檔本身不改。
@@ -625,7 +630,8 @@ class GradientJobs:
                     raise FileNotFoundError(f"沒有方案「{name}」")
             scheme = checked_scheme(json.loads((schemes / f"{scheme_id}.json").read_text(encoding="utf-8")))
             design = read_design(self.data_dir, scheme_id) or DesignSettings(scheme_id=scheme_id)
-            write_design(self.data_dir, design.model_copy(update={"original_scheme_id": original}), scheme)
+            # 只改原方案這一格：每一區的位置那一份原樣不動，不替沒重看過的做法蓋上現在的切法。
+            write_design(self.data_dir, design.model_copy(update={"original_scheme_id": original}), scheme, stamp=False)
         return {"scheme_id": scheme_id, "original_scheme_id": original}
 
     def preview(self, scheme_id: str, request: GradientRequest) -> dict[str, object]:
