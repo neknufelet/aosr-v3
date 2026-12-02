@@ -104,7 +104,7 @@ def test_size_boxes_sit_in_the_room_group_beside_the_drawing_and_a_new_size_save
         _assert_quiet(watched)
 
 
-@pytest.mark.parametrize("view", VIEWS)
+@pytest.mark.parametrize("view", ("plan-xy", "plan-xz"))
 def test_each_view_button_shows_only_its_drawing(tmp_path: Path, browser: Browser, view: str) -> None:
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -112,21 +112,18 @@ def test_each_view_button_shows_only_its_drawing(tmp_path: Path, browser: Browse
         in_step(page, "#zoom-xz circle").first.wait_for(state="attached")
         expect(in_step(page, "#view-plan-xy")).to_have_attribute("aria-pressed", "true")
         in_step(page, f"#view-{view}").click()
-        for other in VIEWS:
+        for other in ("plan-xy", "plan-xz"):  # 聆聽區放大那兩張不在 01 了（老闆 12-01）
             pressed = "true" if other == view else "false"
             expect(in_step(page, f"#view-{other}")).to_have_attribute("aria-pressed", pressed)
             if other == view:
                 expect(page.locator(f"#{other}")).to_be_visible()
             else:
                 expect(page.locator(f"#{other}")).to_be_hidden()
-        # 露出來的那一張字照樣量得到、不小於 12 像素；圖上的點拿得到焦點，按 Enter 寫出那一點的明細。
+        # 露出來的那一張字照樣量得到、不小於 12 像素；喇叭與座位淡淡畫、按不到也拿不到焦點（01 只設空間，老闆 12-01）。
         sizes = cast(list[float], page.locator(f"#{view}").evaluate(LABEL_PX_JS))
         assert sizes and all(size >= 12 for size in sizes), sizes
         marker = page.locator(f"#{view} g[data-keys]").first
-        marker.focus()
-        expect(marker).to_be_focused()
-        page.keyboard.press("Enter")
-        expect(in_step(page, "#plan-detail")).not_to_be_empty()
+        assert marker.get_attribute("tabindex") is None and marker.get_attribute("pointer-events") == "none"
         _assert_quiet(watched)
 
 
@@ -323,23 +320,21 @@ def test_card_lines_follow_the_coordinates_and_the_posture(tmp_path: Path, brows
         _assert_quiet(watched)
 
 
-@pytest.mark.parametrize("button,area,first", [
-    ("edit-speakers", "speaker-editor", "use-speaker-setup"),
-    ("edit-original", "original-editor", "original-scheme"),
-])
-def test_each_change_button_opens_its_one_editor_with_focus_inside(tmp_path: Path, browser: Browser,
-                                                                    button: str, area: str, first: str) -> None:
+# 01 只剩「＋ 家具」看得到（老闆 12-01：喇叭和座位搬到 02，改喇叭、改造前收起來；家具改在平面圖上直接擺）：
+# 按下去打開選單、焦點落在選單裡第一個能按的那一種，再按一次收起來。
+def test_add_furniture_opens_its_menu_with_focus_inside(tmp_path: Path, browser: Browser) -> None:
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
-        expect(page.locator(f"#{area}")).to_be_hidden()
-        page.locator(f"#{button}").click()
-        expect(page.locator(f"#{button}")).to_have_attribute("aria-expanded", "true")
-        expect(page.locator(f"#{area}")).to_be_visible()
-        expect(page.locator(f"#{first}")).to_be_focused()
-        page.locator(f"#{button}").click()
-        expect(page.locator(f"#{button}")).to_have_attribute("aria-expanded", "false")
-        expect(page.locator(f"#{area}")).to_be_hidden()
+        menu = page.locator("#add-furniture-menu")
+        expect(menu).to_be_hidden()
+        page.locator("#add-furniture").click()
+        expect(page.locator("#add-furniture")).to_have_attribute("aria-expanded", "true")
+        expect(menu).to_be_visible()
+        expect(menu.locator("button:not([disabled])").first).to_be_focused()
+        page.locator("#add-furniture").click()
+        expect(page.locator("#add-furniture")).to_have_attribute("aria-expanded", "false")
+        expect(menu).to_be_hidden()
         _assert_quiet(watched)
 
 

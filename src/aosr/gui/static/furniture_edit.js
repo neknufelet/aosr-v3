@@ -240,7 +240,7 @@ function bind(svg, host) {
       select(group.dataset.furniture);
       drag = {id: picked, mode: "move"};
     } else {
-      // 點到喇叭、座位那幾點交給 plan_drag.js；點空白處取消選取。
+      // 點空白處取消選取（點到喇叭、座位那幾點不算空白）。
       if (!event.target.closest?.("g[data-keys]")) select(null);
       return;
     }

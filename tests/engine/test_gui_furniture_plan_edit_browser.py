@@ -16,6 +16,7 @@ import pytest
 from playwright.sync_api import Browser, Page, expect
 
 from tests.engine._input_page_steps import add_furniture, open_example_scheme, pick_furniture, wait_settled
+from tests.engine._input_step import in_step
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 
 SCREEN = """([u, v]) => {
@@ -29,7 +30,7 @@ def _listening_room(page: Page, url: str, tmp_path: Path) -> None:
     open_example_scheme(page, url, tmp_path, "furnished", new_room=True)
     wait_settled(page)
     with page.expect_response(lambda response: response.url.endswith("/api/input-edit")) as edited:
-        page.locator("#shortcut-listening").click()
+        in_step(page, "#shortcut-listening").click()
     assert edited.value.ok
     wait_settled(page)
 
@@ -239,7 +240,7 @@ def test_room_3d_draws_the_stored_furniture_instead_of_the_default_chair(tmp_pat
         page.locator("#view-room-3d").click()
         bare = cast(int, page.evaluate(LINES))
         with page.expect_response(lambda response: response.url.endswith("/api/input-edit")):
-            page.locator("#shortcut-listening").click()
+            in_step(page, "#shortcut-listening").click()
         wait_settled(page)
         page.wait_for_function("(document.getElementById('plan-xy').querySelectorAll('g[data-furniture]').length === 2)")
         page.locator("#view-room-3d").click()

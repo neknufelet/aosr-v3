@@ -8,6 +8,21 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
 const BOOKSHELF = {width_m: 0.21, depth_m: 0.28, height_m: 0.355, acoustic_center_above_bottom_m: 0.205};
 const DESK_TOP_M = 0.74;
 let yaw = -2.35, pitch = 0.5, drag = null;
+let shown = null, pickedFace = null;  // 上一次畫的每一面（畫面上的外框與遠近）、01 點到的那一面
+
+// 點下去那一點落在哪幾面裡：從房間裡面看得到的是遠的那一面（近的那面是透明的、隔著它看）。
+function inside(point, outline) {
+  let hit = false;
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const [xi, yi] = outline[i], [xj, yj] = outline[j];
+    if ((yi > point[1]) !== (yj > point[1]) && point[0] < (xj - xi) * (point[1] - yi) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
+}
+function faceAt(point) {
+  const hits = (shown?.faces ?? []).filter(face => inside(point, face.outline));
+  return hits.length ? hits.reduce((far, face) => (face.depth > far.depth ? face : far)).wall : null;
+}
 
 function rotate([x, y, z]) {
   const x1 = x * Math.cos(yaw) - y * Math.sin(yaw), y1 = x * Math.sin(yaw) + y * Math.cos(yaw);
@@ -100,7 +115,7 @@ function furnitureLines(item, spec, from) {
   }
   return boxEdges(ring, low, high);
 }
-function inside(ring, [x, y]) {
+function covers(ring, [x, y]) {
   const xs = ring.map(p => p[0]), ys = ring.map(p => p[1]);
   return x >= Math.min(...xs) && x <= Math.max(...xs) && y >= Math.min(...ys) && y <= Math.max(...ys);
 }
@@ -129,7 +144,7 @@ function drawRoom3d() {
   const scale = 0.86 * Math.min(width / (Math.max(...xs) - Math.min(...xs)), height / (Math.max(...ys) - Math.min(...ys)));
   const ox = width / 2 - (Math.max(...xs) + Math.min(...xs)) / 2 * scale, oy = height / 2 + (Math.max(...ys) + Math.min(...ys)) / 2 * scale;
   const at = (point) => { const [u, v] = rotate([point[0] - Lx / 2, point[1] - Ly / 2, point[2] - Lz / 2]); return [ox + u * scale, oy - v * scale]; };
-  const ink = css("--ink", "#e4e5e7"), soft = css("--soft", "#c4c7cb"), faint = css("--line-strong", "#6b6f76");
+  const bright = css("--ink", "#e4e5e7"), soft = css("--soft", "#c4c7cb"), faint = css("--line-strong", "#6b6f76");
   const stroke = (lines, color, widthPx = 1, dash = []) => {
     g.strokeStyle = color; g.lineWidth = widthPx; g.setLineDash(dash);
     g.beginPath();
@@ -147,6 +162,16 @@ function drawRoom3d() {
   // 房間的邊用淡灰細線（設計稿 v45），喇叭、椅子用亮線，房間不搶戲。
   stroke(box.filter(([a, b]) => a !== near && b !== near).map(([a, b]) => [v(a), v(b)]), "#8a8e95");
   stroke(box.filter(([a, b]) => a === near || b === near).map(([a, b]) => [v(a), v(b)]), faint, 1, [4, 3]);
+  // 01 點一面（初始材質那一列跟著框起來）：記下這一次的換算，點到的那一面描亮。
+  const faces = {x0: [[0, 0, 0], [0, Ly, 0], [0, Ly, Lz], [0, 0, Lz]], xL: [[Lx, 0, 0], [Lx, Ly, 0], [Lx, Ly, Lz], [Lx, 0, Lz]],
+    y0: [[0, 0, 0], [Lx, 0, 0], [Lx, 0, Lz], [0, 0, Lz]], yL: [[0, Ly, 0], [Lx, Ly, 0], [Lx, Ly, Lz], [0, Ly, Lz]],
+    floor: [[0, 0, 0], [Lx, 0, 0], [Lx, Ly, 0], [0, Ly, 0]], ceiling: [[0, 0, Lz], [Lx, 0, Lz], [Lx, Ly, Lz], [0, Ly, Lz]]};
+  shown = {faces: Object.entries(faces).map(([wall, corners]) => ({wall, outline: corners.map(at),
+    depth: corners.reduce((sum, corner) => sum + depth(corner), 0) / 4}))};
+  if (pickedFace && faces[pickedFace]) {
+    const ring = faces[pickedFace];
+    stroke(ring.map((corner, index) => [corner, ring[(index + 1) % 4]]), css("--ink", "#e4e5e7"), 1.5);
+  }
   // 牆名寫在每一面的中間，被擋在後面的那兩面才寫（看得到裡面的那幾面）。
   g.font = "12px " + css("--sans", "sans-serif"); g.fillStyle = soft; g.textAlign = "center";
   const label = (text, point) => { const [x, y] = at(point); g.fillText(text, x, y); };
@@ -168,6 +193,8 @@ function drawRoom3d() {
     stroke(edges, soft, 1);
     label("天雲", [bottom[0], bottom[1], bottom[2] - 0.15]);
   }
+  // 01 只看房間：喇叭、椅子、頭照同一套畫法，換成淡線（老闆 12-01：喇叭、座位在 02 設）。
+  const ink = canvas.closest("[data-people=faint]") ? faint : bright;
   const primary = drawn.receiver_set?.points?.find(point => point.role === "primary");
   const seat = primary ? primary.position_m : [Lx * 0.55, Ly / 2, 1.2];
   const setup = drawn.speaker_setup;
@@ -185,14 +212,14 @@ function drawRoom3d() {
   const tables = pieces.filter(item => item.kind === "desk" || item.kind === "coffee_table");
   for (const [id, speaker] of placed) {
     const where = [speaker.x, speaker.y, speaker.z];
-    const onDesk = tables.some(item => inside(item.polygon, where) && Math.abs(cabinetBottom(where, setup) - item.top_m) < 0.02);
+    const onDesk = tables.some(item => covers(item.polygon, where) && Math.abs(cabinetBottom(where, setup) - item.top_m) < 0.02);
     stroke(speakerLines(where, seat, setup, onDesk), ink, 1.2);
     const [x, y] = at([speaker.x, speaker.y, cabinetBottom(where, setup) + (setup?.cabinet || BOOKSHELF).height_m + 0.12]);
     const role = drawn.channel_group?.channels?.find(channel => channel.speaker_id === id)?.role;  // 左右照聲道，不照代號
     g.fillStyle = ink; g.fillText(role === "left" ? "左" : role === "right" ? "右" : id, x, y);
   }
   // 主位坐在沙發或座椅上（平面蓋得到主位）就不另畫椅子；沒有（工作姿勢、沙發擺在別處）畫預設那張椅子。
-  if (!pieces.some(item => (item.kind === "sofa" || item.kind === "chair") && inside(item.polygon, seat))) stroke(chairLines(seat, from), ink, 1.2);
+  if (!pieces.some(item => (item.kind === "sofa" || item.kind === "chair") && covers(item.polygon, seat))) stroke(chairLines(seat, from), ink, 1.2);
   // 主位畫成一顆頭：圓、兩邊耳朵、底下一道肩膀（老闆 11-30：不要靶心）。耳朵就是程式量聲音的那一點的高度。
   const head = headParts(seat, from);
   stroke(head.shoulders, ink, 1.2);
@@ -225,7 +252,17 @@ window.addEventListener("DOMContentLoaded", () => {
     drawRoom3d();
   });
   const stop = event => { if (drag && event.pointerId === drag[4]) drag = null; };
-  canvas.addEventListener("pointerup", stop);
+  // 01 才收點面（喇叭、座位淡淡畫的那一頁）：按下放開沒怎麼動就算點，動了是轉。
+  canvas.addEventListener("pointerup", event => {
+    if (drag && event.pointerId === drag[4] && Math.hypot(event.clientX - drag[0], event.clientY - drag[1]) < 4
+        && canvas.closest("[data-people=faint]")) {
+      const box = canvas.getBoundingClientRect();
+      pickedFace = faceAt([event.clientX - box.left, event.clientY - box.top]);
+      window.dispatchEvent(new CustomEvent("room3d-face", {detail: pickedFace}));
+      drawRoom3d();
+    }
+    stop(event);
+  });
   canvas.addEventListener("pointercancel", stop);
   window.addEventListener("resize", drawRoom3d);
   // 開頁時畫布還藏著（量不到寬度就不畫）：等它真的有大小再畫一次（01 開頁先看 3D）。
