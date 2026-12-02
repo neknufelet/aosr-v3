@@ -10,7 +10,7 @@ from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.plan_zones import plan_wall_of, zone_of
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.physics.report_surfaces import RectangleZone
-from aosr.physics.three_lane_report_plan import PlanRoom, layer_areas
+from aosr.physics.three_lane_report_plan import PlanRoom
 from aosr.physics.zone_fill import wall_size_m
 from aosr.reporting.scheme import Scheme
 
@@ -45,7 +45,7 @@ def _plan_areas(scheme: Scheme) -> dict[tuple[str, str], float]:
     own = set(scene.plan.corner_materials or {})
     room = PlanRoom.of(scene.plan, scene.room_m, scene.surface_zones_by_wall or {})
     found: dict[tuple[str, str], float] = {}
-    for layer, area in layer_areas(room).items():
+    for layer, area in room.layer_areas_m2().items():
         wall = plan_wall_of(layer)
         if wall in CORNERS and wall in own:
             continue

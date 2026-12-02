@@ -18,7 +18,7 @@ from aosr.reporting.compare import compare_results
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.plan_zones import plan_wall_of
 from aosr.physics.report_surfaces import RectangleZone
-from aosr.physics.three_lane_report_plan import PlanRoom, layer_areas
+from aosr.physics.three_lane_report_plan import PlanRoom
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
@@ -197,6 +197,6 @@ def test_a_cut_corner_without_its_own_material_counts_with_its_side_wall() -> No
     cut = Scheme.model_validate(document)
     plan = cut.scene.plan
     assert plan is not None and not plan.corner_materials
-    shell = layer_areas(PlanRoom.of(plan, cut.scene.room_m, cut.scene.surface_zones_by_wall))
+    shell = PlanRoom.of(plan, cut.scene.room_m, cut.scene.surface_zones_by_wall).layer_areas_m2()
     assert any(plan_wall_of(layer) in CORNERS for layer in shell)
     assert sum(zone_areas(cut).values()) == pytest.approx(sum(shell.values()))
