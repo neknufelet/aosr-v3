@@ -189,6 +189,42 @@ def test_the_cloud_line_does_not_say_saved_while_another_edit_is_still_waiting_t
         _clean(page, watched.page_errors + watched.console_errors)
 
 
+def test_a_cloud_edit_made_while_the_page_rereads_the_scheme_after_a_save_is_still_saved(browser: Browser, tmp_path: Path) -> None:
+    """改了厚度、存好之後頁面重讀方案（那一趟還沒回來）時接著改下緣：這一筆不准被默默丟掉。
+    重讀的時候方案名字暫時讀不到，排進來的這一筆以前記成「沒有方案」、輪到時直接跳過——天雲那一行一直停在「存檔中…」，
+    下緣 25 公分沒存到（12-02 #1492 雲端 shard 紅在上一題，慢機器上第二筆剛好排在重讀期間）。"""
+    data_dir = _data(tmp_path)
+    path = data_dir / "schemes" / f"{NAME}.json"
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        message = page.locator("#cloud-message")
+        page.click("#cloud-on")
+        expect(message).to_have_text("已存")
+        page.wait_for_load_state("networkidle")
+        put: list[str] = []
+        held: list[Route] = []
+        page.on("request", lambda request: put.append(request.url) if request.method == "PUT" else None)
+        page.route(f"**/api/search-jobs/schemes/{NAME}",
+                   lambda route: held.append(route) if put and not held else route.continue_())
+        page.fill("#cloud-thick", "8")
+        page.locator("#cloud-thick").dispatch_event("change")
+        for _ in range(500):
+            if held:
+                break
+            page.wait_for_timeout(20)
+        assert held and len(put) == 1, (put, held)
+        # 第一筆存好、重讀還攔著：這時才改下緣。
+        page.fill("#cloud-gap", "25")
+        page.locator("#cloud-gap").dispatch_event("change")
+        _release(held)  # 先放行再解除攔截（#1307）
+        page.unroute(f"**/api/search-jobs/schemes/{NAME}")
+        page.wait_for_function("window.pendingSaves() === null")
+        expect(message).to_have_text("已存")
+        cloud = next(item for item in json.loads(path.read_text(encoding="utf-8"))["furniture"] if item["kind"] == "ceiling_cloud")
+        assert abs(cloud["height_m"] - 0.08) < 1e-9 and abs(cloud["placement"]["bottom_center_m"][2] - (ROOM["Lz"] - 0.25)) < 1e-9, cloud
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
 def test_turning_off_a_cloud_with_another_name_removes_it_and_keeps_what_another_tab_saved(browser: Browser, tmp_path: Path) -> None:
     """審查（#1425 第 3、6 條）：天雲代號不是 cloud（例如手寫的 cloud_a）照樣關得掉；開關從伺服器現在那一份改起，
     開頁之後別處存的改動（這裡是喇叭位置）不會被開頁時讀的那一份蓋回去。"""
