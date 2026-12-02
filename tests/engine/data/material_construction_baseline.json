@@ -137,7 +137,8 @@
       "thickness_m": [
         0.05,
         0.2
-      ]
+      ],
+      "bare": true
     },
     {
       "cavity_m": null,
@@ -148,7 +149,8 @@
       "thickness_m": [
         0.05,
         0.2
-      ]
+      ],
+      "bare": true
     },
     {
       "cavity_m": null,
@@ -159,7 +161,8 @@
       "thickness_m": [
         0.05,
         0.2
-      ]
+      ],
+      "bare": true
     },
     {
       "cavity_m": null,
@@ -170,7 +173,8 @@
       "thickness_m": [
         0.02,
         0.08
-      ]
+      ],
+      "bare": true
     },
     {
       "cavity_m": [
@@ -184,7 +188,8 @@
       "thickness_m": [
         0.02,
         0.08
-      ]
+      ],
+      "bare": true
     }
   ],
   "fingerprint": "2afaab43cb369d69d2656e77918baea12757b62d82e6cd32d950851374ef4a53",
