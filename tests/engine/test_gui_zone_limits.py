@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
@@ -789,7 +789,9 @@ def _saved_original_for_comparison(case: str, material: Doc) -> str:
 
 @pytest.mark.parametrize(("case", "state", "reason"), [
     ("none", "unknown", "沒指原方案"), ("changed", "picked", ""), ("explicit_walls", "picked", ""), ("same", "original", ""),
-    ("crossed", "unknown", "切線劃過"), ("resized", "unknown", "房間尺寸"), ("legacy", "picked", ""),
+    # 原方案的切線劃過這一區、蓋到的原牆每一區都跟現在不同：一定換過，照換過的判（Astra 再審 #1472 r2-N3；修前回「看不出」
+    # 只給提醒）；換材料那一支還是找不到一整塊原牆可貼，照舊請使用者沿切線切開。
+    ("crossed", "picked", "切線劃過"), ("resized", "unknown", "房間尺寸"), ("legacy", "picked", ""),
     ("missing_face", "unknown", "缺少牆面"), ("missing_other_face", "unknown", "缺少牆面"), ("gone", "unknown", "不在"),
     ("invalid_scheme", "unknown", "缺這一格"), ("invalid_impedance", "unknown", "阻抗"),
 ])
@@ -802,7 +804,7 @@ def test_saved_construction_verdict_agrees_across_page_launch_preview_and_materi
     current = _cut(None)
     next(zone for zone in _zones(current)["x0"] if zone["id"] == "z1")["material"] = material
     original_id = None if case == "none" else "original"
-    unusable = original_id is not None and state == "unknown"
+    unusable = original_id is not None and (state == "unknown" or case == "crossed")
     modes = {"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.05}, "auto1": {"mode": "search"}}}
     design = _design(zones=modes, original_scheme_id=original_id)
     scheme = _scheme(current)

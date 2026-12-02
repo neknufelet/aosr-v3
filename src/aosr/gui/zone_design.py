@@ -28,6 +28,8 @@
 固定材料（例如 VPR 鋼板共振吸音，固定不調、只當背牆），程式只調它前面的層；方案那一區放的就是那一筆整塊材料。
 ``backing_wall`` 是換上去之前的原牆（換回「原牆」就放回它，沒指原方案時唯一找得回原牆的地方）。
 「最深」照樣從原牆往房間量：搜尋前層的上限＝最深 − 背後那一筆的總深（``zone_limits.front_cap``）。
+``backing_scattering``（選填、只跟著前兩格）：換上去之前這一區自己帶的散射係數；換回原牆時連它一起放回（Astra 往前補審
+#1185 r2-N2：修前只記材料，使用者填的逐區散射換回來就只剩整面預設）。
 """
 from __future__ import annotations
 
@@ -47,6 +49,7 @@ from starlette.routing import Route
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gui.problem_text import checked_scheme
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
+from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 
@@ -82,6 +85,7 @@ class ZoneDesign(BaseModel):
     # 背後換成材料庫的哪一筆、換之前的原牆（#1330）：只給交給搜尋的區，兩格同有同無。
     backing_entry: LibraryId | None = Field(default=None, exclude_if=lambda value: value is None)
     backing_wall: SurfaceMaterial | None = Field(default=None, exclude_if=lambda value: value is None)
+    backing_scattering: MaterialScattering | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _fields_for_mode(self) -> Self:
@@ -89,6 +93,8 @@ class ZoneDesign(BaseModel):
             raise ValueError("選的構造只給指定材料的區")
         if (self.backing_entry is None) != (self.backing_wall is None):
             raise ValueError("背後那一筆與換之前的原牆要一起給")
+        if self.backing_scattering is not None and self.backing_entry is None:
+            raise ValueError("換之前的散射係數只跟著背後那一筆")
         if self.backing_entry is not None and self.mode != "search":
             raise ValueError(f"背後換材料只給最佳化材料的區，這一區是「{MODE_WORDS[self.mode]}」")
         if isinstance(self.backing_wall, MountedOnWall):

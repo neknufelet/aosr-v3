@@ -493,7 +493,9 @@ def test_zone_map_uses_the_saved_original_to_identify_a_bare_copy(tmp_path: Path
         assert watched.page_errors == [] and watched.console_errors == []
 
 
-def test_table_pick_saves_the_entry_and_clears_it_on_replacement_or_mode_change(tmp_path: Path, browser: Browser) -> None:
+def test_table_pick_saves_the_entry_and_keeps_it_while_the_panel_stays_behind(tmp_path: Path, browser: Browser) -> None:
+    """選上去的裸構造記下代號；再貼一層成品時那一塊還在背後，代號跟著留（第 4 包複審 H1：修前貼上就清掉，
+    再選回它時伺服器把它認成「原牆」記成用初始材質，選上去的那一塊就躲過深度上限）。沒指原方案時用初始材質照舊不改。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -505,15 +507,16 @@ def test_table_pick_saves_the_entry_and_clears_it_on_replacement_or_mode_change(
         _save(page, design=True)
         path = tmp_path / "designs" / f"{SAMPLE}.json"
         assert json.loads(path.read_bytes())["zones"]["yL"]["z3"] == {"mode": "fixed", "picked_entry": "table_sample"}
+        picked = {"mode": "fixed", "picked_entry": "table_sample"}
         choose_fixed(page, "yL", "z3", PLAIN_PRODUCT)
         _save(page, design=True)
-        assert json.loads(path.read_bytes())["zones"]["yL"]["z3"] == {"mode": "fixed"}
+        assert json.loads(path.read_bytes())["zones"]["yL"]["z3"] == picked
         choose_fixed(page, "yL", "z3", "table_sample")
-        # 這一筆就是剛才木板背後的原牆，選回它時伺服器已認出兩者相同。
-        assert page.evaluate('zoneSetting("yL", "z3")') == {"mode": "keep_original"}
+        # 剛才木板背後那一塊是選上去的，不是原牆：選回它照「選上去的」記，不當成用初始材質。
+        assert page.evaluate('zoneSetting("yL", "z3")') == picked
         choose_mode(page, "yL", "z3", "keep_original", said_part="看不出原牆是什麼")
         _save(page, design=True)
-        assert json.loads(path.read_bytes())["zones"]["yL"]["z3"] == {"mode": "keep_original"}
+        assert json.loads(path.read_bytes())["zones"]["yL"]["z3"] == picked
 
 
 # 舊做法表那一個入口（/api/zone-material）跟著表拆了（#1265 單元 3 之二第二趟），換材料只剩小框（/api/zone-material/batch）：
