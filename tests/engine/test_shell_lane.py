@@ -281,7 +281,7 @@ def test_path_table_round_trips_through_a_file(settings: RoomShellImportSettings
 
 def test_owner_test_room_path_table(settings: RoomShellImportSettings) -> None:
     """KKT 的測試房（32 個平面、天雲、凸出的吸音板）：兩支喇叭到主聽位的有效路徑逐階數目釘住。"""
-    room = read_rhino_room(TEST_ROOM, settings.max_file_bytes)
+    room = read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg)
     faces = _faces(room, settings)
     assert faces.plane_count == 32 and not faces.shell_convex
     seat = room.seats[0].position
