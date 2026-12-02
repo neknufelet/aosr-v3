@@ -119,7 +119,8 @@ def test_usable_means_the_swap_is_feasible(cap: float) -> None:
 
 
 def _float_edge_entry() -> library.OptimizableEntry:
-    """審查抓到的那一格：最薄 0.20 m、空腔下界 0.05 m，十進位剛好 0.25 m，但 0.25－0.20 在 float64 是 0.0499…，引擎換不過去。"""
+    """審查抓到的那一格：最薄 0.20 m、空腔下界 0.05 m，十進位剛好 0.25 m；0.25－0.20 在 float64 是 0.0499…，
+    修前引擎用減法判、換不過去，現在跟可行性同一條加法判（0.20＋0.05 ≤ 0.25，#1101 第 1 條），換得過去。"""
     return cast(library.OptimizableEntry, _ENTRY.validate_python({
         "kind": "optimizable", "id": "edge_wool", "label": "邊界棉（自填）", "provenance": "model", "source": "自填",
         "porous": {"kind": "porous", "thickness_m": 0.2, "flow_resistivity_pa_s_m2": 20000.0, "material_class": "fibrous"},
@@ -129,7 +130,8 @@ def _float_edge_entry() -> library.OptimizableEntry:
 
 @pytest.mark.parametrize("cap", [0.25, 0.2500000000000001, 0.26])
 def test_float_edge_is_judged_like_the_engine_snaps(cap: float) -> None:
-    """判可用照引擎取規格的浮點算（空腔＝上限減厚度再往下退到不超過）：十進位剛好卻換不過去的那一格判不可用，兩邊同答案。"""
+    """判可用照引擎取規格的浮點算（厚度＋空腔下界 ≤ 上限，同 :func:`is_feasible`）：兩邊同答案；十進位剛好貼上限的那一格
+    （0.25）兩邊都判可用（修前兩邊都用減法、一起判不可用，Astra 補審第十二批 #1101 第 1 條）。"""
     chosen = materials.with_user_materials(_base(), run.presets_table(), (_float_edge_entry(),))
     settings, kept = chosen.settings, {wall.wall_name(): m for wall, m in _kept().items()}
     family = settings.family_by_id("edge_wool")
@@ -141,20 +143,21 @@ def test_float_edge_is_judged_like_the_engine_snaps(cap: float) -> None:
     except ValueError:
         swapped = False
     assert family_fit(family, cap).usable == swapped
-    assert swapped == (cap != 0.25)
+    assert swapped
 
 
 @pytest.mark.parametrize("thickness", [0.03, 0.05, 0.1, 0.2, 0.3])
 @pytest.mark.parametrize("total", [0.08, 0.1, 0.15, 0.25, 0.3, 0.33, 0.45])
 def test_snap_copy_matches_the_engine_depth_room(thickness: float, total: float) -> None:
-    """網頁行程不能載入 JAX，判法抄了一份 ``depth_room``；抄的那份要跟引擎那份逐位同答案。"""
+    """網頁行程不能載入 JAX，判法抄了一份取規格的「厚度＋空腔下界 ≤ 上限」（``thickness_fits``，#1101 第 1 條）；
+    抄的那份要跟引擎那份逐位同答案。"""
     from aosr.gradient import depth_fit
 
     for low in (0.0, 0.03, 0.05, total - thickness):
         family = _base().family[0].model_copy(update={"thicknesses_m": (thickness,), "cavity_range_m": (low, max(low, 0.1)),
                                                         "initial_cavity_m": low})
-        room = search.depth_room(np.float64(total), np.float64(thickness))
-        assert depth_fit._snap_fits(family, total) == bool(room >= np.float64(low)), (thickness, total, low)
+        fits = search.thickness_fits(np.float64(total), np.float64(thickness), np.float64(low))
+        assert depth_fit._snap_fits(family, total) == fits, (thickness, total, low)
 
 
 def test_layers_cut_to_the_cap_by_the_engine_do_not_exceed_it() -> None:
