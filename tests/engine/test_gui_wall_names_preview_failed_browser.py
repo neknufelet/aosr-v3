@@ -7,13 +7,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from playwright.sync_api import Browser, Route, expect
+from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._input_page_steps import open_example_scheme, reveal
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 
 
-def _label(page, wall: str) -> str:  # type: ignore[no-untyped-def]
+def _label(page: Page, wall: str) -> str:
     return str(page.evaluate("wall => document.getElementById(`scatter-${wall}`).parentElement.firstChild.textContent", wall))
 
 
