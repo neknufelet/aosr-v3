@@ -134,6 +134,9 @@ def test_deleting_a_user_material_removes_only_that_one(tmp_path: Path) -> None:
     ("不是 JSON", "{ broken"),
     ("跟內建撞代號", json.dumps({"schema_version": "aosr.material_library.v1",
                               "materials": [_fixed(_assembly(), builtin_entries()[0].id, "別名")]})),
+    # Astra 補審 #1090 r2（第十二批第 15 條）：同一層兩個 materials 鍵，照讀會只剩後一組，改一筆存回去前一組整批消失。
+    ("兩個 materials 鍵", '{"schema_version": "aosr.material_library.v1", "materials": [%s], "materials": [%s]}'
+     % (json.dumps(_fixed(_assembly(), "panel_a", "板甲")), json.dumps(_fixed(_assembly(), "panel_b", "板乙")))),
 ])
 def test_an_unreadable_user_file_is_reported_and_never_overwritten(tmp_path: Path, case: str, content: str) -> None:
     library = user_library_path(tmp_path)

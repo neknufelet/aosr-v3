@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -41,10 +42,11 @@ from aosr.gui.build_list import BuildList, build_list
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.modal_jobs import scheme_snapshot
+from aosr.gui.zone_construction import OriginalProblem, read_original_document, resolve_original_walls
 from aosr.gui.zone_design import DesignSettings, read_design
 from aosr.gui.zone_result import (
     PLACE_NOTE, SAFE, SUFFIX, Baseline, BaselineRefused, Improvement, OriginalWalls, ZoneRow, derive_baseline, improvement,
-    is_zoned, original_walls, replaced_unseen, replaced_unseen_note, zone_rows)
+    is_zoned, replaced_unseen, replaced_unseen_note, zone_rows)
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library
 from aosr.reporting.compare import comparison_problems
 from aosr.reporting.evaluation import LoadedResult
@@ -132,16 +134,25 @@ def _settings(deps: BaselineDeps | ZoneResultDeps, scheme: Scheme) -> DesignSett
         raise BaselineRefused(f"設計設定讀不出來（{first}），拿不準有沒有指原方案；到設計設定重存一次") from exc
 
 
+class _OriginalContentRefused(BaselineRefused):
+    """原方案檔讀得到，拒收時直接顯示與換料相同的原因。"""
+
+
 def _original(deps: BaselineDeps | ZoneResultDeps, settings: DesignSettings | None, design: Scheme) -> OriginalWalls | None:
     """設計設定指的原方案；沒指回 None；指了卻讀不到、或過不了檢查就拒收。"""
     if settings is None or settings.original_scheme_id is None:
         return None
-    path = deps.data_dir / "schemes" / f"{settings.original_scheme_id}.json"
+    name = settings.original_scheme_id
+    path = deps.data_dir / "schemes" / f"{name}.json"
     try:
-        scheme = Scheme.model_validate_json(path.read_bytes())
-    except (ValueError, OSError) as exc:
-        raise BaselineRefused(f"設計設定指的原方案「{settings.original_scheme_id}」讀不到或不在了") from exc
-    return original_walls(scheme, design, capabilities=deps.capabilities, directivity=deps.directivity)
+        document = path.read_bytes()
+    except OSError as exc:
+        raise BaselineRefused(f"設計設定指的原方案「{name}」讀不到或不在了") from exc
+    resolve = partial(resolve_original_walls, design=design, capabilities=deps.capabilities, directivity=deps.directivity)
+    original = read_original_document(document, name, resolve)
+    if isinstance(original, OriginalProblem):
+        raise _OriginalContentRefused(original.reason)
+    return original
 
 
 def same_content(state: Mapping[str, object], baseline_id: str) -> bool:
@@ -316,8 +327,9 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
     except BaselineRefused as exc:
         unwrapped = derive_baseline(scheme)
         rows = zone_rows(unwrapped, settings, scheme, baseline_known=False, library=library)
+        text = str(exc) if isinstance(exc, _OriginalContentRefused) else f"原牆基準推不出來：{exc}"
         return ZoneResultView(zoned=True, rows=rows, notes=(PLACE_NOTE, *library_notes), state="refused",
-                              state_text=f"原牆基準推不出來：{exc}", build=build_list(unwrapped, scheme, library)), None
+                              state_text=text, build=build_list(unwrapped, scheme, library)), None
     notes = [PLACE_NOTE, BASELINE_LINE, *library_notes, *unwrap_notes(original, scheme, settings, library)]
     state, text, found = _status(deps, design, baseline)
     can_start = state in ("none", "failed", "baseline_stale", "baseline_rejected")

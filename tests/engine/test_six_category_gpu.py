@@ -173,7 +173,8 @@ def test_six_category_gate_precedes_ledger_and_persists_record(tmp_path: Path, m
     monkeypatch.setattr(gpu_preflight,'measure_start',lambda *args:comparison)
     from aosr.gradient.six_category_gpu import SixCategorySinglePrecisionObjective
     objective = object.__new__(SixCategorySinglePrecisionObjective)
-    monkeypatch.setattr(run,'load_problem',lambda project:cast(run.GradientProblem,SimpleNamespace(header=None,objective=objective)))
+    monkeypatch.setattr(run,'load_problem',lambda project:cast(run.GradientProblem,SimpleNamespace(
+        header=None,objective=objective,rebuilt_id=project.gradient_id)))
     class ReachedLedger(Exception):
         pass
     def reached(*args: object, **kwargs: object) -> None:

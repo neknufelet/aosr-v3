@@ -11,6 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -19,11 +21,15 @@ from aosr.gradient import material_gradient_loop as loop
 from aosr.gradient import run
 from aosr.gradient import template_ledger as templates
 from aosr.gradient import template_rounds as rounds
+from aosr.gradient import template_segment
+from aosr.gradient.depth_fit import ZoneRange
+from aosr.gradient.fixed_surfaces import designs_with_ranges
 from aosr.gradient.material_gradient_ledger import RoundDecision
-from aosr.gradient.ties import TieBroken, check_ties_against_start, parse_ties, tied_cells
+from aosr.gradient.ties import TieBroken, TieRefused, check_ties_against_start, parse_ties, tied_cells
+from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
 from tests.engine import _material_gradient_ties_probe as probe
 from tests.engine.test_material_gradient_ties import (
-    TIES, Record, _context, _one_ulp_off, _rows, _shared, _snapped, runs as runs,
+    TIES, Record, _aux, _context, _one_ulp_off, _rows, _shared, _snapped, plain as plain, runs as runs,
 )
 
 MIDDLE = probe.MIDDLE_TIES
@@ -182,7 +188,7 @@ def test_result_rebuild_refuses_a_closed_ledger_whose_pair_differs(runs: tuple[P
     path.write_text("\n".join([lines[0], *(json.dumps(row, ensure_ascii=False, allow_nan=False) for row in rows)]) + "\n",
                     encoding="utf-8")
     (target / run.RESULT_FILE).unlink()
-    with pytest.raises(TieBroken, match="最後交出去的那一點（重播出結果）：成對的 y0@a.layer1.thickness_m 與 yL@a.layer1"):
+    with pytest.raises(TieBroken, match=r"換樣板帳本第 \d+ 列：成對的 y0@a.layer1.thickness_m 與 yL@a.layer1"):
         run.write_result(target, probe.problem("bowl", TIES))
     assert not (target / run.RESULT_FILE).exists()
 
@@ -193,3 +199,124 @@ def test_unknown_surface_code_names_the_pair() -> None:
     """``--tie x0=zz``：代號不認識時要點名是哪一對（照打的順序），不只說哪一片不認識。"""
     with pytest.raises(ValueError, match="綁定 x0=zz：.*面片代號不認識"):
         parse_ties(["x0=zz"])
+
+
+def test_tied_template_stop_names_the_swap_and_replays_old_wording(tmp_path: Path) -> None:
+    """#1207-d：只讓成對兩片換樣板，零目標跑到停止，舊帳本的停止字樣也要能原樣讀回。"""
+    case = probe.problem("zero", TIES)
+    first, second = TIES[0]
+    allowed = {"y0@b": ("glass_wool_48k",)}
+    context = case.templates._replace(allowed=allowed)
+    header = run.template_header_for(case.header, case.settings, case.kept,
+                                     base_ledger_sha256="e" * 64, allowed=allowed)
+    origin = templates.TemplateStart(header.initial_surfaces, tuple(float(value).hex() for value in _snapped()),
+                                     0.0, 0.0, (0.0,) * len(search.COMPONENT_NAMES))
+    path = tmp_path / run.TEMPLATES_FILE
+    with jax.enable_x64():
+        result = template_segment.run_template_rounds(context, path, header, origin)
+    _, rows = templates.read_template_ledger(path, expected_header=header, settings=case.settings, start=origin)
+    quick = [row for row in rows if row.phase == "quick_score"]
+    retuned = [row for row in rows if row.phase == "candidate_retune"]
+    assert result.rounds == 1 and len(quick) == 3
+    assert len({row.candidate for row in retuned}) == case.settings.templates.max_per_round
+    initial = dict(origin.surfaces)
+    assert all({name for name, preset in row.surfaces if preset != initial[name]} == {first, second}
+               for row in (*quick, *retuned))
+
+    old_reason = "在本輪已確認的單牆候選與計算預算內，未找到超過改善門檻的方案"
+    lines = path.read_bytes().splitlines(keepends=True)
+    last = json.loads(lines[-1])
+    last["stop_reason"] = old_reason
+    lines[-1] = json.dumps(last, ensure_ascii=False).encode("utf-8") + b"\n"
+    old_bytes = b"".join(lines)
+    path.write_bytes(old_bytes)
+    replayed = template_segment.resume_template_rounds(context, path, header, origin)
+    assert replayed.stop_reason == old_reason
+    assert path.read_bytes() == old_bytes
+    assert result.stop_reason == rows[-1].stop_reason == "在本輪已確認的換樣板候選與計算預算內，未找到超過改善門檻的方案"
+
+
+def test_untied_template_ledger_refuses_tied_stop_without_settings(plain: tuple[Path, Record], tmp_path: Path) -> None:
+    header, rows = templates.read_template_ledger(plain[0] / "plain" / run.TEMPLATES_FILE)
+    assert not header.ties and rows[-1].stop_reason == rounds.TEMPLATE_STOP_NO_IMPROVEMENT
+    last = rows[-1].model_copy(update={"stop_reason": rounds.TEMPLATE_STOP_NO_IMPROVEMENT_TIED})
+    path = tmp_path / run.TEMPLATES_FILE
+    lines = [header.model_dump_json(), *(row.model_dump_json() for row in (*rows[:-1], last))]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="不可記停止原因.*換樣板候選"):
+        templates.read_template_ledger(path)
+
+
+def test_template_resume_checks_ties_at_the_origin_of_an_empty_ledger(tmp_path: Path) -> None:
+    case = probe.problem("zero", TIES)
+    header = run.template_header_for(case.header, case.settings, case.kept, base_ledger_sha256="e" * 64)
+    theta = tuple(float(value).hex() for value in _one_ulp_off(_snapped()))
+    origin = templates.TemplateStart(header.initial_surfaces, theta, 0.0, 0.0, (0.0,) * len(search.COMPONENT_NAMES))
+    path = tmp_path / run.TEMPLATES_FILE
+    templates.create_template_ledger(path, header)
+    before = path.read_bytes()
+    with pytest.raises(TieBroken, match="^換樣板接續或開跑的起點：成對"):
+        template_segment.resume_template_rounds(case.templates, path, header, origin)
+    assert path.read_bytes() == before
+
+
+def test_tied_large_finite_gradients_stop_at_the_lower_bound() -> None:
+    """#1207-e：線性目標的兩格單精度梯度都是 3e38，成對平均仍是原值，投影後在下界停住。"""
+    slope = jnp.full(2, 3e38, dtype=jnp.float32)
+
+    def objective(theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
+        value = jnp.sum(slope * theta)
+        return value, _aux(value)
+
+    start = jnp.zeros_like(slope)
+    bounds = (np.zeros(2), np.ones(2))
+    settings = probe.settings().descent
+    untied = search.projected_descent(objective, start, bounds, settings, limits=())
+    assert untied.stop_reason == search.STOP_GRADIENT
+    cells = ((0, 1),)
+    result = search.projected_descent(objective, start, bounds, settings, limits=(), tied_cells=cells)
+    assert result.stop_reason == search.STOP_GRADIENT
+    assert len(result.steps) == 1 and result.steps[0].gradient_norm == 0.0
+    _, averaged = search.tied_evaluator(search.compiled_evaluator(objective), cells)(start)
+    assert np.asarray(averaged).tobytes() == np.asarray(slope).tobytes()
+
+
+def test_tied_gradient_mean_preserves_ordinary_float_bits() -> None:
+    """#1207-e 控制組：一般數值維持原本先加後除的位元，相等兩格與沒有配對的格也保持原樣。"""
+    raw = np.asarray([0.1, 0.7, -3.25, -3.25, -0.0, -0.0, 11.0], dtype=np.float32)
+    cells = ((0, 1), (2, 3), (4, 5))
+
+    def evaluate(theta: jax.Array) -> tuple[tuple[jax.Array, GradientObjectiveArrays], jax.Array]:
+        return (theta[0], _aux(theta[0])), jnp.asarray(raw)
+
+    _, got = search.tied_evaluator(evaluate, cells)(jnp.zeros_like(jnp.asarray(raw)))
+    expected = raw.copy()
+    expected[:2] = (raw[0] + raw[1]) / 2
+    assert np.asarray(got).tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("omitted", ("cavity", "family"))
+def test_tie_accepts_matching_effective_zone_ranges(omitted: str) -> None:
+    """#1224-b：空腔或整族沒寫時繼承材料頁，另一區明寫同值仍可綁，非起跑家族確實收窄仍拒收。"""
+    settings = probe.settings()
+    first, second = TIES[0]
+    family = settings.family_by_id("glass_wool_48k")
+    other = settings.family_by_id("glass_wool_96k")
+    low, middle = family.thicknesses_m[:2]
+    narrow = ZoneRange(porous_m=(low, middle))
+    explicit = ZoneRange(porous_m=narrow.porous_m, cavity_m=family.cavity_range_m)
+    left = {family.id: narrow}
+    same = {first: left, second: left.copy()}
+    designs = designs_with_ranges(probe.designs(), settings, same)
+    check_ties_against_start(TIES, designs, {}, same, settings=settings)
+
+    other_low, other_middle, other_high = other.thicknesses_m
+    different = {**left, other.id: ZoneRange(porous_m=(other_low, other_middle))}
+    with pytest.raises(TieRefused, match="可調範圍不同"):
+        check_ties_against_start(TIES, designs, {}, {first: left, second: different}, settings=settings)
+
+    right = ({family.id: explicit} if omitted == "cavity"
+             else {**left, other.id: ZoneRange(porous_m=(other_low, other_high))})
+    equivalent = {first: left, second: right}
+    designs = designs_with_ranges(probe.designs(), settings, equivalent)
+    check_ties_against_start(TIES, designs, {}, equivalent, settings=settings)
