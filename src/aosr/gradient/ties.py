@@ -16,9 +16,12 @@ import numpy as np
 from numpy.typing import ArrayLike
 from pydantic import AfterValidator
 
+from aosr.config.material_gradient import NONE_TARGET, is_fixed_target, target_order
 from aosr.gradient.boundary import patch_key
+from aosr.gradient.depth_fit import family_fits
 
 if TYPE_CHECKING:
+    from aosr.config.material_gradient import MaterialGradientSettings
     from aosr.gradient.material_gradient import SurfaceDesign
 
 TiePairs = tuple[tuple[str, str], ...]
@@ -73,15 +76,31 @@ def parse_ties(values: Sequence[str]) -> TiePairs:
 
 
 def check_ties_against_start(ties: Iterable[Sequence[str]], designs: Sequence[SurfaceDesign],
-                             allowed: Mapping[str, Sequence[str]], ranges: Mapping[str, object] | None = None) -> None:
+                             allowed: Mapping[str, Sequence[str]], ranges: Mapping[str, object] | None = None, *,
+                             settings: MaterialGradientSettings | None = None) -> None:
     """開跑前把綁定表跟起跑配置對一次，點名拒收，不悄悄拿掉綁定。``allowed`` 是展開到每一片的准用清單。
 
     兩片都要在這一場的面片清單裡、都要是交給搜尋的片（固定面不是）；成對兩片的家族、起跑樣板、θ 上下界、
     深度上限（家族與個案取嚴之後的總深度，以及個案上限本身）、裝法、准用清單要完全相同。
     ``ranges`` 是展開到每一片的可調範圍（#1199，片 → 家族 → 範圍）：兩片的整份範圍（每一族，不只起跑那一族）也要完全相同
     ——θ 上下界只看得到起跑那一族收窄後的界，換樣板換到別族時兩片要一起換、範圍不同就對不齊。
+    ``settings`` 給了時比的是兩片換樣板實際走得到的候選（#1213 審查）：沒寫准用清單的片照 ``target_order``，
+    兩邊都拿掉個案上限放不下的家族（同 ``template_rounds.alternatives`` 的判法）。一片明列、另一片省略但兩邊實際一樣時算相同
+    ——不然存檔替省略的那片補上清單（網頁存檔照上限篩過），綁定就憑空多一條。沒給 ``settings`` 只比原文。
     """
     by_id = {design.surface_id: design for design in designs}
+
+    def effective(name: str) -> tuple[str, ...] | None:
+        listed = allowed.get(name)
+        if settings is None:
+            return None if listed is None else tuple(listed)
+        cap = by_id[name].max_depth_m
+        chosen = target_order(settings) if listed is None else listed
+        reachable = [target for target in chosen if cap is None or target == NONE_TARGET or is_fixed_target(target)
+                     or family_fits(settings.family_by_id(target), cap)]
+        # 明列的清單在 expanded_allowed_targets 已排成固定順序，順序不帶意思：兩邊都排好再比。
+        return tuple(sorted(reachable))
+
     for first, second in checked_ties(ties):
         label = f"綁定 {first}={second}"
         for name in (first, second):
@@ -94,7 +113,7 @@ def check_ties_against_start(ties: Iterable[Sequence[str]], designs: Sequence[Su
             ("家族", left.family_id, right.family_id), ("起跑樣板", left.preset_id, right.preset_id),
             ("θ 上下界", (left.lower, left.upper), (right.lower, right.upper)),
             ("深度上限", (left.max_total_depth_m, left.max_depth_m), (right.max_total_depth_m, right.max_depth_m)),
-            ("裝法", left.mount, right.mount), ("准用清單", allowed.get(first), allowed.get(second)),
+            ("裝法", left.mount, right.mount), ("准用清單", effective(first), effective(second)),
             ("可調範圍", (ranges or {}).get(first), (ranges or {}).get(second)))
         for words, mine, theirs in compared:
             if mine != theirs:

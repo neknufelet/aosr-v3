@@ -310,3 +310,11 @@ def with_max_steps(settings: MaterialGradientSettings, max_steps: int) -> Materi
     """開跑時另外指定的往下走步數上限（#1073）：其餘照原設定；步數照 :class:`DescentSettings` 的檢查（整數、至少 1）。"""
     descent = DescentSettings.model_validate({**settings.descent.model_dump(), "max_steps": max_steps})
     return settings.model_copy(update={"descent": descent})
+
+
+def target_order(settings: MaterialGradientSettings) -> tuple[str, ...]:
+    """目標的固定順序：設定檔家族的順序，最後是不貼。
+
+    住在設定這一層、不在換樣板那一支：網頁行程核綁定也要這一份，換樣板那一支一載入就帶進 JAX（#1213 審查）。
+    """
+    return (*(family.id for family in settings.family), NONE_TARGET)
