@@ -297,7 +297,6 @@ def test_a_reply_still_on_its_way_never_leaves_the_old_pairing_on_screen(tmp_pat
         assert _marks(page) == {} and len(held) == 1
         expect(page.locator("#zone-result-search")).not_to_contain_text("一起調")
         held[0].continue_()
-        _release(held)  # 扣著的整份放掉再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
         page.unroute(_HOLD)
         _settled(page)
         expect(page.locator("#zone-symmetry")).to_have_attribute("data-state", "paired")

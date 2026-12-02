@@ -22,7 +22,6 @@ from aosr.search.select import SelectOutcome
 from aosr.search.store import SearchStore
 from tests.engine._search_speaker_setup_cases import flow_project
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_gradient_browser import _clean, _serve, _shot, _tick
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record, _body, _done_status, _finish, _folder, _jobs
@@ -338,7 +337,6 @@ def test_a_stale_previous_reply_does_not_show_the_form_of_a_failed_newer_read(br
         expect(page.locator("#form-block")).to_be_hidden()
         expect(page.locator("#scheme-message")).to_contain_text("連不到網頁伺服器")
         # 之後好好讀一次，表單照常亮、進階四格的預設照常到。
-        _release(held)  # 扣著的整份放掉再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
         page.unroute("**/api/search-jobs/schemes/other")
         page.unroute("**/api/search-jobs/previous")
         _menu(page)

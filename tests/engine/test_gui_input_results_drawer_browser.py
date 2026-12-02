@@ -20,7 +20,6 @@ from tests.engine._input_step import show_step
 from tests.engine._input_page_steps import (check_result, close_results, no_autosave, open_archived, open_example_scheme, open_other_schemes, open_results, open_scheme, press_save, result_row, set_room)
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
-from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_result_standing import changed_snapshot
 
 FIRST, SECOND, THIRD = "1" * 32, "2" * 32, "3" * 32
@@ -436,7 +435,6 @@ def test_redraw_keeps_focus_on_same_button_of_same_row(tmp_path: Path, browser: 
         assert len(held) == 1
         expect(target).to_be_focused()
         held[0].continue_()
-        _release(held)  # 扣著的整份放掉再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
         page.unroute("**/api/archive")
         page.evaluate("() => window.reloaded.then(() => null)")
         expect(target).to_be_focused()
@@ -608,7 +606,6 @@ def test_locked_page_ignores_escape_and_unlock_keeps_focus(
             page.wait_for_timeout(50)
         assert len(previews) == 1
         previews[0].continue_()
-        _release(previews)  # 扣著的整份放掉再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
         page.unroute("**/api/input-preview")
         # 解鎖那一下就放回去（不是等之後哪一次重讀清單才順手放回）。
         assert page.evaluate("""async () => {

@@ -15,7 +15,6 @@ from playwright.sync_api import Browser, Route, expect
 
 from tests.engine._surface_zone_cases import NEW
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
-from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_input_auto_check_2_browser import _bottom, _sent
 from tests.engine.test_gui_input_auto_check_3_browser import (
     SETTLED, _ceiling_form, _ceiling_room, _quiet_but_refused_or_previewed, _requests)
@@ -175,7 +174,6 @@ def test_an_old_plan_answer_landing_while_the_newer_check_waits_for_a_resize_is_
         assert "座標超出房間" not in page.locator("#messages").inner_text(), page.locator("#messages").inner_text()
         assert page.locator("#messages").inner_text() == said
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "pending")
-        _release(plans)  # 扣著的整份放掉再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
         page.unroute("**/api/plan")
         _let_go(page, "**/api/zone-resize", resizes)
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "ok")

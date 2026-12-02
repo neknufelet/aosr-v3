@@ -36,7 +36,6 @@ from aosr.gui.zone_design import read_design, write_design
 from aosr.materials import library
 from aosr.reporting.scheme import Scheme
 from tests.engine.test_gui_browser import RAW_VALUES, _open, browser as browser
-from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_gradient_jobs import (
     NAME, SEARCH, FakeLauncher, Record, _design, _finish, _jobs, _place_surrogate, _scheme,
 )
@@ -193,11 +192,9 @@ def _preview_and_start(page: Page, launcher: FakeLauncher) -> str:
     expect(page.locator("#plan-arguments")).to_contain_text("glass_wool_48k_50mm_gap50")
     _shot(page, "1-6b-2-preview")
     # 改了選項、新的預覽還沒回來之前：畫面上的預覽不再是會跑的那一份，開始要停用；改回來又能按（抓「開跑重讀表單、跑的跟預覽不同」）。
-    held_plans: list[Route] = []
-    page.route("**/api/gradient/schemes/*/plan", lambda route: held_plans.append(route))
+    page.route("**/api/gradient/schemes/*/plan", lambda route: None)
     page.locator("#max-steps").fill("50")
     expect(page.locator("#start")).to_be_disabled()
-    _release(held_plans)  # 扣著的整份放掉再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
     page.unroute("**/api/gradient/schemes/*/plan")
     page.locator("#max-steps").fill("45")
     expect(page.locator("#start")).to_be_enabled()
