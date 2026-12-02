@@ -321,6 +321,21 @@ def test_a_fixed_surface_construction_outside_the_trained_ranges_is_refused(tmp_
             check_covers(training, materials, reachable=reachable, fixed_presets=(preset,))
 
 
+def test_a_fixed_surface_construction_outside_the_trained_box_is_refused(tmp_path: Path) -> None:
+    """Fable 審第二包 B1、B2：只核每一層會漏兩種——沒有空氣層的成員（空腔 0）在訓練空腔從 2 cm 起跳時照樣放行；
+    棉 5 cm＋空腔 10 cm 各自都在範圍裡，加起來 15 cm 超過訓練時的總深度上限 12 cm，替身一樣沒看過。"""
+    family = BASE.family[0]
+    for update, preset, refused in (({"cavity_range_m": (0.02, 0.061)}, "glass_wool_48k_50mm", "空腔 0 m"),
+                                    ({"thicknesses_m": (0.05, 0.1), "cavity_range_m": (0.0, 0.1), "max_total_depth_m": 0.12},
+                                     "glass_wool_48k_50mm_gap100", "總深 0.15 m")):
+        narrow = BASE.model_copy(update={"family": (family.model_copy(update=update), *BASE.family[1:])})
+        narrow = type(BASE).model_validate(narrow.model_dump())
+        materials = _materials(settings=narrow)
+        training = trained_on(tmp_path / f"{preset}.npz", materials)
+        with pytest.raises(SurrogateNotTrainedOn, match=f"固定面的構造 {preset}.*{refused}"):
+            check_covers(training, materials, reachable=reachable_families(narrow, [], {}, (preset,)), fixed_presets=(preset,))
+
+
 def test_a_v2_note_without_its_coverage_section_is_refused(tmp_path: Path) -> None:
     """Astra 補審第十批 #1123 r2-N1：訓練說明寫著 v2（有涵蓋紀錄的那一版）卻缺 ``coverage`` 那一節，被當成舊替身
     （照產品家族放行），只訓練過一部分範圍的替身就在沒驗過的範圍評分。v2 缺這一節是壞掉的說明，拒收。"""

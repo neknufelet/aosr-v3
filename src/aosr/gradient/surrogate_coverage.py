@@ -282,17 +282,27 @@ def _fixed_preset_problems(settings: MaterialGradientSettings, presets: Sequence
         seen = by_id.get(family.id) if family is not None else None
         if family is None or seen is None or preset_id not in table:
             continue
-        layers = _layers(table[preset_id].material)
-        for layer in layers:
-            thickness = layer.get("thickness_m")
-            if not isinstance(thickness, (int, float)):
-                continue
-            if layer.get("kind") == "porous" and not seen.thickness_m[0] <= thickness <= seen.thickness_m[1]:
-                problems.append(f"固定面的構造 {preset_id} 的棉厚 {thickness:g} m 超出訓練過的 {list(seen.thickness_m)}")
-            elif layer.get("kind") == "air" and seen.cavity_m is None:
-                problems.append(f"固定面的構造 {preset_id} 有 {thickness:g} m 空腔，替身沒訓練過空腔")
-            elif layer.get("kind") == "air" and seen.cavity_m is not None and not seen.cavity_m[0] <= thickness <= seen.cavity_m[1]:
-                problems.append(f"固定面的構造 {preset_id} 的空腔 {thickness:g} m 超出訓練過的 {list(seen.cavity_m)}")
+        problems += _preset_problems(preset_id, _layers(table[preset_id].material), seen)
+    return problems
+
+
+def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], seen: FamilyCoverage) -> list[str]:
+    """一份固定構造對上它家族訓練過的盒子：每層棉厚、空腔（沒有空氣層算空腔 0），加上棉＋空腔的總深度不超過訓練時的上限
+    （訓練照同一條「厚度＋空腔不超過上限」抽樣，盒子不是整塊長方形；Fable 審第二包 B1、B2）。"""
+    def thick(kind: str) -> list[float]:
+        return [float(value) for layer in layers if layer.get("kind") == kind
+                and isinstance(value := layer.get("thickness_m"), (int, float))]
+    problems = [f"固定面的構造 {preset_id} 的棉厚 {value:g} m 超出訓練過的 {list(seen.thickness_m)}"
+                for value in thick("porous") if not seen.thickness_m[0] <= value <= seen.thickness_m[1]]
+    cavities = thick("air")
+    if cavities and seen.cavity_m is None:
+        problems += [f"固定面的構造 {preset_id} 有 {value:g} m 空腔，替身沒訓練過空腔" for value in cavities]
+    elif seen.cavity_m is not None:
+        problems += [f"固定面的構造 {preset_id} 的空腔 {value:g} m 超出訓練過的 {list(seen.cavity_m)}"
+                     for value in cavities or [0.0] if not seen.cavity_m[0] <= value <= seen.cavity_m[1]]
+    depth = sum(thick("porous")) + sum(cavities)
+    if depth > seen.max_total_depth_m:
+        problems.append(f"固定面的構造 {preset_id} 的棉加空腔總深 {depth:g} m 超出訓練過的上限 {seen.max_total_depth_m:g} m")
     return problems
 
 
@@ -308,7 +318,7 @@ def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[Fix
     wanted = [row for row in family_coverage(materials.settings, materials.presets, reachable=True)
               if reachable is None or row.id in reachable]
     if trained is None:
-        if only_product_families(materials) and not fixed:
+        if only_product_families(materials) and not fixed and not fixed_presets:
             return
         # 舊替身照產品設定檔家族＋產品構造清單訓練（建模命令列用的就是 construction_presets.toml）：基準不跟這一場的構造清單走，
         # 不然同代號樣板換了內容（流阻、多了空氣層）兩邊一起變、比不出來。
