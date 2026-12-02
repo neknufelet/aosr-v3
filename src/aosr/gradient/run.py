@@ -43,7 +43,7 @@ import math
 import os
 import tempfile
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final, Literal, NamedTuple, Protocol, Self, cast
@@ -78,7 +78,7 @@ from aosr.gradient.fixed_surfaces import (
     designs_with_ranges, expanded_allowed_targets, expanded_ranges, fixed_targets_of, ranged_starts,
 )
 from aosr.gradient.endpoint import design_digest, material_digest
-from aosr.gradient.ties import Ties, check_ties_against_start, check_ties_hold, checked_ties, tied_cells
+from aosr.gradient.ties import Ties, check_ties_against_start, checked_ties, tied_cells
 from aosr.gradient.material_gradient import (
     COMPONENT_NAMES, Unestimable, ChainObjective, FloatVector, StopCheck, SurfaceDesign, baseline_theta, check_stop, objective_reading,
     designs_from_presets, is_feasible,
@@ -325,6 +325,7 @@ class GradientProblem(NamedTuple):
     header: MaterialGradientHeader
     kept: dict[BoundaryKey, SurfaceMaterial]
     templates: TemplateContext
+    rebuilt_id: str | None = None
 
 
 class Layout(Protocol):
@@ -407,6 +408,18 @@ def gradient_id(*, scheme_sha256: str, surrogate_manifest_sha256: str, presets: 
         identity["boundary_patches"] = patches
     content = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(content.encode("utf-8")).hexdigest()[:32]
+
+
+def _project_identity(project: GradientProject, scheme: Scheme) -> str:
+    objective = project.objective_settings_fingerprint
+    if objective is None:
+        raise ValueError("沒有梯度目標設定指紋，無法重算搜尋身分")
+    return gradient_id(scheme_sha256=project.scheme_sha256, surrogate_manifest_sha256=project.surrogate_manifest_sha256,
+                       presets=project.presets, purpose=project.purpose, settings_fingerprint=project.settings_fingerprint,
+                       physics_identity=project.physics_identity, objective_settings_fingerprint=objective, mount=project.mount,
+                       fixed_surfaces=project.fixed_surfaces, patch_keys=scheme_patch_keys(scheme), max_depths=project.max_depths,
+                       frequency_batch=project.frequency_batch, device=project.device, materials_sha256=project.materials_sha256,
+                       allowed_targets=project.allowed_targets, ties=project.ties, ranges=project.ranges)
 
 
 def stop_requested(folder: Path) -> StopCheck:
@@ -666,7 +679,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
                               ranges=zone_ranges or None)
     check_ties_against_start(project.ties, designs, context.allowed or {}, zone_ranges, settings=settings)
     return GradientProblem(designs, settings, objective, header_for(model, designs, settings, objective_constants=six,
-                                                                    ties=project.ties, ranges=zone_ranges), kept, context)
+                              ties=project.ties, ranges=zone_ranges), kept, context, _project_identity(project, scheme))
 
 
 def check_user_families(materials: SearchMaterials, frequencies_hz: Sequence[float], *, density_kg_m3: float,
@@ -768,12 +781,24 @@ def resume_search(folder: Path, *, should_stop: StopCheck | None) -> GradientRes
     重跑前段，否則 ``resume_rounds``），這時換樣板帳本在是矛盾、拒收；接著開或接換樣板段。跑完寫 ``result.json``（覆寫）。"""
     project = read_project(folder)
     problem = load_problem(project)
-    ensure_start_precision(folder, project, problem)
+
+    def preflight() -> None:
+        rebuilt_id = getattr(problem, "rebuilt_id", None)
+        if rebuilt_id is not None and rebuilt_id != project.gradient_id:
+            raise ValueError(f"搜尋身分不符：存檔記的是 {project.gradient_id}，按輸入與綁定表重算是 {rebuilt_id}，不接續")
+        ensure_start_precision(folder, project, problem)
+
     path, templates = folder / LEDGER_FILE, folder / TEMPLATES_FILE
-    if templates.exists() and not (path.exists() and ledger_closed(read_ledger(path, expected_header=problem.header)[1])):
-        raise ValueError(f"{TEMPLATES_FILE} 在，{LEDGER_FILE} 卻沒收尾：換樣板段只能接在庚二收尾之後，帳本與資料夾矛盾，不接續")
-    _resume(problem, path, should_stop)
-    _template_segment(problem, folder, should_stop)
+    if templates.exists():
+        if not (path.exists() and ledger_closed(read_ledger(path, expected_header=problem.header)[1])):
+            raise ValueError(f"{TEMPLATES_FILE} 在，{LEDGER_FILE} 卻沒收尾：換樣板段只能接在庚二收尾之後，帳本與資料夾矛盾，不接續")
+        _template_segment(problem, folder, should_stop, before_resume=preflight)
+    else:
+        if path.exists():
+            read_ledger(path, expected_header=problem.header)
+        preflight()
+        _resume(problem, path, should_stop)
+        _template_segment(problem, folder, should_stop)
     return write_result(folder, problem)
 
 
@@ -829,7 +854,8 @@ def template_header_for[K: BoundaryKey](header: MaterialGradientHeader, settings
         allowed_targets=dict(allowed or {}), fixed_candidate_digests=candidate_digests, ties=header.ties, ranges=header.ranges)
 
 
-def _template_segment(problem: GradientProblem, folder: Path, should_stop: StopCheck | None) -> TemplateResult:
+def _template_segment(problem: GradientProblem, folder: Path, should_stop: StopCheck | None, *,
+                      before_resume: Callable[[], None] | None = None) -> TemplateResult:
     """庚二收尾之後：沒有 ``templates.jsonl`` 就開、有就接；起點與標頭由現在的庚二帳本算。"""
     path = folder / LEDGER_FILE
     _, rows = read_ledger(path, expected_header=problem.header)
@@ -838,7 +864,8 @@ def _template_segment(problem: GradientProblem, folder: Path, should_stop: StopC
                                  allowed=problem.templates.allowed, table=problem.templates.presets)
     templates = folder / TEMPLATES_FILE
     if templates.exists():
-        return resume_template_rounds(problem.templates, templates, header, origin, should_stop=should_stop)
+        return resume_template_rounds(problem.templates, templates, header, origin, should_stop=should_stop,
+                                      before_write=before_resume)
     return run_template_rounds(problem.templates, templates, header, origin, should_stop=should_stop)
 
 
@@ -916,16 +943,19 @@ def result_from_ledger[K: BoundaryKey](folder: Path, settings: MaterialGradientS
                                                           settings=settings, start=origin, legacy=legacy)
     if template_header.base_ledger_sha256 != file_sha256(path):
         raise ValueError(f"{TEMPLATES_FILE} 標頭記的庚二帳本摘要跟現在的 {LEDGER_FILE} 不同，不寫結果")
+    if template_header.ties != header.ties:
+        raise ValueError(f"{TEMPLATES_FILE} 標頭的綁定表跟 {LEDGER_FILE} 不同，不寫結果")
     final = finished_result(template_rows)
     if final is None or last.decision is None or last.stop_reason is None:
         raise ValueError(f"{TEMPLATES_FILE} 沒有以帶停止原因的決定列結尾，沒有結果可寫")
     closing = template_rows[-1]
     value, screening, components = closing.scores()
     designs = final_designs(final.surfaces, settings, kept, mount=header.mount, fixed_surfaces=header.fixed_surfaces,
-                            max_depths=header.max_depths, table=table)
+                            max_depths=header.max_depths, table=table, ranges=header.ranges)
     if design_names(designs) != final.variable_names:
         raise ValueError("換樣板帳本最後配置的變數名跟重建的設計不同")
-    check_ties_hold(closing.theta(), designs, header.ties, f"{TEMPLATES_FILE} 最後交出去的那一點（重播出結果）")
+    if not is_feasible(final.theta, designs):
+        raise ValueError("換樣板帳本最後配置的 θ 不可行")
     mounted = header.mount == MOUNT_ON_WALL
     version = (LOW_FREQUENCY_MOUNTED_RESULT_VERSION if mounted else LOW_FREQUENCY_RESULT_VERSION) if legacy else (
         MOUNTED_RESULT_VERSION if mounted else RESULT_VERSION)

@@ -36,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGradientSettings, Mount, is_fixed_target
 from aosr.gradient.material_gradient import STOP_REASONS, Components, DescentResult
-from aosr.gradient.material_gradient_ledger import CONSTANTS_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_scores
+from aosr.gradient.material_gradient_ledger import CONSTANTS_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_scores
 from aosr.gradient.fixed_surfaces import AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, fixed_targets_of
 from aosr.gradient.ties import Ties, check_ties_in_surfaces, tie_followers
 from aosr.gradient.template_rounds import (
@@ -637,6 +637,9 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
             _check_settings(label, parts.decision, decision, total, seconds, settings, header.fixed_surfaces,
                             header.allowed_targets, header.max_depths, header.ties)
         previous, surfaces, total = parts.decision, parts.decision.surfaces, decision.total_evaluations
+    if header.ties:
+        for row in rows:
+            check_row_ties(header.ties, row.variable_names, row.theta_hex, f"換樣板帳本第 {row.step} 列")
     if header.score_constants is not None:
         check_scores(header.score_constants, rows)
 

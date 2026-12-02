@@ -182,7 +182,7 @@ def test_result_rebuild_refuses_a_closed_ledger_whose_pair_differs(runs: tuple[P
     path.write_text("\n".join([lines[0], *(json.dumps(row, ensure_ascii=False, allow_nan=False) for row in rows)]) + "\n",
                     encoding="utf-8")
     (target / run.RESULT_FILE).unlink()
-    with pytest.raises(TieBroken, match="最後交出去的那一點（重播出結果）：成對的 y0@a.layer1.thickness_m 與 yL@a.layer1"):
+    with pytest.raises(TieBroken, match=r"換樣板帳本第 \d+ 列：成對的 y0@a.layer1.thickness_m 與 yL@a.layer1"):
         run.write_result(target, probe.problem("bowl", TIES))
     assert not (target / run.RESULT_FILE).exists()
 
