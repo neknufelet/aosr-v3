@@ -85,7 +85,8 @@ def _figures(page: Page, summary: ResultSummary, unsure: list[CaveatItem]) -> No
     for card, figure in zip(cards.all(), summary.figures, strict=True):
         expect(card.locator(".rs-label")).to_have_text(figure.label)
         expect(card.locator(".rs-number")).to_have_text(figure.value_text)
-        expect(card.locator(".rs-note")).to_contain_text("原牆 未算")
+        expect(card.locator(".rs-before")).to_have_count(0)  # 不是分區的結果：沒有原牆可比，格子裡不提原牆
+        expect(card.locator(".rs-note")).not_to_contain_text("原牆")
         expect(card.locator(".rs-tag")).to_have_text([f"N{index + 1}" for index, item in enumerate(unsure)
                                                       if figure.category in item.categories])
     # 第一層只有一個數，而且等於點開之後的標題與條數（上線後看到「5 個數字」和「10 處」並存才改）。
