@@ -196,3 +196,50 @@ def test_a_button_of_the_run_on_screen_acts_on_that_run_not_on_the_one_just_star
             route.continue_()
         assert watched.page_errors == []
 
+
+
+def test_a_newer_run_whose_list_cannot_be_read_does_not_offer_the_older_runs_placement(browser: Browser, tmp_path: Path) -> None:
+    """Astra 補審第九批 #1137 r2-N1：同一份方案跑了 A、又跑了 B；B 的擺位清單一直讀不到（503）。修前畫面留著 A 的排名，
+    按「用第 1 組，下一步」把 A 的座標寫進方案。現在換成 B 就不再畫 A 的，按了也不寫。搜尋端點換成假的回覆（只考這一段）。"""
+    data_dir = _data(tmp_path)
+    path = _scheme_path(data_dir)
+    document = json.loads(path.read_text(encoding="utf-8"))
+    before = path.read_bytes()
+    moved = {key: {**point, "x": round(point["x"] + 0.1, 6)} for key, point in document["speakers"].items()}
+    placed = {"speakers": moved, "receivers": {point["receiver_id"]: point["position_m"] for point in document["receiver_set"]["points"]},
+              "primary_m": document["receiver_set"]["points"][0]["position_m"], "furniture": []}
+    older = {"job_id": "j1", "scheme_id": NAME, "stage_one": False, "created_at": 1, "state": "done", "search_id": "s1", "actions": {}}
+    replies: dict[str, object] = {
+        "/api/search-jobs": {"jobs": [older]},
+        "/api/search-jobs/j1/placements": {"trials": [[0, 0.5]], "rows": [
+            {"trial": 0, "total": 0.25, "params": {"front_distance": 1.0, "spacing": 2.0, "listening_distance": 3.0},
+             "ripple_db": 1.0, "seats_db": 1.0, "reflection_db": -12.0}]},
+        "/api/search-jobs/j1/placements/0": {"curves": [], "reflections": {"error": "考卷沒給"}, "placed": placed},
+    }
+    failing = {"/api/search-jobs/j2/placements"}
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+
+        def answer(route: Route) -> None:
+            key = route.request.url.removeprefix(url).split("?")[0]
+            if route.request.method == "GET" and key in failing:
+                route.fulfill(status=503, json={"error": "考卷：清單讀不到"})
+            elif route.request.method == "GET" and key in replies:
+                route.fulfill(json=replies[key])
+            else:
+                route.continue_()
+
+        page.route(f"{url}/api/search-jobs**", answer)
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        go = page.locator("#use-first")
+        expect(go).to_have_attribute("aria-disabled", "false")
+        replies["/api/search-jobs"] = {"jobs": [{**older, "job_id": "j2", "created_at": 2, "search_id": "s2"}, older]}
+        with page.expect_response(f"{url}/api/search-jobs/j2/placements"):
+            page.evaluate("() => window.followPlacementSearch()")
+        page.wait_for_timeout(300)
+        if go.is_visible() and go.get_attribute("aria-disabled") != "true":
+            go.click()
+            page.wait_for_timeout(500)
+        assert path.read_bytes() == before, "B 的清單讀不到，卻把 A 那一組的座標寫進了方案"
+        expect(page.locator("#placement-result")).to_be_hidden()
+        assert watched.page_errors == []

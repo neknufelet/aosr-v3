@@ -158,3 +158,27 @@ def test_an_older_reply_of_the_same_build_does_not_turn_installed_back_into_buil
         expect(page.locator("#max-full-solves")).to_have_value("321")
         expect(page.locator("#max-full-solves")).to_be_enabled()
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_build_reply_landing_after_a_reread_of_the_same_scheme_is_still_followed(browser: Browser, tmp_path: Path) -> None:
+    """審查回合：開建的回覆扣住、同一份方案重讀一次；放回覆回來：建模是這一份的，照樣看得到進度與停止鈕、預算格鎖住。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        held: list[Route] = []
+        page.route(f"**/api/gradient/schemes/{NAME}/surrogate", lambda route: held.append(route), times=1)
+        page.locator("#build-surrogate").click()
+        route = _wait(page, held)
+        with page.expect_response(lambda response: urlsplit(response.url).path == f"/api/gradient/schemes/{NAME}/plan"):
+            page.evaluate("readPlan()")
+        _flush(page)
+        with page.expect_response(lambda response: urlsplit(response.url).path == f"/api/gradient/schemes/{NAME}/surrogate") as event:
+            route.continue_()
+        event.value.finished()
+        _flush(page)
+        expect(page.locator("#stop-build")).to_be_visible()
+        expect(page.locator("#max-full-solves")).to_be_disabled()
+        expect(page.locator("#surrogate-message")).not_to_contain_text("正在開建")
+        _clean(page, watched.page_errors + watched.console_errors)

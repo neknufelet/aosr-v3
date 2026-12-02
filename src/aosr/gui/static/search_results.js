@@ -269,7 +269,8 @@ async function follow() {
     const mine = (listing.jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
       .sort((a, b) => b.created_at - a.created_at)[0] || null;
     if (window.searchSchemeName?.() !== name) return;
-    if (mine?.job_id !== job?.job_id) { drawnFor = null; chosen = 0; }
+    // 最新那一份換了就先丟掉上一份的落點，新那一份的清單讀不到也不准把舊的留著給人套用（Astra 補審第九批 #1137 r2-N1）。
+    if (mine?.job_id !== job?.job_id) { drawnFor = null; chosen = 0; data = null; }
     job = mine;
     data = job?.search_id ? await getJson(`/api/search-jobs/${job.job_id}/placements`) : null;
   } catch (error) { note(`搜擺位結果讀不到：${error.message}`); }

@@ -259,6 +259,8 @@ async function readPlan() {
   // （Astra 補審 #1204-1：修前 /plan 先回來就看得到上一份的表單，按下去送這一份卻帶上一份的預算與 replace）。
   byId("surrogate-build-form").hidden = true;
   surrogateFor = null;
+  // 上一份按建替身留下的「正在開建…」也是上一份的，不留在這一份底下。
+  say("surrogate-message", "");
   // 上一份的建模在建、預算兩格被它鎖著：換方案就放開（這一份的建模選項回來會照這一份重填；Astra 補審 #1126 r1-1）。
   releaseBudget();
   showZoneCard(null);
@@ -516,7 +518,7 @@ async function loadSurrogatePlan(replace) {
 
 async function buildSurrogate() {
   // 表單是這一份、這一次讀出來的建模選項才送；換了方案、還在讀就不送。
-  const target = schemeId, seq = planSeq;
+  const target = schemeId;
   if (!surrogateFor || surrogateFor.scheme !== schemeId || surrogateFor.seq !== planSeq) {
     say("surrogate-message", "這份方案的建替身選項還沒讀到，等一下再按", true);
     return;
@@ -531,9 +533,9 @@ async function buildSurrogate() {
   if (residual !== "" && Number(residual) !== surrogateDefaults.stop_residual) body.stop_residual = Number(residual);
   say("surrogate-message", "正在開建…");
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/surrogate`, body, "surrogate-message");
-  // 回覆到之前換了方案（或重讀）：這一份的畫面歸後來那一次管，不拿上一份的建模鎖這一份的預算格（Astra 補審 #1126 r1-1）；
-  // 那一份照樣在建，頂上「看建替身進度」看得到。
-  if (target !== schemeId || seq !== planSeq) return;
+  // 回覆到之前換了方案：這一份的畫面歸後來那一次管，不拿上一份的建模鎖這一份的預算格（Astra 補審 #1126 r1-1）；
+  // 那一份照樣在建，頂上「看建替身進度」看得到。同一份方案只是重讀過：建模就是這一份的，照樣接手看它、鎖預算。
+  if (target !== schemeId) return;
   if (!reply.ok) { say("surrogate-message", errorText(reply), true); return; }
   say("surrogate-message", "開建了。");
   watchedBuild = reply.body.build_id;
@@ -568,8 +570,14 @@ function holdBudget(build, budget) {
 }
 
 // 不是這一份方案的建模（換方案之前在看的、或從頂上「看建替身進度」點進來的）：兩格預算是這一份的，不鎖、不換數字。
+// 鎖著的時候格子裡是那一份建模的數字、不是人填的：放開就放回預設，下一次開建不會悄悄沿用那一份另填的數字（#1119）。
 function releaseBudget() {
   if (!budgetHeldByBuild) return;
+  if (surrogateDefaults) {
+    byId("max-full-solves").value = surrogateDefaults.max_full_solves;
+    byId("stop-residual").value = surrogateDefaults.stop_residual;
+  }
+  budgetTyped = false;
   byId("max-full-solves").disabled = false;
   byId("stop-residual").disabled = false;
   budgetHeldByBuild = false;
