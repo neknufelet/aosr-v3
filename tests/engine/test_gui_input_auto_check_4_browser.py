@@ -105,6 +105,9 @@ def test_search_waiting_for_limits_leaves_alone_a_user_who_moved_to_another_box(
         page.evaluate("window.scrollTo(0, 0)")
         _let_go(page, "**/api/zone-limits", limits)
         page.wait_for_function(SETTLED)
+        # SETTLED 只等平面圖檢查，不等限制判決：雲端算判決慢時，它先成立、判決還沒回來，底下全都考不到（主線紅過）。
+        # 等到按下那一顆真的走到「超過、不存不跳」那一句，再看有沒有捲、有沒有搶焦點。
+        page.wait_for_function("zoneSearchSaid?.text === LIMITS_RED_WORDS")
         page.wait_for_timeout(300)
         # 判決是超過，但使用者已經在 01：01 不講限制（#1264 IA01c 第三刀），換到 03 才看得到那一句。
         assert page.evaluate("zoneLimits.red") > 0
