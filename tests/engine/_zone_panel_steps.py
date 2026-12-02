@@ -13,9 +13,12 @@ from tests.engine._input_step import in_step
 def _goto(page: Page, wall: str, key: str) -> None:
     """點「改這一區 ▸」。左右對稱開著時，頁面要等最新那一次限制檢查回來（裡面有左右一對的對照）才選區、開小框
     （zone_overview.js 的 pick）：切完區那一次檢查慢機器上可以超過 5 秒，點完再等小框就落空（12-02 本機並行跑紅，
-    攔住限制檢查 6 秒重現）。先等它回來再點。"""
+    攔住限制檢查 6 秒重現）。先找到那一顆（in_step 可能換步），等它回來再點；點完再等一次頁面自己在等的那一份
+    （點之前那一刻之後才出發的檢查，pick 一樣要等它）。"""
+    goto = in_step(page, f"#zone-goto-{wall}-{key}")
     page.wait_for_function(LIMITS_SHOWN)
-    in_step(page, f"#zone-goto-{wall}-{key}").click()
+    goto.click()
+    page.wait_for_function(LIMITS_SHOWN)
 
 
 def open_panel(page: Page, wall: str, key: str) -> None:
