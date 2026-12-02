@@ -171,15 +171,24 @@ def test_a_rectangle_named_like_the_whole_wall_keeps_its_cap_on_its_own_patch() 
         assert plan_search(_scheme(document), design, GradientRequest(), SETTINGS).max_depths == {f"floor@{key}": 0.16}
 
 
-def test_a_library_impedance_on_a_whole_wall_is_judged_the_same_once_the_scheme_saves_six_numbers() -> None:
+@pytest.mark.parametrize("route", ["library", "original"])
+def test_a_library_impedance_on_a_whole_wall_is_judged_the_same_once_the_scheme_saves_six_numbers(route: str) -> None:
     """Astra 補審第十批 #1123 r1-3：六面都整面固定阻抗，方案存檔時正規化成六個數。前牆固定成材料庫 5000 Pa·s/m 那一筆、
     上限 40 mm：草稿（逐區材料）判「看不出多深」標紅，存好的方案（六個數）卻走「只記了阻抗值」的提醒，開跑照放。
-    兩邊要同一條判：存好的也標紅、開跑擋。"""
+    審查補：材料庫那一筆刪掉、改靠原方案（六面 1646.4）比出換過（#1472 r1-2 那一條），存好的一樣漏。兩條路草稿與存好的
+    都要同一條判：標紅、開跑擋。"""
+    from dataclasses import replace
+    from aosr.gui.zone_construction import comparison_walls
     from tests.engine.test_material_gradient_library import _fixed
 
-    targets = _library_targets(_fixed())
-    design = _design(zones={"x0": {"whole_wall": {"mode": "fixed", "max_depth_m": 0.04}},
-                            "y0": {"whole_wall": {"mode": "search"}}})
+    zones: dict[str, dict[str, object]] = {"x0": {"whole_wall": {"mode": "fixed", "max_depth_m": 0.04}},
+                                           "y0": {"whole_wall": {"mode": "search"}}}
+    if route == "library":
+        targets, design = _library_targets(_fixed()), _design(zones=zones)
+    else:
+        walls = comparison_walls(_scheme(room109_document()))
+        targets = replace(_library_targets(), read_original=lambda _: walls)
+        design = _design(zones=zones, original_scheme_id="original")
     draft = room109_document()
     _zones(draft)["x0"][0]["material"] = {"kind": "constant_impedance", "impedance_pa_s_m": 5000.0}
     saved = _scheme(draft).model_dump(mode="json")

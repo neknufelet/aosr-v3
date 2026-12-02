@@ -730,10 +730,11 @@ class _ZoneCatalog:
                      material: ComparisonMaterial, setting: ZoneDesign | None,
                      lines: list[Problem]) -> ConstructionPick | None:
         recorded = setting.picked_entry if setting else None
-        if isinstance(material, (MeasuredImpedance, ConstantImpedance)) and recorded is None and self.original_id:
+        if isinstance(material, (MeasuredImpedance, ConstantImpedance, float)) and recorded is None and self.original_id:
             # 實測表與固定阻抗正常選上去不記選料代號：材料庫那一筆刪掉之後就認不出是選上去的。指了原方案、比得出跟原牆
             # 不同，就是換過的，照方案裡存的量深度（Astra 補審 #1285 第 2 條；固定阻抗是再審 #1472 r1-2：修前降成提醒，
-            # 超深的方案放行；固定阻抗看不出厚度，照「看不出多深」擋）。
+            # 超深的方案放行；固定阻抗看不出厚度，照「看不出多深」擋）。六面整面固定阻抗存成六個數（浮點）也一樣
+            # （補審第十批 #1123 r1-3 審查補：修前存好的那一份走提醒、開跑照放）。
             comparison = different_from_original(self.original, room, wall, key, _zone_bounds(room, wall, entry), material)
             return ConstructionPick(None, comparison) if comparison.state == "picked" else None
         if not isinstance(material, Assembly) and recorded is None:
