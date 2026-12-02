@@ -32,7 +32,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final, Literal, NamedTuple, cast
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gui.wall_words import LEFT_OF, OPPOSITE, wall_words
@@ -48,6 +48,7 @@ SWITCHED_OFF: Final = "off"
 NOT_BETWEEN: Final = "主位不在兩支喇叭中間，定不出對稱軸"
 NO_FRONT: Final = "從兩支喇叭的中點和主位看不出哪一面是前牆，定不出對稱軸"
 SIDES_NOT_MIRRORED: Final = "對稱軸不在房間正中，左右兩面牆不互為鏡像"
+_ID_TOO_LONG: Final = "這一面有區的代號切牆工具收不了（超過 64 字或用了英數字、底線、連字號以外的字），先在立面圖改短代號"
 
 
 class Unchecked(NamedTuple):
@@ -197,7 +198,11 @@ def _zones(scheme: Scheme, design: DesignSettings | None) -> tuple[list[ZoneFram
         for zone in zones_by_wall.get(wall, ()):
             if separator and isinstance(zone, RectangleZone) and zone.id == key:
                 u, v = zone.u_m, zone.v_m
-        (searched if modes[wall][key if separator else WHOLE_WALL_KEY] == "search" else others).append(ZoneFrame(surface, wall, u, v))
+        # 缺的那一面（舊格式方案少寫的牆）整面不列進 searched 也不列進 others：正常路徑由 pair_zones 先擋下。
+        wall_modes = modes.get(wall, {})
+        if not wall_modes:
+            continue
+        (searched if wall_modes[key if separator else WHOLE_WALL_KEY] == "search" else others).append(ZoneFrame(surface, wall, u, v))
     return searched, others
 
 
@@ -424,10 +429,16 @@ def _cut_blocked(frame: Frame, moved: ZoneFrame, to: tuple[str, Span, Span], sta
     scene = cast(dict[str, object], frame.document()["scene"])
     entries = cast(dict[str, list[dict[str, object]]], scene["surface_zones_by_wall"])[wall]
     drawn = [entry for entry in entries if entry["area"] == "rectangle" and not cast(str, entry["id"]).startswith(FILL_PREFIX)]
-    others = [CutBox(id=cast(str, entry["id"]), u_m=cast(Span, tuple(cast(list[float], entry["u_m"]))),
-                     v_m=cast(Span, tuple(cast(list[float], entry["v_m"])))) for entry in drawn if entry["id"] != key]
+    try:
+        others = [CutBox(id=cast(str, entry["id"]), u_m=cast(Span, tuple(cast(list[float], entry["u_m"]))),
+                         v_m=cast(Span, tuple(cast(list[float], entry["v_m"])))) for entry in drawn if entry["id"] != key]
+    except ValidationError:
+        return _ID_TOO_LONG
     # 人打的是句子印出來的數字（公分），網頁送出之前還會吸邊（``zone_edit.snap_edges``）：照那樣算出真的會送的框。
-    typed = CutBox(id=key, u_m=(round(u[0], _PRINTED), round(u[1], _PRINTED)), v_m=(round(v[0], _PRINTED), round(v[1], _PRINTED)))
+    try:
+        typed = CutBox(id=key, u_m=(round(u[0], _PRINTED), round(u[1], _PRINTED)), v_m=(round(v[0], _PRINTED), round(v[1], _PRINTED)))
+    except ValidationError:
+        return _ID_TOO_LONG
     sent = snap_edges(typed, others, *frame.sizes[wall])
     if not (_same(sent.u_m, u) and _same(sent.v_m, v)):
         return "照打數字，框邊會被吸到牆邊或旁邊那一區的邊上，切不到這個位置"
@@ -526,8 +537,20 @@ def _backing_differs(scheme: Scheme, design: DesignSettings | None, first: ZoneF
     return "兩區背後不一樣" if backing(first) != backing(second) else None
 
 
+def _missing_walls(scheme: Scheme) -> tuple[str, ...]:
+    """命令列面片列得到、設計設定卻沒有的牆（舊格式方案少寫一面）：照 ``surface_ids`` 的面序回代號清單。"""
+    modes = effective_modes(None, scheme)
+    walls = dict.fromkeys(surface.partition("@")[0] for surface in surface_ids(scheme_patch_keys(scheme)))  # 同一面多區只列一次
+    return tuple(wall for wall in walls if wall not in modes)
+
+
 def pair_zones(scheme: Scheme, design: DesignSettings | None, check: SettingsCheck) -> Symmetry:
     """配對。``check`` 只在兩區都最佳化材料、位置對上的那幾對上叫（關掉、定不出軸、沒有這種對象時一次都不叫）。"""
+    missing = _missing_walls(scheme)
+    if missing:
+        listed = "、".join(f"{wall} 那一面" for wall in missing)
+        reason = f"方案還沒填 {listed} 的材料，先填齊六面才能配對"
+        return Symmetry(enabled=symmetry_on(design), reason=reason)
     zones, others = _zones(scheme, design)
     searched = tuple(zone.surface for zone in zones)
     if not symmetry_on(design):
