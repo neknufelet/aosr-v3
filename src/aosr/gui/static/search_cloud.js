@@ -88,7 +88,9 @@ async function save(next) {
     lastFailed = false;
     if (!here()) return;
     documentNow = next;
-    say(sayAt === "cloud-message" ? "已存" : "");
+    // 後面還有排著的改動（waiting 含這一件）就照寫「存檔中…」，全部存完才寫「已存」：人看到「已存」就關頁、重新整理，
+    // 排著的那一筆就沒存到（12-02 雲端考卷：改厚度、接著改下緣，第一筆存好就寫了「已存」）。
+    say(waiting > 1 ? "存檔中…" : sayAt === "cloud-message" ? "已存" : "");
     await window.reloadSearchScheme?.();
   } catch (error) {
     lastFailed = true;

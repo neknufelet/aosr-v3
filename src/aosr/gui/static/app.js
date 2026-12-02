@@ -712,6 +712,9 @@ async function runAutosave(leaving = false) {
           skip.add(target); target = nextFreeName(from, skip);
         }
       }
+      // 沒過的是抄下來那一份；那之後表單又改過（autosavePlanCheck 沒再問，planProblems 可能是更早那一次的原因）：
+      // 不記「沒存成」、不寫舊原因，下一秒照現在這一份再試（審查 #1495 第 1 條）。
+      if (!stored && autosaveMark() !== mark) return;
       if (!stored) { autosaveStuck = planProblems || "圖面檢查沒過"; stuckAt = mark; return; }
       // 方案存好、每一區的做法沒存成（storeScheme 已經在訊息列講了原因）：照「沒存成」算，不每秒重送。
       autosaveStuck = zoneDesignSaved ? "" : $("messages").textContent || "每一區的做法沒存成";

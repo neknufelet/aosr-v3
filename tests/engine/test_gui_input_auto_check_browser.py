@@ -382,12 +382,16 @@ def test_an_autosave_check_of_the_old_form_coming_back_late_does_not_bring_back_
         expect(check).to_have_text(PROBLEM)
         _commit(page, "#speaker-left-x", "1.2")
         _held_count(page, held, 3, "改成 1.2 的自動檢查")
+        # 攔下的三個照排定的先後：A、B 送的是 20，C 送的是 1.2（審查 #1495 第 4 條：不只靠先後推）。
+        assert [json.loads(cast(str, route.request.post_data))["speakers"]["left"]["x"] for route in held[:3]] == [20, 20, 1.2]
         held[1].continue_()
         # B 回來說沒過之後，自動存檔那一次要嘛收工（不再問），要嘛照舊那一份再問一次平面圖（第 4 個請求，攔在這裡）。
         for _ in range(500):
             if len(held) >= 4 or page.evaluate("autosaving === null"):
                 break
             page.wait_for_timeout(20)
+        else:
+            raise AssertionError("自動存檔那一次放行之後約 10 秒既沒收工、也沒再問平面圖")
         page.unroute("**/api/plan")
         _release(held[2:])
         expect(check).to_have_attribute("data-kind", "ok")

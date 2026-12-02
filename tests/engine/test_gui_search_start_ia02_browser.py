@@ -16,6 +16,7 @@ from tests.engine._search_speaker_setup_cases import flow_project
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_search_jobs import NAME, Record
 
 ROOM = {"Lx": 6.0, "Ly": 4.0, "Lz": 3.0}
@@ -148,6 +149,43 @@ def test_the_cloud_switch_and_sizes_save_into_the_scheme(browser: Browser, tmp_p
         page.click("#cloud-off")
         expect(page.locator("#cloud-fields")).to_be_hidden()
         assert cloud() is None
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_the_cloud_line_does_not_say_saved_while_another_edit_is_still_waiting_to_be_saved(browser: Browser, tmp_path: Path) -> None:
+    """改了厚度、還在存就接著改下緣：第一筆存好、後面那一筆還排著（攔住第一筆存好之後那一趟重讀方案，排著的就一直排著），
+    天雲那一行不准先寫「已存」——人看到「已存」就關頁或重新整理，排著的那一筆（下緣 25 公分）就沒存到。全部存完才寫「已存」。"""
+    data_dir = _data(tmp_path)
+    path = data_dir / "schemes" / f"{NAME}.json"
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        message = page.locator("#cloud-message")
+        page.click("#cloud-on")
+        expect(message).to_have_text("已存")
+        page.wait_for_load_state("networkidle")
+        put: list[str] = []
+        held: list[Route] = []
+        page.on("request", lambda request: put.append(request.url) if request.method == "PUT" else None)
+        # 存好之後那一趟重讀（先讀這份方案的搜尋現況）：第一筆存好之後的那一次先攔著，排著的那一筆就一直排著。
+        page.route(f"**/api/search-jobs/schemes/{NAME}",
+                   lambda route: held.append(route) if put and not held else route.continue_())
+        page.fill("#cloud-thick", "8")
+        page.locator("#cloud-thick").dispatch_event("change")
+        page.fill("#cloud-gap", "25")
+        page.locator("#cloud-gap").dispatch_event("change")
+        for _ in range(500):
+            if held:
+                break
+            page.wait_for_timeout(20)
+        assert held and len(put) == 1, (put, held)
+        assert page.evaluate("window.pendingSaves() !== null")
+        expect(message).to_have_text("存檔中…")
+        page.unroute(f"**/api/search-jobs/schemes/{NAME}")
+        _release(held)  # 頁面自己換掉、已經放棄的那一次不用再放
+        page.wait_for_function("window.pendingSaves() === null")
+        expect(message).to_have_text("已存")
+        cloud = next(item for item in json.loads(path.read_text(encoding="utf-8"))["furniture"] if item["kind"] == "ceiling_cloud")
+        assert abs(cloud["height_m"] - 0.08) < 1e-9 and abs(cloud["placement"]["bottom_center_m"][2] - (ROOM["Lz"] - 0.25)) < 1e-9, cloud
         _clean(page, watched.page_errors + watched.console_errors)
 
 
