@@ -533,12 +533,15 @@ async function buildSurrogate() {
   showBuild(reply.body);
 }
 
-// 這一份實際用的完整解上限與停止殘差（#1119）：開建時另填的照它，沒填的是設定檔預設。建模中重開頁面也照這一份印，
+// 這一份實際用的完整解上限與停止殘差（#1119）：開建時另填的照它，沒填的照建模進度檔記的那一份（命令列實際用的；
+// 非長方形房間的預設跟長方體不同，#1503），進度檔還沒寫才退回這一頁的預設。建模中重開頁面也照這一份印，
 // 兩格輸入在建模中換成這一份的值並鎖住；建完放回預設值，下一次開建不會悄悄沿用這一份另填的數字。
 function buildBudget(build) {
   const given = build.request || {};
-  const solves = given.max_full_solves ?? (surrogateDefaults ? surrogateDefaults.max_full_solves : null);
-  const residual = given.stop_residual ?? (surrogateDefaults ? surrogateDefaults.stop_residual : null);
+  const used = build.progress || {};
+  const fallback = (name) => used[name] ?? (surrogateDefaults ? surrogateDefaults[name] : null);
+  const solves = given.max_full_solves ?? fallback("max_full_solves");
+  const residual = given.stop_residual ?? fallback("stop_residual");
   const word = (value, unit, own) => `${value === null ? "照設定檔預設" : `${value}${unit}`}（${own ? "這一份另填" : "預設"}）`;
   return {solves, residual,
     text: `完整解上限 ${word(solves, " 次", given.max_full_solves != null)}、停止殘差 ${word(residual, "", given.stop_residual != null)}`};
