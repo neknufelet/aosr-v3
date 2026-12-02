@@ -81,7 +81,7 @@ def check_ties_against_start(ties: Iterable[Sequence[str]], designs: Sequence[Su
     深度上限（家族與個案取嚴之後的總深度，以及個案上限本身）、裝法、准用清單要完全相同。
     ``ranges`` 是展開到每一片的可調範圍（#1199，片 → 家族 → 範圍）：兩片的整份範圍（每一族，不只起跑那一族）也要完全相同
     ——θ 上下界只看得到起跑那一族收窄後的界，換樣板換到別族時兩片要一起換、範圍不同就對不齊。
-    ``default_allowed`` 是沒寫准用清單的片實際用的那一份（換樣板照 ``template_rounds.target_order``）：比的是有效清單，
+    ``default_allowed`` 是沒寫准用清單的片實際用的那一份（換樣板照 ``aosr.config.material_gradient.target_order``）：比的是有效清單，
     一片明列、另一片省略但兩邊實際一樣時算相同（#1213 審查：不然存檔替省略的那片補上清單，綁定就憑空多一條）。
     """
     by_id = {design.surface_id: design for design in designs}

@@ -52,7 +52,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    NONE_TARGET, SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, Mount, fixed_target,
+    NONE_TARGET, SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, Mount, fixed_target, target_order,
 )
 from aosr.config.paths import config_path
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
@@ -359,7 +359,6 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
         from aosr.gradient.cli import start_designs
         from aosr.gradient.fixed_surfaces import expanded_ranges, fixed_targets_of
         from aosr.gradient.start_config import presets_table
-        from aosr.gradient.template_rounds import target_order
         from aosr.gradient.ties import TieRefused, check_ties_against_start
         from aosr.materials.search_library import fixed_candidates, user_fixed_entries
 
