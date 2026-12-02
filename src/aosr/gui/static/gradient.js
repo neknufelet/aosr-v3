@@ -30,6 +30,8 @@ let previewedRequest = null;
 // 每按一次「讀這份方案的開跑選項」（含頁面開啟、從舊場次跳去重建）加一：換方案那一刻起，之前的預覽與還在路上的回覆都不算數
 // （#1188 第 1 條）。每一份預覽記它是哪一份方案、第幾次讀的（previewedFor）；開跑只認跟現在對得上的那一份。
 let planSeq = 0;
+let previewSeq = 0;
+let installsDuringPlan = null;
 // 建替身那一格現在是哪一份、哪一次讀出來的（loadSurrogatePlan 落地才記）。
 let surrogateFor = null;
 let previewedFor = null;
@@ -266,9 +268,12 @@ async function readPlan() {
   say("form-message", "");
   refreshStart();
   say("scheme-message", "正在讀這份方案的開跑選項…");
+  const installedSlots = new Set();
+  installsDuringPlan = installedSlots;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/plan`, {}, "scheme-message", () => seq === planSeq);
   // 等的時候又讀了別份（或同一份再讀一次）：畫面歸後來那一次管，這一份回覆整個丟掉。
   if (seq !== planSeq) return false;
+  installsDuringPlan = null;
   if (!reply.ok) { say("scheme-message", `這份方案開不了第三階段搜尋：${errorText(reply)}`, true); return false; }
   for (const id of PLAN_BLOCKS) byId(id).hidden = false;
   say("scheme-message", "");
@@ -283,6 +288,8 @@ async function readPlan() {
   markDefault("device", defaults.device);
   byId("frequency-batch").value = "";
   showPreview(reply.body, request());
+  const surrogate = reply.body.surrogate;
+  if (!surrogate.found && installedSlots.has(surrogate.slot)) preview();
   return true;
 }
 
@@ -308,10 +315,11 @@ async function preview() {
   // 排好的那一次送出時，畫面上已經不是同一份、同一次讀出來的預覽（換了方案、還在讀）：不送（審查 #1374）。
   if (!previewHolds()) return;
   const body = request();
-  const seq = planSeq;
-  const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/plan`, body, "form-message", () => seq === planSeq);
-  // 等的時候換了方案：這是上一份的預覽，不畫、不算數（#1188 第 1 條）。
-  if (seq !== planSeq) return;
+  const read = planSeq, seq = ++previewSeq;
+  const wanted = () => read === planSeq && seq === previewSeq;
+  const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/plan`, body, "form-message", wanted);
+  // 換方案或另送了預覽，畫面與提示都歸後來的那一份管。
+  if (!wanted()) return;
   if (!reply.ok) { say("form-message", errorText(reply), true); return; }
   say("form-message", "");
   showPreview(reply.body, body);
@@ -589,8 +597,10 @@ function showBuild(build) {
   byId("build-log").textContent = (build.log_tail || []).join("\n");
   byId("stop-build").hidden = !build.actions.stop;
   refreshStart();
-  // 只在這一份剛建好放進格子（上一次畫它還在建）時重新預覽一次，看這一場的材料它涵不涵蓋；之後不再自己送。
-  if (build.state === "installed" && RUNNING_BUILD.has(before) && previewHolds() && !lastPreview.surrogate.found) preview();
+  // 只在替身剛裝好時補一次相同格子的預覽。開跑選項還在讀，就等回來才知道它用哪一格。
+  if (build.state !== "installed" || !RUNNING_BUILD.has(before)) return;
+  installsDuringPlan?.add(build.slot);
+  if (previewHolds() && !lastPreview.surrogate.found && lastPreview.surrogate.slot === build.slot) preview();
 }
 
 async function stopBuild() {
@@ -605,10 +615,15 @@ async function stopBuild() {
 async function start() {
   // 只認現在這份方案、這一次讀出來、選項沒改過的那一份預覽（#1188 第 1 條）。
   if (!previewHolds() || JSON.stringify(request()) !== previewedRequest) { markStale(); return; }
-  const seq = selectionSeq;
+  const target = schemeId, seq = selectionSeq;
+  const wanted = () => target === schemeId && seq === selectionSeq;
   say("start-message", "正在開跑…");
   byId("start").disabled = true;
-  const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/start`, JSON.parse(previewedRequest), "start-message");
+  const reply = await api(`/api/gradient/schemes/${encodeURIComponent(target)}/start`, JSON.parse(previewedRequest), "start-message", wanted);
+  if (!wanted()) {
+    if (reply.ok) refreshJobs();
+    return;
+  }
   if (!reply.ok) {
     refreshStart();
     say("start-message", errorText(reply), true);
@@ -616,8 +631,7 @@ async function start() {
     return;
   }
   say("start-message", "");
-  if (seq === selectionSeq) selectJob(reply.body.job_id, reply.body.scheme_id);
-  else refreshJobs();
+  selectJob(reply.body.job_id, reply.body.scheme_id);
 }
 
 // ---- 清單與這一跑 ----
@@ -671,11 +685,13 @@ function clearJobView() {
   byId("job-title").textContent = "這一跑";
   for (const id of [...JOB_BUTTONS, ...JOB_PANELS]) byId(id).hidden = true;
   byId("job-progress").replaceChildren();
+  byId("job-notes").querySelector("ul").replaceChildren();
   byId("job-steps").replaceChildren();
 }
 
 function selectJob(jobId, jobScheme = jobOwner(jobId) || schemeId) {
   ++selectionSeq;
+  say("start-message", "");
   if (byId("job-block").dataset.shown !== jobId) clearJobView();
   selectedJob = jobId;
   returnToJob = true;
@@ -805,6 +821,23 @@ function showTemplateTries(rounds, names, namesNote) {
     el("details", {}, el("summary", {text: "每一輪全部候選的合分"}), ...tables));
 }
 
+function showJobNotes(notes, reference) {
+  const box = byId("job-notes");
+  const list = box.querySelector("ul");
+  box.hidden = !notes.length && !reference;
+  // 同一跑的提醒沒變就留在原地，輪詢照常更新其他注意事項。
+  let note = byId("job-reference");
+  const words = reference ? JSON.stringify([reference.sentence, reference.why_label, reference.why]) : null;
+  if (note && note.dataset.words !== words) { note.remove(); note = null; }
+  if (reference && !note) {
+    note = referenceNote("li", "job-reference", reference);
+    note.dataset.words = words;
+    list.prepend(note);
+  }
+  for (const line of [...list.children]) if (line !== note) line.remove();
+  list.append(...notes.map((text) => el("li", {text})));
+}
+
 function showJob(job, detail, detailError) {
   // 狀態換了，上一個動作留下的話（例如「接續了。」）就過期了，不留著誤導。
   if (byId("job-block").dataset.state && byId("job-block").dataset.state !== `${job.job_id}:${job.state}`) say("job-message", "");
@@ -816,11 +849,7 @@ function showJob(job, detail, detailError) {
   const lines = progressLines(job, detail);
   if (detailError) lines.push(`進度細節讀不到：${detailError}`);
   byId("job-progress").replaceChildren(...lines.map((text) => el("li", {text})));
-  const notes = detail ? detail.notes : [];
-  const reference = detail ? detail.reference_only : null;
-  byId("job-notes").hidden = !notes.length && !reference;
-  byId("job-notes").querySelector("ul").replaceChildren(
-    ...(reference ? [referenceNote("li", "job-reference", reference)] : []), ...notes.map((text) => el("li", {text})));
+  showJobNotes(detail ? detail.notes : [], detail ? detail.reference_only : null);
   showJobDepths(job.plan, job.wall_names);
   const lastStep = job.steps[job.steps.length - 1];
   const failures = [...(detail ? detail.failures : [])];
