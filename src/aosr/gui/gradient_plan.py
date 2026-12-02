@@ -429,7 +429,7 @@ def draft_symmetry(document: object, design_value: object,
             "projections": {wall: frame.projection(wall) for wall in frame.sizes} if frame else {},
             "placement_refusals": {z.surface: refused[1] for z in drawn_frames(scheme)
                                    if (refused := frame.mirror_refusal(z))} if frame else {},
-            "pair_within_m": PAIR_WITHIN_M}
+            "pair_within_m": PAIR_WITHIN_M, "ranges_differ": _TIE_WORDS["可調範圍"]}
 
 
 def plan_search(scheme: Scheme, design: DesignSettings | None, request: GradientRequest,
