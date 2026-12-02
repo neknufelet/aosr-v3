@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -532,9 +533,14 @@ def test_a_rebuild_from_another_schemes_job_does_not_carry_this_schemes_budget(b
 JOBS_PATH = "/api/gradient/jobs"
 
 
+def _same_path(path: str) -> Callable[[str], bool]:
+    """只比網址的路徑、不管問號後面：開跑網址帶 ?checked=<輸入版本>（#1518）。"""
+    return lambda url: urlsplit(url).path == path
+
+
 def _hold_reply(page: Page, path: str) -> list[Route]:
     held: list[Route] = []
-    page.route(f"**{path}", lambda route: held.append(route))
+    page.route(_same_path(path), lambda route: held.append(route))
     return held
 
 
@@ -547,8 +553,11 @@ def _release_reply(page: Page, held: list[Route], path: str) -> None:
     _flush(page)
 
 
-def _fail_reply(page: Page, path: str) -> None:
-    page.route(f"**{path}", lambda route: route.fulfill(status=500, json={"error": "暫時讀不到"}))
+def _fail_reply(page: Page, path: str) -> Callable[[str], bool]:
+    """這條路徑回 500；回傳比對網址的那支，要拿掉時交給 page.unroute。"""
+    matcher = _same_path(path)
+    page.route(matcher, lambda route: route.fulfill(status=500, json={"error": "暫時讀不到"}))
+    return matcher
 
 
 def _stopped_job(data_dir: Path, launcher: FakeLauncher, scheme: str) -> str:
@@ -598,14 +607,14 @@ def test_a_recovered_job_list_corrects_the_return_link_and_url(browser: Browser,
         query += f"&jobScheme={SECOND}"
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient", fake_clock=True) as watched:
         page = watched.page
-        _fail_reply(page, JOBS_PATH)
+        failing_jobs = _fail_reply(page, JOBS_PATH)
         _fail_reply(page, f"{JOBS_PATH}/{job}")
         page.goto(f"{base}/gradient?{query}", wait_until="domcontentloaded")
         expect(page.locator("#job-state")).to_contain_text("讀不到這一跑")
         back = page.locator("#back-to-input")
         expect(back).to_have_attribute("href", f"/?scheme={SECOND}")
         _flush(page)
-        page.unroute(f"**{JOBS_PATH}")
+        page.unroute(failing_jobs)
         _poll_once(page)
         expect(page.locator(f'#job-list tr[data-job="{job}"]')).to_be_visible()
         expect(back).to_have_attribute("href", f"/?scheme={NAME}")
