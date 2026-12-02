@@ -285,13 +285,19 @@ def _comments(text: str, rel: str) -> dict[int, str]:
 
 
 def _dotted(node: ast.expr) -> str:
-    """把 ``pytest.mark.skipif`` 這種運算式攤成 ``"pytest.mark.skipif"``。認不出來回空字串。"""
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        base = _dotted(node.value)
-        return f"{base}.{node.attr}" if base else ""
-    return ""
+    """把 ``pytest.mark.skipif`` 這種運算式攤成 ``"pytest.mark.skipif"``。認不出來回空字串。
+
+    沿 ``.value`` 一路往下收集 ``attr`` 再組字串，走到 ``Name`` 才收尾，中途遇到別種節點就回空字串——
+    用迴圈不用遞迴，很深的屬性運算式（``build.attr.attr.…``）不該把這支檢查撐爆（#1239-3）。
+    """
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return ""
+    parts.append(node.id)
+    return ".".join(reversed(parts))
 
 
 def _skip_marks(text: str, rel: str, markers: list[str]) -> list[tuple[int, str]]:
@@ -327,6 +333,27 @@ def _annotation(comment: str) -> dict[str, object]:
     return found
 
 
+def _scope_line_span(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, lines: list[str], total: int) -> tuple[int, int]:
+    """這支函式（或類別）的行範圍：回傳 (起點, 終點)。
+
+    起點從最前面的裝飾器算起（裝飾器那一行的標記屬於這支函式）；終點是 ``end_lineno`` 之後緊接著、
+    只有註解或空白的那幾行（縮排不小於函式本體第一個敘述的縮排），遇到第一個縮排更小或不是註解的非空行就停——
+    尾端獨立的註解行（像是 ``# trailing``）還算這支函式（#1239-2）。用原始碼的行文字判斷，不再另外剖析。
+    """
+    decorators = getattr(node, "decorator_list", None)
+    start = decorators[0].lineno if decorators else node.lineno
+    end = node.end_lineno or node.lineno
+    indent = node.body[0].col_offset if node.body else 0
+    for extra in range(end + 1, total + 1):
+        text_line = lines[extra - 1]
+        if not text_line.strip():
+            continue
+        if len(text_line) - len(text_line.lstrip()) < indent or not text_line.lstrip().startswith("#"):
+            break
+        end = extra
+    return start, end
+
+
 def _scopes(text: str, rel: str) -> tuple[dict[int, str], dict[str, list[int]]]:
     """每一行落在哪個函式：行號 → 函式全名（類別與巢狀函式用點連起來；不在任何函式裡的行不在表上）。
 
@@ -345,12 +372,14 @@ def _scopes(text: str, rel: str) -> tuple[dict[int, str], dict[str, list[int]]]:
     out: dict[int, str] = {}
     defined: dict[str, list[int]] = {}
     pending: list[tuple[ast.AST, tuple[str, ...]]] = [(tree, ())]
+    lines = text.splitlines()
     while pending:
         node, chain = pending.pop()
         for child in ast.iter_child_nodes(node):
             if isinstance(child, SCOPE_NODES):
                 inner = (*chain, child.name)
-                for line in range(child.lineno, (child.end_lineno or child.lineno) + 1):
+                start, end = _scope_line_span(child, lines, len(lines))
+                for line in range(start, end + 1):
                     out[line] = ".".join(inner)
                 defined.setdefault(".".join(inner), []).append(child.lineno)
                 pending.append((child, inner))

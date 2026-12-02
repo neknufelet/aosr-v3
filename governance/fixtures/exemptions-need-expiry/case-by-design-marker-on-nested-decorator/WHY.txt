@@ -1,0 +1,7 @@
+③、[[by_design]]：登記寫死到函式，標記壓在 if 底下巢狀函式的裝飾器那一行，照放行判（#1239-2）。
+
+迷你卡頂層的 [[by_design]] 准許 tests/test_probe.py 的 probe 一處 `# type: ignore[arg-type]`；那一處卻寫在 probe 裡
+`if` 底下的巢狀函式 hidden 的裝飾器 `@wrap` 那一行——那一行屬於 probe.hidden，不屬於 probe。hidden 沒登記，那一行就是
+一筆沒寫兩格的放行，紅；probe 本身也因此一處都沒有，跟登記的 1 處對不上，紅。同一件錯一定紅這兩筆。
+定義的行範圍不從裝飾器那一行起算的話，那一行會被算成 probe（它就是 hidden 的 `def` 前一行的外層縮排），處數剛好對上，
+整份放行——這份樣本就是在咬那個洞。
