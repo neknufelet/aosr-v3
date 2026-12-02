@@ -24,7 +24,7 @@ import pytest
 from tests.engine._six_search_helpers import expand_components
 
 from aosr.config.construction_presets import ConstructionPreset
-from aosr.config.material_gradient import MaterialGradientSettings
+from aosr.config.material_gradient import MaterialGradientSettings, target_order
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_store import save_reduced
 from aosr.runtime import child_process_env, configure_jax
@@ -210,7 +210,7 @@ def test_family_id_none_is_reserved_for_keeping_the_wall() -> None:
 
 def test_target_order_has_no_duplicate_ids() -> None:
     """抓目標代號重複（家族代號撞「不貼」或彼此相撞）：正式設定的目標順序每個代號只出現一次、不貼在最後。"""
-    order = rounds.target_order(_settings())
+    order = target_order(_settings())
     assert len(set(order)) == len(order) and order[-1] == "none"
 
 

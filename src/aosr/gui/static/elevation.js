@@ -761,7 +761,7 @@ function selectedEditor(wall, view, width, height) {
   const fields = document.createElement("div"); fields.className = "fields";
   for (const [field, label, value] of [["left", "離左緣", a0], ["bottom", "離下緣", b0], ["width", "寬", a1 - a0], ["height", "高", b1 - b0]]) {
     const wrap = document.createElement("label"); wrap.textContent = label;
-    const input = document.createElement("input"); input.type = "number"; input.step = "0.01"; input.id = `elevation-${field}`;
+    const input = document.createElement("input"); input.type = "number"; input.step = "0.1"; input.id = `elevation-${field}`;  // 公尺：上下鍵 0.1 m，打兩位小數照收
     input.defaultValue = metres(value);  // 畫出來的值：跟它不同才算正在打字（限制判決先不重畫，#1111）
     input.addEventListener("input", () => input.removeAttribute("aria-invalid"));
     input.addEventListener("change", () => editSelected(wall, view, width, height, field, input));
