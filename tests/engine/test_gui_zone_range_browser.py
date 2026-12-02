@@ -370,6 +370,75 @@ def test_a_mirrored_pair_with_different_ranges_says_why_in_the_symmetry_box(tmp_
         assert watched.page_errors == [] and watched.console_errors == []
 
 
+
+def test_a_range_on_one_whole_wall_of_a_pair_is_written_on_its_mirror_too(tmp_path: Path, browser: Browser) -> None:
+    """左右對稱開著，左右牆整面一對（不是畫的框，點一面不會連對面一起選）：只選左牆改範圍，右牆照寫同一份，兩面照樣配成一對。
+    改回跟材料頁一樣的 20 cm、25 cm 也一樣：兩面都記同一份（Astra 再審 #1473 r1-6 修補的副作用：只寫一面，畫面上兩面看起來
+    一樣，那一對卻因為「兩區可調的範圍不一樣」拆開各自調）。"""
+    design: Doc = {"schema_version": "aosr.zone_design.v1", "scheme_id": SYMMETRY,
+                   "zones": {"y0": {"whole_wall": SEARCH}, "yL": {"whole_wall": SEARCH}}}
+    _prepare(tmp_path, design, symmetry_document())
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, SYMMETRY)
+        in_step(page, "#zone-page-open").click()
+        _settled(page)
+        expect(page.locator("#zone-symmetry-pairs")).to_contain_text("配成 1 對")
+        for high, cavity, want in (("0.1", "15", NARROW), ("0.2", "25", {"porous_m": [0.05, 0.2], "cavity_m": [0.0, 0.25]})):
+            _click_zone(page, "y0/whole_wall")
+            expect(page.locator("#zone-map [data-selected=true]")).to_have_count(1)
+            expect(page.locator("#zone-map [data-wall='y0'][data-selected=true]")).to_have_count(1)
+            page.locator(_cell(page, WOOL, "porous", "high")).select_option(high)
+            page.locator(_cell(page, WOOL, "cavity", "high")).fill(cavity)
+            _apply(page)
+            zones = cast(dict[str, dict[str, Doc]], page.evaluate("() => zoneDesign.zones"))
+            assert zones["y0"]["whole_wall"]["ranges"] == {WOOL: want} == zones["yL"]["whole_wall"]["ranges"]
+            expect(page.locator("#zone-symmetry-pairs")).to_contain_text("配成 1 對")
+            expect(page.locator("#zone-symmetry-missed")).to_have_count(0)
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_a_pair_split_only_by_ranges_is_mended_and_one_split_by_lists_is_left_alone(tmp_path: Path, browser: Browser) -> None:
+    """左右牆整面只差在範圍（左牆記了 48K 與 24K 兩種、右牆沒記）而沒配成：只選左牆改 48K 的範圍，右牆整份跟著寫同一份
+    （24K 沒改也一起寫，不然還是拆著，Fable 複審第 2 條）、又配成一對，回話點名右牆也改了。天花與地板不算一對（自己置中）；前後牆讓程式選的材料不一樣（後牆少一種）而沒配成的那一對，
+    改前牆的範圍不碰後牆（那是人自己設的不同，Fable 審第 4 條）。"""
+    fewer = {"mode": "search", "allowed": [item for item in WOOLS if item != THIN]}
+    thin_range = {"porous_m": [0.05, 0.1]}
+    design: Doc = {"schema_version": "aosr.zone_design.v1", "scheme_id": SYMMETRY,
+                   "zones": {"y0": {"whole_wall": {**SEARCH, "ranges": {WOOL: NARROW, THIN: thin_range}}}, "yL": {"whole_wall": SEARCH}}}
+    _prepare(tmp_path, design, symmetry_document())
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, SYMMETRY)
+        in_step(page, "#zone-page-open").click()
+        _settled(page)
+        expect(page.locator("#zone-symmetry-missed")).to_contain_text("兩區可調的範圍不一樣")
+        _click_zone(page, "y0/whole_wall")
+        page.locator(_cell(page, WOOL, "porous", "high")).select_option("0.2")
+        _apply(page)
+        zones = cast(dict[str, dict[str, Doc]], page.evaluate("() => zoneDesign.zones"))
+        assert zones["y0"]["whole_wall"]["ranges"] == {WOOL: {**NARROW, "porous_m": [0.05, 0.2]}, THIN: thin_range} == \
+            zones["yL"]["whole_wall"]["ranges"]
+        expect(page.locator("#zone-page-note")).to_contain_text("是左右對稱的另一半，範圍跟著寫成同一份")
+        expect(page.locator("#zone-symmetry-pairs")).to_contain_text("配成 1 對")
+        expect(page.locator("#zone-symmetry-missed")).to_have_count(0)
+        assert watched.page_errors == [] and watched.console_errors == []
+    design["zones"] = {"y0": {"whole_wall": SEARCH}, "yL": {"whole_wall": fewer}}
+    _prepare(tmp_path, design, symmetry_document())
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, SYMMETRY)
+        in_step(page, "#zone-page-open").click()
+        _settled(page)
+        expect(page.locator("#zone-symmetry-missed")).to_contain_text("兩區讓程式選的材料不一樣")
+        _click_zone(page, "y0/whole_wall")
+        page.locator(_cell(page, WOOL, "porous", "high")).select_option("0.1")
+        _apply(page)
+        zones = cast(dict[str, dict[str, Doc]], page.evaluate("() => zoneDesign.zones"))
+        assert zones["y0"]["whole_wall"]["ranges"] == {WOOL: {"porous_m": [0.05, 0.1]}} and "ranges" not in zones["yL"]["whole_wall"]
+        expect(page.locator("#zone-page-note")).not_to_contain_text("左右對稱的另一半")
+        assert watched.page_errors == [] and watched.console_errors == []
+
 # 控制組：沒動範圍的兩條路照第 1 支的前端（14963634 的 src/aosr/gui/static）跑一次存下來的設計檔，逐位釘住。
 _CONTROL_PLAIN = (
     b'{"schema_version":"aosr.zone_design.v1","scheme_id":"zone-naming-sample","zones":{"yL":{"z1":{"mode"'
