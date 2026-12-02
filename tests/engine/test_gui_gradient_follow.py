@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import subprocess
 import sys
@@ -115,8 +116,10 @@ def _done_job(data_dir: Path, launcher: FakeLauncher, exported: Record) -> str:
     _finish(data_dir, launcher, view, 0)
     view = jobs.endpoint(str(view["job_id"]))
     _finish(data_dir, launcher, view, 0)
-    (folder / folder_files.ENDPOINT_FILE).write_text("{}", encoding="utf-8")
-    (folder / folder_files.EXPORTED_SCHEME_FILE).write_text(json.dumps(exported), encoding="utf-8")
+    text = json.dumps(exported)
+    (folder / folder_files.EXPORTED_SCHEME_FILE).write_text(text, encoding="utf-8")
+    sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    (folder / folder_files.ENDPOINT_FILE).write_text(json.dumps({"exported_scheme_sha256": sha}), encoding="utf-8")
     assert jobs.get(str(view["job_id"]))["state"] == "done"
     return str(view["job_id"])
 
