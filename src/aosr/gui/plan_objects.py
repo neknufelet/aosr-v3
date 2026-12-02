@@ -100,7 +100,9 @@ def _furniture(item: AbsoluteFurniture, scheme: Scheme) -> dict[str, object]:
               + (f"最低 {bottom:.2f}、最高 {top:.2f} 公尺" if tilt_text else f"底面 {bottom:.2f}、頂面 {top:.2f} 公尺"))
     return {"id": item.furniture_id, "key": f"furniture:{item.furniture_id}", "kind": item.kind,
             "polygon": polygon, "side_polygon": side,
-            "bottom_m": bottom, "top_m": top, "detail_text": detail, "blocked": False}
+            "bottom_m": bottom, "top_m": top, "detail_text": detail, "blocked": False,
+            # 圖上拖：位移照畫出這一份時存的那組數換回去（furniture_edit.js），不拿頁面上已經又改過的數字配舊圖。
+            "placement": placement.model_dump(mode="json")}
 
 
 def _blocked_paths(scheme: Scheme, items: tuple[AbsoluteFurniture, ...]) -> list[dict[str, object]]:
@@ -166,7 +168,13 @@ def plan_objects(scheme: Scheme, *, mark_blockers: bool = False) -> dict[str, ob
     except ValueError as exc:
         cabinets = []
         notes.append(f"喇叭箱體沒畫：{exc}")
-    return {"furniture": furniture, "cabinets": cabinets, "blocked_paths": paths, "drawing_notes": notes}
+    # 圖上拖跟著主位的家具：位移換回「前方、左方」用的面向，跟圖同一份回覆（家具換算那一條），定不出就不給。
+    try:
+        facing: list[float] | None = list(project_facing(scheme)) if furniture else None
+    except ValueError:
+        facing = None
+    return {"furniture": furniture, "cabinets": cabinets, "blocked_paths": paths, "drawing_notes": notes,
+            **({"facing": facing} if facing is not None else {})}
 
 
 def changed_furniture_keys(a: Scheme, b: Scheme) -> tuple[str, ...]:

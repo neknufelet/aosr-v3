@@ -4,7 +4,7 @@ from playwright.sync_api import Locator, Page, expect
 _STEP_03 = ("#elevation", "#calculate", "#zone-page-open", "#stop", "#zone-to-search", "#walls", "#wall-", "#edit-wall-original",
             "#zone-numbers", "#run-", "#result-link", "#result-stale", "#next-", "#search-action", "#input-footer", "#current-stop",
             "#followed-stop", "#other-runs", "#zone-methods-row", "#calculate-action", "#zone-goto-")
-_STEP_01 = ("#room-", "#plan-", "#view-", "#fact-", "#edit-speakers", "#edit-furniture", "#edit-original", "#speaker", "#receivers",
+_STEP_01 = ("#room-", "#plan-", "#view-", "#fact-", "#edit-speakers", "#add-furniture", "#edit-original", "#speaker", "#receivers",
             "#coordinates", "#advanced", "#furniture", "#shortcut-", "#use-", "#source-model", "#scattering", "#representative",
             "#cabinet", "#original-", "#placement-", "#input-setup", "#zoom-", "#stand-height", "#to-step-02", "#labels-")
 
