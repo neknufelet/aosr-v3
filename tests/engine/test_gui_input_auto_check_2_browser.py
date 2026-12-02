@@ -163,6 +163,8 @@ def test_calculate_is_not_held_back_by_limits_and_search_is_held_back_by_a_plan_
         # 開算請求送到就算數（不真的算）：考卷自己回 409，頁面照講。
         page.route("**/api/runs", lambda route: route.fulfill(status=409, content_type="application/json",
                    body=json.dumps({"error": "考卷不開算"})) if route.request.method == "POST" else route.continue_())
+        # 背景每秒那一下自動存檔不夾進這裡要考的先後（雲端兩次多一個 PUT 都是它）：只看「計算」自己存一次再開算。
+        no_autosave(page)
         sent = _sent(page)
         in_step(page, "#calculate").click()
         expect(page.locator("#messages")).to_have_text("考卷不開算")

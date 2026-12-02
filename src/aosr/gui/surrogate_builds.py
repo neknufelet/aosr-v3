@@ -39,12 +39,12 @@ from aosr.gradient.surrogate_files import (
 )
 from aosr.gui.gradient_exec import StepExit, write_exit
 from aosr.gui.gradient_jobs import (
-    REPO_ROOT, UNIT_PREFIX, ActionRefused, GradientJobs, JobBusy, LaunchFailed, tail_lines, write_text_atomic,
+    REPO_ROOT, UNIT_PREFIX, ActionRefused, GradientJobs, JobBusy, LaunchFailed, tail_lines, write_snapshot_atomic, write_text_atomic,
 )
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused, configuration_arguments
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.surrogate_slots import SLOTS_DIR, SURROGATE_FILE, missing_parts, slot_dir, slot_key
-from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, load_user_library
+from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, load_library_snapshot
 from aosr.runtime import child_process_env
 
 BUILDS_DIR: Final = "builds"
@@ -116,12 +116,10 @@ class SurrogateBuild(BaseModel):
 
 def _labels(library: Path) -> dict[str, str]:
     """材料代號→顯示名：內建＋這一次建模帶的那份使用者材料庫（建模資料夾裡的快照；沒有或讀不進來就只用內建）。"""
-    entries: tuple[LibraryEntry, ...] = builtin_entries()
-    if library.is_file():
-        try:
-            entries += load_user_library(library)
-        except (OSError, ValueError):
-            pass
+    try:
+        entries = load_library_snapshot(library)
+    except (OSError, ValueError):
+        entries = builtin_entries()
     return {entry.id: entry.label for entry in entries}
 
 
@@ -299,7 +297,7 @@ class SurrogateBuilds:
             directory = self._dir(build_id)
             (directory / "steps").mkdir(parents=True)
             snapshot = directory / "scheme.json"
-            write_text_atomic(snapshot, text)
+            write_snapshot_atomic(snapshot, text)
             arguments = ["--scheme", str(snapshot), "--work", str(directory / "work"), "--slot", str(slot),
                          "--capabilities", str(self.jobs.capabilities)]
             if self.jobs.settings_path is not None:

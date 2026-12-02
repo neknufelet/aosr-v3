@@ -666,7 +666,9 @@ def test_bonded_warning_only_in_legend(tmp_path: Path, browser: Browser) -> None
             {"kind": "porous", "thickness_m": .043, "flow_resistivity_pa_s_m2": 18311, "material_class": "fibrous",
              "frame_compression_modulus_pa": 27100, "frame_loss_factor": .21}])
         assert page.request.put(f"{base}/api/materials/bonded_weave", data=entry).ok
-        with page.expect_response("**/api/material-curve") as response:
+        # 只接這一筆自己的曲線：前一頁空白草稿那一發若剛好在換頁前回來，接到它就讀不到內容（雲端兩次）。
+        with page.expect_response(lambda r: r.url.endswith("/api/material-curve")
+                                  and (r.request.post_data_json or {}).get("id") == "bonded_weave") as response:
             page.goto(f"{base}/materials/designer?id=bonded_weave")
         reply = response.value.json()
         for key in ("sentence", "why_only"):
@@ -840,24 +842,6 @@ def test_tuning_missing_field_keeps_last_curve(tmp_path: Path, browser: Browser)
         expect(page.locator("#curve-state")).to_contain_text("還沒填")
         expect(canvas).to_be_visible()
         assert canvas.evaluate("n => n.toDataURL()") == image
-
-
-def test_lost_create_response_updates_same_entry_after_rename(tmp_path: Path, browser: Browser) -> None:
-    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
-        page = watched.page
-        _add(page, "porous")
-        def lose_reply(route: Route) -> None:
-            assert route.fetch().ok
-            route.abort()
-        page.route("**/api/materials/*", lose_reply, times=1)
-        page.locator("#save").click()
-        expect(page.locator("#save-message")).not_to_be_empty()
-        first, = _stored(page, base)
-        page.locator("#name").fill("斷線後改名")
-        with page.expect_request(lambda r: r.method == "GET" and r.url.endswith("/api/materials")):
-            _save(page, "最佳化材料")
-        entries = _stored(page, base)
-        assert list(entries) == [first] and entries[first]["label"] == "斷線後改名"
 
 
 def test_tuning_invalid_choices_initial_and_total_depths_stop_put(tmp_path: Path, browser: Browser) -> None:

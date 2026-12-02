@@ -19,8 +19,6 @@ const rangeLink = "";
 let facts = null;
 window.searchFacts = () => facts;  // 02 的平面圖（search_plan.js）讀房間與主位
 window.searchSchemeName = () => (facts ? schemeId : null);  // 方案檔的名字（頂列與天雲照這個讀、存）
-// 右欄改了要存回哪一份：重讀方案的路上（還不知道讀回來的是不是同一份）照畫面上那一份，不丟掉那一下（雲端 verify 抓到的天雲兩格接著改）。
-window.searchEditTarget = () => (facts ? schemeId : loadedScheme);
 window.searchMinDistance = () => advancedDefaults?.["room_search.min_distance_m"];  // 平面圖拖框的最近距離
 let previous = [];
 // 最後一次預覽成功送出的設定（JSON 字串）與它是哪一份方案的：開始只把這一份送到那一份方案；
@@ -389,6 +387,7 @@ async function loadScheme() {
   }
 }
 async function readScheme(wanted, mine) {
+  const switching = wanted !== loadedScheme;  // 換讀別份（不是存好之後重讀同一份）
   // 一換方案先作廢預覽、收起表單：讀失敗或還在讀時，不准拿上一份方案預覽過的設定開在這一份上。
   changed();
   schemeId = null;
@@ -399,10 +398,20 @@ async function readScheme(wanted, mine) {
   const savesAtSend = window.searchSaveCount?.();
   const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(wanted)}`);
   if (mine !== readSeq) return;  // 後來又讀了一次：這一份舊了，畫面歸後來那一次
-  if (byId("scheme-pick").value !== wanted) { say("scheme-message", "讀的時候下拉換過了，請再按「讀這份方案」", true); return; }
+  // 換讀別份讀不成：天雲那一塊也收起來（留著上一份的格子給人改，會默默存回上一份）。存好之後重讀同一份失敗不收：
+  // 排在後面的改動照樣要存回這一份，收起來會把它們丟掉（12-02 Fable 審查第 1 條）。
+  if (byId("scheme-pick").value !== wanted) {
+    say("scheme-message", "讀的時候下拉換過了，請再按「讀這份方案」", true);
+    if (switching) window.loadSearchCloud?.();
+    return;
+  }
   // 讀的路上右欄存好過一次（例如換了模式）：這一份是存之前的，重讀（Astra 審 #1485 高 1：舊回覆把畫面帶回舊模式）。
   if (savesAtSend !== window.searchSaveCount?.()) { await loadScheme(); return; }
-  if (!reply.ok) { say("scheme-message", reply.body.error, true); loadedScheme = null; return; }
+  if (!reply.ok) {
+    say("scheme-message", reply.body.error, true); loadedScheme = null;
+    if (switching) window.loadSearchCloud?.();
+    return;
+  }
   facts = reply.body;
   schemeId = wanted;
   say("scheme-message", `已讀方案「${schemeId}」`);

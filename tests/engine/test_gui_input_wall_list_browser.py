@@ -375,3 +375,28 @@ def test_a_whole_wall_verdict_sits_above_the_list_under_the_summary_with_its_old
         assert limits_summary(page) == [f"前牆：{GAP_TEXT}", f"左牆：{GAP_TEXT}"]
         assert notes.inner_text().count(GAP_TEXT) == 0  # 兩句都收在點開裡
         _assert_quiet(watched)
+
+
+def test_goto_on_a_paired_wall_while_the_limits_check_is_out_opens_the_zone_once_it_is_back(
+        tmp_path: Path, browser: Browser) -> None:
+    """左右對稱開著、限制檢查還在路上時按「改這一區 ▸」：頁面先等那一次回來（裡面有左右一對的對照）才選區、開小框，
+    回來之前不開；回來就開那一區（12-02 Fable 審查第 2 條：等待版的 _goto 之後，這一條路沒有別的考卷走到）。"""
+    _pair_room(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_scheme(page, "room109")
+        page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
+        in_step(page, "#elevation-wall-y0").click()
+        goto = in_step(page, "#zone-goto-y0-whole_wall")
+        held: list[Route] = []
+        page.route("**/api/zone-limits", lambda route: held.append(route))
+        page.evaluate("() => { refreshZoneLimits(); }")  # 不等它回來（回覆攔著）
+        page.wait_for_function("zoneLimitsShown !== zoneLimitsGeneration")
+        goto.click()
+        expect(page.locator("#zone-map")).to_be_visible()
+        assert held, "限制檢查應該還在路上"
+        expect(page.locator("#zone-panel")).to_have_count(0)
+        _release(held)
+        page.unroute("**/api/zone-limits")
+        expect(page.locator("#zone-panel")).to_have_attribute("data-zones", re.compile(r"(^| )y0/whole_wall( |$)"))
+        _assert_quiet(watched)

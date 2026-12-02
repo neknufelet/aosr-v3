@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import math
+
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,7 +16,7 @@ import rhino3dm
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import RoomShellImportSettings, load_room_shell_import_settings
 from aosr.geometry import room_shell
-from aosr.geometry.rhino_room import RhinoRoomError, read_rhino_room
+from aosr.geometry.rhino_room import RhinoRoomError, mesh_triangles, read_rhino_room
 from aosr.geometry.room_shell import (
     ImportReport, LayerTriangle, Placement, RoomShell, Solid, Vec3, check_room_shell, plane_groups, signed_volume,
 )
@@ -170,7 +172,7 @@ def test_settings_reject_missing_or_bad_values(settings: RoomShellImportSettings
 
 
 def test_owner_test_room_reads_and_passes(settings: RoomShellImportSettings) -> None:
-    room = read_rhino_room(TEST_ROOM, settings.max_file_bytes)
+    room = read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg)
     assert room.units == "m"
     assert len(room.shell) == 124
     assert [len(solid.triangles) for solid in room.solids] == [12]
@@ -197,19 +199,19 @@ def test_owner_test_room_reads_and_passes(settings: RoomShellImportSettings) -> 
 
 
 def test_owner_test_room_flags_floor_against_cloud(settings: RoomShellImportSettings) -> None:
-    report = check_room_shell(read_rhino_room(TEST_ROOM, settings.max_file_bytes), settings)
+    report = check_room_shell(read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg), settings)
     layer_pairs = {frozenset((pair.first.layers, pair.second.layers)) for pair in report.parallel_pairs}
     assert frozenset((("Floor_木地板",), ("Cloud_木板",))) in layer_pairs
     assert frozenset((("Ceiling_石膏板",), ("Floor_木地板",))) in layer_pairs
 
 
-def test_reader_refuses_big_or_foreign_files(tmp_path: Path) -> None:
+def test_reader_refuses_big_or_foreign_files(settings: RoomShellImportSettings, tmp_path: Path) -> None:
     with pytest.raises(RhinoRoomError, match="超過上限"):
-        read_rhino_room(TEST_ROOM, 1000)
+        read_rhino_room(TEST_ROOM, 1000, settings.coplanar_angle_deg)
     foreign = tmp_path / "not-a-model.3dm"
     foreign.write_bytes(b"solid nope\nendsolid nope\n")
     with pytest.raises(RhinoRoomError, match="讀不出"):
-        read_rhino_room(foreign, 10_000)
+        read_rhino_room(foreign, 10_000, settings.coplanar_angle_deg)
 
 
 # ── 獨立審查（11-26）找到的十個洞，各一題 ──────────────────────────────────────
@@ -240,7 +242,7 @@ def test_block_members_and_loose_speaker_objects(settings: RoomShellImportSettin
     model.Objects.AddPoint(rhino3dm.Point3d(2.0, 2.0, 1.0), loose)
     edited = tmp_path / "edited.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
     assert [len(solid.triangles) for solid in room.solids] == [12]
     assert len(room.unreadable) == 1 and "SPEAKER" in room.unreadable[0]
     assert_blocked(check_room_shell(room, settings), "unreadable")
@@ -260,7 +262,7 @@ def test_unknown_speaker_block_blocks(settings: RoomShellImportSettings, tmp_pat
         rhino3dm.InstanceReference(definition.Id, rhino3dm.Transform.Translation(2.0, 2.0, 1.0)), placed)
     edited = tmp_path / "unknown-block.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
     assert len(room.speakers) == 2
     assert len(room.unreadable) == 1 and "SPK_BOOKSHELF" in room.unreadable[0]
     assert_blocked(check_room_shell(room, settings), "unreadable")
@@ -421,7 +423,7 @@ def test_faceless_mesh_is_unreadable(settings: RoomShellImportSettings, tmp_path
     objects.AddMesh(mesh, attrs)
     edited = tmp_path / "faceless.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
     assert any("faceless" in note and "沒有面" in note for note in room.unreadable)
     assert_blocked(check_room_shell(room, settings), "unreadable")
 
@@ -443,7 +445,7 @@ def test_rhino_speaker_with_nan_facing_is_blocked(settings: RoomShellImportSetti
     model.Objects.AddInstanceObject(rhino3dm.InstanceReference(reference.ParentIdefId, transform), attrs)
     edited = tmp_path / "nan-facing.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
     assert_blocked(check_room_shell(room, settings), "bad_placement")
 
 
@@ -485,6 +487,137 @@ def test_millimeter_file_is_blocked_on_readback(settings: RoomShellImportSetting
     model.Settings.ModelUnitSystem = units.Millimeters
     edited = tmp_path / "millimeters.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
     assert room.units == "Millimeters"
     assert_blocked(check_room_shell(room, settings), "units")
+
+
+# ── Astra 補審（12-01）讀 Rhino 檔的兩個高風險洞，各一題 ─────────────────────────
+
+
+def _triangle_area(triangle: LayerTriangle) -> float:
+    a, b, c = triangle.a, triangle.b, triangle.c
+    u = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    v = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+    cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    return float(sum(x * x for x in cross) ** 0.5 / 2.0)
+
+
+def _quad_mesh(points: tuple[Vec3, ...], faces: tuple[tuple[int, int, int, int], ...] = ((0, 1, 2, 3),)) -> rhino3dm.Mesh:
+    mesh = rhino3dm.Mesh()
+    for point in points:
+        mesh.Vertices.Add(*point)
+    for a, b, c, d in faces:
+        mesh.Faces.AddFace(a, b, c, d)
+    return mesh
+
+
+def test_concave_quad_splits_along_the_inside_diagonal(settings: RoomShellImportSettings) -> None:
+    """凹在頂點 3 的四邊形（飛鏢形）手算面積 1.5 m²；固定沿 0–2 拆會多出一塊不存在的面變 2.5 m²。
+    凸四邊形照舊沿 0–2 拆（既有的房間答案不動）。"""
+    angle = settings.coplanar_angle_deg
+    dart = mesh_triangles(_quad_mesh(((0.0, 0.0, 0.0), (2.0, 1.0, 0.0), (0.0, 2.0, 0.0), (0.5, 1.0, 0.0))), "Wall", angle)
+    assert sum(_triangle_area(t) for t in dart) == pytest.approx(1.5, abs=1e-12)
+    square = mesh_triangles(_quad_mesh(((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0))), "Wall", angle)
+    assert [t.c for t in square] == [(1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
+
+
+def test_review_concave_prism_counts_its_true_area(settings: RoomShellImportSettings) -> None:
+    """審查的原案：底面 (1,1)(2,1.5)(3,1)(1,3)（凹在頂點 1）、高 0.5 m 的柱體，全用四邊形網格。
+    手算：上下各 1.5 m²、側面周長 7.0645 × 0.5，合計 6.53225 m²（修前 8.53225）。"""
+    outline = ((1.0, 1.0), (2.0, 1.5), (3.0, 1.0), (1.0, 3.0))
+    points = tuple((x, y, z) for z in (0.0, 0.5) for x, y in outline)
+    faces = ((3, 2, 1, 0), (4, 5, 6, 7), *((k, (k + 1) % 4, (k + 1) % 4 + 4, k + 4) for k in range(4)))
+    triangles = mesh_triangles(_quad_mesh(points, faces), "Cloud", settings.coplanar_angle_deg)
+    perimeter = sum(((outline[k][0] - outline[k - 1][0]) ** 2 + (outline[k][1] - outline[k - 1][1]) ** 2) ** 0.5
+                    for k in range(4))
+    assert sum(_triangle_area(t) for t in triangles) == pytest.approx(2 * 1.5 + 0.5 * perimeter, abs=1e-12)
+
+
+def test_folded_quad_keeps_the_old_diagonal(settings: RoomShellImportSettings) -> None:
+    """審查第二輪：不共平面的屋頂四邊形說不清哪一條對角線才對，照舊沿 0–2 拆（換邊會把屋頂形狀換掉）。"""
+    roof = mesh_triangles(_quad_mesh(((0.0, 0.0, 1.0), (1.0, -1.0, 2.0), (3.0, 0.0, 1.0), (1.0, 1.0, 5.0))), "Ceiling",
+                          settings.coplanar_angle_deg)
+    assert [(t.a, t.b, t.c) for t in roof] == [((0.0, 0.0, 1.0), (1.0, -1.0, 2.0), (3.0, 0.0, 1.0)),
+                                               ((0.0, 0.0, 1.0), (3.0, 0.0, 1.0), (1.0, 1.0, 5.0))]
+
+
+_CONCAVE_OUTLINE = ((1.0, 1.0), (2.0, 1.5), (3.0, 1.0), (1.0, 3.0))  # 凹在頂點 1，上下各 1.5 m²
+
+
+def _concave_prism_area(settings: RoomShellImportSettings, degrees: float = 0.0,
+                        bottom: tuple[int, int, int, int] = (3, 2, 1, 0), lift: float = 0.0) -> float:
+    """審查原案的凹柱（高 0.5 m）繞 Y 轉 ``degrees`` 度、底面從 ``bottom`` 那個頂點起算、頂點 3 抬高 ``lift``，數材料
+    面積。網格頂點照 Rhino 的預設存成單精度，轉過的座標就帶著單精度捨入（審查原案是存成 .3dm 再讀回來，一樣）。"""
+    angle = math.radians(degrees)
+    points = tuple((math.cos(angle) * x + math.sin(angle) * z, y,
+                    -math.sin(angle) * x + math.cos(angle) * z + (lift if (k, z) == (3, 0.0) else 0.0))
+                   for z in (0.0, 0.5) for k, (x, y) in enumerate(_CONCAVE_OUTLINE))
+    sides = tuple((k, (k + 1) % 4, (k + 1) % 4 + 4, k + 4) for k in range(4))
+    mesh = _quad_mesh(points, (bottom, (4, 5, 6, 7), *sides))
+    return sum(_triangle_area(t) for t in mesh_triangles(mesh, "Cloud", settings.coplanar_angle_deg))
+
+
+def test_concave_prism_keeps_its_area_when_turned_or_renumbered(settings: RoomShellImportSettings) -> None:
+    """Astra 再審 #1479 r1-1、r2-N1：同一根凹柱轉 20°（存檔頂點只剩單精度的捨入），或底面只換起點、某一點高出
+    2⁻²⁸ m，第一版的共平面判斷就說不共平面、照舊沿 0–2 拆，面積從 6.53 變 7.53 m²。"""
+    perimeter = sum(math.dist(_CONCAVE_OUTLINE[k], _CONCAVE_OUTLINE[k - 1]) for k in range(4))
+    truth = 2 * 1.5 + 0.5 * perimeter
+    assert _concave_prism_area(settings) == pytest.approx(truth, abs=1e-9)
+    assert _concave_prism_area(settings, 20.0) == pytest.approx(truth, rel=1e-6)
+    for bottom in ((0, 3, 2, 1), (2, 1, 0, 3)):
+        assert _concave_prism_area(settings, bottom=bottom, lift=2.0 ** -28) == pytest.approx(truth, rel=1e-6)
+
+
+def test_quad_whose_first_three_corners_line_up_has_no_empty_triangle(settings: RoomShellImportSettings) -> None:
+    """Astra 再審 #1479 r1-2：底邊三點共線的四邊形其實是一個三角形；沿 0–2 拆出一塊零面積三角形，匯入檢查只提醒，
+    到高頻入口才拒算。換另一條對角線拆，兩塊都有面積、合起來是那個三角形。"""
+    triangles = mesh_triangles(_quad_mesh(((1.0, 1.0, 0.0), (2.0, 1.0, 0.0), (3.0, 1.0, 0.0), (1.0, 3.0, 0.0))),
+                               "Wall", settings.coplanar_angle_deg)
+    areas = [_triangle_area(t) for t in triangles]
+    assert min(areas) > 0.0
+    assert sum(areas) == pytest.approx(2.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("space", [rhino3dm.ActiveSpace.PageSpace, rhino3dm.ActiveSpace(3), rhino3dm.ActiveSpace(4)],
+                         ids=["page", "uv-editor", "block-editor"])
+def test_seat_outside_model_space_is_not_the_main_seat(settings: RoomShellImportSettings, tmp_path: Path,
+                                                        space: rhino3dm.ActiveSpace) -> None:
+    """圖紙空間（出圖的版面配置）、UV 編輯器、元件編輯器裡的主聽位元件都不在房間裡：加一個不准變成第二個主聽位，
+    把唯一的主聽位搬過去，房間就沒有主聽位、擋下來。"""
+    model = rhino3dm.File3dm.Read(str(TEST_ROOM))
+    assert model is not None
+    seat_layer = _layer_index(model, "SEAT")
+    reference = next(obj.Geometry for obj in model.Objects if obj.Attributes.LayerIndex == seat_layer
+                     and isinstance(obj.Geometry, rhino3dm.InstanceReference))
+    before = read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg).seats
+    attrs = rhino3dm.ObjectAttributes()
+    attrs.LayerIndex = seat_layer
+    attrs.ActiveSpace = space
+    model.Objects.AddInstanceObject(
+        rhino3dm.InstanceReference(reference.ParentIdefId, rhino3dm.Transform.Translation(9.0, 9.0, 0.0)), attrs)
+    edited = tmp_path / "extra-seat.3dm"
+    assert model.Write(str(edited), 8)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+    assert room.seats == before
+    assert any("不在模型空間" in note for note in room.skipped)
+    for obj in model.Objects:
+        if obj.Attributes.LayerIndex == seat_layer:
+            obj.Attributes.ActiveSpace = space
+    moved = tmp_path / "moved-seat.3dm"
+    assert model.Write(str(moved), 8)
+    assert_blocked(check_room_shell(read_rhino_room(moved, settings.max_file_bytes, settings.coplanar_angle_deg), settings), "main_seat_count")
+
+
+def test_page_space_object_without_a_layer_is_skipped(settings: RoomShellImportSettings, tmp_path: Path) -> None:
+    """圖紙空間裡圖層序號是 -1 的物件：先篩空間再查圖層，不准整份檔讀不了。"""
+    model = rhino3dm.File3dm.Read(str(TEST_ROOM))
+    assert model is not None
+    attrs = rhino3dm.ObjectAttributes()
+    attrs.ActiveSpace = rhino3dm.ActiveSpace.PageSpace
+    attrs.LayerIndex = -1
+    model.Objects.AddPoint(rhino3dm.Point3d(1.0, 1.0, 1.0), attrs)
+    edited = tmp_path / "page-point.3dm"
+    assert model.Write(str(edited), 8)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+    assert room.seats == read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg).seats
