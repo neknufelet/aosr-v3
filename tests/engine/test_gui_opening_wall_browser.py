@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Page, Request, expect
 
 from tests.engine._input_page_steps import wait_settled
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
@@ -28,12 +28,12 @@ SCREEN = """([a, b]) => {
 PLACE = "() => { const picked = initialOpenings.picked(); return initialOpenings.items(picked.wall).find(item => item.id === picked.id).place; }"
 
 
-def _door_on_front_wall(page: Page) -> None:
+def _door_on_front_wall(page: Page, wall: str = "前牆") -> None:
     _row(page).click()
     expect(page.locator("#view-opening-wall")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#opening-wall")).to_be_visible()
     editor = page.locator(".initial-openings")
-    editor.get_by_label("加在哪面牆").select_option(label="前牆")
+    editor.get_by_label("加在哪面牆").select_option(label=wall)
     editor.get_by_label("加哪一種").select_option(DOOR)
     editor.locator("#initial-opening-add").click()
     expect(_row(page)).to_contain_text("門 1")
@@ -42,12 +42,23 @@ def _door_on_front_wall(page: Page) -> None:
 
 
 def _drag(page: Page, start: tuple[float, float], end: tuple[float, float]) -> None:
+    """按住拖到終點時還沒切牆、沒存檔（放開才切，Astra 審 #1498 第 12 條）。"""
     x0, y0 = page.evaluate(SCREEN, list(start))
     x1, y1 = page.evaluate(SCREEN, list(end))
+    sent: list[str] = []
+
+    def watch(request: Request) -> None:
+        if request.method == "POST" and "/api/plan" not in request.url:
+            sent.append(request.url)
+
+    page.on("request", watch)
     page.mouse.move(x0, y0)
     page.mouse.down()
     page.mouse.move((x0 + x1) / 2, (y0 + y1) / 2, steps=4)
     page.mouse.move(x1, y1, steps=4)
+    page.wait_for_timeout(100)
+    page.remove_listener("request", watch)
+    assert sent == []
     page.mouse.up()
     page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
     wait_settled(page)
@@ -66,8 +77,11 @@ def test_a_door_is_dragged_and_resized_on_the_wall_view(tmp_path: Path, browser:
         expect(page.locator(".initial-opening")).to_have_count(1)
         expect(page.locator("#opening-wall [data-opening-handle]")).to_have_count(4)
         assert page.evaluate(PLACE) == pytest.approx({"left": 0.3, "bottom": 0, "width": 0.9, "height": 2.1})
-        # 抓門的中間往右 0.33、往上 0.04：一次 0.1 m → 離左 0.6，離地不動。
-        _drag(page, (0.75, 1.0), (1.08, 1.04))
+        # 往左 0.2、往上 0.4：門貼著地（離地不動）；離左 0.1 不到最小邊，整塊貼到牆邊、寬照舊 0.9（Astra 審 #1498 第 2、5 條）。
+        _drag(page, (0.75, 1.0), (0.55, 1.4))
+        assert page.evaluate(PLACE) == pytest.approx({"left": 0, "bottom": 0, "width": 0.9, "height": 2.1})
+        # 抓門的中間往右 0.63、往上 0.04：一次 0.1 m → 離左 0.6，離地不動。
+        _drag(page, (0.45, 1.0), (1.08, 1.04))
         assert page.evaluate(PLACE) == pytest.approx({"left": 0.6, "bottom": 0, "width": 0.9, "height": 2.1})
         expect(page.locator(".initial-opening").get_by_label("離左")).to_have_value("0.6")
         # 右上角往右 0.26、往下 0.24 → 寬 1.2、高 1.9。
@@ -103,4 +117,45 @@ def test_empty_wall_drops_the_pick_and_the_wall_names_switch_faces(tmp_path: Pat
         expect(page.locator("#opening-wall g[data-opening]")).to_have_count(0)
         expect(page.locator(".initial-openings").get_by_label("加在哪面牆")).to_have_value("xL")
         assert page.evaluate("initialOpenings.picked()") is None
+        _assert_quiet(watched)
+
+
+def test_the_wall_picker_drops_the_pick_and_a_click_on_the_wall_view_opens_its_fields(tmp_path: Path, browser: Browser) -> None:
+    """Astra 審 #1498 第 1 條：「加在哪面牆」換到後牆，前牆那一個的格子（含「刪掉」）不留著；
+    第 9 條：門窗那一列收著、從「牆面」直接進來點一個門窗，右欄跟著打開它的格子。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _door_on_front_wall(page)
+        page.locator(".initial-openings").get_by_label("加在哪面牆").select_option(label="後牆")
+        page.wait_for_function("initialOpenings.picked() === null")
+        expect(page.locator(".initial-opening")).to_have_count(0)
+        assert page.locator("#opening-wall rect[data-wall]").get_attribute("data-wall") == "xL"
+        # 收起門窗那一列，從圖框上方的「牆面」進來，換回前牆點門。
+        _row(page).click()
+        expect(page.locator(".initial-openings")).to_have_count(0)
+        page.locator("#view-opening-wall").click()
+        page.locator("#opening-walls button", has_text="前牆").click()
+        x, y = page.evaluate(SCREEN, [0.75, 1.0])
+        page.mouse.click(x, y)
+        expect(page.locator(".initial-opening")).to_have_count(1)
+        _assert_quiet(watched)
+
+
+def test_a_door_on_the_back_wall_moves_the_way_it_is_seen(tmp_path: Path, browser: Browser) -> None:
+    """Astra 審 #1498 第 12 條：後牆（x 終點牆）有門時也拖一次。站在房間裡看後牆，左手邊是 y 大的那一頭（寬 6）：
+    門離左 0.3、寬 0.9 在 y 4.8～5.7；往右搬 0.6 → 離左 0.9，y 4.2～5.1。答案手算，不讀頁面的換算。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _door_on_front_wall(page, "後牆")
+        assert page.locator("#opening-wall rect[data-wall]").get_attribute("data-wall") == "xL"
+        assert page.evaluate(PLACE) == pytest.approx({"left": 0.3, "bottom": 0, "width": 0.9, "height": 2.1})
+        zone = "() => scheme.scene.surface_zones_by_wall.xL.find(zone => zone.id === initialOpenings.picked().id)"
+        assert cast(dict[str, object], page.evaluate(zone))["u_m"] == pytest.approx([4.8, 5.7])
+        _drag(page, (0.75, 1.0), (1.35, 1.0))
+        assert page.evaluate(PLACE) == pytest.approx({"left": 0.9, "bottom": 0, "width": 0.9, "height": 2.1})
+        assert cast(dict[str, object], page.evaluate(zone))["u_m"] == pytest.approx([4.2, 5.1])
         _assert_quiet(watched)
