@@ -94,10 +94,11 @@ def _until(page: Page, done: Callable[[], bool]) -> None:
     raise AssertionError("等不到")
 
 
-@pytest.mark.parametrize("rows", ["100,,300\n400,,200", "100\t\t300\n400\t\t200"])
+@pytest.mark.parametrize("rows", ["100,,300\n400,,200", "100\t\t300\n400\t\t200",
+                                  "\t200\t300\n\t400\t200", "100,\u00a0,300\n400,\u00a0,200"])
 def test_a_measured_row_with_an_empty_cell_is_refused(tmp_path: Path, browser: Browser, rows: str) -> None:
-    """第十二批第 10 條（#1090）：實測表一列寫成「頻率,,虛部」或從試算表貼來「頻率⇥⇥虛部」（實部那一格空著）；
-    修前空格被吞掉、虛部當實部存進去。"""
+    """第十二批第 10 條（#1090）：實測表一列寫成「頻率,,虛部」或從試算表貼來「頻率⇥⇥虛部」（實部那一格空著）、
+    「⇥實部⇥虛部」（頻率那一格空著）、兩個逗號中間只有不換行空白；修前空格被吞掉、每一格往前挪一格存進去。"""
     with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         page.locator("#new-fixed").click()

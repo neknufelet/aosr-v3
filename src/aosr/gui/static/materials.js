@@ -520,10 +520,12 @@ function collect() {
   } else if (kind === "constant_impedance") {
     document.material = {kind, impedance_pa_s_m: readNumber("impedance")};
   } else {
-    const points = byId("points").value.split("\n").map((line) => line.trim()).filter(Boolean).map((line, index) => {
+    const points = byId("points").value.split("\n").filter((line) => line.trim()).map((raw, index) => {
       // 兩個分隔號中間空著（「100,,300」）是漏了一格，不吞掉：修前虛部被當成實部存進去（Astra 補審 #1090，第十二批第 10 條）。
-      // 從試算表貼來的列以 Tab 分格：每一個 Tab 都是一格的邊界，連著兩個 Tab 就是中間那一格空著。
-      if (line.split(/[ \u3000]*[,，、\t][ \u3000]*|[ \u3000]+/).some((cell) => cell === "")) {
+      // 從試算表貼來的列以 Tab 分格：每一個 Tab 都是一格的邊界，連著兩個 Tab 就是中間那一格空著；開頭的 Tab 是頻率那一格空著，
+      // 所以開頭只削掉 Tab 以外的空白。不換行空白等也算空白（不只半形與全形空格）。
+      const line = raw.replace(/^[^\S\t]+/, "").trimEnd();
+      if (line.split(/[^\S\t]*[,，、\t][^\S\t]*|[^\S\t]+/).some((cell) => cell === "")) {
         throw new Error(`實測表第 ${index + 1} 列有一格空著：照「頻率 實部 [虛部]」的順序填，每一格都要有數字`);
       }
       const numbers = numberList(line, `實測表第 ${index + 1} 列`);
