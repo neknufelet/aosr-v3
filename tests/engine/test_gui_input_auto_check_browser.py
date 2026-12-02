@@ -257,6 +257,11 @@ def test_a_plan_problem_turns_the_top_bar_red_and_jumps_to_the_plan(tmp_path: Pa
         expect(go).to_have_attribute("aria-label", re.compile("座標超出房間（x、y、z"))
         expect(page.locator("#messages")).to_contain_text("座標超出房間")
         expect(page.locator("#messages")).to_be_hidden()
+        # 寬螢幕的圖那一欄黏在頂列下面（老闆 12-02：捲右欄時圖不能跑掉），捲到底照樣在畫面上；
+        # 窄螢幕單欄才捲得走，跳回去那一下在那裡考。
+        page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+        expect(in_step(page, "#plan-xy")).to_be_in_viewport()
+        page.set_viewport_size({"width": 1000, "height": 900})
         page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
         # 先確定平面圖已經捲出畫面（#1360 新外框兩段並排、頁變短，捲到底時平面圖卡底下那一列長寬高格子還露在頂條後面一點，
         # 所以看圖本身）；跳過去之後圖要回到畫面裡。
