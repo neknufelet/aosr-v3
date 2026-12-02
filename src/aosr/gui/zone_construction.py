@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import math
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -11,12 +10,15 @@ from typing import Literal, TypeVar
 
 from pydantic import ValidationError
 
+from aosr.config.capabilities import CapabilityTable, load_capabilities
+from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Room
-from aosr.gui.labels import WALLS
-from aosr.gui.problem_text import plain_problems
+from aosr.gui.problem_text import plain_problem, plain_problems
 from aosr.gui.zone_design import NAME
 from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, overlapping_zones
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MountedOnWall, SurfaceMaterial
+from aosr.physics.report_surfaces import OLD_WALL_FIELD
+from aosr.physics.report_validation import FieldValueError, _wall_numbers
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import SchemeProblem
 
@@ -27,7 +29,6 @@ Bounds = tuple[tuple[float, float], tuple[float, float]]
 class OriginalProblem:
     reason: str
     status: int = 400
-    error: str = ""
 
 
 @dataclass(frozen=True)
@@ -44,13 +45,30 @@ OriginalReader = Callable[[str], ComparisonWalls]
 _Walls = TypeVar("_Walls", OriginalWalls, OriginalWalls | ImpedanceWalls)
 
 
+def validate_original_walls(scheme: Scheme, *, capabilities: CapabilityTable | None = None) -> None:
+    """分區由方案模型驗過；六面數字沿用報表的阻抗與散射驗證，只看原方案的牆。"""
+    scene = scheme.scene
+    if scene.surface_zones_by_wall is not None:
+        return
+    table = capabilities if capabilities is not None else load_capabilities(config_path("capabilities.toml"))
+    for field, numbers, scattering in ((OLD_WALL_FIELD, scene.impedance_pa_s_per_m_by_wall, False),
+                                       ("scattering_by_wall", scene.scattering_by_wall, True)):
+        if scattering and numbers is None:
+            continue
+        try:
+            _wall_numbers(numbers, where=field, allow_zero=scattering, table=table)
+        except ValueError as exc:
+            path = exc.field if isinstance(exc, FieldValueError) else field
+            fields, reason = plain_problem(SchemeProblem(f"scene.{path}", str(exc)), scheme)
+            label = "、".join(fields) + ("係數" if scattering else "")
+            raise BaselineRefused(f"原方案「{scheme.scheme_id}」讀不進來：{label}：{reason}") from exc
+
+
 def comparison_walls(scheme: Scheme) -> OriginalWalls | ImpedanceWalls:
     zones = scheme.scene.surface_zones_by_wall
     if zones is None:
-        numbers = scheme.scene.impedance_pa_s_per_m_by_wall or {}
-        if numbers.keys() != WALLS.keys() or not all(math.isfinite(value) and value > 0 for value in numbers.values()):
-            raise BaselineRefused(f"原方案「{scheme.scheme_id}」讀不進來：六面牆各要填一個大於零的有限阻抗")
-        return ImpedanceWalls(scheme.scene.room_m, numbers)
+        validate_original_walls(scheme)
+        return ImpedanceWalls(scheme.scene.room_m, scheme.scene.impedance_pa_s_per_m_by_wall or {})
     return OriginalWalls(scheme.scheme_id, scheme.scene.room_m, zones)
 
 
@@ -72,15 +90,15 @@ def read_original(data_dir: Path, name: str, lock: AbstractContextManager[object
         try:
             fields = json.loads(document)
         except (ValueError, UnicodeError):
-            return OriginalProblem(f"原方案「{name}」讀不進來：檔案格式不對", error=str(exc).splitlines()[0])
+            return OriginalProblem(f"原方案「{name}」讀不進來：檔案格式不對")
         problems = [SchemeProblem(".".join(map(str, error["loc"])), error["msg"].removeprefix("Value error, "))
                     for error in exc.errors(include_input=False)]
         reasons = "、".join(str(row["text"]) for row in plain_problems(problems, fields))
-        return OriginalProblem(f"原方案「{name}」讀不進來：{reasons}", error=str(exc).splitlines()[0])
+        return OriginalProblem(f"原方案「{name}」讀不進來：{reasons}")
     try:
         return resolve(scheme)
     except BaselineRefused as exc:
-        return OriginalProblem(str(exc), error=str(exc).partition("\n")[0])
+        return OriginalProblem(str(exc))
 
 
 def matching_construction(material: ComparisonMaterial, standalone: Mapping[str, object]) -> str | None:
