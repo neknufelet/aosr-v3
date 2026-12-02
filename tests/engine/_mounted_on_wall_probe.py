@@ -448,9 +448,9 @@ def search_axes(air: PhysicsConstants) -> dict[str, object]:
     paris = np.asarray([45.])
     constants = SimpleNamespace(fem_frequencies_hz=axis, frequencies_hz=report_axis, union_frequencies_hz=axis,
                                 angle_offsets=np.zeros(len(walls) + 1, dtype=int), angles_deg=np.zeros(0), paris_angles_deg=paris)
-    impedances = six_category_chain._impedance_function(designs, cast(SixCategoryConstants, constants), air=air, ranges=ranges,
-                                                        single_precision=True)
-    fem, normal, _, diffuse = impedances(theta)
+    arrays = cast(SixCategoryConstants, constants)
+    impedances = six_category_chain._impedance_function(designs, arrays, air=air, ranges=ranges, single_precision=True)
+    fem, normal, _, diffuse = impedances(theta, arrays)
     material = gradient_search.design_template_material(designs[0])
     assert isinstance(material, MountedOnWall) and material.wall == wall
     return {"chain": _bits(chain), "fem": _bits(fem[0]), "normal": _bits(normal[0]), "paris": _bits(diffuse[0][:, 0]),
