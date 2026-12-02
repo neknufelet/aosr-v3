@@ -22,6 +22,7 @@ from tests.engine._input_page_steps import open_example_scheme, press_save, put_
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data, _jobs
+from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_elevation_browser import _drag
 from tests.engine._input_step import in_step
 
@@ -148,6 +149,7 @@ def _arrive(page: Page, held: list[Route]) -> None:
     """放行扣住的那一份，等頁面收下（牆名表換成座標名）。"""
     with page.expect_response("**/api/input-preview"):
         held[0].continue_()
+    _release(held[1:])  # 後面又扣到的幾份也放掉，再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
     page.unroute("**/api/input-preview")
     page.wait_for_function("() => wallNames.x0 === 'x 起點牆'")
 
@@ -307,6 +309,7 @@ def test_a_late_rename_never_swaps_the_elevation_box_being_typed_in(tmp_path: Pa
         box = depth.element_handle()
         with page.expect_response("**/api/input-preview"):
             held[0].continue_()
+        _release(held[1:])  # 兩支喇叭各觸發一次：後面那幾份也放掉，再拿掉攔截（同 _arrive）
         page.unroute("**/api/input-preview")
         page.wait_for_function("() => wallNames.x0 === '後牆'")
         assert box.evaluate("node => node.isConnected && node === document.activeElement")

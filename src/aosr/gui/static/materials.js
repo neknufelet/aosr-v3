@@ -6,6 +6,12 @@ const LAYER_SKIP = new Set(["kind"]);
 let current = null; // {entry, builtin, isNew, version}
 // 有一個存檔還在路上：這段時間打開別筆也不點亮「儲存」，一次只有一個存檔在路上。
 let saving = false;
+// 編輯器裡改過幾次（打字、換選項、按加層刪層）：打開一筆時記在 current.revision、按儲存時記一份，回覆回來比對就知道
+// 那之後有沒有人在改（Astra 補審 #1472 r1-6、#1473 r1-5）。
+let editRevision = 0;
+// 存成功了、卻不知道檔裡現在是哪個版本（回覆內文斷掉、清單也沒讀到）：記這個一定對不上的版本，下一次存就被伺服器擋、
+// 叫人重開，不准不帶版本整筆蓋過去（Astra 補審 #1472 r2-N1、#1473 r2-N2：修前記成 null，下一次不帶 If-Match）。
+const UNKNOWN_VERSION = "unknown";
 
 const form = () => listing.material_form;
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -75,11 +81,16 @@ function copyEntry(entry) {
   say("這是複本，還沒存；改好按「儲存」才會存進我的材料。", "");
 }
 
-async function deleteEntry(entry) {
+// 帶清單上那一列的版本（If-Match）：別的分頁刪了又用同一個代號建了另一筆，這裡按刪除不准刪到那一筆（Astra 補審 #1472 r1-4）。
+async function deleteEntry(entry, version = null) {
   if (!window.confirm(`確定刪除「${entry.label}」？刪了就不見了。`)) return;
-  const reply = await api(`/api/materials/${encodeURIComponent(entry.id)}/delete`, {
-    method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
-  if (!reply.ok) { window.alert(reply.body.error || `刪不掉（狀態 ${reply.status}）`); return; }
+  const headers = {"Content-Type": "application/json", ...(version ? {"If-Match": version} : {})};
+  const reply = await api(`/api/materials/${encodeURIComponent(entry.id)}/delete`, {method: "POST", headers, body: "{}"});
+  if (!reply.ok) {
+    window.alert(reply.body.error || `刪不掉（狀態 ${reply.status}）`);
+    if (reply.body.conflict === "changed") await loadListing();
+    return;
+  }
   if (current && current.entry.id === entry.id) closeEditor();
   await loadListing();
   byId("list-state").textContent += `；已刪除「${entry.label}」`;
@@ -420,7 +431,7 @@ function openEntry(row, isNew, scroll = true) {
   const entry = row.entry;
   const assembly = entry.kind === "fixed" && entry.material.kind === "assembly";
   const readonly = row.builtin;
-  current = {entry, builtin: row.builtin, isNew, version: row.version ?? null};
+  current = {entry, builtin: row.builtin, isNew, version: row.version ?? null, revision: editRevision};
   byId("editor-title").textContent = isNew ? `新材料：${entry.label}` : `${row.builtin ? "內建材料" : "我的材料"}：${entry.label}`;
   byId("editor-readonly").hidden = !row.builtin;
   const kindBlock = entry.kind === "optimizable" ? optimizableBlock(entry, readonly) : fixedBlock(entry, readonly);
@@ -515,7 +526,7 @@ async function save() {
   const target = current.isNew ? document.id : current.entry.id;
   // 回覆回來時編輯器還開著按下那一刻的這一筆，才把結果寫回編輯器；中途打開了別筆（或關掉了）就只更新清單，
   // 那一句寫在清單那一行並講是哪一筆——不換掉、也不講在人正在改的另一筆草稿上（#1188 第 2 條）。
-  const opened = current;
+  const opened = current, pressed = editRevision;
   saving = true;
   byId("save").disabled = true;
   say("儲存中…", "");
@@ -532,17 +543,37 @@ async function save() {
     }
     // 清單重讀失敗時 listing 還是存檔前那一份：不准拿它那一列重開（編輯器會變回舊內容，再存就把舊的寫回去）。
     const listed = await loadListing();
+    // 存的是哪一筆照按下去那一刻的代號認，不讀回覆內文：回覆 200 但內文斷掉時讀不到代號（Astra 補審 #1472 r2-N1）。
+    const savedVersion = reply.body.version ?? null;
     // 中途重開的是剛存的這一筆（清單上按它的「打開」）也算同一筆：編輯器裡是存檔前的舊內容，留著再存會把舊的寫回去。
-    const sameEntry = current === opened ||
-      (current && !current.isNew && !current.builtin && current.entry.id === reply.body.material_id);
-    if (sameEntry) {
-      const row = listed ? listing.materials.find((item) => item.entry.id === reply.body.material_id) : null;
+    const sameEntry = current === opened || (current && !current.isNew && !current.builtin && current.entry.id === target);
+    // 回覆回來前又有人在編輯器裡改：按下去之後改的（沒重開），或重開之後改的。那是人正在打的草稿，不准拿存好的那一份蓋掉
+    // （Astra 補審 #1472 r1-6、#1473 r1-5）。
+    const typedSince = current === opened ? editRevision !== pressed : Boolean(current) && editRevision !== current.revision;
+    if (sameEntry && typedSince) {
+      if (current === opened) {
+        // 草稿就是剛存的那一份再往下改：照剛存的版本核下一次；版本不知道就記一定對不上的那個。
+        if (current.isNew) {
+          // 新材料存好了：代號定了（之後存的網址照它），代號格關掉；標題照「我的材料」。不重畫，剛打的字留著。
+          byId("material-id").value = document.id; byId("material-id").disabled = true;
+          byId("editor-title").textContent = `我的材料：${document.label}`;
+        }
+        current.entry = document; current.isNew = false;
+        current.version = savedVersion ?? (listed ? listing.materials.find((item) => item.entry.id === target)?.version : null) ?? UNKNOWN_VERSION;
+        say(`已儲存「${document.label}」；儲存途中改的還沒存，要留就再按一次儲存。`, "ok");
+      } else {
+        // 重開的是存檔前的舊內容再改：版本留舊的，下一次存會被擋，不拿舊內容蓋掉剛存的。
+        say(`已儲存「${document.label}」；這一頁是儲存前重開的舊內容，剛改的沒有存。要改請重新打開這一筆。`, "notice");
+      }
+      byId("editor-message").scrollIntoView({block: "nearest"});
+    } else if (sameEntry) {
+      const row = listed ? listing.materials.find((item) => item.entry.id === target) : null;
       const location = row ? "：" + revealSavedEntry(row.entry) : "";
       if (row) openEntry(row, false, false);
       // 清單沒讀到：等回覆時從清單重開的是存檔前的舊內容，換成確定寫進去的這一份（Astra 補審 #1197-1：修前留著舊名字、
       // 再按儲存把舊名字寫回去）；一路沒換過的編輯器本來就是這一份，只換版本。下一次存照剛存的版本核對。
-      else if (current !== opened) openEntry({entry: document, builtin: false, version: reply.body.version ?? null}, false, false);
-      else if (current && !current.isNew) current.version = reply.body.version ?? null;
+      else if (current !== opened) openEntry({entry: document, builtin: false, version: savedVersion ?? UNKNOWN_VERSION}, false, false);
+      else if (current && !current.isNew) current.version = savedVersion ?? UNKNOWN_VERSION;
       say(`已儲存「${document.label}」${location}`, "ok");
       byId("editor-message").scrollIntoView({block: "nearest"});
     } else {
@@ -562,9 +593,10 @@ byId("save").addEventListener("click", save);
 byId("copy").addEventListener("click", () => current && copyEntry(current.entry));
 byId("close").addEventListener("click", closeEditor);
 byId("curve-redraw").addEventListener("click", redrawCurve);
-for (const event of ["input", "change"]) byId("editor-body").addEventListener(event, markCurveStale);
+function noteEdit() { editRevision += 1; markCurveStale(); }
+for (const event of ["input", "change"]) byId("editor-body").addEventListener(event, noteEdit);
 // 加層、刪層、上下移是按鈕，不會觸發 input／change，也算改過。
-byId("editor-body").addEventListener("click", (event) => { if (event.target.closest("button")) markCurveStale(); });
+byId("editor-body").addEventListener("click", (event) => { if (event.target.closest("button")) noteEdit(); });
 function resizeEditorPlot() {
   if (plot && !byId("entry-workspace").hidden) plot.setSize({width: chartWidth(), height: 320});
 }

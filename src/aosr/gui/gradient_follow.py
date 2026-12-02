@@ -45,7 +45,7 @@ from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs
 from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
-from aosr.gui.zone_design import DesignSettings, read_design, write_design
+from aosr.gui.zone_design import DesignSettings, design_relative, read_design, write_design
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_library_snapshot
@@ -372,9 +372,9 @@ class GradientFollow:
             if not _create_new(path, scheme.model_dump_json()) and \
                     Scheme.model_validate_json(path.read_text(encoding="utf-8")) != scheme:
                 raise ActionRefused(f"已經有一份叫「{name}」的方案、內容不同；先把它改名或刪掉")
-            # 設計設定只在這份新方案還沒有時帶過去（Astra 補審第十一批 #1108 r1-3、r2-N1）：重按採用時，中斷之後（或別的
-            # 分頁）替它存好的設計設定不准被開跑那一刻的快照蓋回去。
-            if read_design(self.gradient.data_dir, name) is None:
+            # 設計設定只在這份新方案還沒有設計設定檔時帶過去（Astra 補審第十一批 #1108 r1-3、r2-N1；#1471 r2-N1）：重按採用時，
+            # 中斷之後（或別的分頁）替它存好的設計設定不准被開跑那一刻的快照蓋回去。只看檔在不在、不讀它：讀不進來的那份也不蓋。
+            if not (self.gradient.data_dir / design_relative(name)).exists():
                 design = DesignSettings.model_validate_json(snapshot.read_text(encoding="utf-8"))
                 write_design(self.gradient.data_dir, design.model_copy(update={"scheme_id": name}), scheme)
             run_id = self._started_run(name, job_id)

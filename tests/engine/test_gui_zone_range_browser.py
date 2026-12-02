@@ -29,6 +29,7 @@ from tests.engine._zone_symmetry_room import FRONT_PAIR, NAME as SYMMETRY, symme
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_gradient_browser import _serve as serve_gradient
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 from tests.engine.test_gui_zone_material_pick_browser import _TEXT_STYLES
 from tests.engine.test_gui_zone_overview_browser import SAMPLE, SAMPLE_DESIGN, WOOLS
@@ -653,6 +654,7 @@ def _late_verdict_redraws(page: Page, box: str, enter: Callable[[], None]) -> No
     old = page.locator(box).element_handle()
     with page.expect_response(_HOLD):
         held[0].continue_()
+    _release(held[1:])  # 攔截一直開著，拿掉 route 不會順手放掉後面又扣到的（test_gui_browser._open）
     page.unroute(_HOLD)
     page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
     assert not old.evaluate("node => node.isConnected")

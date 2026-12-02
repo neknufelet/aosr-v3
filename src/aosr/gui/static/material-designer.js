@@ -212,6 +212,8 @@ function layerBody(layer, index, advancedOpen) {
   const keys = listing.required_fields[layer.kind].filter(key => key !== "kind");
   const params = el("div", {class: "params"}, ...keys.map(key => parameterField(layer, key,
     !(key === "thickness_m" && adjustableAir(layer)))));
+  // 薄板的板厚選填：聲學不用，只算進總深（Astra #1174 r1-1：鋼板 3 mm 不算進去，63 mm 的 VPR 會讀成 60 mm）。
+  if (layer.kind === "board") params.append(parameterField(layer, "thickness_m", false));
   const fields = listing.material_form[layer.kind].fields;
   const options = layer.kind === "porous" ? porousOptions(layer) : fields.open_area ? [fieldGrid(layer, ["surface_mass_kg_m2"])] : [];
   const advanced = options.length ? el("details", {class: "advanced", open: advancedOpen}, el("summary", {text: "進階，一般不用填"}), ...options) : null;
@@ -562,7 +564,11 @@ async function recoverCreate() {
     openedVersion = found.version ?? null;
     isNew = false;
   }
+  const missing = !found && isNew;
   uncertainCreate = null;
+  // 上一次新增沒收到回覆、檔裡又找不到那一筆：可能根本沒寫進去，也可能寫進去了、別的分頁接著刪掉。分不出來就不默默再建一次
+  // （Astra 補審 #1472 r1-5：修前照新增送出，把別分頁剛刪的建回來）；照講，人再按一次儲存才建。
+  if (missing) throw new Error("上一次儲存沒收到回覆，材料庫裡也沒有這一筆（可能沒存進去，也可能別的分頁刪掉了）；要建成一筆新的就再按一次儲存。");
 }
 
 async function saveConstruction() {

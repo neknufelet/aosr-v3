@@ -281,7 +281,7 @@ def test_fem_splits_the_zoned_ceiling() -> None:
     # 有限元素分片那一路（#1455）照「外框牆 → 區代號 → 阻抗」給，逐位同一個答案。
     walls[Wall.CEILING] = math.nan  # 分了區的那一面整面格不准被取用
     assert solve({"ceiling": cells}, None, {Wall.CEILING: {"a": 600.0, "b": 2000.0}}) == absorbing
-    with pytest.raises(ValueError, match="網格裡沒有的圖層"):
+    with pytest.raises(ValueError, match="房間殼裡沒有的圖層"):
         solve({"ceiling": cells}, {"ceiling": 600.0})
 
 
