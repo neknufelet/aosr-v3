@@ -134,8 +134,11 @@ def autosave(page: Page) -> None:
 
 def no_autosave(page: Page) -> None:
     """這一題考的不是自動存檔（鎖頁、請求先後那幾題）：把這一頁的自動存檔換成什麼都不做（頁面程式的 runAutosave 是全域函式，
-    每秒那一下與離開前那一次都叫它），背景那一秒的存檔不夾進攔請求的先後。換頁、重新整理後要再叫一次。"""
+    每秒那一下與離開前那一次都叫它），背景那一秒的存檔不夾進攔請求的先後。換頁、重新整理後要再叫一次。
+    換掉之前已經出發的那一次也等它做完才回來：它存好之後還會重讀方案與結果清單（/api/results），呼叫的人接著攔的請求
+    會先攔到它的，拿鎖的動作又等它做完，整頁卡著（#1491 雲端 test_gui_zone_modes_browser 等 /api/results 30 秒）。"""
     page.evaluate("runAutosave = async () => null")
+    page.wait_for_function("!autosaving")
 
 
 def press_save(page: Page) -> None:

@@ -28,7 +28,9 @@ from typing import Final, Literal, NamedTuple, cast
 import jax.numpy as jnp
 import numpy as np
 
-from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGradientSettings, Mount, is_fixed_target
+from aosr.config.material_gradient import (
+    MOUNT_RIGID, NONE_TARGET, MaterialGradientSettings, Mount, is_fixed_target, target_order,
+)
 from aosr.gradient.depth_fit import ZoneRange, family_fits
 from aosr.gradient.fixed_surfaces import designs_with_fixed, designs_with_max_depths, designs_with_ranges, expanded_max_depths
 from aosr.gradient.endpoint import checked_wall_designs
@@ -166,11 +168,6 @@ def target_of(preset_id: str | None, settings: MaterialGradientSettings) -> str:
     if family is None:
         raise ValueError(f"preset {preset_id} 不在家族清單裡（設定檔 [[family]]），不知道它是哪一個家族")
     return family.id
-
-
-def target_order(settings: MaterialGradientSettings) -> tuple[str, ...]:
-    """目標的固定順序：設定檔家族的順序，最後是不貼。"""
-    return (*(family.id for family in settings.family), NONE_TARGET)
 
 
 def alternatives(surfaces: Surfaces, settings: MaterialGradientSettings,

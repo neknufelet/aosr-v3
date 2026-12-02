@@ -199,6 +199,15 @@ def _assert_quiet(watched: Watched) -> None:
 def _assert_quiet_but_plan_refused(watched: Watched) -> None:
     """頁面沒丟錯；主控台每一條錯都對得上這一頁收到的一次平面圖檢查拒收（``/api/plan`` 回 422：表單有格子空著，
     #1265 單元 6 起改定一格就自動檢查，清空一格再離開必然有這一次）。別的請求出錯、或主控台多一條對不上的錯，照樣紅。"""
+    # 同一次拒收的兩個事件（主控台那一條、回應那一筆）分頭送到考卷這邊，背景自動存檔那一次正好在收尾回來時會先到一個：
+    # 讓事件佇列跑一下（最多約 3 秒）等兩邊條數對齊、而且連續 10 次（約 0.2 秒）都對齊才比，比的還是同一條等式
+    # （#1495 florian-coder 一跑 3 對 2）。不在剛好對上的那一下就收：多出來的一條錯被另一次拒收的回應先抵掉，會蓋過去（審查 #1495 第 2 條）。
+    steady = 0
+    for _ in range(150):
+        steady = steady + 1 if len(watched.console_errors) == len(watched.failed_responses) else 0
+        if steady >= 10:
+            break
+        watched.page.wait_for_timeout(20)
     assert watched.page_errors == []
     assert all(item == "422 /api/plan" for item in watched.failed_responses), watched.failed_responses
     assert len(watched.console_errors) == len(watched.failed_responses), (watched.console_errors, watched.failed_responses)
