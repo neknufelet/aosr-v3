@@ -25,11 +25,6 @@ from tests.engine.test_gui_zone_picker_browser import _append_material
 WOOL = "glass_wool_48k"
 MEMBERS = ["glass_wool_48k_50mm", "glass_wool_48k_50mm_gap50"]
 GLASS = ["glass_single_3mm", "glass_double_gap30", "side_window_glass_12mm_single", "side_window_glass_table_upper"]
-# 用頁面自己的那一筆、照 loadCurve 的拿法送出，送的跟縮圖之後送的是同一份（表的點數不同就要重新編譯）。
-WARM_CURVE = """id => { const entry = libraryEntry(id); const {basis: _basis, placement: _placement, ...doc} = entry;
-    if (entry.kind === "construction") doc.placement = entry.placement.group;
-    return fetch("/api/material-curve", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(doc)})
-        .then(response => response.json()).then(data => data.status); }"""
 
 
 @pytest.fixture
@@ -172,10 +167,6 @@ def test_groups_open_by_availability_and_remember_user_choice(panel: Page) -> No
 
 
 def test_glass_windows_and_group_search_in_both_modes(panel: Page, tmp_path: Path) -> None:
-    # 實測表那一類的吸音曲線第一次算要先編譯（本機量到約 2 秒，雲端更慢），縮圖又一張接一張排隊取，
-    # 表列上限那一張排在最後，雲端曾超過 expect 的 5 秒、還沒畫出來就判紅（#1525 shard-d）。
-    # 這一題量的是分組與搜尋，不量第一次編譯：先替伺服器算一次，後面的縮圖就不帶編譯時間。
-    assert panel.evaluate(WARM_CURVE, GLASS[3]) == "drawn"
     for mode in ("search", "fixed"):
         panel.locator(f"#zone-panel-mode-{mode}").check()
         find = panel.get_by_role("searchbox", name="找材料")

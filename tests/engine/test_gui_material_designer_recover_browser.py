@@ -9,7 +9,16 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._construction_gui_server import real_server
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_material_designer_browser import _add, _save, _saving_done, _stored
+from tests.engine.test_gui_material_designer_browser import _add, _save, _stored
+
+
+# 存檔這一下要等的請求一串（核對清單、送出、被擋再核對一次，中間還有另一分頁的改存）：雲端擠的時候超過看一句話的 5 秒。
+# 先等這一頁自己說存完（儲存鈕放開、工作區不再鎖），再看它寫了什麼。
+SAVING_DONE = "!document.getElementById('save').disabled && !document.getElementById('workspace').inert"
+
+
+def _saving_done(page: Page) -> None:
+    page.wait_for_function(SAVING_DONE)
 
 
 def test_lost_create_response_updates_same_entry_after_rename(tmp_path: Path, browser: Browser) -> None:
