@@ -56,7 +56,7 @@ function render() {
   byId("furniture-list").textContent = others.length
     ? others.map((item) => `${names[item.kind] || item.kind} ${number(item.width_m)} × ${number(item.depth_m)} m`).join("、")
     : "沒有";
-  byId("furniture-back").href = `/?scheme=${encodeURIComponent(window.searchSchemeName() ?? "")}`;
+  byId("furniture-back").href = `/?scheme=${encodeURIComponent(window.searchSchemeName() ?? documentName ?? "")}`;
 }
 
 async function load() {

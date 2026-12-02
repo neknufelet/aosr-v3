@@ -191,8 +191,9 @@ def test_the_cloud_line_does_not_say_saved_while_another_edit_is_still_waiting_t
 
 def test_a_cloud_edit_made_while_the_page_rereads_the_scheme_after_a_save_is_still_saved(browser: Browser, tmp_path: Path) -> None:
     """改了厚度、存好之後頁面重讀方案（那一趟還沒回來）時接著改下緣：這一筆不准被默默丟掉。
-    重讀的時候方案名字暫時讀不到，排進來的這一筆以前記成「沒有方案」、輪到時直接跳過——天雲那一行一直停在「存檔中…」，
-    下緣 25 公分沒存到（12-02 #1492 雲端 shard 紅在上一題，慢機器上第二筆剛好排在重讀期間）。"""
+    重讀的時候方案名字暫時讀不到，排進來的這一筆以前記成「沒有方案」、輪到時直接跳過：下緣 25 公分沒存到，這一題天雲那一行
+    照樣寫「已存」（第一筆存好時已經沒有別的排著）；跟別的改動擠在一起時則一直停在「存檔中…」——12-02 #1492、#1508
+    雲端紅在這一檔另外兩題，就是慢機器上有一筆剛好排在重讀期間。"""
     data_dir = _data(tmp_path)
     path = data_dir / "schemes" / f"{NAME}.json"
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
@@ -223,6 +224,30 @@ def test_a_cloud_edit_made_while_the_page_rereads_the_scheme_after_a_save_is_sti
         cloud = next(item for item in json.loads(path.read_text(encoding="utf-8"))["furniture"] if item["kind"] == "ceiling_cloud")
         assert abs(cloud["height_m"] - 0.08) < 1e-9 and abs(cloud["placement"]["bottom_center_m"][2] - (ROOM["Lz"] - 0.25)) < 1e-9, cloud
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_scheme_that_fails_to_load_does_not_leave_the_old_cloud_editable(browser: Browser, tmp_path: Path) -> None:
+    """審查（12-02 天雲漏存修補）：換讀另一份方案讀失敗時，頁面已經不算開著任何方案；上一份的天雲格子不准還留著給人改——
+    留著的話改下去會默默存回上一份（沒有「存檔中…」、沒有「已存」、也沒有錯誤）。讀失敗就跟沒讀到方案一樣收起來。"""
+    data_dir = _data(tmp_path)
+    (data_dir / "schemes" / "other.json").write_text((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"), encoding="utf-8")
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.click("#cloud-on")
+        expect(page.locator("#cloud-message")).to_have_text("已存")
+        expect(page.locator("#cloud-block")).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        page.route("**/api/search-jobs/schemes/other",
+                   lambda route: route.fulfill(status=404, json={"error": "沒有這份方案：other"}))
+        page.click("#source-chip")  # 頂列的方案框收著；打開才換得到
+        page.select_option("#scheme-pick", "other")
+        page.click("#load-scheme")
+        expect(page.locator("#scheme-message")).to_have_text("沒有這份方案：other")
+        expect(page.locator("#cloud-block")).to_be_hidden()
+        page.unroute("**/api/search-jobs/schemes/other")
+        # 瀏覽器自己把那一次 404 記成一行主控台錯誤；只准有這一行。
+        assert watched.console_errors == ["Failed to load resource: the server responded with a status of 404 (Not Found)"]
+        _clean(page, watched.page_errors)
 
 
 def test_turning_off_a_cloud_with_another_name_removes_it_and_keeps_what_another_tab_saved(browser: Browser, tmp_path: Path) -> None:
