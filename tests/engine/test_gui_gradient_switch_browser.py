@@ -47,7 +47,7 @@ def _count_starts(page: Page) -> list[str]:
         starts.append(urlsplit(route.request.url).path)
         route.continue_()
 
-    page.route("**/api/gradient/schemes/*/start", handle)
+    page.route("**/api/gradient/schemes/*/start*", handle)
     return starts
 
 

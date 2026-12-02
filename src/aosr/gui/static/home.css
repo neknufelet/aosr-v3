@@ -539,6 +539,8 @@ body:not([data-input-start])[data-step="01"] .input-main{min-height:calc(100vh -
 body:not([data-input-start])[data-step="01"] #scheme-section{flex:1;display:flex;flex-direction:column;margin:0}
 body[data-step="01"] #scheme-section>.roomrow{flex:1}
 #scheme-section .app-cols>.app-left{position:static;height:auto;overflow:visible;padding:4px 20px 18px;background:none;border-left:1px solid var(--line-strong)}
+/* 右欄比畫面長時整頁往下捲，圖要留在眼前（老闆 12-02：拉到茶几就看不到平面圖了）：圖那一欄黏在頂列下面。 */
+@media (min-width:1101px){#scheme-section .app-cols>.app-center{position:sticky;top:var(--top);align-self:start}}
 .viewrow{gap:14px;margin:0;font-size:13px}
 #plan-views{display:flex;align-items:center;gap:14px;flex:1;flex-wrap:wrap}
 .view-hint{font-size:12.5px;color:var(--fix)}
@@ -650,3 +652,29 @@ body:not([data-step="01"]) #room-search-result{display:none}
 .speaker-sketch svg{display:block;width:100%;max-width:300px;height:auto;font-family:inherit}
 /* 01 圖上拖喇叭與主位（plan_drag.js）：拖得動的那幾點換游標。 */
 svg.draggable g[data-keys^="speaker:"],svg.draggable g[data-keys*="receiver:"]{cursor:grab;touch-action:none}
+/* 01 家具：圖上直接擺（furniture_edit.js）。右欄只露選中那一件的數字；「＋ 家具」是一個小選單。 */
+.menu-anchor{position:relative}
+#add-furniture-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:5;display:flex;flex-direction:column;min-width:6.5rem;background:var(--panel);border:1px solid var(--line-strong)}
+#add-furniture-menu[hidden]{display:none}
+#add-furniture-menu button{background:none;border:0;border-radius:0;color:var(--ink);text-align:left;padding:.4rem .8rem;font-size:.8125rem}
+#add-furniture-menu button:hover:not(:disabled),#add-furniture-menu button:focus-visible{background:var(--ctl)}
+#add-furniture-menu button:disabled{color:var(--soft);opacity:.55}
+#furniture-editor{border-left:0;padding-left:0}
+.furniture-fields:not(.picked){display:none}
+#furniture-list,#furniture-picked{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:.25rem 0 0}
+#furniture-list[hidden],#furniture-picked[hidden],#furniture-pick-hint[hidden]{display:none}
+#furniture-list button[aria-pressed=true]{background:linear-gradient(135deg,var(--bg) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
+#furniture-picked{justify-content:flex-end}
+#furniture-pick-hint{font-size:.8125rem;margin:.25rem 0 0}
+#furniture-editor .furniture-fields{border-top:0;padding:.4rem 0 .2rem}
+#plan-xy g[data-furniture]{cursor:move}
+#furniture-editor .furniture-fields .fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.45rem .6rem;margin:0 0 .45rem}
+#furniture-editor .furniture-fields label{font-size:.8125rem;color:var(--soft);gap:.2rem;margin:0}
+#furniture-editor .furniture-fields input,#furniture-editor .furniture-fields select{width:100%;min-width:0;font-size:.875rem;color:var(--ink)}
+#furniture-editor .furniture-fields .note{font-size:.75rem;margin:.2rem 0 0}
+/* 01 門窗在牆面圖上擺（opening_elevation.js）：圖上面四個牆名換面；選中的那一面白底切角（同初始材質選中）。 */
+#opening-walls{display:flex;gap:.3rem;margin:0 0 .35rem}
+#opening-walls button{font-size:.8125rem;padding:.2rem .6rem}
+#opening-walls button[aria-pressed=true]{background:linear-gradient(135deg,var(--bg) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
+#opening-wall{touch-action:none;user-select:none}  /* 觸控拉角不被瀏覽器拿去捲頁 */
+#opening-wall:focus{outline:none}

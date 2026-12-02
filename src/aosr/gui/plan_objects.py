@@ -91,16 +91,17 @@ def _furniture(item: AbsoluteFurniture, scheme: Scheme) -> dict[str, object]:
         tilt_text = _tilt_text(item, scheme)
     original = next(spec for spec in scheme.furniture or () if spec.furniture_id == item.furniture_id)
     placement = original.placement
-    relation = (f"跟著主位，前方 {placement.forward_m:.2f}、左方 {placement.left_m:.2f} 公尺、"
-                f"相對角 {placement.yaw_deg:g} 度" if isinstance(placement, ListenerPlacement)
-                else "固定在房間座標")
+    # 只寫房間座標（老闆 12-02：不再露「主位前方、左方」那一套）；跟著主位的那幾件只說它會跟著人走。
+    relation = "跟著主位" if isinstance(placement, ListenerPlacement) else "固定在房間座標"
     detail = (f"{furniture_name(item.kind, item.furniture_id)}：{relation}；"
               f"底面中心 x {x:.2f}、y {y:.2f}、z {item.bottom_center_m[2]:.2f} 公尺、房間角度 {item.yaw_deg:g} 度{tilt_text}；"
               f"寬 {item.width_m:.2f} × 深 {item.depth_m:.2f} × 高 {item.height_m:.2f} 公尺；"
               + (f"最低 {bottom:.2f}、最高 {top:.2f} 公尺" if tilt_text else f"底面 {bottom:.2f}、頂面 {top:.2f} 公尺"))
     return {"id": item.furniture_id, "key": f"furniture:{item.furniture_id}", "kind": item.kind,
             "polygon": polygon, "side_polygon": side,
-            "bottom_m": bottom, "top_m": top, "detail_text": detail, "blocked": False}
+            "bottom_m": bottom, "top_m": top, "detail_text": detail, "blocked": False,
+            # 圖上拖：位移照畫出這一份時存的那組數換回去（furniture_edit.js），不拿頁面上已經又改過的數字配舊圖。
+            "placement": placement.model_dump(mode="json")}
 
 
 def _blocked_paths(scheme: Scheme, items: tuple[AbsoluteFurniture, ...]) -> list[dict[str, object]]:
@@ -166,7 +167,13 @@ def plan_objects(scheme: Scheme, *, mark_blockers: bool = False) -> dict[str, ob
     except ValueError as exc:
         cabinets = []
         notes.append(f"喇叭箱體沒畫：{exc}")
-    return {"furniture": furniture, "cabinets": cabinets, "blocked_paths": paths, "drawing_notes": notes}
+    # 圖上拖跟著主位的家具：位移換回「前方、左方」用的面向，跟圖同一份回覆（家具換算那一條），定不出就不給。
+    try:
+        facing: list[float] | None = list(project_facing(scheme)) if furniture else None
+    except ValueError:
+        facing = None
+    return {"furniture": furniture, "cabinets": cabinets, "blocked_paths": paths, "drawing_notes": notes,
+            **({"facing": facing} if facing is not None else {})}
 
 
 def changed_furniture_keys(a: Scheme, b: Scheme) -> tuple[str, ...]:

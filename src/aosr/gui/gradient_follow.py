@@ -22,6 +22,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -52,6 +53,8 @@ from aosr.reporting.scheme import Scheme
 
 PAGE: Final = Path(__file__).resolve().parent / "static" / "gradient.html"
 ADOPTED_FILE: Final = "adopted.json"
+ADOPTED_FROM: Final = "adopted_from_gradient_job"
+"""一般計算狀態檔裡記「由第三階段哪一跑的採用開的」那一格：重按採用只接回這種計算。"""
 DESCENT_PHASE: Final = "descent"
 NOTE_PREFIX: Final = "注意："
 FAILURE_MARK: Final = "失敗："
@@ -312,11 +315,12 @@ class GradientFollow:
                 "template_tries": tries, "template_names_note": names,
                 "adopted": self._adoption_view(adoption)}
 
-    def _started_run(self, name: str) -> str | None:
-        """這份新方案已經開過的一般計算（最晚開的那一筆）；沒有回 None。
+    def _started_run(self, name: str, job_id: str) -> str | None:
+        """這一跑的採用已經開過的一般計算（最晚開的那一筆）；沒有回 None。
 
-        方案名字帶這一跑代號前 8 碼，有它的一般計算只會是這裡開的（或使用者之後從首頁再開的同一份方案）：
-        開了計算、``adopted.json`` 還沒落盤就中斷，重按時接回這一筆，不再開第二筆。"""
+        開了計算、``adopted.json`` 還沒落盤就中斷，重按時接回這一筆，不再開第二筆。只認狀態檔記著「由這一跑採用開的」
+        那幾筆（Astra 補審第十一批 #1108 r1-1）：使用者中斷之後從首頁把同名方案改了數字再算，那一筆算的是另一份內容，
+        照方案名挑最晚的就會把它永久記成這一跑的終點結果。"""
         latest: tuple[float, str] | None = None
         for state_path in (self.jobs.data_dir / "runs").glob("*.json"):
             try:
@@ -325,7 +329,8 @@ class GradientFollow:
             except (OSError, ValueError, TypeError):
                 continue
             run_id = state.get("run_id")
-            if state.get("scheme_id") == name and isinstance(run_id, str) and (latest is None or started > latest[0]):
+            if (state.get("scheme_id") == name and state.get(ADOPTED_FROM) == job_id and isinstance(run_id, str)
+                    and (latest is None or started > latest[0])):
                 latest = (started, run_id)
         return None if latest is None else latest[1]
 
@@ -350,7 +355,7 @@ class GradientFollow:
                 raise ActionRefused(f"現在是「{view['state_text']}」：終點做完、方案匯出之後才能拿去算結果頁")
             scheme_id = str(view["scheme_id"])
             name = adopted_name(scheme_id, job_id)
-            document = json.loads(Path(str(endpoint["exported_scheme"])).read_text(encoding="utf-8"))
+            document = json.loads(_exported_bytes(endpoint))
             if not isinstance(document, dict):
                 raise PlanRefused("終點匯出的方案不是一份方案文件")
             document["scheme_id"] = name
@@ -358,25 +363,58 @@ class GradientFollow:
             if problems:
                 raise PlanRefused("終點匯出的方案過不了網頁的方案檢查：" + "；".join(problems))
             scheme = Scheme.model_validate(document)
-            path = self.gradient.data_dir / "schemes" / f"{name}.json"
-            if path.exists():
-                if Scheme.model_validate_json(path.read_text(encoding="utf-8")) != scheme:
-                    raise ActionRefused(f"已經有一份叫「{name}」的方案、內容不同；先把它改名或刪掉")
-            else:
-                _write_atomic(path, scheme.model_dump_json())
             snapshot = self._job_dir(job_id) / "design.json"
-            # 新方案已經有設計設定就不再寫：上一次按到這裡、一般計算沒開起來，人接著在新方案上改了做法或深度上限存好，
-            # 重按不准拿這一跑的快照整份蓋回去（Astra 補審 #1471 r2-N1）。
-            if snapshot.is_file() and not (self.gradient.data_dir / design_relative(name)).exists():
+            if not snapshot.is_file():
+                # 網頁開的每一跑至少有一區交給搜尋，開跑時一定寫了設計快照（Astra 補審第十一批 #1108 r2-N3）：缺了就不知道
+                # 原方案指哪一份、哪幾區動過，結果頁會拿終點的牆當原牆、判成沒東西可比。資料不完整，不存也不開計算。
+                raise ActionRefused("這一跑的設計設定快照（design.json）不見了：結果頁比不出原牆，重跑一次再拿去算結果頁")
+            path = self.gradient.data_dir / "schemes" / f"{name}.json"
+            if not _create_new(path, scheme.model_dump_json()) and \
+                    Scheme.model_validate_json(path.read_text(encoding="utf-8")) != scheme:
+                raise ActionRefused(f"已經有一份叫「{name}」的方案、內容不同；先把它改名或刪掉")
+            # 設計設定只在這份新方案還沒有設計設定檔時帶過去（Astra 補審第十一批 #1108 r1-3、r2-N1；#1471 r2-N1）：重按採用時，
+            # 中斷之後（或別的分頁）替它存好的設計設定不准被開跑那一刻的快照蓋回去。只看檔在不在、不讀它：讀不進來的那份也不蓋。
+            if not (self.gradient.data_dir / design_relative(name)).exists():
                 design = DesignSettings.model_validate_json(snapshot.read_text(encoding="utf-8"))
                 write_design(self.gradient.data_dir, design.model_copy(update={"scheme_id": name}), scheme)
-            run_id = self._started_run(name)
+            run_id = self._started_run(name, job_id)
             if run_id is None:
-                run_id = str(self.jobs.start(path, reference_scheme=scheme_id)["run_id"])
+                run_id = str(self.jobs.start(path, reference_scheme=scheme_id, job_fields={ADOPTED_FROM: job_id})["run_id"])
             self._start_baseline(scheme, run_id)
             adoption = Adoption(job_id=job_id, scheme_id=name, run_id=run_id, created_at=time.time())
             _write_atomic(self._job_dir(job_id) / ADOPTED_FILE, adoption.model_dump_json())
             return self.detail(job_id)
+
+
+def _exported_bytes(endpoint: Mapping[str, object]) -> bytes:
+    """終點匯出的方案檔，逐位等於終點檔記的 SHA-256 才收（Astra 補審第十一批 #1108 r2-N2）：匯出檔事後被換掉，
+    存成方案、開一般計算的就是另一份，結果頁卻掛在這一跑底下。只讀一次，核過的那幾個位元組就是拿去存的那幾個。"""
+    content = Path(str(endpoint["exported_scheme"])).read_bytes()
+    record = json.loads(Path(str(endpoint["file"])).read_bytes())
+    wanted = record.get("exported_scheme_sha256") if isinstance(record, dict) else None
+    if not isinstance(wanted, str):
+        raise ActionRefused("終點檔沒記匯出方案的 SHA-256（舊版或壞掉的終點檔）：重跑終點再拿去算結果頁")
+    if hashlib.sha256(content).hexdigest() != wanted:
+        raise ActionRefused("終點匯出的方案檔跟終點檔記的 SHA-256 對不上（匯出之後被換過）：重跑終點再拿去算結果頁")
+    return content
+
+
+def _create_new(path: Path, text: str) -> bool:
+    """寫一份新檔，目的檔已經在就不動它、回 False（Astra 補審第十一批 #1108 r2-N1）：先看「不存在」再整份換上，
+    中間別的分頁另存同名方案（一般存檔走「目的檔必須不存在」的硬連結）剛成功，就會被蓋掉。改成同一招：硬連結建不起來
+    就是已經有人先建了。"""
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        try:
+            path.hardlink_to(temporary)
+        except FileExistsError:
+            return False
+        return True
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _write_atomic(path: Path, text: str) -> None:

@@ -111,7 +111,7 @@ def test_a_late_plan_for_the_startup_template_is_dropped(tmp_path: Path, browser
             page.route("**/api/plan", on_plan)
             page.goto(f"{base}/?scheme=ghost-room", wait_until="commit")
             page.wait_for_function("document.querySelectorAll('#home-schemes .home-open').length > 0")
-            page.locator("#furniture-sofa").evaluate("n => { n.checked = true; n.dispatchEvent(new Event('change')); }")
+            page.evaluate("() => { action(() => editInput('furniture', 'sofa')); }")  # 「＋ 家具」放沙發那一下的同一條路
             page.wait_for_function("inputBusy")
             deadline = time.monotonic() + 15
             while (not held_results or not held_edit) and time.monotonic() < deadline:

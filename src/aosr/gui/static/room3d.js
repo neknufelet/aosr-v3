@@ -39,7 +39,7 @@ function cabinetBottom(at, setup) {
   const cab = setup?.cabinet || BOOKSHELF;
   return setup?.mount === "floor" ? 0 : at[2] - (cab.acoustic_center_above_bottom_m ?? cab.height_m / 2);
 }
-function speakerLines(at, toward, setup) {
+function speakerLines(at, toward, setup, onDesk = false) {
   const cab = setup?.cabinet || BOOKSHELF;
   const mount = setup?.mount || "stand";
   const front = heading(at, toward), side = [-front[1], front[0]];
@@ -56,7 +56,8 @@ function speakerLines(at, toward, setup) {
     lines.push([[foot[0], foot[1], bottom], [foot[0], foot[1], 0]]);
     const c = ahead - d / 2, b = 0.14, base = [p(c - b, -b, 0), p(c + b, -b, 0), p(c + b, b, 0), p(c - b, b, 0)];
     for (let i = 0; i < 4; i++) lines.push([base[i], base[(i + 1) % 4]]);
-  } else if (mount === "desk") {
+  } else if (mount === "desk" && !onDesk) {
+    // 放桌面但房裡沒有書桌在它底下：照舊畫一小塊桌面；有書桌就站在那張書桌上（家具那一段畫）。
     const z = Math.max(bottom, 0), t = [p(ahead + 0.15, -0.35, z), p(ahead + 0.15, 0.35, z), p(ahead - d - 0.2, 0.35, z), p(ahead - d - 0.2, -0.35, z)];
     for (let i = 0; i < 4; i++) lines.push([t[i], t[(i + 1) % 4]], [t[i], [t[i][0], t[i][1], 0]]);
   }
@@ -72,6 +73,54 @@ function chairLines(at, from) {
   lines.push([p(s, -s, seat), p(s, -s, top)], [p(s, s, seat), p(s, s, top)], [p(s, -s, top), p(s, s, top)]);
   return lines;
 }
+
+// 家具（老闆 12-01：3D 要看得到書桌、沙發、茶几）：底面四角、底與頂高照伺服器排好的那一份（平面圖、計算同一份，
+// shownPlan 的 furniture），這裡只決定畫成什麼樣子；天雲另外照方案存的位置畫（下面）。
+function boxEdges(ring, low, high) {
+  const lines = [], a = ring.map(([x, y]) => [x, y, low]), b = ring.map(([x, y]) => [x, y, high]);
+  for (let i = 0; i < 4; i++) lines.push([a[i], a[(i + 1) % 4]], [b[i], b[(i + 1) % 4]], [a[i], b[i]]);
+  return lines;
+}
+// 底面框裡切一條：沿 axis（0＝x、1＝y）從 from 到 to（0～1，量的是那一軸的比例）。
+function strip(ring, axis, from, to) {
+  const lo = Math.min(...ring.map(p => p[axis])), hi = Math.max(...ring.map(p => p[axis]));
+  const a = lo + (hi - lo) * from, b = lo + (hi - lo) * to;
+  return ring.map(p => axis === 0 ? [Math.min(Math.max(p[0], a), b), p[1]] : [p[0], Math.min(Math.max(p[1], a), b)]);
+}
+function furnitureLines(item, spec, from) {
+  const ring = item.polygon, low = item.bottom_m, high = item.top_m;
+  if (item.kind === "desk" || item.kind === "coffee_table") {
+    // 桌板加四支腳（腳往內縮 5 公分）。
+    const lines = boxEdges(ring, low, high);
+    const cx = ring.reduce((s, p) => s + p[0], 0) / 4, cy = ring.reduce((s, p) => s + p[1], 0) / 4;
+    for (const [x, y] of ring) {
+      const lx = x + Math.sign(cx - x) * 0.05, ly = y + Math.sign(cy - y) * 0.05;
+      lines.push([[lx, ly, low], [lx, ly, 0]]);
+    }
+    return lines;
+  }
+  if (item.kind === "sofa" || item.kind === "chair") {
+    // 座墊到 0.42 m（矮於全高時），椅背在離喇叭遠的那一邊、扶手在兩頭；寬深哪一軸照框的長邊與家具的寬比。
+    const spanX = Math.max(...ring.map(p => p[0])) - Math.min(...ring.map(p => p[0]));
+    const widthAlongX = spec ? Math.abs(spanX - spec.width_m) <= Math.abs(spanX - spec.depth_m) : true;
+    const deep = widthAlongX ? 1 : 0, wide = 1 - deep;
+    const middle = ring.reduce((s, p) => s + p[deep], 0) / 4;
+    const backFar = middle >= from[deep];
+    const seat = Math.min(low + 0.42, low + (high - low) * 0.7), arm = Math.min(seat + 0.15, high);
+    const lines = boxEdges(ring, low, seat);
+    lines.push(...boxEdges(strip(ring, deep, backFar ? 0.75 : 0, backFar ? 1 : 0.25), seat, high));
+    if (item.kind === "sofa") for (const [a, b] of [[0, 0.1], [0.9, 1]])
+      lines.push(...boxEdges(strip(ring, wide, a, b), seat, arm));
+    return lines;
+  }
+  return boxEdges(ring, low, high);
+}
+function covers(ring, [x, y]) {
+  const xs = ring.map(p => p[0]), ys = ring.map(p => p[1]);
+  return x >= Math.min(...xs) && x <= Math.max(...xs) && y >= Math.min(...ys) && y <= Math.max(...ys);
+}
+// 最近一次畫好的平面圖那一份（plan.js 畫完 #plan-xy 會發 plan-drawn）；只在畫表單那一份時用（搜房型選的別間不用）。
+let planShown = null;
 
 function drawRoom3d() {
   const canvas = byId("room-3d");
@@ -151,16 +200,26 @@ function drawRoom3d() {
   const setup = drawn.speaker_setup;
   const placed = Object.entries(drawn.speakers || {}).filter(([, speaker]) =>
     speaker && [speaker.x, speaker.y, speaker.z].every(Number.isFinite));  // 格子空著的那一支先不畫，不當成 0
+  const middle = placed.map(([, speaker]) => speaker);
+  const from = middle.length ? [middle.reduce((s, p) => s + p.x, 0) / middle.length, middle.reduce((s, p) => s + p.y, 0) / middle.length] : [0, Ly / 2];
+  // 其他家具（天雲上面畫過了）：只畫表單這一份；圖還沒排好（填到一半）就先不畫，不自己換算位置。
+  const pieces = window.room3dScheme?.() ? [] : (planShown?.furniture || []).filter(item => item.kind !== "ceiling_cloud");
+  for (const item of pieces) {
+    const spec = (drawn.furniture || []).find(entry => entry.furniture_id === item.id);
+    stroke(furnitureLines(item, spec, from), soft, 1);
+  }
+  // 喇叭放桌面而且真的站在一張桌（書桌或茶几）的頂面上（平面蓋得到、箱底等於桌頂）：桌子上面畫過了，不另畫小桌面。
+  const tables = pieces.filter(item => item.kind === "desk" || item.kind === "coffee_table");
   for (const [id, speaker] of placed) {
     const where = [speaker.x, speaker.y, speaker.z];
-    stroke(speakerLines(where, seat, setup), ink, 1.2);
+    const onDesk = tables.some(item => covers(item.polygon, where) && Math.abs(cabinetBottom(where, setup) - item.top_m) < 0.02);
+    stroke(speakerLines(where, seat, setup, onDesk), ink, 1.2);
     const [x, y] = at([speaker.x, speaker.y, cabinetBottom(where, setup) + (setup?.cabinet || BOOKSHELF).height_m + 0.12]);
     const role = drawn.channel_group?.channels?.find(channel => channel.speaker_id === id)?.role;  // 左右照聲道，不照代號
     g.fillStyle = ink; g.fillText(role === "left" ? "左" : role === "right" ? "右" : id, x, y);
   }
-  const middle = placed.map(([, speaker]) => speaker);
-  const from = middle.length ? [middle.reduce((s, p) => s + p.x, 0) / middle.length, middle.reduce((s, p) => s + p.y, 0) / middle.length] : [0, Ly / 2];
-  stroke(chairLines(seat, from), ink, 1.2);
+  // 主位坐在沙發或座椅上（平面蓋得到主位）就不另畫椅子；沒有（工作姿勢、沙發擺在別處）畫預設那張椅子。
+  if (!pieces.some(item => (item.kind === "sofa" || item.kind === "chair") && covers(item.polygon, seat))) stroke(chairLines(seat, from), ink, 1.2);
   // 主位畫成一顆頭：圓、兩邊耳朵、底下一道肩膀（老闆 11-30：不要靶心）。耳朵就是程式量聲音的那一點的高度。
   const head = headParts(seat, from);
   stroke(head.shoulders, ink, 1.2);
@@ -208,6 +267,12 @@ window.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("resize", drawRoom3d);
   // 開頁時畫布還藏著（量不到寬度就不畫）：等它真的有大小再畫一次（01 開頁先看 3D）。
   new ResizeObserver(() => drawRoom3d()).observe(canvas);
+  // 平面圖每畫一次（改了任何一格、自動檢查回來）家具位置可能變了：記下那一份、3D 跟著重畫；圖畫不出來（plan 是 null）就先不畫家具。
+  document.addEventListener("plan-drawn", event => {
+    if (event.target.id !== "plan-xy") return;
+    planShown = event.detail.plan;
+    drawRoom3d();
+  });
 });
 window.drawRoom3d = drawRoom3d;
 // 03 的 3D（zone_3d.js）借這幾支畫同一個樣子的喇叭與椅子。

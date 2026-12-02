@@ -15,6 +15,8 @@ let zoneDesignSaved = false;
 let zoneDesignGeneration = 0;
 let zoneLibrary = null;
 let zoneLibraryProblem = "";
+// 內建材料的代號（材料庫那一頁標 builtin 的那幾筆）：另外記一份，不塞進材料本身（材料會原樣送回伺服器驗）。
+let zoneBuiltinIds = new Set();
 // 每一組材料的標題（伺服器 material_surfaces.GROUP_WORDS）；小框「顯示全部材料」打開才列不是這一面用的那幾組。
 
 let zoneNoteText = "";
@@ -343,6 +345,7 @@ async function fetchZoneLibrary() {
     // 可調多層構造（現在只有可調 VPR，#1200 第 1 支）先不進分區頁：電腦挑它還沒接上，選單、勾選表、不列的那幾組都不出現。
     return {library: data.materials.filter(row => row.entry.kind !== "tunable_layers")
               .map(row => ({...row.entry, basis: row.basis, placement: row.placement})),
+            builtin: data.materials.filter(row => row.builtin).map(row => row.entry.id),
             reference: data.reference_only ?? null,
             problem: data.user_file_problem ? `使用者材料庫讀不進來，選單只列內建材料：${data.user_file_problem}` : ""};
   } catch (error) {
@@ -351,6 +354,7 @@ async function fetchZoneLibrary() {
 }
 function applyZoneLibrary(state) {
   zoneLibrary = state.library; zoneLibraryProblem = state.problem;
+  zoneBuiltinIds = new Set(state.builtin ?? []);
   zoneReference = state.reference ?? null;
 }
 async function loadZoneLibrary() { applyZoneLibrary(await fetchZoneLibrary()); }
