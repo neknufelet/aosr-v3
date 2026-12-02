@@ -364,7 +364,8 @@ def start_designs(scheme: Scheme, settings: MaterialGradientSettings, table: tup
     designs = run.designs_for(presets, settings, kept=kept, mount=mount, fixed_surfaces=fixed, max_depths=caps, table=table,
                               ranges=ranges)
     expanded = _checked_allowed(allowed, designs, settings, fixed, caps, table, ranges)
-    check_ties_against_start(ties, designs, expanded, expanded_ranges(ranges, [design.surface_id for design in designs]))
+    check_ties_against_start(ties, designs, expanded, expanded_ranges(ranges, [design.surface_id for design in designs]),
+                             settings=settings)
     return designs, expanded
 
 
