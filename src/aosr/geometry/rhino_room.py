@@ -29,10 +29,6 @@ SEAT_LAYER = "SEAT"
 UNREAD_LAYERS: tuple[str, ...] = ("REF", "00_NOTES")
 
 
-# 判四邊形共平面的無因次餘裕（乘對角線長度變成距離）：只吸收雙精度存檔的捨入，不是畫圖誤差的界線。
-_PLANAR_SLACK = 1e-9
-
-
 class RhinoRoomError(ValueError):
     """整份檔讀不了；訊息是給人看的白話。"""
 
@@ -51,26 +47,31 @@ def _dot(first: Vec3, second: Vec3) -> float:
     return first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
 
 
-def _planar(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> bool:
-    """四個點共平面嗎：第四點離前三點平面的距離不超過對角線長度乘 :data:`_PLANAR_SLACK`。"""
-    normal = _normal(a, b, c)
-    size = math.sqrt(_dot(normal, normal))
-    diagonal = math.sqrt(max(_dot(_sub(c, a), _sub(c, a)), _dot(_sub(d, b), _sub(d, b))))
-    return size > 0.0 and abs(_dot(normal, _sub(d, a))) / size <= _PLANAR_SLACK * diagonal
+def _same_plane(first: Vec3, second: Vec3, cos_limit: float) -> bool:
+    """兩個三角形（給法線、不必單位長）朝同一邊、夾角在共平面界線內嗎；零面積的一律不算。"""
+    size = math.sqrt(_dot(first, first) * _dot(second, second))
+    return size > 0.0 and _dot(first, second) >= cos_limit * size
 
 
 def _sub(first: Vec3, second: Vec3) -> Vec3:
     return (first[0] - second[0], first[1] - second[1], first[2] - second[2])
 
 
-def mesh_triangles(mesh: rhino3dm.Mesh, layer: str) -> tuple[LayerTriangle, ...]:
+def mesh_triangles(mesh: rhino3dm.Mesh, layer: str, coplanar_angle_deg: float) -> tuple[LayerTriangle, ...]:
     """網格的每個面拆成三角形，頂點順序保留法線方向。
 
-    四邊形照 0-1-2、0-2-3 拆；**共平面**的四邊形這條對角線落在外面（凹在頂點 1 或 3，拆出來的兩個三角形
-    一正一反）就改照 0-1-3、1-2-3 拆。固定沿 0–2 拆，凹四邊形會多出一塊不存在的面、材料面積多算
-    （Astra 補審 #1301-1）。不共平面的四邊形本來就說不清哪一條對角線才是那個面，照舊沿 0–2 拆——
-    換邊會把整個屋頂的形狀換掉（審查第二輪第 1 條：體積 5.5 變 8.0 m³）。
+    四邊形照 0-1-2、0-2-3 拆；這樣拆出來的兩塊不在同一個平面（凹在頂點 1 或 3 時一正一反、前三點共線時一塊
+    零面積），另一條對角線拆出來的 0-1-3、1-2-3 卻在同一個平面（夾角在 ``coplanar_angle_deg`` 內），就改照
+    後者拆。固定沿 0–2 拆，凹四邊形會多出一塊不存在的面、材料面積多算（Astra 補審 #1301-1）。
+
+    同不同平面用夾角判、界線跟匯入檢查併平面同一格：第一版用「第四點離前三點平面的距離」配雙精度捨入量級的
+    餘裕，存檔時頂點取成單精度（房間轉 20° 就有）或某一點高出 2⁻²⁸ m 就判成不共平面、照舊沿 0–2 拆，面積又多
+    1 m²；前三點共線時前三點定不出平面，也走錯邊（Astra 再審 #1479 r1-1、r1-2、r2-N1）。
+    兩條對角線拆出來都不在同一個平面（不共平面的屋頂）就說不清哪一條才是那個面，照舊沿 0–2 拆——換邊會把整個
+    屋頂的形狀換掉（審查第二輪第 1 條：體積 5.5 變 8.0 m³）。只有 0–2 那一折超過界線、1–3 那一折在界線內的微翹
+    四邊形會換邊：匯入檢查本來就把它當一個平面，換邊拆出來的才是那個平面。
     """
+    cos_limit = math.cos(math.radians(coplanar_angle_deg))
     # 用雙精度取點：``Vertices[i]`` 回的是單精度，離原點遠時會差到焊點距離的量級。
     points = [_point(mesh.Vertices.Point3dAt(i)) for i in range(len(mesh.Vertices))]
     triangles = []
@@ -80,8 +81,8 @@ def mesh_triangles(mesh: rhino3dm.Mesh, layer: str) -> tuple[LayerTriangle, ...]
             triangles.append(LayerTriangle(layer, points[a], points[b], points[c]))
             continue
         pa, pb, pc, pd = points[a], points[b], points[c], points[d]
-        if (_planar(pa, pb, pc, pd) and _dot(_normal(pa, pb, pc), _normal(pa, pc, pd)) <= 0.0
-                and _dot(_normal(pa, pb, pd), _normal(pb, pc, pd)) > 0.0):
+        if (not _same_plane(_normal(pa, pb, pc), _normal(pa, pc, pd), cos_limit)
+                and _same_plane(_normal(pa, pb, pd), _normal(pb, pc, pd), cos_limit)):
             triangles.extend((LayerTriangle(layer, pa, pb, pd), LayerTriangle(layer, pb, pc, pd)))
         else:
             triangles.extend((LayerTriangle(layer, pa, pb, pc), LayerTriangle(layer, pa, pc, pd)))
@@ -109,8 +110,10 @@ def _object_label(obj: rhino3dm.File3dmObject, full_path: str) -> str:
     return obj.Attributes.Name or full_path
 
 
-def read_rhino_room(path: Path, max_file_bytes: int) -> RoomShell:
-    """讀一份 Rhino 標準檔；讀不了的物件記進 ``skipped`` 或擋下來的說明裡。"""
+def read_rhino_room(path: Path, max_file_bytes: int, coplanar_angle_deg: float) -> RoomShell:
+    """讀一份 Rhino 標準檔；讀不了的物件記進 ``skipped`` 或擋下來的說明裡。
+
+    ``coplanar_angle_deg`` 是匯入設定的共平面夾角，四邊形拆對角線時判同不同平面用（見 :func:`mesh_triangles`）。"""
     size = path.stat().st_size
     if size > max_file_bytes:
         raise RhinoRoomError(f"檔案 {size / 1e6:.1f} MB，超過上限 {max_file_bytes / 1e6:.0f} MB")
@@ -143,9 +146,9 @@ def read_rhino_room(path: Path, max_file_bytes: int) -> RoomShell:
                 # 零面的網格也能存進 .3dm；拆成三角形前先記下物件，外殼或造型才不會靜靜消失。
                 unreadable.append(f"{_object_label(obj, full_path)}（這個網格沒有面，請在 Rhino 補上網格面）")
             elif top == SHELL_LAYER:
-                shell.extend(mesh_triangles(geometry, material))
+                shell.extend(mesh_triangles(geometry, material, coplanar_angle_deg))
             else:
-                solids.append(Solid(_object_label(obj, full_path), mesh_triangles(geometry, material)))
+                solids.append(Solid(_object_label(obj, full_path), mesh_triangles(geometry, material, coplanar_angle_deg)))
         elif top in (SPEAKER_LAYER, SEAT_LAYER) and isinstance(geometry, rhino3dm.InstanceReference):
             kinds = SPEAKER_KINDS if top == SPEAKER_LAYER else SEAT_KINDS
             found = _placement(model, geometry, kinds)
