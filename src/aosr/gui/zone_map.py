@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 
 from aosr.config.material_gradient import NONE_TARGET, is_fixed_target
 from aosr.gradient.depth_fit import depth_assembly
-from aosr.gui.gradient_plan import SearchPlan, surface_of, zone_of
+from aosr.gui.gradient_plan import SearchPlan, zone_of
 from aosr.gui.material_names import material_name, plain_words, registered_entry
 from aosr.gui.material_surfaces import placement
 from aosr.gui.reference_only import reference_only
@@ -122,6 +122,8 @@ def zone_map(scheme: Scheme, design: DesignSettings | None, plan: SearchPlan, li
     room = scheme.scene.room_m
     modes = dict(zip(plan.surfaces, plan.modes, strict=True))
     presets = dict(zip(plan.surfaces, plan.presets, strict=True))
+    # (牆, 區) → 計畫的面片代號，照計畫實際的面片對回去，不從區代號猜（矩形區叫 whole_wall 時猜成整面牆名，#1224 補審再審）。
+    named = {zone_of(surface): surface for surface in plan.surfaces}
     by_wall: dict[str, list[object]] = {wall: list(zones) for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items()}
     # 六面折成數字的舊方案沒有分區清單：每一面照計畫是整面一區（審查 #1374：不然圖上一區都沒有）。
     for surface in plan.surfaces:
@@ -133,7 +135,7 @@ def zone_map(scheme: Scheme, design: DesignSettings | None, plan: SearchPlan, li
         rows: list[dict[str, object]] = []
         for zone in zones:
             key = zone.id if isinstance(zone, RectangleZone) else "whole_wall"
-            surface = surface_of(wall, key)
+            surface = named[(wall, key)]
             mode = modes[surface]
             material = getattr(zone, "material", None)
             entry = None if material is None else registered_entry(material, library)
