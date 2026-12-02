@@ -29,7 +29,8 @@ from aosr.physics.fem_shell import _Pattern, assemble_shell_operators, rigid_mod
 TEST_ROOM = Path(__file__).parent / "data" / "room_shell_test_room.3dm"
 
 LENGTHS = (5.0, 4.0, 3.0)
-WELD_M = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
+_IMPORT = load_room_shell_import_settings(config_path("room_shell_import.toml"))
+WELD_M = _IMPORT.weld_m
 
 
 def box(x0: float, y0: float, z0: float, x1: float, y1: float, z1: float, layer: str,
@@ -165,7 +166,7 @@ def test_a_cell_that_cancels_to_exactly_zero_keeps_its_slot() -> None:
 
 
 def test_test_room_meshes_with_the_cloud_cut_out(air: PhysicsConstants) -> None:
-    room = read_rhino_room(TEST_ROOM, 10**8)
+    room = read_rhino_room(TEST_ROOM, 10**8, _IMPORT.coplanar_angle_deg)
     mesh = generate_room_shell_mesh(room, weld_m=WELD_M, max_frequency_hz=120.0, elements_per_wavelength=6,
                                     sound_speed_m_s=air.sound_speed_m_s, random_seed=1)
     cloud = sum(signed_volume(solid.triangles) for solid in room.solids)

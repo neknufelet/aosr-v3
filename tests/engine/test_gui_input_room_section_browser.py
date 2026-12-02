@@ -23,6 +23,7 @@ from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_archive_browser import _confirm
 from tests.engine.test_gui_browser import _assert_quiet, _copy_runner, _open, _serve, browser as browser, result as result
 from tests.engine.test_gui_home_page_visual import LABEL_PX_JS
+from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_input_setup_browser import _filled
 from tests.engine.test_gui_speaker_setup_browser import MOUNTS
 from tests.engine.test_scheme_pipeline import _run_control
@@ -694,6 +695,7 @@ def test_a_late_scheme_list_reaches_the_original_choice_once_focus_leaves(tmp_pa
         while not held:
             page.wait_for_timeout(20)
         held[0].continue_()
+        _release(held[1:])  # 攔截一直開著，拿掉 route 不會順手放掉後面又扣到的（test_gui_browser._open）
         page.unroute("**/api/schemes")
         page.wait_for_function("name => schemeNames.includes(name)", arg=BEFORE)
         expect(select).to_be_focused()

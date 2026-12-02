@@ -664,7 +664,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
                               objective_for, project.mount, expanded_fixed_surfaces(project.fixed_surfaces, names),
                               max_depths=project.max_depths, allowed=project_allowed(project, names), ties=project.ties,
                               ranges=zone_ranges or None)
-    check_ties_against_start(project.ties, designs, context.allowed or {}, zone_ranges)
+    check_ties_against_start(project.ties, designs, context.allowed or {}, zone_ranges, settings=settings)
     return GradientProblem(designs, settings, objective, header_for(model, designs, settings, objective_constants=six,
                                                                     ties=project.ties, ranges=zone_ranges), kept, context)
 

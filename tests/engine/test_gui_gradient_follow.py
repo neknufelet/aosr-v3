@@ -416,3 +416,49 @@ def test_baseline_warning_before_adoption_matches_the_library_snapshot_of_that_r
     warning = _follow(data_dir, launcher).detail(str(view["job_id"]))["baseline_warning"]
     assert isinstance(warning, str) and f"「{OLD_PANEL}」" in warning and "r0_c1" in warning
     assert NEW_PANEL not in warning
+
+
+def test_a_builtin_added_later_under_the_same_id_does_not_drop_the_run_snapshot(tmp_path: Path,
+                                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 補審 #1201-1（12-01）：舊那一場的快照有使用者材料（代號 FIXED、舊名），之後內建新增了同代號的另一筆。
+    修前拿今天的內建去核舊快照，代號撞到就整份丟掉，舊分數配上內建的新名字、還沒有那一句提醒。
+    快照只核它自己的格式與內部重複，同代號照快照寫的那一筆。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    job_id = _tried_job(data_dir, launcher, (f"fixed:{FIXED}",))
+    (data_dir / "gradient" / job_id / USER_LIBRARY_NAME).write_text(library.dump_user_library((_fixed(),)),
+                                                                     encoding="utf-8")
+    today = library.builtin_entries()
+    added = _ENTRY.validate_python(_fixed().model_dump(mode="json") | {"label": "後來內建的同代號"})
+    monkeypatch.setattr(library, "builtin_entries", lambda: (*today, added))
+    monkeypatch.setattr(follow_module, "builtin_entries", lambda: (*today, added))
+    detail = _follow(data_dir, launcher).detail(job_id)
+    assert _tried_labels(detail) == [f"{OLD_PANEL}（固定，整塊選或不選）"]
+    assert detail["template_names_note"] is None
+
+
+def test_adopt_retried_after_the_run_failed_to_start_keeps_the_design_saved_meanwhile(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 補審 #1471 r2-N1（12-02）：存成方案、一般計算開不起來；人在新方案上把深度上限改成 8 cm 存好，再按一次。
+    修前重按又拿這一跑的設計快照整份寫回去，上限變回沒設；現在新方案已經有設計設定就不再覆寫。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    job_id = _done_job(data_dir, launcher, _exported())
+    follow = _follow(data_dir, launcher)
+    start = follow.jobs.start
+
+    def refuse_once(*args: object, **kwargs: object) -> dict[str, object]:
+        monkeypatch.setattr(follow.jobs, "start", start)
+        raise RuntimeError("模擬一般計算開不起來")
+
+    monkeypatch.setattr(follow.jobs, "start", refuse_once)
+    with pytest.raises(RuntimeError, match="開不起來"):
+        follow.adopt(job_id)
+    name = adopted_name(NAME, job_id)
+    scheme = Scheme.model_validate_json((data_dir / "schemes" / f"{name}.json").read_text(encoding="utf-8"))
+    saved = read_design(data_dir, name)
+    assert saved is not None and saved.room_max_depth_m is None
+    write_design(data_dir, saved.model_copy(update={"room_max_depth_m": 0.08}), scheme)
+    follow.adopt(job_id)
+    design = read_design(data_dir, name)
+    assert design is not None and design.room_max_depth_m == 0.08, "重按存成方案，把人剛存的深度上限蓋回快照"

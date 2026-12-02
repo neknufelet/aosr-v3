@@ -23,6 +23,7 @@ import uvicorn
 from playwright.sync_api import Browser, ConsoleMessage, Error, Page, Response, Route, expect, sync_playwright
 
 from aosr.gui.app import GuiSettings, create_app, repo_root
+from aosr.gui.gradient_jobs import Launcher
 from aosr.reporting.result import SchemeResult, save_result
 from tests.engine._input_page_steps import (autosave, check_result, close_results, open_example_scheme, open_results, open_scheme, press_save_as, put_room_directly, recheck, reveal, set_room)
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
@@ -95,10 +96,12 @@ def browser() -> Iterator[Browser]:
 
 @contextmanager
 def _serve(data_dir: Path, runner: tuple[str, ...] | None = None, *,
-           modal_runner: tuple[str, ...] | None = None) -> Iterator[str]:
-    """在迴圈位址挑一個空的埠起真的伺服器（跟 python -m aosr.gui 同一個 uvicorn），用完就關。"""
+           modal_runner: tuple[str, ...] | None = None, launcher: Launcher | None = None) -> Iterator[str]:
+    """在迴圈位址挑一個空的埠起真的伺服器（跟 python -m aosr.gui 同一個 uvicorn），用完就關。
+    ``launcher``：開重計算服務、查整台機器忙不忙的那一層；沒給就是真的（問這台機器的 systemctl）。"""
     modal_runner = modal_runner or modal_test_runner(data_dir, ModalDiagnosis(state=ModalDiagnosisState.NOT_COMPUTED))
-    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, runner=runner, modal_runner=modal_runner))
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, runner=runner, modal_runner=modal_runner,
+                                 gradient_launcher=launcher))
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -116,6 +119,9 @@ def _serve(data_dir: Path, runner: tuple[str, ...] | None = None, *,
         thread.join(timeout=30)
 
 
+NEVER_MATCHES = "**/__aosr_keep_intercepting__"  # 見 _open：讓攔截一直開著的那一條 route
+
+
 @contextmanager
 def _open(browser: Browser, url: str, device_scale_factor: float = 1,
           viewport_width: int = 1400, *, response_path: str | None = None,
@@ -130,6 +136,11 @@ def _open(browser: Browser, url: str, device_scale_factor: float = 1,
     if fake_clock:
         page.clock.install()
     page.add_init_script(FLAT_ZONE_VIEW)  # 分區頁先記成攤平（_zone_view.py）
+    # 攔截從頭開到尾：考卷最後一條 route 拿掉（unroute、times=1 用完）時，Playwright 會叫瀏覽器整個關掉攔截（Fetch.disable），
+    # 雲端那一版瀏覽器（Chromium 153）在那一刻剛發出的請求會永遠卡住；#1510、#1491 兩題雲端逾時 30 秒都是這個
+    # （重現與前後對照的次數記在修這一條的合併請求）。這一條什麼都對不到，對不到的請求由 Playwright 自己放行、不回 Python，
+    # 只是讓攔截一直開著。守門：tests/test_browser_keeps_interception.py。自己開頁的考卷沒有這一條，不准拿掉 route。
+    page.route(NEVER_MATCHES, lambda route: route.continue_())
     watched = Watched(page)
 
     def on_console(message: ConsoleMessage) -> None:
@@ -199,6 +210,15 @@ def _assert_quiet(watched: Watched) -> None:
 def _assert_quiet_but_plan_refused(watched: Watched) -> None:
     """頁面沒丟錯；主控台每一條錯都對得上這一頁收到的一次平面圖檢查拒收（``/api/plan`` 回 422：表單有格子空著，
     #1265 單元 6 起改定一格就自動檢查，清空一格再離開必然有這一次）。別的請求出錯、或主控台多一條對不上的錯，照樣紅。"""
+    # 同一次拒收的兩個事件（主控台那一條、回應那一筆）分頭送到考卷這邊，背景自動存檔那一次正好在收尾回來時會先到一個：
+    # 讓事件佇列跑一下（最多約 3 秒）等兩邊條數對齊、而且連續 10 次（約 0.2 秒）都對齊才比，比的還是同一條等式
+    # （#1495 florian-coder 一跑 3 對 2）。不在剛好對上的那一下就收：多出來的一條錯被另一次拒收的回應先抵掉，會蓋過去（審查 #1495 第 2 條）。
+    steady = 0
+    for _ in range(150):
+        steady = steady + 1 if len(watched.console_errors) == len(watched.failed_responses) else 0
+        if steady >= 10:
+            break
+        watched.page.wait_for_timeout(20)
     assert watched.page_errors == []
     assert all(item == "422 /api/plan" for item in watched.failed_responses), watched.failed_responses
     assert len(watched.console_errors) == len(watched.failed_responses), (watched.console_errors, watched.failed_responses)

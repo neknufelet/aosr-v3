@@ -44,10 +44,10 @@ from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs
 from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
-from aosr.gui.zone_design import DesignSettings, read_design, write_design
+from aosr.gui.zone_design import DesignSettings, design_relative, read_design, write_design
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
-from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_user_library
+from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_library_snapshot
 from aosr.reporting.scheme import Scheme
 
 PAGE: Final = Path(__file__).resolve().parent / "static" / "gradient.html"
@@ -232,7 +232,7 @@ class GradientFollow:
         if not path.is_file():
             return builtin_entries(), SNAPSHOT_ABSENT
         try:
-            return (*builtin_entries(), *load_user_library(path)), None
+            return load_library_snapshot(path), None
         except (OSError, ValueError):
             return builtin_entries(), SNAPSHOT_UNREADABLE
 
@@ -365,7 +365,9 @@ class GradientFollow:
             else:
                 _write_atomic(path, scheme.model_dump_json())
             snapshot = self._job_dir(job_id) / "design.json"
-            if snapshot.is_file():
+            # 新方案已經有設計設定就不再寫：上一次按到這裡、一般計算沒開起來，人接著在新方案上改了做法或深度上限存好，
+            # 重按不准拿這一跑的快照整份蓋回去（Astra 補審 #1471 r2-N1）。
+            if snapshot.is_file() and not (self.gradient.data_dir / design_relative(name)).exists():
                 design = DesignSettings.model_validate_json(snapshot.read_text(encoding="utf-8"))
                 write_design(self.gradient.data_dir, design.model_copy(update={"scheme_id": name}), scheme)
             run_id = self._started_run(name)

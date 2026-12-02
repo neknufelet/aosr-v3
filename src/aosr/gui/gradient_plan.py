@@ -150,11 +150,6 @@ class TargetLine(BaseModel):
     text: str
 
 
-def surface_of(wall: str, zone: str) -> str:
-    """設計設定的（牆, 區代號）→ 命令列的面片代號：整面一區是牆名，矩形是「牆@區」。"""
-    return wall if zone == WHOLE_WALL_KEY else f"{wall}@{zone}"
-
-
 def zone_of(surface: str) -> tuple[str, str]:
     wall, separator, zone = surface.partition("@")
     return wall, zone if separator else WHOLE_WALL_KEY
@@ -176,15 +171,16 @@ def _zone_materials(scheme: Scheme) -> dict[tuple[str, str], object]:
 
 
 def _depths(request: GradientRequest, modes: Mapping[str, Mapping[str, ZoneMode]],
-            design: DesignSettings | None, materials: Mapping[tuple[str, str], object]) -> tuple[dict[str, float], dict[str, str]]:
+            design: DesignSettings | None, materials: Mapping[tuple[str, str], object],
+            named: Mapping[tuple[str, str], str]) -> tuple[dict[str, float], dict[str, str]]:
     """搜尋每一區前面那幾層的上限：設計設定那三層取最小、背後換過的扣掉背後那一筆（``front_cap``，#1330）；
-    這一跑另填的（``request.max_depths``）也照「從原牆往房間量」扣同一筆。"""
+    這一跑另填的（``request.max_depths``）也照「從原牆往房間量」扣同一筆。``named`` 是（牆, 區）→ 方案實際的面片代號。"""
     found: dict[str, tuple[float, str]] = {}
     for wall, wall_modes in modes.items():
         for zone, mode in wall_modes.items():
             cap = front_cap(design, wall, zone, materials.get((wall, zone)))
             if mode == "search" and cap is not None:
-                found[surface_of(wall, zone)] = (cap.value_m, cap.level)
+                found[named[(wall, zone)]] = (cap.value_m, cap.level)
     designed = bool(found)
     for wall, given in request.max_depths.items():
         for zone, depth in given.items():
@@ -193,7 +189,7 @@ def _depths(request: GradientRequest, modes: Mapping[str, Mapping[str, ZoneMode]
                 raise PlanRefused(f"深度上限給的 {wall} 分區 {zone} 方案裡沒有")
             if found_mode != "search":
                 raise PlanRefused(f"{wall} 分區 {zone} 不是交給搜尋的區，不能給深度上限（固定與保留原牆的區不加層）")
-            surface = surface_of(wall, zone)
+            surface = named[(wall, zone)]
             backing = backing_depth_m(design, wall, zone, materials.get((wall, zone))) or 0.0
             if backing > 0 and backing_too_deep(depth, backing):
                 raise PlanRefused(f"{wall} 分區 {zone} 這一跑另填的最深 {depth:g} 公尺沒有比背後那一筆 {backing:g} 公尺深，前面放不了東西")
@@ -232,12 +228,13 @@ def _start_preset(wall: str, zone: str, targets: tuple[str, ...] | None, family:
                       "或一種可調材料（例如 48K 玻璃棉），或把做法改成「指定材料」")
 
 
-def _allowed(design: DesignSettings | None, targets: DepthTargets, depths: Mapping[str, float]) -> dict[tuple[str, str], tuple[str, ...]]:
+def _allowed(design: DesignSettings | None, targets: DepthTargets, depths: Mapping[str, float],
+             named: Mapping[tuple[str, str], str]) -> dict[tuple[str, str], tuple[str, ...]]:
     found = {}
     for wall, zones in (design.zones if design is not None else {}).items():
         for zone, item in zones.items():
             if item.allowed is not None:
-                selection = CandidateSelection(allowed=item.allowed, ranges=item.ranges, cap=depths.get(surface_of(wall, zone)))
+                selection = CandidateSelection(allowed=item.allowed, ranges=item.ranges, cap=depths.get(named[(wall, zone)]))
                 found[(wall, zone)] = effective_candidates(selection, targets).allowed
     return found
 
@@ -296,7 +293,8 @@ def library_depth_targets(settings: MaterialGradientSettings, entries: Sequence[
 _LEVEL_WORDS = {"zone": "這一塊", "wall": "這面牆", "room": "房間預設", "request": "這一跑另填"}
 
 
-def _depth_targets(design: DesignSettings | None, pairs: list[tuple[str, str]], per_surface: tuple[ZoneMode, ...],
+def _depth_targets(design: DesignSettings | None, surfaces: Sequence[str], pairs: list[tuple[str, str]],
+                   per_surface: tuple[ZoneMode, ...],
                    depths: Mapping[str, float], sources: Mapping[str, str], targets: DepthTargets,
                    names: Mapping[str, str]) -> dict[str, tuple[TargetLine, ...]]:
     """交給搜尋、有上限的每一區，准用的每一組在生效上限下的判決（開跑預覽那一格；准用清單照它拿掉放不下的組）。
@@ -306,8 +304,7 @@ def _depth_targets(design: DesignSettings | None, pairs: list[tuple[str, str]], 
     第三階段頁另填的上限（``GradientRequest.max_depths``），那一格只有這裡擋得到；這裡在左右對稱那一段之前，
     所以不會變成「建不出起跑配置、悄悄不綁」。准用的組一組都放不下照舊拒收。"""
     found: dict[str, tuple[TargetLine, ...]] = {}
-    for (wall, zone), mode in zip(pairs, per_surface, strict=True):
-        surface = surface_of(wall, zone)
+    for surface, (wall, zone), mode in zip(surfaces, pairs, per_surface, strict=True):
         if mode != "search" or surface not in depths:
             continue
         item = design.zones.get(wall, {}).get(zone) if design is not None else None
@@ -383,7 +380,8 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
         if isinstance(start, Unchecked):
             return start
         try:
-            check_ties_against_start(((first, second),), *start)  # 起跑設計、准用清單、可調範圍（都展開到面片）
+            # 起跑設計、准用清單、可調範圍（都展開到面片）；沒寫准用清單的區照換樣板實際用的那一份比（#1213 審查）。
+            check_ties_against_start(((first, second),), *start, settings=settings)
         except TieRefused as error:
             return _TIE_WORDS.get(error.what, f"兩區的{error.what}不一樣")
         return None
@@ -469,6 +467,9 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     if set(pairs) != listed or len(pairs) != len(listed):
         raise RuntimeError(f"方案的面片 {list(surfaces)} 跟設計設定的區 {sorted(listed)} 不是同一組")
     per_surface = tuple(modes[wall][zone] for wall, zone in pairs)
+    # (牆, 區) → 命令列的面片代號，照方案實際切出來的面片（``scheme_patch_keys``）對回去，不從區代號猜：
+    # 矩形區叫 whole_wall 時猜出來的是整面的牆名，範圍、上限、准用清單到了命令列會套到整面牆（#1224 審查）。
+    named = dict(zip(pairs, surfaces, strict=True))
     if "search" not in per_surface:
         raise PlanRefused("沒有任何一區交給搜尋：每一區都定了，就用一般計算直接算，不必開第三階段搜尋")
     try:
@@ -477,12 +478,12 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
         raise PlanRefused(f"{error}；可選：{'、'.join(item.id for item in settings.family)}") from error
     _refuse_backing_mount(design, request)
     ranges = _ranges(design)
-    depths, sources = _depths(request, modes, design, _zone_materials(scheme))
-    choices = _allowed(design, targets_for_depth, depths)
+    depths, sources = _depths(request, modes, design, _zone_materials(scheme), named)
+    choices = _allowed(design, targets_for_depth, depths, named)
     allowed = {pair: _targets(*pair, ids, settings, fixed_ids) for pair, ids in choices.items()}
-    lines = _depth_targets(design, pairs, per_surface, depths, sources, targets_for_depth, names)
+    lines = _depth_targets(design, surfaces, pairs, per_surface, depths, sources, targets_for_depth, names)
     unusable = {surface: frozenset(line.target for line in found if not line.usable) for surface, found in lines.items()}
-    presets = tuple(_start_preset(*pair, allowed.get(pair), family, settings, unusable.get(surface_of(*pair), frozenset()), names)
+    presets = tuple(_start_preset(*pair, allowed.get(pair), family, settings, unusable.get(named[pair], frozenset()), names)
                     if mode == "search" else None for pair, mode in zip(pairs, per_surface, strict=True))
     return SearchPlan(
         surfaces=surfaces, modes=per_surface,
@@ -491,8 +492,8 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
                         if mode != "search"},
         max_depths=depths, depth_sources=sources, depth_targets=lines, family=family.id,
         max_steps=request.max_steps if request.max_steps is not None else settings.descent.max_steps, request=request,
-        allowed={surface_of(*pair): targets for pair, targets in sorted(allowed.items())},
-        ranges={surface_of(*pair): given for pair, given in sorted(ranges.items())})
+        allowed={named[pair]: targets for pair, targets in sorted(allowed.items())},
+        ranges={named[pair]: given for pair, given in sorted(ranges.items())})
 
 
 SearchPlan.model_rebuild()

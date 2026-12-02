@@ -5,7 +5,7 @@ from playwright.sync_api import Browser
 from typing import cast
 
 from aosr.reporting.scheme import Scheme
-from tests.engine._input_page_steps import open_example_scheme, open_scheme, press_save, reveal
+from tests.engine._input_page_steps import open_example_scheme, open_scheme, press_save, reveal, wait_settled
 from tests.engine import _furniture_cases as schemes
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _assert_quiet, _assert_text_is_formatted, _open, _serve, browser as browser
@@ -24,7 +24,11 @@ def test_input_bad_furniture_plan_shows_chinese_problem_lines(browser: Browser, 
     (tmp_path / "schemes" / "bad-furniture.json").write_text(Scheme.model_validate(document).model_dump_json())
     with _serve(tmp_path) as url, _open(browser, url) as watched:
         page = watched.page
-        open_scheme(page, "bad-furniture")
+        # 開頁那一下已經自己打開過這一份（最新存的那一份），訊息列早就有那兩句：等這一次打開讀到方案（之後鎖頁、檢查中，
+        # 一直到它自己的檢查回來）、頁面靜下來再讀，不然頂條還在「檢查中」、字收掉了，截圖量到寬 0（#1473 雲端 shard-d）。
+        with page.expect_response(lambda response: response.url.endswith("/api/schemes/bad-furniture") and response.request.method == "GET"):
+            open_scheme(page, "bad-furniture")
+        wait_settled(page)
         page.wait_for_function("document.getElementById('messages').textContent.includes('超出房間接觸界線')")
         lines = page.locator("#messages").inner_text().splitlines()
         assert_chinese_lines(lines)

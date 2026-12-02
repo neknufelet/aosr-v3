@@ -20,6 +20,7 @@ from tests.engine._input_page_steps import press_save, wait_autosaved
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_symmetry_room import CENTRED, FRONT_PAIR, NAME, SIDE, Box, Doc, symmetry_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
+from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _open_scheme, _write
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN
 from tests.engine.test_gui_zone_material_pick_browser import _TEXT_STYLES
@@ -550,6 +551,7 @@ def test_a_verdict_landing_after_entering_a_box_never_glues_the_typed_number_ont
         expect(in_step(page, "#elevation-bottom")).to_be_focused()
         with page.expect_response(_HOLD):
             held[0].continue_()
+        _release(held[1:])  # 攔截一直開著，拿掉 route 不會順手放掉後面又扣到的（test_gui_browser._open）
         page.unroute(_HOLD)
         page.wait_for_function("zoneLimitsReceived === zoneLimitsGeneration")   # 判決落地了（格子沒有打到一半的字，照畫）
         page.keyboard.type("0.50")

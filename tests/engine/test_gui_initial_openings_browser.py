@@ -116,6 +116,127 @@ def test_an_opening_that_does_not_fit_says_why_and_keeps_the_wall(tmp_path: Path
         _assert_quiet(watched)
 
 
+def test_a_redraw_while_typing_an_opening_size_keeps_what_was_typed(tmp_path: Path, browser: Browser) -> None:
+    """打到一半，背景重畫（每次預覽回來、加門窗那一下收尾都會重畫這一塊）不准把格子換回舊數字：雲端擠時，加完門打的 9
+    被收尾那一下換回 2.1，按 Tab 就什麼都沒發生。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _row(page).click()
+        editor = page.locator(".initial-openings")
+        # 選好的牆和種類也不被重畫打回預設（不然「加一個」加到別面牆），焦點留在選單上。
+        editor.get_by_label("加在哪面牆").select_option(label="後牆")
+        editor.get_by_label("加哪一種").select_option(WINDOW)
+        editor.get_by_label("加哪一種").focus()
+        page.evaluate("window.renderInitialMaterials()")
+        expect(editor.get_by_label("加在哪面牆")).to_have_value("xL")  # 後牆
+        expect(editor.get_by_label("加哪一種")).to_have_value(WINDOW)
+        expect(editor.get_by_label("加哪一種")).to_be_focused()
+        editor.get_by_label("加在哪面牆").select_option(label="前牆")
+        editor.get_by_label("加哪一種").select_option(DOOR)
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("門 1")
+        page.wait_for_function("!inputBusy")
+        height = editor.locator(".initial-opening").get_by_label("高")
+        height.fill("9")
+        page.evaluate("window.renderInitialMaterials()")
+        expect(height).to_have_value("9")
+        expect(height).to_be_focused()
+        height.press("Tab")
+        expect(page.locator("#initial-openings-note")).to_contain_text("要在牆內")
+        expect(editor.locator(".initial-opening").get_by_label("高")).to_have_value("2.1")
+        # 重畫完焦點留在 Tab 到的那一格，不掉回頁面本身。
+        expect(editor.locator(".initial-opening").get_by_label("離左")).to_be_focused()
+        _assert_quiet(watched)
+
+
+def test_a_size_sent_after_the_door_changed_elsewhere_keeps_the_other_three(tmp_path: Path, browser: Browser) -> None:
+    """打「寬」打到一半，門在別處被改矮（立面圖縮放、改房高都會這樣改方案，這時門窗那一塊延後不重畫）：按 Tab 只送「寬」，
+    另外三格照方案現在那一份，不准把畫面上舊的 2.1 一起寫回去。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _row(page).click()
+        editor = page.locator(".initial-openings")
+        editor.get_by_label("加在哪面牆").select_option(label="前牆")
+        editor.get_by_label("加哪一種").select_option(DOOR)
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("門 1")
+        page.wait_for_function("!inputBusy")
+        width = editor.locator(".initial-opening").get_by_label("寬")
+        width.fill("1.2")
+        # 別處把門改矮（照 elevation.js 縮放那一下直接改方案裡那一區），收尾重畫這一塊：正在打字，延後。
+        page.evaluate("""() => {
+          const id = document.querySelector(".initial-opening").dataset.zone;
+          const door = scheme.scene.surface_zones_by_wall.x0.find(zone => zone.id === id);
+          door.v_m = [0, 1.5];
+          window.renderInitialMaterials();
+        }""")
+        width.press("Tab")
+        page.locator("#initial-materials").get_by_role("button", name="門窗", exact=False).first.focus()
+        page.wait_for_function("!inputBusy")
+        _save(page)
+        door, = _openings(tmp_path, DOOR)
+        u, v = cast(list[float], door["u_m"]), cast(list[float], door["v_m"])
+        assert (round(u[1] - u[0], 6), v) == (1.2, [0.0, 1.5])
+        # 補畫有補：四格等於方案現在那一份。
+        line = editor.locator(".initial-opening")
+        expect(line.get_by_label("寬")).to_have_value("1.2")
+        expect(line.get_by_label("高")).to_have_value("1.5")
+        _assert_quiet(watched)
+
+
+def test_after_a_size_is_taken_the_cursor_is_in_the_next_field(tmp_path: Path, browser: Browser) -> None:
+    """寬打 1 按 Tab：切牆那一段整頁鎖著，Tab 到的「高」會失焦；切完焦點要回到「高」，接著打的數字才進得去。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _row(page).click()
+        editor = page.locator(".initial-openings")
+        editor.get_by_label("加在哪面牆").select_option(label="前牆")
+        editor.get_by_label("加哪一種").select_option(DOOR)
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("門 1")
+        page.wait_for_function("!inputBusy")
+        width = editor.locator(".initial-opening").get_by_label("寬")
+        width.fill("1")
+        width.press("Tab")
+        expect(editor.locator(".initial-opening").get_by_label("寬")).to_have_value("1")
+        page.wait_for_function("!inputBusy")
+        expect(editor.locator(".initial-opening").get_by_label("高")).to_be_focused()
+        _assert_quiet(watched)
+
+
+def test_a_redraw_put_off_while_typing_is_drawn_when_leaving(tmp_path: Path, browser: Browser) -> None:
+    """打到一半被延後的那一次重畫，離開這一塊時要補畫：打了又改回原數字（沒有 change）就走開，別處改過的門高要畫出來。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _row(page).click()
+        editor = page.locator(".initial-openings")
+        editor.get_by_label("加在哪面牆").select_option(label="前牆")
+        editor.get_by_label("加哪一種").select_option(DOOR)
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("門 1")
+        page.wait_for_function("!inputBusy")
+        width = editor.locator(".initial-opening").get_by_label("寬")
+        width.fill("1.2")
+        page.evaluate("""() => {
+          const id = document.querySelector(".initial-opening").dataset.zone;
+          scheme.scene.surface_zones_by_wall.x0.find(zone => zone.id === id).v_m = [0, 1.5];
+          window.renderInitialMaterials();
+        }""")
+        expect(editor.locator(".initial-opening").get_by_label("高")).to_have_value("2.1")
+        width.fill("0.9")
+        _row(page).focus()
+        expect(editor.locator(".initial-opening").get_by_label("高")).to_have_value("1.5")
+        _assert_quiet(watched)
+
+
 SCATTER = {"value": 0.6, "source": "考卷自己編的"}
 PLAIN = {"kind": "constant_impedance", "impedance_pa_s_m": 1646.4}
 
