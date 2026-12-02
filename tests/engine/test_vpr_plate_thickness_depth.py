@@ -18,7 +18,7 @@ from aosr.gui.build_list import depth_m
 from aosr.gui.material_names import material_name
 from aosr.gui.zone_limits import added_depth
 from aosr.gui.zone_map import section_layers
-from aosr.materials import library
+from aosr.materials import library, search_library
 from aosr.materials.construction_models import Assembly, BoardLayer, MountedOnWall
 
 Doc = dict[str, object]
@@ -81,3 +81,15 @@ def test_a_tunable_vpr_plate_does_not_take_a_second_thickness() -> None:
         _ENTRY.validate_python(entry)
     plain = cast(library.TunableLayersEntry, _ENTRY.validate_python(entry | {"layers": [_PLATE, _BACKING]}))
     assert plain.initial_depth_m() == pytest.approx(0.003 + 0.06, rel=1e-12)
+
+
+def test_a_front_board_with_a_thickness_counts_in_a_tunable_vpr() -> None:
+    """可調 VPR 鋼板前面的固定薄板（不是被調的那一片）填了板厚，總深範圍與交給搜尋的前層深度都要算進去。"""
+    entry: Doc = {"kind": "tunable_layers", "id": "vpr_faced", "label": "面板 VPR（自編）", "provenance": "model",
+                  "source": "考卷自編", "structure": "vpr", "plate_density_kg_m3": 7850.0,
+                  "layers": [_PLATE | {"thickness_m": 0.002}, _PLATE, _BACKING],
+                  "variables": [{"layer": 2, "field": "thickness_m", "range": [0.04, 0.06], "choices": [0.04, 0.06],
+                                 "initial": 0.06}]}
+    faced = cast(library.TunableLayersEntry, _ENTRY.validate_python(entry))
+    assert faced.depth_bounds() == pytest.approx((0.002 + 0.003 + 0.04, 0.002 + 0.003 + 0.06), rel=1e-12)
+    assert search_library.vpr_family(faced)[0].front_depth_m == pytest.approx(0.002, abs=1e-15)
