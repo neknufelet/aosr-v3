@@ -6,6 +6,11 @@ const shortKind = {porous: "棉", air: "空氣", board: "薄板", fabric: "布",
 let elements, dimensionFields, draft;
 let savedSnapshot;
 let uncertainCreate;
+// 打開的那一筆在材料庫檔裡的版本（清單每一筆帶 version）：改回同一筆時帶著（If-Match），別的分頁先改過就被擋，
+// 不拿這一頁的舊草稿蓋過去（Astra 補審 #1286 第 1 條）。新的一筆、複製出來的沒有版本。
+let openedVersion = null;
+// 改回已存那一筆、回覆沒收到（斷線或 5xx）的那一份：下一次被擋在「別的分頁改過」時，檔裡那一筆就是它，表示上一次其實存進去了。
+let unsureUpdate = null;
 let copiedOptimizable;
 let selected = -1;
 let readOnly = false;
@@ -444,6 +449,7 @@ function makeCopy(original) {
   const citation = copiedOptimizable ? {} : modelCopyCitation(openedEntry ?? original, original.notes, original.label);
   draft = {...draft, ...copyIdentity(original), ...citation, product: false};
   openedEntry = null;
+  openedVersion = null;
   uncertainCreate = null;
   isNew = true;
   readOnly = false;
@@ -472,6 +478,7 @@ async function initDesigner() {
     if (!row) throw new Error(listing.user_file_problem || "材料庫找不到這一筆材料");
     const entry = row.entry;
     openedEntry = entry;
+    openedVersion = row.version ?? null;
     if (entry.kind === "optimizable") {
       draft = optimizableDraft(entry);
     } else if (entry.kind === "construction") {
@@ -498,13 +505,16 @@ async function initDesigner() {
   requestCurve();
 }
 
-async function putConstruction(document, create) {
+async function putConstruction(document, create, version = null) {
   // 斷線時只記這一頁剛送出的那份；收到明確拒收就不是遺失回覆。
   if (create) uncertainCreate = structuredClone(document);
+  else unsureUpdate = structuredClone(document);
+  const guard = create ? {"If-None-Match": "*"} : version ? {"If-Match": version} : {};
   const reply = await api("/api/materials/" + encodeURIComponent(document.id), {method: "PUT",
-    headers: {"Content-Type": "application/json", ...(create ? {"If-None-Match": "*"} : {})}, body: JSON.stringify(document)});
+    headers: {"Content-Type": "application/json", ...guard}, body: JSON.stringify(document)});
   if (reply.ok && !reply.body.material_id) throw new Error(reply.body.error || "沒有收到存檔回覆");
   if (reply.ok || (create && reply.status < 500)) uncertainCreate = null;
+  if (reply.ok || (reply.status && reply.status < 500)) unsureUpdate = null;
   return reply;
 }
 
@@ -524,6 +534,18 @@ function comparableEntry(entry) {
   });
 }
 
+// 改回同一筆被擋在「別的分頁改過」：先核對檔裡那一筆。就是這一頁送過、回覆沒收到的那一份（上一次其實存進去了），
+// 跟這次要存的一樣就算存好，不一樣就照檔裡現在的版本再送這一份；都不是就照講，草稿留著不蓋
+// （Astra 補審 #1286 第 1 條：回覆遺失先核對）。
+async function changedElsewhere(document, refused, earlier) {
+  const reply = await api("/api/materials");
+  const row = reply.ok ? reply.body.materials?.find(item => item.entry.id === document.id && !item.builtin) : null;
+  const stored = row && comparableEntry(row.entry);
+  if (!row || ![document, earlier].some(sent => sent?.id === document.id && comparableEntry(sent) === stored)) return refused;
+  if (stored === comparableEntry(document)) return {ok: true, status: 200, body: {material_id: document.id, version: row.version}};
+  return putConstruction(document, false, row.version);
+}
+
 async function recoverCreate() {
   if (!uncertainCreate) return;
   const reply = await api("/api/materials");
@@ -533,8 +555,11 @@ async function recoverCreate() {
   listing = reply.body;
   const found = listing.materials.find(row => row.entry.id === uncertainCreate.id);
   if (found && !found.builtin && comparableEntry(found.entry) === comparableEntry(uncertainCreate)) {
-    if (!isNew) return found.entry;  // 換種類另存的複本已在檔內，畫面仍編輯原草稿。
+    if (!isNew) return found;  // 換種類另存的複本已在檔內，畫面仍編輯原草稿；帶著它的版本改回去。
     openedEntry = found.entry;
+    // 找回的那一筆的版本也要記：改名重送照它核對（Astra 審第三批第 1 條：修前沒記，重送不帶版本，
+    // 另一分頁剛存的被蓋回去、剛刪的被建回來）。
+    openedVersion = found.version ?? null;
     isNew = false;
   }
   uncertainCreate = null;
@@ -563,7 +588,7 @@ async function saveConstruction() {
     if (switching) {
       const names = listing.entry_kind_labels;
       if (!window.confirm(`這一筆已經存成${names[openedEntry.kind]}，改成${names[document.kind]}只能另存一份新的；原本那筆不動。`)) return;
-      copy = {...copyIdentity(draft, recovered?.kind === document.kind ? recovered : null),
+      copy = {...copyIdentity(draft, recovered?.entry.kind === document.kind ? recovered.entry : null),
         ...modelCopyCitation(openedEntry, draft.notes, openedEntry.kind === "optimizable" ? openedEntry.label : draft.label)};
     } else if (copiedOptimizable && document.kind === "construction") {
       copy = modelCopyCitation(copiedOptimizable, draft.notes);
@@ -575,8 +600,10 @@ async function saveConstruction() {
       document.provenance = "model";
       if (document.notes || original.provenance !== "model") document.notes = modelNotes(original, draft.notes);
     }
-    const create = isNew || (switching && recovered?.kind !== document.kind);
-    let reply = await putConstruction(document, create);
+    const create = isNew || (switching && recovered?.entry.kind !== document.kind);
+    const version = document.id === openedEntry?.id ? openedVersion : recovered?.entry.id === document.id ? recovered.version : null;
+    const earlier = unsureUpdate;
+    let reply = await putConstruction(document, create, version);
     if (create && reply.status === 409 && reply.body.conflict === "id") {
       collidingIds.add(document.id);
       document.id = newConstructionId();
@@ -588,7 +615,9 @@ async function saveConstruction() {
         throw new Error("自動編號又重複了，請再按一次儲存。");
       }
     }
+    if (reply.status === 409 && reply.body.conflict === "changed") reply = await changedElsewhere(document, reply, earlier);
     if (!reply.ok) throw new Error(reply.body.error || String(reply.status));
+    openedVersion = reply.body.version ?? null;
     if (copy) Object.assign(draft, copy);
     draft.id = document.id;
     draft.provenance = document.provenance;
@@ -596,8 +625,8 @@ async function saveConstruction() {
     openedEntry = structuredClone(document);
     copiedOptimizable = null;
     const row = listing.materials.find(item => item.entry.id === draft.id);
-    if (row) row.entry = openedEntry;
-    else listing.materials.push({entry: openedEntry, builtin: false});
+    if (row) Object.assign(row, {entry: openedEntry, version: openedVersion});
+    else listing.materials.push({entry: openedEntry, builtin: false, version: openedVersion});
     isNew = false;
     savedSnapshot = snapshot();
     readOnly = draft.product;
