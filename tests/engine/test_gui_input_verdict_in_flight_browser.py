@@ -38,6 +38,13 @@ def _settled(page: Page) -> None:
     page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
 
 
+def _out_now(page: Page, at_least: int = 0) -> None:
+    """限制檢查這一刻已經送出：判決世代號在送請求的同一段同步程式裡加一（zone_limits.js 的 checkZoneLimits），所以讀頁面狀態就知道，
+    不受 route 回呼晚一點才跑影響。_until_held 只等扣住，這一道釘住「不是晚幾秒才送」（12-02 Fable 審查中 1）。
+    ``at_least``：關掉再打開左右對稱各問一次，要求打開那一下也問了。"""
+    assert page.evaluate(f"zoneLimitsReceived !== zoneLimitsGeneration && zoneLimitsGeneration >= {at_least}"), "限制檢查這一刻應該已經送出"
+
+
 def _verdict_shown(page: Page) -> None:
     page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
 
@@ -91,6 +98,7 @@ def test_drawing_a_box_on_a_paired_wall_runs_to_the_end(tmp_path: Path, browser:
         page.route("**/api/zone-limits", lambda route: held.append(route))
         _drag(page, 6.0, 3.0, (0.5, 0.5), (1.5, 1.5))
         _settled(page)
+        _out_now(page)
         _until_held(page, held, "限制檢查應該還在路上")
         words = _in_flight_words(page, "y0")
         assert len(words) > 1 and all("總厚度上限還在核對" in text for text in words), words
@@ -138,6 +146,7 @@ def test_undoing_a_clear_on_a_paired_wall_runs_to_the_end(tmp_path: Path, browse
         page.route("**/api/zone-limits", lambda route: held.append(route))
         in_step(page, "#elevation-undo-clear").click()
         _settled(page)
+        _out_now(page)
         _until_held(page, held, "限制檢查應該還在路上")
         words = _in_flight_words(page, "y0")
         assert len(words) == 2 and all("總厚度上限還在核對" in text for text in words), words
@@ -371,6 +380,7 @@ def test_turning_symmetry_on_does_not_blame_the_seat_before_the_verdict_comes_ba
         expect(in_step(page, "#elevation-axis-words")).to_have_text("正在確認鏡子在哪…")
         status = page.locator(".elevation-pair-status")
         expect(status).to_have_text("")
+        _out_now(page)
         _until_held(page, held, "限制檢查應該還在路上")
         _release(held)
         page.unroute("**/api/zone-limits")
@@ -464,9 +474,11 @@ def test_the_mirror_sentence_says_not_confirmed_when_the_check_fails_not_still_c
         expect(words).to_contain_text("鏡子：喇叭中線")
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
+        before = page.evaluate("zoneLimitsGeneration")
         in_step(page, "#elevation-symmetry-off").click()
         in_step(page, "#elevation-symmetry-on").click()
         expect(words).to_have_text("正在確認鏡子在哪…")
+        _out_now(page, before + 2)
         _until_held(page, held, "限制檢查應該還在路上")
         for route in held:  # 先斷再 unroute（unroute 會把還扣著的放掉）；關掉那一下問的那一次已經被蓋掉、頁面自己放棄了，不用再斷
             try:
@@ -481,9 +493,11 @@ def test_the_mirror_sentence_says_not_confirmed_when_the_check_fails_not_still_c
         # 那一句只看「有判決、不是 checked」會活下來，這一段釘住 zoneLimitsFresh 那一道）。
         held.clear()
         page.route("**/api/zone-limits", lambda route: held.append(route))
+        before = page.evaluate("zoneLimitsGeneration")
         in_step(page, "#elevation-symmetry-off").click()
         in_step(page, "#elevation-symmetry-on").click()
         expect(words).to_have_text("正在確認鏡子在哪…")
+        _out_now(page, before + 2)
         _until_held(page, held, "限制檢查應該還在路上")
         _release(held)
         page.unroute("**/api/zone-limits")
