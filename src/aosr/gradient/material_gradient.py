@@ -793,7 +793,7 @@ def is_feasible(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesign]
 
 def retune_bounds(theta_feasible: jax.Array | FloatVector,
                   designs: Sequence[SurfaceDesign]) -> tuple[FloatVector, FloatVector]:
-    """重調用的盒界（與 θ 同精度）：厚度上下界都釘在取到的規格；空腔上界再收到「總深度上限減厚度」。"""
+    """重調用的盒界（與 θ 同精度）：厚度上下界都釘在取到的規格；空腔上界再收到「總深度上限減厚度」，但不低於起點自己的空腔。"""
     values = checked_theta(theta_feasible, designs)
     if not is_feasible(values, designs):
         raise ValueError("重調的起點必須是取過規格的可行 θ")

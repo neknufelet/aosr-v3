@@ -133,9 +133,9 @@ def family_shallowest_m(family: FamilySettings, *, cavity: bool | None = None) -
 def family_fit(family: FamilySettings, cap: float, *, cavity: bool | None = None) -> TargetFit:
     """家族對個案上限：最淺排法放不進就不可用（個案擋）；放得下時生效上限取兩邊較嚴的那一個，一樣大算個案定的。
 
-    「放得進」照搜尋取規格的同一條算式判（``material_gradient.snap_to_specs``：生效上限減最薄棉、在精度下往下修到
-    不超過，要不小於空腔下界），在 θ 的精度（float64）下算——十進位剛好、浮點放不進的邊界判不可用，
-    不讓換樣板在快速評分中途丟錯。
+    「放得進」照搜尋取規格的同一條算式判（``material_gradient.thickness_fits``：最薄棉＋空腔下界不超過生效上限，
+    跟可行判準 ``is_feasible`` 同一條加法），在 θ 的精度（float64）下算——十進位剛好貼上限的邊界判可用
+    （Astra 補審第十二批 #1101 第 1 條），取規格與換樣板不會一邊收一邊拒。
 
     ``cavity`` 沒給時判的是家族的換樣板構造（換過去會用的那一份）；起跑那一面已經有自己的構造，要照它有沒有空氣層判
     （Astra 補審第十一批 #1118 r1-2：起跑是無空腔 50 mm 棉板、換樣板有空腔，上限 60 mm 被判成至少 80 mm 拒收；
