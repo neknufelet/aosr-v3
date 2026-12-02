@@ -25,7 +25,7 @@ from aosr.gradient import template_rounds as rounds
 from aosr.gradient.depth_fit import (
     family_fit, family_shallowest_m, fixed_fit, fixed_material_depth_m, target_fit,
 )
-from aosr.gradient.fixed_surfaces import check_depth_targets
+from aosr.gradient.fixed_surfaces import check_depth_targets, designs_with_max_depths
 from aosr.gradient.report import render_report
 from aosr.materials import library
 from aosr.materials import search_library as materials
@@ -246,6 +246,31 @@ def test_start_family_too_deep_for_the_cap_is_refused_but_a_bare_face_is_not() -
         assert designs[2].max_depth_m == cap and designs[2].material is None
 
 
+def _with_wool_48k(**changes: object) -> MaterialGradientSettings:
+    """``glass_wool_48k`` 家族改幾格後重新驗證（Astra 的觸發條件：空腔下界 30 mm）。"""
+    data = _base().model_dump()
+    family = next(item for item in data["family"] if item["id"] == "glass_wool_48k")
+    family.update(changes)
+    return MaterialGradientSettings.model_validate(data)
+
+
+def test_start_depth_is_judged_from_the_start_construction_not_the_family_template() -> None:
+    """Astra 補審第十一批 #1118 r1-2：起跑入口照家族的換樣板構造判空腔。家族空腔下界 30 mm、x0 上限 60 mm：
+    起跑是無空腔的 50 mm 棉板，修前判成至少 80 mm 拒收（實際 50 mm 放得下）；換樣板改無空腔、起跑選有空腔款，
+    修前入口放行，取規格才報「沒有一個合法厚度放得進」（50 mm 棉加至少 30 mm 空腔放不進 60 mm）。"""
+    settings = _with_wool_48k(cavity_range_m=[0.03, 0.25])
+    bare = search.designs_from_presets((("x0", "glass_wool_48k_50mm"),), settings, run.presets_table())
+    assert bare[0].cavity_variable is None and search.baseline_theta(bare).tolist() == [0.05]
+    capped = designs_with_max_depths(bare, settings, {"x0": 0.06})
+    assert capped[0].max_total_depth_m == 0.06
+    assert np.asarray(search.snap_to_specs(search.baseline_theta(capped), capped).theta).tolist() == [0.05]
+    settings = _with_wool_48k(cavity_range_m=[0.03, 0.25], template_preset="glass_wool_48k_50mm", initial_cavity_m=None)
+    gapped = search.designs_from_presets((("x0", GAP50),), settings, run.presets_table())
+    assert gapped[0].cavity_variable is not None
+    with pytest.raises(ValueError, match="x0 的深度上限 0.06 m 放不下家族 glass_wool_48k 最淺排法 0.08 m.*加空腔下界"):
+        designs_with_max_depths(gapped, settings, {"x0": 0.06})
+
+
 # ---- 換樣板候選 ----
 
 def test_alternatives_drop_families_that_do_not_fit_and_nothing_else() -> None:
@@ -316,6 +341,25 @@ def test_report_names_which_limit_blocks(tmp_path: Path) -> None:
     assert "floor：總深度上限 0.3 m\n" in text
     assert "ceiling：總深度上限 0.02 m（目前不貼，換家族仍套用）；放不下、不換過去：glass_wool_48k（最淺 0.05 m）" in text
 
+
+
+def test_report_judges_the_face_by_its_own_construction(tmp_path: Path) -> None:
+    """#1118 r1-2 審查：起跑入口改照起跑構造判之後，無空腔的 50 mm 棉板在 60 mm 上限下會開跑；報告那一行還照家族換樣板構造
+    （有空腔、最淺 80 mm）判，生效上限是空的，格式化就丟錯。修後同一條判：生效 0.06 m、個案上限擋。"""
+    text = config_path("material_gradient.toml").read_text(encoding="utf-8")
+    block = text.index('id = "glass_wool_48k"')
+    floor = text.index("cavity_range_m = [0.0, 0.250]", block)
+    path = tmp_path / "settings.toml"
+    path.write_text(text[:floor] + "cavity_range_m = [0.030, 0.250]" + text[floor + len("cavity_range_m = [0.0, 0.250]"):],
+                    encoding="utf-8")
+    settings = load_material_gradient_settings(path)
+    presets = list(_project().presets)
+    presets[list(search.wall_surface_ids()).index("x0")] = "glass_wool_48k_50mm"
+    project = run.GradientProject.model_validate({
+        **_project().model_dump(), "settings_path": str(path), "settings_fingerprint": settings.fingerprint,
+        "presets": presets, "max_depths": {"x0": 0.06}})
+    run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
+    assert "x0：總深度上限 0.06 m（個案上限擋；家族 glass_wool_48k 自己 0.3 m）" in render_report(tmp_path)
 
 def test_assembly_type_is_what_is_measured() -> None:
     assert isinstance(_preset_material("carpet_on_concrete"), Assembly)
