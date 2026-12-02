@@ -96,9 +96,11 @@ def solve_plan_fem_energies_many(
         random_seed=FEM_MESH_RANDOM_SEED)
     operators = assemble_shell_operators(mesh)
     own = layer_impedances or {}
-    unknown = sorted(set(own) - set(mesh.layer_names))
+    # 房間殼裡有、網格焊接後整塊消失的圖層（比焊接距離還窄的分區角）不算錯：它在網格上沒有面積，阻抗用不到。
+    # 只認房間殼裡也沒有的才擋——第一版連前者也擋，反射那一路留著的窄區讓整個方案在求解前被拒（Astra 再審 #1470 r1-3）。
+    unknown = sorted(set(own) - {triangle.layer for triangle in room.shell})
     if unknown:
-        raise ValueError(f"layer_impedances 有網格裡沒有的圖層：{unknown}")
+        raise ValueError(f"layer_impedances 有房間殼裡沒有的圖層：{unknown}")
     layers = {name: own[name] if name in own else _layer_impedance(name, frame, wall_impedances, zone_impedances)
               for name in mesh.layer_names}
     # 全部候選的聲源一起解：每頻只分解一次；不同候選的座位彼此不配對，取值時只挑自己的。

@@ -20,11 +20,14 @@
 底構造在整條軸上都算、再依「是否表外」用 jnp.where 挑。表內內插跟 numpy 那一份的差在最後幾位（比例的寫法與對數函式
 的實作不同），不是逐位；考卷照阻抗尺比。單精度下很近的表列與重合的表列見 _table_impedance 的每段常數（#1000）。
 樣板建立要走既有入口，所以要在雙精度已開的行程裡建；單精度是「同一個行程裡交單精度陣列」。
+單精度求值時，實測表原牆的表內外不能照捨入後的頻率重判（端點會被捨入到表外，Astra 補審第十批 #1121 r1-1）：
+呼叫端用 :func:`on_axis` 把雙精度原始軸的表外遮罩綁在樣板上，求值照那一份挑（跟頂層實測表的 ``outside`` 同一條規則）。
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from typing import cast
+from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
@@ -35,6 +38,7 @@ from aosr.config.physics_constants import PhysicsConstants
 from aosr.config.porous_model_ranges import PorousModelRanges
 from aosr.materials import transfer_matrix as tmm
 from aosr.materials.construction import _layer_matrix, _open_area, surface_impedance
+from aosr.materials.construction import _outside_table as _outside_table_double
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, ConstantImpedance, ConstructionNote, FabricLayer, Layer, MeasuredImpedance, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer, SurfaceMaterial
 from aosr.materials.variable_names import variable_name as variable_name
 
@@ -71,12 +75,14 @@ class ConstructionTemplate:
 
     貼在原牆上的構造：原牆是多層構造時帶它沒有變數的樣板（``wall_template``），是實測表時帶底構造沒有變數的樣板；
     固定阻抗原牆與多層構造這一格是空的。原牆的值一律不存，求值時現算。
+    ``wall_outside`` 是 :func:`on_axis` 綁上的實測表原牆表外遮罩（照雙精度原始軸判）；沒綁就照求值頻率判。
     """
 
     material: Assembly | MountedOnWall
     variables: tuple[TemplateVariable, ...]
     notes: tuple[ConstructionNote, ...]
     wall_template: ConstructionTemplate | None = None
+    wall_outside: tuple[bool, ...] | None = None
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -170,6 +176,18 @@ def surface_impedance_from_parameters(template: ConstructionTemplate, parameters
     return tmm.compute(matrices, air=air, backing=template.material.backing, incidence_angles_deg=angles)[0]
 
 
+def on_axis(template: ConstructionTemplate, frequencies_hz: NDArray[np.float64] | jax.Array) -> ConstructionTemplate:
+    """把樣板綁在一條雙精度頻率軸上：原牆是實測表時，表內外照這條軸的原始雙精度值判一次（產品入口 construction._outside_table）、
+    存在樣板上，之後在這條軸（可以是轉成單精度的同一條）上求值都照它挑，不讓單精度捨入把表內端點判成表外
+    （Astra 補審第十批 #1121 r1-1：上端點捨入到表外，原牆阻抗從表值 940 變成底構造 412）。其他樣板原樣交回。
+    綁了之後只能在等長的軸上求值，換軸要重綁。"""
+    material = template.material
+    if not isinstance(material, MountedOnWall) or not isinstance(material.wall, MeasuredImpedance):
+        return template
+    side = _outside_table_double(material.wall, cast(jax.Array, np.asarray(frequencies_hz, dtype=np.float64)))
+    return replace(template, wall_outside=tuple(bool(value) for value in side))
+
+
 def _wall_load(template: ConstructionTemplate, frequencies: jax.Array, angles: jax.Array | None,
                air: PhysicsConstants) -> jax.Array:
     """原牆負載（求值的複數精度）：三種原牆都用當下的空氣、頻率與角度現算，追蹤值的軸也一樣（見模組說明）。"""
@@ -182,7 +200,11 @@ def _wall_load(template: ConstructionTemplate, frequencies: jax.Array, angles: j
         assert template.wall_template is not None
         return surface_impedance_from_parameters(template.wall_template, {}, frequencies, air=air, incidence_angles_deg=angles)
     assert template.wall_template is not None
-    return measured_table_impedance(wall, template.wall_template, frequencies, air=air, incidence_angles_deg=angles)
+    outside = None if template.wall_outside is None else np.asarray(template.wall_outside, dtype=bool)
+    if outside is not None and outside.shape != frequencies.shape:
+        raise ValueError(f"樣板綁的表外遮罩有 {outside.size} 點，求值軸 {frequencies.shape}：換軸要用 on_axis 重綁")
+    return measured_table_impedance(wall, template.wall_template, frequencies, air=air, incidence_angles_deg=angles,
+                                    outside=outside)
 
 
 def measured_table_template(material: MeasuredImpedance, frequencies_hz: jax.Array, *, air: PhysicsConstants,

@@ -6,9 +6,12 @@ import importlib
 import inspect
 import operator
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
+
+import pytest
 
 from aosr import runtime
 
@@ -149,10 +152,19 @@ def _doc_overloads(value: object) -> list[Parameters]:
         match = pattern.match(line)
         if match is None:
             continue
-        found = tuple(
+        found: Parameters = tuple(
             (part.split(":")[0].split("=")[0].strip(), inspect.Parameter.POSITIONAL_OR_KEYWORD, "=" in part)
             for part in _split_top_level(match.group(1))
         )
+        # pybind11 沒給參數名時自動取名 ``arg0``、``arg1``…：這種參數只能照位置傳，連 self
+        # 都不能用名字傳。扣掉 self 以後的參數至少一個、且全部都叫 ``arg<數字>``，就把整條
+        # 每個參數（含 self）標成 POSITIONAL_ONLY；否則照舊。類別建構子照舊去掉 self。
+        names = tuple(name for name, _, _ in found)
+        params_to_check = names[1:] if names and names[0] == "self" else names
+        if params_to_check and all(re.fullmatch(r"arg\d+", name) for name in params_to_check):
+            found = tuple(
+                (name, inspect.Parameter.POSITIONAL_ONLY, has_default) for name, _, has_default in found
+            )
         overloads.append(found[1:] if is_class else found)
     if not overloads and is_class and doc == object.__init__.__doc__:
         # 沒有建構子的 pybind11 類別（只能由套件交出來）：存根也不准宣告 __init__。
@@ -248,3 +260,36 @@ def test_signature_exam_reads_pybind_docstrings(tmp_path: Path) -> None:
 
     assert len(problems) == 1
     assert problems[0].startswith("rhino3dm.MeshFaceList.__len__: stub")
+
+
+def test_signature_exam_rejects_positional_only_params_without_slash(tmp_path: Path) -> None:
+    """pybind11 沒給參數名的 ``arg0``、``arg1`` 只能照位置傳，存根漏標 ``/`` 就要紅。"""
+    wrong_stub = tmp_path / "rhino3dm.pyi"
+    wrong_stub.write_text(
+        "class InstanceReference:\n"
+        "    def __init__(self, arg0: object, arg1: object) -> None: ...\n",
+        encoding="utf-8",
+    )
+
+    problems = _compare_stub_tree(tmp_path)
+
+    assert len(problems) == 2
+    assert problems[0].startswith("rhino3dm.InstanceReference: stub")
+    assert problems[1].startswith("rhino3dm.InstanceReference.__init__: stub")
+
+
+def test_instance_reference_rejects_keyword_arguments_at_runtime() -> None:
+    """控制組證明執行期真的不收名字：同樣的元件 ID 與變換矩陣，照位置傳成功、用名字傳拋 TypeError。"""
+    import uuid
+
+    import rhino3dm
+
+    transform = rhino3dm.Transform(1.0)  # 單位矩陣（對角線填 1）
+    instance_id = uuid.uuid4()
+
+    rhino3dm.InstanceReference(instance_id, transform)
+
+    # 存根已經不准用名字傳（型別檢查器會擋），這裡故意繞過靜態型別、只考執行期的行為。
+    constructor: Callable[..., object] = rhino3dm.InstanceReference
+    with pytest.raises(TypeError):
+        constructor(arg0=instance_id, arg1=transform)

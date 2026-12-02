@@ -228,10 +228,10 @@ def test_a_pair_the_engine_refuses_is_listed_as_missed_with_its_reason() -> None
 
 
 def test_two_zones_that_almost_mirror_get_both_cuts_spelled_out() -> None:
-    """前牆兩區寬度不同：沒配成，兩種切法都列，數字是離左牆幾公尺（照程式算）；不問引擎。"""
+    """前牆兩區寬度不同：沒配成，兩種切法都列，數字是離左牆幾公尺（照程式算）；給切法前先問引擎一次（#1213-4）。"""
     check = _Check()
     found = _paired({"x0": [FRONT_PAIR[0], ("a", (2.5, 3.4), (0.3, 2.4))]}, {"x0": ["b", "a"]}, check)
-    assert found.pairs == () and _missed(found) == [("x0@b", "x0@a", "position")] and check.asked == []
+    assert found.pairs == () and _missed(found) == [("x0@b", "x0@a", "position")] and check.asked == [("x0@b", "x0@a")]
     missed = found.missed[0]
     assert missed.cuts == ("把 {second} 切到離左牆 2.50～3.60 公尺，就和 {first} 配成一對",
                            "把 {first} 切到離左牆 0.60～1.50 公尺，就和 {second} 配成一對")

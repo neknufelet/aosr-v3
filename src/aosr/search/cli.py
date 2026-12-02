@@ -14,6 +14,7 @@ import fcntl
 import os
 import signal
 import sys
+import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import date
@@ -148,23 +149,46 @@ def _identity(purpose: str, capabilities: Path) -> SearchIdentity:
 
 
 def _create(args: argparse.Namespace) -> SearchStore:
+    id_file = getattr(args, "id_file", None)  # 考卷直接叫 _create 時給的參數沒有這一格
+    if id_file is not None:
+        _refuse_id_file_on_inputs(id_file, args.project, args.settings)
     project = load_scheme(args.project)
     settings = SearchSettings.model_validate(fill_settings_document(project, json.loads(args.settings.read_bytes())))
     identity = _identity(project.purpose, args.capabilities)
     versions = {"python": sys.version, "optuna": version("optuna"), "numpy": version("numpy")}
     store = SearchStore.create(args.root, project=project, settings=settings,
                                identity=identity, versions=versions)
-    id_file = getattr(args, "id_file", None)  # 考卷直接叫 _create 時給的參數沒有這一格
     if id_file is not None:
         _write_id_file(id_file, store.search_id)
     return store
 
 
+def _refuse_id_file_on_inputs(id_file: Path, *inputs: Path) -> None:
+    """代號檔不准就是方案檔或設定檔本身：建完資料夾會把整份輸入換成一行代號（Astra 補審第十批 #1129 r1-3）。
+    建資料夾之前就拒，輸入一個位元都不動。同一個檔換個寫法（``./``、符號連結、硬連結）也算同一個。"""
+    target = id_file.resolve()
+    for given in inputs:
+        same = target == given.resolve() or (id_file.exists() and given.exists() and id_file.samefile(given))
+        if same:
+            raise ValueError(f"--id-file（建好資料夾後寫搜尋代號的代號檔）指到輸入檔 {given} 本身，會把它蓋成一行代號；請換一個檔名")
+
+
 def _write_id_file(path: Path, search_id: str) -> None:
-    """新資料夾的代號寫成一個小檔（先寫暫存檔再換名）：網頁開的搜尋靠它認得自己開的是哪一個資料夾（#700）。"""
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(search_id + "\n", encoding="utf-8")
-    temporary.replace(path)
+    """新資料夾的代號寫成一個小檔（先寫暫存檔再換名）：網頁開的搜尋靠它認得自己開的是哪一個資料夾（#700）。
+    暫存檔用不會撞名的名字，旁邊剛好有同名檔也不蓋掉它（Astra 補審第十批 #1129 r2-N1）。"""
+    handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            # mkstemp 只給 0600；照舊跟著 umask（跟原本 write_text 開新檔一樣的權限），同機的網頁與命令列都讀得到。
+            mask = os.umask(0)
+            os.umask(mask)
+            os.fchmod(stream.fileno(), 0o666 & ~mask)
+            stream.write(search_id + "\n")
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def _compute(store: SearchStore, capabilities: Path, commit: str, *, lock_fd: int | None = None,

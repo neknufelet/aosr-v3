@@ -21,3 +21,16 @@ def guarded(build, flag):
         return build(frequency=second)  # type: ignore[arg-type]
     except TypeError:
         return None
+
+
+def outer(build, flag):
+    if flag:
+        def inner():
+            return build(frequency=4)  # type: ignore[arg-type]
+        return inner()
+    return None
+
+
+if True:
+    def module_level(build):
+        return build(frequency=5)  # type: ignore[arg-type]

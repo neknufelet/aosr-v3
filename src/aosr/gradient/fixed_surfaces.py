@@ -178,7 +178,9 @@ def designs_with_max_depths(designs: Sequence[SurfaceDesign], settings: Material
         for family in families:
             given = narrowed.get(design.surface_id, {}).get(family.id)
             judged = family if given is None else narrowed_family(family, given)
-            fit = family_fit(judged, cap)
+            # 起跑這一面自己的構造有沒有空氣層照設計判，不照家族的換樣板構造（#1118 r1-2）。
+            cavity = design.cavity_variable is not None
+            fit = family_fit(judged, cap, cavity=cavity)
             if not fit.usable:
                 raise ValueError(f"面 {design.surface_id} 的深度上限 {cap} m 放不下家族 {family.id} 最淺排法 "
                                  f"{fit.shallowest_m} m（最薄棉 {judged.thicknesses_m[0]} m 加空腔下界）："

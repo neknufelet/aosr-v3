@@ -414,12 +414,58 @@ def three_lane(air: PhysicsConstants) -> dict[str, object]:
     return rows
 
 
+def search_axes(air: PhysicsConstants) -> dict[str, object]:
+    """Astra 補審第十批 #1121 r1-1：原牆是實測表、x0 貼在原牆上，兩條搜尋鏈在單精度求值。表的兩個端點都在 1/24 倍頻程軸上、
+    單精度會捨入到表外（下端捨小、上端捨大）。回梯度搜尋那一條（``design_templates`` → ``wall_impedances_from_templates``）、
+    六類那一條（``six_category_chain._impedance_function``：有限元素軸、報表軸、無規入射用的聯集軸各一份）的 x0，
+    與既有入口（雙精度）同一頻點的值。"""
+    from types import SimpleNamespace
+
+    from aosr.config.material_gradient import MOUNT_ON_WALL, load_material_gradient_settings
+    from aosr.gradient import material_gradient as gradient_search, six_category_chain
+    from aosr.gradient.boundary import surface_id
+    from aosr.physics.fem_reduced_jax import wall_impedances_from_templates
+    from aosr.scoring.six_category_jax import SixCategoryConstants
+
+    ranges = load_porous_model_ranges(config_path("porous_model_ranges.toml"))
+    axis = np.asarray([20. * 2. ** (k / 24.) for k in range(30)])
+    report_axis = axis[5:20]
+    low, high = float(axis[9]), float(axis[13])
+    assert float(np.float32(low)) < low and float(np.float32(high)) > high
+    wall = MeasuredImpedance(points=(MeasuredImpedancePoint(frequency_hz=low, real_pa_s_m=900., imag_pa_s_m=-100.),
+                                     MeasuredImpedancePoint(frequency_hz=high, real_pa_s_m=940., imag_pa_s_m=-50.)),
+                             base_assembly=Assembly(layers=(AirLayer(thickness_m=.1),), backing="air"), source_and_conditions="考卷假表")
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    presets = load_construction_presets(config_path("construction_presets.toml"))
+    walls = tuple(Wall.all())
+    designs = gradient_search.wall_designs_from_presets(
+        ("glass_wool_48k_50mm_gap50", *(None,) * (len(walls) - 1)), settings, presets,
+        kept={surface_id(item): wall for item in walls}, mount=MOUNT_ON_WALL)
+    theta = jnp.asarray(gradient_search.baseline_theta(designs), dtype=jnp.float32)
+    templates = gradient_search.design_templates(designs, jnp.asarray(axis), air=air, ranges=ranges)
+    chain = wall_impedances_from_templates(templates, gradient_search.surface_parameters(designs, theta),
+                                           jnp.asarray(axis, dtype=jnp.float32), air=air).values[0]
+    paris = np.asarray([45.])
+    constants = SimpleNamespace(fem_frequencies_hz=axis, frequencies_hz=report_axis, union_frequencies_hz=axis,
+                                angle_offsets=np.zeros(len(walls) + 1, dtype=int), angles_deg=np.zeros(0), paris_angles_deg=paris)
+    arrays = cast(SixCategoryConstants, constants)
+    impedances = six_category_chain._impedance_function(designs, arrays, air=air, ranges=ranges, single_precision=True)
+    fem, normal, _, diffuse = impedances(theta, arrays)
+    material = gradient_search.design_template_material(designs[0])
+    assert isinstance(material, MountedOnWall) and material.wall == wall
+    return {"chain": _bits(chain), "fem": _bits(fem[0]), "normal": _bits(normal[0]), "paris": _bits(diffuse[0][:, 0]),
+            "existing": _bits(construction.surface_impedance(material, jnp.asarray(axis), air=air, ranges=ranges)[0]),
+            "existing_paris": _bits(construction.surface_impedance_at_angles(
+                material, jnp.asarray(axis), jnp.asarray(paris), air=air, ranges=ranges)[0][:, 0]),
+            "ends": [9, 13], "report_start": 5}
+
+
 def main() -> None:
     mode, output = sys.argv[1:]
     air = load_physics_constants(config_path("physics_constants.toml"))
     actions: dict[str, Callable[[PhysicsConstants], object]] = {
         "control": control, "zero": zero, "rigid": rigid, "paths": paths, "gradients": gradients, "live_wall": live_wall, "notes": notes, "close_knots": close_knots,
-        "table_control": table_control,
+        "table_control": table_control, "search_axes": search_axes,
         "rejections": rejections, "three_lane": three_lane}
     result = {"dtype": str(jnp.asarray(0.).dtype), "rows": actions[mode](air)}
     Path(output).write_text(json.dumps(result, allow_nan=False))

@@ -450,3 +450,16 @@ def test_gradient_report_material_text_has_no_codes(wall: dict[str, object]) -> 
         text = material_text(material)
         assert re.findall(r"[a-z_]{2,}", text) == [], text
     assert material_text(mounted).startswith("貼在原牆上的構造（房間側起 多孔層、空氣層；原牆 ")
+
+
+def test_single_precision_search_chains_keep_a_measured_wall_endpoint_inside_the_table(tmp_path: Path) -> None:
+    """Astra 補審第十批 #1121 r1-1：原牆是實測表、貼在原牆上，兩條搜尋鏈在單精度求值。表的端點在搜尋軸上、單精度捨入到表外，
+    修前原牆在端點換成底構造（x0 實部 412，既有入口 898／939）。修後梯度搜尋那一條與六類那一條（有限元素軸、報表軸、
+    無規入射的聯集軸）在兩個端點都等於既有入口（雙精度）照單精度的尺。"""
+    rows = cast(dict[str, object], _run("search_axes", tmp_path))
+    ends, start = cast(list[int], rows["ends"]), cast(int, rows["report_start"])
+    existing, existing_paris = _decode(rows["existing"]), _decode(rows["existing_paris"])
+    for key, at in (("chain", ends), ("fem", ends), ("normal", [end - start for end in ends]), ("paris", ends)):
+        value = _decode(rows[key])[at]
+        expected = (existing_paris if key == "paris" else existing)[ends]
+        np.testing.assert_allclose(value, expected, rtol=SINGLE_REL, atol=0, err_msg=key)

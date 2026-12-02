@@ -9,8 +9,8 @@
   定不出前牆、或主位橫向離兩支喇叭中點超過容差：整張不配，照實寫原因。
 - **鏡像**每一邊都在容差內才算：前後牆、地板、天花在同一面裡對著軸鏡像；左右兩面牆同位置對同位置，
   而且只有軸在房間正中（差在容差內）時才互為鏡像。自己跨在軸上、左右置中的區不用配。
-- **設定也要一樣**：位置對上的每一對交給呼叫端給的檢查（開跑計畫給的是引擎的開跑前檢查
-  ``aosr.gradient.ties.check_ties_against_start``），它拒收的那一對算沒配成、原因照它回的那一句。這裡不另寫一份規則。
+- **設定也要一樣**：位置對上或只差一點的兩區交給呼叫端給的檢查（開跑計畫給的是引擎的開跑前檢查
+  ``aosr.gradient.ties.check_ties_against_start``）。位置對上的要過檢查才能配成一對，位置只差一點的要過檢查才會列切法。
   檢查分得出兩種沒過：這一對兩區設定不一樣（回一句原因），與整份設定現在開不了搜尋、核不了（回 :class:`Unchecked`，
   那一列不叫人把兩區「設成一樣」——兩區本來可能就一樣）。
 - **沒配成**：最佳化材料的區，沒進一對、也不是自己置中的，都算沒配成、都列原因。兩區的：位置對上但設定不同、
@@ -32,12 +32,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final, Literal, NamedTuple, cast
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gui.wall_words import LEFT_OF, OPPOSITE, wall_words
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, effective_modes
-from aosr.gui.zone_edit import MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_edges
+from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_edges
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.zone_fill import FILL_PREFIX
 from aosr.reporting.scheme import Scheme, project_facing, project_midpoint
@@ -48,6 +48,8 @@ SWITCHED_OFF: Final = "off"
 NOT_BETWEEN: Final = "主位不在兩支喇叭中間，定不出對稱軸"
 NO_FRONT: Final = "從兩支喇叭的中點和主位看不出哪一面是前牆，定不出對稱軸"
 SIDES_NOT_MIRRORED: Final = "對稱軸不在房間正中，左右兩面牆不互為鏡像"
+_ID_TOO_LONG: Final = (f"這一面有區的代號超過 {CUT_ID_MAX_CHARS} 字，切牆工具收不了；"
+                       "回「房間方案輸入」把代號改短")
 
 
 class Unchecked(NamedTuple):
@@ -197,7 +199,11 @@ def _zones(scheme: Scheme, design: DesignSettings | None) -> tuple[list[ZoneFram
         for zone in zones_by_wall.get(wall, ()):
             if separator and isinstance(zone, RectangleZone) and zone.id == key:
                 u, v = zone.u_m, zone.v_m
-        (searched if modes[wall][key if separator else WHOLE_WALL_KEY] == "search" else others).append(ZoneFrame(surface, wall, u, v))
+        # 缺的那一面（舊格式方案少寫的牆）整面不列進 searched 也不列進 others：正常路徑由 pair_zones 先擋下。
+        wall_modes = modes.get(wall, {})
+        if not wall_modes:
+            continue
+        (searched if wall_modes[key if separator else WHOLE_WALL_KEY] == "search" else others).append(ZoneFrame(surface, wall, u, v))
     return searched, others
 
 
@@ -402,9 +408,36 @@ def overlap_area(u: Span, v: Span, zone: ZoneFrame) -> float:
 
 
 _GO_CUT: Final = "要配對，回「房間方案輸入」切到左右對稱的位置"
+_SNAP_AWAY: Final = "照打數字，框邊會被吸到牆邊或旁邊那一區的邊上，切不到這個位置"
 
 
-def _cut_blocked(frame: Frame, moved: ZoneFrame, to: tuple[str, Span, Span], stays: ZoneFrame, stays_word: str) -> str | None:
+def _send_and_cut(frame: Frame, key: str, to: tuple[str, Span, Span], others: list[CutBox],
+                  which: tuple[bool, bool]) -> "tuple[CutBox, dict[str, object]] | str":
+    """照人打的數字建框，經網頁吸邊後交給 ``zone_edit.cut_wall`` 切牆。
+
+    ``which`` 指定印出的軸，取到 ``_PRINTED`` 指定的小數位數。沒印的軸沿用原值。
+    切成功回 (切的那塊框, 切完的結果)，失敗回一句白話原因。"""
+    wall, u, v = to
+    typed_u = (round(u[0], _PRINTED), round(u[1], _PRINTED)) if which[0] else u
+    typed_v = (round(v[0], _PRINTED), round(v[1], _PRINTED)) if which[1] else v
+    try:
+        typed = CutBox(id=key, u_m=typed_u, v_m=typed_v)
+    except ValidationError:
+        return _ID_TOO_LONG
+    sent = snap_edges(typed, others, *frame.sizes[wall])
+    if not (_same(sent.u_m, u) and _same(sent.v_m, v)):
+        return _SNAP_AWAY
+    try:
+        cut = cut_wall(frame.document(), cast(WallName, wall), [*others, sent])
+    except ZoneCutError:
+        if any(overlap_area(sent.u_m, sent.v_m, ZoneFrame(other.id, wall, other.u_m, other.v_m)) > 0.0 for other in others):
+            return "會疊在這一面別的區上"
+        return "切牆工具不收這個框"
+    return sent, cut
+
+
+def _cut_blocked(frame: Frame, moved: ZoneFrame, to: tuple[str, Span, Span], stays: ZoneFrame, stays_word: str,
+                 which: tuple[bool, bool]) -> str | None:
     """「把 ``moved`` 切到 ``to``、``stays`` 留著不動」照做之後兩區會不會真的配成一對：會回 None，不會回一句為什麼。
 
     照「房間方案輸入」真的會做的那樣算：網頁送給切牆工具的是這一面畫的框（矩形區扣掉自動補滿的，``elevation.js`` 的
@@ -424,20 +457,16 @@ def _cut_blocked(frame: Frame, moved: ZoneFrame, to: tuple[str, Span, Span], sta
     scene = cast(dict[str, object], frame.document()["scene"])
     entries = cast(dict[str, list[dict[str, object]]], scene["surface_zones_by_wall"])[wall]
     drawn = [entry for entry in entries if entry["area"] == "rectangle" and not cast(str, entry["id"]).startswith(FILL_PREFIX)]
-    others = [CutBox(id=cast(str, entry["id"]), u_m=cast(Span, tuple(cast(list[float], entry["u_m"]))),
-                     v_m=cast(Span, tuple(cast(list[float], entry["v_m"])))) for entry in drawn if entry["id"] != key]
-    # 人打的是句子印出來的數字（公分），網頁送出之前還會吸邊（``zone_edit.snap_edges``）：照那樣算出真的會送的框。
-    typed = CutBox(id=key, u_m=(round(u[0], _PRINTED), round(u[1], _PRINTED)), v_m=(round(v[0], _PRINTED), round(v[1], _PRINTED)))
-    sent = snap_edges(typed, others, *frame.sizes[wall])
-    if not (_same(sent.u_m, u) and _same(sent.v_m, v)):
-        return "照打數字，框邊會被吸到牆邊或旁邊那一區的邊上，切不到這個位置"
     try:
-        cut = cut_wall(frame.document(), cast(WallName, wall), [*others, sent])
-    except ZoneCutError:
-        # 過了吸邊，網頁畫得出來的擺法只剩「疊在別的框上」會被拒收；不是網頁畫的方案（有不到最小邊的框或縫）另寫一句。
-        if any(overlap_area(sent.u_m, sent.v_m, ZoneFrame(other.id, wall, other.u_m, other.v_m)) > 0.0 for other in others):
-            return "會疊在這一面別的區上"
-        return "切牆工具不收這個框"
+        others = [CutBox(id=cast(str, entry["id"]), u_m=cast(Span, tuple(cast(list[float], entry["u_m"]))),
+                         v_m=cast(Span, tuple(cast(list[float], entry["v_m"])))) for entry in drawn if entry["id"] != key]
+    except ValidationError:
+        return _ID_TOO_LONG
+    # 人打的是句子印出來的數字（公分），網頁送出之前還會吸邊（``zone_edit.snap_edges``）：照那樣算出真的會送的框。
+    outcome = _send_and_cut(frame, key, to, others, which)
+    if isinstance(outcome, str):
+        return outcome
+    sent, cut = outcome
     inherited = cast(dict[str, str], cut["inherited"])
 
     def kept(at_u: Span, at_v: Span, source: str) -> bool:
@@ -449,7 +478,8 @@ def _cut_blocked(frame: Frame, moved: ZoneFrame, to: tuple[str, Span, Span], sta
     return None
 
 
-def _position_miss(frame: Frame, first: ZoneFrame, second: ZoneFrame) -> Missed:
+def _position_miss(frame: Frame, first: ZoneFrame, second: ZoneFrame, scheme: Scheme,
+                   design: DesignSettings | None, check: SettingsCheck) -> Missed:
     wall, u, v = frame.mirrored(first)
     back_wall, back_u, back_v = frame.mirrored(second)
     which = (not _same(u, second.u), not _same(v, second.v))
@@ -457,11 +487,28 @@ def _position_miss(frame: Frame, first: ZoneFrame, second: ZoneFrame) -> Missed:
     detail = (f"{{first}} 對到對稱軸另一邊是{frame.words(wall, u, v, which)}；{{second}} 是"
               f"{frame.words(wall, second.u, second.v, which)}。把 {{first}} 翻過去跟 {{second}} 疊著比："
               f"{frame.gaps(wall, u, v, second)}。每一邊都要在 {limit}以內才算一對。")
-    # 兩個方向各試一次：只搬一區、另一區留著。照做之後真的配成一對的才列。
+    # 兩區位置差一點時先核設定（含背後換的材料），設定檢查通過才試切。
+    refused = _backing_differs(scheme, design, first, second) or check(first.surface, second.surface)
+    if refused is not None:
+        if isinstance(refused, Unchecked):
+            summary = f"位置差一點；{refused.reason}，等開得了再看兩區的設定一不一樣"
+            detail += f"位置差一點，但{refused.because.rstrip('。')}。切到同一個位置能不能配成一對，要等搜尋開得了再確認。"
+            reason = refused.reason
+        else:
+            summary = f"位置差一點，而且兩區設定不同（{refused}），切到同一個位置也配不成一對；先把兩區設成一樣"
+            detail += f"位置差一點，而且兩區設定不同（{refused}）：切到同一個位置也配不成一對，先把兩區設成一樣。"
+            reason = refused
+        return Missed(first=first.surface, second=second.surface, kind="position", summary=summary,
+                      reason=reason, detail=detail, cuts=(),
+                      figure=Figure(wall=wall, second_u_m=second.u, second_v_m=second.v, mirrored_u_m=u, mirrored_v_m=v))
+    # 切法只搬「句子印出來的那些座標」：翻過去之後，沒印的那一軸照搬那一區原本的值，不是照鏡像值（鏡像整框翻過去，
+    # 人照句子改會把沒印的座標留成原值）。兩個方向各試一次，照做之後真的配成一對的才列。
+    second_to = (wall, u if which[0] else second.u, v if which[1] else second.v)
+    first_to = (back_wall, back_u if which[0] else first.u, back_v if which[1] else first.v)
     tried = ((f"把 {{second}} 切到{frame.words(wall, u, v, which)}", "{first}",
-              _cut_blocked(frame, second, (wall, u, v), first, "{first}")),
+              _cut_blocked(frame, second, second_to, first, "{first}", which)),
              (f"把 {{first}} 切到{frame.words(back_wall, back_u, back_v, which)}", "{second}",
-              _cut_blocked(frame, first, (back_wall, back_u, back_v), second, "{second}")))
+              _cut_blocked(frame, first, first_to, second, "{second}", which)))
     cuts = tuple(f"{move}，就和 {partner} 配成一對" for move, partner, blocked in tried if blocked is None)
     if cuts:
         sized = all(_near(mine[1] - mine[0], theirs[1] - theirs[0]) for mine, theirs in ((u, second.u), (v, second.v)))
@@ -496,6 +543,33 @@ def _lone_miss(frame: Frame, zone: ZoneFrame, others: list[ZoneFrame]) -> Missed
                       reason="跨在對稱軸上，但左右沒有置中",
                       detail="{first} 跨在對稱軸上，但左右沒有置中；鏡像位置跟它自己疊在一起，所以沒有對象可以配。")
     where = frame.words(wall, u, v, (True, True))
+    # 給「在那裡切出一區」之前先照切牆工具試一遍：照打的數字建框、吸邊、切牆，切完那一塊還在原位（``_cut_blocked`` 同一套）；
+    # 試不過（被吸到牆邊、太窄被拒收……）就照實講做不到，不空口叫人去切。
+    scene = cast(dict[str, object], frame.document()["scene"])
+    entries = cast(dict[str, list[dict[str, object]]], scene["surface_zones_by_wall"]).get(wall, [])
+    used = {entry.get("id") for entry in entries}
+    key = base = "mirror_try"
+    suffix = 0
+    while key in used:
+        suffix += 1
+        key = f"{base}{suffix}"
+    drawn = [entry for entry in entries if entry["area"] == "rectangle" and not cast(str, entry["id"]).startswith(FILL_PREFIX)]
+    try:
+        boxes = [CutBox(id=cast(str, entry["id"]), u_m=cast(Span, tuple(cast(list[float], entry["u_m"]))),
+                        v_m=cast(Span, tuple(cast(list[float], entry["v_m"])))) for entry in drawn]
+        blocked = _send_and_cut(frame, key, (wall, u, v), boxes, (True, True))
+    except ValidationError:
+        blocked = _ID_TOO_LONG
+    if not isinstance(blocked, str) and not any(
+            _same(u, cast(Span, tuple(cast(list[float], cut["u_m"])))) and _same(v, cast(Span, tuple(cast(list[float], cut["v_m"]))))
+            for cut in cast(list[dict[str, object]], blocked[1]["zones"])):
+        blocked = "補滿之後那一塊的形狀會跟著變"
+    if isinstance(blocked, str):
+        return Missed(first=zone.surface, kind="no_zone",
+                      summary="鏡像位置畫不出一樣大的區，各自調",
+                      reason="鏡像位置沒有一樣大小的區",
+                      detail=f"{{first}} 對到對稱軸另一邊是{_other_wall(frame, wall, zone)}{where}，那裡沒有剛好這樣大小的一區；"
+                             f"照{where}切出一區時{blocked}，畫不出一樣大的區。")
     return Missed(first=zone.surface, kind="no_zone",
                   summary="對稱軸另一邊沒有一樣大小的區，各自調；要配對，回「房間方案輸入」在對稱的位置切出一區",
                   reason="鏡像位置沒有一樣大小的區",
@@ -526,8 +600,20 @@ def _backing_differs(scheme: Scheme, design: DesignSettings | None, first: ZoneF
     return "兩區背後不一樣" if backing(first) != backing(second) else None
 
 
+def _missing_walls(scheme: Scheme) -> tuple[str, ...]:
+    """命令列面片列得到、設計設定卻沒有的牆（舊格式方案少寫一面）：照 ``surface_ids`` 的面序回代號清單。"""
+    modes = effective_modes(None, scheme)
+    walls = dict.fromkeys(surface.partition("@")[0] for surface in surface_ids(scheme_patch_keys(scheme)))  # 同一面多區只列一次
+    return tuple(wall for wall in walls if wall not in modes)
+
+
 def pair_zones(scheme: Scheme, design: DesignSettings | None, check: SettingsCheck) -> Symmetry:
-    """配對。``check`` 只在兩區都最佳化材料、位置對上的那幾對上叫（關掉、定不出軸、沒有這種對象時一次都不叫）。"""
+    """配對。``check`` 只在兩區都最佳化材料、位置對上或只差一點的那幾對上叫：差一點的先問，設定不同就不給切法；關掉、定不出軸、沒有這種對象時一次都不叫。"""
+    missing = _missing_walls(scheme)
+    if missing:
+        listed = "、".join(wall_words(scheme)[wall] for wall in missing)
+        reason = f"方案還沒填{listed}的材料，先填齊六面才能配對"
+        return Symmetry(enabled=symmetry_on(design), reason=reason)
     zones, others = _zones(scheme, design)
     searched = tuple(zone.surface for zone in zones)
     if not symmetry_on(design):
@@ -576,7 +662,7 @@ def pair_zones(scheme: Scheme, design: DesignSettings | None, check: SettingsChe
         if near:
             other = max(near, key=lambda found: found[0])[1]
             used.update((zone.surface, other.surface))
-            missed.append(_position_miss(frame, zone, other))
+            missed.append(_position_miss(frame, zone, other, scheme, design, check))
     missed.extend(_lone_miss(frame, zone, others) for zone in zones if zone.surface not in used)
     return Symmetry(enabled=True, axis=axis, searched=searched, pairs=tuple(pairs), missed=tuple(missed),
                     centred=tuple(centred), alone=len(zones) - 2 * len(pairs))
