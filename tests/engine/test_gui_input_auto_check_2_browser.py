@@ -50,6 +50,7 @@ def test_calculate_with_a_plan_problem_sends_nothing_and_stops_at_the_problem(tm
         _opened(page)
         _commit(page, "#speaker-left-x", "20")
         expect(page.locator("#check-state")).to_have_text(re.compile(r"^[^；]+ ▸$"))
+        page.set_viewport_size({"width": 1000, "height": 900})  # 寬螢幕的圖黏在頂列下面捲不走，窄螢幕單欄才捲得走
         _bottom(page)
         expect(in_step(page, "#plan-xy")).not_to_be_in_viewport()
         sent = _sent(page)
