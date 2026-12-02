@@ -374,7 +374,7 @@ class GradientFollow:
                 raise ActionRefused(f"已經有一份叫「{name}」的方案、內容不同；先把它改名或刪掉")
             # 設計設定只在這份新方案還沒有時帶過去（Astra 補審第十一批 #1108 r1-3、r2-N1）：重按採用時，中斷之後（或別的
             # 分頁）替它存好的設計設定不准被開跑那一刻的快照蓋回去。
-            if snapshot.is_file() and read_design(self.gradient.data_dir, name) is None:
+            if read_design(self.gradient.data_dir, name) is None:
                 design = DesignSettings.model_validate_json(snapshot.read_text(encoding="utf-8"))
                 write_design(self.gradient.data_dir, design.model_copy(update={"scheme_id": name}), scheme)
             run_id = self._started_run(name, job_id)
@@ -392,7 +392,9 @@ def _exported_bytes(endpoint: Mapping[str, object]) -> bytes:
     content = Path(str(endpoint["exported_scheme"])).read_bytes()
     record = json.loads(Path(str(endpoint["file"])).read_bytes())
     wanted = record.get("exported_scheme_sha256") if isinstance(record, dict) else None
-    if not isinstance(wanted, str) or hashlib.sha256(content).hexdigest() != wanted:
+    if not isinstance(wanted, str):
+        raise ActionRefused("終點檔沒記匯出方案的 SHA-256（舊版或壞掉的終點檔）：重跑終點再拿去算結果頁")
+    if hashlib.sha256(content).hexdigest() != wanted:
         raise ActionRefused("終點匯出的方案檔跟終點檔記的 SHA-256 對不上（匯出之後被換過）：重跑終點再拿去算結果頁")
     return content
 

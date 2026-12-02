@@ -30,6 +30,8 @@ def test_start_after_another_tab_changed_the_search_zones_is_refused_and_the_pre
         assert launcher.launched == []
         expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
         expect(page.locator("#start")).to_be_enabled()
+        # 重新預覽畫好之後，拒收的原因還在（不能只看到按鈕又亮了、範圍默默變了）。
+        expect(page.locator("#start-message")).to_contain_text("預覽之後改過了")
         page.locator("#start").click()
         expect(page.locator("#job-state")).to_contain_text("開跑前核對中")
         assert len(launcher.launched) == 1

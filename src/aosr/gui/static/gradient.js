@@ -612,7 +612,12 @@ async function start() {
     say("start-message", errorText(reply), true);
     if (reply.body.needs === "surrogate") loadSurrogatePlan(false);
     // 被拒（輸入改過、或別處剛開了一跑）：照現在的方案與設計設定重新預覽，畫面上的範圍跟下一次會跑的是同一份。
-    else if (reply.status === 409) preview();
+    // 預覽畫好會清掉開跑那一行，拒收的原因要留著（不然只看到按鈕又亮了、範圍默默變了）。
+    else if (reply.status === 409) {
+      const seq = planSeq;
+      await preview();
+      if (seq === planSeq) say("start-message", errorText(reply), true);
+    }
     return;
   }
   say("start-message", "");
