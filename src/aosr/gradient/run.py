@@ -56,8 +56,7 @@ from pydantic import TypeAdapter, BaseModel, ConfigDict, Field, model_validator
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.material_gradient import (
-    MOUNT_ON_WALL, MOUNT_RIGID, MaterialGradientSettings, Mount, is_fixed_target, load_material_gradient_settings, target_order,
-    with_max_steps,
+    MOUNT_ON_WALL, MOUNT_RIGID, MaterialGradientSettings, Mount, is_fixed_target, load_material_gradient_settings, with_max_steps,
 )
 from aosr.config.paths import config_path
 from aosr.config.construction_environment import construction_environment
@@ -665,7 +664,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
                               objective_for, project.mount, expanded_fixed_surfaces(project.fixed_surfaces, names),
                               max_depths=project.max_depths, allowed=project_allowed(project, names), ties=project.ties,
                               ranges=zone_ranges or None)
-    check_ties_against_start(project.ties, designs, context.allowed or {}, zone_ranges, default_allowed=target_order(settings))
+    check_ties_against_start(project.ties, designs, context.allowed or {}, zone_ranges, settings=settings)
     return GradientProblem(designs, settings, objective, header_for(model, designs, settings, objective_constants=six,
                                                                     ties=project.ties, ranges=zone_ranges), kept, context)
 

@@ -842,3 +842,30 @@ def test_projection_accepts_a_corner_that_sits_exactly_on_the_depth_limit(dtype:
     projected = gradient_search.project_to_limits(np.asarray([0.1, 0.25], dtype=dtype), low, high, (limit,))
     assert projected.dtype == dtype and projected[0] == low[0] and projected[1] == low[1]
     assert projected[0] + projected[1] <= top
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_projection_keeps_the_thickness_floor_when_the_cavity_lands_on_its_floor(dtype: type[np.floating]) -> None:
+    """抓棉厚下界 2.5 cm、空腔 22.5～25 cm、總深上限 25 cm，從 (3 cm, 23 cm) 投：空腔切到下界後厚度用減法回算
+    0.25 − 0.225 ＝ 0.024999999999999994，掉出棉厚下界，起跑拋「θ 超出盒界」（#1224 補審再審）。投完要在盒界內而且可行。"""
+    low, high = np.asarray([0.025, 0.225], dtype=dtype), np.asarray([0.1, 0.25], dtype=dtype)
+    top = dtype(0.25)
+    assert low[0] + low[1] <= top  # 這一組可行（跟 is_feasible 同一條加法）
+    projected = gradient_search.project_to_limits(np.asarray([0.03, 0.23], dtype=dtype), low, high,
+                                                  (gradient_search.DepthLimit(0, 1, 0.25),))
+    assert projected.dtype == dtype and bool(np.all(projected >= low)) and bool(np.all(projected <= high))
+    assert projected[0] + projected[1] <= top and projected[1] == low[1]
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_projection_with_a_cavity_floor_equal_to_the_depth_limit_answers_at_once(dtype: type[np.floating]) -> None:
+    """抓空腔下界等於總深上限：求厚度上端時從 0 逐格往上走 nextafter，走不完（#1224 補審再審）。棉厚下界大於 0
+    是真的沒有交集，要立刻拒收；棉厚下界是 0 時角就在 (0, 上限)，要立刻交出可行點。"""
+    high = np.asarray([0.1, 0.25], dtype=dtype)
+    limit = gradient_search.DepthLimit(0, 1, 0.25)
+    with pytest.raises(ValueError, match="沒有交集"):
+        gradient_search.project_to_limits(np.asarray([0.05, 0.25], dtype=dtype), np.asarray([0.025, 0.25], dtype=dtype),
+                                          high, (limit,))
+    low = np.asarray([0.0, 0.25], dtype=dtype)
+    projected = gradient_search.project_to_limits(np.asarray([0.05, 0.25], dtype=dtype), low, high, (limit,))
+    assert bool(np.all(projected >= low)) and projected[0] + projected[1] <= dtype(0.25)
