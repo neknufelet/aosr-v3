@@ -42,6 +42,7 @@ from aosr.config.material_gradient import (
     FamilySettings, MaterialGradientSettings, is_fixed_target, load_material_gradient_settings,
 )
 from aosr.config.paths import config_path
+from aosr.gradient.depth_fit import fitting_thicknesses
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 
@@ -153,9 +154,13 @@ def family_coverage(settings: MaterialGradientSettings, presets: Sequence[Preset
         if reachable:
             shapes += [_preset(table, family, member).material for member in family.presets]
         cavity = family.cavity_range_m if any(has_air_layer(shape) for shape in shapes) else None
+        # 厚度範圍只記放得進總深度上限的那幾格（建模抽得到、搜尋走得到的；#1113 r1-7）。每一個構造都有空氣層才加空腔下界：
+        # 沒有空氣層的成員可以更厚，開跑那一邊要記寬一點、核得嚴一點。
+        low = family.cavity_range_m[0] if all(has_air_layer(shape) for shape in shapes) else 0.0
+        fits = fitting_thicknesses(family.thicknesses_m, family.max_total_depth_m, low) or (min(family.thicknesses_m),)
         rows.append(FamilyCoverage(id=family.id, template_preset=family.template_preset,
                                    template_sha256=template_sha256(template.material),
-                                   thickness_m=(min(family.thicknesses_m), max(family.thicknesses_m)),
+                                   thickness_m=(min(fits), max(fits)),
                                    cavity_m=cavity, max_total_depth_m=family.max_total_depth_m))
     return tuple(rows)
 

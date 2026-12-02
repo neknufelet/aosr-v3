@@ -148,6 +148,14 @@ def family_fit(family: FamilySettings, cap: float, *, cavity: bool | None = None
     return TargetFit(family.id, True, "fits", effective, blocker, family.max_total_depth_m, shallowest)
 
 
+def fitting_thicknesses(legal: Sequence[float], max_total: float, cavity_low: float) -> tuple[float, ...]:
+    """合法厚度裡放得進總深度上限的那幾格：厚度＋空腔下界不超過上限（同 :func:`_snap_fits`、``material_gradient.thickness_fits``
+    那一條加法判準，float64）。替身抽樣盒界與涵蓋說明都只取這幾格（Astra 補審第十一批 #1113 r1-7：上限卡在最薄與最厚之間時，
+    最厚那一格根本走不到）。放在這裡是因為網頁行程（涵蓋檢查）不能載入 JAX。"""
+    total, low = np.float64(max_total), np.float64(cavity_low)
+    return tuple(value for value in legal if bool(np.float64(value) + low <= total))
+
+
 def _snap_fits(family: FamilySettings, max_total: float, *, cavity: bool | None = None) -> bool:
     """最薄棉放得進 ``max_total``：最薄棉＋空腔下界不超過上限（樣板沒有空氣層的家族下界當 0）。
     算法逐字同 ``material_gradient.thickness_fits``（取規格那一條加法判準，Astra 補審第十二批 #1101 第 1 條），在 θ 的精度
