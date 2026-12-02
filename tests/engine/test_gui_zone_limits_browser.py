@@ -189,6 +189,7 @@ def test_a_late_verdict_never_eats_a_half_typed_box_size(tmp_path: Path, browser
         width.fill("0.5")    # 這時開始打框的寬，還沒確定
         with page.expect_response("**/api/zone-limits"):
             held[0].continue_()
+        _release(held[1:])  # 攔截一直開著，拿掉 route 不會順手放掉後面又扣到的（test_gui_browser._open）
         page.unroute("**/api/zone-limits")
         page.wait_for_function("zoneLimits !== window.before")   # 判決收下了，但正在打字：不畫
         assert page.evaluate("zoneLimitsShown < zoneLimitsGeneration")
