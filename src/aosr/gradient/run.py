@@ -93,7 +93,7 @@ from aosr.gradient.material_gradient_loop import LoopResult, resume_rounds, run_
 from aosr.gradient.template_ledger import (
     TEMPLATE_LEDGER_VERSION, LEGACY_TEMPLATE_LEDGER_VERSION, PRE_PROXY_TEMPLATE_LEDGER_VERSION, TemplateHeader, TemplateStart, read_template_ledger, template_progress,
 )
-from aosr.gradient.template_rounds import TemplateContext
+from aosr.gradient.template_rounds import TemplateContext, target_order
 from aosr.gradient.template_segment import (
     TemplateResult, finished_result, resume_template_rounds, run_template_rounds,
 )
@@ -664,7 +664,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
                               objective_for, project.mount, expanded_fixed_surfaces(project.fixed_surfaces, names),
                               max_depths=project.max_depths, allowed=project_allowed(project, names), ties=project.ties,
                               ranges=zone_ranges or None)
-    check_ties_against_start(project.ties, designs, context.allowed or {}, zone_ranges)
+    check_ties_against_start(project.ties, designs, context.allowed or {}, zone_ranges, default_allowed=target_order(settings))
     return GradientProblem(designs, settings, objective, header_for(model, designs, settings, objective_constants=six,
                                                                     ties=project.ties, ranges=zone_ranges), kept, context)
 

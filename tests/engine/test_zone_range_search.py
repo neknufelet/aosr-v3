@@ -827,3 +827,27 @@ def test_a_rectangle_named_whole_wall_is_refused_before_its_range_spreads_over_t
     with pytest.raises(PlanRefused, match="x0 有一塊矩形區代號是 whole_wall"):
         plan_search(Scheme.model_validate(symmetry_document(cuts)), DesignSettings.model_validate(design),
                     GradientRequest(), SETTINGS)
+
+
+@pytest.mark.parametrize(("listed", "paired"), [(None, True), (["glass_wool_48k", "none"], False)])
+def test_a_pair_with_one_list_omitted_ties_the_same_as_after_saving_it(listed: list[str] | None, paired: bool) -> None:
+    """抓鏡像兩區 b 明列准用清單（等於全部可調材料與不貼）、a 省略：有效選擇一樣，分區頁卻說兩區材料不一樣、
+    計畫沒綁；存檔替 a 補上同一份清單後計畫多了 --tie，使用者沒改候選、搜尋自由度卻變了（#1213 審查）。
+    存檔前後的綁定要相同；b 只列一部分時兩區真的不一樣，照舊不綁。"""
+    every = list(rounds.target_order(SETTINGS))
+    own = every if listed is None else listed
+
+    def ties(a_listed: bool) -> tuple[tuple[str, str], ...]:
+        design = control_design()
+        zones = cast(dict[str, dict[str, dict[str, object]]], design["zones"])
+        zones["x0"]["b"]["allowed"] = own
+        if a_listed:
+            zones["x0"]["a"]["allowed"] = every
+        else:
+            zones["x0"]["a"].pop("allowed", None)
+        return control_plan(design).ties
+
+    before = ties(False)
+    assert (FRONT in before) is paired
+    if listed is None:
+        assert before == ties(True)
