@@ -288,8 +288,6 @@ def _start(args: argparse.Namespace) -> int:
 
     fixed, caps, allowed, ties, ranges = parse_fixed_surfaces(args.fixed_surface), parse_max_depths(args.max_depth), parse_allowed_targets(args.allowed), parse_ties(args.tie), parse_ranges(args.range)
     scheme_path, surrogate, settings_path = args.scheme.resolve(), args.surrogate.resolve(), args.settings.resolve()
-    # 方案檔與替身格子各只認開頭這一刻的那一份（Astra 補審第十一批 #1103 r2-N1、第九批 #1146 r1-2）：專案記的摘要、沿用
-    # 核對紀錄比的摘要都用這一份；寫 project.json 之前再量一次，途中被換過（同路徑改指別份方案、--replace 裝了別份替身）就不開。
     inputs = StartInputs.read(scheme_path, surrogate)
     scheme = _start_scheme(args.root, scheme_path, inputs.scheme_bytes)
     materials, settings, snapshot, materials_sha = _start_materials(args, settings_path, allowed)
@@ -306,10 +304,8 @@ def _start(args: argparse.Namespace) -> int:
     fingerprint = fem_reduced.operators_digest(operators) if manifest_identity != physics else None
     if fingerprint is None:
         del operators
-        model = run.gated_surrogate(surrogate, mesh_hash=mesh, physics_identity=physics, points=points)
-    else:
-        model = run.gated_surrogate(surrogate, mesh_hash=mesh, physics_identity=physics, points=points,
-                                    current_operators_digest=fingerprint)
+    model = run.gated_surrogate(surrogate, mesh_hash=mesh, physics_identity=physics, points=points,
+                                current_operators_digest=fingerprint)
     run.check_surrogate_matches_scheme(model, scheme, points)
     run.check_surrogate_axis_covers_scoring(model, scheme, objective.stage_one)
     _check_start_materials(materials, model, scheme, surrogate, expanded, designs, fixed)
@@ -325,8 +321,7 @@ def _start(args: argparse.Namespace) -> int:
         del operators
     del model
     inputs.require_unchanged(scheme_path, surrogate)
-    hashes = {"scheme_sha256": inputs.scheme_sha256, "surrogate_manifest_sha256": inputs.manifest_sha256}
-    identity = run.gradient_id(**hashes, presets=args.presets, purpose=args.purpose,
+    identity = run.gradient_id(scheme_sha256=inputs.scheme_sha256, surrogate_manifest_sha256=inputs.manifest_sha256, presets=args.presets, purpose=args.purpose,
                                settings_fingerprint=settings.fingerprint, physics_identity=physics,
                                objective_settings_fingerprint=objective.fingerprint, mount=args.mount, fixed_surfaces=fixed,
                                max_depths=caps, patch_keys=boundary.scheme_patch_keys(scheme), frequency_batch=args.frequency_batch, device=args.device, materials_sha256=materials_sha,
@@ -334,7 +329,7 @@ def _start(args: argparse.Namespace) -> int:
     root = args.root.resolve()
     project = run.GradientProject(
         format_version=run.PROJECT_VERSION, gradient_id=identity, scheme_path=str(scheme_path),
-        scheme_sha256=hashes["scheme_sha256"], surrogate_manifest_sha256=hashes["surrogate_manifest_sha256"],
+        scheme_sha256=inputs.scheme_sha256, surrogate_manifest_sha256=inputs.manifest_sha256,
         surrogate_path=str(surrogate), receipt_path=str(fem_reduced_receipt.receipt_path(surrogate)),
         receipt_sha256=inputs.receipt_sha256, presets=args.presets, purpose=args.purpose,
         settings_path=str(settings_path), settings_fingerprint=settings.fingerprint,
@@ -404,7 +399,12 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
 
 @dataclass(frozen=True)
 class StartInputs:
-    """開跑開頭讀到的方案檔位元組與替身格子的三個摘要（manifest 整份檔、manifest 自己記的那一格、驗證收據檔）。"""
+    """開跑開頭讀到的方案檔位元組與替身格子的三個摘要（manifest 整份檔、manifest 自己記的那一格、驗證收據檔）。
+
+    方案檔與替身格子各只認開頭這一刻的那一份（Astra 補審第十一批 #1103 r2-N1、第九批 #1146 r1-2）：專案記的摘要、沿用
+    核對紀錄比的摘要都用這一份；寫 project.json 之前 :meth:`require_unchanged` 再量一次，途中被換過（同路徑改指別份方案、
+    ``--replace`` 裝了別份替身）就不開。
+    """
 
     scheme_bytes: bytes
     scheme_sha256: str

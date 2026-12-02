@@ -630,16 +630,20 @@ def _built(job: _Run, prepared: _Prepared) -> tuple[ReducedModel, _Extension | N
     return extension.model, extension
 
 
-def build(args: argparse.Namespace) -> int:
-    # 算核對的程式身分在載入核對閉包的任何一支之前量（Astra 補審第九批 #1146 r1-1）：下面幾行一 import，閉包就照磁碟
-    # 那一刻的版本載入了；先量才量得到「這個行程會用來算數字的那一份」。量不出來先不擋，准用清單有固定材料時
-    # ``_open`` 會再量一次、照它的話停。
+def _identity_before_loading() -> str | None:
+    """算核對的程式身分，要在載入核對閉包的任何一支之前量（Astra 補審第九批 #1146 r1-1）：:func:`build` 一 import，
+    閉包就照磁碟那一刻的版本載入了；先量才量得到「這個行程會用來算數字的那一份」。量不出來先不擋，准用清單有
+    固定材料時 ``_open`` 會再量一次、照它的話停。"""
     from aosr.gradient.check_identity import check_code_identity
 
     try:
-        code_identity: str | None = check_code_identity()
+        return check_code_identity()
     except (OSError, ValueError):
-        code_identity = None
+        return None
+
+
+def build(args: argparse.Namespace) -> int:
+    code_identity = _identity_before_loading()  # 先量、再載入（#1146 r1-1）
     from aosr.gradient import run
     from aosr.physics.fem_reduced_check import points_hex, validate_reduced, within_reduced_contract
     from aosr.physics.fem_reduced_receipt import save_validation_receipt
