@@ -547,7 +547,12 @@ def tied_evaluator(evaluate: Evaluator, cells: Cells) -> Evaluator:
     def averaged(theta: jax.Array) -> tuple[tuple[jax.Array, ObjectiveAux], jax.Array]:
         output, raw = evaluate(theta)
         gradient = jnp.asarray(raw)
-        mean = (gradient[firsts] + gradient[seconds]) / 2
+        first, second = gradient[firsts], gradient[seconds]
+        # 可能溢位的配對先各除以二，其他照原本先加後除的捨入。
+        half_max = np.finfo(gradient.dtype).max / 2
+        large = (jnp.abs(first) > half_max) | (jnp.abs(second) > half_max)
+        total = jnp.where(large, first / 2, first) + jnp.where(large, second / 2, second)
+        mean = jnp.where(large, total, total / 2)
         return output, gradient.at[firsts].set(mean).at[seconds].set(mean)
 
     return averaged

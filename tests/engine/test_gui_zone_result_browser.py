@@ -16,9 +16,11 @@ from pathlib import Path
 import httpx
 import pytest
 from playwright.sync_api import Browser, Page, expect
+from starlette.testclient import TestClient
 
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
+from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_result import derive_baseline, improvement
 from aosr.physics.report_surfaces import RectangleZone
@@ -46,6 +48,34 @@ def _put(folder: Path, run_id: str, text: str) -> None:
 
 def _runs(folder: Path) -> list[Path]:
     return sorted((folder / "runs").glob("*.json"))
+
+
+@pytest.mark.parametrize(("fault", "reason"), [
+    ("scattering", "原方案「before」讀不進來：前牆散射係數：要在 0 到 1 之間"),
+    ("purpose", "原方案「before」讀不進來：方案用途：缺這一格"),
+])
+def test_result_rejects_an_invalid_original_with_the_same_reason_as_material_change(
+        tmp_path: Path, design_text: str, fault: str, reason: str) -> None:
+    original = small_scheme().model_dump(mode="json") | {"scheme_id": "before"}
+    if fault == "scattering":
+        scene = original["scene"]
+        scene["scattering_by_wall"] = dict.fromkeys(scene["impedance_pa_s_per_m_by_wall"], 0.2) | {"x0": 1.2}
+    else:
+        del original["purpose"]
+    design = SchemeResult.model_validate_json(design_text).scheme
+    settings = DesignSettings(scheme_id=design.scheme_id, original_scheme_id="before")
+    _put(tmp_path, DESIGN_RUN, design_text)
+
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
+        (tmp_path / "schemes" / "before.json").write_text(json.dumps(original))
+        (tmp_path / "designs" / f"{design.scheme_id}.json").write_text(settings.model_dump_json())
+        change = client.post("/api/zone-material", json={"scheme": design.model_dump(mode="json"), "wall": "x0", "zone": "a",
+                                                       "choice": "original", "original_scheme_id": "before"})
+        result = client.get(f"/api/results/{DESIGN_RUN}/zones")
+
+    assert (change.status_code, change.json()["error"]) == (400, reason)
+    assert result.status_code == 200, result.text
+    assert (result.json()["state"], result.json()["state_text"]) == ("refused", change.json()["error"])
 
 
 def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvement(

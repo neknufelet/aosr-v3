@@ -18,6 +18,7 @@ from tests.engine.test_material_gradient import _designs, _settings, DESCENT_CAS
 from aosr.gradient import run, material_gradient_ledger as ledger, template_rounds as rounds, template_segment as segment, template_ledger as templates
 from tests.engine._material_gradient_loop_probe import synthetic_header, _start_ledger
 from tests.engine._material_gradient_templates_probe import synthetic_header as template_header
+from tests.engine.test_material_gradient_mount import _project
 from tests.engine.test_material_gradient_templates import _context
 
 
@@ -117,7 +118,7 @@ def main(output: Path) -> None:
     start_path = output.parent / 'invalid-start.jsonl'
     start_header = synthetic_header(designs, settings)
     ledger.write_ledger(start_path, start_header, ())
-    problem = run.GradientProblem(designs, settings, invalid, start_header, {}, _context())
+    problem = run.GradientProblem(designs, settings, invalid, start_header, {}, _context(), rebuilt_id=_project().gradient_id)
     try:
         run._pre_loop(problem, start_path, None)
     except g.Unestimable as error:
