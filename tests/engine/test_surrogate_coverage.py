@@ -315,10 +315,10 @@ def test_a_fixed_surface_construction_outside_the_trained_ranges_is_refused(tmp_
     for preset, refused in (("glass_wool_48k_50mm", None), ("glass_wool_48k_50mm_gap100", "空腔"), ("glass_wool_48k_100mm", "棉")):
         reachable = reachable_families(narrow, [], {}, (preset,))
         if refused is None:
-            check_covers(training, materials, reachable=reachable, fixed_presets=(preset,))
+            check_covers(training, materials, reachable=reachable, fixed_surfaces={ZONE: preset})
             continue
         with pytest.raises(SurrogateNotTrainedOn, match=f"固定面的構造 {preset}.*{refused}"):
-            check_covers(training, materials, reachable=reachable, fixed_presets=(preset,))
+            check_covers(training, materials, reachable=reachable, fixed_surfaces={ZONE: preset})
 
 
 def test_a_fixed_surface_construction_outside_the_trained_box_is_refused(tmp_path: Path) -> None:
@@ -333,7 +333,7 @@ def test_a_fixed_surface_construction_outside_the_trained_box_is_refused(tmp_pat
         materials = _materials(settings=narrow)
         training = trained_on(tmp_path / f"{preset}.npz", materials)
         with pytest.raises(SurrogateNotTrainedOn, match=f"固定面的構造 {preset}.*{refused}"):
-            check_covers(training, materials, reachable=reachable_families(narrow, [], {}, (preset,)), fixed_presets=(preset,))
+            check_covers(training, materials, reachable=reachable_families(narrow, [], {}, (preset,)), fixed_surfaces={ZONE: preset})
 
 
 def test_a_v2_note_without_its_coverage_section_is_refused(tmp_path: Path) -> None:
