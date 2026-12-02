@@ -4,25 +4,14 @@ from typing import cast
 
 from playwright.sync_api import Page, expect
 
-from tests.engine._zone_material_steps import LIMITS_SHOWN, pick_fixed_row, row_options
+from tests.engine._zone_material_steps import pick_fixed_row, row_options
 from tests.engine.test_gui_zone_material_pick_browser import _add_candidate
 from tests.engine.test_gui_zone_overview_tasks_browser import _apply
 from tests.engine._input_step import in_step
 
 
-def _goto(page: Page, wall: str, key: str) -> None:
-    """點「改這一區 ▸」。左右對稱開著時，頁面要等最新那一次限制檢查回來（裡面有左右一對的對照）才選區、開小框
-    （zone_overview.js 的 pick）：切完區那一次檢查慢機器上可以超過 5 秒，點完再等小框就落空（12-02 本機並行跑紅，
-    攔住限制檢查 6 秒重現）。先找到那一顆（in_step 可能換步），等它回來再點；點完再等一次頁面自己在等的那一份
-    （點之前那一刻之後才出發的檢查，pick 一樣要等它）。"""
-    goto = in_step(page, f"#zone-goto-{wall}-{key}")
-    page.wait_for_function(LIMITS_SHOWN)
-    goto.click()
-    page.wait_for_function(LIMITS_SHOWN)
-
-
 def open_panel(page: Page, wall: str, key: str) -> None:
-    _goto(page, wall, key)
+    in_step(page, f"#zone-goto-{wall}-{key}").click()
     expect(page.locator("#zone-panel")).to_have_attribute("data-zones", f"{wall}/{key}")
 
 
@@ -65,7 +54,7 @@ def open_alone(page: Page, wall: str, key: str, *, one_side: bool = False) -> No
     """只改這一區：點「改這一區 ▸」，小框只選這一區。
     one_side：左右對稱開著時小框會連另一邊一起選（左右一對），「不選這區」也是一對一起放掉；舊做法表一列只改一區、不管左右對稱，
     搬過來的考卷要只改一邊時，先在那一頁把「左右對稱」按成「關」（只改在記憶裡，存檔才寫進設計設定），再放掉另一邊。"""
-    _goto(page, wall, key)
+    in_step(page, f"#zone-goto-{wall}-{key}").click()
     panel = page.locator("#zone-panel")
     expect(panel).to_have_count(1)
     others = [zone for zone in (panel.get_attribute("data-zones") or "").split() if zone != f"{wall}/{key}"]
@@ -106,7 +95,7 @@ def expect_mode(page: Page, wall: str, key: str, mode: str) -> None:
 def _peek(page: Page, wall: str, key: str, script: str, *, fixed: bool = False) -> object:
     """點「改這一區 ▸」打開小框、讀一樣東西，不按套用就回輸入頁（只看，不寫設計）。左右對稱開著時小框可能連另一邊一起選，
     只要選的裡面有這一區就讀。"""
-    _goto(page, wall, key)
+    in_step(page, f"#zone-goto-{wall}-{key}").click()
     panel = page.locator("#zone-panel")
     expect(panel).to_have_attribute("data-zones", re.compile(rf"(^|\s){re.escape(wall)}/{re.escape(key)}(\s|$)"))
     if fixed:
