@@ -26,14 +26,13 @@ def _settled(page: Page) -> None:
     page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
 
 
-def _until_held(page: Page, held: list[Route], what: str = "圖面檢查應該還在路上") -> None:
-    """等扣住的請求真的被攔下來（清掉之後的圖面檢查、改定之後的限制檢查都走這裡）：route 的回呼要等 Playwright 下一次收訊息才跑，
-    按完、解鎖馬上看，雲端忙的時候 held 可能還是空的（11-27 本機讓限制檢查晚一點回來，80 次紅 3 次）。最多等 10 秒。
-    這裡只等扣住；「這一刻已經送出」要另外讀頁面狀態釘住。``what`` 是紅的時候那一句。"""
+def _until_held(page: Page, held: list[Route]) -> None:
+    """等清掉之後那一次圖面檢查真的被攔下來：route 的回呼要等 Playwright 下一次收訊息才跑，按完、解鎖馬上看，
+    雲端忙的時候 held 可能還是空的（11-27 本機讓限制檢查晚一點回來，80 次紅 3 次）。最多等 10 秒。"""
     deadline = time.monotonic() + 10
     while not held and time.monotonic() < deadline:
         page.wait_for_timeout(50)
-    assert held, what
+    assert held, "圖面檢查應該還在路上"
 
 
 def _release(held: list[Route]) -> None:
