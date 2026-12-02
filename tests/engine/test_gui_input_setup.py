@@ -122,7 +122,7 @@ def test_coordinates_height_sentence_and_stand_hint(tmp_path: Path) -> None:
         document = edit(client, cases.document(), "furniture", "desk")
         document = edit(client, document, "setup", True)
         preview = client.post("/api/input-preview", json=document).json()
-        assert preview["coordinates"]["table"] == "房間底面中心：x 3、y 3.825、z 0.72 公尺"
+        assert preview["coordinates"]["table"] == [3, 3.825, 0.72]
         document = edit(client, document, "mount", "desk")
         preview = client.post("/api/input-preview", json=document).json()
         assert preview["height_problems"] == {

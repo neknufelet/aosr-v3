@@ -283,11 +283,46 @@ function renderFurnitureFields(role, item) {
     }
     angle.value = String(item.placement.yaw_deg); turn.append(angle); positions.append(turn);
   } else {
-    for (const key of ["forward_m", "left_m", "bottom_height_m"])
-      positions.append(numberField(`furniture-${role}-${key}`, short(lookUp(labels.furniture_fields || {}, key, "位置")), item.placement[key]));
+    // 跟著主位的家具也只寫房間座標（老闆 12-02：全站都用絕對座標）：存檔時照主位與面向換回前方、左方（collectInputSetup），
+    // 所以 02 移主位時它照樣跟著人走。
+    const at = inputPreview.coordinates?.[item.furniture_id];
+    for (const [index, axis] of ["x", "y"].entries()) {
+      const field = numberField(`furniture-${role}-${axis}`, axis, at ? Math.round(at[index] * 1e4) / 1e4 : null);
+      field.querySelector("input").dataset.shown = JSON.stringify(at ? at[index] : null);
+      positions.append(field);
+    }
+    positions.append(numberField(`furniture-${role}-bottom_height_m`, "底面高", item.placement.bottom_height_m));
   }
-  const coordinate = document.createElement("p"); coordinate.id = `furniture-${role}-coordinate`; coordinate.className = "note";
-  coordinate.setAttribute("aria-live", "polite"); area.append(coordinate);
+}
+// 預覽回來：跟著主位那幾件的 x、y 照伺服器換算的那一份重寫（正在打的那一格不動），主位換了也對得上。
+function showFurnitureCoordinates(data) {
+  for (const entry of data.furniture_items || []) {
+    const at = data.coordinates?.[entry.furniture_id];
+    if (!entry.editable || entry.role === "cloud" || !at) continue;
+    for (const [index, axis] of ["x", "y"].entries()) {
+      const input = $(`furniture-${entry.role}-${axis}`);
+      if (!input || input === document.activeElement) continue;
+      input.value = String(Math.round(at[index] * 1e4) / 1e4);
+      input.dataset.originalValue = input.dataset.shown = JSON.stringify(at[index]);
+    }
+  }
+}
+// 房間座標換回跟著主位的前方、左方：面向＝兩喇叭中點相對主位、絕對值大的那一軸（同 reporting/scheme.py 的 project_facing），
+// 左方＝面向逆時針轉 90 度。x、y 沒改過（還是預覽寫上去那一份）、空著或定不出面向就不動原本的前方、左方。
+function placeFromRoom(item, role) {
+  const x = numericInput(`furniture-${role}-x`), y = numericInput(`furniture-${role}-y`);
+  const shown = ["x", "y"].map(axis => $(`furniture-${role}-${axis}`).dataset.shown);
+  if (x === null || y === null || (JSON.stringify(x) === shown[0] && JSON.stringify(y) === shown[1])) return;
+  const ids = Object.fromEntries(scheme.channel_group.channels.map(channel => [channel.role, channel.speaker_id]));
+  const left = scheme.speakers[ids.left], right = scheme.speakers[ids.right];
+  const seat = scheme.receiver_set.points.find(point => point.role === "primary")?.position_m;
+  if (!left || !right || !seat) return;
+  const dx = (left.x + right.x) / 2 - seat[0], dy = (left.y + right.y) / 2 - seat[1];
+  if (Math.abs(dx) === Math.abs(dy) || ![dx, dy, x, y].every(Number.isFinite)) return;
+  const [fx, fy] = Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
+  const ax = x - seat[0], ay = y - seat[1];
+  item.placement.forward_m = Math.round((ax * fx + ay * fy) * 1e9) / 1e9 + 0;
+  item.placement.left_m = Math.round((-ax * fy + ay * fx) * 1e9) / 1e9 + 0;
 }
 function renderInputSetup() {
   if (!inputDefaults) return;
@@ -340,8 +375,10 @@ function collectInputSetup() {
     if (role === "cloud") {
       item.placement.bottom_center_m = Object.keys(coordNames).map((axis) => numericInput(`furniture-${role}-${axis}`));
       item.placement.yaw_deg = Number($(`furniture-${role}-yaw_deg`).value);
-    } else for (const key of ["forward_m", "left_m", "bottom_height_m"])
-      item.placement[key] = numericInput(`furniture-${role}-${key}`);
+    } else {
+      item.placement.bottom_height_m = numericInput(`furniture-${role}-bottom_height_m`);
+      placeFromRoom(item, role);
+    }
   }
   if (scheme.speaker_setup) for (const key of Object.keys(scheme.speaker_setup.cabinet))
     scheme.speaker_setup.cabinet[key] = numericInput(`cabinet-${key}`);
@@ -373,10 +410,7 @@ function renderInputPreview() {
   document.querySelectorAll("[data-open-area]").forEach(node => { node.textContent = data.open_area_texts?.[node.id] || ""; });
   if (scheme.speaker_setup)
     chooseOptions($("speaker-mount"), data.mounts, labels.speaker_setup || {}, scheme.speaker_setup.mount);
-  for (const role of Object.keys(inputDefaults.roles)) {
-    const label = $(`furniture-${role}-coordinate`);
-    if (label) label.textContent = data.coordinates[role] || "位置尚未換算，請填好欄位後檢查";
-  }
+  showFurnitureCoordinates(data);
   const list = $("readonly-furniture"); list.replaceChildren(); list.hidden = !data.readonly.length;
   for (const item of data.readonly) {
     const row = document.createElement("li"); row.textContent = item.text; list.append(row);

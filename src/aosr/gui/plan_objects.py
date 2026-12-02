@@ -91,9 +91,8 @@ def _furniture(item: AbsoluteFurniture, scheme: Scheme) -> dict[str, object]:
         tilt_text = _tilt_text(item, scheme)
     original = next(spec for spec in scheme.furniture or () if spec.furniture_id == item.furniture_id)
     placement = original.placement
-    relation = (f"跟著主位，前方 {placement.forward_m:.2f}、左方 {placement.left_m:.2f} 公尺、"
-                f"相對角 {placement.yaw_deg:g} 度" if isinstance(placement, ListenerPlacement)
-                else "固定在房間座標")
+    # 只寫房間座標（老闆 12-02：不再露「主位前方、左方」那一套）；跟著主位的那幾件只說它會跟著人走。
+    relation = "跟著主位" if isinstance(placement, ListenerPlacement) else "固定在房間座標"
     detail = (f"{furniture_name(item.kind, item.furniture_id)}：{relation}；"
               f"底面中心 x {x:.2f}、y {y:.2f}、z {item.bottom_center_m[2]:.2f} 公尺、房間角度 {item.yaw_deg:g} 度{tilt_text}；"
               f"寬 {item.width_m:.2f} × 深 {item.depth_m:.2f} × 高 {item.height_m:.2f} 公尺；"
