@@ -64,7 +64,9 @@ async function load() {
   if (!facts) { documentNow = null; documentName = null; render(); return; }
   try {
     const fresh = (await call(`/api/schemes/${encodeURIComponent(name)}`, "GET")).scheme;
-    if (since === saved) { documentNow = fresh; documentName = name; }
+    // 讀的路上頁面又換了方案：歸後來那一次管。讀的路上又存好了一次：同一份才算這一份讀舊了；
+    // 存的是別份（換讀的路上改了舊方案），這一份照收，不然畫面停在舊方案（12-02 Fable 審查第 2 條）。
+    if (name === window.searchSchemeName() && (since === saved || name !== documentName)) { documentNow = fresh; documentName = name; }
   } catch (error) {
     // 讀的路上又存好了一次：這一份讀失敗已經不要緊，不准蓋掉後來那一句「已存」。
     if (since === saved) say(`方案讀不到：${error.message}`, true);

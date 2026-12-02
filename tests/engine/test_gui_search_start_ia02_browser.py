@@ -250,6 +250,84 @@ def test_a_scheme_that_fails_to_load_does_not_leave_the_old_cloud_editable(brows
         _clean(page, watched.page_errors)
 
 
+def test_an_edit_queued_while_the_reread_after_a_save_fails_is_still_saved(browser: Browser, tmp_path: Path) -> None:
+    """審查（12-02 Fable 第 1 條）：存好第一筆之後重讀同一份方案失敗（伺服器回 500），排在後面的那一筆照樣要存回這一份；
+    讀失敗只在換讀別份方案時才把天雲那一塊收起來，重讀同一份失敗不准順手把排著的改動丟掉。"""
+    data_dir = _data(tmp_path)
+    path = data_dir / "schemes" / f"{NAME}.json"
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.click("#cloud-on")
+        expect(page.locator("#cloud-message")).to_have_text("已存")
+        page.wait_for_load_state("networkidle")
+        put: list[str] = []
+        held: list[Route] = []
+        page.on("request", lambda request: put.append(request.url) if request.method == "PUT" else None)
+        page.route(f"**/api/search-jobs/schemes/{NAME}",
+                   lambda route: held.append(route) if put and not held else route.continue_())
+        page.fill("#cloud-thick", "8")
+        page.locator("#cloud-thick").dispatch_event("change")
+        for _ in range(500):
+            if held:
+                break
+            page.wait_for_timeout(20)
+        assert held and len(put) == 1, (put, held)
+        page.fill("#cloud-gap", "25")
+        page.locator("#cloud-gap").dispatch_event("change")
+        held[0].fulfill(status=500, json={"error": "重讀失敗"})
+        page.unroute(f"**/api/search-jobs/schemes/{NAME}")
+        page.wait_for_function("window.pendingSaves() === null")
+        cloud = next(item for item in json.loads(path.read_text(encoding="utf-8"))["furniture"] if item["kind"] == "ceiling_cloud")
+        assert abs(cloud["height_m"] - 0.08) < 1e-9 and abs(cloud["placement"]["bottom_center_m"][2] - (ROOM["Lz"] - 0.25)) < 1e-9, cloud
+        # 瀏覽器自己把那一次 500 記成一行主控台錯誤；只准有這一行。
+        assert watched.console_errors == ["Failed to load resource: the server responded with a status of 500 (Internal Server Error)"]
+        _clean(page, watched.page_errors)
+
+
+def test_a_save_to_the_old_scheme_landing_while_the_new_one_is_read_does_not_keep_the_old_document(browser: Browser, tmp_path: Path) -> None:
+    """審查（12-02 Fable 第 2 條）：換讀另一份方案的路上改了畫面上還是舊方案的天雲，那一筆存回舊方案；它若剛好在讀新方案那一趟
+    回來之前存好，新方案讀回來的那一份不准被當成「舊的、不要」丟掉——不然畫面停在舊方案的天雲，下一次改格子就把舊方案的尺寸寫進新方案。"""
+    data_dir = _data(tmp_path)
+    document = json.loads((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
+    (data_dir / "schemes" / "other.json").write_text(json.dumps(document | {"scheme_id": "other"}), encoding="utf-8")
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.click("#cloud-on")
+        expect(page.locator("#cloud-message")).to_have_text("已存")
+        page.wait_for_load_state("networkidle")
+        facts: list[Route] = []
+        writes: list[Route] = []
+        reads: list[Route] = []
+        page.route("**/api/search-jobs/schemes/other", lambda route: facts.append(route))
+        page.route(f"**/api/schemes/{NAME}", lambda route: writes.append(route) if route.request.method == "PUT" else route.continue_())
+        page.route("**/api/schemes/other", lambda route: reads.append(route) if route.request.method == "GET" else route.continue_())
+
+        def until(found: list[Route]) -> None:
+            for _ in range(500):
+                if found:
+                    return
+                page.wait_for_timeout(20)
+            raise AssertionError("等不到那一個請求")
+
+        page.click("#source-chip")
+        page.select_option("#scheme-pick", "other")
+        page.click("#load-scheme")
+        until(facts)
+        page.fill("#cloud-thick", "8")  # 畫面上還是舊方案的天雲：這一筆存回舊方案
+        page.locator("#cloud-thick").dispatch_event("change")
+        until(writes)
+        _release(facts)  # 新方案的方案資訊回來，接著讀新方案整份
+        until(reads)
+        _release(writes)  # 舊方案那一筆在讀新方案的路上存好
+        page.wait_for_function("window.pendingSaves() === null")
+        _release(reads)
+        page.unroute("**/api/search-jobs/schemes/other")
+        page.unroute(f"**/api/schemes/{NAME}")
+        page.unroute("**/api/schemes/other")
+        page.wait_for_function("window.searchSchemeDocument()?.scheme_id === 'other'")
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
 def test_turning_off_a_cloud_with_another_name_removes_it_and_keeps_what_another_tab_saved(browser: Browser, tmp_path: Path) -> None:
     """審查（#1425 第 3、6 條）：天雲代號不是 cloud（例如手寫的 cloud_a）照樣關得掉；開關從伺服器現在那一份改起，
     開頁之後別處存的改動（這裡是喇叭位置）不會被開頁時讀的那一份蓋回去。"""
