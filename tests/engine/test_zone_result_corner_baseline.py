@@ -91,3 +91,46 @@ def test_without_an_original_a_mounted_slanted_wall_is_unwrapped_like_the_zones(
     assert derive_baseline(design).changed
     kept = _planned("design", {"back_left": _corner(_constant(480.0))})
     assert not derive_baseline(kept).changed
+
+
+def _front_right(scheme_id: str, corners: dict[str, dict[str, object]] | None, base: Scheme) -> Scheme:
+    """前牆 y0、切 front_right（那一側的側牆是 x0）。"""
+    plan = RoomPlan.model_validate({
+        "front_wall": "y0", "left": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        "front_left": NO_CUT, "front_right": CUT, "back_left": NO_CUT, "back_right": NO_CUT, "corner_materials": corners})
+    document = base.model_dump(mode="json")
+    document["scene"]["plan"] = plan.model_dump(mode="json")
+    return Scheme.model_validate(document | {"scheme_id": scheme_id})
+
+
+def _whole_x0(material: object) -> Scheme:
+    document = small_scheme(zoned=True).model_dump(mode="json")
+    document["scene"]["surface_zones_by_wall"]["x0"] = [{"area": "whole_wall", "material": material}]
+    return Scheme.model_validate(document)
+
+
+def test_an_original_whose_slanted_wall_follows_its_side_wall_fills_it_in() -> None:
+    """抓原方案斜牆沒寫（跟側牆走）、設計把那一側側牆分了區：基準斜牆沒材質、整份拒比（審查）。補成原方案側牆那一種。"""
+    side = mounted(original_x0()).model_dump(mode="json")
+    original = _front_right("orig", None, _whole_x0(side))
+    design = _front_right("design", {"front_right": _corner(_constant(480.0))}, small_scheme(zoned=True))
+    baseline = _pointed(design, original)
+    plan = baseline.scheme.scene.plan
+    assert plan is not None and plan.corner_materials is not None
+    assert plan.corner_materials["front_right"].material == mounted(original_x0()) and baseline.changed
+
+
+def test_pinning_the_slanted_wall_to_what_the_side_wall_already_gives_is_not_a_change() -> None:
+    """抓設計把斜牆寫死成原方案側牆同一種，仍判動過、白開一場基準（審查）。"""
+    wall = original_x0()
+    # 地板貼一層（兩份一樣），方案才不會被正規化成六個數字（六個數字的非長方形原方案另有限制，不在這一題）。
+    base = small_scheme(zoned=True).model_dump(mode="json")
+    base["scene"]["surface_zones_by_wall"]["x0"] = [{"area": "whole_wall", "material": wall.model_dump(mode="json")}]
+    floor = base["scene"]["surface_zones_by_wall"]["floor"][0]["material"]
+    base["scene"]["surface_zones_by_wall"]["floor"] = [{"area": "whole_wall", "material": mounted(
+        ConstantImpedance.model_validate(floor)).model_dump(mode="json")}]
+    shared = Scheme.model_validate(base)
+    original = _front_right("orig", None, shared)
+    design = _front_right("design", {"front_right": _corner(wall.model_dump(mode="json"))}, shared)
+    assert not _pointed(design, original).changed

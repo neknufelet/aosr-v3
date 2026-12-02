@@ -48,7 +48,7 @@ def test_a_category_scored_on_different_bands_is_shown_side_by_side_not_subtract
     design = _with_reverberation(first, {1000.0: None})
     baseline = _with_reverberation(second, {1000.0: 2.4, 4000.0: None})
     row = next(item for item in improvement(design, baseline, REGISTRY).rows if item.category == "殘響")
-    assert (row.change, row.verdict) == ("評分頻帶不同，不能直接比", "incomparable")
+    assert (row.change, row.verdict) == ("評分條件不同（例如計入的頻帶），不能直接比", "incomparable")
     assert "—" not in (row.baseline, row.design)
 
 
