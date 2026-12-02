@@ -1,0 +1,1 @@
+{"state": "finished", "started_at": "2026-12-02T07:34:45+00:00", "updated_at": "2026-12-02T07:59:17+00:00", "evaluations": 25, "rounds_done": 1, "last_value": 3.056368542758887, "stop_reason": "已確認候選內沒有超過門檻", "template_evaluations": 42, "template_rounds_done": 1, "pid": 3515030, "message": null}

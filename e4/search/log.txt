@@ -1,0 +1,1 @@
+梯度搜尋失敗：RuntimeError：Unable to initialize backend 'cuda': Backend 'cuda' is not in the list of known backends: ['cpu', 'tpu']. (set JAX_PLATFORMS='' to automatically choose an available backend)
