@@ -88,7 +88,8 @@ def real_server(folder: Path) -> Iterator[str]:
             with httpx.Client(trust_env=False) as client:
                 while True:
                     if child.poll() is not None or time.monotonic() > deadline:
-                        raise RuntimeError(f"正式網頁沒有起來：{log.read_text()}")
+                        where = "子行程一直沒聽上埠" if base is None else f"{base} 健康檢查沒過"
+                        raise RuntimeError(f"正式網頁沒有起來（{where}）：{log.read_text()}")
                     if base is None:
                         port = _own_listening_port(child.pid)
                         if port is None:
@@ -101,6 +102,9 @@ def real_server(folder: Path) -> Iterator[str]:
                         time.sleep(.05)
                         continue
                     response.raise_for_status()
+                    # 回 200 的那一刻子行程還拿著這個埠，才確定回話的是它（讀到埠之後它若死掉、埠被別人拿走，就不算）。
+                    if child.poll() is not None or _own_listening_port(child.pid) != port:
+                        raise RuntimeError(f"正式網頁沒有起來（{base} 回話時子行程已不在聽）：{log.read_text()}")
                     break
             yield base
         finally:
