@@ -539,7 +539,10 @@ async function save() {
       const row = listed ? listing.materials.find((item) => item.entry.id === reply.body.material_id) : null;
       const location = row ? "：" + revealSavedEntry(row.entry) : "";
       if (row) openEntry(row, false, false);
-      else if (current && !current.isNew) current.version = reply.body.version ?? null;  // 清單沒讀到：下一次存照剛存的版本核對。
+      // 清單沒讀到：等回覆時從清單重開的是存檔前的舊內容，換成確定寫進去的這一份（Astra 補審 #1197-1：修前留著舊名字、
+      // 再按儲存把舊名字寫回去）；一路沒換過的編輯器本來就是這一份，只換版本。下一次存照剛存的版本核對。
+      else if (current !== opened) openEntry({entry: document, builtin: false, version: reply.body.version ?? null}, false, false);
+      else if (current && !current.isNew) current.version = reply.body.version ?? null;
       say(`已儲存「${document.label}」${location}`, "ok");
       byId("editor-message").scrollIntoView({block: "nearest"});
     } else {

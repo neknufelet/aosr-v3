@@ -736,3 +736,37 @@ def test_a_verdict_landing_mid_typing_keeps_the_half_typed_number_and_the_next_k
             page.keyboard.type(second)
             expect(page.locator(box)).to_have_value(whole)
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_a_range_typed_equal_to_a_material_page_another_tab_since_widened_is_kept(tmp_path: Path, browser: Browser) -> None:
+    """Astra 補審 #1225-1（12-01）：z1 自己收窄到空腔 0～15 cm；小框把空腔改成 25（這一頁打開時材料頁的上限），
+    可是另一個分頁剛把材料頁上限放寬到 30。修前拿打開時的 25 判「跟材料頁一樣」、把 z1 的範圍拿掉，搜尋實際照 30 跑。
+    現在套用前重讀材料庫：材料頁變了就這一次不套用、明講，再按一次寫下 25（跟材料頁現在的 30 不同）。
+    另一個分頁改材料頁用攔回覆演（內建那筆在材料頁改不了，換個名字存的那一筆同一回事）。"""
+    _prepare(tmp_path, _design({"z1": {WOOL: NARROW}}))
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        _click_zone(page, "yL/z1")
+        page.locator(_cell(page, WOOL, "porous", "high")).select_option("0.2")
+        page.locator(_cell(page, WOOL, "cavity", "high")).fill("25")
+
+        def widened(route: Route) -> None:
+            answer = route.fetch()
+            data = answer.json()
+            for row in data["materials"]:
+                if row["entry"]["id"] == WOOL:
+                    row["entry"]["cavity"]["range_m"] = [0.0, 0.3]
+            route.fulfill(response=answer, json=data)
+
+        page.route("**/api/materials", widened)
+        page.locator("#zone-panel-apply").click()
+        _settled(page)
+        expect(page.locator("#zone-panel")).to_have_count(1)
+        expect(page.locator("#zone-page")).to_contain_text("材料頁剛改過")
+        expect(page.locator(_cell_id(WOOL, "cavity", "high"))).to_have_value("25")
+        _apply(page)
+        _close_and_save(page)
+        assert watched.page_errors == [] and watched.console_errors == []
+    zones, _ = _stored(tmp_path)
+    assert zones["yL"]["z1"] == {**SEARCH, "ranges": {WOOL: {"porous_m": [0.05, 0.2], "cavity_m": [0.0, 0.25]}}}
