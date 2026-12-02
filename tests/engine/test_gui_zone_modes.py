@@ -432,7 +432,11 @@ def test_recorded_id_preserves_the_four_material_reply_fields(client: TestClient
     for recorded in (None, entry["id"], "missing_sample"):
         status, data = _post(client, scheme, "z1", **args, picked_entry=recorded)
         assert status == code, recorded
-        assert [data[key] for key in fields] == [plain[key] for key in fields], recorded
+        expected = [plain[key] for key in fields]
+        if bare and original is None and recorded == entry["id"] and choice != entry["id"]:
+            # 第 4 包複審 H1：看不出原牆、這一塊是記著選上去的那一筆：紀錄跟著回，下一次拆貼層或交給搜尋才認得出它不是原牆。
+            expected[3] = recorded
+        assert [data[key] for key in fields] == expected, recorded
 
 
 def test_original_wall_resolution_reports_value_errors(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -499,3 +503,104 @@ def test_a_bare_construction_whose_pick_left_the_library_is_not_taken_for_the_wa
     # 沒有選料紀錄（舊檔、剛切出來的區）照舊：現在的材料就是原牆。
     code, plain = _post(client, scheme, "z1", choice="fixed", material_id=facing["id"], picked_entry=None)
     assert code == 200 and plain["same_as_original"] is True and plain["origin"] == "current"
+
+
+def _library_with(tmp_path: Path, *entries: dict[str, object]) -> None:
+    library = {"schema_version": "aosr.material_library.v1", "materials": list(entries)}
+    (tmp_path / "materials.json").write_text(json.dumps(library, ensure_ascii=False), encoding="utf-8")
+
+
+def test_a_pick_that_differs_from_the_wall_only_in_scattering_keeps_its_scattering(client: TestClient,
+                                                                                   tmp_path: Path) -> None:
+    """Astra 往前補審 #1179 r2-N1、#1192 r2-N2、#1185 r2-N3（同一個洞）：這一區是一套多層構造、散射 0.15；選一筆層一模
+    一樣、散射 0.8 的成品，修前判成「跟原牆一模一樣」、散射照原牆 0.15，計算拿不到使用者選的 0.8。層一樣就不再疊一層，
+    但散射要換成選的那一筆，也不准當成「沒圈，用初始材質」。"""
+    built = {"kind": "assembly", "layers": _preset_layers(PRESET), "backing": "rigid"}
+    rough = {"value": 0.8, "source": "考卷自填，不是真材料的數字"}
+    _library_with(tmp_path, {"kind": "fixed", "id": "rough_finish", "label": "粗面成品", "provenance": "measured",
+                             "source": "考卷自填", "material": built, "scattering": rough})
+    document = _cut_document()
+    _put(document, "z1", built)
+    next(item for item in _zones(document)["x0"] if item.get("id") == "z1")["scattering"] = {
+        "value": 0.15, "source": "考卷自填，不是真材料的數字"}
+    status, data = _post(client, document, "z1", choice="fixed", material_id="rough_finish")
+    assert status == 200, data
+    assert data["material"] == built and data["same_as_original"] is False
+    assert data["scattering"] == rough
+
+
+def test_a_pick_that_differs_from_the_wall_only_in_a_provenance_note_is_not_stacked(client: TestClient,
+                                                                                    tmp_path: Path) -> None:
+    """Astra 往前補審 #1179 r1-1：原牆的多孔層註明流阻是實測（measured），材料庫裡同一套構造沒註明；出處只是記帳、不進
+    計算，修前卻因此判成不一樣，把同一套構造再貼一層（50 mm 變 100 mm）。只差出處註記也算一模一樣。"""
+    layers = _preset_layers(PRESET)
+    noted = [dict(cast(dict[str, object], layer)) for layer in layers]
+    porous = next(layer for layer in noted if layer.get("kind") == "porous")
+    porous["flow_resistivity_source"] = "measured"
+    built = {"kind": "assembly", "layers": noted, "backing": "rigid"}
+    _library_with(tmp_path, {"kind": "fixed", "id": "plain_copy", "label": "同一套構造", "provenance": "measured",
+                             "source": "考卷自填", "material": {"kind": "assembly", "layers": layers,
+                                                               "backing": "rigid"}})
+    document = _cut_document()
+    _put(document, "z1", built)
+    status, data = _post(client, document, "z1", choice="fixed", material_id="plain_copy")
+    assert status == 200, data
+    assert data["same_as_original"] is True and data["material"] == built
+
+
+
+def test_swapping_the_backing_and_back_keeps_the_zone_scattering(client: TestClient, tmp_path: Path) -> None:
+    """Astra 往前補審 #1185 r2-N2：這一區使用者填了散射 0.27（整面預設 0.42）；背後換成材料庫一筆（散射 0.83）再換回原牆。
+    修前第一次回覆沒帶新那一筆的散射、網頁把 0.27 清掉，設計設定只記得換之前的材料，換回來只剩整面預設 0.42。
+    現在換上時帶那一筆的散射、另回換之前的那一份給設計設定記著，換回原牆時連散射一起放回。"""
+    from aosr.gui.zone_design import DesignSettings
+
+    built = {"kind": "assembly", "layers": _preset_layers(PRESET), "backing": "rigid"}
+    _library_with(tmp_path, {"kind": "fixed", "id": "rough_board", "label": "粗面背板", "provenance": "measured",
+                             "source": "考卷自填", "material": built,
+                             "scattering": {"value": 0.83, "source": "考卷自填，不是真材料的數字"}})
+    document = _cut_document()
+    cast(dict[str, object], document["scene"])["scattering_by_wall"] = {"x0": 0.42}
+    z1 = next(item for item in _zones(document)["x0"] if item.get("id") == "z1")
+    wall, own = deepcopy(z1["material"]), {"value": 0.27, "source": "使用者自填"}
+    z1["scattering"] = own
+    code, body = _batch(client, document, {"wall": "x0", "zone": "z1", "choice": "backing", "material_id": "rough_board"})
+    assert code == 200, body
+    swapped = cast(list[dict[str, object]], body["changes"])[0]
+    assert cast(dict[str, object], swapped["scattering"])["value"] == 0.83
+    assert swapped["backing_scattering"] == own
+    z1["material"], z1["scattering"] = swapped["material"], swapped["scattering"]
+    design = DesignSettings.model_validate({"scheme_id": "room109", "zones": {"x0": {"z1": {
+        "mode": "search", "backing_entry": swapped["backing_entry"], "backing_wall": swapped["backing_wall"],
+        "backing_scattering": swapped["backing_scattering"]}}}})
+    saved = DesignSettings.model_validate_json(design.model_dump_json()).zones["x0"]["z1"]
+    assert saved.backing_scattering is not None
+    code, body = _batch(client, document, {"wall": "x0", "zone": "z1", "choice": "original",
+                                           "backing_wall": saved.backing_wall.model_dump(mode="json") if saved.backing_wall else None,
+                                           "backing_scattering": saved.backing_scattering.model_dump(mode="json")})
+    assert code == 200, body
+    restored = cast(list[dict[str, object]], body["changes"])[0]
+    assert restored["material"] == wall
+    assert restored["scattering"] == own
+
+
+def test_a_batch_that_would_leave_the_scheme_invalid_is_refused_and_names_the_zone(client: TestClient,
+                                                                                  tmp_path: Path) -> None:
+    """Astra 往前補審 #1185 r2-N5：左牆前端內推 0.3 m 的梯形房間，地板切四區；一批保留一區、另一區指定實測表。非長方形房間
+    的分區還不收實測表，修前批次照回成功，網頁套上去整份方案過不了檢查，連換回原牆也被拒。現在換完先驗一次，不過就整批不成，
+    指出是哪一區、為什麼。"""
+    from tests.engine._surface_zone_cases import room109_quarters
+
+    (tmp_path / "materials.json").write_text(json.dumps(USER_LIBRARY, ensure_ascii=False), encoding="utf-8")
+    document = room109_document("review")
+    room109_quarters(document, "floor", (2400.0, 2700.0, 3100.0, 3400.0))
+    cast(dict[str, object], document["scene"])["plan"] = {
+        "front_wall": "x0", "left": {"front_inset_m": 0.3, "back_inset_m": 0.0},
+        "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
+        **{corner: {"along_end_m": 0.0, "along_side_m": 0.0} for corner in ("front_left", "front_right", "back_left", "back_right")}}
+    Scheme.model_validate(document)
+    code, body = _batch(client, document, {"wall": "floor", "zone": "u1v1", "choice": "original"},
+                        {"wall": "floor", "zone": "u0v0", "choice": "fixed", "material_id": "panel_measured"})
+    assert code == 400, body
+    assert (body["index"], body["wall"], body["zone"]) == (1, "floor", "u0v0")
+    assert "實測表" in str(body["reason"]) and "一區都沒改" in str(body["error"])

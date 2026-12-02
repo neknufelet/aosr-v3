@@ -629,6 +629,23 @@ async function pick(next, toggled = null) {
 function toggleSelected(id) { pick([], id); }
 // 一面牆的「整面」（#1199）：那一面全部的區扣掉門、窗（跟推「其他牆面」時扣的一樣），照號碼排。
 function wholeFace(wall) { return view.faces[wall].filter(item => !item.opening).map(item => item.id); }
+// 按「選整面」（Astra 補審 #1473 r1-4）：設計器做的窗要等限制檢查回來、認出「選上去的就是這一筆」才知道它是窗；
+// 判決還在路上就先等它回來、照新畫好的那一份算整面。等的時候頁面換了（關掉、重切、改了做法）就不選。
+// 「標了舊的不算、新的還沒送出去」（staleZoneLimits 之後、refreshZoneLimits 之前）那一下 settledZoneLimits 會馬上回來：
+// 回來還不是最新就讓出事件迴圈再看（Fable 審 #1468 包 5–7 第 3 條），等不到（約 10 秒）就不選，不拿舊的算。
+const WHOLE_FACE_WAIT_ROUNDS = 200;
+async function pickWholeFace(wall) {
+  const generation = zoneDesignGeneration, beforeCut = cutGeneration;
+  for (let round = 0; !zoneLimitsFresh(); round++) {
+    if (round >= WHOLE_FACE_WAIT_ROUNDS) return;
+    await settledZoneLimits();
+    if (!overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || !view?.faces?.[wall]) return;
+    if (!zoneLimitsFresh()) await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  // 等過了就再核一次：等的那一下頁面關了、又切了一刀，就不選。
+  if (!overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || !view?.faces?.[wall]) return;
+  pick(wholeFace(wall));
+}
 // 每一面一組鈕（疊在圖上，靠右對齊 place.right）：「切區 ▸」在本頁立面圖畫框；
 // 四面牆再加「選整面」（#1199），一次選那一面全部的區。
 // 整面都是門窗的牆沒有「選整面」，「切區 ▸」照樣有（門窗也要能重切）。
@@ -647,7 +664,7 @@ function faceTools(places) {
     cut.setAttribute("aria-label", `${wallNames[place.wall]}切區：在這一頁的立面圖畫框`);
     tools.append(cut);
     if (place.titleRow && wholeFace(place.wall).length) {
-      const whole = button("zv-whole", "選整面", `zone-whole-${place.wall}`, () => pick(wholeFace(place.wall)));
+      const whole = button("zv-whole", "選整面", `zone-whole-${place.wall}`, () => pickWholeFace(place.wall));
       whole.setAttribute("aria-label", `${wallNames[place.wall]}選整面`);
       tools.append(whole);
     }
@@ -796,7 +813,8 @@ async function applyMethod(items, method, written = () => {}) {
     ? {wall: item.wall, zone: item.key, choice: "fixed", material_id: method.materialId}
     : behind(item) ? {wall: item.wall, zone: item.key, choice: "backing", material_id: behind(item),
       ...(behind(item) === zoneSetting(item.wall, item.key).backing_entry ? {keep_backing: true} : {})} : {wall: item.wall, zone: item.key, choice: "original"}),
-  ...(zoneSetting(item.wall, item.key).backing_wall ? {backing_wall: zoneSetting(item.wall, item.key).backing_wall} : {})}));
+  ...(zoneSetting(item.wall, item.key).backing_wall ? {backing_wall: zoneSetting(item.wall, item.key).backing_wall} : {}),
+  ...(zoneSetting(item.wall, item.key).backing_scattering ? {backing_scattering: zoneSetting(item.wall, item.key).backing_scattering} : {})}));
   let results = [];
   if (changes.length) {
     const document_ = wallDocument();
@@ -837,6 +855,9 @@ async function applyMethod(items, method, written = () => {}) {
   // 選的跟那一區原牆一模一樣（伺服器回 same_as_original，做法變成不貼）：回話照舊做法表當年那一句（sameAsOriginalWords）講，不說成改成指定材料
   // （#1265 單元 3 之二第 E 條：回話跟存下來的要對得上）。
   const same = items.filter((item, index) => method.mode === "fixed" && results[index]?.same_as_original);
+  // 看不出原牆、那一塊又是之前選上去的裸構造（伺服器回了選料代號）：交給搜尋會把它當成牆、在前面再加層，深度上限量不到它，
+  // 這一區不改（做法與紀錄留著），上面那句點名（第 4 包複審 H2）。門那種直接取代牆面的沒有紀錄，照舊當背後的牆。
+  const pickedBlock = index => method.mode === "search" && results[index]?.origin === "unknown" && Boolean(results[index]?.picked_entry);
   // 「選的跟原本一樣」那一區自己寫為什麼（第 2 段右欄那一區底下，#1265 單元 3 之二第二趟）：這一次選到一樣的記下選的那一筆，
   // 其餘這一次改到的區拿掉（再改做法、選別的就不寫）。
   items.forEach((item, index) => {
@@ -849,21 +870,27 @@ async function applyMethod(items, method, written = () => {}) {
       return;
     }
     if (method.mode === "keep_original" && results[index]?.origin === "unknown") return;
+    if (pickedBlock(index)) return;
     setZoneSetting(item.wall, item.key, settingAfter(item, method, results[index]));
     if (same.includes(item)) rememberSameAsOriginal(item.wall, item.key, libraryEntry(method.materialId).label);
     else zoneSameAsOriginal.delete(item.id);
   });
   const what = method.mode === "fixed" && method.materialId ? vprWords(`${ZONE_MODE_WORDS.fixed}：${libraryEntry(method.materialId).label}`) : ZONE_MODE_WORDS[method.mode];
-  const pickedNotes = new Set(results.filter(change => change.picked_entry || change.backing_entry ||
+  const pickedNotes = new Set(results.filter((change, index) => !pickedBlock(index)).filter(change => change.picked_entry || change.backing_entry ||
     (method.mode === "keep_original" && change.origin === "original_scheme")).map(change => change.note));
   const unrestored = results.flatMap((change, index) => {
     if (changes[index].choice !== "original" || change.origin !== "unknown") return [];
     const item = items[index];
     const material = item.entry ? `「${item.entry.label}」` : "目前材料";
+    if (pickedBlock(index)) {
+      return [`${zoneWhereText(item)}：${material}是之前選上去的，看不出${faceWord(item.wall)}；交給最佳化會把它當成${faceWord(item.wall)}、` +
+        `深度上限量不到它，這一區沒改。要交給最佳化，請在上面「原方案」選切之前那一份方案`];
+    }
     const backing = method.mode === "search" ? `。把${material}當作最佳化時背後的${faceWord(item.wall)}` : "";
     return [`${zoneWhereText(item)}：${change.note}${backing}`];
   });
-  const changed = items.length - same.length - (method.mode === "keep_original" ? unrestored.length : 0);
+  const changed = items.length - same.length - (method.mode === "keep_original" ? unrestored.length : 0) -
+    items.filter((item, index) => pickedBlock(index)).length;
   zoneNote([...(preserve ? ["已套用最深設定，各區保留目前的做法"] : changed ? [`${changed} 區改成「${what}」`] : []), ...same.map(item => sameAsOriginalWords(item.wall, item.key)), ...pickedNotes, ...unrestored].join(" "), unrestored.length ? "notice" : "ok");
   markUnsaved();
   written();
@@ -880,12 +907,14 @@ function settingAfter(item, method, change) {
   delete next.allowed;
   if (change) {
     if (change.picked_entry) next.picked_entry = change.picked_entry; else delete next.picked_entry;
-    // 背後（#1330）：伺服器回了就照記（哪一筆、換之前的原牆），沒回就是背後放原牆了，兩格一起拿掉。
-    if (change.backing_entry) { next.backing_entry = change.backing_entry; next.backing_wall = change.backing_wall; }
-    else { delete next.backing_entry; delete next.backing_wall; }
+    // 背後（#1330）：伺服器回了就照記（哪一筆、換之前的原牆與散射），沒回就是背後放原牆了，幾格一起拿掉。
+    if (change.backing_entry) {
+      next.backing_entry = change.backing_entry; next.backing_wall = change.backing_wall;
+      if (change.backing_scattering) next.backing_scattering = change.backing_scattering; else delete next.backing_scattering;
+    } else { delete next.backing_entry; delete next.backing_wall; delete next.backing_scattering; }
   }
   if (method.mode === "fixed" && change?.same_as_original) next.mode = "keep_original";
-  if (next.mode !== "search") { delete next.backing_entry; delete next.backing_wall; }  // 背後只給最佳化材料的區
+  if (next.mode !== "search") { delete next.backing_entry; delete next.backing_wall; delete next.backing_scattering; }  // 背後只給最佳化材料的區
   if (method.mode === "search" && !method.lists) next.allowed = listForWall(item.wall, method.allowed);
   if (method.mode === "search" && method.lists) {
     const list = method.lists.get(item.id);
@@ -1052,9 +1081,10 @@ function plannedBacking(items, method, design) {
     if (!zone) continue;
     if (!method.backing) {
       if (saved.backing_wall) zone.material = saved.backing_wall;
-      delete setting.backing_entry; delete setting.backing_wall;
+      delete setting.backing_entry; delete setting.backing_wall; delete setting.backing_scattering;
     } else {
       setting.backing_entry = method.backing; setting.backing_wall = saved.backing_wall ?? zone.material;
+      if (!saved.backing_wall && zone.scattering) setting.backing_scattering = zone.scattering;
       zone.material = fixedSurface(libraryEntry(method.backing) ?? {}) ?? zone.material;
     }
   }
@@ -2899,7 +2929,7 @@ function faceParts(head, back, faces, roles, room) {
   if (selected.length) side.append(panelCard());
   else {
     side.append(el("p", "zv-face-hint", "點圖上一塊，設定貼什麼"));
-    if (wholeFace(wall).length) side.append(button("zv-link", "選整面", `zone-whole-${wall}`, () => pick(wholeFace(wall))));
+    if (wholeFace(wall).length) side.append(button("zv-link", "選整面", `zone-whole-${wall}`, () => pickWholeFace(wall)));
   }
   side.append(back);
   body.append(mapWrap, side);

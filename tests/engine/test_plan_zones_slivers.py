@@ -190,3 +190,78 @@ def test_zones_that_leave_part_of_a_face_uncovered_are_refused(monkeypatch: pyte
     plan, zones = STEEP_CUT
     with pytest.raises(ValueError, match="ceiling 的分區沒有剛好蓋滿整面"):
         _shell(plan, zones)
+
+
+def test_zone_bounds_that_never_touch_are_not_dragged_along_a_chain() -> None:
+    """Astra 再審 #1470 r1-2：天花七條橫帶，第 0、2、4、6 條各在 x=3、3.00009、3.00018、3.00027 分左右（彼此不相接）。
+    第一版把相距不到焊接距離的界線連鎖成一串、整串貼到 3，最遠的那條移了 0.27 mm（焊接距離 0.1 mm）：
+    x=3.00013 的反射點照分區清單在 L6，殼上卻換到 R6，能量差 4.77 倍。每條界線最多移兩個焊接距離。"""
+    cells = []
+    for row, split in enumerate((3.0, None, 3.00009, None, 3.00018, None, 3.00027)):
+        v = (row / 2, (row + 1) / 2 if row < 6 else 4.0)
+        parts = [("W", (0.0, 6.0))] if split is None else [("L", (0.0, split)), ("R", (split, 6.0))]
+        cells += [_zone(f"{name}{row}", u, v) for name, u in parts]
+    room, shell = _shell(_plan(), {"ceiling": tuple(cells)})
+    table = shell_path_table(plan_faces(room), (3.00013, 3.5, 1.0), (3.00013, 3.5, 1.6), max_order=1,
+                             tol_m=SHELL_GEOMETRY_TOL_M)
+    ceiling = [table.layers[int(layer)] for layer in table.bounce_layer[table.order == 1, 0]
+               if table.layers[int(layer)].startswith("ceiling.")]
+    assert ceiling == ["ceiling.L6"]
+    for name, split in (("L0", 3.0), ("L2", 3.00009), ("L4", 3.00018), ("L6", 3.00027)):
+        xs = [point[0] for triangle in shell.shell if triangle.layer == f"ceiling.{name}"
+              for point in (triangle.a, triangle.b, triangle.c)]
+        assert abs(max(xs) - split) <= 2 * WELD_M, name
+
+
+def test_corner_zone_welded_away_in_the_mesh_does_not_refuse_the_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 再審 #1470 r1-3：三個角切得不一樣，天花 r0c1 那一區裁完只剩比焊接距離還小的三角形；反射那一路的房間殼
+    留著它（照它算阻抗），有限元素網格焊接後它整區不見。第一版說「layer_impedances 有網格裡沒有的圖層」，整個方案在
+    求解前被拒。網格上沒有面積的圖層不算錯，照常往下解。"""
+    from aosr.geometry.shoebox import Point, Wall
+    from aosr.physics import fem_batch
+
+    def cut(end: float, side: float) -> dict[str, float]:
+        return {"along_end_m": end, "along_side_m": side}
+
+    plan = _plan(back_left=cut(0.8, 0.8), back_right=cut(0.8, 0.4), front_left=cut(0.40005, 0.8))
+    room, shell = _shell(plan, {"ceiling": _grid((0.0, 5.6, 6.0), (0.0, 0.40005, 4.0))})
+    own = {triangle.layer: 2000.0 for triangle in shell.shell if triangle.layer.startswith("ceiling.")}
+    assert "ceiling.r0c1" in own
+
+    class Reached(Exception):
+        pass
+
+    def solve(*_args: object, **_kwargs: object) -> object:
+        raise Reached
+
+    monkeypatch.setattr(fem_batch, "FEM_GEOMETRIC_CROSSOVER_CAP_HZ", 10.0)
+    monkeypatch.setattr(fem_batch, "assemble_shell_operators", lambda mesh: None)
+    monkeypatch.setattr(fem_batch, "solve_shell_responses_many", solve)
+    with pytest.raises(Reached):
+        fem_batch.solve_plan_fem_energies_many(
+            plan=room.plan, frame=room.frame, limits=room.limits, zones=room.zone_map(), layer_impedances=own,
+            wall_impedances=dict.fromkeys(Wall.all(), 2000.0), frequencies_hz=(10.0,), density_kg_m3=1.2,
+            sound_speed_m_s=343.0, candidates={"c": ({"s": Point(1.0, 2.0, 1.0)}, {"r": Point(3.0, 2.0, 1.0)})})
+    with pytest.raises(ValueError, match="房間殼裡沒有的圖層"):
+        fem_batch.solve_plan_fem_energies_many(
+            plan=room.plan, frame=room.frame, limits=room.limits, zones=room.zone_map(),
+            layer_impedances=own | {"ceiling.nowhere": 2000.0},
+            wall_impedances=dict.fromkeys(Wall.all(), 2000.0), frequencies_hz=(10.0,), density_kg_m3=1.2,
+            sound_speed_m_s=343.0, candidates={"c": ({"s": Point(1.0, 2.0, 1.0)}, {"r": Point(3.0, 2.0, 1.0)})})
+
+
+@pytest.mark.parametrize(("corners", "wall", "zones"), [
+    ({}, "ceiling", _grid((0.0, 3.0, 3.00006, 3.00012, 6.0), (0.0, 2.0, 2.00006, 2.00012, 4.0))),
+    ({"front_left": {"along_end_m": 0.4, "along_side_m": 1.6}}, "floor",
+     _grid((0.0, 0.39985, 0.4, 6.0), (0.0, 0.4001, 0.40011, 4.0))),
+], ids=["ceiling-grid", "floor-near-cut"])
+def test_zone_cells_thinner_than_a_weld_still_mesh(corners: dict[str, object], wall: str,
+                                                    zones: tuple[RectangleZone, ...]) -> None:
+    """Fable 審 #1470 再審修補第 1 點：界線只貼最近的一條、最多貼一個焊接距離時，一串相隔 0.06 mm 的界線
+    (焊接距離 0.1 mm) 會各自留下比焊接距離還窄的格子，有限元素網格焊接後邊界不再是一張乾淨的面，gmsh 拒絕
+    （PLC 自交）。界線改成可貼到兩個焊接距離內的錨點：窄格整格貼掉，網格照常建得出來。"""
+    from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
+
+    _, shell = _shell(_plan(**corners), {wall: zones})
+    generate_room_shell_mesh(shell, weld_m=WELD_M, max_frequency_hz=60.0, elements_per_wavelength=6,
+                             sound_speed_m_s=343.0, random_seed=1)

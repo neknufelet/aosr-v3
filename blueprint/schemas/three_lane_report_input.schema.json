@@ -300,6 +300,20 @@
           "minimum": 0,
           "title": "Resistance Pa S M",
           "type": "number"
+        },
+        "thickness_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "thickness_m（板厚，m；選填，只算進總深、不進聲學計算：薄板照壓力跳躍算，跟厚度無關；沒填當 0，舊檔照舊）",
+          "title": "Thickness M"
         }
       },
       "required": [
