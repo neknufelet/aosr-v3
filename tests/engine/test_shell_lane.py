@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import tracemalloc
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -27,12 +28,14 @@ from aosr.physics.late_energy import LateEnergyInputs, solve_late_energy_by_orde
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.room_paths import image_source_paths
 from aosr.physics.shell_geometric_lane import (
-    prepare_shell_acoustics, scattered_path_pressures, solve_shell_geometric_lane,
+    ShellAcoustics, prepare_shell_acoustics, scattered_path_pressures, solve_shell_early_lane,
+    solve_shell_geometric_lane,
 )
 from aosr.physics.shell_late_energy import (
     normalized_form_factors, shell_late_geometry, solve_shell_late_energy_by_order,
 )
 from aosr.physics.shell_paths import load_path_table, path_pressures, save_path_table, shell_path_table
+from aosr.physics.wall_surfaces import impedance_absorption_rows
 
 
 TEST_ROOM = Path(__file__).parent / "data" / "room_shell_test_room.3dm"
@@ -222,11 +225,17 @@ def test_scattering_of_a_layer_nobody_sees_does_not_move_the_room_average(settin
 
 
 def test_fully_absorbing_room_scattering_is_zero_like_the_box_lane(settings: RoomShellImportSettings) -> None:
-    """每一面阻抗都等於 ρc（完全不反射）：權重和為 0，跟長方體那一路一樣回 0，不是那個共同的散射值。"""
+    """每一面阻抗都等於 ρc（垂直入射完全不反射）：早期、晚期共用房間合成散射的那一種（``room``，三路報表）權重和為 0，
+    跟長方體那一路一樣回 0。逐面扣散射的那一種晚期照無規入射反射能量加權，斜入射照樣反射，回那個共同的 0.7。"""
     prepared = prepare_shell_acoustics(_shoebox_shell(), SOURCE, RECEIVER, settings, reflection_order_k=1)
+    matched = {k: RHO_C for k in IMPEDANCE}
     lane = solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C, rho_c_pa_s_per_m=RHO_C,
-                                      frequencies_hz=FREQUENCIES, impedance_by_layer={k: RHO_C for k in IMPEDANCE},
-                                      scattering_by_layer={k: 0.7 for k in IMPEDANCE})
+                                      frequencies_hz=FREQUENCIES, impedance_by_layer=matched,
+                                      scattering_by_layer={k: 0.7 for k in IMPEDANCE}, retention="room")
+    per_face = solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C,
+                                          rho_c_pa_s_per_m=RHO_C, frequencies_hz=FREQUENCIES,
+                                          impedance_by_layer=matched, scattering_by_layer={k: 0.7 for k in IMPEDANCE})
+    assert per_face.scattering == (0.7,) * len(FREQUENCIES)
     old = solve_geometric_lane(source_model=OMNI, room=Room(L, W, H), source=Point(*SOURCE),
                                receiver=Point(*RECEIVER), sound_speed_m_s=C, rho_c_pa_s_per_m=RHO_C,
                                frequencies_hz=FREQUENCIES, impedance_by_wall={k: RHO_C for k in IMPEDANCE},
@@ -384,9 +393,11 @@ def test_panel_back_stays_hidden_when_the_room_is_rotated(settings: RoomShellImp
     assert turned.hidden_area_m2 == pytest.approx(straight.hidden_area_m2, rel=1e-12)
 
 
-def test_reflections_are_kept_where_no_face_reflects_at_normal_incidence(settings: RoomShellImportSettings) -> None:
-    """#1319-2：六面阻抗都等於 ρc，房間合成散射是 0、晚期一點都不接；早期那邊就不准再照各面散射扣反射
-    （修前散射 0→1 反射能量 0.0108→0、晚期不變，能量憑空不見）。"""
+def test_scattering_off_faces_that_do_not_reflect_at_normal_incidence_goes_to_the_late_column(
+        settings: RoomShellImportSettings) -> None:
+    """#1319-2 要守的事：早期扣掉的反射不准憑空不見。六面阻抗都等於 ρc（垂直入射不反射、斜入射照樣反射），
+    散射 0→1：一階反射全部散掉，晚期那一欄照合成散射 1 整份接手（修前合成散射 0、晚期不變，能量憑空不見；
+    #1319-2 改成早期不扣，又讓反射跟著阻抗差 1e-6 整條出現或消失，見下一題）。"""
     prepared = prepare_shell_acoustics(_shoebox_shell(), SOURCE, RECEIVER, settings, reflection_order_k=1)
     lanes = [solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C,
                                         rho_c_pa_s_per_m=RHO_C, frequencies_hz=FREQUENCIES,
@@ -394,8 +405,93 @@ def test_reflections_are_kept_where_no_face_reflects_at_normal_incidence(setting
                                         scattering_by_layer={k: value for k in IMPEDANCE})
              for value in (0.0, 1.0)]
     assert min(lanes[0].reflected_energy) > 0.0
-    assert lanes[1].reflected_energy == lanes[0].reflected_energy
-    assert lanes[1].geometric_energy == lanes[0].geometric_energy
+    assert lanes[1].reflected_energy == (0.0,) * len(FREQUENCIES)
+    assert lanes[1].scattering == (1.0,) * len(FREQUENCIES)
+    assert all(after > before for before, after in zip(lanes[0].late_energy, lanes[1].late_energy, strict=True))
+
+
+@pytest.mark.parametrize("matched", ["every-face", "floor-only"])
+def test_scattering_handover_does_not_jump_when_the_impedance_crosses_rho_c(
+        settings: RoomShellImportSettings, matched: str) -> None:
+    """Astra 補審 #1480 第一輪第 4 條：只有地板散射 1，阻抗 413 與 413±1e-6 兩邊結果要連續。修前權重剛好是 0 的那一格
+    早期不扣，反射整條出現或消失（六面都 413：幾何能量 0.2065 對 0.1656；只有地板 413：0.0629 對 0.0551）。"""
+    prepared = prepare_shell_acoustics(_shoebox_shell(), SOURCE, RECEIVER, settings, reflection_order_k=1)
+
+    def lane(z: float) -> tuple[tuple[float, ...], ...]:
+        impedance = {k: z for k in IMPEDANCE} if matched == "every-face" else IMPEDANCE | {"floor": z}
+        result = solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C,
+                                            rho_c_pa_s_per_m=RHO_C, frequencies_hz=FREQUENCIES,
+                                            impedance_by_layer=impedance,
+                                            scattering_by_layer={k: 0.0 for k in IMPEDANCE} | {"floor": 1.0})
+        return result.reflected_energy, result.late_energy, result.geometric_energy
+
+    exact = lane(RHO_C)
+    for nearby in (lane(RHO_C + 1e-6), lane(RHO_C - 1e-6)):
+        for column, near in zip(exact, nearby, strict=True):
+            assert np.allclose(column, near, rtol=1e-6, atol=0.0)
+
+
+def test_late_column_weights_scattering_by_diffuse_reflected_energy(settings: RoomShellImportSettings) -> None:
+    """逐面扣散射時，晚期那一欄的合成散射照「晚期看得到的面積 × (1 − 無規入射吸音率)」加權——吸音率就是晚期那一欄
+    自己用的那一個。阻抗剛好是 ρc 的地板垂直入射不反射，在漫射場裡照樣反射一成左右，它的散射要算進去。"""
+    prepared = prepare_shell_acoustics(_shoebox_shell(), SOURCE, RECEIVER, settings, reflection_order_k=1)
+    impedance = IMPEDANCE | {"floor": RHO_C}
+    scattering = {"floor": 1.0, "ceiling": 0.5, "x0": 0.0, "xL": 0.2, "y0": 0.0, "yL": 0.3}
+    lane = solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C, rho_c_pa_s_per_m=RHO_C,
+                                      frequencies_hz=FREQUENCIES, impedance_by_layer=impedance,
+                                      scattering_by_layer=scattering)
+    alpha = impedance_absorption_rows({k: (complex(z),) * len(FREQUENCIES) for k, z in impedance.items()}, RHO_C)
+    areas = dict(zip(prepared.late.layers, prepared.late.layer_areas(), strict=True))
+    for index, value in enumerate(lane.scattering):
+        weights = {k: areas[k] * (1.0 - alpha[k][index]) for k in IMPEDANCE}
+        assert value == pytest.approx(sum(weights[k] * scattering[k] for k in IMPEDANCE) / sum(weights.values()),
+                                      rel=1e-12)
+    assert weights["floor"] > 0.0
+    early = solve_shell_early_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C, rho_c_pa_s_per_m=RHO_C,
+                                   frequencies_hz=FREQUENCIES, impedance_by_layer=impedance,
+                                   scattering_by_layer=scattering)
+    assert early.scattering == lane.scattering
+    assert early.reflected_energy == lane.reflected_energy
+
+
+def test_bare_wall_the_late_sampling_misses_still_scatters_its_reflection(settings: RoomShellImportSettings) -> None:
+    """Astra 補審 #1480 第一輪第 3 條：鏡像法路徑打到一塊裸牆，晚期取樣卻漏掉那一塊（Astra 的房是板背離牆 5 mm、
+    喇叭與座位 y=0.025 的夾縫；那種房晚期分格平衡要算好幾分鐘，這裡直接把那一塊在晚期的面積記成 0 重現同一件事）。
+    那一塊散射 0→1，打到它的那一條反射要散掉（修前不變）；它自己一個圖層、或跟整面牆同名，早期結果一樣
+    （修前改圖層名反射就消失）。"""
+    def room(name: str) -> RoomShell:
+        # y0 那面牆左下那一格（x<3、z<1.5）是一階 y0 反射點所在的那一塊。
+        triangles = tuple(
+            LayerTriangle(name, t.a, t.b, t.c)
+            if t.layer == "y0" and (t.a[0] + t.b[0] + t.c[0]) / 3 < 3.0 and (t.a[2] + t.b[2] + t.c[2]) / 3 < 1.5
+            else t for t in _box((0, 0, 0), (L, W, H), 2, inward=True))
+        return RoomShell("m", triangles, (), (), ())
+
+    def missed(prepared: ShellAcoustics, layer: str) -> ShellAcoustics:
+        late = prepared.late
+        cell = ((late.patch_layer == late.layers.index(layer)) & (late.centroids[:, 0] < 3.0)
+                & (late.centroids[:, 2] < 1.5))
+        return replace(prepared, late=replace(late, areas=np.where(cell, 0.0, late.areas)))
+
+    own = missed(prepare_shell_acoustics(room("Bare"), SOURCE, RECEIVER, settings, reflection_order_k=1), "Bare")
+    shared = missed(prepare_shell_acoustics(room("y0"), SOURCE, RECEIVER, settings, reflection_order_k=1), "y0")
+    assert dict(zip(own.late.layers, own.late.layer_areas(), strict=True))["Bare"] == 0.0
+    bare = own.faces.layers.index("Bare")
+    path = int(np.flatnonzero(own.paths.bounce_layer[:, 0] == bare)[0])
+
+    def pressures(prepared: ShellAcoustics, layer: str,
+                  value: float) -> np.ndarray[tuple[int, int], np.dtype[np.complex128]]:
+        return scattered_path_pressures(prepared=prepared, sound_speed_m_s=C, rho_c_pa_s_per_m=RHO_C,
+                                        frequencies_hz=FREQUENCIES, impedance_by_layer=IMPEDANCE | {"Bare": 1500.0},
+                                        scattering_by_layer={k: 0.1 for k in IMPEDANCE} | {layer: value})
+
+    assert np.all(np.abs(pressures(own, "Bare", 0.0)[path]) > 0.0)
+    assert np.all(pressures(own, "Bare", 1.0)[path] == 0.0)
+    assert np.allclose(pressures(own, "Bare", 0.5)[path], pressures(own, "Bare", 0.0)[path] * math.sqrt(0.5),
+                       rtol=1e-12, atol=0.0)
+    shared_path = int(np.flatnonzero(shared.paths.bounce_layer[:, 0] == shared.faces.layers.index("y0"))[0])
+    for value in (0.5, 1.0):
+        assert np.array_equal(pressures(own, "Bare", value)[path], pressures(shared, "y0", value)[shared_path])
 
 
 @pytest.mark.parametrize(("low", "high", "grid"), [(3.0, 3.1, 1), (2.75, 2.85, 2)], ids=["on-grid", "off-grid"])
@@ -423,20 +519,26 @@ def test_material_behind_a_sealed_partition_does_not_reach_the_seat(settings: Ro
     assert shell_late_geometry(_faces(_shoebox_shell(1), settings)).space_volume_m3 is None
 
 
-def test_one_face_that_does_not_reflect_at_normal_incidence_keeps_its_reflection(
+def test_one_face_that_does_not_reflect_at_normal_incidence_hands_its_scattering_to_the_late_column(
         settings: RoomShellImportSettings) -> None:
-    """審查第二輪第 5 條：只有天花板會反射（3000），其餘五面阻抗等於 ρc。地板在合成散射裡權重是 0，
-    它的散射一點都沒進晚期；地板散射 0→1，地板那一條斜入射反射不准因此不見（第一版 0.00392→0）。"""
+    """#1319-2 審查第二輪第 5 條那一間：只有天花板會反射（3000），其餘五面阻抗等於 ρc。地板散射 0→1：地板那一條
+    斜入射反射散掉，晚期那一欄的合成散射把地板算進去、接手那一份（第一版地板在合成散射裡權重是 0，反射不見、晚期
+    不接；#1319-2 改成早期不扣，地板散射 1 反射照樣留著）。"""
     prepared = prepare_shell_acoustics(_shoebox_shell(), SOURCE, RECEIVER, settings, reflection_order_k=1)
     impedance = {k: RHO_C for k in IMPEDANCE} | {"ceiling": 3000.0}
+    scattering = [{k: 0.0 for k in IMPEDANCE} | {"floor": value} for value in (0.0, 1.0)]
     pressures = [scattered_path_pressures(prepared=prepared, sound_speed_m_s=C, rho_c_pa_s_per_m=RHO_C,
                                           frequencies_hz=(250.0,), impedance_by_layer=impedance,
-                                          scattering_by_layer={k: 0.0 for k in IMPEDANCE} | {"floor": value})
-                 for value in (0.0, 1.0)]
+                                          scattering_by_layer=chosen) for chosen in scattering]
+    lanes = [solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C, rho_c_pa_s_per_m=RHO_C,
+                                        frequencies_hz=(250.0,), impedance_by_layer=impedance,
+                                        scattering_by_layer=chosen) for chosen in scattering]
     floor = prepared.faces.layers.index("floor")
     path = int(np.flatnonzero(prepared.paths.bounce_layer[:, 0] == floor)[0])
     assert abs(pressures[0][path, 0]) > 0.0
-    assert pressures[1][path, 0] == pressures[0][path, 0]
+    assert pressures[1][path, 0] == 0.0
+    assert lanes[0].scattering == (0.0,) and lanes[1].scattering[0] > 0.0
+    assert lanes[1].late_energy[0] > lanes[0].late_energy[0]
 
 
 def test_form_factors_that_cannot_balance_are_refused() -> None:
