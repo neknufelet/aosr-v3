@@ -16,6 +16,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Error, Page, Route, expect
 
+from tests.engine._input_step import in_step
 from tests.engine._input_page_steps import (close_results, fill_new_scheme, new_from_template, no_autosave, open_example_scheme, press_save, press_save_as, put_room_directly, set_room)
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 
@@ -50,7 +51,7 @@ def _empty_start(page: Page) -> None:
 
 
 def _zoom_overlaps(page: Page) -> list[list[str]]:
-    page.locator("#view-zoom-xz").click()
+    in_step(page, "#view-zoom-xz").click()  # 01 收起放大圖（老闆 12-01）；圖還在畫，打開來量
     return cast(list[list[str]], page.evaluate(OVERLAPS))
 
 
@@ -491,7 +492,6 @@ def test_opening_the_box_again_starts_with_an_empty_note(tmp_path: Path, browser
         expect(note).to_contain_text("沒有開新的：")
         page.locator("#new-scheme-cancel").click()
         expect(page.locator("#template-box")).to_be_hidden()
-        page.locator("#scheme-menu-button").click()
         page.locator("#choose-template").click()
         expect(page.locator("#template-box")).to_be_visible()
         expect(note).to_have_text("")
@@ -518,7 +518,6 @@ def test_a_refusal_during_a_successful_new_scheme_does_not_come_back_when_the_bo
         held[0].continue_()
         page.wait_for_function(f"openedId === 'first-a' && {UNLOCKED}")
         expect(note).to_have_text("")
-        page.locator("#scheme-menu-button").click()
         page.locator("#choose-template").click()
         expect(page.locator("#template-box")).to_be_visible()
         expect(note).to_have_text("")

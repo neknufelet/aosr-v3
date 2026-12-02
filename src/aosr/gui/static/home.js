@@ -39,7 +39,7 @@ function showOtherSchemes(shown) {
   $("other-schemes").hidden = !shown;
   $("open-other").setAttribute("aria-expanded", String(shown));
 }
-// 頂條那顆按鈕就是房間名字（#1264 IA01c 第二刀）：開一間新的、複製這一間、打開別間、刪掉這一間都在它底下。
+// 頂條那顆按鈕就是房間名字（#1264 IA01c 第二刀）：複製這一間、打開別間、刪掉這一間都在它底下；「開新房間」是旁邊自己一顆（12-01）。
 function renderSchemeName() {
   $("scheme-name").textContent = $("save-id").value;
   for (const id of ["copy-scheme", "delete-scheme"]) $(id).hidden = !openedId;

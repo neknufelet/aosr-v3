@@ -28,6 +28,8 @@ let previewedRequest = null;
 // 每按一次「讀這份方案的開跑選項」（含頁面開啟、從舊場次跳去重建）加一：換方案那一刻起，之前的預覽與還在路上的回覆都不算數
 // （#1188 第 1 條）。每一份預覽記它是哪一份方案、第幾次讀的（previewedFor）；開跑只認跟現在對得上的那一份。
 let planSeq = 0;
+// 建替身那一格現在是哪一份、哪一次讀出來的（loadSurrogatePlan 落地才記）。
+let surrogateFor = null;
 let previewedFor = null;
 // 伺服器最後一次說的整機忙碌（一跑代號或服務名）；建替身那一顆按鈕的停用要同時看它，不被建模狀態蓋掉。
 let machineBusy = null;
@@ -252,6 +254,10 @@ async function readPlan() {
   // 上一份排好還沒送的自動預覽、「原本的房間」那一格、右欄那張卡都是上一份的：一起收掉（審查 #1374）。
   clearTimeout(previewTimer);
   for (const id of [...PLAN_BLOCKS, "baseline-block"]) byId(id).hidden = true;
+  // 建替身那一格也是上一份的（預算、要不要換掉舊替身）：這一份的建模選項回來（loadSurrogatePlan）才再打開
+  // （Astra 補審 #1204-1：修前 /plan 先回來就看得到上一份的表單，按下去送這一份卻帶上一份的預算與 replace）。
+  byId("surrogate-build-form").hidden = true;
+  surrogateFor = null;
   showZoneCard(null);
   say("form-message", "");
   refreshStart();
@@ -483,6 +489,7 @@ async function loadSurrogatePlan(replace) {
   if (target !== schemeId || seq !== planSeq) return false;
   if (!reply.ok) { say("surrogate-message", `建不了替身：${errorText(reply)}`, true); return false; }
   const data = reply.body;
+  surrogateFor = {scheme: target, seq};
   byId("surrogate-build-form").hidden = false;
   byId("build-surrogate").dataset.replace = String(Boolean(replace || data.exists));
   surrogateDefaults = data.defaults;
@@ -505,6 +512,11 @@ async function loadSurrogatePlan(replace) {
 }
 
 async function buildSurrogate() {
+  // 表單是這一份、這一次讀出來的建模選項才送；換了方案、還在讀就不送。
+  if (!surrogateFor || surrogateFor.scheme !== schemeId || surrogateFor.seq !== planSeq) {
+    say("surrogate-message", "這份方案的建替身選項還沒讀到，等一下再按", true);
+    return;
+  }
   const body = {replace: byId("build-surrogate").dataset.replace === "true"};
   // 准用清單有固定材料時，建替身照開跑選項的起跑配置先核過才裝（#1082 段 2-8）。送表單上現在的那一份（#1128）：
   // 沒先按預覽、或預覽之後改過選項，也是開跑會用的這一組，不送預設、不送舊預覽。
@@ -632,7 +644,23 @@ function jobOwner(jobId) {
   return knownJobs.find(job => job.job_id === jobId)?.scheme_id || null;
 }
 
+// 換看另一跑或讀不到這一跑：上一跑的標題、進度與動作鈕先收掉，這一跑讀到了才照它自己的 actions 打開
+// （Astra 補審 #1284-1：乙讀不到時畫面還是甲、「接續」還能按，送出的卻是乙的接續）。
+const JOB_BUTTONS = ["job-stop", "job-resume", "job-endpoint", "job-rebuild", "job-adopt"];
+const JOB_PANELS = ["job-failures", "job-notes", "job-depths", "job-template-tries", "job-adopted", "job-endpoint-note",
+  "job-baseline-warning"];
+function clearJobView() {
+  const block = byId("job-block");
+  block.dataset.state = "";
+  block.dataset.shown = "";
+  byId("job-title").textContent = "這一跑";
+  for (const id of [...JOB_BUTTONS, ...JOB_PANELS]) byId(id).hidden = true;
+  byId("job-progress").replaceChildren();
+  byId("job-steps").replaceChildren();
+}
+
 function selectJob(jobId) {
+  if (byId("job-block").dataset.shown !== jobId) clearJobView();
   selectedJob = jobId;
   returnToJob = true;
   const jobScheme = jobOwner(jobId) || schemeId;
@@ -654,6 +682,7 @@ async function refreshJob() {
   if (job !== selectedJob) return;
   byId("job-block").hidden = false;
   if (!view.ok) {
+    clearJobView();
     say("job-state", `讀不到這一跑：${errorText(view)}`, true);
     if (!byId("back-to-input").hasAttribute("href")) linkToInput(jobOwner(job) || schemeId);
     return;
@@ -761,6 +790,7 @@ function showJob(job, detail, detailError) {
   // 狀態換了，上一個動作留下的話（例如「接續了。」）就過期了，不留著誤導。
   if (byId("job-block").dataset.state && byId("job-block").dataset.state !== `${job.job_id}:${job.state}`) say("job-message", "");
   byId("job-block").dataset.state = `${job.job_id}:${job.state}`;
+  byId("job-block").dataset.shown = job.job_id;
   byId("job-title").textContent = `這一跑：${job.scheme_id}（${job.job_id.slice(0, 8)}，開始 ${when(job.created_at)}）`;
   byId("job-state").textContent = job.state_text;
   byId("job-state").className = ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_interrupted"].includes(job.state) ? "notice" : "";
@@ -813,7 +843,15 @@ function showJob(job, detail, detailError) {
     el("pre", {text: step.log_tail.join("\n")}))));
 }
 
+// 畫面上的那一跑就是要送的那一跑才送；換看別跑、還沒讀到之前一律不送。
+function shownIsSelected() {
+  if (selectedJob && byId("job-block").dataset.shown === selectedJob) return true;
+  say("job-message", "這一跑還沒讀到，等畫面換好再按", true);
+  return false;
+}
+
 async function jobAction(action) {
+  if (!shownIsSelected()) return;
   say("job-message", "送出中…");
   const reply = await api(`/api/gradient/jobs/${selectedJob}/${action}`, {}, "job-message");
   if (!reply.ok) { say("job-message", errorText(reply), true); return; }
@@ -823,6 +861,7 @@ async function jobAction(action) {
 }
 
 async function adopt() {
+  if (!shownIsSelected()) return;
   say("job-message", "正在存成方案、開一般計算…");
   const reply = await api(`/api/gradient/runs/${selectedJob}/adopt`, {}, "job-message");
   if (!reply.ok) { say("job-message", errorText(reply), true); return; }
@@ -833,6 +872,9 @@ async function adopt() {
 async function rebuild() {
   const reply = await api(`/api/gradient/jobs/${selectedJob}`);
   if (!reply.ok) { say("job-message", errorText(reply), true); return; }
+  // 換方案的預算旗標要在這裡清：下面先把代號與選單都換成這一跑的方案，loadPlan 比選單跟代號就看不出換過，上一份打的
+  // 預算會原樣送去這一份（Astra 第六批補審第 3 條：甲填 999、從乙的舊工作按重建，送出的是 999）。
+  if (reply.body.scheme_id !== schemeId) budgetTyped = false;
   schemeId = reply.body.scheme_id;
   byId("scheme-pick").value = schemeId;
   // 這一份沒落地（讀不到，或等的時候人換到別份）就停在這裡：不拿別份方案去問「換掉舊替身」（#1188 第 1 條）。

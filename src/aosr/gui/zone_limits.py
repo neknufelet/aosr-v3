@@ -58,7 +58,8 @@ from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_design import DEFAULT_MODE, WHOLE_WALL_KEY, DesignSettings, ZoneDesign, ZoneMode
 from aosr.gui.zone_construction import (
-    Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick, mismatch_words,
+    Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick,
+    different_from_original, mismatch_words,
 )
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_room, too_small
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial
@@ -324,7 +325,7 @@ def _place_problems(room: Room, wall: str, entries: Sequence[Mapping[str, object
         found = zones.setdefault(key, [])
         if not (-EDGE_MERGE_TOL <= u[0] < u[1] <= width + EDGE_MERGE_TOL and -EDGE_MERGE_TOL <= v[0] < v[1] <= height + EDGE_MERGE_TOL):
             found.append(Problem(code="outside", level="red",
-                                 text=f"超出牆面：這一面現在寬 {width:g}、高 {height:g} 公尺（房間尺寸改過）；請改框或清掉這一面的切法"))
+                                 text=f"超出牆面（牆現在寬 {width:g}、高 {height:g} 公尺）"))
         elif too_small(box):
             found.append(Problem(code="too_small", level="red", text=f"太小：寬或高不到最小邊 {MIN_SIDE_M * 100:g} 公分"))
         for other in boxes:
@@ -718,6 +719,11 @@ class _ZoneCatalog:
                      material: ComparisonMaterial, setting: ZoneDesign | None,
                      lines: list[Problem]) -> ConstructionPick | None:
         recorded = setting.picked_entry if setting else None
+        if isinstance(material, MeasuredImpedance) and recorded is None and self.original_id:
+            # 實測表正常選上去不記選料代號：材料庫那一筆刪掉之後就認不出是選上去的。指了原方案、比得出跟原牆不同，
+            # 就是換過的，照方案裡存的底構造量深度（Astra 補審 #1285 第 2 條：修前降成提醒，超深的方案放行）。
+            comparison = different_from_original(self.original, room, wall, key, _zone_bounds(room, wall, entry), material)
+            return ConstructionPick(None, comparison) if comparison.state == "picked" else None
         if not isinstance(material, Assembly) and recorded is None:
             return None
         targets = self.required() if recorded else self.targets

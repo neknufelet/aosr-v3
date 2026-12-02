@@ -231,6 +231,12 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 .zone.zone-red rect,#elevation-frame.zone-red,#elevation-frame.wall-red{fill:var(--bad-t);stroke:var(--bad);stroke-width:3}
 .limit-lines p{margin:.15rem 0}
 .limit-red{color:var(--bad);font-weight:600}
+/* 超過限制收起來的那幾句（KKT 12-01：先講結果）：結論紅字，點開的明細用一般字重、淡一階 */
+#zone-limits-summary>p,#zone-page-blocked>p{margin:0}
+.limit-details{margin:4px 0 0;font-weight:400}
+.limit-details>summary{color:var(--soft);font-size:13px;font-weight:400;padding:2px 0}
+.limit-details ul{margin:4px 0 0;padding:0 0 0 14px;color:var(--soft);font-size:13px;line-height:1.55}
+.limit-details li{margin:2px 0}
 .limit-warn{color:var(--warn)}
 .limit-note{color:var(--soft)}
 .zone-thin{fill:none;stroke:var(--bad);stroke-width:3;stroke-dasharray:5 3}
@@ -459,7 +465,7 @@ body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-star
 body[data-input-start=empty] #empty-title{display:inline}
 /* 開頁的那道門（第二趟，審查第 5 條）："loading" 是還沒判定有沒有存過的方案，跟空畫面藏同一批；只多一行「讀取中…」。
    頂條「打開」旁邊與存檔那一句一起藏（5c 第二趟，審查第 1 條）：門關著時沒有方案開著，那兩句沒有東西可指。訊息列與頂條檢查那一句（#1265 單元 6 搬上頂條）照同一道門藏。 */
-body[data-input-start] :is(main>h1, main>section, #input-footer, #scheme-menu-button, #save-state, #check-state, .bar-actions, #nav-zones, #open-note, #messages){display:none}
+body[data-input-start] :is(main>h1, main>section, #input-footer, #scheme-menu-button, #choose-template, #save-state, #check-state, .bar-actions, #nav-zones, #open-note, #messages){display:none}
 #boot-note{display:none;max-width:44rem;margin:4rem auto 2rem;color:var(--soft)}
 body[data-input-start=loading] #boot-note{display:block}
 #boot-note.notice{color:var(--bad);font-weight:600}
@@ -517,8 +523,10 @@ body[data-step="03"] #scheme-section{display:none}
 .app-top #top-room-size{order:1;padding:0 16px 0 10px;color:var(--fix);white-space:nowrap}
 .app-top #top-room-size:empty{display:none}
 .app-top .top-scheme .bar-anchor{align-self:stretch}
-.app-top #scheme-menu-button{height:100%;background:none;border:0;border-left:1px solid var(--line-strong);padding:0 10px 0 16px;color:var(--ink);font-size:13px}
-.app-top #scheme-menu-button:hover:not(:disabled){color:var(--ink);box-shadow:none}
+/* 開新房間、房間名字（方案選單）：可以按的就有白框（老闆 12-01 找不到「開新房間」，房間名字看起來像字）。 */
+.app-top .top-scheme .bar-anchor{gap:8px}
+.app-top .top-scheme .top-new{margin:0}
+.app-top #scheme-menu-button{align-self:center;padding:3px 12px;font-size:13px}
 .app-top #scheme-menu,.app-top #template-box{top:100%;right:0;border-radius:0;box-shadow:none;border:1px solid var(--line-strong)}
 .app-top #empty-title{padding:0 16px;color:var(--fix)}
 /* 頁頂只剩「打開」沒成的那一句：不再是一整條帶底色的橫條。 */
@@ -618,10 +626,23 @@ body:not([data-step="01"]) #room-search-result{display:none}
 /* 01 初始材質（設計稿 IA01）：一框四列，▸ 打開換一筆；選中那一筆白底缺左上角。 */
 .initial-list{display:flex;flex-direction:column;border:1.5px solid var(--ctl-line);background:var(--ctl)}
 .app .initial-row{display:flex;justify-content:space-between;gap:12px;width:100%;border:0;background:none;padding:6px 12px;font-size:13px;text-align:left}
+.app .initial-row[data-picked=true]{box-shadow:inset 0 0 0 1px var(--ink)}
 .initial-now{color:var(--soft);text-align:right}
 .initial-pick{display:flex;flex-direction:column;padding:4px 0 4px 20px;background:var(--bg)}
 .app .initial-pick button{border:0;background:none;padding:5px 12px;font-size:13px;text-align:left}
 .app .initial-list>*+*{border-top:1px solid var(--line-strong)}
+/* 01 門窗就地改（12-01）：一個門窗一行（牆、種類、刪掉），下一行寬高與位置；最後一行加一個。 */
+.initial-openings{gap:8px;padding:8px 12px 10px 20px}
+.initial-opening{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 10px;font-size:13px}
+.initial-opening-size{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.initial-opening-size label{display:flex;flex-direction:column;align-items:stretch;gap:2px;min-width:0;max-width:none;font-size:12px;color:var(--soft);text-align:left}
+.app .initial-opening-size input{width:100%;min-width:0;max-width:none;padding:3px 6px}
+.initial-opening select{min-width:0}
+.initial-opening-add{display:flex;gap:8px;align-items:center;padding-top:8px;border-top:1px solid var(--line-strong)}
+.initial-opening-add select{flex:1 1 0;min-width:0}
+.app .initial-openings button{border:1.5px solid var(--ctl-line);background:var(--ctl);padding:4px 12px;white-space:nowrap;flex:none}
+#initial-openings-note{margin:0;font-size:12.5px}
+#initial-openings-note:empty{display:none}
 .app .initial-pick button[aria-pressed=true]{background:linear-gradient(135deg,var(--bg) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
 /* 01 喇叭（設計稿 IA01）：類型、擺法兩排，底下箱子正面與側面小圖。 */
 .speaker-sketch{display:flex;flex-direction:column;gap:8px;margin:0 0 10px}

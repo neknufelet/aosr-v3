@@ -3,7 +3,7 @@
 // 長度一律公尺，不在畫面換成公厘再換回來（來回換算會讓存回去的數字跟原本差末位）。
 
 const LAYER_SKIP = new Set(["kind"]);
-let current = null; // {entry, builtin, isNew}
+let current = null; // {entry, builtin, isNew, version}
 // 有一個存檔還在路上：這段時間打開別筆也不點亮「儲存」，一次只有一個存檔在路上。
 let saving = false;
 
@@ -420,7 +420,7 @@ function openEntry(row, isNew, scroll = true) {
   const entry = row.entry;
   const assembly = entry.kind === "fixed" && entry.material.kind === "assembly";
   const readonly = row.builtin;
-  current = {entry, builtin: row.builtin, isNew};
+  current = {entry, builtin: row.builtin, isNew, version: row.version ?? null};
   byId("editor-title").textContent = isNew ? `新材料：${entry.label}` : `${row.builtin ? "內建材料" : "我的材料"}：${entry.label}`;
   byId("editor-readonly").hidden = !row.builtin;
   const kindBlock = entry.kind === "optimizable" ? optimizableBlock(entry, readonly) : fixedBlock(entry, readonly);
@@ -510,6 +510,8 @@ async function save() {
   try { document = collect(); } catch (error) { say(error.message, "notice"); return; }
   const headers = {"Content-Type": "application/json"};
   if (current.isNew) headers["If-None-Match"] = "*";
+  // 打開時的版本帶回去：別的分頁先改過或刪掉了就被擋，不拿這裡的舊內容蓋回去、也不建回來（Astra 補審 #1257-5）。
+  else if (current.version) headers["If-Match"] = current.version;
   const target = current.isNew ? document.id : current.entry.id;
   // 回覆回來時編輯器還開著按下那一刻的這一筆，才把結果寫回編輯器；中途打開了別筆（或關掉了）就只更新清單，
   // 那一句寫在清單那一行並講是哪一筆——不換掉、也不講在人正在改的另一筆草稿上（#1188 第 2 條）。
@@ -537,6 +539,10 @@ async function save() {
       const row = listed ? listing.materials.find((item) => item.entry.id === reply.body.material_id) : null;
       const location = row ? "：" + revealSavedEntry(row.entry) : "";
       if (row) openEntry(row, false, false);
+      // 清單沒讀到：等回覆時從清單重開的是存檔前的舊內容，換成確定寫進去的這一份（Astra 補審 #1197-1：修前留著舊名字、
+      // 再按儲存把舊名字寫回去）；一路沒換過的編輯器本來就是這一份，只換版本。下一次存照剛存的版本核對。
+      else if (current !== opened) openEntry({entry: document, builtin: false, version: reply.body.version ?? null}, false, false);
+      else if (current && !current.isNew) current.version = reply.body.version ?? null;
       say(`已儲存「${document.label}」${location}`, "ok");
       byId("editor-message").scrollIntoView({block: "nearest"});
     } else {

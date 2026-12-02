@@ -103,11 +103,20 @@ function wallIsRed(wall) { return wallLimitLines(wall).some(line => line.level =
 function zoneCap(wall, key) { return zoneLimits?.caps?.[wall]?.[key] ?? null; }
 function limitsRedCount() { return zoneLimits?.red ?? 0; }
 
+// 「每一組都放不下」那一句（depth_no_group）後面逐組列為什麼，一長串（KKT 12-01：先講結果）：結論那一句照寫，
+// 逐組的收進「看每一種為什麼」。伺服器那一句不改（開跑擋的也是它）。
+function limitParts(line) {
+  const at = line.code === "depth_no_group" ? line.text.indexOf("：") : -1;
+  return at < 0 ? {head: line.text, rest: []} : {head: line.text.slice(0, at), rest: line.text.slice(at + 1).split("；")};
+}
 function limitLine(line, id) {
-  const item = document.createElement("p");
+  const {head, rest} = limitParts(line);
+  const item = document.createElement(rest.length ? "div" : "p");
   item.className = `limit-${line.level}`;
   if (id) item.id = id;
-  item.textContent = line.text;
+  if (!rest.length) { item.textContent = head; return item; }
+  const words = document.createElement("p"); words.textContent = head;
+  item.append(words, limitsDetails(rest, "看每一種為什麼"));
   return item;
 }
 function limitLinesBlock(lines, idPrefix) {
@@ -178,30 +187,54 @@ function refusalSpans() {
   }
   return spans;
 }
-// 右欄上方的總述（#1265 單元 3 之二收尾 K、第二趟 A：同一件事整欄只寫一次）。wall：第 2 段右欄現在列的那一面（沒列是 null）；
-// keys：那一面右欄列出來的區（代號，照號碼排）。那一面整面的判決寫在總述底下（limit-wall-<牆>-<i>），那一面紅的區每一條寫在
-// 那一區底下（limit-<牆>-<區>-<i>，wall_section.js）：總述不再抄，改說寫在哪裡。別面的照列（畫面上看不到）。
-// 那一面紅的區只要有一區沒列在右欄（判決還是上一版切法的），那一面各區的就照抄：寧可多寫一次，不藏掉。
+// 超過限制只講一次（KKT 12-01：同一件事左欄、主區、上下各講一遍，還夾著內部代號）：一行結論；哪幾處收在點開之後，
+// 同一面同一句的區併成一句、照畫面上的號碼與名字叫（不露 z2、auto1 這種代號）。那一面已經寫在各區底下的不再列。
+const LIMITS_RED_WORDS = "標紅的區超過限制，改好才能開始挑材料";
+function limitGroups(skip = () => false) {
+  const groups = new Map();
+  const add = (wall, text, name) => {
+    const at = `${wall}\u0000${text}`;
+    if (!groups.has(at)) groups.set(at, {wall, text, names: []});
+    if (name) groups.get(at).names.push(name);
+  };
+  for (const line of zoneLimits?.design ?? []) if (line.level === "red") add("", line.text, "");
+  for (const [wall, lines] of Object.entries(zoneLimits?.walls ?? {})) {
+    if (skip(wall, null)) continue;
+    for (const line of lines) if (line.level === "red") add(wall, limitParts(line).head, "");
+  }
+  for (const [wall, items] of Object.entries(zoneLimits?.zones ?? {})) {
+    const number = key => zoneLabels(wall).get(key)?.number ?? 0;
+    for (const [key, lines] of Object.entries(items).sort(([a], [b]) => number(a) - number(b))) {
+      if (skip(wall, key)) continue;
+      const label = key === "whole_wall" ? null : zoneLabels(wall).get(key);
+      const name = key === "whole_wall" ? "整面" : label ? `${label.numberText}「${label.name}」` : "一區";
+      for (const line of lines) if (line.level === "red") add(wall, limitParts(line).head, name);
+    }
+  }
+  return [...groups.values()].map(({wall, text, names}) =>
+    wall ? `${wallNames[wall]}${names.length ? " " + names.join("、") : ""}：${text}` : text);
+}
+function limitsDetails(lines, title = `看是哪幾處（${lines.length}）`) {
+  if (!lines.length) return null;
+  const details = document.createElement("details"); details.className = "limit-details";
+  const summary = document.createElement("summary"); summary.textContent = title;
+  const list = document.createElement("ul");
+  for (const text of lines) { const item = document.createElement("li"); item.textContent = text; list.append(item); }
+  details.append(summary, list);
+  return details;
+}
+// 右欄上方那一行：wall 是第 2 段右欄現在列的那一面（沒列是 null），keys 是那一面右欄列出來的區；那幾區的判決寫在各區底下
+// （wall_section.js），點開的清單就不再列它們。
 function limitsSummary(wall, keys) {
-  const line = document.createElement("p"); line.id = "zone-limits-summary";
+  const line = document.createElement("div"); line.id = "zone-limits-summary";
   if (!zoneLimits) { line.className = "note"; line.textContent = "還沒檢查限制"; return line; }
   if (zoneLimits.status !== "checked") { line.className = "notice"; line.textContent = `限制沒檢查成：${zoneLimits.message}`; return line; }
-  const red = limitsRedCount();
   // 都沒超過：右欄不寫（#1265 單元 6）。「檢查通過」只寫在頂條狀態旁（check_state.js），回 null 由呼叫的人略過。
-  if (!red) return null;
+  if (!limitsRedCount()) return null;
   line.className = "limit-red";
-  const spans = refusalSpans(), none = [0, 0];
-  const redKeys = Object.keys(zoneLimits.zones[wall] ?? {}).filter(key => zoneIsRed(wall, key));
-  const zoned = keys.filter(key => redKeys.includes(key));
-  const [wallFrom, wallTo] = spans.walls[wall] ?? none;
-  const [zoneFrom, zoneTo] = zoned.length === redKeys.length ? spans.zones[wall] ?? none : none;
-  const below = index => (index >= wallFrom && index < wallTo) || (index >= zoneFrom && index < zoneTo);
-  const whole = zoneLimits.refusals.filter((text, index) => index >= wallFrom && index < wallTo).length;
-  const inZones = zoneLimits.refusals.filter((text, index) => index >= zoneFrom && index < zoneTo).length;
-  const parts = [...zoneLimits.refusals.filter((text, index) => !below(index)),
-    ...(whole ? [`${wallNames[wall]}整面的 ${whole} 條寫在下面`] : []),
-    ...(inZones ? [`${zoned.map(key => zoneCalled(wall, key)).join("、")}的 ${inZones} 條寫在${zoned.length > 1 ? "各區" : "那一區"}底下`] : [])];
-  line.textContent = `有 ${red} 條超過限制（標紅的區），改好之前不能開始挑材料：${parts.join("；")}`;
+  const words = document.createElement("p"); words.textContent = LIMITS_RED_WORDS;
+  const shown = (at, key) => at === wall && (key === null || keys.includes(key));
+  line.append(words, ...[limitsDetails(limitGroups(shown))].filter(Boolean));
   return line;
 }
 window.refreshZoneLimits = refreshZoneLimits;

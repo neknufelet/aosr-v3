@@ -310,7 +310,7 @@ def test_limits_over_turn_the_top_bar_red_select_that_wall_and_jump_to_the_red_z
         zone = in_step(page, "#elevation [data-zone-id=u1v1]")
         expect(zone).to_have_class(re.compile(r"\bzone-red\b"))
         expect(zone).to_be_in_viewport()
-        expect(page.locator("#zone-limits-summary")).to_contain_text(f"有 {red} 條超過限制")
+        expect(page.locator("#zone-limits-summary")).to_contain_text("標紅的區超過限制")
         # 拿掉上限：限制那一半回到沒超過，頂條「檢查通過」，右欄那一句不在。
         _ceiling_cap(page, "")
         expect(check).to_have_attribute("data-kind", "ok")
@@ -353,4 +353,50 @@ def test_the_top_bar_does_not_keep_the_old_sentence_while_a_check_is_on_its_way(
         expect(check).to_have_attribute("data-kind", "pending")
         _let_go(page, "**/api/zone-limits", held)
         expect(check).to_have_attribute("data-kind", "ok")
+        _quiet_but_refused(watched)
+
+
+
+def _held_count(page: Page, held: list[Route], count: int, what: str) -> None:
+    """等攔下的請求累積到 count 個（最多約 10 秒）。"""
+    for _ in range(500):
+        if len(held) >= count:
+            return
+        page.wait_for_timeout(20)
+    raise AssertionError(f"{what}沒有出去（攔到 {len(held)} 個）")
+
+
+def test_an_autosave_check_of_the_old_form_coming_back_late_does_not_bring_back_the_old_sentence(tmp_path: Path, browser: Browser) -> None:
+    """自動存檔每秒那一次抄的是改好之前那一份（喇叭 x＝20，超出房間）：它的平面圖檢查晚回來、伺服器說沒過，頂條不准因為它
+    換回「座標超出房間」——表單已經改成 1.2，改定那一下的自動檢查才是最新那一次，頂條照它寫「檢查通過」（#1472、#1473 雲端紅的形狀）。
+    先後由考卷攔著排定：A 改成 20 的自動檢查、B 自動存檔抄 20 的那一次、C 改成 1.2 的自動檢查；B 在 C 出去之後才回來。"""
+    _room(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page)
+        check = page.locator("#check-state")
+        held: list[Route] = []
+        holding = {"on": True}  # 收尾時先關掉再放行、最後才解除攔截（#1307：放行一定在解除攔截之前），之後來的直接過
+        page.route("**/api/plan", lambda route: held.append(route) if holding["on"] else route.continue_())
+        _commit(page, "#speaker-left-x", "20")
+        _held_count(page, held, 2, "改成 20 的自動檢查與自動存檔那一次檢查")
+        held[0].continue_()
+        expect(check).to_have_text(PROBLEM)
+        _commit(page, "#speaker-left-x", "1.2")
+        _held_count(page, held, 3, "改成 1.2 的自動檢查")
+        # 攔下的三個照排定的先後：A、B 送的是 20，C 送的是 1.2（審查 #1495 第 4 條：不只靠先後推）。
+        assert [json.loads(cast(str, route.request.post_data))["speakers"]["left"]["x"] for route in held[:3]] == [20, 20, 1.2]
+        held[1].continue_()
+        # B 回來說沒過之後，自動存檔那一次要嘛收工（不再問），要嘛照舊那一份再問一次平面圖（第 4 個請求，攔在這裡）。
+        for _ in range(500):
+            if len(held) >= 4 or page.evaluate("autosaving === null"):
+                break
+            page.wait_for_timeout(20)
+        else:
+            raise AssertionError("自動存檔那一次放行之後約 10 秒既沒收工、也沒再問平面圖")
+        holding["on"] = False
+        _release(held[2:])
+        page.unroute("**/api/plan")
+        expect(check).to_have_attribute("data-kind", "ok")
+        expect(check).to_have_text("")
         _quiet_but_refused(watched)

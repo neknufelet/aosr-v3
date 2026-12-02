@@ -10,6 +10,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict
 
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
+from aosr.geometry.plan_zones import zone_of
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.furniture_scene import FurnitureLaneInputs
 from aosr.physics.plan_furniture import unblocked_paths
@@ -20,8 +21,8 @@ from aosr.physics.shell_paths import ShellPathTable, shell_path_table
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces, report_wall_name
 
 Vec3 = tuple[float, float, float]
-# 一個反彈點：（同一點連撞的幾面牆名，照牆的固定排列；那一點）。
-Bounce = tuple[tuple[str, ...], Vec3]
+# 一個反彈點：（同一點連撞的幾面，每一面是報表牆名與求解實際命中的分區，照牆的固定排列；那一點）。
+Bounce = tuple[tuple[tuple[str, str | None], ...], Vec3]
 
 
 class OutlineWall(BaseModel):
@@ -42,19 +43,21 @@ def _bounces(room: PlanRoom, paths: ShellPathTable, index: int) -> tuple[Bounce,
     「同一點」跟路徑表排牆名那一支同一個判法：差在外框最長邊的 64 個機器 ε 以內才算（房間殼兩次反射各自算交點，
     正好過交線時只差浮點捨入）。"""
     order = int(paths.order[index])
-    names = [report_wall_name(room, paths.layers[int(layer)]) for layer in paths.bounce_layer[index, :order]]
+    # 分區照求解命中的那個圖層帶過去，不拿反彈點回分區清單重猜：點正好在區界上時浮點進位會猜到隔壁或猜不到（#1454 回頭審）。
+    hits = [(report_wall_name(room, paths.layers[int(layer)]), zone_of(paths.layers[int(layer)]))
+            for layer in paths.bounce_layer[index, :order]]
     points = paths.bounce_points[index, :order]
     box = room.frame.room
     same_point_m = 64.0 * float(np.finfo(np.float64).eps) * max(box.Lx, box.Ly, box.Lz)
     out: list[Bounce] = []
-    group: list[str] = []
-    for position, name in enumerate(names):
+    group: list[tuple[str, str | None]] = []
+    for position, hit in enumerate(hits):
         if group and float(np.linalg.norm(points[position] - points[position - 1])) > same_point_m:
-            out.append((tuple(sorted(group, key=_FIXED_ORDER.index)), _point(points[position - 1])))
+            out.append((tuple(sorted(group, key=lambda item: _FIXED_ORDER.index(item[0]))), _point(points[position - 1])))
             group = []
-        group.append(name)
+        group.append(hit)
     if group:
-        out.append((tuple(sorted(group, key=_FIXED_ORDER.index)), _point(points[order - 1])))
+        out.append((tuple(sorted(group, key=lambda item: _FIXED_ORDER.index(item[0]))), _point(points[order - 1])))
     return tuple(out)
 
 

@@ -2,8 +2,8 @@
 出現在哪、「為什麼」點得開；沒命中時都沒有。
 
 第三階段頁照現有那一檔的做法：開服務那一層是假的（不真跑搜尋），輪詢用瀏覽器假時鐘快轉。改善表走正式網頁行程
-（``real_server``）：設計是第 2 支瀏覽器考卷那一份真算的結果（後牆整面是這類構造，同一次 pytest 只算一次），按「算原牆基準」
-讓正式行程自己真算基準。截圖存 ``AOSR_SHOTS``（有給才存）。
+（``real_server``）：設計是第 2 支瀏覽器考卷那一份真算的結果（後牆整面是這類構造，同一次 pytest 只算一次），結果頁打開
+自己開原牆（沒有按鈕），讓正式行程自己真算基準。截圖存 ``AOSR_SHOTS``（有給才存）。
 """
 from __future__ import annotations
 
@@ -135,9 +135,9 @@ def test_the_improvement_table_gets_the_block_above_it_and_tags_five_rows_and_th
         page = watched.page
         page.goto(f"{base}/results/{HIT_RUN}", wait_until="domcontentloaded")
         expect(page.locator("#zone-result")).to_be_visible(timeout=READ_BACK_MS)
-        expect(page.locator("#zone-state")).to_contain_text("原牆基準還沒算")
-        assert page.locator("#zone-result .ref-note, #zone-result .ref-tag").count() == 0  # 還沒有改善表：這一節沒有說明
-        page.locator("#zone-baseline-start").click()
+        # 原牆自動算（KKT 12-01）：頁面自己開，沒有按鈕；還沒有改善表時這一節沒有說明。
+        expect(page.locator("#baseline-say")).to_have_text("原牆計算中", timeout=READ_BACK_MS)
+        assert page.locator("#zone-result .ref-note, #zone-result .ref-tag").count() == 0
         expect(page.locator("#zone-improvement tr.zone-total")).to_be_visible(timeout=600_000)
         reply = json.loads(httpx.get(f"{base}/api/results/{HIT_RUN}/zones", trust_env=False, timeout=120).text)
         assert reply["improvement"]["reference_only"] == {

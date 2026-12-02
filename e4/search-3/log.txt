@@ -1,3 +1,0 @@
-Transforming over 1000 vertices to C_CONTIGUOUS.
-Transforming over 1000 elements to C_CONTIGUOUS.
-E1202 15:36:15.167033 3515118 cuda_timer.cc:87] Delay kernel timed out: measured time has sub-optimal accuracy. There may be a missing warmup execution, please investigate in Nsight Systems.

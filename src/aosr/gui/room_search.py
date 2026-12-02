@@ -14,6 +14,7 @@ import json
 import math
 from pathlib import Path
 
+from aosr.gui.input_setup import default_speaker_setup
 from aosr.gui.params_view import advanced_default, advanced_number
 from aosr.gui.search_best import _stage_one_frequency
 from aosr.gui.wall_words import front_wall_guess
@@ -72,8 +73,6 @@ def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) 
     """01 的房型範圍 → 第一階段搜尋設定（還沒驗；開跑時照開始擺位搜尋頁同一支驗）。"""
     room_range = _room_range(body)
     assert isinstance(body, dict)
-    if scheme.speaker_setup is None:
-        raise RoomSearchRefused("先選喇叭（書架或落地）：搜房型要知道箱子多大、喇叭多高")
     room = scheme.scene.room_m
     largest = {edge: _high(room_range.get(edge), getattr(room, edge)) for edge in EDGES}
     front = front_wall_guess(scheme)
@@ -106,16 +105,24 @@ def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) 
 
 def stage_one_snapshot(scheme: Scheme) -> Scheme:
     """開跑那一份方案快照照第一階段的前提改：聲源當全向、家具與天雲拿掉（設計稿 01：第一階段有限元素不含家具，
-    家具、天雲到 02 才進來）、六面牆一律同一個頻率無關阻抗（進階參數幾倍 ρc，用方案自己的密度與聲速；老闆 11-30 選 B：
+    家具、天雲到 02 才進來）、六面牆與斜牆一律同一個頻率無關阻抗（進階參數幾倍 ρc，用方案自己的密度與聲速；老闆 11-30 選 B：
     第一階段只比房型，01 的初始材質到第二、三階段才用）。存著的方案不動；其餘前提（主位加六方向）照搜尋那一道檢查講。"""
     if scheme.speaker_setup is not None and scheme.speaker_setup.mount == "desk":
         raise RoomSearchRefused("搜房型只收書架腳架或落地，不收桌面")
     document = scheme.model_dump(mode="json") | {"source_model": "omnidirectional", "furniture": None}
+    # 01 只放空間（老闆 12-01：喇叭在 02 設）：還沒設喇叭就照 02 勾喇叭設定的同一組補代表書架、放腳架，不叫人去設看不到的格子
+    # （Astra 審 01 只放空間第 1 條）。
+    if scheme.speaker_setup is None:
+        document["speaker_setup"] = default_speaker_setup()
     scene = scheme.scene
     impedance = advanced_number("room_search.wall_rho_c_multiple") * scene.density_kg_m3 * scene.sound_speed_m_s
     walls = ("floor", "ceiling", "x0", "xL", "y0", "yL")
     document["scene"] = {key: value for key, value in document["scene"].items() if key != "surface_zones_by_wall"} | {
         "impedance_pa_s_per_m_by_wall": dict.fromkeys(walls, impedance)}
+    plan = document["scene"].get("plan")
+    if isinstance(plan, dict):
+        # 斜牆也照六面同一個阻抗（老闆 11-30 選 B）：01 給斜牆的初始材質到第二、三階段才用。
+        document["scene"]["plan"] = {key: value for key, value in plan.items() if key != "corner_materials"}
     return Scheme.model_validate(document)
 
 

@@ -340,6 +340,16 @@ def _depth_along_facing(yaw_deg: float, facing: tuple[float, float]) -> float:
     return depth[0] * facing[0] + depth[1] * facing[1]
 
 
+def cloud_tilt_stored(yaw_deg: float, facing: tuple[float, float], tilt_deg: float) -> float:
+    """搜尋設定那一格的傾角（相對聆聽方向講）換成方案存的 tilt_deg（天雲本地轉角）。
+
+    02 固定角度與搜尋共用這一條，兩邊的正方向才一樣（Astra 審包三＋四第 5 條）；反過來換是同一個式子（along 只會是 ±1）。"""
+    along = _depth_along_facing(yaw_deg, facing)
+    if along == 0.0:
+        raise ValueError("天雲的深度方向跟聆聽方向垂直，定不出前後傾角")
+    return -tilt_deg * along + 0.0
+
+
 def cloud_tilt_pose(depth_m: float, height_m: float, bottom_z_m: float, tilt_deg: float,
                     new_tilt_deg: float) -> float:
     """換傾角時天雲底面中心的新高度：最高點留在原本的高度，傾斜那一端往下垂（主對話定的掛法）。
@@ -407,10 +417,7 @@ def to_scheme(project: Scheme, placement: Placement, scheme_id: str, *, cloud_fo
             assert isinstance(item.placement, RoomPlacement)  # 方案驗證已保證天雲用房間座標。
             z = item.placement.bottom_center_m[2]
             if placement.cloud_tilt_deg is not None:
-                along = _depth_along_facing(item.placement.yaw_deg, placement.facing)
-                if along == 0.0:
-                    raise ValueError("天雲的深度方向跟聆聽方向垂直，定不出前後傾角")
-                tilt = -placement.cloud_tilt_deg * along + 0.0
+                tilt = cloud_tilt_stored(item.placement.yaw_deg, placement.facing, placement.cloud_tilt_deg)
                 z = cloud_tilt_pose(item.depth_m, item.height_m, z, item.placement.tilt_deg, tilt)
                 document["placement"]["tilt_deg"] = tilt
             document["placement"]["bottom_center_m"] = (x, y, z)

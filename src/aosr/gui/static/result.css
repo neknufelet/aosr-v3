@@ -101,6 +101,8 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-label,.rs-note{color:var(--faint);font-size:13px}
 .rs-value{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 6px !important}
 .rs-number{font-size:26px;line-height:1.25;font-variant-numeric:tabular-nums}
+.rs-before{font-size:18px;line-height:1.25;color:var(--soft);font-variant-numeric:tabular-nums}
+.rs-arrow{color:var(--faint);font-size:16px}
 .rs-note{color:var(--soft)}
 .rs-tag{display:inline-block;border:1px solid var(--line-strong);color:var(--soft);font-size:12px;line-height:1;padding:4px 6px;font-variant-numeric:tabular-nums}
 .rs-baseline[data-state="done"] p{color:var(--faint)}
@@ -163,7 +165,6 @@ td[data-verdict="within_range"]{color:var(--good)}
 #build-list td:last-child,#build-list th:last-child{text-align:right;white-space:nowrap}
 .rs-all{margin:0;padding:14px 32px;border-bottom:1px solid var(--line)}
 .app .rs-all .rs-deeper{font-size:14px}
-.rs-layer{display:inline-block;background:var(--ctl);color:var(--soft);font-size:12px;padding:1px 6px;margin-right:8px}
 #result-more{padding:8px 32px 18px;border-bottom:1px solid var(--line)}
 .rs-more-head{margin:0 0 .4rem}
 .app .rs-link{box-shadow:none !important;background:none;border:0;color:var(--fix);text-decoration:underline;text-underline-offset:3px;padding:0;cursor:pointer}

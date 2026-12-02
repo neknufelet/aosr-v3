@@ -28,7 +28,7 @@ def test_the_saved_example_opens_to_the_same_form_as_a_new_scheme_from_the_empty
         new_from_template(page, "made-here", template or "reference")
         old, old_defaults = page.evaluate(STATE)
         assert old["scheme_id"] == "made-here"
-        stored = open_example_scheme(page, base, tmp_path, NAME, template=template)
+        stored = open_example_scheme(page, base, tmp_path, NAME, template=template, new_room=template is None)
         new, new_defaults = page.evaluate(STATE)
         assert new["scheme_id"] == stored["scheme_id"] == NAME
         assert {key: value for key, value in new.items() if key != "scheme_id"} == \

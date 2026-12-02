@@ -22,9 +22,8 @@
 #ss-plan .room-small{fill:none;stroke:var(--soft);stroke-width:1;stroke-dasharray:6 4}
 #ss-plan .front{stroke:var(--ink);stroke-width:4}
 #ss-plan .axis{stroke:var(--soft);stroke-width:1;stroke-dasharray:8 3 2 3}
-#ss-plan .range{fill:none;stroke:var(--ink);stroke-width:1.5}
-#ss-plan .range.mirror{stroke-dasharray:5 4}
-#ss-plan .seat-range{stroke:var(--ink);stroke-width:5}
+#ss-plan .range{fill:none;stroke:var(--soft);stroke-width:1;stroke-dasharray:5 4}
+#ss-plan .range.mirror{stroke-dasharray:2 4}
 #ss-plan .seat{fill:none;stroke:var(--ink);stroke-width:1.5}
 #ss-plan .keep-out{fill:url(#hatch);stroke:var(--soft);stroke-width:1;fill-opacity:1}
 #ss-plan .area{fill:none;stroke:var(--soft);stroke-width:1;stroke-dasharray:4 3}
@@ -70,7 +69,6 @@ body.app{display:flex;flex-direction:column;min-height:100vh}
 .app .ss-views #add-keep-out{padding:6px 16px;font-size:13px}
 #ss-plan{background:none;border:0}
 #ss-plan .room{stroke:var(--ink);stroke-width:2}
-.ss-panel .l2,.ss-main .l2{font-size:12px;color:var(--ink);background:#55585e;padding:1px 7px;margin-right:8px;letter-spacing:.04em}
 .app .ss-panel details#more{border:1.5px dashed var(--faint);margin:6px 0 0;background:none}
 .app .ss-panel details#more>summary{background:none;padding:12px 14px;font-size:13.5px;color:var(--soft)}
 .ss-more{padding:4px 14px 14px;border-top:1px solid var(--line)}
@@ -101,7 +99,7 @@ body.app{display:flex;flex-direction:column;min-height:100vh}
 #ss-plan .dim{fill:var(--soft);font-size:12px}
 #ss-plan .remove{fill:var(--soft);font-size:15px;cursor:pointer}
 #ss-plan .remove:hover{fill:var(--ink)}
-#ss-plan .seat-range{stroke-width:6;stroke:var(--soft)}
+#ss-plan .dim-line{stroke:var(--soft);stroke-width:1}
 .ss-cloud{margin-top:18px;padding-top:4px;border-top:1px solid var(--line-strong)}
 .ss-cloud .ss-group{border-top:0;margin-top:10px}
 .ss-switch{display:flex;align-items:center;gap:12px;margin:6px 0 12px;font-size:14px}
@@ -159,3 +157,25 @@ body:has(#form-block[hidden]) #budget-box{visibility:hidden}   /* 表單還沒�
 #room-3d{display:block;width:100%;height:560px;cursor:grab;touch-action:none}
 #room-3d[hidden],#ss-plan[hidden]{display:none}
 .app .ss-views #add-keep-out[hidden]{display:none}
+/* 老闆 12-01：喇叭和座位整組搬到 02（灰稿 02）：類型兩顆、三個距離與耳高攤在右欄，其他收「進階」。 */
+#form-block>.ss-group:first-of-type{border-top:0;margin-top:4px;padding-top:0}
+.ss-kind{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 10px}
+.ss-kind .seg[hidden]{display:none}
+.app .ss-kind .seg>button{padding:5px 16px;font-size:13px}
+.ss-span-grid{display:grid;grid-template-columns:6.5em minmax(0,1fr) auto minmax(0,1fr) auto;gap:10px;align-items:center;font-size:13px;margin-bottom:4px}
+.ss-span-grid[hidden]{display:none}
+.ss-span-grid label{color:var(--soft);margin:0;white-space:nowrap}
+.ss-span-grid input{width:100%;min-width:0;text-align:right;padding:8px 12px}
+.ss-span-grid span{color:var(--faint)}
+.ss-span-grid input.one{grid-column:2}
+.ss-sub{font-size:12px;color:var(--faint);margin:10px 0 6px}
+.ss-sub[hidden]{display:none}
+.ss-span-grid .u.wide{grid-column:3/-1}
+.app .ss-span-grid input[aria-invalid=true]{border-color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)}
+#range-message{color:var(--bad)}
+#ss-plan .now{fill:var(--sunk);stroke:var(--ink);stroke-width:1.5}
+#ss-plan .now[data-drag]{cursor:move}
+#ss-plan .around{fill:none;stroke:var(--ink);stroke-width:1}
+#ss-plan .around.out{stroke:var(--bad);fill:var(--bad)}
+#around-message{color:var(--bad)}
+#ss-plan .dim{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}

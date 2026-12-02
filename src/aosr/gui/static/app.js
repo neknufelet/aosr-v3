@@ -63,11 +63,13 @@ function errorText(error) {
 function problemLines(problems) {
   return (problems || []).map((problem) => problem.text).join("\n");
 }
+// 公尺的格子按上下鍵一次走 0.1 m（KKT 12-01），直接打兩位小數照收；其他單位（阻抗、散射、層厚、實測表）照舊 any。
+const METRE_FIELD = /^(room-L[xyz]|(speaker|receiver)-.+-[xyz]|cabinet-.+|furniture-.+_m|furniture-cloud-[xyz])$/s;  // s：代號裡有分行字也比得到
 function numberField(id, label, value) {
   const wrap = document.createElement("label");
   wrap.textContent = label;
   const input = document.createElement("input");
-  input.id = id; input.type = "number"; input.step = "any";
+  input.id = id; input.type = "number"; input.step = METRE_FIELD.test(id) ? "0.1" : "any";
   const shown = inputValues[id];
   input.value = shown?.value === value ? shown.text : value;
   input.dataset.originalValue = JSON.stringify(value);
@@ -332,6 +334,8 @@ function collectInputSetup() {
 }
 async function updateInputPreview() {
   if (inputBusy) return;
+  await afterRoomResize();
+  if (inputBusy) return;
   requireInputMatch(true);
   const asked = ++previewAsked;
   const sentScheme = scheme;
@@ -494,8 +498,18 @@ async function editInput(actionName, value, wall, held = false) {
   await refreshPlan();
   return true;
 }
+// 房間尺寸改定時（room_range.js 的 committed）先發 input（這兩支聽它）、緊接著發 change（elevation.js 的 resizeRoom 才開始縮分區）：
+// 先讓那一下發完，分區還在縮就等縮完再問。拿新房間配舊分區去問，回來一句過時的「座標超出牆面範圍」寫進訊息列，縮完那一次
+// 問好了也不會把它擦掉（KKT 12-01 截圖頁底那一行）。
+async function afterRoomResize() {
+  await null;
+  const resize = window.pendingRoomResize?.();
+  if (resize) { try { await resize; } catch { /* 縮放自己講失敗 */ } }
+}
 async function updateMultiples() {
   const asked = ++multiplesAsked;
+  await afterRoomResize();
+  if (asked !== multiplesAsked) return;
   const walls = formWalls().filter(name => wallMaterial(name).kind === "constant_impedance" && !measuredDrafts[name]);
   const sent = Object.fromEntries(walls.map((name) => [name, $(`wall-${name}`).value]));
   const checked = await api("/api/validate", "POST", collect());
@@ -567,7 +581,10 @@ function followRoomResize(event) {
   for (const point of points) {
     const id = `receiver-${point.receiver_id}-${axis}`, value = numericInput(id);
     if (!Number.isFinite(value)) continue;
-    set(id, point.role === "surrounding" ? exact(value + shift) : moved(value));
+    // 周圍點平移後跑出新房間（例：主位放得下不動、上方那一點高過新天花板）就收到牆面上：01 看不到座位格子（老闆 12-01：座位在 02 設），
+    // 留在外面存檔會被擋、也沒地方改（Astra 審 01 只放空間第 2 條）。原本就在舊房間外面的照樣不動。
+    const kept = (next) => value < 0 || value > before ? next : Math.min(Math.max(next, 0), after);
+    set(id, point.role === "surrounding" ? kept(exact(value + shift)) : moved(value));
   }
   if (seatFollowed) seatFollowed = followedSeats(fieldSeats(), seatFollowed);
   // 程式自己挪的格子不發 input：改動號碼在這裡加一，自動存檔才會把挪過的喇叭與座位一起存（審查 #1443 第 3 條）。
@@ -700,6 +717,9 @@ async function runAutosave(leaving = false) {
           skip.add(target); target = nextFreeName(from, skip);
         }
       }
+      // 沒過的是抄下來那一份；那之後表單又改過（autosavePlanCheck 沒再問，planProblems 可能是更早那一次的原因）：
+      // 不記「沒存成」、不寫舊原因，下一秒照現在這一份再試（審查 #1495 第 1 條）。
+      if (!stored && autosaveMark() !== mark) return;
       if (!stored) { autosaveStuck = planProblems || "圖面檢查沒過"; stuckAt = mark; return; }
       // 方案存好、每一區的做法沒存成（storeScheme 已經在訊息列講了原因）：照「沒存成」算，不每秒重送。
       autosaveStuck = zoneDesignSaved ? "" : $("messages").textContent || "每一區的做法沒存成";
@@ -742,7 +762,7 @@ async function storeScheme(quiet = false) {
   const headers = openedId === null || openedId !== document.scheme_id ? {"If-None-Match": "*"} : {};
   // 圖面檢查連不上也算沒過（#1265 單元 6 第二趟發現 4）：原因寫進訊息列，一樣回 null。
   let passed;
-  try { passed = quiet ? await autosavePlanCheck(document) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
+  try { passed = quiet ? await autosavePlanCheck(taken) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
   if (!passed) return null;
   const saved = await api(`/api/schemes/${encodeURIComponent(document.scheme_id)}`, "PUT", document, headers);
   if (taken.samePage()) {
@@ -906,7 +926,7 @@ async function newSchemeSteps(name, template, label) {
   // 要範本、存檔、重讀清單、打開一路鎖著（審查第 4 條）：中間不留空窗給第二下「開一份新的」「打開」「儲存」「另存」「計算」。
   const opened = await holdInput(async () => {
     try {
-      const example = await api(`/api/example?template=${encodeURIComponent(template)}`);
+      const example = await api(`/api/example?template=${encodeURIComponent(template)}${template === "reference" ? "&new=1" : ""}`);
       await api(`/api/schemes/${encodeURIComponent(name)}`, "PUT", {...example.scheme, scheme_id: name}, {"If-None-Match": "*"});
     } catch (error) { problem = errorText(error); return false; }
     stored = true;
@@ -974,7 +994,7 @@ function markInputReady() {
 async function storeSchemeAs(name, quiet = false) {
   // 先抄、後等：存成新名字的是那一刻表單上那一份（#1187）。
   const taken = pressedCopy(name);
-  if (!await (quiet ? autosavePlanCheck(taken.document) : refreshPlan(taken.document))) return null;
+  if (!await (quiet ? autosavePlanCheck(taken) : refreshPlan(taken.document))) return null;
   // 方案代號欄只顯示現在開著哪一份：伺服器存好了才換成新名字，存失敗就維持原樣。
   const saved = await api(`/api/schemes/${encodeURIComponent(name)}`, "PUT",
     {...taken.document, scheme_id: name}, {"If-None-Match": "*"});
@@ -1479,11 +1499,14 @@ let planSeq = 0;
 // 自動存檔存之前的那一次平面圖檢查：只問伺服器收不收，不動畫面（不換頂條判決的序號、不重問限制、不重畫平面圖、不寫訊息列）。
 // 畫面上的判決由改定那一下的自動檢查（refreshPlan）負責；自動存檔要是也走那一條，會把使用者那一次檢查作廢、
 // 重畫正在打字的那一格（雲端 verify 三跑看到的）。沒過才照一般那一條畫出來講原因（同一份沒再改就不再問，見 runAutosave）。
-async function autosavePlanCheck(document) {
+// 照一般那一條＝問表單現況、晚到就丟（不帶 sent）。抄下來之後表單又改過、或換了方案（taken 是 pressedCopy 那一份）：這一份的
+// 「沒過」已經不是畫面上那一份的事，改定那一下自己檢查、自己寫頂條，這裡不再問——照抄的那一份再問一次會搶走最新那一把
+// 序號，改好之後頂條又換回舊的紅字（#1472、#1473 雲端紅：喇叭 x 從 20 改回 1.2，頂條留著「座標超出房間」）。
+async function autosavePlanCheck(taken) {
   const {response} = await reply(fetch("/api/plan", {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(document)}));
+    body: JSON.stringify(taken.document)}));
   if (response.ok) return true;
-  await refreshPlan(document, true);
+  if (taken.sameEdits() && taken.samePage()) await refreshPlan(undefined, true);
   return false;
 }
 async function refreshPlan(sent, auto = false) {
@@ -1752,8 +1775,17 @@ async function openStartScheme() {
   // 一份都沒打開：每一份的原因都寫在卡片上（quiet：「打開」旁邊本來就沒寫）。
   enterEmptyStart(null, unopened, missing);
 }
+// 別頁頂列的「開新房間」帶 ?new 過來：開好最近那一份之後直接打開範本那一塊（空畫面卡片上本來就是那一塊），網址不留 ?new。
+function openNewRoomFromLink() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("new")) return;
+  url.searchParams.delete("new");
+  history.replaceState(history.state, "", url);
+  if (!document.body.dataset.inputStart) $("choose-template").click();
+}
 window.addEventListener("DOMContentLoaded", () => action(async () => {
   try { await bootInputPage(); } catch (error) { say(errorText(error), "notice"); }
+  openNewRoomFromLink();
   // 開頁沒走到判定（範例、預設值讀不到，或表單換不上去）：門不開，訊息列藏在門後，原因改寫在「讀取中…」那一行。
   if (document.body.dataset.inputStart !== "loading") return;
   $("boot-note").textContent = `這一頁沒有讀完：${$("messages").textContent}；先確認本機的網頁伺服器開著，再重新整理這一頁。`;

@@ -591,6 +591,9 @@ def _turned_down_while_another_scheme_finishes_opening(tmp_path: Path, browser: 
             page.goto(base)
             _ol_opened(page, "s-main")
             page.wait_for_load_state("networkidle")
+            # 考的是拿鎖存檔那一次的圖面檢查晚回來；背景那一秒的自動存檔要是正好落在改房長之後、拿鎖之前，會先搶到攔下的
+            # 那一次（拿鎖的存檔等它做完），它沒過再問的那一次又被攔在「打開」那一條，整頁卡著等 30 秒（#1473 雲端 shard-e）。
+            no_autosave(page)
             attack["on"] = True
             page.evaluate(f'() => {{ activeRuns = [{{run_id: "{_RUN_ID}", scheme_id: "s-other", status: "running", display_text: "計算中"}}]; }}')
             open_other_schemes(page)

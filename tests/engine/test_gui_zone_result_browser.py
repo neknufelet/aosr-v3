@@ -1,7 +1,8 @@
 """#1092 分區結果頁走正式網頁行程（貼棉那一區要雙精度讀回，pytest 本身不開雙精度，見 tests/engine/conftest.py）。
 
-一題真瀏覽器走完整條路：打開設計的結果頁先看到逐區表、原牆基準還沒算、而且沒有任何計算被開；按「算原牆基準」，
-正式網頁行程自己開正式計算（真算，不替身）；算完這一節自己換成改善多少，數字等於拿兩份結果檔獨立算的那一份。
+一題真瀏覽器走完整條路：查附表（GET）不開算；打開設計的結果頁先看到逐區表，原牆沒有可比的那一份，頁面自己開一次
+（原牆自動算，KKT 12-01，沒有按鈕），正式網頁行程開正式計算（真算，不替身），第一層原牆那一行只寫「原牆計算中」；
+算完這一節自己換成改善多少，數字等於拿兩份結果檔獨立算的那一份，第一層每一格寫「原牆 → 改後」。
 算好之後再改檔走過其餘狀態：較舊的紀錄不蓋掉最新的、基準方案對不上、基準或設計在正式讀回被拒收、舊版物理、讀不出、沒算完。
 另一題只打入口：整面一區的結果沒有這一節、舊版物理的設計不給開、原方案切線劃過設計的一區照實拒收、原方案不在了、
 設計設定讀壞了都照講。
@@ -53,9 +54,8 @@ def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvem
     _put(tmp_path, DESIGN_RUN, design_text)
     with real_server(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        # 冷的網頁行程第一次讀回這一份要編譯重評（本機 16.7 秒、熱的 7.4 秒；雲端搶核時超過導覽等網路靜下來的 30 秒，
-        # 11-11 shard-c 紅過）：導覽只等頁面本身，讀回交給下面有寬限的等待。
-        page.goto(f"{base}/results/{DESIGN_RUN}", wait_until="domcontentloaded")
+        _nothing_started_by_looking(base, tmp_path)
+        _open_and_wait_for_start(page, base)
         expect(page.locator("#zone-result")).to_be_visible(timeout=180_000)
         expect(page.locator("#zone-rows tr")).to_have_count(1 + 7)
         # 第一屏（#1134）：標題寫方案名、開頭一句房間摘要、計算時間收在技術細節裡；改善表排在逐區表前面。
@@ -73,13 +73,12 @@ def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvem
         expect(changed.locator("details").first.locator("div")).to_be_hidden()
         changed.locator("details summary").first.click()
         expect(changed.locator("details").first.locator("div")).to_contain_text("層厚度 0.05 m")
-        expect(page.locator("#zone-state")).to_contain_text("原牆基準還沒算")
-        assert _runs(tmp_path) == []  # 打開結果頁、查附表都不開算
-        _first_layer(page, baseline_done=False)  # 從第一層那一框按「算原牆」（同一個入口）
-        expect(page.locator("#zone-baseline-start")).to_be_hidden(timeout=60_000)
+        _first_layer(page, baseline_done=False)
         with httpx.Client(base_url=base, trust_env=False, timeout=120) as client:
             running = client.get(f"/api/results/{DESIGN_RUN}/zones").json()
-            assert (running["state"], running["running"], running["can_start"]) == ("running", True, False)
+            assert (running["state"], running["running"], running["can_start"], running["auto_start"]) == (
+                "running", True, False, False)
+            assert len(_runs(tmp_path)) == 1  # 頁面只開一次
             assert client.post(f"/api/results/{DESIGN_RUN}/zones/baseline", json={}).status_code == 409
         expect(page.locator("#zone-improvement tr.zone-total")).to_be_visible(timeout=600_000)
         _first_layer(page, baseline_done=True)
@@ -108,19 +107,57 @@ def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvem
             _later_states(tmp_path, client, run, expected.model_dump(mode="json"))
 
 
+def _open_and_wait_for_start(page: Page, base: str) -> None:
+    """打開結果頁，等頁面自己送的那一次開算（POST）回來，而且是 200。"""
+    # 冷的網頁行程第一次讀回這一份要編譯重評（本機 16.7 秒、熱的 7.4 秒；雲端搶核時超過導覽等網路靜下來的 30 秒，
+    # 11-11 shard-c 紅過）：導覽只等頁面本身，讀回交給下面有寬限的等待。頁面自己送的那一次開算要等它回來再查附表
+    # （雲端搶核時查得比它早，看到的還是「還沒算」，12-01 shard-c 紅過）。
+    with page.expect_response(lambda reply: reply.url.endswith(f"/api/results/{DESIGN_RUN}/zones/baseline")
+                              and reply.request.method == "POST", timeout=180_000) as posted:
+        page.goto(f"{base}/results/{DESIGN_RUN}", wait_until="domcontentloaded")
+    assert posted.value.status == 200, posted.value.text()
+
+
+def _nothing_started_by_looking(base: str, folder: Path) -> None:
+    """查附表（GET）不開算：回「還沒算、該自己開」，開算是頁面打開後自己送的那一次。"""
+    with httpx.Client(base_url=base, trust_env=False, timeout=120) as client:
+        before = client.get(f"/api/results/{DESIGN_RUN}/zones").json()
+    assert (before["state"], before["can_start"], before["auto_start"]) == ("none", True, True), before
+    assert _runs(folder) == []
+
+
 def _first_layer(page: Page, *, baseline_done: bool) -> None:
-    """第一層（#1342 設計稿 IA04）：總覽一行寫貼幾塊、多少面積；施工表改過的那一區一行、3D 塗一塊。原牆沒算時按那一格的
-    「算原牆」；算好了那一格只說原牆在哪裡看、沒有按鈕，五格數字後面寫原牆的數字（主位頻響多疊原牆那幾條虛線）。"""
+    """第一層（#1342 設計稿 IA04）：總覽一行寫貼幾塊、多少面積；施工表改過的那一區一行、3D 塗一塊。整頁沒有開算原牆的按鈕。
+    原牆在算：原牆那一行只寫「原牆計算中」，五格只有改後的數字、不逐格講原牆；算好了那一行講一次怎麼讀，
+    五格每一格「原牆 → 改後」，原牆那個數字等於原牆那一份結果頁的同一格（主位頻響多疊原牆那幾條虛線）。"""
     expect(page.locator("#result-overview")).to_contain_text("貼 1 塊（1.0 m²）")
     expect(page.locator("#build-list tr")).to_have_count(1 + 1)
     expect(page.locator("#result-room polygon")).to_have_count(1)
+    expect(page.get_by_role("button", name="算原牆")).to_have_count(0)
+    expect(page.get_by_role("button", name="算原牆基準")).to_have_count(0)
+    cards = page.locator("#result-figures .rs-figure")
     if not baseline_done:
-        page.locator("#baseline-start").click()
-        expect(page.locator("#zone-start-state")).to_contain_text("開始算了", timeout=60_000)
+        expect(page.locator("#baseline-say")).to_have_text("原牆計算中", timeout=60_000)
+        expect(cards.locator(".rs-before")).to_have_count(0)
+        assert all("原牆" not in text for text in cards.all_inner_texts())
+        _shot(page, "baseline-auto-running.png")
         return
     expect(page.locator("#baseline-box")).to_have_attribute("data-state", "done")
-    expect(page.locator("#baseline-start")).to_be_hidden()
-    expect(page.locator("#result-figures .rs-note").first).not_to_contain_text("原牆 未算", timeout=120_000)
+    expect(page.locator("#baseline-say")).to_have_text("每一格：原牆 → 改後 · 頻響虛線＝原牆", timeout=120_000)
+    expect(cards.locator(".rs-before")).to_have_count(cards.count())
+    expect(cards.locator(".rs-arrow")).to_have_text(["→"] * cards.count())
+    baseline_id = page.evaluate("() => document.querySelector('#zone-baseline-link a').getAttribute('href').split('/').pop()")
+    reply = httpx.get(f"{page.url.split('/results/')[0]}/api/results/{baseline_id}", trust_env=False, timeout=120).json()
+    before = {figure["key"]: figure["value_text"] for figure in reply["summary"]["figures"]}
+    keys = cards.evaluate_all("nodes => nodes.map(node => node.dataset.key)")
+    expect(cards.locator(".rs-before")).to_have_text([before[key] for key in keys])
+    _shot(page, "baseline-auto-done.png")
+
+
+def _shot(page: Page, name: str) -> None:
+    """第一層那一塊的截圖（有給 AOSR_SHOTS 才存）。"""
+    if shots := os.environ.get("AOSR_SHOTS"):
+        page.locator("#result-first").screenshot(path=str(Path(shots) / name))
 
 
 def _tampered(document: dict[str, object]) -> str:
@@ -201,9 +238,30 @@ def _later_states(folder: Path, client: httpx.Client, run: Path, expected: objec
         result_path.write_text(text, encoding="utf-8")
         view = client.get(f"/api/results/{DESIGN_RUN}/zones").json()
         assert (view["state"], view["can_start"], view["improvement"]) == (state, True, None) and words in view["state_text"]
+        assert view["auto_start"] is True
+    # 頁面跟著較舊那筆算好的（結果讀不出），較新一筆是第 2 次也沒算成：次數照全部紀錄的最大值，不再自己開（astra #1）。
+    newer = folder / "runs" / f"{'1' * 32}.json"
+    newer.write_text(json.dumps(record | {"run_id": "1" * 32, "status": "failed", "exit_code": 1, "attempt": 2,
+                                          "started_at": float(record["started_at"]) + 60}), encoding="utf-8")
+    capped = client.get(zones).json()
+    assert (capped["state"], capped["baseline_run_id"], capped["auto_start"]) == ("baseline_rejected", run.stem, False), capped
+    newer.unlink()
     run.write_text(json.dumps(record | {"status": "failed", "exit_code": 1}), encoding="utf-8")
-    failed = client.get(f"/api/results/{DESIGN_RUN}/zones").json()
+    failed = client.get(zones).json()
     assert (failed["state"], failed["can_start"]) == ("failed", True) and "沒算完" in failed["state_text"]
+    # 沒算成的那一份頁面自動再開一次（第 2 次）；過期的請求（帶來的那一筆跟現在不同，另一個分頁剛開過）不開（astra #2）。
+    assert failed["auto_start"] is True
+    count = len(_runs(folder))
+    for seen in ("2" * 32, None):
+        assert client.post(f"{zones}/baseline", json={"seen": seen}).status_code == 409
+    assert len(_runs(folder)) == count
+    # 第 2 次也沒算成、或使用者自己停掉的：不再自己開，照講原因。
+    for extra in ({"status": "failed", "exit_code": 1, "attempt": 2}, {"status": "stopped", "exit_code": -15}):
+        run.write_text(json.dumps(record | extra), encoding="utf-8")
+        again = client.get(zones).json()
+        assert (again["state"], again["can_start"], again["auto_start"]) == ("failed", True, False), again
+        assert client.post(f"{zones}/baseline", json={"seen": run.stem}).status_code == 409
+    assert len(_runs(folder)) == count
 
 
 def test_zone_routes_refuse_whole_walls_old_physics_cut_originals_and_missing_originals(
@@ -227,7 +285,7 @@ def test_zone_routes_refuse_whole_walls_old_physics_cut_originals_and_missing_or
         assert client.get(f"/api/results/{'a' * 32}/zones").status_code == 404
         assert client.get("/api/results/not-a-run/zones").status_code == 400
         stale = client.get(zones).json()
-        assert stale["state"] == "design_stale" and not stale["can_start"] and "舊版物理" in stale["state_text"]
+        assert stale["state"] == "design_stale" and not stale["can_start"] and "舊版程式算的" in stale["state_text"]
         assert client.post(start, json={}).status_code == 409
         six = Scheme.model_validate(small_scheme().model_dump(mode="json") | {"scheme_id": "orig6"})
         (tmp_path / "schemes" / "orig6.json").write_text(six.model_dump_json())
@@ -250,7 +308,7 @@ def test_zone_routes_refuse_whole_walls_old_physics_cut_originals_and_missing_or
         broken = client.get(zones).json()  # 審查第 1 條：讀壞的設定拿不準有沒有指原方案，不准改用拆加貼層
         assert (broken["state"], broken["can_start"]) == ("refused", False) and "設計設定讀不出來" in broken["state_text"]
         assert client.post(start, json={}).status_code == 409
-        for target, code, words in (("orig", 404, "沒有方案"), (design.scheme.scheme_id, 400, "不能是這一份自己")):
+        for target, code, words in (("orig", 200, "設計設定已儲存"), (design.scheme.scheme_id, 400, "不能是這一份自己")):
             body = DesignSettings(scheme_id=design.scheme.scheme_id, original_scheme_id=target).model_dump(mode="json")
             response = client.put(f"/api/designs/{design.scheme.scheme_id}", json=body)
             assert response.status_code == code and words in response.text, response.text

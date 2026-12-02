@@ -19,7 +19,10 @@ phase = sys.argv[1]
 args = sys.argv[2:]
 root = Path(args[args.index('--capabilities') + 1])
 out = Path(args[args.index('--out') + 1])
-(root / (phase + '-' + str(os.getpid()) + '.pid')).write_text(str(os.getpid()))
+pid_file = root / (phase + '-' + str(os.getpid()) + '.pid')
+staged = pid_file.with_suffix('.pidtmp')
+staged.write_text(str(os.getpid()))
+os.replace(staged, pid_file)
 delay = root / (phase + '-sleep')
 if phase == 'candidates':
     specific_delay = root / ('candidates-' + args[args.index('--trial-number') + 1] + '-sleep')

@@ -33,12 +33,14 @@ function seg(label, values, chosen, select) {
   return box;
 }
 // 箱底離地：落地是 0；其他照左喇叭的高度減聲學中心離箱底。
-function bottomHeight(setup) {
+function bottomHeight(setup, z) {
   if (setup.mount === "floor") return 0;
-  const z = Number(scheme.speakers?.left?.z ?? scheme.speakers?.[Object.keys(scheme.speakers ?? {})[0]]?.z);
   return Number.isFinite(z) ? z - setup.cabinet.acoustic_center_above_bottom_m : null;
 }
-function drawing(setup) {
+function speakerZ(doc) {
+  return Number(doc?.speakers?.left?.z ?? doc?.speakers?.[Object.keys(doc?.speakers ?? {})[0]]?.z);
+}
+function drawing(setup, z) {
   const {width_m: w, depth_m: d, height_m: h, acoustic_center_above_bottom_m: up, acoustic_center_behind_front_m: back} = setup.cabinet;
   const scale = Math.min(110 / h, 70 / w, 90 / d);
   const top = 44, front = {x: 20, w: w * scale}, high = h * scale, side = {x: 20 + w * scale + 40, w: d * scale};
@@ -66,7 +68,7 @@ function drawing(setup) {
   line(side.x + side.w + 8, top, side.x + side.w + 8, floorY, {stroke: DIM});
   text(side.x + side.w + 12, top + high / 2 + 4, cm(h), {"data-dim": "height"});
   // 底下：腳架畫一根柱子加斷線（不照比例），桌面、落地畫一條面。
-  const bottom = bottomHeight(setup);
+  const bottom = bottomHeight(setup, z);
   if (setup.mount === "stand") {
     line(centreX, floorY, centreX, floorY + 30);
     line(centreX - 6, floorY + 26, centreX + 6, floorY + 32); line(centreX - 6, floorY + 22, centreX + 6, floorY + 28);
@@ -87,7 +89,9 @@ function renderSpeakerSketch() {
   const segs = document.createElement("div"); segs.className = "speaker-segs";
   segs.append(seg("喇叭類型", Object.keys(MOUNTS), setup.kind, byId("speaker-kind")));
   if (MOUNTS[setup.kind].length > 1) segs.append(seg("喇叭擺法", MOUNTS[setup.kind], setup.mount, byId("speaker-mount")));
-  box.append(segs, drawing(setup));
+  box.append(segs, drawing(setup, speakerZ(scheme)));
 }
 window.renderSpeakerSketch = renderSpeakerSketch;
+// 02 喇叭那一塊收起來的箱體側視圖也畫這一張（老闆 12-01：一行摘要，點開才看數字與圖）。
+window.speakerSketchSvg = (setup, doc) => drawing(setup, speakerZ(doc));
 })();
