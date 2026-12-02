@@ -62,7 +62,7 @@ function refreshLink() {
 }
 function box(kind, key, label) {
   const input = document.createElement("input");
-  input.id = `room-${kind}-${key}`; input.type = "number"; input.step = "any";
+  input.id = `room-${kind}-${key}`; input.type = "number"; input.step = "0.1";  // 公尺：上下鍵一次 0.1 m，打兩位小數照收
   input.setAttribute("aria-label", label);
   const cell = document.createElement("span");
   cell.className = `room-${kind}`; cell.dataset.key = key;

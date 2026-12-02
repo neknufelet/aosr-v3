@@ -1,4 +1,4 @@
-"""01「初始材質」（#1342 設計稿 IA01）真網頁：牆 4 面／地板／天花／門窗四列照方案寫，▸ 打開換一筆材料庫裡本身就是一整面的材料，
+"""01「初始材質」（#1342 設計稿 IA01）真網頁：一面一列（老闆 12-01 不要「牆 4 面」）加門窗照方案寫，▸ 打開換一筆材料庫裡本身就是一整面的材料，
 存檔後方案那幾面逐欄等於材料庫那一筆；切了區的牆，沒圈的那一區與貼上去那幾層背後的牆一起換，貼上去的那幾層不動。
 
 方案是這裡自編的（_furniture_cases 手定房間；前牆切兩區，一區貼玻璃棉在原牆上）；答案照考卷自己讀的材料庫那一筆。"""
@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from typing import cast
 
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Locator, Page, expect
 
 from aosr.materials.library import builtin_entries, fixed_surface
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
@@ -30,6 +30,16 @@ def _filled(material: Doc) -> Doc:
     """實測表空白的虛部當 0（方案檔不收空白，進物理時本來就這樣補）。"""
     points = cast(list[Doc], material["points"])
     return material | {"points": [point | {"imag_pa_s_m": point.get("imag_pa_s_m") or 0.0} for point in points]}
+
+
+def _row(page: Page, group: str) -> Locator:
+    return page.locator(f'#initial-materials .initial-row[data-group="{group}"]')
+
+
+def _pick(page: Page, group: str, label: str) -> None:
+    _row(page, group).click()
+    page.locator("#initial-materials .initial-pick button").filter(has_text=label).click()
+    expect(_row(page, group)).to_contain_text(label)
 
 
 def _zoned_room() -> tuple[Doc, Doc]:
@@ -55,26 +65,27 @@ def test_rows_follow_the_scheme_and_a_new_wall_material_saves(tmp_path: Path, br
         page = watched.page
         _opened(page, ROOM)
         rows = page.locator("#initial-materials .initial-row")
-        expect(rows).to_have_count(4)
+        expect(rows).to_have_count(7)
+        front = _row(page, "x0")
         number = f"{cast(float, original['impedance_pa_s_m']):,.12g}"
-        expect(rows.nth(0)).to_contain_text("牆 4 面")
-        expect(rows.nth(0)).to_contain_text(f"固定阻抗 {number}")
-        expect(rows.nth(3)).to_contain_text("門窗")
-        expect(rows.nth(3)).to_contain_text("沒有")  # 貼玻璃棉那一區不是門窗
-        rows.nth(0).click()
+        expect(front).to_contain_text(f"固定阻抗 {number}")
+        expect(rows.nth(6)).to_contain_text("門窗")
+        expect(rows.nth(6)).to_contain_text("沒有")  # 貼玻璃棉那一區不是門窗
+        front.click()
         choices = page.locator("#initial-materials .initial-pick button")
         expect(choices.filter(has_text="固定阻抗")).to_have_attribute("aria-pressed", "true")
         expect(choices.filter(has_text="門")).to_have_count(0)  # 門窗不當初始材質
         expect(choices.filter(has_text="窗")).to_have_count(0)
         choices.filter(has_text="一般硬牆面").click()
-        expect(rows.nth(0)).to_contain_text("一般硬牆面")
-        expect(rows.nth(1)).to_contain_text("固定阻抗")  # 地板沒動
+        expect(front).to_contain_text("一般硬牆面")
+        expect(_row(page, "xL")).to_contain_text("固定阻抗")  # 別面沒動
+        expect(_row(page, "floor")).to_contain_text("固定阻抗")
         _save(page)
         stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
         walls = stored["scene"]["surface_zones_by_wall"]
         hard = _filled(_material(HARD))
         for wall in ("xL", "y0", "yL"):
-            assert walls[wall][0]["material"] == hard
+            assert walls[wall][0]["material"] == {"kind": "constant_impedance", "impedance_pa_s_m": original["impedance_pa_s_m"]}
         mounted, plain = walls["x0"]
         assert plain["material"] == hard
         assert mounted["material"]["wall"] == hard
@@ -84,7 +95,7 @@ def test_rows_follow_the_scheme_and_a_new_wall_material_saves(tmp_path: Path, br
 
 
 def test_a_zone_assigned_its_own_material_stays_and_a_replaced_zone_drops_the_old_scattering(tmp_path: Path, browser: Browser) -> None:
-    """審查（#1425 第 9、10 條）：後牆切兩區，右半在分區設計裡明寫指定材料（材料剛好跟原牆一樣），換「牆 4 面」時不准被換掉；
+    """審查（#1425 第 9、10 條）：後牆切兩區，右半在分區設計裡明寫指定材料（材料剛好跟原牆一樣），換後牆那一列時不准被換掉；
     右牆整面一區原本帶散射係數，換成沒帶散射的材料後那一格要拿掉，不留上一種材料的。"""
     document, original = _zoned_room()
     scene = cast(Doc, document["scene"])
@@ -100,10 +111,8 @@ def test_a_zone_assigned_its_own_material_stays_and_a_replaced_zone_drops_the_ol
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        rows = page.locator("#initial-materials .initial-row")
-        rows.nth(0).click()
-        page.locator("#initial-materials .initial-pick button").filter(has_text="一般硬牆面").click()
-        expect(rows.nth(0)).to_contain_text("一般硬牆面")
+        _pick(page, "y0", "一般硬牆面")
+        _pick(page, "xL", "一般硬牆面")
         _save(page)
         stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
         walls = stored["scene"]["surface_zones_by_wall"]
@@ -116,7 +125,7 @@ def test_a_zone_assigned_its_own_material_stays_and_a_replaced_zone_drops_the_ol
 
 
 def test_walls_then_ceiling_save_when_the_original_scheme_was_archived(tmp_path: Path, browser: Browser) -> None:
-    """老闆 12-01 那一次：設計設定的原方案已經封存。01 換牆 4 面，再換天花；兩下都存得進去，左下不跳「每一區的做法沒存成」，
+    """老闆 12-01 那一次：設計設定的原方案已經封存。01 換前牆，再換天花；兩下都存得進去，左下不跳「每一區的做法沒存成」，
     天花真的換成石膏板吊頂（以前回「方案沒有變動」、天花還是 1,646.4）。"""
     document, _original = _zoned_room()
     _write(tmp_path, document)
@@ -127,11 +136,8 @@ def test_walls_then_ceiling_save_when_the_original_scheme_was_archived(tmp_path:
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        rows = page.locator("#initial-materials .initial-row")
         picks = page.locator("#initial-materials .initial-pick button")
-        rows.nth(0).click()
-        picks.filter(has_text="石膏板牆").click()
-        expect(rows.nth(0)).to_contain_text("石膏板牆")
+        _pick(page, "x0", "石膏板牆")
         expect(page.locator("#save-state")).to_have_attribute("data-kind", "saved")
         ceiling = page.locator('#initial-materials .initial-row[data-group="ceiling"]')
         ceiling.click()
@@ -145,9 +151,9 @@ def test_walls_then_ceiling_save_when_the_original_scheme_was_archived(tmp_path:
         _assert_quiet(watched)
 
 
-def test_walls_row_keeps_a_whole_wall_that_zone_design_assigned(tmp_path: Path, browser: Browser) -> None:
-    """Astra 審介面包二第 1 條：03 給右牆（沒切區的整面一區）明寫指定材料，01 換「牆 4 面」時那一面不准被換掉；
-    沒寫指定的後牆整面照換。只管一面的天花那一列照換（上一題）。"""
+def test_a_wall_row_leaves_a_whole_wall_that_zone_design_assigned(tmp_path: Path, browser: Browser) -> None:
+    """Astra 審介面包二第 1 條：03 給右牆（沒切區的整面一區）明寫指定材料，01 換別面牆時那一面不准被換掉；
+    一面一列之後（老闆 12-01）換的是哪一面就只換那一面：後牆整面照換，右牆留著指定的那一筆。"""
     document, _original = _zoned_room()
     zones = cast(dict[str, list[Doc]], cast(Doc, document["scene"])["surface_zones_by_wall"])
     assigned = zones["xL"][0]["material"]
@@ -158,10 +164,8 @@ def test_walls_row_keeps_a_whole_wall_that_zone_design_assigned(tmp_path: Path, 
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        rows = page.locator("#initial-materials .initial-row")
-        rows.nth(0).click()
-        page.locator("#initial-materials .initial-pick button").filter(has_text="一般硬牆面").click()
-        expect(rows.nth(0)).to_contain_text("各面不同")  # 右牆留著指定的那一筆
+        _pick(page, "yL", "一般硬牆面")
+        expect(_row(page, "xL")).to_contain_text("固定阻抗")  # 右牆留著指定的那一筆
         _save(page)
         stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
         walls = stored["scene"]["surface_zones_by_wall"]

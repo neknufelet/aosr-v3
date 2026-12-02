@@ -280,14 +280,18 @@ def _centre_axis(document: dict[str, object]) -> None:
             entry["position_m"] = position
 
 
+def default_speaker_setup() -> dict[str, object]:
+    """還沒設喇叭時補的那一組：代表書架、放腳架（02 勾喇叭設定、01 搜房型開跑那一份都用它）。"""
+    data = cast(dict[str, dict[str, object]], input_defaults()["representative_speakers"])
+    return {"kind": "bookshelf", "mount": "stand", "representative": True, "cabinet": data["bookshelf"]["cabinet"]}
+
+
 def _speaker_edit(document: dict[str, object], action: str, value: str | bool) -> None:
     if action == "setup":
         if not value:
             document.pop("speaker_setup", None)
             return
-        data = cast(dict[str, dict[str, object]], input_defaults()["representative_speakers"])
-        document["speaker_setup"] = {"kind": "bookshelf", "mount": "stand", "representative": True,
-                                     "cabinet": data["bookshelf"]["cabinet"]}
+        document["speaker_setup"] = default_speaker_setup()
         return
     setup = cast(dict[str, object], document.get("speaker_setup"))
     if not setup:

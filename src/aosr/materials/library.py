@@ -579,6 +579,17 @@ def load_user_library(path: Path) -> tuple[LibraryEntry, ...]:
     return entries
 
 
+def load_library_snapshot(path: Path) -> tuple[LibraryEntry, ...]:
+    """某一跑開跑時存下的使用者材料庫快照，配上現在的內建（Astra 補審 #1201-1）：只核快照自己的格式與內部重複，
+    不拿今天的內建去比（內建之後新增同代號，舊快照照樣讀得進來）；同代號以快照寫的那一筆為準。檔案不在就只有內建。"""
+    if not path.exists():
+        return builtin_entries()
+    entries = _LibraryFile.model_validate(json.loads(path.read_text(encoding="utf-8"))).materials
+    _check_distinct(entries)
+    ids = {entry.id for entry in entries}
+    return (*(entry for entry in builtin_entries() if entry.id not in ids), *entries)
+
+
 def dump_user_library(entries: tuple[LibraryEntry, ...]) -> str:
     """使用者材料庫寫成 JSON 文字（鍵排序、兩格縮排）；寫之前照讀檔同一套檢查。"""
     document = _LibraryFile(schema_version=SCHEMA_VERSION, materials=entries)
