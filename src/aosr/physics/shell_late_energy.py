@@ -264,7 +264,11 @@ def _merged_flat_groups(faces: ShellFaces, tol_m: float) -> tuple[FloatArray, In
         v = np.cross(normal, u)
         points = np.unique(group.reshape(-1, 3), axis=0)
         flat = np.stack((points @ u, points @ v), axis=1)
-        hull = ConvexHull(flat) if len(members) > 1 else None
+        # 同一個「平面」是匯入時照畫圖誤差（夾角、幾毫米）併的，不一定真的平：3 mm 淺折牆兩半併成一面，凸包的扇形
+        # 三角形就從折線前面切過去、跑到緊貼它的板子背後，被封住的板背變成會交換能量的面（Astra 再審 #1480 r2-N1：
+        # 改板背材料聽位晚期 0.0759→0.0922）。高低差超過長度容差的那一組不併、原樣留著。
+        depth = points @ normal
+        hull = ConvexHull(flat) if len(members) > 1 and float(depth.max() - depth.min()) <= tol_m else None
         if hull is None or abs(hull.volume - float(areas[members].sum())) > tol_m * hull.area:
             kept.append(group)
             owners.append(members)
@@ -302,8 +306,17 @@ def _enclosed_volume(points: FloatArray, normals: FloatArray, weights: FloatArra
     """留下來那一塊的空氣體積：散度定理 ``V = −⅓ ∮ x·n dA``（法線朝空氣），用取樣點當積分點。
 
     子三角形中心對一次函數的積分是準的，所以整面都看得到時就是精確值；被蓋住、拿掉的取樣點（板子背面與
-    它蓋住的那塊牆）兩兩方向相反，一起拿掉不改體積。"""
-    return float(-np.sum(weights[kept] * np.einsum("ij,ij->i", points[kept], normals[kept])) / 3.0)
+    它蓋住的那塊牆）兩兩方向相反，一起拿掉不改體積。
+
+    留下來的取樣點不一定剛好圍成封閉面（隔牆壓在地板某一格中間，地板留下的取樣點跟天花板留下的面積差一點），
+    沒封閉時 ``∮ n dA ≠ 0``，答案就跟原點放哪裡有關：整間房平移 100 公尺能算出負體積（Astra 再審 #1480 r1-1）。
+    原點改放在留下那一塊取樣點的面積加權中心，答案跟座標系無關；算出來不是正數就停下來說人話。"""
+    weight, point, normal = weights[kept], points[kept], normals[kept]
+    centre = (weight @ point) / float(weight.sum())
+    volume = float(-np.sum(weight * np.einsum("ij,ij->i", point - centre, normal)) / 3.0)
+    if not volume > 0.0:
+        raise ValueError(f"聽位那一塊空間的體積算出來是 {volume:.3g} m³：模型可能沒有封閉，請在 Rhino 檢查")
+    return volume
 
 
 def _listener_samples(points: FloatArray, normals: FloatArray, planes: IntArray, sees: BoolArray, labels: IntArray,
@@ -314,11 +327,15 @@ def _listener_samples(points: FloatArray, normals: FloatArray, planes: IntArray,
     算進去，隔牆另一側換材料就改到聽位的晚期能量（Astra 補審 #1311-1）。分塊在**取樣點**這一層判：隔牆沒對齊
     格線時，地板同一格的取樣點落在兩側，先按格加總再判就又連起來了（審查第二輪第 1 條）。
     聽位那一塊：從聽位看得到（朝向聽位、連線沒被擋）的取樣點所在的那幾塊。
+
+    給了聽位就一定查它看不看得到：只連成一塊時也要查。聽位被封在一個小到沒有取樣點落進去的角落（封死的角落板），
+    看得到彼此的取樣點全在外面、只連成一塊，第一版就跳過檢查、拿外面那一間的牆算聽位的晚期能量，外面牆換材料
+    聽位就跟著變（Astra 再審 #1480 r1-2：0.30→0.51）。
     """
     blocks = np.unique(labels[sees])
-    if len(blocks) <= 1:
-        return None
     if listener is None:
+        if len(blocks) <= 1:
+            return None
         raise ValueError(f"房間被造型隔成 {len(blocks)} 塊互不相通的空間（例如封死的隔牆），晚期能量要知道聽位在哪一塊")
     point = np.asarray(listener, dtype=np.float64)
     facing = np.flatnonzero(sees & (np.einsum("ij,ij->i", normals, point[None, :] - points) > tol_m))
@@ -326,7 +343,10 @@ def _listener_samples(points: FloatArray, normals: FloatArray, planes: IntArray,
                                None, planes[facing])
     reached = np.unique(labels[facing[~blocked]])
     if not len(reached):
-        raise ValueError("聽位看不到房間的任何一面，算不了晚期能量")
+        raise ValueError("聽位看不到房間的任何一面（可能被造型封在一個很小的角落裡），算不了晚期能量；"
+                         "請在 Rhino 檢查聽位周圍")
+    if len(reached) == len(blocks):
+        return None
     return np.asarray(np.isin(labels, reached), dtype=np.bool_)
 
 

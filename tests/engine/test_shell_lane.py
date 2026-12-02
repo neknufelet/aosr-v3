@@ -529,3 +529,63 @@ def test_image_source_fuse_trips_before_the_level_is_built(settings: RoomShellIm
     finally:
         tracemalloc.stop()
     assert peak < 40e6
+
+
+# ── Astra 再審 #1480（12-02）：修補後還在的三個高風險洞，各一題 ──────────────────────────────
+
+
+@pytest.mark.parametrize("lift", [-100.0, 0.0, 100.0])
+def test_seat_side_volume_does_not_depend_on_where_the_room_sits(settings: RoomShellImportSettings,
+                                                                 lift: float) -> None:
+    """r1-1：3×2×1.5 公尺的房、隔牆封住 x=1.24 以外；天花板一個三角形改成三片扇形，地板與天花留下的取樣點就差一點、
+    沒圍成封閉面。整間房上下平移 100 公尺，第一版留下那一塊的體積從 −0.10 跳到 7.19 m³（真值 1.24×2×1.5＝3.72），
+    殘響時間跟著變負。體積跟座標系無關、而且離真值不遠。"""
+    shell = _box((0.0, 0.0, lift), (3.0, 2.0, lift + 1.5), 1, inward=True)
+    fan = next(triangle for triangle in shell if triangle.layer == "ceiling")
+    shell.remove(fan)
+    middle = np.mean((fan.a, fan.b, fan.c), axis=0)
+    hub = (float(middle[0]), float(middle[1]), float(middle[2]))
+    shell.extend(LayerTriangle("ceiling", first, second, hub)
+                 for first, second in ((fan.a, fan.b), (fan.b, fan.c), (fan.c, fan.a)))
+    partition = _cloud((1.24, 0.0, lift), (1.35, 2.0, lift + 1.5), "隔牆")
+    room = RoomShell("m", tuple(shell), (partition,), (), ())
+    geometry = shell_late_geometry(_faces(room, settings), listener=(0.65, 0.7, lift + 0.72))
+    assert geometry.space_volume_m3 == pytest.approx(3.5171296, rel=1e-6)
+    assert geometry.space_volume_m3 == pytest.approx(1.24 * 2.0 * 1.5, rel=0.06)
+
+
+def test_seat_sealed_in_a_corner_too_small_to_sample_is_refused(settings: RoomShellImportSettings) -> None:
+    """r1-2：原點角落一塊斜板把聲源與聽位封在 0.24 公尺的小角落裡，角落小到沒有取樣點落進去，看得到彼此的取樣點
+    全在外面、只連成一塊；第一版就跳過聽位那一塊的檢查，拿外面那一間算，外面 xL 牆換材料聽位晚期 0.30→0.51。
+    聽位看不到任何取樣點就要說人話停下來，不准拿外面那一間的牆算。"""
+    low: list[Corner] = [(0.24, 0.0, 0.0), (0.0, 0.24, 0.0), (0.0, 0.0, 0.24)]
+    high: list[Corner] = [(0.31, 0.0, 0.0), (0.0, 0.31, 0.0), (0.0, 0.0, 0.31)]
+    plate = [LayerTriangle("inner", low[0], low[2], low[1]), LayerTriangle("outer", high[0], high[1], high[2])]
+    for k in range(3):
+        n = (k + 1) % 3
+        plate += [LayerTriangle("rim", low[k], low[n], high[n]), LayerTriangle("rim", low[k], high[n], high[k])]
+    room = RoomShell("m", tuple(_box((0.0, 0.0, 0.0), (3.0, 2.0, 1.5), 1, inward=True)),
+                     (Solid("封角", tuple(plate)),),
+                     (Placement("SPK_BOOKSHELF", (0.12, 0.02, 0.02), (0.0, 1.0, 0.0)),),
+                     (Placement("SEAT_MAIN", (0.02, 0.12, 0.02), (0.0, -1.0, 0.0)),))
+    assert check_room_shell(room, settings).ok
+    with pytest.raises(ValueError, match="聽位看不到房間的任何一面"):
+        shell_late_geometry(_faces(room, settings), listener=(0.02, 0.12, 0.02))
+
+
+def test_merging_a_folded_wall_does_not_open_the_panel_behind_it(settings: RoomShellImportSettings) -> None:
+    """r2-N1：前牆 3 mm 淺折（匯入時兩半照畫圖誤差併成一個平面），一塊板子斜斜貼著它（背面離牆 0.5～2.5 mm）。
+    格數超過上限、走「併回大面」那一支時，第一版把折牆換成凸包的扇形三角形，從折線前面切過去、跑到板子背後，
+    被封住的 4 m² 板背就跟房間交換能量，換板背材料聽位晚期 0.0759→0.0922。不真的平的那一組不准併：寧可說格數
+    超過上限停下來，也不准把板背打開。"""
+    def shear(point: Corner) -> Corner:
+        return (point[0], point[1] + 0.001 * point[0], point[2])
+
+    parts = _box((0.5, 0.0, 0.5), (2.5, 0.1, 2.5), 1, inward=False, names={"y0": "back", "yL": "face"})
+    panel = Solid("板子", tuple(LayerTriangle(p.layer, shear(p.a), shear(p.b), shear(p.c)) for p in parts))
+    room = RoomShell("m", _folded_front_wall(0.003).shell, (panel,), (), ())
+    faces = _faces(room, settings)
+    roomy = shell_late_geometry(faces, patch_edge_m=2.0, listener=(4.0, 2.0, 1.0))
+    assert dict(zip(roomy.layers, roomy.layer_areas(), strict=True))["back"] == 0.0
+    with pytest.raises(ValueError, match="超過上限 176 格"):
+        shell_late_geometry(faces, patch_edge_m=2.0, max_patches=176, listener=(4.0, 2.0, 1.0))
