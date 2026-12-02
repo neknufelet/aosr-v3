@@ -353,13 +353,15 @@ def _zone_bounds(room: Room, wall: str, entry: Mapping[str, object]) -> Bounds |
     return None if u is None or v is None else (u, v)
 
 
-def picked_entry(material: SurfaceMaterial, targets: DepthTargets) -> str | None:
-    """固定阻抗與實測表照物理內容認材料庫代號。裸構造另跟原方案同位置比較。"""
+def picked_entry(material: SurfaceMaterial | float, targets: DepthTargets) -> str | None:
+    """固定阻抗與實測表照物理內容認材料庫代號。裸構造另跟原方案同位置比較。六面整面固定阻抗存成六個數的那一面是浮點，
+    跟同值的固定阻抗同一筆（不在這裡另建固定阻抗：材料只有一個出生地，``test_material_flow``）。"""
     if isinstance(material, (MountedOnWall, Assembly)):
         return None
     for identifier, entry in targets.fixed.items():
         physics = entry.to_physics() if isinstance(entry, MeasuredTable) else entry
-        if physics == material:
+        if physics == material or (isinstance(material, float) and isinstance(physics, ConstantImpedance)
+                                   and physics.impedance_pa_s_m == material):
             return identifier
     return None
 
@@ -396,10 +398,9 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
         return []
     # 有上限的裸構造也要能查材料庫；讀取失敗由 required 記進拒收理由。六面都整面固定阻抗的方案存成六個數（浮點），
     # 跟草稿那一份（逐區的固定阻抗）同一條認材料庫（Astra 補審第十批 #1123 r1-3：修前存好的那一份只給提醒、開跑照放）。
-    named = ConstantImpedance(impedance_pa_s_m=material) if isinstance(material, float) else material
-    if cap is not None and isinstance(named, (Assembly, ConstantImpedance, MeasuredImpedance)):
+    if cap is not None and isinstance(material, (Assembly, ConstantImpedance, MeasuredImpedance, float)):
         loaded = targets()
-        if loaded is not None and (picked := picked_entry(named, loaded)) is not None:
+        if loaded is not None and (picked := picked_entry(material, loaded)) is not None:
             return _picked_problems(picked, cap, loaded)
     if construction is not None and construction.comparison.state == "original":
         return []
