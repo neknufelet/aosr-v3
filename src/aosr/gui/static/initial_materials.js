@@ -185,7 +185,9 @@ async function cutOpening(wall, boxes, added = null) {
 async function moveOpening(wall, id, place) {
   if (!await idle()) return false;
   const {box, problem} = placedBox(wall, id, place);
-  if (problem) { openingSaid(problem); renderInitialMaterials(); return; }
+  // 放不下就把格子換回原來的數字。等焦點落到 Tab 去的那一格再畫：change 在離開格子的途中觸發，這裡同一輪就畫的話
+  // 那一格已經被換掉，焦點落空掉回頁面本身。
+  if (problem) { openingSaid(problem); setTimeout(renderInitialMaterials); return; }
   openingSaid("");
   await cutOpening(wall, carved(wall, box));
   renderInitialMaterials();
@@ -217,11 +219,12 @@ async function addOpening(wall, entry) {
   await cutOpening(wall, carved(wall, box), {id, entry});
   renderInitialMaterials();
 }
-function field(text, value, onchange) {
+function field(text, value, onchange, key) {
   const label = document.createElement("label");
   const input = document.createElement("input");
   input.type = "number"; input.step = "0.05"; input.min = "0"; input.value = String(Number(value.toFixed(3)));
-  input.onchange = () => onchange(Number(input.value));
+  input.dataset.shown = input.value; input.dataset.key = key;
+  input.onchange = () => { input.dataset.shown = input.value; onchange(Number(input.value)); };
   label.append(text, input);
   return label;
 }
@@ -245,7 +248,7 @@ function openingsEditor() {
     const sizes = document.createElement("div");
     sizes.className = "initial-opening-size";
     for (const [key, text] of [["width", "寬"], ["height", "高"], ["left", "離左"], ["bottom", "離地"]]) {
-      sizes.append(field(text, place[key], value => action(() => moveOpening(wall, zone.id, {...place, [key]: value}))));
+      sizes.append(field(text, place[key], value => action(() => moveOpening(wall, zone.id, {...place, [key]: value})), `${wall}:${zone.id}:${key}`));
     }
     const remove = document.createElement("button");
     remove.type = "button"; remove.textContent = "刪掉";
@@ -340,9 +343,23 @@ function changed(document, group, entry) {
   return document;
 }
 
+// 門窗尺寸格打到一半（焦點在格子裡、數字跟畫上去時不同）先不重畫：每次預覽回來、加門窗收尾都會叫這裡，重畫會把打的數字
+// 換回舊的，按 Tab 就什麼都沒發生（雲端擠時加完門打的 9 被換回 2.1）。離開這一塊、焦點落定後補畫。
+// 還沒打字只是停在格子裡的照樣重畫，畫完焦點放回同一格、整格選起來（不然焦點掉回頁面本身，接著打的字不見）。
+let redrawLater = false;
+function typingSize(box) {
+  const input = document.activeElement;
+  return input instanceof HTMLInputElement && box.contains(input) && input.dataset.shown !== undefined && input.value !== input.dataset.shown;
+}
 function renderInitialMaterials() {
   const box = byId("initial-materials");
   if (!box) return;
+  if (typingSize(box)) {
+    if (!redrawLater) box.addEventListener("focusout", () => setTimeout(() => { redrawLater = false; renderInitialMaterials(); }), {once: true});
+    redrawLater = true;
+    return;
+  }
+  const staying = box.contains(document.activeElement) ? document.activeElement.dataset?.key : undefined;
   box.replaceChildren();
   if (typeof scheme === "undefined" || !scheme?.scene) return;
   for (const group of groups()) {
@@ -361,6 +378,8 @@ function renderInitialMaterials() {
   doors.onclick = () => { opened = opened === "openings" ? null : "openings"; openingSaid(""); renderInitialMaterials(); };
   box.append(doors);
   if (opened === "openings") box.append(openingsEditor());
+  const again = staying && [...box.querySelectorAll("input[data-key]")].find(input => input.dataset.key === staying);
+  if (again) { again.focus({preventScroll: true}); again.select(); }
 }
 window.renderInitialMaterials = renderInitialMaterials;
 // 3D 圖上點一面（room3d.js 送來）：那一面的那一列框起來；點空白就放掉。
