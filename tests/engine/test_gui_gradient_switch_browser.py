@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
@@ -527,3 +527,179 @@ def test_a_rebuild_from_another_schemes_job_does_not_carry_this_schemes_budget(b
         assert str(defaults["max_full_solves"]) != "999"
         expect(page.locator("#max-full-solves")).to_have_value(str(defaults["max_full_solves"]))
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+JOBS_PATH = "/api/gradient/jobs"
+
+
+def _hold_reply(page: Page, path: str) -> list[Route]:
+    held: list[Route] = []
+    page.route(f"**{path}", lambda route: held.append(route))
+    return held
+
+
+def _release_reply(page: Page, held: list[Route], path: str) -> None:
+    assert len(held) == 1
+    with page.expect_response(lambda response: urlsplit(response.url).path == path) as event:
+        held[0].continue_()
+    assert event.value.ok
+    event.value.finished()
+    _flush(page)
+
+
+def _fail_reply(page: Page, path: str) -> None:
+    page.route(f"**{path}", lambda route: route.fulfill(status=500, json={"error": "暫時讀不到"}))
+
+
+def _stopped_job(data_dir: Path, launcher: FakeLauncher, scheme: str) -> str:
+    job = _jobs(data_dir, launcher).start(scheme, GradientRequest())
+    _finish(data_dir, launcher, job, EXIT_STOPPED)
+    return str(job["job_id"])
+
+
+@pytest.mark.parametrize("choose_plan", [True, False], ids=["plan", "job"])
+def test_a_late_start_reply_keeps_the_latest_selection(browser: Browser, tmp_path: Path, choose_plan: bool) -> None:
+    """開跑成功前已讀另一份開跑方案或重選舊工作，晚到的開跑回覆不能改掉這次選擇。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    _add_scheme(data_dir, THIRD, THREE_ZONES)
+    launcher = FakeLauncher()
+    old = _stopped_job(data_dir, launcher, SECOND)
+    query = f"scheme={NAME}&job={old}"
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?{query}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#job-title")).to_contain_text(old[:8])
+        start_path = f"/api/gradient/schemes/{NAME}/start"
+        held = _hold_reply(page, start_path)
+        with page.expect_request(lambda request: urlsplit(request.url).path == start_path):
+            page.locator("#start").click()
+        if choose_plan:
+            _switch(page, THIRD)
+            expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+        else:
+            page.locator(f'#job-list tr[data-job="{old}"]').get_by_role("button", name="看這一跑").click()
+        chosen_url = page.url
+        _release_reply(page, held, start_path)
+        assert page.url == chosen_url
+        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={THIRD if choose_plan else SECOND}")
+        expect(page.locator("#scheme-pick")).to_have_value(THIRD if choose_plan else NAME)
+        expect(page.locator("#job-title")).to_contain_text(old[:8])
+
+
+@pytest.mark.parametrize("saved_owner", [False, True], ids=["fallback", "wrong-job-scheme"])
+def test_a_recovered_job_list_corrects_the_return_link_and_url(browser: Browser, tmp_path: Path, saved_owner: bool) -> None:
+    """清單與單筆查詢先讀不到，清單恢復後，用它確認的歸屬修正返回連結和書籤。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    job = _stopped_job(data_dir, launcher, NAME)
+    query = f"scheme={SECOND}&job={job}"
+    if saved_owner:
+        query += f"&jobScheme={SECOND}"
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient", fake_clock=True) as watched:
+        page = watched.page
+        _fail_reply(page, JOBS_PATH)
+        _fail_reply(page, f"{JOBS_PATH}/{job}")
+        page.goto(f"{base}/gradient?{query}", wait_until="domcontentloaded")
+        expect(page.locator("#job-state")).to_contain_text("讀不到這一跑")
+        back = page.locator("#back-to-input")
+        expect(back).to_have_attribute("href", f"/?scheme={SECOND}")
+        _flush(page)
+        page.unroute(f"**{JOBS_PATH}")
+        _poll_once(page)
+        expect(page.locator(f'#job-list tr[data-job="{job}"]')).to_be_visible()
+        expect(back).to_have_attribute("href", f"/?scheme={NAME}")
+        assert parse_qs(urlsplit(page.url).query) == {"scheme": [SECOND], "job": [job], "jobScheme": [NAME]}
+
+
+def test_a_rebuild_waiting_for_its_job_keeps_the_new_plan(browser: Browser, tmp_path: Path) -> None:
+    """按重建替身後暫扣它第一次查工作的回覆，換方案後才放行，舊工作不能再送開跑選項請求。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    _add_scheme(data_dir, THIRD, THREE_ZONES)
+    launcher = FakeLauncher()
+    job = _jobs(data_dir, launcher).start(SECOND, GradientRequest())
+    job_id = str(job["job_id"])
+    (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
+    _finish(data_dir, launcher, job, 1)
+    query = f"scheme={NAME}&job={job_id}"
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?{query}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#job-state")).to_contain_text("替身核不過")
+        job_path = f"{JOBS_PATH}/{job_id}"
+        held = _hold_reply(page, job_path)
+        rebuild_plan = _hold_plan(page, SECOND)
+        with page.expect_request(lambda request: urlsplit(request.url).path == job_path):
+            page.locator("#job-rebuild").click()
+        _switch(page, THIRD)
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+        chosen_url = page.url
+        _release_reply(page, held, job_path)
+        assert page.url == chosen_url
+        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={THIRD}")
+        expect(page.locator("#scheme-pick")).to_have_value(THIRD)
+        assert rebuild_plan == []
+
+
+def test_the_blank_option_keeps_the_last_plan_before_and_after_reload(browser: Browser, tmp_path: Path) -> None:
+    """從只記工作的書籤進頁，先選方案再選空白，返回目標與選單都要保留上一次明確選擇。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    job = _stopped_job(data_dir, launcher, NAME)
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?job={job}") as watched:
+        page = watched.page
+        pick = page.locator("#scheme-pick")
+        expect(pick).to_have_value("")
+        _switch(page, SECOND)
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        chosen_url = page.url
+        pick.select_option("")
+        back = page.locator("#back-to-input")
+        expect(back).to_have_attribute("href", f"/?scheme={SECOND}")
+        expect(pick).to_have_value(SECOND)
+        assert page.url == chosen_url
+        page.reload()
+        expect(back).to_have_attribute("href", f"/?scheme={SECOND}")
+        expect(pick).to_have_value(SECOND)
+
+
+def test_a_job_owner_sets_the_return_link_while_progress_is_pending(browser: Browser, tmp_path: Path) -> None:
+    """清單讀不到，單筆工作先回來，進度明細還扣著時就要能返回工作所屬方案。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    job = _stopped_job(data_dir, launcher, NAME)
+    job_path = f"{JOBS_PATH}/{job}"
+    detail = f"/api/gradient/runs/{job}/detail"
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient", fake_clock=True) as watched:
+        page = watched.page
+        _fail_reply(page, JOBS_PATH)
+        held = _hold_reply(page, detail)
+        with page.expect_response(lambda response: urlsplit(response.url).path == job_path) as event:
+            with page.expect_request(lambda request: urlsplit(request.url).path == detail):
+                page.goto(f"{base}/gradient?scheme={SECOND}&job={job}", wait_until="domcontentloaded")
+        assert event.value.json()["scheme_id"] == NAME
+        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={NAME}")
+        _release_reply(page, held, detail)
+        expect(page.locator("#job-title")).to_contain_text(job[:8])
+
+
+def test_a_job_link_remembers_its_owner_before_requests_return_on_reload(browser: Browser, tmp_path: Path) -> None:
+    """按「看這一跑」產生的網址重整，清單及單筆工作都還沒回覆時，返回連結就要指向工作歸屬。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    job = _stopped_job(data_dir, launcher, NAME)
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={SECOND}") as watched:
+        page = watched.page
+        job_path = f"{JOBS_PATH}/{job}"
+        _hold_reply(page, JOBS_PATH)
+        _hold_reply(page, job_path)
+        with page.expect_request(lambda request: urlsplit(request.url).path == job_path):
+            page.locator(f'#job-list tr[data-job="{job}"]').get_by_role("button", name="看這一跑").click()
+        chosen_url = page.url
+        with page.expect_request(lambda request: urlsplit(request.url).path == JOBS_PATH):
+            page.reload(wait_until="domcontentloaded")
+        assert page.url == chosen_url
+        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={NAME}")

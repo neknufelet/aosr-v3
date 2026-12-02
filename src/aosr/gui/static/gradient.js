@@ -21,6 +21,8 @@ let selectedJob = params.get("job");
 const restoredJobScheme = selectedJob && params.get("jobScheme");
 // 舊書籤只記開跑方案與工作。除非使用者明確讀了開跑方案，返回就跟工作。
 let returnToJob = Boolean(selectedJob && !(schemeId && params.get("returnTo") === "scheme"));
+// 每次明確選擇開跑方案或工作都加一，還在等回覆的開跑與重建用它辨認後來的選擇。
+let selectionSeq = 0;
 let defaults = null;
 let lastPreview = null;
 // 最後一次預覽送出的選項（JSON 字串）：開跑只送這一份；表單改過就要先重新預覽，畫面上的預覽才是真的會跑的。
@@ -222,19 +224,21 @@ function previewHolds() {
 
 // 主動讀開跑方案（含重建替身）才把返回目標切到這一份；開頁還原表單只走 readPlan。
 function loadPlan() {
+  const pick = byId("scheme-pick");
+  const name = pick.value;
+  if (!name) { pick.value = schemeId || ""; return false; }
+  ++selectionSeq;
   // 換方案：上一份打的預算不帶過去（#1082 段 2-9），這一份照它自己的預設。
-  if (byId("scheme-pick").value !== schemeId) budgetTyped = false;
-  schemeId = byId("scheme-pick").value;
+  if (name !== schemeId) budgetTyped = false;
+  schemeId = name;
   returnToJob = false;
   linkToInput(schemeId);
-  if (schemeId) {
-    const query = new URLSearchParams({scheme: schemeId});
-    if (selectedJob) {
-      query.set("job", selectedJob);
-      query.set("returnTo", "scheme");
-    }
-    history.replaceState(null, "", `/gradient?${query}`);
+  const query = new URLSearchParams({scheme: schemeId});
+  if (selectedJob) {
+    query.set("job", selectedJob);
+    query.set("returnTo", "scheme");
   }
+  history.replaceState(null, "", `/gradient?${query}`);
   return readPlan();
 }
 
@@ -601,6 +605,7 @@ async function stopBuild() {
 async function start() {
   // 只認現在這份方案、這一次讀出來、選項沒改過的那一份預覽（#1188 第 1 條）。
   if (!previewHolds() || JSON.stringify(request()) !== previewedRequest) { markStale(); return; }
+  const seq = selectionSeq;
   say("start-message", "正在開跑…");
   byId("start").disabled = true;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/start`, JSON.parse(previewedRequest), "start-message");
@@ -611,7 +616,8 @@ async function start() {
     return;
   }
   say("start-message", "");
-  selectJob(reply.body.job_id);
+  if (seq === selectionSeq) selectJob(reply.body.job_id, reply.body.scheme_id);
+  else refreshJobs();
 }
 
 // ---- 清單與這一跑 ----
@@ -622,8 +628,7 @@ async function refreshJobs() {
   say("connection", "");
   const jobs = reply.body.jobs;
   knownJobs = jobs;
-  // 舊書籤還在等工作詳情：清單裡已經看得到這份工作屬於哪一份，先把返回指過去。
-  if (returnToJob && !byId("back-to-input").hasAttribute("href") && jobOwner(selectedJob)) linkToInput(jobOwner(selectedJob));
+  rememberJobOwner(jobOwner(selectedJob));
   machineBusy = reply.body.busy || null;
   busyProblem = reply.body.busy_problem || null;
   refreshStart();
@@ -644,6 +649,16 @@ function jobOwner(jobId) {
   return knownJobs.find(job => job.job_id === jobId)?.scheme_id || null;
 }
 
+// 清單或單筆查詢確認了工作的歸屬，就修正暫用的返回連結與網址。
+function rememberJobOwner(owner) {
+  if (!returnToJob || !owner) return;
+  linkToInput(owner);
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("jobScheme") === owner) return;
+  url.searchParams.set("jobScheme", owner);
+  history.replaceState(null, "", url);
+}
+
 // 換看另一跑或讀不到這一跑：上一跑的標題、進度與動作鈕先收掉，這一跑讀到了才照它自己的 actions 打開
 // （Astra 補審 #1284-1：乙讀不到時畫面還是甲、「接續」還能按，送出的卻是乙的接續）。
 const JOB_BUTTONS = ["job-stop", "job-resume", "job-endpoint", "job-rebuild", "job-adopt"];
@@ -659,11 +674,11 @@ function clearJobView() {
   byId("job-steps").replaceChildren();
 }
 
-function selectJob(jobId) {
+function selectJob(jobId, jobScheme = jobOwner(jobId) || schemeId) {
+  ++selectionSeq;
   if (byId("job-block").dataset.shown !== jobId) clearJobView();
   selectedJob = jobId;
   returnToJob = true;
-  const jobScheme = jobOwner(jobId) || schemeId;
   linkToInput(jobScheme);
   const query = new URLSearchParams();
   if (schemeId) query.set("scheme", schemeId);
@@ -678,7 +693,12 @@ function selectJob(jobId) {
 async function refreshJob() {
   if (!selectedJob) return;
   const job = selectedJob;
-  const [view, detail] = await Promise.all([api(`/api/gradient/jobs/${selectedJob}`), api(`/api/gradient/runs/${selectedJob}/detail`)]);
+  const viewRequest = api(`/api/gradient/jobs/${job}`);
+  const detailRequest = api(`/api/gradient/runs/${job}/detail`);
+  const view = await viewRequest;
+  if (job !== selectedJob) return;
+  if (view.ok) rememberJobOwner(view.body.scheme_id);
+  const detail = await detailRequest;
   if (job !== selectedJob) return;
   byId("job-block").hidden = false;
   if (!view.ok) {
@@ -687,7 +707,6 @@ async function refreshJob() {
     if (!byId("back-to-input").hasAttribute("href")) linkToInput(jobOwner(job) || schemeId);
     return;
   }
-  if (returnToJob) linkToInput(view.body.scheme_id);
   showJob(view.body, detail.ok ? detail.body : null, detail.ok ? null : errorText(detail));
 }
 
@@ -870,13 +889,12 @@ async function adopt() {
 }
 
 async function rebuild() {
-  const reply = await api(`/api/gradient/jobs/${selectedJob}`);
+  const job = selectedJob;
+  const seq = selectionSeq;
+  const reply = await api(`/api/gradient/jobs/${job}`);
+  if (job !== selectedJob || seq !== selectionSeq) return;
   if (!reply.ok) { say("job-message", errorText(reply), true); return; }
-  // 換方案的預算旗標要在這裡清：下面先把代號與選單都換成這一跑的方案，loadPlan 比選單跟代號就看不出換過，上一份打的
-  // 預算會原樣送去這一份（Astra 第六批補審第 3 條：甲填 999、從乙的舊工作按重建，送出的是 999）。
-  if (reply.body.scheme_id !== schemeId) budgetTyped = false;
-  schemeId = reply.body.scheme_id;
-  byId("scheme-pick").value = schemeId;
+  byId("scheme-pick").value = reply.body.scheme_id;
   // 這一份沒落地（讀不到，或等的時候人換到別份）就停在這裡：不拿別份方案去問「換掉舊替身」（#1188 第 1 條）。
   if (!await loadPlan()) return;
   if (!await loadSurrogatePlan(true)) return;
