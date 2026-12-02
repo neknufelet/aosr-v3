@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
+import jax
 import numpy as np
 import pytest
 
@@ -110,3 +111,43 @@ def test_a_huge_host_inside_a_32g_service_still_splits() -> None:
     """1 TiB 的機器裡、32 GiB 上限的服務：雙精度那份替身不能一次全部（光系統矩陣就 37.8 GiB）。"""
     budget = int(frequency_batch.CPU_MEMORY_SHARE * min(1 << 40, 32 * GIB))
     assert automatic_frequency_batch(rank=3674, patches=25, frequencies=188, complex_bytes=16, budget_bytes=budget) == 1
+
+
+class _FakeCard:
+    """顯卡的替身：只回答平台名與 JAX 記憶體池上限（雲端沒有顯卡）。"""
+
+    platform = "gpu"
+
+    def memory_stats(self) -> dict[str, int]:
+        return {"bytes_limit": RTX_3060_LIMIT}
+
+
+class _FakeProcessor:
+    """處理器的替身：有顯卡的機器上跑考卷，預設裝置也不會讓這一題換答案。"""
+
+    platform = "cpu"
+
+
+def test_cut_corner_surrogate_on_the_card_gets_a_batch_that_ran(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1503：e4 切角房替身（階數 2260、9 面片加 2 斜牆、188 頻點）在 RTX 3060 上沒填批量。
+    公式只算替身求解、沒算六類評分（晚期衰減特徵值單獨就 4.85e9），算出 69 點，一開跑就配不到 9.34 GiB。
+    2026-12-02 實測每批 1／4／12／24 點都跑得動（峰值 7.04e9～7.98e9），24 點比 12 點慢 18 秒；自動選的要落在 12 點以內。"""
+    monkeypatch.setattr(jax, "devices", lambda: [_FakeCard()])
+    model = cast(ReducedModel, SimpleNamespace(matrices=SimpleNamespace(stiffness=np.zeros((2260, 2260)),
+                                                                        boundary=np.zeros((9, 1, 1))),
+                                               frequencies_hz=np.zeros(188), fixed_layers=("back_left", "back_right")))
+    assert frequency_batch_for(None, model, single_precision=True) == frequency_batch.GPU_MAX_FREQUENCY_BATCH == 12
+    # 11-29 那份長方體替身原本就算出 12，上限不改它。
+    assert frequency_batch_for(None, _model(3674, 25, 188), single_precision=True) == _batch(3674, memory=RTX_3060_LIMIT) == 12
+    # 小替身在顯卡上也不一次全部：評分那一塊不跟批量走，公式說放得下並不保證放得下。
+    assert frequency_batch_for(None, _model(48, 7, 188), single_precision=True) == frequency_batch.GPU_MAX_FREQUENCY_BATCH
+    # 頻點本來就不多時照舊一次全部。
+    assert frequency_batch_for(None, _model(48, 7, 12), single_precision=True) is None
+
+
+def test_processor_batches_are_not_capped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """處理器那邊照舊：上限只給顯卡（處理器一批幾點不影響快慢、預算另算）。"""
+    monkeypatch.setattr(jax, "devices", lambda: [_FakeProcessor()])
+    monkeypatch.setattr(frequency_batch, "device_memory_budget", lambda: 64 * GIB)
+    assert frequency_batch.device_frequency_cap() is None
+    assert frequency_batch_for(None, _model(48, 7, 188), single_precision=False) is None
