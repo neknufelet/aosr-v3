@@ -167,9 +167,11 @@ def placement_report(store: SearchStore, status: SearchStatus, rows: tuple[Refin
         """讀不回或幾何算不出來的那一邊照實寫原因，另一邊與其他段照印。"""
         if result is None:
             return None, missing
+        # 只有方案帶平面才讀界線，而且放在 try 外：設定檔壞掉的錯直接冒出來，不被當成幾何算不出來。
+        limits = plan_limits() if result.scheme.scene.plan is not None else None
         try:
             return check_placement_standards(result.scheme, store.settings.layout.front_wall, standards,
-                                             boundary_rel=boundary, plan_limits=plan_limits()), ""
+                                             boundary_rel=boundary, plan_limits=limits), ""
         except ValueError as error:
             return None, f"幾何算不出來，沒檢查：{error}"
 

@@ -66,7 +66,8 @@ def check(scheme: Scheme, standards: PlacementStandards,
     from aosr.search.standards_check import check_placement_standards
 
     return check_placement_standards(scheme, front_wall, standards,
-                                     boundary_rel=contract_value("placement_standard_boundary"))
+                                     boundary_rel=contract_value("placement_standard_boundary"),
+                                     plan_limits=None)
 
 
 def row(checklist: StandardsChecklist, identity: str) -> ChecklistRow:
@@ -613,7 +614,8 @@ def test_boundary_rel_must_be_finite_and_nonnegative(
     from aosr.search.standards_check import check_placement_standards
 
     with pytest.raises(ValueError):
-        check_placement_standards(make_scheme(tmp_path), "y0", standards, boundary_rel=boundary_rel)
+        check_placement_standards(make_scheme(tmp_path), "y0", standards, boundary_rel=boundary_rel,
+                                  plan_limits=None)
 
 
 def test_boundary_rel_has_no_default() -> None:
@@ -751,4 +753,5 @@ def test_plan_without_limits_is_rejected(tmp_path: Path, standards: PlacementSta
     scheme = _with_plan(make_scheme(tmp_path), ZERO_PLAN)
     with pytest.raises(ValueError, match="平面界線"):
         check_placement_standards(scheme, "y0", standards,
-                                  boundary_rel=contract_value("placement_standard_boundary"))
+                                  boundary_rel=contract_value("placement_standard_boundary"),
+                                  plan_limits=None)

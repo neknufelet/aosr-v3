@@ -191,21 +191,21 @@ def _with_plan(project: Scheme, plan: dict[str, object]) -> Scheme:
 def test_standards_checklist_measures_the_plan_walls(tmp_path: Path) -> None:
     """擺位標準表的離牆距離量平面上的牆：零切角跟長方體一樣；左牆推進 0.5 m 就量推進來的那面；前左角切 1 m 量斜牆。"""
     project = reference_project(tmp_path)  # 6 × 4 × 3 m，前牆 x0；左喇叭 (1.0, 1.3, 1.2)，主位 (3.2, 1.9, 1.2)
-    box = _measurements(project, "x0", plan_limits())
+    box = _measurements(project, "x0", plan_limits=plan_limits())
     flat = _measurements(_with_plan(project, CUT_PLAN | {"back_left": NO_CUT, "back_right": NO_CUT}), "x0",
-                         plan_limits())
+                         plan_limits=plan_limits())
     assert flat.keys() == box.keys()
     for name, values in box.items():
         assert [(item.label, item.closest_surface) for item in values] == [
             (item.label, item.closest_surface) for item in flat[name]]
         assert [item.value for item in flat[name]] == pytest.approx([item.value for item in values], abs=1e-12)
     pushed = _measurements(_with_plan(project, CUT_PLAN | {"left": {"front_inset_m": 0.5, "back_inset_m": 0.5}}), "x0",
-                           plan_limits())
+                           plan_limits=plan_limits())
     left = pushed["speaker_walls"][0]
     assert left.closest_surface == "y0" and left.value == pytest.approx(0.8, abs=1e-12)
     assert box["speaker_walls"][0].closest_surface == "x0" and box["speaker_walls"][0].value == pytest.approx(1.0)
     cut = _measurements(_with_plan(project, CUT_PLAN | {"front_left": {"along_end_m": 1.0, "along_side_m": 1.0}}), "x0",
-                        plan_limits())
+                        plan_limits=plan_limits())
     for name in ("speaker_walls", "speaker_surfaces"):
         nearest = cut[name][0]
         assert nearest.closest_surface == "front_left" and nearest.value == pytest.approx(1.3 / math.sqrt(2.0), abs=1e-12)
@@ -216,7 +216,8 @@ def test_listener_wall_distance_stops_at_the_slanted_wall(tmp_path: Path) -> Non
     """主位那一組不含前牆：前斜牆量到牆段為止，不量到前牆外面的延長線（8 × 10 m、前左角切 1 m、主位貼近前牆）。"""
     plan = RoomPlan.model_validate(CUT_PLAN | {"front_left": {"along_end_m": 1.0, "along_side_m": 1.0},
                                                "back_left": NO_CUT, "back_right": NO_CUT})
-    nearest = _nearest(Point(0.8, 5.0, 1.2), Room(8.0, 10.0, 3.0), _listener_walls("x0"), "主位", plan, plan_limits())
+    nearest = _nearest(Point(0.8, 5.0, 1.2), Room(8.0, 10.0, 3.0), _listener_walls("x0"), "主位", plan,
+                       plan_limits=plan_limits())
     # 斜牆段的端點 (0, 1) 最近：延長線只有 (0.8 + 5 − 1)／√2 ≈ 3.39 m，那一點在前牆外。
     assert nearest.closest_surface == "front_left" and nearest.value == pytest.approx(math.hypot(0.8, 4.0), abs=1e-12)
 
@@ -231,8 +232,8 @@ def test_zero_cut_plan_ties_resolve_to_surface_order(tmp_path: Path) -> None:
         "front_left": NO_CUT, "front_right": NO_CUT, "back_left": NO_CUT, "back_right": NO_CUT,
     })
     point, room, walls = Point(0.9, 0.9, 1.5), Room(6.0, 4.0, 3.0), Wall.all()
-    box = _nearest(point, room, walls, "左喇叭")
-    flat = _nearest(point, room, walls, "左喇叭", plan, plan_limits())
+    box = _nearest(point, room, walls, "左喇叭", plan_limits=None)
+    flat = _nearest(point, room, walls, "左喇叭", plan, plan_limits=plan_limits())
     assert box.closest_surface == flat.closest_surface == "x0"
     assert box.value == pytest.approx(0.9, abs=1e-12)
     assert flat.value == pytest.approx(0.9, abs=1e-12)
