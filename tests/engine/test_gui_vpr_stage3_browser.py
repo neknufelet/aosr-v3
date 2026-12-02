@@ -23,6 +23,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import NOTE, _data, _serve, _shot, _tick
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher
+from tests.engine.test_gui_gradient_switch_browser import _flush
 from tests.engine.test_gui_vpr_results_browser import HIT_RUN, READ_BACK_MS, SENTENCE, WHY, _put, hit_text as hit_text
 from tests.engine.test_gui_vpr_stage3 import SHORT, STAGE_THREE, _put as _put_zone
 
@@ -98,6 +99,28 @@ def test_the_stage_three_page_says_it_above_the_preview_and_in_the_notes_of_the_
         expect(page.locator("#job-notes li").nth(1)).to_have_text(NOTE)
         _opens(page, "#job-reference")
         _shot(page, "vpr-stage3-job")
+        assert (watched.console_errors, watched.page_errors) == ([], [])
+
+
+def test_an_open_job_reference_explanation_stays_open_across_a_poll(browser: Browser, tmp_path: Path) -> None:
+    """同一跑的「為什麼」點開後，即使輪詢收到一模一樣的內容，也要沿用展開的那一列。"""
+    data_dir = _data(tmp_path)
+    _put_zone(data_dir, "x0", "r0_c1", BONDED_VPR)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        _ready(page)
+        page.locator("#start").click()
+        _opens(page, "#job-reference")
+        job_id = launcher.launched[-1][0].split("-")[2]
+        detail_path = f"/api/gradient/runs/{job_id}/detail"
+        with page.expect_response(lambda reply: urlsplit(reply.url).path == detail_path) as event:
+            _tick(page)
+        assert event.value.ok
+        event.value.finished()
+        _flush(page)
+        expect(page.locator("#job-reference details p")).to_be_visible()
+        expect(page.locator("#job-reference details p")).to_have_text(REASON)
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 

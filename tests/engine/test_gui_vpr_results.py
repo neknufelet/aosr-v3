@@ -7,13 +7,15 @@
 from __future__ import annotations
 
 from datetime import date
+from math import sqrt
 from pathlib import Path
 from typing import cast
 
 import pytest
 
+from aosr.config.frequency_axis import LATE_DECAY_FREQUENCIES_HZ
 from aosr.config.paths import config_path
-from aosr.config.quality_targets import QualityTargets, load_quality_targets
+from aosr.config.quality_targets import QualityTargets, SettingEntry, load_quality_targets
 from aosr.gui import reference_only
 from aosr.gui.app import STATIC
 from aosr.gui.compare_view import build_compare_view, summary_csv
@@ -22,8 +24,11 @@ from aosr.reporting import evaluation as reporting_evaluation
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from aosr.scoring import channel_matching_settings, reflections, reverberation_cost, stage_one_score, timbre
-from aosr.scoring.contract import QualityCategory
+from aosr.scoring.contract import QualityCategory, TimbrePayload
+from aosr.scoring.listening_area_cost import cost_listening_area_evaluation
+from aosr.scoring.timbre_cost import cost_timbre_evaluation
 from tests.engine._bonded_backing_cases import BONDED_VPR, MELAMINE_50, MELAMINE_BONDED, STEEL_1MM
+from tests.engine import _frequency_split_control as curves
 from tests.engine._zone_result_cases import real_design
 
 Doc = dict[str, object]
@@ -77,7 +82,7 @@ def _block(result: SchemeResult, targets: Path = TARGETS) -> Doc | None:
 
 def _sentence(walls: str) -> str:
     return (f"{walls}有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：300 Hz 以下的數字只能參考；"
-            "下表標了「含 300 Hz 以下」的幾列都受影響。")
+            "下表標了「含 300 Hz 以下」的幾列，計分範圍涵蓋這段低頻。")
 
 
 def test_a_whole_wall_of_such_a_construction_adds_the_block_with_every_word(plain: SchemeResult) -> None:
@@ -234,12 +239,115 @@ def test_a_lower_edge_exactly_at_the_band_is_not_marked_and_one_just_below_is(tm
 
 def test_any_one_span_below_the_band_is_enough_and_all_at_or_above_is_not(tmp_path: Path) -> None:
     """一類讀好幾段：任何一段下界低於界線就標。聲道匹配兩段都從 20 起；把起伏那一段改成 300 起，另一段還低於界線，照標；
-    殘響的頻帶中心最低 125，界線在 125 就不標、在 126 就標。"""
+    殘響的最低頻帶中心是 125，界線在 125 時已涵蓋八度帶內的低頻點。"""
     one_high = _registry(tmp_path, "channel_matching.ripple_range_hz", "[300.0, 8000.0]")
     assert "channel_matching" in reference_only.marked_categories(ALL_COSTED, one_high, PURPOSE, 300.0)
     registry = load_quality_targets(TARGETS)
-    assert "reverberation" not in reference_only.marked_categories(ALL_COSTED, registry, PURPOSE, 125.0)
+    assert "reverberation" in reference_only.marked_categories(ALL_COSTED, registry, PURPOSE, 125.0)
     assert "reverberation" in reference_only.marked_categories(ALL_COSTED, registry, PURPOSE, 126.0)
+
+
+def _raised_ranges(tmp_path: Path, **overrides: float) -> Path:
+    """複製登記簿並改幾段的下界，保留各段原上界與平滑寬度。"""
+    registry = load_quality_targets(TARGETS)
+    document = TARGETS.read_text(encoding="utf-8")
+    for key, lower in overrides.items():
+        entry = registry.purpose(PURPOSE).entry(key)
+        assert isinstance(entry, SettingEntry) and isinstance(entry.value, tuple)
+        old = f'key = "{key}"\nvalue = {list(entry.value)}'
+        replacement = f'key = "{key}"\nvalue = {[lower, entry.value[1]]}'
+        assert document.count(old) == 1
+        document = document.replace(old, replacement)
+    path = tmp_path / "quality_targets.toml"
+    path.write_text(document, encoding="utf-8")
+    return path
+
+
+def _boost_primary_left(monkeypatch: pytest.MonkeyPatch, low: float, high: float) -> None:
+    """只改主位左聲道指定頻帶的能量，其他頻點與位置照原曲線。"""
+    original = curves.curve_input
+
+    def boosted(receiver: str = "main", role: str = "left") -> timbre.TimbreInput:
+        data = original(receiver, role)
+        if (receiver, role) != ("main", "left"):
+            return data
+        energy = tuple(value * 100 if low <= frequency <= high else value
+                       for frequency, value in zip(data.frequencies_hz, data.total_energy, strict=True))
+        assert energy != data.total_energy
+        return data.model_copy(update={"total_energy": energy})
+
+    monkeypatch.setattr(curves, "curve_input", boosted)
+
+
+def test_channel_matching_marks_low_frequencies_used_by_the_timbre_slope(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _raised_ranges(tmp_path, **dict.fromkeys((channel_matching_settings.RIPPLE_KEY, channel_matching_settings.BROADBAND_KEY), 500.0))
+    before = curves.channel(path).category_cost
+    _boost_primary_left(monkeypatch, 100.0, 200.0)
+    after = curves.channel(path).category_cost
+    assert before is not None and after is not None and before.value != after.value
+    registry = load_quality_targets(path)
+    block = reference_only.result_block(["後牆"], {"channel_matching": "costed"}, registry, PURPOSE)
+    assert block is not None and block["categories"] == ["channel_matching"]
+
+
+def test_timbre_and_listening_area_mark_below_the_nominal_slope_fit_range(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    keys = ("timbre_balance.coverage_range_hz", "timbre_balance.ripple_range_hz", "timbre_balance.feature_range_hz",
+            channel_matching_settings.BROADBAND_KEY)
+    path = _raised_ranges(tmp_path, **dict.fromkeys(keys, 500.0), **{"timbre_balance.tilt_fit_range_hz": 300.0})
+    registry = load_quality_targets(path)
+    purpose = registry.purpose(PURPOSE)
+
+    def costs() -> tuple[float, float]:
+        tone = cost_timbre_evaluation(curves.measured(curves.curve_input(), path), purpose, registry.fingerprint).category_cost
+        listening = cost_listening_area_evaluation(curves.listening(path), purpose, registry.fingerprint).category_cost
+        assert tone is not None and listening is not None
+        return tone.value, listening.value
+
+    before = costs()
+    _boost_primary_left(monkeypatch, 275.0, 295.0)
+    assert all(a != b for a, b in zip(before, costs(), strict=True))
+    states = dict.fromkeys(("timbre_balance", "listening_area_stability"), "costed")
+    block = reference_only.result_block(["後牆"], states, registry, PURPOSE)
+    assert block is not None and block["categories"] == list(states)
+
+
+def test_reverberation_marks_the_octave_band_below_its_lowest_center(tmp_path: Path) -> None:
+    registry = _registry(tmp_path, reference_only.SCORED_RANGE_KEY, "[20.0, 125.0]", "[[stage_one]]")
+    band = reference_only.registry_band_hz(registry)
+    assert band == min(reverberation_cost.target_intervals(registry.purpose(PURPOSE)))
+    assert any(band / sqrt(2.0) <= point < band for point in LATE_DECAY_FREQUENCIES_HZ)
+    block = reference_only.result_block(["後牆"], {"reverberation": "costed"}, registry, PURPOSE)
+    assert block is not None and block["categories"] == ["reverberation"]
+    assert reference_only.marked_categories({"reverberation": "costed"}, registry, PURPOSE, band / sqrt(2.0)) == []
+
+
+def test_listening_area_does_not_mark_low_frequencies_used_only_by_peak_dip_tracking(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    keys = ("timbre_balance.coverage_range_hz", "timbre_balance.tilt_fit_range_hz", "timbre_balance.ripple_range_hz",
+            channel_matching_settings.BROADBAND_KEY)
+    path = _raised_ranges(tmp_path, **dict.fromkeys(keys, 500.0))
+    registry = load_quality_targets(path)
+    purpose = registry.purpose(PURPOSE)
+    features = curves.measured(curves.curve_input(), path).payload
+    before = cost_listening_area_evaluation(curves.listening(path), purpose, registry.fingerprint).category_cost
+    _boost_primary_left(monkeypatch, 100.0, 200.0)
+    changed = curves.measured(curves.curve_input(), path).payload
+    after = cost_listening_area_evaluation(curves.listening(path), purpose, registry.fingerprint).category_cost
+    assert isinstance(features, TimbrePayload) and isinstance(changed, TimbrePayload) and features.features != changed.features
+    assert before is not None and after is not None and before == after
+    states = dict.fromkeys(("timbre_balance", "listening_area_stability"), "costed")
+    block = reference_only.result_block(["後牆"], states, registry, PURPOSE)
+    assert block is not None and block["categories"] == ["timbre_balance"]
+
+
+def test_result_tag_retains_the_precision_of_the_band_used_to_select_rows(tmp_path: Path) -> None:
+    registry = _registry(tmp_path, reference_only.SCORED_RANGE_KEY, "[20.0, 300.0001]", "[[stage_one]]")
+    block = reference_only.result_block(["後牆"], {"reflections_and_echo": "costed"}, registry, PURPOSE)
+    assert block is not None and block["categories"] == ["reflections_and_echo"]
+    assert block["tag"] == "含 300.0001 Hz 以下"
+    assert "300.0001 Hz 以下" in cast(str, block["sentence"])
 
 
 def test_the_band_and_the_tag_come_from_the_registry_the_result_page_was_given(tmp_path: Path) -> None:
