@@ -151,13 +151,11 @@ def test_one_zone_panel_offers_cells_only_under_ticked_tunable_materials(tmp_pat
         assert watched.page_errors == [] and watched.console_errors == []
 
 
-def test_setting_a_range_back_to_the_material_page_drops_it_and_the_file_returns_to_no_ranges(tmp_path: Path, browser: Browser) -> None:
-    """z1 存著自己的範圍（棉 5～10、空腔 0～15）：小框帶出那一份；改回材料頁的 20 cm、25 cm 套用、存檔，那一區不再有 ranges，
-    整份設計檔逐位等於從來沒寫範圍的那一份（產品自己的寫法存的）。"""
-    plain = tmp_path / "plain"
-    plain.mkdir()
-    expected = _prepare(plain, _design()).read_bytes()
-    path = _prepare(tmp_path, _design({"z1": {WOOL: NARROW}}))
+def test_a_range_typed_back_to_the_material_page_is_kept_as_typed(tmp_path: Path, browser: Browser) -> None:
+    """z1 存著自己的範圍（棉 5～10、空腔 0～15）：小框帶出那一份；親手改回跟材料頁一樣的 20 cm、25 cm，套用、存檔，
+    那一區記下 20、25。老闆 12-02 選「記住我填的數字」（Astra 再審 #1473 r1-6）：修前跟材料頁一樣就整格拿掉，
+    之後材料頁放寬到 30 cm，這一區也悄悄變 30 cm。"""
+    _prepare(tmp_path, _design({"z1": {WOOL: NARROW}}))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
@@ -169,8 +167,8 @@ def test_setting_a_range_back_to_the_material_page_drops_it_and_the_file_returns
         _apply(page)
         _close_and_save(page)
         assert watched.page_errors == [] and watched.console_errors == []
-    assert path.read_bytes() == expected
-    assert b"ranges" not in path.read_bytes()
+    zones, _ = _stored(tmp_path)
+    assert zones["yL"]["z1"] == {**SEARCH, "ranges": {WOOL: {"porous_m": [0.05, 0.2], "cavity_m": [0.0, 0.25]}}}
 
 
 def test_zones_with_different_ranges_show_empty_cells_and_keep_their_own_unless_both_ends_are_set(tmp_path: Path, browser: Browser) -> None:

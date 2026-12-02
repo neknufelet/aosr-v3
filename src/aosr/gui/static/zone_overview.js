@@ -1020,7 +1020,9 @@ function rangeEdits(items, ticks) {
   return {edits};
 }
 function samePair(left, right) { return Boolean(left) && Boolean(right) && left[0] === right[0] && left[1] === right[1]; }
-// 每一區套用後的範圍：只寫套用後清單裡有那一種的區；改回跟材料頁一樣的那一種不寫，一種都不剩是 null（整格拿掉）。
+// 每一區套用後的範圍：只寫套用後清單裡有那一種的區；一種都不剩是 null（整格拿掉）。
+// 小框裡親手改過的那一格就記下來，跟材料頁一樣也記（老闆 12-02 選「記住我填的數字」，Astra 再審 #1473 r1-6：修前跟材料頁
+// 一樣就不寫，之後材料頁從 25 cm 放寬到 30 cm，這一區跟著變 30 cm）。沒改過、也沒記過的照舊跟材料頁走。
 // 回 Map（區 → 那一份或 null）；一格都沒改回 undefined（各區的範圍一個字都不碰）。
 function plannedRanges(items, lists, edits) {
   if (!edits.size) return undefined;
@@ -1028,11 +1030,11 @@ function plannedRanges(items, lists, edits) {
     const next = {...(item.ranges ?? {})};
     for (const [id, edit] of edits) {
       if (!lists[index].includes(id)) continue;
-      const own = ownRange(item, edit.entry), page = pageRange(edit.entry);
+      const own = ownRange(item, edit.entry), stored = item.ranges?.[id];
       const porous = edit.porous ?? own.porous, cavity = edit.cavity ?? own.cavity;
-      const sameCavity = !cavity || samePair(cavity, page.cavity);
-      if (samePair(porous, page.porous) && sameCavity) delete next[id];
-      else next[id] = {porous_m: [...porous], ...(sameCavity ? {} : {cavity_m: [...cavity]})};
+      // 棉厚是必填的那一格：只改空腔也要連棉厚一起寫（寫的是這一區現在用的那一份）。
+      const keepCavity = Boolean(cavity) && (Boolean(edit.cavity) || Boolean(stored?.cavity_m));
+      next[id] = {porous_m: [...porous], ...(keepCavity ? {cavity_m: [...cavity]} : {})};
     }
     return [item.id, Object.keys(next).length ? next : null];
   }));
@@ -1060,8 +1062,8 @@ function plannedBacking(items, method, design) {
   }
   return document_;
 }
-// 套用前先重讀材料庫（Astra 補審 #1225-1）：「跟材料頁一樣就不寫」要照材料頁現在的範圍；別的分頁剛改了材料頁，拿這一頁
-// 打開時的那一份比，會把這一區的範圍拿掉、搜尋照新的跑。改了範圍的那幾種材料頁變了：換上新的、這一次不套用，回那一句。
+// 套用前先重讀材料庫（Astra 補審 #1225-1）：別的分頁剛改了材料頁，小框裡帶出來、沒改的那一格是打開時的舊範圍，照寫就把
+// 舊的材料頁範圍記成這一區的。改了範圍的那幾種材料頁變了：換上新的、這一次不套用，回那一句。
 function movedPages(edits, library) {
   return [...edits.values()].filter(({entry}) => {
     const now = library.find(row => row.id === entry.id);
