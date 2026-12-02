@@ -149,15 +149,13 @@ def family_fit(family: FamilySettings, cap: float, *, cavity: bool | None = None
 
 
 def _snap_fits(family: FamilySettings, max_total: float, *, cavity: bool | None = None) -> bool:
-    """最薄棉放得進 ``max_total``：空腔留得下下界（樣板沒有空氣層的家族下界當 0）。
-    算法逐字同 ``material_gradient._depth_room``，在 θ 的精度 float64 下算（``baseline_theta`` 建 float64、
-    取規格與換樣板都跟著 θ 的型別；顯卡只在評分 kernel 裡轉單精度）。那支在載入 JAX 的模組裡，網頁行程不能匯入；考卷核兩邊同答案。"""
+    """最薄棉放得進 ``max_total``：最薄棉＋空腔下界不超過上限（樣板沒有空氣層的家族下界當 0）。
+    算法逐字同 ``material_gradient.thickness_fits``（取規格那一條加法判準，Astra 補審第十二批 #1101 第 1 條），在 θ 的精度
+    float64 下算（``baseline_theta`` 建 float64、取規格與換樣板都跟著 θ 的型別；顯卡只在評分 kernel 裡轉單精度）。
+    那支在載入 JAX 的模組裡，網頁行程不能匯入；考卷核兩邊同答案。"""
     total, thickness = np.float64(max_total), np.float64(family.thicknesses_m[0])
-    room = total - thickness
-    while thickness + room > total:
-        room = np.nextafter(room, -np.inf)
     low = np.float64(family.cavity_range_m[0]) if _has_cavity(family, cavity) else np.float64(0.0)
-    return bool(room >= low)
+    return bool(thickness + low <= total)
 
 
 def fixed_material_depth_m(material: object) -> float | None:
