@@ -499,3 +499,47 @@ def test_a_bare_construction_whose_pick_left_the_library_is_not_taken_for_the_wa
     # 沒有選料紀錄（舊檔、剛切出來的區）照舊：現在的材料就是原牆。
     code, plain = _post(client, scheme, "z1", choice="fixed", material_id=facing["id"], picked_entry=None)
     assert code == 200 and plain["same_as_original"] is True and plain["origin"] == "current"
+
+
+def _library_with(tmp_path: Path, *entries: dict[str, object]) -> None:
+    library = {"schema_version": "aosr.material_library.v1", "materials": list(entries)}
+    (tmp_path / "materials.json").write_text(json.dumps(library, ensure_ascii=False), encoding="utf-8")
+
+
+def test_a_pick_that_differs_from_the_wall_only_in_scattering_keeps_its_scattering(client: TestClient,
+                                                                                   tmp_path: Path) -> None:
+    """Astra 往前補審 #1179 r2-N1、#1192 r2-N2、#1185 r2-N3（同一個洞）：這一區是一套多層構造、散射 0.15；選一筆層一模
+    一樣、散射 0.8 的成品，修前判成「跟原牆一模一樣」、散射照原牆 0.15，計算拿不到使用者選的 0.8。層一樣就不再疊一層，
+    但散射要換成選的那一筆，也不准當成「沒圈，用初始材質」。"""
+    built = {"kind": "assembly", "layers": _preset_layers(PRESET), "backing": "rigid"}
+    rough = {"value": 0.8, "source": "考卷自填，不是真材料的數字"}
+    _library_with(tmp_path, {"kind": "fixed", "id": "rough_finish", "label": "粗面成品", "provenance": "measured",
+                             "source": "考卷自填", "material": built, "scattering": rough})
+    document = _cut_document()
+    _put(document, "z1", built)
+    next(item for item in _zones(document)["x0"] if item.get("id") == "z1")["scattering"] = {
+        "value": 0.15, "source": "考卷自填，不是真材料的數字"}
+    status, data = _post(client, document, "z1", choice="fixed", material_id="rough_finish")
+    assert status == 200, data
+    assert data["material"] == built and data["same_as_original"] is False
+    assert data["scattering"] == rough
+
+
+def test_a_pick_that_differs_from_the_wall_only_in_a_provenance_note_is_not_stacked(client: TestClient,
+                                                                                    tmp_path: Path) -> None:
+    """Astra 往前補審 #1179 r1-1：原牆的多孔層註明流阻是實測（measured），材料庫裡同一套構造沒註明；出處只是記帳、不進
+    計算，修前卻因此判成不一樣，把同一套構造再貼一層（50 mm 變 100 mm）。只差出處註記也算一模一樣。"""
+    layers = _preset_layers(PRESET)
+    noted = [dict(cast(dict[str, object], layer)) for layer in layers]
+    porous = next(layer for layer in noted if layer.get("kind") == "porous")
+    porous["flow_resistivity_source"] = "measured"
+    built = {"kind": "assembly", "layers": noted, "backing": "rigid"}
+    _library_with(tmp_path, {"kind": "fixed", "id": "plain_copy", "label": "同一套構造", "provenance": "measured",
+                             "source": "考卷自填", "material": {"kind": "assembly", "layers": layers,
+                                                               "backing": "rigid"}})
+    document = _cut_document()
+    _put(document, "z1", built)
+    status, data = _post(client, document, "z1", choice="fixed", material_id="plain_copy")
+    assert status == 200, data
+    assert data["same_as_original"] is True and data["material"] == built
+

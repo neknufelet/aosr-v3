@@ -171,6 +171,26 @@ def origin(current: SurfaceMaterial, original: OriginalWalls | None, wall: str, 
     return Origin(current, "unknown" if current in replacements else "current")
 
 
+def _without_notes(value: object) -> object:
+    """構造的 JSON 拿掉只記帳、不進計算的出處註記（多孔層的 ``flow_resistivity_source``）。"""
+    if isinstance(value, dict):
+        return {key: _without_notes(item) for key, item in value.items() if key != "flow_resistivity_source"}
+    if isinstance(value, list):
+        return [_without_notes(item) for item in value]
+    return value
+
+
+def _same_build(first: object, second: object) -> bool:
+    """兩份構造（或兩組層）算出來一樣嗎：只差出處註記也算一樣。
+
+    第一版直接比整份資料，原牆註明流阻是實測、材料庫同一套構造沒註明，就判成不一樣、再貼一層（50 mm 變 100 mm，
+    Astra 往前補審 #1179 r1-1）。"""
+    if first == second:
+        return True
+    dump = TypeAdapter(object).dump_python
+    return bool(_without_notes(dump(first, mode="json")) == _without_notes(dump(second, mode="json")))
+
+
 class ZoneChange(NamedTuple):
     """這一區放什麼、一句給畫面的說明、選的是不是跟原牆一模一樣（是的話放的就是原牆，網頁改成保留原牆）。"""
 
@@ -187,12 +207,12 @@ def zone_material(current: SurfaceMaterial, base: Origin, entry: LibraryEntry | 
     chosen = fixed_surface(entry)
     if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall":
         layers = entry.layers
-        same = base.source != "unknown" and isinstance(base.material, Assembly) and base.material.layers == layers
+        same = base.source != "unknown" and isinstance(base.material, Assembly) and _same_build(base.material.layers, layers)
     elif isinstance(chosen, Assembly) and not isinstance(entry, ConstructionEntry) and not legacy_replacement(entry):
         layers = chosen.layers
-        same = base.source != "unknown" and base.material == chosen
+        same = base.source != "unknown" and _same_build(base.material, chosen)
     elif isinstance(chosen, Assembly):
-        if chosen == base.material and base.source != "unknown":
+        if _same_build(chosen, base.material) and base.source != "unknown":
             return ZoneChange(base.material, f"選的「{entry.label}」跟這一區{face}一模一樣，當成不貼（初始材質）", True)
         note = f"記成選上去的「{entry.label}」，整塊構造直接取代這一區的{face_itself(wall)}。"
         if base.source != "original_scheme":
@@ -231,6 +251,13 @@ def _zone_scattering(scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone,
         except BaselineRefused as exc:
             raise ZoneMaterialError(str(exc)) from exc
     return item.scattering if base.source in ("current", "unknown") else None
+
+
+def _same_scattering(first: MaterialScattering | None, second: MaterialScattering | None) -> bool:
+    """兩份散射係數數字一樣嗎（出處文字不算）。"""
+    if first is None or second is None:
+        return first is second
+    return (first.value, first.bands) == (second.value, second.bands)
 
 
 @dataclass(frozen=True)
@@ -333,6 +360,13 @@ class ZoneMaterialHandlers:
         if pick and pick.mismatch:
             label = next((item.label for item in scene.entries if item.id == pick.mismatch), pick.mismatch)
             note += "；" + mismatch_words(label)
+        if change.same_as_original and entry is not None and not _same_scattering(
+                entry.scattering, _zone_scattering(scene, choice, item, box, base, None)):
+            # 層跟原牆一樣、只有散射不同：不再疊一層，但這是使用者選的成品，散射照它、選料照記，不准當成「用初始材質」
+            # （Astra 往前補審 #1179 r2-N1、#1192 r2-N2、#1185 r2-N3：修前計算仍用原牆的 0.15，不是選的 0.8）。
+            note = (f"選的「{entry.label}」層跟這一區{original_face(choice.wall)}一樣、只有表面散射不同："
+                    "不再疊一層，散射照選的這一筆")
+            change = ZoneChange(change.material, note, False)
         result = {"material": _MATERIAL.dump_python(change.material, mode="json"), "note": note, "origin": base.source,
                   "same_as_original": change.same_as_original}
         # 這一區最後帶的散射係數（#1400）不是空的才多這一格，網頁照它寫進這一區；沒有這一格就是這一區不帶（照牆或預設值），
