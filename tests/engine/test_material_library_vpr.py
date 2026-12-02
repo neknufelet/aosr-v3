@@ -195,6 +195,9 @@ def artifacts(data_dir: Path, *, with_vpr: bool) -> dict[str, bytes]:
                                                   if cast(Doc, row["entry"])["id"] not in FITTED_VPR_IDS])
     labels = cast(dict[str, str], body.pop("entry_kind_labels"))
     found["api_materials_old_kind_labels.json"] = _canonical({kind: labels[kind] for kind in ("optimizable", "fixed")})
+    # Astra 補審 #1174 r1-1 起薄板層多一格選填的板厚（thickness_m，只算總深），表單規格跟著多一格；拿掉那一格，剩下的要跟主線那一份逐位相同。
+    board = cast(dict[str, Doc], body["material_form"])["board"]
+    assert cast(Doc, board["fields"]).pop("thickness_m") == {"label": "板厚", "unit": "m", "options": {}, "default": None}
     found["api_materials_rest.json"] = _canonical(body)
     design = _limits_design(room_max_depth_m=0.2, zones={
         "x0": {"auto1": {"mode": "search", "max_depth_m": 0.06}, "auto2": {"mode": "search", "allowed": [WOOL, PANEL, "none"]}}})

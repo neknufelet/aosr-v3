@@ -50,6 +50,7 @@ from aosr.materials.construction_models import (
     MeasuredImpedance,
     MeasuredImpedancePoint,
     PorousLayer,
+    layer_depth_m,
 )
 
 SCHEMA_VERSION: Final = "aosr.material_library.v1"
@@ -243,14 +244,14 @@ class TunableLayersEntry(_EntryBase):
 
     def _layer_depths(self, index: int) -> tuple[float, float, float]:
         """一層佔的深度（公尺）：最小、最大、初值。有厚度的層照厚度；鋼板（vpr 倒數第二層）照板重換板厚；
-        其他沒有厚度的層（布、前面的薄板）算 0，同貼上去總深的算法。"""
+        其他層照 :func:`layer_depth_m`（前面的薄板填了板厚照板厚、沒填與布算 0），同貼上去總深的算法。"""
         layer = self.layers[index]
         if self.structure == "vpr" and index == len(self.layers) - 2 and isinstance(layer, BoardLayer):
             tuned = self.variable(index, _PLATE_MASS)
             initial = layer.surface_mass_kg_m2
             low, high = (initial, initial) if tuned is None else tuned.range
             return self.plate_thickness_m(low), self.plate_thickness_m(high), self.plate_thickness_m(initial)
-        initial = float(getattr(layer, _THICKNESS, 0.0))
+        initial = layer_depth_m(layer)
         tuned = self.variable(index, _THICKNESS)
         low, high = (initial, initial) if tuned is None else tuned.range
         return low, high, initial
@@ -304,6 +305,9 @@ class TunableLayersEntry(_EntryBase):
                                  f"收到{item.words()}")
         if self.plate_density_kg_m3 is None:
             raise ValueError("可調 VPR 要填鋼板密度 plate_density_kg_m3：板重靠它換成板厚（顯示與總深）")
+        plate = self.layers[plate_index]
+        if isinstance(plate, BoardLayer) and plate.thickness_m is not None:
+            raise ValueError("可調 VPR 的鋼板厚度由板重除以鋼板密度 plate_density_kg_m3 算，鋼板那一層不要另填板厚 thickness_m")
         thickness = self.variable(backing_index, _THICKNESS)
         if thickness is not None and thickness.choices is None:
             raise ValueError("能調的背襯厚度要給產品規格（搜尋最後取規格）")

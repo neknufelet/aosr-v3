@@ -6,7 +6,7 @@
   判法跟切牆面（``zone_edit``）同一把：同一個最小邊、同一個邊的容差；蓋滿與不重疊照方案自己那一把精確判法
   （``validate_surface_partition``）。
 - 深度：一區的上限取「房間預設／這面牆／這一塊」三層裡最小的那一個（一樣小時取範圍最小的那一層），並記是哪一層擋的；
-  固定區貼上去的總深（``MountedOnWall`` 加貼的每一層厚度加總，板與布這類層沒有厚度欄、當 0）超過上限加 ``EDGE_MERGE_TOL`` 就紅（跟搜尋的固定材料候選 ``depth_fit.layers_exceed`` 同一把）。
+  固定區貼上去的總深（``MountedOnWall`` 加貼的每一層厚度加總，薄板填了板厚照板厚、沒填與布當 0）超過上限加 ``EDGE_MERGE_TOL`` 就紅（跟搜尋的固定材料候選 ``depth_fit.layers_exceed`` 同一把）。
   分區的固定阻抗與實測表若按物理內容認出材料庫那一筆（:func:`picked_entry`），優先用搜尋的同一把尺判深度。
   裸構造要跟原方案同位置比過才知道是不是選上去的；相同就保留原牆，不同才判深度，六個數字代表六面整面固定阻抗，一定與裸構造不同。
   原牆比不出時，改查設計設定記的選料。紀錄失配仍按方案現有構造判上限，量不出深度要重選；能證明未更換的材料照原判。
@@ -62,7 +62,9 @@ from aosr.gui.zone_construction import (
     different_from_original, mismatch_words,
 )
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_room, too_small
-from aosr.materials.construction_models import Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial
+from aosr.materials.construction_models import (
+    Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial, layer_depth_m,
+)
 from aosr.materials.library import MeasuredTable
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.physics.zone_fill import FILL_PREFIX, Box, wall_size_m
@@ -183,7 +185,7 @@ def depth_cap(design: DesignSettings | None, wall: str, zone: str) -> DepthCap |
 def backing_depth_m(design: DesignSettings | None, wall: str, zone: str, material: object) -> float | None:
     """這一區背後換成材料庫一筆時（#1330，設計設定有 ``backing_entry``）那一筆的總深；沒換回 None。
     量的是方案那一區現在的材料（換上去的就是它，搜尋也照它當背材），量法同固定材料（``fixed_material_depth_m``，
-    沒有厚度欄的層計零；量不出來當 0）。"""
+    沒有厚度的層計零；量不出來當 0）。"""
     item = design.zones.get(wall, {}).get(zone) if design is not None else None
     if item is None or item.mode != "search" or item.backing_entry is None:
         return None
@@ -241,7 +243,7 @@ def added_depth(material: SurfaceMaterial) -> float | None:
     """貼上去的總深（公尺）：只算得出貼在原牆上的構造；直接取代牆面的材料回 None（看不出貼了多深）。"""
     if not isinstance(material, MountedOnWall):
         return None
-    return math.fsum(float(getattr(layer, "thickness_m", 0.0)) for layer in material.layers)
+    return math.fsum(layer_depth_m(layer) for layer in material.layers)
 
 
 def _number_pair(value: object) -> tuple[float, float] | None:

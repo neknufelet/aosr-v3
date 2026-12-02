@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from aosr.config.material_gradient import (
     NONE_TARGET, ExportSettings, FamilySettings, MaterialGradientSettings, centimeters, is_fixed_target,
 )
-from aosr.materials.construction_models import Assembly, MeasuredImpedance
+from aosr.materials.construction_models import Assembly, MeasuredImpedance, layer_depth_m
 from aosr.materials.library import MeasuredTable
 
 DEPTH_SLACK_M = 1e-6
@@ -152,7 +152,7 @@ def _snap_fits(family: FamilySettings, max_total: float) -> bool:
 
 
 def fixed_material_depth_m(material: object) -> float | None:
-    """固定材料整塊的總深（公尺）：多層構造是每一層厚度加總（板與布這類層沒有厚度欄、當 0，同網頁 ``zone_limits.added_depth``）；
+    """固定材料整塊的總深（公尺）：多層構造是每一層厚度加總（:func:`layer_depth_m`：薄板填了板厚照板厚、沒填與布當 0，同網頁 ``zone_limits.added_depth``）；
     實測表（物理用的或材料庫那一份都一樣）一定附底構造（段 2-1），總深照底構造算（#1082 段 2-3d）；
     固定阻抗直接給阻抗、看不出多深，回 None。"""
     total = _written_depth(material)
@@ -176,13 +176,13 @@ def depth_assembly(material: object) -> Assembly | None:
 
 
 def _layers_depth(layers: Sequence[object]) -> Decimal:
-    return sum((Decimal(repr(float(getattr(layer, "thickness_m", 0.0)))) for layer in layers), Decimal(0))
+    return sum((Decimal(repr(layer_depth_m(layer))) for layer in layers), Decimal(0))
 
 
 def layers_exceed(layers: Sequence[object], cap: float) -> bool:
     """這幾層加起來比上限深（``math.fsum``，放過 :data:`DEPTH_SLACK_M`）。逐字同網頁固定區那一把
     （``zone_limits.added_depth`` 加總、``depth > cap + EDGE_MERGE_TOL``），同一份材料兩邊不會判得不一樣。"""
-    return math.fsum(float(getattr(layer, "thickness_m", 0.0)) for layer in layers) > cap + DEPTH_SLACK_M
+    return math.fsum(layer_depth_m(layer) for layer in layers) > cap + DEPTH_SLACK_M
 
 
 def fixed_fit(target: str, material: object, cap: float) -> TargetFit:

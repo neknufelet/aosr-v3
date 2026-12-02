@@ -78,7 +78,8 @@ def _layer_words(layer: Layer, library: Sequence[LibraryEntry]) -> str:
     if isinstance(layer, AirLayer):
         return f"{_mm(layer.thickness_m)} 空腔"
     if isinstance(layer, BoardLayer):
-        return f"{kind_word(layer.kind)}（{rounded_number(layer.surface_mass_kg_m2)} kg/m²）"
+        plate = kind_word(layer.kind) if layer.thickness_m is None else f"{kind_word(layer.kind)} {_mm(layer.thickness_m)}"
+        return f"{plate}（{rounded_number(layer.surface_mass_kg_m2)} kg/m²）"
     return kind_word(layer.kind)
 
 

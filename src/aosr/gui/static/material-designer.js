@@ -212,6 +212,8 @@ function layerBody(layer, index, advancedOpen) {
   const keys = listing.required_fields[layer.kind].filter(key => key !== "kind");
   const params = el("div", {class: "params"}, ...keys.map(key => parameterField(layer, key,
     !(key === "thickness_m" && adjustableAir(layer)))));
+  // 薄板的板厚選填：聲學不用，只算進總深（Astra #1174 r1-1：鋼板 3 mm 不算進去，63 mm 的 VPR 會讀成 60 mm）。
+  if (layer.kind === "board") params.append(parameterField(layer, "thickness_m", false));
   const fields = listing.material_form[layer.kind].fields;
   const options = layer.kind === "porous" ? porousOptions(layer) : fields.open_area ? [fieldGrid(layer, ["surface_mass_kg_m2"])] : [];
   const advanced = options.length ? el("details", {class: "advanced", open: advancedOpen}, el("summary", {text: "進階，一般不用填"}), ...options) : null;
