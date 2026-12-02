@@ -34,8 +34,18 @@ def _add(page: Page, *kinds: str) -> None:
         page.locator(f'#palette button[data-kind="{kind}"]').click()
 
 
+# 存檔這一下要等的請求一串（核對清單、送出、被擋再核對一次）：雲端擠的時候超過看一句話的 5 秒。
+# 先等這一頁自己說存完（儲存鈕放開、工作區不再鎖），再看它寫了什麼。
+SAVING_DONE = "!document.getElementById('save').disabled && !document.getElementById('workspace').inert"
+
+
+def _saving_done(page: Page) -> None:
+    page.wait_for_function(SAVING_DONE)
+
+
 def _save(page: Page, tab: str) -> None:
     page.get_by_role("button", name="儲存", exact=True).click()
+    _saving_done(page)
     expect(page.locator("#save-message")).to_contain_text(f"已存到「{tab}」頁")
 
 

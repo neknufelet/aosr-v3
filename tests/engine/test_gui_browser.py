@@ -23,7 +23,6 @@ import uvicorn
 from playwright.sync_api import Browser, ConsoleMessage, Error, Page, Response, Route, expect, sync_playwright
 
 from aosr.gui.app import GuiSettings, create_app, repo_root
-from aosr.gui.gradient_jobs import Launcher
 from aosr.reporting.result import SchemeResult, save_result
 from tests.engine._input_page_steps import (autosave, check_result, close_results, open_example_scheme, open_results, open_scheme, press_save_as, put_room_directly, recheck, reveal, set_room)
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
@@ -96,12 +95,10 @@ def browser() -> Iterator[Browser]:
 
 @contextmanager
 def _serve(data_dir: Path, runner: tuple[str, ...] | None = None, *,
-           modal_runner: tuple[str, ...] | None = None, launcher: Launcher | None = None) -> Iterator[str]:
-    """在迴圈位址挑一個空的埠起真的伺服器（跟 python -m aosr.gui 同一個 uvicorn），用完就關。
-    ``launcher``：開重計算服務、查整台機器忙不忙的那一層；沒給就是真的（問這台機器的 systemctl）。"""
+           modal_runner: tuple[str, ...] | None = None) -> Iterator[str]:
+    """在迴圈位址挑一個空的埠起真的伺服器（跟 python -m aosr.gui 同一個 uvicorn），用完就關。"""
     modal_runner = modal_runner or modal_test_runner(data_dir, ModalDiagnosis(state=ModalDiagnosisState.NOT_COMPUTED))
-    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, runner=runner, modal_runner=modal_runner,
-                                 gradient_launcher=launcher))
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, runner=runner, modal_runner=modal_runner))
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
