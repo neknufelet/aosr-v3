@@ -209,11 +209,6 @@ function pairGlyph(shape, cx, cy, r) {
   });
   return svg("polygon", {class: "zv-pair-mark", "data-shape": shape, points: points.join(" ")});
 }
-function glyphIcon(shape) {
-  const icon = svg("svg", {class: "zv-sym-icon", width: 18, height: 18, viewBox: "0 0 18 18", "aria-hidden": "true"});
-  icon.append(pairGlyph(shape, 9, 9, 8));
-  return icon;
-}
 function partnerWords(item) { return item.key === "whole_wall" ? `和${wallNames[item.wall]}整面一對` : `和${wallNames[item.wall]}${item.label.numberText}一對`; }
 // 夠大的區：號碼挪到左上角、中間放記號與一句話；小的區只在號碼旁放記號（那一句照樣在，只是不顯示）。
 function roomyZone(width, height) { return width >= 76 && height >= 96; }
@@ -2469,12 +2464,8 @@ function symmetryBox() {
   else if (pairing.state === "no-axis") body.append(el("div", null, `${pairing.message}，所以現在每一區各自調。`));
   else if (pairing.state === "paired") {
     const pairs = el("div", "zv-sym-row"); pairs.id = "zone-symmetry-pairs";
+    // 每一對只畫在立面與 3D 上（老闆 12-01），右欄只寫幾對。
     pairs.append(el("span", "zv-sym-count", pairing.pairs.length ? `配成 ${pairing.pairs.length} 對` : "沒有配成的對"));
-    for (const pair of pairing.pairs) {
-      const item = el("span", "zv-sym-pair"); item.dataset.zones = `${pair.first.id} ${pair.second.id}`;
-      item.append(glyphIcon(pair.shape), zonesBrief([pair.first]), " ＋ ", zonesBrief([pair.second]));
-      pairs.append(item);
-    }
 
     // 「配對細節」放在第一列右邊：沒配成的列再多，它也不會被擠到底下那一條後面（1440×900 不捲動就點得到）。
     if (pairing.missed.length) {

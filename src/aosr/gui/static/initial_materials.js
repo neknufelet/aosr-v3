@@ -1,11 +1,23 @@
-/* 01「初始材質」（#1342 設計稿 IA01）：牆 4 面／地板／天花三列各寫現在是材料庫哪一筆，▸ 打開換一筆（切了區的面，沒圈的那幾區與貼上去那幾層背後的牆一起換）；
+/* 01「初始材質」（#1342 設計稿 IA01）：前、後、左、右牆、地板、天花（與切了角的斜牆）一面一列，各寫現在是材料庫哪一筆，▸ 打開換一筆（切了區的面，沒圈的那幾區與貼上去那幾層背後的牆一起換）；
    門窗那一列就地打開（老闆 12-01：按門窗被帶去 03）：每一個門窗換種類、改大小位置、刪掉，或在哪面牆加一個；牆上切框走 elevation.js 同一條路。材料照方案那一面整面一區的材料讀，換的時候整份方案照 walls.js 同一條路送。 */
 (() => {
 const byId = (id) => document.getElementById(id);
-const GROUPS = [{key: "walls", name: "牆 4 面", walls: ["x0", "xL", "y0", "yL"]},
-                {key: "floor", name: "地板", walls: ["floor"]}, {key: "ceiling", name: "天花", walls: ["ceiling"]}];
+// 一面一列（老闆 12-01：不要「牆 4 面」）：前、後、左、右照伺服器排的牆名（app.js 的 wallNames），再來地板、天花、切了角的斜牆。
+const FACE_ORDER = ["前牆", "後牆", "左牆", "右牆"];
+const CORNERS = {front_left: "前左斜牆", front_right: "前右斜牆", back_left: "後左斜牆", back_right: "後右斜牆"};
+function groups() {
+  const sides = ["x0", "xL", "y0", "yL"];
+  const named = FACE_ORDER.map(name => sides.find(wall => wallNames[wall] === name));
+  const order = named.every(Boolean) ? named : sides;
+  const faces = [...order, "floor", "ceiling"].map(wall => ({key: wall, name: wallNames[wall], walls: [wall]}));
+  const plan = scheme.scene.plan;
+  const side = (corner) => order[corner.endsWith("left") ? 2 : 3];
+  const cut = Object.keys(CORNERS).filter(corner => plan?.[corner]?.along_end_m > 0 && plan?.[corner]?.along_side_m > 0);
+  return [...faces, ...cut.map(corner => ({key: corner, name: CORNERS[corner], walls: [side(corner)], corner}))];
+}
 const CONSTANT = "constant";
 let opened = null;
+let picked = null;  // 3D 圖上點到的那一面
 
 // 材料庫那一筆的名字不帶括號裡的補充（滑過去看全名）。
 function shortName(label) { return label.replace(/（[^）]*）$/, ""); }
@@ -41,7 +53,16 @@ function wallNow(wall) {
   const entry = libraryEntries("fixed").find(item => sameAsEntry(item, material));
   return entry ? {id: entry.id, text: shortName(entry.label), title: entry.label} : {id: null, text: "自訂", title: wallText(material)};
 }
+// 斜牆的初始材質：自己給了就照它（方案的 scene.plan.corner_materials），沒給跟那一側的側牆一樣。
+function cornerNow(group) {
+  const own = scheme.scene.plan?.corner_materials?.[group.corner]?.material;
+  if (!own) return wallNow(group.walls[0]);
+  if (own.kind === "constant_impedance") return {id: CONSTANT, text: `固定阻抗 ${shownNumber(own.impedance_pa_s_m)}`, title: "帕·秒／公尺"};
+  const entry = libraryEntries("fixed").find(item => sameAsEntry(item, own));
+  return entry ? {id: entry.id, text: shortName(entry.label), title: entry.label} : {id: null, text: "自訂", title: wallText(own)};
+}
 function groupNow(group) {
+  if (group.corner) return cornerNow(group);
   const each = group.walls.map(wallNow);
   return each.every(item => item.id === each[0].id && item.text === each[0].text) ? each[0] : {id: null, text: "各面不同", title: ""};
 }
@@ -263,7 +284,8 @@ function row(name, value, title) {
 function picker(group, now) {
   const list = document.createElement("div");
   list.className = "initial-pick"; list.setAttribute("role", "group"); list.setAttribute("aria-label", `${group.name}換成`);
-  const entries = choices(group.walls);
+  // 斜牆還不收實測表（引擎那一格會退），選單先不列。
+  const entries = choices(group.walls).filter(entry => !group.corner || fixedSurface(entry)?.kind !== "measured_impedance");
   const text = (entry) => entries.filter(item => shortName(item.label) === shortName(entry.label)).length > 1 ? entry.label : shortName(entry.label);
   const options = [...entries.map(entry => ({id: entry.id, text: text(entry), title: entry.label, entry})),
                    {id: CONSTANT, text: "固定阻抗", title: "帕·秒／公尺", entry: null}];
@@ -287,14 +309,26 @@ async function idle() {
 }
 async function change(group, entry) {
   if (!await idle()) return false;
-  const document = wallDocument();
+  opened = null;
+  // 方案在 changeInputScheme 等完自動存檔之後才抄（同門窗那一條；Astra 審 01 只放空間第 3 條：先抄的話，算過的房間正自動另存成
+  // 新名字時，送去換的是舊名字那一份，表單被切回舊名、之後存檔被拒）。
+  if (await changeInputScheme(async () => changed(wallDocument(), group, entry))) { markStale(); await refreshPlan(); }
+  renderInitialMaterials();
+  return true;
+}
+function changed(document, group, entry) {
+  if (group.corner) {
+    const own = {material: entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[group.walls[0]]}};
+    if (entry?.scattering) own.scattering = structuredClone(entry.scattering);
+    document.scene.plan.corner_materials = {...(document.scene.plan.corner_materials ?? {}), [group.corner]: own};
+    return document;
+  }
   for (const wall of group.walls) {
     const before = wallBase(wall);
     const after = entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[wall]};
     for (const zone of document.scene.surface_zones_by_wall[wall]) {
       // 指定材料的區（門、窗或自己選的那一筆）就算剛好跟初始材質一樣也不動；換掉的區散射照新材料（沒帶就拿掉舊的）。
-      // 明寫指定的才算（沒設過的照舊換）。只管一面的那一列（地板、天花）按下去就是要換那一面：整面一區一定換（老闆 12-01：天花整面寫著指定，
-      // 換不動）；「牆 4 面」那一列不蓋 03 給單面牆整面寫的指定（Astra 審介面包二第 1 條）。
+      // 明寫指定的才算（沒設過的照舊換）。一列只管一面：按下去就是要換那一面，整面一區一定換（老闆 12-01：天花整面寫著指定，換不動）。
       const whole = zone.area !== "rectangle" && group.walls.length === 1;
       const assigned = !whole && zoneDesign?.zones?.[wall]?.[zoneKey(zone)]?.mode === "fixed";
       if (!assigned && sameMaterial(zone.material, before)) {
@@ -303,9 +337,7 @@ async function change(group, entry) {
       } else if (zone.material.kind === "mounted_on_wall" && sameMaterial(zone.material.wall, before)) zone.material.wall = structuredClone(after);
     }
   }
-  opened = null;
-  if (await changeInputScheme(async () => document)) { markStale(); await refreshPlan(); }
-  renderInitialMaterials();
+  return document;
 }
 
 function renderInitialMaterials() {
@@ -313,10 +345,11 @@ function renderInitialMaterials() {
   if (!box) return;
   box.replaceChildren();
   if (typeof scheme === "undefined" || !scheme?.scene) return;
-  for (const group of GROUPS) {
+  for (const group of groups()) {
     const now = groupNow(group);
     const button = row(group.name, now.text, now.title);
     button.dataset.group = group.key;
+    if (picked === group.key) button.dataset.picked = "true";
     button.setAttribute("aria-expanded", String(opened === group.key));
     button.onclick = () => { opened = opened === group.key ? null : group.key; renderInitialMaterials(); };
     box.append(button);
@@ -330,4 +363,10 @@ function renderInitialMaterials() {
   if (opened === "openings") box.append(openingsEditor());
 }
 window.renderInitialMaterials = renderInitialMaterials;
+// 3D 圖上點一面（room3d.js 送來）：那一面的那一列框起來；點空白就放掉。
+window.addEventListener("room3d-face", (event) => {
+  picked = event.detail;
+  renderInitialMaterials();
+  if (picked) document.querySelector(`#initial-materials .initial-row[data-group="${picked}"]`)?.scrollIntoView({block: "nearest"});
+});
 })();
