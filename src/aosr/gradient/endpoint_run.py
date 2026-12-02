@@ -45,7 +45,7 @@ from aosr.physics.fem_full_batch import checked_device_workers
 from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, expanded_ranges
 from aosr.gradient.endpoint_six import EndpointSix, score_endpoint, scoring_context
 from aosr.gradient.endpoint import (
-    EndpointReport, EndpointResult, big_peaks, endpoint_check, full_model_pressures, materials_from_surfaces, scene_with_materials,
+    EndpointReport, EndpointResult, big_peaks, endpoint_check, exported_scene, full_model_pressures,
     UnscoredBand, UnscoredImprovement, below_scoring_improvement, below_scoring_notes, worst_big_peak,
 )
 from aosr.config.material_gradient import MaterialGradientSettings
@@ -378,8 +378,7 @@ def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> E
     baseline_seconds = time.perf_counter() - clock
     report, baseline = _annotate_endpoint(checked, baseline, pressures, model, scheme, objective)
     improvement = _improvement(baseline, report, base)
-    materials = materials_from_surfaces(designs, theta, settings)
-    exported = exported_scheme(scheme, scene_with_materials(scheme.scene, materials), project.gradient_id)
+    exported = exported_scheme(scheme, exported_scene(scheme.scene, designs, theta, settings), project.gradient_id)
     original_designs = designs_for((None,) * len(initial), settings, kept=kept, table=table)
     six = score_endpoint(context, model, designs, np.asarray(report.exported_theta), checked.full_pressure,
                          checked.reduced_pressure, original_designs, pressures, exported)

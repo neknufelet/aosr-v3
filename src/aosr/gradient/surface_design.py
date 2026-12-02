@@ -23,7 +23,8 @@ from aosr.materials.construction_models import (
     AirLayer, Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
 )
 from aosr.materials.variable_names import variable_name
-from aosr.materials.search_library import PresetMaterial
+from aosr.materials.scattering import MaterialScattering
+from aosr.materials.search_library import FixedCandidate, PresetMaterial
 
 _THICKNESS = "thickness_m"
 # 貼在原牆上時原牆收的型別（``MountedOnWall.wall``）：不收本身已是貼牆構造的材料（只有一層巢狀）。
@@ -63,6 +64,9 @@ class SurfaceDesign:
     fixed_material_id: str | None = None
     # 使用者的面上限：不貼也保留，帳本與換家族不能遺失它；None 不改既有存檔。
     max_depth_m: float | None = None
+    # 換上准用清單的固定材料時，材料庫那一筆自己帶的散射係數（#1400）：評分與匯出那一片都改用它
+    # （Astra 補審 #1103 r2-N2＝#1121 r2-N4）。None＝這一片照方案場景原本的散射（保留原牆、樣板、沒帶散射的固定材料）。
+    scattering: MaterialScattering | None = None
 
     def __post_init__(self) -> None:
         if not self.surface_id.strip():
@@ -234,7 +238,8 @@ def fixed_candidate_design(surface_id: str, target: str, presets: Mapping[str, P
         raise ValueError(f"面 {surface_id} 的 {target} 不在這一場的固定材料清單裡（只能是准用清單列過的固定材料）")
     adapter: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
     return SurfaceDesign(surface_id, target, None, None, (), (), (), None, None, (), None,
-                         kept_material=adapter.validate_python(preset.material), mount=mount)
+                         kept_material=adapter.validate_python(preset.material), mount=mount,
+                         scattering=preset.scattering if isinstance(preset, FixedCandidate) else None)
 
 
 def wall_designs_from_presets(preset_ids: Sequence[str | None], settings: MaterialGradientSettings,

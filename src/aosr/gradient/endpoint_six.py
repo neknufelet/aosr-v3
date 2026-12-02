@@ -19,7 +19,7 @@ from aosr.config.quality_targets import load_quality_targets
 from aosr.gradient.material_gradient import SurfaceDesign
 from aosr.gradient.impedance_angles import impedance_at_angles_or_empty
 from aosr.gradient.surrogate_guard import require_matching_frequencies, require_matching_sources
-from aosr.gradient.six_category_chain import impedance_function, design_materials
+from aosr.gradient.six_category_chain import design_materials, design_scattering, impedance_function
 from aosr.gradient.material_gradient import design_template_material
 from aosr.materials.construction import surface_impedance, surface_impedance_at_angles
 from aosr.materials.construction_models import SurfaceMaterial
@@ -203,7 +203,8 @@ def score_comparison(context: ScoringContext, model: ReducedModel, designs: tupl
     configure_calculation_jax()
     if jnp.asarray(theta, dtype=jnp.float64).dtype != np.dtype(np.float64):
         raise ValueError('六類終點評分需要中央處理器雙精度')
-    c = context.constants
+    # 換上帶散射的固定材料那幾片照材料自己的散射評（同搜尋那條鏈與匯出，Astra 補審 #1103 r2-N2）；原牆那一側沒有換。
+    c = design_scattering(designs, context.constants)
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
     if reduced is None:
         impedances, flags = baseline_impedances(designs, c, model=model)

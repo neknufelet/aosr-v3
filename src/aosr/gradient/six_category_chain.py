@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple, cast
 
 import jax
@@ -21,13 +21,14 @@ from aosr.gradient.material_gradient import (
 )
 from aosr.gradient.surrogate_guard import require_matching_frequencies, require_matching_patches, require_matching_sources
 from aosr.gradient.impedance_angles import impedance_at_angles_or_empty
-from aosr.gradient.six_category_gpu import ScoreArrays, SixCategorySinglePrecisionObjective
+from aosr.gradient.six_category_gpu import ScoreArrays, SixCategorySinglePrecisionObjective, score_array_names
 from aosr.materials.construction_diff import (
     ConstructionTemplate, build_template, measured_table_impedance, measured_table_template, on_axis,
     surface_impedance_from_parameters,
 )
 from aosr.materials.construction import _outside_table
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, SurfaceMaterial
+from aosr.materials.scattering import MaterialScattering
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_jax import ReducedConstants, reduced_constants, reduced_pressures, wall_impedances_from_templates
 from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays, GradientObjectiveConstants, gradient_objective_from_pressures
@@ -136,6 +137,37 @@ def _impedance_function(designs: tuple[SurfaceDesign, ...], c: SixCategoryConsta
 impedance_function = _impedance_function
 
 
+def patched_scattering(rows: NDArray[np.float64], report_hz: Sequence[float],
+                       overrides: Mapping[int, MaterialScattering]) -> NDArray[np.float64]:
+    """六類常數的面片散射（一維每片一個數，或「面片 × 報表頻率」二維）換掉 ``overrides`` 那幾片（鍵是面片序）。
+
+    寫法同 ``_six_category_build._scattering_by_patch``：換上去的都只帶一個數、原本又是一維時照舊一維，其餘攤成二維、
+    逐頻帶的照材料自己的頻帶在報表頻率上取值（:meth:`MaterialScattering.on_axis`）。沒有要換的就原樣交回。"""
+    if not overrides:
+        return rows
+    current = np.asarray(rows, dtype=np.float64)
+    if current.ndim == 1 and all(item.value is not None for item in overrides.values()):
+        result = current.copy()
+        for index, item in overrides.items():
+            result[index] = cast(float, item.value)
+        return result
+    axis = tuple(float(f) for f in report_hz)
+    result = current.copy() if current.ndim == 2 else np.repeat(current[:, None], len(axis), axis=1)
+    for index, item in overrides.items():
+        result[index] = item.on_axis(axis)
+    return result
+
+
+def design_scattering(designs: Sequence[SurfaceDesign], c: SixCategoryConstants) -> SixCategoryConstants:
+    """換上帶散射係數的固定材料的那幾片，評分改用那份材料自己的散射（Astra 補審 #1103 r2-N2＝#1121 r2-N4：修前整場
+    共用方案原牆的散射，匯出也留舊值）；其餘片照常數原樣。面片序就是設計序（:func:`_check_inputs` 核過）。"""
+    overrides = {index: design.scattering for index, design in enumerate(designs) if design.scattering is not None}
+    if not overrides:
+        return c
+    report = np.asarray(c.union_frequencies_hz)[np.asarray(c.report_indices)]
+    return c._replace(scattering_by_patch=patched_scattering(c.scattering_by_patch, tuple(report), overrides))
+
+
 def _check_inputs(model: ReducedModel, designs: tuple[SurfaceDesign, ...], objective: GradientObjectiveConstants,
                   c: SixCategoryConstants, frequencies: Sequence[float] | NDArray[np.float64]) -> None:
     ids = tuple(d.surface_id for d in designs)
@@ -179,8 +211,13 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
     if not single_precision and (device_constants is not None or score_arrays is not None):
         raise ValueError('裝置常數只供六類單精度包裝使用')
     frozen_designs = tuple(designs)
-    c = six_category_constants
-    _check_inputs(model, frozen_designs, objective_constants, c, frequencies)
+    _check_inputs(model, frozen_designs, objective_constants, six_category_constants, frequencies)
+    c = design_scattering(frozen_designs, six_category_constants)
+    if score_arrays is not None and c is not six_category_constants:
+        # 單精度包裝在呼叫時用共用的雙精度陣列重綁每一個數值欄：散射換過的這一份要換成自己的那一格，不然又被共用的
+        # 原牆散射蓋回去（審查：顯卡那條搜尋照舊用原區散射、匯出卻寫材料的）。其餘欄照共用。
+        score_arrays = tuple(jax.device_put(c.scattering_by_patch) if name == 'scattering_by_patch' else array
+                             for name, array in zip(score_array_names(c), score_arrays, strict=True))
     impedance_for = _impedance_function(frozen_designs, c, air=air, ranges=ranges, single_precision=single_precision)
     flags = constant_absorption_mask(_materials(frozen_designs), c.union_frequencies_hz)
     constants = reduced_constants(model)
