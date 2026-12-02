@@ -162,8 +162,8 @@ def test_size_boxes_stay_in_the_room_group_in_every_view(tmp_path: Path, browser
 
 
 def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, browser: Browser) -> None:
-    """#1342 01 房間：長寬高各兩格「最少 ～ 最多」，一樣＝固定；不一樣就是範圍，「下一步」帶去 02，
-    那一頁直接是第一階段（搜房型）、範圍與地板下限都填好。範圍不寫進方案，也不改房間本身（#1264 第四刀）。"""
+    """#1342 01 房間：長寬高各兩格「最少 ～ 最多」，一樣＝固定；不一樣就是範圍（搜房型在 01 那一顆）。「下一步」網址照樣帶著範圍，
+    02 只搜擺位、不切成搜房型（老闆 12-01）。範圍不寫進方案，也不改房間本身（#1264 第四刀）。"""
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -187,9 +187,9 @@ def test_a_room_range_goes_to_the_search_page_as_stage_one(tmp_path: Path, brows
         query = parse_qs(urlsplit(went.value.url).query)
         assert query == {"scheme": [ROOM], "Lz": ["3.6"], "Lz_low": ["3"], "area": ["40"]}
         page.wait_for_function("document.getElementById('form-block') && !document.getElementById('form-block').hidden")
-        assert page.locator("input[name=stage][value=one]").is_checked()
-        values = [page.locator(f"#room-{axis}").input_value() for axis in ("x-low", "x-high", "z-low", "z-high", "area")]
-        assert values == ["", "", "3", "3.6", "40"]
+        # 02 只搜擺位（老闆 12-01：喇叭和座位搬到 02，搜房型留在 01 自己那一顆）：帶來的房型範圍不把 02 切成搜房型。
+        assert page.locator("input[name=stage][value=two]").is_checked()
+        expect(page.locator("#start")).to_have_text("開始搜擺位")
         assert "room_range" not in json.dumps(_stored(tmp_path, "schemes"))
         _assert_quiet(watched)
 

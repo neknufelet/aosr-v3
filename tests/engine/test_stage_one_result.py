@@ -66,6 +66,7 @@ def test_raw_energy_and_score_follow_independent_input(monkeypatch: pytest.Monke
     ("frequency", "頻率無關"), ("zones", "分區"),
     ("missing", "前後左右上下"), ("extra", "前後左右上下"), ("desk", "落地"),
     ("nonpositive", "正的"), ("other-seat", "前後左右上下"), ("odd-direction", "前後左右上下"),
+    ("corner", "斜牆"),
 ])
 def test_prerequisites_reject_each_invalid_case(damage: str, reason: str) -> None:
     module = importlib.import_module("aosr.reporting.stage_one_result")
@@ -86,6 +87,17 @@ def test_prerequisites_reject_each_invalid_case(damage: str, reason: str) -> Non
         assert item.scene.impedance_pa_s_per_m_by_wall is not None
         walls = {wall: 0.0 for wall in item.scene.impedance_pa_s_per_m_by_wall}
         item = item.model_copy(update={"scene": item.scene.model_copy(update={"impedance_pa_s_per_m_by_wall": walls})})
+    elif damage == "corner":
+        # #1453 回頭審：後左切 0.4 m、六面同一個阻抗，只把斜牆改成 1200；以前收下、跟沒改的那份印同一份牆面假設。
+        cut = {"along_end_m": 0.4, "along_side_m": 0.4}
+        none = {"along_end_m": 0.0, "along_side_m": 0.0}
+        side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+        plan = {"front_wall": "x0", "left": side, "right": side, "front_left": none, "front_right": none,
+                "back_left": cut, "back_right": none, "corner_materials": {
+                    "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}
+        document = item.model_dump(mode="json")
+        document["scene"]["plan"] = plan
+        item = type(item).model_validate(document)
     elif damage in ("other-seat", "odd-direction"):
         # 六個方向不重複、角色只有主位與周圍點時，只剩總點數或方向集合那一格擋得住。
         points = item.receiver_set.points

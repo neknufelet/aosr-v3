@@ -30,7 +30,9 @@ def _data(tmp_path: Path, *names: str) -> Path:
     data_dir = tmp_path / "data"
     (data_dir / "schemes").mkdir(parents=True)
     for name in (NAME, *names):
-        (data_dir / "schemes" / f"{name}.json").write_text(flow_project("stand").model_dump_json(), encoding="utf-8")
+        # 檔名就是方案代號（02 改喇叭、座位、天雲時照這個名字存回去）。
+        document = flow_project("stand").model_dump(mode="json") | {"scheme_id": name}
+        (data_dir / "schemes" / f"{name}.json").write_text(json.dumps(document), encoding="utf-8")
     return data_dir
 
 
@@ -48,7 +50,8 @@ def _preview(page: Page) -> None:
 
 def _fill(page: Page, body: Record) -> None:
     layout = cast(Record, body["layout"])
-    page.locator("#more").evaluate("details => { details.open = true; }")  # #1342 02：其他設定收在「更多設定」
+    page.locator("#more").evaluate("details => { details.open = true; }")  # #1342 02：其他設定收在「進階」
+    page.locator("#advanced").evaluate("details => { details.open = true; }")  # 12-01：停止、細算、取樣收在「進階 › 搜尋參數」
     for prefix, key in (("front", "front_distance_m"), ("spacing", "spacing_m"), ("listen", "listening_distance_m")):
         value = cast(dict[str, float], layout[key])
         page.fill(f"#{prefix}-low", str(value["low"]))
@@ -106,6 +109,15 @@ def _pretend_done(data_dir: Path, launcher: FakeLauncher, jobs: SearchJobs, job_
     _finish(jobs, job_id, 0, start=0, auto=0)
 
 
+def _never_searched(page: Page) -> None:
+    """沒搜過的方案剛讀進來：方案事實寫著書架喇叭、沒有上一場可沿用、喇叭格照方案（不給填）。"""
+    expect(page.locator("#facts-list")).to_contain_text("書架喇叭")
+    expect(page.locator("#form-block")).to_have_attribute("data-previous", "read")
+    expect(page.locator("#previous-message")).to_have_text("")  # 老闆 12-01：沒搜過就不講「還沒搜過」那一句
+    expect(page.locator("#previous-menu")).to_be_hidden()  # 一場都沒有：「沿用之前的設定」整行不出現
+    expect(page.locator("#speaker-fields")).to_be_hidden()
+
+
 def test_scheme_to_preview_start_progress_stop_and_result(browser: Browser, tmp_path: Path,
                                                          monkeypatch: pytest.MonkeyPatch) -> None:
     """抓表單沒照填的送、預覽沒擋改過的表單、開了沒進清單、進度與進度頁連結沒接上、停止沒放記號、做完沒法放進結果清單。"""
@@ -120,9 +132,7 @@ def test_scheme_to_preview_start_progress_stop_and_result(browser: Browser, tmp_
     monkeypatch.setattr(search_jobs_module, "select_refined", fake)
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#facts-list")).to_contain_text("書架喇叭")
-        expect(page.locator("#previous-message")).to_contain_text("還沒有任何一場搜尋可以帶入")
-        expect(page.locator("#speaker-fields")).to_be_hidden()
+        _never_searched(page)
         body = _body()
         _fill(page, body)
         _preview(page)
@@ -178,6 +188,7 @@ def test_previous_search_of_the_same_scheme_fills_the_form(browser: Browser, tmp
         page = watched.page
         expect(page.locator("#previous-message")).to_contain_text("同一份方案")
         expect(page.locator("#previous-message")).to_contain_text("喇叭高與箱體")
+        expect(page.locator("#previous-message")).to_contain_text("耳高（照現在的座位）")  # 老闆 12-01：耳高是座位現在的高度
         # 秒換小時：3607 秒顯示成 1.0019… 小時（不是 3607，也不是分鐘）。
         assert abs(float(page.locator("#time-budget").input_value()) * 3600 - 3607) < 1e-6
         expect(page.locator("#budget")).to_have_value("40")
@@ -185,8 +196,11 @@ def test_previous_search_of_the_same_scheme_fills_the_form(browser: Browser, tmp
         expect(page.locator("#speaker-areas .box-row")).to_have_count(1)
         _preview(page)
         expect(page.locator("#preview-list")).to_contain_text("禁區 1 塊；喇叭可用區 1 塊")
-        assert _shown(page) == _without_none(SearchStore.open(folder).settings.model_dump(mode="json"))
+        wanted = cast(Record, _without_none(SearchStore.open(folder).settings.model_dump(mode="json")))
+        cast(Record, wanted["layout"])["ear_height_m"] = flow_project("stand").receiver_set.primary.position_m[2]
+        assert _shown(page) == wanted
         # 手填的小時照乘 3600 送秒數。
+        page.locator("#advanced").evaluate("details => { details.open = true; }")
         page.fill("#time-budget", "1.5")
         _preview(page)
         expect(page.locator("#preview-list")).to_contain_text("搜尋最多 1.5 小時")
@@ -216,14 +230,17 @@ def test_previous_search_without_cloud_tilt_does_not_turn_it_on(browser: Browser
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#previous-message")).to_contain_text("天雲角度：那一場沒搜，這次也不搜")
-        expect(page.locator("#cloud-tilt-fields")).to_be_visible()
+        expect(page.locator("#tilt-fixed")).to_have_attribute("aria-pressed", "true")  # 兩格空白＝角度固定
+        expect(page.locator("#cloud-tilt-fields")).to_be_hidden()
         expect(page.locator("#cloud-tilt-low")).to_have_value("")
         expect(page.locator("#cloud-tilt-high")).to_have_value("")
         _preview(page)
         expect(page.locator("#preview-list")).to_contain_text("第二階段")
         expect(page.locator("#preview-list")).not_to_contain_text("天雲前後傾角")
         assert "cloud_tilt_deg" not in cast(Record, _shown(page)["layout"])
-        # 自己填了範圍才搜。
+        # 自己按了程式搜才搜。
+        page.click("#tilt-search")
+        expect(page.locator("#cloud-tilt-fields")).to_be_visible()
         page.fill("#cloud-tilt-low", "-5")
         page.fill("#cloud-tilt-high", "8")
         _preview(page)
@@ -278,8 +295,8 @@ def test_typing_before_the_previous_search_arrives_is_not_overwritten(browser: B
             route.fulfill(status=500, json={"error": "考卷：之前的搜尋讀不到"})
         else:
             route.continue_()
-        # 那一行有字＝晚到的回覆整個處理完了（修前修後都有這個訊號）。
-        expect(page.locator("#previous-message")).not_to_be_empty()
+        # 表單標了「之前的搜尋讀過了」＝晚到的回覆整個處理完了（12-01 起沒搜過就不講那一句，不能再等那一行字）。
+        expect(page.locator("#form-block")).to_have_attribute("data-previous", "read")
         expect(page.locator("#form-block")).to_be_visible()
         for selector, text in typed.items():
             expect(page.locator(selector)).to_have_value(text)
@@ -357,7 +374,7 @@ def test_reading_the_first_scheme_again_while_the_second_is_loading_fills_it_afr
         expect(page.locator("#form-block")).to_be_visible()
         expect(page.locator("#scheme-message")).to_have_text(f"已讀方案「{NAME}」")
         expect(page.locator("#startup")).to_have_value("12")
-        expect(page.locator("#front-low")).to_have_value("0.05")
+        expect(page.locator("#front-low")).to_have_value("0.5")  # 甲的喇叭離前牆 1 m，往前放 0.5 m
         assert watched.page_errors == []
 
 
@@ -415,12 +432,13 @@ def test_form_problems_name_the_field_and_busy_blocks_start(browser: Browser, tm
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "400" not in error])
 
 
-def test_stage_one_and_seat_lock_switch_their_fields(browser: Browser, tmp_path: Path) -> None:
-    """抓第一階段沒換出房間範圍與細算保留名額、鎖座位還要聆聽距離、細算保留名額沒配較遠對照，或送出去不是第一階段。"""
+def test_seat_lock_switches_its_fields(browser: Browser, tmp_path: Path) -> None:
+    """抓鎖座位還要聆聽距離。02 只搜擺位（老闆 12-01：搜房型只在 01），搜什麼那一組不給人選。"""
     data_dir = _data(tmp_path)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#facts-list li")).not_to_have_count(0)
+        expect(page.locator("input[name=stage][value=one]")).to_be_hidden()
         _fill(page, _body())
         page.check("#seat-locked")
         expect(page.locator("#free-seat")).to_be_hidden()
@@ -428,35 +446,24 @@ def test_stage_one_and_seat_lock_switch_their_fields(browser: Browser, tmp_path:
         expect(page.locator("#preview-block")).to_be_visible()
         locked = cast(Record, _shown(page)["layout"])
         assert locked["seat_locked"] is True and "listening_distance_m" not in locked
-        page.uncheck("#seat-locked")
-        page.check("input[name=stage][value=one]")
-        expect(page.locator("#room-fields")).to_be_visible()
-        expect(page.locator("#stage-two-budget")).to_be_hidden()
-        page.fill("#top-n", "3")
-        _preview(page)
-        expect(page.locator("#form-message")).to_contain_text("較遠對照")
-        page.fill("#far-control", "0.8")
-        _preview(page)
-        # 這份方案的喇叭有指向性，第一階段的檢查照實拒收：拒收原因本身就證明送出去的是第一階段（建資料夾前那一道）。
-        expect(page.locator("#form-message")).to_contain_text("第一階段只收全向聲源")
-        _shot(page, "search-start-stage-one")
-        _clean(page, watched.page_errors + [error for error in watched.console_errors if "400" not in error])
+        assert "stage" not in _shown(page)
+        _clean(page, watched.page_errors + watched.console_errors)
 
 
 def test_the_plan_draws_only_what_the_check_would_take(browser: Browser, tmp_path: Path) -> None:
     """#1342 02 的平面圖（search_plan.js）：三個距離都要正數、前小後大才畫喇叭框；禁區六格齊全、每一對前小後大才畫；
-    搜房型畫最大的那一間、虛線是最小的那一間；收在「更多設定」裡的可用區沒填完，檢查時打開「更多設定」。"""
+    收在「進階」裡的可用區沒填完，檢查時打開「進階」。座位的範圍框（seat-range）另外畫，不算在喇叭框裡。"""
     data_dir = _data(tmp_path)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#facts-list li")).not_to_have_count(0)
         _fill(page, _body())
         page.locator("#more").evaluate("details => { details.open = false; }")
-        expect(page.locator("#ss-plan polygon.range")).to_have_count(2)
+        expect(page.locator("#ss-plan polygon.range:not(.seat-range)")).to_have_count(2)
         page.locator("#more").evaluate("details => { details.open = true; }")
         page.fill("#spacing-low", "-2")
         page.fill("#spacing-high", "-1")
-        expect(page.locator("#ss-plan polygon.range")).to_have_count(0)
+        expect(page.locator("#ss-plan polygon.range:not(.seat-range)")).to_have_count(0)
         _fill(page, _body())
         page.locator("#more").evaluate("details => { details.open = false; }")
         page.click("#add-keep-out")
@@ -471,12 +478,6 @@ def test_the_plan_draws_only_what_the_check_would_take(browser: Browser, tmp_pat
         row.nth(5).fill("2")
         expect(page.locator("#ss-plan polygon.keep-out")).to_have_count(1)
         page.locator("#keep-out .box-row").last.get_by_role("button", name="刪掉這一塊").click()
-        page.check("input[name=stage][value=one]")
-        room = page.evaluate("searchFacts().room_m.Lx")
-        page.fill("#room-x-low", str(room))
-        page.fill("#room-x-high", str(room + 2))
-        expect(page.locator("#ss-plan polygon.room-small")).to_have_count(1)
-        page.check("input[name=stage][value=two]")
         page.locator("#more").evaluate("details => { details.open = true; }")
         page.click("#add-speaker-area")
         page.locator("#more").evaluate("details => { details.open = false; }")
@@ -510,8 +511,8 @@ def test_switching_scheme_voids_the_preview_and_clears_the_form(browser: Browser
         _menu(page)
         page.click("#load-scheme")
         expect(page.locator("#scheme-message")).to_have_text("已讀方案「other」")
-        # 沒搜過的方案：範圍是整間房（x0 是前牆：深 6、寬 4），題數照清單 150，不留上一份方案填的。
-        for selector, value in (("#front-low", "0.05"), ("#spacing-high", "4"), ("#listen-low", "0.05"), ("#budget", "150")):
+        # 沒搜過的方案：範圍從現在的位置前後各 0.5 m（離前牆 1、間距 1.2、離喇叭 2.2），題數照清單 150，不留上一份方案填的。
+        for selector, value in (("#front-low", "0.5"), ("#spacing-high", "1.7"), ("#listen-low", "1.7"), ("#budget", "150")):
             expect(page.locator(selector)).to_have_value(value)
         expect(page.locator("#ear-height")).to_have_value("1.2")
         _clean(page, watched.page_errors + [error for error in watched.console_errors if "ERR_FAILED" not in error])

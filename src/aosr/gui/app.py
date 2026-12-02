@@ -59,7 +59,7 @@ from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
 from aosr.gui.zone_modes import zone_material_routes
 from aosr.gui.result_views import result_views_routes
-from aosr.gui.zone_result_routes import BaselineDeps, ZoneResultDeps, start_baseline_alongside, zone_result_routes
+from aosr.gui.zone_result_routes import BaselineDeps, ZoneResultDeps, start_baseline_alongside, with_baseline, zone_result_routes
 from aosr.gui.scheme_archive import SchemeArchive
 from aosr.gui.plan_view import out_of_room_scheme, plan_for
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme, plain_problems, plan_problems
@@ -311,10 +311,10 @@ class GuiHandlers:
         self.startup_physics_identity = (settings.startup_physics_identity or
                                          physics_identity(capabilities=self.capabilities,
                                                           directivity=self.directivity))
-        baseline = BaselineDeps(self.data_dir, self.jobs, self.capabilities, self.directivity,
-                                self.startup_physics_identity)
+        self.baseline_deps = BaselineDeps(self.data_dir, self.jobs, self.capabilities, self.directivity,
+                                          self.startup_physics_identity)
         self.gradient_follow = GradientFollow(self.gradient, self.jobs, self._web_problem_texts,
-                                              lambda scheme, run_id: start_baseline_alongside(baseline, scheme, run_id))
+                                              lambda scheme, run_id: start_baseline_alongside(self.baseline_deps, scheme, run_id))
         self.result_list = ResultList(self.startup_physics_identity,
                                       config_path("quality_targets.toml"))
         self.capabilities_path = capabilities_path
@@ -569,7 +569,7 @@ class GuiHandlers:
                                        directivity=self.directivity)
             if problems:
                 return _problems_response(problems, scheme)
-            return JSONResponse(self.jobs.start(path))
+            return JSONResponse(await run_in_threadpool(lambda: with_baseline(self.baseline_deps, scheme, self.jobs.start(path))))
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
@@ -904,7 +904,7 @@ class GuiHandlers:
             # 代號只拿來顯示：過白名單才照原樣記，不合格就記「代號無效」（路徑一律不用它）。
             label = (scheme.scheme_id if SAFE_ID.fullmatch(scheme.scheme_id) and len(scheme.scheme_id) <= 200
                      else "（代號無效）")
-            return JSONResponse(self.jobs.start_snapshot(scheme.model_dump_json(), label))
+            return JSONResponse(await run_in_threadpool(lambda: with_baseline(self.baseline_deps, scheme, self.jobs.start_snapshot(scheme.model_dump_json(), label))))
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
