@@ -113,7 +113,7 @@ for sp in ("left", "right"):
     bx.plot(f, b, color=colors[sp], lw=1.1, ls="--", alpha=0.7, label=f"{names[sp]}・原牆")
     bx.plot(f, e, color=colors[sp], lw=1.8, label=f"{names[sp]}・終點")
 bx.axvspan(20, 30, color="#999", alpha=0.12)
-bx.text(21, bx.get_ylim()[1], "30 Hz 以下不計分", va="top", fontsize=8, color="#666")
+bx.text(21, bx.get_ylim()[1], "30 Hz 以下：第三階段搜尋不計分（正式評分仍算 20–300 Hz）", va="top", fontsize=8, color="#666")
 bx.set_xscale("log")
 bx.set_xlim(20, 300)
 bx.set_xticks([20, 30, 50, 80, 100, 150, 200, 300])
