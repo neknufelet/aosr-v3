@@ -82,20 +82,22 @@ def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntr
     changed = tuple(zone for zone in baseline.zones if zone.design != zone.baseline)
     if not changed:
         return None
-    groups: dict[str, list[BaselineZone]] = {}
+    # 名字一樣、做法不一樣（例如孔徑開孔率相同、厚度不同的圓孔板）不准併成一行：總深只照第一塊、面積全掛在它底下
+    # （Astra 補審第十批 #1120 r2-N1）。一行＝同一個名字而且同一份做法。
+    groups: dict[tuple[str, str], list[BaselineZone]] = {}
     for zone in changed:
-        groups.setdefault(material_name(zone.design, library).text, []).append(zone)
+        groups.setdefault((material_name(zone.design, library).text, zone.design.model_dump_json()), []).append(zone)
     names = wall_words(scheme)
 
-    def order(item: tuple[str, list[BaselineZone]]) -> tuple[float, str]:
+    def order(item: tuple[tuple[str, str], list[BaselineZone]]) -> tuple[float, str, str]:
         depth = depth_m(item[1][0].design)
-        return (-(depth if depth is not None else -1.0), item[0])
+        return (-(depth if depth is not None else -1.0), *item[0])
 
     rows = tuple(BuildRow(
         depth_text="" if (depth := depth_m(zones[0].design)) is None else _cm(depth),
-        method_text=method, where_text=_where(zones, names),
+        method_text=key[0], where_text=_where(zones, names),
         area_text=f"{sum(_area(zone) for zone in zones):.1f} m²",
         patches=tuple(BuildPatch(wall=zone.wall, u_m=zone.u_m, v_m=zone.v_m) for zone in zones))
-        for method, zones in sorted(groups.items(), key=order))
+        for key, zones in sorted(groups.items(), key=order))
     total = sum(_area(zone) for zone in changed)
     return BuildList(lead_text=f"貼 {total:.1f} m² 以後", rows=rows)

@@ -124,3 +124,20 @@ def test_seat_spread_and_flutter_figures_read_the_same_evaluation_and_alerts(res
     names = wall_words(result.scheme)
     pairs = [f"{names[first]}↔{names[second]}" for first, second in (group.walls for group in view.flutter_groups)]
     assert (flutter.value_text, flutter.detail_text) == (f"{len(pairs)} 對牆" if pairs else "沒有", "、".join(pairs))
+
+
+def _plate(wall: ConstantImpedance, thickness_m: float) -> MountedOnWall:
+    return MountedOnWall.model_validate({"kind": "mounted_on_wall", "layers": [
+        {"kind": "perforated", "thickness_m": thickness_m, "hole_diameter_m": 0.010, "open_area": 0.31},
+        {"kind": "air", "thickness_m": 0.05}], "wall": wall.model_dump(mode="json")})
+
+
+def test_two_plates_of_different_thickness_are_two_rows_with_their_own_depth_and_area() -> None:
+    """Astra 補審第十批 #1120 r2-N1：同一面牆兩區貼孔徑、開孔率一樣、厚度 6 mm 與 24 mm 的圓孔板，名字一樣就併成一行，
+    面積全掛在第一塊的厚度底下。做法不一樣就各自一行，各自的總深與面積。"""
+    wall = original_x0()
+    scheme = with_x0(split_x0(_plate(wall, 0.006), _plate(wall, 0.024)))
+    built = build_list(derive_baseline(scheme), scheme, builtin_entries())
+    assert built is not None and built.lead_text == "貼 3.0 m² 以後"
+    rows = [(row.depth_text, row.area_text) for row in built.rows]
+    assert rows == [("7.4 cm", "2.0 m²"), ("5.6 cm", "1.0 m²")]
