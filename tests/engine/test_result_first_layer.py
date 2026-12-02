@@ -8,12 +8,15 @@ from aosr.config.quality_targets import load_quality_targets
 from aosr.gui.build_list import build_list, depth_m
 from aosr.gui.result_summary import NOTHING_OVER, build_summary
 from aosr.gui.result_view import build_result_view
+from aosr.gui.room_words import treated_words
 from aosr.gui.wall_words import wall_words
-from aosr.gui.zone_result import derive_baseline
+from aosr.gui.zone_result import derive_baseline, zone_rows
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall
 from aosr.materials.library import builtin_entries
 from aosr.reporting.compare import compare_results
+from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.result import SchemeResult
+from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
 from aosr.scoring.review_alert import PeakDipReviewAlert
@@ -141,3 +144,30 @@ def test_two_plates_of_different_thickness_are_two_rows_with_their_own_depth_and
     assert built is not None and built.lead_text == "貼 3.0 m² 以後"
     rows = [(row.depth_text, row.area_text) for row in built.rows]
     assert rows == [("7.4 cm", "2.0 m²"), ("5.6 cm", "1.0 m²")]
+
+
+def _front_inset_scheme(cut_m: float) -> Scheme:
+    """小房兩側牆前端各內移 0.6 m（前牆剩 y 0.6～1.4）；前牆切成 a（0～cut_m 貼棉）與 b（其餘照原牆）。"""
+    wall = original_x0()
+    scheme = with_x0((RectangleZone(area="rectangle", id="a", u_m=(0.0, cut_m), v_m=(0.0, 1.5), material=mounted(wall)),
+                      RectangleZone(area="rectangle", id="b", u_m=(cut_m, 2.0), v_m=(0.0, 1.5), material=wall)))
+    none = {"along_end_m": 0.0, "along_side_m": 0.0}
+    plan = RoomPlan.model_validate({"front_wall": "x0", "left": {"front_inset_m": 0.6, "back_inset_m": 0.0},
+                                    "right": {"front_inset_m": 0.6, "back_inset_m": 0.0}, "front_left": none,
+                                    "front_right": none, "back_left": none, "back_right": none})
+    document = scheme.model_dump(mode="json")
+    document["scene"]["plan"] = plan.model_dump(mode="json")
+    return Scheme.model_validate(document)
+
+
+def test_a_zone_cut_away_by_the_plan_is_not_counted_and_a_partly_cut_one_counts_what_is_left() -> None:
+    """Astra 補審第九批 #1140 r2-N1：兩側牆前端各內移 0.6 m，前牆 0～0.4 m 那一區整塊在平面外（平面圖上看不到），
+    摘要卻說前牆貼了 1 塊、施工清單列 0.6 m²。整塊裁掉的不算；0～0.8 m 那一區只剩 0.6～0.8 m，照 0.3 m² 算。"""
+    gone = _front_inset_scheme(0.4)
+    assert build_list(derive_baseline(gone), gone, builtin_entries()) is None
+    assert treated_words(gone) == "牆面都是原樣，沒貼吸音材料"
+    assert [row.area for row in zone_rows(derive_baseline(gone), None, gone) if row.zone == "a"] == ["0.00 m²"]
+    part = _front_inset_scheme(0.8)
+    built = build_list(derive_baseline(part), part, builtin_entries())
+    assert built is not None and [row.area_text for row in built.rows] == ["0.3 m²"] and built.lead_text == "貼 0.3 m² 以後"
+    assert treated_words(part) == "貼了吸音材料：前牆 1 塊"

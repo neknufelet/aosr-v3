@@ -61,8 +61,8 @@ def depth_m(material: SurfaceMaterial) -> float | None:
 
 
 def _area(zone: BaselineZone) -> float:
-    (u0, u1), (v0, v1) = zone.u_m, zone.v_m
-    return (u1 - u0) * (v1 - v0)
+    """真的在房間殼上的面積（非長方形房間裁掉平面外那一截；Astra 補審第九批 #1140 r2-N1）。"""
+    return zone.area_m2
 
 
 def _where(zones: Sequence[BaselineZone], names: dict[str, str]) -> str:
@@ -79,7 +79,8 @@ def _cm(value_m: float) -> str:
 
 def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntry]) -> BuildList | None:
     """改過的區併成施工清單：同一個做法（名字一樣）一行，厚的排前面、沒有厚度的排最後。"""
-    changed = tuple(zone for zone in baseline.zones if zone.design != zone.baseline)
+    # 整塊被平面裁掉的區不用施工，不進清單（#1140 r2-N1）。
+    changed = tuple(zone for zone in baseline.zones if zone.design != zone.baseline and zone.area_m2 > 0.0)
     if not changed:
         return None
     # 名字一樣、做法不一樣（例如孔徑開孔率相同、厚度不同的圓孔板）不准併成一行：總深只照第一塊、面積全掛在它底下
