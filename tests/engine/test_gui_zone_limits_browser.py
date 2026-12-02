@@ -251,6 +251,7 @@ def test_a_verdict_arriving_mid_drag_waits_for_the_mouse_and_replies_out_of_orde
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         with page.expect_response("**/api/zone-limits"):
             held[0].continue_()
+        _release(held)  # 扣著的整份放掉再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
         page.unroute("**/api/zone-limits")
         assert page.evaluate("[zoneLimitsShown, zoneLimitsReceived]") == [newest, newest]
         assert watched.page_errors == [] and watched.console_errors == []

@@ -154,6 +154,7 @@ def test_a_late_reply_for_the_previous_material_never_replaces_the_one_on_screen
         expect(page.locator('#curve-warnings li[data-code="komatsu_frequency_extrapolation"]')).to_be_visible()  # 布那份晚到的回應不能蓋掉棉的外推提醒
         assert page.locator("#curve-source").inner_text() == shown
         assert (watched.console_errors, watched.page_errors) == ([], [])
+        _release(held)  # 扣著的整份放掉再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
         page.unroute("**/api/material-curve")
         # 連不到伺服器：照實講，不停在「計算中」，也不留舊圖
         page.route("**/api/material-curve", lambda route: route.abort())
