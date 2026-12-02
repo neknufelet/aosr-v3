@@ -134,9 +134,9 @@ def _open(browser: Browser, url: str, device_scale_factor: float = 1,
         page.clock.install()
     page.add_init_script(FLAT_ZONE_VIEW)  # 分區頁先記成攤平（_zone_view.py）
     # 攔截從頭開到尾：考卷最後一條 route 拿掉（unroute、times=1 用完）時，Playwright 會叫瀏覽器整個關掉攔截（Fetch.disable），
-    # 雲端那一版瀏覽器（Chromium 153）在那一刻剛發出的請求會永遠卡住；#1510、#1491 兩題雲端逾時 30 秒都是這個。
-    # 本機用同一版重現：那兩題各跑 150 次，沒掛這一條紅 4 次，掛了 0 次。這一條什麼都對不到，
-    # 對不到的請求由 Playwright 自己放行、不回 Python，只是讓攔截一直開著。
+    # 雲端那一版瀏覽器（Chromium 153）在那一刻剛發出的請求會永遠卡住；#1510、#1491 兩題雲端逾時 30 秒都是這個
+    # （重現與前後對照的次數記在修這一條的合併請求）。這一條什麼都對不到，對不到的請求由 Playwright 自己放行、不回 Python，
+    # 只是讓攔截一直開著。守門：tests/test_browser_keeps_interception.py。自己開頁的考卷沒有這一條，不准拿掉 route。
     page.route(NEVER_MATCHES, lambda route: route.continue_())
     watched = Watched(page)
 
