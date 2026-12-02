@@ -16,6 +16,7 @@ from typing import cast
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
+from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_symmetry import Symmetry, pair_zones
 from aosr.reporting.scheme import Scheme
@@ -42,11 +43,12 @@ def test_a_legacy_scheme_missing_one_wall_pairs_nothing_instead_of_key_error() -
     對稱開與關兩種設計設定都不丟 ``KeyError``。"""
     document = _old_format_missing_yL()
     scheme = Scheme.model_validate(document)  # 草稿收得下才往下比；收不下就停在這一行
+    words = wall_words(scheme)
     on = pair_zones(scheme, DesignSettings.model_validate(searching({})), _check)
-    assert on.enabled is True and on.reason is not None and "yL" in on.reason
+    assert on.enabled is True and on.reason is not None and words["yL"] in on.reason and "yL" not in on.reason
     assert on.searched == () and on.alone == 0 and on.pairs == () and on.missed == ()
     off = pair_zones(scheme, DesignSettings.model_validate(searching({}, left_right_symmetry="off")), _check)
-    assert off.enabled is False and off.reason is not None and "yL" in off.reason
+    assert off.enabled is False and off.reason is not None and words["yL"] in off.reason and "yL" not in off.reason
     assert off.searched == () and off.alone == 0
 
 
@@ -57,8 +59,9 @@ def test_the_limits_route_answers_200_for_a_legacy_scheme_missing_one_wall(tmp_p
     response = client.post("/api/zone-limits", json={"scheme": document, "design": searching({})})
     assert response.status_code == 200, response.text
     found = response.json()["symmetry"]
+    words = wall_words(Scheme.model_validate(document))
     assert found["available"] is True and found["enabled"] is True
-    assert "yL" in found["reason"] and found["searched"] == []
+    assert words["yL"] in found["reason"] and "yL" not in found["reason"] and found["searched"] == []
 
 
 _LONG_ID = "a" * 65
@@ -78,6 +81,7 @@ def test_a_zone_id_the_cut_tool_rejects_is_said_plainly_instead_of_validation_er
     assert missed == [("x0@a", f"x0@{_LONG_ID}", "position")]
     detail = found.missed[0].detail
     assert "代號" in detail
+    assert "房間方案輸入" in detail
     assert found.missed[0].cuts == ()
 
 
@@ -92,3 +96,4 @@ def test_the_limits_route_answers_200_for_a_long_zone_id(tmp_path: Path) -> None
     assert found["available"] is True and found["pairs"] == []
     assert [item["kind"] for item in found["missed"]] == ["position"]
     assert "代號" in found["missed"][0]["detail"]
+    assert "房間方案輸入" in found["missed"][0]["detail"]

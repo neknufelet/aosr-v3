@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gui.wall_words import LEFT_OF, OPPOSITE, wall_words
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, effective_modes
-from aosr.gui.zone_edit import MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_edges
+from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_edges
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.zone_fill import FILL_PREFIX
 from aosr.reporting.scheme import Scheme, project_facing, project_midpoint
@@ -48,7 +48,8 @@ SWITCHED_OFF: Final = "off"
 NOT_BETWEEN: Final = "主位不在兩支喇叭中間，定不出對稱軸"
 NO_FRONT: Final = "從兩支喇叭的中點和主位看不出哪一面是前牆，定不出對稱軸"
 SIDES_NOT_MIRRORED: Final = "對稱軸不在房間正中，左右兩面牆不互為鏡像"
-_ID_TOO_LONG: Final = "這一面有區的代號切牆工具收不了（超過 64 字或用了英數字、底線、連字號以外的字），先在立面圖改短代號"
+_ID_TOO_LONG: Final = (f"這一面有區的代號超過 {CUT_ID_MAX_CHARS} 字，切牆工具收不了；"
+                       "回「房間方案輸入」把代號改短")
 
 
 class Unchecked(NamedTuple):
@@ -548,8 +549,8 @@ def pair_zones(scheme: Scheme, design: DesignSettings | None, check: SettingsChe
     """配對。``check`` 只在兩區都最佳化材料、位置對上的那幾對上叫（關掉、定不出軸、沒有這種對象時一次都不叫）。"""
     missing = _missing_walls(scheme)
     if missing:
-        listed = "、".join(f"{wall} 那一面" for wall in missing)
-        reason = f"方案還沒填 {listed} 的材料，先填齊六面才能配對"
+        listed = "、".join(wall_words(scheme)[wall] for wall in missing)
+        reason = f"方案還沒填{listed}的材料，先填齊六面才能配對"
         return Symmetry(enabled=symmetry_on(design), reason=reason)
     zones, others = _zones(scheme, design)
     searched = tuple(zone.surface for zone in zones)
