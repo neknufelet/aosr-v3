@@ -342,6 +342,25 @@ def test_report_names_which_limit_blocks(tmp_path: Path) -> None:
     assert "ceiling：總深度上限 0.02 m（目前不貼，換家族仍套用）；放不下、不換過去：glass_wool_48k（最淺 0.05 m）" in text
 
 
+
+def test_report_judges_the_face_by_its_own_construction(tmp_path: Path) -> None:
+    """#1118 r1-2 審查：起跑入口改照起跑構造判之後，無空腔的 50 mm 棉板在 60 mm 上限下會開跑；報告那一行還照家族換樣板構造
+    （有空腔、最淺 80 mm）判，生效上限是空的，格式化就丟錯。修後同一條判：生效 0.06 m、個案上限擋。"""
+    text = config_path("material_gradient.toml").read_text(encoding="utf-8")
+    block = text.index('id = "glass_wool_48k"')
+    floor = text.index("cavity_range_m = [0.0, 0.250]", block)
+    path = tmp_path / "settings.toml"
+    path.write_text(text[:floor] + "cavity_range_m = [0.030, 0.250]" + text[floor + len("cavity_range_m = [0.0, 0.250]"):],
+                    encoding="utf-8")
+    settings = load_material_gradient_settings(path)
+    presets = list(_project().presets)
+    presets[list(search.wall_surface_ids()).index("x0")] = "glass_wool_48k_50mm"
+    project = run.GradientProject.model_validate({
+        **_project().model_dump(), "settings_path": str(path), "settings_fingerprint": settings.fingerprint,
+        "presets": presets, "max_depths": {"x0": 0.06}})
+    run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
+    assert "x0：總深度上限 0.06 m（個案上限擋；家族 glass_wool_48k 自己 0.3 m）" in render_report(tmp_path)
+
 def test_assembly_type_is_what_is_measured() -> None:
     assert isinstance(_preset_material("carpet_on_concrete"), Assembly)
     assert fixed_material_depth_m(_preset_material("carpet_on_concrete")) == pytest.approx(0.007)

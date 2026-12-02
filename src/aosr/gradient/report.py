@@ -47,7 +47,7 @@ from aosr.gradient.run import (
     file_sha256, ledger_progress, project_presets, project_settings, project_wall_materials, read_project, surface_specs,
 )
 from aosr.gradient.template_ledger import TemplateRow, decisions_seconds, read_template_ledger, template_progress
-from aosr.materials.construction_models import Assembly, ConstantImpedance, Layer, MountedOnWall, SurfaceMaterial
+from aosr.materials.construction_models import AirLayer, Assembly, ConstantImpedance, Layer, MountedOnWall, SurfaceMaterial
 from aosr.reporting.scheme import load_scheme
 
 FULL_MODEL_LINE: Final = "終點完整模型重算：未做（跑 endpoint <資料夾>）"
@@ -489,6 +489,7 @@ def _depth_lines(project: GradientProject, surfaces: Sequence[tuple[str, str | N
         return ["每面總深度上限：設定指紋不同，無法確認這一跑的家族上限"]
     caps = expanded_max_depths(project.max_depths, tuple(face for face, _ in surfaces))
     fixed = expanded_fixed_surfaces(project.fixed_surfaces, tuple(face for face, _ in surfaces))
+    cavities = _preset_cavities(project) if caps else {}
     lines = []
     for face, preset in surfaces:
         if face in fixed:
@@ -502,7 +503,11 @@ def _depth_lines(project: GradientProject, surfaces: Sequence[tuple[str, str | N
         if family is not None and cap is None:
             lines.append(f"  {face}：總深度上限 {family.max_total_depth_m:g} m")
         elif family is not None and cap is not None:
-            fit = family_fit(family, cap)
+            # 這一面現在的構造有沒有空腔照它自己的那一份判，跟開跑入口同一條（#1118 r1-2）；讀不到照家族換樣板構造。
+            fit = family_fit(family, cap, cavity=cavities.get(str(preset)))
+            if fit.effective_m is None:
+                lines.append(f"  {face}：個案上限 {cap:g} m 放不下家族 {family.id} 這一份構造（最淺 {fit.shallowest_m:g} m）")
+                continue
             words = (f"個案上限擋；家族 {family.id} 自己 {family.max_total_depth_m:g} m" if fit.blocker == "case"
                      else f"家族 {family.id} 自己的上限擋；個案上限 {cap:g} m")
             lines.append(f"  {face}：總深度上限 {fit.effective_m:g} m（{words}）" + _unfit_words(settings, cap))
@@ -511,6 +516,20 @@ def _depth_lines(project: GradientProject, surfaces: Sequence[tuple[str, str | N
         else:
             lines.append(f"  {face}：不貼（無新增層深度）")
     return lines
+
+
+def _preset_cavities(project: GradientProject) -> dict[str, bool]:
+    """這一跑構造清單裡每一份多層構造有沒有空氣層；清單讀不到回空的（呼叫端照家族換樣板構造判）。"""
+    from pydantic import TypeAdapter
+
+    adapter: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
+    try:
+        table = project_presets(project)
+        materials = {item.id: adapter.validate_python(item.material) for item in table}
+    except (OSError, ValueError):
+        return {}
+    return {name: any(isinstance(layer, AirLayer) for layer in material.layers)
+            for name, material in materials.items() if isinstance(material, Assembly)}
 
 
 def _fixed_target_words(project: GradientProject, target: str, cap: float | None) -> str:
