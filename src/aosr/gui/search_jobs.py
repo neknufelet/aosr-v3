@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import re
 import sys
@@ -461,19 +462,24 @@ class SearchJobs:
                 "--engine-commit", self.engine_commit]
 
     def preview(self, scheme_id: str, body: object) -> dict[str, object]:
-        """不開跑：補好、驗過的設定，方案事實，現在整台忙不忙。"""
-        _, scheme = self.inputs(scheme_id)
+        """不開跑：補好、驗過的設定，方案事實，現在整台忙不忙，與檢查的是方案檔的哪一版（``scheme_version``，
+        內容的 SHA-256；開跑時帶回來核，見 :meth:`start`）。"""
+        text, scheme = self.inputs(scheme_id)
         facts = scheme_facts(scheme)
         settings = self.settings(scheme, body)
         with self.lock:
             busy = self.active()
-        return {"settings": settings.model_dump(mode="json"), "facts": facts, "busy": busy}
+        return {"settings": settings.model_dump(mode="json"), "facts": facts, "busy": busy, "scheme_version": _version(text)}
 
     def facts(self, scheme_id: str) -> dict[str, object]:
         return scheme_facts(self.inputs(scheme_id)[1])
 
-    def start(self, scheme_id: str, body: object) -> dict[str, object]:
+    def start(self, scheme_id: str, body: object, checked: str | None = None) -> dict[str, object]:
+        """``checked``：網頁檢查時拿到的方案版本（``preview`` 的 ``scheme_version``）。給了而方案檔已經不是那一版（別的分頁
+        改存了同名方案）就不開跑（Astra 補審 #1130 r1-1：檢查的是 6.3 m 的房、開跑的是 7.25 m 的）；沒給的照舊（命令列、搜房型）。"""
         text, scheme = self.inputs(scheme_id)
+        if checked is not None and checked != _version(text):
+            raise ActionRefused("方案在檢查之後改過了（可能是別的分頁存了同名方案），這次沒有開跑；再按一次會照現在的方案重新檢查")
         return self._start(scheme_id, text, scheme, body)
 
     def _start(self, scheme_id: str, text: str, scheme: Scheme, body: object) -> dict[str, object]:
@@ -626,6 +632,11 @@ def _error(message: str, code: int, **extra: object) -> JSONResponse:
     return JSONResponse({"error": message, **extra}, status_code=code)
 
 
+def _version(text: str) -> str:
+    """方案檔這一版的指紋（內容的 SHA-256）：檢查與開跑之間有沒有被改存，就比這一格。"""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def _answer(call: Callable[[], dict[str, object]]) -> dict[str, object] | JSONResponse:
     try:
         return call()
@@ -662,7 +673,8 @@ class SearchJobHandlers:
         return await self._with_body(request, self.jobs.preview)
 
     async def start(self, request: Request) -> Response:
-        return await self._with_body(request, self.jobs.start)
+        checked = request.query_params.get("checked")
+        return await self._with_body(request, lambda name, body: self.jobs.start(name, body, checked))
 
     async def facts(self, request: Request) -> Response:
         name = request.path_params["name"]

@@ -171,6 +171,19 @@ def original_zone(original: OriginalWalls, wall: str, zone_id: str,
                           "這一區，原牆鋪不上去；把設計這一區沿原方案的切線切開，或改設計設定指的原方案")
 
 
+def overlapping_zones(original: OriginalWalls, wall: str,
+                      box: tuple[tuple[float, float], tuple[float, float]]) -> tuple[SurfaceZone, ...]:
+    """原方案在這一面跟這一區有重疊面積的每一區（照原方案的先後；邊相接不算）。"""
+    size = wall_size_m(original.room_m, wall)
+    (u0, u1), (v0, v1) = box
+    found = []
+    for zone in original.zones.get(wall, ()):
+        (a0, a1), (b0, b1) = _box(zone, size)
+        if min(u1, a1) > max(u0, a0) and min(v1, b1) > max(v0, b0):
+            found.append(zone)
+    return tuple(found)
+
+
 def _baseline_scheme(design: Scheme, zones: dict[str, tuple[SurfaceZone, ...]],
                      scattering_by_wall: Mapping[str, float] | None) -> Scheme:
     scene = design.scene.model_copy(update={"surface_zones_by_wall": zones, "impedance_pa_s_per_m_by_wall": None,

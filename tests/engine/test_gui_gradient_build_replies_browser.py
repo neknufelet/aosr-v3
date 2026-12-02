@@ -1,0 +1,184 @@
+"""第三階段頁建替身那一格的晚到回覆（Astra 往前補審第九批 #1143 r2-N1、第十批 #1126 r1-1、r2-新1、r2-新2，2026-12-02）：
+
+- 1126 r1-1：甲按建替身、開建的回覆還在路上就換到乙、乙填了預算；甲的回覆晚到，不准把乙的預算格換成甲的數字、鎖住。
+- 1143 r2-N1：看著甲的建模換到沒建過替身的乙：甲的進度與停止鈕還在（甲照樣在建，要停得掉），但要寫明是甲的，
+  不准看起來像乙的、按下去才停掉甲；乙的預算格也不准被甲的建模鎖住、換成甲的數字。
+- 1126 r2-新1：甲那一份的舊輪詢回覆晚到（乙已經開建了），畫面不准換回甲、停止鈕卻打到乙。
+- 1126 r2-新2：同一份建模已經建好了，較早送出的輪詢回覆（還寫著建模中）晚到，不准把「已放進格子」倒回建模中、鎖住預算格。
+
+資料全是考卷自己編的（``_axis_scheme`` 那間假房間）。"""
+from __future__ import annotations
+
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import Browser, Page, Route, expect
+
+from aosr.gui.surrogate_builds import BUILD_UNIT_PREFIX
+from tests.engine.test_gui_browser import _open, browser as browser
+from tests.engine.test_gui_gradient_browser import _clean, _data, _installed, _serve, _tick
+from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher
+from tests.engine.test_gui_gradient_switch_browser import ONE_ZONE, SECOND, _add_scheme, _flush, _switch
+
+
+def _wait(page: Page, held: list[Route]) -> Route:
+    for _ in range(200):
+        if held:
+            return held[0]
+        page.wait_for_timeout(25)
+    raise AssertionError("沒有扣到那一個請求")
+
+
+def _build_path(unit: str) -> str:
+    return f"/api/gradient/surrogates/{unit.removeprefix(BUILD_UNIT_PREFIX)}"
+
+
+def _typed(page: Page, value: str) -> None:
+    page.locator("#max-full-solves").fill(value)
+
+
+def test_a_build_reply_landing_after_a_switch_does_not_take_over_the_other_schemes_budget(browser: Browser, tmp_path: Path) -> None:
+    """1126 r1-1：甲填 99 按建替身，開建的回覆扣住；換到乙、乙填 777；放甲的回覆回來：乙那一格還是 777、沒被鎖。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        _typed(page, "99")
+        held: list[Route] = []
+        page.route(f"**/api/gradient/schemes/{NAME}/surrogate", lambda route: held.append(route), times=1)
+        page.locator("#build-surrogate").click()
+        route = _wait(page, held)
+        _switch(page, SECOND)
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        _typed(page, "777")
+        with page.expect_response(lambda response: urlsplit(response.url).path == f"/api/gradient/schemes/{NAME}/surrogate") as event:
+            route.continue_()
+        event.value.finished()
+        _flush(page)
+        expect(page.locator("#max-full-solves")).to_have_value("777")
+        expect(page.locator("#max-full-solves")).to_be_enabled()
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_switching_to_a_scheme_without_a_build_names_whose_build_is_still_shown(browser: Browser, tmp_path: Path) -> None:
+    """1143 r2-N1：甲填 99 開建、進度與停止鈕在；換到沒建過替身的乙：那一格寫明是方案甲的建模，乙的預算格放開、
+    是乙自己的預設，不是甲的 99。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        _typed(page, "99")
+        page.locator("#build-surrogate").click()
+        expect(page.locator("#stop-build")).to_be_visible()
+        expect(page.locator("#max-full-solves")).to_be_disabled()
+        _switch(page, SECOND)
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        _tick(page)
+        _flush(page)
+        expect(page.locator("#build-state")).to_contain_text(f"方案「{NAME}」的建模")
+        expect(page.locator("#max-full-solves")).to_be_enabled()
+        expect(page.locator("#max-full-solves")).not_to_have_value("99")
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_an_old_poll_reply_of_the_last_build_does_not_point_the_stop_button_elsewhere(browser: Browser, tmp_path: Path) -> None:
+    """1126 r2-新1：甲開建；輪詢甲的那一次扣住（回的是建模中）；甲建好之後換到乙、乙開建；放甲那一次舊回覆回來：
+    畫面上照樣是乙的建模（不是甲），按停止停的是乙。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        _typed(page, "99")
+        page.locator("#build-surrogate").click()
+        expect(page.locator("#build-state")).to_contain_text("完整解上限 99 次")
+        first = launcher.launched[-1][0]
+        held: list[Route] = []
+        answers = []
+
+        def hold(route: Route) -> None:
+            answers.append(route.fetch())
+            held.append(route)
+        page.route(f"**{_build_path(first)}", hold, times=1)
+        _tick(page)
+        route = _wait(page, held)
+        _installed(data_dir, launcher, first)
+        _switch(page, SECOND)
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        page.locator("#build-surrogate").click()
+        expect(page.locator("#build-state")).not_to_contain_text("完整解上限 99 次")
+        second = launcher.launched[-1][0]
+        assert second != first
+        route.fulfill(response=answers[0])
+        _flush(page)
+        _flush(page)
+        expect(page.locator("#build-state")).not_to_contain_text("完整解上限 99 次")
+        page.locator("#stop-build").click()
+        _flush(page)
+        assert launcher.stopped == [second]
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_an_older_reply_of_the_same_build_does_not_turn_installed_back_into_building(browser: Browser, tmp_path: Path) -> None:
+    """1126 r2-新2：開建、輪詢那一次扣住（建模中）；建好之後重讀這份方案，畫面寫已放進格子、預算格放開、人填 321；
+    放那一次舊回覆回來：畫面還是已放進格子、預算格還是 321、沒被鎖。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        page.locator("#build-surrogate").click()
+        expect(page.locator("#stop-build")).to_be_visible()
+        unit = launcher.launched[-1][0]
+        held: list[Route] = []
+        answers = []
+
+        def hold(route: Route) -> None:
+            answers.append(route.fetch())
+            held.append(route)
+        page.route(f"**{_build_path(unit)}", hold, times=1)
+        _tick(page)
+        route = _wait(page, held)
+        _installed(data_dir, launcher, unit)
+        with page.expect_response(lambda response: urlsplit(response.url).path == f"/api/gradient/schemes/{NAME}/surrogate/plan"):
+            page.evaluate("loadSurrogatePlan(false)")
+        _flush(page)
+        expect(page.locator("#build-state")).to_contain_text("已放進這份切法的格子")
+        expect(page.locator("#max-full-solves")).to_be_enabled()
+        _typed(page, "321")
+        route.fulfill(response=answers[0])
+        _flush(page)
+        _flush(page)
+        expect(page.locator("#build-state")).to_contain_text("已放進這份切法的格子")
+        expect(page.locator("#max-full-solves")).to_have_value("321")
+        expect(page.locator("#max-full-solves")).to_be_enabled()
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_build_reply_landing_after_a_reread_of_the_same_scheme_is_still_followed(browser: Browser, tmp_path: Path) -> None:
+    """審查回合：開建的回覆扣住、同一份方案重讀一次；放回覆回來：建模是這一份的，照樣看得到進度與停止鈕、預算格鎖住。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#surrogate-build-form")).to_be_visible()
+        held: list[Route] = []
+        page.route(f"**/api/gradient/schemes/{NAME}/surrogate", lambda route: held.append(route), times=1)
+        page.locator("#build-surrogate").click()
+        route = _wait(page, held)
+        with page.expect_response(lambda response: urlsplit(response.url).path == f"/api/gradient/schemes/{NAME}/plan"):
+            page.evaluate("readPlan()")
+        _flush(page)
+        with page.expect_response(lambda response: urlsplit(response.url).path == f"/api/gradient/schemes/{NAME}/surrogate") as event:
+            route.continue_()
+        event.value.finished()
+        _flush(page)
+        expect(page.locator("#stop-build")).to_be_visible()
+        expect(page.locator("#max-full-solves")).to_be_disabled()
+        expect(page.locator("#surrogate-message")).not_to_contain_text("正在開建")
+        _clean(page, watched.page_errors + watched.console_errors)

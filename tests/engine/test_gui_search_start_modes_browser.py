@@ -533,7 +533,7 @@ def test_a_start_waiting_for_a_mode_save_is_dropped_when_another_room_is_read(br
         route.fulfill(response=response)
         page.wait_for_function("name => window.searchSchemeName() === name", arg=other)
         _settled(page)
-        expect(page.locator("#start-message")).to_contain_text("換了方案")
+        expect(page.locator("#start-message")).to_contain_text("換讀了別份方案")
         assert launcher.launched == []
         assert _ear(data_dir) == 1.05
         _clean(page, watched.page_errors + watched.console_errors)
