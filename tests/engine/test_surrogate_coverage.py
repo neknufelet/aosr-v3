@@ -128,7 +128,7 @@ def test_recorded_coverage_accepts_the_same_or_narrower_families(tmp_path: Path)
       "max_total_depth_m": 0.3},
      ("rock_wool_60k 的厚度範圍 [0.05, 0.2] 超出訓練過的 [0.05, 0.1]", "總深度上限 0.3 m 比訓練過的 0.15 m 大")),
     ({"cavity": {"adjustable": True, "range_m": [0.0, 0.12], "initial_m": 0.04}},
-     ("rock_wool_60k 的空腔範圍 [0.0, 0.12] 超出訓練過的 [0.0, 0.1]",)),
+     ("rock_wool_60k 的空腔範圍 [0.001, 0.12] 超出訓練過的 [0.001, 0.1]",)),
 ])
 def test_recorded_coverage_names_what_went_outside(tmp_path: Path, changes: dict[str, object],
                                                    words: tuple[str, ...]) -> None:

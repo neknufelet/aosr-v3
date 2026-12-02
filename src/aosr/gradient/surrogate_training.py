@@ -382,10 +382,12 @@ class TrainingSets:
             trained = {family.id for family in coverage.families}
             if trained != set(self.families):
                 raise ValueError(f"涵蓋那一節的家族 {sorted(trained)} 跟這一次抽的 {sorted(self.families)} 不同")
+            floor = self.settings.export.min_cavity_m
             for family in coverage.families:
                 box = self.boxes[family.id]
-                if (box.thickness, box.cavity, box.max_total_m) != (family.thickness_m, family.cavity_m,
-                                                                   family.max_total_depth_m):
+                # 涵蓋記的是匯出後真的留下空氣層的那一段（比匯出下限淺的拿掉，``surrogate_coverage._cavities``）。
+                kept = None if box.cavity is None or box.cavity[1] < floor else (max(box.cavity[0], floor), box.cavity[1])
+                if (box.thickness, kept, box.max_total_m) != (family.thickness_m, family.cavity_m, family.max_total_depth_m):
                     raise ValueError(f"涵蓋那一節記的家族 {family.id} 範圍跟這一次真的抽的盒界不同，不能照記")
             if coverage.fixed != tuple(item.coverage() for item in self.fixed):
                 raise ValueError("涵蓋那一節記的固定材料候選跟這一次真的放的不同，不能照記")

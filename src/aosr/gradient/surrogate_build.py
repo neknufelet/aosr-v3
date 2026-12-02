@@ -342,12 +342,15 @@ def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
     from aosr.gradient import run
     from aosr.gradient.cli import keep_signal_handlers
     from aosr.gradient.endpoint import checked_air
+    from aosr.gradient.surrogate_coverage import untrainable_problems
     from aosr.gradient.surrogate_training import TrainingSets
     from aosr.reporting.fem_reduced_scheme import export_operators
 
     scheme = job.scheme
     if scheme.scene.low_frequency_axis is None:
         raise ValueError("方案場景沒有 low_frequency_axis（低頻軸）：搜尋開跑會拒收，不建替身")
+    if untrainable := untrainable_problems(job.materials):
+        raise ValueError(f"這一份家族設定訓練出來的替身，搜尋開跑一定拒收（重建也一樣）：{'；'.join(untrainable)}。不建替身")
     capabilities = load_capabilities(capabilities_path.resolve())
     directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
     saved = run.scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
