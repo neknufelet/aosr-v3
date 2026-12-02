@@ -795,3 +795,21 @@ def test_zone_range_search_cap_refusal_names_the_narrowed_thinnest_wool() -> Non
         run.designs_for((PRESET,) * 6, SETTINGS, kept=_kept(), max_depths={"x0": 0.08}, ranges={"x0": {WOOL: ZoneRange(porous_m=(0.1, 0.2))}})
     assert str(refused.value) == ("面 x0 的深度上限 0.08 m 放不下家族 glass_wool_48k 最淺排法 0.1 m（最薄棉 0.1 m 加空腔下界）："
                                   "這一組在這一面不可用，起跑換一組或不貼")
+
+
+@pytest.mark.parametrize(("cavity", "refused"), [((0.001, 0.002), True), ((0.0, 0.002), False)])
+def test_positive_cavity_floor_on_a_start_template_without_an_air_gap_is_refused(
+        cavity: tuple[float, float], refused: bool) -> None:
+    """抓起跑樣板沒有空氣層（48K 50 mm）、範圍卻要空腔正下限時照樣開跑：收窄沒處放空腔界，終點交出空腔 0，
+    違反範圍下限（#1237 審查）。下限是 0 照收（空腔 0 本來就在範圍裡）。不綁定的天花那一區，免得綁定先拒收。"""
+    plan = control_plan()
+    index = plan.surfaces.index("ceiling@c")
+    presets = tuple("glass_wool_48k_50mm" if k == index else preset for k, preset in enumerate(plan.presets))
+    plan = plan.model_copy(update={"presets": presets,
+                                   "ranges": {"ceiling@c": {WOOL: ZoneRange(porous_m=(0.05, 0.1), cavity_m=cavity)}}})
+    if refused:
+        with pytest.raises(ValueError, match="ceiling@c 的起跑樣板 glass_wool_48k_50mm 沒有空氣層"):
+            start_designs(plan)
+        return
+    design = next(design for design in start_designs(plan)[0] if design.surface_id == "ceiling@c")
+    assert design.cavity_variable is None and design.legal_thicknesses_m == (0.05, 0.1)
