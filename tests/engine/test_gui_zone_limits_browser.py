@@ -227,6 +227,7 @@ def test_a_verdict_arriving_mid_drag_waits_for_the_mouse_and_replies_out_of_orde
             held[0].continue_()
         page.wait_for_function("zoneLimitsReceived === zoneLimitsGeneration")
         assert page.evaluate("[elevationDrawing(), zoneLimitsShown < zoneLimitsGeneration]") == [True, True]   # 收下了，但還在拖：不畫
+        _release(held[1:])  # 同 test_a_late_verdict_never_eats_a_half_typed_box_size：後面又扣到的先放掉
         page.unroute("**/api/zone-limits")
         with page.expect_response("**/api/zone-cut") as cut:
             page.mouse.up()
