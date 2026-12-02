@@ -18,7 +18,7 @@ from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import draft_wall_words, front_wall, wall_words
 from aosr.reporting.scheme import Scheme
 from tests.engine._furniture_cases import reference_document
-from tests.engine._input_page_steps import open_example_scheme, press_save, put_room_directly, reveal
+from tests.engine._input_page_steps import no_autosave, open_example_scheme, press_save, put_room_directly, reveal
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data, _jobs
@@ -243,6 +243,8 @@ def test_the_bottom_calculate_button_pressed_from_the_wall_form_on_a_narrow_wind
     with _serve(tmp_path) as base, _open(browser, f"{base}/", viewport_width=600) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path)
+        # 這一題考按下那一下寫的訊息；自動存檔每秒那一次的圖面檢查也會把同一句寫回訊息列（雲端慢時寫在清掉之後），先關掉。
+        no_autosave(page)
         expect(in_step(page, "#wall-editor-x0")).to_contain_text("前牆材料")
         check = in_step(page, "#calculate")
         assert check.evaluate("""node => !node.closest('#walls, #elevation-panel')
