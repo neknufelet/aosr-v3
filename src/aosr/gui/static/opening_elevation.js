@@ -9,6 +9,7 @@ const LINE = "stroke:var(--ink,#e4e5e7)", FILL = "fill:var(--panel,#3a3c41)";
 const byId = (id) => document.getElementById(id);
 const snap = (value) => Math.round(value / STEP) * STEP;
 const round = (value) => Math.round(value * 1e4) / 1e4;
+const floor4 = (value) => Math.floor(value * 1e4 + 1e-6) / 1e4;
 function node(name, attrs, text) {
   const item = document.createElementNS(NS, name);
   for (const [key, value] of Object.entries(attrs)) item.setAttribute(key, value);
@@ -29,8 +30,11 @@ function metres(svg, event) {
 function drawOpeningWall() {
   const svg = byId("opening-wall"), api = window.initialOpenings, geometry = window.elevationGeometry;
   if (!svg || !api || !geometry || typeof scheme === "undefined" || !scheme?.scene) return;
-  if (drag) return;  // 拖到一半不重畫（放開才寫回、再畫）
-  const wall = api.wall(), size = geometry.wallSize(wall);
+  const wall = api.wall();
+  // 拖到一半不重畫（放開才寫回、再畫）；拖的時候換了一面（別的地方按了牆名），這一次拖就作廢。
+  if (drag && drag.wall === wall) return;
+  drag = null;
+  const size = geometry.wallSize(wall);
   renderTabs(api, wall);
   svg.replaceChildren();
   if (!size) { frame = null; return; }
@@ -93,18 +97,20 @@ function renderTabs(api, wall) {
 }
 
 // 拖到這裡時的新框（畫面座標，公尺）：搬是整塊平移、夾在牆內；拖角是那一角跟著走、對角不動，最小邊照切框的規矩。
+// 門貼著地（Astra 審 #1498 第 5 條）：只左右搬，拉角只改上緣與左右。
 function nextPlace(state, point) {
   const b = state.place, {width, height} = frame, smallest = window.initialOpenings.minSide();
   const dx = snap(point[0] - state.from[0]), dy = snap(point[1] - state.from[1]);
   if (state.mode === "move") {
     const left = Math.min(Math.max(b.left + dx, Math.min(0, b.left)), Math.max(width - b.width, b.left));
-    const bottom = Math.min(Math.max(b.bottom + dy, Math.min(0, b.bottom)), Math.max(height - b.height, b.bottom));
+    const bottom = state.door ? b.bottom : Math.min(Math.max(b.bottom + dy, Math.min(0, b.bottom)), Math.max(height - b.height, b.bottom));
     return {...b, left, bottom};
   }
   const [sx, sy] = CORNERS[state.mode];
   let [a0, a1, b0, b1] = [b.left, b.left + b.width, b.bottom, b.bottom + b.height];
   if (sx < 0) a0 = Math.min(Math.max(a0 + dx, 0), a1 - smallest); else a1 = Math.max(Math.min(a1 + dx, width), a0 + smallest);
-  if (sy < 0) b0 = Math.min(Math.max(b0 + dy, 0), b1 - smallest); else b1 = Math.max(Math.min(b1 + dy, height), b0 + smallest);
+  if (sy > 0) b1 = Math.max(Math.min(b1 + dy, height), b0 + smallest);
+  else if (!state.door) b0 = Math.min(Math.max(b0 + dy, 0), b1 - smallest);
   return {left: a0, bottom: b0, width: a1 - a0, height: b1 - b0};
 }
 function preview(svg, state, place) {
@@ -114,7 +120,12 @@ function preview(svg, state, place) {
   svg.querySelector(`g[data-opening="${CSS.escape(state.id)}"] text`)?.setAttribute("visibility", "hidden");
   decorate(svg, place);
 }
-const tidy = (place) => Object.fromEntries(Object.entries(place).map(([key, value]) => [key, round(value)]));
+// 寫回前捨到小數四位，捨完仍在牆內（Astra 審 #1498 第 6 條：牆寬 6.12346、貼右牆的門捨完會超出牆 0.00004）。
+function tidy(place) {
+  const width = Math.min(round(place.width), floor4(frame.width)), height = Math.min(round(place.height), floor4(frame.height));
+  return {left: Math.max(0, Math.min(round(place.left), floor4(frame.width - width))),
+          bottom: Math.max(0, Math.min(round(place.bottom), floor4(frame.height - height))), width, height};
+}
 
 window.addEventListener("DOMContentLoaded", () => {
   const svg = byId("opening-wall");
@@ -134,11 +145,13 @@ window.addEventListener("DOMContentLoaded", () => {
     // 選取隨時可以（只換右欄露哪一個）；頁面忙著（存檔、切牆）時不拖。
     const item = api.items(frame.wall).find(entry => entry.id === id), from = metres(svg, event);
     if (!item || !from || busy()) return;
-    drag = {id, mode, from, place: item.place, pointer: event.pointerId, pixel: [event.clientX, event.clientY], moved: false};
+    drag = {id, mode, from, wall: frame.wall, door: item.door, place: item.place, pointer: event.pointerId,
+            pixel: [event.clientX, event.clientY], moved: false};
     event.preventDefault();
   });
-  svg.addEventListener("pointermove", event => {
-    if (!drag || event.pointerId !== drag.pointer) return;
+  // 移動、放開、取消收在整個視窗：按下後很快甩出圖外（還沒捕捉指標）也收得到放開，不會卡在拖到一半（Astra 審 #1498 第 10 條）。
+  window.addEventListener("pointermove", event => {
+    if (!drag || event.pointerId !== drag.pointer || frame?.wall !== drag.wall) return;
     if (!drag.moved && Math.hypot(event.clientX - drag.pixel[0], event.clientY - drag.pixel[1]) < 3) return;
     const point = metres(svg, event);
     if (!point) return;
@@ -147,15 +160,16 @@ window.addEventListener("DOMContentLoaded", () => {
     drag.next = nextPlace(drag, point);
     preview(svg, drag, drag.next);
   });
-  svg.addEventListener("pointerup", event => {
+  window.addEventListener("pointerup", event => {
     if (!drag || event.pointerId !== drag.pointer) return;
     const done = drag;
     drag = null;
+    if (frame?.wall !== done.wall) { drawOpeningWall(); return; }  // 拖的時候換了一面：不寫回
     const same = done.next && ["left", "bottom", "width", "height"].every(key => Math.abs(done.next[key] - done.place[key]) < 1e-9);
     if (!done.moved || !done.next || same) { drawOpeningWall(); return; }
-    window.initialOpenings.move(frame.wall, done.id, tidy(done.next));
+    window.initialOpenings.move(frame.wall, done.id, tidy(done.next), done.mode === "move");
   });
-  svg.addEventListener("pointercancel", event => {
+  window.addEventListener("pointercancel", event => {
     if (!drag || event.pointerId !== drag.pointer) return;
     drag = null;
     drawOpeningWall();  // 手勢被取消：不寫回，圖放回原樣
@@ -168,8 +182,8 @@ window.addEventListener("DOMContentLoaded", () => {
     const item = api.items(frame.wall).find(entry => entry.id === picked.id);
     if (!item) return;
     event.preventDefault();
-    const next = nextPlace({place: item.place, from: [0, 0], mode: "move"}, step);
-    if (next.left !== item.place.left || next.bottom !== item.place.bottom) api.move(frame.wall, picked.id, tidy(next));
+    const next = nextPlace({place: item.place, from: [0, 0], mode: "move", door: item.door}, step);
+    if (next.left !== item.place.left || next.bottom !== item.place.bottom) api.move(frame.wall, picked.id, tidy(next), true);
   });
   drawOpeningWall();
 });

@@ -21,7 +21,8 @@ let picked = null;  // 3D 圖上點到的那一面
 
 // 材料庫那一筆的名字不帶括號裡的補充（滑過去看全名）。
 function shortName(label) { return label.replace(/（[^）]*）$/, ""); }
-function isOpening(entry) { return /[門窗]/.test(entry.label); }
+// 門窗只認內建那幾筆（Astra 審 #1498 第 4 條：自己做的「窗下磚牆」不是窗）。
+function isOpening(entry) { return zoneBuiltinIds.has(entry.id) && /[門窗]/.test(entry.label); }
 // 能當初始材質的：材料庫裡本身就是一整面的那幾筆（不是貼上去的、不是門窗），而且這一組每一面都能放。
 function choices(walls) {
   return libraryEntries("fixed").filter(entry => entry.placement?.group === "surface_itself" && !isOpening(entry)
@@ -123,11 +124,18 @@ function openingPlace(wall, zone) {
   const [a0, a1, b0, b1] = geometry().screenBox(geometry().views[wall], width, height, zone);
   return {left: a0, bottom: b0, width: a1 - a0, height: b1 - b0};
 }
-function placedBox(wall, id, place) {
+function placedBox(wall, id, place, keepSize = false) {
   const [width, height] = geometry().wallSize(wall);
   const drawn = cuts().wallBox(geometry().views[wall], width, height, place.left, place.left + place.width, place.bottom, place.bottom + place.height, id);
   // 邊離牆邊或別的框不到最小邊就貼過去（同 03 畫框），挖洞時才不會留一條太窄的縫。
-  const box = cuts().snapEdges(drawn, cuts().drawnBoxes(wall).filter(item => item.id !== id), width, height);
+  let box = cuts().snapEdges(drawn, cuts().drawnBoxes(wall).filter(item => item.id !== id), width, height);
+  // 整塊搬（牆面圖上拖、方向鍵）不改大小（Astra 審 #1498 第 2 條：寬 0.9 的門搬到離左 0.1，左邊貼到牆邊、寬變 1.0）：
+  // 貼過去的那一邊帶著整塊一起挪（兩邊都貼就挪少的那一邊）。
+  if (keepSize) box = {...box, ...Object.fromEntries(["u_m", "v_m"].map(axis => {
+    const shifts = [0, 1].map(end => box[axis][end] - drawn[axis][end]).filter(shift => Math.abs(shift) > 1e-12);
+    const shift = shifts.sort((a, b) => Math.abs(a) - Math.abs(b))[0] ?? 0;
+    return [axis, drawn[axis].map(value => value + shift)];
+  }))};
   const inside = [place.left, place.bottom, place.width, place.height].every(Number.isFinite)
     && place.left >= 0 && place.bottom >= 0 && place.left + place.width <= width + 1e-9 && place.bottom + place.height <= height + 1e-9;
   if (!inside) return {problem: `要在牆內：這面牆寬 ${shownNumber(width)}、高 ${shownNumber(height)} 公尺`};
@@ -142,8 +150,19 @@ function overlaps(a, b) {
 }
 let openingNote = "";
 // 牆面圖（opening_elevation.js）現在看哪一面、選中哪一個門窗（{wall, id}）；右欄只露選中那一個的格子。
+// 兩個都記是哪一份方案的（openedId）：換了方案就放掉，不會選到另一份同代號的那一個（Astra 審 #1498 第 8 條）。
 let openingWall = null, openingPicked = null;
 const frontWall = () => SIDE_WALLS.find(item => wallNames[item] === "前牆") ?? SIDE_WALLS[0];
+function forgetOtherScheme() {
+  if (openingPicked && openingPicked.owner !== openedId) openingPicked = null;
+  if (openingWall && openingWall.owner !== openedId) openingWall = null;
+}
+const shownWall = () => { forgetOtherScheme(); return SIDE_WALLS.includes(openingWall?.wall) ? openingWall.wall : frontWall(); };
+// 換看哪一面：選的那一個不在這一面就放掉（Astra 審 #1498 第 1 條：換了面還留著前牆那一個，按刪掉會刪錯）。
+function showWall(wall) {
+  openingWall = {wall, owner: openedId};
+  if (openingPicked?.wall !== wall) openingPicked = null;
+}
 function openingSaid(text) {
   openingNote = text;
   const line = byId("initial-openings-note");
@@ -188,9 +207,9 @@ async function cutOpening(wall, boxes, added = null) {
   openingSaid(byId("elevation-note")?.textContent.replace(/^沒有切：/u, "放不下：") || "放不下");
   return false;
 }
-async function moveOpening(wall, id, place) {
+async function moveOpening(wall, id, place, keepSize = false) {
   if (!await idle()) return false;
-  const {box, problem} = placedBox(wall, id, place);
+  const {box, problem} = placedBox(wall, id, place, keepSize);
   if (problem) { openingSaid(problem); renderInitialMaterials(); return; }
   openingSaid("");
   await cutOpening(wall, carved(wall, box));
@@ -222,7 +241,7 @@ async function addOpening(wall, entry) {
   if (problem) { openingSaid(problem); return; }
   openingSaid("");
   // 加好就在牆面圖上選中它，接著直接拖。
-  if (await cutOpening(wall, carved(wall, box), {id, entry})) { openingWall = wall; openingPicked = {wall, id}; }
+  if (await cutOpening(wall, carved(wall, box), {id, entry})) { showWall(wall); openingPicked = {wall, id, owner: openedId}; }
   renderInitialMaterials();
 }
 function field(text, value, onchange) {
@@ -244,6 +263,7 @@ function openingsEditor() {
   const box = document.createElement("div");
   box.className = "initial-pick initial-openings"; box.setAttribute("role", "group"); box.setAttribute("aria-label", "門窗");
   const all = openings();
+  forgetOtherScheme();
   if (openingPicked && !all.some(item => item.wall === openingPicked.wall && item.zone.id === openingPicked.id)) openingPicked = null;
   for (const {wall, zone, entry} of all) {
     if (openingPicked?.wall !== wall || openingPicked.id !== zone.id) continue;
@@ -268,11 +288,11 @@ function openingsEditor() {
   }
   const add = document.createElement("div");
   add.className = "initial-opening-add";
-  let wall = openingWall ?? frontWall();
+  const wall = shownWall();
   const kinds = () => openingChoices(wall);
   const kindPick = select(kinds().map(item => [item.id, shortName(item.label)]), kinds()[0]?.id, () => {}, "加哪一種");
   // 加在哪面牆跟著牆面圖看的那一面；換了這裡，牆面圖也換過去。
-  const wallPick = select(SIDE_WALLS.map(item => [item, wallNames[item]]), wall, value => { wall = value; openingWall = value; window.drawOpeningWall?.(); }, "加在哪面牆");
+  const wallPick = select(SIDE_WALLS.map(item => [item, wallNames[item]]), wall, value => { showWall(value); renderInitialMaterials(); }, "加在哪面牆");
   const go = document.createElement("button");
   go.type = "button"; go.textContent = "加一個"; go.id = "initial-opening-add";
   go.onclick = () => action(() => addOpening(wall, libraryEntry(kindPick.value)));
@@ -388,15 +408,20 @@ function renderInitialMaterials() {
 window.renderInitialMaterials = renderInitialMaterials;
 // 牆面圖（opening_elevation.js）用的門窗：畫面座標（離左、離地、寬、高，公尺）、選取與搬動都走這裡同一條路。
 window.initialOpenings = {
-  wall: () => (SIDE_WALLS.includes(openingWall) ? openingWall : frontWall()),
+  wall: shownWall,
   walls: () => [...SIDE_WALLS].sort((a, b) => FACE_ORDER.indexOf(wallNames[a]) - FACE_ORDER.indexOf(wallNames[b])),
   items: (wall) => openings().filter(item => item.wall === wall)
     .map(({zone, entry}) => ({id: zone.id, place: openingPlace(wall, zone), door: entry.label.includes("門"), name: shortName(entry.label)})),
-  picked: () => openingPicked,
+  picked: () => { forgetOtherScheme(); return openingPicked; },
   minSide: () => cuts().cutSpec().min_side_m,
-  setWall(wall) { openingWall = wall; if (openingPicked?.wall !== wall) openingPicked = null; renderInitialMaterials(); },
-  select(wall, id) { openingWall = wall; openingPicked = id ? {wall, id} : null; renderInitialMaterials(); },
-  move: (wall, id, place) => action(() => moveOpening(wall, id, place)),
+  setWall(wall) { showWall(wall); renderInitialMaterials(); },
+  // 在牆面圖上點了一個：右欄的門窗那一列跟著打開（Astra 審 #1498 第 9 條：從「牆面」直接進來時右欄是收著的）。
+  select(wall, id) {
+    showWall(wall); openingPicked = id ? {wall, id, owner: openedId} : null;
+    if (id) opened = "openings";
+    renderInitialMaterials();
+  },
+  move: (wall, id, place, keepSize = false) => action(() => moveOpening(wall, id, place, keepSize)),
 };
 // 3D 圖上點一面（room3d.js 送來）：那一面的那一列框起來；點空白就放掉。
 window.addEventListener("room3d-face", (event) => {
