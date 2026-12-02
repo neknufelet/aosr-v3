@@ -34,6 +34,7 @@ let previewedFor = null;
 // 伺服器最後一次說的整機忙碌（一跑代號或服務名）；建替身那一顆按鈕的停用要同時看它，不被建模狀態蓋掉。
 let machineBusy = null;
 let watchedBuild = null;
+let shownBuild = null;  // 畫面上「建替身進度」那一格現在畫的是哪一份建模：停止鈕打它（Astra 補審 #1126 r2-新1）
 let surrogateDefaults = null;
 let busyProblem = null;
 let watchedBuildState = null;
@@ -258,6 +259,8 @@ async function readPlan() {
   // （Astra 補審 #1204-1：修前 /plan 先回來就看得到上一份的表單，按下去送這一份卻帶上一份的預算與 replace）。
   byId("surrogate-build-form").hidden = true;
   surrogateFor = null;
+  // 上一份的建模在建、預算兩格被它鎖著：換方案就放開（這一份的建模選項回來會照這一份重填；Astra 補審 #1126 r1-1）。
+  releaseBudget();
   showZoneCard(null);
   say("form-message", "");
   refreshStart();
@@ -513,6 +516,7 @@ async function loadSurrogatePlan(replace) {
 
 async function buildSurrogate() {
   // 表單是這一份、這一次讀出來的建模選項才送；換了方案、還在讀就不送。
+  const target = schemeId, seq = planSeq;
   if (!surrogateFor || surrogateFor.scheme !== schemeId || surrogateFor.seq !== planSeq) {
     say("surrogate-message", "這份方案的建替身選項還沒讀到，等一下再按", true);
     return;
@@ -527,6 +531,9 @@ async function buildSurrogate() {
   if (residual !== "" && Number(residual) !== surrogateDefaults.stop_residual) body.stop_residual = Number(residual);
   say("surrogate-message", "正在開建…");
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/surrogate`, body, "surrogate-message");
+  // 回覆到之前換了方案（或重讀）：這一份的畫面歸後來那一次管，不拿上一份的建模鎖這一份的預算格（Astra 補審 #1126 r1-1）；
+  // 那一份照樣在建，頂上「看建替身進度」看得到。
+  if (target !== schemeId || seq !== planSeq) return;
   if (!reply.ok) { say("surrogate-message", errorText(reply), true); return; }
   say("surrogate-message", "開建了。");
   watchedBuild = reply.body.build_id;
@@ -560,14 +567,28 @@ function holdBudget(build, budget) {
   budgetHeldByBuild = running;
 }
 
+// 不是這一份方案的建模（換方案之前在看的、或從頂上「看建替身進度」點進來的）：兩格預算是這一份的，不鎖、不換數字。
+function releaseBudget() {
+  if (!budgetHeldByBuild) return;
+  byId("max-full-solves").disabled = false;
+  byId("stop-residual").disabled = false;
+  budgetHeldByBuild = false;
+}
+
 function showBuild(build) {
   const before = seenBuilds.has(build.build_id) ? seenBuilds.get(build.build_id).state : null;
+  // 同一份建模已經畫過做完的樣子：較早送出、晚到的回覆還寫著建模中，不准倒回去（Astra 補審 #1126 r2-新2）。
+  if (before !== null && !RUNNING_BUILD.has(before) && RUNNING_BUILD.has(build.state)) return;
   seenBuilds.set(build.build_id, build);
+  shownBuild = build.build_id;
   byId("surrogate-build").hidden = false;
   watchedBuildState = build.state;
   const budget = buildBudget(build);
-  holdBudget(build, budget);
-  byId("build-state").textContent = `${build.state_text}（開建 ${when(build.created_at)}；${budget.text}）`;
+  const ours = build.scheme_id === schemeId;
+  if (ours) holdBudget(build, budget); else releaseBudget();
+  // 別份方案的建模照樣畫（停止鈕也在），但寫明是哪一份的，免得以為停的是這一份（Astra 補審 #1143 r2-N1）。
+  const owner = ours ? "" : `方案「${build.scheme_id}」的建模：`;
+  byId("build-state").textContent = `${owner}${build.state_text}（開建 ${when(build.created_at)}；${budget.text}）`;
   byId("build-state").className = ["failed", "not_validated", "gate_refused", "interrupted"].includes(build.state) ? "notice" : "";
   const estimate = build.estimate;
   if (estimate) {
@@ -589,11 +610,13 @@ function showBuild(build) {
   if (build.state === "installed" && RUNNING_BUILD.has(before) && previewHolds() && !lastPreview.surrogate.found) preview();
 }
 
+// 停的是畫面上那一份（shownBuild），不是最後一次要看的那一份：兩者在舊回覆晚到時會不一樣（Astra 補審 #1126 r2-新1）。
 async function stopBuild() {
-  if (!watchedBuild) return;
-  const reply = await api(`/api/gradient/surrogates/${watchedBuild}/stop`, {}, "surrogate-message");
+  const build = shownBuild;
+  if (!build) return;
+  const reply = await api(`/api/gradient/surrogates/${build}/stop`, {}, "surrogate-message");
   if (!reply.ok) { say("surrogate-message", errorText(reply), true); return; }
-  showBuild(reply.body);
+  if (shownBuild === build) showBuild(reply.body);
 }
 
 // ---- 5. 開跑 ----
@@ -902,8 +925,10 @@ async function poll() {
       await refreshJobs();
       if (selectedJob) await refreshJob();
       if (watchedBuild) {
-        const reply = await api(`/api/gradient/surrogates/${watchedBuild}`);
-        if (reply.ok) showBuild(reply.body);
+        const asked = watchedBuild;
+        const reply = await api(`/api/gradient/surrogates/${asked}`);
+        // 等的時候改看別份建模了（換方案、開建了新的一份）：這一份的舊回覆不畫（Astra 補審 #1126 r2-新1）。
+        if (reply.ok && asked === watchedBuild) showBuild(reply.body);
       }
     } while (pollAgain);
   } finally {
