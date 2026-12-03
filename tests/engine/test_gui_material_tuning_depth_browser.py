@@ -48,9 +48,13 @@ def test_total_depth_equal_to_the_cap_saves_and_over_it_stops(tmp_path: Path, br
         assert json.loads(sent.value.post_data or "") == stored and stored["label"] == renamed
         depths = ("porous", "porous_thickness", "cavity", "max_total_depth_m")
         assert {key: stored[key] for key in depths} == {key: before[key] for key in depths}
-        cavity, stored_cavity = entry["cavity"], stored["cavity"]
-        assert isinstance(cavity, dict) and isinstance(stored_cavity, dict)
-        assert stored["max_total_depth_m"] == entry["max_total_depth_m"] and stored_cavity["range_m"] == cavity["range_m"]
+        # 第一次 PUT 伺服器整理過也不准動到總深那幾格：上限、棉（厚、流阻）、棉厚的範圍與初值、空腔的範圍與初值逐格等於原稿。
+        assert stored["max_total_depth_m"] == entry["max_total_depth_m"]
+        for key, cells in (("porous", ("thickness_m", "flow_resistivity_pa_s_m2")), ("porous_thickness", ("range_m", "initial_m")),
+                           ("cavity", ("range_m", "initial_m"))):
+            sent_part, stored_part = entry[key], stored[key]
+            assert isinstance(sent_part, dict) and isinstance(stored_part, dict)
+            assert {cell: stored_part[cell] for cell in cells} == {cell: sent_part[cell] for cell in cells}, key
         puts: list[str] = []
         page.on("request", lambda request: puts.append(request.url) if request.method == "PUT" else None)
         page.get_by_label("合計最深").fill("51.4")
