@@ -418,8 +418,11 @@ function libraryLabel(material, wall, key) {
   if (found.length < 2) return found[0] ?? null;
   // 層一樣、只有散射不同的好幾筆：照這一區現在帶的散射認。修前認第一筆，選了第二筆，畫面與再套用都當成第一筆，
   // 散射被換成第一筆的（0.73 變 0.12；Astra 補審第十一批 #1109 r1-2）。散射也一樣就照舊認第一筆。
-  const scattering = zoneList(wall).find(zone => zoneKey(zone) === key)?.scattering ?? null;
-  return found.find(entry => sameMaterial(entry.scattering ?? null, scattering)) ?? found[0];
+  // 只比數字不比出處文字（同伺服器 zone_modes._same_scattering）；問的不是這一區現在的材料（例如原牆）就不拿這一區的散射比。
+  const zone = zoneList(wall).find(item => zoneKey(item) === key);
+  if (!zone || !sameMaterial(zone.material, material)) return found[0];
+  const numbers = scattering => scattering ? {value: scattering.value ?? null, bands: scattering.bands ?? null} : null;
+  return found.find(entry => sameMaterial(numbers(entry.scattering), numbers(zone.scattering))) ?? found[0];
 }
 function sameEntryMaterial(entry, material) {
   const chosen = fixedSurface(entry);
