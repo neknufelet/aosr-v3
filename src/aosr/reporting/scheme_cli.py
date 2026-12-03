@@ -249,15 +249,16 @@ def _run(args: argparse.Namespace) -> int:
     built = None if views is None else _build_views(result, views)
     if _identities_changed(args.capabilities, before, physics_before):
         return PROGRAM_CHANGED_EXIT
-    save_result(result, args.out)
-    if built is not None:
-        _save_views(built, args.views_out)
+    # 會失敗的步驟都做完才寫結果檔：網頁重開後只憑結果檔在不在判完成，寫完結果再失敗會被當成算完（第 1 組 2-20）。
     timing = result.timings
     print(f"秒數：求解 {timing.solve_s:.3f}，輸出與反射 {timing.output_s:.3f}，"
           f"評估 {timing.evaluate_s:.3f}，全程 {timing.total_s:.3f}")
     ranking = compare_results([result], quality_targets=load_quality_targets(target_path),
                               run_date=run_date)
     _print_result(result, ranking)
+    save_result(result, args.out)
+    if built is not None:
+        _save_views(built, args.views_out)
     return 0
 
 
