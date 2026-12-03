@@ -206,7 +206,7 @@ def unmeasured_boards(layers: Sequence[object]) -> bool:
 
 
 def material_boards_unmeasured(material: object) -> bool:
-    """一筆材料（多層構造、貼層、實測表照底構造）裡有沒填板厚的薄板：背後換上去的那一筆也要照這條量（#1118 r1-1）。"""
+    """一筆材料（多層構造、實測表照底構造；貼層量不出多深，照不認）裡有沒填板厚的薄板：背後換上去的那一筆也要照這條量（#1118 r1-1）。"""
     assembly = depth_assembly(material)
     return assembly is not None and unmeasured_boards(assembly.layers)
 
