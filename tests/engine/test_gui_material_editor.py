@@ -12,9 +12,13 @@ import pytest
 from pydantic import ValidationError
 from starlette.testclient import TestClient
 
+from aosr.config.construction_presets import load_construction_presets
+from aosr.config.material_gradient import load_material_gradient_settings
+from aosr.config.paths import config_path
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.material_editor import MaterialStore, _ENTRY, plain_error, user_library_path
-from aosr.materials.library import builtin_entries, load_user_library
+from aosr.materials.library import SCHEMA_VERSION, OptimizableEntry, builtin_entries, load_user_library
+from aosr.materials.search_library import MaterialsRefused, with_user_materials
 from tests.engine._construction_cases import construction
 
 COMMIT = "a" * 40
@@ -363,3 +367,115 @@ def test_an_overwrite_carrying_a_stale_version_is_refused(tmp_path: Path) -> Non
         assert (gone.status_code, gone.json()["conflict"]) == (409, "changed")
         assert [entry.id for entry in load_user_library(user_library_path(tmp_path))] == []
         assert client.put("/api/materials/panel_a", json=first).status_code == 200
+
+
+# ---- 使用者可最佳化材料不准掛內建的構造預設對應（#1468 N-03） ----
+# 修前：網頁存檔收下帶著 preset_members（屬於這組的構造預設）／template_preset（換樣板構造）的使用者可最佳化材料，開跑時
+# with_user_materials 把整份材料庫逐筆接成家族、遇到這一筆就整件拒收——不管方案有沒有選它，所有方案的第三階段都開不了。
+
+_LINKS = pytest.mark.parametrize("links", [
+    {"preset_members": ["glass_wool_48k_50mm"]},
+    {"preset_members": ["glass_wool_48k_50mm", "glass_wool_48k_100mm"], "template_preset": "glass_wool_48k_100mm"},
+], ids=["members", "members_and_template"])
+
+
+def _screen_fix(label: str) -> str:
+    """拒收句教的修法：畫面上真的有的路（按鈕照畫面上的字），不提改檔（#1468 N-03 第三輪）。"""
+    return f"請在材料頁打開「{label}」直接儲存一次就會修好（或在清單上按「複製去改」、在設計器按「複製一份」存成新的，再刪掉舊的）"
+
+
+def _legacy_library(tmp_path: Path) -> tuple[Path, dict[str, object]]:
+    """修前存進去（或手改）的舊檔：一筆帶構造預設對應的使用者可最佳化材料（自編的代號與名字）。"""
+    legacy = _family() | {"id": "old_wool", "label": "舊棉試片", "preset_members": ["glass_wool_48k_50mm"],
+                          "template_preset": "glass_wool_48k_50mm"}
+    path = user_library_path(tmp_path)
+    path.write_text(json.dumps({"schema_version": SCHEMA_VERSION, "materials": [legacy]}, ensure_ascii=False), encoding="utf-8")
+    return path, legacy
+
+
+@_LINKS
+def test_saving_a_user_optimizable_with_builtin_preset_links_is_refused(tmp_path: Path, links: dict[str, object]) -> None:
+    """從內建可最佳化材料照抄、只改代號與名字送進存檔介面：當場拒收、點名哪一筆、講怎麼改，檔不建。"""
+    with _client(tmp_path) as client:
+        reply = client.put("/api/materials/my_wool", json=_family() | links, headers=CREATE)
+    assert reply.status_code == 400, reply.text
+    error = reply.json()["error"]
+    assert "「我的棉」" in error and "my_wool" in error, error
+    assert "構造預設" in error and "這次沒有存" in error, error
+    assert "請在材料頁用「＋ 自己做一個」或「複製去改」做這一筆，做出來的不會帶這兩格" in error, error
+    assert not user_library_path(tmp_path).exists()
+
+
+@pytest.mark.parametrize("spelled", [True, False], ids=["empty_fields", "omitted_fields"])
+def test_a_user_optimizable_without_preset_links_is_saved(tmp_path: Path, spelled: bool) -> None:
+    """控制組：兩格寫成空的或根本不寫，照收；讀回來兩格都是空的，開跑也接得成家族。"""
+    document = _family() if spelled else {key: value for key, value in _family().items()
+                                          if key not in ("preset_members", "template_preset")}
+    with _client(tmp_path) as client:
+        assert client.put("/api/materials/my_wool", json=document, headers=CREATE).status_code == 200
+    saved, = load_user_library(user_library_path(tmp_path))
+    assert isinstance(saved, OptimizableEntry)
+    assert (saved.preset_members, saved.template_preset) == ((), None)
+    chosen = with_user_materials(load_material_gradient_settings(config_path("material_gradient.toml")),
+                                 load_construction_presets(config_path("construction_presets.toml")), (saved,))
+    assert chosen.settings.family[-1].id == "my_wool"
+
+
+def test_a_legacy_entry_with_preset_links_blocks_only_itself(tmp_path: Path) -> None:
+    """檔裡已經有一筆舊的：清單照列；原樣重存也拒收（不回「已儲存」、檔一個位元組都不動）；存別筆、刪掉它照常——
+    擋的是送進來的那一筆，不擋整份檔。"""
+    path, legacy = _legacy_library(tmp_path)
+    before = path.read_bytes()
+    with _client(tmp_path) as client:
+        listing = client.get("/api/materials").json()
+        assert listing["user_file_problem"] is None
+        assert "old_wool" in [row["entry"]["id"] for row in listing["materials"]]
+        again = client.put("/api/materials/old_wool", json=legacy)
+        assert again.status_code == 400, again.text
+        # 檔裡已經有的這一筆：拒收句教畫面上的路（設計器打開直接存一次會丟掉這兩格），不提改檔。
+        assert _screen_fix("舊棉試片") in again.json()["error"] and "材料庫檔" not in again.json()["error"]
+        assert path.read_bytes() == before
+        assert client.put("/api/materials/my_wool", json=_family(), headers=CREATE).status_code == 200
+        assert client.post("/api/materials/old_wool/delete", json={}).status_code == 200
+    assert [entry.id for entry in load_user_library(path)] == ["my_wool"]
+
+
+def test_a_legacy_entry_names_itself_and_the_fix_when_the_search_is_refused(tmp_path: Path) -> None:
+    """舊檔開跑時那一句：點名哪一筆、講明不管方案有沒有選它都開不了、怎麼在材料頁修。"""
+    path, _ = _legacy_library(tmp_path)
+    with pytest.raises(MaterialsRefused) as refused:
+        with_user_materials(load_material_gradient_settings(config_path("material_gradient.toml")),
+                            load_construction_presets(config_path("construction_presets.toml")), load_user_library(path))
+    words = str(refused.value)
+    assert "「舊棉試片」" in words and "old_wool" in words
+    assert "不管這次方案有沒有選它" in words and _screen_fix("舊棉試片") in words and "材料庫檔" not in words, words
+
+
+@pytest.mark.parametrize("fix", ["copy_then_delete", "clear_in_file", "clear_by_api"])
+def test_a_legacy_entry_with_preset_links_can_be_fixed_and_the_search_then_opens(tmp_path: Path, fix: str) -> None:
+    """舊檔不會讓人卡死：材料頁列得出那一筆；複製存成新的（複本不帶這兩格，同畫面上的複製）再刪舊的、手改檔清空這兩格，
+    走完第三階段都接得成家族。``clear_by_api``：同代號送清空後的內容伺服器照收——設計器打開直接存一次送的就是這個
+    （存回前丟掉這兩格，畫面那一段在 test_gui_material_legacy_preset_links_browser）。"""
+    path, legacy = _legacy_library(tmp_path)
+    plain = {key: value for key, value in legacy.items() if key not in ("preset_members", "template_preset")}
+    search = load_material_gradient_settings(config_path("material_gradient.toml"))
+    presets = load_construction_presets(config_path("construction_presets.toml"))
+    with pytest.raises(MaterialsRefused):
+        with_user_materials(search, presets, load_user_library(path))
+    with _client(tmp_path) as client:
+        rows = client.get("/api/materials").json()["materials"]
+        assert [row["entry"]["label"] for row in rows if not row["builtin"]] == ["舊棉試片"]
+        if fix == "copy_then_delete":
+            copy = plain | {"id": "old_wool_copy", "label": "舊棉試片（複本）"}
+            assert client.put("/api/materials/old_wool_copy", json=copy, headers=CREATE).status_code == 200
+            assert client.post("/api/materials/old_wool/delete", json={}).status_code == 200
+        elif fix == "clear_by_api":
+            assert client.put("/api/materials/old_wool", json=plain).status_code == 200
+        else:
+            path.write_text(json.dumps({"schema_version": SCHEMA_VERSION, "materials": [plain]}, ensure_ascii=False), encoding="utf-8")
+        listing = client.get("/api/materials").json()
+    wanted = "old_wool_copy" if fix == "copy_then_delete" else "old_wool"
+    assert listing["user_file_problem"] is None
+    assert [row["entry"]["id"] for row in listing["materials"] if not row["builtin"]] == [wanted]
+    chosen = with_user_materials(search, presets, load_user_library(path))
+    assert chosen.settings.family[-1].id == wanted
