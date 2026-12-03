@@ -219,3 +219,23 @@ def test_mirror_preview_of_a_draft_without_a_scene_is_a_plain_refusal(tmp_path: 
     with TestClient(create_app(settings), base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
         checked = client.post("/api/zone-mirror-check", json={**_MIRROR_BODY, "scheme": scheme})
     assert (checked.status_code, checked.json()) == (400, {"error": ROOM_ERROR})
+
+
+def test_moving_a_box_left_alone_by_a_sliver_at_the_cut_retries_its_mirror(tmp_path: Path) -> None:
+    """抓搬動落單框只看「超出牆面、跨軸」（補審 #1275 第 1 條）：前牆寬 4 公尺、軸在 2.45（考卷自編的假房間橫移 0.45），
+    z1 畫在 1.0～2.0，鏡像 2.9～3.9 離牆邊只剩 0.1、切牆時才發現補滿會剩窄條，所以落單。把 z1 搬到 1.1～2.1，鏡像
+    2.8～3.8 放得下：修前回覆沒有訊息、牆上仍只有 z1（要再按「補畫另一邊」才有 z2），要跟著配成一對。"""
+    from tests.engine._zone_symmetry_room import symmetry_document
+
+    document = symmetry_document({"x0": [("z1", (1.0, 2.0), (0.3, 2.4))]}, across_shift_m=0.45)
+    before = {"id": "z1", "u_m": [1.0, 2.0], "v_m": [0.3, 2.4]}
+    after = {"id": "z1", "u_m": [1.1, 2.1], "v_m": [0.3, 2.4]}
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
+        alone = client.post("/api/zone-cut", json={"scheme": document, "wall": "x0", "boxes": [before],
+                                                   "mirror": {"before": before, "after": before, "complete": True}}).json()
+        moved = client.post("/api/zone-cut", json={"scheme": document, "wall": "x0", "boxes": [after],
+                                                   "mirror": {"before": before, "after": after}}).json()
+    assert "窄條" in alone["message"], alone
+    assert moved.get("paired") == "x0@z2", moved
+    zones = {zone["id"]: (zone["u_m"], zone["v_m"]) for zone in moved["walls"]["x0"]["zones"]}
+    assert zones["z1"] == ([1.1, 2.1], [0.3, 2.4]) and zones["z2"] == (pytest.approx([2.8, 3.8]), [0.3, 2.4])
