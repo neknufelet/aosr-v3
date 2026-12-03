@@ -607,7 +607,7 @@ def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Cal
     if item is not None and item.allowed and listed is not None:
         # 背後要接這一區原牆的構造不能整塊當候選：開跑那邊（``search_library.refuse_zone_wall``）會拒收，這裡同一句當場標紅
         # （Astra 補審 #1247 第 3 條）。
-        problems = [Problem(code="zone_wall_candidate", level="red", text=zone_wall_words(listed.label(code), code))
+        problems = [Problem(code="zone_wall_candidate", level="red", text=zone_wall_words(listed.label(code)))
                     for code in dict.fromkeys(item.allowed) if code in listed.wall_dependent]
     if ranges and (found := targets()) is not None:
         found_problems, ranges = zone_range_problems(ranges, found)

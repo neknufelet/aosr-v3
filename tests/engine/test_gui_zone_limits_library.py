@@ -91,3 +91,22 @@ def test_a_construction_that_needs_the_zone_wall_is_red_on_the_zone_page_like_th
     assert plain["red"] == 0, plain
     assert listed["red"] == 1, json.dumps(listed, ensure_ascii=False)
     assert cast(list[str], listed["refusals"])[0].endswith(refused), (listed["refusals"], refused)
+
+
+def test_the_zone_wall_refusal_names_the_material_without_its_library_code(tmp_path: Path) -> None:
+    """#1468 分區線審查 L3：背後接原牆那一句是給人看的，分區頁標紅與開跑拒收都只寫材料庫裡的名字「自編接牆面板」，
+    不露材料代號 ``wall_panel``；修前兩句都寫成「材料「自編接牆面板」（wall_panel）…」。"""
+    panel = construction("zone_wall", id="wall_panel", label="自編接牆面板")
+    with _client(tmp_path) as client:
+        assert client.put("/api/materials/wall_panel", json=panel).status_code == 200
+        listed = _limits(client, ["glass_wool_48k", "wall_panel", "none"])
+    scheme = Scheme.model_validate(symmetry_document({"x0": FRONT_PAIR}))
+    try:
+        _jobs(tmp_path, FakeLauncher()).plan(scheme, _design(["glass_wool_48k", "wall_panel", "none"]), GradientRequest())
+    except PlanRefused as error:
+        refused = str(error)
+    else:
+        raise AssertionError("開跑應該拒收背後接原牆的構造")
+    page = cast(list[str], listed["refusals"])[0]
+    for words in (refused, page):
+        assert "自編接牆面板" in words and "wall_panel" not in words, words

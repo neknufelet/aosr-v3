@@ -184,9 +184,10 @@ def refuse_tunable_layers(ids: Sequence[str | None], entries: Sequence[LibraryEn
                                    "先從准用清單或選的材料組拿掉它，其他材料照舊可以由程式最佳化")
 
 
-def zone_wall_words(label: str, identifier: str) -> str:
-    """背後要接這一區原牆的構造被放進准用清單時那一句（開跑拒收與分區頁標紅同一句，Astra 補審 #1247 第 3 條）。"""
-    return f"材料「{label}」（{identifier}）的背後要接這一區的原牆，現在還不能整塊當候選，要用請在分區頁直接指定。"
+def zone_wall_words(label: str) -> str:
+    """背後要接這一區原牆的構造被放進准用清單時那一句（開跑拒收與分區頁標紅同一句，Astra 補審 #1247 第 3 條）。只寫材料庫裡
+    給人看的名字，不露材料代號（#1468 分區線審查 L3）。"""
+    return f"材料「{label}」的背後要接這一區的原牆，現在還不能整塊當候選，要用請在分區頁直接指定。"
 
 
 def refuse_zone_wall(ids: Sequence[str], entries: Sequence[LibraryEntry]) -> None:
@@ -194,7 +195,7 @@ def refuse_zone_wall(ids: Sequence[str], entries: Sequence[LibraryEntry]) -> Non
     wanted = set(ids)
     for entry in entries:
         if entry.id in wanted and isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall":
-            raise MaterialsRefused(zone_wall_words(entry.label, entry.id))
+            raise MaterialsRefused(zone_wall_words(entry.label))
 
 
 def library_preset(entry: OptimizableEntry) -> LibraryPreset:
