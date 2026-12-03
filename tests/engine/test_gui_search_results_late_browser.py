@@ -5,6 +5,7 @@
 - 包一複查 L-b：等完右欄存檔、寫回候選那一段，右欄又改——這一下不收、講原因，不准讀舊版的那一筆存回去蓋掉候選；
   進 03 之後這一頁被從快取還回來，右欄要照常收改動；右欄與「現在」幾格要換成寫回之後的位置（Fable 複查第 2 點）。
 - Fable 複查第 1 點：寫回之後去 03 的導覽沒成（停在原頁）——等過退路時間，右欄要改得動、「寫回方案中…」要拿掉。
+- Fable 複查第 3 點：「用第 1 組，下一步」連按兩下——只准開一次寫回、只送一筆候選；那一筆失敗之後旗子要放下。
 - 第 20 條：甲正在搜，頁面換讀乙、乙的搜尋清單還沒回來時按頁底「停止」——不准停到甲那一場。
 - 包一審查 M1：甲正在搜，重讀甲失敗、頁面方案名字一直是空的——按頁底「停止」要停得到甲那一場，不准永遠擋掉。
 - 包一複查 N1：甲正在搜，換讀乙、乙還在讀或讀失敗（頁面方案名字空著）——按「停止」不准退回甲、停到甲那一場。
@@ -236,6 +237,74 @@ def test_a_trip_to_03_that_never_happens_gives_the_right_column_back(browser: Br
             page.fill("#now-front", "1.4")
             page.locator("#now-front").press("Tab")
         expect(page.locator("#now-message")).not_to_have_text("正在把選的那一組寫回方案，這一下沒收")
+        assert watched.page_errors == []
+
+
+# 數 use() 開了幾次寫回：每一次寫回第一件事是拿搜尋清單，getJson 在 use 裡同步叫 fetch；只記堆疊裡有 use 那一層的
+# （點擊處理叫起來時那一層寫成「HTMLAnchorElement.use」），頁底跟追、整頁輪詢拿同一份清單的不算。
+COUNT_USE_FETCHES = r"""() => {
+  window.useFetches = [];
+  const real = window.fetch;
+  window.fetch = (...args) => {
+    if (/[ .]use \(/.test(new Error().stack || "")) window.useFetches.push(String(args[0]));
+    return real(...args);
+  };
+}"""
+
+
+@pytest.mark.parametrize("waiting", ["idle", "saving"])
+def test_pressing_use_twice_writes_back_only_once(browser: Browser, tmp_path: Path, waiting: str) -> None:
+    """Fable 複查第 3 點：「用第 1 組，下一步」連按兩下（idle：右欄沒有排著的；saving：右欄有一筆在存，兩下都在等它）——
+    只准開一次寫回、只送一筆候選的整份存檔；那一筆失敗（回 503）之後旗子要放下、右欄照常收改動，不准另一次寫回還在路上。"""
+    data_dir = _data(tmp_path)
+    placed = _placed(data_dir, 0.1)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]}, "/api/search-jobs/j1/placements": _rows(),
+                                  "/api/search-jobs/j1/placements/0": {"curves": [], "reflections": {"error": "考卷沒給"}, "placed": placed}}
+    plan: list[str] = []  # 接下來那幾筆整份存檔怎麼處理：hold 扣住、fail 回 503；用一個拿掉一個
+    held: list[Route] = []
+    puts: list[str] = []  # 這一份方案每一筆整份存檔（在攔截裡記：照送到的先後，不靠另一條事件）
+
+    def scheme(route: Route) -> None:
+        if route.request.method == "PUT":
+            puts.append(route.request.url)
+        if route.request.method != "PUT" or not plan:
+            route.continue_()
+        elif plan.pop(0) == "hold":
+            held.append(route)
+        else:
+            route.fulfill(status=503, json={"error": "考卷：這一次存不進去"})
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, url, replies, {})
+        page.route(f"{url}/api/schemes/{NAME}", scheme)
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        go = page.locator("#use-first")
+        expect(go).to_have_attribute("aria-disabled", "false")
+        expect(page.locator("#now-front")).to_have_value("1")
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=NAME)
+        if waiting == "saving":
+            plan.append("hold")
+            page.fill("#now-front", "1.2")
+            page.locator("#now-front").press("Tab")
+            _until(page, held)
+        before = len(puts)
+        plan.append("fail")
+        page.evaluate(COUNT_USE_FETCHES)
+        # 兩下在同一段頁面程式裡按完：第二下一定落在第一次寫回的第一個 await 回來之前（saving：兩下都還在等右欄那一筆）。
+        page.evaluate("() => { const go = document.getElementById('use-first'); go.click(); go.click(); }")
+        for route in held:
+            route.continue_()
+        # 兩次寫回拿清單是同一段頁面程式裡接連叫的（idle：同一次點擊處理之內；saving：右欄那一筆存完之後同一串），
+        # 等得到第一次時，第二次要是有，早就記下了。
+        page.wait_for_function("() => window.useFetches.includes('/api/search-jobs')")
+        started = cast(list[str], page.evaluate("() => window.useFetches"))
+        assert started.count("/api/search-jobs") == 1, f"連按兩下開了不只一次寫回：{started}"
+        expect(page.locator("#pr-note")).to_have_text("寫不回方案：考卷：這一次存不進去")
+        assert puts[before:] == [f"{url}/api/schemes/{NAME}"], f"連按兩下送出了不只一筆候選：{puts[before:]}"
+        assert page.evaluate("() => window.searchApplying()") is False, "寫回失敗之後旗子沒放下，右欄一直拒收"
+        with page.expect_request(lambda request: request.method == "PUT"):
+            page.fill("#now-front", "1.4")
+            page.locator("#now-front").press("Tab")
         assert watched.page_errors == []
 
 

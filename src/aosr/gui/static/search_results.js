@@ -236,6 +236,9 @@ function renderGo() {
 
 async function use(event) {
   event.preventDefault();
+  // 連按兩下：前一次已經在寫回，這一下不收。要在任何 await 之前、同一個同步段裡擋：不擋的話前一次失敗時 finally 把旗子放下，
+  // 這一次卻還在寫回，右欄就在寫回中途收改動（Fable 複查第 3 點）。
+  if (applying) return;
   const row = data?.rows?.[chosen], name = window.searchSchemeName?.();
   if (!row || !name || byId("use-first").getAttribute("aria-disabled") === "true") return;
   // 頁上換了方案、這一份的搜尋清單還沒回來：畫著的是上一份的結果，不准寫進這一份。
@@ -252,6 +255,8 @@ async function use(event) {
   // 等完到寫回之間右欄又排進一筆：它讀的是寫回前的方案，晚一步存回去就把候選座標蓋回舊的（或被寫回蓋掉、默默不見）。
   // 這段時間右欄一律不收、講原因（search_cloud.js 的 refuse 問 searchApplying），不在寫回前再查一次排隊：查完到寫回落地之間
   // 排進來的那一筆照樣會蓋（包一複查 L-b）。跟上面的等待迴圈同一個同步段裡立起來，中間沒有空檔。進 03 之前不放下。
+  // 右欄有一筆在存時連按兩下：兩次都在上面等存檔、都過了開頭那一關；先等完的那一次已經立起旗子在寫回，這一次不跟著寫。
+  if (applying) return;
   applying = true;
   let leaving = false;
   try {
