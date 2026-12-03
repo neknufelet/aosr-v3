@@ -401,7 +401,8 @@ class ZoneMaterialHandlers:
         if choice.choice == "backing":
             return self._backing(scene, choice, item, box, base, current if choice.keep_backing else None)
         entry = self._entry(scene.entries, choice.material_id) if choice.choice == "fixed" and choice.material_id else None
-        already = entry is not None and choice.picked_entry == entry.id and already_on(current, entry)
+        # 只看方案裡那一區是不是已經是它：貼在原牆上的構造網頁不記 picked_entry（不在 standalone），重套送來的是 null。
+        already = entry is not None and already_on(current, entry)
         change = zone_material(current, base, entry, choice.wall, already_here=already)
         note = change.note
         if pick and pick.mismatch:
