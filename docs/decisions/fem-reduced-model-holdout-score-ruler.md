@@ -35,7 +35,7 @@ summary: "長方形房第三階段改牆面材料時，有限元素先用完整�
 4. **求值**（`src/aosr/physics/fem_reduced.py`）：`evaluate_reduced` 是純陣列函式，回（喇叭, 座位）複數聲壓，沒有 IO 與全域狀態，之後可換成可微分的寫法。方案入口 `src/aosr/reporting/fem_reduced_scheme.py` 交出完整模型算子、網格雜湊與現行物理身分。
 5. **存讀**（`src/aosr/physics/fem_reduced_store.py`）：小矩陣進 npz，出身（輸入雜湊、網格雜湊、物理身分、建模帳）進同名 manifest；讀回核三層雜湊，任何一位不同就拒收。
 6. **尺**：用留出材料（建模完全沒看過的材料組）逐頻完整解對替身（`src/aosr/physics/fem_reduced_check.py`），尺住精度契約登記簿，都是**暫定**：
-   - `fem_reduced_holdout_score` 值 0.025（分數，絕對差，2026-12-03 起准用看它）：每一組留出材料，同一份四路阻抗與評分常數，用替身聲壓與完整解聲壓各算一次搜尋目標（六類代價 `objective_total`），差的絕對值；每組都要不超過。算法住 `src/aosr/gradient/holdout_score.py`。
+   - `fem_reduced_holdout_score` 值 0.025（分數，絕對差，2026-12-03 起准用看它）：每一組留出材料，同一份四路阻抗與評分常數，用替身聲壓與完整解聲壓各算一次搜尋目標（六類代價 `objective_total`），差的絕對值；每組都要不超過。反射與殘響兩類只吃阻抗與幾何、兩邊相減恆為零，所以只比音色、聆聽、匹配與低頻四格（照類別權重），房間的反射類估不出時不會把準的替身判成算不出。算法住 `src/aosr/gradient/holdout_score.py`。
    - `fem_reduced_holdout_band_db` 值 0.011（dB，絕對差，照守）：完整覆蓋的 1/3 八度帶（帶界整個在頻率軸裡）內 |p|² 平均的 dB 差；軸端只部分覆蓋的帶只報不判。
    - `fem_reduced_holdout_frequency_db` 值 0.224（dB，絕對差）：每個座位跨材料、喇叭、頻點的逐頻最大 dB 差。2026-12-03 起只報不判；留給分數尺之前寫的舊收據（版本 1、2）重判，與身分換過時的沿用抽查。
    - 兩個 dB 數字取自 #610 補快照後那一次量測（參考房、512 次完整解、6 組留出材料、一個聲源一個座位）。
