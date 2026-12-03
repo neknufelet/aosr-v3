@@ -12,6 +12,7 @@ from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.zone_edit import MIN_SIDE_M, ROOM_ERROR, SHAPE_ERROR, CutBox, WallName, ZoneCutError, cut_wall, zone_cut_defaults
+from aosr.physics.report_surfaces import RectangleZone, rectangle_zone_at
 from aosr.reporting.scheme import Scheme
 from tests.engine._furniture_cases import reference_document
 from tests.engine._surface_zone_cases import NEW, OLD, ROOM_109, room109_document, room109_quarters
@@ -90,9 +91,8 @@ def test_materials_follow_the_same_id_else_the_old_zone_under_the_centre() -> No
     for zone_id in cast(list[str], result["filled_ids"]):
         zone = zones[zone_id]
         u, v = sum(cast(list[float], zone["u_m"])) / 2, sum(cast(list[float], zone["v_m"])) / 2
-        under = next(key for key, entry in old.items()
-                     if cast(list[float], entry["u_m"])[0] <= u <= cast(list[float], entry["u_m"])[1]
-                     and cast(list[float], entry["v_m"])[0] <= v <= cast(list[float], entry["v_m"])[1])
+        # 中心落在交界上照物理查點那一條歸右上那一區（#1104 r1-3）。
+        under = rectangle_zone_at("x0", (0.0, u, v), [RectangleZone.model_validate(entry) for entry in old.values()]).id
         assert inherited[zone_id] == under and zone["material"] == old[under]["material"]
     Scheme.model_validate(_applied(document, "x0", result))
 
@@ -107,8 +107,9 @@ def test_a_wall_can_be_recut_while_another_wall_no_longer_fits_the_room() -> Non
     with pytest.raises(ValidationError):
         Scheme.model_validate(document)
     cleared = _cut(document, "xL", [])
-    assert cleared["zones"] == [{"area": "whole_wall", "material": _zones(document)["xL"][0]["material"]}]
-    assert cleared["inherited"] == {"whole_wall": "u0v0"}
+    # 牆中心落在左右兩排的交界上：照物理查點那一條歸右邊那一排（#1104 r1-3；修前照方案順序取 u0v0）。
+    assert cleared["zones"] == [{"area": "whole_wall", "material": _zones(document)["xL"][2]["material"]}]
+    assert cleared["inherited"] == {"whole_wall": "u1v0"}
     document = _applied(document, "xL", cleared)
     recut = _cut(document, "x0", [{"id": "z1", "u_m": [0.0, 1.0], "v_m": [0.0, 1.0]}])
     assert all(cast(list[float], zone["v_m"])[1] <= 2.5 for zone in cast(list[dict[str, object]], recut["zones"]))
@@ -116,13 +117,14 @@ def test_a_wall_can_be_recut_while_another_wall_no_longer_fits_the_room() -> Non
 
 
 def test_clearing_a_wall_whose_zones_miss_the_centre_takes_the_nearest_zone() -> None:
-    """房間改高到 8 公尺：牆中心（z＝4）沒有任何舊分區蓋到，取最近的上排第一區 u0v1。"""
+    """房間改高到 8 公尺：牆中心（z＝4）沒有任何舊分區蓋到，拉回舊分區外框（上緣、左右交界）再照物理查點那一條認：
+    上排右邊那一區 u1v1（#1104 r1-3；修前取最近的、一樣近取方案順序第一個 u0v1，換個順序就換材料）。"""
     document = room109_document()
     room109_quarters(document, "x0", (100.0, 200.0, 300.0, 400.0))
     cast(dict[str, float], cast(dict[str, object], document["scene"])["room_m"])["Lz"] = 8.0
     cleared = _cut(document, "x0", [])
-    assert cleared["inherited"] == {"whole_wall": "u0v1"}
-    assert cleared["zones"] == [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": 200.0}}]
+    assert cleared["inherited"] == {"whole_wall": "u1v1"}
+    assert cleared["zones"] == [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": 400.0}}]
 
 
 def _room_without_height() -> dict[str, object]:
@@ -136,7 +138,7 @@ def _six_numbers() -> dict[str, object]:
 
 
 REFUSED = {
-    "auto id": ([{"id": "auto1", "u_m": [0.0, 1.0], "v_m": [0.0, 1.0]}], "auto 開頭"),
+    "auto id": ([{"id": "auto1", "u_m": [0.0, 1.0], "v_m": [0.0, 1.0]}], "auto 接數字"),
     "overlap": ([{"id": "a", "u_m": [0.0, 1.0], "v_m": [0.0, 1.0]}, {"id": "b", "u_m": [0.5, 1.5], "v_m": [0.5, 1.5]}], "矩形重疊"),
     "outside": ([{"id": "a", "u_m": [0.0, LY + 0.5], "v_m": [0.0, 1.0]}], "超出牆面範圍"),
     "duplicate": ([{"id": "a", "u_m": [0.0, 1.0], "v_m": [0.0, 1.0]}, {"id": "a", "u_m": [2.0, 3.0], "v_m": [0.0, 1.0]}], "代號重複"),
