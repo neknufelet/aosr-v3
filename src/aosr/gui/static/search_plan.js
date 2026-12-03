@@ -163,8 +163,11 @@ function draw() {
       const corner = (u, v) => [x + u * c - v * s, y + u * s + v * c];
       return [corner(-half.d, -half.w), corner(half.d, -half.w), corner(half.d, half.w), corner(-half.d, half.w)];
     };
-    [[left, "左"], [-left, "右"]].forEach(([side, name]) => {
-      const at2 = point(nowF, side * nowS / 2), [a] = along === 0 ? [d, w] : [w, d];
+    // 兩支各照自己離前牆多深畫（不對稱的兩支不畫成平均深度）；「離前牆」那一格改了，兩支一起平移同一段
+    // （同 search_cloud.js 的 moveLayout 存回方案的搬法；主線審查第一步第 44 條）。
+    const own = facts.speakers_m.map((speaker) => (speaker[along] - plane) * inward), shift = nowF - (own[0] + own[1]) / 2;
+    [[left, "左", own[0]], [-left, "右", own[1]]].forEach(([side, name, depth]) => {
+      const at2 = point(depth + shift, side * nowS / 2), [a] = along === 0 ? [d, w] : [w, d];
       box(turned(at2, {d, w}), {class: "now", "data-drag": "now-speaker"});
       text([at2[0] + a, at2[1]], name, {class: "word", dx: 6, dy: 4});
     });
@@ -276,10 +279,13 @@ function moveTo(raw) {
   // 座位範圍從現在的喇叭量起（畫的時候也是）：拖哪一端就是那一端離喇叭多遠，往前往後都拖得動。
   else if (kind === "listen-low") setField("listen-low", clamp(at.d - (number("now-front") ?? 0), min, number("listen-high") - gap));
   else if (kind === "listen-high") setField("listen-high", clamp(at.d - (number("now-front") ?? 0), number("listen-low") + gap, deep - (number("now-front") ?? 0)));
-  else if (kind === "now-speaker" && view.now) {
-    const front = clamp(at.d, min, deep), across = view.now.across === 0 ? raw.x : raw.y;
-    setField("now-front", front);
-    setField("now-spacing", clamp(snap(2 * Math.abs(across - view.now.mid)), min, wide));
+  else if (kind === "now-speaker" && view.now && drag.start) {
+    // 照按下之後指標移了多少搬（按下時存的 drag.from 與那時兩格的值），不照指標停在哪一點：不對稱的兩支各畫在自己的深度、
+    // 抓在箱子邊上，按一下都不准跳（第 44 條）。對齊後沒移的那一軸照按下時的值放回，不經過夾（本來出界的不被偷改）。
+    const {front, spacing, side} = drag.start, lateral = (point) => (view.now.across === 0 ? point.x : point.y);
+    const deeper = snap(raw.d - drag.from.d), wider = snap(2 * side * (lateral(raw) - lateral(drag.from)));
+    setField("now-front", deeper ? clamp(front + deeper, min, deep) : front);
+    setField("now-spacing", wider ? clamp(spacing + wider, min, wide) : spacing);
   } else if (kind === "now-seat" && view.now) setField("now-listen", clamp(at.d - (number("now-front") ?? 0), min, deep));
   else if (kind === "keep-out" || kind === "keep-out-size") {
     const inputs = [...drag.row.querySelectorAll("input")];
@@ -305,6 +311,11 @@ function down(event) {
   const at = where(event);
   if (!at) return;
   drag = {kind: handle.dataset.drag, pointer: event.pointerId, from: at};
+  if (drag.kind === "now-speaker" && view.now) {
+    // 抓的是中線哪一側那一支：往外拉間距變寬、往中線拉變窄。
+    const across = view.now.across === 0 ? at.x : at.y;
+    drag.start = {front: number("now-front"), spacing: number("now-spacing"), side: Math.sign(across - view.now.mid) || 1};
+  }
   if (handle.dataset.row !== undefined) {
     drag.row = byId("keep-out").querySelectorAll(".box-row")[Number(handle.dataset.row)];
     drag.box = [...drag.row.querySelectorAll("input")].map((input) => Number(input.value));
