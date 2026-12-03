@@ -14,7 +14,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._zone_symmetry_room import NAME, symmetry_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine._bonded_backing_cases import BONDED_VPR
-from tests.engine.test_gui_vpr_reference import HIT, HIT_LABEL, PLAIN_ID, _write_user_library
+from tests.engine.test_gui_vpr_reference import HIT, HIT_LABEL, PLAIN_ID, _fixed, _write_user_library
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
 from tests.engine.test_gui_zone_material_pick_browser import _add_candidate
 from tests.engine.test_gui_vpr_reference_browser import (
@@ -508,3 +508,28 @@ def test_the_panel_curve_keeps_the_band_inside_the_chart_and_folds_the_reason_ag
             else:
                 assert seen["band"] is None, seen
             assert (watched.console_errors, watched.page_errors) == ([], [])
+
+
+def test_a_plain_entry_rewritten_as_bonded_vpr_under_the_same_id_gets_the_band_and_the_reminder(tmp_path: Path, browser: Browser) -> None:
+    """#1216-d（Astra 補審 #1216 第 3 條，同 #1247-a 的曲線快取）：分區頁先看過「自編對照板」（沒黏住，沒有藍底與提醒）的曲線；
+    另一個分頁把同一個代號改成鋼板黏棉（BONDED_VPR），回來重新打開方案、再選它：面板曲線要照新的內容重算，藍底與提醒都要有
+    （修前曲線快取只認代號，一直畫舊那一份、沒有藍底也沒有提醒）。"""
+    _prepare(tmp_path)
+    with real_server(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_page(page)
+        _click_zone(page, "x0/b")
+        pick_fixed_row(page, PLAIN_ID)
+        expect(page.locator("#zone-panel .zv-curve-chart")).to_have_count(1, timeout=COMPUTED_MS)
+        expect(page.locator("#zone-panel-ref-note")).to_have_count(0)
+        expect(page.locator("#zone-panel .zv-ref-band")).to_have_count(0)
+        page.locator("#zone-panel-cancel").click()
+        expect(page.locator("#zone-panel")).to_have_count(0)
+        assert page.request.put(f"{base}/api/materials/{PLAIN_ID}", data=_fixed(PLAIN_ID, "自編對照板", BONDED_VPR)).ok
+        page.locator("#zone-page-close").click()
+        _open_page(page)
+        _click_zone(page, "x0/b")
+        pick_fixed_row(page, PLAIN_ID)
+        expect(page.locator("#zone-panel-ref-note")).to_have_count(1, timeout=COMPUTED_MS)
+        expect(page.locator("#zone-panel .zv-ref-band")).to_have_count(1)
+        assert (watched.console_errors, watched.page_errors) == ([], [])
