@@ -4,12 +4,17 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from aosr.gui.build_list import build_list
 from aosr.gui.material_names import material_name, original_wall_words, zone_material_words
 from aosr.gui.problem_text import material_summary, rounded_number
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MountedOnWall, SurfaceMaterial
-from aosr.materials.library import FixedEntry, LibraryEntry, OptimizableEntry, builtin_entries
+from aosr.gui.zone_result import Baseline, BaselineZone
+from aosr.materials.library import ConstructionEntry, FixedEntry, LibraryEntry, OptimizableEntry, builtin_entries
+from aosr.reporting.scheme import Scheme
 
 UGLY_WALL = 123479.99999999999
 DENSITY_48K = {"kind": "porous", "flow_resistivity_pa_s_m2": 19100.0, "flow_resistivity_source": "density_table",
@@ -93,3 +98,41 @@ def test_user_material_brackets_stay_only_builtin_family_notes_are_dropped() -> 
         material = Assembly.model_validate({"kind": "assembly", "backing": "rigid", "layers": [porous.model_dump()]})
         names.append(material_name(material, (entry,)).shown())
     assert names == ["棉（甲廠） 123 mm（依參數組名）", "棉（乙廠） 123 mm（依參數組名）"]
+
+
+REFERENCE_CENTRED = Path(__file__).resolve().parents[2] / "blueprint" / "scheme_reference_room_centred.json"
+
+
+def _same_impedance(name: str, scattering: float) -> FixedEntry:
+    """阻抗都是 2400 Pa·s/m、只有散射係數不同的一筆固定材料（數字考卷自填）。"""
+    return FixedEntry.model_validate({"kind": "fixed", "id": name, "label": name, "provenance": "model", "source": "考卷自編",
+                                      "material": {"kind": "constant_impedance", "impedance_pa_s_m": 2400.0},
+                                      "scattering": {"value": scattering, "source": "考卷自編"}})
+
+
+def test_same_impedance_different_scattering_stays_two_build_rows() -> None:
+    """Astra 審第二步第 3 組 2-16：阻抗相同、散射 0.12 與 0.73 的兩種材料各貼 1 m²；修前名字只比材料本身、施工清單照名字
+    分組，兩塊面積全算到第一種（只有「smooth 2.0 m²」一行），交給施工的材料數量就錯了。"""
+    scheme = Scheme.model_validate_json(REFERENCE_CENTRED.read_text(encoding="utf-8"))
+    smooth, rough = _same_impedance("smooth", 0.12), _same_impedance("rough", 0.73)
+    wall = ConstantImpedance(impedance_pa_s_m=1600.0)
+    same = ConstantImpedance(impedance_pa_s_m=2400.0)  # 跟兩筆材料本身逐位相同
+    zones = tuple(BaselineZone("x0", entry.id, (float(index), index + 1.0), (0.0, 1.0), same, wall,
+                               "original_scheme", entry.scattering, area_m2=1.0)
+                  for index, entry in enumerate((smooth, rough)))
+    listed = build_list(Baseline(scheme, zones, "old"), scheme, (smooth, rough))
+    assert listed is not None
+    assert sorted((row.method_text, row.area_text) for row in listed.rows) == [("rough", "1.0 m²"), ("smooth", "1.0 m²")]
+
+
+def test_a_users_mounted_construction_wins_over_a_builtin_preset_with_the_same_layers() -> None:
+    """agy 第二輪 N-05（未驗）：使用者自建的「貼在原牆上」構造，層跟某一筆內建固定構造逐位相同；修前貼在原牆上的那一支
+    一碰到內建那一筆就直接回它，結果頁與施工清單永遠寫內建的名字，走不到後面使用者那一筆。"""
+    preset = _preset("glass_wool_48k_50mm")
+    assert isinstance(preset.material, Assembly)
+    mine = ConstructionEntry.model_validate({
+        "kind": "construction", "id": "user_panel", "label": "專案指定吸音板", "provenance": "model", "source": "考卷自編",
+        "layers": [layer.model_dump(mode="json") for layer in preset.material.layers],
+        "backing": "zone_wall", "product": True, "placement": "wall"})
+    mounted = MountedOnWall(layers=preset.material.layers, wall=ConstantImpedance(impedance_pa_s_m=10000.0))
+    assert material_name(mounted, (*builtin_entries(), mine)).text == "專案指定吸音板"
