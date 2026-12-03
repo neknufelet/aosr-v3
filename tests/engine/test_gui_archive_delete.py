@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
 
+from aosr.gui import archive_delete as archive_delete_module
 from aosr.gui.archive_delete import ArchiveDelete
 from aosr.gui.jobs import JobManager
 from aosr.gui.scheme_archive import ArchivePackage, SchemeArchive
@@ -747,3 +750,236 @@ def test_unsafe_deleting_marker_deletes_nothing_and_writes_nothing_outside(
         assert response.status_code == 409, response.text
         assert "刪除標記位置不安全" in response.json()["error"]
         assert _tree(tmp_path) == before and not missing.exists()
+
+
+def test_a_delete_cut_after_the_snapshot_file_is_not_offered_or_restored_as_complete(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """主線審查第一步第 12 條：永久刪除刪掉快照檔、刪快照資料夾時中斷（清單與其餘成員都還在）——封存區不准再說可以搬回，
+    搬回端點也要擋下、一個檔都不動（修前照樣報搬回成功，快照檔卻已經沒了）；之後再按永久刪除照樣刪得完、刪除標記也清掉。"""
+    run_id = "a" * 32
+    with _client(tmp_path, (sys.executable,)) as client:
+        _saved(tmp_path, pair[0])
+        _bundle(tmp_path, pair[0], run_id, status="failed")
+        (tmp_path / "results" / f"{run_id}.json").unlink()  # 算失敗、沒有結果檔：快照資料夾是第一個被刪的成員
+        folder = tmp_path / "archive" / "packages" / str(_archive(client, pair[0].scheme.scheme_id)["package_id"])
+        snapshot = folder / "runs" / run_id
+        rmdir = Path.rmdir
+
+        def cut(path: Path) -> None:
+            if path == snapshot:
+                raise PermissionError(errno.EACCES, "快照資料夾刪不掉")
+            rmdir(path)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "rmdir", cut)
+            response = client.post(f"/api/archive/packages/{folder.name}/delete", json={})
+        assert response.status_code == 500, response.text
+        assert snapshot.is_dir() and not (snapshot / "scheme.json").exists()
+        row = next(row for row in client.get("/api/archive").json()["packages"] if row["package_id"] == folder.name)
+        assert row["restore_available"] is False and row["delete_available"] is True
+        assert "刪到一半" in row["status_text"]
+        before = _tree(tmp_path)
+        restored = client.post(f"/api/archive/packages/{folder.name}/restore", json={})
+        assert restored.status_code == 409, restored.text
+        assert restored.json()["error"] == row["status_text"]
+        assert _tree(tmp_path) == before and snapshot.is_dir()
+        assert client.post(f"/api/archive/packages/{folder.name}/delete", json={}).status_code == 200
+        assert client.get("/api/archive").json()["packages"] == []
+        assert not (tmp_path / "archive" / "deleting").exists()
+
+
+def _refuse_inside(folder: Path) -> Callable[[Path, bool], None]:
+    """封存包裡的檔一個都刪不掉（第一個成員就 PermissionError）；別處的 unlink 照常。"""
+    unlink = Path.unlink
+
+    def refuse(path: Path, missing_ok: bool = False) -> None:
+        if path.is_relative_to(folder):
+            raise PermissionError(errno.EACCES, "第一個就刪不掉")
+        unlink(path, missing_ok=missing_ok)
+
+    return refuse
+
+
+def test_a_delete_that_removes_nothing_leaves_the_package_restorable(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """包二審查 M1：永久刪除第一個成員就刪不掉（已刪 0 項）——包一位元都沒變，刪除標記不准留下，那一列照樣可以搬回、
+    搬回端點也搬得回（修前標記留著：那一列顯示「刪到一半」、搬回永遠 409）。"""
+    with _client(tmp_path, (sys.executable,)) as client:
+        folder = _package(client, tmp_path, pair[0])
+        before = _tree(tmp_path)
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "unlink", _refuse_inside(folder))
+            response = client.post(f"/api/archive/packages/{folder.name}/delete", json={})
+        assert response.status_code == 500, response.text
+        assert "已刪 0 項" in response.json()["error"], response.json()["error"]
+        assert _tree(tmp_path) == before
+        assert not (tmp_path / "archive" / "deleting" / folder.name).exists()
+        row = next(row for row in client.get("/api/archive").json()["packages"] if row["package_id"] == folder.name)
+        assert row["restore_available"] is True and "刪到一半" not in row["status_text"]
+        assert client.post(f"/api/archive/packages/{folder.name}/restore", json={}).status_code == 200
+
+
+def test_a_retry_that_removes_nothing_keeps_an_earlier_half_delete_marker(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """包二審查 M1 的另一邊：刪除標記是先前真的刪到一半留下的，重試時第一個成員又刪不掉（已刪 0 項）——標記照留、
+    搬回照擋（只拿掉這一次才建的標記，不准把第 12 條補上的那道門打開）。"""
+    with _client(tmp_path, (sys.executable,)) as client:
+        folder = _package(client, tmp_path, pair[0])
+        marker = tmp_path / "archive" / "deleting" / folder.name
+        marker.parent.mkdir(exist_ok=True)
+        marker.touch()
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "unlink", _refuse_inside(folder))
+            response = client.post(f"/api/archive/packages/{folder.name}/delete", json={})
+        assert response.status_code == 500, response.text
+        assert "已刪 0 項" in response.json()["error"], response.json()["error"]
+        assert marker.is_file()
+        row = next(row for row in client.get("/api/archive").json()["packages"] if row["package_id"] == folder.name)
+        assert row["restore_available"] is False and "刪到一半" in row["status_text"]
+        assert client.post(f"/api/archive/packages/{folder.name}/restore", json={}).status_code == 409
+
+
+def _sync_events(client: TestClient, url: str, marker: Path, members: Path, monkeypatch: pytest.MonkeyPatch, *,
+                 status: int = 200, fail_marker_sync: bool = False) -> list[str]:
+    """按 url 永久刪除，記下每一次 fsync 對的是哪一個（刪除標記、它的資料夾、別的）、每一次刪成員（members 底下、
+    刪除標記資料夾以外的檔）與拿掉刪除標記的先後；刪除端點要回 status。fail_marker_sync：刪除標記檔自己那一次 fsync 丟錯。"""
+    events: list[str] = []
+    fsync, unlink = os.fsync, Path.unlink
+
+    def record_sync(handle: int) -> None:
+        opened = os.fstat(handle)
+        named = [name for name, path in (("marker", marker), ("folder", marker.parent))
+                 if path.exists() and os.path.samestat(opened, path.stat())]
+        events.append(f"fsync:{named[0] if named else 'other'}")
+        if fail_marker_sync and named[:1] == ["marker"]:
+            raise OSError(errno.EIO, "逼不進磁碟")
+        fsync(handle)
+
+    def record_unlink(path: Path, missing_ok: bool = False) -> None:
+        if path == marker:
+            events.append("unlink:marker")
+        elif path.is_relative_to(members) and not path.is_relative_to(marker.parent):
+            events.append("unlink:member")
+        unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", record_sync)
+        patch.setattr(Path, "unlink", record_unlink)
+        response = client.post(url, json={})
+    assert response.status_code == status, response.text
+    return events
+
+
+def test_the_package_delete_marker_and_its_folder_are_synced_before_the_first_member_goes(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """包二審查 低：刪除標記建好後，標記檔與它所在的 deleting 資料夾都要 fsync（逼進磁碟），而且都在刪第一個成員之前
+    （修前只 touch：斷電時標記可能沒落盤，成員卻已刪了幾個，重開後認不出刪到一半）。用呼叫紀錄核：每一次 fsync 記下是哪一個。"""
+    with _client(tmp_path, (sys.executable,)) as client:
+        folder = _package(client, tmp_path, pair[0])
+        marker = tmp_path / "archive" / "deleting" / folder.name
+        events = _sync_events(client, f"/api/archive/packages/{folder.name}/delete", marker, folder, monkeypatch)
+        first = events.index("unlink:member")
+        assert "fsync:marker" in events[:first] and "fsync:folder" in events[:first], events
+
+
+def test_the_legacy_delete_marker_and_its_folder_are_synced_before_the_first_member_goes(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """舊的單筆封存同一條（協調方 12-03 要這包一起修）：刪除標記與 deleting 資料夾都 fsync 過，才刪第一個成員
+    （修前只 touch 就開刪）。"""
+    run_id = "a" * 32
+    with _client(tmp_path, (sys.executable,)) as client:
+        _bundle(tmp_path / "archive", pair[0], run_id)
+        marker = tmp_path / "archive" / "deleting" / run_id
+        events = _sync_events(client, f"/api/archive/{run_id}/delete", marker, tmp_path / "archive", monkeypatch)
+        first = events.index("unlink:member")
+        assert "fsync:marker" in events[:first] and "fsync:folder" in events[:first], events
+
+
+def _nothing_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """每一個成員都刪不掉（刪成員那一支一律 PermissionError）；刪除標記的建與拿照常。"""
+    def refuse(path: Path) -> None:
+        raise PermissionError(errno.EACCES, "刪不掉", str(path))
+
+    monkeypatch.setattr(archive_delete_module, "_remove_entry", refuse)
+
+
+def test_a_legacy_delete_that_removes_nothing_stays_restorable(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """舊的單筆封存同 M1：第一個成員就刪不掉（已刪 0 項）——封存一位元都沒變，刪除標記不准留下，那一列照樣可以搬回、
+    搬回端點也搬得回（修前標記留著：那一列顯示「刪到一半」、搬回永遠 409）。"""
+    run_id = "a" * 32
+    with _client(tmp_path, (sys.executable,)) as client:
+        _bundle(tmp_path / "archive", pair[0], run_id)
+        before = _tree(tmp_path)
+        with monkeypatch.context() as patch:
+            _nothing_removed(patch)
+            response = client.post(f"/api/archive/{run_id}/delete", json={})
+        assert response.status_code == 500, response.text
+        assert "已刪 0 項" in response.json()["error"], response.json()["error"]
+        assert _tree(tmp_path) == before
+        assert not (tmp_path / "archive" / "deleting" / run_id).exists()
+        row = next(row for row in client.get("/api/archive").json()["results"] if row["run_id"] == run_id)
+        assert row["restore_available"] is True
+        assert client.post(f"/api/archive/{run_id}/restore", json={}).status_code == 200
+
+
+def test_a_legacy_retry_that_removes_nothing_keeps_an_earlier_half_delete_marker(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """舊的單筆封存的另一邊：刪除標記是先前真的刪到一半留下的，重試時第一個成員又刪不掉——標記照留、搬回照擋。"""
+    run_id = "a" * 32
+    with _client(tmp_path, (sys.executable,)) as client:
+        _bundle(tmp_path / "archive", pair[0], run_id)
+        marker = tmp_path / "archive" / "deleting" / run_id
+        marker.parent.mkdir()
+        marker.touch()
+        with monkeypatch.context() as patch:
+            _nothing_removed(patch)
+            response = client.post(f"/api/archive/{run_id}/delete", json={})
+        assert response.status_code == 500, response.text
+        assert "已刪 0 項" in response.json()["error"], response.json()["error"]
+        assert marker.is_file()
+        row = next(row for row in client.get("/api/archive").json()["results"] if row["run_id"] == run_id)
+        assert row["restore_available"] is False and "刪到一半" in row["status_text"]
+        assert client.post(f"/api/archive/{run_id}/restore", json={}).status_code == 409
+
+
+def _target(client: TestClient, root: Path, result: SchemeResult, legacy: bool) -> tuple[Path, str, Path]:
+    """封存包或舊單筆各建一份：回傳刪除標記、永久刪除的網址、成員所在。"""
+    if legacy:
+        _bundle(root / "archive", result, "a" * 32)
+        return root / "archive" / "deleting" / ("a" * 32), f"/api/archive/{'a' * 32}/delete", root / "archive"
+    folder = _package(client, root, result)
+    return root / "archive" / "deleting" / folder.name, f"/api/archive/packages/{folder.name}/delete", folder
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_delete_marker_taken_back_after_nothing_was_removed_has_its_folder_synced(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch, legacy: bool) -> None:
+    """包二複查 L4：一項都沒刪掉、拿掉這一次建的刪除標記之後，deleting 資料夾要再 fsync 一次（修前沒有：當機重開後標記
+    可能又出現，沒刪過的那一列被當成刪到一半、擋住搬回）。只看拿掉標記之後的紀錄：建標記時那一次資料夾 fsync 不算。"""
+    with _client(tmp_path, (sys.executable,)) as client:
+        marker, url, members = _target(client, tmp_path, pair[0], legacy)
+        _nothing_removed(monkeypatch)
+        events = _sync_events(client, url, marker, members, monkeypatch, status=500)
+    assert not marker.exists()
+    assert "fsync:folder" in events[events.index("unlink:marker") + 1:], events
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_delete_marker_that_cannot_be_synced_is_taken_back_before_anything_is_deleted(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch, legacy: bool) -> None:
+    """包二審查 低多做的那一條（複查 L4 補考卷）：刪除標記建好、它自己那一次 fsync 失敗——一個成員都不刪，這一次建的標記拿掉、
+    資料夾再 fsync 一次，那一列照樣搬得回（標記留著的話：顯示刪到一半、搬回 409）。"""
+    with _client(tmp_path, (sys.executable,)) as client:
+        marker, url, members = _target(client, tmp_path, pair[0], legacy)
+        before = _tree(tmp_path)
+        events = _sync_events(client, url, marker, members, monkeypatch, status=500, fail_marker_sync=True)
+        assert "unlink:member" not in events, events
+        assert not marker.exists()
+        assert _tree(tmp_path) == before
+        assert "fsync:folder" in events[events.index("unlink:marker") + 1:], events
+        listing = client.get("/api/archive").json()
+        row = next(row for row in listing["results" if legacy else "packages"] if marker.name in (row.get("run_id"), row.get("package_id")))
+        assert row["restore_available"] is True
+        restore = f"/api/archive/{marker.name}/restore" if legacy else f"/api/archive/packages/{marker.name}/restore"
+        assert client.post(restore, json={}).status_code == 200
