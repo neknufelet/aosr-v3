@@ -476,7 +476,7 @@ function mirrorPreview(svg, wall, g, before = null) {
   async function check() {
     checking = true;
     try {
-      while (latest && live(latest)) {
+      while (latest && !latest.waiting && live(latest)) {
         const position = latest;
         const {box, mirror} = position;
         try {
@@ -507,8 +507,9 @@ function mirrorPreview(svg, wall, g, before = null) {
       }
     } finally { checking = false; }
   }
-  return box => {
-    if (!symmetryResult()?.axis) return;
+  const place = box => {
+    const axis = symmetryResult()?.axis;
+    if (!axis && (!window.zoneSymmetry.isOn() || zoneLimitsFresh())) return;
     const key = JSON.stringify(box);
     if (latest?.key === key) {
       if (latest.note) previewNote(...latest.note);
@@ -517,12 +518,22 @@ function mirrorPreview(svg, wall, g, before = null) {
     const line = $("elevation-note");
     if (line.textContent.startsWith("放開後") || line.textContent.startsWith("鏡像預覽")) note("", "");
     banner();
+    if (!axis) {
+      // 限制判決還在路上（沒有新鮮的對稱軸）：記下這一個落點（之前落點的回覆就作廢），判決回來時還停在這裡就補問一次；
+      // 放開、取消或換圖後 live 不成立，不補（#1275-5）。
+      svg.querySelector(".mirror-preview")?.remove();
+      const waiting = {key, box, drag: dropDrag, waiting: true};
+      latest = waiting;
+      void settledZoneLimits().then(() => { if (live(waiting) && symmetryResult()?.axis) { latest = null; place(box); } });
+      return;
+    }
     const checkBox = !selfMirrored(wall, box) && !boxTooSmall(box);
     const mirror = checkBox ? mirrorBox(wall, box) : null;
     drawMirrorPreview(svg, wall, g, mirror, null);
     latest = checkBox ? {key, box, mirror, drag: dropDrag} : null;
     if (latest && !checking) void check();
   };
+  return place;
 }
 function showSymmetry(svg, wall, g, layout) {
   const result = symmetryResult();
