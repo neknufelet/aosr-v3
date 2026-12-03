@@ -475,6 +475,7 @@ async function changeInputScheme(load, held = false) {
     // 改構造預設、套實測阻抗這幾個呼叫的人換成功之後都接著 refreshPlan，一定會重問；打開時接回計算進度失敗也照問，第二趟 B3）。
     staleZoneLimits();
     planChecking();  // 平面圖判決也是上一份的：新的這份檢查回來之前不拿舊的指控它（審查 #1459 第 2 條）
+    ++planSeq;  // 上一份還在路上的那一次作廢：它晚到（含斷線失敗）不准寫到這一份的頂條與訊息列（審查 #1459 第 1 條）
     scheme = nextScheme;
     useInputPreview(nextPreview);
     renderForm();
@@ -1616,6 +1617,8 @@ async function refreshPlan(sent, auto = false) {
   planChecking();
   try { return await checkPlan(sent, latest, settle, auto, quiet); } catch (error) {
     settle("error", 1, errorText(error));
+    // 已經不是最新那一次（後面又問過、或換了方案）：跟回覆成功那一條一樣整筆丟掉，訊息列也不寫（審查 #1459 第 1 條）。
+    if (!sent && !latest()) return false;
     if (!auto) throw error;
     // 自動那一次連不上、表單收不起來：頂條已經記了；訊息列照上面同一條規矩寫（不清按鈕旁邊那幾句、別的回話先到就不寫）。
     if (!quiet()) say(errorText(error), "notice", false);
