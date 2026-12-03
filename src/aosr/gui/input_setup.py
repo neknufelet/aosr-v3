@@ -338,19 +338,26 @@ def _speaker_edit(document: dict[str, object], action: str, value: str | bool) -
         setup["cabinet"] = models[str(setup["kind"])]["cabinet"]
 
 
+def _filled(value: object, words: str) -> float:
+    """擺法要用的那一格：清空（null）或不是一般數字時回中文原因，不讓 float(None) 變成伺服器錯誤（agy 第二輪 N-02）。"""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise InputShapeError(f"{words}還沒填，填好再改喇叭高度")
+    return float(value)
+
+
 def _follow_mount_height(document: dict[str, object], setup: dict[str, object]) -> None:
     """落地、放桌面的喇叭高度由擺法決定（validation 的 _speaker_height_problems 同一條式子）：兩支都搬到那個高度。
     02 換類型時用（老闆 12-01 喇叭搬到 02，那裡沒有座標格可以手改 z）；腳架高度人定，不動。"""
     if setup["mount"] == "stand":
         return
-    centre = float(cast(float, cast(dict[str, object], setup["cabinet"])["acoustic_center_above_bottom_m"]))
+    centre = _filled(cast(dict[str, object], setup["cabinet"]).get("acoustic_center_above_bottom_m"), "箱體的聲學中心離箱底")
     height = centre
     if setup["mount"] == "desk":
         table = next((item for item in _items(document) if item.get("kind") in ("coffee_table", "desk")), None)
         placement = None if table is None else cast(dict[str, object], table["placement"])
         if table is None or placement is None or "bottom_height_m" not in placement:
             raise InputShapeError("放桌面要先有跟著主位的桌子")
-        height = float(cast(float, placement["bottom_height_m"])) + float(cast(float, table["height_m"])) + centre
+        height = _filled(placement["bottom_height_m"], "桌子的底面高") + _filled(table.get("height_m"), "桌子的板厚") + centre
     for point in cast(dict[str, dict[str, object]], document["speakers"]).values():
         point["z"] = height
 
