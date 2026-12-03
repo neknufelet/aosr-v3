@@ -306,7 +306,7 @@ def test_depth_counts_plate_backing_and_fixed_front_layers() -> None:
 def test_vpr_cap_is_judged_like_the_search_family(at_minimum: bool) -> None:
     """#1564 第 3 支、#1468：可調 VPR 的鋼板佔 1.5 毫米、背襯佔 50 毫米。總深照搜尋的加法順序算（``stack_total``），
     上限等於那個和就收，材料庫收、接成搜尋家族也收；上限寫 51.5 毫米時，和多出一格浮點尾數（0.051500000000000004），
-    #1468 起材料庫、搜尋家族（``FamilySettings``）與搜尋（``extra_depth``、``room_under_fixed``）一起照共用比法放過這一格，
+    #1468 起材料庫、搜尋家族（``FamilySettings``）與搜尋（``extra_depth.stack_exceeds_cap``：不調的層加回去對原上限比）一起照共用比法放過這一格，
     材料庫收、接成搜尋家族也收（#1564 時只有材料庫放寬會存得進、一開跑被拒，那時這一格是拒）；上限再少 0.1 毫米照擋。
     搜尋那一邊真的放得下、起點可行的考卷在 ``test_layered_family_depth_cap``。"""
     variables = ([_thickness(range=[0.05, 0.08], choices=[0.05, 0.08], initial=0.05)]

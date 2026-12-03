@@ -18,7 +18,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from aosr.config.material_gradient import (
-    NONE_TARGET, ExportSettings, FamilySettings, MaterialGradientSettings, centimeters, is_fixed_target, room_under_fixed, stack_total,
+    NONE_TARGET, ExportSettings, FamilySettings, MaterialGradientSettings, centimeters, is_fixed_target, stack_total,
 )
 from aosr.materials.construction_models import Assembly, BoardLayer, MeasuredImpedance, layer_depth_m
 from aosr.materials.library import MeasuredTable
@@ -189,14 +189,10 @@ def _snap_fits(family: FamilySettings, max_total: float, *, cavity: bool | None 
     low = np.float64(family.cavity_range_m[0]) if _has_cavity(family, cavity) else np.float64(0.0)
     if not family.extra and not family.fixed_depth_m:
         return not exceeds_depth_cap(float(thickness + low), float(total))
-    # #1564：同 material_gradient.fits_with——上限先扣不調的層（room_under_fixed 跟共用比法同一把尺），加法照「厚度＋空腔下界」
-    # 再依序加最薄的板，「不超過」一樣照共用比法（#1468）。
-    top = np.float64(room_under_fixed(max_total, family.fixed_depth_m))
-    sum_ = thickness + low
-    for item in family.extra:
-        if item.counts_depth:
-            sum_ = sum_ + np.float64(item.range_m[0])
-    return not exceeds_depth_cap(float(sum_), float(top))
+    # #1564：同 material_gradient.fits_with——加法照「厚度＋空腔下界」再依序加最薄的板、最後加不調的層（stack_total），
+    # 照共用比法對原上限判（#1468 審查 M1：不拿扣掉不調的層的頂比，頂只產生數值）。
+    plates = [item.range_m[0] for item in family.extra if item.counts_depth]
+    return not exceeds_depth_cap(stack_total(float(thickness), float(low), plates, family.fixed_depth_m), float(total))
 
 
 def fixed_material_depth_m(material: object) -> float | None:

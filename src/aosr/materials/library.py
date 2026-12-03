@@ -398,7 +398,8 @@ class TunableLayersEntry(_EntryBase):
                 raise ValueError(f"{item.words()}寫的是 {written}，要等於這個變數的初值 {item.initial}")
         self._searchable()
         # 跟搜尋家族（FamilySettings）同一把尺、同一個加法順序（#1564 第 3 支起可調 VPR 也接成家族）：共用比法
-        # （exceeds_depth_cap，剛好等於上限多出的那一格浮點尾數照收），搜尋那一邊（extra_depth、room_under_fixed）同一把（#1468）。
+        # （exceeds_depth_cap，剛好等於上限多出的那一格浮點尾數照收），搜尋那一邊判收不收也是把不調的層加回去對原上限比
+        # （extra_depth.stack_exceeds_cap，#1468 審查 M1）。
         cap = self.max_total_depth_m
         if cap is not None:
             low = self.depth_bounds()[0]

@@ -65,31 +65,26 @@ def stack_total(thickness: float, cavity: float, plates: Sequence[float], fixed:
 
 
 def room_under_fixed(max_total: float, fixed: float) -> float:
-    """不調的層 ``fixed`` 扣掉之後，「棉＋空腔＋板厚」的上限（float64），跟 :func:`exceeds_depth_cap` 同一把尺（#1468）：
-    ``exceeds_depth_cap(x, 它)`` 跟 ``exceeds_depth_cap(x ＋ fixed, max_total)`` 是同一件事（加法照 :func:`stack_total`，
-    不調的層最後加）。做法：二分出加上 ``fixed`` 照共用比法不超過上限的最大 x，再往下退一個浮點數——共用比法本身放過
-    往上那一格，退一格才不會放兩次。不另加容差數字。直接相減會差一個捨入（0.043 − 0.018 ＝ 0.024999999999999998，
-    把剛好塞滿的 2.5 cm 棉判成放不下）。沒有不調的層就是 ``max_total``。"""
+    """加上不調的層 ``fixed`` 不超過 ``max_total`` 的最大值（float64）：「x ≤ 它」跟「x ＋ fixed ≤ 上限」是同一件事。
+    直接相減會差一個捨入（0.043 − 0.018 ＝ 0.024999999999999998，把剛好塞滿的 2.5 cm 棉判成放不下）。
+    這個值只拿來產生數值（切空腔、投影、重調盒界），照嚴格比算；收不收不拿它比，把不調的層加回去
+    （:func:`stack_total`）交 :func:`exceeds_depth_cap` 對原上限判（#1468 審查 M1）。"""
     if not fixed:
         return max_total
-
-    def over(x: float) -> bool:
-        return exceeds_depth_cap(x + fixed, max_total)
-
     guess = max_total - fixed
-    fits, beyond = guess, guess
+    fits, over = guess, guess
     step = abs(max_total - nextafter(max_total, -inf))
-    while over(fits):
+    while fits + fixed > max_total:
         fits, step = fits - step, step * 2
     step = abs(max_total - nextafter(max_total, -inf))
-    while not over(beyond):
-        beyond, step = beyond + step, step * 2
-    while fits < (middle := fits + (beyond - fits) / 2) < beyond:
-        if over(middle):
-            beyond = middle
-        else:
+    while over + fixed <= max_total:
+        over, step = over + step, step * 2
+    while fits < (middle := fits + (over - fits) / 2) < over:
+        if middle + fixed <= max_total:
             fits = middle
-    return nextafter(fits, -inf)
+        else:
+            over = middle
+    return fits
 
 
 def _exact_float(value: object) -> object:
@@ -217,8 +212,8 @@ def exceeds_depth_cap(depth: float, cap: float) -> bool:
     θ 是單精度時這一格比單精度的間距小得多，等於照舊嚴格比。
     #1564 接上的多層家族（前層、其他可調參數或不調的層：帶前層的可最佳化材料、可調 VPR）也是這一把（#1468）：材料庫、
     家族設定、搜尋（``gradient.extra_depth`` 的放不放得進與 ``project_sum`` 最淺那一角、``depth_fit._snap_fits``、``is_feasible``）
-    都照它判；扣掉不調的層的上限由 :func:`room_under_fixed` 照同一把尺推出來——有不調的層時這個上限可能比嚴格比推出來的
-    多幾格浮點，切到上限的空腔跟著動（沒有不調的層的家族就是總深度上限本身，逐位不變）。"""
+    都把不調的層加回去（:func:`stack_total`）對原上限判。扣掉不調的層的頂（:func:`room_under_fixed`）只產生數值、照嚴格比算，
+    不拿來判收不收（審查 M1：拿共用比法推頂，切出來的總深會多上限一格）。"""
     return depth > nextafter(cap, inf)
 
 
