@@ -1,0 +1,60 @@
+"""Astra 補審第十一批 #1104 r1-1：自動補滿的那幾塊照「代號 auto 開頭」認，手畫的區代號剛好也是 auto 開頭（例如舊檔或
+匯入的 ``autoFelt``）就被當成自動補的：在別處編輯一個框時它被丟掉、重補，自訂材料不見（Astra 重現 810 → 310）。
+修：自動補的代號就是補滿產生的那個樣子（``auto`` 接數字，``zone_fill.is_fill_id``），網頁與伺服器同一條；手畫的框只擋
+撞那個樣子的代號。"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import cast
+
+from playwright.sync_api import Browser, expect
+
+from aosr.gui.zone_edit import CutBox, cut_wall
+from aosr.physics.zone_fill import is_fill_id
+from tests.engine._surface_zone_cases import NEW, room109_document
+from tests.engine.test_gui_browser import _open, _serve, browser as browser
+from tests.engine._input_step import in_step
+from tests.engine.test_gui_zone_elevation_browser import LY, LZ, _drag, _open_scheme, _write, _zones
+
+FELT = {"kind": "constant_impedance", "impedance_pa_s_m": 810.0}
+
+
+def _with_felt() -> dict[str, object]:
+    """x0 畫一個框 felt、存成 810 的材料，再把它改名成 autoFelt（舊檔或匯入的手畫區）。"""
+    document = room109_document()
+    zones = cast(list[dict[str, object]],
+                 cut_wall(document, "x0", [CutBox(id="felt", u_m=(0.0, 1.0), v_m=(0.0, 1.2))])["zones"])
+    for zone in zones:
+        if zone["id"] == "felt":
+            zone["id"], zone["material"] = "autoFelt", FELT
+    cast(dict[str, dict[str, object]], document["scene"])[NEW]["x0"] = zones
+    return document
+
+
+def test_only_the_fill_pattern_counts_as_automatically_filled() -> None:
+    assert is_fill_id("auto1") and is_fill_id("auto12")
+    assert not is_fill_id("autoFelt") and not is_fill_id("auto") and not is_fill_id("auto1a") and not is_fill_id("z1")
+
+
+def test_editing_another_box_keeps_a_drawn_zone_whose_name_starts_with_auto() -> None:
+    """抓在別處加一個框時，手畫的 autoFelt 被當自動補的丟掉重補、810 不見：它照舊在、材料照舊。"""
+    document = _with_felt()
+    result = cut_wall(document, "x0", [CutBox(id="autoFelt", u_m=(0.0, 1.0), v_m=(0.0, 1.2)),
+                                       CutBox(id="trim", u_m=(2.0, 2.5), v_m=(0.0, 0.5))])
+    zones = {str(zone["id"]): zone for zone in cast(list[dict[str, object]], result["zones"])}
+    assert zones["autoFelt"]["material"] == FELT and zones["autoFelt"]["u_m"] == [0.0, 1.0]
+    assert "autoFelt" not in cast(list[str], result["filled_ids"])
+
+
+def test_the_elevation_page_treats_a_drawn_auto_named_zone_as_drawn(tmp_path: Path, browser: Browser) -> None:
+    """抓網頁立面圖把 autoFelt 當自動補的（編輯別的框時不送它、畫成自動補的樣子）：照手畫的框送、照手畫的畫。"""
+    _write(tmp_path, _with_felt())
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, "room109")
+        in_step(page, "#elevation-wall-x0").click()
+        expect(in_step(page, "#elevation [data-zone-id=autoFelt]")).to_have_class(re.compile(r"\bzone-drawn\b"))
+        _drag(page, LY, LZ, (LY / 2, 1.6), (LY / 2 + 0.5, 2.1))
+        zones = {str(zone["id"]): zone for zone in _zones(page, "x0")}
+        assert zones["autoFelt"]["material"] == FELT and zones["autoFelt"]["u_m"] == [0.0, 1.0], zones
