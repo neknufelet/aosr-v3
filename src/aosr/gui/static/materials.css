@@ -115,6 +115,8 @@ body{--mat-wool:#8a7a45;--mat-wool-line:#c9ad5a;--mat-foam:#5d6a70;--mat-foam-do
 .section-icon .adjustable>rect:first-child{stroke:var(--ink);stroke-width:1.6}
 .preview{color:var(--soft);font-size:12.5px;position:relative}
 .preview-warning{position:absolute;right:0;top:-2px;color:var(--warn);font-size:11.5px}
+/* 小曲線底下那一句計算條件（背後接原牆的構造當硬牆算）：照清單名稱旁的說明小字（.material-name small）。 */
+.preview-note{display:block;margin-top:2px;color:var(--faint);font-size:12px;line-height:1.45}
 .app .catalog-list svg.curve{display:block;width:140px;height:34px;background:none;border:0;color:var(--ink)}
 .catalog-list .curve line{stroke:var(--line)}
 .catalog-list .curve polyline,.catalog-list .curve line{vector-effect:non-scaling-stroke}
