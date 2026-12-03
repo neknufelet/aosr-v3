@@ -1,9 +1,10 @@
-"""02 頁底結果區的先後順序（主線審查第一步第 10、20、21、22a 條、包一審查 M1，#1468）：
+"""02 頁底結果區的先後順序（主線審查第一步第 10、20、21、22a 條、包一審查 M1、包一複查 N1、L-a，#1468）：
 
 - 第 10 條：右欄改的（這裡是喇叭離前牆）還在存，就按「用第 1 組，下一步」——要等那一筆存好才讀方案、寫回候選，
   不准兩筆整份存檔同時在路上（晚到的那一筆會把候選座標蓋回去）。
 - 第 20 條：甲正在搜，頁面換讀乙、乙的搜尋清單還沒回來時按頁底「停止」——不准停到甲那一場。
 - 包一審查 M1：甲正在搜，重讀甲失敗、頁面方案名字一直是空的——按頁底「停止」要停得到甲那一場，不准永遠擋掉。
+- 包一複查 N1：甲正在搜，換讀乙、乙還在讀或讀失敗（頁面方案名字空著）——按「停止」不准退回甲、停到甲那一場。
 - 第 22a 條：同一份方案前後兩場、都選第 1 組，前一場那一組的圖晚到——不准蓋掉後一場的圖。
 - 第 21 條：頁底前後跟了兩次搜尋清單，第一次那份（只有前一場）晚到——不准把排名換回前一場。
 
@@ -14,6 +15,7 @@ import json
 from pathlib import Path
 from typing import cast
 
+import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine.test_gui_browser import _open, browser as browser
@@ -166,6 +168,46 @@ def test_stop_still_works_when_rereading_the_same_scheme_failed(browser: Browser
             page.wait_for_timeout(25)
         assert [stop.removeprefix(url) for stop in stops] == ["/api/search-jobs/jA/stop"], "頁面還是甲，停止卻送不出去"
         expect(page.locator("#pr-note")).not_to_have_text("搜尋結果還在換成這一份方案的，等一下再按")
+        assert watched.page_errors == []
+
+
+@pytest.mark.parametrize("reading", ["held", "failed"])
+def test_stop_does_not_fall_back_to_the_previous_scheme_while_another_is_read(
+        browser: Browser, tmp_path: Path, reading: str) -> None:
+    """包一複查 N1：甲那一場搜擺位中，下拉換成乙按「讀這份」，乙的方案資訊扣住不回（held）或回 503（failed）——
+    頁面方案名字空著，但下拉已是乙，不准退回頁底追的甲；按頁底「停止」不准送出甲那一場的停止。"""
+    data_dir = _data(tmp_path)
+    document = json.loads(_scheme(data_dir).read_text(encoding="utf-8"))
+    _scheme(data_dir, OTHER).write_text(json.dumps(document | {"scheme_id": OTHER}), encoding="utf-8")
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("jA", state="searching", stop=True)]},
+                                  "/api/search-jobs/jA/placements": _rows() | {"asked": 1, "budget": 10}}
+    stops: list[str] = []
+    read: list[Route] = []
+
+    def record_stop(route: Route) -> None:
+        stops.append(route.request.url)
+        route.fulfill(json={})
+
+    def read_other(route: Route) -> None:
+        read.append(route)
+        if reading == "failed":
+            route.fulfill(status=503, json={"error": "考卷：乙這一次讀不到"})
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, url, replies, {})
+        page.route(f"{url}/api/search-jobs/*/stop", record_stop)
+        page.route(f"{url}/api/search-jobs/schemes/{OTHER}", read_other)
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        expect(page.locator("#pr-stop")).to_be_visible()
+        page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", OTHER)
+        _until(page, read)
+        if reading == "failed":
+            expect(page.locator("#scheme-message")).to_have_text("考卷：乙這一次讀不到")
+        assert page.evaluate("() => window.searchSchemeName()") is None
+        page.click("#pr-stop")
+        # stop() 在按下那一刻就決定送不送：先等拒收那一句出現，再看有沒有送出停止。
+        expect(page.locator("#pr-note")).to_have_text("搜尋結果還在換成這一份方案的，等一下再按")
+        assert stops == [], f"下拉已是乙，停止卻退回頁底追的甲、停到甲那一場：{stops}"
         assert watched.page_errors == []
 
 

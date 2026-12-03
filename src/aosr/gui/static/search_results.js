@@ -210,6 +210,10 @@ async function choose(index) {
 
 function running() { return Boolean(job && RUNNING.has(job.state)); }
 
+// 頁面現在是哪一份方案。名字暫時是空的（重讀方案那一段，重讀失敗就一直空著）時，頂列下拉還是頁底最後追的那一份
+// 才照那一份算（包一審查 M1）；下拉已換成別份（換讀的路上、或換讀失敗）就算沒有，不准退回上一份（包一複查 N1）。
+const pageScheme = () => window.searchSchemeName?.() ?? (byId("scheme-pick")?.value === followed ? followed : null);
+
 function renderGo() {
   const go = byId("use-first"), rows = data?.rows || [];
   const usable = !running() && rows.length && !rows[chosen]?.problem;
@@ -272,8 +276,8 @@ async function use(event) {
 async function stop() {
   if (!job) return;
   // 頁上換了方案、這一份的搜尋清單還沒回來：記著的還是上一份那一場，不准停到它（主線審查第一步第 20 條）。
-  // 頁面方案名字暫時是空的（重讀方案那一段，重讀失敗就一直空著）時，照頁底最後追的那一份比，不准永遠擋掉（包一審查 M1）。
-  if (job.scheme_id !== (window.searchSchemeName?.() ?? followed)) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
+  // 頁面方案名字暫時是空的時照 pageScheme 的規矩：重讀同一份才退回頁底最後追的那一份（包一審查 M1、包一複查 N1）。
+  if (job.scheme_id !== pageScheme()) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
   try { await getJson(`/api/search-jobs/${job.job_id}/stop`, {method: "POST", headers: {"content-type": "application/json"}, body: "{}"}); }
   catch (error) { note(error.message); }
   follow();
