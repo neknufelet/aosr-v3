@@ -251,7 +251,8 @@ function typedSpeaker(schemeZ) {
   const behind = typedNumber("cabinet-behind"), above = typedNumber("cabinet-above");
   cabinet.acoustic_center_behind_front_m = behind ?? 0;  // 空白＝貼前面板（同 readForm）
   cabinet.acoustic_center_above_bottom_m = above !== null && above >= 0 ? above : cabinet.height_m / 2;  // 空白＝箱高一半
-  return {z, cabinet, typed: Boolean(fallback) && Object.keys(cabinet).some((key) => cabinet[key] !== fallback[key])};
+  // 代表箱體沒載入卻湊得出一整組：每一格都是人填的，不准標成代表箱體（包一審查 L4）。
+  return {z, cabinet, typed: !fallback || Object.keys(cabinet).some((key) => cabinet[key] !== fallback[key])};
 }
 function drawSpeakerKind() {
   const setup = documentNow?.speaker_setup ?? null, shown = setup ?? SHOWN;

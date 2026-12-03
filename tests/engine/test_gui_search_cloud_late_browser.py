@@ -1,8 +1,9 @@
-"""02 右欄（天雲、喇叭類型）的存檔排隊與換方案（主線審查第一步第 24、25、27、43、48 條、包一審查 M2、L2、L3，#1468）：
+"""02 右欄（天雲、喇叭類型）的存檔排隊與換方案（主線審查第一步第 24、25、27、43、48 條、包一審查 M2、L2、L3、L4，#1468）：
 
 - 第 43 條：方案沒設喇叭類型、前面有書桌，按「桌面」——要先補一組代表箱體再換成放桌面、存回方案，不准按了沒反應。
 - 包一審查 M2：方案沒設喇叭類型，按已經亮著的「腳架」——不存檔、不收起進階、不丟掉填好的箱體。
 - 第 48 條：方案沒設喇叭類型，進階填了喇叭高 1.3、箱寬 0.6——右欄摘要與箱體圖照填的畫，不照方案原高與代表箱體。
+- 包一審查 L4：同上，但代表箱體讀不到、箱體三格都自己填——摘要不准標「代表箱體」。
 - 第 25 條：甲加天雲、存檔還在路上就換到有天雲、角度固定的乙——甲存好之後不准把乙改成程式搜角度。
 - 第 27 條：連改兩項，第一筆存不進去、第二筆存好——開跑要擋下，不准只看最後一筆就放行。
 - 第 24 條：換到乙、右欄讀乙失敗——留在畫面上的甲的按鈕不准改到乙；同一份兩次讀取倒序回來，不准把舊的畫回去。
@@ -131,6 +132,26 @@ def test_the_speaker_summary_and_sketch_follow_the_typed_height_and_cabinet(brow
         page.fill("#cabinet-width", "")  # 空白退回代表箱體，不畫出壞圖
         expect(page.locator("#speaker-sketch-02 [data-dim=width]")).not_to_have_text("60")
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_cabinet_typed_in_full_without_the_defaults_is_not_called_representative(browser: Browser, tmp_path: Path) -> None:
+    """包一審查 L4：沒設喇叭類型、代表箱體讀不到（/api/input-defaults 回 503），進階的箱寬、箱深、箱高都是自己填的——
+    摘要要寫「照進階填的箱體」，不准標「代表箱體」。"""
+    data_dir = _no_setup(_data(tmp_path))
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        page.route(f"{url}/api/input-defaults", lambda route: route.fulfill(status=503, json={"error": "考卷：讀不到預設"}))
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        expect(page.locator("#form-block")).to_have_attribute("data-previous", "read")
+        assert page.evaluate("() => window.searchDefaultCabinet()") is None
+        expect(page.locator("#cabinet-width")).to_have_value("")
+        page.locator("#more").evaluate("details => { details.open = true; }")
+        page.locator("#speaker-box").evaluate("details => { details.open = true; }")
+        for field, value in (("#cabinet-width", "0.3"), ("#cabinet-depth", "0.25"), ("#cabinet-height", "0.4")):
+            page.fill(field, value)
+        expect(page.locator("#speaker-sketch-02 [data-dim=width]")).to_have_text("30")
+        expect(page.locator("#speaker-summary")).to_contain_text("（照進階填的箱體）")
+        assert watched.page_errors == []
 
 
 def test_a_cloud_added_on_one_scheme_does_not_turn_on_angle_search_on_the_next(browser: Browser, tmp_path: Path) -> None:
