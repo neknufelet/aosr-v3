@@ -246,7 +246,11 @@ def _swapped_corner(design: Scheme, corner: str, item: PlanCornerMaterial,
     if (len(zones) != 1 or not isinstance(zones[0], WholeWallZone) or backing is None or backing.backing_wall is None
             or _bare(item.material) != _bare(zones[0].material)):
         return None
-    return PlanCornerMaterial(material=backing.backing_wall, scattering=backing.backing_scattering)
+    try:
+        return PlanCornerMaterial(material=backing.backing_wall, scattering=backing.backing_scattering)
+    except ValidationError as error:  # 例如換之前那一面是實測表：斜牆不收，基準鋪不上去，講清楚、不讓結果頁壞掉
+        raise BaselineRefused(f"斜牆跟著它那一側的側牆換回背後換之前那一面，可是那一面斜牆不收（{error.errors()[0]['msg']}）；"
+                              "要算這一份，請在設計設定指原方案") from error
 
 
 def _baseline_corners(design: Scheme, original: OriginalWalls | None,
@@ -344,7 +348,11 @@ def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Se
         return ()
     modes, names = effective_modes(settings, scheme), wall_words(scheme)
     found: list[str] = []
-    for row in derive_baseline(scheme, settings=settings).zones:
+    try:
+        rows = derive_baseline(scheme, settings=settings).zones
+    except BaselineRefused:  # 基準推不出來：結果頁自己講原因，這一句不點名（不讓第三階段頁跟著壞掉）
+        return ()
+    for row in rows:
         entry = registered_entry(row.design, library) if row.source == "unchanged" else None
         if entry is not None and modes.get(row.wall, {}).get(row.zone_id) != "keep_original":
             found.append(f"{names.get(row.wall, row.wall)} {_zone_name(row.zone_id)}「{entry.label}」")
