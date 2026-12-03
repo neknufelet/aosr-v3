@@ -168,10 +168,17 @@ def _distance(box: Box, u: float, v: float) -> float:
 
 def _source_at(rectangles: Sequence[MaterialBox], u: float, v: float,
                whole: dict[str, object]) -> tuple[str, dict[str, object]]:
-    """照方案順序取第一個蓋住 (u, v) 的區；都沒蓋到取最近的；沒有矩形就是整面那一區。"""
+    """蓋住 (u, v) 的那一區，歸屬跟物理查點同一條（``report_surfaces.rectangle_zone_at``：左閉右開、只有牆最外緣收右端點，
+    落在交界上歸右上那一區）；都沒蓋到取最近的；沒有矩形就是整面那一區。修前照方案順序取第一個碰到的，牆中心落在四區
+    交點時只換區的順序就換材料，也跟物理算的那一區不同（Astra 補審第十一批 #1104 r1-3）。"""
     if not rectangles:
         return WHOLE_WALL_KEY, whole
-    box, material = min(rectangles, key=lambda item: _distance(item[0], u, v))
+    width = max(box.u_m[1] for box, _ in rectangles)
+    height = max(box.v_m[1] for box, _ in rectangles)
+    owned = [(box, material) for box, material in rectangles
+             if (box.u_m[0] <= u < box.u_m[1] or u == box.u_m[1] == width)
+             and (box.v_m[0] <= v < box.v_m[1] or v == box.v_m[1] == height)]
+    box, material = owned[0] if owned else min(rectangles, key=lambda item: _distance(item[0], u, v))
     return box.id, material
 
 
