@@ -461,10 +461,10 @@ def _cut_blocked(frame: Frame, moved: ZoneFrame, to: tuple[str, Span, Span], sta
     try:
         others = [CutBox(id=cast(str, entry["id"]), u_m=cast(Span, tuple(cast(list[float], entry["u_m"]))),
                          v_m=cast(Span, tuple(cast(list[float], entry["v_m"])))) for entry in drawn if entry["id"] != key]
+        # 人打的是句子印出來的數字（公分），網頁送出之前還會吸改到的邊（``zone_edit.snap_changed_edges``）：照那樣算出真的會送的框。
+        current = CutBox(id=key, u_m=moved.u, v_m=moved.v) if moved.wall == wall and key != WHOLE_WALL_KEY else None
     except ValidationError:
         return _ID_TOO_LONG
-    # 人打的是句子印出來的數字（公分），網頁送出之前還會吸改到的邊（``zone_edit.snap_changed_edges``）：照那樣算出真的會送的框。
-    current = CutBox(id=key, u_m=moved.u, v_m=moved.v) if moved.wall == wall and key != WHOLE_WALL_KEY else None
     outcome = _send_and_cut(frame, key, to, others, which, current)
     if isinstance(outcome, str):
         return outcome
