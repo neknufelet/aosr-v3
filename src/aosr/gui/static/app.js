@@ -1357,7 +1357,11 @@ async function copyScheme() {
   // 先講、後重讀清單：重讀慢到時使用者可能已經換去別間，晚到的那一句不能蓋在別間上（審查 #1456 第 5 條）。
   // 方案存好、每一區的做法沒存成（storeSchemeAs 已經在訊息列講了原因）：照講，不說成複製好了（審查 #1456 第 3 條）。
   if (zoneDesignSaved) sayBeside("open-note", `已複製成「${stored.id}」，現在開著它`, "ok");
-  else sayBeside("open-note", `已複製成「${stored.id}」，但每一區的做法沒存成：${$("messages").textContent}`, "notice");
+  else {
+    sayBeside("open-note", `已複製成「${stored.id}」，但每一區的做法沒存成：${$("messages").textContent}`, "notice");
+    // 副本缺做法：標成還沒存，自動存檔照樣補存、換房之前照樣先存或問（審查 #1456 第 3 條；之前當成都存好了，換房直接放行）。
+    if (openedId === stored.id) { runEdited = true; renderInputBars(); }
+  }
   try { await loadSchemeList(); refreshHome(); } catch { /* 清單晚一點更新，複製的那一份已經存好 */ }
 }
 async function movePackage(item) {
