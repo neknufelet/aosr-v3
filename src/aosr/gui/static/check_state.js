@@ -14,6 +14,12 @@ function planChecked(state, count = 0, words = "") {
   planVerdict = {state, count, words};
   renderCheckState();
 }
+// 訊息列這一句是不是底列平面圖那一行講的同幾條問題（app.js 的 say、checkPlan 用；審查 #1459 第 2 條）：平面圖檢查把每條原因
+// 用換行接起來，預覽擋下時伺服器用「；」接，兩種都算同一句。是的話訊息列藏起來，不顯示第二次（home.css 的 data-echo）。
+function samePlanProblems(text) {
+  if (planVerdict.state !== "problem" || !text) return false;
+  return text === planVerdict.words || text === planVerdict.words.split("\n").join("；");
+}
 // 限制那一半照 zone_limits.js 的訊號：最新那次判決還沒回來（或剛標過「之前收的不算數」）就是在路上。
 function limitsVerdict() {
   if (!zoneLimitsFresh()) return {state: "pending", count: 0, words: ""};

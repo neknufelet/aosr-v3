@@ -604,6 +604,8 @@ function say(text, kind, besides = true) {
   saidCount += 1;
   // 同一句已經寫在底列那一行（平面圖檢查先回、預覽晚回同一條原因）：照舊藏著，不顯示第二次（審查 #1459 第 4 條）。
   if ($("messages").textContent !== text || $("messages").dataset.echo !== "check") delete $("messages").dataset.echo;
+  // 底列那一行已經寫著同幾條平面圖問題（預覽晚回、串法不同也算）：一樣藏著（審查 #1459 第 2 條）。
+  if (samePlanProblems(text)) $("messages").dataset.echo = "check";
   $("messages").textContent = text;
   $("messages").className = kind;
   // 「這間房貼什麼」那一頁開著時這一列是藏起來的：警示照抄一份到那一頁（zone_overview.js）。
@@ -1653,6 +1655,8 @@ async function checkPlan(sent, latest, settle, auto, quiet) {
       if (plan.problems?.length) $("messages").dataset.echo = "check";
     }
     settle(plan.problems?.length ? "problem" : "error", plan.problems?.length || 1, planProblems);
+    // 預覽先回、訊息列已經寫了同幾條原因（這一次 quiet、沒有自己寫）：底列這下也寫了，訊息列藏起來（審查 #1459 第 2 條）。
+    if (latest() && samePlanProblems($("messages").textContent)) $("messages").dataset.echo = "check";
     return false;
   }
   shownPlan = plan;
