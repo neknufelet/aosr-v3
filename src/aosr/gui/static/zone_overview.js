@@ -3019,12 +3019,14 @@ function faceList(faces, roles) {
   return list;
 }
 // 打開一面的正視圖（設計稿 IA03b）：從每一面那一列進來不選區；從 3D 點一塊進來就選那一塊。
+// 換面、關面一律讓還在等配對的那一下點區作廢：沒選區時也加一（#1468 分區 P3 L2：修前選取本來就空著就不加，
+// 晚到的那一下在已經關掉的面選上那一區、打開面板）。
 function openFace(wall, id = null) {
   if (!wall) return;
-  if (faceOpen !== wall) { faceOpen = wall; if (selected.length) select([]); }
+  if (faceOpen !== wall) { faceOpen = wall; if (selected.length) select([]); else selectionCleared++; }
   if (id) toggleSelected(id); else renderZoneOverview();
 }
-function closeFace() { faceOpen = null; if (selected.length) select([]); else renderZoneOverview(); }
+function closeFace() { faceOpen = null; if (selected.length) select([]); else { selectionCleared++; renderZoneOverview(); } }
 // 一面的正視圖：同一套畫區的方法（攤平那張的 drawWall／drawTile），放大到填滿左邊；底下寫寬度。
 function faceDrawing(wall, faces, roles, room) {
   const {wallSize} = window.elevationGeometry;
