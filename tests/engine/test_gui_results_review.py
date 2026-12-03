@@ -177,7 +177,7 @@ def test_the_total_is_not_marked_when_every_marked_category_weighs_zero(plain: S
 
 def test_the_reverberation_band_edge_comes_from_the_scoring_code(monkeypatch: pytest.MonkeyPatch) -> None:
     """#1523-r2：殘響逐帶目標那一格（中心頻率）換成八度帶下緣，要照評分那一支算八度帶的函式
-    （``aosr.scoring.reverberation._band_range``），不自己再寫一次「除以根號二」；評分改了帶寬，標記要跟著動。
+    （``aosr.scoring.reverberation.octave_band_range``），不自己再寫一次「除以根號二」；評分改了帶寬，標記要跟著動。
     考卷把那一支換成另一種帶寬，看下緣有沒有跟著變。"""
     from aosr.config.quality_targets import SettingEntry, load_quality_targets
     from aosr.gui import reference_only
@@ -189,7 +189,7 @@ def test_the_reverberation_band_edge_comes_from_the_scoring_code(monkeypatch: py
     entry = section.entry(key)
     assert isinstance(entry, SettingEntry) and isinstance(entry.value, tuple)
     lowest = float(entry.value[0])
-    monkeypatch.setattr(reverberation, "_band_range", lambda center: (center / 4.0, center * 4.0))
+    monkeypatch.setattr(reverberation, "octave_band_range", lambda center: (center / 4.0, center * 4.0))
     assert reference_only._lower_hz(section, key, "centers") == lowest / 4.0
 
 
@@ -209,3 +209,23 @@ def test_a_row_is_marked_only_when_the_side_with_the_construction_has_a_number(p
     assert unmarked["rows"] == [row for row in MARKED_ROWS if row != "殘響"], unmarked["rows"]
     marked = improvement(hit, _without(baseline, "reverberation"), registry).model_dump(mode="json")["reference_only"]
     assert marked["rows"] == MARKED_ROWS
+
+
+def test_the_reference_marks_borrow_no_private_scoring_names() -> None:
+    """#1523-r1：結果頁「含界線以下」的標記讀評分規格（平滑外擴的下緣、八度帶下緣），只准走評分模組的公開名；
+    借底線開頭的私有函式（``timbre._setting_entry`` 之類），評分那邊改名或改算法時這裡會悄悄漂。考卷讀
+    ``reference_only`` 的原始碼，列出它從 ``aosr.scoring`` 底下借的每一個底線名字，要一個都沒有。"""
+    import ast
+    import inspect
+
+    from aosr.gui import reference_only
+
+    tree = ast.parse(inspect.getsource(reference_only))
+    imports = [node for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module is not None
+               and (node.module == "aosr.scoring" or node.module.startswith("aosr.scoring."))]
+    modules = {alias.asname or alias.name for node in imports if node.module == "aosr.scoring" for alias in node.names}
+    borrowed = sorted({f"{node.module}.{alias.name}" for node in imports for alias in node.names if alias.name.startswith("_")}
+                      | {f"{node.value.id}.{node.attr}" for node in ast.walk(tree) if isinstance(node, ast.Attribute)
+                         and isinstance(node.value, ast.Name) and node.value.id in modules and node.attr.startswith("_")})
+    assert modules, "考卷沒找到 reference_only 從 aosr.scoring 載入的模組，比對範圍是空的"
+    assert borrowed == [], borrowed

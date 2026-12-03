@@ -205,16 +205,14 @@ def _lower_hz(section: QualityPurpose, key: str, read: _Read) -> float:
         raise TypeError(f"{key} 讀不出一段頻率範圍")
     lower = float(value[0])
     if read == "centers":
-        # 八度帶下緣照評分那一支算（src/aosr/scoring/reverberation.py::_band_range），不在這裡再寫一次帶寬（#1523-r2）；
+        # 八度帶下緣照評分那一支算（src/aosr/scoring/reverberation.py::octave_band_range），不在這裡再寫一次帶寬（#1523-r2）；
         # 報表選取帶內衰減頻點也是同一種八度帶（src/aosr/physics/three_lane_report.py::_select_band）。
-        return reverberation._band_range(lower)[0]
+        return reverberation.octave_band_range(lower)[0]
     width_key = _SMOOTHING_WIDTHS.get(key)
     if width_key is None:
         return lower
-    # timbre._dependency_ranges（音色實際依賴頻段）以同一個平滑半窗換算下界，含捨入護欄。
-    width = timbre._scalar_value(timbre._setting_entry(section, width_key, "oct"))
-    factor = float(2.0 ** timbre._smoothing_half_width_octave(width))
-    return lower / factor
+    # 音色實際依賴頻段的下緣照評分那一支算（平滑半窗含捨入護欄），只走公開名（#1523-r1）。
+    return timbre.smoothed_lower_edge_hz(section, lower, width_key)
 
 
 def marked_categories(states: Mapping[str, str], registry: QualityTargets, purpose: str, band: float) -> list[str]:
