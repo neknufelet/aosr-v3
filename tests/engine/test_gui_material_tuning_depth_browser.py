@@ -53,7 +53,7 @@ def test_front_end_depth_rule_matches_the_back_end(tmp_path: Path, browser: Brow
     """前端 ``exceedsDepthCap`` 跟後端 ``exceeds_depth_cap`` 對同幾格判得一樣：剛好等於（含一格尾數、沒有尾數）收，
     上限往下一個浮點數（總深多兩格）與少 0.1 毫米擋。"""
     under = math.nextafter(CAP, 0.0)
-    cells = [(0.05 + 0.0015, CAP), (0.05 + 0.0015, under), (0.05 + 0.0015, 0.0514), (0.05 + 0.05, 0.1), (CAP, CAP)]
+    cells = [[0.05 + 0.0015, CAP], [0.05 + 0.0015, under], [0.05 + 0.0015, 0.0514], [0.05 + 0.05, 0.1], [CAP, CAP]]
     with _designer(tmp_path, browser) as (page, _):
         front = page.evaluate("cells => cells.map(([depth, cap]) => exceedsDepthCap(depth, cap))", cells)
     assert front == [exceeds_depth_cap(depth, cap) for depth, cap in cells] == [False, True, True, False, False]
