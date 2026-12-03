@@ -169,7 +169,8 @@ def family_fit(family: FamilySettings, cap: float, *, cavity: bool | None = None
 def fitting_thicknesses(legal: Sequence[float], max_total: float, cavity_low: float) -> tuple[float, ...]:
     """合法厚度裡放得進總深度上限的那幾格：厚度＋空腔下界不超過上限（同 :func:`_snap_fits`、``material_gradient.thickness_fits``
     那一條加法判準，float64）。替身抽樣盒界與涵蓋說明都只取這幾格（Astra 補審第十一批 #1113 r1-7：上限卡在最薄與最厚之間時，
-    最厚那一格根本走不到）。放在這裡是因為網頁行程（涵蓋檢查）不能載入 JAX。
+    最厚那一格根本走不到）。放在這裡是因為網頁行程（涵蓋檢查）不能載入 JAX。替身盒界與涵蓋檢查自 #1468 審查 M2 起改叫
+    ``extra_depth.fits_with_extras``（跟搜尋取規格同一支，多層家族不先扣板厚下限）；產品程式不再呼叫這一支，留給考卷核舊家族。
     「不超過」照材料庫同一條比法（``config.material_gradient.exceeds_depth_cap``，#1202-1）。"""
     from aosr.config.material_gradient import exceeds_depth_cap  # 局部匯入：檔頭匯入區另一支合併請求正在改，不相鄰
 
