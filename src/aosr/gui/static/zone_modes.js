@@ -235,9 +235,10 @@ function prepareZoneDesignSave(name) {
       if (JSON.stringify(zoneDesign) === sent) {
         // 存好換上的這一份只差名字（自動存成新的一份）與整理過的寫法，不算「下一個改動」：「清掉這一面」的復原照留（審查 #1443 復原那一條）。
         window.swapZoneDesignKeepingClearUndo(design);
+        // 「沒改過」的比對基準只記送出去、伺服器收了的那一份：送的路上又改過，那一筆還沒進檔，不准被當成沒改而略過不送（審查 #1443 複查）。
+        zoneDesignOpened = JSON.stringify(zoneDesign);
       }
       zoneDesignStored = true; zoneDesignNote = ""; zoneDesignVersion = {name, version: saved.version ?? null};
-      zoneDesignOpened = JSON.stringify(zoneDesign);
     }
   };
 }
