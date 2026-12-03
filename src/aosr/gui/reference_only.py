@@ -26,7 +26,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from math import sqrt
 from typing import Final, Literal
 
 from aosr.config.paths import config_path
@@ -198,7 +197,7 @@ _COSTED: Final = ("measured", "costed")
 
 def _lower_hz(section: QualityPurpose, key: str, read: _Read) -> float:
     """那一格的下界（Hz）；登記簿沒有這一格（KeyError）、不是量法設定、或讀不出一段頻率就報錯，不當成沒有。"""
-    from aosr.scoring import timbre
+    from aosr.scoring import reverberation, timbre
 
     entry = section.entry(key)
     value = entry.value if isinstance(entry, SettingEntry) else None
@@ -206,8 +205,9 @@ def _lower_hz(section: QualityPurpose, key: str, read: _Read) -> float:
         raise TypeError(f"{key} 讀不出一段頻率範圍")
     lower = float(value[0])
     if read == "centers":
-        # three_lane_report._select_band（報表選取帶內衰減頻點）用中心除以根號二當八度帶下緣。
-        return lower / sqrt(2.0)
+        # 八度帶下緣照評分那一支算（src/aosr/scoring/reverberation.py::_band_range），不在這裡再寫一次帶寬（#1523-r2）；
+        # 報表選取帶內衰減頻點也是同一種八度帶（src/aosr/physics/three_lane_report.py::_select_band）。
+        return reverberation._band_range(lower)[0]
     width_key = _SMOOTHING_WIDTHS.get(key)
     if width_key is None:
         return lower

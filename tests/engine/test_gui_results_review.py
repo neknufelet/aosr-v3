@@ -173,3 +173,21 @@ def test_the_total_is_not_marked_when_every_marked_category_weighs_zero(plain: S
     assert view.total is not None
     reference = view.model_dump(mode="json")["reference_only"]
     assert reference["rows"] == MARKED_ROWS, reference["rows"]
+
+
+def test_the_reverberation_band_edge_comes_from_the_scoring_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1523-r2：殘響逐帶目標那一格（中心頻率）換成八度帶下緣，要照評分那一支算八度帶的函式
+    （``aosr.scoring.reverberation._band_range``），不自己再寫一次「除以根號二」；評分改了帶寬，標記要跟著動。
+    考卷把那一支換成另一種帶寬，看下緣有沒有跟著變。"""
+    from aosr.config.quality_targets import SettingEntry, load_quality_targets
+    from aosr.gui import reference_only
+    from aosr.scoring import reverberation
+    from tests.engine.test_gui_vpr_results import PURPOSE
+
+    section = load_quality_targets(config_path("quality_targets.toml")).purpose(PURPOSE)
+    key = "reverberation.target_band_centers_hz"
+    entry = section.entry(key)
+    assert isinstance(entry, SettingEntry) and isinstance(entry.value, tuple)
+    lowest = float(entry.value[0])
+    monkeypatch.setattr(reverberation, "_band_range", lambda center: (center / 4.0, center * 4.0))
+    assert reference_only._lower_hz(section, key, "centers") == lowest / 4.0
