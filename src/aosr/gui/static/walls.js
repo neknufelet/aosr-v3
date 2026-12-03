@@ -20,8 +20,17 @@ function putOriginalWall(zone, next) {
 function zonedWall(name) {
   return (scheme.scene.surface_zones_by_wall?.[name] ?? []).some(zone => zone.area === "rectangle");
 }
+// 03 把整面一區的背後換成材料庫一筆（#1330，最佳化材料的區）：方案那一區放的是那一筆，原本的牆記在設計設定（backing_wall）。
+// 這張表單改的是方案那一區，不是原牆；改下去會把背後那一筆當原牆換掉，設計設定還記著舊的原牆（逐塊審主線第二步
+// 「構造與實測輸入」高 2-02）。這種牆只寫原本的牆是什麼、怎麼改，不收值。
+function backingSetting(name) {
+  const zones = scheme.scene.surface_zones_by_wall?.[name];
+  if (zones?.length !== 1) return null;
+  const setting = zoneDesign?.zones?.[name]?.[zoneKey(zones[0])];
+  return setting?.backing_entry && setting.backing_wall ? setting : null;
+}
 function formWalls() {
-  return Object.keys(wallNames).filter(name => !zonedWall(name));
+  return Object.keys(wallNames).filter(name => !zonedWall(name) && !backingSetting(name));
 }
 function sameMaterial(a, b) {
   if (a === b) return true;
@@ -139,6 +148,14 @@ function renderWalls() {
     const row = document.createElement("div"); row.className = "wall-editor row"; row.id = `wall-editor-${name}`;
     // 分區的牆：這張表單不改它（只改得到整面一區）；每一區的位置、大小與材料列在第 2 段右欄「每一區的位置與大小」（#1265 單元 3）。
     if (zonedWall(name)) { $("walls").append(row); continue; }
+    const backed = backingSetting(name);
+    if (backed) {
+      const label = libraryEntry(backed.backing_entry)?.label ?? backed.backing_entry;
+      const said = document.createElement("p"); said.id = `backed-wall-${name}`; said.className = "note";
+      said.textContent = `${wallNames[name]}原本的牆：${wallText(backed.backing_wall)}。這一面在「貼什麼」把背後換成「${label}」；`
+        + "要換原本的牆，先在那裡把背後換回原牆。";
+      row.append(said); $("walls").append(row); continue;
+    }
     const material = wallMaterial(name);
     // 貼在原牆上的構造網頁上不能新選，只在方案已經是這一種時列出來顯示。
     const kinds = ["constant_impedance", "assembly", "measured_impedance", ...(material.kind === "mounted_on_wall" ? ["mounted_on_wall"] : [])];
