@@ -614,6 +614,16 @@ async function settleUnsureCreate(opened) {
   return true;
 }
 
+// 存檔沒成、編輯器已經換成別筆或關了（Fable 審第一包 M2）：剛改的只活在這次送出的內容裡。問一句要不要放回編輯器；
+// 按取消照舊（清單那一行講沒存），按確定放回來、接回送出那一份的狀態（版本、是不是新的），算改過還沒存。
+function offerDraftBack(opened, document, what) {
+  const losing = draftPending() ? `現在開著的「${current.entry.label}」改到一半的會丟掉。` : "";
+  if (!window.confirm(`「${document.label}」${what}。要把那次送出的內容放回編輯器嗎？${losing}`)) return false;
+  openEntry({entry: document, builtin: false, version: opened.version}, opened.isNew);
+  current = Object.assign(opened, {revision: -1});
+  return true;
+}
+
 async function save() {
   if (saving) return;
   let document;
@@ -647,6 +657,7 @@ async function save() {
       else {
         byId("list-state").textContent += `；「${document.label}」連線中斷，還不能確認有沒有存好`;
         byId("list-state").className = "notice";
+        if (offerDraftBack(opened, document, "存檔時連線中斷，還不能確認有沒有存好")) say("連線中斷，還不能確認有沒有存好。", "notice");
       }
       return;
     }
@@ -658,6 +669,7 @@ async function save() {
       else {
         byId("list-state").textContent += `；沒有存「${document.label}」：${why}`;
         byId("list-state").className = "notice";
+        if (offerDraftBack(opened, document, `沒有存：${why}`)) say(`沒有存：\n${why.split("；").join("\n")}`, "notice");
       }
       return;
     }
