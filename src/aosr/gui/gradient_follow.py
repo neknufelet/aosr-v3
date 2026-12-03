@@ -259,7 +259,12 @@ class GradientFollow:
         current = {entry.id: entry.label for entry in self._library()}
         todays = {name: current[name] for name in missing if name in current}
         note = names_note(problem or "裡沒有這幾筆", list(todays.values()), [name for name in missing if name not in todays])
-        return template_tries(folder, {**todays, **labels}), note
+        # 帳本只解析一次（#1201-c）：在同一批列上補名字，表跟那一句出自同一批，搜尋在兩讀之間追加的下一輪不會只出現在表上。
+        merged = {**todays, **labels}
+        for found in rounds:
+            for tried in found["tries"] if isinstance(found["tries"], list) else ():
+                tried["label"] = _target_label(str(tried["target"]), merged)
+        return rounds, note
 
     def _scheme_path(self, job_id: str, adoption: Adoption | None) -> Path:
         """這一跑要看的方案：開跑時存的快照；存成方案之後照存成的那一份（搜尋整塊換上固定材料的區只在那一份裡）。"""
