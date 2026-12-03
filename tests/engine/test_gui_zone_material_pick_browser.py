@@ -51,12 +51,14 @@ _TEXT_STYLES = """root => {
         if (!words) continue;
         const style = getComputedStyle(element);
         const [r, g, b, alpha = 1] = parse(style.color), under = behind(element);
-        let seen = alpha;
-        for (let at = element; at && at !== document.documentElement; at = at.parentElement) seen *= parseFloat(getComputedStyle(at).opacity);
-        const ink = light(over([r, g, b], under, seen)), paper = light(under);
+        let fade = 1;
+        for (let at = element; at && at !== document.documentElement; at = at.parentElement) fade *= parseFloat(getComputedStyle(at).opacity);
+        const ink = light(over([r, g, b], under, alpha * fade)), paper = light(under);
         const row = {words, size: parseFloat(style.fontSize), contrast: ratio(ink, paper)};
         if (element.matches('.zv-dots .zv-num')) {
-            row.border = ratio(light(parse(style.borderTopColor)), light(behind(element.parentElement)));
+            // 邊框色也照實際畫出來的算：它自己的透明度與往上每一層的 opacity 乘進去，疊在自己的底上，再跟外面的底比（#1523 審查留下）。
+            const [br, bg, bb, borderAlpha = 1] = parse(style.borderTopColor);
+            row.border = ratio(light(over([br, bg, bb], under, borderAlpha * fade)), light(behind(element.parentElement)));
             row.stroke = style.borderTopStyle;
         }
         rows.push(row);
