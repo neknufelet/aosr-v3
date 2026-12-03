@@ -443,3 +443,30 @@ def test_a_legacy_entry_names_itself_and_the_fix_when_the_search_is_refused(tmp_
     words = str(refused.value)
     assert "「舊棉試片」" in words and "old_wool" in words
     assert "不管這次方案有沒有選它" in words and "複製成新材料" in words, words
+
+
+@pytest.mark.parametrize("fix", ["copy_then_delete", "clear_in_file"])
+def test_a_legacy_entry_with_preset_links_can_be_fixed_and_the_search_then_opens(tmp_path: Path, fix: str) -> None:
+    """舊檔不會讓人卡死：材料頁列得出那一筆；照開跑拒收句的兩條修法——複製成新材料（複本不帶這兩格，同畫面上的複製）
+    存好再刪舊的，或直接編輯材料庫檔清空這兩格——走完，第三階段接得成家族。"""
+    path, legacy = _legacy_library(tmp_path)
+    plain = {key: value for key, value in legacy.items() if key not in ("preset_members", "template_preset")}
+    search = load_material_gradient_settings(config_path("material_gradient.toml"))
+    presets = load_construction_presets(config_path("construction_presets.toml"))
+    with pytest.raises(MaterialsRefused):
+        with_user_materials(search, presets, load_user_library(path))
+    with _client(tmp_path) as client:
+        rows = client.get("/api/materials").json()["materials"]
+        assert [row["entry"]["label"] for row in rows if not row["builtin"]] == ["舊棉試片"]
+        if fix == "copy_then_delete":
+            copy = plain | {"id": "old_wool_copy", "label": "舊棉試片（複本）"}
+            assert client.put("/api/materials/old_wool_copy", json=copy, headers=CREATE).status_code == 200
+            assert client.post("/api/materials/old_wool/delete", json={}).status_code == 200
+        else:
+            path.write_text(json.dumps({"schema_version": SCHEMA_VERSION, "materials": [plain]}, ensure_ascii=False), encoding="utf-8")
+        listing = client.get("/api/materials").json()
+    wanted = "old_wool_copy" if fix == "copy_then_delete" else "old_wool"
+    assert listing["user_file_problem"] is None
+    assert [row["entry"]["id"] for row in listing["materials"] if not row["builtin"]] == [wanted]
+    chosen = with_user_materials(search, presets, load_user_library(path))
+    assert chosen.settings.family[-1].id == wanted
