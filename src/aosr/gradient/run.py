@@ -141,6 +141,7 @@ LEGACY_RESULT_VERSIONS: Final = (LOW_FREQUENCY_RESULT_VERSION, LOW_FREQUENCY_MOU
 LEGACY_RESULT_VERSION: Final = "aosr.material_gradient_result.v3"
 FREQUENCY_RULER: Final = "fem_reduced_holdout_frequency_db"
 BAND_RULER: Final = "fem_reduced_holdout_band_db"
+SCORE_RULER: Final = "fem_reduced_holdout_score"
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 _SHA256 = r"^[0-9a-f]{64}$"
 
@@ -365,10 +366,10 @@ def manifest_sha256_of(content: bytes) -> str:
 
 
 def holdout_rulers() -> HoldoutRulers:
-    """准用閘門的兩把尺，數字從精度契約登記簿讀，程式裡不寫。"""
+    """准用閘門的尺（帶能量、分數誤差；逐頻留給舊收據與沿用抽查，#1603），數字從精度契約登記簿讀，程式裡不寫。"""
     contracts = load_precision_contracts(default_precision_contracts_path())
-    return HoldoutRulers(frequency=Ruler(FREQUENCY_RULER, contracts[FREQUENCY_RULER].value),
-                         band=Ruler(BAND_RULER, contracts[BAND_RULER].value))
+    frequency, band, score = (Ruler(name, contracts[name].value) for name in (FREQUENCY_RULER, BAND_RULER, SCORE_RULER))
+    return HoldoutRulers(frequency=frequency, band=band, score=score)
 
 
 def gradient_id(*, scheme_sha256: str, surrogate_manifest_sha256: str, presets: Sequence[str | None], purpose: str,
@@ -478,7 +479,7 @@ def scheme_points_hex(scheme: Scheme) -> SchemePoints:
 
 def gated_surrogate(surrogate: Path, *, mesh_hash: str, physics_identity: str, points: SchemePoints,
                     current_operators_digest: str | None = None) -> ReducedModel:
-    """准用閘門：兩把尺從登記簿讀，網格雜湊、物理身分、喇叭與座位座標都要跟驗證收據對上。"""
+    """准用閘門：尺從登記簿讀，網格雜湊、物理身分、喇叭與座位座標都要跟驗證收據對上。"""
     model = load_validated_reduced(surrogate, rulers=holdout_rulers(), expected_mesh_hash=mesh_hash,
                                   expected_physics_identity=physics_identity, expected_source_points=points.sources,
                                   expected_receiver_points=points.receivers, current_operators_digest=current_operators_digest)
