@@ -238,11 +238,13 @@ class OptimizableEntry(_EntryBase):
 
     def _front(self) -> None:
         """前面那幾層（#1564）：不能是棉或空氣（那是後面兩格）；變數要指得到有寫值的那一格、初值等於寫的、同一格不列兩次；
-        每一層照它所有可調格的範圍角（全部高低組合）各建一次都要合法（縫寬小於縫距、孔徑不跨公式分界…），搜尋才不會走出去。"""
+        薄板要寫板厚（總深度要算它）；每一層照它所有可調格的範圍角（全部高低組合）各建一次都要合法（縫寬小於縫距、孔徑不跨公式分界…），搜尋才不會走出去。"""
         for index, layer in enumerate(self.front):
             if isinstance(layer, PorousLayer | AirLayer):
                 raise ValueError(f"前面第 {index + 1} 層是{'棉' if isinstance(layer, PorousLayer) else '空氣'}：棉與空腔是後面那兩格，"
                                  "前面只放布、薄板、開縫板、圓孔板、微孔板")
+            if isinstance(layer, BoardLayer) and layer.thickness_m is None:
+                raise ValueError(f"前面第 {index + 1} 層薄板要寫板厚：總深度要算它（有深度上限的區才判得準）")
         seen: set[tuple[int, str]] = set()
         by_layer: dict[int, list[TunableVariable]] = {}
         for item in self.front_variables:

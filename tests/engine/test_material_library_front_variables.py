@@ -101,7 +101,9 @@ def test_a_front_variable_cannot_reach_zero(low: float) -> None:
                                               "initial": 7.85}]}, "能給程式調的只有"),
     ({"front_variables": [_PLATE_THICKNESS | {"initial": 0.002}]}, "要等於這個變數的初值"),
     ({"front_variables": [_PLATE_THICKNESS, _PLATE_THICKNESS]}, "列了兩次"),
-    ({"front": [_PLATE | {"thickness_m": None}]}, "沒寫值"),
+    ({"front": [_PLATE | {"thickness_m": None}], "front_variables": []}, "薄板要寫板厚"),
+    ({"front": [{key: value for key, value in _SLOT.items() if key != "slot_spacing_m"} | {"open_area": 0.15}],
+      "front_variables": [{"layer": 0, "field": "slot_spacing_m", "range": [0.02, 0.05], "initial": 0.03}]}, "沒寫值"),
 ])
 def test_every_front_refusal(changes: Doc, message: str) -> None:
     assert message in _refusal(_entry(**changes))
