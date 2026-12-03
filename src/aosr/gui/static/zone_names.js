@@ -36,10 +36,10 @@ const ZONE_STRIP_RATIO = 3;
 const ZONE_GRID_WALL = [["左上", "上面中間", "右上"], ["左邊中間", "正中間", "右邊中間"], ["左下", "下面中間", "右下"]];
 const ZONE_GRID_FLOOR = [["前左", "前面中間", "前右"], ["左邊中間", "正中間", "右邊中間"], ["後左", "後面中間", "後右"]];
 
-// ①…⑳，超過 20 用「(21)」。
 // 自動補滿的代號是 prefix 接數字（同伺服器 zone_fill.is_fill_id）；只看開頭的話，手畫區叫 autoFelt 也被當自動補的（#1104 r1-1）。
 // 立面圖與搜尋頁的分區圖都載這一份，共用這一把。
 function isFillId(id, prefix) { return id.startsWith(prefix) && /^[0-9]+$/.test(id.slice(prefix.length)); }
+// ①…⑳，超過 20 用「(21)」。
 function zoneNumberText(number) { return number >= 1 && number <= 20 ? String.fromCodePoint(0x245f + number) : `(${number})`; }
 
 // 材料庫那一筆是不是門、窗、地毯（分組照材料庫那邊的規則：門窗是背後是空氣的那一組，地毯是地板組裡代號含 carpet 的）；不是回 null。
