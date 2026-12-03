@@ -67,6 +67,22 @@ def nvmath_factor(a: csr_matrix[np.complex64], b: NDArray[np.complex64]) -> Sing
         sparse_system_type=advanced.DirectSolverMatrixType.SYMMETRIC))
 
 
+def trial_solve() -> None:
+    """拿一題 2×2 複數對稱系統真的跑一次顯卡分解器（plan、factorize、solve、free）；解不出有限的數就丟錯。
+    建替身 auto 選裝置時在子行程裡叫它（驅動壞掉可能整個行程當掉或卡住，不能在建模行程裡試）。"""
+    a = csr_matrix(np.array([[2.0, 1.0], [1.0, 3.0]], dtype=np.complex64))
+    b = np.asfortranarray(np.ones((2, 1), dtype=np.complex64))
+    factor = nvmath_factor(a, b)
+    try:
+        factor.plan()
+        factor.factorize()
+        solution = np.asarray(factor.solve())
+    finally:
+        factor.free()
+    if not bool(np.all(np.isfinite(solution))):
+        raise RuntimeError("顯卡分解器試解出非有限數")
+
+
 class GPUFullSolver(FullSolver):
     """沿用 FullSolver.system；每頻一次分解，全部喇叭以雙精度殘差通過才交回。"""
 

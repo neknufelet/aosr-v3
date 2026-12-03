@@ -81,6 +81,27 @@ window.LEAVE_WAIT_MS = 10000;
       top.insertBefore(fresh, more);
       top.insertBefore(why, more);
     }
+    watchGpu(top, more);
+  }
+  // 顯卡沒接上就在頂列掛一句提醒（#1591，老闆 12-03：沒用顯卡要提醒）。網頁開機時在背景查，查完之前每幾秒再問一次；
+  // 句子由伺服器給，頁面不自己判斷。一直問不到（舊服務沒有這一條）就不寫字。
+  const GPU_POLL_MS = 3000, GPU_POLL_LIMIT = 60;
+  async function watchGpu(top, more, tries = 0) {
+    let status = null;
+    try {
+      const reply = await fetch("/api/gpu-status", {cache: "no-store"});
+      if (reply.ok) status = await reply.json();
+    } catch { status = null; }
+    // 還在查、或這一次沒問到（網路斷一下、伺服器忙）都再問，總次數有上限。
+    if ((status === null || status.state === "checking") && tries < GPU_POLL_LIMIT) {
+      setTimeout(() => watchGpu(top, more, tries + 1), GPU_POLL_MS);
+      return;
+    }
+    if (!status?.warning || top.querySelector(".gpu-warn")) return;
+    const warn = Object.assign(document.createElement("span"),
+      {className: "gpu-warn", textContent: status.warning, title: status.warning});
+    warn.setAttribute("role", "alert");
+    top.insertBefore(warn, more);
   }
   // 01、02、03 是同一份方案的三步：按下去的那一刻帶上現在這一份（網址的 ?scheme=，輸入頁上是開著的那一份），
   // 不然另一頁會開最近存的別份。先接住（capture），比各頁自己的處理先改好網址。

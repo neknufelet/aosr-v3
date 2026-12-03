@@ -616,6 +616,9 @@ function showBuild(build) {
   const owner = ours ? "" : `方案「${build.scheme_id}」的建模：`;
   byId("build-state").textContent = `${owner}${build.state_text}（開建 ${when(build.created_at)}；${budget.text}）`;
   byId("build-state").className = ["failed", "not_validated", "gate_refused", "interrupted"].includes(build.state) ? "notice" : "";
+  // 完整解沒用顯卡就寫一句提醒（#1591，老闆 12-03：不然一直用處理器算也沒人發現）；句子由伺服器給。
+  byId("build-device").hidden = !build.device_warning;
+  byId("build-device").textContent = build.device_warning || "";
   const estimate = build.estimate;
   if (estimate) {
     const left = estimate.remaining_s === null ? "還推不出還要多久" : `還要${duration(estimate.remaining_s)}`;

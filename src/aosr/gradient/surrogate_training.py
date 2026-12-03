@@ -464,7 +464,9 @@ class TrainingSets:
             "version": TRAINING_VERSION if coverage is None else COVERAGE_VERSION, "patches": list(self.names),
             "axis_points": len(self.axis), "families": list(self.families),
             # 補訓練那一節不記：沒補過的訓練說明逐位照舊；補了的組各自寫在 training 裡（標籤「補訓練第 N 批」）。
-            "sampling": self.sampling.model_dump(mode="json", exclude={"extension"}),
+            # 完整解裝置那兩格（#1591）也不記：它不改抽法；這一次真的用哪個裝置記在 progress／result。
+            "sampling": self.sampling.model_dump(mode="json", exclude={
+                "extension": True, "compute": {"device": True, "gpu_min_free_mib": True}}),
             "training": [entry(item) for item in training], "holdout": [entry(item) for item in holdout]}
         if coverage is not None:
             trained = {family.id for family in coverage.families}
