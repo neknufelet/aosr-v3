@@ -16,6 +16,7 @@ let timer = null;
 let followed = null;  // 頁底最後追的是哪一份方案（頁面方案名字暫時是空的時候，停止照這一份核）
 let follows = 0;      // follow() 第幾次：只收最新那一次，舊的那次晚到不准寫進排名（主線審查第一步第 21 條）
 let applying = false; // 正在把選的那一組寫回方案（等完右欄存檔之後、到進 03 為止）：右欄這段時間不收新改動（包一複查 L-b）
+const WRITING = "寫回方案中…";  // 寫回那一段頁底那一句：去 03 沒成、放下旗子時只清這一句，別的訊息不動（Fable 複查第 1 點）
 const details = new Map();
 
 const fixed = (value, digits = 1) => (Number.isFinite(value) ? value.toFixed(digits) : "—");
@@ -239,7 +240,7 @@ async function use(event) {
   if (!row || !name || byId("use-first").getAttribute("aria-disabled") === "true") return;
   // 頁上換了方案、這一份的搜尋清單還沒回來：畫著的是上一份的結果，不准寫進這一份。
   if (job?.scheme_id !== name) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
-  note("寫回方案中…");
+  note(WRITING);
   // 右欄改的（擺法、天雲、位置）還在排隊存：等它們都存好再讀方案、套這一組，不然晚到的那一筆整份存檔把候選座標蓋回去
   // （主線審查第一步第 10 條）。等的時候又排進來的也等完；沒存成就不套。存好會重讀方案：等完再核還是同一份、同一場。
   const picked = job.job_id;
@@ -277,6 +278,12 @@ async function use(event) {
     await getJson(`/api/schemes/${encodeURIComponent(name)}`,
       {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
     leaving = true;
+    // 去 03 的導覽可能沒成（載入時按 Esc／停止、回 204）：頁面留在原地，旗子不能只靠快取還回的 pageshow 放下。等一個輪詢間隔
+    // （POLL_MS，這一頁沒有專門的離頁等待；同性質的 zone_modes.js LEAVE_WAIT_MS 不在這一頁）還在這一頁就放下、清掉那一句；
+    // 候選已經存進方案，之後右欄的改動由 current() 重讀伺服器那一份再改，不會蓋回舊座標（Fable 複查第 1 點）。
+    // 頁面進了快取，計時器跟著凍住，還回來會接著數：還回那一刻先拿掉，不准它在下一次寫回中途把旗子放下。
+    const stuck = setTimeout(() => { applying = false; if (byId("pr-note").textContent === WRITING) note(""); }, POLL_MS);
+    window.addEventListener("pageshow", () => clearTimeout(stuck), {once: true});
     location.href = `/?step=03&scheme=${encodeURIComponent(name)}`;
   } catch (error) { note(`寫不回方案：${error.message}`); } finally { if (!leaving) applying = false; }
 }

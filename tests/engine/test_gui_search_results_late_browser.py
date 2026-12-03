@@ -4,6 +4,7 @@
   不准兩筆整份存檔同時在路上（晚到的那一筆會把候選座標蓋回去）。
 - 包一複查 L-b：等完右欄存檔、寫回候選那一段，右欄又改——這一下不收、講原因，不准讀舊版的那一筆存回去蓋掉候選；
   進 03 之後這一頁被從快取還回來，右欄要照常收改動。
+- Fable 複查第 1 點：寫回之後去 03 的導覽沒成（停在原頁）——等過退路時間，右欄要改得動、「寫回方案中…」要拿掉。
 - 第 20 條：甲正在搜，頁面換讀乙、乙的搜尋清單還沒回來時按頁底「停止」——不准停到甲那一場。
 - 包一審查 M1：甲正在搜，重讀甲失敗、頁面方案名字一直是空的——按頁底「停止」要停得到甲那一場，不准永遠擋掉。
 - 包一複查 N1：甲正在搜，換讀乙、乙還在讀或讀失敗（頁面方案名字空著）——按「停止」不准退回甲、停到甲那一場。
@@ -15,12 +16,14 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import cast
 
 import pytest
 from playwright.sync_api import APIResponse, Browser, Page, Route, expect
 
+from aosr.gui.app import STATIC
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
@@ -186,6 +189,47 @@ def test_coming_back_to_the_page_from_the_cache_takes_edits_again(browser: Brows
         with page.expect_request(lambda request: request.method == "PUT"):
             page.fill("#now-front", "1.4")
             page.locator("#now-front").press("Tab")
+        assert watched.page_errors == []
+
+
+def _leave_wait_ms() -> int:
+    """寫回之後離頁沒成的退路等多久：照 search_results.js 用的那一個常數讀，考卷不另寫一個數字。"""
+    found = re.search(r"^const POLL_MS = (\d+);", (STATIC / "search_results.js").read_text(encoding="utf-8"), re.MULTILINE)
+    assert found, "search_results.js 找不到 POLL_MS"
+    return int(found.group(1))
+
+
+def test_a_trip_to_03_that_never_happens_gives_the_right_column_back(browser: Browser, tmp_path: Path) -> None:
+    """Fable 複查第 1 點：寫回候選之後去 03 的導覽沒成（這裡讓它回 204，瀏覽器留在原頁；人在 03 載入時按停止也是這樣）——
+    等過退路時間（快轉頁面的假時鐘，不真等），右欄要改得動、「寫回方案中…」那一句要拿掉，不准一直拒收。"""
+    data_dir = _data(tmp_path)
+    placed = _placed(data_dir, 0.1)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]}, "/api/search-jobs/j1/placements": _rows(),
+                                  "/api/search-jobs/j1/placements/0": {"curves": [], "reflections": {"error": "考卷沒給"}, "placed": placed}}
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank", fake_clock=True) as watched:
+        page = watched.page
+        _answer(page, url, replies, {})
+        page.route(lambda address: "step=03" in address, lambda route: route.fulfill(status=204))
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        go = page.locator("#use-first")
+        expect(go).to_have_attribute("aria-disabled", "false")
+        expect(page.locator("#now-front")).to_have_value("1")
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=NAME)
+        with page.expect_request(lambda request: "step=03" in request.url):
+            go.click()
+        assert "/search-start" in page.url
+        stored = json.loads(_scheme(data_dir).read_text(encoding="utf-8"))
+        assert stored["speakers"] == placed["speakers"]
+        # 快轉之前先確認真的卡在「寫回之後、等離頁」：旗子立著、那一句掛著。
+        expect(page.locator("#pr-note")).to_have_text("寫回方案中…")
+        assert page.evaluate("() => window.searchApplying()") is True
+        page.clock.run_for(_leave_wait_ms())
+        assert page.evaluate("() => window.searchApplying()") is False, "去 03 沒成，等過退路時間右欄還是一直拒收改動"
+        expect(page.locator("#pr-note")).not_to_have_text("寫回方案中…")
+        with page.expect_request(lambda request: request.method == "PUT"):
+            page.fill("#now-front", "1.4")
+            page.locator("#now-front").press("Tab")
+        expect(page.locator("#now-message")).not_to_have_text("正在把選的那一組寫回方案，這一下沒收")
         assert watched.page_errors == []
 
 
