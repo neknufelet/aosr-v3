@@ -268,7 +268,10 @@ function fill(row) {
   };
   for (const key of ["Lx", "Ly", "Lz"]) set(`room-${key}`, row.placed.room_m[key]);
   for (const [id, point] of Object.entries(row.placed.speakers)) for (const axis of ["x", "y", "z"]) set(`speaker-${id}-${axis}`, point[axis]);
-  for (const [id, point] of Object.entries(row.placed.receivers)) ["x", "y", "z"].forEach((axis, i) => set(`receiver-${id}-${axis}`, point[i]));
+  // 主位先填：表單改主位時周圍點跟著平移，周圍點先填會被主位再搬一次（第 1 組 2-06）；主位填好再把每個周圍點填成那一間的。
+  const primary = collect().receiver_set?.points?.find((point) => point.role === "primary")?.receiver_id;
+  const receivers = Object.entries(row.placed.receivers).sort(([a], [b]) => (b === primary) - (a === primary));
+  for (const [id, point] of receivers) ["x", "y", "z"].forEach((axis, i) => set(`receiver-${id}-${axis}`, point[i]));
 }
 
 document.addEventListener("click", (event) => {
