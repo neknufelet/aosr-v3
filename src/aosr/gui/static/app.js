@@ -799,8 +799,10 @@ async function runAutosave(leaving = false) {
       autosaveStuck = zoneDesignSaved ? "" : $("messages").textContent || "每一區的做法沒存成";
       if (autosaveStuck) {
         stuckAt = mark;
-        // 做法被擋常常是別的分頁剛開算、這一份凍結了：重讀結果清單，下一個改動就換新名字存（跟整份被拒那一條一樣，審查 #1443 複查）。
+        // 做法被擋常常是別的分頁剛開算、這一份凍結了：重讀結果清單與正在算的那幾筆，下一秒就換新名字存
+        // （算完的看結果清單、還在算的看 activeRuns，兩樣都進 autosaveMark；審查 #1443 複查）。
         try { await loadResultList(); } catch { /* 讀不到就等下一個改動再試 */ }
+        try { activeRuns = (await api("/api/runs")).running; } catch { /* 同上 */ }
         return;
       }
       autosavedAt = new Date();
