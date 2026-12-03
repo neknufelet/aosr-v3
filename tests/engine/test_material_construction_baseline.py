@@ -95,21 +95,6 @@ def artifacts(directory: Path) -> dict[str, object]:
     }
 
 
-def assert_old_fields(actual: object, expected: object) -> None:
-    """API 可加鍵；原有的每一格仍逐值相同。"""
-    if isinstance(expected, dict):
-        assert isinstance(actual, dict)
-        for key, value in expected.items():
-            assert key in actual
-            assert_old_fields(actual[key], value)
-    elif isinstance(expected, list):
-        assert isinstance(actual, list) and len(actual) == len(expected)
-        for left, right in zip(actual, expected, strict=True):
-            assert_old_fields(left, right)
-    else:
-        assert actual == expected
-
-
 def test_legacy_materials_match_pre_construction_main(tmp_path: Path) -> None:
     expected = json.loads(ANSWER.read_text(encoding="utf-8"))
     actual = artifacts(tmp_path)
@@ -118,8 +103,28 @@ def test_legacy_materials_match_pre_construction_main(tmp_path: Path) -> None:
     catalog = {entry.id for entry in library.catalog_entries()}
     assert isinstance(listing, dict) and isinstance(listing["materials"], list)
     listing["materials"] = [row for row in listing["materials"] if row["entry"]["id"] not in catalog | set(FITTED_VPR_IDS)]
-    assert_old_fields(listing, expected.pop("listing"))
+    # 舊材料條目（每一列的 entry）逐鍵逐值比對，多一鍵少一鍵都紅（#1247-h）；清單回覆的其他部分（材料表單、
+    # 種類標籤、列的版本與擺放分類、參考用途提示…）之後會一直長新格子（例：#1535 的板厚），只要求舊的每一格
+    # 都在、值不變，新格子不擋（#1523 跟 #1535 交會才紅過一次）。
+    old_listing = expected.pop("listing")
+    assert [row["entry"] for row in listing["materials"]] == [row["entry"] for row in old_listing["materials"]]
+    assert_old_fields(listing, old_listing)
     assert actual == expected
+
+
+def assert_old_fields(actual: object, expected: object) -> None:
+    """舊的每一格都在、值逐位相同；多出來的鍵不管。清單長度要一樣（列不准多也不准少）。"""
+    if isinstance(expected, dict):
+        assert isinstance(actual, dict)
+        for key, value in expected.items():
+            assert key in actual, key
+            assert_old_fields(actual[key], value)
+    elif isinstance(expected, list):
+        assert isinstance(actual, list) and len(actual) == len(expected)
+        for left, right in zip(actual, expected, strict=True):
+            assert_old_fields(left, right)
+    else:
+        assert actual == expected
 
 
 def test_fitted_vpr_library_rows_apply_as_fixed_materials(tmp_path: Path) -> None:

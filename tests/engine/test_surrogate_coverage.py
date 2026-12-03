@@ -128,7 +128,7 @@ def test_recorded_coverage_accepts_the_same_or_narrower_families(tmp_path: Path)
       "max_total_depth_m": 0.3},
      ("rock_wool_60k 的厚度範圍 [0.05, 0.2] 超出訓練過的 [0.05, 0.1]", "總深度上限 0.3 m 比訓練過的 0.15 m 大")),
     ({"cavity": {"adjustable": True, "range_m": [0.0, 0.12], "initial_m": 0.04}},
-     ("rock_wool_60k 的空腔範圍 [0.0, 0.12] 超出訓練過的 [0.0, 0.1]",)),
+     ("rock_wool_60k 的空腔範圍 [0.001, 0.12] 超出訓練過的 [0.001, 0.1]",)),
 ])
 def test_recorded_coverage_names_what_went_outside(tmp_path: Path, changes: dict[str, object],
                                                    words: tuple[str, ...]) -> None:
@@ -315,10 +315,10 @@ def test_a_fixed_surface_construction_outside_the_trained_ranges_is_refused(tmp_
     for preset, refused in (("glass_wool_48k_50mm", None), ("glass_wool_48k_50mm_gap100", "空腔"), ("glass_wool_48k_100mm", "棉")):
         reachable = reachable_families(narrow, [], {}, (preset,))
         if refused is None:
-            check_covers(training, materials, reachable=reachable, fixed_presets=(preset,))
+            check_covers(training, materials, reachable=reachable, fixed_surfaces={ZONE: preset})
             continue
         with pytest.raises(SurrogateNotTrainedOn, match=f"固定面的構造 {preset}.*{refused}"):
-            check_covers(training, materials, reachable=reachable, fixed_presets=(preset,))
+            check_covers(training, materials, reachable=reachable, fixed_surfaces={ZONE: preset})
 
 
 def test_a_fixed_surface_construction_outside_the_trained_box_is_refused(tmp_path: Path) -> None:
@@ -333,7 +333,7 @@ def test_a_fixed_surface_construction_outside_the_trained_box_is_refused(tmp_pat
         materials = _materials(settings=narrow)
         training = trained_on(tmp_path / f"{preset}.npz", materials)
         with pytest.raises(SurrogateNotTrainedOn, match=f"固定面的構造 {preset}.*{refused}"):
-            check_covers(training, materials, reachable=reachable_families(narrow, [], {}, (preset,)), fixed_presets=(preset,))
+            check_covers(training, materials, reachable=reachable_families(narrow, [], {}, (preset,)), fixed_surfaces={ZONE: preset})
 
 
 def test_a_v2_note_without_its_coverage_section_is_refused(tmp_path: Path) -> None:

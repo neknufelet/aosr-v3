@@ -33,7 +33,8 @@ function checkPartWords(name, verdict) {
   const part = CHECK_PARTS[name];
   return verdict.state === "problem" ? part.problem(verdict) : part.error;
 }
-let checkFocusLost = "";  // 檢查中把字收掉那一下，焦點本來在哪一顆（check-plan／check-limits）
+let checkFocusLost = "";  // 重查收起按鈕時，焦點原在平面圖或限制按鈕。
+document.addEventListener("focusin", () => { checkFocusLost = ""; });  // 焦點進了別處就取消恢復，即使後來又落回頁面本身。
 function renderCheckState() {
   const box = document.getElementById("check-state");
   if (!box) return;
@@ -43,14 +44,19 @@ function renderCheckState() {
   const bad = Object.entries(verdicts).filter(([, verdict]) => !["ok", "pending"].includes(verdict.state));
   const show = (kind, parts, sig) => {
     box.dataset.kind = kind;
+    const lostVerdict = verdicts[checkFocusLost];
+    if (!lostVerdict || lostVerdict.state === "ok") checkFocusLost = "";
     if (box.dataset.sig === sig) return;  // 字一樣不重建：焦點停在那一顆上的人按 Enter 還按得到（審查 #1459 第 5 條）
-    const focused = box.contains(document.activeElement) ? document.activeElement.id : "";
+    const active = document.activeElement;
+    const focused = box.contains(active) ? active.id : "";
+    const part = focused.slice("check-".length);
+    const restore = checkFocusLost && (active === document.body || !active) ? `check-${checkFocusLost}` : "";
+    // 每顆鈕各自等自己的判決：只要它還在重查，另一半換字也繼續等。
+    if (verdicts[part]?.state === "pending") checkFocusLost = part;
+    else if (lostVerdict?.state !== "pending") checkFocusLost = "";
     box.dataset.sig = sig;
     box.replaceChildren(...parts);
-    // 焦點在那一顆字上時又檢查一次（中間「檢查中」那一下字收掉、焦點掉回頁面本身）：結果回來同一顆還在，就放回去。
-    if (kind === "pending") { if (focused) checkFocusLost = focused; return; }
-    const want = focused || (document.activeElement === document.body || document.activeElement === null ? checkFocusLost : "");
-    checkFocusLost = "";
+    const want = focused || restore;
     if (want) document.getElementById(want)?.focus({preventScroll: true});
   };
   if (!bad.length) {

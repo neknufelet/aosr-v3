@@ -28,8 +28,8 @@ from tests.engine.test_gui_zone_elevation_browser import _write
 from tests.engine._input_step import in_step, show_step
 
 # 平面圖只有一條問題：底列那一行就是那一條原因加「 ▸」，不帶「（共 N 條）」（#1264 IA01c 第三刀）。
-# 限制那一句（「N 條超過限制」）與「平面圖沒檢查成」不算（審查 #1459 第 7 條）。
-ONE_PLAN_PROBLEM = re.compile(r"^(?!.*（共 )(?!平面圖沒檢查成 ▸$)(?!\d+ 條超過限制 ▸$)[^；]+ ▸$")
+# 限制超限、限制沒檢查成、平面圖沒檢查成，都不是平面圖的欄位問題（審查 #1459 第 7 條）。
+ONE_PLAN_PROBLEM = re.compile(r"^(?!.*（共 )(?!平面圖沒檢查成 ▸$)(?!限制沒檢查成 ▸$)(?!\d+ 條超過限制 ▸$)[^；]+ ▸$")
 SETTLED = "!inputBusy && document.getElementById('check-state').dataset.kind !== 'pending'"
 
 
@@ -118,6 +118,78 @@ def test_a_wall_form_edit_back_under_the_depth_limit_clears_the_red(tmp_path: Pa
         _quiet_but_refused(watched)
 
 
+@pytest.mark.parametrize("move_focus", [False, True], ids=["restore", "moved-away"])
+def test_limits_recheck_while_the_plan_is_red_respects_keyboard_focus(
+    tmp_path: Path, browser: Browser, move_focus: bool,
+) -> None:
+    """限制鈕重查收起來時平面圖仍紅；焦點留在原地才放回限制鈕，按確認鍵可直達紅區。"""
+    _ceiling_room(tmp_path, 0.26)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _opened(page)
+        no_autosave(page)
+        _commit(page, "#speaker-left-x", "20")
+        plan = page.locator("#check-plan")
+        expect(plan).to_contain_text("座標超出房間")
+        page.wait_for_function("zoneLimitsFresh()")
+        front = in_step(page, "#elevation-wall-x0")
+        front.click()
+        limits = page.locator("#check-limits")
+        expect(limits).to_have_text("1 條超過限制 ▸")
+        ceiling = page.locator("#elevation-wall-ceiling")
+        expect(ceiling).to_have_attribute("aria-pressed", "false")
+        limits.focus()
+        held = _hold(page, "**/api/zone-limits")
+        page.evaluate("() => { refreshZoneLimits(); }")
+        _seen(page, held, "限制重查")
+        expect(limits).to_have_count(0)
+        expect(plan).to_be_visible()
+        expect(page.locator("#check-state")).to_have_attribute("data-kind", "problem")
+        if move_focus:
+            front.focus()
+            expect(front).to_be_focused()
+            front.blur()
+        expect(page.locator("body")).to_be_focused()
+        _let_go(page, "**/api/zone-limits", held)
+        expect(limits).to_have_text("1 條超過限制 ▸")
+        if move_focus:
+            expect(page.locator("body")).to_be_focused()
+        else:
+            expect(limits).to_be_focused()
+            page.keyboard.press("Enter")
+            expect(ceiling).to_have_attribute("aria-pressed", "true")
+        _quiet_but_refused(watched)
+
+
+def test_a_passing_limits_recheck_forgets_the_old_focus_before_another_failure(tmp_path: Path, browser: Browser) -> None:
+    """焦點所在的限制鈕重查後通過；之後又超限，焦點留在頁面本身。"""
+    _ceiling_room(tmp_path, 0.26)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _opened(page)
+        no_autosave(page)
+        _ceiling_form(page)
+        limits, check = page.locator("#check-limits"), page.locator("#check-state")
+        expect(limits).to_have_text("1 條超過限制 ▸")
+        limits.focus()
+        held = _hold(page, "**/api/zone-limits")
+        thickness = page.locator("#layer-ceiling-0-thickness_m")
+        set_thickness = "(field, value) => { field.value = value; delete field.dataset.originalValue; }"
+        thickness.evaluate(set_thickness, "0.12")
+        page.evaluate("() => { refreshZoneLimits(); }")
+        _seen(page, held, "改薄後的限制重查")
+        expect(check).to_have_attribute("data-kind", "pending")
+        expect(page.locator("body")).to_be_focused()
+        _let_go(page, "**/api/zone-limits", held)
+        expect(check).to_have_attribute("data-kind", "ok")
+        expect(limits).to_have_count(0)
+        thickness.evaluate(set_thickness, "0.26")
+        page.evaluate("() => { refreshZoneLimits(); }")
+        expect(limits).to_have_text("1 條超過限制 ▸")
+        expect(page.locator("body")).to_be_focused()
+        _quiet_but_refused(watched)
+
+
 def test_two_size_edits_whose_resizes_finish_out_of_order_never_leave_the_top_bar_checking(tmp_path: Path,
                                                                                          browser: Browser) -> None:
     """發現 2：切過區的房間先改長、再改寬，兩次分區縮放倒著回來（後改的先回）：所有請求都結束之後，頂條是最新那一次的結果，
@@ -164,6 +236,10 @@ def _perforated(page: Page) -> None:
     page.wait_for_function(SETTLED)
 
 
+def test_one_plan_problem_pattern_rejects_the_limits_service_error() -> None:
+    assert ONE_PLAN_PROBLEM.fullmatch("限制沒檢查成 ▸") is None
+
+
 def test_wall_form_dropdowns_text_boxes_and_measured_rows_check_but_an_unapplied_draft_does_not(tmp_path: Path,
                                                                                               browser: Browser) -> None:
     """發現 3：牆面表單裡改到方案的都自己檢查一次——孔排法下拉、實測表出處文字格、「增加一列」「刪除這列」；
@@ -180,6 +256,9 @@ def test_wall_form_dropdowns_text_boxes_and_measured_rows_check_but_an_unapplied
         hole.select_option("")
         page.wait_for_function(SETTLED)
         assert plans == ["POST"], plans
+        plan = page.locator("#check-plan")
+        expect(plan).to_be_visible()
+        expect(plan).to_contain_text("孔排法")
         expect(check).to_have_text(ONE_PLAN_PROBLEM)
         hole.select_option(restore)
         page.wait_for_function(SETTLED)

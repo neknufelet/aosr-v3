@@ -353,13 +353,15 @@ def _zone_bounds(room: Room, wall: str, entry: Mapping[str, object]) -> Bounds |
     return None if u is None or v is None else (u, v)
 
 
-def picked_entry(material: SurfaceMaterial, targets: DepthTargets) -> str | None:
-    """固定阻抗與實測表照物理內容認材料庫代號。裸構造另跟原方案同位置比較。"""
+def picked_entry(material: SurfaceMaterial | float, targets: DepthTargets) -> str | None:
+    """固定阻抗與實測表照物理內容認材料庫代號。裸構造另跟原方案同位置比較。六面整面固定阻抗存成六個數的那一面是浮點，
+    跟同值的固定阻抗同一筆（不在這裡另建固定阻抗：材料只有一個出生地，``test_material_flow``）。"""
     if isinstance(material, (MountedOnWall, Assembly)):
         return None
     for identifier, entry in targets.fixed.items():
         physics = entry.to_physics() if isinstance(entry, MeasuredTable) else entry
-        if physics == material:
+        if physics == material or (isinstance(material, float) and isinstance(physics, ConstantImpedance)
+                                   and physics.impedance_pa_s_m == material):
             return identifier
     return None
 
@@ -394,8 +396,9 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
     """固定區照已判的裸構造身分給深度與原因；其他直接取代牆面的材料有上限時才查。"""
     if mode != "fixed":
         return []
-    # 有上限的裸構造也要能查材料庫；讀取失敗由 required 記進拒收理由。
-    if cap is not None and isinstance(material, (Assembly, ConstantImpedance, MeasuredImpedance)):
+    # 有上限的裸構造也要能查材料庫；讀取失敗由 required 記進拒收理由。六面都整面固定阻抗的方案存成六個數（浮點），
+    # 跟草稿那一份（逐區的固定阻抗）同一條認材料庫（Astra 補審第十批 #1123 r1-3：修前存好的那一份只給提醒、開跑照放）。
+    if cap is not None and isinstance(material, (Assembly, ConstantImpedance, MeasuredImpedance, float)):
         loaded = targets()
         if loaded is not None and (picked := picked_entry(material, loaded)) is not None:
             return _picked_problems(picked, cap, loaded)
@@ -728,10 +731,11 @@ class _ZoneCatalog:
                      material: ComparisonMaterial, setting: ZoneDesign | None,
                      lines: list[Problem]) -> ConstructionPick | None:
         recorded = setting.picked_entry if setting else None
-        if isinstance(material, (MeasuredImpedance, ConstantImpedance)) and recorded is None and self.original_id:
+        if isinstance(material, (MeasuredImpedance, ConstantImpedance, float)) and recorded is None and self.original_id:
             # 實測表與固定阻抗正常選上去不記選料代號：材料庫那一筆刪掉之後就認不出是選上去的。指了原方案、比得出跟原牆
             # 不同，就是換過的，照方案裡存的量深度（Astra 補審 #1285 第 2 條；固定阻抗是再審 #1472 r1-2：修前降成提醒，
-            # 超深的方案放行；固定阻抗看不出厚度，照「看不出多深」擋）。
+            # 超深的方案放行；固定阻抗看不出厚度，照「看不出多深」擋）。六面整面固定阻抗存成六個數（浮點）也一樣
+            # （補審第十批 #1123 r1-3 審查補：修前存好的那一份走提醒、開跑照放）。
             comparison = different_from_original(self.original, room, wall, key, _zone_bounds(room, wall, entry), material)
             return ConstructionPick(None, comparison) if comparison.state == "picked" else None
         if not isinstance(material, Assembly) and recorded is None:
