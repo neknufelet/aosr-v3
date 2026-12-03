@@ -289,7 +289,10 @@ def test_layered_face_values_never_pass_the_cap(kind: str) -> None:
     """上限 0.15、不調的層 0.05：修前頂照共用比法推成 0.10000000000000002（主線 0.09999999999999999），投影、取規格切空腔與
     重調盒界都切到這個頂，產生的總深 0.15000000000000002 超過上限。修後頂照主線嚴格算，切出來的空腔（高於空腔下界）總深用
     純加法比不超過 0.15（這裡刻意不用 exceeds_depth_cap：那一條放過一格，修前也會綠）。空腔放在下界的那一組是「合法規格＋
-    下界」本來的十進位數（棉 0.1＋空腔 0＋不調的層 0.05 得 0.15000000000000002），不是切出來的，照共用比法收、判可行。"""
+    下界」本來的十進位數（棉 0.1＋空腔 0＋不調的層 0.05 得 0.15000000000000002），不是切出來的，照共用比法收、判可行
+    （協調方定案：規格本身的值剛好等於上限、一格尾數內就收；切出來的值照主線嚴格切，不准產生超上限的值）。
+    舊家族那一格另外點名：從棉 0.1 取規格，棉照樣是 0.1（不被退回 0.05，主線拿扣過的頂嚴格比會退）、空腔就是下界 0
+    （修前切到頂得 1.3877787807814457e-17，是切出來的、總深 0.15000000000000002）、可行。"""
     designs = _layered_designs(kind, 0.15, 0.05)
     design = designs[0]
     lower, upper = search.design_bounds(designs)
@@ -305,6 +308,13 @@ def test_layered_face_values_never_pass_the_cap(kind: str) -> None:
         widest = snapped.copy()
         widest[1] = search.retune_bounds(snapped, designs)[1][1]
         assert widest[1] == lower[1] or _stack(widest, design, 0.05) <= 0.15, (thickness, widest.tolist())
+    if kind == "wool":
+        theta = upper.copy()
+        theta[0] = 0.1
+        at_floor = search.snap_to_specs(theta, designs).theta
+        assert at_floor.tolist() == [0.1, float(lower[1])], at_floor.tolist()
+        assert _stack(at_floor, design, 0.05) == math.nextafter(0.15, math.inf)
+        assert search.is_feasible(at_floor, designs)
 
 
 @pytest.mark.parametrize("kind", LAYERED_KINDS)
