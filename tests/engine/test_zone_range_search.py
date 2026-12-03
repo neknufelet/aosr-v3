@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -684,15 +685,17 @@ def test_zone_range_search_plan_without_ranges_has_no_ranges_anywhere() -> None:
 
 @pytest.mark.parametrize("listed", [True, False], ids=["allowed-list", "no-list"])
 def test_zone_range_search_zone_page_red_and_engine_refuse_the_same_depth_case(listed: bool) -> None:
-    """抓兩邊判法分家：左牆 s 的 48K 收窄到棉 0.1～0.2、空腔 0.05 起，最淺 0.1＋0.05；上限 0.15 照搜尋那一把的浮點放不下、
-    0.16 放得下。分區頁標紅（點名哪一種材料）與命令列開跑核可選目標（``check_depth_targets``，點名面與材料）在同一個邊上
-    一起紅、一起不紅；有准用清單與沒有清單（可選的是全部家族）都一樣。"""
+    """抓兩邊判法分家：左牆 s 的 48K 收窄到棉 0.1～0.2、空腔 0.05 起，最淺 0.1＋0.05。分區頁標紅（點名哪一種材料）與命令列
+    開跑核可選目標（``check_depth_targets``，點名面與材料）在同一個邊上一起紅、一起不紅；有准用清單與沒有清單（可選的是全部家族）
+    都一樣。邊照搜尋那一把共用比法（``exceeds_depth_cap``，#1202-1：只放過上限往上的下一個浮點數）：0.1+0.05 得
+    0.15000000000000002，恰是 0.15 往上那一格，上限 0.15 收（舊期望「0.15 紅」是搜尋還嚴格比時的邊）；0.14 明顯放不下、紅；
+    控制組上限 0.15 往下一個浮點數（最淺排法多兩格浮點，共用比法還一定要拒的最小那一格）紅。"""
     from tests.engine.test_zone_range import _limits, _red
 
     given = ZoneRange(porous_m=(0.1, 0.2), cavity_m=(0.05, 0.2))
     zone: Record = {"ranges": {WOOL: given.model_dump(mode="json")}, **({"allowed": [WOOL, "none"]} if listed else {})}
     allowed = {"y0": (WOOL, "none")} if listed else {}
-    for cap, red in ((0.15, True), (0.16, False)):
+    for cap, red in ((0.15, False), (0.14, True), (math.nextafter(0.15, 0.0), True)):
         page = _red(_limits(_ranged({"y0@s": {**zone, "max_depth_m": cap}})), "y0", "s")
         try:
             faces.check_depth_targets([("y0", None)], SETTINGS, fixed_surfaces={}, max_depths={"y0": cap},
@@ -710,7 +713,7 @@ def test_zone_range_search_zone_page_red_and_engine_refuse_the_same_depth_case(l
 
 # ---- 第三階段頁另填的上限：收窄後放不下，網頁先擋（修補 2，審查第 1 條） ----
 
-REQUEST_WORDS = ("天花「c」：48K 玻璃棉（可調厚度與空腔）：不可用——深度上限 15 cm（這一跑另填的上限）比這一組最淺排法 15 cm 還淺"
+REQUEST_WORDS = ("天花「c」：48K 玻璃棉（可調厚度與空腔）：不可用——深度上限 14 cm（這一跑另填的上限）比這一組最淺排法 15 cm 還淺"
                  "（個案上限擋住）；這是照這一區的可調範圍收窄後的最淺排法（最薄棉加空腔下界），請調小範圍的下限或放寬上限")
 
 
@@ -718,12 +721,14 @@ REQUEST_WORDS = ("天花「c」：48K 玻璃棉（可調厚度與空腔）：不
 def test_zone_range_search_request_cap_too_shallow_for_the_range_is_refused_by_the_page_and_the_engine(case: str) -> None:
     """抓第三階段頁另填的上限（``GradientRequest.max_depths``，分區頁看不到）收窄後放不下時網頁照收、背景才被引擎擋：
     天花 c 寫 48K 範圍棉 0.1～0.2、空腔 0.05 起（最淺 0.1＋0.05）。A 從 48K 起跑（範圍寫在起跑那一族）；B 准用 24K、48K，
-    從 24K 起跑（範圍寫在准用的另一族）。這一跑另填天花 c 上限 0.15 照搜尋那一把的浮點放不下、0.16 放得下：網頁開跑計畫
-    與命令列開跑核可選目標（``check_depth_targets``）在同一個邊上一起拒收、一起照收；網頁那一句同分區頁、寫死。"""
+    從 24K 起跑（範圍寫在准用的另一族）。網頁開跑計畫與命令列開跑核可選目標（``check_depth_targets``）在同一個邊上一起拒收、
+    一起照收；網頁那一句同分區頁、0.14 那一格寫死。邊照搜尋那一把共用比法（``exceeds_depth_cap``，#1202-1）：這一跑另填天花 c
+    上限 0.15 收（0.1+0.05 只多一格浮點；舊期望「0.15 拒」是搜尋還嚴格比時的邊）、0.14 明顯放不下拒、控制組 0.15 往下一個浮點數
+    （多兩格）拒。"""
     given = ZoneRange(porous_m=(0.1, 0.2), cavity_m=(0.05, 0.2))
     allowed = (WOOL, "none") if case == "start-family" else (WOOL24, WOOL, "none")
     document = _ranged({"ceiling@c": {"allowed": list(allowed), "ranges": {WOOL: given.model_dump(mode="json")}}})
-    for cap, red in ((0.15, True), (0.16, False)):
+    for cap, red in ((0.15, False), (0.14, True), (math.nextafter(0.15, 0.0), True)):
         request = GradientRequest(max_steps=5, max_depths={"ceiling": {"c": cap}}, family=None if case == "start-family" else WOOL24)
         try:
             plan = plan_search(control_scheme(), DesignSettings.model_validate(document), request, SETTINGS)
@@ -743,7 +748,9 @@ def test_zone_range_search_request_cap_too_shallow_for_the_range_is_refused_by_t
             engine = None
         assert (page is not None) is red and (engine is not None) is red, (cap, page, engine)
         if red:
-            assert page == REQUEST_WORDS
+            if cap == 0.14:
+                assert page == REQUEST_WORDS
+            assert page is not None and page.startswith("天花「c」：48K 玻璃棉") and "收窄" in page
             assert engine is not None and engine.startswith("面 ceiling 照這一面的可調範圍收窄後：") and WOOL in engine
 
 
