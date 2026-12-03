@@ -58,13 +58,24 @@ def _delete_entries(entries: list[Path], marker: Path, label: str, *, fresh_mark
         if not deleted and fresh_mark is not None and _present(marker):
             try:
                 fresh_mark.unlink()
+                _sync_folder(fresh_mark.parent)
             except OSError:
-                pass  # 標記拿不掉：照舊當刪到一半，只准再刪；原本的錯照丟。
+                pass  # 標記拿不掉（或拿掉了沒逼進磁碟）：照舊當刪到一半，只准再刪；原本的錯照丟。
         base = marker.parent if marker.name == "manifest.json" else marker.parent.parent
         removed = "、".join(str(path.relative_to(base)) for path in deleted) or "無"
         remaining = [str(path.relative_to(base)) for path in [*entries, marker] if _present(path)]
         raise OSError(f"刪除未完成：已刪 {len(deleted)} 項，還剩 {len(remaining)} 項；"
                       f"已刪：{removed}；未刪：{'、'.join(remaining) or marker.name}。{label}還列在封存區，可以再刪；請助理檢查") from exc
+
+
+def _sync_folder(folder: Path) -> None:
+    """拿掉這一次建的刪除標記後，它所在的資料夾 fsync（逼進磁碟）一次：不然當機重開後標記可能又出現，
+    沒刪過的那一列被當成刪到一半、擋住搬回（包二複查 L4）。寫法同 :func:`_sync`。"""
+    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
 
 
 def _sync(path: Path) -> None:
@@ -92,6 +103,10 @@ def _mark_deleting(deleting: Path) -> Path | None:
     except OSError:
         if fresh:
             deleting.unlink(missing_ok=True)
+            try:
+                _sync_folder(deleting.parent)
+            except OSError:
+                pass  # 資料夾也逼不進磁碟：不蓋掉原本 fsync 失敗的那個錯（包二複查 L4）。
         raise
     return deleting if fresh else None
 

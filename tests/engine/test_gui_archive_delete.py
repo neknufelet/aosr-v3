@@ -839,9 +839,10 @@ def test_a_retry_that_removes_nothing_keeps_an_earlier_half_delete_marker(
         assert client.post(f"/api/archive/packages/{folder.name}/restore", json={}).status_code == 409
 
 
-def _sync_events(client: TestClient, url: str, marker: Path, members: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """按 url 永久刪除，記下每一次 fsync 對的是哪一個（刪除標記、它的資料夾、別的）與每一次刪成員（members 底下、
-    刪除標記資料夾以外的檔）的先後；刪除要成功。"""
+def _sync_events(client: TestClient, url: str, marker: Path, members: Path, monkeypatch: pytest.MonkeyPatch, *,
+                 status: int = 200, fail_marker_sync: bool = False) -> list[str]:
+    """按 url 永久刪除，記下每一次 fsync 對的是哪一個（刪除標記、它的資料夾、別的）、每一次刪成員（members 底下、
+    刪除標記資料夾以外的檔）與拿掉刪除標記的先後；刪除端點要回 status。fail_marker_sync：刪除標記檔自己那一次 fsync 丟錯。"""
     events: list[str] = []
     fsync, unlink = os.fsync, Path.unlink
 
@@ -850,10 +851,14 @@ def _sync_events(client: TestClient, url: str, marker: Path, members: Path, monk
         named = [name for name, path in (("marker", marker), ("folder", marker.parent))
                  if path.exists() and os.path.samestat(opened, path.stat())]
         events.append(f"fsync:{named[0] if named else 'other'}")
+        if fail_marker_sync and named[:1] == ["marker"]:
+            raise OSError(errno.EIO, "逼不進磁碟")
         fsync(handle)
 
     def record_unlink(path: Path, missing_ok: bool = False) -> None:
-        if path.is_relative_to(members) and not path.is_relative_to(marker.parent):
+        if path == marker:
+            events.append("unlink:marker")
+        elif path.is_relative_to(members) and not path.is_relative_to(marker.parent):
             events.append("unlink:member")
         unlink(path, missing_ok=missing_ok)
 
@@ -861,7 +866,7 @@ def _sync_events(client: TestClient, url: str, marker: Path, members: Path, monk
         patch.setattr(os, "fsync", record_sync)
         patch.setattr(Path, "unlink", record_unlink)
         response = client.post(url, json={})
-    assert response.status_code == 200, response.text
+    assert response.status_code == status, response.text
     return events
 
 
@@ -936,3 +941,45 @@ def test_a_legacy_retry_that_removes_nothing_keeps_an_earlier_half_delete_marker
         row = next(row for row in client.get("/api/archive").json()["results"] if row["run_id"] == run_id)
         assert row["restore_available"] is False and "刪到一半" in row["status_text"]
         assert client.post(f"/api/archive/{run_id}/restore", json={}).status_code == 409
+
+
+def _target(client: TestClient, root: Path, result: SchemeResult, legacy: bool) -> tuple[Path, str, Path]:
+    """封存包或舊單筆各建一份：回傳刪除標記、永久刪除的網址、成員所在。"""
+    if legacy:
+        _bundle(root / "archive", result, "a" * 32)
+        return root / "archive" / "deleting" / ("a" * 32), f"/api/archive/{'a' * 32}/delete", root / "archive"
+    folder = _package(client, root, result)
+    return root / "archive" / "deleting" / folder.name, f"/api/archive/packages/{folder.name}/delete", folder
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_delete_marker_taken_back_after_nothing_was_removed_has_its_folder_synced(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch, legacy: bool) -> None:
+    """包二複查 L4：一項都沒刪掉、拿掉這一次建的刪除標記之後，deleting 資料夾要再 fsync 一次（修前沒有：當機重開後標記
+    可能又出現，沒刪過的那一列被當成刪到一半、擋住搬回）。只看拿掉標記之後的紀錄：建標記時那一次資料夾 fsync 不算。"""
+    with _client(tmp_path, (sys.executable,)) as client:
+        marker, url, members = _target(client, tmp_path, pair[0], legacy)
+        _nothing_removed(monkeypatch)
+        events = _sync_events(client, url, marker, members, monkeypatch, status=500)
+    assert not marker.exists()
+    assert "fsync:folder" in events[events.index("unlink:marker") + 1:], events
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_delete_marker_that_cannot_be_synced_is_taken_back_before_anything_is_deleted(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch, legacy: bool) -> None:
+    """包二審查 低多做的那一條（複查 L4 補考卷）：刪除標記建好、它自己那一次 fsync 失敗——一個成員都不刪，這一次建的標記拿掉、
+    資料夾再 fsync 一次，那一列照樣搬得回（標記留著的話：顯示刪到一半、搬回 409）。"""
+    with _client(tmp_path, (sys.executable,)) as client:
+        marker, url, members = _target(client, tmp_path, pair[0], legacy)
+        before = _tree(tmp_path)
+        events = _sync_events(client, url, marker, members, monkeypatch, status=500, fail_marker_sync=True)
+        assert "unlink:member" not in events, events
+        assert not marker.exists()
+        assert _tree(tmp_path) == before
+        assert "fsync:folder" in events[events.index("unlink:marker") + 1:], events
+        listing = client.get("/api/archive").json()
+        row = next(row for row in listing["results" if legacy else "packages"] if marker.name in (row.get("run_id"), row.get("package_id")))
+        assert row["restore_available"] is True
+        restore = f"/api/archive/{marker.name}/restore" if legacy else f"/api/archive/packages/{marker.name}/restore"
+        assert client.post(restore, json={}).status_code == 200
