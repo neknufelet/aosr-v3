@@ -58,9 +58,9 @@ def _negative_first(page: Page, fields: tuple[str, ...], first: str, later: str)
         box.press("Tab")
     _wait(page, lambda: bool(held and _of(replied, first)), f"扣住的{later}與先回的{first}")
     _handled(page, first, _of(replied, first))
-    page.unroute(f"**/api/{later}")
-    for route in held:
+    for route in held:  # 先放行、再解除攔截（#1307，主線 tests/test_browser_release_before_unroute.py）
         route.continue_()
+    page.unroute(f"**/api/{later}")
     _wait(page, lambda: len(_of(replied, later)) >= len(held), f"放行的{later}全部回來")
     # 只認最後送出那一個的回覆（送的是填完每一格的那一份）：前面那幾個是過期的，頁面不照它寫。
     last = held[-1].request.post_data
