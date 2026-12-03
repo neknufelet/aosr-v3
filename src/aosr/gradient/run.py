@@ -352,7 +352,12 @@ def file_sha256(path: Path) -> str:
 
 def manifest_sha256(npz_path: Path) -> str:
     """替身 manifest 記的整份摘要（manifest 自己核過才可信；呼叫端先過 :func:`load_validated_reduced`）。"""
-    document = json.loads(manifest_path(npz_path).read_text(encoding="utf-8"))
+    return manifest_sha256_of(manifest_path(npz_path).read_bytes())
+
+
+def manifest_sha256_of(content: bytes) -> str:
+    """:func:`manifest_sha256` 的那一格，從已經讀好的 manifest 位元組取（開跑開頭只讀一次格子時用）。"""
+    document = json.loads(content.decode("utf-8"))
     if not isinstance(document, dict) or not isinstance(document.get("manifest_sha256"), str):
         raise ValueError("替身 manifest 沒有整份摘要")
     return str(document["manifest_sha256"])

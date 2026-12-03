@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -300,11 +300,11 @@ def plan_reachable(plan: SearchPlan, settings: MaterialGradientSettings) -> froz
 
 
 def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[FixedTarget, ...],
-                 reachable: frozenset[str], fixed_presets: tuple[str, ...] = ()) -> str | None:
+                 reachable: frozenset[str], fixed_surfaces: Mapping[str, str] | None = None) -> str | None:
     """這一場走得到的家族（``reachable``）或固定材料候選超出替身訓練過的就回拒收原因（跟命令列開跑同一支 ``check_covers``；
     網頁先講，不等背景開跑才失敗）。"""
     try:
-        check_covers(surrogate.parent / TRAINING_FILE, materials, fixed, reachable=reachable, fixed_presets=fixed_presets)
+        check_covers(surrogate.parent / TRAINING_FILE, materials, fixed, reachable=reachable, fixed_surfaces=fixed_surfaces)
     except SurrogateNotTrainedOn as error:
         return str(error)
     return None
@@ -657,7 +657,7 @@ class GradientJobs:
         missing = missing_parts(path)
         fixed = plan_fixed(plan, materials, entries)
         refused = None if missing else (_not_trained(path, materials, fixed, plan_reachable(plan, materials.settings),
-                                                              tuple(plan.fixed_surfaces.values()))
+                                                              plan.fixed_surfaces)
                                         or _unchecked(path, plan, scheme, fixed))
         with self.lock:
             busy = self.active_job()
@@ -675,7 +675,7 @@ class GradientJobs:
                 "fixed_depths": fixed_depths(plan, scheme, design, targets),
                 # 開跑之前先講結果頁會把哪些區當成沒動（#1128）：要指原方案就在跑幾個小時之前指。
                 "baseline_warning": baseline_warning(scheme, design, rigid=request.mount == MOUNT_RIGID,
-                                                     library=(*builtin_entries(), *entries)),
+                                                     library=(*builtin_entries(), *entries), planned=plan.allowed),
                 # 原本的房間指了哪一份（挑材料頁左欄那一行；沒指是 None）。
                 "original_scheme_id": design.original_scheme_id if design is not None else None,
                 # 房間圖（跟「這間房貼什麼」同一套號碼，取代代號表；老闆 11-29）。
@@ -703,7 +703,7 @@ class GradientJobs:
         surrogate = self._surrogate(scheme)
         fixed = plan_fixed(plan, materials, entries)
         refused = (_not_trained(surrogate, materials, fixed, plan_reachable(plan, materials.settings),
-                                  tuple(plan.fixed_surfaces.values()))
+                                  plan.fixed_surfaces)
                    or _unchecked(surrogate, plan, scheme, fixed))
         if refused is not None:
             raise NeedsSurrogate(refused, surrogate.parent)

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import uvicorn
+from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
@@ -117,7 +118,9 @@ def test_example_template_reads_only_registered_names(tmp_path: Path) -> None:
 
 def test_page_example_is_centred_copy_of_reference_room(tmp_path: Path) -> None:
     """#1276：開頁範例兩支喇叭的中線與主位在房間正中；跟考卷用的原檔只差 y 那幾格與名字。"""
-    original = json.loads((repo_root() / "blueprint" / "scheme_reference_room.json").read_text(encoding="utf-8"))
+    blueprint = repo_root() / "blueprint"
+    expected = json.loads((blueprint / "scheme_reference_room.json").read_text(encoding="utf-8"), parse_float=Decimal)
+    centred = json.loads((blueprint / TEMPLATES["reference"]).read_text(encoding="utf-8"), parse_float=Decimal)
     with _app(tmp_path) as client:
         page = client.get("/api/example").json()["scheme"]
     centre = page["scene"]["room_m"]["Ly"] / 2
@@ -129,26 +132,16 @@ def test_page_example_is_centred_copy_of_reference_room(tmp_path: Path) -> None:
     axis = symmetry_axis(Scheme.model_validate(page))
     assert not isinstance(axis, str), axis
     assert axis.centred
-    shift = centre - (original["speakers"]["left"]["y"] + original["speakers"]["right"]["y"]) / 2
-    expected = json.loads(json.dumps(original))
+    speakers = expected["speakers"]
+    shift = (expected["scene"]["room_m"]["Ly"] - speakers["left"]["y"] - speakers["right"]["y"]) / Decimal(2)
     expected["scheme_id"] = "reference-room-centred"
-    for speaker in expected["speakers"].values():
-        speaker["y"] += shift
-    for point in expected["receiver_set"]["points"]:
-        point["position_m"][1] += shift
-    shifted = Scheme.model_validate(expected).model_dump(mode="json")
-    assert _rounded(page) == _rounded(shifted)
-
-
-def _rounded(value: object) -> object:
-    """小數捨到第 9 位再比：y 加位移有二進位尾差，其他每一格要一字不差。"""
-    if isinstance(value, dict):
-        return {key: _rounded(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_rounded(item) for item in value]
-    if isinstance(value, float):
-        return round(value, 9)
-    return value
+    for name in ("left", "right"):
+        speakers[name]["y"] += shift
+    positions = {point["receiver_id"]: point["position_m"] for point in expected["receiver_set"]["points"]}
+    for name in ("main", "front", "back", "left", "right", "up", "down"):
+        positions[name][1] += shift
+    assert centred == expected
+    assert page == Scheme.model_validate(centred).model_dump(mode="json")
 
 
 def test_feature_match_note_follows_example_tolerance(tmp_path: Path,
