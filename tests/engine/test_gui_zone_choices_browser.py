@@ -637,6 +637,10 @@ def test_a_tunable_vpr_in_the_library_is_a_search_choice_on_the_zone_page(tmp_pa
         page.locator("#zone-page-close").click()
         in_step(page, "#elevation-wall-floor").click()
         assert VPR not in _chips(page, "floor", "whole_wall")
+        # 它只交給搜尋調：指定材料的選單（牆面、地板）照舊沒有它。
+        for wall in ("x0", "floor"):
+            in_step(page, f"#elevation-wall-{wall}").click()
+            assert VPR not in material_values(page, wall, "whole_wall")
         assert watched.page_errors == [] and watched.console_errors == []
 
 

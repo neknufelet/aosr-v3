@@ -63,11 +63,11 @@ function frontFieldLabel(layer, key) {
   return key === "thickness_m" ? "板厚" : listing.material_form[layer.kind].fields[key].label;
 }
 
-// 前層給程式調、上下限都填了的那幾格（上下限空著的那一格不調）。
+// 前層給程式調、上下限有填的那幾格（兩格都空著＝不調；只填一格也列進去，讓存檔前的檢查擋下來，不默默當成不調）。
 function frontTuned(layer) {
   const spec = frontSpecs.get(layer);
   if (!spec?.adjustable) return [];
-  return frontFields(layer).filter(key => spec.fields[key]?.range_m.every(value => value != null));
+  return frontFields(layer).filter(key => spec.fields[key]?.range_m.some(value => value != null));
 }
 
 function layerTuned(layer) {
@@ -134,7 +134,8 @@ function frontTuningFields(layer) {
       input.addEventListener("input", () => { item.range_m[index] = meters(input.value); requestCurve(); });
       return el("label", {}, label, input);
     });
-    if (key === "thickness_m") inputs.push(el("label", {}, "買得到的板厚", choicesInput(item, `${name}買得到的厚度（mm）`)));
+    // 每一格都可以填買得到的值（可空＝連續）：材料庫收任何一格的規格，畫面看不到就改不了（審查中 4）。
+    inputs.push(el("label", {}, "買得到的" + name, choicesInput(item, `${name}買得到的值（mm）`)));
     return el("div", {class: "params", "data-field": key}, el("span", {text: name}), ...inputs);
   });
   return el("fieldset", {class: "geometry"}, el("legend", {text: "範圍（mm，空著的那一格不調）"}), ...rows);
@@ -243,6 +244,7 @@ function frontProblem(entry) {
   for (const item of entry.front_variables ?? []) {
     const layer = entry.front[item.layer], words = `第 ${item.layer + 1} 層${frontFieldLabel(layer, item.field)}`;
     const [low, high] = item.range;
+    if ((low == null) !== (high == null)) return words + "上下限要一起填（兩格都空著就是不調）";
     if (!(low > 0) || !(high > low)) return words + "範圍要 0 < 下限 < 上限（不准到零）";
     if (item.initial == null) return words + "還沒填，沒有起點可調";
     if (item.initial < low || item.initial > high) return words + "現在填的值要落在範圍內";
@@ -256,12 +258,18 @@ function frontProblem(entry) {
   return "";
 }
 
-// 前層佔的深度（公尺）：不調的層照寫的厚度，板厚給程式調的取範圍的一端（end 0 下限、1 上限；null 取現在填的）。
-function frontDepth(entry, end) {
-  return (entry.front ?? []).reduce((sum, layer, index) => {
-    const item = (entry.front_variables ?? []).find(v => v.layer === index && v.field === "thickness_m");
-    return sum + ((item && end != null ? item.range[end] : layer.thickness_m) ?? 0);
-  }, 0);
+// 一種排法的總深（公尺），跟伺服器同一個加法順序（stack_total）：棉＋空腔先加，再依序加給程式調的板厚，最後加不調的層
+// （不調的層自己從 0 依序加）。浮點數加法順序不同，剛好塞滿上限時兩邊會判得不一樣（審查低 5）。
+// end：0 取範圍下限、1 取上限、null 取現在填的值。
+function stackDepth(entry, end) {
+  const pick = spec => end == null ? spec?.initial_m ?? 0 : spec?.range_m[end] ?? 0;
+  const wool = end == null ? entry.porous.thickness_m : entry.porous_thickness.range_m[end];
+  const plates = (entry.front_variables ?? []).filter(item => item.field === "thickness_m");
+  const tuned = new Set(plates.map(item => item.layer));
+  let total = wool + pick(entry.cavity);
+  for (const item of plates) total = total + (end == null ? item.initial : item.range[end]);
+  const fixed = (entry.front ?? []).reduce((sum, layer, index) => tuned.has(index) ? sum : sum + (layer.thickness_m ?? 0), 0);
+  return fixed ? total + fixed : total;
 }
 
 function tuningProblem(entry) {
@@ -286,11 +294,9 @@ function tuningProblem(entry) {
     }
   }
   const cap = entry.max_total_depth_m, suggested = entry.suggested_total_depth_m;
-  const sum = (a, b) => a + (b ?? 0);
-  const low = sum(entry.porous_thickness.range_m[0], entry.cavity?.range_m[0]) + frontDepth(entry, 0);
-  const high = sum(entry.porous_thickness.range_m[1], entry.cavity?.range_m[1]) + frontDepth(entry, 1);
+  const low = stackDepth(entry, 0), high = stackDepth(entry, 1);
   if (cap != null && cap <= 0) return "合計最深要大於 0";
-  if (cap != null && (low > cap || sum(entry.porous.thickness_m, entry.cavity?.initial_m) + frontDepth(entry, null) > cap)) {
+  if (cap != null && (low > cap || stackDepth(entry, null) > cap)) {
     return "合計最深要容得下最薄排法與初值總深";
   }
   if (suggested != null && (suggested <= 0 || suggested < low || suggested > Math.min(high, cap ?? Infinity))) {

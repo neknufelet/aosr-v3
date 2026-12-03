@@ -62,12 +62,9 @@ function selectLayer(index) {
   renderFigure();
 }
 
+// 疊法一時接不起來（例如新加的板先落在最靠牆、還沒往房間側移）時開關只是暫時關著、不清掉：
+// 移回接得起來的疊法，原本開著的照舊開著（審查中 2：修前加一片板就把每一層的開關都清掉，存成構造）。
 function stackChanged(advancedOpen = false) {
-  if (tuningUnavailable()) {
-    for (const layer of draft.layers) {
-      for (const spec of [thicknessSpecs.get(layer), frontSpecs.get(layer)]) if (spec) spec.adjustable = false;
-    }
-  }
   renderTuningOptions();
   renderStack(advancedOpen);
   renderFigure();
@@ -372,10 +369,10 @@ function unchangedPorousSource() {
     return now.kind === before.kind && Object.keys({...before, ...now}).every(key =>
       skipped.includes(key) || (now[key] ?? fields[key]?.default) === (before[key] ?? fields[key]?.default));
   };
-  // 前層（#1564 第 4 支）也要跟原本那一筆一樣：可調那幾格的值不算（那是起點），其他格改了就不是原本的出處。
+  // 前層（#1564 第 4 支）也要跟原本那一筆一樣：給程式調的那幾格的值不算（那是起點），沒調的格子改了就不是原本的出處。
   const front = draft.layers.slice(0, wool), originalFront = original.front ?? [];
   const same = sameLayer(porous, original.porous, ["thickness_m"]) && front.length === originalFront.length &&
-    front.every((layer, i) => sameLayer(layer, originalFront[i], FRONT_FIELDS));
+    front.every((layer, i) => sameLayer(layer, originalFront[i], frontTuned(layer)));
   return same ? original : null;
 }
 

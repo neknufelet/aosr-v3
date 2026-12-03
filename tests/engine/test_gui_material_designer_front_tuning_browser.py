@@ -33,7 +33,7 @@ def test_a_perforated_board_in_front_of_the_wool_gets_its_own_ranges_and_reopens
         assert rows.evaluate_all("nodes => nodes.map(n => n.dataset.field)") == ["thickness_m", "hole_diameter_m", "hole_spacing_m"]
         page.get_by_label("板厚下限（mm）").fill("9")
         page.get_by_label("板厚上限（mm）").fill("15")
-        page.get_by_label("板厚買得到的厚度（mm）").fill("9, 12.5, 15")
+        page.get_by_label("板厚買得到的值（mm）").fill("9, 12.5, 15")
         page.get_by_label("孔徑下限（mm）").fill("6")
         page.get_by_label("孔徑上限（mm）").fill("10")
         page.locator("#stack .selected").screenshot(path=str(tmp_path / "front-tuning.png"))
@@ -80,6 +80,9 @@ def test_front_ranges_that_reach_zero_or_miss_the_value_or_an_unsized_board_stop
         page.locator("#save").click()
         expect(message).to_have_text("第 1 層開了給程式調：至少要填一格的上下限")
         low, high = page.get_by_label("孔徑下限（mm）"), page.get_by_label("孔徑上限（mm）")
+        low.fill("6")
+        page.locator("#save").click()
+        expect(message).to_have_text("第 1 層孔徑上下限要一起填（兩格都空著就是不調）")
         low.fill("0")
         high.fill("10")
         page.locator("#save").click()
@@ -113,3 +116,63 @@ def test_a_layer_order_the_search_cannot_take_keeps_every_switch_off(tmp_path: P
         expect(switches.nth(0)).to_be_disabled()
         expect(page.locator(".tune").nth(0)).to_contain_text("這一層沒有能調的格子")
         expect(switches.nth(1)).to_be_enabled()
+
+
+PERFORATED = {"kind": "perforated", "thickness_m": .0125, "hole_diameter_m": .008, "hole_spacing_m": .018, "hole_pattern": "square"}
+WOOL_LAYER = {"kind": "porous", "thickness_m": .025, "flow_resistivity_pa_s_m2": 19100.0, "material_class": "fibrous"}
+
+
+def _front_entry(front: list[dict[str, object]], variables: list[dict[str, object]], **extra: object) -> dict[str, object]:
+    return {"id": "front_sample", "label": NAME, "kind": "optimizable", "provenance": "literature", "source": "試片簿", "porous": WOOL_LAYER,
+            "porous_thickness": {"adjustable": False, "range_m": [.025, .025], "initial_m": .025}, "front": front,
+            "front_variables": variables, **extra}
+
+
+def test_untuned_front_values_change_the_provenance_and_choices_on_any_field_show(tmp_path: Path, browser: Browser) -> None:
+    """審查中 1、中 4：文獻來的一筆，圓孔板板厚與孔徑給程式調（孔徑有規格 6／8／10）。孔徑的規格看得到；改給程式調的板厚
+    （那是起點）出處照舊是文獻，改沒調的孔距就不是原本那一筆了、出處變模型，改回來又是文獻。"""
+    variables: list[dict[str, object]] = [
+        {"layer": 0, "field": "thickness_m", "range": [.009, .015], "choices": [.009, .0125, .015], "initial": .0125},
+        {"layer": 0, "field": "hole_diameter_m", "range": [.006, .01], "choices": [.006, .008, .01], "initial": .008}]
+    with _designer(tmp_path, browser) as (page, base):
+        assert page.request.put(f"{base}/api/materials/front_sample", data=_front_entry([PERFORATED], variables)).ok
+        _list_row(page, base, "optimizable", NAME).locator(".open").click()
+        _fields(page, 0)
+        expect(page.get_by_label("孔徑買得到的值（mm）")).to_have_value("6, 8, 10")
+        provenance = page.locator("#citation-provenance")
+        expect(provenance).to_have_text("文獻")
+        selected = page.locator("#stack .selected")
+        selected.locator('[name="thickness_m"]').first.fill("9")
+        expect(provenance).to_have_text("文獻")
+        selected.locator('[name="hole_spacing_m"]').fill("20")
+        expect(provenance).to_have_text("模型")
+        selected.locator('[name="hole_spacing_m"]').fill("18")
+        expect(provenance).to_have_text("文獻")
+
+
+def test_adding_a_board_keeps_switches_that_were_on(tmp_path: Path, browser: Browser) -> None:
+    """審查中 2：新加的板先落在最靠牆（那一刻疊法接不起來），往房間側移到棉前面後，原本開著的棉與空腔開關照舊開著，還是可最佳化材料。"""
+    with _designer(tmp_path, browser) as (page, _):
+        _add(page, "porous", "air")
+        switches = page.get_by_role("switch")
+        switches.nth(1).click()
+        expect(switches.nth(1)).to_be_checked()
+        _add(page, "perforated")
+        expect(switches.nth(1)).not_to_be_checked()
+        _fields(page, 2)
+        page.get_by_role("button", name="往房間側移").click()
+        page.get_by_role("button", name="往房間側移").click()
+        expect(switches.nth(2)).to_be_checked()
+        expect(switches.nth(0)).not_to_be_checked()
+        assert page.evaluate("draftDocument().kind") == "optimizable"
+
+
+def test_two_front_layers_that_exactly_fill_the_cap_pass_like_the_server(tmp_path: Path, browser: Browser) -> None:
+    """審查低 5：前面兩片板（3 mm 板厚調 3～6 mm、2 mm 不調）＋2.5 cm 棉剛好塞滿 3 cm 上限：伺服器收，畫面也要照同一個加法順序判收。"""
+    boards = [{"kind": "board", "surface_mass_kg_m2": 5.0, "resistance_pa_s_m": 500.0, "thickness_m": value} for value in (.003, .002)]
+    variables: list[dict[str, object]] = [{"layer": 0, "field": "thickness_m", "range": [.003, .006], "choices": None, "initial": .003}]
+    with _designer(tmp_path, browser) as (page, base):
+        assert page.request.put(f"{base}/api/materials/front_sample", data=_front_entry(boards, variables, max_total_depth_m=.03)).ok
+        _list_row(page, base, "optimizable", NAME).locator(".open").click()
+        expect(page.locator("#stack article")).to_have_count(3)
+        assert page.evaluate("tuningProblem(draftDocument())") == ""
