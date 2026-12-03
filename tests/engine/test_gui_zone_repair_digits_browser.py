@@ -78,3 +78,29 @@ def test_typing_the_shown_repair_left_edge_cuts_both_sides(tmp_path: Path, brows
         zones = _drawn(page)
         assert set(zones) == {"z1", "z2"}, (shown[0], zones)
         _matches_mirror(page, FRONT, zones["z1"], zones["z2"])
+
+
+_REPAIR_WORDS = """([a0, a1]) => {
+  const wall = "yL", [width, height] = wallSize(wall), view = views[wall];
+  const before = wallBox(view, width, height, 1, 2, 0, 1, "z1");
+  return repairWords(wall, before, {...wallBox(view, width, height, a0, a1, 0, 1, "z1"), action: "考卷"});
+}"""
+
+
+def test_repair_fields_never_show_minus_zero_and_add_up_within_the_edge_tolerance(tmp_path: Path, browser: Browser) -> None:
+    """#1468 分區線審查 L3：修法那一句寫在畫面上的左緣、寬（橫向的修法）。
+    - 左緣是浮點誤差留下的 -0.000000001：修前寫「離左緣 -0.00」，要寫 0.00。
+    - 左緣 1.0000009、右緣 1.5000018（考卷自編）：左緣寫 1.00、寬寫 0.50，各差 0.0000009 都在併邊容差以內，兩格都照抄時右緣
+      卻差 0.0000018、超出容差；修前各自取位，要合起來也在容差以內。"""
+    from aosr.gui.zone_edit import EDGE_MERGE_TOL
+
+    with _room(tmp_path, browser) as page:
+        zero = cast(str, page.evaluate(_REPAIR_WORDS, [-1e-9, 0.5]))
+        added = cast(str, page.evaluate(_REPAIR_WORDS, [1.0000009, 1.5000018]))
+    shown = re.search(r"改成：離左緣 (-?[0-9.]+)、寬 (-?[0-9.]+)", zero)
+    assert shown is not None and shown[1] == "0.00" and shown[2] == "0.50", zero
+    shown = re.search(r"改成：離左緣 (-?[0-9.]+)、寬 (-?[0-9.]+)", added)
+    assert shown is not None, added
+    left, width = float(shown[1]), float(shown[2])
+    assert abs(left - 1.0000009) <= EDGE_MERGE_TOL and abs(width - (1.5000018 - 1.0000009)) <= EDGE_MERGE_TOL, added
+    assert abs(left + width - 1.5000018) <= EDGE_MERGE_TOL, added

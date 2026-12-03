@@ -43,7 +43,7 @@ class ZoneRange(BaseModel):
     def _no_booleans(cls, pair: object) -> object:
         """布林不是公尺：寬鬆轉型會把 ``false`` 當 0、``true`` 當 1（Astra 補審 #1224 第 8 條），轉型前先拒收；整數 ``0`` 照收。"""
         if isinstance(pair, list | tuple) and any(isinstance(value, bool) for value in pair):
-            raise ValueError(f"範圍要填公尺數字，不能是是非值，收到 {list(pair)}")
+            raise ValueError("範圍要填公尺數字，不能填「是」或「否」")
         return pair
 
     @field_validator("porous_m", "cavity_m", mode="after")

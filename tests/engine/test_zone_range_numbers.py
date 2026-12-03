@@ -48,3 +48,12 @@ def test_integer_zero_still_counts_as_zero_metres() -> None:
     from_python = ZoneRange.model_validate({"porous_m": (0.05, 0.1), "cavity_m": (0, 0)})
     assert from_json.cavity_m == from_python.cavity_m == (0.0, 0.0)
     assert from_json.model_dump_json() == ZoneRange(porous_m=(0.05, 0.1), cavity_m=(0.0, 0.0)).model_dump_json()
+
+
+def test_boolean_metres_refusal_is_plain_words() -> None:
+    """#1468 分區線審查 L3：拒收那一句是給人看的，不露 Python 原樣的「[False, False]」。"""
+    for text in ('{"porous_m": [false, false]}', '{"porous_m": [0.05, 0.1], "cavity_m": [0, true]}'):
+        with pytest.raises(ValidationError) as caught:
+            ZoneRange.model_validate_json(text)
+        message = str(caught.value.errors()[0]["msg"])
+        assert "不能填「是」或「否」" in message and "False" not in message and "True" not in message, message

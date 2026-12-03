@@ -115,14 +115,27 @@ function repairWords(wall, before, repair) {
   const size = wallSize(wall), view = views[wall];
   const [a0, a1, b0, b1] = screenBox(view, ...size, repair);
   const vertical = repair.v_m.some((v, i) => Math.abs(v - before.v_m[i]) > cutSpec().edge_merge_tol_m);
-  // 照抄回選取格要切得出同一塊：至少兩位小數，不夠準就一位一位加，加到跟伺服器給的差在併邊容差（edge merge tolerance，兩條邊算同一條的距離）以內。
-  const display = value => {
-    let digits = 2;
-    while (Math.abs(Number(value.toFixed(digits)) - value) > cutSpec().edge_merge_tol_m) digits += 1;
-    return value.toFixed(digits);
-  };
-  const fields = vertical ? `離下緣 ${display(b0)}、高 ${display(b1 - b0)}` : `離左緣 ${display(a0)}、寬 ${display(a1 - a0)}`;
+  const fields = vertical ? repairFields("離下緣", "高", b0, b1) : repairFields("離左緣", "寬", a0, a1);
   return `改成：${fields}（${repair.action}）`;
+}
+// 修法那一句的起點與長度兩格，照抄回選取格要切得出同一塊：每一格至少兩位小數，不夠準就一位一位加，加到跟伺服器給的差在
+// 併邊容差（edge merge tolerance，兩條邊算同一條的距離）以內；兩格都照抄時終點是兩格相加，各差一點會疊起來，合起來也要在
+// 容差以內，不夠就兩格各再加一位。寫出來是零的不帶負號（-0.00）（#1468 分區線審查 L3）。
+function repairFields(startWord, sizeWord, start, end) {
+  const tol = cutSpec().edge_merge_tol_m, size = end - start;
+  const shown = (value, digits) => Number(value.toFixed(digits));
+  const digitsFor = value => {
+    let digits = 2;
+    while (Math.abs(shown(value, digits) - value) > tol) digits += 1;
+    return digits;
+  };
+  let startDigits = digitsFor(start), sizeDigits = digitsFor(size);
+  while (Math.abs(shown(start, startDigits) + shown(size, sizeDigits) - end) > tol) { startDigits += 1; sizeDigits += 1; }
+  const text = (value, digits) => {
+    const written = value.toFixed(digits);
+    return shown(value, digits) === 0 ? written.replace("-", "") : written;
+  };
+  return `${startWord} ${text(start, startDigits)}、${sizeWord} ${text(size, sizeDigits)}`;
 }
 function repairButton(wall, before, repair) {
   const button = document.createElement("button");
