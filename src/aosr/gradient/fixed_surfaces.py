@@ -469,17 +469,18 @@ def check_depth_targets(surfaces: Sequence[tuple[str, str | None]], settings: Ma
         if misfits:
             raise ValueError(f"面 {name} 照這一面的可調範圍收窄後：" + "；".join(fit_words(fit, cap) for fit in misfits)
                              + "。請調小範圍的下限或放寬上限")
-        if groups and not any(fit.usable for fit in fits) and not _start_fits(name, preset, cap, settings, start_cavities, given, groups):
+        if groups and not any(fit.usable for fit in fits) and not _start_fits(name, preset, cap, settings, start_cavities, groups):
             raise ValueError(f"面 {name} 可選的材料組一組都放不進深度上限：" + "；".join(fit_words(fit, cap) for fit in fits))
 
 
 def _start_fits(name: str, preset: str | None, cap: float, settings: MaterialGradientSettings,
-                start_cavities: Mapping[str, bool] | None, given: Mapping[str, ZoneRange] | None, groups: Sequence[str]) -> bool:
+                start_cavities: Mapping[str, bool] | None, groups: Sequence[str]) -> bool:
     """起跑那一面現在那一族照起跑構造（有沒有空氣層）放不放得進上限；沒給起跑構造、不貼、固定材料起跑、或那一族不在准用的組裡
-    都回 False（照舊只看換樣板）。"""
+    都回 False（照舊只看換樣板）。
+
+    有可調範圍的那一族走不到這裡：收窄後放不下在前面（``ranged_misfits``）就擋了。照起跑構造放得下、照換樣板放不下的那一族，
+    搜尋換走之後不會再換回來（換的時候照換樣板判，``template_rounds.alternatives``）。"""
     family = None if start_cavities is None or name not in start_cavities or preset is None else settings.family_of(preset)
     if family is None or start_cavities is None or family.id not in groups:
         return False
-    narrowed = (given or {}).get(family.id)
-    judged = family if narrowed is None else narrowed_family(family, narrowed)
-    return family_fit(judged, cap, cavity=start_cavities[name]).usable
+    return family_fit(family, cap, cavity=start_cavities[name]).usable
