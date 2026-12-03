@@ -510,10 +510,10 @@ class FullSolver:
                 {(wall, "") for wall in Wall.all() if wall not in zoned_walls}
                 | {(wall, zone) for wall, named in zones.items() for zone in named}):
             raise ValueError("整面與分區阻抗必須恰好覆蓋各自的牆面")
-        checked_wall_impedances(whole, frequency_hz)
-        for wall, named in zones.items():
+        for wall, named in zones.items():  # 跟原本一樣先核分區、再核整面牆（兩處都錯時報的是同一句）
             for value in named.values():
                 check_impedance(value, wall, frequency_hz)
+        checked_wall_impedances(whole, frequency_hz)
         keys: list[PatchKey] = [(wall, "") for wall in Wall.all() if whole[wall] is not None]
         keys += [(wall, zone) for wall, named in zones.items() for zone in named]
         pattern = self._shoebox_patterns.get(tuple(keys))

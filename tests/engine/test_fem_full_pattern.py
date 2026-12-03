@@ -15,7 +15,9 @@ from aosr.geometry.shoebox import Wall
 from aosr.physics.fem_full_pattern import ShoeboxPattern
 from aosr.physics.fem_helmholtz import Impedance, assemble_helmholtz_system, assemble_zoned_helmholtz_system
 from aosr.physics.fem_reduced import FullOperators, FullSolver
-from aosr.physics.fem_reduced_boundary import PatchKey
+from aosr.physics import fem_full_batch
+from aosr.physics.fem_helmholtz import _complex_csr
+from aosr.physics.fem_reduced_boundary import BoundaryImpedances, PatchKey
 from aosr.reporting.fem_reduced_scheme import export_operators
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
@@ -143,16 +145,53 @@ def test_pattern_refuses_a_wrong_number_of_coefficients(room: FullOperators) -> 
         pattern.system(1.0, [])
 
 
-def test_duplicate_and_zero_entries_are_summed_and_dropped_like_scipy() -> None:
-    """不是標準格式的輸入（同一格存兩次、存了 0）：跟 scipy 相加一樣先合併、丟掉零。"""
-    stiffness = csr_matrix((np.array([1.0, 2.0, 0.0, 4.0]), np.array([0, 0, 1, 1]), np.array([0, 3, 4])), shape=(2, 2))
+def test_zero_entries_are_dropped_like_scipy_and_duplicates_are_refused() -> None:
+    """存了 0 的格子跟 scipy 相加一樣丟掉；同一格存兩次就拒收（先加再乘 k² 跟原本逐筆乘再加，末位可能不同）。"""
+    stiffness = csr_matrix((np.array([3.0, 0.0, 4.0]), np.array([0, 1, 1]), np.array([0, 2, 3])), shape=(2, 2))
     mass = csr_matrix((np.array([0.5, 0.25]), np.array([0, 1]), np.array([0, 1, 2])), shape=(2, 2))
     term = csr_matrix((np.array([3.0]), np.array([1]), np.array([0, 0, 1])), shape=(2, 2))
     new = ShoeboxPattern(stiffness, mass, [term]).system(4.0, [2.0j])
     old = (stiffness - 4.0 * mass).astype(np.complex128)
     added = term.astype(np.complex128)
     added.data *= 2.0j
-    old = (old + added).tocsr()
-    old.sum_duplicates()
-    old.sort_indices()
-    _same_bits(new, old)
+    _same_bits(new, _complex_csr((old + added).tocsr()))
+    doubled = csr_matrix((np.array([0.25, 0.25, 0.25]), np.array([0, 0, 1]), np.array([0, 2, 3])), shape=(2, 2))
+    with pytest.raises(ValueError, match="同一格存兩次"):
+        ShoeboxPattern(stiffness, doubled, [term])
+
+
+def _drifted(matrix: csr_matrix[np.complex128], solves: int) -> csr_matrix[np.complex128]:
+    """第二題起非零位置少一格：錨定核對一定要擋下來，不准悄悄重排。"""
+    if solves == 0:
+        return matrix
+    coo = matrix.tocoo()
+    keep = np.arange(coo.nnz) != coo.nnz // 2
+    return _complex_csr(csr_matrix((coo.data[keep], (coo.row[keep], coo.col[keep])), shape=matrix.shape))
+
+
+class _Drifting(FullSolver):
+    def system(self, frequency_hz: float, walls: BoundaryImpedances) -> csr_matrix[np.complex128]:
+        return _drifted(super().system(frequency_hz, walls), self.solves)
+
+
+def test_the_cpu_anchor_check_still_refuses_a_changed_pattern(room: FullOperators) -> None:
+    solver = _Drifting(room, max_relative_residual=1e-8)
+    walls = _six_walls()
+    solver.solve(40.0, walls)
+    with pytest.raises(ValueError, match="有限元素矩陣非零位置與錨定矩陣不同"):
+        solver.solve(50.0, walls)
+    assert solver.solves == 1
+
+
+def test_a_worker_anchors_on_its_first_job_and_refuses_a_changed_pattern(room: FullOperators) -> None:
+    """平行工人的錨定是第一題的矩陣：之後非零位置不同照樣擋。"""
+    walls = _six_walls()
+
+    class Worker(fem_full_batch._WorkerSolver):
+        def system(self, frequency_hz: float, walls: BoundaryImpedances) -> csr_matrix[np.complex128]:
+            return _drifted(super().system(frequency_hz, walls), self.solves)
+
+    worker = Worker(room, 1e-8, (40.0, walls))
+    worker.solve(40.0, walls)
+    with pytest.raises(ValueError, match="有限元素矩陣非零位置與錨定矩陣不同"):
+        worker.solve(50.0, walls)
