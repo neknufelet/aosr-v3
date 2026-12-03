@@ -21,6 +21,21 @@ DOOR = "door_wood_solid"
 WINDOW = "glass_single_3mm"
 
 
+# 別處把門改矮成 1.5 m（照 elevation.js 縮放那一下直接改方案裡那一區），再叫這一塊重畫（正在打字時延後）。
+# 縮放那一下伺服器會把門上面那一條補下來蓋滿整面（/api/zone-cut，改房高走 /api/zone-resize 也一樣）；這裡也一起改，不然方案留一條縫，
+# 這段空檔裡背景剛好問一次平面圖（雲端慢時）就回 422、主控台多一條錯。
+SHORTEN_DOOR = """() => {
+  const id = document.querySelector(".initial-opening").dataset.zone;
+  const zones = scheme.scene.surface_zones_by_wall.x0, door = zones.find(zone => zone.id === id);
+  const above = zones.find(zone => zone !== door && zone.u_m[0] === door.u_m[0] && zone.u_m[1] === door.u_m[1]
+                                   && zone.v_m[0] === door.v_m[1]);
+  if (!above) throw new Error("門上面那一條不在");
+  door.v_m = [0, 1.5];
+  above.v_m = [1.5, above.v_m[1]];
+  window.renderInitialMaterials();
+}"""
+
+
 def _material(entry_id: str) -> Doc:
     entry, = [item for item in builtin_entries() if item.id == entry_id]
     material = fixed_surface(entry)
@@ -168,12 +183,7 @@ def test_a_size_sent_after_the_door_changed_elsewhere_keeps_the_other_three(tmp_
         width = editor.locator(".initial-opening").get_by_label("寬")
         width.fill("1.2")
         # 別處把門改矮（照 elevation.js 縮放那一下直接改方案裡那一區），收尾重畫這一塊：正在打字，延後。
-        page.evaluate("""() => {
-          const id = document.querySelector(".initial-opening").dataset.zone;
-          const door = scheme.scene.surface_zones_by_wall.x0.find(zone => zone.id === id);
-          door.v_m = [0, 1.5];
-          window.renderInitialMaterials();
-        }""")
+        page.evaluate(SHORTEN_DOOR)
         width.press("Tab")
         page.locator("#initial-materials").get_by_role("button", name="門窗", exact=False).first.focus()
         page.wait_for_function("!inputBusy")
@@ -225,11 +235,7 @@ def test_a_redraw_put_off_while_typing_is_drawn_when_leaving(tmp_path: Path, bro
         page.wait_for_function("!inputBusy")
         width = editor.locator(".initial-opening").get_by_label("寬")
         width.fill("1.2")
-        page.evaluate("""() => {
-          const id = document.querySelector(".initial-opening").dataset.zone;
-          scheme.scene.surface_zones_by_wall.x0.find(zone => zone.id === id).v_m = [0, 1.5];
-          window.renderInitialMaterials();
-        }""")
+        page.evaluate(SHORTEN_DOOR)
         expect(editor.locator(".initial-opening").get_by_label("高")).to_have_value("2.1")
         width.fill("0.9")
         _row(page).focus()
