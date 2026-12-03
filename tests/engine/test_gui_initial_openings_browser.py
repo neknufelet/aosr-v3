@@ -365,3 +365,30 @@ def test_changing_a_door_while_a_computed_room_autosaves_as_a_copy_stays_on_the_
         assert [zone["id"] for zone in front if zone["material"] == _material(WINDOW)] == ["z1"], front
         assert (tmp_path / "schemes" / f"{COMPUTED}.json").read_text(encoding="utf-8") == original
         _assert_quiet(watched)
+
+
+def test_typing_only_the_left_gap_moves_the_door_without_resizing_it(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第二步「材料庫與設計器」高 5（Astra）：只把門的「離左」改成 0.1，左邊貼到牆邊、右邊留在原處，寬從 0.9 變 1.0；
+    牆面圖上整塊拖到同一處會保寬。離左、離地是搬，寬、高才是改大小。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _row(page).click()
+        editor = page.locator(".initial-openings")
+        editor.get_by_label("加在哪面牆").select_option(label="前牆")
+        editor.get_by_label("加哪一種").select_option(DOOR)
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("門 1")
+        line = editor.locator(".initial-opening")
+        left = line.get_by_label("離左")
+        expect(left).to_have_value("0.3")
+        left.fill("0.1")
+        left.press("Tab")
+        expect(left).to_have_value("0")  # 離牆邊 0.1 不到最小邊：整塊貼過去
+        expect(line.get_by_label("寬")).to_have_value("0.9")
+        _save(page)
+        door, = _openings(tmp_path, DOOR)
+        u = cast(list[float], door["u_m"])
+        assert round(u[1] - u[0], 6) == 0.9, u
+        _assert_quiet(watched)
