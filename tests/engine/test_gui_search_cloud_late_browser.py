@@ -1,6 +1,7 @@
-"""02 右欄（天雲、喇叭類型）的存檔排隊與換方案（主線審查第一步第 24、25、27、43、48 條，#1468）：
+"""02 右欄（天雲、喇叭類型）的存檔排隊與換方案（主線審查第一步第 24、25、27、43、48 條、包一審查 M2，#1468）：
 
 - 第 43 條：方案沒設喇叭類型、前面有書桌，按「桌面」——要先補一組代表箱體再換成放桌面、存回方案，不准按了沒反應。
+- 包一審查 M2：方案沒設喇叭類型，按已經亮著的「腳架」——不存檔、不收起進階、不丟掉填好的箱體。
 - 第 48 條：方案沒設喇叭類型，進階填了喇叭高 1.3、箱寬 0.6——右欄摘要與箱體圖照填的畫，不照方案原高與代表箱體。
 - 第 25 條：甲加天雲、存檔還在路上就換到有天雲、角度固定的乙——甲存好之後不准把乙改成程式搜角度。
 - 第 27 條：連改兩項，第一筆存不進去、第二筆存好——開跑要擋下，不准只看最後一筆就放行。
@@ -84,6 +85,31 @@ def test_desk_without_a_speaker_setup_sets_one_up_and_saves(browser: Browser, tm
         setup = cast(Record, _read(data_dir)["speaker_setup"])
         assert (setup["kind"], setup["mount"]) == ("bookshelf", "desk")
         expect(page.locator("#speaker-kind-message")).to_have_text("")
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_pressing_the_lit_stand_button_without_a_speaker_setup_changes_nothing(browser: Browser, tmp_path: Path) -> None:
+    """包一審查 M2：沒設喇叭類型（按鈕亮在書架、腳架），進階填了箱寬 0.6，再按亮著的「腳架」——不存檔、方案一個位元都不變，
+    進階那幾格與填的箱寬照樣留著（01 頁按亮著的鈕也是不動）。"""
+    data_dir = _no_setup(_data(tmp_path))
+    before = _path(data_dir).read_bytes()
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cabinet-width")).not_to_have_value("")  # 代表箱體填好了
+        page.locator("#more").evaluate("details => { details.open = true; }")
+        page.locator("#speaker-box").evaluate("details => { details.open = true; }")
+        page.fill("#cabinet-width", "0.6")
+        puts: list[str] = []
+        page.on("request", lambda request: puts.append(request.url) if request.method == "PUT" else None)
+        stand = page.locator("#speaker-mount").get_by_role("button", name="腳架")
+        expect(stand).to_have_attribute("aria-pressed", "true")
+        stand.click()
+        page.wait_for_timeout(400)
+        _settled(page)
+        assert puts == [], f"按亮著的「腳架」卻存了方案：{puts}"
+        assert _path(data_dir).read_bytes() == before
+        expect(page.locator("#speaker-fields")).to_be_visible()
+        expect(page.locator("#cabinet-width")).to_have_value("0.6")
         _clean(page, watched.page_errors + watched.console_errors)
 
 

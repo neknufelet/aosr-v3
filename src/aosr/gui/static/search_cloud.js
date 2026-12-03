@@ -290,6 +290,7 @@ function pickMount(mount) {
     if (!documentNow) return;
     let next = await current();
     if (next.speaker_setup?.mount === mount) return;
+    if ((next.speaker_setup ?? SHOWN).mount === mount) return;  // 沒設過喇叭時亮著的是腳架：按它不動，不補代表箱體、不收進階（包一審查 M2，同 01）
     // 沒設過喇叭：跟換類型同一條，先設一組代表箱體（書架、腳架）再換擺法，不准按了沒反應（主線審查第一步第 43 條）。
     if (!next.speaker_setup) next = (await call("/api/input-edit", "POST", {scheme: next, action: "setup", value: true})).scheme;
     if (next.speaker_setup.mount !== mount) next = (await call("/api/input-edit", "POST", {scheme: next, action: "mount", value: mount})).scheme;
