@@ -366,6 +366,149 @@ def _listener_samples(points: FloatArray, normals: FloatArray, planes: IntArray,
     return np.asarray(np.isin(labels, reached), dtype=np.bool_)
 
 
+def _flush_partners(corners: FloatArray, solid: BoolArray, tol_m: float) -> list[set[int]]:
+    """格子之間的貼面關係：法線相反、小的那個三個頂點都在大的那個平面的容差以內、外接盒碰得到。
+
+    只拿小的頂點量大的平面：大三角形的法線穩，小三角形（6 cm 寬的板條背面）的法線被座標進位一歪，量到幾公尺外的頂點
+    就差好幾十微米。容差同 :func:`_merged_flat_groups`：長度容差加上座標存成單精度的進位（Rhino 網格頂點是單精度）。
+    貼面一定有一邊是房內造型（外殼自己不會背對背貼著），所以只拿造型的格子（``solid``）去比全部。用切好的格子、不用原始
+    三角形：格子數有上限，細網格（每面切 64×64）也已經併回大面再切，逐個比不會變成幾萬乘幾萬。"""
+    cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    twice = np.linalg.norm(cross, axis=1)
+    normals = np.divide(cross, twice[:, None], out=np.zeros_like(cross), where=twice[:, None] > 0)
+    low, high = corners.min(axis=1), corners.max(axis=1)
+    reach = np.abs(corners).max(axis=(1, 2))
+    partners: list[set[int]] = [set() for _ in range(len(corners))]
+    for j in np.flatnonzero(solid).tolist():
+        theirs = np.abs(np.einsum("tvk,k->tv", corners - corners[j, 0], normals[j])).max(axis=1)
+        mine = np.abs(np.einsum("tvk,tk->tv", corners[j][None, :, :] - corners[:, :1, :], normals)).max(axis=1)
+        slack = tol_m + _SINGLE_PRECISION_SPREAD * np.maximum(reach, reach[j])
+        flat = np.where(twice >= twice[j], mine, theirs) <= slack
+        touch = ((low <= high[j] + slack[:, None]) & (high >= low[j] - slack[:, None])).all(axis=1)
+        for k in np.flatnonzero((normals @ normals[j] < 0.0) & flat & touch):
+            partners[j].add(int(k))
+            partners[int(k)].add(j)
+    return partners
+
+
+def _counter_clockwise(polygon: FloatArray) -> FloatArray:
+    """平面座標的多邊形改成逆時針（鞋帶公式帶號面積為正）。"""
+    return polygon if _polygon_area(polygon) >= 0.0 else polygon[::-1]
+
+
+def _polygon_area(polygon: FloatArray) -> float:
+    """平面多邊形的帶號面積（鞋帶公式；逆時針為正）。"""
+    if len(polygon) < 3:
+        return 0.0
+    x, y = polygon[:, 0], polygon[:, 1]
+    return float(np.dot(x, np.roll(y, -1)) - np.dot(np.roll(x, -1), y)) / 2.0
+
+
+def _left_of(polygon: FloatArray, start: FloatArray, end: FloatArray) -> FloatArray:
+    """凸多邊形在 start→end 這條有向直線左手邊（含線上）的那一塊。"""
+    edge = end - start
+    side = edge[0] * (polygon[:, 1] - start[1]) - edge[1] * (polygon[:, 0] - start[0])
+    kept: list[FloatArray] = []
+    for index in range(len(polygon)):
+        before, now = index - 1, index
+        if (side[before] >= 0.0) != (side[now] >= 0.0):
+            share = side[before] / (side[before] - side[now])
+            kept.append(polygon[before] + share * (polygon[now] - polygon[before]))
+        if side[now] >= 0.0:
+            kept.append(polygon[now])
+    return np.array(kept, dtype=np.float64).reshape(-1, 2)
+
+
+def _clipped(subject: FloatArray, clip: FloatArray) -> FloatArray:
+    """兩個逆時針凸多邊形的交集（Sutherland–Hodgman 逐邊裁切：每一條裁切邊只留它左手邊那一側）。"""
+    polygon = subject
+    for start, end in zip(clip, np.roll(clip, -1, axis=0), strict=True):
+        if len(polygon) == 0:
+            break
+        polygon = _left_of(polygon, start, end)
+    return polygon
+
+
+def _real_piece(polygon: FloatArray, tol_m: float) -> bool:
+    """這一塊真的有面積嗎：面積超過「周長 × 長度容差」（比 ``tol_m`` 還窄的帶子是切割的捨入，同
+    :func:`_merged_flat_groups` 量凸包差多少的界線）。面積以這一塊自己的第一個頂點為原點算：幾個貼面的角落
+    剛好碰在一點時會切出縮成一點的一塊，拿格子的座標算鞋帶公式，捨入就有 1e-17 m² 那麼大、比它的周長還大得多。"""
+    if len(polygon) < 3:
+        return False
+    perimeter = float(np.linalg.norm(np.roll(polygon, -1, axis=0) - polygon, axis=1).sum())
+    return _polygon_area(polygon - polygon[0]) > tol_m * perimeter
+
+
+def _uncovered_pieces(patch: FloatArray, covers: list[FloatArray], tol_m: float) -> list[FloatArray]:
+    """一格扣掉所有貼面之後剩下的那幾塊（每一塊都是凸多邊形）：逐個貼面拿掉，每一塊落在貼面外面的部分照貼面的
+    每一條邊切成「這條邊外側、前面幾條邊內側」的凸塊。只留真的有面積的（:func:`_real_piece`）。"""
+    pieces = [patch]
+    for cover in covers:
+        remaining: list[FloatArray] = []
+        for piece in pieces:
+            rest = piece
+            for start, end in zip(cover, np.roll(cover, -1, axis=0), strict=True):
+                outside = _left_of(rest, end, start)
+                if _real_piece(outside, tol_m):
+                    remaining.append(outside)
+                rest = _left_of(rest, start, end)
+                if len(rest) < 3:
+                    break
+        pieces = remaining
+    return pieces
+
+
+def _flush_cover(corners: FloatArray, owners: IntArray, samples: FloatArray, areas: FloatArray, shell_triangles: int,
+                 tol_m: float) -> tuple[FloatArray, BoolArray, FloatArray]:
+    """每一格被貼面那一側蓋住的面積（投影到這一格的平面上算重疊，精確）、每個取樣點在不在蓋住的那一塊裡，
+    以及取樣點（只有下面那種格子換過，其餘原樣）。
+
+    同一個貼面物件的格子彼此不重疊，所以逐個加總就是聯集；兩個造型的貼面互相重疊（實體穿插，匯入還沒擋）
+    會重複算，最多算到整格。
+    取樣點全落在蓋住的那一塊裡、卻還有一塊真的沒被蓋住（寬板之間的窄縫、大板四周露出的一圈）的格子，取樣點改放
+    進沒被蓋住的那幾塊的中心：不換的話這一格沒有一個取樣點看得到房間，形狀因子整列是 0，露出來的那一條整條不算
+    （#1468 M1：0.44 m 寬板 6 cm 縫算成 4.866、精確 5.136 m²；2 cm 框算成 0）。"""
+    partners = _flush_partners(corners, owners >= shell_triangles, tol_m)
+    covered = np.zeros(len(corners), dtype=np.float64)
+    under = np.zeros(samples.shape[:2], dtype=np.bool_)
+    moved = samples.copy()
+    for i in range(len(corners)):
+        if not partners[i]:
+            continue
+        normal = _patch_normals(corners[i:i + 1])[0]
+        u = np.cross(normal, np.eye(3)[int(np.argmin(np.abs(normal)))])
+        u /= np.linalg.norm(u)
+        basis = np.stack((u, np.cross(normal, u)), axis=1)
+        patch = _counter_clockwise((corners[i] - corners[i, 0]) @ basis)
+        points = (samples[i] - corners[i, 0]) @ basis
+        covers = [_counter_clockwise((corners[k] - corners[i, 0]) @ basis) for k in sorted(partners[i])]
+        for cover in covers:
+            covered[i] += _polygon_area(_clipped(cover, patch))
+            edges = np.roll(cover, -1, axis=0) - cover
+            relative = points[:, None, :] - cover[None, :, :]
+            under[i] |= (edges[None, :, 0] * relative[..., 1] - edges[None, :, 1] * relative[..., 0] >= 0.0).all(axis=1)
+        covered[i] = min(covered[i], float(areas[i]))
+        pieces = _uncovered_pieces(patch, covers, tol_m) if bool(under[i].all()) else []
+        if pieces:
+            centres = np.array([piece.mean(axis=0) for piece in pieces], dtype=np.float64)
+            moved[i] = corners[i, 0] + centres[np.arange(len(moved[i])) % len(centres)] @ basis.T
+            under[i] = False
+    return covered, under, moved
+
+
+def _visible_areas(areas: FloatArray, sees: BoolArray, covered: FloatArray, under: BoolArray) -> FloatArray:
+    """每一格看得到的面積。沒被貼面蓋住的格照舊用取樣點看得到的比例（逐位不變）；被蓋住的格先精確扣掉蓋住的那一塊，
+    剩下的再乘上「沒被蓋住的取樣點裡看得到的比例」（隔牆另一側、封死的角落那類不是貼面造成的看不到）。
+    整格取樣點都被蓋住的格子，:func:`_flush_cover` 已經把取樣點挪進露出來的那一條；挪不了（沒有真的露出來）才是 0。"""
+    visible = np.asarray(areas * sees.mean(axis=1), dtype=np.float64)
+    flush = np.flatnonzero(covered > 0.0)
+    open_samples = (~under[flush]).sum(axis=1)
+    seeing = (sees[flush] & ~under[flush]).sum(axis=1)
+    share = np.divide(seeing, open_samples, out=np.zeros(len(flush), dtype=np.float64), where=open_samples > 0)
+    visible[flush] = (areas[flush] - covered[flush]) * share
+    return visible
+
+
 def shell_late_geometry(
     faces: ShellFaces,
     *,
@@ -386,7 +529,10 @@ def shell_late_geometry(
     corners, owners = _late_patches(faces, patch_edge_m, tol_m, max_patches)
     areas = triangle_areas(corners)
     normals = _patch_normals(corners)
-    samples = _midpoint_samples(corners, splits)
+    # 貼面蓋住多少照投影重疊精確算，不靠取樣點（細板條整排落在取樣點之間就一根都扣不到，審查 #1319-4）；整格取樣點
+    # 都被蓋住、卻還露出一條的格子，先把取樣點挪進露出來的那一條再算形狀因子（#1468 M1）。
+    covered, under, samples = _flush_cover(corners, owners, _midpoint_samples(corners, splits), areas,
+                                           faces.shell_triangles, tol_m)
     planes = faces.plane_of[owners]
     raw, sees, labels = _raw_form_factors(corners, samples, normals, areas, planes, faces.occluders, tol_m)
     per_patch = samples.shape[1]
@@ -399,8 +545,8 @@ def shell_late_geometry(
         raw, sees, _labels = _raw_form_factors(corners, samples, normals, areas, planes, faces.occluders, tol_m, keep)
         volume = _enclosed_volume(points, np.repeat(normals, per_patch, axis=0),
                                   np.repeat(areas / per_patch, per_patch), sees.reshape(-1))
-    # 一格只算看得到的那一份面積（取樣點看得到的比例）：貼牆的板子只蓋住半格，被蓋住的那半格不算進吸音與交換。
-    visible_areas = areas * sees.mean(axis=1)
+    # 一格只算看得到的那一份面積：貼牆的板子只蓋住半格，被蓋住的那半格不算進吸音與交換。
+    visible_areas = _visible_areas(areas, sees, covered, under)
     seen = (raw.sum(axis=1) > 0.0) & (visible_areas > 0.0)
     hidden = float(areas.sum() - visible_areas[seen].sum())
     raw = raw[np.ix_(seen, seen)]
