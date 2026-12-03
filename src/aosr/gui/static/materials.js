@@ -604,6 +604,8 @@ async function save() {
   const opened = current, pressed = editRevision;
   saving = true; savingDraft = {opened, pressed};
   byId("save").disabled = true;
+  // 新材料送出後代號就定了：存檔途中不准改（g2 A32：修前回覆一到，把途中新打的代號改回送出的那一個並鎖住）；沒存成再打開。
+  if (opened.isNew) byId("material-id").disabled = true;
   say("儲存中…", "");
   try {
     let reply;
@@ -673,6 +675,7 @@ async function save() {
     }
   } finally {
     saving = false; savingDraft = null;
+    if (current === opened && current.isNew) byId("material-id").disabled = false;
     byId("save").disabled = Boolean(listing.user_file_problem);
   }
 }
