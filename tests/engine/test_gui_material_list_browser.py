@@ -258,3 +258,59 @@ def test_an_adjustable_wool_named_like_a_floor_still_goes_to_the_optimizable_pag
         expect(row).to_be_visible()
         assert row.evaluate("node => node.closest('[role=tabpanel]').id") == "panel-optimizable"
         assert watched.page_errors == []
+
+
+def test_1257_f_return_from_designer_opens_the_saved_draft_group(tmp_path: Path, browser: Browser) -> None:
+    """#1257-f：從清單「複製去改」進設計器，存成名字有「草稿」的一筆，按「← 材料庫」回來：最佳化材料那一頁、收著它的
+    「草稿」那一組要已經打開、那一列看得到；考卷不自己去點那一組。"""
+    _sample_library(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        material_row(page, "user_wool_32k").locator("button.copy").click()
+        page.locator("#name").fill("棉層草稿")
+        page.locator("#save").click()
+        expect(page.locator("#save-message")).to_contain_text("已存到「最佳化材料」頁")
+        page.get_by_role("link", name="← 材料庫").click()
+        expect(page.locator("#tab-optimizable")).to_have_attribute("aria-selected", "true")
+        folded = page.get_by_role("tabpanel").locator('details[data-name="草稿"]')
+        expect(folded).to_have_js_property("open", True)
+        expect(folded.locator('[data-id="user_wool_32k_copy"]').get_by_role("link", name="棉層草稿")).to_be_visible()
+        assert watched.page_errors == []
+
+
+def test_1247_g_original_wall_preview_names_its_calculation_backing(tmp_path: Path, browser: Browser) -> None:
+    """#1247-g：背後接原牆的構造，清單小曲線是當硬牆算的；曲線旁要照伺服器回的那一句寫出計算條件（跟分區頁同一句），
+    清單重讀、預覽走快取那一次也一樣。"""
+    entry = construction("zone_wall", id="panel_zone_wall", label="原牆布面")
+    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/panel_zone_wall", data=entry).ok
+        arrangement = page.request.post(f"{base}/api/material-curve", data=entry).json()["arrangement"]
+        assert arrangement
+        page.goto(f"{base}/materials#param")
+        row = page.get_by_role("tabpanel").locator('[data-id="panel_zone_wall"]')
+        for refresh in (False, True):
+            if refresh:
+                page.evaluate("loadListing()")
+            expect(row.locator("svg.curve")).to_be_visible()
+            expect(row.locator(".preview").get_by_text(arrangement, exact=True)).to_be_visible()
+        assert watched.page_errors == []
+
+
+def test_l5_the_preview_note_looks_like_the_other_small_notes_on_the_row(tmp_path: Path, browser: Browser) -> None:
+    """#1468 材料線審查 L5：小曲線底下那一句計算條件（.preview-note）要有自己的樣式：自成一行、字色與字級跟同一列名稱旁的說明小字
+    （「我的」）一樣（修前沒有規則，跟著小曲線那一格縮成約 10 px、字色也不一樣）。"""
+    entry = construction("zone_wall", id="panel_zone_wall", label="原牆布面")
+    look = "n => { const s = getComputedStyle(n); return [s.color, s.fontSize]; }"
+    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/panel_zone_wall", data=entry).ok
+        # 先照 1247-g 那一題算一次曲線（伺服器第一次算要編譯），清單上的小曲線才在等候時間內畫得出來。
+        assert page.request.post(f"{base}/api/material-curve", data=entry).json()["arrangement"]
+        page.goto(f"{base}/materials#param")
+        row = page.get_by_role("tabpanel").locator('[data-id="panel_zone_wall"]')
+        note = row.locator(".preview-note")
+        expect(note).to_be_visible()
+        assert note.evaluate("n => getComputedStyle(n).display") == "block"
+        assert note.evaluate(look) == row.locator(".material-name small").first.evaluate(look)
+        assert watched.page_errors == []

@@ -1,6 +1,8 @@
 /* 只收表單並畫伺服器給的座標；圖形運算只做 SVG 縮放。 */
 let scheme;
 let openedId = null;
+// 開著那一份在伺服器上是哪一版（打開、存好時伺服器回的）：存回同一份時帶回去，別的分頁先存過就被擋（#1109 r1-3），不整份蓋掉。
+let openedVersion = null;
 let runId;
 let timer;
 let otherTimer;
@@ -741,6 +743,8 @@ function collect() {
 // 不鎖頁：存的時候照樣能打字、能點；拿鎖的動作（holdInput）先等這一次存完。間隔是隨手定的，沒有量測依據。
 const AUTOSAVE_MS = 1000;
 let autosaving = null, autosavedAt = null, autosaveStuck = "", stuckAt = null;
+// 伺服器說「這一頁的是舊版、沒存」那一句的開頭（file_version.py 的 STALE_WORDS），改字要兩邊一起改。
+const STALE_MARK = "在別的分頁（或別的動作）改過並存檔了";
 // 沒存成之後不每一秒重試（訊息列、頂條會一直閃）：等表單、分區、鎖住與否有一樣換了才再試。
 function autosaveMark() {
   return [editRevision, zoneDesignGeneration, window.zoneEditMark?.() ?? 0, openedId,
@@ -805,7 +809,14 @@ async function runAutosave(leaving = false) {
       if (!stored) { autosaveStuck = planProblems || "圖面檢查沒過"; stuckAt = mark; return; }
       // 方案存好、每一區的做法沒存成（storeScheme 已經在訊息列講了原因）：照「沒存成」算，不每秒重送。
       autosaveStuck = zoneDesignSaved ? "" : $("messages").textContent || "每一區的做法沒存成";
-      if (autosaveStuck) { stuckAt = mark; return; }
+      if (autosaveStuck) {
+        stuckAt = mark;
+        // 做法被擋常常是別的分頁剛開算、這一份凍結了：重讀結果清單與正在算的那幾筆，下一秒就換新名字存
+        // （算完的看結果清單、還在算的看 activeRuns，兩樣都進 autosaveMark；審查 #1443 複查）。
+        try { await loadResultList(); } catch { /* 讀不到就等下一個改動再試 */ }
+        try { activeRuns = (await api("/api/runs")).running; } catch { /* 同上 */ }
+        return;
+      }
       autosavedAt = new Date();
       if (target) say(`「${from}」算過了，留著比較；改的存成新的一份「${target}」`, "ok");
       // 存好之後重讀清單：讀不到只是選單晚一點更新，方案已經存好，不能說成「沒自動存成」（審查 #1443）。
@@ -845,14 +856,14 @@ window.autosaveStuck = () => autosaveStuck;
 async function storeScheme(quiet = false) {
   const taken = pressedCopy();
   const document = taken.document;
-  const headers = openedId === null || openedId !== document.scheme_id ? {"If-None-Match": "*"} : {};
+  const headers = openedId === null || openedId !== document.scheme_id ? {"If-None-Match": "*"} : openedVersion ? {"If-Match": openedVersion} : {};
   // 圖面檢查連不上也算沒過（#1265 單元 6 第二趟發現 4）：原因寫進訊息列，一樣回 null。
   let passed;
   try { passed = quiet ? await autosavePlanCheck(taken) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
   if (!passed) return null;
   const saved = await api(`/api/schemes/${encodeURIComponent(document.scheme_id)}`, "PUT", document, headers);
   if (taken.samePage()) {
-    openedId = document.scheme_id;
+    openedId = document.scheme_id; openedVersion = saved.version ?? null;
     // 按下去的存檔（計算、開始挑材料）存好了：「清掉這一面的切法」的復原只到下一個改動之前（#1265 單元 3 審查真錯 3）。
     // 自動存檔不收：清掉之後一秒內就存了，復原那一句要留到下一個改動（復原了再自動存一次就好）。
     if (!quiet) window.forgetClearUndo();
@@ -912,12 +923,12 @@ async function openScheme(name, held = false, quiet = false) {
   }
   // 每一區的做法跟著方案讀（#1105）；材料庫可能在別的分頁改過，一起重讀。三樣都在鎖頁期間讀完，
   // 成功才同步套上：不准在表單已換、做法還沒換的空檔放使用者按「儲存」。
-  let zoneState;
+  let zoneState, version = null;
   if (!await changeInputScheme(async () => {
     // 方案讀得到才讀做法：做法那一頁要拿方案比對分區，方案壞了它也只會回錯，不多打一個注定失敗的請求。
     const opened = await api(`/api/schemes/${encodeURIComponent(name)}`);
     const [design, library] = await Promise.all([fetchZoneDesign(name), fetchZoneLibrary()]);
-    zoneState = {design, library};
+    zoneState = {design, library}; version = opened.version ?? null;
     return opened.scheme;
   }, held)) {
     // 存著的那一份現在檢查不過（或讀不出）：表單維持原樣，原因寫在訊息列（changeInputScheme 剛寫的），也寫在「打開」旁邊。
@@ -937,7 +948,7 @@ async function openScheme(name, held = false, quiet = false) {
   renderWalls();
   // 第 2 段先看前牆（#1265 單元 5c，elevation.js 的 showFrontWall；分不出前後就照舊）。
   window.showFrontWall();
-  openedId = name;
+  openedId = name; openedVersion = version;
   runEdited = false; dirtyField = "";
   autosavedAt = null; autosaveStuck = ""; stuckAt = null;  // 頁底「已自動存好 HH:MM」講的是這一份，不沿用上一份的時間
   $("result-link").hidden = true;
@@ -1087,7 +1098,7 @@ async function storeSchemeAs(name, quiet = false) {
     {...taken.document, scheme_id: name}, {"If-None-Match": "*"});
   if (taken.samePage()) {
     const from = scheme.scheme_id;
-    scheme.scheme_id = name; $("save-id").value = name; openedId = name;
+    scheme.scheme_id = name; $("save-id").value = name; openedId = name; openedVersion = saved.version ?? null;
     window.roomRangeRenamed?.(from, name);  // 01 的房型範圍跟著新名字走
     // 拿鎖存成新名字：舊方案清掉前的區不准復原進新方案（#1265 單元 3 審查真錯 3）。自動存檔存成新的一份（算過的留著比較）
     // 是同一份表單換名字，清掉前的區就是這一份的，復原照留。
@@ -1303,7 +1314,7 @@ async function deleteHeld(name, current, release) {
     if (current) {
       // 刪掉的那一份沒存的改動跟著丟：「這間房貼什麼」那一頁的「還沒存」也一起拿掉（zone_overview.js 的 zonePageSaved 不帶號碼＝整個清掉）。
       // 不清的話一份都打不開、回到空畫面時世代號沒變，那一頁照舊說有改動，從空畫面開範本又被「改的還沒存好」攔住（審查 #1456 第 8 條）。
-      openedId = null; runEdited = false; dirtyField = "";
+      openedId = null; openedVersion = null; runEdited = false; dirtyField = "";
       window.zonePageSaved?.();
       try { await loadSchemeList(); } catch (error) { listProblem = errorText(error); }
       await openAfterDelete(listProblem);
@@ -1354,7 +1365,10 @@ async function copyScheme() {
   if (!openedId) return;
   const refused = `${busyWords}，沒有複製；等它做完再按一次「複製這一間」`;
   if (inputBusy) { refuseWhileBusy("open-note", refused); return; }
-  if (!await canLeaveForm()) return;
+  // 原來那一份在別的分頁改過、這一頁的存不回去（伺服器那一句以 STALE_MARK 開頭）：複製就是留住這一頁改動的那條路，
+  // 不問「不存走」——問了只能選它，選了好像要丟掉改的（審查 #1443 複查）。複製存的是表單上這一份，改的都帶過去。
+  await flushAutosave();
+  if (!autosaveStuck.includes(STALE_MARK) && !await canLeaveForm()) return;
   if (inputBusy) { refuseWhileBusy("open-note", refused); return; }
   const from = openedId, skip = new Set();
   const stored = await holdInput(async () => {
@@ -1368,6 +1382,8 @@ async function copyScheme() {
     }
   });
   if (stored === undefined) return;  // 存檔被拒：holdInput 已經寫進訊息列
+  // 複製成了：開著的是新的那一間，原來那一份「存不回去」那一句不跟過來（下一次複製照常先問）。
+  if (stored) { autosaveStuck = ""; stuckAt = null; }
   if (stored === null) { sayBeside("open-note", `沒有複製：${planProblems || "圖面檢查沒過"}`, "notice"); return; }
   // 存新名字那一支照自動存檔的規矩留著「清掉這一面的切法」的復原；複製是另開一份，原來那一份清掉前的區不准復原進副本
   // （審查 #1456 第 6 條）。鎖剛放開、中間沒有等待點，開著的就是副本。

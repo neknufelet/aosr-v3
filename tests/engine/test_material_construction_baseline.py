@@ -72,7 +72,10 @@ def artifacts(directory: Path) -> dict[str, object]:
     user_library_path(directory).write_text(library.dump_user_library(entries), encoding="utf-8")
     presets = load_construction_presets(config_path("construction_presets.toml"))
     settings = load_material_gradient_settings(config_path("material_gradient.toml"))
-    joined = search_library.with_user_materials(settings, presets, entries)
+    # #1564 第 3 支起可調 VPR 也接成搜尋家族（它自己的考卷在 test_vpr_search_family）；這份答案錄在那之前、守的是舊三種條目，
+    # 所以接家族、快照、涵蓋、指紋這幾樣拿掉它再比，其餘（清單、擺放、標語）照舊含它。
+    joined = search_library.with_user_materials(
+        settings, presets, tuple(entry for entry in entries if not isinstance(entry, library.TunableLayersEntry)))
     fixed = tuple(entry for entry in entries if isinstance(entry, library.FixedEntry))
     targets = [f"fixed:{entry.id}" for entry in fixed]
     base = ConstantImpedance(impedance_pa_s_m=7654.0)
@@ -112,12 +115,28 @@ def test_legacy_materials_match_pre_construction_main(tmp_path: Path) -> None:
     assert actual == expected
 
 
+# 以代號為鍵的標籤表（#1523 交會修補複查留下）：多一個代號（新條目種類、新來源、新分組）不是長新格子，是舊的那一份變了，
+# 鍵要剛好等於錄的加上這裡點名的新成員；點名之外再多一個就紅。材料表單的欄位照舊可長（例：#1535 的板厚）。
+CODE_TABLES: dict[str, frozenset[str]] = {
+    "entry_kind_labels": frozenset({"construction"}),  # #1243／#1247 新條目「構造」
+    "provenance_labels": frozenset(),
+    "surface_groups": frozenset(),
+    "surface_group_short": frozenset(),
+}
+
+
 def assert_old_fields(actual: object, expected: object) -> None:
-    """舊的每一格都在、值逐位相同；多出來的鍵不管。清單長度要一樣（列不准多也不准少）。"""
+    """舊的每一格都在、值逐位相同；多出來的鍵不管。清單長度要一樣（列不准多也不准少）。
+    錄的是空表（``{}``，例如自由填的欄位沒有選項）就要原樣是空表，不然迴圈不跑、什麼都放行（#1523 交會修補複查留下）。"""
     if isinstance(expected, dict):
         assert isinstance(actual, dict)
+        if not expected:
+            assert actual == {}, actual
         for key, value in expected.items():
             assert key in actual, key
+            if key in CODE_TABLES:
+                assert isinstance(value, dict) and isinstance(actual[key], dict), key
+                assert set(actual[key]) == set(value) | CODE_TABLES[key], (key, sorted(actual[key]))
             assert_old_fields(actual[key], value)
     elif isinstance(expected, list):
         assert isinstance(actual, list) and len(actual) == len(expected)
@@ -125,6 +144,23 @@ def assert_old_fields(actual: object, expected: object) -> None:
             assert_old_fields(left, right)
     else:
         assert actual == expected
+
+
+def test_old_fields_refuse_options_on_a_field_that_had_none() -> None:
+    """抓答案檔裡空的 ``{}``（自由填的欄位沒有選項，約 30 格 ``material_form.*.fields.*.options``）：比對的迴圈不跑，
+    那一格長出選項也照過（#1523 交會修補複查留下）。空表要原樣是空表。"""
+    with pytest.raises(AssertionError):
+        assert_old_fields({"options": {"fibrous": "纖維類"}}, {"options": {}})
+    assert_old_fields({"options": {}, "unit": "m"}, {"options": {}})
+
+
+def test_old_fields_refuse_a_new_code_in_a_code_keyed_table() -> None:
+    """抓 ``provenance_labels`` 這種以代號為鍵的表多一個代號照過（上一版多出來的鍵一律不管，#1523 交會修補複查留下）；
+    點名過的新成員（``entry_kind_labels`` 的構造）照收。"""
+    with pytest.raises(AssertionError):
+        assert_old_fields({"provenance_labels": {"model": "模型", "guess": "猜的"}}, {"provenance_labels": {"model": "模型"}})
+    assert_old_fields({"entry_kind_labels": {"fixed": "固定材料", "construction": "構造"}},
+                      {"entry_kind_labels": {"fixed": "固定材料"}})
 
 
 def test_fitted_vpr_library_rows_apply_as_fixed_materials(tmp_path: Path) -> None:

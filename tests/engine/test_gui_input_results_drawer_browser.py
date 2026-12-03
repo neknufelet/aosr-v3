@@ -313,7 +313,7 @@ def test_archive_restore_and_delete_from_drawer_keep_confirm_words(
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         messages = _dialogs(page)
-        result_row(page, FIRST).get_by_role("button", name="刪掉").click()
+        _relisted(page, result_row(page, FIRST).get_by_role("button", name="刪掉").click)
         expect(result_row(page, FIRST)).to_have_count(0)
         assert messages[0] == f"刪掉「{name}」和它的 1 筆結果？之後可以從「打開別間」的「救回刪掉的」拿回來。"
         # 訊息列被抽屜蓋著：回話照抄在抽屜上方。
@@ -325,7 +325,7 @@ def test_archive_restore_and_delete_from_drawer_keep_confirm_words(
         expect(result_row(page, FIRST)).to_be_visible()
         expect(page.locator("#archived")).to_be_hidden()
         # 再封存一次、永久刪除：確認框的字跟搬家前一字不差（數字從伺服器的封存清單來）。
-        result_row(page, FIRST).get_by_role("button", name="刪掉").click()
+        _relisted(page, result_row(page, FIRST).get_by_role("button", name="刪掉").click)
         expect(result_row(page, FIRST)).to_have_count(0)
         listed = page.request.get(f"{base}/api/archive").json()["packages"][0]
         open_archived(page)
@@ -554,13 +554,13 @@ def test_archive_block_folds_after_clear_then_new_archive(
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         _dialogs(page)
-        result_row(page, FIRST).get_by_role("button", name="刪掉").click()
+        _relisted(page, result_row(page, FIRST).get_by_role("button", name="刪掉").click)
         expect(result_row(page, FIRST)).to_have_count(0)
         open_archived(page)
         page.wait_for_load_state("networkidle")
         page.locator("#clear-archive").click()
         expect(page.locator("#archived")).to_be_hidden()
-        result_row(page, SECOND).get_by_role("button", name="刪掉").click()
+        _relisted(page, result_row(page, SECOND).get_by_role("button", name="刪掉").click)
         expect(result_row(page, SECOND)).to_have_count(0)
         expect(page.locator("#archived")).to_be_visible()
         assert page.locator("#archived").evaluate("node => node.open") is False
@@ -650,7 +650,7 @@ def test_show_archived_with_nothing_archived_says_so(tmp_path: Path, browser: Br
         close_results(page)
         show_archived()
         expect(none).to_be_visible()
-        result_row(page, FIRST).get_by_role("button", name="刪掉").click()
+        _relisted(page, result_row(page, FIRST).get_by_role("button", name="刪掉").click)
         expect(result_row(page, FIRST)).to_have_count(0)
         expect(none).to_be_hidden()
         open_archived(page)

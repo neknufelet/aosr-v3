@@ -30,6 +30,7 @@ from aosr.gui.material_elements import material_elements
 from aosr.gui.problem_text import MATERIAL_MODELS, _plain_material_message, material_form_spec
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, GROUP_WORDS, placement
 from aosr.gui.reference_only import listing_block
+from aosr.gui.zone_search_view import search_view
 from aosr.materials.library import (
     PROVENANCE_LABELS,
     ConstructionEntry,
@@ -189,6 +190,22 @@ def _product_search_settings() -> MaterialGradientSettings:
     return load_material_gradient_settings(config_path("material_gradient.toml"))
 
 
+# 設定檔某一格型別寫錯、多了不認得的欄位等：檢查器那一句會帶設定檔的鍵名與收到的型別，畫面上只講這一句。
+_SETTINGS_FIELD_WORDS: Final = "設定檔裡有一格的寫法不對，或多了不認得的欄位；照產品設定檔的寫法改回來"
+
+
+def unreadable_settings(exc: Exception, then: str) -> str:
+    """搜尋設定檔讀不進來時給人看的那一句（``then``：修好之後要做什麼）。只有整份設定的檢查（檢查器報的值錯誤 value_error、而且沒有位置，
+    例如哪個家族的空腔下限太薄）本來就是白話句子，接在後面；某一格型別錯、多了欄位會帶鍵名與型別，只接一句通用白話；
+    檔不見、TOML 寫壞時系統與解析器的原文是英文，不接（#1237-b、#1468 材料線審查 M1）。"""
+    if not isinstance(exc, ValidationError):
+        return f"第三階段搜尋設定檔讀不進來，先修好它{then}"
+    errors = cast(list[dict[str, object]], exc.errors(include_url=False))
+    whole = [error for error in errors if error["type"] == "value_error" and not error["loc"]]
+    sentences = [_message(error) for error in whole] + ([_SETTINGS_FIELD_WORDS] if len(whole) < len(errors) else [])
+    return f"第三階段搜尋設定檔讀不進來，先修好它{then}：{'；'.join(dict.fromkeys(sentences))}"
+
+
 class MaterialStore:
     """一個網頁資料夾的使用者材料庫；同一時間只准一個寫入。``search_settings`` 是這個網頁開的第三階段搜尋用的那一份設定
     （``GradientJobs.search_settings``；不給是產品設定檔），存檔核空腔下限照它的最小空腔。"""
@@ -215,9 +232,12 @@ class MaterialStore:
             user = self._user_entries()
         except MaterialEditError as exc:
             user, problem = (), str(exc)
+        # 棉前面疊了板的可最佳化材料、可調 VPR 多一格 ``search``（分區頁「交給搜尋」那一份，#1564 第 4 支，``zone_search_view``）；
+        # 其他材料沒有這一格，那一列跟之前逐位相同。
         rows = [{"entry": entry.model_dump(mode="json"), "builtin": builtin, "basis": basis_label(entry),
                  "placement": placement(entry, builtin=builtin).to_json(),
-                 "version": None if builtin else entry_version(entry)}
+                 "version": None if builtin else entry_version(entry),
+                 **({"search": view} if (view := search_view(entry)) is not None else {})}
                 for entries, builtin in ((builtin_entries(), True), (user, False)) for entry in entries]
         # 「鋼板直接貼在棉上」的固定材料（#1208）：命中的代號與畫面要的字另放一格、不塞進每一筆材料裡（分區頁會把材料那一筆
         # 原樣送回曲線介面，這一頁會把它存回材料庫檔）；一筆都沒有就不多這一格，回覆跟之前逐位相同。
@@ -269,7 +289,13 @@ class MaterialStore:
                     raise MaterialEditError(f"已有材料使用名稱「{existing.label}」，請重新打開或複製一份", 409)
                 raise MaterialEditError(f"已經有代號 {material_id} 的材料；換一個代號，或打開那一筆再改", 409, conflict="id")
             if isinstance(entry, OptimizableEntry) and entry.cavity is not None:
-                floor = self._search_settings().export.cavity_floor_problem(entry.cavity.range_m[0], adjustable=entry.cavity.adjustable)
+                # 搜尋設定檔讀不進來（例如舊版家族的空腔下限現在不收、檔不見了）：照講要修哪一份，回 409，
+                # 不讓驗證錯誤一路變成 500；材料庫檔沒動（#1237-b）。句子照 unreadable_settings，不接英文原文與鍵名。
+                try:
+                    search_settings = self._search_settings()
+                except (OSError, ValueError) as exc:
+                    raise MaterialEditError(unreadable_settings(exc, "再存"), 409) from exc
+                floor = search_settings.export.cavity_floor_problem(entry.cavity.range_m[0], adjustable=entry.cavity.adjustable)
                 if floor is not None:
                     raise MaterialEditError(floor)
             # 設計器原樣存回時，保留舊檔本身的空白、鍵順序與省略的選填欄位。
@@ -319,7 +345,13 @@ def material_routes(data_dir: Path, search_settings: Callable[[], MaterialGradie
         return JSONResponse(await run_in_threadpool(store.listing))
 
     async def elements(request: Request) -> Response:
-        return JSONResponse(await run_in_threadpool(lambda: material_elements((search_settings or _product_search_settings)())))
+        # 搜尋設定檔不見、是資料夾、寫壞或檢查不過：跟存檔同一句白話回 409，不讓英文原文一路變成 500、設計器打不開
+        # （#1468 材料線審查 M2）。
+        try:
+            settings = await run_in_threadpool(search_settings or _product_search_settings)
+        except (OSError, ValueError) as exc:
+            return JSONResponse({"error": unreadable_settings(exc, "再重新整理這一頁")}, status_code=409)
+        return JSONResponse(await run_in_threadpool(lambda: material_elements(settings)))
 
     async def item(request: Request) -> Response:
         material_id = request.path_params["material_id"]
