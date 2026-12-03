@@ -171,16 +171,13 @@ def errors(directory: Path) -> None:
             else:
                 assert error.value.__cause__ is None
     assert messages[0] == messages[1]
-    # 對角剛度讓零頻首題可逆；非零頻加入質量與邊界後，非零位置一定不同。
-    diagonal = operators.stiffness.copy()
-    diagonal.data.fill(0.0)
-    diagonal.setdiag(1.0)
-    diagonal.eliminate_zeros()
-    operators = dataclasses.replace(operators, p2=dataclasses.replace(operators.p2, stiffness=diagonal))
+    # 工人裡丟的 ValueError 原樣傳回來（型別與訊息不變）。#1612 起長方體的非零位置固定排一次（邊界質量的位置本來就在
+    # K、M 裡），以前拿「零頻加起來剛好是零被丟掉、位置換了」觸發的那一條不會再發生；改用工人裡組矩陣時的阻抗檢查。
+    broken = {**WALLS[0], Wall.all()[0]: complex(-1.0, 5.0)}
     for workers in (1, 2):
         with FullSolveBatch(operators, max_relative_residual=1e-8, workers=workers) as pool:
-            with pytest.raises(ValueError, match="有限元素矩陣非零位置與錨定矩陣不同"):
-                list(pool.map([(0.0, WALLS[0]), (40.0, WALLS[0])]))
+            with pytest.raises(ValueError, match="實部 ≥ 0"):
+                list(pool.map([(40.0, WALLS[0]), (50.0, broken)]))
 
 
 def invalid(directory: Path) -> None:
