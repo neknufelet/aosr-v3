@@ -37,6 +37,7 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -280,6 +281,12 @@ def _error(message: str, code: int) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=code)
 
 
+def _same_design(stored: DesignSettings | None, sent: DesignSettings, scheme: Scheme) -> bool:
+    """送來的做法跟檔裡那一份一樣嗎：照原樣比，也照網頁讀到的樣子（深度上限折進每一區之後）比；沒有檔就跟空的一份比。"""
+    saved = stored if stored is not None else DesignSettings(scheme_id=sent.scheme_id)
+    return sent == saved or sent == fold_depths(saved, scheme)
+
+
 class DesignHandlers:
     """設計設定的讀寫入口；方案只讀不改。
 
@@ -287,9 +294,12 @@ class DesignHandlers:
     方案被封存走，留下包外的孤立設計檔（審查第 B 條，考卷 test_write_racing_an_archive_leaves_no_orphan）。
     """
 
-    def __init__(self, data_dir: Path, lock: AbstractContextManager[object]) -> None:
+    def __init__(self, data_dir: Path, lock: AbstractContextManager[object],
+                 in_use: Callable[[str], str | None] = lambda _name: None) -> None:
         self.data_dir = data_dir
         self.lock = lock
+        # 方案正在算或已經有算好的結果（app.py 的 _scheme_in_use）：它的做法跟方案一起凍結。
+        self.in_use = in_use
 
     def _scheme(self, name: str) -> Scheme:
         if not NAME.fullmatch(name):
@@ -328,6 +338,11 @@ class DesignHandlers:
                 # 打開時那一版（If-Match）不是檔案現在的：別的分頁（或挑材料頁的「原本的房間」）先存過，整份蓋回去會洗掉那邊的改動（#1109 r1-3）。
                 if stale(path, request.headers.get("if-match")):
                     return _error(f"方案「{name}」每一區的做法{STALE_WORDS}", 409)
+                busy = self.in_use(name)
+                if busy and not _same_design(read_design(self.data_dir, name), settings, scheme):
+                    # 方案沒變、只改做法時，方案那一支回「沒有變動」，做法這一支以前照寫，改掉了正在算、或算好要留著比較的那一份
+                    # （Astra 補審 #1443 第 2 條：別的分頁開算之後，這一頁關掉左右對稱照樣寫進去）。一樣的做法再送一次照收。
+                    return _error(f"「{name}」{busy}，每一區的做法不能再改；改過的設定請用「另存新名字」存成新方案", 409)
                 write_design(self.data_dir, settings, scheme)
                 return JSONResponse({"scheme_id": name, "message": "設計設定已儲存",
                                      "modes": effective_modes(settings, scheme), "version": file_version(path)})
@@ -339,6 +354,7 @@ class DesignHandlers:
             return _error(str(exc), 400)
 
 
-def design_routes(data_dir: Path, lock: AbstractContextManager[object]) -> list[Route]:
-    handlers = DesignHandlers(data_dir, lock)
+def design_routes(data_dir: Path, lock: AbstractContextManager[object],
+                  in_use: Callable[[str], str | None] = lambda _name: None) -> list[Route]:
+    handlers = DesignHandlers(data_dir, lock, in_use)
     return [Route("/api/designs/{name}", handlers.item, methods=["GET", "PUT"])]
