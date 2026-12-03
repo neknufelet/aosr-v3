@@ -62,7 +62,9 @@ def _negative_first(page: Page, fields: tuple[str, ...], first: str, later: str)
     for route in held:
         route.continue_()
     _wait(page, lambda: len(_of(replied, later)) >= len(held), f"放行的{later}全部回來")
-    _handled(page, later, _of(replied, later))
+    # 只認最後送出那一個的回覆（送的是填完每一格的那一份）：前面那幾個是過期的，頁面不照它寫。
+    last = held[-1].request.post_data
+    _handled(page, later, [answer for answer in _of(replied, later) if answer.request.post_data == last])
     page.wait_for_function(f"{READY} && document.getElementById('check-state').dataset.kind === 'problem'")
     page.evaluate("() => new Promise(resolve => setTimeout(resolve))")
 
