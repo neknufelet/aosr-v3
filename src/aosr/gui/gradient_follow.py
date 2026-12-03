@@ -180,13 +180,16 @@ def _tried_ids(rounds: Sequence[Mapping[str, object]]) -> list[str]:
     return list(found)
 
 
-def names_note(reason: str, todays: Sequence[str], unknown: Sequence[str]) -> str:
-    """快照查不到名字時表上要講的那一句（#1188）：哪幾筆照現在的材料庫、哪幾筆連現在也查不到。"""
+def names_note(reason: str, todays: Sequence[str], unknown: Sequence[str], *, current_readable: bool = True) -> str:
+    """快照查不到名字時表上要講的那一句（#1188）：哪幾筆照現在的材料庫、哪幾筆連現在也查不到。現在的材料庫讀不進來
+    （``current_readable`` 是 False）就照實講讀不進來，不說成查不到（#1201-d）。"""
     parts = [f"這一場開跑時的材料庫{reason}："]
     if todays:
         parts.append("".join(f"「{label}」" for label in todays) + "的名字照現在的材料庫，不一定是開跑當時的名字"
                      "（分數是照當時那一份材料算的）。")
-    if unknown:
+    if unknown and not current_readable:
+        parts.append(f"現在的材料庫也讀不進來，代號 {'、'.join(unknown)} 查不了名字，照印代號。")
+    elif unknown:
         parts.append(f"代號 {'、'.join(unknown)} 現在的材料庫也查不到，照印代號。")
     return "".join(parts)
 
@@ -228,12 +231,12 @@ class GradientFollow:
         return {"scheme_id": adoption.scheme_id, "run_id": adoption.run_id, "created_at": adoption.created_at,
                 "run_status": status, "run_error": error, "result_url": f"/results/{adoption.run_id}"}
 
-    def _library(self) -> tuple[LibraryEntry, ...]:
-        """取材料名字用（只讀）：使用者材料庫讀不進來就只比內建材料。"""
+    def _library(self) -> tuple[tuple[LibraryEntry, ...], bool]:
+        """取材料名字用（只讀）：現在的材料庫與讀不讀得進來；使用者材料庫讀不進來就只比內建材料（回 False，#1201-d）。"""
         try:
-            return full_library(user_library_path(self.gradient.data_dir))
+            return full_library(user_library_path(self.gradient.data_dir)), True
         except (OSError, ValueError, ValidationError):
-            return builtin_entries()
+            return builtin_entries(), False
 
     def _started_library(self, job_id: str) -> tuple[tuple[LibraryEntry, ...], str | None]:
         """這一跑開跑時的材料庫（#1188）：內建＋工作資料夾裡的使用者材料庫快照（開跑時寫的那一份，``gradient_jobs.start``），
@@ -256,9 +259,11 @@ class GradientFollow:
         missing = [name for name in _tried_ids(rounds) if name not in labels]
         if not missing:
             return rounds, None
-        current = {entry.id: entry.label for entry in self._library()}
+        entries, readable = self._library()
+        current = {entry.id: entry.label for entry in entries}
         todays = {name: current[name] for name in missing if name in current}
-        note = names_note(problem or "裡沒有這幾筆", list(todays.values()), [name for name in missing if name not in todays])
+        note = names_note(problem or "裡沒有這幾筆", list(todays.values()), [name for name in missing if name not in todays],
+                          current_readable=readable)
         # 帳本只解析一次（#1201-c）：在同一批列上補名字，表跟那一句出自同一批，搜尋在兩讀之間追加的下一輪不會只出現在表上。
         merged = {**todays, **labels}
         for found in rounds:
@@ -306,7 +311,7 @@ class GradientFollow:
         except (OSError, ValueError):
             return RIGID_BASELINE_WARNING if rigid and (design is None or design.original_scheme_id is None) else None
         started, problem = self._started_library(job_id)
-        library = started if adoption is None and problem != SNAPSHOT_UNREADABLE else self._library()
+        library = started if adoption is None and problem != SNAPSHOT_UNREADABLE else self._library()[0]
         # 准用清單的固定材料只在還沒存成方案時要講（照這一跑計畫實際跑的那幾個）；存成之後選上固定材料的區由
         # ``replaced_unseen`` 點名，選上家族的區拆得回原牆，不再講「可能被整塊換掉」（審查）。
         allowed = plan.get("allowed") if isinstance(plan, dict) else None

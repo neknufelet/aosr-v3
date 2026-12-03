@@ -64,3 +64,16 @@ def test_one_detail_reads_the_template_ledger_once_so_the_note_matches_the_table
     assert len(reads) == 1
     assert all(f"「{_name(label)}」" in note for label in _all_labels(detail)), (_all_labels(detail), note)
 
+
+
+def test_an_unreadable_current_library_is_not_reported_as_missing_the_code(tmp_path: Path) -> None:
+    """#1201-d：快照沒存、帳本有使用者材料代號，現在的材料庫又讀不進來（壞 JSON）。修前吞掉讀取錯誤只比內建，
+    那一句說「代號 … 現在的材料庫也查不到」——其實是讀不進來、不是查不到。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    job_id = _tried_job(data_dir, launcher, (USER,))
+    user_library_path(data_dir).write_text("{壞掉的 JSON", encoding="utf-8")
+    detail = _follow(data_dir, launcher).detail(job_id)
+    note = cast(str, detail["template_names_note"])
+    assert USER in note and "讀不進來" in note and "也查不到" not in note, note
+    assert _tried_labels(detail) == [f"{USER}{TUNABLE_WORDS}"]
