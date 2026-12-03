@@ -250,8 +250,10 @@ function cutZoneSettings() {
   const walls = Object.entries(zoneDesign?.zones ?? {}).filter(([, zones]) => zones && Object.keys(zones).length);
   return walls.length ? Object.fromEntries(walls) : null;
 }
+// 這一面開著還沒套用的實測阻抗草稿就不切：放開時（applyCut）與拖著時的預覽（mirrorPreview）講同一句。
+const sourceDraftWords = wall => `${wallNames[wall]}有還沒套用的實測阻抗草稿：先套用或取消，再切這一面`;
 async function applyCut(wall, boxes, done, mirror, repairing) {
-  if (measuredDrafts[wall]) { note(`${wallNames[wall]}有還沒套用的實測阻抗草稿：先套用或取消，再切這一面`, "notice"); return; }
+  if (measuredDrafts[wall]) { note(sourceDraftWords(wall), "notice"); return; }
   const draft = wallDocument();
   showSelectionBanner = false; mirrorWarning = null; banner();
   inputBusy = true;
@@ -476,7 +478,7 @@ function mirrorPreview(svg, wall, g, before = null) {
   async function check() {
     checking = true;
     try {
-      while (latest && !latest.waiting && live(latest)) {
+      while (latest?.ask && live(latest)) {
         const position = latest;
         const {box, mirror} = position;
         try {
@@ -519,11 +521,18 @@ function mirrorPreview(svg, wall, g, before = null) {
     const line = $("elevation-note");
     if (line.textContent.startsWith("放開後") || line.textContent.startsWith("鏡像預覽")) note("", "");
     banner();
+    if (measuredDrafts[wall]) {
+      // 放開時 applyCut 不切這一面：預覽不問伺服器、不畫鏡像框，直接講同一句（#1275-4）。
+      svg.querySelector(".mirror-preview")?.remove();
+      latest = {key, box, drag: dropDrag, note: [`放開後不會切：${sourceDraftWords(wall)}`, "notice"]};
+      previewNote(...latest.note);
+      return;
+    }
     if (!axis) {
       // 限制判決還在路上（沒有新鮮的對稱軸）：記下這一個落點（之前落點的回覆就作廢），判決回來時還停在這裡就補問一次；
       // 放開、取消或換圖後 live 不成立，不補（#1275-5）。
       svg.querySelector(".mirror-preview")?.remove();
-      const waiting = {key, box, drag: dropDrag, waiting: true};
+      const waiting = {key, box, drag: dropDrag};
       latest = waiting;
       void settledZoneLimits().then(() => { if (live(waiting) && symmetryResult()?.axis) { latest = null; place(box); } });
       return;
@@ -532,7 +541,7 @@ function mirrorPreview(svg, wall, g, before = null) {
     const centred = selfMirrored(wall, box), checkBox = !boxTooSmall(box);
     const mirror = checkBox && !centred ? mirrorBox(wall, box) : null;
     drawMirrorPreview(svg, wall, g, mirror, null);
-    latest = checkBox ? {key, box, mirror, centred, drag: dropDrag} : null;
+    latest = checkBox ? {key, box, mirror, centred, drag: dropDrag, ask: true} : null;
     if (latest && !checking) void check();
   };
   return place;

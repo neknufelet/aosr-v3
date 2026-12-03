@@ -9,9 +9,10 @@ from playwright.sync_api import Browser, Route, expect
 
 from aosr.gui.zone_edit import CutBox
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+from tests.engine._input_page_steps import reveal
 from tests.engine.test_gui_browser import browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _drag, _ready_pixel
-from tests.engine.test_gui_zone_mirror_draw_browser import H, W, _drawn, _room
+from tests.engine.test_gui_zone_mirror_draw_browser import END, FRONT, H, START, W, _drawn, _room
 from tests.engine.test_gui_zone_mirror_refused_browser import RIGHT_END, RIGHT_START, _top
 from tests.engine._input_step import in_step
 
@@ -62,3 +63,26 @@ def test_a_centred_box_over_another_box_is_refused_while_dragging(tmp_path: Path
         _drag(page, W, H, (1.75, 0.02), (3.15, 2.5), ok=False, during=during)
         assert len(checks) >= 1 and "重疊" in notes[0], (checks, notes)
         assert set(_drawn(page)) == {"block"}
+
+
+def test_a_measured_draft_on_this_wall_is_named_while_dragging(tmp_path: Path, browser: Browser) -> None:
+    """第 4 條：正在畫的這一面開著實測阻抗草稿（還沒套用），放開時不切、只講先套用或取消。拖著時就要講同一件事，
+    不能說「放開後，另一邊跟著出現」；修前預覽只擋對面那一面的草稿，這一面照樣問伺服器、照樣承諾會畫。"""
+    with _room(tmp_path, browser) as page:
+        reveal(page, f"#material-kind-{FRONT}").select_option("measured_impedance")
+        expect(page.locator(f"#measured-draft-{FRONT}")).to_be_visible()
+        _top(page)
+        pixel = _ready_pixel(page, W, H)
+        cuts: list[str] = []
+        page.on("request", lambda request: cuts.append(request.url) if request.url.endswith("/api/zone-cut") else None)
+        page.mouse.move(*pixel(START))
+        page.mouse.down()
+        page.mouse.move(*pixel(END), steps=6)
+        note = in_step(page, "#elevation-note")
+        expect(note).to_contain_text("實測阻抗草稿")
+        dragging = note.inner_text()
+        assert dragging.startswith("放開後不會切") and "跟著出現" not in dragging, dragging
+        assert page.locator(".mirror-preview rect").count() == 0
+        page.mouse.up()
+        expect(note).to_contain_text("先套用或取消，再切這一面")
+        assert cuts == [] and set(_drawn(page)) == set()
