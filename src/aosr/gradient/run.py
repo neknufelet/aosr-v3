@@ -108,7 +108,7 @@ from aosr.physics.fem_reduced import ReducedModel, checked_axis
 from aosr.physics.fem_reduced_check import PointHex, SurrogateSpotCheck, points_hex
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, load_validated_reduced, receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
-from aosr.gradient.surrogate_files import located_surrogate
+from aosr.gradient.surrogate_retired import located_surrogate
 from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields, scheme_points
 from aosr.reporting.scheme import Scheme, load_scheme
 from aosr.reporting.validation import checked_scheme_inputs
