@@ -624,6 +624,12 @@ function offerDraftBack(opened, document, what) {
   return true;
 }
 
+// 清單現在停在哪一頁、搜尋什麼字（g2 A34）。
+function catalogView() {
+  const tab = catalogKinds.find((kind) => byId("tab-" + kind).getAttribute("aria-selected") === "true");
+  return `${tab}\n${byId("catalog-search").value}`;
+}
+
 async function save() {
   if (saving) return;
   let document;
@@ -635,6 +641,8 @@ async function save() {
   byId("save").disabled = true;
   // 新材料送出後代號就定了：存檔途中不准改（g2 A32：修前回覆一到，把途中新打的代號改回送出的那一個並鎖住）；沒存成再打開。
   if (opened.isNew) byId("material-id").disabled = true;
+  // 按下那一刻清單停在哪（g2 A34）：回覆回來時人已經換了頁籤或搜尋字，就不把人拉回去。
+  const view = catalogView();
   say("儲存中…", "");
   try {
     if (opened.unsureCreate) {
@@ -699,7 +707,7 @@ async function save() {
       byId("editor-message").scrollIntoView({block: "nearest"});
     } else if (sameEntry) {
       const row = listed ? listing.materials.find((item) => item.entry.id === target) : null;
-      const location = row ? "：" + revealSavedEntry(row.entry) : "";
+      const location = row && catalogView() === view ? "：" + revealSavedEntry(row.entry) : "";
       if (row) openEntry(row, false, false);
       // 清單沒讀到：等回覆時從清單重開的是存檔前的舊內容，換成確定寫進去的這一份（Astra 補審 #1197-1：修前留著舊名字、
       // 再按儲存把舊名字寫回去）；一路沒換過的編輯器本來就是這一份，只換版本。下一次存照剛存的版本核對。
