@@ -24,6 +24,7 @@ from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.gradient import endpoint
 from aosr.gradient.depth_fit import ZoneRange
+from aosr.gradient.material_gradient import is_feasible
 from aosr.gradient.start_config import designs_for, presets_table
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.materials import library
@@ -135,6 +136,34 @@ def test_accepted_cavity_ranges_are_kept_by_the_exported_material(tmp_path: Path
     assert violations == []
     assert refused == expected
 
+
+
+@pytest.mark.parametrize("dtype", (np.float32, np.float64), ids=("float32", "float64_control"))
+def test_1237_a_cavity_at_the_accepted_floor_survives_export(
+    tmp_path: Path, dtype: type[np.float32] | type[np.float64],
+) -> None:
+    """#1237-a：自訂最小空腔 5 毫米、分區空腔範圍從 5 毫米起。單精度（float32）的 θ 把 0.005 存成 0.004999999888…，
+    盒界檢查也在單精度下比所以收下；匯出時要用同一個判準保留這一層，不准整層拿掉。雙精度是對照組（修前修後都綠）。
+    比下界再薄一格（同精度往 0 的下一個數）的空腔照樣整層拿掉。"""
+    minimum = 0.005
+    settings = SETTINGS.model_copy(update={"export": ExportSettings(min_cavity_m=minimum)})
+    designs = _zone_designs(settings, (minimum, 0.05), tmp_path)
+    theta = _theta(designs, minimum).astype(dtype)
+    assert is_feasible(theta, designs)
+    material = endpoint.materials_from_surfaces(designs, theta, settings)[Wall.from_name(FACE)]
+    assert isinstance(material, Assembly)
+    assert tuple(layer.thickness_m for layer in material.layers if isinstance(layer, AirLayer)) == (float(dtype(minimum)),)
+    exported = endpoint.exported_theta(designs, theta, settings)
+    assert exported.dtype == theta.dtype
+    np.testing.assert_array_equal(exported, theta)
+
+    thinner = float(np.nextafter(dtype(minimum), dtype(0.0)))
+    optional = _zone_designs(settings, (0.0, 0.05), tmp_path)
+    theta = _theta(optional, thinner).astype(dtype)
+    thin_material = endpoint.materials_from_surfaces(optional, theta, settings)[Wall.from_name(FACE)]
+    assert isinstance(thin_material, Assembly)
+    assert all(not isinstance(layer, AirLayer) for layer in thin_material.layers)
+    np.testing.assert_array_equal(endpoint.exported_theta(optional, theta, settings), _theta(optional, 0.0).astype(dtype))
 
 # ---- 判法與拒收句（一份判法，四個地方叫） ----
 
