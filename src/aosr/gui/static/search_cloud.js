@@ -64,8 +64,10 @@ function render() {
 }
 
 let loads = 0;  // 右欄讀方案第幾次：只收最新那一次（同一份兩次讀倒序回來，舊的不准畫回去，第 24 條）
+let readProblem = null;  // 最新那一次右欄讀方案讀不到的原因（還在讀或讀到了是 null）：擋改動時照這個講（包一審查 L2）
 async function load() {
   const facts = window.searchFacts?.(), since = saved, name = window.searchSchemeName(), mine = ++loads;
+  readProblem = null;
   if (!facts) { documentNow = null; documentName = null; render(); return; }
   try {
     const fresh = (await call(`/api/schemes/${encodeURIComponent(name)}`, "GET")).scheme;
@@ -75,6 +77,7 @@ async function load() {
     if (name === window.searchSchemeName() && (since === saved || name !== documentName)) { documentNow = fresh; documentName = name; }
   } catch (error) {
     if (mine !== loads) return;
+    readProblem = error.message;
     // 讀的路上又存好了一次：這一份讀失敗已經不要緊，不准蓋掉後來那一句「已存」。
     // 換讀別份讀不到：天雲那一塊收起來，這一句講在喇叭那一塊底下（收起來的那一行看不到）。
     if (since === saved) say(`方案讀不到：${error.message}`, true, stale() ? "speaker-kind-message" : sayAt);
@@ -118,12 +121,20 @@ async function save(next) {
 }
 
 let waiting = 0;  // 排著還沒做完的改動件數
+// 右欄畫的還是上一份（換方案、新的那一份還沒讀到或讀不到）：這一下不收，不准拿上一份的畫面改到頁面這一份（第 24 條）；
+// 格子照頁面這一份填回，不留沒存進去的字。讀不到就講讀不到、請人再按「讀這份」，還在讀才叫人等（包一審查 L2）。
+function refuse(where) {
+  if (!stale()) return false;
+  say(readProblem ? `方案讀不到：${readProblem}；請再按「讀這份」` : "右欄還沒換成這一份方案，等一下再改", true, where);
+  window.searchRefillNow?.();
+  return true;
+}
+
 // 存好之後頁面重讀方案的那段時間 searchSchemeName() 暫時是 null；這時改的格子仍是畫面上那一份的（documentName），
 // 照它排，不准記成「沒有方案」被默默跳過（12-02：改完厚度接著改下緣，下緣沒存到）。
 const later = (task, where = "cloud-message") => {
-  // 右欄畫的還是上一份（換方案、新的那一份還沒讀到或讀不到）：這一下不收，不准拿上一份的畫面改到頁面這一份（第 24 條）；
-  // 已經排進去的照排進來那一刻的方案存完。格子照頁面這一份填回，不留沒存進去的字。
-  if (stale()) { say("右欄還沒換成這一份方案，等一下再改", true, where); window.searchRefillNow?.(); return; }
+  // 右欄畫的還是上一份：這一下不收（refuse）；已經排進去的照排進來那一刻的方案存完。
+  if (refuse(where)) return;
   const name = window.searchSchemeName() ?? documentName;
   // 只看這一批（從隊伍空著時排進第一件起、到全部做完）有沒有每一件都存成：隊伍空著才是新的一批、才清掉上一批的失敗，
   // 排著的時候再排進來的算同一批，前面一件失敗、後面一件存成，整批仍算沒存成（主線審查第一步第 27 條）。
@@ -189,6 +200,7 @@ function pickPosture(name) {
   if (window.searchFacts?.()?.posture === name) { window.searchRangesFollowMode?.(); return; }  // 亮著的：範圍放回模式預設，不動方案
   if (!documentNow) return;
   const scheme = window.searchSchemeName() ?? documentName;
+  if (refuse("now-message")) return;  // 這一下不收就不先作廢檢查過的設定（包一審查 L3）
   window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
     if (!documentNow) return;

@@ -1,4 +1,4 @@
-"""02 右欄（天雲、喇叭類型）的存檔排隊與換方案（主線審查第一步第 24、25、27、43、48 條、包一審查 M2，#1468）：
+"""02 右欄（天雲、喇叭類型）的存檔排隊與換方案（主線審查第一步第 24、25、27、43、48 條、包一審查 M2、L2、L3，#1468）：
 
 - 第 43 條：方案沒設喇叭類型、前面有書桌，按「桌面」——要先補一組代表箱體再換成放桌面、存回方案，不准按了沒反應。
 - 包一審查 M2：方案沒設喇叭類型，按已經亮著的「腳架」——不存檔、不收起進階、不丟掉填好的箱體。
@@ -6,6 +6,8 @@
 - 第 25 條：甲加天雲、存檔還在路上就換到有天雲、角度固定的乙——甲存好之後不准把乙改成程式搜角度。
 - 第 27 條：連改兩項，第一筆存不進去、第二筆存好——開跑要擋下，不准只看最後一筆就放行。
 - 第 24 條：換到乙、右欄讀乙失敗——留在畫面上的甲的按鈕不准改到乙；同一份兩次讀取倒序回來，不准把舊的畫回去。
+- 包一審查 L2：換到乙、右欄讀乙失敗，再按別的——講讀不到、請人再按「讀這份」，不講「等一下再改」。
+- 包一審查 L3：同上，乙的設定檢查過時按另一個模式——這一下不收，預覽也不先被作廢。
 
 方案是考卷自編的書架腳架房間（``flow_project``），不是哪一間真的房間；開服務那一層換成假的，搜尋命令列不真跑。"""
 from __future__ import annotations
@@ -237,3 +239,57 @@ def test_an_older_read_of_the_same_scheme_landing_late_does_not_bring_the_old_cl
         page.wait_for_timeout(300)
         expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def _right_column_failed_on(page: Page, name: str) -> None:
+    """換讀 ``name``：頁面那一份讀到了，右欄第一次讀那一份回 503（右欄留著上一份、收起控制）。"""
+    failed: list[Route] = []
+
+    def fail_first(route: Route) -> None:
+        if route.request.method == "GET" and not failed:
+            failed.append(route)
+            route.fulfill(status=503, json={"error": "考卷：這一次讀不到"})
+        else:
+            route.continue_()
+    page.route(f"**/api/schemes/{name}", fail_first)
+    _switch(page, name)
+    _until(page, failed)
+    expect(page.locator("#speaker-kind-message")).to_have_text("方案讀不到：考卷：這一次讀不到")
+
+
+def _other_posture(page: Page) -> str:
+    return "listening" if page.evaluate("() => window.searchFacts().posture") == "working" else "working"
+
+
+def test_after_the_right_column_failed_to_read_it_asks_to_read_again(browser: Browser, tmp_path: Path) -> None:
+    """包一審查 L2：換到乙、右欄讀乙失敗，這時按另一個模式——要講請再按「讀這份」，不准用「等一下再改」蓋掉讀不到那一句。"""
+    data_dir = _data(tmp_path)
+    _write(data_dir, _read(data_dir), OTHER)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cloud-block")).to_be_visible()
+        _right_column_failed_on(page, OTHER)
+        page.locator(f"#posture button[data-posture={_other_posture(page)}]").click()
+        expect(page.locator("#now-message")).to_have_text("方案讀不到：考卷：這一次讀不到；請再按「讀這份」")
+        _settled(page)
+        assert watched.page_errors == []
+
+
+def test_a_refused_posture_press_does_not_throw_away_the_checked_settings(browser: Browser, tmp_path: Path) -> None:
+    """包一審查 L3：換到乙、右欄讀乙失敗；乙的設定檢查過（預覽亮著）時按另一個模式——這一下不收，預覽也不准先被作廢收起。"""
+    data_dir = _data(tmp_path)
+    _write(data_dir, _read(data_dir), OTHER)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cloud-block")).to_be_visible()
+        _right_column_failed_on(page, OTHER)
+        expect(page.locator("#form-block")).to_have_attribute("data-previous", "read")
+        page.locator("#more").evaluate("details => { details.open = true; }")
+        page.click("#preview")
+        expect(page.locator("#preview-block")).to_be_visible()
+        page.locator(f"#posture button[data-posture={_other_posture(page)}]").click()
+        page.wait_for_timeout(300)
+        _settled(page)
+        expect(page.locator("#preview-block")).to_be_visible()
+        assert _read(data_dir, OTHER)["scheme_id"] == OTHER
+        assert watched.page_errors == []
