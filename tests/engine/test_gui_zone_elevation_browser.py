@@ -229,7 +229,9 @@ def test_thin_strip_is_marked_red_and_walls_can_be_cleared_one_by_one_after_the_
                 expect(page.locator("#layer-yL-1-thickness_m")).to_have_value("0.43")
                 assert _zones(page, "yL")[0]["material"] == ASSEMBLY
         expect(page.locator("#messages")).to_have_class("ok")
-        assert cast(dict[str, object], _zones(page, "x0")[0]["material"])["impedance_pa_s_m"] == 100.0
+        # 牆中心落在左右兩排的交界、下排裡（上下分界縮完約在 2.10）：照物理查點那一條歸右邊那一排的 u1v0＝300
+        # （#1104 r1-3；修前照方案順序取第一區的 100）。
+        assert cast(dict[str, object], _zones(page, "x0")[0]["material"])["impedance_pa_s_m"] == 300.0
         saved = _save_readback(page, "shrunk")
         assert cast(dict[str, dict[str, float]], saved["scene"])["room_m"]["Lz"] == 2.5
         assert cast(dict[str, list[dict[str, object]]], cast(dict[str, object], saved["scene"])[NEW])["yL"] == [

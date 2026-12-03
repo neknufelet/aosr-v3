@@ -809,8 +809,9 @@ def test_a_check_that_cannot_be_computed_is_written_as_such_and_never_stops_the_
     """抓審查那一條：差值是非有限數（判決照沒過）時寫紀錄丟例外、整個建模失敗；寫不進去也一樣。紀錄只給人看。"""
     job = SimpleNamespace(work=tmp_path)
     model = SimpleNamespace(ledger=SimpleNamespace(full_solves=96, rank=267))
-    verdicts = {"fixed:glass_wool_48k_50mm_gap50": SimpleNamespace(frequency_db=math.inf, band_db=math.nan,
-                                                                   worst_hz=293.441, passed=False, seconds=840.0)}
+    verdicts = {"fixed:glass_wool_48k_50mm_gap50": SimpleNamespace(
+        target="fixed:glass_wool_48k_50mm_gap50", surfaces=("x0",), alone=False, frequency_db=math.inf, band_db=math.nan,
+        worst_hz=293.441, passed=False, seconds=840.0)}
     _record_check(cast("_Run", job), 1, cast("ReducedModel", model), cast("dict[str, CandidateVerdict]", verdicts))
     (row,) = read_fixed_rounds(tmp_path / FIXED_ROUNDS_FILE)
     assert (row.frequency_db, row.band_db, row.passed) == (None, None, False)
@@ -820,3 +821,48 @@ def test_a_check_that_cannot_be_computed_is_written_as_such_and_never_stops_the_
     _record_check(cast("_Run", SimpleNamespace(work=tmp_path / "missing")), 2, cast("ReducedModel", model),
                   cast("dict[str, CandidateVerdict]", verdicts))
     assert "固定材料核對第 2 次的紀錄沒寫進去（判決照常）" in capsys.readouterr().err
+
+
+def test_build_gets_the_tied_pairs_only_when_a_fixed_material_is_allowed_on_three_surfaces(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查（#1103 r1-1）：綁定的兩片跟第三片都准用同一個固定材料時，開跑多核「兩片一起換」那一組；建替身不知道綁定就沒核、
+    也補不到，網頁預覽說可以開、開跑沒過又叫你重建，重建還是一樣。建替身要拿到開跑那一份配對；用不到或配不起來照舊不給。"""
+    _, _, jobs, builds = _fake(tmp_path)
+    _, scheme_model, design = jobs.inputs(NAME)
+    fixed = "fixed:glass_wool_48k_50mm_gap50"
+    plans: list[bool] = []
+
+    def plan(*args: object, pair: bool = True, **kwargs: object) -> tuple[object, object, object]:
+        plans.append(pair)
+        return SimpleNamespace(ties=(("y0", "yL"),)), None, None
+
+    monkeypatch.setattr(jobs, "plan", plan)
+    three = {"x0": ("none", fixed), "y0": (fixed,), "yL": (fixed,)}
+    assert builds._tie_arguments(scheme_model, design, None, three) == ["--tie", "y0=yL"] and plans == [True]
+    assert builds._tie_arguments(scheme_model, design, None, {"y0": (fixed,), "yL": (fixed,)}) == []
+    assert builds._tie_arguments(scheme_model, design, None, {"x0": ("none",), "y0": ("none",), "yL": ("none",)}) == []
+    assert plans == [True]
+
+    def refused(*args: object, **kwargs: object) -> object:
+        raise PlanRefused("配不起來")
+
+    monkeypatch.setattr(jobs, "plan", refused)
+    assert builds._tie_arguments(scheme_model, design, None, three) == []
+
+
+def test_the_build_command_carries_the_tied_pairs_after_the_configuration(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """複查（#1103 r1-1）：建替身的命令列真的帶上 ``--tie``，接在起跑配置參數後面（只驗了配對怎麼算不夠，要驗它送出去）。"""
+    _, _, jobs, builds = _fake(tmp_path)
+    fixed = "fixed:glass_wool_48k_50mm_gap50"
+    three = {"x0": ("none", fixed), "y0": (fixed,), "yL": (fixed,)}
+    real = jobs.plan
+
+    def plan(scheme: Scheme, design: DesignSettings | None, request: GradientRequest, *,
+             pair: bool = True) -> tuple[object, object, object]:
+        found, materials, entries = real(scheme, design, request, pair=False)
+        return found.model_copy(update={"allowed": three, "ties": (("y0", "yL"),) if pair else ()}), materials, entries
+
+    monkeypatch.setattr(jobs, "plan", plan)
+    arguments = builds._checked(NAME)[-1]
+    assert arguments[-2:] == ["--tie", "y0=yL"] and arguments.count("--tie") == 1

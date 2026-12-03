@@ -414,19 +414,27 @@ function uncertainWords(verdict) { return `看不出：跟材料庫「${verdict.
 function libraryLabel(material, wall, key) {
   const verdict = constructionAt(wall, key);
   if (material.kind === "assembly") return verdict?.state === "picked" ? libraryEntry(verdict.id) : null;
-  for (const entry of assignableEntries()) {
-    const chosen = fixedSurface(entry);
-    if (material.kind === "mounted_on_wall") {
-      if ((entry.kind === "fixed" || entry.backing === "zone_wall") && sameMaterial(fixedLayers(entry), material.layers)) return entry;
-    } else if (chosen?.kind === "measured_impedance" && material.kind === "measured_impedance") {
-      // 實測表進物理時，原本空白的虛部補成 0。
-      const points = chosen.points.map(point => ({...point, imag_pa_s_m: point.imag_pa_s_m ?? 0}));
-      if (sameMaterial({...chosen, points}, material)) return entry;
-    } else if (entry.kind === "fixed" && chosen?.kind !== "assembly" && sameMaterial(chosen, material)) {
-      return entry;
-    }
+  const found = assignableEntries().filter(entry => sameEntryMaterial(entry, material));
+  if (found.length < 2) return found[0] ?? null;
+  // 層一樣、只有散射不同的好幾筆：照這一區現在帶的散射認。修前認第一筆，選了第二筆，畫面與再套用都當成第一筆，
+  // 散射被換成第一筆的（0.73 變 0.12；Astra 補審第十一批 #1109 r1-2）。散射也一樣就照舊認第一筆。
+  // 只比數字不比出處文字（同伺服器 zone_modes._same_scattering）；問的不是這一區現在的材料（例如原牆）就不拿這一區的散射比。
+  const zone = zoneList(wall).find(item => zoneKey(item) === key);
+  if (!zone || !sameMaterial(zone.material, material)) return found[0];
+  const numbers = scattering => scattering ? {value: scattering.value ?? null, bands: scattering.bands ?? null} : null;
+  return found.find(entry => sameMaterial(numbers(entry.scattering), numbers(zone.scattering))) ?? found[0];
+}
+function sameEntryMaterial(entry, material) {
+  const chosen = fixedSurface(entry);
+  if (material.kind === "mounted_on_wall") {
+    return (entry.kind === "fixed" || entry.backing === "zone_wall") && sameMaterial(fixedLayers(entry), material.layers);
   }
-  return null;
+  if (chosen?.kind === "measured_impedance" && material.kind === "measured_impedance") {
+    // 實測表進物理時，原本空白的虛部補成 0。
+    const points = chosen.points.map(point => ({...point, imag_pa_s_m: point.imag_pa_s_m ?? 0}));
+    return sameMaterial({...chosen, points}, material);
+  }
+  return entry.kind === "fixed" && chosen?.kind !== "assembly" && sameMaterial(chosen, material);
 }
 function materialWords(material, wall, key) {
   const entry = libraryLabel(material, wall, key);

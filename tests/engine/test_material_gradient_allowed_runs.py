@@ -198,8 +198,9 @@ def test_holdout_gate_records_passing_tables_and_refuses_a_poor_surrogate(tmp_pa
     record = _run(tmp_path, "gate", problem)
     checks = cast(list[Record], record["checks"])
     frequency, band = contract_value("fem_reduced_holdout_frequency_db"), contract_value("fem_reduced_holdout_band_db")
-    assert [check["target"] for check in checks] == ["fixed:" + HARD, "fixed:" + SOFT]
-    assert checks[0]["surfaces"] == ["ceiling", "x0"] and checks[1]["surfaces"] == ["x0"]
+    # 准用兩片的硬表：一起換一組，再每片單獨換各一組（#1103 r1-1，老闆 2026-12-03「要單獨貼」）；只准一片的軟表一組。
+    assert [check["target"] for check in checks] == ["fixed:" + HARD] * 3 + ["fixed:" + SOFT]
+    assert [check["surfaces"] for check in checks] == [["ceiling", "x0"], ["ceiling"], ["x0"], ["x0"]]
     for check in checks:
         assert 0.0 <= cast(float, check["frequency_db"]) <= frequency and 0.0 <= cast(float, check["band_db"]) <= band
         assert (check["frequency_ruler"], check["band_ruler"]) == (frequency, band)
