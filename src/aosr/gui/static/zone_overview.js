@@ -588,7 +588,15 @@ function markDraftEdited() {
   }
   draftTouched = true;
 }
+// 使用者自己清掉或換掉選取（「不選」「取消」、套用完、換一面看）就加一：等限制檢查回來的那一下點區（pick）回來時看到它變了，
+// 就不再選（#1468 分區 P3 #1272-c：修前按了取消，晚到的那一下又把剛才點的區選回來）。pick 自己換選取走 chooseZones、不加，
+// 先後點兩區時前一下回來不會把後一下作廢。
+let selectionCleared = 0;
 function select(ids, partners = []) {
+  selectionCleared++;
+  chooseZones(ids, partners);
+}
+function chooseZones(ids, partners) {
   draftRevision++;
   followed = partners;
   selected = ids; draftTouched = false; ruleDraft = false;
@@ -599,9 +607,9 @@ function select(ids, partners = []) {
 // 換成選這幾區：面板上已經自己點過選項就留著（只換選了哪幾區），沒點過就照新選的那幾區重新起頭。
 async function pick(next, toggled = null) {
   if (symmetryIsOn() && zoneLimitsReceived !== zoneLimitsGeneration) {
-    const generation = zoneDesignGeneration, beforeCut = cutGeneration;
+    const generation = zoneDesignGeneration, beforeCut = cutGeneration, cleared = selectionCleared;
     await settledZoneLimits();
-    if (!overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut) return;
+    if (!overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || selectionCleared !== cleared) return;
   }
   const partners = symmetryIsOn() ? zoneLimits?.symmetry?.partners : null;
   const partner = id => partners?.[id.replace("/", "@")]?.replace("@", "/");
@@ -631,7 +639,7 @@ async function pick(next, toggled = null) {
     if (discarded) draft.notice = message;
     renderZoneOverview(); return;
   }
-  select(next, followers);
+  chooseZones(next, followers);
 }
 function toggleSelected(id) { pick([], id); }
 // 一面牆的「整面」（#1199）：那一面全部的區扣掉門、窗（跟推「其他牆面」時扣的一樣），照號碼排。
@@ -642,15 +650,16 @@ function wholeFace(wall) { return view.faces[wall].filter(item => !item.opening)
 // 回來還不是最新就讓出事件迴圈再看（Fable 審 #1468 包 5–7 第 3 條），等不到（約 10 秒）就不選，不拿舊的算。
 const WHOLE_FACE_WAIT_ROUNDS = 200;
 async function pickWholeFace(wall) {
-  const generation = zoneDesignGeneration, beforeCut = cutGeneration;
+  const generation = zoneDesignGeneration, beforeCut = cutGeneration, cleared = selectionCleared;
+  const moved = () => !overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || selectionCleared !== cleared;
   for (let round = 0; !zoneLimitsFresh(); round++) {
     if (round >= WHOLE_FACE_WAIT_ROUNDS) return;
     await settledZoneLimits();
-    if (!overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || !view?.faces?.[wall]) return;
+    if (moved() || !view?.faces?.[wall]) return;
     if (!zoneLimitsFresh()) await new Promise(resolve => setTimeout(resolve, 50));
   }
-  // 等過了就再核一次：等的那一下頁面關了、又切了一刀，就不選。
-  if (!overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || !view?.faces?.[wall]) return;
+  // 等過了就再核一次：等的那一下頁面關了、又切了一刀、按了取消，就不選。
+  if (moved() || !view?.faces?.[wall]) return;
   pick(wholeFace(wall));
 }
 // 每一面一組鈕（疊在圖上，靠右對齊 place.right）：「切區 ▸」在本頁立面圖畫框；
