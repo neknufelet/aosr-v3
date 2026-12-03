@@ -512,6 +512,9 @@ async function initDesigner() {
     } else {
       isNew = false;
       readOnly = Boolean(entry.product || row.builtin);
+      // 可以改的構造存檔時一律存成「模型」並補原來源那一行（saveConstruction 的 modelNotes）；打開時就先放進註記，
+      // 畫面上看到的就是會寫進去的（#1286-3：修前要按過一次儲存才看得到）。
+      if (!readOnly && entry.kind === "construction") draft.notes = modelNotes(entry, draft.notes);
     }
   }
   savedSnapshot = copying ? null : snapshot();

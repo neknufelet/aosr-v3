@@ -455,3 +455,20 @@ def test_1286_2_keeps_one_source_line_inside_grouped_notes(tmp_path: Path, brows
         _save(page, "最佳化材料")
         assert _stored(page, base)["reed_notes"]["notes"] == notes
         assert watched.page_errors == []
+
+
+def test_1286_3_shows_the_source_note_before_the_first_save(tmp_path: Path, browser: Browser) -> None:
+    """#1286-3：打開一筆可以改的文獻構造，還沒按儲存，「出處與註記」就要顯示存檔時會寫進去的原來源那一行（來源已顯示模型）；
+    存下去的註記跟畫面上看到的一樣。"""
+    citation = "原來源：文獻，出處：考卷自編，網址：https://example.org/test"
+    entry = construction(id="reed_preview")
+    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/reed_preview", data=entry).ok
+        page.goto(f"{base}/materials/designer?id=reed_preview")
+        page.get_by_text("出處與註記", exact=True).click()
+        expect(page.locator("#citation-provenance")).to_have_text("模型")
+        expect(page.locator("#citation-notes")).to_have_value(citation + "\n自編條件")
+        _save(page, "最佳化材料")
+        assert _stored(page, base)["reed_preview"]["notes"] == [citation, "自編條件"]
+        assert watched.page_errors == []
