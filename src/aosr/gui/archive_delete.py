@@ -45,8 +45,9 @@ def _remove_entry(path: Path) -> None:
 def _delete_entries(entries: list[Path], marker: Path, label: str, *, fresh_mark: Path | None = None) -> None:
     """保留列舉依據；檔案失敗不回滾已刪內容，照實列出剩下的路徑。
 
-    ``fresh_mark``：這一次才建的刪除標記。一項都沒刪掉、清單檔還在時先拿掉它再丟錯——包一位元都沒變，
-    不准顯示「刪到一半」、擋住搬回（主線審查第一步包二審查 M1）。先前就在的標記（真的刪到一半過）不傳，照留。"""
+    ``fresh_mark``：這一次才建的刪除標記。一項都沒刪掉、``marker`` 還在時先拿掉它再丟錯——封存一位元都沒變，
+    不准顯示「刪到一半」、擋住搬回（主線審查第一步包二審查 M1）。先前就在的標記（真的刪到一半過）不傳，照留。
+    ``marker`` 是最後才刪的那一個：封存包是它的清單檔；舊單筆是刪除標記本身（清單依據的結果檔排在 entries 最後）。"""
     deleted: list[Path] = []
     try:
         for path in entries:
@@ -74,6 +75,25 @@ def _sync(path: Path) -> None:
             os.fsync(handle)
         finally:
             os.close(handle)
+
+
+def _mark_deleting(deleting: Path) -> Path | None:
+    """刪第一個成員前建刪除標記並逼進磁碟（封存包與舊單筆兩路共用，包二審查 M1、低）。
+
+    位置是連結或資料夾就拒刪；回傳這一次才建的標記（給 :func:`_delete_entries` 的 ``fresh_mark``），先前就在的回 None。
+    fsync 失敗時一個成員都還沒刪：這一次建的標記拿掉再丟錯，那一列照樣搬得回。"""
+    if deleting.is_symlink() or (_present(deleting) and not deleting.is_file()):
+        raise DeleteConflict("刪除標記位置不安全，不能刪除；沒有刪任何檔案，請助理檢查")
+    fresh = not _present(deleting)
+    deleting.parent.mkdir(exist_ok=True)
+    deleting.touch(exist_ok=True)
+    try:
+        _sync(deleting)
+    except OSError:
+        if fresh:
+            deleting.unlink(missing_ok=True)
+        raise
+    return deleting if fresh else None
 
 
 def _safe_parents(root: Path, folders: list[Path]) -> None:
@@ -136,18 +156,7 @@ class ArchiveDelete:
             manifest = marker.read_bytes()
             # 刪第一個成員前先留刪除標記：中斷在一半時，清單與搬回認得出這一包不完整，只准再刪完（主線審查第一步第 12 條）。
             deleting = self.archive.deleting_marker(package_id)
-            if deleting.is_symlink() or (_present(deleting) and not deleting.is_file()):
-                raise DeleteConflict("刪除標記位置不安全，不能刪除；沒有刪任何檔案，請助理檢查")
-            fresh = not _present(deleting)
-            deleting.parent.mkdir(exist_ok=True)
-            deleting.touch(exist_ok=True)
-            try:
-                _sync(deleting)
-            except OSError:
-                if fresh:
-                    deleting.unlink(missing_ok=True)  # 一個成員都還沒刪：這一次建的標記不留，包照樣搬得回
-                raise
-            _delete_entries(entries, marker, "這一包", fresh_mark=deleting if fresh else None)
+            _delete_entries(entries, marker, "這一包", fresh_mark=_mark_deleting(deleting))
             try:
                 folder.rmdir()
             except OSError as exc:
@@ -180,12 +189,9 @@ class ArchiveDelete:
             paths = [self.root / path for path in reversed(relatives[1:])]
             entries = [entry for path in paths for entry in _entries(path)]
             deleting = self.root / "deleting" / run_id
-            if deleting.is_symlink() or (_present(deleting) and not deleting.is_file()):
-                raise DeleteConflict("刪除標記位置不安全，不能刪除；沒有刪任何檔案，請助理檢查")
-            deleting.parent.mkdir(exist_ok=True)
-            deleting.touch(exist_ok=True)
+            fresh = _mark_deleting(deleting)
             try:
-                _delete_entries([*entries, marker], deleting, "這一筆")
+                _delete_entries([*entries, marker], deleting, "這一筆", fresh_mark=fresh)
             except OSError as exc:
                 if not _present(marker):
                     raise OSError(f"已刪除；只剩刪除標記 deleting/{run_id} 沒清掉，不影響清單；請助理檢查") from exc
