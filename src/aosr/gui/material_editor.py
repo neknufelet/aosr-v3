@@ -269,7 +269,13 @@ class MaterialStore:
                     raise MaterialEditError(f"已有材料使用名稱「{existing.label}」，請重新打開或複製一份", 409)
                 raise MaterialEditError(f"已經有代號 {material_id} 的材料；換一個代號，或打開那一筆再改", 409, conflict="id")
             if isinstance(entry, OptimizableEntry) and entry.cavity is not None:
-                floor = self._search_settings().export.cavity_floor_problem(entry.cavity.range_m[0], adjustable=entry.cavity.adjustable)
+                # 搜尋設定檔讀不進來（例如舊版家族的空腔下限現在不收、檔不見了）：照講要修哪一份、哪裡壞，回 409，
+                # 不讓驗證錯誤一路變成 500；材料庫檔沒動（#1237-b）。
+                try:
+                    search_settings = self._search_settings()
+                except (OSError, ValueError) as exc:
+                    raise MaterialEditError(f"第三階段搜尋設定檔讀不進來，先修好它再存：{plain_error(exc)}", 409) from exc
+                floor = search_settings.export.cavity_floor_problem(entry.cavity.range_m[0], adjustable=entry.cavity.adjustable)
                 if floor is not None:
                     raise MaterialEditError(floor)
             # 設計器原樣存回時，保留舊檔本身的空白、鍵順序與省略的選填欄位。

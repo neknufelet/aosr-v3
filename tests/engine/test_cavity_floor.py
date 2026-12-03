@@ -280,6 +280,28 @@ def _page_document(low: float, high: float = 0.05) -> dict[str, object]:
     return cast(dict[str, object], _page_entry((low, high)).model_dump(mode="json"))
 
 
+def test_1237_b_invalid_search_settings_refuse_save_without_writing(tmp_path: Path) -> None:
+    """#1237-b：網頁開著的搜尋設定檔是舊版（48K 家族空腔下限比最小空腔薄，讀設定就拒收）時，存一筆空腔下限合法的材料
+    要回白話的拒收（點名搜尋設定檔與那個家族），不准 500；原本的材料庫檔一個位元組都不動。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.material_editor import user_library_path
+
+    minimum = SETTINGS.export.min_cavity_m
+    invalid = _custom_settings_file(tmp_path, cavity_range_m=f"[{minimum / 2.0!r}, 0.250]")
+    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, gradient_settings=invalid)
+    path = user_library_path(tmp_path)
+    path.write_text(library.dump_user_library((_page_entry((0.0, 0.05)),)), encoding="utf-8")
+    previous = path.read_bytes()
+    with TestClient(create_app(settings), base_url="http://localhost", raise_server_exceptions=False) as client:
+        refused = client.put(f"/api/materials/{PAGE}", json=_page_document(minimum))
+    assert refused.status_code == 409, refused.text
+    message = refused.json()["error"]
+    assert "搜尋設定檔" in message and f"家族 {WOOL}" in message and REFUSED_WORDS in message
+    assert path.read_bytes() == previous
+
+
 def test_material_page_refuses_to_save_a_too_thin_cavity_floor_and_writes_nothing(tmp_path: Path) -> None:
     """抓材料頁照存、等開跑才講：可最佳化材料的空腔下限介於 0 和最小空腔之間就不存（檔一個位元組都不寫）、旁邊那一句是公分；
     0 與恰好最小空腔照存。固定深度（不能調、上下限相等）一樣不存，句子照那一格講深度。
