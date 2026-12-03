@@ -22,7 +22,11 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
-from aosr.config.material_gradient import MOUNT_ON_WALL, load_material_gradient_settings, stack_total
+from aosr.config.construction_environment import construction_environment
+from aosr.config.frequency_axis import low_frequency_axis_frequencies
+from aosr.config.material_gradient import (
+    MOUNT_ON_WALL, MaterialGradientSettings, load_material_gradient_settings, room_under_fixed, stack_total,
+)
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.gradient import material_gradient as search
@@ -30,18 +34,23 @@ from aosr.gradient import material_gradient_loop as loop
 from aosr.gradient import run
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient.depth_fit import fitting_thicknesses
+from aosr.gradient.extra_depth import fits_with_extras
 from aosr.gradient.surface_design import SurfaceDesign
-from aosr.gradient.surrogate_coverage import check_covers, reachable_families
-from aosr.gradient.surrogate_training import FaceSpec, MaterialSet
+from aosr.gradient.surrogate_coverage import check_covers, family_coverage, reachable_families
+from aosr.gradient.surrogate_training import FaceSpec, MaterialSet, TrainingSets
 from aosr.materials import library, search_library
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
+from aosr.materials.search_library import LibraryPreset, PresetMaterial
+from tests.engine._directivity import DIRECTIVITY
+from tests.engine._furniture_cases import CAPABILITIES
+from tests.engine._material_gradient_zones_case import scheme
 from tests.engine._surrogate_coverage import trained_on
 from tests.engine.test_material_gradient_extras import PLATE, PLATE_EXTRA
 from tests.engine.test_material_gradient_extras import _designs as _extras_designs
 from tests.engine.test_material_gradient_extras import _family as _extras_family
 from tests.engine.test_material_gradient_extras import _settings as _extras_settings
 from tests.engine.test_material_gradient_library import _probe
-from tests.engine.test_surrogate_training import _user_sets
+from tests.engine.test_surrogate_training import SAMPLING, _user_sets
 
 _ENTRY: TypeAdapter[library.LibraryEntry] = TypeAdapter(library.LibraryEntry)
 WOOL = "trial_wool_at_cap"
@@ -312,3 +321,54 @@ def test_layered_face_start_exactly_at_the_cap_is_kept(kind: str) -> None:
     assert search.project_to_limits(theta, lower, upper, limits).tolist() == theta.tolist()
     assert search.is_feasible(theta, designs)
     assert search.snap_to_specs(theta, designs).theta.tolist() == theta.tolist()
+
+
+# 替身盒子與涵蓋檢查（#1468 家族深度第二段，審查 M2）：「最厚哪一格放得進」要跟搜尋同一支（``extra_depth.fits_with_extras``），
+# 不准先把板厚下限扣掉再叫 ``fitting_thicknesses``（兩次減法的捨入跟搜尋的加法不一樣）。數字是審查原文那一組（自編）：
+# 棉 0.0495、空腔下限 0.01、板厚下限 0.0032、不調的層 0.0015、上限 0.0642，相加 0.06420000000000001 恰是上限往上一格。
+M2_PRESET = "m2_plate_wool_gap"
+M2_FAMILY = "m2_plate_wool"
+M2_CAP = 0.0642
+
+
+def _m2_materials(cap: float) -> tuple[MaterialGradientSettings, tuple[PresetMaterial, ...]]:
+    """不調的板 1.5 毫米＋板厚可調的板（下限 3.2 毫米）＋棉（3 或 4.95 公分）＋空腔（1～5 公分），上限 ``cap``。"""
+    material: dict[str, object] = {"kind": "assembly", "backing": "rigid", "layers": [
+        {"kind": "board", "surface_mass_kg_m2": 7.85, "resistance_pa_s_m": 0.0, "thickness_m": 0.0015},
+        {"kind": "board", "surface_mass_kg_m2": 7.85, "resistance_pa_s_m": 0.0, "thickness_m": 0.0032},
+        {"kind": "porous", "model": "komatsu", "material_class": "fibrous", "thickness_m": 0.03, "flow_resistivity_pa_s_m2": 19100.0},
+        {"kind": "air", "thickness_m": 0.01}]}
+    family: dict[str, object] = {
+        "id": M2_FAMILY, "presets": [M2_PRESET], "thicknesses_m": [0.03, 0.0495], "fixed_depth_m": 0.0015,
+        "cavity_range_m": [0.01, 0.05], "max_total_depth_m": cap, "template_preset": M2_PRESET,
+        "initial_thickness_m": 0.03, "initial_cavity_m": 0.01,
+        "extra": [{"layer": 2, "field": "thickness_m", "range_m": [0.0032, 0.005], "initial_m": 0.0032}]}
+    return _extras_settings(family), (*run.presets_table(), LibraryPreset(id=M2_PRESET, material=material))
+
+
+def _m2_sets(settings: MaterialGradientSettings, presets: tuple[PresetMaterial, ...]) -> TrainingSets:
+    """建替身的抽樣設定（同 ``test_surrogate_training._user_sets``，換成這一份搜尋設定與構造清單）。"""
+    base = scheme()
+    assert base.scene.low_frequency_axis is not None
+    axis = low_frequency_axis_frequencies(base.scene.low_frequency_axis)[0]
+    saved = run.scene_wall_materials(base, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    air, ranges = construction_environment(density_kg_m3=base.scene.density_kg_m3, sound_speed_m_s=base.scene.sound_speed_m_s)
+    return TrainingSets(saved, settings, SAMPLING, air=air, ranges=ranges, frequencies_hz=axis, presets=presets,
+                        user_families=(M2_FAMILY,))
+
+
+@pytest.mark.parametrize(("cap", "thickest"), ((M2_CAP, 0.0495), (math.nextafter(M2_CAP, 0.0), 0.03)),
+                         ids=("at_cap", "one_float_under"))
+def test_surrogate_box_and_coverage_take_the_wool_the_search_takes(cap: float, thickest: float) -> None:
+    """搜尋（``fits_with_extras``：不調的層加回去對原上限照共用比法判）收棉 0.0495；修前替身盒子與涵蓋檢查先算
+    「頂減板厚下限」0.05949999999999999 再叫 ``fitting_thicknesses``，0.0495＋0.01 得 0.059500000000000004 被拒，
+    最厚那一格沒進訓練與涵蓋紀錄、搜尋卻走得到。修後兩邊跟搜尋同一支，厚度範圍到 0.0495。
+    控制組：上限往下一個浮點數（總深多兩格），搜尋、盒子、涵蓋都只到 0.03——沒有放寬。"""
+    assert stack_total(0.0495, 0.01, [0.0032], 0.0015) == math.nextafter(M2_CAP, math.inf)
+    top = np.float64(room_under_fixed(cap, 0.0015))
+    searched = fits_with_extras(top, np.float64(0.0495), np.float64(0.01), [np.float64(0.0032)], 0.0015, cap)
+    assert searched == (thickest == 0.0495)
+    settings, presets = _m2_materials(cap)
+    coverage = {row.id: row for row in family_coverage(settings, presets)}[M2_FAMILY]
+    assert coverage.thickness_m == (0.03, thickest)
+    assert _m2_sets(settings, presets).boxes[M2_FAMILY].thickness == (0.03, thickest)
