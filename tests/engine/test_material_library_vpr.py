@@ -147,6 +147,20 @@ def _without_vpr(document: Doc) -> Doc:
     return document | {"materials": [row for row in rows if cast(Doc, row.get("entry", row)).get("kind") != "tunable_layers"]}
 
 
+def _cut_vpr_block(text: str) -> str:
+    """產品寫出的整份材料庫文字裡，把可調 VPR 那一筆（materials 陣列裡縮排四格的那一塊、連同它的換行）整塊拿掉，
+    其餘位元組一個不動。VPR 夾在舊材料中間（``_write_library``），所以那一塊以「},」收尾、前一筆的逗號不用動。"""
+    lines = text.split("\n")
+    starts = [index for index, line in enumerate(lines) if line == "    {"]
+    blocks = [(start, next(index for index in range(start, len(lines)) if lines[index] in ("    }", "    },")))
+              for start in starts]
+    vpr = [(start, end) for start, end in blocks if f'      "id": "{VPR}",' in lines[start:end]]
+    assert len(vpr) == 1, vpr
+    start, end = vpr[0]
+    assert lines[end] == "    },", "可調 VPR 不在舊材料中間"
+    return "\n".join(lines[:start] + lines[end + 1:])
+
+
 def _plan_design() -> DesignSettings:
     """兩個搜尋區：一區准用清單點名內建家族、使用者可最佳化材料、使用者固定材料與不貼；另一區沒寫清單（全部家族）。"""
     return DesignSettings(scheme_id="zoned", zones={
@@ -170,9 +184,10 @@ def artifacts(data_dir: Path, *, with_vpr: bool) -> dict[str, bytes]:
     found["builtin.json"] = _canonical([entry.model_dump(mode="json") for entry in library.builtin_entries() if entry.id not in FITTED_VPR_IDS])
     entries = library.load_user_library(path)
     # #1202-3：比產品 dump_user_library 寫出的原始位元組，不先解析再自己排版（那樣產品少一個換行也照綠）；
-    # 有可調 VPR 時先從讀回的條目拿掉那一筆，再用產品同一支函式寫出舊條目。
-    old_entries = tuple(entry for entry in entries if entry.id != VPR) if with_vpr else entries
-    found["user_library.json"] = library.dump_user_library(old_entries).encode("utf-8")
+    # 有可調 VPR 時連它一起寫出整份，再從文字裡拿掉 VPR 那一塊比（#1468 材料線審查 L4：修前先拿掉 VPR 再寫，
+    # 「有 VPR 時寫出來會動到舊條目」照綠）。
+    written = library.dump_user_library(entries)
+    found["user_library.json"] = (_cut_vpr_block(written) if with_vpr else written).encode("utf-8")
     presets = load_construction_presets(config_path("construction_presets.toml"))
     settings = load_material_gradient_settings(config_path("material_gradient.toml"))
     materials = search_library.with_user_materials(settings, presets, entries)
