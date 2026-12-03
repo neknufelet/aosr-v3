@@ -167,7 +167,9 @@ def test_a_click_with_a_one_pixel_wobble_on_a_speaker_moves_and_saves_nothing(br
         page.mouse.move(x + 1, y)
         page.mouse.up()
         page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
-        page.wait_for_timeout(300)
+        # 放開那一下若排了存檔，是同步排進去的（pointerup → change → moveNow → moveSearchLayout）：等排著的存檔做完再判
+        # 「沒存」，不靠固定等多久（包二複查 L3）。
+        page.wait_for_function("window.pendingSaves() === null")
         assert saves == []
         expect(page.locator("#now-front")).to_have_value("1")
         expect(page.locator("#now-spacing")).to_have_value("1.2")
