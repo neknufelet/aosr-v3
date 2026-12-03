@@ -118,6 +118,8 @@ async function setZoneMaterial(wall, id, entry) {
     if (entry.scattering) zone.scattering = structuredClone(entry.scattering); else delete zone.scattering;
     return document;
   })) return false;
+  // 換掉的那一塊若是 03 選上去的自製門窗，講它的紀錄一起拿掉（Fable 審 M1：同 B04，修前伺服器拿新門窗去比舊那一筆）。
+  forgetReplacedEntry(wall, id);
   markStale(); await refreshPlan();
   return true;
 }
