@@ -73,7 +73,11 @@ function draw() {
   pattern.append(node("line", {x1: 0, y1: 0, x2: 0, y2: 7, stroke: "currentColor", "stroke-width": 1.2}));
   const defs = node("defs", {});
   defs.append(pattern);
-  svg.append(defs, node("rect", {x: pad, y: pad, width: room.Lx * scale, height: room.Lx > 0 ? room.Ly * scale : 0, class: "room"}));
+  // 非長方形房間（方案有平面：切角、推牆）照地板的角畫外框；搜房型時房間大小變了、那張平面對不上，照外框畫長方形（主線審查第一步第 34 條）。
+  const outline = facts.plan_m && room.Lx === facts.room_m.Lx && room.Ly === facts.room_m.Ly ? facts.plan_m : null;
+  svg.append(defs);
+  if (outline) box(outline, {class: "room"});
+  else svg.append(node("rect", {x: pad, y: pad, width: room.Lx * scale, height: room.Lx > 0 ? room.Ly * scale : 0, class: "room"}));
   // 前牆那一邊加粗、寫字；中軸一條點劃線。
   const deep = wall[0] === "x" ? room.Lx : room.Ly, along = wall[0] === "x" ? room.Ly : room.Lx;
   const half = along / 2;
@@ -171,7 +175,7 @@ function draw() {
       text([seat[0], seat[1] + SEAT / 2], "主位", {class: "word", dy: -6, "text-anchor": "middle"});
     }
   }
-  drawAround(svg, px, room, view.now ? view.now.seatAt : null);
+  drawAround(svg, px, room, view.now ? view.now.seatAt : null, outline);
   // 搜擺位結果點了一組：那一組的兩支喇叭（小方塊）與主位（圓）畫實線。
   const placed = window.searchChosenPlacement?.();
   if (placed) {
@@ -214,11 +218,18 @@ function draw() {
   byId("plan-note").textContent = front && spacing ? "" : "填了離前牆與間距就畫出能動的範圍";
 }
 // 周圍座位（主位旁邊那幾點）跟著主位畫小點；現在、或座位搬到搜尋範圍兩端時會出房間的標紅，右欄一行講是哪幾點（老闆 12-01）。
+// 有地板輪廓（逆時針的角）時水平照輪廓判：每一面牆都在左手邊才算房內，同搜尋判座位越界那一條（第 34 條）。
 const DIRECTION = {left: "左", right: "右", front: "前", back: "後", up: "上", down: "下"};
 const COUNT = ["", "一", "兩", "三", "四", "五", "六", "七", "八", "九"];
-function drawAround(svg, px, room, seat) {
+function drawAround(svg, px, room, seat, outline) {
   const facts = window.searchFacts?.(), out = [];
-  const inside = ([x, y, z]) => x >= 0 && x <= room.Lx && y >= 0 && y <= room.Ly && z >= 0 && z <= room.Lz;
+  const onFloor = (x, y) => (outline
+    ? outline.every(([x0, y0], index) => {
+      const [x1, y1] = outline[(index + 1) % outline.length];
+      return (x1 - x0) * (y - y0) - (y1 - y0) * (x - x0) >= 0;
+    })
+    : x >= 0 && x <= room.Lx && y >= 0 && y <= room.Ly);
+  const inside = ([x, y, z]) => onFloor(x, y) && z >= 0 && z <= room.Lz;
   for (const item of seat ? facts?.surrounding_m ?? [] : []) {
     // 第一個是現在那一點，其餘是搜尋範圍的兩端（照搜尋放座位的那一條線）。
     const near = (s, index) => seat.at(s, index > 0).map((value, axis) => value + item.offset_m[axis]);
