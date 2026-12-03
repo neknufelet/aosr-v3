@@ -190,6 +190,7 @@ def _install(stage: Path, slot: Path, replace: Path | None) -> str | None:
     if slot.exists():
         if replace is None:
             raise FileExistsError(f"替身格子 {slot} 已經有東西；要換掉舊的得給 --replace（舊的搬去哪）")
+        _note_retired(stage, slot, replace)
         replace.parent.mkdir(parents=True, exist_ok=True)
         slot.rename(replace)
         retired = replace
@@ -205,6 +206,22 @@ def _install(stage: Path, slot: Path, replace: Path | None) -> str | None:
                               f"（{type(again).__name__}：{again}）：舊的留在 {retired}，要手動搬回 {slot}") from error
         raise
     return None if retired is None else str(retired)
+
+
+def _note_retired(stage: Path, slot: Path, replace: Path) -> None:
+    """新的那份旁邊留「舊的搬去哪」：沿用舊格子自己的紀錄（更早換下來的幾份照樣找得到），再加上這一次搬走的那份。
+    舊的 manifest 讀不出摘要（例如被閘門拒收、檔案壞掉）就不記它，安裝照常。"""
+    from aosr.gradient.run import manifest_sha256
+    from aosr.gradient.surrogate_retired import RETIRED_FILE, RetiredCopies, RetiredCopy, read_retired
+
+    copies = read_retired(slot)
+    try:
+        digest = manifest_sha256(slot / MODEL_FILE)
+        copies = (*copies, RetiredCopy(manifest_sha256=digest, folder=str(replace.absolute())))
+    except (OSError, ValueError):
+        pass
+    if copies:
+        (stage / RETIRED_FILE).write_text(RetiredCopies(copies=copies).model_dump_json(), encoding="utf-8")
 
 
 def _commit(gate: _StopGate, stage: Path, slot: Path, replace: Path | None,
