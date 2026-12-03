@@ -807,8 +807,8 @@ function listForWall(wall, list) {
   if (!fit) return defaultAllowed(wall);
   return fit.length ? fit : [ZONE_NONE];
 }
-// 最多區用的那一份清單（清單卡第一張列的）；現在沒有哪一區最佳化材料就是 null（新的區照「三種玻璃棉＋不貼」起）。
-function shownList() { return view.list.common?.zones[0].allowed ?? null; }
+// 最多區用的那一份清單（照拆範圍之前的整組區數比，zone_rules.js 的 listed）；現在沒有哪一區最佳化材料就是 null（新的區照「三種玻璃棉＋不貼」起）。
+function shownList() { return view.list.listed; }
 // 一區自己的清單（小框的勾從這裡開始）：已經最佳化材料的就是它存的那一份，原樣、不照這一面濾；
 // 還不是的，是改成最佳化材料時會放的那一份（最多區用的那一份照這一面能貼的濾過）。材料庫沒讀全、列不出來時回 null。
 function ownList(item) { return item.mode === "search" ? item.allowed : listForWall(item.wall, shownList()); }
