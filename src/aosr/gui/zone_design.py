@@ -282,9 +282,23 @@ def _error(message: str, code: int) -> JSONResponse:
 
 
 def _same_design(stored: DesignSettings | None, sent: DesignSettings, scheme: Scheme) -> bool:
-    """送來的做法跟檔裡那一份一樣嗎：照原樣比，也照網頁讀到的樣子（深度上限折進每一區之後）比；沒有檔就跟空的一份比。"""
+    """送來的做法跟檔裡那一份一樣嗎：照原樣比，也照網頁讀到的樣子（深度上限折進每一區之後）比；沒有檔就跟空的一份比。
+
+    「原本的房間」（``original_scheme_id``）不算：算過之後照樣准換——04 分區比較要指一份原方案，搜尋頁那一格
+    （``set_baseline``）本來就直接寫檔，凍結的是每一區怎麼做。"""
     saved = stored if stored is not None else DesignSettings(scheme_id=sent.scheme_id)
+    saved = saved.model_copy(update={"original_scheme_id": sent.original_scheme_id})
     return sent == saved or sent == fold_depths(saved, scheme)
+
+
+def _frozen_change(data_dir: Path, name: str, sent: DesignSettings, scheme: Scheme) -> bool:
+    """算過的方案送來的做法改了東西嗎。檔裡那一份讀不出來（壞掉、錯配）就准寫好的蓋上：讀不出來的沒有誰能拿去用
+    （分區比較照「讀不出來」擋），擋下只會讓人卡在壞檔上。"""
+    try:
+        stored = read_design(data_dir, name)
+    except (ValueError, OSError):
+        return False
+    return not _same_design(stored, sent, scheme)
 
 
 class DesignHandlers:
@@ -339,7 +353,7 @@ class DesignHandlers:
                 if stale(path, request.headers.get("if-match")):
                     return _error(f"方案「{name}」每一區的做法{STALE_WORDS}", 409)
                 busy = self.in_use(name)
-                if busy and not _same_design(read_design(self.data_dir, name), settings, scheme):
+                if busy and _frozen_change(self.data_dir, name, settings, scheme):
                     # 方案沒變、只改做法時，方案那一支回「沒有變動」，做法這一支以前照寫，改掉了正在算、或算好要留著比較的那一份
                     # （Astra 補審 #1443 第 2 條：別的分頁開算之後，這一頁關掉左右對稱照樣寫進去）。一樣的做法再送一次照收。
                     return _error(f"「{name}」{busy}，每一區的做法不能再改；改過的設定請用「另存新名字」存成新方案", 409)
