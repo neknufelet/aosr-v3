@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser
+from playwright.sync_api import Browser, Page
 from pydantic import TypeAdapter
 
 from aosr.materials.library import LibraryEntry
@@ -43,8 +43,19 @@ def _original_vpr_room(tmp_path: Path) -> None:
     _write_user_library(tmp_path, (*(entry for entry in ENTRIES if entry.id == PLAIN_ID), own))
 
 
+def _reference_said_on_hover_only_at_a(page: Page) -> None:
+    """沒動的原牆在圖上不寫材料字（材料字只寫在另外指定材料的區，``zone_overview.js`` 的 ``fixedLabel``），提醒看得到的地方是
+    滑過去的說明（``hoverWords`` 接 ``zoneReference.sentence``，同 ``test_gui_vpr_reference_browser`` 指定材料那一題的比法）：
+    a 那一區結尾是那一句、b 沒有；圖上那兩行小字兩區都沒有。"""
+    title = page.locator("#zone-map [data-wall='x0'][data-zone='a'] title").first.text_content()
+    assert title is not None and title.endswith("；" + cast(str, WORDS["sentence"])), title
+    other = page.locator("#zone-map [data-wall='x0'][data-zone='b'] title").first.text_content()
+    assert other is not None and cast(str, WORDS["sentence"]) not in other, other
+    assert _map_words(page, "x0/a") == [] and _map_words(page, "x0/b") == []
+
+
 def test_an_untouched_wall_that_is_the_users_own_bonded_construction_gets_the_marks(tmp_path: Path, browser: Browser) -> None:
-    """限制檢查做成（照伺服器的 reference_zones）：a 那一區沒動、原牆就是那一筆構造，圖上材料字下面兩行提醒要在；b 沒有。"""
+    """限制檢查做成（照伺服器的 reference_zones）：a 那一區沒動、原牆就是那一筆構造，滑過去的說明接那一句提醒；b 沒有。"""
     _original_vpr_room(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -52,8 +63,7 @@ def test_an_untouched_wall_that_is_the_users_own_bonded_construction_gets_the_ma
         assert page.evaluate("zoneLimitsFresh() && zoneLimits.status") == "checked"
         assert OWN_VPR in page.evaluate("zoneReference?.ids ?? []")  # 材料庫認得這一筆是這一類（內建也有一筆，不比整份）
         assert page.evaluate(_FLAGGED) is True
-        assert _map_words(page, "x0/a") == WORDS["map_words"]
-        assert _map_words(page, "x0/b") == []
+        _reference_said_on_hover_only_at_a(page)
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
@@ -61,7 +71,7 @@ def test_an_untouched_wall_that_is_the_users_own_bonded_construction_gets_the_ma
 def test_the_untouched_own_construction_keeps_its_marks_when_the_limits_check_fails(
         tmp_path: Path, browser: Browser, failure: str) -> None:
     """限制檢查沒做成（回 500 或斷線，判決沒有 reference_zones）：照材料庫認「原本的面本身」，原牆是那一筆構造
-    （kind construction，不是固定材料）也要認得，a 那一區兩行提醒照樣在；b 沒有（修前後備只找固定材料，回 false）。"""
+    （kind construction，不是固定材料）也要認得，a 那一區滑過去的說明照樣接那一句；b 沒有（修前後備只找固定材料，回 false）。"""
     _original_vpr_room(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -69,6 +79,5 @@ def test_the_untouched_own_construction_keeps_its_marks_when_the_limits_check_fa
         _open_page(page)
         assert page.evaluate("zoneLimitsFresh() && zoneLimits.status") == "error"
         assert page.evaluate(_FLAGGED) is True
-        assert _map_words(page, "x0/a") == WORDS["map_words"]
-        assert _map_words(page, "x0/b") == []
+        _reference_said_on_hover_only_at_a(page)
         assert watched.page_errors == []
