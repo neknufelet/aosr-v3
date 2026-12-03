@@ -364,7 +364,8 @@ class ZoneMaterialHandlers:
         record = None
         from_backing = choice.backing_wall is not None and scene.original_walls is None
         if from_backing:
-            base = Origin(cast(SurfaceMaterial, choice.backing_wall), "unwrapped")
+            # 背後換之前那一塊是之前從材料庫選上去取代牆面的（紀錄跟著背後留著）：放回去的也不是原牆（#1109 r1-1 審查）。
+            base = Origin(cast(SurfaceMaterial, choice.backing_wall), "unknown" if choice.replaced_entry is not None else "unwrapped")
             pick = None
         else:
             base, pick, record = self._base(scene, choice, current, box)
@@ -422,6 +423,9 @@ class ZoneMaterialHandlers:
             "material": _MATERIAL.dump_python(chosen, mode="json"), "origin": base.source, "same_as_original": False,
             "note": f"背後換成「{entry.label}」（整塊當{face_itself(choice.wall)}，固定不調），程式只調前面的層；換回{face}會放回原來那一面",
             "backing_entry": entry.id, "backing_wall": _MATERIAL.dump_python(wall, mode="json")}
+        if choice.replaced_entry is not None and base.source == "unknown":
+            # 換到背後的那一塊是之前選上去取代牆面的那一筆：紀錄跟著它留著，換回背後時才認得出它不是原牆（#1109 r1-1 審查）。
+            result["replaced_entry"] = choice.replaced_entry
         # 換之前這一區自己帶的散射（已經換過一次就照設計設定記的那一份），換回時放回（Astra 往前補審 #1185 r2-N2）；
         # 新換上的那一筆整塊朝房間，帶它自己的散射（背後沒重選時方案那一區原樣留著，網頁不動散射）。
         before = choice.backing_scattering if choice.backing_wall is not None else item.scattering
