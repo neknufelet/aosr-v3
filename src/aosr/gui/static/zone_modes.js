@@ -301,14 +301,15 @@ async function sendToSearch() {
     // 鎖著的時候換不了方案；這一條是鎖漏掉時的第二道（同 pressedCopy 的 samePage）。
     if (generation !== zoneDesignGeneration) { searchNote(`存檔途中換了方案：「${name}」照樣存好，這次不跳搜尋頁`, "notice", false); return; }
     if (!zoneDesignSaved) { searchNote("每一區的做法沒存成，搜尋頁會讀到舊的做法：先處理好訊息列寫的問題再按一次", "notice", false); return; }
-    await leaveForSearch(`/gradient?scheme=${encodeURIComponent(scheme.scheme_id)}`);
+    await leaveForSearch(`/gradient?scheme=${encodeURIComponent(scheme.scheme_id)}`, scheme.scheme_id);
   }, () => ({generation: pressedGeneration, name: $("save-id").value}));
 }
 // 送出跳頁、等到離開這一頁（呼叫的人拿著鎖）：搜尋頁回來之前舊的這一頁還在畫面上。離開了這個等待就不會回來，鎖跟著頁面一起消失；
 // 兩種情況會回來、把鎖放開：按「上一頁」時瀏覽器把這一頁原樣搬回來（pageshow），或等了一陣子還在這一頁（搜尋頁沒打開成；
 // 伺服器關著時瀏覽器會換成錯誤頁、走不到這裡）。等多久是隨手定的，沒有量測依據：本機搜尋頁一般幾十毫秒就回來。
 const LEAVE_WAIT_MS = 10000;
-async function leaveForSearch(url) {
+async function leaveForSearch(url, name) {
+  const generation = zoneDesignGeneration;
   const stayed = await new Promise(resolve => {
     window.addEventListener("pageshow", () => resolve(false), {once: true});
     // 等太久：先把還在路上的跳頁取消，才放開鎖讓人接著改；不取消的話慢到的搜尋頁仍會把頁面帶走，
@@ -316,7 +317,13 @@ async function leaveForSearch(url) {
     setTimeout(() => { window.stop(); resolve(true); }, LEAVE_WAIT_MS);
     window.location.href = url;
   });
-  if (stayed) searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「開始挑材料」", "notice", false);
+  if (stayed) { searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「開始挑材料」", "notice", false); return; }
+  // 從搜尋頁按「上一頁」回來：那邊可能改過每一區的做法（「原本的房間」那一格直接寫檔），手上這一份和它的版本都舊了，
+  // 下一次存會被當成蓋掉別人改的、一直存不進去（審查 #1443 複查）。走之前剛存好、等的時候鎖著沒得改，重讀一次換上。
+  const fresh = await fetchZoneDesign(name);
+  if (generation !== zoneDesignGeneration || openedId !== name) return;
+  applyZoneDesign(fresh);
+  renderWalls();
 }
 function renderSearchAction() {
   const count = searchZoneCount(), button = $("zone-to-search"), note = $("zone-to-search-note");
