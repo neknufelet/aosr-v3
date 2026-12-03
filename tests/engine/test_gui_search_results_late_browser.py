@@ -78,10 +78,14 @@ def test_stop_at_the_bottom_does_not_stop_the_previous_schemes_search(browser: B
                                   "/api/search-jobs/jA/placements": _rows() | {"asked": 1, "budget": 10}}
     held: dict[str, list[Route]] = {}
     stops: list[str] = []
+
+    def record_stop(route: Route) -> None:
+        stops.append(route.request.url)
+        route.fulfill(json={})
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
         page = watched.page
         _answer(page, url, replies, held)
-        page.route(f"{url}/api/search-jobs/*/stop", lambda route: (stops.append(route.request.url), route.fulfill(json={})))
+        page.route(f"{url}/api/search-jobs/*/stop", record_stop)
         page.goto(f"{url}/search-start?scheme={NAME}")
         expect(page.locator("#pr-stop")).to_be_visible()
         held["/api/search-jobs"] = []
