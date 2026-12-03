@@ -1,7 +1,7 @@
 ---
 title: 晚期混響用無規入射吸音率、形狀因子守互易、加空氣吸收；雙精度是中央處理器參考
 date_created: 2026-11-10
-date_modified: 2026-11-10
+date_modified: 2026-12-04
 status: accepted
 kind: governance
 supersedes: "late-energy-random-incidence-reciprocal-cpu-double-reference.md"
@@ -33,7 +33,7 @@ summary: "晚期混響（ART）的牆面吸收率用 Paris 無規入射，形狀
 
 採選項 A；第 7 條採甲。
 
-1. 每個牆面格的吸收率用 Paris 無規入射 `α_d = 2∫₀¹ [1 − |(ζμ−1)/(ζμ+1)|²] μ dμ`，ζ 為正規化複數阻抗，以 256 點 Gauss–Legendre 數值積分；ζ 實部不大於 0 或非有限報錯。
+1. 每個牆面格的吸收率用 Paris 無規入射 `α_d = 2∫₀¹ [1 − |(ζμ−1)/(ζμ+1)|²] μ dμ`，ζ 為正規化複數阻抗，以 256 點 Gauss–Legendre 數值積分；ζ 實部小於 0、非有限或 ζ＝0 報錯，實部等於 0（被動無損）收下、吸音率 0（與 `wall-constructions-three-lanes-komatsu-measured-table.md` 第 160 行一致，#1468 第二步 2-17）。
    源項、正規化與 Eyring 修正裡用到的平均吸收率同樣換成 α_d。
    2026-10-16（#703，`stage-two-furniture-v1-boxes-single-bounce-approximate-ranking.md` 第 23 條）起有家具時，每格先照上面（或 #309 的構造、實測表）得出牆自己的吸收率 α，再換成 α＋(1−α)·ε，ε＝A_f ／ Σ S_j·(1−α_j)（對每一格加總，S_j 是格面積），A_f 是家具整件吸音量；也就是每一格的反射率乘同一個 (1−ε)，總吸收剛好多 A_f。
 2. 形狀因子：中心點近似原始值 → 交換矩陣 `G_ij = (A_i F_ij + A_j F_ji)/2` → 反覆 `G ← diag(d) G diag(d)`、`d_i = sqrt(A_i / Σ_j G_ij)`，
