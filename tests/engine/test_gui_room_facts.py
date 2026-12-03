@@ -108,7 +108,8 @@ def test_a_shortcut_marks_its_posture_and_names_the_furniture(tmp_path: Path, na
         document = edit(client, _room("west"), "shortcut", name)
         facts = _facts(client, document)
         assert facts["posture"] == name and facts["furniture"] == furniture
-        assert facts["mode"].startswith("搜房型照這個找：喇叭間距 ")  # 01 模式那一排底下（老闆 12-03）
+        mode = facts["mode"]  # 01 模式那一排底下（老闆 12-03）
+        assert mode is not None and mode.startswith("搜房型照這個找：喇叭間距 ")
         # 主位高度跟快捷不一樣（手改過）：哪一個都不算按下。
         primary = cast(list[Doc], cast(Doc, document["receiver_set"])["points"])[0]
         primary["position_m"] = [*cast(list[float], primary["position_m"])[:2], 1.15]
