@@ -82,8 +82,8 @@ from aosr.gui.zone_map import zone_map
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, fixed_surface, load_user_library
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.search_library import (
-    MaterialsRefused, SearchMaterials, fixed_candidates, refuse_fixed_as_family, refuse_zone_wall, user_fixed_entries,
-    with_user_materials,
+    MaterialsRefused, SearchMaterials, fixed_candidates, refuse_family_clash, refuse_fixed_as_family, refuse_zone_wall,
+    user_fixed_entries, with_user_materials,
 )
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 from aosr.reporting.scheme import Scheme
@@ -171,11 +171,6 @@ Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
 def _run(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(list(command), capture_output=True, text=True, timeout=30, check=False)
-
-
-def material_name(entry: LibraryEntry) -> str:
-    """材料庫一筆點名的格式「材料「顯示名」（代號）」，跟 materials 層 ``search_library._name`` 同一種寫法（這裡不 import 那個私有函式）。"""
-    return f"材料「{entry.label}」（{entry.id}）"
 
 
 class SystemdLauncher:
@@ -352,19 +347,15 @@ class GradientJobs:
     def _materials(self) -> tuple[SearchMaterials, tuple[LibraryEntry, ...]]:
         """搜尋設定接上使用者材料庫的可最佳化材料（#1082 段 2-3a），與使用者材料本身；材料庫讀不進來照講原因、不開。
 
-        接材料庫之前先比材料代號與家族代號的重疊（#1202-2）：撞名就拒收。擋在這裡，``plan`` 與 ``depth_targets``
-        都拿到同一句話，也走在 ``with_user_materials`` 的家族驗證之前——可最佳化材料撞名才不會先丟出 pydantic 的原始錯誤。"""
+        接材料庫之前先比材料代號與家族代號的重疊（#1202-2）：撞名就拒收（判斷住材料層 ``refuse_family_clash``，命令列叫同一支）。
+        擋在這裡，``plan`` 與 ``depth_targets`` 都拿到同一句話，也走在 ``with_user_materials`` 的家族驗證之前——可最佳化材料撞名才不會先丟出 pydantic 的原始錯誤。"""
         settings = self.search_settings()
         try:
             entries = load_user_library(user_library_path(self.data_dir))
         except (OSError, ValueError, ValidationError) as error:
             raise PlanRefused(f"使用者材料庫（{USER_LIBRARY_NAME}）讀不進來，搜尋不開：{plain_error(error)}") from error
-        family_ids = {family.id for family in settings.family}
-        clash = sorted((entry for entry in entries if entry.id in family_ids), key=lambda entry: entry.id)
-        if clash:
-            raise PlanRefused("、".join(material_name(entry) for entry in clash)
-                              + "的代號跟搜尋設定的材料家族同名，請到材料庫改代號")
         try:
+            refuse_family_clash(settings, entries)
             return with_user_materials(settings, load_construction_presets(config_path("construction_presets.toml")),
                                        entries), entries
         except MaterialsRefused as error:
