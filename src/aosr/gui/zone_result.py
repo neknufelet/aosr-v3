@@ -310,7 +310,8 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None, *, se
             box = _box(zone, size)
             material: SurfaceMaterial
             source: BaselineSource
-            # 散射係數跟著放回去的那一份走（#1400）：原方案那一區帶的、拆下來的原牆不帶（照牆或預設值）、沒動的照舊。
+            # 散射係數跟著放回去的那一份走（#1400）：原方案那一區帶的、拆下來的原牆照設計設定記的貼上去之前那一份
+            # （沒記不帶，照牆或預設值；Astra 補審 #1109 r2-N2）、沒動的照舊。
             scattering = zone.scattering
             backing = settings.zones.get(wall, {}).get(zone_id) if settings is not None else None
             if original is not None:
@@ -319,7 +320,8 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None, *, se
             elif backing is not None and backing.backing_wall is not None:
                 material, scattering, source = backing.backing_wall, backing.backing_scattering, "unwrapped"
             elif isinstance(zone.material, MountedOnWall):
-                material, scattering, source = zone.material.wall, None, "unwrapped"
+                material, source = zone.material.wall, "unwrapped"
+                scattering = backing.mounted_wall_scattering if backing is not None else None
             else:
                 material, source = zone.material, "unchanged"
             laid.append(zone.model_copy(update={"material": material, "scattering": scattering}))

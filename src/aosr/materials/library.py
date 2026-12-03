@@ -307,6 +307,16 @@ _PLATE_MASS: Final = "surface_mass_kg_m2"
 _THICKNESS: Final = "thickness_m"
 
 
+def _finite_depth(total: float) -> float:
+    """總深（公尺）要是有限數（#1202-5）：每一格都是有限數，加起來仍可能超出浮點數能表示的範圍、變成無限大。在這裡轉成
+    白話的 ValueError，存檔與材料清單就走既有的壞資料處理，不會一路變成 500。（加法照搜尋的
+    :func:`~aosr.config.material_gradient.stack_total`，普通加法溢位得無限大、不拋錯，所以看結果；板重除以密度換板厚
+    溢位或小到變成 0 由 ``TunableLayersEntry._searchable`` 先擋。）"""
+    if not math.isfinite(total):
+        raise ValueError("材料的總深度太大，算不出來：請檢查各層厚度、板重和板材密度")
+    return total
+
+
 class TunableLayersEntry(_EntryBase):
     """可調多層構造（#1200 第 1 支）：``layers`` 是初值排法（房間側 → 牆、剛背），``variables`` 列出哪一層的哪一格可調。
 
@@ -353,7 +363,7 @@ class TunableLayersEntry(_EntryBase):
         wool = pick((backing, backing, backing) if thickness is None else (*thickness.range, backing))
         plates = () if mass is None else (pick((self.plate_thickness_m(mass.range[0]), self.plate_thickness_m(mass.range[1]),
                                                 self.plate_thickness_m(mass.initial))),)
-        return stack_total(wool, 0.0, plates, untuned_depth_m(self.search_layers(), () if mass is None else (plate_index + 1,)))
+        return _finite_depth(stack_total(wool, 0.0, plates, untuned_depth_m(self.search_layers(), () if mass is None else (plate_index + 1,))))
 
     def depth_bounds(self) -> tuple[float, float]:
         """排得出的總深（公尺）：最小、最大；不含材料自己的上限。"""
@@ -381,6 +391,9 @@ class TunableLayersEntry(_EntryBase):
             written = getattr(self.layers[item.layer], item.field)
             if written != item.initial:
                 raise ValueError(f"{item.words()}寫的是 {written}，要等於這個變數的初值 {item.initial}")
+        self._searchable()
+        # 跟搜尋家族（FamilySettings）同一把尺、同一個加法順序、嚴格比（#1564 第 3 支起可調 VPR 也接成家族）：
+        # #1202-1 曾經放過一格浮點尾數，但搜尋那邊不放，就變成存得進、一開跑整個材料庫被拒（見 test_material_library_vpr）。
         cap = self.max_total_depth_m
         if cap is not None:
             low = self.depth_bounds()[0]
@@ -389,6 +402,26 @@ class TunableLayersEntry(_EntryBase):
             if self.initial_depth_m() > cap:
                 raise ValueError(f"初值總深 {self.initial_depth_m()} 超過材料自己的總深度上限 {cap}")
         return self
+
+    def _searchable(self) -> None:
+        """接成搜尋家族要用的數不管有沒有寫總深上限都要算得出來（#1564 第 3 支、#1202-5）：鋼板的板重（初值、範圍兩端、
+        規格）除以鋼板密度要是有限的正數，總深各種排法加得起來。材料頁清單每一列都會接一次家族，修前沒寫上限時這種一筆
+        存得進，之後材料頁整頁 500，畫面上連刪都刪不掉。"""
+        plate_index = len(self.layers) - 2
+        mass = self.variable(plate_index, _PLATE_MASS)
+        masses = [float(getattr(self.layers[plate_index], _PLATE_MASS))]
+        if mass is not None:
+            masses += [*mass.range, *(mass.choices or ())]
+        words = "鋼板板重除以鋼板密度換不成合理的板厚（太大、小到變成 0 或分不開）：請檢查板重和鋼板密度"
+        if not all(math.isfinite(value) and value > 0.0 for value in map(self.plate_thickness_m, masses)):
+            raise ValueError(words)
+        if mass is not None:  # 除完範圍仍要下限 < 上限、規格仍要由小到大不重複（極小的數除完可能變成同一個）
+            low, high = map(self.plate_thickness_m, mass.range)
+            choices = [self.plate_thickness_m(value) for value in mass.choices or ()]
+            if not low < high or any(a >= b for a, b in itertools.pairwise(choices)):
+                raise ValueError(words)
+        self.depth_bounds()
+        self.initial_depth_m()
 
     def _vpr(self) -> None:
         backing_index, plate_index = len(self.layers) - 1, len(self.layers) - 2

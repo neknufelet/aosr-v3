@@ -87,7 +87,7 @@ def test_backing_swaps_the_zone_wall_keeps_the_original_and_counts_in_the_depth(
         expect(page.locator("#zone-panel-backing-strip")).to_be_visible()
         page.locator("#zone-panel-depth").fill("25")
         expect(page.locator("#zone-panel-deepest .zv-extra-name")).to_contain_text("最深（含 VPR")
-        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 15 cm")
+        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 14.9 cm")
         expect(page.locator("#zone-panel-form")).to_have_attribute("data-candidates", "checked")
         expect(page.locator("#zone-panel-list")).to_contain_text("也可以不貼（只有 VPR")
         _shot(page, "backing-vpr.png")
@@ -102,12 +102,12 @@ def test_backing_swaps_the_zone_wall_keeps_the_original_and_counts_in_the_depth(
         assert saved["max_depth_m"] == 0.25
         assert materials[ZONE[0]][ZONE[1]] == _vpr_material()
         plan = page.request.post(f"{base}/api/gradient/schemes/{SAMPLE}/plan", data={}).json()["plan"]
-        assert abs(plan["max_depths"][f"{ZONE[0]}@{ZONE[1]}"] - 0.15) < 1e-12
+        assert abs(plan["max_depths"][f"{ZONE[0]}@{ZONE[1]}"] - 0.149) < 1e-12
 
         page.reload()
         _open_search_panel(page)
         expect(page.locator("#zone-panel-backing-pick")).to_have_value(VPR)
-        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 15 cm")
+        expect(page.locator("#zone-panel-front-room")).to_have_text("前面最多 14.9 cm")
         page.locator("#zone-panel-backing-pick").select_option("")
         expect(page.locator("#zone-panel-backing-strip")).to_have_count(0)
         _apply(page)

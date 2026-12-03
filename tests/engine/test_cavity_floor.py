@@ -24,6 +24,8 @@ from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.gradient import endpoint
 from aosr.gradient.depth_fit import ZoneRange
+from aosr.gradient.fixed_surfaces import ranged_starts
+from aosr.gradient.material_gradient import FloatVector, baseline_theta, is_feasible
 from aosr.gradient.start_config import designs_for, presets_table
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.materials import library
@@ -135,6 +137,57 @@ def test_accepted_cavity_ranges_are_kept_by_the_exported_material(tmp_path: Path
     assert violations == []
     assert refused == expected
 
+
+
+def test_1237_c_zone_cavity_range_narrows_the_real_start_and_export() -> None:
+    """#1237-c：上面那題自己把範圍端點填進 θ，分區範圍根本沒套上去也照綠。這題走正式起點：x0 的 48K 樣板空腔 50 毫米，
+    分區把空腔收窄到最小空腔～兩倍最小空腔；起跑設計的上下界要是收窄後的，``baseline_theta`` 給的起點與匯出的空氣層
+    都要落在新上界（樣板比範圍深，照換樣板那一把投影到上界）。"""
+    low = SETTINGS.export.min_cavity_m
+    high = low * 2.0
+    porous = (0.05, 0.1)
+    ranges = {FACE: {WOOL: ZoneRange(porous_m=porous, cavity_m=(low, high))}}
+    designs = designs_for((PRESET,) * 6, SETTINGS, kept=_kept(), ranges=ranges)
+    design = next(item for item in designs if item.surface_id == FACE)
+    assert design.lower == (porous[0], low)
+    assert design.upper == (porous[1], high)
+    theta = baseline_theta(designs, ranged_starts(designs, ranges))
+    assert next(spec for spec in endpoint.surface_specs(designs, theta) if spec.surface_id == FACE).cavity_m == high
+    material = endpoint.materials_from_surfaces(designs, theta, SETTINGS)[Wall.from_name(FACE)]
+    assert isinstance(material, Assembly)
+    assert tuple(layer.thickness_m for layer in material.layers if isinstance(layer, AirLayer)) == (high,)
+
+def _in_precision(values: np.ndarray, dtype: type[np.float32] | type[np.float64]) -> FloatVector:
+    """θ 換成單精度（float32）或雙精度（float64）。"""
+    return values.astype(np.float32) if dtype is np.float32 else values.astype(np.float64)
+
+
+@pytest.mark.parametrize("dtype", (np.float32, np.float64), ids=("float32", "float64_control"))
+def test_1237_a_cavity_at_the_accepted_floor_survives_export(
+    tmp_path: Path, dtype: type[np.float32] | type[np.float64],
+) -> None:
+    """#1237-a：自訂最小空腔 5 毫米、分區空腔範圍從 5 毫米起。單精度（float32）的 θ 把 0.005 存成 0.004999999888…，
+    盒界檢查也在單精度下比所以收下；匯出時要用同一個判準保留這一層，不准整層拿掉。雙精度是對照組（修前修後都綠）。
+    比下界再薄一格（同精度往 0 的下一個數）的空腔照樣整層拿掉。"""
+    minimum = 0.005
+    settings = SETTINGS.model_copy(update={"export": ExportSettings(min_cavity_m=minimum)})
+    designs = _zone_designs(settings, (minimum, 0.05), tmp_path)
+    theta = _in_precision(_theta(designs, minimum), dtype)
+    assert is_feasible(theta, designs)
+    material = endpoint.materials_from_surfaces(designs, theta, settings)[Wall.from_name(FACE)]
+    assert isinstance(material, Assembly)
+    assert tuple(layer.thickness_m for layer in material.layers if isinstance(layer, AirLayer)) == (float(dtype(minimum)),)
+    exported = endpoint.exported_theta(designs, theta, settings)
+    assert exported.dtype == theta.dtype
+    np.testing.assert_array_equal(exported, theta)
+
+    thinner = float(np.nextafter(dtype(minimum), dtype(0.0)))
+    optional = _zone_designs(settings, (0.0, 0.05), tmp_path)
+    theta = _in_precision(_theta(optional, thinner), dtype)
+    thin_material = endpoint.materials_from_surfaces(optional, theta, settings)[Wall.from_name(FACE)]
+    assert isinstance(thin_material, Assembly)
+    assert all(not isinstance(layer, AirLayer) for layer in thin_material.layers)
+    np.testing.assert_array_equal(endpoint.exported_theta(optional, theta, settings), _in_precision(_theta(optional, 0.0), dtype))
 
 # ---- 判法與拒收句（一份判法，四個地方叫） ----
 
@@ -251,6 +304,75 @@ def _page_document(low: float, high: float = 0.05) -> dict[str, object]:
     return cast(dict[str, object], _page_entry((low, high)).model_dump(mode="json"))
 
 
+def test_1237_b_invalid_search_settings_refuse_save_without_writing(tmp_path: Path) -> None:
+    """#1237-b：網頁開著的搜尋設定檔是舊版（48K 家族空腔下限比最小空腔薄，讀設定就拒收）時，存一筆空腔下限合法的材料
+    要回白話的拒收（點名搜尋設定檔與那個家族），不准 500；原本的材料庫檔一個位元組都不動。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.material_editor import user_library_path
+
+    minimum = SETTINGS.export.min_cavity_m
+    invalid = _custom_settings_file(tmp_path, cavity_range_m=f"[{minimum / 2.0!r}, 0.250]")
+    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, gradient_settings=invalid)
+    path = user_library_path(tmp_path)
+    path.write_text(library.dump_user_library((_page_entry((0.0, 0.05)),)), encoding="utf-8")
+    previous = path.read_bytes()
+    with TestClient(create_app(settings), base_url="http://localhost", raise_server_exceptions=False) as client:
+        refused = client.put(f"/api/materials/{PAGE}", json=_page_document(minimum))
+    assert refused.status_code == 409, refused.text
+    message = refused.json()["error"]
+    assert "搜尋設定檔" in message and f"家族 {WOOL}" in message and REFUSED_WORDS in message
+    assert path.read_bytes() == previous
+
+
+@pytest.mark.parametrize("broken", ["missing", "bad_toml"])
+def test_1237_b_unreadable_search_settings_file_is_refused_in_plain_words(tmp_path: Path, broken: str) -> None:
+    """#1237-b：搜尋設定檔不見、或 TOML 寫壞時，存可最佳化材料一樣回 409，句子只講白話，不接系統或解析器的英文原文。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.material_editor import user_library_path
+
+    path = tmp_path / "material_gradient.toml"
+    if broken == "bad_toml":
+        path.write_text("[descent\n", encoding="utf-8")
+    data = tmp_path / "web"
+    data.mkdir()
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=data, gradient_settings=path)),
+                    base_url="http://localhost", raise_server_exceptions=False) as client:
+        refused = client.put(f"/api/materials/{PAGE}", json=_page_document(0.0), headers={"If-None-Match": "*"})
+    assert (refused.status_code, refused.json()) == (409, {"error": "第三階段搜尋設定檔讀不進來，先修好它再存"})
+    assert not user_library_path(data).exists()
+
+
+# 設定檔裡某一格型別寫錯、或多了不認得的欄位時，拒收句後面接的那一句（不帶鍵名、型別、英文）。
+SETTINGS_FIELD_WORDS = "設定檔裡有一格的寫法不對，或多了不認得的欄位；照產品設定檔的寫法改回來"
+
+
+@pytest.mark.parametrize(("broken", "replace"), [("wrong_type", {"min_cavity_m": '"abc"'}),
+                                                  ("extra_field", {"min_cavity_m": "0.001\nold_key = 1"})])
+def test_m1_settings_type_or_extra_field_is_refused_without_key_names(tmp_path: Path, broken: str,
+                                                                      replace: dict[str, str]) -> None:
+    """#1468 材料線審查 M1：搜尋設定檔某一格型別寫錯（最小空腔寫成字串）、或多了不認得的欄位時，存可最佳化材料一樣回 409，
+    整句只講白話：不准帶設定檔的鍵名、收到的型別或任何英文（修前接「export›min_cavity_m：…收到 str 'abc'」）。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.material_editor import user_library_path
+
+    del broken  # 只給考卷名看得出是哪一格
+    path = _custom_settings_file(tmp_path, **replace)
+    data = tmp_path / "web"
+    data.mkdir()
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=data, gradient_settings=path)),
+                    base_url="http://localhost", raise_server_exceptions=False) as client:
+        refused = client.put(f"/api/materials/{PAGE}", json=_page_document(0.0), headers={"If-None-Match": "*"})
+    message = "第三階段搜尋設定檔讀不進來，先修好它再存：" + SETTINGS_FIELD_WORDS
+    assert (refused.status_code, refused.json()) == (409, {"error": message})
+    assert re.search(r"[A-Za-z]", message) is None
+    assert not user_library_path(data).exists()
+
 def test_material_page_refuses_to_save_a_too_thin_cavity_floor_and_writes_nothing(tmp_path: Path) -> None:
     """抓材料頁照存、等開跑才講：可最佳化材料的空腔下限介於 0 和最小空腔之間就不存（檔一個位元組都不寫）、旁邊那一句是公分；
     0 與恰好最小空腔照存。固定深度（不能調、上下限相等）一樣不存，句子照那一格講深度。
@@ -282,3 +404,27 @@ def test_material_page_refuses_to_save_a_too_thin_cavity_floor_and_writes_nothin
         assert not user_library_path(web).exists()
         saved = client.put(f"/api/materials/{PAGE}", json=_page_document(minimum * 2.0), headers={"If-None-Match": "*"})
         assert saved.status_code == 200, saved.text
+
+
+@pytest.mark.parametrize("broken", ["directory", "wrong_type"])
+def test_m2_material_elements_with_unreadable_settings_says_so_in_plain_words(tmp_path: Path, broken: str) -> None:
+    """#1468 材料線審查 M2：搜尋設定檔是一個資料夾、或內容檢查不過時，設計器與材料頁開頁要的零件清單（/api/material-elements）
+    要回 409 與白話句子，不准 500、不准帶英文原文（修前回 500，內文是 IsADirectoryError／ValidationError 的英文）。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+
+    if broken == "directory":
+        path = tmp_path / "material_gradient.toml"
+        path.mkdir()
+    else:
+        path = _custom_settings_file(tmp_path, min_cavity_m='"abc"')
+    data = tmp_path / "web"
+    data.mkdir()
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=data, gradient_settings=path)),
+                    base_url="http://localhost", raise_server_exceptions=False) as client:
+        reply = client.get("/api/material-elements")
+    detail = "" if broken == "directory" else "：" + SETTINGS_FIELD_WORDS
+    message = "第三階段搜尋設定檔讀不進來，先修好它再重新整理這一頁" + detail
+    assert (reply.status_code, reply.text.startswith("{") and reply.json()) == (409, {"error": message})
+    assert re.search(r"[A-Za-z]", message) is None

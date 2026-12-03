@@ -37,6 +37,7 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -47,6 +48,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from aosr.gradient.depth_fit import ZoneRange
+from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
@@ -86,6 +88,12 @@ class ZoneDesign(BaseModel):
     backing_entry: LibraryId | None = Field(default=None, exclude_if=lambda value: value is None)
     backing_wall: SurfaceMaterial | None = Field(default=None, exclude_if=lambda value: value is None)
     backing_scattering: MaterialScattering | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 這一區（或貼層背後）那一塊是材料庫哪一筆直接取代牆面的（固定阻抗、實測表；#1109 r1-1）：記著才認得出它不是原牆，
+    # 那一筆後來刪了或改了說明也一樣。哪一種做法都可以帶（交給搜尋、不貼時那一塊照樣在）。
+    replaced_entry: LibraryId | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 這一區貼在原牆上時，貼上去之前原牆自己帶的散射係數：方案那一區朝房間的是貼的那一筆的散射，拆掉貼層、原牆基準
+    # 都照這一份放回（Astra 補審 #1109 r2-N2：修前沒地方記，拆掉就掉回整面預設）。
+    mounted_wall_scattering: MaterialScattering | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _fields_for_mode(self) -> Self:
@@ -279,6 +287,26 @@ def _error(message: str, code: int) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=code)
 
 
+def _same_design(stored: DesignSettings | None, sent: DesignSettings, scheme: Scheme) -> bool:
+    """送來的做法跟檔裡那一份一樣嗎：照原樣比，也照網頁讀到的樣子（深度上限折進每一區之後）比；沒有檔就跟空的一份比。
+
+    「原本的房間」（``original_scheme_id``）不算：算過之後照樣准換——04 分區比較要指一份原方案，搜尋頁那一格
+    （``set_baseline``）本來就直接寫檔，凍結的是每一區怎麼做。"""
+    saved = stored if stored is not None else DesignSettings(scheme_id=sent.scheme_id)
+    saved = saved.model_copy(update={"original_scheme_id": sent.original_scheme_id})
+    return sent == saved or sent == fold_depths(saved, scheme)
+
+
+def _frozen_change(data_dir: Path, name: str, sent: DesignSettings, scheme: Scheme) -> bool:
+    """算過的方案送來的做法改了東西嗎。檔裡那一份讀不出來（壞掉、錯配）就准寫好的蓋上：讀不出來的沒有誰能拿去用
+    （分區比較照「讀不出來」擋），擋下只會讓人卡在壞檔上。"""
+    try:
+        stored = read_design(data_dir, name)
+    except (ValueError, OSError):
+        return False
+    return not _same_design(stored, sent, scheme)
+
+
 class DesignHandlers:
     """設計設定的讀寫入口；方案只讀不改。
 
@@ -286,9 +314,12 @@ class DesignHandlers:
     方案被封存走，留下包外的孤立設計檔（審查第 B 條，考卷 test_write_racing_an_archive_leaves_no_orphan）。
     """
 
-    def __init__(self, data_dir: Path, lock: AbstractContextManager[object]) -> None:
+    def __init__(self, data_dir: Path, lock: AbstractContextManager[object],
+                 in_use: Callable[[str], str | None] = lambda _name: None) -> None:
         self.data_dir = data_dir
         self.lock = lock
+        # 方案正在算或已經有算好的結果（app.py 的 _scheme_in_use）：它的做法跟方案一起凍結。
+        self.in_use = in_use
 
     def _scheme(self, name: str) -> Scheme:
         if not NAME.fullmatch(name):
@@ -312,7 +343,7 @@ class DesignHandlers:
                     # 網頁只看得到每一區的深度上限：房間、每面牆兩層先折進去（對不上方案那幾條照舊用原檔列）。
                     shown = fold_depths(kept, scheme) if kept is not None else DesignSettings(scheme_id=name)
                     return JSONResponse({
-                        "design": shown.model_dump(mode="json"),
+                        "design": shown.model_dump(mode="json"), "version": file_version(self.data_dir / design_relative(name)),
                         "modes": effective_modes(kept, scheme), "mode_words": MODE_WORDS,
                         "problems": [*mismatches(settings, scheme), *(moved_text(*pair) for pair in moved)]
                         if settings is not None else []})
@@ -323,9 +354,18 @@ class DesignHandlers:
                 # 做法存不進去會連方案的改動一起卡住（老闆 12-01）。用到原方案的地方各自講它不在。
                 if settings.original_scheme_id == name:
                     return _error("原方案不能是這一份自己", 400)
+                path = self.data_dir / design_relative(name)
+                # 打開時那一版（If-Match）不是檔案現在的：別的分頁（或挑材料頁的「原本的房間」）先存過，整份蓋回去會洗掉那邊的改動（#1109 r1-3）。
+                if stale(path, request.headers.get("if-match")):
+                    return _error(f"方案「{name}」每一區的做法{STALE_WORDS}", 409)
+                busy = self.in_use(name)
+                if busy and _frozen_change(self.data_dir, name, settings, scheme):
+                    # 方案沒變、只改做法時，方案那一支回「沒有變動」，做法這一支以前照寫，改掉了正在算、或算好要留著比較的那一份
+                    # （Astra 補審 #1443 第 2 條：別的分頁開算之後，這一頁關掉左右對稱照樣寫進去）。一樣的做法再送一次照收。
+                    return _error(f"「{name}」{busy}，每一區的做法不能再改；要留住這一頁改的，按房間名字的選單「複製這一間」存成新的一間", 409)
                 write_design(self.data_dir, settings, scheme)
                 return JSONResponse({"scheme_id": name, "message": "設計設定已儲存",
-                                     "modes": effective_modes(settings, scheme)})
+                                     "modes": effective_modes(settings, scheme), "version": file_version(path)})
         except FileNotFoundError as exc:
             return _error(str(exc), 404)
         except ValidationError as exc:
@@ -334,6 +374,7 @@ class DesignHandlers:
             return _error(str(exc), 400)
 
 
-def design_routes(data_dir: Path, lock: AbstractContextManager[object]) -> list[Route]:
-    handlers = DesignHandlers(data_dir, lock)
+def design_routes(data_dir: Path, lock: AbstractContextManager[object],
+                  in_use: Callable[[str], str | None] = lambda _name: None) -> list[Route]:
+    handlers = DesignHandlers(data_dir, lock, in_use)
     return [Route("/api/designs/{name}", handlers.item, methods=["GET", "PUT"])]

@@ -117,6 +117,13 @@ def design_digest(design: SurfaceDesign) -> str | None:
     return None if material is None else material_digest(material)
 
 
+def _cavity_floor(theta: jax.Array | FloatVector, settings: MaterialGradientSettings) -> float:
+    """匯出判定用的最小空腔（#1237-a）：設定檔 ``[export] min_cavity_m`` 轉成 θ 自己的精度。盒界檢查
+    （``material_gradient.checked_theta``）把下界轉成 θ 的精度再比，單精度（float32）的 0.005 是 0.004999999888…；
+    匯出這一頭用同一個精度比，恰等於下界、已被收下的空腔就不會被整層拿掉。雙精度的 θ 這個數就是設定值本身。"""
+    return float(np.asarray(theta).dtype.type(settings.export.min_cavity_m))
+
+
 def kept_cavity(cavity_m: float, min_cavity_m: float) -> float | None:
     """空腔匯出規則：小於 ``min_cavity_m``（設定檔 ``[export]``，含 0）就不放空氣層、回 None；否則原值照放。
 
@@ -124,7 +131,8 @@ def kept_cavity(cavity_m: float, min_cavity_m: float) -> float | None:
     """
     if not math.isfinite(cavity_m) or cavity_m < 0.0:
         raise ValueError(f"空腔必須是非負有限數，收到 {cavity_m}")
-    return None if cavity_m < min_cavity_m else float(cavity_m)
+    # 空腔 0 一律拿掉：最小空腔轉成單精度時，極小的設定值可能變成 0，光比「小於」會放出厚度 0 的空氣層。
+    return None if cavity_m == 0.0 or cavity_m < min_cavity_m else float(cavity_m)
 
 
 def checked_wall_designs(designs: Sequence[SurfaceDesign]) -> tuple[SurfaceDesign, ...]:
@@ -184,12 +192,13 @@ def exported_theta(designs: Sequence[SurfaceDesign], theta: jax.Array | FloatVec
     所以拿這個 θ 算替身值，就是對匯出的材料算。
     """
     values = checked_theta(theta, designs).copy()
+    minimum = _cavity_floor(values, settings)
     offset = 0
     for design in designs:
         if design.material is None:
             continue
         if (design.cavity_variable is not None
-                and kept_cavity(float(values[offset + 1]), settings.export.min_cavity_m) is None):
+                and kept_cavity(float(values[offset + 1]), minimum) is None):
             values[offset + 1] = values.dtype.type(0.0)
         offset += len(design.variables)
     return values
@@ -235,7 +244,7 @@ def materials_from_surfaces(designs: Sequence[SurfaceDesign], theta: jax.Array |
     """六面設計＋θ → 每面牆的材料（照 ``Wall.all()`` 排）；「不貼」面是保留的原牆材料，真剛性面是 None。
 
     材料只從 ``design.material`` 來（替身鏈建樣板的同一份），不再拿 preset id 去另一份清單重查：棉板層換成
-    θ 的厚度；空氣層照**空腔匯出規則**——空腔小於設定檔 ``[export] min_cavity_m``（含 0）就整層拿掉、
+    θ 的厚度；空氣層照**空腔匯出規則**——空腔是 0、或小於設定檔 ``[export] min_cavity_m`` 轉成 θ 精度的那個數就整層拿掉、
     不放 ``AirLayer``（構造格式的空氣層厚度必須大於 0），否則放 ``AirLayer(thickness_m=空腔)``。
     設計清單必須照 ``Wall.all()`` 的順序給六面（:func:`checked_wall_designs`）、只有一種安裝方式（:func:`designs_mount`）。
     """
@@ -244,7 +253,7 @@ def materials_from_surfaces(designs: Sequence[SurfaceDesign], theta: jax.Array |
     if any(design.max_depth_m is not None for design in checked) and not is_feasible(theta, checked):
         raise ValueError("匯出 θ 不可行：棉厚須為合法規格，厚度＋空腔須守每面深度上限")
     specs = surface_specs(checked, theta)
-    minimum = settings.export.min_cavity_m
+    minimum = _cavity_floor(theta, settings)
     if any("@" in design.surface_id for design in checked):
         return {patch_key(design.surface_id): _design_material(design, spec, minimum)
                 for design, spec in zip(checked, specs, strict=True)}
@@ -611,7 +620,7 @@ def endpoint_check(operators: FullOperators, designs: Sequence[SurfaceDesign], t
     peaks = big_peaks(full, speaker_ids=model.source_names, receiver_set=receiver_set, frequencies_hz=axis,
                       low_frequency_axis=low_frequency_axis,
                       scoring_range_hz=objective_settings.stage_one.scored_range_hz)
-    minimum = settings.export.min_cavity_m
+    minimum = _cavity_floor(values, settings)
     report = EndpointReport(
         low_frequency_axis=low_frequency_axis, speaker_ids=model.source_names, receiver_ids=model.receiver_names,
         search_theta=tuple(float(value) for value in values),

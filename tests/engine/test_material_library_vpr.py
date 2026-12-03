@@ -147,6 +147,20 @@ def _without_vpr(document: Doc) -> Doc:
     return document | {"materials": [row for row in rows if cast(Doc, row.get("entry", row)).get("kind") != "tunable_layers"]}
 
 
+def _cut_vpr_block(text: str) -> str:
+    """產品寫出的整份材料庫文字裡，把可調 VPR 那一筆（materials 陣列裡縮排四格的那一塊、連同它的換行）整塊拿掉，
+    其餘位元組一個不動。VPR 夾在舊材料中間（``_write_library``），所以那一塊以「},」收尾、前一筆的逗號不用動。"""
+    lines = text.split("\n")
+    starts = [index for index, line in enumerate(lines) if line == "    {"]
+    blocks = [(start, next(index for index in range(start, len(lines)) if lines[index] in ("    }", "    },")))
+              for start in starts]
+    vpr = [(start, end) for start, end in blocks if f'      "id": "{VPR}",' in lines[start:end]]
+    assert len(vpr) == 1, vpr
+    start, end = vpr[0]
+    assert lines[end] == "    },", "可調 VPR 不在舊材料中間"
+    return "\n".join(lines[:start] + lines[end + 1:])
+
+
 def _plan_design() -> DesignSettings:
     """兩個搜尋區：一區准用清單點名內建家族、使用者可最佳化材料、使用者固定材料與不貼；另一區沒寫清單（全部家族）。"""
     return DesignSettings(scheme_id="zoned", zones={
@@ -169,7 +183,11 @@ def artifacts(data_dir: Path, *, with_vpr: bool) -> dict[str, bytes]:
     # 內建材料：dump_user_library 不收內建（代號會撞自己），照它同一套 JSON 寫法直接寫。
     found["builtin.json"] = _canonical([entry.model_dump(mode="json") for entry in library.builtin_entries() if entry.id not in FITTED_VPR_IDS])
     entries = library.load_user_library(path)
-    found["user_library.json"] = _canonical(_without_vpr(json.loads(library.dump_user_library(entries))))
+    # #1202-3：比產品 dump_user_library 寫出的原始位元組，不先解析再自己排版（那樣產品少一個換行也照綠）；
+    # 有可調 VPR 時連它一起寫出整份，再從文字裡拿掉 VPR 那一塊比（#1468 材料線審查 L4：修前先拿掉 VPR 再寫，
+    # 「有 VPR 時寫出來會動到舊條目」照綠）。
+    written = library.dump_user_library(entries)
+    found["user_library.json"] = (_cut_vpr_block(written) if with_vpr else written).encode("utf-8")
     presets = load_construction_presets(config_path("construction_presets.toml"))
     settings = load_material_gradient_settings(config_path("material_gradient.toml"))
     materials = search_library.with_user_materials(settings, presets, entries)
@@ -281,6 +299,46 @@ def test_depth_counts_plate_backing_and_fixed_front_layers() -> None:
     assembly = library.initial_assembly(faced)
     assert isinstance(assembly, Assembly) and assembly.backing == "rigid" and assembly.layers == faced.layers
     assert [layer.kind for layer in assembly.layers] == ["slotted", "porous", "board", "porous"]
+
+
+@pytest.mark.parametrize("at_minimum", (True, False), ids=("minimum", "initial"))
+def test_1202_1_total_depth_can_equal_the_cap(at_minimum: bool) -> None:
+    """#1202-1：可調 VPR 的鋼板佔 1.5 毫米、背襯佔 50 毫米，總深剛好等於上限 51.5 毫米要收；上限少 0.1 毫米就拒收。
+    兩個數相加會多出一格浮點尾數（0.051500000000000004），不准因為這一格就拒收剛好排得下的材料。
+    可最佳化材料那一半沒放寬：接成搜尋家族那一步（``FamilySettings``）也是嚴格比，只放寬材料庫會變成存得進、開跑才拒。"""
+    cap = 0.0515
+    variables = ([_thickness(range=[0.05, 0.08], choices=[0.05, 0.08], initial=0.05)]
+                 if at_minimum else [_mass()])
+    document = _vpr(layers=[_plate(), _backing(0.05)], variables=variables, max_total_depth_m=cap)
+    assert _ENTRY.validate_python(document).kind == "tunable_layers"
+    with pytest.raises(ValidationError, match="最薄排法的總深" if at_minimum else "初值總深"):
+        _ENTRY.validate_python(document | {"max_total_depth_m": 0.0514})
+
+
+def test_1202_5_depth_overflow_is_a_material_error(tmp_path: Path) -> None:
+    """#1202-5：鋼板前面放兩層各 1e308 公尺的空氣層（總深上限照預設 12 公分），每一格都是有限數、加起來卻溢位。
+    存檔要白話拒收（400、檔一個位元組都不寫），檔裡已經有這一筆時材料頁照列內建材料、講出哪裡壞，不回 500。"""
+    air = {"kind": "air", "thickness_m": 1e308}
+    document = _vpr(layers=[air, air, _plate(), _backing()],
+                    variables=[_mass(layer=2), _thickness(layer=3)])
+    path = user_library_path(tmp_path)
+    _write_library(path, with_vpr=False)
+    previous = path.read_bytes()
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)),
+                    base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
+        saved = client.put(f"/api/materials/{VPR}", json=document)
+        assert saved.status_code == 400, saved.text
+        assert "總深度" in saved.json()["error"]
+        assert path.read_bytes() == previous
+
+        stored = json.loads(previous)
+        stored["materials"].append(document)
+        path.write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
+        listing = client.get("/api/materials")
+        assert listing.status_code == 200, listing.text
+        body = listing.json()
+        assert "總深度" in body["user_file_problem"]
+        assert body["materials"] and all(row["builtin"] for row in body["materials"])
 
 
 def test_only_the_listed_cells_move_and_one_is_enough() -> None:
