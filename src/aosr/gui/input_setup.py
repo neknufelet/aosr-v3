@@ -553,13 +553,15 @@ def mode_text(posture: str | None) -> str:
 def current_posture(document: dict[str, object]) -> str | None:
     """主位高度、沙發、桌面剛好是哪一個快捷按出來的樣子（輸入頁主位那一行的「已按下」）；都不是回 None。
 
-    方案沒有存「現在是哪一種姿勢」這一格，只能照資料比：高度比寫出來的字（到公分），沙發、桌面只看本頁能改的那幾件。
+    方案沒有存「現在是哪一種姿勢」這一格，只能照資料比：高度比寫出來的字（到公分），沙發、桌面只看代號是固定角色的那幾件。
     """
     layout = draft_layout(document)
     if layout is None:
         return None
     height = metres(layout.receiver_set.primary.position_m[2])
-    roles = {role: str(item["kind"]) for item in _items(document) if (role := editable_role(item)) is not None}
+    # 認姿勢只看代號與種類、不看角度：轉了 90° 的工作桌這一頁改不了，但它還是工作桌（Astra 審第二步第 3 組 2-10）。
+    roles = {role: str(item["kind"]) for item in _items(document)
+             if item.get("kind") in ROLES.get(role := str(item.get("furniture_id")), [])}
     for name, preset in SHORTCUTS.items():
         if (height == metres(cast(float, preset["ear_height_m"])) and ("sofa" in roles) == preset["sofa"]
                 and roles.get("table") == preset["table"]):
