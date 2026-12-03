@@ -94,8 +94,9 @@ def registered_entry(material: SurfaceMaterial, library: Sequence[LibraryEntry])
             continue
         chosen = fixed_surface(entry)
         if isinstance(material, MountedOnWall):
+            # 內建固定構造層一樣只當備用：後面使用者自建的「貼在原牆上」那一筆才是選上去的（agy 第二輪 N-05）。
             if isinstance(chosen, Assembly) and chosen.layers == material.layers:
-                return entry
+                original_match = original_match or entry
         elif chosen == material:
             if isinstance(material, Assembly) and not isinstance(entry, ConstructionEntry):
                 original_match = original_match or entry  # 舊固定構造指定時會貼在原牆上；整份相等也可用來認原牆的名字。
