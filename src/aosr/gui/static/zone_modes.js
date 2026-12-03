@@ -13,6 +13,8 @@ let zoneDesignBroken = false;
 let zoneDesignSaved = false;
 // 頁面上那一份做法換過幾次（每打開一份方案算一次）：存檔途中使用者換了方案，晚到的回覆不准把舊做法寫回來。
 let zoneDesignGeneration = 0;
+// 伺服器上那一份設計設定是哪一份方案的哪一版（打開、存好時伺服器回的）：存回同一份時帶回去，別的分頁先存過就被擋（#1109 r1-3）。
+let zoneDesignVersion = {name: null, version: null};
 let zoneLibrary = null;
 let zoneLibraryProblem = "";
 // 內建材料的代號（材料庫那一頁標 builtin 的那幾筆）：另外記一份，不塞進材料本身（材料會原樣送回伺服器驗）。
@@ -167,15 +169,16 @@ async function fetchZoneDesign(name) {
     const data = await api(`/api/designs/${encodeURIComponent(name)}`);
     const stored = designHasContent(data.design);
     const note = data.problems.length ? `設計設定有幾條跟方案對不上（下次儲存時拿掉）：${data.problems.join("；")}` : "";
-    return {design: data.design, stored, broken: false, note};
+    return {design: data.design, stored, broken: false, note, version: {name, version: data.version ?? null}};
   } catch (error) {
-    return {design: null, stored: false, broken: true,
+    return {design: null, stored: false, broken: true, version: {name: null, version: null},
             note: `每一區的做法讀不到（${errorText(error)}）：這一頁改的做法不會存回去，免得蓋掉原本存的；先處理好再重新打開方案`};
   }
 }
 function applyZoneDesign(state) {
   zoneDesignGeneration += 1;
   zoneDesign = state.design; zoneDesignStored = state.stored; zoneDesignBroken = state.broken;
+  zoneDesignVersion = state.version ?? {name: null, version: null};  // 沒帶版本（舊呼叫端）：存回去不核
   zoneDesignNote = state.note; zoneNote("", ""); zoneLimits = null; renderCheckState(); zoneSameAsOriginal.clear();
   zoneLastAllowed = null;  // 「上一次的組合」不跨方案（審查 11-15）
 }
@@ -216,14 +219,16 @@ function prepareZoneDesignSave(name) {
   }
   const generation = zoneDesignGeneration;
   return async () => {
-    await api(`/api/designs/${encodeURIComponent(name)}`, "PUT", design);
+    // 送出那一刻才看手上是哪一版：前一次存檔回來換過的版本也算進去。
+    const headers = zoneDesignVersion.name === name && zoneDesignVersion.version ? {"If-Match": zoneDesignVersion.version} : {};
+    const saved = await api(`/api/designs/${encodeURIComponent(name)}`, "PUT", design, headers);
     zoneDesignWritten(mark);
     if (generation === zoneDesignGeneration) {
       if (JSON.stringify(zoneDesign) === sent) {
         // 存好換上的這一份只差名字（自動存成新的一份）與整理過的寫法，不算「下一個改動」：「清掉這一面」的復原照留（審查 #1443 復原那一條）。
         window.swapZoneDesignKeepingClearUndo(design);
       }
-      zoneDesignStored = true; zoneDesignNote = "";
+      zoneDesignStored = true; zoneDesignNote = ""; zoneDesignVersion = {name, version: saved.version ?? null};
     }
   };
 }

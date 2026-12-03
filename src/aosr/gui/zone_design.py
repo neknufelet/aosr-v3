@@ -47,6 +47,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from aosr.gradient.depth_fit import ZoneRange
+from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
@@ -312,7 +313,7 @@ class DesignHandlers:
                     # 網頁只看得到每一區的深度上限：房間、每面牆兩層先折進去（對不上方案那幾條照舊用原檔列）。
                     shown = fold_depths(kept, scheme) if kept is not None else DesignSettings(scheme_id=name)
                     return JSONResponse({
-                        "design": shown.model_dump(mode="json"),
+                        "design": shown.model_dump(mode="json"), "version": file_version(self.data_dir / design_relative(name)),
                         "modes": effective_modes(kept, scheme), "mode_words": MODE_WORDS,
                         "problems": [*mismatches(settings, scheme), *(moved_text(*pair) for pair in moved)]
                         if settings is not None else []})
@@ -323,9 +324,13 @@ class DesignHandlers:
                 # 做法存不進去會連方案的改動一起卡住（老闆 12-01）。用到原方案的地方各自講它不在。
                 if settings.original_scheme_id == name:
                     return _error("原方案不能是這一份自己", 400)
+                path = self.data_dir / design_relative(name)
+                # 打開時那一版（If-Match）不是檔案現在的：別的分頁（或挑材料頁的「原本的房間」）先存過，整份蓋回去會洗掉那邊的改動（#1109 r1-3）。
+                if stale(path, request.headers.get("if-match")):
+                    return _error(f"方案「{name}」每一區的做法{STALE_WORDS}", 409)
                 write_design(self.data_dir, settings, scheme)
                 return JSONResponse({"scheme_id": name, "message": "設計設定已儲存",
-                                     "modes": effective_modes(settings, scheme)})
+                                     "modes": effective_modes(settings, scheme), "version": file_version(path)})
         except FileNotFoundError as exc:
             return _error(str(exc), 404)
         except ValidationError as exc:

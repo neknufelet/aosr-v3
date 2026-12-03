@@ -1,6 +1,8 @@
 /* 只收表單並畫伺服器給的座標；圖形運算只做 SVG 縮放。 */
 let scheme;
 let openedId = null;
+// 開著那一份在伺服器上是哪一版（打開、存好時伺服器回的）：存回同一份時帶回去，別的分頁先存過就被擋（#1109 r1-3），不整份蓋掉。
+let openedVersion = null;
 let runId;
 let timer;
 let otherTimer;
@@ -829,14 +831,14 @@ window.autosaveStuck = () => autosaveStuck;
 async function storeScheme(quiet = false) {
   const taken = pressedCopy();
   const document = taken.document;
-  const headers = openedId === null || openedId !== document.scheme_id ? {"If-None-Match": "*"} : {};
+  const headers = openedId === null || openedId !== document.scheme_id ? {"If-None-Match": "*"} : openedVersion ? {"If-Match": openedVersion} : {};
   // 圖面檢查連不上也算沒過（#1265 單元 6 第二趟發現 4）：原因寫進訊息列，一樣回 null。
   let passed;
   try { passed = quiet ? await autosavePlanCheck(taken) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
   if (!passed) return null;
   const saved = await api(`/api/schemes/${encodeURIComponent(document.scheme_id)}`, "PUT", document, headers);
   if (taken.samePage()) {
-    openedId = document.scheme_id;
+    openedId = document.scheme_id; openedVersion = saved.version ?? null;
     // 按下去的存檔（計算、開始挑材料）存好了：「清掉這一面的切法」的復原只到下一個改動之前（#1265 單元 3 審查真錯 3）。
     // 自動存檔不收：清掉之後一秒內就存了，復原那一句要留到下一個改動（復原了再自動存一次就好）。
     if (!quiet) window.forgetClearUndo();
@@ -895,12 +897,12 @@ async function openScheme(name, held = false, quiet = false) {
   }
   // 每一區的做法跟著方案讀（#1105）；材料庫可能在別的分頁改過，一起重讀。三樣都在鎖頁期間讀完，
   // 成功才同步套上：不准在表單已換、做法還沒換的空檔放使用者按「儲存」。
-  let zoneState;
+  let zoneState, version = null;
   if (!await changeInputScheme(async () => {
     // 方案讀得到才讀做法：做法那一頁要拿方案比對分區，方案壞了它也只會回錯，不多打一個注定失敗的請求。
     const opened = await api(`/api/schemes/${encodeURIComponent(name)}`);
     const [design, library] = await Promise.all([fetchZoneDesign(name), fetchZoneLibrary()]);
-    zoneState = {design, library};
+    zoneState = {design, library}; version = opened.version ?? null;
     return opened.scheme;
   }, held)) {
     // 存著的那一份現在檢查不過（或讀不出）：表單維持原樣，原因寫在訊息列（changeInputScheme 剛寫的），也寫在「打開」旁邊。
@@ -920,7 +922,7 @@ async function openScheme(name, held = false, quiet = false) {
   renderWalls();
   // 第 2 段先看前牆（#1265 單元 5c，elevation.js 的 showFrontWall；分不出前後就照舊）。
   window.showFrontWall();
-  openedId = name;
+  openedId = name; openedVersion = version;
   runEdited = false; dirtyField = "";
   autosavedAt = null; autosaveStuck = ""; stuckAt = null;  // 頁底「已自動存好 HH:MM」講的是這一份，不沿用上一份的時間
   $("result-link").hidden = true;
@@ -1070,7 +1072,7 @@ async function storeSchemeAs(name, quiet = false) {
     {...taken.document, scheme_id: name}, {"If-None-Match": "*"});
   if (taken.samePage()) {
     const from = scheme.scheme_id;
-    scheme.scheme_id = name; $("save-id").value = name; openedId = name;
+    scheme.scheme_id = name; $("save-id").value = name; openedId = name; openedVersion = saved.version ?? null;
     window.roomRangeRenamed?.(from, name);  // 01 的房型範圍跟著新名字走
     // 拿鎖存成新名字：舊方案清掉前的區不准復原進新方案（#1265 單元 3 審查真錯 3）。自動存檔存成新的一份（算過的留著比較）
     // 是同一份表單換名字，清掉前的區就是這一份的，復原照留。
@@ -1278,7 +1280,7 @@ async function deleteHeld(name, current) {
     schemeNames = schemeNames.filter(item => item !== name);
     if (current) {
       // 刪掉的那一份沒存的改動跟著丟。
-      openedId = null; runEdited = false; dirtyField = "";
+      openedId = null; openedVersion = null; runEdited = false; dirtyField = "";
       try { await loadSchemeList(); } catch (error) { listProblem = errorText(error); }
       await openAfterDelete(listProblem);
     }
