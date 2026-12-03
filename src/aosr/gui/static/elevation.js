@@ -495,7 +495,8 @@ function mirrorPreview(svg, wall, g, before = null) {
             const shown = repair ? `${data.cause}。${repairWords(wall, box, repair)}` : reason;
             const full = data.source_refused ? `放開後不會切：${shown}` : mirror ? `放開後另一邊不會跟著畫：${shown}` : `放開後，${shown}`;
             position.note = [full, "notice", repair ? `放開後：${shown}` : (data.cause && !mirror ? data.cause : full)];
-          } else if (mirror && mirror.wall !== wall) position.note = [`放開後，${wallNames[mirror.wall]}同一個位置跟著出現`, ""];
+          } else if (position.centred) position.note = null;
+          else if (mirror && mirror.wall !== wall) position.note = [`放開後，${wallNames[mirror.wall]}同一個位置跟著出現`, ""];
           else position.note = ["放開後，另一邊跟著出現", ""];
         } catch (error) {
           if (!live(position)) continue;
@@ -527,10 +528,11 @@ function mirrorPreview(svg, wall, g, before = null) {
       void settledZoneLimits().then(() => { if (live(waiting) && symmetryResult()?.axis) { latest = null; place(box); } });
       return;
     }
-    const checkBox = !selfMirrored(wall, box) && !boxTooSmall(box);
-    const mirror = checkBox ? mirrorBox(wall, box) : null;
+    // 置中（自己對稱）的框沒有鏡像虛線框要畫，可是這一面照樣試切：疊到別框拖著時就講（#1275-8）。
+    const centred = selfMirrored(wall, box), checkBox = !boxTooSmall(box);
+    const mirror = checkBox && !centred ? mirrorBox(wall, box) : null;
     drawMirrorPreview(svg, wall, g, mirror, null);
-    latest = checkBox ? {key, box, mirror, drag: dropDrag} : null;
+    latest = checkBox ? {key, box, mirror, centred, drag: dropDrag} : null;
     if (latest && !checking) void check();
   };
   return place;

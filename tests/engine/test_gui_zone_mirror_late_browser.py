@@ -7,11 +7,13 @@ from pathlib import Path
 
 from playwright.sync_api import Browser, Route, expect
 
+from aosr.gui.zone_edit import CutBox
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import browser as browser
-from tests.engine.test_gui_zone_elevation_browser import _ready_pixel
-from tests.engine.test_gui_zone_mirror_draw_browser import H, W, _room
+from tests.engine.test_gui_zone_elevation_browser import _drag, _ready_pixel
+from tests.engine.test_gui_zone_mirror_draw_browser import H, W, _drawn, _room
 from tests.engine.test_gui_zone_mirror_refused_browser import RIGHT_END, RIGHT_START, _top
+from tests.engine._input_step import in_step
 
 
 def test_a_verdict_that_arrives_mid_drag_still_brings_the_mirror_preview(tmp_path: Path, browser: Browser) -> None:
@@ -39,3 +41,24 @@ def test_a_verdict_that_arrives_mid_drag_still_brings_the_mirror_preview(tmp_pat
         assert len(checks) == 1
         with page.expect_response("**/api/zone-cut"):
             page.mouse.up()
+
+
+def test_a_centred_box_over_another_box_is_refused_while_dragging(tmp_path: Path, browser: Browser) -> None:
+    """第 8 條：牆上已有一塊 2.0～2.9 × 1～2 的框，在空白處畫一塊對稱軸（2.45）正中的 1.75～3.15 × 0～2.5，自己對稱、
+    沒有鏡像要畫，但跟那一塊重疊。拖著時就要問一次預覽、講放開後不會切；修前置中的框整個不問，放開才報重疊。
+    自己對稱不畫鏡像虛線框。"""
+    block = CutBox(id="block", u_m=(2.0, 2.9), v_m=(1.0, 2.0))
+    with _room(tmp_path, browser, (block,)) as page:
+        _top(page)
+        checks: list[str] = []
+        page.on("request", lambda request: checks.append(request.url) if request.url.endswith("/api/zone-mirror-check") else None)
+        notes: list[str] = []
+
+        def during() -> None:
+            expect(in_step(page, "#elevation-note")).to_contain_text("放開後不會切")
+            notes.append(in_step(page, "#elevation-note").inner_text())
+            assert page.locator(".mirror-preview rect").count() == 0
+
+        _drag(page, W, H, (1.75, 0.02), (3.15, 2.5), ok=False, during=during)
+        assert len(checks) >= 1 and "重疊" in notes[0], (checks, notes)
+        assert set(_drawn(page)) == {"block"}
