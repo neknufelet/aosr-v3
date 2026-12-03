@@ -309,10 +309,42 @@ def test_project_needs_one_passing_holdout_check_per_fixed_target() -> None:
     assert [check.target for check in project.fixed_candidate_checks] == ["fixed:" + CARPET, "fixed:" + MEASURED]
     with pytest.raises(ValidationError, match="每一個固定材料都要有一筆"):
         run.GradientProject.model_validate({**base, "allowed_targets": allowed, "fixed_candidate_checks": good[:1]})
+    # 准用好幾片（#1103 r1-1）：一起換一筆、每片單獨換再各一筆；2026-12-03 之前開的只有一起換那一筆，接續照讀。
+    several = {"x0": ["none", "fixed:" + MEASURED], "y0": ["fixed:" + MEASURED]}
+    units = [_check("fixed:" + MEASURED, surfaces=unit) for unit in (["x0", "y0"], ["x0"], ["y0"])]
+    for checks in (units, units[:1]):
+        run.GradientProject.model_validate({**base, "allowed_targets": several, "fixed_candidate_checks": checks})
+    for checks in (units[:2], [units[0], units[2], units[1]], units[1:]):
+        with pytest.raises(ValidationError, match="每一個固定材料都要有一筆"):
+            run.GradientProject.model_validate({**base, "allowed_targets": several, "fixed_candidate_checks": checks})
     with pytest.raises(ValidationError, match="沒過"):
         FixedCandidateCheck.model_validate(_check("fixed:" + CARPET, frequency_db=0.2))
     with pytest.raises(ValidationError, match="沒過"):
         FixedCandidateCheck.model_validate(_check("fixed:" + CARPET, band_db=0.02))
+
+
+def test_project_checks_follow_the_expanded_surfaces_and_tied_pairs() -> None:
+    """審查（#1103 r1-1）：專案記的准用清單照使用者寫的（整面 ``x0``），核對記的是展開後的片（``x0@z1``…），只拿清單的鍵比
+    就連正常開跑都寫不出專案、舊專案也讀不回來；綁定的兩片（#1206）跟第三片都准用時，兩片一起換那一組也要有一筆。"""
+    base = _project().model_dump()
+    target = "fixed:" + MEASURED
+
+    def project(allowed: dict[str, list[str]], units: list[list[str]], ties: list[list[str]] | None = None) -> object:
+        return run.GradientProject.model_validate({**base, "allowed_targets": allowed, "ties": ties or [],
+                                                   "fixed_candidate_checks": [_check(target, surfaces=unit) for unit in units]})
+
+    whole = {"x0": ["none", target]}
+    for units in ([["x0@z1", "x0@z2"], ["x0@z1"], ["x0@z2"]], [["x0@z1", "x0@z2"]], [["x0@z1"]], [["x0"]]):
+        project(whole, units)
+    for units in ([["x0@z1", "y0"]], [["x0@z2", "x0@z1"]], [["y0@z1"]], [["x0@z1", "x0@z2"], ["x0@z1"]]):
+        with pytest.raises(ValidationError, match="每一個固定材料都要有一筆"):
+            project(whole, units)
+    three = {"x0": [target], "y0": [target], "yL": [target]}
+    joint, singles = ["x0", "y0", "yL"], [["x0"], ["y0"], ["yL"]]
+    project(three, [joint, singles[0], singles[1], ["y0", "yL"], singles[2]], ties=[["y0", "yL"]])
+    project(three, [joint, *singles])
+    with pytest.raises(ValidationError, match="每一個固定材料都要有一筆"):
+        project(three, [joint, *singles], ties=[["y0", "yL"]])
 
 
 @dataclasses.dataclass(frozen=True)
@@ -338,7 +370,7 @@ def test_holdout_gate_judges_each_ruler_on_its_own(monkeypatch: pytest.MonkeyPat
                              full_pressure=np.ones((1, 1, 1, 1), dtype=complex),
                              reduced_pressure=np.full((1, 1, 1, 1), 10.0 ** (frequency_db / 20.0), dtype=complex))
     monkeypatch.setattr(fem_reduced_check, "validate_reduced", lambda *args, **kwargs: report)
-    monkeypatch.setattr(fixed_candidates, "candidate_designs", lambda designs, *args: designs)
+    monkeypatch.setattr(fixed_candidates, "candidate_designs", lambda designs, *args, **kwargs: designs)
     monkeypatch.setattr(fixed_candidates, "design_impedances", lambda *args, **kwargs: {"x0": (1.0 + 0.0j,)})
     model = cast("ReducedModel", SimpleNamespace(frequencies_hz=(50.0,), source_names=("s",), receiver_names=("front",)))
     operators = cast("FullOperators", _FakeOperators(sources={"s": 0}, receivers={"front": 0}))

@@ -21,7 +21,7 @@ from aosr.config.surrogate_training import SurrogateTrainingSettings, load_surro
 from aosr.gradient import run
 from aosr.gradient.boundary import scheme_patch_keys
 from aosr.gradient.surrogate_coverage import coverage_for, fixed_targets
-from aosr.gradient.surrogate_training import TrainingSets, original_walls
+from aosr.gradient.surrogate_training import MaterialSet, TrainingSets, original_walls
 from aosr.materials import library
 from aosr.materials.search_library import SearchMaterials, fixed_candidates, with_user_materials
 from aosr.materials.construction_models import MountedOnWall
@@ -317,3 +317,30 @@ def test_measured_fixed_candidates_are_placed_and_recorded_for_training() -> Non
     coverage = coverage_for(materials, fixed)
     assert coverage is not None and coverage.fixed == (fixed[0].coverage(),) and fixed[0].material["kind"] == "measured_impedance"
     assert sets.document(training, holdout, coverage)["coverage"] == coverage.model_dump(mode="json")
+
+
+def test_extension_for_a_single_surface_unit_places_the_fixed_material_only_there() -> None:
+    """審查（#1103 r1-1）：建替身補訓練照目標補、永遠把固定材料放在准用它的每一片；單獨換一片那一組沒過時，訓練裡沒有
+    「只有那一片放它」的組，補到上限也補不到。給了 ``only`` 只放那幾片（准用它的其他片跟搜尋的片一樣換）；一起換那一組
+    （``only`` 等於准用的片）跟不給逐位相同。"""
+    base_sets, _ = _user_sets()
+    first, second = base_sets.names[1], base_sets.names[2]
+    fixed = fixed_targets({first: ("glass_wool_48k", "fixed:panel_fixed"), second: ("glass_wool_48k", "fixed:panel_fixed")},
+                          fixed_candidates(["fixed:panel_fixed"], run.presets_table(), (_fixed(),)))
+    sets = TrainingSets(base_sets.saved, SEARCH, SAMPLING, air=base_sets.air, ranges=base_sets.ranges,
+                        frequencies_hz=base_sets.axis, fixed=fixed)
+    (item,) = fixed
+    search = tuple(sets.names)
+
+    def placed(material_sets: list[MaterialSet]) -> set[tuple[str, ...]]:
+        return {tuple(name for name, face in zip(sets.names, found.faces, strict=True) if face.kind == "fixed")
+                for found in material_sets}
+
+    together = sets.extension_sets(item, search=search, mount="on_wall", batch=1)
+    assert placed(together) == {item.surfaces}
+    assert repr(sets.extension_sets(item, search=search, mount="on_wall", batch=1, only=item.surfaces)) == repr(together)
+    alone = sets.extension_sets(item, search=search, mount="on_wall", batch=1, only=(second,))
+    assert placed(alone) == {(second,)} and len(alone) == len(together)
+    assert all("只放" in found.label for found in alone)
+    with pytest.raises(ValueError, match="補訓練面片不在"):
+        sets.extension_sets(item, search=search, mount="on_wall", batch=1, only=(sets.names[0],))

@@ -130,6 +130,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--mount", choices=MOUNTS, default=MOUNT_RIGID, help="開跑的裝法（跟開跑的 --mount 同一個預設）")
     parser.add_argument("--fixed-surface", action="append", default=[], metavar="面=材料id",
                         help="開跑的固定面（跟開跑的 --fixed-surface 同一個寫法，可重複）")
+    parser.add_argument("--tie", action="append", default=[], metavar="片=片",
+                        help="開跑的綁定兩片（跟開跑的 --tie 同一個寫法，可重複）：固定材料准用三片以上時兩片一起換再核一組")
     parser.add_argument("--max-depth", action="append", default=[], metavar="面=公尺",
                         help="開跑的深度上限（跟開跑的 --max-depth 同一個寫法，可重複）")
     parser.add_argument("--replace", type=Path, default=None,
@@ -262,6 +264,7 @@ class _Start:
     allowed: dict[str, tuple[str, ...]]
     table: tuple[PresetMaterial, ...]
     code_identity: str
+    ties: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
@@ -305,6 +308,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     )
     from aosr.gradient.run import presets_table
     from aosr.gradient.surrogate_coverage import fixed_targets
+    from aosr.gradient.ties import parse_ties
     from aosr.materials.search_library import fixed_candidates, user_fixed_entries, with_user_materials
     from aosr.reporting.scheme import load_scheme
 
@@ -339,7 +343,8 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
         start = _Start(presets=args.presets, mount=args.mount, fixed_surfaces=parse_fixed_surfaces(args.fixed_surface),
                        max_depths=parse_max_depths(args.max_depth), allowed=parse_allowed_targets(args.allowed),
                        table=(*materials.presets, *candidates),
-                       code_identity=code_identity if code_identity is not None else check_code_identity())
+                       code_identity=code_identity if code_identity is not None else check_code_identity(),
+                       ties=parse_ties(args.tie))
     progress = _Progress(work / PROGRESS_FILE, SurrogateProgress(
         phase="preparing", started_at=started, phase_started_at=started, updated_at=started, workers=workers,
         dense_threads=args.dense_threads, patches=len(scheme_patch_keys(scheme)),
@@ -429,7 +434,7 @@ def _configurations(job: _Run, axis: Sequence[float], capabilities: CapabilityTa
     frozen = expanded_fixed_surfaces(start.fixed_surfaces, names) if start.fixed_surfaces else {}
     configurations = candidate_configurations(designs, expanded, start.table, axis,
                                               density_kg_m3=scheme.scene.density_kg_m3,
-                                              sound_speed_m_s=scheme.scene.sound_speed_m_s)
+                                              sound_speed_m_s=scheme.scene.sound_speed_m_s, ties=start.ties)
     return configurations, tuple(name for name in names if name not in frozen), expanded
 
 
@@ -473,11 +478,12 @@ def _record_check(job: _Run, check: int, model: ReducedModel, verdicts: Mapping[
         return value if math.isfinite(value) else None
 
     try:
-        rows = [FixedCheckRound(check=check, full_solves=model.ledger.full_solves, rank=model.ledger.rank, target=target,
+        rows = [FixedCheckRound(check=check, full_solves=model.ledger.full_solves, rank=model.ledger.rank, target=verdict.target,
+                                only=verdict.surfaces if verdict.alone else None,
                                 frequency_db=finite(verdict.frequency_db), band_db=finite(verdict.band_db),
                                 worst_hz=None if verdict.passed or not math.isfinite(verdict.worst_hz) else verdict.worst_hz,
                                 passed=verdict.passed, seconds=max(0.0, verdict.seconds))
-                for target, verdict in sorted(verdicts.items())]
+                for _, verdict in sorted(verdicts.items())]
         with (job.work / FIXED_ROUNDS_FILE).open("a", encoding="utf-8") as stream:
             for row in rows:
                 stream.write(row.model_dump_json() + "\n")
@@ -502,25 +508,26 @@ def _fixed_checked(job: _Run, builder: ReducedModelBuilder, model: ReducedModel,
     axis = prepared.axis
     total = len(prepared.configurations) * len(axis)
     job.progress.phase("fixed_checking", validation_done=0, validation_total=total)
+    ties = job.start.ties if job.start is not None else ()
     verdicts = judge_candidates(model, prepared.operators, prepared.configurations, prepared.expanded, workers=job.workers,
-                                progress=job.progress.validation)
+                                progress=job.progress.validation, ties=ties)
     job.progress.validation(total, total)
     checks = 1
     _record_check(job, checks, model, verdicts)
     added: list[MaterialSet] = []
     batch, stalled, continuing = 0, False, False
     assert job.start is not None
-    while (failing := {target for target, verdict in verdicts.items() if not verdict.passed}) \
+    while (failing := sorted({(verdict.target, verdict.surfaces) for verdict in verdicts.values() if not verdict.passed})) \
             and builder.full_solves < job.settings.max_full_solves:
         fresh: list[tuple[MaterialSet, FrequencyBoundaryImpedances]] = []
         if not continuing:
             if batch >= MAX_EXTENSION_BATCHES:
                 break
-            for item in job.fixed:
-                if item.target not in failing:
-                    continue
-                for material_set in prepared.sets.extension_sets(item, search=prepared.search, mount=job.start.mount,
-                                                                 batch=batch):
+            # 照沒過的那一組補（#1103 r1-1）：單獨換一片沒過，就補只有那一片放固定材料的組，不是准用的片全放。
+            by_target = {item.target: item for item in job.fixed}
+            for target, unit in failing:
+                for material_set in prepared.sets.extension_sets(by_target[target], search=prepared.search,
+                                                                 mount=job.start.mount, batch=batch, only=unit):
                     impedances = prepared.sets.impedances(material_set)
                     if not any(same_configuration(impedances, held) for held in prepared.configurations.values()):
                         fresh.append((material_set, impedances))
@@ -540,7 +547,7 @@ def _fixed_checked(job: _Run, builder: ReducedModelBuilder, model: ReducedModel,
             continue
         job.progress.phase("fixed_checking", validation_done=0, validation_total=total)
         verdicts = judge_candidates(model, prepared.operators, prepared.configurations, prepared.expanded,
-                                    workers=job.workers, previous=verdicts, progress=job.progress.validation)
+                                    workers=job.workers, previous=verdicts, progress=job.progress.validation, ties=ties)
         checks += 1
         _record_check(job, checks, model, verdicts)
         continuing = builder.stop_reason == STOP_ROUND_LIMIT
@@ -622,13 +629,14 @@ def _fixed_record(job: _Run, npz: Path, verdicts: Mapping[str, CandidateVerdict]
         configuration_sha256=configuration_sha256(configuration), configuration=configuration,
         manifest_sha256=manifest_digest(manifest_path(npz)), frequencies_hz=axis_hex(frequencies_hz),
         operators_digest=operators_digest(prepared.operators), code_identity=start.code_identity,
-        checks=tuple(FixedCheckRow(target=target, material_sha256=materials[target], frequency_db=verdict.frequency_db,
-                                   band_db=verdict.band_db, frequency_ruler=frequency_ruler, band_ruler=band_ruler,
+        checks=tuple(FixedCheckRow(target=verdict.target, material_sha256=materials[verdict.target],
+                                   frequency_db=verdict.frequency_db, band_db=verdict.band_db,
+                                   frequency_ruler=frequency_ruler, band_ruler=band_ruler,
                                    passed=verdict.passed, surfaces=verdict.surfaces,
-                                   material_digest=candidate_material_digest(target, start.table),
+                                   material_digest=candidate_material_digest(verdict.target, start.table),
                                    full_solves=verdict.report.full_solves,
-                                   impedances_sha256=impedances_sha256(prepared.configurations[target]))
-                     for target, verdict in sorted(verdicts.items())))
+                                   impedances_sha256=impedances_sha256(prepared.configurations[key]))
+                     for key, verdict in sorted(verdicts.items())))
     if check_code_identity() != start.code_identity:
         sys.stderr.write("注意：建替身途中算核對的程式或環境換過（例如主線拉了新提交），固定材料核對紀錄寫成舊格式："
                          "網頁預覽照舊，開跑那一道會照舊重核、不沿用這次的數字\n")
