@@ -67,3 +67,20 @@ def test_six_number_impedance_written_as_text_is_read_like_the_saved_scheme(tmp_
     number, text = replies
     assert number["red"] == 0, number
     assert text == number
+
+
+def test_too_deep_sentence_never_shows_the_depth_and_the_cap_as_the_same_number(tmp_path: Path) -> None:
+    """抓顯示位數不足（補審 #1285 第 8 條）：已存總深 1.000002 公尺、上限 1 公尺，判決是超過，句子卻寫「總深 1 公尺，
+    超過深度上限 1 公尺」。兩個數字照 ``:g`` 寫出來一樣時，總深要多寫幾位，看得出差多少。"""
+    layers = [{"kind": "air", "thickness_m": 0.5}, {"kind": "air", "thickness_m": 0.500002}]
+    design = {"scheme_id": "room109", "zones": {"x0": {"z1": {"mode": "fixed", "max_depth_m": 1.0, "picked_entry": "gone_panel"}}}}
+    bare = _with_z1({"kind": "assembly", "layers": layers, "backing": "rigid"})
+    mounted = _cut(None)
+    z1 = next(zone for zone in _zones(mounted)["x0"] if zone["id"] == "z1")
+    z1["material"] = {"kind": "mounted_on_wall", "layers": layers, "wall": z1["material"]}
+    plain = {"scheme_id": "room109", "zones": {"x0": {"z1": {"mode": "fixed", "max_depth_m": 1.0}}}}
+    for document, settings in ((bare, design), (mounted, plain)):
+        page = _limits(tmp_path, document, settings, construction("rigid", id="other_panel"))
+        red = [line for line in _lines(page, "x0", "z1") if line["level"] == "red"]
+        assert [line["code"] for line in red] == ["depth_over"], page
+        assert "總深 1.000002 公尺" in red[0]["text"] and "上限 1 公尺" in red[0]["text"], red[0]["text"]
