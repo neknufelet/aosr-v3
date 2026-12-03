@@ -150,6 +150,7 @@ def test_command_line_start_refuses_a_surrogate_trained_on_other_original_walls(
     from aosr.config.material_gradient import load_material_gradient_settings
     from aosr.config.paths import config_path
     from aosr.gradient import cli, run
+    from aosr.gradient.material_gradient import SurfaceDesign
     from aosr.gradient.surrogate_files import MODEL_FILE, TRAINING_FILE
     from aosr.materials.search_library import with_user_materials
     from aosr.physics.fem_reduced import ReducedModel
@@ -158,11 +159,11 @@ def test_command_line_start_refuses_a_surrogate_trained_on_other_original_walls(
     _trained(tmp_path, base).rename(tmp_path / TRAINING_FILE)
     materials = with_user_materials(load_material_gradient_settings(config_path("material_gradient.toml")),
                                     run.presets_table(), ())
-    designs = tuple(SimpleNamespace(surface_id=name) for name in _originals(base))
+    designs = cast(tuple[SurfaceDesign, ...], tuple(SimpleNamespace(surface_id=name) for name in _originals(base)))
     model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
 
     def check(case: Scheme, fixed: dict[str, str] | None = None) -> None:
-        cli._check_start_materials(materials, model, case, tmp_path / MODEL_FILE, {}, designs,  # type: ignore[arg-type]
+        cli._check_start_materials(materials, model, case, tmp_path / MODEL_FILE, {}, designs,
                                    fixed or {}, CAPABILITIES, DIRECTIVITY)
 
     check(base)
