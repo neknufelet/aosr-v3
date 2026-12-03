@@ -290,7 +290,7 @@ class GuiHandlers:
                                        settings.engine_commit, capabilities_path, save_views=True)
         # 兩區共用同一把鎖：讀清單、查狀態與搬動互斥，封存區只讀自己的計算紀錄。
         self.archive_jobs._lock = self.jobs._lock
-        self.scheme_archive = SchemeArchive(self.jobs)
+        self.scheme_archive = SchemeArchive(self.jobs, searching=lambda name: self.search_jobs.live(name))
         self.archive_delete = ArchiveDelete(self.scheme_archive)
         modal_runner = settings.modal_runner or (sys.executable, "-m", "aosr.reporting.scheme_cli", "modal")
         self.modal_jobs = ModalJobs(self.data_dir, modal_runner, settings.engine_commit, capabilities_path)
@@ -647,8 +647,8 @@ class GuiHandlers:
         _scheme_path(self.data_dir, name)
         with self.jobs._lock:
             package = self.scheme_archive.archive(name, [])
-            return {**package.summary(),
-                    "message": f"已刪掉方案「{name}」與 {len(package.result_ids)} 筆結果；在「救回刪掉的」可以救回"}
+        note = self.search_jobs.retire(name, package.package_id)  # 舊搜尋跟著記上封存包（逐塊審主線第一步 #5）
+        return {**package.summary(), "message": f"已刪掉方案「{name}」與 {len(package.result_ids)} 筆結果；在「救回刪掉的」可以救回{note}"}
 
     async def archive_preview(self, request: Request) -> Response:
         try:
@@ -668,8 +668,8 @@ class GuiHandlers:
     async def restore_package(self, request: Request) -> Response:
         try:
             package = self.scheme_archive.restore(request.path_params["package_id"])
-            return JSONResponse({**package.summary(),
-                                 "message": f"已救回方案「{package.scheme_id}」與 {len(package.result_ids)} 筆結果"})
+            note = self.search_jobs.revive(package.package_id)
+            return JSONResponse({**package.summary(), "message": f"已救回方案「{package.scheme_id}」與 {len(package.result_ids)} 筆結果{note}"})
         except (ValueError, OSError) as exc:
             return self._move_error(exc)
 
