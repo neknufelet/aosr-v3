@@ -108,7 +108,7 @@ def test_using_a_placement_waits_for_the_right_column_edit_still_saving(browser:
 
 def test_an_edit_made_while_the_placement_is_being_written_back_is_refused(browser: Browser, tmp_path: Path) -> None:
     """包一複查 L-b：沒有排著的改動，按「用第 1 組，下一步」；寫回那一段讀方案（扣住、內容是伺服器那一刻的舊版）時改離前牆——
-    右欄這一下不收、講原因、格子填回；放行後只送出寫回那一筆，方案是候選座標，不被那一筆改動蓋掉、也不默默吃掉它。"""
+    右欄這一下不收、講原因、格子填回、一筆都不送；放行後方案是候選座標，不被那一筆改動蓋掉、也不默默吃掉它。"""
     data_dir = _data(tmp_path)
     placed = _placed(data_dir, 0.1)
     replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]}, "/api/search-jobs/j1/placements": _rows(),
@@ -142,9 +142,10 @@ def test_an_edit_made_while_the_placement_is_being_written_back_is_refused(brows
         expect(page.locator("#now-message")).to_have_text("正在把選的那一組寫回方案，這一下沒收")
         expect(page.locator("#now-front")).to_have_value("1")
         assert page.evaluate("() => window.pendingSaves()") is None, "寫回那一段，右欄還是把改動排進去了"
+        # 進 03 之後那一頁可能自己也存檔，送出幾筆只在這裡數：放行之前，那一下改動一筆都不准送出。
+        assert puts == [], f"寫回那一段，右欄的改動還是送出了整份存檔：{puts}"
         reading.fulfill(response=answers[0])
         page.wait_for_url(lambda address: "step=03" in address)
-        assert [put.removeprefix(url) for put in puts] == [f"/api/schemes/{NAME}"], f"寫回以外還送出了別的整份存檔：{puts}"
         stored = json.loads(_scheme(data_dir).read_text(encoding="utf-8"))
         assert stored["speakers"] == placed["speakers"]
         assert watched.page_errors == []

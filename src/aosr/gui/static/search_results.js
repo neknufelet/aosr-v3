@@ -281,6 +281,8 @@ async function use(event) {
   } catch (error) { note(`寫不回方案：${error.message}`); } finally { if (!leaving) applying = false; }
 }
 window.searchApplying = () => applying;
+// 進了 03 又按上一頁、瀏覽器把這一頁從快取原樣還回來：寫回那一段早就結束，右欄照常收改動，不准一直拒收。
+window.addEventListener("pageshow", (event) => { if (event.persisted) applying = false; });
 
 async function stop() {
   if (!job) return;
