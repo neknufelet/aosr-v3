@@ -22,6 +22,7 @@ from aosr.materials.construction_models import (
     AirLayer, Assembly, BoardLayer, ConstantImpedance, Layer, MeasuredImpedance, MountedOnWall, PorousLayer,
     SurfaceMaterial)
 from aosr.materials.library import ConstructionEntry, LibraryEntry, OptimizableEntry, fixed_surface
+from aosr.materials.scattering import MaterialScattering
 
 COMPOSED_NOTE = "（依參數組名）"
 MOUNTED_NOTE = "貼在原牆上"
@@ -126,6 +127,17 @@ def material_name(material: SurfaceMaterial, library: Sequence[LibraryEntry]) ->
         return MaterialName(f"{kind_word(material.kind)}（{points[0].frequency_hz:g}–{points[-1].frequency_hz:g} Hz，"
                             f"{len(points)} 列）")
     return layers_name(material.layers, library)
+
+
+def scattered_material_name(material: SurfaceMaterial, scattering: MaterialScattering | None,
+                            library: Sequence[LibraryEntry]) -> MaterialName:
+    """施工清單一行的名字：材料逐位相同、散射也相同的那一筆；對不到照 :func:`material_name`。
+    只比材料時，阻抗相同、散射不同的兩種會取到同一個名字（Astra 審第二步第 3 組 2-16）。"""
+    if not isinstance(material, MountedOnWall):
+        for entry in library:
+            if entry.scattering == scattering and fixed_surface(entry) == material:
+                return MaterialName(entry.label)
+    return material_name(material, library)
 
 
 def zone_material_words(material: SurfaceMaterial, library: Sequence[LibraryEntry]) -> str:

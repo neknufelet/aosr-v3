@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict
 
-from aosr.gui.material_names import material_name
+from aosr.gui.material_names import scattered_material_name
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_result import Baseline, BaselineZone
 from aosr.materials.construction_models import (
@@ -94,12 +94,15 @@ def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntr
         return None
     # 名字一樣、做法不一樣（例如孔徑開孔率相同、厚度不同的圓孔板）不准併成一行：總深只照第一塊、面積全掛在它底下
     # （Astra 補審第十批 #1120 r2-N1）。一行＝同一個名字而且同一份做法。
-    groups: dict[tuple[str, str], list[BaselineZone]] = {}
+    # 散射不同也不併：阻抗相同、散射不同的兩種材料是兩種東西，面積不准全算到第一種（Astra 審第二步第 3 組 2-16）。
+    groups: dict[tuple[str, str, str], list[BaselineZone]] = {}
     for zone in changed:
-        groups.setdefault((material_name(zone.design, library).text, _method_key(zone.design)), []).append(zone)
+        scattering = "" if zone.design_scattering is None else zone.design_scattering.model_dump_json()
+        name = scattered_material_name(zone.design, zone.design_scattering, library).text
+        groups.setdefault((name, _method_key(zone.design), scattering), []).append(zone)
     names = wall_words(scheme)
 
-    def order(item: tuple[tuple[str, str], list[BaselineZone]]) -> tuple[float, str, str]:
+    def order(item: tuple[tuple[str, str, str], list[BaselineZone]]) -> tuple[float, str, str, str]:
         depth = depth_m(item[1][0].design)
         return (-(depth if depth is not None else -1.0), *item[0])
 
