@@ -232,6 +232,16 @@ function draftDocument() {
   return entry;
 }
 
+// 使用者可最佳化材料帶著內建才有的構造預設對應（#1468 N-03：修前存得進去的舊筆，伺服器現在拒收、開跑整份擋）：存回前丟掉
+// 這兩格，存好這一筆就修好了，不用手動改檔。只咬這種筆：兩格空的（[]、null）或沒寫、別的種類原樣送，逐位元組不變；
+// 內建與成品唯讀，走不到存檔。
+function withoutPresetLinks(document) {
+  const linked = document.kind === "optimizable" && (document.preset_members?.length > 0 || document.template_preset != null);
+  if (!linked) return document;
+  const {preset_members, template_preset, ...kept} = document;
+  return kept;
+}
+
 // 總深超過合計最深：照後端 aosr.config.material_gradient.exceeds_depth_cap 同一條比法（#1257-d／#1202-1）——
 // 各層照寫下來相加，剛好等於上限時可能多一格浮點尾數（0.05＋0.0015 得 0.051500000000000004），只放過上限往上的下一個浮點數，不另加容差。
 // 呼叫前已確認 cap 不是負數：0 與正數的位元加一就是往上的下一個浮點數（後端的 nextafter）。

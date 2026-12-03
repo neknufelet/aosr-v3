@@ -666,7 +666,8 @@ async function saveConstruction() {
     if (typing) throw new Error(typing);
     const recovered = await recoverCreate();
     const unchanged = unchangedOptimizable();
-    const document = unchanged ? structuredClone(openedEntry) : draftDocument();
+    // 沒改動原樣送與改過組草稿兩條路都過 withoutPresetLinks：只有帶構造預設對應的舊筆會變（#1468 N-03）。
+    const document = withoutPresetLinks(unchanged ? structuredClone(openedEntry) : draftDocument());
     if (!unchanged) {
       const problem = (draft.layers.length ? "" : "至少要加一層材料") || missingLayerField() || tuningProblem(document) ||
         scatteringProblem(document);

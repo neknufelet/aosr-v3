@@ -69,11 +69,12 @@ def _reopen(page: Page, name: str) -> None:
 
 
 def _save(page: Page, *, design: bool = False) -> None:
-    """按「儲存」，等方案（要的話連設計設定）的 PUT 回來。"""
-    path = f"/api/designs/{ROOM}" if design else f"/api/schemes/{ROOM}"
-    with page.expect_response(lambda r: r.url.endswith(path) and r.request.method == "PUT") as saved:
+    """按「儲存」，等存檔那一個 PUT 回來；``design``：這一次要帶每一區的做法（#1468 起跟方案一起送，在本文的 zone_design 那一格）。"""
+    with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{ROOM}") and r.request.method == "PUT") as saved:
         press_save(page)
     assert saved.value.ok, saved.value.text()
+    if design:
+        assert "zone_design" in cast(dict[str, object], saved.value.request.post_data_json)
     page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
 
 
