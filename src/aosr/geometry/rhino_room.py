@@ -57,7 +57,8 @@ def _sub(first: Vec3, second: Vec3) -> Vec3:
     return (first[0] - second[0], first[1] - second[1], first[2] - second[2])
 
 
-def mesh_triangles(mesh: rhino3dm.Mesh, layer: str, coplanar_angle_deg: float) -> tuple[LayerTriangle, ...]:
+def mesh_triangles(mesh: rhino3dm.Mesh, layer: str, coplanar_angle_deg: float, *,
+                   object_label: str | None = None) -> tuple[LayerTriangle, ...]:
     """網格的每個面拆成三角形，頂點順序保留法線方向。
 
     四邊形照 0-1-2、0-2-3 拆；這樣拆出來的兩塊不在同一個平面（凹在頂點 1 或 3 時一正一反、前三點共線時一塊
@@ -70,6 +71,7 @@ def mesh_triangles(mesh: rhino3dm.Mesh, layer: str, coplanar_angle_deg: float) -
     兩條對角線拆出來都不在同一個平面（不共平面的屋頂）就說不清哪一條才是那個面，照舊沿 0–2 拆——換邊會把整個
     屋頂的形狀換掉（審查第二輪第 1 條：體積 5.5 變 8.0 m³）。只有 0–2 那一折超過界線、1–3 那一折在界線內的微翹
     四邊形會換邊：匯入檢查本來就把它當一個平面，換邊拆出來的才是那個平面。
+    兩種拆法的法線都在共平面夾角內朝相反方向時，這個四邊形自交，拒絕匯入。
     """
     cos_limit = math.cos(math.radians(coplanar_angle_deg))
     # 用雙精度取點：``Vertices[i]`` 回的是單精度，離原點遠時會差到焊點距離的量級。
@@ -81,11 +83,16 @@ def mesh_triangles(mesh: rhino3dm.Mesh, layer: str, coplanar_angle_deg: float) -
             triangles.append(LayerTriangle(layer, points[a], points[b], points[c]))
             continue
         pa, pb, pc, pd = points[a], points[b], points[c], points[d]
-        if (not _same_plane(_normal(pa, pb, pc), _normal(pa, pc, pd), cos_limit)
-                and _same_plane(_normal(pa, pb, pd), _normal(pb, pc, pd), cos_limit)):
-            triangles.extend((LayerTriangle(layer, pa, pb, pd), LayerTriangle(layer, pb, pc, pd)))
-        else:
-            triangles.extend((LayerTriangle(layer, pa, pb, pc), LayerTriangle(layer, pa, pc, pd)))
+        ac = (_normal(pa, pb, pc), _normal(pa, pc, pd))
+        if not _same_plane(*ac, cos_limit):
+            bd = (_normal(pa, pb, pd), _normal(pb, pc, pd))
+            if _same_plane(*bd, cos_limit):
+                triangles.extend((LayerTriangle(layer, pa, pb, pd), LayerTriangle(layer, pb, pc, pd)))
+                continue
+            if (_same_plane(ac[0], _normal(pa, pd, pc), cos_limit)
+                    and _same_plane(bd[0], _normal(pb, pd, pc), cos_limit)):
+                raise RhinoRoomError(f"物件「{object_label or layer}」的四邊形自交")
+        triangles.extend((LayerTriangle(layer, pa, pb, pc), LayerTriangle(layer, pa, pc, pd)))
     return tuple(triangles)
 
 
@@ -148,10 +155,13 @@ def read_rhino_room(path: Path, max_file_bytes: int, coplanar_angle_deg: float) 
             elif len(geometry.Faces) == 0:
                 # 零面的網格也能存進 .3dm；拆成三角形前先記下物件，外殼或造型才不會靜靜消失。
                 unreadable.append(f"{_object_label(obj, full_path)}（這個網格沒有面，請在 Rhino 補上網格面）")
-            elif top == SHELL_LAYER:
-                shell.extend(mesh_triangles(geometry, material, coplanar_angle_deg))
             else:
-                solids.append(Solid(_object_label(obj, full_path), mesh_triangles(geometry, material, coplanar_angle_deg)))
+                label = _object_label(obj, full_path)
+                triangles = mesh_triangles(geometry, material, coplanar_angle_deg, object_label=label)
+                if top == SHELL_LAYER:
+                    shell.extend(triangles)
+                else:
+                    solids.append(Solid(label, triangles))
         elif top in (SPEAKER_LAYER, SEAT_LAYER) and isinstance(geometry, rhino3dm.InstanceReference):
             kinds = SPEAKER_KINDS if top == SPEAKER_LAYER else SEAT_KINDS
             found = _placement(model, geometry, kinds)

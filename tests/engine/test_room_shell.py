@@ -529,6 +529,21 @@ def test_concave_quad_splits_along_the_inside_diagonal(settings: RoomShellImport
     assert [t.c for t in square] == [(1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
 
 
+def test_reader_refuses_self_intersecting_quad(settings: RoomShellImportSettings, tmp_path: Path) -> None:
+    model = rhino3dm.File3dm.Read(str(TEST_ROOM))
+    assert model is not None
+    attrs = rhino3dm.ObjectAttributes()
+    attrs.LayerIndex, attrs.Name = _layer_index(model, "ROOM::Wall_乳膠漆"), "bow-tie"
+    mesh = _quad_mesh(((0.0, 0.0, 0.0), (1.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
+    objects = model.Objects
+    assert hasattr(objects, "AddMesh")
+    objects.AddMesh(mesh, attrs)
+    edited = tmp_path / "bow-tie.3dm"
+    assert model.Write(str(edited), 8)
+    with pytest.raises(RhinoRoomError, match="bow-tie.*四邊形自交"):
+        read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+
+
 def test_review_concave_prism_counts_its_true_area(settings: RoomShellImportSettings) -> None:
     """審查的原案：底面 (1,1)(2,1.5)(3,1)(1,3)（凹在頂點 1）、高 0.5 m 的柱體，全用四邊形網格。
     手算：上下各 1.5 m²、側面周長 7.0645 × 0.5，合計 6.53225 m²（修前 8.53225）。"""
