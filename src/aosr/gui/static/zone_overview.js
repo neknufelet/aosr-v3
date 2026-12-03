@@ -35,6 +35,15 @@ let pairing = null;             // 最近一次整理好的左右對稱配對（
 let symmetryDetail = false;     // 「配對細節」開著（重畫後照樣開著）
 const openDetails = new Set();  // 哪幾個摺疊開著（重畫後照樣開著）
 const curves = new Map();       // 材料代號 → 吸音曲線的回覆（還在算是 "loading"）
+// 材料代號 → 快取裡那一份曲線是照哪一份材料內容算的（curveContent）：同一個代號在材料頁改了構造、背後，重讀材料庫之後
+// 內容不同，快取裡那一份就不算數、重算（#1468 分區 P3 #1247-a、#1216-d：修前只認代號，一直畫舊曲線、舊警示）。
+const curveVersions = new Map();
+// 一筆材料送去畫曲線的那一份內容寫成字串：代號一樣、內容不一樣，字串就不一樣。
+function curveContent(entry) { return JSON.stringify(entry.curve_entry ?? entry); }
+// 快取裡這一筆的曲線：照現在這一份內容算的才回，沒算過或內容換過回 undefined（呼叫的人當沒算過）。
+function cachedCurve(entry) { return curveVersions.get(entry.id) === curveContent(entry) ? curves.get(entry.id) : undefined; }
+// 開始算一筆：先記下照哪一份內容算，回覆回來時比（loadCurve），等的時候內容換過、新的一次已經出去的舊回覆不寫進快取。
+function startCurve(entry) { curveVersions.set(entry.id, curveContent(entry)); return loadCurve(entry); }
 
 function svg(tag, attributes = {}, text) {
   const element = document.createElementNS(SVG_NS, tag);
@@ -1299,6 +1308,7 @@ async function loadCurve(entry) {
     const {response, data} = await reply(fetch("/api/material-curve", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(document_)}));
     result = response.ok ? data : {status: "failed", message: `畫不出曲線：${data.error ?? response.status}`};
   } catch (error) { result = {status: "failed", message: `畫不出曲線：${errorText(error)}`}; }
+  if (curveVersions.get(entry.id) !== curveContent(entry)) return;  // 晚到的舊回覆：這一筆已經照新內容重算，不蓋掉
   curves.set(entry.id, result);
   if (overviewOpen && draft?.mode === "fixed" && draft.materialId === entry.id) renderZoneOverview();
   for (const plot of document.querySelectorAll("[data-detail-curve]")) {
@@ -1309,8 +1319,8 @@ async function loadCurve(entry) {
   }
 }
 function curveBlock(entry, scope = "zone-panel") {
-  const state = curves.get(entry.id);
-  if (!state) { loadCurve(entry); return [el("div", "zv-cap", "計算吸音曲線中…")]; }
+  const state = cachedCurve(entry);
+  if (!state) { startCurve(entry); return [el("div", "zv-cap", "計算吸音曲線中…")]; }
   if (state === "loading") return [el("div", "zv-cap", "計算吸音曲線中…")];
   if (state.status !== "drawn") return [el("div", "zv-cap", state.message ?? "這一筆畫不出吸音曲線")];
   const width = 304, height = 82, left = 30, bottom = 20, top = 6, low = 20, high = 8000;
@@ -1788,7 +1798,7 @@ function materialRow({entry, name, description, role, state, id, activate}) {
   const chart = svg("svg", {class: "zv-spark", viewBox: "0 0 72 26", "aria-hidden": true});
   if (entry) {
     chart.dataset.curve = entry.id;
-    renderSpark(chart, curves.get(entry.id));
+    renderSpark(chart, cachedCurve(entry));
   }
   if (role === "radio") row.append(mark, entry ? candidateCutaway(entry) : el("span"), text, chart);
   else {
@@ -1818,8 +1828,8 @@ async function drawVisibleSparks() {
       visibleCurves.unobserve(chart);
       const entry = libraryEntry(chart.dataset.curve);
       if (!entry) continue;
-      if (curves.has(entry.id)) renderSpark(chart, curves.get(entry.id));
-      else await loadCurve(entry);
+      if (cachedCurve(entry) !== undefined) renderSpark(chart, cachedCurve(entry));
+      else await startCurve(entry);
     }
   } finally { drawingSpark = false; }
 }
