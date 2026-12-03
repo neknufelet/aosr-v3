@@ -152,7 +152,16 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   // 移動、放開、取消收在整個視窗：按下後很快甩出圖外（還沒捕捉指標）也收得到放開，不會卡在拖到一半（Astra 審 #1498 第 10 條）。
   window.addEventListener("pointermove", event => {
-    if (!drag || event.pointerId !== drag.pointer || frame?.wall !== drag.wall) return;
+    if (!drag || event.pointerId !== drag.pointer) return;
+    if (event.pointerType === "mouse" && event.buttons === 0) {
+      // 放開那一下落在視窗外收不到（按下不到 3 px 就甩出去放開）：滑鼠已經空手，當成手勢取消，不寫回、圖放回原樣
+      // （agy 修補 L2，同家具拖曳那一支；修前之後空手移回圖上，門跟著游標跑、下一次放開就寫回去）。
+      const done = drag;
+      drag = null;
+      if (done.moved) drawOpeningWall();
+      return;
+    }
+    if (frame?.wall !== drag.wall) return;
     if (!drag.moved && Math.hypot(event.clientX - drag.pixel[0], event.clientY - drag.pixel[1]) < 3) return;
     const point = metres(svg, event);
     if (!point) return;
