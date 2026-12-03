@@ -101,10 +101,16 @@ function pickableChoices(list) { return list.filter(id => !referenceOnly(id)); }
 function keepReferenceOut(next, kept) { return next.filter(id => !referenceOnly(id) || (kept ?? []).includes(id)); }
 // 一區現在的材料是不是這一類：限制檢查的判決做成了就照伺服器依方案裡那一區實際構造判的（reference_zones，貼上去的與原牆
 // 一起看；材料庫那一筆刪了也照樣認得，#1216 第 1 條）。判決在路上、或限制檢查本身沒做成（伺服器錯誤或斷線，那一份沒有
-// reference_zones）時照材料庫認：貼上去的那一筆，或原本的面本身。
+// reference_zones）時照材料庫認：貼上去的那一筆，或原本的面本身。原本的面本身是材料庫一筆多層構造（kind construction，
+// 不是固定材料；zoneLibraryMatch 的後備只找固定材料）也照內容認（Astra 補審 #1247 第 6 條：沒動的原牆就是自己的鋼板黏泡棉）。
 function zoneReferenceOnly(material, wall, key) {
   if (zoneLimitsFresh() && zoneLimits.status === "checked") return Boolean(zoneReference) && Boolean(zoneLimits.reference_zones?.[wall]?.includes(key));
-  return [libraryLabel(material, wall, key), zoneLibraryMatch(originalMaterial(material), wall, key)].some(entry => entry && zoneReference?.ids.includes(entry.id));
+  const own = originalMaterial(material);
+  if ([libraryLabel(material, wall, key), zoneLibraryMatch(own, wall, key)].some(entry => entry && zoneReference?.ids.includes(entry.id))) return true;
+  return own?.kind === "assembly" && (zoneReference?.ids ?? []).some(id => {
+    const entry = libraryEntry(id);
+    return entry?.kind === "construction" && sameMaterial(fixedSurface(entry), own);
+  });
 }
 // 伺服器說開跑會拒收的那幾句（限制檢查順便回的 reference_only：一組一句 {id, zones: [{wall, zone}…], text}，字與順序都是
 // 伺服器排的，這裡不接字）。一句是不是還「活著」只有這一支判斷（清單卡、頁底、兩顆「開始挑材料」都只吃這裡回的）：
