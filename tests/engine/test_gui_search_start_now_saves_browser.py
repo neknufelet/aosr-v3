@@ -9,6 +9,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 
+from aosr.reporting.scheme import Scheme
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
@@ -121,11 +122,24 @@ def test_start_refuses_when_the_moved_speakers_were_not_saved(browser: Browser, 
         assert watched.page_errors == []
 
 
+def _saved_bytes_with_seat_height(document: Record, height: float) -> bytes:
+    """整份方案只把主位與周圍點（所有座位）的高度那一格換成 height，其餘照原樣，照產品寫方案檔的格式序列化
+    （app.py ``scheme_item``：``Scheme.model_dump_json()``）：比「除了耳高，什麼都沒變」到位元組（包二複查 L5）。"""
+    copy = cast(Record, json.loads(json.dumps(document)))
+    for point in cast(list[Record], cast(Record, copy["receiver_set"])["points"]):
+        cast(list[float], point["position_m"])[2] = height
+    return Scheme.model_validate(copy).model_dump_json().encode("utf-8")
+
+
 def test_the_now_fields_and_the_move_use_the_wall_picked_as_front(browser: Browser, tmp_path: Path) -> None:
     """第 3 條：前牆改選對面（xL），「現在」那幾格改從 xL 量（喇叭離它 5 m、主位在喇叭後面＝離喇叭 −2.2 m，紅框）；
-    再改耳高，方案一個位元都不准變（以前讀照 x0、寫照 xL：格子還是 1／1.2／2.2，只改耳高就把整組搬到對面）。"""
+    再改耳高——只准耳高存進去：喇叭的座標與其餘欄位、座位的水平位置、整份方案其餘內容都不准變（以前讀照 x0、寫照 xL：
+    格子還是 1／1.2／2.2，只改耳高就把整組搬到對面，這一條照樣擋）。
+
+    期望調整（主線審查第一步包二審查 M2，協調方 12-03 准）：12-01 包三審查第 3 條原本釘「方案一個位元都不准變」，
+    那時連耳高也存不進去；M2 起前牆不是喇叭現在靠的那一面時「現在」三格停用、耳高照存，這裡只在耳高那一格放鬆。"""
     data_dir = _data(tmp_path)
-    before = (data_dir / "schemes" / f"{NAME}.json").read_bytes()
+    before = _stored(data_dir)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#now-front")).to_have_value("1")
@@ -136,9 +150,14 @@ def test_the_now_fields_and_the_move_use_the_wall_picked_as_front(browser: Brows
         expect(page.locator("#now-listen")).to_have_attribute("aria-invalid", "true")
         page.fill("#ear-height", "1.3")
         page.locator("#ear-height").press("Tab")
-        page.wait_for_timeout(300)
-        assert page.evaluate("window.pendingSaves()") is None
-        assert (data_dir / "schemes" / f"{NAME}.json").read_bytes() == before
+        _settled(page)  # 排著的存檔（含存好後重讀）落地才讀檔
+        after = _stored(data_dir)
+        assert _points(after)["main"][2] == 1.3  # 耳高存進去
+        assert _speakers(after) == _speakers(before)  # 喇叭三軸與其餘欄位逐值相同：沒被搬到對面
+        assert {key: value[:2] for key, value in _points(after).items()} == {key: value[:2] for key, value in _points(before).items()}
+        assert {key: value[2] for key, value in _points(after).items()} == {"main": 1.3, "side": 1.3}  # 周圍點跟著主位升高
+        # 座位高度那一格換成存進去的耳高，整份其餘內容照產品寫檔的格式逐位元組相同
+        assert (data_dir / "schemes" / f"{NAME}.json").read_bytes() == _saved_bytes_with_seat_height(before, 1.3)
         page.select_option("#front-wall", "x0")
         expect(page.locator("#now-front")).to_have_value("1")
         expect(page.locator("#now-listen")).to_have_value("2.2")
