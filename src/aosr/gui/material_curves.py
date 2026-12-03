@@ -77,7 +77,7 @@ def _physics_material(entry: LibraryEntry) -> tuple[SurfaceMaterial, str | None]
     if isinstance(entry, TunableLayersEntry):
         tuned = "、".join(f"{item.words()} {item.initial:g}（可調 {item.range[0]:g}～{item.range[1]:g}）" for item in entry.variables)
         return material, (f"這條是初值排法：{tuned}，背後是硬牆。{entry.structure_label()}是一族，"
-                          "程式最佳化這種材料還沒接上，這條只供對照。")
+                          "搜尋會在可調的範圍裡調，這條只是搜尋的起點。")
     if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall":
         return material, "預覽背後當硬牆；指定給分區時用該區原本的牆。"
     if not isinstance(entry, OptimizableEntry):

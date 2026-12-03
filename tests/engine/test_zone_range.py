@@ -35,7 +35,8 @@ STEPS = "demo_wool_steps"
 MAIN = {"plan": "5ad63e325f1be6ebe6e2667ff0aae32fcdd0f5e566363606787b82d79a6490aa",
         # #1121 r2-N4：起跑設計（SurfaceDesign）多了 scattering 一格（固定材料自己帶的散射），repr 每面多「, scattering=None」；
         # 拿掉這一段重算等於 5e1e5973…，其餘逐位元組不變
-        "designs": "9befbeb69dd4f62da185b9ea9659dc19f67be1d1d0b9cb5d6e150e8f6c7df85a",
+        # #1564：再多其他可調參數與不調層深度兩格，repr 每面多「, extras=(), fixed_depth_m=0.0」；拿掉這一段重算等於 9befbeb6…
+        "designs": "848a7e84b2bdd541a0f5b4ea701d1ed5b8e5ff120e0a892a1fda27955e079f75",
         # #1050：搜尋設定多 descent.warm_start（產品檔開著）進設定指紋、帳本標頭跟著變；關著重算等於 baaf346e…，其餘逐位元組不變
         "ledger": "a93f48815f92abe8670ec930561090c56783bc36cf61c5e46628207630748b05",
         # #1323：labels 多了 12 筆文獻硬面的名字；#1330：再多擬合 VPR 一筆名字（拿掉它重算等於 727dec6c…，其餘逐位元組不變）

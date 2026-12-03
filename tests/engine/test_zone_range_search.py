@@ -907,6 +907,27 @@ def test_a_cavity_floor_inherited_from_the_family_is_refused_on_a_start_template
                           ranges={"ceiling@c": {WOOL: ZoneRange(porous_m=(0.05, 0.1))}})
 
 
+@pytest.mark.parametrize("ranges", [None, {face: {WOOL: ZoneRange(porous_m=(0.05, 0.1))} for face in ("x0@a", "x0@b")}],
+                         ids=["no-ranges", "other-face"])
+def test_a_family_cavity_floor_is_refused_on_a_template_without_an_air_gap_even_without_a_range(
+        ranges: dict[str, dict[str, ZoneRange]] | None) -> None:
+    """抓 48K 家族自己的空腔下限是 1 mm、起跑樣板 48K 50 mm 沒有空氣層、那一面沒給可調範圍（整場沒給、或只給別面）：
+    上一版只在有範圍時核，開跑照收、終點交出空腔 0（#1489 再審）。提示不准叫人「把空腔下限改成 0」——沒有範圍可改，
+    下限是材料自己的。"""
+    family = SETTINGS.family_by_id(WOOL).model_copy(update={"cavity_range_m": (0.001, 0.25)})
+    settings = SETTINGS.model_copy(update={"family": tuple(family if item.id == WOOL else item for item in SETTINGS.family)})
+    plan = control_plan()
+    index = plan.surfaces.index("ceiling@c")
+    presets = tuple("glass_wool_48k_50mm" if k == index else preset for k, preset in enumerate(plan.presets))
+    with pytest.raises(ValueError, match="ceiling@c 的起跑樣板 glass_wool_48k_50mm 沒有空氣層") as refused:
+        cli.start_designs(control_scheme(), settings, run.presets_table(), presets, mount=plan.request.mount,
+                          fixed=dict(plan.fixed_surfaces), caps=dict(plan.max_depths), allowed=dict(plan.allowed),
+                          capabilities=load_capabilities(config_path("capabilities.toml")),
+                          directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ties=plan.ties,
+                          ranges=ranges)
+    assert "材料自己的空腔下限" in str(refused.value) and "把空腔下限改成 0" not in str(refused.value)
+
+
 @pytest.mark.parametrize(("b_listed", "tied"), [(("glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"), True),
                                                 (("glass_wool_48k", "none"), False)])
 def test_a_pair_with_one_list_omitted_compares_what_fits_under_the_cap(b_listed: tuple[str, ...], tied: bool) -> None:

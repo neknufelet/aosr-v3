@@ -69,6 +69,8 @@ LABELS = {
     "scoring_range_gap": "低頻計分範圍有缺段",
     "low_frequency_seat_layout_invalid": "低頻量法需要主位加前後左右上下六方向",
     "frequency_axis": "頻率（Hz）", "level_axis": "聲級（dB）",
+    # 方案用途（品質登記簿登記的用途）給人看的名字：比較頁「方案用途」那一列與第三階段用途沒登記那一句都照這裡印（#1468）。
+    "dedicated_two_channel_listening_room": "專用兩聲道聆聽室",
     "left": "左聲道", "right": "右聲道", "primary": "主位",
     "surrounding": "周圍點", "other_seat": "其他座位",
     "primary_to_surrounding": "主位對周圍點",

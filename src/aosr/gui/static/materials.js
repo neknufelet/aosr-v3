@@ -27,7 +27,7 @@ function backingWords(backing) {
 function kindText(entry) {
   if (entry.kind === "construction") return listing.entry_kind_labels.construction + "：" + backingWords(entry.backing);
   if (tunableLayers(entry)) return `${listing.entry_kind_labels.tunable_layers}：${entry.structure === "vpr" ? "可調 VPR（鋼板＋黏住的背襯）" : entry.structure}`;
-  if (entry.kind === "optimizable") return listing.entry_kind_labels.optimizable + "：多孔層＋空腔";
+  if (entry.kind === "optimizable") return listing.entry_kind_labels.optimizable + (entry.front?.length ? "：前面疊板＋多孔層＋空腔" : "：多孔層＋空腔");
   return `${listing.entry_kind_labels.fixed}：${form()[entry.material.kind].label}`;
 }
 

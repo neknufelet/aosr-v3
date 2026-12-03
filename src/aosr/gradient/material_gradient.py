@@ -31,10 +31,16 @@ import numpy as np
 from numpy.typing import NDArray
 
 from aosr.config.material_gradient import (
-    DescentSettings, MaterialGradientSettings, exceeds_depth_cap,
+    DescentSettings, MaterialGradientSettings, exceeds_depth_cap, room_under_fixed,
 )
 from aosr.config.physics_constants import PhysicsConstants
 from aosr.config.porous_model_ranges import PorousModelRanges
+from aosr.gradient.extra_depth import (
+    cavity_with_extras, cone_projection_any, depth_extras, extra_start, extras_total, fits_with_extras, floor_choice, nearest_choice, project_sum,
+)
+from aosr.gradient.extra_depth import design_top as design_top
+from aosr.gradient.extra_depth import layered as layered
+from aosr.gradient.extra_depth import split_extras as split_extras
 from aosr.gradient.gpu import SinglePrecisionObjective
 from aosr.gradient.surface_design import (
     SurfaceDesign as SurfaceDesign, WallMaterial as WallMaterial, design_template_material as design_template_material,
@@ -47,6 +53,7 @@ from aosr.gradient.surrogate_guard import require_matching_patches
 from aosr.gradient.ties import Cells, check_tied_equal, check_ties_hold, tied_cells
 from aosr.materials.construction import surface_impedance
 from aosr.materials.construction_diff import ConstructionTemplate, build_template, on_axis, surface_impedance_from_parameters
+from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_jax import ReducedConstants, TemplateImpedances, reduced_constants, reduced_pressures, wall_impedances_from_templates
 from aosr.scoring.gradient_objective_jax import (
@@ -186,11 +193,26 @@ class DescentResult(NamedTuple):
 
 
 class DepthLimit(NamedTuple):
-    """一面的總深度限制：θ 裡厚度那一格、空腔那一格（沒有空腔層是 None）、「厚度＋空腔」上限（公尺）。"""
+    """一面的總深度限制：θ 裡厚度那一格、空腔那一格（沒有空腔層是 None）、「厚度＋空腔」上限（公尺）。
+
+    ``extra_indices``（#1564）是同一面算進總深度的其他參數（板厚）那幾格：上限管「厚度＋空腔＋板厚」，
+    加法照「厚度＋空腔」先加、再依序加板厚（:func:`limit_total`）。舊家族是空的，判法逐位照舊；
+    ``max_total_m`` 已扣掉不調的層（:attr:`SurfaceDesign.fixed_depth_m`）。"""
 
     thickness_index: int
     cavity_index: int | None
     max_total_m: float
+    extra_indices: tuple[int, ...] = ()
+
+
+def limit_total(values: FloatVector, limit: DepthLimit) -> np.floating:
+    """這一面算進總深度的那幾格加起來（在 θ 的精度下）：先厚度＋空腔（沒有空腔層就是厚度），再依序加板厚。"""
+    dtype = values.dtype.type
+    total: np.floating = values[limit.thickness_index] + (values[limit.cavity_index] if limit.cavity_index is not None
+                                                          else dtype(0.0))
+    for index in limit.extra_indices:
+        total = total + values[index]
+    return total
 
 
 # ---- 扁平化 ----
@@ -215,7 +237,10 @@ def depth_limits(designs: Sequence[SurfaceDesign]) -> tuple[DepthLimit, ...]:
         if design.material is None or design.max_total_depth_m is None:
             continue
         cavity = offset + 1 if design.cavity_variable is not None else None
-        limits.append(DepthLimit(offset, cavity, design.max_total_depth_m))
+        first = offset + len(design.variables) - len(design.extras)
+        extras = tuple(first + index for index, extra in enumerate(design.extras) if extra.depth)
+        top = room_under_fixed(design.max_total_depth_m, design.fixed_depth_m)
+        limits.append(DepthLimit(offset, cavity, top, extras))
         offset += len(design.variables)
     return tuple(limits)
 
@@ -232,8 +257,8 @@ def baseline_theta(designs: Sequence[SurfaceDesign], ranged: Collection[str] = (
             continue
         own = []
         for name in design.variables:
-            layer_index = int(name.split(".")[0].removeprefix("layer"))
-            own.append(float(getattr(design.material.layers[layer_index - 1], _THICKNESS)))
+            layer, field = name.split(".", 1)
+            own.append(float(getattr(design.material.layers[int(layer.removeprefix("layer")) - 1], field)))
         values.extend(project_initial(np.asarray(own, dtype=np.float64), design) if design.surface_id in ranged else own)
     theta = np.asarray(values, dtype=np.float64)
     return checked_theta(theta, designs)
@@ -314,8 +339,16 @@ def design_templates(designs: Sequence[SurfaceDesign], frequencies_hz: jax.Array
     單精度求值不換邊，Astra 補審第十批 #1121 r1-1）；在別條軸上求值要重綁。"""
     return tuple(
         None if (material := design_template_material(design)) is None
-        else on_axis(build_template(material, frequencies_hz, air=air, ranges=ranges, variables=design.variables), frequencies_hz)
+        else on_axis(_design_template(material, design, frequencies_hz, air=air, ranges=ranges), frequencies_hz)
         for design in designs)
+
+
+def _design_template(material: SurfaceMaterial, design: SurfaceDesign, frequencies_hz: jax.Array, *, air: PhysicsConstants,
+                     ranges: PorousModelRanges) -> ConstructionTemplate:
+    """有其他可調參數（#1564）的面板厚當變數時板重跟著走；舊家族照原本那一個呼叫（逐位同一條路）。"""
+    if design.extras:
+        return build_template(material, frequencies_hz, air=air, ranges=ranges, variables=design.variables, linked_mass=True)
+    return build_template(material, frequencies_hz, air=air, ranges=ranges, variables=design.variables)
 
 
 def _patch_impedances(templates: Sequence[ConstructionTemplate | None], parameters: Sequence[Mapping[str, jax.Array]],
@@ -423,28 +456,30 @@ def on_depth_edge(values: FloatVector, limit: DepthLimit) -> bool:
     """
     dtype = values.dtype.type
     top = dtype(limit.max_total_m)
-    total = values[limit.thickness_index] + (values[limit.cavity_index] if limit.cavity_index is not None
-                                             else dtype(0.0))
-    return bool(total >= top - dtype(DEPTH_EDGE_ULPS) * np.spacing(top))
+    return bool(limit_total(values, limit) >= top - dtype(DEPTH_EDGE_ULPS) * np.spacing(top))
 
 
 def _within_limits(values: FloatVector, limits: Sequence[DepthLimit]) -> bool:
     """每面「厚度＋空腔 ≤ 上限」（在 θ 的精度下算，跟 :func:`is_feasible` 同一個判法）。"""
     dtype = values.dtype.type
-    return all(values[limit.thickness_index] + (values[limit.cavity_index] if limit.cavity_index is not None
-                                                else dtype(0.0)) <= dtype(limit.max_total_m) for limit in limits)
+    return all(limit_total(values, limit) <= dtype(limit.max_total_m) for limit in limits)
 
 
 def _checked_limits(limits: Sequence[DepthLimit], size: int) -> tuple[DepthLimit, ...]:
     used: list[int] = []
     for limit in limits:
-        indices = [limit.thickness_index] + ([] if limit.cavity_index is None else [limit.cavity_index])
+        indices = _limit_indices(limit)
         if any(not 0 <= index < size for index in indices) or not limit.max_total_m > 0.0:
             raise ValueError(f"總深度限制的格號要在 θ 長度 {size} 內、上限要是正數：{limit}")
         used.extend(indices)
     if len(set(used)) != len(used):
         raise ValueError("一格 θ 最多屬於一條總深度限制")
     return tuple(limits)
+
+
+def _limit_indices(limit: DepthLimit) -> list[int]:
+    """這條限制管的 θ 格號：厚度、空腔（有的話）、板厚。"""
+    return [limit.thickness_index, *([] if limit.cavity_index is None else [limit.cavity_index]), *limit.extra_indices]
 
 
 def project_to_limits(moved: FloatVector, lower: FloatVector, upper: FloatVector,
@@ -462,6 +497,12 @@ def project_to_limits(moved: FloatVector, lower: FloatVector, upper: FloatVector
     high = np.asarray(upper, dtype=values.dtype)
     result = np.clip(values, low, high)
     for limit in limits:
+        if limit.extra_indices:
+            indices = _limit_indices(limit)
+            if limit_total(result, limit) > dtype(limit.max_total_m):
+                result[indices] = project_sum(values, low, high, indices, dtype(limit.max_total_m),
+                                              lambda point: limit_total(point, limit), result)[indices]
+            continue
         thickness_index, cavity_index, top = limit.thickness_index, limit.cavity_index, dtype(limit.max_total_m)
         if cavity_index is None:
             result[thickness_index] = min(result[thickness_index], top)
@@ -529,7 +570,7 @@ def _projected_gradient_norm(theta: jax.Array, gradient: jax.Array, lower: jax.A
     adjusted = np.asarray(masked).copy()
     low, high = np.asarray(lower), np.asarray(upper)
     for limit in on_edge:
-        indices = [limit.thickness_index] + ([] if limit.cavity_index is None else [limit.cavity_index])
+        indices = _limit_indices(limit)
         normals = [np.ones(len(indices))]
         for axis, index in enumerate(indices):
             unit = np.zeros(len(indices))
@@ -539,7 +580,8 @@ def _projected_gradient_norm(theta: jax.Array, gradient: jax.Array, lower: jax.A
             if values[index] >= high[index]:
                 normals.append(unit)
         descent = -np.asarray(raw[indices], dtype=np.float64)
-        adjusted[indices] = -_cone_projection(descent, normals)
+        adjusted[indices] = -(_cone_projection(descent, normals) if not limit.extra_indices
+                              else cone_projection_any(descent, normals))
     return float(jnp.linalg.norm(jnp.asarray(adjusted)))
 
 
@@ -743,6 +785,59 @@ def fitted_cavity(max_total: np.floating, thickness: np.floating, cavity: np.flo
     return min(cavity, max(_depth_room(max_total, thickness), cavity_low))
 
 
+def fits_with(top: np.floating, thickness: np.floating, cavity_low: np.floating, extras: Sequence[np.floating]) -> bool:
+    """:func:`thickness_fits` 加上板厚（#1564，:func:`~aosr.gradient.extra_depth.fits_with_extras`）；沒有板厚就是原判法。"""
+    return fits_with_extras(top, thickness, cavity_low, extras) if extras else thickness_fits(top, thickness, cavity_low)
+
+
+def cavity_with(top: np.floating, thickness: np.floating, cavity: np.floating, cavity_low: np.floating,
+                extras: Sequence[np.floating]) -> np.floating:
+    """:func:`fitted_cavity` 加上板厚（#1564，:func:`~aosr.gradient.extra_depth.cavity_with_extras`）；沒有板厚就是原判法、逐位照舊。"""
+    if not extras:
+        return fitted_cavity(top, thickness, cavity, cavity_low)
+    return cavity_with_extras(top, thickness, cavity, cavity_low, extras)
+
+
+def _snap_with_extras(values: FloatVector, design: SurfaceDesign, offset: int) -> SurfaceSnap:
+    """有其他參數的面（#1564）取規格，就地改 ``values``：其他參數有規格的取最近（一樣近取較小）、連續的不動；
+    棉板厚度與空腔照原規則，只是上限裡多扣板厚（:func:`fits_with`、:func:`cavity_with`）。最薄的棉都放不下時，
+    有規格的板厚退到不大於連續值的那一個再試一次；還是放不下就拒收。"""
+    dtype = values.dtype.type
+    first = extra_start(design, offset)
+    original = values.copy()
+    for index, extra in enumerate(design.extras):
+        if extra.choices is not None:
+            values[first + index] = nearest_choice(original[first + index], extra.choices, dtype)
+    has_cavity = design.cavity_variable is not None
+    thickness = values[offset]
+    legal = [dtype(value) for value in design.legal_thicknesses_m]
+    nearest = min(range(len(legal)), key=lambda index: (abs(legal[index] - thickness), index))
+    top = design_top(design, dtype)
+    cavity = values[offset + 1] if has_cavity else dtype(0.0)
+    cavity_low = dtype(design.lower[1]) if has_cavity else dtype(0.0)
+    for attempt in range(2):
+        extras = depth_extras(values, design, offset)
+        chosen: int | None = None
+        new_cavity = cavity
+        for index in range(nearest, -1, -1):
+            if fits_with(top, legal[index], cavity_low, extras):
+                chosen, new_cavity = index, cavity_with(top, legal[index], cavity, cavity_low, extras)
+                break
+        if chosen is not None:
+            break
+        if attempt == 0:
+            for index, extra in enumerate(design.extras):
+                if extra.choices is not None and extra.depth:
+                    values[first + index] = floor_choice(original[first + index], extra.choices, dtype)
+    if chosen is None:
+        raise ValueError(f"面 {design.surface_id} 沒有一個合法厚度放得進總深度上限")
+    values[offset] = legal[chosen]
+    if has_cavity:
+        values[offset + 1] = new_cavity
+    return SurfaceSnap(design.surface_id, float(legal[nearest]), float(legal[chosen]),
+                       float(new_cavity) if has_cavity else None, bool(has_cavity and new_cavity < cavity), chosen != nearest)
+
+
 def snap_to_specs(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesign],
                   ties: Sequence[tuple[str, str]] = ()) -> SnapResult:
     """棉板厚度取可行的最近合法值，空腔維持連續、總深度上限在取規格時一起滿足。
@@ -759,6 +854,10 @@ def snap_to_specs(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesig
     for design in designs:
         if design.material is None or design.max_total_depth_m is None:
             choices.append(SurfaceSnap(design.surface_id, None, None, None, False, False))
+            continue
+        if layered(design):
+            choices.append(_snap_with_extras(values, design, offset))
+            offset += len(design.variables)
             continue
         has_cavity = design.cavity_variable is not None
         thickness = values[offset]
@@ -788,7 +887,8 @@ def snap_to_specs(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesig
 
 def is_feasible(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesign]) -> bool:
     """θ 在盒界內、每面厚度恰是合法值、厚度＋空腔不超過總深度上限（在 θ 的精度下加，「不超過」照材料庫同一條比法
-    :func:`~aosr.config.material_gradient.exceeds_depth_cap`，#1202-1：剛好等於上限多出的那一格浮點尾數照收）。"""
+    :func:`~aosr.config.material_gradient.exceeds_depth_cap`，#1202-1：剛好等於上限多出的那一格浮點尾數照收；
+    #1564 多層的面（其他可調參數或不調的層）照取規格那邊（``gradient.extra_depth``）嚴格比）。"""
     values = checked_theta(theta, designs)
     dtype = values.dtype.type
     offset = 0
@@ -799,7 +899,14 @@ def is_feasible(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesign]
         cavity = values[offset + 1] if design.cavity_variable is not None else dtype(0.0)
         if thickness not in [dtype(value) for value in design.legal_thicknesses_m]:
             return False
-        if exceeds_depth_cap(float(thickness + cavity), float(dtype(design.max_total_depth_m))):
+        if layered(design):
+            first = extra_start(design, offset)
+            if any(extra.choices is not None and values[first + index] not in [dtype(item) for item in extra.choices]
+                   for index, extra in enumerate(design.extras)):
+                return False
+            if extras_total(thickness, cavity, depth_extras(values, design, offset)) > design_top(design, dtype):
+                return False
+        elif exceeds_depth_cap(float(thickness + cavity), float(dtype(design.max_total_depth_m))):
             return False
         offset += len(design.variables)
     return True
@@ -818,7 +925,17 @@ def retune_bounds(theta_feasible: jax.Array | FloatVector,
         if design.material is None or design.max_total_depth_m is None:
             continue
         lower[offset] = upper[offset] = values[offset]
-        if design.cavity_variable is not None:
+        if layered(design):
+            # #1564：有規格的與算進總深度的其他參數（板厚）釘在取到的值；連續、不佔深度的（槽寬、槽距、孔徑、孔距）照盒界重調。
+            first = extra_start(design, offset)
+            for index, extra in enumerate(design.extras):
+                if extra.choices is not None or extra.depth:
+                    lower[first + index] = upper[first + index] = values[first + index]
+            if design.cavity_variable is not None:
+                room = cavity_with(design_top(design, dtype), values[offset], upper[offset + 1], lower[offset + 1],
+                                   depth_extras(values, design, offset))
+                upper[offset + 1] = min(upper[offset + 1], max(room, values[offset + 1]))
+        elif design.cavity_variable is not None:
             # 上界不低於起點自己的空腔（起點已核可行；「上限減厚度」捨入掉一格時不把起點擠出盒界，#1101 第 1 條）。
             upper[offset + 1] = min(upper[offset + 1], max(_depth_room(dtype(design.max_total_depth_m), values[offset]),
                                                            values[offset + 1]))

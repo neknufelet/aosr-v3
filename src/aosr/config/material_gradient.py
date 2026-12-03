@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tomllib
+from collections.abc import Sequence
 from math import inf, nextafter
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
@@ -52,6 +53,36 @@ def fixed_target_id(target: str) -> str:
     if not is_fixed_target(target) or not target[len(FIXED_TARGET_PREFIX):]:
         raise ValueError(f"{target!r} 不是 {FIXED_TARGET_PREFIX}<材料代號>")
     return target[len(FIXED_TARGET_PREFIX):]
+
+
+def stack_total(thickness: float, cavity: float, plates: Sequence[float], fixed: float) -> float:
+    """一面的總深（#1564），全專案同一個加法順序：「棉厚＋空腔」先加，再依序加給程式調的板厚，最後加不調的層。
+    材料庫、家族設定與搜尋（上限扣不調的層用 :func:`room_under_fixed`）照同一條判，放不放得下才不會兩邊說法不同。"""
+    total = thickness + cavity
+    for value in plates:
+        total = total + value
+    return total + fixed if fixed else total
+
+
+def room_under_fixed(max_total: float, fixed: float) -> float:
+    """加上不調的層 ``fixed`` 不超過 ``max_total`` 的最大值（float64）：「x ≤ 它」跟「x ＋ fixed ≤ 上限」是同一件事。
+    直接相減會差一個捨入（0.043 − 0.018 ＝ 0.024999999999999998，把剛好塞滿的 2.5 cm 棉判成放不下）。"""
+    if not fixed:
+        return max_total
+    guess = max_total - fixed
+    fits, over = guess, guess
+    step = abs(max_total - nextafter(max_total, -inf))
+    while fits + fixed > max_total:
+        fits, step = fits - step, step * 2
+    step = abs(max_total - nextafter(max_total, -inf))
+    while over + fixed <= max_total:
+        over, step = over + step, step * 2
+    while fits < (middle := fits + (over - fits) / 2) < over:
+        if middle + fixed <= max_total:
+            fits = middle
+        else:
+            over = middle
+    return fits
 
 
 def _exact_float(value: object) -> object:
@@ -171,13 +202,66 @@ class ExportSettings(BaseModel):
 def exceeds_depth_cap(depth: float, cap: float) -> bool:
     """總深超過總深度上限（#1202-1）：各層照寫下來的數字相加，合起來剛好等於上限時可能多出一格浮點尾數
     （0.0015＋0.05 得 0.051500000000000004），只放過這一格（``nextafter``，上限往上的下一個浮點數），不另加容差數字。
-    住設定層（材料庫、搜尋都在它上面）：材料庫（``materials.library`` 的可最佳化材料與可調多層構造）、接成搜尋家族
+    住設定層（材料庫、搜尋都在它上面）：材料庫（``materials.library`` 的可最佳化材料）、接成搜尋家族
     （:class:`FamilySettings`）、搜尋的放不放得進與可行判準（``gradient.depth_fit`` 的 ``_snap_fits``／``fitting_thicknesses``、
     ``gradient.material_gradient`` 的 ``thickness_fits``／``is_feasible``／``project_to_limits`` 沒有交集那一格）同一個比法，
     存得進的材料接家族、開跑核材料、起跑與換樣板都不會被拒；材料頁前端（``material-tuning.js`` 的 ``exceedsDepthCap``）照同一條寫。
     只判收不收，不產生數值：搜尋把空腔切到上限的那幾支（``_depth_room`` 等）照舊嚴格算，已經放得下的搜尋逐位不變。
-    θ 是單精度時這一格比單精度的間距小得多，等於照舊嚴格比。"""
+    θ 是單精度時這一格比單精度的間距小得多，等於照舊嚴格比。
+    #1564 接上的多層家族（前層、其他可調參數或不調的層：帶前層的可最佳化材料、可調 VPR）材料庫、家族設定、搜尋三邊照舊嚴格比：
+    搜尋那一邊（``gradient.extra_depth``、:func:`room_under_fixed`）是嚴格比，只放寬材料庫這一邊會存得進、一開跑被拒。"""
     return depth > nextafter(cap, inf)
+
+
+# 棉厚與空腔以外，搜尋還能調的參數（#1564）：每一格都是長度（公尺），板重由板厚換（同一種板，面密度照板厚等比例）。
+# 板厚算進總深度；槽寬、槽距、孔徑、孔距不算。唯一一份清單；這一格是哪一層的欄位、那一層有沒有它，由組設計那一步對樣板核。
+EXTRA_FIELDS: Final[tuple[str, ...]] = ("thickness_m", "slot_width_m", "slot_spacing_m", "hole_diameter_m", "hole_spacing_m")
+DEPTH_FIELD: Final = "thickness_m"
+# 給人看的名字（報告、網頁）；跟 EXTRA_FIELDS 一一對應。
+EXTRA_LABELS: Final[dict[str, str]] = {"thickness_m": "板厚", "slot_width_m": "縫寬", "slot_spacing_m": "縫距",
+                                       "hole_diameter_m": "孔徑", "hole_spacing_m": "孔距"}
+
+
+class ExtraVariableSettings(BaseModel):
+    """家族裡棉厚、空腔以外的一個可調參數（#1564）：樣板第幾層（從房間側的一起算，同樣板變數名的層號）的哪一格、
+    範圍（公尺）、可空的產品規格（由小到大；有就取規格、沒有就是連續量）與初值（要等於樣板那一格寫的值，組設計時核）。
+
+    老闆 12-03：每個參數都有下限、**不准到零**（最薄的板、最窄的槽、最小的孔），梯度走到下限就停。"""
+
+    model_config = _FROZEN
+
+    layer: StrictInt = Field(ge=1)
+    field: StrictStr
+    range_m: tuple[ExactFloat, ExactFloat]
+    choices_m: tuple[ExactFloat, ...] | None = None
+    initial_m: ExactFloat
+
+    def words(self) -> str:
+        return f"第 {self.layer} 層的 {self.field}"
+
+    @property
+    def counts_depth(self) -> bool:
+        """這一格算不算進總深度（只有板厚算）。"""
+        return self.field == DEPTH_FIELD
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        if self.field not in EXTRA_FIELDS:
+            raise ValueError(f"{self.words()}：搜尋能另外調的只有 {list(EXTRA_FIELDS)}（棉厚與空腔是家族本來那兩格），收到 {self.field}")
+        low, high = self.range_m
+        if not 0.0 < low:
+            raise ValueError(f"{self.words()}：下限要大於 0，不准到零（最薄的板、最窄的槽、最小的孔），收到 {self.range_m}")
+        if not low < high:
+            raise ValueError(f"{self.words()}：可調範圍要下限 < 上限，收到 {self.range_m}；不調的參數不要列")
+        choices = self.choices_m
+        if choices is not None:
+            if len(choices) < 2 or list(choices) != sorted(set(choices)):
+                raise ValueError(f"{self.words()}：產品規格至少兩個、由小到大、不重複，收到 {choices}")
+            if (choices[0], choices[-1]) != self.range_m:
+                raise ValueError(f"{self.words()}：有產品規格時，範圍就是最小到最大 {(choices[0], choices[-1])}，收到 {self.range_m}")
+        if not low <= self.initial_m <= high or (choices is not None and self.initial_m not in choices):
+            raise ValueError(f"{self.words()}：初值 {self.initial_m} 要在範圍 {self.range_m} 內（有規格要是其中一個）")
+        return self
 
 
 class FamilySettings(BaseModel):
@@ -198,6 +282,11 @@ class FamilySettings(BaseModel):
     template_preset: StrictStr
     initial_thickness_m: ExactFloat
     initial_cavity_m: ExactFloat | None = None
+    # 棉厚、空腔以外的可調參數（#1564）；沒有就不寫出來，舊家族的兩個指紋逐位不變。
+    extra: tuple[ExtraVariableSettings, ...] = Field(default=(), exclude_if=lambda value: not value)
+    # 構造裡不是變數的層佔的深度（公尺，例如不調板厚的開縫板、可調 VPR 不調板重時的鋼板）：總深度上限要扣掉它；
+    # 組設計時對樣板核（#1564）。舊家族只有棉與空腔，是 0、不寫出來。
+    fixed_depth_m: ExactFloat = Field(default=0.0, ge=0.0, exclude_if=lambda value: value == 0.0)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -222,29 +311,20 @@ class FamilySettings(BaseModel):
             raise ValueError(f"家族 {self.id} 的換樣板初始空腔 {cavity} 不可為負")
         if exceeds_depth_cap(self.initial_thickness_m + (0.0 if cavity is None else cavity), self.max_total_depth_m):
             raise ValueError(f"家族 {self.id} 的換樣板初值厚度加空腔超過總深度上限")
+        if self.extra:
+            places = [(item.layer, item.field) for item in self.extra]
+            if len(set(places)) != len(places):
+                raise ValueError(f"家族 {self.id} 的其他可調參數同一格列了兩次")
+            if len(self.presets) != 1:
+                raise ValueError(f"家族 {self.id} 有其他可調參數，只能有一個構造（換樣板那一個）")
+            plates = [item.initial_m for item in self.extra if item.counts_depth]
+            if stack_total(self.initial_thickness_m, 0.0 if cavity is None else cavity, plates, self.fixed_depth_m) > self.max_total_depth_m:
+                raise ValueError(f"家族 {self.id} 的換樣板初值厚度、空腔加板厚超過總深度上限")
+        # 沒有不調的層時這一條就是上面「厚度加空腔」那一條（已用共用比法判過，#1202-1）；有不調的層照搜尋那邊嚴格比（#1564）。
+        elif self.fixed_depth_m and stack_total(self.initial_thickness_m, 0.0 if cavity is None else cavity, (),
+                                                self.fixed_depth_m) > self.max_total_depth_m:
+            raise ValueError(f"家族 {self.id} 的換樣板初值厚度、空腔加不調的層超過總深度上限")
         return self
-
-
-class VprFamilySettings(BaseModel):
-    """可調 VPR 的家族（#1200 第 1 支）：板重範圍（kg/m²）與可空的板重規格、背襯合法厚度、固定前層深度、總深度上限（公尺）與初值。
-
-    跟 :class:`FamilySettings` 分開、也**不進** :class:`MaterialGradientSettings` 的家族清單：舊家族表示不出板重這個變數，
-    加欄會動到每一個舊家族的指紋；搜尋那一層接上之前（第 2 支）沒有人讀它。內容由材料庫那一筆驗過（板重與厚度的範圍、
-    初值、總深），這裡只存數字；板重或背襯不調時，範圍兩端相等、合法厚度只有初值那一個。總深＝固定前層＋板重除以鋼板密度＋背襯厚度；``template_preset`` 是初值排法那份構造的代號。
-    """
-
-    model_config = _FROZEN
-
-    id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
-    plate_density_kg_m3: ExactFloat = Field(gt=0.0)
-    plate_mass_range_kg_m2: tuple[ExactFloat, ExactFloat]
-    plate_mass_choices_kg_m2: tuple[ExactFloat, ...] | None = None
-    initial_plate_mass_kg_m2: ExactFloat = Field(gt=0.0)
-    backing_thicknesses_m: tuple[ExactFloat, ...] = Field(min_length=1)
-    initial_backing_thickness_m: ExactFloat = Field(gt=0.0)
-    front_depth_m: ExactFloat = Field(ge=0.0)
-    max_total_depth_m: ExactFloat = Field(gt=0.0)
-    template_preset: StrictStr
 
 
 class MaterialGradientSettings(BaseModel):

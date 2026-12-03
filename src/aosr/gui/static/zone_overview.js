@@ -93,7 +93,10 @@ function faceZones(wall) {
     const pasted = zone.material.kind === "mounted_on_wall";
     const opening = special === "門" || special === "窗";
     const construction = constructionAt(wall, key);
-    const fixedId = construction?.state === "picked" ? construction.id : pasted ? entry?.id : null;
+    // 材料庫一筆直接取代牆面（固定阻抗、實測表）：設計設定記著選的是哪一筆，就是指定材料，不是初始材質
+    // （Astra 補審第十一批 #1109 r2-N4：修前只看材料，整塊阻抗一律推成「保留原牆」）。
+    const replaced = !pasted && zone.material.kind !== "assembly" ? setting.replaced_entry ?? null : null;
+    const fixedId = construction?.state === "picked" ? construction.id : pasted ? entry?.id : replaced;
     const item = {construction, id: `${wall}/${key}`, wall, key, zone, setting, label, entry, special, opening, box, pasted,
                   area: box ? (box[1] - box[0]) * (box[3] - box[2]) : 0, mode: setting.mode,
                   allowed: setting.allowed ?? serverDefaultAllowed(), ranges: setting.mode === "search" ? setting.ranges ?? null : null,
@@ -152,7 +155,11 @@ function zonesBrief(items, marked = new Set()) {
   return line;
 }
 // 貼上去的那一種怎麼叫：材料庫認得寫它的名字，認不到寫那幾層。
-function pastedWords(item) { return item.construction?.label ?? item.entry?.label ?? layersText(item.zone.material); }
+// 直接取代牆面的那一筆後來在材料庫刪了或改了（#1109 r1-1）：認不到名字，寫那一塊本身（整塊阻抗沒有層）。
+function pastedWords(item) {
+  const material = item.zone.material;
+  return item.construction?.label ?? item.entry?.label ?? (material.layers ? layersText(material) : wallText(material));
+}
 function methodWords(group) {
   if (group.mode === "unknown") return uncertainWords(group.zones[0].construction);
   return group.mode === "fixed" ? vprWords(`${ZONE_MODE_WORDS.fixed}：${pastedWords(group.zones[0])}`) : ZONE_MODE_WORDS[group.mode];
@@ -824,7 +831,9 @@ async function applyMethod(items, method, written = () => {}) {
     try {
       const {response, data} = await reply(fetch("/api/zone-material/batch", {method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({scheme: document_, original_scheme_id: zoneDesign?.original_scheme_id ?? null,
-          changes: changes.map(change => ({...change, picked_entry: zoneSetting(change.wall, change.zone).picked_entry ?? null}))})}));
+          changes: changes.map(change => ({...change, picked_entry: zoneSetting(change.wall, change.zone).picked_entry ?? null,
+            ...(zoneSetting(change.wall, change.zone).replaced_entry ? {replaced_entry: zoneSetting(change.wall, change.zone).replaced_entry} : {}),
+            ...(zoneSetting(change.wall, change.zone).mounted_wall_scattering ? {mounted_wall_scattering: zoneSetting(change.wall, change.zone).mounted_wall_scattering} : {})}))})}));
       if (generation !== zoneDesignGeneration) return false;
       if (!response.ok) {
         const where = data.wall && data.zone && view.byId.get(`${data.wall}/${data.zone}`);
@@ -907,6 +916,10 @@ function settingAfter(item, method, change) {
   delete next.allowed;
   if (change) {
     if (change.picked_entry) next.picked_entry = change.picked_entry; else delete next.picked_entry;
+    // 直接取代牆面的那一筆（#1109）：伺服器回了就記著（這一塊或貼層背後那一塊是選上去的，不是原牆），沒回就拿掉。
+    if (change.replaced_entry) next.replaced_entry = change.replaced_entry; else delete next.replaced_entry;
+    // 貼上去之前原牆自己帶的散射（Astra 補審 #1109 r2-N2）：伺服器回了就記著，拆掉貼層時送回去放回；沒回（沒貼、原牆沒帶）就拿掉。
+    if (change.mounted_wall_scattering) next.mounted_wall_scattering = change.mounted_wall_scattering; else delete next.mounted_wall_scattering;
     // 背後（#1330）：伺服器回了就照記（哪一筆、換之前的原牆與散射），沒回就是背後放原牆了，幾格一起拿掉。
     if (change.backing_entry) {
       next.backing_entry = change.backing_entry; next.backing_wall = change.backing_wall;
@@ -1270,7 +1283,7 @@ function structureStrip(entry, backingText) {
 }
 async function loadCurve(entry) {
   curves.set(entry.id, "loading");
-  const {basis: _basis, placement: _placement, ...document_} = entry;
+  const {basis: _basis, placement: _placement, ...document_} = entry.curve_entry ?? entry;  // 送回材料庫原本那一筆（#1564 第 4 支）
   if (entry.kind === "construction") document_.placement = entry.placement.group;
   let result;
   try {
@@ -1637,22 +1650,28 @@ function fixedDescription(entry) {
 function cmPair(pair) { return pair.map(centimetres).join("–"); }
 function parameterRows(entry, pairs) {
   const parts = rangeParts(entry);
-  return ["porous", "cavity"].map(part => {
-    const name = part === "porous" ? "棉厚" : "背後空腔";
+  // 棉前面給程式調的每一格一行（#1564 第 4 支）：分區頁不收窄它們，照材料庫的範圍寫。
+  const front = (entry.front_tuned ?? []).map(item => {
+    const row = el("div", "zv-parameter");
+    row.append(el("span", null, item.label), " ", el("span", null, `${item.range_m.map(millimetres).join("–")} mm`));
+    return row;
+  });
+  return [...front, ...["porous", "cavity"].map(part => {
+    const name = part === "porous" ? (entry.source_kind === "tunable_layers" ? "背襯厚" : "棉厚") : "背後空腔";
     const metres = part === "porous" ? entry.porous.thickness_m : entry.cavity?.initial_m;
     const value = parts[part] ? (pairs[part] ? cmPair(pairs[part]) + " cm" : "各區不同")
       : metres ? centimetres(metres) + " cm 不調" : "沒有（直接貼牆）";
     const row = el("div", "zv-parameter");
     row.append(el("span", null, name), " ", el("span", null, value));
     return row;
-  });
+  })];
 }
 function thicknessBounds(entry, pairs) {
   const parts = rangeParts(entry);
   const porous = parts.porous ? pairs.porous : [entry.porous.thickness_m, entry.porous.thickness_m];
   const cavity = parts.cavity ? pairs.cavity : [entry.cavity?.initial_m ?? 0, entry.cavity?.initial_m ?? 0];
   if (!porous || !cavity) return null;
-  return porous.map((value, index) => value + cavity[index]);
+  return porous.map((value, index) => value + cavity[index] + (entry.front_depth_m?.[index] ?? 0));  // 棉前面的層也算（#1564）
 }
 function rowThickness(entry, pairs) {
   const total = thicknessBounds(entry, pairs);
@@ -1681,7 +1700,7 @@ function describeRange(line, items, ticks, entry) {
     const own = ownRange(item, entry);
     const thick = parts.porous ? (pairs.porous ?? own.porous)[1] : entry.porous.thickness_m;
     const cavity = parts.cavity ? (pairs.cavity ?? own.cavity)[1] : (entry.cavity?.initial_m ?? 0);
-    return limit < thick + cavity - 1e-9;
+    return limit < thick + cavity + (entry.front_depth_m?.[1] ?? 0) - 1e-9;
   })) {
     const source = limit === zoneLimit ? (items.length === 1 ? "這一區最深" : "這幾區最深") : "材料本身";
     cap = `${entry.cavity?.initial_m ? "兩個加起來" : "總厚"}最多 ${centimetres(limit)} cm（${source}）`;
@@ -1721,7 +1740,8 @@ function fixedThickness(entry) {
 function candidateCutaway(entry) {
   const strip = el("span", "zv-cutaway");
   strip.setAttribute("aria-hidden", "true");
-  const layers = entry.kind === "optimizable" ? [entry.porous, ...(entry.cavity?.initial_m ? [{kind: "air"}] : [])] : fixedLayers(entry);
+  const layers = entry.kind === "optimizable"
+    ? [...(entry.front ?? []), entry.porous, ...(entry.cavity?.initial_m ? [{kind: "air"}] : [])] : fixedLayers(entry);
   for (const layer of layers) strip.append(el("i", `zv-slab ${layer.kind}`));
   return strip;
 }
@@ -1752,7 +1772,9 @@ function materialRow({entry, name, description, role, state, id, activate}) {
   mark.setAttribute("aria-hidden", "true");
   const text = el("span", "zv-material-text");
   text.append(el("strong", null, name));
-  if (entry?.kind === "optimizable" && Object.values(rangeParts(entry)).some(Boolean)) text.append(el("span", "zv-kind", "可調"));
+  if (entry?.kind === "optimizable" && (Object.values(rangeParts(entry)).some(Boolean) || entry.front_tuned?.length)) {
+    text.append(el("span", "zv-kind", "可調"));
+  }
   if (description && role === "radio") text.append(el("small", "zv-description", description));
   const chart = svg("svg", {class: "zv-spark", viewBox: "0 0 72 26", "aria-hidden": true});
   if (entry) {

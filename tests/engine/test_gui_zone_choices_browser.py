@@ -606,9 +606,10 @@ def test_floor_and_ceiling_are_never_called_the_original_wall(tmp_path: Path, br
         assert watched.page_errors == [] and watched.console_errors == []
 
 
-def test_a_tunable_vpr_in_the_library_never_shows_on_the_zone_page(tmp_path: Path, browser: Browser) -> None:
-    """#1200 第 1 支：材料庫有一筆可調 VPR（電腦挑它還沒接上）：分區頁的勾選表、選單、「顯示全部材料」不列的那幾組都沒有它，
-    頁面不壞；地板那一面（它不是地板用的）也一樣。"""
+def test_a_tunable_vpr_in_the_library_is_a_search_choice_on_the_zone_page(tmp_path: Path, browser: Browser) -> None:
+    """#1564 第 4 支（以前 #1200 第 1 支藏起來）：材料庫有一筆可調 VPR，搜尋收它了，分區頁也要列得出來、可以不勾：
+    牆面的現成清單排在使用者可最佳化材料後面；小框那一列寫鋼板板厚的範圍、背襯厚、剖面多畫鋼板那一層、深度條算進鋼板；
+    地板那一面（它不是地板用的）不列。曲線照材料庫原本那一筆畫得出來，頁面不壞。"""
     from tests.engine.test_material_library_vpr import VPR, WOOL, _write_library
 
     _write(tmp_path, room109_document())
@@ -616,15 +617,32 @@ def test_a_tunable_vpr_in_the_library_never_shows_on_the_zone_page(tmp_path: Pat
     _old_search_design(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        _open_scheme(page, "room109")
-        in_step(page, "#elevation-wall-x0").click()
-        assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL]
-        assert page.evaluate(f"[zoneLibrary.length > 0, zoneLibrary.some(entry => entry.id === '{VPR}')]") == [True, False]
+        # 縮圖送回材料庫原本那一筆（送「交給搜尋」那一份會被曲線介面拒收）；回覆照實是「沒有精度」不畫線。
+        # 從開頁就開始等：縮圖看得到就取，整檔平行跑時它可能在打開小框之前就取完了（只包住打開小框那一段會等不到）。
+        with page.expect_response(lambda response: response.url.endswith("/api/material-curve")
+                                  and json.loads(response.request.post_data or "{}").get("id") == VPR) as answer:
+            _open_scheme(page, "room109")
+            in_step(page, "#elevation-wall-x0").click()
+            assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL, VPR]
+            assert page.evaluate(f"libraryEntry('{VPR}').front_depth_m") == [0.001, 0.003]
+            assert page.evaluate(f"adjustWords(libraryEntry('{VPR}'))") == "可調：厚 6～10 cm、空腔：沒有（直接貼牆）、鋼板板厚 1～3 mm"
+            open_panel(page, "x0", "whole_wall")
+            row = page.locator(f"#zone-panel-list .zv-candidate[data-choice='{VPR}']")
+            row.scroll_into_view_if_needed()
+        assert answer.value.status == 200 and answer.value.json()["status"] == "no_precision"
+        assert json.loads(answer.value.request.post_data or "{}")["kind"] == "tunable_layers"
+        expect(row).to_contain_text("鋼板 VPR（自編）")
+        expect(row).to_contain_text("可調")
+        page.locator("#zone-panel").screenshot(path=str(tmp_path / "vpr-zone-panel.png"))
+        page.locator("#zone-page-close").click()
+        in_step(page, "#elevation-wall-floor").click()
+        assert VPR not in _chips(page, "floor", "whole_wall")
+        # 它只交給搜尋調：指定材料的選單（牆面、地板）照舊沒有它。
         for wall in ("x0", "floor"):
             in_step(page, f"#elevation-wall-{wall}").click()
             assert VPR not in material_values(page, wall, "whole_wall")
-        assert "鋼板 VPR（自編）" not in page.locator("body").inner_text()
         assert watched.page_errors == [] and watched.console_errors == []
+
 
 def test_old_mounted_door_changes_only_depth_after_save(tmp_path: Path, browser: Browser) -> None:
     document = room109_document()

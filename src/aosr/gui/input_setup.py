@@ -305,6 +305,8 @@ def _speaker_edit(document: dict[str, object], action: str, value: str | bool) -
         document["speaker_setup"] = default_speaker_setup()
         return
     setup = cast(dict[str, object], document.get("speaker_setup"))
+    if not setup and action == "follow_mount_height":
+        return  # 還沒設喇叭就沒有擺法可跟：02 換模式時頁面照例叫這一條，不准讓整件換模式失敗（逐塊審主線 02 A1）
     if not setup:
         raise InputShapeError("先勾選喇叭設定")
     if action == "speaker_kind":

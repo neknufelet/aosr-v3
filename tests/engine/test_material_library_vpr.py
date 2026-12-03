@@ -1,4 +1,5 @@
-"""可調 VPR 的材料格式（#1200 第 1 支）考卷：新的一種材料存得進、讀得回、轉得成家族；舊的東西一個位元都不變。
+"""可調 VPR 的材料格式（#1200 第 1 支）考卷：新的一種材料存得進、讀得回；舊的東西一個位元都不變。
+接成搜尋家族（#1564 第 3 支）的考卷在 ``test_vpr_search_family``。
 
 格式是通用的「可調多層構造」（``tunable_layers``：初值排法的層＋哪一層的哪一格可調），這一支只收、只考 ``structure = "vpr"``。
 
@@ -9,9 +10,9 @@
   ``builtin.json`` 與 ``api_materials_rows.json`` 兩份清單照新的內建材料重存，其餘八份一個位元都沒動；#1326 分組之後材料頁每一列的 ``placement`` 多一格 ``family``（四組之一），整面類與舊門窗換了能用的面，
   ``api_materials_rows.json`` 再照分支重存一次，其餘九份照舊；Astra 補審 #1286 第 1 條之後材料頁每一列多一格 ``version``
   （內建 null、使用者材料是那一筆的雜湊，設計器存回時核對），拿掉那一格逐位等於前一個釘值 9cb065dd…（142217），
-  ``api_materials_rows.json`` 照分支重存，其餘九份照舊）。材料庫裡多一筆可調 VPR 時同樣這幾樣也要等於釘的值
-  （使用者材料庫與材料頁清單先拿掉那一筆再比）。
-- 新格式：每一條拒收理由一題；轉家族；交給第三階段時計畫那一步用白話拒收。
+  ``api_materials_rows.json`` 照分支重存，其餘九份照舊）。材料庫裡多一筆可調 VPR 時，搜尋不碰的那幾樣也要等於釘的值
+  （使用者材料庫與材料頁清單先拿掉那一筆再比）；搜尋那幾樣（#1564 第 3 支起收它）只准多它那一族。
+- 新格式：每一條拒收理由一題。
 
 數字全部自編（鋼板 1.5 mm、背襯 8 cm、流阻 9000），不是任何真房間或文獻的值。
 """
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -49,7 +51,6 @@ _ENTRY: TypeAdapter[library.LibraryEntry] = TypeAdapter(library.LibraryEntry)
 VPR = "steel_vpr"
 WOOL = "user_wool_32k"
 PANEL = "user_panel"
-REFUSAL = "材料「鋼板 VPR（自編）」（steel_vpr）是可調 VPR：還不能由程式最佳化，搜尋那一層還沒接上"
 
 # 主線 aff9e22e 的產品程式上 artifacts(…, with_vpr=False) 每一樣的（SHA-256, 位元組數）；樹外
 # baseline/ 存的是同一批位元組。
@@ -241,9 +242,26 @@ def test_old_library_snapshot_plan_and_pages_are_byte_identical_to_main(tmp_path
     assert _digests(artifacts(tmp_path / "data", with_vpr=False)) == PINNED
 
 
+_SEARCH_SIDE = ("snapshot_v1.json", "snapshot_v2.json", "search_materials.json", "plan.json", "api_zone_limits.json")
+
+
 def test_adding_a_tunable_vpr_changes_no_old_byte(tmp_path: Path) -> None:
-    """材料庫多一筆可調 VPR：舊材料的讀寫、快照、搜尋設定與指紋、計畫、材料頁的舊列、分區頁限制檢查都等於主線那一份。"""
-    assert _digests(artifacts(tmp_path / "data", with_vpr=True)) == PINNED
+    """材料庫多一筆可調 VPR：舊材料的讀寫、材料頁的舊列等於主線那一份；搜尋那幾樣（#1564 第 3 支起接成家族）
+    只准多它那一族：快照多它一筆、搜尋設定的舊家族原樣在前、計畫沒寫清單的區多它一族、分區頁沒寫清單的那一塊多它一行。"""
+    found = artifacts(tmp_path / "new", with_vpr=True)
+    old = artifacts(tmp_path / "old", with_vpr=False)
+    digests = _digests(found)
+    assert {name: value for name, value in digests.items() if name not in _SEARCH_SIDE} == {
+        name: value for name, value in PINNED.items() if name not in _SEARCH_SIDE}
+    for name in ("snapshot_v1.json", "snapshot_v2.json"):
+        rows = json.loads(found[name])["materials"]
+        assert [row["id"] for row in rows] == [WOOL, VPR] and json.loads(old[name])["materials"] == [rows[0]]
+    settings, before = json.loads(found["search_materials.json"]), json.loads(old["search_materials.json"])
+    assert settings["settings"]["family"][:-1] == before["settings"]["family"] and settings["settings"]["family"][-1]["id"] == VPR
+    assert json.loads(found["plan.json"])["families"] == [*json.loads(old["plan.json"])["families"], VPR]
+    limits, before = json.loads(found["api_zone_limits.json"]), json.loads(old["api_zone_limits.json"])
+    targets = limits["caps"]["x0"]["auto1"]["targets"]
+    assert targets[:-1] == before["caps"]["x0"]["auto1"]["targets"] and targets[-1]["target"] == VPR
 
 
 # ---- 新格式：讀、寫、一筆長什麼樣 ----
@@ -284,26 +302,24 @@ def test_depth_counts_plate_backing_and_fixed_front_layers() -> None:
     assert [layer.kind for layer in assembly.layers] == ["slotted", "porous", "board", "porous"]
 
 
-@pytest.mark.parametrize("kind", ("tunable_layers", "optimizable"))
 @pytest.mark.parametrize("at_minimum", (True, False), ids=("minimum", "initial"))
-def test_1202_1_total_depth_can_equal_the_cap(kind: str, at_minimum: bool) -> None:
-    """#1202-1：鋼板或空腔佔 1.5 毫米、棉或背襯佔 50 毫米，總深剛好等於上限 51.5 毫米要收；上限少 0.1 毫米就拒收。
-    兩個數相加會多出一格浮點尾數（0.051500000000000004），不准因為這一格就拒收剛好排得下的材料。
-    可最佳化材料接成搜尋家族那一步（``FamilySettings``）用同一個比法，考卷在 ``test_family_depth_cap.py``。"""
-    cap = 0.0515
-    if kind == "tunable_layers":
-        variables = ([_thickness(range=[0.05, 0.08], choices=[0.05, 0.08], initial=0.05)]
-                     if at_minimum else [_mass()])
-        document = _vpr(layers=[_plate(), _backing(0.05)], variables=variables, max_total_depth_m=cap)
-    else:
-        document = _wool() | {
-            "porous_thickness": {"adjustable": False, "range_m": [0.05, 0.05], "initial_m": 0.05},
-            "cavity": {"adjustable": True, "range_m": [0.0015 if at_minimum else 0.0, 0.05], "initial_m": 0.0015},
-            "max_total_depth_m": cap, "suggested_total_depth_m": None,
-        }
-    assert _ENTRY.validate_python(document).kind == kind
+def test_vpr_cap_is_judged_like_the_search_family(at_minimum: bool) -> None:
+    """#1564 第 3 支（暫時取代 #1202-1 對可調 VPR 的放寬）：可調 VPR 的鋼板佔 1.5 毫米、背襯佔 50 毫米。總深照搜尋的加法順序算（``stack_total``），
+    上限等於那個和就收，材料庫收、接成搜尋家族也收；上限寫 51.5 毫米時，和多出一格浮點尾數（0.051500000000000004），
+    搜尋家族（``FamilySettings``，嚴格比）放不下，材料庫也要拒收。修前（#1202-1 只放寬材料庫那一半）存得進，
+    一開跑整個材料庫被拒（``MaterialsRefused``）。之後 #1468 那支讓搜尋與材料庫一起放過這一格尾數時，這題的 0.0515 改回「收」。"""
+    variables = ([_thickness(range=[0.05, 0.08], choices=[0.05, 0.08], initial=0.05)]
+                 if at_minimum else [_mass()])
+    document = _vpr(layers=[_plate(), _backing(0.05)], variables=variables)
+    # 背襯厚度調、板重不調：鋼板是不調的層（最後加）；板重調：鋼板板厚是調的那一格（接在背襯後面加）。
+    exact = material_gradient.stack_total(0.05, 0.0, [] if at_minimum else [0.0015], 0.0015 if at_minimum else 0.0)
+    assert exact == 0.051500000000000004
+    entry = _ENTRY.validate_python(document | {"max_total_depth_m": exact})
+    assert isinstance(entry, library.TunableLayersEntry)
+    family, _ = search_library.vpr_search_family(entry)
+    assert family.max_total_depth_m == exact
     with pytest.raises(ValidationError, match="最薄排法的總深" if at_minimum else "初值總深"):
-        _ENTRY.validate_python(document | {"max_total_depth_m": 0.0514})
+        _ENTRY.validate_python(document | {"max_total_depth_m": 0.0515})
 
 
 def test_1202_5_depth_overflow_is_a_material_error(tmp_path: Path) -> None:
@@ -330,6 +346,39 @@ def test_1202_5_depth_overflow_is_a_material_error(tmp_path: Path) -> None:
         body = listing.json()
         assert "總深度" in body["user_file_problem"]
         assert body["materials"] and all(row["builtin"] for row in body["materials"])
+
+
+NO_CAP_OVERFLOWS: dict[str, Doc] = {
+    "air_layers": {"layers": [{"kind": "air", "thickness_m": 1e308}] * 2 + [_plate(), _backing()],
+                   "variables": [_mass(layer=2), _thickness(layer=3)]},
+    "plate_mass_over_density": {"layers": [_plate(1e300), _backing()], "variables": [_thickness()], "plate_density_kg_m3": 1e-300},
+    "plate_mass_range": {"variables": [_mass(range=[7.85, 1e300]), _thickness()], "plate_density_kg_m3": 1e-9},
+    "plate_mass_underflow": {"layers": [_plate(1e-300), _backing()], "variables": [_mass(range=[1e-300, 1.0], initial=1e-300)],
+                             "plate_density_kg_m3": 1e300},
+    "plate_range_collapses": {"layers": [_plate(1e-300), _backing()],
+                              "variables": [_mass(range=[1e-300, math.nextafter(1e-300, 1.0)], initial=1e-300)], "plate_density_kg_m3": 1e20},
+}
+
+
+@pytest.mark.parametrize("name", NO_CAP_OVERFLOWS)
+def test_overflow_without_a_cap_is_refused_and_the_page_still_lists(tmp_path: Path, name: str) -> None:
+    """審查（#1564 第 3 支併主線）：沒寫總深上限時，總深或板重 ÷ 密度溢位（或小到變成 0）的可調 VPR 也要存檔時白話拒收；
+    檔裡已經有這一筆時材料頁照列、講出哪裡壞，不回 500（材料頁清單每一列都會接一次搜尋家族）。"""
+    document = _vpr(**NO_CAP_OVERFLOWS[name]) | {"max_total_depth_m": None}
+    path = user_library_path(tmp_path)
+    _write_library(path, with_vpr=False)
+    previous = path.read_bytes()
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)),
+                    base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
+        saved = client.put(f"/api/materials/{VPR}", json=document)
+        assert saved.status_code == 400, saved.text
+        assert "總深度" in saved.json()["error"] or "板厚" in saved.json()["error"]
+        stored = json.loads(previous)
+        stored["materials"].append(document)
+        path.write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
+        listing = client.get("/api/materials")
+        assert listing.status_code == 200, listing.text
+        assert listing.json()["user_file_problem"]
 
 
 def test_only_the_listed_cells_move_and_one_is_enough() -> None:
@@ -392,31 +441,7 @@ def test_the_optimizable_kind_still_refuses_a_bonded_backing() -> None:
         _ENTRY.validate_python(_wool() | {"porous": _backing(0.05)})
 
 
-# ---- 轉成家族 ----
-
-def test_a_tunable_vpr_becomes_its_own_family_outside_the_search_settings() -> None:
-    """可調 VPR 的家族是另一種（板重範圍＋背襯合法厚度＋總深上限），不進搜尋設定的家族清單：舊家族與指紋不動。"""
-    entry = cast("library.TunableLayersEntry", _ENTRY.validate_python(_vpr()))
-    family, preset = search_library.vpr_family(entry)
-    assert isinstance(family, material_gradient.VprFamilySettings)
-    assert family.model_dump(mode="json") == {
-        "id": VPR, "plate_density_kg_m3": 7850.0, "plate_mass_range_kg_m2": [7.85, 23.55], "plate_mass_choices_kg_m2": None,
-        "initial_plate_mass_kg_m2": 11.775, "backing_thicknesses_m": [0.06, 0.08, 0.1], "initial_backing_thickness_m": 0.08,
-        "front_depth_m": 0.0, "max_total_depth_m": 0.12, "template_preset": VPR}
-    assert preset.id == VPR and preset.material == library.initial_assembly(entry).model_dump(mode="json")
-    plate_only = cast("library.TunableLayersEntry", _ENTRY.validate_python(_faced(variables=[_mass(layer=2)], max_total_depth_m=None)))
-    loose, _ = search_library.vpr_family(plate_only)
-    assert loose.backing_thicknesses_m == (0.08,) and loose.front_depth_m == pytest.approx(0.022, rel=1e-12)
-    assert loose.max_total_depth_m == pytest.approx(0.022 + 0.003 + 0.08, rel=1e-12)
-    backing_only = cast("library.TunableLayersEntry", _ENTRY.validate_python(_vpr(variables=[_thickness()])))
-    assert search_library.vpr_family(backing_only)[0].plate_mass_range_kg_m2 == (11.775, 11.775)
-    presets = load_construction_presets(config_path("construction_presets.toml"))
-    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
-    merged = search_library.with_user_materials(settings, presets, (entry,))
-    assert merged.settings == settings and merged.entries == () and list(merged.presets) == list(presets)
-
-
-# ---- 交給第三階段：計畫那一步白話拒收 ----
+# ---- 交給第三階段：別的材料照常 ----
 
 def _plan(tmp_path: Path, design: DesignSettings, request: GradientRequest) -> Callable[[], object]:
     data_dir = tmp_path / "data"
@@ -425,27 +450,14 @@ def _plan(tmp_path: Path, design: DesignSettings, request: GradientRequest) -> C
     return lambda: _jobs(data_dir).plan(_scheme(), design, request)
 
 
-def test_plan_refuses_a_tunable_vpr_in_an_allowed_list_in_plain_words(tmp_path: Path) -> None:
-    design = DesignSettings(scheme_id="zoned", zones={
-        "x0": {"r0_c0": ZoneDesign(mode="search", allowed=("glass_wool_48k", VPR, "none")), "r1_c1": ZoneDesign(mode="search")}})
-    with pytest.raises(PlanRefused) as caught:
-        _plan(tmp_path, design, GradientRequest())()
-    assert str(caught.value) == REFUSAL + "；先從准用清單或選的材料組拿掉它，其他材料照舊可以由程式最佳化"
-
-
-def test_plan_refuses_a_tunable_vpr_picked_as_the_family(tmp_path: Path) -> None:
-    with pytest.raises(PlanRefused, match=REFUSAL.replace("（", r"\（").replace("）", r"\）")):
-        _plan(tmp_path, _plan_design(), GradientRequest(family=VPR))()
-
-
 def test_plan_of_other_materials_goes_through_with_a_tunable_vpr_in_the_library(tmp_path: Path) -> None:
     plan, materials, entries = cast(tuple[object, search_library.SearchMaterials, tuple[library.LibraryEntry, ...]],
                                     _plan(tmp_path, _plan_design(), GradientRequest())())
-    assert VPR in {entry.id for entry in entries} and VPR not in {family.id for family in materials.settings.family}
+    assert VPR in {entry.id for entry in entries} and VPR in {family.id for family in materials.settings.family}
     assert plan is not None
 
 
-# ---- 網頁：材料頁列得出來、分區不能指定它 ----
+# ---- 網頁：材料頁列得出來（分區不能指定它的考卷在 test_vpr_search_family） ----
 
 def test_material_page_lists_the_tunable_vpr_with_its_kind_label_and_curve_inputs(tmp_path: Path) -> None:
     _write_library(user_library_path(tmp_path), with_vpr=True)
@@ -454,14 +466,3 @@ def test_material_page_lists_the_tunable_vpr_with_its_kind_label_and_curve_input
     assert listing["user_file_problem"] is None and listing["entry_kind_labels"]["tunable_layers"] == "可調多層構造"
     row = next(row for row in listing["materials"] if row["entry"]["id"] == VPR)
     assert row["builtin"] is False and row["basis"] == "模擬，之後要拿實測對照" and row["placement"]["group"] == "wall"
-
-
-def test_a_zone_cannot_be_pinned_to_a_tunable_vpr(tmp_path: Path) -> None:
-    """分區「指定貼一種」點到可調 VPR：照講還不能用，不是 500、也不說它是可最佳化材料。"""
-    _write_library(user_library_path(tmp_path), with_vpr=True)
-    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
-    reply = client.post("/api/zone-material", json={"scheme": _cut(PRESET), "wall": "x0", "zone": "z1", "choice": "fixed",
-                                                    "material_id": VPR})
-    assert reply.status_code == 400, reply.text
-    assert reply.json()["error"] == ("「鋼板 VPR（自編）」是可調 VPR：還不能用在分區上（程式最佳化這種材料還沒接上）；"
-                                     "要整塊貼請另存成固定材料的多層構造")
