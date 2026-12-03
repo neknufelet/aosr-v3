@@ -36,6 +36,8 @@ def test_input_bad_furniture_plan_shows_chinese_problem_lines(browser: Browser, 
             "左聲道喇叭 z 座標、右聲道喇叭 z 座標：高度 0.93501 m 跟擺法推出值不同：桌面頂 0.73 m＋聲學中心離箱底 0.205 m＝0.935 m",
             "第 1 件家具（書桌，桌板）：超出房間接觸界線"]
         _assert_text_is_formatted(page)
+        # 底列那一行看得到的字要帶條數（審查 #1459 第 6 條：之前只截圖，拿掉「（共 2 條）」照樣綠）。
+        assert page.locator("#check-plan").inner_text().endswith("（共 2 條） ▸")
         assert all("422" in error for error in watched.console_errors), watched.console_errors
         assert not watched.page_errors
         page.locator("#check-state").screenshot(path=str(tmp_path / "furniture-problems.png"))  # 平面圖問題寫在底列那一行，訊息列不再顯示第二次（#1264 IA01c 第三刀）
