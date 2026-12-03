@@ -278,8 +278,9 @@ def _stack(theta: np.ndarray, design: SurfaceDesign, fixed: float) -> float:
 @pytest.mark.parametrize("kind", LAYERED_KINDS)
 def test_layered_face_values_never_pass_the_cap(kind: str) -> None:
     """上限 0.15、不調的層 0.05：修前頂照共用比法推成 0.10000000000000002（主線 0.09999999999999999），投影、取規格切空腔與
-    重調盒界都切到這個頂，產生的總深 0.15000000000000002 超過上限。修後頂照主線嚴格算，產生的總深用純加法比不超過 0.15
-    （這裡刻意不用 exceeds_depth_cap：那一條放過一格，修前也會綠）；取到的規格照共用比法判可行。"""
+    重調盒界都切到這個頂，產生的總深 0.15000000000000002 超過上限。修後頂照主線嚴格算，切出來的空腔（高於空腔下界）總深用
+    純加法比不超過 0.15（這裡刻意不用 exceeds_depth_cap：那一條放過一格，修前也會綠）。空腔放在下界的那一組是「合法規格＋
+    下界」本來的十進位數（棉 0.1＋空腔 0＋不調的層 0.05 得 0.15000000000000002），不是切出來的，照共用比法收、判可行。"""
     designs = _layered_designs(kind, 0.15, 0.05)
     design = designs[0]
     lower, upper = search.design_bounds(designs)
@@ -290,11 +291,11 @@ def test_layered_face_values_never_pass_the_cap(kind: str) -> None:
         theta = upper.copy()
         theta[0] = thickness
         snapped = search.snap_to_specs(theta, designs).theta
-        assert _stack(snapped, design, 0.05) <= 0.15, (thickness, snapped.tolist())
+        assert snapped[1] == lower[1] or _stack(snapped, design, 0.05) <= 0.15, (thickness, snapped.tolist())
         assert search.is_feasible(snapped, designs)
         widest = snapped.copy()
         widest[1] = search.retune_bounds(snapped, designs)[1][1]
-        assert _stack(widest, design, 0.05) <= 0.15, (thickness, widest.tolist())
+        assert widest[1] == lower[1] or _stack(widest, design, 0.05) <= 0.15, (thickness, widest.tolist())
 
 
 @pytest.mark.parametrize("kind", LAYERED_KINDS)
