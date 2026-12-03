@@ -107,3 +107,26 @@ def test_pasting_then_swapping_the_backing_and_back_keeps_the_zone_scattering(cl
     sent = {key: value for key, value in setting.items() if key != "backing_entry"}  # 網頁送的是背後換之前那幾格，不送代號
     status, result = _post(client, document, "z1", choice="original", **sent)
     assert status == 200 and result["material"] == wall and result.get("scattering") == OWN, result
+
+
+def test_a_paste_over_a_replacement_with_no_record_does_not_hand_the_layer_scattering_to_the_wall(client: TestClient,
+                                                                                                  tmp_path: Path) -> None:
+    """複審 N-1：這一區先被材料庫一筆沒帶散射的固定阻抗直接取代（看不出原牆），再貼上帶 0.83 的粗面板；背後那一塊沒帶散射，
+    所以沒有紀錄。修前拆掉貼層、或換背後時記的「換之前的散射」都照抄貼上去那一筆的 0.83；應該都不帶（Astra 補審 #1109 r2-N2）。"""
+    solid = {**BACK, "id": "solid_r", "label": "實心板 R（考卷自編）"}
+    _library_with(tmp_path, PANEL, BACK, solid)
+    document = _cut_document()
+    setting: dict[str, object] = {}
+    status, result = _post(client, document, "z1", choice="fixed", material_id="solid_r")
+    assert status == 200 and result["replaced_entry"] == "solid_r" and "scattering" not in result, result
+    _apply(document, setting, result)
+    status, result = _post(client, document, "z1", choice="fixed", material_id="rough_panel", replaced_entry="solid_r")
+    assert status == 200 and result["origin"] == "unknown" and result.get("scattering") == ROUGH, result
+    assert "mounted_wall_scattering" not in result, result
+    _apply(document, setting, result)
+    status, backed = _post(client, document, "z1", choice="backing", material_id="back_plate", replaced_entry="solid_r", **setting)
+    assert status == 200 and backed["backing_wall"] == BACK["material"], backed
+    assert "backing_scattering" not in backed, "換背後時記的換之前散射是貼上去那一筆的"
+    status, unwrapped = _post(client, document, "z1", choice="original", replaced_entry="solid_r", **setting)
+    assert status == 200 and unwrapped["material"] == BACK["material"], unwrapped
+    assert "scattering" not in unwrapped, "拆掉貼層，背後那一塊拿到貼上去那一筆的散射"

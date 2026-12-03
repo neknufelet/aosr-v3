@@ -251,7 +251,8 @@ def _zone_scattering(scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone,
                      box: tuple[tuple[float, float], tuple[float, float]], base: Origin,
                      entry: LibraryEntry | None) -> MaterialScattering | None:
     """這一區換完帶哪一份散射係數，跟著朝房間那一面走：放上材料庫的一筆（貼上或取代）帶那一筆的；放回原牆時，
-    原方案那一區帶的照帶、現在的材料原樣留著就留它自己的、拆掉貼層露出的原牆照設計設定記的貼上去之前那一份（沒記就不帶）。
+    原方案那一區帶的照帶、現在的材料原樣留著就留它自己的、拆掉貼層露出的那一塊（原牆或看不出原牆時背後那一塊）照設計設定記的
+    貼上去之前那一份（沒記就不帶）。
     選的一筆跟原牆一模一樣當成保留原樣（``entry`` 傳 None），散射也照原牆。"""
     if entry is not None:
         return entry.scattering
@@ -260,8 +261,9 @@ def _zone_scattering(scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone,
             return original_zone(scene.original_walls, choice.wall, choice.zone, box).scattering
         except BaselineRefused as exc:
             raise ZoneMaterialError(str(exc)) from exc
-    if isinstance(item.material, MountedOnWall) and choice.mounted_wall_scattering is not None:
+    if isinstance(item.material, MountedOnWall):
         # 貼層背後那一面原牆自己帶的散射，貼上去時方案那一區已換成貼的那一筆的；修前拆掉貼層就不見（Astra 補審 #1109 r2-N2）。
+        # 沒有紀錄就不帶，不拿這一區現在的（那是貼上去那一筆的，複審 N-1：看不出原牆時修前照抄它）。
         return choice.mounted_wall_scattering
     return item.scattering if base.source in ("current", "unknown") else None
 
