@@ -32,6 +32,8 @@ function originalText(material) {
   return inputDefaults.material_form[material.kind].label;
 }
 function originalLine(wall) {
+  const backed = backingSetting(wall);
+  if (backed) return originalText(backed.backing_wall);
   if (!zonedWall(wall)) return originalText(originalMaterial(wallMaterial(wall)));
   const originals = scheme.scene.surface_zones_by_wall[wall].map(zone => originalMaterial(zone.material));
   return originals.every(material => sameMaterial(material, originals[0])) ? originalText(originals[0])

@@ -707,7 +707,8 @@ def plain_problems(problems: Sequence[SchemeProblem], document: object) -> list[
     """給網頁的問題清單：直達被擋每對一行，其餘同一句合併欄名；原路徑與原文另外留著。
 
     每一條是 {text: 直接印的一行, message: 白話, fields: 表單中文欄名, paths: 原本的欄位路徑,
-    details: 原本的「路徑：訊息」}；頁面只印 text，技術細節要看時才用 paths／details。
+    details: 原本的「路徑：訊息」, short: 底列那一行的短句（見 :func:`_short_line`）}；頁面只印 text，技術細節要看時才用
+    paths／details。只剩技術明細、畫面上沒有字的那一條（不適用的擺法分支）沒有 short。
     """
     scheme = _as_document(document)
     groups: dict[tuple[str, str], list[tuple[tuple[str, ...], SchemeProblem]]] = {}
@@ -721,6 +722,9 @@ def plain_problems(problems: Sequence[SchemeProblem], document: object) -> list[
         pair = problem.path if message.startswith("不符合擺位要求：直達路徑被家具 ") else ""
         groups.setdefault((message, pair), []).append((fields, problem))
     rows = [_merged(message, members) for (message, _), members in groups.items()]
+    codes = _user_codes(scheme, problems)
+    for row in rows:
+        row["short"] = _short_line(cast(list[str], row["fields"]), message=cast(str, row["message"]), codes=codes)
     return _keep_filtered_details(rows, filtered)
 
 
@@ -747,3 +751,59 @@ def _merged(message: str, members: list[tuple[tuple[str, ...], SchemeProblem]]) 
     return {"text": f"{'、'.join(fields)}：{message}" if fields else message, "message": message,
             "fields": fields, "paths": list(dict.fromkeys(problem.path for _, problem in members)),
             "details": list(dict.fromkeys(str(problem) for _, problem in members))}
+
+
+# 底列那一行的短句（problems 每條的 short，check_state.js 照印、不再自己切；審查 #1459 第 5 條複查）：第一個「；」之前那一截、
+# 拿掉句尾的括號說明；欄名裡「；」後面是填法說明（「量測頻率，Hz；有限正數…」），切在那裡、後面的欄名與白話不寫。
+# 切點只認伺服器自己寫的字：使用者給的字（方案裡的代號、名字、鍵，問題路徑的每一段）可以有「；」與括號，先遮成不切的字才找切點，
+# 等於在代入代號之前就切好（「直達路徑被家具 桌；左 擋住」不切成「…家具 桌」，「座位 側；後」不切成「座位 側」）。
+CUT_MARKS = ("；", "（", "）")
+OPAQUE = "￼"  # 遮代號用的字（物件替代字元）：不是切點，伺服器寫的字裡也沒有它
+TAIL_NOTE = re.compile(r"（[^（）]*）$")
+
+
+def _user_words(value: object) -> list[str]:
+    """方案裡使用者給的每一個字串（鍵與值，逐層）。"""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [word for key, item in value.items() for word in (*_user_words(key), *_user_words(item))]
+    if isinstance(value, (list, tuple)):
+        return [word for item in value for word in _user_words(item)]
+    return []
+
+
+def _user_codes(document: Document, problems: Sequence[SchemeProblem]) -> frozenset[str]:
+    """要遮的那幾個：使用者給的字與路徑每一段裡，帶「；」或括號的（不帶的遮不遮都不影響切點，不遮）。"""
+    words = (*_user_words(document), *(part for problem in problems for part in problem.path.split(".")))
+    return frozenset(word for word in words if any(mark in word for mark in CUT_MARKS))
+
+
+def _opaque(text: str, codes: frozenset[str]) -> str:
+    """一樣長的一份：代號佔的字換成 OPAQUE；切點在這一份上找，位置照搬回原字串。"""
+    masked = list(text)
+    for code in codes:
+        start = text.find(code)
+        while start >= 0:
+            masked[start:start + len(code)] = [OPAQUE] * len(code)
+            start = text.find(code, start + 1)
+    return "".join(masked)
+
+
+def _drop_tail_note(text: str, codes: frozenset[str]) -> str:
+    found = TAIL_NOTE.search(_opaque(text, codes))
+    return text[:found.start()] if found else text
+
+
+def _short_line(fields: list[str], *, message: str, codes: frozenset[str]) -> str:
+    """一條問題的短句；欄名之間、欄名接白話的寫法跟 text 一樣（「、」「：」）。"""
+    names: list[str] = []
+    for field in fields:
+        # 欄名只看第一個括號之前的「；」（括號裡是家具的種類與代號）。
+        hint = _opaque(field, codes).split("（", 1)[0].find("；")
+        if hint >= 0:
+            return _drop_tail_note("、".join([*names, field[:hint]]), codes)
+        names.append(field)
+    cut = _opaque(message, codes).find("；")
+    words = _drop_tail_note(message[:cut] if cut >= 0 else message, codes)
+    return (f"{'、'.join(names)}：" if names else "") + words

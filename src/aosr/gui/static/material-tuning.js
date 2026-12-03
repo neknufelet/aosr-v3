@@ -182,6 +182,7 @@ function renderLimits(active) {
     const name = elementName(layer).split(/\s{2,}|　/)[0];
     if (isFront(layer)) return frontTuned(layer).map(key => [name, frontFieldLabel(layer, key), range(frontSpecs.get(layer).fields[key])]);
     const spec = thicknessSpecs.get(layer);
+    if (layer.kind === "air" && spec?.adjustable && !spec.initial_m) return [["空腔", "深度", "直接貼牆，這一場不調"]];  // 同清單（高 7）
     return spec?.adjustable ? [[layer.kind === "air" ? "空腔" : name, layer.kind === "air" ? "深度" : "厚度", range(spec)]] : [];
   });
   if (depthLimits.max_total_depth_m) rows.push(["合計", "最深", String(millimeters(depthLimits.max_total_depth_m))]);

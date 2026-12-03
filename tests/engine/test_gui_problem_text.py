@@ -18,7 +18,8 @@ from aosr.reporting.validation import SchemeProblem
 
 COMMIT = "a" * 40
 RUN_ID = "b" * 32
-KEYS = {"text", "message", "fields", "paths", "details"}
+# 伺服器每一條都送 short（底列那一行的短句，#1468 輸入頁審查 M）：欄位剛好是這六個。
+KEYS = {"text", "message", "fields", "paths", "details", "short"}
 # 英文字連三個以上＝欄位路徑或英文訊息漏到畫面上（長 Lx、x 座標這種單位與軸名只有一兩個字母）。
 ENGLISH = re.compile(r"[A-Za-z_]{3,}")
 
@@ -65,6 +66,10 @@ def _plain_shape(problems: list[dict[str, object]]) -> None:
     messages = [item["message"] for item in problems]
     assert messages == list(dict.fromkeys(messages))
     assert not [item["text"] for item in problems if ENGLISH.search(cast(str, item["text"]))]
+    # short 是從原句（text）切出來的開頭那一截，非空，也不准漏英文。
+    shorts = [(cast(str, item["short"]), cast(str, item["text"])) for item in problems]
+    assert all(short and text.startswith(short) for short, text in shorts), shorts
+    assert not [short for short, _ in shorts if ENGLISH.search(short)]
 
 
 def test_blank_cells_share_one_line_with_the_form_names(tmp_path: Path) -> None:

@@ -123,7 +123,10 @@ function rangeText(entry) {
   const wool = entry.porous_thickness;
   if (wool?.adjustable) parts.push("棉 " + (wool.choices_m?.length ? wool.choices_m.map(mm).join("／") : wool.range_m.map(mm).join("–")));
   const gap = entry.cavity;
-  if (gap?.adjustable) parts.push("空腔 " + (gap.choices_m?.length ? gap.choices_m.map(mm).join("／") : gap.range_m.map(mm).join("–")));
+  // 空腔初值空白或 0：樣板沒有空氣層，搜尋不調它（search_library.cavity_notes 同一條規則），不列成可調範圍
+  // （逐塊審主線第二步「材料庫與設計器」高 7：修前內建 24K、96K 寫「空腔 0–250」，搜尋實際不調）。
+  if (gap?.adjustable && !gap.initial_m) parts.push("直接貼牆，這一場不調空腔");
+  else if (gap?.adjustable) parts.push("空腔 " + (gap.choices_m?.length ? gap.choices_m.map(mm).join("／") : gap.range_m.map(mm).join("–")));
   // 前面疊的層給程式調的格子（#1564 第 4 支）：「圓孔板孔徑 6–10」，有規格寫規格。
   for (const item of entry.front_variables ?? []) {
     const layer = entry.front[item.layer], spec = form()[layer.kind];
