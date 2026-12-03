@@ -643,7 +643,7 @@ def test_zone_range_search_fixed_candidate_checks_start_from_the_projected_start
         given.append(kwargs.get("ranged"))
         return {"x0": (1.0 + 0.0j,)}
 
-    monkeypatch.setattr(fixed_candidates, "candidate_designs", lambda designs, *args: designs)
+    monkeypatch.setattr(fixed_candidates, "candidate_designs", lambda designs, *args, **kwargs: designs)
     monkeypatch.setattr(fixed_candidates, "design_impedances", impedances)
     real(designs, allowed, run.presets_table(), (50.0,), density_kg_m3=1.2, sound_speed_m_s=343.0, ranged=frozenset({"x0"}))
     assert given == [frozenset({"x0"})]
