@@ -324,13 +324,17 @@ def test_send_to_search_appears_only_with_a_search_zone_saves_then_opens_the_sea
         expect(in_step(page, "#zone-to-search-note")).to_contain_text("這間房貼什麼")
         choose_mode(page, "x0", "whole_wall", "search")
 
+        scheme_before = (tmp_path / "schemes" / "room109.json").read_bytes()
         page.route("**/api/schemes/room109", lambda route: route.abort() if route.request.method == "PUT"
                    else route.continue_())
         in_step(page, "#zone-to-search").click()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
-        expect(page.locator("#messages")).to_have_class("notice")  # 存檔失敗那一句（holdInput 寫的）
+        # 存檔失敗那一句（請求斷掉時 app.js 的 reply 換成的白話，holdInput 寫進訊息列）
+        expect(page.locator("#messages")).to_have_text("連不上本機的網頁伺服器，請確認它還開著")
+        expect(page.locator("#messages")).to_have_class("notice")
         assert page.url == f"{base}/?step=03"
         assert not (tmp_path / "designs" / "room109.json").exists()
+        assert (tmp_path / "schemes" / "room109.json").read_bytes() == scheme_before
         page.unroute("**/api/schemes/room109")
 
         # 只考跳到哪一個網址：搜尋頁一打開就向後端要開跑計畫（重計算），它自己有考卷（#1108），這裡用一頁空殼接住。
