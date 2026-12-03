@@ -412,8 +412,14 @@ class TunableLayersEntry(_EntryBase):
         masses = [float(getattr(self.layers[plate_index], _PLATE_MASS))]
         if mass is not None:
             masses += [*mass.range, *(mass.choices or ())]
+        words = "鋼板板重除以鋼板密度換不成合理的板厚（太大、小到變成 0 或分不開）：請檢查板重和鋼板密度"
         if not all(math.isfinite(value) and value > 0.0 for value in map(self.plate_thickness_m, masses)):
-            raise ValueError("鋼板板重除以鋼板密度換不成合理的板厚（太大或小到變成 0）：請檢查板重和鋼板密度")
+            raise ValueError(words)
+        if mass is not None:  # 除完範圍仍要下限 < 上限、規格仍要由小到大不重複（極小的數除完可能變成同一個）
+            low, high = map(self.plate_thickness_m, mass.range)
+            choices = [self.plate_thickness_m(value) for value in mass.choices or ()]
+            if not low < high or any(a >= b for a, b in itertools.pairwise(choices)):
+                raise ValueError(words)
         self.depth_bounds()
         self.initial_depth_m()
 

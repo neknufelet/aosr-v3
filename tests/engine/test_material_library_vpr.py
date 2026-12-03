@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -354,6 +355,8 @@ NO_CAP_OVERFLOWS: dict[str, Doc] = {
     "plate_mass_range": {"variables": [_mass(range=[7.85, 1e300]), _thickness()], "plate_density_kg_m3": 1e-9},
     "plate_mass_underflow": {"layers": [_plate(1e-300), _backing()], "variables": [_mass(range=[1e-300, 1.0], initial=1e-300)],
                              "plate_density_kg_m3": 1e300},
+    "plate_range_collapses": {"layers": [_plate(1e-300), _backing()],
+                              "variables": [_mass(range=[1e-300, math.nextafter(1e-300, 1.0)], initial=1e-300)], "plate_density_kg_m3": 1e20},
 }
 
 
