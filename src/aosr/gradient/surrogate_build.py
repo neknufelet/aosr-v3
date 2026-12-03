@@ -456,11 +456,12 @@ def _record_check(job: _Run, check: int, model: ReducedModel, verdicts: Mapping[
         return value if math.isfinite(value) else None
 
     try:
-        rows = [FixedCheckRound(check=check, full_solves=model.ledger.full_solves, rank=model.ledger.rank, target=target,
+        rows = [FixedCheckRound(check=check, full_solves=model.ledger.full_solves, rank=model.ledger.rank, target=verdict.target,
+                                only=verdict.surfaces[0] if verdict.alone else None,
                                 frequency_db=finite(verdict.frequency_db), band_db=finite(verdict.band_db),
                                 worst_hz=None if verdict.passed or not math.isfinite(verdict.worst_hz) else verdict.worst_hz,
                                 passed=verdict.passed, seconds=max(0.0, verdict.seconds))
-                for target, verdict in sorted(verdicts.items())]
+                for _, verdict in sorted(verdicts.items())]
         with (job.work / FIXED_ROUNDS_FILE).open("a", encoding="utf-8") as stream:
             for row in rows:
                 stream.write(row.model_dump_json() + "\n")
@@ -493,7 +494,7 @@ def _fixed_checked(job: _Run, builder: ReducedModelBuilder, model: ReducedModel,
     added: list[MaterialSet] = []
     batch, stalled, continuing = 0, False, False
     assert job.start is not None
-    while (failing := {target for target, verdict in verdicts.items() if not verdict.passed}) \
+    while (failing := {verdict.target for verdict in verdicts.values() if not verdict.passed}) \
             and builder.full_solves < job.settings.max_full_solves:
         fresh: list[tuple[MaterialSet, FrequencyBoundaryImpedances]] = []
         if not continuing:
@@ -605,13 +606,14 @@ def _fixed_record(job: _Run, npz: Path, verdicts: Mapping[str, CandidateVerdict]
         configuration_sha256=configuration_sha256(configuration), configuration=configuration,
         manifest_sha256=manifest_digest(manifest_path(npz)), frequencies_hz=axis_hex(frequencies_hz),
         operators_digest=operators_digest(prepared.operators), code_identity=start.code_identity,
-        checks=tuple(FixedCheckRow(target=target, material_sha256=materials[target], frequency_db=verdict.frequency_db,
-                                   band_db=verdict.band_db, frequency_ruler=frequency_ruler, band_ruler=band_ruler,
+        checks=tuple(FixedCheckRow(target=verdict.target, material_sha256=materials[verdict.target],
+                                   frequency_db=verdict.frequency_db, band_db=verdict.band_db,
+                                   frequency_ruler=frequency_ruler, band_ruler=band_ruler,
                                    passed=verdict.passed, surfaces=verdict.surfaces,
-                                   material_digest=candidate_material_digest(target, start.table),
+                                   material_digest=candidate_material_digest(verdict.target, start.table),
                                    full_solves=verdict.report.full_solves,
-                                   impedances_sha256=impedances_sha256(prepared.configurations[target]))
-                     for target, verdict in sorted(verdicts.items())))
+                                   impedances_sha256=impedances_sha256(prepared.configurations[key]))
+                     for key, verdict in sorted(verdicts.items())))
     if check_code_identity() != start.code_identity:
         sys.stderr.write("注意：建替身途中算核對的程式或環境換過（例如主線拉了新提交），固定材料核對紀錄寫成舊格式："
                          "網頁預覽照舊，開跑那一道會照舊重核、不沿用這次的數字\n")
