@@ -1235,7 +1235,7 @@ function rowButton(row, text, work, danger = false) {
   cell.append(button); row.append(cell);
 }
 async function moveResult(item, restore = false) {
-  if (!restore) return archiveScheme(item.scheme_id);
+  if (!restore) return archiveScheme(item.scheme_id, true);
   const data = await api(`/api/archive/${item.run_id}/restore`, "POST", {});
   await refreshMovedLists(data.message);
 }
@@ -1251,9 +1251,10 @@ async function refreshMovedLists(message, tone = "ok") {
 // 刪掉一份（頂條「刪掉這一間」、結果抽屜那一列的封存）：設定檔與它的結果整包收進封存區，救得回來（#1264 IA01c 第二刀）。
 // 刪的是開著的那一份：按下去那一刻起停掉自動存檔（deleting），先等在路上的那一次存完；同一道鎖裡改開剩下最近存的那一份
 // （openAfterDelete），表單不再留著一份已經刪掉的方案。
-async function archiveScheme(name) {
+// fromDrawer：結果抽屜那一列按的，刪的就是那一列的方案；頂條「刪掉這一間」刪的是現在開著的那一份。
+async function archiveScheme(name, fromDrawer = false) {
   if (!name) return;
-  const current = openedId === name;
+  let current = openedId === name;
   if (current) deleting = true;
   try {
     // 剛打完一格就按：離開那一格順手做的事（改尺寸的分區縮放之類）還拿著鎖。等它做完再刪，不擋下——擋下那一句
@@ -1261,8 +1262,10 @@ async function archiveScheme(name) {
     for (let waited = 0; inputBusy && waited < 3000; waited += 50) await new Promise(done => setTimeout(done, 50));
     if (inputBusy) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
     while (autosaving) await autosaving;
-    // 在路上的那一次把算過的這一份存成了新的一份（study → study-2）：要刪的是現在開著的這一份。
-    if (current && openedId !== name) name = openedId;
+    // 在路上的那一次把算過的這一份存成了新的一份（study → study-2）：頂條要刪的是現在開著的這一份。
+    // 抽屜那一列不跟著換名字：刪的照樣是那一列的方案，開著的已經是新的那一份，不清表單（審查 #1456 第 2 條）。
+    if (fromDrawer) current = current && openedId === name;
+    else if (current && openedId !== name) name = openedId;
     const preview = await api(`/api/schemes/${encodeURIComponent(name)}/archive-preview`);
     const results = preview.result_count ? `和它的 ${preview.result_count} 筆結果` : "";
     if (!window.confirm(`刪掉「${name}」${results}？之後可以從「打開別間」的「救回刪掉的」拿回來。`)) return;
