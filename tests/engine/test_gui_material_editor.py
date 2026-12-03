@@ -426,7 +426,8 @@ def test_a_legacy_entry_with_preset_links_blocks_only_itself(tmp_path: Path) -> 
         assert "old_wool" in [row["entry"]["id"] for row in listing["materials"]]
         again = client.put("/api/materials/old_wool", json=legacy)
         assert again.status_code == 400, again.text
-        assert "「舊棉試片」" in again.json()["error"]
+        # 設計器打開舊的這一筆改了再存，兩格會原樣送回、畫面上清不掉：拒收句要給做得到的那條路（複製成新材料）。
+        assert "「舊棉試片」" in again.json()["error"] and "複製成新材料" in again.json()["error"]
         assert path.read_bytes() == before
         assert client.put("/api/materials/my_wool", json=_family(), headers=CREATE).status_code == 200
         assert client.post("/api/materials/old_wool/delete", json={}).status_code == 200
