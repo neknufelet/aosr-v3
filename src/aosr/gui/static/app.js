@@ -817,10 +817,14 @@ async function runAutosave(leaving = false) {
 }
 // 離開這一頁、換方案之前（home.js 的 canLeaveForm），還有沒存的就先存一次；正在存的那一次也等它做完。
 // 存的路上又打了字（快照已經拍了）：再存一輪，最多三輪；存不進去（同一份沒再改）就停，交給離開前那一問（審查 #1443）。
+// 明確要離開：之前沒存成、之後沒再改的那一份，第一輪照樣再試一次（伺服器可能已經恢復；審查 #1443 第 6 條）。
+// 只破例這一次：再試還是沒存成就照停，背景那一秒照舊不重送同一份。
 async function flushAutosave() {
   for (let round = 0; round < 3; round += 1) {
     while (autosaving) await autosaving;
-    if (!autosaveWanted(true) || (autosaveStuck && stuckAt === autosaveMark())) return;
+    const stuck = autosaveStuck && stuckAt === autosaveMark();
+    if (!autosaveWanted(true) || (stuck && round > 0)) return;
+    if (stuck) stuckAt = null;
     await runAutosave(true);
   }
 }
