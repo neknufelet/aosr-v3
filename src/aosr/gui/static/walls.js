@@ -16,11 +16,9 @@ function putOriginalWall(zone, next) {
   if (zone.material.kind === "mounted_on_wall") zone.material.wall = next;
   else { zone.material = next; delete zone.scattering; }
 }
-// 原本的牆換好之後拿掉設計設定裡講舊牆的紀錄（三條路共用：換種類、換構造預設、套用實測表）；整面換掉（不是貼層背後）的連
-// 03 選的那一筆一起拿（見 forgetReplacedEntry）。換的時候貼層照留，所以換完看這一面還是不是貼層就知道換的是哪一塊。
+// 原本的牆換好之後拿掉設計設定裡講舊牆的紀錄（三條路共用：換種類、換構造預設、套用實測表；見 forgetReplacedEntry）。
 function forgetOriginalWall(name) {
-  const zone = scheme.scene.surface_zones_by_wall?.[name]?.[0] ?? {area: "whole_wall"};
-  forgetReplacedEntry(name, zoneKey(zone), wallMaterial(name).kind !== "mounted_on_wall");
+  forgetReplacedEntry(name, zoneKey(scheme.scene.surface_zones_by_wall?.[name]?.[0] ?? {area: "whole_wall"}));
 }
 // 分區的牆（#1083）：這張表單只會改整面一區，分區的牆只列出每一區、不收值，免得只改到第一區。
 function zonedWall(name) {
