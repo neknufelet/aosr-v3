@@ -5,7 +5,7 @@
    頁底兩顆（「照現在牆上貼的算一次」、「交給程式最佳化 ▸」）被檢查擋下時也走這裡：捲過去、焦點放在那一顆字上（stopAtCheck）。
    判法不在這裡：平面圖照伺服器 /api/plan 的回覆，限制照 /api/zone-limits 的判決，這裡只記狀態、只畫。 */
 // 平面圖那一半：pending 在路上、ok 通過、problem 有幾條問題（count）、error 沒檢查成；words 是原因原文（念給讀螢幕的人聽）；
-// problems 是伺服器回的問題清單原樣（每條有 fields 欄名、message 白話，短句用它，見 planShortWords）。
+// problems 是伺服器回的問題清單原樣（每條的 short 是伺服器組好的短句，見 planShortWords）。
 let planVerdict = {state: "pending", count: 0, words: "", problems: []};
 function planChecking() {
   planVerdict = {state: "pending", count: 0, words: "", problems: []};
@@ -28,23 +28,13 @@ function limitsVerdict() {
   const red = limitsRedCount();
   return red ? {state: "problem", count: red, words: zoneLimits.refusals.join("；")} : {state: "ok", count: 0, words: ""};
 }
-// 平面圖問題直接寫第一條原因（伺服器寫好的白話）：分號前那一截、拿掉句尾的括號說明（例如「左聲道喇叭：座標超出房間」），
-// 不只寫條數；整句在滑鼠說明與讀屏的名字裡。限制寫條數（原因在 03 圖上標紅的區）。
-const shortWords = line => line.split("；")[0].replace(/（[^（）]*）$/u, "");
-// 伺服器把欄名（fields）與白話（message）分開給：分開縮短，不拿整行在第一個「；」切（審查 #1459 第 5 條）——家具代號可以有分號或
-// 右括號（「第 1 件家具（書桌，桌；左）」），整行切會切成「第 1 件家具（書桌，桌」。欄名裡「；」後面是填法說明（「量測頻率，Hz；
-// 有限正數…」）：照舊切在那裡、後面的欄名與白話不寫；只看那一個欄名第一個括號之前的「；」，括號裡是代號，不切。
-// 欄名之間、欄名接白話的寫法跟伺服器那一行一樣（「、」「：」）。沒有分開給（連不上那類）才照整行切。
+// 平面圖問題直接寫第一條原因：伺服器組好的短句（problems 每條的 short，problem_text.py 的 _short_line：分號前那一截、拿掉句尾的
+// 括號說明，例如「左聲道喇叭：座標超出房間」），不只寫條數；整句在滑鼠說明與讀屏的名字裡。限制寫條數（原因在 03 圖上標紅的區）。
+// 這裡不再自己用「；」切（審查 #1459 第 5 條複查）：代號可以有「；」與括號（家具「桌；左」、座位「側；後」），瀏覽器分不出哪一個是
+// 伺服器寫的、哪一個是代號裡的；伺服器在代入代號之前就切好。沒有 short 的（只剩技術明細那一條）照第一行整句寫，不切。
 function planShortWords(verdict) {
   const first = verdict.problems?.[0];
-  if (typeof first?.message !== "string") return shortWords(verdict.words.split("\n")[0]);
-  const names = [];
-  for (const field of Array.isArray(first.fields) ? first.fields : []) {
-    const hint = field.split("（")[0].indexOf("；");
-    if (hint >= 0) return [...names, field.slice(0, hint)].join("、").replace(/（[^（）]*）$/u, "");
-    names.push(field);
-  }
-  return (names.length ? `${names.join("、")}：` : "") + shortWords(first.message);
+  return typeof first?.short === "string" ? first.short : verdict.words.split("\n")[0];
 }
 const CHECK_PARTS = {
   plan: {problem: verdict => planShortWords(verdict) + (verdict.count > 1 ? `（共 ${verdict.count} 條）` : ""),
