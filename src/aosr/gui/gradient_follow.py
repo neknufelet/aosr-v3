@@ -442,9 +442,10 @@ def _own_scattering(design: DesignSettings, adopted: Scheme, started_path: Path)
     """終點在搜尋區貼了一層：那一區朝房間的散射換成貼上去那一層的，原牆自己帶的散射記進 ``mounted_wall_scattering``
     （沒指原方案時拆掉貼層的原牆基準照它放回；修前沒記，掉回整面或預設值。Fable 第三批 L4）。
     開跑那一刻那一區本來就是貼層、或設計設定已記了背後原牆或原牆散射的，照原樣。"""
-    if not started_path.is_file():
-        return design
-    started = _zones_by_key(Scheme.model_validate_json(started_path.read_text(encoding="utf-8")))
+    try:
+        started = _zones_by_key(Scheme.model_validate_json(started_path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return design  # 快照讀不出（同 gradient_jobs 讀牆名那一處）：照原樣帶，不擋採用
     adopted_zones = _zones_by_key(adopted)
     zones = {wall: dict(cells) for wall, cells in design.zones.items()}
     for wall, cells in zones.items():
