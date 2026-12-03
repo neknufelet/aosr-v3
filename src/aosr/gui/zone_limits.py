@@ -329,6 +329,22 @@ def reference_only_refusals(scheme: Mapping[str, object], design: DesignSettings
             for (identifier, _), listed in groups.items()]
 
 
+def reference_zones(scheme: Mapping[str, object]) -> dict[str, list[str]]:
+    """方案裡哪幾區現在的材料是「鋼板直接貼在棉上」的構造（#1208，判斷照 ``reference_only.reference_only``；貼在原牆上的連
+    原牆一起看）：牆 → 區代號（照 :func:`_zone_order` 的順序）。照方案裡存的構造判，不靠材料庫認不認得那一筆——那一筆刪了，
+    方案裡的鋼板與黏住的背襯照樣在（Astra 補審 #1216 第 1 條）。草稿讀不出來的區不算。"""
+    scene = scheme.get("scene")
+    by_wall = scene.get("surface_zones_by_wall") if isinstance(scene, Mapping) else None
+    found: dict[str, list[str]] = {}
+    for wall in WALLS:
+        entries = by_wall.get(wall) if isinstance(by_wall, Mapping) else None
+        for entry in entries if isinstance(entries, list) else []:
+            key = _key(entry) if isinstance(entry, Mapping) else None
+            if key is not None and reference_only(_material(entry.get("material"))):
+                found.setdefault(wall, []).append(key)
+    return found
+
+
 def _key(entry: Mapping[str, object]) -> str | None:
     if entry.get("area") == "rectangle":
         identifier = entry.get("id")
@@ -876,6 +892,9 @@ def zone_limit_routes(range_check: RangeCheck | None,
         refused = _draft_reference_only(scheme, design, snapshot)
         if refused:
             result["reference_only"] = refused
+        flagged = reference_zones(scheme)
+        if flagged:
+            result["reference_zones"] = flagged
         if symmetry is not None:
             result["symmetry"] = symmetry(scheme, design)
         return result

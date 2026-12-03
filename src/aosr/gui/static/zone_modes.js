@@ -89,8 +89,10 @@ function referenceOnly(id) { return Boolean(zoneReference?.ids.includes(id)) && 
 function pickableChoices(list) { return list.filter(id => !referenceOnly(id)); }
 // 一份新清單裡這一類的代號，只留那一區本來就存著的（kept）。每一條會寫清單的路都過這一支。
 function keepReferenceOut(next, kept) { return next.filter(id => !referenceOnly(id) || (kept ?? []).includes(id)); }
-// 一區現在的材料是不是這一類：貼上去的那一筆，或原本的面本身（原牆就是材料庫裡那一筆）。材料庫認不到的層管不到。
+// 一區現在的材料是不是這一類：限制檢查的判決回來了就照伺服器依方案裡那一區實際構造判的（reference_zones，貼上去的與原牆
+// 一起看；材料庫那一筆刪了也照樣認得，#1216 第 1 條）。判決在路上時先照材料庫認：貼上去的那一筆，或原本的面本身。
 function zoneReferenceOnly(material, wall, key) {
+  if (zoneLimitsFresh()) return Boolean(zoneReference) && Boolean(zoneLimits.reference_zones?.[wall]?.includes(key));
   return [libraryLabel(material, wall, key), zoneLibraryMatch(originalMaterial(material), wall, key)].some(entry => entry && zoneReference?.ids.includes(entry.id));
 }
 // 伺服器說開跑會拒收的那幾句（限制檢查順便回的 reference_only：一組一句 {id, zones: [{wall, zone}…], text}，字與順序都是
