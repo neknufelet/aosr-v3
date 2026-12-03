@@ -100,10 +100,29 @@ def test_save_as_does_not_overwrite_file_written_meanwhile(tmp_path: Path,
             path.write_text(racer)
             return real_mkstemp(dir=dir, prefix=prefix, suffix=suffix)
 
-        monkeypatch.setattr("aosr.gui.app.tempfile.mkstemp", mkstemp_after_racer)
+        monkeypatch.setattr("aosr.gui.scheme_store.tempfile.mkstemp", mkstemp_after_racer)
         response = client.put("/api/schemes/demo", json=document, headers={"If-None-Match": "*"})
         assert response.status_code == HTTPStatus.CONFLICT
         assert path.read_text() == racer
+
+
+def test_save_as_racing_the_same_content_is_still_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Astra 補審 #1443 第 4 條：查的時候還沒有、建的那一瞬間別人先存了同名而且內容一樣，以前回 200「沒有變動」，
+    # 兩個寫入的人就認領同一個名字、各自接著寫自己的做法。只准新建就是只准新建，一律 409。
+    with _client(tmp_path) as client:
+        document = client.get("/api/example").json()["scheme"]
+        document["scheme_id"] = "demo"
+        path = tmp_path / "schemes" / "demo.json"
+        real_mkstemp = tempfile.mkstemp
+
+        def mkstemp_after_same(dir: Path, prefix: str, suffix: str) -> tuple[int, str]:
+            path.write_text(json.dumps(document))
+            return real_mkstemp(dir=dir, prefix=prefix, suffix=suffix)
+
+        monkeypatch.setattr("aosr.gui.scheme_store.tempfile.mkstemp", mkstemp_after_same)
+        response = client.put("/api/schemes/demo", json=document, headers={"If-None-Match": "*"})
+        assert response.status_code == HTTPStatus.CONFLICT, response.json()
+        assert "已經有叫" in response.json()["error"]
 
 
 def test_summary_names_same_or_different_calculation_and_registry(tmp_path: Path) -> None:
