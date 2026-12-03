@@ -459,21 +459,27 @@ def _follow_mirror(change: MirrorChange, partner: str | None, before_refused: Ca
     return change.after is not None and before_refused()
 
 
-def _before_refused(body: ZoneCut, change: MirrorChange, frame: Frame, shape: ZoneFrame, partners: dict[str, str]) -> bool:
-    """搬動前那一框的鏡像當初放不放得下：跟放開切牆同一套完整判決——鏡像本身超出牆面、跨軸（``mirror_refusal``），
-    或照鏡子翻過去切牆才發現的（補滿剩窄條、壓到別的框、改到框外材料……，:func:`_cut_partner` 試切）。只看幾何，
-    對面的實測阻抗草稿不算（Astra 補審 #1275 第 1 條：修前只看前一種，切牆時才發現的窄縫落單框搬到放得下的位置也不跟）。"""
+def _before_refused(body: ZoneCut, change: MirrorChange, frame: Frame, shape: ZoneFrame) -> bool:
+    """搬動前那一框的鏡像當初是不是因為放不下才落單：鏡像本身超出牆面、跨軸（``mirror_refusal``），或照鏡子翻過去切那一面
+    才發現補滿會剩窄條（Astra 補審 #1275 第 1 條原文：「漏掉切牆時才發現的窄縫」）。翻過去會壓到別的框不算：對面本來就畫了
+    別的框（可能是刻意不對稱），搬動這一框不替它長出鏡像。試切用搬動前的位置；那一面在舊位置就切不成、剩窄條（例如房間調矮後
+    上方已有窄條），照「原本就被拒」算，不讓切牆錯誤（``ZoneCutError``）漏成 400。只看幾何，對面的實測阻抗草稿不算。"""
     from aosr.gui.zone_symmetry import ZoneFrame
 
     assert change.before is not None
     before = ZoneFrame(shape.surface, shape.wall, change.before.u_m, change.before.v_m)
     if frame.mirror_refusal(before) is not None:
         return True
-    target, u, v = frame.mirrored(before)
-    old = _drawn(body.scheme, body.wall)
-    trial = MirrorChange(before=None, after=change.before)
-    drawn = ZoneCut(scheme=body.scheme, wall=body.wall, boxes=old, mirror=trial, zone_settings=body.zone_settings)
-    return bool(_cut_partner(drawn, trial, old, partners, None, cast(WallName, target), u, v, preview=True).get("reason"))
+    destination, u, v = frame.mirrored(before)
+    target = cast(WallName, destination)
+    try:
+        boxes, _ = _place_partner(_drawn(body.scheme, target), None, u, v)
+        cut_wall(body.scheme, target, boxes, body.zone_settings)
+    except ZoneCutError as exc:
+        return bool(exc.thin)
+    except ValidationError:
+        return False
+    return False
 
 
 def _edit_without_axis(body: ZoneCut, change: MirrorChange, problem: str) -> str:
@@ -528,7 +534,7 @@ def _try_mirror(body: ZoneCut, change: MirrorChange, *, preview: bool = False) -
             remaining = "整面" if opposite[0]["area"] == "whole_wall" else f"{len(opposite)} 區"
             result = f"{frame.names[wall]}切成 {len(cuts[wall]['zones'])} 區，{frame.names[other]}仍是{remaining}"
         return {**reply, "reason": result, "message": result, "single_wall": True, "source_edit": editing}
-    if not _follow_mirror(change, partner, partial(_before_refused, body, change, frame, shape, partners)):
+    if not _follow_mirror(change, partner, partial(_before_refused, body, change, frame, shape)):
         if change.before is None and partner and not preview:
             return {**source_only(), "paired": partner, "left_wall": axis.left}
         return source_only()
