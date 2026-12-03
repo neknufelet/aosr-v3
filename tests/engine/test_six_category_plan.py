@@ -98,11 +98,12 @@ def test_box_fingerprint_ignores_the_empty_slanted_wall_fields() -> None:
 
     values = {name: np.asarray(0.) for name in SixCategoryConstants._fields}
     box = SixCategoryConstants(**values)._replace(fixed_patch_ids=np.zeros(0, dtype=np.str_),
-        fixed_normal=np.zeros((0, 3), dtype=np.complex128), fixed_late_alpha=np.zeros((0, 4)))
+        fixed_normal=np.zeros((0, 3), dtype=np.complex128), fixed_late_alpha=np.zeros((0, 4)),
+        fixed_scattering_source=np.zeros(0, dtype=np.int64))
     # 空欄的形狀不同（頻點數不同）也不進指紋：空的那三欄整欄不餵。
     reshaped = box._replace(fixed_normal=np.zeros((0, 5), dtype=np.complex128), fixed_late_alpha=np.zeros((0, 7)))
     assert objective_fingerprint(box) == objective_fingerprint(reshaped)
     plan = box._replace(fixed_patch_ids=np.asarray(['back_left']), fixed_normal=np.full((1, 3), 1300.+0j),
-                        fixed_late_alpha=np.full((1, 4), .2))
+                        fixed_late_alpha=np.full((1, 4), .2), fixed_scattering_source=np.asarray([4]))
     for name in PLAN_ONLY_FIELDS:
         assert objective_fingerprint(plan) != objective_fingerprint(plan._replace(**{name: box._asdict()[name]})), name
