@@ -268,3 +268,30 @@ def test_a_typed_front_distance_that_puts_the_shallower_speaker_through_the_wall
         assert (speakers["left"]["x"], speakers["right"]["x"]) == (0.3, 0.7)
         expect(page.locator("#range-message")).not_to_contain_text("有一支喇叭會超出前牆")
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_on_the_nearest_wall_a_seat_between_the_speakers_and_the_wall_locks_the_now_fields_and_the_ear_height_still_saves(
+        browser: Browser, tmp_path: Path) -> None:
+    """包二複查 M-A 補考卷（現行行為的釘子，協調方 12-03 接受）：前牆 x0 就是離兩支喇叭最近的那面（喇叭 x = 1），但主位在
+    x = 0.5——座位在喇叭跟前牆之間，照這面牆量出的離喇叭是 −0.5，「現在」三格量不出能用的值：停用、底下講
+    「現在位置是照另一面牆量的，不影響開跑」，耳高照樣可改、存得進去（M-A 之前只看前牆是不是最近那面，這裡三格可改）。"""
+    data_dir = _no_mode(_data(tmp_path))
+    path, document = _edit(data_dir)
+    for point in cast(list[Record], cast(Record, document["receiver_set"])["points"]):
+        cast(list[float], point["position_m"])[0] = {"main": 0.5, "side": 0.6}[cast(str, point["receiver_id"])]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#form-block")).to_be_visible()
+        assert page.evaluate("[window.searchFacts().front_wall_guess, document.getElementById('front-wall').value]") == ["x0", "x0"]
+        expect(page.locator("#now-listen")).to_have_value("-0.5")
+        for name in ("#now-front", "#now-spacing", "#now-listen"):
+            expect(page.locator(name)).to_be_disabled()
+        expect(page.locator("#now-away")).to_have_text("現在位置是照另一面牆量的，不影響開跑")
+        expect(page.locator("#ear-height")).to_be_enabled()
+        page.fill("#ear-height", "1.1")
+        page.locator("#ear-height").press("Tab")
+        page.wait_for_function("window.pendingSaves() === null")
+        stored = cast(list[Record], cast(Record, json.loads(path.read_text(encoding="utf-8"))["receiver_set"])["points"])
+        assert [cast(list[float], point["position_m"]) for point in stored] == [[0.5, 2.0, 1.1], [0.6, 2.0, 1.1]]
+        _clean(page, watched.page_errors + watched.console_errors)
