@@ -161,9 +161,9 @@ def test_reloading_while_an_edit_is_still_being_saved_asks_first(tmp_path: Path,
         with page.expect_event("dialog", timeout=10_000):
             page.context.new_cdp_session(page).send("Page.close")
         assert dialogs == ["beforeunload"]
-        page.unroute(f"**/api/schemes/{NAME}")
-        for route in held:
+        for route in held:  # 先放行扣著的那一次、再拿掉攔截（#1307：反過來拿掉之後又扣到的永遠回不來）
             route.continue_()
+        page.unroute(f"**/api/schemes/{NAME}")
         page.wait_for_function("!autosaving && !formHasEdits()")
         assert _stored_table(tmp_path)["width_m"] == 1.3
         _assert_quiet(watched)
