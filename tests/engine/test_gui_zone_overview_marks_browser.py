@@ -124,9 +124,9 @@ _BLOCKED = "上一個動作還沒做完，這一次沒有儲存；等它做完�
 
 
 def test_the_kept_blocked_words_go_only_at_a_real_control_and_take_the_copied_line_with_them(tmp_path: Path, browser: Browser) -> None:
-    """#1196-b（Astra 補審 #1196 第 4 條）：「開始挑材料」被擋那一句留在頁上（zonePageKeep）。①點一下頁首左上角的空白（不是控制項；標題字只留給讀螢幕的人、
-    看不到也點不到）：那一句還在（修前點哪裡都清）；點圖上一區才拿掉。②同一句輸入頁訊息列也講了（照抄進這一頁的那一份，zonePageSay）：點圖上一區，
-    兩份一起拿掉，不准拿掉留著的那一句之後照抄那一份又露出同一句（修前只清留著的那一句）。"""
+    """#1196-b（Astra 補審 #1196 第 4 條）：「開始挑材料」被擋那一句留在頁上（zonePageKeep）。①點一下那一句所在那一行右端的空白（說明字的段落，
+    不是控制項、看得到；新介面的頁首藏起來了點不到，#1342）：那一句還在（修前點哪裡都清）；點圖上一區才拿掉。②同一句輸入頁訊息列也講了
+    （照抄進這一頁的那一份，zonePageSay）：點圖上一區，兩份一起拿掉，不准拿掉留著的那一句之後照抄那一份又露出同一句（修前只清留著的那一句）。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -134,7 +134,11 @@ def test_the_kept_blocked_words_go_only_at_a_real_control_and_take_the_copied_li
         said = page.locator("#zone-page-said")
         page.evaluate("text => window.zonePageKeep(text)", _BLOCKED)
         expect(said).to_have_text(_BLOCKED)
-        page.locator("#zone-page .zv-head").click(position={"x": 4, "y": 4})
+        # 頁面忙著的時候按的本來就不清（forgetKept 看 inputBusy）：先確定不忙，修前那一下才會清、這一題才咬得到。
+        assert page.evaluate("inputBusy") is False
+        box = said.bounding_box()
+        assert box is not None
+        said.click(position={"x": box["width"] - 4, "y": box["height"] / 2})
         expect(said).to_have_text(_BLOCKED)
         _click_zone(page, "xL/auto1")
         expect(said).to_have_count(0)
