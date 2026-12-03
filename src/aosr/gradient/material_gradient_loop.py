@@ -158,7 +158,8 @@ def candidates_from_gradient(theta_feasible: jax.Array | FloatVector, gradient: 
             max_total = design_top(design, dtype)
             cavity_low = dtype(design.lower[1]) if has_cavity else dtype(0.0)
             extras = depth_extras(values, design, offset) if design.extras else []
-            if not fits_with(max_total, thickness, cavity_low, extras):  # 同取規格那一條加法判準（#1101 第 1 條；#1564 加板厚）
+            # 同取規格那一條加法判準（#1101 第 1 條；#1564 加板厚；不調的層加回去對原上限判，#1468 審查 M1）
+            if not fits_with(max_total, thickness, cavity_low, extras, design.fixed_depth_m, float(dtype(design.max_total_depth_m))):
                 continue
             delta = np.zeros_like(values)
             delta[mates] = thickness - values[offset]

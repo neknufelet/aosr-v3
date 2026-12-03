@@ -343,8 +343,7 @@ async function refreshedOrLate(pending, late) {
 }
 // 送出跳頁、等到離開這一頁（呼叫的人拿著鎖）：搜尋頁回來之前舊的這一頁還在畫面上。離開了這個等待就不會回來，鎖跟著頁面一起消失；
 // 兩種情況會回來、把鎖放開：按「上一頁」時瀏覽器把這一頁原樣搬回來（pageshow），或等了一陣子還在這一頁（搜尋頁沒打開成；
-// 伺服器關著時瀏覽器會換成錯誤頁、走不到這裡）。等多久是隨手定的，沒有量測依據：本機搜尋頁一般幾十毫秒就回來。
-const LEAVE_WAIT_MS = 10000;
+// 伺服器關著時瀏覽器會換成錯誤頁、走不到這裡）。等多久是 window.LEAVE_WAIT_MS（app_shell.js，跟 02 寫回之後去 03 共用）。
 async function leaveForSearch(url, name) {
   const generation = zoneDesignGeneration;
   const stayed = await new Promise(resolve => {
@@ -353,7 +352,7 @@ async function leaveForSearch(url, name) {
     window.addEventListener("pageshow", () => { clearTimeout(timer); resolve(false); }, {once: true});
     // 等太久：先把還在路上的跳頁取消，才放開鎖讓人接著改；不取消的話慢到的搜尋頁仍會把頁面帶走，
     // 搜尋讀到的是先前存的那一份（Astra 補審 #1196-2）。
-    timer = setTimeout(() => { window.stop(); window.leavingAsked = false; resolve(true); }, LEAVE_WAIT_MS);
+    timer = setTimeout(() => { window.stop(); window.leavingAsked = false; resolve(true); }, window.LEAVE_WAIT_MS);
     window.leavingAsked = true;  // 存好了才走：app.js 的離頁那一問不跳（搬回來時 pageshow 放掉）
     window.location.href = url;
   });

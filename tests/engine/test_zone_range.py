@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import cast
 
@@ -216,14 +217,21 @@ def test_zone_range_narrowed_shallowest_that_does_not_fit_the_cap_is_red_on_the_
 
 
 def test_zone_range_depth_judgment_is_the_same_float_rule_as_the_search() -> None:
-    """抓判法換一套（例如十進位相加）：棉 0.1 加空腔 0.05 十進位剛好 0.15，照搜尋取規格那一把（θ 的精度）放不進 0.15；
-    分區頁照同一支 ``depth_fit.target_fit`` 判，0.15 紅、0.16 不紅。"""
+    """抓分區頁跟搜尋各用一把尺：分區頁照同一支 ``depth_fit.target_fit`` 判，跟搜尋取規格、可行判準同一條比法
+    （設定層 ``exceeds_depth_cap``，#1202-1：只放過上限往上的下一個浮點數）。
+
+    棉 0.1 加空腔 0.05 十進位剛好 0.15，相加得 0.15000000000000002，恰是 0.15 往上的下一個浮點數：搜尋現在收這一格，
+    所以分區頁也收、不紅（舊期望是「0.15 紅」，那是搜尋還嚴格比時的答案；這題的原則是跟搜尋一樣，搜尋改了就跟著改）。
+    明顯超過（上限 0.14）不收、紅；控制組：上限 0.15 往下一個浮點數，最淺排法比它多兩格浮點，是共用比法還一定要拒的
+    最小那一格，不收、紅。"""
     given = ZoneRange(porous_m=(0.1, 0.2), cavity_m=(0.05, 0.2))
     edge = target_fit(WOOL, 0.15, SETTINGS, {}, {WOOL: given})
-    assert edge.usable is False and edge.shallowest_m == pytest.approx(0.15)
+    assert edge.usable is True and edge.shallowest_m == pytest.approx(0.15)
     assert target_fit(WOOL, 0.15, SETTINGS, {}).usable is True
-    assert target_fit(WOOL, 0.16, SETTINGS, {}, {WOOL: given}).usable is True
-    for cap, red in ((0.15, True), (0.16, False)):
+    under = math.nextafter(0.15, 0.0)
+    for cap in (0.14, under):
+        assert target_fit(WOOL, cap, SETTINGS, {}, {WOOL: given}).usable is False
+    for cap, red in ((0.15, False), (0.14, True), (under, True)):
         document = _ranged({"y0@s": {"max_depth_m": cap, "ranges": {WOOL: {"porous_m": [0.1, 0.2], "cavity_m": [0.05, 0.2]}}}})
         assert bool(_red(_limits(document), "y0", "s")) is red
 

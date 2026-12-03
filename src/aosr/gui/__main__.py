@@ -55,6 +55,7 @@ def main() -> None:
     import uvicorn
 
     from aosr.gui.app import LOOPBACK, TAILNET_CLIENTS, GuiSettings, create_app, listen_address
+    from aosr.gui.gpu_status import probe_gpu
 
     host = listen_address(args.listen)
     # 聽 Tailscale 位址時只收本機與 Tailscale 來的連線（區網、容器照樣送得到這個位址）。
@@ -71,7 +72,7 @@ def main() -> None:
         app = create_app(GuiSettings(engine_commit=args.engine_commit, data_dir=data_dir,
                                      extra_hosts=tuple(args.allowed_host), client_networks=clients,
                                      startup_fingerprint=startup_fingerprint,
-                                     startup_physics_identity=startup_physics_identity))
+                                     startup_physics_identity=startup_physics_identity, gpu_check=probe_gpu))
         # 前面沒有反向代理：不信任 X-Forwarded-For，免得環境變數 FORWARDED_ALLOW_IPS 被放寬時，來源可以被標頭冒充。
         uvicorn.run(app, host=host, port=args.port, proxy_headers=False,
                     timeout_graceful_shutdown=SHUTDOWN_GRACE_SECONDS)
