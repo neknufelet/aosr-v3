@@ -162,7 +162,9 @@ function readForm() {
   if (byId("seat-locked").checked) layout.seat_locked = true;
   else {
     layout.listening_distance_m = span("listen-low", "listen-high", {required: true});
-    layout.ear_height_m = num("ear-height", {required: true});
+    // 耳高沒手改（還是照方案取到公分顯示的那個數）就送方案原值：顯示取位不是輸入（主線審查第一步第 35 條）。
+    const ear = num("ear-height", {required: true});
+    layout.ear_height_m = facts && ear === nowShown["ear-height"] ? facts.primary_m[2] : ear;
   }
   if (facts && !facts.has_speaker_setup) {
     layout.speaker_height_m = num("speaker-height", {required: true});

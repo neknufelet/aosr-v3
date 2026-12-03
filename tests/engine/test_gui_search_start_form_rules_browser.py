@@ -41,3 +41,22 @@ def test_a_search_front_wall_across_the_speakers_is_judged_by_the_ranges_not_the
         assert len(launcher.launched) == 1
         assert cast(Record, _settings(data_dir)["layout"])["front_wall"] == "y0"
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_an_untouched_ear_height_is_sent_at_the_precision_the_scheme_has(browser: Browser, tmp_path: Path) -> None:
+    """第 35 條：方案主位耳高 1.2345 m，格子取到公分顯示 1.23；不碰耳高、座位可搬就開跑——送去搜的耳高要是方案的 1.2345，
+    不是顯示的 1.23（修前顯示取位被當成輸入，候選與採用都寫回 1.23）。"""
+    data_dir = _data(tmp_path)
+    path, document = _edit(data_dir)
+    for point in cast(list[Record], cast(Record, document["receiver_set"])["points"]):
+        cast(list[float], point["position_m"])[2] = 1.2345
+    path.write_text(json.dumps(document), encoding="utf-8")
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#ear-height")).to_have_value("1.23")
+        expect(page.locator("#start")).to_be_enabled()
+        page.click("#start")
+        expect(page.locator("#job-state")).to_contain_text("開跑中")
+        assert cast(Record, _settings(data_dir)["layout"])["ear_height_m"] == 1.2345
+        _clean(page, watched.page_errors + watched.console_errors)
