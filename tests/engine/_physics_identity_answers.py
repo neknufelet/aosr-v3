@@ -188,4 +188,6 @@ PYTHON_MINOR = (3, 12)
 # #1468 審查修補一輪物理變更（沒有整格取樣點都被貼面蓋住、又真的露出一條的格子時晚期數字不變）：M1 寬板窄縫與四周露一圈的
 # 大板，取樣點挪進露出來的那一條再算形狀因子；L1 匯入「在造型裡面」那句改白話（只動訊息字）；身分閉包裡這一輪動到的是
 # shell_late_energy 與 room_shell 兩支；正式 physics_identity_parts 重算，閉包與資料清單不變。
-CODE_DIGEST = "12c3a1b4c37c7bf66beafa3ae9dd24775c3f3533e033619dc1214f74f30f3713"
+# #1468 Fable 複查補一輪物理變更（數字不變，只動匯入訊息字）：room_shell「不在房間裡面」「沒有朝向」兩句改白話、新加公開的
+# plain_position；身分閉包裡這一輪只動 room_shell；正式 physics_identity_parts 重算，閉包與資料清單不變。
+CODE_DIGEST = "f586f2d2515fe08d96f1cc97360a2925515ec1a692a61ce83d6e52b9d14a7a9b"
