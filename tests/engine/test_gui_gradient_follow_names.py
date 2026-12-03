@@ -77,3 +77,41 @@ def test_an_unreadable_current_library_is_not_reported_as_missing_the_code(tmp_p
     note = cast(str, detail["template_names_note"])
     assert USER in note and "讀不進來" in note and "也查不到" not in note, note
     assert _tried_labels(detail) == [f"{USER}{TUNABLE_WORDS}"]
+
+
+def _inner_snapshot(folder: Path, entries: tuple[library.OptimizableEntry, ...], *, tampered: bool = False) -> None:
+    """搜尋資料夾內層的材料快照與 ``project.json`` 記的整份 SHA-256（搜尋開跑時寫的那一對）。"""
+    content = snapshot_bytes(entries)
+    (folder / SNAPSHOT_FILE).write_bytes(content + (b" " if tampered else b""))
+    project = {"materials_path": str(folder / SNAPSHOT_FILE), "materials_sha256": hashlib.sha256(content).hexdigest()}
+    (folder / folder_files.PROJECT_FILE).write_text(json.dumps(project), encoding="utf-8")
+
+
+@pytest.mark.parametrize("outer", ["swapped", "removed"])
+def test_names_come_from_the_verified_snapshot_inside_the_search_folder_first(tmp_path: Path, outer: str) -> None:
+    """#1201-b：搜尋資料夾內層那一份材料快照的雜湊跟 ``project.json`` 對得上，就是搜尋真的用過的那一份。工作外層副本被換成
+    格式合法、同代號別的名字（或整份不見），修前明細照外層（或現在的材料庫）印名字；內層驗得過的先用。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    job_id = _tried_job(data_dir, launcher, (USER,))
+    folder = next((data_dir / "gradient" / job_id / "root").iterdir())
+    _inner_snapshot(folder, (_optimizable(),))
+    if outer == "swapped":
+        (data_dir / "gradient" / job_id / USER_LIBRARY_NAME).write_text(
+            library.dump_user_library((_optimizable(label="別場的岩棉"),)), encoding="utf-8")
+    user_library_path(data_dir).write_text(library.dump_user_library(_renamed()), encoding="utf-8")
+    detail = _follow(data_dir, launcher).detail(job_id)
+    assert _tried_labels(detail) == [f"{OLD_WOOL}{TUNABLE_WORDS}"] and detail["template_names_note"] is None
+
+
+def test_an_inner_snapshot_that_fails_its_hash_is_not_trusted(tmp_path: Path) -> None:
+    """對照 #1201-b：內層快照跟 ``project.json`` 記的雜湊對不上（被改過）就不採信，照原本的順序（外層快照、再現在的材料庫）。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    job_id = _tried_job(data_dir, launcher, (USER,))
+    folder = next((data_dir / "gradient" / job_id / "root").iterdir())
+    _inner_snapshot(folder, (_optimizable(label="改過的內層岩棉"),), tampered=True)
+    user_library_path(data_dir).write_text(library.dump_user_library(_renamed()), encoding="utf-8")
+    detail = _follow(data_dir, launcher).detail(job_id)
+    assert _tried_labels(detail) == [f"{NEW_WOOL}{TUNABLE_WORDS}"]
+    assert NEW_WOOL in cast(str, detail["template_names_note"])

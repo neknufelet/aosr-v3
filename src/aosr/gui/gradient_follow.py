@@ -40,7 +40,7 @@ from starlette.routing import Route
 
 from aosr.config.material_gradient import MOUNT_RIGID
 from aosr.config.material_gradient import FIXED_TARGET_PREFIX, NONE_TARGET
-from aosr.gradient.folder_files import LEDGER_FILE, TEMPLATES_FILE
+from aosr.gradient.folder_files import LEDGER_FILE, PROJECT_FILE, TEMPLATES_FILE
 from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs
 from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.jobs import JobManager
@@ -49,6 +49,7 @@ from aosr.gui.zone_design import DesignSettings, design_relative, read_design, w
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_library_snapshot
+from aosr.materials.search_library import SNAPSHOT_FILE, read_snapshot_entries
 from aosr.reporting.scheme import Scheme
 
 PAGE: Final = Path(__file__).resolve().parent / "static" / "gradient.html"
@@ -250,11 +251,25 @@ class GradientFollow:
         except (OSError, ValueError):
             return builtin_entries(), SNAPSHOT_UNREADABLE
 
+    def _searched_labels(self, folder: Path) -> dict[str, str]:
+        """搜尋資料夾內層那一份材料快照的名字（#1201-b）：整份 SHA-256 等於 ``project.json`` 記的才採信（那就是搜尋真的
+        用過的那一份），只收接成家族的可最佳化材料與准用清單點名的固定材料。沒有、讀不進來、對不上都是空的。
+        ``project.json`` 照原始 JSON 讀（網頁行程不載入物理）。"""
+        try:
+            project = json.loads((folder / PROJECT_FILE).read_text(encoding="utf-8"))
+            sha = project.get("materials_sha256") if isinstance(project, dict) else None
+            if not isinstance(sha, str):
+                return {}
+            snapshot = read_snapshot_entries(folder / SNAPSHOT_FILE, sha)
+        except (OSError, ValueError):
+            return {}
+        return {entry.id: entry.label for entry in (*snapshot.materials, *snapshot.fixed)}
+
     def _tries(self, job_id: str, folder: Path) -> tuple[list[dict[str, object]], str | None]:
-        """換樣板試過什麼，名字照開跑時的材料庫；那一份查不到的代號（快照沒存、讀不進來、或裡面沒有這一筆）才照現在的
-        材料庫補，並回一句明講（:func:`names_note`）——不默默換成現在的名字。"""
+        """換樣板試過什麼，名字先照搜尋資料夾內層驗得過的快照（:meth:`_searched_labels`），再照開跑時的材料庫；兩份都查不到的
+        代號（快照沒存、讀不進來、或裡面沒有這一筆）才照現在的材料庫補，並回一句明講（:func:`names_note`）——不默默換成現在的名字。"""
         started, problem = self._started_library(job_id)
-        labels = {entry.id: entry.label for entry in started}
+        labels = {**{entry.id: entry.label for entry in started}, **self._searched_labels(folder)}
         rounds = template_tries(folder, labels)
         missing = [name for name in _tried_ids(rounds) if name not in labels]
         if not missing:
