@@ -9,9 +9,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
+from aosr.gradient import run
 from aosr.gradient.run import located_surrogate
 from aosr.gradient.surrogate_build import _install
 from aosr.gradient.surrogate_files import MODEL_FILE
+from aosr.physics.fem_reduced_receipt import receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
 
 
@@ -61,3 +65,33 @@ def test_replacing_a_slot_whose_old_manifest_cannot_be_read_still_installs(tmp_p
     assert _install(_built(tmp_path / "stage-b", "b").parent, slot, retired / "key-1") == str(retired / "key-1")
     assert located_surrogate(recorded, _digest("b")) == recorded
     assert located_surrogate(recorded, _digest("a")) == recorded
+
+
+class _Stop(Exception):
+    """核到設定那一步就停：前面替身那幾格（閘門、摘要、收據）都核過了。"""
+
+
+def test_resume_checks_run_on_the_copy_found_by_digest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查：考卷只考找路的小工具，``check_inputs`` 還是拿格子路徑去過閘門、核收據也不會紅。這裡把方案與閘門換成
+    記下路徑的替身，收據兩份內容不同：格子裡是新的、retired 裡是開始時那一份；核過收據才走到設定那一步。"""
+    slot, retired = tmp_path / "surrogates" / "key", tmp_path / "surrogates" / "retired"
+    recorded = _built(slot, "a")
+    receipt_path(recorded).write_text("開始時的收據", encoding="utf-8")
+    _install(_built(tmp_path / "stage-b", "b").parent, slot, retired / "key-1")
+    receipt_path(recorded).write_text("新的收據", encoding="utf-8")
+    scheme = tmp_path / "scheme.json"
+    scheme.write_text("{}", encoding="utf-8")
+    gated: list[Path] = []
+    monkeypatch.setattr(run, "load_scheme", lambda path: None)
+    monkeypatch.setattr(run, "scheme_points_hex", lambda scheme: None)
+    monkeypatch.setattr(run, "_check_same_points", lambda *args: None)
+    monkeypatch.setattr(run, "gated_surrogate", lambda path, **kwargs: gated.append(path))
+    monkeypatch.setattr(run, "project_settings", lambda project: (_ for _ in ()).throw(_Stop()))
+    project = run.GradientProject.model_construct(
+        scheme_path=str(scheme), scheme_sha256=run.file_sha256(scheme), surrogate_path=str(recorded),
+        surrogate_manifest_sha256=_digest("a"), receipt_sha256=run.file_sha256(receipt_path(retired / "key-1" / MODEL_FILE)),
+        source_points=(), receiver_points=(), mesh_hash="m", physics_identity="p", surrogate_physics_identity=None,
+        operators_digest=None)
+    with pytest.raises(_Stop):
+        run.check_inputs(project, allow_legacy_objective=True)
+    assert gated == [retired / "key-1" / MODEL_FILE]
