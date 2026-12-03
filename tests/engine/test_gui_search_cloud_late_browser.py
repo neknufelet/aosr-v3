@@ -73,6 +73,7 @@ def _until(page: Page, found: list[Route]) -> Route:
     for _ in range(400):
         if found:
             return found[-1]
+        # 扣住的請求是 Python 這邊的路由回呼記下的，頁面上沒有條件可等；同步介面要靠這一小段讓回呼進來（有上限，等不到就紅）。
         page.wait_for_timeout(25)
     raise AssertionError("等不到那一個請求")
 
@@ -113,8 +114,7 @@ def test_pressing_the_lit_stand_button_without_a_speaker_setup_changes_nothing(b
         stand = page.locator("#speaker-mount").get_by_role("button", name="腳架")
         expect(stand).to_have_attribute("aria-pressed", "true")
         stand.click()
-        page.wait_for_timeout(400)
-        _settled(page)
+        _settled(page)  # 按下那一刻就排進隊伍（或不排），等隊伍清空就是這一下做完了
         assert puts == [], f"按亮著的「腳架」卻存了方案：{puts}"
         assert _path(data_dir).read_bytes() == before
         expect(page.locator("#speaker-fields")).to_be_visible()
@@ -176,8 +176,7 @@ def test_a_cloud_added_on_one_scheme_does_not_turn_on_angle_search_on_the_next(b
         page.click("#tilt-fixed")
         expect(page.locator("#tilt-fixed")).to_have_attribute("aria-pressed", "true")
         held.pop().continue_()
-        _settled(page)
-        page.wait_for_timeout(300)
+        _settled(page)  # 改成程式搜（修前）是在甲那一件裡做的，隊伍清空時已經做完
         expect(page.locator("#cloud-tilt-low")).to_have_value("")
         expect(page.locator("#cloud-tilt-high")).to_have_value("")
         expect(page.locator("#tilt-fixed")).to_have_attribute("aria-pressed", "true")
@@ -226,10 +225,9 @@ def test_old_controls_do_not_write_to_the_next_scheme_when_reading_it_failed(bro
         page.route(f"**/api/schemes/{OTHER}", fail_first)
         _switch(page, OTHER)
         _until(page, failed)
-        page.wait_for_timeout(300)
+        expect(page.locator("#speaker-kind-message")).to_have_text("方案讀不到：考卷：這一次讀不到")  # 右欄讀乙失敗那一次處理完了
         page.evaluate("() => document.getElementById('cloud-off').click()")
-        page.wait_for_timeout(300)
-        _settled(page)
+        _settled(page)  # 收了這一下就會在按下那一刻排進隊伍，等隊伍清空
         clouds = [item for item in cast(list[Record], _read(data_dir, OTHER)["furniture"] or []) if item["kind"] == "ceiling_cloud"]
         assert clouds, "畫面上還是甲的右欄，按「沒有」卻把乙的天雲拿掉了"
         assert _path(data_dir, OTHER).read_bytes() == before
@@ -263,6 +261,7 @@ def test_an_older_read_of_the_same_scheme_landing_late_does_not_bring_the_old_cl
         with page.expect_response(f"**/api/schemes/{NAME}") as landed:
             older.fulfill(response=answers[0])
         landed.value.finished()
+        # 晚到的舊回覆「不准畫回去」：照對的做法頁面什麼都不變，沒有條件可等；留一小段讓頁面處理完那一份再一次讀定。
         page.wait_for_timeout(300)
         expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
         _clean(page, watched.page_errors + watched.console_errors)
@@ -315,8 +314,7 @@ def test_a_refused_posture_press_does_not_throw_away_the_checked_settings(browse
         page.click("#preview")
         expect(page.locator("#preview-block")).to_be_visible()
         page.locator(f"#posture button[data-posture={_other_posture(page)}]").click()
-        page.wait_for_timeout(300)
-        _settled(page)
+        _settled(page)  # 預覽作廢（修前）與排進隊伍都在按下那一刻同步做完
         expect(page.locator("#preview-block")).to_be_visible()
         assert _read(data_dir, OTHER)["scheme_id"] == OTHER
         assert watched.page_errors == []
