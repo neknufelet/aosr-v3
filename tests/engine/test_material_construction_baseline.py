@@ -113,9 +113,12 @@ def test_legacy_materials_match_pre_construction_main(tmp_path: Path) -> None:
 
 
 def assert_old_fields(actual: object, expected: object) -> None:
-    """舊的每一格都在、值逐位相同；多出來的鍵不管。清單長度要一樣（列不准多也不准少）。"""
+    """舊的每一格都在、值逐位相同；多出來的鍵不管。清單長度要一樣（列不准多也不准少）。
+    錄的是空表（``{}``，例如自由填的欄位沒有選項）就要原樣是空表，不然迴圈不跑、什麼都放行（#1523 交會修補複查留下）。"""
     if isinstance(expected, dict):
         assert isinstance(actual, dict)
+        if not expected:
+            assert actual == {}, actual
         for key, value in expected.items():
             assert key in actual, key
             assert_old_fields(actual[key], value)
@@ -125,6 +128,14 @@ def assert_old_fields(actual: object, expected: object) -> None:
             assert_old_fields(left, right)
     else:
         assert actual == expected
+
+
+def test_old_fields_refuse_options_on_a_field_that_had_none() -> None:
+    """抓答案檔裡空的 ``{}``（自由填的欄位沒有選項，約 30 格 ``material_form.*.fields.*.options``）：比對的迴圈不跑，
+    那一格長出選項也照過（#1523 交會修補複查留下）。空表要原樣是空表。"""
+    with pytest.raises(AssertionError):
+        assert_old_fields({"options": {"fibrous": "纖維類"}}, {"options": {}})
+    assert_old_fields({"options": {}, "unit": "m"}, {"options": {}})
 
 
 def test_fitted_vpr_library_rows_apply_as_fixed_materials(tmp_path: Path) -> None:
