@@ -287,6 +287,32 @@ def test_1202_1_total_depth_can_equal_the_cap(kind: str, at_minimum: bool) -> No
         _ENTRY.validate_python(document | {"max_total_depth_m": 0.0514})
 
 
+def test_1202_5_depth_overflow_is_a_material_error(tmp_path: Path) -> None:
+    """#1202-5：鋼板前面放兩層各 1e308 公尺的空氣層（總深上限照預設 12 公分），每一格都是有限數、加起來卻溢位。
+    存檔要白話拒收（400、檔一個位元組都不寫），檔裡已經有這一筆時材料頁照列內建材料、講出哪裡壞，不回 500。"""
+    air = {"kind": "air", "thickness_m": 1e308}
+    document = _vpr(layers=[air, air, _plate(), _backing()],
+                    variables=[_mass(layer=2), _thickness(layer=3)])
+    path = user_library_path(tmp_path)
+    _write_library(path, with_vpr=False)
+    previous = path.read_bytes()
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)),
+                    base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
+        saved = client.put(f"/api/materials/{VPR}", json=document)
+        assert saved.status_code == 400, saved.text
+        assert "總深度" in saved.json()["error"]
+        assert path.read_bytes() == previous
+
+        stored = json.loads(previous)
+        stored["materials"].append(document)
+        path.write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
+        listing = client.get("/api/materials")
+        assert listing.status_code == 200, listing.text
+        body = listing.json()
+        assert "總深度" in body["user_file_problem"]
+        assert body["materials"] and all(row["builtin"] for row in body["materials"])
+
+
 def test_only_the_listed_cells_move_and_one_is_enough() -> None:
     """沒列成變數的格子不調：只調板重、只調背襯、板重給規格三種都收；不調的那一格總深照初值算。"""
     stocked = _vpr(variables=[_mass(range=[7.85, 15.7], choices=[7.85, 11.775, 15.7]), _thickness()])

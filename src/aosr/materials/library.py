@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self, TypeAlias, overload
 
@@ -220,6 +220,20 @@ _PLATE_MASS: Final = "surface_mass_kg_m2"
 _THICKNESS: Final = "thickness_m"
 
 
+def _sum_layer_depths(depths: Iterable[float]) -> float:
+    """各層深度加總（公尺，``math.fsum``，#1202-5）：每一格都是有限數，加起來（或板重除以密度換板厚）仍可能超出浮點數
+    能表示的範圍；``math.fsum`` 這時拋的 OverflowError（溢位）不是 ValueError，驗證不會把它當成材料錯、會一路變成 500。
+    在這裡轉成白話的 ValueError，存檔與材料清單就走既有的壞資料處理。"""
+    message = "材料的總深度太大，算不出來：請檢查各層厚度、板重和板材密度"
+    try:
+        total = math.fsum(depths)
+    except OverflowError as error:
+        raise ValueError(message) from error
+    if not math.isfinite(total):
+        raise ValueError(message)
+    return total
+
+
 class TunableLayersEntry(_EntryBase):
     """可調多層構造（#1200 第 1 支）：``layers`` 是初值排法（房間側 → 牆、剛背），``variables`` 列出哪一層的哪一格可調。
 
@@ -265,11 +279,11 @@ class TunableLayersEntry(_EntryBase):
     def depth_bounds(self) -> tuple[float, float]:
         """排得出的總深（公尺）：最小、最大；不含材料自己的上限。"""
         depths = [self._layer_depths(index) for index in range(len(self.layers))]
-        return math.fsum(item[0] for item in depths), math.fsum(item[1] for item in depths)
+        return _sum_layer_depths(item[0] for item in depths), _sum_layer_depths(item[1] for item in depths)
 
     def initial_depth_m(self) -> float:
         """初值排法的總深（公尺）。"""
-        return math.fsum(self._layer_depths(index)[2] for index in range(len(self.layers)))
+        return _sum_layer_depths(self._layer_depths(index)[2] for index in range(len(self.layers)))
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
