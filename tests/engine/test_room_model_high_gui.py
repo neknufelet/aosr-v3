@@ -24,7 +24,9 @@ from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.paths import config_path
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.rhino_room import read_rhino_room
-from aosr.geometry.room_shell import RoomShell
+from aosr.geometry.room_shell import (
+    IN_WALL_SPEAKER, MAIN_SEAT, LayerTriangle, Placement, RoomShell, Solid, check_room_shell,
+)
 from aosr.geometry.shell_faces import ShellFaces, shell_faces
 from aosr.gui.room_model import HARD_KEY
 from aosr.materials.library import builtin_entries
@@ -33,8 +35,10 @@ from aosr.reporting import room_shell_high_run
 from aosr.reporting.room_shell_high_run import SPEAKER_WALL_NUDGE_M, _off_the_wall, high_frequencies, run
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine.test_shell_lane import _l_shaped_room
 
 TEST_ROOM = Path(__file__).parent / "data" / "room_shell_test_room.3dm"
+WELD_M = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m  # 匯入的焊點距離
 FAKE_RUNNER = """
 import json, sys
 snapshot, out = sys.argv[1], sys.argv[sys.argv.index("--out") + 1]
@@ -172,12 +176,96 @@ def test_in_wall_speaker_is_moved_off_the_wall() -> None:
     seat = room.seats[0].position
     with pytest.raises(ValueError, match="不在房間裡面"):
         shell_path_table(faces, on_wall, seat, max_order=1, tol_m=SHELL_GEOMETRY_TOL_M)
-    moved = _off_the_wall(on_wall, faces)
+    moved = _off_the_wall(on_wall, faces, WELD_M)
     height = float(np.asarray(moved) @ faces.plane_normals[plane] - faces.plane_offsets[plane])
     assert math.isclose(height, SPEAKER_WALL_NUDGE_M, abs_tol=1e-9)
     assert shell_path_table(faces, moved, seat, max_order=1, tol_m=SHELL_GEOMETRY_TOL_M).path_count > 1
     inside = room.speakers[1].position
-    assert _off_the_wall(inside, faces) == inside  # 不貼牆的不動
+    assert _off_the_wall(inside, faces, WELD_M) == inside  # 不貼牆的不動
+
+
+def test_in_wall_speaker_on_concave_wall_is_moved_into_the_room() -> None:
+    settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
+    faces = shell_faces(_l_shaped_room(), settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    on_wall, seat = (3.0, 3.0, 1.0), (1.0, 3.0, 1.0)
+    moved = _off_the_wall(on_wall, faces, settings.weld_m)
+    assert shell_path_table(faces, moved, seat, max_order=1, tol_m=SHELL_GEOMETRY_TOL_M).path_count > 1
+    assert moved[0] == 3.0 - SPEAKER_WALL_NUDGE_M  # 凹牆在 x = 3、法線朝 −x：挪到牆前正好一個內移距離
+    assert moved[1:] == on_wall[1:]
+
+
+def test_in_wall_speaker_just_behind_a_concave_wall_is_moved_into_the_room() -> None:
+    """#1468 M2：嵌牆喇叭在凹牆後面 2 µm，匯入照過（貼牆帶寬是焊點距離），挪牆那一步卻只認 1 µm 以內，留在牆後，
+    跑的時候報「聲源不在房間裡面」。要跟支撐平面那一支同一條帶寬，挪到牆前正好一個內移距離。"""
+    settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
+    on_wall, seat = (3.0 + 2e-6, 3.0, 1.0), (1.0, 3.0, 1.0)
+    room = dataclasses.replace(_l_shaped_room(), speakers=(Placement(IN_WALL_SPEAKER, on_wall, (-1.0, 0.0, 0.0)),),
+                               seats=(Placement(MAIN_SEAT, seat, (1.0, 0.0, 0.0)),))
+    assert check_room_shell(room, settings).ok
+    faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    moved = _off_the_wall(on_wall, faces, settings.weld_m)
+    assert moved[0] == 3.0 - SPEAKER_WALL_NUDGE_M
+    assert moved[1:] == on_wall[1:]
+    assert shell_path_table(faces, moved, seat, max_order=1, tol_m=SHELL_GEOMETRY_TOL_M).path_count > 1
+
+
+def _block(low: tuple[float, float, float], high: tuple[float, float, float]) -> Solid:
+    """房內一塊長方體造型，法線朝外（朝空氣）；每面兩個三角形。"""
+    corner = [(x, y, z) for z in (low[2], high[2]) for y in (low[1], high[1]) for x in (low[0], high[0])]
+    sides = ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5))
+    return Solid("塊", tuple(LayerTriangle("Block", corner[a], corner[b], corner[c])
+                             for p, q, r, t in sides for a, b, c in ((p, q, r), (p, r, t))))
+
+
+def test_in_wall_speaker_on_a_solid_surface_runs_like_one_on_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1468 M3：匯入准嵌牆喇叭貼在造型表面上（跟貼外殼牆一樣），挪牆那一步卻只從外殼平面往內挪，留在造型表面上，
+    跑的時候死在「喇叭到聽位的直線被擋住了」。要跟外殼牆同一個做法：沿造型那一面朝空氣的法線挪一個內移距離，
+    從匯入一路跑完高音那一跑。"""
+    settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
+    on_block, seat = (1.5, 1.0, 1.0), (2.5, 1.0, 1.0)
+    room = dataclasses.replace(_l_shaped_room(), solids=(_block((0.5, 0.5, 0.5), (1.5, 1.5, 1.5)),),
+                               speakers=(Placement(IN_WALL_SPEAKER, on_block, (1.0, 0.0, 0.0)),),
+                               seats=(Placement(MAIN_SEAT, seat, (-1.0, 0.0, 0.0)),))
+    assert check_room_shell(room, settings).ok
+    faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    monkeypatch.setattr(room_shell_high_run, "read_rhino_room", lambda *_: room)
+    names = sorted({t.layer for t in (*room.shell, *room.solids[0].triangles)})
+    result = run({"model_path": "考卷沒有真的檔.3dm", "material_by_layer": dict.fromkeys(names)},
+                 engine_commit="a" * 40, patch_edge_m=2.0)
+    speakers = result["speakers"]
+    assert isinstance(speakers, list) and speakers[0]["position"] == [1.5 + SPEAKER_WALL_NUDGE_M, 1.0, 1.0]
+    assert speakers[0]["label"] == "喇叭 1（x 1.50、y 1.00、z 1.00 公尺）"  # 不露 SPK_INWALL 那類英文代號（Fable 複查 3）
+    assert _off_the_wall(on_block, faces, settings.weld_m) == (1.5 + SPEAKER_WALL_NUDGE_M, 1.0, 1.0)
+
+
+@pytest.mark.parametrize(("kind", "speaker", "seat"), [
+    (IN_WALL_SPEAKER, (1.5, 1.0, 1.0), (2.5, 1.0, 1.0)),
+    (IN_WALL_SPEAKER, (1.497, 1.0, 1.0), (0.5, 1.0, 1.0)),
+    ("SPK_FLOOR", (1.501, 1.0, 1.0), (2.5, 1.0, 1.0)),
+], ids=["inwall-on-front-face", "inwall-on-back-face", "floor-1mm-before-front-face"])
+def test_speaker_near_a_plate_thinner_than_the_nudge_stays_on_its_own_side(
+        monkeypatch: pytest.MonkeyPatch, kind: str, speaker: tuple[float, float, float],
+        seat: tuple[float, float, float]) -> None:
+    """#1468 Fable 複查第 1 條：3 mm 的獨立板（比內移距離 5 mm 還薄）。挪開的帶子對造型兩邊都用 ±(plane_front + 5 mm)，
+    背面（x = 1.497）也抓到貼在正面（x = 1.5）的喇叭，推到板子另一側，開跑死在「喇叭到聽位的直線被擋住了」；
+    正面前 1 mm 的落地喇叭（a9d7be66 能跑）也一樣。帶子靠造型那一側只認匯入的焊點距離，喇叭留在自己那一側。
+    貼背面那一格是對照（看面的順序，修前就沒事）。"""
+    room = dataclasses.replace(_l_shaped_room(), solids=(_block((1.497, 0.5, 0.5), (1.5, 1.5, 1.5)),),
+                               speakers=(Placement(kind, speaker, (1.0, 0.0, 0.0)),),
+                               seats=(Placement(MAIN_SEAT, seat, (-1.0, 0.0, 0.0)),))
+    monkeypatch.setattr(room_shell_high_run, "read_rhino_room", lambda *_: room)
+    names = sorted({t.layer for t in (*room.shell, *room.solids[0].triangles)})
+    result = run({"model_path": "考卷沒有真的檔.3dm", "material_by_layer": dict.fromkeys(names)},
+                 engine_commit="a" * 40, patch_edge_m=2.0)
+    speakers = result["speakers"]
+    assert isinstance(speakers, list)
+    position = speakers[0]["position"]
+    if speaker[0] == 1.5:
+        assert position == [1.5 + SPEAKER_WALL_NUDGE_M, 1.0, 1.0]  # 嵌在正面：挪到正面前一個內移距離
+    elif speaker[0] > 1.5:
+        assert position[0] > 1.5 and position[1:] == [1.0, 1.0]  # 正面前的落地喇叭：還在正面那一側
+    else:
+        assert position[0] < 1.497 and position[1:] == [1.0, 1.0]  # 嵌在背面：在背面那一側
 
 
 def test_speaker_on_the_seat_is_refused_in_words(monkeypatch: pytest.MonkeyPatch) -> None:

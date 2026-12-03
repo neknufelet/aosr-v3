@@ -344,14 +344,15 @@ def _without(result: SchemeResult, category: str) -> SchemeResult:
 
 
 def test_a_row_with_a_number_on_one_side_is_marked_and_one_with_none_is_not(plain: SchemeResult, baseline: SchemeResult) -> None:
-    """殘響只剩一邊有數字：那一列照標（那個數字就是受影響的數字）。兩邊都沒有：那一列不標，其餘照標。
+    """殘響只剩一邊有數字：同一邊既有這類構造又有數字才標（#1223-b）——只剩設計那一邊（有這類構造）有數字，那一列照標；
+    只剩原牆基準那一邊（沒有這類構造）有數字，那個數字不受影響，那一列不標。兩邊都沒有：那一列不標，其餘照標。
     少一類就不可排名、沒有總分列，所以總分也不標。"""
     hit = _saved(plain, {"xL": _zone(BONDED_VPR)})
     one_side = _improvement(hit, _without(baseline, "reverberation"))
     assert next(row for row in one_side.rows if row.category == "殘響").baseline == "—" and one_side.total is None
     assert cast(Doc, _reference(one_side))["rows"] == MARKED_ROWS
     other_side = _improvement(_without(hit, "reverberation"), baseline)
-    assert cast(Doc, _reference(other_side))["rows"] == MARKED_ROWS
+    assert cast(Doc, _reference(other_side))["rows"] == [row for row in MARKED_ROWS if row != "殘響"]
     neither = _improvement(_without(hit, "timbre_balance"), _without(baseline, "timbre_balance"))
     assert neither.total is None and cast(Doc, _reference(neither))["rows"] == MARKED_ROWS[1:]
 

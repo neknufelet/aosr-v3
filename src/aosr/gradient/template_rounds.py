@@ -273,6 +273,7 @@ def swap(designs: Sequence[SurfaceDesign], theta: FloatVector, surface_id: str, 
             pieces.append(dtype(family.initial_thickness_m))
             if family.initial_cavity_m is not None:
                 pieces.append(dtype(family.initial_cavity_m))
+            pieces.extend(dtype(item.initial_m) for item in family.extra)  # 其他可調參數的初值（#1564），照家族列的順序
         offset += size
     raw = np.asarray(pieces, dtype=values.dtype)
     ranged = new_designs[index].material is not None and any(target in (context.ranges or {}).get(name, {}) for name in unit)

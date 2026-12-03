@@ -115,9 +115,27 @@ function repairWords(wall, before, repair) {
   const size = wallSize(wall), view = views[wall];
   const [a0, a1, b0, b1] = screenBox(view, ...size, repair);
   const vertical = repair.v_m.some((v, i) => Math.abs(v - before.v_m[i]) > cutSpec().edge_merge_tol_m);
-  const display = value => metres(value).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 3, useGrouping: false});
-  const fields = vertical ? `離下緣 ${display(b0)}、高 ${display(b1 - b0)}` : `離左緣 ${display(a0)}、寬 ${display(a1 - a0)}`;
+  const fields = vertical ? repairFields("離下緣", "高", b0, b1) : repairFields("離左緣", "寬", a0, a1);
   return `改成：${fields}（${repair.action}）`;
+}
+// 修法那一句的起點與長度兩格，照抄回選取格要切得出同一塊：每一格至少兩位小數，不夠準就一位一位加，加到跟伺服器給的差在
+// 併邊容差（edge merge tolerance，兩條邊算同一條的距離）以內；兩格都照抄時終點是兩格相加，各差一點會疊起來，合起來也要在
+// 容差以內，不夠就兩格各再加一位。寫出來是零的不帶負號（-0.00）（#1468 分區線審查 L3）。
+function repairFields(startWord, sizeWord, start, end) {
+  const tol = cutSpec().edge_merge_tol_m, size = end - start;
+  const shown = (value, digits) => Number(value.toFixed(digits));
+  const digitsFor = value => {
+    let digits = 2;
+    while (Math.abs(shown(value, digits) - value) > tol) digits += 1;
+    return digits;
+  };
+  let startDigits = digitsFor(start), sizeDigits = digitsFor(size);
+  while (Math.abs(shown(start, startDigits) + shown(size, sizeDigits) - end) > tol) { startDigits += 1; sizeDigits += 1; }
+  const text = (value, digits) => {
+    const written = value.toFixed(digits);
+    return shown(value, digits) === 0 ? written.replace("-", "") : written;
+  };
+  return `${startWord} ${text(start, startDigits)}、${sizeWord} ${text(size, sizeDigits)}`;
 }
 function repairButton(wall, before, repair) {
   const button = document.createElement("button");
@@ -139,6 +157,16 @@ function resultBanner(warning) {
 const resizeProblems = new Map();
 let resizeRequest = null;
 let resizePending = null;
+// 分區沒跟著房間調成（請求失敗）：房間已是新尺寸、分區還是舊的，同一個尺寸再填一次不算改動（room_range.js 不發 change）。
+// 記成狀態、每次畫尺寸那一行都帶「再調一次」，照現在的尺寸重送；換方案或再送一次就清掉（#1268-c）。
+let resizeFailed = null;
+function resizeRetry() {
+  if (!resizeFailed || resizeFailed.live !== scheme) return [];
+  const button = document.createElement("button");
+  button.type = "button"; button.textContent = "再調一次";
+  button.onclick = () => { if (!resizePending) resizeRoom(); };
+  return [`。${resizeFailed.words}`, button];
+}
 window.pendingRoomResize = () => resizePending;
 // 存好之後把設計設定換成存下去的那一份（zone_modes.js）：只差名字與整理過的寫法，不算下一個改動，「清掉這一面」的復原照留。
 window.swapZoneDesignKeepingClearUndo = design => {
@@ -174,6 +202,7 @@ async function applyRoomResize(live, request) {
 function resizeRoom() {
   resizeRequest = null;
   resizePending = null;
+  resizeFailed = null;
   const zones = scheme.scene.surface_zones_by_wall;
   const room = roomDimensions();
   const pending = room && zones && Object.values(zones).some(entries => entries[0].area === "rectangle");
@@ -187,7 +216,10 @@ function resizeRoom() {
   const request = api("/api/zone-resize", "POST", {scene: {room_m: room, surface_zones_by_wall: zones}});
   resizeRequest = request;
   resizePending = applyRoomResize(live, request).catch(error => {
-    if (request === resizeRequest && live === scheme) note(`分區尺寸沒有調整：${errorText(error)}`, "notice");
+    if (request !== resizeRequest || live !== scheme) return;
+    resizeFailed = {live, words: `分區尺寸沒有調整：${errorText(error)}`};
+    note(resizeFailed.words, "notice");
+    renderElevation();
   }).finally(() => {
     if (request !== resizeRequest) return;
     resizePending = null;
@@ -245,8 +277,10 @@ function cutZoneSettings() {
   const walls = Object.entries(zoneDesign?.zones ?? {}).filter(([, zones]) => zones && Object.keys(zones).length);
   return walls.length ? Object.fromEntries(walls) : null;
 }
+// 這一面開著還沒套用的實測阻抗草稿就不切：放開時（applyCut）與拖著時的預覽（mirrorPreview）講同一句。
+const sourceDraftWords = wall => `${wallNames[wall]}有還沒套用的實測阻抗草稿：先套用或取消，再切這一面`;
 async function applyCut(wall, boxes, done, mirror, repairing) {
-  if (measuredDrafts[wall]) { note(`${wallNames[wall]}有還沒套用的實測阻抗草稿：先套用或取消，再切這一面`, "notice"); return; }
+  if (measuredDrafts[wall]) { note(sourceDraftWords(wall), "notice"); return; }
   const draft = wallDocument();
   showSelectionBanner = false; mirrorWarning = null; banner();
   inputBusy = true;
@@ -385,6 +419,9 @@ function trackDrag(svg, event, move, complete, cancelled = () => {}) {
 function symmetryResult() {
   return window.zoneSymmetry.isOn() && zoneLimitsFresh() ? zoneLimits.symmetry : null;
 }
+// 對稱開著、限制判決還在路上（或標了舊還沒重問）：這時看不出一塊框跟不跟另一邊，搬框與拉把手也先交給預覽記下落點，
+// 判決回來再照 followsEdit 決定要不要問（#1468 分區線審查 L1，#1275 第 5 條只修了畫新框）。
+function mirrorVerdictPending() { return window.zoneSymmetry.isOn() && !zoneLimitsFresh(); }
 function mirrorLayout() {
   return JSON.stringify(Object.keys(views).map(drawnBoxes));
 }
@@ -465,13 +502,14 @@ function checkPlacement(scheme, wall, boxes, before, after, complete = false) {
   const settings = cutZoneSettings();
   return api("/api/zone-mirror-check", "POST", {scheme, wall, boxes, mirror, ...(settings ? {zone_settings: settings} : {})});
 }
-function mirrorPreview(svg, wall, g, before = null) {
+// follows：判決回來後這一塊還跟不跟另一邊（畫新框一律跟；搬框、拉把手照 followsEdit）。
+function mirrorPreview(svg, wall, g, before = null, follows = () => true) {
   let draft, others, latest, checking = false;
   const live = position => position === latest && dropDrag === position.drag && svg.isConnected;
   async function check() {
     checking = true;
     try {
-      while (latest && live(latest)) {
+      while (latest?.ask && live(latest)) {
         const position = latest;
         const {box, mirror} = position;
         try {
@@ -490,7 +528,8 @@ function mirrorPreview(svg, wall, g, before = null) {
             const shown = repair ? `${data.cause}。${repairWords(wall, box, repair)}` : reason;
             const full = data.source_refused ? `放開後不會切：${shown}` : mirror ? `放開後另一邊不會跟著畫：${shown}` : `放開後，${shown}`;
             position.note = [full, "notice", repair ? `放開後：${shown}` : (data.cause && !mirror ? data.cause : full)];
-          } else if (mirror && mirror.wall !== wall) position.note = [`放開後，${wallNames[mirror.wall]}同一個位置跟著出現`, ""];
+          } else if (position.centred) position.note = null;
+          else if (mirror && mirror.wall !== wall) position.note = [`放開後，${wallNames[mirror.wall]}同一個位置跟著出現`, ""];
           else position.note = ["放開後，另一邊跟著出現", ""];
         } catch (error) {
           if (!live(position)) continue;
@@ -502,8 +541,17 @@ function mirrorPreview(svg, wall, g, before = null) {
       }
     } finally { checking = false; }
   }
-  return box => {
-    if (!symmetryResult()?.axis) return;
+  // 等到判決新鮮或這個落點作廢：先標「之前的不算」、過一下才重問的空檔裡，手上那一次已經收下（settledZoneLimits 立刻回），
+  // 新的一次還沒出去，等下一個畫面再看（#1275-5）。
+  async function untilFresh(waiting) {
+    while (live(waiting) && !zoneLimitsFresh()) {
+      await settledZoneLimits();
+      if (!zoneLimitsFresh()) await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+  }
+  const place = box => {
+    const axis = symmetryResult()?.axis;
+    if (!axis && (!window.zoneSymmetry.isOn() || zoneLimitsFresh())) return;
     const key = JSON.stringify(box);
     if (latest?.key === key) {
       if (latest.note) previewNote(...latest.note);
@@ -512,12 +560,30 @@ function mirrorPreview(svg, wall, g, before = null) {
     const line = $("elevation-note");
     if (line.textContent.startsWith("放開後") || line.textContent.startsWith("鏡像預覽")) note("", "");
     banner();
-    const checkBox = !selfMirrored(wall, box) && !boxTooSmall(box);
-    const mirror = checkBox ? mirrorBox(wall, box) : null;
+    if (measuredDrafts[wall]) {
+      // 放開時 applyCut 不切這一面：預覽不問伺服器、不畫鏡像框，直接講同一句（#1275-4）。
+      svg.querySelector(".mirror-preview")?.remove();
+      latest = {key, box, drag: dropDrag, note: [`放開後不會切：${sourceDraftWords(wall)}`, "notice"]};
+      previewNote(...latest.note);
+      return;
+    }
+    if (!axis) {
+      // 限制判決還在路上（沒有新鮮的對稱軸）：記下這一個落點（之前落點的回覆就作廢），判決新鮮了還停在這裡就補問一次；
+      // 放開、取消或換圖後 live 不成立，不補（#1275-5）。
+      svg.querySelector(".mirror-preview")?.remove();
+      const waiting = {key, box, drag: dropDrag};
+      latest = waiting;
+      void untilFresh(waiting).then(() => { if (live(waiting) && symmetryResult()?.axis) { latest = null; if (follows()) place(box); } });
+      return;
+    }
+    // 置中（自己對稱）的框沒有鏡像虛線框要畫，可是這一面照樣試切：疊到別框拖著時就講（#1275-8）。
+    const centred = selfMirrored(wall, box), checkBox = !boxTooSmall(box);
+    const mirror = checkBox && !centred ? mirrorBox(wall, box) : null;
     drawMirrorPreview(svg, wall, g, mirror, null);
-    latest = checkBox ? {key, box, mirror, drag: dropDrag} : null;
+    latest = checkBox ? {key, box, mirror, centred, drag: dropDrag, ask: true} : null;
     if (latest && !checking) void check();
   };
+  return place;
 }
 function showSymmetry(svg, wall, g, layout) {
   const result = symmetryResult();
@@ -608,6 +674,10 @@ function moveShift(edges, targets) {
   }
   return best;
 }
+// 按下到放開，指標移動夠遠才算拖（搬框、拉縮放把手共用）；不然算點一下。
+function pointerDragged(pressed, released) {
+  return Math.hypot(released.clientX - pressed.clientX, released.clientY - pressed.clientY) >= 4;
+}
 // 按住畫好的框拖著搬（#1168）：寬高不變；左下角吸到畫面格點、夾在牆內，再整塊貼齊最近的牆邊或鄰框。
 // 拖的時候框跟著滑鼠走（看到的就是放開後要交出去的位置），放開才交伺服器切；幾乎沒拖就當點選。
 // 疊到別框、留下窄條照樣交伺服器判，不切就畫回原位。代號不變，材料與做法照代號沿用。
@@ -616,7 +686,7 @@ function startMoving(svg, event, geometry, view, wall, group) {
   const current = drawnBoxes(wall).find(box => box.id === id);
   const others = drawnBoxes(wall).filter(box => box.id !== id);
   if (!current) return;
-  const previewMirror = mirrorPreview(svg, wall, geometry, current);
+  const previewMirror = mirrorPreview(svg, wall, geometry, current, () => followsEdit(wall, id));
   const {width, height, scale} = geometry;
   const [a0, a1, b0, b1] = screenBox(view, width, height, current);
   const start = pointerMetres(svg, event, geometry);
@@ -639,13 +709,13 @@ function startMoving(svg, event, geometry, view, wall, group) {
     group.setAttribute("transform", `translate(${(c0 - a0) * scale} ${(b0 - d0) * scale})`);
     movingText = `${movePrefix}離左緣 ${metres(c0)}、離下緣 ${metres(d0)} 公尺（放開才切）`;
     note(movingText, "");
-    if (followsEdit(wall, id)) previewMirror(box);
+    if (followsEdit(wall, id) || mirrorVerdictPending()) previewMirror(box);
   };
   const complete = ended => {
     elevationSelected = id;
     const box = landing(pointerMetres(svg, ended, geometry));
     const same = [...box.u_m, ...box.v_m].every((value, index) => Math.abs(value - [...current.u_m, ...current.v_m][index]) < 1e-9);
-    const dragged = Math.hypot(ended.clientX - event.clientX, ended.clientY - event.clientY) >= 4;
+    const dragged = pointerDragged(event, ended);
     if (!dragged || same) {
       showSelectionBanner = !dragged;
       if (dragged) note("框沒有搬動（放開的位置吸回原處）", "notice"); else note(...before);
@@ -674,7 +744,7 @@ function resizeHandle(svg, wall, box, g) {
     event.preventDefault(); event.stopPropagation();
     const [left, , bottom] = screenBox(view, g.width, g.height, box);
     const others = drawnBoxes(wall).filter(other => other.id !== box.id);
-    const previewMirror = mirrorPreview(svg, wall, g, box);
+    const previewMirror = mirrorPreview(svg, wall, g, box, () => followsEdit(wall, box.id));
     const landing = e => {
       const [a, b] = pointerMetres(svg, e, g);
       return snapEdges(wallBox(view, g.width, g.height, left, Math.max(left, gridSnap(a, g.width)), bottom,
@@ -685,10 +755,11 @@ function resizeHandle(svg, wall, box, g) {
     trackDrag(svg, event, moved => {
       const next = landing(moved);
       for (const [key, value] of Object.entries(svgBox(view, g, next))) preview.setAttribute(key, value);
-      if (followsEdit(wall, box.id)) previewMirror(next);
+      if (followsEdit(wall, box.id) || mirrorVerdictPending()) previewMirror(next);
     }, ended => {
-      const next = landing(ended);
       preview.remove(); svg.querySelector(".mirror-preview")?.remove();
+      if (!pointerDragged(event, ended)) return;  // 只按一下（手抖幾像素也算）放開不吸格、不切，同搬框（#1272-b）
+      const next = landing(ended);
       if (boxTooSmall(next)) { note(`寬與高都要至少 ${cutSpec().min_side_m * 100} 公分`, "notice"); return; }
       action(() => cutWall(wall, [...others, next], null, {before: box, after: next}));
     });
@@ -1151,7 +1222,8 @@ function renderElevation() {
   // 選中那一面的一行（#1265 單元 3）：牆名、寬高；幾區寫在上面那一排牆名鈕上。
   const name = document.createElement("b"); name.textContent = wallNames[wall];
   $("elevation-size").replaceChildren(name, ` 寬 ${metres(width)} × 高 ${metres(height)} 公尺` +
-    (problems ? "。" + problems : outside ? "。有分區超出牆面" : resizeFittedWords(wall) ? "。" + resizeFittedWords(wall) : ""));
+    (problems ? "。" + problems : outside ? "。有分區超出牆面" : resizeFittedWords(wall) ? "。" + resizeFittedWords(wall) : ""),
+    ...resizeRetry());
   selectedEditor(wall, view, width, height);
   renderClearSlot(wall);
   renderZoneTable(wall);
@@ -1160,7 +1232,7 @@ window.renderElevation = renderElevation;
 // 六面一起看的那一頁（zone_overview.js）畫圖用同一份幾何：哪一軸往右、鏡不鏡像、牆面寬高、喇叭與主位。
 window.elevationGeometry = {views, wallSize, screenBox, flip, project, markerItems};
 // 01 門窗就地改（initial_materials.js，12-01）：切框走這裡同一條路（同一把鎖、同一個補滿與材料沿用）。
-window.elevationCut = {cutWall, drawnBoxes, wallBox, boxTooSmall, cutSpec, snapEdges};
+window.elevationCut = {cutWall, drawnBoxes, wallBox, boxTooSmall, cutSpec, snapEdges, repairWords};
 window.elevationDrawing = () => elevationDrawing;  // 限制判決（zone_limits.js）要知道是不是正在拖框
 // 只重畫第 2 段牆那一行與右欄（wall_section.js），不動立面圖、不動牆面表單的格子（#1265 單元 3 之二收尾第二趟 B2：
 // 「換原本的牆」改構造某一層時，原本那一面跟著變；app.js 那一格的 input 叫這一支，打字的那一格不重建）。

@@ -31,7 +31,7 @@ from typing import Final
 
 from pydantic import BaseModel, ValidationError
 
-from aosr.config.material_gradient import MOUNT_ON_WALL, MaterialGradientSettings, fixed_target_id, is_fixed_target
+from aosr.config.material_gradient import EXTRA_LABELS, MOUNT_ON_WALL, MaterialGradientSettings, fixed_target_id, is_fixed_target
 from aosr.geometry.shoebox import Wall
 from aosr.gradient.boundary import named_materials
 from aosr.gradient.depth_fit import family_fit, family_shallowest_m, fixed_material_depth_m
@@ -47,7 +47,7 @@ from aosr.gradient.run import (
     file_sha256, ledger_progress, project_presets, project_settings, project_wall_materials, read_project, surface_specs,
 )
 from aosr.gradient.template_ledger import TemplateRow, decisions_seconds, read_template_ledger, template_progress
-from aosr.materials.construction_models import AirLayer, Assembly, ConstantImpedance, Layer, MountedOnWall, SurfaceMaterial
+from aosr.materials.construction_models import Assembly, ConstantImpedance, Layer, MountedOnWall, SurfaceMaterial
 from aosr.reporting.scheme import load_scheme
 
 FULL_MODEL_LINE: Final = "終點完整模型重算：未做（跑 endpoint <資料夾>）"
@@ -219,13 +219,21 @@ def _mounted_texts(project: GradientProject) -> dict[str, str]:
     return {name: f"，{MOUNTED_TEXT}（原牆：{material_text(material)}）" for name, material in named_materials(materials).items()}
 
 
+def _extra_words(extras: Mapping[str, float] | None) -> str:
+    """其他可調參數（#1564）那一段：「，板厚 1.000 mm、縫寬 4.000 mm」；沒有是空的。"""
+    if not extras:
+        return ""
+    return "，" + "、".join(f"{EXTRA_LABELS[name.split('.', 1)[1]]} {value * _MM:.3f} mm" for name, value in extras.items())
+
+
 def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
-                 kept: dict[str, str], mounted: Mapping[str, str]) -> list[str]:
+                 kept: dict[str, str], mounted: Mapping[str, str],
+                 settings: MaterialGradientSettings | None = None) -> list[str]:
     if row is None:
         return ["最後的可行點：還沒有（取規格還沒寫進帳本）"]
     book = "換樣板帳本" if isinstance(row, TemplateRow) else "帳本"
     lines = [f"最後的可行點（{book}第 {row.step} 列 {row.phase}）："]
-    for spec in surface_specs(layout, row.theta()):
+    for spec in surface_specs(layout, row.theta(), settings=settings):
         if spec.preset_id is None:
             lines.append(f"  {spec.surface_id}：{kept.get(spec.surface_id, '不貼（保留原牆；方案沒有這一面）')}")
             continue
@@ -234,7 +242,8 @@ def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
             continue
         cavity = "沒有空腔層" if spec.cavity_m is None else f"空腔 {spec.cavity_m * _MM:.3f} mm"
         thickness = f"{spec.thickness_m * _MM:.3f}" if spec.thickness_m is not None else "？"
-        lines.append(f"  {spec.surface_id}：{spec.preset_id}，棉板 {thickness} mm，{cavity}{mounted.get(spec.surface_id, '')}")
+        lines.append(f"  {spec.surface_id}：{spec.preset_id}，棉板 {thickness} mm，{cavity}{_extra_words(spec.extras)}"
+                     f"{mounted.get(spec.surface_id, '')}")
     lines.append(f"  {_scores(row)}；分項：主位起伏 {row.components[0]:.6f} dB、座位穩健性 {row.components[1]:.6f} dB")
     return lines
 
@@ -528,7 +537,9 @@ def _preset_cavities(project: GradientProject) -> dict[str, bool]:
         materials = {item.id: adapter.validate_python(item.material) for item in table}
     except (OSError, ValueError):
         return {}
-    return {name: any(isinstance(layer, AirLayer) for layer in material.layers)
+    from aosr.materials.library import cavity_layers
+
+    return {name: bool(cavity_layers(material.layers))  # 棉後面的空氣層才是空腔（#1564 第 3 支，同組設計那一條）
             for name, material in materials.items() if isinstance(material, Assembly)}
 
 
@@ -600,7 +611,11 @@ def render_report(folder: Path) -> str:
     lines += template_lines
     layout: Layout = template_last if template_last is not None else header
     lines += _depth_lines(project, layout.surfaces)
+    try:
+        settings: MaterialGradientSettings | None = project_settings(project)
+    except (OSError, ValueError):
+        settings = None
     lines += _point_lines(layout, template_last if template_last is not None else _feasible(rows), _kept_texts(project),
-                          _mounted_texts(project))
+                          _mounted_texts(project), settings)
     lines += _endpoint_lines(folder, project)
     return "\n".join(lines) + "\n"

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from functools import partial
 from typing import TYPE_CHECKING, Final, Literal, cast
@@ -450,16 +450,36 @@ def _place_partner(peers: list[CutBox], partner_id: str | None, u: tuple[float, 
     return [mirrored if b.id == partner_id else b for b in peers], key
 
 
-def _follow_mirror(change: MirrorChange, frame: Frame, shape: ZoneFrame, partner: str | None) -> bool:
-    """新畫或補畫會找另一邊；搬動落單框時，只有原先因幾何放不下的框才重試。"""
-    from aosr.gui.zone_symmetry import ZoneFrame
-
+def _follow_mirror(change: MirrorChange, partner: str | None, before_refused: Callable[[], bool]) -> bool:
+    """新畫或補畫會找另一邊；搬動落單框時，只有原先因幾何放不下的框才重試（``before_refused``：:func:`_before_refused`）。"""
     if change.before is None or change.complete:
         return partner is None
     if partner:
         return True
+    return change.after is not None and before_refused()
+
+
+def _before_refused(body: ZoneCut, change: MirrorChange, frame: Frame, shape: ZoneFrame) -> bool:
+    """搬動前那一框的鏡像當初是不是因為放不下才落單：鏡像本身超出牆面、跨軸（``mirror_refusal``），或照鏡子翻過去切那一面
+    才發現補滿會剩窄條（Astra 補審 #1275 第 1 條原文：「漏掉切牆時才發現的窄縫」）。翻過去會壓到別的框不算：對面本來就畫了
+    別的框（可能是刻意不對稱），搬動這一框不替它長出鏡像。試切用搬動前的位置；那一面在舊位置就切不成、剩窄條（例如房間調矮後
+    上方已有窄條），照「原本就被拒」算，不讓切牆錯誤（``ZoneCutError``）漏成 400。只看幾何，對面的實測阻抗草稿不算。"""
+    from aosr.gui.zone_symmetry import ZoneFrame
+
+    assert change.before is not None
     before = ZoneFrame(shape.surface, shape.wall, change.before.u_m, change.before.v_m)
-    return change.after is not None and frame.mirror_refusal(before) is not None
+    if frame.mirror_refusal(before) is not None:
+        return True
+    destination, u, v = frame.mirrored(before)
+    target = cast(WallName, destination)
+    try:
+        boxes, _ = _place_partner(_drawn(body.scheme, target), None, u, v)
+        cut_wall(body.scheme, target, boxes, body.zone_settings)
+    except ZoneCutError as exc:
+        return bool(exc.thin)
+    except ValidationError:
+        return False
+    return False
 
 
 def _edit_without_axis(body: ZoneCut, change: MirrorChange, problem: str) -> str:
@@ -514,7 +534,7 @@ def _try_mirror(body: ZoneCut, change: MirrorChange, *, preview: bool = False) -
             remaining = "整面" if opposite[0]["area"] == "whole_wall" else f"{len(opposite)} 區"
             result = f"{frame.names[wall]}切成 {len(cuts[wall]['zones'])} 區，{frame.names[other]}仍是{remaining}"
         return {**reply, "reason": result, "message": result, "single_wall": True, "source_edit": editing}
-    if not _follow_mirror(change, frame, shape, partner):
+    if not _follow_mirror(change, partner, partial(_before_refused, body, change, frame, shape)):
         if change.before is None and partner and not preview:
             return {**source_only(), "paired": partner, "left_wall": axis.left}
         return source_only()
@@ -645,6 +665,7 @@ async def zone_cut(request: Request) -> Response:
         return JSONResponse({"error": "切牆面的請求格式不完整：要有方案、哪一面牆與畫的框"}, status_code=400)
     try:
         if body.mirror is not None:
+            draft_room(body.scheme)  # 跟一般切法同一把草稿驗證，再讀舊框（Astra 補審 #1272 第 7 條：修前缺 scene 回 500）
             return JSONResponse(cut_mirrored(body, body.mirror))
         return JSONResponse(cut_wall(body.scheme, body.wall, body.boxes, body.zone_settings))
     except ZoneCutError as exc:
@@ -661,6 +682,10 @@ async def zone_mirror_check(request: Request) -> Response:
         return JSONResponse({"error": "鏡像預覽的請求格式不完整：要有方案、哪一面牆、畫的框與鏡像"}, status_code=400)
     if body.mirror is None:
         return JSONResponse({"error": "鏡像預覽要帶鏡像那一欄"}, status_code=400)
+    try:
+        draft_room(body.scheme)  # 草稿缺 scene 或房間沒填好照實回 400（Astra 補審 #1275 第 7 條：修前讀舊框回 500）
+    except ZoneCutError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
     try:
         return JSONResponse(cut_mirrored(body, body.mirror, preview=True))
     except MirrorChangeError as exc:

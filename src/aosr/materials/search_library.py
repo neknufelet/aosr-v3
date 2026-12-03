@@ -15,9 +15,10 @@
 - 使用者材料不准掛構造預設（``preset_members``／``template_preset`` 只給內建材料對應舊家族用）：填了就拒收、點名哪一格；
   填的代號不存在另外講明。
 
-可調多層構造（#1200 第 1 支，現在只有可調 VPR）只有格式：:func:`vpr_family` 轉得出它自己的家族（板重範圍＋背襯合法厚度），但**不接進**搜尋設定、
-不進快照（``with_user_materials`` 只挑可最佳化材料，所以材料庫多一筆可調 VPR 時設定、清單、指紋、快照一個位元都不動）；
-起跑、准用清單或選的家族點名它就拒收（:func:`refuse_tunable_layers`），搜尋那一層是第 2 支。
+可調多層構造（#1200，現在只有可調 VPR）也一筆一個家族接在後面（#1564 第 3 支，:func:`vpr_search_family`）：背襯厚度是棉厚那一格
+（合法厚度＝背襯產品規格，不調就只有初值），沒有空腔；鋼板的板重換成板厚（除以鋼板密度）當其他可調參數，樣板那一片鋼板
+寫上板厚（板重跟著板厚等比例走）；固定前層與板重不調時的鋼板記成不調的層深度。材料庫沒有可調 VPR 時設定、清單、指紋、快照
+一個位元都不動。
 
 固定材料只能整塊選或不選，不能當搜尋家族微調：起跑或網頁選的家族填了固定材料的代號就拒收。
 固定材料當換樣板候選、每區准用清單、實測固定材料進搜尋在 2-3b：准用清單點名的固定材料用 ``fixed:<代號>`` 這個目標
@@ -30,18 +31,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Final, Literal, NamedTuple, Protocol
+from typing import Annotated, Final, Literal, NamedTuple, Protocol, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from aosr.config.material_gradient import ExportSettings, FamilySettings, MaterialGradientSettings, VprFamilySettings
-from aosr.materials.construction_models import BoardLayer, MeasuredImpedance, PorousLayer, layer_depth_m
+from aosr.config.material_gradient import (
+    DEPTH_FIELD, ExportSettings, ExtraVariableSettings, FamilySettings, MaterialGradientSettings,
+)
+from aosr.materials.construction_models import Assembly, BoardLayer, MeasuredImpedance, PorousLayer
 from aosr.materials.library import (
-    BASIS_LABELS, ConstructionEntry, FixedEntry, LibraryEntry, OptimizableEntry, TunableLayersEntry, fixed_surface, impedance_basis, initial_assembly,
-    load_user_library, template_assembly,
+    BASIS_LABELS, ConstructionEntry, FixedEntry, LibraryEntry, OptimizableEntry, TunableLayersEntry, fixed_surface, impedance_basis,
+    load_user_library, template_assembly, untuned_depth_m,
 )
 from aosr.materials.scattering import MaterialScattering
 
@@ -69,6 +71,11 @@ class LibraryPreset(BaseModel):
     material: dict[str, object]
 
 
+SearchEntry: TypeAlias = OptimizableEntry | TunableLayersEntry
+"""接成搜尋家族的使用者材料：可最佳化材料（可帶前面的層）與可調 VPR（#1564）。"""
+_SnapshotEntry: TypeAlias = Annotated[SearchEntry, Field(discriminator="kind")]
+
+
 class MaterialsRefused(ValueError):
     """材料庫接不進搜尋；訊息是給人看的白話，點名哪一筆、哪一格。"""
 
@@ -78,7 +85,7 @@ class SearchMaterials(NamedTuple):
 
     settings: MaterialGradientSettings
     presets: tuple[PresetMaterial, ...]
-    entries: tuple[OptimizableEntry, ...]
+    entries: tuple[SearchEntry, ...]
 
 
 class MaterialsSnapshot(BaseModel):
@@ -86,7 +93,7 @@ class MaterialsSnapshot(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     format_version: Literal["aosr.material_gradient_materials.v1"]
-    materials: tuple[OptimizableEntry, ...]
+    materials: tuple[_SnapshotEntry, ...]
 
 
 class MaterialsSnapshotWithFixed(BaseModel):
@@ -94,7 +101,7 @@ class MaterialsSnapshotWithFixed(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     format_version: Literal["aosr.material_gradient_materials.v2"]
-    materials: tuple[OptimizableEntry, ...]
+    materials: tuple[_SnapshotEntry, ...]
     fixed: tuple[FixedEntry, ...] = Field(min_length=1)
 
 
@@ -141,47 +148,56 @@ def _family(entry: OptimizableEntry, known_presets: frozenset[str],
     initial_cavity = None if cavity is None or not cavity.initial_m else float(cavity.initial_m)
     depth = entry.max_total_depth_m if entry.max_total_depth_m is not None else entry.depth_bounds()[1]
     preset = library_preset(entry)
+    # 前面的層（#1564）：列了的格子接成家族的其他可調參數（樣板層號＝前面的層號＋1），不調的層的深度記成固定深度。
+    extra = tuple(ExtraVariableSettings(layer=item.layer + 1, field=item.field, range_m=item.range, choices_m=item.choices,
+                                        initial_m=item.initial) for item in entry.front_variables)
+    fixed = untuned_depth_m(entry.front, {item.layer for item in extra if item.counts_depth})
     try:
         family = FamilySettings(id=entry.id, presets=(entry.id,), thicknesses_m=tuple(float(value) for value in thicknesses),
                                 cavity_range_m=(0.0, 0.0) if cavity is None else (float(cavity.range_m[0]), float(cavity.range_m[1])),
                                 max_total_depth_m=float(depth), template_preset=entry.id,
-                                initial_thickness_m=float(entry.porous.thickness_m), initial_cavity_m=initial_cavity)
+                                initial_thickness_m=float(entry.porous.thickness_m), initial_cavity_m=initial_cavity,
+                                extra=extra, fixed_depth_m=fixed)
     except ValidationError as error:
         raise MaterialsRefused(f"{_name(entry)}接不成搜尋家族：{error}") from error
     return family, preset
 
 
-def vpr_family(entry: TunableLayersEntry) -> tuple[VprFamilySettings, LibraryPreset]:
-    """一筆可調 VPR → 它自己的家族與初值排法的構造（代號都是材料代號）。不接進搜尋設定（見模組說明）。
-
-    不調的那一格：板重範圍兩端都是初值、背襯合法厚度只有初值那一個（能調的是產品規格）。
-    總深度上限：材料自己寫了就用它，沒寫用排得出的最深。"""
+def vpr_search_family(entry: TunableLayersEntry) -> tuple[FamilySettings, LibraryPreset]:
+    """一筆可調 VPR → 搜尋家族與樣板（#1564 第 3 支）：背襯厚度是棉厚那一格（合法厚度＝背襯產品規格，不調只有初值），沒有空腔；
+    鋼板的板重換成板厚（除以鋼板密度）當其他可調參數，下限不准到零（材料庫那一筆已驗過板重下限大於 0）；樣板是
+    :meth:`~aosr.materials.library.TunableLayersEntry.search_layers`（鋼板寫上板厚，搜尋時板重跟著板厚等比例走）。
+    不調的層深度跟材料庫算總深同一支量。總深度上限：材料自己寫了就用它，沒寫用排得出的最深。"""
     plate_index, backing_index = len(entry.layers) - 2, len(entry.layers) - 1
-    plate, backing = entry.layers[plate_index], entry.layers[backing_index]
-    if entry.plate_density_kg_m3 is None or not isinstance(plate, BoardLayer) or not isinstance(backing, PorousLayer):
-        raise MaterialsRefused(f"{_name(entry)}不是可調 VPR，轉不成 VPR 家族")  # 材料庫那一筆驗過，走不到
-    mass, thickness = entry.variable(plate_index, "surface_mass_kg_m2"), entry.variable(backing_index, "thickness_m")
-    initial_mass, initial_thickness = float(plate.surface_mass_kg_m2), float(backing.thickness_m)
-    front = math.fsum(layer_depth_m(layer) for layer in entry.layers[:plate_index])
-    depth = entry.max_total_depth_m if entry.max_total_depth_m is not None else entry.depth_bounds()[1]
-    family = VprFamilySettings(
-        id=entry.id, plate_density_kg_m3=entry.plate_density_kg_m3,
-        plate_mass_range_kg_m2=(initial_mass, initial_mass) if mass is None else mass.range,
-        plate_mass_choices_kg_m2=None if mass is None else mass.choices, initial_plate_mass_kg_m2=initial_mass,
-        backing_thicknesses_m=(initial_thickness,) if thickness is None or thickness.choices is None else thickness.choices,
-        initial_backing_thickness_m=initial_thickness, front_depth_m=front, max_total_depth_m=float(depth),
-        template_preset=entry.id)
-    return family, LibraryPreset(id=entry.id, material=initial_assembly(entry).model_dump(mode="json"))
+    backing = entry.layers[backing_index]
+    if entry.plate_density_kg_m3 is None or not isinstance(entry.layers[plate_index], BoardLayer) or not isinstance(backing, PorousLayer):
+        raise MaterialsRefused(f"{_name(entry)}不是可調 VPR，接不成搜尋家族")  # 材料庫那一筆驗過，走不到
+    mass, thickness = entry.variable(plate_index, "surface_mass_kg_m2"), entry.variable(backing_index, DEPTH_FIELD)
+    initial = float(backing.thickness_m)
+    # 材料庫那一筆已驗過板厚、總深算得出來（``_searchable``）；萬一沒驗到，在這裡也拒收成白話，不讓材料頁 500。
+    try:
+        layers = entry.search_layers()
+        extra = () if mass is None else (ExtraVariableSettings(
+            layer=plate_index + 1, field=DEPTH_FIELD,
+            range_m=(entry.plate_thickness_m(mass.range[0]), entry.plate_thickness_m(mass.range[1])),
+            choices_m=None if mass.choices is None else tuple(entry.plate_thickness_m(value) for value in mass.choices),
+            initial_m=entry.plate_thickness_m(mass.initial)),)
+        depth = entry.max_total_depth_m if entry.max_total_depth_m is not None else entry.depth_bounds()[1]
+        family = FamilySettings(
+            id=entry.id, presets=(entry.id,),
+            thicknesses_m=(initial,) if thickness is None or thickness.choices is None else thickness.choices,
+            cavity_range_m=(0.0, 0.0), max_total_depth_m=float(depth), template_preset=entry.id,
+            initial_thickness_m=initial, extra=extra,
+            fixed_depth_m=untuned_depth_m(layers, () if mass is None else (plate_index + 1,)))
+    except ValueError as error:  # pydantic 的 ValidationError 也是 ValueError
+        raise MaterialsRefused(f"{_name(entry)}接不成搜尋家族：{error}") from error
+    return family, LibraryPreset(id=entry.id, material=Assembly(layers=layers, backing="rigid").model_dump(mode="json"))
 
 
-def refuse_tunable_layers(ids: Sequence[str | None], entries: Sequence[LibraryEntry]) -> None:
-    """起跑配置、准用清單或選的家族點名了可調多層構造（現在只有可調 VPR）就拒收：格式存得進來，搜尋那一層還沒接（#1200 第 2 支）。"""
-    tunable = {entry.id: entry for entry in entries if isinstance(entry, TunableLayersEntry)}
-    for item in ids:
-        if item is not None and item in tunable:
-            found = tunable[item]
-            raise MaterialsRefused(f"{_name(found)}是{found.structure_label()}：還不能由程式最佳化，搜尋那一層還沒接上；"
-                                   "先從准用清單或選的材料組拿掉它，其他材料照舊可以由程式最佳化")
+def zone_wall_words(label: str) -> str:
+    """背後要接這一區原牆的構造被放進准用清單時那一句（開跑拒收與分區頁標紅同一句，Astra 補審 #1247 第 3 條）。只寫材料庫裡
+    給人看的名字，不露材料代號（#1468 分區線審查 L3）。"""
+    return f"材料「{label}」的背後要接這一區的原牆，現在還不能整塊當候選，要用請在分區頁直接指定。"
 
 
 def refuse_zone_wall(ids: Sequence[str], entries: Sequence[LibraryEntry]) -> None:
@@ -189,27 +205,31 @@ def refuse_zone_wall(ids: Sequence[str], entries: Sequence[LibraryEntry]) -> Non
     wanted = set(ids)
     for entry in entries:
         if entry.id in wanted and isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall":
-            raise MaterialsRefused(f"{_name(entry)}的背後要接這一區的原牆，現在還不能整塊當候選，要用請在分區頁直接指定。")
+            raise MaterialsRefused(zone_wall_words(entry.label))
 
 
-def library_preset(entry: OptimizableEntry) -> LibraryPreset:
-    """一筆使用者可最佳化材料的構造：代號＝材料代號、材料＝初值排法（剛背）。"""
+def library_preset(entry: SearchEntry) -> LibraryPreset:
+    """一筆接成家族的使用者材料的構造：代號＝材料代號、材料＝初值排法（剛背；可調 VPR 的鋼板寫上板厚）。"""
+    if isinstance(entry, TunableLayersEntry):
+        return vpr_search_family(entry)[1]
     return LibraryPreset(id=entry.id, material=template_assembly(entry).model_dump(mode="json"))
 
 
-def with_user_presets(presets: Sequence[PresetMaterial], entries: Sequence[OptimizableEntry]) -> tuple[PresetMaterial, ...]:
+def with_user_presets(presets: Sequence[PresetMaterial], entries: Sequence[SearchEntry]) -> tuple[PresetMaterial, ...]:
     """只要構造清單的讀者（例如重建目標時設定已另外核過）：產品構造預設在前、使用者材料的構造接在後，不讀搜尋設定。"""
     return (*presets, *(library_preset(entry) for entry in entries))
 
 
 def with_user_materials(settings: MaterialGradientSettings, presets: Sequence[PresetMaterial],
                         entries: Sequence[LibraryEntry]) -> SearchMaterials:
-    """設定檔的家族與構造清單原樣在前，使用者的可最佳化材料一筆一個家族接在後；固定材料不接（不能微調）。"""
-    chosen = tuple(entry for entry in entries if isinstance(entry, OptimizableEntry))
+    """設定檔的家族與構造清單原樣在前，使用者的可最佳化材料與可調 VPR 一筆一個家族接在後（照材料庫的順序）；
+    固定材料不接（不能微調）。"""
+    chosen = tuple(entry for entry in entries if isinstance(entry, OptimizableEntry | TunableLayersEntry))
     if not chosen:
         return SearchMaterials(settings, tuple(presets), ())
     known = frozenset(preset.id for preset in presets)
-    built = [_family(entry, known, settings.export) for entry in chosen]
+    built = [vpr_search_family(entry) if isinstance(entry, TunableLayersEntry) else _family(entry, known, settings.export)
+             for entry in chosen]
     merged = MaterialGradientSettings(descent=settings.descent, retune=settings.retune, candidates=settings.candidates,
                                       templates=settings.templates, export=settings.export,
                                       family=(*settings.family, *(family for family, _ in built)))
@@ -221,7 +241,7 @@ def cavity_notes(materials: SearchMaterials) -> tuple[str, ...]:
     return tuple(f"{_name(entry)}的空腔初值是空的（或 0）：樣板沒有空氣層，這一場搜尋不調它的空腔"
                  "（跟內建 24K、96K 同一條規則）；要調空腔請給一個大於 0 的初值"
                  for entry in materials.entries
-                 if entry.cavity is not None and entry.cavity.adjustable and not entry.cavity.initial_m)
+                 if isinstance(entry, OptimizableEntry) and entry.cavity is not None and entry.cavity.adjustable and not entry.cavity.initial_m)
 
 
 def refuse_fixed_as_family(ids: Sequence[str | None], entries: Sequence[LibraryEntry]) -> None:
@@ -233,7 +253,7 @@ def refuse_fixed_as_family(ids: Sequence[str | None], entries: Sequence[LibraryE
                                    "不能拿來當搜尋的家族或起跑樣板（要整塊用就把那一區設成固定）")
 
 
-def snapshot_bytes(entries: Sequence[OptimizableEntry], fixed: Sequence[FixedEntry] = ()) -> bytes:
+def snapshot_bytes(entries: Sequence[SearchEntry], fixed: Sequence[FixedEntry] = ()) -> bytes:
     """快照的正規化 JSON（鍵排序、兩格縮排、結尾換行）；材料順序照材料庫（家族順序也照它）。
     沒有固定材料寫 v1（跟 2-3a 逐位相同），有就寫 v2（固定材料照代號排）。"""
     document: BaseModel = (MaterialsSnapshot(format_version=SNAPSHOT_VERSION, materials=tuple(entries)) if not fixed else
@@ -243,9 +263,9 @@ def snapshot_bytes(entries: Sequence[OptimizableEntry], fixed: Sequence[FixedEnt
 
 
 class Snapshot(NamedTuple):
-    """讀回的快照：接成家族的可最佳化材料、准用清單點名的使用者固定材料（v1 沒有，是空的）。"""
+    """讀回的快照：接成家族的使用者材料（可最佳化材料與可調 VPR）、准用清單點名的使用者固定材料（v1 沒有，是空的）。"""
 
-    materials: tuple[OptimizableEntry, ...]
+    materials: tuple[SearchEntry, ...]
     fixed: tuple[FixedEntry, ...]
 
 
@@ -264,8 +284,8 @@ def read_snapshot_entries(path: Path, sha256: str) -> Snapshot:
     return Snapshot(MaterialsSnapshot.model_validate_json(content).materials, ())
 
 
-def read_snapshot(path: Path, sha256: str) -> tuple[OptimizableEntry, ...]:
-    """快照裡接成家族的可最佳化材料（:func:`read_snapshot_entries` 的前半）。"""
+def read_snapshot(path: Path, sha256: str) -> tuple[SearchEntry, ...]:
+    """快照裡接成家族的使用者材料（:func:`read_snapshot_entries` 的前半）。"""
     return read_snapshot_entries(path, sha256).materials
 
 

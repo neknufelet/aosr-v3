@@ -80,9 +80,9 @@ peak_dip_consistency 只核准下表兩條完整路徑（計數與四則）留�
 .evaluation.category_cost.components.tilt_difference.worst | 0 | 2 | src/aosr/scoring/ranking.py::_settle、src/aosr/scoring/ranking.py::_category_line（傳播六類評估代價）
 .evaluation.category_cost.components.tilt_difference.worst.left-right.main | 0 | 2 | src/aosr/scoring/ranking.py::_settle、src/aosr/scoring/ranking.py::_category_line（傳播六類評估代價）
 .evaluation.category_cost.value | 0 | 8 | src/aosr/scoring/ranking.py::_settle、src/aosr/scoring/ranking.py::_category_line（傳播六類評估代價）
-.evaluation.payload.adjacent_band_changes[].lower_center_frequency_hz | 12 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
-.evaluation.payload.adjacent_band_changes[].signed_log_ratio | 0 | 12 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
-.evaluation.payload.adjacent_band_changes[].upper_center_frequency_hz | 12 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.evaluation.payload.adjacent_band_changes[].lower_center_frequency_hz | 12 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.evaluation.payload.adjacent_band_changes[].signed_log_ratio | 0 | 12 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.evaluation.payload.adjacent_band_changes[].upper_center_frequency_hz | 12 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
 .evaluation.payload.aggregates[].broadband_level_difference.weighted_mean_absolute_difference | 0 | 2 | src/aosr/scoring/channel_matching.py::_metric_aggregate（分貝傳播；直達時間來自控制組 math.dist，保守有關）
 .evaluation.payload.aggregates[].broadband_level_difference.worst_absolute_difference | 0 | 2 | src/aosr/scoring/channel_matching.py::_metric_aggregate（分貝傳播；直達時間來自控制組 math.dist，保守有關）
 .evaluation.payload.aggregates[].direct_time_difference.weighted_mean_absolute_difference | 0 | 2 | src/aosr/scoring/channel_matching.py::_metric_aggregate（分貝傳播；直達時間來自控制組 math.dist，保守有關）
@@ -91,11 +91,11 @@ peak_dip_consistency 只核准下表兩條完整路徑（計數與四則）留�
 .evaluation.payload.aggregates[].ripple_rms_difference.worst_absolute_difference | 0 | 2 | src/aosr/scoring/channel_matching.py::_metric_aggregate（分貝傳播；直達時間來自控制組 math.dist，保守有關）
 .evaluation.payload.aggregates[].tilt_difference.weighted_mean_absolute_difference | 0 | 2 | src/aosr/scoring/channel_matching.py::_metric_aggregate（分貝傳播；直達時間來自控制組 math.dist，保守有關）
 .evaluation.payload.aggregates[].tilt_difference.worst_absolute_difference | 0 | 2 | src/aosr/scoring/channel_matching.py::_metric_aggregate（分貝傳播；直達時間來自控制組 math.dist，保守有關）
-.evaluation.payload.bands[].band_range_hz[] | 28 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
-.evaluation.payload.bands[].center_frequency_hz | 14 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
-.evaluation.payload.bands[].fitting_difference.value | 0 | 14 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
-.evaluation.payload.bands[].t20.value | 0 | 14 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
-.evaluation.payload.bands[].t30.value | 0 | 14 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.evaluation.payload.bands[].band_range_hz[] | 28 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.evaluation.payload.bands[].center_frequency_hz | 14 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.evaluation.payload.bands[].fitting_difference.value | 0 | 14 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.evaluation.payload.bands[].t20.value | 0 | 14 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.evaluation.payload.bands[].t30.value | 0 | 14 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
 .evaluation.payload.broadband_support.frequencies_hz[] | 416 | 0 | src/aosr/scoring/channel_matching.py::_broadband_support（軸轉交為鍵）
 .evaluation.payload.broadband_support.highest_frequency_hz | 2 | 0 | src/aosr/scoring/channel_matching.py::_broadband_support（軸轉交為鍵）
 .evaluation.payload.broadband_support.lowest_frequency_hz | 2 | 0 | src/aosr/scoring/channel_matching.py::_broadband_support（軸轉交為鍵）
@@ -126,7 +126,7 @@ peak_dip_consistency 只核准下表兩條完整路徑（計數與四則）留�
 .evaluation.payload.channels[].zones[].points[].total_energy_db.value | 0 | 3192 | src/aosr/scoring/reflections.py::_point（頻率鍵；延遲轉交；能量經 log10）
 .evaluation.payload.frequency_range_hz[] | 4 | 0 | src/aosr/scoring/reflections.py::evaluate_reflections、src/aosr/scoring/channel_matching.py::_payload（登記設定或其四則轉換）
 .evaluation.payload.listening_axis_xy[] | 0 | 4 | src/aosr/scoring/direction_zones.py::listening_axis（math.hypot 不保證正確捨入，保守有關）
-.evaluation.payload.logarithm_base | 2 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.evaluation.payload.logarithm_base | 2 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
 .evaluation.payload.point_results[].broadband_level_difference_db | 0 | 4 | src/aosr/scoring/channel_matching.py::_measured_point、src/aosr/scoring/channel_matching.py::_difference_curve（頻率鍵、輸入 importance；分貝／特徵已經陣列，時間來自 math.dist）
 .evaluation.payload.point_results[].direct_time_difference_ms | 0 | 4 | src/aosr/scoring/channel_matching.py::_measured_point、src/aosr/scoring/channel_matching.py::_difference_curve（頻率鍵、輸入 importance；分貝／特徵已經陣列，時間來自 math.dist）
 .evaluation.payload.point_results[].frequency_difference_curve_db[].frequency_hz | 880 | 0 | src/aosr/scoring/channel_matching.py::_measured_point、src/aosr/scoring/channel_matching.py::_difference_curve（頻率鍵、輸入 importance；分貝／特徵已經陣列，時間來自 math.dist）
@@ -175,9 +175,9 @@ peak_dip_consistency 只核准下表兩條完整路徑（計數與四則）留�
 .evaluation.placement.receiver_positions_m[][][] | 36 | 0 | src/aosr/scoring/reflections.py::_placement（報表輸入座標；其餘評估也原樣轉交）
 .evaluation.placement.speaker_positions_m[][][] | 42 | 0 | src/aosr/scoring/reflections.py::_placement（報表輸入座標；其餘評估也原樣轉交）
 .evaluation.raw_quantities[].value | 14 | 82 | src/aosr/scoring/timbre.py::_raw_quantities; src/aosr/scoring/reverberation.py::_raw_quantities; src/aosr/scoring/reflections.py::evaluate_reflections; src/aosr/scoring/channel_matching.py::_raw_quantities; src/aosr/scoring/timbre_channels.py::_raw_quantities
-.payload.adjacent_band_changes[].lower_center_frequency_hz | 12 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
-.payload.adjacent_band_changes[].signed_log_ratio | 0 | 12 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
-.payload.adjacent_band_changes[].upper_center_frequency_hz | 12 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.payload.adjacent_band_changes[].lower_center_frequency_hz | 12 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.payload.adjacent_band_changes[].signed_log_ratio | 0 | 12 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.payload.adjacent_band_changes[].upper_center_frequency_hz | 12 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
 .payload.aggregates[].broadband_level_difference.weighted_mean_absolute_difference | 0 | 2 | src/aosr/scoring/channel_matching.py::_metric_aggregate（分貝傳播；直達時間來自控制組 math.dist，保守有關）
 .payload.aggregates[].broadband_level_difference.worst_absolute_difference | 0 | 2 | src/aosr/scoring/channel_matching.py::_metric_aggregate（分貝傳播；直達時間來自控制組 math.dist，保守有關）
 .payload.aggregates[].direct_time_difference.weighted_mean_absolute_difference | 0 | 2 | src/aosr/scoring/channel_matching.py::_metric_aggregate（分貝傳播；直達時間來自控制組 math.dist，保守有關）
@@ -186,11 +186,11 @@ peak_dip_consistency 只核准下表兩條完整路徑（計數與四則）留�
 .payload.aggregates[].ripple_rms_difference.worst_absolute_difference | 0 | 2 | src/aosr/scoring/channel_matching.py::_metric_aggregate（分貝傳播；直達時間來自控制組 math.dist，保守有關）
 .payload.aggregates[].tilt_difference.weighted_mean_absolute_difference | 0 | 2 | src/aosr/scoring/channel_matching.py::_metric_aggregate（分貝傳播；直達時間來自控制組 math.dist，保守有關）
 .payload.aggregates[].tilt_difference.worst_absolute_difference | 0 | 2 | src/aosr/scoring/channel_matching.py::_metric_aggregate（分貝傳播；直達時間來自控制組 math.dist，保守有關）
-.payload.bands[].band_range_hz[] | 28 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
-.payload.bands[].center_frequency_hz | 14 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
-.payload.bands[].fitting_difference.value | 0 | 14 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
-.payload.bands[].t20.value | 0 | 14 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
-.payload.bands[].t30.value | 0 | 14 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.payload.bands[].band_range_hz[] | 28 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.payload.bands[].center_frequency_hz | 14 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.payload.bands[].fitting_difference.value | 0 | 14 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.payload.bands[].t20.value | 0 | 14 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.payload.bands[].t30.value | 0 | 14 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
 .payload.broadband_support.frequencies_hz[] | 416 | 0 | src/aosr/scoring/channel_matching.py::_broadband_support（軸轉交為鍵）
 .payload.broadband_support.highest_frequency_hz | 2 | 0 | src/aosr/scoring/channel_matching.py::_broadband_support（軸轉交為鍵）
 .payload.broadband_support.lowest_frequency_hz | 2 | 0 | src/aosr/scoring/channel_matching.py::_broadband_support（軸轉交為鍵）
@@ -223,7 +223,7 @@ peak_dip_consistency 只核准下表兩條完整路徑（計數與四則）留�
 .payload.frequency_support.overall_level_frequencies_hz[] | 832 | 0 | src/aosr/scoring/listening_area.py::_payload（軸轉交為鍵）
 .payload.frequency_support.points[].timbre_frequencies_hz[] | 1664 | 0 | src/aosr/scoring/listening_area.py::_payload（軸轉交為鍵）
 .payload.listening_axis_xy[] | 0 | 4 | src/aosr/scoring/direction_zones.py::listening_axis（math.hypot 不保證正確捨入，保守有關）
-.payload.logarithm_base | 2 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
+.payload.logarithm_base | 2 | 0 | src/aosr/scoring/reverberation.py::_evaluate_band、src/aosr/scoring/reverberation.py::octave_band_range、src/aosr/scoring/reverberation.py::_adjacent_change（頻率鍵／sqrt 帶界；衰減來自陣列帶平均；log 比值；輸入底數）
 .payload.overall_level_stability.primary_to_surrounding.weighted_mean_deviation | 0 | 4 | src/aosr/scoring/listening_area.py::_aggregate（分貝量傳播；端點 importance 為輸入）
 .payload.overall_level_stability.primary_to_surrounding.worst_deviation.receiver.importance | 4 | 0 | src/aosr/scoring/listening_area.py::_aggregate（分貝量傳播；端點 importance 為輸入）
 .payload.overall_level_stability.primary_to_surrounding.worst_deviation.reference.importance | 4 | 0 | src/aosr/scoring/listening_area.py::_aggregate（分貝量傳播；端點 importance 為輸入）

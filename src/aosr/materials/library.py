@@ -2,8 +2,9 @@
 
 四種材料，``kind`` 只說搜尋可以拿它做什麼：
 
-- ``optimizable``（可最佳化）：一層多孔加可有可無的空腔。多孔層厚度與空腔深度就是搜尋的兩個變數
-  （一面一個多孔厚度、一個空腔，跟第三階段梯度搜尋的變數一樣多，存得進來的搜尋就收得下）；流阻是產品身分、不調。
+- ``optimizable``（可最佳化）：一層多孔加可有可無的空腔，前面可以再疊幾層（``front``：布、薄板、開縫板、圓孔板、微孔板，#1564）。
+  多孔層厚度與空腔深度是搜尋的兩個變數；前面那幾層的板厚、縫寬、縫距、孔徑、孔距可以另外列成變數（``front_variables``，
+  每格下限都要大於 0、不准到零）；流阻是產品身分、不調。
   每一格寫得出能不能調、範圍、產品厚度（取規格用）與初值；另可帶材料自己的總深度上限與建議總深。
   背後接剛背還是貼在原牆上是個案的事，不存在材料裡。
 - ``fixed``（固定）：存一份完整牆面材料，搜尋只能整塊選或不選。實測阻抗表可以整張沒有虛部：
@@ -12,7 +13,7 @@
 - ``tunable_layers``（可調多層構造，#1200 第 1 支）：存一份初值排法的多層構造，另列「哪一層的哪一格可調、範圍、產品規格、初值」。
   格式是通用的，現在只收 ``structure = "vpr"``（可調 VPR）：可有可無的固定前層＋鋼板＋整面黏住的背襯（填了骨架兩格的多孔層，
   #1171），背後是牆、沒有空腔；能調的是板重（kg/m²，毫米只是顯示，用材料自己帶的鋼板密度換算）與背襯厚度。
-  現在只有格式：存得進、讀得回、轉得成家族；搜尋那一層還沒接（第 2 支），交給第三階段時計畫那一步拒收。
+  搜尋一筆一個家族（#1564 第 3 支，``search_library``）：背襯厚度當棉厚、板重換成板厚當其他可調參數（:meth:`TunableLayersEntry.search_layers`）。
 
 畫面標語照「阻抗怎麼得到」推，不照 ``kind``：層構造是模擬、有虛部的實測表是實測、
 沒虛部的實測表與固定實數阻抗是近似。超出算法可信範圍的警告在編輯頁那一段（2-2b），這裡不做。
@@ -26,17 +27,23 @@
 """
 from __future__ import annotations
 
+import itertools
 import json
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self, TypeAlias, overload
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator, model_validator
+from pydantic import (
+    BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, TypeAdapter, ValidationError, field_validator,
+    model_validator,
+)
 
 from aosr.config.catalog_surfaces import CatalogSurface, CatalogTable, load_catalog_surfaces
 from aosr.config.construction_presets import ConstructionPreset, load_construction_presets
-from aosr.config.material_gradient import NONE_TARGET, FamilySettings, MaterialGradientSettings, load_material_gradient_settings
+from aosr.config.material_gradient import (
+    DEPTH_FIELD, EXTRA_FIELDS, NONE_TARGET, FamilySettings, MaterialGradientSettings, load_material_gradient_settings, stack_total,
+)
 from aosr.config.paths import config_path
 from aosr.config.product_air import product_air_environment
 from aosr.materials.catalog_absorption import MAX_RANDOM_INCIDENCE_ABSORPTION, CatalogAbsorption, impedance_on_axis
@@ -52,6 +59,7 @@ from aosr.materials.construction_models import (
     PorousLayer,
     layer_depth_m,
 )
+from aosr.materials.variable_names import LINKED_MASS_FIELD, linked_mass, mass_per_thickness
 
 SCHEMA_VERSION: Final = "aosr.material_library.v1"
 Provenance: TypeAlias = Literal["measured", "literature", "model"]
@@ -60,12 +68,6 @@ Basis: TypeAlias = Literal["simulated", "measured", "approximate"]
 BASIS_LABELS: Final[dict[str, str]] = {"simulated": "模擬，之後要拿實測對照", "measured": "實測", "approximate": "近似"}
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
-
-
-def _exceeds_depth_cap(depth: float, cap: float) -> bool:
-    """總深超過材料自己的上限（#1202-1）：各層照寫下來的數字相加，合起來剛好等於上限時可能多出一格浮點尾數
-    （0.0015＋0.05 得 0.051500000000000004），只放過這一格（``math.nextafter``，上限往上的下一個浮點數），不另加容差數字。"""
-    return depth > math.nextafter(cap, math.inf)
 
 
 class ThicknessSpec(BaseModel):
@@ -102,6 +104,38 @@ class ThicknessSpec(BaseModel):
         return self
 
 
+def tuned_layer(layer: Layer, values: Mapping[str, float]) -> Layer:
+    """把一層的幾格換成 ``values`` 再驗一次（#1564）：板厚有寫板重就帶著板重等比例走（同一種板，
+    :func:`~aosr.materials.variable_names.linked_mass`，可微樣板與匯出同一條）。不合法照 pydantic 的錯拋出。"""
+    update: dict[str, object] = dict(values)
+    mass, thickness = getattr(layer, LINKED_MASS_FIELD, None), getattr(layer, DEPTH_FIELD, None)
+    if DEPTH_FIELD in values and mass is not None and thickness is not None:
+        update[LINKED_MASS_FIELD] = linked_mass(values[DEPTH_FIELD], mass_per_thickness(float(mass), float(thickness)))
+    adapter: TypeAdapter[Layer] = TypeAdapter(Layer)
+    return adapter.validate_python({**layer.model_dump(), **update})
+
+
+def wool_layer(layers: Sequence[Layer]) -> int | None:
+    """搜尋調厚度的那一層棉（層號，從房間側 1 起）：最後一層多孔層；沒有多孔層 None（#1564）。
+    可調 VPR 前面可以有不調的薄棉，背襯（最靠牆、整面黏住鋼板的那一層）才是調厚度的那一層；只有一層多孔層的照舊是它。"""
+    return next((index for index in range(len(layers), 0, -1) if isinstance(layers[index - 1], PorousLayer)), None)
+
+
+def cavity_layers(layers: Sequence[Layer]) -> list[int]:
+    """搜尋當空腔調的空氣層（層號，從房間側 1 起）：棉（:func:`wool_layer`）後面的空氣層；沒有棉時是每一層空氣（#1564）。
+    棉前面的空氣層（例如可調 VPR 固定前層裡的一道空隙）不是空腔，算不調的層。"""
+    wool = wool_layer(layers)
+    return [index for index, layer in enumerate(layers, start=1) if isinstance(layer, AirLayer) and (wool is None or index > wool)]
+
+
+def untuned_depth_m(layers: Sequence[Layer], tuned: Collection[int]) -> float:
+    """調厚度的那一層棉（:func:`wool_layer`）與空腔（:func:`cavity_layers`）以外、板厚不是變數的層佔的深度（公尺；``tuned``
+    是板厚當變數的層號，從房間側 1 起）；棉前面不調的薄棉、空隙照它的厚度算。搜尋端組設計（``gradient.surface_design``）與
+    材料庫接成家族用同一支，兩邊逐位相同。"""
+    skipped = {wool_layer(layers), *cavity_layers(layers), *tuned}
+    return sum((layer_depth_m(layer) for index, layer in enumerate(layers, start=1) if index not in skipped), 0.0)
+
+
 class _EntryBase(BaseModel):
     model_config = _FROZEN
 
@@ -124,60 +158,6 @@ class _EntryBase(BaseModel):
         if any(not note for note in self.notes):
             raise ValueError("註記不可空白")
         return self
-
-
-class OptimizableEntry(_EntryBase):
-    """可最佳化材料：一層多孔（``porous`` 的厚度＝多孔厚度初值）＋可有可無的空腔（在牆那一側）。"""
-
-    kind: Literal["optimizable"] = Field(description="kind（optimizable：搜尋可以調厚度與空腔）")
-    porous: PorousLayer = Field(description="porous（多孔層參數；流阻不調，厚度要等於多孔厚度初值）")
-    porous_thickness: ThicknessSpec = Field(description="porous_thickness（多孔層厚度；能調就要給產品厚度）")
-    cavity: ThicknessSpec | None = Field(default=None, description="cavity（空腔深度；null 表示沒有空腔這一格）")
-    max_total_depth_m: StrictFloat | None = Field(default=None, gt=0.0, description="max_total_depth_m（材料自己的總深度上限，公尺；硬上限，可空）")
-    suggested_total_depth_m: StrictFloat | None = Field(default=None, gt=0.0, description="suggested_total_depth_m（建議總深，公尺；只當預設值）")
-    preset_members: tuple[StrictStr, ...] = Field(default=(), description="preset_members（屬於這組的構造預設代號；舊家族對應用）")
-    template_preset: StrictStr | None = Field(default=None, description="template_preset（換樣板時用的構造預設代號；舊家族對應用）")
-
-    def depth_bounds(self) -> tuple[float, float]:
-        """層自己排得出的總深（公尺）：最小、最大；不含材料自己的上限。"""
-        low, high = self.porous_thickness.range_m
-        if self.cavity is not None:
-            low, high = low + self.cavity.range_m[0], high + self.cavity.range_m[1]
-        return low, high
-
-    @model_validator(mode="after")
-    def _consistent(self) -> Self:
-        porous, cavity = self.porous_thickness, self.cavity
-        if self.porous.bonded():
-            raise ValueError("可最佳化材料的多孔層不能填骨架壓縮模數與骨架損耗：那兩格表示整面黏住前面薄板的 VPR 背襯，"
-                             "可最佳化材料是多孔層＋空腔、前面沒有薄板；VPR 請存成固定材料的多層構造（薄板層＋填了兩格的多孔層）")
-        if porous.initial_m is None or porous.initial_m != self.porous.thickness_m:
-            raise ValueError(f"多孔層厚度 {self.porous.thickness_m} 要等於多孔厚度初值 {porous.initial_m}")
-        if porous.adjustable and porous.choices_m is None:
-            raise ValueError("能調的多孔層厚度要給產品厚度（搜尋最後取規格）")
-        if cavity is not None and cavity.choices_m is not None:
-            raise ValueError("空腔是連續量，不給產品厚度")
-        if not porous.adjustable and (cavity is None or not cavity.adjustable):
-            raise ValueError("可最佳化材料至少要有一格能調；都不能調請存成固定材料")
-        self._depths()
-        if len(set(self.preset_members)) != len(self.preset_members):
-            raise ValueError("preset_members 重複")
-        if self.template_preset is not None and self.template_preset not in self.preset_members:
-            raise ValueError(f"換樣板構造 {self.template_preset} 不在 preset_members 裡")
-        return self
-
-    def _depths(self) -> None:
-        low, high = self.depth_bounds()
-        cap = self.max_total_depth_m
-        if cap is not None:
-            if low > cap:
-                raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
-            initial = self.porous.thickness_m + (0.0 if self.cavity is None or self.cavity.initial_m is None else self.cavity.initial_m)
-            if initial > cap:
-                raise ValueError(f"初值總深 {initial} 超過材料自己的總深度上限 {cap}")
-        suggested = self.suggested_total_depth_m
-        if suggested is not None and not low <= suggested <= min(high, math.inf if cap is None else cap):
-            raise ValueError(f"建議總深 {suggested} 排不出來：層能排的範圍 {low}～{high}、材料上限 {cap}")
 
 
 class TunableVariable(BaseModel):
@@ -214,23 +194,126 @@ class TunableVariable(BaseModel):
         return self
 
 
+class OptimizableEntry(_EntryBase):
+    """可最佳化材料：一層多孔（``porous`` 的厚度＝多孔厚度初值）＋可有可無的空腔（在牆那一側）。"""
+
+    kind: Literal["optimizable"] = Field(description="kind（optimizable：搜尋可以調厚度與空腔）")
+    porous: PorousLayer = Field(description="porous（多孔層參數；流阻不調，厚度要等於多孔厚度初值）")
+    porous_thickness: ThicknessSpec = Field(description="porous_thickness（多孔層厚度；能調就要給產品厚度）")
+    cavity: ThicknessSpec | None = Field(default=None, description="cavity（空腔深度；null 表示沒有空腔這一格）")
+    max_total_depth_m: StrictFloat | None = Field(default=None, gt=0.0, description="max_total_depth_m（材料自己的總深度上限，公尺；硬上限，可空）")
+    suggested_total_depth_m: StrictFloat | None = Field(default=None, gt=0.0, description="suggested_total_depth_m（建議總深，公尺；只當預設值）")
+    preset_members: tuple[StrictStr, ...] = Field(default=(), description="preset_members（屬於這組的構造預設代號；舊家族對應用）")
+    front: tuple[Layer, ...] = Field(default=(), exclude_if=lambda value: not value,
+                                     description="front（棉前面的層，從房間側起：布、薄板、開縫板、圓孔板、微孔板；可空）")
+    front_variables: tuple[TunableVariable, ...] = Field(
+        default=(), exclude_if=lambda value: not value,
+        description="front_variables（前面那幾層給程式調的格子：第幾層從 0 起，板厚、縫寬、縫距、孔徑、孔距，公尺；下限不准到零）")
+    template_preset: StrictStr | None = Field(default=None, description="template_preset（換樣板時用的構造預設代號；舊家族對應用）")
+
+    def front_variable(self, layer: int, field: str) -> TunableVariable | None:
+        """前面第 ``layer`` 層（0 起）那一格的變數；沒列（不調）回 None。"""
+        return next((item for item in self.front_variables if item.layer == layer and item.field == field), None)
+
+    def _stack(self, wool: float, cavity: float, pick: Callable[[TunableVariable], float]) -> float:
+        """一種排法的總深（公尺）：棉＋空腔，加給程式調的板厚（``pick`` 取下限、上限或初值），加不調的層
+        （:func:`~aosr.config.material_gradient.stack_total`：跟搜尋同一個加法順序，剛好塞滿上限時兩邊才判得一樣）。"""
+        plates = [pick(item) for item in self.front_variables if item.field == DEPTH_FIELD]
+        fixed = untuned_depth_m(self.front, {item.layer + 1 for item in self.front_variables if item.field == DEPTH_FIELD})
+        return stack_total(wool, cavity, plates, fixed)
+
+    def depth_bounds(self) -> tuple[float, float]:
+        """層自己排得出的總深（公尺）：最小、最大；不含材料自己的上限。"""
+        low, high = self.porous_thickness.range_m
+        cavity = (0.0, 0.0) if self.cavity is None else self.cavity.range_m
+        return self._stack(low, cavity[0], lambda item: item.range[0]), self._stack(high, cavity[1], lambda item: item.range[1])
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        porous, cavity = self.porous_thickness, self.cavity
+        if self.porous.bonded():
+            raise ValueError("可最佳化材料的多孔層不能填骨架壓縮模數與骨架損耗：那兩格表示整面黏住前面薄板的 VPR 背襯，"
+                             "可最佳化材料的棉沒有黏住前面的板；VPR 請存成固定材料的多層構造（薄板層＋填了兩格的多孔層）")
+        if porous.initial_m is None or porous.initial_m != self.porous.thickness_m:
+            raise ValueError(f"多孔層厚度 {self.porous.thickness_m} 要等於多孔厚度初值 {porous.initial_m}")
+        if porous.adjustable and porous.choices_m is None:
+            raise ValueError("能調的多孔層厚度要給產品厚度（搜尋最後取規格）")
+        if cavity is not None and cavity.choices_m is not None:
+            raise ValueError("空腔是連續量，不給產品厚度")
+        if not porous.adjustable and (cavity is None or not cavity.adjustable) and not self.front_variables:
+            raise ValueError("可最佳化材料至少要有一格能調；都不能調請存成固定材料")
+        self._front()
+        self._depths()
+        if len(set(self.preset_members)) != len(self.preset_members):
+            raise ValueError("preset_members 重複")
+        if self.template_preset is not None and self.template_preset not in self.preset_members:
+            raise ValueError(f"換樣板構造 {self.template_preset} 不在 preset_members 裡")
+        return self
+
+    def _front(self) -> None:
+        """前面那幾層（#1564）：不能是棉或空氣（那是後面兩格）；變數要指得到有寫值的那一格、初值等於寫的、同一格不列兩次；
+        薄板要寫板厚（總深度要算它）；每一層照它所有可調格的範圍角（全部高低組合）各建一次都要合法（縫寬小於縫距、孔徑不跨公式分界…），搜尋才不會走出去。"""
+        for index, layer in enumerate(self.front):
+            if isinstance(layer, PorousLayer | AirLayer):
+                raise ValueError(f"前面第 {index + 1} 層是{'棉' if isinstance(layer, PorousLayer) else '空氣'}：棉與空腔是後面那兩格，"
+                                 "前面只放布、薄板、開縫板、圓孔板、微孔板")
+            if isinstance(layer, BoardLayer) and layer.thickness_m is None:
+                raise ValueError(f"前面第 {index + 1} 層薄板要寫板厚：總深度要算它（有深度上限的區才判得準）")
+        seen: set[tuple[int, str]] = set()
+        by_layer: dict[int, list[TunableVariable]] = {}
+        for item in self.front_variables:
+            words = f"前面第 {item.layer + 1} 層的 {item.field}"
+            if not 0 <= item.layer < len(self.front):
+                raise ValueError(f"{words}不存在：前面只有 {len(self.front)} 層")
+            if item.field not in EXTRA_FIELDS:
+                raise ValueError(f"{words}：前面的層能給程式調的只有 {list(EXTRA_FIELDS)}")
+            written = getattr(self.front[item.layer], item.field, None)
+            if written is None:
+                raise ValueError(f"{words}沒寫值（例如縫距要寫縫距、不是開孔率；薄板要寫板厚），沒有起點可調")
+            if written != item.initial:
+                raise ValueError(f"{words}寫的是 {written}，要等於這個變數的初值 {item.initial}")
+            if (item.layer, item.field) in seen:
+                raise ValueError(f"{words}列了兩次")
+            seen.add((item.layer, item.field))
+            by_layer.setdefault(item.layer, []).append(item)
+        for index, items in by_layer.items():
+            for corner in itertools.product(*((item.range[0], item.range[1]) for item in items)):
+                values = {item.field: value for item, value in zip(items, corner, strict=True)}
+                try:
+                    tuned_layer(self.front[index], values)
+                except ValidationError as error:
+                    problem = "；".join(str(detail["msg"]) for detail in error.errors())
+                    raise ValueError(f"前面第 {index + 1} 層在範圍的角上不合法（{values}）：{problem}；"
+                                     "請把範圍收窄到每個角都做得出來") from error
+
+    def _depths(self) -> None:
+        low, high = self.depth_bounds()
+        cap = self.max_total_depth_m
+        if cap is not None:
+            if low > cap:
+                raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
+            cavity = 0.0 if self.cavity is None or self.cavity.initial_m is None else self.cavity.initial_m
+            initial = self._stack(self.porous.thickness_m, cavity, lambda item: item.initial)
+            if initial > cap:
+                raise ValueError(f"初值總深 {initial} 超過材料自己的總深度上限 {cap}")
+        suggested = self.suggested_total_depth_m
+        if suggested is not None and not low <= suggested <= min(high, math.inf if cap is None else cap):
+            raise ValueError(f"建議總深 {suggested} 排不出來：層能排的範圍 {low}～{high}、材料上限 {cap}")
+
+
 Structure: TypeAlias = Literal["vpr"]
 STRUCTURE_LABELS: Final[dict[str, str]] = {"vpr": "可調 VPR"}
 _PLATE_MASS: Final = "surface_mass_kg_m2"
 _THICKNESS: Final = "thickness_m"
 
 
-def _sum_layer_depths(depths: Iterable[float]) -> float:
-    """各層深度加總（公尺，``math.fsum``，#1202-5）：每一格都是有限數，加起來（或板重除以密度換板厚）仍可能超出浮點數
-    能表示的範圍；``math.fsum`` 這時拋的 OverflowError（溢位）不是 ValueError，驗證不會把它當成材料錯、會一路變成 500。
-    在這裡轉成白話的 ValueError，存檔與材料清單就走既有的壞資料處理。"""
-    message = "材料的總深度太大，算不出來：請檢查各層厚度、板重和板材密度"
-    try:
-        total = math.fsum(depths)
-    except OverflowError as error:
-        raise ValueError(message) from error
+def _finite_depth(total: float) -> float:
+    """總深（公尺）要是有限數（#1202-5）：每一格都是有限數，加起來仍可能超出浮點數能表示的範圍、變成無限大。在這裡轉成
+    白話的 ValueError，存檔與材料清單就走既有的壞資料處理，不會一路變成 500。（加法照搜尋的
+    :func:`~aosr.config.material_gradient.stack_total`，普通加法溢位得無限大、不拋錯，所以看結果；板重除以密度換板厚
+    溢位或小到變成 0 由 ``TunableLayersEntry._searchable`` 先擋。）"""
     if not math.isfinite(total):
-        raise ValueError(message)
+        raise ValueError("材料的總深度太大，算不出來：請檢查各層厚度、板重和板材密度")
     return total
 
 
@@ -242,7 +325,7 @@ class TunableLayersEntry(_EntryBase):
     能調的只有鋼板的板重與背襯厚度；板重是不是一定要給規格還沒定（選填），背襯能調就要給產品厚度。
     """
 
-    kind: Literal["tunable_layers"] = Field(description="kind（tunable_layers：搜尋可以調 variables 列的那幾格；搜尋那一層還沒接）")
+    kind: Literal["tunable_layers"] = Field(description="kind（tunable_layers：搜尋可以調 variables 列的那幾格）")
     structure: Structure = Field(description="structure（哪一種構造：vpr 表示複合板共振器，鋼板＋黏住的背襯）")
     layers: tuple[Layer, ...] = Field(min_length=1, description="layers（初值排法，房間側到牆體側；背後是牆）")
     variables: tuple[TunableVariable, ...] = Field(min_length=1, description="variables（可調的格子；至少一格）")
@@ -262,28 +345,33 @@ class TunableLayersEntry(_EntryBase):
             raise ValueError("沒有鋼板密度，板重換不成板厚")
         return mass_kg_m2 / self.plate_density_kg_m3
 
-    def _layer_depths(self, index: int) -> tuple[float, float, float]:
-        """一層佔的深度（公尺）：最小、最大、初值。有厚度的層照厚度；鋼板（vpr 倒數第二層）照板重換板厚；
-        其他層照 :func:`layer_depth_m`（前面的薄板填了板厚照板厚、沒填與布算 0），同貼上去總深的算法。"""
-        layer = self.layers[index]
-        if self.structure == "vpr" and index == len(self.layers) - 2 and isinstance(layer, BoardLayer):
-            tuned = self.variable(index, _PLATE_MASS)
-            initial = layer.surface_mass_kg_m2
-            low, high = (initial, initial) if tuned is None else tuned.range
-            return self.plate_thickness_m(low), self.plate_thickness_m(high), self.plate_thickness_m(initial)
-        initial = layer_depth_m(layer)
-        tuned = self.variable(index, _THICKNESS)
-        low, high = (initial, initial) if tuned is None else tuned.range
-        return low, high, initial
+    def search_layers(self) -> tuple[Layer, ...]:
+        """搜尋用的排法（#1564）：鋼板（倒數第二層）寫上板厚＝板重 ÷ 鋼板密度，搜尋把板重換成板厚調、板重跟著板厚
+        等比例走（同一種板）；其他層照初值。"""
+        index = len(self.layers) - 2
+        plate = self.layers[index]
+        return (*self.layers[:index], tuned_layer(plate, {_THICKNESS: self.plate_thickness_m(float(getattr(plate, _PLATE_MASS)))}),
+                *self.layers[index + 1:])
+
+    def _stack(self, pick: Callable[[tuple[float, float, float]], float]) -> float:
+        """一種排法的總深（公尺）：背襯（``pick`` 取下限、上限或初值）＋板重能調時的板厚，加不調的層（固定前層、
+        板重不調時的鋼板）。跟搜尋同一個加法順序（:func:`~aosr.config.material_gradient.stack_total`，不調的層用同一支
+        :func:`untuned_depth_m` 量），剛好塞滿上限時兩邊才判得一樣。"""
+        plate_index, backing_index = len(self.layers) - 2, len(self.layers) - 1
+        mass, thickness = self.variable(plate_index, _PLATE_MASS), self.variable(backing_index, _THICKNESS)
+        backing = float(getattr(self.layers[backing_index], _THICKNESS))
+        wool = pick((backing, backing, backing) if thickness is None else (*thickness.range, backing))
+        plates = () if mass is None else (pick((self.plate_thickness_m(mass.range[0]), self.plate_thickness_m(mass.range[1]),
+                                                self.plate_thickness_m(mass.initial))),)
+        return _finite_depth(stack_total(wool, 0.0, plates, untuned_depth_m(self.search_layers(), () if mass is None else (plate_index + 1,))))
 
     def depth_bounds(self) -> tuple[float, float]:
         """排得出的總深（公尺）：最小、最大；不含材料自己的上限。"""
-        depths = [self._layer_depths(index) for index in range(len(self.layers))]
-        return _sum_layer_depths(item[0] for item in depths), _sum_layer_depths(item[1] for item in depths)
+        return self._stack(lambda item: item[0]), self._stack(lambda item: item[1])
 
     def initial_depth_m(self) -> float:
         """初值排法的總深（公尺）。"""
-        return _sum_layer_depths(self._layer_depths(index)[2] for index in range(len(self.layers)))
+        return self._stack(lambda item: item[2])
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -303,14 +391,37 @@ class TunableLayersEntry(_EntryBase):
             written = getattr(self.layers[item.layer], item.field)
             if written != item.initial:
                 raise ValueError(f"{item.words()}寫的是 {written}，要等於這個變數的初值 {item.initial}")
+        self._searchable()
+        # 跟搜尋家族（FamilySettings）同一把尺、同一個加法順序、嚴格比（#1564 第 3 支起可調 VPR 也接成家族）：
+        # #1202-1 曾經放過一格浮點尾數，但搜尋那邊不放，就變成存得進、一開跑整個材料庫被拒（見 test_material_library_vpr）。
         cap = self.max_total_depth_m
         if cap is not None:
             low = self.depth_bounds()[0]
-            if _exceeds_depth_cap(low, cap):
+            if low > cap:
                 raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
-            if _exceeds_depth_cap(self.initial_depth_m(), cap):
+            if self.initial_depth_m() > cap:
                 raise ValueError(f"初值總深 {self.initial_depth_m()} 超過材料自己的總深度上限 {cap}")
         return self
+
+    def _searchable(self) -> None:
+        """接成搜尋家族要用的數不管有沒有寫總深上限都要算得出來（#1564 第 3 支、#1202-5）：鋼板的板重（初值、範圍兩端、
+        規格）除以鋼板密度要是有限的正數，總深各種排法加得起來。材料頁清單每一列都會接一次家族，修前沒寫上限時這種一筆
+        存得進，之後材料頁整頁 500，畫面上連刪都刪不掉。"""
+        plate_index = len(self.layers) - 2
+        mass = self.variable(plate_index, _PLATE_MASS)
+        masses = [float(getattr(self.layers[plate_index], _PLATE_MASS))]
+        if mass is not None:
+            masses += [*mass.range, *(mass.choices or ())]
+        words = "鋼板板重除以鋼板密度換不成合理的板厚（太大、小到變成 0 或分不開）：請檢查板重和鋼板密度"
+        if not all(math.isfinite(value) and value > 0.0 for value in map(self.plate_thickness_m, masses)):
+            raise ValueError(words)
+        if mass is not None:  # 除完範圍仍要下限 < 上限、規格仍要由小到大不重複（極小的數除完可能變成同一個）
+            low, high = map(self.plate_thickness_m, mass.range)
+            choices = [self.plate_thickness_m(value) for value in mass.choices or ()]
+            if not low < high or any(a >= b for a, b in itertools.pairwise(choices)):
+                raise ValueError(words)
+        self.depth_bounds()
+        self.initial_depth_m()
 
     def _vpr(self) -> None:
         backing_index, plate_index = len(self.layers) - 1, len(self.layers) - 2
@@ -572,10 +683,10 @@ def family_settings(entry: OptimizableEntry) -> FamilySettings:
 
 
 def template_assembly(entry: OptimizableEntry) -> Assembly:
-    """初值排出來的剛背多層構造（空腔初值是 null 或 0 就沒有空氣層）；給換樣板構造對照用。"""
+    """初值排出來的剛背多層構造（前面的層、棉、空腔；空腔初值是 null 或 0 就沒有空氣層）；給換樣板構造對照用。"""
     cavity = None if entry.cavity is None else entry.cavity.initial_m
     layers = (entry.porous,) if not cavity else (entry.porous, AirLayer(thickness_m=cavity))
-    return Assembly(layers=layers, backing="rigid")
+    return Assembly(layers=(*entry.front, *layers), backing="rigid")
 
 
 def initial_assembly(entry: TunableLayersEntry) -> Assembly:

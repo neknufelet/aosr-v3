@@ -72,7 +72,10 @@ def artifacts(directory: Path) -> dict[str, object]:
     user_library_path(directory).write_text(library.dump_user_library(entries), encoding="utf-8")
     presets = load_construction_presets(config_path("construction_presets.toml"))
     settings = load_material_gradient_settings(config_path("material_gradient.toml"))
-    joined = search_library.with_user_materials(settings, presets, entries)
+    # #1564 第 3 支起可調 VPR 也接成搜尋家族（它自己的考卷在 test_vpr_search_family）；這份答案錄在那之前、守的是舊三種條目，
+    # 所以接家族、快照、涵蓋、指紋這幾樣拿掉它再比，其餘（清單、擺放、標語）照舊含它。
+    joined = search_library.with_user_materials(
+        settings, presets, tuple(entry for entry in entries if not isinstance(entry, library.TunableLayersEntry)))
     fixed = tuple(entry for entry in entries if isinstance(entry, library.FixedEntry))
     targets = [f"fixed:{entry.id}" for entry in fixed]
     base = ConstantImpedance(impedance_pa_s_m=7654.0)

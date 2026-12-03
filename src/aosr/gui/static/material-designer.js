@@ -64,13 +64,9 @@ function selectLayer(index) {
   renderFigure();
 }
 
+// 疊法一時接不起來（例如新加的板先落在最靠牆、還沒往房間側移）時開關只是暫時關著、不清掉：
+// 移回接得起來的疊法，原本開著的照舊開著（審查中 2：修前加一片板就把每一層的開關都清掉，存成構造）。
 function stackChanged(advancedOpen = false) {
-  if (tuningUnavailable()) {
-    for (const layer of draft.layers) {
-      const spec = thicknessSpecs.get(layer);
-      if (spec) spec.adjustable = false;
-    }
-  }
   renderTuningOptions();
   renderStack(advancedOpen);
   renderFigure();
@@ -242,7 +238,7 @@ function renderFigure() {
   const backing = tuningActive() ? "rigid" : draft.backing;
   const layers = draft.layers.map(layer => ({name: elementName(layer), short: shortKind[layer.kind] ?? kindName(layer.kind),
     texture: materialTexture(layer.kind, layer.material_class), mm: Math.max(0, (layer.thickness_m ?? 0) * 1000),
-    hasThickness: layer.thickness_m != null || adjustableAir(layer), adjustable: tuningActive() && Boolean(thicknessSpecs.get(layer)?.adjustable)}));
+    hasThickness: layer.thickness_m != null || adjustableAir(layer), adjustable: tuningActive() && layerTuned(layer)}));
   byId("figure").replaceChildren(draft.layers.length ? flatSection(layers, backing, layers.map(l => l.name).join("、"),
     {index: selected, pick: selectLayer}) : el("p", {class: "hint", text: "加一層後即可查看剖面"}));
   byId("figure-key").replaceChildren(...layers.map((layer, i) => button(`${i+1}　${layer.name} ${thicknessText(draft.layers[i])}`,
@@ -368,10 +364,17 @@ function unchangedOptimizable() {
 function unchangedPorousSource() {
   const original = copiedOptimizable ?? openedEntry;
   if (original?.kind !== "optimizable" || !tuningActive()) return null;
-  const porous = draft.layers[0];
-  const fields = listing.material_form.porous.fields;
-  const same = Object.keys({...original.porous, ...porous}).every(key =>
-    key === "thickness_m" || (porous[key] ?? fields[key].default) === (original.porous[key] ?? fields[key].default));
+  const wool = woolIndex();
+  const porous = draft.layers[wool];
+  const sameLayer = (now, before, skipped) => {
+    const fields = listing.material_form[now.kind].fields;
+    return now.kind === before.kind && Object.keys({...before, ...now}).every(key =>
+      skipped.includes(key) || (now[key] ?? fields[key]?.default) === (before[key] ?? fields[key]?.default));
+  };
+  // 前層（#1564 第 4 支）也要跟原本那一筆一樣：給程式調的那幾格的值不算（那是起點），沒調的格子改了就不是原本的出處。
+  const front = draft.layers.slice(0, wool), originalFront = original.front ?? [];
+  const same = sameLayer(porous, original.porous, ["thickness_m"]) && front.length === originalFront.length &&
+    front.every((layer, i) => sameLayer(layer, originalFront[i], frontTuned(layer)));
   return same ? original : null;
 }
 
@@ -796,7 +799,8 @@ byId("product").addEventListener("change", showKind);
 byId("product").addEventListener("change", event => {
   const wasTuning = tuningActive();
   draft.product = event.target.checked;
-  if (wasTuning) stackChanged();
+  // 開關在成品開著時只是暫時關著（#1564 第 4 支起不清掉）：關回成品後又在調，背後、合計最深、曲線也要跟著切回來（複審中 1）。
+  if (wasTuning || tuningActive()) stackChanged();
   else {
     renderStack(byId("stack").querySelector(".advanced")?.open);
     byId("save-message").textContent = "";

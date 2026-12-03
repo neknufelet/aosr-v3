@@ -10,6 +10,10 @@
 補訓練（#1082 段 2-8，:class:`ReducedModelBuilder`）：建完之後再交一批新的訓練材料，接著同一份快照、同一個抽樣器往下補點，
 候選只從新的那一批抽（舊的已經量到停止值內）；停止規則與預算照舊，完整解次數跟建模那一段合計算預算。
 只用 :func:`build_reduced_model` 不補訓練時，選點、快照、建模帳與替身逐位照舊。
+
+完整解裝置（#1591）：預設 ``device="cpu"`` 走 pydiso 雙精度，逐位照舊；``"gpu"`` 走 :class:`aosr.physics.fem_full_gpu.GPUFullSolver`
+（cuDSS 單精度分解＋中央處理器雙精度殘差修正到同一個完整解殘差上限，不收斂就報錯、不退回中央處理器），只能單工人。
+兩種裝置都守同一個上限，但快照不逐位相同，選點可能有末位差；替身准不准照舊由留出材料對完整解判。
 """
 from __future__ import annotations
 
@@ -18,14 +22,14 @@ import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Final, Literal
 
 import numpy as np
 from numpy.typing import NDArray
 
 from aosr.config.fem_reduced import ReducedModelSettings
 from aosr.physics.dense_threads import checked_dense_threads, dense_blas_threads
-from aosr.physics.fem_full_batch import FullSolveBatch, checked_workers
+from aosr.physics.fem_full_batch import FullSolveBatch, checked_device_workers, checked_workers
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 from aosr.physics.fem_reduced import (
     BuildLedger, FullOperators, FullSolver, GreedyRound, ImpedanceRows, ReducedMatrices, ReducedModel,
@@ -169,12 +173,15 @@ class ReducedModelBuilder:
 
     def __init__(self, operators: FullOperators, frequencies_hz: Sequence[float],
                  training_impedances: Sequence[FrequencyBoundaryImpedances], *, settings: ReducedModelSettings,
-                 workers: int = 1, dense_threads: int | None = None, progress: BuildProgressCallback | None = None) -> None:
+                 workers: int = 1, dense_threads: int | None = None, progress: BuildProgressCallback | None = None,
+                 device: Literal["cpu", "gpu"] = "cpu") -> None:
         checked_workers(workers)
+        checked_device_workers(device, workers)
         self.threads = checked_dense_threads(dense_threads)
-        sys.stderr.write(f"完整解 {workers} 行程、裝置 cpu、稠密段 {self.threads} 緒\n")
+        sys.stderr.write(f"完整解 {workers} 行程、裝置 {device}、稠密段 {self.threads} 緒\n")
         self.started = time.perf_counter()
         self.operators, self.settings, self.workers, self.progress = operators, settings, workers, progress
+        self.device: Literal["cpu", "gpu"] = device
         self.axis = checked_axis(frequencies_hz)
         self.training = impedance_rows(training_impedances, self.axis, patch_keys=operators.patch_keys)
         self.rng = np.random.default_rng(settings.greedy_seed)
@@ -204,7 +211,7 @@ class ReducedModelBuilder:
 
     def _batch(self) -> FullSolveBatch:
         return FullSolveBatch(self.operators, max_relative_residual=self.settings.full_solve_max_relative_residual,
-                              workers=self.workers)
+                              workers=self.workers, device=self.device)
 
     def build(self) -> ReducedModel:
         """起點快照 → 殘差貪婪補點 → 實數 SVD → 投影；選點與結果跟 :func:`build_reduced_model` 逐位相同（它就是叫這一支）。"""
@@ -297,6 +304,7 @@ def build_reduced_model(
     operators: FullOperators, frequencies_hz: Sequence[float],
     training_impedances: Sequence[FrequencyBoundaryImpedances], *, settings: ReducedModelSettings, workers: int = 1,
     dense_threads: int | None = None, progress: BuildProgressCallback | None = None,
+    device: Literal["cpu", "gpu"] = "cpu",
 ) -> ReducedModel:
     """完整解快照（每點重新分解、殘差超過上限就報錯）→ 殘差貪婪補點 → 實數 SVD → 投影的小矩陣與建模帳。
 
@@ -305,7 +313,7 @@ def build_reduced_model(
     （:class:`BuildProgress`）；它只讀，選點、快照與結果跟不給逐位相同。
     """
     builder = ReducedModelBuilder(operators, frequencies_hz, training_impedances, settings=settings, workers=workers,
-                                  dense_threads=dense_threads, progress=progress)
+                                  dense_threads=dense_threads, progress=progress, device=device)
     model = builder.build()
     builder.release()
     return model
