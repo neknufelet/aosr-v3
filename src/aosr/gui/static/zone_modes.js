@@ -334,7 +334,8 @@ async function leaveForSearch(url, name) {
     window.addEventListener("pageshow", () => { clearTimeout(timer); resolve(false); }, {once: true});
     // 等太久：先把還在路上的跳頁取消，才放開鎖讓人接著改；不取消的話慢到的搜尋頁仍會把頁面帶走，
     // 搜尋讀到的是先前存的那一份（Astra 補審 #1196-2）。
-    timer = setTimeout(() => { window.stop(); resolve(true); }, LEAVE_WAIT_MS);
+    timer = setTimeout(() => { window.stop(); window.leavingAsked = false; resolve(true); }, LEAVE_WAIT_MS);
+    window.leavingAsked = true;  // 存好了才走：app.js 的離頁那一問不跳（搬回來時 pageshow 放掉）
     window.location.href = url;
   });
   if (stayed) { searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「開始挑材料」", "notice", false); return; }
