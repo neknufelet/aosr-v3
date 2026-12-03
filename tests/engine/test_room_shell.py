@@ -677,19 +677,23 @@ def test_concave_quad_splits_along_the_inside_diagonal(settings: RoomShellImport
     assert [t.c for t in square] == [(1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
 
 
-def test_reader_refuses_self_intersecting_quad(settings: RoomShellImportSettings, tmp_path: Path) -> None:
+def test_reader_lists_self_intersecting_quads_as_unreadable(settings: RoomShellImportSettings, tmp_path: Path) -> None:
+    """#1468 L5：自交（蝴蝶結）四邊形不再讓整份檔中止讀取，跟其他讀不了的物件一樣收進「讀不了」清單、匯入擋下；
+    兩個都列出來（第一版遇到第一個就停，第二個要修完再傳一次才看得到）。"""
     model = rhino3dm.File3dm.Read(str(TEST_ROOM))
     assert model is not None
-    attrs = rhino3dm.ObjectAttributes()
-    attrs.LayerIndex, attrs.Name = _layer_index(model, "ROOM::Wall_乳膠漆"), "bow-tie"
-    mesh = _quad_mesh(((0.0, 0.0, 0.0), (1.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
     objects = model.Objects
     assert hasattr(objects, "AddMesh")
-    objects.AddMesh(mesh, attrs)
+    for name in ("bow-tie", "bow-tie-2"):
+        attrs = rhino3dm.ObjectAttributes()
+        attrs.LayerIndex, attrs.Name = _layer_index(model, "ROOM::Wall_乳膠漆"), name
+        objects.AddMesh(_quad_mesh(((0.0, 0.0, 0.0), (1.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))), attrs)
     edited = tmp_path / "bow-tie.3dm"
     assert model.Write(str(edited), 8)
-    with pytest.raises(RhinoRoomError, match="bow-tie.*四邊形自交"):
-        read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+    for name in ("bow-tie", "bow-tie-2"):
+        assert f"{name}（網格裡有四個角交叉成蝴蝶結的四邊形，請在 Rhino 重畫這個面）" in room.unreadable
+    assert_blocked(check_room_shell(room, settings), "unreadable")
 
 
 def test_review_concave_prism_counts_its_true_area(settings: RoomShellImportSettings) -> None:

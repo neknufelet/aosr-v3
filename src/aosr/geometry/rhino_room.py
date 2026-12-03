@@ -33,6 +33,10 @@ class RhinoRoomError(ValueError):
     """整份檔讀不了；訊息是給人看的白話。"""
 
 
+class SelfIntersectingQuadError(RhinoRoomError):
+    """網格裡有自交（四個角交叉成蝴蝶結）的四邊形；讀整份檔時收進「讀不了」清單，不中止。"""
+
+
 def _point(vertex: rhino3dm.Point3d) -> Vec3:
     return (float(vertex.X), float(vertex.Y), float(vertex.Z))
 
@@ -71,7 +75,8 @@ def mesh_triangles(mesh: rhino3dm.Mesh, layer: str, coplanar_angle_deg: float, *
     兩條對角線拆出來都不在同一個平面（不共平面的屋頂）就說不清哪一條才是那個面，照舊沿 0–2 拆——換邊會把整個
     屋頂的形狀換掉（審查第二輪第 1 條：體積 5.5 變 8.0 m³）。只有 0–2 那一折超過界線、1–3 那一折在界線內的微翹
     四邊形會換邊：匯入檢查本來就把它當一個平面，換邊拆出來的才是那個平面。
-    兩種拆法的法線都在共平面夾角內朝相反方向時，這個四邊形自交，拒絕匯入。
+    兩種拆法的法線都在共平面夾角內朝相反方向時，這個四邊形自交，丟 :class:`SelfIntersectingQuadError`
+    （:func:`read_rhino_room` 把這個物件收進「讀不了」清單，匯入檢查擋下）。
     """
     cos_limit = math.cos(math.radians(coplanar_angle_deg))
     # 用雙精度取點：``Vertices[i]`` 回的是單精度，離原點遠時會差到焊點距離的量級。
@@ -91,7 +96,7 @@ def mesh_triangles(mesh: rhino3dm.Mesh, layer: str, coplanar_angle_deg: float, *
                 continue
             if (_same_plane(ac[0], _normal(pa, pd, pc), cos_limit)
                     and _same_plane(bd[0], _normal(pb, pd, pc), cos_limit)):
-                raise RhinoRoomError(f"物件「{object_label or layer}」的四邊形自交")
+                raise SelfIntersectingQuadError(f"物件「{object_label or layer}」的四邊形自交")
         triangles.extend((LayerTriangle(layer, pa, pb, pc), LayerTriangle(layer, pa, pc, pd)))
     return tuple(triangles)
 
@@ -167,7 +172,12 @@ def read_rhino_room(path: Path, max_file_bytes: int, coplanar_angle_deg: float) 
                 unreadable.append(f"{_object_label(obj, full_path)}（這個網格沒有面，請在 Rhino 補上網格面）")
             else:
                 label = _object_label(obj, full_path)
-                triangles = mesh_triangles(geometry, material, coplanar_angle_deg, object_label=label)
+                try:
+                    triangles = mesh_triangles(geometry, material, coplanar_angle_deg, object_label=label)
+                except SelfIntersectingQuadError:
+                    # 跟其他讀不了的物件一樣收起來一次列出，不在第一個就中止（#1468 L5）。
+                    unreadable.append(f"{label}（網格裡有四個角交叉成蝴蝶結的四邊形，請在 Rhino 重畫這個面）")
+                    continue
                 if top == SHELL_LAYER:
                     shell.extend(triangles)
                 else:
