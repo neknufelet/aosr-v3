@@ -322,6 +322,14 @@ def _frozen_change(data_dir: Path, name: str, sent: DesignSettings, scheme: Sche
     return not _same_design(stored, sent, scheme)
 
 
+def _stored_as_sent(path: Path, sent: DesignSettings) -> bool:
+    """檔裡的位元組等於這次要寫進去的（寫的時候就是 ``model_dump_json``）嗎；讀不到算不等。"""
+    try:
+        return path.read_bytes() == sent.model_dump_json().encode("utf-8")
+    except OSError:
+        return False
+
+
 def design_refusal(data_dir: Path, name: str, settings: DesignSettings, wanted: str | None, scheme: Scheme,
                    busy: Callable[[], str | None]) -> JSONResponse | None:
     """存做法之前的每一道核對，照先後：代號跟網址、原方案指到自己、版本（``wanted``＝打開時那一版，None 不核）、凍結、
@@ -334,7 +342,9 @@ def design_refusal(data_dir: Path, name: str, settings: DesignSettings, wanted: 
     if settings.original_scheme_id == name:
         return _error("原方案不能是這一份自己", 400)
     # 打開時那一版（If-Match）不是檔案現在的：別的分頁（或挑材料頁的「原本的房間」）先存過，整份蓋回去會洗掉那邊的改動（#1109 r1-3）。
-    if stale(data_dir / design_relative(name), wanted):
+    # 檔裡那一份跟這次要寫的逐字一樣就不算：伺服器上次已經照這一份寫好、只是回覆丟了，網頁拿舊版本重送，沒有誰的改動會被蓋掉（審查 A-4 L2）。
+    path = data_dir / design_relative(name)
+    if stale(path, wanted) and not _stored_as_sent(path, settings):
         return _error(f"方案「{name}」每一區的做法{STALE_WORDS}", 409)
     frozen = busy()
     if frozen and _frozen_change(data_dir, name, settings, scheme):
