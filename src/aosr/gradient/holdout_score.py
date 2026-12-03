@@ -33,9 +33,8 @@ from aosr.scoring.six_category_jax import SixCategoryArrays, six_category_costs
 _PRESSURE_CATEGORIES = (0, 1, 4, 5)
 
 
-def _pressure_terms(costs: SixCategoryArrays) -> tuple[float, ...]:
-    return tuple(float(value) for value in (costs.timbre_cost, costs.listening_cost, costs.matching_cost,
-                                            costs.low_frequency_objective))
+def _pressure_terms(costs: SixCategoryArrays) -> jax.Array:
+    return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_objective))
 
 
 def holdout_score_errors(context: ScoringContext, model: ReducedModel, holdouts: Sequence[Sequence[SurfaceDesign]],
@@ -47,19 +46,22 @@ def holdout_score_errors(context: ScoringContext, model: ReducedModel, holdouts:
     if full.shape != reduced.shape or full.ndim != 4 or full.shape[0] != len(holdouts):
         raise ValueError(f"留出聲壓的形狀 {full.shape}／{reduced.shape} 跟 {len(holdouts)} 組留出材料對不上")
     c = context.constants
-    weights = tuple(float(c.category_weights[index]) for index in _PRESSURE_CATEGORIES)
+    weights = np.asarray([float(c.category_weights[index]) for index in _PRESSURE_CATEGORIES])
+
+    # 兩份聲壓（完整解、替身）沿第一軸一起算：跟聲壓無關的幾何、反射路徑只算一次；同一份常數整次建模只編譯一次。
+    def pair(z_fem: jax.Array, z_normal: jax.Array, z_early: jax.Array, z_paris: jax.Array, pressures: jax.Array,
+             flags: jax.Array) -> jax.Array:
+        return _pressure_terms(six_category_costs(c, z_fem, z_normal, z_early, z_paris, pressures, flags))
+
+    terms = jax.jit(jax.vmap(pair, in_axes=(None, None, None, None, 0, None)))
     cpu = jax.local_devices(backend="cpu")[0]
     errors: list[float] = []
     for designs, full_pressure, reduced_pressure in zip(holdouts, full, reduced, strict=True):
         impedances, flags = baseline_impedances(tuple(designs), c, model=model)
         z = tuple(jax.device_put(jnp.asarray(item, dtype=jnp.complex128), device=cpu) for item in impedances)
-        scoring_flags = jax.device_put(flags, device=cpu)
-
-        def terms(pressure: NDArray[np.complex128]) -> tuple[float, ...]:
-            p = jax.device_put(jnp.asarray(pressure.transpose(1, 2, 0), dtype=jnp.complex128), device=cpu)
-            return _pressure_terms(six_category_costs(c, z[0], z[1], z[2], z[3], p, scoring_flags))
-
-        difference = abs(sum(weight * (a - b) for weight, a, b in zip(weights, terms(full_pressure),
-                                                                       terms(reduced_pressure), strict=True)))
+        both = np.stack((full_pressure, reduced_pressure)).transpose(0, 2, 3, 1)
+        p = jax.device_put(jnp.asarray(both, dtype=jnp.complex128), device=cpu)
+        values = np.asarray(terms(*z, p, jax.device_put(flags, device=cpu)), dtype=np.float64)
+        difference = abs(float(np.sum(weights * (values[0] - values[1]))))
         errors.append(difference if math.isfinite(difference) else math.inf)
     return tuple(errors)
