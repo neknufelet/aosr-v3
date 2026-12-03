@@ -84,7 +84,8 @@ def test_plate_tuned_start_at_the_cap_is_feasible() -> None:
 
 def test_snapping_a_layered_face_lands_on_a_feasible_spec() -> None:
     """(3) 退步探針：背襯規格 3／5 公分、初值 3 公分、上限 51.5 毫米，鋼板是不調的層（沒有算深度的其他參數，
-    取規格走 ``fits_with`` 退回 ``thickness_fits`` 那一支）。從 0.0499 取規格得 5 公分，可行判準也要判可行——
+    取規格走 ``fits_with``；修 #1468 審查 M1 前退回 ``thickness_fits`` 拿扣過的頂比，之後走 ``fits_with_extras``
+    把不調的層加回去對原上限比）。從 0.0499 取規格得 5 公分，可行判準也要判可行——
     合併 #1564 之後取規格放寬、可行判準嚴格，兩邊判得不一樣。控制組：上限往下一個浮點數，退到 3 公分、5 公分不可行。"""
     designs = _designs(_materials(_load(_backing_only(CAP, low=0.03))))
     near = np.asarray([0.0499])
