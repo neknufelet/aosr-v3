@@ -9,6 +9,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 
+from aosr.reporting.scheme import Scheme
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
@@ -121,12 +122,13 @@ def test_start_refuses_when_the_moved_speakers_were_not_saved(browser: Browser, 
         assert watched.page_errors == []
 
 
-def _without_heights(document: Record) -> Record:
-    """整份方案拿掉主位與周圍點（所有座位）的高度那一格，其餘照原樣：比「除了耳高，什麼都沒變」用。"""
+def _saved_bytes_with_seat_height(document: Record, height: float) -> bytes:
+    """整份方案只把主位與周圍點（所有座位）的高度那一格換成 height，其餘照原樣，照產品寫方案檔的格式序列化
+    （app.py ``scheme_item``：``Scheme.model_dump_json()``）：比「除了耳高，什麼都沒變」到位元組（包二複查 L5）。"""
     copy = cast(Record, json.loads(json.dumps(document)))
     for point in cast(list[Record], cast(Record, copy["receiver_set"])["points"]):
-        point["position_m"] = cast(list[float], point["position_m"])[:2]
-    return copy
+        cast(list[float], point["position_m"])[2] = height
+    return Scheme.model_validate(copy).model_dump_json().encode("utf-8")
 
 
 def test_the_now_fields_and_the_move_use_the_wall_picked_as_front(browser: Browser, tmp_path: Path) -> None:
@@ -154,7 +156,8 @@ def test_the_now_fields_and_the_move_use_the_wall_picked_as_front(browser: Brows
         assert _speakers(after) == _speakers(before)  # 喇叭三軸與其餘欄位逐值相同：沒被搬到對面
         assert {key: value[:2] for key, value in _points(after).items()} == {key: value[:2] for key, value in _points(before).items()}
         assert {key: value[2] for key, value in _points(after).items()} == {"main": 1.3, "side": 1.3}  # 周圍點跟著主位升高
-        assert _without_heights(after) == _without_heights(before)  # 拿掉座位高度那一格，整份其餘內容逐值相同
+        # 座位高度那一格換成存進去的耳高，整份其餘內容照產品寫檔的格式逐位元組相同
+        assert (data_dir / "schemes" / f"{NAME}.json").read_bytes() == _saved_bytes_with_seat_height(before, 1.3)
         page.select_option("#front-wall", "x0")
         expect(page.locator("#now-front")).to_have_value("1")
         expect(page.locator("#now-listen")).to_have_value("2.2")
