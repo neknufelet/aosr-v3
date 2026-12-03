@@ -480,7 +480,8 @@ def _checked_allowed(allowed: dict[str, tuple[str, ...]], designs: tuple[Surface
         check_ranges(ranges, surfaces, settings, allowed=allowed)
     expanded = expanded_allowed_targets(allowed, [name for name, _ in surfaces])
     check_depth_targets(surfaces, settings, fixed_surfaces=fixed, max_depths=caps, allowed=allowed,
-                        fixed_materials=_listed_fixed_materials(expanded, table), ranges=ranges)
+                        fixed_materials=_listed_fixed_materials(expanded, table), ranges=ranges,
+                        start_cavities={design.surface_id: design.cavity_variable is not None for design in designs})
     return expanded
 
 
