@@ -33,7 +33,7 @@ from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M, SHELL_HARD_WALL_IMPEDAN
 from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
 from aosr.geometry.rhino_room import read_rhino_room
 from aosr.geometry.room_shell import MAIN_SEAT, RoomShell, check_room_shell, signed_volume
-from aosr.geometry.shell_faces import ShellFaces, make_occluders, shell_faces
+from aosr.geometry.shell_faces import ShellFaces, locate_on_planes, make_occluders, shell_faces
 from aosr.materials.library import LibraryEntry, preview_material, scattering_on_axis
 from aosr.physics.layer_impedance import normal_impedance
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
@@ -144,6 +144,17 @@ def _off_the_wall(point: tuple[float, float, float], faces: ShellFaces) -> tuple
         limit = float(faces.plane_front[plane]) + SPEAKER_WALL_NUDGE_M
         if -limit < height < limit:
             moved = moved + (limit - height) * faces.plane_normals[plane]
+    for plane in planes[~faces.supporting[planes]]:
+        normal = faces.plane_normals[plane]
+        height = float(moved @ normal - faces.plane_offsets[plane])
+        if abs(height) > SHELL_GEOMETRY_TOL_M:
+            continue
+        # 凹牆的延伸平面會穿過房內，要確認投影點落在牆的三角形上。
+        projected = moved - height * normal
+        hit = locate_on_planes(projected[None, :], np.array([plane], dtype=np.int64), faces, SHELL_GEOMETRY_TOL_M)
+        if hit[0] >= 0:
+            limit = float(faces.plane_front[plane]) + SPEAKER_WALL_NUDGE_M
+            moved = moved + (limit - height) * normal
     return (float(moved[0]), float(moved[1]), float(moved[2]))
 
 

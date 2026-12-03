@@ -33,6 +33,7 @@ from aosr.reporting import room_shell_high_run
 from aosr.reporting.room_shell_high_run import SPEAKER_WALL_NUDGE_M, _off_the_wall, high_frequencies, run
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine.test_shell_lane import _l_shaped_room
 
 TEST_ROOM = Path(__file__).parent / "data" / "room_shell_test_room.3dm"
 FAKE_RUNNER = """
@@ -178,6 +179,16 @@ def test_in_wall_speaker_is_moved_off_the_wall() -> None:
     assert shell_path_table(faces, moved, seat, max_order=1, tol_m=SHELL_GEOMETRY_TOL_M).path_count > 1
     inside = room.speakers[1].position
     assert _off_the_wall(inside, faces) == inside  # 不貼牆的不動
+
+
+def test_in_wall_speaker_on_concave_wall_is_moved_into_the_room() -> None:
+    settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
+    faces = shell_faces(_l_shaped_room(), settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    on_wall, seat = (3.0, 3.0, 1.0), (1.0, 3.0, 1.0)
+    moved = _off_the_wall(on_wall, faces)
+    assert shell_path_table(faces, moved, seat, max_order=1, tol_m=SHELL_GEOMETRY_TOL_M).path_count > 1
+    assert moved[0] < on_wall[0]
+    assert moved[1:] == on_wall[1:]
 
 
 def test_speaker_on_the_seat_is_refused_in_words(monkeypatch: pytest.MonkeyPatch) -> None:
