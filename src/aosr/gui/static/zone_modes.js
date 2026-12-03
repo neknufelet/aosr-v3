@@ -205,6 +205,7 @@ function zoneDesignWritten(mark) {
   zoneDesignSaved = true;
   window.zonePageSaved?.(mark);  // 「這間房貼什麼」那一頁的「改的還沒存進檔案」那一句（zone_overview.js）
   if (zoneSearchSaid?.generation === null) dropSearchSaid();  // 講存檔結果的那一句（做法沒存成…）：這一次存成了
+  window.dropDesignUnsaved?.();  // 訊息列與「打開」旁邊講「每一區的做法沒存成」的那兩處（app.js）：自動存檔在背景補存好了也要拿掉
 }
 // 存方案之後接著存設計設定（整份換上）；對不上方案的區先拿掉（伺服器會整份拒收），原方案指到自己就清掉。
 // 從來沒設過任何一區、伺服器上也沒有這一份，就不寫（舊方案存檔不多出一個檔）。
@@ -324,12 +325,23 @@ async function sendToSearch() {
   }
   // 存之前那一次平面圖檢查沒過（含連不上）：沒存、不跳，storeThen（app.js）在鎖放開之後停在問題上。
   await storeThen(press, async (stored, {generation, name}) => {
-    await refreshAfterSave(stored.message);
+    const late = {passed: false};  // 等到上限了沒（refreshedOrLate 寫、refreshAfterSave 讀）
+    await refreshedOrLate(refreshAfterSave(stored.message, late), late);
     // 鎖著的時候換不了方案；這一條是鎖漏掉時的第二道（同 pressedCopy 的 samePage）。
     if (generation !== zoneDesignGeneration) { searchNote(`存檔途中換了方案：「${name}」照樣存好，這次不跳搜尋頁`, "notice", false); return; }
     if (!zoneDesignSaved) { searchNote("每一區的做法沒存成，搜尋頁會讀到舊的做法：先處理好訊息列寫的問題再按一次", "notice", false); return; }
     await leaveForSearch(`/gradient?scheme=${encodeURIComponent(scheme.scheme_id)}`, scheme.scheme_id);
   }, () => ({generation: pressedGeneration, name: $("save-id").value}));
+}
+// 存好之後重讀清單（呼叫的人拿著鎖）：最多等跟搜尋頁一樣久（LEAVE_WAIT_MS）。方案與做法已經存好，清單一直不回也照樣往下走，
+// 不把整頁鎖死（Astra 補審 #1196 第 3 條）。先回來的失敗照舊丟出去（holdInput 寫進訊息列、不跳頁）；等太久之後才失敗的不管，
+// 那時已經往下走了，先接住免得變成沒人接的錯。等到上限那一刻記在 late.passed：之後才失敗的那一句不寫訊息列，不蓋掉往下走之後
+// 寫的那一句（例如「搜尋頁還沒打開」；審查 L5）。
+async function refreshedOrLate(pending, late) {
+  pending.catch(() => {});
+  let timer;
+  try { await Promise.race([pending, new Promise(done => { timer = setTimeout(() => { late.passed = true; done(); }, LEAVE_WAIT_MS); })]); }
+  finally { clearTimeout(timer); }
 }
 // 送出跳頁、等到離開這一頁（呼叫的人拿著鎖）：搜尋頁回來之前舊的這一頁還在畫面上。離開了這個等待就不會回來，鎖跟著頁面一起消失；
 // 兩種情況會回來、把鎖放開：按「上一頁」時瀏覽器把這一頁原樣搬回來（pageshow），或等了一陣子還在這一頁（搜尋頁沒打開成；
