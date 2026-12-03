@@ -45,11 +45,13 @@ from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs
 from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
-from aosr.gui.zone_design import DesignSettings, design_relative, read_design, write_design
+from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, design_relative, read_design, write_design
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_library_snapshot
 from aosr.materials.search_library import SNAPSHOT_FILE, read_snapshot_entries
+from aosr.materials.construction_models import MountedOnWall
+from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
 from aosr.reporting.scheme import Scheme
 
 PAGE: Final = Path(__file__).resolve().parent / "static" / "gradient.html"
@@ -419,6 +421,7 @@ class GradientFollow:
             # 中斷之後（或別的分頁）替它存好的設計設定不准被開跑那一刻的快照蓋回去。只看檔在不在、不讀它：讀不進來的那份也不蓋。
             if not (self.gradient.data_dir / design_relative(name)).exists():
                 design = DesignSettings.model_validate_json(snapshot.read_text(encoding="utf-8"))
+                design = _own_scattering(design, scheme, self._job_dir(job_id) / "scheme.json")
                 write_design(self.gradient.data_dir, design.model_copy(update={"scheme_id": name}), scheme)
             run_id = self._started_run(name, job_id)
             if run_id is None:
@@ -427,6 +430,31 @@ class GradientFollow:
             adoption = Adoption(job_id=job_id, scheme_id=name, run_id=run_id, created_at=time.time())
             _write_atomic(self._job_dir(job_id) / ADOPTED_FILE, adoption.model_dump_json())
             return self.detail(job_id)
+
+
+def _zones_by_key(scheme: Scheme) -> dict[tuple[str, str], SurfaceZone]:
+    walls = scheme.scene.surface_zones_by_wall or {}
+    return {(wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY): zone
+            for wall, zones in walls.items() for zone in zones}
+
+
+def _own_scattering(design: DesignSettings, adopted: Scheme, started_path: Path) -> DesignSettings:
+    """終點在搜尋區貼了一層：那一區朝房間的散射換成貼上去那一層的，原牆自己帶的散射記進 ``mounted_wall_scattering``
+    （沒指原方案時拆掉貼層的原牆基準照它放回；修前沒記，掉回整面或預設值。Fable 第三批 L4）。
+    開跑那一刻那一區本來就是貼層、或設計設定已記了背後原牆或原牆散射的，照原樣。"""
+    if not started_path.is_file():
+        return design
+    started = _zones_by_key(Scheme.model_validate_json(started_path.read_text(encoding="utf-8")))
+    adopted_zones = _zones_by_key(adopted)
+    zones = {wall: dict(cells) for wall, cells in design.zones.items()}
+    for wall, cells in zones.items():
+        for zone_id, cell in cells.items():
+            now, was = adopted_zones.get((wall, zone_id)), started.get((wall, zone_id))
+            if (cell.backing_wall is None and cell.mounted_wall_scattering is None and now is not None and was is not None
+                    and isinstance(now.material, MountedOnWall) and not isinstance(was.material, MountedOnWall)
+                    and was.scattering is not None):
+                cells[zone_id] = cell.model_copy(update={"mounted_wall_scattering": was.scattering})
+    return design.model_copy(update={"zones": zones})
 
 
 def _exported_bytes(endpoint: Mapping[str, object]) -> bytes:
