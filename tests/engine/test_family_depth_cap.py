@@ -36,11 +36,14 @@ from aosr.gradient import template_rounds as rounds
 from aosr.gradient.depth_fit import fitting_thicknesses
 from aosr.gradient.extra_depth import fits_with_extras
 from aosr.gradient.surface_design import SurfaceDesign
-from aosr.gradient.surrogate_coverage import check_covers, family_coverage, reachable_families
+from aosr.gradient.surrogate_coverage import (
+    COVERAGE_VERSION, NOT_TRAINED_TEXT, SurrogateNotTrainedOn, check_covers, coverage_for, family_coverage, reachable_families,
+)
+from aosr.gradient.surrogate_files import TRAINING_FILE
 from aosr.gradient.surrogate_training import FaceSpec, MaterialSet, TrainingSets
 from aosr.materials import library, search_library
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
-from aosr.materials.search_library import LibraryPreset, PresetMaterial
+from aosr.materials.search_library import LibraryPreset, PresetMaterial, SearchMaterials
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._material_gradient_zones_case import scheme
@@ -382,3 +385,45 @@ def test_surrogate_box_and_coverage_take_the_wool_the_search_takes(cap: float, t
     coverage = {row.id: row for row in family_coverage(settings, presets)}[M2_FAMILY]
     assert coverage.thickness_m == (0.03, thickest)
     assert _m2_sets(settings, presets).boxes[M2_FAMILY].thickness == (0.03, thickest)
+
+
+# 舊替身的涵蓋紀錄（審查 M2 之後，協調方定案：涵蓋版本常數不升）。涵蓋檢查（``surrogate_coverage.check_covers`` →
+# ``_problems``）逐家族比紀錄裡的厚度、空腔、其他參數範圍與總深上限，不比版本號：沒受影響的家族舊紀錄照收，
+# 受影響的多層家族（舊替身沒訓練到最厚那一格、搜尋卻走得到）判成沒涵蓋、要重建。
+# 修前（9ba208a7 的 src）``family_coverage`` 對這一份設定記的厚度範圍：產品三族 (0.05, 0.2)，M2 家族 (0.03, 0.03)。
+PRE_FIX_THICKNESS: dict[str, tuple[float, float]] = {
+    "glass_wool_48k": (0.05, 0.2), "glass_wool_24k": (0.05, 0.2), "glass_wool_96k": (0.05, 0.2), M2_FAMILY: (0.03, 0.03)}
+
+
+def _pre_fix_record(folder: Path, materials: SearchMaterials) -> Path:
+    """修前建模會寫下的涵蓋紀錄：照產品的 :func:`coverage_for` 由這一場材料生成，只把厚度範圍換成修前算出來的那幾個值
+    （其餘欄位修前修後一樣），照訓練說明的格式（版本＋coverage 一節）寫進 ``folder``。"""
+    coverage = coverage_for(materials)
+    assert coverage is not None
+    old = coverage.model_copy(update={"families": tuple(row.model_copy(update={"thickness_m": PRE_FIX_THICKNESS[row.id]})
+                                                        for row in coverage.families)})
+    path = folder / TRAINING_FILE
+    path.write_text(json.dumps({"version": COVERAGE_VERSION, "coverage": old.model_dump(mode="json")}, ensure_ascii=False) + "\n",
+                    encoding="utf-8")
+    return path
+
+
+def test_old_coverage_still_covers_the_families_m2_did_not_touch(tmp_path: Path) -> None:
+    """產品設定檔的三族沒有板也沒有不調的層，M2 前後涵蓋記的厚度範圍一樣：修前寫下的舊紀錄，修後這一場只走得到這三族時照收。"""
+    settings, presets = _m2_materials(M2_CAP)
+    materials = SearchMaterials(settings, presets, ())
+    product = {family.id for family in load_material_gradient_settings(config_path("material_gradient.toml")).family}
+    assert product == set(PRE_FIX_THICKNESS) - {M2_FAMILY}
+    now = {row.id: row.thickness_m for row in family_coverage(settings, presets)}
+    assert {family: now[family] for family in product} == {family: PRE_FIX_THICKNESS[family] for family in product}
+    check_covers(_pre_fix_record(tmp_path, materials), materials, reachable=product)
+
+
+def test_old_coverage_misses_the_thickest_wool_of_the_layered_family(tmp_path: Path) -> None:
+    """M2 那個多層家族：舊替身只訓練到棉 0.03，搜尋走得到 0.0495。修前涵蓋也只記到 0.03、舊紀錄照收（就是審查說的漏洞），
+    修後判成沒涵蓋，拒收句點名家族與兩段厚度範圍、說要重建；產品三族不在拒收句裡。"""
+    settings, presets = _m2_materials(M2_CAP)
+    materials = SearchMaterials(settings, presets, ())
+    with pytest.raises(SurrogateNotTrainedOn) as refused:
+        check_covers(_pre_fix_record(tmp_path, materials), materials)
+    assert str(refused.value) == f"{NOT_TRAINED_TEXT}：家族 {M2_FAMILY} 的厚度範圍 [0.03, 0.0495] 超出訓練過的 [0.03, 0.03]"
