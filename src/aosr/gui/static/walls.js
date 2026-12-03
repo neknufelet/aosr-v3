@@ -4,6 +4,18 @@ function wallMaterial(name) {
   return scheme.scene.surface_zones_by_wall?.[name][0].material ?? {
     kind: "constant_impedance", impedance_pa_s_m: scheme.scene.impedance_pa_s_per_m_by_wall[name]};
 }
+// 原本的牆：貼了構造的那一面（mounted_on_wall）是貼層背後那一塊，其餘就是整面材料。
+function originalWall(name) {
+  const material = wallMaterial(name);
+  return material.kind === "mounted_on_wall" ? material.wall : material;
+}
+// 逐塊審主線第二步「構造與實測輸入」高 2-01、2-03（Astra）：在 01 換「原本的牆」——貼了構造的那一面只換貼層背後的牆，
+// 貼層與它的散射照留（修前整筆取代，貼層一起不見）；整面換掉的才連上一種材料帶來的散射一起拿掉，回到這面牆的一般值
+// （修前留著，計算照舊用上一種材料的散射）。
+function putOriginalWall(zone, next) {
+  if (zone.material.kind === "mounted_on_wall") zone.material.wall = next;
+  else { zone.material = next; delete zone.scattering; }
+}
 // 分區的牆（#1083）：這張表單只會改整面一區，分區的牆只列出每一區、不收值，免得只改到第一區。
 function zonedWall(name) {
   return (scheme.scene.surface_zones_by_wall?.[name] ?? []).some(zone => zone.area === "rectangle");
@@ -174,11 +186,12 @@ async function changeWallKind(name, kind) {
     delete measuredDrafts[name]; renderWalls();
     if (wallMaterial(name).kind === kind) return;
   }
-  if (kind === "assembly" && wallMaterial(name).kind !== "measured_impedance") return editInput("wall_preset", inputDefaults.construction_presets[0].id, name);
+  const original = originalWall(name);
+  if (original.kind === kind) { renderWalls(); return; }  // 貼了構造的那一面：原牆已經是這一種，不動
+  if (kind === "assembly" && original.kind !== "measured_impedance") return editInput("wall_preset", inputDefaults.construction_presets[0].id, name);
   const document = wallDocument();
-  document.scene.surface_zones_by_wall[name][0].material = kind === "assembly"
-    ? structuredClone(wallMaterial(name).base_assembly) : {
-    kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[name]};
+  putOriginalWall(document.scene.surface_zones_by_wall[name][0], kind === "assembly" ? structuredClone(original.base_assembly) : {
+    kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[name]});
   if (await changeInputScheme(async () => document)) {
     forgetReplacedEntry(name, zoneKey(document.scene.surface_zones_by_wall[name][0]));
     markStale(); await refreshPlan();

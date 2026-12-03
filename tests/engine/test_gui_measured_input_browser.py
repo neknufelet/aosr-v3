@@ -1,4 +1,5 @@
 """實測草稿、貼表、逐列編輯與拒收；桌面與手機都走真網頁端點。"""
+import json
 from pathlib import Path
 from typing import cast
 
@@ -187,4 +188,84 @@ def test_raw_point_and_base_values_survive_save_and_parser_errors_keep_line_numb
             text = f'頻率 實部 虛部\n75 400 -200\n{bad}\n1500 800 100'
             error = page.evaluate('text => {try {parsePastedTable(text); return null;} catch (e) {return e.message;}}', text)
             assert error is not None and '第 3 行' in error
+        assert watched.page_errors == []
+
+
+def test_leaving_a_scheme_with_an_unapplied_measured_draft_asks_first(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第二步「構造與實測輸入」高 2-07（Astra）：實測表草稿貼好、還沒按套用就打開別份方案，修前不問、
+    開好後把每一面的草稿清掉；修後先問，按取消就留在這一份、草稿還在。"""
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1400) as watched:
+        page = watched.page
+        stored = open_example_scheme(page, base, tmp_path)
+        other = dict(stored, scheme_id="other-room")
+        (tmp_path / "schemes" / "other-room.json").write_text(json.dumps(other, ensure_ascii=False), encoding="utf-8")
+        page.evaluate("loadSchemeList()")
+        start_draft(page)
+        scheme_open_button(page, "other-room").click()
+        dialog = page.locator("#leave-edits")
+        expect(dialog).to_be_visible()
+        expect(page.locator("#leave-note")).to_contain_text("實測")
+        dialog.get_by_role("button", name="取消", exact=True).click()
+        expect(page.locator("#save-id")).to_have_value("example")
+        expect(page.locator("#measured-paste-floor")).to_have_value(pasted())
+        assert watched.page_errors == []
+
+
+def _open_floor(page: Page, base: str, tmp_path: Path, floor_zone: dict[str, object]) -> None:
+    stored = open_example_scheme(page, base, tmp_path)
+    scene = cast(dict[str, object], stored["scene"])
+    if "surface_zones_by_wall" not in scene:
+        walls = cast(dict[str, float], scene.pop("impedance_pa_s_per_m_by_wall"))
+        scene["surface_zones_by_wall"] = {name: [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": value}}]
+                                          for name, value in walls.items()}
+    cast(dict[str, list[dict[str, object]]], scene["surface_zones_by_wall"])["floor"] = [{"area": "whole_wall", **floor_zone}]
+    (tmp_path / "schemes" / "coated.json").write_text(json.dumps(dict(stored, scheme_id="coated"), ensure_ascii=False), encoding="utf-8")
+    page.evaluate("loadSchemeList()")
+    with page.expect_response("**/api/input-preview"):
+        scheme_open_button(page, "coated").click()
+    page.wait_for_function("!document.querySelector('main').inert")
+
+
+def _saved_floor(page: Page, tmp_path: Path) -> dict[str, object]:
+    autosave(page)
+    scene = json.loads((tmp_path / "schemes" / "coated.json").read_text(encoding="utf-8"))["scene"]
+    if "surface_zones_by_wall" not in scene:  # 六面都是整面固定阻抗時存成舊的一面一個數字
+        return {"material": {"kind": "constant_impedance", "impedance_pa_s_m": scene["impedance_pa_s_per_m_by_wall"]["floor"]}}
+    return cast(dict[str, object], scene["surface_zones_by_wall"]["floor"][0])
+
+
+COAT = [{"kind": "porous", "material_class": "fibrous", "thickness_m": 0.03, "flow_resistivity_pa_s_m2": 12000.0}]
+SCATTERING = {"value": 0.42, "source": "考卷自填，不是真材料的數字"}
+
+
+def test_changing_the_original_wall_under_a_coat_keeps_the_coat(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第二步「構造與實測輸入」高 2-01（Astra）：地板貼了一層構造（原牆是多層構造），01 把原本的牆換成固定阻抗，
+    修前整筆換掉、貼層與它的散射一起不見；修後只換貼層背後的牆。伺服器那半（換構造預設）由 test_wall_preset_keeps_coat 守。"""
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1400) as watched:
+        page = watched.page
+        wall = page.request.get(f"{base}/api/input-defaults").json()["construction_presets"][0]["material"]
+        _open_floor(page, base, tmp_path, {"material": {"kind": "mounted_on_wall", "layers": COAT, "wall": wall},
+                                           "scattering": SCATTERING})
+        reveal(page, "#material-kind-floor").select_option("constant_impedance")
+        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
+        floor = _saved_floor(page, tmp_path)
+        material = cast(dict[str, object], floor["material"])
+        layers = cast(list[dict[str, object]], material["layers"])
+        assert material["kind"] == "mounted_on_wall" and [{key: layer[key] for key in COAT[0]} for layer in layers] == COAT, material
+        assert cast(dict[str, object], material["wall"])["kind"] == "constant_impedance"
+        assert floor["scattering"] == SCATTERING
+        assert watched.page_errors == []
+
+
+def test_replacing_a_whole_wall_kind_drops_the_old_scattering(tmp_path: Path, browser: Browser) -> None:
+    """同上高 2-03：整面多層構造換成固定阻抗，上一種材料帶來的散射一起拿掉（修前留著，計算照舊用它）。"""
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1400) as watched:
+        page = watched.page
+        preset = page.request.get(f"{base}/api/input-defaults").json()["construction_presets"][0]["material"]
+        _open_floor(page, base, tmp_path, {"material": preset, "scattering": SCATTERING})
+        reveal(page, "#material-kind-floor").select_option("constant_impedance")
+        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
+        floor = _saved_floor(page, tmp_path)
+        assert cast(dict[str, object], floor["material"])["kind"] == "constant_impedance"
+        assert "scattering" not in floor, floor
         assert watched.page_errors == []
