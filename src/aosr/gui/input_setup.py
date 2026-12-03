@@ -252,8 +252,12 @@ def _shortcut(document: dict[str, object], name: str) -> None:
     delta = cast(float, preset["ear_height_m"]) - cast(list[float], primary["position_m"])[2]
     for role, kind in (("sofa", "sofa" if preset["sofa"] else None), ("table", str(preset["table"]))):
         # 快捷只填能改的角色；同代號唯讀原件保持原樣，其他格子照樣填。
-        if not any(item["furniture_id"] == role and editable_role(item) is None for item in _items(document)):
-            _replace_role(document, role, default_furniture(kind, document) if kind else None)
+        if any(item["furniture_id"] == role and editable_role(item) is None for item in _items(document)):
+            continue
+        # 已經是這個模式要的那一種就不重建：另一個分頁改過存好的尺寸不被預設蓋回去（Astra 審第二步第 3 組 2-09）。
+        if kind and any(editable_role(item) == role and item["kind"] == kind for item in _items(document)):
+            continue
+        _replace_role(document, role, default_furniture(kind, document) if kind else None)
     # 只動主位與周圍點（02 搬座位同一條規矩）：另外加的獨立座位高度是人自己定的（Astra 審 #1557 第 5 條）。
     for point in receivers:
         if point["role"] not in ("primary", "surrounding"):
