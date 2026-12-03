@@ -568,6 +568,7 @@ async function initDesigner() {
 
 async function putConstruction(document, create, version = null) {
   // 斷線時只記這一頁剛送出的那份；收到明確拒收就不是遺失回覆。
+  const earlier = unsureUpdate;
   if (create) {
     uncertainCreate = structuredClone(document);
     // 送出那一刻的草稿快照：回覆遺失、之後找回這一筆時，比對基準就是它（#1257-c）。
@@ -578,7 +579,9 @@ async function putConstruction(document, create, version = null) {
     headers: {"Content-Type": "application/json", ...guard}, body: JSON.stringify(document)});
   if (reply.ok && !reply.body.material_id) throw new Error(reply.body.error || "沒有收到存檔回覆");
   if (reply.ok || (create && reply.status < 500)) uncertainCreate = null;
-  if (reply.ok || (reply.status && reply.status < 500)) unsureUpdate = null;
+  // 被擋在「別的分頁改過」：這一次送的沒寫進去，但先前沒收到回覆的那一份還沒核對過，留著等 changedElsewhere 核對
+  // （g2 B01：修前這一下就忘掉，核對那一次清單又斷線的話，之後每次存檔都當成別的分頁改過）。
+  if (reply.ok || (reply.status && reply.status < 500)) unsureUpdate = reply.body?.conflict === "changed" ? earlier : null;
   return reply;
 }
 
@@ -606,6 +609,10 @@ async function changedElsewhere(document, refused, earlier) {
   const row = reply.ok ? reply.body.materials?.find(item => item.entry.id === document.id && !item.builtin) : null;
   const stored = row && comparableEntry(row.entry);
   if (!row || ![document, earlier].some(sent => sent?.id === document.id && comparableEntry(sent) === stored)) return refused;
+  // 核對到了：檔裡那一筆就是這一頁送過的，當下記住它的版本、不再當成沒收到回覆（g2 B01：修前要等重送成功才記，
+  // 重送被別的原因擋下（例如名稱撞名）時版本停在舊的，之後每次存檔都被當成別的分頁改過）。
+  if (document.id === openedEntry?.id) openedVersion = row.version ?? null;
+  if (unsureUpdate?.id === document.id) unsureUpdate = null;
   if (stored === comparableEntry(document)) return {ok: true, status: 200, body: {material_id: document.id, version: row.version}};
   return putConstruction(document, false, row.version);
 }
