@@ -74,11 +74,37 @@ function newEntry(kind) {
 
 // 清單上按「複製」或編輯器的「複製」：要複製的正是編輯器開著、改到一半的那一筆自己的材料時，從草稿複製（不然複本換掉編輯器，
 // 剛改的全不見，Astra 補審 #1090，第十二批第 14 條）；草稿有一格填不對就講出來、不複製，草稿原樣留著。
+// 編輯器開著一筆改到一半還沒存的（新的、或自己的）：換成別筆（打開、複製別筆、新增、去設計器）之前先問，
+// 不默默丟掉（逐塊審主線第二步「材料庫與設計器」高 10，Astra）。
+let savingDraft = null;  // 正在存的那一份：{opened, pressed}（save 的按下那一刻），存的途中沒再改就不算丟
+function draftPending() {
+  if (!current || current.builtin || editRevision === current.revision) return false;
+  return !(savingDraft && current === savingDraft.opened && editRevision === savingDraft.pressed);
+}
+function draftMayGo() {
+  return !draftPending() || window.confirm(`「${current.entry.label}」改到一半還沒存，換成別筆會丟掉剛改的。要丟掉嗎？`);
+}
+// 離開這一頁（去設計器、重新整理、關分頁）也一樣：頁內的路先問過一次就不再讓瀏覽器問第二次（Fable 審第一包 M3）。
+let leavingAsked = false;
+function leavePage(url) {
+  if (!draftMayGo()) return;
+  leavingAsked = true;
+  location.assign(url);
+}
+window.addEventListener("pageshow", () => { leavingAsked = false; });
+window.addEventListener("beforeunload", event => {
+  if (leavingAsked || !draftPending()) return;
+  event.preventDefault();
+  event.returnValue = true;
+});
 function copyFromList(entry) {
-  if (!current || current.builtin || current.isNew || current.entry.id !== entry.id) { copyEntry(entry); return; }
+  if (!current || current.builtin || current.isNew || current.entry.id !== entry.id) { if (draftMayGo()) copyEntry(entry); return; }
   let draft;
   try { draft = collect(); } catch (error) { say(`沒有複製：${error.message}`, "notice"); return; }
+  const carried = editRevision !== current.revision;
   copyEntry({...draft, id: current.entry.id});
+  // 複本帶著剛改、還沒存的內容：它只活在這一份複本裡，換成別筆前也要問（Fable 審第一包 M4）。
+  if (carried) current.revision = -1;
 }
 
 function copyEntry(entry) {
@@ -565,7 +591,7 @@ async function save() {
   // 回覆回來時編輯器還開著按下那一刻的這一筆，才把結果寫回編輯器；中途打開了別筆（或關掉了）就只更新清單，
   // 那一句寫在清單那一行並講是哪一筆——不換掉、也不講在人正在改的另一筆草稿上（#1188 第 2 條）。
   const opened = current, pressed = editRevision;
-  saving = true;
+  saving = true; savingDraft = {opened, pressed};
   byId("save").disabled = true;
   say("儲存中…", "");
   try {
@@ -603,7 +629,7 @@ async function save() {
       if (current === opened) {
         // 草稿就是剛存的那一份再往下改：照剛存的版本核下一次；版本不知道就記一定對不上的那個。
         if (current.isNew) savedNewEntry(document);
-        current.entry = document; current.isNew = false;
+        current.entry = document; current.isNew = false; current.revision = pressed;
         current.version = savedVersion ?? (listed ? listing.materials.find((item) => item.entry.id === target)?.version : null) ?? UNKNOWN_VERSION;
         say(`已儲存「${document.label}」；儲存途中改的還沒存，要留就再按一次儲存。`, "ok");
       } else {
@@ -622,7 +648,7 @@ async function save() {
       // 下一次照送「只准新增」被擋 409）。
       else if (current) {
         if (current.isNew) { savedNewEntry(document); current.entry = document; current.isNew = false; }
-        current.version = savedVersion ?? UNKNOWN_VERSION;
+        current.version = savedVersion ?? UNKNOWN_VERSION; current.revision = pressed;
       }
       say(`已儲存「${document.label}」${location}`, "ok");
       byId("editor-message").scrollIntoView({block: "nearest"});
@@ -630,7 +656,7 @@ async function save() {
       byId("list-state").textContent += `；已儲存「${document.label}」${current ? "（編輯器現在開著的是另一筆，沒有動它）" : ""}`;
     }
   } finally {
-    saving = false;
+    saving = false; savingDraft = null;
     byId("save").disabled = Boolean(listing.user_file_problem);
   }
 }
@@ -643,22 +669,28 @@ function copyToDesigner() {
   let entry = current.entry;
   if (!current.builtin) {
     try { entry = {...collect(), id: current.entry.id}; } catch (error) { say(`沒有複製：${error.message}`, "notice"); return; }
+    // 設計器只開得了多層構造：改成固定阻抗、實測表之後它會默默打開存檔裡的舊那一份，剛改的全不見（同一組高 9）。
+    if (entry.kind !== "fixed" || entry.material?.kind !== "assembly") {
+      say("沒有複製：設計器只能開多層構造；這一筆已經改成別的種類，改回多層構造再複製去改。", "notice");
+      return;
+    }
   }
   try { sessionStorage.setItem(DESIGNER_COPY_KEY, JSON.stringify(entry)); } catch {
     say("沒有複製：瀏覽器不讓這一頁暫存正在改的內容；先按儲存再複製。", "notice");
     return;
   }
+  leavingAsked = true;  // 剛改的跟著帶去設計器，不算丟
   location.assign(designerUrl(current.entry.id, true));
 }
 byId("copy-to-designer").addEventListener("click", copyToDesigner);
-byId("new-construction").addEventListener("click", () => location.assign("/materials/designer"));
-byId("new-optimizable").addEventListener("click", () => { openEntry({entry: newEntry("optimizable"), builtin: false}, true); say("新材料，還沒存。", ""); });
-byId("new-fixed").addEventListener("click", () => { openEntry({entry: newEntry("fixed"), builtin: false}, true); say("新材料，還沒存。", ""); });
+byId("new-construction").addEventListener("click", () => leavePage("/materials/designer"));
+byId("new-optimizable").addEventListener("click", () => { if (!draftMayGo()) return; openEntry({entry: newEntry("optimizable"), builtin: false}, true); say("新材料，還沒存。", ""); });
+byId("new-fixed").addEventListener("click", () => { if (!draftMayGo()) return; openEntry({entry: newEntry("fixed"), builtin: false}, true); say("新材料，還沒存。", ""); });
 byId("save").addEventListener("click", save);
 // 自己的材料從畫面上正在改的那一份複製，不是打開時那一份（Astra 補審 #1090，第十二批第 14 條：修前剛改的全不見）；
 // 草稿有一格填不對就講出來、不複製，草稿原樣留著。內建唯讀，打開時那一份就是畫面上那一份。
 byId("copy").addEventListener("click", () => current && copyFromList(current.entry));
-byId("close").addEventListener("click", closeEditor);
+byId("close").addEventListener("click", () => { if (draftMayGo()) closeEditor(); });
 byId("curve-redraw").addEventListener("click", redrawCurve);
 function noteEdit() { editRevision += 1; markCurveStale(); }
 for (const event of ["input", "change"]) byId("editor-body").addEventListener(event, noteEdit);

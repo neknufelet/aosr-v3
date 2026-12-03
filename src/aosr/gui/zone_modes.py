@@ -40,7 +40,7 @@ from starlette.routing import Route
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.gui.material_editor import plain_error, user_library_path
-from aosr.gui.material_surfaces import legacy_replacement
+from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, legacy_replacement, placement
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.wall_words import draft_wall_words
 from aosr.gui.zone_construction import (
@@ -209,11 +209,21 @@ class ZoneChange(NamedTuple):
     same_as_original: bool = False
 
 
+def refuse_off_face(entry: LibraryEntry, wall: str | None) -> None:
+    """設計器存的構造自己標了貼法：貼到（或整塊當背後放到）不適用的那一面就擋，不照種類放行（逐塊審主線第二步
+    「材料庫與設計器」高 3）。內建材料的位置是照名字猜的、只管清單列在哪裡，不在這裡擋。"""
+    if isinstance(entry, ConstructionEntry) and wall is not None and wall not in placement(entry).surfaces:
+        kind = GROUP_SHORT_WORDS[entry.placement].removesuffix("構造")
+        raise ZoneMaterialError(f"「{entry.label}」是{kind}構造，不能用在{face_itself(wall)}"
+                                "；要用在這裡，請在材料設計器把貼法改成這一面能用的，再存一份")
+
+
 def zone_material(current: SurfaceMaterial, base: Origin, entry: LibraryEntry | None, wall: str | None = None) -> ZoneChange:
     """選了之後這一區放什麼，和一句給畫面的說明（照 ``wall`` 那一面叫原本的面）。``entry`` 是 None 表示放原牆。"""
     face = original_face(wall)
     if entry is None:
         return ZoneChange(base.material, unknown_origin(wall) if base.source == "unknown" else f"這一區放回{face}")
+    refuse_off_face(entry, wall)
     chosen = fixed_surface(entry)
     if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall":
         layers = entry.layers
@@ -426,6 +436,8 @@ class ZoneMaterialHandlers:
         """背後換成材料庫的一筆（#1330）：那一筆整塊放進方案那一區（程式只調它前面的層），原牆另外回給網頁記進設計設定。
         ``kept`` 給了是背後沒重選：方案那一區現在的材料原樣留著。"""
         entry = self._entry(scene.entries, cast(str, choice.material_id))
+        if kept is None:
+            refuse_off_face(entry, choice.wall)
         chosen = kept if kept is not None else fixed_surface(entry)
         if chosen is None or isinstance(chosen, MountedOnWall) or (isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall"):
             raise ZoneMaterialError(f"「{entry.label}」要貼在牆上才成立，不能整塊當背後的牆")

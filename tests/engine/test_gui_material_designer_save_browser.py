@@ -472,3 +472,24 @@ def test_1286_3_shows_the_source_note_before_the_first_save(tmp_path: Path, brow
         _save(page, "最佳化材料")
         assert _stored(page, base)["reed_preview"]["notes"] == [citation, "自編條件"]
         assert watched.page_errors == []
+
+
+def test_switching_a_copied_tunable_wool_to_fixed_keeps_the_typed_source(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第二步「材料庫與設計器」高 8（Astra）：複製一筆可調棉、關掉「給程式調」、自己填出處與網址再存，
+    修前存檔把兩格換成「照『棉』改的」與空網址，畫面上剛填的也跟著被洗掉。"""
+    with _designer(tmp_path, browser) as (page, base):
+        page.goto(f"{base}/materials#param")
+        page.locator('[data-id="glass_wool_48k"] .open').click()
+        page.get_by_role("button", name="複製去改").click()
+        on = page.locator('#stack [role="switch"][aria-checked="true"]')
+        expect(on.first).to_be_enabled()
+        while on.count():
+            on.first.click()
+        page.get_by_text("出處與註記", exact=True).click()
+        page.locator("#citation-source").fill("新測試報告")
+        page.locator("#citation-links").fill("https://example.org/new")
+        page.get_by_role("button", name="儲存", exact=True).click()
+        expect(page.locator("#save-message")).to_contain_text("已存到")
+        saved = next(entry for entry in _stored(page, base).values() if entry["kind"] == "construction")
+        assert (saved["source"], saved["links"]) == ("新測試報告", ["https://example.org/new"])
+        expect(page.locator("#citation-source")).to_have_value("新測試報告")
