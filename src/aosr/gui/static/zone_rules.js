@@ -15,7 +15,8 @@
    （common）：規則本身是最佳化材料就是規則那一組，不然是最多區用的那一組（平手取最先出現的）；其餘照最先出現的順序。
    清單跟第一組不同的區另外數出來（different）。
    每一區自己的可調範圍（#1199，設計檔的 ranges）只拆清單卡、不進做法鍵：清單一樣、範圍不同的區分成兩張卡（範圍跟「這一區最深」
-   一樣不算另一種做法，「其他牆面」怎麼推、哪幾區算另外指定都照舊）。規則那一組被範圍拆開時，排第一的是其中區數最多的那一張。 */
+   一樣不算另一種做法，「其他牆面」怎麼推、哪幾區算另外指定都照舊）。規則那一組被範圍拆開時，排第一的是其中區數最多的那一張。
+   新的區預設帶哪一份清單（listed）不看卡：照拆範圍之前的整組區數比。 */
 
 // 物件的鍵排過序再寫成字串（值是 null 的鍵當沒有）：兩份材料內容一樣，字串就一樣。
 function zoneCanonicalJson(value) {
@@ -75,6 +76,9 @@ function zoneSearchList(zones, ruleKey) {
   // 區數最多的那一張（平手取最先出現的，同 inferOtherWalls）。
   const biggest = list => list.reduce((best, group) => !best || group.zones.length > best.zones.length ? group : best, null);
   const common = biggest(groups.filter(group => group.key === ruleKey)) ?? biggest(groups);
+  // 最多區用的那一份清單（listed，新的區改成最佳化材料時從它起）：照拆範圍之前的整組比，清單一樣、範圍不同的區合起來算
+  // （#1468 分區 P3 #1225-a：修前拿拆開後最大的那一張卡，三區各有範圍的那份輸給兩區沒寫範圍的另一份）。
+  const lists = zoneMethodGroups(search), listed = biggest(lists.filter(group => group.key === ruleKey)) ?? biggest(lists);
   return {zones: search, common, different: common ? search.filter(zone => !common.zones.includes(zone)) : [],
-          groups: common ? [common, ...groups.filter(group => group !== common)] : []};
+          groups: common ? [common, ...groups.filter(group => group !== common)] : [], listed: listed?.zones[0].allowed ?? null};
 }

@@ -417,6 +417,10 @@ class ZoneMaterialHandlers:
             change = ZoneChange(change.material, note, False)
         result = {"material": _MATERIAL.dump_python(change.material, mode="json"), "note": note, "origin": base.source,
                   "same_as_original": change.same_as_original}
+        if pick and pick.mismatch:
+            # 選料紀錄對不上（上面那一句接在說明後面）：多一格旗標，網頁照它講那一句，不靠「記著代號、回覆沒帶」推
+            # （#1468 分區 P3 L1）；對得上的回覆沒有這一格，跟之前逐位相同。
+            result["picked_mismatch"] = True
         replaced = _replaced_record(choice, entry, change, base, from_backing)
         if replaced is not None:
             result["replaced_entry"] = replaced

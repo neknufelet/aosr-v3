@@ -412,7 +412,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     from aosr.gradient.run import presets_table
     from aosr.gradient.surrogate_coverage import fixed_targets
     from aosr.gradient.ties import parse_ties
-    from aosr.materials.search_library import fixed_candidates, user_fixed_entries, with_user_materials
+    from aosr.materials.search_library import fixed_candidates, refuse_family_clash, user_fixed_entries, with_user_materials
     from aosr.physics.fem_full_batch import checked_device_workers
     from aosr.reporting.scheme import load_scheme
 
@@ -436,7 +436,9 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     workers = resolved_workers(device, args.workers, sampling.compute.workers)
     settings_path = config_path("material_gradient.toml") if args.settings is None else args.settings.resolve()
     entries = () if args.materials is None else user_entries(args.materials)
-    materials = with_user_materials(load_material_gradient_settings(settings_path), presets_table(), entries)
+    gradient_settings = load_material_gradient_settings(settings_path)
+    refuse_family_clash(gradient_settings, entries)  # 跟網頁、開跑同一支、同一句（#1506-r）
+    materials = with_user_materials(gradient_settings, presets_table(), entries)
     allowed = expanded_allowed_targets(parse_allowed_targets(args.allowed), surface_ids(scheme_patch_keys(scheme)))
     targets = fixed_targets_of(allowed)
     candidates = fixed_candidates(targets, materials.presets,

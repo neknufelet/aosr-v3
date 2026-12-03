@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGradientSettings, Mount, is_fixed_target
 from aosr.gradient.material_gradient import STOP_REASONS, Components, DescentResult
 from aosr.gradient.material_gradient_ledger import CONSTANTS_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_scores
+from aosr.gradient.folder_files import TEMPLATES_FILE
 from aosr.gradient.fixed_surfaces import AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, fixed_targets_of
 from aosr.gradient.ties import Ties, check_ties_in_surfaces, tie_followers
 from aosr.gradient.template_rounds import (
@@ -743,3 +744,11 @@ def template_progress(rows: Sequence[TemplateRow]) -> tuple[int, int, str | None
     decisions = [row.decision for row in rows if row.decision is not None]
     stop = rows[-1].stop_reason if rows and rows[-1].phase == "template_decision" else None
     return (decisions[-1].total_evaluations if decisions else 0), len(decisions), stop
+
+
+def template_ledger_progress(folder: Path) -> tuple[int, int, str | None]:
+    """換樣板帳本記的累計求值次數、做完幾輪、收尾的停止原因；沒有帳本是 (0, 0, None)。"""
+    path = folder / TEMPLATES_FILE
+    if not path.exists():
+        return 0, 0, None
+    return template_progress(read_template_ledger(path)[1])

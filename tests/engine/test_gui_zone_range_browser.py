@@ -6,12 +6,11 @@
 資料全是考卷自己編的：區名考卷那間假房間（``_zone_naming_room`` 的 zone-naming-sample，前牆 yL 五區）與左右對稱考卷那間假房間
 （``_zone_symmetry_room``），材料庫是合成那 12 筆（``_sample_material_library``）；可調的三種玻璃棉是產品內建的那幾筆
 （材料頁的範圍：棉厚 5、10、20 cm，48K 空腔 0～25 cm、24K 與 96K 沒有空腔）。編的範圍都含 48K 的起跑值（棉 5 cm、空腔 5 cm），
-畫面不靠起跑值在不在範圍裡的那一句。截圖存 ``AOSR_SHOTS``（有給才存）。"""
+畫面不靠起跑值在不在範圍裡的那一句。截圖存這一題的暫存資料夾（tmp_path），不寫進工作樹。"""
 from __future__ import annotations
 
 import copy
 import json
-import os
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -63,10 +62,9 @@ def _prepare(tmp_path: Path, design: Doc | None, scheme: Doc = ZONE_NAMING_SCHEM
     return path
 
 
-def _shot(page: Page, name: str) -> None:
-    folder = os.environ.get("AOSR_SHOTS")
-    if folder:
-        page.screenshot(path=str(Path(folder) / f"{name}.png"), full_page=True)
+def _shot(page: Page, tmp_path: Path, name: str) -> None:
+    """截圖一律存這一題自己的暫存資料夾（#1468 分區 P3 #1225-d：修前照 AOSR_SHOTS 存，給 ``.`` 就寫進工作樹）。"""
+    page.screenshot(path=str(tmp_path / f"{name}.png"), full_page=True)
 
 
 def _cell(page: Page, choice: str, part: str, end: str) -> str:
@@ -148,7 +146,7 @@ def test_one_zone_panel_offers_cells_only_under_ticked_tunable_materials(tmp_pat
         rows = cast(list[dict[str, object]], page.locator("#zone-panel").evaluate(_TEXT_STYLES))
         assert rows and not [row for row in rows if cast(float, row["size"]) < 13 or cast(float, row["contrast"]) < 4.5], [row for row in rows if cast(float, row["size"]) < 13 or cast(float, row["contrast"]) < 4.5]
         page.locator("#zone-panel").scroll_into_view_if_needed()
-        _shot(page, "1-one-zone-panel")
+        _shot(page, tmp_path, "1-one-zone-panel")
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -192,7 +190,7 @@ def test_zones_with_different_ranges_show_empty_cells_and_keep_their_own_unless_
         expect(page.locator(".zv-search-group[data-zones='yL/z1'] [data-ranged]")).to_have_text("這一區自己的範圍：棉 5～10 cm、空腔 0～15 cm（材料頁是棉 5～20 cm、空腔 0～25 cm）")
         expect(page.locator(".zv-search-group[data-zones='yL/z2'] [data-ranged]")).to_have_text("這一區自己的範圍：棉 5～20 cm、空腔 0～10 cm（材料頁是棉 5～20 cm、空腔 0～25 cm）")
         expect(page.locator(".zv-search-group[data-zones*='yL/z3'] [data-ranged]")).to_have_count(0)
-        _shot(page, "2-zones-differ")
+        _shot(page, tmp_path, "2-zones-differ")
         page.locator("#zone-panel-depth").fill("28")
         _apply(page)
         zones = cast(dict[str, dict[str, Doc]], page.evaluate("() => zoneDesign.zones"))
@@ -226,7 +224,7 @@ def test_widening_past_the_material_page_or_from_above_to_is_refused_on_the_spot
         problem = page.locator("#zone-panel-problem")
         expect(problem).to_contain_text("可調範圍：空腔 0～30 cm 超出材料頁的範圍（0～25 cm）；這裡只准收窄，要放寬請到材料頁改那份材料")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
-        _shot(page, "3-widening-refused")
+        _shot(page, tmp_path, "3-widening-refused")
         assert page.evaluate("() => JSON.stringify(zoneDesign)") == before
         page.locator(_cell(page, WOOL, "cavity", "high")).fill("25")
         expect(problem).to_be_hidden()
@@ -281,7 +279,7 @@ def test_list_cards_split_by_range_and_read_out_the_range_each_group_uses(tmp_pa
         groups = page.locator("#zone-special .zv-group").evaluate_all("groups => groups.map(group => group.dataset.zones.split(' ').sort())")
         assert ["yL/auto1", "yL/auto2", "yL/z1", "yL/z2", "yL/z3"] in groups, groups
         page.locator("#zone-group-2").scroll_into_view_if_needed()
-        _shot(page, "4-cards-read-ranges")
+        _shot(page, tmp_path, "4-cards-read-ranges")
         page.locator("#zone-group-2-select").click()
         expect(page.locator("#zone-group-2 [data-ranged]")).to_have_text(
             "這幾區自己的範圍：棉 5～10 cm、空腔 0～15 cm（材料頁是棉 5～20 cm、空腔 0～25 cm）")
@@ -332,7 +330,7 @@ def test_the_stage_three_preview_shows_the_range_the_zone_uses(tmp_path: Path, b
         expect(card.locator(f".range-line[data-family={WOOL}]")).to_contain_text("：棉 5～10 cm、空腔 0～15 cm")
         expect(card.locator(f".range-line[data-family={THIN}]")).to_contain_text("：棉 10～20 cm")
         assert card.locator(f".range-line[data-family={THIN}]").inner_text().rsplit("：", 1)[1] == "棉 10～20 cm"
-        _shot(page, "5-stage-three-preview")
+        _shot(page, tmp_path, "5-stage-three-preview")
         page.locator('.zm-zone[data-zone="yL/z1"]').click()
         expect(page.locator('.zm-zone[data-zone="yL/z1"]')).to_have_class(re.compile(r"\bselected\b"))
         expect(card.locator(".range-line")).to_have_count(0)
