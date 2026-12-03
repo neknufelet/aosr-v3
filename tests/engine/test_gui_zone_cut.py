@@ -244,7 +244,7 @@ def test_moving_a_box_left_alone_by_a_sliver_at_the_cut_retries_its_mirror(tmp_p
 
 
 def _low_front_wall(height: float) -> dict[str, object]:
-    """考卷自編的對稱假房間，房間調矮成 ``height``：前牆 x0（寬 4、軸在 2.0）只有 z1（1.0～2.0 × 0.3～2.4），上方補滿剩一條
+    """考卷自編的對稱假房間，房間調矮成 ``height``：前牆 x0（寬 4、軸在 2.0）只有 z1（0.6～1.4 × 0.3～2.4，離軸有距離），上方補滿剩一條
     比最小邊窄的窄條（方案格式收得下；網頁調矮房間時就會這樣留著）。"""
     from aosr.physics.zone_fill import Box, fill_wall
     from tests.engine._zone_symmetry_room import WALL_IMPEDANCE, symmetry_document
@@ -252,7 +252,7 @@ def _low_front_wall(height: float) -> dict[str, object]:
     document = symmetry_document()
     room = cast(dict[str, float], cast(dict[str, object], document["scene"])["room_m"])
     room["Lz"] = height
-    filled = fill_wall("x0", room["Ly"], height, [Box(id="z1", u_m=(1.0, 2.0), v_m=(0.3, 2.4))], min_side_m=0.0)
+    filled = fill_wall("x0", room["Ly"], height, [Box(id="z1", u_m=(0.6, 1.4), v_m=(0.3, 2.4))], min_side_m=0.0)
     assert not filled.problems, filled.problems
     material = {"kind": "constant_impedance", "impedance_pa_s_m": WALL_IMPEDANCE}
     _zones(document)["x0"] = [{"area": "rectangle", "id": zone.id, "u_m": list(zone.u_m), "v_m": list(zone.v_m),
@@ -265,8 +265,8 @@ def test_moving_a_lone_box_off_a_wall_that_already_has_a_sliver_is_not_a_server_
     把 z1 拖到 v 0.3～2.0：主線照搬；修前判「搬動前鏡像放不放得下」用舊位置重切這一面，切牆錯誤漏出來，切牆與拖著的預覽
     都回 400／「這一面切不成」、框拖不出來。舊位置切不成照「原本就被拒」算：搬得動，鏡像放得下就跟著配成一對。"""
     document = _low_front_wall(2.45)
-    before = {"id": "z1", "u_m": [1.0, 2.0], "v_m": [0.3, 2.4]}
-    after = {"id": "z1", "u_m": [1.0, 2.0], "v_m": [0.3, 2.0]}
+    before = {"id": "z1", "u_m": [0.6, 1.4], "v_m": [0.3, 2.4]}
+    after = {"id": "z1", "u_m": [0.6, 1.4], "v_m": [0.3, 2.0]}
     body = {"scheme": document, "wall": "x0", "boxes": [after], "mirror": {"before": before, "after": after}}
     with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
         preview = client.post("/api/zone-mirror-check", json=body)
@@ -275,7 +275,7 @@ def test_moving_a_lone_box_off_a_wall_that_already_has_a_sliver_is_not_a_server_
     assert preview.status_code == 200 and not preview.json().get("source_refused"), preview.text
     assert preview.json().get("paired") == moved.json().get("paired") == "x0@z2", (preview.text, moved.text)
     zones = {zone["id"]: (zone["u_m"], zone["v_m"]) for zone in moved.json()["walls"]["x0"]["zones"]}
-    assert zones["z1"] == ([1.0, 2.0], [0.3, 2.0]) and zones["z2"] == (pytest.approx([2.0, 3.0]), [0.3, 2.0]), zones
+    assert zones["z1"] == ([0.6, 1.4], [0.3, 2.0]) and zones["z2"] == (pytest.approx([2.6, 3.4]), [0.3, 2.0]), zones
 
 
 def test_moving_a_lone_box_whose_mirror_would_cover_another_box_grows_no_mirror(tmp_path: Path) -> None:
