@@ -8,12 +8,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from playwright.sync_api import Browser, expect
+from pydantic import TypeAdapter
+
+from aosr.materials.library import LibraryEntry, dump_user_library
 
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._zone_material_steps import open_groups, wait_candidates_shown
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
+from tests.engine._zone_naming_room import ZONE_NAMING_LIBRARY
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
-from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone, _open_overview, _prepare
+from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone, _open_overview, _prepare, _settled
 from tests.engine.test_gui_zone_range_browser import _cell, _design, _prepare as _prepare_front
 
 Doc = dict[str, object]
@@ -64,4 +69,40 @@ def test_cavity_cells_are_judged_on_the_typed_numbers_before_rounding_to_millime
         page.locator(_cell(page, WOOL, "cavity", "high")).fill("10.01")
         expect(problem).to_have_text("48K 玻璃棉的空腔：「從」要不大於「到」")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+# 考卷自編的一筆可調棉，代號剛好是 JavaScript 每個物件都有的內建名字（材料庫收這種代號）。數字是編的。
+CONSTRUCTOR: Doc = {
+    "id": "constructor", "label": "自編可調棉（代號 constructor）", "provenance": "literature",
+    "source": "考卷自己編的數字，不是實測也不是文獻", "links": [], "notes": [], "kind": "optimizable",
+    "porous": {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 9000.0, "flow_resistivity_source": "catalog",
+               "model": "komatsu", "material_class": "fibrous"},
+    "porous_thickness": {"adjustable": True, "range_m": [0.05, 0.1], "choices_m": [0.05, 0.1], "initial_m": 0.05},
+    "cavity": {"adjustable": True, "range_m": [0.0, 0.12], "choices_m": None, "initial_m": 0.035},
+    "max_total_depth_m": 0.25, "suggested_total_depth_m": 0.11, "preset_members": [], "template_preset": None}
+
+
+def test_a_tunable_material_whose_id_is_constructor_gets_its_range_cells_and_the_range_is_written(
+        tmp_path: Path, browser: Browser) -> None:
+    """#1225-c（Astra 補審 #1225 第 4 條）：可調棉的代號叫 constructor、有兩種棉厚。選清單裡有它的那一區：範圍那一列照常畫出棉厚兩個下拉、
+    空腔兩格（修前草稿查 constructor 拿到物件內建的建構函式，畫那一列丟錯、整個小框出不來）；空腔改到 10 cm 套用，寫進那一區。"""
+    _prepare(tmp_path, {"schema_version": "aosr.zone_design.v1", "scheme_id": SAMPLE,
+                        "zones": {"yL": {"z1": {"mode": "search", "allowed": ["constructor", "none"]}}}})
+    adapter: TypeAdapter[tuple[LibraryEntry, ...]] = TypeAdapter(tuple[LibraryEntry, ...])
+    entries = adapter.validate_python([*ZONE_NAMING_LIBRARY, *SAMPLE_USER_ENTRIES, CONSTRUCTOR])
+    (tmp_path / "materials.json").write_text(dump_user_library(entries), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        _click_zone(page, "yL/z1")
+        low = page.locator(_cell(page, "constructor", "porous", "low"))
+        assert low.locator("option").evaluate_all("items => items.map(item => item.value)") == ["0.05", "0.1"]
+        page.locator(_cell(page, "constructor", "cavity", "high")).fill("10")
+        expect(page.locator("#zone-panel-problem")).to_be_hidden()
+        page.locator("#zone-panel-apply").click()
+        _settled(page)
+        expect(page.locator("#zone-panel")).to_have_count(0)
+        assert page.evaluate("() => zoneDesign.zones.yL.z1.ranges.constructor.cavity_m") == [0, 0.1]
+        expect(page.locator("#zone-page-broken")).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []

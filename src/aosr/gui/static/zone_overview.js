@@ -1051,7 +1051,7 @@ function rangeParts(entry) {
 function pageRange(entry) { return {porous: entry.porous_thickness.range_m, cavity: entry.cavity?.initial_m ? entry.cavity.range_m : null}; }
 // 一區那一種現在實際用的範圍：寫了就是它（沒寫空腔照材料頁），沒寫就是材料頁那一份。
 function ownRange(item, entry) {
-  const page = pageRange(entry), own = item.ranges?.[entry.id];
+  const page = pageRange(entry), own = ownKey(item.ranges, entry.id);
   return {porous: own?.porous_m ?? page.porous, cavity: own?.cavity_m ?? page.cavity};
 }
 // 格子裡的字：棉厚是下拉的值（產品厚度的原數，公尺，存檔逐位照它），空腔寫公分。
@@ -1066,7 +1066,10 @@ function shownRange(items, lists, entry) {
   };
   return {porous: pair("porous"), cavity: pair("cavity")};
 }
-function rangeDraft(id) { return draft.ranges[id] ?? {porous: [null, null], cavity: [null, null]}; }
+// 材料代號當鍵查一般物件：只認它自己的那一格（代號可以叫 constructor、toString，一般查法會拿到物件內建的東西，
+// #1468 分區 P3 #1225-c：修前代號 constructor 拿到建構函式，畫範圍那一列丟錯）。
+function ownKey(object, key) { return object && Object.hasOwn(object, key) ? object[key] : undefined; }
+function rangeDraft(id) { return ownKey(draft.ranges, id) ?? {porous: [null, null], cavity: [null, null]}; }
 function readEnd(part, text) {
   if (part === "porous") return Number(text);
   const trimmed = text.trim();
@@ -1121,7 +1124,7 @@ function plannedRanges(items, lists, edits) {
     const next = {...(item.ranges ?? {})};
     for (const [id, edit] of edits) {
       if (!lists[index].includes(id)) continue;
-      const own = ownRange(item, edit.entry), stored = item.ranges?.[id];
+      const own = ownRange(item, edit.entry), stored = ownKey(item.ranges, id);
       const porous = edit.porous ?? own.porous, cavity = edit.cavity ?? own.cavity;
       // 棉厚是必填的那一格：只改空腔也要連棉厚一起寫（寫的是這一區現在用的那一份）。
       const keepCavity = Boolean(cavity) && (Boolean(edit.cavity) || Boolean(stored?.cavity_m));
@@ -1650,7 +1653,7 @@ function candidateAction(items, shown, id, operation) {
   for (const other of cleared) draft.ticks[other] = Object.fromEntries(items.map(item => [item.id, "remove"]));
   const after = panelTicks(items);
   for (const other of before.order) {
-    if (!after.count(other) && other in draft.ranges) {
+    if (!after.count(other) && Object.hasOwn(draft.ranges, other)) {
       before.removedRanges[other] = draft.ranges[other];
       delete draft.ranges[other];
     }
@@ -2555,8 +2558,8 @@ function searchGroupRow(group, index) {
     const entry = libraryEntry(id), item = el("li", null, listName(id));
     item.dataset.choice = id;
     if (entry?.kind === "optimizable") {
-      const range = el("small", "zv-range", first.ranges?.[id] ? zoneRangeDescription(first, entry, ids.length > 1 ? "這幾區" : "這一區") : adjustWords(entry));
-      if (first.ranges?.[id]) range.dataset.ranged = "true";
+      const range = el("small", "zv-range", ownKey(first.ranges, id) ? zoneRangeDescription(first, entry, ids.length > 1 ? "這幾區" : "這一區") : adjustWords(entry));
+      if (ownKey(first.ranges, id)) range.dataset.ranged = "true";
       item.append(range);
     }
     if (referenceOnly(id)) restrictedReason(item, entry, true);
