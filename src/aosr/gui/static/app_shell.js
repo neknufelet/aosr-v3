@@ -57,18 +57,26 @@
     // 回輸入頁、開頁就打開那一塊（app.js 看網址的 ?new）。
     if (!document.getElementById("choose-template")) {
       const fresh = Object.assign(document.createElement("a"), {className: "top-new", href: "/?new=1", textContent: "開新房間"});
+      // 存不成留下來時講一句為什麼沒走（包一審查 L1）：紅字跟各頁訊息列同一個樣子，排在「開新房間」右邊。
+      const why = Object.assign(document.createElement("span"), {className: "notice", hidden: true});
+      why.setAttribute("role", "status");
+      why.style.cssText = "align-self:center;margin-left:8px;font-size:13px";
       // 這一頁還有排隊沒存完的改動（02 的天雲，search_cloud.js 的 pendingSaves）：先等存好再走，存不成就留下。
       // 只接一般的左鍵；新分頁開、按著鍵點照瀏覽器自己的。
       fresh.addEventListener("click", async (event) => {
         const waiting = window.pendingSaves?.();
         if (!waiting || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
+        why.hidden = true;
         fresh.setAttribute("aria-busy", "true");
         const saved = await waiting;
         fresh.removeAttribute("aria-busy");
-        if (saved) location.assign(fresh.href);
+        if (saved) { location.assign(fresh.href); return; }
+        why.textContent = "右欄有改動沒存成，先處理再開新房間";
+        why.hidden = false;
       });
       top.insertBefore(fresh, more);
+      top.insertBefore(why, more);
     }
   }
   // 01、02、03 是同一份方案的三步：按下去的那一刻帶上現在這一份（網址的 ?scheme=，輸入頁上是開著的那一份），

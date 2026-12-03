@@ -1,4 +1,4 @@
-"""02 右欄（天雲、喇叭類型）的存檔排隊與換方案（主線審查第一步第 24、25、27、43、48 條、包一審查 M2、L2、L3、L4，#1468）：
+"""02 右欄（天雲、喇叭類型）的存檔排隊與換方案（主線審查第一步第 24、25、27、43、48 條、包一審查 M2、L1～L4，#1468）：
 
 - 第 43 條：方案沒設喇叭類型、前面有書桌，按「桌面」——要先補一組代表箱體再換成放桌面、存回方案，不准按了沒反應。
 - 包一審查 M2：方案沒設喇叭類型，按已經亮著的「腳架」——不存檔、不收起進階、不丟掉填好的箱體。
@@ -9,6 +9,7 @@
 - 第 24 條：換到乙、右欄讀乙失敗——留在畫面上的甲的按鈕不准改到乙；同一份兩次讀取倒序回來，不准把舊的畫回去。
 - 包一審查 L2：換到乙、右欄讀乙失敗，再按別的——講讀不到、請人再按「讀這份」，不講「等一下再改」。
 - 包一審查 L3：同上，乙的設定檢查過時按另一個模式——這一下不收，預覽也不先被作廢。
+- 包一審查 L1：天雲那一筆還在存就按頂列「開新房間」，那一筆被拒——留在這一頁，頂列講一句為什麼沒走。
 
 方案是考卷自編的書架腳架房間（``flow_project``），不是哪一間真的房間；開服務那一層換成假的，搜尋命令列不真跑。"""
 from __future__ import annotations
@@ -313,4 +314,22 @@ def test_a_refused_posture_press_does_not_throw_away_the_checked_settings(browse
         _settled(page)
         expect(page.locator("#preview-block")).to_be_visible()
         assert _read(data_dir, OTHER)["scheme_id"] == OTHER
+        assert watched.page_errors == []
+
+
+def test_new_room_says_why_it_stayed_when_the_queued_save_failed(browser: Browser, tmp_path: Path) -> None:
+    """包一審查 L1：按「有」天雲（PUT 扣住）、接著按頂列「開新房間」；那一筆被拒——留在這一頁，而且頂列要講一句為什麼沒走。"""
+    data_dir = _data(tmp_path)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
+        held = _hold_puts(page, NAME)
+        with page.expect_request(lambda request: request.method == "PUT"):
+            page.click("#cloud-on")
+        top = page.locator(".app-top")
+        top.get_by_text("開新房間", exact=True).click()
+        held.pop().fulfill(status=409, json={"error": "考卷：這一筆存不進去"})
+        _settled(page)
+        expect(top.get_by_role("status")).to_have_text("右欄有改動沒存成，先處理再開新房間")
+        assert "/search-start" in page.url
         assert watched.page_errors == []
