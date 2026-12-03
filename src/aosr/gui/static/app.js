@@ -741,10 +741,11 @@ function autosaveTarget() {
 }
 // study → study-2 → study-3：清單上有的、算過的都跳過。撞到封存區留著的名字（伺服器回 409）由 runAutosave 換下一個再試。
 // 名字最長 200 字（伺服器的上限）：加了尾碼超過就把前面截短；尾碼大到加一不會變（超過安全整數）就從 2 重數。
+// 往下找的路上走到安全整數的盡頭也一樣從 2 重數：不然加一停在同一個數，一直查同一個名字、整頁卡死（審查 #1443 第 8 條、#1456 第 7 條）。
 function nextFreeName(name, skip = new Set()) {
   const [, base, number] = name.match(/^(.*?)(?:-(\d+))?$/);
   const start = Number(number ?? 1) + 1;
-  for (let n = Number.isSafeInteger(start) ? start : 2; ; n += 1) {
+  for (let n = Number.isSafeInteger(start) ? start : 2; ; n = Number.isSafeInteger(n + 1) ? n + 1 : 2) {
     const tail = `-${n}`, next = base.slice(0, 200 - tail.length) + tail;
     if (!schemeNames.includes(next) && !finishedNames.has(next) && !skip.has(next)) return next;
   }
