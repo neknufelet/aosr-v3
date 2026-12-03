@@ -176,7 +176,9 @@ function catalogRow(row, previews) {
       leavePage(designerUrl(entry.id));
     }}}) :
       el("button", {type: "button", class: "open", text: entry.label, on: {click: () => { if (draftMayGo()) openEntry(row, false); }}});
-  const total = layers.some(l => l.hasThickness) ? Number(layers.reduce((sum, layer) => sum + layer.mm, 0).toFixed(2)) + " mm" : "未知";
+  // 有一層沒有厚度資料（例如沒填板厚的薄板）：加總只算得到有厚度的層，照設計器那樣標明（g2 A28：修前照寫「50 mm」）。
+  const total = layers.some(l => l.hasThickness) ? Number(layers.reduce((sum, layer) => sum + layer.mm, 0).toFixed(2)) + " mm" +
+    (layers.every(l => l.hasThickness) ? "" : "（未計無厚度資料的層）") : "未知";
   const details = el("dl");
   for (const [name, value] of [["代號", entry.id], ["種類", kindText(entry)], ["總厚", total], ["阻抗怎麼得到", basis],
     ["吸音曲線算法", layers.length ? "各層以傳遞矩陣法疊合，再算無規入射吸音率" :
