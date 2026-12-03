@@ -92,7 +92,7 @@ from aosr.gradient.material_gradient_ledger import (
 )
 from aosr.gradient.material_gradient_loop import LoopResult, resume_rounds, run_rounds
 from aosr.gradient.template_ledger import (
-    TEMPLATE_LEDGER_VERSION, LEGACY_TEMPLATE_LEDGER_VERSION, PRE_PROXY_TEMPLATE_LEDGER_VERSION, TemplateHeader, TemplateStart, read_template_ledger, template_progress,
+    TEMPLATE_LEDGER_VERSION, LEGACY_TEMPLATE_LEDGER_VERSION, PRE_PROXY_TEMPLATE_LEDGER_VERSION, TemplateHeader, TemplateStart, read_template_ledger,
 )
 from aosr.gradient.template_rounds import TemplateContext
 from aosr.gradient.template_segment import (
@@ -101,7 +101,8 @@ from aosr.gradient.template_segment import (
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.library import FixedEntry
 from aosr.materials.search_library import (
-    PresetMaterial, SearchEntry, SearchMaterials, fixed_candidates, read_snapshot_entries, refuse_family_clash, with_user_materials, with_user_presets,
+    PresetMaterial, SearchEntry, SearchMaterials, fixed_candidates, read_snapshot_entries, refuse_family_clash, with_user_materials,
+    with_user_presets,
 )
 from aosr.gradient.boundary import (BoundaryKey, material_keys, named_materials, partition_identity, scheme_patch_keys, surface_ids)
 from aosr.physics.fem_reduced_boundary import boundary_patches, PatchKeys
@@ -990,11 +991,3 @@ def write_result(folder: Path, problem: GradientProblem) -> GradientResult:
                                 expected_template_header=template_header, table=problem.templates.presets)
     write_json_atomic(folder / RESULT_FILE, result)
     return result
-
-
-def template_ledger_progress(folder: Path) -> tuple[int, int, str | None]:
-    """換樣板帳本記的累計求值次數、做完幾輪、收尾的停止原因；沒有帳本是 (0, 0, None)。"""
-    path = folder / TEMPLATES_FILE
-    if not path.exists():
-        return 0, 0, None
-    return template_progress(read_template_ledger(path)[1])
