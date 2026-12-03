@@ -160,6 +160,18 @@ def test_a_refusal_rewritten_after_its_re_preview_respects_a_job_looked_at_meanw
         assert message.inner_text() == ("" if looked == "during-re-preview" else START_ERROR)
 
 
+def test_the_start_request_carries_the_previewed_input_version(browser: Browser, tmp_path: Path) -> None:
+    """抓（#1523 合 #1518 後複查留下）：開跑網址要帶 ``?checked=<預覽回覆的輸入版本>``，伺服器才擋得住預覽之後
+    別的分頁改存的搜尋區；伺服器那一題（``test_gui_gradient_start_checked``）直接打介面，沒經過頁面，別的考卷只比路徑。"""
+    data_dir = _data(tmp_path)
+    with _serve(data_dir, FakeLauncher()) as base, _open(browser, f"{base}/gradient?scheme={NAME}") as watched:
+        page = watched.page
+        version = page.request.post(f"{base}{PLAN_PATH}", data={}).json()["input_version"]
+        assert isinstance(version, str) and version
+        held = _start_waiting(page)
+        assert parse_qs(urlsplit(held[0].request.url).query) == {"checked": [version]}
+
+
 def test_limits_focus_waits_while_the_plan_message_changes(browser: Browser, tmp_path: Path) -> None:
     """限制鈕重查收起後，平面圖先回錯誤，限制回覆抵達時仍要還焦點。"""
     _ceiling_room(tmp_path, 0.26)
