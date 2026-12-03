@@ -38,7 +38,8 @@ class ArchivePackage(BaseModel):
     artifact_ids: list[str]
     paths: list[str]
     # 舊包沒有這一格，視為已搬完；新包在第一個成員搬動前就記為未完成。
-    status: Literal["incomplete", "complete"] = "complete"
+    # restoring：完整的包救回前先記這一格，救到一半被砍時，再按救回照沒搬完的包把剩下的搬回（第 1 組 2-12）。
+    status: Literal["incomplete", "complete", "restoring"] = "complete"
 
     @model_validator(mode="after")
     def valid_members(self) -> ArchivePackage:
@@ -64,7 +65,8 @@ class ArchivePackage(BaseModel):
         return {**self.model_dump(mode="json"),
                 "archived_text": self.archived_at.astimezone().strftime("%Y-%m-%d %H:%M:%S"),
                 "result_count": len(self.result_ids), "restore_available": True,
-                "status_text": "封存沒做完，請助理檢查" if self.status == "incomplete" else ""}
+                "status_text": {"incomplete": "封存沒做完，請助理檢查",
+                                "restoring": "救回沒做完：再按一次「救回」會把剩下的搬回來"}.get(self.status, "")}
 
 
 class ArchivePlan(BaseModel):
@@ -265,7 +267,7 @@ class SchemeArchive:
             present = [Path(path) for path in package.paths if _present(folder / path)]
             conflicts = package.reserved_paths() if package.status == "complete" else present
             if any(_present(self.data_dir / path) for path in conflicts):
-                if package.status == "incomplete":
+                if package.status != "complete":
                     raise ResultMoveConflict("原位和包裡都有同一個檔，與封存清單對不上，沒有搬動任何檔案；請助理檢查")
                 raise ResultMoveConflict("原位置已有同名方案或同代號結果；請先把現在那份封存或改名，沒有搬動任何檔案")
             if package.status == "complete" and any(not _present(folder / path) for path in package.paths):
@@ -273,9 +275,17 @@ class SchemeArchive:
             if package.status == "complete" and _present(self.deleting_marker(package.package_id)):
                 raise ResultMoveConflict(PACKAGE_DELETING_TEXT)
             # 沒搬完的包：每個成員至少要在一邊；兩邊都找不到就一個都不動、清單留著，不准當成功刪清單。
-            if package.status == "incomplete" and any(not _present(folder / path) and not _present(self.data_dir / path)
-                                                      for path in package.paths):
+            if package.status != "complete" and any(not _present(folder / path) and not _present(self.data_dir / path)
+                                                    for path in package.paths):
                 raise FileNotFoundError("封存包有成員在原位和包裡都找不到，沒有搬動任何檔案；請助理檢查資料夾")
-            self.jobs._move_files([(folder / path, self.data_dir / path) for path in present],
-                                  lambda: self._finish_restore(folder, package))
+            if package.status == "complete":
+                self._write_manifest(folder, package.model_copy(update={"status": "restoring"}))
+            try:
+                self.jobs._move_files([(folder / path, self.data_dir / path) for path in present],
+                                      lambda: self._finish_restore(folder, package))
+            except OSError:
+                # 搬失敗、全部已搬回包裡：清單照原樣記成完整，不留「救回中」。
+                if package.status == "complete" and all(_present(folder / path) for path in package.paths):
+                    self._write_manifest(folder, package)
+                raise
             return package
