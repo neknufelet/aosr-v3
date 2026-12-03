@@ -1,10 +1,11 @@
-"""02 頁底結果區的先後順序（主線審查第一步第 10、20、22a 條、包一審查 M1，#1468）：
+"""02 頁底結果區的先後順序（主線審查第一步第 10、20、21、22a 條、包一審查 M1，#1468）：
 
 - 第 10 條：右欄改的（這裡是喇叭離前牆）還在存，就按「用第 1 組，下一步」——要等那一筆存好才讀方案、寫回候選，
   不准兩筆整份存檔同時在路上（晚到的那一筆會把候選座標蓋回去）。
 - 第 20 條：甲正在搜，頁面換讀乙、乙的搜尋清單還沒回來時按頁底「停止」——不准停到甲那一場。
 - 包一審查 M1：甲正在搜，重讀甲失敗、頁面方案名字一直是空的——按頁底「停止」要停得到甲那一場，不准永遠擋掉。
 - 第 22a 條：同一份方案前後兩場、都選第 1 組，前一場那一組的圖晚到——不准蓋掉後一場的圖。
+- 第 21 條：頁底前後跟了兩次搜尋清單，第一次那份（只有前一場）晚到——不准把排名換回前一場。
 
 搜尋端點換成假的回覆（只考頁面這一段），方案是考卷自編的書架腳架房間（``flow_project``），不是哪一間真的房間。"""
 from __future__ import annotations
@@ -194,4 +195,42 @@ def test_an_earlier_runs_chart_landing_late_does_not_replace_the_later_runs(brow
             page.wait_for_timeout(25)
         page.wait_for_timeout(300)
         expect(page.locator("#pr-refl")).to_have_text("第二場那一組的圖")
+        assert watched.page_errors == []
+
+
+def test_an_older_follow_landing_late_does_not_bring_the_earlier_run_back(browser: Browser, tmp_path: Path) -> None:
+    """第 21 條（02）：頁底第一次跟著搜尋清單（那時只有第一場）扣住；第二次跟到第二場、排名先畫好；
+    再放第一次那份舊清單——頁底照樣是第二場的排名，不准換回第一場。"""
+    data_dir = _data(tmp_path)
+    detail = {"curves": [], "reflections": {"error": "考卷沒給"}, "placed": _placed(data_dir, 0.0)}
+    later_rows = {"trials": [[5, 0.9]], "rows": [{**cast(list[Record], _rows()["rows"])[0], "trial": 5, "total": 0.75}]}
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]}, "/api/search-jobs/j1/placements": _rows(),
+                                  "/api/search-jobs/j1/placements/0": detail, "/api/search-jobs/j2/placements": later_rows,
+                                  "/api/search-jobs/j2/placements/5": detail}
+    held: dict[str, list[Route]] = {}
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, url, replies, held)
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        listed = page.locator("#pr-list")
+        expect(listed).to_contain_text("0.25")
+        held["/api/search-jobs"] = []
+        page.evaluate("() => { window.followPlacementSearch(); }")
+        _until(page, held["/api/search-jobs"])
+        older = held.pop("/api/search-jobs")
+        replies["/api/search-jobs"] = {"jobs": [_job("j2", created=2), _job("j1")]}
+        page.evaluate("() => { window.followPlacementSearch(); }")
+        expect(listed).to_contain_text("0.75")
+        landed: list[str] = []
+        page.on("requestfinished", lambda request: landed.append(request.url) if request.url.endswith("/api/search-jobs") else None)
+        for route in older:
+            route.fulfill(json={"jobs": [_job("j1")]})
+        for _ in range(200):
+            if len(landed) >= len(older):
+                break
+            page.wait_for_timeout(25)
+        page.wait_for_timeout(400)
+        # 一次讀定、不重試：整頁輪詢 5 秒後會看到第二場比較新、叫頁底換回去，重試的斷言會等到那時才綠，量不到舊的蓋上去那一段。
+        shown = page.evaluate("() => [window.placementJobId(), document.getElementById('pr-list').textContent]")
+        assert shown[0] == "j2" and "0.75" in shown[1], f"第一次那份舊清單晚到，頁底換回了第一場：{shown}"
         assert watched.page_errors == []

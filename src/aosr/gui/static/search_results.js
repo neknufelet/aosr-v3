@@ -14,6 +14,7 @@ let chosen = 0;
 let drawnFor = null;
 let timer = null;
 let followed = null;  // 頁底最後追的是哪一份方案（頁面方案名字暫時是空的時候，停止照這一份核）
+let follows = 0;      // follow() 第幾次：只收最新那一次，舊的那次晚到不准寫進排名（主線審查第一步第 21 條）
 const details = new Map();
 
 const fixed = (value, digits = 1) => (Number.isFinite(value) ? value.toFixed(digits) : "—");
@@ -284,11 +285,12 @@ async function follow() {
   const name = window.searchSchemeName?.();
   if (!name) return;
   followed = name;
+  const turn = ++follows;  // 方案名字空著的那一次不算：不准它把正在路上的那一次作廢（作廢了就沒人接著追）
   try {
     const listing = await getJson("/api/search-jobs");
     const mine = (listing.jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
       .sort((a, b) => b.created_at - a.created_at)[0] || null;
-    if (window.searchSchemeName?.() !== name) return;
+    if (window.searchSchemeName?.() !== name || turn !== follows) return;
     // 最新那一份換了就先丟掉上一份的落點，新那一份的清單讀不到也不准把舊的留著給人套用（Astra 補審第九批 #1137 r2-N1）。
     // 換了就重畫平面圖：不然畫著的還是上一份選的那一組（審查回合）。
     if (mine?.job_id !== job?.job_id) {
@@ -296,8 +298,13 @@ async function follow() {
       window.drawSearchPlan?.(); window.drawRoom3d?.();
     }
     job = mine;
-    data = job?.search_id ? await getJson(`/api/search-jobs/${job.job_id}/placements`) : null;
-  } catch (error) { note(`搜擺位結果讀不到：${error.message}`); }
+    const found = job?.search_id ? await getJson(`/api/search-jobs/${job.job_id}/placements`) : null;
+    if (turn !== follows) return;  // 讀排名的路上又追了一次：歸後來那一次管
+    data = found;
+  } catch (error) {
+    if (turn !== follows) return;
+    note(`搜擺位結果讀不到：${error.message}`);
+  }
   const shown = Boolean(job && data && ((data.trials || []).length || (data.rows || []).length));
   byId("placement-result").hidden = !shown;
   if (shown) {
