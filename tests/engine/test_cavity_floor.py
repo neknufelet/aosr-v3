@@ -404,3 +404,27 @@ def test_material_page_refuses_to_save_a_too_thin_cavity_floor_and_writes_nothin
         assert not user_library_path(web).exists()
         saved = client.put(f"/api/materials/{PAGE}", json=_page_document(minimum * 2.0), headers={"If-None-Match": "*"})
         assert saved.status_code == 200, saved.text
+
+
+@pytest.mark.parametrize("broken", ["directory", "wrong_type"])
+def test_m2_material_elements_with_unreadable_settings_says_so_in_plain_words(tmp_path: Path, broken: str) -> None:
+    """#1468 材料線審查 M2：搜尋設定檔是一個資料夾、或內容檢查不過時，設計器與材料頁開頁要的零件清單（/api/material-elements）
+    要回 409 與白話句子，不准 500、不准帶英文原文（修前回 500，內文是 IsADirectoryError／ValidationError 的英文）。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+
+    if broken == "directory":
+        path = tmp_path / "material_gradient.toml"
+        path.mkdir()
+    else:
+        path = _custom_settings_file(tmp_path, min_cavity_m='"abc"')
+    data = tmp_path / "web"
+    data.mkdir()
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=data, gradient_settings=path)),
+                    base_url="http://localhost", raise_server_exceptions=False) as client:
+        reply = client.get("/api/material-elements")
+    detail = "" if broken == "directory" else "：" + SETTINGS_FIELD_WORDS
+    message = "第三階段搜尋設定檔讀不進來，先修好它再重新整理這一頁" + detail
+    assert (reply.status_code, reply.text.startswith("{") and reply.json()) == (409, {"error": message})
+    assert re.search(r"[A-Za-z]", message) is None

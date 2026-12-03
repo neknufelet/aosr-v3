@@ -341,7 +341,13 @@ def material_routes(data_dir: Path, search_settings: Callable[[], MaterialGradie
         return JSONResponse(await run_in_threadpool(store.listing))
 
     async def elements(request: Request) -> Response:
-        return JSONResponse(await run_in_threadpool(lambda: material_elements((search_settings or _product_search_settings)())))
+        # 搜尋設定檔不見、是資料夾、寫壞或檢查不過：跟存檔同一句白話回 409，不讓英文原文一路變成 500、設計器打不開
+        # （#1468 材料線審查 M2）。
+        try:
+            settings = await run_in_threadpool(search_settings or _product_search_settings)
+        except (OSError, ValueError) as exc:
+            return JSONResponse({"error": unreadable_settings(exc, "再重新整理這一頁")}, status_code=409)
+        return JSONResponse(await run_in_threadpool(lambda: material_elements(settings)))
 
     async def item(request: Request) -> Response:
         material_id = request.path_params["material_id"]
