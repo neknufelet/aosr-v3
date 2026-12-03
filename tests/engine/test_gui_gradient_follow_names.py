@@ -13,16 +13,16 @@ import pytest
 
 import aosr.gui.gradient_follow as follow_module
 from aosr.gradient import folder_files
-from aosr.gui.gradient_follow import FIXED_WORDS, TUNABLE_WORDS
+from aosr.gui.gradient_follow import FIXED_WORDS, NONE_WORDS, TUNABLE_WORDS
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.materials import library
 from aosr.materials.search_library import SNAPSHOT_FILE, snapshot_bytes
 from aosr.reporting.scheme import Scheme
 from tests.engine.test_gui_gradient_follow import (
-    NEW_WOOL, OLD_PANEL, OLD_WOOL, _follow, _renamed, _tried_job, _tried_labels)
+    BUILTIN_FIXED, NEW_PANEL, NEW_WOOL, OLD_PANEL, OLD_WOOL, _done_job, _exported, _follow, _renamed, _tried_job, _tried_labels)
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, Record, _data, _jobs
-from tests.engine.test_material_gradient_library import FIXED, USER, _fixed, _optimizable
+from tests.engine.test_material_gradient_library import _ENTRY, FIXED, USER, _fixed, _optimizable
 
 Labels = list[str]
 
@@ -153,3 +153,39 @@ def test_a_run_started_without_user_materials_still_compares_with_builtins_only(
     選上去的；之後材料庫才加了同一份，不該拿現在的材料庫回頭替舊那一跑點名。"""
     data_dir, launcher, job_id = _fixed_zone_job(tmp_path / "empty", library_at_start=False)
     assert _follow(data_dir, launcher).detail(job_id)["baseline_warning"] is None
+
+
+@pytest.mark.parametrize(("snapshot_text", "reason"), [(None, "沒有存下來"), ("{壞掉的 JSON", "讀不進來")])
+def test_without_a_usable_snapshot_every_row_of_the_table_is_named(tmp_path: Path, snapshot_text: str | None,
+                                                                   reason: str) -> None:
+    """#1201-e（之一）：同 ``test_template_tries_without_a_usable_snapshot_say_the_names_are_todays`` 的混合帳本，但比整串候選名，
+    含內建固定材料與最後的「不貼」：補名字時漏了開跑時那一份（只傳現在的名字），內建那一列就退回裸代號。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    job_id = _tried_job(data_dir, launcher, (USER, f"fixed:{FIXED}", "fixed:gone_panel", f"fixed:{BUILTIN_FIXED}", "none"))
+    if snapshot_text is not None:
+        (data_dir / "gradient" / job_id / USER_LIBRARY_NAME).write_text(snapshot_text, encoding="utf-8")
+    user_library_path(data_dir).write_text(library.dump_user_library(_renamed()), encoding="utf-8")
+    detail = _follow(data_dir, launcher).detail(job_id)
+    builtin = next(entry.label for entry in library.builtin_entries() if entry.id == BUILTIN_FIXED)
+    assert _tried_labels(detail) == [f"{NEW_WOOL}{TUNABLE_WORDS}", f"{NEW_PANEL}{FIXED_WORDS}", f"gone_panel{FIXED_WORDS}",
+                                     f"{builtin}{FIXED_WORDS}", NONE_WORDS]
+    assert reason in cast(str, detail["template_names_note"])
+
+
+def test_after_adoption_the_warning_uses_the_current_name_of_the_same_material(tmp_path: Path) -> None:
+    """#1201-e（之二）：存成方案之後才把那筆固定材料改名（參數不變）。存成之後跟結果頁同一份（現在的材料庫），警告要印新名；
+    用錯成開跑時的快照就印舊名。修前只考「還沒存成方案」，拿掉 ``adoption is None`` 那個判斷照綠。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    exported = _exported()
+    walls = cast(dict[str, list[Record]], cast(Record, exported["scene"])["surface_zones_by_wall"])
+    next(item for item in walls["x0"] if item["id"] == "r0_c1")["material"] = _fixed().surface_material().model_dump(mode="json")
+    job_id = _done_job(data_dir, launcher, exported)
+    (data_dir / "gradient" / job_id / USER_LIBRARY_NAME).write_text(library.dump_user_library((_fixed(),)), encoding="utf-8")
+    renamed = _ENTRY.validate_python(_fixed().model_dump(mode="json") | {"label": "今日改名吸音板"})
+    user_library_path(data_dir).write_text(library.dump_user_library((renamed,)), encoding="utf-8")
+    follow = _follow(data_dir, launcher)
+    follow.adopt(job_id)
+    after = follow.detail(job_id)["baseline_warning"]
+    assert isinstance(after, str) and "「今日改名吸音板」" in after and OLD_PANEL not in after, after
