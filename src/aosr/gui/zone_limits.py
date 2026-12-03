@@ -68,7 +68,7 @@ from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_r
 from aosr.materials.construction_models import (
     Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial, layer_depth_m,
 )
-from aosr.materials.library import MeasuredTable
+from aosr.materials.library import MeasuredTable, catalog_stand_in
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.physics.zone_fill import Box, is_fill_id, wall_size_m
 
@@ -211,8 +211,10 @@ def front_cap(design: DesignSettings | None, wall: str, zone: str, material: obj
     沒換背後就是 :func:`depth_cap`。"""
     cap = depth_cap(design, wall, zone)
     backing = backing_depth_m(design, wall, zone, material)
-    if cap is not None and backing is not None and material_boards_unmeasured(material):
-        return None  # 背後那一筆有薄板沒填板厚：前面還剩多深算不出來，由 backing_problems 那一條紅字擋（#1118 r1-1）
+    if cap is not None and backing is not None and (material_boards_unmeasured(material) or catalog_stand_in(material)):
+        # 背後那一筆有薄板沒填板厚、或是型錄表面（不知道施工多厚）：前面還剩多深算不出來，由 backing_problems 那一條紅字擋
+        # （#1118 r1-1；逐塊審主線第二步高 2-05）
+        return None
     if cap is None or backing is None or backing <= 0:
         return cap
     if backing_too_deep(cap.value_m, backing):
@@ -241,6 +243,11 @@ def backing_problems(design: DesignSettings | None, wall: str, zone: str, materi
         found.append(Problem(code="depth_unknown", level="red",
                              text=f"背後的「{name}」{BOARD_UNKNOWN}，算不出前面還放得下多少（上限 {cap.words()}）。"
                                   "請到材料設計補這一筆的「板厚」，或背後換回原牆"))
+    elif cap is not None and catalog_stand_in(material):
+        # 型錄表面只有吸音數字、底構造是補值用的 1 mm 空氣：照 1 mm 扣，前面多放了板材的深度（逐塊審主線第二步高 2-05）。
+        found.append(Problem(code="depth_unknown", level="red",
+                             text=f"背後的「{name}」是型錄表面，只有吸音數字、不知道施工多厚，算不出前面還放得下多少（上限 {cap.words()}）。"
+                                  "背後換成有分層的材料，或換回原牆"))
     fixed = fixed_in_front()
     if fixed:
         found.append(Problem(code="backing_fixed_candidate", level="red",

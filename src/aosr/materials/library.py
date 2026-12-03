@@ -649,6 +649,16 @@ def _catalog_entry(surface: CatalogSurface, axis: tuple[float, ...], rho_c: floa
 _CATALOG_BASE_AIR_M: Final = 0.001
 
 
+def catalog_stand_in(material: object) -> bool:
+    """型錄表面那種實測表：底構造只是表外補值用的 1 mm 空氣層加剛背（:func:`_catalog_entry`），不是真的施工構造，
+    看不出這一面施工多厚（逐塊審主線第二步「構造與實測輸入」高 2-05：修前當背後時只扣 1 mm，前面多放了板材的深度）。"""
+    if not isinstance(material, MeasuredImpedance | MeasuredTable):
+        return False
+    base = material.base_assembly
+    layer = base.layers[0] if len(base.layers) == 1 else None
+    return base.backing == "rigid" and isinstance(layer, AirLayer) and layer.thickness_m == _CATALOG_BASE_AIR_M
+
+
 def catalog_entries() -> tuple[FixedEntry, ...]:
     """文獻硬面（門、窗、木地板、石膏板、磚、混凝土），每筆一張阻抗表；ρc 用產品標準空氣。"""
     table, surfaces = load_catalog_surfaces(config_path("catalog_surfaces.toml"))
