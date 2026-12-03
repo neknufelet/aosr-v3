@@ -8,7 +8,10 @@
 房間與做法都是考卷自己編的（共用的整面一區樣本），不是任何真資料。"""
 from __future__ import annotations
 
+import errno
 import json
+import logging
+import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -217,7 +220,7 @@ def test_an_archive_cannot_land_between_the_scheme_and_its_design(tmp_path: Path
 
 def test_a_failed_second_swap_puts_the_first_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """兩份都寫成暫存檔之後換上；第二份（做法）換不上：已經換上的方案還原成原本的位元組，存成新名字的那一份拿掉，
-    兩邊都是舊的，回一句白話（400，跟其他寫檔失敗一樣）。暫存檔不留在資料夾裡。"""
+    兩邊都是舊的，回一句白話（400，跟其他寫檔失敗一樣；原因不照抄原始錯誤，沒有錯誤代碼的一律「寫檔失敗」）。暫存檔不留在資料夾裡。"""
     with _client(tmp_path, monkeypatch) as client:
         assert client.put(f"/api/designs/{NAME}", json=_design(0.11)).status_code == 200
         before = {folder: _bytes(tmp_path, folder) for folder in ("schemes", "designs")}
@@ -235,7 +238,7 @@ def test_a_failed_second_swap_puts_the_first_back(tmp_path: Path, monkeypatch: p
         monkeypatch.setattr(scheme_store, "_swap", second_fails, raising=False)
         failed = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None))
         assert failed.status_code == 400, failed.text
-        assert "兩份都還是原本的" in failed.json()["error"] and "考卷讓第二個換上失敗" in failed.json()["error"]
+        assert failed.json() == {"error": "方案與每一區的做法沒存成（寫檔失敗），兩份都還是原本的"}
         assert {folder: _bytes(tmp_path, folder) for folder in ("schemes", "designs")} == before
         assert (tmp_path / "designs" / "places" / f"{NAME}.json").read_bytes() == places
         calls.clear()
@@ -244,3 +247,64 @@ def test_a_failed_second_swap_puts_the_first_back(tmp_path: Path, monkeypatch: p
         assert _bytes(tmp_path, "schemes", OTHER) is None and _bytes(tmp_path, "designs", OTHER) is None
         leftovers = [path.name for folder in ("schemes", "designs", "designs/places") for path in (tmp_path / folder).glob(".*.tmp")]
         assert leftovers == []
+
+
+def _fail_swap(monkeypatch: pytest.MonkeyPatch, number: int, raised: list[OSError]) -> list[Path]:
+    """換掉 scheme_store._swap：第 ``number`` 次換上時丟 ``raised`` 最後那一個錯（考卷中途可以再放一個進去），其餘照真的換。
+    回每一次換上的目標（呼叫的人可以清掉重數）。"""
+    real_swap = scheme_store._swap
+    calls: list[Path] = []
+
+    def swap(temporary: Path, target: Path, create_only: bool) -> None:
+        calls.append(target)
+        if len(calls) == number:
+            raise raised[-1]
+        real_swap(temporary, target, create_only)
+
+    monkeypatch.setattr(scheme_store, "_swap", swap)
+    return calls
+
+
+def test_a_failed_swap_says_why_in_plain_words_and_logs_the_raw_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                      caplog: pytest.LogCaptureFixture) -> None:
+    """換上失敗時回給網頁的那一句講白話的原因：磁碟滿了（ENOSPC）、沒有寫入權限（EACCES／EPERM），其他一律「寫檔失敗」；
+    不帶英文的系統錯誤字樣，也不帶伺服器上的路徑。原始錯誤（含路徑）寫進伺服器日誌，助理查得到。
+    修前把原始錯誤整句（[Errno 28] No space left on device: '/…/designs/together.json'）塞進回覆給使用者看。"""
+    server_path = tmp_path / "designs" / f"{NAME}.json"
+    raised: list[OSError] = []
+    with _client(tmp_path, monkeypatch) as client:
+        calls = _fail_swap(monkeypatch, 2, raised)
+        for code, reason in ((errno.ENOSPC, "磁碟滿了"), (errno.EACCES, "沒有寫入權限"), (errno.EPERM, "沒有寫入權限"),
+                             (errno.EIO, "寫檔失敗")):
+            raised.append(OSError(code, os.strerror(code), str(server_path)))
+            calls.clear()
+            caplog.clear()
+            with caplog.at_level(logging.WARNING, logger=scheme_store.__name__):
+                failed = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None))
+            assert failed.status_code == 400, failed.text
+            assert failed.json() == {"error": f"方案與每一區的做法沒存成（{reason}），兩份都還是原本的"}
+            assert os.strerror(code) in caplog.text and str(server_path) in caplog.text
+        assert _stored(tmp_path, "schemes", "Lx") == 5.0 and _bytes(tmp_path, "designs") is None
+
+
+def test_a_resent_save_whose_design_is_already_stored_is_taken_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """伺服器兩份都寫好了、回覆在路上丟了：網頁手上還是打開時那兩個版本，照原樣再送一次。檔裡的做法跟送來的一模一樣，
+    就沒有誰的改動會被蓋掉：照收（200），檔不變。修前做法那一邊只看版本，回 409 說「在別的分頁改過」、叫人去複製一間。
+    控制組：做法內容不一樣（房間深度上限不同、只有原方案那一格不同）帶舊版本照樣 409，檔不動。"""
+    with _client(tmp_path, monkeypatch) as client:
+        scheme = cast(str, client.get(f"/api/schemes/{NAME}").json()["version"])
+        design = cast(str, client.get(f"/api/designs/{NAME}").json()["version"])
+        body = _together(5.4, 0.11, design)
+        first = client.put(f"/api/schemes/{NAME}", json=body, headers={"If-Match": scheme})
+        assert first.status_code == 200, first.text
+        stored = (_bytes(tmp_path, "schemes"), _bytes(tmp_path, "designs"))
+        again = client.put(f"/api/schemes/{NAME}", json=body, headers={"If-Match": scheme})
+        assert again.status_code == 200, again.text
+        assert again.json()["message"] == "方案沒有變動" and again.json()["zone_design"]["version"] == first.json()["zone_design"]["version"]
+        assert (_bytes(tmp_path, "schemes"), _bytes(tmp_path, "designs")) == stored
+        deeper = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, design), headers={"If-Match": scheme})
+        assert deeper.status_code == 409 and deeper.json() == {"error": f"方案「{NAME}」每一區的做法{STALE_WORDS}"}
+        pointed = _scheme(5.4) | {"zone_design": {"settings": _design(0.11) | {"original_scheme_id": OTHER}, "version": design}}
+        repointed = client.put(f"/api/schemes/{NAME}", json=pointed, headers={"If-Match": scheme})
+        assert repointed.status_code == 409 and repointed.json() == {"error": f"方案「{NAME}」每一區的做法{STALE_WORDS}"}
+        assert (_bytes(tmp_path, "schemes"), _bytes(tmp_path, "designs")) == stored
