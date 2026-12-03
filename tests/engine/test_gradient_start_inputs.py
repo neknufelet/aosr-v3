@@ -1,0 +1,64 @@
+"""第三階段開跑只認開頭讀到的方案檔與替身格子（Astra 往前補審第十一批 #1103 r2-N1、第九批 #1146 r1-2，2026-12-02）。
+
+修前開跑讀方案、核固定材料沿用、寫專案摘要各自按路徑讀檔：途中同路徑改指方案 B、或另一個行程用 ``--replace``
+裝上替身 B，核過的是 A、專案卻記 B，工作行程拿專案記的摘要核磁碟也會接受。修後開頭讀一次，寫專案前再量一次，不同就不開。"""
+from __future__ import annotations
+
+import hashlib
+import json
+import pytest
+from pathlib import Path
+
+from aosr.gradient import cli
+from aosr.physics.fem_reduced_receipt import receipt_path
+from aosr.physics.fem_reduced_store import manifest_path
+
+
+def _slot(tmp_path: Path, name: str) -> Path:
+    surrogate = tmp_path / "slot" / "surrogate.npz"
+    surrogate.parent.mkdir(exist_ok=True)
+    manifest_path(surrogate).write_text(json.dumps({"manifest_sha256": name * 64}), encoding="utf-8")
+    receipt_path(surrogate).write_text(json.dumps({"receipt": name}), encoding="utf-8")
+    return surrogate
+
+
+def test_start_inputs_are_read_once_and_a_swap_before_the_project_is_written_is_refused(tmp_path: Path) -> None:
+    scheme = tmp_path / "scheme.json"
+    scheme.write_text('{"scheme": "A"}', encoding="utf-8")
+    surrogate = _slot(tmp_path, "a")
+    inputs = cli.StartInputs.read(scheme, surrogate)
+    assert inputs.scheme_bytes == b'{"scheme": "A"}' and inputs.manifest_sha256 == "a" * 64
+    assert inputs.scheme_sha256 == hashlib.sha256(b'{"scheme": "A"}').hexdigest()
+    assert inputs.manifest_file_sha256 == hashlib.sha256(manifest_path(surrogate).read_bytes()).hexdigest()
+    inputs.require_unchanged(scheme, surrogate)
+    scheme.write_text('{"scheme": "B"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="方案檔 .* 在開跑途中被改過"):
+        inputs.require_unchanged(scheme, surrogate)
+    scheme.write_text('{"scheme": "A"}', encoding="utf-8")
+    _slot(tmp_path, "b")
+    with pytest.raises(ValueError, match="替身格子 .* 在開跑途中換過"):
+        inputs.require_unchanged(scheme, surrogate)
+    _slot(tmp_path, "a")
+    receipt_path(surrogate).write_text(json.dumps({"receipt": "other"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="替身格子"):
+        inputs.require_unchanged(scheme, surrogate)
+
+
+def test_a_slot_unreadable_at_the_start_never_passes_the_last_check(tmp_path: Path) -> None:
+    """開頭格子還沒裝好（交給准用閘門照它的話拒收）；閘門那一刻剛好裝好了，寫專案前那一道也不准放行。"""
+    scheme = tmp_path / "scheme.json"
+    scheme.write_text("{}", encoding="utf-8")
+    surrogate = tmp_path / "slot" / "surrogate.npz"
+    inputs = cli.StartInputs.read(scheme, surrogate)
+    assert inputs.manifest_sha256 == ""
+    _slot(tmp_path, "a")
+    with pytest.raises(ValueError, match="替身格子"):
+        inputs.require_unchanged(scheme, surrogate)
+
+
+def test_scheme_bytes_are_parsed_as_strict_utf8_like_the_worker_reads_them(tmp_path: Path) -> None:
+    """審查第 3 條：位元組直接交給 ``json.loads`` 會自己猜編碼、收下帶 BOM 的檔；工作行程照嚴格 UTF-8 讀會失敗，留下死資料夾。"""
+    scheme = tmp_path / "scheme.json"
+    scheme.write_bytes(b"\xef\xbb\xbf{}")
+    with pytest.raises(ValueError, match="BOM"):
+        cli._start_scheme(tmp_path / "root", scheme, scheme.read_bytes())

@@ -18,7 +18,9 @@ from aosr.gradient import cli, run
 from aosr.gradient.endpoint import material_impedances
 from aosr.gradient.material_gradient import SearchStopped
 from aosr.materials.construction_models import AirLayer, Assembly, ConstantImpedance
-from aosr.physics.fem_reduced import export_room_operators, impedance_rows
+from aosr.physics.fem_reduced import ReducedModel, export_room_operators, impedance_rows
+from aosr.physics.fem_reduced_receipt import receipt_path
+from aosr.reporting.scheme import Scheme
 from aosr.physics.fem_reduced_store import load_reduced
 from aosr.reporting import fem_reduced_scheme
 from tests.engine.test_fem_reduced import SOURCES, SEATS, DENSITY, SOUND_SPEED
@@ -27,7 +29,7 @@ from tests.engine.test_material_gradient import PURPOSE
 from tests.engine.test_material_gradient_cli import PRESET_TEXT, _chain_operators, _schemes
 
 
-def start(directory: Path, carryover: bool, extra: tuple[str, ...] = ()) -> int:
+def start(directory: Path, carryover: bool, extra: tuple[str, ...] = (), swap: str = "") -> int:
     surrogate = directory / "rom.npz"
     model = load_reduced(surrogate)
     full = export_room_operators(ROOM, SOURCES, SEATS, density_kg_m3=DENSITY, sound_speed_m_s=SOUND_SPEED,
@@ -40,8 +42,18 @@ def start(directory: Path, carryover: bool, extra: tuple[str, ...] = ()) -> int:
         run.check_inputs(project)
         return 0
 
+    matches = run.check_surrogate_matches_scheme
+
+    def swap_after_the_gate(gated: ReducedModel, scheme: Scheme, points: run.SchemePoints) -> None:
+        """``swap-scheme``／``swap-slot``：准用閘門核過之後、寫專案之前，方案檔或格子的驗證收據被換掉（#1103 r2-N1、#1146 r1-2）。"""
+        matches(gated, scheme, points)
+        changed = {"swap-scheme": directory / "scheme.json", "swap-slot": receipt_path(surrogate)}.get(swap)
+        if changed is not None:
+            changed.write_bytes(changed.read_bytes() + b"\n")
+
     with (patch.object(fem_reduced_scheme, "export_operators", return_value=current),
           patch.object(run, "now_text", return_value="2026-11-08T00:00:00+00:00"),
+          patch.object(run, "check_surrogate_matches_scheme", side_effect=swap_after_the_gate),
           patch.object(cli, "_create_and_run", side_effect=capture)):
         return cli.main(["start", "--scheme", str(directory / "scheme.json"), "--surrogate", str(surrogate),
                          "--presets", PRESET_TEXT, "--purpose", PURPOSE, "--root", str(directory),
@@ -95,4 +107,5 @@ if __name__ == "__main__":
     mode, location, *more = sys.argv[1:]  # 第三個以後原樣接在 start 命令列後面（#1206 的 --tie 用）
     folder = Path(location)
     probes = {"problem": problem_ties, "projected": projected_start, "resume": resume_until_evaluation}
-    raise SystemExit(probes[mode](folder) if mode in probes else start(folder, mode == "carryover", tuple(more)))
+    raise SystemExit(probes[mode](folder) if mode in probes
+                     else start(folder, mode == "carryover", tuple(more), swap=mode if mode.startswith("swap") else ""))
