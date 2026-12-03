@@ -2,7 +2,7 @@
 
 方案是考卷自編的（``flow_project`` 的書架腳架方案，6 × 4 × 3 m、前牆 x0，拿掉書桌），兩支喇叭改成左 x = 0.8、右 x = 1.2
 （離前牆平均 1 m）。修前兩支都畫在平均的 x = 1；只改畫法、拖曳照舊照「指標停在哪一點」算離前牆時，抓在左喇叭框上
-按一下就把離前牆改成指標那一點（整組跳）、拖 +0.5 m 實際只搬 +0.3 m——所以拖曳那兩題都抓在框裡偏離中心的一點。"""
+按一下就把離前牆改成指標那一點（整組跳）、拖 +0.5 m 實際不是搬 +0.5 m（抓中心是 +0.3）——所以拖曳那兩題都抓在框裡偏離中心的一點。"""
 from __future__ import annotations
 
 import json
@@ -74,7 +74,7 @@ def test_asymmetric_speakers_are_drawn_where_each_one_stands(browser: Browser, t
 
 def test_dragging_the_left_speaker_half_a_metre_moves_it_half_a_metre(browser: Browser, tmp_path: Path) -> None:
     """抓左喇叭（框裡偏後一點）往後拖 0.5 m：兩支一起搬 0.5 m，左 0.8 → 1.3、右 1.2 → 1.7，離前牆那一格 1 → 1.5
-    （修前照指標停的那一點算離前牆：搬 0.6；只改畫法時搬 0.3）。"""
+    （修前照指標停的那一點算離前牆：推算搬 0.6；只改畫法時推算搬 0.4，未驗）。"""
     data_dir = _no_mode(_data(tmp_path))
     path = _asymmetric(data_dir)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
