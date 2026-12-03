@@ -526,6 +526,8 @@ async function initDesigner() {
       const group = row.placement.group;
       draft = {id, label, provenance, source, links, notes, kind: "construction", layers, backing, product: false,
         placement: ["floor", "ceiling_build", "door_window"].includes(group) ? group : "wall"};
+      // 散射係數整個帶過來（含出處、逐頻帶）：修前只抄上面幾格，複製出來的那一份散射不見、改照產品預設值算（g2 A13）。
+      if (entry.scattering) draft.scattering = structuredClone(entry.scattering);
     } else {
       throw new Error("這種材料無法在設計器開啟");
     }
