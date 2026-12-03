@@ -52,7 +52,10 @@ from starlette.routing import Route
 
 from aosr.config.material_gradient import NONE_TARGET, SCHEME_MATERIAL, MaterialGradientSettings, centimeters, fixed_target, is_fixed_target
 from aosr.geometry.shoebox import Room
-from aosr.gradient.depth_fit import TargetFit, ZoneRange, fixed_fit, fixed_material_depth_m, narrowed_family, range_problem, ranged_misfits, target_fit
+from aosr.gradient.depth_fit import (
+    TargetFit, ZoneRange, fixed_fit, fixed_material_depth_m, narrowed_family, range_problem, ranged_misfits, target_fit,
+    unmeasured_boards,
+)
 from aosr.gui.labels import WALLS as WALL_WORDS
 from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
@@ -378,8 +381,19 @@ def _picked_problems(identifier: str, cap: DepthCap, targets: DepthTargets) -> l
     return [Problem(code="depth_over", level="red", text=text)]
 
 
+BOARD_UNKNOWN = "薄板沒填板厚、看不出總深"
+
+
+def _board_unknown(cap: DepthCap) -> Problem:
+    """貼的薄板沒填板厚（#1118 r1-1）：總深照 0 算會把放不下的放行，有上限就標紅、請人補板厚。"""
+    return Problem(code="depth_unknown", level="red",
+                   text=f"{BOARD_UNKNOWN}，無法確認是否符合上限 {cap.words()}。請到材料設計補這一組薄板的「板厚」")
+
+
 def _saved_depth_problems(material: ComparisonMaterial, cap: DepthCap) -> list[Problem]:
     fit = fixed_fit(SCHEME_MATERIAL, material, cap.value_m)
+    if fit.reason == "fixed_board_thickness_unknown":
+        return [_board_unknown(cap)]
     if fit.material_m is None:
         reason = ("這一區存的是固定阻抗，從阻抗值看不出加貼厚度" if isinstance(material, (ConstantImpedance, float))
                   else "看不出這一區現在的材料有多深")
@@ -425,7 +439,7 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
         if total > cap.value_m + EDGE_MERGE_TOL:
             return [Problem(code="depth_over", level="red",
                             text=f"貼上去總深 {total:g} 公尺（連背後之前選上去的那一塊），超過深度上限 {cap.words()}")]
-        return []
+        return [_board_unknown(cap)] if unmeasured_boards((*material.wall.layers, *material.layers)) else []
     if depth is None:
         if construction is not None:
             # 有選料紀錄或已比出跟原牆不同，直接量方案裡保存的實物。
@@ -437,7 +451,7 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
     if depth > cap.value_m + EDGE_MERGE_TOL:
         return [Problem(code="depth_over", level="red",
                         text=f"貼上去總深 {depth:g} 公尺，超過深度上限 {cap.words()}")]
-    return []
+    return [_board_unknown(cap)] if isinstance(material, MountedOnWall) and unmeasured_boards(material.layers) else []
 
 
 def _default_candidates(targets: DepthTargets) -> tuple[str, ...]:
@@ -496,6 +510,8 @@ def target_line(fit: TargetFit, cap: DepthCap, targets: DepthTargets, *, level_w
         text = f"{name}：不可用——總深 {fit.material_m:g} 公尺超過深度上限 {case}（個案上限擋住）"
     elif fit.reason == "fixed_not_comparable":
         text = f"{name}：不可用——直接取代牆面、看不出多深，有深度上限的區不能用（限制是硬的）"
+    elif fit.reason == "fixed_board_thickness_unknown":
+        text = f"{name}：不可用——{BOARD_UNKNOWN}，有深度上限的區不能用（限制是硬的；到材料設計補「板厚」）"
     elif is_fixed_target(fit.target):
         text = f"{name}：總深 {fit.material_m:g} 公尺，放得進深度上限 {case}"
     elif fit.blocker == "material":
