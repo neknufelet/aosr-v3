@@ -378,10 +378,11 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
     （:func:`aosr.gradient.surrogate_coverage.check_covers`，#1082 段 2-3c；准用清單 ``allowed`` 的固定材料候選一起核；
     只有產品設定檔家族、沒有候選時舊替身照舊放行）。家族只核這一場走得到的（固定面 ``fixed`` 以外每一片照展開過的
     ``allowed``，沒清單的片＝全部家族，#1082 段 2-7；網頁預覽與開跑同一支 ``reachable_families``）。
-    最後核這一次方案的原牆跟替身訓練時的同一份（:func:`aosr.gradient.surrogate_coverage.check_original_walls`，#1100）。"""
+    最後核這一次方案的原牆、固定在方案材料的片存的，跟替身訓練時的同一份（``check_original_walls``，#1100）。"""
     from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
     from aosr.gradient.surrogate_coverage import (
-        check_covers, check_original_walls, fixed_targets, reachable_families, scheme_original_walls,
+        check_covers, check_original_walls, fixed_targets, held_walls, original_walls_of, reachable_families,
+        scheme_saved_walls,
     )
     from aosr.gradient.surrogate_files import TRAINING_FILE
 
@@ -399,8 +400,8 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
     reachable = reachable_families(materials.settings, [name for name in names if name not in frozen], allowed, frozen.values())
     check_covers(surrogate.parent / TRAINING_FILE, materials, fixed_targets(allowed, materials.presets), reachable=reachable,
                  fixed_surfaces=frozen)
-    check_original_walls(surrogate.parent / TRAINING_FILE,
-                         scheme_original_walls(scheme, capabilities=capabilities, directivity=directivity))
+    saved = scheme_saved_walls(scheme, capabilities=capabilities, directivity=directivity)
+    check_original_walls(surrogate.parent / TRAINING_FILE, original_walls_of(saved), held_walls(saved, frozen))
 
 
 @dataclass(frozen=True)

@@ -45,16 +45,15 @@ def _sets(case: Scheme | None = None, sampling: SurrogateTrainingSettings = SAMP
     return TrainingSets(saved, SEARCH, sampling, air=air, ranges=ranges, frequencies_hz=axis)
 
 
-def _mounted_scheme() -> Scheme:
-    """x0 右區存成「貼在原牆上的構造」（像固定區放了一組材料），其餘不變。"""
+def _mounted_scheme(theta: tuple[float, float] = (0.05, 0.05)) -> Scheme:
+    """x0 右區存成「貼在原牆上的構造」（像固定區放了一組材料；``theta`` 是那一組的棉厚與空腔），其餘不變。"""
     base = scheme()
     sets = _sets(base)
     preset = SEARCH.family[0].template_preset
     designs = run.designs_for([preset if index == 2 else None for index in range(len(sets.keys))], SEARCH,
                               kept=sets.originals, mount=MOUNT_ON_WALL)
-    theta = np.asarray([0.05, 0.05])
     from aosr.gradient.endpoint import materials_from_surfaces
-    mounted = materials_from_surfaces(designs, theta, SEARCH)[sets.keys[2]]
+    mounted = materials_from_surfaces(designs, np.asarray(theta), SEARCH)[sets.keys[2]]
     assert isinstance(mounted, MountedOnWall)
     document = base.model_dump(mode="json")
     zones = document["scene"]["surface_zones_by_wall"]["x0"]
