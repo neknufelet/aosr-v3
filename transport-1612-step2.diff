@@ -1,0 +1,601 @@
+diff --git a/src/aosr/physics/fem_reduced_build.py b/src/aosr/physics/fem_reduced_build.py
+index 8a4919ca..ef6a0e20 100644
+--- a/src/aosr/physics/fem_reduced_build.py
++++ b/src/aosr/physics/fem_reduced_build.py
+@@ -1,4 +1,4 @@
+-"""替身建模：起點快照、殘差貪婪補點、實數 SVD、投影（#561）。
++"""替身建模：起點快照、殘差貪婪補點、實數基底、投影（#561）。
+ 
+ 照 #610 實驗那一版：起點是平均挑的幾組訓練材料 × 平均挑的幾個頻點；之後每輪用固定種子從還沒解過的
+ （材料、頻點）抽候選，以完整算子直接形成 ``b − A(Vq)`` 量替身殘差，取最大的一批完整解補進快照。
+@@ -9,7 +9,10 @@
+ 
+ 補訓練（#1082 段 2-8，:class:`ReducedModelBuilder`）：建完之後再交一批新的訓練材料，接著同一份快照、同一個抽樣器往下補點，
+ 候選只從新的那一批抽（舊的已經量到停止值內）；停止規則與預算照舊，完整解次數跟建模那一段合計算預算。
+-只用 :func:`build_reduced_model` 不補訓練時，選點、快照、建模帳與替身逐位照舊。
++只用 :func:`build_reduced_model` 不補訓練時，選點、快照、建模帳與替身跟補訓練之前一樣。
++
++基底與投影逐輪長大（#1612 第二步，:class:`aosr.physics.fem_reduced_subspace.GrowingSubspace`）：每輪只把新補的快照
++正交化、截斷後接到基底後面，投影只算新欄，不再每輪重做整份 SVD 與整份投影；跟整份重做只差捨入與截斷位置。
+ 
+ 完整解裝置（#1591）：預設 ``device="cpu"`` 走 pydiso 雙精度，逐位照舊；``"gpu"`` 走 :class:`aosr.physics.fem_full_gpu.GPUFullSolver`
+ （cuDSS 單精度分解＋中央處理器雙精度殘差修正到同一個完整解殘差上限，不收斂就報錯、不退回中央處理器），只能單工人。
+@@ -33,9 +36,9 @@ from aosr.physics.fem_full_batch import FullSolveBatch, checked_device_workers,
+ from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
+ from aosr.physics.fem_reduced import (
+     BuildLedger, FullOperators, FullSolver, GreedyRound, ImpedanceRows, ReducedMatrices, ReducedModel,
+-    checked_axis, elapsed_since, even_indices, fixed_fields, impedance_rows, input_hash, project,
+-    snapshot_basis, system_coefficients, walls_at,
++    checked_axis, elapsed_since, even_indices, fixed_fields, impedance_rows, input_hash, system_coefficients, walls_at,
+ )
++from aosr.physics.fem_reduced_subspace import GrowingSubspace
+ 
+ Point2 = tuple[int, int]
+ STOP_CANDIDATES_EXHAUSTED: Final = "候選用完"
+@@ -80,7 +83,10 @@ class _Build:
+     workers: int
+     dense_threads: int | None = None
+     done: int = 0
+-    snapshots: list[NDArray[np.complex128]] = field(default_factory=list)
++    # 還沒併進基底的新快照；併進去就丟掉，只留個數（#1612：基底逐輪長大，不用留全部快照重做 SVD）。
++    fresh: list[NDArray[np.complex128]] = field(default_factory=list)
++    snapshots: int = 0
++    subspace: GrowingSubspace | None = None
+     seen: set[Point2] = field(default_factory=set)
+     rounds: list[GreedyRound] = field(default_factory=list)
+     seconds: dict[str, float] = field(default_factory=lambda: dict.fromkeys(
+@@ -101,21 +107,26 @@ class _Build:
+         for material, index in chosen:
+             solutions = (self.solver.solve(self.axis[index], walls_at(self.training[material], index))
+                          if parallel is None else next(parallel))
+-            self.snapshots.extend(solutions)
++            self.fresh.extend(solutions)
++            self.snapshots += len(solutions)
+             self.seen.add((material, index))
+         if self.rounds:
+             self.rounds[-1] = dataclasses.replace(self.rounds[-1], solved=len(chosen))
+         self.seconds["snapshot"] += elapsed_since(start)
+ 
+     def reduce(self) -> tuple[NDArray[np.float64], ReducedMatrices]:
++        """把新補的快照併進基底（:class:`GrowingSubspace`）：正交化與小 SVD 記在 ``svd``、新欄的投影記在 ``projection``。"""
++        if self.subspace is None:
++            self.subspace = GrowingSubspace(self.operators, self.settings.svd_relative_cutoff)
+         with dense_blas_threads(self.dense_threads):
+             start = time.perf_counter()
+-            basis = snapshot_basis(self.snapshots, self.settings.svd_relative_cutoff)
++            directions = self.subspace.directions(self.fresh)
++            self.fresh.clear()
+             self.seconds["svd"] += elapsed_since(start)
+             start = time.perf_counter()
+-            matrices = project(self.operators, basis)
++            self.subspace.extend(directions)
+             self.seconds["projection"] += elapsed_since(start)
+-        return basis, matrices
++        return self.subspace.basis, self.subspace.matrices
+ 
+     def residual(self, basis: NDArray[np.float64], matrices: ReducedMatrices, point: Point2) -> float:
+         """完整算子乘替身重建的場，逐支喇叭取相對殘差的最大值；不組裝完整系統矩陣。"""
+@@ -158,7 +169,7 @@ class _Build:
+         selected = [point for _, point in scored[:self.settings.batch]]
+         values = [value for value, _ in scored]
+         self.rounds.append(GreedyRound(
+-            round=len(self.rounds), snapshots=len(self.snapshots), rank=basis.shape[1],
++            round=len(self.rounds), snapshots=self.snapshots, rank=basis.shape[1],
+             candidates=len(scored), max_residual=values[0], median_residual=float(np.median(values)),
+             proposed=len(selected), solved=0))
+         return values[0], selected
+@@ -195,7 +206,7 @@ class ReducedModelBuilder:
+         if self.progress is not None:
+             self.progress(BuildProgress(
+                 full_solves=build.solves, max_full_solves=self.settings.max_full_solves,
+-                snapshots=len(build.snapshots), rank=basis.shape[1], stop_residual=self.settings.stop_residual,
++                snapshots=build.snapshots, rank=basis.shape[1], stop_residual=self.settings.stop_residual,
+                 latest=None if outcome is None else build.rounds[-1], seconds=dict(build.seconds),
+                 elapsed_s=elapsed_since(self.started)))
+ 
+@@ -288,7 +299,7 @@ class ReducedModelBuilder:
+         self._build, self._basis, self._matrices, self.stop_reason = build, basis, matrices, stop
+         operators, settings = self.operators, self.settings
+         ledger = BuildLedger(
+-            full_solves=build.solves, snapshots=len(build.snapshots), rank=basis.shape[1],
++            full_solves=build.solves, snapshots=build.snapshots, rank=basis.shape[1],
+             rounds=tuple(build.rounds), stop_reason=stop,
+             seconds={**build.seconds, "total": elapsed_since(self.started)}, settings=settings)
+         fixed_layers, fixed_impedances = fixed_fields(operators, self.axis)
+diff --git a/src/aosr/physics/fem_reduced_subspace.py b/src/aosr/physics/fem_reduced_subspace.py
+new file mode 100644
+index 00000000..ed417ad0
+--- /dev/null
++++ b/src/aosr/physics/fem_reduced_subspace.py
+@@ -0,0 +1,148 @@
++"""替身建模的基底與投影改成逐輪長大（#1612 第二步）：每輪只處理新補進來的快照，不重做整份 SVD 與整份投影。
++
++原本每輪把到目前為止的全部快照（[Re, Im] 兩欄）重做一次 SVD，再把整份基底重新投影 ``Vᵀ K V``、``Vᵀ M V``、
++``Vᵀ B V``；秩長到兩千多時這兩段佔了整支建模的一半（#1591 109 房顯卡那一跑：SVD 648 s、投影 415 s，量的）。
++
++替身只看基底張出來的子空間，不看是哪一組基底（Galerkin 投影：換一組張出同一個子空間的正交基底，小系統的解換算回
++座位的聲壓在不計捨入時完全一樣）。所以這裡讓子空間逐輪長大：
++
++1. 新快照的 [Re, Im] 兩欄先減掉在舊基底上的分量，做兩次（古典 Gram–Schmidt 兩遍，正交性回到機器精度）。
++2. 剩下的部分做一次小 SVD（欄數只有這一輪的快照），奇異值不大於 ``s₀ × svd_relative_cutoff`` 的方向丟掉
++   （``s₀`` 是到目前為止每一批快照最大奇異值的最大者；原本是全部快照合起來的最大奇異值）。前幾批截斷時的 ``s₀``
++   可能比最後全部合起來的小，所以留下的方向只會多不會少：秩可能變大、精度不會變差（快照重建誤差照樣在 ``s₀ × cutoff`` 內）。
++3. 留下的方向再對舊基底與彼此正交化兩次（小奇異值把正交誤差放大，要再洗一次），接到基底後面。留下的方向正交誤差
++   約為機器精度除以截斷值（設定 1e-12 時約 1e-4），洗完長度接近 1；截斷值設到機器精度附近時，新舊兩種做法都會留下捨入雜訊。
++4. 投影只算新欄：``Vᵀ K U``、``Uᵀ K U``（K、M、B 都對稱，左下角取轉置），面片 B 照原本只在它的支撐上算。
++
++跟原本的差別只在捨入與截斷的位置，替身准不准照舊由留出材料對完整解、同一把尺判；選點可能因末位差而不同。
++"""
++from __future__ import annotations
++
++from collections.abc import Sequence
++from dataclasses import dataclass
++
++import numpy as np
++from numpy.typing import NDArray
++from scipy.linalg import qr, svd
++from scipy.sparse import csr_matrix
++
++from aosr.physics.fem_reduced import FullOperators, ReducedMatrices
++
++# 正交化做幾遍：兩遍就回到機器精度（Giraud et al. 2005「twice is enough」）；這是演算法的固定步數，不是精度門檻。
++ORTHOGONALIZATION_PASSES = 2
++
++
++@dataclass(frozen=True)
++class _Support:
++    """一個面片（或斜牆）邊界質量的支撐：用到的自由度與只留那幾列、那幾行的小矩陣。"""
++
++    indices: NDArray[np.int64]
++    local: csr_matrix[np.float64]
++
++
++def _support(matrix: csr_matrix[np.float64]) -> _Support | None:
++    if not matrix.nnz:
++        return None
++    indices = np.union1d(*matrix.nonzero()).astype(np.int64)
++    return _Support(indices=indices, local=csr_matrix(matrix[indices][:, indices]))
++
++
++def _columns(snapshots: Sequence[NDArray[np.complex128]]) -> NDArray[np.float64]:
++    """每個複數快照拆 [Re, Im] 兩欄（同 :func:`aosr.physics.fem_reduced.snapshot_basis`）。"""
++    stacked = np.asarray(snapshots).T
++    columns = np.empty((stacked.shape[0], 2 * stacked.shape[1]), dtype=np.float64, order="F")
++    columns[:, 0::2] = stacked.real
++    columns[:, 1::2] = stacked.imag
++    return columns
++
++
++def _grown(old: NDArray[np.float64], cross: NDArray[np.float64], corner: NDArray[np.float64]) -> NDArray[np.float64]:
++    """對稱矩陣接上新欄：``[[old, cross], [crossᵀ, corner]]``。"""
++    r, k = cross.shape
++    out = np.empty((r + k, r + k), dtype=np.float64)
++    out[:r, :r] = old
++    out[:r, r:] = cross
++    out[r:, :r] = cross.T
++    out[r:, r:] = corner
++    return out
++
++
++class GrowingSubspace:
++    """逐輪長大的正交基底與它的投影小矩陣；:meth:`add` 一次收一輪新補的快照。"""
++
++    def __init__(self, operators: FullOperators, cutoff: float) -> None:
++        self.operators = operators
++        self.cutoff = cutoff
++        size = operators.stiffness.shape[0]
++        self.basis: NDArray[np.float64] = np.empty((size, 0), dtype=np.float64, order="F")
++        self.top = 0.0
++        self._boundary = [_support(matrix) for matrix in operators.boundary]
++        self._fixed = [_support(matrix) for matrix in operators.fixed_boundary]
++        self._loads = np.asarray(list(operators.sources.values()), dtype=np.complex128)
++        self._rows = np.asarray(list(operators.receivers.values()), dtype=np.float64)
++        patches, fixed = len(self._boundary), len(self._fixed)
++        self.matrices = ReducedMatrices(
++            stiffness=np.zeros((0, 0)), mass=np.zeros((0, 0)), boundary=np.zeros((patches, 0, 0)),
++            sources=np.zeros((len(self._loads), 0), dtype=np.complex128), receivers=np.zeros((len(self._rows), 0)),
++            fixed_boundary=np.zeros((fixed, 0, 0)) if fixed else None)
++
++    @property
++    def rank(self) -> int:
++        return int(self.basis.shape[1])
++
++    def _orthogonal_to_basis(self, block: NDArray[np.float64]) -> NDArray[np.float64]:
++        for _ in range(ORTHOGONALIZATION_PASSES):
++            if self.rank:
++                block = block - self.basis @ (self.basis.T @ block)
++        return block
++
++    def _new_directions(self, columns: NDArray[np.float64]) -> NDArray[np.float64]:
++        """新快照欄裡不在舊基底上、奇異值大於 ``s₀ × cutoff`` 的方向，正交、單位長。"""
++        self.top = max(self.top, float(svd(columns, compute_uv=False, check_finite=True, lapack_driver="gesdd")[0]))
++        rest = self._orthogonal_to_basis(columns)
++        left, singular, _ = svd(rest, full_matrices=False, check_finite=True, lapack_driver="gesdd")
++        kept = left[:, singular > self.top * self.cutoff]
++        for _ in range(ORTHOGONALIZATION_PASSES):  # 小奇異值會放大正交誤差：對舊基底與彼此再洗
++            if not kept.shape[1]:
++                break
++            orthonormal, _ = qr(self._orthogonal_to_basis(kept), mode="economic", check_finite=True)
++            kept = np.asarray(orthonormal, dtype=np.float64)
++        return np.asarray(kept, dtype=np.float64)
++
++    def directions(self, snapshots: Sequence[NDArray[np.complex128]]) -> NDArray[np.float64]:
++        """一輪新快照要加進基底的方向（還沒加）；可能是 0 欄：新快照全在舊子空間裡。"""
++        if not snapshots:
++            return np.empty((self.basis.shape[0], 0), dtype=np.float64)
++        return self._new_directions(_columns(snapshots))
++
++    def extend(self, fresh: NDArray[np.float64]) -> None:
++        """把 :meth:`directions` 給的方向接到基底後面，投影只算新欄。"""
++        if not fresh.shape[1]:
++            return
++        old, operators = self.basis, self.operators
++        matrices = self.matrices
++
++        def grow(previous: NDArray[np.float64], matrix: csr_matrix[np.float64]) -> NDArray[np.float64]:
++            product = np.asarray(matrix @ fresh, dtype=np.float64)
++            return _grown(previous, old.T @ product, fresh.T @ product)
++
++        def grow_local(previous: NDArray[np.float64], support: _Support | None) -> NDArray[np.float64]:
++            if support is None:
++                size = previous.shape[0] + fresh.shape[1]
++                return np.zeros((size, size), dtype=np.float64)
++            product = np.asarray(support.local @ fresh[support.indices], dtype=np.float64)
++            return _grown(previous, old[support.indices].T @ product, fresh[support.indices].T @ product)
++
++        fixed = matrices.fixed_boundary
++        self.matrices = ReducedMatrices(
++            stiffness=grow(matrices.stiffness, operators.stiffness),
++            mass=grow(matrices.mass, operators.mass),
++            boundary=np.asarray([grow_local(previous, support)
++                                 for previous, support in zip(matrices.boundary, self._boundary, strict=True)],
++                                dtype=np.float64).reshape((len(self._boundary), *(2 * (old.shape[1] + fresh.shape[1],)))),
++            sources=np.concatenate((matrices.sources, self._loads @ fresh), axis=1),
++            receivers=np.concatenate((matrices.receivers, self._rows @ fresh), axis=1),
++            fixed_boundary=None if fixed is None else np.asarray(
++                [grow_local(previous, support) for previous, support in zip(fixed, self._fixed, strict=True)],
++                dtype=np.float64).reshape((len(self._fixed), *(2 * (old.shape[1] + fresh.shape[1],)))))
++        self.basis = np.asfortranarray(np.concatenate((old, fresh), axis=1))
+diff --git a/tests/engine/_parallel_full_solves_probe.py b/tests/engine/_parallel_full_solves_probe.py
+index a740c6cf..db809a98 100644
+--- a/tests/engine/_parallel_full_solves_probe.py
++++ b/tests/engine/_parallel_full_solves_probe.py
+@@ -23,8 +23,9 @@ from aosr.config.physics_constants import load_physics_constants
+ from aosr.config.porous_model_ranges import load_porous_model_ranges
+ from aosr.geometry.shoebox import Point, Room, Wall
+ from aosr.physics import fem_reduced_build as builder
+-from aosr.physics.fem_reduced import FullOperators, FullSolver, ReducedModel, export_room_operators, snapshot_basis
++from aosr.physics.fem_reduced import FullOperators, FullSolver, ReducedModel, export_room_operators
+ from aosr.physics.fem_full_batch import FullSolveBatch
++from aosr.physics.fem_reduced_subspace import GrowingSubspace
+ from aosr.physics.fem_reduced_check import validate_reduced
+ from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, save_validation_receipt
+ from aosr.physics.fem_reduced_store import manifest_path, save_reduced
+@@ -72,13 +73,13 @@ def _normal_time(model: ReducedModel) -> ReducedModel:
+ def build(directory: Path) -> None:
+     operators = _operators()
+     snapshots: list[NDArray[np.complex128]] = []
+-    original = snapshot_basis
++    original = GrowingSubspace.directions
+ 
+-    def capture(rows: list[NDArray[np.complex128]], cutoff: float) -> NDArray[np.float64]:
+-        snapshots.append(np.asarray(rows).copy())
+-        return original(rows, cutoff)
++    def capture(subspace: GrowingSubspace, rows: list[NDArray[np.complex128]]) -> NDArray[np.float64]:
++        snapshots.append(np.asarray(rows).copy())  # 每輪新補的快照（#1612 起基底逐輪長大，只收新的）
++        return original(subspace, rows)
+ 
+-    with patch.object(builder, "snapshot_basis", capture):
++    with patch.object(GrowingSubspace, "directions", capture):
+         single = _timed("build workers=1", lambda: _model(operators))
+         split = len(snapshots)
+         parallel = _timed("build workers=2", lambda: _model(operators, 2))
+diff --git a/tests/engine/_rom_build_control.py b/tests/engine/_rom_build_control.py
+index a147a5f2..ffeedd50 100644
+--- a/tests/engine/_rom_build_control.py
++++ b/tests/engine/_rom_build_control.py
+@@ -1,32 +1,37 @@
+-"""#1031 起點控制答案：由 2b1b78f6 實量，數值與實解點不隨產品重錄。"""
++"""#1031 起點控制答案：原本由 2b1b78f6 實量；數值與實解點不隨產品重錄。
++
++#1612 第二步（基底與投影逐輪長大）刻意換了基底的截斷位置，在 commit 那一格的主線加上第二步（就是改這一檔的那顆提交）單緒重量一次：
++三題每輪實解點、完整解次數、停因都跟 2b1b78f6 逐點相同（重量時比過）；只有 whole 第二輪的秩 295→310 與殘差變了
++（每批各自截斷，留下的方向比整份重做多一些，殘差 4.49e-5→3.88e-5）。
++"""
+ 
+ CONTROL_JSON = r'''
+ {
+-  "commit": "2b1b78f6384fc34a4a29b941678f5afdc8d319ef",
+-  "environment": "CPU; OpenBLAS/MKL/OMP threads=1; measured 2026-11-07",
++  "commit": "ef45521ac2dcedf4000284476fe07231f2cb19c4 plus the #1612 step-2 change in this file's own commit",
++  "environment": "CPU; OpenBLAS/MKL/OMP threads=1; measured 2026-12-03 with #1612 step 2 growing basis",
+   "cases": {
+     "whole": {
+       "full_solves": 96,
+       "snapshots": 192,
+-      "rank": 295,
++      "rank": 310,
+       "rounds": [
+         {
+           "round": 0,
+           "snapshots": 128,
+           "rank": 182,
+           "candidates": 96,
+-          "max_residual": 0.002234995662139261,
+-          "median_residual": 2.990395525015749e-06,
++          "max_residual": 0.002234994674704384,
++          "median_residual": 2.9903988214099555e-06,
+           "proposed": 32,
+           "solved": 32
+         },
+         {
+           "round": 1,
+           "snapshots": 192,
+-          "rank": 295,
++          "rank": 310,
+           "candidates": 96,
+-          "max_residual": 4.494879510969923e-05,
+-          "median_residual": 4.5468947263987573e-08,
++          "max_residual": 3.8773519727959294e-05,
++          "median_residual": 3.003988145487558e-08,
+           "proposed": 32,
+           "solved": 0
+         }
+@@ -572,8 +577,8 @@ CONTROL_JSON = r'''
+           "snapshots": 4,
+           "rank": 8,
+           "candidates": 28,
+-          "max_residual": 0.05629901828377941,
+-          "median_residual": 0.02724918084533004,
++          "max_residual": 0.05629901828377914,
++          "median_residual": 0.027249180845329582,
+           "proposed": 28,
+           "solved": 8
+         },
+@@ -582,8 +587,8 @@ CONTROL_JSON = r'''
+           "snapshots": 12,
+           "rank": 24,
+           "candidates": 20,
+-          "max_residual": 0.002490873785118478,
+-          "median_residual": 0.0014908511441824655,
++          "max_residual": 0.002490873785118113,
++          "median_residual": 0.0014908511441829846,
+           "proposed": 20,
+           "solved": 0
+         }
+diff --git a/tests/engine/test_dense_threads.py b/tests/engine/test_dense_threads.py
+index 421b0c6f..1612221b 100644
+--- a/tests/engine/test_dense_threads.py
++++ b/tests/engine/test_dense_threads.py
+@@ -15,7 +15,8 @@ from numpy.typing import NDArray
+ from aosr.physics import fem_reduced_build as builder, fem_reduced_check as check
+ from aosr.physics import dense_threads as dense
+ from aosr.physics.fem_full_batch import FullSolveBatch, FullSolveJob
+-from aosr.physics.fem_reduced import FullOperators, FullSolver, ReducedMatrices, evaluate_reduced, project, snapshot_basis
++from aosr.physics.fem_reduced import FullOperators, FullSolver, ReducedMatrices, evaluate_reduced
++from aosr.physics.fem_reduced_subspace import GrowingSubspace
+ from aosr.physics.fem_reduced_boundary import BoundaryImpedances
+ from tests.engine._parallel_full_solves_probe import AXIS, SETTINGS, WALLS, _operators
+ 
+@@ -117,17 +118,17 @@ def test_build_dense_sections_and_snapshot_boundary(
+     pools = importlib.import_module("threadpoolctl")
+     monkeypatch.setattr(dense, "default_dense_threads", lambda: 2)
+     observed: dict[str, list[list[int]]] = {name: [] for name in ("svd", "project", "greedy", "snapshot")}
+-    original_svd, original_project = snapshot_basis, project
++    original_svd, original_project = GrowingSubspace.directions, GrowingSubspace.extend
+     original_residual, original_solve = builder._Build.residual, FullSolver.solve
+     original_map = FullSolveBatch.map
+ 
+-    def svd(snapshots: Sequence[NDArray[np.complex128]], cutoff: float) -> NDArray[np.float64]:
++    def svd(subspace: GrowingSubspace, snapshots: Sequence[NDArray[np.complex128]]) -> NDArray[np.float64]:
+         observed["svd"].append(_blas_threads())
+-        return original_svd(snapshots, cutoff)
++        return original_svd(subspace, snapshots)
+ 
+-    def projected(ops: FullOperators, basis: NDArray[np.float64]) -> ReducedMatrices:
++    def projected(subspace: GrowingSubspace, fresh: NDArray[np.float64]) -> None:
+         observed["project"].append(_blas_threads())
+-        return original_project(ops, basis)
++        original_project(subspace, fresh)
+ 
+     def residual(build: builder._Build, basis: NDArray[np.float64], matrices: ReducedMatrices,
+                  point: builder.Point2) -> float:
+@@ -144,8 +145,8 @@ def test_build_dense_sections_and_snapshot_boundary(
+             observed["snapshot"].append(_blas_threads())
+             yield solution
+ 
+-    monkeypatch.setattr(builder, "snapshot_basis", svd)
+-    monkeypatch.setattr(builder, "project", projected)
++    monkeypatch.setattr(GrowingSubspace, "directions", svd)
++    monkeypatch.setattr(GrowingSubspace, "extend", projected)
+     monkeypatch.setattr(builder._Build, "residual", residual)
+     monkeypatch.setattr(FullSolver, "solve", solve)
+     monkeypatch.setattr(FullSolveBatch, "map", mapped)
+diff --git a/tests/engine/test_fem_reduced_build_fast.py b/tests/engine/test_fem_reduced_build_fast.py
+index d24d3d9d..d4bc8e8b 100644
+--- a/tests/engine/test_fem_reduced_build_fast.py
++++ b/tests/engine/test_fem_reduced_build_fast.py
+@@ -1,4 +1,4 @@
+-"""#1031 三處浪費的控制組與防退化考卷；控制值在起點 2b1b78f6 單緒實量。
++"""#1031 三處浪費的控制組與防退化考卷；控制值在起點 2b1b78f6 單緒實量，#1612 第二步（基底逐輪長大）重量一次。
+ 
+ 選點逐點釘住（包含解次預算截斷），數值差以雙精度捨入尺度比較；不改既有精度契約。
+ """
+@@ -142,7 +142,10 @@ def _legacy_project(operators: FullOperators, basis: NDArray[np.float64]) -> Red
+ def test_projection_matches_full_support_control(
+     built: tuple[str, Case, ReducedModel, NDArray[np.float64], list[list[Point2]]],
+ ) -> None:
+-    """抓面片漏行、漏列、排序或轉置錯誤：所有矩陣對起點全域投影只容許捨入差。"""
++    """抓面片漏行、漏列、排序或轉置錯誤：逐輪長大的投影對最後基底的全域投影只容許捨入差。
++
++    #1612 第二步起投影分塊累積（``Vᵀ K U`` 與 ``Uᵀ K U``），矩陣乘法分塊不同只差捨入，所以不再逐位比。
++    """
+     _, (operators, _, _, _), model, basis, _ = built
+     reference = _legacy_project(operators, basis)
+     for field in dataclasses.fields(reference):
+@@ -150,10 +153,9 @@ def test_projection_matches_full_support_control(
+         actual = getattr(model.matrices, field.name)
+         if expected is None:  # 長方體沒有斜牆（固定圖層）
+             assert actual is None, field.name
+-        elif field.name == "boundary":
+-            assert np.max(np.abs(actual - expected)) <= ROUNDING * np.max(np.abs(expected))
+         else:
+-            assert actual.tobytes() == expected.tobytes()
++            assert actual.shape == expected.shape, field.name
++            assert np.max(np.abs(actual - expected)) <= ROUNDING * np.max(np.abs(expected)), field.name
+ 
+ 
+ def test_boundary_projection_does_not_multiply_full_basis(monkeypatch: pytest.MonkeyPatch) -> None:
+diff --git a/tests/engine/test_fem_reduced_subspace.py b/tests/engine/test_fem_reduced_subspace.py
+new file mode 100644
+index 00000000..567d2b4c
+--- /dev/null
++++ b/tests/engine/test_fem_reduced_subspace.py
+@@ -0,0 +1,147 @@
++"""#1612 第二步：逐輪長大的基底與投影，跟整份重做 SVD、整份投影只差捨入。
++
++用非長方形房間（有斜牆固定圖層、牆面分區）的真完整解當快照，分三批長大；對照組是同一份快照一次 SVD、一次投影。
++"""
++from __future__ import annotations
++
++import dataclasses
++
++import numpy as np
++import pytest
++from numpy.typing import NDArray
++from scipy.sparse import csr_matrix
++
++from aosr.physics import fem_reduced as reduced
++from aosr.physics.fem_reduced_subspace import GrowingSubspace
++from tests.engine import test_fem_reduced_plan as plan
++from tests.engine import test_fem_reduced_zones as zones
++
++ROUNDING = 64 * np.finfo(np.float64).eps
++# 兩種基底張同一個子空間時，小系統解換算回座位只差捨入經小系統條件數放大；#1612 分區那一題實量 2.3e-12，
++# 1e-9 比留出驗證的分貝尺小好幾個數量級，只用來抓「張的不是同一個子空間」。
++SAME_SPAN_RELATIVE = 1e-9
++CUTOFF = 1e-12
++
++
++@pytest.fixture(scope="module")
++def operators() -> reduced.FullOperators:
++    return plan._operators()
++
++
++@pytest.fixture(scope="module")
++def snapshots(operators: reduced.FullOperators) -> list[NDArray[np.complex128]]:
++    solver = reduced.FullSolver(operators, max_relative_residual=plan.SETTINGS.full_solve_max_relative_residual)
++    rows = reduced.impedance_rows(plan._materials(1, 8), plan.AXIS, patch_keys=operators.patch_keys)
++    return [solution for row in rows for index, frequency in enumerate(plan.AXIS)
++            for solution in solver.solve(frequency, reduced.walls_at(row, index))]
++
++
++def _grown(operators: reduced.FullOperators, blocks: list[list[NDArray[np.complex128]]]) -> GrowingSubspace:
++    subspace = GrowingSubspace(operators, CUTOFF)
++    for block in blocks:
++        subspace.extend(subspace.directions(block))
++    return subspace
++
++
++def _pressures(operators: reduced.FullOperators, matrices: reduced.ReducedMatrices) -> NDArray[np.complex128]:
++    rows = reduced.impedance_rows(plan._materials(99, 2), plan.AXIS, patch_keys=operators.patch_keys)
++    out = []
++    for row in rows:
++        for index, frequency in enumerate(plan.AXIS):
++            k_squared, coefficients = reduced.system_coefficients(
++                frequency, reduced.walls_at(row, index), density_kg_m3=operators.density_kg_m3,
++                sound_speed_m_s=operators.sound_speed_m_s, patch_keys=operators.patch_keys)
++            out.append(reduced.evaluate_reduced(matrices, k_squared, coefficients, operators.fixed_coefficients(frequency)))
++    return np.asarray(out)
++
++
++def test_grown_subspace_matches_full_rebuild(
++    operators: reduced.FullOperators, snapshots: list[NDArray[np.complex128]], monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """抓漏掉舊基底分量、左下角轉置錯、面片支撐錯、斜牆漏接：替身聲壓對整份重做只差捨入，面片不乘整個自由度。"""
++    assert operators.fixed_boundary, "這題要有斜牆固定圖層"
++    full_matrices = (*operators.boundary, *operators.fixed_boundary)
++    original = csr_matrix.__matmul__
++
++    def multiply(matrix: csr_matrix[np.float64], values: NDArray[np.float64]) -> NDArray[np.float64]:
++        assert not any(matrix is item for item in full_matrices), "面片不應用整個自由度乘新欄"
++        return np.asarray(original(matrix, values), dtype=np.float64)
++
++    with monkeypatch.context() as patch:
++        patch.setattr(csr_matrix, "__matmul__", multiply)
++        grown = _grown(operators, [snapshots[:12], snapshots[12:24], snapshots[24:]])
++    basis = grown.basis
++    assert grown.rank == basis.shape[1] > 0
++    assert np.max(np.abs(basis.T @ basis - np.eye(grown.rank))) <= ROUNDING * grown.rank
++
++    reference = reduced.project(operators, basis)
++    for field in dataclasses.fields(reference):
++        expected, actual = getattr(reference, field.name), getattr(grown.matrices, field.name)
++        assert expected is not None and actual is not None, field.name
++        assert actual.shape == expected.shape, field.name
++        assert np.max(np.abs(actual - expected)) <= ROUNDING * np.max(np.abs(expected)), field.name
++
++    rebuilt = reduced.snapshot_basis(snapshots, CUTOFF)
++    expected_pressure = _pressures(operators, reduced.project(operators, rebuilt))
++    actual_pressure = _pressures(operators, grown.matrices)
++    assert np.max(np.abs(actual_pressure - expected_pressure)) <= SAME_SPAN_RELATIVE * np.max(np.abs(expected_pressure))
++
++
++def test_block_inside_span_adds_nothing(operators: reduced.FullOperators, snapshots: list[NDArray[np.complex128]]) -> None:
++    """抓舊子空間裡的方向被重複接上：已在基底裡的快照與它們的組合不加欄，空批也不加。"""
++    grown = _grown(operators, [snapshots[:12]])
++    rank, matrices = grown.rank, grown.matrices
++    mixed = [snapshots[0] + 2j * snapshots[3], 0.5 * snapshots[7] - snapshots[11]]
++    for block in ([], snapshots[:12], mixed):
++        fresh = grown.directions(block)
++        assert fresh.shape == (grown.basis.shape[0], 0)
++        grown.extend(fresh)
++    assert grown.rank == rank
++    assert grown.matrices is matrices
++
++
++def test_cutoff_uses_largest_block_singular_value(operators: reduced.FullOperators) -> None:
++    """抓截斷基準被後來的小批重設：小於歷來最大奇異值 × 截斷值的新方向丟掉，大於的留下。"""
++    size = operators.stiffness.shape[0]
++    rng = np.random.default_rng(1612)
++    first = [rng.normal(size=size) + 1j * rng.normal(size=size) for _ in range(3)]
++    grown = _grown(operators, [first])
++    top = grown.top
++    assert top > 0 and grown.rank == 6
++
++    def tiny(scale: float) -> list[NDArray[np.complex128]]:
++        direction = rng.normal(size=size)
++        direction -= grown.basis @ (grown.basis.T @ direction)
++        direction /= np.linalg.norm(direction)
++        return [np.asarray(scale * top * direction, dtype=np.complex128)]
++
++    assert grown.directions(tiny(CUTOFF / 10)).shape[1] == 0
++    assert grown.top == top
++    kept = grown.directions(tiny(CUTOFF * 10))
++    assert kept.shape[1] == 1
++    grown.extend(kept)
++    assert grown.rank == 7
++
++
++def test_rectangle_with_empty_patch_matches_full_projection() -> None:
++    """抓長方體（沒有斜牆）與空面片那兩條岔路：空面片投影全零、斜牆格維持 None，其餘對整份投影只差捨入。"""
++    operators = zones._zoned_operators()
++    size = operators.stiffness.shape[0]
++    boundary = dict(operators.p2.boundary_mass)
++    boundary[next(iter(boundary))] = csr_matrix((size, size), dtype=np.float64)
++    operators = dataclasses.replace(operators, p2=dataclasses.replace(operators.p2, boundary_mass=boundary))
++    assert not operators.fixed_boundary
++    assert any(not matrix.nnz for matrix in operators.boundary)
++    rng = np.random.default_rng(1612)
++    blocks = [[rng.normal(size=size) + 1j * rng.normal(size=size) for _ in range(count)] for count in (3, 2, 4)]
++    grown = _grown(operators, blocks)
++    assert grown.rank == 18
++    reference = reduced.project(operators, grown.basis)
++    assert grown.matrices.fixed_boundary is None and reference.fixed_boundary is None
++    for field in ("stiffness", "mass", "boundary", "sources", "receivers"):
++        expected, actual = getattr(reference, field), getattr(grown.matrices, field)
++        assert actual.shape == expected.shape, field
++        assert np.max(np.abs(actual - expected)) <= ROUNDING * np.max(np.abs(expected)), field
++    empty = [index for index, matrix in enumerate(operators.boundary) if not matrix.nnz]
++    assert not np.any(grown.matrices.boundary[empty])
++
