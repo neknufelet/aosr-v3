@@ -257,19 +257,28 @@ def read_design(data_dir: Path, scheme_id: str) -> DesignSettings | None:
     return settings
 
 
+def design_files(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, stamp: bool = True) -> list[tuple[Path, str]]:
+    """要寫的檔與內容，照寫的先後：設計設定，再來（``stamp``）照這一刻的方案記的分區位置（:func:`places_relative`）。
+    對不上方案就丟 ValueError、一份都不給。跟方案一起存（``scheme_store``）與單獨存（:func:`write_design`）共用這一份。"""
+    problems = mismatches(settings, scheme)
+    if problems:
+        raise ValueError("；".join(problems))
+    files = [(data_dir / design_relative(settings.scheme_id), settings.model_dump_json())]
+    if stamp:
+        files.append((data_dir / places_relative(settings.scheme_id), json.dumps(zone_places(scheme), ensure_ascii=False, sort_keys=True)))
+    return files
+
+
 def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, stamp: bool = True) -> None:
     """先核對方案再整份換上；對不上就丟 ValueError、不寫。
 
     設計設定寫好之後才照這一刻的方案寫分區位置（:func:`places_relative`）。``stamp=False`` 位置那一份原樣不動（沒有就照樣沒有）：
     只改設計設定別的欄、沒重看每一區做法的呼叫端用，免得把舊做法蓋章成新切法的。位置那一步失敗只會讓兩份對不上、開跑被擋，不會放行。"""
-    problems = mismatches(settings, scheme)
-    if problems:
-        raise ValueError("；".join(problems))
-    _replace(data_dir / design_relative(settings.scheme_id), settings.model_dump_json())
-    if stamp:
-        target = data_dir / places_relative(settings.scheme_id)
+    design, *places = design_files(data_dir, settings, scheme, stamp=stamp)
+    _replace(*design)
+    for target, text in places:
         target.parent.mkdir(parents=True, exist_ok=True)
-        _replace(target, json.dumps(zone_places(scheme), ensure_ascii=False, sort_keys=True))
+        _replace(target, text)
 
 
 def _replace(path: Path, text: str) -> None:
@@ -285,6 +294,12 @@ def _replace(path: Path, text: str) -> None:
 
 def _error(message: str, code: int) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=code)
+
+
+def design_saved(data_dir: Path, name: str, settings: DesignSettings, scheme: Scheme) -> dict[str, object]:
+    """存好之後回給網頁的那幾格（單獨存回整份，跟著方案一起存時放在 ``zone_design`` 那一格）：版本是剛寫好那一份的。"""
+    return {"scheme_id": name, "message": "設計設定已儲存", "modes": effective_modes(settings, scheme),
+            "version": file_version(data_dir / design_relative(name))}
 
 
 def _same_design(stored: DesignSettings | None, sent: DesignSettings, scheme: Scheme) -> bool:
@@ -305,6 +320,29 @@ def _frozen_change(data_dir: Path, name: str, sent: DesignSettings, scheme: Sche
     except (ValueError, OSError):
         return False
     return not _same_design(stored, sent, scheme)
+
+
+def design_refusal(data_dir: Path, name: str, settings: DesignSettings, wanted: str | None, scheme: Scheme,
+                   busy: Callable[[], str | None]) -> JSONResponse | None:
+    """存做法之前的每一道核對，照先後：代號跟網址、原方案指到自己、版本（``wanted``＝打開時那一版，None 不核）、凍結、
+    對不上方案的牆或區。被拒回那一份回應（字句與碼單獨存、跟著方案一起存兩條路一樣），都過了回 None。
+    ``busy`` 是 app.py 的 _scheme_in_use：跟方案一起存時方案那一邊已經問過，傳同一個答案進來，兩邊不會一邊凍結一邊沒有。"""
+    if settings.scheme_id != name:
+        return _error("設計設定的方案代號跟網址不同", 400)
+    # 原方案只擋指到自己；那一份被封存了照存、代號留著（還原就接得上，01 寫「不在方案清單裡」）：
+    # 做法存不進去會連方案的改動一起卡住（老闆 12-01）。用到原方案的地方各自講它不在。
+    if settings.original_scheme_id == name:
+        return _error("原方案不能是這一份自己", 400)
+    # 打開時那一版（If-Match）不是檔案現在的：別的分頁（或挑材料頁的「原本的房間」）先存過，整份蓋回去會洗掉那邊的改動（#1109 r1-3）。
+    if stale(data_dir / design_relative(name), wanted):
+        return _error(f"方案「{name}」每一區的做法{STALE_WORDS}", 409)
+    frozen = busy()
+    if frozen and _frozen_change(data_dir, name, settings, scheme):
+        # 方案沒變、只改做法時，方案那一支回「沒有變動」，做法這一支以前照寫，改掉了正在算、或算好要留著比較的那一份
+        # （Astra 補審 #1443 第 2 條：別的分頁開算之後，這一頁關掉左右對稱照樣寫進去）。一樣的做法再送一次照收。
+        return _error(f"「{name}」{frozen}，每一區的做法不能再改；要留住這一頁改的，按房間名字的選單「複製這一間」存成新的一間", 409)
+    problems = mismatches(settings, scheme)
+    return _error("；".join(problems), 400) if problems else None
 
 
 class DesignHandlers:
@@ -348,24 +386,12 @@ class DesignHandlers:
                         "problems": [*mismatches(settings, scheme), *(moved_text(*pair) for pair in moved)]
                         if settings is not None else []})
                 settings = DesignSettings.model_validate(body)
-                if settings.scheme_id != name:
-                    return _error("設計設定的方案代號跟網址不同", 400)
-                # 原方案只擋指到自己；那一份被封存了照存、代號留著（還原就接得上，01 寫「不在方案清單裡」）：
-                # 做法存不進去會連方案的改動一起卡住（老闆 12-01）。用到原方案的地方各自講它不在。
-                if settings.original_scheme_id == name:
-                    return _error("原方案不能是這一份自己", 400)
-                path = self.data_dir / design_relative(name)
-                # 打開時那一版（If-Match）不是檔案現在的：別的分頁（或挑材料頁的「原本的房間」）先存過，整份蓋回去會洗掉那邊的改動（#1109 r1-3）。
-                if stale(path, request.headers.get("if-match")):
-                    return _error(f"方案「{name}」每一區的做法{STALE_WORDS}", 409)
-                busy = self.in_use(name)
-                if busy and _frozen_change(self.data_dir, name, settings, scheme):
-                    # 方案沒變、只改做法時，方案那一支回「沒有變動」，做法這一支以前照寫，改掉了正在算、或算好要留著比較的那一份
-                    # （Astra 補審 #1443 第 2 條：別的分頁開算之後，這一頁關掉左右對稱照樣寫進去）。一樣的做法再送一次照收。
-                    return _error(f"「{name}」{busy}，每一區的做法不能再改；要留住這一頁改的，按房間名字的選單「複製這一間」存成新的一間", 409)
+                refused = design_refusal(self.data_dir, name, settings, request.headers.get("if-match"), scheme,
+                                         lambda: self.in_use(name))
+                if refused is not None:
+                    return refused
                 write_design(self.data_dir, settings, scheme)
-                return JSONResponse({"scheme_id": name, "message": "設計設定已儲存",
-                                     "modes": effective_modes(settings, scheme), "version": file_version(path)})
+                return JSONResponse(design_saved(self.data_dir, name, settings, scheme))
         except FileNotFoundError as exc:
             return _error(str(exc), 404)
         except ValidationError as exc:

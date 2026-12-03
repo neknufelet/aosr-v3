@@ -53,7 +53,7 @@ from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, 
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.result_list import ResultList, ResultSummary
 from aosr.gui.zone_design import design_routes
-from aosr.gui.scheme_store import read_scheme_and_version, store_scheme
+from aosr.gui.scheme_store import read_scheme_and_version, store_scheme, take_design
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
 from aosr.gui.zone_modes import zone_material_routes
@@ -465,6 +465,7 @@ class GuiHandlers:
                 opened, version = read_scheme_and_version(path)
                 return JSONResponse({"scheme": opened.model_dump(mode="json"), "version": version})
             document = cast(object, await request.json())
+            design = take_design(document)  # 跟著一起存的每一區做法（scheme_store 檔頭）；方案照原本的驗
             _require_scheme_id(path, document)
             problems = web_scheme_problems(document, capabilities=self.capabilities,
                                        directivity=self.directivity)
@@ -473,7 +474,7 @@ class GuiHandlers:
                 return _problems_response(problems, document)
             scheme = Scheme.model_validate(document)
             save_as = request.headers.get("if-none-match") == "*"
-            return await run_in_threadpool(store_scheme, self.jobs._lock, self._scheme_in_use, path, scheme, save_as, request.headers.get("if-match"))
+            return await run_in_threadpool(store_scheme, self.jobs._lock, self._scheme_in_use, path, scheme, save_as, request.headers.get("if-match"), design)
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
