@@ -22,7 +22,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
-from aosr.config.material_gradient import MOUNT_ON_WALL, load_material_gradient_settings
+from aosr.config.material_gradient import MOUNT_ON_WALL, load_material_gradient_settings, stack_total
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.gradient import material_gradient as search
@@ -36,6 +36,10 @@ from aosr.gradient.surrogate_training import FaceSpec, MaterialSet
 from aosr.materials import library, search_library
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from tests.engine._surrogate_coverage import trained_on
+from tests.engine.test_material_gradient_extras import PLATE, PLATE_EXTRA
+from tests.engine.test_material_gradient_extras import _designs as _extras_designs
+from tests.engine.test_material_gradient_extras import _family as _extras_family
+from tests.engine.test_material_gradient_extras import _settings as _extras_settings
 from tests.engine.test_material_gradient_library import _probe
 from tests.engine.test_surrogate_training import _user_sets
 
@@ -244,3 +248,66 @@ def test_suggested_depth_ends_use_the_shared_rule(case: str) -> None:
         return
     with pytest.raises(ValidationError, match="建議總深"):
         _ENTRY.validate_python(document)
+
+
+# 有不調的層的面（#1468 家族深度第二段，審查 M1）：上限扣掉不調的層得到的「頂」只拿來產生數值（切空腔、投影、重調盒界），
+# 照主線的嚴格算法；收不收另外照 exceeds_depth_cap(stack_total(…, 不調的層), 上限) 判。兩種面：舊家族 48K 棉（棉厚＋空腔，
+# 投影走二維那一支、取規格走 _depth_room）與板厚可調的合成家族（棉厚＋空腔＋板厚，投影走 project_sum、取規格走
+# cavity_with_extras）。上限與不調的層是審查原文那兩組數字（合成題，不求值）。
+LAYERED_KINDS = ("wool", "plate")
+
+
+def _layered_designs(kind: str, cap: float, fixed: float) -> tuple[SurfaceDesign, ...]:
+    """地板貼這一種面、其餘剛性，上限換成 ``cap``、不調的層換成 ``fixed``。"""
+    if kind == "wool":
+        designs = search.wall_designs_from_presets((START, None, None, None, None, None),
+                                                   load_material_gradient_settings(config_path("material_gradient.toml")),
+                                                   load_construction_presets(config_path("construction_presets.toml")))
+    else:
+        designs = _extras_designs(_extras_settings(_extras_family(PLATE, [PLATE_EXTRA])), PLATE)
+    return tuple(replace(design, max_total_depth_m=cap, fixed_depth_m=fixed) if design.material is not None else design
+                 for design in designs)
+
+
+def _stack(theta: np.ndarray, design: SurfaceDesign, fixed: float) -> float:
+    """地板那一面的總深，照 ``stack_total`` 的加法：棉厚＋空腔，再加板厚，最後加不調的層。"""
+    count = len(design.variables)
+    return stack_total(float(theta[0]), float(theta[1]), [float(value) for value in theta[2:count]], fixed)
+
+
+@pytest.mark.parametrize("kind", LAYERED_KINDS)
+def test_layered_face_values_never_pass_the_cap(kind: str) -> None:
+    """上限 0.15、不調的層 0.05：修前頂照共用比法推成 0.10000000000000002（主線 0.09999999999999999），投影、取規格切空腔與
+    重調盒界都切到這個頂，產生的總深 0.15000000000000002 超過上限。修後頂照主線嚴格算，產生的總深用純加法比不超過 0.15
+    （這裡刻意不用 exceeds_depth_cap：那一條放過一格，修前也會綠）；取到的規格照共用比法判可行。"""
+    designs = _layered_designs(kind, 0.15, 0.05)
+    design = designs[0]
+    lower, upper = search.design_bounds(designs)
+    limits = search.depth_limits(designs)
+    projected = search.project_to_limits(upper.copy(), lower, upper, limits)
+    assert _stack(projected, design, 0.05) <= 0.15, projected.tolist()
+    for thickness in design.legal_thicknesses_m:
+        theta = upper.copy()
+        theta[0] = thickness
+        snapped = search.snap_to_specs(theta, designs).theta
+        assert _stack(snapped, design, 0.05) <= 0.15, (thickness, snapped.tolist())
+        assert search.is_feasible(snapped, designs)
+        widest = snapped.copy()
+        widest[1] = search.retune_bounds(snapped, designs)[1][1]
+        assert _stack(widest, design, 0.05) <= 0.15, (thickness, widest.tolist())
+
+
+@pytest.mark.parametrize("kind", LAYERED_KINDS)
+def test_layered_face_start_exactly_at_the_cap_is_kept(kind: str) -> None:
+    """上限 0.12、不調的層 0.022：「棉＋空腔（＋板厚）」0.098 加不調的層恰是 0.12。修前頂推成 0.09799999999999999（主線 0.098），
+    起點判成超過上限（``descent_start`` 先問 ``_within_limits``），被投影推成 0.0979…9。修後起點不動、可行、取規格也不動。"""
+    designs = _layered_designs(kind, 0.12, 0.022)
+    design = designs[0]
+    theta = np.asarray([0.05, 0.048] if kind == "wool" else [0.05, 0.045, 0.003])
+    assert _stack(theta, design, 0.022) == 0.12
+    lower, upper = search.design_bounds(designs)
+    limits = search.depth_limits(designs)
+    assert search._within_limits(theta, limits)
+    assert search.project_to_limits(theta, lower, upper, limits).tolist() == theta.tolist()
+    assert search.is_feasible(theta, designs)
+    assert search.snap_to_specs(theta, designs).theta.tolist() == theta.tolist()
