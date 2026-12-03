@@ -639,7 +639,9 @@ async function recoverCreate() {
     savedSnapshot = uncertainSnapshot;
     isNew = false;
   }
-  const missing = !found && isNew;
+  // 換種類另存的複本（isNew 是 false）一樣要擋（g2 B02：修前只看全新的一筆，複本被別的分頁刪掉照樣建回來；
+  // 晚到落地的那一份也沒記著，撞號另取代號、多建一份）。
+  const missing = !found;
   // 找到的那一筆正是先前記著的晚到那一份（第二次新增又掉線、第一次那一份這時才落地）：記著的留著，撞號時拿它核對、改這一筆；
   // 修前清掉，撞號另取代號再建一筆、留兩筆（#1468 材料線審查 L1）。
   const lateLanded = found && !found.builtin && lateCreate && comparableEntry(found.entry) === comparableEntry(lateCreate);
