@@ -194,6 +194,17 @@ def vpr_search_family(entry: TunableLayersEntry) -> tuple[FamilySettings, Librar
     return family, LibraryPreset(id=entry.id, material=Assembly(layers=layers, backing="rigid").model_dump(mode="json"))
 
 
+def refuse_family_clash(settings: MaterialGradientSettings, entries: Sequence[LibraryEntry]) -> None:
+    """材料庫有材料的代號跟搜尋設定的材料家族同名就拒收（#1202-2；#1506-r 起網頁與命令列共用這一支）。
+
+    要在 :func:`with_user_materials` 之前叫：可最佳化材料撞名時才不會先丟出 pydantic（資料驗證套件）的原始錯誤。
+    撞名的每一筆都點名（照代號排），一句話講完。"""
+    family_ids = {family.id for family in settings.family}
+    clash = sorted((entry for entry in entries if entry.id in family_ids), key=lambda entry: entry.id)
+    if clash:
+        raise MaterialsRefused("、".join(_name(entry) for entry in clash) + "的代號跟搜尋設定的材料家族同名，請到材料庫改代號")
+
+
 def refuse_zone_wall(ids: Sequence[str], entries: Sequence[LibraryEntry]) -> None:
     """原牆由分區決定，無法寫成獨立的固定候選。"""
     wanted = set(ids)
