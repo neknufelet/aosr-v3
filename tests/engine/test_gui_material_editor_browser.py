@@ -350,6 +350,94 @@ def test_a_save_reply_landing_late_keeps_the_draft_opened_meanwhile(tmp_path: Pa
     assert "new_material" not in _materials(tmp_path)
 
 
+def test_1253_a_copy_to_designer_carries_the_unsaved_form(tmp_path: Path, browser: Browser) -> None:
+    """#1253-a：打開自己的固定多層材料，把空氣層從 21 mm 改成 76 mm、改名、改註記，沒存就按「複製去改」：設計器裡的複本
+    要是畫面上改過的那一份（不是檔裡那一份），原件一個欄位都不動。"""
+    porous = {"kind": "porous", "thickness_m": .074, "flow_resistivity_pa_s_m2": 14321, "material_class": "fibrous"}
+    original = {"kind": "fixed", "id": "woven_pair", "label": "雙層試片", "provenance": "model", "source": "雙層自編",
+                "material": {"kind": "assembly", "backing": "rigid", "layers": [porous, {"kind": "air", "thickness_m": .021}]}}
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/woven_pair", data=original).ok
+        before = _materials(tmp_path)["woven_pair"]
+        page.goto(f"{base}/materials")
+        _row(page, "fixed", "woven_pair", "open")
+        page.locator("#assembly-layers > li").last.locator('[name="thickness_m"]').fill("0.076")
+        page.locator("#material-label").fill("雙層試片改稿")
+        page.locator("#notes").fill("保留這次改稿的註記")
+        page.locator("#copy-to-designer").click()
+        expect(page.locator("#name")).to_have_value("雙層試片改稿（複本）")
+        second = page.locator("#stack article").last
+        second.locator("button.layer-select").click()
+        expect(second.locator('[name="thickness_m"]')).to_have_value("76")
+        page.get_by_text("出處與註記", exact=True).click()
+        expect(page.locator("#citation-notes")).to_have_value("保留這次改稿的註記")
+        page.locator("#save").click()
+        expect(page.locator("#save-message")).to_have_class("ok")
+        after = _materials(tmp_path)
+        assert after["woven_pair"] == before
+        assert after["woven_pair_copy"]["notes"] == ["保留這次改稿的註記"]
+        # 設計器替多孔層補上預設模型（既有行為），只比原本寫的那幾格。
+        layers = after["woven_pair_copy"]["layers"]
+        assert isinstance(layers, list) and len(layers) == 2
+        wool, air = layers
+        assert {key: wool[key] for key in porous} == porous and air == {"kind": "air", "thickness_m": .076}
+        assert watched.page_errors == []
+
+
+def test_1197_c_first_save_switches_to_edit_even_when_the_list_reload_fails(tmp_path: Path, browser: Browser) -> None:
+    """#1197-c：新材料第一次存好、清單重讀失敗、存的途中沒再打字：編輯器要照樣切成「改這一筆」（代號格關掉、下一次帶版本），
+    不准還當新材料送「只准新增」被擋 409。"""
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        page.locator("#new-fixed").click()
+        page.locator("#material-id").fill("hard_wall")
+        page.locator("#material-label").fill("硬牆")
+        page.locator("#provenance").select_option("literature")
+        page.locator("#source").fill("混凝土牆，文獻值")
+        page.locator("#fixed-kind").select_option("constant_impedance")
+        page.locator("#impedance").fill("41000")
+        page.route("**/api/materials", lambda route: route.fulfill(status=500, json={"error": "考卷：清單讀不到"}), times=1)
+        _saved(page)
+        expect(page.locator("#list-state")).to_contain_text("讀不到材料庫")
+        expect(page.locator("#material-id")).to_be_disabled()
+        assert _materials(tmp_path)["hard_wall"]["label"] == "硬牆"
+
+        page.locator("#material-label").fill("這次改名的硬牆")
+        with page.expect_response(lambda reply: reply.url.endswith("/api/materials/hard_wall") and reply.request.method == "PUT") as saved:
+            page.locator("#save").click()
+        assert saved.value.ok, saved.value.status
+        assert saved.value.request.header_value("If-None-Match") is None
+        assert saved.value.request.header_value("If-Match")
+        expect(page.locator("#editor-message")).to_have_class("ok")
+        expect(page.locator("#editor-title")).to_have_text("我的材料：這次改名的硬牆")
+        assert watched.page_errors == []
+    assert _materials(tmp_path)["hard_wall"]["label"] == "這次改名的硬牆"
+
+
+@pytest.mark.parametrize("during", ["write", "listing"])
+def test_1197_e_a_dropped_connection_says_which_save_step_failed(tmp_path: Path, browser: Browser, during: str) -> None:
+    """#1197-e：存檔請求斷線（寫沒寫進去不知道）與寫好之後重讀清單斷線，訊息都不准停在「儲存中…」：
+    前者講還不能確認、草稿留著；後者講已儲存、清單那一行講讀不到。"""
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _hard_wall(page)
+        endpoint = "/api/materials/hard_wall" if during == "write" else "/api/materials"
+        page.route(f"{base}{endpoint}", lambda route: route.abort(), times=1)
+        page.locator("#save").click()
+        expect(page.locator("#save")).to_be_enabled()
+        expect(page.locator("#material-label")).to_have_value("很硬的牆")
+        if during == "write":
+            expect(page.locator("#editor-message")).to_have_text("連線中斷，還不能確認有沒有存好。")
+            expect(page.locator("#editor-message")).to_have_class("notice")
+            assert _materials(tmp_path)["hard_wall"]["label"] == "硬牆"
+        else:
+            expect(page.locator("#editor-message")).to_have_text("已儲存「很硬的牆」")
+            expect(page.locator("#list-state")).to_contain_text("讀不到材料庫：連線中斷")
+            assert _materials(tmp_path)["hard_wall"]["label"] == "很硬的牆"
+        assert watched.page_errors == []
+
+
 def test_opening_another_entry_during_a_save_does_not_relight_the_save_button(tmp_path: Path, browser: Browser) -> None:
     """#1188 第 2 條：上一個存檔還在路上時打開別筆，「儲存」不准重新點亮（不然同時有兩個存檔在路上）；回來後才亮。"""
     held: list[Route] = []
@@ -582,3 +670,49 @@ def test_reopening_the_entry_being_saved_and_a_failed_list_reload_keeps_what_was
         _saved(page)
         assert watched.page_errors == []
     assert _materials(tmp_path)["hard_wall"]["label"] == "很硬的牆"
+
+
+def test_l2_a_designer_load_that_fails_does_not_leave_the_draft_for_a_later_reload(tmp_path: Path, browser: Browser) -> None:
+    """#1468 材料線審查 L2（#1253-a）：材料頁改了沒存就按「複製去改」，設計器那一次開頁讀不到零件清單（沒走到拿草稿那一步）；
+    人重新整理時要照檔裡那一份開複本，不准默默套上那一份舊暫存（修前暫存鍵只在拿草稿時才清，沒走到就留著被重用）。"""
+    porous = {"kind": "porous", "thickness_m": .074, "flow_resistivity_pa_s_m2": 14321, "material_class": "fibrous"}
+    original = {"kind": "fixed", "id": "woven_pair", "label": "雙層試片", "provenance": "model", "source": "雙層自編",
+                "material": {"kind": "assembly", "backing": "rigid", "layers": [porous, {"kind": "air", "thickness_m": .021}]}}
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/woven_pair", data=original).ok
+        page.goto(f"{base}/materials")
+        _row(page, "fixed", "woven_pair", "open")
+        page.locator("#material-label").fill("沒存的改稿")
+        page.route("**/api/material-elements", lambda route: route.fulfill(status=500, json={"error": "考卷：零件清單讀不到"}),
+                   times=1)
+        page.locator("#copy-to-designer").click()
+        expect(page.locator("#entry-status")).to_have_text("考卷：零件清單讀不到")
+        page.reload()
+        expect(page.locator("#name")).to_have_value("雙層試片（複本）")
+        assert watched.page_errors == []
+
+
+def test_l3_a_new_entry_saved_while_the_list_reload_fails_shows_both_copy_buttons(tmp_path: Path, browser: Browser) -> None:
+    """#1468 材料線審查 L3：新的固定多層材料第一次存好、清單重讀失敗（編輯器不重開，走 savedNewEntry 切成「改這一筆」）：
+    「複製」與「複製去改」要跟打開一筆存好的材料一樣看得到（修前還是新材料時藏起來的樣子）。"""
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        page.locator("#new-fixed").click()
+        expect(page.locator("#copy")).to_be_hidden()
+        expect(page.locator("#copy-to-designer")).to_be_hidden()
+        page.locator("#material-id").fill("woven_pair")
+        page.locator("#material-label").fill("雙層試片")
+        page.locator("#provenance").select_option("model")
+        page.locator("#source").fill("雙層自編")
+        layer = page.locator("#assembly-layers > li").first
+        layer.locator('[name="thickness_m"]').fill("0.074")
+        layer.locator('[name="flow_resistivity_pa_s_m2"]').fill("14321")
+        page.route("**/api/materials", lambda route: route.fulfill(status=500, json={"error": "考卷：清單讀不到"}), times=1)
+        _saved(page)
+        expect(page.locator("#list-state")).to_contain_text("讀不到材料庫")
+        expect(page.locator("#material-id")).to_be_disabled()
+        expect(page.locator("#copy")).to_be_visible()
+        expect(page.locator("#copy-to-designer")).to_be_visible()
+        assert watched.page_errors == []
+    assert "woven_pair" in _materials(tmp_path)

@@ -16,7 +16,8 @@ from pydantic import AfterValidator
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    FIXED_TARGET_PREFIX, NONE_TARGET, SCHEME_MATERIAL as SCHEME_MATERIAL, MaterialGradientSettings, Mount, is_fixed_target,
+    FIXED_TARGET_PREFIX, NONE_TARGET, SCHEME_MATERIAL as SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, Mount,
+    is_fixed_target,
 )
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
@@ -302,11 +303,10 @@ def narrowed_design(design: SurfaceDesign, given: ZoneRange) -> SurfaceDesign:
 def designs_with_ranges(designs: Sequence[SurfaceDesign], settings: MaterialGradientSettings,
                         value: Mapping[str, Mapping[str, ZoneRange]] | None) -> tuple[SurfaceDesign, ...]:
     """每面現在那一族有範圍就收窄（:func:`narrowed_design`）；沒有範圍的面、不貼與固定面原樣交回（沒給範圍整份原樣）。
-    範圍不合（:func:`~aosr.gradient.depth_fit.range_problem`）點名拒收。起跑值（樣板的棉厚與空腔）不在收窄後的範圍裡
+    範圍不合（:func:`~aosr.gradient.depth_fit.range_problem`）點名拒收；起跑樣板沒有空氣層、空腔下限卻大於 0 的面，
+    有沒有給範圍都點名拒收（:func:`_refuse_cavity_floor_without_air_gap`）。起跑值（樣板的棉厚與空腔）不在收窄後的範圍裡
     不拒收：起點照換樣板那一把投影進範圍（:func:`ranged_starts` 點名那幾面，``material_gradient.baseline_theta``）。"""
-    if not value:
-        return tuple(designs)
-    ranges = expanded_ranges(value, tuple(design.surface_id for design in designs))
+    ranges = expanded_ranges(value, tuple(design.surface_id for design in designs)) if value else {}
     result = []
     for design in designs:
         given_by_family = ranges.get(design.surface_id, {})
@@ -314,22 +314,36 @@ def designs_with_ranges(designs: Sequence[SurfaceDesign], settings: MaterialGrad
             raise ValueError(f"面 {design.surface_id} 是固定面（不換樣板），不能再給可調範圍")
         given = None if design.material is None or design.family_id is None else given_by_family.get(design.family_id)
         if given is None or design.family_id is None:
+            if design.material is not None and design.family_id is not None:
+                _refuse_cavity_floor_without_air_gap(design, settings.family_by_id(design.family_id), None)
             result.append(design)
             continue
         family = settings.family_by_id(design.family_id)
         problem = range_problem(family, given, settings.export)
         if problem is not None:
             raise ValueError(f"面 {design.surface_id} 的 {family.id}：{problem}")
-        # 這一區實際的空腔下限：範圍寫了照範圍，沒寫照家族自己的（家族調空腔才有）。
-        cavity_floor = (given.cavity_m[0] if given.cavity_m is not None
-                        else family.cavity_range_m[0] if family.initial_cavity_m is not None else 0.0)
-        if design.cavity_variable is None and cavity_floor > 0.0:
-            # 家族調空腔、這一面的起跑樣板卻沒有空氣層：收窄時空腔界沒處放，終點會交出空腔 0，違反下限（#1237 審查；
-            # 範圍沒寫空腔、下限從家族繼承來的也算，#1237 補審再審）。
-            raise ValueError(f"面 {design.surface_id} 的起跑樣板 {design.preset_id} 沒有空氣層，可調範圍卻要空腔至少 "
-                             f"{cavity_floor:.6g} m；換一個有空氣層的樣板，或把空腔下限改成 0")
+        _refuse_cavity_floor_without_air_gap(design, family, given)
         result.append(narrowed_design(design, given))
     return tuple(result)
+
+
+def _refuse_cavity_floor_without_air_gap(design: SurfaceDesign, family: FamilySettings, given: ZoneRange | None) -> None:
+    """家族調空腔、空腔下限大於 0，這一面的起跑樣板卻沒有空氣層：空腔界沒處放，終點會交出空腔 0，違反下限，點名拒收
+    （#1237 審查；範圍沒寫空腔、下限從家族繼承來的也算，#1237 補審再審；那一面沒給範圍也算，#1489 再審）。
+    下限是範圍寫的才叫人改範圍；是材料自己的（範圍沒寫空腔、或沒給範圍）就叫人改材料，範圍改不到它。"""
+    if design.cavity_variable is not None:
+        return
+    if given is not None and given.cavity_m is not None:
+        if given.cavity_m[0] > 0.0:
+            raise ValueError(f"面 {design.surface_id} 的起跑樣板 {design.preset_id} 沒有空氣層，可調範圍卻要空腔至少 "
+                             f"{given.cavity_m[0]:.6g} m；換一個有空氣層的樣板，或把空腔下限改成 0")
+        return
+    floor = family.cavity_range_m[0] if family.initial_cavity_m is not None else 0.0
+    if floor > 0.0:
+        asked = "可調範圍卻要空腔至少" if given is not None else "這種材料卻要空腔至少"
+        raise ValueError(f"面 {design.surface_id} 的起跑樣板 {design.preset_id} 沒有空氣層，{asked} {floor:.6g} m"
+                         "（這是材料自己的空腔下限）；換一個有空氣層的樣板，或把這種材料自己的空腔下限改成 0"
+                         "（材料庫的材料到材料頁改）")
 
 
 def ranged_starts(designs: Sequence[SurfaceDesign], value: Mapping[str, Mapping[str, ZoneRange]] | None) -> frozenset[str]:

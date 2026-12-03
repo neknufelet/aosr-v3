@@ -70,6 +70,12 @@ BASIS_LABELS: Final[dict[str, str]] = {"simulated": "模擬，之後要拿實測
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
 
 
+def _exceeds_depth_cap(depth: float, cap: float) -> bool:
+    """總深超過材料自己的上限（#1202-1）：各層照寫下來的數字相加，合起來剛好等於上限時可能多出一格浮點尾數
+    （0.0015＋0.05 得 0.051500000000000004），只放過這一格（``math.nextafter``，上限往上的下一個浮點數），不另加容差數字。"""
+    return depth > math.nextafter(cap, math.inf)
+
+
 class ThicknessSpec(BaseModel):
     """一格厚度（公尺）：能不能調、範圍、產品厚度（取規格用，可空）與初值（空腔可以是「一開始沒有這一層」）。"""
 
@@ -307,6 +313,15 @@ _PLATE_MASS: Final = "surface_mass_kg_m2"
 _THICKNESS: Final = "thickness_m"
 
 
+def _finite_depth(total: float) -> float:
+    """總深（公尺）要是有限數（#1202-5）：每一格都是有限數，加起來（或板重除以密度換板厚）仍可能超出浮點數能表示的範圍、
+    變成無限大。在這裡轉成白話的 ValueError，存檔與材料清單就走既有的壞資料處理，不會一路變成 500。
+    （加法照搜尋的 :func:`~aosr.config.material_gradient.stack_total`，普通加法溢位得無限大、不拋錯，所以看結果。）"""
+    if not math.isfinite(total):
+        raise ValueError("材料的總深度太大，算不出來：請檢查各層厚度、板重和板材密度")
+    return total
+
+
 class TunableLayersEntry(_EntryBase):
     """可調多層構造（#1200 第 1 支）：``layers`` 是初值排法（房間側 → 牆、剛背），``variables`` 列出哪一層的哪一格可調。
 
@@ -353,7 +368,7 @@ class TunableLayersEntry(_EntryBase):
         wool = pick((backing, backing, backing) if thickness is None else (*thickness.range, backing))
         plates = () if mass is None else (pick((self.plate_thickness_m(mass.range[0]), self.plate_thickness_m(mass.range[1]),
                                                 self.plate_thickness_m(mass.initial))),)
-        return stack_total(wool, 0.0, plates, untuned_depth_m(self.search_layers(), () if mass is None else (plate_index + 1,)))
+        return _finite_depth(stack_total(wool, 0.0, plates, untuned_depth_m(self.search_layers(), () if mass is None else (plate_index + 1,))))
 
     def depth_bounds(self) -> tuple[float, float]:
         """排得出的總深（公尺）：最小、最大；不含材料自己的上限。"""
@@ -384,9 +399,9 @@ class TunableLayersEntry(_EntryBase):
         cap = self.max_total_depth_m
         if cap is not None:
             low = self.depth_bounds()[0]
-            if low > cap:
+            if _exceeds_depth_cap(low, cap):
                 raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
-            if self.initial_depth_m() > cap:
+            if _exceeds_depth_cap(self.initial_depth_m(), cap):
                 raise ValueError(f"初值總深 {self.initial_depth_m()} 超過材料自己的總深度上限 {cap}")
         return self
 
