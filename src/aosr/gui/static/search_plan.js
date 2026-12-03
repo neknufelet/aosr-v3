@@ -164,9 +164,11 @@ function draw() {
       return [corner(-half.d, -half.w), corner(half.d, -half.w), corner(half.d, half.w), corner(-half.d, half.w)];
     };
     // 兩支各照自己離前牆多深畫（不對稱的兩支不畫成平均深度）；「離前牆」那一格改了，兩支一起平移同一段
-    // （同 search_cloud.js 的 moveLayout 存回方案的搬法；主線審查第一步第 44 條）。
+    // （同 search_cloud.js 的 moveLayout 存回方案的搬法；主線審查第一步第 44 條）。畫在中線哪一側照那一支真的在哪一側
+    // （選對面牆、或左右聲道對調時，牆的左手邊不是它那一側；兩支沿牆同一點才照左手邊，同 moveLayout；包二複查 L1）。
     const own = facts.speakers_m.map((speaker) => (speaker[along] - plane) * inward), shift = nowF - (own[0] + own[1]) / 2;
-    [[left, "左", own[0]], [-left, "右", own[1]]].forEach(([side, name, depth]) => {
+    const sides = facts.speakers_m.map((speaker, index) => Math.sign(speaker[across] - mid) || (index === 0 ? left : -left));
+    [[sides[0], "左", own[0]], [sides[1], "右", own[1]]].forEach(([side, name, depth]) => {
       const at2 = point(depth + shift, side * nowS / 2), [a] = along === 0 ? [d, w] : [w, d];
       box(turned(at2, {d, w}), {class: "now", "data-drag": "now-speaker"});
       text([at2[0] + a, at2[1]], name, {class: "word", dx: 6, dy: 4});

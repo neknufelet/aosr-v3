@@ -72,6 +72,31 @@ def test_asymmetric_speakers_are_drawn_where_each_one_stands(browser: Browser, t
         _clean(page, watched.page_errors + watched.console_errors)
 
 
+@pytest.mark.parametrize(("wall", "swapped"), [("xL", False), ("x0", True)])
+def test_asymmetric_speakers_are_drawn_on_the_side_each_one_stands(browser: Browser, tmp_path: Path, wall: str, swapped: bool) -> None:
+    """包二複查 L1：每一支畫在中線哪一側要照它真的在哪一側，不照前牆的左手邊。兩種情況左手邊不是左聲道那一側：
+    前牆選對面的 xL（面向 xL 的左手邊是 +y，左聲道在 y = 1.4）；或前牆 x0 但左右聲道對調（左聲道在 y = 2.6）。
+    兩支深度不同（左 x = 0.8、右 x = 1.2），畫錯側就成了鏡像：左聲道的深度畫到右聲道的位置上（修前就是這樣）。"""
+    data_dir = _no_mode(_data(tmp_path))
+    path = _asymmetric(data_dir)
+    if swapped:
+        document = cast(Record, json.loads(path.read_text(encoding="utf-8")))
+        speakers = cast(dict[str, Record], document["speakers"])
+        speakers["left"]["y"], speakers["right"]["y"] = speakers["right"]["y"], speakers["left"]["y"]
+        path.write_text(json.dumps(document), encoding="utf-8")
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#now-front")).to_have_value("1")
+        page.locator("#more").evaluate("details => { details.open = true; }")
+        page.select_option("#front-wall", wall)
+        expect(page.locator("#now-front")).to_have_value("5" if wall == "xL" else "1")
+        expect(page.locator('#ss-plan polygon.now[data-drag="now-speaker"]')).to_have_count(2)
+        page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        stored = _stored(path)
+        assert page.evaluate(_CENTRES) == [pytest.approx([stored[name]["x"], stored[name]["y"]]) for name in ("left", "right")]
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
 def test_dragging_the_left_speaker_half_a_metre_moves_it_half_a_metre(browser: Browser, tmp_path: Path) -> None:
     """抓左喇叭（框裡偏後一點）往後拖 0.5 m：兩支一起搬 0.5 m，左 0.8 → 1.3、右 1.2 → 1.7，離前牆那一格 1 → 1.5
     （修前照指標停的那一點算離前牆：推算搬 0.6；只改畫法時推算搬 0.4，未驗）。"""
