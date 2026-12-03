@@ -168,6 +168,57 @@ class ExportSettings(BaseModel):
         return f"空腔下限 {low} cm 要寫 0（可以沒有空腔）或至少 {floor} cm，{reason}"
 
 
+# 棉厚與空腔以外，搜尋還能調的參數（#1564）：每一格都是長度（公尺），板重由板厚換（同一種板，面密度照板厚等比例）。
+# 板厚算進總深度；槽寬、槽距、孔徑、孔距不算。唯一一份清單；這一格是哪一層的欄位、那一層有沒有它，由組設計那一步對樣板核。
+EXTRA_FIELDS: Final[tuple[str, ...]] = ("thickness_m", "slot_width_m", "slot_spacing_m", "hole_diameter_m", "hole_spacing_m")
+DEPTH_FIELD: Final = "thickness_m"
+# 給人看的名字（報告、網頁）；跟 EXTRA_FIELDS 一一對應。
+EXTRA_LABELS: Final[dict[str, str]] = {"thickness_m": "板厚", "slot_width_m": "縫寬", "slot_spacing_m": "縫距",
+                                       "hole_diameter_m": "孔徑", "hole_spacing_m": "孔距"}
+
+
+class ExtraVariableSettings(BaseModel):
+    """家族裡棉厚、空腔以外的一個可調參數（#1564）：樣板第幾層（從房間側的一起算，同樣板變數名的層號）的哪一格、
+    範圍（公尺）、可空的產品規格（由小到大；有就取規格、沒有就是連續量）與初值（要等於樣板那一格寫的值，組設計時核）。
+
+    老闆 12-03：每個參數都有下限、**不准到零**（最薄的板、最窄的槽、最小的孔），梯度走到下限就停。"""
+
+    model_config = _FROZEN
+
+    layer: StrictInt = Field(ge=1)
+    field: StrictStr
+    range_m: tuple[ExactFloat, ExactFloat]
+    choices_m: tuple[ExactFloat, ...] | None = None
+    initial_m: ExactFloat
+
+    def words(self) -> str:
+        return f"第 {self.layer} 層的 {self.field}"
+
+    @property
+    def counts_depth(self) -> bool:
+        """這一格算不算進總深度（只有板厚算）。"""
+        return self.field == DEPTH_FIELD
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        if self.field not in EXTRA_FIELDS:
+            raise ValueError(f"{self.words()}：搜尋能另外調的只有 {list(EXTRA_FIELDS)}（棉厚與空腔是家族本來那兩格），收到 {self.field}")
+        low, high = self.range_m
+        if not 0.0 < low:
+            raise ValueError(f"{self.words()}：下限要大於 0，不准到零（最薄的板、最窄的槽、最小的孔），收到 {self.range_m}")
+        if not low < high:
+            raise ValueError(f"{self.words()}：可調範圍要下限 < 上限，收到 {self.range_m}；不調的參數不要列")
+        choices = self.choices_m
+        if choices is not None:
+            if len(choices) < 2 or list(choices) != sorted(set(choices)):
+                raise ValueError(f"{self.words()}：產品規格至少兩個、由小到大、不重複，收到 {choices}")
+            if (choices[0], choices[-1]) != self.range_m:
+                raise ValueError(f"{self.words()}：有產品規格時，範圍就是最小到最大 {(choices[0], choices[-1])}，收到 {self.range_m}")
+        if not low <= self.initial_m <= high or (choices is not None and self.initial_m not in choices):
+            raise ValueError(f"{self.words()}：初值 {self.initial_m} 要在範圍 {self.range_m} 內（有規格要是其中一個）")
+        return self
+
+
 class FamilySettings(BaseModel):
     """一個樣板家族：哪些 preset、合法棉板厚度、空腔範圍、每面總深度上限（公尺），與換樣板用的構造和合法初值。
 
@@ -186,6 +237,15 @@ class FamilySettings(BaseModel):
     template_preset: StrictStr
     initial_thickness_m: ExactFloat
     initial_cavity_m: ExactFloat | None = None
+    # 棉厚、空腔以外的可調參數（#1564）；沒有就不寫出來，舊家族的兩個指紋逐位不變。
+    extra: tuple[ExtraVariableSettings, ...] = Field(default=(), exclude_if=lambda value: not value)
+    # 構造裡不是變數的層佔的深度（公尺，例如不調板厚的開縫板、可調 VPR 不調板重時的鋼板）：總深度上限要扣掉它；
+    # 組設計時對樣板核（#1564）。舊家族只有棉與空腔，是 0、不寫出來。
+    fixed_depth_m: ExactFloat = Field(default=0.0, ge=0.0, exclude_if=lambda value: value == 0.0)
+
+    def extra_depth_initial_m(self) -> float:
+        """換樣板初值裡算進總深度的那幾格（板厚）加起來；沒有是 0。"""
+        return sum(item.initial_m for item in self.extra if item.counts_depth)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -210,6 +270,17 @@ class FamilySettings(BaseModel):
             raise ValueError(f"家族 {self.id} 的換樣板初始空腔 {cavity} 不可為負")
         if self.initial_thickness_m + (0.0 if cavity is None else cavity) > self.max_total_depth_m:
             raise ValueError(f"家族 {self.id} 的換樣板初值厚度加空腔超過總深度上限")
+        if self.extra:
+            places = [(item.layer, item.field) for item in self.extra]
+            if len(set(places)) != len(places):
+                raise ValueError(f"家族 {self.id} 的其他可調參數同一格列了兩次")
+            if len(self.presets) != 1:
+                raise ValueError(f"家族 {self.id} 有其他可調參數，只能有一個構造（換樣板那一個）")
+            if (self.initial_thickness_m + (0.0 if cavity is None else cavity) + self.extra_depth_initial_m()
+                    + self.fixed_depth_m > self.max_total_depth_m):
+                raise ValueError(f"家族 {self.id} 的換樣板初值厚度、空腔加板厚超過總深度上限")
+        elif self.initial_thickness_m + (0.0 if cavity is None else cavity) + self.fixed_depth_m > self.max_total_depth_m:
+            raise ValueError(f"家族 {self.id} 的換樣板初值厚度、空腔加不調的層超過總深度上限")
         return self
 
 

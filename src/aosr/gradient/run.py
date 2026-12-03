@@ -82,7 +82,7 @@ from aosr.gradient.endpoint import design_digest, material_digest
 from aosr.gradient.ties import Ties, check_ties_against_start, checked_ties, tied_cells
 from aosr.gradient.material_gradient import (
     COMPONENT_NAMES, Unestimable, ChainObjective, FloatVector, StopCheck, SurfaceDesign, baseline_theta, check_stop, objective_reading,
-    designs_from_presets, is_feasible,
+    designs_from_presets, is_feasible, split_extras,
     compiled_evaluator, depth_limits, design_bounds, design_names, projected_descent, retune_cavities, snap_to_specs,
     estimable,
 )
@@ -234,6 +234,7 @@ class SurfaceSpec(BaseModel):
     material_digest: str | None
     mount: Mount | None = Field(default=None, exclude_if=lambda value: value is None)
     fixed_material_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    extras: dict[str, float] | None = Field(default=None, exclude_if=lambda value: value is None)  # #1564 其他參數；舊家族不寫
 
 
 class Components(BaseModel):
@@ -880,7 +881,7 @@ def _template_segment(problem: GradientProblem, folder: Path, should_stop: StopC
 
 def surface_specs(layout: Layout, theta: Sequence[float], *, digests: Mapping[str, str | None] | None = None,
                   mount: Mount | None = None,
-                  fixed_surfaces: Mapping[str, str] | None = None) -> tuple[SurfaceSpec, ...]:
+                  fixed_surfaces: Mapping[str, str] | None = None, settings: MaterialGradientSettings | None = None) -> tuple[SurfaceSpec, ...]:
     """θ 切回每面規格（版面照 ``layout`` 的配置與變數名：庚二帳本標頭，或換樣板帳本的一列）：每面的變數照「厚度、空腔」排
     （變數名 ``<面代號>.<樣板變數名>``），不貼的面沒有變數。``digests``（面代號 → 材料摘要）給了就照填、缺一面拒收；
     沒給（報告只要厚度與空腔）摘要是 None。``mount`` 每面照抄（貼在原牆上的 v5 結果檔要它；剛背與報告不給是 None）。"""
@@ -888,19 +889,17 @@ def surface_specs(layout: Layout, theta: Sequence[float], *, digests: Mapping[st
         raise ValueError("θ 長度跟版面的變數數不同")
     specs = []
     for surface_id, preset_id in layout.surfaces:
-        values = [value for name, value in zip(layout.variable_names, theta, strict=True)
-                  if name.split(".", 1)[0] == surface_id]
+        values, extras = split_extras(layout.variable_names, theta, surface_id, settings, preset_id)
         if (preset_id is None or is_fixed_target(preset_id)) and values:
             raise ValueError(f"不貼或整塊換成固定材料的面 {surface_id} 不該有變數")
         if digests is not None and surface_id not in digests:
             raise ValueError(f"材料摘要缺面 {surface_id}")
         if preset_id is not None and not is_fixed_target(preset_id) and not 1 <= len(values) <= 2:
             raise ValueError(f"面 {surface_id} 的變數要是厚度或厚度加空腔")
-        specs.append(SurfaceSpec(surface_id=surface_id, preset_id=preset_id,
-                                 thickness_m=values[0] if values else None,
+        specs.append(SurfaceSpec(surface_id=surface_id, preset_id=preset_id, thickness_m=values[0] if values else None,
                                  cavity_m=values[1] if len(values) > 1 else None,
                                  material_digest=None if digests is None else digests[surface_id], mount=mount,
-                                 fixed_material_id=(fixed_surfaces or {}).get(surface_id)))
+                                 fixed_material_id=(fixed_surfaces or {}).get(surface_id), extras=extras))
     return tuple(specs)
 
 
@@ -972,7 +971,7 @@ def result_from_ledger[K: BoundaryKey](folder: Path, settings: MaterialGradientS
         format_version=cast(Literal["aosr.material_gradient_result.v7", "aosr.material_gradient_result.v6", "aosr.material_gradient_result.v5", "aosr.material_gradient_result.v4", "aosr.material_gradient_result.v3"], version), gradient_id=read_project(folder).gradient_id,
         surfaces=surface_specs(closing, closing.theta(),
                                digests={design.surface_id: design_digest(design) for design in designs},
-                               mount=header.mount if mounted else None, fixed_surfaces=header.fixed_surfaces),
+                               mount=header.mount if mounted else None, fixed_surfaces=header.fixed_surfaces, settings=settings),
         variable_names=closing.variable_names, theta_hex=closing.theta_hex, value=value, screening_total=screening,
         components=result_components,
         round_stop_reason=last.stop_reason, stop_reason=final.stop_reason, evaluations=last.decision.total_evaluations,
