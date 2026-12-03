@@ -136,6 +136,11 @@ def test_design_of_a_scheme_with_results_is_frozen_too(tmp_path: Path, result: S
         assert "已經有算好的結果" in refused.json()["error"]
         assert not (tmp_path / "designs" / "wall-1.json").exists()
         assert client.put("/api/designs/wall-1", json={"scheme_id": "wall-1"}).status_code == HTTPStatus.OK
+        # 「原本的房間」只是 04 拿來比較的那一份：算過之後照樣准換（搜尋頁那一格本來就直接寫檔）。
+        before = result.scheme.model_copy(update={"scheme_id": "before"})
+        (tmp_path / "schemes" / "before.json").write_text(before.model_dump_json(), encoding="utf-8")
+        pointed = client.put("/api/designs/wall-1", json={"scheme_id": "wall-1", "original_scheme_id": "before"})
+        assert pointed.status_code == HTTPStatus.OK, pointed.json()
 
 
 def test_summary_names_same_or_different_calculation_and_registry(tmp_path: Path) -> None:
