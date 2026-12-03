@@ -142,6 +142,31 @@ def test_a_search_page_that_never_opens_gives_this_page_back_and_says_so(tmp_pat
     assert stored == {"yL": {"z3": SEARCH}}
 
 
+
+def test_a_result_list_that_never_comes_back_does_not_keep_the_page_locked(tmp_path: Path, browser: Browser) -> None:
+    """Astra 補審 #1196 第 3 條：方案與做法都存好了，存好之後重讀結果清單那一下一直不回（這裡扣住、整題都不放）。
+    不准一直鎖在這一頁：等跟搜尋頁一樣久（這裡把頁面的時鐘往前撥，不真的等）就照樣跳去搜尋頁，搜尋頁讀的是存好的那一份。"""
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        no_autosave(page)
+        _settled(page)
+        _click_zone(page, "yL/z3")
+        page.locator("#zone-panel-mode-search").check()
+        _apply(page)
+        results = _hold_gets(page, "**/api/results")
+        page.clock.install()
+        with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{SAMPLE}") and r.request.method == "PUT") as design:
+            page.locator("#zone-page-search").click()
+        assert design.value.ok
+        _wait_routes(page, results, 1)
+        page.clock.fast_forward(60_000)
+        page.wait_for_url(f"**/gradient?scheme={SAMPLE}")
+        assert watched.page_errors == []
+    stored = json.loads((tmp_path / "designs" / f"{SAMPLE}.json").read_text(encoding="utf-8"))["zones"]
+    assert stored == {"yL": {"z3": SEARCH}}
+
 def test_the_words_of_a_blocked_send_to_search_are_still_there_after_what_blocked_it_lands(tmp_path: Path, browser: Browser) -> None:
     """#1188 第 6 條：「開始挑材料」被還在路上的一批改動擋下（見上面那一題）。那一批落地、平面圖檢查通過之後，被擋的那一句還在
     這一頁上——那一次什麼都沒存、沒跳頁，不能在零點幾秒內變回一片乾淨，看起來像按了沒反應。
