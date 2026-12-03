@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from playwright.sync_api import Browser, Route, expect
 
-from aosr.search.store import refine_result_name
+from aosr.search.store import SearchStore, refine_result_name
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
 from tests.engine.test_stage_one_shortlist import _finished
@@ -32,6 +32,14 @@ def _finished_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Pat
     (job / "job.json").write_text(json.dumps({"schema_version": "aosr.gui.search_job.v1", "job_id": JOB, "scheme_id": ROOM,
                                               "created_at": time.time(), "stage_one": True, "steps": []}), encoding="utf-8")
     (job / "search.id").write_text(store.path.name + "\n", encoding="utf-8")
+    # 開跑那一刻方案的耳高就是那一場的耳高（room_search_settings 照方案填）：方案這一份對齊那一場，像真的從這一份開跑。
+    path = data_dir / "schemes" / f"{ROOM}.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    points = document["receiver_set"]["points"]
+    lift = store.settings.layout.ear_height_m - next(point for point in points if point["role"] == "primary")["position_m"][2]
+    for point in points:
+        point["position_m"][2] += lift
+    path.write_text(json.dumps(document), encoding="utf-8")
     return target
 
 
@@ -95,4 +103,29 @@ def test_results_strip_switches_3d_and_curve_and_adopts_the_room(tmp_path: Path,
         assert "Lx" not in parse_qs(urlsplit(went.value.url).query)  # 房間定了：不再帶範圍去 02
         stored = json.loads((data / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
         assert stored["scene"]["room_m"] == pytest.approx(chosen)
+        _assert_quiet(watched)
+
+
+def test_rooms_found_for_another_mode_are_not_written_back_after_the_mode_changed(
+        tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 審 #1557 第 1 條：搜完再換模式（耳高換了），「用第 1 間，下一步」不准把舊模式的座位與耳高存回方案、不去 02。"""
+    data = tmp_path / "data"
+    _write(data, _room(ROOM))
+    folder = _finished_job(tmp_path, monkeypatch, data)
+    searched = SearchStore.open(folder).settings.layout.ear_height_m
+    with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        expect(page.locator("#room-search-list button")).to_have_count(len(_top(folder)))
+        other = "listening" if searched != 1.05 else "working"
+        with page.expect_response(lambda response: response.url.endswith("/api/input-edit")):
+            page.locator(f"#shortcut-{other}").click()
+        expect(page.locator(f"#shortcut-{other}")).to_have_attribute("aria-pressed", "true")
+        page.wait_for_function("!inputBusy")
+        page.locator("#to-step-02").click()
+        expect(page.locator("#messages")).to_contain_text("這幾間是照另一個模式搜的")
+        assert "/search-start" not in page.url
+        page.wait_for_function("!inputBusy")
+        # 表單留在換過的模式（耳高照那個模式），沒有被那一間的座位蓋回去。
+        assert page.evaluate("collect().receiver_set.points.find((point) => point.role === 'primary').position_m[2]") != searched
         _assert_quiet(watched)

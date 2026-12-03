@@ -20,7 +20,7 @@ _UNDER_ZONE_PAGE_JS = """sel => { let node = null; try { node = document.querySe
 
 # 01 的喇叭、座位、座標、進階、原方案搬到 02 之後（老闆 12-01），那幾格留在 01 當方案的載體、藏著（#setup-carriers）；
 # 考那條資料路的考卷要按它們時先露出來（畫面上看不到它們由 test_gui_input_room_only_browser 考）。
-_CARRIER = ("#edit-speakers", "#edit-original", "#speaker", "#receiver", "#coordinates", "#advanced", "#shortcut-", "#use-",
+_CARRIER = ("#edit-speakers", "#edit-original", "#speaker", "#receiver", "#coordinates", "#advanced", "#use-",
             "#source-model", "#scattering", "#representative", "#cabinet", "#original-", "#placement-", "#zoom-", "#view-zoom",
             "#stand-height", "#labels-", "#fact-speakers", "#fact-primary", "#fact-original", "#speakers", "#receivers")
 REVEAL_JS = """() => { document.getElementById('setup-carriers').hidden = false; document.querySelector('.zoom-views').hidden = false; }"""
