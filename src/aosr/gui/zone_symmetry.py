@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gui.wall_words import LEFT_OF, OPPOSITE, wall_words
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, effective_modes
-from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_edges
+from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_changed_edges
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.zone_fill import is_fill_id
 from aosr.reporting.scheme import Scheme, project_facing, project_midpoint
@@ -412,10 +412,11 @@ _SNAP_AWAY: Final = "照打數字，框邊會被吸到牆邊或旁邊那一區�
 
 
 def _send_and_cut(frame: Frame, key: str, to: tuple[str, Span, Span], others: list[CutBox],
-                  which: tuple[bool, bool]) -> "tuple[CutBox, dict[str, object]] | str":
+                  which: tuple[bool, bool], current: CutBox | None = None) -> "tuple[CutBox, dict[str, object]] | str":
     """照人打的數字建框，經網頁吸邊後交給 ``zone_edit.cut_wall`` 切牆。
 
-    ``which`` 指定印出的軸，取到 ``_PRINTED`` 指定的小數位數。沒印的軸沿用原值。
+    ``which`` 指定印出的軸，取到 ``_PRINTED`` 指定的小數位數。沒印的軸沿用原值。``current`` 是這一面上要改的那個框原來
+    在哪：有的話只吸改到的邊（網頁打數字改框那一步，``zone_edit.snap_changed_edges``），沒有（畫新框）四邊都吸。
     切成功回 (切的那塊框, 切完的結果)，失敗回一句白話原因。"""
     wall, u, v = to
     typed_u = (round(u[0], _PRINTED), round(u[1], _PRINTED)) if which[0] else u
@@ -424,7 +425,7 @@ def _send_and_cut(frame: Frame, key: str, to: tuple[str, Span, Span], others: li
         typed = CutBox(id=key, u_m=typed_u, v_m=typed_v)
     except ValidationError:
         return _ID_TOO_LONG
-    sent = snap_edges(typed, others, *frame.sizes[wall])
+    sent = snap_changed_edges(typed, current, others, *frame.sizes[wall])
     if not (_same(sent.u_m, u) and _same(sent.v_m, v)):
         return _SNAP_AWAY
     try:
@@ -462,8 +463,9 @@ def _cut_blocked(frame: Frame, moved: ZoneFrame, to: tuple[str, Span, Span], sta
                          v_m=cast(Span, tuple(cast(list[float], entry["v_m"])))) for entry in drawn if entry["id"] != key]
     except ValidationError:
         return _ID_TOO_LONG
-    # 人打的是句子印出來的數字（公分），網頁送出之前還會吸邊（``zone_edit.snap_edges``）：照那樣算出真的會送的框。
-    outcome = _send_and_cut(frame, key, to, others, which)
+    # 人打的是句子印出來的數字（公分），網頁送出之前還會吸改到的邊（``zone_edit.snap_changed_edges``）：照那樣算出真的會送的框。
+    current = CutBox(id=key, u_m=moved.u, v_m=moved.v) if moved.wall == wall and key != WHOLE_WALL_KEY else None
+    outcome = _send_and_cut(frame, key, to, others, which, current)
     if isinstance(outcome, str):
         return outcome
     sent, cut = outcome
