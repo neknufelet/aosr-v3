@@ -116,9 +116,10 @@ async function drawPreviews() {
 }
 
 // 可調範圍那一格（設計稿 IAM1b）：棉的厚度選項、空腔範圍、合計最深，都是 mm；沒登記上下限的寫「上下限未定」。
+// mm 留到小數兩位（g2 A29：修前四捨五入到整數，12.5 與 13 mm 都寫成 13）。
 function rangeText(entry) {
-  if (entry.kind !== "optimizable") return "上下限未定";
-  const mm = value => Math.round(value * 1000);
+  if (entry.kind !== "optimizable" && entry.kind !== "tunable_layers") return "上下限未定";
+  const mm = value => Number((value * 1000).toFixed(2));
   const parts = [];
   const wool = entry.porous_thickness;
   if (wool?.adjustable) parts.push("棉 " + (wool.choices_m?.length ? wool.choices_m.map(mm).join("／") : wool.range_m.map(mm).join("–")));
@@ -133,6 +134,14 @@ function rangeText(entry) {
     const what = item.field === "thickness_m" ? "板厚" : spec.fields[item.field].label;
     const fine = value => Number((value * 1000).toFixed(2));  // 板厚、孔徑是零點幾 mm 的量，不四捨五入到整數
     parts.push(spec.label + what + " " + (item.choices?.length ? item.choices.map(fine).join("／") : item.range.map(fine).join("–")));
+  }
+  // 可調多層構造（可調 VPR）照它登記的每一格變數寫（g2 A29：修前一律「上下限未定」）；不是長度的（板的面密度）照原單位寫，不換成 mm。
+  for (const item of entry.kind === "tunable_layers" ? entry.variables : []) {
+    const spec = form()[entry.layers[item.layer].kind], field = spec.fields[item.field];
+    const metres = item.field.endsWith("_m"), show = value => metres ? mm(value) : value;
+    const what = item.field === "thickness_m" ? "厚" : field.label;
+    parts.push(spec.label + what + " " + (item.choices?.length ? item.choices.map(show).join("／") : item.range.map(show).join("–")) +
+      (metres ? "" : " " + field.unit));
   }
   if (entry.max_total_depth_m) parts.push("合計 ≤ " + mm(entry.max_total_depth_m));
   return parts.join(" · ") || "上下限未定";
