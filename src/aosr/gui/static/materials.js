@@ -71,7 +71,9 @@ function newEntry(kind) {
             cavity: {adjustable: true, range_m: [0, 0.2], choices_m: null, initial_m: null},
             max_total_depth_m: null, suggested_total_depth_m: null};
   }
-  return {...common, kind, material: {kind: "assembly", backing: "rigid", layers: [{...defaultsFor("porous"), material_class: "fibrous"}]}};
+  // 「填一張實測表」開的就是實測阻抗表（g2 A35：修前開成多層構造）；換成多層構造時第一層照舊是纖維類的多孔層（fixedBlock）。
+  return {...common, kind, material: {kind: "measured_impedance", points: [], source_and_conditions: "",
+                                      base_assembly: {kind: "assembly", layers: [{kind: "air", thickness_m: 0.1}], backing: "rigid"}}};
 }
 
 // 清單上按「複製」或編輯器的「複製」：要複製的正是編輯器開著、改到一半的那一筆自己的材料時，從草稿複製（不然複本換掉編輯器，
@@ -361,7 +363,7 @@ function fixedBlock(entry, readonly) {
   const kindSelect = el("select", {id: "fixed-kind", disabled: readonly});
   for (const kind of listing.fixed_kinds) kindSelect.append(el("option", {value: kind, text: form()[kind].label}));
   kindSelect.value = material.kind;
-  const assembly = material.kind === "assembly" ? material : {layers: [defaultsFor("porous")], backing: "rigid"};
+  const assembly = material.kind === "assembly" ? material : {layers: [{...defaultsFor("porous"), material_class: "fibrous"}], backing: "rigid"};
   const measured = material.kind === "measured_impedance" ? material : {points: [], base_assembly: {layers: [{kind: "air", thickness_m: 0.1}], backing: "rigid"}, source_and_conditions: ""};
   const assemblyLayers = layerEditor("assembly-layers", assembly.layers, readonly);
   const baseLayers = layerEditor("base-layers", measured.base_assembly.layers, readonly);
