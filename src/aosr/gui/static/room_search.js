@@ -254,6 +254,12 @@ document.addEventListener("click", (event) => {
   if (!link || !row?.placed || document.body.dataset.step !== "01" || job?.scheme_id !== savedName()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
+  // 這幾間是照另一個模式（另一個耳高）搜的：不把那個模式的座位、耳高存回方案（Astra 審 #1557 第 1 條）。
+  const primary = collect().receiver_set?.points?.find((point) => point.role === "primary")?.position_m?.[2];
+  if (Number.isFinite(rooms.ear_height_m) && !(Math.abs(Number(primary) - rooms.ear_height_m) < 1e-6)) {
+    say("這幾間是照另一個模式搜的：換回那個模式再用，或重新搜房型", "notice");
+    return;
+  }
   action(async () => {
     const press = bottomPressed();
     fill(row);

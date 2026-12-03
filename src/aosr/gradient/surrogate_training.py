@@ -41,6 +41,7 @@ from aosr.config.surrogate_training import SurrogateTrainingSettings
 from aosr.gradient import run
 from aosr.gradient.boundary import BoundaryKey, surface_id
 from aosr.gradient.endpoint import material_impedances, materials_from_surfaces
+from aosr.gradient.depth_fit import fitting_thicknesses
 from aosr.gradient.material_gradient import (SurfaceDesign, checked_theta, depth_limits, depth_room, fitted_cavity,
                                              thickness_fits)
 from aosr.gradient.surrogate_coverage import COVERAGE_VERSION, TRAINING_VERSION, Coverage, FixedTarget
@@ -168,7 +169,13 @@ class TrainingSets:
         design = run.designs_for([preset] * len(self.keys), self.settings, kept=self.originals, mount=MOUNT_ON_WALL,
                                  table=self.presets)[0]
         cavity = (design.lower[1], design.upper[1]) if design.cavity_variable is not None else None
-        return _FamilyBox((design.lower[0], design.upper[0]), cavity, design.max_total_depth_m)
+        low, high = design.lower[0], design.upper[0]
+        if design.max_total_depth_m is not None:
+            # 厚度上界只取放得進總深度上限（加空腔下界）的最厚那一格：角點、中點、隨機點才都抽得到可行配置（#1113 r1-7）。
+            legal = [value for value in design.legal_thicknesses_m if low <= value <= high]
+            high = max(fitting_thicknesses(legal, design.max_total_depth_m, cavity[0] if cavity is not None else 0.0),
+                       default=low)
+        return _FamilyBox((low, high), cavity, design.max_total_depth_m)
 
     def _mounted(self, family: str, thickness: float, cavity: float | None = None) -> FaceSpec:
         box = self.boxes[family]
@@ -375,10 +382,12 @@ class TrainingSets:
             trained = {family.id for family in coverage.families}
             if trained != set(self.families):
                 raise ValueError(f"涵蓋那一節的家族 {sorted(trained)} 跟這一次抽的 {sorted(self.families)} 不同")
+            floor = self.settings.export.min_cavity_m
             for family in coverage.families:
                 box = self.boxes[family.id]
-                if (box.thickness, box.cavity, box.max_total_m) != (family.thickness_m, family.cavity_m,
-                                                                   family.max_total_depth_m):
+                # 涵蓋記的是匯出後真的留下空氣層的那一段（比匯出下限淺的拿掉，``surrogate_coverage._cavities``）。
+                kept = None if box.cavity is None or box.cavity[1] < floor else (max(box.cavity[0], floor), box.cavity[1])
+                if (box.thickness, kept, box.max_total_m) != (family.thickness_m, family.cavity_m, family.max_total_depth_m):
                     raise ValueError(f"涵蓋那一節記的家族 {family.id} 範圍跟這一次真的抽的盒界不同，不能照記")
             if coverage.fixed != tuple(item.coverage() for item in self.fixed):
                 raise ValueError("涵蓋那一節記的固定材料候選跟這一次真的放的不同，不能照記")

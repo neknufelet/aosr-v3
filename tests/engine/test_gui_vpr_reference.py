@@ -153,6 +153,24 @@ def test_the_band_comes_from_the_registry_and_every_sentence_follows_it(tmp_path
     assert "262.5 Hz 以下" in reference_only.plan_refused("前牆「z1」", "自編牆板")
 
 
+def test_curve_words_use_one_band_read_for_the_number_and_every_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = reference_only.band_hz()
+    later = 250.0
+    reads: list[float] = []
+
+    def changing_band() -> float:
+        reads.append(later if reads else first)
+        return reads[-1]
+
+    monkeypatch.setattr(reference_only, "band_hz", changing_band)
+    words = reference_only.words()
+    assert reads == [first]
+    assert words["band_hz"] == first
+    assert words["map_words"] == [f"{first:g} Hz 以下", "數字只能參考"]
+    for key in ("sentence", "band_words", "map_line", "kind_words", "search_why", "listed_why"):
+        assert f"{first:g} Hz 以下" in cast(str, words[key])
+
+
 # ---- 開跑計畫拒收 ----
 
 SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml"))

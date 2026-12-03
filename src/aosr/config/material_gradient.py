@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tomllib
+from math import inf, nextafter
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 
@@ -125,10 +126,10 @@ class TemplateSettings(BaseModel):
     max_seconds: StrictInt = Field(ge=1)
 
 
-def centimeters(value: float) -> str:
+def centimeters(value: float, *, digits: int = 6) -> str:
     """範圍那幾句給人看的數字（#1199）：公尺換成公分、照 ``:g`` 去掉多餘的零（第 2 支的範圍格子是公分）。
     住設定層（#1234）：材料庫接成搜尋家族那一步（``materials`` 層）寫空腔下限那一句也用這一支。"""
-    return f"{value * 100:g}"
+    return f"{value * 100:.{digits}g}"
 
 
 class ExportSettings(BaseModel):
@@ -148,11 +149,23 @@ class ExportSettings(BaseModel):
         「空腔深度…要至少…，或取消勾選「有空腔這一格」」（``materials.js`` 那一個勾選的名字）；能調的與分區範圍講下限。"""
         if not 0.0 < low_m < self.min_cavity_m:
             return None
-        floor = centimeters(self.min_cavity_m)
+        # 從原本的六位有效數字開始，直到兩數分得開，且照提示換回公尺恰好是下限。
+        for digits in range(6, 18):
+            low = centimeters(low_m, digits=digits)
+            floor = centimeters(self.min_cavity_m, digits=digits)
+            if low != floor and float(floor) / 100 == self.min_cavity_m:
+                break
+        else:
+            # 十七位已能還原公分浮點數。換回仍偏低就把提示抬一格，兩數仍相同則把拒收值的顯示降一格。
+            floor_cm = float(floor)
+            if floor_cm / 100 < self.min_cavity_m:
+                floor = f"{nextafter(floor_cm, inf):.17g}"
+            elif low == floor:
+                low = f"{nextafter(float(low), 0.0):.17g}"
         reason = f"因為比 {floor} cm 薄的空腔匯出時會整層拿掉"
         if not adjustable:
-            return f"空腔深度 {centimeters(low_m)} cm 要至少 {floor} cm，或取消勾選「有空腔這一格」，{reason}"
-        return f"空腔下限 {centimeters(low_m)} cm 要寫 0（可以沒有空腔）或至少 {floor} cm，{reason}"
+            return f"空腔深度 {low} cm 要至少 {floor} cm，或取消勾選「有空腔這一格」，{reason}"
+        return f"空腔下限 {low} cm 要寫 0（可以沒有空腔）或至少 {floor} cm，{reason}"
 
 
 class FamilySettings(BaseModel):
