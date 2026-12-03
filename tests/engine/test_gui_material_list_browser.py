@@ -276,3 +276,22 @@ def test_1257_f_return_from_designer_opens_the_saved_draft_group(tmp_path: Path,
         expect(folded).to_have_js_property("open", True)
         expect(folded.locator('[data-id="user_wool_32k_copy"]').get_by_role("link", name="棉層草稿")).to_be_visible()
         assert watched.page_errors == []
+
+
+def test_1247_g_original_wall_preview_names_its_calculation_backing(tmp_path: Path, browser: Browser) -> None:
+    """#1247-g：背後接原牆的構造，清單小曲線是當硬牆算的；曲線旁要照伺服器回的那一句寫出計算條件（跟分區頁同一句），
+    清單重讀、預覽走快取那一次也一樣。"""
+    entry = construction("zone_wall", id="panel_zone_wall", label="原牆布面")
+    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/panel_zone_wall", data=entry).ok
+        arrangement = page.request.post(f"{base}/api/material-curve", data=entry).json()["arrangement"]
+        assert arrangement
+        page.goto(f"{base}/materials#param")
+        row = page.get_by_role("tabpanel").locator('[data-id="panel_zone_wall"]')
+        for refresh in (False, True):
+            if refresh:
+                page.evaluate("loadListing()")
+            expect(row.locator("svg.curve")).to_be_visible()
+            expect(row.locator(".preview").get_by_text(arrangement, exact=True)).to_be_visible()
+        assert watched.page_errors == []

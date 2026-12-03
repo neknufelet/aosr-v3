@@ -47,10 +47,11 @@ function absorptionAt(result, hz) {
   return a[i - 1] + t * (a[i] - a[i - 1]);
 }
 
-function showPreview(box, {svg, warnings, showBadge, a125}) {
+function showPreview(box, {svg, warnings, showBadge, a125, arrangement}) {
   const curve = svg.cloneNode(true);
   curve.setAttribute("preserveAspectRatio", "none");  // 清單的小曲線拉滿那一格（線寬由 CSS 固定不變形）
   box.replaceChildren(curve);
+  if (arrangement) box.append(el("small", {class: "preview-note", text: arrangement}));
   const row = box.closest("article");
   const cell = row.querySelector(".a125");
   if (cell && a125 != null) cell.textContent = a125.toFixed(2);
@@ -85,8 +86,10 @@ async function drawPreviews() {
         const warnings = reply.body.warnings.map(line => line.text);
         const reference = reply.body.reference_only;
         if (reference) warnings.push(reference.sentence, reference.why_only);
+        // 背後接原牆的構造，預覽是當硬牆算的：伺服器回的那一句計算條件（arrangement）一起存進快取、寫在小曲線底下，
+        // 跟分區頁同一個條件、同一句（#1247-g：修前快取沒存這一句，清單只看得到「背後接原牆」）。
         const preview = {body, svg: smallCurve(entry, reply.body), warnings, showBadge: needsPreviewBadge(reply.body),
-          a125: absorptionAt(reply.body, 125)};
+          a125: absorptionAt(reply.body, 125), arrangement: entry.backing === "zone_wall" ? reply.body.arrangement : null};
         previewCache.set(entry.id, preview);
         showPreview(box, preview);
       } catch (error) {
