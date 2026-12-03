@@ -20,7 +20,7 @@ from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _open_scheme, _write
 from tests.engine.test_gui_zone_mirror_draw_browser import FRONT, H, NAME, W, _drawn, _matches_mirror
-from tests.engine.test_gui_zone_mirror_refused_browser import RIGHT_END
+from tests.engine.test_gui_zone_mirror_refused_browser import RIGHT_END, RIGHT_START
 from tests.engine.test_gui_zone_symmetry_browser import _settled
 
 SHIFT_M = 0.0004  # 整組往右挪 0.4 mm：軸不在整毫米上
@@ -56,6 +56,23 @@ def test_typing_the_shown_repair_width_cuts_both_sides(tmp_path: Path, browser: 
         assert shown is not None and "往內收" in reason, reason
         in_step(page, "#elevation [data-zone-id=z1] > rect").click()
         in_step(page, "#elevation-width").fill(shown[2])
+        _cut_by(page, "press:Enter")
+        _settled(page)
+        zones = _drawn(page)
+        assert set(zones) == {"z1", "z2"}, (shown[0], zones)
+        _matches_mirror(page, FRONT, zones["z1"], zones["z2"])
+
+
+def test_typing_the_shown_repair_left_edge_cuts_both_sides(tmp_path: Path, browser: Browser) -> None:
+    """同一間房，框貼右牆、離軸夠遠：修法是整塊往對稱軸挪，只改離左緣；照畫面寫的離左緣打進去，兩邊都要切得出來。"""
+    with _room(tmp_path, browser) as page:
+        _drag(page, W, H, RIGHT_START, RIGHT_END)
+        _settled(page)
+        reason = in_step(page, "#elevation-note").inner_text()
+        shown = re.search(r"改成：離左緣 ([0-9.]+)、寬 ([0-9.]+)", reason)
+        assert shown is not None and "整塊往對稱軸挪" in reason, reason
+        in_step(page, "#elevation [data-zone-id=z1] > rect").click()
+        in_step(page, "#elevation-left").fill(shown[1])
         _cut_by(page, "press:Enter")
         _settled(page)
         zones = _drawn(page)
