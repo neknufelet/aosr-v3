@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from typing import cast
 
+import pytest
+
 from playwright.sync_api import Browser, expect
 
 from tests.engine.test_gui_browser import _open, browser as browser
@@ -26,13 +28,18 @@ CROSS = {"front": (-0.1, 0.0, 0.0), "back": (0.1, 0.0, 0.0), "left": (0.0, -0.1,
 AWAY = (-1.58, -0.1075, 0.0)
 
 
-def _cross(data_dir: Path, shift: tuple[float, float, float]) -> Path:
+Offset = tuple[float, float, float]
+# 沙發靠後牆、周圍點是主位前面一排弧：只在主位一側，但離主位不比這一排自己寬，不算「不在主位旁邊」（Fable 審第 2 條）。
+ARC = {"front": (-0.2, 0.0, 0.0), "left": (-0.1, -0.15, 0.0), "right": (-0.1, 0.15, 0.0)}
+
+
+def _cross(data_dir: Path, shift: Offset, offsets: dict[str, Offset] = CROSS, primary: Offset = PRIMARY) -> Path:
     path = data_dir / "schemes" / f"{NAME}.json"
     document = cast(Record, json.loads(path.read_text(encoding="utf-8")))
-    points: list[Record] = [{"receiver_id": "main", "role": "primary", "position_m": list(PRIMARY), "importance": 1.0}]
-    for name, offset in CROSS.items():
+    points: list[Record] = [{"receiver_id": "main", "role": "primary", "position_m": list(primary), "importance": 1.0}]
+    for name, offset in offsets.items():
         points.append({"receiver_id": name, "role": "surrounding", "importance": 1.0, "direction_relative_to_primary": name,
-                       "position_m": [round(p + o + s, 6) for p, o, s in zip(PRIMARY, offset, shift, strict=True)]})
+                       "position_m": [round(p + o + s, 6) for p, o, s in zip(primary, offset, shift, strict=True)]})
     document["receiver_set"] = {"points": points}
     path.write_text(json.dumps(document), encoding="utf-8")
     return path
@@ -52,9 +59,12 @@ def test_points_away_from_the_seat_are_named_and_one_click_brings_them_back(brow
         expect(away).to_be_visible()
         expect(away).to_contain_text("周圍點不在主位旁邊")
         expect(away).to_contain_text("1.6 m")
-        page.click("#around-back")
+        # 連按兩下：第二下讀回來已經圍著主位，不存，也不留「存檔中…」（Fable 審第 1 條）。
+        page.evaluate("() => { const button = document.getElementById('around-back'); button.click(); button.click(); }")
         page.wait_for_function("window.searchFacts()?.surrounding_m?.every((item) => Math.max(...item.offset_m.map(Math.abs)) < 0.1 + 1e-9)")
         expect(away).to_be_hidden()
+        page.wait_for_function("window.pendingSaves() === null")
+        expect(page.locator("#now-message")).not_to_contain_text("存檔中")
         stored = _stored(path)
         assert stored["main"] == list(PRIMARY)
         for name, offset in CROSS.items():
@@ -72,11 +82,27 @@ def test_points_away_from_the_seat_are_named_and_one_click_brings_them_back(brow
         _clean(page, watched.page_errors + watched.console_errors)
 
 
-def test_points_already_around_the_seat_say_nothing(browser: Browser, tmp_path: Path) -> None:
-    path = _cross(_data(tmp_path), (0.0, 0.0, 0.0))
+@pytest.mark.parametrize("offsets", [CROSS, ARC], ids=["cross", "arc"])
+def test_points_already_around_the_seat_say_nothing(browser: Browser, tmp_path: Path, offsets: dict[str, Offset]) -> None:
+    path = _cross(_data(tmp_path), (0.0, 0.0, 0.0), offsets)
     with _serve(path.parent.parent, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#around-distance")).to_have_value("0.1")
-        expect(page.locator("#ss-plan circle.around")).to_have_count(len(CROSS))
+        expect(page.locator("#ss-plan circle.around")).to_have_count(len(offsets))
         expect(page.locator("#around-away")).to_be_hidden()
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_bringing_them_back_that_would_leave_the_room_says_so_and_saves_nothing(browser: Browser, tmp_path: Path) -> None:
+    """主位離後牆 0.1 m、這一組不對稱（x 位移 −2.0～−1.2）：正中對到主位會穿出後牆，先講、不存（Fable 審第 4 條）。"""
+    primary = (5.9, 2.0, 1.2)
+    offsets: dict[str, Offset] = {"front": (-2.0, 0.0, 0.0), "back": (-1.2, 0.0, 0.0), "left": (-1.6, -0.1, 0.0), "right": (-1.6, 0.1, 0.0)}
+    path = _cross(_data(tmp_path), (0.0, 0.0, 0.0), offsets, primary)
+    before = path.read_text(encoding="utf-8")
+    with _serve(path.parent.parent, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#around-away")).to_be_visible()
+        page.click("#around-back")
+        expect(page.locator("#now-message")).to_have_text("搬回主位旁邊會超出房間：先把主位挪離牆一點")
+        page.wait_for_function("window.pendingSaves() === null")
+        assert path.read_text(encoding="utf-8") == before
         _clean(page, watched.page_errors + watched.console_errors)

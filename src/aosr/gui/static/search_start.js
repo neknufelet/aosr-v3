@@ -624,20 +624,21 @@ function fillNow(force = false) {
   byId("around-away").hidden = !shift;
   byId("around-away-text").textContent = shift ? `周圍點不在主位旁邊：整組離主位 ${Math.hypot(...shift).toFixed(1)} m` : "";
 }
-// 周圍點（位移＝周圍點減主位）整組有沒有圍著主位：每一軸上周圍點有前有後（有散開）時，主位要落在它們的最小～最大之間；
-// 沒散開的那一軸不判（只有一點、或全在同一高度）。落在外面的軸回「整組要平移多少」（把那一軸的最小～最大正中對到主位，
-// 彼此間距不變）；都在裡面回 null。不用門檻：圍著主位就是主位在它們中間。邊上 1 微米內算在裡面（方案存到微米）。
+// 周圍點（位移＝周圍點減主位）整組有沒有圍著主位：主位離這組的外框（各軸最小～最大圍成的盒子）比這組自己最寬的那一邊還遠，
+// 才算整組不在主位旁邊——跟這組自己的大小比，不另訂門檻：只在主位一側的一排（沙發前的弧）離主位不比自己寬，不算（Fable 審第 2 條）。
+// 判出來時回「整組要平移多少」：主位落在外面的那幾軸，把那一軸的最小～最大正中對到主位（彼此間距不變）；沒判出來回 null。
+// 邊上 1 微米內算在裡面（方案存到微米）。
 const AROUND_TIDY = 1e-6;
 function aroundShift(offsets) {
   if (offsets.length < 2) return null;
-  let away = false;
-  const shift = [0, 1, 2].map((axis) => {
-    const values = offsets.map((offset) => offset[axis]), low = Math.min(...values), high = Math.max(...values);
-    if (!(high - low > AROUND_TIDY) || (low <= AROUND_TIDY && high >= -AROUND_TIDY)) return 0;
-    away = true;
-    return -(low + high) / 2;
+  const spans = [0, 1, 2].map((axis) => {
+    const values = offsets.map((offset) => offset[axis]);
+    return [Math.min(...values), Math.max(...values)];
   });
-  return away ? shift : null;
+  const outside = spans.map(([low, high]) => (low > AROUND_TIDY ? low : high < -AROUND_TIDY ? -high : 0));
+  const widest = Math.max(...spans.map(([low, high]) => high - low));
+  if (!(Math.hypot(...outside) > widest)) return null;
+  return spans.map(([low, high], axis) => (outside[axis] ? -(low + high) / 2 : 0));
 }
 window.searchAroundShift = aroundShift;
 function moveAround() {

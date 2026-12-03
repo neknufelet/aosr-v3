@@ -265,8 +265,16 @@ function moveAroundBack() {
     const points = next.receiver_set.points, primary = points.find((point) => point.role === "primary").position_m;
     const around = points.filter((point) => point.role === "surrounding");
     const shift = window.searchAroundShift(around.map((point) => point.position_m.map((value, index) => value - primary[index])));
-    if (!shift) return;
-    for (const point of around) point.position_m = point.position_m.map((value, index) => Number((value + shift[index]).toFixed(6)));
+    // 讀回來已經圍著主位（連按兩下的第二下、或別的分頁剛搬好）：不存，把「存檔中…」收掉、重讀，提醒跟著收（Fable 審第 1 條）。
+    if (!shift) { if (here()) say(""); await window.reloadSearchScheme?.(); return; }
+    const moved = around.map((point) => point.position_m.map((value, index) => Number((value + shift[index]).toFixed(6))));
+    // 搬過去會出房間（主位貼著牆、這組不對稱）：先講，不送去給伺服器擋（同「周圍點離主位」那一格，Fable 審第 4 條）。
+    const room = [next.scene.room_m.Lx, next.scene.room_m.Ly, next.scene.room_m.Lz];
+    if (moved.some((position) => position.some((value, axis) => value < 0 || value > room[axis]))) {
+      if (here()) say("搬回主位旁邊會超出房間：先把主位挪離牆一點", true);
+      return;
+    }
+    around.forEach((point, index) => { point.position_m = moved[index]; });
     await save(next);
   }, "now-message");
 }
