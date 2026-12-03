@@ -163,12 +163,19 @@ def test_plane_limit_and_tiny_faces(settings: RoomShellImportSettings) -> None:
     assert report.ok
 
 
-def test_settings_reject_missing_or_bad_values(settings: RoomShellImportSettings) -> None:
+@pytest.mark.parametrize("overflow_field", (
+    "weld_m", "coplanar_angle_deg", "coplanar_offset_m", "min_triangle_area_m2",
+    "parallel_angle_deg", "parallel_min_area_m2",
+))
+def test_settings_reject_missing_or_bad_values(settings: RoomShellImportSettings, overflow_field: str) -> None:
     data = settings.model_dump()
     with pytest.raises(ValueError, match="十進位"):
         RoomShellImportSettings.model_validate({**data, "weld_m": 0.0001})
     with pytest.raises(ValueError, match="大於零"):
         RoomShellImportSettings.model_validate({**{k: str(v) for k, v in data.items()}, "weld_m": "0"})
+    valid = {key: str(value) if isinstance(value, float) else value for key, value in data.items()}
+    with pytest.raises(ValueError, match=rf"(?s){overflow_field}.*有限"):
+        RoomShellImportSettings.model_validate({**valid, overflow_field: "9" * 309})
 
 
 def test_owner_test_room_reads_and_passes(settings: RoomShellImportSettings) -> None:
