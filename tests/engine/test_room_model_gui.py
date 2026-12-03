@@ -182,3 +182,22 @@ def test_background_run_gives_one_curve_per_speaker_on_the_official_axis(tmp_pat
     gaps = [abs(a - b) for curve, rigid in zip(curves, hard_curves, strict=True)
             for a, b in zip(curve["spl_db"], rigid["spl_db"], strict=True)]
     assert max(gaps) > 1.0  # 吸音棉那一層真的有吃到阻抗（全部硬牆時模態峰更尖）
+
+
+def test_a_construction_that_needs_the_original_wall_is_not_offered_or_taken(tmp_path: Path) -> None:
+    """逐塊審主線第二步「構造與實測輸入」高 2-06（Astra）：要貼在原牆上的構造（背後接那一區的原牆），自訂房間一個圖層只有
+    一個材料欄、給不了原牆；修前選單列得出、快照收得進，實算默默照剛背算。修後選單不列，直接送也擋，講清楚為什麼。"""
+    from aosr.materials.library import ConstructionEntry
+    coat = ConstructionEntry.model_validate({
+        "kind": "construction", "id": "lab_coat", "label": "自編牆貼", "provenance": "literature", "source": "考卷自編",
+        "placement": "wall", "backing": "zone_wall", "product": False,
+        "layers": [{"kind": "porous", "material_class": "fibrous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 16000.0}]})
+    user_library_path(tmp_path / "data").parent.mkdir(parents=True, exist_ok=True)
+    user_library_path(tmp_path / "data").write_text(dump_user_library((coat,)), encoding="utf-8")
+    with _client(tmp_path) as client:
+        model = _upload(client)
+        choices = model["choices"]
+        assert isinstance(choices, list) and "lab_coat" not in [c["key"] for c in choices]
+        names = _layer_names(model)
+        refused = client.post(f"/api/room-models/{model['id']}/runs", json={"materials": {name: "lab_coat" for name in names}})
+        assert refused.status_code == 400 and "要貼在原牆上" in refused.text, refused.text
