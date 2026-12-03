@@ -35,8 +35,9 @@ from aosr.gradient.material_gradient import SearchStopped, StopCheck, Unestimabl
 from aosr.gradient.material_gradient_ledger import read_ledger
 from aosr.gradient.run import (
     LEDGER_FILE, STATUS_FILE, GradientStatus, State, ledger_progress, now_text, resume_search, run_search,
-    read_project, stop_requested, template_ledger_progress, write_json_atomic,
+    read_project, stop_requested, write_json_atomic,
 )
+from aosr.gradient.template_ledger import template_ledger_progress
 from aosr.gradient.ties import TieBroken
 
 if TYPE_CHECKING:

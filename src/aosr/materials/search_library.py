@@ -209,6 +209,17 @@ def vpr_search_family(entry: TunableLayersEntry) -> tuple[FamilySettings, Librar
                                  scattering=entry.scattering)
 
 
+def refuse_family_clash(settings: MaterialGradientSettings, entries: Sequence[LibraryEntry]) -> None:
+    """材料庫有材料的代號跟搜尋設定的材料家族同名就拒收（#1202-2；#1506-r 起網頁與命令列共用這一支）。
+
+    要在 :func:`with_user_materials` 之前叫：可最佳化材料撞名時才不會先丟出 pydantic（資料驗證套件）的原始錯誤。
+    撞名的每一筆都點名（照代號排），一句話講完。"""
+    family_ids = {family.id for family in settings.family}
+    clash = sorted((entry for entry in entries if entry.id in family_ids), key=lambda entry: entry.id)
+    if clash:
+        raise MaterialsRefused("、".join(_name(entry) for entry in clash) + "的代號跟搜尋設定的材料家族同名，請到材料庫改代號")
+
+
 def zone_wall_words(label: str) -> str:
     """背後要接這一區原牆的構造被放進准用清單時那一句（開跑拒收與分區頁標紅同一句，Astra 補審 #1247 第 3 條）。只寫材料庫裡
     給人看的名字，不露材料代號（#1468 分區線審查 L3）。"""
