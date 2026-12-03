@@ -30,9 +30,10 @@ def test_1257_b_first_write_landing_after_the_missing_check_is_reused(tmp_path: 
         assert _stored(page, base) == {}
 
         # 首筆這時才落地：前端已經核過一次、沒找到。
-        first = sent.value
-        assert page.request.put(first.url, data=first.post_data_json, headers={"If-None-Match": "*"}).ok
-        first_id = first.post_data_json["id"]
+        first = sent.value.post_data_json
+        assert isinstance(first, dict)
+        assert page.request.put(sent.value.url, data=first, headers={"If-None-Match": "*"}).ok
+        first_id = first["id"]
         original = _stored(page, base)[first_id]
         _save(page, "最佳化材料")
         assert _stored(page, base) == {first_id: original | {"label": "遲來的首筆改名"}}

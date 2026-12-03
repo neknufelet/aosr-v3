@@ -25,7 +25,7 @@ from aosr.geometry.shoebox import Wall
 from aosr.gradient import endpoint
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import ranged_starts
-from aosr.gradient.material_gradient import baseline_theta, is_feasible
+from aosr.gradient.material_gradient import FloatVector, baseline_theta, is_feasible
 from aosr.gradient.start_config import designs_for, presets_table
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.materials import library
@@ -157,6 +157,11 @@ def test_1237_c_zone_cavity_range_narrows_the_real_start_and_export() -> None:
     assert isinstance(material, Assembly)
     assert tuple(layer.thickness_m for layer in material.layers if isinstance(layer, AirLayer)) == (high,)
 
+def _in_precision(values: np.ndarray, dtype: type[np.float32] | type[np.float64]) -> FloatVector:
+    """θ 換成單精度（float32）或雙精度（float64）。"""
+    return values.astype(np.float32) if dtype is np.float32 else values.astype(np.float64)
+
+
 @pytest.mark.parametrize("dtype", (np.float32, np.float64), ids=("float32", "float64_control"))
 def test_1237_a_cavity_at_the_accepted_floor_survives_export(
     tmp_path: Path, dtype: type[np.float32] | type[np.float64],
@@ -167,7 +172,7 @@ def test_1237_a_cavity_at_the_accepted_floor_survives_export(
     minimum = 0.005
     settings = SETTINGS.model_copy(update={"export": ExportSettings(min_cavity_m=minimum)})
     designs = _zone_designs(settings, (minimum, 0.05), tmp_path)
-    theta = _theta(designs, minimum).astype(dtype)
+    theta = _in_precision(_theta(designs, minimum), dtype)
     assert is_feasible(theta, designs)
     material = endpoint.materials_from_surfaces(designs, theta, settings)[Wall.from_name(FACE)]
     assert isinstance(material, Assembly)
@@ -178,11 +183,11 @@ def test_1237_a_cavity_at_the_accepted_floor_survives_export(
 
     thinner = float(np.nextafter(dtype(minimum), dtype(0.0)))
     optional = _zone_designs(settings, (0.0, 0.05), tmp_path)
-    theta = _theta(optional, thinner).astype(dtype)
+    theta = _in_precision(_theta(optional, thinner), dtype)
     thin_material = endpoint.materials_from_surfaces(optional, theta, settings)[Wall.from_name(FACE)]
     assert isinstance(thin_material, Assembly)
     assert all(not isinstance(layer, AirLayer) for layer in thin_material.layers)
-    np.testing.assert_array_equal(endpoint.exported_theta(optional, theta, settings), _theta(optional, 0.0).astype(dtype))
+    np.testing.assert_array_equal(endpoint.exported_theta(optional, theta, settings), _in_precision(_theta(optional, 0.0), dtype))
 
 # ---- 判法與拒收句（一份判法，四個地方叫） ----
 

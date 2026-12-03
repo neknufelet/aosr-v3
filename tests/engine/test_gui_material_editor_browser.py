@@ -378,7 +378,9 @@ def test_1253_a_copy_to_designer_carries_the_unsaved_form(tmp_path: Path, browse
         assert after["woven_pair"] == before
         assert after["woven_pair_copy"]["notes"] == ["保留這次改稿的註記"]
         # 設計器替多孔層補上預設模型（既有行為），只比原本寫的那幾格。
-        wool, air = after["woven_pair_copy"]["layers"]
+        layers = after["woven_pair_copy"]["layers"]
+        assert isinstance(layers, list) and len(layers) == 2
+        wool, air = layers
         assert {key: wool[key] for key in porous} == porous and air == {"kind": "air", "thickness_m": .076}
         assert watched.page_errors == []
 
