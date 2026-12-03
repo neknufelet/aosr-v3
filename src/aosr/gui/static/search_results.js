@@ -283,23 +283,25 @@ async function use(event) {
     await getJson(`/api/schemes/${encodeURIComponent(name)}`,
       {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
     leaving = true;
-    // 去 03 的導覽可能沒成（載入時按 Esc／停止、回 204）：頁面留在原地，旗子不能只靠快取還回的 pageshow 放下。等一個輪詢間隔
-    // （POLL_MS，這一頁沒有專門的離頁等待；同性質的 zone_modes.js LEAVE_WAIT_MS 不在這一頁）還在這一頁就放下、清掉那一句；
+    // 去 03 的導覽可能沒成（載入時按 Esc／停止、回 204）：頁面留在原地，旗子不能只靠快取還回的 pageshow 放下。等
+    // window.LEAVE_WAIT_MS（app_shell.js，跟輸入頁「開始挑材料」離頁沒成同一個）還在這一頁就照 settle 收尾；
     // 候選已經存進方案，之後右欄的改動由 current() 重讀伺服器那一份再改，不會蓋回舊座標（Fable 複查第 1 點）。
     // 頁面進了快取，計時器跟著凍住，還回來會接著數：還回那一刻先拿掉，不准它在下一次寫回中途把旗子放下。
-    const stuck = setTimeout(() => { applying = false; if (byId("pr-note").textContent === WRITING) note(""); }, POLL_MS);
+    const stuck = setTimeout(settle, window.LEAVE_WAIT_MS);
     window.addEventListener("pageshow", () => clearTimeout(stuck), {once: true});
     location.href = `/?step=03&scheme=${encodeURIComponent(name)}`;
   } catch (error) { note(`寫不回方案：${error.message}`); } finally { if (!leaving) applying = false; }
 }
-window.searchApplying = () => applying;
-// 進了 03 又按上一頁、瀏覽器把這一頁從快取原樣還回來：寫回那一段早就結束，右欄照常收改動，不准一直拒收。
-// 還回來的這一頁畫的還是寫回前的位置（右欄、「現在」幾格）：放下旗子之後重讀方案，換成寫回之後的（Fable 複查第 2 點）。
-window.addEventListener("pageshow", (event) => {
-  if (!event.persisted) return;
+// 寫回之後人還在這一頁（去 03 沒成、或從快取還回）：寫回那一段早就結束，放下旗子讓右欄照常收改動；「寫回方案中…」還是那一句
+// 才清（別的訊息不動）；畫著的還是寫回前的位置（右欄、「現在」幾格），重讀方案換成寫回之後的（Fable 複查第 1、2 點與補修）。
+function settle() {
   applying = false;
+  if (byId("pr-note").textContent === WRITING) note("");
   window.reloadSearchScheme?.();
-});
+}
+window.searchApplying = () => applying;
+// 進了 03 又按上一頁、瀏覽器把這一頁從快取原樣還回來：照 settle 收尾，不准一直拒收、不准還掛著「寫回方案中…」。
+window.addEventListener("pageshow", (event) => { if (event.persisted) settle(); });
 
 async function stop() {
   if (!job) return;

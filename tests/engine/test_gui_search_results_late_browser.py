@@ -3,8 +3,9 @@
 - 第 10 條：右欄改的（這裡是喇叭離前牆）還在存，就按「用第 1 組，下一步」——要等那一筆存好才讀方案、寫回候選，
   不准兩筆整份存檔同時在路上（晚到的那一筆會把候選座標蓋回去）。
 - 包一複查 L-b：等完右欄存檔、寫回候選那一段，右欄又改——這一下不收、講原因，不准讀舊版的那一筆存回去蓋掉候選；
-  進 03 之後這一頁被從快取還回來，右欄要照常收改動；右欄與「現在」幾格要換成寫回之後的位置（Fable 複查第 2 點）。
-- Fable 複查第 1 點：寫回之後去 03 的導覽沒成（停在原頁）——等過退路時間，右欄要改得動、「寫回方案中…」要拿掉。
+  進 03 之後這一頁被從快取還回來，右欄要照常收改動、「寫回方案中…」要拿掉；右欄與「現在」幾格要換成寫回之後的位置（Fable 複查第 2 點）。
+- Fable 複查第 1 點：寫回之後去 03 的導覽沒成（停在原頁）——等過退路時間，右欄要改得動、「寫回方案中…」要拿掉、
+  右欄與「現在」幾格換成寫回之後的位置。
 - Fable 複查第 3 點：「用第 1 組，下一步」連按兩下——只准開一次寫回、只送一筆候選；那一筆失敗之後旗子要放下。
 - 第 20 條：甲正在搜，頁面換讀乙、乙的搜尋清單還沒回來時按頁底「停止」——不准停到甲那一場。
 - 包一審查 M1：甲正在搜，重讀甲失敗、頁面方案名字一直是空的——按頁底「停止」要停得到甲那一場，不准永遠擋掉。
@@ -17,14 +18,12 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import cast
 
 import pytest
 from playwright.sync_api import APIResponse, Browser, Page, Route, expect
 
-from aosr.gui.app import STATIC
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
@@ -79,6 +78,25 @@ def _until(page: Page, found: list[Route]) -> Route:
         # 扣住的請求是 Python 這邊的路由回呼記下的，頁面上沒有條件可等；同步介面要靠這一小段讓回呼進來（有上限，等不到就紅）。
         page.wait_for_timeout(25)
     raise AssertionError("等不到那一個請求")
+
+
+def _pause_clock(page: Page) -> None:
+    """開頁讀定之後把頁面的假時鐘停住：寫回之後的退路計時器只在考卷快轉時才走，不靠「真時間幾秒內跑完」才綠。"""
+    page.clock.pause_at(cast(int, page.evaluate("Date.now()")) + 50)
+
+
+def _leave_wait_ms(page: Page) -> int:
+    """寫回之後離頁沒成的退路等多久：照頁面上那一個共用常數讀（app_shell.js 的 window.LEAVE_WAIT_MS），考卷不另寫一個數字。"""
+    return cast(int, page.evaluate("() => window.LEAVE_WAIT_MS"))
+
+
+def _shows_the_written_back_place(page: Page, placed: Record) -> None:
+    """頁面換成寫回之後的位置：前牆是 x 起點牆、候選兩支喇叭的 x 一樣，離前牆就是那個 x；右欄那一份方案的喇叭要等於候選的。
+    這兩條也等重讀落定，之後再改才不會撞上重讀那一段。"""
+    expect(page.locator("#now-front")).to_have_value(str(cast(dict[str, Record], placed["speakers"])["left"]["x"]))
+    page.wait_for_function("want => Object.entries(want).every(([key, point]) => ['x', 'y', 'z'].every("
+                           "(axis) => window.searchSchemeDocument()?.speakers?.[key]?.[axis] === point[axis]))",
+                           arg=placed["speakers"])
 
 
 def test_using_a_placement_waits_for_the_right_column_edit_still_saving(browser: Browser, tmp_path: Path) -> None:
@@ -167,7 +185,7 @@ def test_coming_back_to_the_page_from_the_cache_takes_edits_again(browser: Brows
     placed = _placed(data_dir, 0.1)
     replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]}, "/api/search-jobs/j1/placements": _rows(),
                                   "/api/search-jobs/j1/placements/0": {"curves": [], "reflections": {"error": "考卷沒給"}, "placed": placed}}
-    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank", fake_clock=True) as watched:
         page = watched.page
         _answer(page, url, replies, {})
         page.route(lambda address: "step=03" in address, lambda route: route.fulfill(status=204))
@@ -176,39 +194,31 @@ def test_coming_back_to_the_page_from_the_cache_takes_edits_again(browser: Brows
         expect(go).to_have_attribute("aria-disabled", "false")
         expect(page.locator("#now-front")).to_have_value("1")
         page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=NAME)
+        _pause_clock(page)
         with page.expect_request(lambda request: "step=03" in request.url):
             go.click()
         assert "/search-start" in page.url
         stored = json.loads(_scheme(data_dir).read_text(encoding="utf-8"))
         assert stored["speakers"] == placed["speakers"]
+        expect(page.locator("#pr-note")).to_have_text("寫回方案中…")
         # 寫回之後、離頁之前：右欄照 L-b 拒收（這一段是對的，確認考卷真的停在「寫回之後」）。
         page.fill("#now-front", "1.4")
         page.locator("#now-front").press("Tab")
         expect(page.locator("#now-message")).to_have_text("正在把選的那一組寫回方案，這一下沒收")
         page.evaluate("() => window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
         assert page.evaluate("() => window.searchApplying()") is False, "從快取還回這一頁，右欄還是一直拒收改動"
-        # Fable 複查第 2 點：還回來的這一頁要換成寫回之後的位置。前牆是 x 起點牆、候選兩支喇叭的 x 一樣，離前牆就是那個 x；
-        # 右欄那一份方案的喇叭要等於候選的。這兩條也等重讀落定，下面再改才不會撞上重讀那一段。
-        expect(page.locator("#now-front")).to_have_value(str(cast(dict[str, Record], placed["speakers"])["left"]["x"]))
-        page.wait_for_function("want => Object.entries(want).every(([key, point]) => ['x', 'y', 'z'].every("
-                               "(axis) => window.searchSchemeDocument()?.speakers?.[key]?.[axis] === point[axis]))",
-                               arg=placed["speakers"])
+        expect(page.locator("#pr-note")).not_to_have_text("寫回方案中…")
+        _shows_the_written_back_place(page, placed)  # Fable 複查第 2 點：還回來的這一頁要換成寫回之後的位置
         with page.expect_request(lambda request: request.method == "PUT"):
             page.fill("#now-front", "1.4")
             page.locator("#now-front").press("Tab")
         assert watched.page_errors == []
 
 
-def _leave_wait_ms() -> int:
-    """寫回之後離頁沒成的退路等多久：照 search_results.js 用的那一個常數讀，考卷不另寫一個數字。"""
-    found = re.search(r"^const POLL_MS = (\d+);", (STATIC / "search_results.js").read_text(encoding="utf-8"), re.MULTILINE)
-    assert found, "search_results.js 找不到 POLL_MS"
-    return int(found.group(1))
-
-
 def test_a_trip_to_03_that_never_happens_gives_the_right_column_back(browser: Browser, tmp_path: Path) -> None:
     """Fable 複查第 1 點：寫回候選之後去 03 的導覽沒成（這裡讓它回 204，瀏覽器留在原頁；人在 03 載入時按停止也是這樣）——
-    等過退路時間（快轉頁面的假時鐘，不真等），右欄要改得動、「寫回方案中…」那一句要拿掉，不准一直拒收。"""
+    等過退路時間（快轉頁面的假時鐘，不真等），右欄要改得動、「寫回方案中…」那一句要拿掉，不准一直拒收；
+    右欄與「現在」幾格換成寫回之後的位置（退路走完也重讀方案）。"""
     data_dir = _data(tmp_path)
     placed = _placed(data_dir, 0.1)
     replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]}, "/api/search-jobs/j1/placements": _rows(),
@@ -222,6 +232,7 @@ def test_a_trip_to_03_that_never_happens_gives_the_right_column_back(browser: Br
         expect(go).to_have_attribute("aria-disabled", "false")
         expect(page.locator("#now-front")).to_have_value("1")
         page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=NAME)
+        _pause_clock(page)
         with page.expect_request(lambda request: "step=03" in request.url):
             go.click()
         assert "/search-start" in page.url
@@ -230,9 +241,10 @@ def test_a_trip_to_03_that_never_happens_gives_the_right_column_back(browser: Br
         # 快轉之前先確認真的卡在「寫回之後、等離頁」：旗子立著、那一句掛著。
         expect(page.locator("#pr-note")).to_have_text("寫回方案中…")
         assert page.evaluate("() => window.searchApplying()") is True
-        page.clock.run_for(_leave_wait_ms())
+        page.clock.run_for(_leave_wait_ms(page))
         assert page.evaluate("() => window.searchApplying()") is False, "去 03 沒成，等過退路時間右欄還是一直拒收改動"
         expect(page.locator("#pr-note")).not_to_have_text("寫回方案中…")
+        _shows_the_written_back_place(page, placed)
         with page.expect_request(lambda request: request.method == "PUT"):
             page.fill("#now-front", "1.4")
             page.locator("#now-front").press("Tab")
