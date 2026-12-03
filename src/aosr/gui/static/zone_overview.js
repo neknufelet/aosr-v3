@@ -1004,10 +1004,16 @@ async function resetSpecial() {
   const rest = method.allowed.filter(id => !referenceOnly(id)), lists = new Map();
   for (const item of zones) {
     const fit = listForWall(item.wall, rest);
-    if (!fit) { zoneNote(zoneReference.reset_blocked[held[0]], "notice"); return; }
+    // 列不出來＝材料庫沒讀全（使用者檔讀不進來，或還沒讀完）：照實講，不說成要先取消那一筆（#1468 分區 P3 L3）。
+    if (!fit) { zoneNote(libraryUnreadWords(), "notice"); return; }
     lists.set(item.id, method.allowed.filter(id => referenceOnly(id) || fit.includes(id)));
   }
   await applyMethod(zones, {...method, lists});
+}
+// 「改回跟其他牆面一樣」因為材料庫沒讀全、列不出這幾區貼得了哪幾種而沒改時的那一句（有原因就把原因帶上）。
+function libraryUnreadWords() {
+  return zoneLibraryProblem ? `沒有改：材料庫沒讀全，列不出這幾區貼得了哪幾種（${zoneLibraryProblem}）`
+    : "沒有改：材料庫還沒讀完，列不出這幾區貼得了哪幾種；稍後再按一次";
 }
 function panelTicks(items) {
   const lists = items.map(item => tickedList(item, draft.ticks));
