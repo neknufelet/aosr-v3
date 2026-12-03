@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -71,7 +72,7 @@ from aosr.gui.surrogate_slots import missing_parts, surrogate_path
 from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import wall_words
 from aosr.physics.fem_reduced_store import manifest_path
-from aosr.gui.zone_construction import ComparisonWalls, comparison_walls, read_original
+from aosr.gui.zone_construction import ComparisonWalls, OriginalReader, comparison_walls, read_original
 from aosr.gui.zone_design import NAME, DesignSettings, moved_text, moved_zones, read_design, read_places, write_design
 from aosr.gui import reference_only
 from aosr.gui.zone_result import baseline_warning
@@ -364,9 +365,10 @@ class GradientJobs:
             raise PlanRefused(str(error)) from error
 
     def plan(self, scheme: Scheme, design: DesignSettings | None, request: GradientRequest, *,
-             pair: bool = True) -> tuple[SearchPlan, SearchMaterials, tuple[LibraryEntry, ...]]:
+             pair: bool = True, read_original: OriginalReader | None = None) -> tuple[SearchPlan, SearchMaterials, tuple[LibraryEntry, ...]]:
         """設計設定轉成搜尋參數，跟這一場的材料（設定檔家族＋材料庫）與使用者材料本身；建替身（``surrogate_builds``）走同一支。
-        ``pair=False`` 不配左右對稱（分區頁自己拿整份配對結果時用）。"""
+        ``pair=False`` 不配左右對稱（分區頁自己拿整份配對結果時用）。``read_original``：讀原方案用哪一支（預覽交它自己那份
+        只讀一次的，#1285-3）；沒給就每次現讀。"""
         materials, entries = self._materials()
         listed = () if design is None else tuple(target for zones in design.zones.values() for item in zones.values()
                                                  for target in item.allowed or ())
@@ -379,7 +381,8 @@ class GradientJobs:
         fixed_ids = frozenset((*(preset.id for preset in load_construction_presets(config_path("construction_presets.toml"))),
                                *(entry.id for entry in entries if fixed_surface(entry) is not None)))
         plan = plan_search(scheme, design, request, materials.settings, fixed_ids, range_check=range_check,
-                           depth_targets=library_depth_targets(materials.settings, entries, read_original=self._read_original),
+                           depth_targets=library_depth_targets(materials.settings, entries,
+                                                               read_original=read_original or self._read_original),
                            tie_inputs=TieInputs(materials.presets, entries, self.capabilities), pair=pair)
         return plan, materials, entries
 
@@ -653,7 +656,9 @@ class GradientJobs:
     def preview(self, scheme_id: str, request: GradientRequest) -> dict[str, object]:
         """不開跑：轉好的參數、替身在不在、預設值、現在有沒有一跑在算。"""
         text, scheme, design = self.inputs(scheme_id)
-        plan, materials, entries = self.plan(scheme, design, request)
+        # 一次預覽只讀一份原方案（#1285-3）：計畫、固定區深度明細、房間圖共用這一份，兩讀之間原方案被存回別的內容也不會前後矛盾。
+        reader = functools.cache(self._read_original)
+        plan, materials, entries = self.plan(scheme, design, request, read_original=reader)
         settings = materials.settings
         path = surrogate_path(self.data_dir, scheme)
         missing = missing_parts(path)
@@ -664,7 +669,7 @@ class GradientJobs:
         with self.lock:
             busy = self.active_job()
         # 代號 → 材料庫顯示名（內建構造預設、家族、使用者材料），只給預覽表看；計畫本身照舊只存代號（#1119）。
-        targets = library_depth_targets(settings, entries, read_original=self._read_original)
+        targets = library_depth_targets(settings, entries, read_original=reader)
         labels = dict(targets.labels)
         # 方案裡有「鋼板直接貼在棉上」的構造才多這一格（#1208 第 3 支；沒命中時回覆逐位不變）。
         reference = reference_only.scheme_stage_three_block(scheme)
@@ -683,7 +688,7 @@ class GradientJobs:
                 # 房間圖（跟「這間房貼什麼」同一套號碼，取代代號表；老闆 11-29）。
                 "zone_map": zone_map(scheme, design, plan, (*builtin_entries(), *entries),
                                      frozenset(entry.id for entry in builtin_entries()), labels,
-                                     self._read_original(design.original_scheme_id)
+                                     reader(design.original_scheme_id)
                                      if design is not None and design.original_scheme_id else None),
                 "surrogate": {"found": not missing and refused is None, "slot": str(path.parent), "missing": missing,
                               "message": "要先建替身" if missing else refused},

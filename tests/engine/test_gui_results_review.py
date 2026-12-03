@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,8 @@ from aosr.config.paths import config_path
 from aosr.gui import gradient_jobs, zone_construction
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.zone_construction import ImpedanceWalls
+from aosr.gui.zone_result import OriginalWalls
+from aosr.reporting.scheme import Scheme
 from tests.engine.test_gui_gradient_jobs import FakeLauncher, _scheme
 
 
@@ -42,3 +46,57 @@ def test_original_walls_are_checked_with_the_capability_table_the_jobs_were_give
     walls = jobs._read_original("original")
     assert isinstance(walls, ImpedanceWalls) and dict(walls.by_wall) == original.scene.impedance_pa_s_per_m_by_wall
     assert loaded and set(loaded) == {table.resolve()}, loaded
+
+
+def _preview_with_original(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, swap: bool) -> tuple[dict[str, object], int]:
+    """109 號房 x0 切出 z1、固定成考卷自編的裸構造（剛背，深 0.063 m）、上限 0.1 m，指原方案 before（六面整面原牆）。
+    ``swap``：原方案第一次被讀完之後，before 換成跟現在逐位相同的那一份（模擬兩讀之間另一個分頁存回原方案）。
+    回這一次預覽的回覆與原方案被讀了幾次。"""
+    from aosr.gui.material_editor import user_library_path
+    from aosr.materials import library
+    from tests.engine._construction_cases import construction
+    from tests.engine._surface_zone_cases import room109_document
+    from tests.engine.test_gui_gradient_jobs import _jobs
+    from tests.engine.test_gui_zone_limits import _ENTRY, _cut, _design, _scheme as zone_scheme, _zones
+    from aosr.gui.gradient_plan import GradientRequest
+
+    entry = construction("rigid")
+    current = _cut(None)
+    z1 = next(zone for zone in _zones(current)["x0"] if zone["id"] == "z1")
+    z1["material"] = {"kind": "assembly", "backing": "rigid", "layers": entry["layers"]}
+    design = _design(original_scheme_id="before", zones={"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.1},
+                                                                "auto1": {"mode": "search"}}})
+    (tmp_path / "schemes").mkdir(parents=True)
+    (tmp_path / "designs").mkdir()
+    before = tmp_path / "schemes" / "before.json"
+    before.write_text(zone_scheme(room109_document("before")).model_dump_json(), encoding="utf-8")
+    (tmp_path / "schemes" / "room109.json").write_text(zone_scheme(current).model_dump_json(), encoding="utf-8")
+    (tmp_path / "designs" / "room109.json").write_text(design.model_dump_json(), encoding="utf-8")
+    user_library_path(tmp_path).write_text(library.dump_user_library((_ENTRY.validate_python(entry),)), encoding="utf-8")
+    same = zone_scheme(current | {"scheme_id": "before"}).model_dump_json()
+    real = zone_construction.read_original
+    reads: list[str] = []
+
+    def counted(data_dir: Path, name: str, lock: AbstractContextManager[object],
+                resolve: Callable[[Scheme], OriginalWalls | ImpedanceWalls]) -> object:
+        reads.append(name)
+        answer = real(data_dir, name, lock, resolve)
+        if swap:
+            before.write_text(same, encoding="utf-8")
+        return answer
+
+    monkeypatch.setattr(gradient_jobs, "read_original", counted)
+    preview = _jobs(tmp_path, FakeLauncher()).preview("room109", GradientRequest())
+    return preview, len(reads)
+
+
+def test_one_preview_reads_the_original_scheme_once_and_answers_from_that_one_copy(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1285-3：預覽建計畫、量固定區深度（``fixed_depths``）、畫房間圖（``zone_map``）各自讀一次原方案，兩讀之間原方案被
+    存回別的內容，同一份回覆就前後矛盾（計畫照第一份判、深度明細照第二份講）。改成一次預覽只讀一份原方案、三處共用：
+    兩讀之間換掉原方案，回覆要跟原方案一直沒換的那一次逐格相同。"""
+    steady, steady_reads = _preview_with_original(tmp_path / "steady", monkeypatch, swap=False)
+    swapped, swapped_reads = _preview_with_original(tmp_path / "swapped", monkeypatch, swap=True)
+    assert (steady_reads, swapped_reads) == (1, 1)
+    assert {key: value for key, value in swapped.items() if key != "surrogate"} == \
+        {key: value for key, value in steady.items() if key != "surrogate"}
