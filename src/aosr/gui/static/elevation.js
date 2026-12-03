@@ -406,6 +406,9 @@ function trackDrag(svg, event, move, complete, cancelled = () => {}) {
 function symmetryResult() {
   return window.zoneSymmetry.isOn() && zoneLimitsFresh() ? zoneLimits.symmetry : null;
 }
+// 對稱開著、限制判決還在路上（或標了舊還沒重問）：這時看不出一塊框跟不跟另一邊，搬框與拉把手也先交給預覽記下落點，
+// 判決回來再照 followsEdit 決定要不要問（#1468 分區線審查 L1，#1275 第 5 條只修了畫新框）。
+function mirrorVerdictPending() { return window.zoneSymmetry.isOn() && !zoneLimitsFresh(); }
 function mirrorLayout() {
   return JSON.stringify(Object.keys(views).map(drawnBoxes));
 }
@@ -486,7 +489,8 @@ function checkPlacement(scheme, wall, boxes, before, after, complete = false) {
   const settings = cutZoneSettings();
   return api("/api/zone-mirror-check", "POST", {scheme, wall, boxes, mirror, ...(settings ? {zone_settings: settings} : {})});
 }
-function mirrorPreview(svg, wall, g, before = null) {
+// follows：判決回來後這一塊還跟不跟另一邊（畫新框一律跟；搬框、拉把手照 followsEdit）。
+function mirrorPreview(svg, wall, g, before = null, follows = () => true) {
   let draft, others, latest, checking = false;
   const live = position => position === latest && dropDrag === position.drag && svg.isConnected;
   async function check() {
@@ -556,7 +560,7 @@ function mirrorPreview(svg, wall, g, before = null) {
       svg.querySelector(".mirror-preview")?.remove();
       const waiting = {key, box, drag: dropDrag};
       latest = waiting;
-      void untilFresh(waiting).then(() => { if (live(waiting) && symmetryResult()?.axis) { latest = null; place(box); } });
+      void untilFresh(waiting).then(() => { if (live(waiting) && symmetryResult()?.axis) { latest = null; if (follows()) place(box); } });
       return;
     }
     // 置中（自己對稱）的框沒有鏡像虛線框要畫，可是這一面照樣試切：疊到別框拖著時就講（#1275-8）。
@@ -669,7 +673,7 @@ function startMoving(svg, event, geometry, view, wall, group) {
   const current = drawnBoxes(wall).find(box => box.id === id);
   const others = drawnBoxes(wall).filter(box => box.id !== id);
   if (!current) return;
-  const previewMirror = mirrorPreview(svg, wall, geometry, current);
+  const previewMirror = mirrorPreview(svg, wall, geometry, current, () => followsEdit(wall, id));
   const {width, height, scale} = geometry;
   const [a0, a1, b0, b1] = screenBox(view, width, height, current);
   const start = pointerMetres(svg, event, geometry);
@@ -692,7 +696,7 @@ function startMoving(svg, event, geometry, view, wall, group) {
     group.setAttribute("transform", `translate(${(c0 - a0) * scale} ${(b0 - d0) * scale})`);
     movingText = `${movePrefix}離左緣 ${metres(c0)}、離下緣 ${metres(d0)} 公尺（放開才切）`;
     note(movingText, "");
-    if (followsEdit(wall, id)) previewMirror(box);
+    if (followsEdit(wall, id) || mirrorVerdictPending()) previewMirror(box);
   };
   const complete = ended => {
     elevationSelected = id;
@@ -727,7 +731,7 @@ function resizeHandle(svg, wall, box, g) {
     event.preventDefault(); event.stopPropagation();
     const [left, , bottom] = screenBox(view, g.width, g.height, box);
     const others = drawnBoxes(wall).filter(other => other.id !== box.id);
-    const previewMirror = mirrorPreview(svg, wall, g, box);
+    const previewMirror = mirrorPreview(svg, wall, g, box, () => followsEdit(wall, box.id));
     const landing = e => {
       const [a, b] = pointerMetres(svg, e, g);
       return snapEdges(wallBox(view, g.width, g.height, left, Math.max(left, gridSnap(a, g.width)), bottom,
@@ -738,7 +742,7 @@ function resizeHandle(svg, wall, box, g) {
     trackDrag(svg, event, moved => {
       const next = landing(moved);
       for (const [key, value] of Object.entries(svgBox(view, g, next))) preview.setAttribute(key, value);
-      if (followsEdit(wall, box.id)) previewMirror(next);
+      if (followsEdit(wall, box.id) || mirrorVerdictPending()) previewMirror(next);
     }, ended => {
       preview.remove(); svg.querySelector(".mirror-preview")?.remove();
       if (!pointerDragged(event, ended)) return;  // 只按一下（手抖幾像素也算）放開不吸格、不切，同搬框（#1272-b）
