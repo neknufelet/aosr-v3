@@ -109,6 +109,8 @@ def test_back_from_the_search_page_picks_up_what_it_saved(tmp_path: Path, browse
             window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
             await window.leftForSearch;
         }""")
+        # 回來沒改什麼、直接再按「開始挑材料」：限制要已經重問過（換上重讀的做法會清掉判決）。
+        page.wait_for_function("zoneLimitsFresh()")
         set_room(page, "Lx", "4.6")
         press_save(page)
         wait_settled(page)

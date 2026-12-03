@@ -797,7 +797,12 @@ async function runAutosave(leaving = false) {
       if (!stored) { autosaveStuck = planProblems || "圖面檢查沒過"; stuckAt = mark; return; }
       // 方案存好、每一區的做法沒存成（storeScheme 已經在訊息列講了原因）：照「沒存成」算，不每秒重送。
       autosaveStuck = zoneDesignSaved ? "" : $("messages").textContent || "每一區的做法沒存成";
-      if (autosaveStuck) { stuckAt = mark; return; }
+      if (autosaveStuck) {
+        stuckAt = mark;
+        // 做法被擋常常是別的分頁剛開算、這一份凍結了：重讀結果清單，下一個改動就換新名字存（跟整份被拒那一條一樣，審查 #1443 複查）。
+        try { await loadResultList(); } catch { /* 讀不到就等下一個改動再試 */ }
+        return;
+      }
       autosavedAt = new Date();
       if (target) say(`「${from}」算過了，留著比較；改的存成新的一份「${target}」`, "ok");
       // 存好之後重讀清單：讀不到只是選單晚一點更新，方案已經存好，不能說成「沒自動存成」（審查 #1443）。
@@ -1348,6 +1353,8 @@ async function copyScheme() {
     }
   });
   if (stored === undefined) return;  // 存檔被拒：holdInput 已經寫進訊息列
+  // 複製成了：開著的是新的那一間，原來那一份「存不回去」那一句不跟過來（下一次複製照常先問）。
+  if (stored) { autosaveStuck = ""; stuckAt = null; }
   if (stored === null) { sayBeside("open-note", `沒有複製：${planProblems || "圖面檢查沒過"}`, "notice"); return; }
   // 先講、後重讀清單：重讀慢到時使用者可能已經換去別間，晚到的那一句不能蓋在別間上（審查 #1456 第 5 條）。
   // 方案存好、每一區的做法沒存成（storeSchemeAs 已經在訊息列講了原因）：照講，不說成複製好了（審查 #1456 第 3 條）。
