@@ -53,8 +53,8 @@ from starlette.routing import Route
 from aosr.config.material_gradient import NONE_TARGET, SCHEME_MATERIAL, MaterialGradientSettings, centimeters, fixed_target, is_fixed_target
 from aosr.geometry.shoebox import Room
 from aosr.gradient.depth_fit import (
-    TargetFit, ZoneRange, fixed_fit, fixed_material_depth_m, narrowed_family, range_problem, ranged_misfits, target_fit,
-    unmeasured_boards,
+    TargetFit, ZoneRange, fixed_fit, fixed_material_depth_m, material_boards_unmeasured, narrowed_family, range_problem,
+    ranged_misfits, target_fit, unmeasured_boards,
 )
 from aosr.gui.labels import WALLS as WALL_WORDS
 from aosr.gui.reference_only import plan_refused, reference_only
@@ -211,6 +211,8 @@ def front_cap(design: DesignSettings | None, wall: str, zone: str, material: obj
     沒換背後就是 :func:`depth_cap`。"""
     cap = depth_cap(design, wall, zone)
     backing = backing_depth_m(design, wall, zone, material)
+    if cap is not None and backing is not None and material_boards_unmeasured(material):
+        return None  # 背後那一筆有薄板沒填板厚：前面還剩多深算不出來，由 backing_problems 那一條紅字擋（#1118 r1-1）
     if cap is None or backing is None or backing <= 0:
         return cap
     if backing_too_deep(cap.value_m, backing):
@@ -234,6 +236,11 @@ def backing_problems(design: DesignSettings | None, wall: str, zone: str, materi
         found.append(Problem(code="depth_backing", level="red",
                              text=f"最深 {cap.value_m:g} 公尺（{LEVEL_WORDS[cap.level]}的上限）沒有比背後的「{name}」{backing:g} 公尺深，"
                                   "前面放不了東西；把最深加大，或背後換回原牆"))
+    elif cap is not None and material_boards_unmeasured(material):
+        # 背後那一筆的薄板沒填板厚：照 0 扣，前面那幾層會被多放（Astra 補審第十一批 #1118 r1-1，審查補背後這一條路）。
+        found.append(Problem(code="depth_unknown", level="red",
+                             text=f"背後的「{name}」{BOARD_UNKNOWN}，算不出前面還放得下多少（上限 {cap.words()}）。"
+                                  "請到材料設計補這一筆的「板厚」，或背後換回原牆"))
     fixed = fixed_in_front()
     if fixed:
         found.append(Problem(code="backing_fixed_candidate", level="red",
@@ -376,7 +383,7 @@ def _picked_problems(identifier: str, cap: DepthCap, targets: DepthTargets) -> l
     text = str(target_line(fit, cap, targets)["text"])
     if fit.usable:
         return [Problem(code="depth_fits", level="note", text=text)]
-    if fit.reason == "fixed_not_comparable":
+    if fit.reason in ("fixed_not_comparable", "fixed_board_thickness_unknown"):
         return [Problem(code="depth_unknown", level="red", text=f"{text}；這一區的上限 {cap.words()}")]
     return [Problem(code="depth_over", level="red", text=text)]
 
@@ -426,7 +433,7 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
         if comparison.state == "picked":
             return _picked_problems(identifier, cap, loaded) if cap else []
         fit = fixed_fit(fixed_target(identifier), loaded.fixed[identifier], cap.value_m if cap else math.inf)
-        relation = "放得進" if fit.usable else "超過"
+        relation = "放得進" if fit.usable else "看不出放不放得進" if fit.reason == "fixed_board_thickness_unknown" else "超過"
         limit = f"{relation}深度上限 {cap.words()}" if cap else "這一區沒設深度上限"
         return [Problem(code="depth_origin_unknown", level="note",
                         text=f"看不出：跟材料庫「{loaded.label(identifier)}」一樣，總深 {fit.material_m:g} 公尺，{limit}；{comparison.reason}")]

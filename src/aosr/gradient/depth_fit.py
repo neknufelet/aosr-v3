@@ -205,6 +205,12 @@ def unmeasured_boards(layers: Sequence[object]) -> bool:
     return any(isinstance(layer, BoardLayer) and layer.thickness_m is None for layer in layers)
 
 
+def material_boards_unmeasured(material: object) -> bool:
+    """一筆材料（多層構造、貼層、實測表照底構造）裡有沒填板厚的薄板：背後換上去的那一筆也要照這條量（#1118 r1-1）。"""
+    assembly = depth_assembly(material)
+    return assembly is not None and unmeasured_boards(assembly.layers)
+
+
 def fixed_fit(target: str, material: object, cap: float) -> TargetFit:
     """固定材料對個案上限：總深超過就不可用；量不出多深也不可用（限制是硬的，判不了放不放得下就不放）。
     實測表用底構造的總深比（:func:`depth_assembly`），比法同多層構造這一把。有上限時，沒填板厚的薄板也算量不出多深
@@ -244,6 +250,9 @@ def fit_words(fit: TargetFit, cap: float) -> str:
         return f"固定材料 {fit.target} 總深 {fit.material_m:g} m 超過深度上限 {cap:g} m"
     if fit.reason == "fixed_not_comparable":
         return f"固定材料 {fit.target} 直接取代牆面、看不出多深，有深度上限 {cap:g} m 的面不能用（限制是硬的）"
+    if fit.reason == "fixed_board_thickness_unknown":
+        return (f"固定材料 {fit.target} 有薄板沒填板厚、看不出總深，有深度上限 {cap:g} m 的面不能用"
+                "（限制是硬的；到材料設計補「板厚」）")
     if fit.effective_m is None:
         return "不貼：不加層"
     if fit.blocker == "material":
