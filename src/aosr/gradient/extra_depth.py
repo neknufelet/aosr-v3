@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 import numpy as np
 from numpy.typing import NDArray
 
-from aosr.config.material_gradient import MaterialGradientSettings, is_fixed_target, room_under_fixed
+from aosr.config.material_gradient import MaterialGradientSettings, exceeds_depth_cap, is_fixed_target, room_under_fixed, stack_total
 from aosr.gradient.surface_design import SurfaceDesign
 
 FloatVector = NDArray[np.floating]
@@ -24,7 +24,8 @@ def layered(design: SurfaceDesign) -> bool:
 
 
 def design_top(design: SurfaceDesign, dtype: type[np.floating]) -> np.floating:
-    """一面「厚度＋空腔＋板厚」的上限（θ 的精度）：總深度上限扣掉不調的層（同 ``depth_limits``）。"""
+    """一面「厚度＋空腔＋板厚」的上限（θ 的精度）：總深度上限扣掉不調的層（同 ``depth_limits``）。
+    只拿來產生數值（切空腔、投影），照嚴格比；收不收用 :func:`stack_exceeds_cap` 對原上限判（#1468 審查 M1）。"""
     assert design.max_total_depth_m is not None
     return dtype(room_under_fixed(design.max_total_depth_m, design.fixed_depth_m))
 
@@ -48,9 +49,22 @@ def extras_total(thickness: np.floating, cavity: np.floating, extras: Sequence[n
     return total
 
 
-def fits_with_extras(top: np.floating, thickness: np.floating, cavity_low: np.floating, extras: Sequence[np.floating]) -> bool:
-    """「厚度＋空腔下界＋板厚」照 ``limit_total`` 的加法不超過上限。"""
-    return bool(extras_total(thickness, cavity_low, extras) <= top)
+def stack_exceeds_cap(total: np.floating, fixed: float, cap: float) -> bool:
+    """收不收（#1468 審查 M1）：「厚度＋空腔＋板厚」（θ 的精度、照 ``limit_total`` 的加法已加好）最後加上不調的層
+    （:func:`~aosr.config.material_gradient.stack_total` 的加法順序），交
+    :func:`~aosr.config.material_gradient.exceeds_depth_cap` 對原上限 ``cap`` 比。不拿扣掉不調的層的頂比：
+    頂只產生數值、照嚴格算，拿它判收不收會跟材料庫、家族設定差幾格浮點。沒有不調的層就是拿總和直接對 ``cap`` 比。"""
+    return exceeds_depth_cap(stack_total(float(total), 0.0, (), fixed), cap)
+
+
+def fits_with_extras(top: np.floating, thickness: np.floating, cavity_low: np.floating, extras: Sequence[np.floating],
+                     fixed: float = 0.0, cap: float | None = None) -> bool:
+    """「厚度＋空腔下界＋板厚」放得進：照 :func:`stack_exceeds_cap` 判（加上不調的層 ``fixed`` 對原上限 ``cap`` 照共用比法比，
+    剛好等於上限多出的那一格浮點尾數照收，#1468）。沒有不調的層時 ``cap`` 可以不給，就是 ``top``；有不調的層一定要給
+    （``top`` 已扣掉不調的層，只產生數值）。"""
+    if fixed and cap is None:
+        raise ValueError("有不調的層時要給原上限：扣掉不調的層的頂只產生數值，不拿來判收不收")
+    return not stack_exceeds_cap(extras_total(thickness, cavity_low, extras), fixed, float(top) if cap is None else cap)
 
 
 def cavity_with_extras(top: np.floating, thickness: np.floating, cavity: np.floating, cavity_low: np.floating,
@@ -58,7 +72,9 @@ def cavity_with_extras(top: np.floating, thickness: np.floating, cavity: np.floa
     """空腔切到「上限減厚度減板厚」（同 ``_depth_room`` 只往下修、不往上補），不低於下界
     （呼叫端已用 :func:`fits_with_extras` 判過下界放得下）。相減的值照 ``limit_total`` 的加法放不下時，在「下界～它」之間
     二分到相鄰的兩個浮點數、取放得下的那個：
-    塞滿上限時相減只剩捨入殘渣，一個捨入一個捨入往下退要走天文數字那麼多步。"""
+    塞滿上限時相減只剩捨入殘渣，一個捨入一個捨入往下退要走天文數字那麼多步。
+    這裡是切出數值（同 ``fitted_cavity`` 的 ``_depth_room``）：切法照舊嚴格比，切出來的一定也被共用比法收；
+    下界本身只多一格尾數（呼叫端照共用比法判過放得下）時就放在下界（#1468）。"""
     room = top - thickness
     for value in extras:
         room = room - value
@@ -99,17 +115,22 @@ def floor_choice(value: np.floating, choices: Sequence[float], dtype: type[np.fl
 
 
 def project_sum(values: FloatVector, low: FloatVector, high: FloatVector, indices: Sequence[int], top: np.floating,
-                total: Callable[[FloatVector], np.floating], start: FloatVector) -> FloatVector:
+                total: Callable[[FloatVector], np.floating], start: FloatVector,
+                exceeds: Callable[[np.floating], bool]) -> FloatVector:
     """盒界 ∩「``indices`` 那幾格加起來（``total``）≤ ``top``」的精確最近點；``start`` 是已夾進盒界、超過上限的點。
 
     最近點是 x(λ) ＝ clip(y − λ, 下界, 上界)（每一格同一個 λ ≥ 0，KKT 條件），加總隨 λ 單調不增：二分 λ 到浮點不能再分
     （兩輪，見下），取可行那一側，最後在 θ 的精度下再核一次加法，捨入多出來的那一格從最大的那一格往下退。最淺排法（每格都在下界）
-    都超過上限就拒收。回一份新的向量（只改 ``indices`` 那幾格）。"""
+    都超過上限就拒收（「超過」由呼叫端的 ``exceeds`` 判：把不調的層加回去對原上限照共用比法比，#1468 審查 M1）；最淺排法照
+    ``top`` 嚴格比超過、照 ``exceeds`` 收時它就是可行域裡唯一的點，回它（同 ``project_to_limits`` 舊家族那一支）。
+    回一份新的向量（只改 ``indices`` 那幾格）。"""
     dtype = values.dtype.type
     floor = start.copy()
     floor[list(indices)] = low[list(indices)]
-    if total(floor) > top:
+    if exceeds(total(floor)):
         raise ValueError(f"總深度上限 {top} 跟第 {list(indices)} 格的盒界沒有交集")
+    if total(floor) > top:
+        return floor
     target = np.asarray(values[list(indices)], dtype=np.float64)
     bottom, ceiling = np.asarray(low[list(indices)], dtype=np.float64), np.asarray(high[list(indices)], dtype=np.float64)
 
