@@ -68,6 +68,7 @@ from aosr.materials.construction_models import (
     Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
 )
 from aosr.materials.library import MeasuredTable
+from aosr.materials.search_library import zone_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.reporting.scheme import FROZEN as SCHEME_CONFIG
 from aosr.physics.zone_fill import FILL_PREFIX, Box, wall_size_m
@@ -585,10 +586,14 @@ def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Cal
     記一條紅，不當成通過（開跑那邊同一份輸入會拒收，Astra 補審 #1216 第 2 條）。"""
     ranges = None if item is None else item.ranges
     problems: list[Problem] = []
-    if item is not None and item.allowed:
-        targets()
+    if item is not None and item.allowed and (listed := targets()) is not None:
+        # 背後要接這一區原牆的構造不能整塊當候選：開跑那邊（``search_library.refuse_zone_wall``）會拒收，這裡同一句當場標紅
+        # （Astra 補審 #1247 第 3 條）。
+        problems = [Problem(code="zone_wall_candidate", level="red", text=zone_wall_words(listed.label(code), code))
+                    for code in dict.fromkeys(item.allowed) if code in listed.wall_dependent]
     if ranges and (found := targets()) is not None:
-        problems, ranges = zone_range_problems(ranges, found)
+        found_problems, ranges = zone_range_problems(ranges, found)
+        problems = [*problems, *found_problems]
     if cap is None or (found := targets()) is None:
         return problems, []
     depth, lines = _target_problems(None if item is None else item.allowed, cap, found, ranges)

@@ -6,11 +6,17 @@
 - 清單裡有背後要接原牆的構造：分區頁當場紅、句子跟開跑拒收那一句一樣。"""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import cast
 
+from aosr.gui.gradient_plan import GradientRequest, PlanRefused
 from aosr.gui.material_editor import user_library_path
-from tests.engine.test_gui_vpr_reference import HIT, Doc, _client, _limits
+from aosr.reporting.scheme import Scheme
+from tests.engine._construction_cases import construction
+from tests.engine._zone_symmetry_room import FRONT_PAIR, symmetry_document
+from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
+from tests.engine.test_gui_vpr_reference import HIT, Doc, _client, _design, _limits
 
 LISTED = ["glass_wool_48k", HIT, "none"]
 
@@ -23,3 +29,24 @@ def test_an_unreadable_library_is_not_reported_as_passing_when_a_zone_has_a_list
     reply = _limits(_client(tmp_path), LISTED)
     assert reply["red"] == len(cast(list[str], reply["refusals"])) == 1, reply
     assert [row["code"] for row in cast(list[Doc], reply["design"])] == ["materials_unreadable"]
+
+
+def test_a_construction_that_needs_the_zone_wall_is_red_on_the_zone_page_like_the_plan(tmp_path: Path) -> None:
+    """抓前後端判準不一（補審 #1247 第 3 條）：清單裡有一筆背後接這一區原牆的構造，不設上限也不寫範圍；開跑立刻拒收，
+    修前分區頁卻回 ``red=0``。分區頁要當場紅、句子跟開跑拒收那一句一樣；清單拿掉它就不紅。"""
+    panel = construction("zone_wall", id="wall_panel", label="自編接牆面板")
+    with _client(tmp_path) as client:
+        assert client.put("/api/materials/wall_panel", json=panel).status_code == 200
+        listed = _limits(client, ["glass_wool_48k", "wall_panel", "none"])
+        plain = _limits(client, ["glass_wool_48k", "none"])
+    scheme = Scheme.model_validate(symmetry_document({"x0": FRONT_PAIR}))
+    jobs = _jobs(tmp_path, FakeLauncher())
+    try:
+        jobs.plan(scheme, _design(["glass_wool_48k", "wall_panel", "none"]), GradientRequest())
+    except PlanRefused as error:
+        refused = str(error)
+    else:
+        raise AssertionError("開跑應該拒收背後接原牆的構造")
+    assert plain["red"] == 0, plain
+    assert listed["red"] == 1, json.dumps(listed, ensure_ascii=False)
+    assert cast(list[str], listed["refusals"])[0].endswith(refused), (listed["refusals"], refused)
