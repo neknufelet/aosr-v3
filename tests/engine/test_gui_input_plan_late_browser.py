@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import cast
 
 from playwright.sync_api import Browser, Page, Route
 
@@ -61,7 +62,7 @@ def test_a_late_failure_of_the_old_scheme_does_not_mark_the_new_one(
             page.wait_for_function(f"openedId === '{RUNNING}' && {READY}")
             _until(page, runs, 1)
             # 扣住的都是 A 的（改定那一下的自動檢查；離開那一格可能多問一次）：B 自己的檢查要等接回進度之後才送。
-            assert {route.request.post_data_json["scheme_id"] for route in plans} == {FIRST}
+            assert {cast(dict[str, object], route.request.post_data_json)["scheme_id"] for route in plans} == {FIRST}
             for route in plans:
                 route.abort()
             page.wait_for_timeout(300)

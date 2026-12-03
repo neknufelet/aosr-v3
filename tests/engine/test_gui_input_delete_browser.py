@@ -103,7 +103,7 @@ def test_second_delete_press_cannot_restart_autosave_of_the_first(
         _press_delete(page)
         # 第二下有兩種結局：被擋下（訊息列寫沒有刪掉），或問了確認、這裡按取消。等它走完一種才快轉計時器。
         for _ in range(200):
-            if asked or "沒有刪掉" in page.locator("#messages").text_content():
+            if asked or "沒有刪掉" in (page.locator("#messages").text_content() or ""):
                 break
             page.wait_for_timeout(50)
         page.wait_for_load_state("networkidle")
