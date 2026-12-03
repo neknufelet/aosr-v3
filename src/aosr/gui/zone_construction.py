@@ -19,7 +19,7 @@ from aosr.gui.zone_design import NAME
 from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, overlapping_zones
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.physics.report_surfaces import OLD_WALL_FIELD, ZONE_WALL_FIELD
-from aosr.physics.report_validation import FieldValueError, _wall_numbers
+from aosr.physics.report_validation import FieldValueError, wall_numbers
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError
 
@@ -57,7 +57,7 @@ def validate_original_walls(scheme: Scheme, *, capabilities: CapabilityTable | N
         if numbers is None:
             continue
         try:
-            _wall_numbers(numbers, where=field, allow_zero=scattering, table=table)
+            wall_numbers(numbers, where=field, allow_zero=scattering, table=table)
         except ValueError as exc:
             path = exc.field if isinstance(exc, FieldValueError) else field
             message = "Field required" if path != field and path.removeprefix(f"{field}.") not in numbers else str(exc)
@@ -66,8 +66,8 @@ def validate_original_walls(scheme: Scheme, *, capabilities: CapabilityTable | N
             raise BaselineRefused(f"原方案「{scheme.scheme_id}」讀不進來：{label}：{reason}") from exc
 
 
-def comparison_walls(scheme: Scheme) -> OriginalWalls | ImpedanceWalls:
-    validate_original_walls(scheme)
+def comparison_walls(scheme: Scheme, *, capabilities: CapabilityTable | None = None) -> OriginalWalls | ImpedanceWalls:
+    validate_original_walls(scheme, capabilities=capabilities)
     zones = scheme.scene.surface_zones_by_wall
     if zones is None:
         return ImpedanceWalls(scheme.scene.room_m, scheme.scene.impedance_pa_s_per_m_by_wall or {})

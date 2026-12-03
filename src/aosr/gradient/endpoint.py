@@ -44,7 +44,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import BaseModel, ConfigDict, TypeAdapter, model_validator
+from pydantic import BaseModel, ConfigDict, TypeAdapter, field_serializer, model_validator
 
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.material_gradient import MOUNT_ON_WALL, MaterialGradientSettings
@@ -59,8 +59,10 @@ from aosr.gradient.material_gradient import (
     is_feasible, wall_surface_ids,
 )
 from aosr.materials.search_library import PresetMaterial
+from aosr.materials.library import cavity_layers, wool_layer
 from aosr.materials.construction import surface_impedance
-from aosr.materials.construction_models import AirLayer, Assembly, MountedOnWall, PorousLayer, SurfaceMaterial
+from aosr.materials.construction_models import AirLayer, Assembly, Layer, MountedOnWall, PorousLayer, SurfaceMaterial
+from aosr.gradient.surface_design import layer_with_extras
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.fem_helmholtz import FrequencyWallImpedances
 from aosr.physics.fem_reduced import FullOperators, ReducedModel, impedance_rows, walls_at
@@ -96,6 +98,8 @@ class SurfaceSpec(NamedTuple):
     thickness_m: float | None
     cavity_m: float | None
     material_digest: str | None
+    # 其他可調參數（#1564）：(樣板變數名, 值)，照家族列的順序；舊家族是空的。
+    extras: tuple[tuple[str, float], ...] = ()
 
 
 def material_digest(material: SurfaceMaterial) -> str:
@@ -172,8 +176,10 @@ def surface_specs(designs: Sequence[SurfaceDesign], theta: jax.Array | FloatVect
             specs.append(SurfaceSpec(design.surface_id, design.preset_id, None, None, design_digest(design)))
             continue
         cavity = float(values[offset + 1]) if design.cavity_variable is not None else None
+        first = offset + len(design.variables) - len(design.extras)
+        extras = tuple((extra.name, float(values[first + index])) for index, extra in enumerate(design.extras))
         specs.append(SurfaceSpec(design.surface_id, design.preset_id, float(values[offset]), cavity,
-                                 design_digest(design)))
+                                 design_digest(design), extras))
         offset += len(design.variables)
     return tuple(specs)
 
@@ -204,18 +210,29 @@ def _design_material(design: SurfaceDesign, spec: SurfaceSpec, min_cavity_m: flo
     material = design.material
     if material is None:
         return design.kept_material
-    kinds = [type(layer) for layer in material.layers]
-    if kinds.count(PorousLayer) != 1 or kinds.count(AirLayer) > 1 or set(kinds) - {PorousLayer, AirLayer}:
-        raise ValueError(f"面 {design.surface_id} 的構造必須是一層棉板、最多一層空腔，沒有別的層")
-    if spec.thickness_m is None or (AirLayer in kinds) != (spec.cavity_m is not None):
+    wool, gaps = wool_layer(material.layers), cavity_layers(material.layers)
+    if wool is None or len(gaps) > 1:
+        raise ValueError(f"面 {design.surface_id} 的構造必須有棉板（換厚度的是最後一層棉）、棉後面最多一層空腔"
+                         "（板、布、前面不調的薄棉與空隙原樣或換上搜到的參數）")
+    if spec.thickness_m is None or bool(gaps) != (spec.cavity_m is not None):
         raise ValueError(f"面 {design.surface_id} 的規格跟樣板的層對不上")
+    if tuple(name for name, _ in spec.extras) != tuple(extra.name for extra in design.extras):
+        raise ValueError(f"面 {design.surface_id} 的其他可調參數跟樣板對不上")
     cavity = None if spec.cavity_m is None else kept_cavity(spec.cavity_m, min_cavity_m)
-    layers: list[PorousLayer | AirLayer] = []
-    for layer in material.layers:
-        if isinstance(layer, PorousLayer):
+    # 其他可調參數（#1564）照層分：同一層的幾格一起換、板厚帶著板重（同可微樣板那一條）。
+    by_layer: dict[int, dict[str, float]] = {}
+    for name, value in spec.extras:
+        layer_name, field = name.split(".", 1)
+        by_layer.setdefault(int(layer_name.removeprefix("layer")), {})[field] = value
+    layers: list[Layer] = []
+    for index, layer in enumerate(material.layers, start=1):
+        if index == wool:
             layers.append(PorousLayer.model_validate({**layer.model_dump(), "thickness_m": float(spec.thickness_m)}))
-        elif cavity is not None:
-            layers.append(AirLayer(thickness_m=cavity))
+        elif index in gaps:
+            if cavity is not None:
+                layers.append(AirLayer(thickness_m=cavity))
+        else:
+            layers.append(layer_with_extras(layer, by_layer[index]) if index in by_layer else layer)
     if design.mount == MOUNT_ON_WALL:
         assert design.backing_material is not None
         return MountedOnWall(layers=tuple(layers), wall=design.backing_material)
@@ -505,6 +522,11 @@ class EndpointReport(BaseModel):
     reduced_interior_max_db: float | None = None
     full_interior_max_db: float | None = None
     below_scoring: UnscoredBand | None = None
+
+    @field_serializer("surfaces")
+    def _surfaces_without_empty_extras(self, surfaces: tuple[SurfaceSpec, ...]) -> list[list[object]]:
+        """舊家族的面（沒有其他可調參數，#1564）照舊寫五格，報告位元組不變；有的才多寫第六格。"""
+        return [[*spec[:5], [list(pair) for pair in spec.extras]] if spec.extras else list(spec[:5]) for spec in surfaces]
 
     @model_validator(mode="after")
     def _proxy_fields_together(self) -> Self:

@@ -40,7 +40,7 @@ from starlette.routing import Route
 
 from aosr.config.material_gradient import MOUNT_RIGID
 from aosr.config.material_gradient import FIXED_TARGET_PREFIX, NONE_TARGET
-from aosr.gradient.folder_files import LEDGER_FILE, TEMPLATES_FILE
+from aosr.gradient.folder_files import LEDGER_FILE, PROJECT_FILE, TEMPLATES_FILE
 from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs
 from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.jobs import JobManager
@@ -49,6 +49,7 @@ from aosr.gui.zone_design import DesignSettings, design_relative, read_design, w
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_library_snapshot
+from aosr.materials.search_library import SNAPSHOT_FILE, read_snapshot_entries
 from aosr.reporting.scheme import Scheme
 
 PAGE: Final = Path(__file__).resolve().parent / "static" / "gradient.html"
@@ -180,13 +181,16 @@ def _tried_ids(rounds: Sequence[Mapping[str, object]]) -> list[str]:
     return list(found)
 
 
-def names_note(reason: str, todays: Sequence[str], unknown: Sequence[str]) -> str:
-    """快照查不到名字時表上要講的那一句（#1188）：哪幾筆照現在的材料庫、哪幾筆連現在也查不到。"""
+def names_note(reason: str, todays: Sequence[str], unknown: Sequence[str], *, current_readable: bool = True) -> str:
+    """快照查不到名字時表上要講的那一句（#1188）：哪幾筆照現在的材料庫、哪幾筆連現在也查不到。現在的材料庫讀不進來
+    （``current_readable`` 是 False）就照實講讀不進來，不說成查不到（#1201-d）。"""
     parts = [f"這一場開跑時的材料庫{reason}："]
     if todays:
         parts.append("".join(f"「{label}」" for label in todays) + "的名字照現在的材料庫，不一定是開跑當時的名字"
                      "（分數是照當時那一份材料算的）。")
-    if unknown:
+    if unknown and not current_readable:
+        parts.append(f"現在的材料庫也讀不進來，代號 {'、'.join(unknown)} 查不了名字，照印代號。")
+    elif unknown:
         parts.append(f"代號 {'、'.join(unknown)} 現在的材料庫也查不到，照印代號。")
     return "".join(parts)
 
@@ -228,12 +232,12 @@ class GradientFollow:
         return {"scheme_id": adoption.scheme_id, "run_id": adoption.run_id, "created_at": adoption.created_at,
                 "run_status": status, "run_error": error, "result_url": f"/results/{adoption.run_id}"}
 
-    def _library(self) -> tuple[LibraryEntry, ...]:
-        """取材料名字用（只讀）：使用者材料庫讀不進來就只比內建材料。"""
+    def _library(self) -> tuple[tuple[LibraryEntry, ...], bool]:
+        """取材料名字用（只讀）：現在的材料庫與讀不讀得進來；使用者材料庫讀不進來就只比內建材料（回 False，#1201-d）。"""
         try:
-            return full_library(user_library_path(self.gradient.data_dir))
+            return full_library(user_library_path(self.gradient.data_dir)), True
         except (OSError, ValueError, ValidationError):
-            return builtin_entries()
+            return builtin_entries(), False
 
     def _started_library(self, job_id: str) -> tuple[tuple[LibraryEntry, ...], str | None]:
         """這一跑開跑時的材料庫（#1188）：內建＋工作資料夾裡的使用者材料庫快照（開跑時寫的那一份，``gradient_jobs.start``），
@@ -247,19 +251,40 @@ class GradientFollow:
         except (OSError, ValueError):
             return builtin_entries(), SNAPSHOT_UNREADABLE
 
+    def _searched_labels(self, folder: Path) -> dict[str, str]:
+        """搜尋資料夾內層那一份材料快照的名字（#1201-b）：整份 SHA-256 等於 ``project.json`` 記的才採信（那就是搜尋真的
+        用過的那一份），只收接成家族的可最佳化材料與准用清單點名的固定材料。沒有、讀不進來、對不上都是空的。
+        ``project.json`` 照原始 JSON 讀（網頁行程不載入物理）。"""
+        try:
+            project = json.loads((folder / PROJECT_FILE).read_text(encoding="utf-8"))
+            sha = project.get("materials_sha256") if isinstance(project, dict) else None
+            if not isinstance(sha, str):
+                return {}
+            snapshot = read_snapshot_entries(folder / SNAPSHOT_FILE, sha)
+        except (OSError, ValueError):
+            return {}
+        return {entry.id: entry.label for entry in (*snapshot.materials, *snapshot.fixed)}
+
     def _tries(self, job_id: str, folder: Path) -> tuple[list[dict[str, object]], str | None]:
-        """換樣板試過什麼，名字照開跑時的材料庫；那一份查不到的代號（快照沒存、讀不進來、或裡面沒有這一筆）才照現在的
-        材料庫補，並回一句明講（:func:`names_note`）——不默默換成現在的名字。"""
+        """換樣板試過什麼，名字先照搜尋資料夾內層驗得過的快照（:meth:`_searched_labels`），再照開跑時的材料庫；兩份都查不到的
+        代號（快照沒存、讀不進來、或裡面沒有這一筆）才照現在的材料庫補，並回一句明講（:func:`names_note`）——不默默換成現在的名字。"""
         started, problem = self._started_library(job_id)
-        labels = {entry.id: entry.label for entry in started}
+        labels = {**{entry.id: entry.label for entry in started}, **self._searched_labels(folder)}
         rounds = template_tries(folder, labels)
         missing = [name for name in _tried_ids(rounds) if name not in labels]
         if not missing:
             return rounds, None
-        current = {entry.id: entry.label for entry in self._library()}
+        entries, readable = self._library()
+        current = {entry.id: entry.label for entry in entries}
         todays = {name: current[name] for name in missing if name in current}
-        note = names_note(problem or "裡沒有這幾筆", list(todays.values()), [name for name in missing if name not in todays])
-        return template_tries(folder, {**todays, **labels}), note
+        note = names_note(problem or "裡沒有這幾筆", list(todays.values()), [name for name in missing if name not in todays],
+                          current_readable=readable)
+        # 帳本只解析一次（#1201-c）：在同一批列上補名字，表跟那一句出自同一批，搜尋在兩讀之間追加的下一輪不會只出現在表上。
+        merged = {**todays, **labels}
+        for found in rounds:
+            for tried in found["tries"] if isinstance(found["tries"], list) else ():
+                tried["label"] = _target_label(str(tried["target"]), merged)
+        return rounds, note
 
     def _scheme_path(self, job_id: str, adoption: Adoption | None) -> Path:
         """這一跑要看的方案：開跑時存的快照；存成方案之後照存成的那一份（搜尋整塊換上固定材料的區只在那一份裡）。"""
@@ -273,7 +298,11 @@ class GradientFollow:
             scheme = Scheme.model_validate_json(self._scheme_path(job_id, adoption).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        return reference_only.scheme_stage_three_block(scheme)
+        try:
+            return reference_only.scheme_stage_three_block(scheme)
+        except reference_only.PurposeNotRegistered as refused:
+            # 用途沒登記（#1223-a）：明細照回進度與紀錄，「注意」改講判斷不了，不整頁回 500、也不默默拿掉。
+            return refused.block
 
     def _baseline_warning(self, job_id: str, view: dict[str, object], adoption: Adoption | None) -> str | None:
         """結果頁會把哪些區當成沒動（:func:`aosr.gui.zone_result.baseline_warning`）：照這一跑開跑時的方案與設計設定；
@@ -297,7 +326,9 @@ class GradientFollow:
         except (OSError, ValueError):
             return RIGID_BASELINE_WARNING if rigid and (design is None or design.original_scheme_id is None) else None
         started, problem = self._started_library(job_id)
-        library = started if adoption is None and problem != SNAPSHOT_UNREADABLE else self._library()
+        # 開跑時帶了使用者材料庫、快照卻不見了（#1201-a）：跟讀不進來一樣退回現在的材料庫，不當成開跑時材料庫是空的。
+        lost = problem == SNAPSHOT_UNREADABLE or (problem == SNAPSHOT_ABSENT and self.gradient.started_with_materials(job_id))
+        library = started if adoption is None and not lost else self._library()[0]
         # 准用清單的固定材料只在還沒存成方案時要講（照這一跑計畫實際跑的那幾個）；存成之後選上固定材料的區由
         # ``replaced_unseen`` 點名，選上家族的區拆得回原牆，不再講「可能被整塊換掉」（審查）。
         allowed = plan.get("allowed") if isinstance(plan, dict) else None

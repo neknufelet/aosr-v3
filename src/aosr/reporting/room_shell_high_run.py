@@ -8,7 +8,7 @@
 - 散射係數跟著每個圖層的材料走（材料庫那一筆的 ``scattering``）；材料沒帶、或選硬牆，就用材料預設值。
 - 「硬牆」那一檔用 :data:`~aosr.config.shell_lane.SHELL_HARD_WALL_IMPEDANCE_RATIO` 倍 ρc。
 - 被擋掉的路徑：同一張路徑表把遮擋拿掉再算一次，多出來的那幾條就是被天雲、板子擋掉的。
-- 嵌在牆上的喇叭（貼著外殼那一面）沿那一面的法線往房內挪 :data:`SPEAKER_WALL_NUDGE_M` 才算得了鏡像。
+- 嵌在牆上的喇叭（貼著外殼或房內造型那一面）沿那一面的法線往空氣那一側挪 :data:`SPEAKER_WALL_NUDGE_M` 才算得了鏡像。
 """
 from __future__ import annotations
 
@@ -32,8 +32,8 @@ from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M, SHELL_HARD_WALL_IMPEDANCE_RATIO, SHELL_PATCH_EDGE_M
 from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
 from aosr.geometry.rhino_room import read_rhino_room
-from aosr.geometry.room_shell import MAIN_SEAT, RoomShell, check_room_shell, signed_volume
-from aosr.geometry.shell_faces import ShellFaces, make_occluders, shell_faces
+from aosr.geometry.room_shell import MAIN_SEAT, RoomShell, check_room_shell, plain_position, signed_volume
+from aosr.geometry.shell_faces import ShellFaces, locate_on_planes, make_occluders, shell_faces
 from aosr.materials.library import LibraryEntry, preview_material, scattering_on_axis
 from aosr.physics.layer_impedance import normal_impedance
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
@@ -133,17 +133,39 @@ def _blocked(faces: ShellFaces, table: ShellPathTable) -> list[dict[str, object]
             for i in range(free.path_count) if tuple(int(v) for v in free.bounce_plane[i]) not in kept]
 
 
-def _off_the_wall(point: tuple[float, float, float], faces: ShellFaces) -> tuple[float, float, float]:
-    """貼著（或差一點點穿出）外殼某一面的點，沿那一面的法線（朝空氣）挪到離面 :data:`SPEAKER_WALL_NUDGE_M`。
+def _pushed_off(moved: FloatArray, plane: int, faces: ShellFaces, behind_m: float) -> FloatArray:
+    """點在這一面前後的帶子裡（空氣那一側到離面 ``plane_front`` + 內移距離、另一側到 ``behind_m``），而且投影落在
+    這一面的三角形上（凹牆、造型的延伸平面會穿過房內），就沿法線挪到離面 ``plane_front`` + 內移距離；否則原樣。"""
+    normal = faces.plane_normals[plane]
+    height = float(moved @ normal - faces.plane_offsets[plane])
+    limit = float(faces.plane_front[plane]) + SPEAKER_WALL_NUDGE_M
+    if not -behind_m < height < limit:
+        return moved
+    projected = moved - height * normal
+    hit = locate_on_planes(projected[None, :], np.array([plane], dtype=np.int64), faces, SHELL_GEOMETRY_TOL_M)
+    return moved + (limit - height) * normal if hit[0] >= 0 else moved
 
-    合過面的淺折牆從它最凸出的頂點（``plane_front``）算起，挪完才過得了路徑表的「在房間裡面」。"""
+
+def _off_the_wall(point: tuple[float, float, float], faces: ShellFaces, weld_m: float) -> tuple[float, float, float]:
+    """貼著（或差一點點穿出）外殼或房內造型某一面的點，沿那一面的法線（朝空氣）挪到離面 :data:`SPEAKER_WALL_NUDGE_M`。
+
+    合過面的淺折牆從它最凸出的頂點（``plane_front``）算起，挪完才過得了路徑表的「在房間裡面」。
+    匯入准嵌牆喇叭貼在造型表面上（跟貼外殼牆一樣），所以造型的面也照同一個做法挪；不挪就留在造型表面上，
+    到聽位的直線被造型自己擋住（#1468 M3）。造型那一面的帶子靠造型那一側只認匯入的焊點距離 ``weld_m``：
+    比內移距離還薄的板子，背面用同一條帶寬會抓到貼在正面的喇叭、推到板子另一側（#1468 Fable 複查第 1 條）。"""
     moved = np.asarray(point, dtype=np.float64)
     planes = np.unique(faces.plane_of[:faces.shell_triangles])
+    solid_planes = np.unique(faces.plane_of[faces.shell_triangles:])  # 同一個平面只收同一個物件，跟外殼不重疊
     for plane in planes[faces.supporting[planes]]:
         height = float(moved @ faces.plane_normals[plane] - faces.plane_offsets[plane])
         limit = float(faces.plane_front[plane]) + SPEAKER_WALL_NUDGE_M
         if -limit < height < limit:
             moved = moved + (limit - height) * faces.plane_normals[plane]
+    # 不是支撐平面的外殼面（凹牆）：帶寬跟支撐平面那一圈一樣，匯入准嵌牆喇叭差一點點穿到牆後（#1468 M2）。
+    for plane in planes[~faces.supporting[planes]]:
+        moved = _pushed_off(moved, int(plane), faces, float(faces.plane_front[plane]) + SPEAKER_WALL_NUDGE_M)
+    for plane in solid_planes:
+        moved = _pushed_off(moved, int(plane), faces, weld_m)
     return (float(moved[0]), float(moved[1]), float(moved[2]))
 
 
@@ -222,7 +244,7 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
     rho_c, c = air.air_density_kg_m3 * air.sound_speed_m_s, air.sound_speed_m_s
     faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
     seat = next(item for item in room.seats if item.kind == MAIN_SEAT)
-    positions = [_off_the_wall(speaker.position, faces) for speaker in room.speakers]
+    positions = [_off_the_wall(speaker.position, faces, settings.weld_m) for speaker in room.speakers]
     for number, position in enumerate(positions, start=1):
         if float(np.linalg.norm(np.subtract(position, seat.position))) < MIN_SPEAKER_SEAT_M:
             raise ValueError(f"喇叭 {number} 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開")
@@ -232,7 +254,7 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
     scattering = _scatterings(chosen, faces.layers, frequencies)
     # 先擋掉算不了的（喇叭貼聽位、材料算不出阻抗），再做吃時間的分格與形狀因子。
     late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, listener=seat.position)
-    speakers = [{"label": f"喇叭 {number}（{speaker.kind}）", "position": list(position),
+    speakers = [{"label": f"喇叭 {number}{plain_position(speaker)}", "position": list(position),
                  **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
                 for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]
     order = sorted(faces.layers)
