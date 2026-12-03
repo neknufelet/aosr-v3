@@ -542,6 +542,12 @@ function collect() {
   return document;
 }
 
+// 新材料存好了：代號定了（之後存的網址照它），代號格關掉；標題照「我的材料」。不重畫，剛打的字留著。
+function savedNewEntry(document) {
+  byId("material-id").value = document.id; byId("material-id").disabled = true;
+  byId("editor-title").textContent = `我的材料：${document.label}`;
+}
+
 async function save() {
   if (saving) return;
   let document;
@@ -580,11 +586,7 @@ async function save() {
     if (sameEntry && typedSince) {
       if (current === opened) {
         // 草稿就是剛存的那一份再往下改：照剛存的版本核下一次；版本不知道就記一定對不上的那個。
-        if (current.isNew) {
-          // 新材料存好了：代號定了（之後存的網址照它），代號格關掉；標題照「我的材料」。不重畫，剛打的字留著。
-          byId("material-id").value = document.id; byId("material-id").disabled = true;
-          byId("editor-title").textContent = `我的材料：${document.label}`;
-        }
+        if (current.isNew) savedNewEntry(document);
         current.entry = document; current.isNew = false;
         current.version = savedVersion ?? (listed ? listing.materials.find((item) => item.entry.id === target)?.version : null) ?? UNKNOWN_VERSION;
         say(`已儲存「${document.label}」；儲存途中改的還沒存，要留就再按一次儲存。`, "ok");
@@ -600,7 +602,12 @@ async function save() {
       // 清單沒讀到：等回覆時從清單重開的是存檔前的舊內容，換成確定寫進去的這一份（Astra 補審 #1197-1：修前留著舊名字、
       // 再按儲存把舊名字寫回去）；一路沒換過的編輯器本來就是這一份，只換版本。下一次存照剛存的版本核對。
       else if (current !== opened) openEntry({entry: document, builtin: false, version: savedVersion ?? UNKNOWN_VERSION}, false, false);
-      else if (current && !current.isNew) current.version = savedVersion ?? UNKNOWN_VERSION;
+      // 一路沒換過的新材料也要切成「改這一筆」（#1197-c：修前只有存檔途中又打字那一支會切，這一支 isNew 留著，
+      // 下一次照送「只准新增」被擋 409）。
+      else if (current) {
+        if (current.isNew) { savedNewEntry(document); current.entry = document; current.isNew = false; }
+        current.version = savedVersion ?? UNKNOWN_VERSION;
+      }
       say(`已儲存「${document.label}」${location}`, "ok");
       byId("editor-message").scrollIntoView({block: "nearest"});
     } else {

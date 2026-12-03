@@ -383,6 +383,36 @@ def test_1253_a_copy_to_designer_carries_the_unsaved_form(tmp_path: Path, browse
         assert watched.page_errors == []
 
 
+def test_1197_c_first_save_switches_to_edit_even_when_the_list_reload_fails(tmp_path: Path, browser: Browser) -> None:
+    """#1197-c：新材料第一次存好、清單重讀失敗、存的途中沒再打字：編輯器要照樣切成「改這一筆」（代號格關掉、下一次帶版本），
+    不准還當新材料送「只准新增」被擋 409。"""
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        page.locator("#new-fixed").click()
+        page.locator("#material-id").fill("hard_wall")
+        page.locator("#material-label").fill("硬牆")
+        page.locator("#provenance").select_option("literature")
+        page.locator("#source").fill("混凝土牆，文獻值")
+        page.locator("#fixed-kind").select_option("constant_impedance")
+        page.locator("#impedance").fill("41000")
+        page.route("**/api/materials", lambda route: route.fulfill(status=500, json={"error": "考卷：清單讀不到"}), times=1)
+        _saved(page)
+        expect(page.locator("#list-state")).to_contain_text("讀不到材料庫")
+        expect(page.locator("#material-id")).to_be_disabled()
+        assert _materials(tmp_path)["hard_wall"]["label"] == "硬牆"
+
+        page.locator("#material-label").fill("這次改名的硬牆")
+        with page.expect_response(lambda reply: reply.url.endswith("/api/materials/hard_wall") and reply.request.method == "PUT") as saved:
+            page.locator("#save").click()
+        assert saved.value.ok, saved.value.status
+        assert saved.value.request.header_value("If-None-Match") is None
+        assert saved.value.request.header_value("If-Match")
+        expect(page.locator("#editor-message")).to_have_class("ok")
+        expect(page.locator("#editor-title")).to_have_text("我的材料：這次改名的硬牆")
+        assert watched.page_errors == []
+    assert _materials(tmp_path)["hard_wall"]["label"] == "這次改名的硬牆"
+
+
 def test_opening_another_entry_during_a_save_does_not_relight_the_save_button(tmp_path: Path, browser: Browser) -> None:
     """#1188 第 2 條：上一個存檔還在路上時打開別筆，「儲存」不准重新點亮（不然同時有兩個存檔在路上）；回來後才亮。"""
     held: list[Route] = []
