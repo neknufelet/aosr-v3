@@ -640,6 +640,10 @@ async def zone_mirror_check(request: Request) -> Response:
     if body.mirror is None:
         return JSONResponse({"error": "鏡像預覽要帶鏡像那一欄"}, status_code=400)
     try:
+        draft_room(body.scheme)  # 草稿缺 scene 或房間沒填好照實回 400（Astra 補審 #1275 第 7 條：修前讀舊框回 500）
+    except ZoneCutError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    try:
         return JSONResponse(cut_mirrored(body, body.mirror, preview=True))
     except MirrorChangeError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)

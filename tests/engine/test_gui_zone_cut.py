@@ -210,3 +210,12 @@ def test_mirrored_cut_of_a_draft_without_a_scene_says_why_like_a_plain_cut(tmp_p
         mirrored = client.post("/api/zone-cut", json={**_MIRROR_BODY, "scheme": scheme})
     assert (plain.status_code, plain.json()) == (400, {"error": ROOM_ERROR, "problems": [{"text": ROOM_ERROR}], "thin": []})
     assert (mirrored.status_code, mirrored.json()) == (plain.status_code, plain.json())
+
+
+@pytest.mark.parametrize("scheme", [{}, {"scene": None}], ids=["no scene", "scene null"])
+def test_mirror_preview_of_a_draft_without_a_scene_is_a_plain_refusal(tmp_path: Path, scheme: dict[str, object]) -> None:
+    """抓拖曳預覽端點沒驗草稿（補審 #1275 第 7 條）：同一份缺 ``scene`` 的草稿，修前回 500；要回 400 與可讀的原因。"""
+    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)
+    with TestClient(create_app(settings), base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
+        checked = client.post("/api/zone-mirror-check", json={**_MIRROR_BODY, "scheme": scheme})
+    assert (checked.status_code, checked.json()) == (400, {"error": ROOM_ERROR})
