@@ -13,6 +13,7 @@ let data = null;
 let chosen = 0;
 let drawnFor = null;
 let timer = null;
+let followed = null;  // 頁底最後追的是哪一份方案（頁面方案名字暫時是空的時候，停止照這一份核）
 const details = new Map();
 
 const fixed = (value, digits = 1) => (Number.isFinite(value) ? value.toFixed(digits) : "—");
@@ -270,7 +271,8 @@ async function use(event) {
 async function stop() {
   if (!job) return;
   // 頁上換了方案、這一份的搜尋清單還沒回來：記著的還是上一份那一場，不准停到它（主線審查第一步第 20 條）。
-  if (job.scheme_id !== window.searchSchemeName?.()) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
+  // 頁面方案名字暫時是空的（重讀方案那一段，重讀失敗就一直空著）時，照頁底最後追的那一份比，不准永遠擋掉（包一審查 M1）。
+  if (job.scheme_id !== (window.searchSchemeName?.() ?? followed)) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
   try { await getJson(`/api/search-jobs/${job.job_id}/stop`, {method: "POST", headers: {"content-type": "application/json"}, body: "{}"}); }
   catch (error) { note(error.message); }
   follow();
@@ -281,6 +283,7 @@ async function follow() {
   timer = null;
   const name = window.searchSchemeName?.();
   if (!name) return;
+  followed = name;
   try {
     const listing = await getJson("/api/search-jobs");
     const mine = (listing.jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)

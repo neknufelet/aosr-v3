@@ -1,8 +1,9 @@
-"""02 頁底結果區的先後順序（主線審查第一步第 10、20、22a 條，#1468）：
+"""02 頁底結果區的先後順序（主線審查第一步第 10、20、22a 條、包一審查 M1，#1468）：
 
 - 第 10 條：右欄改的（這裡是喇叭離前牆）還在存，就按「用第 1 組，下一步」——要等那一筆存好才讀方案、寫回候選，
   不准兩筆整份存檔同時在路上（晚到的那一筆會把候選座標蓋回去）。
 - 第 20 條：甲正在搜，頁面換讀乙、乙的搜尋清單還沒回來時按頁底「停止」——不准停到甲那一場。
+- 包一審查 M1：甲正在搜，重讀甲失敗、頁面方案名字一直是空的——按頁底「停止」要停得到甲那一場，不准永遠擋掉。
 - 第 22a 條：同一份方案前後兩場、都選第 1 組，前一場那一組的圖晚到——不准蓋掉後一場的圖。
 
 搜尋端點換成假的回覆（只考頁面這一段），方案是考卷自編的書架腳架房間（``flow_project``），不是哪一間真的房間。"""
@@ -125,6 +126,45 @@ def test_stop_at_the_bottom_does_not_stop_the_previous_schemes_search(browser: B
         page.wait_for_timeout(400)
         assert stops == [], f"頁面已是乙，停止卻打到甲那一場：{stops}"
         expect(page.locator("#pr-note")).to_have_text("搜尋結果還在換成這一份方案的，等一下再按")
+        assert watched.page_errors == []
+
+
+def test_stop_still_works_when_rereading_the_same_scheme_failed(browser: Browser, tmp_path: Path) -> None:
+    """包一審查 M1：甲那一場搜擺位中，重讀甲（例如右欄存完那一次）回 503，頁面方案名字一直是空的；
+    這時按頁底「停止」要停得到甲那一場，不准永遠被「等一下再按」擋掉。"""
+    data_dir = _data(tmp_path)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("jA", state="searching", stop=True)]},
+                                  "/api/search-jobs/jA/placements": _rows() | {"asked": 1, "budget": 10}}
+    stops: list[str] = []
+    failing: list[str] = []
+
+    def record_stop(route: Route) -> None:
+        stops.append(route.request.url)
+        route.fulfill(json={})
+
+    def reread(route: Route) -> None:
+        if failing:
+            route.fulfill(status=503, json={"error": "考卷：這一次讀不到"})
+        else:
+            route.continue_()
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, url, replies, {})
+        page.route(f"{url}/api/search-jobs/*/stop", record_stop)
+        page.route(f"{url}/api/search-jobs/schemes/{NAME}", reread)
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        expect(page.locator("#pr-stop")).to_be_visible()
+        failing.append("on")
+        page.evaluate("() => { window.reloadSearchScheme(); }")
+        expect(page.locator("#scheme-message")).to_have_text("考卷：這一次讀不到")
+        assert page.evaluate("() => window.searchSchemeName()") is None
+        page.click("#pr-stop")
+        for _ in range(200):
+            if stops:
+                break
+            page.wait_for_timeout(25)
+        assert [stop.removeprefix(url) for stop in stops] == ["/api/search-jobs/jA/stop"], "頁面還是甲，停止卻送不出去"
+        expect(page.locator("#pr-note")).not_to_have_text("搜尋結果還在換成這一份方案的，等一下再按")
         assert watched.page_errors == []
 
 
