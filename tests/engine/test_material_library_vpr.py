@@ -266,6 +266,27 @@ def test_depth_counts_plate_backing_and_fixed_front_layers() -> None:
     assert [layer.kind for layer in assembly.layers] == ["slotted", "porous", "board", "porous"]
 
 
+@pytest.mark.parametrize("kind", ("tunable_layers", "optimizable"))
+@pytest.mark.parametrize("at_minimum", (True, False), ids=("minimum", "initial"))
+def test_1202_1_total_depth_can_equal_the_cap(kind: str, at_minimum: bool) -> None:
+    """#1202-1：鋼板或空腔佔 1.5 毫米、棉或背襯佔 50 毫米，總深剛好等於上限 51.5 毫米要收；上限少 0.1 毫米就拒收。
+    兩個數相加會多出一格浮點尾數（0.051500000000000004），不准因為這一格就拒收剛好排得下的材料。"""
+    cap = 0.0515
+    if kind == "tunable_layers":
+        variables = ([_thickness(range=[0.05, 0.08], choices=[0.05, 0.08], initial=0.05)]
+                     if at_minimum else [_mass()])
+        document = _vpr(layers=[_plate(), _backing(0.05)], variables=variables, max_total_depth_m=cap)
+    else:
+        document = _wool() | {
+            "porous_thickness": {"adjustable": False, "range_m": [0.05, 0.05], "initial_m": 0.05},
+            "cavity": {"adjustable": True, "range_m": [0.0015 if at_minimum else 0.0, 0.05], "initial_m": 0.0015},
+            "max_total_depth_m": cap, "suggested_total_depth_m": None,
+        }
+    assert _ENTRY.validate_python(document).kind == kind
+    with pytest.raises(ValidationError, match="最薄排法的總深" if at_minimum else "初值總深"):
+        _ENTRY.validate_python(document | {"max_total_depth_m": 0.0514})
+
+
 def test_only_the_listed_cells_move_and_one_is_enough() -> None:
     """沒列成變數的格子不調：只調板重、只調背襯、板重給規格三種都收；不調的那一格總深照初值算。"""
     stocked = _vpr(variables=[_mass(range=[7.85, 15.7], choices=[7.85, 11.775, 15.7]), _thickness()])

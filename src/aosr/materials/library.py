@@ -62,6 +62,12 @@ BASIS_LABELS: Final[dict[str, str]] = {"simulated": "模擬，之後要拿實測
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
 
 
+def _exceeds_depth_cap(depth: float, cap: float) -> bool:
+    """總深超過材料自己的上限（#1202-1）：各層照寫下來的數字相加，合起來剛好等於上限時可能多出一格浮點尾數
+    （0.0015＋0.05 得 0.051500000000000004），只放過這一格（``math.nextafter``，上限往上的下一個浮點數），不另加容差數字。"""
+    return depth > math.nextafter(cap, math.inf)
+
+
 class ThicknessSpec(BaseModel):
     """一格厚度（公尺）：能不能調、範圍、產品厚度（取規格用，可空）與初值（空腔可以是「一開始沒有這一層」）。"""
 
@@ -164,10 +170,10 @@ class OptimizableEntry(_EntryBase):
         low, high = self.depth_bounds()
         cap = self.max_total_depth_m
         if cap is not None:
-            if low > cap:
+            if _exceeds_depth_cap(low, cap):
                 raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
             initial = self.porous.thickness_m + (0.0 if self.cavity is None or self.cavity.initial_m is None else self.cavity.initial_m)
-            if initial > cap:
+            if _exceeds_depth_cap(initial, cap):
                 raise ValueError(f"初值總深 {initial} 超過材料自己的總深度上限 {cap}")
         suggested = self.suggested_total_depth_m
         if suggested is not None and not low <= suggested <= min(high, math.inf if cap is None else cap):
@@ -286,9 +292,9 @@ class TunableLayersEntry(_EntryBase):
         cap = self.max_total_depth_m
         if cap is not None:
             low = self.depth_bounds()[0]
-            if low > cap:
+            if _exceeds_depth_cap(low, cap):
                 raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
-            if self.initial_depth_m() > cap:
+            if _exceeds_depth_cap(self.initial_depth_m(), cap):
                 raise ValueError(f"初值總深 {self.initial_depth_m()} 超過材料自己的總深度上限 {cap}")
         return self
 
