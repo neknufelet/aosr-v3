@@ -14,6 +14,7 @@ from tests.engine._zone_material_steps import open_groups, wait_candidates_shown
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
 from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone, _open_overview, _prepare
+from tests.engine.test_gui_zone_range_browser import _cell, _design, _prepare as _prepare_front
 
 Doc = dict[str, object]
 WOOL, THIN = "glass_wool_48k", "glass_wool_24k"
@@ -42,4 +43,25 @@ def test_a_zone_newly_handed_to_the_program_starts_from_the_list_most_zones_use_
         wait_candidates_shown(page)
         expect(page.locator(f"#zone-panel-row-{WOOL}")).to_have_count(1)
         expect(page.locator(f"#zone-panel-row-{THIN}")).to_have_count(0)
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_cavity_cells_are_judged_on_the_typed_numbers_before_rounding_to_millimetres(tmp_path: Path, browser: Browser) -> None:
+    """#1225-b（Astra 補審 #1225 第 3 條，負數與反向那一半）：空腔「從」打 -0.04（公分）：當場寫要填 0 以上的數字、不能套用
+    （修前先捨到公釐變成 -0，-0 不算小於 0，放行）。「從」10.04、「到」10.01：當場寫「從」要不大於「到」
+    （修前兩格都捨成 10 公分，放行）。"""
+    _prepare_front(tmp_path, _design())
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        _click_zone(page, "yL/z1")
+        problem = page.locator("#zone-panel-problem")
+        page.locator(_cell(page, WOOL, "cavity", "low")).fill("-0.04")
+        expect(problem).to_have_text("48K 玻璃棉的空腔要填 0 以上的數字（公分）")
+        expect(page.locator("#zone-panel-apply")).to_be_disabled()
+        page.locator(_cell(page, WOOL, "cavity", "low")).fill("10.04")
+        expect(problem).to_be_hidden()
+        page.locator(_cell(page, WOOL, "cavity", "high")).fill("10.01")
+        expect(problem).to_have_text("48K 玻璃棉的空腔：「從」要不大於「到」")
+        expect(page.locator("#zone-panel-apply")).to_be_disabled()
         assert watched.page_errors == [] and watched.console_errors == []

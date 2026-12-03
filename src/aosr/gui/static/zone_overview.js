@@ -1072,6 +1072,12 @@ function readEnd(part, text) {
   const trimmed = text.trim();
   return trimmed === "" ? NaN : Math.round(Number(trimmed) * 10) / 1000;
 }
+// 格子裡打的數字原樣換成公尺（空腔是公分、不捨入）：只拿來判正負與先後。
+function typedMetres(part, text) {
+  if (part === "porous") return Number(text);
+  const trimmed = text.trim();
+  return trimmed === "" ? NaN : Number(trimmed) / 100;
+}
 // 一對格子套用後的值（公尺）：兩格都跟打開時一樣＝沒改（回 {}）；改了的那一格換成打的、沒改的那一格留原本的原數（不經公分來回）。
 // 各區不同時兩格都要填。這裡只看格子本身的形狀（不成數字、負的、從大於到），回 {problem}；超出材料頁、收窄後放不下交伺服器判。
 function draftPair(entry, part, shown) {
@@ -1080,9 +1086,12 @@ function draftPair(entry, part, shown) {
   if (!moved.some(Boolean)) return {};
   const name = `${shortLabel(entry)}的${RANGE_WORDS[part]}`;
   if (!shown && !moved.every(Boolean)) return {problem: `${name}：各區不同，要改就「從」「到」兩格都填`};
+  // 正負與先後照打的原數判（公分直接換公尺、不捨入），判過才捨到公釐（#1468 分區 P3 #1225-b：修前先捨入，-0.04 捨成 -0、
+  // 10.04～10.01 捨成一樣，都放行）。
+  const raw = typed.map((text, end) => moved[end] ? typedMetres(part, text) : shown.values[end]);
+  if (raw.some(value => !Number.isFinite(value) || value < 0)) return {problem: `${name}要填 0 以上的數字（公分）`};
+  if (raw[0] > raw[1]) return {problem: `${name}：「從」要不大於「到」`};
   const pair = typed.map((text, end) => moved[end] ? readEnd(part, text) : shown.values[end]);
-  if (pair.some(value => !Number.isFinite(value) || value < 0)) return {problem: `${name}要填 0 以上的數字（公分）`};
-  if (pair[0] > pair[1]) return {problem: `${name}：「從」要不大於「到」`};
   return {pair};
 }
 // 小框裡改了範圍的那幾種（只看勾著的可調材料）：{edits: Map 代號 → {entry, porous?, cavity?}}，或第一個形狀不對的 {problem}。
