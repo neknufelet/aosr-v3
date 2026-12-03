@@ -49,7 +49,8 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gradient.surrogate_coverage import (
-    NOT_TRAINED_TEXT, FixedTarget, SurrogateNotTrainedOn, check_covers, fixed_targets, reachable_families,
+    NOT_TRAINED_TEXT, FixedTarget, SurrogateNotTrainedOn, check_covers, check_original_walls, fixed_targets, held_walls,
+    original_walls_of, reachable_families, scheme_saved_walls,
 )
 from aosr.gradient.surrogate_files import TRAINING_FILE
 from aosr.gradient.surrogate_fixed_checks import (
@@ -78,6 +79,7 @@ from aosr.gui.zone_result import baseline_warning
 from aosr.gui.zone_limits import DepthTargets
 from aosr.gui.zone_map import zone_map
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, fixed_surface, load_user_library
+from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.search_library import (
     MaterialsRefused, SearchMaterials, fixed_candidates, refuse_fixed_as_family, refuse_tunable_layers, refuse_zone_wall, user_fixed_entries,
     with_user_materials,
@@ -300,11 +302,15 @@ def plan_reachable(plan: SearchPlan, settings: MaterialGradientSettings) -> froz
 
 
 def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[FixedTarget, ...],
-                 reachable: frozenset[str], fixed_surfaces: Mapping[str, str] | None = None) -> str | None:
+                 reachable: frozenset[str], fixed_surfaces: Mapping[str, str] | None = None,
+                 saved: Mapping[str, SurfaceMaterial | MountedOnWall] | None = None) -> str | None:
     """這一場走得到的家族（``reachable``）或固定材料候選超出替身訓練過的就回拒收原因（跟命令列開跑同一支 ``check_covers``；
-    網頁先講，不等背景開跑才失敗）。"""
+    網頁先講，不等背景開跑才失敗）。``saved`` 是這一次方案每一片存的材料：原牆、固定區存的換過就照「要重建」講（#1100，同一支 ``check_original_walls``）。"""
     try:
         check_covers(surrogate.parent / TRAINING_FILE, materials, fixed, reachable=reachable, fixed_surfaces=fixed_surfaces)
+        if saved is not None:
+            check_original_walls(surrogate.parent / TRAINING_FILE, original_walls_of(saved),
+                                 held_walls(saved, fixed_surfaces or {}))
     except SurrogateNotTrainedOn as error:
         return str(error)
     return None
@@ -434,6 +440,11 @@ class GradientJobs:
             # 建替身與開搜尋都從這裡拿快照，兩邊同一份；方案檔本身不改。
             scheme, text = pinned, pinned.model_dump_json()
         return text, scheme, design
+
+    def _saved(self, scheme: Scheme) -> dict[str, SurfaceMaterial | MountedOnWall]:
+        """這一次方案（快照）每一片存的材料，原牆與固定區的跟替身訓練時的比（#1100）。"""
+        return scheme_saved_walls(scheme, capabilities=load_capabilities(self.capabilities),
+                                     directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
 
     def _surrogate(self, scheme: Scheme) -> Path:
         path = surrogate_path(self.data_dir, scheme)
@@ -657,7 +668,7 @@ class GradientJobs:
         missing = missing_parts(path)
         fixed = plan_fixed(plan, materials, entries)
         refused = None if missing else (_not_trained(path, materials, fixed, plan_reachable(plan, materials.settings),
-                                                              plan.fixed_surfaces)
+                                                              plan.fixed_surfaces, self._saved(scheme))
                                         or _unchecked(path, plan, scheme, fixed))
         with self.lock:
             busy = self.active_job()
@@ -703,7 +714,7 @@ class GradientJobs:
         surrogate = self._surrogate(scheme)
         fixed = plan_fixed(plan, materials, entries)
         refused = (_not_trained(surrogate, materials, fixed, plan_reachable(plan, materials.settings),
-                                  plan.fixed_surfaces)
+                                  plan.fixed_surfaces, self._saved(scheme))
                    or _unchecked(surrogate, plan, scheme, fixed))
         if refused is not None:
             raise NeedsSurrogate(refused, surrogate.parent)
