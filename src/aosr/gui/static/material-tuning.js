@@ -318,5 +318,10 @@ function tuningProblem(entry) {
 }
 
 for (const input of byId("depth-limits").querySelectorAll("input")) {
-  input.addEventListener("input", () => { depthLimits[input.name] = meters(input.value); requestCurve(); });
+  input.addEventListener("input", () => {
+    // 打到一半（例如 1e）瀏覽器給空字串、badInput 為真：不當成清空上限，草稿照舊；曲線與存檔由設計器的 unfinishedNumber 擋下
+    // （g2 A19：修前當成取消合計最深，上限默默拿掉存進去）。
+    if (!input.validity.badInput) depthLimits[input.name] = meters(input.value);
+    requestCurve();
+  });
 }

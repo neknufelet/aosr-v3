@@ -135,6 +135,12 @@ function parameterField(layer, key, required = listing.required_fields[layer.kin
       value: value == null ? "" : displayNumber(value * scale)});
   }
   input.addEventListener("input", () => {
+    // 數字打到一半（例如 1e）瀏覽器給空字串、badInput 為真：不當成清空或沒填，草稿照舊；曲線與存檔由 unfinishedNumber 擋下
+    // （g2 A19：修前選填的板厚被當成沒填、拿掉存進去）。
+    if (input.validity?.badInput) {
+      requestCurve();
+      return;
+    }
     // 還原原本省略的選項（例如流阻來源「未註明」），保留開檔時的欄位。
     const original = layer.kind === "porous" && (copiedOptimizable ?? openedEntry)?.porous;
     const restoreOmitted = original && !Object.hasOwn(original, key) && input.value === spec.default;
@@ -283,6 +289,18 @@ function missingLayerField() {
   return "";
 }
 
+// 畫面上打到一半的數字格（g2 A19）：疊層的參數格與合計那兩格。只看露在畫面上的格子；收起來、重畫過的格子已經換回草稿的值。
+function unfinishedNumber() {
+  const rows = [...byId("stack").children];
+  for (const input of document.querySelectorAll('#stack input[type="number"][name], #depth-limits input')) {
+    if (!input.validity.badInput || input.closest("[hidden]")) continue;
+    const name = input.closest("label").firstChild.textContent.replace(/＊$/, "");
+    const row = input.closest("#stack article");
+    return (row ? `第 ${rows.indexOf(row) + 1} 層的` : "") + `「${name}」數字還沒打完，打完或清空再存`;
+  }
+  return "";
+}
+
 function requestCurve() {
   const ticket = ++curveGeneration;
   clearTimeout(curveTimer);
@@ -299,7 +317,7 @@ function requestCurve() {
   const body = JSON.stringify(readOnly || unchanged ? entry : {...entry, label: "構造預覽",
     provenance: origin?.provenance ?? "model", source: origin?.source ?? "依各層物性推算", notes: [], links: origin?.links ?? []});
   curveTimer = setTimeout(async () => {
-    const missing = !unchanged && (missingLayerField() || tuningProblem(entry));
+    const missing = unfinishedNumber() || (!unchanged && (missingLayerField() || tuningProblem(entry)));
     if (missing) {
       renderCurve({status: "incomplete", message: missing});
       return;
@@ -633,6 +651,9 @@ async function saveConstruction() {
   document.querySelector(".designer-head").inert = true;
   byId("name").disabled = true;
   try {
+    // 打到一半的數字格：沒改過的可調棉也擋，不拿草稿裡的舊值默默存（g2 A19）。
+    const typing = unfinishedNumber();
+    if (typing) throw new Error(typing);
     const recovered = await recoverCreate();
     const unchanged = unchangedOptimizable();
     const document = unchanged ? structuredClone(openedEntry) : draftDocument();
