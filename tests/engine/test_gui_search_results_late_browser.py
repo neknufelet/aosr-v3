@@ -5,6 +5,7 @@
 - 第 20 條：甲正在搜，頁面換讀乙、乙的搜尋清單還沒回來時按頁底「停止」——不准停到甲那一場。
 - 包一審查 M1：甲正在搜，重讀甲失敗、頁面方案名字一直是空的——按頁底「停止」要停得到甲那一場，不准永遠擋掉。
 - 包一複查 N1：甲正在搜，換讀乙、乙還在讀或讀失敗（頁面方案名字空著）——按「停止」不准退回甲、停到甲那一場。
+- 包一複查 L-a：同 M1，停止送出之後——頁底要換成停下的狀態，不准一直顯示搜擺位中與停止鈕。
 - 第 22a 條：同一份方案前後兩場、都選第 1 組，前一場那一組的圖晚到——不准蓋掉後一場的圖。
 - 第 21 條：頁底前後跟了兩次搜尋清單，第一次那份（只有前一場）晚到——不准把排名換回前一場。
 
@@ -208,6 +209,40 @@ def test_stop_does_not_fall_back_to_the_previous_scheme_while_another_is_read(
         # stop() 在按下那一刻就決定送不送：先等拒收那一句出現，再看有沒有送出停止。
         expect(page.locator("#pr-note")).to_have_text("搜尋結果還在換成這一份方案的，等一下再按")
         assert stops == [], f"下拉已是乙，停止卻退回頁底追的甲、停到甲那一場：{stops}"
+        assert watched.page_errors == []
+
+
+def test_stop_after_rereading_the_same_scheme_failed_shows_the_stopped_state(browser: Browser, tmp_path: Path) -> None:
+    """包一複查 L-a：甲那一場搜擺位中，重讀甲回 503、頁面方案名字一直空著；按頁底「停止」送出之後，
+    頁底要照甲那一場停下的狀態重畫（停止鈕、搜擺位中的進度收起來），不准一直顯示搜擺位中。"""
+    data_dir = _data(tmp_path)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("jA", state="searching", stop=True)]},
+                                  "/api/search-jobs/jA/placements": _rows() | {"asked": 1, "budget": 10}}
+    failing: list[str] = []
+
+    def record_stop(route: Route) -> None:
+        replies["/api/search-jobs"] = {"jobs": [_job("jA", state="stopped")]}  # 伺服器收下停止：那一場停了
+        route.fulfill(json={})
+
+    def reread(route: Route) -> None:
+        if failing:
+            route.fulfill(status=503, json={"error": "考卷：這一次讀不到"})
+        else:
+            route.continue_()
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, url, replies, {})
+        page.route(f"{url}/api/search-jobs/*/stop", record_stop)
+        page.route(f"{url}/api/search-jobs/schemes/{NAME}", reread)
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        expect(page.locator("#pr-stop")).to_be_visible()
+        failing.append("on")
+        page.evaluate("() => { window.reloadSearchScheme(); }")
+        expect(page.locator("#scheme-message")).to_have_text("考卷：這一次讀不到")
+        with page.expect_request(lambda request: request.url.endswith("/api/search-jobs/jA/stop")):
+            page.click("#pr-stop")
+        expect(page.locator("#pr-stop")).to_be_hidden()
+        expect(page.locator("#pr-progress")).to_be_hidden()
         assert watched.page_errors == []
 
 

@@ -286,7 +286,8 @@ async function stop() {
 async function follow() {
   clearTimeout(timer);
   timer = null;
-  const name = window.searchSchemeName?.();
+  // 重讀同一份失敗（名字一直空著）也照頁底追的那一份接著追：停止送出之後底列要換成停下的狀態（包一複查 L-a）。
+  const name = pageScheme();
   if (!name) return;
   followed = name;
   const turn = ++follows;  // 方案名字空著的那一次不算：不准它把正在路上的那一次作廢（作廢了就沒人接著追）
@@ -294,7 +295,7 @@ async function follow() {
     const listing = await getJson("/api/search-jobs");
     const mine = (listing.jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
       .sort((a, b) => b.created_at - a.created_at)[0] || null;
-    if (window.searchSchemeName?.() !== name || turn !== follows) return;
+    if (pageScheme() !== name || turn !== follows) return;
     // 最新那一份換了就先丟掉上一份的落點，新那一份的清單讀不到也不准把舊的留著給人套用（Astra 補審第九批 #1137 r2-N1）。
     // 換了就重畫平面圖：不然畫著的還是上一份選的那一組（審查回合）。
     if (mine?.job_id !== job?.job_id) {
