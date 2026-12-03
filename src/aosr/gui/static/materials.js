@@ -545,9 +545,12 @@ function collect() {
 }
 
 // 新材料存好了：代號定了（之後存的網址照它），代號格關掉；標題照「我的材料」。不重畫，剛打的字留著。
+// 「複製」與「複製去改」照 openEntry 打開一筆存好的材料那樣顯示出來（#1468 材料線審查 L3）。
 function savedNewEntry(document) {
   byId("material-id").value = document.id; byId("material-id").disabled = true;
   byId("editor-title").textContent = `我的材料：${document.label}`;
+  byId("copy").hidden = false;
+  byId("copy-to-designer").hidden = !(document.kind === "fixed" && document.material.kind === "assembly");
 }
 
 async function save() {
