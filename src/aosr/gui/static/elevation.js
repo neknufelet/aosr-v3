@@ -709,13 +709,16 @@ function resizeHandle(svg, wall, box, g) {
     };
     const preview = node("rect", {class: "zone-preview", ...bounds});
     svg.append(preview);
+    let travelled = false;  // 按下後指標動過沒有：只按一下放開不吸格、不切（#1272-b）
     trackDrag(svg, event, moved => {
+      travelled = true;
       const next = landing(moved);
       for (const [key, value] of Object.entries(svgBox(view, g, next))) preview.setAttribute(key, value);
       if (followsEdit(wall, box.id)) previewMirror(next);
     }, ended => {
-      const next = landing(ended);
       preview.remove(); svg.querySelector(".mirror-preview")?.remove();
+      if (!travelled) return;
+      const next = landing(ended);
       if (boxTooSmall(next)) { note(`寬與高都要至少 ${cutSpec().min_side_m * 100} 公分`, "notice"); return; }
       action(() => cutWall(wall, [...others, next], null, {before: box, after: next}));
     });
