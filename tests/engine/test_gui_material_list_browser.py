@@ -258,3 +258,21 @@ def test_an_adjustable_wool_named_like_a_floor_still_goes_to_the_optimizable_pag
         expect(row).to_be_visible()
         assert row.evaluate("node => node.closest('[role=tabpanel]').id") == "panel-optimizable"
         assert watched.page_errors == []
+
+
+def test_1257_f_return_from_designer_opens_the_saved_draft_group(tmp_path: Path, browser: Browser) -> None:
+    """#1257-f：從清單「複製去改」進設計器，存成名字有「草稿」的一筆，按「← 材料庫」回來：最佳化材料那一頁、收著它的
+    「草稿」那一組要已經打開、那一列看得到；考卷不自己去點那一組。"""
+    _sample_library(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        material_row(page, "user_wool_32k").locator("button.copy").click()
+        page.locator("#name").fill("棉層草稿")
+        page.locator("#save").click()
+        expect(page.locator("#save-message")).to_contain_text("已存到「最佳化材料」頁")
+        page.get_by_role("link", name="← 材料庫").click()
+        expect(page.locator("#tab-optimizable")).to_have_attribute("aria-selected", "true")
+        folded = page.get_by_role("tabpanel").locator('details[data-name="草稿"]')
+        expect(folded).to_have_js_property("open", True)
+        expect(folded.locator('[data-id="user_wool_32k_copy"]').get_by_role("link", name="棉層草稿")).to_be_visible()
+        assert watched.page_errors == []

@@ -633,4 +633,14 @@ window.addEventListener("resize", resizeEditorPlot);
 initCatalog();
 if (location.hash === "#param") selectCatalog("optimizable");
 void loadElements();
-loadListing().catch((error) => { byId("list-state").textContent = `讀不到材料庫：${error.message}`; byId("list-state").className = "notice"; });
+// 從設計器回來（返回連結帶 ?show=代號，#1257-f）：那一筆所在的分頁照開、收著它的那一組打開，跟表單編輯器存好後一樣
+// （revealSavedEntry）；網址上的代號用完就拿掉，重新整理不會再跳一次。
+function revealReturned() {
+  const id = new URLSearchParams(location.search).get("show");
+  if (id === null) return;
+  history.replaceState(null, "", location.pathname + location.hash);
+  const row = listing.materials.find((item) => item.entry.id === id);
+  if (row) revealSavedEntry(row.entry);
+}
+loadListing().then((listed) => { if (listed) revealReturned(); })
+  .catch((error) => { byId("list-state").textContent = `讀不到材料庫：${error.message}`; byId("list-state").className = "notice"; });

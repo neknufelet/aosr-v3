@@ -763,7 +763,9 @@ function showKind() {
     choice.setAttribute("aria-pressed", String(String(product.checked) === choice.dataset.product));
     choice.disabled = product.disabled;
   }
-  byId("back").href = product.checked ? "/materials" : "/materials#param";
+  // 回材料庫時帶這一筆的代號（#1257-f）：材料庫頁照它打開所在的分頁與收著它的那一組；還沒存過的新草稿不帶。
+  const shown = draft && !isNew ? "?" + new URLSearchParams({show: draft.id}) : "";
+  byId("back").href = "/materials" + shown + (product.checked ? "" : "#param");
 }
 for (const choice of document.querySelectorAll(".kind-seg button")) {
   choice.addEventListener("click", () => {
