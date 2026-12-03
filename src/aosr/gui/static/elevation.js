@@ -144,6 +144,16 @@ function resultBanner(warning) {
 const resizeProblems = new Map();
 let resizeRequest = null;
 let resizePending = null;
+// 分區沒跟著房間調成（請求失敗）：房間已是新尺寸、分區還是舊的，同一個尺寸再填一次不算改動（room_range.js 不發 change）。
+// 記成狀態、每次畫尺寸那一行都帶「再調一次」，照現在的尺寸重送；換方案或再送一次就清掉（#1268-c）。
+let resizeFailed = null;
+function resizeRetry() {
+  if (!resizeFailed || resizeFailed.live !== scheme) return [];
+  const button = document.createElement("button");
+  button.type = "button"; button.textContent = "再調一次";
+  button.onclick = () => { if (!resizePending) resizeRoom(); };
+  return [`。${resizeFailed.words}`, button];
+}
 window.pendingRoomResize = () => resizePending;
 // 存好之後把設計設定換成存下去的那一份（zone_modes.js）：只差名字與整理過的寫法，不算下一個改動，「清掉這一面」的復原照留。
 window.swapZoneDesignKeepingClearUndo = design => {
@@ -179,6 +189,7 @@ async function applyRoomResize(live, request) {
 function resizeRoom() {
   resizeRequest = null;
   resizePending = null;
+  resizeFailed = null;
   const zones = scheme.scene.surface_zones_by_wall;
   const room = roomDimensions();
   const pending = room && zones && Object.values(zones).some(entries => entries[0].area === "rectangle");
@@ -193,13 +204,9 @@ function resizeRoom() {
   resizeRequest = request;
   resizePending = applyRoomResize(live, request).catch(error => {
     if (request !== resizeRequest || live !== scheme) return;
-    // 沒調成：房間已是新尺寸、分區還是舊的；同一個尺寸再填一次不算改動（room_range.js 不發 change），
-    // 留一顆鈕照現在的尺寸再送一次（#1268-c）。
-    note(`分區尺寸沒有調整：${errorText(error)}`, "notice");
-    const retry = document.createElement("button");
-    retry.type = "button"; retry.textContent = "再調一次";
-    retry.onclick = () => { if (live === scheme && !resizePending) resizeRoom(); };
-    $("elevation-note").append(retry);
+    resizeFailed = {live, words: `分區尺寸沒有調整：${errorText(error)}`};
+    note(resizeFailed.words, "notice");
+    renderElevation();
   }).finally(() => {
     if (request !== resizeRequest) return;
     resizePending = null;
@@ -1185,7 +1192,8 @@ function renderElevation() {
   // 選中那一面的一行（#1265 單元 3）：牆名、寬高；幾區寫在上面那一排牆名鈕上。
   const name = document.createElement("b"); name.textContent = wallNames[wall];
   $("elevation-size").replaceChildren(name, ` 寬 ${metres(width)} × 高 ${metres(height)} 公尺` +
-    (problems ? "。" + problems : outside ? "。有分區超出牆面" : resizeFittedWords(wall) ? "。" + resizeFittedWords(wall) : ""));
+    (problems ? "。" + problems : outside ? "。有分區超出牆面" : resizeFittedWords(wall) ? "。" + resizeFittedWords(wall) : ""),
+    ...resizeRetry());
   selectedEditor(wall, view, width, height);
   renderClearSlot(wall);
   renderZoneTable(wall);

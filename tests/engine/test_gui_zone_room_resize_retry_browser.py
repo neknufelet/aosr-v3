@@ -32,10 +32,17 @@ def test_a_failed_zone_resize_can_be_sent_again_for_the_same_size(tmp_path: Path
         note = in_step(page, "#elevation-note")
         expect(note).to_contain_text("分區尺寸沒有調整")
         page.unroute("**/api/zone-resize")
+        # 之後點別的地方（換一面牆、點一塊框），提示列會換成別的話：再送的入口要跟著尺寸那一行留著，不能點一下就沒了。
+        in_step(page, "#elevation-wall-y0").click()
+        in_step(page, "#elevation-wall-yL").click()
+        in_step(page, "#elevation [data-zone-id=z1] > rect").click()
+        line = in_step(page, "#elevation-size")
+        expect(line).to_contain_text("分區尺寸沒有調整")
         retry: list[str] = []
         page.on("request", lambda request: retry.append(request.url) if request.url.endswith("/api/zone-resize") else None)
-        note.get_by_role("button", name="再調一次").click()
+        line.get_by_role("button", name="再調一次").click()
         page.wait_for_function("!pendingRoomResize()")
         assert len(retry) == 1
         tops = [cast(list[float], zone["v_m"])[1] for zone in _zones(page, "yL") if zone["area"] == "rectangle"]
         assert 3.15 not in tops and 3.2 in tops, tops
+        expect(line).not_to_contain_text("分區尺寸沒有調整")
