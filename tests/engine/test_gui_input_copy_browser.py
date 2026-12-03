@@ -75,3 +75,32 @@ def test_copy_from_the_menu_takes_the_clear_undo_away(tmp_path: Path, browser: B
         expect(in_step(page, "#elevation-undo-clear")).to_have_count(0)
         expect(in_step(page, "#elevation-clear")).to_have_count(1)
         _assert_quiet(watched)
+
+
+def test_notes_about_the_failed_zone_design_go_away_once_autosave_stores_it(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """審查 #1456 第 3 條複查：複製這一間時每一區的做法沒存成（伺服器回錯一次），「打開」旁邊那一行與訊息列都寫「每一區的做法沒存成」。
+    自動存檔在背景把做法補存好之後，這兩處不准還說沒存成。"""
+    _saved(tmp_path, _renamed(result, ROOM))
+    designs = tmp_path / "designs"
+    designs.mkdir()
+    design = {"schema_version": "aosr.zone_design.v1", "scheme_id": ROOM,
+              "zones": {"floor": {"whole_wall": {"mode": "search", "allowed": ["none", "glass_wool_48k"]}}}}
+    (designs / f"{ROOM}.json").write_text(json.dumps(design), encoding="utf-8")
+    copy = f"{ROOM}-2"
+    unsaved = "每一區的做法沒存成"
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.wait_for_function(f"openedId === '{ROOM}' && {READY}")
+        page.route(f"**/api/designs/{copy}", lambda route: route.fulfill(
+            status=500, content_type="application/json", body=json.dumps({"error": "考卷擋下的這一次做法存檔"}, ensure_ascii=False))
+            if route.request.method == "PUT" else route.continue_(), times=1)
+        with page.expect_response(lambda reply: reply.url.endswith(f"/api/designs/{copy}") and reply.request.method == "PUT"
+                                  and reply.ok):
+            _press_copy(page)
+        page.wait_for_function(f"!formHasEdits() && !autosaving && {READY}")
+        assert json.loads((designs / f"{copy}.json").read_text(encoding="utf-8"))["zones"] == design["zones"]
+        expect(page.locator("#open-note")).not_to_contain_text(unsaved)
+        expect(page.locator("#messages")).not_to_contain_text(unsaved)
+        watched.console_errors[:] = [text for text in watched.console_errors if "500" not in text]
+        _assert_quiet(watched)

@@ -622,6 +622,13 @@ function sayBeside(note, text, kind) {
   node.textContent = text;
   node.className = kind;
 }
+// 每一區的做法存好了（zone_modes.js 的 zoneDesignWritten 叫）：複製這一間、存檔時做法沒存成，之後自動存檔在背景補存好了，訊息列與
+// 「打開」旁邊那一行還寫著「每一區的做法沒存成」就拿掉，不讓存好之後還說沒存成（審查 #1456 第 3 條複查）；已經換成別句的不動。
+const DESIGN_UNSAVED = "每一區的做法沒存成";
+function dropDesignUnsaved() {
+  if ($("open-note")?.textContent.includes(DESIGN_UNSAVED)) sayBeside("open-note", "", "");
+  if ($("messages").textContent.includes(DESIGN_UNSAVED)) say("", "", false);
+}
 // 改房間尺寸，喇叭與聆聽點跟著走（老闆 11-26「一看房間就跑出去」）：長、寬照比例移（原本在房間裡的改完還在裡面、
 // 相對位置不變；原本就在房外的不動）；高度不跟著比例（耳朵、喇叭高度跟天花板無關），只有新高度放不下時才照比例降。
 // 主位周圍那幾個點是量主位附近的，間距不縮：跟著主位平移。比的是上一次收下的尺寸（roomFollowed），空白或打錯不算，改對時從上一次的算。

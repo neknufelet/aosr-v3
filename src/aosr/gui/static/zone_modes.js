@@ -184,6 +184,7 @@ function zoneDesignWritten(mark) {
   zoneDesignSaved = true;
   window.zonePageSaved?.(mark);  // 「這間房貼什麼」那一頁的「改的還沒存進檔案」那一句（zone_overview.js）
   if (zoneSearchSaid?.generation === null) dropSearchSaid();  // 講存檔結果的那一句（做法沒存成…）：這一次存成了
+  window.dropDesignUnsaved?.();  // 訊息列與「打開」旁邊講「每一區的做法沒存成」的那兩處（app.js）：自動存檔在背景補存好了也要拿掉
 }
 // 存方案之後接著存設計設定（整份換上）；對不上方案的區先拿掉（伺服器會整份拒收），原方案指到自己就清掉。
 // 從來沒設過任何一區、伺服器上也沒有這一份，就不寫（舊方案存檔不多出一個檔）。
