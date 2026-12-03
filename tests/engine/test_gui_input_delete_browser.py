@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from playwright.sync_api import Browser, Dialog, Page, Route
@@ -17,12 +18,18 @@ ROOM = "room-done"
 READY = "!inputBusy && !document.querySelector('main').inert"
 
 
-def _wait_held(page: Page, held: list[Route]) -> None:
+def _poll(page: Page, done: Callable[[], bool]) -> bool:
+    """每隔一下看一次 ``done``，成立就回 True；看到上限還不成立回 False（上限跟 _wait_held 同一組）。"""
     for _ in range(200):
-        if held:
-            return
+        if done():
+            return True
         page.wait_for_timeout(50)
-    raise AssertionError("等的那一個請求一直沒出來")
+    return False
+
+
+def _wait_held(page: Page, held: list[Route]) -> None:
+    if not _poll(page, lambda: bool(held)):
+        raise AssertionError("等的那一個請求一直沒出來")
 
 
 def _width(path: Path) -> float:
@@ -106,10 +113,12 @@ def test_second_delete_press_cannot_restart_autosave_of_the_first(
             if asked or "沒有刪掉" in (page.locator("#messages").text_content() or ""):
                 break
             page.wait_for_timeout(50)
-        page.wait_for_load_state("networkidle")
+        # 第二下那一次確認框按了取消之後，頁面接著跑完那一下（return、finally）：跟頁面往返一次再快轉（之前用 networkidle，
+        # 首次載入之後它馬上就回，等於沒等）。時鐘停著，往返不能等計時器，只讀一個值。
+        page.evaluate("() => deleting !== undefined")
         page.clock.run_for(3000)
-        page.wait_for_load_state("networkidle")
-        assert not copy.exists()
+        # 快轉之後自動存檔要是起來了，存檔請求還在路上：看到上限都沒有那一份才算沒存（之前只看一眼，請求晚到就假綠）。
+        assert not _poll(page, copy.exists), "第二下放開了停存，要丟掉的改動被存成新的一份"
         answers.append("accept")
         with page.expect_response(lambda reply: reply.url.endswith("/archive") and reply.request.method == "POST"):
             held[0].continue_()

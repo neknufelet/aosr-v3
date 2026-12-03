@@ -3,7 +3,9 @@
 方案用整面分區的寫法（地板是構造、其餘整面固定阻抗，_surface_zone_cases），牆面阻抗填負值時兩邊都會擋。"""
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 from playwright.sync_api import Browser, Page, Response, Route, expect
 
@@ -16,27 +18,53 @@ ROOM = "room-zoned"
 READY = "!inputBusy && !document.querySelector('main').inert"
 
 
+def _wait(page: Page, done: Callable[[], bool], what: str) -> None:
+    for _ in range(200):
+        if done():
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError(f"等不到{what}")
+
+
+def _of(replied: list[Response], kind: str) -> list[Response]:
+    return [response for response in replied if response.url.endswith(f"/api/{kind}")]
+
+
+def _handled(page: Page, kind: str, answers: list[Response]) -> None:
+    """``kind`` 那一種請求回來之後頁面照做了（看畫面狀態，不是等網路靜下來）：平面圖 → 底列記成有問題；
+    預覽 → 訊息列寫的是它回的那一句（api 丟錯的寫法：error，沒有就把每條問題用換行接起來）。"""
+    if kind == "plan":
+        page.wait_for_function("document.getElementById('check-state').dataset.kind === 'problem'")
+        return
+    words = []
+    for answer in answers:
+        data = cast(dict[str, object], answer.json())
+        words.append(cast(str, data.get("error")) or "\n".join(
+            cast(str, row["text"]) for row in cast(list[dict[str, object]], data["problems"])))
+    page.wait_for_function("words => words.includes(document.getElementById('messages').textContent)", arg=words)
+
+
 def _negative_first(page: Page, fields: tuple[str, ...], first: str, later: str) -> None:
-    """``fields`` 每一格填負的阻抗、離開那一格；``first`` 那一種請求的回覆先到，``later`` 那一種扣到它回來才放。"""
+    """``fields`` 每一格填負的阻抗、離開那一格；``first`` 那一種請求的回覆先到，``later`` 那一種扣到它回來才放。
+    放之前等頁面照 ``first`` 的回覆做完；放之後等扣住的每一個都回來、頁面照做完，再跟頁面往返一次才讓考卷斷言
+    （之前用 networkidle，首次載入之後它馬上就回，等於沒等）。"""
     held: list[Route] = []
     replied: list[Response] = []
     page.route(f"**/api/{later}", lambda route: held.append(route))
-    page.on("response", lambda response: replied.append(response) if response.url.endswith(f"/api/{first}") else None)
+    page.on("response", replied.append)
     for field in fields:
         box = reveal(page, field)
         box.fill("-5")
         box.press("Tab")
-    for _ in range(200):
-        if held and replied:
-            break
-        page.wait_for_timeout(50)
-    assert held and replied, (held, replied)
-    page.wait_for_load_state("networkidle")
+    _wait(page, lambda: bool(held and _of(replied, first)), f"扣住的{later}與先回的{first}")
+    _handled(page, first, _of(replied, first))
     page.unroute(f"**/api/{later}")
     for route in held:
         route.continue_()
+    _wait(page, lambda: len(_of(replied, later)) >= len(held), f"放行的{later}全部回來")
+    _handled(page, later, _of(replied, later))
     page.wait_for_function(f"{READY} && document.getElementById('check-state').dataset.kind === 'problem'")
-    page.wait_for_load_state("networkidle")
+    page.evaluate("() => new Promise(resolve => setTimeout(resolve))")
 
 
 def test_one_reason_from_the_preview_first_is_shown_once(tmp_path: Path, browser: Browser) -> None:
