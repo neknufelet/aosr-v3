@@ -51,7 +51,7 @@ def _negative_first(page: Page, fields: tuple[str, ...], first: str, later: str)
     held: list[Route] = []
     replied: list[Response] = []
     page.route(f"**/api/{later}", lambda route: held.append(route))
-    page.on("response", replied.append)
+    page.on("response", lambda response: replied.append(response))  # Playwright 掛不上內建方法（list.append），包一層
     for field in fields:
         box = reveal(page, field)
         box.fill("-5")
