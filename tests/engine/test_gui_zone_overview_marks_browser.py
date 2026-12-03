@@ -118,3 +118,28 @@ def test_a_door_picked_onto_a_plain_wall_zone_counts_as_a_specified_material(tmp
         expect(page.locator("#zone-result-still")).to_contain_text("門 1 扇")
         expect(page.locator("#zone-result-still")).not_to_contain_text("門 2 扇")
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+_BLOCKED = "上一個動作還沒做完，這一次沒有儲存；等它做完再按一次"
+
+
+def test_the_kept_blocked_words_go_only_at_a_real_control_and_take_the_copied_line_with_them(tmp_path: Path, browser: Browser) -> None:
+    """#1196-b（Astra 補審 #1196 第 4 條）：「開始挑材料」被擋那一句留在頁上（zonePageKeep）。①點一下頁首左上角的空白（不是控制項；標題字只留給讀螢幕的人、
+    看不到也點不到）：那一句還在（修前點哪裡都清）；點圖上一區才拿掉。②同一句輸入頁訊息列也講了（照抄進這一頁的那一份，zonePageSay）：點圖上一區，
+    兩份一起拿掉，不准拿掉留著的那一句之後照抄那一份又露出同一句（修前只清留著的那一句）。"""
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        said = page.locator("#zone-page-said")
+        page.evaluate("text => window.zonePageKeep(text)", _BLOCKED)
+        expect(said).to_have_text(_BLOCKED)
+        page.locator("#zone-page .zv-head").click(position={"x": 4, "y": 4})
+        expect(said).to_have_text(_BLOCKED)
+        _click_zone(page, "xL/auto1")
+        expect(said).to_have_count(0)
+        page.evaluate("text => { window.zonePageSay(text, 'notice'); window.zonePageKeep(text); }", _BLOCKED)
+        expect(said).to_have_text(_BLOCKED)
+        _click_zone(page, "xL/auto2")
+        expect(said).to_have_count(0)
+        assert watched.page_errors == [] and watched.console_errors == []

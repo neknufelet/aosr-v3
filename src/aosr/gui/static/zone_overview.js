@@ -3118,13 +3118,18 @@ window.zonePageSay = (text, kind) => {
 };
 // 「開始挑材料」被還在路上的一批改動擋下（zone_modes.js 的 sendToSearch，#1188 第 6 條）：那一批落地後平面圖檢查通過，
 // 訊息列換成成功的一句、上面那一支會把警示拿掉——被擋的那一次什麼都沒存、沒跳頁，那一句不能跟著不見。
-// 留到使用者下一次真的按到東西（滑鼠或鍵盤按出來的 click；頁面程式自己發的不算）為止。整頁還鎖著的時候按的不算：
+// 留到使用者下一次真的按到東西（滑鼠或鍵盤按出來的 click，落在控制項上；頁面程式自己發的不算）為止。整頁還鎖著的時候按的不算：
 // 那一下什麼都按不到（點擊落在頁面底層），那一批也還在路上，這時清掉、落地後就看不到了。換方案也清（重畫時看做法換過幾次）；
 // 打開這一頁不必另外清：用按鈕打開（立面圖那一顆、方案那一節那一顆）時那一下 click 已經先清過；
 // 帶著方案名的連結進來（app.js 的 openZonesFromLink，#1198）是整頁重新載入，本來就是空的。
 // 按下去那一刻只就地改那一行、不重畫整頁：重畫會把正在被按的那一顆換掉。
+// 按到的要是真的控制項（按鈕、連結、格子、下拉、摺疊、圖上的區）：點說明文字、空白處不算（#1468 分區 P3 #1196-b）。
+const KEPT_CONTROLS = "button, a[href], input, select, textarea, summary, label, [role=button], [role=radio], [role=checkbox], [role=option]";
 function forgetKept(event) {
   if (!event.isTrusted || !keptSaid || inputBusy) return;
+  if (!(event.target instanceof Element) || !event.target.closest(KEPT_CONTROLS)) return;
+  // 輸入頁訊息列照抄過來的那一份是同一句：一起拿掉，不然拿掉留著的那一句之後又照抄那一份露出來；不同句的新警示照留。
+  if (pageSaid === keptSaid) pageSaid = "";
   keptSaid = "";
   const line = $("zone-page-said");
   if (line && saidWords()) line.textContent = saidWords(); else line?.remove();
