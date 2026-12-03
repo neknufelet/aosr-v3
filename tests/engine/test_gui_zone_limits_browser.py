@@ -8,10 +8,12 @@ import re
 from pathlib import Path
 from typing import cast
 
+import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._input_page_steps import limits_all_clear, limits_summary, no_autosave
-from tests.engine._zone_panel_steps import choose_fixed, choose_mode, edit_candidates, edit_depth
+from tests.engine._zone_material_steps import pick_fixed_row
+from tests.engine._zone_panel_steps import apply_and_return, choose_fixed, choose_mode, edit_candidates, edit_depth, open_panel
 from tests.engine._construction_gui_server import real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
@@ -64,6 +66,28 @@ def _red_zone_lines(page: Page, zone: str, *words: str) -> None:
     expect(page.locator(f"#limit-x0-{zone}-0")).to_have_count(1)
     served = cast(list[str], page.evaluate(f"zoneLimits.zones.x0.{zone}.map(line => line.text)"))
     expect(in_step(page, f"#wall-zone-x0-{zone} .limit-lines p")).to_have_text([_head(text) for text in served])
+
+
+@pytest.mark.parametrize(("typed_cm", "expected_m"), [("0.04", None), ("0.05", None), ("0.09", None), ("0.1", 0.001)])
+def test_zone_depth_checks_the_typed_centimetres_before_rounding(tmp_path: Path, browser: Browser,
+                                                                typed_cm: str, expected_m: float | None) -> None:
+    """打開前牆整面的「最深」格，低於下限擋套用，恰好等於下限就寫成一公釐。"""
+    _write_room109_design(tmp_path, {"left_right_symmetry": "off"})
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, "room109")
+        in_step(page, "#elevation-wall-x0").click()
+        open_panel(page, "x0", "whole_wall")
+        pick_fixed_row(page, PRESET)
+        page.locator("#zone-panel-depth").fill(typed_cm)
+        if expected_m is None:
+            expect(page.locator("#zone-panel-apply")).to_be_disabled()
+            expect(page.locator("#zone-panel-problem")).to_contain_text("公分，最少 0.1")
+        else:
+            expect(page.locator("#zone-panel-problem")).to_be_hidden()
+            apply_and_return(page)
+            assert _modes(page, "x0")["whole_wall"]["max_depth_m"] == expected_m
+        assert watched.page_errors == [] and watched.console_errors == []
 
 
 def test_too_deep_fixed_zone_goes_red_names_the_level_and_blocks_the_search(tmp_path: Path, browser: Browser) -> None:

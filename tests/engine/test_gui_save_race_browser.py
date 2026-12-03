@@ -472,20 +472,30 @@ def test_the_refused_words_beside_the_button_outlive_a_save_the_server_turns_dow
         held = _hold_first(page, "**/api/plan", "POST")
         with page.expect_request("**/api/plan"):
             in_step(page, button).click()
-        _press(page, "#new-scheme-go")
-        page.wait_for_function("document.getElementById('new-scheme-note').textContent !== ''")
+        page.locator("#choose-template").click()
+        new_scheme = page.locator("#new-scheme-go")
+        expect(new_scheme).to_be_visible()
+        new_scheme.click()
+        note = page.locator("#new-scheme-note")
         refused = REFUSED_NEW
-        assert page.locator("#new-scheme-note").inner_text() == refused
-        with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{name}")) as put:
+        expect(note).to_have_text(refused)
+        assert note.inner_text() == refused
+        before_preview = page.evaluate_handle("inputPreview")
+        with page.expect_response("**/api/input-preview") as after_preview, page.expect_response(
+            lambda r: _is_put(r.request, f"/api/schemes/{name}")
+        ) as put:
             held[0].continue_()
         assert not put.value.ok
+        assert after_preview.value.ok
         turned_down = cast(str, put.value.json()["error"])
         expect(page.locator("#messages")).to_have_text(turned_down)
+        page.wait_for_function("before => inputPreview !== before", arg=before_preview)
         _settle(page)
         assert page.locator("#messages").get_attribute("class") == "notice"
         assert page.locator("#messages").inner_text() == turned_down
-        assert page.locator("#new-scheme-note").inner_text() == refused
-        assert page.locator("#new-scheme-note").get_attribute("class") == "notice"
+        expect(note).to_be_visible()
+        assert note.inner_text() == refused
+        assert note.get_attribute("class") == "notice"
         assert watched.page_errors == []
 
 
