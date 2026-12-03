@@ -353,7 +353,14 @@ class SearchJobs:
             start_done = (self._steps(job.job_id) / f"{index}.start.exit.json").is_file()
             return "finishing" if step.kind == "resume" or start_done else "searching"
         if status == "vanished":
-            return "stopped" if step.stop_requested else "interrupted"
+            if step.stop_requested:
+                return "stopped"
+            # 整條的離開碼檔還沒寫、服務就不見了：auto 那一小步已經正常結束、外圈也有對得上的結論，照結論判
+            # （修前一律判中斷、又不給接續，頁面卡住；主線審查第一步第 46 條）。
+            auto = self._record(self._steps(job.job_id) / f"{index}.auto.exit.json") if auto_ran else None
+            concluded = auto is not None and auto.exit_code == 0 and not auto.signals
+            conclusion = self._conclusion(self._status(folder)) if concluded else None
+            return "interrupted" if conclusion is None else CONCLUSION_STATES.get(conclusion, "concluded")
         code = None if record is None else record.exit_code
         if step.stop_requested:
             return "stopped"
