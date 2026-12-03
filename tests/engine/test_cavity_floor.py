@@ -345,6 +345,34 @@ def test_1237_b_unreadable_search_settings_file_is_refused_in_plain_words(tmp_pa
     assert (refused.status_code, refused.json()) == (409, {"error": "第三階段搜尋設定檔讀不進來，先修好它再存"})
     assert not user_library_path(data).exists()
 
+
+# 設定檔裡某一格型別寫錯、或多了不認得的欄位時，拒收句後面接的那一句（不帶鍵名、型別、英文）。
+SETTINGS_FIELD_WORDS = "設定檔裡有一格的寫法不對，或多了不認得的欄位；照產品設定檔的寫法改回來"
+
+
+@pytest.mark.parametrize(("broken", "replace"), [("wrong_type", {"min_cavity_m": '"abc"'}),
+                                                  ("extra_field", {"min_cavity_m": "0.001\nold_key = 1"})])
+def test_m1_settings_type_or_extra_field_is_refused_without_key_names(tmp_path: Path, broken: str,
+                                                                      replace: dict[str, str]) -> None:
+    """#1468 材料線審查 M1：搜尋設定檔某一格型別寫錯（最小空腔寫成字串）、或多了不認得的欄位時，存可最佳化材料一樣回 409，
+    整句只講白話：不准帶設定檔的鍵名、收到的型別或任何英文（修前接「export›min_cavity_m：…收到 str 'abc'」）。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.material_editor import user_library_path
+
+    del broken  # 只給考卷名看得出是哪一格
+    path = _custom_settings_file(tmp_path, **replace)
+    data = tmp_path / "web"
+    data.mkdir()
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=data, gradient_settings=path)),
+                    base_url="http://localhost", raise_server_exceptions=False) as client:
+        refused = client.put(f"/api/materials/{PAGE}", json=_page_document(0.0), headers={"If-None-Match": "*"})
+    message = "第三階段搜尋設定檔讀不進來，先修好它再存：" + SETTINGS_FIELD_WORDS
+    assert (refused.status_code, refused.json()) == (409, {"error": message})
+    assert re.search(r"[A-Za-z]", message) is None
+    assert not user_library_path(data).exists()
+
 def test_material_page_refuses_to_save_a_too_thin_cavity_floor_and_writes_nothing(tmp_path: Path) -> None:
     """抓材料頁照存、等開跑才講：可最佳化材料的空腔下限介於 0 和最小空腔之間就不存（檔一個位元組都不寫）、旁邊那一句是公分；
     0 與恰好最小空腔照存。固定深度（不能調、上下限相等）一樣不存，句子照那一格講深度。
