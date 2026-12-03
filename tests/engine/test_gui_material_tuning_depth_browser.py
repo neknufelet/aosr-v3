@@ -3,6 +3,7 @@
 前端 ``material-tuning.js`` 的 ``exceedsDepthCap`` 照後端 ``aosr.config.material_gradient.exceeds_depth_cap`` 同一條比法：
 只放過上限往上的下一個浮點數，不另加容差數字。材料是自編的：棉 50 毫米不調，空腔 1.5 毫米，合計最深 51.5 毫米
 （0.05＋0.0015 得 0.051500000000000004）。``minimum`` 是最薄排法也剛好等於上限，``initial`` 是只有初值剛好等於。
+沒改任何東西就存，設計器把打開的那一筆原封送回、不跑總深檢查，所以這裡先改名字再存。
 控制組：合計最深改成 51.4 毫米，畫面擋下、不送出；前後端對同幾格（含上限往下一個浮點數，總深多兩格）判得一樣。
 """
 import json
@@ -31,16 +32,21 @@ def _entry(at_minimum: bool) -> dict[str, object]:
 
 @pytest.mark.parametrize("at_minimum", (True, False), ids=("minimum", "initial"))
 def test_total_depth_equal_to_the_cap_saves_and_over_it_stops(tmp_path: Path, browser: Browser, at_minimum: bool) -> None:
-    """剛好等於上限：打開、照原樣存，送得出去、存回來跟存進去時一樣；合計最深改 51.4 毫米，畫面擋下、一個 PUT 都不送。"""
+    """剛好等於上限：打開、改個名字再存（照原樣存是整筆原封送回、不經畫面的總深檢查，咬不到這一條），送得出去、
+    存回來的總深那幾格跟原本一樣；合計最深改 51.4 毫米，畫面擋下、一個 PUT 都不送。"""
     entry = _entry(at_minimum)
+    renamed = "貼上限試棉乙（自編）"
     with _designer(tmp_path, browser) as (page, base):
         assert page.request.put(f"{base}/api/materials/{WOOL}", data=entry).ok
-        original = _stored(page, base)[WOOL]
         _list_row(page, base, "optimizable", LABEL).locator(".open").click()
         expect(page.locator("#name")).to_have_value(LABEL)
+        page.locator("#name").fill(renamed)
         with page.expect_request(lambda request: request.method == "PUT") as sent:
-            _save(page, "最佳化材料")
-        assert json.loads(sent.value.post_data or "") == original == _stored(page, base)[WOOL]
+            _save(page, "最佳化材料")  # 修前（嚴格比）這裡紅：畫面擋下「合計最深要容得下最薄排法與初值總深」，不送出
+        stored = dict(_stored(page, base)[WOOL])
+        assert json.loads(sent.value.post_data or "") == stored and stored["label"] == renamed
+        depths = ("porous", "porous_thickness", "cavity", "max_total_depth_m")
+        assert {key: stored[key] for key in depths} == {key: entry[key] for key in depths}
         puts: list[str] = []
         page.on("request", lambda request: puts.append(request.url) if request.method == "PUT" else None)
         page.get_by_label("合計最深").fill("51.4")
