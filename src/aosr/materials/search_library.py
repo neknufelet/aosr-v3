@@ -15,7 +15,7 @@
 - 使用者材料不准掛構造預設（``preset_members``／``template_preset`` 只給內建材料對應舊家族用）：填了就拒收、點名哪一格；
   填的代號不存在另外講明。
 
-可調多層構造（#1200，現在只有可調 VPR）也一筆一個家族接在後面（#1564 第 3 支，:func:`_vpr_family`）：背襯厚度是棉厚那一格
+可調多層構造（#1200，現在只有可調 VPR）也一筆一個家族接在後面（#1564 第 3 支，:func:`vpr_search_family`）：背襯厚度是棉厚那一格
 （合法厚度＝背襯產品規格，不調就只有初值），沒有空腔；鋼板的板重換成板厚（除以鋼板密度）當其他可調參數，樣板那一片鋼板
 寫上板厚（板重跟著板厚等比例走）；固定前層與板重不調時的鋼板記成不調的層深度。材料庫沒有可調 VPR 時設定、清單、指紋、快照
 一個位元都不動。
@@ -163,7 +163,7 @@ def _family(entry: OptimizableEntry, known_presets: frozenset[str],
     return family, preset
 
 
-def _vpr_family(entry: TunableLayersEntry) -> tuple[FamilySettings, LibraryPreset]:
+def vpr_search_family(entry: TunableLayersEntry) -> tuple[FamilySettings, LibraryPreset]:
     """一筆可調 VPR → 搜尋家族與樣板（#1564 第 3 支）：背襯厚度是棉厚那一格（合法厚度＝背襯產品規格，不調只有初值），沒有空腔；
     鋼板的板重換成板厚（除以鋼板密度）當其他可調參數，下限不准到零（材料庫那一筆已驗過板重下限大於 0）；樣板是
     :meth:`~aosr.materials.library.TunableLayersEntry.search_layers`（鋼板寫上板厚，搜尋時板重跟著板厚等比例走）。
@@ -204,7 +204,7 @@ def refuse_zone_wall(ids: Sequence[str], entries: Sequence[LibraryEntry]) -> Non
 def library_preset(entry: SearchEntry) -> LibraryPreset:
     """一筆接成家族的使用者材料的構造：代號＝材料代號、材料＝初值排法（剛背；可調 VPR 的鋼板寫上板厚）。"""
     if isinstance(entry, TunableLayersEntry):
-        return _vpr_family(entry)[1]
+        return vpr_search_family(entry)[1]
     return LibraryPreset(id=entry.id, material=template_assembly(entry).model_dump(mode="json"))
 
 
@@ -221,7 +221,7 @@ def with_user_materials(settings: MaterialGradientSettings, presets: Sequence[Pr
     if not chosen:
         return SearchMaterials(settings, tuple(presets), ())
     known = frozenset(preset.id for preset in presets)
-    built = [_vpr_family(entry) if isinstance(entry, TunableLayersEntry) else _family(entry, known, settings.export)
+    built = [vpr_search_family(entry) if isinstance(entry, TunableLayersEntry) else _family(entry, known, settings.export)
              for entry in chosen]
     merged = MaterialGradientSettings(descent=settings.descent, retune=settings.retune, candidates=settings.candidates,
                                       templates=settings.templates, export=settings.export,
