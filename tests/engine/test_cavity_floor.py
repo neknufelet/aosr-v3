@@ -326,6 +326,25 @@ def test_1237_b_invalid_search_settings_refuse_save_without_writing(tmp_path: Pa
     assert path.read_bytes() == previous
 
 
+@pytest.mark.parametrize("broken", ["missing", "bad_toml"])
+def test_1237_b_unreadable_search_settings_file_is_refused_in_plain_words(tmp_path: Path, broken: str) -> None:
+    """#1237-b：搜尋設定檔不見、或 TOML 寫壞時，存可最佳化材料一樣回 409，句子只講白話，不接系統或解析器的英文原文。"""
+    from starlette.testclient import TestClient
+
+    from aosr.gui.app import GuiSettings, create_app
+    from aosr.gui.material_editor import user_library_path
+
+    path = tmp_path / "material_gradient.toml"
+    if broken == "bad_toml":
+        path.write_text("[descent\n", encoding="utf-8")
+    data = tmp_path / "web"
+    data.mkdir()
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=data, gradient_settings=path)),
+                    base_url="http://localhost", raise_server_exceptions=False) as client:
+        refused = client.put(f"/api/materials/{PAGE}", json=_page_document(0.0), headers={"If-None-Match": "*"})
+    assert (refused.status_code, refused.json()) == (409, {"error": "第三階段搜尋設定檔讀不進來，先修好它再存"})
+    assert not user_library_path(data).exists()
+
 def test_material_page_refuses_to_save_a_too_thin_cavity_floor_and_writes_nothing(tmp_path: Path) -> None:
     """抓材料頁照存、等開跑才講：可最佳化材料的空腔下限介於 0 和最小空腔之間就不存（檔一個位元組都不寫）、旁邊那一句是公分；
     0 與恰好最小空腔照存。固定深度（不能調、上下限相等）一樣不存，句子照那一格講深度。
