@@ -13,6 +13,10 @@ let data = null;
 let chosen = 0;
 let drawnFor = null;
 let timer = null;
+let followed = null;  // 頁底最後追的是哪一份方案（頁面方案名字暫時是空的時候，停止照這一份核）
+let follows = 0;      // follow() 第幾次：只收最新那一次，舊的那次晚到不准寫進排名（主線審查第一步第 21 條）
+let applying = false; // 正在把選的那一組寫回方案（等完右欄存檔之後、到進 03 為止）：右欄這段時間不收新改動（包一複查 L-b）
+const WRITING = "寫回方案中…";  // 寫回那一段頁底那一句：去 03 沒成、放下旗子時只清這一句，別的訊息不動（Fable 複查第 1 點）
 const details = new Map();
 
 const fixed = (value, digits = 1) => (Number.isFinite(value) ? value.toFixed(digits) : "—");
@@ -190,11 +194,13 @@ async function choose(index) {
     `合分 ${fixed(row.total, 2)}　主位起伏 ${fixed(row.ripple_db)} dB　座位間差異 ${fixed(row.seats_db)} dB　最強反射 ${fixed(row.reflection_db)} dB`;
   renderGo();
   if (row.problem) return;
-  const key = `${job.job_id}:${row.trial ?? "baseline"}`;
+  const key = `${job.job_id}:${row.trial ?? "baseline"}`, asked = job.job_id;
+  // 回來時還是同一場、同一組才畫或講：只核第幾組的話，前一場同一名次的圖晚到會蓋掉這一場的（主線審查第一步第 22 條）。
+  const still = () => chosen === index && job?.job_id === asked && (data?.rows?.[index]?.trial ?? "baseline") === (row.trial ?? "baseline");
   try {
     if (!details.has(key)) details.set(key, await getJson(`/api/search-jobs/${job.job_id}/placements/${row.trial ?? "baseline"}`));
-  } catch (error) { note(`第 ${index + 1} 組的圖讀不到：${error.message}`); return; }
-  if (chosen !== index) return;
+  } catch (error) { if (still()) note(`第 ${index + 1} 組的圖讀不到：${error.message}`); return; }
+  if (!still()) return;
   const detail = details.get(key);
   window.drawSearchPlan?.();
   window.drawRoom3d?.();
@@ -205,6 +211,10 @@ async function choose(index) {
 // ---- 頁底：搜的時候進度與停止；搜完「用第 N 組，下一步」 ----
 
 function running() { return Boolean(job && RUNNING.has(job.state)); }
+
+// 頁面現在是哪一份方案。名字暫時是空的（重讀方案那一段，重讀失敗就一直空著）時，頂列下拉還是頁底最後追的那一份
+// 才照那一份算（包一審查 M1）；下拉已換成別份（換讀的路上、或換讀失敗）就算沒有，不准退回上一份（包一複查 N1）。
+const pageScheme = () => window.searchSchemeName?.() ?? (byId("scheme-pick")?.value === followed ? followed : null);
 
 function renderGo() {
   const go = byId("use-first"), rows = data?.rows || [];
@@ -226,11 +236,29 @@ function renderGo() {
 
 async function use(event) {
   event.preventDefault();
+  // 連按兩下：前一次已經在寫回，這一下不收。要在任何 await 之前、同一個同步段裡擋：不擋的話前一次失敗時 finally 把旗子放下，
+  // 這一次卻還在寫回，右欄就在寫回中途收改動（Fable 複查第 3 點）。
+  if (applying) return;
   const row = data?.rows?.[chosen], name = window.searchSchemeName?.();
   if (!row || !name || byId("use-first").getAttribute("aria-disabled") === "true") return;
   // 頁上換了方案、這一份的搜尋清單還沒回來：畫著的是上一份的結果，不准寫進這一份。
   if (job?.scheme_id !== name) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
-  note("寫回方案中…");
+  note(WRITING);
+  // 右欄改的（擺法、天雲、位置）還在排隊存：等它們都存好再讀方案、套這一組，不然晚到的那一筆整份存檔把候選座標蓋回去
+  // （主線審查第一步第 10 條）。等的時候又排進來的也等完；沒存成就不套。存好會重讀方案：等完再核還是同一份、同一場。
+  const picked = job.job_id;
+  for (let saving = window.pendingSaves?.(); saving; saving = window.pendingSaves?.()) {
+    // 沒存成的是別份方案排著的那一筆：講明是哪一份（包一複查 L-c）。
+    if (!(await saving)) { note(`${window.savesProblem?.() ?? "右欄改的沒存成"}，這一組沒有寫回；請再按一次`); return; }
+  }
+  if (window.searchSchemeName?.() !== name || job?.job_id !== picked) { note("等存檔的時候換了方案或搜尋結果，這一組沒有寫回；請再按一次"); return; }
+  // 等完到寫回之間右欄又排進一筆：它讀的是寫回前的方案，晚一步存回去就把候選座標蓋回舊的（或被寫回蓋掉、默默不見）。
+  // 這段時間右欄一律不收、講原因（search_cloud.js 的 refuse 問 searchApplying），不在寫回前再查一次排隊：查完到寫回落地之間
+  // 排進來的那一筆照樣會蓋（包一複查 L-b）。跟上面的等待迴圈同一個同步段裡立起來，中間沒有空檔。進 03 之前不放下。
+  // 右欄有一筆在存時連按兩下：兩次都在上面等存檔、都過了開頭那一關；先等完的那一次已經立起旗子在寫回，這一次不跟著寫。
+  if (applying) return;
+  applying = true;
+  let leaving = false;
   try {
     // 寫回前再對一次清單：別的分頁剛開了新的一場、或方案封存後建了同名的新方案，頁底這一場就不是這份方案現在的那一場
     // （整頁輪詢最慢 5 秒才看得到；逐塊審主線第一步 #8 複查）。
@@ -254,12 +282,32 @@ async function use(event) {
     }
     await getJson(`/api/schemes/${encodeURIComponent(name)}`,
       {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
+    leaving = true;
+    // 去 03 的導覽可能沒成（載入時按 Esc／停止、回 204）：頁面留在原地，旗子不能只靠快取還回的 pageshow 放下。等
+    // window.LEAVE_WAIT_MS（app_shell.js，跟輸入頁「開始挑材料」離頁沒成同一個）還在這一頁就照 settle 收尾；
+    // 候選已經存進方案，之後右欄的改動由 current() 重讀伺服器那一份再改，不會蓋回舊座標（Fable 複查第 1 點）。
+    // 頁面進了快取，計時器跟著凍住，還回來會接著數：還回那一刻先拿掉，不准它在下一次寫回中途把旗子放下。
+    const stuck = setTimeout(settle, window.LEAVE_WAIT_MS);
+    window.addEventListener("pageshow", () => clearTimeout(stuck), {once: true});
     location.href = `/?step=03&scheme=${encodeURIComponent(name)}`;
-  } catch (error) { note(`寫不回方案：${error.message}`); }
+  } catch (error) { note(`寫不回方案：${error.message}`); } finally { if (!leaving) applying = false; }
 }
+// 寫回之後人還在這一頁（去 03 沒成、或從快取還回）：寫回那一段早就結束，放下旗子讓右欄照常收改動；「寫回方案中…」還是那一句
+// 才清（別的訊息不動）；畫著的還是寫回前的位置（右欄、「現在」幾格），重讀方案換成寫回之後的（Fable 複查第 1、2 點與補修）。
+function settle() {
+  applying = false;
+  if (byId("pr-note").textContent === WRITING) note("");
+  window.reloadSearchScheme?.();
+}
+window.searchApplying = () => applying;
+// 進了 03 又按上一頁、瀏覽器把這一頁從快取原樣還回來：照 settle 收尾，不准一直拒收、不准還掛著「寫回方案中…」。
+window.addEventListener("pageshow", (event) => { if (event.persisted) settle(); });
 
 async function stop() {
   if (!job) return;
+  // 頁上換了方案、這一份的搜尋清單還沒回來：記著的還是上一份那一場，不准停到它（主線審查第一步第 20 條）。
+  // 頁面方案名字暫時是空的時照 pageScheme 的規矩：重讀同一份才退回頁底最後追的那一份（包一審查 M1、包一複查 N1）。
+  if (job.scheme_id !== pageScheme()) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
   try { await getJson(`/api/search-jobs/${job.job_id}/stop`, {method: "POST", headers: {"content-type": "application/json"}, body: "{}"}); }
   catch (error) { note(error.message); }
   follow();
@@ -268,13 +316,16 @@ async function stop() {
 async function follow() {
   clearTimeout(timer);
   timer = null;
-  const name = window.searchSchemeName?.();
+  // 重讀同一份失敗（名字一直空著）也照頁底追的那一份接著追：停止送出之後底列要換成停下的狀態（包一複查 L-a）。
+  const name = pageScheme();
   if (!name) return;
+  followed = name;
+  const turn = ++follows;  // 方案名字空著的那一次不算：不准它把正在路上的那一次作廢（作廢了就沒人接著追）
   try {
     const listing = await getJson("/api/search-jobs");
     const mine = (listing.jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
       .sort((a, b) => b.created_at - a.created_at)[0] || null;
-    if (window.searchSchemeName?.() !== name) return;
+    if (pageScheme() !== name || turn !== follows) return;
     // 最新那一份換了就先丟掉上一份的落點，新那一份的清單讀不到也不准把舊的留著給人套用（Astra 補審第九批 #1137 r2-N1）。
     // 換了就重畫平面圖：不然畫著的還是上一份選的那一組（審查回合）。
     if (mine?.job_id !== job?.job_id) {
@@ -282,8 +333,13 @@ async function follow() {
       window.drawSearchPlan?.(); window.drawRoom3d?.();
     }
     job = mine;
-    data = job?.search_id ? await getJson(`/api/search-jobs/${job.job_id}/placements`) : null;
-  } catch (error) { note(`搜擺位結果讀不到：${error.message}`); }
+    const found = job?.search_id ? await getJson(`/api/search-jobs/${job.job_id}/placements`) : null;
+    if (turn !== follows) return;  // 讀排名的路上又追了一次：歸後來那一次管
+    data = found;
+  } catch (error) {
+    if (turn !== follows) return;
+    note(`搜擺位結果讀不到：${error.message}`);
+  }
   const shown = Boolean(job && data && ((data.trials || []).length || (data.rows || []).length));
   byId("placement-result").hidden = !shown;
   if (shown) {

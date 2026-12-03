@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import tomllib
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -47,6 +48,8 @@ class Extension(_Frozen):
 
 class Compute(_Frozen):
     workers: int = Field(strict=True, ge=1)
+    device: Literal["auto", "cpu", "gpu"]
+    gpu_min_free_mib: int = Field(strict=True, ge=1)
 
 
 class SurrogateTrainingSettings(_Frozen):

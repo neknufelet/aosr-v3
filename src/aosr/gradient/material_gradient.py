@@ -31,12 +31,13 @@ import numpy as np
 from numpy.typing import NDArray
 
 from aosr.config.material_gradient import (
-    DescentSettings, MaterialGradientSettings, room_under_fixed,
+    DescentSettings, MaterialGradientSettings, exceeds_depth_cap, room_under_fixed,
 )
 from aosr.config.physics_constants import PhysicsConstants
 from aosr.config.porous_model_ranges import PorousModelRanges
 from aosr.gradient.extra_depth import (
     cavity_with_extras, cone_projection_any, depth_extras, extra_start, extras_total, fits_with_extras, floor_choice, nearest_choice, project_sum,
+    stack_exceeds_cap,
 )
 from aosr.gradient.extra_depth import design_top as design_top
 from aosr.gradient.extra_depth import layered as layered
@@ -197,12 +198,16 @@ class DepthLimit(NamedTuple):
 
     ``extra_indices``（#1564）是同一面算進總深度的其他參數（板厚）那幾格：上限管「厚度＋空腔＋板厚」，
     加法照「厚度＋空腔」先加、再依序加板厚（:func:`limit_total`）。舊家族是空的，判法逐位照舊；
-    ``max_total_m`` 已扣掉不調的層（:attr:`SurfaceDesign.fixed_depth_m`）。"""
+    ``max_total_m`` 已扣掉不調的層（:attr:`SurfaceDesign.fixed_depth_m`），只拿來產生數值（投影、切空腔），照嚴格比。
+    ``fixed_m``／``cap_m`` 是不調的層與原上限（#1468 審查 M1）：收不收由 :func:`limit_exceeds` 把不調的層加回去對原上限判；
+    沒有不調的層時 ``cap_m`` 是 None，就拿 ``max_total_m`` 比。"""
 
     thickness_index: int
     cavity_index: int | None
     max_total_m: float
     extra_indices: tuple[int, ...] = ()
+    fixed_m: float = 0.0
+    cap_m: float | None = None
 
 
 def limit_total(values: FloatVector, limit: DepthLimit) -> np.floating:
@@ -213,6 +218,13 @@ def limit_total(values: FloatVector, limit: DepthLimit) -> np.floating:
     for index in limit.extra_indices:
         total = total + values[index]
     return total
+
+
+def limit_exceeds(total: np.floating, limit: DepthLimit) -> bool:
+    """收不收（#1468 審查 M1）：這一面算進總深度的那幾格加起來（:func:`limit_total`，θ 的精度）加上不調的層，照共用比法
+    （:func:`~aosr.gradient.extra_depth.stack_exceeds_cap`）對原上限判；不拿扣過不調的層的 ``max_total_m`` 比。"""
+    dtype = total.dtype.type
+    return stack_exceeds_cap(total, limit.fixed_m, float(dtype(limit.max_total_m if limit.cap_m is None else limit.cap_m)))
 
 
 # ---- 扁平化 ----
@@ -240,7 +252,8 @@ def depth_limits(designs: Sequence[SurfaceDesign]) -> tuple[DepthLimit, ...]:
         first = offset + len(design.variables) - len(design.extras)
         extras = tuple(first + index for index, extra in enumerate(design.extras) if extra.depth)
         top = room_under_fixed(design.max_total_depth_m, design.fixed_depth_m)
-        limits.append(DepthLimit(offset, cavity, top, extras))
+        fixed = design.fixed_depth_m
+        limits.append(DepthLimit(offset, cavity, top, extras, fixed, design.max_total_depth_m if fixed else None))
         offset += len(design.variables)
     return tuple(limits)
 
@@ -460,7 +473,10 @@ def on_depth_edge(values: FloatVector, limit: DepthLimit) -> bool:
 
 
 def _within_limits(values: FloatVector, limits: Sequence[DepthLimit]) -> bool:
-    """每面「厚度＋空腔 ≤ 上限」（在 θ 的精度下算，跟 :func:`is_feasible` 同一個判法）。"""
+    """每面「厚度＋空腔（＋板厚）≤ 上限」，在 θ 的精度下算、**嚴格比**：不放過剛好等於上限多出的那一格浮點尾數，
+    跟 :func:`is_feasible` 用的共用比法（:func:`~aosr.config.material_gradient.exceeds_depth_cap`，#1202-1、#1468）不同。
+    只給 :func:`descent_start` 判要不要先投回：嚴格比超過就交 :func:`project_to_limits`（嚴格比有交集時投到精確最近點；
+    沒有交集、只有盒界最淺那一角多上限一格尾數時放在那一角），嚴格放得下的起點不動（#1468 L1：只改說明字寫實，判法不動）。"""
     dtype = values.dtype.type
     return all(limit_total(values, limit) <= dtype(limit.max_total_m) for limit in limits)
 
@@ -501,11 +517,17 @@ def project_to_limits(moved: FloatVector, lower: FloatVector, upper: FloatVector
             indices = _limit_indices(limit)
             if limit_total(result, limit) > dtype(limit.max_total_m):
                 result[indices] = project_sum(values, low, high, indices, dtype(limit.max_total_m),
-                                              lambda point: limit_total(point, limit), result)[indices]
+                                              lambda point: limit_total(point, limit), result,
+                                              lambda total: limit_exceeds(total, limit))[indices]
             continue
         thickness_index, cavity_index, top = limit.thickness_index, limit.cavity_index, dtype(limit.max_total_m)
         if cavity_index is None:
-            result[thickness_index] = min(result[thickness_index], top)
+            # 嚴格切到上限；盒界下限嚴格比超過、照共用比法放得下（:func:`limit_exceeds` 把不調的層加回去對原上限判，例如可調 VPR
+            # 只調背襯、上限扣掉不調的鋼板）時，下限就是可行域裡唯一的點，放在下限、不切到盒界外（#1468）。其餘情形投影結果逐位不變。
+            clamped = min(result[thickness_index], top)
+            if clamped < low[thickness_index] and not limit_exceeds(low[thickness_index], limit):
+                clamped = low[thickness_index]
+            result[thickness_index] = clamped
             continue
         if result[thickness_index] + result[cavity_index] <= top:
             continue
@@ -516,7 +538,13 @@ def project_to_limits(moved: FloatVector, lower: FloatVector, upper: FloatVector
         corner = _largest_part(top, low[cavity_index])
         thickness_high = min(high[thickness_index], corner)
         if thickness_low > thickness_high:
-            raise ValueError(f"總深度限制 {limit} 跟盒界沒有交集")
+            # 嚴格比沒有交集時，盒界最淺那一角（厚度下界＋空腔下界）照共用比法放得下就是可行域裡唯一的點：
+            # 照 :func:`is_feasible` 同一條比法（:func:`limit_exceeds`，不調的層加回去對原上限判，#1202-1、#1468）收它；
+            # 多出更多照舊拒收。嚴格比有交集的情形不走到這裡，投影結果逐位不變。
+            if limit_exceeds(low[thickness_index] + low[cavity_index], limit):
+                raise ValueError(f"總深度限制 {limit} 跟盒界沒有交集")
+            result[thickness_index], result[cavity_index] = low[thickness_index], low[cavity_index]
+            continue
         along = (values[thickness_index] + top - values[cavity_index]) / dtype(2.0)
         thickness = min(max(along, thickness_low), thickness_high)
         cavity = min(_depth_room(top, thickness), high[cavity_index])
@@ -766,8 +794,10 @@ def thickness_fits(max_total: np.floating, thickness: np.floating, cavity_low: n
     """這個厚度放不放得進總深度上限：「厚度＋空腔下界 ≤ 上限」，跟 :func:`is_feasible` 同一條加法判準（在 θ 的精度下算）。
 
     不用「上限減厚度 ≥ 空腔下界」：0.12 − 0.11 ＝ 0.009999999999999995 小於 0.01，11 cm 棉＋1 cm 空腔、上限 12 cm 本來
-    可行（0.11 ＋ 0.01 ≤ 0.12），取規格卻退到較薄的、相鄰候選也找不到（Astra 補審第十二批 #1101 第 1 條）。"""
-    return bool(thickness + cavity_low <= max_total)
+    可行（0.11 ＋ 0.01 ≤ 0.12），取規格卻退到較薄的、相鄰候選也找不到（Astra 補審第十二批 #1101 第 1 條）。
+    「不超過」照材料庫同一條比法（:func:`~aosr.config.material_gradient.exceeds_depth_cap`，#1202-1）：十進位剛好等於上限、
+    相加多出的那一格浮點尾數照收（0.05＋0.0015 對 0.0515）。"""
+    return not exceeds_depth_cap(float(thickness + cavity_low), float(max_total))
 
 
 def fitted_cavity(max_total: np.floating, thickness: np.floating, cavity: np.floating,
@@ -777,9 +807,13 @@ def fitted_cavity(max_total: np.floating, thickness: np.floating, cavity: np.flo
     return min(cavity, max(_depth_room(max_total, thickness), cavity_low))
 
 
-def fits_with(top: np.floating, thickness: np.floating, cavity_low: np.floating, extras: Sequence[np.floating]) -> bool:
-    """:func:`thickness_fits` 加上板厚（#1564，:func:`~aosr.gradient.extra_depth.fits_with_extras`）；沒有板厚就是原判法。"""
-    return fits_with_extras(top, thickness, cavity_low, extras) if extras else thickness_fits(top, thickness, cavity_low)
+def fits_with(top: np.floating, thickness: np.floating, cavity_low: np.floating, extras: Sequence[np.floating],
+              fixed: float = 0.0, cap: float | None = None) -> bool:
+    """:func:`thickness_fits` 加上板厚與不調的層（#1564，:func:`~aosr.gradient.extra_depth.fits_with_extras`：不調的層 ``fixed``
+    加回去對原上限 ``cap`` 判，#1468 審查 M1）；沒有板厚也沒有不調的層就是原判法。"""
+    if extras or fixed:
+        return fits_with_extras(top, thickness, cavity_low, extras, fixed, cap)
+    return thickness_fits(top, thickness, cavity_low)
 
 
 def cavity_with(top: np.floating, thickness: np.floating, cavity: np.floating, cavity_low: np.floating,
@@ -805,6 +839,8 @@ def _snap_with_extras(values: FloatVector, design: SurfaceDesign, offset: int) -
     legal = [dtype(value) for value in design.legal_thicknesses_m]
     nearest = min(range(len(legal)), key=lambda index: (abs(legal[index] - thickness), index))
     top = design_top(design, dtype)
+    assert design.max_total_depth_m is not None
+    cap = float(dtype(design.max_total_depth_m))
     cavity = values[offset + 1] if has_cavity else dtype(0.0)
     cavity_low = dtype(design.lower[1]) if has_cavity else dtype(0.0)
     for attempt in range(2):
@@ -812,7 +848,7 @@ def _snap_with_extras(values: FloatVector, design: SurfaceDesign, offset: int) -
         chosen: int | None = None
         new_cavity = cavity
         for index in range(nearest, -1, -1):
-            if fits_with(top, legal[index], cavity_low, extras):
+            if fits_with(top, legal[index], cavity_low, extras, design.fixed_depth_m, cap):
                 chosen, new_cavity = index, cavity_with(top, legal[index], cavity, cavity_low, extras)
                 break
         if chosen is not None:
@@ -878,7 +914,9 @@ def snap_to_specs(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesig
 
 
 def is_feasible(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesign]) -> bool:
-    """θ 在盒界內、每面厚度恰是合法值、厚度＋空腔不超過總深度上限（在 θ 的精度下算）。"""
+    """θ 在盒界內、每面厚度恰是合法值、厚度＋空腔不超過總深度上限（在 θ 的精度下加，「不超過」照材料庫同一條比法
+    :func:`~aosr.config.material_gradient.exceeds_depth_cap`，#1202-1：剛好等於上限多出的那一格浮點尾數照收；
+    #1564 多層的面（其他可調參數或不調的層）同一把：不調的層加回去對原上限判，#1468 審查 M1）。"""
     values = checked_theta(theta, designs)
     dtype = values.dtype.type
     offset = 0
@@ -894,9 +932,10 @@ def is_feasible(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesign]
             if any(extra.choices is not None and values[first + index] not in [dtype(item) for item in extra.choices]
                    for index, extra in enumerate(design.extras)):
                 return False
-            if extras_total(thickness, cavity, depth_extras(values, design, offset)) > design_top(design, dtype):
+            if stack_exceeds_cap(extras_total(thickness, cavity, depth_extras(values, design, offset)), design.fixed_depth_m,
+                                 float(dtype(design.max_total_depth_m))):
                 return False
-        elif thickness + cavity > dtype(design.max_total_depth_m):
+        elif exceeds_depth_cap(float(thickness + cavity), float(dtype(design.max_total_depth_m))):
             return False
         offset += len(design.variables)
     return True

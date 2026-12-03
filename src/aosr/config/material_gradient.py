@@ -66,7 +66,9 @@ def stack_total(thickness: float, cavity: float, plates: Sequence[float], fixed:
 
 def room_under_fixed(max_total: float, fixed: float) -> float:
     """加上不調的層 ``fixed`` 不超過 ``max_total`` 的最大值（float64）：「x ≤ 它」跟「x ＋ fixed ≤ 上限」是同一件事。
-    直接相減會差一個捨入（0.043 − 0.018 ＝ 0.024999999999999998，把剛好塞滿的 2.5 cm 棉判成放不下）。"""
+    直接相減會差一個捨入（0.043 − 0.018 ＝ 0.024999999999999998，把剛好塞滿的 2.5 cm 棉判成放不下）。
+    這個值只拿來產生數值（切空腔、投影、重調盒界），照嚴格比算；收不收不拿它比，把不調的層加回去
+    （:func:`stack_total`）交 :func:`exceeds_depth_cap` 對原上限判（#1468 審查 M1）。"""
     if not fixed:
         return max_total
     guess = max_total - fixed
@@ -199,6 +201,22 @@ class ExportSettings(BaseModel):
         return f"空腔下限 {low} cm 要寫 0（可以沒有空腔）或至少 {floor} cm，{reason}"
 
 
+def exceeds_depth_cap(depth: float, cap: float) -> bool:
+    """總深超過總深度上限（#1202-1）：各層照寫下來的數字相加，合起來剛好等於上限時可能多出一格浮點尾數
+    （0.0015＋0.05 得 0.051500000000000004），只放過這一格（``nextafter``，上限往上的下一個浮點數），不另加容差數字。
+    住設定層（材料庫、搜尋都在它上面）：材料庫（``materials.library`` 的可最佳化材料與可調多層構造）、接成搜尋家族
+    （:class:`FamilySettings`）、搜尋的放不放得進與可行判準（``gradient.depth_fit`` 的 ``_snap_fits``／``fitting_thicknesses``、
+    ``gradient.material_gradient`` 的 ``thickness_fits``／``is_feasible``／``project_to_limits`` 沒有交集那一格）同一個比法，
+    存得進的材料接家族、開跑核材料、起跑與換樣板都不會被拒；材料頁前端（``material-tuning.js`` 的 ``exceedsDepthCap``）照同一條寫。
+    只判收不收，不產生數值：搜尋把空腔切到上限的那幾支（``_depth_room`` 等）照舊嚴格算，已經放得下的搜尋逐位不變。
+    θ 是單精度時這一格比單精度的間距小得多，等於照舊嚴格比。
+    #1564 接上的多層家族（前層、其他可調參數或不調的層：帶前層的可最佳化材料、可調 VPR）也是這一把（#1468）：材料庫、
+    家族設定、搜尋（``gradient.extra_depth`` 的放不放得進與 ``project_sum`` 最淺那一角、``depth_fit._snap_fits``、``is_feasible``）
+    都把不調的層加回去（:func:`stack_total`）對原上限判。扣掉不調的層的頂（:func:`room_under_fixed`）只產生數值、照嚴格比算，
+    不拿來判收不收（審查 M1：拿共用比法推頂，切出來的總深會多上限一格）。"""
+    return depth > nextafter(cap, inf)
+
+
 # 棉厚與空腔以外，搜尋還能調的參數（#1564）：每一格都是長度（公尺），板重由板厚換（同一種板，面密度照板厚等比例）。
 # 板厚算進總深度；槽寬、槽距、孔徑、孔距不算。唯一一份清單；這一格是哪一層的欄位、那一層有沒有它，由組設計那一步對樣板核。
 EXTRA_FIELDS: Final[tuple[str, ...]] = ("thickness_m", "slot_width_m", "slot_spacing_m", "hole_diameter_m", "hole_spacing_m")
@@ -254,7 +272,7 @@ class FamilySettings(BaseModel):
     """一個樣板家族：哪些 preset、合法棉板厚度、空腔範圍、每面總深度上限（公尺），與換樣板用的構造和合法初值。
 
     ``template_preset`` 要在 ``presets`` 裡；``initial_thickness_m`` 要恰是合法厚度；``initial_cavity_m`` 有寫就不可為負、
-    厚度加它不超過總深度上限（雙精度算，跟 ``is_feasible`` 同一個判法；在不在空腔範圍內由換樣板那一步的盒界核）。樣板沒有空氣層的家族不寫空腔初值（缺欄是 None，
+    厚度加它不超過總深度上限（:func:`exceeds_depth_cap`，跟材料庫同一個比法：剛好等於上限多出的那一格浮點尾數照收，#1202-1；在不在空腔範圍內由換樣板那一步的盒界核）。樣板沒有空氣層的家族不寫空腔初值（缺欄是 None，
     這一格是「沒有這一層」，不是預設值）；樣板有沒有空氣層要對照構造預設清單，由換樣板那一步核。
     """
 
@@ -286,7 +304,7 @@ class FamilySettings(BaseModel):
         low, high = self.cavity_range_m
         if not 0.0 <= low <= high:
             raise ValueError(f"家族 {self.id} 的空腔範圍必須 0 ≤ 下限 ≤ 上限")
-        if thicknesses[0] > self.max_total_depth_m:
+        if exceeds_depth_cap(thicknesses[0], self.max_total_depth_m):
             raise ValueError(f"家族 {self.id} 最薄的合法厚度已超過總深度上限，取規格無處可退")
         if self.template_preset not in self.presets:
             raise ValueError(f"家族 {self.id} 的換樣板構造 {self.template_preset} 不在它的 preset 清單裡")
@@ -295,7 +313,7 @@ class FamilySettings(BaseModel):
         cavity = self.initial_cavity_m
         if cavity is not None and cavity < 0.0:
             raise ValueError(f"家族 {self.id} 的換樣板初始空腔 {cavity} 不可為負")
-        if self.initial_thickness_m + (0.0 if cavity is None else cavity) > self.max_total_depth_m:
+        if exceeds_depth_cap(self.initial_thickness_m + (0.0 if cavity is None else cavity), self.max_total_depth_m):
             raise ValueError(f"家族 {self.id} 的換樣板初值厚度加空腔超過總深度上限")
         if self.extra:
             places = [(item.layer, item.field) for item in self.extra]
@@ -304,9 +322,11 @@ class FamilySettings(BaseModel):
             if len(self.presets) != 1:
                 raise ValueError(f"家族 {self.id} 有其他可調參數，只能有一個構造（換樣板那一個）")
             plates = [item.initial_m for item in self.extra if item.counts_depth]
-            if stack_total(self.initial_thickness_m, 0.0 if cavity is None else cavity, plates, self.fixed_depth_m) > self.max_total_depth_m:
+            if exceeds_depth_cap(stack_total(self.initial_thickness_m, 0.0 if cavity is None else cavity, plates, self.fixed_depth_m),
+                                 self.max_total_depth_m):
                 raise ValueError(f"家族 {self.id} 的換樣板初值厚度、空腔加板厚超過總深度上限")
-        elif stack_total(self.initial_thickness_m, 0.0 if cavity is None else cavity, (), self.fixed_depth_m) > self.max_total_depth_m:
+        elif exceeds_depth_cap(stack_total(self.initial_thickness_m, 0.0 if cavity is None else cavity, (), self.fixed_depth_m),
+                               self.max_total_depth_m):
             raise ValueError(f"家族 {self.id} 的換樣板初值厚度、空腔加不調的層超過總深度上限")
         return self
 
