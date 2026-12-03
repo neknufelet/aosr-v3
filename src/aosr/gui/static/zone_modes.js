@@ -237,6 +237,8 @@ function prepareZoneDesignSave(name) {
         window.swapZoneDesignKeepingClearUndo(design);
         // 「沒改過」的比對基準只記送出去、伺服器收了的那一份：送的路上又改過，那一筆還沒進檔，不准被當成沒改而略過不送（審查 #1443 複查）。
         zoneDesignOpened = JSON.stringify(zoneDesign);
+      } else {
+        zoneDesignOpened = sent;  // 送的路上又改了：伺服器收的是送出那一刻的這一份（改回打開時的樣子也照樣要再送）
       }
       zoneDesignStored = true; zoneDesignNote = ""; zoneDesignVersion = {name, version: saved.version ?? null};
     }
