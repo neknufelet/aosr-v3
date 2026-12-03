@@ -1093,8 +1093,9 @@ function draftPair(entry, part, shown) {
   const name = `${shortLabel(entry)}的${RANGE_WORDS[part]}`;
   if (!shown && !moved.every(Boolean)) return {problem: `${name}：各區不同，要改就「從」「到」兩格都填`};
   // 正負與先後照打的原數判（公分直接換公尺、不捨入），判過才捨到公釐（#1468 分區 P3 #1225-b：修前先捨入，-0.04 捨成 -0、
-  // 10.04～10.01 捨成一樣，都放行）。
-  const raw = typed.map((text, end) => moved[end] ? typedMetres(part, text) : shown.values[end]);
+  // 10.04～10.01 捨成一樣，都放行）。沒動的那一格照格子裡的字換（跟打的那一格同一種換法），不拿存的原數比
+  // （#1468 分區 P3 M1：修前存 0～2.2 cm、「從」打 2.2，2.2／100 比存的 0.022 多一個浮點尾數，被擋）。
+  const raw = typed.map((text, end) => typedMetres(part, moved[end] ? text : texts[end]));
   if (raw.some(value => !Number.isFinite(value) || value < 0)) return {problem: `${name}要填 0 以上的數字（公分）`};
   if (raw[0] > raw[1]) return {problem: `${name}：「從」要不大於「到」`};
   const pair = typed.map((text, end) => moved[end] ? readEnd(part, text) : shown.values[end]);
