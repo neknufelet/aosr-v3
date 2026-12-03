@@ -458,10 +458,12 @@ async function readScheme(wanted, mine) {
 window.reloadSearchScheme = () => loadScheme();
 
 // 表單亮不亮：「＋ 禁區」在平面圖上（不在表單裡），表單收著（還在等上一場設定）時一起停用——那時加的那一塊，
-// 上一場設定回來就會被整排換掉（Astra 補審 #1130 r2-C）。
+// 上一場設定回來就會被整排換掉（Astra 補審 #1130 r2-C）。頁底「最多幾題」也不在表單裡，一樣停用：那時打的字，
+// 晚到的上一場設定或進階預設會蓋掉（主線審查第一步第 37 條）。
 function showForm(on) {
   byId("form-block").hidden = !on;
   byId("add-keep-out").disabled = !on;
+  byId("budget").disabled = !on;
 }
 
 function applyRoomFromInput() {

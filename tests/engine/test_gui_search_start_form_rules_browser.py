@@ -8,14 +8,15 @@ import json
 from pathlib import Path
 from typing import cast
 
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Route, expect
 
 from aosr.gui.input_setup import default_furniture
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
-from tests.engine.test_gui_search_start_ia02_browser import _data, _settings
+from tests.engine.test_gui_search_start_browser import _wait_held
+from tests.engine.test_gui_search_start_ia02_browser import _data, _default, _settings
 
 
 def _edit(data_dir: Path) -> tuple[Path, Record]:
@@ -116,4 +117,24 @@ def test_a_fixed_cloud_angle_out_of_range_keeps_the_start_button_from_running(br
         page.click("#start")
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         assert len(launcher.launched) == 1
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_the_budget_at_the_page_bottom_waits_with_the_form_for_the_previous_settings(browser: Browser, tmp_path: Path) -> None:
+    """第 37 條：讀方案時上一場設定（沒搜過就是進階預設）還在路上，表單收著，頁底「最多幾題」也要停用——修前那一格打得進字，
+    晚到的設定一回來就把剛打的 999 蓋成預設題數。放回來之後照常可填、是預設題數。"""
+    data_dir = _data(tmp_path)
+    held: list[Route] = []
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        page.route("**/api/search-jobs/previous", lambda route: held.append(route))
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        route = _wait_held(page, held)
+        expect(page.locator("#facts-list li")).not_to_have_count(0)
+        expect(page.locator("#form-block")).to_be_hidden()
+        expect(page.locator("#budget")).to_be_disabled()
+        route.continue_()
+        expect(page.locator("#form-block")).to_be_visible()
+        expect(page.locator("#budget")).to_be_enabled()
+        expect(page.locator("#budget")).to_have_value(str(_default("placement_search.budget")))
         _clean(page, watched.page_errors + watched.console_errors)
