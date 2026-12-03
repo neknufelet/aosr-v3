@@ -421,4 +421,7 @@ def test_a_custom_window_set_on_03_is_an_opening_on_01(tmp_path: Path, browser: 
         page.reload()
         _opened(page, ROOM)
         expect(_row(page)).to_contain_text("窗 1")
+        # 切牆之後判決還在路上的那一下（每切一次都有）：照設計設定記的那一筆照樣認（Fable 審第二批 H1）。
+        assert page.evaluate("staleZoneLimits(), initialOpenings.items('x0').length") == 1
+        page.evaluate("refreshZoneLimits()")
         _assert_quiet(watched)

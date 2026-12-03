@@ -269,3 +269,24 @@ def test_replacing_a_whole_wall_kind_drops_the_old_scattering(tmp_path: Path, br
         assert cast(dict[str, object], floor["material"])["kind"] == "constant_impedance"
         assert "scattering" not in floor, floor
         assert watched.page_errors == []
+
+
+def test_changing_the_wall_under_a_coat_to_a_preset_forgets_the_old_wall_scattering(tmp_path: Path, browser: Browser) -> None:
+    """同上高 2-01 的審查補（Fable M2）：貼層背後的原牆換成多層構造預設，設計設定記的舊原牆散射也要拿掉（另兩條路本來就拿），
+    不然之後在 03 拆掉貼層，新牆會拿到舊牆的散射。"""
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1400) as watched:
+        page = watched.page
+        wall = {"kind": "constant_impedance", "impedance_pa_s_m": 2100.0}
+        (tmp_path / "designs").mkdir(exist_ok=True)
+        (tmp_path / "designs" / "coated.json").write_text(json.dumps({
+            "schema_version": "aosr.zone_design.v1", "scheme_id": "coated",
+            "zones": {"floor": {"whole_wall": {"mode": "fixed", "mounted_wall_scattering": SCATTERING}}}}), encoding="utf-8")
+        _open_floor(page, base, tmp_path, {"material": {"kind": "mounted_on_wall", "layers": COAT, "wall": wall},
+                                           "scattering": SCATTERING})
+        reveal(page, "#material-kind-floor").select_option("assembly")
+        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
+        floor = _saved_floor(page, tmp_path)
+        assert cast(dict[str, object], floor["material"])["kind"] == "mounted_on_wall"
+        design = json.loads((tmp_path / "designs" / "coated.json").read_text(encoding="utf-8"))
+        assert "mounted_wall_scattering" not in design["zones"].get("floor", {}).get("whole_wall", {}), design
+        assert watched.page_errors == []

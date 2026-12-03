@@ -48,7 +48,7 @@ function sameAsEntry(entry, material) {
 // 門窗那幾區不算（加了門之後前牆那一列寫成「實心木門」，換前牆材質還會把門一起換掉）；整面都是門窗才退回全部。
 function wallBase(wall) {
   const all = zoneList(wall);
-  const walls = all.filter(zone => !isOpening(zoneLibraryMatch(zone.material, wall, zoneKey(zone)) ?? {label: ""}));
+  const walls = all.filter(zone => !isOpening(entryAt(wall, zone) ?? {label: ""}));
   const zones = walls.length ? walls : all;
   // 03 把背後換成材料庫一筆的區（#1330）：方案那一區放的是那一筆，原牆記在設計設定（同一組高 2：修前把那一筆當成原牆）。
   const under = (zone) => {
@@ -91,7 +91,7 @@ function openings() {
   for (const wall of SIDE_WALLS) {
     for (const zone of scheme.scene.surface_zones_by_wall?.[wall] ?? []) {
       if (zone.area !== "rectangle") continue;
-      const entry = zoneLibraryMatch(zone.material, wall, zoneKey(zone));
+      const entry = entryAt(wall, zone);
       if (entry && isOpening(entry)) found.push({wall, zone, entry});
     }
   }
@@ -123,10 +123,22 @@ async function setZoneMaterial(wall, id, entry) {
 }
 // 門窗拿掉、搬走後空出來的地方換回的東西：這一面不是門窗的那幾區裡照 wallBase 的挑法（沒有別區才退回整面的初始材質），
 // 連同那一區的散射係數。
+// 01 認一區放的是材料庫哪一筆：03 選上去的整塊構造（自製門窗）要靠判決（picked_constructions）才認得，切牆之後判決還在路上
+// 的那一下照設計設定記的那一筆、材料一樣才算（Fable 審第二批 H1：修前這一下自製窗不算開口，連按兩下搬門就壓到它、把它裁掉）。
+function entryAt(wall, zone) {
+  const key = zoneKey(zone);
+  const found = zoneLibraryMatch(zone.material, wall, key);
+  if (found || zoneLimitsFresh()) return found;
+  const picked = libraryEntry(zoneSetting(wall, key).picked_entry ?? "");
+  const surface = picked ? fixedSurface(picked) : null;
+  return surface && (sameMaterial(surface, zone.material) || sameMaterial(filled(surface), zone.material)) ? picked : null;
+}
 function plainSurface(wall) {
-  const zones = zoneList(wall).filter(zone => !isOpening(zoneLibraryMatch(zone.material, wall, zoneKey(zone)) ?? {label: ""}));
+  const zones = zoneList(wall).filter(zone => !isOpening(entryAt(wall, zone) ?? {label: ""}));
   const plain = zones.find(zone => ["keep_original", "search"].includes(zoneSetting(wall, zoneKey(zone)).mode)) ?? zones[0];
   if (!plain) return {material: {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[wall]}};
+  const setting = zoneSetting(wall, zoneKey(plain));
+  if (setting.backing_entry && setting.backing_wall) return {material: setting.backing_wall};  // 背後換過的區：原牆在設計設定（同 wallBase）
   if (plain.material.kind === "mounted_on_wall") return {material: plain.material.wall};
   return {material: plain.material, scattering: plain.scattering};
 }
@@ -414,6 +426,7 @@ async function change(group, entry) {
   if (await changeInputScheme(async () => changed(wallDocument(), group, entry, swapped = [], backed = []))) {
     for (const [wall, key, wallNow, scattering] of backed) {
       const setting = {...zoneSetting(wall, key), backing_wall: structuredClone(wallNow)};
+      delete setting.replaced_entry;  // 原牆換了：「之前選上去取代牆面的那一筆」講的是舊那一塊（同 forgetReplacedEntry；Fable 審 M1）
       if (scattering) setting.backing_scattering = structuredClone(scattering); else delete setting.backing_scattering;
       setZoneSetting(wall, key, setting);
     }

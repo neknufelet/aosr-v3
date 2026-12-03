@@ -205,7 +205,18 @@ async function changeWallKind(name, kind) {
   }
   const original = originalWall(name);
   if (original.kind === kind) { renderWalls(); return; }  // 貼了構造的那一面：原牆已經是這一種，不動
-  if (kind === "assembly" && original.kind !== "measured_impedance") return editInput("wall_preset", inputDefaults.construction_presets[0].id, name);
+  if (kind === "assembly" && original.kind !== "measured_impedance") {
+    // 原牆換了：貼層背後那一塊的散射紀錄、「選上去取代牆面的那一筆」講的是舊牆，跟另外兩條路一樣拿掉（Fable 審 M2）。
+    // 換好就拿（同另外兩條路，等平面圖檢查之前）：拿晚了，那一下自動存檔已經把方案存走，設計設定的這一改沒人存。
+    const key = zoneKey(scheme.scene.surface_zones_by_wall?.[name]?.[0] ?? {area: "whole_wall"});
+    const preset = inputDefaults.construction_presets[0].id;
+    if (await changeInputScheme(async () => (await api("/api/input-edit", "POST",
+      {scheme: wallDocument(), action: "wall_preset", value: preset, wall: name})).scheme)) {
+      forgetReplacedEntry(name, key);
+      markStale(); await refreshPlan();
+    }
+    return;
+  }
   const document = wallDocument();
   putOriginalWall(document.scene.surface_zones_by_wall[name][0], kind === "assembly" ? structuredClone(original.base_assembly) : {
     kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[name]});

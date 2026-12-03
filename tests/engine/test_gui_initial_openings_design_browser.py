@@ -110,7 +110,8 @@ def test_changing_the_original_wall_behind_a_backing_keeps_the_backing(tmp_path:
     vpr = cast(Doc, material.model_dump(mode="json"))
     old_wall = {"kind": "constant_impedance", "impedance_pa_s_m": 7654.0}
     _write(tmp_path, _room_with_front({"material": vpr}))
-    _design(tmp_path, {"x0": {"whole_wall": {"mode": "search", "backing_entry": vpr_id, "backing_wall": old_wall}}})
+    _design(tmp_path, {"x0": {"whole_wall": {"mode": "search", "backing_entry": vpr_id, "backing_wall": old_wall,
+                                            "replaced_entry": "glass_single_3mm"}}})
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
@@ -123,4 +124,5 @@ def test_changing_the_original_wall_behind_a_backing_keeps_the_backing(tmp_path:
         assert front["material"] == vpr, "背後那一筆被當原牆換掉了"
         setting = cast(dict[str, dict[str, Doc]], _stored(tmp_path, "designs")["zones"])["x0"]["whole_wall"]
         assert setting["backing_entry"] == vpr_id and setting["backing_wall"] == _filled(_material(HARD)), setting
+        assert "replaced_entry" not in setting, "原牆換了，講舊那一塊的紀錄要拿掉（Fable 審 M1）"
         _assert_quiet(watched)
