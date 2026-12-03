@@ -132,6 +132,7 @@ def test_the_page_keeps_the_mode_and_cap_of_a_corner_outside_a_new_box(tmp_path:
     from tests.engine.test_gui_browser import _open, _serve
     from tests.engine.test_gui_zone_elevation_browser import _drag, _open_scheme, _write, _zones as _page_zones
     from tests.engine.test_gui_zone_symmetry_browser import _settled
+    from tests.engine._input_page_steps import autosave
     from tests.engine._input_step import in_step
 
     width, height = 5.2, 3.15
@@ -161,7 +162,12 @@ def test_the_page_keeps_the_mode_and_cap_of_a_corner_outside_a_new_box(tmp_path:
         zones = _page_zones(page, "yL")
         assert {str(zone.get("id")) for zone in zones} >= {"z1", "z2"}, "鏡像沒跟著畫"
         key = str(_zone_at(zones, *corner)["id"])
-        assert page.evaluate("key => zoneDesign.zones.yL[key]", key) == kept
+        # 切完表單有改動，自動存檔每秒一次會把做法存進檔案，最佳化材料沒寫清單的照伺服器的意思補成明確清單（#1176）再換上：
+        # 那一下有沒有趕在下面這一行之前，看機器快慢（雲端紅過，多出 allowed）。這裡先叫同一支馬上存完，再比補好清單的那一份。
+        autosave(page)
+        everything = page.evaluate("serverDefaultAllowed()")
+        assert everything, "材料庫沒讀全，列不出預設清單"
+        assert page.evaluate("key => zoneDesign.zones.yL[key]", key) == {**kept, "allowed": everything}
         assert not watched.page_errors
 
 

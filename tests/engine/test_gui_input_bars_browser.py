@@ -164,9 +164,6 @@ def test_done_opens_this_result(tmp_path: Path, browser: Browser, result: Scheme
         assert href and href.startswith("/results/")
         link.click()
         page.wait_for_url(base + href)
-        # 結果頁讀回時伺服器要用存下的資料重評一次才回（「正在讀取並核對結果…」）：等內容真的畫出來再看標題，
-        # 不拿 5 秒去賭那一次重評（負載重時會超過）。跟 test_gui_input_room_section_browser.py 同一個等法（#1436）。
-        page.locator("#content").wait_for(state="visible")
         expect(page.locator("#page-title")).to_contain_text(ROOM)
 
 
