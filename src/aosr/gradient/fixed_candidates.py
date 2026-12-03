@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
@@ -170,12 +170,14 @@ def _offset(progress: Callable[[int, int], None], done: int, total: int) -> Call
 
 def judge_candidates(model: ReducedModel, operators: FullOperators, configurations: Mapping[str, FrequencyBoundaryImpedances],
                      allowed: Mapping[str, Sequence[str]], *, workers: int = 1,
+                     device: Literal["cpu", "gpu"] = "cpu",
                      previous: Mapping[str, CandidateVerdict] | None = None,
                      progress: Callable[[int, int], None] | None = None,
                      ties: Iterable[Sequence[str]] = ()) -> dict[str, CandidateVerdict]:
     """每一個候選都判（不在第一個沒過就停）：沒給 ``previous`` 就整條頻率軸完整解對替身；給了（同一批配置、補訓練之後）
     完整解聲壓照上一次的、只重算替身那一側。兩把尺從登記簿讀。
 
+    ``device`` 只管完整解那一側（#1591，見 :func:`aosr.physics.fem_reduced_check.validate_reduced`）。
     ``progress`` 給了就照「全部候選合計核到第幾個頻點、共幾點」叫（#1128：建替身那一道核 14 分鐘，進度一直停在 0）；
     只讀、不改判決。"""
     import time
@@ -196,7 +198,7 @@ def judge_candidates(model: ReducedModel, operators: FullOperators, configuratio
         done = index * points
         if previous is None:
             report = fem_reduced_check.validate_reduced(
-                model, operators, [impedances], workers=workers,
+                model, operators, [impedances], workers=workers, device=device,
                 progress=None if progress is None else _offset(progress, done, total))
         else:
             before = previous[key].report
