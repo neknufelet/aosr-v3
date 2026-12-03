@@ -144,14 +144,25 @@ def _scattering_weights(areas: FloatArray, impedance: ComplexArray, rho_c: float
 def _room_scattering(areas: FloatArray, impedance: ComplexArray, scattering: FloatArray, rho_c: float) -> FloatArray:
     """``retention="room"`` 那一種（早期、晚期共用）：同長方體那一路 ``_scattering_at`` 的加權與判斷順序——權重和
     為 0 回 0、全部一樣回那一個值、其餘照面積 × 垂直入射反射能量加權。面積用晚期那邊留下來的（被板子蓋住、
-    看不到的不算）。逐面扣散射的那一種晚期改用 :func:`_late_scattering`。"""
+    看不到的不算）；「全部一樣」只比權重大於 0 的圖層（見 :func:`_uniform_or_blended`），長方體六面面積都大於 0，
+    只有某一面阻抗剛好等於 ρc 而散射又跟別面不同時，兩路差在末位。逐面扣散射的那一種晚期改用 :func:`_late_scattering`。"""
     weights = _scattering_weights(areas, impedance, rho_c)
+    chosen = _uniform_or_blended(weights, scattering)
+    return np.asarray(np.where(weights.sum(axis=0) == 0.0, 0.0, chosen), dtype=np.float64)
+
+
+def _uniform_or_blended(weights: FloatArray, scattering: FloatArray) -> FloatArray:
+    """逐頻照權重加權平均散射；權重大於 0 的圖層散射全部相同時直接回那一個值（逐位），權重全是 0 的那一頻回 0。
+
+    權重是 0 的圖層（晚期看不到、面積 0，或垂直入射不反射）本來就不進平均，也不參加「全部相同」的判斷：
+    算進去會讓判斷落空、改走加權除法，末位跟著變（#1319-6）。"""
     denominator = weights.sum(axis=0)
     blended = np.divide((weights * scattering).sum(axis=0), denominator,
                         out=np.zeros_like(denominator), where=denominator != 0.0)
-    same = (scattering == scattering[:1]).all(axis=0)
-    chosen = np.where(same, scattering[0], blended)
-    return np.asarray(np.where(denominator == 0.0, 0.0, chosen), dtype=np.float64)
+    positive = weights > 0.0
+    reference = scattering[np.argmax(positive, axis=0), np.arange(scattering.shape[1])]
+    same = positive.any(axis=0) & ((scattering == reference) | ~positive).all(axis=0)
+    return np.asarray(np.where(same, reference, blended), dtype=np.float64)
 
 
 def _absorption_table(prepared: ShellAcoustics, impedance: ComplexArray, rho_c: float) -> FloatArray:
@@ -166,17 +177,13 @@ def _late_scattering(areas: FloatArray, absorption: FloatArray, scattering: Floa
     """逐面扣散射（``per_face``）時晚期那一欄的合成散射：每個圖層的面積 × 無規入射反射能量 ``1−α`` 加權。
 
     面積用晚期那邊留下來的（被板子蓋住、看不到的不算）；全部一樣回那一個值（逐位）。有限阻抗的 ``α`` 一定小於 1，
-    房間又一定有看得到的面，權重和不會是 0；真的是 0 就回 0（同 :func:`_room_scattering`）。
+    房間又一定有看得到的面，權重和不會是 0；真的是 0 就回 0（同 :func:`_room_scattering`）。看得到的面散射全部相同時
+    比的只有權重大於 0 的圖層，見 :func:`_uniform_or_blended`。
 
     晚期看不到的面（面積 0）在漫射場裡不反射能量，它的散射不進 ``s̄``；早期剛好有路徑打到它時，那幾條路徑扣掉的
     那一份晚期不另外補——跟「某一面的 s 比平均高或低」同一類，是 ``A_k`` 分不出哪幾面的已知近似。
     """
-    weights = areas[:, None] * (1.0 - absorption)
-    denominator = weights.sum(axis=0)
-    blended = np.divide((weights * scattering).sum(axis=0), denominator,
-                        out=np.zeros_like(denominator), where=denominator != 0.0)
-    same = (scattering == scattering[:1]).all(axis=0)
-    return np.asarray(np.where(same, scattering[0], blended), dtype=np.float64)
+    return _uniform_or_blended(areas[:, None] * (1.0 - absorption), scattering)
 
 
 def _retained_by_path(prepared: ShellAcoustics, scattering: FloatArray) -> FloatArray:
