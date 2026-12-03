@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -185,7 +186,8 @@ def test_surrogate_training_set_two_floats_over_the_cap_is_refused(tmp_path: Pat
         cavity = math.nextafter(cavity, math.inf)
     assert 0.05 + cavity == math.nextafter(allowed, math.inf)
     face = FaceSpec("mounted", WOOL, 0.05, cavity)
-    with pytest.raises(ValueError, match="厚度加空腔超過總深度上限"):
+    # 拒收句照主線 #1564 改寫後的那一句（建替身那層把板厚也算進去）；合主線時這一題沒跟著換，照實補上
+    with pytest.raises(ValueError, match=re.escape("「多兩格浮點」厚度加空腔（加板厚）超過總深度上限")):
         sets.materials(MaterialSet("多兩格浮點", MOUNT_ON_WALL, tuple(face for _ in sets.keys)))
 
 
