@@ -679,8 +679,10 @@ async function saveConstruction() {
       // 出處、網址是畫面上看得到、改得到的兩格：使用者自己填過（跟原本那一筆不同）就照填的存，不換成「照…改的」
       // （逐塊審主線第二步「材料庫與設計器」高 8，Astra：可調棉關掉給程式調、填好自己的測試報告，存檔被改寫）。
       const before = copiedOptimizable ?? openedEntry;
-      if (document.source && document.source !== before.source) delete copy.source;
-      if ((document.links ?? []).length && JSON.stringify(document.links) !== JSON.stringify(before.links ?? [])) delete copy.links;
+      const typedSource = document.source && document.source !== before.source;
+      if (typedSource) delete copy.source;
+      // 出處自己打了、網址那一格沒動：網址也照畫面上那一格存（#1468 第一包 L5：修前照樣清成空，存完畫面也跟著清掉）。
+      if (typedSource || ((document.links ?? []).length && JSON.stringify(document.links) !== JSON.stringify(before.links ?? []))) delete copy.links;
       Object.assign(document, copy);
     } else if (!unchanged && !unchangedPorousSource()) {
       const original = copiedOptimizable ?? openedEntry ?? draft;
