@@ -157,13 +157,14 @@ def _doc_overloads(value: object) -> list[Parameters]:
             for part in _split_top_level(match.group(1))
         )
         # pybind11 沒給參數名時自動取名 ``arg0``、``arg1``…：這種參數只能照位置傳，連 self
-        # 都不能用名字傳。扣掉 self 以後的參數至少一個、且全部都叫 ``arg<數字>``，就把整條
-        # 每個參數（含 self）標成 POSITIONAL_ONLY；否則照舊。類別建構子照舊去掉 self。
-        names = tuple(name for name, _, _ in found)
-        params_to_check = names[1:] if names and names[0] == "self" else names
-        if params_to_check and all(re.fullmatch(r"arg\d+", name) for name in params_to_check):
+        # 都不能用名字傳。只能照位置傳的參數一定排在最前面，所以最後一個叫 ``arg<數字>`` 的參數以前
+        # （含 self）都標成 POSITIONAL_ONLY，它後面有名字的照舊；同一行混著有名字與 ``argN`` 也逐個判
+        # （#1502 審查留下：上一版全部都叫 ``argN`` 才標）。類別建構子照舊去掉 self。
+        unnamed = [index for index, (name, _, _) in enumerate(found) if re.fullmatch(r"arg\d+", name)]
+        if unnamed:
             found = tuple(
-                (name, inspect.Parameter.POSITIONAL_ONLY, has_default) for name, _, has_default in found
+                (name, inspect.Parameter.POSITIONAL_ONLY if index <= unnamed[-1] else kind, has_default)
+                for index, (name, kind, has_default) in enumerate(found)
             )
         overloads.append(found[1:] if is_class else found)
     if not overloads and is_class and doc == object.__init__.__doc__:
@@ -293,3 +294,24 @@ def test_instance_reference_rejects_keyword_arguments_at_runtime() -> None:
     constructor: Callable[..., object] = rhino3dm.InstanceReference
     with pytest.raises(TypeError):
         constructor(arg0=instance_id, arg1=transform)
+
+
+def _probe_with_doc(doc: str) -> Callable[..., object]:
+    """一支只帶 pybind11 說明字串（自編）的假函式，給 :func:`_doc_overloads` 讀。"""
+    def probe(*args: object) -> object:
+        return args
+    probe.__doc__ = doc
+    return probe
+
+
+def test_doc_overloads_marks_argn_params_in_a_mixed_line_positional_only() -> None:
+    """抓同一行混著有名字與 ``argN`` 的參數（#1502 審查留下）：上一版全部都叫 ``argN`` 才標，混著的整行照舊當可用名字傳，
+    存根少一個 ``/`` 也照綠。照 Python 的規則，只能照位置傳的參數一定在最前面：最後一個 ``argN`` 以前（含 self）都只能照位置傳，
+    它後面有名字的照舊。"""
+    positional, either = inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD
+    named_first = _doc_overloads(_probe_with_doc("probe(self: X, x: int, arg1: str) -> None\n"))
+    assert named_first == [(("self", positional, False), ("x", positional, False), ("arg1", positional, False))]
+    named_last = _doc_overloads(_probe_with_doc("probe(arg0: int, name: str = 'a') -> None\n"))
+    assert named_last == [(("arg0", positional, False), ("name", either, True))]
+    all_named = _doc_overloads(_probe_with_doc("probe(self: X, x: int) -> None\n"))
+    assert all_named == [(("self", either, False), ("x", either, False))]

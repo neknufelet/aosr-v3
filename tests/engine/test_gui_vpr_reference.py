@@ -307,11 +307,11 @@ json.dump(out, sys.stdout)
 
 @pytest.fixture(scope="module")
 def curves(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Doc]]:
-    from tests.engine.test_material_library_vpr import _vpr
+    from tests.engine.test_material_library_vpr import _fixed_vpr, _vpr
 
     folder = tmp_path_factory.mktemp("vpr-curves")
     cases = {"hit": USER[0], "fronted": _fixed("own_fronted_panel", "自編前置板", FRONTED), "table": _fixed("own_table", "自編表", _table(BONDED_VPR)),
-             "plain": USER[1], "tunable": _vpr(), "unfinished": {"kind": "fixed", "id": "own_unfinished"}}
+             "plain": USER[1], "tunable": _vpr(), "same_fixed_vpr": _fixed_vpr(), "unfinished": {"kind": "fixed", "id": "own_unfinished"}}
     env = forward_cpu_pins(child_process_env())
     env["TMPDIR"] = str(folder)
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
@@ -336,6 +336,15 @@ def test_a_curve_reply_for_anything_else_has_exactly_the_keys_it_had(curves: dic
     real, off = curves[name]["real"], curves[name]["off"]
     assert real["status"] == "drawn" and set(real) == MAIN_KEYS
     assert real == off
+
+
+def test_1202_4_tunable_vpr_curve_matches_the_fixed_construction_with_its_initial_values(curves: dict[str, dict[str, Doc]]) -> None:
+    """#1202-4：可調 VPR（可調複合板共振器）的曲線是拿初值排法算的，頻率與吸音率要逐點等於同樣板重、同樣背襯的固定構造；
+    只比「判斷開或關回覆相同」咬不住送進計算的板重換錯。"""
+    tunable, fixed = curves["tunable"]["real"], curves["same_fixed_vpr"]["real"]
+    assert tunable["status"] == fixed["status"] == "drawn"
+    assert tunable["frequencies_hz"] == fixed["frequencies_hz"]
+    assert tunable["absorption"] == fixed["absorption"]
 
 
 def test_an_unfinished_form_gets_no_field(curves: dict[str, dict[str, Doc]]) -> None:
