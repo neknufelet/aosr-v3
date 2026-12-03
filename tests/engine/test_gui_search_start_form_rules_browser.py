@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Route, expect
+from playwright.sync_api import Browser, Request, Route, expect
 
 from aosr.gui.input_setup import default_furniture
 from tests.engine.test_gui_browser import _open, browser as browser
@@ -17,6 +17,7 @@ from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record, _body
 from tests.engine.test_gui_search_start_browser import _wait_held
+from tests.engine.test_gui_search_plan_speakers_browser import _asymmetric
 from tests.engine.test_gui_search_start_posture_previous_browser import _previous
 from tests.engine.test_gui_search_start_ia02_browser import _data, _default, _no_mode, _settings
 
@@ -231,4 +232,39 @@ def test_the_now_fields_stay_editable_on_a_measurable_front_wall_that_is_not_the
         speakers = cast(dict[str, Record], json.loads(path.read_text(encoding="utf-8"))["speakers"])
         assert [(speakers[name]["x"], speakers[name]["y"]) for name in ("left", "right")] == [(2.1, 1.2), (2.1, 2.8)]
         expect(page.locator("#now-spacing")).to_have_value("1.6")
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_typed_front_distance_that_puts_the_shallower_speaker_through_the_wall_is_flagged_and_not_saved(
+        browser: Browser, tmp_path: Path) -> None:
+    """包二複查 L2 補（格子打字）：兩支喇叭不一樣深（左 x = 0.8、右 x = 1.2，平均 1），「現在」離前牆打 0.1——平均還在房裡，
+    但較淺的左喇叭會到 −0.1（牆外）：當場紅框、右欄講「有一支喇叭會超出前牆」、不送存檔（修前只核平均大於 0，照送，
+    被伺服器拒收）。改打 0.5（兩支都在牆內）照常存：左 0.3、右 0.7。"""
+    data_dir = _no_mode(_data(tmp_path))
+    path = _asymmetric(data_dir)
+    before = path.read_bytes()
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#now-front")).to_have_value("1")
+        saves: list[str] = []
+
+        def record(request: Request) -> None:
+            if request.method == "PUT" and "/api/schemes/" in request.url:
+                saves.append(request.url)
+
+        page.on("request", record)
+        page.fill("#now-front", "0.1")
+        page.locator("#now-front").press("Tab")
+        expect(page.locator("#now-front")).to_have_attribute("aria-invalid", "true")
+        expect(page.locator("#range-message")).to_contain_text("有一支喇叭會超出前牆")
+        page.wait_for_function("window.pendingSaves() === null")
+        assert saves == []
+        assert path.read_bytes() == before
+        page.fill("#now-front", "0.5")
+        page.locator("#now-front").press("Tab")
+        expect(page.locator("#now-front")).not_to_have_attribute("aria-invalid", "true")
+        page.wait_for_function("window.pendingSaves() === null")
+        speakers = cast(dict[str, Record], json.loads(path.read_text(encoding="utf-8"))["speakers"])
+        assert (speakers["left"]["x"], speakers["right"]["x"]) == (0.3, 0.7)
+        expect(page.locator("#range-message")).not_to_contain_text("有一支喇叭會超出前牆")
         _clean(page, watched.page_errors + watched.console_errors)

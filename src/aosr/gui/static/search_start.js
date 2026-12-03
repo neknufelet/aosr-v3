@@ -588,6 +588,14 @@ function measureLayout(room, left, right, primary, wall) {
 }
 window.measureLayout = measureLayout;
 const frontWall = () => byId("front-wall").value || facts.front_wall_guess;
+// 兩支喇叭照選的前牆量，各比平均淺多少、深多少（同 search_plan.js 拖「現在的喇叭」用的 view.now.spread）；不是兩支就當一樣深。
+function nowSpread() {
+  if (facts?.speakers_m?.length !== 2) return [0, 0];
+  const wall = frontWall(), axis = wall[0] === "x" ? 0 : 1, inward = wall[1] === "0" ? 1 : -1;
+  const plane = inward > 0 ? 0 : (axis === 0 ? facts.room_m.Lx : facts.room_m.Ly);
+  const own = facts.speakers_m.map((speaker) => (speaker[axis] - plane) * inward), mean = (own[0] + own[1]) / 2;
+  return [Math.min(...own) - mean, Math.max(...own) - mean];
+}
 function nowFor() {
   if (!facts) return null;
   if (facts.speakers_m?.length !== 2) return facts.now ?? null;
@@ -778,6 +786,12 @@ function checkRanges() {
       if (v !== null && (v <= 0 || v > top + slack)) { if (nowWall) flag([id], word); else bad.add(id); }
     };
     one("now-front", deep, "喇叭超出房間");
+    // 打的離前牆只核平均時，兩支不一樣深的較淺那支會被搬到前牆外、存檔才被伺服器拒收：每一支自己的離前牆（取到公分）都要大於 0，
+    // 同平面圖拖曳每一支各自夾（主線審查第一步包二複查 L2 補）。只核人打的值；照方案填的那一格是方案現在的位置。
+    const typedFront = value("now-front");
+    if (!bad.has("now-front") && typedFront !== null && typedFront !== nowShown["now-front"] && cm(typedFront + nowSpread()[0]) <= 0) {
+      if (nowWall) flag(["now-front"], "有一支喇叭會超出前牆"); else bad.add("now-front");
+    }
     one("now-spacing", wide - cabinet, "兩支喇叭超出側牆");
     // 離前牆那一格沒動過就拿存著的原值算後牆（四審高 2：顯示取到公分的 1.01 比原值 1.006 大，合法的座位被擋）。
     const front = value("now-front") === nowShown["now-front"] ? nowFor()?.front_distance_m ?? 0 : value("now-front") ?? 0;
