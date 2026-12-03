@@ -169,7 +169,10 @@ def artifacts(data_dir: Path, *, with_vpr: bool) -> dict[str, bytes]:
     # 內建材料：dump_user_library 不收內建（代號會撞自己），照它同一套 JSON 寫法直接寫。
     found["builtin.json"] = _canonical([entry.model_dump(mode="json") for entry in library.builtin_entries() if entry.id not in FITTED_VPR_IDS])
     entries = library.load_user_library(path)
-    found["user_library.json"] = _canonical(_without_vpr(json.loads(library.dump_user_library(entries))))
+    # #1202-3：比產品 dump_user_library 寫出的原始位元組，不先解析再自己排版（那樣產品少一個換行也照綠）；
+    # 有可調 VPR 時先從讀回的條目拿掉那一筆，再用產品同一支函式寫出舊條目。
+    old_entries = tuple(entry for entry in entries if entry.id != VPR) if with_vpr else entries
+    found["user_library.json"] = library.dump_user_library(old_entries).encode("utf-8")
     presets = load_construction_presets(config_path("construction_presets.toml"))
     settings = load_material_gradient_settings(config_path("material_gradient.toml"))
     materials = search_library.with_user_materials(settings, presets, entries)
