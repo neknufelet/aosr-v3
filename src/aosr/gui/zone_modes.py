@@ -376,7 +376,7 @@ class ZoneMaterialHandlers:
         else:
             base, pick, record = self._base(scene, choice, current, box)
         if choice.choice == "backing":
-            return self._backing(scene, choice, item, base, current if choice.keep_backing else None)
+            return self._backing(scene, choice, item, box, base, current if choice.keep_backing else None)
         entry = self._entry(scene.entries, choice.material_id) if choice.choice == "fixed" and choice.material_id else None
         change = zone_material(current, base, entry, choice.wall)
         note = change.note
@@ -418,7 +418,8 @@ class ZoneMaterialHandlers:
                 result["picked_entry"] = record
         return result
 
-    def _backing(self, scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone, base: Origin,
+    def _backing(self, scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone,
+                 box: tuple[tuple[float, float], tuple[float, float]], base: Origin,
                  kept: SurfaceMaterial | None) -> dict[str, object]:
         """背後換成材料庫的一筆（#1330）：那一筆整塊放進方案那一區（程式只調它前面的層），原牆另外回給網頁記進設計設定。
         ``kept`` 給了是背後沒重選：方案那一區現在的材料原樣留著。"""
@@ -439,7 +440,10 @@ class ZoneMaterialHandlers:
             result["replaced_entry"] = choice.replaced_entry
         # 換之前這一區自己帶的散射（已經換過一次就照設計設定記的那一份），換回時放回（Astra 往前補審 #1185 r2-N2）；
         # 新換上的那一筆整塊朝房間，帶它自己的散射（背後沒重選時方案那一區原樣留著，網頁不動散射）。
-        before = choice.backing_scattering if choice.backing_wall is not None else item.scattering
+        # 沒換過時照原牆那一面的散射（同放回原牆那一條）：這一區貼著一層時方案那一區帶的是貼上去那一筆的，原牆自己的只剩
+        # 設計設定記的那一份（Astra 補審 #1109 r2-N2 複審：修前照抄貼上去那一筆的，換回原牆就拿錯）。
+        before = (choice.backing_scattering if choice.backing_wall is not None
+                  else _zone_scattering(scene, choice, item, box, base, None))
         if before is not None:
             result["backing_scattering"] = before.model_dump(mode="json")
         if kept is None and entry.scattering is not None:
