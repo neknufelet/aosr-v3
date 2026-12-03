@@ -216,7 +216,7 @@ def test_switch_save_and_single_wall_contract(tmp_path: Path, browser: Browser) 
         expect(page.locator("#zone-symmetry-off")).to_have_attribute("aria-pressed", "true")
         wait_autosaved(page)
         page.locator("#zone-page-close").click()
-        with page.expect_response(f"**/api/designs/{NAME}") as response:
+        with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{NAME}") and r.request.method == "PUT") as response:
             press_save(page)
         assert response.value.ok
         page.reload(wait_until="networkidle")

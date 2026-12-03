@@ -729,7 +729,7 @@ def test_apply_and_search_goes_on_when_one_zone_keeps_its_unknown_wall(tmp_path:
         go = page.locator("#zone-page-search")
         expect(go).to_have_text("套用並開始挑材料")
         # 原牆不明是正常狀態（#1334 預期行為第 1 條）：按一次就套用並送去搜尋，不用按第二次。
-        with page.expect_response(lambda r: r.url.endswith("/api/designs/room109") and r.request.method == "PUT") as design:
+        with page.expect_response(lambda r: r.url.endswith("/api/schemes/room109") and r.request.method == "PUT") as design:
             go.click()
         assert design.value.ok
         page.wait_for_url("**/gradient?scheme=room109")

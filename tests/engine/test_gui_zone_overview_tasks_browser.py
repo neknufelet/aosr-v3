@@ -109,7 +109,7 @@ def _apply(page: Page) -> None:
 
 
 def _send_to_search(page: Page) -> None:
-    with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{SAMPLE}") and r.request.method == "PUT") as design:
+    with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
         page.locator("#zone-page-search").click()
     assert design.value.ok
     page.wait_for_url(f"**/gradient?scheme={SAMPLE}")
@@ -263,14 +263,12 @@ def test_task_two_other_walls_bare_and_only_one_zone_handed_to_the_computer(tmp_
 
 
 def _save(page: Page, *, design: bool) -> None:
+    """按儲存、等那一個 PUT 回來；``design``：這一次要帶每一區的做法（#1468 起跟方案一起送，在本文的 zone_design 那一格）。"""
     with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as scheme:
-        if design:
-            with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{SAMPLE}") and r.request.method == "PUT") as stored:
-                press_save(page)
-            assert stored.value.ok
-        else:
-            press_save(page)
+        press_save(page)
     assert scheme.value.ok
+    if design:
+        assert "zone_design" in cast(dict[str, object], scheme.value.request.post_data_json)
     expect(page.locator("#messages")).to_have_text(re.compile("已儲存|方案沒有變動"))
 
 

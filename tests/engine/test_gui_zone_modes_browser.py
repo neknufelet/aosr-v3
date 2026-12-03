@@ -44,8 +44,8 @@ def _modes(page: Page, wall: str) -> dict[str, dict[str, object]]:
 
 
 def _save(page: Page, name: str) -> None:
-    """按「儲存」，等方案與設計設定兩個 PUT 都回來。"""
-    with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{name}") and r.request.method == "PUT") as design:
+    """按「儲存」，等存檔那一個 PUT 回來（#1468 起方案與設計設定一起送）。"""
+    with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{name}") and r.request.method == "PUT") as design:
         press_save(page)
     assert design.value.ok, design.value.text()
     expect(page.locator("#messages")).to_have_class("ok")
@@ -303,7 +303,8 @@ def test_opening_a_scheme_swaps_the_form_only_after_its_zone_design_arrives(tmp_
 def test_send_to_search_appears_only_with_a_search_zone_saves_then_opens_the_search_page(tmp_path: Path,
                                                                                          browser: Browser) -> None:
     """「開始挑材料」：有一區交給搜尋才出現、改回去就收掉；按下去先照畫面存方案與做法，兩樣都存成才跳到
-    /gradient?scheme=<方案>；做法存不成就留在這頁照講（搜尋頁讀的是存好的那一份，不准帶著舊做法過去）。"""
+    /gradient?scheme=<方案>；存不成就留在這頁照講（搜尋頁讀的是存好的那一份，不准帶著舊做法過去）。
+    #1468 起做法跟方案一起送：存檔那一個請求斷掉就是兩樣都沒存成（以前斷的是另外那一支做法）。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -323,13 +324,14 @@ def test_send_to_search_appears_only_with_a_search_zone_saves_then_opens_the_sea
         expect(in_step(page, "#zone-to-search-note")).to_contain_text("這間房貼什麼")
         choose_mode(page, "x0", "whole_wall", "search")
 
-        page.route("**/api/designs/room109", lambda route: route.abort() if route.request.method == "PUT"
+        page.route("**/api/schemes/room109", lambda route: route.abort() if route.request.method == "PUT"
                    else route.continue_())
         in_step(page, "#zone-to-search").click()
-        expect(in_step(page, "#zone-to-search-note")).to_contain_text("做法沒存成")  # 頁底那顆鈕的回話（searchNote）
+        page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
+        expect(page.locator("#messages")).to_have_class("notice")  # 存檔失敗那一句（holdInput 寫的）
         assert page.url == f"{base}/?step=03"
         assert not (tmp_path / "designs" / "room109.json").exists()
-        page.unroute("**/api/designs/room109")
+        page.unroute("**/api/schemes/room109")
 
         # 只考跳到哪一個網址：搜尋頁一打開就向後端要開跑計畫（重計算），它自己有考卷（#1108），這裡用一頁空殼接住。
         page.route(f"{base}/gradient?scheme=room109",
@@ -343,7 +345,7 @@ def test_send_to_search_appears_only_with_a_search_zone_saves_then_opens_the_sea
 
 def test_opening_another_scheme_while_send_to_search_saves_is_refused_and_the_jump_goes_to_the_saved_one(
         tmp_path: Path, browser: Browser) -> None:
-    """按「開始挑材料」存檔途中（設計設定的回覆還沒到）去按「打開」另一份：整頁鎖著、打開被擋下照講（#1187，
+    """按「開始挑材料」存檔途中（存檔的回覆還沒到；#1468 起方案與設計設定一起送）去按「打開」另一份：整頁鎖著、打開被擋下照講（#1187，
     之前是放它換、晚到的回覆再自己作廢）；放行後存的與跳去的都是按下那一刻那一份。"""
     _write(tmp_path, room109_document())
     _write(tmp_path, room109_document("other"))
@@ -355,12 +357,12 @@ def test_opening_another_scheme_while_send_to_search_saves_is_refused_and_the_ju
         choose_mode(page, "x0", "whole_wall", "search")
         open_other = scheme_open_button(page, "other")
         held: list[Route] = []
-        page.route("**/api/designs/room109",
+        page.route("**/api/schemes/room109",
                    lambda route: held.append(route) if route.request.method == "PUT" else route.continue_())
         # 只考跳到哪一個網址（同上一題）：搜尋頁用一頁空殼接住。
         page.route(f"{base}/gradient?scheme=room109",
                    lambda route: route.fulfill(status=200, content_type="text/plain", body="gradient"))
-        with page.expect_request(lambda r: r.url.endswith("/api/designs/room109") and r.method == "PUT"):
+        with page.expect_request(lambda r: r.url.endswith("/api/schemes/room109") and r.method == "PUT"):
             in_step(page, "#zone-to-search").click()
         assert page.evaluate("document.querySelector('main').inert") is True
         # 鎖頁擋得住滑鼠，擋不住頁面程式自己發的點擊：程式裡那道鎖也要擋。
@@ -570,9 +572,8 @@ def test_a_footer_reply_written_after_the_save_survives_the_verdict_that_save_as
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
-        page.route("**/api/designs/**", lambda route: route.fulfill(status=500, content_type="application/json",
-                                                                    body=json.dumps({"error": "考卷故意讓它壞"}))
-                   if route.request.method == "PUT" else route.continue_())
+        # 方案存好、做法沒存成：#1468 起做法跟方案一起送、伺服器一邊拒收兩邊都不寫，這個樣子只剩「做法讀不到、這次不送」那一種。
+        page.evaluate("zoneDesignBroken = true")
         in_step(page, "#zone-to-search").click()
         note = in_step(page, "#zone-to-search-note")
         expect(note).to_have_text("每一區的做法沒存成，搜尋頁會讀到舊的做法：先處理好訊息列寫的問題再按一次")
@@ -603,9 +604,8 @@ def test_a_save_failure_reply_outlives_the_relabel_after_unlock_and_goes_once_sa
         # 打字那兩下的預覽扣住（改完座標就按，預覽還沒回來）；第三次是解鎖後自動補問的，放它回來換牆名、重問限制。
         held: list[Route] = []
         page.route("**/api/input-preview", lambda route: held.append(route) if len(held) < 2 else route.continue_())
-        page.route("**/api/designs/**", lambda route: route.fulfill(status=500, content_type="application/json",
-                                                                    body=json.dumps({"error": "考卷故意讓它壞"}))
-                   if route.request.method == "PUT" else route.continue_())
+        # 方案存好、做法沒存成：#1468 起做法跟方案一起送、伺服器一邊拒收兩邊都不寫，這個樣子只剩「做法讀不到、這次不送」那一種。
+        page.evaluate("zoneDesignBroken = true")
         in_step(page, "#coordinates-fold summary").click()
         in_step(page, "#speaker-left-x").fill("4.2")
         in_step(page, "#speaker-right-x").fill("4.2")
@@ -618,8 +618,8 @@ def test_a_save_failure_reply_outlives_the_relabel_after_unlock_and_goes_once_sa
         assert page.evaluate("zoneSearchSaid") is not None
         _release(held)
         page.unroute("**/api/input-preview")
-        page.unroute("**/api/designs/**")
-        with page.expect_response(lambda r: r.url.endswith("/api/designs/room109") and r.request.method == "PUT") as design:
+        page.evaluate("zoneDesignBroken = false")
+        with page.expect_response(lambda r: r.url.endswith("/api/schemes/room109") and r.request.method == "PUT") as design:
             press_save(page)
         assert design.value.ok, design.value.text()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsShown === zoneLimitsGeneration")
@@ -674,14 +674,13 @@ def test_a_save_failure_reply_goes_also_when_the_save_writes_no_design_file(tmp_
         page.locator("#zone-panel-apply").click()
         page.locator("#zone-page-close").click()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
-        page.route("**/api/designs/**", lambda route: route.fulfill(status=500, content_type="application/json",
-                                                                    body=json.dumps({"error": "考卷故意讓它壞"}))
-                   if route.request.method == "PUT" else route.continue_())
+        # 方案存好、做法沒存成：#1468 起做法跟方案一起送、伺服器一邊拒收兩邊都不寫，這個樣子只剩「做法讀不到、這次不送」那一種。
+        page.evaluate("zoneDesignBroken = true")
         in_step(page, "#zone-to-search").click()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsShown === zoneLimitsGeneration")
         note = in_step(page, "#zone-to-search-note")
         expect(note).to_have_text(SAVE_FAILED)
-        page.unroute("**/api/designs/**")
+        page.evaluate("zoneDesignBroken = false")
         in_step(page, "#elevation-clear").click()
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsShown === zoneLimitsGeneration")
         assert page.evaluate("searchZoneCount()") == 0

@@ -76,7 +76,7 @@ def test_nothing_can_be_changed_between_the_save_of_send_to_search_and_the_jump(
         sent: list[str] = []
         boxes = _press_search_with_one_more_zone_ready(page, sent)
         results = _hold_gets(page, "**/api/results")
-        with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{SAMPLE}") and r.request.method == "PUT") as design:
+        with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
             page.locator("#zone-page-search").click()
         assert design.value.ok
         _wait_routes(page, results, 1)
@@ -156,7 +156,7 @@ def test_a_result_list_that_never_comes_back_does_not_keep_the_page_locked(tmp_p
         _apply(page)
         results = _hold_gets(page, "**/api/results")
         page.clock.install()
-        with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{SAMPLE}") and r.request.method == "PUT") as design:
+        with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
             page.locator("#zone-page-search").click()
         assert design.value.ok
         _wait_routes(page, results, 1)
@@ -185,7 +185,7 @@ def test_a_result_list_that_fails_after_the_wait_does_not_cover_the_search_page_
         results = _hold_gets(page, "**/api/results")
         page.route("**/gradient?scheme=*", lambda route: route.fulfill(status=204, content_type="text/plain", body=""))
         page.clock.install()
-        with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{SAMPLE}") and r.request.method == "PUT") as design:
+        with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
             page.locator("#zone-page-search").click()
         assert design.value.ok
         _wait_routes(page, results, 1)
@@ -377,7 +377,7 @@ def test_a_scheme_swapped_in_by_the_page_itself_before_the_jump_is_not_what_the_
         jumps: list[str] = []
         page.on("request", lambda request: jumps.append(request.url) if "/gradient" in request.url else None)
         page.route("**/gradient?scheme=*", lambda route: route.fulfill(status=200, content_type="text/plain", body="gradient"))
-        with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{SAMPLE}") and r.request.method == "PUT") as design:
+        with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
             page.locator("#zone-page-search").click()
         assert design.value.ok
         _wait_routes(page, results, 1)
