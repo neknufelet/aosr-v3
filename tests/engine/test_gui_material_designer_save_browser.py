@@ -493,3 +493,21 @@ def test_switching_a_copied_tunable_wool_to_fixed_keeps_the_typed_source(tmp_pat
         saved = next(entry for entry in _stored(page, base).values() if entry["kind"] == "construction")
         assert (saved["source"], saved["links"]) == ("新測試報告", ["https://example.org/new"])
         expect(page.locator("#citation-source")).to_have_value("新測試報告")
+
+
+def test_l5_typed_source_with_untouched_links_keeps_the_shown_links(tmp_path: Path, browser: Browser) -> None:
+    """#1468 第一包 L5（高 8 的漏網）：複製一筆可調棉、關掉「給程式調」改成固定，自己打了出處、網址那一格沒動。
+    修前只有網址也改過才照畫面存，網址照樣被清成空的（存完畫面也跟著清掉）；出處照填的存時，網址也要照畫面上那一格存。"""
+    with _designer(tmp_path, browser) as (page, base):
+        entry = _tuning_sample(False) | {"provenance": "literature", "links": ["https://example.org/weave-sheet"]}
+        assert page.request.put(f"{base}/api/materials/woven_sample", data=entry).ok
+        _open_sample(page, base)
+        page.get_by_role("button", name="複製一份").click()
+        page.get_by_role("switch").click()
+        page.get_by_text("出處與註記", exact=True).click()
+        page.locator("#citation-source").fill("自己量的報告")
+        expect(page.locator("#citation-links")).to_have_value("https://example.org/weave-sheet")
+        _save(page, "最佳化材料")
+        saved = next(row for key, row in _stored(page, base).items() if key != "woven_sample")
+        assert (saved["kind"], saved["source"], saved["links"]) == ("construction", "自己量的報告", ["https://example.org/weave-sheet"])
+        expect(page.locator("#citation-links")).to_have_value("https://example.org/weave-sheet")
