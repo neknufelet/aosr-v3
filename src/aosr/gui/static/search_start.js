@@ -729,7 +729,8 @@ function defaultRanges(defaults) {
   const front = around(now.front_distance_m, low, deep);
   putSpan("front-low", "front-high", front);
   putSpan("spacing-low", "spacing-high", around(now.spacing_m, low, wide - cabinetWidth()));
-  putSpan("listen-low", "listen-high", around(now.listening_distance_m, low, deep - now.front_distance_m));
+  // 離喇叭最遠扣的是剛放的離前牆最遠，跟 checkRanges 同一條式子（主線審查第一步第 47 條：扣現在的離前牆，同一頁自己判越界）。
+  putSpan("listen-low", "listen-high", around(now.listening_distance_m, low, deep - front.high));
 }
 
 // 前牆那一軸多深、沿前牆多寬（照表單選的前牆）。

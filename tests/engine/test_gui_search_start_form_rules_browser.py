@@ -16,7 +16,7 @@ from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
 from tests.engine.test_gui_search_start_browser import _wait_held
-from tests.engine.test_gui_search_start_ia02_browser import _data, _default, _settings
+from tests.engine.test_gui_search_start_ia02_browser import _data, _default, _no_mode, _settings
 
 
 def _edit(data_dir: Path) -> tuple[Path, Record]:
@@ -137,4 +137,22 @@ def test_the_budget_at_the_page_bottom_waits_with_the_form_for_the_previous_sett
         expect(page.locator("#form-block")).to_be_visible()
         expect(page.locator("#budget")).to_be_enabled()
         expect(page.locator("#budget")).to_have_value(str(_default("placement_search.budget")))
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_the_default_ranges_around_a_far_seat_do_not_fail_the_same_page_check(browser: Browser, tmp_path: Path) -> None:
+    """第 47 條：認不出模式（沒有家具）、喇叭離前牆 1 m、主位離喇叭 4.3 m（房深 6 m）。什麼都沒改，自動放的範圍不准被同一頁判越界：
+    離喇叭最遠要扣掉離前牆最遠（1.5 m），放 4.5 m（修前扣的是現在的 1 m，放 4.8 m，接著自己講「座位超出後牆」、橘鈕不給按）。"""
+    data_dir = _no_mode(_data(tmp_path))
+    path, document = _edit(data_dir)
+    for point in cast(list[Record], cast(Record, document["receiver_set"])["points"]):
+        cast(list[float], point["position_m"])[0] += 2.1  # 主位 3.2 → 5.3、周圍點 3.3 → 5.4，都還在房裡
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#now-listen")).to_have_value("4.3")
+        expect(page.locator("#front-high")).to_have_value("1.5")
+        expect(page.locator("#listen-high")).to_have_value("4.5")
+        expect(page.locator("#range-message")).to_have_text("")
+        expect(page.locator("#start")).to_be_enabled()
         _clean(page, watched.page_errors + watched.console_errors)
