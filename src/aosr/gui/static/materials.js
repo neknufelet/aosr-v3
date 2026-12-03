@@ -590,15 +590,34 @@ function sentMatches(sent, listed) {
   return sent === listed;
 }
 
+// 上一次新增沒收到回覆（g2 A14）：伺服器可能已經寫進去了。再按儲存時先重讀清單核對，不直接再送「只准新增」——那一筆在別的分頁
+// 被刪掉時，修前會把它建回來。落地的正是送出的那一份就改成「改這一筆」；查無就講清楚、這一次不送，人再按一次儲存才建。
+// 用到 sentMatches（g2 A11 那一顆加的）。
+async function settleUnsureCreate(opened) {
+  const sent = opened.unsureCreate;
+  const listed = await loadListing();
+  if (current !== opened) return false;
+  if (!listed) {
+    say("上一次儲存沒收到回覆，現在又讀不到材料庫，還不能核對；稍後再按一次儲存。", "notice");
+    return false;
+  }
+  opened.unsureCreate = null;
+  const row = listing.materials.find((item) => !item.builtin && item.entry.id === sent.id);
+  if (!row) {
+    say("上一次儲存沒收到回覆，材料庫裡也沒有這一筆（可能沒存進去，也可能別的分頁刪掉了）；要建成一筆新的就再按一次儲存。", "notice");
+    return false;
+  }
+  if (sentMatches(sent, row.entry)) {
+    savedNewEntry(sent);
+    Object.assign(opened, {entry: row.entry, isNew: false, version: row.version});
+  }
+  return true;
+}
+
 async function save() {
   if (saving) return;
   let document;
   try { document = collect(); } catch (error) { say(error.message, "notice"); return; }
-  const headers = {"Content-Type": "application/json"};
-  if (current.isNew) headers["If-None-Match"] = "*";
-  // 打開時的版本帶回去：別的分頁先改過或刪掉了就被擋，不拿這裡的舊內容蓋回去、也不建回來（Astra 補審 #1257-5）。
-  else if (current.version) headers["If-Match"] = current.version;
-  const target = current.isNew ? document.id : current.entry.id;
   // 回覆回來時編輯器還開著按下那一刻的這一筆，才把結果寫回編輯器；中途打開了別筆（或關掉了）就只更新清單，
   // 那一句寫在清單那一行並講是哪一筆——不換掉、也不講在人正在改的另一筆草稿上（#1188 第 2 條）。
   const opened = current, pressed = editRevision;
@@ -608,11 +627,22 @@ async function save() {
   if (opened.isNew) byId("material-id").disabled = true;
   say("儲存中…", "");
   try {
+    if (opened.unsureCreate) {
+      if (!(await settleUnsureCreate(opened))) return;
+      document = collect();
+    }
+    const headers = {"Content-Type": "application/json"};
+    if (current.isNew) headers["If-None-Match"] = "*";
+    // 打開時的版本帶回去：別的分頁先改過或刪掉了就被擋，不拿這裡的舊內容蓋回去、也不建回來（Astra 補審 #1257-5）。
+    else if (current.version) headers["If-Match"] = current.version;
+    const target = current.isNew ? document.id : current.entry.id;
     let reply;
     try {
       reply = await api(`/api/materials/${encodeURIComponent(target)}`, {method: "PUT", headers, body: JSON.stringify(document)});
     } catch {
       // 斷線（#1197-e）：請求可能沒送到，也可能寫進去了只是回覆沒回來；照講還不能確認，草稿原樣留著。
+      // 新材料記下這一份，下一次存先核對（g2 A14）。
+      if (opened.isNew) opened.unsureCreate = document;
       if (current === opened) say("連線中斷，還不能確認有沒有存好。", "notice");
       else {
         byId("list-state").textContent += `；「${document.label}」連線中斷，還不能確認有沒有存好`;
