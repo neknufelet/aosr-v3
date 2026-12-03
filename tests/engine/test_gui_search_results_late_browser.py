@@ -3,7 +3,7 @@
 - 第 10 條：右欄改的（這裡是喇叭離前牆）還在存，就按「用第 1 組，下一步」——要等那一筆存好才讀方案、寫回候選，
   不准兩筆整份存檔同時在路上（晚到的那一筆會把候選座標蓋回去）。
 - 包一複查 L-b：等完右欄存檔、寫回候選那一段，右欄又改——這一下不收、講原因，不准讀舊版的那一筆存回去蓋掉候選；
-  進 03 之後這一頁被從快取還回來，右欄要照常收改動。
+  進 03 之後這一頁被從快取還回來，右欄要照常收改動；右欄與「現在」幾格要換成寫回之後的位置（Fable 複查第 2 點）。
 - Fable 複查第 1 點：寫回之後去 03 的導覽沒成（停在原頁）——等過退路時間，右欄要改得動、「寫回方案中…」要拿掉。
 - 第 20 條：甲正在搜，頁面換讀乙、乙的搜尋清單還沒回來時按頁底「停止」——不准停到甲那一場。
 - 包一審查 M1：甲正在搜，重讀甲失敗、頁面方案名字一直是空的——按頁底「停止」要停得到甲那一場，不准永遠擋掉。
@@ -186,6 +186,12 @@ def test_coming_back_to_the_page_from_the_cache_takes_edits_again(browser: Brows
         expect(page.locator("#now-message")).to_have_text("正在把選的那一組寫回方案，這一下沒收")
         page.evaluate("() => window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
         assert page.evaluate("() => window.searchApplying()") is False, "從快取還回這一頁，右欄還是一直拒收改動"
+        # Fable 複查第 2 點：還回來的這一頁要換成寫回之後的位置。前牆是 x 起點牆、候選兩支喇叭的 x 一樣，離前牆就是那個 x；
+        # 右欄那一份方案的喇叭要等於候選的。這兩條也等重讀落定，下面再改才不會撞上重讀那一段。
+        expect(page.locator("#now-front")).to_have_value(str(cast(dict[str, Record], placed["speakers"])["left"]["x"]))
+        page.wait_for_function("want => Object.entries(want).every(([key, point]) => ['x', 'y', 'z'].every("
+                               "(axis) => window.searchSchemeDocument()?.speakers?.[key]?.[axis] === point[axis]))",
+                               arg=placed["speakers"])
         with page.expect_request(lambda request: request.method == "PUT"):
             page.fill("#now-front", "1.4")
             page.locator("#now-front").press("Tab")

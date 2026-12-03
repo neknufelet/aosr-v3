@@ -289,7 +289,12 @@ async function use(event) {
 }
 window.searchApplying = () => applying;
 // 進了 03 又按上一頁、瀏覽器把這一頁從快取原樣還回來：寫回那一段早就結束，右欄照常收改動，不准一直拒收。
-window.addEventListener("pageshow", (event) => { if (event.persisted) applying = false; });
+// 還回來的這一頁畫的還是寫回前的位置（右欄、「現在」幾格）：放下旗子之後重讀方案，換成寫回之後的（Fable 複查第 2 點）。
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  applying = false;
+  window.reloadSearchScheme?.();
+});
 
 async function stop() {
   if (!job) return;
