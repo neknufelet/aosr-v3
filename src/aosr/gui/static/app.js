@@ -733,6 +733,8 @@ function collect() {
 // 不鎖頁：存的時候照樣能打字、能點；拿鎖的動作（holdInput）先等這一次存完。間隔是隨手定的，沒有量測依據。
 const AUTOSAVE_MS = 1000;
 let autosaving = null, autosavedAt = null, autosaveStuck = "", stuckAt = null;
+// 伺服器說「這一頁的是舊版、沒存」那一句的開頭（file_version.py 的 STALE_WORDS），改字要兩邊一起改。
+const STALE_MARK = "在別的分頁（或別的動作）改過並存檔了";
 // 沒存成之後不每一秒重試（訊息列、頂條會一直閃）：等表單、分區、鎖住與否有一樣換了才再試。
 function autosaveMark() {
   return [editRevision, zoneDesignGeneration, window.zoneEditMark?.() ?? 0, openedId,
@@ -1329,7 +1331,10 @@ async function copyScheme() {
   if (!openedId) return;
   const refused = `${busyWords}，沒有複製；等它做完再按一次「複製這一間」`;
   if (inputBusy) { refuseWhileBusy("open-note", refused); return; }
-  if (!await canLeaveForm()) return;
+  // 原來那一份在別的分頁改過、這一頁的存不回去（伺服器那一句以 STALE_MARK 開頭）：複製就是留住這一頁改動的那條路，
+  // 不問「不存走」——問了只能選它，選了好像要丟掉改的（審查 #1443 複查）。複製存的是表單上這一份，改的都帶過去。
+  await flushAutosave();
+  if (!autosaveStuck.includes(STALE_MARK) && !await canLeaveForm()) return;
   if (inputBusy) { refuseWhileBusy("open-note", refused); return; }
   const from = openedId, skip = new Set();
   const stored = await holdInput(async () => {
