@@ -86,8 +86,12 @@ function zoneSetting(wall, key) { return zoneDesign?.zones?.[wall]?.[key] ?? {mo
 // 這一區（或貼層背後）那一塊被別的路換掉了（01 的初始材質、牆的種類、實測表）：「之前從材料庫選上去取代牆面的是哪一筆」
 // 那一格不再講這一塊，拿掉（#1109 r1-1 審查：留著的話伺服器把換上的原牆也當成看不出原牆，分區頁也標成那一筆）。
 // 貼層背後原牆的散射紀錄（#1109 r2-N2）講的也是換掉之前那一面，一起拿掉，不把舊牆的散射放到新換上的牆。
+// 03「指定材料」選的那一筆（picked_entry）記的是這一區那一塊裸構造（貼了層的就是貼層背後那一塊，伺服器拿它比 material.wall），
+// 那一塊換掉了也一起拿掉（逐塊審主線第二步 agy 第二輪 B04／N-01，Fable 審 H1：修前留著，伺服器拿新原牆去比舊那一筆，
+// 說對不上、有深度上限的還把新原牆當選上去的那一塊算進總深，標紅擋開跑）。
 function forgetReplacedEntry(wall, key) {
-  delete zoneDesign?.zones?.[wall]?.[key]?.replaced_entry; delete zoneDesign?.zones?.[wall]?.[key]?.mounted_wall_scattering;
+  const setting = zoneDesign?.zones?.[wall]?.[key];
+  delete setting?.replaced_entry; delete setting?.mounted_wall_scattering; delete setting?.picked_entry;
 }
 // 「鋼板直接貼在棉上」的構造（#1208）：哪幾筆是、畫面上那幾句字，都是伺服器給的（/api/materials 的 reference_only：
 // {ids, sentence, why, search_why, listed_why, map_words, band_hz…}；材料庫裡一筆都沒有就沒有這一格，這裡是 null）。
@@ -339,8 +343,7 @@ async function refreshedOrLate(pending, late) {
 }
 // 送出跳頁、等到離開這一頁（呼叫的人拿著鎖）：搜尋頁回來之前舊的這一頁還在畫面上。離開了這個等待就不會回來，鎖跟著頁面一起消失；
 // 兩種情況會回來、把鎖放開：按「上一頁」時瀏覽器把這一頁原樣搬回來（pageshow），或等了一陣子還在這一頁（搜尋頁沒打開成；
-// 伺服器關著時瀏覽器會換成錯誤頁、走不到這裡）。等多久是隨手定的，沒有量測依據：本機搜尋頁一般幾十毫秒就回來。
-const LEAVE_WAIT_MS = 10000;
+// 伺服器關著時瀏覽器會換成錯誤頁、走不到這裡）。等多久是 window.LEAVE_WAIT_MS（app_shell.js，跟 02 寫回之後去 03 共用）。
 async function leaveForSearch(url, name) {
   const generation = zoneDesignGeneration;
   const stayed = await new Promise(resolve => {
@@ -349,7 +352,7 @@ async function leaveForSearch(url, name) {
     window.addEventListener("pageshow", () => { clearTimeout(timer); resolve(false); }, {once: true});
     // 等太久：先把還在路上的跳頁取消，才放開鎖讓人接著改；不取消的話慢到的搜尋頁仍會把頁面帶走，
     // 搜尋讀到的是先前存的那一份（Astra 補審 #1196-2）。
-    timer = setTimeout(() => { window.stop(); window.leavingAsked = false; resolve(true); }, LEAVE_WAIT_MS);
+    timer = setTimeout(() => { window.stop(); window.leavingAsked = false; resolve(true); }, window.LEAVE_WAIT_MS);
     window.leavingAsked = true;  // 存好了才走：app.js 的離頁那一問不跳（搬回來時 pageshow 放掉）
     window.location.href = url;
   });

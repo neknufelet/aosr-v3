@@ -1,6 +1,9 @@
 // 全站外框（#1342，深灰施工圖）：在 body.app 的頁面上產生頂列，每頁同一份清單，目前這一頁標出來。
 // 左邊 01–04 是做一間房的順序；右邊是不在順序裡的頁。只列伺服器真的有的頁。
 // 04 結果是方案輸入頁的第三步（算過的結果與比較，?step=04）；結果頁、比較頁、搜尋紀錄都從那裡進去，所以也算在這一格。
+// 送出跳頁之後等多久還在這一頁，就算下一頁沒打開成、把鎖放開：輸入頁「開始挑材料」（zone_modes.js）與 02「用第 N 組，下一步」
+// （search_results.js）共用。兩頁都先載入這一支，所以住這裡。等多久是隨手定的，沒有量測依據：本機下一頁一般幾十毫秒就回來。
+window.LEAVE_WAIT_MS = 10000;
 (() => {
   const STEPS = [
     ["/", "房間", "01"],
@@ -57,19 +60,48 @@
     // 回輸入頁、開頁就打開那一塊（app.js 看網址的 ?new）。
     if (!document.getElementById("choose-template")) {
       const fresh = Object.assign(document.createElement("a"), {className: "top-new", href: "/?new=1", textContent: "開新房間"});
+      // 存不成留下來時講一句為什麼沒走（包一審查 L1）：紅字跟各頁訊息列同一個樣子，排在「開新房間」右邊。
+      const why = Object.assign(document.createElement("span"), {className: "notice", hidden: true});
+      why.setAttribute("role", "status");
+      why.style.cssText = "align-self:center;margin-left:8px;font-size:13px";
       // 這一頁還有排隊沒存完的改動（02 的天雲，search_cloud.js 的 pendingSaves）：先等存好再走，存不成就留下。
       // 只接一般的左鍵；新分頁開、按著鍵點照瀏覽器自己的。
       fresh.addEventListener("click", async (event) => {
         const waiting = window.pendingSaves?.();
         if (!waiting || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
+        why.hidden = true;
         fresh.setAttribute("aria-busy", "true");
         const saved = await waiting;
         fresh.removeAttribute("aria-busy");
-        if (saved) location.assign(fresh.href);
+        if (saved) { location.assign(fresh.href); return; }
+        why.textContent = "右欄有改動沒存成，先處理再開新房間";
+        why.hidden = false;
       });
       top.insertBefore(fresh, more);
+      top.insertBefore(why, more);
     }
+    watchGpu(top, more);
+  }
+  // 顯卡沒接上就在頂列掛一句提醒（#1591，老闆 12-03：沒用顯卡要提醒）。網頁開機時在背景查，查完之前每幾秒再問一次；
+  // 句子由伺服器給，頁面不自己判斷。一直問不到（舊服務沒有這一條）就不寫字。
+  const GPU_POLL_MS = 3000, GPU_POLL_LIMIT = 60;
+  async function watchGpu(top, more, tries = 0) {
+    let status = null;
+    try {
+      const reply = await fetch("/api/gpu-status", {cache: "no-store"});
+      if (reply.ok) status = await reply.json();
+    } catch { status = null; }
+    // 還在查、或這一次沒問到（網路斷一下、伺服器忙）都再問，總次數有上限。
+    if ((status === null || status.state === "checking") && tries < GPU_POLL_LIMIT) {
+      setTimeout(() => watchGpu(top, more, tries + 1), GPU_POLL_MS);
+      return;
+    }
+    if (!status?.warning || top.querySelector(".gpu-warn")) return;
+    const warn = Object.assign(document.createElement("span"),
+      {className: "gpu-warn", textContent: status.warning, title: status.warning});
+    warn.setAttribute("role", "alert");
+    top.insertBefore(warn, more);
   }
   // 01、02、03 是同一份方案的三步：按下去的那一刻帶上現在這一份（網址的 ?scheme=，輸入頁上是開著的那一份），
   // 不然另一頁會開最近存的別份。先接住（capture），比各頁自己的處理先改好網址。
