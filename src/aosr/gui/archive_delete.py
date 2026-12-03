@@ -1,6 +1,7 @@
 """封存永久刪除：先核對成員、不跟連結、最後才刪列舉用的清單。"""
 from __future__ import annotations
 
+import os
 import stat
 from collections.abc import Callable
 from pathlib import Path
@@ -63,6 +64,16 @@ def _delete_entries(entries: list[Path], marker: Path, label: str, *, fresh_mark
         remaining = [str(path.relative_to(base)) for path in [*entries, marker] if _present(path)]
         raise OSError(f"刪除未完成：已刪 {len(deleted)} 項，還剩 {len(remaining)} 項；"
                       f"已刪：{removed}；未刪：{'、'.join(remaining) or marker.name}。{label}還列在封存區，可以再刪；請助理檢查") from exc
+
+
+def _sync(path: Path) -> None:
+    """檔與它的上一層目錄各 fsync（逼進磁碟）一次：刪除標記建了要真的落盤，斷電後才認得出刪到一半（包二審查 低）。"""
+    for target, flags in ((path, os.O_RDONLY | os.O_NOFOLLOW), (path.parent, os.O_RDONLY | os.O_DIRECTORY)):
+        handle = os.open(target, flags)
+        try:
+            os.fsync(handle)
+        finally:
+            os.close(handle)
 
 
 def _safe_parents(root: Path, folders: list[Path]) -> None:
@@ -130,6 +141,12 @@ class ArchiveDelete:
             fresh = not _present(deleting)
             deleting.parent.mkdir(exist_ok=True)
             deleting.touch(exist_ok=True)
+            try:
+                _sync(deleting)
+            except OSError:
+                if fresh:
+                    deleting.unlink(missing_ok=True)  # 一個成員都還沒刪：這一次建的標記不留，包照樣搬得回
+                raise
             _delete_entries(entries, marker, "這一包", fresh_mark=deleting if fresh else None)
             try:
                 folder.rmdir()

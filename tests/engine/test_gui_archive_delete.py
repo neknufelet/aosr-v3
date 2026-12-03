@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import re
 import sys
 from collections.abc import Callable
@@ -835,3 +836,34 @@ def test_a_retry_that_removes_nothing_keeps_an_earlier_half_delete_marker(
         row = next(row for row in client.get("/api/archive").json()["packages"] if row["package_id"] == folder.name)
         assert row["restore_available"] is False and "刪到一半" in row["status_text"]
         assert client.post(f"/api/archive/packages/{folder.name}/restore", json={}).status_code == 409
+
+
+def test_the_package_delete_marker_and_its_folder_are_synced_before_the_first_member_goes(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """包二審查 低：刪除標記建好後，標記檔與它所在的 deleting 資料夾都要 fsync（逼進磁碟），而且都在刪第一個成員之前
+    （修前只 touch：斷電時標記可能沒落盤，成員卻已刪了幾個，重開後認不出刪到一半）。用呼叫紀錄核：每一次 fsync 記下是哪一個。"""
+    with _client(tmp_path, (sys.executable,)) as client:
+        folder = _package(client, tmp_path, pair[0])
+        marker = tmp_path / "archive" / "deleting" / folder.name
+        events: list[str] = []
+        fsync, unlink = os.fsync, Path.unlink
+
+        def record_sync(handle: int) -> None:
+            opened = os.fstat(handle)
+            named = [name for name, path in (("marker", marker), ("folder", marker.parent))
+                     if path.exists() and os.path.samestat(opened, path.stat())]
+            events.append(f"fsync:{named[0] if named else 'other'}")
+            fsync(handle)
+
+        def record_unlink(path: Path, missing_ok: bool = False) -> None:
+            if path.is_relative_to(folder):
+                events.append("unlink:member")
+            unlink(path, missing_ok=missing_ok)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "fsync", record_sync)
+            patch.setattr(Path, "unlink", record_unlink)
+            response = client.post(f"/api/archive/packages/{folder.name}/delete", json={})
+        assert response.status_code == 200, response.text
+        first = events.index("unlink:member")
+        assert "fsync:marker" in events[:first] and "fsync:folder" in events[:first], events
