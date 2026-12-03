@@ -396,3 +396,39 @@ def test_centre_axis_rejects_entire_edit_if_a_surrounding_point_crosses_the_wall
         rejected = client.post("/api/input-edit", json=request.model_dump())
     assert rejected.status_code == 400
     assert set(rejected.json()) == {"error"} and "主位右方" in rejected.json()["error"]
+
+
+def test_a_mode_moves_the_listening_points_but_not_a_seat_of_its_own(tmp_path: Path) -> None:
+    """Astra 審 #1557 第 5 條：工作／聆聽模式只動主位與周圍點的耳高（02 搬座位同一條），另外加的獨立座位高度是人定的。"""
+    with _app(tmp_path) as client:
+        document = client.get("/api/example").json()["scheme"]
+        points = cast(dict[str, list[dict[str, object]]], document["receiver_set"])["points"]
+        primary = next(point for point in points if point["role"] == "primary")
+        x, y, _ = cast(list[float], primary["position_m"])
+        points.append({"receiver_id": "guest", "role": "other_seat", "position_m": [x + 1.0, y, 0.85]})
+        moved = edit(client, document, "shortcut", "listening")
+        heights = {point["receiver_id"]: cast(list[float], point["position_m"])[2]
+                   for point in cast(dict[str, list[dict[str, object]]], moved["receiver_set"])["points"]}
+        assert heights["guest"] == 0.85
+        assert heights[str(primary["receiver_id"])] == pytest.approx(1.05)
+
+
+def test_a_mode_carries_desk_speakers_to_the_new_table_top(tmp_path: Path) -> None:
+    """Astra 審 #1557 第 6 條：喇叭放桌面時換模式，喇叭高度跟著換成的桌子走（書桌換茶几就降下來），整份存得進去；
+    01、02 同一條（伺服器的快捷自己跟，不靠頁面另外再叫一次）。"""
+    with _app(tmp_path) as client:
+        document = client.get("/api/example").json()["scheme"]
+        document = edit(client, document, "shortcut", "working")
+        document = edit(client, document, "setup", True)
+        document = edit(client, document, "mount", "desk")
+        document = edit(client, document, "follow_mount_height", True)
+        desk_z = {point["z"] for point in cast(dict[str, dict[str, float]], document["speakers"]).values()}
+        moved = edit(client, document, "shortcut", "listening")
+        table = next(item for item in cast(list[dict[str, object]], moved["furniture"]) if item["kind"] == "coffee_table")
+        centre = cast(dict[str, dict[str, float]], moved["speaker_setup"])["cabinet"]["acoustic_center_above_bottom_m"]
+        top = cast(dict[str, float], table["placement"])["bottom_height_m"] + cast(float, table["height_m"])
+        wanted = top + centre
+        assert [point["z"] for point in cast(dict[str, dict[str, float]], moved["speakers"]).values()] == pytest.approx([wanted] * 2)
+        assert all(abs(z - wanted) > 0.01 for z in desk_z)
+        moved["scheme_id"] = "desk-speakers"
+        assert client.put("/api/schemes/desk-speakers", json=moved).status_code == 200

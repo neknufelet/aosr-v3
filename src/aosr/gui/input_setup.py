@@ -254,9 +254,16 @@ def _shortcut(document: dict[str, object], name: str) -> None:
         # 快捷只填能改的角色；同代號唯讀原件保持原樣，其他格子照樣填。
         if not any(item["furniture_id"] == role and editable_role(item) is None for item in _items(document)):
             _replace_role(document, role, default_furniture(kind, document) if kind else None)
+    # 只動主位與周圍點（02 搬座位同一條規矩）：另外加的獨立座位高度是人自己定的（Astra 審 #1557 第 5 條）。
     for point in receivers:
+        if point["role"] not in ("primary", "surrounding"):
+            continue
         position = cast(list[float], point["position_m"])
         point["position_m"] = [position[0], position[1], position[2] + delta]
+    # 喇叭放桌面或落地：高度跟著新的桌子走，不然換了模式整份存不進去（01、02 同一條，Astra 審 #1557 第 6 條）。
+    setup = cast(dict[str, object] | None, document.get("speaker_setup"))
+    if setup:
+        _follow_mount_height(document, setup)
 
 
 def _centre_axis(document: dict[str, object]) -> None:
@@ -528,7 +535,8 @@ def mode_text(posture: str | None) -> str:
         return "沒選模式：搜房型在整間房找喇叭和座位"
     table = cast(dict[str, dict[str, float]], mode_ranges(posture))
     spans = "、".join(f"{word} {table[key]['low']:g}–{table[key]['high']:g} 公尺" for key, word in MODE_WORDS.items())
-    return f"搜房型照這個找：{spans}"
+    # 房型範圍比模式小時，送去搜的上限裁到房間（room_search.py）；這一行寫明，不讓人以為照原數字搜（Astra 審 #1557 第 9 條）。
+    return f"搜房型照這個找：{spans}（超出房間的部分裁掉）"
 
 
 def current_posture(document: dict[str, object]) -> str | None:

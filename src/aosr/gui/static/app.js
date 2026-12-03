@@ -1745,7 +1745,8 @@ async function bootInputPage() {
   $("representative").onchange = () => action(() => editInput("representative", $("representative").checked));
   for (const name of Object.keys(inputDefaults.shortcuts)) {
     $(`shortcut-${name}`).textContent = `${inputDefaults.shortcuts[name].label}模式`;
-    $(`shortcut-${name}`).onclick = () => action(() => editInput("shortcut", name));
+    // 已經亮著就不動：再按一次快捷會把自己改過的書桌、沙發換回預設（02 同一條，Astra 審 #1557 第 2 條）。
+    $(`shortcut-${name}`).onclick = () => action(() => (inputPreview?.room_facts?.posture === name ? null : editInput("shortcut", name)));
   }
   setInterval(() => runAutosave(), AUTOSAVE_MS);
   bindBars();

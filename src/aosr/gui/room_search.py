@@ -88,6 +88,11 @@ def _spans(scheme: Scheme, largest_depth: float, largest_width: float) -> dict[s
             raise RoomSearchRefused(f"{SHORTCUTS[posture]['label']}模式{MODE_WORDS[key]}至少 {wanted['low']:g} 公尺，"
                                     f"這個房型範圍最{side}只有 {high:g} 公尺：換一個模式，或把房間放大")
         spans[key] = {"low": wanted["low"], "high": min(wanted["high"], high)}
+    # 喇叭離前牆與座位離喇叭疊在同一個方向：兩個下限加起來比房間最長那一邊還長，主位一定落在房外（Astra 審 #1557 第 8 條）。
+    least = table["front_distance_m"]["low"] + table["listening_distance_m"]["low"]
+    if least > largest_depth:
+        raise RoomSearchRefused(f"{SHORTCUTS[posture]['label']}模式喇叭離前牆加座位離喇叭至少 {least:g} 公尺，"
+                                f"這個房型範圍最長只有 {largest_depth:g} 公尺：換一個模式，或把房間放大")
     return spans
 
 
@@ -158,7 +163,9 @@ def _progress(store: SearchStore) -> dict[str, object]:
     best = None
     if status.best_trial is not None:
         best = placed(json.loads(store.candidate_path(status.best_trial).read_bytes())["scheme"])
-    return {"asked": status.asked, "budget": store.settings.budget, "best": best}
+    # 這一場照哪個耳高搜（模式的耳高）：01 換了模式後「用第 N 間」要先比對，不把另一個模式的座位存回方案（Astra 審 #1557 第 1 條）。
+    return {"asked": status.asked, "budget": store.settings.budget, "best": best,
+            "ear_height_m": store.settings.layout.ear_height_m}
 
 
 def placed(document: dict[str, object]) -> dict[str, object]:
