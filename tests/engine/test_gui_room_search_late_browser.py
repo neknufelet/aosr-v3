@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
-from playwright.sync_api import Browser, Route
+from playwright.sync_api import Browser, Route, expect
 
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
@@ -66,13 +66,9 @@ def test_an_earlier_runs_curve_landing_late_does_not_replace_the_later_runs(brow
         replies["/api/search-jobs"] = {"jobs": [_job("j2", created=2), _job("j1")]}
         page.locator("#to-step-02").click()  # 採用前重核清單：看到第二場，換過去、不採用
         page.wait_for_function("document.querySelectorAll('#room-search-chart svg polyline').length === 2")
-        landed: list[str] = []
-        page.on("requestfinished", lambda request: landed.append(request.url) if request.url.endswith("/j1/rooms/3") else None)
-        first.fulfill(json={"curves": _curves(1)})
-        for _ in range(200):
-            if landed:
-                break
-            page.wait_for_timeout(25)
+        with page.expect_event("requestfinished", lambda request: request.url.endswith("/j1/rooms/3")):
+            first.fulfill(json={"curves": _curves(1)})
+        # 晚到的舊頻響「不准畫上去」：照對的做法頁面什麼都不變，沒有條件可等；留一小段讓頁面處理完那一份再讀定。
         page.wait_for_timeout(300)
         lines = page.evaluate("() => document.querySelectorAll('#room-search-chart svg polyline').length")
         assert lines == 2, f"第一場那一間的頻響晚到，蓋掉了第二場的（剩 {lines} 條）"
@@ -103,13 +99,9 @@ def test_rooms_of_an_older_follow_landing_late_do_not_bring_the_earlier_run_back
         replies["/api/search-jobs"] = {"jobs": [_job("j2", created=2), _job("j1")]}
         page.locator("#room-search-stop").click()
         page.wait_for_function("document.getElementById('room-search-list').textContent.includes('7.5 × 6')")
-        landed: list[str] = []
-        page.on("requestfinished", lambda request: landed.append(request.url) if request.url.endswith("/j1/rooms") else None)
-        older.fulfill(json=_rooms(_row(3, 7.0, curves=2)))
-        for _ in range(200):
-            if landed:
-                break
-            page.wait_for_timeout(25)
+        with page.expect_event("requestfinished", lambda request: request.url.endswith("/j1/rooms")):
+            older.fulfill(json=_rooms(_row(3, 7.0, curves=2)))
+        # 晚到的舊房型「不准換回去」：照對的做法頁面什麼都不變，沒有條件可等；留一小段讓頁面處理完那一份再讀定。
         page.wait_for_timeout(300)
         shown = listed.text_content() or ""
         assert "7.5 × 6" in shown, f"第一次那份房型晚到，頁底換回了第一場：{shown}"
@@ -142,10 +134,9 @@ def test_a_newer_run_whose_rooms_cannot_be_read_hides_the_old_rooms_and_keeps_fo
         failing.append("on")
         link.click()  # 採用前重核清單：看到第二場，換過去、不採用
         page.wait_for_function("document.getElementById('room-search-note').textContent.includes('考卷：這一次讀不到')")
-        page.wait_for_timeout(200)
-        text = link.text_content()
-        assert text == "下一步", f"第二場的房型讀不到，第一場的房型卻還能採用：{text}"
-        assert page.locator("#room-search-result").is_hidden()
+        # 修前第一場的房型一直留著、按鈕一直是「用第 1 間」，不會短暫變成「下一步」：等得到才算丟掉了。
+        expect(link).to_have_text("下一步")
+        expect(page.locator("#room-search-result")).to_be_hidden()
         failing.clear()
         page.clock.run_for(5_000)
         page.wait_for_function("document.getElementById('room-search-list').textContent.includes('7.5 × 6')")

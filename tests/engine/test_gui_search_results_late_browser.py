@@ -71,6 +71,7 @@ def _until(page: Page, found: list[Route]) -> Route:
     for _ in range(400):
         if found:
             return found[-1]
+        # 扣住的請求是 Python 這邊的路由回呼記下的，頁面上沒有條件可等；同步介面要靠這一小段讓回呼進來（有上限，等不到就紅）。
         page.wait_for_timeout(25)
     raise AssertionError("等不到那一個請求")
 
@@ -95,6 +96,7 @@ def test_using_a_placement_waits_for_the_right_column_edit_still_saving(browser:
             page.fill("#now-front", "1.4")
             page.locator("#now-front").press("Tab")
         go.click()
+        # 照對的做法這段時間什麼都不送，沒有條件可等；留一小段讓修前那條路（不等就讀方案、送出候選）有時間走到送出。
         page.wait_for_timeout(400)
         assert len(puts) == 1, f"擺法那一筆還沒存好，採用就送出了第二筆整份存檔：{puts}"
         held.pop().continue_()
@@ -172,9 +174,9 @@ def test_stop_at_the_bottom_does_not_stop_the_previous_schemes_search(browser: B
         page.wait_for_function("name => window.searchSchemeName() === name", arg=OTHER)
         _until(page, held["/api/search-jobs"])
         page.click("#pr-stop")
-        page.wait_for_timeout(400)
-        assert stops == [], f"頁面已是乙，停止卻打到甲那一場：{stops}"
+        # stop() 在按下那一刻就決定送不送：先等拒收那一句出現，再看有沒有送出停止。
         expect(page.locator("#pr-note")).to_have_text("搜尋結果還在換成這一份方案的，等一下再按")
+        assert stops == [], f"頁面已是乙，停止卻打到甲那一場：{stops}"
         assert watched.page_errors == []
 
 
@@ -207,11 +209,8 @@ def test_stop_still_works_when_rereading_the_same_scheme_failed(browser: Browser
         page.evaluate("() => { window.reloadSearchScheme(); }")
         expect(page.locator("#scheme-message")).to_have_text("考卷：這一次讀不到")
         assert page.evaluate("() => window.searchSchemeName()") is None
-        page.click("#pr-stop")
-        for _ in range(200):
-            if stops:
-                break
-            page.wait_for_timeout(25)
+        with page.expect_response(lambda response: response.url.endswith("/api/search-jobs/jA/stop")):  # 路由記下之後才回
+            page.click("#pr-stop")
         assert [stop.removeprefix(url) for stop in stops] == ["/api/search-jobs/jA/stop"], "頁面還是甲，停止卻送不出去"
         expect(page.locator("#pr-note")).not_to_have_text("搜尋結果還在換成這一份方案的，等一下再按")
         assert watched.page_errors == []
@@ -308,13 +307,9 @@ def test_an_earlier_runs_chart_landing_late_does_not_replace_the_later_runs(brow
         replies["/api/search-jobs"] = {"jobs": [_job("j2", created=2), _job("j1")]}
         page.evaluate("() => window.followPlacementSearch()")
         expect(page.locator("#pr-refl")).to_have_text("第二場那一組的圖")
-        landed: list[str] = []
-        page.on("requestfinished", lambda request: landed.append(request.url) if request.url.endswith("/j1/placements/0") else None)
-        first.fulfill(json={"curves": [], "reflections": {"error": "第一場那一組的圖"}, "placed": placed})
-        for _ in range(200):
-            if landed:
-                break
-            page.wait_for_timeout(25)
+        with page.expect_event("requestfinished", lambda request: request.url.endswith("/j1/placements/0")):
+            first.fulfill(json={"curves": [], "reflections": {"error": "第一場那一組的圖"}, "placed": placed})
+        # 晚到的舊圖「不准畫上去」：照對的做法頁面什麼都不變，沒有條件可等；留一小段讓頁面處理完那一份再讀定。
         page.wait_for_timeout(300)
         expect(page.locator("#pr-refl")).to_have_text("第二場那一組的圖")
         assert watched.page_errors == []
@@ -347,10 +342,12 @@ def test_an_older_follow_landing_late_does_not_bring_the_earlier_run_back(browse
         page.on("requestfinished", lambda request: landed.append(request.url) if request.url.endswith("/api/search-jobs") else None)
         for route in older:
             route.fulfill(json={"jobs": [_job("j1")]})
+        # 扣住的可能不只一個（整頁輪詢也打同一條），一個 expect_event 只等得到一個：照數量等，Python 這邊的計數沒有頁面條件可等。
         for _ in range(200):
             if len(landed) >= len(older):
                 break
             page.wait_for_timeout(25)
+        # 晚到的舊清單「不准換回去」：照對的做法頁面什麼都不變，沒有條件可等；留一小段讓頁面處理完那幾份再一次讀定。
         page.wait_for_timeout(400)
         # 一次讀定、不重試：整頁輪詢 5 秒後會看到第二場比較新、叫頁底換回去，重試的斷言會等到那時才綠，量不到舊的蓋上去那一段。
         shown = page.evaluate("() => [window.placementJobId(), document.getElementById('pr-list').textContent]")
