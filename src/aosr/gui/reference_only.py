@@ -26,7 +26,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from math import sqrt
 from typing import Final, Literal
 
 from aosr.config.paths import config_path
@@ -36,6 +35,7 @@ from aosr.gui.room_words import FOUR_WALLS
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.materials.construction_models import Assembly, Layer, MeasuredImpedance, MountedOnWall, PorousLayer
 from aosr.materials.library import ConstructionEntry, LibraryEntry, MeasuredTable, fixed_surface
+from aosr.reporting.display import LABELS
 from aosr.reporting.scheme import Scheme
 
 SCORED_RANGE_KEY: Final = "stage_one_low_frequency.scored_range_hz"
@@ -198,7 +198,7 @@ _COSTED: Final = ("measured", "costed")
 
 def _lower_hz(section: QualityPurpose, key: str, read: _Read) -> float:
     """那一格的下界（Hz）；登記簿沒有這一格（KeyError）、不是量法設定、或讀不出一段頻率就報錯，不當成沒有。"""
-    from aosr.scoring import timbre
+    from aosr.scoring import reverberation, timbre
 
     entry = section.entry(key)
     value = entry.value if isinstance(entry, SettingEntry) else None
@@ -206,15 +206,14 @@ def _lower_hz(section: QualityPurpose, key: str, read: _Read) -> float:
         raise TypeError(f"{key} 讀不出一段頻率範圍")
     lower = float(value[0])
     if read == "centers":
-        # three_lane_report._select_band（報表選取帶內衰減頻點）用中心除以根號二當八度帶下緣。
-        return lower / sqrt(2.0)
+        # 八度帶下緣照評分那一支算（src/aosr/scoring/reverberation.py::octave_band_range），不在這裡再寫一次帶寬（#1523-r2）；
+        # 報表選取帶內衰減頻點也是同一種八度帶（src/aosr/physics/three_lane_report.py::_select_band）。
+        return reverberation.octave_band_range(lower)[0]
     width_key = _SMOOTHING_WIDTHS.get(key)
     if width_key is None:
         return lower
-    # timbre._dependency_ranges（音色實際依賴頻段）以同一個平滑半窗換算下界，含捨入護欄。
-    width = timbre._scalar_value(timbre._setting_entry(section, width_key, "oct"))
-    factor = float(2.0 ** timbre._smoothing_half_width_octave(width))
-    return lower / factor
+    # 音色實際依賴頻段的下緣照評分那一支算（平滑半窗含捨入護欄），只走公開名（#1523-r1）。
+    return timbre.smoothed_lower_edge_hz(section, lower, width_key)
 
 
 def marked_categories(states: Mapping[str, str], registry: QualityTargets, purpose: str, band: float) -> list[str]:
@@ -295,18 +294,39 @@ def stage_three_block(walls: Sequence[str], registry: QualityTargets, purpose: s
     return {"sentence": sentence, "why_label": "為什麼", "why": f"{reason}{_WHY}。"}
 
 
+class PurposeNotRegistered(ValueError):
+    """方案用途不在品質登記簿第一階段那幾段裡（方案模型只要求非空，#1223-a）：查不到低頻頻響那一類算到哪裡，第三階段
+    那一句判斷不了。訊息是預覽拒收那一句；``block`` 是每一跑「注意」改講的那一格（鍵同 :func:`stage_three_block`）。"""
+
+    def __init__(self, walls: Sequence[str], registered: Sequence[str]) -> None:
+        # 畫面上的字不講內部用語、不叫人手改檔（#1468 結果頁線審查第 1 條）：只白話列出登記過的用途。用途的名字照比較頁
+        # 那樣印（src/aosr/gui/compare_view.py 的 ``LABELS.get(purpose, purpose)``：有給人看的名字印名字，沒有印用途本身）。
+        names = "、".join(f"「{LABELS.get(name, name)}」" for name in registered)
+        reason = (f"{'、'.join(walls)}有 VPR（鋼板共振吸音）{_KIND}，但這份方案的「方案用途」沒有登記，"
+                  f"查不到「低頻頻響」那一類算到哪裡，判斷不了這一跑的分數能不能信。登記過的用途只有：{names}。")
+        super().__init__(reason)
+        self.block: dict[str, object] = {"sentence": f"{'、'.join(walls)}有 VPR：判斷不了這一跑的分數能不能信",
+                                         "why_label": "為什麼", "why": reason}
+
+
 def scheme_stage_three_block(scheme: Scheme) -> dict[str, object] | None:
-    """一份方案的第三階段那一格（預覽、每一跑共用）；沒命中回 None，而且不讀品質登記簿。"""
+    """一份方案的第三階段那一格（預覽、每一跑共用）；沒命中回 None，而且不讀品質登記簿。用途沒登記丟
+    :class:`PurposeNotRegistered`（看得懂的拒收），不讓查登記簿的 KeyError（查無鍵）一路變成 500。"""
     walls = scheme_walls(scheme)
     if not walls:
         return None
-    return stage_three_block(walls, load_quality_targets(config_path("quality_targets.toml")), scheme.purpose)
+    registry = load_quality_targets(config_path("quality_targets.toml"))
+    registered = [section.name for section in registry.stage_one_sections]
+    if scheme.purpose not in registered:
+        raise PurposeNotRegistered(walls, registered)
+    return stage_three_block(walls, registry, scheme.purpose)
 
 
 def improvement_block(walls: Sequence[str], costed: Mapping[str, bool], in_total: Mapping[str, str], registry: QualityTargets,
                       purpose: str, labels: Mapping[str, str]) -> dict[str, object] | None:
     """「改善多少」表旁邊那一格：句子、「為什麼」、標籤都是結果頁那一份（:func:`result_block`），不另寫字。
-    ``costed``：類別 → 這一列有沒有算出代價（照表上的順序）；``in_total``：算進總分的類別 → 總分那一列印的名字
+    ``costed``：類別 → 這一列有沒有受影響的數字（照表上的順序；同一邊既有這類構造又有數字才算，#1223-b，由呼叫端
+    :func:`aosr.gui.zone_result.improvement` 算好）；``in_total``：算進總分的類別 → 總分那一列印的名字
     （沒有總分列就是空的）；``labels``：類別 → 那一列印的名字。``rows`` 是要標的列（列上印的名字）：被標的類別，
     其中有任何一類算進總分，總分那一列也標。一面都沒有就回 None，而且不讀界線。"""
     block = result_block(walls, {category: "costed" if has else "unavailable" for category, has in costed.items()},

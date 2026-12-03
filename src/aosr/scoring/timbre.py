@@ -324,6 +324,22 @@ def _smoothing_half_width_octave(width_octave: float) -> float:
     return 0.5 * width_octave + _WINDOW_ROUNDING_OCT
 
 
+def _smoothing_factor(width_octave: float) -> float:
+    """平滑視窗把計分範圍往外擴的倍數：2 的半窗（含捨入護欄）次方。下界除以它、上界乘以它；依賴範圍
+    （:func:`_dependency_ranges`）與結果頁的下緣（:func:`smoothed_lower_edge_hz`）共用這一條，不各寫一次（#1468 結果頁線審查第 3 條）。"""
+    return float(2.0 ** _smoothing_half_width_octave(width_octave))
+
+
+def smoothed_lower_edge_hz(purpose: QualityPurpose, lower_hz: float, width_name: str) -> float:
+    """計分範圍下界 ``lower_hz`` 經平滑視窗往低頻外擴後，音色實際讀到的下緣（Hz）。
+
+    平滑寬度讀登記簿 ``timbre_balance.<width_name>``（單位八度）；外擴倍數跟 :func:`_dependency_ranges` 共用 :func:`_smoothing_factor`
+    （半窗含捨入護欄）。給結果頁標記「含界線以下」用（src/aosr/gui/reference_only.py），不在畫面那一支再抄一次（#1523-r1）。
+    """
+    width = _scalar_value(_setting_entry(purpose, width_name, "oct"))
+    return lower_hz / float(_smoothing_factor(width))
+
+
 def _dependency_ranges(settings: TimbreSettings) -> _DependencyRanges:
     """從本次登記設定現算傾斜與起伏各自真正讀到的頻率範圍。
 
@@ -331,7 +347,7 @@ def _dependency_ranges(settings: TimbreSettings) -> _DependencyRanges:
     """
 
     def expanded(bounds: FrequencyRange, width_octave: float) -> FrequencyRange:
-        factor = 2.0 ** _smoothing_half_width_octave(width_octave)
+        factor = _smoothing_factor(width_octave)
         return bounds[0] / factor, bounds[1] * factor
 
     return (
