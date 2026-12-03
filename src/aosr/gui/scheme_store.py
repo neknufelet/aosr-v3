@@ -8,8 +8,10 @@
 修前網頁先存方案、回來才存做法，中間被別頁刪掉（封存），包裡就是新方案配舊做法。沒帶這一格照舊只存方案。"""
 from __future__ import annotations
 
+import errno
 import functools
 import json
+import logging
 import os
 import tempfile
 from collections.abc import Callable
@@ -25,6 +27,9 @@ from aosr.gui.zone_design import DesignSettings, design_files, design_refusal, d
 from aosr.reporting.scheme import Scheme
 
 DESIGN_FIELD = "zone_design"
+_LOG = logging.getLogger(__name__)
+# 換檔失敗時給人看的原因（審查 A-4 L1）：原始錯誤是英文、帶伺服器上的路徑，只進日誌；沒列的一律「寫檔失敗」。
+_PLAIN_REASONS = {errno.ENOSPC: "磁碟滿了", errno.EACCES: "沒有寫入權限", errno.EPERM: "沒有寫入權限"}
 
 
 class DesignPart(BaseModel):
@@ -201,10 +206,13 @@ def _put_back(data_dir: Path, done: list[Path], before: dict[Path, bytes | None]
                 _replace_bytes(target, old)
         except OSError:
             stuck.append(target.relative_to(data_dir).as_posix())
+    # 原始錯誤（錯誤代碼、伺服器上的路徑）只進伺服器日誌給助理查；回給網頁的那一句換成白話原因。
+    _LOG.warning("方案與每一區的做法換檔失敗：%s；已換上 %d 份，放不回原本的：%s", cause, len(done), "、".join(stuck) or "沒有")
+    reason = _PLAIN_REASONS.get(cause.errno, "寫檔失敗") if cause.errno is not None else "寫檔失敗"
     if stuck:
-        return OSError(f"方案與每一區的做法存到一半失敗（{cause}），{'、'.join(stuck)} 放不回原本的："
+        return OSError(f"方案與每一區的做法存到一半失敗（{reason}），{'、'.join(stuck)} 放不回原本的："
                        "這幾檔可能是新方案配舊做法，請助理檢查")
-    return OSError(f"方案與每一區的做法沒存成（{cause}），兩份都還是原本的")
+    return OSError(f"方案與每一區的做法沒存成（{reason}），兩份都還是原本的")
 
 
 def _replace_bytes(target: Path, raw: bytes) -> None:
