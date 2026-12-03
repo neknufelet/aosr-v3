@@ -308,6 +308,9 @@ function down(event) {
     row?.querySelector("button")?.click();
     return;
   }
+  // 「現在」那幾格停用（搜尋前牆不是喇叭現在靠的那一面，search_start.js 的 drawNowAway）：現在的喇叭與主位不收拖，
+  // 不然拖了寫進停用的格子、存不進去又擋開跑（主線審查第一步包二審查 M2）。
+  if (handle.dataset.drag.startsWith("now-") && byId("now-front")?.disabled) return;
   const at = where(event);
   if (!at) return;
   drag = {kind: handle.dataset.drag, pointer: event.pointerId, from: at};

@@ -633,7 +633,7 @@ const NOW_FIELDS = ["now-front", "now-spacing", "now-listen", "ear-height"];
 // 天雲角照右欄的顯示比（search_cloud.js 的 drawAngle：伺服器換算好的 cloud_tilt_deg、沒有就當 0、取到千分位）；清空會照方案填回，不算改了。
 const tiltShown = (value) => Number(Number(value).toFixed(3));
 function unsavedNow() {
-  const typed = [...NOW_FIELDS, "around-distance"].some((id) => {
+  const typed = [...NOW_FIELDS, "around-distance"].filter((id) => !byId(id).disabled).some((id) => {
     const text = byId(id).value.trim();
     return (text === "" ? null : Number(text)) !== (nowShown[id] ?? null);
   });
@@ -643,14 +643,19 @@ function unsavedNow() {
 }
 const UNSAVED_NOW = "喇叭與座位「現在」那幾格、周圍點或天雲角度改了還沒存（紅框或右欄講的那一格先改好），先不檢查";
 window.searchRefillNow = () => { if (facts) { fillNow(true); checkRanges(); window.drawSearchPlan?.(); } };
+// 搜尋前牆不是喇叭現在靠的那一面：「現在」那三格是投影到這面牆量的，改不好也不必改——停用、不擋存也不送，耳高照存
+// （主線審查第一步包二審查 M2：修前那幾格紅框擋住 moveNow，耳高默默沒存，開跑又被「先改好」擋下）。
+const nowAway = () => Boolean(facts) && frontWall() !== facts.front_wall_guess;
+const NOW_AWAY = "現在位置是照另一面牆量的，不影響開跑";
 function moveNow() {
   checkRanges();
-  if (!nowFor() || NOW_FIELDS.some((id) => byId(id).getAttribute("aria-invalid") === "true")) return;
+  const fields = nowAway() ? ["ear-height"] : NOW_FIELDS;
+  if (!nowFor() || fields.some((id) => byId(id).getAttribute("aria-invalid") === "true")) return;
   const value = (id) => Number(byId(id).value);
-  if (NOW_FIELDS.some((id) => byId(id).value.trim() === "" || !Number.isFinite(value(id)))) return;
+  if (fields.some((id) => byId(id).value.trim() === "" || !Number.isFinite(value(id)))) return;
   // 只送人改過的那幾格：沒動的不重算、不取位（不對稱的兩支喇叭只改耳高不會被拉成對稱）。
   const changes = {};
-  for (const [id, , key] of [...NOW, ["ear-height", null, "ear"]]) if (value(id) !== nowShown[id]) changes[key] = value(id);
+  for (const [id, , key] of [...NOW, ["ear-height", null, "ear"]]) if (fields.includes(id) && value(id) !== nowShown[id]) changes[key] = value(id);
   if (Object.keys(changes).length) window.moveSearchLayout?.({wall: frontWall(), changes});
 }
 
@@ -785,9 +790,24 @@ function checkRanges() {
     if (bad.has(id)) byId(id).setAttribute("aria-invalid", "true");
     else byId(id).removeAttribute("aria-invalid");
   }
+  drawNowAway();
   rangeProblem = words.join("、");
   byId("range-message").textContent = rangeProblem;
   drawBusy();
+}
+
+// 「現在」那三格停用時，喇叭那兩格底下一句白話（M2）；節點第一次要講時才建，換回喇叭靠的那面牆就清空（空的不佔位）。
+function drawNowAway() {
+  const away = nowAway();
+  for (const [id] of NOW) byId(id).disabled = away;
+  let note = byId("now-away");
+  if (!note && away) {
+    note = document.createElement("p");
+    note.id = "now-away";
+    note.className = "ss-small";
+    byId("now-front").closest(".ss-now").after(note);
+  }
+  if (note) note.textContent = away ? NOW_AWAY : "";
 }
 
 function defaultAdvanced(defaults) {

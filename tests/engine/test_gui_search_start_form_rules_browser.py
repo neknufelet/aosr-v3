@@ -156,3 +156,34 @@ def test_the_default_ranges_around_a_far_seat_do_not_fail_the_same_page_check(br
         expect(page.locator("#range-message")).to_have_text("")
         expect(page.locator("#start")).to_be_enabled()
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_on_a_front_wall_the_speakers_do_not_stand_on_the_ear_height_still_saves_and_start_goes_through(
+        browser: Browser, tmp_path: Path) -> None:
+    """包二審查 M2：兩支喇叭靠 x0，搜尋前牆改選 y0，耳高 1.2 改 1.1 按 Tab——耳高要存進方案、「現在」那三格停用並在底下講
+    「現在位置是照另一面牆量的，不影響開跑」，按橘鈕照樣送檢查（修前那三格紅框擋住存檔：耳高默默沒存、沒訊息，
+    開跑又被「紅框或右欄講的那一格先改好」擋下，但那幾格在這面牆上根本改不好）。"""
+    data_dir = _no_mode(_data(tmp_path))
+    path, _ = _edit(data_dir)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#start")).to_be_enabled()
+        expect(page.locator("#ear-height")).to_have_value("1.2")
+        page.locator("#more").evaluate("details => { details.open = true; }")
+        page.select_option("#front-wall", "y0")
+        expect(page.locator("#now-spacing")).to_have_value("0")
+        for name in ("#now-front", "#now-spacing", "#now-listen"):
+            expect(page.locator(name)).to_be_disabled()
+        expect(page.locator("#ear-height")).to_be_enabled()
+        expect(page.locator("#now-away")).to_have_text("現在位置是照另一面牆量的，不影響開跑")
+        expect(page.locator("#now-away")).to_be_visible()
+        page.fill("#ear-height", "1.1")
+        page.locator("#ear-height").press("Tab")
+        page.wait_for_function("window.searchFacts()?.primary_m?.[2] < 1.15")
+        stored = cast(list[Record], cast(Record, json.loads(path.read_text(encoding="utf-8"))["receiver_set"])["points"])
+        assert [cast(list[float], point["position_m"])[2] for point in stored] == [1.1, 1.1]
+        expect(page.locator("#ear-height")).not_to_have_attribute("aria-invalid", "true")
+        with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/preview")):
+            page.click("#start")
+        expect(page.locator("#start-message")).not_to_contain_text("先改好")
+        _clean(page, watched.page_errors + watched.console_errors)
