@@ -130,6 +130,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--mount", choices=MOUNTS, default=MOUNT_RIGID, help="開跑的裝法（跟開跑的 --mount 同一個預設）")
     parser.add_argument("--fixed-surface", action="append", default=[], metavar="面=材料id",
                         help="開跑的固定面（跟開跑的 --fixed-surface 同一個寫法，可重複）")
+    parser.add_argument("--tie", action="append", default=[], metavar="片=片",
+                        help="開跑的綁定兩片（跟開跑的 --tie 同一個寫法，可重複）：固定材料准用三片以上時兩片一起換再核一組")
     parser.add_argument("--max-depth", action="append", default=[], metavar="面=公尺",
                         help="開跑的深度上限（跟開跑的 --max-depth 同一個寫法，可重複）")
     parser.add_argument("--replace", type=Path, default=None,
@@ -245,6 +247,7 @@ class _Start:
     allowed: dict[str, tuple[str, ...]]
     table: tuple[PresetMaterial, ...]
     code_identity: str
+    ties: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
@@ -288,6 +291,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     )
     from aosr.gradient.run import presets_table
     from aosr.gradient.surrogate_coverage import fixed_targets
+    from aosr.gradient.ties import parse_ties
     from aosr.materials.search_library import fixed_candidates, user_fixed_entries, with_user_materials
     from aosr.reporting.scheme import load_scheme
 
@@ -322,7 +326,8 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
         start = _Start(presets=args.presets, mount=args.mount, fixed_surfaces=parse_fixed_surfaces(args.fixed_surface),
                        max_depths=parse_max_depths(args.max_depth), allowed=parse_allowed_targets(args.allowed),
                        table=(*materials.presets, *candidates),
-                       code_identity=code_identity if code_identity is not None else check_code_identity())
+                       code_identity=code_identity if code_identity is not None else check_code_identity(),
+                       ties=parse_ties(args.tie))
     progress = _Progress(work / PROGRESS_FILE, SurrogateProgress(
         phase="preparing", started_at=started, phase_started_at=started, updated_at=started, workers=workers,
         dense_threads=args.dense_threads, patches=len(scheme_patch_keys(scheme)),
@@ -409,7 +414,7 @@ def _configurations(job: _Run, axis: Sequence[float], capabilities: CapabilityTa
     frozen = expanded_fixed_surfaces(start.fixed_surfaces, names) if start.fixed_surfaces else {}
     configurations = candidate_configurations(designs, expanded, start.table, axis,
                                               density_kg_m3=scheme.scene.density_kg_m3,
-                                              sound_speed_m_s=scheme.scene.sound_speed_m_s)
+                                              sound_speed_m_s=scheme.scene.sound_speed_m_s, ties=start.ties)
     return configurations, tuple(name for name in names if name not in frozen), expanded
 
 
@@ -483,8 +488,9 @@ def _fixed_checked(job: _Run, builder: ReducedModelBuilder, model: ReducedModel,
     axis = prepared.axis
     total = len(prepared.configurations) * len(axis)
     job.progress.phase("fixed_checking", validation_done=0, validation_total=total)
+    ties = job.start.ties if job.start is not None else ()
     verdicts = judge_candidates(model, prepared.operators, prepared.configurations, prepared.expanded, workers=job.workers,
-                                progress=job.progress.validation)
+                                progress=job.progress.validation, ties=ties)
     job.progress.validation(total, total)
     checks = 1
     _record_check(job, checks, model, verdicts)
@@ -521,7 +527,7 @@ def _fixed_checked(job: _Run, builder: ReducedModelBuilder, model: ReducedModel,
             continue
         job.progress.phase("fixed_checking", validation_done=0, validation_total=total)
         verdicts = judge_candidates(model, prepared.operators, prepared.configurations, prepared.expanded,
-                                    workers=job.workers, previous=verdicts, progress=job.progress.validation)
+                                    workers=job.workers, previous=verdicts, progress=job.progress.validation, ties=ties)
         checks += 1
         _record_check(job, checks, model, verdicts)
         continuing = builder.stop_reason == STOP_ROUND_LIMIT

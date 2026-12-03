@@ -192,6 +192,7 @@ def check_units_covered(checks: Sequence[_Unit], allowed: Mapping[str, Sequence[
 
 
 def _covers(target: str, joint: tuple[str, ...], allowed: Mapping[str, Sequence[str]]) -> bool:
+    # 專案沒記方案的面片清單：整面 ``x0`` 只核得出每一片都屬於它、每一面至少有一片，核不出分區有沒有全列（開跑照展開寫，不會少）。
     faces = [face for face, targets in allowed.items() if target in targets]
 
     def on(name: str, face: str) -> bool:
@@ -273,7 +274,7 @@ def read_record(path: Path) -> FixedChecksRecord | None:
 
 
 def unchecked_reason(slot: Path, manifest: Path, configuration: Mapping[str, object],
-                     fixed: Sequence[FixedTarget]) -> str | None:
+                     fixed: Sequence[FixedTarget], ties: Iterable[Sequence[str]] = ()) -> str | None:
     """這一場的固定材料候選（``fixed``）在這一組起跑配置有沒有核過；核過回 None，沒有回一句白話原因。
     ``slot`` 是格子資料夾、``manifest`` 是替身 manifest；沒有候選一律 None（不讀紀錄）。"""
     if not fixed:
@@ -286,7 +287,7 @@ def unchecked_reason(slot: Path, manifest: Path, configuration: Mapping[str, obj
     # v1 的列沒記片（只核一起換那一組）：當成一起換那一組；准用不只一片的候選就少了單獨那幾組，照沒核過講。
     rows = {(row.target, row.surfaces if row.surfaces is not None else _joint(row.target, fixed)): row for row in record.checks}
     missing = list(dict.fromkeys(
-        item.target for item in fixed for unit in check_units(item.surfaces)
+        item.target for item in fixed for unit in check_units(item.surfaces, ties)
         if (row := rows.get((item.target, unit))) is None or not row.passed
         or row.material_sha256 != item.coverage().material_sha256))
     if missing:
