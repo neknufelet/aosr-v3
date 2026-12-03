@@ -9,9 +9,13 @@ from playwright.sync_api import Browser, Page, expect
 
 from aosr.reporting.result import SchemeResult
 from tests.engine._input_page_steps import close_results
+from tests.engine._input_step import in_step
+from tests.engine._surface_zone_cases import room109_document
 from tests.engine.test_gui_archive import _saved
 from tests.engine.test_gui_archive_browser import _renamed
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
+from tests.engine.test_gui_input_clear_undo_browser import _cut_and_clear
+from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 
 ROOM = "room-copied"
 READY = "!inputBusy && !document.querySelector('main').inert"
@@ -56,3 +60,18 @@ def test_copy_whose_zone_design_failed_stays_unsaved_and_retries(
         watched.console_errors[:] = [text for text in watched.console_errors if "500" not in text]
         _assert_quiet(watched)
 
+
+def test_copy_from_the_menu_takes_the_clear_undo_away(tmp_path: Path, browser: Browser) -> None:
+    """審查 #1456 第 6 條：清掉一面的切法、復原還在時從選單按「複製這一間」。副本上不准有復原：
+    按下去會把原來那一份清掉前的區放進副本（原來那一份照樣是清掉的）。"""
+    _write(tmp_path, room109_document())
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _open_scheme(page, "room109")
+        _cut_and_clear(page)
+        _press_copy(page)
+        page.wait_for_function(f"openedId === 'room109-2' && {READY}")
+        expect(page.locator("#open-note")).to_have_text("已複製成「room109-2」，現在開著它")
+        expect(in_step(page, "#elevation-undo-clear")).to_have_count(0)
+        expect(in_step(page, "#elevation-clear")).to_have_count(1)
+        _assert_quiet(watched)

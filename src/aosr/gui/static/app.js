@@ -1354,6 +1354,9 @@ async function copyScheme() {
   });
   if (stored === undefined) return;  // 存檔被拒：holdInput 已經寫進訊息列
   if (stored === null) { sayBeside("open-note", `沒有複製：${planProblems || "圖面檢查沒過"}`, "notice"); return; }
+  // 存新名字那一支照自動存檔的規矩留著「清掉這一面的切法」的復原；複製是另開一份，原來那一份清掉前的區不准復原進副本
+  // （審查 #1456 第 6 條）。鎖剛放開、中間沒有等待點，開著的就是副本。
+  if (openedId === stored.id) window.forgetClearUndo();
   // 先講、後重讀清單：重讀慢到時使用者可能已經換去別間，晚到的那一句不能蓋在別間上（審查 #1456 第 5 條）。
   // 方案存好、每一區的做法沒存成（storeSchemeAs 已經在訊息列講了原因）：照講，不說成複製好了（審查 #1456 第 3 條）。
   if (zoneDesignSaved) sayBeside("open-note", `已複製成「${stored.id}」，現在開著它`, "ok");
