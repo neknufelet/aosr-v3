@@ -5,6 +5,7 @@ import errno
 import json
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -783,3 +784,54 @@ def test_a_delete_cut_after_the_snapshot_file_is_not_offered_or_restored_as_comp
         assert client.post(f"/api/archive/packages/{folder.name}/delete", json={}).status_code == 200
         assert client.get("/api/archive").json()["packages"] == []
         assert not (tmp_path / "archive" / "deleting").exists()
+
+
+def _refuse_inside(folder: Path) -> Callable[[Path, bool], None]:
+    """封存包裡的檔一個都刪不掉（第一個成員就 PermissionError）；別處的 unlink 照常。"""
+    unlink = Path.unlink
+
+    def refuse(path: Path, missing_ok: bool = False) -> None:
+        if path.is_relative_to(folder):
+            raise PermissionError(errno.EACCES, "第一個就刪不掉")
+        unlink(path, missing_ok=missing_ok)
+
+    return refuse
+
+
+def test_a_delete_that_removes_nothing_leaves_the_package_restorable(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """包二審查 M1：永久刪除第一個成員就刪不掉（已刪 0 項）——包一位元都沒變，刪除標記不准留下，那一列照樣可以搬回、
+    搬回端點也搬得回（修前標記留著：那一列顯示「刪到一半」、搬回永遠 409）。"""
+    with _client(tmp_path, (sys.executable,)) as client:
+        folder = _package(client, tmp_path, pair[0])
+        before = _tree(tmp_path)
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "unlink", _refuse_inside(folder))
+            response = client.post(f"/api/archive/packages/{folder.name}/delete", json={})
+        assert response.status_code == 500, response.text
+        assert "已刪 0 項" in response.json()["error"], response.json()["error"]
+        assert _tree(tmp_path) == before
+        assert not (tmp_path / "archive" / "deleting" / folder.name).exists()
+        row = next(row for row in client.get("/api/archive").json()["packages"] if row["package_id"] == folder.name)
+        assert row["restore_available"] is True and "刪到一半" not in row["status_text"]
+        assert client.post(f"/api/archive/packages/{folder.name}/restore", json={}).status_code == 200
+
+
+def test_a_retry_that_removes_nothing_keeps_an_earlier_half_delete_marker(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """包二審查 M1 的另一邊：刪除標記是先前真的刪到一半留下的，重試時第一個成員又刪不掉（已刪 0 項）——標記照留、
+    搬回照擋（只拿掉這一次才建的標記，不准把第 12 條補上的那道門打開）。"""
+    with _client(tmp_path, (sys.executable,)) as client:
+        folder = _package(client, tmp_path, pair[0])
+        marker = tmp_path / "archive" / "deleting" / folder.name
+        marker.parent.mkdir(exist_ok=True)
+        marker.touch()
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "unlink", _refuse_inside(folder))
+            response = client.post(f"/api/archive/packages/{folder.name}/delete", json={})
+        assert response.status_code == 500, response.text
+        assert "已刪 0 項" in response.json()["error"], response.json()["error"]
+        assert marker.is_file()
+        row = next(row for row in client.get("/api/archive").json()["packages"] if row["package_id"] == folder.name)
+        assert row["restore_available"] is False and "刪到一半" in row["status_text"]
+        assert client.post(f"/api/archive/packages/{folder.name}/restore", json={}).status_code == 409

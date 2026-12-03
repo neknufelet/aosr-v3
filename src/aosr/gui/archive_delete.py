@@ -41,8 +41,11 @@ def _remove_entry(path: Path) -> None:
         path.unlink()
 
 
-def _delete_entries(entries: list[Path], marker: Path, label: str) -> None:
-    """保留列舉依據；檔案失敗不回滾已刪內容，照實列出剩下的路徑。"""
+def _delete_entries(entries: list[Path], marker: Path, label: str, *, fresh_mark: Path | None = None) -> None:
+    """保留列舉依據；檔案失敗不回滾已刪內容，照實列出剩下的路徑。
+
+    ``fresh_mark``：這一次才建的刪除標記。一項都沒刪掉、清單檔還在時先拿掉它再丟錯——包一位元都沒變，
+    不准顯示「刪到一半」、擋住搬回（主線審查第一步包二審查 M1）。先前就在的標記（真的刪到一半過）不傳，照留。"""
     deleted: list[Path] = []
     try:
         for path in entries:
@@ -50,6 +53,11 @@ def _delete_entries(entries: list[Path], marker: Path, label: str) -> None:
             deleted.append(path)
         marker.unlink()
     except OSError as exc:
+        if not deleted and fresh_mark is not None and _present(marker):
+            try:
+                fresh_mark.unlink()
+            except OSError:
+                pass  # 標記拿不掉：照舊當刪到一半，只准再刪；原本的錯照丟。
         base = marker.parent if marker.name == "manifest.json" else marker.parent.parent
         removed = "、".join(str(path.relative_to(base)) for path in deleted) or "無"
         remaining = [str(path.relative_to(base)) for path in [*entries, marker] if _present(path)]
@@ -119,9 +127,10 @@ class ArchiveDelete:
             deleting = self.archive.deleting_marker(package_id)
             if deleting.is_symlink() or (_present(deleting) and not deleting.is_file()):
                 raise DeleteConflict("刪除標記位置不安全，不能刪除；沒有刪任何檔案，請助理檢查")
+            fresh = not _present(deleting)
             deleting.parent.mkdir(exist_ok=True)
             deleting.touch(exist_ok=True)
-            _delete_entries(entries, marker, "這一包")
+            _delete_entries(entries, marker, "這一包", fresh_mark=deleting if fresh else None)
             try:
                 folder.rmdir()
             except OSError as exc:
