@@ -480,3 +480,41 @@ def test_code_identity_follows_its_data_files_and_environment(tmp_path: Path, mo
     assert second != first
     environment[0] = "environment-2"
     assert check_identity.check_code_identity(package_root=tmp_path) != second
+
+
+def test_preview_and_build_check_the_tied_pair_when_a_third_surface_allows_the_material(tmp_path: Path) -> None:
+    """審查（#1103 r1-1）：綁定兩片（#1206）跟第三片都准用時，搜尋會只把那兩片一起換；那一組要核，預覽少了它要說沒核過。
+    綁定兩片剛好是准用的全部時，一起換那一組就是它，不多一組；建替身命令列收 ``--tie``、照開跑同一個寫法。"""
+    from aosr.gradient import surrogate_build
+
+    allowed = {"x0": (MEASURED_TARGET,), "y0": (MEASURED_TARGET,), "yL": (MEASURED_TARGET,)}
+    ties = (("y0", "yL"),)
+    assert [unit for _, _, unit in check_keys(allowed, ties)] == [
+        ("x0", "y0", "yL"), ("x0",), ("y0",), ("y0", "yL"), ("yL",)]
+    assert [unit for _, _, unit in check_keys({"y0": (MEASURED_TARGET,), "yL": (MEASURED_TARGET,)}, ties)] == [
+        ("y0", "yL"), ("y0",), ("yL",)]
+    args = surrogate_build._parser().parse_args(["--scheme", "s", "--work", "w", "--slot", "t", "--capabilities", "c",
+                                                 "--tie", "y0=yL"])
+    assert args.tie == ["y0=yL"]
+    npz = tmp_path / "rom.npz"
+    manifest_path(npz).write_text('{"manifest": 1}\n', encoding="utf-8")
+    fixed = fixed_targets(allowed, _table())
+    frequency_ruler, band_ruler = holdout_ruler_values()
+    configuration = {**CONFIGURATION, "allowed": {name: list(targets) for name, targets in allowed.items()}}
+
+    def record(units: tuple[tuple[str, ...], ...]) -> None:
+        rows = tuple(FixedCheckRow(target=MEASURED_TARGET, material_sha256=fixed[0].coverage().material_sha256,
+                                   frequency_db=0.05, band_db=0.001, frequency_ruler=frequency_ruler, band_ruler=band_ruler,
+                                   passed=True, surfaces=unit, material_digest="a" * 64, full_solves=3,
+                                   impedances_sha256="b" * 64) for unit in units)
+        (tmp_path / FIXED_CHECKS_FILE).unlink(missing_ok=True)
+        write_record(tmp_path / FIXED_CHECKS_FILE, FixedChecksRecord(
+            schema_version=FIXED_CHECKS_VERSION_V2, configuration_sha256=configuration_sha256(configuration),
+            configuration=configuration, manifest_sha256=manifest_digest(manifest_path(npz)), frequencies_hz=axis_hex(AXIS),
+            operators_digest=OPERATORS, code_identity=CODE, checks=rows))
+
+    record(tuple(unit for _, _, unit in check_keys(allowed)))  # 不知道綁定時建的
+    assert unchecked_reason(tmp_path, manifest_path(npz), configuration, fixed) is None
+    assert unchecked_reason(tmp_path, manifest_path(npz), configuration, fixed, ties) is not None
+    record(tuple(unit for _, _, unit in check_keys(allowed, ties)))
+    assert unchecked_reason(tmp_path, manifest_path(npz), configuration, fixed, ties) is None
