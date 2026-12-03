@@ -20,8 +20,8 @@ from tests.engine.test_gui_zone_overview_tasks_browser import _prepare
 
 
 def test_a_proven_change_whose_library_entry_is_gone_is_not_called_untouched(tmp_path: Path, browser: Browser) -> None:
-    design = {"scheme_id": SAMPLE, "original_scheme_id": "before",
-              "zones": {"ceiling": {"auto1": {"mode": "fixed", "max_depth_m": 0.05}}}}
+    design: dict[str, object] = {"scheme_id": SAMPLE, "original_scheme_id": "before",
+                                 "zones": {"ceiling": {"auto1": {"mode": "fixed", "max_depth_m": 0.05}}}}
     _prepare(tmp_path, design)
     path = tmp_path / "schemes" / f"{SAMPLE}.json"
     scheme = json.loads(path.read_bytes())

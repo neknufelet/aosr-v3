@@ -729,7 +729,7 @@ class _ZoneCatalog:
     provider: Callable[[], DepthTargets] | None
     original_id: str | None
     problems: list[Problem]
-    picked: dict[str, dict[str, dict[str, str]]] = field(default_factory=dict)
+    picked: dict[str, dict[str, dict[str, str | None]]] = field(default_factory=dict)
     candidates: dict[str, dict[str, dict[str, object]]] = field(default_factory=dict)
     load_error: Problem | None = None
 
