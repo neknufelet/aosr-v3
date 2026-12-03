@@ -94,6 +94,10 @@ def _present(path: Path) -> bool:
     return path.exists() or path.is_symlink()
 
 
+# 永久刪除刪到一半（刪除標記還在）：快照資料夾可能還在、裡面的檔已刪，清單與搬回都不准當完整包（主線審查第一步第 12 條）。
+PACKAGE_DELETING_TEXT = "這一包永久刪除刪到一半，不能搬回；可以再按永久刪除把它刪完，或請助理檢查"
+
+
 def _package_files(folder: Path) -> list[Path]:
     """清單以外的實際檔案，包含快照底下的全部檔案與符號連結。"""
     return [path.relative_to(folder) for path in folder.rglob("*")
@@ -245,6 +249,10 @@ class SchemeArchive:
             raise ResultMoveConflict("包裡仍有成員檔與清單對不上，請助理檢查")
         (folder / "manifest.json").unlink()
 
+    def deleting_marker(self, package_id: str) -> Path:
+        """永久刪除這一包的刪除標記（刪第一個成員前建、刪完才清）：在就是刪到一半，只准再刪完。"""
+        return self.data_dir / "archive" / "deleting" / package_id
+
     def restore(self, package_id: str) -> ArchivePackage:
         with self.jobs._lock:
             package = self._load(package_id)
@@ -258,6 +266,8 @@ class SchemeArchive:
                 raise ResultMoveConflict("原位置已有同名方案或同代號結果；請先把現在那份封存或改名，沒有搬動任何檔案")
             if package.status == "complete" and any(not _present(folder / path) for path in package.paths):
                 raise FileNotFoundError("封存包缺少檔案，沒有搬動任何檔案；請助理檢查資料夾")
+            if package.status == "complete" and _present(self.deleting_marker(package.package_id)):
+                raise ResultMoveConflict(PACKAGE_DELETING_TEXT)
             # 沒搬完的包：每個成員至少要在一邊；兩邊都找不到就一個都不動、清單留著，不准當成功刪清單。
             if package.status == "incomplete" and any(not _present(folder / path) and not _present(self.data_dir / path)
                                                       for path in package.paths):

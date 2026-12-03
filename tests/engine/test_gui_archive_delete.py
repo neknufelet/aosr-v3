@@ -747,3 +747,39 @@ def test_unsafe_deleting_marker_deletes_nothing_and_writes_nothing_outside(
         assert response.status_code == 409, response.text
         assert "刪除標記位置不安全" in response.json()["error"]
         assert _tree(tmp_path) == before and not missing.exists()
+
+
+def test_a_delete_cut_after_the_snapshot_file_is_not_offered_or_restored_as_complete(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """主線審查第一步第 12 條：永久刪除刪掉快照檔、刪快照資料夾時中斷（清單與其餘成員都還在）——封存區不准再說可以搬回，
+    搬回端點也要擋下、一個檔都不動（修前照樣報搬回成功，快照檔卻已經沒了）；之後再按永久刪除照樣刪得完、刪除標記也清掉。"""
+    run_id = "a" * 32
+    with _client(tmp_path, (sys.executable,)) as client:
+        _saved(tmp_path, pair[0])
+        _bundle(tmp_path, pair[0], run_id, status="failed")
+        (tmp_path / "results" / f"{run_id}.json").unlink()  # 算失敗、沒有結果檔：快照資料夾是第一個被刪的成員
+        folder = tmp_path / "archive" / "packages" / str(_archive(client, pair[0].scheme.scheme_id)["package_id"])
+        snapshot = folder / "runs" / run_id
+        rmdir = Path.rmdir
+
+        def cut(path: Path) -> None:
+            if path == snapshot:
+                raise PermissionError(errno.EACCES, "快照資料夾刪不掉")
+            rmdir(path)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "rmdir", cut)
+            response = client.post(f"/api/archive/packages/{folder.name}/delete", json={})
+        assert response.status_code == 500, response.text
+        assert snapshot.is_dir() and not (snapshot / "scheme.json").exists()
+        row = next(row for row in client.get("/api/archive").json()["packages"] if row["package_id"] == folder.name)
+        assert row["restore_available"] is False and row["delete_available"] is True
+        assert "刪到一半" in row["status_text"]
+        before = _tree(tmp_path)
+        restored = client.post(f"/api/archive/packages/{folder.name}/restore", json={})
+        assert restored.status_code == 409, restored.text
+        assert restored.json()["error"] == row["status_text"]
+        assert _tree(tmp_path) == before and snapshot.is_dir()
+        assert client.post(f"/api/archive/packages/{folder.name}/delete", json={}).status_code == 200
+        assert client.get("/api/archive").json()["packages"] == []
+        assert not (tmp_path / "archive" / "deleting").exists()

@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import cast
 
 from aosr.gui.jobs import LEGACY_DELETING_TEXT, ResultMoveConflict
-from aosr.gui.scheme_archive import ArchivePackage, IDENTITY, SchemeArchive, _present, result_relatives
+from aosr.gui.scheme_archive import (ArchivePackage, IDENTITY, PACKAGE_DELETING_TEXT, SchemeArchive, _present,
+                                     result_relatives)
 
 
 class DeleteConflict(ValueError):
@@ -114,6 +115,12 @@ class ArchiveDelete:
             folder, package, entries = self._package(package_id)
             marker = folder / "manifest.json"
             manifest = marker.read_bytes()
+            # 刪第一個成員前先留刪除標記：中斷在一半時，清單與搬回認得出這一包不完整，只准再刪完（主線審查第一步第 12 條）。
+            deleting = self.archive.deleting_marker(package_id)
+            if deleting.is_symlink() or (_present(deleting) and not deleting.is_file()):
+                raise DeleteConflict("刪除標記位置不安全，不能刪除；沒有刪任何檔案，請助理檢查")
+            deleting.parent.mkdir(exist_ok=True)
+            deleting.touch(exist_ok=True)
             _delete_entries(entries, marker, "這一包")
             try:
                 folder.rmdir()
@@ -123,6 +130,12 @@ class ArchiveDelete:
                 except OSError as rewrite:
                     raise OSError("清單已刪、資料夾沒清掉，畫面不會再列這一包；請助理檢查") from rewrite
                 raise OSError("刪除未完成：已刪全部成員，還剩空資料夾；這一包還列在封存區，可以再刪；請助理檢查") from exc
+            try:
+                deleting.unlink()
+                if not any(deleting.parent.iterdir()):
+                    deleting.parent.rmdir()
+            except OSError:
+                pass  # 這一包已經刪完；留下的標記只對著一個不在的包，不影響清單。
             row = package.summary()
             return {"message": f"已永久刪除封存的「{package.scheme_id}」（{row['archived_text']} 封存、"
                                f"{len(package.result_ids)} 筆結果）"}
@@ -194,6 +207,14 @@ class ArchiveDelete:
     def _package_size(self, row: dict[str, object], folder: Path) -> int | None:
         size = _row_size(row, [folder])
         if not row["delete_available"]:
+            return size
+        try:
+            deleting = _present(self.archive.deleting_marker(str(row["package_id"])))
+        except OSError:
+            deleting = True  # 標記讀不出，當成可能刪到一半。
+        if deleting:
+            row["restore_available"] = False
+            row["status_text"] = PACKAGE_DELETING_TEXT
             return size
         try:
             package = self.archive._load(str(row["package_id"]))
