@@ -850,8 +850,6 @@ async function applyMethod(items, method, written = () => {}) {
   ...(zoneSetting(item.wall, item.key).backing_wall ? {backing_wall: zoneSetting(item.wall, item.key).backing_wall} : {}),
   ...(zoneSetting(item.wall, item.key).backing_scattering ? {backing_scattering: zoneSetting(item.wall, item.key).backing_scattering} : {})}));
   let results = [];
-  // 送出去時每一區記著的選料代號（設計設定的 picked_entry）：回覆把它拿掉了，伺服器那一句（含「設計設定記的那一筆…對不上」）要照講。
-  const recorded = changes.map(change => zoneSetting(change.wall, change.zone).picked_entry ?? null);
   if (changes.length) {
     const document_ = wallDocument();
     if (inputBusy) return false;  // 別的動作拿著鎖（例如開始挑材料正在存）：不搶，也不在做完時把別人的鎖放掉
@@ -914,10 +912,10 @@ async function applyMethod(items, method, written = () => {}) {
     else zoneSameAsOriginal.delete(item.id);
   });
   const what = method.mode === "fixed" && method.materialId ? vprWords(`${ZONE_MODE_WORDS.fixed}：${libraryEntry(method.materialId).label}`) : ZONE_MODE_WORDS[method.mode];
-  // 這一區記著選料代號、回覆卻沒帶回（紀錄對不上材料，換料之後就拿掉）：那一句不吞（#1468 分區 P3 #1252-b）。跟原牆一樣（自己那一句）、
-  // 交給最佳化看不出原牆（下面 unrestored 那一句已經照寫）的不重複。
-  const dropped = (change, index) => Boolean(recorded[index]) && !change.picked_entry && !change.same_as_original &&
-    !(changes[index].choice === "original" && change.origin === "unknown");
+  // 伺服器說這一區的選料紀錄對不上現在的材料（picked_mismatch，那一句接在它的說明後面）：那一句不吞（#1468 分區 P3 #1252-b），
+  // 選的跟原本一樣也照講。只看這一格（#1468 分區 P3 L1：修前認「記著代號、回覆沒帶」，正常改成最佳化材料、貼棉也多一句沒標區名的說明，
+  // 跟原本一樣的又被吞）。交給最佳化看不出原牆的（下面 unrestored 那一句已經照寫）不重複。
+  const dropped = (change, index) => Boolean(change.picked_mismatch) && !(changes[index].choice === "original" && change.origin === "unknown");
   const pickedNotes = new Set(results.filter((change, index) => !pickedBlock(index) && (change.picked_entry || change.backing_entry ||
     (method.mode === "keep_original" && change.origin === "original_scheme") || dropped(change, index))).map(change => change.note));
   const unrestored = results.flatMap((change, index) => {

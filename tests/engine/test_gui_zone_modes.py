@@ -425,7 +425,8 @@ def test_recorded_id_only_affects_the_material_mismatch_note(client: TestClient)
     code, expected = _post(client, scheme, "z1", **choice, picked_entry=None)
     assert code == 200
     code, stale = _post(client, scheme, "z1", **choice, picked_entry="missing_sample")
-    assert code == 200 and stale == {**expected, "note": f"{expected['note']}；設計設定記的那一筆「missing_sample」跟這一區現在的材料對不上"}
+    assert code == 200 and stale == {**expected, "note": f"{expected['note']}；設計設定記的那一筆「missing_sample」跟這一區現在的材料對不上",
+                                     "picked_mismatch": True}
 
 
 def test_a_record_that_no_longer_matches_is_flagged_in_the_reply_and_a_matching_one_is_not(client: TestClient) -> None:
