@@ -170,6 +170,20 @@ def test_solid_placement_control_inside_and_clear_of_surface(settings: RoomShell
     assert clear.ok, clear.problems
 
 
+def test_solid_placement_sentences_carry_no_component_code(settings: RoomShellImportSettings) -> None:
+    """#1468 L1：「在造型裡面」與「貼在造型表面上」兩句都不帶元件的英文種類代號（SPK_FLOOR、SEAT_MAIN 那類），斷言整句。"""
+    room = _room_with_placement_obstacle()
+    seat = replace(room.seats[0], position=(2.0, 2.1, 1.4))
+    speakers = (Placement("SPK_FLOOR", (2.0, 2.2, 1.4), (1, 0, 0)), Placement("SPK_FLOOR", (3.0, 2.1, 1.4), (1, 0, 0)))
+    texts = [problem.text for problem in check_room_shell(replace(room, seats=(seat,), speakers=speakers),
+                                                         settings).problems if problem.code == "placement_in_solid"]
+    assert sorted(texts) == sorted([
+        "喇叭（x 2.00、y 2.20、z 1.40 公尺）在造型「測試塊」裡面",
+        "喇叭（x 3.00、y 2.10、z 1.40 公尺）貼在造型「測試塊」的表面上，請往外挪一點",
+        "座位（x 2.00、y 2.10、z 1.40 公尺）在造型「測試塊」裡面",
+    ])
+
+
 def _ray_tip_hull() -> tuple[LayerTriangle, ...]:
     """九條判內外射線的原始（沒正規化）端點圍成的凸包（convex hull，包住這些點的最小凸多面體），法線朝內。
 
@@ -537,7 +551,9 @@ def test_seat_in_overlapping_pieces_of_one_solid_is_blocked(settings: RoomShellI
     report = check_room_shell(room, settings)
     assert_blocked(report, "placement_in_solid")
     buried, = (p for p in report.problems if p.code == "placement_in_solid")
-    assert "SEAT_MAIN" in buried.text and "foam" in buried.text
+    # #1468 L1（協調方准）：收緊不是放鬆——句子要指得出是哪個座位、在哪個造型，而且不帶英文種類代號。
+    assert buried.text == "座位（x 2.50、y 2.00、z 1.50 公尺）在造型「foam」裡面"
+    assert "SEAT_MAIN" not in buried.text
 
 
 def test_chained_weld_reports_affected_layers(settings: RoomShellImportSettings) -> None:

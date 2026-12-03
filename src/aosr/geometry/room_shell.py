@@ -429,7 +429,7 @@ def _solid_problems(room: RoomShell, settings: RoomShellImportSettings) -> list[
             touching |= on_surface
         for item, inside_solid, flush in zip(placements, buried, touching, strict=True):
             if inside_solid:
-                problems.append(Problem("placement_in_solid", True, f"{_label(item)}在{where}裡面"))
+                problems.append(Problem("placement_in_solid", True, f"{_plain_label(item)}在{where}裡面"))
             elif flush and item.kind != IN_WALL_SPEAKER:
                 # 照外殼那一條：只有嵌牆喇叭可以貼著面，其餘貼在造型表面一律擋。
                 problems.append(Problem("placement_in_solid", True,
