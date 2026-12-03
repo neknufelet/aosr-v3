@@ -617,14 +617,15 @@ def test_a_tunable_vpr_in_the_library_is_a_search_choice_on_the_zone_page(tmp_pa
     _old_search_design(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        _open_scheme(page, "room109")
-        in_step(page, "#elevation-wall-x0").click()
-        assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL, VPR]
-        assert page.evaluate(f"libraryEntry('{VPR}').front_depth_m") == [0.001, 0.003]
-        assert page.evaluate(f"adjustWords(libraryEntry('{VPR}'))") == "可調：厚 6～10 cm、空腔：沒有（直接貼牆）、鋼板板厚 1～3 mm"
         # 縮圖送回材料庫原本那一筆（送「交給搜尋」那一份會被曲線介面拒收）；回覆照實是「沒有精度」不畫線。
+        # 從開頁就開始等：縮圖看得到就取，整檔平行跑時它可能在打開小框之前就取完了（只包住打開小框那一段會等不到）。
         with page.expect_response(lambda response: response.url.endswith("/api/material-curve")
                                   and json.loads(response.request.post_data or "{}").get("id") == VPR) as answer:
+            _open_scheme(page, "room109")
+            in_step(page, "#elevation-wall-x0").click()
+            assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL, VPR]
+            assert page.evaluate(f"libraryEntry('{VPR}').front_depth_m") == [0.001, 0.003]
+            assert page.evaluate(f"adjustWords(libraryEntry('{VPR}'))") == "可調：厚 6～10 cm、空腔：沒有（直接貼牆）、鋼板板厚 1～3 mm"
             open_panel(page, "x0", "whole_wall")
             row = page.locator(f"#zone-panel-list .zv-candidate[data-choice='{VPR}']")
             row.scroll_into_view_if_needed()

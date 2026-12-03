@@ -190,10 +190,10 @@ def test_phone_stack_fields_figure_and_save_fit(tmp_path: Path, browser: Browser
         _fields(page, 1)
         switches = page.get_by_role("switch")
         expect(switches).to_have_count(3)
-        for switch in switches.all():
-            expect(switch).to_be_disabled()
-            expect(switch).not_to_be_checked()
-        expect(page.get_by_text("第二批才能給程式調", exact=True)).to_have_count(3)
+        expect(switches.nth(0)).to_be_disabled()  # 布沒有能調的格子；棉與空氣（#1564 第 4 支起接得起來）能開、還沒開
+        for switch in switches.all()[1:]:
+            expect(switch).to_be_enabled()
+        expect(page.get_by_text("這一層沒有能調的格子", exact=True)).to_have_count(1)
         expect(page.locator("#curve canvas")).to_be_visible(timeout=30000)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert page.locator("section").evaluate_all("nodes => nodes.every(n => n.scrollWidth <= n.clientWidth)")
@@ -807,7 +807,7 @@ def test_tuning_product_and_third_layer_switch_off(tmp_path: Path, browser: Brow
         for control in page.get_by_role("switch").all():
             expect(control).to_be_disabled()
             expect(control).not_to_be_checked()
-        expect(page.locator(".tune").first).to_contain_text("第二批才能給程式調")
+        expect(page.locator(".tune").first).to_contain_text("依序疊板或布、一層棉、一層空氣才能給程式調")
 
 
 @pytest.mark.parametrize("density", [24, 48, 96])
