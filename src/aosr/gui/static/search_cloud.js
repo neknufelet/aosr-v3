@@ -212,6 +212,23 @@ window.moveSearchAround = moveAround;
 // 方案沒設喇叭類型：搜尋照書架、腳架的代表箱體（search_start.js 填進進階那幾格），兩排按鈕就亮在書架、腳架，不用人填（老闆 12-01）。
 const SHOWN = {kind: "bookshelf", mount: "stand"};
 const NAMES = {bookshelf: "書架喇叭", floorstanding: "落地喇叭", stand: "放腳架", desk: "放桌面", floor: ""};
+// 方案沒設喇叭類型：搜尋照進階那幾格的喇叭高與箱體（search_start.js 的 readForm），右欄的摘要與箱體圖也照那幾格畫，
+// 不照方案原高與代表箱體（主線審查第一步第 48 條）。空白或不合理的格子退回方案原高／代表箱體，不畫出壞圖。
+const CABINET_FIELDS = {"cabinet-width": "width_m", "cabinet-depth": "depth_m", "cabinet-height": "height_m"};
+function typedNumber(id) {
+  const text = byId(id)?.value.trim() ?? "", value = Number(text);
+  return text !== "" && Number.isFinite(value) ? value : null;
+}
+function typedSpeaker(schemeZ) {
+  const fallback = window.searchDefaultCabinet?.() ?? null, cabinet = {}, height = typedNumber("speaker-height");
+  for (const [id, key] of Object.entries(CABINET_FIELDS)) cabinet[key] = typedNumber(id) > 0 ? typedNumber(id) : fallback?.[key];
+  const z = height > 0 ? height : schemeZ;
+  if (!Object.values(cabinet).every((value) => value > 0)) return {z, cabinet: null, typed: false};
+  const behind = typedNumber("cabinet-behind"), above = typedNumber("cabinet-above");
+  cabinet.acoustic_center_behind_front_m = behind ?? 0;  // 空白＝貼前面板（同 readForm）
+  cabinet.acoustic_center_above_bottom_m = above !== null && above >= 0 ? above : cabinet.height_m / 2;  // 空白＝箱高一半
+  return {z, cabinet, typed: Boolean(fallback) && Object.keys(cabinet).some((key) => cabinet[key] !== fallback[key])};
+}
 function drawSpeakerKind() {
   const setup = documentNow?.speaker_setup ?? null, shown = setup ?? SHOWN;
   for (const button of document.querySelectorAll("#speaker-kind button")) {
@@ -227,12 +244,18 @@ function drawSpeakerKind() {
   // 產品預設指向的喇叭搜尋時每一組都朝主位重新對準（老闆 12-01：預設就朝聽的人），摘要照講；全向聲源沒有朝向。
   const aimed = documentNow?.source_model === "product_default" ? "朝向主位" : "";
   const words = [NAMES[shown.kind], NAMES[shown.mount], aimed].filter(Boolean).join("・");
-  byId("speaker-summary").textContent = documentNow ? `${words}　聲學中心 ${Number.isFinite(z) ? z.toFixed(2) : "—"} m${setup ? "" : "（代表箱體）"}` : "";
+  const own = setup ? null : typedSpeaker(z), centre = own ? own.z : z;
+  const note = setup ? "" : own.typed ? "（照進階填的箱體）" : "（代表箱體）";
+  byId("speaker-summary").textContent = documentNow ? `${words}　聲學中心 ${Number.isFinite(centre) ? centre.toFixed(2) : "—"} m${note}` : "";
   const sketch = byId("speaker-sketch-02");
   sketch.replaceChildren();
-  const cabinet = setup?.cabinet ?? window.searchDefaultCabinet?.();
-  if (documentNow && cabinet && window.speakerSketchSvg) sketch.append(window.speakerSketchSvg({...shown, cabinet}, documentNow));
+  const cabinet = setup ? setup.cabinet : own.cabinet, where = setup ? documentNow : {speakers: {left: {z: centre}}};
+  if (documentNow && cabinet && window.speakerSketchSvg) sketch.append(window.speakerSketchSvg({...shown, cabinet}, where));
 }
+// 沒設喇叭類型時，進階那幾格一改就重畫摘要與箱體圖（第 48 條；聽者另外掛在這裡，不動檔尾那一段）。
+window.addEventListener("DOMContentLoaded", () => {
+  for (const id of ["speaker-height", ...Object.keys(CABINET_FIELDS), "cabinet-behind", "cabinet-above"]) byId(id)?.addEventListener("input", drawSpeakerKind);
+});
 
 // 落地、放桌面的高度由擺法決定：兩支喇叭跟著搬到那個高度（02 沒有座標格可以手改）。
 async function followHeight(next) {

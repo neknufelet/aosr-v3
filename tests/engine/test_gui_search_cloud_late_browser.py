@@ -85,3 +85,21 @@ def test_desk_without_a_speaker_setup_sets_one_up_and_saves(browser: Browser, tm
         assert (setup["kind"], setup["mount"]) == ("bookshelf", "desk")
         expect(page.locator("#speaker-kind-message")).to_have_text("")
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_the_speaker_summary_and_sketch_follow_the_typed_height_and_cabinet(browser: Browser, tmp_path: Path) -> None:
+    """第 48 條：沒設喇叭類型，進階填喇叭高 1.3、箱寬 0.6——摘要寫聲學中心 1.30 m、箱體圖寬 60 公分（方案原高 1.2、代表箱寬 20）。"""
+    data_dir = _no_setup(_data(tmp_path))
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cabinet-width")).not_to_have_value("")  # 代表箱體填好了
+        expect(page.locator("#speaker-summary")).to_contain_text("聲學中心 1.20 m（代表箱體）")
+        page.locator("#more").evaluate("details => { details.open = true; }")
+        page.locator("#speaker-box").evaluate("details => { details.open = true; }")
+        page.fill("#speaker-height", "1.3")
+        page.fill("#cabinet-width", "0.6")
+        expect(page.locator("#speaker-summary")).to_contain_text("聲學中心 1.30 m")
+        expect(page.locator("#speaker-sketch-02 [data-dim=width]")).to_have_text("60")
+        page.fill("#cabinet-width", "")  # 空白退回代表箱體，不畫出壞圖
+        expect(page.locator("#speaker-sketch-02 [data-dim=width]")).not_to_have_text("60")
+        _clean(page, watched.page_errors + watched.console_errors)
