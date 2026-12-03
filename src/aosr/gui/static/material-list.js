@@ -142,7 +142,7 @@ function rowActions(row) {
   if (tunableLayers(entry)) actions.append(el("small", {text: "這一頁還不能看內容與編輯"}));
   else if (entry.kind === "construction" || entry.kind === "optimizable") {
     actions.append(el("button", {type: "button", class: "copy quiet", text: "複製去改", disabled: locked,
-      on: {click: () => location.assign(designerUrl(entry.id, true))}}));
+      on: {click: () => leavePage(designerUrl(entry.id, true))}}));
   } else actions.append(el("button", {type: "button", class: "copy quiet", text: "複製", disabled: locked, on: {click: () => copyFromList(entry)}}));
   if (!builtin) actions.append(el("button", {type: "button", class: "delete danger", text: "刪除", on: {click: () => deleteEntry(entry, row.version)}}));
   return actions;
@@ -166,8 +166,13 @@ function catalogRow(row, previews) {
   previews.push({entry, box});
   const inDesigner = entry.kind === "construction" || entry.kind === "optimizable";
   const open = tunableLayers(entry) ? el("span", {class: "open-name", text: entry.label}) :
-    inDesigner ? el("a", {class: "open", href: designerUrl(entry.id), text: entry.label}) :
-      el("button", {type: "button", class: "open", text: entry.label, on: {click: () => openEntry(row, false)}});
+    inDesigner ? el("a", {class: "open", href: designerUrl(entry.id), text: entry.label, on: {click: event => {
+      // 用新分頁開（Ctrl／Shift／中鍵）這一頁留著，不用問；這一頁換過去才照編輯器的草稿問一次。
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return;
+      event.preventDefault();
+      leavePage(designerUrl(entry.id));
+    }}}) :
+      el("button", {type: "button", class: "open", text: entry.label, on: {click: () => { if (draftMayGo()) openEntry(row, false); }}});
   const total = layers.some(l => l.hasThickness) ? Number(layers.reduce((sum, layer) => sum + layer.mm, 0).toFixed(2)) + " mm" : "未知";
   const details = el("dl");
   for (const [name, value] of [["代號", entry.id], ["種類", kindText(entry)], ["總厚", total], ["阻抗怎麼得到", basis],

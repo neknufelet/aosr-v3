@@ -163,7 +163,9 @@ function readForm() {
   if (byId("seat-locked").checked) layout.seat_locked = true;
   else {
     layout.listening_distance_m = span("listen-low", "listen-high", {required: true});
-    layout.ear_height_m = num("ear-height", {required: true});
+    // 耳高沒手改（還是照方案取到公分顯示的那個數）就送方案原值：顯示取位不是輸入（主線審查第一步第 35 條）。
+    const ear = num("ear-height", {required: true});
+    layout.ear_height_m = facts && ear === nowShown["ear-height"] ? facts.primary_m[2] : ear;
   }
   if (facts && !facts.has_speaker_setup) {
     layout.speaker_height_m = num("speaker-height", {required: true});
@@ -458,10 +460,12 @@ async function readScheme(wanted, mine) {
 window.reloadSearchScheme = () => loadScheme();
 
 // 表單亮不亮：「＋ 禁區」在平面圖上（不在表單裡），表單收著（還在等上一場設定）時一起停用——那時加的那一塊，
-// 上一場設定回來就會被整排換掉（Astra 補審 #1130 r2-C）。
+// 上一場設定回來就會被整排換掉（Astra 補審 #1130 r2-C）。頁底「最多幾題」也不在表單裡，一樣停用：那時打的字，
+// 晚到的上一場設定或進階預設會蓋掉（主線審查第一步第 37 條）。
 function showForm(on) {
   byId("form-block").hidden = !on;
   byId("add-keep-out").disabled = !on;
+  byId("budget").disabled = !on;
 }
 
 function applyRoomFromInput() {
@@ -584,6 +588,14 @@ function measureLayout(room, left, right, primary, wall) {
 }
 window.measureLayout = measureLayout;
 const frontWall = () => byId("front-wall").value || facts.front_wall_guess;
+// 兩支喇叭照選的前牆量，各比平均淺多少、深多少（同 search_plan.js 拖「現在的喇叭」用的 view.now.spread）；不是兩支就當一樣深。
+function nowSpread() {
+  if (facts?.speakers_m?.length !== 2) return [0, 0];
+  const wall = frontWall(), axis = wall[0] === "x" ? 0 : 1, inward = wall[1] === "0" ? 1 : -1;
+  const plane = inward > 0 ? 0 : (axis === 0 ? facts.room_m.Lx : facts.room_m.Ly);
+  const own = facts.speakers_m.map((speaker) => (speaker[axis] - plane) * inward), mean = (own[0] + own[1]) / 2;
+  return [Math.min(...own) - mean, Math.max(...own) - mean];
+}
 function nowFor() {
   if (!facts) return null;
   if (facts.speakers_m?.length !== 2) return facts.now ?? null;
@@ -625,22 +637,38 @@ function moveAround() {
 // 存不成：四格照存著的填回去（連正在打字的那格），畫面不留沒存進去的位置（Astra 審包三第 2 條）。
 // 「現在」那幾格有沒存進方案的數字（紅框擋下、或還沒存完）：檢查與開跑都不送，不拿方案裡沒有的耳高去搜（五審高 2）。
 const NOW_FIELDS = ["now-front", "now-spacing", "now-listen", "ear-height"];
+// 周圍點離主位、天雲固定角度也一樣：右欄報錯、沒存的那一格還留著，開跑就照方案裡舊的值搜（主線審查第一步第 36 條）。
+// 天雲角照右欄的顯示比（search_cloud.js 的 drawAngle：伺服器換算好的 cloud_tilt_deg、沒有就當 0、取到千分位）；清空會照方案填回，不算改了。
+const tiltShown = (value) => Number(Number(value).toFixed(3));
 function unsavedNow() {
-  return NOW_FIELDS.some((id) => {
+  const typed = [...NOW_FIELDS, "around-distance"].filter((id) => !byId(id).disabled).some((id) => {
     const text = byId(id).value.trim();
     return (text === "" ? null : Number(text)) !== (nowShown[id] ?? null);
   });
+  const angle = byId("cloud-angle").value.trim();
+  return typed || (Boolean(facts?.has_cloud) && !byId("cloud-angle-fields").hidden && angle !== ""
+    && tiltShown(angle) !== tiltShown(facts.cloud_tilt_deg ?? 0));
 }
-const UNSAVED_NOW = "喇叭與座位「現在」那幾格改了還沒存（紅框的先改好），先不檢查";
+const UNSAVED_NOW = "喇叭與座位「現在」那幾格、周圍點或天雲角度改了還沒存（紅框或右欄講的那一格先改好），先不檢查";
 window.searchRefillNow = () => { if (facts) { fillNow(true); checkRanges(); window.drawSearchPlan?.(); } };
+// 照選的前牆量出來的「現在」用不了（間距或離喇叭照顯示取到公分不大於 0：選了垂直的牆、或座位在喇叭跟這面牆之間）：
+// 那三格改不好也不必改——停用、不擋存也不送，耳高照存（主線審查第一步包二審查 M2：修前那幾格紅框擋住 moveNow，
+// 耳高默默沒存，開跑又被「先改好」擋下）。看的是方案現在的位置（不是格子裡打的字），也不看前牆是不是離喇叭最近的那面：
+// 喇叭搬過半寬、最近的牆換了，或上一場選的前牆本來就不是最近那面，量得出來就照樣可改（包二複查 M-A）。
+const nowAway = () => {
+  const now = facts ? nowFor() : null;
+  return Boolean(now) && (cm(now.spacing_m) <= 0 || cm(now.listening_distance_m) <= 0);
+};
+const NOW_AWAY = "現在位置是照另一面牆量的，不影響開跑";
 function moveNow() {
   checkRanges();
-  if (!nowFor() || NOW_FIELDS.some((id) => byId(id).getAttribute("aria-invalid") === "true")) return;
+  const fields = nowAway() ? ["ear-height"] : NOW_FIELDS;
+  if (!nowFor() || fields.some((id) => byId(id).getAttribute("aria-invalid") === "true")) return;
   const value = (id) => Number(byId(id).value);
-  if (NOW_FIELDS.some((id) => byId(id).value.trim() === "" || !Number.isFinite(value(id)))) return;
+  if (fields.some((id) => byId(id).value.trim() === "" || !Number.isFinite(value(id)))) return;
   // 只送人改過的那幾格：沒動的不重算、不取位（不對稱的兩支喇叭只改耳高不會被拉成對稱）。
   const changes = {};
-  for (const [id, , key] of [...NOW, ["ear-height", null, "ear"]]) if (value(id) !== nowShown[id]) changes[key] = value(id);
+  for (const [id, , key] of [...NOW, ["ear-height", null, "ear"]]) if (fields.includes(id) && value(id) !== nowShown[id]) changes[key] = value(id);
   if (Object.keys(changes).length) window.moveSearchLayout?.({wall: frontWall(), changes});
 }
 
@@ -721,7 +749,8 @@ function defaultRanges(defaults) {
   const front = around(now.front_distance_m, low, deep);
   putSpan("front-low", "front-high", front);
   putSpan("spacing-low", "spacing-high", around(now.spacing_m, low, wide - cabinetWidth()));
-  putSpan("listen-low", "listen-high", around(now.listening_distance_m, low, deep - now.front_distance_m));
+  // 離喇叭最遠扣的是剛放的離前牆最遠，跟 checkRanges 同一條式子（主線審查第一步第 47 條：扣現在的離前牆，同一頁自己判越界）。
+  putSpan("listen-low", "listen-high", around(now.listening_distance_m, low, deep - front.high));
 }
 
 // 前牆那一軸多深、沿前牆多寬（照表單選的前牆）。
@@ -749,11 +778,22 @@ function checkRanges() {
     };
     // 「現在」那幾格是取到公分顯示的：比的時候讓半公分（複審新中 5：真的間距沒出界，顯示的 3.80 比 3.796 大就擋）。
     // 只放過沒動過的那一格（照方案填的）；人手打的照實比（三審：手填 3.80 越過 3.796 不准放行）。
+    // 照選的前牆量不出能用的「現在」（nowAway）：那幾格出界照樣紅框，但不算進開跑的判準——開跑看候選範圍，伺服器也只核範圍
+    // （主線審查第一步第 33 條：選垂直的那面牆，現況量出間距 0，合法的範圍被擋）。量得出來就跟喇叭靠的那面牆一樣判（包二複查 M-A）。
+    const nowWall = !nowAway();
     const one = (id, top, word) => {
       const v = value(id), slack = v === nowShown[id] ? 0.005 : 1e-9;
-      if (v !== null && (v <= 0 || v > top + slack)) flag([id], word);
+      if (v !== null && (v <= 0 || v > top + slack)) { if (nowWall) flag([id], word); else bad.add(id); }
     };
     one("now-front", deep, "喇叭超出房間");
+    // 打的離前牆只核平均時，兩支不一樣深的較淺那支會被搬到前牆外、較深那支會被搬到後牆外，存檔才被伺服器拒收：
+    // 每一支自己的離前牆（取到公分）都要大於 0、不超過後牆，同平面圖拖曳每一支各自夾的上下界（主線審查第一步包二複查 L2 補）。
+    // 只核人打的值；照方案填的那一格是方案現在的位置。
+    const typedFront = value("now-front"), spread = nowSpread();
+    const typed = !bad.has("now-front") && typedFront !== null && typedFront !== nowShown["now-front"];
+    const ownWord = !typed ? "" : cm(typedFront + spread[0]) <= 0 ? "有一支喇叭會超出前牆"
+      : cm(typedFront + spread[1]) > deep ? "有一支喇叭會超出後牆" : "";
+    if (ownWord) { if (nowWall) flag(["now-front"], ownWord); else bad.add("now-front"); }
     one("now-spacing", wide - cabinet, "兩支喇叭超出側牆");
     // 離前牆那一格沒動過就拿存著的原值算後牆（四審高 2：顯示取到公分的 1.01 比原值 1.006 大，合法的座位被擋）。
     const front = value("now-front") === nowShown["now-front"] ? nowFor()?.front_distance_m ?? 0 : value("now-front") ?? 0;
@@ -771,9 +811,24 @@ function checkRanges() {
     if (bad.has(id)) byId(id).setAttribute("aria-invalid", "true");
     else byId(id).removeAttribute("aria-invalid");
   }
+  drawNowAway();
   rangeProblem = words.join("、");
   byId("range-message").textContent = rangeProblem;
   drawBusy();
+}
+
+// 「現在」那三格停用時，喇叭那兩格底下一句白話（M2）；節點第一次要講時才建，換回量得出來的前牆就清空（空的不佔位）。
+function drawNowAway() {
+  const away = nowAway();
+  for (const [id] of NOW) byId(id).disabled = away;
+  let note = byId("now-away");
+  if (!note && away) {
+    note = document.createElement("p");
+    note.id = "now-away";
+    note.className = "ss-small";
+    byId("now-front").closest(".ss-now").after(note);
+  }
+  if (note) note.textContent = away ? NOW_AWAY : "";
 }
 
 function defaultAdvanced(defaults) {

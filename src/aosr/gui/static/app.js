@@ -7,6 +7,8 @@ let runId;
 let timer;
 let otherTimer;
 let otherAsking = false;
+// 上一次列在「另一筆」的計算代號：有一筆不在了（算完、停掉、失敗）就重讀結果清單（showOtherRuns）。
+let otherSeen = new Set();
 // 每次換主畫面跟的那筆（接回、改看、開算）就加一；等完回覆時號碼已經不是最新的，那一次就不排計時器（#796 審查）。
 let followSeq = 0;
 // 這一次開算之後表單有沒有被改過；改過的話算完不把連結掛在表單旁邊。
@@ -313,7 +315,11 @@ function showFurnitureCoordinates(data) {
     for (const [index, axis] of ["x", "y"].entries()) {
       const input = $(`furniture-${entry.role}-${axis}`);
       if (!input || input.value !== input.dataset.shown) continue;
-      input.value = input.dataset.shown = at ? roomText(at[index]) : "";
+      const next = at ? roomText(at[index]) : "";
+      // 正在打的那一格、或數目一樣只是寫法不同（打到「2.」「2.0」時伺服器換算回 2）：不改寫，改寫會吃掉小數點，
+      // 再打一個 5 就成了 25 公尺（逐塊審主線第二步「網頁骨架與存檔」高 2，agy A1）。
+      if (document.activeElement === input || (next !== "" && input.value !== "" && Number(input.value) === Number(next))) continue;
+      input.value = input.dataset.shown = next;
     }
   }
 }
@@ -330,15 +336,29 @@ function seatFrame() {
 }
 // 打過的房間座標換回跟著主位的前方、左方。只換打過的那一軸：另一軸照存的前方、左方在現在的主位算（主位剛挪、
 // 預覽還沒回來時，格子裡另一軸還是舊位置）。沒打過、空著或定不出面向就不動原本的前方、左方。
+// 清空過一軸、改定了（離開那一格）：前方、左方記成缺值，圖面檢查與存檔照「沒填」擋下，不准留著舊位置、畫面上另一軸卻是
+// 新數字（逐塊審主線第二步「網頁骨架與存檔」高 2，Astra 2-07）。缺值前那一份記在 lastPlaced：填回來時沒打的那一軸照它算
+// （預覽在缺值時給不出座標，會把沒打的那一格也清空）。還在那一格裡清空、重打（Ctrl+A 再打字）不算，照舊位置等打完。
+const lastPlaced = new WeakMap();
 function placeFromRoom(item, role) {
-  const inputs = ["x", "y"].map(axis => $(`furniture-${role}-${axis}`));
+  const inputs = ["x", "y"].map(axis => $(`furniture-${role}-${axis}`)), placement = item.placement;
+  const missing = !Number.isFinite(placement.forward_m) || !Number.isFinite(placement.left_m);
+  const base = missing ? lastPlaced.get(item) : placement;
   const typed = inputs.map(input => input.value !== input.dataset.shown);
-  if (!typed.some(Boolean)) return;
+  if (!typed.some(Boolean) && !missing) return;
   const frame = seatFrame();
-  if (!frame) return;
-  const {seat, forward, left} = frame, placement = item.placement;
+  if (!frame || !base) return;
+  const {seat, forward, left} = frame;
   const target = [0, 1].map(i => typed[i] ? numericInput(inputs[i].id)
-    : seat[i] + placement.forward_m * forward[i] + placement.left_m * left[i]);
+    : seat[i] + base.forward_m * forward[i] + base.left_m * left[i]);
+  const blank = [0, 1].filter(i => typed[i] && !Number.isFinite(target[i]));
+  if (blank.length) {
+    if (blank.some(i => document.activeElement !== inputs[i])) {
+      if (!missing) lastPlaced.set(item, {forward_m: placement.forward_m, left_m: placement.left_m});
+      placement.forward_m = placement.left_m = null;
+    }
+    return;
+  }
   if (!target.every(Number.isFinite)) return;
   const away = [target[0] - seat[0], target[1] - seat[1]];
   placement.forward_m = Math.round((away[0] * forward[0] + away[1] * forward[1]) * 1e9) / 1e9 + 0;
@@ -600,7 +620,7 @@ async function updateMultiples() {
 // 訊息列換了新的一句，「打開」「開一份新的」與「另存新名字」旁邊上一次的結果就過時了，一起清掉。
 // 改了就自動檢查那一次（refreshPlan 的 auto，#1265 單元 6）寫訊息列時 besides 是 false：那是離開一格順手做的，不是按了哪一顆，
 // 按鈕旁邊那幾句（沒打開的原因、沒另存、沒開新的）與存檔那一句照留，要等下一次按鈕自己的回話才換。
-// 訊息列寫過幾次（自動檢查那一次要知道自己出發之後有沒有別的回話寫進來）。
+// 訊息列寫過幾次（平面圖檢查要知道自己出發之後有沒有別的回話寫進來：自動那一次整句不寫，其餘不寫「檢查通過」）。
 let saidCount = 0;
 function say(text, kind, besides = true) {
   saidCount += 1;
@@ -778,6 +798,18 @@ function stillTyping() { return Boolean(typingIn && typingIn.isConnected && docu
 // deleting：按了刪掉開著的那一份、確認還沒答完（archiveScheme）。這段不存：存了會用原名或新名字把要刪的改動又存一份（審查 #1456 第 1 條）。
 // 記的是按下那一次自己的記號、由那一次自己放（審查 #1456 第 5 條）：同時只准一個，第二下照忙碌擋下，不碰第一下的停存。
 let deleting = null;
+// 重新整理、關分頁、網址列換頁走不到頁內連結那一問（home.js 的 guardLeave）：還有沒存好的（游標還停在改好的那一格、
+// 每秒那一次照上面先不存；剛改定還沒輪到存；存不進去；正在存），瀏覽器先問一句；問的同時開離開前那一次存檔，
+// 按「留下」時已經在存（逐塊審主線第二步「網頁骨架與存檔」高 1，Astra 2-01）。
+// 離開沒成、或按「上一頁」把這一頁原樣搬回來：照常再問。
+window.addEventListener("pageshow", () => { window.leavingAsked = false; });
+// 頁內連結那一問已經答過（存好了、或選了「不存走」）：home.js 設 leavingAsked，這裡不再問第二次。
+window.addEventListener("beforeunload", event => {
+  if (window.leavingAsked || (!autosaving && !autosaveWanted(true))) return;
+  if (!autosaving) runAutosave(true);
+  event.preventDefault();
+  event.returnValue = true;
+});
 function autosaveWanted(leaving) {
   return Boolean(scheme && openedId !== null && !inputBusy && !deleting && (leaving || !newSchemePending) && formHasEdits()
     && (leaving || (!stillTyping() && !window.pendingRoomResize?.())));
@@ -1590,9 +1622,16 @@ async function showOtherRuns() {
     return row;
   }));
   list.hidden = !others.length;
+  // 背景那一筆算完了：重讀結果清單，那一份才會標成「算過了」——不讀的話底列照舊說還沒算過，04 結果也看不到它，
+  // 一改就照原名存、被伺服器擋下（逐塊審主線第二步「網頁骨架與存檔」高 3，agy A2）。
+  // 讀不到就留著那幾個代號，下一次問的時候再讀。
+  const ended = [...otherSeen].some(id => !activeRuns.some(item => item.run_id === id));
+  let read = !ended;
+  if (ended) try { await loadResultList(); read = true; } catch { /* 下一次再讀 */ }
+  if (read) otherSeen = new Set(others.map(item => item.run_id));
   // 列著別筆時每兩秒重問一次，算完的那筆就從這裡拿掉，不留過期的「計算中」。
   clearTimeout(otherTimer);
-  if (others.length) otherTimer = setTimeout(() => action(showOtherRuns), 2000);
+  if (others.length || !read) otherTimer = setTimeout(() => action(showOtherRuns), 2000);
 }
 async function follow(id) {
   runId = id; $("stop").disabled = false;
@@ -1609,7 +1648,7 @@ async function follow(id) {
 // 不帶 sent 的：等分區縮放（房間尺寸改了，#1266）醒來時已經不是最新那一次，就不送平面圖檢查，直接退出（最新那一次自己會問、會記）；
 // 回來時已經不是最新、或表單已換成別份方案（例如開頁途中開機範本那一次晚到），整筆丟掉——不畫、不寫訊息列、不清任何提示。
 // 帶 sent 的（存檔、另存、從範本開新的）一律不丟（5c 第三趟，複查第 1 條）：呼叫的人要拿 planProblems 與訊息列講沒存成的原因，
-// 照 #1265 單元 5c 以前的做法畫圖、寫訊息列、更新 planProblems，再回伺服器收不收。
+// 照 #1265 單元 5c 以前的做法畫圖、寫訊息列、更新 planProblems，再回伺服器收不收（只有「檢查通過」那一句，出發之後別的回話先寫了就不寫）。
 // 不變式：所有請求都結束之後，頂條那一句是最新那一次的結果（最新那一次一定走到 settle），不會停在「檢查中…」。
 // 丟錯（連不上、表單收不起來）也記成「沒檢查成」。
 // auto：改定一格自動發的那一次（#1265 單元 6，bootInputPage 的 AUTO_CHECK_AREAS）。限制照樣每一次都重問（第二趟發現 1：
@@ -1639,9 +1678,11 @@ async function refreshPlan(sent, auto = false) {
   const latest = () => turn === planSeq;
   // 只記問表單現況的那幾次（不帶 sent）：帶 sent 的是按下那一刻抄的那一份，晚到時會改寫 planProblems，不算頂條畫的這一份。
   const settle = (state, count, words, problems) => { if (latest()) { if (!sent) planShownFor = asked; planChecked(state, count, words, problems); } };
-  const quiet = () => auto && saidCount !== saidAt;
+  // said：這一次出發之後訊息列有沒有別的回話寫進來。quiet：自動那一次只要有就整句不寫（錯誤、問題、通過都一樣）。
+  const said = () => saidCount !== saidAt;
+  const quiet = () => auto && said();
   planChecking();
-  try { return await checkPlan(sent, latest, settle, auto, quiet); } catch (error) {
+  try { return await checkPlan(sent, latest, settle, auto, quiet, said); } catch (error) {
     settle("error", 1, errorText(error));
     // 已經不是最新那一次（後面又問過、或換了方案）：跟回覆成功那一條一樣整筆丟掉，訊息列也不寫（審查 #1459 第 1 條）。
     if (!sent && !latest()) return false;
@@ -1651,7 +1692,7 @@ async function refreshPlan(sent, auto = false) {
     return false;
   }
 }
-async function checkPlan(sent, latest, settle, auto, quiet) {
+async function checkPlan(sent, latest, settle, auto, quiet, said) {
   const resize = window.pendingRoomResize();
   if (resize && !sent) {
     await resize;
@@ -1685,7 +1726,9 @@ async function checkPlan(sent, latest, settle, auto, quiet) {
   }
   shownPlan = plan;
   drawShownPlan();
-  if (!quiet()) {
+  // 「檢查通過」晚回來時不蓋掉它出發之後才寫的那一句（按鈕的回話、警告），按了才問的那一次也一樣：
+  // 換模式那一下問的檢查伺服器慢，回來前已經按了「用第 1 間，下一步」寫了警告，舊的通過不能把它蓋掉。頂條照樣記。
+  if (!said()) {
     say(plan.message, "ok", !auto);
     // 「檢查通過」頂條狀態旁那一句已經寫了（check_state.js）：訊息列這一句照寫（存檔、另存照抄它），但不再顯示第二次（home.css）。
     $("messages").dataset.echo = "check";
