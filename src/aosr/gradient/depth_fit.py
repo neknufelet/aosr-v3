@@ -209,10 +209,19 @@ def _layers_depth(layers: Sequence[object]) -> Decimal:
     return sum((Decimal(repr(layer_depth_m(layer))) for layer in layers), Decimal(0))
 
 
+def layers_total_m(layers: Sequence[object]) -> float:
+    """這幾層厚度加總（公尺，``math.fsum``）。每一層都有限、不為負，加起來超過浮點能表示的範圍時當無限大（一定超過任何
+    有限上限），不讓 ``fsum`` 的溢位例外變成伺服器錯誤（Astra 補審 #1285 第 7 條）。"""
+    try:
+        return math.fsum(layer_depth_m(layer) for layer in layers)
+    except OverflowError:
+        return math.inf
+
+
 def layers_exceed(layers: Sequence[object], cap: float) -> bool:
-    """這幾層加起來比上限深（``math.fsum``，放過 :data:`DEPTH_SLACK_M`）。逐字同網頁固定區那一把
+    """這幾層加起來比上限深（:func:`layers_total_m`，放過 :data:`DEPTH_SLACK_M`）。逐字同網頁固定區那一把
     （``zone_limits.added_depth`` 加總、``depth > cap + EDGE_MERGE_TOL``），同一份材料兩邊不會判得不一樣。"""
-    return math.fsum(layer_depth_m(layer) for layer in layers) > cap + DEPTH_SLACK_M
+    return layers_total_m(layers) > cap + DEPTH_SLACK_M
 
 
 def fixed_fit(target: str, material: object, cap: float) -> TargetFit:

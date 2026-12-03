@@ -52,7 +52,9 @@ from starlette.routing import Route
 
 from aosr.config.material_gradient import NONE_TARGET, SCHEME_MATERIAL, MaterialGradientSettings, centimeters, fixed_target, is_fixed_target
 from aosr.geometry.shoebox import Room
-from aosr.gradient.depth_fit import TargetFit, ZoneRange, fixed_fit, fixed_material_depth_m, narrowed_family, range_problem, ranged_misfits, target_fit
+from aosr.gradient.depth_fit import (
+    TargetFit, ZoneRange, fixed_fit, fixed_material_depth_m, layers_total_m, narrowed_family, range_problem, ranged_misfits, target_fit,
+)
 from aosr.gui.labels import WALLS as WALL_WORDS
 from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
@@ -63,7 +65,7 @@ from aosr.gui.zone_construction import (
 )
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_room, too_small
 from aosr.materials.construction_models import (
-    Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial, layer_depth_m,
+    Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
 )
 from aosr.materials.library import MeasuredTable
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
@@ -243,7 +245,13 @@ def added_depth(material: SurfaceMaterial) -> float | None:
     """貼上去的總深（公尺）：只算得出貼在原牆上的構造；直接取代牆面的材料回 None（看不出貼了多深）。"""
     if not isinstance(material, MountedOnWall):
         return None
-    return math.fsum(layer_depth_m(layer) for layer in material.layers)
+    return layers_total_m(material.layers)
+
+
+def metres_words(value: float) -> str:
+    """總深寫給人看：有限照 ``:g`` 寫幾公尺；每層加起來超過能計算的範圍（:func:`~aosr.gradient.depth_fit.layers_total_m`
+    回無限大）不寫英文字，寫白話。"""
+    return f"{value:g} 公尺" if math.isfinite(value) else "大到算不出來（每層加起來超過能計算的範圍）"
 
 
 def _number_pair(value: object) -> tuple[float, float] | None:
@@ -385,7 +393,7 @@ def _saved_depth_problems(material: ComparisonMaterial, cap: DepthCap) -> list[P
                   else "看不出這一區現在的材料有多深")
         return [Problem(code="depth_unknown", level="red",
                         text=f"{reason}，無法確認是否符合上限 {cap.words()}。請回「這間房貼什麼」重選一筆材料")]
-    depth = f"這一區現在的構造總深 {fit.material_m:g} 公尺"
+    depth = f"這一區現在的構造總深 {metres_words(fit.material_m)}"
     if fit.usable:
         return [Problem(code="depth_fits", level="note", text=f"{depth}，放得進深度上限 {cap.words()}")]
     return [Problem(code="depth_over", level="red", text=f"{depth}，超過深度上限 {cap.words()}")]
@@ -421,10 +429,10 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
     depth = added_depth(material) if isinstance(material, MountedOnWall) else None
     if (depth is not None and construction is not None and construction.under_counts
             and isinstance(material, MountedOnWall) and isinstance(material.wall, Assembly)):
-        total = math.fsum(layer_depth_m(layer) for layer in (*material.wall.layers, *material.layers))
+        total = layers_total_m((*material.wall.layers, *material.layers))
         if total > cap.value_m + EDGE_MERGE_TOL:
             return [Problem(code="depth_over", level="red",
-                            text=f"貼上去總深 {total:g} 公尺（連背後之前選上去的那一塊），超過深度上限 {cap.words()}")]
+                            text=f"貼上去總深 {metres_words(total)}（連背後之前選上去的那一塊），超過深度上限 {cap.words()}")]
         return []
     if depth is None:
         if construction is not None:
@@ -436,7 +444,7 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
                         text=f"這一區的材料直接取代牆面、看不出貼了多深，上限 {cap.words()} 比不了")]
     if depth > cap.value_m + EDGE_MERGE_TOL:
         return [Problem(code="depth_over", level="red",
-                        text=f"貼上去總深 {depth:g} 公尺，超過深度上限 {cap.words()}")]
+                        text=f"貼上去總深 {metres_words(depth)}，超過深度上限 {cap.words()}")]
     return []
 
 
@@ -493,7 +501,7 @@ def target_line(fit: TargetFit, cap: DepthCap, targets: DepthTargets, *, level_w
     if fit.reason == "shallower_than_family":
         text = f"{name}：不可用——深度上限 {case}比這一組最淺排法 {fit.shallowest_m:g} 公尺還淺（個案上限擋住）"
     elif fit.reason == "fixed_too_deep":
-        text = f"{name}：不可用——總深 {fit.material_m:g} 公尺超過深度上限 {case}（個案上限擋住）"
+        text = f"{name}：不可用——總深 {metres_words(cast(float, fit.material_m))}超過深度上限 {case}（個案上限擋住）"
     elif fit.reason == "fixed_not_comparable":
         text = f"{name}：不可用——直接取代牆面、看不出多深，有深度上限的區不能用（限制是硬的）"
     elif is_fixed_target(fit.target):
