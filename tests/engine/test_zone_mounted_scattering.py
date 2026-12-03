@@ -17,6 +17,11 @@ from tests.engine.test_gui_zone_modes import PRESET, OTHER, _cut_document, _libr
 
 OWN = {"value": 0.4, "source": "考卷自填，不是真材料的數字"}
 ROUGH = {"value": 0.83, "source": "考卷自填，不是真材料的數字"}
+PANEL: dict[str, object] = {"kind": "fixed", "id": "rough_panel", "label": "粗面板（考卷自編）", "provenance": "measured",
+                            "source": "考卷自填", "scattering": ROUGH, "material": {"kind": "assembly", "backing": "rigid", "layers": [
+                                {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 19100.0, "material_class": "fibrous"}]}}
+BACK: dict[str, object] = {"kind": "fixed", "id": "back_plate", "label": "背板（考卷自編）", "provenance": "measured",
+                           "source": "考卷自填", "material": {"kind": "constant_impedance", "impedance_pa_s_m": 5000.0}}
 
 
 def _zone(document: dict[str, object]) -> dict[str, object]:
@@ -31,21 +36,17 @@ def _apply(document: dict[str, object], setting: dict[str, object], result: dict
         zone["scattering"] = result["scattering"]
     else:
         zone.pop("scattering", None)
-    if "mounted_wall_scattering" in result:
-        setting["mounted_wall_scattering"] = result["mounted_wall_scattering"]
-    else:
-        setting.pop("mounted_wall_scattering", None)
+    for key in ("mounted_wall_scattering", "backing_entry", "backing_wall", "backing_scattering"):
+        if key in result:
+            setting[key] = result[key]
+        else:
+            setting.pop(key, None)
 
 
 @pytest.mark.parametrize("pasted_scattering", [None, ROUGH], ids=["plain", "rough"])
 def test_pasting_then_unwrapping_brings_back_the_zone_scattering(client: TestClient, tmp_path: Path,
                                                                  pasted_scattering: dict[str, object] | None) -> None:
-    entry: dict[str, object] = {"kind": "fixed", "id": "rough_panel", "label": "粗面板（考卷自編）", "provenance": "measured", "source": "考卷自填",
-             "material": {"kind": "assembly", "backing": "rigid", "layers": [
-                 {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 19100.0, "material_class": "fibrous"}]}}
-    if pasted_scattering is not None:
-        entry["scattering"] = pasted_scattering
-    _library_with(tmp_path, entry)
+    _library_with(tmp_path, PANEL)
     document = _cut_document()
     _zone(document)["scattering"] = OWN
     wall = deepcopy(_zone(document)["material"])
@@ -80,3 +81,29 @@ def test_pasting_over_a_paste_and_saving_keeps_the_record(client: TestClient) ->
     # 沒有紀錄（舊設計設定）照舊：拆下來的原牆不帶散射。
     plain = derive_baseline(Scheme.model_validate(document))
     assert next(zone for zone in plain.zones if zone.wall == "x0" and zone.zone_id == "z1").baseline_scattering is None
+
+
+@pytest.mark.parametrize("pasted", [PRESET, "rough_panel"], ids=["plain", "rough"])
+def test_pasting_then_swapping_the_backing_and_back_keeps_the_zone_scattering(client: TestClient, tmp_path: Path,
+                                                                              pasted: str) -> None:
+    """複審：貼上之後改交給搜尋、背後換成材料庫一筆，再換回原牆。修前換背後時記的「換之前的散射」是貼上去那一筆的
+    （沒帶就是空的），不是原牆自己的 0.4：原牆基準與換回來的原牆都拿錯（Astra 補審 #1109 r2-N2 複審）。"""
+    _library_with(tmp_path, PANEL, BACK)
+    document = _cut_document()
+    _zone(document)["scattering"] = OWN
+    wall = deepcopy(_zone(document)["material"])
+    setting: dict[str, object] = {}
+    status, result = _post(client, document, "z1", choice="fixed", material_id=pasted)
+    assert status == 200 and cast(dict[str, object], result["material"])["kind"] == "mounted_on_wall", result
+    _apply(document, setting, result)
+    status, result = _post(client, document, "z1", choice="backing", material_id="back_plate", **setting)
+    assert status == 200 and result["backing_wall"] == wall, result
+    assert result.get("backing_scattering") == OWN, "背後換之前記的散射不是原牆自己的"
+    _apply(document, setting, result)
+    saved = DesignSettings.model_validate({"scheme_id": "room109", "zones": {"x0": {"z1": {"mode": "search", **setting}}}})
+    row = next(zone for zone in derive_baseline(Scheme.model_validate(document), settings=saved).zones
+               if zone.wall == "x0" and zone.zone_id == "z1")
+    assert row.baseline_scattering is not None and row.baseline_scattering.model_dump(mode="json") == OWN
+    sent = {key: value for key, value in setting.items() if key != "backing_entry"}  # 網頁送的是背後換之前那幾格，不送代號
+    status, result = _post(client, document, "z1", choice="original", **sent)
+    assert status == 200 and result["material"] == wall and result.get("scattering") == OWN, result

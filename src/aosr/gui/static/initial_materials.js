@@ -382,13 +382,18 @@ async function change(group, entry) {
   // 新名字時，送去換的是舊名字那一份，表單被切回舊名、之後存檔被拒）。
   let swapped = [];
   if (await changeInputScheme(async () => changed(wallDocument(), group, entry, swapped = []))) {
-    for (const [wall, key] of swapped) forgetReplacedEntry(wall, key);
+    for (const [wall, key, under] of swapped) {
+      forgetReplacedEntry(wall, key);
+      // 貼層背後換成新的那一筆：原牆自己的散射紀錄跟著換成它的（沒帶就不記），拆掉貼層、原牆基準才照新牆（#1109 r2-N2 複審）。
+      if (under) setZoneSetting(wall, key, {...zoneSetting(wall, key), mounted_wall_scattering: structuredClone(under)});
+    }
     markStale(); await refreshPlan();
   }
   renderInitialMaterials();
   return true;
 }
-// swapped：換掉了哪幾區那一塊（[面, 區]），換成功之後拿掉它們「選上去取代牆面的那一筆」紀錄。
+// swapped：換掉了哪幾區那一塊（[面, 區]；貼層背後換掉的多帶新那一筆的散射，沒帶是 null），換成功之後拿掉它們「選上去取代
+// 牆面的那一筆」紀錄，貼層背後的散射紀錄換成新那一筆的。
 function changed(document, group, entry, swapped = []) {
   if (group.corner) {
     const own = {material: entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[group.walls[0]]}};
@@ -408,7 +413,7 @@ function changed(document, group, entry, swapped = []) {
         zone.material = structuredClone(after); swapped.push([wall, zoneKey(zone)]);
         if (entry?.scattering) zone.scattering = structuredClone(entry.scattering); else delete zone.scattering;
       } else if (zone.material.kind === "mounted_on_wall" && sameMaterial(zone.material.wall, before)) {
-        zone.material.wall = structuredClone(after); swapped.push([wall, zoneKey(zone)]);
+        zone.material.wall = structuredClone(after); swapped.push([wall, zoneKey(zone), entry?.scattering ?? null]);
       }
     }
   }

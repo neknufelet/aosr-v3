@@ -4,18 +4,20 @@
 import json
 from pathlib import Path
 
-from playwright.sync_api import Browser
+from playwright.sync_api import Browser, expect
 
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine.test_gui_browser import _open, _serve, browser as browser
+from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
+from tests.engine.test_gui_initial_materials_browser import _pick, _row, _zoned_room
+from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _save as _save_room, _write
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
 from tests.engine.test_gui_zone_overview_tasks_browser import _apply, _prepare, _save
 from tests.engine.test_gui_zone_page_v2_browser import _open_zone
-from tests.engine.test_zone_mounted_scattering import OWN, ROUGH
+from tests.engine.test_zone_mounted_scattering import OWN, PANEL, ROUGH
 
-PANEL = {"kind": "fixed", "id": "rough_panel", "label": "粗面板（考卷自編）", "provenance": "measured", "source": "考卷自填",
-         "scattering": ROUGH, "material": {"kind": "assembly", "backing": "rigid", "layers": [
-             {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 19100.0, "material_class": "fibrous"}]}}
+SHINY = {"value": 0.6, "source": "考卷自填，不是真材料的數字"}
+HARD_SHINY = {"kind": "fixed", "id": "shiny_wall", "label": "亮面硬牆（考卷自編）", "provenance": "measured", "source": "考卷自填",
+              "scattering": SHINY, "material": {"kind": "constant_impedance", "impedance_pa_s_m": 52000.0}}
 Z1 = "() => [zoneList('yL').find(z => zoneKey(z) === 'z1'), zoneSetting('yL', 'z1')]"
 
 
@@ -51,3 +53,32 @@ def test_pasting_then_keeping_the_wall_brings_back_the_zone_scattering(tmp_path:
         assert restored["material"] == wall and restored.get("scattering") == OWN, restored
         assert "mounted_wall_scattering" not in setting, setting
         assert watched.page_errors == []
+
+
+def test_changing_the_wall_under_a_paste_on_page_one_records_the_new_walls_scattering(tmp_path: Path, browser: Browser) -> None:
+    """複審：01 換初始材質時，貼層背後那一面跟著換；紀錄要換成新那一筆的散射（沒帶就拿掉），不是只丟掉——
+    丟掉的話拆掉貼層、原牆基準都掉回預設值，跟沒貼的那一區（換成新那一筆的散射）對不上（#1109 r2-N2 複審）。"""
+    document, _ = _zoned_room()
+    _write(tmp_path, document)
+    library = {"schema_version": "aosr.material_library.v1", "materials": [HARD_SHINY]}
+    (tmp_path / "materials.json").write_text(json.dumps(library, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / "designs").mkdir(exist_ok=True)
+    design = {"schema_version": "aosr.zone_design.v1", "scheme_id": ROOM,
+              "zones": {"x0": {"a": {"mode": "fixed", "mounted_wall_scattering": OWN}}}}
+    (tmp_path / "designs" / f"{ROOM}.json").write_text(json.dumps(design), encoding="utf-8")
+    record = "() => zoneSetting('x0', 'a').mounted_wall_scattering ?? null"
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        assert page.evaluate(record) == OWN
+        _row(page, "x0").click()  # 固定阻抗那一列寫數字不寫名字，不能用 _pick 等名字
+        page.locator("#initial-materials .initial-pick button").filter(has_text="亮面硬牆").click()
+        expect(_row(page, "x0")).to_contain_text("固定阻抗 52,000")
+        assert page.evaluate(record) == SHINY
+        assert page.evaluate("() => zoneList('x0').find(z => zoneKey(z) === 'b').scattering") == SHINY
+        _save_room(page, design=True)
+        saved = json.loads((tmp_path / "designs" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        assert saved["zones"]["x0"]["a"]["mounted_wall_scattering"] == SHINY
+        _pick(page, "x0", "一般硬牆面")
+        assert page.evaluate(record) is None
+        _assert_quiet(watched)
