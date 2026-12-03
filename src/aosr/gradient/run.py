@@ -101,7 +101,7 @@ from aosr.gradient.template_segment import (
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.library import FixedEntry
 from aosr.materials.search_library import (
-    PresetMaterial, SearchEntry, SearchMaterials, fixed_candidates, read_snapshot_entries, with_user_materials, with_user_presets,
+    PresetMaterial, SearchEntry, SearchMaterials, fixed_candidates, read_snapshot_entries, refuse_family_clash, with_user_materials, with_user_presets,
 )
 from aosr.gradient.boundary import (BoundaryKey, material_keys, named_materials, partition_identity, scheme_patch_keys, surface_ids)
 from aosr.physics.fem_reduced_boundary import boundary_patches, PatchKeys
@@ -543,11 +543,12 @@ def _check_same_points(given: SchemePoints, scheme: SchemePoints, what: str) -> 
 
 def project_materials(project: GradientProject) -> SearchMaterials:
     """這一跑的材料：讀 ``settings_path`` 與產品構造預設清單，有材料快照就把快照裡的使用者材料接成家族
-    （讀資料夾裡那份、SHA-256 要等於記的，不讀網頁資料夾裡現在的材料庫）；步數上限還沒套。"""
+    （讀資料夾裡那份、SHA-256 要等於記的，不讀網頁資料夾裡現在的材料庫）；代號跟家族同名照網頁那一句拒收；步數上限還沒套。"""
     settings = load_material_gradient_settings(project.settings_path)
     entries: tuple[SearchEntry, ...] = ()
     if project.materials_path is not None and project.materials_sha256 is not None:
         entries = read_snapshot_entries(Path(project.materials_path), project.materials_sha256).materials
+    refuse_family_clash(settings, entries)
     return with_user_materials(settings, presets_table(), entries)
 
 
