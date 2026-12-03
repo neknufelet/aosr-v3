@@ -106,6 +106,8 @@ body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
 .fact .v{line-height:1.5;min-width:0}
 .fact .v small{display:block;color:var(--soft);font-size:.8125rem}
 .fact .v small[hidden]{display:none}
+.mode-row{padding:.5rem 0 .25rem}
+.mode-row .note{margin:.5rem 0 0;color:var(--soft);font-size:.8125rem;line-height:1.5}
 .fact-note{margin:.2rem 0 0;font-size:.8125rem;line-height:1.5}
 .fact-note:empty,.fact-note[hidden]{display:none}
 #speaker-setup-notice,#furniture-notice{color:var(--soft);font-weight:400}
