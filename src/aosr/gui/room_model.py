@@ -29,7 +29,7 @@ from aosr.geometry.room_shell import RoomShell, check_room_shell
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, placement
-from aosr.materials.library import LibraryEntry, builtin_entries, full_library
+from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, full_library
 from aosr.reporting.room_shell_picture import cutaway_svg, layer_color
 
 # 「硬牆」的選項代號：材料代號一定是小寫英文字母開頭，這個代號不會跟任何一筆材料撞到。
@@ -83,9 +83,10 @@ class RoomModels:
             return builtin_entries()
 
     def choices(self) -> list[dict[str, str]]:
-        """下拉選單：硬牆在最前，材料照「能用在哪」分組（組的順序同材料庫那一頁），組內照材料庫順序。"""
+        """下拉選單：硬牆在最前，材料照「能用在哪」分組（組的順序同材料庫那一頁），組內照材料庫順序。
+        要貼在原牆上的構造不列：一個圖層只有一個材料欄，指定不了被貼的那面牆。"""
         order = list(GROUP_SHORT_WORDS)
-        entries = sorted(self.library(), key=lambda entry: order.index(placement(entry).group))
+        entries = sorted((entry for entry in self.library() if not _needs_wall(entry)), key=lambda entry: order.index(placement(entry).group))
         return [{"key": HARD_KEY, "label": "硬牆", "group": ""},
                 *({"key": entry.id, "label": entry.label, "group": GROUP_SHORT_WORDS[placement(entry).group]}
                   for entry in entries)]
@@ -144,6 +145,10 @@ class RoomModels:
         entries = {entry.id: entry for entry in self.library()}
         if any(not isinstance(value, str) or (value != HARD_KEY and value not in entries) for value in chosen.values()):
             raise ValueError("材料選項無效：每個圖層給一個材料代號（字串），或硬牆")
+        mounted = sorted({entries[value].label for value in chosen.values() if value != HARD_KEY and _needs_wall(entries[value])})
+        if mounted:
+            raise ValueError(f"「{'」「'.join(mounted)}」要貼在原牆上才成立；自訂房間的圖層還指定不了被貼的那面牆，"
+                             "請改選別的材料（修前這一種照剛背默默算）")
         snapshot = {"model_path": str(self.models / model_id / "model.3dm"),
                     "material_by_layer": {name: None if chosen[name] == HARD_KEY
                                           else entries[chosen[name]].model_dump(mode="json") for name in layers}}
@@ -221,3 +226,9 @@ def room_model_routes(models: RoomModels, static: Path) -> list[Route]:
     return [Route("/room-model", page), Route("/api/room-models", upload, methods=["POST"]),
             Route("/api/room-models/{model_id}/runs", start, methods=["POST"]),
             Route("/api/room-model-jobs/{run_id}", job)]
+
+
+def _needs_wall(entry: LibraryEntry) -> bool:
+    """要貼在原牆上的構造（背後接那一區的原牆）：自訂房間一個圖層只有一個材料欄，給不了原牆，實算只能照剛背——
+    不列、不收（逐塊審主線第二步「構造與實測輸入」高 2-06）。"""
+    return isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall"

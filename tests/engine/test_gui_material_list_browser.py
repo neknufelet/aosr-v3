@@ -314,3 +314,20 @@ def test_l5_the_preview_note_looks_like_the_other_small_notes_on_the_row(tmp_pat
         assert note.evaluate("n => getComputedStyle(n).display") == "block"
         assert note.evaluate(look) == row.locator(".material-name small").first.evaluate(look)
         assert watched.page_errors == []
+
+
+def test_a_cavity_the_search_does_not_tune_is_not_listed_as_a_range(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第二步「材料庫與設計器」高 7（Astra）：內建 24K、96K 的空腔標成能調、初值是空的，樣板沒有空氣層，
+    搜尋不調它；修前清單與設計器的上下限表照樣寫「空腔 0–250」。48K 有空腔初值，照列範圍。"""
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        page.locator("#tab-optimizable").click()
+        for wool in ("glass_wool_24k", "glass_wool_96k"):
+            expect(material_row(page, wool).locator(".range")).to_contain_text("直接貼牆，這一場不調空腔")
+            expect(material_row(page, wool).locator(".range")).not_to_contain_text("空腔 0")
+        expect(material_row(page, "glass_wool_48k").locator(".range")).to_contain_text("空腔 0–250")
+        page.goto(f"{base}/materials/designer?id=glass_wool_24k")
+        limits = page.locator("#limits")
+        expect(limits).to_contain_text("直接貼牆，這一場不調")
+        expect(limits).not_to_contain_text("0–250")
+        assert watched.page_errors == []
