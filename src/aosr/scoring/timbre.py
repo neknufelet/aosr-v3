@@ -327,7 +327,7 @@ def _smoothing_half_width_octave(width_octave: float) -> float:
 def _smoothing_factor(width_octave: float) -> float:
     """平滑視窗把計分範圍往外擴的倍數：2 的半窗（含捨入護欄）次方。下界除以它、上界乘以它；依賴範圍
     （:func:`_dependency_ranges`）與結果頁的下緣（:func:`smoothed_lower_edge_hz`）共用這一條，不各寫一次（#1468 結果頁線審查第 3 條）。"""
-    return 2.0 ** _smoothing_half_width_octave(width_octave)
+    return float(2.0 ** _smoothing_half_width_octave(width_octave))
 
 
 def smoothed_lower_edge_hz(purpose: QualityPurpose, lower_hz: float, width_name: str) -> float:
