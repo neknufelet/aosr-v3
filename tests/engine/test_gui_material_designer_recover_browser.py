@@ -39,6 +39,38 @@ def test_1257_b_first_write_landing_after_the_missing_check_is_reused(tmp_path: 
         assert watched.page_errors == []
 
 
+def test_1257_c_recovered_entry_is_the_new_baseline_for_an_emptied_stack(tmp_path: Path, browser: Browser) -> None:
+    """#1257-c：空白設計器加一層可調棉、第一次存好但回覆沒收到，再拿掉唯一那一層按儲存。找回首筆時比對基準要換成找回的那一份，
+    零層的草稿不准被當成「沒改」把首筆原樣再送一次、顯示存好；要照講空疊層，什麼都不寫。"""
+    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
+        page = watched.page
+        _add(page, "porous")
+        page.get_by_role("switch").click()
+        page.get_by_label("買得到的厚度").fill(page.locator('[name="thickness_m"]').input_value())
+
+        def lose_reply(route: Route) -> None:
+            assert route.fetch().ok
+            route.abort()
+
+        page.route("**/api/materials/*", lose_reply, times=1)
+        page.locator("#save").click()
+        _saving_done(page)
+        expect(page.locator("#save-message")).to_have_class("notice")
+        before = _stored(page, base)
+        saved, = before.values()
+        assert saved["kind"] == "optimizable"
+
+        page.get_by_role("button", name="拿掉").click()
+        expect(page.locator("#stack article")).to_have_count(0)
+        writes: list[str] = []
+        page.on("request", lambda request: writes.append(request.url) if request.method == "PUT" else None)
+        page.locator("#save").click()
+        _saving_done(page)
+        expect(page.locator("#save-message")).to_have_text("至少要加一層材料")
+        assert writes == [] and _stored(page, base) == before
+        assert watched.page_errors == []
+
+
 def test_lost_create_response_updates_same_entry_after_rename(tmp_path: Path, browser: Browser) -> None:
     with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
         page = watched.page

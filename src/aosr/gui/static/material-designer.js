@@ -6,6 +6,8 @@ const shortKind = {porous: "棉", air: "空氣", board: "薄板", fabric: "布",
 let elements, dimensionFields, draft;
 let savedSnapshot;
 let uncertainCreate;
+// 送出 uncertainCreate 那一刻的草稿快照（#1257-c）：回覆遺失、之後找回那一筆時拿它當比對基準。
+let uncertainSnapshot;
 // 打開的那一筆在材料庫檔裡的版本（清單每一筆帶 version）：改回同一筆時帶著（If-Match），別的分頁先改過就被擋，
 // 不拿這一頁的舊草稿蓋過去（Astra 補審 #1286 第 1 條）。新的一筆、複製出來的沒有版本。
 let openedVersion = null;
@@ -525,8 +527,11 @@ async function initDesigner() {
 
 async function putConstruction(document, create, version = null) {
   // 斷線時只記這一頁剛送出的那份；收到明確拒收就不是遺失回覆。
-  if (create) uncertainCreate = structuredClone(document);
-  else unsureUpdate = structuredClone(document);
+  if (create) {
+    uncertainCreate = structuredClone(document);
+    // 送出那一刻的草稿快照：回覆遺失、之後找回這一筆時，比對基準就是它（#1257-c）。
+    uncertainSnapshot = snapshot();
+  } else unsureUpdate = structuredClone(document);
   const guard = create ? {"If-None-Match": "*"} : version ? {"If-Match": version} : {};
   const reply = await api("/api/materials/" + encodeURIComponent(document.id), {method: "PUT",
     headers: {"Content-Type": "application/json", ...guard}, body: JSON.stringify(document)});
@@ -582,6 +587,8 @@ async function recoverCreate() {
     // 找回的那一筆的版本也要記：改名重送照它核對（Astra 審第三批第 1 條：修前沒記，重送不帶版本，
     // 另一分頁剛存的被蓋回去、剛刪的被建回來）。
     openedVersion = found.version ?? null;
+    // 比對基準換成送出那一份時的草稿（#1257-c：修前留著開頁時的空白快照，拿掉所有層後被判成「沒改」，首筆原樣再送一次還顯示存好）。
+    savedSnapshot = uncertainSnapshot;
     isNew = false;
   }
   const missing = !found && isNew;
@@ -605,7 +612,8 @@ async function saveConstruction() {
     const unchanged = unchangedOptimizable();
     const document = unchanged ? structuredClone(openedEntry) : draftDocument();
     if (!unchanged) {
-      const problem = missingLayerField() || tuningProblem(document) || scatteringProblem(document);
+      const problem = (draft.layers.length ? "" : "至少要加一層材料") || missingLayerField() || tuningProblem(document) ||
+        scatteringProblem(document);
       if (problem) throw new Error(problem);
     }
     if (forCandidates && document.backing === "zone_wall") throw new Error("最佳化材料整塊構造時，背後須選硬牆或空氣");
