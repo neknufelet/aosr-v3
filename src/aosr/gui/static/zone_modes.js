@@ -342,7 +342,7 @@ function remapZoneDesign(wall, inherited) {
 async function fetchZoneLibrary() {
   try {
     const data = await api("/api/materials");
-    // 可調多層構造（現在只有可調 VPR，#1200 第 1 支）先不進分區頁：電腦挑它還沒接上，選單、勾選表、不列的那幾組都不出現。
+    // 可調多層構造（現在只有可調 VPR）搜尋已收（#1564 第 3 支），分區頁的勾選表與深度條還只認棉＋空腔，接上是第 4 支；先不列。
     return {library: data.materials.filter(row => row.entry.kind !== "tunable_layers")
               .map(row => ({...row.entry, basis: row.basis, placement: row.placement})),
             builtin: data.materials.filter(row => row.builtin).map(row => row.entry.id),

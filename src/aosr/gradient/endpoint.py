@@ -59,6 +59,7 @@ from aosr.gradient.material_gradient import (
     is_feasible, wall_surface_ids,
 )
 from aosr.materials.search_library import PresetMaterial
+from aosr.materials.library import cavity_layers, wool_layer
 from aosr.materials.construction import surface_impedance
 from aosr.materials.construction_models import AirLayer, Assembly, Layer, MountedOnWall, PorousLayer, SurfaceMaterial
 from aosr.gradient.surface_design import layer_with_extras
@@ -200,10 +201,11 @@ def _design_material(design: SurfaceDesign, spec: SurfaceSpec, min_cavity_m: flo
     material = design.material
     if material is None:
         return design.kept_material
-    kinds = [type(layer) for layer in material.layers]
-    if kinds.count(PorousLayer) != 1 or kinds.count(AirLayer) > 1:
-        raise ValueError(f"面 {design.surface_id} 的構造必須是一層棉板、最多一層空腔（板、布之類的層原樣或換上搜到的參數）")
-    if spec.thickness_m is None or (AirLayer in kinds) != (spec.cavity_m is not None):
+    wool, gaps = wool_layer(material.layers), cavity_layers(material.layers)
+    if wool is None or len(gaps) > 1:
+        raise ValueError(f"面 {design.surface_id} 的構造必須有棉板（換厚度的是最後一層棉）、棉後面最多一層空腔"
+                         "（板、布、前面不調的薄棉與空隙原樣或換上搜到的參數）")
+    if spec.thickness_m is None or bool(gaps) != (spec.cavity_m is not None):
         raise ValueError(f"面 {design.surface_id} 的規格跟樣板的層對不上")
     if tuple(name for name, _ in spec.extras) != tuple(extra.name for extra in design.extras):
         raise ValueError(f"面 {design.surface_id} 的其他可調參數跟樣板對不上")
@@ -215,9 +217,9 @@ def _design_material(design: SurfaceDesign, spec: SurfaceSpec, min_cavity_m: flo
         by_layer.setdefault(int(layer_name.removeprefix("layer")), {})[field] = value
     layers: list[Layer] = []
     for index, layer in enumerate(material.layers, start=1):
-        if isinstance(layer, PorousLayer):
+        if index == wool:
             layers.append(PorousLayer.model_validate({**layer.model_dump(), "thickness_m": float(spec.thickness_m)}))
-        elif isinstance(layer, AirLayer):
+        elif index in gaps:
             if cavity is not None:
                 layers.append(AirLayer(thickness_m=cavity))
         else:

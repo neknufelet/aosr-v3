@@ -47,7 +47,7 @@ from aosr.gradient.run import (
     file_sha256, ledger_progress, project_presets, project_settings, project_wall_materials, read_project, surface_specs,
 )
 from aosr.gradient.template_ledger import TemplateRow, decisions_seconds, read_template_ledger, template_progress
-from aosr.materials.construction_models import AirLayer, Assembly, ConstantImpedance, Layer, MountedOnWall, SurfaceMaterial
+from aosr.materials.construction_models import Assembly, ConstantImpedance, Layer, MountedOnWall, SurfaceMaterial
 from aosr.reporting.scheme import load_scheme
 
 FULL_MODEL_LINE: Final = "終點完整模型重算：未做（跑 endpoint <資料夾>）"
@@ -537,7 +537,9 @@ def _preset_cavities(project: GradientProject) -> dict[str, bool]:
         materials = {item.id: adapter.validate_python(item.material) for item in table}
     except (OSError, ValueError):
         return {}
-    return {name: any(isinstance(layer, AirLayer) for layer in material.layers)
+    from aosr.materials.library import cavity_layers
+
+    return {name: bool(cavity_layers(material.layers))  # 棉後面的空氣層才是空腔（#1564 第 3 支，同組設計那一條）
             for name, material in materials.items() if isinstance(material, Assembly)}
 
 
