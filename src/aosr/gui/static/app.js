@@ -1614,7 +1614,7 @@ async function refreshPlan(sent, auto = false) {
   const turn = ++planSeq, saidAt = saidCount, asked = {scheme, revision: editRevision};
   const latest = () => turn === planSeq;
   // 只記問表單現況的那幾次（不帶 sent）：帶 sent 的是按下那一刻抄的那一份，晚到時會改寫 planProblems，不算頂條畫的這一份。
-  const settle = (state, count, words) => { if (latest()) { if (!sent) planShownFor = asked; planChecked(state, count, words); } };
+  const settle = (state, count, words, problems) => { if (latest()) { if (!sent) planShownFor = asked; planChecked(state, count, words, problems); } };
   const quiet = () => auto && saidCount !== saidAt;
   planChecking();
   try { return await checkPlan(sent, latest, settle, auto, quiet); } catch (error) {
@@ -1654,7 +1654,7 @@ async function checkPlan(sent, latest, settle, auto, quiet) {
       // 同一句底列已經寫成可按的那一行（check_state.js，#1264 IA01c 第三刀）：訊息列照寫（存檔、新頁照抄它），不再顯示第二次。
       if (plan.problems?.length) $("messages").dataset.echo = "check";
     }
-    settle(plan.problems?.length ? "problem" : "error", plan.problems?.length || 1, planProblems);
+    settle(plan.problems?.length ? "problem" : "error", plan.problems?.length || 1, planProblems, plan.problems ?? []);
     // 預覽先回、訊息列已經寫了同幾條原因（這一次 quiet、沒有自己寫）：底列這下也寫了，訊息列藏起來（審查 #1459 第 2 條）。
     if (latest() && samePlanProblems($("messages").textContent)) $("messages").dataset.echo = "check";
     return false;

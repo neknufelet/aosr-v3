@@ -104,3 +104,22 @@ def test_input_furniture_notice_is_cleared_when_a_plain_scheme_is_opened_next(br
         assert before.furniture is None
         assert Scheme.model_validate_json(plain.read_text()).furniture == before.furniture
         _assert_quiet(watched)
+
+
+def test_check_line_keeps_a_furniture_id_with_a_full_width_semicolon(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1459 第 5 條：家具代號可以有全形分號（「桌；左」）。書桌超出房間時，底列那一行照伺服器分開給的欄名照寫、只縮短白話，
+    不准在代號裡的分號切斷，變成「第 1 件家具（書桌，桌」。"""
+    document = speaker_cases.document("desk")
+    document["scheme_id"] = "semicolon-desk"
+    item = cast(list[dict[str, object]], document["furniture"])[0]
+    item["furniture_id"] = "桌；左"
+    cast(dict[str, object], item["placement"])["forward_m"] = 10
+    (tmp_path / "schemes").mkdir()
+    (tmp_path / "schemes" / "semicolon-desk.json").write_text(Scheme.model_validate(document).model_dump_json())
+    with _serve(tmp_path) as url, _open(browser, url) as watched:
+        page = watched.page
+        page.wait_for_function("openedId === 'semicolon-desk'")
+        wait_settled(page)
+        assert page.locator("#check-plan").inner_text() == "第 1 件家具（書桌，桌；左）：超出房間接觸界線 ▸"
+        assert all("422" in error for error in watched.console_errors), watched.console_errors
+        assert not watched.page_errors
