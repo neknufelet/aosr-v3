@@ -1020,7 +1020,7 @@ function ticksForLists(items, lists, coveredByZone = []) {
   const ids = [...new Set(lists.flat())];
   const count = id => lists.filter(list => list.includes(id)).length;
   // 「幾區有」只算貼得了這一種的區（清單裡本來就有的也算）：那一面貼不了的區不算進分母，不然永遠湊不滿。
-  const able = id => items.filter((item, index) => lists[index].includes(id) || (fitsHere(id, item.wall) && !coveredByZone[index]?.[id])).length;
+  const able = id => items.filter((item, index) => lists[index].includes(id) || (fitsHere(id, item.wall) && !ownKey(coveredByZone[index], id))).length;
   const state = id => !count(id) ? "none" : count(id) === able(id) ? "all" : "some";
   return {lists, ids, count, able, state, coveredByZone};
 }
@@ -1647,7 +1647,7 @@ function candidateAction(items, shown, id, operation) {
   // 「加到」保留草稿裡已有的；先前已拿掉的不能從存檔復活，只在可貼的區補回。
   const actions = {...draft.ticks[id]};
   items.forEach((item, index) => {
-    if (!only && shown.coveredByZone[index]?.[id]) return;
+    if (!only && ownKey(shown.coveredByZone[index], id)) return;
     const previouslyCleared = ["remove", "only"].includes(actions[item.id]);
     actions[item.id] = operation === "add" && previouslyCleared ? "only" : operation;
   });
@@ -2097,7 +2097,7 @@ function candidateRow(id, items, ticks, members, sync) {
 }
 function pickerFits(entry, walls, ticks) {
   return walls.every(wall => usableHere(entry, wall)) ||
-    ((ticks.count(entry.id) || entry.id in draft.ticks) && walls.some(wall => usableHere(entry, wall)));
+    ((ticks.count(entry.id) || Object.hasOwn(draft.ticks, entry.id)) && walls.some(wall => usableHere(entry, wall)));
 }
 function startingListNotes(items, walls, ticks, covered) {
   const groups = new Map();
@@ -2145,7 +2145,7 @@ function searchForm(items, walls, sync) {
   const perZone = selections.map(row => row.covered);
   const ticks = ticksForLists(items, selections.map(row => row.allowed), perZone);
   // 完整材料表仍可編輯原勾選（包括超深項的範圍），只看候選才照可搜尋的清單列。
-  const editable = ticksForLists(items, raw.lists.map((list, i) => list.filter(id => !perZone[i][id])), perZone);
+  const editable = ticksForLists(items, raw.lists.map((list, i) => list.filter(id => !ownKey(perZone[i], id))), perZone);
   const rowTicks = draft.candidatesOnly ? ticks : editable;
   const covered = new Map();
   for (const row of selections) for (const [id, family] of Object.entries(row.covered)) {
