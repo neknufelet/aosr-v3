@@ -149,3 +149,65 @@ def test_start_refuses_when_an_earlier_edit_in_the_same_batch_failed(browser: Br
         assert launcher.launched == []
         assert cast(Record, _read(data_dir)["speaker_setup"])["kind"] == "floorstanding"  # 第二筆照樣存好
         assert watched.page_errors == []
+
+
+def test_old_controls_do_not_write_to_the_next_scheme_when_reading_it_failed(browser: Browser, tmp_path: Path) -> None:
+    """第 24 條前半：甲乙都有天雲。換到乙，右欄第一次讀乙回 503；這時按「沒有」天雲——乙一個位元都不准變。"""
+    data_dir = _data(tmp_path)
+    _with_cloud(data_dir)
+    _write(data_dir, _read(data_dir), OTHER)  # 乙照甲抄（一樣有天雲）
+    before = _path(data_dir, OTHER).read_bytes()
+    failed: list[Route] = []
+
+    def fail_first(route: Route) -> None:
+        if route.request.method == "GET" and not failed:
+            failed.append(route)
+            route.fulfill(status=503, json={"error": "考卷：這一次讀不到"})
+        else:
+            route.continue_()
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "true")
+        page.route(f"**/api/schemes/{OTHER}", fail_first)
+        _switch(page, OTHER)
+        _until(page, failed)
+        page.wait_for_timeout(300)
+        page.evaluate("() => document.getElementById('cloud-off').click()")
+        page.wait_for_timeout(300)
+        _settled(page)
+        clouds = [item for item in cast(list[Record], _read(data_dir, OTHER)["furniture"] or []) if item["kind"] == "ceiling_cloud"]
+        assert clouds, "畫面上還是甲的右欄，按「沒有」卻把乙的天雲拿掉了"
+        assert _path(data_dir, OTHER).read_bytes() == before
+        assert watched.page_errors == []
+
+
+def test_an_older_read_of_the_same_scheme_landing_late_does_not_bring_the_old_cloud_back(browser: Browser, tmp_path: Path) -> None:
+    """第 24 條後半：右欄第一次讀甲扣住（那時甲有天雲）；別處把天雲拿掉、第二次讀先回來；再放第一次——畫面照樣沒有天雲。"""
+    data_dir = _data(tmp_path)
+    _with_cloud(data_dir)
+    held: list[Route] = []
+    answers: list[APIResponse] = []
+
+    def hold_first(route: Route) -> None:
+        if route.request.method != "GET" or held:
+            route.continue_()
+            return
+        answers.append(route.fetch())  # 伺服器那一刻讀到的舊版（有天雲），晚一點才交回頁面
+        held.append(route)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "true")
+        page.route(f"**/api/schemes/{NAME}", hold_first)
+        page.evaluate("() => { window.loadSearchCloud(); }")
+        older = _until(page, held)
+        document = _read(data_dir)
+        document["furniture"] = [item for item in cast(list[Record], document["furniture"]) if item["kind"] != "ceiling_cloud"]
+        _write(data_dir, document)
+        page.evaluate("() => window.loadSearchCloud()")
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
+        with page.expect_response(f"**/api/schemes/{NAME}") as landed:
+            older.fulfill(response=answers[0])
+        landed.value.finished()
+        page.wait_for_timeout(300)
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
+        _clean(page, watched.page_errors + watched.console_errors)

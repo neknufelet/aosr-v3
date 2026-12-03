@@ -25,18 +25,22 @@ async function call(path, method, body) {
 }
 
 let sayAt = "cloud-message";  // 這一件改動的話講在哪一行：天雲那一塊或喇叭類型底下
-function say(text, bad = false) {
-  const line = byId(sayAt);
+function say(text, bad = false, where = sayAt) {
+  const line = byId(where);
   line.textContent = text;
   line.classList.toggle("notice", bad);
 }
+
+// 頁面已換到別份、右欄還沒讀到那一份（讀的路上或讀失敗）：右欄畫的還是上一份，控制收起來、不收新改動（主線審查第一步第 24 條）。
+// 頁面方案暫時是 null（存好之後重讀那一段）不算：那時改的格子仍是畫面上這一份的。
+const stale = () => Boolean(window.searchSchemeName()) && window.searchSchemeName() !== documentName;
 
 function render() {
   drawSpeakerKind();
   const box = byId("cloud-block");
   if (!box) return;
-  box.hidden = !documentNow;
-  if (!documentNow) return;
+  box.hidden = !documentNow || stale();
+  if (box.hidden) return;
   const cloud = cloudOf(documentNow), room = documentNow.scene.room_m;
   byId("cloud-on").setAttribute("aria-pressed", String(Boolean(cloud)));
   byId("cloud-off").setAttribute("aria-pressed", String(!cloud));
@@ -59,17 +63,21 @@ function render() {
   byId("furniture-back").href = `/?scheme=${encodeURIComponent(window.searchSchemeName() ?? documentName ?? "")}`;
 }
 
+let loads = 0;  // 右欄讀方案第幾次：只收最新那一次（同一份兩次讀倒序回來，舊的不准畫回去，第 24 條）
 async function load() {
-  const facts = window.searchFacts?.(), since = saved, name = window.searchSchemeName();
+  const facts = window.searchFacts?.(), since = saved, name = window.searchSchemeName(), mine = ++loads;
   if (!facts) { documentNow = null; documentName = null; render(); return; }
   try {
     const fresh = (await call(`/api/schemes/${encodeURIComponent(name)}`, "GET")).scheme;
+    if (mine !== loads) return;  // 讀的路上又讀了一次：歸後來那一次管
     // 讀的路上頁面又換了方案：歸後來那一次管。讀的路上又存好了一次：同一份才算這一份讀舊了；
     // 存的是別份（換讀的路上改了舊方案），這一份照收，不然畫面停在舊方案（12-02 Fable 審查第 2 條）。
     if (name === window.searchSchemeName() && (since === saved || name !== documentName)) { documentNow = fresh; documentName = name; }
   } catch (error) {
+    if (mine !== loads) return;
     // 讀的路上又存好了一次：這一份讀失敗已經不要緊，不准蓋掉後來那一句「已存」。
-    if (since === saved) say(`方案讀不到：${error.message}`, true);
+    // 換讀別份讀不到：天雲那一塊收起來，這一句講在喇叭那一塊底下（收起來的那一行看不到）。
+    if (since === saved) say(`方案讀不到：${error.message}`, true, stale() ? "speaker-kind-message" : sayAt);
   }
   render();
 }
@@ -113,6 +121,9 @@ let waiting = 0;  // 排著還沒做完的改動件數
 // 存好之後頁面重讀方案的那段時間 searchSchemeName() 暫時是 null；這時改的格子仍是畫面上那一份的（documentName），
 // 照它排，不准記成「沒有方案」被默默跳過（12-02：改完厚度接著改下緣，下緣沒存到）。
 const later = (task, where = "cloud-message") => {
+  // 右欄畫的還是上一份（換方案、新的那一份還沒讀到或讀不到）：這一下不收，不准拿上一份的畫面改到頁面這一份（第 24 條）；
+  // 已經排進去的照排進來那一刻的方案存完。格子照頁面這一份填回，不留沒存進去的字。
+  if (stale()) { say("右欄還沒換成這一份方案，等一下再改", true, where); window.searchRefillNow?.(); return; }
   const name = window.searchSchemeName() ?? documentName;
   // 只看這一批（從隊伍空著時排進第一件起、到全部做完）有沒有每一件都存成：隊伍空著才是新的一批、才清掉上一批的失敗，
   // 排著的時候再排進來的算同一批，前面一件失敗、後面一件存成，整批仍算沒存成（主線審查第一步第 27 條）。
@@ -234,7 +245,7 @@ function drawSpeakerKind() {
   const setup = documentNow?.speaker_setup ?? null, shown = setup ?? SHOWN;
   for (const button of document.querySelectorAll("#speaker-kind button")) {
     button.setAttribute("aria-pressed", String(shown.kind === button.dataset.kind));
-    button.disabled = !documentNow;
+    button.disabled = !documentNow || stale();
   }
   const mounts = byId("speaker-mount");
   if (!mounts) return;
