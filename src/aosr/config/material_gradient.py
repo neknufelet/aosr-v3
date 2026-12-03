@@ -168,11 +168,23 @@ class ExportSettings(BaseModel):
         return f"空腔下限 {low} cm 要寫 0（可以沒有空腔）或至少 {floor} cm，{reason}"
 
 
+def exceeds_depth_cap(depth: float, cap: float) -> bool:
+    """總深超過總深度上限（#1202-1）：各層照寫下來的數字相加，合起來剛好等於上限時可能多出一格浮點尾數
+    （0.0015＋0.05 得 0.051500000000000004），只放過這一格（``nextafter``，上限往上的下一個浮點數），不另加容差數字。
+    住設定層（材料庫、搜尋都在它上面）：材料庫（``materials.library`` 的可最佳化材料與可調多層構造）、接成搜尋家族
+    （:class:`FamilySettings`）、搜尋的放不放得進與可行判準（``gradient.depth_fit`` 的 ``_snap_fits``／``fitting_thicknesses``、
+    ``gradient.material_gradient`` 的 ``thickness_fits``／``is_feasible``／``project_to_limits`` 沒有交集那一格）同一個比法，
+    存得進的材料接家族、開跑核材料、起跑與換樣板都不會被拒；材料頁前端（``material-tuning.js`` 的 ``exceedsDepthCap``）照同一條寫。
+    只判收不收，不產生數值：搜尋把空腔切到上限的那幾支（``_depth_room`` 等）照舊嚴格算，已經放得下的搜尋逐位不變。
+    θ 是單精度時這一格比單精度的間距小得多，等於照舊嚴格比。"""
+    return depth > nextafter(cap, inf)
+
+
 class FamilySettings(BaseModel):
     """一個樣板家族：哪些 preset、合法棉板厚度、空腔範圍、每面總深度上限（公尺），與換樣板用的構造和合法初值。
 
     ``template_preset`` 要在 ``presets`` 裡；``initial_thickness_m`` 要恰是合法厚度；``initial_cavity_m`` 有寫就不可為負、
-    厚度加它不超過總深度上限（雙精度算，跟 ``is_feasible`` 同一個判法；在不在空腔範圍內由換樣板那一步的盒界核）。樣板沒有空氣層的家族不寫空腔初值（缺欄是 None，
+    厚度加它不超過總深度上限（:func:`exceeds_depth_cap`，跟材料庫同一個比法：剛好等於上限多出的那一格浮點尾數照收，#1202-1；在不在空腔範圍內由換樣板那一步的盒界核）。樣板沒有空氣層的家族不寫空腔初值（缺欄是 None，
     這一格是「沒有這一層」，不是預設值）；樣板有沒有空氣層要對照構造預設清單，由換樣板那一步核。
     """
 
@@ -199,7 +211,7 @@ class FamilySettings(BaseModel):
         low, high = self.cavity_range_m
         if not 0.0 <= low <= high:
             raise ValueError(f"家族 {self.id} 的空腔範圍必須 0 ≤ 下限 ≤ 上限")
-        if thicknesses[0] > self.max_total_depth_m:
+        if exceeds_depth_cap(thicknesses[0], self.max_total_depth_m):
             raise ValueError(f"家族 {self.id} 最薄的合法厚度已超過總深度上限，取規格無處可退")
         if self.template_preset not in self.presets:
             raise ValueError(f"家族 {self.id} 的換樣板構造 {self.template_preset} 不在它的 preset 清單裡")
@@ -208,7 +220,7 @@ class FamilySettings(BaseModel):
         cavity = self.initial_cavity_m
         if cavity is not None and cavity < 0.0:
             raise ValueError(f"家族 {self.id} 的換樣板初始空腔 {cavity} 不可為負")
-        if self.initial_thickness_m + (0.0 if cavity is None else cavity) > self.max_total_depth_m:
+        if exceeds_depth_cap(self.initial_thickness_m + (0.0 if cavity is None else cavity), self.max_total_depth_m):
             raise ValueError(f"家族 {self.id} 的換樣板初值厚度加空腔超過總深度上限")
         return self
 

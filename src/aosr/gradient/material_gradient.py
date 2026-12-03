@@ -31,7 +31,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from aosr.config.material_gradient import (
-    DescentSettings, MaterialGradientSettings,
+    DescentSettings, MaterialGradientSettings, exceeds_depth_cap,
 )
 from aosr.config.physics_constants import PhysicsConstants
 from aosr.config.porous_model_ranges import PorousModelRanges
@@ -475,7 +475,13 @@ def project_to_limits(moved: FloatVector, lower: FloatVector, upper: FloatVector
         corner = _largest_part(top, low[cavity_index])
         thickness_high = min(high[thickness_index], corner)
         if thickness_low > thickness_high:
-            raise ValueError(f"總深度限制 {limit} 跟盒界沒有交集")
+            # 嚴格比沒有交集時，盒界最淺那一角（厚度下界＋空腔下界）只多上限一格浮點尾數就是可行域裡唯一的點：
+            # 照 :func:`is_feasible` 同一條比法（:func:`~aosr.config.material_gradient.exceeds_depth_cap`，#1202-1）收它；
+            # 多出更多照舊拒收。嚴格比有交集的情形不走到這裡，投影結果逐位不變。
+            if exceeds_depth_cap(float(low[thickness_index] + low[cavity_index]), float(top)):
+                raise ValueError(f"總深度限制 {limit} 跟盒界沒有交集")
+            result[thickness_index], result[cavity_index] = low[thickness_index], low[cavity_index]
+            continue
         along = (values[thickness_index] + top - values[cavity_index]) / dtype(2.0)
         thickness = min(max(along, thickness_low), thickness_high)
         cavity = min(_depth_room(top, thickness), high[cavity_index])
@@ -724,8 +730,10 @@ def thickness_fits(max_total: np.floating, thickness: np.floating, cavity_low: n
     """這個厚度放不放得進總深度上限：「厚度＋空腔下界 ≤ 上限」，跟 :func:`is_feasible` 同一條加法判準（在 θ 的精度下算）。
 
     不用「上限減厚度 ≥ 空腔下界」：0.12 − 0.11 ＝ 0.009999999999999995 小於 0.01，11 cm 棉＋1 cm 空腔、上限 12 cm 本來
-    可行（0.11 ＋ 0.01 ≤ 0.12），取規格卻退到較薄的、相鄰候選也找不到（Astra 補審第十二批 #1101 第 1 條）。"""
-    return bool(thickness + cavity_low <= max_total)
+    可行（0.11 ＋ 0.01 ≤ 0.12），取規格卻退到較薄的、相鄰候選也找不到（Astra 補審第十二批 #1101 第 1 條）。
+    「不超過」照材料庫同一條比法（:func:`~aosr.config.material_gradient.exceeds_depth_cap`，#1202-1）：十進位剛好等於上限、
+    相加多出的那一格浮點尾數照收（0.05＋0.0015 對 0.0515）。"""
+    return not exceeds_depth_cap(float(thickness + cavity_low), float(max_total))
 
 
 def fitted_cavity(max_total: np.floating, thickness: np.floating, cavity: np.floating,
@@ -779,7 +787,8 @@ def snap_to_specs(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesig
 
 
 def is_feasible(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesign]) -> bool:
-    """θ 在盒界內、每面厚度恰是合法值、厚度＋空腔不超過總深度上限（在 θ 的精度下算）。"""
+    """θ 在盒界內、每面厚度恰是合法值、厚度＋空腔不超過總深度上限（在 θ 的精度下加，「不超過」照材料庫同一條比法
+    :func:`~aosr.config.material_gradient.exceeds_depth_cap`，#1202-1：剛好等於上限多出的那一格浮點尾數照收）。"""
     values = checked_theta(theta, designs)
     dtype = values.dtype.type
     offset = 0
@@ -790,7 +799,7 @@ def is_feasible(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesign]
         cavity = values[offset + 1] if design.cavity_variable is not None else dtype(0.0)
         if thickness not in [dtype(value) for value in design.legal_thicknesses_m]:
             return False
-        if thickness + cavity > dtype(design.max_total_depth_m):
+        if exceeds_depth_cap(float(thickness + cavity), float(dtype(design.max_total_depth_m))):
             return False
         offset += len(design.variables)
     return True

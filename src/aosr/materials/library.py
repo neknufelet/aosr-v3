@@ -36,7 +36,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, Stri
 
 from aosr.config.catalog_surfaces import CatalogSurface, CatalogTable, load_catalog_surfaces
 from aosr.config.construction_presets import ConstructionPreset, load_construction_presets
-from aosr.config.material_gradient import NONE_TARGET, FamilySettings, MaterialGradientSettings, load_material_gradient_settings
+from aosr.config.material_gradient import (
+    NONE_TARGET, FamilySettings, MaterialGradientSettings, exceeds_depth_cap, load_material_gradient_settings,
+)
 from aosr.config.paths import config_path
 from aosr.config.product_air import product_air_environment
 from aosr.materials.catalog_absorption import MAX_RANDOM_INCIDENCE_ABSORPTION, CatalogAbsorption, impedance_on_axis
@@ -60,12 +62,6 @@ Basis: TypeAlias = Literal["simulated", "measured", "approximate"]
 BASIS_LABELS: Final[dict[str, str]] = {"simulated": "模擬，之後要拿實測對照", "measured": "實測", "approximate": "近似"}
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
-
-
-def _exceeds_depth_cap(depth: float, cap: float) -> bool:
-    """總深超過材料自己的上限（#1202-1）：各層照寫下來的數字相加，合起來剛好等於上限時可能多出一格浮點尾數
-    （0.0015＋0.05 得 0.051500000000000004），只放過這一格（``math.nextafter``，上限往上的下一個浮點數），不另加容差數字。"""
-    return depth > math.nextafter(cap, math.inf)
 
 
 class ThicknessSpec(BaseModel):
@@ -170,10 +166,10 @@ class OptimizableEntry(_EntryBase):
         low, high = self.depth_bounds()
         cap = self.max_total_depth_m
         if cap is not None:
-            if low > cap:
+            if exceeds_depth_cap(low, cap):
                 raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
             initial = self.porous.thickness_m + (0.0 if self.cavity is None or self.cavity.initial_m is None else self.cavity.initial_m)
-            if initial > cap:
+            if exceeds_depth_cap(initial, cap):
                 raise ValueError(f"初值總深 {initial} 超過材料自己的總深度上限 {cap}")
         suggested = self.suggested_total_depth_m
         if suggested is not None and not low <= suggested <= min(high, math.inf if cap is None else cap):
@@ -306,9 +302,9 @@ class TunableLayersEntry(_EntryBase):
         cap = self.max_total_depth_m
         if cap is not None:
             low = self.depth_bounds()[0]
-            if _exceeds_depth_cap(low, cap):
+            if exceeds_depth_cap(low, cap):
                 raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
-            if _exceeds_depth_cap(self.initial_depth_m(), cap):
+            if exceeds_depth_cap(self.initial_depth_m(), cap):
                 raise ValueError(f"初值總深 {self.initial_depth_m()} 超過材料自己的總深度上限 {cap}")
         return self
 

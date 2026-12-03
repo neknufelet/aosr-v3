@@ -135,7 +135,7 @@ def family_fit(family: FamilySettings, cap: float, *, cavity: bool | None = None
 
     「放得進」照搜尋取規格的同一條算式判（``material_gradient.thickness_fits``：最薄棉＋空腔下界不超過生效上限，
     跟可行判準 ``is_feasible`` 同一條加法），在 θ 的精度（float64）下算——十進位剛好貼上限的邊界判可用
-    （Astra 補審第十二批 #1101 第 1 條），取規格與換樣板不會一邊收一邊拒。
+    （Astra 補審第十二批 #1101 第 1 條；相加多出一格浮點尾數也照材料庫同一條比法收，#1202-1），取規格與換樣板不會一邊收一邊拒。
 
     ``cavity`` 沒給時判的是家族的換樣板構造（換過去會用的那一份）；起跑那一面已經有自己的構造，要照它有沒有空氣層判
     （Astra 補審第十一批 #1118 r1-2：起跑是無空腔 50 mm 棉板、換樣板有空腔，上限 60 mm 被判成至少 80 mm 拒收；
@@ -151,19 +151,25 @@ def family_fit(family: FamilySettings, cap: float, *, cavity: bool | None = None
 def fitting_thicknesses(legal: Sequence[float], max_total: float, cavity_low: float) -> tuple[float, ...]:
     """合法厚度裡放得進總深度上限的那幾格：厚度＋空腔下界不超過上限（同 :func:`_snap_fits`、``material_gradient.thickness_fits``
     那一條加法判準，float64）。替身抽樣盒界與涵蓋說明都只取這幾格（Astra 補審第十一批 #1113 r1-7：上限卡在最薄與最厚之間時，
-    最厚那一格根本走不到）。放在這裡是因為網頁行程（涵蓋檢查）不能載入 JAX。"""
+    最厚那一格根本走不到）。放在這裡是因為網頁行程（涵蓋檢查）不能載入 JAX。
+    「不超過」照材料庫同一條比法（``config.material_gradient.exceeds_depth_cap``，#1202-1）。"""
+    from aosr.config.material_gradient import exceeds_depth_cap  # 局部匯入：檔頭匯入區另一支合併請求正在改，不相鄰
+
     total, low = np.float64(max_total), np.float64(cavity_low)
-    return tuple(value for value in legal if bool(np.float64(value) + low <= total))
+    return tuple(value for value in legal if not exceeds_depth_cap(float(np.float64(value) + low), float(total)))
 
 
 def _snap_fits(family: FamilySettings, max_total: float, *, cavity: bool | None = None) -> bool:
     """最薄棉放得進 ``max_total``：最薄棉＋空腔下界不超過上限（樣板沒有空氣層的家族下界當 0）。
     算法逐字同 ``material_gradient.thickness_fits``（取規格那一條加法判準，Astra 補審第十二批 #1101 第 1 條），在 θ 的精度
     float64 下算（``baseline_theta`` 建 float64、取規格與換樣板都跟著 θ 的型別；顯卡只在評分 kernel 裡轉單精度）。
-    那支在載入 JAX 的模組裡，網頁行程不能匯入；考卷核兩邊同答案。"""
+    那支在載入 JAX 的模組裡，網頁行程不能匯入；考卷核兩邊同答案。「不超過」兩邊都照材料庫同一條比法
+    （``config.material_gradient.exceeds_depth_cap``，#1202-1：十進位剛好等於上限、相加多出的那一格浮點尾數照收）。"""
+    from aosr.config.material_gradient import exceeds_depth_cap  # 局部匯入：檔頭匯入區另一支合併請求正在改，不相鄰
+
     total, thickness = np.float64(max_total), np.float64(family.thicknesses_m[0])
     low = np.float64(family.cavity_range_m[0]) if _has_cavity(family, cavity) else np.float64(0.0)
-    return bool(thickness + low <= total)
+    return not exceeds_depth_cap(float(thickness + low), float(total))
 
 
 def fixed_material_depth_m(material: object) -> float | None:

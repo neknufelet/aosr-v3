@@ -1,0 +1,158 @@
+"""#1202-1：可最佳化材料的總深剛好等於上限，從材料庫一路照收到搜尋真的開得起來（不再存得進、開跑才拒）。
+
+棉 50 毫米加空腔 1.5 毫米、上限 51.5 毫米：兩個數相加多出一格浮點尾數（0.051500000000000004，恰是上限往上的下一個浮點數）。
+材料庫、接成家族（``FamilySettings``）、開跑核材料（``run.check_user_families``）、起跑設計（``designs_for``）、
+起點投影（``project_to_limits``）、取規格（``snap_to_specs``）、重調盒界、候選與換樣板（``template_rounds.swap``）
+都用同一條比法（設定層 ``exceeds_depth_cap``：只放過這一格，不另加容差數字）。
+三格：最薄排法剛好等於上限（``minimum``）、只有初值剛好等於（``initial``）、沒有浮點尾數本來就剛好等於（``exact``，
+0.05＋0.05 恰是 0.1，修前修後都收，確認不受影響）。
+控制組：上限少 0.1 毫米，或上限往下一個浮點數（總深就比上限多兩格浮點），材料庫與搜尋照擋——上限本身沒有放寬。
+開跑核材料要開雙精度，走既有的子行程探針（``test_material_gradient_library._probe``）；其餘只用 numpy，在這個行程裡算。
+"""
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+from pydantic import TypeAdapter, ValidationError
+
+from aosr.config.construction_presets import load_construction_presets
+from aosr.config.material_gradient import load_material_gradient_settings
+from aosr.config.paths import config_path
+from aosr.geometry.shoebox import Wall
+from aosr.gradient import material_gradient as search
+from aosr.gradient import material_gradient_loop as loop
+from aosr.gradient import run
+from aosr.gradient import template_rounds as rounds
+from aosr.gradient.depth_fit import fitting_thicknesses
+from aosr.gradient.surface_design import SurfaceDesign
+from aosr.materials import library, search_library
+from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
+from tests.engine.test_material_gradient_library import _probe
+
+_ENTRY: TypeAdapter[library.LibraryEntry] = TypeAdapter(library.LibraryEntry)
+WOOL = "trial_wool_at_cap"
+CAP = 0.0515
+START = "glass_wool_48k_50mm_gap50"
+# 格名 → (空腔初值, 上限, 最薄排法也剛好等於上限)。
+CELLS = {"minimum": (0.0015, CAP, True), "initial": (0.0015, CAP, False), "exact": (0.05, 0.1, True)}
+
+
+def _document(cell: str, *, cap: float | None = None) -> dict[str, object]:
+    """自編的一筆可最佳化材料：棉厚 50 毫米不調；空腔初值照格，最薄排法也是那個空腔（``minimum``／``exact``）或可以沒有空腔。"""
+    cavity, own_cap, at_minimum = CELLS[cell]
+    return {"kind": "optimizable", "id": WOOL, "label": "貼上限試棉（自編）", "provenance": "model", "source": "考卷自編",
+            "porous": {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 12000.0, "material_class": "fibrous"},
+            "porous_thickness": {"adjustable": False, "range_m": [0.05, 0.05], "initial_m": 0.05},
+            "cavity": {"adjustable": True, "range_m": [cavity if at_minimum else 0.0, 0.05 + cavity], "initial_m": cavity},
+            "max_total_depth_m": own_cap if cap is None else cap}
+
+
+def _write_library(folder: Path, document: dict[str, object]) -> Path:
+    path = folder / "materials.json"
+    path.write_text(json.dumps({"schema_version": library.SCHEMA_VERSION, "materials": [document]}, ensure_ascii=False),
+                    encoding="utf-8")
+    return path
+
+
+def _chosen(folder: Path, cell: str) -> search_library.SearchMaterials:
+    """正式那條路：材料庫檔寫進 ``tmp_path``、讀回、接成搜尋家族。"""
+    entries = search_library.read_user_entries(_write_library(folder, _document(cell)))
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    return search_library.with_user_materials(settings, run.presets_table(), entries)
+
+
+def _kept() -> dict[Wall, SurfaceMaterial]:
+    return {wall: ConstantImpedance(impedance_pa_s_m=12348.0) for wall in Wall.all()}
+
+
+@pytest.mark.parametrize("cell", tuple(CELLS))
+def test_optimizable_material_at_the_cap_saves_and_becomes_a_family(tmp_path: Path, cell: str) -> None:
+    """剛好等於上限：材料庫讀得回這一筆，接成搜尋家族照收，家族的總深上限就是材料自己的那一個。"""
+    entries = search_library.read_user_entries(_write_library(tmp_path, _document(cell)))
+    assert [entry.id for entry in entries] == [WOOL]
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    presets = load_construction_presets(config_path("construction_presets.toml"))
+    chosen = search_library.with_user_materials(settings, presets, entries)
+    family = chosen.settings.family_by_id(WOOL)
+    cavity, cap, _ = CELLS[cell]
+    assert (family.max_total_depth_m, family.initial_thickness_m, family.initial_cavity_m) == (cap, 0.05, cavity)
+    assert chosen.entries == entries
+
+
+@pytest.mark.parametrize("cell", ("minimum", "initial"))
+@pytest.mark.parametrize("cap", (0.0514, math.nextafter(CAP, 0.0)), ids=("tenth_mm_under", "one_float_under"))
+def test_optimizable_material_over_the_cap_is_still_refused(tmp_path: Path, cell: str, cap: float) -> None:
+    """控制組：上限少 0.1 毫米，或上限往下一個浮點數（總深比上限多兩格浮點），材料庫照擋、讀不進來，搜尋不開。"""
+    document = _document(cell, cap=cap)
+    with pytest.raises(ValidationError, match="最薄排法的總深" if cell == "minimum" else "初值總深"):
+        _ENTRY.validate_python(document)
+    with pytest.raises(search_library.MaterialsRefused, match="讀不進來"):
+        search_library.read_user_entries(_write_library(tmp_path, document))
+
+
+@pytest.mark.parametrize("cell", tuple(CELLS))
+def test_pre_search_material_check_accepts_the_family_at_the_cap(tmp_path: Path, cell: str) -> None:
+    """開跑核材料（``run.check_user_families``，雙精度子行程）：剛好等於上限的家族建得起樣板、初值可行、物理算得出。"""
+    entries = search_library.read_user_entries(_write_library(tmp_path, _document(cell)))
+    assert _probe(tmp_path, list(entries)) == {"ok": True}
+
+
+def _start_designs(chosen: search_library.SearchMaterials, caps: dict[str, float] | None) -> tuple[SurfaceDesign, ...]:
+    """起跑設計（``designs_for``，六面都是這一族）；``caps`` 是個案上限（面名 → 公尺）。"""
+    return run.designs_for((WOOL,) * 6, chosen.settings, kept=_kept(), table=chosen.presets, max_depths=caps)
+
+
+@pytest.mark.parametrize("cell", tuple(CELLS))
+@pytest.mark.parametrize("case_cap", (False, True), ids=("own_cap", "case_cap_equal"))
+def test_search_start_at_the_cap_is_feasible(tmp_path: Path, cell: str, case_cap: bool) -> None:
+    """搜尋起點：起跑設計建得起；樣板初值可行；起點投影、取規格之後都可行，重調盒界與候選建得起，替身抽樣的厚度也收這一格。
+    ``case_cap_equal`` 是地板再給一個跟材料自己一樣的個案上限（生效上限取兩邊較嚴，一樣大）。"""
+    chosen = _chosen(tmp_path, cell)
+    designs = _start_designs(chosen, {"floor": CELLS[cell][1]} if case_cap else None)
+    theta = search.baseline_theta(designs)
+    assert search.is_feasible(theta, designs)
+    lower, upper = search.design_bounds(designs)
+    projected = search.project_to_limits(theta, lower, upper, search.depth_limits(designs))
+    assert search.is_feasible(projected, designs)
+    snapped = search.snap_to_specs(projected, designs)
+    assert search.is_feasible(snapped.theta, designs)
+    assert [choice.thickness_m for choice in snapped.surfaces] == [0.05] * 6
+    search.retune_bounds(snapped.theta, designs)
+    family = chosen.settings.family_by_id(WOOL)
+    assert fitting_thicknesses(family.thicknesses_m, family.max_total_depth_m, family.cavity_range_m[0]) == (0.05,)
+    assert loop.candidates_from_gradient(snapped.theta, np.zeros_like(snapped.theta), designs, chosen.settings) == ()
+
+
+@pytest.mark.parametrize("cell", tuple(CELLS))
+@pytest.mark.parametrize("case_cap", (False, True), ids=("own_cap", "case_cap_equal"))
+def test_template_swap_into_the_family_at_the_cap(tmp_path: Path, cell: str, case_cap: bool) -> None:
+    """換樣板：從內建 48K 棉起跑、把地板換成剛好等於上限的這一族，新 θ 可行；有個案上限時走投影那一把。"""
+    chosen = _chosen(tmp_path, cell)
+    kept = _kept()
+    start = run.designs_for((START,) * 6, chosen.settings, kept=kept, table=chosen.presets)
+    context = rounds.TemplateContext(chosen.settings, chosen.presets, {wall.wall_name(): item for wall, item in kept.items()},
+                                     lambda designs: None, max_depths={"floor": CELLS[cell][1]} if case_cap else None)
+    designs, theta = rounds.swap(start, search.baseline_theta(start), "floor", WOOL, context)
+    assert search.is_feasible(theta, designs)
+
+
+def test_search_start_one_float_under_the_cap_is_still_refused(tmp_path: Path) -> None:
+    """控制組（搜尋那一層）：個案上限往下一個浮點數，最薄排法就比它多出兩格浮點，起跑設計照擋；
+    把設計的上限換成那一格，可行判準、起點投影、取規格也照擋——只放過剛好等於上限多出的那一格。"""
+    chosen = _chosen(tmp_path, "minimum")
+    under = math.nextafter(CAP, 0.0)
+    with pytest.raises(ValueError, match="放不下家族"):
+        _start_designs(chosen, {"floor": under})
+    designs = tuple(replace(design, max_total_depth_m=under) for design in _start_designs(chosen, None))
+    theta = search.baseline_theta(designs)
+    assert not search.is_feasible(theta, designs)
+    lower, upper = search.design_bounds(designs)
+    with pytest.raises(ValueError, match="沒有交集"):
+        search.project_to_limits(theta, lower, upper, search.depth_limits(designs))
+    with pytest.raises(ValueError, match="放得進總深度上限"):
+        search.snap_to_specs(theta, designs)
