@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
     from aosr.physics.fem_reduced_build import BuildProgress
     from aosr.reporting.scheme import Scheme
+    from aosr.physics.fem_reduced_check import ValidationReport
 
 SIGNALS: Final = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 # 補訓練最多加幾批新的組（一批補到池裡殘差到停止值才加下一批；預算先用完就先停）。
@@ -703,11 +704,47 @@ def _identity_before_loading() -> str | None:
         return None
 
 
+def _validate(job: _Run, prepared: _Prepared, model: ReducedModel, npz: Path,
+              capabilities_path: Path) -> tuple[ValidationReport, float, tuple[float, ...], bool]:
+    """留出驗證：整條頻率軸完整解對替身、每組留出材料的分數誤差（#1603），寫驗證收據（版本 3）；回報告、耗時（含算分數）、
+    每組分數誤差、准不准用（帶能量與分數兩把尺都過；逐頻 dB 差只報不判）。"""
+    from aosr.gradient import run
+    from aosr.physics.fem_reduced_check import scored_within_contract, validate_reduced
+    from aosr.physics.fem_reduced_receipt import save_validation_receipt
+
+    rulers = run.holdout_rulers()
+    assert rulers.score is not None
+    clock = time.perf_counter()
+    report = validate_reduced(model, prepared.operators, prepared.holdout, workers=job.workers, device=job.device,
+                              dense_threads=job.dense_threads, progress=job.progress.validation)
+    scores = _holdout_scores(job, prepared, model, report, capabilities_path)
+    seconds = time.perf_counter() - clock
+    save_validation_receipt(npz, report, rulers=rulers, seconds=seconds, score_errors=scores)
+    within = scored_within_contract(report.band_db_by_seat, scores, band_db=rulers.band.value, score=rulers.score.value)
+    return report, seconds, scores, within
+
+
+def _holdout_scores(job: _Run, prepared: _Prepared, model: ReducedModel, report: ValidationReport,
+                    capabilities_path: Path) -> tuple[float, ...]:
+    """每組留出材料用替身與完整解聲壓各算一次搜尋目標的差（:mod:`aosr.gradient.holdout_score`），評分常數跟終點同一支建。"""
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.directivity_defaults import load_directivity_defaults
+    from aosr.config.paths import config_path
+    from aosr.gradient.endpoint_six import scoring_context
+    from aosr.gradient.holdout_score import holdout_score_errors
+
+    path = capabilities_path.resolve()
+    context = scoring_context(job.scheme, model, job.scheme.purpose, capabilities=load_capabilities(path),
+                              directivity=load_directivity_defaults(config_path("directivity_defaults.toml")),
+                              capabilities_path=path, engine_commit=None)
+    designs = [prepared.sets.scoring_designs(item) for item in prepared.holdout_sets]
+    return holdout_score_errors(context, model, designs, report.full_pressure, report.reduced_pressure)
+
+
 def build(args: argparse.Namespace) -> int:
     code_identity = _identity_before_loading()  # 先量、再載入（#1146 r1-1）
     from aosr.gradient import run
-    from aosr.physics.fem_reduced_check import points_hex, validate_reduced, within_reduced_contract
-    from aosr.physics.fem_reduced_receipt import save_validation_receipt
+    from aosr.physics.fem_reduced_check import points_hex
     from aosr.gradient.surrogate_coverage import check_covers
     from aosr.physics.fem_reduced_store import save_operators_stamp, save_reduced
 
@@ -725,12 +762,9 @@ def build(args: argparse.Namespace) -> int:
                        full_solves=ledger.full_solves, rank=ledger.rank, validation_done=0,
                        validation_total=len(holdout) * len(axis))
     rulers = run.holdout_rulers()
-    clock = time.perf_counter()
-    report = validate_reduced(model, operators, holdout, workers=job.workers, device=job.device,
-                              dense_threads=job.dense_threads, progress=job.progress.validation)
-    seconds = time.perf_counter() - clock
-    save_validation_receipt(npz, report, rulers=rulers, seconds=seconds)
-    within = within_reduced_contract(report, frequency_db=rulers.frequency.value, band_db=rulers.band.value)
+    report, seconds, scores, within = _validate(job, prepared, model, npz, args.capabilities)
+    assert rulers.score is not None
+    score_ruler = rulers.score.value
     extended = ("" if extension is None or not extension.added else
                 f"；開跑前那一道固定材料核對先沒過，補訓練 {len(extension.added)} 組之後過了（完整解合計 {ledger.full_solves} 次）")
 
@@ -739,13 +773,15 @@ def build(args: argparse.Namespace) -> int:
             verdict=kind, message=message, stop_reason=ledger.stop_reason, full_solves=ledger.full_solves,
             rank=ledger.rank, build_seconds=ledger.seconds["total"], validation_seconds=seconds, device=job.device,
             frequency_db_by_seat=dict(report.frequency_db_by_seat), band_db_by_seat=dict(report.band_db_by_seat),
-            rulers={"frequency": rulers.frequency.value, "band": rulers.band.value}, within_contract=within,
+            score_error=max(scores) if math.isfinite(max(scores)) else None,
+            rulers={"score": score_ruler, "band": rulers.band.value}, within_contract=within,
             slot=slot_text, retired=retired, finished_at=time.time()))
 
     if not within:
-        verdict("not_validated", f"留出驗證沒過（逐頻最大差 {max(report.frequency_db_by_seat.values()):.4g} dB，尺 "
-                f"{rulers.frequency.value:g} dB；帶能量最大差 {max(report.band_db_by_seat.values()):.4g} dB，尺 "
-                f"{rulers.band.value:g} dB）：這份替身不能用，沒有放進格子。{_rebuild_hint(ledger.stop_reason)}")
+        verdict("not_validated", f"留出驗證沒過（分數最大差 {max(scores):.4g}，尺 {score_ruler:g}；帶能量最大差 "
+                f"{max(report.band_db_by_seat.values()):.4g} dB，尺 {rulers.band.value:g} dB；逐頻最大差 "
+                f"{max(report.frequency_db_by_seat.values()):.4g} dB 只報不判）：這份替身不能用，沒有放進格子。"
+                f"{_rebuild_hint(ledger.stop_reason)}")
         return EXIT_NOT_USABLE
     job.progress.phase("checking")
     save_operators_stamp(npz, operators, rulers=rulers)
@@ -765,7 +801,7 @@ def build(args: argparse.Namespace) -> int:
         _fixed_record(job, npz, extension.verdicts, prepared, gated.frequencies_hz)
     job.progress.phase("installing")
     _commit(STOPS, job.stage, job.slot, job.replace, lambda retired: verdict(
-        "installed", "建好、留出驗證兩把尺都過、搜尋的准用閘門核過，已放進這份切法的格子" + extended,
+        "installed", "建好、留出驗證兩把尺（分數、帶能量）都過、搜尋的准用閘門核過，已放進這份切法的格子" + extended,
         slot_text=str(job.slot), retired=retired))
     return EXIT_INSTALLED
 

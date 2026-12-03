@@ -1,0 +1,52 @@
+"""留出材料的分數誤差：同一組留出材料，替身聲壓與完整解聲壓各算一次搜尋目標，差多少（#1603）。
+
+老闆 2026-12-03 拍板：替身准不准用，逐頻 dB 那把尺換成這個分數誤差（尺 ``fem_reduced_holdout_score`` 住精度契約登記簿），
+帶能量那把照守。道理寫在決策紙：換樣板與候選確認要好過 ``improvement_threshold`` 才換；每個候選的分數誤差都不超過門檻的
+一半時，兩個候選的差最多被算錯一個門檻，替身不會讓搜尋換到真的比較差的方案。
+
+分數是搜尋那條目標（六類代價的 ``objective_total``，候選確認比的就是它），評分常數跟終點同一支 :func:`scoring_context` 建。
+同一組留出材料、同一份四路阻抗與評分常數，兩邊只差有限元素那一路的聲壓（替身或完整解），所以差裡只有替身誤差；
+阻抗照產品材料入口從那一組材料本身求（:func:`~aosr.gradient.endpoint_six.baseline_impedances`），散射照方案場景。
+評分固定中央處理器雙精度。
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from numpy.typing import NDArray
+
+from aosr.gradient.endpoint_six import ScoringContext, baseline_impedances
+from aosr.gradient.material_gradient import SurfaceDesign
+from aosr.physics.fem_reduced import ReducedModel
+from aosr.runtime import configure_calculation_jax
+from aosr.scoring.six_category_jax import six_category_costs
+
+
+def holdout_score_errors(context: ScoringContext, model: ReducedModel, holdouts: Sequence[Sequence[SurfaceDesign]],
+                         full: NDArray[np.complex128], reduced: NDArray[np.complex128]) -> tuple[float, ...]:
+    """每一組留出材料一格：``|J(完整解聲壓) − J(替身聲壓)|``。``holdouts`` 是每一組的六面（或面片）設計，每一片都是
+    保留那一組材料、沒有變數（:meth:`~aosr.gradient.surrogate_training.TrainingSets.scoring_designs`）；``full``、
+    ``reduced`` 是留出驗證報告那兩份聲壓（組、頻點、喇叭、座位）。任一邊算不出有限分數，那一組記無限大（判不過）。"""
+    configure_calculation_jax()
+    if full.shape != reduced.shape or full.ndim != 4 or full.shape[0] != len(holdouts):
+        raise ValueError(f"留出聲壓的形狀 {full.shape}／{reduced.shape} 跟 {len(holdouts)} 組留出材料對不上")
+    c = context.constants
+    cpu = jax.local_devices(backend="cpu")[0]
+    errors: list[float] = []
+    for designs, full_pressure, reduced_pressure in zip(holdouts, full, reduced, strict=True):
+        impedances, flags = baseline_impedances(tuple(designs), c, model=model)
+        z = tuple(jax.device_put(jnp.asarray(item, dtype=jnp.complex128), device=cpu) for item in impedances)
+        scoring_flags = jax.device_put(flags, device=cpu)
+
+        def total(pressure: NDArray[np.complex128]) -> float:
+            p = jax.device_put(jnp.asarray(pressure.transpose(1, 2, 0), dtype=jnp.complex128), device=cpu)
+            return float(six_category_costs(c, z[0], z[1], z[2], z[3], p, scoring_flags).objective_total)
+
+        full_total, reduced_total = total(full_pressure), total(reduced_pressure)
+        difference = abs(full_total - reduced_total)
+        errors.append(difference if math.isfinite(difference) else math.inf)
+    return tuple(errors)

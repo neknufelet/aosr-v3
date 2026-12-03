@@ -23,24 +23,33 @@
 目標靜默算錯；呼叫端給了 ``expected_source_points``／``expected_receiver_points`` 就逐名逐座標字串比，
 不同就拒用並點名哪一支喇叭或哪一個座位。版本 1 收據沒有座標：呼叫端沒給預期座標時照舊放行，
 給了就一律拒（收據沒記座標，驗證未完成不能當成通過）。
+
+版本 3（#1603，老闆 2026-12-03 拍板）：准用改看「分數誤差」與帶能量兩把尺，逐頻 dB 差只報不判。分數誤差是每一組留出材料
+用替身聲壓與完整解聲壓各算一次搜尋目標的差（呼叫端算好傳進來，:mod:`aosr.gradient.holdout_score`），收據多一個 ``score``
+區（每組一格、最大一格，hex 一份、十進位一份），尺記 ``band`` 與 ``score`` 兩把。閘門照收據的版本判：版本 3 用帶能量與分數
+重判；版本 1、2（分數尺之前建的）照舊用逐頻與帶能量重判，舊替身照收。
 """
 from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeGuard
+from typing import TypeGuard, cast
 
 from aosr.physics.fem_reduced import ReducedModel
-from aosr.physics.fem_reduced_check import PointHex, ValidationReport, seats_within_contract, within_reduced_contract
+from aosr.physics.fem_reduced_check import (
+    PointHex, ValidationReport, scored_within_contract, seats_within_contract, within_reduced_contract,
+)
 from aosr.physics.fem_reduced_store import (
     computation_digest, fixed_digest, load_operators_stamp, load_reduced, manifest_path, matrices_digest, operators_path,
 )
 
 RECEIPT_FORMAT_VERSION = 2
-_READABLE_VERSIONS = (1, 2)
+# 帶分數誤差的收據（#1603）：准用看帶能量與分數兩把尺。
+SCORED_RECEIPT_VERSION = 3
+_READABLE_VERSIONS = (1, 2, 3)
 _POINT_KINDS = (("source_points", "喇叭"), ("receiver_points", "座位"))
 RECEIPT_STATUSES = ("通過", "不通過")
 _PASSED = RECEIPT_STATUSES[0]
@@ -61,10 +70,14 @@ class Ruler:
 
 @dataclass(frozen=True)
 class HoldoutRulers:
-    """留出驗證的兩把尺：每座位逐頻最大 dB 差、完整覆蓋 1/3 八度帶的最大帶能量 dB 差。"""
+    """留出驗證的尺：每座位逐頻最大 dB 差、完整覆蓋 1/3 八度帶的最大帶能量 dB 差、每組留出材料的分數誤差（#1603）。
+
+    版本 3 收據准用看 ``band`` 與 ``score``；``frequency`` 留給分數尺之前的舊收據重判與沿用抽查。
+    """
 
     frequency: Ruler
     band: Ruler
+    score: Ruler | None = None
 
 
 def receipt_path(npz_path: Path) -> Path:
@@ -118,15 +131,19 @@ def _checked_report(report: ValidationReport, model: ReducedModel, seconds: floa
 
 
 def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers: HoldoutRulers,
-                            seconds: float) -> Path:
+                            seconds: float, score_errors: Sequence[float] | None = None) -> Path:
     """寫 ``<名>.validation.json``，回收據路徑；``seconds`` 是驗證（不含建模）的耗時。
 
     先 :func:`load_reduced` 核過那份替身，再核報告是對它做的、而且整份做完（見 :func:`_checked_report`）；
-    收據已存在就報錯，不覆寫。
+    收據已存在就報錯，不覆寫。給了 ``score_errors``（每組留出材料一格）就寫版本 3、准用看帶能量與分數（``rulers.score``
+    要給）；沒給照舊寫版本 2、看逐頻與帶能量。
     """
     model = load_reduced(npz_path)
     _checked_report(report, model, seconds)
-    within = within_reduced_contract(report, frequency_db=rulers.frequency.value, band_db=rulers.band.value)
+    scored = _checked_scores(report, rulers, score_errors)
+    within = (within_reduced_contract(report, frequency_db=rulers.frequency.value, band_db=rulers.band.value)
+              if scored is None else
+              scored_within_contract(report.band_db_by_seat, scored[0], band_db=rulers.band.value, score=scored[1].value))
     ledger = model.ledger
     seats = {
         name: {"frequency_db": _number(report.frequency_db_by_seat[name]),
@@ -135,7 +152,7 @@ def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers:
                                    if report.partial_band_db_by_seat else None)}
         for name in model.receiver_names}
     document: dict[str, object] = {
-        "format_version": RECEIPT_FORMAT_VERSION,
+        "format_version": RECEIPT_FORMAT_VERSION if scored is None else SCORED_RECEIPT_VERSION,
         "reduced_model": {
             **_model_identity(npz_path, model),
             "source_points": {name: list(report.source_points[name]) for name in model.source_names},
@@ -148,15 +165,34 @@ def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers:
         "budget_note": "build.full_solves 與 max_full_solves 只算建模；留出驗證的完整解次數與耗時另列在 validation，不相加",
         "seats": seats,
         "rulers": {key: {"name": ruler.name, "value": _number(ruler.value)}
-                   for key, ruler in (("frequency", rulers.frequency), ("band", rulers.band))},
+                   for key, ruler in (("frequency", rulers.frequency), ("band", rulers.band)) if scored is None or key == "band"},
         "within_contract": within,
         "status": _PASSED if within else RECEIPT_STATUSES[1],
     }
+    if scored is not None:
+        errors, score_ruler = scored
+        cast(dict[str, object], document["rulers"])["score"] = {"name": score_ruler.name, "value": _number(score_ruler.value)}
+        document["score"] = {"holdout_errors": [_number(value) for value in errors], "max": _number(max(errors))}
     text = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n"
     target = receipt_path(npz_path)
     with target.open("x", encoding="utf-8") as handle:
         handle.write(text)
     return target
+
+
+def _checked_scores(report: ValidationReport, rulers: HoldoutRulers,
+                    score_errors: Sequence[float] | None) -> tuple[tuple[float, ...], Ruler] | None:
+    """分數誤差要每組留出材料一格、非負（非有限數照記、判不過），而且有分數尺；沒給是 None（寫版本 2）。"""
+    if score_errors is None:
+        return None
+    if rulers.score is None:
+        raise ValueError("給了分數誤差卻沒給分數尺，收據判不了")
+    errors = tuple(float(value) for value in score_errors)
+    if len(errors) != report.full_pressure.shape[0]:
+        raise ValueError(f"分數誤差有 {len(errors)} 格，留出材料有 {report.full_pressure.shape[0]} 組：{_UNFINISHED}")
+    if any(value < 0.0 for value in errors):
+        raise ValueError("分數誤差是兩個分數相減的絕對值，不會是負的")
+    return errors, rulers.score
 
 
 def _section(document: Mapping[str, object], key: str) -> dict[str, object]:
@@ -249,15 +285,15 @@ def _check_validation(document: Mapping[str, object], model: ReducedModel) -> No
 def _hex_value(name: str, field: str, number: object) -> float:
     """hex 是權威；十進位那份必須等於 hex 還原的值（非有限數十進位記 null），不一致就拒。"""
     if not isinstance(number, dict) or not isinstance(number.get("hex"), str):
-        raise ReducedModelNotValidated(f"驗證收據座位 {name} 的 {field} 格式不符")
+        raise ReducedModelNotValidated(f"驗證收據{name}的 {field} 格式不符")
     try:
         value = float.fromhex(str(number["hex"]))
     except (ValueError, OverflowError) as exc:  # 超大指數是 OverflowError，一樣是不合法的 hex
-        raise ReducedModelNotValidated(f"驗證收據座位 {name} 的 {field} hex 不合法") from exc
+        raise ReducedModelNotValidated(f"驗證收據{name}的 {field} hex 不合法") from exc
     decimal = number.get("decimal")
     expected = value if math.isfinite(value) else None
     if type(decimal) is not type(expected) or decimal != expected:
-        raise ReducedModelNotValidated(f"驗證收據座位 {name} 的 {field} 收據數字兩份不一致（hex 與十進位）")
+        raise ReducedModelNotValidated(f"驗證收據{name}的 {field} 收據數字兩份不一致（hex 與十進位）")
     return value
 
 
@@ -271,7 +307,22 @@ def _seat_values(document: Mapping[str, object], model: ReducedModel, field: str
         number = entry.get(field) if isinstance(entry, dict) else None
         if field == "partial_band_db" and number is None:
             continue
-        values[name] = _hex_value(name, field, number)
+        values[name] = _hex_value(f"座位 {name} ", field, number)
+    return values
+
+
+def _score_values(document: Mapping[str, object]) -> tuple[float, ...]:
+    """版本 3 收據的分數誤差：每組一格、組數等於驗證區塊的留出組數、最大那一格等於每組的最大值（都取 hex 那一份）。"""
+    score = _section(document, "score")
+    entries = score.get("holdout_errors")
+    if not isinstance(entries, list) or not entries:
+        raise ReducedModelNotValidated(f"驗證收據沒有每組留出材料的分數誤差：{_UNFINISHED}，拒用")
+    values = tuple(_hex_value(f"留出第 {index + 1} 組", "score", entry) for index, entry in enumerate(entries))
+    if len(values) != _section(document, "validation").get("holdout_sets"):
+        raise ReducedModelNotValidated(f"驗證收據的分數誤差組數不等於留出組數：{_UNFINISHED}，拒用")
+    largest = _hex_value("全部留出材料", "score.max", score.get("max"))
+    if largest.hex() != max(values).hex():
+        raise ReducedModelNotValidated("驗證收據記的最大分數誤差不是每組分數誤差的最大值，拒用")
     return values
 
 
@@ -283,12 +334,24 @@ def _check_verdict(document: Mapping[str, object], model: ReducedModel, rulers: 
         raise ReducedModelNotValidated(f"驗證收據狀態是「{status}」，拒用")
     if document.get("within_contract") is not True:
         raise ReducedModelNotValidated("驗證收據的 within_contract 不是 True，拒用")
+    scored = document.get("format_version") == SCORED_RECEIPT_VERSION
+    if scored and rulers.score is None:
+        raise ReducedModelNotValidated("驗證收據看分數誤差，這次沒有讀進分數尺，判不了，拒用")
     recorded = _section(document, "rulers")
-    for key, ruler in (("frequency", rulers.frequency), ("band", rulers.band)):
+    wanted = (("band", rulers.band), ("score", rulers.score)) if scored else (("frequency", rulers.frequency), ("band", rulers.band))
+    for key, ruler in wanted:
         entry = recorded.get(key)
-        if not isinstance(entry, dict) or entry.get("name") != ruler.name:
-            raise ReducedModelNotValidated(f"驗證收據記的尺名跟這次的 {ruler.name} 不同，拒用")
+        if ruler is None or not isinstance(entry, dict) or entry.get("name") != ruler.name:
+            raise ReducedModelNotValidated(f"驗證收據記的尺名跟這次的 {key} 尺不同，拒用")
     _seat_values(document, model, "partial_band_db")  # 只報不判，但兩份數字一樣要一致
+    if scored:
+        frequency = _seat_values(document, model, "frequency_db")  # 只報不判，但兩份數字一樣要一致
+        assert rulers.score is not None
+        if not all(math.isfinite(value) for value in frequency.values()) or not scored_within_contract(
+                _seat_values(document, model, "band_db"), _score_values(document),
+                band_db=rulers.band.value, score=rulers.score.value):
+            raise ReducedModelNotValidated("收據抄的帶能量與分數誤差用這次讀進來的尺重判不過（尺改緊了，舊收據不算），拒用")
+        return
     if not seats_within_contract(
             _seat_values(document, model, "frequency_db"), _seat_values(document, model, "band_db"),
             frequency_db=rulers.frequency.value, band_db=rulers.band.value):
@@ -329,3 +392,14 @@ def load_validated_reduced(npz_path: Path, *, rulers: HoldoutRulers, expected_me
     _check_validation(document, model)
     _check_verdict(document, model, rulers)
     return model
+
+
+def receipt_frequency_db(npz_path: Path) -> float:
+    """收據記的每座位逐頻最大 dB 差的最大值（hex 那一份）。替身沿用抽查拿它當底：分數尺之後逐頻只報不判，
+    建的時候驗過多大，抽查不該比它還嚴。只在准用閘門核過之後叫；讀不懂就拋 :class:`ReducedModelNotValidated`。"""
+    seats = _section(_read_receipt(npz_path), "seats")
+    values = [_hex_value(f"座位 {name} ", "frequency_db", entry.get("frequency_db") if isinstance(entry, dict) else None)
+              for name, entry in seats.items()]
+    if not values:
+        raise ReducedModelNotValidated("驗證收據沒有任何座位的逐頻差")
+    return max(values)

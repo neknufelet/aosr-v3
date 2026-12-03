@@ -69,8 +69,10 @@ Record = dict[str, object]
 RUNNING = ("preparing", "building", "fixed_checking", "validating", "checking", "installing", "stopping")
 WAIT_S = 300.0
 QUICK = SurrogateRequest(workers=1, dense_threads=1)
-# 這一次建模更嚴的停止殘差（設定檔預設 0.001 不動）；暫存區實量：這間小房間 160 次停、九組留出全過（帶能量 0.0003 dB）。
+# 這一次建模的停止殘差（#1603 起等於設定檔預設 1e-4）；暫存區實量：這間小房間 160 次停、九組留出全過（帶能量 0.0003 dB）。
 STRICT = QUICK.model_copy(update={"stop_residual": 1e-4})
+# 比預設鬆的停止殘差：這間小房間殘差先達標就停、留出沒過（考「沒過不放進格子」那一題用）。
+LOOSE = QUICK.model_copy(update={"stop_residual": 1e-2})
 
 
 def _data(tmp_path: Path, case: Scheme | None = None, *, search: bool = True, allowed: tuple[str, ...] | None = None) -> Path:
@@ -300,7 +302,7 @@ def test_starved_build_fails_validation_and_never_enters_the_slot(tmp_path: Path
     assert view["state"] == "not_validated", view
     result = SurrogateResult.model_validate(view["result"])
     assert result.within_contract is False and result.full_solves == 8 and result.stop_reason == STOP_BUDGET
-    assert set(result.rulers) == {"frequency", "band"} and "沒有放進格子" in result.message
+    assert set(result.rulers) == {"score", "band"} and "沒有放進格子" in result.message and "只報不判" in result.message
     assert "加大完整解預算" in result.message
     assert not slot_dir(data_dir, scheme()).exists()
     stage = tmp_path / "data" / SLOTS_DIR / "builds" / str(view["build_id"]) / "work" / STAGE_DIR
@@ -312,23 +314,24 @@ def test_starved_build_fails_validation_and_never_enters_the_slot(tmp_path: Path
 
 # ---- 真跑：產品預設的停止值、這間小房間留出驗證沒過 ----
 
-def test_default_stop_fails_holdouts_here_and_the_gate_refuses_it(tmp_path: Path) -> None:
-    """照產品預設建（停止值、預算、抽法、留出組數一格不換）：這間小房間殘差在抽到的候選上先達標就停，留出沒過。
-    抓沒過也放進格子、閘門照樣收、網頁沒照實回（判決、兩個差、兩把尺、重建有沒有用），或開搜尋不再要求先建替身。"""
+def test_loose_stop_fails_holdouts_here_and_the_gate_refuses_it(tmp_path: Path) -> None:
+    """停止殘差比預設鬆（預算、抽法、留出組數一格不換）：這間小房間殘差在抽到的候選上先達標就停，留出沒過。
+    抓沒過也放進格子、閘門照樣收、網頁沒照實回（判決、分數與帶能量兩個差、兩把尺、重建有沒有用），或開搜尋不再要求先建替身。"""
     from aosr.config.fem_reduced import load_reduced_model_settings
     from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 
     data_dir = _data(tmp_path)
     _, builds = _managers(data_dir, LocalLauncher(tmp_path))
-    view = _wait(builds, str(builds.start(NAME, QUICK)["build_id"]))
+    view = _wait(builds, str(builds.start(NAME, LOOSE)["build_id"]))
     assert view["state"] == "not_validated", view
     result = SurrogateResult.model_validate(view["result"])
     reduced = load_reduced_model_settings(config_path("fem_reduced.toml"))
     progress = SurrogateProgress.model_validate(view["progress"])
-    assert progress.stop_residual == reduced.stop_residual and progress.max_full_solves == reduced.max_full_solves
+    assert progress.stop_residual == LOOSE.stop_residual and progress.max_full_solves == reduced.max_full_solves
     assert result.stop_reason == STOP_RESIDUAL_MET and result.within_contract is False
-    over = [name for name, ruler in result.rulers.items()
-            if max((result.frequency_db_by_seat if name == "frequency" else result.band_db_by_seat).values()) > ruler]
+    measured = {"score": math.inf if result.score_error is None else result.score_error,
+                "band": max(result.band_db_by_seat.values())}
+    over = [name for name, ruler in result.rulers.items() if measured[name] > ruler]
     assert over and "加預算沒用" in result.message and "stop_residual" in result.message
     assert not slot_dir(data_dir, scheme()).exists()
     stage = data_dir / SLOTS_DIR / "builds" / str(view["build_id"]) / "work" / STAGE_DIR / MODEL_FILE
