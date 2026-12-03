@@ -21,7 +21,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
-from aosr.config.material_gradient import load_material_gradient_settings
+from aosr.config.material_gradient import MOUNT_ON_WALL, load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.gradient import material_gradient as search
@@ -30,9 +30,11 @@ from aosr.gradient import run
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient.depth_fit import fitting_thicknesses
 from aosr.gradient.surface_design import SurfaceDesign
+from aosr.gradient.surrogate_training import FaceSpec, MaterialSet
 from aosr.materials import library, search_library
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from tests.engine.test_material_gradient_library import _probe
+from tests.engine.test_surrogate_training import _user_sets
 
 _ENTRY: TypeAdapter[library.LibraryEntry] = TypeAdapter(library.LibraryEntry)
 WOOL = "trial_wool_at_cap"
@@ -136,7 +138,7 @@ def test_template_swap_into_the_family_at_the_cap(tmp_path: Path, cell: str, cas
     kept = _kept()
     start = run.designs_for((START,) * 6, chosen.settings, kept=kept, table=chosen.presets)
     context = rounds.TemplateContext(chosen.settings, chosen.presets, {wall.wall_name(): item for wall, item in kept.items()},
-                                     lambda designs: None, max_depths={"floor": CELLS[cell][1]} if case_cap else None)
+                                     lambda designs: pytest.fail("換樣板不應求值"), max_depths={"floor": CELLS[cell][1]} if case_cap else None)
     designs, theta = rounds.swap(start, search.baseline_theta(start), "floor", WOOL, context)
     assert search.is_feasible(theta, designs)
 
@@ -156,3 +158,30 @@ def test_search_start_one_float_under_the_cap_is_still_refused(tmp_path: Path) -
         search.project_to_limits(theta, lower, upper, search.depth_limits(designs))
     with pytest.raises(ValueError, match="放得進總深度上限"):
         search.snap_to_specs(theta, designs)
+
+
+@pytest.mark.parametrize("cell", tuple(CELLS))
+def test_surrogate_training_sets_at_the_cap_build(tmp_path: Path, cell: str) -> None:
+    """建替身那一步（``surrogate_training.TrainingSets.materials``）：剛好等於上限的這一族，訓練組與留出組每一組都建得出材料
+    （``minimum`` 格的角點、最薄、隨機組空腔都落在下界，厚度加空腔恰好多上限一格浮點，要收）。"""
+    entries = search_library.read_user_entries(_write_library(tmp_path, _document(cell)))
+    sets, _ = _user_sets(*entries)
+    groups = sets.training_sets() + sets.holdout_sets()
+    assert any(face.family == WOOL for group in groups for face in group.faces)
+    for group in groups:
+        sets.materials(group)
+
+
+def test_surrogate_training_set_two_floats_over_the_cap_is_refused(tmp_path: Path) -> None:
+    """控制組（建替身那一步）：空腔從下界一格一格往上加到厚度加空腔恰好比上限多兩格浮點（等於拿上限往下一個浮點數去比剛好那一組），
+    照樣拒——共用比法只放過一格。"""
+    entries = search_library.read_user_entries(_write_library(tmp_path, _document("minimum")))
+    sets, _ = _user_sets(*entries)
+    allowed = math.nextafter(CAP, math.inf)
+    cavity = CELLS["minimum"][0]
+    while 0.05 + cavity <= allowed:
+        cavity = math.nextafter(cavity, math.inf)
+    assert 0.05 + cavity == math.nextafter(allowed, math.inf)
+    face = FaceSpec("mounted", WOOL, 0.05, cavity)
+    with pytest.raises(ValueError, match="厚度加空腔超過總深度上限"):
+        sets.materials(MaterialSet("多兩格浮點", MOUNT_ON_WALL, tuple(face for _ in sets.keys)))

@@ -37,7 +37,7 @@ from typing import Literal
 import numpy as np
 from pydantic import TypeAdapter
 
-from aosr.config.material_gradient import MOUNT_ON_WALL, MOUNT_RIGID, MaterialGradientSettings, Mount
+from aosr.config.material_gradient import MOUNT_ON_WALL, MOUNT_RIGID, MaterialGradientSettings, Mount, exceeds_depth_cap
 from aosr.config.surrogate_training import SurrogateTrainingSettings
 from aosr.gradient import run
 from aosr.gradient.boundary import BoundaryKey, surface_id
@@ -339,7 +339,8 @@ class TrainingSets:
         theta = checked_theta(np.asarray(values, dtype=np.float64), designs)
         for limit in depth_limits(designs):
             cavity = theta[limit.cavity_index] if limit.cavity_index is not None else 0.0
-            if theta[limit.thickness_index] + cavity > np.float64(limit.max_total_m):
+            # 跟搜尋的可行判準同一條比法（#1202-1）：剛好等於上限、相加多出的那一格浮點尾數照收（盒界的 room 會把空腔放在下界）。
+            if exceeds_depth_cap(float(theta[limit.thickness_index] + cavity), float(np.float64(limit.max_total_m))):
                 raise ValueError(f"「{material_set.label}」厚度加空腔超過總深度上限")
         exported = materials_from_surfaces(designs, theta, self.settings)
         if tuple(exported) != self.keys:
