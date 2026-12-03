@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Literal, Self
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from aosr.config.material_gradient import (
     NONE_TARGET, ExportSettings, FamilySettings, MaterialGradientSettings, centimeters, is_fixed_target, room_under_fixed, stack_total,
@@ -37,6 +37,21 @@ class ZoneRange(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     porous_m: tuple[float, float]
     cavity_m: tuple[float, float] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("porous_m", "cavity_m", mode="before")
+    @classmethod
+    def _no_booleans(cls, pair: object) -> object:
+        """布林不是公尺：寬鬆轉型會把 ``false`` 當 0、``true`` 當 1（Astra 補審 #1224 第 8 條），轉型前先拒收；整數 ``0`` 照收。"""
+        if isinstance(pair, list | tuple) and any(isinstance(value, bool) for value in pair):
+            raise ValueError("範圍要填公尺數字，不能填「是」或「否」")
+        return pair
+
+    @field_validator("porous_m", "cavity_m", mode="after")
+    @classmethod
+    def _positive_zero(cls, pair: tuple[float, float] | None) -> tuple[float, float] | None:
+        """負零統一成正零（加 0.0 只改零的符號、其他數字逐位不變）：``-0`` 與 ``0`` 用 ``==`` 相等、位元不同，綁定面範圍比對
+        放行、投影卻留著符號，下降起點就判綁定斷掉（Astra 補審 #1224 第 7 條）。"""
+        return None if pair is None else (pair[0] + 0.0, pair[1] + 0.0)
 
     @model_validator(mode="after")
     def _ordered(self) -> Self:
@@ -205,10 +220,19 @@ def _layers_depth(layers: Sequence[object]) -> Decimal:
     return sum((Decimal(repr(layer_depth_m(layer))) for layer in layers), Decimal(0))
 
 
+def layers_total_m(layers: Sequence[object]) -> float:
+    """這幾層厚度加總（公尺，``math.fsum``）。每一層都有限、不為負，加起來超過浮點能表示的範圍時當無限大（一定超過任何
+    有限上限），不讓 ``fsum`` 的溢位例外變成伺服器錯誤（Astra 補審 #1285 第 7 條）。"""
+    try:
+        return math.fsum(layer_depth_m(layer) for layer in layers)
+    except OverflowError:
+        return math.inf
+
+
 def layers_exceed(layers: Sequence[object], cap: float) -> bool:
-    """這幾層加起來比上限深（``math.fsum``，放過 :data:`DEPTH_SLACK_M`）。逐字同網頁固定區那一把
+    """這幾層加起來比上限深（:func:`layers_total_m`，放過 :data:`DEPTH_SLACK_M`）。逐字同網頁固定區那一把
     （``zone_limits.added_depth`` 加總、``depth > cap + EDGE_MERGE_TOL``），同一份材料兩邊不會判得不一樣。"""
-    return math.fsum(layer_depth_m(layer) for layer in layers) > cap + DEPTH_SLACK_M
+    return layers_total_m(layers) > cap + DEPTH_SLACK_M
 
 
 def unmeasured_boards(layers: Sequence[object]) -> bool:

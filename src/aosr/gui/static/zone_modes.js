@@ -99,8 +99,11 @@ function referenceOnly(id) { return Boolean(zoneReference?.ids.includes(id)) && 
 function pickableChoices(list) { return list.filter(id => !referenceOnly(id)); }
 // 一份新清單裡這一類的代號，只留那一區本來就存著的（kept）。每一條會寫清單的路都過這一支。
 function keepReferenceOut(next, kept) { return next.filter(id => !referenceOnly(id) || (kept ?? []).includes(id)); }
-// 一區現在的材料是不是這一類：貼上去的那一筆，或原本的面本身（原牆就是材料庫裡那一筆）。材料庫認不到的層管不到。
+// 一區現在的材料是不是這一類：限制檢查的判決做成了就照伺服器依方案裡那一區實際構造判的（reference_zones，貼上去的與原牆
+// 一起看；材料庫那一筆刪了也照樣認得，#1216 第 1 條）。判決在路上、或限制檢查本身沒做成（伺服器錯誤或斷線，那一份沒有
+// reference_zones）時照材料庫認：貼上去的那一筆，或原本的面本身。
 function zoneReferenceOnly(material, wall, key) {
+  if (zoneLimitsFresh() && zoneLimits.status === "checked") return Boolean(zoneReference) && Boolean(zoneLimits.reference_zones?.[wall]?.includes(key));
   return [libraryLabel(material, wall, key), zoneLibraryMatch(originalMaterial(material), wall, key)].some(entry => entry && zoneReference?.ids.includes(entry.id));
 }
 // 伺服器說開跑會拒收的那幾句（限制檢查順便回的 reference_only：一組一句 {id, zones: [{wall, zone}…], text}，字與順序都是
@@ -465,8 +468,16 @@ function frontWords(entry) {
 // 這一區現在的材料是材料庫哪一筆：多層構造比貼上去的那幾層，固定阻抗與實測表比整份。
 // 裸構造只讀這一面、這一區的伺服器判決。上一份草稿的判決不能套到新位置；判決在路上（剛改做法、剛切牆，zoneLimitsFresh）
 // 也不讀上一版的（#1265 單元 3 之二收尾追加第 3 條：改回最佳化材料、材料放回原樣之後，上一版還認得是那一筆構造）。
+// 判決是「換過、代號留空」（材料庫那一筆刪了，或固定阻抗、實測表正常選本來就不記代號）時，名字照這一區存著的材料補上：
+// 拿判決寫材料名的地方（分區圖的 fixedLabel、pastedWords）要一個名字，修前拿到 label: null，圖上寫材料名那一格會丟錯
+// （#1468 分區線審查 L2）。材料庫還認得那一份材料（不是組合件、逐數字比）用那一筆的名字，不然寫存著的構造。
 function constructionAt(wall, key) {
-  return zoneLimitsFresh() ? zoneLimits.picked_constructions?.[wall]?.[key] : null;
+  const verdict = zoneLimitsFresh() ? zoneLimits.picked_constructions?.[wall]?.[key] : null;
+  if (verdict?.state !== "picked" || verdict.id !== null) return verdict;
+  const material = zoneList(wall).find(zone => zoneKey(zone) === key)?.material;
+  if (!material) return null;
+  const known = material.kind === "assembly" ? null : assignableEntries().find(entry => sameEntryMaterial(entry, material));
+  return {...verdict, label: known?.label ?? (material.kind === "assembly" ? layersText(material) : wallText(material))};
 }
 function uncertainWords(verdict) { return `看不出：跟材料庫「${verdict.label}」一樣`; }
 function libraryLabel(material, wall, key) {
@@ -529,9 +540,14 @@ function originalWords(material, wall, key) {
   const label = zoneLibraryMatch(material, wall, key)?.label ?? (verdict?.state === "original" ? verdict.label : null);
   return label ? `${originalFace(wall)}「${label}」原樣` : `${originalFace(wall)}原樣`;
 }
+// 伺服器確認換過、材料庫卻認不出是哪一筆（那一筆刪了，判決的代號是 null）：照存著的構造講，不說沒貼東西（#1285 第 4 條）。
+function changedWords(material, wall) {
+  return `換過：${material.kind === "assembly" ? layersText(material) : wallText(material)}（直接取代${faceWord(wall)}）`;
+}
 function plainNow(material, wall, key) {
   const verdict = constructionAt(wall, key);
   if (verdict?.state === "unknown") return zoneSetting(wall, key).mode === "keep_original" ? KEEP_WORDS : uncertainWords(verdict);
+  if (verdict?.state === "picked" && verdict.id === null) return changedWords(material, wall);
   if (verdict?.state === "picked") return materialWords(material, wall, key);
   return material.kind === "mounted_on_wall" ? `已貼 ${nowWords(material, wall, key)}` : `沒貼東西（${originalWords(material, wall, key)}）`;
 }

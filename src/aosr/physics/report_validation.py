@@ -109,7 +109,7 @@ def _checked_mapping(value: object, where: str) -> dict[str, object]:
 
 
 
-def _wall_numbers(
+def wall_numbers(
     value: object,
     *,
     where: str,

@@ -1,6 +1,7 @@
 """房間殼匯入檢查的界線表（票 #1299）；十進位字串精確載入成浮點，不選預設檔。"""
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import re
 import tomllib
@@ -31,6 +32,8 @@ class RoomShellImportSettings(BaseModel):
         if not isinstance(value, str) or re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", value) is None:
             raise ValueError("界線必須是十進位字串")
         number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("界線必須是有限的十進位數")
         if number <= 0:
             raise ValueError("界線必須大於零")
         return number

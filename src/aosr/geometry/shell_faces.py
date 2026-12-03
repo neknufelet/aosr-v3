@@ -21,7 +21,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from aosr.geometry.plan_zones import plan_wall_of
-from aosr.geometry.room_shell import LayerTriangle, RoomShell, _inside_mask
+from aosr.geometry.room_shell import LayerTriangle, RoomShell, _inside_mask, plane_seed_order
 
 
 FloatArray: TypeAlias = NDArray[np.float64]
@@ -122,7 +122,8 @@ def _unit_normals(corners: FloatArray) -> tuple[FloatArray, FloatArray]:
 
 
 def _group_planes(corners: FloatArray, objects: IntArray, angle_deg: float, offset_m: float) -> IntArray:
-    """大的三角形先開組；夾角與到該組平面的距離都在界內就併進去（同 room_shell.plane_groups 的判法）。
+    """大的三角形先開組（順序跟輸入順序無關，見 room_shell.plane_seed_order）；夾角與到該組平面的距離都在界內就併進去
+    （同 room_shell.plane_groups 的判法）。
 
     只在同一個物件（外殼、或同一個造型）裡面合併：貼牆幾毫米的薄板正面若跟牆併成一面，擬合出來的
     平面會落在板子正面後面，反射點就被板子自己擋掉。
@@ -134,7 +135,7 @@ def _group_planes(corners: FloatArray, objects: IntArray, angle_deg: float, offs
     group_points: list[FloatArray] = []
     group_objects: list[int] = []
     plane_of = np.full(len(corners), -1, dtype=np.int64)
-    for index in np.argsort(-areas, kind="stable"):
+    for index in plane_seed_order(areas, normals, centers):
         if areas[index] == 0.0:
             raise ValueError("房間殼裡有面積為零的三角形，請先過匯入檢查")
         for group, (normal, point, owner) in enumerate(zip(group_normals, group_points, group_objects, strict=True)):

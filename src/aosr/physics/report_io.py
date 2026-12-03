@@ -109,7 +109,7 @@ from aosr.physics.report_surfaces import (
 )
 from aosr.physics.report_validation import (
     FieldValueError, _checked_number, _checked_mapping, _number_is_finite,
-    _table_of, _directivity_of, _wall_numbers, _reason_or_value, _rejected,
+    _table_of, _directivity_of, wall_numbers, _reason_or_value, _rejected,
 )
 
 
@@ -279,7 +279,7 @@ class ReportInput(_FactsModel):
         """阻抗六面：物件、六個固定牆名、複數或逐頻形式當場拒收。"""
         if value is None:
             return None
-        return _wall_numbers(
+        return wall_numbers(
             value,
             where="impedance_pa_s_per_m_by_wall",
             allow_zero=False,
@@ -292,7 +292,7 @@ class ReportInput(_FactsModel):
         """散射係數是另一種材料形式：逐面一個落在 [0,1] 的係數，可以等於 0。"""
         if value is None:
             return None
-        return _wall_numbers(
+        return wall_numbers(
             value,
             where="scattering_by_wall",
             allow_zero=True,
