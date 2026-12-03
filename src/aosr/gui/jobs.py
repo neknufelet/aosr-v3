@@ -328,17 +328,20 @@ class JobManager:
             self._move_result(run_id, self.data_dir / "archive", self.data_dir)
 
     def _move_result(self, run_id: str, source: Path, target: Path) -> None:
-        """呼叫端持有鎖；先查所有目的位置，搬動失敗就反向復原。"""
+        """呼叫端持有鎖；先查所有目的位置，搬動失敗就反向復原。
+
+        結果檔最後搬：清單照結果檔列，搬到一半被砍時那一筆還在原處列著、不會缺了計算紀錄就當成算完；
+        再按一次時，只在目的位置、來源已經沒有的，是上一次自己搬過去的，略過不算同代號（第 1 組 2-13）。"""
         result = (Path("results") / run_id).with_suffix(".json")
-        relatives = (result, (Path("runs") / run_id).with_suffix(".json"),
-                     (Path("runs") / run_id).with_suffix(".stderr"), Path("runs") / run_id)
+        relatives = ((Path("runs") / run_id).with_suffix(".json"), (Path("runs") / run_id).with_suffix(".stderr"),
+                     Path("runs") / run_id, result)
         if not (source / result).is_file():
             raise FileNotFoundError("封存的結果找不到" if source.name == "archive" else "結果找不到")
-        if any((target / item).exists() or (target / item).is_symlink() for item in relatives):
+        pending = [item for item in relatives if (source / item).exists() or (source / item).is_symlink()]
+        if any((target / item).exists() or (target / item).is_symlink() for item in pending):
             place = "封存區" if target.name == "archive" else "結果或計算資料夾"
             raise ResultMoveConflict(f"{place}已經有同代號，沒有搬動任何檔案")
-        self._move_files([(source / item, target / item) for item in relatives
-                          if (source / item).exists() or (source / item).is_symlink()])
+        self._move_files([(source / item, target / item) for item in pending])
 
     def _move_files(self, paths: list[tuple[Path, Path]], finish: Callable[[], object] | None = None) -> None:
         """單筆與整包共用一次交易；清單更新也算在交易裡。呼叫端持鎖且先查過所有目的位置。"""
