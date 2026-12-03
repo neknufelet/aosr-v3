@@ -413,6 +413,29 @@ def test_1197_c_first_save_switches_to_edit_even_when_the_list_reload_fails(tmp_
     assert _materials(tmp_path)["hard_wall"]["label"] == "這次改名的硬牆"
 
 
+@pytest.mark.parametrize("during", ["write", "listing"])
+def test_1197_e_a_dropped_connection_says_which_save_step_failed(tmp_path: Path, browser: Browser, during: str) -> None:
+    """#1197-e：存檔請求斷線（寫沒寫進去不知道）與寫好之後重讀清單斷線，訊息都不准停在「儲存中…」：
+    前者講還不能確認、草稿留著；後者講已儲存、清單那一行講讀不到。"""
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _hard_wall(page)
+        endpoint = "/api/materials/hard_wall" if during == "write" else "/api/materials"
+        page.route(f"{base}{endpoint}", lambda route: route.abort(), times=1)
+        page.locator("#save").click()
+        expect(page.locator("#save")).to_be_enabled()
+        expect(page.locator("#material-label")).to_have_value("很硬的牆")
+        if during == "write":
+            expect(page.locator("#editor-message")).to_have_text("連線中斷，還不能確認有沒有存好。")
+            expect(page.locator("#editor-message")).to_have_class("notice")
+            assert _materials(tmp_path)["hard_wall"]["label"] == "硬牆"
+        else:
+            expect(page.locator("#editor-message")).to_have_text("已儲存「很硬的牆」")
+            expect(page.locator("#list-state")).to_contain_text("讀不到材料庫：連線中斷")
+            assert _materials(tmp_path)["hard_wall"]["label"] == "很硬的牆"
+        assert watched.page_errors == []
+
+
 def test_opening_another_entry_during_a_save_does_not_relight_the_save_button(tmp_path: Path, browser: Browser) -> None:
     """#1188 第 2 條：上一個存檔還在路上時打開別筆，「儲存」不准重新點亮（不然同時有兩個存檔在路上）；回來後才亮。"""
     held: list[Route] = []

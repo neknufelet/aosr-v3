@@ -32,7 +32,9 @@ function kindText(entry) {
 }
 
 async function loadListing() {
-  const reply = await api("/api/materials");
+  let reply;
+  // 斷線時 fetch 直接拋例外：照「讀不到」講、回 false，不讓存檔那一頭卡在「儲存中…」（#1197-e）。
+  try { reply = await api("/api/materials"); } catch { reply = {ok: false, body: {error: "連線中斷"}}; }
   if (!reply.ok) {
     byId("list-state").textContent = `讀不到材料庫：${reply.body.error || reply.status}`;
     byId("list-state").className = "notice";
@@ -564,7 +566,18 @@ async function save() {
   byId("save").disabled = true;
   say("儲存中…", "");
   try {
-    const reply = await api(`/api/materials/${encodeURIComponent(target)}`, {method: "PUT", headers, body: JSON.stringify(document)});
+    let reply;
+    try {
+      reply = await api(`/api/materials/${encodeURIComponent(target)}`, {method: "PUT", headers, body: JSON.stringify(document)});
+    } catch {
+      // 斷線（#1197-e）：請求可能沒送到，也可能寫進去了只是回覆沒回來；照講還不能確認，草稿原樣留著。
+      if (current === opened) say("連線中斷，還不能確認有沒有存好。", "notice");
+      else {
+        byId("list-state").textContent += `；「${document.label}」連線中斷，還不能確認有沒有存好`;
+        byId("list-state").className = "notice";
+      }
+      return;
+    }
     if (!reply.ok) {
       const why = String(reply.body.error || reply.status);
       if (current === opened) say(`沒有存：\n${why.split("；").join("\n")}`, "notice");
