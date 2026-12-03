@@ -73,7 +73,7 @@ def test_leaving_a_face_while_a_click_waits_for_the_pairing_drops_the_late_click
         page.unroute(_HOLD)
         _settled(page)
         expect(page.locator("#zone-symmetry")).to_have_attribute("data-state", "paired")
-        assert page.evaluate("() => selected.length") == 0
+        expect(page.locator(_SELECTED)).to_have_count(0)  # 一區都沒選（同檔 #1272-c 那題的讀法；selected 不是頁面上的全域）
         expect(page.locator("#zone-panel")).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []
 
