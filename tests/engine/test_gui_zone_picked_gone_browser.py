@@ -52,7 +52,7 @@ def test_a_proven_change_whose_library_entry_is_gone_is_not_called_untouched(tmp
 
 _NAMED = """() => {
   const item = zoneFaceZones("ceiling").find(zone => zone.key === "auto1");
-  fixedLabel({...item, named: true}, 0, 0, 200, 200);
+  window.zoneFixedLabel({...item, named: true}, 0, 0, 200, 200);
   return {label: item.construction?.label ?? null, now: plainNow(item.zone.material, "ceiling", "auto1")};
 }"""
 

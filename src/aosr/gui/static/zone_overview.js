@@ -114,6 +114,8 @@ window.zonePairMarks = () => {
   return found.state === "paired" ? found.marks : new Map();
 };
 window.zonePartnerWords = item => partnerWords(item);
+// 寫材料名那一格（考卷直接畫一次，確認拿得到名字、不丟錯；#1468 分區線審查 L2 之二）。
+window.zoneFixedLabel = (item, x, y, width, height) => fixedLabel(item, x, y, width, height);
 // 考卷用：照指定大小與配對記號（"pair" 成對、"missed" 沒配成、null 沒有）畫一區，量字與記號排得開不開（#1338）。不改現在的配對。
 window.zoneShapeFor = (item, width, height, mark) => {
   const saved = pairing;

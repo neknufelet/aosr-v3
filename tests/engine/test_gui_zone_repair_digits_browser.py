@@ -81,6 +81,7 @@ def test_typing_the_shown_repair_left_edge_cuts_both_sides(tmp_path: Path, brows
 
 
 _REPAIR_WORDS = """([a0, a1]) => {
+  const {wallSize, views} = window.elevationGeometry, {wallBox, repairWords} = window.elevationCut;
   const wall = "yL", [width, height] = wallSize(wall), view = views[wall];
   const before = wallBox(view, width, height, 1, 2, 0, 1, "z1");
   return repairWords(wall, before, {...wallBox(view, width, height, a0, a1, 0, 1, "z1"), action: "考卷"});
