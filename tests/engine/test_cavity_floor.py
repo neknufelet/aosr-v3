@@ -163,6 +163,21 @@ def test_cavity_floor_takes_zero_or_the_minimum_and_says_why_in_centimeters() ->
     assert export.cavity_floor_problem(0.0, adjustable=False) is None
 
 
+@pytest.mark.parametrize("adjustable", [True, False])
+@pytest.mark.parametrize("low_m", [SETTINGS.export.min_cavity_m / 2, SETTINGS.export.min_cavity_m],
+                         ids=["half-default-floor", "near-custom-floor"])
+def test_cavity_floor_message_suggests_an_accepted_depth(low_m: float, adjustable: bool) -> None:
+    """用審查重現的自訂匯出下限，照抄拒收訊息建議的公分值回填，並確認能和原輸入分開。"""
+    export = ExportSettings(min_cavity_m=0.001000004)
+    message = export.cavity_floor_problem(low_m, adjustable=adjustable)
+    assert message is not None
+    shown = re.search(r"^空腔(?:下限|深度) ([0-9.eE+\-]+) cm .+?至少 ([0-9.eE+\-]+) cm", message)
+    assert shown is not None, message
+    entered_cm, suggested_cm = map(float, shown.groups())
+    assert export.cavity_floor_problem(suggested_cm / 100, adjustable=adjustable) is None, message
+    assert entered_cm < suggested_cm, message
+
+
 def test_zone_page_red_and_command_line_range_refuse_with_the_same_sentence() -> None:
     """抓分區頁標紅或命令列 ``--range`` 沒接上（只有起跑設計那一步擋）：同一份範圍，立面圖那一區紅、句子點名材料；
     命令列開跑前核範圍（``check_ranges``）點名哪一面哪一族；兩邊的最小空腔都照這一場的設定（加倍後原本的最小空腔也拒收）。"""

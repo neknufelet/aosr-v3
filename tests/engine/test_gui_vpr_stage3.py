@@ -35,7 +35,7 @@ STAGE_THREE = ("有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上
                "其中「低頻頻響」那一類算 30～300 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。")
 SHORT = "有 VPR：這一跑的分數只能參考"
 RESULT = ("有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：300 Hz 以下的數字只能參考；"
-          "下表標了「含 300 Hz 以下」的幾列都受影響。")
+          "下表標了「含 300 Hz 以下」的幾列，計分範圍涵蓋這段低頻。")
 # 改善表預期被標的五類（寫死成列上印的名字，不拿規則跟自己比）；低頻拖尾不計分、空間感尚未評估、反射與回聲下界剛好等於界線。
 MARKED_ROWS = ["音色平衡", "聆聽區穩定性", "低頻頻響", "殘響", "聲道匹配"]
 # 兩個回覆的每一個鍵（預覽多了房間圖與原方案那兩格，老闆 11-29）。
@@ -255,6 +255,19 @@ def test_the_range_is_the_one_the_gradient_objective_reads_and_a_bad_one_is_an_e
         monkeypatch.setattr(reference_only, "GRADIENT_RANGE_KEY", key)
         with pytest.raises(TypeError, match="不是一段頻率範圍"):
             reference_only.stage_three_block(["前牆"], registry, PURPOSE)
+
+
+def test_stage_three_keeps_frequency_precision_in_reason_and_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reference_only, "registry_band_hz", lambda _registry: 300.0001)
+    within = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[30.0001, 300.0001]", "[[stage_one]]")
+    block = reference_only.stage_three_block(["前牆"], within, PURPOSE)
+    assert block is not None
+    assert "30.0001～300.0001 Hz，整段在 300.0001 Hz 以下" in cast(str, block["why"])
+
+    above = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[300.0001, 400.0001]", "[[stage_one]]")
+    with pytest.raises(ValueError) as error:
+        reference_only.stage_three_block(["前牆"], above, PURPOSE)
+    assert "300.0001～400.0001 Hz 沒有一段在 300.0001 Hz 以下" in str(error.value)
 
 
 def test_walls_of_several_schemes_are_joined_in_face_order_and_named_once() -> None:

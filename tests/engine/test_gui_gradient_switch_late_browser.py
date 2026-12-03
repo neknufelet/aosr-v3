@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from playwright.sync_api import Browser, Page, Route, expect
+
+from aosr.config.frequency_axis import LowFrequencyAxis
+from aosr.gui.zone_design import write_design
+from tests.engine._input_page_steps import no_autosave
+from tests.engine._input_step import show_step
+from tests.engine.test_gui_browser import _open, _serve as _serve_input, browser as browser
+from tests.engine.test_gui_gradient_browser import _axis_scheme, _data, _plan_posts, _serve
+from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _design
+from tests.engine.test_gui_gradient_switch_browser import (
+    JOBS_PATH, ONE_ZONE, SECOND, _add_scheme, _fail_reply, _flush, _hold_plan, _hold_reply, _install_and_poll,
+    _refused_job, _release, _release_reply, _stopped_job, _switch,
+)
+from tests.engine.test_gui_input_auto_check_3_browser import _ceiling_room
+from tests.engine.test_gui_input_auto_check_browser import _opened
+
+START_PATH = f"/api/gradient/schemes/{NAME}/start"
+START_ERROR = "開跑失敗，請稍後再試"
+
+
+def _start_waiting(page: Page) -> list[Route]:
+    """攔住開跑請求，等它送出去才換選擇。"""
+    held = _hold_reply(page, START_PATH)
+    with page.expect_request(lambda request: urlsplit(request.url).path == START_PATH):
+        page.locator("#start").click()
+    return held
+
+
+def _look_at_job(page: Page, job: str) -> None:
+    page.locator(f'#job-list tr[data-job="{job}"]').get_by_role("button", name="看這一跑").click()
+
+
+def test_a_late_start_error_stays_visible_after_selecting_a_job(browser: Browser, tmp_path: Path) -> None:
+    """換看的工作屬於乙，開跑方案仍是甲，甲的開跑錯誤要顯示。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    old = _stopped_job(data_dir, launcher, SECOND)
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}") as watched:
+        page = watched.page
+        held = _start_waiting(page)
+        _look_at_job(page, old)
+        expect(page.locator("#job-title")).to_contain_text(old[:8])
+        expect(page.locator("#scheme-pick")).to_have_value(NAME)
+        with page.expect_response(lambda reply: urlsplit(reply.url).path == START_PATH) as event:
+            held[0].fulfill(status=409, json={"error": START_ERROR})
+        event.value.finished()
+        expect(page.locator("#start-message")).to_have_text(START_ERROR)
+        expect(page.locator("#start")).to_be_enabled()
+
+
+def test_rebuild_of_a_deleted_scheme_explains_why_it_cannot_start(browser: Browser, tmp_path: Path) -> None:
+    """讀乙的預覽時重建已刪除方案的舊工作，要說明原因並保留乙。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    job = _refused_job(data_dir, launcher, NAME)
+    (data_dir / "schemes" / f"{NAME}.json").unlink()
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?job={job}", fake_clock=True) as watched:
+        page = watched.page
+        held = _hold_plan(page, SECOND)
+        _switch(page, SECOND)
+        pick = page.locator("#scheme-pick")
+        expect(pick.locator(f'option[value="{NAME}"]')).to_have_count(0)
+        with page.expect_response(lambda reply: urlsplit(reply.url).path == f"{JOBS_PATH}/{job}") as event:
+            page.locator("#job-rebuild").click()
+        assert event.value.json()["scheme_id"] == NAME
+        _flush(page)
+        expect(page.get_by_text("這份方案開不了第三階段搜尋", exact=False)).to_be_visible()
+        expect(pick).to_have_value(SECOND)
+        _release(page, held, SECOND)
+        expect(page.locator("#start")).to_be_enabled()
+
+
+def test_start_uses_the_owner_in_its_reply_before_job_lookups(browser: Browser, tmp_path: Path) -> None:
+    """開跑回話說工作歸乙，清單與單筆查詢讀不到時，返回連結和書籤先照回話。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    with _serve(data_dir, FakeLauncher()) as base, _open(browser, f"{base}/gradient?scheme={NAME}") as watched:
+        page = watched.page
+        held = _start_waiting(page)
+        _flush(page)
+        accepted = held[0].fetch().json()
+        job_path = f"{JOBS_PATH}/{accepted['job_id']}"
+        _fail_reply(page, JOBS_PATH)
+        _fail_reply(page, job_path)
+        with page.expect_request(lambda request: urlsplit(request.url).path == job_path):
+            held[0].fulfill(json=accepted | {"scheme_id": SECOND})
+        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={SECOND}")
+        assert parse_qs(urlsplit(page.url).query)["jobScheme"] == [SECOND]
+
+
+def test_a_late_start_success_refreshes_the_list_without_selecting_its_job(browser: Browser, tmp_path: Path) -> None:
+    """看乙的舊工作時甲才開跑成功，馬上重讀清單並維持正在看的工作。"""
+    data_dir = _data(tmp_path)
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    launcher = FakeLauncher()
+    old = _stopped_job(data_dir, launcher, SECOND)
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        held = _start_waiting(page)
+        with page.expect_response(lambda reply: urlsplit(reply.url).path == JOBS_PATH) as event:
+            _look_at_job(page, old)
+        event.value.finished()
+        _flush(page)
+        chosen_url = page.url
+        refreshes = _hold_reply(page, JOBS_PATH)
+        _release_reply(page, held, START_PATH)
+        _release_reply(page, refreshes, JOBS_PATH)
+        expect(page.locator("#job-list").get_by_text(NAME, exact=True)).to_be_visible()
+        assert page.url == chosen_url
+
+
+def test_selecting_a_job_clears_the_previous_start_message(browser: Browser, tmp_path: Path) -> None:
+    """開跑已失敗，按「看這一跑」時收起上一次開跑的提示。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    old = _stopped_job(data_dir, launcher, NAME)
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}") as watched:
+        page = watched.page
+        _fail_reply(page, START_PATH)
+        page.locator("#start").click()
+        message = page.locator("#start-message")
+        expect(message).to_have_text("暫時讀不到")
+        _look_at_job(page, old)
+        expect(message).to_be_empty()
+
+
+def test_limits_focus_waits_while_the_plan_message_changes(browser: Browser, tmp_path: Path) -> None:
+    """限制鈕重查收起後，平面圖先回錯誤，限制回覆抵達時仍要還焦點。"""
+    _ceiling_room(tmp_path, 0.26)
+    with _serve_input(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _opened(page)
+        no_autosave(page)
+        show_step(page, "03")
+        limits = page.locator("#check-limits")
+        expect(limits).to_be_visible()
+        limits.focus()
+        path = "/api/zone-limits"
+        held = _hold_reply(page, path)
+        _fail_reply(page, "/api/plan")
+        with page.expect_request(lambda request: urlsplit(request.url).path == path):
+            page.evaluate("() => { refreshPlan(undefined, true); }")
+        expect(page.locator("#check-plan")).to_contain_text("平面圖沒檢查成")
+        expect(limits).to_have_count(0)
+        expect(page.locator("body")).to_be_focused()
+        _release_reply(page, held, path)
+        expect(limits).to_be_focused()
+
+
+def test_installing_a_different_surrogate_slot_does_not_send_a_preview(browser: Browser, tmp_path: Path) -> None:
+    """甲的替身裝好了，乙用另一條頻率軸的格子，乙不用重送預覽。"""
+    data_dir = _data(tmp_path, surrogate=False)
+    base_scheme = _axis_scheme()
+    scene = base_scheme.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.SEARCH_48})
+    other = base_scheme.model_copy(update={"scheme_id": SECOND, "scene": scene})
+    (data_dir / "schemes" / f"{SECOND}.json").write_text(other.model_dump_json(), encoding="utf-8")
+    write_design(data_dir, _design(ONE_ZONE).model_copy(update={"scheme_id": SECOND}), other)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        slot = page.locator("#surrogate-slot")
+        original_slot = slot.inner_text()
+        page.locator("#build-surrogate").click()
+        expect(page.locator("#build-state")).to_contain_text("建替身")
+        _switch(page, SECOND)
+        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        assert slot.inner_text() != original_slot
+        posts = _plan_posts(page)
+        _install_and_poll(page, data_dir, launcher)
+        expect(page.locator("#surrogate-state")).to_contain_text("還沒有替身，要先建")
+        assert posts == []
