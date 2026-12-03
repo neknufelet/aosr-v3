@@ -5,6 +5,8 @@
 - ``result.json``：建完才有：判決（放進格子／留出驗證沒過／閘門拒收）、停止原因、逐座位的兩個差、兩把尺；
 - ``fixed_check_rounds.jsonl``：有固定材料候選時，開跑那一道固定材料核對每做一次（建模完一次、之後每補一輪重核一次）
   就加一列（每個候選一列：到這裡解了幾次、兩個差、過了沒；#1128，中間幾輪過不過、差多少事後查得到）；
+- 格子裡的 ``retired.json``：換掉舊替身（``replace``）時留在新的那份旁邊，逐份記「舊的搬去哪、它的 manifest 摘要」，
+  舊搜尋接續與首次終點照開始時記的摘要找回那一份（Astra 補審第十二批 #1100）；
 - ``stage/``：先在這裡建好替身四件（模型、manifest、留出驗證收據、完整模型指紋）與訓練說明，閘門核過才整個換名進格子。
 """
 from __future__ import annotations
@@ -24,6 +26,8 @@ STAGE_DIR: Final = "stage"
 MODEL_FILE: Final = "surrogate.npz"
 TRAINING_FILE: Final = "training.json"
 FIXED_ROUNDS_FILE: Final = "fixed_check_rounds.jsonl"
+RETIRED_FILE: Final = "retired.json"
+RETIRED_VERSION: Final = "aosr.gradient.surrogate_retired.v1"
 PROGRESS_VERSION: Final = "aosr.gradient.surrogate_progress.v1"
 RESULT_VERSION: Final = "aosr.gradient.surrogate_result.v1"
 
@@ -146,6 +150,26 @@ class SurrogateResult(_Frozen):
     slot: str | None = None
     retired: str | None = None
     finished_at: float
+
+
+class RetiredCopy(_Frozen):
+    """換下來的一份替身：整份資料夾搬去哪（絕對路徑），搬走前它的 manifest 記的整份摘要。"""
+
+    manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    folder: str = Field(min_length=1)
+
+
+class RetiredCopies(_Frozen):
+    format_version: Literal["aosr.gradient.surrogate_retired.v1"] = RETIRED_VERSION
+    copies: tuple[RetiredCopy, ...] = ()
+
+
+def read_retired(slot: Path) -> tuple[RetiredCopy, ...]:
+    """格子旁邊那張「舊的搬去哪」的紀錄；沒有或讀不進來就當沒有（之後核摘要那一步照舊拒收，不會亂指）。"""
+    try:
+        return RetiredCopies.model_validate_json((slot / RETIRED_FILE).read_text(encoding="utf-8")).copies
+    except (OSError, ValueError):
+        return ()
 
 
 def _per_round(progress: SurrogateProgress) -> tuple[float, int] | None:
