@@ -258,7 +258,7 @@ COUNT_USE_FETCHES = r"""() => {
   window.useFetches = [];
   const real = window.fetch;
   window.fetch = (...args) => {
-    if (/[ .]use \(/.test(new Error().stack || "")) window.useFetches.push(String(args[0]));
+    if ((new Error().stack || "").match(/[ .]use \(/)) window.useFetches.push(String(args[0]));
     return real(...args);
   };
 }"""
