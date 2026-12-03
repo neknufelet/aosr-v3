@@ -72,6 +72,7 @@ from aosr.gradient.start_config import (
 )
 from aosr.gradient.surrogate_guard import require_matching_patches
 from aosr.gradient.fixed_candidates import FixedCandidateCheck
+from aosr.gradient.surrogate_fixed_checks import checks_cover_units
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import (
     AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, check_fixed_depth_conflicts, designs_with_max_depths,
@@ -199,8 +200,9 @@ class GradientProject(BaseModel):
     @model_validator(mode="after")
     def _depth_not_fixed(self) -> Self:
         check_fixed_depth_conflicts(self.fixed_surfaces, self.max_depths)
-        if [check.target for check in self.fixed_candidate_checks] != list(fixed_targets_of(self.allowed_targets)):
-            raise ValueError("准用清單裡每一個固定材料都要有一筆通過的替身留出驗證（照目標字串排），不多不少")
+        if not checks_cover_units(self.fixed_candidate_checks, self.allowed_targets):
+            raise ValueError("准用清單裡每一個固定材料都要有一筆通過的替身留出驗證（准用好幾片時，一起換一筆、每片單獨換"
+                             "再各一筆；照目標字串排），不多不少")
         if (self.materials_path is None) != (self.materials_sha256 is None):
             raise ValueError("材料快照的路徑與 SHA-256 要一起記（使用者材料接成家族的搜尋），或都不記")
         fields = (self.surrogate_physics_identity, self.operators_digest, self.surrogate_spot_check)

@@ -528,7 +528,7 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
         if not isinstance(found, str):
             checks = tuple(reused_check(row) for row in found)
             for check in checks:
-                sys.stderr.write(f"注意：固定材料 {check.target} 沿用建替身時核過的數字（替身、完整模型、材料、起跑配置與"
+                sys.stderr.write(f"注意：固定材料 {check.target}{_unit_words(check, allowed)} 沿用建替身時核過的數字（替身、完整模型、材料、起跑配置與"
                                  f"核對配置的阻抗、頻率軸、兩把尺、算核對的程式都跟那次相同，這次不再完整解）：逐頻最大差 {check.frequency_db:g} dB、帶能量最大差 "
                                  f"{check.band_db:g} dB（建替身時完整解 {check.full_solves} 次）\n")
             return checks
@@ -539,9 +539,15 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
                                     sound_speed_m_s=scheme.scene.sound_speed_m_s, workers=workers, trained=trained,
                                     configurations=configurations, ranged=ranged)
     for check in checks:
-        sys.stderr.write(f"固定材料 {check.target} 替身留出驗證通過：逐頻最大差 {check.frequency_db:g} dB、帶能量最大差 "
+        sys.stderr.write(f"固定材料 {check.target}{_unit_words(check, allowed)} 替身留出驗證通過：逐頻最大差 {check.frequency_db:g} dB、帶能量最大差 "
                          f"{check.band_db:g} dB（完整解 {check.full_solves} 次、{check.seconds:.1f} 秒）\n")
     return checks
+
+
+def _unit_words(check: FixedCandidateCheck, allowed: Mapping[str, Sequence[str]]) -> str:
+    """准用好幾片時、單獨換一片的那一組在輸出多一句是哪一片（#1103 r1-1）；一起換那一組不加字（輸出照舊）。"""
+    joint = tuple(name for name, targets in sorted(allowed.items()) if check.target in targets)
+    return "" if check.surfaces == joint else f"（只換 {check.surfaces[0]} 那一片）"
 
 
 def _reusable(model: ReducedModel, operators: FullOperators, designs: tuple[SurfaceDesign, ...],
@@ -551,15 +557,12 @@ def _reusable(model: ReducedModel, operators: FullOperators, designs: tuple[Surf
               ) -> tuple[tuple[FixedCheckRow, ...] | str, dict[str, FrequencyBoundaryImpedances]]:
     """這一次的身分跟建替身時的核對紀錄逐欄比（:func:`aosr.gradient.surrogate_fixed_checks.reused_rows`）：回沿用得了的
     紀錄列或沒沿用的原因，以及這一次算的核對配置（沒沿用就直接拿去重核，不算第二次；``ranged`` 那幾面起點照範圍投影）。"""
-    from aosr.gradient.fixed_candidates import (
-        candidate_configurations, candidate_material_digest, candidate_surfaces, holdout_ruler_values,
-    )
+    from aosr.gradient.fixed_candidates import candidate_configurations, candidate_material_digest, holdout_ruler_values
     from aosr.gradient.check_identity import check_code_identity
     from aosr.physics.fem_reduced import operators_digest
-    from aosr.gradient.fixed_surfaces import fixed_targets_of
     from aosr.gradient.surrogate_coverage import fixed_targets
     from aosr.gradient.surrogate_fixed_checks import (
-        FIXED_CHECKS_FILE, CandidateIdentity, impedances_sha256, manifest_digest, read_record, reused_rows,
+        FIXED_CHECKS_FILE, CandidateIdentity, check_keys, impedances_sha256, manifest_digest, read_record, reused_rows,
     )
     from aosr.physics.fem_reduced_store import manifest_path
 
@@ -569,9 +572,8 @@ def _reusable(model: ReducedModel, operators: FullOperators, designs: tuple[Surf
     contents = {item.target: item.coverage().material_sha256 for item in fixed_targets(allowed, table)}
     candidates = tuple(CandidateIdentity(target=target, material_sha256=contents[target],
                                          material_digest=candidate_material_digest(target, table),
-                                         surfaces=candidate_surfaces(target, allowed),
-                                         impedances_sha256=impedances_sha256(configurations[target]))
-                       for target in fixed_targets_of(allowed))
+                                         surfaces=unit, impedances_sha256=impedances_sha256(configurations[key]))
+                       for key, target, unit in check_keys(allowed))
     found = reused_rows(read_record(surrogate.parent / FIXED_CHECKS_FILE),
                         # 開跑開頭讀到的那一份（給了就用它，不在這裡再讀一次檔；途中換格子由開跑寫專案前那一道擋）。
                         manifest_sha256=(manifest_file_sha256 if manifest_file_sha256 is not None

@@ -221,7 +221,7 @@ def _fake_gate(monkeypatch: pytest.MonkeyPatch, numbers: dict[str, float]) -> tu
                                reduced_pressure=np.asarray([[[[1.0]], [[10.0 ** (value / 20.0)]]]], dtype=complex))
 
     monkeypatch.setattr(check, "validate_reduced", validate)
-    monkeypatch.setattr(fixed_candidates, "candidate_designs", lambda designs, target, *args: target)
+    monkeypatch.setattr(fixed_candidates, "candidate_designs", lambda designs, target, *args, **kwargs: target)
     monkeypatch.setattr(fixed_candidates, "design_impedances", impedances)
     model = SimpleNamespace(frequencies_hz=(50.0, 293.441), source_names=("s",), receiver_names=("front",))
     operators = _FakeOperators(sources={"s": 0}, receivers={"front": 0})

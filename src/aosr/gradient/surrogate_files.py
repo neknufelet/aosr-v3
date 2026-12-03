@@ -84,6 +84,8 @@ class FixedCheckRound(_Frozen):
     full_solves: int = Field(ge=0)
     rank: int = Field(ge=0)
     target: str
+    only: str | None = Field(default=None, exclude_if=lambda value: value is None,
+                             description="准用好幾片時、單獨換這一片的那一組（#1103 r1-1）；一起換那一組不寫這一格")
     frequency_db: float | None = Field(default=None, ge=0.0, description="算不出來（非有限數，判決照沒過）是 None")
     band_db: float | None = Field(default=None, ge=0.0, description="同上")
     worst_hz: float | None = None
@@ -123,7 +125,7 @@ def fixed_round_lines(rows: Sequence[FixedCheckRound], labels: Mapping[str, str]
     for check in sorted({row.check for row in rows}):
         block = [row for row in rows if row.check == check]
         words = "；".join(
-            f"{shown(row.target)}逐頻 {_db(row.frequency_db)}、帶能量 {_db(row.band_db)}"
+            f"{shown(row.target)}{'' if row.only is None else f'（只換 {row.only} 那一片）'}逐頻 {_db(row.frequency_db)}、帶能量 {_db(row.band_db)}"
             + ("，過了" if row.passed else f"，沒過（最差在 {row.worst_hz:g} Hz）" if row.worst_hz is not None else "，沒過")
             for row in block)
         lines.append(f"固定材料核對第 {check} 次（完整解合計 {block[0].full_solves} 次、秩 {block[0].rank}）：{words}")

@@ -25,12 +25,11 @@ from aosr.physics import fem_reduced
 from aosr.gradient.fixed_candidates import (
     FixedCandidateCheck, candidate_material_digest, candidate_surfaces, holdout_ruler_values,
 )
-from aosr.gradient.fixed_surfaces import fixed_targets_of
 from aosr.gradient.surrogate_coverage import fixed_targets
 from aosr.gradient.surrogate_fixed_checks import (
     FIXED_CHECKS_FILE, FIXED_CHECKS_VERSION, FIXED_CHECKS_VERSION_V2, CandidateIdentity, FixedCheckRow, FixedChecksRecord,
-    axis_hex, configuration_document, configuration_sha256, impedances_sha256, manifest_digest, read_record, reused_rows,
-    unchecked_reason, write_record,
+    axis_hex, check_keys, configuration_document, configuration_sha256, impedances_sha256, manifest_digest, read_record,
+    reused_rows, unchecked_reason, write_record,
 )
 from aosr.physics.fem_reduced_store import manifest_path
 from tests.engine.test_material_gradient_allowed import CARPET, MEASURED, _table
@@ -51,15 +50,19 @@ OPERATORS = "4" * 64
 NARROWED_DEPTH = (("max_total_depth_m = 0.300\n", "max_total_depth_m = 0.080\n"),
                   ("initial_cavity_m = 0.050\n", "initial_cavity_m = 0.030\n"))
 CODE = "fixcheck-v1:" + "5" * 64
+# 要核的每一組（#1103 r1-1）：MEASURED 准用 x0、y0 兩片，一起換一組、各片單獨換各一組；CARPET 只准用 x0，一組。
+UNITS = check_keys(ALLOWED)
+UNIT_TARGETS = [target for _, target, _ in UNITS]
+JOINT_UNITS = {(target, unit) for key, target, unit in UNITS if key == target}
 
 
 def _digest(rows: Rows) -> str:
     return impedances_sha256(cast("FrequencyBoundaryImpedances", rows))
 
 
-def _impedances(target: str) -> Rows:
-    """每個候選一組假的核對配置（值照目標算，兩個候選不同）；開跑與紀錄兩邊同一份。"""
-    scale = 1.0 + len(target)
+def _impedances(key: str) -> Rows:
+    """每一組核對一份假的核對配置（值照鍵算，各組不同）；開跑與紀錄兩邊同一份。"""
+    scale = 1.0 + len(key)
     return {Wall.X0: tuple(complex(scale * value, -value) for value in AXIS), (Wall.Y0, "z1"): None}
 
 
@@ -68,9 +71,8 @@ def _candidates() -> tuple[CandidateIdentity, ...]:
     contents = {item.target: item.coverage().material_sha256 for item in fixed_targets(ALLOWED, table)}
     return tuple(CandidateIdentity(target=target, material_sha256=contents[target],
                                    material_digest=candidate_material_digest(target, table),
-                                   surfaces=candidate_surfaces(target, ALLOWED),
-                                   impedances_sha256=_digest(_impedances(target)))
-                 for target in fixed_targets_of(ALLOWED))
+                                   surfaces=unit, impedances_sha256=_digest(_impedances(key)))
+                 for key, target, unit in UNITS)
 
 
 def _record(manifest_sha256: str = "a" * 64) -> FixedChecksRecord:
@@ -95,13 +97,15 @@ def _reuse(record: FixedChecksRecord | None, **changes: object) -> tuple[FixedCh
 
 
 def test_same_identity_reuses_every_row_in_the_start_order() -> None:
-    """抓全同卻不沿用、或沿用的列順序照紀錄（照字排）而不是開跑的候選順序（``project.json`` 要照 fixed_targets_of 排）。"""
+    """抓全同卻不沿用、或沿用的列順序照紀錄（照字排）而不是開跑的候選順序（``project.json`` 要照 check_keys 排：每個候選要核的每一組片）。"""
     found = _reuse(_record())
     assert not isinstance(found, str), found
-    assert [row.target for row in found] == list(fixed_targets_of(ALLOWED))
+    assert [(row.target, row.surfaces) for row in found] == [(item.target, item.surfaces) for item in _candidates()]
+    assert UNIT_TARGETS == [CARPET_TARGET, *[MEASURED_TARGET] * 3]
     reversed_order = tuple(reversed(_candidates()))
     found = _reuse(_record(), candidates=reversed_order)
-    assert not isinstance(found, str) and [row.target for row in found] == [item.target for item in reversed_order]
+    assert not isinstance(found, str) and [(row.target, row.surfaces) for row in found] == [
+        (item.target, item.surfaces) for item in reversed_order]
 
 
 def _row_change(target: str, **update: object) -> Callable[[FixedChecksRecord], FixedChecksRecord]:
@@ -141,7 +145,8 @@ RECORD_CHANGES: dict[str, tuple[Callable[[FixedChecksRecord], FixedChecksRecord]
         schema_version=FIXED_CHECKS_VERSION, configuration_sha256=record.configuration_sha256,
         configuration=record.configuration, manifest_sha256=record.manifest_sha256,
         checks=tuple(row.model_copy(update={"surfaces": None, "material_digest": None, "full_solves": None,
-                                            "impedances_sha256": None}) for row in record.checks)), "舊格式"),
+                                            "impedances_sha256": None}) for row in record.checks
+                     if (row.target, row.surfaces) in JOINT_UNITS)), "舊格式"),  # 舊的 v1 只核一起換那一組
 }
 
 
@@ -251,11 +256,10 @@ def test_check_code_that_changes_during_the_build_writes_an_old_format_record(tm
     job = SimpleNamespace(start=start, scheme=SimpleNamespace(scene=SimpleNamespace(model_dump_json=lambda: '{"scene":1}')),
                           fixed=fixed, stage=stage)
     report = cast("ValidationReport", SimpleNamespace(full_solves=len(AXIS)))
-    verdicts = {item.target: CandidateVerdict(target=item.target, surfaces=item.surfaces, report=report, frequency_db=0.05,
-                                              band_db=0.001, worst_hz=math.nan, passed=True, seconds=1.0)
-                for item in _candidates()}
-    prepared = SimpleNamespace(operators=object(),
-                               configurations={target: _impedances(target) for target in fixed_targets_of(ALLOWED)})
+    verdicts = {key: CandidateVerdict(target=target, surfaces=unit, report=report, frequency_db=0.05, band_db=0.001,
+                                      worst_hz=math.nan, passed=True, seconds=1.0, alone=key != target)
+                for key, target, unit in UNITS}
+    prepared = SimpleNamespace(operators=object(), configurations={key: _impedances(key) for key, _, _ in UNITS})
     monkeypatch.setattr(fem_reduced, "operators_digest", lambda operators: OPERATORS)
     write: Callable[..., None] = surrogate_build._fixed_record  # 建模的人、驗證報告、完整模型是樁
     path = stage / FIXED_CHECKS_FILE
@@ -295,7 +299,7 @@ def _start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, record: FixedChec
 
     def configurations(designs: object, allowed: dict[str, tuple[str, ...]], *args: object,
                        **kwargs: object) -> dict[str, Rows]:
-        found = {target: _impedances(target) for target in fixed_targets_of(allowed)}
+        found = {key: _impedances(key) for key, _, _ in check_keys(allowed)}
         built.append(found)
         return found
 
@@ -326,13 +330,14 @@ def test_start_reuses_without_any_full_solve_and_says_so(tmp_path: Path, monkeyp
     """抓全同還重核（白花 16 分鐘）、沿用了卻沒講、或沿用的筆不照開跑的候選順序、沒標沿用、秒數照抄建替身那一次。"""
     checks, stderr, rechecked = _start(tmp_path, monkeypatch, record=_record())
     assert rechecked == []
-    assert [check.target for check in checks] == list(fixed_targets_of(ALLOWED))
+    assert [(check.target, check.surfaces) for check in checks] == [(target, unit) for _, target, unit in UNITS]
     assert all(check.reused and check.seconds == 0.0 and check.full_solves == len(AXIS) for check in checks)
-    rows = {row.target: row for row in _record().checks}
-    assert [(check.frequency_db, check.band_db, check.material_digest, check.surfaces) for check in checks] == [
-        (rows[check.target].frequency_db, rows[check.target].band_db, rows[check.target].material_digest,
-         rows[check.target].surfaces) for check in checks]
-    assert stderr.count("注意：固定材料 ") == 2 and stderr.count("沿用建替身時核過的數字") == 2, stderr
+    rows = {(row.target, row.surfaces): row for row in _record().checks}
+    assert [(check.frequency_db, check.band_db, check.material_digest) for check in checks] == [
+        (rows[(check.target, check.surfaces)].frequency_db, rows[(check.target, check.surfaces)].band_db,
+         rows[(check.target, check.surfaces)].material_digest) for check in checks]
+    assert stderr.count("注意：固定材料 ") == len(UNITS) and stderr.count("沿用建替身時核過的數字") == len(UNITS), stderr
+    assert stderr.count("（只換 x0 那一片）") == 1 and stderr.count("（只換 y0 那一片）") == 1, stderr
 
 
 @pytest.mark.parametrize("case", ["carryover", "v1", "none", "other_configuration"])
@@ -357,7 +362,7 @@ def test_start_compares_the_record_with_the_slot_it_read_at_the_start(tmp_path: 
     開頭讀到的那一份（格子途中換成 B，沿用的仍是跟開頭那一份 A 對得上的紀錄；換過由開跑寫專案前那一道擋，
     見 ``test_gradient_start_inputs.py``）。"""
     checks, _, rechecked = _start(tmp_path, monkeypatch, record=_record(), swap_slot=True)
-    assert rechecked == [] and all(check.reused for check in checks) and len(checks) == 2
+    assert rechecked == [] and all(check.reused for check in checks) and len(checks) == len(UNITS)
 
 
 def test_project_json_keeps_its_bytes_when_not_reused() -> None:

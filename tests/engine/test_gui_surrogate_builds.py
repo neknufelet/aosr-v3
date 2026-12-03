@@ -809,8 +809,9 @@ def test_a_check_that_cannot_be_computed_is_written_as_such_and_never_stops_the_
     """抓審查那一條：差值是非有限數（判決照沒過）時寫紀錄丟例外、整個建模失敗；寫不進去也一樣。紀錄只給人看。"""
     job = SimpleNamespace(work=tmp_path)
     model = SimpleNamespace(ledger=SimpleNamespace(full_solves=96, rank=267))
-    verdicts = {"fixed:glass_wool_48k_50mm_gap50": SimpleNamespace(frequency_db=math.inf, band_db=math.nan,
-                                                                   worst_hz=293.441, passed=False, seconds=840.0)}
+    verdicts = {"fixed:glass_wool_48k_50mm_gap50": SimpleNamespace(
+        target="fixed:glass_wool_48k_50mm_gap50", surfaces=("x0",), alone=False, frequency_db=math.inf, band_db=math.nan,
+        worst_hz=293.441, passed=False, seconds=840.0)}
     _record_check(cast("_Run", job), 1, cast("ReducedModel", model), cast("dict[str, CandidateVerdict]", verdicts))
     (row,) = read_fixed_rounds(tmp_path / FIXED_ROUNDS_FILE)
     assert (row.frequency_db, row.band_db, row.passed) == (None, None, False)
