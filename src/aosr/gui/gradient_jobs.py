@@ -81,7 +81,7 @@ from aosr.gui.zone_map import zone_map
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, fixed_surface, load_user_library
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.search_library import (
-    MaterialsRefused, SearchMaterials, fixed_candidates, refuse_fixed_as_family, refuse_tunable_layers, refuse_zone_wall, user_fixed_entries,
+    MaterialsRefused, SearchMaterials, fixed_candidates, refuse_fixed_as_family, refuse_zone_wall, user_fixed_entries,
     with_user_materials,
 )
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
@@ -379,7 +379,6 @@ class GradientJobs:
         try:
             refuse_fixed_as_family((request.family,), entries)
             refuse_zone_wall(listed, entries)
-            refuse_tunable_layers((request.family, *listed), entries)  # 可調 VPR：搜尋那一層還沒接（#1200 第 2 支）
         except MaterialsRefused as error:
             raise PlanRefused(str(error)) from error
         fixed_ids = frozenset((*(preset.id for preset in load_construction_presets(config_path("construction_presets.toml"))),

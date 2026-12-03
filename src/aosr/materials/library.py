@@ -13,7 +13,7 @@
 - ``tunable_layers``（可調多層構造，#1200 第 1 支）：存一份初值排法的多層構造，另列「哪一層的哪一格可調、範圍、產品規格、初值」。
   格式是通用的，現在只收 ``structure = "vpr"``（可調 VPR）：可有可無的固定前層＋鋼板＋整面黏住的背襯（填了骨架兩格的多孔層，
   #1171），背後是牆、沒有空腔；能調的是板重（kg/m²，毫米只是顯示，用材料自己帶的鋼板密度換算）與背襯厚度。
-  現在只有格式：存得進、讀得回、轉得成家族；搜尋那一層還沒接（第 2 支），交給第三階段時計畫那一步拒收。
+  搜尋一筆一個家族（#1564 第 3 支，``search_library``）：背襯厚度當棉厚、板重換成板厚當其他可調參數（:meth:`TunableLayersEntry.search_layers`）。
 
 畫面標語照「阻抗怎麼得到」推，不照 ``kind``：層構造是模擬、有虛部的實測表是實測、
 沒虛部的實測表與固定實數阻抗是近似。超出算法可信範圍的警告在編輯頁那一段（2-2b），這裡不做。
@@ -115,11 +115,18 @@ def tuned_layer(layer: Layer, values: Mapping[str, float]) -> Layer:
     return adapter.validate_python({**layer.model_dump(), **update})
 
 
+def wool_layer(layers: Sequence[Layer]) -> int | None:
+    """搜尋調厚度的那一層棉（層號，從房間側 1 起）：最後一層多孔層；沒有多孔層 None（#1564）。
+    可調 VPR 前面可以有不調的薄棉，背襯（最靠牆、整面黏住鋼板的那一層）才是調厚度的那一層；只有一層多孔層的照舊是它。"""
+    return next((index for index in range(len(layers), 0, -1) if isinstance(layers[index - 1], PorousLayer)), None)
+
+
 def untuned_depth_m(layers: Sequence[Layer], tuned: Collection[int]) -> float:
-    """棉與空氣以外、板厚不是變數的層佔的深度（公尺；``tuned`` 是板厚當變數的層號，從房間側 1 起）。
-    搜尋端組設計（``gradient.surface_design``）與材料庫接成家族用同一支，兩邊逐位相同。"""
+    """調厚度的那一層棉（:func:`wool_layer`）與空氣以外、板厚不是變數的層佔的深度（公尺；``tuned`` 是板厚當變數的層號，
+    從房間側 1 起）；前面不調的薄棉照它的厚度算。搜尋端組設計（``gradient.surface_design``）與材料庫接成家族用同一支，兩邊逐位相同。"""
+    wool = wool_layer(layers)
     return sum((layer_depth_m(layer) for index, layer in enumerate(layers, start=1)
-                if not isinstance(layer, PorousLayer | AirLayer) and index not in tuned), 0.0)
+                if index != wool and not isinstance(layer, AirLayer) and index not in tuned), 0.0)
 
 
 class _EntryBase(BaseModel):
@@ -301,7 +308,7 @@ class TunableLayersEntry(_EntryBase):
     能調的只有鋼板的板重與背襯厚度；板重是不是一定要給規格還沒定（選填），背襯能調就要給產品厚度。
     """
 
-    kind: Literal["tunable_layers"] = Field(description="kind（tunable_layers：搜尋可以調 variables 列的那幾格；搜尋那一層還沒接）")
+    kind: Literal["tunable_layers"] = Field(description="kind（tunable_layers：搜尋可以調 variables 列的那幾格）")
     structure: Structure = Field(description="structure（哪一種構造：vpr 表示複合板共振器，鋼板＋黏住的背襯）")
     layers: tuple[Layer, ...] = Field(min_length=1, description="layers（初值排法，房間側到牆體側；背後是牆）")
     variables: tuple[TunableVariable, ...] = Field(min_length=1, description="variables（可調的格子；至少一格）")
@@ -321,28 +328,33 @@ class TunableLayersEntry(_EntryBase):
             raise ValueError("沒有鋼板密度，板重換不成板厚")
         return mass_kg_m2 / self.plate_density_kg_m3
 
-    def _layer_depths(self, index: int) -> tuple[float, float, float]:
-        """一層佔的深度（公尺）：最小、最大、初值。有厚度的層照厚度；鋼板（vpr 倒數第二層）照板重換板厚；
-        其他層照 :func:`layer_depth_m`（前面的薄板填了板厚照板厚、沒填與布算 0），同貼上去總深的算法。"""
-        layer = self.layers[index]
-        if self.structure == "vpr" and index == len(self.layers) - 2 and isinstance(layer, BoardLayer):
-            tuned = self.variable(index, _PLATE_MASS)
-            initial = layer.surface_mass_kg_m2
-            low, high = (initial, initial) if tuned is None else tuned.range
-            return self.plate_thickness_m(low), self.plate_thickness_m(high), self.plate_thickness_m(initial)
-        initial = layer_depth_m(layer)
-        tuned = self.variable(index, _THICKNESS)
-        low, high = (initial, initial) if tuned is None else tuned.range
-        return low, high, initial
+    def search_layers(self) -> tuple[Layer, ...]:
+        """搜尋用的排法（#1564）：鋼板（倒數第二層）寫上板厚＝板重 ÷ 鋼板密度，搜尋把板重換成板厚調、板重跟著板厚
+        等比例走（同一種板）；其他層照初值。"""
+        index = len(self.layers) - 2
+        plate = self.layers[index]
+        return (*self.layers[:index], tuned_layer(plate, {_THICKNESS: self.plate_thickness_m(float(getattr(plate, _PLATE_MASS)))}),
+                *self.layers[index + 1:])
+
+    def _stack(self, pick: Callable[[tuple[float, float, float]], float]) -> float:
+        """一種排法的總深（公尺）：背襯（``pick`` 取下限、上限或初值）＋板重能調時的板厚，加不調的層（固定前層、
+        板重不調時的鋼板）。跟搜尋同一個加法順序（:func:`~aosr.config.material_gradient.stack_total`，不調的層用同一支
+        :func:`untuned_depth_m` 量），剛好塞滿上限時兩邊才判得一樣。"""
+        plate_index, backing_index = len(self.layers) - 2, len(self.layers) - 1
+        mass, thickness = self.variable(plate_index, _PLATE_MASS), self.variable(backing_index, _THICKNESS)
+        backing = float(getattr(self.layers[backing_index], _THICKNESS))
+        wool = pick((backing, backing, backing) if thickness is None else (*thickness.range, backing))
+        plates = () if mass is None else (pick((self.plate_thickness_m(mass.range[0]), self.plate_thickness_m(mass.range[1]),
+                                                self.plate_thickness_m(mass.initial))),)
+        return stack_total(wool, 0.0, plates, untuned_depth_m(self.search_layers(), () if mass is None else (plate_index + 1,)))
 
     def depth_bounds(self) -> tuple[float, float]:
         """排得出的總深（公尺）：最小、最大；不含材料自己的上限。"""
-        depths = [self._layer_depths(index) for index in range(len(self.layers))]
-        return math.fsum(item[0] for item in depths), math.fsum(item[1] for item in depths)
+        return self._stack(lambda item: item[0]), self._stack(lambda item: item[1])
 
     def initial_depth_m(self) -> float:
         """初值排法的總深（公尺）。"""
-        return math.fsum(self._layer_depths(index)[2] for index in range(len(self.layers)))
+        return self._stack(lambda item: item[2])
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:

@@ -13,6 +13,8 @@ from typing import cast
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from aosr.config.material_gradient import load_material_gradient_settings
+from aosr.config.paths import config_path
 from aosr.gradient.depth_fit import fixed_fit, fixed_material_depth_m, layers_exceed
 from aosr.gui.build_list import depth_m
 from aosr.gui.material_names import material_name
@@ -92,4 +94,7 @@ def test_a_front_board_with_a_thickness_counts_in_a_tunable_vpr() -> None:
                                  "initial": 0.06}]}
     faced = cast(library.TunableLayersEntry, _ENTRY.validate_python(entry))
     assert faced.depth_bounds() == pytest.approx((0.002 + 0.003 + 0.04, 0.002 + 0.003 + 0.06), rel=1e-12)
-    assert search_library.vpr_family(faced)[0].front_depth_m == pytest.approx(0.002, abs=1e-15)
+    # 接成搜尋家族（#1564 第 3 支）：板重不調，前面那片薄板與鋼板（23.55 ÷ 7850 ＝ 3 mm）都記成不調的層深度。
+    family = search_library.with_user_materials(load_material_gradient_settings(config_path("material_gradient.toml")),
+                                                (), (faced,)).settings.family[-1]
+    assert family.fixed_depth_m == pytest.approx(0.002 + 0.003, abs=1e-15)

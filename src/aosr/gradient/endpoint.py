@@ -59,6 +59,7 @@ from aosr.gradient.material_gradient import (
     is_feasible, wall_surface_ids,
 )
 from aosr.materials.search_library import PresetMaterial
+from aosr.materials.library import wool_layer
 from aosr.materials.construction import surface_impedance
 from aosr.materials.construction_models import AirLayer, Assembly, Layer, MountedOnWall, PorousLayer, SurfaceMaterial
 from aosr.gradient.surface_design import layer_with_extras
@@ -201,8 +202,10 @@ def _design_material(design: SurfaceDesign, spec: SurfaceSpec, min_cavity_m: flo
     if material is None:
         return design.kept_material
     kinds = [type(layer) for layer in material.layers]
-    if kinds.count(PorousLayer) != 1 or kinds.count(AirLayer) > 1:
-        raise ValueError(f"面 {design.surface_id} 的構造必須是一層棉板、最多一層空腔（板、布之類的層原樣或換上搜到的參數）")
+    wool = wool_layer(material.layers)
+    if wool is None or kinds.count(AirLayer) > 1:
+        raise ValueError(f"面 {design.surface_id} 的構造必須有棉板（換厚度的是最後一層棉）、最多一層空腔"
+                         "（板、布、前面不調的薄棉原樣或換上搜到的參數）")
     if spec.thickness_m is None or (AirLayer in kinds) != (spec.cavity_m is not None):
         raise ValueError(f"面 {design.surface_id} 的規格跟樣板的層對不上")
     if tuple(name for name, _ in spec.extras) != tuple(extra.name for extra in design.extras):
@@ -215,7 +218,7 @@ def _design_material(design: SurfaceDesign, spec: SurfaceSpec, min_cavity_m: flo
         by_layer.setdefault(int(layer_name.removeprefix("layer")), {})[field] = value
     layers: list[Layer] = []
     for index, layer in enumerate(material.layers, start=1):
-        if isinstance(layer, PorousLayer):
+        if index == wool:
             layers.append(PorousLayer.model_validate({**layer.model_dump(), "thickness_m": float(spec.thickness_m)}))
         elif isinstance(layer, AirLayer):
             if cavity is not None:
