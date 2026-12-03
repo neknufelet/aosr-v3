@@ -93,7 +93,10 @@ function faceZones(wall) {
     const pasted = zone.material.kind === "mounted_on_wall";
     const opening = special === "門" || special === "窗";
     const construction = constructionAt(wall, key);
-    const fixedId = construction?.state === "picked" ? construction.id : pasted ? entry?.id : null;
+    // 材料庫一筆直接取代牆面（固定阻抗、實測表）：設計設定記著選的是哪一筆，就是指定材料，不是初始材質
+    // （Astra 補審第十一批 #1109 r2-N4：修前只看材料，整塊阻抗一律推成「保留原牆」）。
+    const replaced = !pasted && zone.material.kind !== "assembly" ? setting.replaced_entry ?? null : null;
+    const fixedId = construction?.state === "picked" ? construction.id : pasted ? entry?.id : replaced;
     const item = {construction, id: `${wall}/${key}`, wall, key, zone, setting, label, entry, special, opening, box, pasted,
                   area: box ? (box[1] - box[0]) * (box[3] - box[2]) : 0, mode: setting.mode,
                   allowed: setting.allowed ?? serverDefaultAllowed(), ranges: setting.mode === "search" ? setting.ranges ?? null : null,
@@ -824,7 +827,8 @@ async function applyMethod(items, method, written = () => {}) {
     try {
       const {response, data} = await reply(fetch("/api/zone-material/batch", {method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({scheme: document_, original_scheme_id: zoneDesign?.original_scheme_id ?? null,
-          changes: changes.map(change => ({...change, picked_entry: zoneSetting(change.wall, change.zone).picked_entry ?? null}))})}));
+          changes: changes.map(change => ({...change, picked_entry: zoneSetting(change.wall, change.zone).picked_entry ?? null,
+            ...(zoneSetting(change.wall, change.zone).replaced_entry ? {replaced_entry: zoneSetting(change.wall, change.zone).replaced_entry} : {})}))})}));
       if (generation !== zoneDesignGeneration) return false;
       if (!response.ok) {
         const where = data.wall && data.zone && view.byId.get(`${data.wall}/${data.zone}`);
@@ -907,6 +911,8 @@ function settingAfter(item, method, change) {
   delete next.allowed;
   if (change) {
     if (change.picked_entry) next.picked_entry = change.picked_entry; else delete next.picked_entry;
+    // 直接取代牆面的那一筆（#1109）：伺服器回了就記著（這一塊或貼層背後那一塊是選上去的，不是原牆），沒回就拿掉。
+    if (change.replaced_entry) next.replaced_entry = change.replaced_entry; else delete next.replaced_entry;
     // 背後（#1330）：伺服器回了就照記（哪一筆、換之前的原牆與散射），沒回就是背後放原牆了，幾格一起拿掉。
     if (change.backing_entry) {
       next.backing_entry = change.backing_entry; next.backing_wall = change.backing_wall;
