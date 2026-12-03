@@ -35,8 +35,10 @@ async function loadListing() {
   let reply;
   // 斷線時 fetch 直接拋例外：照「讀不到」講、回 false，不讓存檔那一頭卡在「儲存中…」（#1197-e）。
   try { reply = await api("/api/materials"); } catch { reply = {ok: false, body: {error: "連線中斷"}}; }
-  if (!reply.ok) {
-    byId("list-state").textContent = `讀不到材料庫：${reply.body.error || reply.status}`;
+  // 回 200 但內文斷掉或缺清單（g2 A22）：也算讀不到，不拿它換掉手上的清單（修前換掉之後畫清單丟例外，畫面卡在「儲存中…」）。
+  const broken = reply.ok && !Array.isArray(reply.body?.materials);
+  if (!reply.ok || broken) {
+    byId("list-state").textContent = `讀不到材料庫：${reply.body.error || (broken ? "清單內容不完整" : reply.status)}`;
     byId("list-state").className = "notice";
     return false;
   }
