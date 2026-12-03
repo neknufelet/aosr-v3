@@ -20,14 +20,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from aosr.config.material_gradient import (
     NONE_TARGET, ExportSettings, FamilySettings, MaterialGradientSettings, centimeters, is_fixed_target,
 )
-from aosr.materials.construction_models import Assembly, MeasuredImpedance, layer_depth_m
+from aosr.materials.construction_models import Assembly, BoardLayer, MeasuredImpedance, layer_depth_m
 from aosr.materials.library import MeasuredTable
 
 DEPTH_SLACK_M = 1e-6
 """總深跟上限比時放過的浮點尾數（公尺）：同網頁切牆面的 ``zone_edit.EDGE_MERGE_TOL``（考卷釘兩邊相等）。搜尋把空腔切到
 上限減厚度，存回方案的那幾層照寫下來相加可能多出 1e-17 量級，不放過這一點，搜尋結果帶著上限重開就會自己標紅。"""
 
-FitReason = Literal["fits", "shallower_than_family", "fixed_too_deep", "fixed_not_comparable"]
+FitReason = Literal["fits", "shallower_than_family", "fixed_too_deep", "fixed_not_comparable", "fixed_board_thickness_unknown"]
 
 
 class ZoneRange(BaseModel):
@@ -200,14 +200,28 @@ def layers_exceed(layers: Sequence[object], cap: float) -> bool:
     return math.fsum(layer_depth_m(layer) for layer in layers) > cap + DEPTH_SLACK_M
 
 
+def unmeasured_boards(layers: Sequence[object]) -> bool:
+    """這幾層裡有沒填板厚的薄板（板厚選填，總深照 0 算，Astra 補審第十一批 #1118 r1-1）：有上限時量不出真正多深。"""
+    return any(isinstance(layer, BoardLayer) and layer.thickness_m is None for layer in layers)
+
+
+def material_boards_unmeasured(material: object) -> bool:
+    """一筆材料（多層構造、實測表照底構造；貼層量不出多深，照不認）裡有沒填板厚的薄板：背後換上去的那一筆也要照這條量（#1118 r1-1）。"""
+    assembly = depth_assembly(material)
+    return assembly is not None and unmeasured_boards(assembly.layers)
+
+
 def fixed_fit(target: str, material: object, cap: float) -> TargetFit:
     """固定材料對個案上限：總深超過就不可用；量不出多深也不可用（限制是硬的，判不了放不放得下就不放）。
-    實測表用底構造的總深比（:func:`depth_assembly`），比法同多層構造這一把。"""
+    實測表用底構造的總深比（:func:`depth_assembly`），比法同多層構造這一把。有上限時，沒填板厚的薄板也算量不出多深
+    （#1118 r1-1：照 0 算會把放不下的放行；不算板就已經超過的照舊算超過）；``material_m`` 照寫下來的算（少算了板），只拿來印。"""
     written, assembly = _written_depth(material), depth_assembly(material)
     if written is None or assembly is None:
         return TargetFit(target, False, "fixed_not_comparable", None, "case")
     if layers_exceed(assembly.layers, cap):
         return TargetFit(target, False, "fixed_too_deep", None, "case", float(written))
+    if math.isfinite(cap) and unmeasured_boards(assembly.layers):
+        return TargetFit(target, False, "fixed_board_thickness_unknown", None, "case", float(written))
     return TargetFit(target, True, "fits", cap, "case", float(written))
 
 
@@ -236,6 +250,9 @@ def fit_words(fit: TargetFit, cap: float) -> str:
         return f"固定材料 {fit.target} 總深 {fit.material_m:g} m 超過深度上限 {cap:g} m"
     if fit.reason == "fixed_not_comparable":
         return f"固定材料 {fit.target} 直接取代牆面、看不出多深，有深度上限 {cap:g} m 的面不能用（限制是硬的）"
+    if fit.reason == "fixed_board_thickness_unknown":
+        return (f"固定材料 {fit.target} 有薄板沒填板厚、看不出總深，有深度上限 {cap:g} m 的面不能用"
+                "（限制是硬的；到材料設計補「板厚」）")
     if fit.effective_m is None:
         return "不貼：不加層"
     if fit.blocker == "material":

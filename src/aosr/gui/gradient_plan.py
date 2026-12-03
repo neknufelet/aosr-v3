@@ -56,7 +56,7 @@ from aosr.config.material_gradient import (
 )
 from aosr.config.paths import config_path
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
-from aosr.gradient.depth_fit import ZoneRange, narrowed_family, ranged_misfits
+from aosr.gradient.depth_fit import ZoneRange, material_boards_unmeasured, narrowed_family, ranged_misfits
 from aosr.gui.material_surfaces import legacy_replacement
 from aosr.gui.params_view import advanced_text
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
@@ -190,7 +190,11 @@ def _depths(request: GradientRequest, modes: Mapping[str, Mapping[str, ZoneMode]
             if found_mode != "search":
                 raise PlanRefused(f"{wall} 分區 {zone} 不是交給搜尋的區，不能給深度上限（固定與保留原牆的區不加層）")
             surface = named[(wall, zone)]
-            backing = backing_depth_m(design, wall, zone, materials.get((wall, zone))) or 0.0
+            behind = backing_depth_m(design, wall, zone, materials.get((wall, zone)))
+            backing = behind or 0.0
+            if behind is not None and material_boards_unmeasured(materials.get((wall, zone))):
+                raise PlanRefused(f"{wall} 分區 {zone} 背後那一筆有薄板沒填板厚，看不出多深，算不出這一跑另填的最深前面還剩多少；"
+                                  "請到材料設計補「板厚」")
             if backing > 0 and backing_too_deep(depth, backing):
                 raise PlanRefused(f"{wall} 分區 {zone} 這一跑另填的最深 {depth:g} 公尺沒有比背後那一筆 {backing:g} 公尺深，前面放不了東西")
             if backing > 0:
