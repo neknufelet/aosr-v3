@@ -598,11 +598,13 @@ def _target_problems(allowed: Sequence[str] | None, cap: DepthCap, targets: Dept
 def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Callable[[], DepthTargets | None]
                      ) -> tuple[list[Problem], list[dict[str, object]]]:
     """交給搜尋的一區：寫了可調範圍就對材料庫核（#1199），有上限時准用的每一組放不放得下（有範圍的組照收窄後的判）。
-    材料組（``targets``）只在寫了准用清單、寫了範圍或有上限時才讀；寫了清單時材料庫讀不進來，由 ``targets``（``_ZoneCatalog.required``）
-    記一條紅，不當成通過（開跑那邊同一份輸入會拒收，Astra 補審 #1216 第 2 條）。"""
+    材料組（``targets``）每一個搜尋區都讀（同一份快取）：材料庫讀不進來，由 ``targets``（``_ZoneCatalog.required``）記一條紅，
+    不當成通過——開跑那邊（``GradientJobs._materials``）不管寫沒寫清單、範圍或上限一律拒收（Astra 補審 #1216 第 2 條；
+    #1468 分區線審查 M3：修前只有寫了清單、範圍或上限才讀，沒寫清單的搜尋區照回通過）。"""
     ranges = None if item is None else item.ranges
     problems: list[Problem] = []
-    if item is not None and item.allowed and (listed := targets()) is not None:
+    listed = targets()
+    if item is not None and item.allowed and listed is not None:
         # 背後要接這一區原牆的構造不能整塊當候選：開跑那邊（``search_library.refuse_zone_wall``）會拒收，這裡同一句當場標紅
         # （Astra 補審 #1247 第 3 條）。
         problems = [Problem(code="zone_wall_candidate", level="red", text=zone_wall_words(listed.label(code), code))

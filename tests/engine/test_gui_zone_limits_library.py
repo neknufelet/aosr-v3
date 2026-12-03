@@ -1,7 +1,8 @@
 """分區限制檢查讀材料庫的三件事（#1468 補審 #1216 第 2、4 條、#1247 第 3 條）。
 
 材料與方案都是考卷自己編的（``test_gui_vpr_reference`` 那一套：前牆切兩塊、a 那一塊最佳化材料）。
-- 有一區寫了准用清單、材料庫讀不進來：限制檢查不能回「通過」（開跑那邊同一份輸入會拒收）。
+- 有一區寫了准用清單、材料庫讀不進來：限制檢查不能回「通過」（開跑那邊同一份輸入會拒收）；沒寫清單的搜尋區也一樣
+  （#1468 分區線審查 M3）。
 - 一次限制檢查（含開跑會拒收的那幾句）只讀一次材料庫：深度與「鋼板直接貼在棉上」判同一份。
 - 清單裡有背後要接原牆的構造：分區頁當場紅、句子跟開跑拒收那一句一樣。"""
 from __future__ import annotations
@@ -15,10 +16,11 @@ from starlette.testclient import TestClient
 
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused, library_depth_targets
 from aosr.gui.material_editor import user_library_path
+from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_limits import DepthTargets, zone_limit_routes
 from aosr.reporting.scheme import Scheme
 from tests.engine._construction_cases import construction
-from tests.engine._zone_symmetry_room import FRONT_PAIR, symmetry_document
+from tests.engine._zone_symmetry_room import FRONT_PAIR, NAME, symmetry_document
 from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
 from tests.engine.test_gui_vpr_reference import ENTRIES, HIT, SETTINGS, Doc, _client, _design, _limits
 
@@ -31,6 +33,25 @@ def test_an_unreadable_library_is_not_reported_as_passing_when_a_zone_has_a_list
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("這不是材料庫 [[[\n", encoding="utf-8")
     reply = _limits(_client(tmp_path), LISTED)
+    assert reply["red"] == len(cast(list[str], reply["refusals"])) == 1, reply
+    assert [row["code"] for row in cast(list[Doc], reply["design"])] == ["materials_unreadable"]
+
+
+def test_an_unreadable_library_is_not_reported_as_passing_for_a_search_zone_without_a_list(tmp_path: Path) -> None:
+    """抓只修一半（#1468 分區線審查 M3）：材料庫壞掉、一區交給搜尋但沒寫准用清單（照全部可調材料與不貼），不設上限也不寫範圍；
+    開跑那邊（``GradientJobs.plan``）照樣拒收，修前限制檢查沒讀材料庫、回 ``red=0``。"""
+    path = user_library_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("這不是材料庫 [[[\n", encoding="utf-8")
+    design = DesignSettings.model_validate({"schema_version": "aosr.zone_design.v1", "scheme_id": NAME,
+                                            "zones": {"x0": {"a": {"mode": "search"}}}})
+    reply = _limits(_client(tmp_path), [], design.model_dump(mode="json"))
+    try:
+        _jobs(tmp_path, FakeLauncher()).plan(Scheme.model_validate(symmetry_document({"x0": FRONT_PAIR})), design, GradientRequest())
+    except PlanRefused:
+        pass
+    else:
+        raise AssertionError("材料庫讀不進來，開跑應該拒收")
     assert reply["red"] == len(cast(list[str], reply["refusals"])) == 1, reply
     assert [row["code"] for row in cast(list[Doc], reply["design"])] == ["materials_unreadable"]
 
