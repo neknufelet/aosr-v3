@@ -135,9 +135,12 @@ def scattered_material_name(material: SurfaceMaterial, scattering: MaterialScatt
     """施工清單一行的名字：材料逐位相同、散射也相同的那一筆；對不到照 :func:`material_name`。
     只比材料時，阻抗相同、散射不同的兩種會取到同一個名字（Astra 審第二步第 3 組 2-16）。"""
     if not isinstance(material, MountedOnWall):
-        for entry in library:
-            if entry.scattering == scattering and fixed_surface(entry) == material:
-                return MaterialName(entry.label)
+        # 逐區表認到的那一筆散射也對得上就照它（使用者構造優先於內建那一條規則不變），對不上才另找散射相同的那一筆。
+        shown = registered_entry(material, library)
+        if shown is None or shown.scattering != scattering:
+            for entry in library:
+                if entry.scattering == scattering and fixed_surface(entry) == material:
+                    return MaterialName(entry.label)
     return material_name(material, library)
 
 
