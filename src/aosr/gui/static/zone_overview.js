@@ -1270,7 +1270,7 @@ function structureStrip(entry, backingText) {
 }
 async function loadCurve(entry) {
   curves.set(entry.id, "loading");
-  const {basis: _basis, placement: _placement, ...document_} = entry;
+  const {basis: _basis, placement: _placement, ...document_} = entry.curve_entry ?? entry;  // 送回材料庫原本那一筆（#1564 第 4 支）
   if (entry.kind === "construction") document_.placement = entry.placement.group;
   let result;
   try {
@@ -1637,22 +1637,28 @@ function fixedDescription(entry) {
 function cmPair(pair) { return pair.map(centimetres).join("–"); }
 function parameterRows(entry, pairs) {
   const parts = rangeParts(entry);
-  return ["porous", "cavity"].map(part => {
-    const name = part === "porous" ? "棉厚" : "背後空腔";
+  // 棉前面給程式調的每一格一行（#1564 第 4 支）：分區頁不收窄它們，照材料庫的範圍寫。
+  const front = (entry.front_tuned ?? []).map(item => {
+    const row = el("div", "zv-parameter");
+    row.append(el("span", null, item.label), " ", el("span", null, `${item.range_m.map(millimetres).join("–")} mm`));
+    return row;
+  });
+  return [...front, ...["porous", "cavity"].map(part => {
+    const name = part === "porous" ? (entry.source_kind === "tunable_layers" ? "背襯厚" : "棉厚") : "背後空腔";
     const metres = part === "porous" ? entry.porous.thickness_m : entry.cavity?.initial_m;
     const value = parts[part] ? (pairs[part] ? cmPair(pairs[part]) + " cm" : "各區不同")
       : metres ? centimetres(metres) + " cm 不調" : "沒有（直接貼牆）";
     const row = el("div", "zv-parameter");
     row.append(el("span", null, name), " ", el("span", null, value));
     return row;
-  });
+  })];
 }
 function thicknessBounds(entry, pairs) {
   const parts = rangeParts(entry);
   const porous = parts.porous ? pairs.porous : [entry.porous.thickness_m, entry.porous.thickness_m];
   const cavity = parts.cavity ? pairs.cavity : [entry.cavity?.initial_m ?? 0, entry.cavity?.initial_m ?? 0];
   if (!porous || !cavity) return null;
-  return porous.map((value, index) => value + cavity[index]);
+  return porous.map((value, index) => value + cavity[index] + (entry.front_depth_m?.[index] ?? 0));  // 棉前面的層也算（#1564）
 }
 function rowThickness(entry, pairs) {
   const total = thicknessBounds(entry, pairs);
@@ -1681,7 +1687,7 @@ function describeRange(line, items, ticks, entry) {
     const own = ownRange(item, entry);
     const thick = parts.porous ? (pairs.porous ?? own.porous)[1] : entry.porous.thickness_m;
     const cavity = parts.cavity ? (pairs.cavity ?? own.cavity)[1] : (entry.cavity?.initial_m ?? 0);
-    return limit < thick + cavity - 1e-9;
+    return limit < thick + cavity + (entry.front_depth_m?.[1] ?? 0) - 1e-9;
   })) {
     const source = limit === zoneLimit ? (items.length === 1 ? "這一區最深" : "這幾區最深") : "材料本身";
     cap = `${entry.cavity?.initial_m ? "兩個加起來" : "總厚"}最多 ${centimetres(limit)} cm（${source}）`;
@@ -1721,7 +1727,8 @@ function fixedThickness(entry) {
 function candidateCutaway(entry) {
   const strip = el("span", "zv-cutaway");
   strip.setAttribute("aria-hidden", "true");
-  const layers = entry.kind === "optimizable" ? [entry.porous, ...(entry.cavity?.initial_m ? [{kind: "air"}] : [])] : fixedLayers(entry);
+  const layers = entry.kind === "optimizable"
+    ? [...(entry.front ?? []), entry.porous, ...(entry.cavity?.initial_m ? [{kind: "air"}] : [])] : fixedLayers(entry);
   for (const layer of layers) strip.append(el("i", `zv-slab ${layer.kind}`));
   return strip;
 }
@@ -1752,7 +1759,9 @@ function materialRow({entry, name, description, role, state, id, activate}) {
   mark.setAttribute("aria-hidden", "true");
   const text = el("span", "zv-material-text");
   text.append(el("strong", null, name));
-  if (entry?.kind === "optimizable" && Object.values(rangeParts(entry)).some(Boolean)) text.append(el("span", "zv-kind", "可調"));
+  if (entry?.kind === "optimizable" && (Object.values(rangeParts(entry)).some(Boolean) || entry.front_tuned?.length)) {
+    text.append(el("span", "zv-kind", "可調"));
+  }
   if (description && role === "radio") text.append(el("small", "zv-description", description));
   const chart = svg("svg", {class: "zv-spark", viewBox: "0 0 72 26", "aria-hidden": true});
   if (entry) {

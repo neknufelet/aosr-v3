@@ -339,12 +339,17 @@ function remapZoneDesign(wall, inherited) {
   if (Object.keys(next).length) zoneDesign.zones[wall] = next; else delete zoneDesign.zones[wall];
 }
 
+// 分區頁用的一筆（#1564 第 4 支）：伺服器替棉前面疊了板的可最佳化材料、可調 VPR 多給一份「交給搜尋」的樣子（row.search：
+// 棉、棉厚、空腔、前面的層與它們佔的深度），這一頁照可最佳化材料排進勾選表與深度條；畫曲線送回材料庫原本那一筆（curve_entry）。
+function zoneEntry(row) {
+  const base = {...row.entry, basis: row.basis, placement: row.placement};
+  if (!row.search) return base;
+  return {...base, ...row.search, kind: "optimizable", source_kind: row.entry.kind, curve_entry: row.entry};
+}
 async function fetchZoneLibrary() {
   try {
     const data = await api("/api/materials");
-    // 可調多層構造（現在只有可調 VPR）搜尋已收（#1564 第 3 支），分區頁的勾選表與深度條還只認棉＋空腔，接上是第 4 支；先不列。
-    return {library: data.materials.filter(row => row.entry.kind !== "tunable_layers")
-              .map(row => ({...row.entry, basis: row.basis, placement: row.placement})),
+    return {library: data.materials.map(zoneEntry),
             builtin: data.materials.filter(row => row.builtin).map(row => row.entry.id),
             reference: data.reference_only ?? null,
             problem: data.user_file_problem ? `使用者材料庫讀不進來，選單只列內建材料：${data.user_file_problem}` : ""};
@@ -399,10 +404,16 @@ function adjustWords(entry) {
   const cavityTuned = !noCavity && cavity.adjustable && cavity.range_m[1] > cavity.range_m[0];
   const cavityText = noCavity ? "空腔：沒有（直接貼牆）"
     : cavityTuned ? `空腔 ${centimetres(cavity.range_m[0])}～${centimetres(cavity.range_m[1])} cm` : `空腔不調（${centimetres(cavity.initial_m)} cm）`;
-  const deepest = (thickTuned ? thick.range_m[1] : entry.porous.thickness_m) + (noCavity ? 0 : cavityTuned ? cavity.range_m[1] : cavity.initial_m);
+  const deepest = (thickTuned ? thick.range_m[1] : entry.porous.thickness_m) + (noCavity ? 0 : cavityTuned ? cavity.range_m[1] : cavity.initial_m)
+    + (entry.front_depth_m?.[1] ?? 0);
   const cap = entry.max_total_depth_m;
   const depth = cap && cap < deepest - 1e-9 ? `，加起來最深 ${centimetres(cap)} cm` : "";
-  return `可調：${thickText}、${cavityText}${depth}`;
+  return `可調：${[thickText, cavityText, ...frontWords(entry)].join("、")}${depth}`;
+}
+function millimetres(metres) { return shownNumber(Math.round(metres * 1e5) / 100); }
+// 棉前面給程式調的每一格（#1564 第 4 支，伺服器排好的名字與範圍）：「鋼板板厚 1～3 mm」。
+function frontWords(entry) {
+  return (entry.front_tuned ?? []).map(item => `${item.label} ${millimetres(item.range_m[0])}～${millimetres(item.range_m[1])} mm`);
 }
 // 這一區現在的材料是材料庫哪一筆：多層構造比貼上去的那幾層，固定阻抗與實測表比整份。
 // 裸構造只讀這一面、這一區的伺服器判決。上一份草稿的判決不能套到新位置；判決在路上（剛改做法、剛切牆，zoneLimitsFresh）
