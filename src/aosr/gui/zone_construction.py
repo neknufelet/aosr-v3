@@ -66,8 +66,8 @@ def validate_original_walls(scheme: Scheme, *, capabilities: CapabilityTable | N
             raise BaselineRefused(f"原方案「{scheme.scheme_id}」讀不進來：{label}：{reason}") from exc
 
 
-def comparison_walls(scheme: Scheme) -> OriginalWalls | ImpedanceWalls:
-    validate_original_walls(scheme)
+def comparison_walls(scheme: Scheme, *, capabilities: CapabilityTable | None = None) -> OriginalWalls | ImpedanceWalls:
+    validate_original_walls(scheme, capabilities=capabilities)
     zones = scheme.scene.surface_zones_by_wall
     if zones is None:
         return ImpedanceWalls(scheme.scene.room_m, scheme.scene.impedance_pa_s_per_m_by_wall or {})

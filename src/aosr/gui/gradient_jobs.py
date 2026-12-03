@@ -392,7 +392,9 @@ class GradientJobs:
         return draft_symmetry(document, design_value, planned)
 
     def _read_original(self, name: str) -> ComparisonWalls:
-        return read_original(self.data_dir, name, self.scheme_lock, comparison_walls)
+        # 原牆六面數字照這一份網頁交進來的能力表（capabilities，能力與驗證範圍表）驗，不讓它自己讀預設那一張（#1532-L4）。
+        return read_original(self.data_dir, name, self.scheme_lock,
+                             lambda scheme: comparison_walls(scheme, capabilities=load_capabilities(self.capabilities)))
 
     def depth_targets(self) -> DepthTargets:
         """立面圖限制檢查判准用材料組放不放得下用的那一份（跟開跑同一份材料庫）；材料庫讀不進來丟 :class:`PlanRefused`。"""
