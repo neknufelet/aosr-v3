@@ -23,17 +23,18 @@ from aosr.physics.fem_reduced_receipt import (
 from aosr.physics.fem_reduced_store import save_reduced
 from tests.engine._precision_contracts import MUTANT_MARGIN, contract_value
 # holdout_report、model 是借來的 module 範圍 fixture（同 test_fem_reduced_receipt）。
-from tests.engine.test_fem_reduced import HOLDOUT, holdout_report, model, operators  # noqa: F401
+from tests.engine.test_fem_reduced import HOLDOUT, holdout_report, model, operators
 
 FREQUENCY_NAME, BAND_NAME, SCORE_NAME = (
     "fem_reduced_holdout_frequency_db", "fem_reduced_holdout_band_db", "fem_reduced_holdout_score")
+SCORE = Ruler(SCORE_NAME, contract_value(SCORE_NAME))
 RULERS = HoldoutRulers(frequency=Ruler(FREQUENCY_NAME, contract_value(FREQUENCY_NAME)),
-                       band=Ruler(BAND_NAME, contract_value(BAND_NAME)), score=Ruler(SCORE_NAME, contract_value(SCORE_NAME)))
+                       band=Ruler(BAND_NAME, contract_value(BAND_NAME)), score=SCORE)
 SECONDS = 3.5
 
 
 def _scores(fraction: float = 0.5) -> list[float]:
-    return [fraction * RULERS.score.value * (index + 1) / len(HOLDOUT) for index in range(len(HOLDOUT))]  # type: ignore[union-attr]
+    return [fraction * SCORE.value * (index + 1) / len(HOLDOUT) for index in range(len(HOLDOUT))]
 
 
 def _saved(model: ReducedModel, report: ValidationReport, path: Path, scores: list[float] | None,
@@ -80,7 +81,7 @@ def test_a_score_over_the_ruler_fails_and_the_gate_refuses(
     """抓一組分數超尺（或算不出）還寫通過、閘門照收；改成通過也要被重判擋下。"""
     path = tmp_path / "rom.npz"
     scores = _scores()
-    scores[-1] = bad * RULERS.score.value if math.isfinite(bad) else bad  # type: ignore[union-attr]
+    scores[-1] = bad * SCORE.value if math.isfinite(bad) else bad
     document = json.loads(_saved(model, holdout_report, path, scores).read_text(encoding="utf-8"))
     assert document["within_contract"] is False and document["status"] == "不通過"
     with pytest.raises(ReducedModelNotValidated, match="不通過"):

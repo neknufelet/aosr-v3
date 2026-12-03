@@ -368,9 +368,8 @@ def manifest_sha256_of(content: bytes) -> str:
 def holdout_rulers() -> HoldoutRulers:
     """准用閘門的尺（帶能量、分數誤差；逐頻留給舊收據與沿用抽查，#1603），數字從精度契約登記簿讀，程式裡不寫。"""
     contracts = load_precision_contracts(default_precision_contracts_path())
-    return HoldoutRulers(frequency=Ruler(FREQUENCY_RULER, contracts[FREQUENCY_RULER].value),
-                         band=Ruler(BAND_RULER, contracts[BAND_RULER].value),
-                         score=Ruler(SCORE_RULER, contracts[SCORE_RULER].value))
+    frequency, band, score = (Ruler(name, contracts[name].value) for name in (FREQUENCY_RULER, BAND_RULER, SCORE_RULER))
+    return HoldoutRulers(frequency=frequency, band=band, score=score)
 
 
 def gradient_id(*, scheme_sha256: str, surrogate_manifest_sha256: str, presets: Sequence[str | None], purpose: str,
