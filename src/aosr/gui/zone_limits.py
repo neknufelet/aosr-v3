@@ -792,6 +792,10 @@ class _ZoneCatalog:
             lines.append(Problem(code="depth_pick_mismatch", level="note", text=mismatch_words(label)))
         if pick.identifier is not None and targets is not None:
             self.picked.setdefault(wall, {})[key] = {"state": pick.comparison.state, "id": pick.identifier, "label": targets.label(pick.identifier)}
+        elif pick.comparison.state == "picked" and not isinstance(material, MountedOnWall):
+            # 已確認換過、材料庫卻認不出是哪一筆（那一筆刪了）：「換過」跟代號分開回，代號留空，畫面照存著的構造講，
+            # 不寫成「沒貼東西」（Astra 補審 #1285 第 4 條）。貼在原牆上的本來就講「已貼」，不回。
+            self.picked.setdefault(wall, {})[key] = {"state": "picked", "id": None, "label": None}
         return pick
 
 

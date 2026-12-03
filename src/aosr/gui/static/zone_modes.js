@@ -463,9 +463,14 @@ function originalWords(material, wall, key) {
   const label = zoneLibraryMatch(material, wall, key)?.label ?? (verdict?.state === "original" ? verdict.label : null);
   return label ? `${originalFace(wall)}「${label}」原樣` : `${originalFace(wall)}原樣`;
 }
+// 伺服器確認換過、材料庫卻認不出是哪一筆（那一筆刪了，判決的代號是 null）：照存著的構造講，不說沒貼東西（#1285 第 4 條）。
+function changedWords(material, wall) {
+  return `換過：${material.kind === "assembly" ? layersText(material) : wallText(material)}（直接取代${faceWord(wall)}）`;
+}
 function plainNow(material, wall, key) {
   const verdict = constructionAt(wall, key);
   if (verdict?.state === "unknown") return zoneSetting(wall, key).mode === "keep_original" ? KEEP_WORDS : uncertainWords(verdict);
+  if (verdict?.state === "picked" && verdict.id === null) return changedWords(material, wall);
   if (verdict?.state === "picked") return materialWords(material, wall, key);
   return material.kind === "mounted_on_wall" ? `已貼 ${nowWords(material, wall, key)}` : `沒貼東西（${originalWords(material, wall, key)}）`;
 }
