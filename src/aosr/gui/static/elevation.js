@@ -524,6 +524,14 @@ function mirrorPreview(svg, wall, g, before = null) {
       }
     } finally { checking = false; }
   }
+  // 等到判決新鮮或這個落點作廢：先標「之前的不算」、過一下才重問的空檔裡，手上那一次已經收下（settledZoneLimits 立刻回），
+  // 新的一次還沒出去，等下一個畫面再看（#1275-5）。
+  async function untilFresh(waiting) {
+    while (live(waiting) && !zoneLimitsFresh()) {
+      await settledZoneLimits();
+      if (!zoneLimitsFresh()) await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+  }
   const place = box => {
     const axis = symmetryResult()?.axis;
     if (!axis && (!window.zoneSymmetry.isOn() || zoneLimitsFresh())) return;
@@ -543,12 +551,12 @@ function mirrorPreview(svg, wall, g, before = null) {
       return;
     }
     if (!axis) {
-      // 限制判決還在路上（沒有新鮮的對稱軸）：記下這一個落點（之前落點的回覆就作廢），判決回來時還停在這裡就補問一次；
+      // 限制判決還在路上（沒有新鮮的對稱軸）：記下這一個落點（之前落點的回覆就作廢），判決新鮮了還停在這裡就補問一次；
       // 放開、取消或換圖後 live 不成立，不補（#1275-5）。
       svg.querySelector(".mirror-preview")?.remove();
       const waiting = {key, box, drag: dropDrag};
       latest = waiting;
-      void settledZoneLimits().then(() => { if (live(waiting) && symmetryResult()?.axis) { latest = null; place(box); } });
+      void untilFresh(waiting).then(() => { if (live(waiting) && symmetryResult()?.axis) { latest = null; place(box); } });
       return;
     }
     // 置中（自己對稱）的框沒有鏡像虛線框要畫，可是這一面照樣試切：疊到別框拖著時就講（#1275-8）。

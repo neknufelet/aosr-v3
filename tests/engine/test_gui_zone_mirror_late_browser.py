@@ -27,14 +27,13 @@ def test_a_verdict_that_arrives_mid_drag_still_brings_the_mirror_preview(tmp_pat
         checks: list[str] = []
         page.on("request", lambda request: checks.append(request.url) if request.url.endswith("/api/zone-mirror-check") else None)
         page.route("**/api/zone-limits", lambda route: held.append(route))
-        page.evaluate("void refreshZoneLimits()")
+        with page.expect_request("**/api/zone-limits"):
+            page.evaluate("void refreshZoneLimits()")
         page.wait_for_function("!zoneLimitsFresh()")
         page.mouse.move(*pixel(RIGHT_START))
         page.mouse.down()
         page.mouse.move(*pixel(RIGHT_END), steps=6)
-        while not held:
-            page.wait_for_timeout(20)
-        assert checks == []
+        assert len(held) == 1 and checks == []
         page.unroute("**/api/zone-limits")
         held[0].continue_()
         page.wait_for_function("zoneLimitsFresh()")
@@ -43,6 +42,24 @@ def test_a_verdict_that_arrives_mid_drag_still_brings_the_mirror_preview(tmp_pat
         with page.expect_response("**/api/zone-cut"):
             page.mouse.up()
 
+
+
+def test_a_verdict_marked_stale_but_not_yet_asked_again_still_brings_the_preview(tmp_path: Path, browser: Browser) -> None:
+    """第 5 條的另一個空檔：切完一塊先標「之前的判決不算」、過一下才重問（applyCut 先畫後問）。拖著停住時新的一次還沒出去，
+    之後出去、回來，滑鼠沒動也要補問預覽。"""
+    with _room(tmp_path, browser) as page:
+        _top(page)
+        pixel = _ready_pixel(page, W, H)
+        page.evaluate("staleZoneLimits()")
+        page.mouse.move(*pixel(RIGHT_START))
+        page.mouse.down()
+        page.mouse.move(*pixel(RIGHT_END), steps=6)
+        assert page.locator(".mirror-preview").count() == 0
+        page.evaluate("void refreshZoneLimits()")
+        page.wait_for_function("zoneLimitsFresh()")
+        expect(page.locator(".mirror-preview")).to_contain_text("放不下")
+        with page.expect_response("**/api/zone-cut"):
+            page.mouse.up()
 
 def test_a_centred_box_over_another_box_is_refused_while_dragging(tmp_path: Path, browser: Browser) -> None:
     """第 8 條：牆上已有一塊 2.0～2.9 × 1～2 的框，在空白處畫一塊對稱軸（2.45）正中的 1.75～3.15 × 0～2.5，自己對稱、
