@@ -105,10 +105,23 @@ def test_one_preview_reads_the_original_scheme_once_and_answers_from_that_one_co
 
 
 # 用途沒登記那一句（前牆命中）：預覽拒收與每一跑「注意」的「為什麼」都是這一句（#1468 結果頁線審查第 1 條）：白話列出
-# 登記過的用途（登記簿沒有給人看的名字，照比較頁那樣印用途本身），不出現「品質登記簿」這類內部用語、不叫人手改方案檔。
+# 登記過的用途（給人看的名字，跟比較頁同一張表），不出現「品質登記簿」這類內部用語、不叫人手改方案檔。
 _UNREGISTERED_PURPOSE = ("前牆有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造，但這份方案的「方案用途」沒有登記，"
                          "查不到「低頻頻響」那一類算到哪裡，判斷不了這一跑的分數能不能信。"
-                         "登記過的用途只有：「dedicated_two_channel_listening_room」。")
+                         "登記過的用途只有：「專用兩聲道聆聽室」。")
+
+
+def test_the_unregistered_purpose_sentence_shows_no_purpose_code() -> None:
+    """用途沒登記那一句列出的每一個登記用途都印給人看的名字，不露英文代號（#1468 結果頁線審查第 1 條）：
+    登記簿第一階段那幾段的用途逐一核過，新增用途沒補名字就紅。"""
+    from aosr.config.quality_targets import load_quality_targets
+    from aosr.gui import reference_only
+
+    registered = [section.name for section in load_quality_targets(config_path("quality_targets.toml")).stage_one_sections]
+    assert registered
+    sentence = str(reference_only.PurposeNotRegistered(["前牆"], registered))
+    assert not [name for name in registered if name in sentence], sentence
+    assert "dedicated_two_channel_listening_room" not in sentence and "「專用兩聲道聆聽室」" in sentence
 
 
 def _unregistered(*paths: Path) -> None:
