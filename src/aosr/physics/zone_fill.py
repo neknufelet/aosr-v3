@@ -24,6 +24,12 @@ from aosr.physics.report_surfaces import SurfaceZone, WholeWallZone
 FILL_PREFIX = "auto"
 
 
+def is_fill_id(zone_id: str) -> bool:
+    """這個代號是不是補滿產生的（``auto`` 接數字，同 :func:`fill_wall` 編的）。只看開頭的話，手畫區剛好叫 ``autoFelt``
+    也被當成自動補的，編輯別的框時被丟掉重補（Astra 補審第十一批 #1104 r1-1）；網頁 ``zone_names.js`` 的 ``isFillId`` 同一條。"""
+    return zone_id.startswith(FILL_PREFIX) and zone_id[len(FILL_PREFIX):].isascii() and zone_id[len(FILL_PREFIX):].isdigit()
+
+
 class ZoneBox(Protocol):
     """只看位置的分區：代號與兩軸公尺座標；方案的矩形分區與補滿算出來的格子都符合。"""
 

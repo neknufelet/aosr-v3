@@ -21,7 +21,7 @@ from aosr.config.surrogate_training import SurrogateTrainingSettings, load_surro
 from aosr.gradient import run
 from aosr.gradient.boundary import scheme_patch_keys
 from aosr.gradient.surrogate_coverage import coverage_for, fixed_targets
-from aosr.gradient.surrogate_training import TrainingSets, original_walls
+from aosr.gradient.surrogate_training import MaterialSet, TrainingSets, original_walls
 from aosr.materials import library
 from aosr.materials.search_library import SearchMaterials, fixed_candidates, with_user_materials
 from aosr.materials.construction_models import MountedOnWall
@@ -45,16 +45,15 @@ def _sets(case: Scheme | None = None, sampling: SurrogateTrainingSettings = SAMP
     return TrainingSets(saved, SEARCH, sampling, air=air, ranges=ranges, frequencies_hz=axis)
 
 
-def _mounted_scheme() -> Scheme:
-    """x0 右區存成「貼在原牆上的構造」（像固定區放了一組材料），其餘不變。"""
+def _mounted_scheme(theta: tuple[float, float] = (0.05, 0.05)) -> Scheme:
+    """x0 右區存成「貼在原牆上的構造」（像固定區放了一組材料；``theta`` 是那一組的棉厚與空腔），其餘不變。"""
     base = scheme()
     sets = _sets(base)
     preset = SEARCH.family[0].template_preset
     designs = run.designs_for([preset if index == 2 else None for index in range(len(sets.keys))], SEARCH,
                               kept=sets.originals, mount=MOUNT_ON_WALL)
-    theta = np.asarray([0.05, 0.05])
     from aosr.gradient.endpoint import materials_from_surfaces
-    mounted = materials_from_surfaces(designs, theta, SEARCH)[sets.keys[2]]
+    mounted = materials_from_surfaces(designs, np.asarray(theta), SEARCH)[sets.keys[2]]
     assert isinstance(mounted, MountedOnWall)
     document = base.model_dump(mode="json")
     zones = document["scene"]["surface_zones_by_wall"]["x0"]
@@ -317,3 +316,30 @@ def test_measured_fixed_candidates_are_placed_and_recorded_for_training() -> Non
     coverage = coverage_for(materials, fixed)
     assert coverage is not None and coverage.fixed == (fixed[0].coverage(),) and fixed[0].material["kind"] == "measured_impedance"
     assert sets.document(training, holdout, coverage)["coverage"] == coverage.model_dump(mode="json")
+
+
+def test_extension_for_a_single_surface_unit_places_the_fixed_material_only_there() -> None:
+    """審查（#1103 r1-1）：建替身補訓練照目標補、永遠把固定材料放在准用它的每一片；單獨換一片那一組沒過時，訓練裡沒有
+    「只有那一片放它」的組，補到上限也補不到。給了 ``only`` 只放那幾片（准用它的其他片跟搜尋的片一樣換）；一起換那一組
+    （``only`` 等於准用的片）跟不給逐位相同。"""
+    base_sets, _ = _user_sets()
+    first, second = base_sets.names[1], base_sets.names[2]
+    fixed = fixed_targets({first: ("glass_wool_48k", "fixed:panel_fixed"), second: ("glass_wool_48k", "fixed:panel_fixed")},
+                          fixed_candidates(["fixed:panel_fixed"], run.presets_table(), (_fixed(),)))
+    sets = TrainingSets(base_sets.saved, SEARCH, SAMPLING, air=base_sets.air, ranges=base_sets.ranges,
+                        frequencies_hz=base_sets.axis, fixed=fixed)
+    (item,) = fixed
+    search = tuple(sets.names)
+
+    def placed(material_sets: list[MaterialSet]) -> set[tuple[str, ...]]:
+        return {tuple(name for name, face in zip(sets.names, found.faces, strict=True) if face.kind == "fixed")
+                for found in material_sets}
+
+    together = sets.extension_sets(item, search=search, mount="on_wall", batch=1)
+    assert placed(together) == {item.surfaces}
+    assert repr(sets.extension_sets(item, search=search, mount="on_wall", batch=1, only=item.surfaces)) == repr(together)
+    alone = sets.extension_sets(item, search=search, mount="on_wall", batch=1, only=(second,))
+    assert placed(alone) == {(second,)} and len(alone) == len(together)
+    assert all("只放" in found.label for found in alone)
+    with pytest.raises(ValueError, match="補訓練面片不在"):
+        sets.extension_sets(item, search=search, mount="on_wall", batch=1, only=(sets.names[0],))

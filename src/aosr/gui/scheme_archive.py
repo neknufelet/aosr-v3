@@ -8,6 +8,7 @@ import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from collections.abc import Callable
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -105,8 +106,9 @@ def _package_files(folder: Path) -> list[Path]:
 
 
 class SchemeArchive:
-    def __init__(self, jobs: JobManager) -> None:
+    def __init__(self, jobs: JobManager, searching: Callable[[str], bool] = lambda name: False) -> None:
         self.jobs = jobs
+        self.searching = searching  # 這個名字底下有沒有還在算的擺位／房型搜尋（逐塊審主線第一步 #5 複查）
         self.data_dir = jobs.data_dir
         self.packages_dir = self.data_dir / "archive" / "packages"
 
@@ -174,6 +176,8 @@ class SchemeArchive:
         for run_id, process in tuple(self.jobs.processes.items()):
             if (self.jobs.process_schemes.get(run_id) == name or run_id in members) and process.returncode is None:
                 raise ResultMoveConflict(f"「{name}」正在計算，不能封存；沒有搬動任何檔案")
+        if self.searching(name):
+            raise ResultMoveConflict(f"「{name}」正在搜尋擺位或房型，不能封存；先停掉或等它跑完，沒有搬動任何檔案")
         return members
 
     def preview(self, name: str, result_ids: list[str]) -> ArchivePlan:

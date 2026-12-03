@@ -261,6 +261,16 @@ document.addEventListener("click", (event) => {
     return;
   }
   action(async () => {
+    // 採用前再對一次清單：頁底那一場做完就不再追，別的分頁開了新的一場、或方案封存後建了同名的新方案，
+    // 這一場就不是這份方案現在的那一場（逐塊審主線第一步 #8 複查，01 這一頁）。
+    const listing = await getJson("/api/search-jobs");
+    const newest = (listing.jobs || []).filter((item) => item.scheme_id === job.scheme_id && item.stage_one)
+      .sort((a, b) => b.created_at - a.created_at)[0];
+    if (newest?.job_id !== job.job_id) {
+      byId("room-search-note").textContent = "這份方案有更新的一場搜房型（可能是別的分頁開的），已換過去；看過再按";
+      follow();
+      return;
+    }
     const press = bottomPressed();
     fill(row);
     shown = null;

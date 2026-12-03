@@ -121,19 +121,22 @@ function draw() {
     const plane = inward > 0 ? 0 : (along === 0 ? room.Lx : room.Ly);
     const mid = (facts.speakers_m[0][across] + facts.speakers_m[1][across]) / 2, left = {x0: -1, xL: 1, y0: 1, yL: -1}[wall];
     const point = (d, a) => (along === 0 ? [plane + inward * d, mid + a] : [mid + a, plane + inward * d]);
-    // 座位離前牆 s 公尺時主位在哪（三維；座位不能搬就是方案那一點），周圍點照這個畫。
-    const seatAt = (s) => (locked ? facts.primary_m : [...point(s, facts.primary_m[across] - mid), number("ear-height") ?? facts.primary_m[2]]);
+    // 座位離前牆 s 公尺時主位在哪（三維；座位不能搬就是方案那一點），周圍點照這個畫。現在那一點照方案主位的橫向位置；
+    // 搜尋範圍的兩端照搜尋真的放座位的那一條線（前牆正中＋中軸偏移，同 search/layout.py 的 place；逐塊審主線第一步 #6）。
+    const seatAt = (s, searched = false) => (locked ? facts.primary_m
+      : [...(searched ? at(s, 0) : point(s, facts.primary_m[across] - mid)), number("ear-height") ?? facts.primary_m[2]]);
     const ends = !locked && nowL > 0 ? [nowF + nowL, ...(front && listen ? [front[0] + listen[0], front[1] + listen[1]] : [])] : locked ? [0] : [];
     view.now = {mid, across, seatAt: ends.length ? {at: seatAt, ends} : null};
     const cab = facts.cabinet_m, d = (cab?.depth_m ?? 0.25) / 2, w = (cab?.width_m ?? 0.25) / 2;
     const square = ([x, y], a, b, attrs) => box([[x - a, y - b], [x + a, y - b], [x + a, y + b], [x - a, y + b]], attrs);
     // 座位的範圍：從現在的喇叭往後「離喇叭最近～最遠」，一張椅子寬的淡框；兩端各一個把手（跟喇叭框的把手不在同一處）。
+    // 橫向畫在搜尋放座位的那一條線（前牆正中＋中軸偏移），不是方案主位現在的橫向位置（逐塊審主線第一步 #6）。
     if (!locked && listen) {
-      const seatA = facts.primary_m[across] - mid, end = (value) => Math.min(nowF + value, deep);
+      const end = (value) => Math.min(nowF + value, deep);
       const [n1, n2] = [end(listen[0]), end(listen[1])];
-      box([point(n1, seatA - SEAT / 2), point(n2, seatA - SEAT / 2), point(n2, seatA + SEAT / 2), point(n1, seatA + SEAT / 2)], {class: "range seat-range"});
-      handle(point(n1, seatA), "listen-low");
-      handle(point(n2, seatA), "listen-high");
+      box([at(n1, -SEAT / 2), at(n2, -SEAT / 2), at(n2, SEAT / 2), at(n1, SEAT / 2)], {class: "range seat-range"});
+      handle(at(n1, 0), "listen-low");
+      handle(at(n2, 0), "listen-high");
     }
     const dim = (from, to, words, shift) => {
       const [a, b] = [px(from), px(to)];
@@ -217,10 +220,11 @@ function drawAround(svg, px, room, seat) {
   const facts = window.searchFacts?.(), out = [];
   const inside = ([x, y, z]) => x >= 0 && x <= room.Lx && y >= 0 && y <= room.Ly && z >= 0 && z <= room.Lz;
   for (const item of seat ? facts?.surrounding_m ?? [] : []) {
-    const near = (s) => seat.at(s).map((value, index) => value + item.offset_m[index]);
-    const leaves = seat.ends.some((s) => !inside(near(s)));
+    // 第一個是現在那一點，其餘是搜尋範圍的兩端（照搜尋放座位的那一條線）。
+    const near = (s, index) => seat.at(s, index > 0).map((value, axis) => value + item.offset_m[axis]);
+    const leaves = seat.ends.some((s, index) => !inside(near(s, index)));
     if (leaves) out.push(DIRECTION[item.direction] ?? item.direction);
-    const [x, y] = px(near(seat.ends[0]));
+    const [x, y] = px(near(seat.ends[0], 0));
     svg.append(node("circle", {cx: x, cy: y, r: 3, class: leaves ? "around out" : "around"}));
   }
   const line = byId("around-message");
