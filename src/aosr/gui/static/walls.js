@@ -16,6 +16,10 @@ function putOriginalWall(zone, next) {
   if (zone.material.kind === "mounted_on_wall") zone.material.wall = next;
   else { zone.material = next; delete zone.scattering; }
 }
+// 原本的牆換好之後拿掉設計設定裡講舊牆的紀錄（三條路共用：換種類、換構造預設、套用實測表；見 forgetReplacedEntry）。
+function forgetOriginalWall(name) {
+  forgetReplacedEntry(name, zoneKey(scheme.scene.surface_zones_by_wall?.[name]?.[0] ?? {area: "whole_wall"}));
+}
 // 分區的牆（#1083）：這張表單只會改整面一區，分區的牆只列出每一區、不收值，免得只改到第一區。
 function zonedWall(name) {
   return (scheme.scene.surface_zones_by_wall?.[name] ?? []).some(zone => zone.area === "rectangle");
@@ -98,7 +102,7 @@ function renderPresetChoice(name, material, row, onPreset) {
   selector.querySelector("option").disabled = true;
   selector.querySelector("select").onchange = event => action(() => onPreset
     ? onPreset(inputDefaults.construction_presets.find(p => p.id === event.target.value))
-    : editInput("wall_preset", event.target.value, name));
+    : changeWallPreset(name, event.target.value));
   row.append(selector);
   const state = document.createElement("p"); state.id = `preset-state-${name}`; row.append(state);
 }
@@ -197,6 +201,15 @@ function wallDocument() {
   }
   return document;
 }
+// 換構造預設也是換原本的牆：跟換種類同一套，換好就拿掉講舊牆的紀錄（逐塊審主線第二步 agy 第二輪 N-01：修前這條路一筆都沒拿）。
+// 換好就拿、等平面圖檢查之前（同換種類：拿晚了，那一下自動存檔已經把方案存走）。
+async function changeWallPreset(name, preset) {
+  if (await changeInputScheme(async () => (await api("/api/input-edit", "POST",
+    {scheme: wallDocument(), action: "wall_preset", value: preset, wall: name})).scheme)) {
+    forgetOriginalWall(name);
+    markStale(); await refreshPlan();
+  }
+}
 async function changeWallKind(name, kind) {
   if (kind === "measured_impedance") return startMeasuredDraft(name);
   if (measuredDrafts[name]) {
@@ -208,11 +221,10 @@ async function changeWallKind(name, kind) {
   if (kind === "assembly" && original.kind !== "measured_impedance") {
     // 原牆換了：貼層背後那一塊的散射紀錄、「選上去取代牆面的那一筆」講的是舊牆，跟另外兩條路一樣拿掉（Fable 審 M2）。
     // 換好就拿（同另外兩條路，等平面圖檢查之前）：拿晚了，那一下自動存檔已經把方案存走，設計設定的這一改沒人存。
-    const key = zoneKey(scheme.scene.surface_zones_by_wall?.[name]?.[0] ?? {area: "whole_wall"});
     const preset = inputDefaults.construction_presets[0].id;
     if (await changeInputScheme(async () => (await api("/api/input-edit", "POST",
       {scheme: wallDocument(), action: "wall_preset", value: preset, wall: name})).scheme)) {
-      forgetReplacedEntry(name, key);
+      forgetOriginalWall(name);
       markStale(); await refreshPlan();
     }
     return;
@@ -221,7 +233,7 @@ async function changeWallKind(name, kind) {
   putOriginalWall(document.scene.surface_zones_by_wall[name][0], kind === "assembly" ? structuredClone(original.base_assembly) : {
     kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[name]});
   if (await changeInputScheme(async () => document)) {
-    forgetReplacedEntry(name, zoneKey(document.scene.surface_zones_by_wall[name][0]));
+    forgetOriginalWall(name);
     markStale(); await refreshPlan();
   }
 }

@@ -126,3 +126,26 @@ def test_changing_the_original_wall_behind_a_backing_keeps_the_backing(tmp_path:
         assert setting["backing_entry"] == vpr_id and setting["backing_wall"] == _filled(_material(HARD)), setting
         assert "replaced_entry" not in setting, "原牆換了，講舊那一塊的紀錄要拿掉（Fable 審 M1）"
         _assert_quiet(watched)
+
+
+def test_changing_a_whole_wall_picked_on_03_forgets_the_pick(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第二步 agy 第二輪 B04：03 把整面前牆指定成材料庫一筆（設計設定記著選的是哪一筆），01 把前牆的初始材質換成
+    「一般硬牆面」。整面一區照樣換掉，選的那一筆講的是舊那一塊；修前只拿掉「取代牆面的那一筆」，選的那一筆留著，伺服器拿新原牆
+    去比舊那一筆，說對不上、有深度上限的就標紅擋開跑。"""
+    vpr_id, = FITTED_VPR_IDS
+    vpr_entry, = [item for item in builtin_entries() if item.id == vpr_id]
+    material = fixed_surface(vpr_entry)
+    assert material is not None
+    _write(tmp_path, _room_with_front({"material": cast(Doc, material.model_dump(mode="json"))}))
+    _design(tmp_path, {"x0": {"whole_wall": {"mode": "fixed", "picked_entry": vpr_id}}})
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        page.wait_for_function("zoneLimitsFresh()")
+        _pick(page, "x0", "一般硬牆面")
+        _save(page, design=True)
+        front, = _stored_front(tmp_path)
+        assert front["material"] == _filled(_material(HARD))
+        setting = cast(dict[str, dict[str, Doc]], _stored(tmp_path, "designs")["zones"]).get("x0", {}).get("whole_wall", {})
+        assert "picked_entry" not in setting, setting
+        _assert_quiet(watched)

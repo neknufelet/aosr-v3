@@ -290,3 +290,34 @@ def test_changing_the_wall_under_a_coat_to_a_preset_forgets_the_old_wall_scatter
         design = json.loads((tmp_path / "designs" / "coated.json").read_text(encoding="utf-8"))
         assert "mounted_wall_scattering" not in design["zones"].get("floor", {}).get("whole_wall", {}), design
         assert watched.page_errors == []
+
+
+@pytest.mark.parametrize("case", ["kind", "preset", "coat"])
+def test_changing_the_original_wall_forgets_the_pick(
+        tmp_path: Path, browser: Browser, case: str) -> None:
+    """逐塊審主線第二步 agy 第二輪 N-01：地板整面在 03 指定成材料庫一筆（設計設定記著選的是哪一筆）。「換原本的牆」換種類（kind）
+    或換構造預設（preset）時整面那一塊換掉了，選的那一筆講的是舊那一塊，要拿掉；修前留著，伺服器拿新原牆去比舊那一筆，說對不上、
+    有深度上限的就標紅擋開跑。貼層（coat）那一區選的那一筆記的是貼層背後那一塊（伺服器拿它比貼層背後的牆），換了那面牆一樣要拿掉
+    （Fable 審 H1）。"""
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1400) as watched:
+        page = watched.page
+        presets = page.request.get(f"{base}/api/input-defaults").json()["construction_presets"]
+        wall = presets[0]["material"]
+        (tmp_path / "designs").mkdir(exist_ok=True)
+        (tmp_path / "designs" / "coated.json").write_text(json.dumps({
+            "schema_version": "aosr.zone_design.v1", "scheme_id": "coated",
+            "zones": {"floor": {"whole_wall": {"mode": "fixed", "picked_entry": "my_floor"}}}}), encoding="utf-8")
+        coat = {"kind": "mounted_on_wall", "layers": COAT, "wall": wall}
+        _open_floor(page, base, tmp_path, {"material": coat if case == "coat" else wall})
+        if case == "preset":
+            reveal(page, "#preset-floor").select_option(presets[1]["id"])
+        else:
+            reveal(page, "#material-kind-floor").select_option("constant_impedance")
+        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
+        floor = _saved_floor(page, tmp_path)
+        assert cast(dict[str, object], floor["material"])["kind"] == {"kind": "constant_impedance", "preset": "assembly",
+                                                                      "coat": "mounted_on_wall"}[case]
+        design = json.loads((tmp_path / "designs" / "coated.json").read_text(encoding="utf-8"))
+        setting = design["zones"].get("floor", {}).get("whole_wall", {})
+        assert "picked_entry" not in setting, setting
+        assert watched.page_errors == []
