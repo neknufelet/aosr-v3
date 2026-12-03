@@ -882,13 +882,14 @@ async function storeThen(press, after, before = () => null) {
   await stopAtCheck("plan", press.pressed);
   return undefined;
 }
-// 存好之後重讀方案清單與結果清單（不鎖頁）。
-async function refreshAfterSave(message) {
+// 存好之後重讀方案清單與結果清單（不鎖頁）。late：呼叫的人只等到上限就往下走（zone_modes.js 的 refreshedOrLate）；
+// late.passed 之後才失敗的不寫訊息列，那時畫面上已經是往下走之後的那一句（審查 L5）。
+async function refreshAfterSave(message, late = null) {
   await loadSchemeList();
   // #755：同名方案改過，清單與封存區那幾筆要馬上標「改之前的方案算的」，不等重新整理。
   // 清單讀不到不算存檔失敗：方案已經存好，後面的「計算」照樣要開。
   try { await loadResultList(); } catch (error) {
-    say(`${message}；結果清單更新不了：${errorText(error)}`, "notice");
+    if (!late?.passed) say(`${message}；結果清單更新不了：${errorText(error)}`, "notice");
   }
 }
 async function loadSchemeList() {
