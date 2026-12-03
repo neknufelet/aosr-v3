@@ -115,7 +115,12 @@ function repairWords(wall, before, repair) {
   const size = wallSize(wall), view = views[wall];
   const [a0, a1, b0, b1] = screenBox(view, ...size, repair);
   const vertical = repair.v_m.some((v, i) => Math.abs(v - before.v_m[i]) > cutSpec().edge_merge_tol_m);
-  const display = value => metres(value).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 3, useGrouping: false});
+  // 照抄回選取格要切得出同一塊：至少兩位小數，不夠準就一位一位加，加到跟伺服器給的差在併邊容差（edge merge tolerance，兩條邊算同一條的距離）以內。
+  const display = value => {
+    let digits = 2;
+    while (Math.abs(Number(value.toFixed(digits)) - value) > cutSpec().edge_merge_tol_m) digits += 1;
+    return value.toFixed(digits);
+  };
   const fields = vertical ? `離下緣 ${display(b0)}、高 ${display(b1 - b0)}` : `離左緣 ${display(a0)}、寬 ${display(a1 - a0)}`;
   return `改成：${fields}（${repair.action}）`;
 }

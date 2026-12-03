@@ -1,0 +1,63 @@
+"""鏡像放不下時給的修法，照畫面上寫的數字打回去要切得出兩塊（#1468 補審 #1275 第 2 條）。
+
+房間取自 zone-naming-sample（考卷自編），兩支喇叭與聽音點整組往右挪 0.4 mm，對稱軸不落在整毫米上。在右邊拖一塊貼右牆、
+離軸 0.15 的框：鏡像超出左牆，修法是「靠右牆那一邊往內收」，收多少帶到 0.1 mm。修前畫面只寫到 3 位小數（四捨五入到
+毫米），照寫的寬度打進去，鏡像差零點幾毫米：不是又超出牆面就是在牆邊留一條窄條，兩邊照樣只切得出一邊。"""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from copy import deepcopy
+from pathlib import Path
+from typing import cast
+
+from playwright.sync_api import Browser, Page
+
+from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+from tests.engine._input_step import in_step
+from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
+from tests.engine.test_gui_browser import _open, _serve, browser as browser
+from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _open_scheme, _write
+from tests.engine.test_gui_zone_mirror_draw_browser import FRONT, H, NAME, W, _drawn, _matches_mirror
+from tests.engine.test_gui_zone_mirror_refused_browser import RIGHT_END
+from tests.engine.test_gui_zone_symmetry_browser import _settled
+
+SHIFT_M = 0.0004  # 整組往右挪 0.4 mm：軸不在整毫米上
+Doc = dict[str, object]
+
+
+@contextmanager
+def _room(tmp_path: Path, browser: Browser) -> Iterator[Page]:
+    doc = deepcopy(ZONE_NAMING_SCHEME)
+    walls = cast(dict[str, list[Doc]], cast(Doc, doc["scene"])["surface_zones_by_wall"])
+    for face in walls:
+        walls[face] = [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": 71500.0}}]
+    for speaker in cast(dict[str, dict[str, float]], doc["speakers"]).values():
+        speaker["x"] += SHIFT_M
+    for point in cast(dict[str, list[Doc]], doc["receiver_set"])["points"]:
+        cast(list[float], point["position_m"])[0] += SHIFT_M
+    _write(tmp_path, doc)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, NAME)
+        in_step(page, f"#elevation-wall-{FRONT}").click()
+        _settled(page)
+        yield page
+        assert not watched.page_errors
+
+
+def test_typing_the_shown_repair_width_cuts_both_sides(tmp_path: Path, browser: Browser) -> None:
+    with _room(tmp_path, browser) as page:
+        _drag(page, W, H, (2.6, 0.02), RIGHT_END)
+        _settled(page)
+        reason = in_step(page, "#elevation-note").inner_text()
+        shown = re.search(r"改成：離左緣 ([0-9.]+)、寬 ([0-9.]+)", reason)
+        assert shown is not None and "往內收" in reason, reason
+        in_step(page, "#elevation [data-zone-id=z1] > rect").click()
+        in_step(page, "#elevation-width").fill(shown[2])
+        _cut_by(page, "press:Enter")
+        _settled(page)
+        zones = _drawn(page)
+        assert set(zones) == {"z1", "z2"}, (shown[0], zones)
+        _matches_mirror(page, FRONT, zones["z1"], zones["z2"])
