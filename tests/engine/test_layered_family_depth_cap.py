@@ -17,11 +17,16 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
+from aosr.geometry.shoebox import Wall
 from aosr.gradient import material_gradient as search
+from aosr.gradient import run
+from aosr.gradient import template_rounds as rounds
 from aosr.gradient.depth_fit import family_fit
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.materials import search_library
-from tests.engine.test_material_library_vpr import _backing, _mass, _plate, _thickness, _vpr
+from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
+from tests.engine.test_material_library_vpr import VPR, _backing, _mass, _plate, _thickness, _vpr
+from tests.engine.test_surrogate_training import _user_sets
 from tests.engine.test_vpr_search_family import _designs, _load, _materials
 
 CAP = 0.0515
@@ -88,3 +93,37 @@ def test_snapping_a_layered_face_lands_on_a_feasible_spec() -> None:
     under = _with_cap(designs, UNDER)
     assert search.snap_to_specs(near, under).theta.tolist() == [0.03]
     assert not search.is_feasible(np.asarray([0.05]), under)
+
+
+def _kept() -> dict[Wall, SurfaceMaterial]:
+    return {wall: ConstantImpedance(impedance_pa_s_m=12348.0) for wall in Wall.all()}
+
+
+@pytest.mark.parametrize("tuned", ("backing", "plate"))
+@pytest.mark.parametrize("case_cap", (False, True), ids=("own_cap", "case_cap_equal"))
+def test_search_start_swap_and_training_at_the_cap(tuned: str, case_cap: bool) -> None:
+    """開跑那幾條路（同 ``test_family_depth_cap`` 對舊家族走的那一串）：剛好等於上限的可調 VPR（只調背襯、板重調）
+    起跑設計建得起、起點投影與取規格後可行、重調盒界建得起；從內建 48K 棉把地板換成這一族可行；建替身每一組建得出材料。
+    ``case_cap_equal`` 是地板再給一個跟材料自己一樣的個案上限。修前只調背襯那一格：無空腔的面起點投影嚴格切到
+    扣掉鋼板的上限（0.049999999999999996），切到盒界下限 5 公分外面，取規格拒收「θ 超出盒界」。"""
+    variables = [_thickness(range=[0.05, 0.08], choices=[0.05, 0.08], initial=0.05)] if tuned == "backing" else [_mass()]
+    entry = _load(_vpr(layers=[_plate(), _backing(0.05)], variables=variables, max_total_depth_m=CAP))
+    chosen = _materials(entry)
+    caps = {"floor": CAP} if case_cap else None
+    designs = run.designs_for((VPR,) * 6, chosen.settings, kept=_kept(), table=chosen.presets, max_depths=caps)
+    theta = search.baseline_theta(designs)
+    assert search.is_feasible(theta, designs)
+    lower, upper = search.design_bounds(designs)
+    projected = search.project_to_limits(theta, lower, upper, search.depth_limits(designs))
+    assert search.is_feasible(projected, designs)
+    snapped = search.snap_to_specs(projected, designs)
+    assert search.is_feasible(snapped.theta, designs)
+    search.retune_bounds(snapped.theta, designs)
+    start = run.designs_for(("glass_wool_48k_50mm_gap50",) * 6, chosen.settings, kept=_kept(), table=chosen.presets)
+    context = rounds.TemplateContext(chosen.settings, chosen.presets, {wall.wall_name(): item for wall, item in _kept().items()},
+                                     lambda designs: pytest.fail("換樣板不應求值"), max_depths=caps)
+    swapped, swapped_theta = rounds.swap(start, search.baseline_theta(start), "floor", VPR, context)
+    assert search.is_feasible(swapped_theta, swapped)
+    sets, _ = _user_sets(entry)
+    for group in sets.training_sets() + sets.holdout_sets():
+        sets.materials(group)

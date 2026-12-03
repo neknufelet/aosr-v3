@@ -461,7 +461,7 @@ def on_depth_edge(values: FloatVector, limit: DepthLimit) -> bool:
 
 def _within_limits(values: FloatVector, limits: Sequence[DepthLimit]) -> bool:
     """每面「厚度＋空腔（＋板厚）≤ 上限」，在 θ 的精度下算、**嚴格比**：不放過剛好等於上限多出的那一格浮點尾數，
-    跟 :func:`is_feasible` 對舊家族用的共用比法（:func:`~aosr.config.material_gradient.exceeds_depth_cap`，#1202-1）不同。
+    跟 :func:`is_feasible` 用的共用比法（:func:`~aosr.config.material_gradient.exceeds_depth_cap`，#1202-1、#1468）不同。
     只給 :func:`descent_start` 判要不要先投回：嚴格比超過就交 :func:`project_to_limits`（嚴格比有交集時投到精確最近點；
     沒有交集、只有盒界最淺那一角多上限一格尾數時放在那一角），嚴格放得下的起點不動（#1468 L1：只改說明字寫實，判法不動）。"""
     dtype = values.dtype.type
@@ -508,7 +508,12 @@ def project_to_limits(moved: FloatVector, lower: FloatVector, upper: FloatVector
             continue
         thickness_index, cavity_index, top = limit.thickness_index, limit.cavity_index, dtype(limit.max_total_m)
         if cavity_index is None:
-            result[thickness_index] = min(result[thickness_index], top)
+            # 嚴格切到上限；盒界下限只比上限多一格浮點尾數（照共用比法放得下，例如可調 VPR 只調背襯、上限扣掉不調的鋼板）時
+            # 下限就是可行域裡唯一的點，放在下限、不切到盒界外（#1468）。其餘情形投影結果逐位不變。
+            clamped = min(result[thickness_index], top)
+            if clamped < low[thickness_index] and not exceeds_depth_cap(float(low[thickness_index]), float(top)):
+                clamped = low[thickness_index]
+            result[thickness_index] = clamped
             continue
         if result[thickness_index] + result[cavity_index] <= top:
             continue
