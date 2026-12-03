@@ -94,3 +94,27 @@ def test_a_material_named_only_brackets_is_written_on_the_map_and_the_map_still_
         expect(zone.locator(".zv-fixed-label")).to_have_text("（）")
         expect(page.locator("#zone-page-broken")).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_a_door_picked_onto_a_plain_wall_zone_counts_as_a_specified_material(tmp_path: Path, browser: Browser) -> None:
+    """#1247-e（Astra 補審 #1247 第 5 條）：自編一筆門窗組的構造「新隔音門」，指定給後牆一塊原本是牆的區。那一區的做法是指定材料
+    （使用者選上去的）：圖上畫指定材料、頁底算進「指定材料」，不准算成初始材質的「門 2 扇」（修前只看名字認門，就算成門）。
+    房間本來那一扇門照舊是門（考卷那間房的右牆有門有窗）。"""
+    _prepare(tmp_path)
+    door = construction("rigid", "door_window", id="new_door", label="新隔音門")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/new_door", data=door).ok
+        _open_overview(page)
+        expect(page.locator("#zone-result-still")).to_contain_text("門 1 扇")
+        _click_zone(page, "y0/auto2")
+        pick_fixed_row(page, "new_door")
+        page.locator("#zone-panel-apply").click()
+        _apply_settled(page)
+        assert page.evaluate("zoneSetting('y0', 'auto2').picked_entry") == "new_door"
+        expect(page.locator("#zone-map [data-wall='y0'][data-zone='auto2']")).to_have_attribute("data-shown", "fixed")
+        expect(page.locator("#zone-map [data-wall='xL'][data-zone='door']")).to_have_attribute("data-shown", "opening")
+        assert "y0/auto2" in cast(str, page.locator("#zone-result-fixed").get_attribute("data-zones")).split()
+        expect(page.locator("#zone-result-still")).to_contain_text("門 1 扇")
+        expect(page.locator("#zone-result-still")).not_to_contain_text("門 2 扇")
+        assert watched.page_errors == [] and watched.console_errors == []

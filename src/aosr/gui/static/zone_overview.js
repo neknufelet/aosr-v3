@@ -113,7 +113,10 @@ function faceZones(wall) {
     item.effectiveAllowed = (zoneLimitsFresh() && zoneLimits.candidates?.[wall]?.[key]?.allowed) || item.allowed;
     item.method = zoneMethodKey(item);
     const mode = zoneMethodMode(item.method);
-    item.shown = mode === "unknown" || mode === "search" ? mode : mode === "fixed" && !special ? "fixed" : opening ? "opening" : "still";
+    // 指定材料的那一筆本身是門窗組的（例如自編的「新隔音門」）：使用者在這一頁選上去的（設計設定記著選料代號）照實際做法算指定材料，
+    // 不算成初始材質的門窗（#1468 分區 P3 #1247-e）；門窗身分（opening：選整面、配對、規則都扣掉它）不變。
+    const assigned = mode === "fixed" && (!special || (opening && Boolean(setting.picked_entry)));
+    item.shown = mode === "unknown" || mode === "search" ? mode : assigned ? "fixed" : opening ? "opening" : "still";
     return item;
   }).sort((left, right) => left.label.number - right.label.number);
 }
