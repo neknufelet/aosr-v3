@@ -154,3 +154,38 @@ def test_a_lost_create_deleted_elsewhere_is_not_silently_created_again(tmp_path:
         assert _stored(page, base) == {}, "別分頁刪掉的那一筆被默默建回來了"
         _save(page, "最佳化材料")
         assert [entry["label"] for entry in _stored(page, base).values()] == ["斷線後改名"]
+
+
+def test_l1_second_dropped_create_then_the_first_landing_late_keeps_one_entry(tmp_path: Path, browser: Browser) -> None:
+    """#1468 材料線審查 L1（#1257-b 的第二次掉線）：第一次新增斷線（沒寫進去）；改名再存，核對找不到、照講；再改名按儲存，
+    這次新增又斷線；之後第一次那一份才落地。再按儲存時找到的是第一次那一份（跟這一頁送過、記著的那一份同一筆），
+    要拿它核對、改這一筆，不准另取代號再建一筆（修前找到的跟最後送出的那份對不上就把記著的清掉，撞號另建，留兩筆）。"""
+    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
+        page = watched.page
+        _add(page, "porous")
+        page.route("**/api/materials/*", lambda route: route.abort(), times=1)
+        with page.expect_request(lambda request: request.method == "PUT") as sent:
+            page.locator("#save").click()
+        _saving_done(page)
+        expect(page.locator("#save-message")).to_have_class("notice")
+        page.locator("#name").fill("第二次的名字")
+        page.locator("#save").click()
+        _saving_done(page)
+        expect(page.locator("#save-message")).to_contain_text("材料庫裡也沒有這一筆")
+
+        page.locator("#name").fill("第三次的名字")
+        page.route("**/api/materials/*", lambda route: route.abort(), times=1)
+        page.locator("#save").click()
+        _saving_done(page)
+        expect(page.locator("#save-message")).to_have_class("notice")
+        assert _stored(page, base) == {}
+
+        # 第一次那一份這時才落地。
+        first = sent.value.post_data_json
+        assert isinstance(first, dict)
+        assert page.request.put(sent.value.url, data=first, headers={"If-None-Match": "*"}).ok
+        first_id = first["id"]
+        original = _stored(page, base)[first_id]
+        _save(page, "最佳化材料")
+        assert _stored(page, base) == {first_id: original | {"label": "第三次的名字"}}
+        assert watched.page_errors == []
