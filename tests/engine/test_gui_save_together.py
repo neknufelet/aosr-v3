@@ -338,13 +338,13 @@ def test_save_as_onto_a_taken_name_writes_no_design(tmp_path: Path, monkeypatch:
         taken = tmp_path / "schemes" / f"{OTHER}.json"
         taken.write_text(Scheme.model_validate(_scheme(4.8, OTHER)).model_dump_json(), encoding="utf-8")
         before = taken.read_bytes()
-        refused = client.put(f"/api/schemes/{OTHER}", json=_together(4.4, 0.17, None, OTHER), headers={"If-None-Match": "*"})
+        refused = client.put(f"/api/schemes/{OTHER}", json=_together(5.4, 0.17, None, OTHER), headers={"If-None-Match": "*"})
         assert refused.status_code == 409 and refused.json()["error"].startswith(f"已經有叫「{OTHER}」的方案")
         assert taken.read_bytes() == before and _bytes(tmp_path, "designs", OTHER) is None
         assert not (tmp_path / "designs" / "places").exists()
 
         late = "together-late"
-        other_writer = Scheme.model_validate(_scheme(4.2, late)).model_dump_json()
+        other_writer = Scheme.model_validate(_scheme(5.0, late)).model_dump_json()
         real_swap = scheme_store._swap
 
         def name_taken_meanwhile(temporary: Path, target: Path, create_only: bool) -> None:
