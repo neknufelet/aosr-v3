@@ -106,6 +106,7 @@ async function applyMeasuredDraft(name) {
       fill_rule: inputDefaults.material_form.measured_impedance.fields.fill_rule.default};
     // 白話拒收理由保留在草稿；正式交接走與其他種類相同的 changeInputScheme。
     if (await changeInputScheme(async () => document)) {
+      forgetReplacedEntry(name, zoneKey(document.scene.surface_zones_by_wall[name][0]));
       delete measuredDrafts[name]; renderWalls(); markStale(); await refreshPlan();
     } else {
       draft.error = $("messages").textContent; $(`measured-error-${name}`).textContent = draft.error;

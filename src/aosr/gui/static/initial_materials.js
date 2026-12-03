@@ -380,11 +380,21 @@ async function change(group, entry) {
   opened = null;
   // 方案在 changeInputScheme 等完自動存檔之後才抄（同門窗那一條；Astra 審 01 只放空間第 3 條：先抄的話，算過的房間正自動另存成
   // 新名字時，送去換的是舊名字那一份，表單被切回舊名、之後存檔被拒）。
-  if (await changeInputScheme(async () => changed(wallDocument(), group, entry))) { markStale(); await refreshPlan(); }
+  let swapped = [];
+  if (await changeInputScheme(async () => changed(wallDocument(), group, entry, swapped = []))) {
+    for (const [wall, key, under] of swapped) {
+      forgetReplacedEntry(wall, key);
+      // 貼層背後換成新的那一筆：原牆自己的散射紀錄跟著換成它的（沒帶就不記），拆掉貼層、原牆基準才照新牆（#1109 r2-N2 複審）。
+      if (under) setZoneSetting(wall, key, {...zoneSetting(wall, key), mounted_wall_scattering: structuredClone(under)});
+    }
+    markStale(); await refreshPlan();
+  }
   renderInitialMaterials();
   return true;
 }
-function changed(document, group, entry) {
+// swapped：換掉了哪幾區那一塊（[面, 區]；貼層背後換掉的多帶新那一筆的散射，沒帶是 null），換成功之後拿掉它們「選上去取代
+// 牆面的那一筆」紀錄，貼層背後的散射紀錄換成新那一筆的。
+function changed(document, group, entry, swapped = []) {
   if (group.corner) {
     const own = {material: entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[group.walls[0]]}};
     if (entry?.scattering) own.scattering = structuredClone(entry.scattering);
@@ -400,9 +410,11 @@ function changed(document, group, entry) {
       const whole = zone.area !== "rectangle" && group.walls.length === 1;
       const assigned = !whole && zoneDesign?.zones?.[wall]?.[zoneKey(zone)]?.mode === "fixed";
       if (!assigned && sameMaterial(zone.material, before)) {
-        zone.material = structuredClone(after);
+        zone.material = structuredClone(after); swapped.push([wall, zoneKey(zone)]);
         if (entry?.scattering) zone.scattering = structuredClone(entry.scattering); else delete zone.scattering;
-      } else if (zone.material.kind === "mounted_on_wall" && sameMaterial(zone.material.wall, before)) zone.material.wall = structuredClone(after);
+      } else if (zone.material.kind === "mounted_on_wall" && sameMaterial(zone.material.wall, before)) {
+        zone.material.wall = structuredClone(after); swapped.push([wall, zoneKey(zone), entry?.scattering ?? null]);
+      }
     }
   }
   return document;

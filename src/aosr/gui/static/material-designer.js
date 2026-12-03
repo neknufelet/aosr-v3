@@ -6,6 +6,8 @@ const shortKind = {porous: "棉", air: "空氣", board: "薄板", fabric: "布",
 let elements, dimensionFields, draft;
 let savedSnapshot;
 let uncertainCreate;
+// 送出 uncertainCreate 那一刻的草稿快照（#1257-c）：回覆遺失、之後找回那一筆時拿它當比對基準。
+let uncertainSnapshot;
 // 打開的那一筆在材料庫檔裡的版本（清單每一筆帶 version）：改回同一筆時帶著（If-Match），別的分頁先改過就被擋，
 // 不拿這一頁的舊草稿蓋過去（Astra 補審 #1286 第 1 條）。新的一筆、複製出來的沒有版本。
 let openedVersion = null;
@@ -435,7 +437,20 @@ function modelNotes(original, notes = []) {
   if (original.provenance === "model") return notes;
   const citation = `原來源：${listing.provenance_labels[original.provenance]}，出處：${original.source}，網址：${(original.links ?? []).join("、") || "無"}`;
   const line = citation.replace(/[\r\n]+/g, " ");
-  return [line, ...notes.filter(note => note !== line)];
+  // 按整行去重（#1286-2）：一條註記裡可以有好幾行，原來源那一行跟別的字寫在同一條時也要認得；只留第一次出現的那一行，
+  // 其餘註記與同一條裡的分組原樣不動。已經有那一行就不再往前加。
+  let seen = false;
+  const kept = notes.flatMap(note => {
+    const lines = note.split(/\r\n|\r|\n/);
+    const unique = lines.filter(text => {
+      if (text !== line) return true;
+      if (seen) return false;
+      seen = true;
+      return true;
+    });
+    return unique.length === lines.length ? [note] : unique.length ? [unique.join("\n")] : [];
+  });
+  return seen ? kept : [line, ...kept];
 }
 
 function copyIdentity(original, recovered) {
@@ -458,7 +473,24 @@ function makeCopy(original) {
   savedSnapshot = null;
 }
 
+// 材料頁表單按「複製去改」時暫存的那一份（#1253-a；鍵同 materials.js 的 DESIGNER_COPY_KEY）：代號對得上、而且是固定多層構造才用，
+// 沒有或對不上就照檔裡那一份。設計器每次開頁一開始就拿出來並清掉（takeFormCopy），不管這一次開不開得成、走不走得到用它那一步：
+// 修前只在用它時才清，開頁失敗或從別的路進來就留著，之後重新整理或上一頁／下一頁默默套上舊暫存（#1468 材料線審查 L2）。
+function takeFormCopy() {
+  let text = null;
+  try {
+    text = sessionStorage.getItem("aosr-designer-copy");
+    sessionStorage.removeItem("aosr-designer-copy");
+  } catch { return null; }
+  try { return JSON.parse(text ?? "null"); } catch { return null; }
+}
+
+function formCopy(entry, id, stored) {
+  return entry?.id === id && entry.kind === "fixed" && entry.material?.kind === "assembly" ? entry : stored;
+}
+
 async function initDesigner() {
+  const carried = takeFormCopy();
   const [materials, parts] = await Promise.all([api("/api/materials"), api("/api/material-elements")]);
   if (!materials.ok || !parts.ok) throw new Error(materials.body.error || parts.body.error || "讀不到材料資料");
   listing = materials.body;
@@ -478,7 +510,7 @@ async function initDesigner() {
   } else {
     const row = listing.materials.find(item => item.entry.id === id);
     if (!row) throw new Error(listing.user_file_problem || "材料庫找不到這一筆材料");
-    const entry = row.entry;
+    const entry = copying && row.entry.kind === "fixed" ? formCopy(carried, id, row.entry) : row.entry;
     openedEntry = entry;
     openedVersion = row.version ?? null;
     if (entry.kind === "optimizable") {
@@ -499,6 +531,9 @@ async function initDesigner() {
     } else {
       isNew = false;
       readOnly = Boolean(entry.product || row.builtin);
+      // 可以改的構造存檔時一律存成「模型」並補原來源那一行（saveConstruction 的 modelNotes）；打開時就先放進註記，
+      // 畫面上看到的就是會寫進去的（#1286-3：修前要按過一次儲存才看得到）。
+      if (!readOnly && entry.kind === "construction") draft.notes = modelNotes(entry, draft.notes);
     }
   }
   savedSnapshot = copying ? null : snapshot();
@@ -509,8 +544,11 @@ async function initDesigner() {
 
 async function putConstruction(document, create, version = null) {
   // 斷線時只記這一頁剛送出的那份；收到明確拒收就不是遺失回覆。
-  if (create) uncertainCreate = structuredClone(document);
-  else unsureUpdate = structuredClone(document);
+  if (create) {
+    uncertainCreate = structuredClone(document);
+    // 送出那一刻的草稿快照：回覆遺失、之後找回這一筆時，比對基準就是它（#1257-c）。
+    uncertainSnapshot = snapshot();
+  } else unsureUpdate = structuredClone(document);
   const guard = create ? {"If-None-Match": "*"} : version ? {"If-Match": version} : {};
   const reply = await api("/api/materials/" + encodeURIComponent(document.id), {method: "PUT",
     headers: {"Content-Type": "application/json", ...guard}, body: JSON.stringify(document)});
@@ -548,6 +586,10 @@ async function changedElsewhere(document, refused, earlier) {
   return putConstruction(document, false, row.version);
 }
 
+// 上一次新增沒收到回覆、核對時檔裡也還沒有的那一份（#1257-b）：人再按儲存時照新增送，撞到同一個代號時拿它核對，
+// 落地的正是這一份（只是晚到）就改那一筆，不另取代號再建一筆。
+let lateCreate = null;
+
 async function recoverCreate() {
   if (!uncertainCreate) return;
   const reply = await api("/api/materials");
@@ -562,9 +604,15 @@ async function recoverCreate() {
     // 找回的那一筆的版本也要記：改名重送照它核對（Astra 審第三批第 1 條：修前沒記，重送不帶版本，
     // 另一分頁剛存的被蓋回去、剛刪的被建回來）。
     openedVersion = found.version ?? null;
+    // 比對基準換成送出那一份時的草稿（#1257-c：修前留著開頁時的空白快照，拿掉所有層後被判成「沒改」，首筆原樣再送一次還顯示存好）。
+    savedSnapshot = uncertainSnapshot;
     isNew = false;
   }
   const missing = !found && isNew;
+  // 找到的那一筆正是先前記著的晚到那一份（第二次新增又掉線、第一次那一份這時才落地）：記著的留著，撞號時拿它核對、改這一筆；
+  // 修前清掉，撞號另取代號再建一筆、留兩筆（#1468 材料線審查 L1）。
+  const lateLanded = found && !found.builtin && lateCreate && comparableEntry(found.entry) === comparableEntry(lateCreate);
+  lateCreate = missing ? uncertainCreate : lateLanded ? lateCreate : null;
   uncertainCreate = null;
   // 上一次新增沒收到回覆、檔裡又找不到那一筆：可能根本沒寫進去，也可能寫進去了、別的分頁接著刪掉。分不出來就不默默再建一次
   // （Astra 補審 #1472 r1-5：修前照新增送出，把別分頁剛刪的建回來）；照講，人再按一次儲存才建。
@@ -584,7 +632,8 @@ async function saveConstruction() {
     const unchanged = unchangedOptimizable();
     const document = unchanged ? structuredClone(openedEntry) : draftDocument();
     if (!unchanged) {
-      const problem = missingLayerField() || tuningProblem(document) || scatteringProblem(document);
+      const problem = (draft.layers.length ? "" : "至少要加一層材料") || missingLayerField() || tuningProblem(document) ||
+        scatteringProblem(document);
       if (problem) throw new Error(problem);
     }
     if (forCandidates && document.backing === "zone_wall") throw new Error("最佳化材料整塊構造時，背後須選硬牆或空氣");
@@ -610,6 +659,9 @@ async function saveConstruction() {
     const version = document.id === openedEntry?.id ? openedVersion : recovered?.entry.id === document.id ? recovered.version : null;
     const earlier = unsureUpdate;
     let reply = await putConstruction(document, create, version);
+    if (create && reply.status === 409 && reply.body.conflict === "id" && lateCreate?.id === document.id) {
+      reply = await changedElsewhere(document, reply, lateCreate);
+    }
     if (create && reply.status === 409 && reply.body.conflict === "id") {
       collidingIds.add(document.id);
       document.id = newConstructionId();
@@ -623,6 +675,7 @@ async function saveConstruction() {
     }
     if (reply.status === 409 && reply.body.conflict === "changed") reply = await changedElsewhere(document, reply, earlier);
     if (!reply.ok) throw new Error(reply.body.error || String(reply.status));
+    lateCreate = null;
     openedVersion = reply.body.version ?? null;
     if (copy) Object.assign(draft, copy);
     draft.id = document.id;
@@ -730,7 +783,9 @@ function showKind() {
     choice.setAttribute("aria-pressed", String(String(product.checked) === choice.dataset.product));
     choice.disabled = product.disabled;
   }
-  byId("back").href = product.checked ? "/materials" : "/materials#param";
+  // 回材料庫時帶這一筆的代號（#1257-f）：材料庫頁照它打開所在的分頁與收著它的那一組；還沒存過的新草稿不帶。
+  const shown = draft && !isNew ? "?" + new URLSearchParams({show: draft.id}) : "";
+  byId("back").href = "/materials" + shown + (product.checked ? "" : "#param");
 }
 for (const choice of document.querySelectorAll(".kind-seg button")) {
   choice.addEventListener("click", () => {

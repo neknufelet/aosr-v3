@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from aosr.config.fem_reduced import load_reduced_model_settings
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
@@ -24,6 +25,7 @@ from aosr.geometry.plan_zones import ZoneCell
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import fem_reduced as reduced
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
+from aosr.physics.fem_helmholtz import Impedance
 from aosr.physics.fem_reduced_boundary import boundary_patches
 from aosr.physics.fem_reduced_build import build_reduced_model
 from aosr.physics.fem_reduced_check import validate_reduced, within_reduced_contract
@@ -318,3 +320,37 @@ def test_greedy_rounds_measure_residuals_on_unsolved_points(operators: reduced.F
     first = model.ledger.rounds[0]
     assert first.candidates == 2 * len(AXIS)
     assert math.isfinite(first.max_residual) and 0.0 < first.median_residual <= first.max_residual
+
+
+def _direct_residual(solver: reduced.FullSolver, operators: reduced.FullOperators, basis: NDArray[np.float64],
+                     frequency_hz: float, walls: dict[tuple[Wall, str], Impedance | None]) -> float:
+    """不經過建模那一路：完整解那一路組出整個系統矩陣 A（含斜牆），在同一份基底上解 Galerkin 投影 VᵀAV y = Vᵀb，
+    直接算 ‖b−A V y‖/‖b‖，逐支喇叭取最大。"""
+    system = solver.system(frequency_hz, walls)
+    projected = basis.T @ (system @ basis)
+    return max(reduced.relative_residual(system, basis @ np.linalg.solve(projected, basis.T @ load), load)
+               for load in operators.sources.values())
+
+
+def test_greedy_residuals_equal_the_full_system_residual(operators: reduced.FullOperators) -> None:
+    """抓（#1462 回頭審第 8 條後半）：上一題只斷言首輪殘差有限且為正，建模量殘差那一路漏掉斜牆（固定圖層）也照過。
+    預算只夠起點快照，第一輪的基底就是起點快照的基底：照同一套挑法自己完整解一次、取同一份基底，對每個沒解過的點
+    用完整系統矩陣直接算 ‖b−Au‖/‖b‖，最大值與中位數要等於建模帳第一輪記的。兩條路量的是同一個相對殘差，
+    差不准超過完整解本身容許的相對殘差（設定檔 ``full_solve_max_relative_residual``）。"""
+    training = _materials(1, 8) + _materials(5, 2)
+    first = build_reduced_model(operators, AXIS, training, settings=SETTINGS).ledger.rounds[0]
+    rows = reduced.impedance_rows(training, AXIS, patch_keys=operators.patch_keys)
+    solver = reduced.FullSolver(operators, max_relative_residual=SETTINGS.full_solve_max_relative_residual)
+    started = [(material, index)
+               for material in reduced.even_indices(SETTINGS.initial_impedance_count, len(rows))
+               for index in reduced.even_indices(SETTINGS.initial_frequency_count, len(AXIS))]
+    snapshots = [row for material, index in started for row in solver.solve(AXIS[index], reduced.walls_at(rows[material], index))]
+    basis = reduced.snapshot_basis(snapshots, SETTINGS.svd_relative_cutoff)
+    unsolved = [(material, index) for material in range(len(rows)) for index in range(len(AXIS))
+                if (material, index) not in started]
+    assert first.candidates == len(unsolved) and first.rank == basis.shape[1]
+    values = [_direct_residual(solver, operators, basis, AXIS[index], reduced.walls_at(rows[material], index))
+              for material, index in unsolved]
+    tolerance = SETTINGS.full_solve_max_relative_residual
+    assert abs(max(values) - first.max_residual) <= tolerance, (max(values), first.max_residual)
+    assert abs(float(np.median(values)) - first.median_residual) <= tolerance, (np.median(values), first.median_residual)

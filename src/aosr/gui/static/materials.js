@@ -32,7 +32,9 @@ function kindText(entry) {
 }
 
 async function loadListing() {
-  const reply = await api("/api/materials");
+  let reply;
+  // 斷線時 fetch 直接拋例外：照「讀不到」講、回 false，不讓存檔那一頭卡在「儲存中…」（#1197-e）。
+  try { reply = await api("/api/materials"); } catch { reply = {ok: false, body: {error: "連線中斷"}}; }
   if (!reply.ok) {
     byId("list-state").textContent = `讀不到材料庫：${reply.body.error || reply.status}`;
     byId("list-state").className = "notice";
@@ -542,6 +544,15 @@ function collect() {
   return document;
 }
 
+// 新材料存好了：代號定了（之後存的網址照它），代號格關掉；標題照「我的材料」。不重畫，剛打的字留著。
+// 「複製」與「複製去改」照 openEntry 打開一筆存好的材料那樣顯示出來（#1468 材料線審查 L3）。
+function savedNewEntry(document) {
+  byId("material-id").value = document.id; byId("material-id").disabled = true;
+  byId("editor-title").textContent = `我的材料：${document.label}`;
+  byId("copy").hidden = false;
+  byId("copy-to-designer").hidden = !(document.kind === "fixed" && document.material.kind === "assembly");
+}
+
 async function save() {
   if (saving) return;
   let document;
@@ -558,7 +569,18 @@ async function save() {
   byId("save").disabled = true;
   say("儲存中…", "");
   try {
-    const reply = await api(`/api/materials/${encodeURIComponent(target)}`, {method: "PUT", headers, body: JSON.stringify(document)});
+    let reply;
+    try {
+      reply = await api(`/api/materials/${encodeURIComponent(target)}`, {method: "PUT", headers, body: JSON.stringify(document)});
+    } catch {
+      // 斷線（#1197-e）：請求可能沒送到，也可能寫進去了只是回覆沒回來；照講還不能確認，草稿原樣留著。
+      if (current === opened) say("連線中斷，還不能確認有沒有存好。", "notice");
+      else {
+        byId("list-state").textContent += `；「${document.label}」連線中斷，還不能確認有沒有存好`;
+        byId("list-state").className = "notice";
+      }
+      return;
+    }
     if (!reply.ok) {
       const why = String(reply.body.error || reply.status);
       if (current === opened) say(`沒有存：\n${why.split("；").join("\n")}`, "notice");
@@ -580,11 +602,7 @@ async function save() {
     if (sameEntry && typedSince) {
       if (current === opened) {
         // 草稿就是剛存的那一份再往下改：照剛存的版本核下一次；版本不知道就記一定對不上的那個。
-        if (current.isNew) {
-          // 新材料存好了：代號定了（之後存的網址照它），代號格關掉；標題照「我的材料」。不重畫，剛打的字留著。
-          byId("material-id").value = document.id; byId("material-id").disabled = true;
-          byId("editor-title").textContent = `我的材料：${document.label}`;
-        }
+        if (current.isNew) savedNewEntry(document);
         current.entry = document; current.isNew = false;
         current.version = savedVersion ?? (listed ? listing.materials.find((item) => item.entry.id === target)?.version : null) ?? UNKNOWN_VERSION;
         say(`已儲存「${document.label}」；儲存途中改的還沒存，要留就再按一次儲存。`, "ok");
@@ -600,7 +618,12 @@ async function save() {
       // 清單沒讀到：等回覆時從清單重開的是存檔前的舊內容，換成確定寫進去的這一份（Astra 補審 #1197-1：修前留著舊名字、
       // 再按儲存把舊名字寫回去）；一路沒換過的編輯器本來就是這一份，只換版本。下一次存照剛存的版本核對。
       else if (current !== opened) openEntry({entry: document, builtin: false, version: savedVersion ?? UNKNOWN_VERSION}, false, false);
-      else if (current && !current.isNew) current.version = savedVersion ?? UNKNOWN_VERSION;
+      // 一路沒換過的新材料也要切成「改這一筆」（#1197-c：修前只有存檔途中又打字那一支會切，這一支 isNew 留著，
+      // 下一次照送「只准新增」被擋 409）。
+      else if (current) {
+        if (current.isNew) { savedNewEntry(document); current.entry = document; current.isNew = false; }
+        current.version = savedVersion ?? UNKNOWN_VERSION;
+      }
       say(`已儲存「${document.label}」${location}`, "ok");
       byId("editor-message").scrollIntoView({block: "nearest"});
     } else {
@@ -612,7 +635,22 @@ async function save() {
   }
 }
 
-byId("copy-to-designer").addEventListener("click", () => location.assign(designerUrl(current.entry.id, true)));
+// 「複製去改」帶畫面上正在改、還沒存的這一份去設計器（#1253-a：修前只帶代號，設計器重讀檔裡那一份，剛改的全不見）：
+// 先收表單（有一格填不對就講出來、不離開），放進這個分頁的暫存（設計器那邊用同一個鍵 DESIGNER_COPY_KEY 拿一次就清掉）。
+// 內建唯讀，畫面上那一份就是打開時那一份。
+const DESIGNER_COPY_KEY = "aosr-designer-copy";
+function copyToDesigner() {
+  let entry = current.entry;
+  if (!current.builtin) {
+    try { entry = {...collect(), id: current.entry.id}; } catch (error) { say(`沒有複製：${error.message}`, "notice"); return; }
+  }
+  try { sessionStorage.setItem(DESIGNER_COPY_KEY, JSON.stringify(entry)); } catch {
+    say("沒有複製：瀏覽器不讓這一頁暫存正在改的內容；先按儲存再複製。", "notice");
+    return;
+  }
+  location.assign(designerUrl(current.entry.id, true));
+}
+byId("copy-to-designer").addEventListener("click", copyToDesigner);
 byId("new-construction").addEventListener("click", () => location.assign("/materials/designer"));
 byId("new-optimizable").addEventListener("click", () => { openEntry({entry: newEntry("optimizable"), builtin: false}, true); say("新材料，還沒存。", ""); });
 byId("new-fixed").addEventListener("click", () => { openEntry({entry: newEntry("fixed"), builtin: false}, true); say("新材料，還沒存。", ""); });
@@ -633,4 +671,14 @@ window.addEventListener("resize", resizeEditorPlot);
 initCatalog();
 if (location.hash === "#param") selectCatalog("optimizable");
 void loadElements();
-loadListing().catch((error) => { byId("list-state").textContent = `讀不到材料庫：${error.message}`; byId("list-state").className = "notice"; });
+// 從設計器回來（返回連結帶 ?show=代號，#1257-f）：那一筆所在的分頁照開、收著它的那一組打開，跟表單編輯器存好後一樣
+// （revealSavedEntry）；網址上的代號用完就拿掉，重新整理不會再跳一次。
+function revealReturned() {
+  const id = new URLSearchParams(location.search).get("show");
+  if (id === null) return;
+  history.replaceState(null, "", location.pathname + location.hash);
+  const row = listing.materials.find((item) => item.entry.id === id);
+  if (row) revealSavedEntry(row.entry);
+}
+loadListing().then((listed) => { if (listed) revealReturned(); })
+  .catch((error) => { byId("list-state").textContent = `讀不到材料庫：${error.message}`; byId("list-state").className = "notice"; });
