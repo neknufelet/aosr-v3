@@ -426,24 +426,25 @@ def _flush_cover(corners: FloatArray, owners: IntArray, samples: FloatArray, are
     會重複算，最多算到整格。"""
     partners = _flush_partners(faces.corners, faces.shell_triangles, tol_m)
     by_plane: dict[int, set[int]] = {}
-    for index, found in enumerate(partners):
-        by_plane.setdefault(int(faces.plane_of[index]), set()).update(found)
+    for index, linked in enumerate(partners):
+        by_plane.setdefault(int(faces.plane_of[index]), set()).update(linked)
     covered = np.zeros(len(corners), dtype=np.float64)
     under = np.zeros(samples.shape[:2], dtype=np.bool_)
     low, high = corners.min(axis=1), corners.max(axis=1)
     for i in range(len(corners)):
-        found = np.array(sorted(by_plane.get(int(faces.plane_of[owners[i]]), ())), dtype=np.int64)
-        if not len(found):
+        candidates = np.array(sorted(by_plane.get(int(faces.plane_of[owners[i]]), ())), dtype=np.int64)
+        if not len(candidates):
             continue
-        other = faces.corners[found]
-        found = found[((other.min(axis=1) <= high[i] + tol_m) & (other.max(axis=1) >= low[i] - tol_m)).all(axis=1)]
+        other = faces.corners[candidates]
+        candidates = candidates[((other.min(axis=1) <= high[i] + tol_m)
+                                 & (other.max(axis=1) >= low[i] - tol_m)).all(axis=1)]
         normal = _patch_normals(corners[i:i + 1])[0]
         u = np.cross(normal, np.eye(3)[int(np.argmin(np.abs(normal)))])
         u /= np.linalg.norm(u)
         basis = np.stack((u, np.cross(normal, u)), axis=1)
         patch = _counter_clockwise((corners[i] - corners[i, 0]) @ basis)
         points = (samples[i] - corners[i, 0]) @ basis
-        for k in found:
+        for k in candidates:
             cover = _counter_clockwise((faces.corners[k] - corners[i, 0]) @ basis)
             covered[i] += _polygon_area(_clipped(cover, patch))
             edges = np.roll(cover, -1, axis=0) - cover
@@ -456,7 +457,7 @@ def _flush_cover(corners: FloatArray, owners: IntArray, samples: FloatArray, are
 def _visible_areas(areas: FloatArray, sees: BoolArray, covered: FloatArray, under: BoolArray) -> FloatArray:
     """每一格看得到的面積。沒被貼面蓋住的格照舊用取樣點看得到的比例（逐位不變）；被蓋住的格先精確扣掉蓋住的那一塊，
     剩下的再乘上「沒被蓋住的取樣點裡看得到的比例」（隔牆另一側、封死的角落那類不是貼面造成的看不到）。"""
-    visible = areas * sees.mean(axis=1)
+    visible = np.asarray(areas * sees.mean(axis=1), dtype=np.float64)
     flush = np.flatnonzero(covered > 0.0)
     open_samples = (~under[flush]).sum(axis=1)
     seeing = (sees[flush] & ~under[flush]).sum(axis=1)

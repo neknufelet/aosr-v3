@@ -183,7 +183,7 @@ def _ray_tip_hull() -> tuple[LayerTriangle, ...]:
     assert (hull.equations[:, 3] < 0).all()
     triangles = []
     for simplex in hull.simplices:
-        a, b, c = (tuple(float(x) for x in tips[i]) for i in simplex)
+        a, b, c = ((float(tips[i, 0]), float(tips[i, 1]), float(tips[i, 2])) for i in simplex)
         normal = np.cross(np.subtract(b, a), np.subtract(c, a))
         if float(normal @ np.add(np.add(a, b), c)) > 0:
             b, c = c, b
