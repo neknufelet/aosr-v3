@@ -581,6 +581,15 @@ function savedNewEntry(document) {
   byId("copy-to-designer").hidden = !(document.kind === "fixed" && document.material.kind === "assembly");
 }
 
+// 清單上的那一筆是不是剛送出的那一份（g2 A11）：送出的每一格都要跟清單那一筆一樣；清單多出來的格子（伺服器補的預設）不算。
+function sentMatches(sent, listed) {
+  if (Array.isArray(sent)) return Array.isArray(listed) && listed.length === sent.length && sent.every((item, i) => sentMatches(item, listed[i]));
+  if (sent && typeof sent === "object") {
+    return Boolean(listed) && typeof listed === "object" && Object.entries(sent).every(([key, value]) => sentMatches(value, listed[key] ?? null));
+  }
+  return sent === listed;
+}
+
 async function save() {
   if (saving) return;
   let document;
@@ -632,7 +641,10 @@ async function save() {
         // 草稿就是剛存的那一份再往下改：照剛存的版本核下一次；版本不知道就記一定對不上的那個。
         if (current.isNew) savedNewEntry(document);
         current.entry = document; current.isNew = false; current.revision = pressed;
-        current.version = savedVersion ?? (listed ? listing.materials.find((item) => item.entry.id === target)?.version : null) ?? UNKNOWN_VERSION;
+        // 回覆沒帶版本時才看清單；清單那一筆要正是剛送出的那一份才認它的版本（g2 A11：修前照撿，撿到的可能是別的分頁
+        // 接著存的新版本，下一次存就合法蓋掉它）。
+        const listedRow = listed ? listing.materials.find((item) => item.entry.id === target) : null;
+        current.version = savedVersion ?? (listedRow && sentMatches(document, listedRow.entry) ? listedRow.version : null) ?? UNKNOWN_VERSION;
         say(`已儲存「${document.label}」；儲存途中改的還沒存，要留就再按一次儲存。`, "ok");
       } else {
         // 重開的是存檔前的舊內容再改：版本留舊的，下一次存會被擋，不拿舊內容蓋掉剛存的。
