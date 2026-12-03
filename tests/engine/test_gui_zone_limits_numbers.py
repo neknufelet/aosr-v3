@@ -84,3 +84,19 @@ def test_too_deep_sentence_never_shows_the_depth_and_the_cap_as_the_same_number(
         red = [line for line in _lines(page, "x0", "z1") if line["level"] == "red"]
         assert [line["code"] for line in red] == ["depth_over"], page
         assert "總深 1.000002 公尺" in red[0]["text"] and "上限 1 公尺" in red[0]["text"], red[0]["text"]
+
+
+def test_fixed_impedance_refusal_names_the_unreadable_original_first(tmp_path: Path) -> None:
+    """抓第一步做不到（補審 #1285 第 6 條）：固定阻抗區有舊選料紀錄、指的原方案 ``before`` 已經不在，拒收句只叫人「重選一筆材料」；
+    照做時換材料那一支先讀原方案、回 404，才說要先處理原方案。拒收句要帶原方案讀不進來的原因，並先叫人處理「原方案」。"""
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
+
+    document = _with_z1({"kind": "constant_impedance", "impedance_pa_s_m": 2451.0})
+    design = {"scheme_id": "room109", "original_scheme_id": "before",
+              "zones": {"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.05, "picked_entry": "old_panel"}}}}
+    page = _limits(tmp_path, document, design)
+    reason = _jobs(tmp_path, FakeLauncher())._read_original("before").reason
+    red = [line for line in _lines(page, "x0", "z1") if line["level"] == "red"]
+    assert [line["code"] for line in red] == ["depth_unknown"], page
+    assert reason in red[0]["text"] and "「原方案」" in red[0]["text"], red[0]["text"]
+    assert red[0]["text"].index("「原方案」") < red[0]["text"].index("重選一筆材料")

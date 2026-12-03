@@ -407,13 +407,16 @@ def _picked_problems(identifier: str, cap: DepthCap, targets: DepthTargets) -> l
     return [Problem(code="depth_over", level="red", text=text)]
 
 
-def _saved_depth_problems(material: ComparisonMaterial, cap: DepthCap) -> list[Problem]:
+def _saved_depth_problems(material: ComparisonMaterial, cap: DepthCap, blocked: str = "") -> list[Problem]:
+    """``blocked`` 是指了原方案、卻比不出原牆的原因（:meth:`_ZoneCatalog.blocked_original`）：這時換材料那一支也會先卡在
+    原方案，拒收句先講原因、叫人先處理「原方案」，再重選材料（Astra 補審 #1285 第 6 條）。"""
     fit = fixed_fit(SCHEME_MATERIAL, material, cap.value_m)
     if fit.material_m is None:
         reason = ("這一區存的是固定阻抗，從阻抗值看不出加貼厚度" if isinstance(material, (ConstantImpedance, float))
                   else "看不出這一區現在的材料有多深")
+        first = f"原方案比不了（{blocked}），先把上面「原方案」清掉或重選，再" if blocked else "請"
         return [Problem(code="depth_unknown", level="red",
-                        text=f"{reason}，無法確認是否符合上限 {cap.words()}。請回「這間房貼什麼」重選一筆材料")]
+                        text=f"{reason}，無法確認是否符合上限 {cap.words()}。{first}回「這間房貼什麼」重選一筆材料")]
     depth = f"這一區現在的構造總深 {metres_words(fit.material_m, cap.value_m)}"
     if fit.usable:
         return [Problem(code="depth_fits", level="note", text=f"{depth}，放得進深度上限 {cap.words()}")]
@@ -421,7 +424,8 @@ def _saved_depth_problems(material: ComparisonMaterial, cap: DepthCap) -> list[P
 
 
 def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap | None,
-                    targets: Callable[[], DepthTargets | None] = lambda: None, *, construction: ConstructionPick | None = None) -> list[Problem]:
+                    targets: Callable[[], DepthTargets | None] = lambda: None, *, construction: ConstructionPick | None = None,
+                    blocked: str = "") -> list[Problem]:
     """固定區照已判的裸構造身分給深度與原因；其他直接取代牆面的材料有上限時才查。"""
     if mode != "fixed":
         return []
@@ -458,7 +462,7 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
     if depth is None:
         if construction is not None:
             # 有選料紀錄或已比出跟原牆不同，直接量方案裡保存的實物。
-            return _saved_depth_problems(material, cap)
+            return _saved_depth_problems(material, cap, blocked)
         if isinstance(material, float):
             return [Problem(code="depth_not_comparable", level="note", text=f"這面牆只記了固定阻抗值，沒有加貼厚度可與上限 {cap.words()} 比對")]
         return [Problem(code="depth_not_comparable", level="note",
@@ -667,7 +671,8 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
             current = folded if folded is not None else material
             lines = found.setdefault(key, [])
             construction = catalog.construction(room, wall, key, entry, current, setting, lines)
-            lines.extend(_depth_problems(current, mode, cap, catalog.required, construction=construction))
+            lines.extend(_depth_problems(current, mode, cap, catalog.required, construction=construction,
+                                         blocked=catalog.blocked_original(construction)))
             if mode == "search":
                 catalog.record_candidates(wall, key, setting, cap, include_candidate_rows)
                 problems, lines_by_group = _search_problems(setting, cap, catalog.required)
@@ -730,6 +735,10 @@ class _ZoneCatalog:
         selection = CandidateSelection(allowed=setting.allowed, ranges=setting.ranges, cap=cap.value_m if cap else None)
         families = {family.id for family in targets.settings.family}
         return [code for code in effective_candidates(selection, targets).allowed if code != "none" and code not in families]
+
+    def blocked_original(self, pick: ConstructionPick | None) -> str:
+        """指了原方案、卻比不出這一區的原牆（讀不進來、房間尺寸不同……）時的原因；沒指原方案或比得出回空字串。"""
+        return pick.comparison.reason if self.original_id and pick is not None and pick.comparison.state == "unknown" else ""
 
     def label(self, identifier: str) -> str:
         """材料庫那一筆的名字；材料庫讀不進來就寫代號。"""
