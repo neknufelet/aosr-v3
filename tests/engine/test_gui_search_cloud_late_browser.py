@@ -1,0 +1,87 @@
+"""02 右欄（天雲、喇叭類型）的存檔排隊與換方案（主線審查第一步第 24、25、27、43、48 條，#1468）：
+
+- 第 43 條：方案沒設喇叭類型、前面有書桌，按「桌面」——要先補一組代表箱體再換成放桌面、存回方案，不准按了沒反應。
+- 第 48 條：方案沒設喇叭類型，進階填了喇叭高 1.3、箱寬 0.6——右欄摘要與箱體圖照填的畫，不照方案原高與代表箱體。
+- 第 25 條：甲加天雲、存檔還在路上就換到有天雲、角度固定的乙——甲存好之後不准把乙改成程式搜角度。
+- 第 27 條：連改兩項，第一筆存不進去、第二筆存好——開跑要擋下，不准只看最後一筆就放行。
+- 第 24 條：換到乙、右欄讀乙失敗——留在畫面上的甲的按鈕不准改到乙；同一份兩次讀取倒序回來，不准把舊的畫回去。
+
+方案是考卷自編的書架腳架房間（``flow_project``），不是哪一間真的房間；開服務那一層換成假的，搜尋命令列不真跑。"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import cast
+
+from playwright.sync_api import APIResponse, Browser, Page, Route, expect
+
+from aosr.gui.input_setup import default_furniture
+from tests.engine.test_gui_browser import _open, browser as browser
+from tests.engine.test_gui_gradient_browser import _clean, _serve
+from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine.test_gui_search_jobs import NAME, Record
+from tests.engine.test_gui_search_start_ia02_browser import _data
+from tests.engine.test_gui_search_start_now_saves_browser import _hold_puts
+
+OTHER = f"{NAME}-b"
+
+
+def _path(data_dir: Path, name: str = NAME) -> Path:
+    return data_dir / "schemes" / f"{name}.json"
+
+
+def _read(data_dir: Path, name: str = NAME) -> Record:
+    return cast(Record, json.loads(_path(data_dir, name).read_text(encoding="utf-8")))
+
+
+def _write(data_dir: Path, document: Record, name: str = NAME) -> None:
+    _path(data_dir, name).write_text(json.dumps(document | {"scheme_id": name}, ensure_ascii=False), encoding="utf-8")
+
+
+def _no_setup(data_dir: Path) -> Path:
+    """拿掉喇叭類型（書桌留著）：02 照書架、腳架的代表箱體顯示，進階那幾格可以手填。"""
+    document = _read(data_dir)
+    document.pop("speaker_setup")
+    _write(data_dir, document)
+    return data_dir
+
+
+def _with_cloud(data_dir: Path, name: str = NAME) -> None:
+    """這一份方案（沒有就照甲抄一份）加一片代表天雲。"""
+    document = _read(data_dir, name) if _path(data_dir, name).is_file() else _read(data_dir)
+    document["furniture"] = [*cast(list[Record], document.get("furniture") or []), default_furniture("ceiling_cloud", document)]
+    _write(data_dir, document, name)
+
+
+def _switch(page: Page, name: str) -> None:
+    """頂列換讀別份方案（下拉換成那一份、按「讀這份方案」），等方案資訊回來。"""
+    page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", name)
+    page.wait_for_function("name => window.searchSchemeName() === name", arg=name)
+
+
+def _until(page: Page, found: list[Route]) -> Route:
+    for _ in range(400):
+        if found:
+            return found[-1]
+        page.wait_for_timeout(25)
+    raise AssertionError("等不到那一個請求")
+
+
+def _settled(page: Page) -> None:
+    page.wait_for_function("window.pendingSaves() === null")
+
+
+def test_desk_without_a_speaker_setup_sets_one_up_and_saves(browser: Browser, tmp_path: Path) -> None:
+    """第 43 條：沒設喇叭類型、前面有書桌，按「桌面」——方案存成書架放桌面，按鈕亮在桌面。"""
+    data_dir = _no_setup(_data(tmp_path))
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        mount = page.locator("#speaker-mount")
+        expect(mount.get_by_role("button", name="腳架")).to_have_attribute("aria-pressed", "true")
+        mount.get_by_role("button", name="桌面").click()
+        expect(mount.get_by_role("button", name="桌面")).to_have_attribute("aria-pressed", "true")
+        _settled(page)
+        setup = cast(Record, _read(data_dir)["speaker_setup"])
+        assert (setup["kind"], setup["mount"]) == ("bookshelf", "desk")
+        expect(page.locator("#speaker-kind-message")).to_have_text("")
+        _clean(page, watched.page_errors + watched.console_errors)

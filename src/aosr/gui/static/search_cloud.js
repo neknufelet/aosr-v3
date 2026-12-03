@@ -253,9 +253,12 @@ function pickKind(kind) {
 function pickMount(mount) {
   later(async () => {
     if (!documentNow) return;
-    const base = await current();
-    if (!base.speaker_setup || base.speaker_setup.mount === mount) return;
-    await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "mount", value: mount})).scheme));
+    let next = await current();
+    if (next.speaker_setup?.mount === mount) return;
+    // 沒設過喇叭：跟換類型同一條，先設一組代表箱體（書架、腳架）再換擺法，不准按了沒反應（主線審查第一步第 43 條）。
+    if (!next.speaker_setup) next = (await call("/api/input-edit", "POST", {scheme: next, action: "setup", value: true})).scheme;
+    if (next.speaker_setup.mount !== mount) next = (await call("/api/input-edit", "POST", {scheme: next, action: "mount", value: mount})).scheme;
+    await save(await followHeight(next));
   }, "speaker-kind-message");
 }
 
