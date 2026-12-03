@@ -423,6 +423,9 @@ def test_dirty_navigation_can_be_cancelled(tmp_path: Path, browser: Browser) -> 
         expect(name).to_have_value("暫時改名")
         with page.expect_event("dialog"):
             page.evaluate("history.back()")
+        # 跟上一步一樣，先等頁面回到使用者手上（上一個確認框真的收掉）再按關頁：expect_event 一收到框就放行，
+        # 不等上面 cancel 裡的 dismiss 做完。雲端慢時框還沒收掉就送關頁，觀察到不再跳框，這裡就等到逾時。
+        expect(name).to_have_value("暫時改名")
         # 直接按 Chromium 關頁，讓使用者能取消；Playwright 的 page.close 會連獨立的 context 一起銷毀。
         with page.expect_event("dialog"):
             page.context.new_cdp_session(page).send("Page.close")
