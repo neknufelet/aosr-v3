@@ -100,10 +100,47 @@ def test_save_as_does_not_overwrite_file_written_meanwhile(tmp_path: Path,
             path.write_text(racer)
             return real_mkstemp(dir=dir, prefix=prefix, suffix=suffix)
 
-        monkeypatch.setattr("aosr.gui.app.tempfile.mkstemp", mkstemp_after_racer)
+        monkeypatch.setattr("aosr.gui.scheme_store.tempfile.mkstemp", mkstemp_after_racer)
         response = client.put("/api/schemes/demo", json=document, headers={"If-None-Match": "*"})
         assert response.status_code == HTTPStatus.CONFLICT
         assert path.read_text() == racer
+
+
+def test_save_as_racing_the_same_content_is_still_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Astra 補審 #1443 第 4 條：查的時候還沒有、建的那一瞬間別人先存了同名而且內容一樣，以前回 200「沒有變動」，
+    # 兩個寫入的人就認領同一個名字、各自接著寫自己的做法。只准新建就是只准新建，一律 409。
+    with _client(tmp_path) as client:
+        document = client.get("/api/example").json()["scheme"]
+        document["scheme_id"] = "demo"
+        path = tmp_path / "schemes" / "demo.json"
+        real_mkstemp = tempfile.mkstemp
+
+        def mkstemp_after_same(dir: Path, prefix: str, suffix: str) -> tuple[int, str]:
+            path.write_text(json.dumps(document))
+            return real_mkstemp(dir=dir, prefix=prefix, suffix=suffix)
+
+        monkeypatch.setattr("aosr.gui.scheme_store.tempfile.mkstemp", mkstemp_after_same)
+        response = client.put("/api/schemes/demo", json=document, headers={"If-None-Match": "*"})
+        assert response.status_code == HTTPStatus.CONFLICT, response.json()
+        assert "已經有叫" in response.json()["error"]
+
+
+def test_design_of_a_scheme_with_results_is_frozen_too(tmp_path: Path, result: SchemeResult) -> None:
+    # Astra 補審 #1443 第 2 條：方案沒變、只改做法（關掉左右對稱）時，方案那一支回「沒有變動」，做法那一支以前照寫，
+    # 改掉了已經算好、要留著比較的那一份。做法改了一樣 409；同一份做法再送一次照收。
+    with _client(tmp_path) as client:
+        _files(tmp_path, result)
+        assert client.put("/api/schemes/wall-1", json=result.scheme.model_dump(mode="json")).status_code == HTTPStatus.OK
+        refused = client.put("/api/designs/wall-1", json={"scheme_id": "wall-1", "left_right_symmetry": "off"})
+        assert refused.status_code == HTTPStatus.CONFLICT, refused.json()
+        assert "已經有算好的結果" in refused.json()["error"]
+        assert not (tmp_path / "designs" / "wall-1.json").exists()
+        assert client.put("/api/designs/wall-1", json={"scheme_id": "wall-1"}).status_code == HTTPStatus.OK
+        # 「原本的房間」只是 04 拿來比較的那一份：算過之後照樣准換（搜尋頁那一格本來就直接寫檔）。
+        before = result.scheme.model_copy(update={"scheme_id": "before"})
+        (tmp_path / "schemes" / "before.json").write_text(before.model_dump_json(), encoding="utf-8")
+        pointed = client.put("/api/designs/wall-1", json={"scheme_id": "wall-1", "original_scheme_id": "before"})
+        assert pointed.status_code == HTTPStatus.OK, pointed.json()
 
 
 def test_summary_names_same_or_different_calculation_and_registry(tmp_path: Path) -> None:
