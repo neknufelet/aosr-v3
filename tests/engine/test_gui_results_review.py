@@ -111,10 +111,21 @@ _UNREGISTERED_PURPOSE = ("前牆有 VPR（鋼板共振吸音）這類「鋼板�
                          "登記過的用途只有：「dedicated_two_channel_listening_room」。")
 
 
+def _unregistered(*paths: Path) -> None:
+    """把這幾份方案檔（方案本身、或某一跑的方案快照）的方案用途換成登記簿沒有的那一個。"""
+    import json
+
+    for path in paths:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["purpose"] = "unregistered_room_kind"
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+
 def test_an_unregistered_purpose_gets_a_plain_refusal_in_the_preview_and_a_note_in_the_run(tmp_path: Path) -> None:
     """#1223-a：方案有「鋼板直接貼在棉上」的構造、用途卻不在品質登記簿（方案模型只要求非空）。修前預覽與每一跑的明細
     查登記簿第一階段那一段拋 KeyError（查無鍵），兩條路由都回 500。預覽要回看得懂的 400；明細照回進度與紀錄，
-    「注意」那一格改講判斷不了，不默默拿掉。"""
+    「注意」那一格改講判斷不了，不默默拿掉。開跑現在也拒收（#1468 結果頁線審查第 2 條），所以明細那一半照「開跑之後
+    用途才對不上」的跑：用登記過的用途開跑，再把方案與這一跑的方案快照換成沒登記的用途。"""
     import json
 
     from aosr.gui.gradient_follow import _answer as follow_answer
@@ -127,17 +138,14 @@ def test_an_unregistered_purpose_gets_a_plain_refusal_in_the_preview_and_a_note_
 
     data_dir = _data(tmp_path)
     _put(data_dir, "x0", "r0_c1", BONDED_VPR)
-    path = data_dir / "schemes" / f"{NAME}.json"
-    document = json.loads(path.read_text(encoding="utf-8"))
-    document["purpose"] = "unregistered_room_kind"
-    path.write_text(json.dumps(document), encoding="utf-8")
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
+    job_id = str(jobs.start(NAME, GradientRequest())["job_id"])
+    _unregistered(data_dir / "schemes" / f"{NAME}.json", data_dir / gradient_jobs.JOBS_DIR / job_id / "scheme.json")
     refused = gradient_jobs._answer(lambda: jobs.preview(NAME, GradientRequest()))
     assert isinstance(refused, JSONResponse) and refused.status_code == 400
     message = json.loads(bytes(refused.body))["error"]
     assert message == _UNREGISTERED_PURPOSE, message
-    job_id = str(jobs.start(NAME, GradientRequest())["job_id"])
     detail = follow_answer(lambda: _follow(data_dir, launcher).detail(job_id))
     assert isinstance(detail, dict) and detail["job_id"] == job_id
     note = detail["reference_only"]
@@ -145,6 +153,31 @@ def test_an_unregistered_purpose_gets_a_plain_refusal_in_the_preview_and_a_note_
     assert str(note["sentence"]).startswith("前牆有 VPR") and "判斷不了" in str(note["sentence"])
     assert "方案用途" in str(note["why"]) and "unregistered_room_kind" not in str(note["why"])
     assert note["why"] == _UNREGISTERED_PURPOSE
+
+
+def test_start_refuses_an_unregistered_purpose_like_the_preview_and_launches_nothing(tmp_path: Path) -> None:
+    """#1468 結果頁線審查第 2 條：用途沒登記的 VPR 方案，預覽回 400，開跑卻照收、開了一跑。開跑要套同一個檢查
+    （``reference_only.scheme_stage_three_block``）：同樣的狀態碼與同一句，不開跑、不留下這一跑的資料夾。"""
+    import json
+
+    from aosr.gui.gradient_plan import GradientRequest
+    from starlette.responses import JSONResponse
+    from tests.engine._bonded_backing_cases import BONDED_VPR
+    from tests.engine.test_gui_gradient_jobs import NAME, _data, _jobs
+    from tests.engine.test_gui_vpr_stage3 import _put
+
+    data_dir = _data(tmp_path)
+    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
+    _unregistered(data_dir / "schemes" / f"{NAME}.json")
+    launcher = FakeLauncher()
+    jobs = _jobs(data_dir, launcher)
+    preview = gradient_jobs._answer(lambda: jobs.preview(NAME, GradientRequest()))
+    started = gradient_jobs._answer(lambda: jobs.start(NAME, GradientRequest()))
+    assert isinstance(preview, JSONResponse) and isinstance(started, JSONResponse), started
+    assert (preview.status_code, started.status_code) == (400, 400)
+    assert json.loads(bytes(started.body)) == json.loads(bytes(preview.body)) == {"error": _UNREGISTERED_PURPOSE}
+    assert launcher.launched == []
+    assert list((data_dir / gradient_jobs.JOBS_DIR).iterdir()) == []
 
 
 # 改善表預期被標的五類（同 test_gui_vpr_stage3.MARKED_ROWS，類別代號 → 列上印的名字）。

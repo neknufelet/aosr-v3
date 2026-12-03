@@ -729,6 +729,9 @@ class GradientJobs:
         stale(self._materials()[1])
         plan, materials, entries = self.plan(scheme, design, request)
         stale(entries)
+        # 用途沒登記的 VPR 方案：跟預覽同一支、同一句拒收（#1468 結果頁線審查第 2 條），排在要不要先建替身之前，
+        # 不讓人建完替身才知道開不了；什麼都還沒寫。
+        reference_only.scheme_stage_three_block(scheme)
         surrogate = self._surrogate(scheme)
         fixed = plan_fixed(plan, materials, entries)
         refused = (_not_trained(surrogate, materials, fixed, plan_reachable(plan, materials.settings),
