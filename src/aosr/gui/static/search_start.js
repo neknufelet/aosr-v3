@@ -747,9 +747,12 @@ function checkRanges() {
     };
     // 「現在」那幾格是取到公分顯示的：比的時候讓半公分（複審新中 5：真的間距沒出界，顯示的 3.80 比 3.796 大就擋）。
     // 只放過沒動過的那一格（照方案填的）；人手打的照實比（三審：手填 3.80 越過 3.796 不准放行）。
+    // 搜尋前牆不是喇叭現在靠的那一面：「現在」那幾格是投影到這面牆量的，出界照樣紅框（改了不准存），但不算進開跑的判準——
+    // 開跑看候選範圍，伺服器也只核範圍（主線審查第一步第 33 條：選垂直的那面牆，現況量出間距 0，合法的範圍被擋）。
+    const nowWall = frontWall() === facts.front_wall_guess;
     const one = (id, top, word) => {
       const v = value(id), slack = v === nowShown[id] ? 0.005 : 1e-9;
-      if (v !== null && (v <= 0 || v > top + slack)) flag([id], word);
+      if (v !== null && (v <= 0 || v > top + slack)) { if (nowWall) flag([id], word); else bad.add(id); }
     };
     one("now-front", deep, "喇叭超出房間");
     one("now-spacing", wide - cabinet, "兩支喇叭超出側牆");
