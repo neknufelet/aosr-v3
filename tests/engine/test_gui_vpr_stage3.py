@@ -344,7 +344,8 @@ def _without(result: SchemeResult, category: str) -> SchemeResult:
 
 
 def test_a_row_with_a_number_on_one_side_is_marked_and_one_with_none_is_not(plain: SchemeResult, baseline: SchemeResult) -> None:
-    """殘響只剩一邊有數字：那一列照標（那個數字就是受影響的數字）。兩邊都沒有：那一列不標，其餘照標。
+    """殘響只剩一邊有數字：同一邊既有這類構造又有數字才標（#1223-b）——只剩設計那一邊（有這類構造）有數字，那一列照標；
+    只剩原牆基準那一邊（沒有這類構造）有數字，那個數字不受影響，那一列不標。兩邊都沒有：那一列不標，其餘照標。
     少一類就不可排名、沒有總分列，所以總分也不標。"""
     hit = _saved(plain, {"xL": _zone(BONDED_VPR)})
     one_side = _improvement(hit, _without(baseline, "reverberation"))

@@ -35,6 +35,7 @@ from aosr.gui.room_words import FOUR_WALLS
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.materials.construction_models import Assembly, Layer, MeasuredImpedance, MountedOnWall, PorousLayer
 from aosr.materials.library import ConstructionEntry, LibraryEntry, MeasuredTable, fixed_surface
+from aosr.reporting.display import LABELS
 from aosr.reporting.scheme import Scheme
 
 SCORED_RANGE_KEY: Final = "stage_one_low_frequency.scored_range_hz"
@@ -297,10 +298,12 @@ class PurposeNotRegistered(ValueError):
     """方案用途不在品質登記簿第一階段那幾段裡（方案模型只要求非空，#1223-a）：查不到低頻頻響那一類算到哪裡，第三階段
     那一句判斷不了。訊息是預覽拒收那一句；``block`` 是每一跑「注意」改講的那一格（鍵同 :func:`stage_three_block`）。"""
 
-    def __init__(self, walls: Sequence[str]) -> None:
-        reason = (f"{'、'.join(walls)}有 VPR（鋼板共振吸音）{_KIND}，但這份方案的「方案用途」不在品質登記簿裡，"
-                  "查不到「低頻頻響」那一類算到哪裡，判斷不了這一跑的分數能不能信；網頁上沒有改用途的那一格，"
-                  "要直接改這一份方案檔，把方案用途改成品質登記簿登記過的用途。")
+    def __init__(self, walls: Sequence[str], registered: Sequence[str]) -> None:
+        # 畫面上的字不講內部用語、不叫人手改檔（#1468 結果頁線審查第 1 條）：只白話列出登記過的用途。用途的名字照比較頁
+        # 那樣印（src/aosr/gui/compare_view.py 的 ``LABELS.get(purpose, purpose)``：有給人看的名字印名字，沒有印用途本身）。
+        names = "、".join(f"「{LABELS.get(name, name)}」" for name in registered)
+        reason = (f"{'、'.join(walls)}有 VPR（鋼板共振吸音）{_KIND}，但這份方案的「方案用途」沒有登記，"
+                  f"查不到「低頻頻響」那一類算到哪裡，判斷不了這一跑的分數能不能信。登記過的用途只有：{names}。")
         super().__init__(reason)
         self.block: dict[str, object] = {"sentence": f"{'、'.join(walls)}有 VPR：判斷不了這一跑的分數能不能信",
                                          "why_label": "為什麼", "why": reason}
@@ -313,15 +316,17 @@ def scheme_stage_three_block(scheme: Scheme) -> dict[str, object] | None:
     if not walls:
         return None
     registry = load_quality_targets(config_path("quality_targets.toml"))
-    if scheme.purpose not in {section.name for section in registry.stage_one_sections}:
-        raise PurposeNotRegistered(walls)
+    registered = [section.name for section in registry.stage_one_sections]
+    if scheme.purpose not in registered:
+        raise PurposeNotRegistered(walls, registered)
     return stage_three_block(walls, registry, scheme.purpose)
 
 
 def improvement_block(walls: Sequence[str], costed: Mapping[str, bool], in_total: Mapping[str, str], registry: QualityTargets,
                       purpose: str, labels: Mapping[str, str]) -> dict[str, object] | None:
     """「改善多少」表旁邊那一格：句子、「為什麼」、標籤都是結果頁那一份（:func:`result_block`），不另寫字。
-    ``costed``：類別 → 這一列有沒有算出代價（照表上的順序）；``in_total``：算進總分的類別 → 總分那一列印的名字
+    ``costed``：類別 → 這一列有沒有受影響的數字（照表上的順序；同一邊既有這類構造又有數字才算，#1223-b，由呼叫端
+    :func:`aosr.gui.zone_result.improvement` 算好）；``in_total``：算進總分的類別 → 總分那一列印的名字
     （沒有總分列就是空的）；``labels``：類別 → 那一列印的名字。``rows`` 是要標的列（列上印的名字）：被標的類別，
     其中有任何一類算進總分，總分那一列也標。一面都沒有就回 None，而且不讀界線。"""
     block = result_block(walls, {category: "costed" if has else "unavailable" for category, has in costed.items()},

@@ -104,6 +104,13 @@ def test_one_preview_reads_the_original_scheme_once_and_answers_from_that_one_co
         {key: value for key, value in steady.items() if key != "surrogate"}
 
 
+# 用途沒登記那一句（前牆命中）：預覽拒收與每一跑「注意」的「為什麼」都是這一句（#1468 結果頁線審查第 1 條）：白話列出
+# 登記過的用途（登記簿沒有給人看的名字，照比較頁那樣印用途本身），不出現「品質登記簿」這類內部用語、不叫人手改方案檔。
+_UNREGISTERED_PURPOSE = ("前牆有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造，但這份方案的「方案用途」沒有登記，"
+                         "查不到「低頻頻響」那一類算到哪裡，判斷不了這一跑的分數能不能信。"
+                         "登記過的用途只有：「dedicated_two_channel_listening_room」。")
+
+
 def test_an_unregistered_purpose_gets_a_plain_refusal_in_the_preview_and_a_note_in_the_run(tmp_path: Path) -> None:
     """#1223-a：方案有「鋼板直接貼在棉上」的構造、用途卻不在品質登記簿（方案模型只要求非空）。修前預覽與每一跑的明細
     查登記簿第一階段那一段拋 KeyError（查無鍵），兩條路由都回 500。預覽要回看得懂的 400；明細照回進度與紀錄，
@@ -129,7 +136,7 @@ def test_an_unregistered_purpose_gets_a_plain_refusal_in_the_preview_and_a_note_
     refused = gradient_jobs._answer(lambda: jobs.preview(NAME, GradientRequest()))
     assert isinstance(refused, JSONResponse) and refused.status_code == 400
     message = json.loads(bytes(refused.body))["error"]
-    assert "方案用途" in message and "品質登記簿" in message and "unregistered_room_kind" not in message
+    assert message == _UNREGISTERED_PURPOSE, message
     job_id = str(jobs.start(NAME, GradientRequest())["job_id"])
     detail = follow_answer(lambda: _follow(data_dir, launcher).detail(job_id))
     assert isinstance(detail, dict) and detail["job_id"] == job_id
@@ -137,6 +144,7 @@ def test_an_unregistered_purpose_gets_a_plain_refusal_in_the_preview_and_a_note_
     assert isinstance(note, dict) and set(note) == {"sentence", "why_label", "why"}
     assert str(note["sentence"]).startswith("前牆有 VPR") and "判斷不了" in str(note["sentence"])
     assert "方案用途" in str(note["why"]) and "unregistered_room_kind" not in str(note["why"])
+    assert note["why"] == _UNREGISTERED_PURPOSE
 
 
 # 改善表預期被標的五類（同 test_gui_vpr_stage3.MARKED_ROWS，類別代號 → 列上印的名字）。
