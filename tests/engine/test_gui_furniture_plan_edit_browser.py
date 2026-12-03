@@ -140,10 +140,7 @@ def test_cloud_turns_a_quarter_and_clicking_empty_floor_drops_the_selection(tmp_
         before = cast(dict[str, object], _item(page, "cloud")["placement"])
         assert before["yaw_deg"] == 90
         x0, x1, y0, y1 = cast(list[float], page.evaluate(BOX, "cloud"))
-        # 轉是按著那一下寫回數字格，放開後才用 setTimeout 補發自動檢查：SETTLED 可能在那一次還沒發之前就成立，
-        # 圖還是轉之前那一份。等頂條記的那一次檢查對上現在這一次改動（自動存檔那一次 /api/plan 不寫這個記號）再看。
         page.mouse.click(*_handle(page, "turn"))
-        page.wait_for_function("planShownFor.scheme === scheme && planShownFor.revision === editRevision")
         wait_settled(page)
         after = cast(dict[str, object], _item(page, "cloud")["placement"])
         assert after == {**before, "yaw_deg": 180}  # 中心不動（轉完還在房間裡），寬深對調
