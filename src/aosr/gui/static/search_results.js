@@ -15,6 +15,7 @@ let drawnFor = null;
 let timer = null;
 let followed = null;  // 頁底最後追的是哪一份方案（頁面方案名字暫時是空的時候，停止照這一份核）
 let follows = 0;      // follow() 第幾次：只收最新那一次，舊的那次晚到不准寫進排名（主線審查第一步第 21 條）
+let applying = false; // 正在把選的那一組寫回方案（等完右欄存檔之後、到進 03 為止）：右欄這段時間不收新改動（包一複查 L-b）
 const details = new Map();
 
 const fixed = (value, digits = 1) => (Number.isFinite(value) ? value.toFixed(digits) : "—");
@@ -246,6 +247,11 @@ async function use(event) {
     if (!(await saving)) { note("右欄改的沒存成，這一組沒有寫回；請再按一次"); return; }
   }
   if (window.searchSchemeName?.() !== name || job?.job_id !== picked) { note("等存檔的時候換了方案或搜尋結果，這一組沒有寫回；請再按一次"); return; }
+  // 等完到寫回之間右欄又排進一筆：它讀的是寫回前的方案，晚一步存回去就把候選座標蓋回舊的（或被寫回蓋掉、默默不見）。
+  // 這段時間右欄一律不收、講原因（search_cloud.js 的 refuse 問 searchApplying），不在寫回前再查一次排隊：查完到寫回落地之間
+  // 排進來的那一筆照樣會蓋（包一複查 L-b）。跟上面的等待迴圈同一個同步段裡立起來，中間沒有空檔。進 03 之前不放下。
+  applying = true;
+  let leaving = false;
   try {
     // 寫回前再對一次清單：別的分頁剛開了新的一場、或方案封存後建了同名的新方案，頁底這一場就不是這份方案現在的那一場
     // （整頁輪詢最慢 5 秒才看得到；逐塊審主線第一步 #8 複查）。
@@ -269,9 +275,11 @@ async function use(event) {
     }
     await getJson(`/api/schemes/${encodeURIComponent(name)}`,
       {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
+    leaving = true;
     location.href = `/?step=03&scheme=${encodeURIComponent(name)}`;
-  } catch (error) { note(`寫不回方案：${error.message}`); }
+  } catch (error) { note(`寫不回方案：${error.message}`); } finally { if (!leaving) applying = false; }
 }
+window.searchApplying = () => applying;
 
 async function stop() {
   if (!job) return;

@@ -1,7 +1,8 @@
-"""02 頁底結果區的先後順序（主線審查第一步第 10、20、21、22a 條、包一審查 M1、包一複查 N1、L-a，#1468）：
+"""02 頁底結果區的先後順序（主線審查第一步第 10、20、21、22a 條、包一審查 M1、包一複查 N1、L-a、L-b，#1468）：
 
 - 第 10 條：右欄改的（這裡是喇叭離前牆）還在存，就按「用第 1 組，下一步」——要等那一筆存好才讀方案、寫回候選，
   不准兩筆整份存檔同時在路上（晚到的那一筆會把候選座標蓋回去）。
+- 包一複查 L-b：等完右欄存檔、寫回候選那一段，右欄又改——這一下不收、講原因，不准讀舊版的那一筆存回去蓋掉候選。
 - 第 20 條：甲正在搜，頁面換讀乙、乙的搜尋清單還沒回來時按頁底「停止」——不准停到甲那一場。
 - 包一審查 M1：甲正在搜，重讀甲失敗、頁面方案名字一直是空的——按頁底「停止」要停得到甲那一場，不准永遠擋掉。
 - 包一複查 N1：甲正在搜，換讀乙、乙還在讀或讀失敗（頁面方案名字空著）——按「停止」不准退回甲、停到甲那一場。
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, Route, expect
+from playwright.sync_api import APIResponse, Browser, Page, Route, expect
 
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _serve
@@ -98,6 +99,50 @@ def test_using_a_placement_waits_for_the_right_column_edit_still_saving(browser:
         assert len(puts) == 1, f"擺法那一筆還沒存好，採用就送出了第二筆整份存檔：{puts}"
         held.pop().continue_()
         page.wait_for_url(lambda address: "step=03" in address)  # 重讀方案的 replaceState 也算導覽，要等真的進 03
+        stored = json.loads(_scheme(data_dir).read_text(encoding="utf-8"))
+        assert stored["speakers"] == placed["speakers"]
+        assert watched.page_errors == []
+
+
+def test_an_edit_made_while_the_placement_is_being_written_back_is_refused(browser: Browser, tmp_path: Path) -> None:
+    """包一複查 L-b：沒有排著的改動，按「用第 1 組，下一步」；寫回那一段讀方案（扣住、內容是伺服器那一刻的舊版）時改離前牆——
+    右欄這一下不收、講原因、格子填回；放行後只送出寫回那一筆，方案是候選座標，不被那一筆改動蓋掉、也不默默吃掉它。"""
+    data_dir = _data(tmp_path)
+    placed = _placed(data_dir, 0.1)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]}, "/api/search-jobs/j1/placements": _rows(),
+                                  "/api/search-jobs/j1/placements/0": {"curves": [], "reflections": {"error": "考卷沒給"}, "placed": placed}}
+    armed: list[str] = []
+    held: list[Route] = []
+    answers: list[APIResponse] = []
+
+    def hold_read(route: Route) -> None:
+        if route.request.method != "GET" or not armed or held:
+            route.continue_()
+            return
+        answers.append(route.fetch())  # 寫回那一段讀到的方案：伺服器那一刻的版本，晚一點才交回頁面
+        held.append(route)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, url, replies, {})
+        page.route(f"{url}/api/schemes/{NAME}", hold_read)
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        go = page.locator("#use-first")
+        expect(go).to_have_attribute("aria-disabled", "false")
+        expect(page.locator("#now-front")).to_have_value("1")
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=NAME)  # 右欄開頁那一次讀完，不讓它被扣住
+        puts: list[str] = []
+        page.on("request", lambda request: puts.append(request.url) if request.method == "PUT" else None)
+        armed.append("on")
+        go.click()
+        reading = _until(page, held)
+        page.fill("#now-front", "1.4")
+        page.locator("#now-front").press("Tab")
+        expect(page.locator("#now-message")).to_have_text("正在把選的那一組寫回方案，這一下沒收")
+        expect(page.locator("#now-front")).to_have_value("1")
+        assert page.evaluate("() => window.pendingSaves()") is None, "寫回那一段，右欄還是把改動排進去了"
+        reading.fulfill(response=answers[0])
+        page.wait_for_url(lambda address: "step=03" in address)
+        assert [put.removeprefix(url) for put in puts] == [f"/api/schemes/{NAME}"], f"寫回以外還送出了別的整份存檔：{puts}"
         stored = json.loads(_scheme(data_dir).read_text(encoding="utf-8"))
         assert stored["speakers"] == placed["speakers"]
         assert watched.page_errors == []

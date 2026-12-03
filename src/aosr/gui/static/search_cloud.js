@@ -123,9 +123,12 @@ async function save(next) {
 let waiting = 0;  // 排著還沒做完的改動件數
 // 右欄畫的還是上一份（換方案、新的那一份還沒讀到或讀不到）：這一下不收，不准拿上一份的畫面改到頁面這一份（第 24 條）；
 // 格子照頁面這一份填回，不留沒存進去的字。讀不到就講讀不到、請人再按「讀這份」，還在讀才叫人等（包一審查 L2）。
+// 頁底正在把選的那一組寫回方案（search_results.js 的 use）：這一下也不收，格子照存著的填回（包一複查 L-b）。
+const APPLYING = "正在把選的那一組寫回方案，這一下沒收";
 function refuse(where) {
-  if (!stale()) return false;
-  say(readProblem ? `方案讀不到：${readProblem}；請再按「讀這份」` : "右欄還沒換成這一份方案，等一下再改", true, where);
+  if (stale()) say(readProblem ? `方案讀不到：${readProblem}；請再按「讀這份」` : "右欄還沒換成這一份方案，等一下再改", true, where);
+  else if (window.searchApplying?.()) { say(APPLYING, true, where); render(); }
+  else return false;
   window.searchRefillNow?.();
   return true;
 }
