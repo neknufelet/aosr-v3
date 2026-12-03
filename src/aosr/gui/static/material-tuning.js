@@ -232,6 +232,16 @@ function draftDocument() {
   return entry;
 }
 
+// 使用者可最佳化材料帶著內建才有的構造預設對應（#1468 N-03：修前存得進去的舊筆，伺服器現在拒收、開跑整份擋）：存回前丟掉
+// 這兩格，存好這一筆就修好了，不用手動改檔。只咬這種筆：兩格空的（[]、null）或沒寫、別的種類原樣送，逐位元組不變；
+// 內建與成品唯讀，走不到存檔。
+function withoutPresetLinks(document) {
+  const linked = document.kind === "optimizable" && (document.preset_members?.length > 0 || document.template_preset != null);
+  if (!linked) return document;
+  const {preset_members, template_preset, ...kept} = document;
+  return kept;
+}
+
 // 前層的問題（#1564 第 4 支）：開了給程式調的層至少填一格、每格 0 < 下限 < 上限（不准到零）、初值在範圍內、規格合法。
 // 範圍角上做不做得出來（縫寬小於縫距…）由伺服器照材料庫的規則判。
 function frontProblem(entry) {

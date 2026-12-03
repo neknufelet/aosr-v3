@@ -4,7 +4,8 @@
 每次讀寫都走材料庫自己的 ``load_user_library``／``dump_user_library``：內建唯讀、代號與顯示名不准撞。
 存可最佳化材料時另核空腔下限（#1234）：要是 0 或至少這一場搜尋設定的最小空腔（``ExportSettings.cavity_floor_problem``，
 比它薄的匯出時整層拿掉）；讀檔不核，舊檔照樣打得開、在這一頁改好再存（搜尋開跑接成家族那一步也會點名擋）。
-使用者可最佳化材料不准帶內建才有的構造預設對應（#1468 N-03，:func:`preset_links_words`）：只查送進來的那一筆，讀檔不核。
+使用者可最佳化材料不准帶內建才有的構造預設對應（#1468 N-03，:func:`preset_links_words`）：只查送進來的那一筆，讀檔不核；
+檔裡修前存進去的舊筆，設計器打開直接存一次就修好（設計器存回前丟掉這兩格）。
 檔案讀不進來（壞掉、或後來新增的內建跟它撞名）時照實講原因、拒絕寫入——不當成空的，否則下一次存檔會把檔洗掉。
 寫入先寫同資料夾暫存檔再換名；檢查不過就不動原檔，一個位元組都不變。
 """
@@ -48,6 +49,7 @@ from aosr.materials.library import (
     dump_user_library,
     load_user_library,
 )
+from aosr.materials.search_library import preset_links_fix
 
 USER_LIBRARY_NAME: Final = "materials.json"
 PAGE: Final = Path(__file__).resolve().parent / "static" / "materials.html"
@@ -92,12 +94,20 @@ def user_library_path(data_dir: Path) -> Path:
     return data_dir / USER_LIBRARY_NAME
 
 
-def preset_links_words(entry: OptimizableEntry) -> str:
-    """使用者可最佳化材料帶著內建才有的構造預設對應時，存檔拒收那一句（#1468 N-03）：點名哪一筆、為什麼、怎麼改。"""
-    return (f"材料「{entry.label}」（{entry.id}）帶著內建材料才有的構造預設對應（preset_members 屬於這組的構造預設、"
-            "template_preset 換樣板構造）：使用者材料不能掛，存進去之後所有方案的第三階段搜尋都會開不了；"
-            "請把這兩格清空（構造預設清單留空、換樣板構造不填）再存，從內建材料照抄來的也要清掉；"
-            "材料頁打開舊的這一筆改了再存清不掉這兩格，請複製成新材料（複本不帶這兩格）、存好後刪掉舊的這一筆")
+def has_preset_links(entry: LibraryEntry | None) -> bool:
+    """使用者可最佳化材料帶著內建才有的構造預設對應（#1468 N-03）：構造預設清單或換樣板構造有填。"""
+    return isinstance(entry, OptimizableEntry) and (bool(entry.preset_members) or entry.template_preset is not None)
+
+
+def preset_links_words(entry: OptimizableEntry, stored: LibraryEntry | None) -> str:
+    """存檔拒收那一句（#1468 N-03）：點名哪一筆、為什麼、怎麼改，只講畫面上真的有的路、不提改檔。``stored`` 是檔裡同代號
+    那一筆：它自己也帶這兩格（修前存進去的舊筆），就教設計器打開直接存一次（設計器存回前會丟掉這兩格）；不然是新做的，
+    教從材料頁做（新做與複製都不會帶這兩格）。"""
+    head = (f"材料「{entry.label}」（{entry.id}）帶著內建材料才有的構造預設對應（preset_members 屬於這組的構造預設、"
+            "template_preset 換樣板構造），使用者材料不能掛，這次沒有存：存進去的話所有方案的第三階段搜尋都會開不了。")
+    if stored is not None and has_preset_links(stored):
+        return head + preset_links_fix(stored.label)
+    return head + "請在材料頁用「＋ 自己做一個」或「複製去改」做這一筆，做出來的不會帶這兩格"
 
 
 def _description_label(description: str) -> str:
@@ -280,13 +290,13 @@ class MaterialStore:
             raise MaterialEditError(plain_error(exc)) from exc
         if entry.id != material_id:
             raise MaterialEditError(f"網址的代號 {material_id} 跟材料內文的代號 {entry.id} 不一樣")
-        if isinstance(entry, OptimizableEntry) and (entry.preset_members or entry.template_preset is not None):
-            # 只查送進來的這一筆（#1468 N-03）：存進去之後開跑會整份材料庫拒收。擋在「原樣重存」提早回傳之前，
-            # 舊檔裡那一筆原樣送回也不回「已儲存」；檔裡其他筆照存照刪。
-            raise MaterialEditError(preset_links_words(entry))
         with self._lock:
             current = self._user_entries()
             existing = next((item for item in current if item.id == material_id), None)
+            if isinstance(entry, OptimizableEntry) and has_preset_links(entry):
+                # 只查送進來的這一筆（#1468 N-03）：存進去之後開跑會整份材料庫拒收。擋在「原樣重存」提早回傳之前，
+                # 舊檔裡那一筆原樣送回也不回「已儲存」；檔裡其他筆照存照刪。
+                raise MaterialEditError(preset_links_words(entry, existing))
             if wanted is not None and not create and (existing is None or entry_version(existing) != wanted):
                 raise MaterialEditError("這一筆在別的分頁改過或刪掉了，這一頁的草稿沒有蓋過去；重新打開這一筆再改", 409,
                                         conflict="changed")

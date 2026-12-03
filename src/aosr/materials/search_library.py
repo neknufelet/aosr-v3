@@ -51,10 +51,6 @@ SNAPSHOT_VERSION: Final = "aosr.material_gradient_materials.v1"
 # v2（#1082 段 2-3b）：快照裡另有准用清單點名的使用者固定材料；只在有那種材料時寫，沒有照舊寫 v1（逐位不變）。
 SNAPSHOT_VERSION_WITH_FIXED: Final = "aosr.material_gradient_materials.v2"
 SNAPSHOT_FILE: Final = "materials.json"
-# 材料庫裡已經有一筆掛了構造預設的使用者可最佳化材料（#1468 N-03：修前網頁存檔收下）：開跑把整份材料庫接成家族，
-# 這一筆不管方案選不選都擋；拒收句講明這件事與怎麼修。材料頁存檔現在會拒收（原樣重存也拒），所以修法是複製一份再刪舊的。
-_PRESET_LINKS_FIX: Final = ("材料庫裡有這一筆，不管這次方案有沒有選它，搜尋都開不了。請到材料頁把這一筆複製成新材料"
-                            "（複本不帶這兩格）、存好後刪掉這一筆，或直接編輯材料庫檔把這兩格清空，再開搜尋")
 
 
 class PresetMaterial(Protocol):
@@ -128,6 +124,14 @@ def _name(entry: LibraryEntry) -> str:
     return f"材料「{entry.label}」（{entry.id}）"
 
 
+def preset_links_fix(label: str) -> str:
+    """材料庫裡已經有一筆掛了構造預設的使用者可最佳化材料（#1468 N-03：修前網頁存檔收下）時，拒收句教的修法：只寫畫面上
+    真的有的路、按鈕照畫面上的字，不提改檔——設計器打開直接存一次會丟掉這兩格；或複製（複本不帶這兩格）再刪舊的。
+    開跑與材料頁存檔兩句共用。"""
+    return (f"請在材料頁打開「{label}」直接儲存一次就會修好（或在清單上按「複製去改」、在設計器按「複製一份」存成新的，"
+            "再刪掉舊的）")
+
+
 def read_user_entries(path: Path) -> tuple[LibraryEntry, ...]:
     """使用者材料庫；檔案不在是空的，讀不進來照講原因拒收（不當成空的）。"""
     try:
@@ -142,10 +146,12 @@ def _family(entry: OptimizableEntry, known_presets: frozenset[str],
                        ("template_preset（換樣板構造）", () if entry.template_preset is None else (entry.template_preset,))):
         missing = [item for item in ids if item not in known_presets]
         if missing:
-            raise MaterialsRefused(f"{_name(entry)}的 {field} 填了不存在的構造預設代號 {missing}，搜尋不開；{_PRESET_LINKS_FIX}")
+            raise MaterialsRefused(f"{_name(entry)}的 {field} 填了不存在的構造預設代號 {missing}，搜尋不開；"
+                                   f"{preset_links_fix(entry.label)}，再開搜尋")
         if ids:
+            # 材料庫整份接成家族：這一筆不管方案選不選都擋，所以句子講明這件事。
             raise MaterialsRefused(f"{_name(entry)}的 {field} 有填：使用者材料不能掛構造預設（這兩格只給內建材料對應舊家族用）；"
-                                   + _PRESET_LINKS_FIX)
+                                   f"材料庫裡有這一筆，不管這次方案有沒有選它，搜尋都開不了。{preset_links_fix(entry.label)}，再開搜尋")
     porous, cavity = entry.porous_thickness, entry.cavity
     if cavity is not None:
         floor = export.cavity_floor_problem(float(cavity.range_m[0]), adjustable=cavity.adjustable)
