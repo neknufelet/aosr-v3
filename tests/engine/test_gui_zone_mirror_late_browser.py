@@ -24,16 +24,13 @@ def test_a_verdict_that_arrives_mid_drag_still_brings_the_mirror_preview(tmp_pat
     with _room(tmp_path, browser) as page:
         _top(page)
         pixel = _ready_pixel(page, W, H)
-        held: list[Route] = []
-        checks: list[str] = []
-        page.on("request", lambda request: checks.append(request.url) if request.url.endswith("/api/zone-mirror-check") else None)
-        page.route("**/api/zone-limits", lambda route: held.append(route))
-        with page.expect_request("**/api/zone-limits"):
-            page.evaluate("void refreshZoneLimits()")
-        page.wait_for_function("!zoneLimitsFresh()")
+        held, checks = _limits_in_flight(page)
         page.mouse.move(*pixel(RIGHT_START))
         page.mouse.down()
         page.mouse.move(*pixel(RIGHT_END), steps=6)
+        # 扣住的那一次在 _limits_in_flight 裡等到真的攔下來（route 回呼要等 Playwright 下一次收訊息才跑，不靠先後）；
+        # 拖著停住時預覽框與預覽請求都還沒有。
+        expect(page.locator(".mirror-preview")).to_have_count(0)
         assert len(held) == 1 and checks == []
         page.unroute("**/api/zone-limits")
         held[0].continue_()
