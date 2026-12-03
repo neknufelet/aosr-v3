@@ -619,6 +619,8 @@ async function save() {
       return;
     }
     if (!reply.ok) {
+      // 被擋是因為別的分頁改過（g2 A23）：重讀清單，清單上「打開」拿到的才是現在的內容與版本；草稿留著。
+      if (reply.body.conflict === "changed") await loadListing();
       const why = String(reply.body.error || reply.status);
       if (current === opened) say(`沒有存：\n${why.split("；").join("\n")}`, "notice");
       else {
