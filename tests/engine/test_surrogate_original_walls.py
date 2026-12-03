@@ -2,7 +2,8 @@
 只改方案原牆（內建家族、沒有固定材料候選、物理版本相同）開跑不重驗：Astra 重現七面片、原牆 1e7 換成一片 0.1，
 完整解最大差 2.856 dB（尺 0.224 dB）。修：開跑與網頁預覽拿這一次方案的原牆，跟替身訓練說明裡「全部原牆」那一組逐片比，
 換過就照「替身沒用這些材料訓練過，要重建」拒收、點名哪幾片。沒有訓練說明、讀不懂、或沒有全部原牆那一組（不是這條路建的）
-照舊放行（舊替身不猜）。"""
+照舊放行（舊替身不猜）。
+審查補：原牆沒換、只換了固定區貼的構造（固定在方案材料的片開跑每一步都放存的那一份），跟訓練說明的「方案存檔」比，換過也要重建。"""
 from __future__ import annotations
 
 import json
@@ -10,10 +11,12 @@ from pathlib import Path
 
 import pytest
 
+from aosr.config.material_gradient import SCHEME_MATERIAL
 from aosr.gradient.surrogate_coverage import (
-    SurrogateNotTrainedOn, changed_original_walls, check_original_walls, scheme_original_walls,
+    SurrogateNotTrainedOn, changed_held_walls, changed_original_walls, check_original_walls, held_walls, original_walls_of,
+    scheme_original_walls, scheme_saved_walls,
 )
-from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
+from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.reporting.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
@@ -31,6 +34,14 @@ def _trained(tmp_path: Path, case: Scheme) -> Path:
 
 def _originals(case: Scheme) -> dict[str, SurfaceMaterial]:
     return scheme_original_walls(case, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+
+
+def _saved(case: Scheme) -> dict[str, SurfaceMaterial | MountedOnWall]:
+    return scheme_saved_walls(case, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+
+
+RIGHT = "x0@right"
+OTHER = (0.08, 0.02)  # 固定區換成同家族另一組厚度與空腔（棉厚、空腔，公尺）
 
 
 def _with_wall(case: Scheme, wall: str, impedance: float) -> Scheme:
@@ -101,6 +112,7 @@ def test_web_preview_and_start_say_rebuild_when_only_the_original_walls_changed(
     from aosr.gui.gradient_jobs import NeedsSurrogate
     from aosr.gui.gradient_plan import GradientRequest
     from tests.engine.test_gui_gradient_jobs import FakeLauncher
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
     from tests.engine.test_gui_surrogate_builds import NAME, _data, _managers
 
     base = scheme()
@@ -118,6 +130,15 @@ def test_web_preview_and_start_say_rebuild_when_only_the_original_walls_changed(
     changed = surrogate()
     assert changed["found"] is False and "原牆換過" in str(changed["message"]), changed
     with pytest.raises(NeedsSurrogate, match="原牆換過"):
+        jobs.start(NAME, GradientRequest())
+    mounted = _mounted_scheme()
+    (data_dir / "schemes" / f"{NAME}.json").write_text(mounted.model_dump_json(), encoding="utf-8")
+    assert surrogate()["found"] is True  # 右區交給搜尋（``_data`` 的設計）：存的換了不管
+    write_design(data_dir, DesignSettings(scheme_id=NAME, zones={
+        "x0": {"right": ZoneDesign(mode="fixed"), "left": ZoneDesign(mode="search")}}), mounted)
+    held = surrogate()
+    assert held["found"] is False and "固定的片存的材料換過" in str(held["message"]), held
+    with pytest.raises(NeedsSurrogate, match="固定的片存的材料換過"):
         jobs.start(NAME, GradientRequest())
 
 
@@ -140,10 +161,38 @@ def test_command_line_start_refuses_a_surrogate_trained_on_other_original_walls(
     designs = tuple(SimpleNamespace(surface_id=name) for name in _originals(base))
     model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
 
-    def check(case: Scheme) -> None:
-        cli._check_start_materials(materials, model, case, tmp_path / MODEL_FILE, {}, designs, {},  # type: ignore[arg-type]
-                                   CAPABILITIES, DIRECTIVITY)
+    def check(case: Scheme, fixed: dict[str, str] | None = None) -> None:
+        cli._check_start_materials(materials, model, case, tmp_path / MODEL_FILE, {}, designs,  # type: ignore[arg-type]
+                                   fixed or {}, CAPABILITIES, DIRECTIVITY)
 
     check(base)
     with pytest.raises(SurrogateNotTrainedOn, match="原牆換過"):
         check(_with_wall(base, "ceiling", 1.0e7))
+    check(_mounted_scheme())  # 那一片交給搜尋：存什麼不管
+    with pytest.raises(SurrogateNotTrainedOn, match="固定的片存的材料換過"):
+        check(_mounted_scheme(), {RIGHT: SCHEME_MATERIAL})
+
+
+def test_a_changed_construction_on_a_held_patch_needs_a_rebuild(tmp_path: Path) -> None:
+    """抓原牆沒換、固定區貼的構造換了照收（替身每一步都算那一片放新的，訓練只見過舊的；審查 #1100 補）：
+    固定在方案材料的那一片照訓練說明的「方案存檔」比；交給搜尋的片存什麼不管（搜尋自己換）。"""
+    mounted = _mounted_scheme()
+    assert RIGHT in _saved(mounted)
+    path = _trained(tmp_path, mounted)
+    held = {RIGHT: SCHEME_MATERIAL}
+    check_original_walls(path, _originals(mounted), held_walls(_saved(mounted), held))
+    other = _saved(_mounted_scheme(OTHER))
+    assert changed_held_walls(path, held_walls(other, held)) == (RIGHT,)
+    with pytest.raises(SurrogateNotTrainedOn, match="固定的片存的材料換過") as refused:
+        check_original_walls(path, original_walls_of(other), held_walls(other, held))
+    assert "要重建" in str(refused.value) and "原牆換過" not in str(refused.value)
+    check_original_walls(path, original_walls_of(other), held_walls(other, {RIGHT: "glass_wool_48k_50mm_gap50"}))
+    check_original_walls(path, original_walls_of(other), held_walls(other, {}))
+
+
+def test_a_held_patch_is_compared_with_the_original_walls_when_nothing_was_mounted_at_build_time(tmp_path: Path) -> None:
+    """建模那一刻存檔跟原牆一樣（訓練說明沒有「方案存檔」那一組）：固定區後來貼了構造，照全部原牆那一組比，也要重建。"""
+    path = _trained(tmp_path, scheme())
+    held = {RIGHT: SCHEME_MATERIAL}
+    check_original_walls(path, _originals(scheme()), held_walls(_saved(scheme()), held))
+    assert changed_held_walls(path, held_walls(_saved(_mounted_scheme()), held)) == (RIGHT,)
