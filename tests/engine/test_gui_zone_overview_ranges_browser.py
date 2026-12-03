@@ -96,6 +96,7 @@ def test_a_tunable_material_whose_id_is_constructor_gets_its_range_cells_and_the
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/z1")
+        expect(page.locator("#zone-panel-row-constructor")).to_have_count(1)
         low = page.locator(_cell(page, "constructor", "porous", "low"))
         assert low.locator("option").evaluate_all("items => items.map(item => item.value)") == ["0.05", "0.1"]
         page.locator(_cell(page, "constructor", "cavity", "high")).fill("10")
