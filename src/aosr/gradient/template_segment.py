@@ -11,7 +11,7 @@
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -30,6 +30,7 @@ from aosr.gradient.template_rounds import (
     Surfaces, TemplateContext, TemplatePoint, TemplateRoundResult, TemplateStopReason, designs_for_surfaces,
     next_round_bound, surfaces_of, template_round,
 )
+from aosr.gradient.ties import check_ties_hold
 
 
 class TemplateResult(NamedTuple):
@@ -51,7 +52,7 @@ class TemplateResult(NamedTuple):
 class _Cursor(NamedTuple):
     """接著跑的位置：這一輪起點那一點（配置、θ 的 hex、值、舊合分與三分項）、第幾輪、累計求值次數、累計秒數、下一列的步序。"""
 
-    point: TemplateStart
+    point: TemplatePoint
     round: int
     total: int
     seconds: float
@@ -141,12 +142,20 @@ def _point_of(start: TemplateStart, context: TemplateContext) -> TemplatePoint:
     theta = np.asarray([float.fromhex(value) for value in start.theta_hex], dtype=np.float64)
     if len(theta) != len(design_names(designs)) or not is_feasible(theta, designs):
         raise ValueError("帳本記的配置與 θ 對不上重建的設計，或 θ 不可行")
+    check_ties_hold(theta, designs, context.ties, "換樣板接續或開跑的起點")
     return TemplatePoint(designs, theta, start.value, start.screening_total, start.components)
+
+
+def _row_point(row: TemplateRow, context: TemplateContext) -> TemplatePoint:
+    point = _point_of(TemplateStart(row.surfaces, row.theta_hex, *row.scores()), context)
+    if row.variable_names != design_names(point.designs):
+        raise ValueError(f"換樣板帳本第 {row.step} 列的變數名跟重建的設計不同")
+    return point
 
 
 def _continue(context: TemplateContext, path: Path, header: TemplateHeader, origin: TemplateStart,
               cursor: _Cursor, should_stop: StopCheck | None) -> None:
-    point = _point_of(cursor.point, context)
+    point = cursor.point
     objective = context.objective_for(point.designs)
     round_index, total, seconds, step = cursor.round, cursor.total, cursor.seconds, cursor.next_step
     settings = context.settings
@@ -188,31 +197,38 @@ def run_template_rounds(context: TemplateContext, path: Path, header: TemplateHe
     """
     if header.initial_surfaces != origin.surfaces:
         raise ValueError("換樣板帳本標頭的起點配置跟起點不同")
+    point = _point_of(origin, context)
     create_template_ledger(path, header)
-    _continue(context, path, header, origin, _Cursor(origin, 0, 0, 0.0, 0), should_stop)
+    _continue(context, path, header, origin, _Cursor(point, 0, 0, 0.0, 0), should_stop)
     return _read(path, header, context, origin)
 
 
 def resume_template_rounds(context: TemplateContext, path: Path, header: TemplateHeader, origin: TemplateStart, *,
-                           should_stop: StopCheck | None = None) -> TemplateResult:
-    """接續：讀回帳本（標頭、設定、起點都要對），已收尾直接交回；否則截到最後一列決定（沒有決定就截到標頭）接著跑。
+                           should_stop: StopCheck | None = None,
+                           before_write: Callable[[], None] | None = None) -> TemplateResult:
+    """接續：讀回帳本，核對接續點或已收尾的末列，再呼叫寫入前檢查。已收尾就交回；否則截到最後決定列再接著跑。
 
     累計求值次數與秒數接帳本記的（丟掉的半輪不算）；決定列沒停止原因、照設定卻該停的帳本在讀回時就拒收。
     """
     _, rows = read_template_ledger(path, expected_header=header, settings=context.settings, start=origin)
     finished = finished_result(rows)
     if finished is not None:
+        _row_point(rows[-1], context)
+        if before_write is not None:
+            before_write()
         return finished
     decisions = [index for index, row in enumerate(rows) if row.decision is not None]
     if not decisions:
-        cursor = _Cursor(origin, 0, 0, 0.0, 0)
+        cursor = _Cursor(_point_of(origin, context), 0, 0, 0.0, 0)
     else:
         last = rows[decisions[-1]]
         if last.decision is None:
             raise ValueError("決定列缺內容")
-        cursor = _Cursor(TemplateStart(last.surfaces, last.theta_hex, *last.scores()), last.round + 1,
+        cursor = _Cursor(_row_point(last, context), last.round + 1,
                          last.decision.total_evaluations, decisions_seconds(rows[:decisions[-1] + 1]),
                          decisions[-1] + 1)
+    if before_write is not None:
+        before_write()
     truncate_template_rows(path, header, cursor.next_step)
     _continue(context, path, header, origin, cursor, should_stop)
     return _read(path, header, context, origin)

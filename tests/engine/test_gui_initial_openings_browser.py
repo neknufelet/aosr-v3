@@ -49,6 +49,13 @@ def _row(page: Page) -> Locator:
     return page.locator('#initial-materials .initial-row[data-group="openings"]')
 
 
+def _pick(page: Page, index: int) -> None:
+    """在牆面圖上點第幾個門窗（打開「門窗」那一列就換到牆面圖）：右欄只露選中那一個的格子。"""
+    page.locator("#opening-wall g[data-opening]").nth(index).click()
+    page.wait_for_function("index => { const picked = initialOpenings.picked(); return picked !== null && "
+                           "picked.id === initialOpenings.items(picked.wall)[index].id; }", arg=index)
+
+
 def test_doors_and_windows_are_edited_in_place_on_01(tmp_path: Path, browser: Browser) -> None:
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -263,17 +270,19 @@ def test_two_doors_a_move_and_a_delete_leave_exactly_those_doors_and_the_wall_ar
         _save(page)
         doors = _openings(tmp_path, DOOR)
         assert len(doors) == 2 and doors[0]["u_m"] != doors[1]["u_m"], doors
-        second = editor.locator(".initial-opening").nth(1).get_by_label("離左")
+        _pick(page, 1)
+        second = editor.locator(".initial-opening").get_by_label("離左")
         second.fill("4")
         second.press("Tab")
-        expect(editor.locator(".initial-opening").nth(1).get_by_label("離左")).to_have_value("4")
+        expect(editor.locator(".initial-opening").get_by_label("離左")).to_have_value("4")
         _save(page)
         assert len(_openings(tmp_path, DOOR)) == 2, _front(tmp_path)
         rest = [zone for zone in _front(tmp_path) if zone["material"] != _material(DOOR)]
         assert rest and all(zone["material"] == PLAIN and zone.get("scattering") == SCATTER for zone in rest), rest
         cuts: list[str] = []
         page.on("request", lambda request: cuts.append(request.url) if request.url.endswith("/api/zone-cut") else None)
-        editor.locator(".initial-opening").first.get_by_role("button", name="刪掉").click()
+        _pick(page, 0)
+        editor.locator(".initial-opening").get_by_role("button", name="刪掉").click()
         expect(_row(page)).to_contain_text("門 1")
         _save(page)
         assert len(cuts) == 1, cuts
@@ -330,6 +339,7 @@ def test_changing_a_door_while_a_computed_room_autosaves_as_a_copy_stays_on_the_
                 break
             page.wait_for_timeout(25)
         assert held, "改了喇叭位置沒有自動存成新的一份"
+        _pick(page, 0)
         page.locator(".initial-opening").get_by_label("種類").select_option(WINDOW)
         held[0].continue_()
         expect(_row(page)).to_contain_text("窗 1")

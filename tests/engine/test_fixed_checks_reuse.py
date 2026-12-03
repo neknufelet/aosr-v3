@@ -20,7 +20,7 @@ import pytest
 from pydantic import ValidationError
 
 from aosr.geometry.shoebox import Wall
-from aosr.gradient import cli, fixed_candidates
+from aosr.gradient import check_identity, cli, fixed_candidates
 from aosr.physics import fem_reduced
 from aosr.gradient.fixed_candidates import (
     FixedCandidateCheck, candidate_material_digest, candidate_surfaces, holdout_ruler_values,
@@ -262,7 +262,7 @@ def test_check_code_that_changes_during_the_build_writes_an_old_format_record(tm
     found: dict[str, tuple[FixedChecksRecord | None, str]] = {}
     for label, now in (("same", CODE), ("changed", "fixcheck-v1:" + "9" * 64)):
         path.unlink(missing_ok=True)
-        monkeypatch.setattr(fixed_candidates, "check_code_identity", lambda now=now: now)
+        monkeypatch.setattr(check_identity, "check_code_identity", lambda now=now: now)
         stderr = io.StringIO()
         with redirect_stderr(stderr):
             write(job, npz, verdicts, prepared, AXIS)
@@ -282,7 +282,8 @@ def test_check_code_that_changes_during_the_build_writes_an_old_format_record(tm
 # ---- 開跑那一道（命令列 _fixed_candidate_checks）：沿用、或照舊重核 ----
 
 def _start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, record: FixedChecksRecord | None,
-           carryover: bool = False) -> tuple[tuple[FixedCandidateCheck, ...], str, list[object]]:
+           carryover: bool = False, swap_slot: bool = False,
+           ) -> tuple[tuple[FixedCandidateCheck, ...], str, list[object]]:
     """命令列開跑那一道：核對配置照 :func:`_impedances`、重核換成記下呼叫的樁；替身旁放 ``record``。回核對、輸出、重核呼叫。"""
     surrogate = tmp_path / "surrogate.npz"
     manifest_path(surrogate).write_text('{"manifest": 1}\n', encoding="utf-8")
@@ -304,15 +305,18 @@ def _start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, record: FixedChec
 
     monkeypatch.setattr(fixed_candidates, "candidate_configurations", configurations)
     monkeypatch.setattr(fixed_candidates, "check_fixed_candidates", recheck)
-    monkeypatch.setattr(fixed_candidates, "check_code_identity", lambda: CODE)
+    monkeypatch.setattr(check_identity, "check_code_identity", lambda: CODE)
     monkeypatch.setattr(fem_reduced, "operators_digest", lambda operators: OPERATORS)
     model = SimpleNamespace(frequencies_hz=AXIS)
     scheme = SimpleNamespace(scene=SimpleNamespace(density_kg_m3=1.2, sound_speed_m_s=343.0))
     stderr = io.StringIO()
     gate: Callable[..., tuple[FixedCandidateCheck, ...]] = cli._fixed_candidate_checks  # 替身、完整模型、方案是樁
+    started = manifest_digest(manifest_path(surrogate))  # 開跑開頭讀到的那一份
+    if swap_slot:
+        manifest_path(surrogate).write_text('{"manifest": 2}\n', encoding="utf-8")
     with redirect_stderr(stderr):
         checks = gate(model, object(), (), ALLOWED, _table(), scheme, 1, surrogate, configuration=CONFIGURATION,
-                      carryover=carryover)
+                      carryover=carryover, manifest_file_sha256=started)
     assert len(built) == (0 if carryover else 1)  # 核對配置只算一次；沒沿用就把同一份交給重核
     assert carryover or all(given is built[0] for given in rechecked)
     return checks, stderr.getvalue(), rechecked
@@ -346,6 +350,14 @@ def test_start_rechecks_when_not_the_same(tmp_path: Path, monkeypatch: pytest.Mo
     words = {"carryover": "替身是接續（carry-over）沿用的", "v1": "舊格式", "none": "沒有建替身時的核對紀錄",
              "other_configuration": "起跑配置跟建替身時核的那一組不同"}[case]
     assert words in stderr and "開跑前照舊重核" in stderr and "沿用建替身時核過的數字（" not in stderr, stderr
+
+
+def test_start_compares_the_record_with_the_slot_it_read_at_the_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 補審第九批 #1146 r1-2：沿用判斷按路徑再讀一次 manifest，跟開頭讀的、專案記的不一定是同一份。這一道只比
+    開頭讀到的那一份（格子途中換成 B，沿用的仍是跟開頭那一份 A 對得上的紀錄；換過由開跑寫專案前那一道擋，
+    見 ``test_gradient_start_inputs.py``）。"""
+    checks, _, rechecked = _start(tmp_path, monkeypatch, record=_record(), swap_slot=True)
+    assert rechecked == [] and all(check.reused for check in checks) and len(checks) == 2
 
 
 def test_project_json_keeps_its_bytes_when_not_reused() -> None:
@@ -406,11 +418,11 @@ def test_code_identity_follows_the_check_code(tmp_path: Path) -> None:
     package = Path(fixed_candidates.__file__).resolve().parents[1]
     copy = tmp_path / "aosr"
     shutil.copytree(package, copy, ignore=shutil.ignore_patterns("__pycache__"))
-    same = fixed_candidates.check_code_identity(package_root=copy)
-    assert same == fixed_candidates.check_code_identity(package_root=package)
+    same = check_identity.check_code_identity(package_root=copy)
+    assert same == check_identity.check_code_identity(package_root=package)
     target = copy / "physics" / "fem_reduced_check.py"
     target.write_text(target.read_text(encoding="utf-8") + "\n\ndef _changed() -> int:\n    return 1\n", encoding="utf-8")
-    assert fixed_candidates.check_code_identity(package_root=copy) != same
+    assert check_identity.check_code_identity(package_root=copy) != same
 
 
 def test_code_identity_follows_its_data_files_and_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -426,10 +438,10 @@ def test_code_identity_follows_its_data_files_and_environment(tmp_path: Path, mo
     monkeypatch.setattr(import_closure, "scan_import_closure",
                         lambda root, module: (SimpleNamespace(data_files=("probe.toml",)),))
     monkeypatch.setattr(import_closure, "environment_digest", lambda: environment[0])
-    first = fixed_candidates.check_code_identity(package_root=tmp_path)
-    assert first == fixed_candidates.check_code_identity(package_root=tmp_path)
+    first = check_identity.check_code_identity(package_root=tmp_path)
+    assert first == check_identity.check_code_identity(package_root=tmp_path)
     (data / "probe.toml").write_bytes(b"a = 2\n")
-    second = fixed_candidates.check_code_identity(package_root=tmp_path)
+    second = check_identity.check_code_identity(package_root=tmp_path)
     assert second != first
     environment[0] = "environment-2"
-    assert fixed_candidates.check_code_identity(package_root=tmp_path) != second
+    assert check_identity.check_code_identity(package_root=tmp_path) != second

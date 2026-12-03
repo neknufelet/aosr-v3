@@ -178,8 +178,8 @@ def test_a_link_arriving_while_the_form_is_busy_does_not_open_the_zone_page(tmp_
             page.wait_for_function("document.querySelectorAll('#home-schemes .home-open').length > 0")
             template = page.locator("#save-id").input_value()
             assert template and template not in (SAMPLE, WHOLE)
-            # 開頁判定完之前第 1 段藏著、點不到（#1265 單元 5b 第二趟，審查第 5 條）：改由頁面程式勾沙發、送出那一筆改動。
-            page.locator("#furniture-sofa").evaluate("node => { node.checked = true; node.dispatchEvent(new Event('change')); }")
+            # 開頁判定完之前第 1 段藏著、點不到（#1265 單元 5b 第二趟，審查第 5 條）：改由頁面程式放一張沙發（「＋ 家具」那一下的同一條路）。
+            page.evaluate("() => { action(() => editInput('furniture', 'sofa')); }")
             page.wait_for_function("inputBusy")
             while not {"results", "edit"} <= held.keys():
                 page.wait_for_timeout(20)

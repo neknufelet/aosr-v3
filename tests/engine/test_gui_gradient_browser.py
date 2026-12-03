@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -36,6 +37,7 @@ from aosr.gui.zone_design import read_design, write_design
 from aosr.materials import library
 from aosr.reporting.scheme import Scheme
 from tests.engine.test_gui_browser import RAW_VALUES, _open, browser as browser
+from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_gradient_jobs import (
     NAME, SEARCH, FakeLauncher, Record, _design, _finish, _jobs, _place_surrogate, _scheme,
 )
@@ -192,9 +194,11 @@ def _preview_and_start(page: Page, launcher: FakeLauncher) -> str:
     expect(page.locator("#plan-arguments")).to_contain_text("glass_wool_48k_50mm_gap50")
     _shot(page, "1-6b-2-preview")
     # 改了選項、新的預覽還沒回來之前：畫面上的預覽不再是會跑的那一份，開始要停用；改回來又能按（抓「開跑重讀表單、跑的跟預覽不同」）。
-    page.route("**/api/gradient/schemes/*/plan", lambda route: None)
+    held_plans: list[Route] = []
+    page.route("**/api/gradient/schemes/*/plan", lambda route: held_plans.append(route))
     page.locator("#max-steps").fill("50")
     expect(page.locator("#start")).to_be_disabled()
+    _release(held_plans)  # 扣著的整份放掉再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
     page.unroute("**/api/gradient/schemes/*/plan")
     page.locator("#max-steps").fill("45")
     expect(page.locator("#start")).to_be_enabled()
@@ -287,8 +291,9 @@ def _finish_endpoint_and_adopt(page: Page, data_dir: Path, launcher: FakeLaunche
     _shot(page, "1119-endpoint-running-start-disabled")
     _finish(data_dir, launcher, _view(jobs, job_id), 0)
     exported = cast(Record, json.loads(_axis_scheme().model_dump_json())) | {"scheme_id": f"{NAME}-gradient-0123abcd"}
-    (folder / folder_files.ENDPOINT_FILE).write_text("{}", encoding="utf-8")
     (folder / folder_files.EXPORTED_SCHEME_FILE).write_text(json.dumps(exported), encoding="utf-8")
+    sha = hashlib.sha256((folder / folder_files.EXPORTED_SCHEME_FILE).read_bytes()).hexdigest()
+    (folder / folder_files.ENDPOINT_FILE).write_text(json.dumps({"exported_scheme_sha256": sha}), encoding="utf-8")
     _tick(page)
     expect(page.locator("#job-state")).to_contain_text("做完了")
     expect(page.locator("#job-endpoint-note")).to_contain_text("改善多少以結果頁算的為準")
@@ -424,7 +429,7 @@ def test_server_errors_and_a_long_wait_are_said_plainly(browser: Browser, tmp_pa
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#start")).to_be_enabled()
-        start = "**/api/gradient/schemes/*/start"
+        start = "**/api/gradient/schemes/*/start*"
         page.route(start, lambda route: route.fulfill(status=500, body="Internal Server Error", content_type="text/plain"))
         page.locator("#start").click()
         expect(page.locator("#start-message")).to_contain_text("伺服器出錯（狀態 500）")

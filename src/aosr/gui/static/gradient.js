@@ -640,11 +640,23 @@ async function start() {
   if (!previewHolds() || JSON.stringify(request()) !== previewedRequest) { markStale(); return; }
   say("start-message", "正在開跑…");
   byId("start").disabled = true;
-  const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/start`, JSON.parse(previewedRequest), "start-message");
+  // 帶回預覽的是方案與設計設定的哪一版：預覽之後別的分頁改存了搜尋區，伺服器就不開跑（Astra 補審第十一批 #1108 r1-2）。
+  const version = lastPreview.input_version;
+  const checked = version ? `?checked=${encodeURIComponent(version)}` : "";
+  const seq = planSeq;
+  const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/start${checked}`, JSON.parse(previewedRequest), "start-message");
   if (!reply.ok) {
     refreshStart();
+    // 等回覆時已經換到別份方案：這是上一份被拒的原因，不寫到這一份頁面上、也不替它重新預覽。
+    if (seq !== planSeq) return;
     say("start-message", errorText(reply), true);
     if (reply.body.needs === "surrogate") loadSurrogatePlan(false);
+    // 被拒（輸入改過、或別處剛開了一跑）：照現在的方案與設計設定重新預覽，畫面上的範圍跟下一次會跑的是同一份。
+    // 預覽畫好會清掉開跑那一行，拒收的原因要留著（不然只看到按鈕又亮了、範圍默默變了）。
+    else if (reply.status === 409) {
+      await preview();
+      if (seq === planSeq) say("start-message", errorText(reply), true);
+    }
     return;
   }
   say("start-message", "");

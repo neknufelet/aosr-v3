@@ -8,7 +8,7 @@ from pathlib import Path
 
 from playwright.sync_api import Browser, Page, expect
 
-from tests.engine._input_page_steps import open_example_scheme, reveal
+from tests.engine._input_page_steps import add_furniture, open_example_scheme, reveal
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 
 AROUND = ("front", "back", "left", "right", "up", "down")
@@ -87,7 +87,7 @@ def test_a_blank_main_seat_survives_a_form_redraw(tmp_path: Path, browser: Brows
         check = page.locator("#check-state")
         _commit(page, "receiver-main-x", " ")
         expect(check).not_to_have_attribute("data-kind", "ok")
-        reveal(page, "#furniture-sofa").click()
+        add_furniture(page, "sofa")
         expect(page.locator("#furniture-sofa-fields")).to_be_visible()
         _commit(page, "receiver-main-x", "4.2")
         expect(check).to_have_attribute("data-kind", "ok")

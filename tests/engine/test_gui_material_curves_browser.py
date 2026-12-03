@@ -15,6 +15,7 @@ from aosr.gui.material_editor import user_library_path
 from tests.engine._material_list_steps import material_row
 from tests.engine._construction_gui_server import real_server
 from tests.engine.test_gui_browser import RAW_VALUES, _open, browser as browser
+from tests.engine.test_gui_input_clear_undo_browser import _release
 
 # 等伺服器算完的斷言上限：冷行程第一次算一種新構造要編譯，幾個工人同時跑或雲端機器上會超過預設的 5 秒。
 COMPUTED_MS = 60_000
@@ -91,6 +92,7 @@ def test_redraw_uses_unsaved_form_values_and_says_when_the_curve_is_stale(tmp_pa
         first.locator('input[name="flow_resistivity_pa_s_m2"]').fill("16000")
         held[0].continue_()
         expect(page.locator("#curve-redraw")).to_be_enabled(timeout=COMPUTED_MS)
+        _release(held[1:])  # 後面又扣到的也放掉，再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
         page.unroute("**/api/material-curve")
         expect(state).to_have_text("表單改過，曲線還是上次畫的；按「用表單現在的值重畫曲線」更新。")
         page.locator("#panel-assembly button.add-layer").click()  # 加層是按鈕，不觸發 input，也算改過
@@ -152,6 +154,7 @@ def test_a_late_reply_for_the_previous_material_never_replaces_the_one_on_screen
         expect(page.locator('#curve-warnings li[data-code="komatsu_frequency_extrapolation"]')).to_be_visible()  # 布那份晚到的回應不能蓋掉棉的外推提醒
         assert page.locator("#curve-source").inner_text() == shown
         assert (watched.console_errors, watched.page_errors) == ([], [])
+        _release(held)  # 扣著的整份放掉再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
         page.unroute("**/api/material-curve")
         # 連不到伺服器：照實講，不停在「計算中」，也不留舊圖
         page.route("**/api/material-curve", lambda route: route.abort())

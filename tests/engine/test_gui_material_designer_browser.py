@@ -2,6 +2,7 @@
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TypedDict, cast
 
@@ -360,6 +361,9 @@ def test_chart_ticks_legend_basis_and_debounce(tmp_path: Path, browser: Browser)
         requests: list[str] = []
         page.on("request", lambda r: requests.append(r.url) if r.url.endswith("/api/material-curve") else None)
         page.clock.install()
+        # 裝上之後頁面時間照真時間走；停住，只讓 run_for 推時間。不停的話雲端慢時兩次 fill 之間真的過了 0.5 秒，
+        # 第一次的計時器自己到點送出曲線請求（#1535 shard-d 紅過），考的就不是「停手 0.5 秒才算」了。
+        page.clock.pause_at(datetime.now() + timedelta(seconds=1))   # 同 test_gui_vpr_stage3_browser._ready
         page.get_by_label("名稱", exact=True).fill("只改標題")
         page.locator("#product").check()
         page.clock.run_for(1000)
@@ -419,6 +423,9 @@ def test_dirty_navigation_can_be_cancelled(tmp_path: Path, browser: Browser) -> 
         expect(name).to_have_value("暫時改名")
         with page.expect_event("dialog"):
             page.evaluate("history.back()")
+        # 跟上一步一樣，先等頁面回到使用者手上（上一個確認框真的收掉）再按關頁：expect_event 一收到框就放行，
+        # 不等上面 cancel 裡的 dismiss 做完。雲端慢時框還沒收掉就送關頁，觀察到不再跳框，這裡就等到逾時。
+        expect(name).to_have_value("暫時改名")
         # 直接按 Chromium 關頁，讓使用者能取消；Playwright 的 page.close 會連獨立的 context 一起銷毀。
         with page.expect_event("dialog"):
             page.context.new_cdp_session(page).send("Page.close")

@@ -79,15 +79,15 @@ def _arguments() -> tuple[GradientJobs, GradientRequest, str, list[str]]:
 
 def _watch_identity(events: list[object]) -> None:
     """#1142：每次量算核對的程式身分記一筆 ``identity``（產品原樣算，只記先後）；建模之前量一次、寫紀錄之前再量一次。"""
-    from aosr.gradient import fixed_candidates
+    from aosr.gradient import check_identity
 
-    identity: Callable[..., str] = fixed_candidates.check_code_identity
+    identity: Callable[..., str] = check_identity.check_code_identity
 
     def measured(**kwargs: object) -> str:
         events.append("identity")
         return identity(**kwargs)
 
-    setattr(fixed_candidates, "check_code_identity", measured)
+    setattr(check_identity, "check_code_identity", measured)
 
 
 def _patch(seen: dict[str, list[object]]) -> dict[str, object]:
@@ -200,7 +200,7 @@ def _starts(jobs: GradientJobs, search: GradientRequest, slot: Path, restore: Ca
 def main() -> None:
     runtime.configure_calculation_jax()
 
-    from aosr.gradient import fixed_candidates, run, surrogate_build
+    from aosr.gradient import check_identity, fixed_candidates, run, surrogate_build
     from aosr.gradient.surrogate_training import TrainingSets
 
     jobs, search, build_id, arguments = _arguments()
@@ -208,13 +208,13 @@ def main() -> None:
     originals = {name: getattr(TrainingSets, name)
                  for name in ("training_sets", "holdout_sets", "require_every_family", "extension_sets")}
     judge, rulers, checked = fixed_candidates.judge_candidates, run.holdout_rulers, surrogate_build._fixed_checked
-    identity = fixed_candidates.check_code_identity
+    identity = check_identity.check_code_identity
 
     def restore() -> None:
         for name, value in originals.items():
             setattr(TrainingSets, name, value)
         setattr(fixed_candidates, "judge_candidates", judge)
-        setattr(fixed_candidates, "check_code_identity", identity)
+        setattr(check_identity, "check_code_identity", identity)
         setattr(run, "holdout_rulers", rulers)
         setattr(surrogate_build, "_fixed_checked", checked)
 
