@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import itertools
 import math
 
 from dataclasses import replace
@@ -214,6 +215,35 @@ def test_point_outside_ray_tip_hull_control(settings: RoomShellImportSettings) -
     assert room_shell._inside_mask(outside, shell, settings.weld_m).tolist() == [False, False]
     probes = np.vstack([np.zeros((1, 3)), outside])
     assert room_shell._winding_inside(probes, room_shell._corners(shell)).tolist() == [True, False, False]
+
+
+def _three_blocks(shift: float = 0.0) -> RoomShell:
+    """三塊 1×1 m 造型，底面高 0.500、0.504、0.508 公尺（兩兩差 4 mm、頭尾差 8 mm，共平面界線 5 mm）。"""
+    blocks = tuple(Solid(f"塊{i}", box(x + shift, 1 + shift, z + shift, x + 1 + shift, 2 + shift, z + 0.1 + shift,
+                                        "Block", inward=False))
+                   for i, (x, z) in enumerate(((1.0, 0.500), (2.5, 0.504), (4.0, 0.508))))
+    shell = box(shift, shift, shift, 5 + shift, 4 + shift, 3 + shift, "Wall", inward=True)
+    return replace(good_room(), shell=shell, solids=blocks)
+
+
+def test_plane_count_does_not_depend_on_solid_order(settings: RoomShellImportSettings) -> None:
+    """#1301-3：同一間房，造型換排列順序，合併後的平面數與判決都要一樣（修前 0.504 那塊排第一時 16 個、其餘 18 個）。"""
+    room = _three_blocks()
+    counts = {check_room_shell(replace(room, solids=order), settings).plane_count
+              for order in itertools.permutations(room.solids)}
+    assert len(counts) == 1
+    limited = settings.model_copy(update={"max_planes": min(counts)})
+    verdicts = {check_room_shell(replace(room, solids=order), limited).ok
+                for order in itertools.permutations(room.solids)}
+    assert len(verdicts) == 1
+
+
+def test_plane_count_does_not_depend_on_where_the_blocks_sit(settings: RoomShellImportSettings) -> None:
+    """#1301-3 控制組：整間房平移 1000 公尺，每一種排列的平面數都跟原位一樣。"""
+    for order in itertools.permutations(range(3)):
+        counts = {check_room_shell(replace(room, solids=tuple(room.solids[i] for i in order)), settings).plane_count
+                  for room in (_three_blocks(), _three_blocks(1000.0))}
+        assert len(counts) == 1
 
 
 def test_seats_and_speakers_must_exist(settings: RoomShellImportSettings) -> None:

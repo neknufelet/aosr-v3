@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import itertools
 import math
 import tracemalloc
 from dataclasses import replace
@@ -19,6 +20,7 @@ from aosr.config.room_shell_import import RoomShellImportSettings, load_room_she
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.rhino_room import read_rhino_room
 from aosr.geometry.room_shell import LayerTriangle, Placement, RoomShell, Solid, check_room_shell
+from aosr.geometry import shell_faces as shell_faces_module
 from aosr.geometry.shell_faces import ShellFaces, shell_faces
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.amplitude import Materials
@@ -771,3 +773,27 @@ def test_single_precision_room_away_from_the_origin_still_merges(settings: RoomS
     shell = RoomShell("m", tuple(LayerTriangle(t.layer, moved(t.a), moved(t.b), moved(t.c)) for t in room.shell),
                       (), (), ())
     shell_late_geometry(_faces(shell, settings), patch_edge_m=2.0, max_patches=900)
+
+
+def _stacked_triangle_partitions(settings: RoomShellImportSettings, shift: float) -> set[frozenset[frozenset[float]]]:
+    """同一物件三個等面積水平三角形，高 0.500、0.504、0.508；六種排列各分一次組，回每一種的分割（用高度認三角形）。"""
+    heights = (0.500, 0.504, 0.508)
+    corners = np.array([[[shift, shift, z + shift], [1 + shift, shift, z + shift], [shift, 1 + shift, z + shift]]
+                        for z in heights])
+    partitions = set()
+    for order in itertools.permutations(range(3)):
+        plane_of = shell_faces_module._group_planes(corners[list(order)], np.zeros(3, dtype=np.int64),
+                                                    settings.coplanar_angle_deg, settings.coplanar_offset_m)
+        groups: dict[int, set[float]] = {}
+        for position, plane in zip(order, plane_of.tolist(), strict=True):
+            groups.setdefault(plane, set()).add(heights[position])
+        partitions.add(frozenset(frozenset(members) for members in groups.values()))
+    return partitions
+
+
+def test_plane_grouping_does_not_depend_on_triangle_order(settings: RoomShellImportSettings) -> None:
+    """#1301-3：自訂房間那一路的共平面分組（只比分割、不比組號）跟三角形輸入順序無關（修前六種排列得 2、2、1、1、2、2 組）；
+    整體平移 1000 公尺分割也一樣（控制組）。"""
+    here = _stacked_triangle_partitions(settings, 0.0)
+    assert len(here) == 1
+    assert _stacked_triangle_partitions(settings, 1000.0) == here

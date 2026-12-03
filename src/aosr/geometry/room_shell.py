@@ -452,15 +452,25 @@ def _tiny_problems(triangles: Sequence[LayerTriangle], min_area_m2: float) -> li
                     f"在這些圖層：{'、'.join(layers)}（不影響計算，只是提醒）")]
 
 
+def plane_seed_order(areas: FloatArray, normals: FloatArray, centers: FloatArray) -> NDArray[np.int64]:
+    """共平面分組逐一處理三角形的順序：大的先開組；面積一樣時照法線、再照中心座標的字典序排，跟輸入順序無關。
+
+    第一版面積一樣就照輸入順序，同一間房換個物件順序，誰先開組就換人，合併後的平面數跟著變（#1301-3）。
+    面積、法線、中心全都一樣的三角形，分組時的判斷也全都一樣，誰先誰後不影響分割。"""
+    keys = (centers[:, 2], centers[:, 1], centers[:, 0], normals[:, 2], normals[:, 1], normals[:, 0], -areas)
+    return np.asarray(np.lexsort(keys), dtype=np.int64)
+
+
 def plane_groups(triangles: Sequence[LayerTriangle], angle_deg: float, offset_m: float) -> tuple[PlaneGroup, ...]:
-    """把同一個平面上的三角形合成一組；大的先分組，同平面不同圖層合在一起。"""
+    """把同一個平面上的三角形合成一組；大的先分組（順序見 :func:`plane_seed_order`），同平面不同圖層合在一起。"""
     corners = _corners(triangles)
     cross = _cross(corners)
     areas = np.linalg.norm(cross, axis=1) / 2.0
     cos_limit = math.cos(math.radians(angle_deg))
     centers = corners.mean(axis=1)
+    units = np.divide(cross, 2.0 * areas[:, None], out=np.zeros_like(cross), where=areas[:, None] > 0)
     groups: list[tuple[FloatArray, FloatArray, list[int]]] = []
-    for index in np.argsort(-areas, kind="stable"):
+    for index in plane_seed_order(areas, units, centers):
         if areas[index] == 0.0:
             continue
         normal = cross[index] / (2.0 * areas[index])
