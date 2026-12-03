@@ -33,7 +33,7 @@ import hashlib
 import json
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Final, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -44,7 +44,14 @@ from aosr.config.material_gradient import (
 from aosr.config.paths import config_path
 from aosr.gradient.depth_fit import fitting_thicknesses
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
+from aosr.materials.construction_models import MountedOnWall
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
+
+if TYPE_CHECKING:
+    from aosr.config.capabilities import CapabilityTable
+    from aosr.config.directivity_defaults import DirectivityDefaults
+    from aosr.materials.construction_models import SurfaceMaterial
+    from aosr.reporting.scheme import Scheme
 
 TRAINING_VERSION: Final = "aosr.gradient.surrogate_training.v1"
 COVERAGE_VERSION: Final = "aosr.gradient.surrogate_training.v2"
@@ -419,3 +426,53 @@ def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[Fix
                 + _fixed_surface_problems(materials.settings, fixed_surfaces, trained.fixed))
     if problems:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")
+
+
+def scheme_original_walls(scheme: Scheme, *, capabilities: CapabilityTable,
+                          directivity: DirectivityDefaults) -> dict[str, SurfaceMaterial]:
+    """這一份方案每一片的原牆（片名 → 材料；貼在原牆上的構造取它記的原牆，同 ``surrogate_training.original_walls``），
+    跟建模那一刻訓練說明記的比（#1100）。只走方案驗證與求解輸入，不載入 JAX（網頁行程也叫）。"""
+    from aosr.gradient.boundary import surface_id
+    from aosr.gradient.start_config import scene_wall_materials
+
+    saved = scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
+    return {surface_id(key): material.wall if isinstance(material, MountedOnWall) else material
+            for key, material in saved.items()}
+
+
+def changed_original_walls(training: Path, originals: Mapping[str, BaseModel | None]) -> tuple[str, ...]:
+    """替身訓練時的原牆跟這一次方案的原牆逐片比，回換過的片名（照名字排；Astra 補審第十二批 #1100）。
+
+    格子代號不算材料（同一份切法換材料共用一份替身），替身卻是照建模那一刻的原牆訓練的：每一組訓練材料裡沒貼的片都是
+    那一份原牆，換了原牆，替身就沒見過（Astra 重現最大差 2.856 dB、尺 0.224 dB）。訓練說明的第一組「全部原牆」記了每一片
+    匯出的材料，就是那一份原牆（``originals`` 是 :func:`aosr.gradient.surrogate_training.scheme_original_walls`）。
+    訓練說明沒有、讀不懂、或沒有全部原牆那一組：回空（不是這條路建的舊替身，不猜，之後的閘門照舊各自核）。"""
+    try:
+        document = json.loads(training.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ()
+    trained = _trained_originals(document)
+    if trained is None:
+        return ()
+    now = {name: None if material is None else material.model_dump(mode="json") for name, material in originals.items()}
+    return tuple(sorted(name for name in set(trained) | set(now)
+                        if name not in trained or name not in now or trained[name] != now[name]))
+
+
+def _trained_originals(document: object) -> dict[str, object] | None:
+    """訓練說明裡每一片都是原牆的那一組匯出的材料（片名 → 材料文件）；沒有就 None。"""
+    entries = document.get("training") if isinstance(document, dict) else None
+    for entry in entries if isinstance(entries, list) else ():
+        faces = entry.get("faces") if isinstance(entry, dict) else None
+        materials = entry.get("materials") if isinstance(entry, dict) else None
+        if (isinstance(faces, dict) and faces and isinstance(materials, dict)
+                and all(isinstance(face, dict) and face.get("kind") == "original" for face in faces.values())):
+            return dict(materials)
+    return None
+
+
+def check_original_walls(training: Path, originals: Mapping[str, BaseModel | None]) -> None:
+    """原牆換過就拒收、點名哪幾片（要重建替身，網頁照「替身核不過、要重建」那一條走）；見 :func:`changed_original_walls`。"""
+    changed = changed_original_walls(training, originals)
+    if changed:
+        raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：原牆換過（{'、'.join(changed)}），這份替身是照換之前的原牆訓練的")
