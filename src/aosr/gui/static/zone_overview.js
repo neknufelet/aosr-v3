@@ -2348,7 +2348,9 @@ function panelCard() {
     const keepsRule = Boolean(rule) && draft?.materialId === "" && items.every(item => item.method === rule.key);
     // 最佳化材料也要連清單都跟規則同一份才算：選中的區套用後的清單（照自己的清單加減）有一區跟規則的不一樣就不標。
     const ruleList = sameAs === "search" ? rule.zones[0].allowed : null;
-    const listsAsRule = !ruleList || !draft || (panelTicks(items)?.lists.every(list => sameList(list, ruleList)) ?? true);
+    // 還沒點任何一項（混選時 draft 是 null）也照「現在按最佳化材料、清單不動」逐區試算，不直接當一樣（#1468 分區 P3 #1203-a）。
+    const tried = ruleList ? items.map(item => tickedList(item, draft?.ticks ?? {})) : [];
+    const listsAsRule = !ruleList || tried.some(list => !list) || tried.every(list => sameList(list, ruleList));
     const sameHere = sameAs === mode && listsAsRule && (mode !== "fixed" || draft?.mode !== "fixed" || (ruleMaterial !== null && draft.materialId === ruleMaterial) || keepsRule);
     if (sameHere && mode !== "keep_original") { const same = el("span", "zv-same", "＝其他牆面"); same.id = "zone-panel-same"; same.dataset.mode = mode; words.append(same); }
     row.append(radio, words);

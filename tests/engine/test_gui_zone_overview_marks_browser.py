@@ -47,3 +47,29 @@ def _apply_settled(page: Page) -> None:
     """套用鈕已經按了（呼叫的人等著那一批的回覆）：等頁面靜下來、小框收起。"""
     _settled(page)
     expect(page.locator("#zone-panel")).to_have_count(0)
+
+
+def test_a_mixed_pick_gets_no_same_as_rule_mark_when_one_zone_would_keep_a_different_list(tmp_path: Path, browser: Browser) -> None:
+    """#1203-a（Astra 補審 #1203 第 2 條）：其他牆面是最佳化材料「48K＋不貼」（13 區）；後牆一區另外是「24K＋不貼」，左牆整面不貼。
+    兩區一起選（做法不同，面板一開始什麼都沒點）：按最佳化材料的話 24K 那一區照樣是自己那一份，套用後跟其他牆面不一樣，
+    所以「最佳化材料」那一項不准標「＝其他牆面」（修前還沒點就直接當一樣）。只選一塊照規則的區：照標。"""
+    short = {"mode": "search", "allowed": ["glass_wool_48k", "none"]}
+    _prepare(tmp_path, {"schema_version": "aosr.zone_design.v1", "scheme_id": SAMPLE, "left_right_symmetry": "off", "zones": {
+        "yL": dict.fromkeys(("z3", "auto1", "auto2"), short),
+        "y0": {**dict.fromkeys(("z1", "auto2", "auto3", "auto4"), short), "auto1": {"mode": "search", "allowed": ["glass_wool_24k", "none"]}},
+        "xL": dict.fromkeys((f"auto{n}" for n in range(1, 7)), short),
+        "x0": {"whole_wall": {"mode": "keep_original"}}}})
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
+        _click_zone(page, "y0/auto1")
+        _click_zone(page, "x0/whole_wall")
+        expect(page.locator("#zone-panel-option-search")).to_be_visible()
+        expect(page.locator("#zone-panel-mode-search")).not_to_be_checked()
+        expect(page.locator("#zone-panel-same")).to_have_count(0)
+        page.locator("#zone-panel-cancel").click()
+        expect(page.locator("#zone-panel")).to_have_count(0)
+        _click_zone(page, "yL/z3")
+        expect(page.locator("#zone-panel-option-search #zone-panel-same")).to_have_text("＝其他牆面")
+        assert watched.page_errors == [] and watched.console_errors == []
