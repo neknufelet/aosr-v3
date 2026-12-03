@@ -308,7 +308,7 @@ def _inside_mask(points: FloatArray, triangles: Sequence[LayerTriangle], weld_m:
     """每個點各自取前三條乾淨射線的多數決。"""
     corners = _corners(triangles)
     count = np.zeros(len(points), dtype=np.int64)
-    votes, all_votes = np.zeros_like(count), np.zeros_like(count)
+    votes = np.zeros_like(count)
     # 這裡只辨認幾乎從面上出發的射線；距離取焊點容差的萬分之一，保留真正貼牆的判斷尺度。
     distance_tol = weld_m * 1e-4
     for direction in _RAY_DIRECTIONS:
@@ -317,11 +317,32 @@ def _inside_mask(points: FloatArray, triangles: Sequence[LayerTriangle], weld_m:
             break
         unit = np.array(direction) / np.linalg.norm(direction)
         inside, clean = _parity(points[pending], corners, unit, distance_tol)
-        all_votes[pending] += inside
         votes[pending] += inside & clean
         count[pending] += clean
-    # 極端情況：該點每個方向都不乾淨，才退回全方向的原始奇偶票；有乾淨票就只算那些票。
-    return np.where(count > 0, 2 * votes > count, 2 * all_votes > len(_RAY_DIRECTIONS))
+    result = 2 * votes > count
+    # 極端情況：該點每個方向都不乾淨（原始奇偶票擦邊不可信），才改用廣義繞數判；有乾淨票就只算那些票。
+    fallback = np.flatnonzero(count == 0)
+    if fallback.size:
+        result[fallback] = _winding_inside(points[fallback], corners)
+    return result
+
+
+def _winding_inside(points: FloatArray, corners: FloatArray) -> NDArray[np.bool_]:
+    """用廣義繞數（generalized winding number，封閉網格對這一點張的總立體角除以 4π）判每個點在不在裡面。
+
+    每個三角形的立體角用 Van Oosterom–Strackee 公式（三角形立體角的封閉解）；封閉網格裡面繞數是 ±1、
+    外面是 0，正負只看法線朝內或朝外，所以取絕對值過半就算在裡面。
+    """
+    result = np.zeros(len(points), dtype=np.bool_)
+    for index, point in enumerate(points):
+        a, b, c = (corners[:, k] - point for k in range(3))
+        la, lb, lc = (np.linalg.norm(x, axis=1) for x in (a, b, c))
+        numerator = np.einsum("ij,ij->i", a, np.cross(b, c))
+        denominator = (la * lb * lc + np.einsum("ij,ij->i", a, b) * lc
+                       + np.einsum("ij,ij->i", a, c) * lb + np.einsum("ij,ij->i", b, c) * la)
+        winding = 2.0 * np.arctan2(numerator, denominator).sum() / (4.0 * math.pi)
+        result[index] = abs(float(winding)) > 0.5
+    return result
 
 
 def _on_surface_mask(points: FloatArray, triangles: Sequence[LayerTriangle], tolerance_m: float) -> NDArray[np.bool_]:

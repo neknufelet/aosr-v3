@@ -10,6 +10,7 @@ import math
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 import rhino3dm
 
@@ -166,6 +167,53 @@ def test_solid_placement_control_inside_and_clear_of_surface(settings: RoomShell
     assert any("在造型「測試塊」裡面" in problem.text for problem in buried.problems)
     clear = check_room_shell(replace(room, seats=(replace(seat, position=(3.01, 2.1, 1.4)),)), settings)
     assert clear.ok, clear.problems
+
+
+def _ray_tip_hull() -> tuple[LayerTriangle, ...]:
+    """九條判內外射線的原始（沒正規化）端點圍成的凸包（convex hull，包住這些點的最小凸多面體），法線朝內。
+
+    原點朝每個方向射出去都正好打到一個頂點，九條射線全擦邊，判內外只能走退路。
+    """
+    from scipy.spatial import ConvexHull
+
+    tips = np.array(room_shell._RAY_DIRECTIONS)
+    hull = ConvexHull(tips)
+    # equations 每列是 n·x + d，凸包裡面小於零；原點代進去就是 d，逐面核過才算真的在裡面。
+    assert (hull.equations[:, 3] < 0).all()
+    triangles = []
+    for simplex in hull.simplices:
+        a, b, c = (tuple(float(x) for x in tips[i]) for i in simplex)
+        normal = np.cross(np.subtract(b, a), np.subtract(c, a))
+        if float(normal @ np.add(np.add(a, b), c)) > 0:
+            b, c = c, b
+        triangles.append(LayerTriangle("Wall", a, b, c))
+    return tuple(triangles)
+
+
+def test_point_inside_when_every_ray_grazes(settings: RoomShellImportSettings) -> None:
+    """#1301-5：九條射線都擦邊的房內點，退路不准用原始票數判成房外。"""
+    shell = _ray_tip_hull()
+    assert signed_volume(shell) < 0
+    corners = room_shell._corners(shell)
+    # 距離容差取零是最嚴的：零都判不乾淨，產品用的那個正容差只會更不乾淨，所以這題一定走到退路。
+    for direction in room_shell._RAY_DIRECTIONS:
+        unit = np.array(direction) / np.linalg.norm(direction)
+        _, clean = room_shell._parity(np.zeros((1, 3)), corners, unit, 0.0)
+        assert not clean.any()
+    assert room_shell._inside_mask(np.zeros((1, 3)), shell, settings.weld_m).tolist() == [True]
+    room = RoomShell("m", shell, (), (Placement("SPK_FLOOR", (0.1, 0.1, 0.1), (1.0, 0.0, 0.0)),),
+                     (Placement("SEAT_MAIN", (0.0, 0.0, 0.0), (-1.0, 0.0, 0.0)),))
+    report = check_room_shell(room, settings)
+    assert not any(problem.code == "placement_outside" for problem in report.problems), report.problems
+
+
+def test_point_outside_ray_tip_hull_control(settings: RoomShellImportSettings) -> None:
+    """#1301-5 控制組：同一個凸包外面的點照判房外；退路那支函式本身也分得出裡外。"""
+    shell = _ray_tip_hull()
+    outside = np.array([[2.0, 0.0, 0.0], [0.0, -1.5, 0.3]])
+    assert room_shell._inside_mask(outside, shell, settings.weld_m).tolist() == [False, False]
+    probes = np.vstack([np.zeros((1, 3)), outside])
+    assert room_shell._winding_inside(probes, room_shell._corners(shell)).tolist() == [True, False, False]
 
 
 def test_seats_and_speakers_must_exist(settings: RoomShellImportSettings) -> None:
