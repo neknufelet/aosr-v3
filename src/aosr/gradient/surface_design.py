@@ -4,25 +4,28 @@
 不算數，網頁行程核左右對稱的綁定（``aosr.gui.gradient_plan``）要建同一組起跑配置，而網頁行程不准載入 JAX
 （``test_web_process_never_imports_jax``）。所以這一檔**不准載入 JAX**，也不准載入會載入 JAX 的模組。
 
-設計變數只有每面棉板厚度（多孔層）與空腔深度（空氣層）；變數名是樣板的 ``layer<層號>.<欄位>``
-（:func:`aosr.materials.variable_names.variable_name`）。純函式，沒有命令列、沒有行程、不印東西。
+設計變數是每面棉板厚度（多孔層）與空腔深度（空氣層），家族另列的其他可調參數（#1564：板厚、槽寬、槽距、孔徑、孔距）
+接在後面；變數名是樣板的 ``layer<層號>.<欄位>``（:func:`aosr.materials.variable_names.variable_name`）。
+純函式，沒有命令列、沒有行程、不印東西。
 """
 from __future__ import annotations
 
+import itertools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from aosr.config.material_gradient import (
-    MOUNT_ON_WALL, MOUNT_RIGID, MOUNTS, MaterialGradientSettings, Mount, is_fixed_target,
+    DEPTH_FIELD, EXTRA_FIELDS, MOUNT_ON_WALL, MOUNT_RIGID, MOUNTS, ExtraVariableSettings, FamilySettings,
+    MaterialGradientSettings, Mount, is_fixed_target,
 )
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import (
-    AirLayer, Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
+    AirLayer, Assembly, ConstantImpedance, Layer, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial, layer_depth_m,
 )
-from aosr.materials.variable_names import variable_name
+from aosr.materials.variable_names import LINKED_MASS_FIELD, linked_mass, mass_per_thickness, variable_name
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.search_library import FixedCandidate, PresetMaterial
 
@@ -30,6 +33,16 @@ _THICKNESS = "thickness_m"
 # 貼在原牆上時原牆收的型別（``MountedOnWall.wall``）：不收本身已是貼牆構造的材料（只有一層巢狀）。
 # 用 type 陳述式：只是型別別名、不在模組層建材料（材料只有一個出生地，``test_material_flow``）。
 type WallMaterial = Assembly | ConstantImpedance | MeasuredImpedance
+
+
+@dataclass(frozen=True)
+class ExtraSpec:
+    """棉厚、空腔以外的一個設計變數（#1564）：樣板變數名、可空的產品規格（取規格用；空的是連續量）、算不算進總深度。
+    盒界在 :class:`SurfaceDesign` 的 ``lower``／``upper`` 裡（接在棉厚、空腔之後）。"""
+
+    name: str
+    choices: tuple[float, ...] | None
+    depth: bool
 
 
 @dataclass(frozen=True)
@@ -67,6 +80,10 @@ class SurfaceDesign:
     # 換上准用清單的固定材料時，材料庫那一筆自己帶的散射係數（#1400）：評分與匯出那一片都改用它
     # （Astra 補審 #1103 r2-N2＝#1121 r2-N4）。None＝這一片照方案場景原本的散射（保留原牆、樣板、沒帶散射的固定材料）。
     scattering: MaterialScattering | None = None
+    # 棉厚、空腔以外的設計變數（#1564），照家族列的順序接在 ``variables`` 的棉厚、空腔之後；舊家族是空的。
+    extras: tuple[ExtraSpec, ...] = ()
+    # 不是變數的層佔的深度（公尺，例如不調的開縫板）：總深度上限要扣掉它。舊家族只有棉與空腔，是 0。
+    fixed_depth_m: float = 0.0
 
     def __post_init__(self) -> None:
         if not self.surface_id.strip():
@@ -83,7 +100,7 @@ class SurfaceDesign:
             if ((self.preset_id is not None and not is_fixed_target(self.preset_id)) or self.family_id is not None
                     or self.variables or self.lower
                     or self.upper or self.thickness_variable is not None or self.cavity_variable is not None
-                    or self.legal_thicknesses_m or self.max_total_depth_m is not None):
+                    or self.legal_thicknesses_m or self.max_total_depth_m is not None or self.extras or self.fixed_depth_m):
                 raise ValueError(f"沒有樣板的面 {self.surface_id} 不收 preset、變數、界或規格")
             return
         if self.kept_material is not None:
@@ -92,7 +109,7 @@ class SurfaceDesign:
             raise ValueError(f"面 {self.surface_id} 貼在原牆上，要給那一面原本的牆（固定阻抗、實測阻抗表或多層構造）")
         if self.mount == MOUNT_ON_WALL and self.material.backing != "rigid":
             raise ValueError(f"面 {self.surface_id} 的樣板背後不是剛背（{self.material.backing}），不能改成貼在原牆上")
-        kinds = _variable_kinds(self.material)
+        kinds = _variable_kinds(self.material) | {extra.name: type(None) for extra in self.extras}
         unknown = [name for name in self.variables if name not in kinds]
         if unknown:
             raise ValueError(f"設計變數名樣板沒有：{unknown}；這個樣板可當設計變數的是 {sorted(kinds)}")
@@ -100,9 +117,10 @@ class SurfaceDesign:
             raise ValueError(f"面 {self.surface_id} 的厚度變數必須是樣板裡多孔層的厚度")
         if self.cavity_variable is not None and kinds.get(self.cavity_variable) is not AirLayer:
             raise ValueError(f"面 {self.surface_id} 的空腔變數必須是樣板裡空氣層的厚度")
-        expected = tuple(name for name in (self.thickness_variable, self.cavity_variable) if name is not None)
+        expected = (*(name for name in (self.thickness_variable, self.cavity_variable) if name is not None),
+                    *(extra.name for extra in self.extras))
         if self.variables != expected:
-            raise ValueError(f"面 {self.surface_id} 的設計變數必須照厚度、空腔排：{list(expected)}")
+            raise ValueError(f"面 {self.surface_id} 的設計變數必須照厚度、空腔、其他參數排：{list(expected)}")
         if len(self.lower) != len(self.variables) or len(self.upper) != len(self.variables):
             raise ValueError(f"面 {self.surface_id} 的上下界數目要等於設計變數數")
         if any(not np.isfinite(low) or not np.isfinite(high) or low > high
@@ -113,6 +131,22 @@ class SurfaceDesign:
             raise ValueError(f"面 {self.surface_id} 要有由薄到厚的合法厚度與總深度上限")
         if self.lower[0] != legal[0] or self.upper[0] != legal[-1]:
             raise ValueError(f"面 {self.surface_id} 的厚度界必須是合法厚度的最薄到最厚")
+        self._check_extras(self.material)
+
+    def _check_extras(self, material: Assembly) -> None:
+        """其他可調參數（#1564）：樣板有那一格、下界大於 0（不准到零）、產品規格在盒界裡；不調的層深度非負有限。"""
+        extra_names = _extra_names(material)
+        if any(extra.name not in extra_names for extra in self.extras):
+            raise ValueError(f"面 {self.surface_id} 的其他可調參數樣板沒有：{[extra.name for extra in self.extras]}；"
+                             f"這個樣板能另外調的是 {sorted(extra_names)}")
+        if not np.isfinite(self.fixed_depth_m) or self.fixed_depth_m < 0.0:
+            raise ValueError(f"面 {self.surface_id} 不調的層的深度要是非負有限數，收到 {self.fixed_depth_m}")
+        first = len(self.variables) - len(self.extras)
+        for extra, low, high in zip(self.extras, self.lower[first:], self.upper[first:], strict=True):
+            if not low > 0.0:
+                raise ValueError(f"面 {self.surface_id} 的 {extra.name} 下界要大於 0，不准到零，收到 {low}")
+            if extra.choices is not None and (not extra.choices or any(not low <= value <= high for value in extra.choices)):
+                raise ValueError(f"面 {self.surface_id} 的 {extra.name} 產品規格要在盒界 {(low, high)} 裡，收到 {extra.choices}")
 
 
 # ---- 一串面：從 preset 組設計 ----
@@ -121,6 +155,71 @@ def _variable_kinds(material: Assembly) -> dict[str, type]:
     """這個樣板可當設計變數的名字 → 那一層的型別（只有多孔層與空氣層的厚度）。"""
     return {variable_name(index, _THICKNESS): type(layer)
             for index, layer in enumerate(material.layers, start=1) if isinstance(layer, PorousLayer | AirLayer)}
+
+
+def _extra_names(material: Assembly) -> set[str]:
+    """這個樣板能另外調的參數名（#1564）：棉與空氣以外的層，``EXTRA_FIELDS`` 裡有寫值的那幾格。"""
+    return {variable_name(index, field) for index, layer in enumerate(material.layers, start=1)
+            if not isinstance(layer, PorousLayer | AirLayer)
+            for field in EXTRA_FIELDS if getattr(layer, field, None) is not None}
+
+
+def _layer_at(layer: Layer, values: Mapping[str, float]) -> Layer:
+    """把一層的幾格換成 ``values``，板厚有寫板重就帶著板重（同 ``construction_diff`` 的板厚帶板重）；重新驗證。"""
+    update: dict[str, object] = dict(values)
+    mass, thickness = getattr(layer, LINKED_MASS_FIELD, None), getattr(layer, DEPTH_FIELD, None)
+    if DEPTH_FIELD in values and mass is not None and thickness is not None:
+        update[LINKED_MASS_FIELD] = linked_mass(values[DEPTH_FIELD], mass_per_thickness(float(mass), float(thickness)))
+    adapter: TypeAdapter[Layer] = TypeAdapter(Layer)
+    return adapter.validate_python({**layer.model_dump(), **update})
+
+
+def layer_with_extras(layer: Layer, values: Mapping[str, float]) -> Layer:
+    """公開版的 :func:`_layer_at`：終點匯出材料換其他可調參數用同一支。"""
+    return _layer_at(layer, values)
+
+
+def _extra_specs(surface_id: str, preset_id: str, material: Assembly,
+                 family: FamilySettings) -> tuple[tuple[ExtraSpec, ...], tuple[float, ...], tuple[float, ...]]:
+    """家族列的其他可調參數 → 設計變數、下界、上界（#1564）。
+
+    每一格要指得到樣板那一層有寫值的欄位、初值等於樣板寫的；每一層照它所有可調格的範圍角（全部高低組合）
+    各建一次，都要是合法的層（例如縫寬要小於縫距、微孔孔徑不能超過分界）——下降只在盒界裡走，角上都合法、中間才不會走出去。"""
+    specs: list[ExtraSpec] = []
+    lower: list[float] = []
+    upper: list[float] = []
+    names = _extra_names(material)
+    by_layer: dict[int, list[ExtraVariableSettings]] = {}
+    for item in family.extra:
+        name = variable_name(item.layer, item.field)
+        if name not in names:
+            raise ValueError(f"家族 {family.id} 的{item.words()}在構造 {preset_id} 裡沒有（只能調棉與空氣以外、有寫值的"
+                             f" {list(EXTRA_FIELDS)}）；這個構造能另外調的是 {sorted(names)}")
+        written = getattr(material.layers[item.layer - 1], item.field)
+        if written != item.initial_m:
+            raise ValueError(f"家族 {family.id} 的{item.words()}初值 {item.initial_m} 要等於構造 {preset_id} 寫的 {written}")
+        specs.append(ExtraSpec(name, item.choices_m, item.counts_depth))
+        lower.append(item.range_m[0])
+        upper.append(item.range_m[1])
+        by_layer.setdefault(item.layer, []).append(item)
+    for index, items in by_layer.items():
+        layer = material.layers[index - 1]
+        for corner in itertools.product(*((item.range_m[0], item.range_m[1]) for item in items)):
+            values = {item.field: value for item, value in zip(items, corner, strict=True)}
+            try:
+                _layer_at(layer, values)
+            except ValidationError as error:
+                problem = "；".join(str(detail["msg"]) for detail in error.errors())
+                raise ValueError(f"面 {surface_id} 的構造 {preset_id} 第 {index} 層在範圍的角上不合法（{values}）：{problem}；"
+                                 "請把範圍收窄到每個角都做得出來") from error
+    return tuple(specs), tuple(lower), tuple(upper)
+
+
+def _fixed_depth(material: Assembly, extras: Sequence[ExtraSpec]) -> float:
+    """不是變數的層（棉與空腔以外、板厚不調的）佔的深度（公尺）；舊家族只有棉與空腔，是 0.0。"""
+    tuned = {extra.name for extra in extras if extra.depth}
+    return sum((layer_depth_m(layer) for index, layer in enumerate(material.layers, start=1)
+                if not isinstance(layer, PorousLayer | AirLayer) and variable_name(index, DEPTH_FIELD) not in tuned), 0.0)
 
 
 def wall_surface_ids() -> tuple[str, ...]:
@@ -143,8 +242,8 @@ def _surface_design(surface_id: str, preset_id: str, settings: MaterialGradientS
         raise ValueError(f"preset {preset_id} 不是多層構造，沒有厚度可當設計變數")
     porous = [index for index, layer in enumerate(material.layers, start=1) if isinstance(layer, PorousLayer)]
     air = [index for index, layer in enumerate(material.layers, start=1) if isinstance(layer, AirLayer)]
-    if len(porous) != 1 or len(air) > 1 or len(porous) + len(air) != len(material.layers):
-        raise ValueError(f"preset {preset_id} 必須是一層棉板、最多一層空腔，沒有別的層")
+    if len(porous) != 1 or len(air) > 1:
+        raise ValueError(f"preset {preset_id} 必須是一層棉板、最多一層空腔（板、布之類的層可以有，#1564）")
     thickness = variable_name(porous[0], _THICKNESS)
     cavity = variable_name(air[0], _THICKNESS) if air else None
     lower = [family.thicknesses_m[0]]
@@ -152,12 +251,17 @@ def _surface_design(surface_id: str, preset_id: str, settings: MaterialGradientS
     if cavity is not None:
         lower.append(family.cavity_range_m[0])
         upper.append(family.cavity_range_m[1])
+    extras, extra_lower, extra_upper = _extra_specs(surface_id, preset_id, material, family) if family.extra else ((), (), ())
+    if _fixed_depth(material, extras) != family.fixed_depth_m:
+        raise ValueError(f"家族 {family.id} 寫的不調的層深度 {family.fixed_depth_m} m 跟構造 {preset_id} 量的 "
+                         f"{_fixed_depth(material, extras)} m 不同")
     return SurfaceDesign(
         surface_id=surface_id, preset_id=preset_id, family_id=family.id, material=material,
-        variables=tuple(name for name in (thickness, cavity) if name is not None),
-        lower=tuple(lower), upper=tuple(upper), thickness_variable=thickness, cavity_variable=cavity,
+        variables=(*(name for name in (thickness, cavity) if name is not None), *(extra.name for extra in extras)),
+        lower=(*lower, *extra_lower), upper=(*upper, *extra_upper), thickness_variable=thickness, cavity_variable=cavity,
         legal_thicknesses_m=family.thicknesses_m, max_total_depth_m=family.max_total_depth_m,
-        mount=mount, backing_material=_backing(surface_id, material, mount, kept))
+        mount=mount, backing_material=_backing(surface_id, material, mount, kept),
+        extras=extras, fixed_depth_m=family.fixed_depth_m)
 
 
 def _backing(surface_id: str, material: Assembly, mount: Mount,
