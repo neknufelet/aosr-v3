@@ -1744,7 +1744,7 @@ async function bootInputPage() {
   $("speaker-mount").onchange = () => action(() => editInput("mount", $("speaker-mount").value));
   $("representative").onchange = () => action(() => editInput("representative", $("representative").checked));
   for (const name of Object.keys(inputDefaults.shortcuts)) {
-    $(`shortcut-${name}`).textContent = `${inputDefaults.shortcuts[name].label}姿勢`;
+    $(`shortcut-${name}`).textContent = `${inputDefaults.shortcuts[name].label}模式`;
     $(`shortcut-${name}`).onclick = () => action(() => editInput("shortcut", name));
   }
   setInterval(() => runAutosave(), AUTOSAVE_MS);
