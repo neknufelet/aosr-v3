@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 import pytest
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Page, Route, expect
 from aosr.gui import reference_only
 from tests.engine._zone_material_steps import open_groups
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
@@ -208,6 +208,40 @@ def test_back_to_the_other_walls_goes_through_when_every_zone_set_apart_already_
         _settled(page)
         assert _allowed(page)["y0/s"] == LISTED
         expect(page.locator("#zone-page-note")).not_to_contain_text("才能改回跟其他牆面一樣")
+        assert (watched.console_errors, watched.page_errors) == ([], [])
+
+
+_USER_FILE_PROBLEM = "考卷植的：使用者檔壞了"
+
+
+def _user_file_broken(page: Page) -> None:
+    """材料庫回覆照伺服器的，只多一句「使用者檔讀不進來」（網頁這時材料庫沒讀全）；內建的命中那一筆照樣在，只能參考那一格照樣回。"""
+    def broken(route: Route) -> None:
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "user_file_problem": _USER_FILE_PROBLEM})
+    page.route("**/api/materials", broken)
+
+
+def test_back_to_the_other_walls_with_the_library_not_fully_read_says_so_and_changes_nothing(
+        tmp_path: Path, browser: Browser) -> None:
+    """#1468 分區 P3 L3（#1216-e 那一支）：同 #1216-e 那一題的清單（另外指定的那一區本來就有命中那一筆、只多 24K），
+    但材料庫沒讀全（使用者檔讀不進來）：列不出這幾區貼得了哪幾種，不改，照實講材料庫沒讀全
+    （修前講「先在其他牆面取消它」，那不是原因，那一筆本來就在、也不是新加的）。"""
+    shared = [zone for zone in _wall_zones() if zone != "y0/s"]
+    _prepare(tmp_path, {**dict.fromkeys(shared, LISTED), "y0/s": [*LISTED, "glass_wool_24k"]})
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _user_file_broken(page)
+        _open_page(page)
+        open_groups(page)
+        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
+        before = page.evaluate("JSON.stringify([zoneDesign.zones, scheme.scene.surface_zones_by_wall])")
+        page.locator("#zone-special-reset").click()
+        expect(page.locator("#zone-page-note")).to_have_text(
+            f"沒有改：材料庫沒讀全，列不出這幾區貼得了哪幾種（使用者材料庫讀不進來，選單只列內建材料：{_USER_FILE_PROBLEM}）")
+        _settled(page)
+        assert page.evaluate("JSON.stringify([zoneDesign.zones, scheme.scene.surface_zones_by_wall])") == before
+        expect(page.locator("#zone-special-reset")).to_have_count(1)
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 

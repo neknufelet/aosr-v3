@@ -72,6 +72,29 @@ def test_cavity_cells_are_judged_on_the_typed_numbers_before_rounding_to_millime
         assert watched.page_errors == [] and watched.console_errors == []
 
 
+def test_typing_one_cavity_cell_equal_to_the_other_untouched_non_whole_centimetre_cell_can_be_applied(
+        tmp_path: Path, browser: Browser) -> None:
+    """#1468 分區 P3 M1（#1225-b 修法帶出來的誤擋）：前牆 z1 存的空腔是 0～2.2 cm、z2 是 1.4～25 cm（考卷編的數字）。
+    z1 只在「從」打 2.2、z2 只在「到」打 1.4（跟沒動的那一格一樣）：都不跳「從」要不大於「到」、套用鈕亮著，套用後寫進那一區
+    （修前打的那一格是公分換公尺沒捨入、沒動的那一格是存的原數，2.2／100 比 0.022 多一個浮點尾數、1.4／100 比 0.014 少一個，被擋）。"""
+    narrowed: dict[str, Doc] = {"z1": {WOOL: {"porous_m": [0.05, 0.2], "cavity_m": [0.0, 0.022]}},
+                "z2": {WOOL: {"porous_m": [0.05, 0.2], "cavity_m": [0.014, 0.25]}}}
+    _prepare_front(tmp_path, _design(narrowed))
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        for zone, end, typed, written in (("z1", "low", "2.2", [0.022, 0.022]), ("z2", "high", "1.4", [0.014, 0.014])):
+            _click_zone(page, f"yL/{zone}")
+            page.locator(_cell(page, WOOL, "cavity", end)).fill(typed)
+            expect(page.locator("#zone-panel-problem")).to_be_hidden()
+            expect(page.locator("#zone-panel-apply")).to_be_enabled()
+            page.locator("#zone-panel-apply").click()
+            _settled(page)
+            expect(page.locator("#zone-panel")).to_have_count(0)
+            assert page.evaluate(f"() => zoneDesign.zones.yL.{zone}.ranges.{WOOL}.cavity_m") == written
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
 # 考卷自編的一筆可調棉，代號剛好是 JavaScript 每個物件都有的內建名字（材料庫收這種代號）。數字是編的。
 CONSTRUCTOR: Doc = {
     "id": "constructor", "label": "自編可調棉（代號 constructor）", "provenance": "literature",

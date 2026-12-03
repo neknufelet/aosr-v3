@@ -428,6 +428,22 @@ def test_recorded_id_only_affects_the_material_mismatch_note(client: TestClient)
     assert code == 200 and stale == {**expected, "note": f"{expected['note']}；設計設定記的那一筆「missing_sample」跟這一區現在的材料對不上"}
 
 
+def test_a_record_that_no_longer_matches_is_flagged_in_the_reply_and_a_matching_one_is_not(client: TestClient) -> None:
+    """#1468 分區 P3 L1：選料紀錄對不上這一區現在的材料時，回覆多一格 picked_mismatch（網頁看這一格講那一句，不靠字串推）；
+    沒有紀錄、紀錄對得上（記的就是現在那一塊裸構造）都沒有這一格，回覆跟之前逐位相同。"""
+    entry = construction("rigid", id="rigid_sample")
+    assert client.put("/api/materials/rigid_sample", json=entry).status_code == 200
+    scheme = _cut_document()
+    choice = {"choice": "fixed", "material_id": PRESET}
+    code, stale = _post(client, scheme, "z1", **choice, picked_entry="missing_sample")
+    assert code == 200 and stale.get("picked_mismatch") is True, stale
+    code, plain = _post(client, scheme, "z1", **choice, picked_entry=None)
+    assert code == 200 and "picked_mismatch" not in plain, plain
+    _put(scheme, "z1", {"kind": "assembly", "backing": "rigid", "layers": entry["layers"]})
+    code, kept = _post(client, scheme, "z1", **choice, picked_entry="rigid_sample")
+    assert code == 200 and "picked_mismatch" not in kept and "對不上" not in cast(str, kept["note"]), kept
+
+
 @pytest.mark.parametrize("bare", [False, True])
 @pytest.mark.parametrize("original", [None, "before"])
 @pytest.mark.parametrize("choice", ["original", "rigid_sample", PRESET])

@@ -50,6 +50,34 @@ def test_cancel_pressed_while_a_click_waits_for_the_pairing_stays_cancelled_when
         assert watched.page_errors == [] and watched.console_errors == []
 
 
+def test_leaving_a_face_while_a_click_waits_for_the_pairing_drops_the_late_click(tmp_path: Path, browser: Browser) -> None:
+    """#1468 分區 P3 L2（#1272-c 同類）：一區都沒選，從右欄打開前牆的正視圖；限制檢查重問、回覆還在路上，這時點前牆 b
+    （要等配對回來才知道對面是誰，先等著），接著按「← 回 3D」。回覆回來之後還是一區都沒選、面板沒開
+    （修前關面時選取本來就是空的，不算清掉選取，晚到的那一下在已經關掉的面選上那一對、打開面板）。"""
+    _prepare(tmp_path, ALL_CUTS, _design({"x0": ["b", "a"], "y0": ["s"], "yL": ["s"]}))
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_page(page)
+        page.locator("#zone-face-row-x0").click()
+        expect(page.locator("#zone-face-map")).to_be_visible()
+        held: list[Route] = []
+        page.route(_HOLD, lambda route: held.append(route))
+        with page.expect_request(_HOLD):
+            page.evaluate("() => { refreshZoneLimits(); }")
+        page.locator("#zone-face-map [data-wall='x0'][data-zone='b'] .zv-fill").click()
+        page.locator("#zone-face-back").click()
+        expect(page.locator("#zone-face-map")).to_have_count(0)
+        with page.expect_response(_HOLD):
+            held[0].continue_()
+        _release(held)  # 扣著的整份放掉再拿掉攔截（攔截一直開著，拿掉不會順手放行，test_gui_browser._open）
+        page.unroute(_HOLD)
+        _settled(page)
+        expect(page.locator("#zone-symmetry")).to_have_attribute("data-state", "paired")
+        assert page.evaluate("() => selected.length") == 0
+        expect(page.locator("#zone-panel")).to_have_count(0)
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
 PANEL = "curve_panel"
 _SHOW = "#zone-panel-show"
 

@@ -5,6 +5,8 @@
 右牆 xL 有門有窗）、合成材料庫（``_sample_material_library``）與考卷自編的構造（``_construction_cases``）。"""
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -12,7 +14,7 @@ from playwright.sync_api import Browser, Page, expect
 
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._zone_material_steps import pick_fixed_row
+from tests.engine._zone_material_steps import pick_fixed_row, wait_candidates_shown
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
 from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone, _open_overview, _prepare, _settled
@@ -48,6 +50,81 @@ def _apply_settled(page: Page) -> None:
     """套用鈕已經按了（呼叫的人等著那一批的回覆）：等頁面靜下來、小框收起。"""
     _settled(page)
     expect(page.locator("#zone-panel")).to_have_count(0)
+
+
+Doc = dict[str, object]
+
+
+def _zone_in(document: Doc, wall: str, zone: str) -> Doc:
+    zones = cast(dict[str, list[Doc]], cast(Doc, document["scene"])["surface_zones_by_wall"])
+    return next(item for item in zones[wall] if item.get("id") == zone)
+
+
+def _with_original(tmp_path: Path, zones: Doc, edit: Callable[[Doc, Doc], None]) -> None:
+    """樣本方案另存一份原方案 ``before``，設計設定指著它；``edit(現在這一份, 原方案)`` 改兩份裡的區。"""
+    _prepare(tmp_path, {"scheme_id": SAMPLE, "original_scheme_id": "before", "zones": zones})
+    path = tmp_path / "schemes" / f"{SAMPLE}.json"
+    now = cast(Doc, json.loads(path.read_bytes()))
+    before = cast(Doc, json.loads(path.read_bytes())) | {"scheme_id": "before"}
+    edit(now, before)
+    (path.parent / "before.json").write_text(json.dumps(before), encoding="utf-8")
+    path.write_text(json.dumps(now), encoding="utf-8")
+
+
+def _batch_change(page: Page) -> Doc:
+    """按套用，回那一批回覆裡的第一區。"""
+    with page.expect_response(lambda response: response.url.endswith("/api/zone-material/batch")) as batch:
+        page.locator("#zone-panel-apply").click()
+    return cast(Doc, batch.value.json()["changes"][0])
+
+
+def test_a_matching_record_adds_no_server_sentence_when_the_zone_goes_to_the_program(tmp_path: Path, browser: Browser) -> None:
+    """#1468 分區 P3 L1（a）：前牆 auto1 現在是選上去的自編板（材料庫有這一筆，設計設定記著它、對得上），原方案那一區是原牆。
+    改成最佳化材料套用：伺服器放回原牆，回覆的選料代號是空的（只有單獨構造才回），但紀錄沒有對不上；畫面不多一句沒標區名的
+    「這一區放回原牆」（修前只要記著代號、回覆沒帶，就把伺服器那一句加上去）。"""
+    panel = construction("rigid", id="kept_panel", label="自編留著板")
+    _with_original(tmp_path, {"yL": {"auto1": {"mode": "fixed", "picked_entry": "kept_panel"}}},
+                   lambda now, before: _zone_in(now, "yL", "auto1").update(
+                       material={"kind": "assembly", "layers": panel["layers"], "backing": panel["backing"]}))
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/kept_panel", data=panel).ok
+        _open_overview(page)
+        _click_zone(page, "yL/auto1")
+        page.locator("#zone-panel-mode-search").check()
+        wait_candidates_shown(page)
+        change = _batch_change(page)
+        assert change.get("picked_entry") is None and change["note"] == "這一區放回原牆" and not change.get("picked_mismatch"), change
+        _apply_settled(page)
+        note = page.locator("#zone-page-note")
+        expect(note).to_contain_text("1 區改成「最佳化材料」")
+        expect(note).not_to_contain_text("這一區放回原牆")
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def _unmount_original_ceiling(now: Doc, before: Doc) -> None:
+    """原方案天花 z1 是貼棉之前那一塊（樣本方案那一區貼層背後的天花板），現在這一份照樣本（貼了棉）。"""
+    zone = _zone_in(before, "ceiling", "z1")
+    zone["material"] = cast(Doc, zone["material"])["wall"]
+
+
+def test_a_record_that_no_longer_matches_is_said_even_when_the_pick_equals_the_original(tmp_path: Path, browser: Browser) -> None:
+    """#1468 分區 P3 L1（b）：天花 z1 現在是天花板貼了棉，設計設定卻記著「missing_sample」（材料庫沒有這一筆），原方案那一區是沒貼的天花板。
+    改成指定材料「天花 礦纖板＋泡棉 45 mm＋22 cm 空腔」（跟原方案那一區一模一樣）套用：伺服器回「跟原本一樣」、說明後面接
+    「…對不上」；畫面除了「選的跟原本一樣」，還要講對不上（修前回覆是 same_as_original 就把那一句吞掉）。"""
+    _with_original(tmp_path, {"ceiling": {"z1": {"mode": "fixed", "picked_entry": "missing_sample"}}}, _unmount_original_ceiling)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        _click_zone(page, "ceiling/z1")
+        pick_fixed_row(page, "sample_ceiling_board_foam45_gap22cm")
+        change = _batch_change(page)
+        assert change["same_as_original"] is True and "對不上" in cast(str, change["note"]), change
+        _apply_settled(page)
+        note = page.locator("#zone-page-note")
+        expect(note).to_contain_text("選的跟原本一樣")
+        expect(note).to_contain_text("設計設定記的那一筆「missing_sample」跟這一區現在的材料對不上")
+        assert watched.page_errors == [] and watched.console_errors == []
 
 
 def test_a_mixed_pick_gets_no_same_as_rule_mark_when_one_zone_would_keep_a_different_list(tmp_path: Path, browser: Browser) -> None:
