@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Literal, Self
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from aosr.config.material_gradient import (
     NONE_TARGET, ExportSettings, FamilySettings, MaterialGradientSettings, centimeters, is_fixed_target,
@@ -37,6 +37,13 @@ class ZoneRange(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     porous_m: tuple[float, float]
     cavity_m: tuple[float, float] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("porous_m", "cavity_m", mode="after")
+    @classmethod
+    def _positive_zero(cls, pair: tuple[float, float] | None) -> tuple[float, float] | None:
+        """負零統一成正零（加 0.0 只改零的符號、其他數字逐位不變）：``-0`` 與 ``0`` 用 ``==`` 相等、位元不同，綁定面範圍比對
+        放行、投影卻留著符號，下降起點就判綁定斷掉（Astra 補審 #1224 第 7 條）。"""
+        return None if pair is None else (pair[0] + 0.0, pair[1] + 0.0)
 
     @model_validator(mode="after")
     def _ordered(self) -> Self:
