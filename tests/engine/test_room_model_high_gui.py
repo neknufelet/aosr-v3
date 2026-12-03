@@ -24,7 +24,9 @@ from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.paths import config_path
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.rhino_room import read_rhino_room
-from aosr.geometry.room_shell import IN_WALL_SPEAKER, MAIN_SEAT, Placement, RoomShell, check_room_shell
+from aosr.geometry.room_shell import (
+    IN_WALL_SPEAKER, MAIN_SEAT, LayerTriangle, Placement, RoomShell, Solid, check_room_shell,
+)
 from aosr.geometry.shell_faces import ShellFaces, shell_faces
 from aosr.gui.room_model import HARD_KEY
 from aosr.materials.library import builtin_entries
@@ -191,7 +193,6 @@ def test_in_wall_speaker_on_concave_wall_is_moved_into_the_room() -> None:
     assert moved[1:] == on_wall[1:]
 
 
-
 def test_in_wall_speaker_just_behind_a_concave_wall_is_moved_into_the_room() -> None:
     """#1468 M2：嵌牆喇叭在凹牆後面 2 µm，匯入照過（貼牆帶寬是焊點距離），挪牆那一步卻只認 1 µm 以內，留在牆後，
     跑的時候報「聲源不在房間裡面」。要跟支撐平面那一支同一條帶寬，挪到牆前正好一個內移距離。"""
@@ -205,6 +206,35 @@ def test_in_wall_speaker_just_behind_a_concave_wall_is_moved_into_the_room() -> 
     assert moved[0] == 3.0 - SPEAKER_WALL_NUDGE_M
     assert moved[1:] == on_wall[1:]
     assert shell_path_table(faces, moved, seat, max_order=1, tol_m=SHELL_GEOMETRY_TOL_M).path_count > 1
+
+
+def _block(low: tuple[float, float, float], high: tuple[float, float, float]) -> Solid:
+    """房內一塊長方體造型，法線朝外（朝空氣）；每面兩個三角形。"""
+    corner = [(x, y, z) for z in (low[2], high[2]) for y in (low[1], high[1]) for x in (low[0], high[0])]
+    sides = ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5))
+    return Solid("塊", tuple(LayerTriangle("Block", corner[a], corner[b], corner[c])
+                             for p, q, r, t in sides for a, b, c in ((p, q, r), (p, r, t))))
+
+
+def test_in_wall_speaker_on_a_solid_surface_runs_like_one_on_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1468 M3：匯入准嵌牆喇叭貼在造型表面上（跟貼外殼牆一樣），挪牆那一步卻只從外殼平面往內挪，留在造型表面上，
+    跑的時候死在「喇叭到聽位的直線被擋住了」。要跟外殼牆同一個做法：沿造型那一面朝空氣的法線挪一個內移距離，
+    從匯入一路跑完高音那一跑。"""
+    settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
+    on_block, seat = (1.5, 1.0, 1.0), (2.5, 1.0, 1.0)
+    room = dataclasses.replace(_l_shaped_room(), solids=(_block((0.5, 0.5, 0.5), (1.5, 1.5, 1.5)),),
+                               speakers=(Placement(IN_WALL_SPEAKER, on_block, (1.0, 0.0, 0.0)),),
+                               seats=(Placement(MAIN_SEAT, seat, (-1.0, 0.0, 0.0)),))
+    assert check_room_shell(room, settings).ok
+    faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    monkeypatch.setattr(room_shell_high_run, "read_rhino_room", lambda *_: room)
+    names = sorted({t.layer for t in (*room.shell, *room.solids[0].triangles)})
+    result = run({"model_path": "考卷沒有真的檔.3dm", "material_by_layer": dict.fromkeys(names)},
+                 engine_commit="a" * 40, patch_edge_m=2.0)
+    speakers = result["speakers"]
+    assert isinstance(speakers, list) and speakers[0]["position"] == [1.5 + SPEAKER_WALL_NUDGE_M, 1.0, 1.0]
+    assert _off_the_wall(on_block, faces) == (1.5 + SPEAKER_WALL_NUDGE_M, 1.0, 1.0)
+
 
 def test_speaker_on_the_seat_is_refused_in_words(monkeypatch: pytest.MonkeyPatch) -> None:
     """喇叭跟聽位同一點原本算出 NaN、結果檔寫不出來；現在一開始就說人話。"""

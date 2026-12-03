@@ -8,7 +8,7 @@
 - 散射係數跟著每個圖層的材料走（材料庫那一筆的 ``scattering``）；材料沒帶、或選硬牆，就用材料預設值。
 - 「硬牆」那一檔用 :data:`~aosr.config.shell_lane.SHELL_HARD_WALL_IMPEDANCE_RATIO` 倍 ρc。
 - 被擋掉的路徑：同一張路徑表把遮擋拿掉再算一次，多出來的那幾條就是被天雲、板子擋掉的。
-- 嵌在牆上的喇叭（貼著外殼那一面）沿那一面的法線往房內挪 :data:`SPEAKER_WALL_NUDGE_M` 才算得了鏡像。
+- 嵌在牆上的喇叭（貼著外殼或房內造型那一面）沿那一面的法線往空氣那一側挪 :data:`SPEAKER_WALL_NUDGE_M` 才算得了鏡像。
 """
 from __future__ import annotations
 
@@ -134,24 +134,27 @@ def _blocked(faces: ShellFaces, table: ShellPathTable) -> list[dict[str, object]
 
 
 def _off_the_wall(point: tuple[float, float, float], faces: ShellFaces) -> tuple[float, float, float]:
-    """貼著（或差一點點穿出）外殼某一面的點，沿那一面的法線（朝空氣）挪到離面 :data:`SPEAKER_WALL_NUDGE_M`。
+    """貼著（或差一點點穿出）外殼或房內造型某一面的點，沿那一面的法線（朝空氣）挪到離面 :data:`SPEAKER_WALL_NUDGE_M`。
 
-    合過面的淺折牆從它最凸出的頂點（``plane_front``）算起，挪完才過得了路徑表的「在房間裡面」。"""
+    合過面的淺折牆從它最凸出的頂點（``plane_front``）算起，挪完才過得了路徑表的「在房間裡面」。
+    匯入准嵌牆喇叭貼在造型表面上（跟貼外殼牆一樣），所以造型的面也照同一個做法挪；不挪就留在造型表面上，
+    到聽位的直線被造型自己擋住（#1468 M3）。"""
     moved = np.asarray(point, dtype=np.float64)
     planes = np.unique(faces.plane_of[:faces.shell_triangles])
+    solid_planes = np.unique(faces.plane_of[faces.shell_triangles:])  # 同一個平面只收同一個物件，跟外殼不重疊
     for plane in planes[faces.supporting[planes]]:
         height = float(moved @ faces.plane_normals[plane] - faces.plane_offsets[plane])
         limit = float(faces.plane_front[plane]) + SPEAKER_WALL_NUDGE_M
         if -limit < height < limit:
             moved = moved + (limit - height) * faces.plane_normals[plane]
-    for plane in planes[~faces.supporting[planes]]:
+    # 不是支撐平面的外殼面（凹牆）與造型的面：延伸平面會穿過房內，要確認投影點落在那一面的三角形上。
+    for plane in np.concatenate((planes[~faces.supporting[planes]], solid_planes)):
         normal = faces.plane_normals[plane]
         height = float(moved @ normal - faces.plane_offsets[plane])
         # 帶寬跟支撐平面那一圈一樣：匯入准嵌牆喇叭差一點點穿到牆後（焊點距離以內），只認 1 µm 就留在牆後（#1468 M2）。
         limit = float(faces.plane_front[plane]) + SPEAKER_WALL_NUDGE_M
         if not -limit < height < limit:
             continue
-        # 凹牆的延伸平面會穿過房內，要確認投影點落在牆的三角形上。
         projected = moved - height * normal
         hit = locate_on_planes(projected[None, :], np.array([plane], dtype=np.int64), faces, SHELL_GEOMETRY_TOL_M)
         if hit[0] >= 0:
