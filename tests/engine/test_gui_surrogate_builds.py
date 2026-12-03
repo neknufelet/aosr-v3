@@ -149,9 +149,10 @@ def test_installed_build_records_progress_and_settings(installed: tuple[Path, Su
     _, _, view = installed
     progress = SurrogateProgress.model_validate(view["progress"])
     reduced = load_reduced_model_settings(config_path("fem_reduced.toml"))
-    assert progress.max_full_solves == reduced.max_full_solves and progress.stop_residual == 1e-4 != reduced.stop_residual
+    # 這一次的值跟預設相同（#1603 起）；跟預設不同的值有記進進度檔，由 LOOSE 那一題考。
+    assert progress.max_full_solves == reduced.max_full_solves and progress.stop_residual == STRICT.stop_residual
     stored = load_reduced(_slot_npz(installed[0])).ledger.settings
-    assert stored == reduced.model_copy(update={"stop_residual": 1e-4})
+    assert stored == reduced.model_copy(update={"stop_residual": STRICT.stop_residual})
     assert progress.workers == 1 and progress.dense_threads == 1 and progress.patches == 7
     assert progress.rounds and progress.rank == progress.rounds[-1].rank and progress.stop_reason == STOP_RESIDUAL_MET
     sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
