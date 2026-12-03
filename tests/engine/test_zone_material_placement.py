@@ -63,8 +63,9 @@ def test_a_batch_reapplying_an_old_off_face_construction_to_its_own_zone_goes_th
     fresh = {"wall": "x0", "zone": "whole_wall", "choice": "fixed", "material_id": entry.id, "picked_entry": None}
     with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://localhost") as client:
         again = client.post("/api/zone-material/batch", json={"scheme": document, "changes": [kept, fresh]})
+        # 對照組：地板還是原本的阻抗、沒貼過這一筆，一樣送 picked_entry null（網頁對貼在原牆上的構造本來就送 null）。
         newly = client.post("/api/zone-material/batch",
-                            json={"scheme": document, "changes": [{**kept, "picked_entry": None}, fresh]})
+                            json={"scheme": zone_document(), "changes": [{**kept, "picked_entry": None}, fresh]})
     assert again.status_code == 200, again.text
     assert len(again.json()["changes"]) == 2
     assert newly.status_code == 400 and "地板" in newly.json()["error"]
