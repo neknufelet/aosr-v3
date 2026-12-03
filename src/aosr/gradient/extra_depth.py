@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 import numpy as np
 from numpy.typing import NDArray
 
-from aosr.config.material_gradient import MaterialGradientSettings, is_fixed_target
+from aosr.config.material_gradient import MaterialGradientSettings, is_fixed_target, room_under_fixed
 from aosr.gradient.surface_design import SurfaceDesign
 
 FloatVector = NDArray[np.floating]
@@ -26,8 +26,7 @@ def layered(design: SurfaceDesign) -> bool:
 def design_top(design: SurfaceDesign, dtype: type[np.floating]) -> np.floating:
     """一面「厚度＋空腔＋板厚」的上限（θ 的精度）：總深度上限扣掉不調的層（同 ``depth_limits``）。"""
     assert design.max_total_depth_m is not None
-    top = design.max_total_depth_m - design.fixed_depth_m if design.fixed_depth_m else design.max_total_depth_m
-    return dtype(top)
+    return dtype(room_under_fixed(design.max_total_depth_m, design.fixed_depth_m))
 
 
 def extra_start(design: SurfaceDesign, offset: int) -> int:

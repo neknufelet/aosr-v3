@@ -23,9 +23,10 @@ from aosr.config.material_gradient import (
 )
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import (
-    AirLayer, Assembly, ConstantImpedance, Layer, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial, layer_depth_m,
+    AirLayer, Assembly, ConstantImpedance, Layer, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
 )
-from aosr.materials.variable_names import LINKED_MASS_FIELD, linked_mass, mass_per_thickness, variable_name
+from aosr.materials.library import tuned_layer, untuned_depth_m
+from aosr.materials.variable_names import variable_name
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.search_library import FixedCandidate, PresetMaterial
 
@@ -164,19 +165,9 @@ def _extra_names(material: Assembly) -> set[str]:
             for field in EXTRA_FIELDS if getattr(layer, field, None) is not None}
 
 
-def _layer_at(layer: Layer, values: Mapping[str, float]) -> Layer:
-    """把一層的幾格換成 ``values``，板厚有寫板重就帶著板重（同 ``construction_diff`` 的板厚帶板重）；重新驗證。"""
-    update: dict[str, object] = dict(values)
-    mass, thickness = getattr(layer, LINKED_MASS_FIELD, None), getattr(layer, DEPTH_FIELD, None)
-    if DEPTH_FIELD in values and mass is not None and thickness is not None:
-        update[LINKED_MASS_FIELD] = linked_mass(values[DEPTH_FIELD], mass_per_thickness(float(mass), float(thickness)))
-    adapter: TypeAdapter[Layer] = TypeAdapter(Layer)
-    return adapter.validate_python({**layer.model_dump(), **update})
-
-
 def layer_with_extras(layer: Layer, values: Mapping[str, float]) -> Layer:
-    """公開版的 :func:`_layer_at`：終點匯出材料換其他可調參數用同一支。"""
-    return _layer_at(layer, values)
+    """終點匯出材料換其他可調參數（同材料庫的 :func:`~aosr.materials.library.tuned_layer`，板厚帶板重）。"""
+    return tuned_layer(layer, values)
 
 
 def _extra_specs(surface_id: str, preset_id: str, material: Assembly,
@@ -207,7 +198,7 @@ def _extra_specs(surface_id: str, preset_id: str, material: Assembly,
         for corner in itertools.product(*((item.range_m[0], item.range_m[1]) for item in items)):
             values = {item.field: value for item, value in zip(items, corner, strict=True)}
             try:
-                _layer_at(layer, values)
+                tuned_layer(layer, values)
             except ValidationError as error:
                 problem = "；".join(str(detail["msg"]) for detail in error.errors())
                 raise ValueError(f"面 {surface_id} 的構造 {preset_id} 第 {index} 層在範圍的角上不合法（{values}）：{problem}；"
@@ -218,8 +209,8 @@ def _extra_specs(surface_id: str, preset_id: str, material: Assembly,
 def _fixed_depth(material: Assembly, extras: Sequence[ExtraSpec]) -> float:
     """不是變數的層（棉與空腔以外、板厚不調的）佔的深度（公尺）；舊家族只有棉與空腔，是 0.0。"""
     tuned = {extra.name for extra in extras if extra.depth}
-    return sum((layer_depth_m(layer) for index, layer in enumerate(material.layers, start=1)
-                if not isinstance(layer, PorousLayer | AirLayer) and variable_name(index, DEPTH_FIELD) not in tuned), 0.0)
+    return untuned_depth_m(material.layers, {index for index in range(1, len(material.layers) + 1)
+                                             if variable_name(index, DEPTH_FIELD) in tuned})
 
 
 def wall_surface_ids() -> tuple[str, ...]:

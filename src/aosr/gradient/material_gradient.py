@@ -31,7 +31,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from aosr.config.material_gradient import (
-    DescentSettings, MaterialGradientSettings,
+    DescentSettings, MaterialGradientSettings, room_under_fixed,
 )
 from aosr.config.physics_constants import PhysicsConstants
 from aosr.config.porous_model_ranges import PorousModelRanges
@@ -239,7 +239,7 @@ def depth_limits(designs: Sequence[SurfaceDesign]) -> tuple[DepthLimit, ...]:
         cavity = offset + 1 if design.cavity_variable is not None else None
         first = offset + len(design.variables) - len(design.extras)
         extras = tuple(first + index for index, extra in enumerate(design.extras) if extra.depth)
-        top = design.max_total_depth_m - design.fixed_depth_m if design.fixed_depth_m else design.max_total_depth_m
+        top = room_under_fixed(design.max_total_depth_m, design.fixed_depth_m)
         limits.append(DepthLimit(offset, cavity, top, extras))
         offset += len(design.variables)
     return tuple(limits)

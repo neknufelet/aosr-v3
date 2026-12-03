@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tomllib
+from collections.abc import Sequence
 from math import inf, nextafter
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
@@ -52,6 +53,36 @@ def fixed_target_id(target: str) -> str:
     if not is_fixed_target(target) or not target[len(FIXED_TARGET_PREFIX):]:
         raise ValueError(f"{target!r} 不是 {FIXED_TARGET_PREFIX}<材料代號>")
     return target[len(FIXED_TARGET_PREFIX):]
+
+
+def stack_total(thickness: float, cavity: float, plates: Sequence[float], fixed: float) -> float:
+    """一面的總深（#1564），全專案同一個加法順序：「棉厚＋空腔」先加，再依序加給程式調的板厚，最後加不調的層。
+    材料庫、家族設定與搜尋（上限扣不調的層用 :func:`room_under_fixed`）照同一條判，放不放得下才不會兩邊說法不同。"""
+    total = thickness + cavity
+    for value in plates:
+        total = total + value
+    return total + fixed if fixed else total
+
+
+def room_under_fixed(max_total: float, fixed: float) -> float:
+    """加上不調的層 ``fixed`` 不超過 ``max_total`` 的最大值（float64）：「x ≤ 它」跟「x ＋ fixed ≤ 上限」是同一件事。
+    直接相減會差一個捨入（0.043 − 0.018 ＝ 0.024999999999999998，把剛好塞滿的 2.5 cm 棉判成放不下）。"""
+    if not fixed:
+        return max_total
+    guess = max_total - fixed
+    fits, over = guess, guess
+    step = abs(max_total - nextafter(max_total, -inf))
+    while fits + fixed > max_total:
+        fits, step = fits - step, step * 2
+    step = abs(max_total - nextafter(max_total, -inf))
+    while over + fixed <= max_total:
+        over, step = over + step, step * 2
+    while fits < (middle := fits + (over - fits) / 2) < over:
+        if middle + fixed <= max_total:
+            fits = middle
+        else:
+            over = middle
+    return fits
 
 
 def _exact_float(value: object) -> object:
@@ -243,10 +274,6 @@ class FamilySettings(BaseModel):
     # 組設計時對樣板核（#1564）。舊家族只有棉與空腔，是 0、不寫出來。
     fixed_depth_m: ExactFloat = Field(default=0.0, ge=0.0, exclude_if=lambda value: value == 0.0)
 
-    def extra_depth_initial_m(self) -> float:
-        """換樣板初值裡算進總深度的那幾格（板厚）加起來；沒有是 0。"""
-        return sum(item.initial_m for item in self.extra if item.counts_depth)
-
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         if self.id == NONE_TARGET:
@@ -276,10 +303,10 @@ class FamilySettings(BaseModel):
                 raise ValueError(f"家族 {self.id} 的其他可調參數同一格列了兩次")
             if len(self.presets) != 1:
                 raise ValueError(f"家族 {self.id} 有其他可調參數，只能有一個構造（換樣板那一個）")
-            if (self.initial_thickness_m + (0.0 if cavity is None else cavity) + self.extra_depth_initial_m()
-                    + self.fixed_depth_m > self.max_total_depth_m):
+            plates = [item.initial_m for item in self.extra if item.counts_depth]
+            if stack_total(self.initial_thickness_m, 0.0 if cavity is None else cavity, plates, self.fixed_depth_m) > self.max_total_depth_m:
                 raise ValueError(f"家族 {self.id} 的換樣板初值厚度、空腔加板厚超過總深度上限")
-        elif self.initial_thickness_m + (0.0 if cavity is None else cavity) + self.fixed_depth_m > self.max_total_depth_m:
+        elif stack_total(self.initial_thickness_m, 0.0 if cavity is None else cavity, (), self.fixed_depth_m) > self.max_total_depth_m:
             raise ValueError(f"家族 {self.id} 的換樣板初值厚度、空腔加不調的層超過總深度上限")
         return self
 

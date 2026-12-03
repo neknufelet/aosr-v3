@@ -18,7 +18,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aosr.config.material_gradient import (
-    NONE_TARGET, ExportSettings, FamilySettings, MaterialGradientSettings, centimeters, is_fixed_target,
+    NONE_TARGET, ExportSettings, FamilySettings, MaterialGradientSettings, centimeters, is_fixed_target, room_under_fixed, stack_total,
 )
 from aosr.materials.construction_models import Assembly, MeasuredImpedance, layer_depth_m
 from aosr.materials.library import MeasuredTable
@@ -128,8 +128,8 @@ def _has_cavity(family: FamilySettings, cavity: bool | None) -> bool:
 def family_shallowest_m(family: FamilySettings, *, cavity: bool | None = None) -> float:
     """家族排得出的最淺總深（公尺）：最薄棉加空腔下界（沒有空氣層的構造不加）。``cavity`` 同 :func:`family_fit`。"""
     shallowest = family.thicknesses_m[0] + (family.cavity_range_m[0] if _has_cavity(family, cavity) else 0.0)
-    if family.extra or family.fixed_depth_m:  # #1564：最薄的板（板厚下限）與不調的層也佔深度
-        shallowest = shallowest + family.fixed_depth_m + sum(item.range_m[0] for item in family.extra if item.counts_depth)
+    if family.extra or family.fixed_depth_m:  # #1564：最薄的板（板厚下限）與不調的層也佔深度，加法順序同 stack_total
+        shallowest = stack_total(shallowest, 0.0, [item.range_m[0] for item in family.extra if item.counts_depth], family.fixed_depth_m)
     return shallowest
 
 
@@ -169,7 +169,7 @@ def _snap_fits(family: FamilySettings, max_total: float, *, cavity: bool | None 
     if not family.extra and not family.fixed_depth_m:
         return bool(thickness + low <= total)
     # #1564：同 material_gradient.fits_with——上限先扣不調的層，加法照「厚度＋空腔下界」再依序加最薄的板。
-    top = np.float64(max_total - family.fixed_depth_m) if family.fixed_depth_m else total
+    top = np.float64(room_under_fixed(max_total, family.fixed_depth_m))
     sum_ = thickness + low
     for item in family.extra:
         if item.counts_depth:
