@@ -190,6 +190,27 @@ def test_back_to_the_other_walls_says_why_it_cannot_and_changes_nothing(tmp_path
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
+def test_back_to_the_other_walls_goes_through_when_every_zone_set_apart_already_lists_the_bonded_entry(
+        tmp_path: Path, browser: Browser) -> None:
+    """#1216-e（Astra 補審 #1216 第 5 條）：其他牆面的清單有命中那一筆（LISTED）；另外指定的那一區清單本來就有它、只多一種 24K。
+    按「改回跟其他牆面一樣」只是拿掉 24K，命中那一筆不是新加進去的：照改，那一區的清單變成跟其他牆面同一份（命中那一筆留著），
+    「改回」那一顆沒了（修前規則清單裡有它就整個擋，寫「先在其他牆面取消它」）。"""
+    shared = [zone for zone in _wall_zones() if zone != "y0/s"]
+    _prepare(tmp_path, {**dict.fromkeys(shared, LISTED), "y0/s": [*LISTED, "glass_wool_24k"]})
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_page(page)
+        open_groups(page)
+        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
+        expect(page.locator("#zone-special-reset")).to_have_count(1)
+        page.locator("#zone-special-reset").click()
+        expect(page.locator("#zone-special-reset")).to_have_count(0)
+        _settled(page)
+        assert _allowed(page)["y0/s"] == LISTED
+        expect(page.locator("#zone-page-note")).not_to_contain_text("才能改回跟其他牆面一樣")
+        assert (watched.console_errors, watched.page_errors) == ([], [])
+
+
 def test_a_carried_list_left_with_only_nothing_falls_back_to_the_three_wools_on_the_page(tmp_path: Path, browser: Browser) -> None:
     """分區頁（來源：畫面上那一份清單）：那一份是「命中那一筆或不貼」，其他牆面改成最佳化材料時，新的區拿到的不是
     「只有不貼」而是預設的三種玻璃棉＋不貼。來源本來就只有「不貼」的，照舊帶「只有不貼」。"""

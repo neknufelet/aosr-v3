@@ -992,11 +992,21 @@ async function applyRule(method) {
 async function resetSpecial() {
   const method = ruleMethod();
   if (!method) { zoneNote("其他牆面現在貼的不是材料庫裡的一筆，沒辦法照著改回去：先在「其他牆面」選一種", "notice"); return; }
-  // 其他牆面的清單裡有「鋼板直接貼在棉上」的構造（#1208）：那一筆帶不過來，這幾區的清單跟規則永遠差一種、併不回去。
-  // 不改、照講（伺服器給的那一句），不寫「改好了」。
-  const held = method.mode === "search" ? (method.allowed ?? []).find(referenceOnly) : null;
-  if (held) { zoneNote(zoneReference.reset_blocked[held], "notice"); return; }
-  await applyMethod(view.inferred.special.flatMap(group => group.zones), method);
+  const zones = view.inferred.special.flatMap(group => group.zones);
+  // 其他牆面的清單裡有「鋼板直接貼在棉上」的構造（#1208）：那一筆不往新的區帶（listForWall 會拿掉它）。逐區看（#1468 分區 P3 #1216-e）：
+  // 另外指定的區每一區本來就有它，改回只是拿掉多的那幾種，照規則那一份寫、它留著；有一區沒有它（改回會把它加進去），不改、照講
+  // （伺服器給的那一句），不寫「改好了」。修前只要規則清單裡有它就整個擋。
+  const held = method.mode === "search" ? (method.allowed ?? []).filter(referenceOnly) : [];
+  if (!held.length) { await applyMethod(zones, method); return; }
+  const missing = held.find(id => zones.some(item => item.mode !== "search" || !(item.allowed ?? []).includes(id)));
+  if (missing) { zoneNote(zoneReference.reset_blocked[missing], "notice"); return; }
+  const rest = method.allowed.filter(id => !referenceOnly(id)), lists = new Map();
+  for (const item of zones) {
+    const fit = listForWall(item.wall, rest);
+    if (!fit) { zoneNote(zoneReference.reset_blocked[held[0]], "notice"); return; }
+    lists.set(item.id, method.allowed.filter(id => referenceOnly(id) || fit.includes(id)));
+  }
+  await applyMethod(zones, {...method, lists});
 }
 function panelTicks(items) {
   const lists = items.map(item => tickedList(item, draft.ticks));
