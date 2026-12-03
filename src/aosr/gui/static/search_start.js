@@ -643,9 +643,14 @@ function unsavedNow() {
 }
 const UNSAVED_NOW = "喇叭與座位「現在」那幾格、周圍點或天雲角度改了還沒存（紅框或右欄講的那一格先改好），先不檢查";
 window.searchRefillNow = () => { if (facts) { fillNow(true); checkRanges(); window.drawSearchPlan?.(); } };
-// 搜尋前牆不是喇叭現在靠的那一面：「現在」那三格是投影到這面牆量的，改不好也不必改——停用、不擋存也不送，耳高照存
-// （主線審查第一步包二審查 M2：修前那幾格紅框擋住 moveNow，耳高默默沒存，開跑又被「先改好」擋下）。
-const nowAway = () => Boolean(facts) && frontWall() !== facts.front_wall_guess;
+// 照選的前牆量出來的「現在」用不了（間距或離喇叭照顯示取到公分不大於 0：選了垂直的牆、或座位在喇叭跟這面牆之間）：
+// 那三格改不好也不必改——停用、不擋存也不送，耳高照存（主線審查第一步包二審查 M2：修前那幾格紅框擋住 moveNow，
+// 耳高默默沒存，開跑又被「先改好」擋下）。看的是方案現在的位置（不是格子裡打的字），也不看前牆是不是離喇叭最近的那面：
+// 喇叭搬過半寬、最近的牆換了，或上一場選的前牆本來就不是最近那面，量得出來就照樣可改（包二複查 M-A）。
+const nowAway = () => {
+  const now = facts ? nowFor() : null;
+  return Boolean(now) && (cm(now.spacing_m) <= 0 || cm(now.listening_distance_m) <= 0);
+};
 const NOW_AWAY = "現在位置是照另一面牆量的，不影響開跑";
 function moveNow() {
   checkRanges();
@@ -765,9 +770,9 @@ function checkRanges() {
     };
     // 「現在」那幾格是取到公分顯示的：比的時候讓半公分（複審新中 5：真的間距沒出界，顯示的 3.80 比 3.796 大就擋）。
     // 只放過沒動過的那一格（照方案填的）；人手打的照實比（三審：手填 3.80 越過 3.796 不准放行）。
-    // 搜尋前牆不是喇叭現在靠的那一面：「現在」那幾格是投影到這面牆量的，出界照樣紅框（改了不准存），但不算進開跑的判準——
-    // 開跑看候選範圍，伺服器也只核範圍（主線審查第一步第 33 條：選垂直的那面牆，現況量出間距 0，合法的範圍被擋）。
-    const nowWall = frontWall() === facts.front_wall_guess;
+    // 照選的前牆量不出能用的「現在」（nowAway）：那幾格出界照樣紅框，但不算進開跑的判準——開跑看候選範圍，伺服器也只核範圍
+    // （主線審查第一步第 33 條：選垂直的那面牆，現況量出間距 0，合法的範圍被擋）。量得出來就跟喇叭靠的那面牆一樣判（包二複查 M-A）。
+    const nowWall = !nowAway();
     const one = (id, top, word) => {
       const v = value(id), slack = v === nowShown[id] ? 0.005 : 1e-9;
       if (v !== null && (v <= 0 || v > top + slack)) { if (nowWall) flag([id], word); else bad.add(id); }
@@ -796,7 +801,7 @@ function checkRanges() {
   drawBusy();
 }
 
-// 「現在」那三格停用時，喇叭那兩格底下一句白話（M2）；節點第一次要講時才建，換回喇叭靠的那面牆就清空（空的不佔位）。
+// 「現在」那三格停用時，喇叭那兩格底下一句白話（M2）；節點第一次要講時才建，換回量得出來的前牆就清空（空的不佔位）。
 function drawNowAway() {
   const away = nowAway();
   for (const [id] of NOW) byId(id).disabled = away;

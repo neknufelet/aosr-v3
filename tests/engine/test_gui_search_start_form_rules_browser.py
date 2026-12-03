@@ -8,14 +8,16 @@ import json
 from pathlib import Path
 from typing import cast
 
+import pytest
 from playwright.sync_api import Browser, Route, expect
 
 from aosr.gui.input_setup import default_furniture
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
-from tests.engine.test_gui_search_jobs import NAME, Record
+from tests.engine.test_gui_search_jobs import NAME, Record, _body
 from tests.engine.test_gui_search_start_browser import _wait_held
+from tests.engine.test_gui_search_start_posture_previous_browser import _previous
 from tests.engine.test_gui_search_start_ia02_browser import _data, _default, _no_mode, _settings
 
 
@@ -186,4 +188,47 @@ def test_on_a_front_wall_the_speakers_do_not_stand_on_the_ear_height_still_saves
         with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/preview")):
             page.click("#start")
         expect(page.locator("#start-message")).not_to_contain_text("先改好")
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+@pytest.mark.parametrize("how", ["moved", "previous"])
+def test_the_now_fields_stay_editable_on_a_measurable_front_wall_that_is_not_the_nearest_one(
+        browser: Browser, tmp_path: Path, how: str) -> None:
+    """包二複查 M-A：前牆選 x0、量得出現在位置（間距 1.2、離喇叭 2.2），但離兩支喇叭最近的牆是 y0——「現在」三格照樣可改、
+    改了存得進去（修前只要選的牆不是最近那面就停用：拖不動、只能選錯牆或重新整理）。兩條路走到這一步：
+    moved＝開頁時喇叭在 x = 1，離前牆改 2.1（過了半寬，存好重讀後最近的牆變 y0，同一份重讀不重設前牆）；
+    previous＝喇叭與座位本來就在 x = 2.1／4.3，上一場設定的前牆是 x0（不是最近那面），開頁帶入。"""
+    data_dir = _no_mode(_data(tmp_path))
+    path, document = _edit(data_dir)
+    settings = _body()
+    cast(Record, settings["layout"])["front_wall"] = "x0"
+    if how == "previous":  # 同 moved 存好之後的位置：兩支喇叭、主位、周圍點一起往裡 1.1 m
+        for speaker in cast(dict[str, Record], document["speakers"]).values():
+            speaker["x"] = 2.1
+        for point in cast(list[Record], cast(Record, document["receiver_set"])["points"]):
+            cast(list[float], point["position_m"])[0] = {"main": 4.3, "side": 4.4}[cast(str, point["receiver_id"])]
+        path.write_text(json.dumps(document), encoding="utf-8")
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank", fake_clock=True) as watched:
+        page = watched.page
+        if how == "previous":
+            page.route("**/api/search-jobs/previous", lambda route: route.fulfill(json=_previous(settings, stage_one=False)))
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        expect(page.locator("#form-block")).to_be_visible()
+        if how == "moved":
+            expect(page.locator("#now-front")).to_have_value("1")
+            page.fill("#now-front", "2.1")
+            page.locator("#now-front").press("Tab")
+            page.wait_for_function("window.searchFacts()?.front_wall_guess === 'y0'")
+            page.wait_for_function("window.pendingSaves() === null")
+        assert page.evaluate("[window.searchFacts().front_wall_guess, document.getElementById('front-wall').value]") == ["y0", "x0"]
+        expect(page.locator("#now-front")).to_have_value("2.1")
+        for name in ("#now-front", "#now-spacing", "#now-listen"):
+            expect(page.locator(name)).to_be_enabled()
+        assert page.evaluate("document.getElementById('now-away')?.textContent ?? ''") == ""
+        page.fill("#now-spacing", "1.6")
+        page.locator("#now-spacing").press("Tab")
+        page.wait_for_function("window.pendingSaves() === null")
+        speakers = cast(dict[str, Record], json.loads(path.read_text(encoding="utf-8"))["speakers"])
+        assert [(speakers[name]["x"], speakers[name]["y"]) for name in ("left", "right")] == [(2.1, 1.2), (2.1, 2.8)]
+        expect(page.locator("#now-spacing")).to_have_value("1.6")
         _clean(page, watched.page_errors + watched.console_errors)
