@@ -110,7 +110,7 @@ def _slot_npz(data_dir: Path) -> Path:
 def installed(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, SurrogateBuilds, Record]:
     directory = tmp_path_factory.mktemp("surrogate-build")
     data_dir = _data(directory)
-    _, builds = _managers(data_dir, LocalLauncher(directory))
+    _, builds = _managers(data_dir, LocalLauncher(directory, hide_gpu=True))
     # 准用清單有固定材料：建替身要帶開跑選項（#1128，網頁一律帶表單上那一份）；這裡帶開跑預設那一組。
     view = _wait(builds, str(builds.start(NAME, STRICT.model_copy(update={"search": GradientRequest()}))["build_id"]))
     assert view["state"] == "installed", view
@@ -135,6 +135,9 @@ def test_build_installs_a_surrogate_the_search_gate_accepts(installed: tuple[Pat
     assert result["verdict"] == "installed" and result["within_contract"] is True
     assert result["slot"] == str(npz.parent) and result["retired"] is None
     assert view["estimate"] is None and view["actions"] == {"stop": False}
+    # 沒用顯卡就提醒（#1591，老闆 12-03）：這裡把顯卡藏起來，auto 選 CPU，結果檔記原因、網頁那一句一定在。
+    assert result["device"] == "cpu" and "CUDA_VISIBLE_DEVICES" in str(result["device_reason"])
+    assert "沒用顯卡" in str(view["device_warning"]) and "CUDA_VISIBLE_DEVICES" in str(view["device_warning"])
 
 
 def test_installed_build_records_progress_and_settings(installed: tuple[Path, SurrogateBuilds, Record]) -> None:
@@ -295,7 +298,7 @@ def test_stop_during_install_is_recorded_not_obeyed(tmp_path: Path, monkeypatch:
 def test_starved_build_fails_validation_and_never_enters_the_slot(tmp_path: Path) -> None:
     """抓留出驗證沒過也放進格子、或結果沒照實寫兩個差與兩把尺；搜尋開跑要照舊回「要先建替身」。"""
     data_dir = _data(tmp_path)
-    _, builds = _managers(data_dir, LocalLauncher(tmp_path))
+    _, builds = _managers(data_dir, LocalLauncher(tmp_path, hide_gpu=True))
     view = _wait(builds, str(builds.start(NAME, QUICK.model_copy(update={"max_full_solves": 8}))["build_id"]))
     assert view["state"] == "not_validated", view
     result = SurrogateResult.model_validate(view["result"])
@@ -319,7 +322,7 @@ def test_default_stop_fails_holdouts_here_and_the_gate_refuses_it(tmp_path: Path
     from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 
     data_dir = _data(tmp_path)
-    _, builds = _managers(data_dir, LocalLauncher(tmp_path))
+    _, builds = _managers(data_dir, LocalLauncher(tmp_path, hide_gpu=True))
     view = _wait(builds, str(builds.start(NAME, QUICK)["build_id"]))
     assert view["state"] == "not_validated", view
     result = SurrogateResult.model_validate(view["result"])
@@ -356,7 +359,7 @@ def test_rebuild_hint_says_whether_a_bigger_budget_can_help() -> None:
 def test_stopping_mid_validation_discards_the_build(tmp_path: Path) -> None:
     """抓停了還繼續、停完沒留離開碼 3、或建到一半的被放進格子；用產品預設的抽法（留出組數照設定檔）。"""
     data_dir = _data(tmp_path)
-    _, builds = _managers(data_dir, LocalLauncher(tmp_path))
+    _, builds = _managers(data_dir, LocalLauncher(tmp_path, hide_gpu=True))
     build_id = str(builds.start(NAME, QUICK)["build_id"])
     running = _wait(builds, build_id, lambda view: view["state"] == "validating" or view["state"] not in RUNNING)
     assert running["state"] == "validating", running
@@ -523,6 +526,26 @@ def test_states_from_files_and_service(tmp_path: Path) -> None:
     assert builds.get(str(sixth["build_id"]))["state"] == "installed"
 
 
+def test_build_view_warns_whenever_the_full_solves_ran_without_the_gpu(tmp_path: Path) -> None:
+    """抓建替身沒用顯卡卻沒提醒（老闆 12-03：不然一直用 CPU 算也沒人發現）：照進度檔、有結果檔就照結果檔。"""
+    data_dir, _, _, builds = _fake(tmp_path)
+    view = builds.start(NAME, QUICK)
+    build_id, work = str(view["build_id"]), _work(data_dir, view)
+    assert builds.get(build_id)["device_warning"] is None  # 進度檔還沒寫：還不知道用哪個裝置，不先亂說
+    progress = work / PROGRESS_FILE
+    progress.write_text(_progress(device="gpu", device_reason="顯卡剩 9000 MiB").model_dump_json(), encoding="utf-8")
+    assert builds.get(build_id)["device_warning"] is None
+    progress.write_text(_progress(device="cpu", device_reason="顯卡只剩 900 MiB").model_dump_json(), encoding="utf-8")
+    assert "沒用顯卡（顯卡只剩 900 MiB）" in str(builds.get(build_id)["device_warning"])
+    progress.write_text(_progress().model_dump_json(exclude={"device", "device_reason"}), encoding="utf-8")
+    assert "舊紀錄沒寫原因" in str(builds.get(build_id)["device_warning"])  # 舊進度檔沒有這兩格＝CPU
+    result = SurrogateResult(verdict="installed", message="好了", stop_reason="抽到的候選殘差都在停止值內", full_solves=96,
+                             rank=267, build_seconds=70.0, device="gpu", device_reason="顯卡剩 9000 MiB",
+                             within_contract=True, finished_at=1200.0)
+    (work / RESULT_FILE).write_text(result.model_dump_json(), encoding="utf-8")
+    assert builds.get(build_id)["device_warning"] is None
+
+
 def test_launch_failure_is_recorded(tmp_path: Path) -> None:
     data_dir, launcher, _, builds = _fake(tmp_path)
     launcher.fail = "沒有使用者層的 systemd"
@@ -636,7 +659,7 @@ def trained_with_library(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path
     # x0 那一區的准用清單：產品家族、材料庫的可最佳化家族、材料庫的固定材料（2-3b 的固定材料候選）各一。
     data_dir = _data(directory, allowed=("glass_wool_48k", USER, FIXED))
     _library(data_dir, _fixed(), _optimizable())
-    _, builds = _managers(data_dir, LocalLauncher(directory))
+    _, builds = _managers(data_dir, LocalLauncher(directory, hide_gpu=True))
     # 准用清單有固定材料：建替身要帶開跑選項（#1128，網頁一律帶表單上那一份）；這裡帶開跑預設那一組。
     view = _wait(builds, str(builds.start(NAME, STRICT.model_copy(update={"search": GradientRequest()}))["build_id"]))
     assert view["state"] == "installed", view
