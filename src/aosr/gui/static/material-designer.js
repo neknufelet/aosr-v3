@@ -435,7 +435,20 @@ function modelNotes(original, notes = []) {
   if (original.provenance === "model") return notes;
   const citation = `原來源：${listing.provenance_labels[original.provenance]}，出處：${original.source}，網址：${(original.links ?? []).join("、") || "無"}`;
   const line = citation.replace(/[\r\n]+/g, " ");
-  return [line, ...notes.filter(note => note !== line)];
+  // 按整行去重（#1286-2）：一條註記裡可以有好幾行，原來源那一行跟別的字寫在同一條時也要認得；只留第一次出現的那一行，
+  // 其餘註記與同一條裡的分組原樣不動。已經有那一行就不再往前加。
+  let seen = false;
+  const kept = notes.flatMap(note => {
+    const lines = note.split(/\r\n|\r|\n/);
+    const unique = lines.filter(text => {
+      if (text !== line) return true;
+      if (seen) return false;
+      seen = true;
+      return true;
+    });
+    return unique.length === lines.length ? [note] : unique.length ? [unique.join("\n")] : [];
+  });
+  return seen ? kept : [line, ...kept];
 }
 
 function copyIdentity(original, recovered) {

@@ -440,3 +440,18 @@ def test_scattering_saves_with_its_source_and_clearing_it_takes_it_out(tmp_path:
         _save(page, "最佳化材料")
         stored, = json.loads(library.read_bytes())["materials"]
         assert "scattering" not in stored
+
+
+def test_1286_2_keeps_one_source_line_inside_grouped_notes(tmp_path: Path, browser: Browser) -> None:
+    """#1286-2：文獻構造的註記裡已經有一條「原來源」那一行、跟別的字寫在同一條（中間換行）時，不改直接存，
+    原來源那一行不准再多加一條；其餘註記與分組（同一條裡的換行）原樣留著。"""
+    citation = "原來源：文獻，出處：考卷自編，網址：https://example.org/test"
+    notes = [f"{citation}\n自編條件", "第一面\n第二面"]
+    entry = construction(id="reed_notes", notes=notes)
+    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/reed_notes", data=entry).ok
+        page.goto(f"{base}/materials/designer?id=reed_notes")
+        _save(page, "最佳化材料")
+        assert _stored(page, base)["reed_notes"]["notes"] == notes
+        assert watched.page_errors == []
