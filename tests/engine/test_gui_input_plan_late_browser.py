@@ -37,9 +37,10 @@ def test_a_late_failure_of_the_old_scheme_does_not_mark_the_new_one(
     plans: list[Route] = []
     runs: list[Route] = []
     holding = [False]
-    # 假計算等 release 這個檔才結束：考卷中途紅了也要放行，不然那兩支計算行程一直留著（finally）。
-    try:
-        with _serve(tmp_path, _copy_runner(tmp_path, result, wait=True)) as base, _open(browser, base) as watched:
+    # 假計算等 release 這個檔才結束：考卷中途紅了也要放行，不然那兩支計算行程一直留著（finally）。finally 放在 with 裡面：
+    # 先放行、再關伺服器，紅了不用等關伺服器那一段等到上限才放行。
+    with _serve(tmp_path, _copy_runner(tmp_path, result, wait=True)) as base, _open(browser, base) as watched:
+        try:
             page = watched.page
             page.wait_for_function(f"openedId === '{FIRST}' && {READY}")
             open_scheme(page, RUNNING)
@@ -76,5 +77,5 @@ def test_a_late_failure_of_the_old_scheme_does_not_mark_the_new_one(
             assert (kind, words) == ("pending", "")
             watched.console_errors[:] = [text for text in watched.console_errors if "ERR_FAILED" not in text]
             _assert_quiet(watched)
-    finally:
-        (tmp_path / "release").write_text("", encoding="utf-8")
+        finally:
+            (tmp_path / "release").write_text("", encoding="utf-8")
