@@ -163,3 +163,18 @@ def test_source_reads_the_other_file_not_a_copy(tmp_path: Path) -> None:
     assert resolved_default(registry.by_key("x.y"), tmp_path) == 3
     (tmp_path / "other.toml").write_text("[a]\nb = 7\n", encoding="utf-8")
     assert resolved_default(registry.by_key("x.y"), tmp_path) == 7
+
+
+def test_api_shows_the_gradient_settings_the_service_really_uses(tmp_path: Path) -> None:
+    """審查 #1358 第 3 條：服務另給一份第三階段設定（``GuiSettings.gradient_settings``，搜尋預覽與開跑讀的那一份）時，
+    /api/params 的「往下走步數上限」要照那一份寫，不能照設定目錄那一份；寫著的來處也是那一份。數字是考卷自己改的。"""
+    shipped = load_material_gradient_settings(config_path("material_gradient.toml")).descent.max_steps
+    custom = tmp_path / "custom_gradient.toml"
+    text = config_path("material_gradient.toml").read_text(encoding="utf-8")
+    custom.write_text(text.replace(f"max_steps = {shipped}", f"max_steps = {shipped + 7}", 1), encoding="utf-8")
+    assert load_material_gradient_settings(custom).descent.max_steps == shipped + 7
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, gradient_settings=custom))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        rows = {row["key"]: row for row in client.get("/api/params").json()["params"]}
+    assert rows["gradient.max_steps"]["default"] == shipped + 7
+    assert rows["gradient.max_steps"]["default_from"] == "custom_gradient.toml 的 descent.max_steps"

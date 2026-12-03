@@ -4,15 +4,22 @@
    只在 03 講，01 不提。
    頁底兩顆（「照現在牆上貼的算一次」、「交給程式最佳化 ▸」）被檢查擋下時也走這裡：捲過去、焦點放在那一顆字上（stopAtCheck）。
    判法不在這裡：平面圖照伺服器 /api/plan 的回覆，限制照 /api/zone-limits 的判決，這裡只記狀態、只畫。 */
-// 平面圖那一半：pending 在路上、ok 通過、problem 有幾條問題（count）、error 沒檢查成；words 是原因原文（念給讀螢幕的人聽）。
-let planVerdict = {state: "pending", count: 0, words: ""};
+// 平面圖那一半：pending 在路上、ok 通過、problem 有幾條問題（count）、error 沒檢查成；words 是原因原文（念給讀螢幕的人聽）；
+// problems 是伺服器回的問題清單原樣（每條的 short 是伺服器組好的短句，見 planShortWords）。
+let planVerdict = {state: "pending", count: 0, words: "", problems: []};
 function planChecking() {
-  planVerdict = {state: "pending", count: 0, words: ""};
+  planVerdict = {state: "pending", count: 0, words: "", problems: []};
   renderCheckState();
 }
-function planChecked(state, count = 0, words = "") {
-  planVerdict = {state, count, words};
+function planChecked(state, count = 0, words = "", problems = []) {
+  planVerdict = {state, count, words, problems};
   renderCheckState();
+}
+// 訊息列這一句是不是底列平面圖那一行講的同幾條問題（app.js 的 say、checkPlan 用；審查 #1459 第 2 條）：平面圖檢查把每條原因
+// 用換行接起來，預覽擋下時伺服器用「；」接，兩種都算同一句。是的話訊息列藏起來，不顯示第二次（home.css 的 data-echo）。
+function samePlanProblems(text) {
+  if (planVerdict.state !== "problem" || !text) return false;
+  return text === planVerdict.words || text === planVerdict.words.split("\n").join("；");
 }
 // 限制那一半照 zone_limits.js 的訊號：最新那次判決還沒回來（或剛標過「之前收的不算數」）就是在路上。
 function limitsVerdict() {
@@ -21,11 +28,16 @@ function limitsVerdict() {
   const red = limitsRedCount();
   return red ? {state: "problem", count: red, words: zoneLimits.refusals.join("；")} : {state: "ok", count: 0, words: ""};
 }
-// 平面圖問題直接寫第一條原因（伺服器寫好的白話）：分號前那一截、拿掉句尾的括號說明（例如「左聲道喇叭：座標超出房間」），
-// 不只寫條數；整句在滑鼠說明與讀屏的名字裡。限制寫條數（原因在 03 圖上標紅的區）。
-const shortWords = line => line.split("；")[0].replace(/（[^（）]*）$/u, "");
+// 平面圖問題直接寫第一條原因：伺服器組好的短句（problems 每條的 short，problem_text.py 的 _short_line：分號前那一截、拿掉句尾的
+// 括號說明，例如「左聲道喇叭：座標超出房間」），不只寫條數；整句在滑鼠說明與讀屏的名字裡。限制寫條數（原因在 03 圖上標紅的區）。
+// 這裡不再自己用「；」切（審查 #1459 第 5 條複查）：代號可以有「；」與括號（家具「桌；左」、座位「側；後」），瀏覽器分不出哪一個是
+// 伺服器寫的、哪一個是代號裡的；伺服器在代入代號之前就切好。沒有 short 的（只剩技術明細那一條）照第一行整句寫，不切。
+function planShortWords(verdict) {
+  const first = verdict.problems?.[0];
+  return typeof first?.short === "string" ? first.short : verdict.words.split("\n")[0];
+}
 const CHECK_PARTS = {
-  plan: {problem: verdict => shortWords(verdict.words.split("\n")[0]) + (verdict.count > 1 ? `（共 ${verdict.count} 條）` : ""),
+  plan: {problem: verdict => planShortWords(verdict) + (verdict.count > 1 ? `（共 ${verdict.count} 條）` : ""),
          error: "平面圖沒檢查成", where: "01 平面圖"},
   limits: {problem: verdict => `${verdict.count} 條超過限制`, error: "限制沒檢查成", where: "03 標紅的區"},
 };
