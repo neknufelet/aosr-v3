@@ -82,5 +82,20 @@ def test_a_replacement_moved_behind_a_search_zone_is_not_restored_as_the_wall(cl
     _put(document, "z1", backed["material"])
     _library(tmp_path, {"schema_version": "aosr.material_library.v1", "materials": []})
     status, data = _post(client, document, "z1", choice="original", backing_wall=material, replaced_entry="panel_measured")
-    assert status == 200 and data["origin"] == "unknown" and data["material"] == material, data
-    assert "看不出原牆" in str(data["note"]) and data["replaced_entry"] == "panel_measured"
+    assert status == 200 and data["material"] == material and data["replaced_entry"] == "panel_measured", data
+    assert "不是原牆" in str(data["note"]) and "放回原牆" not in str(data["note"])
+
+
+def test_a_replacement_kept_behind_a_different_backing_comes_back_with_its_record(client: TestClient, tmp_path: Path) -> None:
+    """背後換成另一筆（不是記著的那一筆）再按「保留原牆」：換回來的是之前選上去的那一塊，紀錄跟著回來、背後那幾格由網頁照回覆清掉
+    （#1109 r1-1 複查：修補版回「看不出原牆」，網頁就不清背後的設定，方案與設計設定對不上）。"""
+    document, material = _picked(client, tmp_path)
+    library = deepcopy(USER_LIBRARY)
+    cast(list[object], library["materials"]).append(SOLID)
+    _library(tmp_path, library)
+    status, backed = _post(client, document, "z1", choice="backing", material_id="solid_q", replaced_entry="panel_measured")
+    assert status == 200 and backed["backing_wall"] == material and backed["replaced_entry"] == "panel_measured", backed
+    _put(document, "z1", backed["material"])
+    status, data = _post(client, document, "z1", choice="original", backing_wall=material, replaced_entry="panel_measured")
+    assert status == 200 and data["origin"] == "unwrapped" and data["material"] == material, data
+    assert data["replaced_entry"] == "panel_measured" and "不是原牆" in str(data["note"])
