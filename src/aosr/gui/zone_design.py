@@ -91,6 +91,9 @@ class ZoneDesign(BaseModel):
     # 這一區（或貼層背後）那一塊是材料庫哪一筆直接取代牆面的（固定阻抗、實測表；#1109 r1-1）：記著才認得出它不是原牆，
     # 那一筆後來刪了或改了說明也一樣。哪一種做法都可以帶（交給搜尋、不貼時那一塊照樣在）。
     replaced_entry: LibraryId | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 這一區貼在原牆上時，貼上去之前原牆自己帶的散射係數：方案那一區朝房間的是貼的那一筆的散射，拆掉貼層、原牆基準
+    # 都照這一份放回（Astra 補審 #1109 r2-N2：修前沒地方記，拆掉就掉回整面預設）。
+    mounted_wall_scattering: MaterialScattering | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _fields_for_mode(self) -> Self:
