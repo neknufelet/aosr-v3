@@ -460,7 +460,10 @@ def on_depth_edge(values: FloatVector, limit: DepthLimit) -> bool:
 
 
 def _within_limits(values: FloatVector, limits: Sequence[DepthLimit]) -> bool:
-    """每面「厚度＋空腔 ≤ 上限」（在 θ 的精度下算，跟 :func:`is_feasible` 同一個判法）。"""
+    """每面「厚度＋空腔（＋板厚）≤ 上限」，在 θ 的精度下算、**嚴格比**：不放過剛好等於上限多出的那一格浮點尾數，
+    跟 :func:`is_feasible` 對舊家族用的共用比法（:func:`~aosr.config.material_gradient.exceeds_depth_cap`，#1202-1）不同。
+    只給 :func:`descent_start` 判要不要先投回：嚴格比超過就交 :func:`project_to_limits`（嚴格比有交集時投到精確最近點；
+    沒有交集、只有盒界最淺那一角多上限一格尾數時放在那一角），嚴格放得下的起點不動（#1468 L1：只改說明字寫實，判法不動）。"""
     dtype = values.dtype.type
     return all(limit_total(values, limit) <= dtype(limit.max_total_m) for limit in limits)
 
