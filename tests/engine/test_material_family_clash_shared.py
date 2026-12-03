@@ -28,7 +28,7 @@ from tests.engine.test_gui_gradient_family_clash import (
 from tests.engine.test_gui_gradient_jobs import _scheme
 from tests.engine.test_material_library_vpr import _wool
 
-# 網頁拒收那一句的全文（主線 47a7da59 的 gui/gradient_jobs.py 寫出來的樣子）。
+# 網頁拒收那一句的全文（主線 47a7da59 的 src/aosr/gui/gradient_jobs.py 寫出來的樣子）。
 WEB_WORDS = f"材料「{_wool()['label']}」（{CLASH_ID}）的代號跟搜尋設定的材料家族同名，請到材料庫改代號"
 
 
