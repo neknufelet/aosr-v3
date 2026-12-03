@@ -473,6 +473,17 @@ function makeCopy(original) {
   savedSnapshot = null;
 }
 
+// 材料頁表單按「複製去改」時暫存的那一份（#1253-a；鍵同 materials.js 的 DESIGNER_COPY_KEY）：代號對得上、而且是固定多層構造才用，
+// 拿一次就清掉；沒有或對不上就照檔裡那一份。
+function formCopy(id, stored) {
+  let entry = null;
+  try {
+    entry = JSON.parse(sessionStorage.getItem("aosr-designer-copy") ?? "null");
+    sessionStorage.removeItem("aosr-designer-copy");
+  } catch { return stored; }
+  return entry?.id === id && entry.kind === "fixed" && entry.material?.kind === "assembly" ? entry : stored;
+}
+
 async function initDesigner() {
   const [materials, parts] = await Promise.all([api("/api/materials"), api("/api/material-elements")]);
   if (!materials.ok || !parts.ok) throw new Error(materials.body.error || parts.body.error || "讀不到材料資料");
@@ -493,7 +504,7 @@ async function initDesigner() {
   } else {
     const row = listing.materials.find(item => item.entry.id === id);
     if (!row) throw new Error(listing.user_file_problem || "材料庫找不到這一筆材料");
-    const entry = row.entry;
+    const entry = copying && row.entry.kind === "fixed" ? formCopy(id, row.entry) : row.entry;
     openedEntry = entry;
     openedVersion = row.version ?? null;
     if (entry.kind === "optimizable") {

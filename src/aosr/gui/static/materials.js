@@ -612,7 +612,22 @@ async function save() {
   }
 }
 
-byId("copy-to-designer").addEventListener("click", () => location.assign(designerUrl(current.entry.id, true)));
+// 「複製去改」帶畫面上正在改、還沒存的這一份去設計器（#1253-a：修前只帶代號，設計器重讀檔裡那一份，剛改的全不見）：
+// 先收表單（有一格填不對就講出來、不離開），放進這個分頁的暫存（設計器那邊用同一個鍵 DESIGNER_COPY_KEY 拿一次就清掉）。
+// 內建唯讀，畫面上那一份就是打開時那一份。
+const DESIGNER_COPY_KEY = "aosr-designer-copy";
+function copyToDesigner() {
+  let entry = current.entry;
+  if (!current.builtin) {
+    try { entry = {...collect(), id: current.entry.id}; } catch (error) { say(`沒有複製：${error.message}`, "notice"); return; }
+  }
+  try { sessionStorage.setItem(DESIGNER_COPY_KEY, JSON.stringify(entry)); } catch {
+    say("沒有複製：瀏覽器不讓這一頁暫存正在改的內容；先按儲存再複製。", "notice");
+    return;
+  }
+  location.assign(designerUrl(current.entry.id, true));
+}
+byId("copy-to-designer").addEventListener("click", copyToDesigner);
 byId("new-construction").addEventListener("click", () => location.assign("/materials/designer"));
 byId("new-optimizable").addEventListener("click", () => { openEntry({entry: newEntry("optimizable"), builtin: false}, true); say("新材料，還沒存。", ""); });
 byId("new-fixed").addEventListener("click", () => { openEntry({entry: newEntry("fixed"), builtin: false}, true); say("新材料，還沒存。", ""); });

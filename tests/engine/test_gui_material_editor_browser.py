@@ -350,6 +350,39 @@ def test_a_save_reply_landing_late_keeps_the_draft_opened_meanwhile(tmp_path: Pa
     assert "new_material" not in _materials(tmp_path)
 
 
+def test_1253_a_copy_to_designer_carries_the_unsaved_form(tmp_path: Path, browser: Browser) -> None:
+    """#1253-a：打開自己的固定多層材料，把空氣層從 21 mm 改成 76 mm、改名、改註記，沒存就按「複製去改」：設計器裡的複本
+    要是畫面上改過的那一份（不是檔裡那一份），原件一個欄位都不動。"""
+    porous = {"kind": "porous", "thickness_m": .074, "flow_resistivity_pa_s_m2": 14321, "material_class": "fibrous"}
+    original = {"kind": "fixed", "id": "woven_pair", "label": "雙層試片", "provenance": "model", "source": "雙層自編",
+                "material": {"kind": "assembly", "backing": "rigid", "layers": [porous, {"kind": "air", "thickness_m": .021}]}}
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/woven_pair", data=original).ok
+        before = _materials(tmp_path)["woven_pair"]
+        page.goto(f"{base}/materials")
+        _row(page, "fixed", "woven_pair", "open")
+        page.locator("#assembly-layers > li").last.locator('[name="thickness_m"]').fill("0.076")
+        page.locator("#material-label").fill("雙層試片改稿")
+        page.locator("#notes").fill("保留這次改稿的註記")
+        page.locator("#copy-to-designer").click()
+        expect(page.locator("#name")).to_have_value("雙層試片改稿（複本）")
+        second = page.locator("#stack article").last
+        second.locator("button.layer-select").click()
+        expect(second.locator('[name="thickness_m"]')).to_have_value("76")
+        page.get_by_text("出處與註記", exact=True).click()
+        expect(page.locator("#citation-notes")).to_have_value("保留這次改稿的註記")
+        page.locator("#save").click()
+        expect(page.locator("#save-message")).to_have_class("ok")
+        after = _materials(tmp_path)
+        assert after["woven_pair"] == before
+        assert after["woven_pair_copy"]["notes"] == ["保留這次改稿的註記"]
+        # 設計器替多孔層補上預設模型（既有行為），只比原本寫的那幾格。
+        wool, air = after["woven_pair_copy"]["layers"]
+        assert {key: wool[key] for key in porous} == porous and air == {"kind": "air", "thickness_m": .076}
+        assert watched.page_errors == []
+
+
 def test_opening_another_entry_during_a_save_does_not_relight_the_save_button(tmp_path: Path, browser: Browser) -> None:
     """#1188 第 2 條：上一個存檔還在路上時打開別筆，「儲存」不准重新點亮（不然同時有兩個存檔在路上）；回來後才亮。"""
     held: list[Route] = []
