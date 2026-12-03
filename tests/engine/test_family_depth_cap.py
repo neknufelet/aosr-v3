@@ -30,9 +30,11 @@ from aosr.gradient import run
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient.depth_fit import fitting_thicknesses
 from aosr.gradient.surface_design import SurfaceDesign
+from aosr.gradient.surrogate_coverage import check_covers, reachable_families
 from aosr.gradient.surrogate_training import FaceSpec, MaterialSet
 from aosr.materials import library, search_library
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
+from tests.engine._surrogate_coverage import trained_on
 from tests.engine.test_material_gradient_library import _probe
 from tests.engine.test_surrogate_training import _user_sets
 
@@ -185,3 +187,21 @@ def test_surrogate_training_set_two_floats_over_the_cap_is_refused(tmp_path: Pat
     face = FaceSpec("mounted", WOOL, 0.05, cavity)
     with pytest.raises(ValueError, match="厚度加空腔超過總深度上限"):
         sets.materials(MaterialSet("多兩格浮點", MOUNT_ON_WALL, tuple(face for _ in sets.keys)))
+
+
+def test_fixed_surface_member_at_the_cap_is_inside_the_trained_depth(tmp_path: Path) -> None:
+    """#1468 家族深度第二段 ②（審查 M1）：家族成員 100 毫米棉＋200 毫米空腔放在命令列固定面（``--fixed-surface``）、上限 0.3 公尺，
+    兩個數相加得 0.30000000000000004（恰是上限往上的下一個浮點數）。家族設定、可行判準那一條加法（``thickness_fits``）與建替身都照
+    共用比法收它；涵蓋檢查（``surrogate_coverage`` 固定面構造那一條）修前用普通加法嚴格比，說它「總深超出訓練過的上限」拒收，
+    修後同一條比法收。控制組（總深真的超過訓練上限照拒）在 ``test_surrogate_coverage`` 的固定面總深那一題。"""
+    document = _document("exact") | {
+        "porous": {"kind": "porous", "thickness_m": 0.1, "flow_resistivity_pa_s_m2": 12000.0, "material_class": "fibrous"},
+        "porous_thickness": {"adjustable": False, "range_m": [0.1, 0.1], "initial_m": 0.1},
+        "cavity": {"adjustable": True, "range_m": [0.0, 0.2], "initial_m": 0.2}, "max_total_depth_m": 0.3}
+    assert 0.1 + 0.2 == math.nextafter(0.3, math.inf)
+    entries = search_library.read_user_entries(_write_library(tmp_path, document))
+    chosen = search_library.with_user_materials(load_material_gradient_settings(config_path("material_gradient.toml")),
+                                                run.presets_table(), entries)
+    assert search.thickness_fits(np.float64(0.3), np.float64(0.1), np.float64(0.2))
+    training = trained_on(tmp_path / "surrogate.npz", chosen)
+    check_covers(training, chosen, reachable=reachable_families(chosen.settings, [], {}, (WOOL,)), fixed_surfaces={"x0@r0_c0": WOOL})

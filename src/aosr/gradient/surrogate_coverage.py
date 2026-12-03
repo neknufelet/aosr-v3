@@ -39,7 +39,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, is_fixed_target, load_material_gradient_settings, room_under_fixed,
+    SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, exceeds_depth_cap, is_fixed_target, load_material_gradient_settings,
+    room_under_fixed,
 )
 from aosr.config.paths import config_path
 from aosr.gradient.depth_fit import fitting_thicknesses
@@ -401,7 +402,8 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
         problems += [f"固定面的構造 {preset_id} 的空腔 {value:g} m 超出訓練過的 {list(seen.cavity_m)}"
                      for value in kept if not seen.cavity_m[0] <= value <= seen.cavity_m[1]]
     depth = sum(thick(() if wool is None else (wool,))) + sum(cavities)
-    if depth > seen.max_total_depth_m:
+    # 跟家族設定、可行判準與建替身同一條比法（#1202-1、#1468）：100 毫米棉＋200 毫米空腔對上限 0.3 相加多出的那一格浮點尾數照收。
+    if exceeds_depth_cap(depth, seen.max_total_depth_m):
         problems.append(f"固定面的構造 {preset_id} 的棉加空腔總深 {depth:g} m 超出訓練過的上限 {seen.max_total_depth_m:g} m")
     return problems
 
