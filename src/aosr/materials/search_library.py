@@ -205,12 +205,18 @@ def refuse_family_clash(settings: MaterialGradientSettings, entries: Sequence[Li
         raise MaterialsRefused("、".join(_name(entry) for entry in clash) + "的代號跟搜尋設定的材料家族同名，請到材料庫改代號")
 
 
+def zone_wall_words(label: str) -> str:
+    """背後要接這一區原牆的構造被放進准用清單時那一句（開跑拒收與分區頁標紅同一句，Astra 補審 #1247 第 3 條）。只寫材料庫裡
+    給人看的名字，不露材料代號（#1468 分區線審查 L3）。"""
+    return f"材料「{label}」的背後要接這一區的原牆，現在還不能整塊當候選，要用請在分區頁直接指定。"
+
+
 def refuse_zone_wall(ids: Sequence[str], entries: Sequence[LibraryEntry]) -> None:
     """原牆由分區決定，無法寫成獨立的固定候選。"""
     wanted = set(ids)
     for entry in entries:
         if entry.id in wanted and isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall":
-            raise MaterialsRefused(f"{_name(entry)}的背後要接這一區的原牆，現在還不能整塊當候選，要用請在分區頁直接指定。")
+            raise MaterialsRefused(zone_wall_words(entry.label))
 
 
 def library_preset(entry: SearchEntry) -> LibraryPreset:

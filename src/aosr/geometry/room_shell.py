@@ -308,7 +308,7 @@ def _inside_mask(points: FloatArray, triangles: Sequence[LayerTriangle], weld_m:
     """每個點各自取前三條乾淨射線的多數決。"""
     corners = _corners(triangles)
     count = np.zeros(len(points), dtype=np.int64)
-    votes, all_votes = np.zeros_like(count), np.zeros_like(count)
+    votes = np.zeros_like(count)
     # 這裡只辨認幾乎從面上出發的射線；距離取焊點容差的萬分之一，保留真正貼牆的判斷尺度。
     distance_tol = weld_m * 1e-4
     for direction in _RAY_DIRECTIONS:
@@ -317,11 +317,32 @@ def _inside_mask(points: FloatArray, triangles: Sequence[LayerTriangle], weld_m:
             break
         unit = np.array(direction) / np.linalg.norm(direction)
         inside, clean = _parity(points[pending], corners, unit, distance_tol)
-        all_votes[pending] += inside
         votes[pending] += inside & clean
         count[pending] += clean
-    # 極端情況：該點每個方向都不乾淨，才退回全方向的原始奇偶票；有乾淨票就只算那些票。
-    return np.where(count > 0, 2 * votes > count, 2 * all_votes > len(_RAY_DIRECTIONS))
+    result = 2 * votes > count
+    # 極端情況：該點每個方向都不乾淨（原始奇偶票擦邊不可信），才改用廣義繞數判；有乾淨票就只算那些票。
+    fallback = np.flatnonzero(count == 0)
+    if fallback.size:
+        result[fallback] = _winding_inside(points[fallback], corners)
+    return result
+
+
+def _winding_inside(points: FloatArray, corners: FloatArray) -> NDArray[np.bool_]:
+    """用廣義繞數（generalized winding number，封閉網格對這一點張的總立體角除以 4π）判每個點在不在裡面。
+
+    每個三角形的立體角用 Van Oosterom–Strackee 公式（三角形立體角的封閉解）；封閉網格裡面繞數是 ±1、
+    外面是 0，正負只看法線朝內或朝外，所以取絕對值過半就算在裡面。
+    """
+    result = np.zeros(len(points), dtype=np.bool_)
+    for index, point in enumerate(points):
+        a, b, c = (corners[:, k] - point for k in range(3))
+        la, lb, lc = (np.linalg.norm(x, axis=1) for x in (a, b, c))
+        numerator = np.einsum("ij,ij->i", a, np.cross(b, c))
+        denominator = (la * lb * lc + np.einsum("ij,ij->i", a, b) * lc
+                       + np.einsum("ij,ij->i", a, c) * lb + np.einsum("ij,ij->i", b, c) * la)
+        winding = 2.0 * np.arctan2(numerator, denominator).sum() / (4.0 * math.pi)
+        result[index] = abs(float(winding)) > 0.5
+    return result
 
 
 def _on_surface_mask(points: FloatArray, triangles: Sequence[LayerTriangle], tolerance_m: float) -> NDArray[np.bool_]:
@@ -357,7 +378,7 @@ def _placement_problems(room: RoomShell, weld_m: float) -> list[Problem]:
     placements = (*room.speakers, *room.seats)
     for item in placements:
         if math.hypot(*item.facing) == 0.0:
-            problems.append(Problem("no_facing", True, f"{_label(item)}沒有朝向"))
+            problems.append(Problem("no_facing", True, f"{_plain_label(item)}沒有朝向"))
     if not placements or not room.shell:
         return problems
     points = np.array([item.position for item in placements], dtype=np.float64)
@@ -366,7 +387,7 @@ def _placement_problems(room: RoomShell, weld_m: float) -> list[Problem]:
     for item, inside, flush in zip(placements, inside_shell, on_wall, strict=True):
         # 嵌牆喇叭的聲學中心本來就在牆面上，貼著外殼也算數；其餘要真的在房內。
         if not (inside or (flush and item.kind == IN_WALL_SPEAKER)):
-            problems.append(Problem("placement_outside", True, f"{_label(item)}不在房間裡面"))
+            problems.append(Problem("placement_outside", True, f"{_plain_label(item)}不在房間裡面"))
     return problems
 
 
@@ -374,6 +395,17 @@ def _label(item: Placement) -> str:
     x, y, z = item.position
     name = "喇叭" if item.kind in SPEAKER_KINDS else "座位"
     return f"{name} {item.kind}（x {x:.2f}、y {y:.2f}、z {z:.2f} 公尺）"
+
+
+def plain_position(item: Placement) -> str:
+    """給人看的位置，括號包著三個座標（公尺、兩位小數），不帶元件名（元件名是英文代號）。"""
+    x, y, z = item.position
+    return f"（x {x:.2f}、y {y:.2f}、z {z:.2f} 公尺）"
+
+
+def _plain_label(item: Placement) -> str:
+    """給人看的位置說明，不帶元件名（元件名是英文代號）。"""
+    return f"{'喇叭' if item.kind in SPEAKER_KINDS else '座位'}{plain_position(item)}"
 
 
 def _solid_problems(room: RoomShell, settings: RoomShellImportSettings) -> list[Problem]:
@@ -392,12 +424,20 @@ def _solid_problems(room: RoomShell, settings: RoomShellImportSettings) -> list[
         if not room.shell:
             continue
         # 一個造型可以含多個封閉塊；重疊區在兩塊材料裡，分塊判再取聯集才不會把交點抵消。
+        # 貼在表面上的點另外判：射線奇偶在表面上看方向，同一塊的相對兩面會判得相反。
         buried = np.zeros(len(placements), dtype=np.bool_)
+        touching = np.zeros(len(placements), dtype=np.bool_)
         for piece in pieces:
-            buried |= _inside_mask(centers, piece, settings.weld_m)
-        for item, inside_solid in zip(placements, buried, strict=True):
+            on_surface = _on_surface_mask(centers, piece, settings.weld_m)
+            buried |= _inside_mask(centers, piece, settings.weld_m) & ~on_surface
+            touching |= on_surface
+        for item, inside_solid, flush in zip(placements, buried, touching, strict=True):
             if inside_solid:
-                problems.append(Problem("placement_in_solid", True, f"{_label(item)}在{where}裡面"))
+                problems.append(Problem("placement_in_solid", True, f"{_plain_label(item)}在{where}裡面"))
+            elif flush and item.kind != IN_WALL_SPEAKER:
+                # 照外殼那一條：只有嵌牆喇叭可以貼著面，其餘貼在造型表面一律擋。
+                problems.append(Problem("placement_in_solid", True,
+                                        f"{_plain_label(item)}貼在{where}的表面上，請往外挪一點"))
         points = _corners(solid.triangles).reshape(-1, 3)
         inside = _inside_mask(points, room.shell, settings.weld_m) | _on_surface_mask(points, room.shell, settings.weld_m)
         if not bool(inside.all()):
@@ -416,15 +456,25 @@ def _tiny_problems(triangles: Sequence[LayerTriangle], min_area_m2: float) -> li
                     f"在這些圖層：{'、'.join(layers)}（不影響計算，只是提醒）")]
 
 
+def plane_seed_order(areas: FloatArray, normals: FloatArray, centers: FloatArray) -> NDArray[np.int64]:
+    """共平面分組逐一處理三角形的順序：大的先開組；面積一樣時照法線、再照中心座標的字典序排，跟輸入順序無關。
+
+    第一版面積一樣就照輸入順序，同一間房換個物件順序，誰先開組就換人，合併後的平面數跟著變（#1301-3）。
+    面積、法線、中心全都一樣的三角形，分組時的判斷也全都一樣，誰先誰後不影響分割。"""
+    keys = (centers[:, 2], centers[:, 1], centers[:, 0], normals[:, 2], normals[:, 1], normals[:, 0], -areas)
+    return np.asarray(np.lexsort(keys), dtype=np.int64)
+
+
 def plane_groups(triangles: Sequence[LayerTriangle], angle_deg: float, offset_m: float) -> tuple[PlaneGroup, ...]:
-    """把同一個平面上的三角形合成一組；大的先分組，同平面不同圖層合在一起。"""
+    """把同一個平面上的三角形合成一組；大的先分組（順序見 :func:`plane_seed_order`），同平面不同圖層合在一起。"""
     corners = _corners(triangles)
     cross = _cross(corners)
     areas = np.linalg.norm(cross, axis=1) / 2.0
     cos_limit = math.cos(math.radians(angle_deg))
     centers = corners.mean(axis=1)
+    units = np.divide(cross, 2.0 * areas[:, None], out=np.zeros_like(cross), where=areas[:, None] > 0)
     groups: list[tuple[FloatArray, FloatArray, list[int]]] = []
-    for index in np.argsort(-areas, kind="stable"):
+    for index in plane_seed_order(areas, units, centers):
         if areas[index] == 0.0:
             continue
         normal = cross[index] / (2.0 * areas[index])

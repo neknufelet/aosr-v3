@@ -39,7 +39,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import FrameType
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 from aosr import runtime
 from aosr.gradient.surrogate_files import (
@@ -140,7 +140,11 @@ def _parser() -> argparse.ArgumentParser:
                         help="這一次建模的完整解預算；不給照 fem_reduced.toml（停止規則不變：殘差達標或預算用完就停）")
     parser.add_argument("--stop-residual", type=float, default=None,
                         help="這一次建模的停止殘差；不給照 fem_reduced.toml（只在這一次生效，照實記進建模帳）")
-    parser.add_argument("--workers", type=int, default=None, help="完整解行程數；不給照 surrogate_training.toml")
+    parser.add_argument("--workers", type=int, default=None,
+                        help="完整解行程數；不給照 surrogate_training.toml（--device gpu 時不給＝1，給別的拒收）")
+    parser.add_argument("--device", choices=("cpu", "gpu"), default="cpu",
+                        help="建模快照、固定材料核對與留出驗證的完整解裝置（#1591）：cpu 是 pydiso 雙精度（預設，逐位照舊）；"
+                             "gpu 是 cuDSS 單精度分解＋雙精度殘差修正到同一個殘差上限，只能單工人")
     parser.add_argument("--dense-threads", type=int, default=None, help="稠密段 BLAS 緒數；不給＝實體核數")
     return parser
 
@@ -250,6 +254,7 @@ class _Run:
     dense_threads: int | None
     progress: _Progress
     start: _Start | None = None
+    device: Literal["cpu", "gpu"] = "cpu"
 
 
 @dataclass(frozen=True)
@@ -295,6 +300,21 @@ def build_settings(scheme: Scheme, *, max_full_solves: int | None, stop_residual
     return type(settings).model_validate({**settings.model_dump(), **overrides}) if overrides else settings
 
 
+def resolved_workers(device: Literal["cpu", "gpu"], given: int | None, configured: int) -> int:
+    """完整解行程數：命令列給了照給的；沒給時顯卡是 1（單張卡單工人），CPU 照 surrogate_training.toml。"""
+    if given is not None:
+        return given
+    return 1 if device == "gpu" else configured
+
+
+def _require_gpu_solver() -> None:
+    """選 gpu 卻沒裝顯卡選用依賴（nvmath）：在開資料夾、組裝之前就停，不要算到第一次完整解才爆。"""
+    import importlib.util
+
+    if importlib.util.find_spec("nvmath") is None:
+        raise RuntimeError("--device gpu 需要顯卡選用依賴 nvmath-python（顯卡環境用 uv sync --extra gpu 裝）；這台沒有")
+
+
 def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     from aosr.config.paths import config_path
     from aosr.config.material_gradient import load_material_gradient_settings
@@ -310,6 +330,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     from aosr.gradient.surrogate_coverage import fixed_targets
     from aosr.gradient.ties import parse_ties
     from aosr.materials.search_library import fixed_candidates, refuse_family_clash, user_fixed_entries, with_user_materials
+    from aosr.physics.fem_full_batch import checked_device_workers
     from aosr.reporting.scheme import load_scheme
 
     started = time.time()
@@ -320,11 +341,15 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
         raise FileExistsError(f"建模資料夾 {work} 已經用過（有 {STAGE_DIR}/ 或 {RESULT_FILE}）；一次建模一個新資料夾")
     if slot.exists() and replace is None:
         raise FileExistsError(f"替身格子 {slot} 已經有東西；要換掉舊的得給 --replace")
+    device: Literal["cpu", "gpu"] = args.device
+    if device == "gpu":  # 長計算、甚至開資料夾之前就拒收：顯卡只能單工人、選用依賴要裝了
+        checked_device_workers(device, 1 if args.workers is None else args.workers)
+        _require_gpu_solver()
     work.mkdir(parents=True, exist_ok=True)
     sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
     scheme = load_scheme(args.scheme.resolve())
     settings = build_settings(scheme, max_full_solves=args.max_full_solves, stop_residual=args.stop_residual)
-    workers = sampling.compute.workers if args.workers is None else args.workers
+    workers = resolved_workers(device, args.workers, sampling.compute.workers)
     settings_path = config_path("material_gradient.toml") if args.settings is None else args.settings.resolve()
     entries = () if args.materials is None else user_entries(args.materials)
     gradient_settings = load_material_gradient_settings(settings_path)
@@ -349,10 +374,10 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
                        ties=parse_ties(args.tie))
     progress = _Progress(work / PROGRESS_FILE, SurrogateProgress(
         phase="preparing", started_at=started, phase_started_at=started, updated_at=started, workers=workers,
-        dense_threads=args.dense_threads, patches=len(scheme_patch_keys(scheme)),
+        dense_threads=args.dense_threads, device=device, patches=len(scheme_patch_keys(scheme)),
         max_full_solves=settings.max_full_solves, stop_residual=settings.stop_residual))
     return _Run(work, stage, slot, replace, scheme, sampling, settings, materials, fixed, workers, args.dense_threads,
-                progress, start)
+                progress, start, device=device)
 
 
 def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
@@ -512,7 +537,7 @@ def _fixed_checked(job: _Run, builder: ReducedModelBuilder, model: ReducedModel,
     job.progress.phase("fixed_checking", validation_done=0, validation_total=total)
     ties = job.start.ties if job.start is not None else ()
     verdicts = judge_candidates(model, prepared.operators, prepared.configurations, prepared.expanded, workers=job.workers,
-                                progress=job.progress.validation, ties=ties)
+                                device=job.device, progress=job.progress.validation, ties=ties)
     job.progress.validation(total, total)
     checks = 1
     _record_check(job, checks, model, verdicts)
@@ -549,7 +574,8 @@ def _fixed_checked(job: _Run, builder: ReducedModelBuilder, model: ReducedModel,
             continue
         job.progress.phase("fixed_checking", validation_done=0, validation_total=total)
         verdicts = judge_candidates(model, prepared.operators, prepared.configurations, prepared.expanded,
-                                    workers=job.workers, previous=verdicts, progress=job.progress.validation, ties=ties)
+                                    workers=job.workers, device=job.device, previous=verdicts,
+                                    progress=job.progress.validation, ties=ties)
         checks += 1
         _record_check(job, checks, model, verdicts)
         continuing = builder.stop_reason == STOP_ROUND_LIMIT
@@ -598,7 +624,7 @@ def _refuse_fixed(job: _Run, extension: _Extension) -> None:
     rulers = holdout_rulers()
     _result(job.work, SurrogateResult(
         verdict="not_validated", message=_extension_failure(job, extension), stop_reason=ledger.stop_reason,
-        full_solves=ledger.full_solves, rank=ledger.rank, build_seconds=ledger.seconds["total"],
+        full_solves=ledger.full_solves, rank=ledger.rank, build_seconds=ledger.seconds["total"], device=job.device,
         frequency_db_by_seat=dict(worst.report.frequency_db_by_seat), band_db_by_seat=dict(worst.report.band_db_by_seat),
         rulers={"frequency": rulers.frequency.value, "band": rulers.band.value}, within_contract=False,
         finished_at=time.time()))
@@ -655,7 +681,7 @@ def _built(job: _Run, prepared: _Prepared) -> tuple[ReducedModel, _Extension | N
     job.progress.phase("building", dofs=int(operators.p2.basis.N), axis_points=len(axis), training_sets=len(prepared.training),
                        holdout_sets=len(prepared.holdout))
     builder = ReducedModelBuilder(operators, axis, prepared.training, settings=job.settings, workers=job.workers,
-                                  dense_threads=job.dense_threads, progress=job.progress.build_round)
+                                  dense_threads=job.dense_threads, progress=job.progress.build_round, device=job.device)
     model = builder.build()
     extension = _train_fixed(job, builder, model, prepared)
     builder.release()
@@ -702,8 +728,8 @@ def build(args: argparse.Namespace) -> int:
                        validation_total=len(holdout) * len(axis))
     rulers = run.holdout_rulers()
     clock = time.perf_counter()
-    report = validate_reduced(model, operators, holdout, workers=job.workers, dense_threads=job.dense_threads,
-                              progress=job.progress.validation)
+    report = validate_reduced(model, operators, holdout, workers=job.workers, device=job.device,
+                              dense_threads=job.dense_threads, progress=job.progress.validation)
     seconds = time.perf_counter() - clock
     save_validation_receipt(npz, report, rulers=rulers, seconds=seconds)
     within = within_reduced_contract(report, frequency_db=rulers.frequency.value, band_db=rulers.band.value)
@@ -713,7 +739,7 @@ def build(args: argparse.Namespace) -> int:
     def verdict(kind: Verdict, message: str, *, slot_text: str | None = None, retired: str | None = None) -> None:
         _result(job.work, SurrogateResult(
             verdict=kind, message=message, stop_reason=ledger.stop_reason, full_solves=ledger.full_solves,
-            rank=ledger.rank, build_seconds=ledger.seconds["total"], validation_seconds=seconds,
+            rank=ledger.rank, build_seconds=ledger.seconds["total"], validation_seconds=seconds, device=job.device,
             frequency_db_by_seat=dict(report.frequency_db_by_seat), band_db_by_seat=dict(report.band_db_by_seat),
             rulers={"frequency": rulers.frequency.value, "band": rulers.band.value}, within_contract=within,
             slot=slot_text, retired=retired, finished_at=time.time()))

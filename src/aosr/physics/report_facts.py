@@ -241,7 +241,7 @@ def wall_object_facts(
     """六面牆那一格的四件事加上形狀：六個牆名都必填、值有上下界、不認識的牆名不收。
 
     牆名從 :meth:`Wall.all` 來、界限從上面那幾個常數來，所以格式檔說的跟
-    :func:`_wall_numbers` 擋的是同一份東西，不是另外手寫的第二份規格。
+    :func:`wall_numbers` 擋的是同一份東西，不是另外手寫的第二份規格。
     """
     cell: JsonDict = {"type": "number"}
     if allow_zero:
