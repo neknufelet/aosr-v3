@@ -15,7 +15,9 @@ def test_board_thickness_is_optional_counts_in_total_and_saves(tmp_path: Path, b
         rows = page.locator("#stack article")
         _fields(page, 1)
         rows.nth(1).locator('input[name="thickness_m"]').fill("60")
-        assert _fields(page, 0)["thickness_m"] == ""
+        # 「＋薄板」照內建那一筆鋼板的第一層放，帶著它的 1 mm 板厚（#1118 r1-1 補上的）；先清掉，考沒填的樣子。
+        assert _fields(page, 0)["thickness_m"] == "1"
+        rows.nth(0).locator('input[name="thickness_m"]').fill("")
         expect(rows.nth(0).get_by_label("板厚（mm）")).to_be_visible()
         expect(page.locator("#total")).to_have_text("60 mm（未計無厚度資料的層）")
         rows.nth(0).locator('input[name="thickness_m"]').fill("3")

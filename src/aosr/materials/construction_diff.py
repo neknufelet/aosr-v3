@@ -40,6 +40,7 @@ from aosr.materials import transfer_matrix as tmm
 from aosr.materials.construction import _layer_matrix, _open_area, surface_impedance
 from aosr.materials.construction import _outside_table as _outside_table_double
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, ConstantImpedance, ConstructionNote, FabricLayer, Layer, MeasuredImpedance, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer, SurfaceMaterial
+from aosr.materials.variable_names import LINKED_MASS_FIELD, mass_per_thickness
 from aosr.materials.variable_names import variable_name as variable_name
 
 
@@ -59,14 +60,21 @@ _CONTINUOUS_FIELDS: dict[type, tuple[str, ...]] = {
 _BACKING_FIELD = "backing_fabric_flow_resistance_pa_s_m"
 
 
+_THICKNESS = "thickness_m"
+
+
 @dataclass(frozen=True)
 class TemplateVariable:
-    """一個變數：參數字典的鍵、它換掉第幾層（從房間側的一起算）的哪一格、基準值。"""
+    """一個變數：參數字典的鍵、它換掉第幾層（從房間側的一起算）的哪一格、基準值。
+
+    ``ties`` 是跟著它走的格子（#1564）：(欄位, 比例)，求值時那一格換成「變數值 × 比例」；現在只有板厚帶著板重
+    （:func:`~aosr.materials.variable_names.linked_mass`）。空的就只換自己那一格。"""
 
     name: str
     layer_index: int
     field: str
     baseline: float
+    ties: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -93,29 +101,47 @@ class ConstructionTemplate:
         return {variable.name: jnp.asarray(variable.baseline) for variable in self.variables}
 
 
-def available_variables(material: Assembly | MountedOnWall) -> tuple[TemplateVariable, ...]:
-    """列出構造裡每一個有值、會進計算的連續欄位。"""
+def _plate_ties(layer: Layer, field: str) -> tuple[tuple[str, float], ...]:
+    """板厚帶板重（#1564）：板厚那一格、而且這一層兩格都寫了，板重就跟著板厚等比例走。"""
+    mass = getattr(layer, LINKED_MASS_FIELD, None)
+    thickness = getattr(layer, _THICKNESS, None)
+    if field != _THICKNESS or mass is None or thickness is None:
+        return ()
+    return ((LINKED_MASS_FIELD, mass_per_thickness(float(mass), float(thickness))),)
+
+
+def available_variables(material: Assembly | MountedOnWall, *, linked_mass: bool = False) -> tuple[TemplateVariable, ...]:
+    """列出構造裡每一個有值、會進計算的連續欄位。
+
+    ``linked_mass``（#1564，搜尋用）：板厚當變數時板重跟著走——寫了板厚的薄板多一格板厚（薄板自己的板厚不進聲學，
+    靠板重進）；開縫、圓孔、微孔板寫了面密度的，板厚那一格帶著面密度。不給就跟加這一格之前逐項相同。"""
     variables = []
     for index, layer in enumerate(material.layers, start=1):
-        for field in _CONTINUOUS_FIELDS[type(layer)]:
+        fields = _CONTINUOUS_FIELDS[type(layer)]
+        if linked_mass and isinstance(layer, BoardLayer):
+            fields = (*fields, _THICKNESS)
+        for field in fields:
             value = getattr(layer, field)
             if value is not None:
-                variables.append(TemplateVariable(variable_name(index, field), index, field, float(value)))
+                ties = _plate_ties(layer, field) if linked_mass else ()
+                variables.append(TemplateVariable(variable_name(index, field), index, field, float(value), ties))
     return tuple(variables)
 
 
 def build_template(material: SurfaceMaterial, frequencies_hz: jax.Array, *, air: PhysicsConstants,
-                   ranges: PorousModelRanges, variables: tuple[str, ...] | None = None) -> ConstructionTemplate:
+                   ranges: PorousModelRanges, variables: tuple[str, ...] | None = None,
+                   linked_mass: bool = False) -> ConstructionTemplate:
     """用具體值跑一次 surface_impedance 把關並取註記；variables 不給就是全部可用變數。
 
     variables 給了就只放那幾個，其他欄位固定在基準值；名字不在可用清單裡就拒收。
+    ``linked_mass`` 見 :func:`available_variables`（第三階段搜尋開著）。
     貼在原牆上的構造：原牆不是變數；多層構造原牆與實測表的底構造另建沒有變數的樣板。
     """
     if not isinstance(material, Assembly | MountedOnWall):
         raise ValueError(f"可微入口只收多層構造（assembly）或貼在原牆上的構造（mounted_on_wall），收到 {material.kind}；"
                          "固定阻抗與實測阻抗表沒有可微的層參數")
     _, notes = surface_impedance(material, frequencies_hz, air=air, ranges=ranges)
-    available = available_variables(material)
+    available = available_variables(material, linked_mass=linked_mass)
     if variables is None:
         chosen = available
     else:
@@ -167,7 +193,11 @@ def surface_impedance_from_parameters(template: ConstructionTemplate, parameters
     angles = None if incidence_angles_deg is None else jnp.asarray(incidence_angles_deg)
     updates: dict[int, dict[str, jax.Array]] = {}
     for variable in template.variables:
-        updates.setdefault(variable.layer_index, {})[variable.field] = parameters[variable.name]
+        value = parameters[variable.name]
+        layer_updates = updates.setdefault(variable.layer_index, {})
+        layer_updates[variable.field] = value
+        for field, ratio in variable.ties:
+            layer_updates[field] = value * jnp.asarray(ratio, dtype=jnp.result_type(value))
     matrices = [_matrix(_layer_with(layer, updates.get(index, {})), frequencies, air, angles)
                 for index, layer in enumerate(template.material.layers, start=1)]
     if isinstance(template.material, MountedOnWall):

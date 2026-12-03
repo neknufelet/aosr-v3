@@ -98,6 +98,22 @@ def test_edit_furniture_mount_cloud_coordinates_and_roundtrip(browser: Browser, 
         assert all("422" in line for line in watched.console_errors)
 
 
+def test_cloud_y_edit_reaches_the_saved_scheme(browser: Browser, tmp_path: Path) -> None:
+    """抓（#1277 回頭審 a）：上一題把天雲 y 改成 2，跟加進來時的預設 2.0 一樣，頁面收表單時不收 y 的編輯也照過。
+    這裡填一個跟預設不同的 2.3，存檔讀回要是 2.3（x、底面高不動）。"""
+    with _serve(tmp_path) as url, _open(browser, url) as watched:
+        page = watched.page
+        open_example_scheme(page, url, tmp_path)
+        add_furniture(page, "ceiling_cloud")
+        pick_furniture(page, "cloud")
+        assert page.locator("#furniture-cloud-y").input_value() == "2"
+        page.locator("#furniture-cloud-y").fill("2.3")
+        saved = _save_readback(page, "cloud-y")
+        cloud = next(item for item in cast(list[dict[str, object]], saved["furniture"]) if item["furniture_id"] == "cloud")
+        assert cloud["placement"] == {"bottom_center_m": [2.1, 2.3, 2.85], "yaw_deg": 90}
+        assert watched.page_errors == []
+
+
 def test_representative_lock_flag_and_kind_switch_height_preserved(browser: Browser, tmp_path: Path) -> None:
     with _serve(tmp_path) as url, _open(browser, url) as watched:
         page = watched.page

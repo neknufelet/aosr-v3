@@ -13,7 +13,7 @@ function sectionLayers(entry) {
     if (entry.material.kind !== "assembly") return {layers: [], backing: null};
     ({layers, backing} = entry.material);
   } else if (entry.kind === "optimizable") {
-    layers = [entry.porous];
+    layers = [...(entry.front ?? []), entry.porous];
     if (entry.cavity?.initial_m) layers.push({kind: "air", thickness_m: entry.cavity.initial_m});
   } else {
     if (entry.kind === "construction") backing = entry.backing;
@@ -22,11 +22,18 @@ function sectionLayers(entry) {
   return {backing, layers: layers.map((layer, index) => {
     const plate = entry.structure === "vpr" && index === layers.length - 2;
     const thickness = plate ? layer.surface_mass_kg_m2 / entry.plate_density_kg_m3 : layer.thickness_m;
-    const adjustable = entry.kind === "optimizable" ? (index ? entry.cavity : entry.porous_thickness).adjustable :
+    const adjustable = entry.kind === "optimizable" ? optimizableTuned(entry, index) :
       entry.variables?.some(variable => variable.layer === index);
     return {texture: plate ? "steel" : materialTexture(layer.kind, layer.material_class), name: form()[layer.kind].label,
       mm: (thickness ?? 0) * 1000, adjustable, hasThickness: thickness != null};
   })};
+}
+
+// 可最佳化材料第 index 層（從房間側 0 起：前面疊的層、棉、空腔）有沒有給程式調（#1564 第 4 支：前層照 front_variables）。
+function optimizableTuned(entry, index) {
+  const front = entry.front?.length ?? 0;
+  if (index < front) return Boolean(entry.front_variables?.some(variable => variable.layer === index));
+  return Boolean((index === front ? entry.porous_thickness : entry.cavity)?.adjustable);
 }
 
 function sourceBadge(key, labels = listing.provenance_labels) {
@@ -47,10 +54,11 @@ function absorptionAt(result, hz) {
   return a[i - 1] + t * (a[i] - a[i - 1]);
 }
 
-function showPreview(box, {svg, warnings, showBadge, a125}) {
+function showPreview(box, {svg, warnings, showBadge, a125, arrangement}) {
   const curve = svg.cloneNode(true);
   curve.setAttribute("preserveAspectRatio", "none");  // 清單的小曲線拉滿那一格（線寬由 CSS 固定不變形）
   box.replaceChildren(curve);
+  if (arrangement) box.append(el("small", {class: "preview-note", text: arrangement}));
   const row = box.closest("article");
   const cell = row.querySelector(".a125");
   if (cell && a125 != null) cell.textContent = a125.toFixed(2);
@@ -85,8 +93,10 @@ async function drawPreviews() {
         const warnings = reply.body.warnings.map(line => line.text);
         const reference = reply.body.reference_only;
         if (reference) warnings.push(reference.sentence, reference.why_only);
+        // 背後接原牆的構造，預覽是當硬牆算的：伺服器回的那一句計算條件（arrangement）一起存進快取、寫在小曲線底下，
+        // 跟分區頁同一個條件、同一句（#1247-g：修前快取沒存這一句，清單只看得到「背後接原牆」）。
         const preview = {body, svg: smallCurve(entry, reply.body), warnings, showBadge: needsPreviewBadge(reply.body),
-          a125: absorptionAt(reply.body, 125)};
+          a125: absorptionAt(reply.body, 125), arrangement: entry.backing === "zone_wall" ? reply.body.arrangement : null};
         previewCache.set(entry.id, preview);
         showPreview(box, preview);
       } catch (error) {
@@ -114,6 +124,13 @@ function rangeText(entry) {
   if (wool?.adjustable) parts.push("棉 " + (wool.choices_m?.length ? wool.choices_m.map(mm).join("／") : wool.range_m.map(mm).join("–")));
   const gap = entry.cavity;
   if (gap?.adjustable) parts.push("空腔 " + (gap.choices_m?.length ? gap.choices_m.map(mm).join("／") : gap.range_m.map(mm).join("–")));
+  // 前面疊的層給程式調的格子（#1564 第 4 支）：「圓孔板孔徑 6–10」，有規格寫規格。
+  for (const item of entry.front_variables ?? []) {
+    const layer = entry.front[item.layer], spec = form()[layer.kind];
+    const what = item.field === "thickness_m" ? "板厚" : spec.fields[item.field].label;
+    const fine = value => Number((value * 1000).toFixed(2));  // 板厚、孔徑是零點幾 mm 的量，不四捨五入到整數
+    parts.push(spec.label + what + " " + (item.choices?.length ? item.choices.map(fine).join("／") : item.range.map(fine).join("–")));
+  }
   if (entry.max_total_depth_m) parts.push("合計 ≤ " + mm(entry.max_total_depth_m));
   return parts.join(" · ") || "上下限未定";
 }

@@ -368,7 +368,7 @@ function factLines(data) {
   return [`房間：x ${mm(room.Lx)} × y ${mm(room.Ly)} × 高 ${mm(room.Lz)} 公尺`, `主位（耳朵）：x ${x}、y ${y}、高 ${z} 公尺`,
     data.speaker_setup || "喇叭：這份方案沒有設喇叭類型與擺法",
     data.furniture ? `家具：${data.furniture} 件（跟著主位一起移動${data.has_cloud ? "；天雲角度可搜" : "，不是搜尋變數"}）` : "家具：沒有",
-    `前牆預設：${WALLS[data.front_wall_guess]}（兩支喇叭離這面牆最近；可以改）`];
+    `前牆預設：${WALLS[data.front_wall_guess]}（主位面向這一面；可以改）`];
 }
 
 // 每一次讀方案帶流水號，只收最新那一次：晚到的舊回覆一律丟掉（Astra 審 #1485 五審高 1：新的先到、舊的後到，

@@ -2,17 +2,21 @@
 
 - 抓的形狀：3 mm 鋼板（23.55 kg/m²）黏 60 mm 背襯存成固定材料，實深 63 mm；薄板層沒有厚度欄時總深讀成 60 mm，
   放進上限 61 mm 的區。固定材料兩把尺（搜尋端 ``depth_fit``、分區頁 ``zone_limits.added_depth``）都要量成 63 mm。
-- 舊檔不動：沒填板厚的薄板層存出來逐字跟以前一樣（沒有 thickness_m 這一鍵），總深照舊當 0。
+- 舊檔不動：沒填板厚的薄板層存出來逐字跟以前一樣（沒有 thickness_m 這一鍵），總深照舊當 0；有深度上限時量不出真正多深、不放（#1118 r1-1）。
 - 可調 VPR 的鋼板厚度由板重除以鋼板密度算，不准另寫一份板厚（兩份會打架）。
 - 數字是考卷自編的例子（鋼密度 7850 kg/m³ 的常用值），不是量測值。
 """
 from __future__ import annotations
+
+import math
 
 from typing import cast
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from aosr.config.material_gradient import load_material_gradient_settings
+from aosr.config.paths import config_path
 from aosr.gradient.depth_fit import fixed_fit, fixed_material_depth_m, layers_exceed
 from aosr.gui.build_list import depth_m
 from aosr.gui.material_names import material_name
@@ -55,11 +59,14 @@ def test_the_zone_page_rulers_count_the_plate_too() -> None:
 
 
 def test_a_plate_without_thickness_saves_and_measures_exactly_as_before() -> None:
-    """舊存檔：沒填板厚的薄板層存出來沒有 thickness_m 這一鍵，總深照舊只算背襯。"""
+    """舊存檔：沒填板厚的薄板層存出來沒有 thickness_m 這一鍵，總深照舊只算背襯。有深度上限時量不出真正多深，不放
+    （KKT 12-03 選「擋下」，#1118 r1-1：板子一定有厚度，照 0 算會把放不下的放行）；沒上限照舊可用。"""
     old = _fixed_vpr(_PLATE)
     assert old.model_dump(mode="json")["layers"][0] == _PLATE
     assert fixed_material_depth_m(old) == pytest.approx(0.06, abs=1e-12)
-    assert fixed_fit("fixed:vpr", old, 0.061).usable
+    capped = fixed_fit("fixed:vpr", old, 0.061)
+    assert (capped.usable, capped.reason) == (False, "fixed_board_thickness_unknown")
+    assert fixed_fit("fixed:vpr", old, math.inf).usable
     drawn = section_layers(MountedOnWall.model_validate({"kind": "mounted_on_wall", "layers": [_PLATE, _BACKING], "wall": _HARD}))
     assert drawn is not None and drawn[0]["m"] == 0.0
 
@@ -92,4 +99,7 @@ def test_a_front_board_with_a_thickness_counts_in_a_tunable_vpr() -> None:
                                  "initial": 0.06}]}
     faced = cast(library.TunableLayersEntry, _ENTRY.validate_python(entry))
     assert faced.depth_bounds() == pytest.approx((0.002 + 0.003 + 0.04, 0.002 + 0.003 + 0.06), rel=1e-12)
-    assert search_library.vpr_family(faced)[0].front_depth_m == pytest.approx(0.002, abs=1e-15)
+    # 接成搜尋家族（#1564 第 3 支）：板重不調，前面那片薄板與鋼板（23.55 ÷ 7850 ＝ 3 mm）都記成不調的層深度。
+    family = search_library.with_user_materials(load_material_gradient_settings(config_path("material_gradient.toml")),
+                                                (), (faced,)).settings.family[-1]
+    assert family.fixed_depth_m == pytest.approx(0.002 + 0.003, abs=1e-15)

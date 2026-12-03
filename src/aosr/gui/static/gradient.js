@@ -669,9 +669,12 @@ async function start() {
     if (reply.body.needs === "surrogate") loadSurrogatePlan(false);
     // 被拒（輸入改過、或別處剛開了一跑）：照現在的方案與設計設定重新預覽，畫面上的範圍跟下一次會跑的是同一份。
     // 預覽畫好會清掉開跑那一行，拒收的原因要留著（不然只看到按鈕又亮了、範圍默默變了）。
+    // 原因寫上去之後、預覽回來之前按了「看這一跑」，那一下已經把它收起來了，不再寫回（#1523 複查留下）；
+    // 回覆到之前就換看工作的照樣寫回（那時原因還沒寫上去、沒人收過），所以記的是寫原因這一刻的選擇。
     else if (reply.status === 409) {
+      const shown = selectionSeq;
       await preview();
-      if (plan === planSeq) say("start-message", errorText(reply), true);
+      if (plan === planSeq && shown === selectionSeq) say("start-message", errorText(reply), true);
     }
     return;
   }

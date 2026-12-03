@@ -23,6 +23,10 @@
 存檔）；核對用的那一組本身不准進訓練（呼叫端比過阻抗剔除），它要留著當留出。
 沒有使用者家族、也沒有固定材料候選時權重、組、訓練說明一個位元都不動；有的話訓練說明換 v2、多記 ``coverage``（:mod:`aosr.gradient.surrogate_coverage`）。
 
+家族的其他可調參數（#1564：板厚、縫寬、縫距、孔徑、孔距）也抽：角點多兩組「其他參數都取上限」（最薄棉、空腔下界與放得下的最深），
+原本的角點、最薄與混搭取下限，中間值取中間，隨機組各自在範圍裡均勻抽；權重照「連續變數數」多算這幾格。板厚佔深度，
+棉厚與空腔照放得下的切（:meth:`_FamilyBox.fit`）。沒有這幾格的家族抽法逐位照舊。
+
 一份切法換材料共用同一份替身（``aosr.gui.surrogate_slots``）：原牆與方案存檔取的是觸發建模那一份方案的材料。
 別份同切法的方案換了原牆、或固定區存的材料，開跑與預覽照訓練說明記的這兩組核（``surrogate_coverage.check_original_walls``，
 #1100），換過就要重建；終點用完整模型重算，最後的數字不靠替身。
@@ -43,8 +47,8 @@ from aosr.gradient import run
 from aosr.gradient.boundary import BoundaryKey, surface_id
 from aosr.gradient.endpoint import material_impedances, materials_from_surfaces
 from aosr.gradient.depth_fit import fitting_thicknesses
-from aosr.gradient.material_gradient import (SurfaceDesign, checked_theta, depth_limits, depth_room, fitted_cavity,
-                                             thickness_fits)
+from aosr.gradient.material_gradient import (SurfaceDesign, cavity_with, checked_theta, depth_limits, depth_room,
+                                             design_top, fits_with, fitted_cavity, layered, limit_total, thickness_fits)
 from aosr.gradient.surrogate_coverage import COVERAGE_VERSION, TRAINING_VERSION, Coverage, FixedTarget
 from aosr.materials.search_library import PresetMaterial
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
@@ -62,13 +66,19 @@ class FaceSpec:
     thickness_m: float | None = None
     cavity_m: float | None = None
     target: str | None = None
+    # 其他可調參數（#1564），照家族列的順序；沒有是 None（訓練說明也不寫這一格）。
+    extras: tuple[float, ...] | None = None
 
     def document(self) -> dict[str, object]:
         if self.kind == "fixed":
             return {"kind": self.kind, "target": self.target}
         if self.kind != "mounted":
             return {"kind": self.kind}
-        return {"kind": self.kind, "family": self.family, "thickness_m": self.thickness_m, "cavity_m": self.cavity_m}
+        document: dict[str, object] = {"kind": self.kind, "family": self.family, "thickness_m": self.thickness_m,
+                                       "cavity_m": self.cavity_m}
+        if self.extras is not None:
+            document["extras"] = list(self.extras)
+        return document
 
 
 @dataclass(frozen=True)
@@ -85,21 +95,65 @@ class _FamilyBox:
     thickness: tuple[float, float]
     cavity: tuple[float, float] | None
     max_total_m: float | None
+    # 其他可調參數（#1564）：每格範圍、算不算深度；``top_m`` 是「棉＋空腔＋板厚」的上限（總深度上限扣掉不調的層，
+    # 同 ``depth_limits``），None 就是 ``max_total_m``（舊家族）。``max_total_m`` 照舊是家族的總深度上限（訓練說明記它）。
+    extras: tuple[tuple[float, float], ...] = ()
+    extra_depth: tuple[bool, ...] = ()
+    top_m: float | None = None
+
+    @property
+    def top(self) -> float | None:
+        return self.max_total_m if self.top_m is None else self.top_m
 
     @property
     def variables(self) -> int:
-        """連續變數數：厚度能調算一個、有空腔算一個（至少算一個，抽樣權重用）。"""
-        return max(1, int(self.thickness[1] > self.thickness[0]) + int(self.cavity is not None))
+        """連續變數數：厚度能調算一個、有空腔算一個、其他參數各算一個（至少算一個，抽樣權重用）。"""
+        return max(1, int(self.thickness[1] > self.thickness[0]) + int(self.cavity is not None) + len(self.extras))
 
-    def room(self, thickness: float) -> float:
+    def depth_extras(self, extras: Sequence[float]) -> list[np.float64]:
+        return [np.float64(value) for value, depth in zip(extras, self.extra_depth, strict=True) if depth]
+
+    def fit(self, thickness: float, cavity: float | None, extras: tuple[float, ...]) -> tuple[float, float | None, tuple[float, ...]]:
+        """其他參數佔了深度之後放得下的一面（#1564）：最薄棉也放不下這組板時板先退（見下），棉厚再切到放得下
+        （照取規格同一條加法），空腔切到 :meth:`room`。沒有其他參數的家族不走這裡。"""
+        assert self.top is not None
+        top, low = np.float64(self.top), np.float64(self.cavity[0] if self.cavity is not None else 0.0)
+        thinnest = np.float64(self.thickness[0])
+        if not fits_with(top, thinnest, low, self.depth_extras(extras)):
+            # 最薄棉也放不下這組板：板依序退到「剩下的空間」（剛好塞滿那一條邊也抽得到），捨入還放不下才全退到下限。
+            spare = float(top) - float(thinnest) - float(low) - sum(bounds[0] for bounds, depth in zip(self.extras, self.extra_depth, strict=True) if depth)
+            kept: list[float] = []
+            for value, bounds, depth in zip(extras, self.extras, self.extra_depth, strict=True):
+                give = max(0.0, min(value - bounds[0], spare)) if depth else 0.0
+                kept.append(bounds[0] + give if depth else value)
+                spare -= give
+            lows = tuple(bounds[0] if depth else value for value, bounds, depth in zip(extras, self.extras, self.extra_depth, strict=True))
+            extras = tuple(kept) if fits_with(top, thinnest, low, self.depth_extras(tuple(kept))) else lows
+        plates = self.depth_extras(extras)
+        chosen = np.float64(thickness)
+        while chosen > self.thickness[0] and not fits_with(top, chosen, low, plates):
+            room = top - low
+            for value in plates:
+                room = room - value
+            chosen = max(np.float64(self.thickness[0]), min(np.nextafter(chosen, -np.inf), room))
+        if cavity is None or self.cavity is None:
+            return float(chosen), None, extras
+        return float(chosen), min(float(cavity), self.room(float(chosen), extras)), extras
+
+    def room(self, thickness: float, extras: tuple[float, ...] = ()) -> float:
         """這個厚度底下空腔最多到哪（家族空腔上界與總深度上限取小）。
 
         放得進（「厚度＋空腔下界 ≤ 上限」）時跟取規格同一條（:func:`fitted_cavity`）：相減捨入掉到下界以下就放在下界，
         不讓角點與亂抽落到盒外（0.25 − 0.20 ＝ 0.04999… 小於 0.05，Astra 補審第十二批 #1101 第 1 條審查）。"""
         assert self.cavity is not None
-        if self.max_total_m is None:
+        if self.top is None:
             return self.cavity[1]
-        total, depth, low = np.float64(self.max_total_m), np.float64(thickness), np.float64(self.cavity[0])
+        total, depth, low = np.float64(self.top), np.float64(thickness), np.float64(self.cavity[0])
+        if self.extras:
+            plates = self.depth_extras(extras or tuple(bounds[0] for bounds in self.extras))
+            if fits_with(total, depth, low, plates):
+                return float(cavity_with(total, depth, np.float64(self.cavity[1]), low, plates))
+            return float(low)
         if thickness_fits(total, depth, low):
             return float(fitted_cavity(total, depth, np.float64(self.cavity[1]), low))
         return min(self.cavity[1], float(depth_room(total, depth)))
@@ -171,15 +225,31 @@ class TrainingSets:
                                  table=self.presets)[0]
         cavity = (design.lower[1], design.upper[1]) if design.cavity_variable is not None else None
         low, high = design.lower[0], design.upper[0]
-        if design.max_total_depth_m is not None:
+        top = design.max_total_depth_m
+        first = len(design.variables) - len(design.extras)
+        extras = tuple(zip(design.lower[first:], design.upper[first:], strict=True))
+        if top is not None and layered(design):
+            top = float(design_top(design, np.float64))
+        if top is not None:
             # 厚度上界只取放得進總深度上限（加空腔下界）的最厚那一格：角點、中點、隨機點才都抽得到可行配置（#1113 r1-7）。
+            # 有板厚時上限先扣最薄的板（#1564）。
+            room = top
+            for (bottom, _), extra in zip(extras, design.extras, strict=True):
+                if extra.depth:
+                    room = room - bottom
             legal = [value for value in design.legal_thicknesses_m if low <= value <= high]
-            high = max(fitting_thicknesses(legal, design.max_total_depth_m, cavity[0] if cavity is not None else 0.0),
-                       default=low)
-        return _FamilyBox((low, high), cavity, design.max_total_depth_m)
+            high = max(fitting_thicknesses(legal, room, cavity[0] if cavity is not None else 0.0), default=low)
+        return _FamilyBox((low, high), cavity, design.max_total_depth_m, extras, tuple(extra.depth for extra in design.extras),
+                          top if layered(design) else None)
 
-    def _mounted(self, family: str, thickness: float, cavity: float | None = None) -> FaceSpec:
+    def _mounted(self, family: str, thickness: float, cavity: float | None = None,
+                 extras: tuple[float, ...] | None = None) -> FaceSpec:
         box = self.boxes[family]
+        if box.extras:
+            wanted = extras if extras is not None else tuple(bounds[0] for bounds in box.extras)
+            depth, room, kept = box.fit(thickness, None if box.cavity is None else
+                                        (box.cavity[0] if cavity is None else cavity), wanted)
+            return FaceSpec("mounted", family, depth, room, extras=tuple(float(value) for value in kept))
         if box.cavity is None:
             return FaceSpec("mounted", family, float(thickness), None)
         return FaceSpec("mounted", family, float(thickness), float(box.cavity[0] if cavity is None else cavity))
@@ -189,12 +259,18 @@ class TrainingSets:
         low, high = box.thickness
         thicknesses = [low] if high <= low else [low, high]
         if box.cavity is None:
-            return [self._mounted(family, t) for t in thicknesses]
+            plain = [self._mounted(family, t) for t in thicknesses]
+            if box.extras:  # #1564：其他參數都取上限
+                plain.append(self._mounted(family, low, None, tuple(bounds[1] for bounds in box.extras)))
+            return plain
         corners = [self._mounted(family, low, box.cavity[0]),
                    self._mounted(family, low, (box.cavity[0] + box.room(low)) / 2),
                    self._mounted(family, low, box.room(low))]
         if high > low:
             corners += [self._mounted(family, high, box.cavity[0]), self._mounted(family, high, box.room(high))]
+        if box.extras:  # #1564：其他參數都取上限，最薄棉、空腔下界與放得下的最深
+            top = tuple(bounds[1] for bounds in box.extras)
+            corners += [self._mounted(family, low, box.cavity[0], top), self._mounted(family, low, box.room(low, top), top)]
         return corners
 
     def _thinnest(self, family: str) -> FaceSpec:
@@ -207,18 +283,21 @@ class TrainingSets:
     def _middle(self, family: str) -> FaceSpec:
         box = self.boxes[family]
         thickness = (box.thickness[0] + box.thickness[1]) / 2
+        extras = tuple((low + high) / 2 for low, high in box.extras) if box.extras else None
         if box.cavity is None:
-            return self._mounted(family, thickness)
-        return self._mounted(family, thickness, (box.cavity[0] + box.room(thickness)) / 2)
+            return self._mounted(family, thickness, None, extras)
+        return self._mounted(family, thickness, (box.cavity[0] + box.room(thickness, extras or ())) / 2, extras)
 
     def _random_face(self, rng: np.random.Generator) -> FaceSpec:
         family = self.families[int(rng.choice(len(self.families), p=list(self.weights)))]
         box = self.boxes[family]
         low, high = box.thickness
         thickness = float(rng.uniform(low, high)) if high > low else float(low)
+        # 其他參數（#1564）在棉厚之後才抽：沒有這幾格的家族亂數序列逐位照舊。
+        extras = tuple(float(rng.uniform(a, b)) for a, b in box.extras) if box.extras else None
         if box.cavity is None:
-            return self._mounted(family, thickness)
-        return self._mounted(family, thickness, float(rng.uniform(box.cavity[0], box.room(thickness))))
+            return self._mounted(family, thickness, None, extras)
+        return self._mounted(family, thickness, float(rng.uniform(box.cavity[0], box.room(thickness, extras or ()))), extras)
 
     # ---- 組 ----
 
@@ -336,11 +415,13 @@ class TrainingSets:
             if design.cavity_variable is not None:
                 assert face.cavity_m is not None
                 values.append(face.cavity_m)
+            if design.extras:
+                assert face.extras is not None and len(face.extras) == len(design.extras)
+                values.extend(face.extras)
         theta = checked_theta(np.asarray(values, dtype=np.float64), designs)
         for limit in depth_limits(designs):
-            cavity = theta[limit.cavity_index] if limit.cavity_index is not None else 0.0
-            if theta[limit.thickness_index] + cavity > np.float64(limit.max_total_m):
-                raise ValueError(f"「{material_set.label}」厚度加空腔超過總深度上限")
+            if limit_total(theta, limit) > np.float64(limit.max_total_m):
+                raise ValueError(f"「{material_set.label}」厚度加空腔（加板厚）超過總深度上限")
         exported = materials_from_surfaces(designs, theta, self.settings)
         if tuple(exported) != self.keys:
             raise ValueError(f"「{material_set.label}」匯出的面片序 {list(exported)} 跟方案的 {list(self.keys)} 不同")
@@ -408,6 +489,7 @@ def _mount_word(mount: Mount) -> str:
 
 
 def _face_word(face: FaceSpec) -> str:
+    extras = "" if face.extras is None else "、其他 " + "／".join(f"{value:g}" for value in face.extras) + " m"
     if face.cavity_m is None:
-        return f"厚 {face.thickness_m:g} m"
-    return f"厚 {face.thickness_m:g} m、空腔 {face.cavity_m:g} m"
+        return f"厚 {face.thickness_m:g} m{extras}"
+    return f"厚 {face.thickness_m:g} m、空腔 {face.cavity_m:g} m{extras}"
