@@ -12,6 +12,9 @@ from starlette.testclient import TestClient
 
 from tests.engine.test_gui_zone_modes import PRESET, USER_LIBRARY, _cut_document, _post, _put, client as client
 
+SOLID = {"kind": "fixed", "id": "solid_q", "label": "實心板 Q（考卷自編）", "provenance": "measured", "source": "考卷自編",
+         "material": {"kind": "constant_impedance", "impedance_pa_s_m": 5000.0}}
+
 
 def _library(tmp_path: Path, library: Mapping[str, object]) -> None:
     (tmp_path / "materials.json").write_text(json.dumps(library, ensure_ascii=False), encoding="utf-8")
@@ -61,9 +64,23 @@ def test_pasting_over_a_replacement_keeps_the_record_and_unwrapping_does_not_cal
     assert status == 200 and data["origin"] == "unknown" and data["replaced_entry"] == "panel_measured", data
 
 
-def test_picking_a_layered_build_or_the_wall_itself_drops_the_record(client: TestClient, tmp_path: Path) -> None:
-    """換成貼在原牆上的構造（原牆指得出來）或放回原方案，這一塊就不再是選上去的取代品，紀錄不回。"""
-    _library(tmp_path, USER_LIBRARY)
-    document = _cut_document()
-    status, data = _post(client, document, "z1", choice="fixed", material_id=PRESET)
-    assert status == 200 and "replaced_entry" not in data, data
+def test_picking_another_replacement_takes_over_the_record(client: TestClient, tmp_path: Path) -> None:
+    """紀錄只講現在那一塊：在選上去的那一筆上再選另一筆整塊取代，紀錄換成新的那一筆。"""
+    document, _ = _picked(client, tmp_path)
+    library = deepcopy(USER_LIBRARY)
+    cast(list[object], library["materials"]).append(SOLID)
+    _library(tmp_path, library)
+    status, data = _post(client, document, "z1", choice="fixed", material_id="solid_q", replaced_entry="panel_measured")
+    assert status == 200 and data["replaced_entry"] == "solid_q" and data["material"] == SOLID["material"], data
+
+
+def test_a_replacement_moved_behind_a_search_zone_is_not_restored_as_the_wall(client: TestClient, tmp_path: Path) -> None:
+    """選上去的那一塊換到背後（#1330），紀錄跟著背後留著；材料庫那一筆刪了之後換回背後，也不准說成「放回原牆」（#1109 r1-1 審查）。"""
+    document, material = _picked(client, tmp_path)
+    status, backed = _post(client, document, "z1", choice="backing", material_id="panel_measured", replaced_entry="panel_measured")
+    assert status == 200 and backed["backing_wall"] == material and backed["replaced_entry"] == "panel_measured", backed
+    _put(document, "z1", backed["material"])
+    _library(tmp_path, {"schema_version": "aosr.material_library.v1", "materials": []})
+    status, data = _post(client, document, "z1", choice="original", backing_wall=material, replaced_entry="panel_measured")
+    assert status == 200 and data["origin"] == "unknown" and data["material"] == material, data
+    assert "看不出原牆" in str(data["note"]) and data["replaced_entry"] == "panel_measured"

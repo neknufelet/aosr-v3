@@ -155,7 +155,11 @@ function zonesBrief(items, marked = new Set()) {
   return line;
 }
 // 貼上去的那一種怎麼叫：材料庫認得寫它的名字，認不到寫那幾層。
-function pastedWords(item) { return item.construction?.label ?? item.entry?.label ?? layersText(item.zone.material); }
+// 直接取代牆面的那一筆後來在材料庫刪了或改了（#1109 r1-1）：認不到名字，寫那一塊本身（整塊阻抗沒有層）。
+function pastedWords(item) {
+  const material = item.zone.material;
+  return item.construction?.label ?? item.entry?.label ?? (material.layers ? layersText(material) : wallText(material));
+}
 function methodWords(group) {
   if (group.mode === "unknown") return uncertainWords(group.zones[0].construction);
   return group.mode === "fixed" ? vprWords(`${ZONE_MODE_WORDS.fixed}：${pastedWords(group.zones[0])}`) : ZONE_MODE_WORDS[group.mode];
