@@ -625,13 +625,19 @@ function moveAround() {
 // 存不成：四格照存著的填回去（連正在打字的那格），畫面不留沒存進去的位置（Astra 審包三第 2 條）。
 // 「現在」那幾格有沒存進方案的數字（紅框擋下、或還沒存完）：檢查與開跑都不送，不拿方案裡沒有的耳高去搜（五審高 2）。
 const NOW_FIELDS = ["now-front", "now-spacing", "now-listen", "ear-height"];
+// 周圍點離主位、天雲固定角度也一樣：右欄報錯、沒存的那一格還留著，開跑就照方案裡舊的值搜（主線審查第一步第 36 條）。
+// 天雲角照右欄的顯示比（search_cloud.js 的 drawAngle：伺服器換算好的 cloud_tilt_deg、沒有就當 0、取到千分位）；清空會照方案填回，不算改了。
+const tiltShown = (value) => Number(Number(value).toFixed(3));
 function unsavedNow() {
-  return NOW_FIELDS.some((id) => {
+  const typed = [...NOW_FIELDS, "around-distance"].some((id) => {
     const text = byId(id).value.trim();
     return (text === "" ? null : Number(text)) !== (nowShown[id] ?? null);
   });
+  const angle = byId("cloud-angle").value.trim();
+  return typed || (Boolean(facts?.has_cloud) && !byId("cloud-angle-fields").hidden && angle !== ""
+    && tiltShown(angle) !== tiltShown(facts.cloud_tilt_deg ?? 0));
 }
-const UNSAVED_NOW = "喇叭與座位「現在」那幾格改了還沒存（紅框的先改好），先不檢查";
+const UNSAVED_NOW = "喇叭與座位「現在」那幾格、周圍點或天雲角度改了還沒存（紅框或右欄講的那一格先改好），先不檢查";
 window.searchRefillNow = () => { if (facts) { fillNow(true); checkRanges(); window.drawSearchPlan?.(); } };
 function moveNow() {
   checkRanges();

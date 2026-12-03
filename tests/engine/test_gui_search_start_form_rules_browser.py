@@ -10,6 +10,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, expect
 
+from aosr.gui.input_setup import default_furniture
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
@@ -59,4 +60,60 @@ def test_an_untouched_ear_height_is_sent_at_the_precision_the_scheme_has(browser
         page.click("#start")
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         assert cast(Record, _settings(data_dir)["layout"])["ear_height_m"] == 1.2345
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_surrounding_distance_outside_the_room_keeps_the_start_button_from_running(browser: Browser, tmp_path: Path) -> None:
+    """第 36 條前半：周圍點離主位填 8 m（出房間），畫面講「這麼遠周圍點會超出房間」、沒存；這時按橘鈕不准照舊的周圍點開跑
+    （修前開始閘門不看這一格，照開）。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#start")).to_be_enabled()
+        page.fill("#around-distance", "8")
+        page.locator("#around-distance").press("Tab")
+        expect(page.locator("#now-message")).to_have_text("這麼遠周圍點會超出房間")
+        page.click("#start")
+        expect(page.locator("#start-message")).to_contain_text("還沒存")
+        page.wait_for_timeout(300)
+        assert launcher.launched == []
+        # 改成房裡放得下的距離、存好之後照常開跑（不是一擋就永遠擋）。
+        page.fill("#around-distance", "0.3")
+        page.locator("#around-distance").press("Tab")
+        page.wait_for_function("window.pendingSaves() === null")
+        expect(page.locator("#around-distance")).to_have_value("0.3")
+        page.click("#start")
+        expect(page.locator("#job-state")).to_contain_text("開跑中")
+        assert len(launcher.launched) == 1
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_fixed_cloud_angle_out_of_range_keeps_the_start_button_from_running(browser: Browser, tmp_path: Path) -> None:
+    """第 36 條後半：天雲角度固定，填 95°，右欄講「傾角要在 −90° 到 90° 之間」、沒存；這時按橘鈕不准拿方案裡舊的角度開跑
+    （修前沒有待存的改動，開始閘門照開）。"""
+    data_dir = _data(tmp_path)
+    path, document = _edit(data_dir)
+    document["furniture"] = [*cast(list[Record], document["furniture"] or []), default_furniture("ceiling_cloud", document)]
+    path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#start")).to_be_enabled()
+        page.click("#tilt-fixed")
+        expect(page.locator("#cloud-angle")).to_be_visible()
+        page.fill("#cloud-angle", "95")
+        page.locator("#cloud-angle").press("Tab")
+        expect(page.locator("#cloud-message")).to_have_text("傾角要在 −90° 到 90° 之間")
+        page.click("#start")
+        expect(page.locator("#start-message")).to_contain_text("還沒存")
+        page.wait_for_timeout(300)
+        assert launcher.launched == []
+        # 改成合法的角度、存好之後照常開跑（不是一擋就永遠擋）。
+        page.fill("#cloud-angle", "12.5")
+        page.locator("#cloud-angle").press("Tab")
+        expect(page.locator("#cloud-message")).to_have_text("已存")
+        page.click("#start")
+        expect(page.locator("#job-state")).to_contain_text("開跑中")
+        assert len(launcher.launched) == 1
         _clean(page, watched.page_errors + watched.console_errors)
