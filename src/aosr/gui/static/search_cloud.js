@@ -95,6 +95,21 @@ window.searchSchemeDocument = () => documentNow;
 let lastFailed = false;
 let owner = null;  // 正在做的這一件是排進來那一刻的哪一份方案
 const here = () => owner === window.searchSchemeName();
+let failures = [];  // 這一批沒存成的那幾件：哪一份方案（給人看的名字）、為什麼
+// 記下這一件沒存成。頁面已不在排進來的那一份：照樣講出來、講明是哪一份（天雲那一塊收著就講在喇叭那一塊底下），
+// 不准默默吞掉、讓別份的開跑或使用只說「右欄改的沒存成」（包一複查 L-c）。
+function failed(error) {
+  lastFailed = true;
+  failures.push({name: owner, text: error.message});
+  if (here()) return;
+  say(`「${owner}」那一筆沒存成：${error.message}`, true, sayAt === "cloud-message" && byId("cloud-block")?.hidden ? "speaker-kind-message" : sayAt);
+}
+// 這一批沒存成的全是別份方案的（頁面這一份自己的都存成了）：開跑、使用要講明是哪一份那一筆；有這一份自己的就回 null，照原來那一句講。
+window.savesProblem = () => {
+  const mine = window.searchSchemeName(), last = failures.at(-1);
+  if (!last || failures.some((item) => item.name === mine)) return null;
+  return `「${last.name}」那一筆沒存成：${last.text}`;
+};
 // 回 true＝存進去了（模式鈕照這個才換範圍；這一頁是不是還在這一份、正在讀，由 search_start.js 等讀檔落定再看）。
 async function save(next) {
   if (here()) say("存檔中…");
@@ -108,7 +123,7 @@ async function save(next) {
     say(waiting > 1 ? "存檔中…" : sayAt === "cloud-message" ? "已存" : "");
     await window.reloadSearchScheme?.();
   } catch (error) {
-    lastFailed = true;
+    failed(error);
     if (!here()) return false;
     say(error.message, true);
     await window.reloadSearchScheme?.();
@@ -143,13 +158,13 @@ const later = (task, where = "cloud-message") => {
   const name = window.searchSchemeName() ?? documentName;
   // 只看這一批（從隊伍空著時排進第一件起、到全部做完）有沒有每一件都存成：隊伍空著才是新的一批、才清掉上一批的失敗，
   // 排著的時候再排進來的算同一批，前面一件失敗、後面一件存成，整批仍算沒存成（主線審查第一步第 27 條）。
-  if (!waiting) lastFailed = false;
+  if (!waiting) { lastFailed = false; failures = []; }
   waiting += 1;
   drawModes();
   queue = queue.then(() => { if (!name) return undefined; owner = name; sayAt = where; return task(); })
     .catch((error) => {
-      lastFailed = true;
-      if (owner === window.searchSchemeName()) { say(error.message, true); window.searchRefillNow?.(); }
+      failed(error);
+      if (here()) { say(error.message, true); window.searchRefillNow?.(); }
     }).finally(() => { waiting -= 1; drawModes(); });
 };
 // 頂列「開新房間」離頁前、橘鈕開跑前先等排隊的存檔做完（Astra 審 12-01 第 6 條：改了天雲按 Tab、重讀還沒回來就按，離頁後排著的那次存檔

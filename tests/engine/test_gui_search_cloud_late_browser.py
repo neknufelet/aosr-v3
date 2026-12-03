@@ -1,4 +1,4 @@
-"""02 右欄（天雲、喇叭類型）的存檔排隊與換方案（主線審查第一步第 24、25、27、43、48 條、包一審查 M2、L1～L4，#1468）：
+"""02 右欄（天雲、喇叭類型）的存檔排隊與換方案（主線審查第一步第 24、25、27、43、48 條、包一審查 M2、L1～L4、包一複查 L-c，#1468）：
 
 - 第 43 條：方案沒設喇叭類型、前面有書桌，按「桌面」——要先補一組代表箱體再換成放桌面、存回方案，不准按了沒反應。
 - 包一審查 M2：方案沒設喇叭類型，按已經亮著的「腳架」——不存檔、不收起進階、不丟掉填好的箱體。
@@ -12,6 +12,7 @@
 - 包一審查 L1：天雲那一筆還在存就按頂列「開新房間」，那一筆被拒——留在這一頁，頂列講一句為什麼沒走。
 - 第 26 條：排著的改動輪到時照排進來那一份（甲）讀、查、存，不看畫面上現在那一份：換到沒天雲的乙、或乙讀不到時，
   甲的改動照樣存回甲、乙不動；甲自己的天雲被別處拿掉了才算沒存成，而且講出來。
+- 包一複查 L-c：上一條那一筆沒存成時頁面已換到乙——右欄與乙的「用第 N 組」都要講明是甲那一筆，不准講成右欄（乙）沒存成。
 
 方案是考卷自編的書架腳架房間（``flow_project``），不是哪一間真的房間；開服務那一層換成假的，搜尋命令列不真跑。"""
 from __future__ import annotations
@@ -28,6 +29,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
+from tests.engine.test_gui_search_results_late_browser import _answer, _placed, _rows
 from tests.engine.test_gui_search_start_ia02_browser import _data
 from tests.engine.test_gui_search_start_now_saves_browser import _hold_puts
 
@@ -438,4 +440,43 @@ def test_a_queued_cloud_edit_fails_out_loud_when_its_own_scheme_lost_the_cloud(b
         expect(page.locator("#cloud-message")).to_have_text("這份方案已經沒有天雲，這一下沒改到")
         _settled(page)
         assert not [item for item in cast(list[Record], _read(data_dir)["furniture"] or []) if item["kind"] == "ceiling_cloud"]
+        assert watched.page_errors == []
+
+
+def test_a_queued_edit_that_failed_on_the_previous_scheme_is_named_on_the_next(browser: Browser, tmp_path: Path) -> None:
+    """包一複查 L-c：甲有天雲、乙沒有，乙有一場搜完的搜擺位。甲改寬（PUT 扣住）、接著改厚度排在後面，別處把甲的天雲拿掉；
+    換到乙、按乙的「用第 1 組，下一步」，再放行寬那一筆——厚度那一筆照甲算沒存成：右欄與頁底都要講明是「甲」那一筆，
+    不准只說「右欄改的沒存成」、讓人以為是乙沒存成；乙不寫回、不離頁，甲也不准被補回天雲。"""
+    data_dir = _data(tmp_path)
+    _write(data_dir, _read(data_dir), OTHER)  # 乙照甲抄，沒有天雲
+    _with_cloud(data_dir)
+    other_before = _path(data_dir, OTHER).read_bytes()
+    job = {"job_id": "jB", "scheme_id": OTHER, "stage_one": False, "created_at": 1, "state": "done", "search_id": "s-jB",
+           "actions": {}, "steps": [], "state_text": "done"}
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [job]}, "/api/search-jobs/jB/placements": _rows(),
+                                  "/api/search-jobs/jB/placements/0": {"curves": [], "reflections": {"error": "考卷沒給"},
+                                                                       "placed": _placed(data_dir, 0.1)}}
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, url, replies, {})
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "true")
+        held = _queue_behind_a_held_width(page)
+        _type(page, "cloud-thick", "8")
+        document = _read(data_dir)
+        document["furniture"] = [item for item in cast(list[Record], document["furniture"]) if item["kind"] != "ceiling_cloud"] or None
+        _write(data_dir, document)
+        _switch(page, OTHER)
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=OTHER)
+        go = page.locator("#use-first")
+        expect(go).to_have_attribute("aria-disabled", "false")
+        go.click()
+        held.pop().fulfill(status=200, json={})
+        named = f"「{NAME}」那一筆沒存成：這份方案已經沒有天雲，這一下沒改到"
+        expect(page.locator("#pr-note")).to_have_text(f"{named}，這一組沒有寫回；請再按一次")
+        expect(page.locator("#cloud-message")).to_have_text(named)
+        _settled(page)
+        assert "/search-start" in page.url
+        assert not [item for item in cast(list[Record], _read(data_dir)["furniture"] or []) if item["kind"] == "ceiling_cloud"]
+        assert _path(data_dir, OTHER).read_bytes() == other_before
         assert watched.page_errors == []

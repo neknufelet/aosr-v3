@@ -244,7 +244,8 @@ async function use(event) {
   // （主線審查第一步第 10 條）。等的時候又排進來的也等完；沒存成就不套。存好會重讀方案：等完再核還是同一份、同一場。
   const picked = job.job_id;
   for (let saving = window.pendingSaves?.(); saving; saving = window.pendingSaves?.()) {
-    if (!(await saving)) { note("右欄改的沒存成，這一組沒有寫回；請再按一次"); return; }
+    // 沒存成的是別份方案排著的那一筆：講明是哪一份（包一複查 L-c）。
+    if (!(await saving)) { note(`${window.savesProblem?.() ?? "右欄改的沒存成"}，這一組沒有寫回；請再按一次`); return; }
   }
   if (window.searchSchemeName?.() !== name || job?.job_id !== picked) { note("等存檔的時候換了方案或搜尋結果，這一組沒有寫回；請再按一次"); return; }
   // 等完到寫回之間右欄又排進一筆：它讀的是寫回前的方案，晚一步存回去就把候選座標蓋回舊的（或被寫回蓋掉、默默不見）。
