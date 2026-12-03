@@ -450,7 +450,7 @@ def test_combined_search_holds_selection_until_check_finishes(tmp_path: Path, br
         assert saved == []
         held.release()
         page.wait_for_url(f"**/gradient?scheme={SAMPLE}")
-        assert len(saved) == 2 and watched.page_errors == []
+        assert len(saved) == 1 and watched.page_errors == []  # 方案與做法同一個請求一起存（#1468 A-4）
     assert json.loads((tmp_path / "designs" / f"{SAMPLE}.json").read_text())["zones"] == {"yL": {"z1": SEARCH}}
 
 
