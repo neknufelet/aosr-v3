@@ -173,22 +173,23 @@ def vpr_search_family(entry: TunableLayersEntry) -> tuple[FamilySettings, Librar
     if entry.plate_density_kg_m3 is None or not isinstance(entry.layers[plate_index], BoardLayer) or not isinstance(backing, PorousLayer):
         raise MaterialsRefused(f"{_name(entry)}不是可調 VPR，接不成搜尋家族")  # 材料庫那一筆驗過，走不到
     mass, thickness = entry.variable(plate_index, "surface_mass_kg_m2"), entry.variable(backing_index, DEPTH_FIELD)
-    layers = entry.search_layers()
-    extra = () if mass is None else (ExtraVariableSettings(
-        layer=plate_index + 1, field=DEPTH_FIELD,
-        range_m=(entry.plate_thickness_m(mass.range[0]), entry.plate_thickness_m(mass.range[1])),
-        choices_m=None if mass.choices is None else tuple(entry.plate_thickness_m(value) for value in mass.choices),
-        initial_m=entry.plate_thickness_m(mass.initial)),)
-    depth = entry.max_total_depth_m if entry.max_total_depth_m is not None else entry.depth_bounds()[1]
     initial = float(backing.thickness_m)
+    # 材料庫那一筆已驗過板厚、總深算得出來（``_searchable``）；萬一沒驗到，在這裡也拒收成白話，不讓材料頁 500。
     try:
+        layers = entry.search_layers()
+        extra = () if mass is None else (ExtraVariableSettings(
+            layer=plate_index + 1, field=DEPTH_FIELD,
+            range_m=(entry.plate_thickness_m(mass.range[0]), entry.plate_thickness_m(mass.range[1])),
+            choices_m=None if mass.choices is None else tuple(entry.plate_thickness_m(value) for value in mass.choices),
+            initial_m=entry.plate_thickness_m(mass.initial)),)
+        depth = entry.max_total_depth_m if entry.max_total_depth_m is not None else entry.depth_bounds()[1]
         family = FamilySettings(
             id=entry.id, presets=(entry.id,),
             thicknesses_m=(initial,) if thickness is None or thickness.choices is None else thickness.choices,
             cavity_range_m=(0.0, 0.0), max_total_depth_m=float(depth), template_preset=entry.id,
             initial_thickness_m=initial, extra=extra,
             fixed_depth_m=untuned_depth_m(layers, () if mass is None else (plate_index + 1,)))
-    except ValidationError as error:
+    except ValueError as error:  # pydantic 的 ValidationError 也是 ValueError
         raise MaterialsRefused(f"{_name(entry)}接不成搜尋家族：{error}") from error
     return family, LibraryPreset(id=entry.id, material=Assembly(layers=layers, backing="rigid").model_dump(mode="json"))
 

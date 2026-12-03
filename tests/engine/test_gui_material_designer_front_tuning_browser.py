@@ -98,6 +98,7 @@ def test_front_ranges_that_reach_zero_or_miss_the_value_or_an_unsized_board_stop
         page.locator("#stack .selected").get_by_role("button", name="拿掉").click()
         _add(page, "board")
         _fields(page, 1)
+        page.locator('#stack .selected [name="thickness_m"]').fill("")  # 「＋薄板」照內建鋼板帶 1 mm 板厚（#1118），先清掉
         page.get_by_role("button", name="往房間側移").click()
         page.get_by_role("switch").nth(0).click()
         page.locator("#save").click()

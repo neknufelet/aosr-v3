@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -302,17 +303,23 @@ def test_depth_counts_plate_backing_and_fixed_front_layers() -> None:
 
 
 @pytest.mark.parametrize("at_minimum", (True, False), ids=("minimum", "initial"))
-def test_1202_1_total_depth_can_equal_the_cap(at_minimum: bool) -> None:
-    """#1202-1：可調 VPR 的鋼板佔 1.5 毫米、背襯佔 50 毫米，總深剛好等於上限 51.5 毫米要收；上限少 0.1 毫米就拒收。
-    兩個數相加會多出一格浮點尾數（0.051500000000000004），不准因為這一格就拒收剛好排得下的材料。
-    可最佳化材料那一半沒放寬：接成搜尋家族那一步（``FamilySettings``）也是嚴格比，只放寬材料庫會變成存得進、開跑才拒。"""
-    cap = 0.0515
+def test_vpr_cap_is_judged_like_the_search_family(at_minimum: bool) -> None:
+    """#1564 第 3 支（暫時取代 #1202-1 對可調 VPR 的放寬）：可調 VPR 的鋼板佔 1.5 毫米、背襯佔 50 毫米。總深照搜尋的加法順序算（``stack_total``），
+    上限等於那個和就收，材料庫收、接成搜尋家族也收；上限寫 51.5 毫米時，和多出一格浮點尾數（0.051500000000000004），
+    搜尋家族（``FamilySettings``，嚴格比）放不下，材料庫也要拒收。修前（#1202-1 只放寬材料庫那一半）存得進，
+    一開跑整個材料庫被拒（``MaterialsRefused``）。之後 #1468 那支讓搜尋與材料庫一起放過這一格尾數時，這題的 0.0515 改回「收」。"""
     variables = ([_thickness(range=[0.05, 0.08], choices=[0.05, 0.08], initial=0.05)]
                  if at_minimum else [_mass()])
-    document = _vpr(layers=[_plate(), _backing(0.05)], variables=variables, max_total_depth_m=cap)
-    assert _ENTRY.validate_python(document).kind == "tunable_layers"
+    document = _vpr(layers=[_plate(), _backing(0.05)], variables=variables)
+    # 背襯厚度調、板重不調：鋼板是不調的層（最後加）；板重調：鋼板板厚是調的那一格（接在背襯後面加）。
+    exact = material_gradient.stack_total(0.05, 0.0, [] if at_minimum else [0.0015], 0.0015 if at_minimum else 0.0)
+    assert exact == 0.051500000000000004
+    entry = _ENTRY.validate_python(document | {"max_total_depth_m": exact})
+    assert isinstance(entry, library.TunableLayersEntry)
+    family, _ = search_library.vpr_search_family(entry)
+    assert family.max_total_depth_m == exact
     with pytest.raises(ValidationError, match="最薄排法的總深" if at_minimum else "初值總深"):
-        _ENTRY.validate_python(document | {"max_total_depth_m": 0.0514})
+        _ENTRY.validate_python(document | {"max_total_depth_m": 0.0515})
 
 
 def test_1202_5_depth_overflow_is_a_material_error(tmp_path: Path) -> None:
@@ -339,6 +346,39 @@ def test_1202_5_depth_overflow_is_a_material_error(tmp_path: Path) -> None:
         body = listing.json()
         assert "總深度" in body["user_file_problem"]
         assert body["materials"] and all(row["builtin"] for row in body["materials"])
+
+
+NO_CAP_OVERFLOWS: dict[str, Doc] = {
+    "air_layers": {"layers": [{"kind": "air", "thickness_m": 1e308}] * 2 + [_plate(), _backing()],
+                   "variables": [_mass(layer=2), _thickness(layer=3)]},
+    "plate_mass_over_density": {"layers": [_plate(1e300), _backing()], "variables": [_thickness()], "plate_density_kg_m3": 1e-300},
+    "plate_mass_range": {"variables": [_mass(range=[7.85, 1e300]), _thickness()], "plate_density_kg_m3": 1e-9},
+    "plate_mass_underflow": {"layers": [_plate(1e-300), _backing()], "variables": [_mass(range=[1e-300, 1.0], initial=1e-300)],
+                             "plate_density_kg_m3": 1e300},
+    "plate_range_collapses": {"layers": [_plate(1e-300), _backing()],
+                              "variables": [_mass(range=[1e-300, math.nextafter(1e-300, 1.0)], initial=1e-300)], "plate_density_kg_m3": 1e20},
+}
+
+
+@pytest.mark.parametrize("name", NO_CAP_OVERFLOWS)
+def test_overflow_without_a_cap_is_refused_and_the_page_still_lists(tmp_path: Path, name: str) -> None:
+    """審查（#1564 第 3 支併主線）：沒寫總深上限時，總深或板重 ÷ 密度溢位（或小到變成 0）的可調 VPR 也要存檔時白話拒收；
+    檔裡已經有這一筆時材料頁照列、講出哪裡壞，不回 500（材料頁清單每一列都會接一次搜尋家族）。"""
+    document = _vpr(**NO_CAP_OVERFLOWS[name]) | {"max_total_depth_m": None}
+    path = user_library_path(tmp_path)
+    _write_library(path, with_vpr=False)
+    previous = path.read_bytes()
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)),
+                    base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
+        saved = client.put(f"/api/materials/{VPR}", json=document)
+        assert saved.status_code == 400, saved.text
+        assert "總深度" in saved.json()["error"] or "板厚" in saved.json()["error"]
+        stored = json.loads(previous)
+        stored["materials"].append(document)
+        path.write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
+        listing = client.get("/api/materials")
+        assert listing.status_code == 200, listing.text
+        assert listing.json()["user_file_problem"]
 
 
 def test_only_the_listed_cells_move_and_one_is_enough() -> None:
