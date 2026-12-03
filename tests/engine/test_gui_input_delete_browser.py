@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
 from pathlib import Path
 
 from playwright.sync_api import Browser, Dialog, Page, Route
@@ -18,18 +17,12 @@ ROOM = "room-done"
 READY = "!inputBusy && !document.querySelector('main').inert"
 
 
-def _poll(page: Page, done: Callable[[], bool]) -> bool:
-    """每隔一下看一次 ``done``，成立就回 True；看到上限還不成立回 False（上限跟 _wait_held 同一組）。"""
-    for _ in range(200):
-        if done():
-            return True
-        page.wait_for_timeout(50)
-    return False
-
-
 def _wait_held(page: Page, held: list[Route]) -> None:
-    if not _poll(page, lambda: bool(held)):
-        raise AssertionError("等的那一個請求一直沒出來")
+    for _ in range(200):
+        if held:
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError("等的那一個請求一直沒出來")
 
 
 def _width(path: Path) -> float:
@@ -117,8 +110,10 @@ def test_second_delete_press_cannot_restart_autosave_of_the_first(
         # 首次載入之後它馬上就回，等於沒等）。時鐘停著，往返不能等計時器，只讀一個值。
         page.evaluate("() => deleting !== undefined")
         page.clock.run_for(3000)
-        # 快轉之後自動存檔要是起來了，存檔請求還在路上：看到上限都沒有那一份才算沒存（之前只看一眼，請求晚到就假綠）。
-        assert not _poll(page, copy.exists), "第二下放開了停存，要丟掉的改動被存成新的一份"
+        # 自動存檔那幾秒的計時器在快轉裡跑完了。起了存檔的話 autosaving 在那一下就同步記上那一次（runAutosave 第一個等待點之前），
+        # 存檔請求可能還在路上：等那一次做完再看磁碟（之前只看一眼，請求晚到就假綠）。沒起就是 null，確定沒送存檔，不用等。
+        page.evaluate("() => autosaving && autosaving.then(() => null, () => null)")
+        assert not copy.exists(), "第二下放開了停存，要丟掉的改動被存成新的一份"
         answers.append("accept")
         with page.expect_response(lambda reply: reply.url.endswith("/archive") and reply.request.method == "POST"):
             held[0].continue_()
