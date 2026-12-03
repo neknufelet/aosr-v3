@@ -323,6 +323,30 @@ def test_project_needs_one_passing_holdout_check_per_fixed_target() -> None:
         FixedCandidateCheck.model_validate(_check("fixed:" + CARPET, band_db=0.02))
 
 
+def test_project_checks_follow_the_expanded_surfaces_and_tied_pairs() -> None:
+    """審查（#1103 r1-1）：專案記的准用清單照使用者寫的（整面 ``x0``），核對記的是展開後的片（``x0@z1``…），只拿清單的鍵比
+    就連正常開跑都寫不出專案、舊專案也讀不回來；綁定的兩片（#1206）跟第三片都准用時，兩片一起換那一組也要有一筆。"""
+    base = _project().model_dump()
+    target = "fixed:" + MEASURED
+
+    def project(allowed: dict[str, list[str]], units: list[list[str]], ties: list[list[str]] | None = None) -> object:
+        return run.GradientProject.model_validate({**base, "allowed_targets": allowed, "ties": ties or [],
+                                                   "fixed_candidate_checks": [_check(target, surfaces=unit) for unit in units]})
+
+    whole = {"x0": ["none", target]}
+    for units in ([["x0@z1", "x0@z2"], ["x0@z1"], ["x0@z2"]], [["x0@z1", "x0@z2"]], [["x0@z1"]], [["x0"]]):
+        project(whole, units)
+    for units in ([["x0@z1", "y0"]], [["x0@z2", "x0@z1"]], [["y0@z1"]], [["x0@z1", "x0@z2"], ["x0@z1"]]):
+        with pytest.raises(ValidationError, match="每一個固定材料都要有一筆"):
+            project(whole, units)
+    three = {"x0": [target], "y0": [target], "yL": [target]}
+    joint, singles = ["x0", "y0", "yL"], [["x0"], ["y0"], ["yL"]]
+    project(three, [joint, singles[0], singles[1], ["y0", "yL"], singles[2]], ties=[["y0", "yL"]])
+    project(three, [joint, *singles])
+    with pytest.raises(ValidationError, match="每一個固定材料都要有一筆"):
+        project(three, [joint, *singles], ties=[["y0", "yL"]])
+
+
 @dataclasses.dataclass(frozen=True)
 class _FakeOperators:
     sources: dict[str, int]

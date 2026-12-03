@@ -313,7 +313,7 @@ def _start(args: argparse.Namespace) -> int:
                                            allowed=allowed, scene_json=scheme.scene.model_dump_json())
     checks = _fixed_candidate_checks(model, full_operators, designs, expanded, materials.presets, scheme, args.workers,
                                      surrogate, configuration=configuration, carryover=fingerprint is not None, ranges=ranges,
-                                     manifest_file_sha256=inputs.manifest_file_sha256)
+                                     manifest_file_sha256=inputs.manifest_file_sha256, ties=ties)
     del full_operators
     spot = None
     if fingerprint is not None:
@@ -496,7 +496,7 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
                             allowed: dict[str, tuple[str, ...]], table: tuple[PresetMaterial, ...], scheme: Scheme,
                             workers: int, surrogate: Path, *, configuration: Mapping[str, object],
                             carryover: bool, ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None,
-                            manifest_file_sha256: str | None = None,
+                            manifest_file_sha256: str | None = None, ties: Sequence[tuple[str, str]] = (),
                             ) -> tuple[FixedCandidateCheck, ...]:
     """准用清單有固定材料：表外補值照實印、每一個各做一組替身留出驗證（全部核完、有沒過的就拒收）；沒有就什麼都不做。
     替身旁訓練說明記過的固定材料算「訓練過」（拒收的句子說訓練過但在哪個頻率不夠準，不說沒學過）。
@@ -524,7 +524,7 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
         sys.stderr.write("注意：替身是接續（carry-over）沿用的，不沿用建替身時核過的固定材料數字，開跑前照舊重核\n")
     else:
         found, configurations = _reusable(model, operators, designs, allowed, table, scheme, surrogate, configuration, ranged,
-                                          manifest_file_sha256=manifest_file_sha256)
+                                          manifest_file_sha256=manifest_file_sha256, ties=ties)
         if not isinstance(found, str):
             checks = tuple(reused_check(row) for row in found)
             for check in checks:
@@ -537,7 +537,7 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
     trained = frozenset(item.target for item in coverage.fixed) if coverage is not None else frozenset()
     checks = check_fixed_candidates(model, operators, designs, allowed, table, density_kg_m3=scheme.scene.density_kg_m3,
                                     sound_speed_m_s=scheme.scene.sound_speed_m_s, workers=workers, trained=trained,
-                                    configurations=configurations, ranged=ranged)
+                                    configurations=configurations, ranged=ranged, ties=ties)
     for check in checks:
         sys.stderr.write(f"固定材料 {check.target}{_unit_words(check, allowed)} 替身留出驗證通過：逐頻最大差 {check.frequency_db:g} dB、帶能量最大差 "
                          f"{check.band_db:g} dB（完整解 {check.full_solves} 次、{check.seconds:.1f} 秒）\n")
@@ -545,15 +545,18 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
 
 
 def _unit_words(check: FixedCandidateCheck, allowed: Mapping[str, Sequence[str]]) -> str:
-    """准用好幾片時、單獨換一片的那一組在輸出多一句是哪一片（#1103 r1-1）；一起換那一組不加字（輸出照舊）。"""
+    """准用好幾片時、單獨換的那一組在輸出多一句是哪幾片（#1103 r1-1）；一起換那一組不加字（輸出照舊）。"""
+    from aosr.gradient.surrogate_fixed_checks import unit_words
+
     joint = tuple(name for name, targets in sorted(allowed.items()) if check.target in targets)
-    return "" if check.surfaces == joint else f"（只換 {check.surfaces[0]} 那一片）"
+    return "" if check.surfaces == joint else unit_words(check.surfaces)
 
 
 def _reusable(model: ReducedModel, operators: FullOperators, designs: tuple[SurfaceDesign, ...],
               allowed: dict[str, tuple[str, ...]],
               table: tuple[PresetMaterial, ...], scheme: Scheme, surrogate: Path, configuration: Mapping[str, object],
               ranged: Set[str] = frozenset(), *, manifest_file_sha256: str | None = None,
+              ties: Sequence[tuple[str, str]] = (),
               ) -> tuple[tuple[FixedCheckRow, ...] | str, dict[str, FrequencyBoundaryImpedances]]:
     """這一次的身分跟建替身時的核對紀錄逐欄比（:func:`aosr.gradient.surrogate_fixed_checks.reused_rows`）：回沿用得了的
     紀錄列或沒沿用的原因，以及這一次算的核對配置（沒沿用就直接拿去重核，不算第二次；``ranged`` 那幾面起點照範圍投影）。"""
@@ -568,12 +571,12 @@ def _reusable(model: ReducedModel, operators: FullOperators, designs: tuple[Surf
 
     axis = tuple(float(value) for value in model.frequencies_hz)
     configurations = candidate_configurations(designs, allowed, table, axis, density_kg_m3=scheme.scene.density_kg_m3,
-                                              sound_speed_m_s=scheme.scene.sound_speed_m_s, ranged=ranged)
+                                              sound_speed_m_s=scheme.scene.sound_speed_m_s, ranged=ranged, ties=ties)
     contents = {item.target: item.coverage().material_sha256 for item in fixed_targets(allowed, table)}
     candidates = tuple(CandidateIdentity(target=target, material_sha256=contents[target],
                                          material_digest=candidate_material_digest(target, table),
                                          surfaces=unit, impedances_sha256=impedances_sha256(configurations[key]))
-                       for key, target, unit in check_keys(allowed))
+                       for key, target, unit in check_keys(allowed, ties))
     found = reused_rows(read_record(surrogate.parent / FIXED_CHECKS_FILE),
                         # 開跑開頭讀到的那一份（給了就用它，不在這裡再讀一次檔；途中換格子由開跑寫專案前那一道擋）。
                         manifest_sha256=(manifest_file_sha256 if manifest_file_sha256 is not None
