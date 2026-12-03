@@ -452,13 +452,15 @@ def check_allowed_against_start(allowed: Mapping[str, Sequence[str]], surfaces: 
 def check_depth_targets(surfaces: Sequence[tuple[str, str | None]], settings: MaterialGradientSettings, *,
                         fixed_surfaces: Mapping[str, str], max_depths: Mapping[str, float],
                         allowed: Mapping[str, Sequence[str]], fixed_materials: Mapping[str, SurfaceMaterial],
-                        ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None) -> None:
+                        ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None,
+                        start_cavities: Mapping[str, bool] | None = None) -> None:
     """開跑前把個案上限跟每一面可選的材料組對一次（#1082 段 2-4），兩條都點名拒收：
     准用清單裡的固定材料放不下（總深超過、或直接取代牆面看不出多深）——固定材料整塊不變，放不下就是清單寫錯，請拿掉；
     一面可選的材料組（清單列的家族與固定材料；沒有清單就是全部家族）一組都放不下——「不貼」不算救（交給搜尋卻什麼都貼不上）。
     清單裡本來就沒有材料組（只有不貼）的面不判。放不下的家族不拒收：換樣板不換過去（:func:`~aosr.gradient.template_rounds.alternatives`）。
     ``ranges``（#1199）給了時，有範圍的家族照收窄後的判，收窄後放不下就點名拒收（:func:`~aosr.gradient.depth_fit.ranged_misfits`，
-    分區頁標紅同一把）。"""
+    分區頁標紅同一把）。``start_cavities``（面 → 起跑那一份構造有沒有空氣層）給了時，起跑那一族照起跑構造放得下就算有一組可用：
+    起跑設計本身放得下，不能因為那一族的換樣板構造放不下就判「一組都放不下」（Astra 補審 #1118 r1-2，同 :func:`designs_with_max_depths`）。"""
     names = [name for name, _ in surfaces]
     caps = expanded_max_depths(max_depths, names)
     if not caps:
@@ -466,7 +468,7 @@ def check_depth_targets(surfaces: Sequence[tuple[str, str | None]], settings: Ma
     lists = expanded_allowed_targets(allowed, names)
     frozen = expanded_fixed_surfaces(fixed_surfaces, names) if fixed_surfaces else {}
     narrowed = expanded_ranges(ranges, names) if ranges else {}
-    for name, _ in surfaces:
+    for name, preset in surfaces:
         cap = caps.get(name)
         if cap is None or name in frozen:
             continue
@@ -481,5 +483,18 @@ def check_depth_targets(surfaces: Sequence[tuple[str, str | None]], settings: Ma
         if misfits:
             raise ValueError(f"面 {name} 照這一面的可調範圍收窄後：" + "；".join(fit_words(fit, cap) for fit in misfits)
                              + "。請調小範圍的下限或放寬上限")
-        if groups and not any(fit.usable for fit in fits):
+        if groups and not any(fit.usable for fit in fits) and not _start_fits(name, preset, cap, settings, start_cavities, groups):
             raise ValueError(f"面 {name} 可選的材料組一組都放不進深度上限：" + "；".join(fit_words(fit, cap) for fit in fits))
+
+
+def _start_fits(name: str, preset: str | None, cap: float, settings: MaterialGradientSettings,
+                start_cavities: Mapping[str, bool] | None, groups: Sequence[str]) -> bool:
+    """起跑那一面現在那一族照起跑構造（有沒有空氣層）放不放得進上限；沒給起跑構造、不貼、固定材料起跑、或那一族不在准用的組裡
+    都回 False（照舊只看換樣板）。
+
+    有可調範圍的那一族走不到這裡：收窄後放不下在前面（``ranged_misfits``）就擋了。照起跑構造放得下、照換樣板放不下的那一族，
+    搜尋換走之後不會再換回來（換的時候照換樣板判，``template_rounds.alternatives``）。"""
+    family = None if start_cavities is None or name not in start_cavities or preset is None else settings.family_of(preset)
+    if family is None or start_cavities is None or family.id not in groups:
+        return False
+    return family_fit(family, cap, cavity=start_cavities[name]).usable
