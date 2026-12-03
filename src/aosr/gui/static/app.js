@@ -1286,8 +1286,10 @@ async function deleteHeld(name, current, release) {
     // 清單先在本機拿掉這一份：等一下重讀失敗，也不會照舊清單去開剛刪掉的那一份（審查 #1456 第 6 條）。
     schemeNames = schemeNames.filter(item => item !== name);
     if (current) {
-      // 刪掉的那一份沒存的改動跟著丟。
+      // 刪掉的那一份沒存的改動跟著丟：「這間房貼什麼」那一頁的「還沒存」也一起拿掉（zone_overview.js 的 zonePageSaved 不帶號碼＝整個清掉）。
+      // 不清的話一份都打不開、回到空畫面時世代號沒變，那一頁照舊說有改動，從空畫面開範本又被「改的還沒存好」攔住（審查 #1456 第 8 條）。
       openedId = null; runEdited = false; dirtyField = "";
+      window.zonePageSaved?.();
       try { await loadSchemeList(); } catch (error) { listProblem = errorText(error); }
       await openAfterDelete(listProblem);
     }

@@ -8,7 +8,7 @@ from pathlib import Path
 from playwright.sync_api import Browser, Dialog, Page, Route
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import open_results, result_row, set_room
+from tests.engine._input_page_steps import fill_new_scheme, open_results, result_row, set_room
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_archive_browser import _renamed
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
@@ -150,4 +150,30 @@ def test_autosave_resumes_once_the_next_scheme_is_open(tmp_path: Path, browser: 
             route.continue_()
         page.wait_for_function(f"!autosaving && !deleting && {READY}")
         assert stored == width
+        _assert_quiet(watched)
+
+
+def test_deleting_the_last_scheme_drops_its_zone_page_edits(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """審查 #1456 第 8 條：唯一的一份在「這間房貼什麼」關掉左右對稱，自動存檔還沒存就刪掉它，回到空畫面。
+    刪掉的那一份沒存的改動跟著丟：從空畫面開範本不准再跳「改的還沒存好」攔住（按取消就開不了新的）。
+    考卷用假時鐘停住自動存檔那一秒，刪完才放開。"""
+    _saved(tmp_path, _renamed(result, ROOM))
+    fresh = "room-fresh"
+    with _serve(tmp_path) as base, _open(browser, base, fake_clock=True) as watched:
+        page = watched.page
+        page.wait_for_function(f"openedId === '{ROOM}' && {READY}")
+        page.clock.pause_at(int(page.evaluate("Date.now()")) + 50)
+        page.evaluate("window.zoneSymmetry.set(false)")
+        assert page.evaluate("zonePageHasEdits()")
+        page.on("dialog", lambda dialog: dialog.accept())
+        _press_delete(page)
+        page.wait_for_function(f"document.body.dataset.inputStart === 'empty' && !deleting && {READY}")
+        page.clock.resume()
+        assert not (tmp_path / "schemes" / f"{ROOM}.json").exists()
+        assert not page.evaluate("formHasEdits()")
+        fill_new_scheme(page, fresh)
+        page.locator("#new-scheme-go").click()
+        page.wait_for_function("name => openedId === name || document.getElementById('leave-edits').open", arg=fresh)
+        assert not page.locator("#leave-edits").is_visible()
+        page.wait_for_function(f"openedId === '{fresh}' && {READY}")
         _assert_quiet(watched)
