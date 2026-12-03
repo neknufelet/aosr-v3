@@ -842,6 +842,26 @@ def _draft_reference_only(scheme: Mapping[str, object], design_value: object,
     return reference_only_refusals(scheme, design, targets, draft_wall_words(scheme))
 
 
+def _read_once(provider: Callable[[], DepthTargets] | None) -> Callable[[], DepthTargets] | None:
+    """一個請求只讀一次材料庫：第一次叫才讀，之後回同一份；讀不進來（``ValueError``）也記住，每次丟同一個錯。深度判法與
+    開跑會拒收的那幾句判的是同一版材料庫（Astra 補審 #1216 第 4 條：修前各讀一次，中間材料庫改了就兩邊判不同版本）。"""
+    if provider is None:
+        return None
+    found: list[DepthTargets | ValueError] = []
+
+    def read() -> DepthTargets:
+        if not found:
+            try:
+                found.append(provider())
+            except ValueError as error:
+                found.append(error)
+        if isinstance(found[0], ValueError):
+            raise found[0]
+        return found[0]
+
+    return read
+
+
 def zone_limit_routes(range_check: RangeCheck | None,
                       depth_targets: Callable[[], DepthTargets] | None = None,
                       symmetry: Callable[[object, object], dict[str, object]] | None = None) -> list[Route]:
@@ -851,8 +871,9 @@ def zone_limit_routes(range_check: RangeCheck | None,
     分區畫面傳 include_candidate_rows 取得每個搜尋區算好的候選；其他呼叫沿用只傳清單有變的區。"""
 
     def judged(scheme: dict[str, object], design: object, include_candidate_rows: bool) -> dict[str, object]:
-        result = zone_limits(scheme, design, range_check, depth_targets, include_candidate_rows=include_candidate_rows)
-        refused = _draft_reference_only(scheme, design, depth_targets)
+        snapshot = _read_once(depth_targets)
+        result = zone_limits(scheme, design, range_check, snapshot, include_candidate_rows=include_candidate_rows)
+        refused = _draft_reference_only(scheme, design, snapshot)
         if refused:
             result["reference_only"] = refused
         if symmetry is not None:

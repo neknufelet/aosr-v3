@@ -10,13 +10,17 @@ import json
 from pathlib import Path
 from typing import cast
 
-from aosr.gui.gradient_plan import GradientRequest, PlanRefused
+from starlette.applications import Starlette
+from starlette.testclient import TestClient
+
+from aosr.gui.gradient_plan import GradientRequest, PlanRefused, library_depth_targets
 from aosr.gui.material_editor import user_library_path
+from aosr.gui.zone_limits import DepthTargets, zone_limit_routes
 from aosr.reporting.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._zone_symmetry_room import FRONT_PAIR, symmetry_document
 from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
-from tests.engine.test_gui_vpr_reference import HIT, Doc, _client, _design, _limits
+from tests.engine.test_gui_vpr_reference import ENTRIES, HIT, SETTINGS, Doc, _client, _design, _limits
 
 LISTED = ["glass_wool_48k", HIT, "none"]
 
@@ -29,6 +33,22 @@ def test_an_unreadable_library_is_not_reported_as_passing_when_a_zone_has_a_list
     reply = _limits(_client(tmp_path), LISTED)
     assert reply["red"] == len(cast(list[str], reply["refusals"])) == 1, reply
     assert [row["code"] for row in cast(list[Doc], reply["design"])] == ["materials_unreadable"]
+
+
+def test_one_limits_request_reads_the_library_once() -> None:
+    """抓同一請求讀兩次（補審 #1216 第 4 條）：深度判法與開跑會拒收的那幾句各叫一次材料庫，中間材料庫改了就兩邊判不同版本。"""
+    calls: list[int] = []
+
+    def provider() -> DepthTargets:
+        calls.append(1)
+        return library_depth_targets(SETTINGS, ENTRIES)
+
+    app = Starlette(routes=zone_limit_routes(None, provider))
+    body = {"scheme": symmetry_document({"x0": FRONT_PAIR}), "design": _design(LISTED, max_depth_m=0.2).model_dump(mode="json")}
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        reply = client.post("/api/zone-limits", json=body)
+    assert reply.status_code == 200 and "reference_only" in reply.json(), reply.text
+    assert calls == [1]
 
 
 def test_a_construction_that_needs_the_zone_wall_is_red_on_the_zone_page_like_the_plan(tmp_path: Path) -> None:
