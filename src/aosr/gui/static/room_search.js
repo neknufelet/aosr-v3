@@ -123,6 +123,9 @@ async function choose(index) {
     pick.append(name, facts);
     shown = row.placed;
     window.drawRoom3d?.();
+    // 回來時還是同一場、同一間才畫或講：只核第幾間的話，前一場同一名次的頻響晚到會蓋掉這一場的（主線審查第一步第 22b 條，同 02 的 22a）。
+    const asked = job.job_id;
+    const still = () => chosen === index && job?.job_id === asked && rooms?.rooms?.[index]?.trial === row.trial;
     if (!row.curves) {
       try {
         const reply = await fetch(`/api/search-jobs/${job.job_id}/rooms/${row.trial}`, {cache: "no-store"});
@@ -130,10 +133,10 @@ async function choose(index) {
         if (!reply.ok) throw new Error(data.error || `狀態 ${reply.status}`);
         row.curves = data.curves;
       } catch (error) {
-        byId("room-search-note").textContent = `第 ${index + 1} 間的頻響讀不到：${error.message}`;
+        if (still()) byId("room-search-note").textContent = `第 ${index + 1} 間的頻響讀不到：${error.message}`;
       }
     }
-    if (chosen === index) chart(row);
+    if (still()) chart(row);
   }
   renderGo();
 }
