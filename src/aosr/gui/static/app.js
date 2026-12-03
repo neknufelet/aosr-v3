@@ -599,7 +599,7 @@ async function updateMultiples() {
 // 訊息列換了新的一句，「打開」「開一份新的」與「另存新名字」旁邊上一次的結果就過時了，一起清掉。
 // 改了就自動檢查那一次（refreshPlan 的 auto，#1265 單元 6）寫訊息列時 besides 是 false：那是離開一格順手做的，不是按了哪一顆，
 // 按鈕旁邊那幾句（沒打開的原因、沒另存、沒開新的）與存檔那一句照留，要等下一次按鈕自己的回話才換。
-// 訊息列寫過幾次（平面圖檢查要知道自己出發之後有沒有別的回話寫進來：自動那一次整句不寫，其餘不寫「檢查通過」）。
+// 訊息列寫過幾次（自動檢查那一次要知道自己出發之後有沒有別的回話寫進來）。
 let saidCount = 0;
 function say(text, kind, besides = true) {
   saidCount += 1;
@@ -1575,7 +1575,7 @@ async function follow(id) {
 // 不帶 sent 的：等分區縮放（房間尺寸改了，#1266）醒來時已經不是最新那一次，就不送平面圖檢查，直接退出（最新那一次自己會問、會記）；
 // 回來時已經不是最新、或表單已換成別份方案（例如開頁途中開機範本那一次晚到），整筆丟掉——不畫、不寫訊息列、不清任何提示。
 // 帶 sent 的（存檔、另存、從範本開新的）一律不丟（5c 第三趟，複查第 1 條）：呼叫的人要拿 planProblems 與訊息列講沒存成的原因，
-// 照 #1265 單元 5c 以前的做法畫圖、寫訊息列、更新 planProblems，再回伺服器收不收（只有「檢查通過」那一句，出發之後別的回話先寫了就不寫）。
+// 照 #1265 單元 5c 以前的做法畫圖、寫訊息列、更新 planProblems，再回伺服器收不收。
 // 不變式：所有請求都結束之後，頂條那一句是最新那一次的結果（最新那一次一定走到 settle），不會停在「檢查中…」。
 // 丟錯（連不上、表單收不起來）也記成「沒檢查成」。
 // auto：改定一格自動發的那一次（#1265 單元 6，bootInputPage 的 AUTO_CHECK_AREAS）。限制照樣每一次都重問（第二趟發現 1：
@@ -1605,11 +1605,9 @@ async function refreshPlan(sent, auto = false) {
   const latest = () => turn === planSeq;
   // 只記問表單現況的那幾次（不帶 sent）：帶 sent 的是按下那一刻抄的那一份，晚到時會改寫 planProblems，不算頂條畫的這一份。
   const settle = (state, count, words) => { if (latest()) { if (!sent) planShownFor = asked; planChecked(state, count, words); } };
-  // said：這一次出發之後訊息列有沒有別的回話寫進來。quiet：自動那一次只要有就整句不寫（錯誤、問題、通過都一樣）。
-  const said = () => saidCount !== saidAt;
-  const quiet = () => auto && said();
+  const quiet = () => auto && saidCount !== saidAt;
   planChecking();
-  try { return await checkPlan(sent, latest, settle, auto, quiet, said); } catch (error) {
+  try { return await checkPlan(sent, latest, settle, auto, quiet); } catch (error) {
     settle("error", 1, errorText(error));
     if (!auto) throw error;
     // 自動那一次連不上、表單收不起來：頂條已經記了；訊息列照上面同一條規矩寫（不清按鈕旁邊那幾句、別的回話先到就不寫）。
@@ -1617,7 +1615,7 @@ async function refreshPlan(sent, auto = false) {
     return false;
   }
 }
-async function checkPlan(sent, latest, settle, auto, quiet, said) {
+async function checkPlan(sent, latest, settle, auto, quiet) {
   const resize = window.pendingRoomResize();
   if (resize && !sent) {
     await resize;
@@ -1649,9 +1647,7 @@ async function checkPlan(sent, latest, settle, auto, quiet, said) {
   }
   shownPlan = plan;
   drawShownPlan();
-  // 「檢查通過」晚回來時不蓋掉它出發之後才寫的那一句（按鈕的回話、警告），按了才問的那一次也一樣：
-  // 換模式那一下問的檢查伺服器慢，回來前已經按了「用第 1 間，下一步」寫了警告，舊的通過不能把它蓋掉。頂條照樣記。
-  if (!said()) {
+  if (!quiet()) {
     say(plan.message, "ok", !auto);
     // 「檢查通過」頂條狀態旁那一句已經寫了（check_state.js）：訊息列這一句照寫（存檔、另存照抄它），但不再顯示第二次（home.css）。
     $("messages").dataset.echo = "check";
