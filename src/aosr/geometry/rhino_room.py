@@ -131,6 +131,21 @@ def _object_label(obj: rhino3dm.File3dmObject, full_path: str) -> str:
     return obj.Attributes.Name or full_path
 
 
+def _mesh_or_reason(geometry: object, material: str, coplanar_angle_deg: float,
+                    label: str) -> tuple[LayerTriangle, ...] | str:
+    """外殼或造型圖層上的一個物件拆成三角形；讀不了就回一句白話原因（收進「讀不了」清單，一次列出）。"""
+    if not isinstance(geometry, rhino3dm.Mesh):
+        return f"{type(geometry).__name__}，這一版只讀網格，請在 Rhino 用 Mesh 指令轉成網格再存"
+    if len(geometry.Faces) == 0:
+        # 零面的網格也能存進 .3dm；拆成三角形前先記下物件，外殼或造型才不會靜靜消失。
+        return "這個網格沒有面，請在 Rhino 補上網格面"
+    try:
+        return mesh_triangles(geometry, material, coplanar_angle_deg, object_label=label)
+    except SelfIntersectingQuadError:
+        # 跟其他讀不了的物件一樣收起來一次列出，不在第一個就中止（#1468 L5）。
+        return "網格裡有四個角交叉成蝴蝶結的四邊形，請在 Rhino 重畫這個面"
+
+
 def read_rhino_room(path: Path, max_file_bytes: int, coplanar_angle_deg: float) -> RoomShell:
     """讀一份 Rhino 標準檔；讀不了的物件記進 ``skipped`` 或擋下來的說明裡。
 
@@ -164,24 +179,14 @@ def read_rhino_room(path: Path, max_file_bytes: int, coplanar_angle_deg: float) 
         top, material = _split_layer(full_path)
         geometry = obj.Geometry
         if top in (SHELL_LAYER, SOLID_LAYER):
-            if not isinstance(geometry, rhino3dm.Mesh):
-                unreadable.append(f"{_object_label(obj, full_path)}（{type(geometry).__name__}，這一版只讀網格，"
-                                  "請在 Rhino 用 Mesh 指令轉成網格再存）")
-            elif len(geometry.Faces) == 0:
-                # 零面的網格也能存進 .3dm；拆成三角形前先記下物件，外殼或造型才不會靜靜消失。
-                unreadable.append(f"{_object_label(obj, full_path)}（這個網格沒有面，請在 Rhino 補上網格面）")
+            label = _object_label(obj, full_path)
+            triangles = _mesh_or_reason(geometry, material, coplanar_angle_deg, label)
+            if isinstance(triangles, str):
+                unreadable.append(f"{label}（{triangles}）")
+            elif top == SHELL_LAYER:
+                shell.extend(triangles)
             else:
-                label = _object_label(obj, full_path)
-                try:
-                    triangles = mesh_triangles(geometry, material, coplanar_angle_deg, object_label=label)
-                except SelfIntersectingQuadError:
-                    # 跟其他讀不了的物件一樣收起來一次列出，不在第一個就中止（#1468 L5）。
-                    unreadable.append(f"{label}（網格裡有四個角交叉成蝴蝶結的四邊形，請在 Rhino 重畫這個面）")
-                    continue
-                if top == SHELL_LAYER:
-                    shell.extend(triangles)
-                else:
-                    solids.append(Solid(label, triangles))
+                solids.append(Solid(label, triangles))
         elif top in (SPEAKER_LAYER, SEAT_LAYER) and isinstance(geometry, rhino3dm.InstanceReference):
             kinds = SPEAKER_KINDS if top == SPEAKER_LAYER else SEAT_KINDS
             found = _placement(model, geometry, kinds)
