@@ -93,3 +93,32 @@ def test_stop_at_the_bottom_does_not_stop_the_previous_schemes_search(browser: B
         assert stops == [], f"頁面已是乙，停止卻打到甲那一場：{stops}"
         expect(page.locator("#pr-note")).to_have_text("搜尋結果還在換成這一份方案的，等一下再按")
         assert watched.page_errors == []
+
+
+def test_an_earlier_runs_chart_landing_late_does_not_replace_the_later_runs(browser: Browser, tmp_path: Path) -> None:
+    """第 22a 條：第一場第 1 組的圖扣住；換成第二場（也選第 1 組）、它的圖先畫好；再放第一場的圖——畫面照樣是第二場的。"""
+    data_dir = _data(tmp_path)
+    placed = _placed(data_dir, 0.0)
+    replies: dict[str, object] = {
+        "/api/search-jobs": {"jobs": [_job("j1")]}, "/api/search-jobs/j1/placements": _rows(),
+        "/api/search-jobs/j2/placements": _rows(),
+        "/api/search-jobs/j2/placements/0": {"curves": [], "reflections": {"error": "第二場那一組的圖"}, "placed": placed}}
+    held: dict[str, list[Route]] = {"/api/search-jobs/j1/placements/0": []}
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, url, replies, held)
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        first = _until(page, held["/api/search-jobs/j1/placements/0"])
+        replies["/api/search-jobs"] = {"jobs": [_job("j2", created=2), _job("j1")]}
+        page.evaluate("() => window.followPlacementSearch()")
+        expect(page.locator("#pr-refl")).to_have_text("第二場那一組的圖")
+        landed: list[str] = []
+        page.on("requestfinished", lambda request: landed.append(request.url) if request.url.endswith("/j1/placements/0") else None)
+        first.fulfill(json={"curves": [], "reflections": {"error": "第一場那一組的圖"}, "placed": placed})
+        for _ in range(200):
+            if landed:
+                break
+            page.wait_for_timeout(25)
+        page.wait_for_timeout(300)
+        expect(page.locator("#pr-refl")).to_have_text("第二場那一組的圖")
+        assert watched.page_errors == []

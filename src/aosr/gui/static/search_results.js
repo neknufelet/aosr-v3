@@ -190,11 +190,13 @@ async function choose(index) {
     `合分 ${fixed(row.total, 2)}　主位起伏 ${fixed(row.ripple_db)} dB　座位間差異 ${fixed(row.seats_db)} dB　最強反射 ${fixed(row.reflection_db)} dB`;
   renderGo();
   if (row.problem) return;
-  const key = `${job.job_id}:${row.trial ?? "baseline"}`;
+  const key = `${job.job_id}:${row.trial ?? "baseline"}`, asked = job.job_id;
+  // 回來時還是同一場、同一組才畫或講：只核第幾組的話，前一場同一名次的圖晚到會蓋掉這一場的（主線審查第一步第 22 條）。
+  const still = () => chosen === index && job?.job_id === asked && (data?.rows?.[index]?.trial ?? "baseline") === (row.trial ?? "baseline");
   try {
     if (!details.has(key)) details.set(key, await getJson(`/api/search-jobs/${job.job_id}/placements/${row.trial ?? "baseline"}`));
-  } catch (error) { note(`第 ${index + 1} 組的圖讀不到：${error.message}`); return; }
-  if (chosen !== index) return;
+  } catch (error) { if (still()) note(`第 ${index + 1} 組的圖讀不到：${error.message}`); return; }
+  if (!still()) return;
   const detail = details.get(key);
   window.drawSearchPlan?.();
   window.drawRoom3d?.();
