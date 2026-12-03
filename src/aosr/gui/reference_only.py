@@ -301,7 +301,8 @@ class PurposeNotRegistered(ValueError):
 
     def __init__(self, walls: Sequence[str]) -> None:
         reason = (f"{'、'.join(walls)}有 VPR（鋼板共振吸音）{_KIND}，但這份方案的「方案用途」不在品質登記簿裡，"
-                  "查不到「低頻頻響」那一類算到哪裡，判斷不了這一跑的分數能不能信；請到方案輸入頁重選方案用途。")
+                  "查不到「低頻頻響」那一類算到哪裡，判斷不了這一跑的分數能不能信；網頁上沒有改用途的那一格，"
+                  "要直接改這一份方案檔，把方案用途改成品質登記簿登記過的用途。")
         super().__init__(reason)
         self.block: dict[str, object] = {"sentence": f"{'、'.join(walls)}有 VPR：判斷不了這一跑的分數能不能信",
                                          "why_label": "為什麼", "why": reason}
