@@ -9,6 +9,7 @@ import pytest
 
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
+from aosr.gui.zone_construction import resolve_original_walls
 from aosr.gui.zone_result import Baseline, BaselineRefused, derive_baseline, original_walls
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.scattering import MaterialScattering
@@ -134,3 +135,24 @@ def test_pinning_the_slanted_wall_to_what_the_side_wall_already_gives_is_not_a_c
     original = _front_right("orig", None, shared)
     design = _front_right("design", {"front_right": _corner(wall.model_dump(mode="json"))}, shared)
     assert not _pointed(design, original).changed
+
+
+def test_the_route_that_reads_the_original_keeps_its_slanted_walls() -> None:
+    """抓結果頁讀原方案的那一條（``resolve_original_walls``）把原方案的場景放進設計時留了設計的平面：原方案斜牆 2100、
+    設計改 480，基準的斜牆還是 480、判成「沒動」（逐塊審主線第一步 #1，兩輪）。直接呼叫 ``original_walls`` 的題目抓不到。"""
+    original = _planned("orig", {"back_left": _corner(_constant(2100.0))})
+    design = _planned("design", {"back_left": _corner(_constant(480.0))})
+    walls = resolve_original_walls(original, design, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    baseline = derive_baseline(design, walls)
+    plan = baseline.scheme.scene.plan
+    assert plan is not None and plan.corner_materials is not None
+    assert plan.corner_materials["back_left"].material == ConstantImpedance(impedance_pa_s_m=2100.0)
+    assert baseline.changed
+
+
+def test_the_route_that_reads_the_original_refuses_a_different_cut() -> None:
+    """同一條路：原方案切角 0.7、設計 0.6，斜牆對不上，要拒比，不能拿設計的切法照比。"""
+    original = _planned("orig", {"back_left": _corner(_constant(2100.0))}, back_left={"along_end_m": 0.7, "along_side_m": 0.7})
+    design = _planned("design", {"back_left": _corner(_constant(480.0))})
+    with pytest.raises(BaselineRefused):
+        derive_baseline(design, resolve_original_walls(original, design, capabilities=CAPABILITIES, directivity=DIRECTIVITY))

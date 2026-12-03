@@ -5,10 +5,12 @@
 - ``result.json``：建完才有：判決（放進格子／留出驗證沒過／閘門拒收）、停止原因、逐座位的兩個差、兩把尺；
 - ``fixed_check_rounds.jsonl``：有固定材料候選時，開跑那一道固定材料核對每做一次（建模完一次、之後每補一輪重核一次）
   就加一列（每個候選一列：到這裡解了幾次、兩個差、過了沒；#1128，中間幾輪過不過、差多少事後查得到）；
+- 格子裡的 ``retired.json``：換掉舊替身時留在新的那份旁邊（格式與找回那一份住 ``aosr.gradient.surrogate_retired``）；
 - ``stage/``：先在這裡建好替身四件（模型、manifest、留出驗證收據、完整模型指紋）與訓練說明，閘門核過才整個換名進格子。
 """
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -84,6 +86,8 @@ class FixedCheckRound(_Frozen):
     full_solves: int = Field(ge=0)
     rank: int = Field(ge=0)
     target: str
+    only: tuple[str, ...] | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None,
+                                         description="准用好幾片時、單獨換的那一組（#1103 r1-1）；一起換那一組不寫這一格")
     frequency_db: float | None = Field(default=None, ge=0.0, description="算不出來（非有限數，判決照沒過）是 None")
     band_db: float | None = Field(default=None, ge=0.0, description="同上")
     worst_hz: float | None = None
@@ -110,6 +114,12 @@ def _db(value: float | None) -> str:
     return "算不出來" if value is None else f"{value:.4g} dB"
 
 
+def _only_words(only: Sequence[str] | None) -> str:
+    from aosr.gradient.surrogate_fixed_checks import unit_words
+
+    return "" if only is None else unit_words(only)
+
+
 def fixed_round_lines(rows: Sequence[FixedCheckRound], labels: Mapping[str, str] | None = None) -> list[str]:
     """每一次核一行白話（建模日誌與網頁同一句）。``labels`` 給了（網頁：材料代號→材料庫顯示名）就印「名字」，
     對不到的照印目標代號（建模日誌不載入材料庫，印代號）。"""
@@ -123,7 +133,7 @@ def fixed_round_lines(rows: Sequence[FixedCheckRound], labels: Mapping[str, str]
     for check in sorted({row.check for row in rows}):
         block = [row for row in rows if row.check == check]
         words = "；".join(
-            f"{shown(row.target)}逐頻 {_db(row.frequency_db)}、帶能量 {_db(row.band_db)}"
+            f"{shown(row.target)}{_only_words(row.only)}逐頻 {_db(row.frequency_db)}、帶能量 {_db(row.band_db)}"
             + ("，過了" if row.passed else f"，沒過（最差在 {row.worst_hz:g} Hz）" if row.worst_hz is not None else "，沒過")
             for row in block)
         lines.append(f"固定材料核對第 {check} 次（完整解合計 {block[0].full_solves} 次、秩 {block[0].rank}）：{words}")

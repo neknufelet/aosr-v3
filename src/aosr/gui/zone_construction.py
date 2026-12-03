@@ -81,12 +81,15 @@ class _WallConverter(Protocol):
 
 def resolve_original_walls(original: Scheme, design: Scheme, *, capabilities: CapabilityTable,
                            directivity: DirectivityDefaults, convert: _WallConverter = original_walls) -> OriginalWalls:
-    """用設計的場景與擺位驗原牆，保留原方案的房間尺寸供鋪牆前比對。"""
+    """用設計的場景與擺位驗原牆，保留原方案的房間尺寸與平面（推牆、切角、斜牆材質）供鋪牆前比對。
+
+    平面也要換成原方案的：留著設計的平面，基準的斜牆就拿到設計改過的材質、切法不同也照比（逐塊審主線第一步 #1）。"""
     validate_original_walls(original, capabilities=capabilities)
     scene = design.scene.model_copy(update={"room_m": original.scene.room_m,
                                            OLD_WALL_FIELD: original.scene.impedance_pa_s_per_m_by_wall,
                                            ZONE_WALL_FIELD: original.scene.surface_zones_by_wall,
-                                           "scattering_by_wall": original.scene.scattering_by_wall})
+                                           "scattering_by_wall": original.scene.scattering_by_wall,
+                                           "plan": original.scene.plan})
     placed = design.model_copy(update={"scene": scene, "scheme_id": original.scheme_id})
     try:
         return convert(placed, design, capabilities=capabilities, directivity=directivity)

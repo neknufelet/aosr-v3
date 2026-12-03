@@ -21,10 +21,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal, Self
+from typing import TYPE_CHECKING, Final, Literal, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -60,6 +60,9 @@ class _Frozen(BaseModel):
 
 _SHA256 = r"^[0-9a-f]{64}$"
 _ROW_IDENTITY: Final = ("surfaces", "material_digest", "full_solves", "impedances_sha256")
+# v1 准許帶片（#1103 r1-1）：同一個候選要核好幾組片時，降成 v1 的紀錄（建替身途中程式換過）要靠片分得出是哪一組，
+# 網頁預覽才讀得懂；舊的 v1（只核一起換那一組）沒有片，照一起換那一組讀。
+_V1_OPTIONAL: Final = ("surfaces",)
 _RECORD_IDENTITY: Final = ("frequencies_hz", "operators_digest", "code_identity")
 
 
@@ -67,7 +70,7 @@ class FixedCheckRow(_Frozen):
     """一個候選在那一組起跑配置的核對：材料內容摘要、兩個差、兩把尺、過了沒。
 
     v2 多四格（開跑沿用要的）：准用它的片、材料的身分摘要（``endpoint.material_digest``，開跑記進 ``project.json`` 的那一種）、
-    完整解次數、核對配置的逐片逐頻阻抗摘要（:func:`impedances_sha256`）。v1 沒有這四格。"""
+    完整解次數、核對配置的逐片逐頻阻抗摘要（:func:`impedances_sha256`）。v1 沒有後三格，片可有可無（見 ``_V1_OPTIONAL``）。"""
 
     target: str = Field(pattern=r"^fixed:[a-z][a-z0-9_]*$")
     material_sha256: str = Field(pattern=_SHA256)
@@ -102,7 +105,7 @@ class FixedChecksRecord(_Frozen):
     def _fields_match_version(self) -> Self:
         v2 = self.schema_version == FIXED_CHECKS_VERSION_V2
         missing = [f"{row.target}.{name}" for row in self.checks for name in _ROW_IDENTITY
-                   if (getattr(row, name) is None) == v2]
+                   if (getattr(row, name) is None) == v2 and (v2 or name not in _V1_OPTIONAL)]
         missing.extend(name for name in _RECORD_IDENTITY if (getattr(self, name) is None) == v2)
         if missing:
             raise ValueError(f"核對紀錄 {self.schema_version} 的欄位跟版本不一致：{missing}")
@@ -110,17 +113,93 @@ class FixedChecksRecord(_Frozen):
 
     @model_validator(mode="after")
     def _one_row_per_candidate(self) -> Self:
-        """同一個候選寫兩列（建替身寫不出來）讀不懂哪一列算數：不收，讀成沒有紀錄（開跑重核、網頁照「要重建」講）。"""
-        targets = [row.target for row in self.checks]
-        if len(set(targets)) != len(targets):
-            raise ValueError(f"核對紀錄同一個候選寫了不只一列：{sorted(targets)}")
+        """同一個候選的同一組片寫兩列（建替身寫不出來）讀不懂哪一列算數：不收，讀成沒有紀錄（開跑重核、網頁照「要重建」講）。
+        同一個候選換不同組片（一起換、單獨一片，#1103 r1-1）各一列是對的。"""
+        units = [(row.target, row.surfaces) for row in self.checks]
+        if len(set(units)) != len(units):
+            raise ValueError(f"核對紀錄同一個候選寫了不只一列：{sorted(row.target for row in self.checks)}")
         return self
 
     def without_reuse_identity(self) -> FixedChecksRecord:
         """同一份紀錄去掉開跑沿用要比的欄位、寫成 v1：網頁預覽照讀，開跑那一道不沿用、照舊重核。"""
         return FixedChecksRecord.model_validate({
             **self.model_dump(mode="json", exclude=set(_RECORD_IDENTITY)), "schema_version": FIXED_CHECKS_VERSION,
-            "checks": [row.model_dump(mode="json", exclude=set(_ROW_IDENTITY)) for row in self.checks]})
+            "checks": [row.model_dump(mode="json", exclude=set(_ROW_IDENTITY) - set(_V1_OPTIONAL)) for row in self.checks]})
+
+
+UNIT_SEPARATOR: Final = "|"
+
+
+def check_units(surfaces: Sequence[str], ties: Iterable[Sequence[str]] = ()) -> tuple[tuple[str, ...], ...]:
+    """一個固定材料要核哪幾組片：准用它的片一起換成它一組；准用不只一片時，再每一片單獨換成它（其他片照起跑配置）各一組
+    （Astra 補審第十一批 #1103 r1-1、老闆 2026-12-03「要單獨貼」：只核一起換的那一組，只換一片時替身可能差很多也擋不到）。
+    綁定的兩片（#1206，``ties``，搜尋一起換）都准用它、又不是全部那幾片時，兩片一起換再一組（單獨那兩組照核，多核不漏核）。
+    建替身那一側不知道綁定、不給 ``ties``：開跑多出兩片那一組，身分對不上就照舊重核。照片名排。"""
+    joint = tuple(surfaces)
+    if len(joint) == 1:
+        return (joint,)
+    pairs = {tuple(sorted(pair)) for pair in ties if set(pair) <= set(joint) and len(set(pair)) == 2}
+    return (joint, *sorted({*((name,) for name in joint), *pairs} - {joint}))
+
+
+def unit_key(target: str, surfaces: Sequence[str], joint: Sequence[str]) -> str:
+    """一組核對的鍵：一起換那一組就是目標字串本身（跟只核一組時逐字相同），單獨那幾組寫成「目標|片」或「目標|片+片」。"""
+    return target if tuple(surfaces) == tuple(joint) else f"{target}{UNIT_SEPARATOR}{'+'.join(surfaces)}"
+
+
+def unit_words(surfaces: Sequence[str]) -> str:
+    """單獨換的那一組在輸出多一句是哪幾片（一起換那一組呼叫端不加字，輸出照舊）。"""
+    return f"（只換 {surfaces[0]} 那一片）" if len(surfaces) == 1 else f"（只換綁定的 {'、'.join(surfaces)} 那一組）"
+
+
+def check_keys(allowed: Mapping[str, Sequence[str]],
+               ties: Iterable[Sequence[str]] = ()) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """准用清單（面片 → 目標）要核的每一組：（鍵、目標、換成它的片），照目標字串排、一起換那一組在前（:func:`check_units`）。"""
+    found: list[tuple[str, str, tuple[str, ...]]] = []
+    for target in _fixed_targets(allowed):
+        joint = tuple(name for name, targets in sorted(allowed.items()) if target in targets)
+        found.extend((unit_key(target, unit, joint), target, unit) for unit in check_units(joint, ties))
+    return tuple(found)
+
+
+def _fixed_targets(allowed: Mapping[str, Sequence[str]]) -> list[str]:
+    from aosr.config.material_gradient import is_fixed_target
+
+    return sorted({item for targets in allowed.values() for item in targets if is_fixed_target(item)})
+
+
+class _Unit(Protocol):
+    @property
+    def target(self) -> str: ...
+    @property
+    def surfaces(self) -> tuple[str, ...]: ...
+
+
+def check_units_covered(checks: Sequence[_Unit], allowed: Mapping[str, Sequence[str]],
+                        ties: Iterable[Sequence[str]] = ()) -> None:
+    """開跑記的核對（目標、換成它的片）每個固定材料一段、照目標字串排：第一筆是一起換那一組，片要剛好蓋住准用清單列它的面
+    （專案記的清單照使用者寫的，可能是整面 ``x0``，核對記的是展開後的 ``x0@z1``…），後面照 :func:`check_units` 一組一筆、
+    不多不少，否則拒收。2026-12-03 之前開的搜尋每個固定材料只核一起換那一組（#1103 r1-1 之前）：接續照讀，不回頭判成無效。"""
+    rows = [(check.target, tuple(check.surfaces)) for check in checks]
+    joints: dict[str, tuple[str, ...]] = {}
+    for target, surfaces in rows:
+        joints.setdefault(target, surfaces)
+    covered = list(joints) == _fixed_targets(allowed) and all(_covers(target, joint, allowed) for target, joint in joints.items())
+    if not covered or rows not in ([(target, unit) for target, joint in joints.items() for unit in check_units(joint, ties)],
+                                   list(joints.items())):
+        raise ValueError("准用清單裡每一個固定材料都要有一筆通過的替身留出驗證（准用好幾片時，一起換一筆、單獨換的每一組"
+                         "再各一筆；照目標字串排），不多不少")
+
+
+def _covers(target: str, joint: tuple[str, ...], allowed: Mapping[str, Sequence[str]]) -> bool:
+    # 專案沒記方案的面片清單：整面 ``x0`` 只核得出每一片都屬於它、每一面至少有一片，核不出分區有沒有全列（開跑照展開寫，不會少）。
+    faces = [face for face, targets in allowed.items() if target in targets]
+
+    def on(name: str, face: str) -> bool:
+        return name == face or ("@" not in face and name.partition("@")[0] == face)
+
+    return (list(joint) == sorted(set(joint)) and all(any(on(name, face) for face in faces) for name in joint)
+            and all(any(on(name, face) for name in joint) for face in faces))
 
 
 @dataclass(frozen=True)
@@ -195,7 +274,7 @@ def read_record(path: Path) -> FixedChecksRecord | None:
 
 
 def unchecked_reason(slot: Path, manifest: Path, configuration: Mapping[str, object],
-                     fixed: Sequence[FixedTarget]) -> str | None:
+                     fixed: Sequence[FixedTarget], ties: Iterable[Sequence[str]] = ()) -> str | None:
     """這一場的固定材料候選（``fixed``）在這一組起跑配置有沒有核過；核過回 None，沒有回一句白話原因。
     ``slot`` 是格子資料夾、``manifest`` 是替身 manifest；沒有候選一律 None（不讀紀錄）。"""
     if not fixed:
@@ -205,13 +284,19 @@ def unchecked_reason(slot: Path, manifest: Path, configuration: Mapping[str, obj
         return NO_RECORD_TEXT
     if record.configuration_sha256 != configuration_sha256(configuration):
         return OTHER_CONFIGURATION_TEXT
-    rows = {row.target: row for row in record.checks}
-    missing = [item.target for item in fixed
-               if (row := rows.get(item.target)) is None or not row.passed
-               or row.material_sha256 != item.coverage().material_sha256]
+    # v1 的列沒記片（只核一起換那一組）：當成一起換那一組；准用不只一片的候選就少了單獨那幾組，照沒核過講。
+    rows = {(row.target, row.surfaces if row.surfaces is not None else _joint(row.target, fixed)): row for row in record.checks}
+    missing = list(dict.fromkeys(
+        item.target for item in fixed for unit in check_units(item.surfaces, ties)
+        if (row := rows.get((item.target, unit))) is None or not row.passed
+        or row.material_sha256 != item.coverage().material_sha256))
     if missing:
         return f"固定材料 {'、'.join(missing)} 沒有在這一組起跑配置核過；要重建（重建時會先核，不夠準就補訓練）"
     return None
+
+
+def _joint(target: str, fixed: Sequence[FixedTarget]) -> tuple[str, ...] | None:
+    return next((item.surfaces for item in fixed if item.target == target), None)
 
 
 def reused_rows(record: FixedChecksRecord | None, *, manifest_sha256: str, configuration: Mapping[str, object],
@@ -234,18 +319,19 @@ def reused_rows(record: FixedChecksRecord | None, *, manifest_sha256: str, confi
         return "完整模型跟建替身時核的不同"
     if record.code_identity != code_identity:
         return "算核對的程式或環境跟建替身時不同"
-    rows = {row.target: row for row in record.checks}
-    if set(rows) != {item.target for item in candidates}:
+    rows = {(row.target, row.surfaces): row for row in record.checks}
+    if {target for target, _ in rows} != {item.target for item in candidates}:
         return "固定材料候選跟建替身時核的那幾個不同"
+    wanted = {(item.target, item.surfaces) for item in candidates}
+    if changed := sorted({target for target, unit in set(rows) ^ wanted}):
+        return f"固定材料 {'、'.join(changed)} 准用的片（要核的那幾組片）跟建替身時核的不同"
     found = []
     for item in candidates:
-        row = rows[item.target]
+        row = rows[(item.target, item.surfaces)]
         if (row.frequency_ruler, row.band_ruler) != rulers:
             return f"固定材料 {item.target} 核的時候用的尺跟登記簿現在的不同"
         if row.material_sha256 != item.material_sha256 or row.material_digest != item.material_digest:
             return f"固定材料 {item.target} 的材料內容跟建替身時核的不同"
-        if row.surfaces != item.surfaces:
-            return f"固定材料 {item.target} 准用的片跟建替身時核的不同"
         if row.impedances_sha256 != item.impedances_sha256:
             return f"固定材料 {item.target} 的核對配置阻抗跟建替身時核的不同"
         if not row.passed or row.frequency_db > rulers[0] or row.band_db > rulers[1]:
