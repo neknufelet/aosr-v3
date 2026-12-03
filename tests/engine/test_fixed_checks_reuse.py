@@ -35,6 +35,8 @@ from aosr.physics.fem_reduced_store import manifest_path
 from tests.engine.test_material_gradient_allowed import CARPET, MEASURED, _table
 
 if TYPE_CHECKING:
+    from aosr.config.capabilities import CapabilityTable
+    from aosr.config.directivity_defaults import DirectivityDefaults
     from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
     from aosr.physics.fem_reduced_check import ValidationReport
 
@@ -518,3 +520,24 @@ def test_preview_and_build_check_the_tied_pair_when_a_third_surface_allows_the_m
     assert unchecked_reason(tmp_path, manifest_path(npz), configuration, fixed, ties) is not None
     record(tuple(unit for _, _, unit in check_keys(allowed, ties)))
     assert unchecked_reason(tmp_path, manifest_path(npz), configuration, fixed, ties) is None
+
+
+def test_the_build_hands_its_tied_pairs_to_the_check_configurations(monkeypatch: pytest.MonkeyPatch) -> None:
+    """複查（#1103 r1-1）：建替身收到的 ``--tie`` 一路交到核對配置那一支（少接一段，配對那一組就悄悄沒核）。"""
+    from aosr.gradient import surrogate_build
+
+    seen: list[object] = []
+    monkeypatch.setattr(cli, "start_designs", lambda *args, **kwargs: ((SimpleNamespace(surface_id="y0"),), {}))
+
+    def configurations(*args: object, ties: object = (), **kwargs: object) -> dict[str, object]:
+        seen.append(ties)
+        return {}
+
+    monkeypatch.setattr(fixed_candidates, "candidate_configurations", configurations)
+    start = SimpleNamespace(table=(), presets=(), mount="on_wall", fixed_surfaces={}, max_depths={}, allowed={},
+                            ties=(("y0", "yL"),))
+    scene = SimpleNamespace(density_kg_m3=1.2, sound_speed_m_s=343.0)
+    job = SimpleNamespace(start=start, scheme=SimpleNamespace(scene=scene), materials=SimpleNamespace(settings=None))
+    surrogate_build._configurations(cast("surrogate_build._Run", job), AXIS, cast("CapabilityTable", None),
+                                    cast("DirectivityDefaults", None))
+    assert seen == [(("y0", "yL"),)]
