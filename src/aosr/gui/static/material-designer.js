@@ -744,7 +744,8 @@ byId("product").addEventListener("change", showKind);
 byId("product").addEventListener("change", event => {
   const wasTuning = tuningActive();
   draft.product = event.target.checked;
-  if (wasTuning) stackChanged();
+  // 開關在成品開著時只是暫時關著（#1564 第 4 支起不清掉）：關回成品後又在調，背後、合計最深、曲線也要跟著切回來（複審中 1）。
+  if (wasTuning || tuningActive()) stackChanged();
   else {
     renderStack(byId("stack").querySelector(".advanced")?.open);
     byId("save-message").textContent = "";

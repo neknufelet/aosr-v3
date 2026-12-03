@@ -82,7 +82,12 @@ def test_front_ranges_that_reach_zero_or_miss_the_value_or_an_unsized_board_stop
         low, high = page.get_by_label("孔徑下限（mm）"), page.get_by_label("孔徑上限（mm）")
         low.fill("6")
         page.locator("#save").click()
-        expect(message).to_have_text("第 1 層孔徑上下限要一起填（兩格都空著就是不調）")
+        expect(message).to_have_text("第 1 層孔徑上下限要一起填（上下限、買得到的值都空著就是不調）")
+        low.fill("")
+        page.get_by_label("孔距買得到的值（mm）").fill("16, 18")
+        page.locator("#save").click()
+        expect(message).to_have_text("第 1 層孔距上下限要一起填（上下限、買得到的值都空著就是不調）")
+        page.get_by_label("孔距買得到的值（mm）").fill("")
         low.fill("0")
         high.fill("10")
         page.locator("#save").click()
@@ -165,6 +170,14 @@ def test_adding_a_board_keeps_switches_that_were_on(tmp_path: Path, browser: Bro
         expect(switches.nth(2)).to_be_checked()
         expect(switches.nth(0)).not_to_be_checked()
         assert page.evaluate("draftDocument().kind") == "optimizable"
+        # 複審中 1：切成成品開關都暫時關著；切回來開關、背後（硬底）、合計最深那兩格一起回來。
+        page.locator(".kind-seg button[data-product='true']").click()
+        expect(switches.nth(2)).not_to_be_checked()
+        expect(page.locator("#depth-limits")).to_be_hidden()
+        page.locator(".kind-seg button[data-product='false']").click()
+        expect(switches.nth(2)).to_be_checked()
+        expect(page.locator("#depth-limits")).to_be_visible()
+        expect(page.locator(".backs")).to_be_hidden()
 
 
 def test_two_front_layers_that_exactly_fill_the_cap_pass_like_the_server(tmp_path: Path, browser: Browser) -> None:

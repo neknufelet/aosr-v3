@@ -63,11 +63,11 @@ function frontFieldLabel(layer, key) {
   return key === "thickness_m" ? "板厚" : listing.material_form[layer.kind].fields[key].label;
 }
 
-// 前層給程式調、上下限有填的那幾格（兩格都空著＝不調；只填一格也列進去，讓存檔前的檢查擋下來，不默默當成不調）。
+// 前層給程式調、有填東西的那幾格（上下限、買得到的值都空著＝不調；只填了一部分也列進去，讓存檔前的檢查擋下來，不默默當成不調）。
 function frontTuned(layer) {
   const spec = frontSpecs.get(layer);
   if (!spec?.adjustable) return [];
-  return frontFields(layer).filter(key => spec.fields[key]?.range_m.some(value => value != null));
+  return frontFields(layer).filter(key => spec.fields[key]?.range_m.some(value => value != null) || spec.fields[key]?.choices_m?.length);
 }
 
 function layerTuned(layer) {
@@ -244,7 +244,7 @@ function frontProblem(entry) {
   for (const item of entry.front_variables ?? []) {
     const layer = entry.front[item.layer], words = `第 ${item.layer + 1} 層${frontFieldLabel(layer, item.field)}`;
     const [low, high] = item.range;
-    if ((low == null) !== (high == null)) return words + "上下限要一起填（兩格都空著就是不調）";
+    if (low == null || high == null) return words + "上下限要一起填（上下限、買得到的值都空著就是不調）";
     if (!(low > 0) || !(high > low)) return words + "範圍要 0 < 下限 < 上限（不准到零）";
     if (item.initial == null) return words + "還沒填，沒有起點可調";
     if (item.initial < low || item.initial > high) return words + "現在填的值要落在範圍內";
