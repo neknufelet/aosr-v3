@@ -194,7 +194,7 @@ _SETTINGS_FIELD_WORDS: Final = "設定檔裡有一格的寫法不對，或多了
 
 
 def unreadable_settings(exc: Exception, then: str) -> str:
-    """搜尋設定檔讀不進來時給人看的那一句（``then``：修好之後要做什麼）。只有整份設定的檢查（value_error 而且沒有位置，
+    """搜尋設定檔讀不進來時給人看的那一句（``then``：修好之後要做什麼）。只有整份設定的檢查（檢查器報的值錯誤 value_error、而且沒有位置，
     例如哪個家族的空腔下限太薄）本來就是白話句子，接在後面；某一格型別錯、多了欄位會帶鍵名與型別，只接一句通用白話；
     檔不見、TOML 寫壞時系統與解析器的原文是英文，不接（#1237-b、#1468 材料線審查 M1）。"""
     if not isinstance(exc, ValidationError):
