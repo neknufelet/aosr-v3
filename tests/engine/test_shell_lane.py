@@ -266,6 +266,31 @@ def test_thin_slats_hide_their_footprint_in_a_single_precision_room_away_from_th
     assert visible == pytest.approx(W * H - footprint)
 
 
+
+def _flush_plates(width: float, count: int) -> Solid:
+    """x0 牆上一排 ``count`` 塊寬 ``width``、高 2.6 m、厚 5 cm 的板子，板間縫 6 cm，從 y = 0.01、z = 0.2 起。"""
+    pitch = width + 0.06
+    return Solid("寬板", tuple(triangle for i in range(count)
+                              for triangle in _box((0.0, 0.01 + pitch * i, 0.2), (0.05, 0.01 + pitch * i + width, 2.8), 1,
+                                                   inward=False, names={wall: "Plate" for wall in IMPEDANCE})))
+
+
+@pytest.mark.parametrize(("solid", "expected"), [
+    (_flush_plates(0.44, 6), W * H - 6 * 0.44 * 2.6),  # 12 − 6.864 = 5.136 m²
+    (_flush_plates(0.94, 3), W * H - 3 * 0.94 * 2.6),  # 12 − 7.332 = 4.668 m²
+    # 四周留一圈 2 cm 的大板：每一格的取樣點全落在板子後面，露出的只有那一圈 12 − 3.96 × 2.96 = 0.2784 m²
+    (Solid("框", tuple(_box((0.0, 0.02, 0.02), (0.05, W - 0.02, H - 0.02), 1, inward=False,
+                            names={wall: "Plate" for wall in IMPEDANCE}))), W * H - (W - 0.04) * (H - 0.04)),
+], ids=["0.44m-plates", "0.94m-plates", "2cm-frame"])
+def test_wide_flush_plates_leave_exactly_the_uncovered_wall(settings: RoomShellImportSettings, solid: Solid,
+                                                            expected: float) -> None:
+    """#1468 M1：寬板窄縫時，沒被蓋住的那一條縫落在取樣點之間，整格取樣點都在板子後面，修前把剩下的面積乘上
+    「沒被蓋住的取樣點裡看得到的比例」＝0／0 當 0，整條縫都沒算（0.44 m 板 4.866、0.94 m 板 4.392、2 cm 框 0）。
+    期望值是牆面積減板子貼牆的投影面積（手算）。"""
+    faces = _faces(_shoebox_shell(1, (solid,)), settings)
+    visible = shell_late_geometry(faces).layer_areas()[faces.layers.index("x0")]
+    assert visible == pytest.approx(expected)
+
 def test_scattering_of_a_layer_nobody_sees_does_not_move_the_room_average(settings: RoomShellImportSettings) -> None:
     """板子背面（整片貼牆、晚期已剔掉）換散射係數，全房平均散射與晚期能量都不動。"""
     prepared = prepare_shell_acoustics(_shoebox_shell(2, (_panel_with_back("Back"),)), SOURCE, RECEIVER, settings,
