@@ -187,7 +187,7 @@ def test_in_wall_speaker_on_concave_wall_is_moved_into_the_room() -> None:
     on_wall, seat = (3.0, 3.0, 1.0), (1.0, 3.0, 1.0)
     moved = _off_the_wall(on_wall, faces)
     assert shell_path_table(faces, moved, seat, max_order=1, tol_m=SHELL_GEOMETRY_TOL_M).path_count > 1
-    assert moved[0] < on_wall[0]
+    assert moved[0] == 3.0 - SPEAKER_WALL_NUDGE_M  # 凹牆在 x = 3、法線朝 −x：挪到牆前正好一個內移距離
     assert moved[1:] == on_wall[1:]
 
 
