@@ -42,7 +42,8 @@ from pydantic import (
 from aosr.config.catalog_surfaces import CatalogSurface, CatalogTable, load_catalog_surfaces
 from aosr.config.construction_presets import ConstructionPreset, load_construction_presets
 from aosr.config.material_gradient import (
-    DEPTH_FIELD, EXTRA_FIELDS, NONE_TARGET, FamilySettings, MaterialGradientSettings, load_material_gradient_settings, stack_total,
+    DEPTH_FIELD, EXTRA_FIELDS, NONE_TARGET, FamilySettings, MaterialGradientSettings, exceeds_depth_cap, load_material_gradient_settings,
+    stack_total,
 )
 from aosr.config.paths import config_path
 from aosr.config.product_air import product_air_environment
@@ -290,14 +291,18 @@ class OptimizableEntry(_EntryBase):
         low, high = self.depth_bounds()
         cap = self.max_total_depth_m
         if cap is not None:
-            if low > cap:
+            if exceeds_depth_cap(low, cap):
                 raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
             cavity = 0.0 if self.cavity is None or self.cavity.initial_m is None else self.cavity.initial_m
             initial = self._stack(self.porous.thickness_m, cavity, lambda item: item.initial)
-            if initial > cap:
+            if exceeds_depth_cap(initial, cap):
                 raise ValueError(f"初值總深 {initial} 超過材料自己的總深度上限 {cap}")
         suggested = self.suggested_total_depth_m
-        if suggested is not None and not low <= suggested <= min(high, math.inf if cap is None else cap):
+        # 建議總深兩端也照共用比法（#1468）：層照寫下來相加的最淺、最深可能比寫的十進位多或少一格浮點尾數（棉 0.1＋空腔 0.05 得
+        # 0.15000000000000002、0.02＋0.12 得 0.13999999999999999），建議總深寫剛好那個數照收。下界那一端把建議總深當上限、
+        # 最淺排法當總深（最淺只比建議多一格尾數算排得出），上界那一端把建議總深當總深。只當預設值、不進搜尋。
+        top = high if cap is None else min(high, cap)
+        if suggested is not None and (exceeds_depth_cap(low, suggested) or exceeds_depth_cap(suggested, top)):
             raise ValueError(f"建議總深 {suggested} 排不出來：層能排的範圍 {low}～{high}、材料上限 {cap}")
 
 
@@ -392,14 +397,15 @@ class TunableLayersEntry(_EntryBase):
             if written != item.initial:
                 raise ValueError(f"{item.words()}寫的是 {written}，要等於這個變數的初值 {item.initial}")
         self._searchable()
-        # 跟搜尋家族（FamilySettings）同一把尺、同一個加法順序、嚴格比（#1564 第 3 支起可調 VPR 也接成家族）：
-        # #1202-1 曾經放過一格浮點尾數，但搜尋那邊不放，就變成存得進、一開跑整個材料庫被拒（見 test_material_library_vpr）。
+        # 跟搜尋家族（FamilySettings）同一把尺、同一個加法順序（#1564 第 3 支起可調 VPR 也接成家族）：共用比法
+        # （exceeds_depth_cap，剛好等於上限多出的那一格浮點尾數照收），搜尋那一邊判收不收也是把不調的層加回去對原上限比
+        # （extra_depth.stack_exceeds_cap，#1468 審查 M1）。
         cap = self.max_total_depth_m
         if cap is not None:
             low = self.depth_bounds()[0]
-            if low > cap:
+            if exceeds_depth_cap(low, cap):
                 raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
-            if self.initial_depth_m() > cap:
+            if exceeds_depth_cap(self.initial_depth_m(), cap):
                 raise ValueError(f"初值總深 {self.initial_depth_m()} 超過材料自己的總深度上限 {cap}")
         return self
 

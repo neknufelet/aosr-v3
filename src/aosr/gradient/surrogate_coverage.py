@@ -35,14 +35,16 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NamedTuple
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, is_fixed_target, load_material_gradient_settings, room_under_fixed,
+    SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, exceeds_depth_cap, is_fixed_target, load_material_gradient_settings,
+    room_under_fixed,
 )
 from aosr.config.paths import config_path
-from aosr.gradient.depth_fit import fitting_thicknesses
+from aosr.gradient.extra_depth import fits_with_extras
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
 from aosr.materials.construction_models import MountedOnWall
 from aosr.materials.variable_names import variable_name
@@ -181,11 +183,13 @@ def family_coverage(settings: MaterialGradientSettings, presets: Sequence[Preset
         # 厚度範圍只記放得進總深度上限的那幾格（建模抽得到、搜尋走得到的；#1113 r1-7）。每一個構造都有空氣層才加空腔下界：
         # 沒有空氣層的成員可以更厚，開跑那一邊要記寬一點、核得嚴一點。
         low = family.cavity_range_m[0] if all(has_air_layer(shape) for shape in shapes) else 0.0
-        top = room_under_fixed(family.max_total_depth_m, family.fixed_depth_m)  # #1564：上限先扣不調的層與最薄的板（同替身抽樣的盒界）
-        for item in family.extra:
-            if item.counts_depth:
-                top = top - item.range_m[0]
-        fits = fitting_thicknesses(family.thicknesses_m, top, low) or (min(family.thicknesses_m),)
+        # #1564：加最薄的板與不調的層；判法跟搜尋取規格、替身抽樣的盒界同一支（fits_with_extras：不調的層加回去對原上限判），
+        # 不先把板厚下限從頂扣掉再判（#1468 審查 M2）。
+        top = np.float64(room_under_fixed(family.max_total_depth_m, family.fixed_depth_m))
+        plates = [np.float64(item.range_m[0]) for item in family.extra if item.counts_depth]
+        fits = tuple(value for value in family.thicknesses_m
+                     if fits_with_extras(top, np.float64(value), np.float64(low), plates, family.fixed_depth_m,
+                                         family.max_total_depth_m)) or (min(family.thicknesses_m),)
         rows.append(FamilyCoverage(id=family.id, template_preset=family.template_preset,
                                    template_sha256=template_sha256(template.material),
                                    thickness_m=(min(fits), max(fits)),
@@ -401,7 +405,8 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
         problems += [f"固定面的構造 {preset_id} 的空腔 {value:g} m 超出訓練過的 {list(seen.cavity_m)}"
                      for value in kept if not seen.cavity_m[0] <= value <= seen.cavity_m[1]]
     depth = sum(thick(() if wool is None else (wool,))) + sum(cavities)
-    if depth > seen.max_total_depth_m:
+    # 跟家族設定、可行判準與建替身同一條比法（#1202-1、#1468）：100 毫米棉＋200 毫米空腔對上限 0.3 相加多出的那一格浮點尾數照收。
+    if exceeds_depth_cap(depth, seen.max_total_depth_m):
         problems.append(f"固定面的構造 {preset_id} 的棉加空腔總深 {depth:g} m 超出訓練過的上限 {seen.max_total_depth_m:g} m")
     return problems
 
