@@ -12,7 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -857,10 +857,41 @@ def test_projection_keeps_the_thickness_floor_when_the_cavity_lands_on_its_floor
     assert projected[0] + projected[1] <= top and projected[1] == low[1]
 
 
+def _bounded_float_steps(monkeypatch: pytest.MonkeyPatch, dtype: type[np.floating]) -> None:
+    """投影每一次求「加上另一格不超過上限的最大值」（``_largest_part``）時，逐格走浮點的步數（``np.nextafter``、
+    ``np.spacing`` 每叫一次算一步）超過上限就拋 AssertionError：拿掉修補時這題是卡住不是紅，又沒設考卷逾時（#1489 再審）。
+    上限不是新門檻，是從精度推出來的：往上補的步子是 2 的冪次、只減半不放大，種類不超過這個精度裡 2 的冪次的總數
+    （指數範圍加尾數位數，``np.finfo``，精度資訊）；每種步長最多補一次、減半一次，所以取它的兩倍。
+    逐格 nextafter（取下一個浮點數）從 0 往上走要天文數字那麼多步，一定先撞到上限。"""
+    info = np.finfo(dtype)
+    budget = 2 * (info.maxexp - info.minexp + info.nmant)
+    steps = [0]
+
+    def counted(function: Callable[..., np.floating]) -> Callable[..., np.floating]:
+        def step(*args: object, **kwargs: object) -> np.floating:
+            steps[0] += 1
+            if steps[0] > budget:
+                raise AssertionError(f"求最大值走了超過 {budget} 步還沒停")
+            return function(*args, **kwargs)
+        return step
+
+    largest = gradient_search._largest_part
+
+    def fresh(max_total: np.floating, other: np.floating) -> np.floating:
+        steps[0] = 0
+        return largest(max_total, other)
+
+    monkeypatch.setattr(np, "nextafter", counted(np.nextafter))
+    monkeypatch.setattr(np, "spacing", counted(np.spacing))
+    monkeypatch.setattr(gradient_search, "_largest_part", fresh)
+
+
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
-def test_projection_with_a_cavity_floor_equal_to_the_depth_limit_answers_at_once(dtype: type[np.floating]) -> None:
+def test_projection_with_a_cavity_floor_equal_to_the_depth_limit_answers_at_once(dtype: type[np.floating],
+                                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     """抓空腔下界等於總深上限：求厚度上端時從 0 逐格往上走 nextafter，走不完（#1224 補審再審）。棉厚下界大於 0
-    是真的沒有交集，要立刻拒收；棉厚下界是 0 時角就在 (0, 上限)，要立刻交出可行點。"""
+    是真的沒有交集，要立刻拒收；棉厚下界是 0 時角就在 (0, 上限)，要立刻交出可行點。步數直接斷言有上限（#1489 再審）。"""
+    _bounded_float_steps(monkeypatch, dtype)
     high = np.asarray([0.1, 0.25], dtype=dtype)
     limit = gradient_search.DepthLimit(0, 1, 0.25)
     with pytest.raises(ValueError, match="沒有交集"):

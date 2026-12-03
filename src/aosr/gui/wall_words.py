@@ -1,7 +1,7 @@
 """牆名跟著方案走（#1134）：畫面上把 x 起點牆、x 終點牆、y 起點牆、y 終點牆叫成前牆、後牆、左牆、右牆。
 
-前牆照 ``/search-start`` 表單預設的同一條規則：兩支喇叭水平中點離哪一面牆最近，那一面就是前牆
-（``front_wall_guess``，只有這一份）。後牆是它對面；左右是聽的人面向前牆時的左右——
+前牆：兩支喇叭水平中點離哪一面牆最近、而且主位正面向它，那一面就是前牆（``front_wall``）；
+``/search-start`` 表單的前牆預設（``front_wall_guess``）只看主位面向，兩條在定得出前牆時給同一面。後牆是它對面；左右是聽的人面向前牆時的左右——
 面向逆時針轉 90 度是左方（同 ``reporting.scheme.project_facing`` 的左方定義）。
 
 定不出來就整組退回座標名（``labels.WALLS``），不猜：
@@ -39,10 +39,20 @@ def _distances(scheme: Scheme) -> dict[str, float]:
     return {"x0": x, "xL": room.Lx - x, "y0": y, "yL": room.Ly - y}
 
 
-def front_wall_guess(scheme: Scheme) -> str:
-    """兩支喇叭中點離哪一面牆最近，就當前牆的預設（只是表單的預設，可以改）。"""
+def _nearest(scheme: Scheme) -> str:
+    """兩支喇叭中點離哪一面牆最近。"""
     distances = _distances(scheme)
     return min(distances, key=lambda wall: distances[wall])
+
+
+def front_wall_guess(scheme: Scheme) -> str:
+    """搜尋表單前牆的預設（可以改）：主位正面向哪面牆就是那面；面向定不出才退回喇叭中點最近的那面。
+    以前只看最近：窄長房喇叭離前牆比離側牆遠就猜成側牆，01 整場朝側牆搜、02 鎖死（逐塊審主線 02 A3）。"""
+    try:
+        facing = project_facing(scheme)
+    except (ValueError, KeyError):
+        return _nearest(scheme)
+    return next((wall for wall, way in FACING.items() if way == facing), _nearest(scheme))
 
 
 def front_wall(scheme: Scheme) -> str | None:
@@ -52,7 +62,7 @@ def front_wall(scheme: Scheme) -> str | None:
     except (ValueError, KeyError):
         return None
     distances = _distances(scheme)
-    front = front_wall_guess(scheme)
+    front = _nearest(scheme)
     if sum(1 for value in distances.values() if value == distances[front]) != 1:
         return None
     return front if FACING[front] == facing else None
