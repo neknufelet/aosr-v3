@@ -132,6 +132,8 @@ function refuse(where) {
 
 // 存好之後頁面重讀方案的那段時間 searchSchemeName() 暫時是 null；這時改的格子仍是畫面上那一份的（documentName），
 // 照它排，不准記成「沒有方案」被默默跳過（12-02：改完厚度接著改下緣，下緣沒存到）。
+// 排進來的那一件輪到時只看排進來那一份（owner，由 current() 讀），不看畫面上現在那一份（documentNow）：
+// 等的時候換到沒有天雲或還沒讀到的別份，不准因此默默跳過還算存成；那一份自己沒有天雲了才算失敗（主線審查第一步第 26 條）。
 const later = (task, where = "cloud-message") => {
   // 右欄畫的還是上一份：這一下不收（refuse）；已經排進去的照排進來那一刻的方案存完。
   if (refuse(where)) return;
@@ -160,7 +162,6 @@ const WALL = {x0: [0, 1], xL: [0, -1], y0: [1, 1], yL: [1, -1]};  // 垂直哪�
 const LEFT = {x0: -1, xL: 1, y0: 1, yL: -1};  // 面向前牆時左手往沿牆那一軸的哪一邊（同 search_plan.js）
 function moveLayout({wall, changes}) {
   later(async () => {
-    if (!documentNow) return;
     const next = structuredClone(await current());
     const [axis, inward] = WALL[wall], across = 1 - axis, keys = ["x", "y"];
     const roles = Object.fromEntries(next.channel_group.channels.map((channel) => [channel.role, channel.speaker_id]));
@@ -213,7 +214,6 @@ function pickPosture(name) {
   if (refuse("now-message")) return;  // 這一下不收就不先作廢檢查過的設定（包一審查 L3）
   window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
-    if (!documentNow) return;
     const base = await current();
     const stored = await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
     if (stored) await window.searchModeSaved?.(scheme, name);
@@ -229,7 +229,6 @@ window.drawSearchModes = drawModes;
 // 周圍點離主位多遠：每一點照原來的方向拉到同一個距離（老闆 12-01，02 一格）。
 function moveAround(distance) {
   later(async () => {
-    if (!documentNow) return;
     const next = structuredClone(await current());
     const primary = next.receiver_set.points.find((point) => point.role === "primary").position_m;
     for (const point of next.receiver_set.points) {
@@ -309,7 +308,6 @@ function standAtEar(before, next) {
 // 照 01 同一條路改（/api/input-edit）：沒設過喇叭先設一組代表箱體，再換類型；書架預設腳架，桌面要先有書桌（伺服器講）。
 function pickKind(kind) {
   later(async () => {
-    if (!documentNow) return;
     let next = await current();
     if (next.speaker_setup?.kind === kind) return;
     const before = next.speaker_setup?.mount;
@@ -320,7 +318,6 @@ function pickKind(kind) {
 }
 function pickMount(mount) {
   later(async () => {
-    if (!documentNow) return;
     let next = await current();
     if (next.speaker_setup?.mount === mount) return;
     if ((next.speaker_setup ?? SHOWN).mount === mount) return;  // 沒設過喇叭時亮著的是腳架：按它不動，不補代表箱體、不收進階（包一審查 M2，同 01）
@@ -343,7 +340,6 @@ async function current() {
 // 天雲有沒有（老闆 12-01：「有／沒有」一排，按已經是的那一顆不動）。
 function setCloud(wanted) {
   later(async () => {
-    if (!documentNow) return;
     const base = await current(), cloud = cloudOf(base);
     if (Boolean(cloud) === wanted) { render(); return; }
     if (cloud && cloud.furniture_id !== "cloud") {
@@ -384,15 +380,16 @@ function setTiltMode(search) {
   low.dispatchEvent(new Event("change"));
   render();
 }
+// 排著的天雲改動輪到時，排進來那一份已經沒有天雲（別的分頁拿掉了）：改不到，照失敗算、講出來（第 26 條）。
+const CLOUD_GONE = "這份方案已經沒有天雲，這一下沒改到";
 function editAngle() {
   const text = byId("cloud-angle").value.trim(), angle = Number(text);
   if (text === "") { render(); return; }  // 清空不是 0 度：照方案現在的角度填回
   if (!Number.isFinite(angle) || Math.abs(angle) >= 90) { say("傾角要在 −90° 到 90° 之間", true); return; }
   // 跟搜尋同一條換算（伺服器 cloud_tilt：正負照天雲朝向與聆聽方向、最高點留在原高），不直接寫裸值（Astra 審包三＋四第 5 條）。
   later(async () => {
-    if (!cloudOf(documentNow)) return;
     const base = await current();
-    if (!cloudOf(base)) { render(); return; }
+    if (!cloudOf(base)) { render(); throw new Error(CLOUD_GONE); }
     await save((await call("/api/input-edit", "POST", {scheme: base, action: "cloud_tilt", value: String(angle)})).scheme);
   });
 }
@@ -406,9 +403,8 @@ function edit(event) {
   if (values.some((item) => !Number.isFinite(item) || item <= 0)) { say("天雲的四格都要填大於 0 的數字", true); return; }
   if (values[2] >= values[3]) { say(CLOUD_GAP, true); return; }
   later(async () => {
-    if (!cloudOf(documentNow)) return;
     const next = structuredClone(await current()), cloud = cloudOf(next), room = next.scene.room_m;
-    if (!cloud) { render(); return; }
+    if (!cloud) { render(); throw new Error(CLOUD_GONE); }
     const bottom = cloud.placement.bottom_center_m;
     const thick = id === "cloud-thick" ? value : cloud.height_m * 100;
     const gap = id === "cloud-gap" ? value : (room.Lz - bottom[2]) * 100;

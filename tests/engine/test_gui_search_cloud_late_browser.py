@@ -10,6 +10,8 @@
 - 包一審查 L2：換到乙、右欄讀乙失敗，再按別的——講讀不到、請人再按「讀這份」，不講「等一下再改」。
 - 包一審查 L3：同上，乙的設定檢查過時按另一個模式——這一下不收，預覽也不先被作廢。
 - 包一審查 L1：天雲那一筆還在存就按頂列「開新房間」，那一筆被拒——留在這一頁，頂列講一句為什麼沒走。
+- 第 26 條：排著的改動輪到時照排進來那一份（甲）讀、查、存，不看畫面上現在那一份：換到沒天雲的乙、或乙讀不到時，
+  甲的改動照樣存回甲、乙不動；甲自己的天雲被別處拿掉了才算沒存成，而且講出來。
 
 方案是考卷自編的書架腳架房間（``flow_project``），不是哪一間真的房間；開服務那一層換成假的，搜尋命令列不真跑。"""
 from __future__ import annotations
@@ -18,6 +20,7 @@ import json
 from pathlib import Path
 from typing import cast
 
+import pytest
 from playwright.sync_api import APIResponse, Browser, Page, Route, expect
 
 from aosr.gui.input_setup import default_furniture
@@ -332,4 +335,107 @@ def test_new_room_says_why_it_stayed_when_the_queued_save_failed(browser: Browse
         _settled(page)
         expect(top.get_by_role("status")).to_have_text("右欄有改動沒存成，先處理再開新房間")
         assert "/search-start" in page.url
+        assert watched.page_errors == []
+
+
+def _type(page: Page, field: str, value: str) -> None:
+    """天雲那一格填一個值、送出改動事件（格子收起來時也照樣送，跟人改完按 Tab 走同一支 change 處理）。"""
+    page.locator(f"#{field}").evaluate("(box, value) => { box.value = value; box.dispatchEvent(new Event('change')); }", value)
+
+
+def _queue_behind_a_held_width(page: Page) -> list[Route]:
+    """甲改天雲寬（PUT 扣住），讓下一件改動排在後面等；回傳扣住的那一個 PUT。"""
+    held = _hold_puts(page, NAME)
+    with page.expect_request(lambda request: request.method == "PUT"):
+        _type(page, "cloud-width", "1.7")
+    return held
+
+
+def _remember_the_batch(page: Page) -> None:
+    """放行之前先記下這一批排著的改動最後算不算存成（pendingSaves 回的那一個等待）。"""
+    page.evaluate("() => { window.queuedBatch = window.pendingSaves(); }")
+
+
+def _cloud_of(document: Record) -> Record:
+    found, = [item for item in cast(list[Record], document.get("furniture") or []) if item["kind"] == "ceiling_cloud"]
+    return found
+
+
+@pytest.mark.parametrize(("field", "value"), [("cloud-thick", "8"), ("cloud-angle", "5")])
+def test_a_queued_cloud_edit_is_saved_to_its_own_scheme_after_switching_to_one_without_a_cloud(
+        browser: Browser, tmp_path: Path, field: str, value: str) -> None:
+    """第 26 條主觸發：甲有天雲、乙沒有。甲改寬（PUT 扣住）、接著改厚度或傾角排在後面；換到乙、右欄讀到乙，再放行——
+    後面那一件要照甲讀、存回甲（修前看畫面上乙沒天雲就默默跳過、還回報存成），乙一個位元都不准變。"""
+    data_dir = _data(tmp_path)
+    _write(data_dir, _read(data_dir), OTHER)  # 乙照甲抄，沒有天雲
+    _with_cloud(data_dir)
+    other_before = _path(data_dir, OTHER).read_bytes()
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "true")
+        held = _queue_behind_a_held_width(page)
+        _type(page, field, value)
+        _switch(page, OTHER)
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=OTHER)
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
+        _remember_the_batch(page)
+        held.pop().continue_()
+        assert page.evaluate("() => window.queuedBatch") is True
+        _settled(page)
+        cloud = _cloud_of(_read(data_dir))
+        assert cloud["width_m"] == 1.7
+        if field == "cloud-thick":
+            assert cloud["height_m"] == 0.08, f"排著的厚度沒存回甲：{cloud}"
+        else:
+            assert cast(Record, cloud["placement"]).get("tilt_deg", 0.0) != 0.0, f"排著的傾角沒存回甲：{cloud}"
+        assert _path(data_dir, OTHER).read_bytes() == other_before
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_queued_speaker_kind_is_saved_to_its_own_scheme_while_the_next_one_failed_to_read(browser: Browser, tmp_path: Path) -> None:
+    """第 26 條同一種寫法（換喇叭類型等幾支看畫面上有沒有方案）：甲按「有」天雲（PUT 扣住）、接著按「落地」排在後面；
+    換讀乙、乙的方案資訊回 503（右欄跟著清空）。放行——「落地」照樣存回甲，不准因為畫面上沒方案就默默跳過；乙不動。"""
+    data_dir = _data(tmp_path)
+    _write(data_dir, _read(data_dir), OTHER)
+    other_before = _path(data_dir, OTHER).read_bytes()
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
+        held = _hold_puts(page, NAME)
+        with page.expect_request(lambda request: request.method == "PUT"):
+            page.click("#cloud-on")
+        page.locator("#speaker-kind").get_by_role("button", name="落地").click()
+        page.route(f"**/api/search-jobs/schemes/{OTHER}", lambda route: route.fulfill(status=503, json={"error": "考卷：這一次讀不到"}))
+        page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", OTHER)
+        page.wait_for_function("() => window.searchSchemeDocument() === null")
+        _remember_the_batch(page)
+        held.pop().continue_()
+        assert page.evaluate("() => window.queuedBatch") is True
+        _settled(page)
+        stored = _read(data_dir)
+        assert cast(Record, stored["speaker_setup"])["kind"] == "floorstanding", "排著的「落地」沒存回甲"
+        assert _cloud_of(stored)
+        assert _path(data_dir, OTHER).read_bytes() == other_before
+        assert watched.page_errors == []
+
+
+def test_a_queued_cloud_edit_fails_out_loud_when_its_own_scheme_lost_the_cloud(browser: Browser, tmp_path: Path) -> None:
+    """第 26 條另一半：甲改寬（PUT 扣住）、接著改厚度排在後面；這時別處把甲的天雲拿掉，寬那一筆回「存好」（考卷自己回、
+    不進伺服器）。輪到厚度時甲已經沒有天雲——要算這一批沒存成、講出來，不准默默跳過還回報存成；甲也不准被補回天雲。"""
+    data_dir = _data(tmp_path)
+    _with_cloud(data_dir)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "true")
+        held = _queue_behind_a_held_width(page)
+        _type(page, "cloud-thick", "8")
+        document = _read(data_dir)
+        document["furniture"] = [item for item in cast(list[Record], document["furniture"]) if item["kind"] != "ceiling_cloud"] or None
+        _write(data_dir, document)
+        _remember_the_batch(page)
+        held.pop().fulfill(status=200, json={})
+        assert page.evaluate("() => window.queuedBatch") is False
+        expect(page.locator("#cloud-message")).to_have_text("這份方案已經沒有天雲，這一下沒改到")
+        _settled(page)
+        assert not [item for item in cast(list[Record], _read(data_dir)["furniture"] or []) if item["kind"] == "ceiling_cloud"]
         assert watched.page_errors == []
