@@ -47,7 +47,7 @@ function faceItems(data, wall) {
   const edgeOf = word => Object.keys(edges).find(edge => edges[edge] === word) ?? null;
   const marks = data.markers.map(item => ({...item, at: flip(view, width, height, ...project(wall, item.point))}));
   const zones = (data.walls[wall] || []).map(row => row.u_m
-    ? {row, key: row.key, drawn: !row.key.startsWith(data.fill_prefix), whole: false, box: screenBox(view, width, height, row), entry: row.entry}
+    ? {row, key: row.key, drawn: !isFillId(row.key, data.fill_prefix), whole: false, box: screenBox(view, width, height, row), entry: row.entry}
     : {row, key: row.key, drawn: false, whole: true, box: [0, width, 0, height], entry: row.entry});
   const labels = nameZones({
     surface, role: surface === "wall" ? ROLE_OF[names[wall]] ?? null : null, width, height, tolerance: data.tolerance_m,

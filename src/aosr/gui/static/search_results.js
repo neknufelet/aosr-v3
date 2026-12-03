@@ -234,6 +234,12 @@ async function use(event) {
   if (job?.scheme_id !== name) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
   note("寫回方案中…");
   try {
+    // 寫回前再對一次清單：別的分頁剛開了新的一場、或方案封存後建了同名的新方案，頁底這一場就不是這份方案現在的那一場
+    // （整頁輪詢最慢 5 秒才看得到；逐塊審主線第一步 #8 複查）。
+    const listing = await getJson("/api/search-jobs");
+    const newest = (listing.jobs || []).filter((item) => item.scheme_id === name && !item.stage_one)
+      .sort((a, b) => b.created_at - a.created_at)[0];
+    if (newest?.job_id !== job.job_id) { note("這份方案有更新的一場搜擺位（可能是別的分頁開的），已換過去；看過再按"); follow(); return; }
     const detail = details.get(`${job.job_id}:${row.trial ?? "baseline"}`)
       || await getJson(`/api/search-jobs/${job.job_id}/placements/${row.trial ?? "baseline"}`);
     const {scheme} = await getJson(`/api/schemes/${encodeURIComponent(name)}`);
@@ -295,6 +301,7 @@ async function follow() {
   if (running()) timer = setTimeout(follow, POLL_MS);
 }
 window.followPlacementSearch = follow;
+window.placementJobId = () => job?.job_id ?? null;  // 頁底追的是哪一場：整頁輪詢看到更新的一場就叫它換（逐塊審主線第一步 #8）
 // 平面圖畫選中那一組的喇叭與主位（實線；能動的範圍照舊畫框）。
 window.searchChosenPlacement = () => {
   const row = data?.rows?.[chosen];

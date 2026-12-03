@@ -361,18 +361,26 @@ function editAngle() {
   });
 }
 
-// 四格照按下那一刻讀（排隊時前一次存完會把格子照存好的那份重填）。
-function edit() {
-  const values = ["cloud-width", "cloud-depth", "cloud-thick", "cloud-gap"].map((id) => Number(byId(id).value));
-  if (values.some((value) => !Number.isFinite(value) || value <= 0)) { say("天雲的四格都要填大於 0 的數字", true); return; }
-  const [width, depth, thick, gap] = values;
-  if (thick >= gap) { say("下緣離天花要比厚度大（天雲上面不能穿過天花）", true); return; }
+// 改的那一格照按下那一刻讀（排隊時前一次存完會把格子照存好的那份重填）；只寫這一格，其餘三格照伺服器現在那一份，
+// 不拿畫面上可能是舊的值蓋回別的分頁剛存的（逐塊審主線第一步 #3：只改厚度，另一分頁剛存的寬度被蓋回舊值）。
+const CLOUD_GAP = "下緣離天花要比厚度大（天雲上面不能穿過天花）";
+function edit(event) {
+  const id = event.target.id, value = Number(byId(id).value);
+  const values = ["cloud-width", "cloud-depth", "cloud-thick", "cloud-gap"].map((field) => Number(byId(field).value));
+  if (values.some((item) => !Number.isFinite(item) || item <= 0)) { say("天雲的四格都要填大於 0 的數字", true); return; }
+  if (values[2] >= values[3]) { say(CLOUD_GAP, true); return; }
   later(async () => {
     if (!cloudOf(documentNow)) return;
     const next = structuredClone(await current()), cloud = cloudOf(next), room = next.scene.room_m;
     if (!cloud) { render(); return; }
-    Object.assign(cloud, {width_m: width, depth_m: depth, height_m: thick / 100});
-    cloud.placement.bottom_center_m[2] = Number((room.Lz - gap / 100).toFixed(4));
+    const bottom = cloud.placement.bottom_center_m;
+    const thick = id === "cloud-thick" ? value : cloud.height_m * 100;
+    const gap = id === "cloud-gap" ? value : (room.Lz - bottom[2]) * 100;
+    if (thick >= gap) { render(); throw new Error(CLOUD_GAP); }  // 照伺服器那一份另一格再核一次：別的分頁可能改過
+    if (id === "cloud-width") cloud.width_m = value;
+    if (id === "cloud-depth") cloud.depth_m = value;
+    if (id === "cloud-thick") cloud.height_m = value / 100;
+    if (id === "cloud-gap") bottom[2] = Number((room.Lz - value / 100).toFixed(4));
     await save(next);
   });
 }

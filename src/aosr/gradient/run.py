@@ -72,6 +72,7 @@ from aosr.gradient.start_config import (
 )
 from aosr.gradient.surrogate_guard import require_matching_patches
 from aosr.gradient.fixed_candidates import FixedCandidateCheck
+from aosr.gradient.surrogate_fixed_checks import check_units_covered
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import (
     AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, check_fixed_depth_conflicts, designs_with_max_depths,
@@ -108,6 +109,7 @@ from aosr.physics.fem_reduced import ReducedModel, checked_axis
 from aosr.physics.fem_reduced_check import PointHex, SurrogateSpotCheck, points_hex
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, load_validated_reduced, receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
+from aosr.gradient.surrogate_retired import located_surrogate
 from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields, scheme_points
 from aosr.reporting.scheme import Scheme, load_scheme
 from aosr.reporting.validation import checked_scheme_inputs
@@ -199,8 +201,7 @@ class GradientProject(BaseModel):
     @model_validator(mode="after")
     def _depth_not_fixed(self) -> Self:
         check_fixed_depth_conflicts(self.fixed_surfaces, self.max_depths)
-        if [check.target for check in self.fixed_candidate_checks] != list(fixed_targets_of(self.allowed_targets)):
-            raise ValueError("准用清單裡每一個固定材料都要有一筆通過的替身留出驗證（照目標字串排），不多不少")
+        check_units_covered(self.fixed_candidate_checks, self.allowed_targets, self.ties)
         if (self.materials_path is None) != (self.materials_sha256 is None):
             raise ValueError("材料快照的路徑與 SHA-256 要一起記（使用者材料接成家族的搜尋），或都不記")
         fields = (self.surrogate_physics_identity, self.operators_digest, self.surrogate_spot_check)
@@ -593,7 +594,8 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
     if not allow_legacy_objective:
         from aosr.gradient.gpu_preflight import require_search_contract
         require_search_contract(project)
-    scheme_path, surrogate = Path(project.scheme_path), Path(project.surrogate_path)
+    scheme_path, surrogate = Path(project.scheme_path), located_surrogate(Path(project.surrogate_path),
+                                                                          project.surrogate_manifest_sha256)
     if file_sha256(scheme_path) != project.scheme_sha256:
         raise ValueError(f"方案檔 {scheme_path} 跟開始時不同（scheme_sha256 變了），不接續")
     scheme = load_scheme(scheme_path)
