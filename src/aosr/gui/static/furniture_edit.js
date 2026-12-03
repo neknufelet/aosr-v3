@@ -245,8 +245,17 @@ function bind(svg, host) {
                          points: shape(drag.id)?.querySelector("polygon")?.getAttribute("points") ?? null});
     event.preventDefault();
   });
-  svg.addEventListener("pointermove", event => {
+  // 移動、放開、取消收在整個視窗：按下後很快甩出圖外（還沒捕捉指標）也收得到放開，不會卡在拖到一半、
+  // 之後空手移回圖上時家具黏著游標跑（逐塊審主線第二步 agy 第二輪 B06；門窗立面圖同一個修法）。
+  window.addEventListener("pointermove", event => {
     if (!drag || event.pointerId !== drag.pointer) return;
+    if (event.pointerType === "mouse" && event.buttons === 0) {
+      // 放開那一下落在視窗外也收不到：滑鼠已經空手，當成手勢取消，不寫回。
+      const done = drag;
+      drag = null;
+      if (done.moved) restore(done);
+      return;
+    }
     if (!drag.moved && Math.hypot(event.clientX - drag.pixel[0], event.clientY - drag.pixel[1]) < 3) return;
     const at = metres(event);
     if (!at) return;
@@ -256,13 +265,13 @@ function bind(svg, host) {
     drag.next = nextBox(drag, at);
     preview(drag, drag.next);
   });
-  svg.addEventListener("pointerup", event => {
+  window.addEventListener("pointerup", event => {
     if (!drag || event.pointerId !== drag.pointer) return;
     const done = drag;
     drag = null;
     if (done.moved && done.next) commit(done.id, done.box, done.next, done.mode !== "move");
   });
-  svg.addEventListener("pointercancel", event => {
+  window.addEventListener("pointercancel", event => {
     if (!drag || event.pointerId !== drag.pointer) return;
     const done = drag;
     drag = null;
