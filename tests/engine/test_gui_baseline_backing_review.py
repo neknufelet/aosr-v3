@@ -8,8 +8,10 @@
 """
 from __future__ import annotations
 
+import pytest
+
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
-from aosr.gui.zone_result import baseline_warning, candidate_unseen, derive_baseline
+from aosr.gui.zone_result import BaselineRefused, baseline_warning, candidate_unseen, derive_baseline, replaced_unseen
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.library import FixedEntry, builtin_entries
 from aosr.reporting.scheme import Scheme
@@ -52,6 +54,17 @@ def test_a_pinned_slanted_wall_that_is_not_the_side_walls_material_is_left_alone
         plan = derive_baseline(scheme, settings=settings).scheme.scene.plan
         assert plan is not None and plan.corner_materials is not None
         assert plan.corner_materials["back_left"].material != ConstantImpedance(impedance_pa_s_m=OLD)
+
+
+def test_a_side_wall_whose_wall_before_the_swap_is_a_measured_table_is_refused_by_name() -> None:
+    """審查複查：換之前那一面是實測表（材料庫的上漆磚牆），斜牆不收；修前這一格直接丟驗證錯，結果頁回 500。"""
+    brick = next(entry for entry in LIBRARY if isinstance(entry, FixedEntry) and entry.id == "brick_painted")
+    item = ZoneDesign.model_validate({"mode": "search", "backing_entry": "brick_painted",
+                                      "backing_wall": brick.surface_material().model_dump(mode="json")})
+    settings = DesignSettings(scheme_id="design", zones={"y0": {"whole_wall": item}})
+    with pytest.raises(BaselineRefused, match="原方案"):
+        derive_baseline(_side_swapped(), settings=settings)
+    assert replaced_unseen(_side_swapped(), settings, LIBRARY) == ()  # 第三階段頁那一句不跟著壞
 
 
 def _search(allowed: tuple[str, ...], **extra: object) -> DesignSettings:
