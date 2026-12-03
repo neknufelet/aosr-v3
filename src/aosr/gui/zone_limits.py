@@ -53,7 +53,7 @@ from starlette.routing import Route
 from aosr.config.material_gradient import NONE_TARGET, SCHEME_MATERIAL, MaterialGradientSettings, centimeters, fixed_target, is_fixed_target
 from aosr.geometry.shoebox import Room
 from aosr.gradient.depth_fit import (
-    TargetFit, ZoneRange, fixed_fit, fixed_material_depth_m, material_boards_unmeasured, narrowed_family, range_problem,
+    TargetFit, ZoneRange, fixed_fit, fixed_material_depth_m, layers_total_m, material_boards_unmeasured, narrowed_family, range_problem,
     ranged_misfits, target_fit, unmeasured_boards,
 )
 from aosr.gui.labels import WALLS as WALL_WORDS
@@ -66,10 +66,12 @@ from aosr.gui.zone_construction import (
 )
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_room, too_small
 from aosr.materials.construction_models import (
-    Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial, layer_depth_m,
+    Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
 )
 from aosr.materials.library import MeasuredTable
+from aosr.materials.search_library import zone_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
+from aosr.reporting.scheme import FROZEN as SCHEME_CONFIG
 from aosr.physics.zone_fill import Box, is_fill_id, wall_size_m
 
 DepthLevel = Literal["zone", "wall", "room"]
@@ -77,6 +79,7 @@ Level = Literal["red", "warn", "note"]
 LEVEL_WORDS: dict[DepthLevel, str] = {"zone": "這一塊", "wall": "這面牆", "room": "房間預設"}
 WALLS = ("floor", "ceiling", "x0", "xL", "y0", "yL")
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
+_SCENE_NUMBER: TypeAdapter[float] = TypeAdapter(float, config=SCHEME_CONFIG)
 RangeCheck = Callable[[SurfaceMaterial], dict[str, object]]
 
 
@@ -253,7 +256,32 @@ def added_depth(material: SurfaceMaterial) -> float | None:
     """貼上去的總深（公尺）：只算得出貼在原牆上的構造；直接取代牆面的材料回 None（看不出貼了多深）。"""
     if not isinstance(material, MountedOnWall):
         return None
-    return math.fsum(layer_depth_m(layer) for layer in material.layers)
+    return layers_total_m(material.layers)
+
+
+def metres_words(value: float, beside: float | None = None) -> str:
+    """總深寫給人看：有限照 ``:g`` 寫幾公尺；每層加起來超過能計算的範圍（:func:`~aosr.gradient.depth_fit.layers_total_m`
+    回無限大）不寫英文字，寫白話。``beside`` 是同一句裡跟它比的上限：兩個照 ``:g`` 寫出來一樣（1.000002 與 1 都寫成 1）時，
+    總深一位一位多寫，寫到跟上限分得開為止，看得出差多少（Astra 補審 #1285 第 8 條）。"""
+    if not math.isfinite(value):
+        return "大到算不出來（每層加起來超過能計算的範圍）"
+    shown = f"{value:g}"
+    if beside is None or value == beside or shown != f"{beside:g}":
+        return f"{shown} 公尺"
+    digits = 1
+    while f"{value:.{digits}g}" == f"{beside:.{digits}g}":
+        digits += 1
+    return f"{value:.{digits}g} 公尺"
+
+
+def _wall_impedance(number: object) -> float | None:
+    """六面阻抗那一格的數字：照正式方案驗證（``reporting.scheme.Scene``，寬鬆轉浮點、不收無限大與非數）那一把讀，
+    JSON 字串 ``"2451"`` 也收成 2451.0；再要正、有限。讀不出來回 None（草稿跟存檔判得一樣，Astra 補審 #1285 第 5 條）。"""
+    try:
+        value = _SCENE_NUMBER.validate_python(number)
+    except ValidationError:
+        return None
+    return value if 0 < value <= sys.float_info.max else None
 
 
 def _number_pair(value: object) -> tuple[float, float] | None:
@@ -307,6 +335,22 @@ def reference_only_refusals(scheme: Mapping[str, object], design: DesignSettings
     return [{"id": identifier, "zones": [{"wall": wall, "zone": zone} for wall, zone in listed],
              "text": plan_refused("、".join(zone_words(wall, zone, names) for wall, zone in listed), targets.label(identifier))}
             for (identifier, _), listed in groups.items()]
+
+
+def reference_zones(scheme: Mapping[str, object]) -> dict[str, list[str]]:
+    """方案裡哪幾區現在的材料是「鋼板直接貼在棉上」的構造（#1208，判斷照 ``reference_only.reference_only``；貼在原牆上的連
+    原牆一起看）：牆 → 區代號（照 :func:`_zone_order` 的順序）。照方案裡存的構造判，不靠材料庫認不認得那一筆——那一筆刪了，
+    方案裡的鋼板與黏住的背襯照樣在（Astra 補審 #1216 第 1 條）。草稿讀不出來的區不算。"""
+    scene = scheme.get("scene")
+    by_wall = scene.get("surface_zones_by_wall") if isinstance(scene, Mapping) else None
+    found: dict[str, list[str]] = {}
+    for wall in WALLS:
+        entries = by_wall.get(wall) if isinstance(by_wall, Mapping) else None
+        for entry in entries if isinstance(entries, list) else []:
+            key = _key(entry) if isinstance(entry, Mapping) else None
+            if key is not None and reference_only(_material(entry.get("material"))):
+                found.setdefault(wall, []).append(key)
+    return found
 
 
 def _key(entry: Mapping[str, object]) -> str | None:
@@ -397,23 +441,27 @@ def _board_unknown(cap: DepthCap) -> Problem:
                    text=f"{BOARD_UNKNOWN}，無法確認是否符合上限 {cap.words()}。請到材料設計補這一組薄板的「板厚」")
 
 
-def _saved_depth_problems(material: ComparisonMaterial, cap: DepthCap) -> list[Problem]:
+def _saved_depth_problems(material: ComparisonMaterial, cap: DepthCap, blocked: str = "") -> list[Problem]:
+    """``blocked`` 是指了原方案、卻比不出原牆的原因（:meth:`_ZoneCatalog.blocked_original`）：這時換材料那一支也會先卡在
+    原方案，拒收句先講原因、叫人先處理「原方案」，再重選材料（Astra 補審 #1285 第 6 條）。"""
     fit = fixed_fit(SCHEME_MATERIAL, material, cap.value_m)
     if fit.reason == "fixed_board_thickness_unknown":
         return [_board_unknown(cap)]
     if fit.material_m is None:
         reason = ("這一區存的是固定阻抗，從阻抗值看不出加貼厚度" if isinstance(material, (ConstantImpedance, float))
                   else "看不出這一區現在的材料有多深")
+        first = f"原方案比不了（{blocked}），先把上面「原方案」清掉或重選，再" if blocked else "請"
         return [Problem(code="depth_unknown", level="red",
-                        text=f"{reason}，無法確認是否符合上限 {cap.words()}。請回「這間房貼什麼」重選一筆材料")]
-    depth = f"這一區現在的構造總深 {fit.material_m:g} 公尺"
+                        text=f"{reason}，無法確認是否符合上限 {cap.words()}。{first}回「這間房貼什麼」重選一筆材料")]
+    depth = f"這一區現在的構造總深 {metres_words(fit.material_m, cap.value_m)}"
     if fit.usable:
         return [Problem(code="depth_fits", level="note", text=f"{depth}，放得進深度上限 {cap.words()}")]
     return [Problem(code="depth_over", level="red", text=f"{depth}，超過深度上限 {cap.words()}")]
 
 
 def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap | None,
-                    targets: Callable[[], DepthTargets | None] = lambda: None, *, construction: ConstructionPick | None = None) -> list[Problem]:
+                    targets: Callable[[], DepthTargets | None] = lambda: None, *, construction: ConstructionPick | None = None,
+                    blocked: str = "") -> list[Problem]:
     """固定區照已判的裸構造身分給深度與原因；其他直接取代牆面的材料有上限時才查。"""
     if mode != "fixed":
         return []
@@ -442,22 +490,22 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
     depth = added_depth(material) if isinstance(material, MountedOnWall) else None
     if (depth is not None and construction is not None and construction.under_counts
             and isinstance(material, MountedOnWall) and isinstance(material.wall, Assembly)):
-        total = math.fsum(layer_depth_m(layer) for layer in (*material.wall.layers, *material.layers))
+        total = layers_total_m((*material.wall.layers, *material.layers))
         if total > cap.value_m + EDGE_MERGE_TOL:
             return [Problem(code="depth_over", level="red",
-                            text=f"貼上去總深 {total:g} 公尺（連背後之前選上去的那一塊），超過深度上限 {cap.words()}")]
+                            text=f"貼上去總深 {metres_words(total, cap.value_m)}（連背後之前選上去的那一塊），超過深度上限 {cap.words()}")]
         return [_board_unknown(cap)] if unmeasured_boards((*material.wall.layers, *material.layers)) else []
     if depth is None:
         if construction is not None:
             # 有選料紀錄或已比出跟原牆不同，直接量方案裡保存的實物。
-            return _saved_depth_problems(material, cap)
+            return _saved_depth_problems(material, cap, blocked)
         if isinstance(material, float):
             return [Problem(code="depth_not_comparable", level="note", text=f"這面牆只記了固定阻抗值，沒有加貼厚度可與上限 {cap.words()} 比對")]
         return [Problem(code="depth_not_comparable", level="note",
                         text=f"這一區的材料直接取代牆面、看不出貼了多深，上限 {cap.words()} 比不了")]
     if depth > cap.value_m + EDGE_MERGE_TOL:
         return [Problem(code="depth_over", level="red",
-                        text=f"貼上去總深 {depth:g} 公尺，超過深度上限 {cap.words()}")]
+                        text=f"貼上去總深 {metres_words(depth, cap.value_m)}，超過深度上限 {cap.words()}")]
     return [_board_unknown(cap)] if isinstance(material, MountedOnWall) and unmeasured_boards(material.layers) else []
 
 
@@ -514,7 +562,7 @@ def target_line(fit: TargetFit, cap: DepthCap, targets: DepthTargets, *, level_w
     if fit.reason == "shallower_than_family":
         text = f"{name}：不可用——深度上限 {case}比這一組最淺排法 {fit.shallowest_m:g} 公尺還淺（個案上限擋住）"
     elif fit.reason == "fixed_too_deep":
-        text = f"{name}：不可用——總深 {fit.material_m:g} 公尺超過深度上限 {case}（個案上限擋住）"
+        text = f"{name}：不可用——總深 {metres_words(cast(float, fit.material_m), cap.value_m)}超過深度上限 {case}（個案上限擋住）"
     elif fit.reason == "fixed_not_comparable":
         text = f"{name}：不可用——直接取代牆面、看不出多深，有深度上限的區不能用（限制是硬的）"
     elif fit.reason == "fixed_board_thickness_unknown":
@@ -571,11 +619,20 @@ def _target_problems(allowed: Sequence[str] | None, cap: DepthCap, targets: Dept
 def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Callable[[], DepthTargets | None]
                      ) -> tuple[list[Problem], list[dict[str, object]]]:
     """交給搜尋的一區：寫了可調範圍就對材料庫核（#1199），有上限時准用的每一組放不放得下（有範圍的組照收窄後的判）。
-    材料組（``targets``）只在寫了範圍或有上限時才讀。"""
+    材料組（``targets``）每一個搜尋區都讀（同一份快取）：材料庫讀不進來，由 ``targets``（``_ZoneCatalog.required``）記一條紅，
+    不當成通過——開跑那邊（``GradientJobs._materials``）不管寫沒寫清單、範圍或上限一律拒收（Astra 補審 #1216 第 2 條；
+    #1468 分區線審查 M3：修前只有寫了清單、範圍或上限才讀，沒寫清單的搜尋區照回通過）。"""
     ranges = None if item is None else item.ranges
     problems: list[Problem] = []
+    listed = targets()
+    if item is not None and item.allowed and listed is not None:
+        # 背後要接這一區原牆的構造不能整塊當候選：開跑那邊（``search_library.refuse_zone_wall``）會拒收，這裡同一句當場標紅
+        # （Astra 補審 #1247 第 3 條）。
+        problems = [Problem(code="zone_wall_candidate", level="red", text=zone_wall_words(listed.label(code)))
+                    for code in dict.fromkeys(item.allowed) if code in listed.wall_dependent]
     if ranges and (found := targets()) is not None:
-        problems, ranges = zone_range_problems(ranges, found)
+        found_problems, ranges = zone_range_problems(ranges, found)
+        problems = [*problems, *found_problems]
     if cap is None or (found := targets()) is None:
         return problems, []
     depth, lines = _target_problems(None if item is None else item.allowed, cap, found, ranges)
@@ -645,8 +702,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
         if not isinstance(entries, list) or not all(isinstance(entry, Mapping) for entry in entries):
             walls[wall].append(Problem(code="unreadable", level="red", text="這一面的分區讀不出來；請重新打開方案"))
             continue
-        number = impedances.get(wall) if isinstance(impedances, Mapping) else None
-        folded = float(number) if isinstance(number, (int, float)) and not isinstance(number, bool) and 0 < number <= sys.float_info.max else None
+        folded = _wall_impedance(impedances.get(wall)) if isinstance(impedances, Mapping) else None
         found: dict[str, list[Problem]] = {}
         _place_problems(room, wall, entries, found, walls)
         for entry in entries:
@@ -662,7 +718,8 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
             current = folded if folded is not None else material
             lines = found.setdefault(key, [])
             construction = catalog.construction(room, wall, key, entry, current, setting, lines)
-            lines.extend(_depth_problems(current, mode, cap, catalog.required, construction=construction))
+            lines.extend(_depth_problems(current, mode, cap, catalog.required, construction=construction,
+                                         blocked=catalog.blocked_original(construction)))
             if mode == "search":
                 catalog.record_candidates(wall, key, setting, cap, include_candidate_rows)
                 problems, lines_by_group = _search_problems(setting, cap, catalog.required)
@@ -695,7 +752,7 @@ class _ZoneCatalog:
     provider: Callable[[], DepthTargets] | None
     original_id: str | None
     problems: list[Problem]
-    picked: dict[str, dict[str, dict[str, str]]] = field(default_factory=dict)
+    picked: dict[str, dict[str, dict[str, str | None]]] = field(default_factory=dict)
     candidates: dict[str, dict[str, dict[str, object]]] = field(default_factory=dict)
     load_error: Problem | None = None
 
@@ -725,6 +782,10 @@ class _ZoneCatalog:
         selection = CandidateSelection(allowed=setting.allowed, ranges=setting.ranges, cap=cap.value_m if cap else None)
         families = {family.id for family in targets.settings.family}
         return [code for code in effective_candidates(selection, targets).allowed if code != "none" and code not in families]
+
+    def blocked_original(self, pick: ConstructionPick | None) -> str:
+        """指了原方案、卻比不出這一區的原牆（讀不進來、房間尺寸不同……）時的原因；沒指原方案或比得出回空字串。"""
+        return pick.comparison.reason if self.original_id and pick is not None and pick.comparison.state == "unknown" else ""
 
     def label(self, identifier: str) -> str:
         """材料庫那一筆的名字；材料庫讀不進來就寫代號。"""
@@ -760,7 +821,12 @@ class _ZoneCatalog:
             # 超深的方案放行；固定阻抗看不出厚度，照「看不出多深」擋）。六面整面固定阻抗存成六個數（浮點）也一樣
             # （補審第十批 #1123 r1-3 審查補：修前存好的那一份走提醒、開跑照放）。
             comparison = different_from_original(self.original, room, wall, key, _zone_bounds(room, wall, entry), material)
-            return ConstructionPick(None, comparison) if comparison.state == "picked" else None
+            if comparison.state != "picked":
+                return None
+            # 比出換過、卻沒有選料代號：跟材料庫認不出那一筆同一格回「換過、代號留空」，畫面照存著的材料講，不寫成「沒貼東西」
+            # （#1468 分區線審查 L2：#1285 第 4 條只補了組合件那條路，這條提早回的漏了）。
+            self.picked.setdefault(wall, {})[key] = {"state": "picked", "id": None, "label": None}
+            return ConstructionPick(None, comparison)
         if not isinstance(material, Assembly) and recorded is None:
             return None
         targets = self.required() if recorded else self.targets
@@ -778,6 +844,10 @@ class _ZoneCatalog:
             lines.append(Problem(code="depth_pick_mismatch", level="note", text=mismatch_words(label)))
         if pick.identifier is not None and targets is not None:
             self.picked.setdefault(wall, {})[key] = {"state": pick.comparison.state, "id": pick.identifier, "label": targets.label(pick.identifier)}
+        elif pick.comparison.state == "picked" and not isinstance(material, MountedOnWall):
+            # 已確認換過、材料庫卻認不出是哪一筆（那一筆刪了）：「換過」跟代號分開回，代號留空，畫面照存著的構造講，
+            # 不寫成「沒貼東西」（Astra 補審 #1285 第 4 條）。貼在原牆上的本來就講「已貼」，不回。
+            self.picked.setdefault(wall, {})[key] = {"state": "picked", "id": None, "label": None}
         return pick
 
 
@@ -816,6 +886,26 @@ def _draft_reference_only(scheme: Mapping[str, object], design_value: object,
     return reference_only_refusals(scheme, design, targets, draft_wall_words(scheme))
 
 
+def _read_once(provider: Callable[[], DepthTargets] | None) -> Callable[[], DepthTargets] | None:
+    """一個請求只讀一次材料庫：第一次叫才讀，之後回同一份；讀不進來（``ValueError``）也記住，每次丟同一個錯。深度判法與
+    開跑會拒收的那幾句判的是同一版材料庫（Astra 補審 #1216 第 4 條：修前各讀一次，中間材料庫改了就兩邊判不同版本）。"""
+    if provider is None:
+        return None
+    found: list[DepthTargets | ValueError] = []
+
+    def read() -> DepthTargets:
+        if not found:
+            try:
+                found.append(provider())
+            except ValueError as error:
+                found.append(error)
+        if isinstance(found[0], ValueError):
+            raise found[0]
+        return found[0]
+
+    return read
+
+
 def zone_limit_routes(range_check: RangeCheck | None,
                       depth_targets: Callable[[], DepthTargets] | None = None,
                       symmetry: Callable[[object, object], dict[str, object]] | None = None) -> list[Route]:
@@ -825,10 +915,14 @@ def zone_limit_routes(range_check: RangeCheck | None,
     分區畫面傳 include_candidate_rows 取得每個搜尋區算好的候選；其他呼叫沿用只傳清單有變的區。"""
 
     def judged(scheme: dict[str, object], design: object, include_candidate_rows: bool) -> dict[str, object]:
-        result = zone_limits(scheme, design, range_check, depth_targets, include_candidate_rows=include_candidate_rows)
-        refused = _draft_reference_only(scheme, design, depth_targets)
+        snapshot = _read_once(depth_targets)
+        result = zone_limits(scheme, design, range_check, snapshot, include_candidate_rows=include_candidate_rows)
+        refused = _draft_reference_only(scheme, design, snapshot)
         if refused:
             result["reference_only"] = refused
+        flagged = reference_zones(scheme)
+        if flagged:
+            result["reference_zones"] = flagged
         if symmetry is not None:
             result["symmetry"] = symmetry(scheme, design)
         return result

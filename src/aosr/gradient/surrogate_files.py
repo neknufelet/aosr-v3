@@ -61,6 +61,7 @@ class SurrogateProgress(_Frozen):
     updated_at: float
     workers: int = Field(ge=1)
     dense_threads: int | None = None
+    device: Literal["cpu", "gpu"] = "cpu"  # 完整解裝置（#1591）；舊檔沒有這一格就是 CPU
     patches: int = Field(ge=1)
     dofs: int | None = None
     axis_points: int | None = None
@@ -149,6 +150,7 @@ class SurrogateResult(_Frozen):
     rank: int
     build_seconds: float
     validation_seconds: float | None = None
+    device: Literal["cpu", "gpu"] = "cpu"  # 這份替身的完整解在哪個裝置解的（#1591）；舊檔沒有這一格就是 CPU
     frequency_db_by_seat: dict[str, float] = Field(default_factory=dict)
     band_db_by_seat: dict[str, float] = Field(default_factory=dict)
     rulers: dict[str, float] = Field(default_factory=dict)

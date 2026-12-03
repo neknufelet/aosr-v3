@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import itertools
 import math
 import tracemalloc
 from dataclasses import replace
@@ -19,6 +20,7 @@ from aosr.config.room_shell_import import RoomShellImportSettings, load_room_she
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.rhino_room import read_rhino_room
 from aosr.geometry.room_shell import LayerTriangle, Placement, RoomShell, Solid, check_room_shell
+from aosr.geometry import shell_faces as shell_faces_module
 from aosr.geometry.shell_faces import ShellFaces, shell_faces
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.amplitude import Materials
@@ -28,7 +30,7 @@ from aosr.physics.late_energy import LateEnergyInputs, solve_late_energy_by_orde
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.room_paths import image_source_paths
 from aosr.physics.shell_geometric_lane import (
-    ShellAcoustics, prepare_shell_acoustics, scattered_path_pressures, solve_shell_early_lane,
+    Retention, ShellAcoustics, prepare_shell_acoustics, scattered_path_pressures, solve_shell_early_lane,
     solve_shell_geometric_lane,
 )
 from aosr.physics.shell_late_energy import (
@@ -210,6 +212,85 @@ def _panel_with_back(back: str) -> Solid:
     return Solid("板子", tuple(_box((0.0, 1.0, 1.0), (0.1, 2.0, 2.0), 1, inward=False, names=names)))
 
 
+def test_partially_hidden_wall_visible_area_reaches_the_solve(settings: RoomShellImportSettings) -> None:
+    """x0 牆 4×3 = 12 m²，1×1 m 的板子貼在上面：看得到的是 12 − 1 = 11 m²（手算，不拿輸出自己的 hidden_area_m2 反推）。"""
+    faces = _faces(_shoebox_shell(1, (_panel_with_back("Back"),)), settings)
+    original_areas = faces.layer_areas()
+    geometry = shell_late_geometry(faces)
+    visible_areas = geometry.layer_areas()
+    wall = faces.layers.index("x0")
+    assert visible_areas[wall] == pytest.approx(W * H - 1.0 * 1.0)
+    assert visible_areas.sum() + geometry.hidden_area_m2 == pytest.approx(original_areas.sum())
+
+
+def _slat_room(shift: float) -> tuple[RoomShell, float]:
+    """x0 牆貼兩根 0.06×2.6 m 的細板條（審查用 8 根，兩根就重現同樣兩種錯、算得快）；回房間與板條貼牆的總面積。"""
+    width, height, depth = 0.06, 2.6, 0.05
+    starts = [0.01 + 0.5 * i + shift for i in range(2)]
+    slats = (Solid("板條", tuple(triangle for y in starts
+                                 for triangle in _box((0.0, y, 0.2), (depth, y + width, 0.2 + height), 1, inward=False,
+                                                      names={wall: "Slat" for wall in IMPEDANCE}))),)
+    return _shoebox_shell(1, slats), len(starts) * width * height
+
+
+@pytest.mark.parametrize("shift", [0.0, 0.03])
+def test_thin_slats_flush_on_a_wall_hide_exactly_their_footprint(settings: RoomShellImportSettings,
+                                                                 shift: float) -> None:
+    """#1319-4：牆可見面積要扣掉板條貼牆的那一塊，而且整排沿牆挪 3 cm 不變。修前用每格幾個取樣點看得到的比例估：
+    板條落在取樣點之間就一根都沒扣（12.0），挪 3 cm 又扣錯（11.71875）。"""
+    room, footprint = _slat_room(shift)
+    faces = _faces(room, settings)
+    visible = shell_late_geometry(faces).layer_areas()[faces.layers.index("x0")]
+    assert visible == pytest.approx(W * H - footprint)
+
+
+def test_thin_slats_hide_their_footprint_in_a_single_precision_room_away_from_the_origin(
+        settings: RoomShellImportSettings) -> None:
+    """#1319-4 第二版：同一排板條，整間房轉 30 度、離原點 20 m、座標存成單精度（Rhino 網格頂點）。第一版要求兩邊頂點
+    都在對方平面 1 µm 內，6 cm 寬的板背法線被進位一歪、量到 4 m 外的牆角就超過，一對都配不到，退回取樣估的 12.0。"""
+    room, footprint = _slat_room(0.0)
+    angle = math.radians(30.0)
+
+    def moved(point: Corner) -> Corner:
+        x, y, z = point
+        far = np.array((math.cos(angle) * x - math.sin(angle) * y + 20.3, math.sin(angle) * x + math.cos(angle) * y + 13.7,
+                        z + 0.1)).astype(np.float32)
+        return (float(far[0]), float(far[1]), float(far[2]))
+
+    def placed(triangles: tuple[LayerTriangle, ...]) -> tuple[LayerTriangle, ...]:
+        return tuple(LayerTriangle(t.layer, moved(t.a), moved(t.b), moved(t.c)) for t in triangles)
+
+    faces = _faces(RoomShell("m", placed(room.shell), tuple(Solid(s.name, placed(s.triangles)) for s in room.solids),
+                             (), ()), settings)
+    visible = shell_late_geometry(faces).layer_areas()[faces.layers.index("x0")]
+    assert visible == pytest.approx(W * H - footprint)
+
+
+
+def _flush_plates(width: float, count: int) -> Solid:
+    """x0 牆上一排 ``count`` 塊寬 ``width``、高 2.6 m、厚 5 cm 的板子，板間縫 6 cm，從 y = 0.01、z = 0.2 起。"""
+    pitch = width + 0.06
+    return Solid("寬板", tuple(triangle for i in range(count)
+                              for triangle in _box((0.0, 0.01 + pitch * i, 0.2), (0.05, 0.01 + pitch * i + width, 2.8), 1,
+                                                   inward=False, names={wall: "Plate" for wall in IMPEDANCE})))
+
+
+@pytest.mark.parametrize(("solid", "expected"), [
+    (_flush_plates(0.44, 6), W * H - 6 * 0.44 * 2.6),  # 12 − 6.864 = 5.136 m²
+    (_flush_plates(0.94, 3), W * H - 3 * 0.94 * 2.6),  # 12 − 7.332 = 4.668 m²
+    # 四周留一圈 2 cm 的大板：每一格的取樣點全落在板子後面，露出的只有那一圈 12 − 3.96 × 2.96 = 0.2784 m²
+    (Solid("框", tuple(_box((0.0, 0.02, 0.02), (0.05, W - 0.02, H - 0.02), 1, inward=False,
+                            names={wall: "Plate" for wall in IMPEDANCE}))), W * H - (W - 0.04) * (H - 0.04)),
+], ids=["0.44m-plates", "0.94m-plates", "2cm-frame"])
+def test_wide_flush_plates_leave_exactly_the_uncovered_wall(settings: RoomShellImportSettings, solid: Solid,
+                                                            expected: float) -> None:
+    """#1468 M1：寬板窄縫時，沒被蓋住的那一條縫落在取樣點之間，整格取樣點都在板子後面，修前把剩下的面積乘上
+    「沒被蓋住的取樣點裡看得到的比例」＝0／0 當 0，整條縫都沒算（0.44 m 板 4.866、0.94 m 板 4.392、2 cm 框 0）。
+    期望值是牆面積減板子貼牆的投影面積（手算）。"""
+    faces = _faces(_shoebox_shell(1, (solid,)), settings)
+    visible = shell_late_geometry(faces).layer_areas()[faces.layers.index("x0")]
+    assert visible == pytest.approx(expected)
+
 def test_scattering_of_a_layer_nobody_sees_does_not_move_the_room_average(settings: RoomShellImportSettings) -> None:
     """板子背面（整片貼牆、晚期已剔掉）換散射係數，全房平均散射與晚期能量都不動。"""
     prepared = prepare_shell_acoustics(_shoebox_shell(2, (_panel_with_back("Back"),)), SOURCE, RECEIVER, settings,
@@ -221,6 +302,23 @@ def test_scattering_of_a_layer_nobody_sees_does_not_move_the_room_average(settin
                                         scattering_by_layer={layer: 0.0 for layer in impedance} | {"Back": value})
              for value in (0.0, 1.0)]
     assert lanes[0].scattering == lanes[1].scattering == (0.0,) * len(FREQUENCIES)
+    assert lanes[0].late_energy == lanes[1].late_energy
+
+
+@pytest.mark.parametrize("retention", ["room", "per_face"])
+def test_hidden_layer_scattering_does_not_touch_the_last_bit_of_a_uniform_room(
+        settings: RoomShellImportSettings, retention: Retention) -> None:
+    """#1319-6：看得到的面散射全部同一個非零值，板背（面積 0、晚期已剔掉）換成別的值，合成散射要逐位就是那個值、
+    晚期能量逐位不變；修前「全部相同」把面積 0 的板背也算進去，改走加權除法，末位跟著變。"""
+    prepared = prepare_shell_acoustics(_shoebox_shell(2, (_panel_with_back("Back"),)), SOURCE, RECEIVER, settings,
+                                       reflection_order_k=1)
+    impedance = IMPEDANCE | {"Panel": 3000.0 + 0j, "Back": 3000.0 + 0j}
+    lanes = [solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C,
+                                        rho_c_pa_s_per_m=RHO_C, frequencies_hz=FREQUENCIES,
+                                        impedance_by_layer=impedance, retention=retention,
+                                        scattering_by_layer={layer: 0.1 for layer in impedance} | {"Back": value})
+             for value in (0.1, 0.7)]
+    assert lanes[0].scattering == lanes[1].scattering == (0.1,) * len(FREQUENCIES)
     assert lanes[0].late_energy == lanes[1].late_energy
 
 
@@ -727,3 +825,27 @@ def test_single_precision_room_away_from_the_origin_still_merges(settings: RoomS
     shell = RoomShell("m", tuple(LayerTriangle(t.layer, moved(t.a), moved(t.b), moved(t.c)) for t in room.shell),
                       (), (), ())
     shell_late_geometry(_faces(shell, settings), patch_edge_m=2.0, max_patches=900)
+
+
+def _stacked_triangle_partitions(settings: RoomShellImportSettings, shift: float) -> set[frozenset[frozenset[float]]]:
+    """同一物件三個等面積水平三角形，高 0.500、0.504、0.508；六種排列各分一次組，回每一種的分割（用高度認三角形）。"""
+    heights = (0.500, 0.504, 0.508)
+    corners = np.array([[[shift, shift, z + shift], [1 + shift, shift, z + shift], [shift, 1 + shift, z + shift]]
+                        for z in heights])
+    partitions = set()
+    for order in itertools.permutations(range(3)):
+        plane_of = shell_faces_module._group_planes(corners[list(order)], np.zeros(3, dtype=np.int64),
+                                                    settings.coplanar_angle_deg, settings.coplanar_offset_m)
+        groups: dict[int, set[float]] = {}
+        for position, plane in zip(order, plane_of.tolist(), strict=True):
+            groups.setdefault(plane, set()).add(heights[position])
+        partitions.add(frozenset(frozenset(members) for members in groups.values()))
+    return partitions
+
+
+def test_plane_grouping_does_not_depend_on_triangle_order(settings: RoomShellImportSettings) -> None:
+    """#1301-3：自訂房間那一路的共平面分組（只比分割、不比組號）跟三角形輸入順序無關（修前六種排列得 2、2、1、1、2、2 組）；
+    整體平移 1000 公尺分割也一樣（控制組）。"""
+    here = _stacked_triangle_partitions(settings, 0.0)
+    assert len(here) == 1
+    assert _stacked_triangle_partitions(settings, 1000.0) == here

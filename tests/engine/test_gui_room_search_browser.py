@@ -122,6 +122,10 @@ def test_rooms_found_for_another_mode_are_not_written_back_after_the_mode_change
             page.locator(f"#shortcut-{other}").click()
         expect(page.locator(f"#shortcut-{other}")).to_have_attribute("aria-pressed", "true")
         page.wait_for_function("!inputBusy")
+        # 換模式那一下改完表單就放開，接著才問平面圖，回來寫「檢查通過」：伺服器慢時這一句晚到，蓋掉下面按下去那一句。
+        # 先等頂條記的那一次檢查對上現在這一次改動再按（跟 test_gui_furniture_plan_edit_browser.py 轉一下那一處同一個等法）。
+        # 上一行 !inputBusy 不能拿掉：要先等換模式改完表單，這一行才不會拿換之前那一次的記號就放行。
+        page.wait_for_function("planShownFor.scheme === scheme && planShownFor.revision === editRevision")
         page.locator("#to-step-02").click()
         expect(page.locator("#messages")).to_contain_text("這幾間是照另一個模式搜的")
         assert "/search-start" not in page.url
