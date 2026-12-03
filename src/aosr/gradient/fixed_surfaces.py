@@ -288,14 +288,15 @@ def check_ranges(ranges: Mapping[str, Mapping[str, ZoneRange]], surfaces: Sequen
 
 def narrowed_design(design: SurfaceDesign, given: ZoneRange) -> SurfaceDesign:
     """一面設計照它這一族的範圍收窄：合法厚度切成範圍裡那幾個（``SurfaceDesign`` 要厚度界等於合法厚度最薄到最厚，兩邊一起切）、
-    空腔界換成範圍給的（沒給照原樣）；樣板、家族代號、總深度上限不動。"""
+    空腔界換成範圍給的（沒給照原樣）；樣板、家族代號、總深度上限、其他可調參數的界不動。"""
     legal = range_thicknesses(design.legal_thicknesses_m, given)
     lower, upper = [legal[0]], [legal[-1]]
     if design.cavity_variable is not None:
         cavity = given.cavity_m if given.cavity_m is not None else (design.lower[1], design.upper[1])
         lower.append(cavity[0])
         upper.append(cavity[1])
-    return replace(design, lower=tuple(lower), upper=tuple(upper), legal_thicknesses_m=legal)
+    first = len(design.variables) - len(design.extras)  # 其他可調參數（#1564）的盒界照原樣
+    return replace(design, lower=(*lower, *design.lower[first:]), upper=(*upper, *design.upper[first:]), legal_thicknesses_m=legal)
 
 
 def designs_with_ranges(designs: Sequence[SurfaceDesign], settings: MaterialGradientSettings,

@@ -28,8 +28,9 @@ from aosr.config.material_gradient import DescentSettings, MaterialGradientSetti
 from aosr.gradient.material_gradient import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
     ChainObjective, Components, DescentResult, FloatVector, LoopStopReason, StopCheck, SurfaceDesign, check_stop, checked_theta,
-    compiled_evaluator, fitted_cavity, is_feasible, retune_cavities, thickness_fits,
+    cavity_with, compiled_evaluator, design_top, fits_with, is_feasible, retune_cavities,
 )
+from aosr.gradient.extra_depth import depth_extras
 from aosr.gradient.material_gradient_ledger import (
     CandidateJump, CandidateOutcome, MaterialGradientHeader, MaterialGradientRow, RoundDecision, append_rows,
     decision_row, descent_rows, jump_row, read_ledger, truncate_rows,
@@ -154,15 +155,16 @@ def candidates_from_gradient(theta_feasible: jax.Array | FloatVector, gradient: 
             if not 0 <= current + shift < len(legal):
                 continue
             thickness = legal[current + shift]
-            max_total = dtype(design.max_total_depth_m)
+            max_total = design_top(design, dtype)
             cavity_low = dtype(design.lower[1]) if has_cavity else dtype(0.0)
-            if not thickness_fits(max_total, thickness, cavity_low):  # 同取規格那一條加法判準（#1101 第 1 條）
+            extras = depth_extras(values, design, offset) if design.extras else []
+            if not fits_with(max_total, thickness, cavity_low, extras):  # 同取規格那一條加法判準（#1101 第 1 條；#1564 加板厚）
                 continue
             delta = np.zeros_like(values)
             delta[mates] = thickness - values[offset]
             cavity: float | None = None
             if has_cavity:
-                new_cavity = fitted_cavity(max_total, thickness, values[offset + 1], cavity_low)
+                new_cavity = cavity_with(max_total, thickness, values[offset + 1], cavity_low, extras)
                 delta[[mate + 1 for mate in mates]] = new_cavity - values[offset + 1]
                 cavity = float(new_cavity)
             predicted = float(np.dot(slope, delta))
