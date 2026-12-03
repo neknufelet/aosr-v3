@@ -430,8 +430,8 @@ async function change(group, entry) {
       if (scattering) setting.backing_scattering = structuredClone(scattering); else delete setting.backing_scattering;
       setZoneSetting(wall, key, setting);
     }
-    for (const [wall, key, under] of swapped) {
-      forgetReplacedEntry(wall, key);
+    for (const [wall, key, under, whole] of swapped) {
+      forgetReplacedEntry(wall, key, whole);
       // 貼層背後換成新的那一筆：原牆自己的散射紀錄跟著換成它的（沒帶就不記），拆掉貼層、原牆基準才照新牆（#1109 r2-N2 複審）。
       if (under) setZoneSetting(wall, key, {...zoneSetting(wall, key), mounted_wall_scattering: structuredClone(under)});
     }
@@ -463,7 +463,7 @@ function changed(document, group, entry, swapped = [], backed = []) {
         // 高 2：修前把那一筆當原牆換掉，設計設定還記著舊原牆，03 顯示、實算、放回原牆三份不一樣）。
         if (whole || sameMaterial(setting.backing_wall, before)) backed.push([wall, zoneKey(zone), after, entry?.scattering ?? null]);
       } else if (!assigned && sameMaterial(zone.material, before)) {
-        zone.material = structuredClone(after); swapped.push([wall, zoneKey(zone)]);
+        zone.material = structuredClone(after); swapped.push([wall, zoneKey(zone), null, true]);
         if (entry?.scattering) zone.scattering = structuredClone(entry.scattering); else delete zone.scattering;
       } else if (zone.material.kind === "mounted_on_wall" && sameMaterial(zone.material.wall, before)) {
         zone.material.wall = structuredClone(after); swapped.push([wall, zoneKey(zone), entry?.scattering ?? null]);

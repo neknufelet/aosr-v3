@@ -86,8 +86,13 @@ function zoneSetting(wall, key) { return zoneDesign?.zones?.[wall]?.[key] ?? {mo
 // 這一區（或貼層背後）那一塊被別的路換掉了（01 的初始材質、牆的種類、實測表）：「之前從材料庫選上去取代牆面的是哪一筆」
 // 那一格不再講這一塊，拿掉（#1109 r1-1 審查：留著的話伺服器把換上的原牆也當成看不出原牆，分區頁也標成那一筆）。
 // 貼層背後原牆的散射紀錄（#1109 r2-N2）講的也是換掉之前那一面，一起拿掉，不把舊牆的散射放到新換上的牆。
-function forgetReplacedEntry(wall, key) {
-  delete zoneDesign?.zones?.[wall]?.[key]?.replaced_entry; delete zoneDesign?.zones?.[wall]?.[key]?.mounted_wall_scattering;
+// whole：換掉的是這一區自己那一塊（不是貼層背後的牆）——03「指定材料」選的那一筆（picked_entry）講的也是舊那一塊，一起拿掉
+// （逐塊審主線第二步 agy 第二輪 B04／N-01：修前留著，伺服器拿新原牆去比舊那一筆，說對不上、有深度上限的就標紅擋開跑）。
+// 貼層背後換牆時選的那一筆是貼層，照樣留著。
+function forgetReplacedEntry(wall, key, whole = false) {
+  const setting = zoneDesign?.zones?.[wall]?.[key];
+  delete setting?.replaced_entry; delete setting?.mounted_wall_scattering;
+  if (whole) delete setting?.picked_entry;
 }
 // 「鋼板直接貼在棉上」的構造（#1208）：哪幾筆是、畫面上那幾句字，都是伺服器給的（/api/materials 的 reference_only：
 // {ids, sentence, why, search_why, listed_why, map_words, band_hz…}；材料庫裡一筆都沒有就沒有這一格，這裡是 null）。
