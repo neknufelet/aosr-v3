@@ -219,6 +219,7 @@ def test_switch_save_and_single_wall_contract(tmp_path: Path, browser: Browser) 
         with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{NAME}") and r.request.method == "PUT") as response:
             press_save(page)
         assert response.value.ok
+        assert "zone_design" in cast(dict[str, object], response.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         page.reload(wait_until="networkidle")
         _open_scheme(page, NAME)
         in_step(page, "#elevation-wall-yL").click()

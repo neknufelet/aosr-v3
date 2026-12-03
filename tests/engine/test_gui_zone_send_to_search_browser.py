@@ -79,6 +79,7 @@ def test_nothing_can_be_changed_between_the_save_of_send_to_search_and_the_jump(
         with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
             page.locator("#zone-page-search").click()
         assert design.value.ok
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _wait_routes(page, results, 1)
         _mouse_cannot_change_anything(page, boxes, sent)
         results[0].continue_()
@@ -159,6 +160,7 @@ def test_a_result_list_that_never_comes_back_does_not_keep_the_page_locked(tmp_p
         with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
             page.locator("#zone-page-search").click()
         assert design.value.ok
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _wait_routes(page, results, 1)
         page.clock.fast_forward(60_000)
         page.wait_for_url(f"**/gradient?scheme={SAMPLE}")
@@ -188,6 +190,7 @@ def test_a_result_list_that_fails_after_the_wait_does_not_cover_the_search_page_
         with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
             page.locator("#zone-page-search").click()
         assert design.value.ok
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _wait_routes(page, results, 1)
         # 撥過重讀清單的上限：往下走、送出跳頁（搜尋頁回「沒有內容」，留在這一頁等）。
         with page.expect_response("**/gradient?scheme=*"):
@@ -380,6 +383,7 @@ def test_a_scheme_swapped_in_by_the_page_itself_before_the_jump_is_not_what_the_
         with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
             page.locator("#zone-page-search").click()
         assert design.value.ok
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _wait_routes(page, results, 1)
         assert page.evaluate("[document.getElementById('zone-page').inert, inputBusy]") == [True, True]
         assert sent == []

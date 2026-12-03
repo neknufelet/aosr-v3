@@ -63,6 +63,7 @@ def _control_save(page: Page, tmp_path: Path) -> tuple[bytes, bytes]:
     with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as design:
         press_save(page)
     assert design.value.ok, design.value.text()
+    assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
     _settle(page)
     return _files(tmp_path, A)
 
@@ -128,6 +129,7 @@ def test_opening_another_scheme_while_saving_is_refused_and_the_saved_design_is_
         with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as design:
             held[0].continue_()
         assert design.value.ok, design.value.text()
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _settle(page)
         assert _files(tmp_path, A) == control
         assert _files(tmp_path, B) == b_before
@@ -237,6 +239,7 @@ def test_fields_changed_behind_the_lock_do_not_leak_into_the_save(tmp_path: Path
         with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as design:
             held[0].continue_()
         assert design.value.ok, design.value.text()
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _settle(page)
         assert _files(tmp_path, A) == control
         assert json.loads(control[0])["scene"]["room_m"]["Lx"] == ROOM_A["Lx"]
@@ -358,6 +361,7 @@ def test_a_save_reply_does_not_put_the_old_design_back_on_a_page_swapped_behind_
         with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as design:
             held[0].continue_()
         assert design.value.ok, design.value.text()
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _settle(page)
         assert page.evaluate(_PAGE_NAMES) == [B, B, B, B, 0.23]
         assert page.evaluate("zoneDesign.zones") == DESIGN_B["zones"]
@@ -381,6 +385,7 @@ def test_a_save_reply_does_not_change_which_scheme_is_open_on_a_page_swapped_beh
         with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as design:
             held[0].continue_()
         assert design.value.ok, design.value.text()
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _settle(page)
         assert page.evaluate(_PAGE_NAMES) == [B, B, B, B, 0.23]
         assert _files(tmp_path, A) == control
@@ -400,8 +405,9 @@ def test_the_cursor_goes_back_to_where_it_was_after_a_save(tmp_path: Path, brows
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
             press_save(page)
         assert page.evaluate("document.activeElement.tagName") == "BODY"
-        with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")):
+        with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as saved:
             held[0].continue_()
+        assert "zone_design" in cast(dict[str, object], saved.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _settle(page)
         assert page.evaluate("document.activeElement.id") == "room-min-Lx"
         page.keyboard.press("ControlOrMeta+A")
@@ -426,8 +432,9 @@ def test_a_field_changed_during_the_save_gets_its_preview_once_the_page_unlocks(
             in_step(page, "#room-Lx").evaluate(
                 "node => { node.value = '5.5'; node.dispatchEvent(new Event('input', {bubbles: true})); }")
         assert "POST /api/input-preview" not in seen
-        with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")):
+        with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as saved:
             held[0].continue_()
+        assert "zone_design" in cast(dict[str, object], saved.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         page.wait_for_function("inputPreview.field_values['room-Lx'].value === 5.5")
         _settle(page)
         assert seen.count("POST /api/input-preview") == 1

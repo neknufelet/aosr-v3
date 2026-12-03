@@ -816,6 +816,7 @@ def test_changes_on_this_page_save_themselves_and_no_not_saved_line_shows(tmp_pa
         with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as saved:
             page.locator("#zone-rule-mode").select_option("search")
         assert saved.value.ok, saved.value.text()
+        assert "zone_design" in cast(dict[str, object], saved.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         page.wait_for_function("!formHasEdits() && !autosaving")
         expect(line).to_have_count(0)
         assert json.loads((tmp_path / "designs" / f"{SAMPLE}.json").read_text(encoding="utf-8"))["zones"]

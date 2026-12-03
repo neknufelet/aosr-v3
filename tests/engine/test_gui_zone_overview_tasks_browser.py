@@ -112,6 +112,7 @@ def _send_to_search(page: Page) -> None:
     with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
         page.locator("#zone-page-search").click()
     assert design.value.ok
+    assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
     page.wait_for_url(f"**/gradient?scheme={SAMPLE}")
 
 

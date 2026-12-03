@@ -732,6 +732,7 @@ def test_apply_and_search_goes_on_when_one_zone_keeps_its_unknown_wall(tmp_path:
         with page.expect_response(lambda r: r.url.endswith("/api/schemes/room109") and r.request.method == "PUT") as design:
             go.click()
         assert design.value.ok
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         page.wait_for_url("**/gradient?scheme=room109")
         saved = json.loads((tmp_path / "schemes" / "room109.json").read_text(encoding="utf-8"))["scene"]["surface_zones_by_wall"]
         assert saved["x0"][0]["material"] == door

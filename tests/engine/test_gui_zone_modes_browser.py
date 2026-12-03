@@ -48,6 +48,7 @@ def _save(page: Page, name: str) -> None:
     with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{name}") and r.request.method == "PUT") as design:
         press_save(page)
     assert design.value.ok, design.value.text()
+    assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
     expect(page.locator("#messages")).to_have_class("ok")
     page.wait_for_function("!inputBusy && !autosaving")  # 接到的那一個可能是背景自動存檔的：等拿鎖那一次也存完再讀檔
 
@@ -366,8 +367,9 @@ def test_opening_another_scheme_while_send_to_search_saves_is_refused_and_the_ju
         # 只考跳到哪一個網址（同上一題）：搜尋頁用一頁空殼接住。
         page.route(f"{base}/gradient?scheme=room109",
                    lambda route: route.fulfill(status=200, content_type="text/plain", body="gradient"))
-        with page.expect_request(lambda r: r.url.endswith("/api/schemes/room109") and r.method == "PUT"):
+        with page.expect_request(lambda r: r.url.endswith("/api/schemes/room109") and r.method == "PUT") as sent:
             in_step(page, "#zone-to-search").click()
+        assert "zone_design" in cast(dict[str, object], sent.value.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         assert page.evaluate("document.querySelector('main').inert") is True
         # 鎖頁擋得住滑鼠，擋不住頁面程式自己發的點擊：程式裡那道鎖也要擋。
         open_other.evaluate("node => node.click()")
@@ -626,6 +628,7 @@ def test_a_save_failure_reply_outlives_the_relabel_after_unlock_and_goes_once_sa
         with page.expect_response(lambda r: r.url.endswith("/api/schemes/room109") and r.request.method == "PUT") as design:
             press_save(page)
         assert design.value.ok, design.value.text()
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 讀得到了，這一次做法有送
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy && zoneLimitsShown === zoneLimitsGeneration")
         expect(note).to_have_text(HANDED)
         assert watched.page_errors == []
