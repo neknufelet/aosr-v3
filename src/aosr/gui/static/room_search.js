@@ -226,7 +226,15 @@ function roomRangeBody() {
 }
 
 async function start() {
-  if (fixedRoom()) { byId("calculate")?.click(); return; }
+  if (fixedRoom()) {
+    // 頁底那顆一般計算鈕算著時只是藏起來：這一份還在算就不再按它，免得同一份再開一筆（第 1 組 2-29）。
+    if (typeof formRunning === "function" && formRunning()) {
+      say("這一份正在算，這一次沒有再開一筆；等它算完，或先按「停止」", "notice");
+      return;
+    }
+    byId("calculate")?.click();
+    return;
+  }
   const press = bottomPressed();
   if (inputBusy) { say(`${busyWords}，這一次沒有開始搜房型；等它做完再按一次`, "notice"); return; }
   const budget = Number(byId("room-search-budget").value);
