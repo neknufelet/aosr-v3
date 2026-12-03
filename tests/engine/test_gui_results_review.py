@@ -17,8 +17,10 @@ from aosr.gui import gradient_jobs, zone_construction
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.zone_construction import ImpedanceWalls
 from aosr.gui.zone_result import OriginalWalls
+from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine.test_gui_gradient_jobs import FakeLauncher, _scheme
+from tests.engine.test_gui_vpr_results import plain as plain
 
 
 def test_original_walls_are_checked_with_the_capability_table_the_jobs_were_given(
@@ -135,3 +137,39 @@ def test_an_unregistered_purpose_gets_a_plain_refusal_in_the_preview_and_a_note_
     assert isinstance(note, dict) and set(note) == {"sentence", "why_label", "why"}
     assert str(note["sentence"]).startswith("前牆有 VPR") and "判斷不了" in str(note["sentence"])
     assert "方案用途" in str(note["why"]) and "unregistered_room_kind" not in str(note["why"])
+
+
+# 改善表預期被標的五類（同 test_gui_vpr_stage3.MARKED_ROWS，類別代號 → 列上印的名字）。
+_MARKED = ("timbre_balance", "listening_area_stability", "low_frequency_response", "reverberation", "channel_matching")
+
+
+def _zero_weights(path: Path, categories: tuple[str, ...]) -> Path:
+    """一份考卷自己的品質登記簿：照產品那一份，只把 ``ranking.category_weights``（類別權重）裡指名的幾類改成 0。"""
+    lines = config_path("quality_targets.toml").read_text(encoding="utf-8").splitlines()
+    inside, name, changed = False, None, 0
+    for index, line in enumerate(lines):
+        if line.startswith("key = "):
+            inside = line == 'key = "ranking.category_weights"'
+        elif line.startswith("name = "):
+            name = line.removeprefix("name = ").strip('"')
+        elif inside and line.startswith("value = ") and name in categories:
+            lines[index], changed = "value = 0.0", changed + 1
+    assert changed == len(categories)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_the_total_is_not_marked_when_every_marked_category_weighs_zero(plain: SchemeResult, tmp_path: Path) -> None:
+    """#1223-c：被標「含界線以下」的五類在登記簿裡權重全設 0（合法，總分裡它們的加權貢獻全是 0），只剩反射與回聲算進總分。
+    修前「算進總分的類別」收了設計那一邊全部有代價的類別，沒看權重，總分那一列照標；權重 0 的類別不算進總分。"""
+    from aosr.config.quality_targets import load_quality_targets
+    from aosr.gui.zone_result import improvement
+    from tests.engine._bonded_backing_cases import BONDED_VPR
+    from tests.engine.test_gui_vpr_results import _saved, _zone
+    from tests.engine.test_gui_vpr_stage3 import MARKED_ROWS, _renamed
+
+    registry = load_quality_targets(_zero_weights(tmp_path / "quality_targets.toml", _MARKED))
+    view = improvement(_saved(plain, {"xL": _zone(BONDED_VPR)}), _renamed(plain, "zone-base"), registry)
+    assert view.total is not None
+    reference = view.model_dump(mode="json")["reference_only"]
+    assert reference["rows"] == MARKED_ROWS, reference["rows"]
