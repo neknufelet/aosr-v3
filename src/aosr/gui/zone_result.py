@@ -635,6 +635,7 @@ def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityT
     rows = []
     costed: dict[str, bool] = {}
     printed: dict[str, str] = {}
+    design_hit, baseline_hit = (bool(reference_only.scheme_walls(result.scheme)) for result in (design, baseline))
     for category in QualityCategory:
         if category not in design_costs and category not in baseline_costs:
             continue
@@ -646,8 +647,8 @@ def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityT
             change, verdict = INCOMPARABLE_TEXT, "incomparable"
         rows.append(ImprovementRow(category=LABELS.get(category.value, category.value), baseline=_cost_text(before),
                                    design=_cost_text(after), change=change, verdict=verdict))
-        # 這一列有沒有算出代價：任一邊有數字就算（那一邊的數字就是受影響的數字）。
-        costed[category.value] = before is not None or after is not None
+        # 這一列有沒有受影響的數字：同一邊既有這類構造、又有數字才算（#1223-b）；沒有這類構造那一邊的數字不受影響。
+        costed[category.value] = (before is not None and baseline_hit) or (after is not None and design_hit)
         printed[category.value] = rows[-1].category
 
     def block(in_total: dict[str, str]) -> dict[str, object] | None:
@@ -664,10 +665,11 @@ def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityT
         change, verdict = _change(baseline_total, design_total)
         total = ImprovementRow(category=TOTAL_LABEL, baseline=_cost_text(baseline_total), design=_cost_text(design_total),
                                change=change, verdict=verdict)
-        # 算進總分的類別＝設計那一邊排名列裡的那幾類（總分就是它們加權相加）。只看一邊就夠：走到這裡兩份在同一張
-        # 排名表都可排名，同表的條件是已評估的類別集合相同（src/aosr/scoring/ranking.py::_identity、_split_tables，
-        # 不同的那一份是「不可同表」、沒有總分），所以基準那一邊是同一組。
-        counted = {category.value: TOTAL_LABEL for category in design_costs}
+        # 算進總分的類別＝設計那一邊排名列裡權重大於 0 的那幾類（總分就是它們加權相加；權重 0 的加權貢獻是 0，不算進去，
+        # #1223-c）。只看一邊就夠：走到這裡兩份在同一張排名表都可排名，同表的條件是已評估的類別集合相同
+        # （src/aosr/scoring/ranking.py::_identity、_split_tables，不同的那一份是「不可同表」、沒有總分），所以基準那一邊是同一組。
+        row = next(item for item in joint.rankable if item.candidate_id == design.scheme.scheme_id)
+        counted = {line.identity.category.value: TOTAL_LABEL for line in row.categories if line.category_weight > 0}
         return Improvement(rows=tuple(rows), total=total, total_note="", reference_only=block(counted))
     note = "總分不比：" + "；".join(f"{side}{STATUS_WORDS[status]}" for side, status in statuses.items()
                                     if status is not CandidateStatus.RANKABLE)

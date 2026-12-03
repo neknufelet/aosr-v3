@@ -32,8 +32,8 @@ REVERBERATION_EVALUATOR_VERSION: Final[str] = "aosr.scoring.reverberation.v4"
 _UPSTREAM_DECAY_RANGE_PROSE_MARKER: Final[str] = "未達下緣"
 
 
-def _band_range(center_hz: float) -> tuple[float, float]:
-    """算完整八度帶；正式清單自票 #437 起含 8 kHz，登記簿沒有的中心會在查區間時紅。"""
+def octave_band_range(center_hz: float) -> tuple[float, float]:
+    """算完整八度帶（公開名：結果頁標記「含界線以下」也照這一支算下緣，#1523-r1）；正式清單自票 #437 起含 8 kHz，登記簿沒有的中心會在查區間時紅。"""
     root_two = math.sqrt(2.0)
     return center_hz / root_two, center_hz * root_two
 
@@ -135,7 +135,7 @@ def _schroeder_position(band_range_hz: tuple[float, float], f_s_hz: float) -> Sc
 
 def _evaluate_band(report: ReportOutput, band: BandRow) -> ReverberationBand:
     """一列就是該帶的資料；能力表範圍另行決定模型驗證狀態，不充當資料覆蓋。"""
-    band_range = _band_range(band.center_frequency_hz)
+    band_range = octave_band_range(band.center_frequency_hz)
     t20 = _reported_metric(
         name="T20",
         value=band.t20_s,

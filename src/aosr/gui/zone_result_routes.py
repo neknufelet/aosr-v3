@@ -54,6 +54,9 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 
 RUN_ID_LENGTH = 32
+# 設計那一跑開算時存進 runs/<代號>/ 的兩份：設計設定、它指的原方案（逐塊審主線第一步 #2，KKT 12-03「跟算的當時那份比」）。
+DESIGN_SNAPSHOT = "design-settings.json"
+ORIGINAL_SNAPSHOT = "original-scheme.json"
 # 同一份內容、同一版物理的原牆基準自動開到第幾次為止（第一次＋自動再開一次）；到了就照講原因、不再自己開。
 AUTO_ATTEMPTS = 2
 State = Literal["same", "refused", "design_stale", "none", "running", "failed",
@@ -121,13 +124,71 @@ class Found:
     rejected: str = ""
 
 
-def _settings(deps: BaselineDeps | ZoneResultDeps, scheme: Scheme) -> DesignSettings | None:
-    """設計設定；沒有這一份回 None；檔在卻讀不出來就拒收（拿不準有沒有指原方案）。
+def _run_id_ok(run_id: str | None) -> bool:
+    return run_id is not None and len(run_id) == RUN_ID_LENGTH and all(char in "0123456789abcdef" for char in run_id)
+
+
+def _snapshot(deps: BaselineDeps | ZoneResultDeps, run_id: str | None, name: str) -> Path | None:
+    """這一跑開算當時存的那一份（``snapshot_inputs``）；舊的結果沒有就回 None，照現在的檔。"""
+    if not _run_id_ok(run_id):
+        return None
+    path = deps.data_dir / "runs" / str(run_id) / name
+    return path if path.is_file() else None
+
+
+def _keep(path: Path, data: bytes) -> None:
+    """先寫暫存檔再換名：寫到一半斷掉不會留下半份快照（半份會讓這一跑永遠拒收）。"""
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_bytes(data)
+    temporary.replace(path)
+
+
+def snapshot_inputs(deps: BaselineDeps, scheme: Scheme, run_id: str) -> None:
+    """設計那一跑開算時，把設計設定與它指的原方案各存一份到這一跑的資料夾（跟著結果一起封存、救回）。日後重開結果頁
+    照開算當時那一份比；原方案後來改過只提醒，不換比較的對象（逐塊審主線第一步 #2，KKT 12-03 選「跟算的當時那份比」）。
+
+    只寫一次：同一跑再叫（採用中斷後重按）不拿今天的檔蓋掉開算當時那一份。當時沒有設計設定、或指的原方案不在，也記下來
+    （空的設計設定檔／原方案記號），之後才不會改照現在才出現的檔比。"""
+    if not SAFE.fullmatch(scheme.scheme_id) or len(scheme.scheme_id) > 200 or not _run_id_ok(run_id):
+        return
+    folder = deps.data_dir / "runs" / run_id
+    if (folder / DESIGN_SNAPSHOT).exists():
+        return
+    try:
+        design = (deps.data_dir / "designs" / f"{scheme.scheme_id}.json").read_bytes()
+    except FileNotFoundError:
+        design = b""
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        settings = DesignSettings.model_validate_json(design) if design else None
+    except ValueError:
+        settings = None  # 讀不出來照存原文：重開時跟當時一樣拒收
+    if settings is not None and settings.original_scheme_id is not None:
+        try:
+            original = (deps.data_dir / "schemes" / f"{settings.original_scheme_id}.json").read_bytes()
+        except FileNotFoundError:
+            original = b""
+        _keep(folder / ORIGINAL_SNAPSHOT, original)
+    _keep(folder / DESIGN_SNAPSHOT, design)  # 最後寫：有這一份就代表整組存好了
+
+
+def _settings(deps: BaselineDeps | ZoneResultDeps, scheme: Scheme, run_id: str | None = None) -> DesignSettings | None:
+    """設計設定；沒有這一份回 None；檔在卻讀不出來就拒收（拿不準有沒有指原方案）。``run_id`` 給了而那一跑存過開算當時那一份，
+    就用那一份（``snapshot_inputs``）。
 
     代號不合方案檔名規矩（結果檔裡的代號可能被動過，例如 ``../``）就不拿它組路徑：設計設定只存給合格代號，當沒有。"""
     if not SAFE.fullmatch(scheme.scheme_id) or len(scheme.scheme_id) > 200:
         return None
     try:
+        kept = _snapshot(deps, run_id, DESIGN_SNAPSHOT)
+        if kept is not None:
+            stored = kept.read_bytes()
+            if not stored:
+                return None  # 開算當時沒有設計設定
+            settings = DesignSettings.model_validate_json(stored)
+            if settings.scheme_id != scheme.scheme_id:
+                raise ValueError(f"這一跑存的設計設定是方案「{settings.scheme_id}」的，不是「{scheme.scheme_id}」的")
+            return settings
         return read_design(deps.data_dir, scheme.scheme_id)
     except (ValueError, OSError) as exc:
         first = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
@@ -138,16 +199,20 @@ class _OriginalContentRefused(BaselineRefused):
     """原方案檔讀得到，拒收時直接顯示與換料相同的原因。"""
 
 
-def _original(deps: BaselineDeps | ZoneResultDeps, settings: DesignSettings | None, design: Scheme) -> OriginalWalls | None:
-    """設計設定指的原方案；沒指回 None；指了卻讀不到、或過不了檢查就拒收。"""
+def _original(deps: BaselineDeps | ZoneResultDeps, settings: DesignSettings | None, design: Scheme,
+              run_id: str | None = None) -> OriginalWalls | None:
+    """設計設定指的原方案；沒指回 None；指了卻讀不到、或過不了檢查就拒收。``run_id`` 那一跑存過開算當時那一份就用那一份。"""
     if settings is None or settings.original_scheme_id is None:
         return None
     name = settings.original_scheme_id
-    path = deps.data_dir / "schemes" / f"{name}.json"
+    kept = _snapshot(deps, run_id, DESIGN_SNAPSHOT) and _snapshot(deps, run_id, ORIGINAL_SNAPSHOT)
+    path = kept or deps.data_dir / "schemes" / f"{name}.json"
     try:
         document = path.read_bytes()
     except OSError as exc:
         raise BaselineRefused(f"設計設定指的原方案「{name}」讀不到或不在了") from exc
+    if kept and not document:
+        raise BaselineRefused(f"這一跑開算時，設計設定指的原方案「{name}」就不在了；要跟現在那一份比，按「用現在的程式重算」")
     resolve = partial(resolve_original_walls, design=design, capabilities=deps.capabilities, directivity=deps.directivity)
     original = read_original_document(document, name, resolve)
     if isinstance(original, OriginalProblem):
@@ -321,8 +386,8 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
     library, library_notes = _names(deps)
     settings: DesignSettings | None = None
     try:
-        settings = _settings(deps, scheme)
-        original = _original(deps, settings, scheme)
+        settings = _settings(deps, scheme, design_path.stem)
+        original = _original(deps, settings, scheme, design_path.stem)
         baseline = derive_baseline(scheme, original, settings=settings)
     except BaselineRefused as exc:
         try:
@@ -333,7 +398,8 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
         text = str(exc) if isinstance(exc, _OriginalContentRefused) else f"原牆基準推不出來：{exc}"
         return ZoneResultView(zoned=True, rows=rows, notes=(PLACE_NOTE, *library_notes), state="refused",
                               state_text=text, build=build_list(unwrapped, scheme, library)), None
-    notes = [PLACE_NOTE, BASELINE_LINE, *library_notes, *unwrap_notes(original, scheme, settings, library)]
+    notes = [PLACE_NOTE, BASELINE_LINE, *library_notes, *unwrap_notes(original, scheme, settings, library),
+             *_original_moved(deps, settings, design_path.stem)]
     state, text, found = _status(deps, design, baseline)
     can_start = state in ("none", "failed", "baseline_stale", "baseline_rejected")
     attempts = attempts_so_far(deps, baseline.scheme.scheme_id)
@@ -349,6 +415,20 @@ def _build(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> tup
     return _compare(deps, view, design_path, found.path, attempts), baseline
 
 
+def _original_moved(deps: ZoneResultDeps, settings: DesignSettings | None, run_id: str) -> tuple[str, ...]:
+    """照開算當時那一份比、而原方案現在的檔已經不一樣（改存過或刪掉）：提醒一句，比較的對象不換。"""
+    kept = _snapshot(deps, run_id, ORIGINAL_SNAPSHOT)
+    if kept is None or _snapshot(deps, run_id, DESIGN_SNAPSHOT) is None or settings is None or settings.original_scheme_id is None:
+        return ()
+    now = deps.data_dir / "schemes" / f"{settings.original_scheme_id}.json"
+    try:
+        same = now.read_bytes() == kept.read_bytes()
+    except OSError:
+        same = False
+    return () if same else (f"原方案「{settings.original_scheme_id}」在這一跑開算之後改過或刪掉了；"
+                            "這裡照開算當時那一份比。要跟現在那一份比，按「用現在的程式重算」。",)
+
+
 def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: str) -> str | None:
     """第三階段「拿去算結果頁」開設計那一跑的同時開原牆基準，結果頁一打開就有前後對照，不用再按一次、再等一場。
 
@@ -357,6 +437,10 @@ def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: 
     """
     if not is_zoned(scheme):
         return None
+    try:
+        snapshot_inputs(deps, scheme, design_run_id)
+    except OSError:
+        pass  # 存不下不擋開算：重開時照現在的檔比（跟以前一樣）
     try:
         settings = _settings(deps, scheme)
         baseline = derive_baseline(scheme, _original(deps, settings, scheme), settings=settings)
