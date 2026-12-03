@@ -15,6 +15,8 @@ let zoneDesignSaved = false;
 let zoneDesignGeneration = 0;
 // 伺服器上那一份設計設定是哪一份方案的哪一版（打開、存好時伺服器回的）：存回同一份時帶回去，別的分頁先存過就被擋（#1109 r1-3）。
 let zoneDesignVersion = {name: null, version: null};
+// 打開（或存好）時手上那一份做法長什麼樣：算過的那一份沒改過就不送（prepareZoneDesignSave）。
+let zoneDesignOpened = null;
 let zoneLibrary = null;
 let zoneLibraryProblem = "";
 // 內建材料的代號（材料庫那一頁標 builtin 的那幾筆）：另外記一份，不塞進材料本身（材料會原樣送回伺服器驗）。
@@ -179,6 +181,7 @@ function applyZoneDesign(state) {
   zoneDesignGeneration += 1;
   zoneDesign = state.design; zoneDesignStored = state.stored; zoneDesignBroken = state.broken;
   zoneDesignVersion = state.version ?? {name: null, version: null};  // 沒帶版本（舊呼叫端）：存回去不核
+  zoneDesignOpened = JSON.stringify(state.design);
   zoneDesignNote = state.note; zoneNote("", ""); zoneLimits = null; renderCheckState(); zoneSameAsOriginal.clear();
   zoneLastAllowed = null;  // 「上一次的組合」不跨方案（審查 11-15）
 }
@@ -196,6 +199,11 @@ function prepareZoneDesignSave(name) {
   zoneDesignSaved = false;
   const mark = window.zoneEditMark?.();
   if (zoneDesignBroken) return async () => { throw new Error("原本的設計設定讀不到，這次沒存每一區的做法（免得蓋掉原本存的）"); };
+  // 算過（或正在算）的那一份、打開之後做法沒改過：不送。伺服器凍結了那一份的做法，送回去的又是網頁整理過的寫法
+  // （補上准用清單、拿掉空的面與對不上的區），跟檔裡逐字不同就被當成改了而擋下，沒改也存不成、跳不了搜尋頁（審查 #1443 複查）。
+  if (finishedNames.has(name) && zoneDesignStored && JSON.stringify(zoneDesign) === zoneDesignOpened) {
+    return async () => { zoneDesignWritten(mark); };
+  }
   const touched = zoneDesign && designHasContent(zoneDesign);
   // 沒內容、也沒存過：不寫檔。那一頁要是標過「改的還沒存」（例如左右對稱關了又開回來，#1206），這裡一樣要清掉那一句。
   if (!touched && !zoneDesignStored) return async () => { zoneDesignWritten(mark); };
@@ -229,6 +237,7 @@ function prepareZoneDesignSave(name) {
         window.swapZoneDesignKeepingClearUndo(design);
       }
       zoneDesignStored = true; zoneDesignNote = ""; zoneDesignVersion = {name, version: saved.version ?? null};
+      zoneDesignOpened = JSON.stringify(zoneDesign);
     }
   };
 }
@@ -311,19 +320,24 @@ const LEAVE_WAIT_MS = 10000;
 async function leaveForSearch(url, name) {
   const generation = zoneDesignGeneration;
   const stayed = await new Promise(resolve => {
-    window.addEventListener("pageshow", () => resolve(false), {once: true});
+    // 回來了就把計時拿掉：不拿的話搬回來的這一頁照樣數完那十秒、叫 window.stop()，把回來之後的存檔、重讀攔掉（審查 #1443 複查）。
+    let timer = null;
+    window.addEventListener("pageshow", () => { clearTimeout(timer); resolve(false); }, {once: true});
     // 等太久：先把還在路上的跳頁取消，才放開鎖讓人接著改；不取消的話慢到的搜尋頁仍會把頁面帶走，
     // 搜尋讀到的是先前存的那一份（Astra 補審 #1196-2）。
-    setTimeout(() => { window.stop(); resolve(true); }, LEAVE_WAIT_MS);
+    timer = setTimeout(() => { window.stop(); resolve(true); }, LEAVE_WAIT_MS);
     window.location.href = url;
   });
   if (stayed) { searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「開始挑材料」", "notice", false); return; }
   // 從搜尋頁按「上一頁」回來：那邊可能改過每一區的做法（「原本的房間」那一格直接寫檔），手上這一份和它的版本都舊了，
   // 下一次存會被當成蓋掉別人改的、一直存不進去（審查 #1443 複查）。走之前剛存好、等的時候鎖著沒得改，重讀一次換上。
+  // 讀不到（伺服器一時連不上）就留著手上這一份，不換成「讀不到、全部固定」：走之前剛存好的就是它，只是版本可能舊了。
+  // 換上之後限制要重問一次（applyZoneDesign 把判決清掉了）：不問的話回來直接再按「開始挑材料」會說限制還沒檢查。
   const fresh = await fetchZoneDesign(name);
-  if (generation !== zoneDesignGeneration || openedId !== name) return;
+  if (generation !== zoneDesignGeneration || openedId !== name || fresh.broken) return;
   applyZoneDesign(fresh);
   renderWalls();
+  refreshZoneLimits();
 }
 function renderSearchAction() {
   const count = searchZoneCount(), button = $("zone-to-search"), note = $("zone-to-search-note");

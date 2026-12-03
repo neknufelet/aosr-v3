@@ -356,7 +356,7 @@ class DesignHandlers:
                 if busy and _frozen_change(self.data_dir, name, settings, scheme):
                     # 方案沒變、只改做法時，方案那一支回「沒有變動」，做法這一支以前照寫，改掉了正在算、或算好要留著比較的那一份
                     # （Astra 補審 #1443 第 2 條：別的分頁開算之後，這一頁關掉左右對稱照樣寫進去）。一樣的做法再送一次照收。
-                    return _error(f"「{name}」{busy}，每一區的做法不能再改；改過的設定請用「另存新名字」存成新方案", 409)
+                    return _error(f"「{name}」{busy}，每一區的做法不能再改；要留住這一頁改的，按房間名字的選單「複製這一間」存成新的一間", 409)
                 write_design(self.data_dir, settings, scheme)
                 return JSONResponse({"scheme_id": name, "message": "設計設定已儲存",
                                      "modes": effective_modes(settings, scheme), "version": file_version(path)})
