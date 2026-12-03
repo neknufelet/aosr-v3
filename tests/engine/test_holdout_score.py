@@ -8,7 +8,9 @@ from __future__ import annotations
 import math
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
@@ -18,6 +20,13 @@ from aosr.physics.fem_reduced_check import scored_within_contract
 from aosr.physics.fem_reduced_receipt import Ruler
 from tests.engine._precision_contracts import MUTANT_MARGIN, contract_value
 from tests.engine.test_material_gradient_cli import _env
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
+    from aosr.gradient.endpoint_six import ScoringContext
+    from aosr.gradient.material_gradient import SurfaceDesign
+    from aosr.physics.fem_reduced import ReducedModel
 
 SCORE_NAME = "fem_reduced_holdout_score"
 SCORE = contract_value(SCORE_NAME)
@@ -44,6 +53,20 @@ def test_score_ruler_mutant_beyond_tolerance_is_red() -> None:
         assert not scored_within_contract({**band, seat: math.nan}, inside, band_db=BAND, score=SCORE)
 
 
+def _objective_totals(context: ScoringContext, model: ReducedModel, designs: Sequence[SurfaceDesign],
+                      pressure: NDArray[np.complex128]) -> float:
+    """搜尋那條合分 ``objective_total`` 直接算一次：兩邊都有限時，分數誤差要等於它的差（反射、殘響兩類相減為零）。"""
+    import jax.numpy as jnp
+    from aosr.gradient.endpoint_six import baseline_impedances
+    from aosr.scoring.six_category_jax import six_category_costs
+
+    c = context.constants
+    impedances, flags = baseline_impedances(tuple(designs), c, model=model)
+    z = [jnp.asarray(item, dtype=jnp.complex128) for item in impedances]
+    p = jnp.asarray(pressure.transpose(1, 2, 0), dtype=jnp.complex128)
+    return float(six_category_costs(c, z[0], z[1], z[2], z[3], p, flags).objective_total)
+
+
 def _score_check() -> None:
     """雙精度冷行程：小方案的真六類常數、一階替身（只供常數查身分與軸）、方案原牆的材料；合成兩組聲壓比分數。"""
     from aosr.config.capabilities import load_capabilities
@@ -67,9 +90,13 @@ def _score_check() -> None:
     holdouts = [designs, designs]
     assert holdout_score_errors(context, model, holdouts, full, full.copy()) == (0.0, 0.0)
     small = holdout_score_errors(context, model, holdouts, full, full * 10.0 ** (rng.uniform(-0.1, 0.1, shape) / 20.0))
-    large = holdout_score_errors(context, model, holdouts, full, full * 10.0 ** (rng.uniform(-2.0, 2.0, shape) / 20.0))
+    large_pressure = full * 10.0 ** (rng.uniform(-2.0, 2.0, shape) / 20.0)
+    large = holdout_score_errors(context, model, holdouts, full, large_pressure)
     assert all(math.isfinite(value) and value > 0.0 for value in (*small, *large)), (small, large)
     assert max(small) < min(large), (small, large)
+    totals = [_objective_totals(context, model, designs, pressure) for pressure in (full[0], large_pressure[0])]
+    assert all(math.isfinite(value) for value in totals), totals
+    assert math.isclose(large[0], abs(totals[0] - totals[1]), rel_tol=1e-9, abs_tol=1e-12), (large, totals)
     broken = full.copy()
     broken[1, 0, 0, 0] = np.nan
     assert holdout_score_errors(context, model, holdouts, full, broken) == (0.0, math.inf)

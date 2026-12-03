@@ -8,6 +8,10 @@
 同一組留出材料、同一份四路阻抗與評分常數，兩邊只差有限元素那一路的聲壓（替身或完整解），所以差裡只有替身誤差；
 阻抗照產品材料入口從那一組材料本身求（:func:`~aosr.gradient.endpoint_six.baseline_impedances`），散射照方案場景。
 評分固定中央處理器雙精度。
+
+只比跟聲壓有關的幾類：音色、聆聽、匹配三類（拼接能量裡有有限元素那一段）與低頻目標，照 ``category_weights`` 加權相減。
+反射與殘響兩類只吃阻抗與幾何，兩邊同一個值、相減恆為零；兩邊合分都有限時，這樣算出來的就是 ``|J(完整解) − J(替身)|``。
+不把它們放進來，是因為某間房反射類估不出（合分 NaN）時，再準的替身也會被判成算不出。
 """
 from __future__ import annotations
 
@@ -23,18 +27,27 @@ from aosr.gradient.endpoint_six import ScoringContext, baseline_impedances
 from aosr.gradient.material_gradient import SurfaceDesign
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.runtime import configure_calculation_jax
-from aosr.scoring.six_category_jax import six_category_costs
+from aosr.scoring.six_category_jax import SixCategoryArrays, six_category_costs
+
+# category_weights 的順序是（音色、聆聽、反射、殘響、匹配、低頻）；跟聲壓有關的是這四格。
+_PRESSURE_CATEGORIES = (0, 1, 4, 5)
+
+
+def _pressure_terms(costs: SixCategoryArrays) -> tuple[float, ...]:
+    return tuple(float(value) for value in (costs.timbre_cost, costs.listening_cost, costs.matching_cost,
+                                            costs.low_frequency_objective))
 
 
 def holdout_score_errors(context: ScoringContext, model: ReducedModel, holdouts: Sequence[Sequence[SurfaceDesign]],
                          full: NDArray[np.complex128], reduced: NDArray[np.complex128]) -> tuple[float, ...]:
-    """每一組留出材料一格：``|J(完整解聲壓) − J(替身聲壓)|``。``holdouts`` 是每一組的六面（或面片）設計，每一片都是
-    保留那一組材料、沒有變數（:meth:`~aosr.gradient.surrogate_training.TrainingSets.scoring_designs`）；``full``、
-    ``reduced`` 是留出驗證報告那兩份聲壓（組、頻點、喇叭、座位）。任一邊算不出有限分數，那一組記無限大（判不過）。"""
+    """每一組留出材料一格：跟聲壓有關的幾類，完整解聲壓與替身聲壓加權合分的差（模組說明）。``holdouts`` 是每一組的
+    六面（或面片）設計，每一片都是保留那一組材料、沒有變數（:meth:`~aosr.gradient.surrogate_training.TrainingSets.scoring_designs`）；
+    ``full``、``reduced`` 是留出驗證報告那兩份聲壓（組、頻點、喇叭、座位）。任一邊有一類算不出有限數，那一組記無限大（判不過）。"""
     configure_calculation_jax()
     if full.shape != reduced.shape or full.ndim != 4 or full.shape[0] != len(holdouts):
         raise ValueError(f"留出聲壓的形狀 {full.shape}／{reduced.shape} 跟 {len(holdouts)} 組留出材料對不上")
     c = context.constants
+    weights = tuple(float(c.category_weights[index]) for index in _PRESSURE_CATEGORIES)
     cpu = jax.local_devices(backend="cpu")[0]
     errors: list[float] = []
     for designs, full_pressure, reduced_pressure in zip(holdouts, full, reduced, strict=True):
@@ -42,11 +55,11 @@ def holdout_score_errors(context: ScoringContext, model: ReducedModel, holdouts:
         z = tuple(jax.device_put(jnp.asarray(item, dtype=jnp.complex128), device=cpu) for item in impedances)
         scoring_flags = jax.device_put(flags, device=cpu)
 
-        def total(pressure: NDArray[np.complex128]) -> float:
+        def terms(pressure: NDArray[np.complex128]) -> tuple[float, ...]:
             p = jax.device_put(jnp.asarray(pressure.transpose(1, 2, 0), dtype=jnp.complex128), device=cpu)
-            return float(six_category_costs(c, z[0], z[1], z[2], z[3], p, scoring_flags).objective_total)
+            return _pressure_terms(six_category_costs(c, z[0], z[1], z[2], z[3], p, scoring_flags))
 
-        full_total, reduced_total = total(full_pressure), total(reduced_pressure)
-        difference = abs(full_total - reduced_total)
+        difference = abs(sum(weight * (a - b) for weight, a, b in zip(weights, terms(full_pressure),
+                                                                       terms(reduced_pressure), strict=True)))
         errors.append(difference if math.isfinite(difference) else math.inf)
     return tuple(errors)
