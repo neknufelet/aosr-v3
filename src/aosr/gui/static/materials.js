@@ -124,10 +124,22 @@ function copyEntry(entry) {
 async function deleteEntry(entry, version = null) {
   if (!window.confirm(`確定刪除「${entry.label}」？刪了就不見了。`)) return;
   const headers = {"Content-Type": "application/json", ...(version ? {"If-Match": version} : {})};
-  const reply = await api(`/api/materials/${encodeURIComponent(entry.id)}/delete`, {method: "POST", headers, body: "{}"});
+  let reply;
+  try {
+    reply = await api(`/api/materials/${encodeURIComponent(entry.id)}/delete`, {method: "POST", headers, body: "{}"});
+  } catch {
+    // 斷線（g2 A33）：伺服器可能已經刪了、只是回覆沒回來；重讀清單照實講它還在不在（修前沒包，頁面什麼都不講、清單留著舊列）。
+    const listed = await loadListing();
+    const still = listed && listing.materials.some((row) => !row.builtin && row.entry.id === entry.id);
+    byId("list-state").textContent += !listed ? `；刪「${entry.label}」時連線中斷，還不能確認有沒有刪掉`
+      : still ? `；刪「${entry.label}」時連線中斷，重讀清單後它還在，沒有刪掉` : `；刪「${entry.label}」時連線中斷，重讀清單後它已經不在了`;
+    byId("list-state").className = "notice";
+    return;
+  }
   if (!reply.ok) {
     window.alert(reply.body.error || `刪不掉（狀態 ${reply.status}）`);
-    if (reply.body.conflict === "changed") await loadListing();
+    // 404＝已經不在（別的分頁刪了、或上一次斷線其實刪了）：一樣重讀清單，不留著那一列（g2 A33）。
+    if (reply.body.conflict === "changed" || reply.status === 404) await loadListing();
     return;
   }
   if (current && current.entry.id === entry.id) closeEditor();
