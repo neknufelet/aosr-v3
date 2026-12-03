@@ -24,7 +24,8 @@ from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.gradient import endpoint
 from aosr.gradient.depth_fit import ZoneRange
-from aosr.gradient.material_gradient import is_feasible
+from aosr.gradient.fixed_surfaces import ranged_starts
+from aosr.gradient.material_gradient import baseline_theta, is_feasible
 from aosr.gradient.start_config import designs_for, presets_table
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.materials import library
@@ -137,6 +138,24 @@ def test_accepted_cavity_ranges_are_kept_by_the_exported_material(tmp_path: Path
     assert refused == expected
 
 
+
+def test_1237_c_zone_cavity_range_narrows_the_real_start_and_export() -> None:
+    """#1237-c：上面那題自己把範圍端點填進 θ，分區範圍根本沒套上去也照綠。這題走正式起點：x0 的 48K 樣板空腔 50 毫米，
+    分區把空腔收窄到最小空腔～兩倍最小空腔；起跑設計的上下界要是收窄後的，``baseline_theta`` 給的起點與匯出的空氣層
+    都要落在新上界（樣板比範圍深，照換樣板那一把投影到上界）。"""
+    low = SETTINGS.export.min_cavity_m
+    high = low * 2.0
+    porous = (0.05, 0.1)
+    ranges = {FACE: {WOOL: ZoneRange(porous_m=porous, cavity_m=(low, high))}}
+    designs = designs_for((PRESET,) * 6, SETTINGS, kept=_kept(), ranges=ranges)
+    design = next(item for item in designs if item.surface_id == FACE)
+    assert design.lower == (porous[0], low)
+    assert design.upper == (porous[1], high)
+    theta = baseline_theta(designs, ranged_starts(designs, ranges))
+    assert next(spec for spec in endpoint.surface_specs(designs, theta) if spec.surface_id == FACE).cavity_m == high
+    material = endpoint.materials_from_surfaces(designs, theta, SETTINGS)[Wall.from_name(FACE)]
+    assert isinstance(material, Assembly)
+    assert tuple(layer.thickness_m for layer in material.layers if isinstance(layer, AirLayer)) == (high,)
 
 @pytest.mark.parametrize("dtype", (np.float32, np.float64), ids=("float32", "float64_control"))
 def test_1237_a_cavity_at_the_accepted_floor_survives_export(
