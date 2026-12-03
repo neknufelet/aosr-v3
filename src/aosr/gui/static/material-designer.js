@@ -474,17 +474,23 @@ function makeCopy(original) {
 }
 
 // 材料頁表單按「複製去改」時暫存的那一份（#1253-a；鍵同 materials.js 的 DESIGNER_COPY_KEY）：代號對得上、而且是固定多層構造才用，
-// 拿一次就清掉；沒有或對不上就照檔裡那一份。
-function formCopy(id, stored) {
-  let entry = null;
+// 沒有或對不上就照檔裡那一份。設計器每次開頁一開始就拿出來並清掉（takeFormCopy），不管這一次開不開得成、走不走得到用它那一步：
+// 修前只在用它時才清，開頁失敗或從別的路進來就留著，之後重新整理或上一頁／下一頁默默套上舊暫存（#1468 材料線審查 L2）。
+function takeFormCopy() {
+  let text = null;
   try {
-    entry = JSON.parse(sessionStorage.getItem("aosr-designer-copy") ?? "null");
+    text = sessionStorage.getItem("aosr-designer-copy");
     sessionStorage.removeItem("aosr-designer-copy");
-  } catch { return stored; }
+  } catch { return null; }
+  try { return JSON.parse(text ?? "null"); } catch { return null; }
+}
+
+function formCopy(entry, id, stored) {
   return entry?.id === id && entry.kind === "fixed" && entry.material?.kind === "assembly" ? entry : stored;
 }
 
 async function initDesigner() {
+  const carried = takeFormCopy();
   const [materials, parts] = await Promise.all([api("/api/materials"), api("/api/material-elements")]);
   if (!materials.ok || !parts.ok) throw new Error(materials.body.error || parts.body.error || "讀不到材料資料");
   listing = materials.body;
@@ -504,7 +510,7 @@ async function initDesigner() {
   } else {
     const row = listing.materials.find(item => item.entry.id === id);
     if (!row) throw new Error(listing.user_file_problem || "材料庫找不到這一筆材料");
-    const entry = copying && row.entry.kind === "fixed" ? formCopy(id, row.entry) : row.entry;
+    const entry = copying && row.entry.kind === "fixed" ? formCopy(carried, id, row.entry) : row.entry;
     openedEntry = entry;
     openedVersion = row.version ?? null;
     if (entry.kind === "optimizable") {
@@ -603,7 +609,10 @@ async function recoverCreate() {
     isNew = false;
   }
   const missing = !found && isNew;
-  lateCreate = missing ? uncertainCreate : null;
+  // 找到的那一筆正是先前記著的晚到那一份（第二次新增又掉線、第一次那一份這時才落地）：記著的留著，撞號時拿它核對、改這一筆；
+  // 修前清掉，撞號另取代號再建一筆、留兩筆（#1468 材料線審查 L1）。
+  const lateLanded = found && !found.builtin && lateCreate && comparableEntry(found.entry) === comparableEntry(lateCreate);
+  lateCreate = missing ? uncertainCreate : lateLanded ? lateCreate : null;
   uncertainCreate = null;
   // 上一次新增沒收到回覆、檔裡又找不到那一筆：可能根本沒寫進去，也可能寫進去了、別的分頁接著刪掉。分不出來就不默默再建一次
   // （Astra 補審 #1472 r1-5：修前照新增送出，把別分頁剛刪的建回來）；照講，人再按一次儲存才建。

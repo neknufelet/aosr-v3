@@ -295,3 +295,22 @@ def test_1247_g_original_wall_preview_names_its_calculation_backing(tmp_path: Pa
             expect(row.locator("svg.curve")).to_be_visible()
             expect(row.locator(".preview").get_by_text(arrangement, exact=True)).to_be_visible()
         assert watched.page_errors == []
+
+
+def test_l5_the_preview_note_looks_like_the_other_small_notes_on_the_row(tmp_path: Path, browser: Browser) -> None:
+    """#1468 材料線審查 L5：小曲線底下那一句計算條件（.preview-note）要有自己的樣式：自成一行、字色與字級跟同一列名稱旁的說明小字
+    （「我的」）一樣（修前沒有規則，跟著小曲線那一格縮成約 10 px、字色也不一樣）。"""
+    entry = construction("zone_wall", id="panel_zone_wall", label="原牆布面")
+    look = "n => { const s = getComputedStyle(n); return [s.color, s.fontSize]; }"
+    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/panel_zone_wall", data=entry).ok
+        # 先照 1247-g 那一題算一次曲線（伺服器第一次算要編譯），清單上的小曲線才在等候時間內畫得出來。
+        assert page.request.post(f"{base}/api/material-curve", data=entry).json()["arrangement"]
+        page.goto(f"{base}/materials#param")
+        row = page.get_by_role("tabpanel").locator('[data-id="panel_zone_wall"]')
+        note = row.locator(".preview-note")
+        expect(note).to_be_visible()
+        assert note.evaluate("n => getComputedStyle(n).display") == "block"
+        assert note.evaluate(look) == row.locator(".material-name small").first.evaluate(look)
+        assert watched.page_errors == []
