@@ -163,7 +163,8 @@ def test_rooms_before_refine_is_an_empty_list(tmp_path: Path) -> None:
     store = SearchStore.create(jobs.searches, project=project, settings=settings, versions={"python": "t", "optuna": "t", "numpy": "t"},
         identity=SearchIdentity("phys-test", "calc-test", purpose_settings(config_path("quality_targets.toml"), project.purpose)))
     (folder / "search.id").write_text(store.search_id + "\n", encoding="utf-8")
-    empty = {"rooms": [], "asked": 0, "budget": settings.budget, "best": None}
+    empty = {"rooms": [], "asked": 0, "budget": settings.budget, "best": None,
+             "ear_height_m": settings.layout.ear_height_m}  # 01 換了模式後比對用（Astra 審 #1557 第 1 條）
     assert room_rows(store.path) == empty
     assert jobs.rooms(str(view["job_id"])) == empty
 
@@ -300,3 +301,14 @@ def test_a_mode_room_search_passes_the_search_start_checks_and_saves_the_mode_ra
     assert saved["layout"]["spacing_m"]["low"] == table["spacing_m"]["low"]
     assert saved["layout"]["base_angle_deg"] == table["base_angle_deg"]
     assert len(launcher.launched) == 1
+
+
+def test_listening_mode_refuses_a_room_too_short_for_wall_gap_plus_seat_distance() -> None:
+    """Astra 審 #1557 第 8 條：聆聽模式喇叭離前牆至少 0.5、座位再往後至少 1.5，房型範圍最長不到 2.0 就一定放不下，先擋。"""
+    project = _mode("listening")
+    table = _mode_table()["listening"]
+    least = table["front_distance_m"]["low"] + table["listening_distance_m"]["low"]
+    depth, across = ("Lx", "Ly") if front_wall_guess(project) in ("x0", "xL") else ("Ly", "Lx")
+    short = {depth: {"low": least - 0.2, "high": least - 0.1}, across: {"low": 4.0, "high": 5.0}}
+    with pytest.raises(RoomSearchRefused, match="喇叭離前牆加座位離喇叭"):
+        room_search_settings(project, {"room_range": short}, today=DAY)
