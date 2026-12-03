@@ -269,7 +269,7 @@ def test_a_failed_swap_says_why_in_plain_words_and_logs_the_raw_error(tmp_path: 
                                                                       caplog: pytest.LogCaptureFixture) -> None:
     """換上失敗時回給網頁的那一句講白話的原因：磁碟滿了（ENOSPC）、沒有寫入權限（EACCES／EPERM），其他一律「寫檔失敗」；
     不帶英文的系統錯誤字樣，也不帶伺服器上的路徑。原始錯誤（含路徑）寫進伺服器日誌，助理查得到。
-    修前把原始錯誤整句（[Errno 28] No space left on device: '/…/designs/together.json'）塞進回覆給使用者看。"""
+    修前把原始錯誤整句（[Errno 28] No space left on device，後面接伺服器上那份做法檔的完整路徑）塞進回覆給使用者看。"""
     server_path = tmp_path / "designs" / f"{NAME}.json"
     raised: list[OSError] = []
     with _client(tmp_path, monkeypatch) as client:
