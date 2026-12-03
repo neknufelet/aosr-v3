@@ -89,8 +89,7 @@ async function save(next) {
   if (here()) say("存檔中…");
   try {
     await call(`/api/schemes/${encodeURIComponent(owner)}`, "PUT", next);
-    saved += 1;
-    lastFailed = false;
+    saved += 1;  // 存成不清失敗記號：同一批前面那一件失敗了，後面這件存成也不算整批存成（主線審查第一步第 27 條）
     if (!here()) return true;
     documentNow = next;
     // 後面還有排著的改動（waiting 含這一件）就照寫「存檔中…」，全部存完才寫「已存」：人看到「已存」就關頁、重新整理，
@@ -115,9 +114,11 @@ let waiting = 0;  // 排著還沒做完的改動件數
 // 照它排，不准記成「沒有方案」被默默跳過（12-02：改完厚度接著改下緣，下緣沒存到）。
 const later = (task, where = "cloud-message") => {
   const name = window.searchSchemeName() ?? documentName;
+  // 只看這一批（從隊伍空著時排進第一件起、到全部做完）有沒有每一件都存成：隊伍空著才是新的一批、才清掉上一批的失敗，
+  // 排著的時候再排進來的算同一批，前面一件失敗、後面一件存成，整批仍算沒存成（主線審查第一步第 27 條）。
+  if (!waiting) lastFailed = false;
   waiting += 1;
   drawModes();
-  lastFailed = false;  // 只看這一批排著的有沒有存成，不讓更早的一次失敗擋住
   queue = queue.then(() => { if (!name) return undefined; owner = name; sayAt = where; return task(); })
     .catch((error) => {
       lastFailed = true;

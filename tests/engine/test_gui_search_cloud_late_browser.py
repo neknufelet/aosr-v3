@@ -128,3 +128,24 @@ def test_a_cloud_added_on_one_scheme_does_not_turn_on_angle_search_on_the_next(b
         expect(page.locator("#tilt-fixed")).to_have_attribute("aria-pressed", "true")
         assert [item for item in cast(list[Record], _read(data_dir)["furniture"]) if item["kind"] == "ceiling_cloud"]
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_start_refuses_when_an_earlier_edit_in_the_same_batch_failed(browser: Browser, tmp_path: Path) -> None:
+    """第 27 條：按「有」天雲（PUT 扣住）、接著換落地，按橘鈕；天雲那一筆被拒、落地那一筆存好——不開跑，講沒存成。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#start")).to_be_enabled()
+        held = _hold_puts(page, NAME)
+        with page.expect_request(lambda request: request.method == "PUT"):
+            page.click("#cloud-on")
+        page.locator("#speaker-kind").get_by_role("button", name="落地").click()
+        page.click("#start")
+        expect(page.locator("#start-message")).to_have_text("等右欄改的存好…")
+        held.pop().fulfill(status=409, json={"error": "考卷：這一筆存不進去"})
+        expect(page.locator("#start-message")).to_contain_text("沒存成")
+        _settled(page)
+        assert launcher.launched == []
+        assert cast(Record, _read(data_dir)["speaker_setup"])["kind"] == "floorstanding"  # 第二筆照樣存好
+        assert watched.page_errors == []
