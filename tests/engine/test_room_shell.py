@@ -347,6 +347,28 @@ def test_reader_refuses_missing_file(settings: RoomShellImportSettings, tmp_path
     assert isinstance(error.value.__cause__, FileNotFoundError)
 
 
+def test_reader_explains_os_errors_in_chinese_only(settings: RoomShellImportSettings, tmp_path: Path) -> None:
+    """#1468 M4：作業系統的英文原文（strerror，作業系統給的錯誤說明）不准接進給人看的句子；不存在、沒權限、其他三種
+    各一句中文，斷言整句。"""
+    missing = tmp_path / "missing.3dm"
+    locked_dir = tmp_path / "locked"
+    locked_dir.mkdir()
+    locked_dir.chmod(0o600)  # 拿掉目錄的進入權限：stat（查檔案資訊）就會被拒絕
+    too_long = tmp_path / ("x" * 300 + ".3dm")  # 檔名超過系統上限：既不是不存在也不是沒權限的其他錯誤
+    cases = (
+        (missing, "讀不到檔案 missing.3dm：檔案不存在，請確認檔案還在、名字沒打錯"),
+        (locked_dir / "room.3dm", "讀不到檔案 room.3dm：沒有權限讀這份檔，請確認檔案的讀取權限"),
+        (too_long, f"讀不到檔案 {too_long.name}：系統讀這份檔時出錯，請重新存檔後再試一次"),
+    )
+    try:
+        for path, expected in cases:
+            with pytest.raises(RhinoRoomError) as error:
+                read_rhino_room(path, settings.max_file_bytes, settings.coplanar_angle_deg)
+            assert str(error.value) == expected
+    finally:
+        locked_dir.chmod(0o700)
+
+
 # ── 獨立審查（11-26）找到的十個洞，各一題 ──────────────────────────────────────
 
 

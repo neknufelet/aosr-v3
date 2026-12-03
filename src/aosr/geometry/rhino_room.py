@@ -113,6 +113,15 @@ def _placement(model: rhino3dm.File3dm, item: rhino3dm.InstanceReference,
     return Placement(kind, (x.M03, x.M13, x.M23), (x.M01, x.M11, x.M21))
 
 
+def _os_error_text(exc: OSError) -> str:
+    """讀檔時作業系統拒絕的原因，換成一句白話中文（不帶作業系統的英文原文）。"""
+    if isinstance(exc, FileNotFoundError):
+        return "檔案不存在，請確認檔案還在、名字沒打錯"
+    if isinstance(exc, PermissionError):
+        return "沒有權限讀這份檔，請確認檔案的讀取權限"
+    return "系統讀這份檔時出錯，請重新存檔後再試一次"
+
+
 def _object_label(obj: rhino3dm.File3dmObject, full_path: str) -> str:
     return obj.Attributes.Name or full_path
 
@@ -127,7 +136,8 @@ def read_rhino_room(path: Path, max_file_bytes: int, coplanar_angle_deg: float) 
             raise RhinoRoomError(f"檔案 {size / 1e6:.1f} MB，超過上限 {max_file_bytes / 1e6:.0f} MB")
         model = rhino3dm.File3dm.Read(str(path))
     except OSError as exc:
-        raise RhinoRoomError(f"讀不到檔案 {path.name}：{exc.strerror or exc}") from exc
+        # 作業系統給的錯誤說明（strerror）是英文，不接進給人看的句子；照錯誤種類各給一句中文。
+        raise RhinoRoomError(f"讀不到檔案 {path.name}：{_os_error_text(exc)}") from exc
     if model is None:
         raise RhinoRoomError("讀不出這份檔，請確認是 Rhino 的 .3dm 檔")
     shell: list[LayerTriangle] = []
