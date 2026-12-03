@@ -192,7 +192,14 @@ function resizeRoom() {
   const request = api("/api/zone-resize", "POST", {scene: {room_m: room, surface_zones_by_wall: zones}});
   resizeRequest = request;
   resizePending = applyRoomResize(live, request).catch(error => {
-    if (request === resizeRequest && live === scheme) note(`分區尺寸沒有調整：${errorText(error)}`, "notice");
+    if (request !== resizeRequest || live !== scheme) return;
+    // 沒調成：房間已是新尺寸、分區還是舊的；同一個尺寸再填一次不算改動（room_range.js 不發 change），
+    // 留一顆鈕照現在的尺寸再送一次（#1268-c）。
+    note(`分區尺寸沒有調整：${errorText(error)}`, "notice");
+    const retry = document.createElement("button");
+    retry.type = "button"; retry.textContent = "再調一次";
+    retry.onclick = () => { if (live === scheme && !resizePending) resizeRoom(); };
+    $("elevation-note").append(retry);
   }).finally(() => {
     if (request !== resizeRequest) return;
     resizePending = null;
