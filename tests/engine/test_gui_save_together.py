@@ -308,3 +308,55 @@ def test_a_resent_save_whose_design_is_already_stored_is_taken_again(tmp_path: P
         repointed = client.put(f"/api/schemes/{NAME}", json=pointed, headers={"If-Match": scheme})
         assert repointed.status_code == 409 and repointed.json() == {"error": f"方案「{NAME}」每一區的做法{STALE_WORDS}"}
         assert (_bytes(tmp_path, "schemes"), _bytes(tmp_path, "designs")) == stored
+
+
+def test_a_failed_places_swap_puts_both_back_and_removes_a_design_that_was_not_there(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """第三份（分區位置那一檔）換不上：已經換上的方案與做法兩份都放回原本的。舊方案原本沒有做法檔，新寫進去的那一份要拿掉，
+    不是留著（留著就是舊方案配新做法）；分區位置那一檔也不在。暫存檔不留。"""
+    with _client(tmp_path, monkeypatch) as client:
+        scheme = _bytes(tmp_path, "schemes")
+        assert _bytes(tmp_path, "designs") is None
+        places = tmp_path / "designs" / "places" / f"{NAME}.json"
+        calls = _fail_swap(monkeypatch, 3, [OSError(errno.EIO, os.strerror(errno.EIO), str(places))])
+        failed = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None))
+        assert failed.status_code == 400, failed.text
+        assert failed.json() == {"error": "方案與每一區的做法沒存成（寫檔失敗），兩份都還是原本的"}
+        assert calls == [tmp_path / "schemes" / f"{NAME}.json", tmp_path / "designs" / f"{NAME}.json", places]
+        assert _bytes(tmp_path, "schemes") == scheme
+        assert _bytes(tmp_path, "designs") is None
+        assert not places.exists()
+        leftovers = [path.name for folder in ("schemes", "designs", "designs/places") for path in (tmp_path / folder).glob(".*.tmp")]
+        assert leftovers == []
+
+
+def test_save_as_onto_a_taken_name_writes_no_design(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """一起存成新名字（If-None-Match: *）撞到已經有的名字：409「已經有叫」，做法檔與分區位置那一檔都沒寫，那一份方案也不動。
+    兩種撞法各考一次：①核對時名字就在（事先就擋，連分區位置的資料夾都不建）；②核對時還空著、換上那一刻才有人寫進去
+    （建連結撞名）：方案永遠第一個換，撞名就停，做法不准先換上去留在那裡。"""
+    with _client(tmp_path, monkeypatch) as client:
+        taken = tmp_path / "schemes" / f"{OTHER}.json"
+        taken.write_text(Scheme.model_validate(_scheme(4.8, OTHER)).model_dump_json(), encoding="utf-8")
+        before = taken.read_bytes()
+        refused = client.put(f"/api/schemes/{OTHER}", json=_together(4.4, 0.17, None, OTHER), headers={"If-None-Match": "*"})
+        assert refused.status_code == 409 and refused.json()["error"].startswith(f"已經有叫「{OTHER}」的方案")
+        assert taken.read_bytes() == before and _bytes(tmp_path, "designs", OTHER) is None
+        assert not (tmp_path / "designs" / "places").exists()
+
+        late = "together-late"
+        other_writer = Scheme.model_validate(_scheme(4.2, late)).model_dump_json()
+        real_swap = scheme_store._swap
+
+        def name_taken_meanwhile(temporary: Path, target: Path, create_only: bool) -> None:
+            if target == tmp_path / "schemes" / f"{late}.json" and not target.exists():
+                target.write_text(other_writer, encoding="utf-8")  # 別人在核對之後、換上之前寫進同一個名字
+            real_swap(temporary, target, create_only)
+
+        monkeypatch.setattr(scheme_store, "_swap", name_taken_meanwhile)
+        collided = client.put(f"/api/schemes/{late}", json=_together(4.6, 0.31, None, late), headers={"If-None-Match": "*"})
+        assert collided.status_code == 409, collided.text
+        assert collided.json()["error"].startswith(f"已經有叫「{late}」的方案")
+        assert _bytes(tmp_path, "schemes", late) == other_writer.encode("utf-8")
+        assert _bytes(tmp_path, "designs", late) is None and not (tmp_path / "designs" / "places" / f"{late}.json").exists()
+        leftovers = [path.name for folder in ("schemes", "designs", "designs/places") for path in (tmp_path / folder).glob(".*.tmp")]
+        assert leftovers == []
