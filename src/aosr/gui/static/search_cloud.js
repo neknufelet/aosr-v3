@@ -258,6 +258,19 @@ function moveAround(distance) {
   }, "now-message");
 }
 window.moveSearchAround = moveAround;
+// 周圍點整組搬回主位旁邊（search_start.js 的 aroundShift 判、算平移；彼此間距不變，只動周圍點）：照剛讀回的那一份算，不照畫面上的事實。
+function moveAroundBack() {
+  later(async () => {
+    const next = structuredClone(await current());
+    const points = next.receiver_set.points, primary = points.find((point) => point.role === "primary").position_m;
+    const around = points.filter((point) => point.role === "surrounding");
+    const shift = window.searchAroundShift(around.map((point) => point.position_m.map((value, index) => value - primary[index])));
+    if (!shift) return;
+    for (const point of around) point.position_m = point.position_m.map((value, index) => Number((value + shift[index]).toFixed(6)));
+    await save(next);
+  }, "now-message");
+}
+window.moveSearchAroundBack = moveAroundBack;
 
 // ---- 喇叭類型 ----
 // 方案沒設喇叭類型：搜尋照書架、腳架的代表箱體（search_start.js 填進進階那幾格），兩排按鈕就亮在書架、腳架，不用人填（老闆 12-01）。

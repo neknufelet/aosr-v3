@@ -619,7 +619,27 @@ function fillNow(force = false) {
   const same = lengths.length > 0 && lengths.every((length) => Math.abs(length - lengths[0]) < 0.005);
   show("around-distance", same ? lengths[0] : null);
   byId("around-distance").placeholder = lengths.length && !same ? "各點不同" : "";
+  // 周圍點整組不在主位旁邊（12-01 以前改主位時周圍點不跟著走留下的，老闆 12-04「中間哪五顆球」）：講出來、給一顆鈕搬回去。
+  const shift = aroundShift((facts.surrounding_m ?? []).map((item) => item.offset_m));
+  byId("around-away").hidden = !shift;
+  byId("around-away-text").textContent = shift ? `周圍點不在主位旁邊：整組離主位 ${Math.hypot(...shift).toFixed(1)} m` : "";
 }
+// 周圍點（位移＝周圍點減主位）整組有沒有圍著主位：每一軸上周圍點有前有後（有散開）時，主位要落在它們的最小～最大之間；
+// 沒散開的那一軸不判（只有一點、或全在同一高度）。落在外面的軸回「整組要平移多少」（把那一軸的最小～最大正中對到主位，
+// 彼此間距不變）；都在裡面回 null。不用門檻：圍著主位就是主位在它們中間。邊上 1 微米內算在裡面（方案存到微米）。
+const AROUND_TIDY = 1e-6;
+function aroundShift(offsets) {
+  if (offsets.length < 2) return null;
+  let away = false;
+  const shift = [0, 1, 2].map((axis) => {
+    const values = offsets.map((offset) => offset[axis]), low = Math.min(...values), high = Math.max(...values);
+    if (!(high - low > AROUND_TIDY) || (low <= AROUND_TIDY && high >= -AROUND_TIDY)) return 0;
+    away = true;
+    return -(low + high) / 2;
+  });
+  return away ? shift : null;
+}
+window.searchAroundShift = aroundShift;
 function moveAround() {
   const distance = Number(byId("around-distance").value);
   if (byId("around-distance").value.trim() === "" || !(distance > 0)) { say("now-message", "周圍點離主位要大於 0", true); return; }
@@ -1159,6 +1179,7 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("seat-locked").addEventListener("change", () => { if (facts && !rangesTouched) defaultRanges(advancedDefaults); });
   for (const id of ["now-front", "now-spacing", "now-listen", "ear-height"]) byId(id).addEventListener("change", moveNow);
   byId("around-distance").addEventListener("change", moveAround);
+  byId("around-back").addEventListener("click", () => window.moveSearchAroundBack?.());
   // 換前牆：「現在」那幾格改從新的前牆量；範圍沒手改過就跟著重放。
   byId("front-wall").addEventListener("change", () => {
     if (!facts) return;
