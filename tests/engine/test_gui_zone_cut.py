@@ -194,3 +194,19 @@ def test_old_zones_whose_place_cannot_be_read_are_skipped_when_finding_materials
     result = _cut(document, "x0", [{"id": "u1v1", "u_m": [3.0, 4.0], "v_m": [2.0, LZ]}])
     inherited = cast(dict[str, str], result["inherited"])
     assert inherited["u1v1"] == "u0v1" and _impedance(_by_id(result)["u1v1"]) == 200.0
+
+
+_MIRROR_BODY = {"wall": "x0", "boxes": [{"id": "z1", "u_m": [0.5, 1.5], "v_m": [0.0, 1.2]}],
+                "mirror": {"before": None, "after": {"id": "z1", "u_m": [0.5, 1.5], "v_m": [0.0, 1.2]}}}
+
+
+@pytest.mark.parametrize("scheme", [{}, {"scene": None}], ids=["no scene", "scene null"])
+def test_mirrored_cut_of_a_draft_without_a_scene_says_why_like_a_plain_cut(tmp_path: Path, scheme: dict[str, object]) -> None:
+    """抓鏡像那一條路沒驗草稿就讀舊框（補審 #1272 第 7 條）：方案缺 ``scene`` 或是 null，一般切法回 400「先把房間填好」，
+    帶鏡像修前回 500。帶不帶鏡像都要回同一個 400。"""
+    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)
+    with TestClient(create_app(settings), base_url="http://127.0.0.1", raise_server_exceptions=False) as client:
+        plain = client.post("/api/zone-cut", json={**_MIRROR_BODY, "scheme": scheme, "mirror": None})
+        mirrored = client.post("/api/zone-cut", json={**_MIRROR_BODY, "scheme": scheme})
+    assert (plain.status_code, plain.json()) == (400, {"error": ROOM_ERROR, "problems": [{"text": ROOM_ERROR}], "thin": []})
+    assert (mirrored.status_code, mirrored.json()) == (plain.status_code, plain.json())

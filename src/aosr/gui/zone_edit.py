@@ -622,6 +622,7 @@ async def zone_cut(request: Request) -> Response:
         return JSONResponse({"error": "切牆面的請求格式不完整：要有方案、哪一面牆與畫的框"}, status_code=400)
     try:
         if body.mirror is not None:
+            draft_room(body.scheme)  # 跟一般切法同一把草稿驗證，再讀舊框（Astra 補審 #1272 第 7 條：修前缺 scene 回 500）
             return JSONResponse(cut_mirrored(body, body.mirror))
         return JSONResponse(cut_wall(body.scheme, body.wall, body.boxes, body.zone_settings))
     except ZoneCutError as exc:
