@@ -355,6 +355,11 @@ class Frame:
             extra = (MIN_SIDE_M - gap) / 2
             span = (lo + extra, shrink[1]) if shift < 0 else (shrink[0], hi - extra)
             choices.append(candidate(f"靠牆一緣收 {metres(amount)} 公尺、靠軸一緣收 {metres(extra)} 公尺", span))
+            if amount < MIN_SIDE_M + _SLACK:
+                # 牆邊與兩框之間同時太窄：靠牆一緣多收一個最小邊、靠軸一緣也收（Astra 補審 #1275 第 3 條：修前兩種分開試、漏了合起來）。
+                wide = shift - MIN_SIDE_M if shift < 0 else shift + MIN_SIDE_M
+                both = (lo + extra, hi + wide) if shift < 0 else (lo + wide, hi - extra)
+                choices.append(candidate(f"靠牆一緣收 {metres(abs(wide))} 公尺、靠軸一緣收 {metres(extra)} 公尺", both))
         return choices
 
     def gaps(self, wall: str, u: Span, v: Span, zone: ZoneFrame) -> str:

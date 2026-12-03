@@ -5,11 +5,14 @@
 """
 from __future__ import annotations
 
+import itertools
 import math
+import os
 
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 import rhino3dm
 
@@ -127,6 +130,137 @@ def test_speaker_outside_or_inside_solid_is_blocked(settings: RoomShellImportSet
     assert_blocked(check_room_shell(buried, settings), "placement_in_solid")
 
 
+def _room_with_placement_obstacle() -> RoomShell:
+    solid = Solid("測試塊", box(1, 1, 1, 3, 3, 2, "Panel", inward=False))
+    room = good_room()
+    speaker = replace(room.speakers[0], position=(0.5, 1, 1.1))
+    return replace(room, solids=(solid,), speakers=(speaker,))
+
+
+def test_solid_surface_blocks_seats_and_regular_speakers(settings: RoomShellImportSettings) -> None:
+    room = _room_with_placement_obstacle()
+    xyz: tuple[Vec3, ...] = ((1, 2.1, 1.4), (3, 2.1, 1.4), (2.1, 1, 1.4),
+                             (2.1, 3, 1.4), (2.1, 2, 1), (2.1, 2, 2))
+    seats = (*room.seats, *(Placement("SEAT", point, (-1, 0, 0)) for point in xyz))
+    speakers = tuple(Placement("SPK_FLOOR", point, (1, 0, 0)) for point in xyz[:2])
+    report = check_room_shell(replace(room, seats=seats, speakers=speakers), settings)
+    assert_blocked(report, "placement_in_solid")
+    contacts = [problem for problem in report.problems if problem.code == "placement_in_solid"]
+    assert len(contacts) == len(seats) - 1 + len(speakers)
+    for kind, points in (("座位", xyz), ("喇叭", xyz[:2])):
+        for x, y, z in points:
+            position = f"（x {x:.2f}、y {y:.2f}、z {z:.2f} 公尺）"
+            assert any(problem.blocking and problem.text.startswith(f"{kind}{position}貼在造型「測試塊」的表面上")
+                       for problem in contacts)
+
+
+def test_solid_surface_allows_in_wall_speakers(settings: RoomShellImportSettings) -> None:
+    room = _room_with_placement_obstacle()
+    speakers = tuple(Placement(room_shell.IN_WALL_SPEAKER, (x, 2.1, 1.4), (1, 0, 0)) for x in (1, 3))
+    report = check_room_shell(replace(room, speakers=speakers), settings)
+    assert report.ok, report.problems
+
+
+def test_solid_placement_control_inside_and_clear_of_surface(settings: RoomShellImportSettings) -> None:
+    room = _room_with_placement_obstacle()
+    seat = replace(room.seats[0], position=(2.0, 2.1, 1.4))
+    buried = check_room_shell(replace(room, seats=(seat,)), settings)
+    assert_blocked(buried, "placement_in_solid")
+    assert any("在造型「測試塊」裡面" in problem.text for problem in buried.problems)
+    clear = check_room_shell(replace(room, seats=(replace(seat, position=(3.01, 2.1, 1.4)),)), settings)
+    assert clear.ok, clear.problems
+
+
+def test_solid_placement_sentences_carry_no_component_code(settings: RoomShellImportSettings) -> None:
+    """#1468 L1：「在造型裡面」與「貼在造型表面上」兩句都不帶元件的英文種類代號（SPK_FLOOR、SEAT_MAIN 那類），斷言整句。"""
+    room = _room_with_placement_obstacle()
+    seat = replace(room.seats[0], position=(2.0, 2.1, 1.4))
+    speakers = (Placement("SPK_FLOOR", (2.0, 2.2, 1.4), (1, 0, 0)), Placement("SPK_FLOOR", (3.0, 2.1, 1.4), (1, 0, 0)))
+    texts = [problem.text for problem in check_room_shell(replace(room, seats=(seat,), speakers=speakers),
+                                                         settings).problems if problem.code == "placement_in_solid"]
+    assert sorted(texts) == sorted([
+        "喇叭（x 2.00、y 2.20、z 1.40 公尺）在造型「測試塊」裡面",
+        "喇叭（x 3.00、y 2.10、z 1.40 公尺）貼在造型「測試塊」的表面上，請往外挪一點",
+        "座位（x 2.00、y 2.10、z 1.40 公尺）在造型「測試塊」裡面",
+    ])
+
+
+def _ray_tip_hull() -> tuple[LayerTriangle, ...]:
+    """九條判內外射線的原始（沒正規化）端點圍成的凸包（convex hull，包住這些點的最小凸多面體），法線朝內。
+
+    原點朝每個方向射出去都正好打到一個頂點，九條射線全擦邊，判內外只能走退路。
+    """
+    from scipy.spatial import ConvexHull
+
+    tips = np.array(room_shell._RAY_DIRECTIONS)
+    hull = ConvexHull(tips)
+    # equations 每列是 n·x + d，凸包裡面小於零；原點代進去就是 d，逐面核過才算真的在裡面。
+    assert (hull.equations[:, 3] < 0).all()
+    triangles = []
+    for simplex in hull.simplices:
+        a, b, c = ((float(tips[i, 0]), float(tips[i, 1]), float(tips[i, 2])) for i in simplex)
+        normal = np.cross(np.subtract(b, a), np.subtract(c, a))
+        if float(normal @ np.add(np.add(a, b), c)) > 0:
+            b, c = c, b
+        triangles.append(LayerTriangle("Wall", a, b, c))
+    return tuple(triangles)
+
+
+def test_point_inside_when_every_ray_grazes(settings: RoomShellImportSettings) -> None:
+    """#1301-5：九條射線都擦邊的房內點，退路不准用原始票數判成房外。"""
+    shell = _ray_tip_hull()
+    assert signed_volume(shell) < 0
+    corners = room_shell._corners(shell)
+    # 距離容差取零是最嚴的：零都判不乾淨，產品用的那個正容差只會更不乾淨，所以這題一定走到退路。
+    for direction in room_shell._RAY_DIRECTIONS:
+        unit = np.array(direction) / np.linalg.norm(direction)
+        _, clean = room_shell._parity(np.zeros((1, 3)), corners, unit, 0.0)
+        assert not clean.any()
+    assert room_shell._inside_mask(np.zeros((1, 3)), shell, settings.weld_m).tolist() == [True]
+    room = RoomShell("m", shell, (), (Placement("SPK_FLOOR", (0.1, 0.1, 0.1), (1.0, 0.0, 0.0)),),
+                     (Placement("SEAT_MAIN", (0.0, 0.0, 0.0), (-1.0, 0.0, 0.0)),))
+    report = check_room_shell(room, settings)
+    assert not any(problem.code == "placement_outside" for problem in report.problems), report.problems
+
+
+def test_point_outside_ray_tip_hull_control(settings: RoomShellImportSettings) -> None:
+    """#1301-5 控制組：同一個凸包外面的點照判房外；退路那支函式本身也分得出裡外。"""
+    shell = _ray_tip_hull()
+    outside = np.array([[2.0, 0.0, 0.0], [0.0, -1.5, 0.3]])
+    assert room_shell._inside_mask(outside, shell, settings.weld_m).tolist() == [False, False]
+    probes = np.vstack([np.zeros((1, 3)), outside])
+    assert room_shell._winding_inside(probes, room_shell._corners(shell)).tolist() == [True, False, False]
+
+
+def _three_blocks(shift: float = 0.0) -> RoomShell:
+    """三塊 1×1 m 造型，底面高 0.500、0.504、0.508 公尺（兩兩差 4 mm、頭尾差 8 mm，共平面界線 5 mm）。"""
+    blocks = tuple(Solid(f"塊{i}", box(x + shift, 1 + shift, z + shift, x + 1 + shift, 2 + shift, z + 0.1 + shift,
+                                        "Block", inward=False))
+                   for i, (x, z) in enumerate(((1.0, 0.500), (2.5, 0.504), (4.0, 0.508))))
+    shell = box(shift, shift, shift, 5 + shift, 4 + shift, 3 + shift, "Wall", inward=True)
+    return replace(good_room(), shell=shell, solids=blocks)
+
+
+def test_plane_count_does_not_depend_on_solid_order(settings: RoomShellImportSettings) -> None:
+    """#1301-3：同一間房，造型換排列順序，合併後的平面數與判決都要一樣（修前 0.504 那塊排第一時 16 個、其餘 18 個）。"""
+    room = _three_blocks()
+    counts = {check_room_shell(replace(room, solids=order), settings).plane_count
+              for order in itertools.permutations(room.solids)}
+    assert len(counts) == 1
+    limited = settings.model_copy(update={"max_planes": min(counts)})
+    verdicts = {check_room_shell(replace(room, solids=order), limited).ok
+                for order in itertools.permutations(room.solids)}
+    assert len(verdicts) == 1
+
+
+def test_plane_count_does_not_depend_on_where_the_blocks_sit(settings: RoomShellImportSettings) -> None:
+    """#1301-3 控制組：整間房平移 1000 公尺，每一種排列的平面數都跟原位一樣。"""
+    for order in itertools.permutations(range(3)):
+        counts = {check_room_shell(replace(room, solids=tuple(room.solids[i] for i in order)), settings).plane_count
+                  for room in (_three_blocks(), _three_blocks(1000.0))}
+        assert len(counts) == 1
+
+
 def test_seats_and_speakers_must_exist(settings: RoomShellImportSettings) -> None:
     room = good_room()
     missing = check_room_shell(replace(room, speakers=(), seats=()), settings)
@@ -154,6 +288,16 @@ def test_units_and_flipped_faces_each_block_import(settings: RoomShellImportSett
     assert_blocked(report, "faces_flipped")
 
 
+def test_outside_and_no_facing_sentences_carry_no_component_code(settings: RoomShellImportSettings) -> None:
+    """#1468 Fable 複查第 3 條：「不在房間裡面」「沒有朝向」兩句也不帶元件的英文種類代號，斷言整句。"""
+    room = replace(good_room(), speakers=(Placement("SPK_FLOOR", (6.0, 2.0, 1.0), (1.0, 0.0, 0.0)),),
+                   seats=(Placement("SEAT_MAIN", (3.5, 2.0, 1.2), (0.0, 0.0, 0.0)),))
+    texts = {p.code: p.text for p in check_room_shell(room, settings).problems
+             if p.code in ("placement_outside", "no_facing")}
+    assert texts == {"placement_outside": "喇叭（x 6.00、y 2.00、z 1.00 公尺）不在房間裡面",
+                     "no_facing": "座位（x 3.50、y 2.00、z 1.20 公尺）沒有朝向"}
+
+
 def test_plane_limit_and_tiny_faces(settings: RoomShellImportSettings) -> None:
     room = good_room()
     assert_blocked(check_room_shell(room, settings.model_copy(update={"max_planes": 11})), "too_many_planes")
@@ -163,12 +307,19 @@ def test_plane_limit_and_tiny_faces(settings: RoomShellImportSettings) -> None:
     assert report.ok
 
 
-def test_settings_reject_missing_or_bad_values(settings: RoomShellImportSettings) -> None:
+@pytest.mark.parametrize("overflow_field", (
+    "weld_m", "coplanar_angle_deg", "coplanar_offset_m", "min_triangle_area_m2",
+    "parallel_angle_deg", "parallel_min_area_m2",
+))
+def test_settings_reject_missing_or_bad_values(settings: RoomShellImportSettings, overflow_field: str) -> None:
     data = settings.model_dump()
     with pytest.raises(ValueError, match="十進位"):
         RoomShellImportSettings.model_validate({**data, "weld_m": 0.0001})
     with pytest.raises(ValueError, match="大於零"):
         RoomShellImportSettings.model_validate({**{k: str(v) for k, v in data.items()}, "weld_m": "0"})
+    valid = {key: str(value) if isinstance(value, float) else value for key, value in data.items()}
+    with pytest.raises(ValueError, match=rf"(?s){overflow_field}.*有限"):
+        RoomShellImportSettings.model_validate({**valid, overflow_field: "9" * 309})
 
 
 def test_owner_test_room_reads_and_passes(settings: RoomShellImportSettings) -> None:
@@ -212,6 +363,40 @@ def test_reader_refuses_big_or_foreign_files(settings: RoomShellImportSettings, 
     foreign.write_bytes(b"solid nope\nendsolid nope\n")
     with pytest.raises(RhinoRoomError, match="讀不出"):
         read_rhino_room(foreign, 10_000, settings.coplanar_angle_deg)
+
+
+def test_reader_refuses_missing_file(settings: RoomShellImportSettings, tmp_path: Path) -> None:
+    missing = tmp_path / "missing.3dm"
+    with pytest.raises(RhinoRoomError, match=r"讀不到檔案 missing\.3dm") as error:
+        read_rhino_room(missing, settings.max_file_bytes, settings.coplanar_angle_deg)
+    assert isinstance(error.value.__cause__, FileNotFoundError)
+
+
+def test_reader_explains_os_errors_in_chinese_only(settings: RoomShellImportSettings, tmp_path: Path,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1468 M4：作業系統的英文原文（strerror，作業系統給的錯誤說明）不准接進給人看的句子；不存在、沒權限、其他三種
+    各一句中文，斷言整句。「沒權限」那格不靠真的拿掉目錄權限（root 跑時照樣讀得到，會變成「檔案不存在」而紅，
+    Fable 複查第 2 條），改成讓查檔案資訊（stat）對那一個檔丟 PermissionError（沒有權限的錯誤）。"""
+    missing = tmp_path / "missing.3dm"
+    locked = tmp_path / "room.3dm"
+    too_long = tmp_path / ("x" * 300 + ".3dm")  # 檔名超過系統上限：既不是不存在也不是沒權限的其他錯誤
+    real_stat = Path.stat
+
+    def refusing_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == locked:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", refusing_stat)
+    cases = (
+        (missing, "讀不到檔案 missing.3dm：檔案不存在，請確認檔案還在、名字沒打錯"),
+        (locked, "讀不到檔案 room.3dm：沒有權限讀這份檔，請確認檔案的讀取權限"),
+        (too_long, f"讀不到檔案 {too_long.name}：系統讀這份檔時出錯，請重新存檔後再試一次"),
+    )
+    for path, expected in cases:
+        with pytest.raises(RhinoRoomError) as error:
+            read_rhino_room(path, settings.max_file_bytes, settings.coplanar_angle_deg)
+        assert str(error.value) == expected
 
 
 # ── 獨立審查（11-26）找到的十個洞，各一題 ──────────────────────────────────────
@@ -382,7 +567,9 @@ def test_seat_in_overlapping_pieces_of_one_solid_is_blocked(settings: RoomShellI
     report = check_room_shell(room, settings)
     assert_blocked(report, "placement_in_solid")
     buried, = (p for p in report.problems if p.code == "placement_in_solid")
-    assert "SEAT_MAIN" in buried.text and "foam" in buried.text
+    # #1468 L1（協調方准）：收緊不是放鬆——句子要指得出是哪個座位、在哪個造型，而且不帶英文種類代號。
+    assert buried.text == "座位（x 2.50、y 2.00、z 1.50 公尺）在造型「foam」裡面"
+    assert "SEAT_MAIN" not in buried.text
 
 
 def test_chained_weld_reports_affected_layers(settings: RoomShellImportSettings) -> None:
@@ -520,6 +707,25 @@ def test_concave_quad_splits_along_the_inside_diagonal(settings: RoomShellImport
     assert sum(_triangle_area(t) for t in dart) == pytest.approx(1.5, abs=1e-12)
     square = mesh_triangles(_quad_mesh(((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0))), "Wall", angle)
     assert [t.c for t in square] == [(1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
+
+
+def test_reader_lists_self_intersecting_quads_as_unreadable(settings: RoomShellImportSettings, tmp_path: Path) -> None:
+    """#1468 L5：自交（蝴蝶結）四邊形不再讓整份檔中止讀取，跟其他讀不了的物件一樣收進「讀不了」清單、匯入擋下；
+    兩個都列出來（第一版遇到第一個就停，第二個要修完再傳一次才看得到）。"""
+    model = rhino3dm.File3dm.Read(str(TEST_ROOM))
+    assert model is not None
+    objects = model.Objects
+    assert hasattr(objects, "AddMesh")
+    for name in ("bow-tie", "bow-tie-2"):
+        attrs = rhino3dm.ObjectAttributes()
+        attrs.LayerIndex, attrs.Name = _layer_index(model, "ROOM::Wall_乳膠漆"), name
+        objects.AddMesh(_quad_mesh(((0.0, 0.0, 0.0), (1.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))), attrs)
+    edited = tmp_path / "bow-tie.3dm"
+    assert model.Write(str(edited), 8)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+    for name in ("bow-tie", "bow-tie-2"):
+        assert f"{name}（網格裡有四個角交叉成蝴蝶結的四邊形，請在 Rhino 重畫這個面）" in room.unreadable
+    assert_blocked(check_room_shell(room, settings), "unreadable")
 
 
 def test_review_concave_prism_counts_its_true_area(settings: RoomShellImportSettings) -> None:
