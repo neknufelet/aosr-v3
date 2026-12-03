@@ -103,3 +103,28 @@ def test_the_speaker_summary_and_sketch_follow_the_typed_height_and_cabinet(brow
         page.fill("#cabinet-width", "")  # 空白退回代表箱體，不畫出壞圖
         expect(page.locator("#speaker-sketch-02 [data-dim=width]")).not_to_have_text("60")
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_cloud_added_on_one_scheme_does_not_turn_on_angle_search_on_the_next(browser: Browser, tmp_path: Path) -> None:
+    """第 25 條：甲按「有」天雲（PUT 扣住），換到有天雲的乙、按「固定」；放甲的 PUT——乙的角度照樣固定，甲有天雲。"""
+    data_dir = _data(tmp_path)
+    _with_cloud(data_dir, OTHER)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
+        held = _hold_puts(page, NAME)
+        with page.expect_request(lambda request: request.method == "PUT"):
+            page.click("#cloud-on")
+        _switch(page, OTHER)
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=OTHER)
+        expect(page.locator("#tilt-fixed")).to_be_visible()
+        page.click("#tilt-fixed")
+        expect(page.locator("#tilt-fixed")).to_have_attribute("aria-pressed", "true")
+        held.pop().continue_()
+        _settled(page)
+        page.wait_for_timeout(300)
+        expect(page.locator("#cloud-tilt-low")).to_have_value("")
+        expect(page.locator("#cloud-tilt-high")).to_have_value("")
+        expect(page.locator("#tilt-fixed")).to_have_attribute("aria-pressed", "true")
+        assert [item for item in cast(list[Record], _read(data_dir)["furniture"]) if item["kind"] == "ceiling_cloud"]
+        _clean(page, watched.page_errors + watched.console_errors)

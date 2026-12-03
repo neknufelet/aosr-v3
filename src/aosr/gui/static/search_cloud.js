@@ -308,8 +308,9 @@ function setCloud(wanted) {
     }
     const edited = await call("/api/input-edit", "POST",
       {scheme: base, action: cloud ? "remove_furniture" : "furniture", value: cloud ? "cloud" : "ceiling_cloud"});
-    await save(edited.scheme);
-    if (!cloud && cloudOf(documentNow)) setTiltMode(true);  // 新加的天雲照預設範圍搜角度
+    const stored = await save(edited.scheme);
+    // 新加的天雲照預設範圍搜角度：只對存成、頁面還在發出這一下的那一份；等存檔時換到別份，不准把別份改成程式搜（主線審查第一步第 25 條）。
+    if (stored && here() && !cloud && cloudOf(documentNow)) setTiltMode(true);
   });
 }
 
