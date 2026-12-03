@@ -288,6 +288,16 @@ def test_units_and_flipped_faces_each_block_import(settings: RoomShellImportSett
     assert_blocked(report, "faces_flipped")
 
 
+def test_outside_and_no_facing_sentences_carry_no_component_code(settings: RoomShellImportSettings) -> None:
+    """#1468 Fable 複查第 3 條：「不在房間裡面」「沒有朝向」兩句也不帶元件的英文種類代號，斷言整句。"""
+    room = replace(good_room(), speakers=(Placement("SPK_FLOOR", (6.0, 2.0, 1.0), (1.0, 0.0, 0.0)),),
+                   seats=(Placement("SEAT_MAIN", (3.5, 2.0, 1.2), (0.0, 0.0, 0.0)),))
+    texts = {p.code: p.text for p in check_room_shell(room, settings).problems
+             if p.code in ("placement_outside", "no_facing")}
+    assert texts == {"placement_outside": "喇叭（x 6.00、y 2.00、z 1.00 公尺）不在房間裡面",
+                     "no_facing": "座位（x 3.50、y 2.00、z 1.20 公尺）沒有朝向"}
+
+
 def test_plane_limit_and_tiny_faces(settings: RoomShellImportSettings) -> None:
     room = good_room()
     assert_blocked(check_room_shell(room, settings.model_copy(update={"max_planes": 11})), "too_many_planes")

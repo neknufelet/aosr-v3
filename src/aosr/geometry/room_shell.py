@@ -378,7 +378,7 @@ def _placement_problems(room: RoomShell, weld_m: float) -> list[Problem]:
     placements = (*room.speakers, *room.seats)
     for item in placements:
         if math.hypot(*item.facing) == 0.0:
-            problems.append(Problem("no_facing", True, f"{_label(item)}沒有朝向"))
+            problems.append(Problem("no_facing", True, f"{_plain_label(item)}沒有朝向"))
     if not placements or not room.shell:
         return problems
     points = np.array([item.position for item in placements], dtype=np.float64)
@@ -387,7 +387,7 @@ def _placement_problems(room: RoomShell, weld_m: float) -> list[Problem]:
     for item, inside, flush in zip(placements, inside_shell, on_wall, strict=True):
         # 嵌牆喇叭的聲學中心本來就在牆面上，貼著外殼也算數；其餘要真的在房內。
         if not (inside or (flush and item.kind == IN_WALL_SPEAKER)):
-            problems.append(Problem("placement_outside", True, f"{_label(item)}不在房間裡面"))
+            problems.append(Problem("placement_outside", True, f"{_plain_label(item)}不在房間裡面"))
     return problems
 
 
@@ -397,11 +397,15 @@ def _label(item: Placement) -> str:
     return f"{name} {item.kind}（x {x:.2f}、y {y:.2f}、z {z:.2f} 公尺）"
 
 
+def plain_position(item: Placement) -> str:
+    """給人看的位置，括號包著三個座標（公尺、兩位小數），不帶元件名（元件名是英文代號）。"""
+    x, y, z = item.position
+    return f"（x {x:.2f}、y {y:.2f}、z {z:.2f} 公尺）"
+
+
 def _plain_label(item: Placement) -> str:
     """給人看的位置說明，不帶元件名（元件名是英文代號）。"""
-    x, y, z = item.position
-    name = "喇叭" if item.kind in SPEAKER_KINDS else "座位"
-    return f"{name}（x {x:.2f}、y {y:.2f}、z {z:.2f} 公尺）"
+    return f"{'喇叭' if item.kind in SPEAKER_KINDS else '座位'}{plain_position(item)}"
 
 
 def _solid_problems(room: RoomShell, settings: RoomShellImportSettings) -> list[Problem]:

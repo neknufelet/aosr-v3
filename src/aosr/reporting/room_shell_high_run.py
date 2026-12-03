@@ -32,7 +32,7 @@ from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M, SHELL_HARD_WALL_IMPEDANCE_RATIO, SHELL_PATCH_EDGE_M
 from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
 from aosr.geometry.rhino_room import read_rhino_room
-from aosr.geometry.room_shell import MAIN_SEAT, RoomShell, check_room_shell, signed_volume
+from aosr.geometry.room_shell import MAIN_SEAT, RoomShell, check_room_shell, plain_position, signed_volume
 from aosr.geometry.shell_faces import ShellFaces, locate_on_planes, make_occluders, shell_faces
 from aosr.materials.library import LibraryEntry, preview_material, scattering_on_axis
 from aosr.physics.layer_impedance import normal_impedance
@@ -254,7 +254,7 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
     scattering = _scatterings(chosen, faces.layers, frequencies)
     # 先擋掉算不了的（喇叭貼聽位、材料算不出阻抗），再做吃時間的分格與形狀因子。
     late = shell_late_geometry(faces, patch_edge_m=patch_edge_m, listener=seat.position)
-    speakers = [{"label": f"喇叭 {number}（{speaker.kind}）", "position": list(position),
+    speakers = [{"label": f"喇叭 {number}{plain_position(speaker)}", "position": list(position),
                  **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
                 for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]
     order = sorted(faces.layers)

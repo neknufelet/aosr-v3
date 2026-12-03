@@ -234,6 +234,7 @@ def test_in_wall_speaker_on_a_solid_surface_runs_like_one_on_the_shell(monkeypat
                  engine_commit="a" * 40, patch_edge_m=2.0)
     speakers = result["speakers"]
     assert isinstance(speakers, list) and speakers[0]["position"] == [1.5 + SPEAKER_WALL_NUDGE_M, 1.0, 1.0]
+    assert speakers[0]["label"] == "喇叭 1（x 1.50、y 1.00、z 1.00 公尺）"  # 不露 SPK_INWALL 那類英文代號（Fable 複查 3）
     assert _off_the_wall(on_block, faces, settings.weld_m) == (1.5 + SPEAKER_WALL_NUDGE_M, 1.0, 1.0)
 
 
