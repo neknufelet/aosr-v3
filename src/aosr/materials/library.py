@@ -308,9 +308,10 @@ _THICKNESS: Final = "thickness_m"
 
 
 def _finite_depth(total: float) -> float:
-    """總深（公尺）要是有限數（#1202-5）：每一格都是有限數，加起來（或板重除以密度換板厚）仍可能超出浮點數能表示的範圍、
-    變成無限大。在這裡轉成白話的 ValueError，存檔與材料清單就走既有的壞資料處理，不會一路變成 500。
-    （加法照搜尋的 :func:`~aosr.config.material_gradient.stack_total`，普通加法溢位得無限大、不拋錯，所以看結果。）"""
+    """總深（公尺）要是有限數（#1202-5）：每一格都是有限數，加起來仍可能超出浮點數能表示的範圍、變成無限大。在這裡轉成
+    白話的 ValueError，存檔與材料清單就走既有的壞資料處理，不會一路變成 500。（加法照搜尋的
+    :func:`~aosr.config.material_gradient.stack_total`，普通加法溢位得無限大、不拋錯，所以看結果；板重除以密度換板厚
+    溢位或小到變成 0 由 ``TunableLayersEntry._searchable`` 先擋。）"""
     if not math.isfinite(total):
         raise ValueError("材料的總深度太大，算不出來：請檢查各層厚度、板重和板材密度")
     return total
@@ -390,6 +391,7 @@ class TunableLayersEntry(_EntryBase):
             written = getattr(self.layers[item.layer], item.field)
             if written != item.initial:
                 raise ValueError(f"{item.words()}寫的是 {written}，要等於這個變數的初值 {item.initial}")
+        self._searchable()
         # 跟搜尋家族（FamilySettings）同一把尺、同一個加法順序、嚴格比（#1564 第 3 支起可調 VPR 也接成家族）：
         # #1202-1 曾經放過一格浮點尾數，但搜尋那邊不放，就變成存得進、一開跑整個材料庫被拒（見 test_material_library_vpr）。
         cap = self.max_total_depth_m
@@ -400,6 +402,20 @@ class TunableLayersEntry(_EntryBase):
             if self.initial_depth_m() > cap:
                 raise ValueError(f"初值總深 {self.initial_depth_m()} 超過材料自己的總深度上限 {cap}")
         return self
+
+    def _searchable(self) -> None:
+        """接成搜尋家族要用的數不管有沒有寫總深上限都要算得出來（#1564 第 3 支、#1202-5）：鋼板的板重（初值、範圍兩端、
+        規格）除以鋼板密度要是有限的正數，總深各種排法加得起來。材料頁清單每一列都會接一次家族，修前沒寫上限時這種一筆
+        存得進，之後材料頁整頁 500，畫面上連刪都刪不掉。"""
+        plate_index = len(self.layers) - 2
+        mass = self.variable(plate_index, _PLATE_MASS)
+        masses = [float(getattr(self.layers[plate_index], _PLATE_MASS))]
+        if mass is not None:
+            masses += [*mass.range, *(mass.choices or ())]
+        if not all(math.isfinite(value) and value > 0.0 for value in map(self.plate_thickness_m, masses)):
+            raise ValueError("鋼板板重除以鋼板密度換不成合理的板厚（太大或小到變成 0）：請檢查板重和鋼板密度")
+        self.depth_bounds()
+        self.initial_depth_m()
 
     def _vpr(self) -> None:
         backing_index, plate_index = len(self.layers) - 1, len(self.layers) - 2
