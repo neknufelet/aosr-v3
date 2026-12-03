@@ -240,11 +240,6 @@ function exceedsDepthCap(depth, cap) {
   return depth > new Float64Array(bits.buffer)[0];
 }
 
-// 接成搜尋家族時是不是多層家族（#1564）：前面有給程式調的格子，或不調的層佔深度（同伺服器材料庫 OptimizableEntry._layered）。
-function layeredStack(entry) {
-  return (entry.front_variables ?? []).length > 0 || (entry.front ?? []).some(layer => (layer.thickness_m ?? 0) !== 0);
-}
-
 // 前層的問題（#1564 第 4 支）：開了給程式調的層至少填一格、每格 0 < 下限 < 上限（不准到零）、初值在範圍內、規格合法。
 // 範圍角上做不做得出來（縫寬小於縫距…）由伺服器照材料庫的規則判。
 function frontProblem(entry) {
@@ -310,9 +305,7 @@ function tuningProblem(entry) {
   const cap = entry.max_total_depth_m, suggested = entry.suggested_total_depth_m;
   const low = stackDepth(entry, 0), high = stackDepth(entry, 1);
   if (cap != null && cap <= 0) return "合計最深要大於 0";
-  // 只有棉與空腔的照共用比法；前面有給程式調的格子或佔深度的不調層（#1564 多層家族）照伺服器那邊嚴格比（材料庫 OptimizableEntry._layered）。
-  const over = layeredStack(entry) ? (depth => depth > cap) : (depth => exceedsDepthCap(depth, cap));
-  if (cap != null && (over(low) || over(stackDepth(entry, null)))) {
+  if (cap != null && (exceedsDepthCap(low, cap) || exceedsDepthCap(stackDepth(entry, null), cap))) {
     return "合計最深要容得下最薄排法與初值總深";
   }
   // 建議總深兩端照後端同一條（材料庫 OptimizableEntry._depths）：最淺只比建議多一格尾數算排得出，建議只比最深（或合計最深）多一格也收。

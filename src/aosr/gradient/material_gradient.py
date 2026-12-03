@@ -891,7 +891,7 @@ def snap_to_specs(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesig
 def is_feasible(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesign]) -> bool:
     """θ 在盒界內、每面厚度恰是合法值、厚度＋空腔不超過總深度上限（在 θ 的精度下加，「不超過」照材料庫同一條比法
     :func:`~aosr.config.material_gradient.exceeds_depth_cap`，#1202-1：剛好等於上限多出的那一格浮點尾數照收；
-    #1564 多層的面（其他可調參數或不調的層）照取規格那邊（``gradient.extra_depth``）嚴格比）。"""
+    #1564 多層的面（其他可調參數或不調的層）同一把，上限照 ``room_under_fixed`` 扣掉不調的層，#1468）。"""
     values = checked_theta(theta, designs)
     dtype = values.dtype.type
     offset = 0
@@ -907,7 +907,8 @@ def is_feasible(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesign]
             if any(extra.choices is not None and values[first + index] not in [dtype(item) for item in extra.choices]
                    for index, extra in enumerate(design.extras)):
                 return False
-            if extras_total(thickness, cavity, depth_extras(values, design, offset)) > design_top(design, dtype):
+            if exceeds_depth_cap(float(extras_total(thickness, cavity, depth_extras(values, design, offset))),
+                                 float(design_top(design, dtype))):
                 return False
         elif exceeds_depth_cap(float(thickness + cavity), float(dtype(design.max_total_depth_m))):
             return False

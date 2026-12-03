@@ -166,7 +166,7 @@ def _snap_fits(family: FamilySettings, max_total: float, *, cavity: bool | None 
     """最薄棉放得進 ``max_total``：最薄棉＋空腔下界不超過上限（樣板沒有空氣層的家族下界當 0）。
     算法逐字同 ``material_gradient.thickness_fits``（取規格那一條加法判準，Astra 補審第十二批 #1101 第 1 條），在 θ 的精度
     float64 下算（``baseline_theta`` 建 float64、取規格與換樣板都跟著 θ 的型別；顯卡只在評分 kernel 裡轉單精度）。
-    那支在載入 JAX 的模組裡，網頁行程不能匯入；考卷核兩邊同答案。舊家族（只有棉與空腔）的「不超過」兩邊都照材料庫同一條比法
+    那支在載入 JAX 的模組裡，網頁行程不能匯入；考卷核兩邊同答案。「不超過」兩邊都照材料庫同一條比法
     （``config.material_gradient.exceeds_depth_cap``，#1202-1：十進位剛好等於上限、相加多出的那一格浮點尾數照收）。"""
     from aosr.config.material_gradient import exceeds_depth_cap  # 局部匯入：檔頭匯入區另一支合併請求正在改，不相鄰
 
@@ -174,13 +174,14 @@ def _snap_fits(family: FamilySettings, max_total: float, *, cavity: bool | None 
     low = np.float64(family.cavity_range_m[0]) if _has_cavity(family, cavity) else np.float64(0.0)
     if not family.extra and not family.fixed_depth_m:
         return not exceeds_depth_cap(float(thickness + low), float(total))
-    # #1564：同 material_gradient.fits_with——上限先扣不調的層，加法照「厚度＋空腔下界」再依序加最薄的板（多層家族照搜尋那邊嚴格比）。
+    # #1564：同 material_gradient.fits_with——上限先扣不調的層（room_under_fixed 跟共用比法同一把尺），加法照「厚度＋空腔下界」
+    # 再依序加最薄的板，「不超過」一樣照共用比法（#1468）。
     top = np.float64(room_under_fixed(max_total, family.fixed_depth_m))
     sum_ = thickness + low
     for item in family.extra:
         if item.counts_depth:
             sum_ = sum_ + np.float64(item.range_m[0])
-    return bool(sum_ <= top)
+    return not exceeds_depth_cap(float(sum_), float(top))
 
 
 def fixed_material_depth_m(material: object) -> float | None:

@@ -421,7 +421,7 @@ class TrainingSets:
         theta = checked_theta(np.asarray(values, dtype=np.float64), designs)
         for limit in depth_limits(designs):
             # 跟搜尋的可行判準同一條比法（#1202-1）：剛好等於上限、相加多出的那一格浮點尾數照收（盒界的 room 會把空腔放在下界）。
-            # 多層的面（#1564）抽樣時已照搜尋那邊的嚴格比切好（:meth:`_FamilyBox.fit`），這裡放過這一格不改它們抽到的值。
+            # 多層的面（#1564）同一把（#1468）：上限已照 room_under_fixed 扣掉不調的層。
             if exceeds_depth_cap(float(limit_total(theta, limit)), float(np.float64(limit.max_total_m))):
                 raise ValueError(f"「{material_set.label}」厚度加空腔（加板厚）超過總深度上限")
         exported = materials_from_surfaces(designs, theta, self.settings)
