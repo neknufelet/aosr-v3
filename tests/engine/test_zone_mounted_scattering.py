@@ -1,0 +1,82 @@
+"""Astra 補審 #1109 r2-N2：一筆材料貼上去再拆掉，原區明寫的散射係數不能不見。
+
+貼上去時朝房間的是貼的那幾層，方案那一區的散射照貼的那一筆（沒帶就拿掉）；原牆自己帶的散射只剩設計設定記得
+（``mounted_wall_scattering``）。修前沒有地方記，拆掉貼層放回的原牆不帶散射，計算從使用者填的 0.4 掉回整面預設值。
+數字是考卷自填的，不是哪一種真材料。"""
+from copy import deepcopy
+from pathlib import Path
+from typing import cast
+
+import pytest
+from starlette.testclient import TestClient
+
+from aosr.gui.zone_design import DesignSettings
+from aosr.gui.zone_result import derive_baseline
+from aosr.reporting.scheme import Scheme
+from tests.engine.test_gui_zone_modes import PRESET, OTHER, _cut_document, _library_with, _post, _zones, client as client
+
+OWN = {"value": 0.4, "source": "考卷自填，不是真材料的數字"}
+ROUGH = {"value": 0.83, "source": "考卷自填，不是真材料的數字"}
+
+
+def _zone(document: dict[str, object]) -> dict[str, object]:
+    return next(item for item in _zones(document)["x0"] if item.get("id") == "z1")
+
+
+def _apply(document: dict[str, object], setting: dict[str, object], result: dict[str, object]) -> None:
+    """照網頁（``zone_overview.js`` applyMethod／settingAfter）把回覆寫進方案那一區與設計設定。"""
+    zone = _zone(document)
+    zone["material"] = result["material"]
+    if "scattering" in result:
+        zone["scattering"] = result["scattering"]
+    else:
+        zone.pop("scattering", None)
+    if "mounted_wall_scattering" in result:
+        setting["mounted_wall_scattering"] = result["mounted_wall_scattering"]
+    else:
+        setting.pop("mounted_wall_scattering", None)
+
+
+@pytest.mark.parametrize("pasted_scattering", [None, ROUGH], ids=["plain", "rough"])
+def test_pasting_then_unwrapping_brings_back_the_zone_scattering(client: TestClient, tmp_path: Path,
+                                                                 pasted_scattering: dict[str, object] | None) -> None:
+    entry: dict[str, object] = {"kind": "fixed", "id": "rough_panel", "label": "粗面板（考卷自編）", "provenance": "measured", "source": "考卷自填",
+             "material": {"kind": "assembly", "backing": "rigid", "layers": [
+                 {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 19100.0, "material_class": "fibrous"}]}}
+    if pasted_scattering is not None:
+        entry["scattering"] = pasted_scattering
+    _library_with(tmp_path, entry)
+    document = _cut_document()
+    _zone(document)["scattering"] = OWN
+    wall = deepcopy(_zone(document)["material"])
+    setting: dict[str, object] = {}
+    status, pasted = _post(client, document, "z1", choice="fixed", material_id=PRESET if pasted_scattering is None else "rough_panel")
+    assert status == 200 and cast(dict[str, object], pasted["material"])["kind"] == "mounted_on_wall", pasted
+    assert pasted.get("scattering") == pasted_scattering
+    _apply(document, setting, pasted)
+    status, unwrapped = _post(client, document, "z1", choice="original", **setting)
+    assert status == 200 and unwrapped["origin"] == "unwrapped" and unwrapped["material"] == wall, unwrapped
+    assert unwrapped.get("scattering") == OWN, "拆掉貼層放回的原牆，散射係數不見了"
+
+
+def test_pasting_over_a_paste_and_saving_keeps_the_record(client: TestClient) -> None:
+    """貼上之後再換一筆貼（原牆照舊是同一面），紀錄跟著傳下去；設計設定存檔讀回照樣在，結果頁的原牆基準也照它。"""
+    document = _cut_document()
+    _zone(document)["scattering"] = OWN
+    setting: dict[str, object] = {}
+    status, first = _post(client, document, "z1", choice="fixed", material_id=PRESET)
+    assert status == 200, first
+    _apply(document, setting, first)
+    status, second = _post(client, document, "z1", choice="fixed", material_id=OTHER, **setting)
+    assert status == 200 and second["origin"] == "unwrapped" and second["mounted_wall_scattering"] == OWN, second
+    _apply(document, setting, second)
+    design = DesignSettings.model_validate({"scheme_id": "room109", "zones": {"x0": {"z1": {"mode": "fixed", **setting}}}})
+    saved = DesignSettings.model_validate_json(design.model_dump_json())
+    record = saved.zones["x0"]["z1"].mounted_wall_scattering
+    assert record is not None and record.model_dump(mode="json") == OWN
+    baseline = derive_baseline(Scheme.model_validate(document), settings=saved)
+    row = next(zone for zone in baseline.zones if zone.wall == "x0" and zone.zone_id == "z1")
+    assert row.source == "unwrapped" and row.baseline_scattering == record
+    # 沒有紀錄（舊設計設定）照舊：拆下來的原牆不帶散射。
+    plain = derive_baseline(Scheme.model_validate(document))
+    assert next(zone for zone in plain.zones if zone.wall == "x0" and zone.zone_id == "z1").baseline_scattering is None
