@@ -121,12 +121,19 @@ def wool_layer(layers: Sequence[Layer]) -> int | None:
     return next((index for index in range(len(layers), 0, -1) if isinstance(layers[index - 1], PorousLayer)), None)
 
 
-def untuned_depth_m(layers: Sequence[Layer], tuned: Collection[int]) -> float:
-    """調厚度的那一層棉（:func:`wool_layer`）與空氣以外、板厚不是變數的層佔的深度（公尺；``tuned`` 是板厚當變數的層號，
-    從房間側 1 起）；前面不調的薄棉照它的厚度算。搜尋端組設計（``gradient.surface_design``）與材料庫接成家族用同一支，兩邊逐位相同。"""
+def cavity_layers(layers: Sequence[Layer]) -> list[int]:
+    """搜尋當空腔調的空氣層（層號，從房間側 1 起）：棉（:func:`wool_layer`）後面的空氣層；沒有棉時是每一層空氣（#1564）。
+    棉前面的空氣層（例如可調 VPR 固定前層裡的一道空隙）不是空腔，算不調的層。"""
     wool = wool_layer(layers)
-    return sum((layer_depth_m(layer) for index, layer in enumerate(layers, start=1)
-                if index != wool and not isinstance(layer, AirLayer) and index not in tuned), 0.0)
+    return [index for index, layer in enumerate(layers, start=1) if isinstance(layer, AirLayer) and (wool is None or index > wool)]
+
+
+def untuned_depth_m(layers: Sequence[Layer], tuned: Collection[int]) -> float:
+    """調厚度的那一層棉（:func:`wool_layer`）與空腔（:func:`cavity_layers`）以外、板厚不是變數的層佔的深度（公尺；``tuned``
+    是板厚當變數的層號，從房間側 1 起）；棉前面不調的薄棉、空隙照它的厚度算。搜尋端組設計（``gradient.surface_design``）與
+    材料庫接成家族用同一支，兩邊逐位相同。"""
+    skipped = {wool_layer(layers), *cavity_layers(layers), *tuned}
+    return sum((layer_depth_m(layer) for index, layer in enumerate(layers, start=1) if index not in skipped), 0.0)
 
 
 class _EntryBase(BaseModel):

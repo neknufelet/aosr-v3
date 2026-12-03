@@ -137,9 +137,17 @@ def _layers(material: Mapping[str, object]) -> list[Mapping[str, object]]:
     return [layer for layer in layers if isinstance(layer, Mapping)] if isinstance(layers, list) else []
 
 
+def _wool_and_cavities(layers: Sequence[Mapping[str, object]]) -> tuple[int | None, list[int]]:
+    """搜尋調厚度的棉（最後一層多孔層）與當空腔調的空氣層（棉後面的；沒有棉時每一層）的位置，從 0 起
+    （同 :func:`aosr.materials.library.wool_layer`／``cavity_layers``，這裡讀的是 JSON 構造）。"""
+    porous = [index for index, layer in enumerate(layers) if layer.get("kind") == "porous"]
+    wool = porous[-1] if porous else None
+    return wool, [index for index, layer in enumerate(layers) if layer.get("kind") == "air" and (wool is None or index > wool)]
+
+
 def has_air_layer(material: Mapping[str, object]) -> bool:
-    """構造有空氣層（``kind = "air"``）：搜尋設計照這一層開空腔變數（``surface_design._surface_design`` 同一條）。"""
-    return any(layer.get("kind") == "air" for layer in _layers(material))
+    """構造有當空腔的空氣層（棉後面的 ``kind = "air"``）：搜尋設計照這一層開空腔變數（``surface_design._surface_design`` 同一條）。"""
+    return bool(_wool_and_cavities(_layers(material))[1])
 
 
 def porous_identity(material: Mapping[str, object]) -> list[dict[str, object]]:
@@ -375,12 +383,14 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
     （訓練照同一條「厚度＋空腔不超過上限」抽樣，盒子不是整塊長方形；Fable 審第二包 B1、B2）。
     比這一場匯出下限淺的空氣層匯出時拿掉（:func:`_cavities` 同一條）：一層都沒留下的就是沒有空氣層的構造（空腔 0），
     要訓練見過沒有空氣層的構造；留下的每一層要在訓練真的留下的空腔範圍裡。"""
-    def thick(kind: str) -> list[float]:
-        return [float(value) for layer in layers if layer.get("kind") == kind
-                and isinstance(value := layer.get("thickness_m"), (int, float))]
+    wool, gaps = _wool_and_cavities(layers)
+
+    def thick(places: Sequence[int]) -> list[float]:
+        return [float(value) for index in places if isinstance(value := layers[index].get("thickness_m"), (int, float))]
+    # 只看搜尋調的那一層棉與棉後面的空腔（#1564 第 3 支）：可調 VPR 前面不調的薄棉、空隙不是訓練的變數。
     problems = [f"固定面的構造 {preset_id} 的棉厚 {value:g} m 超出訓練過的 {list(seen.thickness_m)}"
-                for value in thick("porous") if not seen.thickness_m[0] <= value <= seen.thickness_m[1]]
-    cavities = thick("air")
+                for value in thick(() if wool is None else (wool,)) if not seen.thickness_m[0] <= value <= seen.thickness_m[1]]
+    cavities = thick(gaps)
     kept = [value for value in cavities if value >= min_cavity_m]
     if not kept and not _seen_bare(seen, min_cavity_m):
         trained = f"訓練過的空腔 {list(seen.cavity_m)}" if seen.cavity_m is not None else "訓練沒留下空氣層"
@@ -390,7 +400,7 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
     elif seen.cavity_m is not None:
         problems += [f"固定面的構造 {preset_id} 的空腔 {value:g} m 超出訓練過的 {list(seen.cavity_m)}"
                      for value in kept if not seen.cavity_m[0] <= value <= seen.cavity_m[1]]
-    depth = sum(thick("porous")) + sum(cavities)
+    depth = sum(thick(() if wool is None else (wool,))) + sum(cavities)
     if depth > seen.max_total_depth_m:
         problems.append(f"固定面的構造 {preset_id} 的棉加空腔總深 {depth:g} m 超出訓練過的上限 {seen.max_total_depth_m:g} m")
     return problems

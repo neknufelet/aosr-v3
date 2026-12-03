@@ -256,7 +256,7 @@ def snapshot_bytes(entries: Sequence[SearchEntry], fixed: Sequence[FixedEntry] =
 
 
 class Snapshot(NamedTuple):
-    """讀回的快照：接成家族的可最佳化材料、准用清單點名的使用者固定材料（v1 沒有，是空的）。"""
+    """讀回的快照：接成家族的使用者材料（可最佳化材料與可調 VPR）、准用清單點名的使用者固定材料（v1 沒有，是空的）。"""
 
     materials: tuple[SearchEntry, ...]
     fixed: tuple[FixedEntry, ...]
@@ -278,7 +278,7 @@ def read_snapshot_entries(path: Path, sha256: str) -> Snapshot:
 
 
 def read_snapshot(path: Path, sha256: str) -> tuple[SearchEntry, ...]:
-    """快照裡接成家族的可最佳化材料（:func:`read_snapshot_entries` 的前半）。"""
+    """快照裡接成家族的使用者材料（:func:`read_snapshot_entries` 的前半）。"""
     return read_snapshot_entries(path, sha256).materials
 
 

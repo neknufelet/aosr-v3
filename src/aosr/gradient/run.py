@@ -99,9 +99,9 @@ from aosr.gradient.template_segment import (
     TemplateResult, finished_result, resume_template_rounds, run_template_rounds,
 )
 from aosr.materials.construction_models import SurfaceMaterial
-from aosr.materials.library import FixedEntry, OptimizableEntry
+from aosr.materials.library import FixedEntry
 from aosr.materials.search_library import (
-    PresetMaterial, SearchMaterials, fixed_candidates, read_snapshot_entries, with_user_materials, with_user_presets,
+    PresetMaterial, SearchEntry, SearchMaterials, fixed_candidates, read_snapshot_entries, with_user_materials, with_user_presets,
 )
 from aosr.gradient.boundary import (BoundaryKey, material_keys, named_materials, partition_identity, scheme_patch_keys, surface_ids)
 from aosr.physics.fem_reduced_boundary import boundary_patches, PatchKeys
@@ -545,7 +545,7 @@ def project_materials(project: GradientProject) -> SearchMaterials:
     """這一跑的材料：讀 ``settings_path`` 與產品構造預設清單，有材料快照就把快照裡的使用者材料接成家族
     （讀資料夾裡那份、SHA-256 要等於記的，不讀網頁資料夾裡現在的材料庫）；步數上限還沒套。"""
     settings = load_material_gradient_settings(project.settings_path)
-    entries: tuple[OptimizableEntry, ...] = ()
+    entries: tuple[SearchEntry, ...] = ()
     if project.materials_path is not None and project.materials_sha256 is not None:
         entries = read_snapshot_entries(Path(project.materials_path), project.materials_sha256).materials
     return with_user_materials(settings, presets_table(), entries)
@@ -694,7 +694,7 @@ def check_user_families(materials: SearchMaterials, frequencies_hz: Sequence[flo
                         sound_speed_m_s: float) -> None:
     """開跑前把每個接進來的使用者家族都真的建一次（#1082 段 2-3a）：換樣板會換到每一個家族，不先擋會在搜尋半路才壞。
 
-    每一筆：用它的樣板建一面設計（一層多孔、最多一層空腔、厚度界照合法厚度）、初值要在盒界內而且可行、
+    每一筆：用它的樣板建一面設計（調厚度的最後一層多孔、棉後面最多一層空腔、厚度界照合法厚度）、初值要在盒界內而且可行、
     樣板在這一場搜尋的頻點算得出垂直入射阻抗（空氣照方案場景、多孔範圍照產品設定，跟 :func:`load_problem` 同一組）。
     物理拒算（例如小松模型流阻出了手動試算範圍）原文照轉、前面點名是哪一筆材料的多孔層；範圍數字只住設定檔，這裡不重寫。
     """

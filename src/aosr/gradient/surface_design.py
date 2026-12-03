@@ -25,7 +25,7 @@ from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import (
     AirLayer, Assembly, ConstantImpedance, Layer, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
 )
-from aosr.materials.library import tuned_layer, untuned_depth_m, wool_layer
+from aosr.materials.library import cavity_layers, tuned_layer, untuned_depth_m, wool_layer
 from aosr.materials.variable_names import variable_name
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.search_library import FixedCandidate, PresetMaterial
@@ -117,8 +117,9 @@ class SurfaceDesign:
         wool = wool_layer(self.material.layers)
         if self.thickness_variable is None or wool is None or self.thickness_variable != variable_name(wool, _THICKNESS):
             raise ValueError(f"面 {self.surface_id} 的厚度變數必須是樣板裡最後一層多孔層的厚度")
-        if self.cavity_variable is not None and kinds.get(self.cavity_variable) is not AirLayer:
-            raise ValueError(f"面 {self.surface_id} 的空腔變數必須是樣板裡空氣層的厚度")
+        if self.cavity_variable is not None and self.cavity_variable not in {
+                variable_name(index, _THICKNESS) for index in cavity_layers(self.material.layers)}:
+            raise ValueError(f"面 {self.surface_id} 的空腔變數必須是樣板裡棉後面那一層空氣層的厚度")
         expected = (*(name for name in (self.thickness_variable, self.cavity_variable) if name is not None),
                     *(extra.name for extra in self.extras))
         if self.variables != expected:
@@ -233,7 +234,7 @@ def _surface_design(surface_id: str, preset_id: str, settings: MaterialGradientS
     if not isinstance(material, Assembly):
         raise ValueError(f"preset {preset_id} 不是多層構造，沒有厚度可當設計變數")
     wool = wool_layer(material.layers)
-    air = [index for index, layer in enumerate(material.layers, start=1) if isinstance(layer, AirLayer)]
+    air = cavity_layers(material.layers)
     if wool is None or len(air) > 1:
         raise ValueError(f"preset {preset_id} 必須有棉板（調厚度的是最後一層棉）、最多一層空腔（板、布、前面不調的薄棉可以有，#1564）")
     thickness = variable_name(wool, _THICKNESS)

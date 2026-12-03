@@ -31,7 +31,7 @@ from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.materials import library, search_library
-from aosr.materials.construction_models import Assembly, BoardLayer, PorousLayer
+from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, PorousLayer
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine.test_gui_gradient_jobs import _scheme
@@ -227,3 +227,36 @@ def test_old_settings_are_untouched_without_a_tunable_vpr() -> None:
     base = load_material_gradient_settings(config_path("material_gradient.toml"))
     materials = _materials()
     assert isinstance(materials.settings, MaterialGradientSettings) and materials.settings == base and materials.entries == ()
+
+
+# ---- 審查補的（Fable，#1564 第 3 支）：棉前面的空隙、固定面涵蓋 ----
+
+_GAPPED: list[Doc] = [{"kind": "slotted", "thickness_m": 0.012, "slot_width_m": 0.004, "open_area": 0.2},
+                      {"kind": "air", "thickness_m": 0.02}]
+
+
+def test_an_air_gap_in_front_of_the_plate_is_fixed_depth_not_a_cavity() -> None:
+    """長縫板後面隔 2 cm 空氣再接鋼板＋背襯：那道空隙算進總深與不調的層深度，不變成空腔變數；
+    起跑初值放得下、匯出原樣留著它（以前空隙不算深度、還被當成範圍 0～0 的空腔，起跑就超出盒界）。"""
+    entry = _load(_vpr(layers=[*_GAPPED, {"kind": "board", "surface_mass_kg_m2": 11.775, "resistance_pa_s_m": 0.0},
+                               cast(list[Doc], _vpr()["layers"])[1]],
+                       variables=[_mass(layer=2), _thickness(layer=3)], max_total_depth_m=0.2))
+    assert entry.initial_depth_m() == pytest.approx(0.032 + 0.0015 + 0.08, abs=1e-15)
+    materials = _materials(entry)
+    assert materials.settings.family[-1].fixed_depth_m == pytest.approx(0.032, abs=1e-15)
+    designs = _designs(materials)
+    assert designs[0].variables == ("layer4.thickness_m", "layer3.thickness_m") and designs[0].cavity_variable is None
+    theta = search.baseline_theta(designs)
+    assert search.is_feasible(theta, designs)
+    material = next(item for item in materials_from_surfaces(designs, theta, materials.settings).values() if item is not None)
+    assert isinstance(material, Assembly) and [layer.kind for layer in material.layers] == ["slotted", "air", "board", "porous"]
+    assert material.layers[1] == AirLayer(thickness_m=0.02)
+
+
+def test_fixed_surface_coverage_checks_only_the_backing_not_the_front_wool() -> None:
+    """固定面放可調 VPR 的樣板：涵蓋檢查只拿背襯（調厚度的那一層）對訓練過的厚度，前面 1 cm 的薄棉不算棉厚。"""
+    from aosr.gradient import surrogate_coverage
+
+    materials = _materials(_load(_faced()))
+    trained = surrogate_coverage.family_coverage(materials.settings, materials.presets)
+    assert surrogate_coverage._fixed_preset_problems(materials.settings, materials.presets, [VPR], trained) == []
