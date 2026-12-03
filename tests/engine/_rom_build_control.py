@@ -1,32 +1,37 @@
-"""#1031 起點控制答案：由 2b1b78f6 實量，數值與實解點不隨產品重錄。"""
+"""#1031 起點控制答案：原本由 2b1b78f6 實量；數值與實解點不隨產品重錄。
+
+#1612 第二步（基底與投影逐輪長大）刻意換了基底的截斷位置，在 commit 那一格的主線加上第二步（就是改這一檔的那顆提交）單緒重量一次：
+三題每輪實解點、完整解次數、停因都跟 2b1b78f6 逐點相同（重量時比過）；只有 whole 第二輪的秩 295→310 與殘差變了
+（每批各自截斷，留下的方向比整份重做多一些，殘差 4.49e-5→3.88e-5）。
+"""
 
 CONTROL_JSON = r'''
 {
-  "commit": "2b1b78f6384fc34a4a29b941678f5afdc8d319ef",
-  "environment": "CPU; OpenBLAS/MKL/OMP threads=1; measured 2026-11-07",
+  "commit": "ef45521ac2dcedf4000284476fe07231f2cb19c4 plus the #1612 step-2 change in this file's own commit",
+  "environment": "CPU; OpenBLAS/MKL/OMP threads=1; measured 2026-12-03 with #1612 step 2 growing basis",
   "cases": {
     "whole": {
       "full_solves": 96,
       "snapshots": 192,
-      "rank": 295,
+      "rank": 310,
       "rounds": [
         {
           "round": 0,
           "snapshots": 128,
           "rank": 182,
           "candidates": 96,
-          "max_residual": 0.002234995662139261,
-          "median_residual": 2.990395525015749e-06,
+          "max_residual": 0.002234994674704384,
+          "median_residual": 2.9903988214099555e-06,
           "proposed": 32,
           "solved": 32
         },
         {
           "round": 1,
           "snapshots": 192,
-          "rank": 295,
+          "rank": 310,
           "candidates": 96,
-          "max_residual": 4.494879510969923e-05,
-          "median_residual": 4.5468947263987573e-08,
+          "max_residual": 3.8773519727959294e-05,
+          "median_residual": 3.003988145487558e-08,
           "proposed": 32,
           "solved": 0
         }
@@ -572,8 +577,8 @@ CONTROL_JSON = r'''
           "snapshots": 4,
           "rank": 8,
           "candidates": 28,
-          "max_residual": 0.05629901828377941,
-          "median_residual": 0.02724918084533004,
+          "max_residual": 0.05629901828377914,
+          "median_residual": 0.027249180845329582,
           "proposed": 28,
           "solved": 8
         },
@@ -582,8 +587,8 @@ CONTROL_JSON = r'''
           "snapshots": 12,
           "rank": 24,
           "candidates": 20,
-          "max_residual": 0.002490873785118478,
-          "median_residual": 0.0014908511441824655,
+          "max_residual": 0.002490873785118113,
+          "median_residual": 0.0014908511441829846,
           "proposed": 20,
           "solved": 0
         }
