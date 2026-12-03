@@ -121,6 +121,7 @@ function bindBars() {
       // 離開前那一次自動存檔可能把算過的那一份存成新的名字：帶著方案名字的連結換成現在開著的這一份（審查 #1443 第 6 條）。
       const target = new URL(link.href, location.href);
       if (target.searchParams.has("scheme") && openedId) target.searchParams.set("scheme", openedId);
+      window.leavingAsked = true;  // 問過了：app.js 的離頁那一問不再跳
       location.assign(target.href);
     });
   };
