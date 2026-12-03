@@ -14,13 +14,15 @@ import pytest
 import aosr.gui.gradient_follow as follow_module
 from aosr.gradient import folder_files
 from aosr.gui.gradient_follow import FIXED_WORDS, TUNABLE_WORDS
+from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.materials import library
 from aosr.materials.search_library import SNAPSHOT_FILE, snapshot_bytes
+from aosr.reporting.scheme import Scheme
 from tests.engine.test_gui_gradient_follow import (
-    NEW_WOOL, OLD_WOOL, _follow, _renamed, _tried_job, _tried_labels)
-from tests.engine.test_gui_gradient_jobs import FakeLauncher, Record, _data
-from tests.engine.test_material_gradient_library import FIXED, USER, _optimizable
+    NEW_WOOL, OLD_PANEL, OLD_WOOL, _follow, _renamed, _tried_job, _tried_labels)
+from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, Record, _data, _jobs
+from tests.engine.test_material_gradient_library import FIXED, USER, _fixed, _optimizable
 
 Labels = list[str]
 
@@ -115,3 +117,39 @@ def test_an_inner_snapshot_that_fails_its_hash_is_not_trusted(tmp_path: Path) ->
     detail = _follow(data_dir, launcher).detail(job_id)
     assert _tried_labels(detail) == [f"{NEW_WOOL}{TUNABLE_WORDS}"]
     assert NEW_WOOL in cast(str, detail["template_names_note"])
+
+
+def _fixed_zone_job(tmp_path: Path, *, library_at_start: bool) -> tuple[Path, FakeLauncher, str]:
+    """前牆 r0_c1（固定區）整塊換成使用者固定材料（舊名），開一跑；``library_at_start``：開跑那一刻使用者材料庫有沒有這一筆
+    （有就會帶 ``--materials``、工作資料夾留一份快照）。開跑之後現在的材料庫都放同一筆。"""
+    data_dir = _data(tmp_path)
+    path = data_dir / "schemes" / f"{NAME}.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    zone = next(item for item in document["scene"]["surface_zones_by_wall"]["x0"] if item["id"] == "r0_c1")
+    zone["material"] = _fixed().surface_material().model_dump(mode="json")
+    path.write_text(Scheme.model_validate(document).model_dump_json(), encoding="utf-8")
+    if library_at_start:
+        user_library_path(data_dir).write_text(library.dump_user_library((_fixed(),)), encoding="utf-8")
+    launcher = FakeLauncher()
+    job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest())["job_id"])
+    snapshot = data_dir / "gradient" / job_id / USER_LIBRARY_NAME
+    assert snapshot.is_file() is library_at_start
+    user_library_path(data_dir).write_text(library.dump_user_library((_fixed(),)), encoding="utf-8")
+    return data_dir, launcher, job_id
+
+
+def test_a_lost_library_snapshot_still_names_the_replaced_fixed_zone(tmp_path: Path) -> None:
+    """#1201-a：開跑時帶了使用者材料庫（``--materials``），工作資料夾那份快照之後不見了。修前當成「開跑時材料庫是空的」
+    只比內建，使用者固定材料換上去的那一區不點名、基準警告整句消失（放一份壞 JSON 反而會講）。應有的快照遺失要跟
+    讀不進來一樣，退回現在的材料庫比。"""
+    data_dir, launcher, job_id = _fixed_zone_job(tmp_path, library_at_start=True)
+    (data_dir / "gradient" / job_id / USER_LIBRARY_NAME).unlink()
+    warning = _follow(data_dir, launcher).detail(job_id)["baseline_warning"]
+    assert isinstance(warning, str) and f"「{OLD_PANEL}」" in warning and "r0_c1" in warning, warning
+
+
+def test_a_run_started_without_user_materials_still_compares_with_builtins_only(tmp_path: Path) -> None:
+    """對照 #1201-a：開跑時使用者材料庫是空的（沒帶 ``--materials``，本來就沒有快照），那一區只是一個固定阻抗、不是從材料庫
+    選上去的；之後材料庫才加了同一份，不該拿現在的材料庫回頭替舊那一跑點名。"""
+    data_dir, launcher, job_id = _fixed_zone_job(tmp_path / "empty", library_at_start=False)
+    assert _follow(data_dir, launcher).detail(job_id)["baseline_warning"] is None

@@ -326,7 +326,9 @@ class GradientFollow:
         except (OSError, ValueError):
             return RIGID_BASELINE_WARNING if rigid and (design is None or design.original_scheme_id is None) else None
         started, problem = self._started_library(job_id)
-        library = started if adoption is None and problem != SNAPSHOT_UNREADABLE else self._library()[0]
+        # 開跑時帶了使用者材料庫、快照卻不見了（#1201-a）：跟讀不進來一樣退回現在的材料庫，不當成開跑時材料庫是空的。
+        lost = problem == SNAPSHOT_UNREADABLE or (problem == SNAPSHOT_ABSENT and self.gradient.started_with_materials(job_id))
+        library = started if adoption is None and not lost else self._library()[0]
         # 准用清單的固定材料只在還沒存成方案時要講（照這一跑計畫實際跑的那幾個）；存成之後選上固定材料的區由
         # ``replaced_unseen`` 點名，選上家族的區拆得回原牆，不再講「可能被整塊換掉」（審查）。
         allowed = plan.get("allowed") if isinstance(plan, dict) else None

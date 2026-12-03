@@ -461,6 +461,12 @@ class GradientJobs:
             raise FileNotFoundError(f"沒有這一跑：{job_id}")
         return GradientJob.model_validate_json(path.read_text(encoding="utf-8"))
 
+    def started_with_materials(self, job_id: str) -> bool:
+        """這一跑開跑那一步有沒有帶使用者材料庫（``--materials``，工作資料夾會留一份快照）：分得出「開跑時材料庫是空的」
+        與「應該有的快照不見了」（#1201-a）。"""
+        steps = self._job(job_id).steps
+        return bool(steps) and steps[0].kind == "start" and "--materials" in steps[0].argv
+
     def _save(self, job: GradientJob) -> None:
         write_text_atomic(self._dir(job.job_id) / "job.json", job.model_dump_json())
 
