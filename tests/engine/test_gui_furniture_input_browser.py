@@ -11,6 +11,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine.test_gui_browser import _assert_quiet, _assert_text_is_formatted, _open, _serve, browser as browser
 from tests.engine.test_gui_furniture_problem_text import assert_chinese_lines
 from tests.engine import _speaker_setup_cases as speaker_cases
+from tests.engine.test_scheme_furniture import _validation_document
 
 
 def test_input_bad_furniture_plan_shows_chinese_problem_lines(browser: Browser, tmp_path: Path) -> None:
@@ -36,6 +37,8 @@ def test_input_bad_furniture_plan_shows_chinese_problem_lines(browser: Browser, 
             "左聲道喇叭 z 座標、右聲道喇叭 z 座標：高度 0.93501 m 跟擺法推出值不同：桌面頂 0.73 m＋聲學中心離箱底 0.205 m＝0.935 m",
             "第 1 件家具（書桌，桌板）：超出房間接觸界線"]
         _assert_text_is_formatted(page)
+        # 底列那一行看得到的字要帶條數（審查 #1459 第 6 條：之前只截圖，拿掉「（共 2 條）」照樣綠）。
+        assert page.locator("#check-plan").inner_text().endswith("（共 2 條） ▸")
         assert all("422" in error for error in watched.console_errors), watched.console_errors
         assert not watched.page_errors
         page.locator("#check-state").screenshot(path=str(tmp_path / "furniture-problems.png"))  # 平面圖問題寫在底列那一行，訊息列不再顯示第二次（#1264 IA01c 第三刀）
@@ -104,3 +107,56 @@ def test_input_furniture_notice_is_cleared_when_a_plain_scheme_is_opened_next(br
         assert before.furniture is None
         assert Scheme.model_validate_json(plain.read_text()).furniture == before.furniture
         _assert_quiet(watched)
+
+
+def test_check_line_keeps_a_furniture_id_with_a_full_width_semicolon(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1459 第 5 條：家具代號可以有全形分號（「桌；左」）。書桌超出房間時，底列那一行照伺服器分開給的欄名照寫、只縮短白話，
+    不准在代號裡的分號切斷，變成「第 1 件家具（書桌，桌」。"""
+    document = speaker_cases.document("desk")
+    document["scheme_id"] = "semicolon-desk"
+    item = cast(list[dict[str, object]], document["furniture"])[0]
+    item["furniture_id"] = "桌；左"
+    cast(dict[str, object], item["placement"])["forward_m"] = 10
+    (tmp_path / "schemes").mkdir()
+    (tmp_path / "schemes" / "semicolon-desk.json").write_text(Scheme.model_validate(document).model_dump_json())
+    with _serve(tmp_path) as url, _open(browser, url) as watched:
+        page = watched.page
+        page.wait_for_function("openedId === 'semicolon-desk'")
+        wait_settled(page)
+        assert page.locator("#check-plan").inner_text() == "第 1 件家具（書桌，桌；左）：超出房間接觸界線 ▸"
+        assert all("422" in error for error in watched.console_errors), watched.console_errors
+        assert not watched.page_errors
+
+
+def _check_line(browser: Browser, tmp_path: Path, document: dict[str, object]) -> str:
+    """把 ``document`` 存成最新的那一份、開頁（開頁那一下自己打開它），等平面圖檢查回來，回底列平面圖那一顆的字。"""
+    name = cast(str, document["scheme_id"])
+    (tmp_path / "schemes").mkdir()
+    (tmp_path / "schemes" / f"{name}.json").write_text(Scheme.model_validate(document).model_dump_json())
+    with _serve(tmp_path) as url, _open(browser, url) as watched:
+        page = watched.page
+        page.wait_for_function(f"openedId === '{name}'")
+        wait_settled(page)
+        words = page.locator("#check-plan").inner_text()
+        assert all("422" in error for error in watched.console_errors), watched.console_errors
+        assert not watched.page_errors
+    return words
+
+
+def test_check_line_keeps_a_semicolon_inside_the_message_of_a_blocked_pair(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1459 第 5 條複查：代號在白話本體裡（不在欄名的括號裡）也不准被「；」切掉。書桌代號「桌；左」擋住左喇叭到主位的
+    直達路徑，底列那一行要寫完整的代號，不是「…直達路徑被家具 桌」。"""
+    document = _validation_document("main") | {"scheme_id": "semicolon-blocked"}
+    cast(list[dict[str, object]], document["furniture"])[0]["furniture_id"] = "桌；左"
+    assert _check_line(browser, tmp_path, document) == "左聲道喇叭 → 主位：不符合擺位要求：直達路徑被家具 桌；左 擋住 ▸"
+
+
+def test_check_line_keeps_a_semicolon_inside_a_seat_id_outside_brackets(browser: Browser, tmp_path: Path) -> None:
+    """審查 #1459 第 5 條複查：座位代號寫在欄名裡、不在括號裡（「座位 側；後」）。書桌擋住左喇叭到這個座位的直達路徑，
+    底列那一行照寫完整的欄名與白話，不是在代號的分號切成「左聲道喇叭 → 座位 側」。"""
+    document = _validation_document("side") | {"scheme_id": "semicolon-seat"}
+    for point in cast(list[dict[str, object]], cast(dict[str, object], document["receiver_set"])["points"]):
+        if point["receiver_id"] == "side":
+            point["receiver_id"] = "側；後"
+    assert _check_line(browser, tmp_path, document) == (
+        "左聲道喇叭 → 座位 側；後：不符合擺位要求：直達路徑被家具 desk 擋住 ▸")

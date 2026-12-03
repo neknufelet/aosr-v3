@@ -14,7 +14,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from aosr.config.paths import CONFIG_DIR
-from aosr.gui.advanced_params import AdvancedParams, Value, load_advanced_params, resolved_default
+from aosr.gui.advanced_params import AdvancedParams, Param, Value, load_advanced_params, resolved_default
 from aosr.gui.model_catalogue import catalogue_listing
 
 REGISTRY_FILE: Final = "advanced_params.toml"
@@ -24,6 +24,8 @@ CATALOGUE_FILE: Final = "model_catalogue.toml"
 CATALOGUE: Final = Path(__file__).resolve().parent / CATALOGUE_FILE
 RANGES: Final = CONFIG_DIR / "porous_model_ranges.toml"
 PAGE: Final = Path(__file__).resolve().parent / "static" / "params.html"
+# 第三階段搜尋設定（材料梯度）：服務可以另給一份（GuiSettings.gradient_settings，搜尋預覽與開跑讀的那一份），清單照那一份寫。
+GRADIENT_SETTINGS_FILE: Final = "material_gradient.toml"
 
 
 @cache
@@ -55,13 +57,23 @@ def advanced_text(key: str) -> str:
     return value
 
 
-def params_listing() -> dict[str, object]:
-    """整份清單，預設值已解析；``default_from`` 講數字住哪一檔哪一格。"""
+def _in_service(param: Param, settings_path: Path | None) -> tuple[Param, Path]:
+    """這一條去哪一個目錄讀預設。``settings_path`` 是服務實際讀的第三階段設定（沒另給是 ``None``）：指到那一檔的條目改指這一份
+    （檔名照它、目錄是它所在的目錄），其餘照設定目錄（審查 #1358 第 3 條：之前清單固定讀設定目錄那一份，顯示的跟服務實際用的不同）。"""
+    if settings_path is None or param.source is None or param.source.file != GRADIENT_SETTINGS_FILE:
+        return param, CONFIG_DIR
+    moved = param.model_copy(update={"source": param.source.model_copy(update={"file": settings_path.name})})
+    return moved, settings_path.parent
+
+
+def params_listing(settings_path: Path | None = None) -> dict[str, object]:
+    """整份清單，預設值已解析；``default_from`` 講數字住哪一檔哪一格。``settings_path`` 見 ``_in_service``。"""
     registry = advanced_params()
     rows: list[dict[str, object]] = []
-    for param in registry.param:
+    for listed in registry.param:
+        param, directory = _in_service(listed, settings_path)
         row = param.model_dump(mode="json", exclude={"source", "default"})
-        row["default"] = resolved_default(param, CONFIG_DIR)
+        row["default"] = resolved_default(param, directory)
         row["default_from"] = (f"{param.source.file} 的 {param.source.key}" if param.source is not None
                                else REGISTRY_FILE if param.default is not None else None)
         rows.append(row)
@@ -69,13 +81,13 @@ def params_listing() -> dict[str, object]:
             "catalogue": CATALOGUE_FILE, **model_catalogue()}
 
 
-async def _listing(request: Request) -> Response:
-    return JSONResponse(params_listing())
-
-
 async def _page(request: Request) -> Response:
     return FileResponse(PAGE, media_type="text/html")
 
 
-def params_routes() -> list[Route]:
-    return [Route("/params", _page), Route("/api/params", _listing)]
+def params_routes(settings_path: Path | None = None) -> list[Route]:
+    """``settings_path``：服務實際讀的第三階段設定（``GradientService.settings_path``），清單照它寫。"""
+    async def listing(request: Request) -> Response:
+        return JSONResponse(params_listing(settings_path))
+
+    return [Route("/params", _page), Route("/api/params", listing)]

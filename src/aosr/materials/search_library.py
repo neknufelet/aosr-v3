@@ -69,6 +69,10 @@ class LibraryPreset(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     id: str
     material: dict[str, object]
+    # 材料庫那一筆自己帶的散射係數：搜尋放上這一種的那一片評分與匯出都用它（同固定候選 FixedCandidate，#1400；
+    # 逐塊審主線第二步「構造與實測輸入」高 2-04：修前只帶構造，評分照方案原牆那一區的散射）。沒帶是 None、不寫出來，
+    # 沒帶散射的材料快照逐位不變。
+    scattering: MaterialScattering | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 SearchEntry: TypeAlias = OptimizableEntry | TunableLayersEntry
@@ -191,7 +195,8 @@ def vpr_search_family(entry: TunableLayersEntry) -> tuple[FamilySettings, Librar
             fixed_depth_m=untuned_depth_m(layers, () if mass is None else (plate_index + 1,)))
     except ValueError as error:  # pydantic 的 ValidationError 也是 ValueError
         raise MaterialsRefused(f"{_name(entry)}接不成搜尋家族：{error}") from error
-    return family, LibraryPreset(id=entry.id, material=Assembly(layers=layers, backing="rigid").model_dump(mode="json"))
+    return family, LibraryPreset(id=entry.id, material=Assembly(layers=layers, backing="rigid").model_dump(mode="json"),
+                                 scattering=entry.scattering)
 
 
 def zone_wall_words(label: str) -> str:
@@ -212,7 +217,7 @@ def library_preset(entry: SearchEntry) -> LibraryPreset:
     """一筆接成家族的使用者材料的構造：代號＝材料代號、材料＝初值排法（剛背；可調 VPR 的鋼板寫上板厚）。"""
     if isinstance(entry, TunableLayersEntry):
         return vpr_search_family(entry)[1]
-    return LibraryPreset(id=entry.id, material=template_assembly(entry).model_dump(mode="json"))
+    return LibraryPreset(id=entry.id, material=template_assembly(entry).model_dump(mode="json"), scattering=entry.scattering)
 
 
 def with_user_presets(presets: Sequence[PresetMaterial], entries: Sequence[SearchEntry]) -> tuple[PresetMaterial, ...]:
