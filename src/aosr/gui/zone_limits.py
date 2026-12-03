@@ -800,7 +800,12 @@ class _ZoneCatalog:
             # 超深的方案放行；固定阻抗看不出厚度，照「看不出多深」擋）。六面整面固定阻抗存成六個數（浮點）也一樣
             # （補審第十批 #1123 r1-3 審查補：修前存好的那一份走提醒、開跑照放）。
             comparison = different_from_original(self.original, room, wall, key, _zone_bounds(room, wall, entry), material)
-            return ConstructionPick(None, comparison) if comparison.state == "picked" else None
+            if comparison.state != "picked":
+                return None
+            # 比出換過、卻沒有選料代號：跟材料庫認不出那一筆同一格回「換過、代號留空」，畫面照存著的材料講，不寫成「沒貼東西」
+            # （#1468 分區線審查 L2：#1285 第 4 條只補了組合件那條路，這條提早回的漏了）。
+            self.picked.setdefault(wall, {})[key] = {"state": "picked", "id": None, "label": None}
+            return ConstructionPick(None, comparison)
         if not isinstance(material, Assembly) and recorded is None:
             return None
         targets = self.required() if recorded else self.targets

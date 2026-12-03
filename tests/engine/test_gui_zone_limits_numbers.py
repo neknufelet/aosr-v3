@@ -1,4 +1,5 @@
-"""分區限制檢查（``/api/zone-limits``）遇到極端數字與數字寫法（#1468 補審 #1285 第 5、7、8 條）。
+"""分區限制檢查（``/api/zone-limits``）遇到極端數字與數字寫法（#1468 補審 #1285 第 5、7、8 條），與比出換過、卻沒有選料代號的
+固定阻抗、實測表那一區（#1468 分區線審查 L2）。
 
 材料、方案、阻抗值都是考卷自己編的；房間用 109 號房的長寬高（``_cut``）。"""
 from __future__ import annotations
@@ -8,6 +9,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import cast
 
+import pytest
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
@@ -104,3 +106,26 @@ def test_fixed_impedance_refusal_names_the_unreadable_original_first(tmp_path: P
     assert [line["code"] for line in red] == ["depth_unknown"], page
     assert reason in red[0]["text"] and "「原方案」" in red[0]["text"], red[0]["text"]
     assert red[0]["text"].index("「原方案」") < red[0]["text"].index("重選一筆材料")
+
+
+@pytest.mark.parametrize("kind", ["constant_impedance", "measured_impedance"])
+def test_a_changed_zone_that_is_not_an_assembly_still_reports_its_change(kind: str) -> None:
+    """抓只修一半（#1468 分區線審查 L2）：固定區換成固定阻抗或實測表（正常選不記選料代號），材料庫那一筆已刪，靠原方案比出
+    換過。修前這條提早回的路不記判決，畫面沒有判決、又不是貼在原牆上，就寫「沒貼東西（…原樣）」。要跟組合件那條路一樣回
+    「換過、代號留空」。"""
+    from dataclasses import replace
+
+    from aosr.gui.zone_construction import comparison_walls
+    from aosr.gui.zone_limits import zone_limits
+    from tests.engine.test_gui_zone_limits import _design, _library_targets, _picked
+    from tests.engine.test_material_gradient_allowed import _measured
+    from tests.engine.test_material_gradient_library import _fixed
+
+    current = _picked(_fixed() if kind == "constant_impedance" else _measured(imaginary=False))
+    walls = comparison_walls(_scheme(_cut(None)))
+    targets = replace(_library_targets(), read_original=lambda _: walls)
+    design = _design(zones={"x0": {"z1": {"mode": "fixed"}}}, original_scheme_id="original")
+    assert cast(Doc, next(zone for zone in _zones(current)["x0"] if zone["id"] == "z1")["material"])["kind"] == kind
+    result = zone_limits(current, design.model_dump(), depth_targets=lambda: targets)
+    picked = cast(dict[str, dict[str, object]], result.get("picked_constructions", {}))
+    assert picked.get("x0", {}).get("z1") == {"state": "picked", "id": None, "label": None}, result
