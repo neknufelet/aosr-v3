@@ -205,3 +205,40 @@ def test_fixed_surface_member_at_the_cap_is_inside_the_trained_depth(tmp_path: P
     assert search.thickness_fits(np.float64(0.3), np.float64(0.1), np.float64(0.2))
     training = trained_on(tmp_path / "surrogate.npz", chosen)
     check_covers(training, chosen, reachable=reachable_families(chosen.settings, [], {}, (WOOL,)), fixed_surfaces={"x0@r0_c0": WOOL})
+
+
+# 建議總深兩端（#1468 家族深度第二段 ③）：格名 → (棉厚, 空腔範圍, 空腔初值, 合計最深, 建議總深, 收不收)。
+# 前兩格：棉 0.1＋空腔下界 0.05 得 0.15000000000000002，比建議總深 0.15 多一格浮點尾數；第三格：棉 0.02＋空腔上界 0.12 得
+# 0.13999999999999999，比建議總深 0.14 少一格。後兩格是控制組：建議總深真的比最淺排法淺、比最深排法深，照擋。
+SUGGESTED_CASES: dict[str, tuple[float, tuple[float, float], float, float | None, float, bool]] = {
+    "low_end_cap_equal": (0.1, (0.05, 0.2), 0.05, 0.15, 0.15, True),
+    "low_end_cap_wide": (0.1, (0.05, 0.2), 0.05, 0.3, 0.15, True),
+    "high_end": (0.02, (0.0, 0.12), 0.12, None, 0.14, True),
+    "low_end_under": (0.1, (0.05, 0.2), 0.05, 0.3, 0.14, False),
+    "high_end_over": (0.02, (0.0, 0.12), 0.12, None, 0.1401, False),
+}
+
+
+def suggested_document(case: str) -> dict[str, object]:
+    """自編的一筆可最佳化材料：棉厚不調、空腔可調，合計最深與建議總深照格（瀏覽器那一題拿同一份比前端）。"""
+    wool, cavity, initial, cap, suggested, _ = SUGGESTED_CASES[case]
+    return _document("exact") | {
+        "porous": {"kind": "porous", "thickness_m": wool, "flow_resistivity_pa_s_m2": 12000.0, "material_class": "fibrous"},
+        "porous_thickness": {"adjustable": False, "range_m": [wool, wool], "initial_m": wool},
+        "cavity": {"adjustable": True, "range_m": list(cavity), "initial_m": initial},
+        "max_total_depth_m": cap, "suggested_total_depth_m": suggested}
+
+
+@pytest.mark.parametrize("case", tuple(SUGGESTED_CASES))
+def test_suggested_depth_ends_use_the_shared_rule(case: str) -> None:
+    """#1468 家族深度第二段 ③（審查 M2）：建議總深寫的剛好是層能排的最淺（或最深）那個十進位數，層照寫下來相加多（或少）
+    一格浮點尾數，修前拒收「建議總深 0.15 排不出來：層能排的範圍 0.15000000000000002～…」，修後照共用比法收；
+    真的排不出來的照擋。"""
+    document = suggested_document(case)
+    assert (0.1 + 0.05, 0.02 + 0.12) == (0.15000000000000002, 0.13999999999999999)
+    if SUGGESTED_CASES[case][-1]:
+        entry = _ENTRY.validate_python(document)
+        assert isinstance(entry, library.OptimizableEntry) and entry.suggested_total_depth_m == SUGGESTED_CASES[case][4]
+        return
+    with pytest.raises(ValidationError, match="建議總深"):
+        _ENTRY.validate_python(document)

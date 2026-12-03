@@ -304,7 +304,11 @@ class OptimizableEntry(_EntryBase):
             if over(initial, cap):
                 raise ValueError(f"初值總深 {initial} 超過材料自己的總深度上限 {cap}")
         suggested = self.suggested_total_depth_m
-        if suggested is not None and not low <= suggested <= min(high, math.inf if cap is None else cap):
+        # 建議總深兩端也照共用比法（#1468）：層照寫下來相加的最淺、最深可能比寫的十進位多或少一格浮點尾數（棉 0.1＋空腔 0.05 得
+        # 0.15000000000000002、0.02＋0.12 得 0.13999999999999999），建議總深寫剛好那個數照收。下界那一端把建議總深當上限、
+        # 最淺排法當總深（最淺只比建議多一格尾數算排得出），上界那一端把建議總深當總深。只當預設值、不進搜尋，多層家族也照這一條。
+        top = high if cap is None else min(high, cap)
+        if suggested is not None and (exceeds_depth_cap(low, suggested) or exceeds_depth_cap(suggested, top)):
             raise ValueError(f"建議總深 {suggested} 排不出來：層能排的範圍 {low}～{high}、材料上限 {cap}")
 
 

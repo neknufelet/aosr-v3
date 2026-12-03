@@ -12,8 +12,11 @@ from pathlib import Path
 
 import pytest
 from playwright.sync_api import Browser, expect
+from pydantic import TypeAdapter, ValidationError
 
 from aosr.config.material_gradient import exceeds_depth_cap
+from aosr.materials import library
+from tests.engine.test_family_depth_cap import SUGGESTED_CASES, suggested_document
 from tests.engine.test_gui_browser import browser as browser
 from tests.engine.test_gui_material_designer_browser import _designer, _list_row, _save, _stored
 
@@ -71,3 +74,23 @@ def test_front_end_depth_rule_matches_the_back_end(tmp_path: Path, browser: Brow
     with _designer(tmp_path, browser) as (page, _):
         front = page.evaluate("cells => cells.map(([depth, cap]) => exceedsDepthCap(depth, cap))", cells)
     assert front == [exceeds_depth_cap(depth, cap) for depth, cap in cells] == [False, True, True, False, False]
+
+
+def test_front_end_suggested_depth_ends_match_the_back_end(tmp_path: Path, browser: Browser) -> None:
+    """#1468 家族深度第二段 ③：材料頁「給程式調」的建議總深兩端（``material-tuning.js`` 的 ``tuningProblem``）跟後端材料庫
+    （``OptimizableEntry._depths``）同一條共用比法：最淺排法只比建議總深多一格浮點尾數、最深排法只比它少一格都收，
+    真的排不出來的照擋（格子與期望在 ``test_family_depth_cap.SUGGESTED_CASES``，修前前端三格都擋「建議總深排不出來」）。"""
+    documents = [suggested_document(case) for case in SUGGESTED_CASES]
+    with _designer(tmp_path, browser) as (page, _):
+        front = page.evaluate("entries => entries.map(entry => tuningProblem(entry))", documents)
+    adapter: TypeAdapter[library.LibraryEntry] = TypeAdapter(library.LibraryEntry)
+    back = []
+    for document in documents:
+        try:
+            adapter.validate_python(document)
+        except ValidationError:
+            back.append(False)
+        else:
+            back.append(True)
+    assert [problem == "" for problem in front] == back == [row[-1] for row in SUGGESTED_CASES.values()]
+    assert all(problem == "" or "建議總深" in problem for problem in front), front
