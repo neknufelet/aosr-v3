@@ -2,7 +2,8 @@
 
 - 第 10 條：右欄改的（這裡是喇叭離前牆）還在存，就按「用第 1 組，下一步」——要等那一筆存好才讀方案、寫回候選，
   不准兩筆整份存檔同時在路上（晚到的那一筆會把候選座標蓋回去）。
-- 包一複查 L-b：等完右欄存檔、寫回候選那一段，右欄又改——這一下不收、講原因，不准讀舊版的那一筆存回去蓋掉候選。
+- 包一複查 L-b：等完右欄存檔、寫回候選那一段，右欄又改——這一下不收、講原因，不准讀舊版的那一筆存回去蓋掉候選；
+  進 03 之後這一頁被從快取還回來，右欄要照常收改動。
 - 第 20 條：甲正在搜，頁面換讀乙、乙的搜尋清單還沒回來時按頁底「停止」——不准停到甲那一場。
 - 包一審查 M1：甲正在搜，重讀甲失敗、頁面方案名字一直是空的——按頁底「停止」要停得到甲那一場，不准永遠擋掉。
 - 包一複查 N1：甲正在搜，換讀乙、乙還在讀或讀失敗（頁面方案名字空著）——按「停止」不准退回甲、停到甲那一場。
@@ -148,6 +149,43 @@ def test_an_edit_made_while_the_placement_is_being_written_back_is_refused(brows
         page.wait_for_url(lambda address: "step=03" in address)
         stored = json.loads(_scheme(data_dir).read_text(encoding="utf-8"))
         assert stored["speakers"] == placed["speakers"]
+        assert watched.page_errors == []
+
+
+def test_coming_back_to_the_page_from_the_cache_takes_edits_again(browser: Browser, tmp_path: Path) -> None:
+    """包一複查 L-b 補：寫回候選、要進 03 之後，這一頁被瀏覽器從快取原樣還回來（pageshow、persisted）——右欄要照常收改動，
+    不准一直講「正在把選的那一組寫回方案」。
+
+    考卷開的無頭瀏覽器不一定有上一頁快取，真的按上一頁可能整頁重載、走不到那一段：所以進 03 那一次導覽由考卷回 204
+    （瀏覽器收到 204 就留在原頁、不換頁），頁面停在寫回之後的樣子；再由頁面自己發一個 persisted 的 pageshow，
+    考的是收到這個事件之後的那一段，不是瀏覽器什麼時候發它。"""
+    data_dir = _data(tmp_path)
+    placed = _placed(data_dir, 0.1)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]}, "/api/search-jobs/j1/placements": _rows(),
+                                  "/api/search-jobs/j1/placements/0": {"curves": [], "reflections": {"error": "考卷沒給"}, "placed": placed}}
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, url, replies, {})
+        page.route(lambda address: "step=03" in address, lambda route: route.fulfill(status=204))
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        go = page.locator("#use-first")
+        expect(go).to_have_attribute("aria-disabled", "false")
+        expect(page.locator("#now-front")).to_have_value("1")
+        page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=NAME)
+        with page.expect_request(lambda request: "step=03" in request.url):
+            go.click()
+        assert "/search-start" in page.url
+        stored = json.loads(_scheme(data_dir).read_text(encoding="utf-8"))
+        assert stored["speakers"] == placed["speakers"]
+        # 寫回之後、離頁之前：右欄照 L-b 拒收（這一段是對的，確認考卷真的停在「寫回之後」）。
+        page.fill("#now-front", "1.4")
+        page.locator("#now-front").press("Tab")
+        expect(page.locator("#now-message")).to_have_text("正在把選的那一組寫回方案，這一下沒收")
+        page.evaluate("() => window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+        assert page.evaluate("() => window.searchApplying()") is False, "從快取還回這一頁，右欄還是一直拒收改動"
+        with page.expect_request(lambda request: request.method == "PUT"):
+            page.fill("#now-front", "1.4")
+            page.locator("#now-front").press("Tab")
         assert watched.page_errors == []
 
 
