@@ -254,6 +254,8 @@ async function use(event) {
 
 async function stop() {
   if (!job) return;
+  // 頁上換了方案、這一份的搜尋清單還沒回來：記著的還是上一份那一場，不准停到它（主線審查第一步第 20 條）。
+  if (job.scheme_id !== window.searchSchemeName?.()) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
   try { await getJson(`/api/search-jobs/${job.job_id}/stop`, {method: "POST", headers: {"content-type": "application/json"}, body: "{}"}); }
   catch (error) { note(error.message); }
   follow();

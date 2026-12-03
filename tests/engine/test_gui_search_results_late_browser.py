@@ -1,0 +1,95 @@
+"""02 頁底結果區的先後順序（主線審查第一步第 10、20、22a 條，#1468）：
+
+- 第 10 條：右欄改的（這裡是喇叭離前牆）還在存，就按「用第 1 組，下一步」——要等那一筆存好才讀方案、寫回候選，
+  不准兩筆整份存檔同時在路上（晚到的那一筆會把候選座標蓋回去）。
+- 第 20 條：甲正在搜，頁面換讀乙、乙的搜尋清單還沒回來時按頁底「停止」——不准停到甲那一場。
+- 第 22a 條：同一份方案前後兩場、都選第 1 組，前一場那一組的圖晚到——不准蓋掉後一場的圖。
+
+搜尋端點換成假的回覆（只考頁面這一段），方案是考卷自編的書架腳架房間（``flow_project``），不是哪一間真的房間。"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import cast
+
+from playwright.sync_api import Browser, Page, Route, expect
+
+from tests.engine.test_gui_browser import _open, browser as browser
+from tests.engine.test_gui_gradient_browser import _serve
+from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine.test_gui_search_jobs import NAME, Record
+from tests.engine.test_gui_search_start_ia02_browser import _data
+from tests.engine.test_gui_search_start_now_saves_browser import _hold_puts
+
+OTHER = f"{NAME}-b"
+
+
+def _scheme(data_dir: Path, name: str = NAME) -> Path:
+    return data_dir / "schemes" / f"{name}.json"
+
+
+def _placed(data_dir: Path, shift: float) -> Record:
+    """候選那一組的落點：兩支喇叭往房內挪 ``shift`` 公尺，座位照方案現在的。"""
+    document = cast(Record, json.loads(_scheme(data_dir).read_text(encoding="utf-8")))
+    speakers = cast(dict[str, Record], document["speakers"])
+    points = cast(list[Record], cast(Record, document["receiver_set"])["points"])
+    return {"speakers": {key: {**point, "x": round(cast(float, point["x"]) + shift, 6)} for key, point in speakers.items()},
+            "receivers": {point["receiver_id"]: point["position_m"] for point in points},
+            "primary_m": points[0]["position_m"], "furniture": []}
+
+
+def _job(job_id: str, *, created: int = 1, state: str = "done", stop: bool = False) -> Record:
+    return {"job_id": job_id, "scheme_id": NAME, "stage_one": False, "created_at": created, "state": state,
+            "search_id": f"s-{job_id}", "actions": {"stop": True} if stop else {}, "steps": [], "state_text": state}
+
+
+def _rows() -> Record:
+    return {"trials": [[0, 0.5]], "rows": [{"trial": 0, "total": 0.25, "ripple_db": 1.0, "seats_db": 1.0, "reflection_db": -12.0,
+                                            "params": {"front_distance": 1.0, "spacing": 2.0, "listening_distance": 3.0}}]}
+
+
+def _answer(page: Page, url: str, replies: dict[str, object], held: dict[str, list[Route]]) -> None:
+    """搜尋端點照 ``replies`` 回；``held`` 列的路徑（GET）先扣住，考卷自己決定什麼時候放。"""
+    def answer(route: Route) -> None:
+        key = route.request.url.removeprefix(url).split("?")[0]
+        if route.request.method == "GET" and key in held:
+            held[key].append(route)
+        elif route.request.method == "GET" and key in replies:
+            route.fulfill(json=replies[key])
+        else:
+            route.continue_()
+    page.route(f"{url}/api/search-jobs**", answer)
+
+
+def _until(page: Page, found: list[Route]) -> Route:
+    for _ in range(400):
+        if found:
+            return found[-1]
+        page.wait_for_timeout(25)
+    raise AssertionError("等不到那一個請求")
+
+
+def test_stop_at_the_bottom_does_not_stop_the_previous_schemes_search(browser: Browser, tmp_path: Path) -> None:
+    """第 20 條：甲那一場搜擺位中，換讀乙、乙的搜尋清單扣住不回；這時按頁底「停止」，不准送出甲那一場的停止。"""
+    data_dir = _data(tmp_path)
+    document = json.loads(_scheme(data_dir).read_text(encoding="utf-8"))
+    _scheme(data_dir, OTHER).write_text(json.dumps(document | {"scheme_id": OTHER}), encoding="utf-8")
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("jA", state="searching", stop=True)]},
+                                  "/api/search-jobs/jA/placements": _rows() | {"asked": 1, "budget": 10}}
+    held: dict[str, list[Route]] = {}
+    stops: list[str] = []
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, url, replies, held)
+        page.route(f"{url}/api/search-jobs/*/stop", lambda route: (stops.append(route.request.url), route.fulfill(json={})))
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        expect(page.locator("#pr-stop")).to_be_visible()
+        held["/api/search-jobs"] = []
+        page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", OTHER)
+        page.wait_for_function("name => window.searchSchemeName() === name", arg=OTHER)
+        _until(page, held["/api/search-jobs"])
+        page.click("#pr-stop")
+        page.wait_for_timeout(400)
+        assert stops == [], f"頁面已是乙，停止卻打到甲那一場：{stops}"
+        expect(page.locator("#pr-note")).to_have_text("搜尋結果還在換成這一份方案的，等一下再按")
+        assert watched.page_errors == []
