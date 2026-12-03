@@ -7,6 +7,8 @@ let runId;
 let timer;
 let otherTimer;
 let otherAsking = false;
+// 上一次列在「另一筆」的計算代號：有一筆不在了（算完、停掉、失敗）就重讀結果清單（showOtherRuns）。
+let otherSeen = new Set();
 // 每次換主畫面跟的那筆（接回、改看、開算）就加一；等完回覆時號碼已經不是最新的，那一次就不排計時器（#796 審查）。
 let followSeq = 0;
 // 這一次開算之後表單有沒有被改過；改過的話算完不把連結掛在表單旁邊。
@@ -313,7 +315,11 @@ function showFurnitureCoordinates(data) {
     for (const [index, axis] of ["x", "y"].entries()) {
       const input = $(`furniture-${entry.role}-${axis}`);
       if (!input || input.value !== input.dataset.shown) continue;
-      input.value = input.dataset.shown = at ? roomText(at[index]) : "";
+      const next = at ? roomText(at[index]) : "";
+      // 正在打的那一格、或數目一樣只是寫法不同（打到「2.」「2.0」時伺服器換算回 2）：不改寫，改寫會吃掉小數點，
+      // 再打一個 5 就成了 25 公尺（逐塊審主線第二步「網頁骨架與存檔」高 2，agy A1）。
+      if (document.activeElement === input || (next !== "" && input.value !== "" && Number(input.value) === Number(next))) continue;
+      input.value = input.dataset.shown = next;
     }
   }
 }
@@ -330,15 +336,29 @@ function seatFrame() {
 }
 // 打過的房間座標換回跟著主位的前方、左方。只換打過的那一軸：另一軸照存的前方、左方在現在的主位算（主位剛挪、
 // 預覽還沒回來時，格子裡另一軸還是舊位置）。沒打過、空著或定不出面向就不動原本的前方、左方。
+// 清空過一軸、改定了（離開那一格）：前方、左方記成缺值，圖面檢查與存檔照「沒填」擋下，不准留著舊位置、畫面上另一軸卻是
+// 新數字（逐塊審主線第二步「網頁骨架與存檔」高 2，Astra 2-07）。缺值前那一份記在 lastPlaced：填回來時沒打的那一軸照它算
+// （預覽在缺值時給不出座標，會把沒打的那一格也清空）。還在那一格裡清空、重打（Ctrl+A 再打字）不算，照舊位置等打完。
+const lastPlaced = new WeakMap();
 function placeFromRoom(item, role) {
-  const inputs = ["x", "y"].map(axis => $(`furniture-${role}-${axis}`));
+  const inputs = ["x", "y"].map(axis => $(`furniture-${role}-${axis}`)), placement = item.placement;
+  const missing = !Number.isFinite(placement.forward_m) || !Number.isFinite(placement.left_m);
+  const base = missing ? lastPlaced.get(item) : placement;
   const typed = inputs.map(input => input.value !== input.dataset.shown);
-  if (!typed.some(Boolean)) return;
+  if (!typed.some(Boolean) && !missing) return;
   const frame = seatFrame();
-  if (!frame) return;
-  const {seat, forward, left} = frame, placement = item.placement;
+  if (!frame || !base) return;
+  const {seat, forward, left} = frame;
   const target = [0, 1].map(i => typed[i] ? numericInput(inputs[i].id)
-    : seat[i] + placement.forward_m * forward[i] + placement.left_m * left[i]);
+    : seat[i] + base.forward_m * forward[i] + base.left_m * left[i]);
+  const blank = [0, 1].filter(i => typed[i] && !Number.isFinite(target[i]));
+  if (blank.length) {
+    if (blank.some(i => document.activeElement !== inputs[i])) {
+      if (!missing) lastPlaced.set(item, {forward_m: placement.forward_m, left_m: placement.left_m});
+      placement.forward_m = placement.left_m = null;
+    }
+    return;
+  }
   if (!target.every(Number.isFinite)) return;
   const away = [target[0] - seat[0], target[1] - seat[1]];
   placement.forward_m = Math.round((away[0] * forward[0] + away[1] * forward[1]) * 1e9) / 1e9 + 0;
@@ -766,6 +786,18 @@ for (const name of ["change", "focusout"]) document.addEventListener(name, event
 function stillTyping() { return Boolean(typingIn && typingIn.isConnected && document.activeElement === typingIn); }
 // deleting：按了刪掉開著的那一份、確認還沒答完（archiveScheme）。這段不存：存了會用原名或新名字把要刪的改動又存一份（審查 #1456 第 1 條）。
 let deleting = false;
+// 重新整理、關分頁、網址列換頁走不到頁內連結那一問（home.js 的 guardLeave）：還有沒存好的（游標還停在改好的那一格、
+// 每秒那一次照上面先不存；剛改定還沒輪到存；存不進去；正在存），瀏覽器先問一句；問的同時開離開前那一次存檔，
+// 按「留下」時已經在存（逐塊審主線第二步「網頁骨架與存檔」高 1，Astra 2-01）。
+// 離開沒成、或按「上一頁」把這一頁原樣搬回來：照常再問。
+window.addEventListener("pageshow", () => { window.leavingAsked = false; });
+// 頁內連結那一問已經答過（存好了、或選了「不存走」）：home.js 設 leavingAsked，這裡不再問第二次。
+window.addEventListener("beforeunload", event => {
+  if (window.leavingAsked || (!autosaving && !autosaveWanted(true))) return;
+  if (!autosaving) runAutosave(true);
+  event.preventDefault();
+  event.returnValue = true;
+});
 function autosaveWanted(leaving) {
   return Boolean(scheme && openedId !== null && !inputBusy && !deleting && (leaving || !newSchemePending) && formHasEdits()
     && (leaving || (!stillTyping() && !window.pendingRoomResize?.())));
@@ -1556,9 +1588,16 @@ async function showOtherRuns() {
     return row;
   }));
   list.hidden = !others.length;
+  // 背景那一筆算完了：重讀結果清單，那一份才會標成「算過了」——不讀的話底列照舊說還沒算過，04 結果也看不到它，
+  // 一改就照原名存、被伺服器擋下（逐塊審主線第二步「網頁骨架與存檔」高 3，agy A2）。
+  // 讀不到就留著那幾個代號，下一次問的時候再讀。
+  const ended = [...otherSeen].some(id => !activeRuns.some(item => item.run_id === id));
+  let read = !ended;
+  if (ended) try { await loadResultList(); read = true; } catch { /* 下一次再讀 */ }
+  if (read) otherSeen = new Set(others.map(item => item.run_id));
   // 列著別筆時每兩秒重問一次，算完的那筆就從這裡拿掉，不留過期的「計算中」。
   clearTimeout(otherTimer);
-  if (others.length) otherTimer = setTimeout(() => action(showOtherRuns), 2000);
+  if (others.length || !read) otherTimer = setTimeout(() => action(showOtherRuns), 2000);
 }
 async function follow(id) {
   runId = id; $("stop").disabled = false;

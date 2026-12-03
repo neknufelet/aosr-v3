@@ -248,3 +248,26 @@ def test_each_calculation_runs_the_form_on_screen(tmp_path: Path, browser: Brows
                 assert received[-1]["scheme"]["scene"]["room_m"]["Lx"] == float(lx)
         assert len(set(links)) == len(links)
         _assert_quiet(watched)
+
+
+def test_a_background_run_that_ends_reloads_the_result_list(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第二步「網頁骨架與存檔」高 3（agy A2）：列在「另一筆」的那一筆在背景結束時，結果清單要重讀——
+    不讀的話那一份算完了，底列照舊說「還沒算過」、04 結果看不到它，一改就照原名存、被伺服器擋下。"""
+    started: list[str] = []
+    with _serve(tmp_path, _sleep_runner(tmp_path)) as base, _open(browser, f"{base}/") as watched:
+        page = watched.page
+        try:
+            started = _start_runs(page, base, ("older", "newer"))
+            page.reload(wait_until="networkidle")
+            page.wait_for_function("() => !document.querySelector('#other-runs').hidden")
+            page.evaluate("""() => {
+              window.listReloads = 0;
+              const real = window.loadResultList;
+              window.loadResultList = async () => { window.listReloads += 1; return await real(); };
+            }""")
+            assert page.request.post(f"{base}/api/runs/{started[0]}/stop", data="{}", headers=_HEADERS).ok
+            page.wait_for_function("() => document.querySelector('#other-runs').hidden", timeout=10_000)
+            page.wait_for_function("() => window.listReloads >= 1", timeout=5_000)
+            _assert_quiet(watched)
+        finally:
+            _stop_runs(page, base, started)
