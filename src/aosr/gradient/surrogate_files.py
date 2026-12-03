@@ -5,10 +5,13 @@
 - ``result.json``：建完才有：判決（放進格子／留出驗證沒過／閘門拒收）、停止原因、逐座位的兩個差、兩把尺；
 - ``fixed_check_rounds.jsonl``：有固定材料候選時，開跑那一道固定材料核對每做一次（建模完一次、之後每補一輪重核一次）
   就加一列（每個候選一列：到這裡解了幾次、兩個差、過了沒；#1128，中間幾輪過不過、差多少事後查得到）；
+- 格子裡的 ``retired.json``：換掉舊替身（``replace``）時留在新的那份旁邊，逐份記「舊的搬去哪、它的 manifest 摘要」，
+  舊搜尋接續與首次終點照開始時記的摘要找回那一份（Astra 補審第十二批 #1100）；
 - ``stage/``：先在這裡建好替身四件（模型、manifest、留出驗證收據、完整模型指紋）與訓練說明，閘門核過才整個換名進格子。
 """
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -17,6 +20,7 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.material_gradient import FIXED_TARGET_PREFIX
+from aosr.physics.fem_reduced_store import manifest_path
 
 PROGRESS_FILE: Final = "progress.json"
 RESULT_FILE: Final = "result.json"
@@ -24,6 +28,8 @@ STAGE_DIR: Final = "stage"
 MODEL_FILE: Final = "surrogate.npz"
 TRAINING_FILE: Final = "training.json"
 FIXED_ROUNDS_FILE: Final = "fixed_check_rounds.jsonl"
+RETIRED_FILE: Final = "retired.json"
+RETIRED_VERSION: Final = "aosr.gradient.surrogate_retired.v1"
 PROGRESS_VERSION: Final = "aosr.gradient.surrogate_progress.v1"
 RESULT_VERSION: Final = "aosr.gradient.surrogate_result.v1"
 
@@ -146,6 +152,44 @@ class SurrogateResult(_Frozen):
     slot: str | None = None
     retired: str | None = None
     finished_at: float
+
+
+class RetiredCopy(_Frozen):
+    """換下來的一份替身：整份資料夾搬去哪（絕對路徑），搬走前它的 manifest 記的整份摘要。"""
+
+    manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    folder: str = Field(min_length=1)
+
+
+class RetiredCopies(_Frozen):
+    format_version: Literal["aosr.gradient.surrogate_retired.v1"] = RETIRED_VERSION
+    copies: tuple[RetiredCopy, ...] = ()
+
+
+def read_retired(slot: Path) -> tuple[RetiredCopy, ...]:
+    """格子旁邊那張「舊的搬去哪」的紀錄；沒有或讀不進來就當沒有（之後核摘要那一步照舊拒收，不會亂指）。"""
+    try:
+        return RetiredCopies.model_validate_json((slot / RETIRED_FILE).read_text(encoding="utf-8")).copies
+    except (OSError, ValueError):
+        return ()
+
+
+def located_surrogate(recorded: Path, manifest_digest: str) -> Path:
+    """開始時記的那一份替身現在在哪：格子裡的摘要對得上就是格子；換過（``replace``）就照格子旁邊那張紀錄找同摘要的
+    那一份，而且重讀那一份自己的 manifest 確認摘要沒變。都找不到交回原路徑，由呼叫端照舊核摘要、拒收並講摘要變了。"""
+    candidates = [recorded, *(Path(copy.folder) / recorded.name for copy in read_retired(recorded.parent)
+                              if copy.manifest_sha256 == manifest_digest)]
+    return next((candidate for candidate in candidates if _manifest_digest(candidate) == manifest_digest), recorded)
+
+
+def _manifest_digest(npz: Path) -> str | None:
+    """那一份替身 manifest 記的整份摘要；讀不到或讀不懂回 None（不算對得上）。"""
+    try:
+        document = json.loads(manifest_path(npz).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    found = document.get("manifest_sha256") if isinstance(document, dict) else None
+    return found if isinstance(found, str) else None
 
 
 def _per_round(progress: SurrogateProgress) -> tuple[float, int] | None:

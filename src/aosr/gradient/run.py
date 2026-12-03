@@ -108,6 +108,7 @@ from aosr.physics.fem_reduced import ReducedModel, checked_axis
 from aosr.physics.fem_reduced_check import PointHex, SurrogateSpotCheck, points_hex
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, load_validated_reduced, receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
+from aosr.gradient.surrogate_files import located_surrogate
 from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields, scheme_points
 from aosr.reporting.scheme import Scheme, load_scheme
 from aosr.reporting.validation import checked_scheme_inputs
@@ -593,7 +594,8 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
     if not allow_legacy_objective:
         from aosr.gradient.gpu_preflight import require_search_contract
         require_search_contract(project)
-    scheme_path, surrogate = Path(project.scheme_path), Path(project.surrogate_path)
+    scheme_path, surrogate = Path(project.scheme_path), located_surrogate(Path(project.surrogate_path),
+                                                                          project.surrogate_manifest_sha256)
     if file_sha256(scheme_path) != project.scheme_sha256:
         raise ValueError(f"方案檔 {scheme_path} 跟開始時不同（scheme_sha256 變了），不接續")
     scheme = load_scheme(scheme_path)
