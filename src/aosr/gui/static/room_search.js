@@ -254,7 +254,23 @@ document.addEventListener("click", (event) => {
   if (!link || !row?.placed || document.body.dataset.step !== "01" || job?.scheme_id !== savedName()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
+  // 這幾間是照另一個模式（另一個耳高）搜的：不把那個模式的座位、耳高存回方案（Astra 審 #1557 第 1 條）。
+  const primary = collect().receiver_set?.points?.find((point) => point.role === "primary")?.position_m?.[2];
+  if (Number.isFinite(rooms.ear_height_m) && !(Math.abs(Number(primary) - rooms.ear_height_m) < 1e-6)) {
+    say("這幾間是照另一個模式搜的：換回那個模式再用，或重新搜房型", "notice");
+    return;
+  }
   action(async () => {
+    // 採用前再對一次清單：頁底那一場做完就不再追，別的分頁開了新的一場、或方案封存後建了同名的新方案，
+    // 這一場就不是這份方案現在的那一場（逐塊審主線第一步 #8 複查，01 這一頁）。
+    const listing = await getJson("/api/search-jobs");
+    const newest = (listing.jobs || []).filter((item) => item.scheme_id === job.scheme_id && item.stage_one)
+      .sort((a, b) => b.created_at - a.created_at)[0];
+    if (newest?.job_id !== job.job_id) {
+      byId("room-search-note").textContent = "這份方案有更新的一場搜房型（可能是別的分頁開的），已換過去；看過再按";
+      follow();
+      return;
+    }
     const press = bottomPressed();
     fill(row);
     shown = null;

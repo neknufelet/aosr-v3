@@ -19,7 +19,7 @@ import re
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Literal
 
@@ -43,6 +43,7 @@ from aosr.gui.gradient_jobs import (
 )
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused, configuration_arguments
 from aosr.gui.material_editor import USER_LIBRARY_NAME
+from aosr.gui.zone_design import DesignSettings
 from aosr.gui.surrogate_slots import SLOTS_DIR, SURROGATE_FILE, missing_parts, slot_dir, slot_key
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, load_library_snapshot
 from aosr.reporting.scheme import Scheme
@@ -258,7 +259,21 @@ class SurrogateBuilds:
         # 建替身只看准用清單與起跑配置的參數，不需要配對（#1206：綁定不進 configuration_arguments）。
         plan, _, entries = self.jobs.plan(scheme, design, search or GradientRequest(), pair=False)
         return (text, slot_dir(self.data_dir, scheme), slot_key(scheme), entries, plan.allowed,
-                configuration_arguments(plan))
+                [*configuration_arguments(plan), *self._tie_arguments(scheme, design, search, plan.allowed)])
+
+    def _tie_arguments(self, scheme: Scheme, design: DesignSettings | None, search: GradientRequest | None,
+                       allowed: Mapping[str, Sequence[str]]) -> list[str]:
+        """固定材料准用三片以上時，綁定的兩片（#1206，搜尋一起換）要多核一組（#1103 r1-1）：建替身照開跑那一份配對核，
+        網頁預覽與開跑才對得上、沒過時重建補得到。用不到（沒有准用三片以上的固定材料）或配不起來就不給，照舊。"""
+        from aosr.gradient.surrogate_fixed_checks import check_keys
+
+        if all(len(unit) < 3 for key, target, unit in check_keys(allowed) if key == target):
+            return []
+        try:
+            ties = self.jobs.plan(scheme, design, search or GradientRequest())[0].ties
+        except PlanRefused:
+            return []
+        return [argument for first, second in ties for argument in ("--tie", f"{first}={second}")]
 
     def _latest(self, key: str) -> dict[str, object] | None:
         build = next((item for item in self._builds() if item.slot_key == key), None)
