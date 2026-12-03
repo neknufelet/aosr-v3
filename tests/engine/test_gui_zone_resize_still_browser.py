@@ -17,7 +17,8 @@ from tests.engine.test_gui_zone_mirror_draw_browser import FIRST, SECOND, _drawn
 from tests.engine.test_gui_zone_symmetry_browser import _settled
 
 
-def test_pressing_the_resize_handle_without_moving_changes_nothing(tmp_path: Path, browser: Browser) -> None:
+@pytest.mark.parametrize("jitter", [0, 1])  # 按著時手抖 1 像素也算點一下（同搬框那一把）
+def test_pressing_the_resize_handle_without_moving_changes_nothing(tmp_path: Path, browser: Browser, jitter: int) -> None:
     with _room(tmp_path, browser, (FIRST, SECOND)) as page:
         in_step(page, "#elevation [data-zone-id=z1] > rect").click()
         in_step(page, "#elevation-width").fill("0.82")
@@ -27,8 +28,13 @@ def test_pressing_the_resize_handle_without_moving_changes_nothing(tmp_path: Pat
         assert before["z1"]["u_m"] == pytest.approx([0.55, 1.37]), before
         cuts: list[str] = []
         page.on("request", lambda request: cuts.append(request.url) if request.url.endswith("/api/zone-cut") else None)
-        page.locator(".mirror-resize").hover()
+        handle = page.locator(".mirror-resize").bounding_box()
+        assert handle is not None
+        centre = (handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2)
+        page.mouse.move(*centre)
         page.mouse.down()
+        if jitter:
+            page.mouse.move(centre[0] + jitter, centre[1])
         page.mouse.up()
         _settled(page)
         assert cuts == []

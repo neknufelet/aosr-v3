@@ -657,6 +657,10 @@ function moveShift(edges, targets) {
   }
   return best;
 }
+// 按下到放開，指標移動夠遠才算拖（搬框、拉縮放把手共用）；不然算點一下。
+function pointerDragged(pressed, released) {
+  return Math.hypot(released.clientX - pressed.clientX, released.clientY - pressed.clientY) >= 4;
+}
 // 按住畫好的框拖著搬（#1168）：寬高不變；左下角吸到畫面格點、夾在牆內，再整塊貼齊最近的牆邊或鄰框。
 // 拖的時候框跟著滑鼠走（看到的就是放開後要交出去的位置），放開才交伺服器切；幾乎沒拖就當點選。
 // 疊到別框、留下窄條照樣交伺服器判，不切就畫回原位。代號不變，材料與做法照代號沿用。
@@ -694,7 +698,7 @@ function startMoving(svg, event, geometry, view, wall, group) {
     elevationSelected = id;
     const box = landing(pointerMetres(svg, ended, geometry));
     const same = [...box.u_m, ...box.v_m].every((value, index) => Math.abs(value - [...current.u_m, ...current.v_m][index]) < 1e-9);
-    const dragged = Math.hypot(ended.clientX - event.clientX, ended.clientY - event.clientY) >= 4;
+    const dragged = pointerDragged(event, ended);
     if (!dragged || same) {
       showSelectionBanner = !dragged;
       if (dragged) note("框沒有搬動（放開的位置吸回原處）", "notice"); else note(...before);
@@ -731,15 +735,13 @@ function resizeHandle(svg, wall, box, g) {
     };
     const preview = node("rect", {class: "zone-preview", ...bounds});
     svg.append(preview);
-    let travelled = false;  // 按下後指標動過沒有：只按一下放開不吸格、不切（#1272-b）
     trackDrag(svg, event, moved => {
-      travelled = true;
       const next = landing(moved);
       for (const [key, value] of Object.entries(svgBox(view, g, next))) preview.setAttribute(key, value);
       if (followsEdit(wall, box.id)) previewMirror(next);
     }, ended => {
       preview.remove(); svg.querySelector(".mirror-preview")?.remove();
-      if (!travelled) return;
+      if (!pointerDragged(event, ended)) return;  // 只按一下（手抖幾像素也算）放開不吸格、不切，同搬框（#1272-b）
       const next = landing(ended);
       if (boxTooSmall(next)) { note(`寬與高都要至少 ${cutSpec().min_side_m * 100} 公分`, "notice"); return; }
       action(() => cutWall(wall, [...others, next], null, {before: box, after: next}));
