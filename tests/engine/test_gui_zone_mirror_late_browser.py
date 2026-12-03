@@ -12,7 +12,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._input_page_steps import reveal
 from tests.engine.test_gui_browser import browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _drag, _ready_pixel
-from tests.engine.test_gui_input_clear_undo_browser import _until_held
+from tests.engine.test_gui_input_clear_undo_browser import _release, _until_held
 from tests.engine.test_gui_zone_mirror_draw_browser import END, FIRST, FRONT, H, SECOND, START, W, _drawn, _room
 from tests.engine.test_gui_zone_mirror_refused_browser import RIGHT_END, RIGHT_START, _top
 from tests.engine._input_step import in_step
@@ -32,8 +32,8 @@ def test_a_verdict_that_arrives_mid_drag_still_brings_the_mirror_preview(tmp_pat
         # 拖著停住時預覽框與預覽請求都還沒有。
         expect(page.locator(".mirror-preview")).to_have_count(0)
         assert len(held) == 1 and checks == []
+        _release(held)  # 先放行、再解除攔截（#1307，tests/test_browser_release_before_unroute.py）
         page.unroute("**/api/zone-limits")
-        held[0].continue_()
         page.wait_for_function("zoneLimitsFresh()")
         expect(page.locator(".mirror-preview")).to_contain_text("放不下")
         assert len(checks) == 1
@@ -120,8 +120,8 @@ def _verdict_arrives(page: Page, held: list[Route], checks: list[str]) -> None:
     """拖著停住、還沒問過預覽；放行扣住的那一次，判決新鮮後滑鼠不動也要補問一次，畫出「跟著出現」的鏡像框。"""
     expect(page.locator(".mirror-preview")).to_have_count(0)
     assert len(held) == 1 and checks == []
+    _release(held)  # 先放行、再解除攔截（#1307，tests/test_browser_release_before_unroute.py）
     page.unroute("**/api/zone-limits")
-    held[0].continue_()
     page.wait_for_function("zoneLimitsFresh()")
     expect(page.locator(".mirror-preview")).to_contain_text("跟著出現")
     assert len(checks) == 1
