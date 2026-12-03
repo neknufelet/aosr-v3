@@ -250,9 +250,14 @@ def _shortcut(document: dict[str, object], name: str) -> None:
         raise InputShapeError("請先填好主位與周圍點的高度，再按快捷")
     primary = next(point for point in receivers if point["role"] == "primary")
     delta = cast(float, preset["ear_height_m"]) - cast(list[float], primary["position_m"])[2]
+    setup = cast(dict[str, object] | None, document.get("speaker_setup"))
+    # 喇叭放在一張不是這一頁建的桌子上（自訂代號）：那張就是承托桌，照唯讀原件留著，不另加一張讓整份存不進去（第 3 組 2-11）。
+    held = bool(setup) and cast(dict[str, object], setup)["mount"] == "desk" and any(
+        item.get("kind") in ROLES["table"] and item.get("furniture_id") != "table" for item in _items(document))
     for role, kind in (("sofa", "sofa" if preset["sofa"] else None), ("table", str(preset["table"]))):
         # 快捷只填能改的角色；同代號唯讀原件保持原樣，其他格子照樣填。
-        if any(item["furniture_id"] == role and editable_role(item) is None for item in _items(document)):
+        if (role == "table" and held) or any(item["furniture_id"] == role and editable_role(item) is None
+                                             for item in _items(document)):
             continue
         # 已經是這個模式要的那一種就不重建：另一個分頁改過存好的尺寸不被預設蓋回去（Astra 審第二步第 3 組 2-09）。
         if kind and any(editable_role(item) == role and item["kind"] == kind for item in _items(document)):
@@ -265,7 +270,6 @@ def _shortcut(document: dict[str, object], name: str) -> None:
         position = cast(list[float], point["position_m"])
         point["position_m"] = [position[0], position[1], position[2] + delta]
     # 喇叭放桌面或落地：高度跟著新的桌子走，不然換了模式整份存不進去（01、02 同一條，Astra 審 #1557 第 6 條）。
-    setup = cast(dict[str, object] | None, document.get("speaker_setup"))
     if setup:
         _follow_mount_height(document, setup)
 
