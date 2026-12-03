@@ -71,6 +71,12 @@ MAX_EXTENSION_BATCHES: Final = 8
 # 補訓練每補幾輪就重核一次開跑那一道固定材料核對（2-8 實量：part2b 池裡殘差卡在 0.0015 降不到停止值，
 # 候選卻在第 4 輪就過了；一路補到停止值或上限才核會白解到上限）。
 EXTENSION_ROUNDS_PER_CHECK: Final = 1
+# 問顯卡剩多少記憶體（nvidia-smi）最多等幾秒；逾時當問不到、用 CPU。
+GPU_QUERY_TIMEOUT_S: Final = 10
+# 子行程試解一題顯卡分解器最多等幾秒（含載入 nvmath 與 CUDA 開機；未驗，推測幾秒內）；逾時當試解不通。
+GPU_TRIAL_TIMEOUT_S: Final = 60
+# 子行程照這個行程自己的環境（含 CUDA_VISIBLE_DEVICES 選哪張卡）跑試解；失敗會丟錯、離開碼非零，最後一行是原因。
+GPU_TRIAL: Final = "from aosr.physics.fem_full_gpu import trial_solve; trial_solve()"
 
 
 class _Progress:
@@ -141,10 +147,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--stop-residual", type=float, default=None,
                         help="這一次建模的停止殘差；不給照 fem_reduced.toml（只在這一次生效，照實記進建模帳）")
     parser.add_argument("--workers", type=int, default=None,
-                        help="完整解行程數；不給照 surrogate_training.toml（--device gpu 時不給＝1，給別的拒收）")
-    parser.add_argument("--device", choices=("cpu", "gpu"), default="cpu",
-                        help="建模快照、固定材料核對與留出驗證的完整解裝置（#1591）：cpu 是 pydiso 雙精度（預設，逐位照舊）；"
-                             "gpu 是 cuDSS 單精度分解＋雙精度殘差修正到同一個殘差上限，只能單工人")
+                        help="完整解行程數；不給照 surrogate_training.toml（用顯卡時不給＝1，給別的拒收）")
+    parser.add_argument("--device", choices=("auto", "cpu", "gpu"), default=None,
+                        help="建模快照、固定材料核對與留出驗證的完整解裝置（#1591）：不給照 surrogate_training.toml（auto）；"
+                             "auto＝裝了顯卡選用依賴、顯卡剩的記憶體夠、沒指定多個工人就用顯卡，否則 CPU；"
+                             "cpu 是 pydiso 雙精度；gpu 是 cuDSS 單精度分解＋雙精度殘差修正到同一個殘差上限，只能單工人")
     parser.add_argument("--dense-threads", type=int, default=None, help="稠密段 BLAS 緒數；不給＝實體核數")
     return parser
 
@@ -255,6 +262,7 @@ class _Run:
     progress: _Progress
     start: _Start | None = None
     device: Literal["cpu", "gpu"] = "cpu"
+    device_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -307,12 +315,87 @@ def resolved_workers(device: Literal["cpu", "gpu"], given: int | None, configure
     return 1 if device == "gpu" else configured
 
 
-def _require_gpu_solver() -> None:
-    """選 gpu 卻沒裝顯卡選用依賴（nvmath）：在開資料夾、組裝之前就停，不要算到第一次完整解才爆。"""
+def _has_gpu_solver() -> bool:
     import importlib.util
 
-    if importlib.util.find_spec("nvmath") is None:
+    return importlib.util.find_spec("nvmath") is not None
+
+
+def _require_gpu_solver() -> None:
+    """選 gpu 卻沒裝顯卡選用依賴（nvmath）：在開資料夾、組裝之前就停，不要算到第一次完整解才爆。"""
+    if not _has_gpu_solver():
         raise RuntimeError("--device gpu 需要顯卡選用依賴 nvmath-python（顯卡環境用 uv sync --extra gpu 裝）；這台沒有")
+
+
+def gpu_free_mib() -> int | None:
+    """每張看得到的顯卡現在剩多少記憶體（MiB），取最少的那張；問不到（沒有 nvidia-smi、逾時、讀不懂）回 None。"""
+    import shutil
+    import subprocess
+
+    command = shutil.which("nvidia-smi")
+    if command is None:
+        return None
+    try:
+        done = subprocess.run([command, "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, timeout=GPU_QUERY_TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    try:
+        values = [int(line.strip()) for line in done.stdout.splitlines() if line.strip()]
+    except ValueError:
+        return None
+    return min(values) if done.returncode == 0 and values else None
+
+
+def gpu_solver_problem() -> str | None:
+    """開資料夾之前拿一題 2×2 真的試一次顯卡分解器（cuDSS，:func:`aosr.physics.fem_full_gpu.trial_solve`）：套件在、
+    卡也列得出來，驅動或函式庫壞了照樣解不了，要在長計算之前就知道。在子行程裡試、有時限：驅動壞掉可能讓行程當掉
+    或卡住，那樣在建模行程裡試就整支掛掉、連退回 CPU 都來不及。通了回 None，否則回白話原因。"""
+    import subprocess
+
+    try:
+        done = subprocess.run([sys.executable, "-c", GPU_TRIAL], capture_output=True, text=True,
+                              timeout=GPU_TRIAL_TIMEOUT_S, check=False)
+    except subprocess.TimeoutExpired:
+        return f"顯卡分解器試解超過 {GPU_TRIAL_TIMEOUT_S} 秒沒回"
+    except OSError as error:
+        return f"顯卡分解器試解的子行程開不起來（{error}）"
+    if done.returncode == 0:
+        return None
+    last = next((line for line in reversed(done.stderr.splitlines()) if line.strip()), f"離開碼 {done.returncode}")
+    return f"顯卡分解器試解失敗（{last.strip()[:200]}）"
+
+
+def resolved_device(requested: Literal["auto", "cpu", "gpu"], workers: int | None, min_free_mib: int,
+                    ) -> tuple[Literal["cpu", "gpu"], str]:
+    """auto 在開資料夾之前選一次、整支不換：沒指定多個工人、沒把卡藏起來、裝了顯卡選用依賴、顯卡剩的記憶體不少於
+    ``min_free_mib``、試解一題通了才用顯卡，否則 CPU；回（裝置, 白話理由），理由寫進進度與結果檔、網頁照著提醒。
+    指定 cpu 照指定；指定 gpu 不看記憶體（人說了算），但卡藏起來、沒裝套件、試解不通就當場拒收，不退回 CPU。"""
+    if requested == "cpu":
+        return "cpu", "指定用處理器"
+    if requested == "gpu":
+        if runtime.cuda_devices_hidden():
+            raise RuntimeError("--device gpu 用不了：這個行程把顯卡藏起來了（CUDA_VISIBLE_DEVICES 是空的或 -1）")
+        _require_gpu_solver()
+        problem = gpu_solver_problem()
+        if problem is not None:
+            raise RuntimeError(f"--device gpu 用不了：{problem}")
+        return "gpu", "指定用顯卡"
+    if workers is not None and workers > 1:
+        return "cpu", f"指定了 {workers} 個工人（顯卡只能 1 個）"
+    if runtime.cuda_devices_hidden():
+        return "cpu", "這個行程把顯卡藏起來了（CUDA_VISIBLE_DEVICES 是空的或 -1）"
+    if not _has_gpu_solver():
+        return "cpu", "沒裝顯卡選用依賴 nvmath"
+    free = gpu_free_mib()
+    if free is None:
+        return "cpu", "問不到顯卡剩多少記憶體"
+    if free < min_free_mib:
+        return "cpu", f"顯卡只剩 {free} MiB，少於 {min_free_mib} MiB（可能有別的程式在用）"
+    problem = gpu_solver_problem()
+    if problem is not None:
+        return "cpu", problem
+    return "gpu", f"顯卡剩 {free} MiB"
 
 
 def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
@@ -341,12 +424,13 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
         raise FileExistsError(f"建模資料夾 {work} 已經用過（有 {STAGE_DIR}/ 或 {RESULT_FILE}）；一次建模一個新資料夾")
     if slot.exists() and replace is None:
         raise FileExistsError(f"替身格子 {slot} 已經有東西；要換掉舊的得給 --replace")
-    device: Literal["cpu", "gpu"] = args.device
-    if device == "gpu":  # 長計算、甚至開資料夾之前就拒收：顯卡只能單工人、選用依賴要裝了
-        checked_device_workers(device, 1 if args.workers is None else args.workers)
-        _require_gpu_solver()
-    work.mkdir(parents=True, exist_ok=True)
     sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
+    requested = sampling.compute.device if args.device is None else args.device
+    if requested == "gpu":  # 長計算、甚至開資料夾之前就拒收：顯卡只能單工人（套件與試解在 resolved_device）
+        checked_device_workers("gpu", 1 if args.workers is None else args.workers)
+    device, reason = resolved_device(requested, args.workers, sampling.compute.gpu_min_free_mib)
+    sys.stderr.write(f"完整解裝置 {device}（{requested}：{reason}）\n")
+    work.mkdir(parents=True, exist_ok=True)
     scheme = load_scheme(args.scheme.resolve())
     settings = build_settings(scheme, max_full_solves=args.max_full_solves, stop_residual=args.stop_residual)
     workers = resolved_workers(device, args.workers, sampling.compute.workers)
@@ -374,10 +458,10 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
                        ties=parse_ties(args.tie))
     progress = _Progress(work / PROGRESS_FILE, SurrogateProgress(
         phase="preparing", started_at=started, phase_started_at=started, updated_at=started, workers=workers,
-        dense_threads=args.dense_threads, device=device, patches=len(scheme_patch_keys(scheme)),
+        dense_threads=args.dense_threads, device=device, device_reason=reason, patches=len(scheme_patch_keys(scheme)),
         max_full_solves=settings.max_full_solves, stop_residual=settings.stop_residual))
     return _Run(work, stage, slot, replace, scheme, sampling, settings, materials, fixed, workers, args.dense_threads,
-                progress, start, device=device)
+                progress, start, device=device, device_reason=reason)
 
 
 def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
@@ -625,6 +709,7 @@ def _refuse_fixed(job: _Run, extension: _Extension) -> None:
     _result(job.work, SurrogateResult(
         verdict="not_validated", message=_extension_failure(job, extension), stop_reason=ledger.stop_reason,
         full_solves=ledger.full_solves, rank=ledger.rank, build_seconds=ledger.seconds["total"], device=job.device,
+        device_reason=job.device_reason,
         frequency_db_by_seat=dict(worst.report.frequency_db_by_seat), band_db_by_seat=dict(worst.report.band_db_by_seat),
         rulers={"frequency": rulers.frequency.value, "band": rulers.band.value}, within_contract=False,
         finished_at=time.time()))
@@ -740,6 +825,7 @@ def build(args: argparse.Namespace) -> int:
         _result(job.work, SurrogateResult(
             verdict=kind, message=message, stop_reason=ledger.stop_reason, full_solves=ledger.full_solves,
             rank=ledger.rank, build_seconds=ledger.seconds["total"], validation_seconds=seconds, device=job.device,
+            device_reason=job.device_reason,
             frequency_db_by_seat=dict(report.frequency_db_by_seat), band_db_by_seat=dict(report.band_db_by_seat),
             rulers={"frequency": rulers.frequency.value, "band": rulers.band.value}, within_contract=within,
             slot=slot_text, retired=retired, finished_at=time.time()))

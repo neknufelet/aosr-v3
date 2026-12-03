@@ -304,10 +304,11 @@ def test_depth_counts_plate_backing_and_fixed_front_layers() -> None:
 
 @pytest.mark.parametrize("at_minimum", (True, False), ids=("minimum", "initial"))
 def test_vpr_cap_is_judged_like_the_search_family(at_minimum: bool) -> None:
-    """#1564 第 3 支（暫時取代 #1202-1 對可調 VPR 的放寬）：可調 VPR 的鋼板佔 1.5 毫米、背襯佔 50 毫米。總深照搜尋的加法順序算（``stack_total``），
+    """#1564 第 3 支、#1468：可調 VPR 的鋼板佔 1.5 毫米、背襯佔 50 毫米。總深照搜尋的加法順序算（``stack_total``），
     上限等於那個和就收，材料庫收、接成搜尋家族也收；上限寫 51.5 毫米時，和多出一格浮點尾數（0.051500000000000004），
-    搜尋家族（``FamilySettings``，嚴格比）放不下，材料庫也要拒收。修前（#1202-1 只放寬材料庫那一半）存得進，
-    一開跑整個材料庫被拒（``MaterialsRefused``）。之後 #1468 那支讓搜尋與材料庫一起放過這一格尾數時，這題的 0.0515 改回「收」。"""
+    #1468 起材料庫、搜尋家族（``FamilySettings``）與搜尋（``extra_depth.stack_exceeds_cap``：不調的層加回去對原上限比）一起照共用比法放過這一格，
+    材料庫收、接成搜尋家族也收（#1564 時只有材料庫放寬會存得進、一開跑被拒，那時這一格是拒）；上限再少 0.1 毫米照擋。
+    搜尋那一邊真的放得下、起點可行的考卷在 ``test_layered_family_depth_cap``。"""
     variables = ([_thickness(range=[0.05, 0.08], choices=[0.05, 0.08], initial=0.05)]
                  if at_minimum else [_mass()])
     document = _vpr(layers=[_plate(), _backing(0.05)], variables=variables)
@@ -318,8 +319,11 @@ def test_vpr_cap_is_judged_like_the_search_family(at_minimum: bool) -> None:
     assert isinstance(entry, library.TunableLayersEntry)
     family, _ = search_library.vpr_search_family(entry)
     assert family.max_total_depth_m == exact
+    written = _ENTRY.validate_python(document | {"max_total_depth_m": 0.0515})
+    assert isinstance(written, library.TunableLayersEntry)
+    assert search_library.vpr_search_family(written)[0].max_total_depth_m == 0.0515
     with pytest.raises(ValidationError, match="最薄排法的總深" if at_minimum else "初值總深"):
-        _ENTRY.validate_python(document | {"max_total_depth_m": 0.0515})
+        _ENTRY.validate_python(document | {"max_total_depth_m": 0.0514})
 
 
 def test_1202_5_depth_overflow_is_a_material_error(tmp_path: Path) -> None:

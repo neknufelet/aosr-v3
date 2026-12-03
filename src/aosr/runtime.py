@@ -30,6 +30,11 @@ from typing import Protocol, cast
 PLATFORMS_VAR = "JAX_PLATFORMS"
 ENABLE_X64_VAR = "JAX_ENABLE_X64"
 XLA_FLAGS_VAR = "XLA_FLAGS"
+# 開機查顯卡的子行程不准先佔走大半顯卡記憶體（JAX 預設一接上顯卡就先拿七成五）：同時有顯卡搜尋在跑時，
+# 一佔就可能失敗，查的結果反而說「接不上」。
+XLA_PREALLOCATE_VAR = "XLA_PYTHON_CLIENT_PREALLOCATE"
+# CUDA 讀這一格決定看得到哪幾張卡；空字串或 -1 等於把卡全藏起來（nvidia-smi 不吃這一格，照樣列得出卡）。
+CUDA_DEVICES_VAR = "CUDA_VISIBLE_DEVICES"
 
 # 環境變數只吃字串，布林要寫成這兩個字。
 TRUE_TEXT = "true"
@@ -141,6 +146,21 @@ def configure_calculation_jax(*, env: MutableMapping[str, str] | None = None) ->
                 "這是 v2 事故 import-time-global-flip-poisons-suite 的形狀"
             )
     return configure_jax(platforms="cpu", enable_x64=True, env=env)
+
+
+def configure_gpu_probe(env: MutableMapping[str, str]) -> dict[str, str]:
+    """開機查顯卡的子行程環境（#1591，老闆 12-03 沒用顯卡要提醒）：跟顯卡搜尋工人同一組平台與精度，
+    再加「不預先佔顯卡記憶體」；只寫交進來的那一份，不碰這個行程自己的環境。"""
+    written = configure_jax(platforms="cuda,cpu", enable_x64=True, env=env)
+    env[XLA_PREALLOCATE_VAR] = FALSE_TEXT
+    return {**written, XLA_PREALLOCATE_VAR: FALSE_TEXT}
+
+
+def cuda_devices_hidden(*, env: Mapping[str, str] | None = None) -> bool:
+    """這個行程是不是把顯卡全藏起來了（``CUDA_VISIBLE_DEVICES`` 是空字串或 -1）；沒設這一格就是看得到。"""
+    source = os.environ if env is None else env
+    value = source.get(CUDA_DEVICES_VAR)
+    return value is not None and value.strip() in {"", "-1"}
 
 
 class _JaxConfig(Protocol):

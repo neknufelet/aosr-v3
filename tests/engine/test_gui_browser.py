@@ -23,6 +23,7 @@ import uvicorn
 from playwright.sync_api import Browser, ConsoleMessage, Error, Page, Response, Route, expect, sync_playwright
 
 from aosr.gui.app import GuiSettings, create_app, repo_root
+from aosr.gui.gpu_status import GpuCheck
 from aosr.gui.gradient_jobs import Launcher
 from aosr.reporting.result import SchemeResult, save_result
 from tests.engine._fake_launcher import FakeLauncher
@@ -97,13 +98,15 @@ def browser() -> Iterator[Browser]:
 
 @contextmanager
 def _serve(data_dir: Path, runner: tuple[str, ...] | None = None, *,
-           modal_runner: tuple[str, ...] | None = None, launcher: Launcher | None = None) -> Iterator[str]:
+           modal_runner: tuple[str, ...] | None = None, launcher: Launcher | None = None,
+           gpu_check: GpuCheck | None = None) -> Iterator[str]:
     """在迴圈位址挑一個空的埠起真的伺服器（跟 python -m aosr.gui 同一個 uvicorn），用完就關。
     ``launcher``：開重計算服務、查整台機器忙不忙的那一層；沒給就是假的（``FakeLauncher``，沒有服務在跑），
     不問跑考卷那台機器的 systemctl——老闆的機器上有搜尋在跑時，考卷才不會讀到「機器忙」。要真的那一層就明給。"""
     modal_runner = modal_runner or modal_test_runner(data_dir, ModalDiagnosis(state=ModalDiagnosisState.NOT_COMPUTED))
     app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, runner=runner, modal_runner=modal_runner,
-                                 gradient_launcher=FakeLauncher() if launcher is None else launcher))
+                                 gradient_launcher=FakeLauncher() if launcher is None else launcher,
+                                 gpu_check=gpu_check))
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

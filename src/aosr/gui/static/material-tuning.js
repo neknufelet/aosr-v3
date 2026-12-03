@@ -232,6 +232,15 @@ function draftDocument() {
   return entry;
 }
 
+// 總深超過合計最深：照後端 aosr.config.material_gradient.exceeds_depth_cap 同一條比法（#1257-d／#1202-1）——
+// 各層照寫下來相加，剛好等於上限時可能多一格浮點尾數（0.05＋0.0015 得 0.051500000000000004），只放過上限往上的下一個浮點數，不另加容差。
+// 呼叫前已確認 cap 不是負數：0 與正數的位元加一就是往上的下一個浮點數（後端的 nextafter）。
+function exceedsDepthCap(depth, cap) {
+  const bits = new BigInt64Array(new Float64Array([cap]).buffer);
+  bits[0] += 1n;
+  return depth > new Float64Array(bits.buffer)[0];
+}
+
 // 前層的問題（#1564 第 4 支）：開了給程式調的層至少填一格、每格 0 < 下限 < 上限（不准到零）、初值在範圍內、規格合法。
 // 範圍角上做不做得出來（縫寬小於縫距…）由伺服器照材料庫的規則判。
 function frontProblem(entry) {
@@ -297,10 +306,12 @@ function tuningProblem(entry) {
   const cap = entry.max_total_depth_m, suggested = entry.suggested_total_depth_m;
   const low = stackDepth(entry, 0), high = stackDepth(entry, 1);
   if (cap != null && cap <= 0) return "合計最深要大於 0";
-  if (cap != null && (low > cap || stackDepth(entry, null) > cap)) {
+  if (cap != null && (exceedsDepthCap(low, cap) || exceedsDepthCap(stackDepth(entry, null), cap))) {
     return "合計最深要容得下最薄排法與初值總深";
   }
-  if (suggested != null && (suggested <= 0 || suggested < low || suggested > Math.min(high, cap ?? Infinity))) {
+  // 建議總深兩端照後端同一條（材料庫 OptimizableEntry._depths）：最淺只比建議多一格尾數算排得出，建議只比最深（或合計最深）多一格也收。
+  const top = cap == null ? high : Math.min(high, cap);
+  if (suggested != null && (suggested <= 0 || exceedsDepthCap(low, suggested) || exceedsDepthCap(suggested, top))) {
     return "建議總深排不出來，請核對各層範圍與合計最深";
   }
   return "";

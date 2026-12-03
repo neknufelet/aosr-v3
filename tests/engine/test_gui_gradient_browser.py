@@ -124,6 +124,7 @@ def test_no_surrogate_builds_one_with_the_chosen_budget_and_can_stop(browser: Br
         page.locator("#max-full-solves").fill("1500")
         page.locator("#build-surrogate").click()
         expect(page.locator("#build-state")).to_contain_text("建替身：匯出完整模型")
+        expect(page.locator("#build-device")).to_be_hidden()  # 進度檔還沒寫：還不知道用哪個裝置
         unit, argv, _, _ = launcher.launched[-1]
         assert "surrogate" in unit and argv[argv.index("--max-full-solves") + 1] == "1500"
         assert "--stop-residual" not in argv
@@ -135,6 +136,7 @@ def test_no_surrogate_builds_one_with_the_chosen_budget_and_can_stop(browser: Br
         expect(page.locator("#build-state")).to_contain_text("完整解快照、補點、投影")
         expect(page.locator("#build-estimate")).to_contain_text("推估")
         expect(page.locator("#build-estimate")).to_contain_text("還要約")
+        _device_warning_follows_progress(page, work)
         expect(page.locator("#build-surrogate")).to_be_disabled()
         # 建模中重開頁面（#1119）：印這一份實際的完整解上限（另填的 1500，不是預設 1000），兩格換成這一份的值並鎖住。
         page.reload()
@@ -160,6 +162,19 @@ def test_no_surrogate_builds_one_with_the_chosen_budget_and_can_stop(browser: Br
         expect(page.locator("#max-full-solves")).to_have_value("1000")
         expect(page.locator("#stop-residual")).to_be_enabled()
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def _device_warning_follows_progress(page: Page, work: Path) -> None:
+    """沒用顯卡就提醒（#1591，老闆 12-03）：進度檔記處理器（舊檔沒有那一格也算）就有那一句，記顯卡就沒有。"""
+    expect(page.locator("#build-device")).to_be_visible()
+    expect(page.locator("#build-device")).to_contain_text("沒用顯卡（舊紀錄沒寫原因）")
+    on_gpu = _progress(time.time()).model_copy(update={"device": "gpu", "device_reason": "顯卡剩 9000 MiB"})
+    (work / PROGRESS_FILE).write_text(on_gpu.model_dump_json(), encoding="utf-8")
+    _tick(page)
+    expect(page.locator("#build-device")).to_be_hidden()
+    (work / PROGRESS_FILE).write_text(_progress(time.time()).model_dump_json(), encoding="utf-8")
+    _tick(page)
+    expect(page.locator("#build-device")).to_be_visible()
 
 
 def _progress(now: float) -> SurrogateProgress:

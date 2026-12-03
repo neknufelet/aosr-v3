@@ -220,7 +220,8 @@ def main() -> None:
 
     configurations = _patch(seen)
     judged, added, generated = seen["judged"], seen["added"], seen["generated"]
-    code = surrogate_build.build(surrogate_build._parser().parse_args(arguments))
+    # 指定處理器：不去問這台真的顯卡（auto 會叫 nvidia-smi、試解顯卡分解器）。
+    code = surrogate_build.build(surrogate_build._parser().parse_args([*arguments, "--device", "cpu"]))
     work = Path(arguments[arguments.index("--work") + 1])
     slot = Path(arguments[arguments.index("--slot") + 1])
     held_out = [any(surrogate_build.same_configuration(cast("FrequencyBoundaryImpedances", item),

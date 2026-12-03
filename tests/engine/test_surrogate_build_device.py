@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal, cast
@@ -11,7 +12,9 @@ import pytest
 from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
 
+from aosr import runtime
 from aosr.gradient import surrogate_build
+from aosr.gradient.surrogate_files import device_warning
 from aosr.gradient.fixed_candidates import judge_candidates
 from aosr.gradient.run import holdout_rulers
 from aosr.physics import fem_full_gpu, fem_reduced_check
@@ -120,10 +123,183 @@ def test_cli_gpu_with_many_workers_refused_before_any_folder(tmp_path: Path, wor
     assert not (tmp_path / "work").exists()
 
 
-def test_cli_device_defaults_to_cpu() -> None:
+def test_cli_device_defaults_to_settings() -> None:
+    """命令列不給就照 surrogate_training.toml；正式檔是 auto。"""
+    from aosr.config.paths import config_path
+    from aosr.config.surrogate_training import load_surrogate_training_settings
+
     parser = surrogate_build._parser()
     device = next(action for action in parser._actions if action.dest == "device")
-    assert device.default == "cpu" and tuple(device.choices or ()) == ("cpu", "gpu")
+    assert device.default is None and tuple(device.choices or ()) == ("auto", "cpu", "gpu")
+    assert load_surrogate_training_settings(config_path("surrogate_training.toml")).compute.device == "auto"
+
+
+def _gpu_state(monkeypatch: pytest.MonkeyPatch, *, installed: bool, free: int | None, hidden: bool = False,
+               problem: str | None = None) -> None:
+    """這台顯卡的樣子全換成假的：卡藏不藏、套件在不在、剩多少記憶體、試解通不通；考卷不碰真的顯卡與環境。"""
+    monkeypatch.setattr(runtime, "cuda_devices_hidden", lambda: hidden)
+    monkeypatch.setattr(surrogate_build, "_has_gpu_solver", lambda: installed)
+    monkeypatch.setattr(surrogate_build, "gpu_free_mib", lambda: free)
+    monkeypatch.setattr(surrogate_build, "gpu_solver_problem", lambda: problem)
+
+
+@pytest.mark.parametrize(("installed", "free", "workers", "hidden", "problem", "expected", "reason"), [
+    (True, 8000, None, False, None, "gpu", "剩 8000 MiB"),
+    (True, 8000, 1, False, None, "gpu", "剩 8000 MiB"),
+    (True, 2048, None, False, None, "gpu", "剩 2048 MiB"),
+    (True, 2047, None, False, None, "cpu", "只剩 2047 MiB"),
+    (True, None, None, False, None, "cpu", "問不到"),
+    (False, 8000, None, False, None, "cpu", "nvmath"),
+    (True, 8000, 4, False, None, "cpu", "4 個工人"),
+    (True, 8000, None, True, None, "cpu", "CUDA_VISIBLE_DEVICES"),
+    (True, 8000, None, False, "顯卡分解器試解失敗（壞了）", "cpu", "試解失敗"),
+])
+def test_auto_picks_gpu_only_when_installed_and_memory_left(
+        monkeypatch: pytest.MonkeyPatch, installed: bool, free: int | None, workers: int | None, hidden: bool,
+        problem: str | None, expected: str, reason: str) -> None:
+    _gpu_state(monkeypatch, installed=installed, free=free, hidden=hidden, problem=problem)
+    device, text = surrogate_build.resolved_device("auto", workers, 2048)
+    assert device == expected and reason in text
+
+
+@pytest.mark.parametrize("requested", ["cpu", "gpu"])
+def test_named_device_is_never_second_guessed(monkeypatch: pytest.MonkeyPatch,
+                                              requested: Literal["cpu", "gpu"]) -> None:
+    def forbidden() -> int | None:
+        pytest.fail("指定裝置時不問顯卡記憶體")
+
+    _gpu_state(monkeypatch, installed=True, free=None)
+    monkeypatch.setattr(surrogate_build, "gpu_free_mib", forbidden)
+    device, reason = surrogate_build.resolved_device(requested, None, 2048)
+    assert device == requested and "指定" in reason
+
+
+@pytest.mark.parametrize(("hidden", "installed", "problem", "words"), [
+    (True, True, None, "CUDA_VISIBLE_DEVICES"), (False, False, None, "nvmath"),
+    (False, True, "顯卡分解器試解失敗（壞了）", "試解失敗"),
+])
+def test_named_gpu_that_cannot_work_is_refused_before_any_folder(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hidden: bool, installed: bool, problem: str | None,
+        words: str) -> None:
+    """指定 gpu 不退回 CPU：卡藏起來、沒裝套件、試解不通都在開資料夾之前拒收。"""
+    _gpu_state(monkeypatch, installed=installed, free=8000, hidden=hidden, problem=problem)
+    args = surrogate_build._parser().parse_args(_args(tmp_path, "--device", "gpu"))
+    with pytest.raises(RuntimeError, match=words):
+        surrogate_build._open(args, code_identity="x")
+    assert not (tmp_path / "work").exists()
+
+
+@pytest.mark.parametrize(("env", "hidden"), [({}, False), ({"CUDA_VISIBLE_DEVICES": "0"}, False),
+                                             ({"CUDA_VISIBLE_DEVICES": ""}, True),
+                                             ({"CUDA_VISIBLE_DEVICES": "-1"}, True),
+                                             ({"CUDA_VISIBLE_DEVICES": " -1 "}, True)])
+def test_cuda_devices_hidden_reads_the_given_environment(env: dict[str, str], hidden: bool) -> None:
+    assert runtime.cuda_devices_hidden(env=env) is hidden
+
+
+def test_trial_solve_runs_the_gpu_factor_once_and_frees_it(factors: list[SingleFactor]) -> None:
+    """試解真的走顯卡分解器那一條（這裡是假分解器真算 complex64），解完一定釋放。"""
+    fem_full_gpu.trial_solve()
+    assert len(factors) == 1 and factors[0].freed and factors[0].factorizations == 1
+
+
+def test_trial_solve_raises_when_the_factor_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(a: csr_matrix[np.complex64], b: NDArray[np.complex64]) -> SingleFactor:
+        raise OSError("libcudss.so 找不到")
+
+    monkeypatch.setattr(fem_full_gpu, "nvmath_factor", broken)
+    with pytest.raises(OSError, match="libcudss"):
+        fem_full_gpu.trial_solve()
+
+
+def _trial_run(monkeypatch: pytest.MonkeyPatch, *, code: int = 0, stderr: str = "",
+               error: BaseException | None = None) -> list[list[str]]:
+    import subprocess
+
+    seen: list[list[str]] = []
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        assert kwargs.get("timeout") == surrogate_build.GPU_TRIAL_TIMEOUT_S
+        if error is not None:
+            raise error
+        return subprocess.CompletedProcess(args=argv, returncode=code, stdout="", stderr=stderr)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return seen
+
+
+def test_gpu_trial_runs_in_a_child_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """驅動壞掉可能讓行程當掉或卡住：試解在子行程裡、有時限，建模行程自己不碰 CUDA。"""
+    seen = _trial_run(monkeypatch)
+    assert surrogate_build.gpu_solver_problem() is None
+    assert seen[0][1:] == ["-c", surrogate_build.GPU_TRIAL] and "trial_solve" in surrogate_build.GPU_TRIAL
+
+
+@pytest.mark.parametrize(("code", "stderr", "error", "words"), [
+    (1, "Traceback...\nOSError: libcudss.so 找不到\n", None, "libcudss.so 找不到"),
+    (-11, "", None, "離開碼 -11"),
+    (0, "", subprocess.TimeoutExpired(cmd="python", timeout=1), "秒沒回"),
+    (0, "", OSError("沒有這支程式"), "開不起來"),
+])
+def test_gpu_trial_failure_becomes_the_reason(monkeypatch: pytest.MonkeyPatch, code: int, stderr: str,
+                                              error: BaseException | None, words: str) -> None:
+    _trial_run(monkeypatch, code=code, stderr=stderr, error=error)
+    problem = surrogate_build.gpu_solver_problem()
+    assert problem is not None and words in problem
+
+
+@pytest.mark.parametrize(("device", "reason", "warned"), [
+    ("gpu", "顯卡剩 8000 MiB", None), ("cpu", "沒裝顯卡選用依賴 nvmath", "沒裝顯卡選用依賴 nvmath"),
+    ("cpu", "指定用處理器", "指定用處理器"), ("cpu", None, "舊紀錄沒寫原因"),
+])
+def test_device_warning_only_when_gpu_was_not_used(device: Literal["cpu", "gpu"], reason: str | None,
+                                                   warned: str | None) -> None:
+    text = device_warning(device, reason)
+    if warned is None:
+        assert text is None
+    else:
+        assert text is not None and "沒用顯卡" in text and warned in text
+
+
+@pytest.mark.parametrize(("stdout", "code", "expected"), [
+    ("11000\n", 0, 11000), ("9000\n3000\n", 0, 3000), ("", 0, None), ("N/A\n", 0, None), ("11000\n", 9, None),
+])
+def test_gpu_free_mib_reads_nvidia_smi(monkeypatch: pytest.MonkeyPatch, stdout: str, code: int,
+                                       expected: int | None) -> None:
+    import shutil
+    import subprocess
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/fake/nvidia-smi")
+
+    def run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args=[], returncode=code, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert surrogate_build.gpu_free_mib() == expected
+
+
+def test_gpu_free_mib_without_nvidia_smi_or_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    import shutil
+    import subprocess
+
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    assert surrogate_build.gpu_free_mib() is None
+    monkeypatch.setattr(shutil, "which", lambda name: "/fake/nvidia-smi")
+
+    def slow(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(cmd="nvidia-smi", timeout=1)
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    assert surrogate_build.gpu_free_mib() is None
+
+
+def test_auto_without_gpu_creates_no_gpu_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """auto 選到 CPU 時照 CPU 往下走（這裡在讀方案檔那一步停，代表沒被顯卡檢查擋下）。"""
+    _gpu_state(monkeypatch, installed=False, free=None)
+    args = surrogate_build._parser().parse_args(_args(tmp_path, "--workers", "3"))
+    with pytest.raises(FileNotFoundError):
+        surrogate_build._open(args, code_identity="x")
 
 
 def test_gpu_extend_opens_a_fresh_solver_and_counts_all_solves(operators: FullOperators,

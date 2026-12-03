@@ -35,7 +35,7 @@ from aosr.config.paths import config_path
 from aosr.config.surrogate_training import load_surrogate_training_settings
 from aosr.gradient.surrogate_files import (
     EXIT_INSTALLED, EXIT_NOT_USABLE, EXIT_STOPPED, ESTIMATE_LABEL, FIXED_ROUNDS_FILE, PROGRESS_FILE, RESULT_FILE,
-    SurrogateProgress, SurrogateResult, estimate, fixed_round_lines, read_fixed_rounds,
+    SurrogateProgress, SurrogateResult, device_warning, estimate, fixed_round_lines, read_fixed_rounds,
 )
 from aosr.gui.gradient_exec import StepExit, write_exit
 from aosr.gui.gradient_jobs import (
@@ -222,6 +222,10 @@ class SurrogateBuilds:
                 "estimate": (estimate(progress, time.time(), extending=bool(checks)) if running and progress is not None
                              else None),
                 "fixed_checks": fixed_round_lines(checks, labels),
+                # 完整解沒用顯卡就提醒（#1591）：結果檔記的優先，還沒結果照進度檔；兩份都還沒寫就還不知道、不提醒。
+                "device_warning": (device_warning(result.device, result.device_reason) if result is not None
+                                   else None if progress is None
+                                   else device_warning(progress.device, progress.device_reason)),
                 "result": None if result is None else result.model_dump(mode="json"),
                 "notes": [note for note in (progress_note, result_note) if note is not None],
                 "unit": build.step.unit, "exit_code": None if record is None else record.exit_code,
