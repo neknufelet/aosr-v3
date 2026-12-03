@@ -240,19 +240,34 @@ class JobManager:
                                        cwd=Path(__file__).resolve().parents[3])
         self.processes[run_id] = process
         self.process_schemes[run_id] = scheme_label
-        stat = _proc_stat(process.pid)
-        if stat is None:
-            raise RuntimeError("無法確認計算行程身分")
-        state: dict[str, object] = {
-            "run_id": run_id, "scheme_id": scheme_label,
-            "status": "running", "started_at": time.time(),
-            "pid": process.pid, "exit_code": None, "result_path": str(result_path),
-            "stderr_path": str(stderr_path),
-            "proc_start_ticks": stat[2], "boot_id": BOOT_ID_PATH.read_text().strip(),
-        }
-        state.update(job_fields or {})
-        self._write(run_id, state)
+        try:
+            stat = _proc_stat(process.pid)
+            if stat is None:
+                raise RuntimeError("無法確認計算行程身分")
+            state: dict[str, object] = {
+                "run_id": run_id, "scheme_id": scheme_label,
+                "status": "running", "started_at": time.time(),
+                "pid": process.pid, "exit_code": None, "result_path": str(result_path),
+                "stderr_path": str(stderr_path),
+                "proc_start_ticks": stat[2], "boot_id": BOOT_ID_PATH.read_text().strip(),
+            }
+            state.update(job_fields or {})
+            self._write(run_id, state)
+        except BaseException:
+            # 第一筆狀態寫不進去（磁碟滿）：清單上不會有這一筆、找不到停止，把手卻一直擋封存；開了的行程收回來（第 1 組 2-21）。
+            self._take_back(run_id, process)
+            raise
         return self.get(run_id)
+
+    def _take_back(self, run_id: str, process: subprocess.Popen[bytes]) -> None:
+        """剛開、還沒登記成功的計算行程：整組砍掉、等它結束，記憶體裡的把手一起拿掉。"""
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+        self.processes.pop(run_id, None)
+        self.process_schemes.pop(run_id, None)
 
     def get(self, run_id: str) -> dict[str, object]:
         with self._lock:
