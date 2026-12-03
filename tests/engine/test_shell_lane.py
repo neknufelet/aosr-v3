@@ -213,13 +213,13 @@ def _panel_with_back(back: str) -> Solid:
 
 
 def test_partially_hidden_wall_visible_area_reaches_the_solve(settings: RoomShellImportSettings) -> None:
+    """x0 牆 4×3 = 12 m²，1×1 m 的板子貼在上面：看得到的是 12 − 1 = 11 m²（手算，不拿輸出自己的 hidden_area_m2 反推）。"""
     faces = _faces(_shoebox_shell(1, (_panel_with_back("Back"),)), settings)
     original_areas = faces.layer_areas()
     geometry = shell_late_geometry(faces)
     visible_areas = geometry.layer_areas()
     wall = faces.layers.index("x0")
-    hidden_on_wall = geometry.hidden_area_m2 - original_areas[faces.layers.index("Back")]
-    assert visible_areas[wall] == pytest.approx(original_areas[wall] - hidden_on_wall)
+    assert visible_areas[wall] == pytest.approx(W * H - 1.0 * 1.0)
     assert visible_areas.sum() + geometry.hidden_area_m2 == pytest.approx(original_areas.sum())
 
 
