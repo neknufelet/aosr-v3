@@ -347,7 +347,7 @@ def _queue_behind_a_held_width(page: Page) -> list[Route]:
     """甲改天雲寬（PUT 扣住），讓下一件改動排在後面等；回傳扣住的那一個 PUT。"""
     held = _hold_puts(page, NAME)
     with page.expect_request(lambda request: request.method == "PUT"):
-        _type(page, "cloud-width", "1.7")
+        _type(page, "cloud-width", "1.5")
     return held
 
 
@@ -383,7 +383,7 @@ def test_a_queued_cloud_edit_is_saved_to_its_own_scheme_after_switching_to_one_w
         assert page.evaluate("() => window.queuedBatch") is True
         _settled(page)
         cloud = _cloud_of(_read(data_dir))
-        assert cloud["width_m"] == 1.7
+        assert cloud["width_m"] == 1.5
         if field == "cloud-thick":
             assert cloud["height_m"] == 0.08, f"排著的厚度沒存回甲：{cloud}"
         else:
