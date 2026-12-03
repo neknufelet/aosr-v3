@@ -210,6 +210,17 @@ def _panel_with_back(back: str) -> Solid:
     return Solid("板子", tuple(_box((0.0, 1.0, 1.0), (0.1, 2.0, 2.0), 1, inward=False, names=names)))
 
 
+def test_partially_hidden_wall_visible_area_reaches_the_solve(settings: RoomShellImportSettings) -> None:
+    faces = _faces(_shoebox_shell(1, (_panel_with_back("Back"),)), settings)
+    original_areas = faces.layer_areas()
+    geometry = shell_late_geometry(faces)
+    visible_areas = geometry.layer_areas()
+    wall = faces.layers.index("x0")
+    hidden_on_wall = geometry.hidden_area_m2 - original_areas[faces.layers.index("Back")]
+    assert visible_areas[wall] == pytest.approx(original_areas[wall] - hidden_on_wall)
+    assert visible_areas.sum() + geometry.hidden_area_m2 == pytest.approx(original_areas.sum())
+
+
 def test_scattering_of_a_layer_nobody_sees_does_not_move_the_room_average(settings: RoomShellImportSettings) -> None:
     """板子背面（整片貼牆、晚期已剔掉）換散射係數，全房平均散射與晚期能量都不動。"""
     prepared = prepare_shell_acoustics(_shoebox_shell(2, (_panel_with_back("Back"),)), SOURCE, RECEIVER, settings,
