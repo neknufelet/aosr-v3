@@ -379,6 +379,11 @@ _LINKS = pytest.mark.parametrize("links", [
 ], ids=["members", "members_and_template"])
 
 
+def _screen_fix(label: str) -> str:
+    """拒收句教的修法：畫面上真的有的路（按鈕照畫面上的字），不提改檔（#1468 N-03 第三輪）。"""
+    return f"請在材料頁打開「{label}」直接儲存一次就會修好（或在清單上按「複製去改」、在設計器按「複製一份」存成新的，再刪掉舊的）"
+
+
 def _legacy_library(tmp_path: Path) -> tuple[Path, dict[str, object]]:
     """修前存進去（或手改）的舊檔：一筆帶構造預設對應的使用者可最佳化材料（自編的代號與名字）。"""
     legacy = _family() | {"id": "old_wool", "label": "舊棉試片", "preset_members": ["glass_wool_48k_50mm"],
@@ -396,7 +401,8 @@ def test_saving_a_user_optimizable_with_builtin_preset_links_is_refused(tmp_path
     assert reply.status_code == 400, reply.text
     error = reply.json()["error"]
     assert "「我的棉」" in error and "my_wool" in error, error
-    assert "構造預設" in error and "清空" in error, error
+    assert "構造預設" in error and "這次沒有存" in error, error
+    assert "請在材料頁用「＋ 自己做一個」或「複製去改」做這一筆，做出來的不會帶這兩格" in error, error
     assert not user_library_path(tmp_path).exists()
 
 
@@ -426,8 +432,8 @@ def test_a_legacy_entry_with_preset_links_blocks_only_itself(tmp_path: Path) -> 
         assert "old_wool" in [row["entry"]["id"] for row in listing["materials"]]
         again = client.put("/api/materials/old_wool", json=legacy)
         assert again.status_code == 400, again.text
-        # 設計器打開舊的這一筆改了再存，兩格會原樣送回、畫面上清不掉：拒收句要給做得到的那條路（複製成新材料）。
-        assert "「舊棉試片」" in again.json()["error"] and "複製成新材料" in again.json()["error"]
+        # 檔裡已經有的這一筆：拒收句教畫面上的路（設計器打開直接存一次會丟掉這兩格），不提改檔。
+        assert _screen_fix("舊棉試片") in again.json()["error"] and "材料庫檔" not in again.json()["error"]
         assert path.read_bytes() == before
         assert client.put("/api/materials/my_wool", json=_family(), headers=CREATE).status_code == 200
         assert client.post("/api/materials/old_wool/delete", json={}).status_code == 200
@@ -442,7 +448,7 @@ def test_a_legacy_entry_names_itself_and_the_fix_when_the_search_is_refused(tmp_
                             load_construction_presets(config_path("construction_presets.toml")), load_user_library(path))
     words = str(refused.value)
     assert "「舊棉試片」" in words and "old_wool" in words
-    assert "不管這次方案有沒有選它" in words and "複製成新材料" in words, words
+    assert "不管這次方案有沒有選它" in words and _screen_fix("舊棉試片") in words and "材料庫檔" not in words, words
 
 
 @pytest.mark.parametrize("fix", ["copy_then_delete", "clear_in_file", "clear_by_api"])
