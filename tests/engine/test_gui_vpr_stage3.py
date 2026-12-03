@@ -351,7 +351,7 @@ def test_a_row_with_a_number_on_one_side_is_marked_and_one_with_none_is_not(plai
     assert next(row for row in one_side.rows if row.category == "殘響").baseline == "—" and one_side.total is None
     assert cast(Doc, _reference(one_side))["rows"] == MARKED_ROWS
     other_side = _improvement(_without(hit, "reverberation"), baseline)
-    assert cast(Doc, _reference(other_side))["rows"] == MARKED_ROWS
+    assert cast(Doc, _reference(other_side))["rows"] == [row for row in MARKED_ROWS if row != "殘響"]
     neither = _improvement(_without(hit, "timbre_balance"), _without(baseline, "timbre_balance"))
     assert neither.total is None and cast(Doc, _reference(neither))["rows"] == MARKED_ROWS[1:]
 

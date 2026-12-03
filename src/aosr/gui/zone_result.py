@@ -633,6 +633,7 @@ def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityT
     rows = []
     costed: dict[str, bool] = {}
     printed: dict[str, str] = {}
+    design_hit, baseline_hit = (bool(reference_only.scheme_walls(result.scheme)) for result in (design, baseline))
     for category in QualityCategory:
         if category not in design_costs and category not in baseline_costs:
             continue
@@ -644,8 +645,8 @@ def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityT
             change, verdict = INCOMPARABLE_TEXT, "incomparable"
         rows.append(ImprovementRow(category=LABELS.get(category.value, category.value), baseline=_cost_text(before),
                                    design=_cost_text(after), change=change, verdict=verdict))
-        # 這一列有沒有算出代價：任一邊有數字就算（那一邊的數字就是受影響的數字）。
-        costed[category.value] = before is not None or after is not None
+        # 這一列有沒有受影響的數字：同一邊既有這類構造、又有數字才算（#1223-b）；沒有這類構造那一邊的數字不受影響。
+        costed[category.value] = (before is not None and baseline_hit) or (after is not None and design_hit)
         printed[category.value] = rows[-1].category
 
     def block(in_total: dict[str, str]) -> dict[str, object] | None:

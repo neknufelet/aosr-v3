@@ -191,3 +191,21 @@ def test_the_reverberation_band_edge_comes_from_the_scoring_code(monkeypatch: py
     lowest = float(entry.value[0])
     monkeypatch.setattr(reverberation, "_band_range", lambda center: (center / 4.0, center * 4.0))
     assert reference_only._lower_hz(section, key, "centers") == lowest / 4.0
+
+
+def test_a_row_is_marked_only_when_the_side_with_the_construction_has_a_number(plain: SchemeResult) -> None:
+    """#1223-b：設計那一邊有 VPR、殘響不可估；原牆基準沒有 VPR、殘響有分數。那一列兩邊比不了，唯一的數字來自沒有這類構造的
+    那一邊，不受影響，不該標。修前「任一邊有數字就算」，把它標成受影響。另一邊（設計有 VPR、有分數）照標。"""
+    from aosr.config.quality_targets import load_quality_targets
+    from aosr.gui.zone_result import improvement
+    from tests.engine._bonded_backing_cases import BONDED_VPR
+    from tests.engine.test_gui_vpr_results import _saved, _zone
+    from tests.engine.test_gui_vpr_stage3 import MARKED_ROWS, _renamed, _without
+
+    registry = load_quality_targets(config_path("quality_targets.toml"))
+    hit = _saved(plain, {"xL": _zone(BONDED_VPR)})
+    baseline = _renamed(plain, "zone-base")
+    unmarked = improvement(_without(hit, "reverberation"), baseline, registry).model_dump(mode="json")["reference_only"]
+    assert unmarked["rows"] == [row for row in MARKED_ROWS if row != "殘響"], unmarked["rows"]
+    marked = improvement(hit, _without(baseline, "reverberation"), registry).model_dump(mode="json")["reference_only"]
+    assert marked["rows"] == MARKED_ROWS
