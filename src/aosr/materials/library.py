@@ -170,10 +170,10 @@ class OptimizableEntry(_EntryBase):
         low, high = self.depth_bounds()
         cap = self.max_total_depth_m
         if cap is not None:
-            if _exceeds_depth_cap(low, cap):
+            if low > cap:
                 raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
             initial = self.porous.thickness_m + (0.0 if self.cavity is None or self.cavity.initial_m is None else self.cavity.initial_m)
-            if _exceeds_depth_cap(initial, cap):
+            if initial > cap:
                 raise ValueError(f"初值總深 {initial} 超過材料自己的總深度上限 {cap}")
         suggested = self.suggested_total_depth_m
         if suggested is not None and not low <= suggested <= min(high, math.inf if cap is None else cap):
