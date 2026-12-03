@@ -267,7 +267,8 @@ async function addOpening(wall, entry) {
 function moveSize(wall, id, key, value) {
   const now = openings().find(item => item.wall === wall && item.zone.id === id);
   if (!now) return undefined;
-  return moveOpening(wall, id, {...openingPlace(wall, now.zone), [key]: value});
+  // 離左、離地是搬：整塊挪、不改大小（同牆面圖上拖）；寬、高才改大小（逐塊審主線第二步「材料庫與設計器」高 5，Astra）。
+  return moveOpening(wall, id, {...openingPlace(wall, now.zone), [key]: value}, key === "left" || key === "bottom");
 }
 function field(text, value, onchange, key) {
   const label = document.createElement("label");

@@ -690,3 +690,19 @@ def test_cli_start_id_file_leaves_a_neighbouring_temporary_file_alone(tmp_path: 
     assert neighbour.read_text(encoding="utf-8") == "別人的檔\n"
     assert sorted(path.name for path in tmp_path.iterdir()) == [".search.id.tmp", "project.json", "search.id", "searches",
                                                                "settings.json"]
+
+
+def test_a_service_gone_after_auto_concluded_is_judged_by_the_conclusion(tmp_path: Path) -> None:
+    """主線審查第一步第 46 條：start、auto 兩小步都正常結束（各自的離開碼檔在）、外圈也有對得上的「完成」結論，服務卻在寫整條的
+    離開碼檔之前不見了——要照結論判做完、給放進結果清單（修前判中斷、接續也不給，頁面卡在中斷）。"""
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher)
+    job_id = cast(str, jobs.start(NAME, _body())["job_id"])
+    _folder(jobs, job_id, _done_status())
+    steps = jobs.root / job_id / "steps"
+    for name in ("start", "auto"):
+        write_exit(steps / f"0.{name}.exit.json", StepExit(exit_code=0, finished_at=time.time()))
+    launcher.active.clear()
+    assert not (steps / "0.exit.json").exists()
+    view = jobs.get(job_id)
+    assert view["state"] == "done" and view["actions"] == {"stop": False, "resume": False, "select": True}

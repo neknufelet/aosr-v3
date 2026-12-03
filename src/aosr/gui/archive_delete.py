@@ -1,13 +1,15 @@
 """封存永久刪除：先核對成員、不跟連結、最後才刪列舉用的清單。"""
 from __future__ import annotations
 
+import os
 import stat
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
 from aosr.gui.jobs import LEGACY_DELETING_TEXT, ResultMoveConflict
-from aosr.gui.scheme_archive import ArchivePackage, IDENTITY, SchemeArchive, _present, result_relatives
+from aosr.gui.scheme_archive import (ArchivePackage, IDENTITY, PACKAGE_DELETING_TEXT, SchemeArchive, _present,
+                                     result_relatives)
 
 
 class DeleteConflict(ValueError):
@@ -40,8 +42,12 @@ def _remove_entry(path: Path) -> None:
         path.unlink()
 
 
-def _delete_entries(entries: list[Path], marker: Path, label: str) -> None:
-    """保留列舉依據；檔案失敗不回滾已刪內容，照實列出剩下的路徑。"""
+def _delete_entries(entries: list[Path], marker: Path, label: str, *, fresh_mark: Path | None = None) -> None:
+    """保留列舉依據；檔案失敗不回滾已刪內容，照實列出剩下的路徑。
+
+    ``fresh_mark``：這一次才建的刪除標記。一項都沒刪掉、``marker`` 還在時先拿掉它再丟錯——封存一位元都沒變，
+    不准顯示「刪到一半」、擋住搬回（主線審查第一步包二審查 M1）。先前就在的標記（真的刪到一半過）不傳，照留。
+    ``marker`` 是最後才刪的那一個：封存包是它的清單檔；舊單筆是刪除標記本身（清單依據的結果檔排在 entries 最後）。"""
     deleted: list[Path] = []
     try:
         for path in entries:
@@ -49,11 +55,60 @@ def _delete_entries(entries: list[Path], marker: Path, label: str) -> None:
             deleted.append(path)
         marker.unlink()
     except OSError as exc:
+        if not deleted and fresh_mark is not None and _present(marker):
+            try:
+                fresh_mark.unlink()
+                _sync_folder(fresh_mark.parent)
+            except OSError:
+                pass  # 標記拿不掉（或拿掉了沒逼進磁碟）：照舊當刪到一半，只准再刪；原本的錯照丟。
         base = marker.parent if marker.name == "manifest.json" else marker.parent.parent
         removed = "、".join(str(path.relative_to(base)) for path in deleted) or "無"
         remaining = [str(path.relative_to(base)) for path in [*entries, marker] if _present(path)]
         raise OSError(f"刪除未完成：已刪 {len(deleted)} 項，還剩 {len(remaining)} 項；"
                       f"已刪：{removed}；未刪：{'、'.join(remaining) or marker.name}。{label}還列在封存區，可以再刪；請助理檢查") from exc
+
+
+def _sync_folder(folder: Path) -> None:
+    """拿掉這一次建的刪除標記後，它所在的資料夾 fsync（逼進磁碟）一次：不然當機重開後標記可能又出現，
+    沒刪過的那一列被當成刪到一半、擋住搬回（包二複查 L4）。寫法同 :func:`_sync`。"""
+    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+def _sync(path: Path) -> None:
+    """檔與它的上一層目錄各 fsync（逼進磁碟）一次：刪除標記建了要真的落盤，斷電後才認得出刪到一半（包二審查 低）。"""
+    for target, flags in ((path, os.O_RDONLY | os.O_NOFOLLOW), (path.parent, os.O_RDONLY | os.O_DIRECTORY)):
+        handle = os.open(target, flags)
+        try:
+            os.fsync(handle)
+        finally:
+            os.close(handle)
+
+
+def _mark_deleting(deleting: Path) -> Path | None:
+    """刪第一個成員前建刪除標記並逼進磁碟（封存包與舊單筆兩路共用，包二審查 M1、低）。
+
+    位置是連結或資料夾就拒刪；回傳這一次才建的標記（給 :func:`_delete_entries` 的 ``fresh_mark``），先前就在的回 None。
+    fsync 失敗時一個成員都還沒刪：這一次建的標記拿掉再丟錯，那一列照樣搬得回。"""
+    if deleting.is_symlink() or (_present(deleting) and not deleting.is_file()):
+        raise DeleteConflict("刪除標記位置不安全，不能刪除；沒有刪任何檔案，請助理檢查")
+    fresh = not _present(deleting)
+    deleting.parent.mkdir(exist_ok=True)
+    deleting.touch(exist_ok=True)
+    try:
+        _sync(deleting)
+    except OSError:
+        if fresh:
+            deleting.unlink(missing_ok=True)
+            try:
+                _sync_folder(deleting.parent)
+            except OSError:
+                pass  # 資料夾也逼不進磁碟：不蓋掉原本 fsync 失敗的那個錯（包二複查 L4）。
+        raise
+    return deleting if fresh else None
 
 
 def _safe_parents(root: Path, folders: list[Path]) -> None:
@@ -114,7 +169,9 @@ class ArchiveDelete:
             folder, package, entries = self._package(package_id)
             marker = folder / "manifest.json"
             manifest = marker.read_bytes()
-            _delete_entries(entries, marker, "這一包")
+            # 刪第一個成員前先留刪除標記：中斷在一半時，清單與搬回認得出這一包不完整，只准再刪完（主線審查第一步第 12 條）。
+            deleting = self.archive.deleting_marker(package_id)
+            _delete_entries(entries, marker, "這一包", fresh_mark=_mark_deleting(deleting))
             try:
                 folder.rmdir()
             except OSError as exc:
@@ -123,6 +180,12 @@ class ArchiveDelete:
                 except OSError as rewrite:
                     raise OSError("清單已刪、資料夾沒清掉，畫面不會再列這一包；請助理檢查") from rewrite
                 raise OSError("刪除未完成：已刪全部成員，還剩空資料夾；這一包還列在封存區，可以再刪；請助理檢查") from exc
+            try:
+                deleting.unlink()
+                if not any(deleting.parent.iterdir()):
+                    deleting.parent.rmdir()
+            except OSError:
+                pass  # 這一包已經刪完；留下的標記只對著一個不在的包，不影響清單。
             row = package.summary()
             return {"message": f"已永久刪除封存的「{package.scheme_id}」（{row['archived_text']} 封存、"
                                f"{len(package.result_ids)} 筆結果）"}
@@ -141,12 +204,9 @@ class ArchiveDelete:
             paths = [self.root / path for path in reversed(relatives[1:])]
             entries = [entry for path in paths for entry in _entries(path)]
             deleting = self.root / "deleting" / run_id
-            if deleting.is_symlink() or (_present(deleting) and not deleting.is_file()):
-                raise DeleteConflict("刪除標記位置不安全，不能刪除；沒有刪任何檔案，請助理檢查")
-            deleting.parent.mkdir(exist_ok=True)
-            deleting.touch(exist_ok=True)
+            fresh = _mark_deleting(deleting)
             try:
-                _delete_entries([*entries, marker], deleting, "這一筆")
+                _delete_entries([*entries, marker], deleting, "這一筆", fresh_mark=fresh)
             except OSError as exc:
                 if not _present(marker):
                     raise OSError(f"已刪除；只剩刪除標記 deleting/{run_id} 沒清掉，不影響清單；請助理檢查") from exc
@@ -194,6 +254,14 @@ class ArchiveDelete:
     def _package_size(self, row: dict[str, object], folder: Path) -> int | None:
         size = _row_size(row, [folder])
         if not row["delete_available"]:
+            return size
+        try:
+            deleting = _present(self.archive.deleting_marker(str(row["package_id"])))
+        except OSError:
+            deleting = True  # 標記讀不出，當成可能刪到一半。
+        if deleting:
+            row["restore_available"] = False
+            row["status_text"] = PACKAGE_DELETING_TEXT
             return size
         try:
             package = self.archive._load(str(row["package_id"]))

@@ -278,6 +278,7 @@ document.addEventListener("click", (event) => {
     if (!stored) return;
     const url = new URL(link.href, location.href);
     for (const key of ["Lx", "Ly", "Lz", "Lx_low", "Ly_low", "Lz_low", "area"]) url.searchParams.delete(key);
+    window.leavingAsked = true;  // 剛存好才走：app.js 的離頁那一問不跳
     location.href = url.pathname + url.search;
   });
 }, true);

@@ -325,3 +325,15 @@ def test_mirrored_zones_with_different_backings_do_not_pair(left: str | None, ri
     assert bool(found.pairs) is paired
     if not paired:
         assert [item.reason for item in found.missed] == ["兩區背後不一樣"]
+
+
+def test_a_floor_construction_cannot_be_the_backing_of_a_wall(tmp_path: Path) -> None:
+    """逐塊審主線第二步「材料庫與設計器」高 3 的審查補（Fable M1）：設計器標了「地板用」的構造，整塊當牆的背後也不准，
+    跟指定材料同一關——修前背後那條路沒看貼法，網頁濾掉了、直接送的照收。"""
+    gui = _Gui(tmp_path)
+    entry = {"kind": "construction", "id": "lab_floor", "label": "自編地板構造", "provenance": "literature", "source": "本次自編",
+             "layers": _vpr()["layers"], "backing": "rigid", "placement": "floor", "product": False}
+    gui.call("PUT", "/api/materials/lab_floor", entry)
+    body = {"scheme": _room(), "changes": [{"wall": "x0", "zone": "whole_wall", "choice": "backing", "material_id": "lab_floor"}]}
+    refused = gui.call("POST", "/api/zone-material/batch", body, 400)
+    assert "地板用的構造" in cast(str, refused["error"])
