@@ -63,3 +63,56 @@ def test_drawer_delete_keeps_its_own_row_while_autosave_renames(
         assert _width(tmp_path / "schemes" / f"{copy}.json") == width
         open_results(page)
         _assert_quiet(watched)
+
+
+def _press_delete(page: Page) -> None:
+    """頂條選單「刪掉這一間」（_input_page_steps.archive_scheme 那一下，不先打開別份）。"""
+    if page.locator("#scheme-menu").is_hidden():
+        page.locator("#scheme-menu-button").click()
+    page.locator("#delete-scheme").click()
+
+
+def test_second_delete_press_cannot_restart_autosave_of_the_first(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """審查 #1456 第 5 條：算過的那一份改了、按「刪掉這一間」，確認框還沒出來（先問幾筆結果那一下扣著）又按一次。
+    第二下不准在第一下還沒答完時放開停存：之後自動存檔那一秒走過好幾次，也不准把要丟掉的改動存成新的一份（room-done-2）。
+    考卷用假時鐘停住那一秒的計時器，按完兩下才快轉。"""
+    room = _renamed(result, ROOM)
+    _saved(tmp_path, room)
+    _bundle(tmp_path, room, "d" * 32)
+    copy = tmp_path / "schemes" / f"{ROOM}-2.json"
+    with _serve(tmp_path) as base, _open(browser, base, fake_clock=True) as watched:
+        page = watched.page
+        page.wait_for_function(f"openedId === '{ROOM}' && finishedNames.has('{ROOM}') && {READY}")
+        page.clock.pause_at(int(page.evaluate("Date.now()")) + 50)
+        set_room(page, "Lx", str(result.scheme.scene.room_m.Lx + 0.2))
+        assert page.evaluate("autosaveWanted(false)")
+        held: list[Route] = []
+        page.route("**/archive-preview", lambda route: held.append(route) if not held else route.continue_())
+        answers = ["dismiss"]
+        asked: list[str] = []
+
+        def answer(dialog: Dialog) -> None:
+            asked.append(dialog.message)
+            dialog.accept() if answers[-1] == "accept" else dialog.dismiss()
+
+        page.on("dialog", answer)
+        _press_delete(page)
+        _wait_held(page, held)
+        _press_delete(page)
+        # 第二下有兩種結局：被擋下（訊息列寫沒有刪掉），或問了確認、這裡按取消。等它走完一種才快轉計時器。
+        for _ in range(200):
+            if asked or "沒有刪掉" in page.locator("#messages").text_content():
+                break
+            page.wait_for_timeout(50)
+        page.wait_for_load_state("networkidle")
+        page.clock.run_for(3000)
+        page.wait_for_load_state("networkidle")
+        assert not copy.exists()
+        answers.append("accept")
+        with page.expect_response(lambda reply: reply.url.endswith("/archive") and reply.request.method == "POST"):
+            held[0].continue_()
+        page.clock.resume()
+        page.wait_for_function(f"!deleting && {READY}")
+        assert not copy.exists() and not (tmp_path / "schemes" / f"{ROOM}.json").exists()
+        _assert_quiet(watched)
