@@ -69,6 +69,7 @@ from aosr.materials.construction_models import (
 )
 from aosr.materials.library import MeasuredTable
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
+from aosr.reporting.scheme import FROZEN as SCHEME_CONFIG
 from aosr.physics.zone_fill import FILL_PREFIX, Box, wall_size_m
 
 DepthLevel = Literal["zone", "wall", "room"]
@@ -76,6 +77,7 @@ Level = Literal["red", "warn", "note"]
 LEVEL_WORDS: dict[DepthLevel, str] = {"zone": "這一塊", "wall": "這面牆", "room": "房間預設"}
 WALLS = ("floor", "ceiling", "x0", "xL", "y0", "yL")
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
+_SCENE_NUMBER: TypeAdapter[float] = TypeAdapter(float, config=SCHEME_CONFIG)
 RangeCheck = Callable[[SurfaceMaterial], dict[str, object]]
 
 
@@ -252,6 +254,16 @@ def metres_words(value: float) -> str:
     """總深寫給人看：有限照 ``:g`` 寫幾公尺；每層加起來超過能計算的範圍（:func:`~aosr.gradient.depth_fit.layers_total_m`
     回無限大）不寫英文字，寫白話。"""
     return f"{value:g} 公尺" if math.isfinite(value) else "大到算不出來（每層加起來超過能計算的範圍）"
+
+
+def _wall_impedance(number: object) -> float | None:
+    """六面阻抗那一格的數字：照正式方案驗證（``reporting.scheme.Scene``，寬鬆轉浮點、不收無限大與非數）那一把讀，
+    JSON 字串 ``"2451"`` 也收成 2451.0；再要正、有限。讀不出來回 None（草稿跟存檔判得一樣，Astra 補審 #1285 第 5 條）。"""
+    try:
+        value = _SCENE_NUMBER.validate_python(number)
+    except ValidationError:
+        return None
+    return value if 0 < value <= sys.float_info.max else None
 
 
 def _number_pair(value: object) -> tuple[float, float] | None:
@@ -630,8 +642,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
         if not isinstance(entries, list) or not all(isinstance(entry, Mapping) for entry in entries):
             walls[wall].append(Problem(code="unreadable", level="red", text="這一面的分區讀不出來；請重新打開方案"))
             continue
-        number = impedances.get(wall) if isinstance(impedances, Mapping) else None
-        folded = float(number) if isinstance(number, (int, float)) and not isinstance(number, bool) and 0 < number <= sys.float_info.max else None
+        folded = _wall_impedance(impedances.get(wall)) if isinstance(impedances, Mapping) else None
         found: dict[str, list[Problem]] = {}
         _place_problems(room, wall, entries, found, walls)
         for entry in entries:

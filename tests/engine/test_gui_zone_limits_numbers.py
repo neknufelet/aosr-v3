@@ -3,13 +3,17 @@
 材料、方案、阻抗值都是考卷自己編的；房間用 109 號房的長寬高（``_cut``）。"""
 from __future__ import annotations
 
+import json
+from copy import deepcopy
 from pathlib import Path
 
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
+from aosr.reporting.scheme import Scheme
 from tests.engine._construction_cases import construction
-from tests.engine.test_gui_zone_limits import Doc, _cut, _lines, _zones
+from tests.engine._surface_zone_cases import room109_document
+from tests.engine.test_gui_zone_limits import Doc, _cut, _lines, _scheme, _zones
 
 HUGE_AIR = [{"kind": "air", "thickness_m": 1e308}, {"kind": "air", "thickness_m": 1e308}]
 
@@ -43,3 +47,23 @@ def test_layer_total_that_overflows_is_refused_as_too_deep_not_a_server_error(tm
         red = [line for line in _lines(page, "x0", "z1") if line["level"] == "red"]
         assert [line["code"] for line in red] == ["depth_over"], page
         assert "inf" not in red[0]["text"] and "nan" not in red[0]["text"]
+
+
+def test_six_number_impedance_written_as_text_is_read_like_the_saved_scheme(tmp_path: Path) -> None:
+    """抓草稿與存檔判準不一（補審 #1285 第 5 條）：六面阻抗那一格寫成 JSON 字串 ``"2451"``，正式方案驗證收成 2451.0；
+    分區限制檢查也要照同一把讀，跟寫數字 ``2451.0`` 的那一份回同一個判決（原牆就是 2451.0、有舊選料紀錄）。"""
+    original = json.loads(_scheme(room109_document("original")).model_dump_json())
+    original["scene"]["impedance_pa_s_per_m_by_wall"]["x0"] = 2451.0
+    (tmp_path / "schemes").mkdir()
+    (tmp_path / "schemes" / "original.json").write_text(json.dumps(original))
+    design = {"scheme_id": "room109", "original_scheme_id": "original",
+              "zones": {"x0": {"whole_wall": {"mode": "fixed", "max_depth_m": 0.05, "picked_entry": "old_panel"}}}}
+    replies = []
+    for written in (2451.0, "2451"):
+        current = deepcopy(original) | {"scheme_id": "room109"}
+        current["scene"]["impedance_pa_s_per_m_by_wall"]["x0"] = written
+        assert Scheme.model_validate(current).scene.impedance_pa_s_per_m_by_wall == original["scene"]["impedance_pa_s_per_m_by_wall"]
+        replies.append(_limits(tmp_path, current, design))
+    number, text = replies
+    assert number["red"] == 0, number
+    assert text == number
