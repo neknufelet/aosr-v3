@@ -200,26 +200,32 @@ def test_on_a_front_wall_the_speakers_do_not_stand_on_the_ear_height_still_saves
         _clean(page, watched.page_errors + watched.console_errors)
 
 
-@pytest.mark.parametrize("how", ["moved", "previous"])
+@pytest.mark.parametrize("how", ["moved", "previous", "facing_elsewhere"])
 def test_the_now_fields_stay_editable_on_a_measurable_front_wall_that_is_not_the_nearest_one(
         browser: Browser, tmp_path: Path, how: str) -> None:
     """包二複查 M-A：前牆選 x0、量得出現在位置（間距 1.2、離喇叭 2.2），但離兩支喇叭最近的牆是 y0——「現在」三格照樣可改、
     改了存得進去（修前只要選的牆不是最近那面就停用：拖不動、只能選錯牆或重新整理）。兩條路走到這一步：
     moved＝開頁時喇叭在 x = 1，離前牆改 2.1（過了半寬，存好重讀後最近的牆變 y0，同一份重讀不重設前牆）；
-    previous＝喇叭與座位本來就在 x = 2.1／4.3，上一場設定的前牆是 x0（不是最近那面），開頁帶入。"""
+    previous＝喇叭與座位本來就在 x = 2.1／4.3，上一場設定的前牆是 x0（不是最近那面），開頁帶入；
+    facing_elsewhere＝同 previous，但主位挪到 (2.5, 3.5)：主位面向 y0，表單前牆預設也是 y0（#1573 起預設看面向），選的 x0
+    不是預設那面、照樣量得出（間距 1.6、離喇叭 0.4）——M-A 修前停用三格是拿選的牆比 front_wall_guess，#1573 之後只有選的牆
+    跟面向不同時才咬得到這個錯，前兩組的主位都面向 x0。"""
     data_dir = _no_mode(_data(tmp_path))
     path, document = _edit(data_dir)
     settings = _body()
     cast(Record, settings["layout"])["front_wall"] = "x0"
-    if how == "previous":  # 同 moved 存好之後的位置：兩支喇叭、主位、周圍點一起往裡 1.1 m
+    if how != "moved":  # 同 moved 存好之後的位置：兩支喇叭、主位、周圍點一起往裡 1.1 m
         for speaker in cast(dict[str, Record], document["speakers"]).values():
             speaker["x"] = 2.1
         for point in cast(list[Record], cast(Record, document["receiver_set"])["points"]):
-            cast(list[float], point["position_m"])[0] = {"main": 4.3, "side": 4.4}[cast(str, point["receiver_id"])]
+            at = cast(list[float], point["position_m"])
+            at[0] = {"main": 4.3, "side": 4.4}[cast(str, point["receiver_id"])]
+            if how == "facing_elsewhere":
+                at[0], at[1] = {"main": 2.5, "side": 2.6}[cast(str, point["receiver_id"])], 3.5
         path.write_text(json.dumps(document), encoding="utf-8")
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank", fake_clock=True) as watched:
         page = watched.page
-        if how == "previous":
+        if how != "moved":
             page.route("**/api/search-jobs/previous", lambda route: route.fulfill(json=_previous(settings, stage_one=False)))
         page.goto(f"{url}/search-start?scheme={NAME}")
         expect(page.locator("#form-block")).to_be_visible()
@@ -230,6 +236,8 @@ def test_the_now_fields_stay_editable_on_a_measurable_front_wall_that_is_not_the
             page.wait_for_function(f"{NEAREST} === 'y0'")
             page.wait_for_function("window.pendingSaves() === null")
         assert page.evaluate(f"[{NEAREST}, document.getElementById('front-wall').value]") == ["y0", "x0"]
+        if how == "facing_elsewhere":
+            assert page.evaluate("window.searchFacts().front_wall_guess") == "y0"
         expect(page.locator("#now-front")).to_have_value("2.1")
         for name in ("#now-front", "#now-spacing", "#now-listen"):
             expect(page.locator(name)).to_be_enabled()
@@ -288,11 +296,15 @@ def test_on_the_nearest_wall_a_seat_between_the_speakers_and_the_wall_locks_the_
     for point in cast(list[Record], cast(Record, document["receiver_set"])["points"]):
         cast(list[float], point["position_m"])[0] = {"main": 0.5, "side": 0.6}[cast(str, point["receiver_id"])]
     path.write_text(json.dumps(document), encoding="utf-8")
-    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+    # 主位在喇叭後面朝 +x，表單前牆預設是面向的 xL（#1573）；這一題要的前牆是最近那面 x0：照 M-A 那題用上一場設定帶入
+    # （前牆那一格收在進階裡，畫面上看不到、選不到）
+    settings = _body()
+    cast(Record, settings["layout"])["front_wall"] = "x0"
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank", fake_clock=True) as watched:
         page = watched.page
+        page.route("**/api/search-jobs/previous", lambda route: route.fulfill(json=_previous(settings, stage_one=False)))
+        page.goto(f"{url}/search-start?scheme={NAME}")
         expect(page.locator("#form-block")).to_be_visible()
-        # 主位在喇叭後面朝 +x，表單前牆預設是面向的 xL（#1573）；這一題要的是前牆選最近那面 x0，照人會做的去選
-        page.select_option("#front-wall", "x0")
         assert page.evaluate(f"[{NEAREST}, document.getElementById('front-wall').value]") == ["x0", "x0"]
         expect(page.locator("#now-listen")).to_have_value("-0.5")
         for name in ("#now-front", "#now-spacing", "#now-listen"):
