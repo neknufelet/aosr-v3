@@ -581,9 +581,12 @@ def _target_problems(allowed: Sequence[str] | None, cap: DepthCap, targets: Dept
 def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Callable[[], DepthTargets | None]
                      ) -> tuple[list[Problem], list[dict[str, object]]]:
     """交給搜尋的一區：寫了可調範圍就對材料庫核（#1199），有上限時准用的每一組放不放得下（有範圍的組照收窄後的判）。
-    材料組（``targets``）只在寫了範圍或有上限時才讀。"""
+    材料組（``targets``）只在寫了准用清單、寫了範圍或有上限時才讀；寫了清單時材料庫讀不進來，由 ``targets``（``_ZoneCatalog.required``）
+    記一條紅，不當成通過（開跑那邊同一份輸入會拒收，Astra 補審 #1216 第 2 條）。"""
     ranges = None if item is None else item.ranges
     problems: list[Problem] = []
+    if item is not None and item.allowed:
+        targets()
     if ranges and (found := targets()) is not None:
         problems, ranges = zone_range_problems(ranges, found)
     if cap is None or (found := targets()) is None:
