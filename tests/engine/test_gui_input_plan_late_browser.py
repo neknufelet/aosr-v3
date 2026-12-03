@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
@@ -19,7 +20,7 @@ RUNNING = "room-b"
 READY = "!inputBusy && !document.querySelector('main').inert"
 
 
-def _until(page: Page, held: list[Route], count: int) -> None:
+def _until(page: Page, held: Sequence[object], count: int) -> None:
     for _ in range(200):
         if len(held) >= count:
             return
@@ -64,9 +65,14 @@ def test_a_late_failure_of_the_old_scheme_does_not_mark_the_new_one(
             _until(page, runs, 1)
             # 扣住的都是 A 的（改定那一下的自動檢查；離開那一格可能多問一次）：B 自己的檢查要等接回進度之後才送。
             assert {cast(dict[str, object], route.request.post_data_json)["scheme_id"] for route in plans} == {FIRST}
+            # 扣住的那幾個斷線：等瀏覽器回報每一個都失敗了（requestfailed），再跟頁面往返一次（失敗那一條路在頁面上跑完），
+            # 才讀底列；不是等一段固定時間就當「沒發生」（慢機器會假綠）。
+            failed: list[str] = []
+            page.on("requestfailed", lambda request: failed.append(request.url) if request.url.endswith("/api/plan") else None)
             for route in plans:
                 route.abort()
-            page.wait_for_timeout(300)
+            _until(page, failed, len(plans))
+            page.evaluate("() => new Promise(resolve => setTimeout(resolve))")
             kind = page.locator("#check-state").get_attribute("data-kind")
             words = page.locator("#check-state").text_content()
             holding[0] = False
