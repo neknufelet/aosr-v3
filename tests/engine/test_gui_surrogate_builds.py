@@ -848,3 +848,20 @@ def test_build_gets_the_tied_pairs_only_when_a_fixed_material_is_allowed_on_thre
 
     monkeypatch.setattr(jobs, "plan", refused)
     assert builds._tie_arguments(scheme_model, design, None, three) == []
+
+
+def test_the_build_command_carries_the_tied_pairs_after_the_configuration(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """複查（#1103 r1-1）：建替身的命令列真的帶上 ``--tie``，接在起跑配置參數後面（只驗了配對怎麼算不夠，要驗它送出去）。"""
+    _, _, jobs, builds = _fake(tmp_path)
+    fixed = "fixed:glass_wool_48k_50mm_gap50"
+    three = {"x0": ("none", fixed), "y0": (fixed,), "yL": (fixed,)}
+    real = jobs.plan
+
+    def plan(*args: object, pair: bool = True, **kwargs: object) -> tuple[object, object, object]:
+        found, scene, entries = real(*args, pair=False, **kwargs)  # type: ignore[arg-type]
+        return found.model_copy(update={"allowed": three, "ties": (("y0", "yL"),) if pair else ()}), scene, entries
+
+    monkeypatch.setattr(jobs, "plan", plan)
+    arguments = builds._checked(NAME)[-1]
+    assert arguments[-2:] == ["--tie", "y0=yL"] and arguments.count("--tie") == 1
