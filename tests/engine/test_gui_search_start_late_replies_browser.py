@@ -244,3 +244,62 @@ def test_a_newer_run_whose_list_cannot_be_read_does_not_offer_the_older_runs_pla
         expect(page.locator("#placement-result")).to_be_hidden()
         expect(go).to_have_attribute("aria-disabled", "true")
         assert watched.page_errors == []
+
+
+def test_a_scheme_saved_elsewhere_before_the_first_check_is_not_started_unseen(browser: Browser, tmp_path: Path) -> None:
+    """逐塊審主線第一步 #4（兩輪）：頁面讀進來的是耳高 1.13；還沒檢查過，別的分頁把同名方案改存成 1.61；直接按橘鈕。
+    修前按鈕先檢查、拿到的是伺服器現在那一版，接著就用它開跑：跑的是畫面上從沒出現過的 1.61。檢查的版本跟頁面讀進來的
+    那一版對不上就不開跑，照新的那一份重讀、講清楚，看過再按一次。"""
+    data_dir = _data(tmp_path)
+    _set_ear_height(data_dir, 1.13)
+    launcher = FakeLauncher()
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#form-block")).to_be_visible()
+        expect(page.locator("#ear-height")).to_have_value("1.13")
+        _set_ear_height(data_dir, 1.61)
+        page.click("#start")
+        expect(page.locator("#facts-list")).to_contain_text("高 1.61 公尺")
+        expect(page.locator("#form-message")).to_contain_text("讀進來之後改存過")
+        assert launcher.launched == []
+        assert watched.page_errors == []
+
+
+def test_a_finished_run_on_screen_gives_way_to_a_newer_run_started_in_another_tab(browser: Browser, tmp_path: Path) -> None:
+    """逐塊審主線第一步 #8（兩輪）：畫面停在做完的 A（頁底「用第 1 組」可以按）；另一個分頁對同一份方案開了 B。修前頁面
+    做完就不再追擺位清單：整頁輪詢看得到 B，頁底仍是 A 的那一組，按下去把舊場的座標寫進方案。換成 B 之後頁底照 B 現在的
+    狀態（搜擺位中、不給按）。搜尋端點換成假的回覆（只考這一段）。"""
+    data_dir = _data(tmp_path)
+    document = json.loads(_scheme_path(data_dir).read_text(encoding="utf-8"))
+    placed = {"speakers": document["speakers"],
+              "receivers": {point["receiver_id"]: point["position_m"] for point in document["receiver_set"]["points"]},
+              "primary_m": document["receiver_set"]["points"][0]["position_m"], "furniture": []}
+    older = {"job_id": "j1", "scheme_id": NAME, "stage_one": False, "created_at": 1, "state": "done", "search_id": "s1", "actions": {}}
+    replies: dict[str, object] = {
+        "/api/search-jobs": {"jobs": [older]},
+        "/api/search-jobs/j1/placements": {"trials": [[0, 0.5]], "rows": [
+            {"trial": 0, "total": 0.25, "params": {"front_distance": 1.0, "spacing": 2.0, "listening_distance": 3.0},
+             "ripple_db": 1.0, "seats_db": 1.0, "reflection_db": -12.0}]},
+        "/api/search-jobs/j1/placements/0": {"curves": [], "reflections": {"error": "考卷沒給"}, "placed": placed},
+        "/api/search-jobs/j2/placements": {"trials": [], "rows": [], "asked": 0, "budget": 10},
+    }
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank", fake_clock=True) as watched:
+        page = watched.page
+
+        def answer(route: Route) -> None:
+            key = route.request.url.removeprefix(url).split("?")[0]
+            if route.request.method == "GET" and key in replies:
+                route.fulfill(json=replies[key])
+            else:
+                route.continue_()
+
+        page.route(f"{url}/api/search-jobs**", answer)
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        go = page.locator("#use-first")
+        expect(go).to_have_attribute("aria-disabled", "false")
+        newer = {**older, "job_id": "j2", "created_at": 2, "state": "running", "search_id": "s2", "actions": {"stop": True}}
+        replies["/api/search-jobs"] = {"jobs": [newer, older]}
+        with page.expect_response(f"{url}/api/search-jobs/j2/placements"):
+            page.clock.run_for(6000)  # 整頁每 5 秒輪詢一次清單
+        expect(go).to_have_attribute("aria-disabled", "true")
+        assert watched.page_errors == []

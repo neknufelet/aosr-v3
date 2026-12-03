@@ -35,6 +35,7 @@ let loadedTime = null;
 let drawnJob = null;
 // 上一次讀成功的方案：重讀同一份（例如回輸入頁改完喇叭再回來）不清掉已經填的表單。
 let loadedScheme = null;
+let loadedVersion = null;  // 頁面讀進來的方案檔是哪一版（讀方案的回覆帶的）：檢查時核，讀進來之後被改存過就不檢查、不開跑
 let knownJobs = [];
 let machineBusy = null;
 let busyProblem = null;
@@ -419,6 +420,7 @@ async function readScheme(wanted, mine) {
     return;
   }
   facts = reply.body;
+  loadedVersion = reply.body.scheme_version ?? null;
   schemeId = wanted;
   say("scheme-message", `已讀方案「${schemeId}」`);
   byId("facts-list").replaceChildren(...factLines(facts).map((line) => el("li", {text: line})));
@@ -877,6 +879,13 @@ async function preview() {
   const reply = await api(`/api/search-jobs/schemes/${encodeURIComponent(scheme)}/preview`, text);
   if (version !== formVersion || scheme !== schemeId) { say("form-message", "檢查期間表單或方案改過了，要再按一次", true); return; }
   if (!reply.ok) { say("form-message", reply.status === 400 ? `設定過不了：${reply.body.error}` : reply.body.error, true); return; }
+  // 檢查讀到的方案不是頁面讀進來的那一版（還沒檢查過，別的分頁就改存了）：不拿畫面上沒出現過的那一份檢查、開跑，
+  // 照現在的內容重讀給人看過再按（逐塊審主線第一步 #4：修前橘鈕直接用新的那一份開跑）。
+  if (loadedVersion && reply.body.scheme_version !== loadedVersion) {
+    await loadScheme();
+    say("form-message", "方案在讀進來之後改存過（可能是別的分頁存的），這次沒有檢查、也沒有開跑；已照現在的內容重讀，看過再按一次", true);
+    return;
+  }
   say("form-message", "");
   say("start-message", "");
   previewedBody = text;
@@ -1062,6 +1071,12 @@ async function refresh() {
     machineBusy = reply.body.busy;
     busyProblem = reply.body.busy_problem;
     if (!selectedJob && knownJobs.length && RUNNING.has(knownJobs[0].state)) selectedJob = knownJobs[0].job_id;
+    // 頁底那一場做完就不再自己輪詢；別的分頁對同一份方案開了新的一場，整頁輪詢看得到，要叫頁底換過去，
+    // 不然「用第 N 組」還是舊場的座標（逐塊審主線第一步 #8）。
+    const newest = knownJobs.filter((item) => item.scheme_id === schemeId && !item.stage_one)
+      .sort((a, b) => b.created_at - a.created_at)[0];
+    // 頁底那一場不在清單上了（方案封存後建了同名的新方案）也要換：不然頁底還能把封存前那一場寫進新方案。
+    if (facts && (newest?.job_id ?? null) !== (window.placementJobId?.() ?? null)) window.followPlacementSearch?.();
     drawList();
     drawJob();
     drawBusy();
