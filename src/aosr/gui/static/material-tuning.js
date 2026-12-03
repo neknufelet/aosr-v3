@@ -142,6 +142,15 @@ function draftDocument() {
   return entry;
 }
 
+// 總深超過合計最深：照後端 aosr.config.material_gradient.exceeds_depth_cap 同一條比法（#1257-d／#1202-1）——
+// 各層照寫下來相加，剛好等於上限時可能多一格浮點尾數（0.05＋0.0015 得 0.051500000000000004），只放過上限往上的下一個浮點數，不另加容差。
+// 呼叫前已確認 cap 大於 0：正數的位元加一就是往上的下一個浮點數（後端的 nextafter）。
+function exceedsDepthCap(depth, cap) {
+  const bits = new BigInt64Array(new Float64Array([cap]).buffer);
+  bits[0] += 1n;
+  return depth > new Float64Array(bits.buffer)[0];
+}
+
 function tuningProblem(entry) {
   if (entry.kind !== "optimizable") return "";
   if (entry.porous.frame_compression_modulus_pa != null) return "多孔層填了骨架兩格就不能給程式調";
@@ -166,7 +175,7 @@ function tuningProblem(entry) {
   const low = sum(entry.porous_thickness.range_m[0], entry.cavity?.range_m[0]);
   const high = sum(entry.porous_thickness.range_m[1], entry.cavity?.range_m[1]);
   if (cap != null && cap <= 0) return "合計最深要大於 0";
-  if (cap != null && (low > cap || sum(entry.porous.thickness_m, entry.cavity?.initial_m) > cap)) {
+  if (cap != null && (exceedsDepthCap(low, cap) || exceedsDepthCap(sum(entry.porous.thickness_m, entry.cavity?.initial_m), cap))) {
     return "合計最深要容得下最薄排法與初值總深";
   }
   if (suggested != null && (suggested <= 0 || suggested < low || suggested > Math.min(high, cap ?? Infinity))) {

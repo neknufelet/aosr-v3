@@ -1,0 +1,59 @@
+"""#1257-d：材料頁「給程式調」的總深檢查，剛好等於上限（相加多出一格浮點尾數）不擋存檔，超過照擋。
+
+前端 ``material-tuning.js`` 的 ``exceedsDepthCap`` 照後端 ``aosr.config.material_gradient.exceeds_depth_cap`` 同一條比法：
+只放過上限往上的下一個浮點數，不另加容差數字。材料是自編的：棉 50 毫米不調，空腔 1.5 毫米，合計最深 51.5 毫米
+（0.05＋0.0015 得 0.051500000000000004）。``minimum`` 是最薄排法也剛好等於上限，``initial`` 是只有初值剛好等於。
+控制組：合計最深改成 51.4 毫米，畫面擋下、不送出；前後端對同幾格（含上限往下一個浮點數，總深多兩格）判得一樣。
+"""
+import json
+import math
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import Browser, expect
+
+from aosr.config.material_gradient import exceeds_depth_cap
+from tests.engine.test_gui_browser import browser as browser
+from tests.engine.test_gui_material_designer_browser import _designer, _list_row, _save, _stored
+
+WOOL = "trial_wool_at_cap"
+LABEL = "貼上限試棉（自編）"
+CAP = 0.0515
+
+
+def _entry(at_minimum: bool) -> dict[str, object]:
+    return {"kind": "optimizable", "id": WOOL, "label": LABEL, "provenance": "model", "source": "考卷自編",
+            "porous": {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 12000.0, "material_class": "fibrous"},
+            "porous_thickness": {"adjustable": False, "range_m": [0.05, 0.05], "initial_m": 0.05},
+            "cavity": {"adjustable": True, "range_m": [0.0015 if at_minimum else 0.0, 0.05], "initial_m": 0.0015},
+            "max_total_depth_m": CAP}
+
+
+@pytest.mark.parametrize("at_minimum", (True, False), ids=("minimum", "initial"))
+def test_total_depth_equal_to_the_cap_saves_and_over_it_stops(tmp_path: Path, browser: Browser, at_minimum: bool) -> None:
+    """剛好等於上限：打開、照原樣存，送得出去、存回來跟存進去時一樣；合計最深改 51.4 毫米，畫面擋下、一個 PUT 都不送。"""
+    entry = _entry(at_minimum)
+    with _designer(tmp_path, browser) as (page, base):
+        assert page.request.put(f"{base}/api/materials/{WOOL}", data=entry).ok
+        original = _stored(page, base)[WOOL]
+        _list_row(page, base, "optimizable", LABEL).locator(".open").click()
+        expect(page.locator("#name")).to_have_value(LABEL)
+        with page.expect_request(lambda request: request.method == "PUT") as sent:
+            _save(page, "最佳化材料")
+        assert json.loads(sent.value.post_data or "") == original == _stored(page, base)[WOOL]
+        puts: list[str] = []
+        page.on("request", lambda request: puts.append(request.url) if request.method == "PUT" else None)
+        page.get_by_label("合計最深").fill("51.4")
+        page.locator("#save").click()
+        expect(page.locator("#save-message")).to_contain_text("合計最深")
+        assert not puts
+
+
+def test_front_end_depth_rule_matches_the_back_end(tmp_path: Path, browser: Browser) -> None:
+    """前端 ``exceedsDepthCap`` 跟後端 ``exceeds_depth_cap`` 對同幾格判得一樣：剛好等於（含一格尾數、沒有尾數）收，
+    上限往下一個浮點數（總深多兩格）與少 0.1 毫米擋。"""
+    under = math.nextafter(CAP, 0.0)
+    cells = [(0.05 + 0.0015, CAP), (0.05 + 0.0015, under), (0.05 + 0.0015, 0.0514), (0.05 + 0.05, 0.1), (CAP, CAP)]
+    with _designer(tmp_path, browser) as (page, _):
+        front = page.evaluate("cells => cells.map(([depth, cap]) => exceedsDepthCap(depth, cap))", cells)
+    assert front == [exceeds_depth_cap(depth, cap) for depth, cap in cells] == [False, True, True, False, False]
