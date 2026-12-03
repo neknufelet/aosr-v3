@@ -27,6 +27,7 @@ from typing import Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.capabilities import CapabilityTable
+from aosr.config.material_gradient import FIXED_TARGET_PREFIX
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.quality_targets import QualityTargets
 from aosr.gui import reference_only
@@ -39,7 +40,7 @@ from aosr.gui.zone_design import MODE_WORDS, WHOLE_WALL_KEY, DesignSettings, eff
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
-from aosr.materials.library import BASIS_LABELS, Basis, LibraryEntry, builtin_entries, impedance_basis
+from aosr.materials.library import BASIS_LABELS, Basis, LibraryEntry, builtin_entries, fixed_surface, impedance_basis
 from aosr.physics.report_io import solver_inputs
 from aosr.geometry.plan_walls import CORNERS
 from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan, plan_limits, plan_zone_text
@@ -228,8 +229,34 @@ def _filled_corners(plan: RoomPlan, room: Room, zones_by_wall: Mapping[str, Sequ
     return found
 
 
-def _baseline_corners(design: Scheme, original: OriginalWalls | None) -> dict[CornerName, PlanCornerMaterial] | None:
-    """基準的斜牆：指了原方案就換回原方案的（形狀要一樣，不一樣就拒比）；沒指就跟逐區同一條，構造拆回原牆、不帶散射。"""
+def _bare(material: SurfaceMaterial) -> SurfaceMaterial:
+    return material.wall if isinstance(material, MountedOnWall) else material
+
+
+def _swapped_corner(design: Scheme, corner: str, item: PlanCornerMaterial,
+                    settings: DesignSettings | None) -> PlanCornerMaterial | None:
+    """寫死的斜牆就是它那一側側牆（整面一區）換過的背牆時，換回設計設定記的換之前那一面（審查：第三階段把斜牆寫死成
+    當下側牆的材料，背牆換過就寫成新的那一面，基準跟著拿新的、算成沒動）。對不上就 None，照舊拆。"""
+    plan = design.scene.plan
+    if settings is None or plan is None:
+        return None
+    side = plan.frame(design.scene.room_m).box_wall(corner)
+    zones = tuple((design.scene.surface_zones_by_wall or {}).get(side, ()))
+    backing = settings.zones.get(side, {}).get(WHOLE_WALL_KEY)
+    if (len(zones) != 1 or not isinstance(zones[0], WholeWallZone) or backing is None or backing.backing_wall is None
+            or _bare(item.material) != _bare(zones[0].material)):
+        return None
+    try:
+        return PlanCornerMaterial(material=backing.backing_wall, scattering=backing.backing_scattering)
+    except ValidationError as error:  # 例如換之前那一面是實測表：斜牆不收，基準鋪不上去，講清楚、不讓結果頁壞掉
+        raise BaselineRefused(f"斜牆跟著它那一側的側牆換回背後換之前那一面，可是那一面斜牆不收（{error.errors()[0]['msg']}）；"
+                              "要算這一份，請在設計設定指原方案") from error
+
+
+def _baseline_corners(design: Scheme, original: OriginalWalls | None,
+                      settings: DesignSettings | None = None) -> dict[CornerName, PlanCornerMaterial] | None:
+    """基準的斜牆：指了原方案就換回原方案的（形狀要一樣，不一樣就拒比）；沒指就跟逐區同一條：跟著側牆換過背牆的換回
+    換之前那一面（:func:`_swapped_corner`），其餘構造拆回原牆、不帶散射。"""
     plan = design.scene.plan
     if original is not None:
         if _shape(original.plan) != _shape(plan):
@@ -239,7 +266,8 @@ def _baseline_corners(design: Scheme, original: OriginalWalls | None) -> dict[Co
         return _filled_corners(original.plan, original.room_m, original.zones, original.plan.corner_materials)
     if plan is None or plan.corner_materials is None:
         return None
-    return {name: PlanCornerMaterial(material=item.material.wall) if isinstance(item.material, MountedOnWall) else item
+    return {name: _swapped_corner(design, name, item, settings)
+            or (PlanCornerMaterial(material=item.material.wall) if isinstance(item.material, MountedOnWall) else item)
             for name, item in plan.corner_materials.items()}
 
 
@@ -261,8 +289,12 @@ def _baseline_scheme(design: Scheme, zones: dict[str, tuple[SurfaceZone, ...]],
     return Scheme.model_validate({**body, "scheme_id": f"{prefix}{SUFFIX}{digest}"})
 
 
-def derive_baseline(design: Scheme, original: OriginalWalls | None = None) -> Baseline:
-    """同一套切法、每一區換回原牆的基準方案；鋪不上就丟 BaselineRefused。設計要有分區清單（切了矩形的方案一定有）。"""
+def derive_baseline(design: Scheme, original: OriginalWalls | None = None, *, settings: DesignSettings | None = None) -> Baseline:
+    """同一套切法、每一區換回原牆的基準方案；鋪不上就丟 BaselineRefused。設計要有分區清單（切了矩形的方案一定有）。
+
+    原牆的先後跟分區編輯器一樣（``zone_modes`` #1330）：指了原方案照原方案；沒指時背後換過的區照設計設定記的換之前那一面
+    （``settings`` 那一區的 ``backing_wall``，Astra 補審第十二批 #1141 r2-A：修前拆加貼層拿到的是新換上的背牆）；
+    再來才拆加貼層、或當成沒動。"""
     if design.scene.surface_zones_by_wall is None:
         raise BaselineRefused("這一份方案沒有分區，沒有逐區的原牆可推")
     if original is not None and original.room_m != design.scene.room_m:
@@ -280,9 +312,12 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None) -> Ba
             source: BaselineSource
             # 散射係數跟著放回去的那一份走（#1400）：原方案那一區帶的、拆下來的原牆不帶（照牆或預設值）、沒動的照舊。
             scattering = zone.scattering
+            backing = settings.zones.get(wall, {}).get(zone_id) if settings is not None else None
             if original is not None:
                 found = original_zone(original, wall, zone_id, box)
                 material, scattering, source = found.material, found.scattering, "original_scheme"
+            elif backing is not None and backing.backing_wall is not None:
+                material, scattering, source = backing.backing_wall, backing.backing_scattering, "unwrapped"
             elif isinstance(zone.material, MountedOnWall):
                 material, scattering, source = zone.material.wall, None, "unwrapped"
             else:
@@ -294,7 +329,7 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None) -> Ba
     # 指了原方案，每一區都換回原方案那一區，那面牆填的散射係數也跟原方案走；沒指就是設計自己的牆。
     walls = design.scene.scattering_by_wall if original is None else original.scattering_by_wall
     # 切角房的斜牆也換回原牆（Astra 補審第十二批 #1096 第 7 條）：材料或散射不同就算動過。
-    corners = _baseline_corners(design, original)
+    corners = _baseline_corners(design, original, settings)
     plan, room = design.scene.plan, design.scene.room_m
     corner_changed = plan is not None and (_filled_corners(plan, room, design.scene.surface_zones_by_wall, plan.corner_materials)
                                            != _filled_corners(plan, room, laid_by_wall, corners))
@@ -313,7 +348,11 @@ def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Se
         return ()
     modes, names = effective_modes(settings, scheme), wall_words(scheme)
     found: list[str] = []
-    for row in derive_baseline(scheme).zones:
+    try:
+        rows = derive_baseline(scheme, settings=settings).zones
+    except BaselineRefused:  # 基準推不出來：結果頁自己講原因，這一句不點名（不讓第三階段頁跟著壞掉）
+        return ()
+    for row in rows:
         entry = registered_entry(row.design, library) if row.source == "unchanged" else None
         if entry is not None and modes.get(row.wall, {}).get(row.zone_id) != "keep_original":
             found.append(f"{names.get(row.wall, row.wall)} {_zone_name(row.zone_id)}「{entry.label}」")
@@ -333,15 +372,65 @@ def replaced_unseen_note(zones: Sequence[str]) -> str:
             "在方案輸入頁替這一份的設計設定指原方案（這間房還沒換材料的那一份）就算得進來。")
 
 
+def _planned_fixed(planned: Mapping[str, Sequence[str]] | None) -> dict[tuple[str, str], tuple[str, ...]] | None:
+    """開跑計畫的准用目標（``SearchPlan.allowed``：面片代號 → 目標）裡的固定材料，照（牆, 區）排好；沒給計畫是 None。"""
+    if planned is None:
+        return None
+    found: dict[tuple[str, str], tuple[str, ...]] = {}
+    for surface, targets in planned.items():
+        wall, separator, zone = surface.partition("@")
+        found[(wall, zone if separator else WHOLE_WALL_KEY)] = tuple(
+            target.removeprefix(FIXED_TARGET_PREFIX) for target in targets if target.startswith(FIXED_TARGET_PREFIX))
+    return found
+
+
+def candidate_unseen(scheme: Scheme, settings: DesignSettings | None, library: Sequence[LibraryEntry], *,
+                     planned: Mapping[str, Sequence[str]] | None = None) -> tuple[str, ...]:
+    """沒指原方案時，交給搜尋、准用清單裡有材料庫固定材料（整塊取代那一區的牆，開跑計畫轉成 ``fixed:<代號>`` 的那幾個）
+    的區：搜尋選上它，存成的方案那一區就是那份材料本身，結果頁找不到原牆、當成沒動（Astra 補審第十二批 #1141 r1-1：
+    修前提醒只看方案現在的材料，開跑前那一區還是原牆，一句都沒講）。每一區一句「左牆 z1（准用「材料名」）」。
+
+    給了開跑計畫（``planned``）就照計畫實際會跑的固定目標（被家族涵蓋、放不進上限的已經拿掉），沒給才照設計設定的清單。
+    不點名的（審查）：設計設定記了換之前那一面（``backing_wall``，基準照它推得回來）、固定材料就是那一區現在的牆
+    （換上去也沒動）。指了原方案、沒有設計設定、方案沒有分區（結果頁本來就沒有逐區表）都是空的。只看方案與設計設定，不算物理。"""
+    zones_by_wall = scheme.scene.surface_zones_by_wall
+    if settings is None or settings.original_scheme_id is not None or zones_by_wall is None:
+        return ()
+    entries = {entry.id: entry for entry in library if fixed_surface(entry) is not None}
+    current = {(wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY): _bare(zone.material)
+               for wall, zones in zones_by_wall.items() for zone in zones}
+    fixed_by_zone, names = _planned_fixed(planned), wall_words(scheme)
+    found: list[str] = []
+    for wall, zones in effective_modes(settings, scheme).items():
+        for zone, mode in zones.items():
+            design = settings.zones.get(wall, {}).get(zone)
+            if mode != "search" or design is None or design.backing_wall is not None:
+                continue
+            listed = design.allowed or () if fixed_by_zone is None else fixed_by_zone.get((wall, zone), ())
+            labels = [entries[item].label for item in listed
+                      if item in entries and fixed_surface(entries[item]) != current.get((wall, zone))]
+            if labels:
+                found.append(f"{names.get(wall, wall)} {_zone_name(zone)}（准用{'、'.join(f'「{label}」' for label in labels)}）")
+    return tuple(found)
+
+
+def candidate_unseen_text(zones: Sequence[str]) -> str:
+    """:func:`candidate_unseen` 那幾區的一句提醒（第三階段頁，開跑前）。"""
+    return (f"設計設定沒有指原方案：{'、'.join(zones)} 交給搜尋、准用清單有整塊換上去的固定材料。搜尋選上它，存成的方案那一區"
+            "就是那份材料本身，結果頁找不到這幾區原本的牆，會當成沒動，改善與施工清單都算不進來。要算進來，開跑前到方案輸入頁"
+            "替這一份在設計設定指原方案（這間房還沒換材料的那一份）。")
+
+
 def baseline_warning(scheme: Scheme, settings: DesignSettings | None, *, rigid: bool,
-                     library: Sequence[LibraryEntry]) -> str | None:
+                     library: Sequence[LibraryEntry], planned: Mapping[str, Sequence[str]] | None = None) -> str | None:
     """第三階段頁先講的那一句（#1128；預覽與這一跑的細節共用）：沒指原方案時結果頁會把哪些區當成沒動。
-    選了「貼在硬底上」是交給搜尋的區（:data:`RIGID_BASELINE_WARNING`），固定成材料庫材料的區見 :func:`replaced_unseen`；
+    選了「貼在硬底上」是交給搜尋的區（:data:`RIGID_BASELINE_WARNING`），固定成材料庫材料的區見 :func:`replaced_unseen`，准用清單有固定材料、可能被整塊換掉的搜尋區見 :func:`candidate_unseen`；
     指了原方案、或兩樣都沒有就是 None。"""
     if settings is not None and settings.original_scheme_id is not None:
         return None
-    zones = replaced_unseen(scheme, settings, library)
-    texts = [*((RIGID_BASELINE_WARNING,) if rigid else ()), *((replaced_unseen_text(zones),) if zones else ())]
+    zones, candidates = replaced_unseen(scheme, settings, library), candidate_unseen(scheme, settings, library, planned=planned)
+    texts = [*((RIGID_BASELINE_WARNING,) if rigid else ()), *((replaced_unseen_text(zones),) if zones else ()),
+             *((candidate_unseen_text(candidates),) if candidates else ())]
     return "".join(texts) or None
 
 
