@@ -27,6 +27,14 @@ def _edit(data_dir: Path) -> tuple[Path, Record]:
     return path, cast(Record, json.loads(path.read_text(encoding="utf-8")))
 
 
+# 頁面上這一份方案「離兩支喇叭水平中點最近的牆」（同 wall_words._nearest；平手取 x0、xL、y0、yL 先出現的）。考卷的前提是
+# 「選的前牆是不是最近那面」，不能再拿 front_wall_guess 當它：#1573 起表單前牆預設改看主位面向，不再是最近那面。
+NEAREST = ("(() => { const f = window.searchFacts(); if (!f) return null; const [a, b] = f.speakers_m;"
+           " const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;"
+           " const d = {x0: x, xL: f.room_m.Lx - x, y0: y, yL: f.room_m.Ly - y};"
+           " return Object.keys(d).reduce((best, wall) => d[wall] < d[best] ? wall : best); })()")
+
+
 def test_a_search_front_wall_across_the_speakers_is_judged_by_the_ranges_not_the_now_fields(browser: Browser, tmp_path: Path) -> None:
     """第 33 條：兩支喇叭靠 x0（x = 1），搜尋前牆改選垂直的 y0。「現在」那幾格改從 y0 量，間距、離喇叭都變成 0（紅框照留，
     改那幾格照樣不准存）；但候選範圍合法、伺服器也收，頁底橘鈕不准被「現在」那幾格擋住（修前講「兩支喇叭超出側牆、座位超出後牆」不給按）。"""
@@ -219,9 +227,9 @@ def test_the_now_fields_stay_editable_on_a_measurable_front_wall_that_is_not_the
             expect(page.locator("#now-front")).to_have_value("1")
             page.fill("#now-front", "2.1")
             page.locator("#now-front").press("Tab")
-            page.wait_for_function("window.searchFacts()?.front_wall_guess === 'y0'")
+            page.wait_for_function(f"{NEAREST} === 'y0'")
             page.wait_for_function("window.pendingSaves() === null")
-        assert page.evaluate("[window.searchFacts().front_wall_guess, document.getElementById('front-wall').value]") == ["y0", "x0"]
+        assert page.evaluate(f"[{NEAREST}, document.getElementById('front-wall').value]") == ["y0", "x0"]
         expect(page.locator("#now-front")).to_have_value("2.1")
         for name in ("#now-front", "#now-spacing", "#now-listen"):
             expect(page.locator(name)).to_be_enabled()
@@ -283,7 +291,9 @@ def test_on_the_nearest_wall_a_seat_between_the_speakers_and_the_wall_locks_the_
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#form-block")).to_be_visible()
-        assert page.evaluate("[window.searchFacts().front_wall_guess, document.getElementById('front-wall').value]") == ["x0", "x0"]
+        # 主位在喇叭後面朝 +x，表單前牆預設是面向的 xL（#1573）；這一題要的是前牆選最近那面 x0，照人會做的去選
+        page.select_option("#front-wall", "x0")
+        assert page.evaluate(f"[{NEAREST}, document.getElementById('front-wall').value]") == ["x0", "x0"]
         expect(page.locator("#now-listen")).to_have_value("-0.5")
         for name in ("#now-front", "#now-spacing", "#now-listen"):
             expect(page.locator(name)).to_be_disabled()
