@@ -125,11 +125,13 @@ function limitLinesBlock(lines, idPrefix) {
   return block;
 }
 
-// 填公分的深度格共用的換算（#1265：輸入頁兩格與「這間房貼什麼」那一頁的「最深」同一支）：記到公釐、大於 0 才收，
+// 填公分的深度格共用的換算（#1265：輸入頁兩格與「這間房貼什麼」那一頁的「最深」同一支）：先驗原數，再記到公釐，
 // 回公尺；不收（不是數字、不到 0.1 公分、0 或負的）回 NaN。空白怎麼算由各格自己定，這裡不收空白。
 function depthFromCentimetres(text) {
-  const millimetres = Math.round(Number(text) * 10);
-  return Number.isFinite(millimetres) && millimetres > 0 ? millimetres / 1000 : NaN;
+  const centimetres = Number(text);
+  if (!(centimetres >= 0.1)) return NaN;
+  const millimetres = Math.round(centimetres * 10);
+  return Number.isFinite(millimetres) ? millimetres / 1000 : NaN;
 }
 // 數字格裡的公分（#1265 單元 3 審查真錯 1）：數字格收不下千分位逗號（「1,000」會變空白、又被當成正在打字），
 // 格子的值一律用這一支；給人看的字照用 centimetres（帶千分位）。

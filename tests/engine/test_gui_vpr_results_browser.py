@@ -12,7 +12,7 @@ from typing import cast
 
 import httpx
 import pytest
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Route, expect
 
 from tests.engine._bonded_backing_cases import BONDED_VPR
 from tests.engine._construction_gui_server import real_server
@@ -24,7 +24,7 @@ from aosr.reporting.scheme import Scheme
 HIT_RUN, PLAIN_RUN = "1" * 32, "2" * 32
 READ_BACK_MS = 180_000  # 冷的網頁行程第一次讀回構造結果要編譯重評
 SENTENCE = ("後牆有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：300 Hz 以下的數字只能參考；"
-            "下表標了「含 300 Hz 以下」的幾列都受影響。")
+            "下表標了「含 300 Hz 以下」的幾列，計分範圍涵蓋這段低頻。")
 WHY = ("程式算這類構造用的是簡化算法（一維、鋼板當成整塊一起動）。跟 Fraunhofer 的實測比，算出來的共振偏高、頻寬偏窄。"
        "數字沒有改，照舊算。")
 # 表上八列的類別名（照表的順序）與預期被標的五列（寫死）。
@@ -121,4 +121,30 @@ def test_a_result_without_such_a_construction_has_neither(tmp_path: Path, browse
         assert seen["tags"] == [[]] * 8 and page.locator(".ref-tag, .ref-note").count() == 0
         # 表格後面的東西照常畫完（沒有那一格時不准在半路停下來）：技術細節那張表也在。
         expect(page.locator("#category-technical table tr")).to_have_count(1 + 8)
+        assert (watched.console_errors, watched.page_errors) == ([], [])
+
+
+def test_a_result_with_unavailable_timbre_draws_only_the_four_tags_in_the_reply(
+        tmp_path: Path, browser: Browser, hit_text: str) -> None:
+    """讓介面回覆音色不可估，直接核對瀏覽器的四列標籤。"""
+    _put(tmp_path, HIT_RUN, hit_text)
+    with real_server(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+
+        def without_timbre(route: Route) -> None:
+            response = route.fetch(timeout=READ_BACK_MS)
+            reply = response.json()
+            timbre = next(row for row in reply["categories"] if row["category"] == "timbre_balance")
+            timbre.update(state="unavailable", state_label="不可估", cost_text="—", reason_codes=["insufficient_coverage"])
+            reply["reference_only"]["categories"].remove("timbre_balance")
+            route.fulfill(response=response, json=reply)
+
+        page.route(f"**/api/results/{HIT_RUN}", without_timbre)
+        page.goto(f"{base}/results/{HIT_RUN}", wait_until="domcontentloaded")
+        expect(page.locator("#categories table")).to_be_visible(timeout=READ_BACK_MS)
+        seen = cast(dict[str, object], page.evaluate(_SEEN))
+        assert seen["names"] == ROWS
+        tags = cast(list[list[str]], seen["tags"])
+        assert [(name, tag) for name, row in zip(ROWS, tags, strict=True) for tag in row] == [
+            (name, "含 300 Hz 以下") for name in ("聆聽區穩定性", "低頻頻響", "殘響", "聲道匹配")]
         assert (watched.console_errors, watched.page_errors) == ([], [])

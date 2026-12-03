@@ -101,6 +101,9 @@ def test_product_source_survives_view_and_reopen(tmp_path: Path, browser: Browse
 @pytest.mark.parametrize("product", [False, True], ids=["unchanged_retry", "product_rename_retry"])
 def test_server_saves_model_citation_once_after_lost_response(tmp_path: Path, browser: Browser, product: bool) -> None:
     entry = construction(id="rush_mat", label="藺面試板", provenance="measured", source="藺面樣片簿")
+    notes = ["原來源：實測，出處：藺面樣片簿，網址：https://example.org/test", "自編條件"]
+    expected_first = entry | {"provenance": "model", "notes": notes, "product": product}
+    expected_retry = expected_first
     with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         url = f"{base}/api/materials/rush_mat"
@@ -118,19 +121,19 @@ def test_server_saves_model_citation_once_after_lost_response(tmp_path: Path, br
         expect(page.locator("#save-message")).to_have_class("notice")
         library = tmp_path / "materials.json"
         first, = json.loads(library.read_bytes())["materials"]
-        expected = first.copy()
         if product:
             # 回覆遺失時設計器仍在編輯同份草稿；改名重送，確認成功後才鎖住。
             page.locator("#name").fill("藺面試板乙")
-            expected["label"] = "藺面試板乙"
+            expected_retry = expected_first | {"label": "藺面試板乙"}
         with page.expect_request(lambda r: r.method == "PUT") as retry:
             page.locator("#save").click()
         expect(page.locator("#save-message")).to_have_text(f"已存到「{'指定材料' if product else '最佳化材料'}」頁。")
         second, = json.loads(library.read_bytes())["materials"]
         assert (first["provenance"], second["provenance"]) == ("model", "model")
-        assert retry.value.url == url and retry.value.post_data_json == expected == second
+        assert first == expected_first
+        assert retry.value.url == url and retry.value.post_data_json == expected_retry == second
         assert first["product"] is second["product"] is product
-        assert second["notes"] == ["原來源：實測，出處：藺面樣片簿，網址：https://example.org/test", "自編條件"]
+        assert second["notes"] == notes
         if product:
             expect(page.locator("#save")).to_be_hidden()
 

@@ -33,12 +33,15 @@ _TEXT_STYLES = """root => {
     const channel = value => { const share = value / 255; return share <= 0.03928 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4; };
     const parse = text => text.match(/[\\d.]+/g).map(Number);
     const light = ([r, g, b]) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    const over = (paint, paper, alpha) => paper.map((value, index) => paint[index] * alpha + value * (1 - alpha));
     const behind = element => {
+        const layers = [];
         for (let at = element; at; at = at.parentElement) {
             const [r, g, b, alpha = 1] = parse(getComputedStyle(at).backgroundColor);
-            if (alpha > 0) return [r, g, b];
+            if (alpha > 0) layers.push({paint: [r, g, b], alpha});
+            if (alpha === 1) break;
         }
-        return [255, 255, 255];
+        return layers.reduceRight((paper, {paint, alpha}) => over(paint, paper, alpha), [255, 255, 255]);
     };
     const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     const rows = [];
@@ -50,7 +53,7 @@ _TEXT_STYLES = """root => {
         const [r, g, b, alpha = 1] = parse(style.color), under = behind(element);
         let seen = alpha;
         for (let at = element; at && at !== document.documentElement; at = at.parentElement) seen *= parseFloat(getComputedStyle(at).opacity);
-        const ink = light([r, g, b].map((value, index) => value * seen + under[index] * (1 - seen))), paper = light(under);
+        const ink = light(over([r, g, b], under, seen)), paper = light(under);
         const row = {words, size: parseFloat(style.fontSize), contrast: ratio(ink, paper)};
         if (element.matches('.zv-dots .zv-num')) {
             row.border = ratio(light(parse(style.borderTopColor)), light(behind(element.parentElement)));

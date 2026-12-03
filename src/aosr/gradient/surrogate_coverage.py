@@ -39,9 +39,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    FamilySettings, MaterialGradientSettings, is_fixed_target, load_material_gradient_settings,
+    SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, is_fixed_target, load_material_gradient_settings,
 )
 from aosr.config.paths import config_path
+from aosr.gradient.depth_fit import fitting_thicknesses
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 
@@ -67,6 +68,10 @@ class FamilyCoverage(_Frozen):
     thickness_m: tuple[float, float]
     cavity_m: tuple[float, float] | None
     max_total_depth_m: float
+    # 有沒有「沒有空氣層」的構造（空腔小於匯出下限被拿掉、或成員本來就沒有空氣層）：替身得另外見過這一種（#1113 r1-2、r1-4）。
+    # 舊紀錄沒有這一格（None）：照它記的空腔範圍推（沒空腔、或下界小於這一場的匯出下限，就當見過）。新紀錄的 ``cavity_m`` 是
+    # 匯出後真的留下空氣層的那一段，舊紀錄是設定上的範圍。
+    bare: bool | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class FixedCoverage(_Frozen):
@@ -152,12 +157,37 @@ def family_coverage(settings: MaterialGradientSettings, presets: Sequence[Preset
         shapes = [template.material]
         if reachable:
             shapes += [_preset(table, family, member).material for member in family.presets]
-        cavity = family.cavity_range_m if any(has_air_layer(shape) for shape in shapes) else None
+        # 有沒有沒有空氣層的構造兩邊都記：訓練那一邊照建模當時的匯出下限算，開跑換了下限也核得出來（舊紀錄沒有這一格，
+        # 由空腔範圍推，:func:`_seen_bare`）。
+        cavity, bare = _cavities(family, shapes, settings.export.min_cavity_m)
+        # 厚度範圍只記放得進總深度上限的那幾格（建模抽得到、搜尋走得到的；#1113 r1-7）。每一個構造都有空氣層才加空腔下界：
+        # 沒有空氣層的成員可以更厚，開跑那一邊要記寬一點、核得嚴一點。
+        low = family.cavity_range_m[0] if all(has_air_layer(shape) for shape in shapes) else 0.0
+        fits = fitting_thicknesses(family.thicknesses_m, family.max_total_depth_m, low) or (min(family.thicknesses_m),)
         rows.append(FamilyCoverage(id=family.id, template_preset=family.template_preset,
                                    template_sha256=template_sha256(template.material),
-                                   thickness_m=(min(family.thicknesses_m), max(family.thicknesses_m)),
-                                   cavity_m=cavity, max_total_depth_m=family.max_total_depth_m))
+                                   thickness_m=(min(fits), max(fits)),
+                                   cavity_m=cavity, max_total_depth_m=family.max_total_depth_m, bare=bare))
     return tuple(rows)
+
+
+def _cavities(family: FamilySettings, shapes: Sequence[Mapping[str, object]],
+              min_cavity_m: float) -> tuple[tuple[float, float] | None, bool]:
+    """空腔範圍（整段都比匯出下限淺就等於沒有空氣層，記 None；小於匯出下限的整層拿掉，
+    :func:`aosr.gradient.endpoint.materials_from_surfaces`），與會不會出現沒有空氣層的構造（下界小於匯出下限、或有成員
+    本來就沒有空氣層）。範圍裁到匯出下限（比下限淺的那一段拿掉了，替身沒在那一段見過空氣層；審查補：建模下限 0.1、
+    開跑 0.001 時 0.001～0.1 的空腔要拒收），沒有空氣層的那一段另由第二格記。"""
+    if not any(has_air_layer(shape) for shape in shapes):
+        return None, True
+    low, high = family.cavity_range_m
+    kept = (max(low, min_cavity_m), high) if high >= min_cavity_m else None
+    return kept, low < min_cavity_m or not all(has_air_layer(shape) for shape in shapes)
+
+
+def _seen_bare(seen: FamilyCoverage, min_cavity_m: float) -> bool:
+    if seen.bare is not None:
+        return seen.bare
+    return seen.cavity_m is None or seen.cavity_m[0] < min_cavity_m
 
 
 def reachable_families(settings: MaterialGradientSettings, search_surfaces: Iterable[str],
@@ -198,8 +228,10 @@ def product_families() -> tuple[FamilySettings, ...]:
 
 
 def only_product_families(materials: SearchMaterials) -> bool:
-    """這一場的家族就是產品設定檔那幾個（沒有接進使用者材料、家族設定也沒換）。"""
-    return not materials.entries and materials.settings.family == product_families()
+    """這一場的家族就是產品設定檔那幾個（沒有接進使用者材料、家族設定也沒換），匯出規則也跟產品設定檔一樣
+    （匯出下限換了，訓練真的留下的空氣層就不同，要寫涵蓋記下來；審查 #1113 r1-2 補）。"""
+    product = load_material_gradient_settings(config_path("material_gradient.toml"))
+    return not materials.entries and materials.settings.family == product.family and materials.settings.export == product.export
 
 
 def coverage_for(materials: SearchMaterials, fixed: Sequence[FixedTarget] = ()) -> Coverage | None:
@@ -232,7 +264,7 @@ def _inside(wanted: tuple[float, float], trained: tuple[float, float]) -> bool:
     return trained[0] <= wanted[0] and wanted[1] <= trained[1]
 
 
-def _problems(wanted: Sequence[FamilyCoverage], trained: Sequence[FamilyCoverage]) -> list[str]:
+def _problems(wanted: Sequence[FamilyCoverage], trained: Sequence[FamilyCoverage], min_cavity_m: float) -> list[str]:
     by_id = {family.id: family for family in trained}
     problems = []
     for family in wanted:
@@ -245,9 +277,13 @@ def _problems(wanted: Sequence[FamilyCoverage], trained: Sequence[FamilyCoverage
             if not _inside(family.thickness_m, seen.thickness_m):
                 problems.append(f"家族 {family.id} 的厚度範圍 {list(family.thickness_m)} 超出訓練過的 {list(seen.thickness_m)}")
             if family.cavity_m is not None and seen.cavity_m is None:
-                problems.append(f"家族 {family.id} 的空腔沒訓練過（訓練用的換樣板沒有空氣層，這一場會調空腔）")
+                problems.append(f"家族 {family.id} 的空腔沒訓練過（訓練時沒有留下空氣層：換樣板沒有，或比匯出下限還淺被拿掉；"
+                                "這一場會調空腔）")
             elif family.cavity_m is not None and seen.cavity_m is not None and not _inside(family.cavity_m, seen.cavity_m):
                 problems.append(f"家族 {family.id} 的空腔範圍 {list(family.cavity_m)} 超出訓練過的 {list(seen.cavity_m)}")
+            if _seen_bare(family, min_cavity_m) and not _seen_bare(seen, min_cavity_m):
+                problems.append(f"家族 {family.id} 沒有空氣層的構造沒訓練過（訓練只抽到空腔 ≥ {seen.cavity_m[0] if seen.cavity_m else 0:g} m，"
+                                "這一場會用到沒有空氣層的構造）")
             if family.max_total_depth_m > seen.max_total_depth_m:
                 problems.append(f"家族 {family.id} 的總深度上限 {family.max_total_depth_m:g} m 比訓練過的 "
                                 f"{seen.max_total_depth_m:g} m 大")
@@ -282,38 +318,82 @@ def _fixed_preset_problems(settings: MaterialGradientSettings, presets: Sequence
         seen = by_id.get(family.id) if family is not None else None
         if family is None or seen is None or preset_id not in table:
             continue
-        problems += _preset_problems(preset_id, _layers(table[preset_id].material), seen)
+        problems += _preset_problems(preset_id, _layers(table[preset_id].material), seen, settings.export.min_cavity_m)
     return problems
 
 
-def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], seen: FamilyCoverage) -> list[str]:
-    """一份固定構造對上它家族訓練過的盒子：每層棉厚、空腔（沒有空氣層算空腔 0），加上棉＋空腔的總深度不超過訓練時的上限
-    （訓練照同一條「厚度＋空腔不超過上限」抽樣，盒子不是整塊長方形；Fable 審第二包 B1、B2）。"""
+def _fixed_surface_problems(settings: MaterialGradientSettings, fixed_surfaces: Mapping[str, str],
+                            trained: Sequence[FixedCoverage]) -> list[str]:
+    """固定面固定成不屬於任何家族的構造（命令列 ``--fixed-surface``，例如微孔板；Astra 補審第十一批 #1113 r2-A）：替身每一步都
+    算那一片放它，訓練卻只放原牆、方案存檔、家族樣板與准用清單的固定材料候選。跟准用清單的固定材料同一條：訓練放過同內容
+    （產品構造清單那一份，:func:`aosr.gradient.fixed_surfaces.fixed_materials` 同一份）的固定材料、而且放過這幾片才收。
+    方案自己的材料（保留字，網頁的固定面一律是它）不在這一條；屬於家族的見 :func:`_fixed_preset_problems`。"""
+    wanted: dict[str, list[str]] = {}
+    for surface, preset_id in sorted(fixed_surfaces.items()):
+        if preset_id != SCHEME_MATERIAL and settings.family_of(preset_id) is None:
+            wanted.setdefault(preset_id, []).append(surface)
+    if not wanted:
+        return []
+    table = {preset.id: preset for preset in load_construction_presets(config_path("construction_presets.toml"))}
+    placed: dict[str, set[str]] = {}
+    for item in trained:
+        placed.setdefault(item.material_sha256, set()).update(item.surfaces)
+    problems = []
+    for preset_id, surfaces in wanted.items():
+        seen = placed.get(template_sha256(table[preset_id].material), set()) if preset_id in table else set()
+        if missing := [surface for surface in surfaces if surface not in seen]:
+            problems.append(f"固定面 {missing} 放的 {preset_id} 不屬於任何家族，替身沒在這幾片訓練過它（建替身時把 "
+                            f"fixed:{preset_id} 列進這幾片的准用清單，訓練才會放它）")
+    return problems
+
+
+def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], seen: FamilyCoverage,
+                     min_cavity_m: float) -> list[str]:
+    """一份固定構造對上它家族訓練過的盒子：每層棉厚、空腔，加上棉＋空腔的總深度不超過訓練時的上限
+    （訓練照同一條「厚度＋空腔不超過上限」抽樣，盒子不是整塊長方形；Fable 審第二包 B1、B2）。
+    比這一場匯出下限淺的空氣層匯出時拿掉（:func:`_cavities` 同一條）：一層都沒留下的就是沒有空氣層的構造（空腔 0），
+    要訓練見過沒有空氣層的構造；留下的每一層要在訓練真的留下的空腔範圍裡。"""
     def thick(kind: str) -> list[float]:
         return [float(value) for layer in layers if layer.get("kind") == kind
                 and isinstance(value := layer.get("thickness_m"), (int, float))]
     problems = [f"固定面的構造 {preset_id} 的棉厚 {value:g} m 超出訓練過的 {list(seen.thickness_m)}"
                 for value in thick("porous") if not seen.thickness_m[0] <= value <= seen.thickness_m[1]]
     cavities = thick("air")
-    if cavities and seen.cavity_m is None:
-        problems += [f"固定面的構造 {preset_id} 有 {value:g} m 空腔，替身沒訓練過空腔" for value in cavities]
+    kept = [value for value in cavities if value >= min_cavity_m]
+    if not kept and not _seen_bare(seen, min_cavity_m):
+        trained = f"訓練過的空腔 {list(seen.cavity_m)}" if seen.cavity_m is not None else "訓練沒留下空氣層"
+        problems.append(f"固定面的構造 {preset_id} 的空腔 0 m（沒有空氣層），替身沒訓練過沒有空氣層的構造（{trained}）")
+    if kept and seen.cavity_m is None:
+        problems += [f"固定面的構造 {preset_id} 有 {value:g} m 空腔，替身沒訓練過空腔" for value in kept]
     elif seen.cavity_m is not None:
         problems += [f"固定面的構造 {preset_id} 的空腔 {value:g} m 超出訓練過的 {list(seen.cavity_m)}"
-                     for value in cavities or [0.0] if not seen.cavity_m[0] <= value <= seen.cavity_m[1]]
+                     for value in kept if not seen.cavity_m[0] <= value <= seen.cavity_m[1]]
     depth = sum(thick("porous")) + sum(cavities)
     if depth > seen.max_total_depth_m:
         problems.append(f"固定面的構造 {preset_id} 的棉加空腔總深 {depth:g} m 超出訓練過的上限 {seen.max_total_depth_m:g} m")
     return problems
 
 
+def untrainable_problems(materials: SearchMaterials) -> list[str]:
+    """建模前先核：照這一份設定訓練出來的涵蓋，蓋不蓋得住同一份設定開跑會走到的（全部家族；建模進格子前那一次
+    :func:`check_covers` 同一條）。蓋不住的重建也救不了——例如家族空腔下界是正的、成員卻有沒有空氣層的構造，訓練只抽
+    換樣板、永遠抽不到——先講，不白跑訓練（審查 #1113 r1-4 補）。"""
+    min_cavity_m = materials.settings.export.min_cavity_m
+    trained = family_coverage(materials.settings, materials.presets)
+    return (_problems(family_coverage(materials.settings, materials.presets, reachable=True), trained, min_cavity_m)
+            + _member_problems(materials.settings, materials.presets))
+
+
 def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[FixedTarget] = (), *,
-                 reachable: Collection[str] | None = None, fixed_presets: Iterable[str] = ()) -> None:
+                 reachable: Collection[str] | None = None, fixed_surfaces: Mapping[str, str] | None = None) -> None:
     """開跑前核這一場的家族與固定材料候選都在替身訓練過的範圍裡；不在就拋 :class:`SurrogateNotTrainedOn`（點名哪一個、哪一格）。
 
     ``training`` 是替身旁的訓練說明（``surrogate.npz`` 同資料夾的 ``training.json``）；``fixed`` 是這一場准用清單的固定材料候選；
     ``reachable`` 是這一場走得到的家族（:func:`reachable_families`），給了就只核那幾個，沒給核全部（建模進格子前那一次）；
-    ``fixed_presets`` 是固定面固定成的構造代號（命令列 ``--fixed-surface`` 的值），屬於家族的那幾份本身也要在訓練範圍裡。"""
-    fixed_presets = tuple(fixed_presets)
+    ``fixed_surfaces`` 是固定面（展開到面片）→ 固定成的構造代號（命令列 ``--fixed-surface``）：屬於家族的那幾份本身也要在
+    訓練範圍裡，不屬於家族的要訓練真的在那幾片放過（:func:`_fixed_surface_problems`）。"""
+    fixed_surfaces = dict(fixed_surfaces or {})
+    fixed_presets = tuple(fixed_surfaces.values())
     trained = read_coverage(training)
     wanted = [row for row in family_coverage(materials.settings, materials.presets, reachable=True)
               if reachable is None or row.id in reachable]
@@ -324,16 +404,18 @@ def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[Fix
         # 不然同代號樣板換了內容（流阻、多了空氣層）兩邊一起變、比不出來。
         product = family_coverage(load_material_gradient_settings(config_path("material_gradient.toml")),
                                   load_construction_presets(config_path("construction_presets.toml")))
-        extra = (_problems(wanted, product) + _member_problems(materials.settings, materials.presets, reachable)
+        extra = (_problems(wanted, product, materials.settings.export.min_cavity_m) + _member_problems(materials.settings, materials.presets, reachable)
                  + _fixed_problems(fixed, ())
-                 + _fixed_preset_problems(materials.settings, materials.presets, fixed_presets, product))
+                 + _fixed_preset_problems(materials.settings, materials.presets, fixed_presets, product)
+                 + _fixed_surface_problems(materials.settings, fixed_surfaces, ()))
         if not extra:
             # 舊替身當作照產品設定檔家族訓練過：這一場只把產品家族收窄或拿掉幾個（照 v2 同一條「相同或更窄」），照舊收下。
             return
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：這份替身沒記訓練過哪些材料（材料庫接進搜尋之前建的，"
                                     f"只用產品設定檔的家族訓練過），這一場{'；'.join(extra)}")
-    problems = (_problems(wanted, trained.families) + _member_problems(materials.settings, materials.presets, reachable)
+    problems = (_problems(wanted, trained.families, materials.settings.export.min_cavity_m) + _member_problems(materials.settings, materials.presets, reachable)
                 + _fixed_problems(fixed, trained.fixed)
-                + _fixed_preset_problems(materials.settings, materials.presets, fixed_presets, trained.families))
+                + _fixed_preset_problems(materials.settings, materials.presets, fixed_presets, trained.families)
+                + _fixed_surface_problems(materials.settings, fixed_surfaces, trained.fixed))
     if problems:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")
