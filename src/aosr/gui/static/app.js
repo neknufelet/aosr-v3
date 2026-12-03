@@ -1259,6 +1259,7 @@ async function archiveScheme(name, fromDrawer = false) {
   if (current && deleting) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
   const mine = current ? {} : null;
   if (mine) deleting = mine;
+  const release = () => { if (mine && deleting === mine) deleting = null; };
   try {
     // 剛打完一格就按：離開那一格順手做的事（改尺寸的分區縮放之類）還拿著鎖。等它做完再刪，不擋下——擋下那一句
     // 會被它接著寫的「檢查通過」蓋掉，看起來像沒按到。等了還是忙（真的在做大事）才照講。
@@ -1273,10 +1274,11 @@ async function archiveScheme(name, fromDrawer = false) {
     const results = preview.result_count ? `和它的 ${preview.result_count} 筆結果` : "";
     if (!window.confirm(`刪掉「${name}」${results}？之後可以從「打開別間」的「救回刪掉的」拿回來。`)) return;
     if (inputBusy) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
-    await deleteHeld(name, current);
-  } finally { if (mine && deleting === mine) deleting = null; }
+    await deleteHeld(name, current, release);
+  } finally { release(); }
 }
-async function deleteHeld(name, current) {
+// release：刪掉、換好表單（鎖放開）那一刻就放開停存，不等後面重讀清單：那時開著的已經是下一份，它的改動要存得進去（審查 #1456 第 4 條）。
+async function deleteHeld(name, current, release) {
   // 拿鎖刪：刪的途中不再起一次自動存檔，不然晚到的那一次會用原名把剛刪掉的方案又建回來（審查 #1443 第 8 條）。
   let listProblem = null;
   const data = await holdInput(async () => {
@@ -1291,6 +1293,7 @@ async function deleteHeld(name, current) {
     }
     return reply;
   });
+  release();
   if (!data) return;
   dropCompare(picked => picked.scheme_id === name || data.result_ids.includes(picked.run_id));
   drawCompareChoice();

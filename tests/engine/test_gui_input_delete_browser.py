@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from playwright.sync_api import Browser, Dialog, Page, Route
@@ -115,4 +116,38 @@ def test_second_delete_press_cannot_restart_autosave_of_the_first(
         page.clock.resume()
         page.wait_for_function(f"!deleting && {READY}")
         assert not copy.exists() and not (tmp_path / "schemes" / f"{ROOM}.json").exists()
+        _assert_quiet(watched)
+
+
+def test_autosave_resumes_once_the_next_scheme_is_open(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """審查 #1456 第 4 條：刪掉開著的那一份、改開剩下的那一份之後，表單已經解鎖；刪完之後重讀結果清單那一下扣著不回，
+    新開的那一份照樣要自動存得進去（停存只管到刪掉、換好表單為止，不等清單重讀）。"""
+    other = "room-other"
+    for index, name in enumerate((other, ROOM)):
+        saved = _saved(tmp_path, _renamed(result, name))
+        os.utime(saved, (1_700_000_000 + index, 1_700_000_000 + index))
+    held: list[Route] = []
+    holding = [True]
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.wait_for_function(f"openedId === '{ROOM}' && {READY}")
+        page.route("**/api/results", lambda route: held.append(route) if holding[0] else route.continue_())
+        page.on("dialog", lambda dialog: dialog.accept())
+        _press_delete(page)
+        page.wait_for_function(f"openedId === '{other}' && {READY}")
+        _wait_held(page, held)
+        width = result.scheme.scene.room_m.Lx + 0.2
+        set_room(page, "Lx", str(width))
+        page.evaluate("() => { window.flushAutosave(); }")
+        saved = tmp_path / "schemes" / f"{other}.json"
+        for _ in range(200):
+            if _width(saved) == width:
+                break
+            page.wait_for_timeout(50)
+        stored = _width(saved)
+        holding[0] = False
+        for route in held:
+            route.continue_()
+        page.wait_for_function(f"!autosaving && !deleting && {READY}")
+        assert stored == width
         _assert_quiet(watched)
