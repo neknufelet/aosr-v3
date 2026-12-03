@@ -68,6 +68,14 @@ SNAPSHOT_ABSENT: Final = "沒有存下來"
 SNAPSHOT_UNREADABLE: Final = "存了但讀不進來"
 
 
+def _planned_targets(allowed: object) -> dict[str, tuple[str, ...]] | None:
+    """步驟紀錄裡開跑計畫的准用目標（面片代號 → 目標）；舊計畫沒有這一格就是 None（照設計設定的清單）。"""
+    if not isinstance(allowed, dict):
+        return None
+    return {str(surface): tuple(str(target) for target in targets) for surface, targets in allowed.items()
+            if isinstance(targets, list)}
+
+
 class Adoption(BaseModel):
     """這一跑的終點方案存成哪一份方案、開了哪一筆一般計算。"""
 
@@ -287,7 +295,11 @@ class GradientFollow:
             return RIGID_BASELINE_WARNING if rigid and (design is None or design.original_scheme_id is None) else None
         started, problem = self._started_library(job_id)
         library = started if adoption is None and problem != SNAPSHOT_UNREADABLE else self._library()
-        return baseline_warning(scheme, design, rigid=rigid, library=library)
+        # 准用清單的固定材料只在還沒存成方案時要講（照這一跑計畫實際跑的那幾個）；存成之後選上固定材料的區由
+        # ``replaced_unseen`` 點名，選上家族的區拆得回原牆，不再講「可能被整塊換掉」（審查）。
+        allowed = plan.get("allowed") if isinstance(plan, dict) else None
+        planned = {} if adoption is not None else _planned_targets(allowed)
+        return baseline_warning(scheme, design, rigid=rigid, library=library, planned=planned)
 
     def detail(self, job_id: str) -> dict[str, object]:
         view = self.gradient.get(job_id)

@@ -668,7 +668,7 @@ class GradientJobs:
                 "fixed_depths": fixed_depths(plan, scheme, design, targets),
                 # 開跑之前先講結果頁會把哪些區當成沒動（#1128）：要指原方案就在跑幾個小時之前指。
                 "baseline_warning": baseline_warning(scheme, design, rigid=request.mount == MOUNT_RIGID,
-                                                     library=(*builtin_entries(), *entries)),
+                                                     library=(*builtin_entries(), *entries), planned=plan.allowed),
                 # 原本的房間指了哪一份（挑材料頁左欄那一行；沒指是 None）。
                 "original_scheme_id": design.original_scheme_id if design is not None else None,
                 # 房間圖（跟「這間房貼什麼」同一套號碼，取代代號表；老闆 11-29）。
