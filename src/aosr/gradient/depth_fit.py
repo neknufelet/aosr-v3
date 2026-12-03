@@ -18,7 +18,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from aosr.config.material_gradient import (
-    NONE_TARGET, ExportSettings, FamilySettings, MaterialGradientSettings, centimeters, is_fixed_target, stack_total,
+    NONE_TARGET, ExportSettings, FamilySettings, MaterialGradientSettings, centimeters, exceeds_depth_cap, is_fixed_target, stack_total,
 )
 from aosr.materials.construction_models import Assembly, BoardLayer, MeasuredImpedance, layer_depth_m
 from aosr.materials.library import MeasuredTable
@@ -172,8 +172,6 @@ def fitting_thicknesses(legal: Sequence[float], max_total: float, cavity_low: fl
     最厚那一格根本走不到）。放在這裡是因為網頁行程（涵蓋檢查）不能載入 JAX。替身盒界與涵蓋檢查自 #1468 審查 M2 起改叫
     ``extra_depth.fits_with_extras``（跟搜尋取規格同一支，多層家族不先扣板厚下限）；產品程式不再呼叫這一支，留給考卷核舊家族。
     「不超過」照材料庫同一條比法（``config.material_gradient.exceeds_depth_cap``，#1202-1）。"""
-    from aosr.config.material_gradient import exceeds_depth_cap  # 局部匯入：檔頭匯入區另一支合併請求正在改，不相鄰
-
     total, low = np.float64(max_total), np.float64(cavity_low)
     return tuple(value for value in legal if not exceeds_depth_cap(float(np.float64(value) + low), float(total)))
 
@@ -184,8 +182,6 @@ def _snap_fits(family: FamilySettings, max_total: float, *, cavity: bool | None 
     float64 下算（``baseline_theta`` 建 float64、取規格與換樣板都跟著 θ 的型別；顯卡只在評分 kernel 裡轉單精度）。
     那支在載入 JAX 的模組裡，網頁行程不能匯入；考卷核兩邊同答案。「不超過」兩邊都照材料庫同一條比法
     （``config.material_gradient.exceeds_depth_cap``，#1202-1：十進位剛好等於上限、相加多出的那一格浮點尾數照收）。"""
-    from aosr.config.material_gradient import exceeds_depth_cap  # 局部匯入：檔頭匯入區另一支合併請求正在改，不相鄰
-
     total, thickness = np.float64(max_total), np.float64(family.thicknesses_m[0])
     low = np.float64(family.cavity_range_m[0]) if _has_cavity(family, cavity) else np.float64(0.0)
     if not family.extra and not family.fixed_depth_m:
