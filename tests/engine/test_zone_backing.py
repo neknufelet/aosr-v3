@@ -210,7 +210,7 @@ def test_plan_and_limits_subtract_the_backing_and_the_start_uses_it(backed: Back
     gui, document, got, _ = backed
     gui.design(0.25, got)
     plan = SearchPlan.model_validate(gui.call("POST", "/api/gradient/schemes/room/plan", {})["plan"])
-    assert plan.max_depths["x0"] == pytest.approx(0.15, abs=1e-12)
+    assert plan.max_depths["x0"] == pytest.approx(0.149, abs=1e-12)
     designs = start_designs(Scheme.model_validate(document), SETTINGS, presets_table(), plan.presets, mount=plan.request.mount,
                             fixed=plan.fixed_surfaces, caps=plan.max_depths, allowed=plan.allowed,
                             capabilities=CAPABILITIES, directivity=DIRECTIVITY)[0]
@@ -218,8 +218,8 @@ def test_plan_and_limits_subtract_the_backing_and_the_start_uses_it(backed: Back
     assert front.backing_material is not None and front.backing_material.model_dump(mode="json") == _vpr()
     limits = gui.call("POST", "/api/zone-limits", {"scheme": document, "design": gui.call("GET", "/api/designs/room")["design"]})
     cap = cast(dict[str, dict[str, Doc]], limits["caps"])["x0"]["whole_wall"]
-    assert cap["value_m"] == pytest.approx(0.15, abs=1e-12)
-    assert cap["backing_m"] == pytest.approx(0.1, abs=1e-12)
+    assert cap["value_m"] == pytest.approx(0.149, abs=1e-12)
+    assert cap["backing_m"] == pytest.approx(0.101, abs=1e-12)
 
 
 def test_depth_shallower_than_the_backing_is_refused_with_one_sentence(backed: Backed) -> None:
@@ -232,14 +232,14 @@ def test_depth_shallower_than_the_backing_is_refused_with_one_sentence(backed: B
 
 def test_depth_equal_to_the_backing_is_refused_not_sent_as_a_zero_cap(backed: Backed) -> None:
     gui, _, got, _ = backed
-    gui.design(0.1, got)
+    gui.design(0.101, got)
     error = cast(str, gui.call("POST", "/api/gradient/schemes/room/plan", {}, 400)["error"])
     assert "沒有比背後的「VPR" in error
 
 
 def test_a_front_layer_that_fits_exactly_is_kept(backed: Backed) -> None:
     gui, _, got, _ = backed
-    gui.design(0.15, got)  # 0.15－0.1 照十進位是 0.05，剛好放得下 5 公分的 48K 玻璃棉
+    gui.design(0.151, got)  # 0.151－0.101（1 毫米鋼板加 10 公分美耐皿）照十進位是 0.05，剛好放得下 5 公分的 48K 玻璃棉
     plan = SearchPlan.model_validate(gui.call("POST", "/api/gradient/schemes/room/plan", {})["plan"])
     assert plan.max_depths["x0"] == 0.05
     assert WOOL in plan.allowed["x0"]
@@ -250,10 +250,10 @@ def test_this_run_depth_shallower_than_the_backing_is_refused(backed: Backed) ->
     gui.design(0.25, got)
     body = {"max_depths": {"x0": {"whole_wall": 0.08}}}
     error = cast(str, gui.call("POST", "/api/gradient/schemes/room/plan", body, 400)["error"])
-    assert "這一跑另填的最深 0.08 公尺沒有比背後那一筆 0.1 公尺深" in error
+    assert "這一跑另填的最深 0.08 公尺沒有比背後那一筆 0.101 公尺深" in error
     body = {"max_depths": {"x0": {"whole_wall": 0.22}}}
     plan = SearchPlan.model_validate(gui.call("POST", "/api/gradient/schemes/room/plan", body)["plan"])
-    assert plan.max_depths["x0"] == 0.12
+    assert plan.max_depths["x0"] == 0.119
 
 
 def test_rigid_mount_with_a_backing_is_refused(backed: Backed) -> None:
