@@ -167,6 +167,8 @@ function draw() {
     // （同 search_cloud.js 的 moveLayout 存回方案的搬法；主線審查第一步第 44 條）。畫在中線哪一側照那一支真的在哪一側
     // （選對面牆、或左右聲道對調時，牆的左手邊不是它那一側；兩支沿牆同一點才照左手邊，同 moveLayout；包二複查 L1）。
     const own = facts.speakers_m.map((speaker) => (speaker[along] - plane) * inward), shift = nowF - (own[0] + own[1]) / 2;
+    // 兩支離前牆比平均淺多少、深多少：拖「現在的喇叭」時每一支各自夾在最近距離與後牆之間（包二複查 L2）。
+    view.now.spread = [Math.min(...own) - (own[0] + own[1]) / 2, Math.max(...own) - (own[0] + own[1]) / 2];
     const sides = facts.speakers_m.map((speaker, index) => Math.sign(speaker[across] - mid) || (index === 0 ? left : -left));
     [[sides[0], "左", own[0]], [sides[1], "右", own[1]]].forEach(([side, name, depth]) => {
       const at2 = point(depth + shift, side * nowS / 2), [a] = along === 0 ? [d, w] : [w, d];
@@ -284,9 +286,10 @@ function moveTo(raw) {
   else if (kind === "now-speaker" && view.now && drag.start) {
     // 照按下之後指標移了多少搬（按下時存的 drag.from 與那時兩格的值），不照指標停在哪一點：不對稱的兩支各畫在自己的深度、
     // 抓在箱子邊上，按一下都不准跳（第 44 條）。對齊後沒移的那一軸照按下時的值放回，不經過夾（本來出界的不被偷改）。
-    const {front, spacing, side} = drag.start, lateral = (point) => (view.now.across === 0 ? point.x : point.y);
+    // 離前牆夾的是每一支自己的深度（較淺那支不准拖穿前牆、較深那支不准穿後牆），不是兩支的平均（包二複查 L2）。
+    const {front, spacing, side, spread} = drag.start, lateral = (point) => (view.now.across === 0 ? point.x : point.y);
     const deeper = snap(raw.d - drag.from.d), wider = snap(2 * side * (lateral(raw) - lateral(drag.from)));
-    setField("now-front", deeper ? clamp(front + deeper, min, deep) : front);
+    setField("now-front", deeper ? clamp(front + deeper, min - spread[0], deep - spread[1]) : front);
     setField("now-spacing", wider ? clamp(spacing + wider, min, wide) : spacing);
   } else if (kind === "now-seat" && view.now) setField("now-listen", clamp(at.d - (number("now-front") ?? 0), min, deep));
   else if (kind === "keep-out" || kind === "keep-out-size") {
@@ -319,7 +322,8 @@ function down(event) {
   if (drag.kind === "now-speaker" && view.now) {
     // 抓的是中線哪一側那一支：往外拉間距變寬、往中線拉變窄。
     const across = view.now.across === 0 ? at.x : at.y;
-    drag.start = {front: number("now-front"), spacing: number("now-spacing"), side: Math.sign(across - view.now.mid) || 1};
+    drag.start = {front: number("now-front"), spacing: number("now-spacing"), side: Math.sign(across - view.now.mid) || 1,
+      spread: view.now.spread ?? [0, 0]};
   }
   if (handle.dataset.row !== undefined) {
     drag.row = byId("keep-out").querySelectorAll(".box-row")[Number(handle.dataset.row)];

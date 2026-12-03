@@ -16,7 +16,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
-from tests.engine.test_gui_search_start_ia02_browser import _data, _no_mode
+from tests.engine.test_gui_search_start_ia02_browser import _data, _default, _no_mode
 
 _LX = 6.0
 _CENTRES = """() => {
@@ -116,6 +116,33 @@ def test_dragging_the_left_speaker_half_a_metre_moves_it_half_a_metre(browser: B
         assert (speakers["left"]["x"], speakers["right"]["x"]) == (pytest.approx(1.3), pytest.approx(1.7))
         assert (speakers["left"]["y"], speakers["right"]["y"]) == (1.4, 2.6)
         expect(page.locator("#now-front")).to_have_value("1.5")
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_dragging_an_asymmetric_pair_into_the_front_wall_stops_the_shallower_one_inside(browser: Browser, tmp_path: Path) -> None:
+    """包二複查 L2：抓左喇叭往前牆拖 1 m（平均離前牆 1 → 0）。離前牆要照每一支自己的深度夾：較淺的左喇叭停在最近距離
+    （進階參數清單的 room_search.min_distance_m），兩支一起搬、間距不變；修前夾的是平均（停在最近距離），左喇叭自己被拖到
+    最近距離再往外 0.2 m（−0.15，穿牆），存回方案被伺服器拒收。"""
+    data_dir = _no_mode(_data(tmp_path))
+    path = _asymmetric(data_dir)
+    low = cast(float, _default("room_search.min_distance_m"))
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#now-front")).to_have_value("1")
+        before = _stored(path)
+        shallow, deep = cast(float, before["left"]["x"]), cast(float, before["right"]["x"])
+        lift = (shallow + deep) / 2 - shallow  # 較淺那支比平均淺多少（0.2）
+        x, y, scale = _grab_left(page)
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x - 0.5 * scale, y)
+        page.mouse.move(x - 1.0 * scale, y)
+        page.mouse.up()
+        page.wait_for_function("window.pendingSaves() === null")
+        assert float(page.input_value("#now-front")) == pytest.approx(low + lift)
+        speakers = _stored(path)
+        assert (speakers["left"]["x"], speakers["right"]["x"]) == (pytest.approx(low), pytest.approx(low + 2 * lift))
+        assert (speakers["left"]["y"], speakers["right"]["y"]) == (1.4, 2.6)
         _clean(page, watched.page_errors + watched.console_errors)
 
 
