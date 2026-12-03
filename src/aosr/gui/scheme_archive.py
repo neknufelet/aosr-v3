@@ -279,7 +279,10 @@ class SchemeArchive:
                                                     for path in package.paths):
                 raise FileNotFoundError("封存包有成員在原位和包裡都找不到，沒有搬動任何檔案；請助理檢查資料夾")
             if package.status == "complete":
-                self._write_manifest(folder, package.model_copy(update={"status": "restoring"}))
+                try:
+                    self._write_manifest(folder, package.model_copy(update={"status": "restoring"}))
+                except OSError as exc:
+                    raise OSError("救回失敗：封存清單寫不進去，沒有搬動任何檔案；請助理檢查資料夾") from exc
             try:
                 self.jobs._move_files([(folder / path, self.data_dir / path) for path in present],
                                       lambda: self._finish_restore(folder, package))
