@@ -858,9 +858,10 @@ def test_the_build_command_carries_the_tied_pairs_after_the_configuration(
     three = {"x0": ("none", fixed), "y0": (fixed,), "yL": (fixed,)}
     real = jobs.plan
 
-    def plan(*args: object, pair: bool = True, **kwargs: object) -> tuple[object, object, object]:
-        found, scene, entries = real(*args, pair=False, **kwargs)  # type: ignore[arg-type]
-        return found.model_copy(update={"allowed": three, "ties": (("y0", "yL"),) if pair else ()}), scene, entries
+    def plan(scheme: Scheme, design: DesignSettings | None, request: GradientRequest, *,
+             pair: bool = True) -> tuple[object, object, object]:
+        found, materials, entries = real(scheme, design, request, pair=False)
+        return found.model_copy(update={"allowed": three, "ties": (("y0", "yL"),) if pair else ()}), materials, entries
 
     monkeypatch.setattr(jobs, "plan", plan)
     arguments = builds._checked(NAME)[-1]
