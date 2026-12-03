@@ -242,3 +242,61 @@ def test_snapshot_gives_the_slanted_wall_the_same_impedance_as_the_six_faces() -
     assert plan is not None and not plan.corner_materials
     assert plan.back_left.along_end_m == 0.4
     check_stage_one_prerequisites(snapshot)
+
+
+def _mode(name: str) -> Scheme:
+    """按過 01／02 那顆工作／聆聽模式鈕的樣子（同一支快捷：耳高、書桌或沙發加茶几）。"""
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.directivity_defaults import load_directivity_defaults
+    from aosr.gui.input_setup import InputEdit, edit_input
+    request = InputEdit.model_validate({"scheme": ready_project().model_dump(mode="json"), "action": "shortcut", "value": name})
+    return Scheme.model_validate(edit_input(request, load_capabilities(config_path("capabilities.toml")),
+                                            load_directivity_defaults(config_path("directivity_defaults.toml"))))
+
+
+def _mode_table() -> dict[str, dict[str, dict[str, float]]]:
+    import tomllib
+    with (repo_root() / "src" / "aosr" / "gui" / "listening_modes.toml").open("rb") as handle:
+        return tomllib.load(handle)
+
+
+@pytest.mark.parametrize("name", ["working", "listening"])
+def test_room_search_looks_for_speakers_and_seat_inside_the_mode_ranges(name: str) -> None:
+    """老闆 12-03：01 一開始就選工作／聆聽模式，搜房型找喇叭和座位照那個模式的範圍（跟 02 同一張表），
+    不再從 0.05 m 搜到房間最大那一邊；超出房間最大那一邊的裁掉，夾角也照模式。"""
+    project = _mode(name)
+    wide = {"Lx": {"low": 5.0, "high": 6.5}, "Ly": {"low": 4.0, "high": 5.0}}
+    layout = room_search_settings(project, {"room_range": wide}, today=DAY)["layout"]
+    assert isinstance(layout, dict)
+    table = _mode_table()[name]
+    largest = {"x0": 6.5, "xL": 6.5, "y0": 5.0, "yL": 5.0}[front_wall_guess(project)]
+    across = 5.0 if largest == 6.5 else 6.5
+    def clipped(key: str, high: float) -> dict[str, float]:
+        return {"low": table[key]["low"], "high": min(table[key]["high"], high)}
+    assert layout["front_distance_m"] == clipped("front_distance_m", largest)
+    assert layout["spacing_m"] == clipped("spacing_m", across)
+    assert layout["listening_distance_m"] == clipped("listening_distance_m", largest)
+    assert layout["base_angle_deg"] == table["base_angle_deg"]
+    assert layout["ear_height_m"] == project.receiver_set.primary.position_m[2]
+
+
+def test_room_search_mode_wider_than_the_widest_room_is_refused_in_plain_words() -> None:
+    """聆聽模式喇叭間距至少 2 m：房型範圍最寬都不到就先擋，講白話，不讓它跑一整輪全是不合法的題。"""
+    project = _mode("listening")
+    front = front_wall_guess(project)
+    across = "Ly" if front in ("x0", "xL") else "Lx"
+    narrow = {"Lx": {"low": 1.5, "high": 1.8}, "Ly": {"low": 1.5, "high": 1.8}}
+    assert getattr(project.scene.room_m, across) > 1.8
+    with pytest.raises(RoomSearchRefused, match="聆聽模式.*喇叭間距"):
+        room_search_settings(project, {"room_range": narrow}, today=DAY)
+
+
+def test_a_mode_room_search_passes_the_search_start_checks_and_saves_the_mode_ranges(tmp_path: Path) -> None:
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher, _mode("working"))
+    view = jobs.room_search(NAME, {"room_range": RANGE})
+    saved = json.loads((jobs.root / str(view["job_id"]) / "settings.json").read_text(encoding="utf-8"))
+    table = _mode_table()["working"]
+    assert saved["layout"]["spacing_m"]["low"] == table["spacing_m"]["low"]
+    assert saved["layout"]["base_angle_deg"] == table["base_angle_deg"]
+    assert len(launcher.launched) == 1

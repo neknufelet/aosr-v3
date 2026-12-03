@@ -1,7 +1,9 @@
 """01「確認，開始搜房型」（#1342 設計稿 v50 起）：第一階段整間房搜，按一次就開跑；搜完把細算的前幾間攤成一條。
 
 整間房搜＝不另設範圍框：離前牆、間距、聆聽距離三個量從進階參數清單的下限搜到房間最大那一邊；
-撞牆、出房間、箱體貼牆都由搜尋自己判成不合法（不花有限元素）。左右對稱與主位在中線上是搜尋本來的擺法。
+撞牆、出房間、箱體貼牆都由搜尋自己判成不合法（不花有限元素）。
+選了工作／聆聽模式（老闆 12-03：01 一開始就選）就照那個模式的範圍與夾角（跟 02 同一張表 listening_modes.toml），
+上限裁到房間最大那一邊；認不出模式（舊方案高度對不上）才整間房搜。左右對稱與主位在中線上是搜尋本來的擺法。
 禁區、可放區域、夾角這些實際限制到 02 才加（老闆在設計稿 01 左欄寫的）。
 
 取樣、工作行程、細算名額與對照照進階參數清單（``advanced_params.toml``）；搜尋設定的每一道檢查照開始擺位搜尋頁同一支。
@@ -14,7 +16,7 @@ import json
 import math
 from pathlib import Path
 
-from aosr.gui.input_setup import default_speaker_setup
+from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default_speaker_setup, mode_ranges
 from aosr.gui.params_view import advanced_default, advanced_number
 from aosr.gui.search_best import _stage_one_frequency
 from aosr.gui.wall_words import front_wall_guess
@@ -69,6 +71,26 @@ def _budget(body: dict[str, object]) -> int:
     return value
 
 
+def _spans(scheme: Scheme, largest_depth: float, largest_width: float) -> dict[str, object]:
+    """三個距離與夾角：有模式照模式、上限裁到房間最大那一邊；裁完放不下就擋（不跑一整輪全不合法）；沒模式就整間房。"""
+    posture = current_posture(scheme.model_dump(mode="json"))
+    low = advanced_number("room_search.min_distance_m")
+    largest = {"front_distance_m": largest_depth, "spacing_m": largest_width, "listening_distance_m": largest_depth}
+    if posture is None:
+        return {key: {"low": low, "high": high} for key, high in largest.items()}
+    table = mode_ranges(posture)
+    assert isinstance(table, dict)
+    spans: dict[str, object] = {"base_angle_deg": dict(table["base_angle_deg"])}
+    for key, high in largest.items():
+        wanted = table[key]
+        if wanted["low"] > high:
+            side = "寬" if key == "spacing_m" else "長"
+            raise RoomSearchRefused(f"{SHORTCUTS[posture]['label']}模式{MODE_WORDS[key]}至少 {wanted['low']:g} 公尺，"
+                                    f"這個房型範圍最{side}只有 {high:g} 公尺：換一個模式，或把房間放大")
+        spans[key] = {"low": wanted["low"], "high": min(wanted["high"], high)}
+    return spans
+
+
 def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) -> dict[str, object]:
     """01 的房型範圍 → 第一階段搜尋設定（還沒驗；開跑時照開始擺位搜尋頁同一支驗）。"""
     room_range = _room_range(body)
@@ -78,13 +100,9 @@ def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) 
     front = front_wall_guess(scheme)
     depth = DEPTH_AXIS[front]
     width = "Ly" if depth == "Lx" else "Lx"
-    low = advanced_number("room_search.min_distance_m")
     budget = _budget(body)
     layout: dict[str, object] = {
-        "front_wall": front, "axis_offset_m": 0.0,
-        "front_distance_m": {"low": low, "high": largest[depth]},
-        "spacing_m": {"low": low, "high": largest[width]},
-        "listening_distance_m": {"low": low, "high": largest[depth]},
+        "front_wall": front, "axis_offset_m": 0.0, **_spans(scheme, largest[depth], largest[width]),
         "ear_height_m": scheme.receiver_set.primary.position_m[2],
         "room_range": room_range,
     }

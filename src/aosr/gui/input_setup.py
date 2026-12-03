@@ -519,6 +519,18 @@ def mode_ranges(posture: str | None) -> object:
         return tomllib.load(handle)[posture]
 
 
+MODE_WORDS = {"spacing_m": "喇叭間距", "listening_distance_m": "座位離喇叭", "front_distance_m": "喇叭離前牆"}
+
+
+def mode_text(posture: str | None) -> str:
+    """01 模式那一排底下一行：搜房型照哪個範圍找喇叭和座位（照 listening_modes.toml 寫，room_search.py 照同一張表搜）。"""
+    if posture is None:
+        return "沒選模式：搜房型在整間房找喇叭和座位"
+    table = cast(dict[str, dict[str, float]], mode_ranges(posture))
+    spans = "、".join(f"{word} {table[key]['low']:g}–{table[key]['high']:g} 公尺" for key, word in MODE_WORDS.items())
+    return f"搜房型照這個找：{spans}"
+
+
 def current_posture(document: dict[str, object]) -> str | None:
     """主位高度、沙發、桌面剛好是哪一個快捷按出來的樣子（輸入頁主位那一行的「已按下」）；都不是回 None。
 
@@ -577,13 +589,21 @@ def input_preview(document: dict[str, object], capabilities: CapabilityTable,
             # 牆名跟著喇叭與主位走（#1134）；別格填錯照樣排得出來，房間、喇叭、座位本身不對才退回座標名。
             "wall_names": draft_wall_words(document),
             # 輸入頁右卡「這間房現在」的四句與姿勢（#1265），字由這裡排。
-            "room_facts": {**room_facts(document), "posture": current_posture(document)},
+            "room_facts": {**room_facts(document), "posture": (posture := current_posture(document)),
+                           "mode": mode_text(posture)},
             "stand_hint": hint, "mounts": mount_options(document, str(setup["kind"])) if setup else []}
 
 
 # 開一間新的房間（「開新房間」選參考範本，/api/example?template=reference&new=1）：老闆 11-30 初始材質預設一般硬牆面，
 # 不帶範本測試用的 4ρc（1,646.4 Pa·s/m）；範本檔本身不動（考卷與計算身分用它）。
 NEW_ROOM_SURFACE = "hard_surface_average"
+
+
+def new_room(scheme: Scheme) -> Scheme:
+    """開新房間：六面一般硬牆面，再按一次「工作模式」（老闆 12-03：01 一開始就選模式、新房間預設工作）。"""
+    document = on_hard_walls(scheme).model_dump(mode="json")
+    _shortcut(document, "working")
+    return Scheme.model_validate(document)
 
 
 def on_hard_walls(scheme: Scheme) -> Scheme:

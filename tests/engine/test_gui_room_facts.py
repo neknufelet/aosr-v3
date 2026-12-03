@@ -18,6 +18,9 @@ from tests.engine.test_gui_input_setup import edit
 
 Doc = dict[str, object]
 
+# 01 模式那一排底下一行（老闆 12-03）：認不出模式時搜房型照整間房找。
+NO_MODE = "沒選模式：搜房型在整間房找喇叭和座位"
+
 
 def _room(facing: str, primary: tuple[float, float, float] = (3.0, 3.0, 1.2)) -> Doc:
     document = cases.document(facing=facing, primary=primary)
@@ -49,7 +52,8 @@ def test_four_lines_follow_the_front_wall(tmp_path: Path, facing: str, primary: 
                                          room: str, speakers: str, seat: str) -> None:
     with _app(tmp_path) as client:
         facts = _facts(client, _room(facing, primary))
-    assert facts == {"room": room, "speakers": speakers, "primary": seat, "furniture": "沒有家具", "posture": None}
+    assert facts == {"room": room, "speakers": speakers, "primary": seat, "furniture": "沒有家具", "posture": None,
+                     "mode": NO_MODE}
 
 
 def test_speakers_at_different_distances_and_heights_name_each_one(tmp_path: Path) -> None:
@@ -85,7 +89,8 @@ def test_an_unfilled_room_says_so_and_keeps_the_furniture_line(tmp_path: Path) -
     cast(Doc, cast(Doc, document["scene"])["room_m"])["Ly"] = None
     with _app(tmp_path) as client:
         facts = _facts(client, document)
-    assert facts == {"room": None, "speakers": None, "primary": None, "furniture": "沒有家具", "posture": None}
+    assert facts == {"room": None, "speakers": None, "primary": None, "furniture": "沒有家具", "posture": None,
+                     "mode": NO_MODE}
 
 
 def test_a_seat_not_facing_the_speaker_wall_falls_back_to_coordinates(tmp_path: Path) -> None:
@@ -103,6 +108,7 @@ def test_a_shortcut_marks_its_posture_and_names_the_furniture(tmp_path: Path, na
         document = edit(client, _room("west"), "shortcut", name)
         facts = _facts(client, document)
         assert facts["posture"] == name and facts["furniture"] == furniture
+        assert facts["mode"].startswith("搜房型照這個找：喇叭間距 ")  # 01 模式那一排底下（老闆 12-03）
         # 主位高度跟快捷不一樣（手改過）：哪一個都不算按下。
         primary = cast(list[Doc], cast(Doc, document["receiver_set"])["points"])[0]
         primary["position_m"] = [*cast(list[float], primary["position_m"])[:2], 1.15]
