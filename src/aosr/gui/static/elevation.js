@@ -54,8 +54,13 @@ function wallBox(view, width, height, a0, a1, b0, b1, id) {
 function wallZones(wall) {
   return scheme.scene.surface_zones_by_wall?.[wall] ?? [{area: "whole_wall"}];
 }
+// 自動補滿的代號是 fill_prefix 接數字（同伺服器 zone_fill.is_fill_id）；只看開頭的話，手畫區叫 autoFelt 也被當自動補的丟掉（#1104 r1-1）。
+function isFillId(id) {
+  const prefix = cutSpec().fill_prefix;
+  return id.startsWith(prefix) && /^[0-9]+$/.test(id.slice(prefix.length));
+}
 function drawnBoxes(wall) {
-  return wallZones(wall).filter(zone => zone.area === "rectangle" && !zone.id.startsWith(cutSpec().fill_prefix))
+  return wallZones(wall).filter(zone => zone.area === "rectangle" && !isFillId(zone.id))
     .map(zone => ({id: zone.id, u_m: [...zone.u_m], v_m: [...zone.v_m]}));
 }
 // 喇叭與座位投影到這一面：x 兩面牆看 (y, z)、y 兩面牆看 (x, z)、地板天花看 (x, y)。
@@ -837,10 +842,9 @@ const WALL_ROLES = {"前牆": "front", "後牆": "back", "左牆": "side", "右�
 // 交給 zone_names.js 的 nameZones 算；房間尺寸填不出數字時照列表順序編號、名字退回代號（畫不出這一面，也就看不出位置）。
 function zoneLabels(wall) {
   const zones = wallZones(wall), size = wallSize(wall);
-  const fill = cutSpec().fill_prefix;
   if (!size) {
     return new Map(zones.map((zone, index) => [zone.area === "rectangle" ? zone.id : "whole_wall", {number: index + 1,
-      numberText: zoneNumberText(index + 1), name: zone.area !== "rectangle" ? "整面" : zone.id.startsWith(fill) ? `自動 ${zone.id}` : zone.id}]));
+      numberText: zoneNumberText(index + 1), name: zone.area !== "rectangle" ? "整面" : isFillId(zone.id) ? `自動 ${zone.id}` : zone.id}]));
   }
   const view = views[wall], [width, height] = size;
   const surface = wall === "floor" || wall === "ceiling" ? wall : "wall";
@@ -851,7 +855,7 @@ function zoneLabels(wall) {
     surface, role: surface === "wall" ? WALL_ROLES[wallNames[wall]] ?? null : null, width, height,
     tolerance: cutSpec().edge_merge_tol_m, edges, front: edgeOf("前牆"), left: edgeOf("左牆"),
     zones: zones.map(zone => zone.area === "rectangle"
-      ? {key: zone.id, drawn: !zone.id.startsWith(fill), whole: false, box: screenBox(view, width, height, zone), entry: zoneLibraryMatch(zone.material, wall, zone.id)}
+      ? {key: zone.id, drawn: !isFillId(zone.id), whole: false, box: screenBox(view, width, height, zone), entry: zoneLibraryMatch(zone.material, wall, zone.id)}
       : {key: "whole_wall", drawn: false, whole: true, box: [0, width, 0, height], entry: zoneLibraryMatch(zone.material ?? wallMaterial(wall), wall, "whole_wall")}),
     speakers: items.filter(item => item.kind === "speaker").map(item => ({name: item.name, at: item.at})),
     primary: items.find(item => item.kind === "seat")?.at ?? null,
@@ -1108,7 +1112,7 @@ function renderElevation() {
     if (badge) svg.append(badge);
   }
   for (const zone of zones.filter(zone => zone.area === "rectangle")) {
-    const auto = zone.id.startsWith(cutSpec().fill_prefix);
+    const auto = isFillId(zone.id);
     const box = screenBox(view, width, height, zone), [a0, a1, b0, b1] = box;
     const mode = zoneSetting(wall, zone.id).mode;
     const red = zoneIsRed(wall, zone.id);

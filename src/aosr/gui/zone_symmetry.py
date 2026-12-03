@@ -39,7 +39,7 @@ from aosr.gui.wall_words import LEFT_OF, OPPOSITE, wall_words
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, effective_modes
 from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_edges
 from aosr.physics.report_surfaces import RectangleZone
-from aosr.physics.zone_fill import FILL_PREFIX
+from aosr.physics.zone_fill import is_fill_id
 from aosr.reporting.scheme import Scheme, project_facing, project_midpoint
 
 # 配對規則本身（#1206 規格定的「差在 1 公分內才算一對」），不是計算之間的精度契約；同 zone_edit 的 MIN_SIDE_M 那一類。
@@ -375,7 +375,7 @@ def same_frame(wall: str, u: Span, v: Span, zone: ZoneFrame) -> bool:
 def drawn_frames(scheme: Scheme) -> list[ZoneFrame]:
     return [ZoneFrame(f"{wall}@{zone.id}", wall, zone.u_m, zone.v_m)
             for wall, entries in (scheme.scene.surface_zones_by_wall or {}).items()
-            for zone in entries if isinstance(zone, RectangleZone) and not zone.id.startswith(FILL_PREFIX)]
+            for zone in entries if isinstance(zone, RectangleZone) and not is_fill_id(zone.id)]
 
 
 def drawn_partners(scheme: Scheme, frame: Frame, added: ZoneFrame | None = None) -> dict[str, str]:
@@ -452,11 +452,11 @@ def _cut_blocked(frame: Frame, moved: ZoneFrame, to: tuple[str, Span, Span], sta
         return f"會疊在 {stays_word} 上"
     # 整面一區的那一面還沒有框：照做就是在鏡像位置畫第一個框（代號網頁會另取，這裡隨便給一個），設定沿用整面那一區的。
     key = moved.surface.partition("@")[2] or WHOLE_WALL_KEY
-    if key.startswith(FILL_PREFIX):
+    if is_fill_id(key):
         return "它是自動補滿的那一塊，要先在立面圖畫一個框，才搬得動"
     scene = cast(dict[str, object], frame.document()["scene"])
     entries = cast(dict[str, list[dict[str, object]]], scene["surface_zones_by_wall"])[wall]
-    drawn = [entry for entry in entries if entry["area"] == "rectangle" and not cast(str, entry["id"]).startswith(FILL_PREFIX)]
+    drawn = [entry for entry in entries if entry["area"] == "rectangle" and not is_fill_id(cast(str, entry["id"]))]
     try:
         others = [CutBox(id=cast(str, entry["id"]), u_m=cast(Span, tuple(cast(list[float], entry["u_m"]))),
                          v_m=cast(Span, tuple(cast(list[float], entry["v_m"])))) for entry in drawn if entry["id"] != key]
@@ -553,7 +553,7 @@ def _lone_miss(frame: Frame, zone: ZoneFrame, others: list[ZoneFrame]) -> Missed
     while key in used:
         suffix += 1
         key = f"{base}{suffix}"
-    drawn = [entry for entry in entries if entry["area"] == "rectangle" and not cast(str, entry["id"]).startswith(FILL_PREFIX)]
+    drawn = [entry for entry in entries if entry["area"] == "rectangle" and not is_fill_id(cast(str, entry["id"]))]
     try:
         boxes = [CutBox(id=cast(str, entry["id"]), u_m=cast(Span, tuple(cast(list[float], entry["u_m"]))),
                         v_m=cast(Span, tuple(cast(list[float], entry["v_m"])))) for entry in drawn]
