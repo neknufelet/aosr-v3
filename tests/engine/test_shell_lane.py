@@ -221,6 +221,22 @@ def test_partially_hidden_wall_visible_area_reaches_the_solve(settings: RoomShel
     assert visible_areas.sum() + geometry.hidden_area_m2 == pytest.approx(original_areas.sum())
 
 
+@pytest.mark.parametrize("shift", [0.0, 0.03])
+def test_thin_slats_flush_on_a_wall_hide_exactly_their_footprint(settings: RoomShellImportSettings,
+                                                                 shift: float) -> None:
+    """#1319-4：x0 牆貼兩根 0.06×2.6 m 的細板條（審查用 8 根，兩根就重現同樣兩種錯、算得快），牆可見面積要扣掉
+    板條貼牆的那一塊，而且整排沿牆挪 3 cm 不變。修前用每格幾個取樣點看得到的比例估：板條落在取樣點之間就一根都沒扣
+    （12.0），挪 3 cm 又扣錯（11.71875）。"""
+    width, height, depth = 0.06, 2.6, 0.05
+    starts = [0.01 + 0.5 * i + shift for i in range(2)]
+    slats = (Solid("板條", tuple(triangle for y in starts
+                                 for triangle in _box((0.0, y, 0.2), (depth, y + width, 0.2 + height), 1, inward=False,
+                                                      names={wall: "Slat" for wall in IMPEDANCE}))),)
+    faces = _faces(_shoebox_shell(1, slats), settings)
+    visible = shell_late_geometry(faces).layer_areas()[faces.layers.index("x0")]
+    assert visible == pytest.approx(W * H - len(starts) * width * height)
+
+
 def test_scattering_of_a_layer_nobody_sees_does_not_move_the_room_average(settings: RoomShellImportSettings) -> None:
     """板子背面（整片貼牆、晚期已剔掉）換散射係數，全房平均散射與晚期能量都不動。"""
     prepared = prepare_shell_acoustics(_shoebox_shell(2, (_panel_with_back("Back"),)), SOURCE, RECEIVER, settings,
