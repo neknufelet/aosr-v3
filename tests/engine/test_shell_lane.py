@@ -28,7 +28,7 @@ from aosr.physics.late_energy import LateEnergyInputs, solve_late_energy_by_orde
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.room_paths import image_source_paths
 from aosr.physics.shell_geometric_lane import (
-    ShellAcoustics, prepare_shell_acoustics, scattered_path_pressures, solve_shell_early_lane,
+    Retention, ShellAcoustics, prepare_shell_acoustics, scattered_path_pressures, solve_shell_early_lane,
     solve_shell_geometric_lane,
 )
 from aosr.physics.shell_late_energy import (
@@ -232,6 +232,23 @@ def test_scattering_of_a_layer_nobody_sees_does_not_move_the_room_average(settin
                                         scattering_by_layer={layer: 0.0 for layer in impedance} | {"Back": value})
              for value in (0.0, 1.0)]
     assert lanes[0].scattering == lanes[1].scattering == (0.0,) * len(FREQUENCIES)
+    assert lanes[0].late_energy == lanes[1].late_energy
+
+
+@pytest.mark.parametrize("retention", ["room", "per_face"])
+def test_hidden_layer_scattering_does_not_touch_the_last_bit_of_a_uniform_room(
+        settings: RoomShellImportSettings, retention: Retention) -> None:
+    """#1319-6：看得到的面散射全部同一個非零值，板背（面積 0、晚期已剔掉）換成別的值，合成散射要逐位就是那個值、
+    晚期能量逐位不變；修前「全部相同」把面積 0 的板背也算進去，改走加權除法，末位跟著變。"""
+    prepared = prepare_shell_acoustics(_shoebox_shell(2, (_panel_with_back("Back"),)), SOURCE, RECEIVER, settings,
+                                       reflection_order_k=1)
+    impedance = IMPEDANCE | {"Panel": 3000.0 + 0j, "Back": 3000.0 + 0j}
+    lanes = [solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C,
+                                        rho_c_pa_s_per_m=RHO_C, frequencies_hz=FREQUENCIES,
+                                        impedance_by_layer=impedance, retention=retention,
+                                        scattering_by_layer={layer: 0.1 for layer in impedance} | {"Back": value})
+             for value in (0.1, 0.7)]
+    assert lanes[0].scattering == lanes[1].scattering == (0.1,) * len(FREQUENCIES)
     assert lanes[0].late_energy == lanes[1].late_energy
 
 
