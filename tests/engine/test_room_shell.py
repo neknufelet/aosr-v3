@@ -214,6 +214,13 @@ def test_reader_refuses_big_or_foreign_files(settings: RoomShellImportSettings, 
         read_rhino_room(foreign, 10_000, settings.coplanar_angle_deg)
 
 
+def test_reader_refuses_missing_file(settings: RoomShellImportSettings, tmp_path: Path) -> None:
+    missing = tmp_path / "missing.3dm"
+    with pytest.raises(RhinoRoomError, match=r"讀不到檔案 missing\.3dm") as error:
+        read_rhino_room(missing, settings.max_file_bytes, settings.coplanar_angle_deg)
+    assert isinstance(error.value.__cause__, FileNotFoundError)
+
+
 # ── 獨立審查（11-26）找到的十個洞，各一題 ──────────────────────────────────────
 
 

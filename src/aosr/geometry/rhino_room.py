@@ -114,10 +114,13 @@ def read_rhino_room(path: Path, max_file_bytes: int, coplanar_angle_deg: float) 
     """讀一份 Rhino 標準檔；讀不了的物件記進 ``skipped`` 或擋下來的說明裡。
 
     ``coplanar_angle_deg`` 是匯入設定的共平面夾角，四邊形拆對角線時判同不同平面用（見 :func:`mesh_triangles`）。"""
-    size = path.stat().st_size
-    if size > max_file_bytes:
-        raise RhinoRoomError(f"檔案 {size / 1e6:.1f} MB，超過上限 {max_file_bytes / 1e6:.0f} MB")
-    model = rhino3dm.File3dm.Read(str(path))
+    try:
+        size = path.stat().st_size
+        if size > max_file_bytes:
+            raise RhinoRoomError(f"檔案 {size / 1e6:.1f} MB，超過上限 {max_file_bytes / 1e6:.0f} MB")
+        model = rhino3dm.File3dm.Read(str(path))
+    except OSError as exc:
+        raise RhinoRoomError(f"讀不到檔案 {path.name}：{exc.strerror or exc}") from exc
     if model is None:
         raise RhinoRoomError("讀不出這份檔，請確認是 Rhino 的 .3dm 檔")
     shell: list[LayerTriangle] = []
