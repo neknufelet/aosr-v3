@@ -38,6 +38,7 @@ def test_total_depth_equal_to_the_cap_saves_and_over_it_stops(tmp_path: Path, br
     renamed = "貼上限試棉乙（自編）"
     with _designer(tmp_path, browser) as (page, base):
         assert page.request.put(f"{base}/api/materials/{WOOL}", data=entry).ok
+        before = dict(_stored(page, base)[WOOL])  # 伺服器整理過的那一份（補預設欄位）：存回來的要跟它比，不跟送出的原稿比
         _list_row(page, base, "optimizable", LABEL).locator(".open").click()
         expect(page.locator("#name")).to_have_value(LABEL)
         page.locator("#name").fill(renamed)
@@ -46,7 +47,10 @@ def test_total_depth_equal_to_the_cap_saves_and_over_it_stops(tmp_path: Path, br
         stored = dict(_stored(page, base)[WOOL])
         assert json.loads(sent.value.post_data or "") == stored and stored["label"] == renamed
         depths = ("porous", "porous_thickness", "cavity", "max_total_depth_m")
-        assert {key: stored[key] for key in depths} == {key: entry[key] for key in depths}
+        assert {key: stored[key] for key in depths} == {key: before[key] for key in depths}
+        cavity, stored_cavity = entry["cavity"], stored["cavity"]
+        assert isinstance(cavity, dict) and isinstance(stored_cavity, dict)
+        assert stored["max_total_depth_m"] == entry["max_total_depth_m"] and stored_cavity["range_m"] == cavity["range_m"]
         puts: list[str] = []
         page.on("request", lambda request: puts.append(request.url) if request.method == "PUT" else None)
         page.get_by_label("合計最深").fill("51.4")
