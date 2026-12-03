@@ -69,6 +69,35 @@ def _until(page: Page, found: list[Route]) -> Route:
     raise AssertionError("等不到那一個請求")
 
 
+def test_using_a_placement_waits_for_the_right_column_edit_still_saving(browser: Browser, tmp_path: Path) -> None:
+    """第 10 條：改了離前牆（那一筆 PUT 扣住）馬上按採用——扣住的那段時間不准送出候選的 PUT；放行後才寫回候選、進 03。"""
+    data_dir = _data(tmp_path)
+    placed = _placed(data_dir, 0.1)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]}, "/api/search-jobs/j1/placements": _rows(),
+                                  "/api/search-jobs/j1/placements/0": {"curves": [], "reflections": {"error": "考卷沒給"}, "placed": placed}}
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _answer(page, url, replies, {})
+        page.goto(f"{url}/search-start?scheme={NAME}")
+        go = page.locator("#use-first")
+        expect(go).to_have_attribute("aria-disabled", "false")
+        expect(page.locator("#now-front")).to_have_value("1")
+        puts: list[str] = []
+        page.on("request", lambda request: puts.append(request.url) if request.method == "PUT" else None)
+        held = _hold_puts(page, NAME)
+        with page.expect_request(lambda request: request.method == "PUT"):
+            page.fill("#now-front", "1.4")
+            page.locator("#now-front").press("Tab")
+        go.click()
+        page.wait_for_timeout(400)
+        assert len(puts) == 1, f"擺法那一筆還沒存好，採用就送出了第二筆整份存檔：{puts}"
+        held.pop().continue_()
+        page.wait_for_url(lambda address: "step=03" in address)  # 重讀方案的 replaceState 也算導覽，要等真的進 03
+        stored = json.loads(_scheme(data_dir).read_text(encoding="utf-8"))
+        assert stored["speakers"] == placed["speakers"]
+        assert watched.page_errors == []
+
+
 def test_stop_at_the_bottom_does_not_stop_the_previous_schemes_search(browser: Browser, tmp_path: Path) -> None:
     """第 20 條：甲那一場搜擺位中，換讀乙、乙的搜尋清單扣住不回；這時按頁底「停止」，不准送出甲那一場的停止。"""
     data_dir = _data(tmp_path)

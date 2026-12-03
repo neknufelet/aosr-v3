@@ -233,6 +233,13 @@ async function use(event) {
   // 頁上換了方案、這一份的搜尋清單還沒回來：畫著的是上一份的結果，不准寫進這一份。
   if (job?.scheme_id !== name) { note("搜尋結果還在換成這一份方案的，等一下再按"); return; }
   note("寫回方案中…");
+  // 右欄改的（擺法、天雲、位置）還在排隊存：等它們都存好再讀方案、套這一組，不然晚到的那一筆整份存檔把候選座標蓋回去
+  // （主線審查第一步第 10 條）。等的時候又排進來的也等完；沒存成就不套。存好會重讀方案：等完再核還是同一份、同一場。
+  const picked = job.job_id;
+  for (let saving = window.pendingSaves?.(); saving; saving = window.pendingSaves?.()) {
+    if (!(await saving)) { note("右欄改的沒存成，這一組沒有寫回；請再按一次"); return; }
+  }
+  if (window.searchSchemeName?.() !== name || job?.job_id !== picked) { note("等存檔的時候換了方案或搜尋結果，這一組沒有寫回；請再按一次"); return; }
   try {
     // 寫回前再對一次清單：別的分頁剛開了新的一場、或方案封存後建了同名的新方案，頁底這一場就不是這份方案現在的那一場
     // （整頁輪詢最慢 5 秒才看得到；逐塊審主線第一步 #8 複查）。
