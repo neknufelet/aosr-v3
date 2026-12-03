@@ -24,7 +24,7 @@ from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.paths import config_path
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.rhino_room import read_rhino_room
-from aosr.geometry.room_shell import RoomShell
+from aosr.geometry.room_shell import IN_WALL_SPEAKER, MAIN_SEAT, Placement, RoomShell, check_room_shell
 from aosr.geometry.shell_faces import ShellFaces, shell_faces
 from aosr.gui.room_model import HARD_KEY
 from aosr.materials.library import builtin_entries
@@ -190,6 +190,21 @@ def test_in_wall_speaker_on_concave_wall_is_moved_into_the_room() -> None:
     assert moved[0] == 3.0 - SPEAKER_WALL_NUDGE_M  # 凹牆在 x = 3、法線朝 −x：挪到牆前正好一個內移距離
     assert moved[1:] == on_wall[1:]
 
+
+
+def test_in_wall_speaker_just_behind_a_concave_wall_is_moved_into_the_room() -> None:
+    """#1468 M2：嵌牆喇叭在凹牆後面 2 µm，匯入照過（貼牆帶寬是焊點距離），挪牆那一步卻只認 1 µm 以內，留在牆後，
+    跑的時候報「聲源不在房間裡面」。要跟支撐平面那一支同一條帶寬，挪到牆前正好一個內移距離。"""
+    settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
+    on_wall, seat = (3.0 + 2e-6, 3.0, 1.0), (1.0, 3.0, 1.0)
+    room = dataclasses.replace(_l_shaped_room(), speakers=(Placement(IN_WALL_SPEAKER, on_wall, (-1.0, 0.0, 0.0)),),
+                               seats=(Placement(MAIN_SEAT, seat, (1.0, 0.0, 0.0)),))
+    assert check_room_shell(room, settings).ok
+    faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+    moved = _off_the_wall(on_wall, faces)
+    assert moved[0] == 3.0 - SPEAKER_WALL_NUDGE_M
+    assert moved[1:] == on_wall[1:]
+    assert shell_path_table(faces, moved, seat, max_order=1, tol_m=SHELL_GEOMETRY_TOL_M).path_count > 1
 
 def test_speaker_on_the_seat_is_refused_in_words(monkeypatch: pytest.MonkeyPatch) -> None:
     """喇叭跟聽位同一點原本算出 NaN、結果檔寫不出來；現在一開始就說人話。"""

@@ -147,13 +147,14 @@ def _off_the_wall(point: tuple[float, float, float], faces: ShellFaces) -> tuple
     for plane in planes[~faces.supporting[planes]]:
         normal = faces.plane_normals[plane]
         height = float(moved @ normal - faces.plane_offsets[plane])
-        if abs(height) > SHELL_GEOMETRY_TOL_M:
+        # 帶寬跟支撐平面那一圈一樣：匯入准嵌牆喇叭差一點點穿到牆後（焊點距離以內），只認 1 µm 就留在牆後（#1468 M2）。
+        limit = float(faces.plane_front[plane]) + SPEAKER_WALL_NUDGE_M
+        if not -limit < height < limit:
             continue
         # 凹牆的延伸平面會穿過房內，要確認投影點落在牆的三角形上。
         projected = moved - height * normal
         hit = locate_on_planes(projected[None, :], np.array([plane], dtype=np.int64), faces, SHELL_GEOMETRY_TOL_M)
         if hit[0] >= 0:
-            limit = float(faces.plane_front[plane]) + SPEAKER_WALL_NUDGE_M
             moved = moved + (limit - height) * normal
     return (float(moved[0]), float(moved[1]), float(moved[2]))
 
