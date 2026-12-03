@@ -294,6 +294,9 @@ function fixedLabel(item, x, y, width, height) {
   const group = svg("g", {class: "zv-fixed-words"});
   if (!entry || !item.named) return group;
   const named = entry.label.split(/[（）]|(?=＋)/).map(part => part.trim()).filter(Boolean);
+  // 名字只有括號（例如「（）」，材料庫收這種名字）：斷完一行都不剩，照整個名字寫；整個名字也是空白就不寫（#1468 分區 P3 #1247-d：
+  // 修前拿空的第一行量字，整張圖畫不出來）。
+  if (!named.length) { if (!entry.label.trim()) return group; named.push(entry.label.trim()); }
   // 第一行就是「VPR」而名字自己沒接著說明：底下加一行小字說它是什麼（同右欄的「VPR（鋼板共振吸音）」）。
   if (named[0] === "VPR" && vprWords(entry.label) !== entry.label) named.splice(1, 0, VPR_WORDS);
   const room = Math.max(0, Math.floor((height - 28) / 16));

@@ -10,6 +10,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, expect
 
+from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_material_steps import pick_fixed_row
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -72,4 +73,24 @@ def test_a_mixed_pick_gets_no_same_as_rule_mark_when_one_zone_would_keep_a_diffe
         expect(page.locator("#zone-panel")).to_have_count(0)
         _click_zone(page, "yL/z3")
         expect(page.locator("#zone-panel-option-search #zone-panel-same")).to_have_text("＝其他牆面")
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_a_material_named_only_brackets_is_written_on_the_map_and_the_map_still_draws(tmp_path: Path, browser: Browser) -> None:
+    """#1247-d（Astra 補審 #1247 第 4 條）：材料庫收名字「（）」的構造。把它指定給前牆左邊那一大塊（另外指定，圖上寫材料名）：
+    整張圖照樣重畫（修前照括號斷行後一行都不剩，拿空的那一行量字丟錯，頁面停在上一次的樣子、最上面寫「畫不出來」），
+    那一塊寫整個名字。"""
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/bracket_panel", data=construction("rigid", id="bracket_panel", label="（）")).ok
+        _open_overview(page)
+        _click_zone(page, "yL/z1")
+        pick_fixed_row(page, "bracket_panel")
+        page.locator("#zone-panel-apply").click()
+        _apply_settled(page)
+        zone = page.locator("#zone-map [data-wall='yL'][data-zone='z1']")
+        expect(zone).to_have_attribute("data-shown", "fixed")
+        expect(zone.locator(".zv-fixed-label")).to_have_text("（）")
+        expect(page.locator("#zone-page-broken")).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []
