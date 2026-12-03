@@ -190,10 +190,9 @@ def test_phone_stack_fields_figure_and_save_fit(tmp_path: Path, browser: Browser
         _fields(page, 1)
         switches = page.get_by_role("switch")
         expect(switches).to_have_count(3)
-        for switch in switches.all():
-            expect(switch).to_be_disabled()
-            expect(switch).not_to_be_checked()
-        expect(page.get_by_text("第二批才能給程式調", exact=True)).to_have_count(3)
+        expect(switches.nth(0)).to_be_disabled()  # 布沒有能調的格子；棉與空氣（#1564 第 4 支起接得起來）能開、還沒開
+        for switch in switches.all()[1:]:
+            expect(switch).to_be_enabled()
         expect(page.locator("#curve canvas")).to_be_visible(timeout=30000)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert page.locator("section").evaluate_all("nodes => nodes.every(n => n.scrollWidth <= n.clientWidth)")
@@ -423,6 +422,9 @@ def test_dirty_navigation_can_be_cancelled(tmp_path: Path, browser: Browser) -> 
         expect(name).to_have_value("暫時改名")
         with page.expect_event("dialog"):
             page.evaluate("history.back()")
+        # 跟上一步一樣，先等頁面回到使用者手上（上一個確認框真的收掉）再按關頁：expect_event 一收到框就放行，
+        # 不等上面 cancel 裡的 dismiss 做完。雲端慢時框還沒收掉就送關頁，觀察到不再跳框，這裡就等到逾時。
+        expect(name).to_have_value("暫時改名")
         # 直接按 Chromium 關頁，讓使用者能取消；Playwright 的 page.close 會連獨立的 context 一起銷毀。
         with page.expect_event("dialog"):
             page.context.new_cdp_session(page).send("Page.close")
@@ -804,7 +806,7 @@ def test_tuning_product_and_third_layer_switch_off(tmp_path: Path, browser: Brow
         for control in page.get_by_role("switch").all():
             expect(control).to_be_disabled()
             expect(control).not_to_be_checked()
-        expect(page.locator(".tune").first).to_contain_text("第二批才能給程式調")
+        expect(page.locator(".tune").first).to_contain_text("依序疊板或布、一層棉、一層空氣才能給程式調")
 
 
 @pytest.mark.parametrize("density", [24, 48, 96])
@@ -948,10 +950,11 @@ def test_blank_air_depth_names_layer_before_save(tmp_path: Path, browser: Browse
         expect(page.locator("#save-message")).to_have_text("第 2 層 空氣層的厚度還沒填")
         assert not puts and _stored(page, base) == {}
         expect(page.locator("#stack article").nth(1)).to_have_attribute("data-kind", "air")
-        if not fixed_air:
+        if fixed_air:  # 空腔開關剛才關掉了，重開；三層那一組拿掉布後，原本開著的空腔照舊開著（#1564 第 4 支起暫時接不起來不清掉）
+            page.get_by_role("switch").nth(1).click()
+        else:
             _fields(page, 2)
             page.get_by_role("button", name="拿掉").click()
-        page.get_by_role("switch").nth(1).click()
         _save(page, "最佳化材料")
         saved, = _stored(page, base).values()
         assert saved["kind"] == "optimizable" and saved["cavity"]["adjustable"] and saved["cavity"]["initial_m"] is None

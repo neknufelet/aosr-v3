@@ -145,6 +145,9 @@ function moveLayout({wall, changes}) {
     const points = next.receiver_set.points, primary = points.find((point) => point.role === "primary");
     const xyz = (speaker) => [speaker.x, speaker.y, speaker.z];
     const now = window.measureLayout(next.scene.room_m, xyz(left), xyz(right), primary.position_m, wall);
+    // 天雲水平中心的規則（search.layout.cloud_center_xy）：兩喇叭水平中點與主位的中間；先記下搬之前那一點。
+    const ruled = () => [0, 1].map((i) => ((xyz(left)[i] + xyz(right)[i]) / 2 + primary.position_m[i]) / 2);
+    const ruledBefore = ruled();
     const tidy = (value) => Number(value.toFixed(6));  // 公尺取到微米：不讓 1.2000000000000002 這種尾巴進方案
     const front = "front" in changes ? changes.front - now.front_distance_m : 0;
     if (front) for (const speaker of [left, right]) speaker[keys[axis]] = tidy(speaker[keys[axis]] + inward * front);
@@ -160,6 +163,13 @@ function moveLayout({wall, changes}) {
       for (const point of points.filter((item) => item.role === "primary" || item.role === "surrounding")) {
         point.position_m = point.position_m.map((value, index) => (shift[index] ? tidy(value + shift[index]) : value));
       }
+    }
+    // 喇叭或主位搬了，天雲跟著規則那一點平移同一段，高度不動（逐塊審主線 02 A5：修前存回的天雲留在舊位置）。
+    // 平移不是放到規則那一點：01 手放偏的天雲照留那段偏移；只改耳高時規則那一點不動，天雲也不動。
+    const ruledAfter = ruled();
+    for (const item of (next.furniture || []).filter((thing) => thing.kind === "ceiling_cloud")) {
+      const bottom = item.placement.bottom_center_m;
+      for (const i of [0, 1]) if (ruledAfter[i] !== ruledBefore[i]) bottom[i] = tidy(bottom[i] + ruledAfter[i] - ruledBefore[i]);
     }
     await save(next);
   }, "now-message");
@@ -239,15 +249,25 @@ async function followHeight(next) {
   return (await call("/api/input-edit", "POST", {scheme: next, action: "follow_mount_height", value: true})).scheme;
 }
 
+// 從落地或桌面換回腳架：高度原本是擺法推出來的（落地約 0.8 m），腳架高度又是人定、02 沒有高度格可改，留著就卡在
+// 落地那個值。換回來時兩支的聲學中心放到主位耳高（逐塊審主線 02 A6）。01 有座標格，換類型照留原高度，不走這一條。
+function standAtEar(before, next) {
+  if (!before || before === "stand" || next.speaker_setup?.mount !== "stand") return next;
+  const ear = next.receiver_set.points.find((point) => point.role === "primary")?.position_m?.[2];
+  if (Number.isFinite(ear)) for (const point of Object.values(next.speakers)) point.z = ear;
+  return next;
+}
+
 // 照 01 同一條路改（/api/input-edit）：沒設過喇叭先設一組代表箱體，再換類型；書架預設腳架，桌面要先有書桌（伺服器講）。
 function pickKind(kind) {
   later(async () => {
     if (!documentNow) return;
     let next = await current();
     if (next.speaker_setup?.kind === kind) return;
+    const before = next.speaker_setup?.mount;
     if (!next.speaker_setup) next = (await call("/api/input-edit", "POST", {scheme: next, action: "setup", value: true})).scheme;
     next = (await call("/api/input-edit", "POST", {scheme: next, action: "speaker_kind", value: kind})).scheme;
-    await save(await followHeight(next));
+    await save(standAtEar(before, await followHeight(next)));
   }, "speaker-kind-message");
 }
 function pickMount(mount) {
@@ -255,7 +275,8 @@ function pickMount(mount) {
     if (!documentNow) return;
     const base = await current();
     if (!base.speaker_setup || base.speaker_setup.mount === mount) return;
-    await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "mount", value: mount})).scheme));
+    const next = (await call("/api/input-edit", "POST", {scheme: base, action: "mount", value: mount})).scheme;
+    await save(standAtEar(base.speaker_setup.mount, await followHeight(next)));
   }, "speaker-kind-message");
 }
 
@@ -322,18 +343,26 @@ function editAngle() {
   });
 }
 
-// 四格照按下那一刻讀（排隊時前一次存完會把格子照存好的那份重填）。
-function edit() {
-  const values = ["cloud-width", "cloud-depth", "cloud-thick", "cloud-gap"].map((id) => Number(byId(id).value));
-  if (values.some((value) => !Number.isFinite(value) || value <= 0)) { say("天雲的四格都要填大於 0 的數字", true); return; }
-  const [width, depth, thick, gap] = values;
-  if (thick >= gap) { say("下緣離天花要比厚度大（天雲上面不能穿過天花）", true); return; }
+// 改的那一格照按下那一刻讀（排隊時前一次存完會把格子照存好的那份重填）；只寫這一格，其餘三格照伺服器現在那一份，
+// 不拿畫面上可能是舊的值蓋回別的分頁剛存的（逐塊審主線第一步 #3：只改厚度，另一分頁剛存的寬度被蓋回舊值）。
+const CLOUD_GAP = "下緣離天花要比厚度大（天雲上面不能穿過天花）";
+function edit(event) {
+  const id = event.target.id, value = Number(byId(id).value);
+  const values = ["cloud-width", "cloud-depth", "cloud-thick", "cloud-gap"].map((field) => Number(byId(field).value));
+  if (values.some((item) => !Number.isFinite(item) || item <= 0)) { say("天雲的四格都要填大於 0 的數字", true); return; }
+  if (values[2] >= values[3]) { say(CLOUD_GAP, true); return; }
   later(async () => {
     if (!cloudOf(documentNow)) return;
     const next = structuredClone(await current()), cloud = cloudOf(next), room = next.scene.room_m;
     if (!cloud) { render(); return; }
-    Object.assign(cloud, {width_m: width, depth_m: depth, height_m: thick / 100});
-    cloud.placement.bottom_center_m[2] = Number((room.Lz - gap / 100).toFixed(4));
+    const bottom = cloud.placement.bottom_center_m;
+    const thick = id === "cloud-thick" ? value : cloud.height_m * 100;
+    const gap = id === "cloud-gap" ? value : (room.Lz - bottom[2]) * 100;
+    if (thick >= gap) { render(); throw new Error(CLOUD_GAP); }  // 照伺服器那一份另一格再核一次：別的分頁可能改過
+    if (id === "cloud-width") cloud.width_m = value;
+    if (id === "cloud-depth") cloud.depth_m = value;
+    if (id === "cloud-thick") cloud.height_m = value / 100;
+    if (id === "cloud-gap") bottom[2] = Number((room.Lz - value / 100).toFixed(4));
     await save(next);
   });
 }

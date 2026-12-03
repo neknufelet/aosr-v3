@@ -939,7 +939,7 @@ def test_preview_refuses_an_unexpected_original_wall_conversion_error(tmp_path: 
     from aosr.gui import gradient_jobs
     from tests.engine.test_gui_gradient_jobs import FakeLauncher
 
-    def refuse(scheme: Scheme) -> None:
+    def refuse(scheme: Scheme, **_: object) -> None:
         raise ValueError("自編原牆換算失敗\n後續細節")
 
     monkeypatch.setattr(gradient_jobs, "comparison_walls", refuse)

@@ -33,18 +33,26 @@ import hashlib
 import json
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Final, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, is_fixed_target, load_material_gradient_settings,
+    SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, is_fixed_target, load_material_gradient_settings, room_under_fixed,
 )
 from aosr.config.paths import config_path
 from aosr.gradient.depth_fit import fitting_thicknesses
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
+from aosr.materials.construction_models import MountedOnWall
+from aosr.materials.variable_names import variable_name
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
+
+if TYPE_CHECKING:
+    from aosr.config.capabilities import CapabilityTable
+    from aosr.config.directivity_defaults import DirectivityDefaults
+    from aosr.materials.construction_models import SurfaceMaterial
+    from aosr.reporting.scheme import Scheme
 
 TRAINING_VERSION: Final = "aosr.gradient.surrogate_training.v1"
 COVERAGE_VERSION: Final = "aosr.gradient.surrogate_training.v2"
@@ -72,6 +80,8 @@ class FamilyCoverage(_Frozen):
     # 舊紀錄沒有這一格（None）：照它記的空腔範圍推（沒空腔、或下界小於這一場的匯出下限，就當見過）。新紀錄的 ``cavity_m`` 是
     # 匯出後真的留下空氣層的那一段，舊紀錄是設定上的範圍。
     bare: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 其他可調參數（#1564）訓練過的範圍：樣板變數名 → (下, 上)；沒有是 None、不寫出來，舊紀錄逐位照舊。
+    extras: dict[str, tuple[float, float]] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class FixedCoverage(_Frozen):
@@ -127,9 +137,17 @@ def _layers(material: Mapping[str, object]) -> list[Mapping[str, object]]:
     return [layer for layer in layers if isinstance(layer, Mapping)] if isinstance(layers, list) else []
 
 
+def _wool_and_cavities(layers: Sequence[Mapping[str, object]]) -> tuple[int | None, list[int]]:
+    """搜尋調厚度的棉（最後一層多孔層）與當空腔調的空氣層（棉後面的；沒有棉時每一層）的位置，從 0 起
+    （同 :func:`aosr.materials.library.wool_layer`／``cavity_layers``，這裡讀的是 JSON 構造）。"""
+    porous = [index for index, layer in enumerate(layers) if layer.get("kind") == "porous"]
+    wool = porous[-1] if porous else None
+    return wool, [index for index, layer in enumerate(layers) if layer.get("kind") == "air" and (wool is None or index > wool)]
+
+
 def has_air_layer(material: Mapping[str, object]) -> bool:
-    """構造有空氣層（``kind = "air"``）：搜尋設計照這一層開空腔變數（``surface_design._surface_design`` 同一條）。"""
-    return any(layer.get("kind") == "air" for layer in _layers(material))
+    """構造有當空腔的空氣層（棉後面的 ``kind = "air"``）：搜尋設計照這一層開空腔變數（``surface_design._surface_design`` 同一條）。"""
+    return bool(_wool_and_cavities(_layers(material))[1])
 
 
 def porous_identity(material: Mapping[str, object]) -> list[dict[str, object]]:
@@ -163,11 +181,17 @@ def family_coverage(settings: MaterialGradientSettings, presets: Sequence[Preset
         # 厚度範圍只記放得進總深度上限的那幾格（建模抽得到、搜尋走得到的；#1113 r1-7）。每一個構造都有空氣層才加空腔下界：
         # 沒有空氣層的成員可以更厚，開跑那一邊要記寬一點、核得嚴一點。
         low = family.cavity_range_m[0] if all(has_air_layer(shape) for shape in shapes) else 0.0
-        fits = fitting_thicknesses(family.thicknesses_m, family.max_total_depth_m, low) or (min(family.thicknesses_m),)
+        top = room_under_fixed(family.max_total_depth_m, family.fixed_depth_m)  # #1564：上限先扣不調的層與最薄的板（同替身抽樣的盒界）
+        for item in family.extra:
+            if item.counts_depth:
+                top = top - item.range_m[0]
+        fits = fitting_thicknesses(family.thicknesses_m, top, low) or (min(family.thicknesses_m),)
         rows.append(FamilyCoverage(id=family.id, template_preset=family.template_preset,
                                    template_sha256=template_sha256(template.material),
                                    thickness_m=(min(fits), max(fits)),
-                                   cavity_m=cavity, max_total_depth_m=family.max_total_depth_m, bare=bare))
+                                   cavity_m=cavity, max_total_depth_m=family.max_total_depth_m, bare=bare,
+                                   extras={variable_name(item.layer, item.field): item.range_m for item in family.extra}
+                                   if family.extra else None))
     return tuple(rows)
 
 
@@ -284,6 +308,12 @@ def _problems(wanted: Sequence[FamilyCoverage], trained: Sequence[FamilyCoverage
             if _seen_bare(family, min_cavity_m) and not _seen_bare(seen, min_cavity_m):
                 problems.append(f"家族 {family.id} 沒有空氣層的構造沒訓練過（訓練只抽到空腔 ≥ {seen.cavity_m[0] if seen.cavity_m else 0:g} m，"
                                 "這一場會用到沒有空氣層的構造）")
+            for name, asked in (family.extras or {}).items():
+                done = (seen.extras or {}).get(name)
+                if done is None:
+                    problems.append(f"家族 {family.id} 的 {name} 沒訓練過（這一場會調它）")
+                elif not _inside(asked, done):
+                    problems.append(f"家族 {family.id} 的 {name} 範圍 {list(asked)} 超出訓練過的 {list(done)}")
             if family.max_total_depth_m > seen.max_total_depth_m:
                 problems.append(f"家族 {family.id} 的總深度上限 {family.max_total_depth_m:g} m 比訓練過的 "
                                 f"{seen.max_total_depth_m:g} m 大")
@@ -353,12 +383,14 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
     （訓練照同一條「厚度＋空腔不超過上限」抽樣，盒子不是整塊長方形；Fable 審第二包 B1、B2）。
     比這一場匯出下限淺的空氣層匯出時拿掉（:func:`_cavities` 同一條）：一層都沒留下的就是沒有空氣層的構造（空腔 0），
     要訓練見過沒有空氣層的構造；留下的每一層要在訓練真的留下的空腔範圍裡。"""
-    def thick(kind: str) -> list[float]:
-        return [float(value) for layer in layers if layer.get("kind") == kind
-                and isinstance(value := layer.get("thickness_m"), (int, float))]
+    wool, gaps = _wool_and_cavities(layers)
+
+    def thick(places: Sequence[int]) -> list[float]:
+        return [float(value) for index in places if isinstance(value := layers[index].get("thickness_m"), (int, float))]
+    # 只看搜尋調的那一層棉與棉後面的空腔（#1564 第 3 支）：可調 VPR 前面不調的薄棉、空隙不是訓練的變數。
     problems = [f"固定面的構造 {preset_id} 的棉厚 {value:g} m 超出訓練過的 {list(seen.thickness_m)}"
-                for value in thick("porous") if not seen.thickness_m[0] <= value <= seen.thickness_m[1]]
-    cavities = thick("air")
+                for value in thick(() if wool is None else (wool,)) if not seen.thickness_m[0] <= value <= seen.thickness_m[1]]
+    cavities = thick(gaps)
     kept = [value for value in cavities if value >= min_cavity_m]
     if not kept and not _seen_bare(seen, min_cavity_m):
         trained = f"訓練過的空腔 {list(seen.cavity_m)}" if seen.cavity_m is not None else "訓練沒留下空氣層"
@@ -368,7 +400,7 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
     elif seen.cavity_m is not None:
         problems += [f"固定面的構造 {preset_id} 的空腔 {value:g} m 超出訓練過的 {list(seen.cavity_m)}"
                      for value in kept if not seen.cavity_m[0] <= value <= seen.cavity_m[1]]
-    depth = sum(thick("porous")) + sum(cavities)
+    depth = sum(thick(() if wool is None else (wool,))) + sum(cavities)
     if depth > seen.max_total_depth_m:
         problems.append(f"固定面的構造 {preset_id} 的棉加空腔總深 {depth:g} m 超出訓練過的上限 {seen.max_total_depth_m:g} m")
     return problems
@@ -417,5 +449,95 @@ def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[Fix
                 + _fixed_problems(fixed, trained.fixed)
                 + _fixed_preset_problems(materials.settings, materials.presets, fixed_presets, trained.families)
                 + _fixed_surface_problems(materials.settings, fixed_surfaces, trained.fixed))
+    if problems:
+        raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")
+
+
+def scheme_saved_walls(scheme: Scheme, *, capabilities: CapabilityTable,
+                       directivity: DirectivityDefaults) -> dict[str, SurfaceMaterial | MountedOnWall]:
+    """這一份方案每一片現在存的材料（片名 → 材料，原樣；貼在原牆上的構造照存的整份），跟建模那一刻訓練說明記的
+    「方案存檔」比（固定在方案材料的片開跑時每一步都放它）。只走方案驗證與求解輸入，不載入 JAX（網頁行程也叫）。"""
+    from aosr.gradient.boundary import surface_id
+    from aosr.gradient.start_config import scene_wall_materials
+
+    saved = scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
+    return {surface_id(key): material for key, material in saved.items()}
+
+
+def scheme_original_walls(scheme: Scheme, *, capabilities: CapabilityTable,
+                          directivity: DirectivityDefaults) -> dict[str, SurfaceMaterial]:
+    """這一份方案每一片的原牆（片名 → 材料；貼在原牆上的構造取它記的原牆，同 ``surrogate_training.original_walls``），
+    跟建模那一刻訓練說明記的比（#1100）。"""
+    return original_walls_of(scheme_saved_walls(scheme, capabilities=capabilities, directivity=directivity))
+
+
+def original_walls_of(saved: Mapping[str, SurfaceMaterial | MountedOnWall]) -> dict[str, SurfaceMaterial]:
+    """存的材料換成原牆：貼在原牆上的構造取它記的原牆，其他材料本身就是原牆。"""
+    return {name: material.wall if isinstance(material, MountedOnWall) else material for name, material in saved.items()}
+
+
+def held_walls(saved: Mapping[str, BaseModel | None], fixed_surfaces: Mapping[str, str]) -> dict[str, BaseModel | None]:
+    """固定在方案材料的那幾片（展開到面片的固定面裡值是保留字 ``SCHEME_MATERIAL`` 的）現在存的材料：開跑每一步那幾片都放
+    存的這一份，不交給搜尋（網頁的固定區一律是它）。"""
+    return {name: saved[name] for name, preset in fixed_surfaces.items() if preset == SCHEME_MATERIAL and name in saved}
+
+
+def changed_original_walls(training: Path, originals: Mapping[str, BaseModel | None]) -> tuple[str, ...]:
+    """替身訓練時的原牆跟這一次方案的原牆逐片比，回換過的片名（照名字排；Astra 補審第十二批 #1100）。
+
+    格子代號不算材料（同一份切法換材料共用一份替身），替身卻是照建模那一刻的原牆訓練的：每一組訓練材料裡沒貼的片都是
+    那一份原牆，換了原牆，替身就沒見過（Astra 重現最大差 2.856 dB、尺 0.224 dB）。訓練說明的第一組「全部原牆」記了每一片
+    匯出的材料，就是那一份原牆（``originals`` 是 :func:`scheme_original_walls`）。
+    訓練說明沒有、讀不懂、或沒有全部原牆那一組：回空（不是這條路建的舊替身，不猜，之後的閘門照舊各自核）。"""
+    sets = _trained_sets(training)
+    trained = sets.get("original")
+    return () if trained is None else _changed(trained, originals, set(trained) | set(originals))
+
+
+def changed_held_walls(training: Path, held: Mapping[str, BaseModel | None]) -> tuple[str, ...]:
+    """固定在方案材料的片（:func:`held_walls`）現在存的跟建模那一刻訓練說明記的「方案存檔」逐片比，回換過的片名。
+
+    原牆沒換、只換了貼在原牆上的構造（例如固定區換成別的板或微孔板），替身每一步都算那一片放新的，訓練卻只見過舊的
+    （審查 #1100 補）。存檔跟原牆一樣時訓練說明只記全部原牆那一組，那一份就是當時的存檔。都沒有：回空（同上，不猜）。"""
+    sets = _trained_sets(training)
+    trained = sets.get("saved", sets.get("original"))
+    return () if trained is None else _changed(trained, held, set(held))
+
+
+def _changed(trained: Mapping[str, object], now: Mapping[str, BaseModel | None], names: Collection[str]) -> tuple[str, ...]:
+    dumped = {name: None if material is None else material.model_dump(mode="json") for name, material in now.items()}
+    return tuple(sorted(name for name in names
+                        if name not in trained or name not in dumped or trained[name] != dumped[name]))
+
+
+def _trained_sets(training: Path) -> dict[str, dict[str, object]]:
+    """訓練說明裡每一片都同一種（全部原牆 ``original``、方案存檔 ``saved``）的那幾組匯出的材料（種類 → 片名 → 材料文件）；
+    讀不到、讀不懂或沒有就少那一種。"""
+    try:
+        document = json.loads(training.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    found: dict[str, dict[str, object]] = {}
+    entries = document.get("training") if isinstance(document, dict) else None
+    for entry in entries if isinstance(entries, list) else ():
+        faces = entry.get("faces") if isinstance(entry, dict) else None
+        materials = entry.get("materials") if isinstance(entry, dict) else None
+        if not (isinstance(faces, dict) and faces and isinstance(materials, dict)):
+            continue
+        kinds = {face.get("kind") if isinstance(face, dict) else None for face in faces.values()}
+        if len(kinds) == 1 and (kind := next(iter(kinds))) in ("original", "saved"):
+            found.setdefault(str(kind), dict(materials))
+    return found
+
+
+def check_original_walls(training: Path, originals: Mapping[str, BaseModel | None],
+                         held: Mapping[str, BaseModel | None] | None = None) -> None:
+    """原牆換過、或固定在方案材料的片存的換過就拒收、點名哪幾片（要重建替身，網頁照「替身核不過、要重建」那一條走）；
+    見 :func:`changed_original_walls` 與 :func:`changed_held_walls`（``held`` 是 :func:`held_walls`）。"""
+    problems = []
+    if changed := changed_original_walls(training, originals):
+        problems.append(f"原牆換過（{'、'.join(changed)}），這份替身是照換之前的原牆訓練的")
+    if held and (moved := changed_held_walls(training, held)):
+        problems.append(f"固定的片存的材料換過（{'、'.join(moved)}），這份替身是照換之前的存檔訓練的")
     if problems:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")

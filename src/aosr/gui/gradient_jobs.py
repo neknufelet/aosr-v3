@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -49,7 +50,8 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gradient.surrogate_coverage import (
-    NOT_TRAINED_TEXT, FixedTarget, SurrogateNotTrainedOn, check_covers, fixed_targets, reachable_families,
+    NOT_TRAINED_TEXT, FixedTarget, SurrogateNotTrainedOn, check_covers, check_original_walls, fixed_targets, held_walls,
+    original_walls_of, reachable_families, scheme_saved_walls,
 )
 from aosr.gradient.surrogate_files import TRAINING_FILE
 from aosr.gradient.surrogate_fixed_checks import (
@@ -71,15 +73,16 @@ from aosr.gui.surrogate_slots import missing_parts, surrogate_path
 from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import wall_words
 from aosr.physics.fem_reduced_store import manifest_path
-from aosr.gui.zone_construction import ComparisonWalls, comparison_walls, read_original
+from aosr.gui.zone_construction import ComparisonWalls, OriginalReader, comparison_walls, read_original
 from aosr.gui.zone_design import NAME, DesignSettings, moved_text, moved_zones, read_design, read_places, write_design
 from aosr.gui import reference_only
 from aosr.gui.zone_result import baseline_warning
 from aosr.gui.zone_limits import DepthTargets
 from aosr.gui.zone_map import zone_map
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, fixed_surface, load_user_library
+from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.search_library import (
-    MaterialsRefused, SearchMaterials, fixed_candidates, refuse_fixed_as_family, refuse_tunable_layers, refuse_zone_wall, user_fixed_entries,
+    MaterialsRefused, SearchMaterials, fixed_candidates, refuse_fixed_as_family, refuse_zone_wall, user_fixed_entries,
     with_user_materials,
 )
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
@@ -300,11 +303,15 @@ def plan_reachable(plan: SearchPlan, settings: MaterialGradientSettings) -> froz
 
 
 def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[FixedTarget, ...],
-                 reachable: frozenset[str], fixed_surfaces: Mapping[str, str] | None = None) -> str | None:
+                 reachable: frozenset[str], fixed_surfaces: Mapping[str, str] | None = None,
+                 saved: Mapping[str, SurfaceMaterial | MountedOnWall] | None = None) -> str | None:
     """這一場走得到的家族（``reachable``）或固定材料候選超出替身訓練過的就回拒收原因（跟命令列開跑同一支 ``check_covers``；
-    網頁先講，不等背景開跑才失敗）。"""
+    網頁先講，不等背景開跑才失敗）。``saved`` 是這一次方案每一片存的材料：原牆、固定區存的換過就照「要重建」講（#1100，同一支 ``check_original_walls``）。"""
     try:
         check_covers(surrogate.parent / TRAINING_FILE, materials, fixed, reachable=reachable, fixed_surfaces=fixed_surfaces)
+        if saved is not None:
+            check_original_walls(surrogate.parent / TRAINING_FILE, original_walls_of(saved),
+                                 held_walls(saved, fixed_surfaces or {}))
     except SurrogateNotTrainedOn as error:
         return str(error)
     return None
@@ -319,7 +326,7 @@ def plan_configuration(plan: SearchPlan, scheme: Scheme) -> dict[str, object]:
 def _unchecked(surrogate: Path, plan: SearchPlan, scheme: Scheme, fixed: tuple[FixedTarget, ...]) -> str | None:
     """准用清單有固定材料時：替身裝進格子之前有沒有用這一組起跑配置核過每個候選（#1082 段 2-8）；沒有就回原因、要重建
     （開跑那一道自己再比一次身分：逐欄相同才沿用紀錄的數字、否則照舊重核，#1142；這裡只讓網頁先講、不說「可以直接開搜尋」）。"""
-    return unchecked_reason(surrogate.parent, manifest_path(surrogate), plan_configuration(plan, scheme), fixed)
+    return unchecked_reason(surrogate.parent, manifest_path(surrogate), plan_configuration(plan, scheme), fixed, plan.ties)
 
 
 class GradientJobs:
@@ -364,22 +371,23 @@ class GradientJobs:
             raise PlanRefused(str(error)) from error
 
     def plan(self, scheme: Scheme, design: DesignSettings | None, request: GradientRequest, *,
-             pair: bool = True) -> tuple[SearchPlan, SearchMaterials, tuple[LibraryEntry, ...]]:
+             pair: bool = True, read_original: OriginalReader | None = None) -> tuple[SearchPlan, SearchMaterials, tuple[LibraryEntry, ...]]:
         """設計設定轉成搜尋參數，跟這一場的材料（設定檔家族＋材料庫）與使用者材料本身；建替身（``surrogate_builds``）走同一支。
-        ``pair=False`` 不配左右對稱（分區頁自己拿整份配對結果時用）。"""
+        ``pair=False`` 不配左右對稱（分區頁自己拿整份配對結果時用）。``read_original``：讀原方案用哪一支（預覽交它自己那份
+        只讀一次的，#1285-3）；沒給就每次現讀。"""
         materials, entries = self._materials()
         listed = () if design is None else tuple(target for zones in design.zones.values() for item in zones.values()
                                                  for target in item.allowed or ())
         try:
             refuse_fixed_as_family((request.family,), entries)
             refuse_zone_wall(listed, entries)
-            refuse_tunable_layers((request.family, *listed), entries)  # 可調 VPR：搜尋那一層還沒接（#1200 第 2 支）
         except MaterialsRefused as error:
             raise PlanRefused(str(error)) from error
         fixed_ids = frozenset((*(preset.id for preset in load_construction_presets(config_path("construction_presets.toml"))),
                                *(entry.id for entry in entries if fixed_surface(entry) is not None)))
         plan = plan_search(scheme, design, request, materials.settings, fixed_ids, range_check=range_check,
-                           depth_targets=library_depth_targets(materials.settings, entries, read_original=self._read_original),
+                           depth_targets=library_depth_targets(materials.settings, entries,
+                                                               read_original=read_original or self._read_original),
                            tie_inputs=TieInputs(materials.presets, entries, self.capabilities), pair=pair)
         return plan, materials, entries
 
@@ -392,7 +400,9 @@ class GradientJobs:
         return draft_symmetry(document, design_value, planned)
 
     def _read_original(self, name: str) -> ComparisonWalls:
-        return read_original(self.data_dir, name, self.scheme_lock, comparison_walls)
+        # 原牆六面數字照這一份網頁交進來的能力表（capabilities，能力與驗證範圍表）驗，不讓它自己讀預設那一張（#1532-L4）。
+        return read_original(self.data_dir, name, self.scheme_lock,
+                             lambda scheme: comparison_walls(scheme, capabilities=load_capabilities(self.capabilities)))
 
     def depth_targets(self) -> DepthTargets:
         """立面圖限制檢查判准用材料組放不放得下用的那一份（跟開跑同一份材料庫）；材料庫讀不進來丟 :class:`PlanRefused`。"""
@@ -435,6 +445,11 @@ class GradientJobs:
             scheme, text = pinned, pinned.model_dump_json()
         return text, scheme, design
 
+    def _saved(self, scheme: Scheme) -> dict[str, SurfaceMaterial | MountedOnWall]:
+        """這一次方案（快照）每一片存的材料，原牆與固定區的跟替身訓練時的比（#1100）。"""
+        return scheme_saved_walls(scheme, capabilities=load_capabilities(self.capabilities),
+                                     directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
+
     def _surrogate(self, scheme: Scheme) -> Path:
         path = surrogate_path(self.data_dir, scheme)
         missing = missing_parts(path)
@@ -455,6 +470,12 @@ class GradientJobs:
         if not path.is_file():
             raise FileNotFoundError(f"沒有這一跑：{job_id}")
         return GradientJob.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def started_with_materials(self, job_id: str) -> bool:
+        """這一跑開跑那一步有沒有帶使用者材料庫（``--materials``，工作資料夾會留一份快照）：分得出「開跑時材料庫是空的」
+        與「應該有的快照不見了」（#1201-a）。"""
+        steps = self._job(job_id).steps
+        return bool(steps) and steps[0].kind == "start" and "--materials" in steps[0].argv
 
     def _save(self, job: GradientJob) -> None:
         write_text_atomic(self._dir(job.job_id) / "job.json", job.model_dump_json())
@@ -651,18 +672,20 @@ class GradientJobs:
     def preview(self, scheme_id: str, request: GradientRequest) -> dict[str, object]:
         """不開跑：轉好的參數、替身在不在、預設值、現在有沒有一跑在算。"""
         text, scheme, design = self.inputs(scheme_id)
-        plan, materials, entries = self.plan(scheme, design, request)
+        # 一次預覽只讀一份原方案（#1285-3）：計畫、固定區深度明細、房間圖共用這一份，兩讀之間原方案被存回別的內容也不會前後矛盾。
+        reader = functools.cache(self._read_original)
+        plan, materials, entries = self.plan(scheme, design, request, read_original=reader)
         settings = materials.settings
         path = surrogate_path(self.data_dir, scheme)
         missing = missing_parts(path)
         fixed = plan_fixed(plan, materials, entries)
         refused = None if missing else (_not_trained(path, materials, fixed, plan_reachable(plan, materials.settings),
-                                                              plan.fixed_surfaces)
+                                                              plan.fixed_surfaces, self._saved(scheme))
                                         or _unchecked(path, plan, scheme, fixed))
         with self.lock:
             busy = self.active_job()
         # 代號 → 材料庫顯示名（內建構造預設、家族、使用者材料），只給預覽表看；計畫本身照舊只存代號（#1119）。
-        targets = library_depth_targets(settings, entries, read_original=self._read_original)
+        targets = library_depth_targets(settings, entries, read_original=reader)
         labels = dict(targets.labels)
         # 方案裡有「鋼板直接貼在棉上」的構造才多這一格（#1208 第 3 支；沒命中時回覆逐位不變）。
         reference = reference_only.scheme_stage_three_block(scheme)
@@ -681,7 +704,7 @@ class GradientJobs:
                 # 房間圖（跟「這間房貼什麼」同一套號碼，取代代號表；老闆 11-29）。
                 "zone_map": zone_map(scheme, design, plan, (*builtin_entries(), *entries),
                                      frozenset(entry.id for entry in builtin_entries()), labels,
-                                     self._read_original(design.original_scheme_id)
+                                     reader(design.original_scheme_id)
                                      if design is not None and design.original_scheme_id else None),
                 "surrogate": {"found": not missing and refused is None, "slot": str(path.parent), "missing": missing,
                               "message": "要先建替身" if missing else refused},
@@ -689,21 +712,29 @@ class GradientJobs:
                              "families": [family.id for family in settings.family], "mount": GradientRequest().mount,
                              "device": GradientRequest().device},
                 # 預覽的是方案與設計設定的哪一版：開跑時帶回來核（:meth:`start` 的 ``checked``）。
-                "input_version": input_version(text, design),
+                "input_version": input_version(text, design, entries),
                 "busy": busy}
 
     def start(self, scheme_id: str, request: GradientRequest, checked: str | None = None) -> dict[str, object]:
         """``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
         （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
         text, scheme, design = self.inputs(scheme_id)
-        if checked is not None and checked != input_version(text, design):
-            raise ActionRefused("方案或每一區的做法在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
-                                "已照現在的內容重新預覽，看過再按一次")
+
+        def stale(entries: tuple[LibraryEntry, ...]) -> None:
+            if checked is not None and checked != input_version(text, design, entries):
+                raise ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
+                                    "已照現在的內容重新預覽，看過再按一次")
+        # 先核一次：別的分頁改的東西讓組搜尋參數本身被拒時，也照「改過了」回（網頁才會重新預覽）；組好再用那一份核一次。
+        stale(self._materials()[1])
         plan, materials, entries = self.plan(scheme, design, request)
+        stale(entries)
+        # 用途沒登記的 VPR 方案：跟預覽同一支、同一句拒收（#1468 結果頁線審查第 2 條），排在要不要先建替身之前，
+        # 不讓人建完替身才知道開不了；什麼都還沒寫。
+        reference_only.scheme_stage_three_block(scheme)
         surrogate = self._surrogate(scheme)
         fixed = plan_fixed(plan, materials, entries)
         refused = (_not_trained(surrogate, materials, fixed, plan_reachable(plan, materials.settings),
-                                  plan.fixed_surfaces)
+                                  plan.fixed_surfaces, self._saved(scheme))
                    or _unchecked(surrogate, plan, scheme, fixed))
         if refused is not None:
             raise NeedsSurrogate(refused, surrogate.parent)
@@ -805,9 +836,12 @@ class GradientJobs:
 
 # ---- 網址 ----
 
-def input_version(text: str, design: DesignSettings | None) -> str:
-    """開跑輸入這一版的指紋：方案快照與設計設定（沒有就空字串）的 SHA-256。預覽與開跑之間有沒有被改存，就比這一格。"""
-    payload = json.dumps([text, None if design is None else design.model_dump_json()], ensure_ascii=False)
+def input_version(text: str, design: DesignSettings | None, entries: tuple[LibraryEntry, ...] = ()) -> str:
+    """開跑輸入這一版的指紋：方案快照、設計設定（沒有就空字串）與使用者材料庫的 SHA-256。預覽與開跑之間有沒有被改存，
+    就比這一格；材料庫也算（別的分頁收窄了材料的可調範圍，開跑就搜另一組範圍，逐塊審主線第一步 #7）。
+    沒有使用者材料時不多放那一格，指紋跟以前逐位相同。"""
+    parts = [text, None if design is None else design.model_dump_json(), *((dump_user_library(entries),) if entries else ())]
+    payload = json.dumps(parts, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

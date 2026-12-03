@@ -13,6 +13,10 @@ let zoneDesignBroken = false;
 let zoneDesignSaved = false;
 // 頁面上那一份做法換過幾次（每打開一份方案算一次）：存檔途中使用者換了方案，晚到的回覆不准把舊做法寫回來。
 let zoneDesignGeneration = 0;
+// 伺服器上那一份設計設定是哪一份方案的哪一版（打開、存好時伺服器回的）：存回同一份時帶回去，別的分頁先存過就被擋（#1109 r1-3）。
+let zoneDesignVersion = {name: null, version: null};
+// 打開（或存好）時手上那一份做法長什麼樣：算過的那一份沒改過就不送（prepareZoneDesignSave）。
+let zoneDesignOpened = null;
 let zoneLibrary = null;
 let zoneLibraryProblem = "";
 // 內建材料的代號（材料庫那一頁標 builtin 的那幾筆）：另外記一份，不塞進材料本身（材料會原樣送回伺服器驗）。
@@ -79,6 +83,12 @@ function zoneList(wall) {
   return scheme.scene.surface_zones_by_wall?.[wall] ?? [{area: "whole_wall", material: wallMaterial(wall)}];
 }
 function zoneSetting(wall, key) { return zoneDesign?.zones?.[wall]?.[key] ?? {mode: "fixed"}; }
+// 這一區（或貼層背後）那一塊被別的路換掉了（01 的初始材質、牆的種類、實測表）：「之前從材料庫選上去取代牆面的是哪一筆」
+// 那一格不再講這一塊，拿掉（#1109 r1-1 審查：留著的話伺服器把換上的原牆也當成看不出原牆，分區頁也標成那一筆）。
+// 貼層背後原牆的散射紀錄（#1109 r2-N2）講的也是換掉之前那一面，一起拿掉，不把舊牆的散射放到新換上的牆。
+function forgetReplacedEntry(wall, key) {
+  delete zoneDesign?.zones?.[wall]?.[key]?.replaced_entry; delete zoneDesign?.zones?.[wall]?.[key]?.mounted_wall_scattering;
+}
 // 「鋼板直接貼在棉上」的構造（#1208）：哪幾筆是、畫面上那幾句字，都是伺服器給的（/api/materials 的 reference_only：
 // {ids, sentence, why, search_why, listed_why, map_words, band_hz…}；材料庫裡一筆都沒有就沒有這一格，這裡是 null）。
 // 這一類不進程式最佳化：一區的清單不准「新加」這種代號，本來就存著的照樣留著、可以拿掉（伺服器開跑時會點名拒收）。
@@ -167,15 +177,17 @@ async function fetchZoneDesign(name) {
     const data = await api(`/api/designs/${encodeURIComponent(name)}`);
     const stored = designHasContent(data.design);
     const note = data.problems.length ? `設計設定有幾條跟方案對不上（下次儲存時拿掉）：${data.problems.join("；")}` : "";
-    return {design: data.design, stored, broken: false, note};
+    return {design: data.design, stored, broken: false, note, version: {name, version: data.version ?? null}};
   } catch (error) {
-    return {design: null, stored: false, broken: true,
+    return {design: null, stored: false, broken: true, version: {name: null, version: null},
             note: `每一區的做法讀不到（${errorText(error)}）：這一頁改的做法不會存回去，免得蓋掉原本存的；先處理好再重新打開方案`};
   }
 }
 function applyZoneDesign(state) {
   zoneDesignGeneration += 1;
   zoneDesign = state.design; zoneDesignStored = state.stored; zoneDesignBroken = state.broken;
+  zoneDesignVersion = state.version ?? {name: null, version: null};  // 沒帶版本（舊呼叫端）：存回去不核
+  zoneDesignOpened = JSON.stringify(state.design);
   zoneDesignNote = state.note; zoneNote("", ""); zoneLimits = null; renderCheckState(); zoneSameAsOriginal.clear();
   zoneLastAllowed = null;  // 「上一次的組合」不跨方案（審查 11-15）
 }
@@ -193,6 +205,11 @@ function prepareZoneDesignSave(name) {
   zoneDesignSaved = false;
   const mark = window.zoneEditMark?.();
   if (zoneDesignBroken) return async () => { throw new Error("原本的設計設定讀不到，這次沒存每一區的做法（免得蓋掉原本存的）"); };
+  // 算過（或正在算）的那一份、打開之後做法沒改過：不送。伺服器凍結了那一份的做法，送回去的又是網頁整理過的寫法
+  // （補上准用清單、拿掉空的面與對不上的區），跟檔裡逐字不同就被當成改了而擋下，沒改也存不成、跳不了搜尋頁（審查 #1443 複查）。
+  if (finishedNames.has(name) && zoneDesignStored && JSON.stringify(zoneDesign) === zoneDesignOpened) {
+    return async () => { zoneDesignWritten(mark); };
+  }
   const touched = zoneDesign && designHasContent(zoneDesign);
   // 沒內容、也沒存過：不寫檔。那一頁要是標過「改的還沒存」（例如左右對稱關了又開回來，#1206），這裡一樣要清掉那一句。
   if (!touched && !zoneDesignStored) return async () => { zoneDesignWritten(mark); };
@@ -216,14 +233,20 @@ function prepareZoneDesignSave(name) {
   }
   const generation = zoneDesignGeneration;
   return async () => {
-    await api(`/api/designs/${encodeURIComponent(name)}`, "PUT", design);
+    // 送出那一刻才看手上是哪一版：前一次存檔回來換過的版本也算進去。
+    const headers = zoneDesignVersion.name === name && zoneDesignVersion.version ? {"If-Match": zoneDesignVersion.version} : {};
+    const saved = await api(`/api/designs/${encodeURIComponent(name)}`, "PUT", design, headers);
     zoneDesignWritten(mark);
     if (generation === zoneDesignGeneration) {
       if (JSON.stringify(zoneDesign) === sent) {
         // 存好換上的這一份只差名字（自動存成新的一份）與整理過的寫法，不算「下一個改動」：「清掉這一面」的復原照留（審查 #1443 復原那一條）。
         window.swapZoneDesignKeepingClearUndo(design);
+        // 「沒改過」的比對基準只記送出去、伺服器收了的那一份：送的路上又改過，那一筆還沒進檔，不准被當成沒改而略過不送（審查 #1443 複查）。
+        zoneDesignOpened = JSON.stringify(zoneDesign);
+      } else {
+        zoneDesignOpened = sent;  // 送的路上又改了：伺服器收的是送出那一刻的這一份（改回打開時的樣子也照樣要再送）
       }
-      zoneDesignStored = true; zoneDesignNote = "";
+      zoneDesignStored = true; zoneDesignNote = ""; zoneDesignVersion = {name, version: saved.version ?? null};
     }
   };
 }
@@ -296,22 +319,34 @@ async function sendToSearch() {
     // 鎖著的時候換不了方案；這一條是鎖漏掉時的第二道（同 pressedCopy 的 samePage）。
     if (generation !== zoneDesignGeneration) { searchNote(`存檔途中換了方案：「${name}」照樣存好，這次不跳搜尋頁`, "notice", false); return; }
     if (!zoneDesignSaved) { searchNote("每一區的做法沒存成，搜尋頁會讀到舊的做法：先處理好訊息列寫的問題再按一次", "notice", false); return; }
-    await leaveForSearch(`/gradient?scheme=${encodeURIComponent(scheme.scheme_id)}`);
+    await leaveForSearch(`/gradient?scheme=${encodeURIComponent(scheme.scheme_id)}`, scheme.scheme_id);
   }, () => ({generation: pressedGeneration, name: $("save-id").value}));
 }
 // 送出跳頁、等到離開這一頁（呼叫的人拿著鎖）：搜尋頁回來之前舊的這一頁還在畫面上。離開了這個等待就不會回來，鎖跟著頁面一起消失；
 // 兩種情況會回來、把鎖放開：按「上一頁」時瀏覽器把這一頁原樣搬回來（pageshow），或等了一陣子還在這一頁（搜尋頁沒打開成；
 // 伺服器關著時瀏覽器會換成錯誤頁、走不到這裡）。等多久是隨手定的，沒有量測依據：本機搜尋頁一般幾十毫秒就回來。
 const LEAVE_WAIT_MS = 10000;
-async function leaveForSearch(url) {
+async function leaveForSearch(url, name) {
+  const generation = zoneDesignGeneration;
   const stayed = await new Promise(resolve => {
-    window.addEventListener("pageshow", () => resolve(false), {once: true});
+    // 回來了就把計時拿掉：不拿的話搬回來的這一頁照樣數完那十秒、叫 window.stop()，把回來之後的存檔、重讀攔掉（審查 #1443 複查）。
+    let timer = null;
+    window.addEventListener("pageshow", () => { clearTimeout(timer); resolve(false); }, {once: true});
     // 等太久：先把還在路上的跳頁取消，才放開鎖讓人接著改；不取消的話慢到的搜尋頁仍會把頁面帶走，
     // 搜尋讀到的是先前存的那一份（Astra 補審 #1196-2）。
-    setTimeout(() => { window.stop(); resolve(true); }, LEAVE_WAIT_MS);
+    timer = setTimeout(() => { window.stop(); resolve(true); }, LEAVE_WAIT_MS);
     window.location.href = url;
   });
-  if (stayed) searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「開始挑材料」", "notice", false);
+  if (stayed) { searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「開始挑材料」", "notice", false); return; }
+  // 從搜尋頁按「上一頁」回來：那邊可能改過每一區的做法（「原本的房間」那一格直接寫檔），手上這一份和它的版本都舊了，
+  // 下一次存會被當成蓋掉別人改的、一直存不進去（審查 #1443 複查）。走之前剛存好、等的時候鎖著沒得改，重讀一次換上。
+  // 讀不到（伺服器一時連不上）就留著手上這一份，不換成「讀不到、全部固定」：走之前剛存好的就是它，只是版本可能舊了。
+  // 換上之後限制要重問一次（applyZoneDesign 把判決清掉了）：不問的話回來直接再按「開始挑材料」會說限制還沒檢查。
+  const fresh = await fetchZoneDesign(name);
+  if (generation !== zoneDesignGeneration || openedId !== name || fresh.broken) return;
+  applyZoneDesign(fresh);
+  renderWalls();
+  refreshZoneLimits();
 }
 function renderSearchAction() {
   const count = searchZoneCount(), button = $("zone-to-search"), note = $("zone-to-search-note");
@@ -339,12 +374,17 @@ function remapZoneDesign(wall, inherited) {
   if (Object.keys(next).length) zoneDesign.zones[wall] = next; else delete zoneDesign.zones[wall];
 }
 
+// 分區頁用的一筆（#1564 第 4 支）：伺服器替棉前面疊了板的可最佳化材料、可調 VPR 多給一份「交給搜尋」的樣子（row.search：
+// 棉、棉厚、空腔、前面的層與它們佔的深度），這一頁照可最佳化材料排進勾選表與深度條；畫曲線送回材料庫原本那一筆（curve_entry）。
+function zoneEntry(row) {
+  const base = {...row.entry, basis: row.basis, placement: row.placement};
+  if (!row.search) return base;
+  return {...base, ...row.search, kind: "optimizable", source_kind: row.entry.kind, curve_entry: row.entry};
+}
 async function fetchZoneLibrary() {
   try {
     const data = await api("/api/materials");
-    // 可調多層構造（現在只有可調 VPR，#1200 第 1 支）先不進分區頁：電腦挑它還沒接上，選單、勾選表、不列的那幾組都不出現。
-    return {library: data.materials.filter(row => row.entry.kind !== "tunable_layers")
-              .map(row => ({...row.entry, basis: row.basis, placement: row.placement})),
+    return {library: data.materials.map(zoneEntry),
             builtin: data.materials.filter(row => row.builtin).map(row => row.entry.id),
             reference: data.reference_only ?? null,
             problem: data.user_file_problem ? `使用者材料庫讀不進來，選單只列內建材料：${data.user_file_problem}` : ""};
@@ -399,10 +439,16 @@ function adjustWords(entry) {
   const cavityTuned = !noCavity && cavity.adjustable && cavity.range_m[1] > cavity.range_m[0];
   const cavityText = noCavity ? "空腔：沒有（直接貼牆）"
     : cavityTuned ? `空腔 ${centimetres(cavity.range_m[0])}～${centimetres(cavity.range_m[1])} cm` : `空腔不調（${centimetres(cavity.initial_m)} cm）`;
-  const deepest = (thickTuned ? thick.range_m[1] : entry.porous.thickness_m) + (noCavity ? 0 : cavityTuned ? cavity.range_m[1] : cavity.initial_m);
+  const deepest = (thickTuned ? thick.range_m[1] : entry.porous.thickness_m) + (noCavity ? 0 : cavityTuned ? cavity.range_m[1] : cavity.initial_m)
+    + (entry.front_depth_m?.[1] ?? 0);
   const cap = entry.max_total_depth_m;
   const depth = cap && cap < deepest - 1e-9 ? `，加起來最深 ${centimetres(cap)} cm` : "";
-  return `可調：${thickText}、${cavityText}${depth}`;
+  return `可調：${[thickText, cavityText, ...frontWords(entry)].join("、")}${depth}`;
+}
+function millimetres(metres) { return shownNumber(Math.round(metres * 1e5) / 100); }
+// 棉前面給程式調的每一格（#1564 第 4 支，伺服器排好的名字與範圍）：「鋼板板厚 1～3 mm」。
+function frontWords(entry) {
+  return (entry.front_tuned ?? []).map(item => `${item.label} ${millimetres(item.range_m[0])}～${millimetres(item.range_m[1])} mm`);
 }
 // 這一區現在的材料是材料庫哪一筆：多層構造比貼上去的那幾層，固定阻抗與實測表比整份。
 // 裸構造只讀這一面、這一區的伺服器判決。上一份草稿的判決不能套到新位置；判決在路上（剛改做法、剛切牆，zoneLimitsFresh）
@@ -414,19 +460,27 @@ function uncertainWords(verdict) { return `看不出：跟材料庫「${verdict.
 function libraryLabel(material, wall, key) {
   const verdict = constructionAt(wall, key);
   if (material.kind === "assembly") return verdict?.state === "picked" ? libraryEntry(verdict.id) : null;
-  for (const entry of assignableEntries()) {
-    const chosen = fixedSurface(entry);
-    if (material.kind === "mounted_on_wall") {
-      if ((entry.kind === "fixed" || entry.backing === "zone_wall") && sameMaterial(fixedLayers(entry), material.layers)) return entry;
-    } else if (chosen?.kind === "measured_impedance" && material.kind === "measured_impedance") {
-      // 實測表進物理時，原本空白的虛部補成 0。
-      const points = chosen.points.map(point => ({...point, imag_pa_s_m: point.imag_pa_s_m ?? 0}));
-      if (sameMaterial({...chosen, points}, material)) return entry;
-    } else if (entry.kind === "fixed" && chosen?.kind !== "assembly" && sameMaterial(chosen, material)) {
-      return entry;
-    }
+  const found = assignableEntries().filter(entry => sameEntryMaterial(entry, material));
+  if (found.length < 2) return found[0] ?? null;
+  // 層一樣、只有散射不同的好幾筆：照這一區現在帶的散射認。修前認第一筆，選了第二筆，畫面與再套用都當成第一筆，
+  // 散射被換成第一筆的（0.73 變 0.12；Astra 補審第十一批 #1109 r1-2）。散射也一樣就照舊認第一筆。
+  // 只比數字不比出處文字（同伺服器 zone_modes._same_scattering）；問的不是這一區現在的材料（例如原牆）就不拿這一區的散射比。
+  const zone = zoneList(wall).find(item => zoneKey(item) === key);
+  if (!zone || !sameMaterial(zone.material, material)) return found[0];
+  const numbers = scattering => scattering ? {value: scattering.value ?? null, bands: scattering.bands ?? null} : null;
+  return found.find(entry => sameMaterial(numbers(entry.scattering), numbers(zone.scattering))) ?? found[0];
+}
+function sameEntryMaterial(entry, material) {
+  const chosen = fixedSurface(entry);
+  if (material.kind === "mounted_on_wall") {
+    return (entry.kind === "fixed" || entry.backing === "zone_wall") && sameMaterial(fixedLayers(entry), material.layers);
   }
-  return null;
+  if (chosen?.kind === "measured_impedance" && material.kind === "measured_impedance") {
+    // 實測表進物理時，原本空白的虛部補成 0。
+    const points = chosen.points.map(point => ({...point, imag_pa_s_m: point.imag_pa_s_m ?? 0}));
+    return sameMaterial({...chosen, points}, material);
+  }
+  return entry.kind === "fixed" && chosen?.kind !== "assembly" && sameMaterial(chosen, material);
 }
 function materialWords(material, wall, key) {
   const entry = libraryLabel(material, wall, key);

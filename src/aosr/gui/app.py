@@ -4,10 +4,8 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import json
-import os
 import re
 import sys
-import tempfile
 import time
 from dataclasses import dataclass
 from datetime import date
@@ -51,10 +49,11 @@ from aosr.gui.labels import RESULT_WAITING_TEXT, label_tables
 from aosr.gui.material_curves import material_curve_routes, range_check
 from aosr.gui.material_editor import material_routes
 from aosr.gui.params_view import params_routes
-from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, edit_input, input_defaults, input_preview, on_hard_walls
+from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, edit_input, input_defaults, input_preview, new_room
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.result_list import ResultList, ResultSummary
 from aosr.gui.zone_design import design_routes
+from aosr.gui.scheme_store import read_scheme_and_version, store_scheme
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
 from aosr.gui.zone_modes import zone_material_routes
@@ -137,23 +136,6 @@ def _scheme_path(data_dir: Path, name: str) -> Path:
 def _read_scheme(path: Path) -> Scheme:
     loaded: object = json.loads(path.read_text(encoding="utf-8"))
     return checked_scheme(loaded)
-
-
-def _same_saved_scheme(path: Path, scheme: Scheme) -> bool:
-    """存檔前跟磁碟上那份按值比；沒有檔、舊格式或壞掉的舊檔都當成不同，不拿舊檔的問題擋新存。"""
-    try:
-        return path.is_file() and _read_scheme(path) == scheme
-    except (ValueError, OSError):
-        return False
-
-
-def _name_taken(name: str, busy: str | None) -> str:
-    # 開舊方案會用存檔內容蓋掉表單上剛改的；那一份又改不得時，叫他開舊方案就是死路，直接叫他換名字。
-    if busy:
-        return (f"已經有叫「{name}」的方案，而且它{busy}，不能再改；要保留表單上現在的設定，"
-                "請在「新名字」這一格填一個新名字，再按「另存新名字」")
-    return (f"已經有叫「{name}」的方案；要保留表單上現在的設定，請在「新名字」這一格填一個新名字，再按「另存新名字」。"
-            "要改原本那一份，先用「開舊方案」打開再改（表單上現在改的不會帶過去）")
 
 
 def _require_scheme_id(path: Path, document: object) -> None:
@@ -290,7 +272,7 @@ class GuiHandlers:
                                        settings.engine_commit, capabilities_path, save_views=True)
         # 兩區共用同一把鎖：讀清單、查狀態與搬動互斥，封存區只讀自己的計算紀錄。
         self.archive_jobs._lock = self.jobs._lock
-        self.scheme_archive = SchemeArchive(self.jobs)
+        self.scheme_archive = SchemeArchive(self.jobs, searching=lambda name: self.search_jobs.live(name))
         self.archive_delete = ArchiveDelete(self.scheme_archive)
         modal_runner = settings.modal_runner or (sys.executable, "-m", "aosr.reporting.scheme_cli", "modal")
         self.modal_jobs = ModalJobs(self.data_dir, modal_runner, settings.engine_commit, capabilities_path)
@@ -423,7 +405,7 @@ class GuiHandlers:
             return _bad(ValueError(f"不認得的範本：{name}"))
         loaded: object = json.loads((repo_root() / "blueprint" / TEMPLATES[name]).read_text(encoding="utf-8"))
         scheme = Scheme.model_validate(loaded)
-        scheme = on_hard_walls(scheme) if name == "reference" and request.query_params.get("new") == "1" else scheme  # 開新房間
+        scheme = new_room(scheme) if name == "reference" and request.query_params.get("new") == "1" else scheme  # 開新房間
         # 峰谷配對容差：同種的兩個峰（或兩個谷）中心頻率相差不超過它就算同一個，
         # 左右聲道之間（src/aosr/scoring/channel_matching.py::_matched_features）與
         # 座位之間（src/aosr/scoring/listening_area.py::_matched_pairs）都用它；
@@ -480,7 +462,8 @@ class GuiHandlers:
         try:
             path = _scheme_path(self.data_dir, request.path_params["name"])
             if request.method == "GET":
-                return JSONResponse({"scheme": _read_scheme(path).model_dump(mode="json")})
+                opened, version = read_scheme_and_version(path)
+                return JSONResponse({"scheme": opened.model_dump(mode="json"), "version": version})
             document = cast(object, await request.json())
             _require_scheme_id(path, document)
             problems = web_scheme_problems(document, capabilities=self.capabilities,
@@ -490,33 +473,7 @@ class GuiHandlers:
                 return _problems_response(problems, document)
             scheme = Scheme.model_validate(document)
             save_as = request.headers.get("if-none-match") == "*"
-            # 只准新建時內容一樣也算撞名：兩個分頁同時存成 A-2，後到的換下一個名字（審查 #1443）。
-            if not save_as and _same_saved_scheme(path, scheme):
-                return JSONResponse({"scheme_id": path.stem, "message": "方案沒有變動"})
-            busy = self._scheme_in_use(path.stem)
-            # 另存撞到名字：方案檔在，或檔不在但這個名字已經有正常完成的結果（完成或沒有計算紀錄）／正在算，
-            # 都叫他換名字。失敗、停止的產物不凍名字。
-            if save_as and (path.exists() or busy):
-                return _bad(ValueError(_name_taken(path.stem, busy)), 409)
-            if busy:
-                return _bad(ValueError(f"「{path.stem}」{busy}；改過的設定請用「另存新名字」存成新方案，{path.stem} 才留得住當比較基準"), 409)
-            descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
-            temporary = Path(name)
-            try:
-                with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                    stream.write(scheme.model_dump_json())
-                if save_as:
-                    try:
-                        path.hardlink_to(temporary)
-                    except FileExistsError:
-                        if _same_saved_scheme(path, scheme):
-                            return JSONResponse({"scheme_id": path.stem, "message": "方案沒有變動"})
-                        return _bad(ValueError(_name_taken(path.stem, self._scheme_in_use(path.stem))), 409)
-                else:
-                    temporary.replace(path)
-            finally:
-                temporary.unlink(missing_ok=True)
-            return JSONResponse({"scheme_id": path.stem, "message": "方案已儲存"})
+            return await run_in_threadpool(store_scheme, self.jobs._lock, self._scheme_in_use, path, scheme, save_as, request.headers.get("if-match"))
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
@@ -647,8 +604,8 @@ class GuiHandlers:
         _scheme_path(self.data_dir, name)
         with self.jobs._lock:
             package = self.scheme_archive.archive(name, [])
-            return {**package.summary(),
-                    "message": f"已刪掉方案「{name}」與 {len(package.result_ids)} 筆結果；在「救回刪掉的」可以救回"}
+        note = self.search_jobs.retire(name, package.package_id)  # 舊搜尋跟著記上封存包（逐塊審主線第一步 #5）
+        return {**package.summary(), "message": f"已刪掉方案「{name}」與 {len(package.result_ids)} 筆結果；在「救回刪掉的」可以救回{note}"}
 
     async def archive_preview(self, request: Request) -> Response:
         try:
@@ -668,8 +625,8 @@ class GuiHandlers:
     async def restore_package(self, request: Request) -> Response:
         try:
             package = self.scheme_archive.restore(request.path_params["package_id"])
-            return JSONResponse({**package.summary(),
-                                 "message": f"已救回方案「{package.scheme_id}」與 {len(package.result_ids)} 筆結果"})
+            note = self.search_jobs.revive(package.package_id)
+            return JSONResponse({**package.summary(), "message": f"已救回方案「{package.scheme_id}」與 {len(package.result_ids)} 筆結果{note}"})
         except (ValueError, OSError) as exc:
             return self._move_error(exc)
 
@@ -957,7 +914,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/runs/{run_id}", handlers.run_item),
         Route("/api/runs/{run_id}/stop", handlers.run_item, methods=["POST"]),
         Route("/api/results", handlers.results),
-        *_archive_routes(handlers), *home_routes(handlers), *design_routes(handlers.data_dir, handlers.jobs._lock), *gradient_routes(handlers.gradient), *search_job_routes(handlers.search_jobs), *surrogate_routes(handlers.surrogates), *gradient_follow_routes(handlers.gradient_follow), *_zone_routes(handlers),
+        *_archive_routes(handlers), *home_routes(handlers), *design_routes(handlers.data_dir, handlers.jobs._lock, handlers._scheme_in_use), *gradient_routes(handlers.gradient), *search_job_routes(handlers.search_jobs), *surrogate_routes(handlers.surrogates), *gradient_follow_routes(handlers.gradient_follow), *_zone_routes(handlers),
         Route("/api/compare/{a}/{b}", handlers.compare_item),
         Route("/api/compare/{a}/{b}/export/{kind}", handlers.compare_item),
         Route("/api/results/{run_id}", handlers.result_item),

@@ -35,6 +35,19 @@ def _listening_room(page: Page, url: str, tmp_path: Path) -> None:
     wait_settled(page)
 
 
+def _bare_room(page: Page, url: str, tmp_path: Path) -> None:
+    """開新房間預設工作模式、帶一張書桌（老闆 12-03）：這幾題要從沒家具（畫預設椅子）的房間比起，先把書桌拿掉再存。"""
+    reply = page.request.get(f"{url}/api/example?template=reference&new=1")
+    assert reply.ok, reply.text()
+    scheme = cast(dict[str, object], reply.json()["scheme"]) | {"scheme_id": "bare", "furniture": []}
+    path = tmp_path / "schemes" / "bare.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(scheme, ensure_ascii=False), encoding="utf-8")
+    page.goto(f"{url}/?scheme={quote('bare')}", wait_until="networkidle")
+    page.wait_for_function("document.body.dataset.inputReady === 'true' && !document.querySelector('main').inert && !inputBusy")
+    wait_settled(page)
+
+
 def _item(page: Page, furniture_id: str) -> dict[str, object]:
     return cast(dict[str, object], page.evaluate("id => scheme.furniture.find(item => item.furniture_id === id)", furniture_id))
 
@@ -127,7 +140,10 @@ def test_cloud_turns_a_quarter_and_clicking_empty_floor_drops_the_selection(tmp_
         before = cast(dict[str, object], _item(page, "cloud")["placement"])
         assert before["yaw_deg"] == 90
         x0, x1, y0, y1 = cast(list[float], page.evaluate(BOX, "cloud"))
+        # 轉是按著那一下寫回數字格，放開後才用 setTimeout 補發自動檢查：SETTLED 可能在那一次還沒發之前就成立，
+        # 圖還是轉之前那一份。等頂條記的那一次檢查對上現在這一次改動（自動存檔那一次 /api/plan 不寫這個記號）再看。
         page.mouse.click(*_handle(page, "turn"))
+        page.wait_for_function("planShownFor.scheme === scheme && planShownFor.revision === editRevision")
         wait_settled(page)
         after = cast(dict[str, object], _item(page, "cloud")["placement"])
         assert after == {**before, "yaw_deg": 180}  # 中心不動（轉完還在房間裡），寬深對調
@@ -155,8 +171,7 @@ def test_unbuildable_plan_keeps_the_picked_fields_and_clears_the_3d_furniture(tm
     """清空沙發寬度：圖畫不出來，選取與那一格照樣留著能補；3D 不留舊的沙發、茶几（畫回預設椅子）。"""
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
-        open_example_scheme(page, url, tmp_path, "bare", new_room=True)
-        wait_settled(page)
+        _bare_room(page, url, tmp_path)
         page.locator("#view-room-3d").click()
         bare = cast(int, page.evaluate(LINES))
         _listening_room(page, url, tmp_path)
@@ -187,7 +202,7 @@ def test_drag_stops_at_a_cut_corner(tmp_path: Path, browser: Browser) -> None:
         page = watched.page
         reply = page.request.get(f"{url}/api/example?new=1")
         assert reply.ok, reply.text()
-        scheme = cast(dict[str, object], reply.json()["scheme"]) | {"scheme_id": "cut"}
+        scheme = cast(dict[str, object], reply.json()["scheme"]) | {"scheme_id": "cut", "furniture": []}  # 新房間預設的書桌不擋路
         scene = cast(dict[str, object], scheme["scene"])
         scene["plan"] = _plan(back_left=cut, back_right=cut).model_dump(mode="json")
         path = tmp_path / "schemes" / "cut.json"
@@ -235,8 +250,7 @@ POINTS = """() => {
 def test_room_3d_draws_the_stored_furniture_instead_of_the_default_chair(tmp_path: Path, browser: Browser) -> None:
     with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
         page = watched.page
-        open_example_scheme(page, url, tmp_path, "bare", new_room=True)
-        wait_settled(page)
+        _bare_room(page, url, tmp_path)
         page.locator("#view-room-3d").click()
         bare = cast(int, page.evaluate(LINES))
         with page.expect_response(lambda response: response.url.endswith("/api/input-edit")):

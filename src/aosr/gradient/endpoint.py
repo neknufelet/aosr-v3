@@ -44,7 +44,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import BaseModel, ConfigDict, TypeAdapter, model_validator
+from pydantic import BaseModel, ConfigDict, TypeAdapter, field_serializer, model_validator
 
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.material_gradient import MOUNT_ON_WALL, MaterialGradientSettings
@@ -59,8 +59,10 @@ from aosr.gradient.material_gradient import (
     is_feasible, wall_surface_ids,
 )
 from aosr.materials.search_library import PresetMaterial
+from aosr.materials.library import cavity_layers, wool_layer
 from aosr.materials.construction import surface_impedance
-from aosr.materials.construction_models import AirLayer, Assembly, MountedOnWall, PorousLayer, SurfaceMaterial
+from aosr.materials.construction_models import AirLayer, Assembly, Layer, MountedOnWall, PorousLayer, SurfaceMaterial
+from aosr.gradient.surface_design import layer_with_extras
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.fem_helmholtz import FrequencyWallImpedances
 from aosr.physics.fem_reduced import FullOperators, ReducedModel, impedance_rows, walls_at
@@ -96,6 +98,8 @@ class SurfaceSpec(NamedTuple):
     thickness_m: float | None
     cavity_m: float | None
     material_digest: str | None
+    # 其他可調參數（#1564）：(樣板變數名, 值)，照家族列的順序；舊家族是空的。
+    extras: tuple[tuple[str, float], ...] = ()
 
 
 def material_digest(material: SurfaceMaterial) -> str:
@@ -113,6 +117,13 @@ def design_digest(design: SurfaceDesign) -> str | None:
     return None if material is None else material_digest(material)
 
 
+def _cavity_floor(theta: jax.Array | FloatVector, settings: MaterialGradientSettings) -> float:
+    """匯出判定用的最小空腔（#1237-a）：設定檔 ``[export] min_cavity_m`` 轉成 θ 自己的精度。盒界檢查
+    （``material_gradient.checked_theta``）把下界轉成 θ 的精度再比，單精度（float32）的 0.005 是 0.004999999888…；
+    匯出這一頭用同一個精度比，恰等於下界、已被收下的空腔就不會被整層拿掉。雙精度的 θ 這個數就是設定值本身。"""
+    return float(np.asarray(theta).dtype.type(settings.export.min_cavity_m))
+
+
 def kept_cavity(cavity_m: float, min_cavity_m: float) -> float | None:
     """空腔匯出規則：小於 ``min_cavity_m``（設定檔 ``[export]``，含 0）就不放空氣層、回 None；否則原值照放。
 
@@ -120,7 +131,8 @@ def kept_cavity(cavity_m: float, min_cavity_m: float) -> float | None:
     """
     if not math.isfinite(cavity_m) or cavity_m < 0.0:
         raise ValueError(f"空腔必須是非負有限數，收到 {cavity_m}")
-    return None if cavity_m < min_cavity_m else float(cavity_m)
+    # 空腔 0 一律拿掉：最小空腔轉成單精度時，極小的設定值可能變成 0，光比「小於」會放出厚度 0 的空氣層。
+    return None if cavity_m == 0.0 or cavity_m < min_cavity_m else float(cavity_m)
 
 
 def checked_wall_designs(designs: Sequence[SurfaceDesign]) -> tuple[SurfaceDesign, ...]:
@@ -164,8 +176,10 @@ def surface_specs(designs: Sequence[SurfaceDesign], theta: jax.Array | FloatVect
             specs.append(SurfaceSpec(design.surface_id, design.preset_id, None, None, design_digest(design)))
             continue
         cavity = float(values[offset + 1]) if design.cavity_variable is not None else None
+        first = offset + len(design.variables) - len(design.extras)
+        extras = tuple((extra.name, float(values[first + index])) for index, extra in enumerate(design.extras))
         specs.append(SurfaceSpec(design.surface_id, design.preset_id, float(values[offset]), cavity,
-                                 design_digest(design)))
+                                 design_digest(design), extras))
         offset += len(design.variables)
     return tuple(specs)
 
@@ -178,12 +192,13 @@ def exported_theta(designs: Sequence[SurfaceDesign], theta: jax.Array | FloatVec
     所以拿這個 θ 算替身值，就是對匯出的材料算。
     """
     values = checked_theta(theta, designs).copy()
+    minimum = _cavity_floor(values, settings)
     offset = 0
     for design in designs:
         if design.material is None:
             continue
         if (design.cavity_variable is not None
-                and kept_cavity(float(values[offset + 1]), settings.export.min_cavity_m) is None):
+                and kept_cavity(float(values[offset + 1]), minimum) is None):
             values[offset + 1] = values.dtype.type(0.0)
         offset += len(design.variables)
     return values
@@ -195,18 +210,29 @@ def _design_material(design: SurfaceDesign, spec: SurfaceSpec, min_cavity_m: flo
     material = design.material
     if material is None:
         return design.kept_material
-    kinds = [type(layer) for layer in material.layers]
-    if kinds.count(PorousLayer) != 1 or kinds.count(AirLayer) > 1 or set(kinds) - {PorousLayer, AirLayer}:
-        raise ValueError(f"面 {design.surface_id} 的構造必須是一層棉板、最多一層空腔，沒有別的層")
-    if spec.thickness_m is None or (AirLayer in kinds) != (spec.cavity_m is not None):
+    wool, gaps = wool_layer(material.layers), cavity_layers(material.layers)
+    if wool is None or len(gaps) > 1:
+        raise ValueError(f"面 {design.surface_id} 的構造必須有棉板（換厚度的是最後一層棉）、棉後面最多一層空腔"
+                         "（板、布、前面不調的薄棉與空隙原樣或換上搜到的參數）")
+    if spec.thickness_m is None or bool(gaps) != (spec.cavity_m is not None):
         raise ValueError(f"面 {design.surface_id} 的規格跟樣板的層對不上")
+    if tuple(name for name, _ in spec.extras) != tuple(extra.name for extra in design.extras):
+        raise ValueError(f"面 {design.surface_id} 的其他可調參數跟樣板對不上")
     cavity = None if spec.cavity_m is None else kept_cavity(spec.cavity_m, min_cavity_m)
-    layers: list[PorousLayer | AirLayer] = []
-    for layer in material.layers:
-        if isinstance(layer, PorousLayer):
+    # 其他可調參數（#1564）照層分：同一層的幾格一起換、板厚帶著板重（同可微樣板那一條）。
+    by_layer: dict[int, dict[str, float]] = {}
+    for name, value in spec.extras:
+        layer_name, field = name.split(".", 1)
+        by_layer.setdefault(int(layer_name.removeprefix("layer")), {})[field] = value
+    layers: list[Layer] = []
+    for index, layer in enumerate(material.layers, start=1):
+        if index == wool:
             layers.append(PorousLayer.model_validate({**layer.model_dump(), "thickness_m": float(spec.thickness_m)}))
-        elif cavity is not None:
-            layers.append(AirLayer(thickness_m=cavity))
+        elif index in gaps:
+            if cavity is not None:
+                layers.append(AirLayer(thickness_m=cavity))
+        else:
+            layers.append(layer_with_extras(layer, by_layer[index]) if index in by_layer else layer)
     if design.mount == MOUNT_ON_WALL:
         assert design.backing_material is not None
         return MountedOnWall(layers=tuple(layers), wall=design.backing_material)
@@ -218,7 +244,7 @@ def materials_from_surfaces(designs: Sequence[SurfaceDesign], theta: jax.Array |
     """六面設計＋θ → 每面牆的材料（照 ``Wall.all()`` 排）；「不貼」面是保留的原牆材料，真剛性面是 None。
 
     材料只從 ``design.material`` 來（替身鏈建樣板的同一份），不再拿 preset id 去另一份清單重查：棉板層換成
-    θ 的厚度；空氣層照**空腔匯出規則**——空腔小於設定檔 ``[export] min_cavity_m``（含 0）就整層拿掉、
+    θ 的厚度；空氣層照**空腔匯出規則**——空腔是 0、或小於設定檔 ``[export] min_cavity_m`` 轉成 θ 精度的那個數就整層拿掉、
     不放 ``AirLayer``（構造格式的空氣層厚度必須大於 0），否則放 ``AirLayer(thickness_m=空腔)``。
     設計清單必須照 ``Wall.all()`` 的順序給六面（:func:`checked_wall_designs`）、只有一種安裝方式（:func:`designs_mount`）。
     """
@@ -227,7 +253,7 @@ def materials_from_surfaces(designs: Sequence[SurfaceDesign], theta: jax.Array |
     if any(design.max_depth_m is not None for design in checked) and not is_feasible(theta, checked):
         raise ValueError("匯出 θ 不可行：棉厚須為合法規格，厚度＋空腔須守每面深度上限")
     specs = surface_specs(checked, theta)
-    minimum = settings.export.min_cavity_m
+    minimum = _cavity_floor(theta, settings)
     if any("@" in design.surface_id for design in checked):
         return {patch_key(design.surface_id): _design_material(design, spec, minimum)
                 for design, spec in zip(checked, specs, strict=True)}
@@ -497,6 +523,11 @@ class EndpointReport(BaseModel):
     full_interior_max_db: float | None = None
     below_scoring: UnscoredBand | None = None
 
+    @field_serializer("surfaces")
+    def _surfaces_without_empty_extras(self, surfaces: tuple[SurfaceSpec, ...]) -> list[list[object]]:
+        """舊家族的面（沒有其他可調參數，#1564）照舊寫五格，報告位元組不變；有的才多寫第六格。"""
+        return [[*spec[:5], [list(pair) for pair in spec.extras]] if spec.extras else list(spec[:5]) for spec in surfaces]
+
     @model_validator(mode="after")
     def _proxy_fields_together(self) -> Self:
         if len({value is None for value in self.proxy_fields()}) != 1:
@@ -589,7 +620,7 @@ def endpoint_check(operators: FullOperators, designs: Sequence[SurfaceDesign], t
     peaks = big_peaks(full, speaker_ids=model.source_names, receiver_set=receiver_set, frequencies_hz=axis,
                       low_frequency_axis=low_frequency_axis,
                       scoring_range_hz=objective_settings.stage_one.scored_range_hz)
-    minimum = settings.export.min_cavity_m
+    minimum = _cavity_floor(values, settings)
     report = EndpointReport(
         low_frequency_axis=low_frequency_axis, speaker_ids=model.source_names, receiver_ids=model.receiver_names,
         search_theta=tuple(float(value) for value in values),

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.config.frequency_axis import LowFrequencyAxis
@@ -20,6 +21,7 @@ from tests.engine.test_gui_input_auto_check_3_browser import _ceiling_room
 from tests.engine.test_gui_input_auto_check_browser import _opened
 
 START_PATH = f"/api/gradient/schemes/{NAME}/start"
+PLAN_PATH = f"/api/gradient/schemes/{NAME}/plan"
 START_ERROR = "開跑失敗，請稍後再試"
 
 
@@ -129,6 +131,45 @@ def test_selecting_a_job_clears_the_previous_start_message(browser: Browser, tmp
         expect(message).to_have_text("暫時讀不到")
         _look_at_job(page, old)
         expect(message).to_be_empty()
+
+
+@pytest.mark.parametrize("looked", ["before-reply", "during-re-preview"])
+def test_a_refusal_rewritten_after_its_re_preview_respects_a_job_looked_at_meanwhile(browser: Browser, tmp_path: Path,
+                                                                                     looked: str) -> None:
+    """開跑被拒（409）後照現在的方案重新預覽，預覽畫好再把拒收原因寫回去（預覽會清掉開跑那一行）。
+    抓（#1523 合 #1518 後複查留下）：原因已經寫上去、重新預覽還沒回來時按「看這一跑」，提示照 ``selectJob`` 收起
+    （同上面收起提示那一題），預覽回來卻把舊的原因寫回去。回覆到之前就換看工作的那一種照舊要顯示（同第一題）：
+    那時原因還沒寫上去、使用者沒收過，重新預覽回來也要留著。"""
+    data_dir = _data(tmp_path)
+    launcher = FakeLauncher()
+    old = _stopped_job(data_dir, launcher, NAME)
+    with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}") as watched:
+        page = watched.page
+        message = page.locator("#start-message")
+        held = _start_waiting(page)
+        if looked == "before-reply":
+            _look_at_job(page, old)
+        replans = _hold_plan(page, NAME)
+        with page.expect_request(lambda request: urlsplit(request.url).path == PLAN_PATH):
+            held[0].fulfill(status=409, json={"error": START_ERROR})
+        expect(message).to_have_text(START_ERROR)
+        if looked == "during-re-preview":
+            _look_at_job(page, old)
+            expect(message).to_be_empty()
+        _release(page, replans, NAME)
+        assert message.inner_text() == ("" if looked == "during-re-preview" else START_ERROR)
+
+
+def test_the_start_request_carries_the_previewed_input_version(browser: Browser, tmp_path: Path) -> None:
+    """抓（#1523 合 #1518 後複查留下）：開跑網址要帶 ``?checked=<預覽回覆的輸入版本>``，伺服器才擋得住預覽之後
+    別的分頁改存的搜尋區；伺服器那一題（``test_gui_gradient_start_checked``）直接打介面，沒經過頁面，別的考卷只比路徑。"""
+    data_dir = _data(tmp_path)
+    with _serve(data_dir, FakeLauncher()) as base, _open(browser, f"{base}/gradient?scheme={NAME}") as watched:
+        page = watched.page
+        version = page.request.post(f"{base}{PLAN_PATH}", data={}).json()["input_version"]
+        assert isinstance(version, str) and version
+        held = _start_waiting(page)
+        assert parse_qs(urlsplit(held[0].request.url).query) == {"checked": [version]}
 
 
 def test_limits_focus_waits_while_the_plan_message_changes(browser: Browser, tmp_path: Path) -> None:

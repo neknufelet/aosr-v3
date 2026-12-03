@@ -72,6 +72,7 @@ from aosr.gradient.start_config import (
 )
 from aosr.gradient.surrogate_guard import require_matching_patches
 from aosr.gradient.fixed_candidates import FixedCandidateCheck
+from aosr.gradient.surrogate_fixed_checks import check_units_covered
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import (
     AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, check_fixed_depth_conflicts, designs_with_max_depths,
@@ -81,7 +82,7 @@ from aosr.gradient.endpoint import design_digest, material_digest
 from aosr.gradient.ties import Ties, check_ties_against_start, checked_ties, tied_cells
 from aosr.gradient.material_gradient import (
     COMPONENT_NAMES, Unestimable, ChainObjective, FloatVector, StopCheck, SurfaceDesign, baseline_theta, check_stop, objective_reading,
-    designs_from_presets, is_feasible,
+    designs_from_presets, is_feasible, split_extras,
     compiled_evaluator, depth_limits, design_bounds, design_names, projected_descent, retune_cavities, snap_to_specs,
     estimable,
 )
@@ -98,9 +99,9 @@ from aosr.gradient.template_segment import (
     TemplateResult, finished_result, resume_template_rounds, run_template_rounds,
 )
 from aosr.materials.construction_models import SurfaceMaterial
-from aosr.materials.library import FixedEntry, OptimizableEntry
+from aosr.materials.library import FixedEntry
 from aosr.materials.search_library import (
-    PresetMaterial, SearchMaterials, fixed_candidates, read_snapshot_entries, with_user_materials, with_user_presets,
+    PresetMaterial, SearchEntry, SearchMaterials, fixed_candidates, read_snapshot_entries, with_user_materials, with_user_presets,
 )
 from aosr.gradient.boundary import (BoundaryKey, material_keys, named_materials, partition_identity, scheme_patch_keys, surface_ids)
 from aosr.physics.fem_reduced_boundary import boundary_patches, PatchKeys
@@ -108,6 +109,7 @@ from aosr.physics.fem_reduced import ReducedModel, checked_axis
 from aosr.physics.fem_reduced_check import PointHex, SurrogateSpotCheck, points_hex
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, load_validated_reduced, receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
+from aosr.gradient.surrogate_retired import located_surrogate
 from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields, scheme_points
 from aosr.reporting.scheme import Scheme, load_scheme
 from aosr.reporting.validation import checked_scheme_inputs
@@ -199,8 +201,7 @@ class GradientProject(BaseModel):
     @model_validator(mode="after")
     def _depth_not_fixed(self) -> Self:
         check_fixed_depth_conflicts(self.fixed_surfaces, self.max_depths)
-        if [check.target for check in self.fixed_candidate_checks] != list(fixed_targets_of(self.allowed_targets)):
-            raise ValueError("准用清單裡每一個固定材料都要有一筆通過的替身留出驗證（照目標字串排），不多不少")
+        check_units_covered(self.fixed_candidate_checks, self.allowed_targets, self.ties)
         if (self.materials_path is None) != (self.materials_sha256 is None):
             raise ValueError("材料快照的路徑與 SHA-256 要一起記（使用者材料接成家族的搜尋），或都不記")
         fields = (self.surrogate_physics_identity, self.operators_digest, self.surrogate_spot_check)
@@ -233,6 +234,7 @@ class SurfaceSpec(BaseModel):
     material_digest: str | None
     mount: Mount | None = Field(default=None, exclude_if=lambda value: value is None)
     fixed_material_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    extras: dict[str, float] | None = Field(default=None, exclude_if=lambda value: value is None)  # #1564 其他參數；舊家族不寫
 
 
 class Components(BaseModel):
@@ -543,7 +545,7 @@ def project_materials(project: GradientProject) -> SearchMaterials:
     """這一跑的材料：讀 ``settings_path`` 與產品構造預設清單，有材料快照就把快照裡的使用者材料接成家族
     （讀資料夾裡那份、SHA-256 要等於記的，不讀網頁資料夾裡現在的材料庫）；步數上限還沒套。"""
     settings = load_material_gradient_settings(project.settings_path)
-    entries: tuple[OptimizableEntry, ...] = ()
+    entries: tuple[SearchEntry, ...] = ()
     if project.materials_path is not None and project.materials_sha256 is not None:
         entries = read_snapshot_entries(Path(project.materials_path), project.materials_sha256).materials
     return with_user_materials(settings, presets_table(), entries)
@@ -593,7 +595,8 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
     if not allow_legacy_objective:
         from aosr.gradient.gpu_preflight import require_search_contract
         require_search_contract(project)
-    scheme_path, surrogate = Path(project.scheme_path), Path(project.surrogate_path)
+    scheme_path, surrogate = Path(project.scheme_path), located_surrogate(Path(project.surrogate_path),
+                                                                          project.surrogate_manifest_sha256)
     if file_sha256(scheme_path) != project.scheme_sha256:
         raise ValueError(f"方案檔 {scheme_path} 跟開始時不同（scheme_sha256 變了），不接續")
     scheme = load_scheme(scheme_path)
@@ -691,7 +694,7 @@ def check_user_families(materials: SearchMaterials, frequencies_hz: Sequence[flo
                         sound_speed_m_s: float) -> None:
     """開跑前把每個接進來的使用者家族都真的建一次（#1082 段 2-3a）：換樣板會換到每一個家族，不先擋會在搜尋半路才壞。
 
-    每一筆：用它的樣板建一面設計（一層多孔、最多一層空腔、厚度界照合法厚度）、初值要在盒界內而且可行、
+    每一筆：用它的樣板建一面設計（調厚度的最後一層多孔、棉後面最多一層空腔、厚度界照合法厚度）、初值要在盒界內而且可行、
     樣板在這一場搜尋的頻點算得出垂直入射阻抗（空氣照方案場景、多孔範圍照產品設定，跟 :func:`load_problem` 同一組）。
     物理拒算（例如小松模型流阻出了手動試算範圍）原文照轉、前面點名是哪一筆材料的多孔層；範圍數字只住設定檔，這裡不重寫。
     """
@@ -878,7 +881,7 @@ def _template_segment(problem: GradientProblem, folder: Path, should_stop: StopC
 
 def surface_specs(layout: Layout, theta: Sequence[float], *, digests: Mapping[str, str | None] | None = None,
                   mount: Mount | None = None,
-                  fixed_surfaces: Mapping[str, str] | None = None) -> tuple[SurfaceSpec, ...]:
+                  fixed_surfaces: Mapping[str, str] | None = None, settings: MaterialGradientSettings | None = None) -> tuple[SurfaceSpec, ...]:
     """θ 切回每面規格（版面照 ``layout`` 的配置與變數名：庚二帳本標頭，或換樣板帳本的一列）：每面的變數照「厚度、空腔」排
     （變數名 ``<面代號>.<樣板變數名>``），不貼的面沒有變數。``digests``（面代號 → 材料摘要）給了就照填、缺一面拒收；
     沒給（報告只要厚度與空腔）摘要是 None。``mount`` 每面照抄（貼在原牆上的 v5 結果檔要它；剛背與報告不給是 None）。"""
@@ -886,19 +889,17 @@ def surface_specs(layout: Layout, theta: Sequence[float], *, digests: Mapping[st
         raise ValueError("θ 長度跟版面的變數數不同")
     specs = []
     for surface_id, preset_id in layout.surfaces:
-        values = [value for name, value in zip(layout.variable_names, theta, strict=True)
-                  if name.split(".", 1)[0] == surface_id]
+        values, extras = split_extras(layout.variable_names, theta, surface_id, settings, preset_id)
         if (preset_id is None or is_fixed_target(preset_id)) and values:
             raise ValueError(f"不貼或整塊換成固定材料的面 {surface_id} 不該有變數")
         if digests is not None and surface_id not in digests:
             raise ValueError(f"材料摘要缺面 {surface_id}")
         if preset_id is not None and not is_fixed_target(preset_id) and not 1 <= len(values) <= 2:
             raise ValueError(f"面 {surface_id} 的變數要是厚度或厚度加空腔")
-        specs.append(SurfaceSpec(surface_id=surface_id, preset_id=preset_id,
-                                 thickness_m=values[0] if values else None,
+        specs.append(SurfaceSpec(surface_id=surface_id, preset_id=preset_id, thickness_m=values[0] if values else None,
                                  cavity_m=values[1] if len(values) > 1 else None,
                                  material_digest=None if digests is None else digests[surface_id], mount=mount,
-                                 fixed_material_id=(fixed_surfaces or {}).get(surface_id)))
+                                 fixed_material_id=(fixed_surfaces or {}).get(surface_id), extras=extras))
     return tuple(specs)
 
 
@@ -970,7 +971,7 @@ def result_from_ledger[K: BoundaryKey](folder: Path, settings: MaterialGradientS
         format_version=cast(Literal["aosr.material_gradient_result.v7", "aosr.material_gradient_result.v6", "aosr.material_gradient_result.v5", "aosr.material_gradient_result.v4", "aosr.material_gradient_result.v3"], version), gradient_id=read_project(folder).gradient_id,
         surfaces=surface_specs(closing, closing.theta(),
                                digests={design.surface_id: design_digest(design) for design in designs},
-                               mount=header.mount if mounted else None, fixed_surfaces=header.fixed_surfaces),
+                               mount=header.mount if mounted else None, fixed_surfaces=header.fixed_surfaces, settings=settings),
         variable_names=closing.variable_names, theta_hex=closing.theta_hex, value=value, screening_total=screening,
         components=result_components,
         round_stop_reason=last.stop_reason, stop_reason=final.stop_reason, evaluations=last.decision.total_evaluations,

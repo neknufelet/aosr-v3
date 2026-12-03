@@ -74,6 +74,10 @@ PAGE: Final = Path(__file__).resolve().parent / "static" / "search_start.html"
 SEARCHES_DIR: Final = "searches"
 MODAL_CACHE_DIR: Final = "modal-cache"
 JOB_ID = re.compile(r"[0-9a-f]{32}\Z")
+# 方案封存時寫進那個名字底下每一場的工作資料夾，內容是封存包代號：清單不再列（逐塊審主線第一步 #5）。
+ARCHIVED_MARK: Final = "archived-with.txt"
+# 還在算的那幾種狀態：封存後仍列在清單上，人才停得到；算完就不列。
+LIVE_STATES: Final = frozenset({"starting", "searching", "finishing", "stopping"})
 UNIT_PREFIX: Final = SEARCH_UNIT_PREFIX
 # 實量尖峰：第二階段 109 受控試跑 11.3 GB、第一階段第一批 8.8 GB（6 支工作行程）；上限約兩倍。
 MEMORY_MAX: Final = "24G"
@@ -472,7 +476,10 @@ class SearchJobs:
         return {"settings": settings.model_dump(mode="json"), "facts": facts, "busy": busy, "scheme_version": _version(text)}
 
     def facts(self, scheme_id: str) -> dict[str, object]:
-        return scheme_facts(self.inputs(scheme_id)[1])
+        """方案事實＋讀到的是方案檔哪一版（同 :meth:`preview` 的 ``scheme_version``）：網頁檢查時拿來核，讀進來之後被別處
+        改存過就不拿新的那一份檢查、開跑（逐塊審主線第一步 #4）。"""
+        text, scheme = self.inputs(scheme_id)
+        return {**scheme_facts(scheme), "scheme_version": _version(text)}
 
     def start(self, scheme_id: str, body: object, checked: str | None = None) -> dict[str, object]:
         """``checked``：網頁檢查時拿到的方案版本（``preview`` 的 ``scheme_version``）。給了而方案檔已經不是那一版（別的分頁
@@ -564,14 +571,47 @@ class SearchJobs:
             return self.view(self._job(job_id))
 
     def listing(self) -> dict[str, object]:
-        """清單＋整台忙不忙；查不到服務清單或鎖清單時清單照給，``busy_problem`` 照講原因、網頁照樣不准開。"""
+        """清單＋整台忙不忙；查不到服務清單或鎖清單時清單照給，``busy_problem`` 照講原因、網頁照樣不准開。
+        跟著方案封存掉的那幾場不列（還在算的照列，人才停得到）。"""
         with self.lock:
-            jobs = [self.view(job) for job in self._jobs()]
+            views = [(self.view(job), (self._dir(job.job_id) / ARCHIVED_MARK).exists()) for job in self._jobs()]
+            jobs = [view for view, archived in views if not archived or view["state"] in LIVE_STATES]
             try:
                 busy, problem = self.active(), None
             except LaunchFailed as error:
                 busy, problem = None, f"查不到整台機器現在忙不忙，先不開新的一跑：{error}"
             return {"jobs": jobs, "busy": busy, "busy_problem": problem}
+
+    def retire(self, scheme_id: str, package_id: str) -> str:
+        """方案封存了：這個名字底下還沒記號的每一場都記上封存包代號，清單不再列。之後建同名的新方案，01／02 照名字找最新
+        一場，修前會撿到封存前那一場、把舊房型或舊擺位寫進新方案（逐塊審主線第一步 #5）。救回那一包時拿掉（``revive``）；
+        永久刪掉那一包就一直不列。已經記著別的包的不改：那是更早封存的同名方案的。
+        回給封存訊息接在後面的一句：寫不進去時照講（封存本身已經做完，不倒回）。"""
+        try:
+            with self.lock:
+                for job in self._jobs():
+                    mark = self._dir(job.job_id) / ARCHIVED_MARK
+                    if job.scheme_id == scheme_id and not mark.exists():
+                        mark.write_text(package_id + "\n", encoding="utf-8")
+        except (OSError, ValueError) as error:
+            return f"；但這個方案的舊搜尋沒能標成已刪（{_plain(error)}），建同名的新方案前請助理檢查"
+        return ""
+
+    def live(self, scheme_id: str) -> bool:
+        """這個名字底下有沒有還在算的搜尋：封存要先擋（算到一半的那一場封存後還照名字列著，建回同名方案會被當成新方案的）。"""
+        with self.lock:
+            return any(self._state(job, self.folder(job)) in LIVE_STATES for job in self._jobs() if job.scheme_id == scheme_id)
+
+    def revive(self, package_id: str) -> str:
+        """救回封存包：記著這一包的那幾場拿掉記號，清單照列。回給救回訊息接在後面的一句（同 ``retire``）。"""
+        try:
+            with self.lock:
+                for mark in self.root.glob(f"*/{ARCHIVED_MARK}"):
+                    if JOB_ID.fullmatch(mark.parent.name) and mark.read_text(encoding="utf-8").strip() == package_id:
+                        mark.unlink()
+        except (OSError, ValueError) as error:
+            return f"；但這個方案的舊搜尋沒能列回來（{_plain(error)}），請助理檢查"
+        return ""
 
     def stop(self, job_id: str) -> dict[str, object]:
         """外圈還沒結論就放搜尋與細算兩個停止記號（批界才停）；資料夾還沒建好、或外圈已有結論（正在補附件）就停服務。"""
