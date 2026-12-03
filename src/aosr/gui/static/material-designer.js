@@ -564,6 +564,10 @@ async function changedElsewhere(document, refused, earlier) {
   return putConstruction(document, false, row.version);
 }
 
+// 上一次新增沒收到回覆、核對時檔裡也還沒有的那一份（#1257-b）：人再按儲存時照新增送，撞到同一個代號時拿它核對，
+// 落地的正是這一份（只是晚到）就改那一筆，不另取代號再建一筆。
+let lateCreate = null;
+
 async function recoverCreate() {
   if (!uncertainCreate) return;
   const reply = await api("/api/materials");
@@ -581,6 +585,7 @@ async function recoverCreate() {
     isNew = false;
   }
   const missing = !found && isNew;
+  lateCreate = missing ? uncertainCreate : null;
   uncertainCreate = null;
   // 上一次新增沒收到回覆、檔裡又找不到那一筆：可能根本沒寫進去，也可能寫進去了、別的分頁接著刪掉。分不出來就不默默再建一次
   // （Astra 補審 #1472 r1-5：修前照新增送出，把別分頁剛刪的建回來）；照講，人再按一次儲存才建。
@@ -626,6 +631,9 @@ async function saveConstruction() {
     const version = document.id === openedEntry?.id ? openedVersion : recovered?.entry.id === document.id ? recovered.version : null;
     const earlier = unsureUpdate;
     let reply = await putConstruction(document, create, version);
+    if (create && reply.status === 409 && reply.body.conflict === "id" && lateCreate?.id === document.id) {
+      reply = await changedElsewhere(document, reply, lateCreate);
+    }
     if (create && reply.status === 409 && reply.body.conflict === "id") {
       collidingIds.add(document.id);
       document.id = newConstructionId();
@@ -639,6 +647,7 @@ async function saveConstruction() {
     }
     if (reply.status === 409 && reply.body.conflict === "changed") reply = await changedElsewhere(document, reply, earlier);
     if (!reply.ok) throw new Error(reply.body.error || String(reply.status));
+    lateCreate = null;
     openedVersion = reply.body.version ?? null;
     if (copy) Object.assign(draft, copy);
     draft.id = document.id;

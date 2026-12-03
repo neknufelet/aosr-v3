@@ -12,6 +12,33 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_material_designer_browser import _add, _save, _saving_done, _stored
 
 
+def test_1257_b_first_write_landing_after_the_missing_check_is_reused(tmp_path: Path, browser: Browser) -> None:
+    """#1257-b：第一次新增請求斷線，改名再按儲存時核對清單還沒有那一筆（照講、要人再按一次）；之後首筆才落地，
+    人再按儲存撞到同一個代號。落地的那一筆正是這一頁送過的那一份，就改這一筆，不另取代號、不留兩筆。"""
+    with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
+        page = watched.page
+        _add(page, "porous")
+        page.route("**/api/materials/*", lambda route: route.abort(), times=1)
+        with page.expect_request(lambda request: request.method == "PUT") as sent:
+            page.locator("#save").click()
+        _saving_done(page)
+        expect(page.locator("#save-message")).to_have_class("notice")
+        page.locator("#name").fill("遲來的首筆改名")
+        page.locator("#save").click()
+        _saving_done(page)
+        expect(page.locator("#save-message")).to_contain_text("材料庫裡也沒有這一筆")
+        assert _stored(page, base) == {}
+
+        # 首筆這時才落地：前端已經核過一次、沒找到。
+        first = sent.value
+        assert page.request.put(first.url, data=first.post_data_json, headers={"If-None-Match": "*"}).ok
+        first_id = first.post_data_json["id"]
+        original = _stored(page, base)[first_id]
+        _save(page, "最佳化材料")
+        assert _stored(page, base) == {first_id: original | {"label": "遲來的首筆改名"}}
+        assert watched.page_errors == []
+
+
 def test_lost_create_response_updates_same_entry_after_rename(tmp_path: Path, browser: Browser) -> None:
     with real_server(tmp_path) as base, _open(browser, f"{base}/materials/designer") as watched:
         page = watched.page
