@@ -302,17 +302,23 @@ def test_depth_counts_plate_backing_and_fixed_front_layers() -> None:
 
 
 @pytest.mark.parametrize("at_minimum", (True, False), ids=("minimum", "initial"))
-def test_1202_1_total_depth_can_equal_the_cap(at_minimum: bool) -> None:
-    """#1202-1：可調 VPR 的鋼板佔 1.5 毫米、背襯佔 50 毫米，總深剛好等於上限 51.5 毫米要收；上限少 0.1 毫米就拒收。
-    兩個數相加會多出一格浮點尾數（0.051500000000000004），不准因為這一格就拒收剛好排得下的材料。
-    可最佳化材料那一半沒放寬：接成搜尋家族那一步（``FamilySettings``）也是嚴格比，只放寬材料庫會變成存得進、開跑才拒。"""
-    cap = 0.0515
+def test_1202_1_material_library_and_search_family_judge_the_cap_alike(at_minimum: bool) -> None:
+    """#1202-1 與 #1564 第 3 支：可調 VPR 的鋼板佔 1.5 毫米、背襯佔 50 毫米。總深照搜尋的加法順序算（``stack_total``），
+    上限等於那個和就收，材料庫收、接成搜尋家族也收；上限寫 51.5 毫米時，和多出一格浮點尾數（0.051500000000000004），
+    搜尋家族（``FamilySettings``，嚴格比）放不下，材料庫也要拒收。修前（#1202-1 只放寬材料庫那一半）存得進，
+    一開跑整個材料庫被拒（``MaterialsRefused``）。"""
     variables = ([_thickness(range=[0.05, 0.08], choices=[0.05, 0.08], initial=0.05)]
                  if at_minimum else [_mass()])
-    document = _vpr(layers=[_plate(), _backing(0.05)], variables=variables, max_total_depth_m=cap)
-    assert _ENTRY.validate_python(document).kind == "tunable_layers"
+    document = _vpr(layers=[_plate(), _backing(0.05)], variables=variables)
+    # 背襯厚度調、板重不調：鋼板是不調的層（最後加）；板重調：鋼板板厚是調的那一格（接在背襯後面加）。
+    exact = material_gradient.stack_total(0.05, 0.0, [] if at_minimum else [0.0015], 0.0015 if at_minimum else 0.0)
+    assert exact == 0.051500000000000004
+    entry = _ENTRY.validate_python(document | {"max_total_depth_m": exact})
+    assert isinstance(entry, library.TunableLayersEntry)
+    family, _ = search_library.vpr_search_family(entry)
+    assert family.max_total_depth_m == exact
     with pytest.raises(ValidationError, match="最薄排法的總深" if at_minimum else "初值總深"):
-        _ENTRY.validate_python(document | {"max_total_depth_m": 0.0514})
+        _ENTRY.validate_python(document | {"max_total_depth_m": 0.0515})
 
 
 def test_1202_5_depth_overflow_is_a_material_error(tmp_path: Path) -> None:

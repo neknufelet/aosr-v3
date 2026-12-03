@@ -70,12 +70,6 @@ BASIS_LABELS: Final[dict[str, str]] = {"simulated": "模擬，之後要拿實測
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
 
 
-def _exceeds_depth_cap(depth: float, cap: float) -> bool:
-    """總深超過材料自己的上限（#1202-1）：各層照寫下來的數字相加，合起來剛好等於上限時可能多出一格浮點尾數
-    （0.0015＋0.05 得 0.051500000000000004），只放過這一格（``math.nextafter``，上限往上的下一個浮點數），不另加容差數字。"""
-    return depth > math.nextafter(cap, math.inf)
-
-
 class ThicknessSpec(BaseModel):
     """一格厚度（公尺）：能不能調、範圍、產品厚度（取規格用，可空）與初值（空腔可以是「一開始沒有這一層」）。"""
 
@@ -396,12 +390,14 @@ class TunableLayersEntry(_EntryBase):
             written = getattr(self.layers[item.layer], item.field)
             if written != item.initial:
                 raise ValueError(f"{item.words()}寫的是 {written}，要等於這個變數的初值 {item.initial}")
+        # 跟搜尋家族（FamilySettings）同一把尺、同一個加法順序、嚴格比（#1564 第 3 支起可調 VPR 也接成家族）：
+        # #1202-1 曾經放過一格浮點尾數，但搜尋那邊不放，就變成存得進、一開跑整個材料庫被拒（見 test_material_library_vpr）。
         cap = self.max_total_depth_m
         if cap is not None:
             low = self.depth_bounds()[0]
-            if _exceeds_depth_cap(low, cap):
+            if low > cap:
                 raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
-            if _exceeds_depth_cap(self.initial_depth_m(), cap):
+            if self.initial_depth_m() > cap:
                 raise ValueError(f"初值總深 {self.initial_depth_m()} 超過材料自己的總深度上限 {cap}")
         return self
 
