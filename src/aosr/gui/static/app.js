@@ -578,7 +578,7 @@ function pressedCopy(designName) {
   const live = scheme, generation = zoneDesignGeneration;
   const revision = editRevision;
   const taken = structuredClone(collect());
-  return {document: taken, sendDesign: prepareZoneDesignSave(designName ?? taken.scheme_id),
+  return {document: taken, design: prepareZoneDesignSave(designName ?? taken.scheme_id),
           sameEdits: () => revision === editRevision,
           samePage: () => scheme === live && generation === zoneDesignGeneration};
 }
@@ -858,7 +858,9 @@ async function runAutosave(leaving = false) {
       autosaveStuck = errorText(error); stuckAt = mark;
       say(`沒自動存成：${autosaveStuck}`, "notice");
       // 被拒常常是剛算完、名字鎖住了：重讀結果清單，鎖住那一格換了就會換新名字再試一次。
+      // 做法跟方案一起送之後（#1468 A-4），別的分頁剛開算、做法凍結也走這裡：正在算的那幾筆一起重讀（以前做法那一支被擋時才讀）。
       try { await loadResultList(); } catch { /* 讀不到就等下一個改動再試 */ }
+      try { activeRuns = (await api("/api/runs")).running; } catch { /* 同上 */ }
     } finally {
       autosaving = null;
       renderInputBars();
@@ -893,7 +895,11 @@ async function storeScheme(quiet = false) {
   let passed;
   try { passed = quiet ? await autosavePlanCheck(taken) : await refreshPlan(document); } catch (error) { say(errorText(error), "notice"); return null; }
   if (!passed) return null;
-  const saved = await api(`/api/schemes/${encodeURIComponent(document.scheme_id)}`, "PUT", document, headers);
+  // 每一區的做法跟著方案一起送（#1468 A-4）：伺服器同一把鎖裡兩份都核過才一起寫，一邊被拒兩邊都不寫（丟錯，跟方案被拒一樣）；
+  // 中間被別頁刪掉不會留下新方案配舊做法，方案被刪就照「這一頁的是舊版」那條路走（複製這一間）。
+  const zone = taken.design.payload();
+  const saved = await api(`/api/schemes/${encodeURIComponent(document.scheme_id)}`, "PUT",
+    zone ? {...document, zone_design: zone} : document, headers);
   if (taken.samePage()) {
     openedId = document.scheme_id; openedVersion = saved.version ?? null;
     // 按下去的存檔（計算、開始挑材料）存好了：「清掉這一面的切法」的復原只到下一個改動之前（#1265 單元 3 審查真錯 3）。
@@ -901,9 +907,9 @@ async function storeScheme(quiet = false) {
     if (!quiet) window.forgetClearUndo();
   }
   if (!quiet) say(saved.message, "ok");
-  // 每一區的做法跟著方案存（#1105）；方案已經存好，做法沒存成要照講、不算存檔失敗。
+  // 每一區的做法跟著方案存（#1105）：換上版本、清標記。只有做法讀不到、這次沒送的那一種會丟錯：方案已經存好，照講、不算存檔失敗。
   try {
-    await taken.sendDesign();
+    taken.design.finish(saved);
     if (taken.samePage() && taken.sameEdits()) { runEdited = false; dirtyField = ""; }
   } catch (error) {
     say(`${saved.message}；每一區的做法沒存成：${errorText(error)}`, "notice");
@@ -1126,8 +1132,9 @@ async function storeSchemeAs(name, quiet = false) {
   const taken = pressedCopy(name);
   if (!await (quiet ? autosavePlanCheck(taken) : refreshPlan(taken.document))) return null;
   // 方案代號欄只顯示現在開著哪一份：伺服器存好了才換成新名字，存失敗就維持原樣。
+  const zone = taken.design.payload();  // 做法跟著一起送（同 storeScheme）
   const saved = await api(`/api/schemes/${encodeURIComponent(name)}`, "PUT",
-    {...taken.document, scheme_id: name}, {"If-None-Match": "*"});
+    {...taken.document, scheme_id: name, ...(zone ? {zone_design: zone} : {})}, {"If-None-Match": "*"});
   if (taken.samePage()) {
     const from = scheme.scheme_id;
     scheme.scheme_id = name; $("save-id").value = name; openedId = name; openedVersion = saved.version ?? null;
@@ -1139,7 +1146,7 @@ async function storeSchemeAs(name, quiet = false) {
   }
   if (!quiet) say(saved.message, "ok");
   try {
-    await taken.sendDesign();
+    taken.design.finish(saved);
     if (taken.samePage() && taken.sameEdits()) { runEdited = false; dirtyField = ""; }
   } catch (error) {
     say(`${saved.message}；每一區的做法沒存成：${errorText(error)}`, "notice");

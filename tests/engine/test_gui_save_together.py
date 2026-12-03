@@ -1,0 +1,362 @@
+"""方案與每一區的做法一起存（#1468 A-4）。
+
+前兩題是搬前先釘：單獨存方案（PUT /api/schemes/<名字>，本文不帶做法）與單獨存做法（PUT /api/designs/<名字>）
+現在回什麼、拒什麼、字句怎麼寫；後端改成能一次收兩份之後，這兩條老路要一字不差。
+後面幾題考一起存：方案 PUT 的本文帶 ``zone_design``（``settings`` 是那一份做法、``version`` 是打開時做法那一版），
+同一把鎖裡兩邊都核過才寫、一邊被拒兩邊都不寫；寫到一半失敗要還原；封存插不進兩份中間（修前網頁先存方案、再存做法，
+中間被別頁刪掉，封存包收進「新方案配舊做法」的半套）。
+房間與做法都是考卷自己編的（共用的整面一區樣本），不是任何真資料。"""
+from __future__ import annotations
+
+import errno
+import json
+import logging
+import os
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import cast
+
+import pytest
+from starlette.testclient import TestClient
+
+from aosr.gui import scheme_store
+from aosr.gui.app import GuiHandlers, GuiSettings, create_app
+from aosr.gui.file_version import STALE_WORDS
+from aosr.reporting.scheme import Scheme
+from tests.engine._surface_zone_cases import zone_document
+
+NAME = "together"
+OTHER = "together-other"
+
+
+def _scheme(length: float, name: str = NAME) -> dict[str, object]:
+    document = zone_document() | {"scheme_id": name}
+    cast(dict[str, object], document["scene"])["room_m"] = {"Lx": length, "Ly": 3.0, "Lz": 2.5}
+    return document
+
+
+def _design(depth: float, name: str = NAME) -> dict[str, object]:
+    return {"schema_version": "aosr.zone_design.v1", "scheme_id": name, "room_max_depth_m": depth,
+            "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k", "none"]}}}}
+
+
+@contextmanager
+def _client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, busy: str | None = None) -> Iterator[TestClient]:
+    """起一台網頁（資料夾是這一題自己的）；``busy`` 給了就把每一份方案都當成「正在計算／已經有算好的結果」（凍結），
+    不必真的算一次。凍結的判斷在建網頁那一刻就綁進各路由，所以要在建之前換掉。"""
+    if busy is not None:
+        monkeypatch.setattr(GuiHandlers, "_scheme_in_use", lambda _self, _name: busy)
+    (tmp_path / "schemes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "schemes" / f"{NAME}.json").write_text(Scheme.model_validate(_scheme(5.0)).model_dump_json(), encoding="utf-8")
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
+        yield client
+
+
+def _bytes(tmp_path: Path, folder: str, name: str = NAME) -> bytes | None:
+    path = tmp_path / folder / f"{name}.json"
+    return path.read_bytes() if path.exists() else None
+
+
+def test_saving_the_scheme_alone_answers_as_before(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """搬前先釘：單獨存方案。回覆三格（代號、那一句、版本）；內容一樣回「沒有變動」；舊版本 409 照 STALE_WORDS；
+    只准新建撞名 409「已經有叫」；從來不碰做法那一檔。"""
+    with _client(tmp_path, monkeypatch) as client:
+        opened = cast(str, client.get(f"/api/schemes/{NAME}").json()["version"])
+        same = client.put(f"/api/schemes/{NAME}", json=_scheme(5.0), headers={"If-Match": opened})
+        assert same.status_code == 200, same.text
+        assert same.json() == {"scheme_id": NAME, "message": "方案沒有變動", "version": opened}
+        saved = client.put(f"/api/schemes/{NAME}", json=_scheme(5.4), headers={"If-Match": opened})
+        assert saved.status_code == 200, saved.text
+        assert set(saved.json()) == {"scheme_id", "message", "version"}
+        assert saved.json()["message"] == "方案已儲存" and saved.json()["version"] != opened
+        late = client.put(f"/api/schemes/{NAME}", json=_scheme(4.6), headers={"If-Match": opened})
+        assert late.status_code == 409 and late.json() == {"error": f"方案「{NAME}」{STALE_WORDS}"}
+        taken = client.put(f"/api/schemes/{NAME}", json=_scheme(4.6), headers={"If-None-Match": "*"})
+        assert taken.status_code == 409 and taken.json()["error"].startswith(f"已經有叫「{NAME}」的方案")
+        fresh = client.put(f"/api/schemes/{OTHER}", json=_scheme(4.8, OTHER), headers={"If-None-Match": "*"})
+        assert fresh.status_code == 200 and fresh.json()["message"] == "方案已儲存"
+        assert _bytes(tmp_path, "designs") is None and _bytes(tmp_path, "designs", OTHER) is None
+        assert json.loads(cast(bytes, _bytes(tmp_path, "schemes")))["scene"]["room_m"]["Lx"] == 5.4
+    with _client(tmp_path / "frozen", monkeypatch, busy="正在計算") as client:
+        frozen = client.put(f"/api/schemes/{NAME}", json=_scheme(5.4))
+        assert frozen.status_code == 409
+        assert frozen.json()["error"] == f"「{NAME}」正在計算；改過的設定請用「另存新名字」存成新方案，{NAME} 才留得住當比較基準"
+
+
+def test_saving_the_zone_design_alone_answers_as_before(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """搬前先釘：單獨存做法。回覆四格（代號、那一句、每一區的做法、版本）；沒有方案 404；舊版本 409；
+    代號跟網址不同、原方案指到自己、對不上方案的區、格式不對各 400，字句照舊；凍結時改了做法 409、一樣的照收；從來不碰方案檔。"""
+    with _client(tmp_path, monkeypatch) as client:
+        scheme = _bytes(tmp_path, "schemes")
+        opened = cast(str, client.get(f"/api/designs/{NAME}").json()["version"])
+        saved = client.put(f"/api/designs/{NAME}", json=_design(0.11), headers={"If-Match": opened})
+        assert saved.status_code == 200, saved.text
+        assert set(saved.json()) == {"scheme_id", "message", "modes", "version"}
+        assert saved.json()["message"] == "設計設定已儲存" and saved.json()["modes"]["x0"] == {"whole_wall": "search"}
+        late = client.put(f"/api/designs/{NAME}", json=_design(0.23), headers={"If-Match": opened})
+        assert late.status_code == 409 and late.json() == {"error": f"方案「{NAME}」每一區的做法{STALE_WORDS}"}
+        missing = client.put(f"/api/designs/{OTHER}", json=_design(0.23, OTHER))
+        assert missing.status_code == 404 and missing.json() == {"error": f"沒有方案「{OTHER}」，設計設定要跟著方案存"}
+        wrong = client.put(f"/api/designs/{NAME}", json=_design(0.23, OTHER))
+        assert wrong.status_code == 400 and wrong.json() == {"error": "設計設定的方案代號跟網址不同"}
+        itself = client.put(f"/api/designs/{NAME}", json=_design(0.23) | {"original_scheme_id": NAME})
+        assert itself.status_code == 400 and itself.json() == {"error": "原方案不能是這一份自己"}
+        stray = client.put(f"/api/designs/{NAME}", json=_design(0.23) | {"zones": {"x0": {"r9": {"mode": "search"}}}})
+        assert stray.status_code == 400 and stray.json() == {"error": "設計設定的 x0 分區 r9 方案裡沒有"}
+        broken = client.put(f"/api/designs/{NAME}", json=_design(0.23) | {"room_max_depth_m": -1})
+        assert broken.status_code == 400 and broken.json() == {"error": "設計設定格式不對：1 處"}
+        assert json.loads(cast(bytes, _bytes(tmp_path, "designs")))["room_max_depth_m"] == 0.11
+        assert _bytes(tmp_path, "schemes") == scheme
+    with _client(tmp_path / "frozen", monkeypatch, busy="已經有算好的結果") as client:
+        frozen = client.put(f"/api/designs/{NAME}", json=_design(0.11))
+        assert frozen.status_code == 409
+        assert frozen.json()["error"] == f"「{NAME}」已經有算好的結果，每一區的做法不能再改；要留住這一頁改的，按房間名字的選單「複製這一間」存成新的一間"
+        assert client.put(f"/api/designs/{NAME}", json={"scheme_id": NAME}).status_code == 200
+
+
+def _together(length: float, depth: float, version: str | None, name: str = NAME) -> dict[str, object]:
+    return _scheme(length, name) | {"zone_design": {"settings": _design(depth, name), "version": version}}
+
+
+def _stored(tmp_path: Path, folder: str, key: str, name: str = NAME) -> object:
+    document = json.loads(cast(bytes, _bytes(tmp_path, folder, name)))
+    return document["scene"]["room_m"][key] if folder == "schemes" else document[key]
+
+
+def test_scheme_and_design_are_saved_in_one_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """一次請求兩份都寫進去（含分區位置那一檔），兩個版本一起回、等於之後打開時拿到的；方案沒變、只改做法也照存做法；
+    存成新名字（If-None-Match: *）兩份一起建。修前方案那一支不認得 zone_design 這一格，整份 422。"""
+    with _client(tmp_path, monkeypatch) as client:
+        scheme = cast(str, client.get(f"/api/schemes/{NAME}").json()["version"])
+        design = cast(str, client.get(f"/api/designs/{NAME}").json()["version"])
+        saved = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.11, design), headers={"If-Match": scheme})
+        assert saved.status_code == 200, saved.text
+        reply = saved.json()
+        assert reply["message"] == "方案已儲存" and reply["zone_design"]["message"] == "設計設定已儲存"
+        assert reply["zone_design"]["modes"]["x0"] == {"whole_wall": "search"}
+        assert reply["version"] == client.get(f"/api/schemes/{NAME}").json()["version"]
+        assert reply["zone_design"]["version"] == client.get(f"/api/designs/{NAME}").json()["version"]
+        assert _stored(tmp_path, "schemes", "Lx") == 5.4 and _stored(tmp_path, "designs", "room_max_depth_m") == 0.11
+        assert (tmp_path / "designs" / "places" / f"{NAME}.json").is_file()
+        only_design = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, reply["zone_design"]["version"]),
+                                 headers={"If-Match": reply["version"]})
+        assert only_design.status_code == 200, only_design.text
+        assert only_design.json()["message"] == "方案沒有變動" and only_design.json()["version"] == reply["version"]
+        assert _stored(tmp_path, "designs", "room_max_depth_m") == 0.23
+        fresh = client.put(f"/api/schemes/{OTHER}", json=_together(4.8, 0.17, None, OTHER), headers={"If-None-Match": "*"})
+        assert fresh.status_code == 200, fresh.text
+        assert _stored(tmp_path, "schemes", "Lx", OTHER) == 4.8 and _stored(tmp_path, "designs", "room_max_depth_m", OTHER) == 0.17
+
+
+def test_a_refused_design_keeps_the_scheme_unwritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """做法那一邊被拒（別的分頁先存過的舊版本、對不上方案的區、格式不對、指到自己），方案那一邊就算改了也不准先寫進去；
+    回的碼與字句跟單獨存做法時一樣。修前網頁先存方案、做法才被拒，留下新方案配舊做法。"""
+    with _client(tmp_path, monkeypatch) as client:
+        opened = cast(str, client.get(f"/api/designs/{NAME}").json()["version"])
+        assert client.put(f"/api/designs/{NAME}", json=_design(0.11)).status_code == 200  # 別的分頁先存了做法
+        before = (_bytes(tmp_path, "schemes"), _bytes(tmp_path, "designs"))
+        stale = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, opened))
+        assert stale.status_code == 409 and stale.json() == {"error": f"方案「{NAME}」每一區的做法{STALE_WORDS}"}
+        stray = _scheme(5.4) | {"zone_design": {"settings": _design(0.23) | {"zones": {"x0": {"r9": {"mode": "search"}}}}, "version": None}}
+        refused = client.put(f"/api/schemes/{NAME}", json=stray)
+        assert refused.status_code == 400 and refused.json() == {"error": "設計設定的 x0 分區 r9 方案裡沒有"}
+        broken = _scheme(5.4) | {"zone_design": {"settings": _design(0.23) | {"room_max_depth_m": -1}, "version": None}}
+        assert client.put(f"/api/schemes/{NAME}", json=broken).json() == {"error": "設計設定格式不對：1 處"}
+        itself = _scheme(5.4) | {"zone_design": {"settings": _design(0.23) | {"original_scheme_id": NAME}, "version": None}}
+        assert client.put(f"/api/schemes/{NAME}", json=itself).json() == {"error": "原方案不能是這一份自己"}
+        assert (_bytes(tmp_path, "schemes"), _bytes(tmp_path, "designs")) == before
+
+
+def test_a_frozen_scheme_writes_neither_side(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """凍結（正在算或已經有算好的結果）：方案改了照方案那一句擋；方案沒改、只改做法照做法那一句擋；兩邊都不寫。
+    一樣的方案配一樣的做法照收（網頁存檔時常常兩樣都沒改）。"""
+    with _client(tmp_path, monkeypatch, busy="正在計算") as client:
+        before = (_bytes(tmp_path, "schemes"), _bytes(tmp_path, "designs"))
+        changed = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.11, None))
+        assert changed.status_code == 409 and "另存新名字" in changed.json()["error"]
+        design_only = client.put(f"/api/schemes/{NAME}", json=_together(5.0, 0.11, None))
+        assert design_only.status_code == 409
+        assert design_only.json()["error"] == f"「{NAME}」正在計算，每一區的做法不能再改；要留住這一頁改的，按房間名字的選單「複製這一間」存成新的一間"
+        assert (_bytes(tmp_path, "schemes"), _bytes(tmp_path, "designs")) == before
+        same = _scheme(5.0) | {"zone_design": {"settings": {"scheme_id": NAME}, "version": None}}
+        assert client.put(f"/api/schemes/{NAME}", json=same).status_code == 200
+
+
+def test_an_archive_cannot_land_between_the_scheme_and_its_design(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """兩份換上的中間（方案換好、做法還沒）另一個執行緒來封存：封存要等這一次存完，包裡是新方案配新做法，不准半套。
+    封存在存之前就搬走了方案（帶著打開時的版本）：方案那一邊 409，做法也不寫、不在包外留孤立的做法檔。"""
+    with _client(tmp_path, monkeypatch) as client:
+        scheme = cast(str, client.get(f"/api/schemes/{NAME}").json()["version"])
+        assert client.put(f"/api/designs/{NAME}", json=_design(0.11)).status_code == 200
+        design = cast(str, client.get(f"/api/designs/{NAME}").json()["version"])
+        archived: list[dict[str, object]] = []
+        racer = threading.Thread(target=lambda: archived.append(client.post(f"/api/schemes/{NAME}/archive", json={}).json()))
+        real_swap = getattr(scheme_store, "_swap", None)
+        swaps: list[Path] = []
+
+        def swap_with_racer(temporary: Path, target: Path, create_only: bool) -> None:
+            swaps.append(target)
+            if len(swaps) == 2:  # 方案換好了、做法還沒：封存從這裡插進來，等它（鎖住就等不到）
+                racer.start()
+                racer.join(timeout=0.5)
+            assert real_swap is not None
+            real_swap(temporary, target, create_only)
+
+        monkeypatch.setattr(scheme_store, "_swap", swap_with_racer, raising=False)
+        saved = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, design), headers={"If-Match": scheme})
+        assert saved.status_code == 200, saved.text
+        racer.join(timeout=30)
+        assert swaps[:2] == [tmp_path / "schemes" / f"{NAME}.json", tmp_path / "designs" / f"{NAME}.json"]
+        package = tmp_path / "archive" / "packages" / cast(str, archived[0]["package_id"])
+        assert json.loads((package / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))["scene"]["room_m"]["Lx"] == 5.4
+        assert json.loads((package / "designs" / f"{NAME}.json").read_text(encoding="utf-8"))["room_max_depth_m"] == 0.23
+        late = client.put(f"/api/schemes/{NAME}", json=_together(4.6, 0.31, saved.json()["zone_design"]["version"]),
+                          headers={"If-Match": saved.json()["version"]})
+        assert late.status_code == 409 and late.json() == {"error": f"方案「{NAME}」{STALE_WORDS}"}
+        assert _bytes(tmp_path, "schemes") is None and _bytes(tmp_path, "designs") is None
+
+
+def test_a_failed_second_swap_puts_the_first_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """兩份都寫成暫存檔之後換上；第二份（做法）換不上：已經換上的方案還原成原本的位元組，存成新名字的那一份拿掉，
+    兩邊都是舊的，回一句白話（400，跟其他寫檔失敗一樣；原因不照抄原始錯誤，沒有錯誤代碼的一律「寫檔失敗」）。暫存檔不留在資料夾裡。"""
+    with _client(tmp_path, monkeypatch) as client:
+        assert client.put(f"/api/designs/{NAME}", json=_design(0.11)).status_code == 200
+        before = {folder: _bytes(tmp_path, folder) for folder in ("schemes", "designs")}
+        places = (tmp_path / "designs" / "places" / f"{NAME}.json").read_bytes()
+        real_swap = getattr(scheme_store, "_swap", None)
+        calls: list[Path] = []
+
+        def second_fails(temporary: Path, target: Path, create_only: bool) -> None:
+            calls.append(target)
+            if len(calls) == 2:
+                raise OSError("考卷讓第二個換上失敗")
+            assert real_swap is not None
+            real_swap(temporary, target, create_only)
+
+        monkeypatch.setattr(scheme_store, "_swap", second_fails, raising=False)
+        failed = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None))
+        assert failed.status_code == 400, failed.text
+        assert failed.json() == {"error": "方案與每一區的做法沒存成（寫檔失敗），兩份都還是原本的"}
+        assert {folder: _bytes(tmp_path, folder) for folder in ("schemes", "designs")} == before
+        assert (tmp_path / "designs" / "places" / f"{NAME}.json").read_bytes() == places
+        calls.clear()
+        fresh = client.put(f"/api/schemes/{OTHER}", json=_together(4.8, 0.17, None, OTHER), headers={"If-None-Match": "*"})
+        assert fresh.status_code == 400 and "兩份都還是原本的" in fresh.json()["error"]
+        assert _bytes(tmp_path, "schemes", OTHER) is None and _bytes(tmp_path, "designs", OTHER) is None
+        leftovers = [path.name for folder in ("schemes", "designs", "designs/places") for path in (tmp_path / folder).glob(".*.tmp")]
+        assert leftovers == []
+
+
+def _fail_swap(monkeypatch: pytest.MonkeyPatch, number: int, raised: list[OSError]) -> list[Path]:
+    """換掉 scheme_store._swap：第 ``number`` 次換上時丟 ``raised`` 最後那一個錯（考卷中途可以再放一個進去），其餘照真的換。
+    回每一次換上的目標（呼叫的人可以清掉重數）。"""
+    real_swap = scheme_store._swap
+    calls: list[Path] = []
+
+    def swap(temporary: Path, target: Path, create_only: bool) -> None:
+        calls.append(target)
+        if len(calls) == number:
+            raise raised[-1]
+        real_swap(temporary, target, create_only)
+
+    monkeypatch.setattr(scheme_store, "_swap", swap)
+    return calls
+
+
+def test_a_failed_swap_says_why_in_plain_words_and_logs_the_raw_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                      caplog: pytest.LogCaptureFixture) -> None:
+    """換上失敗時回給網頁的那一句講白話的原因：磁碟滿了（ENOSPC）、沒有寫入權限（EACCES／EPERM），其他一律「寫檔失敗」；
+    不帶英文的系統錯誤字樣，也不帶伺服器上的路徑。原始錯誤（含路徑）寫進伺服器日誌，助理查得到。
+    修前把原始錯誤整句（[Errno 28] No space left on device，後面接伺服器上那份做法檔的完整路徑）塞進回覆給使用者看。"""
+    server_path = tmp_path / "designs" / f"{NAME}.json"
+    raised: list[OSError] = []
+    with _client(tmp_path, monkeypatch) as client:
+        calls = _fail_swap(monkeypatch, 2, raised)
+        for code, reason in ((errno.ENOSPC, "磁碟滿了"), (errno.EACCES, "沒有寫入權限"), (errno.EPERM, "沒有寫入權限"),
+                             (errno.EIO, "寫檔失敗")):
+            raised.append(OSError(code, os.strerror(code), str(server_path)))
+            calls.clear()
+            caplog.clear()
+            with caplog.at_level(logging.WARNING, logger=scheme_store.__name__):
+                failed = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None))
+            assert failed.status_code == 400, failed.text
+            assert failed.json() == {"error": f"方案與每一區的做法沒存成（{reason}），兩份都還是原本的"}
+            assert os.strerror(code) in caplog.text and str(server_path) in caplog.text
+        assert _stored(tmp_path, "schemes", "Lx") == 5.0 and _bytes(tmp_path, "designs") is None
+
+
+def test_a_resent_save_whose_design_is_already_stored_is_taken_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """伺服器兩份都寫好了、回覆在路上丟了：網頁手上還是打開時那兩個版本，照原樣再送一次。檔裡的做法跟送來的一模一樣，
+    就沒有誰的改動會被蓋掉：照收（200），檔不變。修前做法那一邊只看版本，回 409 說「在別的分頁改過」、叫人去複製一間。
+    控制組：做法內容不一樣（房間深度上限不同、只有原方案那一格不同）帶舊版本照樣 409，檔不動。"""
+    with _client(tmp_path, monkeypatch) as client:
+        scheme = cast(str, client.get(f"/api/schemes/{NAME}").json()["version"])
+        design = cast(str, client.get(f"/api/designs/{NAME}").json()["version"])
+        body = _together(5.4, 0.11, design)
+        first = client.put(f"/api/schemes/{NAME}", json=body, headers={"If-Match": scheme})
+        assert first.status_code == 200, first.text
+        stored = (_bytes(tmp_path, "schemes"), _bytes(tmp_path, "designs"))
+        again = client.put(f"/api/schemes/{NAME}", json=body, headers={"If-Match": scheme})
+        assert again.status_code == 200, again.text
+        assert again.json()["message"] == "方案沒有變動" and again.json()["zone_design"]["version"] == first.json()["zone_design"]["version"]
+        assert (_bytes(tmp_path, "schemes"), _bytes(tmp_path, "designs")) == stored
+        deeper = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, design), headers={"If-Match": scheme})
+        assert deeper.status_code == 409 and deeper.json() == {"error": f"方案「{NAME}」每一區的做法{STALE_WORDS}"}
+        pointed = _scheme(5.4) | {"zone_design": {"settings": _design(0.11) | {"original_scheme_id": OTHER}, "version": design}}
+        repointed = client.put(f"/api/schemes/{NAME}", json=pointed, headers={"If-Match": scheme})
+        assert repointed.status_code == 409 and repointed.json() == {"error": f"方案「{NAME}」每一區的做法{STALE_WORDS}"}
+        assert (_bytes(tmp_path, "schemes"), _bytes(tmp_path, "designs")) == stored
+
+
+def test_a_failed_places_swap_puts_both_back_and_removes_a_design_that_was_not_there(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """第三份（分區位置那一檔）換不上：已經換上的方案與做法兩份都放回原本的。舊方案原本沒有做法檔，新寫進去的那一份要拿掉，
+    不是留著（留著就是舊方案配新做法）；分區位置那一檔也不在。暫存檔不留。"""
+    with _client(tmp_path, monkeypatch) as client:
+        scheme = _bytes(tmp_path, "schemes")
+        assert _bytes(tmp_path, "designs") is None
+        places = tmp_path / "designs" / "places" / f"{NAME}.json"
+        calls = _fail_swap(monkeypatch, 3, [OSError(errno.EIO, os.strerror(errno.EIO), str(places))])
+        failed = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None))
+        assert failed.status_code == 400, failed.text
+        assert failed.json() == {"error": "方案與每一區的做法沒存成（寫檔失敗），兩份都還是原本的"}
+        assert calls == [tmp_path / "schemes" / f"{NAME}.json", tmp_path / "designs" / f"{NAME}.json", places]
+        assert _bytes(tmp_path, "schemes") == scheme
+        assert _bytes(tmp_path, "designs") is None
+        assert not places.exists()
+        leftovers = [path.name for folder in ("schemes", "designs", "designs/places") for path in (tmp_path / folder).glob(".*.tmp")]
+        assert leftovers == []
+
+
+def test_save_as_onto_a_taken_name_writes_no_design(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """一起存成新名字（If-None-Match: *）撞到已經有的名字：409「已經有叫」，做法檔與分區位置那一檔都沒寫，那一份方案也不動。
+    兩種撞法各考一次：①核對時名字就在（事先就擋，連分區位置的資料夾都不建）；②核對時還空著、換上那一刻才有人寫進去
+    （建連結撞名）：方案永遠第一個換，撞名就停，做法不准先換上去留在那裡。"""
+    with _client(tmp_path, monkeypatch) as client:
+        taken = tmp_path / "schemes" / f"{OTHER}.json"
+        taken.write_text(Scheme.model_validate(_scheme(4.8, OTHER)).model_dump_json(), encoding="utf-8")
+        before = taken.read_bytes()
+        refused = client.put(f"/api/schemes/{OTHER}", json=_together(5.4, 0.17, None, OTHER), headers={"If-None-Match": "*"})
+        assert refused.status_code == 409 and refused.json()["error"].startswith(f"已經有叫「{OTHER}」的方案")
+        assert taken.read_bytes() == before and _bytes(tmp_path, "designs", OTHER) is None
+        assert not (tmp_path / "designs" / "places").exists()
+
+        late = "together-late"
+        other_writer = Scheme.model_validate(_scheme(5.0, late)).model_dump_json()
+        real_swap = scheme_store._swap
+
+        def name_taken_meanwhile(temporary: Path, target: Path, create_only: bool) -> None:
+            if target == tmp_path / "schemes" / f"{late}.json" and not target.exists():
+                target.write_text(other_writer, encoding="utf-8")  # 別人在核對之後、換上之前寫進同一個名字
+            real_swap(temporary, target, create_only)
+
+        monkeypatch.setattr(scheme_store, "_swap", name_taken_meanwhile)
+        collided = client.put(f"/api/schemes/{late}", json=_together(4.6, 0.31, None, late), headers={"If-None-Match": "*"})
+        assert collided.status_code == 409, collided.text
+        assert collided.json()["error"].startswith(f"已經有叫「{late}」的方案")
+        assert _bytes(tmp_path, "schemes", late) == other_writer.encode("utf-8")
+        assert _bytes(tmp_path, "designs", late) is None and not (tmp_path / "designs" / "places" / f"{late}.json").exists()
+        leftovers = [path.name for folder in ("schemes", "designs", "designs/places") for path in (tmp_path / folder).glob(".*.tmp")]
+        assert leftovers == []

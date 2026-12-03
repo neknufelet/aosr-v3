@@ -619,7 +619,28 @@ function fillNow(force = false) {
   const same = lengths.length > 0 && lengths.every((length) => Math.abs(length - lengths[0]) < 0.005);
   show("around-distance", same ? lengths[0] : null);
   byId("around-distance").placeholder = lengths.length && !same ? "各點不同" : "";
+  // 周圍點整組不在主位旁邊（12-01 以前改主位時周圍點不跟著走留下的，老闆 12-04「中間哪五顆球」）：講出來、給一顆鈕搬回去。
+  const shift = aroundShift((facts.surrounding_m ?? []).map((item) => item.offset_m));
+  byId("around-away").hidden = !shift;
+  byId("around-away-text").textContent = shift ? `周圍點不在主位旁邊：整組離主位 ${Math.hypot(...shift).toFixed(1)} m` : "";
 }
+// 周圍點（位移＝周圍點減主位）整組有沒有圍著主位：主位離這組的外框（各軸最小～最大圍成的盒子）比這組自己最寬的那一邊還遠，
+// 才算整組不在主位旁邊——跟這組自己的大小比，不另訂門檻：只在主位一側的一排（沙發前的弧）離主位不比自己寬，不算（Fable 審第 2 條）。
+// 判出來時回「整組要平移多少」：主位落在外面的那幾軸，把那一軸的最小～最大正中對到主位（彼此間距不變）；沒判出來回 null。
+// 邊上 1 微米內算在裡面（方案存到微米）。
+const AROUND_TIDY = 1e-6;
+function aroundShift(offsets) {
+  if (offsets.length < 2) return null;
+  const spans = [0, 1, 2].map((axis) => {
+    const values = offsets.map((offset) => offset[axis]);
+    return [Math.min(...values), Math.max(...values)];
+  });
+  const outside = spans.map(([low, high]) => (low > AROUND_TIDY ? low : high < -AROUND_TIDY ? -high : 0));
+  const widest = Math.max(...spans.map(([low, high]) => high - low));
+  if (!(Math.hypot(...outside) > widest)) return null;
+  return spans.map(([low, high], axis) => (outside[axis] ? -(low + high) / 2 : 0));
+}
+window.searchAroundShift = aroundShift;
 function moveAround() {
   const distance = Number(byId("around-distance").value);
   if (byId("around-distance").value.trim() === "" || !(distance > 0)) { say("now-message", "周圍點離主位要大於 0", true); return; }
@@ -1159,6 +1180,7 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("seat-locked").addEventListener("change", () => { if (facts && !rangesTouched) defaultRanges(advancedDefaults); });
   for (const id of ["now-front", "now-spacing", "now-listen", "ear-height"]) byId(id).addEventListener("change", moveNow);
   byId("around-distance").addEventListener("change", moveAround);
+  byId("around-back").addEventListener("click", () => window.moveSearchAroundBack?.());
   // 換前牆：「現在」那幾格改從新的前牆量；範圍沒手改過就跟著重放。
   byId("front-wall").addEventListener("change", () => {
     if (!facts) return;
