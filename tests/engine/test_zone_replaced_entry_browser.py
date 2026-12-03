@@ -69,3 +69,29 @@ def test_changing_the_wall_on_page_one_drops_the_record(tmp_path: Path, browser:
         _pick(page, "x0", "一般硬牆面")
         assert page.evaluate("() => zoneSetting('x0', 'whole_wall').replaced_entry ?? null") is None
         assert watched.page_errors == []
+
+
+def test_keeping_the_wall_behind_a_backing_puts_the_replacement_back_with_its_record(tmp_path: Path, browser: Browser) -> None:
+    """之前選上去的那一塊換到背後、背後又換成另一筆，再按「保留原牆」：方案那一區放回那一塊，設計設定的背後幾格清掉、紀錄留著，
+    兩份對得上（#1109 r1-1 複查：修補版這一路回「看不出原牆」，網頁不清背後的設定）。"""
+    replaced = {"kind": "constant_impedance", "impedance_pa_s_m": 7000.0}
+    search = {"mode": "search", "allowed": ["glass_wool_48k_50mm", "none"]}
+    z1 = {**search, "backing_entry": "solid_q", "backing_wall": replaced, "replaced_entry": "gone_r"}
+    _prepare(tmp_path, {**SAMPLE_DESIGN, "zones": {"yL": {"z1": z1}}})
+    path = tmp_path / "schemes" / f"{SAMPLE}.json"
+    scheme = json.loads(path.read_text(encoding="utf-8"))
+    zone, = [item for item in scheme["scene"]["surface_zones_by_wall"]["yL"] if item.get("id") == "z1"]
+    zone["material"] = SOLID["material"]
+    path.write_text(json.dumps(scheme), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/solid_q", data=SOLID).ok
+        page.reload()
+        _open_zone(page)
+        page.locator("#zone-panel-mode-keep_original").check()
+        _apply(page)
+        setting, material = page.evaluate("() => [zoneSetting('yL', 'z1'), zoneList('yL').find(z => zoneKey(z) === 'z1').material]")
+        assert material == replaced
+        assert "backing_entry" not in setting and "backing_wall" not in setting, setting
+        assert setting.get("replaced_entry") == "gone_r", setting
+        assert watched.page_errors == []
