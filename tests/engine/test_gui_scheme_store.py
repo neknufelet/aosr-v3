@@ -125,6 +125,19 @@ def test_save_as_racing_the_same_content_is_still_taken(tmp_path: Path, monkeypa
         assert "已經有叫" in response.json()["error"]
 
 
+def test_design_of_a_scheme_with_results_is_frozen_too(tmp_path: Path, result: SchemeResult) -> None:
+    # Astra 補審 #1443 第 2 條：方案沒變、只改做法（關掉左右對稱）時，方案那一支回「沒有變動」，做法那一支以前照寫，
+    # 改掉了已經算好、要留著比較的那一份。做法改了一樣 409；同一份做法再送一次照收。
+    with _client(tmp_path) as client:
+        _files(tmp_path, result)
+        assert client.put("/api/schemes/wall-1", json=result.scheme.model_dump(mode="json")).status_code == HTTPStatus.OK
+        refused = client.put("/api/designs/wall-1", json={"scheme_id": "wall-1", "left_right_symmetry": "off"})
+        assert refused.status_code == HTTPStatus.CONFLICT, refused.json()
+        assert "已經有算好的結果" in refused.json()["error"]
+        assert not (tmp_path / "designs" / "wall-1.json").exists()
+        assert client.put("/api/designs/wall-1", json={"scheme_id": "wall-1"}).status_code == HTTPStatus.OK
+
+
 def test_summary_names_same_or_different_calculation_and_registry(tmp_path: Path) -> None:
     path = _summary_file(tmp_path)
     same = summarize_result(path, "phys-v1:" + "0" * 64,
