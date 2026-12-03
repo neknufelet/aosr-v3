@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self, TypeAlias, overload
 
@@ -60,6 +60,12 @@ Basis: TypeAlias = Literal["simulated", "measured", "approximate"]
 BASIS_LABELS: Final[dict[str, str]] = {"simulated": "模擬，之後要拿實測對照", "measured": "實測", "approximate": "近似"}
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
+
+
+def _exceeds_depth_cap(depth: float, cap: float) -> bool:
+    """總深超過材料自己的上限（#1202-1）：各層照寫下來的數字相加，合起來剛好等於上限時可能多出一格浮點尾數
+    （0.0015＋0.05 得 0.051500000000000004），只放過這一格（``math.nextafter``，上限往上的下一個浮點數），不另加容差數字。"""
+    return depth > math.nextafter(cap, math.inf)
 
 
 class ThicknessSpec(BaseModel):
@@ -214,6 +220,20 @@ _PLATE_MASS: Final = "surface_mass_kg_m2"
 _THICKNESS: Final = "thickness_m"
 
 
+def _sum_layer_depths(depths: Iterable[float]) -> float:
+    """各層深度加總（公尺，``math.fsum``，#1202-5）：每一格都是有限數，加起來（或板重除以密度換板厚）仍可能超出浮點數
+    能表示的範圍；``math.fsum`` 這時拋的 OverflowError（溢位）不是 ValueError，驗證不會把它當成材料錯、會一路變成 500。
+    在這裡轉成白話的 ValueError，存檔與材料清單就走既有的壞資料處理。"""
+    message = "材料的總深度太大，算不出來：請檢查各層厚度、板重和板材密度"
+    try:
+        total = math.fsum(depths)
+    except OverflowError as error:
+        raise ValueError(message) from error
+    if not math.isfinite(total):
+        raise ValueError(message)
+    return total
+
+
 class TunableLayersEntry(_EntryBase):
     """可調多層構造（#1200 第 1 支）：``layers`` 是初值排法（房間側 → 牆、剛背），``variables`` 列出哪一層的哪一格可調。
 
@@ -259,11 +279,11 @@ class TunableLayersEntry(_EntryBase):
     def depth_bounds(self) -> tuple[float, float]:
         """排得出的總深（公尺）：最小、最大；不含材料自己的上限。"""
         depths = [self._layer_depths(index) for index in range(len(self.layers))]
-        return math.fsum(item[0] for item in depths), math.fsum(item[1] for item in depths)
+        return _sum_layer_depths(item[0] for item in depths), _sum_layer_depths(item[1] for item in depths)
 
     def initial_depth_m(self) -> float:
         """初值排法的總深（公尺）。"""
-        return math.fsum(self._layer_depths(index)[2] for index in range(len(self.layers)))
+        return _sum_layer_depths(self._layer_depths(index)[2] for index in range(len(self.layers)))
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -286,9 +306,9 @@ class TunableLayersEntry(_EntryBase):
         cap = self.max_total_depth_m
         if cap is not None:
             low = self.depth_bounds()[0]
-            if low > cap:
+            if _exceeds_depth_cap(low, cap):
                 raise ValueError(f"最薄排法的總深 {low} 已超過材料自己的總深度上限 {cap}")
-            if self.initial_depth_m() > cap:
+            if _exceeds_depth_cap(self.initial_depth_m(), cap):
                 raise ValueError(f"初值總深 {self.initial_depth_m()} 超過材料自己的總深度上限 {cap}")
         return self
 
