@@ -273,7 +273,11 @@ class GradientFollow:
             scheme = Scheme.model_validate_json(self._scheme_path(job_id, adoption).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        return reference_only.scheme_stage_three_block(scheme)
+        try:
+            return reference_only.scheme_stage_three_block(scheme)
+        except reference_only.PurposeNotRegistered as refused:
+            # 用途沒登記（#1223-a）：明細照回進度與紀錄，「注意」改講判斷不了，不整頁回 500、也不默默拿掉。
+            return refused.block
 
     def _baseline_warning(self, job_id: str, view: dict[str, object], adoption: Adoption | None) -> str | None:
         """結果頁會把哪些區當成沒動（:func:`aosr.gui.zone_result.baseline_warning`）：照這一跑開跑時的方案與設計設定；

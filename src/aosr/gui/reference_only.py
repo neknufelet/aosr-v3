@@ -295,12 +295,28 @@ def stage_three_block(walls: Sequence[str], registry: QualityTargets, purpose: s
     return {"sentence": sentence, "why_label": "為什麼", "why": f"{reason}{_WHY}。"}
 
 
+class PurposeNotRegistered(ValueError):
+    """方案用途不在品質登記簿第一階段那幾段裡（方案模型只要求非空，#1223-a）：查不到低頻頻響那一類算到哪裡，第三階段
+    那一句判斷不了。訊息是預覽拒收那一句；``block`` 是每一跑「注意」改講的那一格（鍵同 :func:`stage_three_block`）。"""
+
+    def __init__(self, walls: Sequence[str]) -> None:
+        reason = (f"{'、'.join(walls)}有 VPR（鋼板共振吸音）{_KIND}，但這份方案的「方案用途」不在品質登記簿裡，"
+                  "查不到「低頻頻響」那一類算到哪裡，判斷不了這一跑的分數能不能信；請到方案輸入頁重選方案用途。")
+        super().__init__(reason)
+        self.block: dict[str, object] = {"sentence": f"{'、'.join(walls)}有 VPR：判斷不了這一跑的分數能不能信",
+                                         "why_label": "為什麼", "why": reason}
+
+
 def scheme_stage_three_block(scheme: Scheme) -> dict[str, object] | None:
-    """一份方案的第三階段那一格（預覽、每一跑共用）；沒命中回 None，而且不讀品質登記簿。"""
+    """一份方案的第三階段那一格（預覽、每一跑共用）；沒命中回 None，而且不讀品質登記簿。用途沒登記丟
+    :class:`PurposeNotRegistered`（看得懂的拒收），不讓查登記簿的 KeyError（查無鍵）一路變成 500。"""
     walls = scheme_walls(scheme)
     if not walls:
         return None
-    return stage_three_block(walls, load_quality_targets(config_path("quality_targets.toml")), scheme.purpose)
+    registry = load_quality_targets(config_path("quality_targets.toml"))
+    if scheme.purpose not in {section.name for section in registry.stage_one_sections}:
+        raise PurposeNotRegistered(walls)
+    return stage_three_block(walls, registry, scheme.purpose)
 
 
 def improvement_block(walls: Sequence[str], costed: Mapping[str, bool], in_total: Mapping[str, str], registry: QualityTargets,

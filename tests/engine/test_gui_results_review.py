@@ -100,3 +100,38 @@ def test_one_preview_reads_the_original_scheme_once_and_answers_from_that_one_co
     assert (steady_reads, swapped_reads) == (1, 1)
     assert {key: value for key, value in swapped.items() if key != "surrogate"} == \
         {key: value for key, value in steady.items() if key != "surrogate"}
+
+
+def test_an_unregistered_purpose_gets_a_plain_refusal_in_the_preview_and_a_note_in_the_run(tmp_path: Path) -> None:
+    """#1223-a：方案有「鋼板直接貼在棉上」的構造、用途卻不在品質登記簿（方案模型只要求非空）。修前預覽與每一跑的明細
+    查登記簿第一階段那一段拋 KeyError（查無鍵），兩條路由都回 500。預覽要回看得懂的 400；明細照回進度與紀錄，
+    「注意」那一格改講判斷不了，不默默拿掉。"""
+    import json
+
+    from aosr.gui.gradient_follow import _answer as follow_answer
+    from aosr.gui.gradient_plan import GradientRequest
+    from starlette.responses import JSONResponse
+    from tests.engine._bonded_backing_cases import BONDED_VPR
+    from tests.engine.test_gui_gradient_follow import _follow
+    from tests.engine.test_gui_gradient_jobs import NAME, _data, _jobs
+    from tests.engine.test_gui_vpr_stage3 import _put
+
+    data_dir = _data(tmp_path)
+    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
+    path = data_dir / "schemes" / f"{NAME}.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["purpose"] = "unregistered_room_kind"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    launcher = FakeLauncher()
+    jobs = _jobs(data_dir, launcher)
+    refused = gradient_jobs._answer(lambda: jobs.preview(NAME, GradientRequest()))
+    assert isinstance(refused, JSONResponse) and refused.status_code == 400
+    message = json.loads(bytes(refused.body))["error"]
+    assert "方案用途" in message and "品質登記簿" in message and "unregistered_room_kind" not in message
+    job_id = str(jobs.start(NAME, GradientRequest())["job_id"])
+    detail = follow_answer(lambda: _follow(data_dir, launcher).detail(job_id))
+    assert isinstance(detail, dict) and detail["job_id"] == job_id
+    note = detail["reference_only"]
+    assert isinstance(note, dict) and set(note) == {"sentence", "why_label", "why"}
+    assert str(note["sentence"]).startswith("前牆有 VPR") and "判斷不了" in str(note["sentence"])
+    assert "方案用途" in str(note["why"]) and "unregistered_room_kind" not in str(note["why"])
