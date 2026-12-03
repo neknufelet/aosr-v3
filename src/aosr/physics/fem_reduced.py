@@ -3,7 +3,8 @@
 決策紙 ``docs/decisions/fem-reduced-model-jax-evaluation-for-stage-three.md``。公式照 #610 實驗：
 ``A(ω) = K − k²M + Σ_w (jωρ/Z_w) B_w``，``k² = (ω/c)²``；K、M、各面片 B 跟頻率與材料無關，
 所以投影一次 ``Vᵀ K V``、``Vᵀ M V``、``Vᵀ B_w V``、``Vᵀ b``、``c V`` 之後，每個頻點只解 r×r 的小系統。
-完整解一律走產品的 :func:`~aosr.physics.fem_helmholtz.assemble_helmholtz_system` 與 pydiso，
+完整解的矩陣逐位等於產品的 :func:`~aosr.physics.fem_helmholtz.assemble_helmholtz_system`（長方體走固定非零位置的
+:mod:`aosr.physics.fem_full_pattern`，#1612）、解法是 pydiso，
 每個（材料、頻點）重新分解；殘差超過設定的上限就報錯，不收那個快照、不退回別的解法。
 快照拆成 [Re, Im] 兩欄做未加權的實數 SVD（V 是實數，投影保持複數對稱）。
 這一支只用 numpy／scipy／pydiso，不碰 JAX；:func:`reduced_pressure` 是純陣列函式，之後可換 ``jax.numpy``。
@@ -35,9 +36,11 @@ from aosr.geometry.room_shell_mesh import ShellMesh, generate_room_shell_mesh
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import ShoeboxMesh, WallPartitions, generate_shoebox_mesh
 from aosr.physics.fem_helmholtz import (
-    Impedance, P2Operators, assemble_helmholtz_system, assemble_p2_operators,
-    assemble_zoned_helmholtz_system, checked_impedance_rows, point_source_load,
+    Impedance, P2Operators, assemble_p2_operators, checked_impedance_rows, point_source_load,
 )
+from aosr.physics.fem_helmholtz import _check_impedance as check_impedance
+from aosr.physics.fem_helmholtz import _checked_impedances as checked_wall_impedances
+from aosr.physics.fem_full_pattern import ShoeboxPattern, shoebox_coefficients
 from aosr.physics.fem_shell import ShellOperators, _Pattern, assemble_shell_operators
 
 if TYPE_CHECKING:
@@ -479,6 +482,7 @@ class FullSolver:
         self._anchor: csr_matrix[np.complex128] | None = None
         self._solver: MKLPardisoSolver | None = None
         self._pattern: _Pattern | None = None
+        self._shoebox_patterns: dict[tuple[PatchKey, ...], ShoeboxPattern] = {}
         self.solves = 0
 
     def system(self, frequency_hz: float, walls: BoundaryImpedances) -> csr_matrix[np.complex128]:
@@ -486,25 +490,42 @@ class FullSolver:
         values = patch_values(walls, operators.patch_keys)
         if operators.shell is not None:
             return self._shell_system(frequency_hz, values, operators.shell)
-        if operators.patch_keys != boundary_patches():
-            zones: dict[Wall, dict[str, Impedance]] = {}
-            for (wall, zone), value in values.items():
-                if zone:
-                    if value is None:
-                        raise ValueError("分區一定要有材料阻抗")
-                    zones.setdefault(wall, {})[zone] = value
-            ordered_p2 = replace(operators.p2, zone_boundary_mass={
-                wall: {zone: operators.p2.zone_boundary_mass[wall][zone] for zone in values}
-                for wall, values in zones.items()})
-            return assemble_zoned_helmholtz_system(
-                ordered_p2, frequency_hz=frequency_hz,
-                wall_impedances={wall: value for (wall, zone), value in values.items() if not zone},
-                zone_impedances=zones, density_kg_m3=operators.density_kg_m3,
-                sound_speed_m_s=operators.sound_speed_m_s)
-        return assemble_helmholtz_system(
-            operators.p2, frequency_hz=frequency_hz,
-            wall_impedances={wall: values[(wall, "")] for wall in Wall.all()},
-            density_kg_m3=operators.density_kg_m3, sound_speed_m_s=operators.sound_speed_m_s)
+        return self._shoebox_system(frequency_hz, values)
+
+    def _shoebox_system(self, frequency_hz: float,
+                        values: Mapping[PatchKey, Impedance | None]) -> csr_matrix[np.complex128]:
+        """長方體（含分區）：非零位置只排一次、每次只填數值（#1612），數值與加法順序逐位照
+        :func:`assemble_helmholtz_system`／:func:`assemble_zoned_helmholtz_system`——先整面牆照 ``Wall.all()``，
+        再分區照面片清單裡牆第一次出現的順序、同一面牆的分區照清單順序。剛性（None）的整面牆不加那一項。"""
+        p2 = self._operators.p2
+        whole = {wall: values[(wall, "")] if (wall, "") in values else None for wall in Wall.all()}
+        zones: dict[Wall, dict[str, Impedance]] = {}
+        for (wall, zone), value in values.items():
+            if zone:
+                if value is None:
+                    raise ValueError("分區一定要有材料阻抗")
+                zones.setdefault(wall, {})[zone] = value
+        zoned_walls = set(zones)
+        if any(whole[wall] is not None for wall in zoned_walls) or set(values) != (
+                {(wall, "") for wall in Wall.all() if wall not in zoned_walls}
+                | {(wall, zone) for wall, named in zones.items() for zone in named}):
+            raise ValueError("整面與分區阻抗必須恰好覆蓋各自的牆面")
+        checked_wall_impedances(whole, frequency_hz)
+        for wall, named in zones.items():
+            for value in named.values():
+                check_impedance(value, wall, frequency_hz)
+        keys: list[PatchKey] = [(wall, "") for wall in Wall.all() if whole[wall] is not None]
+        keys += [(wall, zone) for wall, named in zones.items() for zone in named]
+        pattern = self._shoebox_patterns.get(tuple(keys))
+        if pattern is None:
+            pattern = ShoeboxPattern(p2.stiffness, p2.mass, [
+                p2.zone_boundary_mass[wall][zone] if zone else p2.boundary_mass[wall] for wall, zone in keys])
+            self._shoebox_patterns[tuple(keys)] = pattern
+        impedances = [whole[wall] if not zone else zones[wall][zone] for wall, zone in keys]
+        k_squared, coefficients = shoebox_coefficients(
+            frequency_hz, [value for value in impedances if value is not None],
+            density_kg_m3=self._operators.density_kg_m3, sound_speed_m_s=self._operators.sound_speed_m_s)
+        return pattern.system(k_squared, coefficients)
 
     def _shell_system(self, frequency_hz: float, values: Mapping[PatchKey, Impedance | None],
                       shell: ShellLayers) -> csr_matrix[np.complex128]:
