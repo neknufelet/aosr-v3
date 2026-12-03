@@ -348,6 +348,15 @@ def test_a_cut_the_page_would_snap_away_is_not_offered() -> None:
                                           f"把 {{first}} 切到離左牆 0.45～1.50 公尺，{SNAPPED_AWAY}。")
 
 
+
+def test_edges_the_cut_does_not_move_are_not_snapped() -> None:
+    """#1104 r1-2 跟到配對：打數字改框只吸這一次改到的邊（``elevation.js::editSelected``）。r 夾在 p、q 中間那一排，
+    左邊（1.90）離 p、q 的右邊（2.00）只有 10 公分；兩種切法都只搬離左牆那個方向，另一個方向的兩邊照原值不動，網頁不會把它
+    吸到 r 上，兩種都照列。修前四邊都重吸，沒動的右邊被吸到 1.90，兩種都被寫成「會被吸走」。"""
+    found = _found(symmetry_document({"ceiling": [*CEILING_PAIR, ("r", (1.9, 3.0), (1.7, 2.3))]}), {"ceiling": ["p", "q"]})
+    assert found.missed[0].cuts == ("把 {second} 切到離左牆 2.50～3.50 公尺，就和 {first} 配成一對",
+                                    "把 {first} 切到離左牆 0.45～1.50 公尺，就和 {second} 配成一對")
+
 SWEEP_ROUNDS = 1500
 _FACES = ("front", "back", "ceiling", "floor", "side")
 

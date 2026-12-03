@@ -35,7 +35,7 @@ from aosr.gui.params_view import advanced_number
 from aosr.gui.wall_words import LEFT, OPPOSITE, RIGHT, draft_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.reporting.scheme import Scheme
-from aosr.physics.zone_fill import FILL_PREFIX, Box, FillResult, fill_wall, wall_size_m
+from aosr.physics.zone_fill import FILL_PREFIX, Box, FillResult, fill_wall, is_fill_id, wall_size_m
 
 if TYPE_CHECKING:
     from aosr.gui.zone_symmetry import Frame, ZoneFrame
@@ -168,10 +168,19 @@ def _distance(box: Box, u: float, v: float) -> float:
 
 def _source_at(rectangles: Sequence[MaterialBox], u: float, v: float,
                whole: dict[str, object]) -> tuple[str, dict[str, object]]:
-    """照方案順序取第一個蓋住 (u, v) 的區；都沒蓋到取最近的；沒有矩形就是整面那一區。"""
+    """蓋住 (u, v) 的那一區，歸屬跟物理查點同一條（``report_surfaces.rectangle_zone_at``：左閉右開、只有牆最外緣收右端點，
+    落在交界上歸右上那一區）；點在舊分區外（房間改大了）先拉回舊分區的外框再認；沒有矩形就是整面那一區。修前照方案順序
+    取第一個碰到的（或最近的），牆中心落在四區交點時只換區的順序就換材料，也跟物理算的那一區不同（Astra 補審第十一批
+    #1104 r1-3）。舊分區蓋不滿（壞的）才照最近的取。"""
     if not rectangles:
         return WHOLE_WALL_KEY, whole
-    box, material = min(rectangles, key=lambda item: _distance(item[0], u, v))
+    width = max(box.u_m[1] for box, _ in rectangles)
+    height = max(box.v_m[1] for box, _ in rectangles)
+    u, v = min(max(u, 0.0), width), min(max(v, 0.0), height)
+    owned = [(box, material) for box, material in rectangles
+             if (box.u_m[0] <= u < box.u_m[1] or u == box.u_m[1] == width)
+             and (box.v_m[0] <= v < box.v_m[1] or v == box.v_m[1] == height)]
+    box, material = owned[0] if owned else min(rectangles, key=lambda item: _distance(item[0], u, v))
     return box.id, material
 
 
@@ -194,7 +203,7 @@ def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: di
     #1272-1 只替鏡像重切對面加了檢查）。代號照補滿的規矩重編。"""
     # 只看切之前自動補的那幾區：畫的框原樣在的話整塊都在新的框裡；搬走、改小或刪掉的框空出來的地方不另外切成一條
     # （不然搬 5 公分就剩一條窄條切不下去），跟修前一樣照那一塊中心所在的原區認（_inherited）。
-    rectangles = [(box, surface) for box, surface in rectangles if box.id.startswith(FILL_PREFIX)]
+    rectangles = [(box, surface) for box, surface in rectangles if is_fill_id(box.id)]
     if not rectangles:
         return result
     def key(source: str, surface: dict[str, object]) -> str:
@@ -273,7 +282,7 @@ def snap_edges(box: CutBox, others: Sequence[CutBox], width: float, height: floa
     """網頁送框之前的吸邊：框的每一條邊，離牆邊或這一面別的畫框的邊差大於 0、又不到「最小邊扣容差」，就貼到最近的那一條
     （一樣近留先找到的：0、牆寬或牆高，再照別框的順序）。
 
-    跟 ``src/aosr/gui/static/elevation.js`` 的 ``snapEdges`` 是同一把（畫新框、搬框、打數字改框都先過它才送 ``/api/zone-cut``），
+    跟 ``src/aosr/gui/static/elevation.js`` 的 ``snapEdges`` 是同一把（畫新框、搬框先過它才送 ``/api/zone-cut``；打數字改框只吸改到的邊，見 :func:`snap_changed_edges`），
     改一邊要改兩邊；``test_gui_zone_symmetry_browser`` 有一題拿同一批框兩邊各算一次比。伺服器這一份只給
     「左右對稱」列切法時算「照打數字網頁會送出哪個框」，切牆面本身不吸。"""
     reach = MIN_SIDE_M - EDGE_MERGE_TOL
@@ -292,10 +301,24 @@ def snap_edges(box: CutBox, others: Sequence[CutBox], width: float, height: floa
                   v_m=(snap_one(box.v_m[0], v_targets), snap_one(box.v_m[1], v_targets)))
 
 
+def snap_changed_edges(box: CutBox, current: CutBox | None, others: Sequence[CutBox], width: float, height: float) -> CutBox:
+    """打數字改一個已有的框（``elevation.js`` 的 ``editSelected``）：只吸這一次改到的邊，跟 ``current`` 差不到
+    ``EDGE_MERGE_TOL`` 的邊照原值；``current`` 是 None（畫新框）四邊都吸，同 :func:`snap_edges`（#1104 r1-2）。"""
+    snapped = snap_edges(box, others, width, height)
+    if current is None:
+        return snapped
+
+    def edge(typed: tuple[float, float], old: tuple[float, float], moved: tuple[float, float], index: int) -> float:
+        return old[index] if abs(typed[index] - old[index]) <= EDGE_MERGE_TOL else moved[index]
+
+    return CutBox(id=box.id, u_m=(edge(box.u_m, current.u_m, snapped.u_m, 0), edge(box.u_m, current.u_m, snapped.u_m, 1)),
+                  v_m=(edge(box.v_m, current.v_m, snapped.v_m, 0), edge(box.v_m, current.v_m, snapped.v_m, 1)))
+
+
 def _check_drawn(wall: str, boxes: Sequence[Box]) -> None:
     for box in boxes:
-        if box.id.startswith(FILL_PREFIX):
-            raise ZoneCutError(f"牆面 {wall} 分區 {box.id}：畫的框代號不能用 {FILL_PREFIX} 開頭（那是自動補滿用的）")
+        if is_fill_id(box.id):
+            raise ZoneCutError(f"牆面 {wall} 分區 {box.id}：畫的框代號不能是 {FILL_PREFIX} 接數字（那是自動補滿用的）")
         if too_small(box):
             raise ZoneCutError(f"牆面 {wall} 分區 {box.id}：框的寬或高不到最小邊 {MIN_SIDE_M:g} 公尺")
 
@@ -378,7 +401,7 @@ def changes_outside(document: dict[str, object], wall: WallName, zones: Sequence
 
 def _drawn(document: dict[str, object], wall: str) -> list[CutBox]:
     return [CutBox(id=box.id, u_m=box.u_m, v_m=box.v_m) for box, _ in _old_rectangles(_old_entries(document, wall))
-            if not box.id.startswith(FILL_PREFIX)]
+            if not is_fill_id(box.id)]
 
 
 class MirrorChangeError(ZoneCutError):
@@ -718,7 +741,7 @@ def _resize_wall(entries: list[dict[str, object]], wall: str, width: float, heig
     # 跟畫框共用補滿。用調整後的矩形辨認原區，讓自動代號、材料和做法一起沿用；
     # 匯入的方案可能手動細分過補滿格，這些既有接縫也必須保留。
     moved = [box for box, _ in resized]
-    drawn = [box for box in moved if not box.id.startswith(FILL_PREFIX)]
+    drawn = [box for box in moved if not is_fill_id(box.id)]
     filled = fill_wall(wall, width, height, drawn, min_side_m=0.0)
     bounds = {(box.u_m, box.v_m) for box in moved}
     if {(box.u_m, box.v_m) for box in filled.zones} != bounds:

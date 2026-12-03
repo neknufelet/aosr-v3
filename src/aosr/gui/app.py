@@ -51,7 +51,7 @@ from aosr.gui.labels import RESULT_WAITING_TEXT, label_tables
 from aosr.gui.material_curves import material_curve_routes, range_check
 from aosr.gui.material_editor import material_routes
 from aosr.gui.params_view import params_routes
-from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, edit_input, input_defaults, input_preview, on_hard_walls
+from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, edit_input, input_defaults, input_preview, new_room
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.result_list import ResultList, ResultSummary
 from aosr.gui.zone_design import design_routes
@@ -290,7 +290,7 @@ class GuiHandlers:
                                        settings.engine_commit, capabilities_path, save_views=True)
         # 兩區共用同一把鎖：讀清單、查狀態與搬動互斥，封存區只讀自己的計算紀錄。
         self.archive_jobs._lock = self.jobs._lock
-        self.scheme_archive = SchemeArchive(self.jobs)
+        self.scheme_archive = SchemeArchive(self.jobs, searching=lambda name: self.search_jobs.live(name))
         self.archive_delete = ArchiveDelete(self.scheme_archive)
         modal_runner = settings.modal_runner or (sys.executable, "-m", "aosr.reporting.scheme_cli", "modal")
         self.modal_jobs = ModalJobs(self.data_dir, modal_runner, settings.engine_commit, capabilities_path)
@@ -423,7 +423,7 @@ class GuiHandlers:
             return _bad(ValueError(f"不認得的範本：{name}"))
         loaded: object = json.loads((repo_root() / "blueprint" / TEMPLATES[name]).read_text(encoding="utf-8"))
         scheme = Scheme.model_validate(loaded)
-        scheme = on_hard_walls(scheme) if name == "reference" and request.query_params.get("new") == "1" else scheme  # 開新房間
+        scheme = new_room(scheme) if name == "reference" and request.query_params.get("new") == "1" else scheme  # 開新房間
         # 峰谷配對容差：同種的兩個峰（或兩個谷）中心頻率相差不超過它就算同一個，
         # 左右聲道之間（src/aosr/scoring/channel_matching.py::_matched_features）與
         # 座位之間（src/aosr/scoring/listening_area.py::_matched_pairs）都用它；
@@ -647,8 +647,8 @@ class GuiHandlers:
         _scheme_path(self.data_dir, name)
         with self.jobs._lock:
             package = self.scheme_archive.archive(name, [])
-            return {**package.summary(),
-                    "message": f"已刪掉方案「{name}」與 {len(package.result_ids)} 筆結果；在「救回刪掉的」可以救回"}
+        note = self.search_jobs.retire(name, package.package_id)  # 舊搜尋跟著記上封存包（逐塊審主線第一步 #5）
+        return {**package.summary(), "message": f"已刪掉方案「{name}」與 {len(package.result_ids)} 筆結果；在「救回刪掉的」可以救回{note}"}
 
     async def archive_preview(self, request: Request) -> Response:
         try:
@@ -668,8 +668,8 @@ class GuiHandlers:
     async def restore_package(self, request: Request) -> Response:
         try:
             package = self.scheme_archive.restore(request.path_params["package_id"])
-            return JSONResponse({**package.summary(),
-                                 "message": f"已救回方案「{package.scheme_id}」與 {len(package.result_ids)} 筆結果"})
+            note = self.search_jobs.revive(package.package_id)
+            return JSONResponse({**package.summary(), "message": f"已救回方案「{package.scheme_id}」與 {len(package.result_ids)} 筆結果{note}"})
         except (ValueError, OSError) as exc:
             return self._move_error(exc)
 

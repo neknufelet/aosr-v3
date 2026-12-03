@@ -71,7 +71,7 @@ from aosr.materials.library import MeasuredTable
 from aosr.materials.search_library import zone_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.reporting.scheme import FROZEN as SCHEME_CONFIG
-from aosr.physics.zone_fill import FILL_PREFIX, Box, wall_size_m
+from aosr.physics.zone_fill import Box, is_fill_id, wall_size_m
 
 DepthLevel = Literal["zone", "wall", "room"]
 Level = Literal["red", "warn", "note"]
@@ -287,7 +287,7 @@ def _number_pair(value: object) -> tuple[float, float] | None:
 def zone_words(wall: str, key: str, names: Mapping[str, str] = WALL_WORDS) -> str:
     """一區在畫面上叫什麼（擋下的原文給人看，不露內部代號）：牆名照表單（``names``，方案驗得過時是
     ``wall_words`` 排的前後左右，否則 ``labels.WALLS``），區名同逐區表——整面、自動補的寫「自動 代號」、畫的框寫它的代號。"""
-    zone = "整面" if key == WHOLE_WALL_KEY else f"自動 {key}" if key.startswith(FILL_PREFIX) else key
+    zone = "整面" if key == WHOLE_WALL_KEY else f"自動 {key}" if is_fill_id(key) else key
     return f"{names.get(wall, wall)}「{zone}」"
 
 

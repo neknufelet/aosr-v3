@@ -33,7 +33,7 @@ import hashlib
 import json
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Final, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -44,7 +44,14 @@ from aosr.config.material_gradient import (
 from aosr.config.paths import config_path
 from aosr.gradient.depth_fit import fitting_thicknesses
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
+from aosr.materials.construction_models import MountedOnWall
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
+
+if TYPE_CHECKING:
+    from aosr.config.capabilities import CapabilityTable
+    from aosr.config.directivity_defaults import DirectivityDefaults
+    from aosr.materials.construction_models import SurfaceMaterial
+    from aosr.reporting.scheme import Scheme
 
 TRAINING_VERSION: Final = "aosr.gradient.surrogate_training.v1"
 COVERAGE_VERSION: Final = "aosr.gradient.surrogate_training.v2"
@@ -417,5 +424,95 @@ def check_covers(training: Path, materials: SearchMaterials, fixed: Sequence[Fix
                 + _fixed_problems(fixed, trained.fixed)
                 + _fixed_preset_problems(materials.settings, materials.presets, fixed_presets, trained.families)
                 + _fixed_surface_problems(materials.settings, fixed_surfaces, trained.fixed))
+    if problems:
+        raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")
+
+
+def scheme_saved_walls(scheme: Scheme, *, capabilities: CapabilityTable,
+                       directivity: DirectivityDefaults) -> dict[str, SurfaceMaterial | MountedOnWall]:
+    """這一份方案每一片現在存的材料（片名 → 材料，原樣；貼在原牆上的構造照存的整份），跟建模那一刻訓練說明記的
+    「方案存檔」比（固定在方案材料的片開跑時每一步都放它）。只走方案驗證與求解輸入，不載入 JAX（網頁行程也叫）。"""
+    from aosr.gradient.boundary import surface_id
+    from aosr.gradient.start_config import scene_wall_materials
+
+    saved = scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
+    return {surface_id(key): material for key, material in saved.items()}
+
+
+def scheme_original_walls(scheme: Scheme, *, capabilities: CapabilityTable,
+                          directivity: DirectivityDefaults) -> dict[str, SurfaceMaterial]:
+    """這一份方案每一片的原牆（片名 → 材料；貼在原牆上的構造取它記的原牆，同 ``surrogate_training.original_walls``），
+    跟建模那一刻訓練說明記的比（#1100）。"""
+    return original_walls_of(scheme_saved_walls(scheme, capabilities=capabilities, directivity=directivity))
+
+
+def original_walls_of(saved: Mapping[str, SurfaceMaterial | MountedOnWall]) -> dict[str, SurfaceMaterial]:
+    """存的材料換成原牆：貼在原牆上的構造取它記的原牆，其他材料本身就是原牆。"""
+    return {name: material.wall if isinstance(material, MountedOnWall) else material for name, material in saved.items()}
+
+
+def held_walls(saved: Mapping[str, BaseModel | None], fixed_surfaces: Mapping[str, str]) -> dict[str, BaseModel | None]:
+    """固定在方案材料的那幾片（展開到面片的固定面裡值是保留字 ``SCHEME_MATERIAL`` 的）現在存的材料：開跑每一步那幾片都放
+    存的這一份，不交給搜尋（網頁的固定區一律是它）。"""
+    return {name: saved[name] for name, preset in fixed_surfaces.items() if preset == SCHEME_MATERIAL and name in saved}
+
+
+def changed_original_walls(training: Path, originals: Mapping[str, BaseModel | None]) -> tuple[str, ...]:
+    """替身訓練時的原牆跟這一次方案的原牆逐片比，回換過的片名（照名字排；Astra 補審第十二批 #1100）。
+
+    格子代號不算材料（同一份切法換材料共用一份替身），替身卻是照建模那一刻的原牆訓練的：每一組訓練材料裡沒貼的片都是
+    那一份原牆，換了原牆，替身就沒見過（Astra 重現最大差 2.856 dB、尺 0.224 dB）。訓練說明的第一組「全部原牆」記了每一片
+    匯出的材料，就是那一份原牆（``originals`` 是 :func:`scheme_original_walls`）。
+    訓練說明沒有、讀不懂、或沒有全部原牆那一組：回空（不是這條路建的舊替身，不猜，之後的閘門照舊各自核）。"""
+    sets = _trained_sets(training)
+    trained = sets.get("original")
+    return () if trained is None else _changed(trained, originals, set(trained) | set(originals))
+
+
+def changed_held_walls(training: Path, held: Mapping[str, BaseModel | None]) -> tuple[str, ...]:
+    """固定在方案材料的片（:func:`held_walls`）現在存的跟建模那一刻訓練說明記的「方案存檔」逐片比，回換過的片名。
+
+    原牆沒換、只換了貼在原牆上的構造（例如固定區換成別的板或微孔板），替身每一步都算那一片放新的，訓練卻只見過舊的
+    （審查 #1100 補）。存檔跟原牆一樣時訓練說明只記全部原牆那一組，那一份就是當時的存檔。都沒有：回空（同上，不猜）。"""
+    sets = _trained_sets(training)
+    trained = sets.get("saved", sets.get("original"))
+    return () if trained is None else _changed(trained, held, set(held))
+
+
+def _changed(trained: Mapping[str, object], now: Mapping[str, BaseModel | None], names: Collection[str]) -> tuple[str, ...]:
+    dumped = {name: None if material is None else material.model_dump(mode="json") for name, material in now.items()}
+    return tuple(sorted(name for name in names
+                        if name not in trained or name not in dumped or trained[name] != dumped[name]))
+
+
+def _trained_sets(training: Path) -> dict[str, dict[str, object]]:
+    """訓練說明裡每一片都同一種（全部原牆 ``original``、方案存檔 ``saved``）的那幾組匯出的材料（種類 → 片名 → 材料文件）；
+    讀不到、讀不懂或沒有就少那一種。"""
+    try:
+        document = json.loads(training.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    found: dict[str, dict[str, object]] = {}
+    entries = document.get("training") if isinstance(document, dict) else None
+    for entry in entries if isinstance(entries, list) else ():
+        faces = entry.get("faces") if isinstance(entry, dict) else None
+        materials = entry.get("materials") if isinstance(entry, dict) else None
+        if not (isinstance(faces, dict) and faces and isinstance(materials, dict)):
+            continue
+        kinds = {face.get("kind") if isinstance(face, dict) else None for face in faces.values()}
+        if len(kinds) == 1 and (kind := next(iter(kinds))) in ("original", "saved"):
+            found.setdefault(str(kind), dict(materials))
+    return found
+
+
+def check_original_walls(training: Path, originals: Mapping[str, BaseModel | None],
+                         held: Mapping[str, BaseModel | None] | None = None) -> None:
+    """原牆換過、或固定在方案材料的片存的換過就拒收、點名哪幾片（要重建替身，網頁照「替身核不過、要重建」那一條走）；
+    見 :func:`changed_original_walls` 與 :func:`changed_held_walls`（``held`` 是 :func:`held_walls`）。"""
+    problems = []
+    if changed := changed_original_walls(training, originals):
+        problems.append(f"原牆換過（{'、'.join(changed)}），這份替身是照換之前的原牆訓練的")
+    if held and (moved := changed_held_walls(training, held)):
+        problems.append(f"固定的片存的材料換過（{'、'.join(moved)}），這份替身是照換之前的存檔訓練的")
     if problems:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")
