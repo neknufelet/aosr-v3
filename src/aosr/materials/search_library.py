@@ -51,6 +51,10 @@ SNAPSHOT_VERSION: Final = "aosr.material_gradient_materials.v1"
 # v2（#1082 段 2-3b）：快照裡另有准用清單點名的使用者固定材料；只在有那種材料時寫，沒有照舊寫 v1（逐位不變）。
 SNAPSHOT_VERSION_WITH_FIXED: Final = "aosr.material_gradient_materials.v2"
 SNAPSHOT_FILE: Final = "materials.json"
+# 材料庫裡已經有一筆掛了構造預設的使用者可最佳化材料（#1468 N-03：修前網頁存檔收下）：開跑把整份材料庫接成家族，
+# 這一筆不管方案選不選都擋；拒收句講明這件事與怎麼修。材料頁存檔現在會拒收（原樣重存也拒），所以修法是複製一份再刪舊的。
+_PRESET_LINKS_FIX: Final = ("材料庫裡有這一筆，不管這次方案有沒有選它，搜尋都開不了。請到材料頁把這一筆複製成新材料"
+                            "（複本不帶這兩格）、存好後刪掉這一筆，或直接編輯材料庫檔把這兩格清空，再開搜尋")
 
 
 class PresetMaterial(Protocol):
@@ -138,10 +142,10 @@ def _family(entry: OptimizableEntry, known_presets: frozenset[str],
                        ("template_preset（換樣板構造）", () if entry.template_preset is None else (entry.template_preset,))):
         missing = [item for item in ids if item not in known_presets]
         if missing:
-            raise MaterialsRefused(f"{_name(entry)}的 {field} 填了不存在的構造預設代號 {missing}，搜尋不開")
+            raise MaterialsRefused(f"{_name(entry)}的 {field} 填了不存在的構造預設代號 {missing}，搜尋不開；{_PRESET_LINKS_FIX}")
         if ids:
-            raise MaterialsRefused(f"{_name(entry)}的 {field} 有填：使用者材料不能掛構造預設（這兩格只給內建材料對應舊家族用），"
-                                   "請清掉這一格再開搜尋")
+            raise MaterialsRefused(f"{_name(entry)}的 {field} 有填：使用者材料不能掛構造預設（這兩格只給內建材料對應舊家族用）；"
+                                   + _PRESET_LINKS_FIX)
     porous, cavity = entry.porous_thickness, entry.cavity
     if cavity is not None:
         floor = export.cavity_floor_problem(float(cavity.range_m[0]), adjustable=cavity.adjustable)

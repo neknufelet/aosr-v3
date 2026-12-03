@@ -702,10 +702,11 @@ def _tuning_sample(full: bool = True) -> dict[str, object]:
                                 "porous_thickness": {"range_m": [.037, .073], "initial_m": .037,
                                                      "adjustable": True, "choices_m": [.037, .073]}}
     if full:
+        # 不帶 preset_members（屬於這組的構造預設）／template_preset（換樣板構造）：使用者材料存檔會拒收（#1468 N-03）。
         porous.update(flow_resistivity_source="catalog", model="wilson_2015", porosity=.94, tortuosity=1.17)
         entry.update(cavity={"adjustable": True, "range_m": [0, .09], "initial_m": .027, "choices_m": None},
-                     max_total_depth_m=.15, suggested_total_depth_m=.085, preset_members=["woven_trial"],
-                     template_preset="woven_trial", links=["https://example.org/woven"], notes=["自編試片\n第二面"])
+                     max_total_depth_m=.15, suggested_total_depth_m=.085,
+                     links=["https://example.org/woven"], notes=["自編試片\n第二面"])
     return entry
 
 
