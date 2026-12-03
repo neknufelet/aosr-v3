@@ -274,6 +274,23 @@ def test_start_depth_is_judged_from_the_start_construction_not_the_family_templa
         designs_with_max_depths(gapped, settings, {"x0": 0.06})
 
 
+def test_cli_allowed_check_counts_the_start_construction() -> None:
+    """Astra 補審第十一批 #1118 r1-2 再查：起跑入口改照起跑構造之後，命令列開跑還有第二道（准用清單對上限，
+    ``check_depth_targets``）照換樣板構造判。准用清單只列 glass_wool_48k、x0 上限 60 mm、起跑是無空腔 50 mm 棉板：
+    起跑設計放得下，修前那一道判成「一組都放不進」拒收。起跑構造有空腔的同一面照舊拒收（50 mm 加 30 mm 放不進 60 mm）。"""
+    from aosr.gradient import cli
+
+    settings = _with_wool_48k(cavity_range_m=[0.03, 0.25])
+    presets = ["glass_wool_48k_50mm" if name == "x0" else GAP50 for name in search.wall_surface_ids()]
+    designs = run.designs_for(presets, settings, kept=_kept(), max_depths={"x0": 0.06})
+    expanded = cli._checked_allowed({"x0": ("glass_wool_48k",)}, designs, settings, {}, {"x0": 0.06}, run.presets_table())
+    assert expanded == {"x0": ("glass_wool_48k",)}
+    surfaces = tuple((design.surface_id, design.preset_id) for design in designs)
+    with pytest.raises(ValueError, match="x0 可選的材料組一組都放不進深度上限"):
+        check_depth_targets(surfaces, settings, fixed_surfaces={}, max_depths={"x0": 0.06},
+                            allowed={"x0": ("glass_wool_48k",)}, fixed_materials={}, start_cavities={"x0": True})
+
+
 # ---- 換樣板候選 ----
 
 def test_alternatives_drop_families_that_do_not_fit_and_nothing_else() -> None:
