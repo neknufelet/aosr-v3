@@ -173,28 +173,40 @@ async function getJson(path) {
   return data;
 }
 
+let follows = 0;  // follow() 第幾次：只收最新那一次，舊的那次晚到不准寫進排名（主線審查第一步第 21 條）
 async function follow() {
   clearTimeout(timer);
   timer = null;
   const name = savedName();
   if (!name || !byId("room-search")) return;
+  const turn = ++follows;
+  let failed = false;
   try {
     const listing = await getJson("/api/search-jobs");
     const mine = (listing.jobs || []).filter((item) => item.scheme_id === name && item.stage_one)
       .sort((a, b) => b.created_at - a.created_at)[0] || null;
-    if (savedName() !== name) return;
+    if (savedName() !== name || turn !== follows) return;
+    // 找到的是另一場：先丟掉上一場的房型與選的那一間，新那一場的房型讀不到也不准留著給人採用（主線審查第一步第 23 條，
+    // 同 02 的 #1137 r2-N1）。
+    if (mine?.job_id !== job?.job_id) {
+      job = mine; rooms = null; chosen = 0; shown = null; drawnFor = null;
+      window.drawRoom3d?.();
+    }
     const found = mine?.search_id ? await getJson(`/api/search-jobs/${mine.job_id}/rooms`) : null;
-    if (savedName() !== name) return;  // 等房型清單時換了方案：這一份是上一份的，不畫、不留
+    if (savedName() !== name || turn !== follows) return;  // 等房型清單時換了方案或又追了一次：歸後來那一次管，不畫、不留
     job = mine;
     rooms = found;
   } catch (error) {
+    if (turn !== follows) return;
+    failed = true;
     byId("room-search-note").textContent = `搜房型的進度讀不到：${error.message}`;
   }
   if (running() && rooms?.best && !rooms.rooms.length) { shown = rooms.best; window.drawRoom3d?.(); }
   if (!rooms?.rooms?.length && !running()) shown = null;
   renderList();
   renderGo();
-  if (running()) timer = setTimeout(follow, POLL_MS);
+  // 讀不到也繼續追（第 23 條）：那一場搜完了也一樣，不然新那一場的房型要等人重新整理才看得到。
+  if (running() || failed) timer = setTimeout(follow, POLL_MS);
 }
 
 // 3D 要畫的那一份（room3d.js 問這裡）：選了一間或搜尋中的第一名就換成那一間，座位點跟著那一間走；不然照表單。

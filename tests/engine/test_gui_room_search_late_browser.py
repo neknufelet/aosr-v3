@@ -1,6 +1,8 @@
 """01 頁底搜房型結果的先後順序（主線審查第一步第 21、22b、23 條，#1468）：
 
 - 第 22b 條：同一份方案前後兩場、都選第 1 間，前一場那一間的頻響晚到——不准蓋掉後一場的頻響。
+- 第 21 條：頁底前後跟了兩次，第一次那份房型清單晚到——不准把排名換回第一場。
+- 第 23 條：找到第二場、它的房型清單讀不到——第一場的房型不准還留著能採用，而且要繼續追、讀到了就列第二場的。
 
 搜尋端點換成假的回覆（只考頁面這一段），方案是考卷自編的長 7、寬 6、高 3.2 公尺房間（``_room``），不是哪一間真的房間。"""
 from __future__ import annotations
@@ -74,5 +76,79 @@ def test_an_earlier_runs_curve_landing_late_does_not_replace_the_later_runs(brow
         page.wait_for_timeout(300)
         lines = page.evaluate("() => document.querySelectorAll('#room-search-chart svg polyline').length")
         assert lines == 2, f"第一場那一間的頻響晚到，蓋掉了第二場的（剩 {lines} 條）"
+        assert "/search-start" not in page.url
+        assert watched.page_errors == []
+
+
+def test_rooms_of_an_older_follow_landing_late_do_not_bring_the_earlier_run_back(browser: Browser, tmp_path: Path) -> None:
+    """第 21 條（01）：第一場搜房型中，按「停止」後那一次跟到的房型清單扣住；再按一次「停止」，這一次跟到第二場、
+    排名先畫好；再放第一次那份——頁底照樣是第二場的房型，不准換回第一場。"""
+    data = _setup(tmp_path)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1", state="searching", stop=True)]},
+                                  "/api/search-jobs/j1/rooms": _rooms(_row(3, 7.0, curves=2)),
+                                  "/api/search-jobs/j2/rooms": _rooms(_row(5, 7.5, curves=2))}
+    held: dict[str, list[Route]] = {}
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        _answer(page, base, replies, held)
+        page.route(f"{base}/api/search-jobs/*/stop", lambda route: route.fulfill(json={}))
+        page.goto(base)
+        _opened(page, ROOM)
+        listed = page.locator("#room-search-list")
+        page.wait_for_function("document.getElementById('room-search-list').textContent.includes('7 × 6')")
+        held["/api/search-jobs/j1/rooms"] = []
+        page.locator("#room-search-stop").click()
+        older = _until(page, held["/api/search-jobs/j1/rooms"])
+        held.pop("/api/search-jobs/j1/rooms")
+        replies["/api/search-jobs"] = {"jobs": [_job("j2", created=2), _job("j1")]}
+        page.locator("#room-search-stop").click()
+        page.wait_for_function("document.getElementById('room-search-list').textContent.includes('7.5 × 6')")
+        landed: list[str] = []
+        page.on("requestfinished", lambda request: landed.append(request.url) if request.url.endswith("/j1/rooms") else None)
+        older.fulfill(json=_rooms(_row(3, 7.0, curves=2)))
+        for _ in range(200):
+            if landed:
+                break
+            page.wait_for_timeout(25)
+        page.wait_for_timeout(300)
+        shown = listed.text_content() or ""
+        assert "7.5 × 6" in shown, f"第一次那份房型晚到，頁底換回了第一場：{shown}"
+        assert page.locator("#room-search-stop").is_hidden(), "第二場已經搜完，停止鈕卻跟著第一場那份舊回覆回來了"
+        assert watched.page_errors == []
+
+
+def test_a_newer_run_whose_rooms_cannot_be_read_hides_the_old_rooms_and_keeps_following(browser: Browser, tmp_path: Path) -> None:
+    """第 23 條：第一場搜完、列著房型；別處開了第二場，按採用時換過去，第二場的房型清單回 503——
+    第一場的房型不准還留著能採用；過 5 秒再讀一次，讀到了就列第二場的。"""
+    data = _setup(tmp_path)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]},
+                                  "/api/search-jobs/j1/rooms": _rooms(_row(3, 7.0, curves=2))}
+    failing: list[str] = []
+
+    def newer(route: Route) -> None:
+        if failing:
+            route.fulfill(status=503, json={"error": "考卷：這一次讀不到"})
+        else:
+            route.fulfill(json=_rooms(_row(5, 7.5, curves=2)))
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440, fake_clock=True) as watched:
+        page = watched.page
+        _answer(page, base, replies, {})
+        page.route(f"{base}/api/search-jobs/j2/rooms", newer)
+        page.goto(base)
+        _opened(page, ROOM)
+        link = page.locator("#to-step-02")
+        page.wait_for_function("document.getElementById('to-step-02').textContent === '用第 1 間，下一步'")
+        replies["/api/search-jobs"] = {"jobs": [_job("j2", created=2), _job("j1")]}
+        failing.append("on")
+        link.click()  # 採用前重核清單：看到第二場，換過去、不採用
+        page.wait_for_function("document.getElementById('room-search-note').textContent.includes('考卷：這一次讀不到')")
+        page.wait_for_timeout(200)
+        text = link.text_content()
+        assert text == "下一步", f"第二場的房型讀不到，第一場的房型卻還能採用：{text}"
+        assert page.locator("#room-search-result").is_hidden()
+        failing.clear()
+        page.clock.run_for(5_000)
+        page.wait_for_function("document.getElementById('room-search-list').textContent.includes('7.5 × 6')")
+        assert link.text_content() == "用第 1 間，下一步"
         assert "/search-start" not in page.url
         assert watched.page_errors == []
