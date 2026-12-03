@@ -181,9 +181,10 @@ function methodWords(group) {
 function shownOf(mode) { return {search: "search", fixed: "fixed", keep_original: "still", unknown: "unknown"}[mode]; }
 function hoverWords(item) {
   const mode = zoneMethodMode(item.method);
-  if (mode === "unknown") return `${zoneWhereText(item)}：${uncertainWords(item.construction)}`;
   // 這一區的材料是「鋼板直接貼在棉上」的構造（#1208）：滑過去的說明接那一句（圖上寫不下字的區也看得到）。
+  // 看不出是哪一筆的區也接（#1247-f：沒動的原牆就是自己那一筆構造，修前這一支先回、那一句漏掉）。
   const reference = zoneReferenceOnly(item.zone.material, item.wall, item.key) ? `；${zoneReference.sentence}` : "";
+  if (mode === "unknown") return `${zoneWhereText(item)}：${uncertainWords(item.construction)}${reference}`;
   const behind = mode === "search" && mapBacking(item) ? `，${mapBacking(item)}` : "";
   return `${zoneWhereText(item)}：${mode === "fixed" ? `${ZONE_MODE_WORDS.fixed}：${pastedWords(item)}` : ZONE_MODE_WORDS[mode]}${behind}${reference}`;
 }
