@@ -37,6 +37,9 @@ function showZoneLimits(generation) {
   const active = document.activeElement;
   const focused = active?.id && inLimitArea(active) ? active.id : null;
   if (typeof renderElevation === "function") renderElevation();
+  // 01 門窗那一列認自製門窗要看 03 選料的判決（picked_constructions）：判決到了也重畫，不然開頁那一下判決還沒到、
+  // 自製窗一直不算開口（逐塊審主線第二步「材料庫與設計器」高 6）。正在打門窗尺寸時它自己延後。
+  window.renderInitialMaterials?.();
   if (!focused) return;
   const again = document.getElementById(focused);
   again?.focus();

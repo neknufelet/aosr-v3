@@ -793,8 +793,8 @@ let deleting = false;
 window.addEventListener("pageshow", () => { window.leavingAsked = false; });
 // 頁內連結那一問已經答過（存好了、或選了「不存走」）：home.js 設 leavingAsked，這裡不再問第二次。
 window.addEventListener("beforeunload", event => {
-  if (window.leavingAsked || (!autosaving && !autosaveWanted(true))) return;
-  if (!autosaving) runAutosave(true);
+  if (window.leavingAsked || (!autosaving && !autosaveWanted(true) && !measuredDraftsPending())) return;
+  if (!autosaving && autosaveWanted(true)) runAutosave(true);
   event.preventDefault();
   event.returnValue = true;
 });
