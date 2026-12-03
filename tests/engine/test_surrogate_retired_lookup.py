@@ -12,9 +12,8 @@ from pathlib import Path
 import pytest
 
 from aosr.gradient import run
-from aosr.gradient.run import located_surrogate
 from aosr.gradient.surrogate_build import _install
-from aosr.gradient.surrogate_files import MODEL_FILE
+from aosr.gradient.surrogate_files import MODEL_FILE, located_surrogate
 from aosr.physics.fem_reduced_receipt import receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
 

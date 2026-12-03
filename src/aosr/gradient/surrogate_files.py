@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.material_gradient import FIXED_TARGET_PREFIX
+from aosr.physics.fem_reduced_store import manifest_path
 
 PROGRESS_FILE: Final = "progress.json"
 RESULT_FILE: Final = "result.json"
@@ -170,6 +172,24 @@ def read_retired(slot: Path) -> tuple[RetiredCopy, ...]:
         return RetiredCopies.model_validate_json((slot / RETIRED_FILE).read_text(encoding="utf-8")).copies
     except (OSError, ValueError):
         return ()
+
+
+def located_surrogate(recorded: Path, manifest_digest: str) -> Path:
+    """開始時記的那一份替身現在在哪：格子裡的摘要對得上就是格子；換過（``replace``）就照格子旁邊那張紀錄找同摘要的
+    那一份，而且重讀那一份自己的 manifest 確認摘要沒變。都找不到交回原路徑，由呼叫端照舊核摘要、拒收並講摘要變了。"""
+    candidates = [recorded, *(Path(copy.folder) / recorded.name for copy in read_retired(recorded.parent)
+                              if copy.manifest_sha256 == manifest_digest)]
+    return next((candidate for candidate in candidates if _manifest_digest(candidate) == manifest_digest), recorded)
+
+
+def _manifest_digest(npz: Path) -> str | None:
+    """那一份替身 manifest 記的整份摘要；讀不到或讀不懂回 None（不算對得上）。"""
+    try:
+        document = json.loads(manifest_path(npz).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    found = document.get("manifest_sha256") if isinstance(document, dict) else None
+    return found if isinstance(found, str) else None
 
 
 def _per_round(progress: SurrogateProgress) -> tuple[float, int] | None:
