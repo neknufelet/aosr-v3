@@ -127,6 +127,47 @@ def test_speaker_outside_or_inside_solid_is_blocked(settings: RoomShellImportSet
     assert_blocked(check_room_shell(buried, settings), "placement_in_solid")
 
 
+def _room_with_placement_obstacle() -> RoomShell:
+    solid = Solid("測試塊", box(1, 1, 1, 3, 3, 2, "Panel", inward=False))
+    room = good_room()
+    speaker = replace(room.speakers[0], position=(0.5, 1, 1.1))
+    return replace(room, solids=(solid,), speakers=(speaker,))
+
+
+def test_solid_surface_blocks_seats_and_regular_speakers(settings: RoomShellImportSettings) -> None:
+    room = _room_with_placement_obstacle()
+    xyz: tuple[Vec3, ...] = ((1, 2.1, 1.4), (3, 2.1, 1.4), (2.1, 1, 1.4),
+                             (2.1, 3, 1.4), (2.1, 2, 1), (2.1, 2, 2))
+    seats = (*room.seats, *(Placement("SEAT", point, (-1, 0, 0)) for point in xyz))
+    speakers = tuple(Placement("SPK_FLOOR", point, (1, 0, 0)) for point in xyz[:2])
+    report = check_room_shell(replace(room, seats=seats, speakers=speakers), settings)
+    assert_blocked(report, "placement_in_solid")
+    contacts = [problem for problem in report.problems if problem.code == "placement_in_solid"]
+    assert len(contacts) == len(seats) - 1 + len(speakers)
+    for kind, points in (("座位", xyz), ("喇叭", xyz[:2])):
+        for x, y, z in points:
+            position = f"（x {x:.2f}、y {y:.2f}、z {z:.2f} 公尺）"
+            assert any(problem.blocking and problem.text.startswith(f"{kind}{position}貼在造型「測試塊」的表面上")
+                       for problem in contacts)
+
+
+def test_solid_surface_allows_in_wall_speakers(settings: RoomShellImportSettings) -> None:
+    room = _room_with_placement_obstacle()
+    speakers = tuple(Placement(room_shell.IN_WALL_SPEAKER, (x, 2.1, 1.4), (1, 0, 0)) for x in (1, 3))
+    report = check_room_shell(replace(room, speakers=speakers), settings)
+    assert report.ok, report.problems
+
+
+def test_solid_placement_control_inside_and_clear_of_surface(settings: RoomShellImportSettings) -> None:
+    room = _room_with_placement_obstacle()
+    seat = replace(room.seats[0], position=(2.0, 2.1, 1.4))
+    buried = check_room_shell(replace(room, seats=(seat,)), settings)
+    assert_blocked(buried, "placement_in_solid")
+    assert any("在造型「測試塊」裡面" in problem.text for problem in buried.problems)
+    clear = check_room_shell(replace(room, seats=(replace(seat, position=(3.01, 2.1, 1.4)),)), settings)
+    assert clear.ok, clear.problems
+
+
 def test_seats_and_speakers_must_exist(settings: RoomShellImportSettings) -> None:
     room = good_room()
     missing = check_room_shell(replace(room, speakers=(), seats=()), settings)

@@ -376,6 +376,13 @@ def _label(item: Placement) -> str:
     return f"{name} {item.kind}（x {x:.2f}、y {y:.2f}、z {z:.2f} 公尺）"
 
 
+def _plain_label(item: Placement) -> str:
+    """給人看的位置說明，不帶元件名（元件名是英文代號）。"""
+    x, y, z = item.position
+    name = "喇叭" if item.kind in SPEAKER_KINDS else "座位"
+    return f"{name}（x {x:.2f}、y {y:.2f}、z {z:.2f} 公尺）"
+
+
 def _solid_problems(room: RoomShell, settings: RoomShellImportSettings) -> list[Problem]:
     """每個造型自己封閉、朝外、而且整塊在外殼裡（貼著外殼的頂點也算在裡面）。"""
     problems = []
@@ -392,12 +399,20 @@ def _solid_problems(room: RoomShell, settings: RoomShellImportSettings) -> list[
         if not room.shell:
             continue
         # 一個造型可以含多個封閉塊；重疊區在兩塊材料裡，分塊判再取聯集才不會把交點抵消。
+        # 貼在表面上的點另外判：射線奇偶在表面上看方向，同一塊的相對兩面會判得相反。
         buried = np.zeros(len(placements), dtype=np.bool_)
+        touching = np.zeros(len(placements), dtype=np.bool_)
         for piece in pieces:
-            buried |= _inside_mask(centers, piece, settings.weld_m)
-        for item, inside_solid in zip(placements, buried, strict=True):
+            on_surface = _on_surface_mask(centers, piece, settings.weld_m)
+            buried |= _inside_mask(centers, piece, settings.weld_m) & ~on_surface
+            touching |= on_surface
+        for item, inside_solid, flush in zip(placements, buried, touching, strict=True):
             if inside_solid:
                 problems.append(Problem("placement_in_solid", True, f"{_label(item)}在{where}裡面"))
+            elif flush and item.kind != IN_WALL_SPEAKER:
+                # 照外殼那一條：只有嵌牆喇叭可以貼著面，其餘貼在造型表面一律擋。
+                problems.append(Problem("placement_in_solid", True,
+                                        f"{_plain_label(item)}貼在{where}的表面上，請往外挪一點"))
         points = _corners(solid.triangles).reshape(-1, 3)
         inside = _inside_mask(points, room.shell, settings.weld_m) | _on_surface_mask(points, room.shell, settings.weld_m)
         if not bool(inside.all()):
