@@ -223,20 +223,47 @@ def test_partially_hidden_wall_visible_area_reaches_the_solve(settings: RoomShel
     assert visible_areas.sum() + geometry.hidden_area_m2 == pytest.approx(original_areas.sum())
 
 
-@pytest.mark.parametrize("shift", [0.0, 0.03])
-def test_thin_slats_flush_on_a_wall_hide_exactly_their_footprint(settings: RoomShellImportSettings,
-                                                                 shift: float) -> None:
-    """#1319-4：x0 牆貼兩根 0.06×2.6 m 的細板條（審查用 8 根，兩根就重現同樣兩種錯、算得快），牆可見面積要扣掉
-    板條貼牆的那一塊，而且整排沿牆挪 3 cm 不變。修前用每格幾個取樣點看得到的比例估：板條落在取樣點之間就一根都沒扣
-    （12.0），挪 3 cm 又扣錯（11.71875）。"""
+def _slat_room(shift: float) -> tuple[RoomShell, float]:
+    """x0 牆貼兩根 0.06×2.6 m 的細板條（審查用 8 根，兩根就重現同樣兩種錯、算得快）；回房間與板條貼牆的總面積。"""
     width, height, depth = 0.06, 2.6, 0.05
     starts = [0.01 + 0.5 * i + shift for i in range(2)]
     slats = (Solid("板條", tuple(triangle for y in starts
                                  for triangle in _box((0.0, y, 0.2), (depth, y + width, 0.2 + height), 1, inward=False,
                                                       names={wall: "Slat" for wall in IMPEDANCE}))),)
-    faces = _faces(_shoebox_shell(1, slats), settings)
+    return _shoebox_shell(1, slats), len(starts) * width * height
+
+
+@pytest.mark.parametrize("shift", [0.0, 0.03])
+def test_thin_slats_flush_on_a_wall_hide_exactly_their_footprint(settings: RoomShellImportSettings,
+                                                                 shift: float) -> None:
+    """#1319-4：牆可見面積要扣掉板條貼牆的那一塊，而且整排沿牆挪 3 cm 不變。修前用每格幾個取樣點看得到的比例估：
+    板條落在取樣點之間就一根都沒扣（12.0），挪 3 cm 又扣錯（11.71875）。"""
+    room, footprint = _slat_room(shift)
+    faces = _faces(room, settings)
     visible = shell_late_geometry(faces).layer_areas()[faces.layers.index("x0")]
-    assert visible == pytest.approx(W * H - len(starts) * width * height)
+    assert visible == pytest.approx(W * H - footprint)
+
+
+def test_thin_slats_hide_their_footprint_in_a_single_precision_room_away_from_the_origin(
+        settings: RoomShellImportSettings) -> None:
+    """#1319-4 第二版：同一排板條，整間房轉 30 度、離原點 20 m、座標存成單精度（Rhino 網格頂點）。第一版要求兩邊頂點
+    都在對方平面 1 µm 內，6 cm 寬的板背法線被進位一歪、量到 4 m 外的牆角就超過，一對都配不到，退回取樣估的 12.0。"""
+    room, footprint = _slat_room(0.0)
+    angle = math.radians(30.0)
+
+    def moved(point: Corner) -> Corner:
+        x, y, z = point
+        far = np.array((math.cos(angle) * x - math.sin(angle) * y + 20.3, math.sin(angle) * x + math.cos(angle) * y + 13.7,
+                        z + 0.1)).astype(np.float32)
+        return (float(far[0]), float(far[1]), float(far[2]))
+
+    def placed(triangles: tuple[LayerTriangle, ...]) -> tuple[LayerTriangle, ...]:
+        return tuple(LayerTriangle(t.layer, moved(t.a), moved(t.b), moved(t.c)) for t in triangles)
+
+    faces = _faces(RoomShell("m", placed(room.shell), tuple(Solid(s.name, placed(s.triangles)) for s in room.solids),
+                             (), ()), settings)
+    visible = shell_late_geometry(faces).layer_areas()[faces.layers.index("x0")]
+    assert visible == pytest.approx(W * H - footprint)
 
 
 def test_scattering_of_a_layer_nobody_sees_does_not_move_the_room_average(settings: RoomShellImportSettings) -> None:
