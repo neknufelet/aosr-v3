@@ -184,7 +184,10 @@ def test_a_size_sent_after_the_door_changed_elsewhere_keeps_the_other_three(tmp_
         width.fill("1.2")
         # 別處把門改矮（照 elevation.js 縮放那一下直接改方案裡那一區），收尾重畫這一塊：正在打字，延後。
         page.evaluate(SHORTEN_DOOR)
-        width.press("Tab")
+        # 「寬」那一格是等 Tab 的焦點落定才送（initial_materials.js 的 field，下一輪計時器），送之前頁面不鎖：雲端擠時那一輪晚到，
+        # 光等 !inputBusy 會在還沒送之前就放行、先存了舊的 0.9。等切牆那一下真的回來，再等鎖放開。
+        with page.expect_response("**/api/zone-cut"):
+            width.press("Tab")
         page.locator("#initial-materials").get_by_role("button", name="門窗", exact=False).first.focus()
         page.wait_for_function("!inputBusy")
         _save(page)
@@ -213,7 +216,9 @@ def test_after_a_size_is_taken_the_cursor_is_in_the_next_field(tmp_path: Path, b
         page.wait_for_function("!inputBusy")
         width = editor.locator(".initial-opening").get_by_label("寬")
         width.fill("1")
-        width.press("Tab")
+        # 等切牆那一下真的回來（送之前頁面不鎖，畫面上的 1 是打的），下面的焦點才是切完放回去的那一個。
+        with page.expect_response("**/api/zone-cut"):
+            width.press("Tab")
         expect(editor.locator(".initial-opening").get_by_label("寬")).to_have_value("1")
         page.wait_for_function("!inputBusy")
         expect(editor.locator(".initial-opening").get_by_label("高")).to_be_focused()
@@ -279,7 +284,10 @@ def test_two_doors_a_move_and_a_delete_leave_exactly_those_doors_and_the_wall_ar
         _pick(page, 1)
         second = editor.locator(".initial-opening").get_by_label("離左")
         second.fill("4")
-        second.press("Tab")
+        # 等這一下真的送出去（同上：送之前頁面不鎖，畫面上的 4 是打的不是切完畫的），不然存的是舊位置，晚到的那一刀還會算進下面的 cuts。
+        with page.expect_response("**/api/zone-cut"):
+            second.press("Tab")
+        page.wait_for_function("!inputBusy")
         expect(editor.locator(".initial-opening").get_by_label("離左")).to_have_value("4")
         _save(page)
         assert len(_openings(tmp_path, DOOR)) == 2, _front(tmp_path)
