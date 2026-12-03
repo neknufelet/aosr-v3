@@ -258,6 +258,27 @@ function moveAround(distance) {
   }, "now-message");
 }
 window.moveSearchAround = moveAround;
+// 周圍點整組搬回主位旁邊（search_start.js 的 aroundShift 判、算平移；彼此間距不變，只動周圍點）：照剛讀回的那一份算，不照畫面上的事實。
+function moveAroundBack() {
+  later(async () => {
+    const next = structuredClone(await current());
+    const points = next.receiver_set.points, primary = points.find((point) => point.role === "primary").position_m;
+    const around = points.filter((point) => point.role === "surrounding");
+    const shift = window.searchAroundShift(around.map((point) => point.position_m.map((value, index) => value - primary[index])));
+    // 讀回來已經圍著主位（連按兩下的第二下、或別的分頁剛搬好）：不存，把「存檔中…」收掉、重讀，提醒跟著收（Fable 審第 1 條）。
+    if (!shift) { if (here()) say(""); await window.reloadSearchScheme?.(); return; }
+    const moved = around.map((point) => point.position_m.map((value, index) => Number((value + shift[index]).toFixed(6))));
+    // 搬過去會出房間（主位貼著牆、這組不對稱）：先講，不送去給伺服器擋（同「周圍點離主位」那一格，Fable 審第 4 條）。
+    const room = [next.scene.room_m.Lx, next.scene.room_m.Ly, next.scene.room_m.Lz];
+    if (moved.some((position) => position.some((value, axis) => value < 0 || value > room[axis]))) {
+      if (here()) say("搬回主位旁邊會超出房間：先把主位挪離牆一點", true);
+      return;
+    }
+    around.forEach((point, index) => { point.position_m = moved[index]; });
+    await save(next);
+  }, "now-message");
+}
+window.moveSearchAroundBack = moveAroundBack;
 
 // ---- 喇叭類型 ----
 // 方案沒設喇叭類型：搜尋照書架、腳架的代表箱體（search_start.js 填進進階那幾格），兩排按鈕就亮在書架、腳架，不用人填（老闆 12-01）。
