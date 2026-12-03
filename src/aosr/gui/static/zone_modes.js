@@ -79,6 +79,9 @@ function zoneList(wall) {
   return scheme.scene.surface_zones_by_wall?.[wall] ?? [{area: "whole_wall", material: wallMaterial(wall)}];
 }
 function zoneSetting(wall, key) { return zoneDesign?.zones?.[wall]?.[key] ?? {mode: "fixed"}; }
+// 這一區（或貼層背後）那一塊被別的路換掉了（01 的初始材質、牆的種類、實測表）：「之前從材料庫選上去取代牆面的是哪一筆」
+// 那一格不再講這一塊，拿掉（#1109 r1-1 審查：留著的話伺服器把換上的原牆也當成看不出原牆，分區頁也標成那一筆）。
+function forgetReplacedEntry(wall, key) { delete zoneDesign?.zones?.[wall]?.[key]?.replaced_entry; }
 // 「鋼板直接貼在棉上」的構造（#1208）：哪幾筆是、畫面上那幾句字，都是伺服器給的（/api/materials 的 reference_only：
 // {ids, sentence, why, search_why, listed_why, map_words, band_hz…}；材料庫裡一筆都沒有就沒有這一格，這裡是 null）。
 // 這一類不進程式最佳化：一區的清單不准「新加」這種代號，本來就存著的照樣留著、可以拿掉（伺服器開跑時會點名拒收）。

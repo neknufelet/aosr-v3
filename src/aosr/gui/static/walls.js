@@ -179,7 +179,10 @@ async function changeWallKind(name, kind) {
   document.scene.surface_zones_by_wall[name][0].material = kind === "assembly"
     ? structuredClone(wallMaterial(name).base_assembly) : {
     kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[name]};
-  if (await changeInputScheme(async () => document)) { markStale(); await refreshPlan(); }
+  if (await changeInputScheme(async () => document)) {
+    forgetReplacedEntry(name, zoneKey(document.scene.surface_zones_by_wall[name][0]));
+    markStale(); await refreshPlan();
+  }
 }
 
 function collectAssembly(name, material) {
