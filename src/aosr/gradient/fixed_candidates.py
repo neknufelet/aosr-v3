@@ -14,7 +14,7 @@
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self
@@ -28,7 +28,7 @@ from aosr.materials.construction_models import MeasuredImpedance, SurfaceMateria
 from aosr.materials.search_library import MaterialsRefused, PresetMaterial
 from aosr.physics.fem_reduced import FullOperators, ReducedModel
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
-from aosr.gradient.surrogate_fixed_checks import FixedCandidateInaccurate, FixedCheckRow, check_keys
+from aosr.gradient.surrogate_fixed_checks import FixedCandidateInaccurate, FixedCheckRow, check_keys, unit_words
 
 if TYPE_CHECKING:
     from aosr.physics.fem_reduced_check import ValidationReport
@@ -135,19 +135,20 @@ class CandidateVerdict:
     worst_hz: float
     passed: bool
     seconds: float
-    alone: bool = False  # 准用好幾片時、單獨換這一片的那一組（#1103 r1-1）
+    alone: bool = False  # 准用好幾片時、單獨換一片（或綁定兩片）的那一組（#1103 r1-1）
 
 
 def candidate_configurations(designs: Sequence[SurfaceDesign], allowed: Mapping[str, Sequence[str]],
                              table: Sequence[PresetMaterial], frequencies_hz: Sequence[float], *, density_kg_m3: float,
-                             sound_speed_m_s: float, ranged: Collection[str] = ()) -> dict[str, FrequencyBoundaryImpedances]:
+                             sound_speed_m_s: float, ranged: Collection[str] = (),
+                             ties: Iterable[Sequence[str]] = ()) -> dict[str, FrequencyBoundaryImpedances]:
     """准用清單裡每一個固定材料的核對配置：起跑設計裡准用它的片換成它、其他片照起跑配置（``ranged`` 那幾面的起點照可調範圍
     投影，:func:`design_impedances`），整條頻率軸的每片阻抗；准用不只一片時再加每一片單獨換的那幾組（鍵與組數見
     :func:`~aosr.gradient.surrogate_fixed_checks.check_keys`）。算不出阻抗（物理拒算、不是有限數）就拒收、點名哪一個。"""
     import numpy as np
 
     found = {}
-    for key, target, unit in check_keys(allowed):
+    for key, target, unit in check_keys(allowed, ties):
         swapped = candidate_designs(designs, target, allowed, table, only=unit)
         try:
             impedances = design_impedances(swapped, frequencies_hz, density_kg_m3=density_kg_m3,
@@ -170,7 +171,8 @@ def _offset(progress: Callable[[int, int], None], done: int, total: int) -> Call
 def judge_candidates(model: ReducedModel, operators: FullOperators, configurations: Mapping[str, FrequencyBoundaryImpedances],
                      allowed: Mapping[str, Sequence[str]], *, workers: int = 1,
                      previous: Mapping[str, CandidateVerdict] | None = None,
-                     progress: Callable[[int, int], None] | None = None) -> dict[str, CandidateVerdict]:
+                     progress: Callable[[int, int], None] | None = None,
+                     ties: Iterable[Sequence[str]] = ()) -> dict[str, CandidateVerdict]:
     """每一個候選都判（不在第一個沒過就停）：沒給 ``previous`` 就整條頻率軸完整解對替身；給了（同一批配置、補訓練之後）
     完整解聲壓照上一次的、只重算替身那一側。兩把尺從登記簿讀。
 
@@ -188,7 +190,7 @@ def judge_candidates(model: ReducedModel, operators: FullOperators, configuratio
                         receivers={name: operators.receivers[name] for name in model.receiver_names})
     found = {}
     points, total = len(model.frequencies_hz), len(model.frequencies_hz) * len(configurations)
-    units = {key: (target, unit) for key, target, unit in check_keys(allowed)}
+    units = {key: (target, unit) for key, target, unit in check_keys(allowed, ties)}
     for index, (key, impedances) in enumerate(configurations.items()):
         clock = time.perf_counter()
         done = index * points
@@ -225,7 +227,7 @@ def inaccurate_text(verdict: CandidateVerdict, *, trained: bool) -> str:
                f"帶能量最大差 {verdict.band_db:g} dB（尺 {rulers.band.name}={rulers.band.value:g} dB）")
     name = fixed_target_id(verdict.target)
     if verdict.alone:
-        name = f"{name}（只換 {verdict.surfaces[0]} 那一片）"
+        name = f"{name}{unit_words(verdict.surfaces)}"
     if trained:
         # 逐頻那一把沒超才只講帶能量：最差頻點是逐頻差最大的那一點，帶能量超了不一定在那一點。
         spot = (f"在 {verdict.worst_hz:g} Hz 不夠準" if verdict.frequency_db > rulers.frequency.value
@@ -248,7 +250,7 @@ def check_fixed_candidates(model: ReducedModel, operators: FullOperators, design
                            density_kg_m3: float, sound_speed_m_s: float, workers: int = 1,
                            trained: Collection[str] = (),
                            configurations: Mapping[str, FrequencyBoundaryImpedances] | None = None,
-                           ranged: Collection[str] = (),
+                           ranged: Collection[str] = (), ties: Iterable[Sequence[str]] = (),
                            ) -> tuple[FixedCandidateCheck, ...]:
     """准用清單裡每一個固定材料各一組留出驗證（整條頻率軸、兩把尺）；全部過了回每一筆的紀錄，有沒過的就全部核完再拒收、
     一次寫出每一個沒過的數字與尺，不放寬。``trained`` 是替身訓練說明記過的固定材料（措辭用：訓練過但不夠準、或沒學過）。
@@ -257,8 +259,8 @@ def check_fixed_candidates(model: ReducedModel, operators: FullOperators, design
     axis = tuple(float(value) for value in model.frequencies_hz)
     if configurations is None:
         configurations = candidate_configurations(designs, allowed, table, axis, density_kg_m3=density_kg_m3,
-                                                  sound_speed_m_s=sound_speed_m_s, ranged=ranged)
-    verdicts = judge_candidates(model, operators, configurations, allowed, workers=workers)
+                                                  sound_speed_m_s=sound_speed_m_s, ranged=ranged, ties=ties)
+    verdicts = judge_candidates(model, operators, configurations, allowed, workers=workers, ties=ties)
     failed = [verdict for verdict in verdicts.values() if not verdict.passed]
     frequency_ruler, band_ruler = holdout_ruler_values()
     if failed:

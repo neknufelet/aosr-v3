@@ -238,24 +238,30 @@ class TrainingSets:
             sets.append(MaterialSet(f"{word}隨機 {index}（原牆機率 {bare:g}、{_mount_word(mount)}）", mount, faces))
         return sets
 
-    def extension_sets(self, item: FixedTarget, *, search: Collection[str], mount: Mount, batch: int) -> list[MaterialSet]:
+    def extension_sets(self, item: FixedTarget, *, search: Collection[str], mount: Mount, batch: int,
+                       only: Sequence[str] | None = None) -> list[MaterialSet]:
         """補訓練的第 ``batch`` 批（從 0 起）：候選 ``item`` 放在准用它的片；``search`` 是開跑時交給搜尋的片（候選那幾片除外），
         換原牆、各家族最薄或隨機家族；其他片照方案存檔（開跑那一組固定的、不貼的都是存檔那一份），隨機組裡有幾組也把其中
         幾片換成隨機家族。安裝方式照開跑的 ``mount``。種子由抽法設定的訓練種子、候選與批次決定（同一組輸入同一批）；
-        第 0 批先有原牆與各家族最薄那幾組，之後每批只抽新的隨機組。跟核對那一組相同的由呼叫端剔除。"""
+        第 0 批先有原牆與各家族最薄那幾組，之後每批只抽新的隨機組。跟核對那一組相同的由呼叫端剔除。
+
+        ``only``：核對沒過的是單獨換那幾片的那一組（#1103 r1-1）時只把它放在那幾片，准用它的其他片跟搜尋的片一樣換；
+        種子跟標籤也帶上那幾片（一起換那一組照舊，逐位不變）。"""
+        placed = item.surfaces if only is None else tuple(only)
         names = set(self.names)
-        if not set(item.surfaces) <= names or not set(search) <= names:
+        if not set(placed) <= set(item.surfaces) <= names or not set(search) <= names:
             raise ValueError(f"固定材料 {item.target} 的補訓練面片不在方案的面片裡")
-        others = [name for name in self.names if name in search and name not in item.surfaces]
-        target_seed = int.from_bytes(hashlib.sha256(item.target.encode()).digest()[:8], "big")
+        others = [name for name in self.names if name in search and name not in placed]
+        alone = "" if placed == item.surfaces else f"|{'+'.join(placed)}"
+        target_seed = int.from_bytes(hashlib.sha256(f"{item.target}{alone}".encode()).digest()[:8], "big")
         rng = np.random.default_rng([self.sampling.training.seed, target_seed, batch])
         fixed = FaceSpec("fixed", target=item.target)
 
         def faces(searched: Callable[[], FaceSpec], swap: float = 0.0) -> tuple[FaceSpec, ...]:
-            return tuple(fixed if name in item.surfaces else searched() if name in others else
+            return tuple(fixed if name in placed else searched() if name in others else
                          self._random_face(rng) if swap and rng.random() < swap else SAVED for name in self.names)
 
-        word = f"補訓練第 {batch} 批 固定 {item.target}"
+        word = f"補訓練第 {batch} 批 固定 {item.target}{alone and f'（只放 {alone[1:]}）'}"
         sets = []
         if batch == 0:
             sets.append(MaterialSet(f"{word}（搜尋的片原牆、其他照存檔）", mount, faces(lambda: ORIGINAL)))

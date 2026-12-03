@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, Protocol, Self
@@ -130,28 +130,42 @@ class FixedChecksRecord(_Frozen):
 UNIT_SEPARATOR: Final = "|"
 
 
-def check_units(surfaces: Sequence[str]) -> tuple[tuple[str, ...], ...]:
+def check_units(surfaces: Sequence[str], ties: Iterable[Sequence[str]] = ()) -> tuple[tuple[str, ...], ...]:
     """一個固定材料要核哪幾組片：准用它的片一起換成它一組；准用不只一片時，再每一片單獨換成它（其他片照起跑配置）各一組
-    （Astra 補審第十一批 #1103 r1-1、老闆 2026-12-03「要單獨貼」：搜尋是一片一片換的，只核一起換的那一組，只換一片時
-    替身可能差很多也擋不到）。綁定的兩片（#1206）搜尋一起換，單獨那兩組是多核的、不會漏核。"""
+    （Astra 補審第十一批 #1103 r1-1、老闆 2026-12-03「要單獨貼」：只核一起換的那一組，只換一片時替身可能差很多也擋不到）。
+    綁定的兩片（#1206，``ties``，搜尋一起換）都准用它、又不是全部那幾片時，兩片一起換再一組（單獨那兩組照核，多核不漏核）。
+    建替身那一側不知道綁定、不給 ``ties``：開跑多出兩片那一組，身分對不上就照舊重核。照片名排。"""
     joint = tuple(surfaces)
-    return (joint, *((surface,) for surface in joint)) if len(joint) > 1 else (joint,)
+    if len(joint) == 1:
+        return (joint,)
+    pairs = {tuple(sorted(pair)) for pair in ties if set(pair) <= set(joint) and len(set(pair)) == 2}
+    return (joint, *sorted({*((name,) for name in joint), *pairs} - {joint}))
 
 
 def unit_key(target: str, surfaces: Sequence[str], joint: Sequence[str]) -> str:
-    """一組核對的鍵：一起換那一組就是目標字串本身（跟只核一組時逐字相同），單獨一片寫成「目標|片」。"""
-    return target if tuple(surfaces) == tuple(joint) else f"{target}{UNIT_SEPARATOR}{surfaces[0]}"
+    """一組核對的鍵：一起換那一組就是目標字串本身（跟只核一組時逐字相同），單獨那幾組寫成「目標|片」或「目標|片+片」。"""
+    return target if tuple(surfaces) == tuple(joint) else f"{target}{UNIT_SEPARATOR}{'+'.join(surfaces)}"
 
 
-def check_keys(allowed: Mapping[str, Sequence[str]]) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    """准用清單（面片 → 目標）要核的每一組：（鍵、目標、換成它的片），照目標字串排、一起換那一組在前、單獨的照片名排。"""
+def unit_words(surfaces: Sequence[str]) -> str:
+    """單獨換的那一組在輸出多一句是哪幾片（一起換那一組呼叫端不加字，輸出照舊）。"""
+    return f"（只換 {surfaces[0]} 那一片）" if len(surfaces) == 1 else f"（只換綁定的 {'、'.join(surfaces)} 那一組）"
+
+
+def check_keys(allowed: Mapping[str, Sequence[str]],
+               ties: Iterable[Sequence[str]] = ()) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """准用清單（面片 → 目標）要核的每一組：（鍵、目標、換成它的片），照目標字串排、一起換那一組在前（:func:`check_units`）。"""
+    found: list[tuple[str, str, tuple[str, ...]]] = []
+    for target in _fixed_targets(allowed):
+        joint = tuple(name for name, targets in sorted(allowed.items()) if target in targets)
+        found.extend((unit_key(target, unit, joint), target, unit) for unit in check_units(joint, ties))
+    return tuple(found)
+
+
+def _fixed_targets(allowed: Mapping[str, Sequence[str]]) -> list[str]:
     from aosr.config.material_gradient import is_fixed_target
 
-    found: list[tuple[str, str, tuple[str, ...]]] = []
-    for target in sorted({item for targets in allowed.values() for item in targets if is_fixed_target(item)}):
-        joint = tuple(name for name, targets in sorted(allowed.items()) if target in targets)
-        found.extend((unit_key(target, unit, joint), target, unit) for unit in check_units(joint))
-    return tuple(found)
+    return sorted({item for targets in allowed.values() for item in targets if is_fixed_target(item)})
 
 
 class _Unit(Protocol):
@@ -161,12 +175,30 @@ class _Unit(Protocol):
     def surfaces(self) -> tuple[str, ...]: ...
 
 
-def checks_cover_units(checks: Sequence[_Unit], allowed: Mapping[str, Sequence[str]]) -> bool:
-    """開跑記的核對（目標、換成它的片）照 :func:`check_keys` 的順序一組一筆、不多不少。2026-12-03 之前開的搜尋每個固定材料
-    只核一起換那一組（#1103 r1-1 之前）：接續照讀，不回頭判成無效。"""
-    keys = check_keys(allowed)
-    return [(check.target, check.surfaces) for check in checks] in ([(target, unit) for _, target, unit in keys],
-                            [(target, unit) for key, target, unit in keys if key == target])
+def check_units_covered(checks: Sequence[_Unit], allowed: Mapping[str, Sequence[str]],
+                        ties: Iterable[Sequence[str]] = ()) -> None:
+    """開跑記的核對（目標、換成它的片）每個固定材料一段、照目標字串排：第一筆是一起換那一組，片要剛好蓋住准用清單列它的面
+    （專案記的清單照使用者寫的，可能是整面 ``x0``，核對記的是展開後的 ``x0@z1``…），後面照 :func:`check_units` 一組一筆、
+    不多不少，否則拒收。2026-12-03 之前開的搜尋每個固定材料只核一起換那一組（#1103 r1-1 之前）：接續照讀，不回頭判成無效。"""
+    rows = [(check.target, tuple(check.surfaces)) for check in checks]
+    joints: dict[str, tuple[str, ...]] = {}
+    for target, surfaces in rows:
+        joints.setdefault(target, surfaces)
+    covered = list(joints) == _fixed_targets(allowed) and all(_covers(target, joint, allowed) for target, joint in joints.items())
+    if not covered or rows not in ([(target, unit) for target, joint in joints.items() for unit in check_units(joint, ties)],
+                                   list(joints.items())):
+        raise ValueError("准用清單裡每一個固定材料都要有一筆通過的替身留出驗證（准用好幾片時，一起換一筆、單獨換的每一組"
+                         "再各一筆；照目標字串排），不多不少")
+
+
+def _covers(target: str, joint: tuple[str, ...], allowed: Mapping[str, Sequence[str]]) -> bool:
+    faces = [face for face, targets in allowed.items() if target in targets]
+
+    def on(name: str, face: str) -> bool:
+        return name == face or ("@" not in face and name.partition("@")[0] == face)
+
+    return (list(joint) == sorted(set(joint)) and all(any(on(name, face) for face in faces) for name in joint)
+            and all(any(on(name, face) for name in joint) for face in faces))
 
 
 @dataclass(frozen=True)

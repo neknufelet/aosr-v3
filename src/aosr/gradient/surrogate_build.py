@@ -454,7 +454,7 @@ def _record_check(job: _Run, check: int, model: ReducedModel, verdicts: Mapping[
 
     try:
         rows = [FixedCheckRound(check=check, full_solves=model.ledger.full_solves, rank=model.ledger.rank, target=verdict.target,
-                                only=verdict.surfaces[0] if verdict.alone else None,
+                                only=verdict.surfaces if verdict.alone else None,
                                 frequency_db=finite(verdict.frequency_db), band_db=finite(verdict.band_db),
                                 worst_hz=None if verdict.passed or not math.isfinite(verdict.worst_hz) else verdict.worst_hz,
                                 passed=verdict.passed, seconds=max(0.0, verdict.seconds))
@@ -491,17 +491,17 @@ def _fixed_checked(job: _Run, builder: ReducedModelBuilder, model: ReducedModel,
     added: list[MaterialSet] = []
     batch, stalled, continuing = 0, False, False
     assert job.start is not None
-    while (failing := {verdict.target for verdict in verdicts.values() if not verdict.passed}) \
+    while (failing := sorted({(verdict.target, verdict.surfaces) for verdict in verdicts.values() if not verdict.passed})) \
             and builder.full_solves < job.settings.max_full_solves:
         fresh: list[tuple[MaterialSet, FrequencyBoundaryImpedances]] = []
         if not continuing:
             if batch >= MAX_EXTENSION_BATCHES:
                 break
-            for item in job.fixed:
-                if item.target not in failing:
-                    continue
-                for material_set in prepared.sets.extension_sets(item, search=prepared.search, mount=job.start.mount,
-                                                                 batch=batch):
+            # 照沒過的那一組補（#1103 r1-1）：單獨換一片沒過，就補只有那一片放固定材料的組，不是准用的片全放。
+            by_target = {item.target: item for item in job.fixed}
+            for target, unit in failing:
+                for material_set in prepared.sets.extension_sets(by_target[target], search=prepared.search,
+                                                                 mount=job.start.mount, batch=batch, only=unit):
                     impedances = prepared.sets.impedances(material_set)
                     if not any(same_configuration(impedances, held) for held in prepared.configurations.values()):
                         fresh.append((material_set, impedances))

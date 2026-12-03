@@ -108,9 +108,12 @@ def test_same_identity_reuses_every_row_in_the_start_order() -> None:
         (item.target, item.surfaces) for item in reversed_order]
 
 
-def _row_change(target: str, **update: object) -> Callable[[FixedChecksRecord], FixedChecksRecord]:
+def _row_change(target: str, unit: tuple[str, ...] | None = None,
+                **update: object) -> Callable[[FixedChecksRecord], FixedChecksRecord]:
+    """改 ``target`` 的列；給了 ``unit`` 只改那一組（單獨換那一片的那一列，#1103 r1-1）。"""
     def change(record: FixedChecksRecord) -> FixedChecksRecord:
-        rows = tuple(row.model_copy(update=update) if row.target == target else row for row in record.checks)
+        rows = tuple(row.model_copy(update=update) if row.target == target and unit in (None, row.surfaces) else row
+                     for row in record.checks)
         return record.model_copy(update={"checks": rows})
     return change
 
@@ -138,6 +141,11 @@ RECORD_CHANGES: dict[str, tuple[Callable[[FixedChecksRecord], FixedChecksRecord]
     "核對配置阻抗": (_row_change(CARPET_TARGET, impedances_sha256="f" * 64), "核對配置阻抗"),
     "沒過": (_row_change(CARPET_TARGET, passed=False), "核的沒過"),
     "記過了但數字超過尺": (_row_change(CARPET_TARGET, frequency_db=1.0), "核的沒過"),
+    "單獨那一片沒過": (_row_change(MEASURED_TARGET, ("y0",), passed=False), "核的沒過"),
+    "單獨那一片數字超過尺": (_row_change(MEASURED_TARGET, ("x0",), band_db=1.0), "核的沒過"),
+    "單獨那一片的核對配置阻抗": (_row_change(MEASURED_TARGET, ("y0",), impedances_sha256="f" * 64), "核對配置阻抗"),
+    "少單獨那一片": (lambda record: record.model_copy(update={"checks": tuple(
+        row for row in record.checks if (row.target, row.surfaces) != (MEASURED_TARGET, ("y0",)))}), "准用的片"),
     "少一個候選": (lambda record: record.model_copy(update={"checks": record.checks[:1]}), "候選跟建替身時核的那幾個不同"),
     "多一個候選": (lambda record: record.model_copy(update={"checks": (*record.checks, record.checks[0].model_copy(
         update={"target": "fixed:other"}))}), "候選跟建替身時核的那幾個不同"),
@@ -214,6 +222,28 @@ def test_record_with_a_candidate_written_twice_is_no_record(tmp_path: Path) -> N
     path.write_text(json.dumps(doubled), encoding="utf-8")
     assert read_record(path) is None
     assert _reuse(read_record(path)) == "替身旁邊沒有建替身時的核對紀錄（或讀不懂）"
+
+
+def test_preview_says_unchecked_when_only_one_single_surface_row_is_missing_or_failed(tmp_path: Path) -> None:
+    """審查（#1103 r1-1）：網頁預覽只看一起換那一列（或照目標收列、後一列蓋前一列）就說核過；單獨換一片那一列少了或沒過，
+    要照「沒核過、要重建」講。v1 的舊紀錄（沒記片）照一起換那一組讀，准用好幾片的候選少了單獨那幾組。"""
+    npz = tmp_path / "rom.npz"
+    manifest_path(npz).write_text('{"manifest": 1}\n', encoding="utf-8")
+    fixed = fixed_targets(ALLOWED, _table())
+    record = _record(manifest_digest(manifest_path(npz)))
+
+    def preview(changed: FixedChecksRecord) -> str | None:
+        (tmp_path / FIXED_CHECKS_FILE).unlink(missing_ok=True)
+        write_record(tmp_path / FIXED_CHECKS_FILE, changed)
+        return unchecked_reason(tmp_path, manifest_path(npz), CONFIGURATION, fixed)
+
+    assert preview(record) is None
+    alone = (MEASURED_TARGET, ("y0",))
+    missing = record.model_copy(update={"checks": tuple(row for row in record.checks if (row.target, row.surfaces) != alone)})
+    for changed in (missing, _row_change(MEASURED_TARGET, ("y0",), passed=False)(record),
+                    RECORD_CHANGES["舊格式"][0](record)):
+        found = preview(changed)
+        assert found is not None and MEASURED_TARGET in found and CARPET_TARGET not in found, found
 
 
 def test_impedance_digest_changes_with_one_bit_and_ignores_key_order() -> None:
