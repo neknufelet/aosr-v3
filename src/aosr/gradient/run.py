@@ -362,6 +362,22 @@ def manifest_sha256_of(content: bytes) -> str:
     return str(document["manifest_sha256"])
 
 
+def located_surrogate(recorded: Path, manifest_digest: str) -> Path:
+    """開始時記的那一份替身現在在哪：格子裡的摘要對得上就是格子；換過（``replace``）就照格子旁邊那張紀錄找同摘要的
+    那一份，而且重讀那一份自己的 manifest 確認摘要沒變。都找不到交回原路徑，由呼叫端照舊核摘要、拒收並講摘要變了。"""
+    from aosr.gradient.surrogate_files import read_retired
+
+    candidates = [recorded, *(Path(copy.folder) / recorded.name for copy in read_retired(recorded.parent)
+                              if copy.manifest_sha256 == manifest_digest)]
+    for candidate in candidates:
+        try:
+            if manifest_sha256(candidate) == manifest_digest:
+                return candidate
+        except (OSError, ValueError):
+            continue
+    return recorded
+
+
 def holdout_rulers() -> HoldoutRulers:
     """准用閘門的兩把尺，數字從精度契約登記簿讀，程式裡不寫。"""
     contracts = load_precision_contracts(default_precision_contracts_path())
@@ -593,7 +609,8 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
     if not allow_legacy_objective:
         from aosr.gradient.gpu_preflight import require_search_contract
         require_search_contract(project)
-    scheme_path, surrogate = Path(project.scheme_path), Path(project.surrogate_path)
+    scheme_path = Path(project.scheme_path)
+    surrogate = located_surrogate(Path(project.surrogate_path), project.surrogate_manifest_sha256)
     if file_sha256(scheme_path) != project.scheme_sha256:
         raise ValueError(f"方案檔 {scheme_path} 跟開始時不同（scheme_sha256 變了），不接續")
     scheme = load_scheme(scheme_path)
