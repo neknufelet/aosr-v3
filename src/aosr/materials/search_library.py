@@ -37,11 +37,13 @@ from typing import Final, Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from aosr.config.material_gradient import ExportSettings, FamilySettings, MaterialGradientSettings, VprFamilySettings
+from aosr.config.material_gradient import (
+    ExportSettings, ExtraVariableSettings, FamilySettings, MaterialGradientSettings, VprFamilySettings,
+)
 from aosr.materials.construction_models import BoardLayer, MeasuredImpedance, PorousLayer, layer_depth_m
 from aosr.materials.library import (
     BASIS_LABELS, ConstructionEntry, FixedEntry, LibraryEntry, OptimizableEntry, TunableLayersEntry, fixed_surface, impedance_basis, initial_assembly,
-    load_user_library, template_assembly,
+    load_user_library, template_assembly, untuned_depth_m,
 )
 from aosr.materials.scattering import MaterialScattering
 
@@ -141,11 +143,16 @@ def _family(entry: OptimizableEntry, known_presets: frozenset[str],
     initial_cavity = None if cavity is None or not cavity.initial_m else float(cavity.initial_m)
     depth = entry.max_total_depth_m if entry.max_total_depth_m is not None else entry.depth_bounds()[1]
     preset = library_preset(entry)
+    # 前面的層（#1564）：列了的格子接成家族的其他可調參數（樣板層號＝前面的層號＋1），不調的層的深度記成固定深度。
+    extra = tuple(ExtraVariableSettings(layer=item.layer + 1, field=item.field, range_m=item.range, choices_m=item.choices,
+                                        initial_m=item.initial) for item in entry.front_variables)
+    fixed = untuned_depth_m(entry.front, {item.layer for item in extra if item.counts_depth})
     try:
         family = FamilySettings(id=entry.id, presets=(entry.id,), thicknesses_m=tuple(float(value) for value in thicknesses),
                                 cavity_range_m=(0.0, 0.0) if cavity is None else (float(cavity.range_m[0]), float(cavity.range_m[1])),
                                 max_total_depth_m=float(depth), template_preset=entry.id,
-                                initial_thickness_m=float(entry.porous.thickness_m), initial_cavity_m=initial_cavity)
+                                initial_thickness_m=float(entry.porous.thickness_m), initial_cavity_m=initial_cavity,
+                                extra=extra, fixed_depth_m=fixed)
     except ValidationError as error:
         raise MaterialsRefused(f"{_name(entry)}接不成搜尋家族：{error}") from error
     return family, preset

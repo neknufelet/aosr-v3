@@ -39,12 +39,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, is_fixed_target, load_material_gradient_settings,
+    SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, is_fixed_target, load_material_gradient_settings, room_under_fixed,
 )
 from aosr.config.paths import config_path
 from aosr.gradient.depth_fit import fitting_thicknesses
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
 from aosr.materials.construction_models import MountedOnWall
+from aosr.materials.variable_names import variable_name
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 
 if TYPE_CHECKING:
@@ -79,6 +80,8 @@ class FamilyCoverage(_Frozen):
     # 舊紀錄沒有這一格（None）：照它記的空腔範圍推（沒空腔、或下界小於這一場的匯出下限，就當見過）。新紀錄的 ``cavity_m`` 是
     # 匯出後真的留下空氣層的那一段，舊紀錄是設定上的範圍。
     bare: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 其他可調參數（#1564）訓練過的範圍：樣板變數名 → (下, 上)；沒有是 None、不寫出來，舊紀錄逐位照舊。
+    extras: dict[str, tuple[float, float]] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class FixedCoverage(_Frozen):
@@ -170,11 +173,17 @@ def family_coverage(settings: MaterialGradientSettings, presets: Sequence[Preset
         # 厚度範圍只記放得進總深度上限的那幾格（建模抽得到、搜尋走得到的；#1113 r1-7）。每一個構造都有空氣層才加空腔下界：
         # 沒有空氣層的成員可以更厚，開跑那一邊要記寬一點、核得嚴一點。
         low = family.cavity_range_m[0] if all(has_air_layer(shape) for shape in shapes) else 0.0
-        fits = fitting_thicknesses(family.thicknesses_m, family.max_total_depth_m, low) or (min(family.thicknesses_m),)
+        top = room_under_fixed(family.max_total_depth_m, family.fixed_depth_m)  # #1564：上限先扣不調的層與最薄的板（同替身抽樣的盒界）
+        for item in family.extra:
+            if item.counts_depth:
+                top = top - item.range_m[0]
+        fits = fitting_thicknesses(family.thicknesses_m, top, low) or (min(family.thicknesses_m),)
         rows.append(FamilyCoverage(id=family.id, template_preset=family.template_preset,
                                    template_sha256=template_sha256(template.material),
                                    thickness_m=(min(fits), max(fits)),
-                                   cavity_m=cavity, max_total_depth_m=family.max_total_depth_m, bare=bare))
+                                   cavity_m=cavity, max_total_depth_m=family.max_total_depth_m, bare=bare,
+                                   extras={variable_name(item.layer, item.field): item.range_m for item in family.extra}
+                                   if family.extra else None))
     return tuple(rows)
 
 
@@ -291,6 +300,12 @@ def _problems(wanted: Sequence[FamilyCoverage], trained: Sequence[FamilyCoverage
             if _seen_bare(family, min_cavity_m) and not _seen_bare(seen, min_cavity_m):
                 problems.append(f"家族 {family.id} 沒有空氣層的構造沒訓練過（訓練只抽到空腔 ≥ {seen.cavity_m[0] if seen.cavity_m else 0:g} m，"
                                 "這一場會用到沒有空氣層的構造）")
+            for name, asked in (family.extras or {}).items():
+                done = (seen.extras or {}).get(name)
+                if done is None:
+                    problems.append(f"家族 {family.id} 的 {name} 沒訓練過（這一場會調它）")
+                elif not _inside(asked, done):
+                    problems.append(f"家族 {family.id} 的 {name} 範圍 {list(asked)} 超出訓練過的 {list(done)}")
             if family.max_total_depth_m > seen.max_total_depth_m:
                 problems.append(f"家族 {family.id} 的總深度上限 {family.max_total_depth_m:g} m 比訓練過的 "
                                 f"{seen.max_total_depth_m:g} m 大")
