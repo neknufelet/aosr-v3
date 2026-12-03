@@ -295,3 +295,31 @@ def test_on_the_nearest_wall_a_seat_between_the_speakers_and_the_wall_locks_the_
         stored = cast(list[Record], cast(Record, json.loads(path.read_text(encoding="utf-8"))["receiver_set"])["points"])
         assert [cast(list[float], point["position_m"]) for point in stored] == [[0.5, 2.0, 1.1], [0.6, 2.0, 1.1]]
         _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_typed_front_distance_that_puts_the_deeper_speaker_through_the_back_wall_is_flagged_and_not_saved(
+        browser: Browser, tmp_path: Path) -> None:
+    """包二複查 L2 補（格子打字後牆）：兩支喇叭不一樣深（左 x = 0.8、右 x = 1.2，平均 1），房深 6 m，「現在」離前牆打 5.9——
+    平均還在房裡，但較深的右喇叭會到 6.1（後牆外）：當場紅框、右欄講「有一支喇叭會超出後牆」、不送存檔
+    （修前只核平均不超過房深，離前牆那一格不紅框）。"""
+    data_dir = _no_mode(_data(tmp_path))
+    path = _asymmetric(data_dir)
+    before = path.read_bytes()
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#now-front")).to_have_value("1")
+        saves: list[str] = []
+
+        def record(request: Request) -> None:
+            if request.method == "PUT" and "/api/schemes/" in request.url:
+                saves.append(request.url)
+
+        page.on("request", record)
+        page.fill("#now-front", "5.9")
+        page.locator("#now-front").press("Tab")
+        expect(page.locator("#now-front")).to_have_attribute("aria-invalid", "true")
+        expect(page.locator("#range-message")).to_contain_text("有一支喇叭會超出後牆")
+        page.wait_for_function("window.pendingSaves() === null")
+        assert saves == []
+        assert path.read_bytes() == before
+        _clean(page, watched.page_errors + watched.console_errors)

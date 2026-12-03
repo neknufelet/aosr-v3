@@ -786,12 +786,14 @@ function checkRanges() {
       if (v !== null && (v <= 0 || v > top + slack)) { if (nowWall) flag([id], word); else bad.add(id); }
     };
     one("now-front", deep, "喇叭超出房間");
-    // 打的離前牆只核平均時，兩支不一樣深的較淺那支會被搬到前牆外、存檔才被伺服器拒收：每一支自己的離前牆（取到公分）都要大於 0，
-    // 同平面圖拖曳每一支各自夾（主線審查第一步包二複查 L2 補）。只核人打的值；照方案填的那一格是方案現在的位置。
-    const typedFront = value("now-front");
-    if (!bad.has("now-front") && typedFront !== null && typedFront !== nowShown["now-front"] && cm(typedFront + nowSpread()[0]) <= 0) {
-      if (nowWall) flag(["now-front"], "有一支喇叭會超出前牆"); else bad.add("now-front");
-    }
+    // 打的離前牆只核平均時，兩支不一樣深的較淺那支會被搬到前牆外、較深那支會被搬到後牆外，存檔才被伺服器拒收：
+    // 每一支自己的離前牆（取到公分）都要大於 0、不超過後牆，同平面圖拖曳每一支各自夾的上下界（主線審查第一步包二複查 L2 補）。
+    // 只核人打的值；照方案填的那一格是方案現在的位置。
+    const typedFront = value("now-front"), spread = nowSpread();
+    const typed = !bad.has("now-front") && typedFront !== null && typedFront !== nowShown["now-front"];
+    const ownWord = !typed ? "" : cm(typedFront + spread[0]) <= 0 ? "有一支喇叭會超出前牆"
+      : cm(typedFront + spread[1]) > deep ? "有一支喇叭會超出後牆" : "";
+    if (ownWord) { if (nowWall) flag(["now-front"], ownWord); else bad.add("now-front"); }
     one("now-spacing", wide - cabinet, "兩支喇叭超出側牆");
     // 離前牆那一格沒動過就拿存著的原值算後牆（四審高 2：顯示取到公分的 1.01 比原值 1.006 大，合法的座位被擋）。
     const front = value("now-front") === nowShown["now-front"] ? nowFor()?.front_distance_m ?? 0 : value("now-front") ?? 0;
