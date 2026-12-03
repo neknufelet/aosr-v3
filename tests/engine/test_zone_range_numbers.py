@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import math
 
+import pytest
+from pydantic import ValidationError
+
 from aosr.gradient.depth_fit import ZoneRange
 
 
@@ -23,3 +26,25 @@ def test_negative_zero_range_is_folded_to_positive_zero_in_python_and_json() -> 
     assert signed.model_dump_json() == parsed.model_dump_json() == plain.model_dump_json()
     porous = ZoneRange(porous_m=(-0.0, 0.1))
     assert math.copysign(1.0, porous.porous_m[0]) == 1.0
+
+
+@pytest.mark.parametrize("text", ['{"porous_m": [0.05, 0.1], "cavity_m": [false, false]}',
+                                  '{"porous_m": [true, true]}',
+                                  '{"porous_m": [0.05, 0.1], "cavity_m": [0, true]}'])
+def test_boolean_metres_are_refused_from_json(text: str) -> None:
+    """抓布林被當成公尺：``false`` 不是 0 公尺、``true`` 不是 1 公尺，拒收。"""
+    with pytest.raises(ValidationError):
+        ZoneRange.model_validate_json(text)
+
+
+def test_boolean_metres_are_refused_from_python() -> None:
+    with pytest.raises(ValidationError):
+        ZoneRange.model_validate({"porous_m": (0.05, 0.1), "cavity_m": (False, False)})
+
+
+def test_integer_zero_still_counts_as_zero_metres() -> None:
+    """控制組：合法的整數 ``0`` 照收、當 0.0 公尺（擋布林不能連整數一起擋掉）。"""
+    from_json = ZoneRange.model_validate_json('{"porous_m": [0.05, 0.1], "cavity_m": [0, 0]}')
+    from_python = ZoneRange.model_validate({"porous_m": (0.05, 0.1), "cavity_m": (0, 0)})
+    assert from_json.cavity_m == from_python.cavity_m == (0.0, 0.0)
+    assert from_json.model_dump_json() == ZoneRange(porous_m=(0.05, 0.1), cavity_m=(0.0, 0.0)).model_dump_json()

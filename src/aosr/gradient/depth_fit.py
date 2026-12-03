@@ -38,6 +38,14 @@ class ZoneRange(BaseModel):
     porous_m: tuple[float, float]
     cavity_m: tuple[float, float] | None = Field(default=None, exclude_if=lambda value: value is None)
 
+    @field_validator("porous_m", "cavity_m", mode="before")
+    @classmethod
+    def _no_booleans(cls, pair: object) -> object:
+        """布林不是公尺：寬鬆轉型會把 ``false`` 當 0、``true`` 當 1（Astra 補審 #1224 第 8 條），轉型前先拒收；整數 ``0`` 照收。"""
+        if isinstance(pair, list | tuple) and any(isinstance(value, bool) for value in pair):
+            raise ValueError(f"範圍要填公尺數字，不能是是非值，收到 {list(pair)}")
+        return pair
+
     @field_validator("porous_m", "cavity_m", mode="after")
     @classmethod
     def _positive_zero(cls, pair: tuple[float, float] | None) -> tuple[float, float] | None:
