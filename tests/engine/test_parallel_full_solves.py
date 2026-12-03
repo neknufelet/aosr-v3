@@ -41,7 +41,7 @@ def test_batch_keeps_order_reuses_solver_and_counts(tmp_path: Path) -> None:
     _probe("batch", tmp_path)
 
 
-def test_worker_propagates_residual_and_pattern_errors(tmp_path: Path) -> None:
+def test_worker_propagates_residual_and_value_errors(tmp_path: Path) -> None:
     _probe("errors", tmp_path)
 
 
