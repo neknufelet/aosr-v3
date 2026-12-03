@@ -715,7 +715,11 @@ function editSelected(wall, view, width, height, field, input) {
   if (field === "bottom") [b0, b1] = [value, value + (b1 - b0)];
   if (field === "width") a1 = a0 + value;
   if (field === "height") b1 = b0 + value;
-  const box = snapEdges(wallBox(view, width, height, a0, a1, b0, b1, current.id), others, width, height);
+  // 只吸這一次改到的邊：沒改的邊照原值（修前四邊都重吸，只改高，左右兩邊也被吸到旁邊別框的邊上，寬 1 變 1.125；#1104 r1-2）。
+  const typed = wallBox(view, width, height, a0, a1, b0, b1, current.id);
+  const snapped = snapEdges(typed, others, width, height), tolerance = cutSpec().edge_merge_tol_m;
+  const edge = (axis, i) => Math.abs(typed[axis][i] - current[axis][i]) <= tolerance ? current[axis][i] : snapped[axis][i];
+  const box = {id: current.id, u_m: [edge("u_m", 0), edge("u_m", 1)], v_m: [edge("v_m", 0), edge("v_m", 1)]};
   if (boxTooSmall(box)) { note(`框太小：寬與高都要至少 ${cutSpec().min_side_m * 100} 公分`, "notice"); return; }
   action(() => cutWall(wall, [...others, box], null, {before: current, after: box}));
 }

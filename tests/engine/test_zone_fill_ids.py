@@ -15,7 +15,7 @@ from aosr.physics.zone_fill import is_fill_id
 from tests.engine._surface_zone_cases import NEW, room109_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine._input_step import in_step
-from tests.engine.test_gui_zone_elevation_browser import LY, LZ, _drag, _open_scheme, _write, _zones
+from tests.engine.test_gui_zone_elevation_browser import LY, LZ, _cut_by, _drag, _open_scheme, _write, _zones
 
 FELT = {"kind": "constant_impedance", "impedance_pa_s_m": 810.0}
 
@@ -78,3 +78,22 @@ def test_clearing_a_wall_keeps_the_zone_physics_reads_at_the_wall_centre_whateve
         assert len(whole) == 1
         found.append(whole[0]["material"])
     assert found == [centre.material.model_dump(mode="json")] * 2, (found, centre.id)
+
+
+def test_typing_only_the_height_does_not_resnap_the_untouched_sides(tmp_path: Path, browser: Browser) -> None:
+    """#1104 r1-2：選了框只改高，修前四邊都重新吸附，沒動的右邊被吸到上方別框的左邊（差 0.125，不到最小邊），寬 1 變 0.875。
+    只吸這一次改到的邊：寬照舊 1，下緣照舊，高變成填的數字（1.2 改 1.3，離別框的邊還遠，不吸）。"""
+    document = room109_document()
+    zones = cast(list[dict[str, object]], cut_wall(document, "x0", [
+        CutBox(id="z1", u_m=(0.0, 1.0), v_m=(0.0, 1.2)), CutBox(id="z2", u_m=(0.875, 1.875), v_m=(1.6, 2.6))])["zones"])
+    cast(dict[str, dict[str, object]], document["scene"])[NEW]["x0"] = zones
+    _write(tmp_path, document)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, "room109")
+        in_step(page, "#elevation-wall-x0").click()
+        in_step(page, "#elevation [data-zone-id=z1] rect").click()
+        in_step(page, "#elevation-height").fill("1.3")
+        _cut_by(page, "press:Enter")
+        z1 = next(zone for zone in _zones(page, "x0") if zone["id"] == "z1")
+        assert z1["u_m"] == [0.0, 1.0] and z1["v_m"] == [0.0, 1.3], z1
