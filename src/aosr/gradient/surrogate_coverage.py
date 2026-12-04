@@ -446,10 +446,25 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
     elif seen.cavity_m is not None:
         problems += [f"固定面的構造 {preset_id} 的空腔 {value:g} m 超出訓練過的 {list(seen.cavity_m)}"
                      for value in kept if not seen.cavity_m[0] <= value <= seen.cavity_m[1]]
-    depth = sum(thick(() if wool is None else (wool,))) + sum(cavities)
-    # 跟家族設定、可行判準與建替身同一條比法（#1202-1、#1468）：100 毫米棉＋200 毫米空腔對上限 0.3 相加多出的那一格浮點尾數照收。
+    problems += _extra_problems(preset_id, layers, seen)
+    # 總深是每一層加起來（板、不調的層也佔深度；agy 新-04：修前只算棉加空腔）。跟家族設定、可行判準與建替身同一條比法
+    # （#1202-1、#1468）：100 毫米棉＋200 毫米空腔對上限 0.3 相加多出的那一格浮點尾數照收。
+    depth = sum(thick(range(len(layers))))
     if exceeds_depth_cap(depth, seen.max_total_depth_m):
-        problems.append(f"固定面的構造 {preset_id} 的棉加空腔總深 {depth:g} m 超出訓練過的上限 {seen.max_total_depth_m:g} m")
+        problems.append(f"固定面的構造 {preset_id} 的總深 {depth:g} m（每一層加起來）超出訓練過的上限 {seen.max_total_depth_m:g} m")
+    return problems
+
+
+def _extra_problems(preset_id: str, layers: Sequence[Mapping[str, object]], seen: FamilyCoverage) -> list[str]:
+    """固定構造的其他可調參數（#1564 的板厚、縫寬、孔距…，``layer<層號>.<欄位>``，層號從房間側的一起算）要在訓練過的範圍裡
+    （agy 新-04：修前不核，板厚 5 cm 對上訓練 1～1.5 mm 照收）。"""
+    problems = []
+    for name, (low, high) in (seen.extras or {}).items():
+        number, _, field = name.removeprefix("layer").partition(".")
+        place = int(number) - 1 if number.isdigit() else -1
+        value = layers[place].get(field) if 0 <= place < len(layers) else None
+        if isinstance(value, (int, float)) and not low <= value <= high:
+            problems.append(f"固定面的構造 {preset_id} 的 {name} {value:g} 超出訓練過的 {[low, high]}")
     return problems
 
 
