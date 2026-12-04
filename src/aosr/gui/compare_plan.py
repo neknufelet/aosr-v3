@@ -34,7 +34,7 @@ def scattering_words(scattering: MaterialScattering, *, exact: bool = False) -> 
 
 @dataclass(frozen=True)
 class ScatteringCell:
-    """比較表分區散射那一格（審查 4a 16）：兩邊比的是原始係數，不是先印成 6 位有效數字的字；印出來是白話。
+    """比較表分區散射與斜牆散射那一格（審查 4a 16）：兩邊比的是原始係數，不是先印成 6 位有效數字的字；印出來是白話。
     兩邊白話一樣、係數卻不同時，比較表改印 repr（compare_view.scheme_differences 的老規矩），這裡的 repr 印到分得出來的位數。"""
 
     scattering: MaterialScattering
@@ -69,5 +69,5 @@ def collect_plan(scheme: Scheme, into: dict[str, object], labels: dict[str, tupl
         into[f"{CORNER_PREFIX}{corner}.material"] = material_summary(item.material)
         labels[f"{CORNER_PREFIX}{corner}.material"] = (f"{name}材質", "")
         if item.scattering is not None:
-            into[f"{CORNER_PREFIX}{corner}.scattering"] = scattering_words(item.scattering)
+            into[f"{CORNER_PREFIX}{corner}.scattering"] = ScatteringCell(item.scattering)  # 比原始係數（審查 4a 16）
             labels[f"{CORNER_PREFIX}{corner}.scattering"] = (f"{name}散射", "")
