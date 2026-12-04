@@ -279,6 +279,9 @@ def _zone_scattering(scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone,
         # 貼層背後那一面原牆自己帶的散射，貼上去時方案那一區已換成貼的那一筆的；修前拆掉貼層就不見（Astra 補審 #1109 r2-N2）。
         # 沒有紀錄就不帶，不拿這一區現在的（那是貼上去那一筆的，複審 N-1：看不出原牆時修前照抄它）。
         return choice.mounted_wall_scattering
+    if choice.mounted_wall_scattering is not None and base.source == "current":
+        # 層跟原牆一樣、只換了散射的區（逐塊審主線第五步 agy 5B-02）：方案那一區帶的是選的那一筆的，原牆自己的照設計設定記的。
+        return choice.mounted_wall_scattering
     return item.scattering if base.source in ("current", "unknown") else None
 
 
@@ -399,6 +402,7 @@ class ZoneMaterialHandlers:
         entry = self._entry(scene.entries, choice.material_id) if choice.choice == "fixed" and choice.material_id else None
         change = zone_material(current, base, entry, choice.wall)
         note = change.note
+        kept_wall = False  # 層跟原牆一樣、只換散射：那一塊還是原牆，原牆自己的散射另記（下面）
         if pick and pick.mismatch:
             label = next((item.label for item in scene.entries if item.id == pick.mismatch), pick.mismatch)
             note += "；" + mismatch_words(label)
@@ -409,6 +413,7 @@ class ZoneMaterialHandlers:
             note = (f"選的「{entry.label}」層跟這一區{original_face(choice.wall)}一樣、只有表面散射不同："
                     "不再疊一層，散射照選的這一筆")
             change = ZoneChange(change.material, note, False)
+            kept_wall = True
         result = {"material": _MATERIAL.dump_python(change.material, mode="json"), "note": note, "origin": base.source,
                   "same_as_original": change.same_as_original}
         if pick and pick.mismatch:
@@ -428,12 +433,14 @@ class ZoneMaterialHandlers:
         scattering = under if entry is None or change.same_as_original else entry.scattering
         if scattering is not None:
             result["scattering"] = scattering.model_dump(mode="json")
-        if isinstance(change.material, MountedOnWall) and under is not None:
+        if (isinstance(change.material, MountedOnWall) or kept_wall) and under is not None:
             # 貼上去之後朝房間的是貼的那一筆，原牆自己的散射另回給設計設定記著，拆掉貼層時放回（Astra 補審 #1109 r2-N2）。
+            # 層跟原牆一樣只換散射的也一樣記（逐塊審主線第五步 agy 5B-02：修前沒地方記，改回原牆永遠帶著選的那一份）。
             result["mounted_wall_scattering"] = under.model_dump(mode="json")
         # 新頁面每次帶這一區記的代號（可為 null）。舊呼叫端只用舊材料庫時保留原回覆的每個位元組。
         if "picked_entry" in choice.model_fields_set or any(isinstance(item, ConstructionEntry) for item in scene.entries):
-            result["picked_entry"] = entry.id if entry and (entry.id in scene.standalone or entry.id in scene.legacy) and not change.same_as_original else None
+            result["picked_entry"] = (entry.id if entry and (entry.id in scene.standalone or entry.id in scene.legacy)
+                                      and not change.same_as_original and not kept_wall else None)
             if result["picked_entry"] is None and record is not None and (entry is None or isinstance(change.material, MountedOnWall)):
                 # 看不出原牆的那一塊（之前選上去的裸構造）還留在這一區（原樣或貼在它上面）：選料紀錄跟著留，下一次拆掉貼層
                 # 才認得出它不是原牆（Astra 再審 #1472 r1-1：修前紀錄被清掉，拆層回「拆出原牆」，網頁記成用初始材質，

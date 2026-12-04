@@ -338,6 +338,9 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None, *, se
                 scattering = backing.mounted_wall_scattering if backing is not None else None
             else:
                 material, source = zone.material, "unchanged"
+                if backing is not None and backing.mounted_wall_scattering is not None:
+                    # 層跟原牆一樣、只換了散射（逐塊審主線第五步 agy 5B-02）：原牆基準照記的原牆自己那一份。
+                    scattering = backing.mounted_wall_scattering
             laid.append(zone.model_copy(update={"material": material, "scattering": scattering}))
             rows.append(BaselineZone(wall, zone_id, box[0], box[1], zone.material, material, source,
                                      zone.scattering, scattering, areas.get((wall, zone_id), 0.0)))
