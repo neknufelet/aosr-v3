@@ -140,7 +140,12 @@ class _Build:
         system = matrices.stiffness - k_squared * matrices.mass + boundary_sum(coefficients, matrices.boundary)
         if matrices.fixed_boundary is not None and len(fixed):  # 非長方形房間的斜牆（#1403 第四刀 e1）
             system = system + boundary_sum(fixed, matrices.fixed_boundary)
-        coordinates = np.linalg.solve(system, matrices.sources.T)
+        try:
+            coordinates = np.linalg.solve(system, matrices.sources.T)
+        except np.linalg.LinAlgError:
+            # 降階系統在這一點剛好奇異（3c 8）：替身在這裡解不出來，正是最該補快照的點，不能讓整次建模中止。
+            # 改取最小平方解照常量完整殘差（解不出的方向那一份是零，殘差照實變大）；量到的是真的殘差、是有限數，建模帳存得進去。
+            coordinates = np.linalg.lstsq(system, matrices.sources.T)[0]
         # 一次實數乘法重建實、虛部，避免 N×r 基底整份升成複數暫存。
         parts = basis @ np.concatenate((coordinates.real, coordinates.imag), axis=1)
         columns = coordinates.shape[1]
