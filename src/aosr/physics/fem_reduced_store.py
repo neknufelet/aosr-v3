@@ -90,7 +90,7 @@ def load_operators_stamp(npz_path: Path) -> dict[str, object]:
 
 
 def save_operators_stamp(npz_path: Path, operators: FullOperators, *, rulers: HoldoutRulers) -> Path:
-    """補指紋的 Python 入口：原身分、網格、座標、面片、完整驗證收據全過才獨佔寫檔。
+    """補指紋的 Python 入口：原身分、網格、座標、面片、空氣、完整驗證收據全過才獨佔寫檔。
 
     建模腳本建完並存好合格收據後可直接呼叫；已存在的相同內容原樣回傳，不同內容拒絕覆寫。
     """
@@ -104,6 +104,9 @@ def save_operators_stamp(npz_path: Path, operators: FullOperators, *, rulers: Ho
         expected_receiver_points=points_hex(operators.receiver_points))
     if model.physics_identity != operators.physics_identity or model.patch_keys != operators.patch_keys:
         raise ValueError("補指紋時替身的物理身分或面片與完整模型不同")
+    # 空氣換了網格雜湊不變：錯的空氣寫成正式指紋，之後正確的方案反而補不了、沿用不了（3c 5）。
+    if model.density_kg_m3 != operators.density_kg_m3 or model.sound_speed_m_s != operators.sound_speed_m_s:
+        raise ValueError("補指紋時替身的空氣條件（密度或聲速）跟完整模型不同")
     # 斜牆換材質網格雜湊不變：替身記的斜牆阻抗要逐層逐頻等於這份完整模型的，不然指紋會綁到別的斜牆。
     if (model.fixed_layers, model.fixed_impedances) != fixed_fields(operators, model.frequencies_hz):
         raise ValueError("補指紋時替身的斜牆（固定圖層）材質跟完整模型的不同")
