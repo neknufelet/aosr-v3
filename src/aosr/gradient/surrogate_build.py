@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from aosr.config.directivity_defaults import DirectivityDefaults
     from aosr.config.fem_reduced import ReducedModelSettings
     from aosr.config.material_gradient import Mount
+    from aosr.gradient.depth_fit import ZoneRange
     from aosr.gradient.fixed_candidates import CandidateVerdict
     from aosr.gradient.surrogate_training import MaterialSet, TrainingSets
     from aosr.materials.search_library import PresetMaterial
@@ -140,6 +141,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="開跑的綁定兩片（跟開跑的 --tie 同一個寫法，可重複）：固定材料准用三片以上時兩片一起換再核一組")
     parser.add_argument("--max-depth", action="append", default=[], metavar="面=公尺",
                         help="開跑的深度上限（跟開跑的 --max-depth 同一個寫法，可重複）")
+    parser.add_argument("--range", action="append", default=[], metavar="面=家族:棉下,棉上[:空腔下,空腔上]",
+                        help="開跑的每區可調範圍（跟開跑的 --range 同一個寫法，可重複）：起點照它投影，固定材料照投影後的起點核")
     parser.add_argument("--replace", type=Path, default=None,
                         help="格子裡已經有一份（例如閘門拒收的舊替身）：新的核過之後把舊的整個搬到這裡，再放新的")
     parser.add_argument("--max-full-solves", type=int, default=None,
@@ -278,6 +281,7 @@ class _Start:
     table: tuple[PresetMaterial, ...]
     code_identity: str
     ties: tuple[tuple[str, str], ...] = ()
+    ranges: dict[str, dict[str, ZoneRange]] = field(default_factory=dict)
 
 
 @dataclass
@@ -408,6 +412,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     from aosr.gradient.cli import user_entries
     from aosr.gradient.fixed_surfaces import (
         expanded_allowed_targets, fixed_targets_of, parse_allowed_targets, parse_fixed_surfaces, parse_max_depths,
+        parse_ranges,
     )
     from aosr.gradient.run import presets_table
     from aosr.gradient.surrogate_coverage import fixed_targets
@@ -455,7 +460,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
                        max_depths=parse_max_depths(args.max_depth), allowed=parse_allowed_targets(args.allowed),
                        table=(*materials.presets, *candidates),
                        code_identity=code_identity if code_identity is not None else check_code_identity(),
-                       ties=parse_ties(args.tie))
+                       ties=parse_ties(args.tie), ranges=parse_ranges(args.range))
     progress = _Progress(work / PROGRESS_FILE, SurrogateProgress(
         phase="preparing", started_at=started, phase_started_at=started, updated_at=started, workers=workers,
         dense_threads=args.dense_threads, device=device, device_reason=reason, patches=len(scheme_patch_keys(scheme)),
@@ -532,7 +537,7 @@ def _configurations(job: _Run, axis: Sequence[float], capabilities: CapabilityTa
     起跑配置開跑會拒收的（准用清單跟起跑樣板不合、深度放不下），這裡也先拒收。"""
     from aosr.gradient.cli import start_designs
     from aosr.gradient.fixed_candidates import candidate_configurations
-    from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
+    from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces, ranged_starts
 
     start = job.start
     if start is None:
@@ -540,12 +545,14 @@ def _configurations(job: _Run, axis: Sequence[float], capabilities: CapabilityTa
     scheme = job.scheme
     designs, expanded = start_designs(scheme, job.materials.settings, start.table, start.presets, mount=start.mount,
                                       fixed=start.fixed_surfaces, caps=start.max_depths, allowed=start.allowed,
-                                      capabilities=capabilities, directivity=directivity)
+                                      capabilities=capabilities, directivity=directivity, ranges=start.ranges)
     names = [design.surface_id for design in designs]
     frozen = expanded_fixed_surfaces(start.fixed_surfaces, names) if start.fixed_surfaces else {}
+    # 有可調範圍的片起點照範圍投影（同開跑的核對與下降起點，新-01）；沒有範圍逐位照舊。
     configurations = candidate_configurations(designs, expanded, start.table, axis,
                                               density_kg_m3=scheme.scene.density_kg_m3,
-                                              sound_speed_m_s=scheme.scene.sound_speed_m_s, ties=start.ties)
+                                              sound_speed_m_s=scheme.scene.sound_speed_m_s, ties=start.ties,
+                                              ranged=ranged_starts(designs, start.ranges))
     return configurations, tuple(name for name in names if name not in frozen), expanded
 
 
@@ -734,7 +741,7 @@ def _fixed_record(job: _Run, npz: Path, verdicts: Mapping[str, CandidateVerdict]
     assert start is not None
     configuration = configuration_document(presets=start.presets, mount=start.mount, fixed_surfaces=start.fixed_surfaces,
                                            max_depths=start.max_depths, allowed=start.allowed,
-                                           scene_json=job.scheme.scene.model_dump_json())
+                                           scene_json=job.scheme.scene.model_dump_json(), ranges=start.ranges)
     frequency_ruler, band_ruler = holdout_ruler_values()
     materials = {item.target: item.coverage().material_sha256 for item in job.fixed}
     record = FixedChecksRecord(

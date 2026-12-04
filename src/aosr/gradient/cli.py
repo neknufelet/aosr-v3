@@ -310,7 +310,7 @@ def _start(args: argparse.Namespace) -> int:
     run.check_surrogate_axis_covers_scoring(model, scheme, objective.stage_one)
     _check_start_materials(materials, model, scheme, surrogate, expanded, designs, fixed, capabilities, directivity)
     configuration = configuration_document(presets=args.presets, mount=args.mount, fixed_surfaces=fixed, max_depths=caps,
-                                           allowed=allowed, scene_json=scheme.scene.model_dump_json())
+                                           allowed=allowed, scene_json=scheme.scene.model_dump_json(), ranges=ranges)
     checks = _fixed_candidate_checks(model, full_operators, designs, expanded, materials.presets, scheme, args.workers,
                                      surrogate, configuration=configuration, carryover=fingerprint is not None, ranges=ranges,
                                      manifest_file_sha256=inputs.manifest_file_sha256, ties=ties)

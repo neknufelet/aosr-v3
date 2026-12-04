@@ -34,7 +34,7 @@ from aosr.gradient.ties import TieRefused
 from aosr.gui.gradient_jobs import plan_configuration
 from aosr.gui import gradient_plan
 from aosr.gui.gradient_plan import (
-    GradientRequest, PlanRefused, SearchPlan, configuration_arguments, plan_search, plan_symmetry, start_arguments, used_ranges,
+    GradientRequest, PlanRefused, SearchPlan, configuration_arguments, plan_search, range_arguments, plan_symmetry, start_arguments, used_ranges,
 )
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.gui.zone_symmetry import SettingsCheck, symmetry_on
@@ -372,8 +372,9 @@ def test_zone_range_search_tied_zones_with_different_ranges_are_refused() -> Non
 # ---- 替身：範圍只收窄、家族代號不變，不用重建 ----
 
 def test_zone_range_search_ranged_run_passes_the_launch_gate_without_a_rebuild(tmp_path: Path) -> None:
-    """網頁開跑整段：寫了範圍的那一場，替身在格子裡（同一份沒寫範圍也開得了的那一顆）照樣開得了跑，不要求重建；
-    建替身核固定材料那一份配置跟沒寫範圍逐位相同，交給命令列的參數多一個 ``--range``。預覽帶出實際用的範圍。"""
+    """網頁開跑整段：寫了範圍的那一場，替身在格子裡（同一份沒寫範圍也開得了的那一顆）照樣開得了跑，不要求重建（這一場沒有
+    固定材料候選，不核起跑配置）；建替身的起跑配置參數照舊，範圍另交（:func:`range_arguments`），起跑配置的寫法多一鍵 ``ranges``
+    （有固定材料候選時照投影後的起點核，逐塊審主線第三步 agy 高 新-01），交給命令列的參數多一個 ``--range``。預覽帶出實際用的範圍。"""
     from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data, _jobs, _scheme
     from aosr.gui.gradient_plan import GradientRequest
 
@@ -393,8 +394,11 @@ def test_zone_range_search_ranged_run_passes_the_launch_gate_without_a_rebuild(t
         assert cast(Record, preview["surrogate"])["found"] is True
         _, scheme, saved = jobs.inputs(NAME)
         found, _, _ = jobs.plan(scheme, saved, request)
-        configurations.append((configuration_arguments(found), plan_configuration(found, scheme)))
-    assert configurations[0] == configurations[1]
+        configurations.append((configuration_arguments(found), plan_configuration(found, scheme), range_arguments(found)))
+    (plain_arguments, plain_document, plain_ranges), (ranged_arguments, ranged_document, ranged_ranges) = configurations
+    assert plain_arguments == ranged_arguments and plain_ranges == []
+    assert ranged_ranges == ["--range", "x0@r0_c0=glass_wool_48k:0.05,0.1:0.0,0.08"]
+    assert "ranges" not in plain_document and ranged_document == {**plain_document, "ranges": [ranged_ranges[1]]}
     assert preview["ranges"] == {"x0@r0_c0": {WOOL: {"porous_m": [0.05, 0.1], "thicknesses_m": [0.05, 0.1], "cavity_m": [0.0, 0.08]}}}
     jobs.start(NAME, request)
     (_, argv, _, _), = launcher.launched
