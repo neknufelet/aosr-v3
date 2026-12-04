@@ -21,7 +21,7 @@ from typing import cast
 import pytest
 from starlette.testclient import TestClient
 
-from aosr.gui import scheme_store
+from aosr.gui import scheme_store, zone_design
 from aosr.gui.app import GuiHandlers, GuiSettings, create_app
 from aosr.gui.file_version import STALE_WORDS
 from aosr.gui.zone_design import DesignSettings, write_design
@@ -400,3 +400,28 @@ def test_a_save_cut_off_between_files_reads_back_as_one_version_after_a_restart(
     changed = [file.read_bytes() != earlier for file, earlier in zip(files, before, strict=True)]
     assert changed in ([False] * 3, [True] * 3), f"重開之後三份不是同一版（方案、做法、分區位置各換了沒）：{changed}"
     assert read.status_code == 200 and read.json()["problems"] == [], read.text
+
+
+def test_a_save_whose_halfway_record_cannot_be_written_says_why_in_plain_words(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """「換到一半」紀錄（designs/saving/<方案>.json）自己寫不進去（考卷讓寫紀錄那一步丟「磁碟滿了」）：一起存與單獨存做法兩條路
+    都回白話一句，跟換檔失敗那一條同一套原因字句，不帶英文的系統錯誤、也不帶伺服器上的路徑；檔一份都沒動。
+    修前那一步的原始錯誤（[Errno 28] No space left on device 加紀錄檔的完整路徑）整句回給網頁。"""
+    with _client(tmp_path, monkeypatch) as client:
+        scheme = _bytes(tmp_path, "schemes")
+        real_put = zone_design._put_bytes
+
+        def full_disk(path: Path, raw: bytes) -> None:
+            if path.parent.name == "saving":
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(path))
+            real_put(path, raw)
+
+        monkeypatch.setattr(zone_design, "_put_bytes", full_disk)
+        together = client.put(f"/api/schemes/{NAME}", json=_together(5.4, 0.23, None))
+        alone = client.put(f"/api/designs/{NAME}", json=_design(0.23))
+        assert together.json() == {"error": "方案與每一區的做法沒存成（磁碟滿了），兩份都還是原本的"}, together.text
+        assert alone.json() == {"error": "每一區的做法沒存成（磁碟滿了），做法與分區位置都還是原本的"}, alone.text
+        for reply in (together, alone):
+            assert reply.status_code == 400
+            assert str(tmp_path) not in reply.text and os.strerror(errno.ENOSPC) not in reply.text
+        assert _bytes(tmp_path, "schemes") == scheme and _bytes(tmp_path, "designs") is None

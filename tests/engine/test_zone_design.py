@@ -364,3 +364,26 @@ def test_a_whole_wall_recut_into_a_rectangle_named_whole_wall_counts_as_moved() 
     assert moved_zones(settings, cut, zone_places(whole)) == [("x0", "whole_wall")]
     assert moved_zones(settings, whole, zone_places(cut)) == [("x0", "whole_wall")]
     assert moved_zones(settings, whole, zone_places(whole)) == [] and moved_zones(settings, cut, zone_places(cut)) == []
+
+
+def test_a_broken_places_file_is_rebuilt_when_the_design_is_saved_alone(tmp_path: Path) -> None:
+    """第五步 5b 5-11 單獨存做法那一條的後續（協調方 12-04）：分區位置檔壞了（讀不出來），單獨存做法不准回 400 叫人找助理
+    （老闆會卡住）。照收、照現在的方案重建位置檔；壞掉的那份先在同一個資料夾另存備份（後綴 .broken-<時間>），回覆帶一句白話。
+    修前（加了移過核對之後）讀位置檔那一下丟錯，整支回 400。"""
+    _run(tmp_path, lambda client: _broken_places(tmp_path, client))
+
+
+async def _broken_places(tmp_path: Path, client: httpx.AsyncClient) -> None:
+    _write_scheme(tmp_path, rectangle_document())
+    assert (await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "search"}}}))).status_code == 200
+    places = tmp_path / "designs" / "places" / f"{NAME}.json"
+    stamped = places.read_bytes()
+    places.write_text("{壞掉的", encoding="utf-8")
+    saved = await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "keep_original"}}}))
+    assert saved.status_code == 200, saved.text
+    assert places.read_bytes() == stamped  # 照現在的方案重建
+    backups = sorted(places.parent.glob(f"{NAME}.json.broken-*"))
+    assert [backup.read_text(encoding="utf-8") for backup in backups] == ["{壞掉的"]
+    assert cast(str, saved.json()["notice"]).startswith("分區位置檔壞了，已經照現在的方案重建"), saved.text
+    assert str(tmp_path) not in saved.text
+    assert (await client.get(f"/api/designs/{NAME}")).json()["modes"]["ceiling"]["r1_c1"] == "keep_original"

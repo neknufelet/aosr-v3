@@ -265,3 +265,25 @@ def test_a_locking_action_locks_the_page_while_it_waits_for_the_autosave(
         page.wait_for_function("!inputBusy && !autosaving && !formHasEdits()")
         assert json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))["scene"]["room_m"]["Lz"] == 3.6
         _assert_quiet(watched)
+
+
+def test_after_an_edit_is_saved_under_the_next_name_a_reload_opens_that_one(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """逐塊審主線第五步 5a M3 另一半：從 /?scheme=算過的那一份 開頁、改了一格，自動存成下一個名字（-2）之後，網址要跟著換成 -2，
+    重新整理開的是 -2。修前網址一直停在算過的那一份，重新整理開回它，剛改的那一份像不見了。"""
+    room = _named(result, ROOM)
+    _saved(tmp_path, room)
+    _bundle(tmp_path, room, "1" * 32)
+    copy = f"{ROOM}-2"
+    with _serve(tmp_path) as base, _open(browser, f"{base}/?scheme={ROOM}") as watched:
+        page = watched.page
+        page.wait_for_function(f"""openedId === '{ROOM}' && document.body.dataset.inputReady === 'true'
+            && !inputBusy && !document.querySelector('main').inert""")
+        reveal(page, "#speaker-left-x").fill("1.62")
+        reveal(page, "#speaker-left-x").press("Tab")
+        page.wait_for_function("name => !formHasEdits() && openedId === name", arg=copy)
+        assert f"scheme={copy}" in page.url, page.url
+        page.reload()
+        page.wait_for_function("document.body.dataset.inputReady === 'true' && !inputBusy && !document.querySelector('main').inert")
+        assert page.evaluate("openedId") == copy
+        _assert_quiet(watched)

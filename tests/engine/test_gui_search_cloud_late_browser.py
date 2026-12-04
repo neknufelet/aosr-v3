@@ -13,7 +13,7 @@
 - 第 26 條：排著的改動輪到時照排進來那一份（甲）讀、查、存，不看畫面上現在那一份：換到沒天雲的乙、或乙讀不到時，
   甲的改動照樣存回甲、乙不動；甲自己的天雲被別處拿掉了才算沒存成，而且講出來。
 - 包一複查 L-c：上一條那一筆沒存成時頁面已換到乙——右欄與乙的「用第 N 組」都要講明是甲那一筆，不准講成右欄（乙）沒存成。
-- 逐塊審主線第五步 5a M8：還有一筆排著沒存完就按頂列步驟（「03 貼什麼」）——等排著的都存好才離頁，不准直接走掉。
+- 逐塊審主線第五步 5a M8：還有一筆排著沒存完就按頂列步驟（「03 貼什麼」）、「材料庫」或左上 AOSR——等排著的都存好才離頁，不准直接走掉。
 
 方案是考卷自編的書架腳架房間（``flow_project``），不是哪一間真的房間；開服務那一層換成假的，搜尋命令列不真跑。"""
 from __future__ import annotations
@@ -22,6 +22,7 @@ import json
 import re
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import APIResponse, Browser, Page, Route, expect
@@ -499,3 +500,23 @@ def test_a_top_step_link_waits_for_the_queued_cloud_save_before_leaving(browser:
         cloud = _cloud_of(_read(data_dir))
         assert (cloud["width_m"], cloud["height_m"]) == (1.5, 0.08), f"排著的天雲改動沒存到：{cloud}"
         assert watched.page_errors == []
+
+
+@pytest.mark.parametrize(("link", "path"), [('.app-more a[href="/materials"]', "/materials"), ("a.brand", "/")])
+def test_the_library_and_home_links_wait_for_the_queued_cloud_save_before_leaving(
+        browser: Browser, tmp_path: Path, link: str, path: str) -> None:
+    """逐塊審主線第五步 5a M8 另一半：頂列的「材料庫」與左上 AOSR 也會離開這一頁，跟 01～04 一樣要等排著的存檔都存好才走。
+    修前這兩個連結不等，按下去就離頁，排著的厚度沒送出去。"""
+    data_dir = _data(tmp_path)
+    _with_cloud(data_dir)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "true")
+        held = _queue_behind_a_held_width(page)
+        _type(page, "cloud-thick", "8")
+        page.locator(link).click()
+        assert "/search-start" in page.url, f"排著的改動還沒存好就離頁了：{page.url}"
+        held.pop().continue_()
+        page.wait_for_url(lambda address: urlsplit(address).path == path)
+        cloud = _cloud_of(_read(data_dir))
+        assert (cloud["width_m"], cloud["height_m"]) == (1.5, 0.08), f"排著的天雲改動沒存到：{cloud}"
