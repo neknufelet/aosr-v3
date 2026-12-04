@@ -358,7 +358,7 @@ def test_temporary_read_error_is_not_kept_for_that_version(tmp_path: Path, best_
     assert first.get("retry") is True
     second = _best(store.path, cache=cache)
     assert second["version"] == first["version"]
-    assert _errors(second) == ["", "", ""] and second.get("retry") is False
+    assert _errors(second) == ["", "", ""] and "retry" not in second
     assert reads == [path, path]
 
 

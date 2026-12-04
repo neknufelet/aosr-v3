@@ -252,4 +252,6 @@ def build_best_view(path: Path, *, which: str | None, cache: BestCache, directiv
         charts = {key: {"error": f"讀不到：{_reason(error)}"} for key in ("frequency", "rfz", "plan")}
         # 讀檔出錯（OSError）可能下一刻就讀得動：告訴瀏覽器這一版還要再問，不記成已顯示（審查 4a 08）。
         retry = isinstance(error, OSError)
-    return {"which": which, "version": selected.version, "title": title, "retry": retry, **charts}
+    view: dict[str, object] = {"which": which, "version": selected.version, "title": title, **charts}
+    # retry 只在要重問時才帶；平常不帶這一格，回覆跟改之前一字不差。
+    return {**view, "retry": True} if retry else view
