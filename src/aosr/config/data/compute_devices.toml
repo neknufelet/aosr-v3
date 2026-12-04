@@ -23,8 +23,9 @@ default_cpu_cores = 6
 key = "room_search_fem"
 name = "找房型：低頻"
 device = "gpu"
-# 老闆 12-05 准：一片只把顯卡用到一半（處理器那側組矩陣、修正時卡在等），同時兩片上卡；每片的數字不變（#1672）。
-gpu_processes = 2
+# 老闆 12-05 准改規定（#1672）：一片只把顯卡用到一半（處理器那側組矩陣、修正時卡在等），同時三片上卡；每片的數字不變。
+# 實測（florian-coder，三片房型各約 65 m³）：一片接一片 113.8 s、兩片同時 93.6 s、三片同時 76.7 s（顯卡 87%、記憶體 1.4 GiB）。
+gpu_processes = 3
 downgrade_cpu_cores = 6
 
 [[stage]]
