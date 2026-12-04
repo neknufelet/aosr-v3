@@ -29,7 +29,7 @@ OUTER_MESSAGES: dict[OuterConclusion, str] = {
     "user_stopped": "使用者停止，未完成",
     "search_failed": "搜尋失敗，未完成",
     "search_interrupted": "搜尋中斷，未完成",
-    "search_paused_time_limit": "單題搜尋成本超過上限，搜尋暫停，未完成",
+    "search_paused_time_limit": "單題搜尋成本超過上限，搜尋暫停，未完成（舊版的停法，可以接續）",
     "refine_failed": "細算失敗，未完成",
     "refine_interrupted": "細算中斷，未完成",
     "refine_not_configured": "沒設細算，只做了搜尋（第一名沒經細算確認），未完成",

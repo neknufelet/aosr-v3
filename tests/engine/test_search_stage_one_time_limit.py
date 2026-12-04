@@ -1,16 +1,19 @@
-"""搜尋成本上限：真子行程替身、獨立手算時間與整群清理。"""
+"""搜尋成本上限：真子行程替身、獨立手算時間與整群清理；超過上限的題只停它自己、記成超時跳過（#1646）。"""
+import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from threading import current_thread, main_thread, local
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from aosr.search.stage_one_worker import StageOneCompute
+from aosr.search import worker as slices, stage_one_worker as candidates
+from aosr.search.stage_one_worker import StageOneCompute, StageOneComputed, StageOneTimedOut, _StampedQueue
 from aosr.search.run import CandidateJob
-from tests.engine.test_search_stage_one_worker import setup
+from aosr.search.worker import _Active
+from tests.engine.test_search_stage_one_worker import _second_job, setup
 
 SCRIPT = '''
 import os, sys, time
@@ -24,10 +27,24 @@ staged = pid_file.with_suffix('.pidtmp')
 staged.write_text(str(os.getpid()))
 os.replace(staged, pid_file)
 delay = root / (phase + '-sleep')
+if phase == 'slices':
+    # 只給第一個搶到的分片睡：搶到的那一片把檔名改成帶自己 pid，考卷才分得出是哪一片。
+    claimed = root / ('slices-claimed-' + str(os.getpid()))
+    try:
+        os.rename(root / 'slices-sleep-once', claimed)
+        delay = claimed
+    except FileNotFoundError:
+        pass
 if phase == 'candidates':
-    specific_delay = root / ('candidates-' + args[args.index('--trial-number') + 1] + '-sleep')
+    number = args[args.index('--trial-number') + 1]
+    specific_delay = root / ('candidates-' + number + '-sleep')
     if specific_delay.exists():
         delay = specific_delay
+    # 卡住到考卷放行（最多十秒）：用來確定「交回別題的那一刻，這一題還活著」。
+    if (root / ('candidates-' + number + '-hold')).exists():
+        deadline = time.monotonic() + 10
+        while not (root / ('candidates-' + number + '-go')).exists() and time.monotonic() < deadline:
+            time.sleep(.01)
 if delay.exists():
     time.sleep(float(delay.read_text()))
 (root / (phase + '-' + str(os.getpid()) + '.done')).write_text('')
@@ -37,9 +54,14 @@ else:
     number = args[args.index('--trial-number') + 1]
     if (root / ('candidates-' + number + '-fail')).exists():
         sys.exit(7)
+    if (root / ('candidates-' + number + '-changed')).exists():
+        sys.stderr.write('AOSR_IDENTITY_CHANGED' + chr(10) + '程式改了' + chr(10))
+        sys.exit(3)
     specific = root / ('template-' + number)
     out.write_bytes((specific if specific.exists() else root / 'template').read_bytes())
 '''
+
+Outcome = StageOneComputed | StageOneTimedOut
 
 
 def capped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cap: float | None) -> tuple[StageOneCompute, CandidateJob]:
@@ -59,23 +81,89 @@ def assert_no_children(tmp_path: Path) -> None:
             os.kill(int(path.read_text()), 0)
 
 
-def test_slice_overrun_stops_whole_batch_before_candidates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from aosr.search.stage_one_worker import CandidateTimeLimit
-    from tests.engine.test_search_stage_one_worker import _second_job
-    worker, job = capped(tmp_path, monkeypatch, .15)
-    other = _second_job(tmp_path, job)
-    other = CandidateJob(other.trial_number, other.scheme.model_copy(update={
-        "scene": other.scheme.scene.model_copy(update={"reflection_order_k": 3})}), other.result_path)
-    (tmp_path / "slices-sleep").write_text("10")
-    with pytest.raises(CandidateTimeLimit) as caught:
-        list(worker((job, other), 1))
-    record = caught.value.record
-    assert record.phase == "slices"
-    assert [(item.trial_number, item.state) for item in record.candidates] == [(0, "超限"), (1, "沒開始")]
-    assert record.batch is None
-    assert not tuple(tmp_path.glob("candidates-*.pid"))
-    # 分片還在睡就被停掉，不是等它自己算完才發現超限。
-    assert not tuple(tmp_path.glob("slices-*.done"))
+def nth_job(tmp_path: Path, job: CandidateJob, number: int, name: str, *, other_scene: bool = False) -> CandidateJob:
+    """第 number 題：同一份方案（或換一個場景、自成一組），另寫一份出處題號對得上的結果樣板，算完才交得回來。"""
+    scheme = job.scheme
+    if other_scene:
+        scheme = scheme.model_copy(update={"scene": scheme.scene.model_copy(update={"reflection_order_k": 3})})
+    document = json.loads((tmp_path / "template").read_bytes())
+    document["origin"]["trial_number"] = number
+    (tmp_path / f"template-{number}").write_text(json.dumps(document), encoding="utf-8")
+    return CandidateJob(number, scheme, tmp_path / name)
+
+
+def other_scene(job: CandidateJob) -> CandidateJob:
+    """同一題換一個場景：分片自成一組。"""
+    return CandidateJob(job.trial_number, job.scheme.model_copy(update={
+        "scene": job.scheme.scene.model_copy(update={"reflection_order_k": 3})}), job.result_path)
+
+
+def computed(outcome: Outcome) -> StageOneComputed:
+    assert isinstance(outcome, StageOneComputed), f"試算 {outcome.job.trial_number} 應該算完交回，卻是 {outcome!r}"
+    return outcome
+
+
+def timed_out(outcome: Outcome) -> StageOneTimedOut:
+    assert isinstance(outcome, StageOneTimedOut), f"試算 {outcome.job.trial_number} 應該記成超時，卻是 {outcome!r}"
+    return outcome
+
+
+def by_trial(outcomes: Iterable[Outcome]) -> dict[int | None, Outcome]:
+    """按題號收齊：同一題只准交回一次。"""
+    collected = list(outcomes)
+    found = {outcome.job.trial_number: outcome for outcome in collected}
+    assert len(found) == len(collected), f"同一題交回兩次：{collected!r}"
+    return found
+
+
+def capture_starts(monkeypatch: pytest.MonkeyPatch, worker: StageOneCompute,
+                   after: Callable[[CandidateJob], None] | None = None) -> list[_Active]:
+    """記下每一支開出來的候選子行程（照開的先後）；after 在開完之後呼叫，用來推進假時鐘。"""
+    launched: list[_Active] = []
+    start = worker.processes._start
+    def capture(job: CandidateJob, parts: Sequence[Path] = ()) -> _Active:
+        item = start(job, parts)
+        launched.append(item)
+        if after is not None:
+            after(job)
+        return item
+    monkeypatch.setattr(worker.processes, "_start", capture)
+    return launched
+
+
+def stamp_candidates(monkeypatch: pytest.MonkeyPatch, main: Callable[[], float], ends: Mapping[int, float]) -> None:
+    """候選段假時鐘：主執行緒讀 main()；完成通知入列那一刻照題號蓋 ends 那一格（被停掉的題沒列就蓋 99，反正不採用）。"""
+    thread_time = local()
+    monkeypatch.setattr(candidates, "_clock", lambda: main() if current_thread() is main_thread() else float(thread_time.value))
+    put = _StampedQueue.put
+    def stamped(self: _StampedQueue, item: _Active, block: bool = True, timeout: float | None = None) -> None:
+        number = item.job.trial_number
+        assert number is not None
+        thread_time.value = ends.get(number, 99.)
+        put(self, item, block, timeout)
+    monkeypatch.setattr(_StampedQueue, "put", stamped)
+
+
+def test_slice_overrun_stops_only_its_group_and_other_group_still_computes(tmp_path: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    worker, job = capped(tmp_path, monkeypatch, 1.)
+    other = other_scene(_second_job(tmp_path, job))
+    # 只有第一組（第 0 題那一組）的分片睡十秒；一個工人時兩組依序跑。
+    (tmp_path / "slices-sleep-once").write_text("10")
+    launched = capture_starts(monkeypatch, worker)
+    results = by_trial(worker((job, other), 1))
+    # 超限那一組的題記成超時，秒數是那一組到被停下為止最長的一片：過了上限、遠不到十秒。
+    stopped = timed_out(results[0])
+    assert stopped.job == job and 1. < stopped.seconds < 10.
+    # 另一組照算、照開候選、照交回。
+    assert computed(results[1]).job == other
+    assert [item.job.trial_number for item in launched] == [1]
+    assert not job.result_path.exists()
+    (claimed,) = tmp_path.glob("slices-claimed-*")
+    pid = claimed.name.removeprefix("slices-claimed-")
+    # 分片還在睡就被停掉，不是等它自己算完才發現超限；另一組那一片有算完。
+    assert not (tmp_path / f"slices-{pid}.done").exists()
+    assert len(tuple(tmp_path.glob("slices-*.done"))) == 1
     assert_no_children(tmp_path)
 
 
@@ -88,34 +176,28 @@ def test_invalid_search_cap_is_rejected(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 @pytest.mark.parametrize("candidate_end,over", [(10., False), (10.25, True)])
-def test_exact_service_boundary_and_completed_overrun_is_returned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                               candidate_end: float, over: bool) -> None:
-    from aosr.search import worker as slices, stage_one_worker as candidates
-    from aosr.search.stage_one_worker import CandidateTimeLimit
-    from tests.engine.test_search_stage_one_worker import _second_job
+def test_exact_service_boundary_and_completed_overrun_is_timed_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                 candidate_end: float, over: bool) -> None:
     worker, job = capped(tmp_path, monkeypatch, 10.)
     other = _second_job(tmp_path, job)
-    from aosr.search.worker import _Active
-    launched: list[CandidateJob] = []
-    start = worker.processes._start
-    def capture(job: CandidateJob, parts: Sequence[Path] = ()) -> _Active:
-        launched.append(job)
-        return start(job, parts)
-    monkeypatch.setattr(worker.processes, "_start", capture)
+    launched = capture_starts(monkeypatch, worker)
     monkeypatch.setattr(slices, "_clock", lambda: 0. if current_thread() is main_thread() else 4.)
-    monkeypatch.setattr(candidates, "_clock", lambda: 4. if current_thread() is main_thread() else candidate_end)
-    results = worker((job, other), 1)
-    first = next(results)
-    assert first.job == job and first.seconds == candidate_end - 4.
+    # 分片 4 秒；第 0 題從 4 算到 candidate_end（服務剛好 10 或 10.25），第 1 題從 4 算到 5。
+    stamp_candidates(monkeypatch, lambda: 4., {0: candidate_end, 1: 5.})
+    results = list(worker((job, other), 1))
     if over:
-        with pytest.raises(CandidateTimeLimit) as caught:
-            next(results)
-        assert [(item.trial_number, item.state, item.service_s) for item in caught.value.record.candidates] == [
-            (0, "交回但超限", 10.25), (1, "沒開始", 4.)]
-        assert not (tmp_path / "other.json").exists()
-        assert launched == [job]
+        # 算完但服務秒數超過上限：記成超時、不交回結果。
+        first = timed_out(results[0])
+        assert first.job == job and first.seconds == 10.25
     else:
-        assert [result.job for result in results] == [other]
+        # 剛好等於上限不算超過。
+        first_result = computed(results[0])
+        assert first_result.job == job and first_result.seconds == candidate_end - 4.
+    # 不管第 0 題有沒有超時，第 1 題照開、照交回。
+    second = computed(results[1])
+    assert second.job == other and second.seconds == 1.
+    assert len(results) == 2
+    assert [item.job.trial_number for item in launched] == [0, 1]
     assert_no_children(tmp_path)
 
 
@@ -133,10 +215,6 @@ def test_pause_record_rejects_extra_and_nonfinite_values(payload: dict[str, obje
 def test_queued_candidate_completion_time_does_not_include_consumer_wait(tmp_path: Path,
                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
     from threading import Semaphore
-    from aosr.search import worker as slices, stage_one_worker as candidates
-    from aosr.search.stage_one_worker import _StampedQueue
-    from aosr.search.worker import _Active
-    from tests.engine.test_search_stage_one_worker import _second_job
     worker, job = capped(tmp_path, monkeypatch, 10.)
     other = _second_job(tmp_path, job)
     now = [4.]
@@ -154,69 +232,65 @@ def test_queued_candidate_completion_time_does_not_include_consumer_wait(tmp_pat
     now[0] = 1000.
     remaining = list(results)
     assert {result.job.trial_number for result in (first, *remaining)} == {0, 1}
-    assert all(result.seconds == 6. for result in (first, *remaining))
+    assert all(computed(result).seconds == 6. for result in (first, *remaining))
     assert_no_children(tmp_path)
 
 
-def test_candidate_overrun_keeps_returned_stops_peers_and_never_launches_pending(tmp_path: Path,
-                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
-    from aosr.search import worker as slices, stage_one_worker as candidates
-    from aosr.search.stage_one_worker import CandidateTimeLimit
-    from tests.engine.test_search_stage_one_worker import _second_job
-    from aosr.search.worker import _Active
+def test_candidate_overrun_stops_only_itself_and_pending_still_launch(tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     worker, job = capped(tmp_path, monkeypatch, 10.)
     second = _second_job(tmp_path, job)
-    third = CandidateJob(2, job.scheme, tmp_path / "third.json")
-    fourth = CandidateJob(3, job.scheme, tmp_path / "fourth.json")
+    third = nth_job(tmp_path, job, 2, "third.json")
+    fourth = nth_job(tmp_path, job, 3, "fourth.json")
     now = [4.]
+    advance = [False]
+    def after(_: CandidateJob) -> None:
+        if advance[0]:
+            now[0] = 11.
+    launched = capture_starts(monkeypatch, worker, after)
     monkeypatch.setattr(slices, "_clock", lambda: 0. if current_thread() is main_thread() else 4.)
-    monkeypatch.setattr(candidates, "_clock", lambda: now[0] if current_thread() is main_thread() else 5.)
-    for number in (1, 2):
-        (tmp_path / f"candidates-{number}-sleep").write_text("10")
+    stamp_candidates(monkeypatch, lambda: now[0], {0: 5., 2: 12., 3: 12.})
+    (tmp_path / "candidates-1-sleep").write_text("10")
     results = worker((job, second, third, fourth), 2)
-    assert next(results).job == job
-    # 第一題交回後第二題已服務 7 秒；第三題此時才開始，服務 0 秒。
+    first = computed(next(results))
+    assert first.job == job and first.seconds == 1.
+    # 第一題交回後第二題已服務 7 秒；第三題此時（第 8 秒）才開始，開完時鐘跳到 11：第二題服務 4＋7＝11 超過上限。
     now[0] = 8.
-    original_start = worker.processes._start
-    launched: list[_Active] = []
-    def advance(job: CandidateJob, parts: Sequence[Path] = ()) -> _Active:
-        item = original_start(job, parts)
-        launched.append(item)
-        now[0] = 11.
-        return item
-    monkeypatch.setattr(worker.processes, "_start", advance)
-    with pytest.raises(CandidateTimeLimit) as caught:
-        next(results)
-    assert [(row.trial_number, row.state, row.service_s) for row in caught.value.record.candidates] == [
-        (0, "交回", 5.), (1, "超限", 11.), (2, "一起停下", 7.), (3, "沒開始", 4.)]
-    assert not fourth.result_path.exists()
-    assert [item.job.trial_number for item in launched] == [third.trial_number]
-    for item in launched:
-        with pytest.raises(ProcessLookupError):
-            os.kill(item.process.pid, 0)
+    advance[0] = True
+    rest = by_trial(results)
+    assert sorted(number for number in rest if number is not None) == [1, 2, 3]
+    stopped = timed_out(rest[1])
+    assert stopped.job == second and stopped.seconds == 11.
+    # 同批還在算的第三題沒被一起停下，算完照交回；沒開的第四題照開。
+    assert computed(rest[2]).seconds == 4.
+    assert computed(rest[3]).seconds == 1.
+    assert [item.job.trial_number for item in launched] == [0, 1, 2, 3]
+    assert third.result_path.exists() and fourth.result_path.exists()
+    # 只有超限那一支被停掉：還在睡就被殺，沒有寫出結果。
+    with pytest.raises(ProcessLookupError):
+        os.kill(launched[1].process.pid, 0)
+    assert not (tmp_path / f"candidates-{launched[1].process.pid}.done").exists()
+    assert not second.result_path.exists()
     assert_no_children(tmp_path)
 
 
 def test_disabled_cap_returns_identical_jobs_and_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from tests.engine.test_search_stage_one_worker import _second_job
     worker, job = capped(tmp_path, monkeypatch, None)
     other = _second_job(tmp_path, job)
-    expected = {item.job.trial_number: (item.job, item.result.model_dump_json()) for item in worker((job, other), 2)}
+    expected = {item.job.trial_number: (item.job, computed(item).result.model_dump_json())
+        for item in worker((job, other), 2)}
     worker.search_cap_s = 600.
-    actual = {item.job.trial_number: (item.job, item.result.model_dump_json()) for item in worker((job, other), 2)}
+    actual = {item.job.trial_number: (item.job, computed(item).result.model_dump_json())
+        for item in worker((job, other), 2)}
     assert actual == expected
 
 
 def test_two_groups_use_own_longest_slice_and_report_queue_window(tmp_path: Path,
                                                                monkeypatch: pytest.MonkeyPatch) -> None:
-    from aosr.search import worker as slices
     from aosr.search.worker import _Slice, _SliceStampedQueue
     from aosr.search.stage_one_time_limit import TimeLimitTracker
-    from tests.engine.test_search_stage_one_worker import _second_job
     worker, job = capped(tmp_path, monkeypatch, 100.)
-    other = _second_job(tmp_path, job)
-    other = CandidateJob(1, other.scheme.model_copy(update={
-        "scene": other.scheme.scene.model_copy(update={"reflection_order_k": 3})}), other.result_path)
+    other = other_scene(_second_job(tmp_path, job))
     third = CandidateJob(2, job.scheme, tmp_path / "third.json")
     jobs = (job, other, third)
     workers = 2
@@ -241,37 +315,56 @@ def test_two_groups_use_own_longest_slice_and_report_queue_window(tmp_path: Path
     monkeypatch.setattr(_SliceStampedQueue, "put", stamped)
     monkeypatch.setattr(slices, "_clock", lambda: now[0] if current_thread() is main_thread() else float(thread_time.value))
     tracker = TimeLimitTracker(jobs, 100.)
-    def wake(now: float) -> None:
-        assert tracker.slices_limit(now) is None
-    parts = worker.processes._parts_by_job(jobs, workers, observe=tracker.observe,
-        wake=wake)
+    def wake(now: float) -> set[str]:
+        found = tracker.over_cap_groups(now)
+        assert not found
+        return found
+    parts = worker.processes._parts_or_abandoned(jobs, workers, observe=tracker.observe, wake=wake)
     record = tracker.snapshot("slices", 40.)
+    assert None not in parts
     assert parts[0] == parts[2] and parts[0] != parts[1]
     assert [(group.trial_numbers, group.longest_slice_s, group.window_s, group.queue_s) for group in record.groups] == [
         ((0, 2), 9., 11., 2.), ((1,), 6., 11., 5.)]
     assert all(group.slices == workers and group.completed_slices == workers for group in record.groups)
     assert [(row.trial_number, row.slice_s, row.candidate_s, row.service_s) for row in record.candidates] == [
         (0, 9., None, 9.), (1, 6., None, 6.), (2, 9., None, 9.)]
+    # 候選段每一題加上去的分片秒數，是自己那一組的最長一片，不是全批最長。
+    assert [tracker.slice_seconds(item, 40.) for item in jobs] == [9., 6., 9.]
     assert_no_children(tmp_path)
 
 
-def test_completed_slice_overrun_uses_stamp_and_starts_no_new_group(tmp_path: Path,
-                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
-    from aosr.search import worker as slices
-    from aosr.search.stage_one_worker import CandidateTimeLimit
-    from tests.engine.test_search_stage_one_worker import _second_job
+def test_completed_slice_overrun_uses_stamp_and_other_group_still_runs(tmp_path: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.search.worker import _Slice, _SliceStampedQueue
     worker, job = capped(tmp_path, monkeypatch, 10.)
     same = _second_job(tmp_path, job)
-    later = CandidateJob(2, job.scheme.model_copy(update={
-        "scene": job.scheme.scene.model_copy(update={"reflection_order_k": 3})}), tmp_path / "later.json")
-    monkeypatch.setattr(slices, "_clock", lambda: 0. if current_thread() is main_thread() else 10.25)
-    with pytest.raises(CandidateTimeLimit) as caught:
-        list(worker((job, same, later), 1))
-    record = caught.value.record
-    assert [(row.trial_number, row.state, row.service_s) for row in record.candidates] == [
-        (0, "超限", 10.25), (1, "超限", 10.25), (2, "沒開始", None)]
-    assert [group.completed_slices for group in record.groups] == [1, 0]
-    assert not tuple(tmp_path.glob("candidates-*.pid"))
+    later = nth_job(tmp_path, job, 2, "later.json", other_scene=True)
+    # 一個工人時兩組各一片、依序跑：第一組那一片入列戳記 10.25（超限），第二組那一片 3。
+    # 主執行緒時鐘一直是 0：判得出超限只能是照完成戳記算，不是照讀到的時間。
+    spawned: list[int] = []
+    slice_ends = (10.25, 3.)
+    thread_time = local()
+    spawn = worker.processes._spawn
+    def recorded(command: Sequence[str], stderr: Path) -> subprocess.Popen[bytes]:
+        process = spawn(command, stderr)
+        spawned.append(process.pid)
+        return process
+    put = _SliceStampedQueue.put
+    def stamped(self: _SliceStampedQueue, item: _Slice, block: bool = True, timeout: float | None = None) -> None:
+        thread_time.value = slice_ends[spawned.index(item.process.pid)]
+        put(self, item, block, timeout)
+    monkeypatch.setattr(worker.processes, "_spawn", recorded)
+    monkeypatch.setattr(_SliceStampedQueue, "put", stamped)
+    monkeypatch.setattr(slices, "_clock", lambda: 0. if current_thread() is main_thread() else float(thread_time.value))
+    monkeypatch.setattr(candidates, "_clock", lambda: 3. if current_thread() is main_thread() else 4.)
+    launched = capture_starts(monkeypatch, worker)
+    results = by_trial(worker((job, same, later), 1))
+    assert [(number, timed_out(results[number]).seconds) for number in (0, 1)] == [(0, 10.25), (1, 10.25)]
+    # 超限那一組不擋另一組：第二組照開分片、照開候選，服務 3＋1 交回。
+    assert computed(results[2]).job == later and computed(results[2]).seconds == 1.
+    # 兩組各開了一片分片（候選子行程也走 _spawn，所以數分片自己留的 pid 檔）。
+    assert len(tuple(tmp_path.glob("slices-*.pid"))) == 2
+    assert [item.job.trial_number for item in launched] == [2]
     assert_no_children(tmp_path)
 
 
@@ -293,13 +386,9 @@ def test_completed_earlier_group_is_not_marked_as_stopped_mid_computation(tmp_pa
     assert [(row.trial_number, row.state) for row in record.candidates] == [(0, "沒開始"), (1, "超限")]
 
 
-def test_queued_overrun_is_returned_when_its_completion_is_read(tmp_path: Path,
-                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+def test_queued_overrun_is_timed_out_by_its_stamp_not_returned(tmp_path: Path,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     from threading import Event, Semaphore
-    from aosr.search import worker as slices, stage_one_worker as candidates
-    from aosr.search.stage_one_worker import CandidateTimeLimit, _StampedQueue
-    from aosr.search.worker import _Active
-    from tests.engine.test_search_stage_one_worker import _second_job
     worker, job = capped(tmp_path, monkeypatch, 10.)
     other = _second_job(tmp_path, job)
     first_queued, queued = Event(), Semaphore(0)
@@ -328,12 +417,12 @@ def test_queued_overrun_is_returned_when_its_completion_is_read(tmp_path: Path,
     monkeypatch.setattr(_StampedQueue, "put", stamped)
     monkeypatch.setattr(_StampedQueue, "get", both_ready)
     results = worker((job, other), 2)
-    assert next(results).job == job
-    returned = next(results)
-    assert returned.job == other and returned.seconds == 6.25
-    with pytest.raises(CandidateTimeLimit) as caught:
-        next(results)
-    assert [(row.trial_number, row.state) for row in caught.value.record.candidates] == [(0, "交回"), (1, "交回但超限")]
+    first = computed(next(results))
+    assert first.job == job and first.seconds == 1.
+    # 兩筆完成通知都已排隊、主執行緒時鐘一直是 4：第二題照它的入列戳記算出服務 4＋6.25 超限，記成超時、不交回結果。
+    returned = timed_out(next(results))
+    assert returned.job == other and returned.seconds == 10.25
+    assert list(results) == []
     assert_no_children(tmp_path)
 
 
@@ -365,28 +454,31 @@ def test_slice_finishing_between_reads_is_not_cached_short(tmp_path: Path, monke
 
 
 @pytest.mark.parametrize("candidate_end,over", [(10., False), (10.25, True)])
-def test_failed_candidate_keeps_pause_record_only_when_over(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                          candidate_end: float, over: bool) -> None:
-    from aosr.search import worker as slices, stage_one_worker as candidates
+def test_failed_candidate_raises_only_when_not_over(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                   candidate_end: float, over: bool) -> None:
     from aosr.search.run import ComputeFailed
-    from aosr.search.stage_one_worker import CandidateTimeLimit
-    from tests.engine.test_search_stage_one_worker import _second_job
     worker, job = capped(tmp_path, monkeypatch, 10.)
     other = _second_job(tmp_path, job)
     (tmp_path / "candidates-0-fail").write_text("")
+    launched = capture_starts(monkeypatch, worker)
     monkeypatch.setattr(slices, "_clock", lambda: 0. if current_thread() is main_thread() else 4.)
-    monkeypatch.setattr(candidates, "_clock", lambda: 4. if current_thread() is main_thread() else candidate_end)
+    stamp_candidates(monkeypatch, lambda: 4., {0: candidate_end, 1: 5.})
     results = worker((job, other), 1)
     if over:
-        with pytest.raises(CandidateTimeLimit) as caught:
-            next(results)
-        assert [(row.trial_number, row.state, row.service_s) for row in caught.value.record.candidates] == [
-            (0, "超限", 10.25), (1, "沒開始", 4.)]
-        assert isinstance(caught.value.__cause__, ComputeFailed)
+        # 實作照「超時優先」：服務秒數已超過上限的那一支不看離開碼，直接記成超時跳過，不丟 ComputeFailed；
+        # 下一題照開、照交回。
+        collected = list(results)
+        stopped = timed_out(collected[0])
+        assert stopped.job == job and stopped.seconds == 10.25
+        assert computed(collected[1]).job == other
+        assert len(collected) == 2
+        assert [item.job.trial_number for item in launched] == [0, 1]
     else:
+        # 沒超過上限的失敗照舊是計算失敗、整批中斷：一個工人時下一題還沒開。
         with pytest.raises(ComputeFailed, match="試算 0"):
             next(results)
-    assert not other.result_path.exists()
+        assert not other.result_path.exists()
+        assert [item.job.trial_number for item in launched] == [0]
     assert_no_children(tmp_path)
 
 
@@ -412,25 +504,25 @@ def test_slice_paths_use_keys_planned_before_slices_run(tmp_path: Path, monkeypa
     assert_no_children(tmp_path)
 
 
-def test_queued_overrun_blocks_launching_pending_candidate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_queued_overrun_does_not_block_launching_pending_candidate(tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     from threading import Event, Semaphore
-    from aosr.search import worker as slices, stage_one_worker as candidates
-    from aosr.search.stage_one_worker import CandidateTimeLimit, _StampedQueue
-    from aosr.search.worker import _Active
-    from tests.engine.test_search_stage_one_worker import _second_job
     worker, job = capped(tmp_path, monkeypatch, 10.)
     other = _second_job(tmp_path, job)
-    third = CandidateJob(2, job.scheme, tmp_path / "third.json")
+    third = nth_job(tmp_path, job, 2, "third.json")
     first_queued, queued = Event(), Semaphore(0)
     thread_time = local()
+    ends = {0: 5., 1: 10.25, 2: 6.}
     monkeypatch.setattr(slices, "_clock", lambda: 0. if current_thread() is main_thread() else 4.)
     monkeypatch.setattr(candidates, "_clock", lambda: 4. if current_thread() is main_thread() else float(thread_time.value))
     put, get = _StampedQueue.put, _StampedQueue.get
     def stamped(self: _StampedQueue, item: _Active, block: bool = True, timeout: float | None = None) -> None:
-        thread_time.value = 5. if item.job.trial_number == 0 else 10.25
+        number = item.job.trial_number
+        assert number is not None
+        thread_time.value = ends[number]
         put(self, item, block, timeout)
         queued.release()
-        if item.job.trial_number == 0:
+        if number == 0:
             first_queued.set()
     start = worker.processes._start
     launched: list[int | None] = []
@@ -449,43 +541,71 @@ def test_queued_overrun_blocks_launching_pending_candidate(tmp_path: Path, monke
     monkeypatch.setattr(_StampedQueue, "put", stamped)
     monkeypatch.setattr(_StampedQueue, "get", both_ready)
     results = worker((job, other, third), 2)
-    assert next(results).job == job
-    # 第一題交回後空出一個位置，但第二題超限的完成通知已在排隊：不准再開第三題。
-    assert next(results).job == other
-    with pytest.raises(CandidateTimeLimit) as caught:
-        next(results)
-    assert [(row.trial_number, row.state) for row in caught.value.record.candidates] == [
-        (0, "交回"), (1, "交回但超限"), (2, "沒開始")]
-    assert launched == [0, 1]
-    assert not third.result_path.exists()
+    assert computed(next(results)).job == job
+    # 第一題交回後空出一個位置，第二題超限的完成通知已在排隊：第二題記成超時，第三題照開、照交回。
+    rest = by_trial(results)
+    assert sorted(number for number in rest if number is not None) == [1, 2]
+    assert timed_out(rest[1]).seconds == 10.25
+    assert computed(rest[2]).seconds == 2.
+    assert launched == [0, 1, 2]
+    assert third.result_path.exists()
     assert_no_children(tmp_path)
 
 
-def test_peers_are_stopped_before_overrun_result_is_returned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from aosr.search import worker as slices, stage_one_worker as candidates
-    from aosr.search.stage_one_worker import CandidateTimeLimit
-    from aosr.search.worker import _Active
-    from tests.engine.test_search_stage_one_worker import _second_job
+def test_overrun_result_does_not_stop_running_peer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     worker, job = capped(tmp_path, monkeypatch, 10.)
     other = _second_job(tmp_path, job)
-    (tmp_path / "candidates-1-sleep").write_text("10")
+    # 第二題卡住到考卷放行，確定交回第一題那一刻它還在算。
+    (tmp_path / "candidates-1-hold").write_text("")
     monkeypatch.setattr(slices, "_clock", lambda: 0. if current_thread() is main_thread() else 4.)
-    monkeypatch.setattr(candidates, "_clock", lambda: 4. if current_thread() is main_thread() else 10.25)
-    start = worker.processes._start
-    launched: list[_Active] = []
-    def capture(job: CandidateJob, parts: Sequence[Path] = ()) -> _Active:
-        item = start(job, parts)
-        launched.append(item)
-        return item
-    monkeypatch.setattr(worker.processes, "_start", capture)
+    stamp_candidates(monkeypatch, lambda: 4., {0: 10.25, 1: 5.})
+    launched = capture_starts(monkeypatch, worker)
     results = worker((job, other), 2)
-    assert next(results).job == job
-    # 交回「算完但超限」那題的時候，同批還在算的那題已經停掉，不是等呼叫端下一次要題才停。
+    stopped = timed_out(next(results))
+    assert stopped.job == job and stopped.seconds == 10.25
+    # 交回「算完但超限」那題的時候，同批還在算的那題沒有被一起停下。
     assert [item.job.trial_number for item in launched] == [0, 1]
-    assert launched[1].process.poll() is not None
-    with pytest.raises(CandidateTimeLimit) as caught:
-        next(results)
-    assert [(row.trial_number, row.state) for row in caught.value.record.candidates] == [(0, "交回但超限"), (1, "一起停下")]
-    assert not other.result_path.exists()
-    assert not (tmp_path / f"candidates-{launched[1].process.pid}.done").exists()
+    assert launched[1].process.poll() is None
+    (tmp_path / "candidates-1-go").write_text("")
+    rest = list(results)
+    assert len(rest) == 1
+    assert computed(rest[0]).job == other and computed(rest[0]).seconds == 1.
+    assert other.result_path.exists()
+    assert (tmp_path / f"candidates-{launched[1].process.pid}.done").exists()
+    assert_no_children(tmp_path)
+
+
+def test_middle_trial_over_cap_is_skipped_while_neighbours_return(tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """真時鐘：三題同時跑，中間那題睡十秒、上限 1 秒；只有它被停掉記成超時，前後兩題照交回結果。"""
+    worker, job = capped(tmp_path, monkeypatch, 1.)
+    second = _second_job(tmp_path, job)
+    third = nth_job(tmp_path, job, 2, "third.json")
+    (tmp_path / "candidates-1-sleep").write_text("10")
+    launched = capture_starts(monkeypatch, worker)
+    results = by_trial(worker((job, second, third), 3))
+    assert sorted(number for number in results if number is not None) == [0, 1, 2]
+    assert computed(results[0]).job == job
+    stopped = timed_out(results[1])
+    assert stopped.job == second and 1. < stopped.seconds < 10.
+    assert computed(results[2]).job == third
+    middle = next(item for item in launched if item.job.trial_number == 1)
+    with pytest.raises(ProcessLookupError):
+        os.kill(middle.process.pid, 0)
+    assert not (tmp_path / f"candidates-{middle.process.pid}.done").exists()
+    assert job.result_path.exists() and third.result_path.exists()
+    assert not second.result_path.exists()
+    assert_no_children(tmp_path)
+
+
+def test_program_change_wins_over_the_time_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """超過上限的那一題若是因為「程式或物理身分改了」而結束：照舊停下整場（身分中斷），不准蓋成超時跳過繼續搜。"""
+    from aosr.search.run import IdentityChanged
+    worker, job = capped(tmp_path, monkeypatch, 10.)
+    other = _second_job(tmp_path, job)
+    (tmp_path / "candidates-0-changed").write_text("")
+    monkeypatch.setattr(slices, "_clock", lambda: 0. if current_thread() is main_thread() else 4.)
+    stamp_candidates(monkeypatch, lambda: 4., {0: 10.25, 1: 5.})
+    with pytest.raises(IdentityChanged):
+        list(worker((job, other), 1))
     assert_no_children(tmp_path)

@@ -19,8 +19,6 @@ def _terminal(store: SearchStore, status: SearchStatus) -> OuterConclusion | Non
         return "search_failed"
     if status.state == "interrupted":
         return "search_interrupted"
-    if status.state == "paused_time_limit":
-        return "search_paused_time_limit"
     if status.state in ("converged", "budget_exhausted"):
         path = store.path / "stage_one_refine.json"
         refined = StageOneRefineStatus.model_validate_json(path.read_bytes()) if path.exists() else None
@@ -45,7 +43,8 @@ def auto_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunctio
         if terminal is not None:
             return conclude(store, status, terminal)
         try:
-            if status.state == "running":
+            # 舊的「因單題時間上限暫停」（#1646 以前）也照接續走：超過上限的題記成超時、其餘照算。
+            if status.state in ("running", "paused_time_limit"):
                 resume_stage_one_search(store, compute=compute, probe=probe, registry_path=registry_path,
                     run_date=run_date, engine_version=engine_version)
             else:

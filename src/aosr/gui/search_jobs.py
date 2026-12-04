@@ -93,7 +93,7 @@ STATE_TEXTS: Final[dict[str, str]] = {
     "stopping": "停止中（這一批算完才停；收尾附件中按停會中斷附件）",
     "stopped": "已停止",
     "interrupted": "中斷了（服務不見了、被外面送了停止訊號，或命令列回報中斷）",
-    "paused_time_limit": "因單題時間上限暫停（要調高上限接續，請叫助理）",
+    "paused_time_limit": "因單題時間上限暫停（舊版的停法；按接續，超時那幾題記成超時、其餘照算）",
     "failed": "失敗（原因看下面的輸出）",
     "concluded": "收尾了，但沒有完成（原因看外圈結論）",
     "done": "做完了：細算完成",
@@ -394,12 +394,16 @@ class SearchJobs:
         放進結果清單：外圈有結論、細算有第一名就給（收尾附件被停或被殺，搜尋結果照樣拿得出來）；第一階段還沒接入選。"""
         running = state in ("starting", "searching", "finishing", "stopping")
         conclusion = self._conclusion(status)
-        resumable = (folder is not None and status is not None and conclusion is None
-                     and status.state not in ("failed", "interrupted", "user_stopped", "paused_time_limit")
+        # 舊版第一階段單題超時會整場暫停（#1646 以前）：那種外圈結論與狀態也給接續（第一階段的 auto 會接下去）。
+        paused = job.stage_one and status is not None and status.state == "paused_time_limit"
+        resumable = (folder is not None and status is not None
+                     and (conclusion is None or (paused and conclusion == "search_paused_time_limit"))
+                     and status.state not in ("failed", "interrupted", "user_stopped")
+                     and (paused or status.state != "paused_time_limit")
                      and status.refine.state not in ("failed", "interrupted")
                      and not (folder / STOP_FILE).exists() and not (folder / REFINE_STOP_FILE).exists())
         return {"stop": running,
-                "resume": resumable and state in ("interrupted", "failed"),
+                "resume": resumable and state in ("interrupted", "failed", "paused_time_limit"),
                 "select": (not running and not job.stage_one and status is not None and conclusion is not None
                            and status.refine.best is not None)}
 

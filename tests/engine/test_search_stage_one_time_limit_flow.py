@@ -1,6 +1,7 @@
-"""暫停先存快照、部分批落帳、命令列與只讀投影；計算替身不求解。"""
+"""單題超時跳過、舊暫停資料夾接續、命令列與只讀投影；計算替身不求解。"""
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -9,117 +10,115 @@ import pytest
 from aosr.config.paths import config_path
 from aosr.search import ledger
 from aosr.search.run import CandidateJob
-from aosr.search.stage_one_worker import StageOneComputed
+from aosr.search.stage_one_worker import StageOneComputed, StageOneComputeFunction, StageOneTimedOut
+from aosr.search.run import SearchStatus
 from aosr.search.store import SearchStore
 from tests.engine import _search_stage_one_cases as search
 from tests.engine import _stage_one_cases as cases
 
 
-def pause_record(jobs: Sequence[CandidateJob]) -> dict[str, object]:
-    return {"cap_s": 600., "phase": "candidates", "candidates": [
-        {"trial_number": job.trial_number, "state": "交回" if job is jobs[0] else "超限",
-         "slice_s": 100., "candidate_s": .25 if job is jobs[0] else 501.,
-         "service_s": 100.25 if job is jobs[0] else 601.} for job in jobs],
-        "groups": [{"trial_numbers": [job.trial_number for job in jobs], "slices": 2,
-            "completed_slices": 2, "longest_slice_s": 100., "window_s": 110., "queue_s": 10.}]}
+class TimingOutCompute:
+    """真算替身；``slow`` 裡的試算編號改成交回「超時」（服務 601 秒），其他照算。"""
 
-
-class PausingCompute:
-    def __init__(self, store: SearchStore, monkeypatch: pytest.MonkeyPatch, *, pin_first: bool) -> None:
+    def __init__(self, store: SearchStore, monkeypatch: pytest.MonkeyPatch, *, slow: frozenset[int]) -> None:
         self.fake = search.FakeCompute(store, monkeypatch)
-        self.pin_first = pin_first
-        self.batches: list[tuple[CandidateJob, ...]] = []
-        self.yielded: list[StageOneComputed] = []
+        self.slow = slow
+        self.asked: list[int] = []
 
-    def __call__(self, jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
-        from aosr.search.stage_one_time_limit import StageOneTimeLimit
-        from aosr.search.stage_one_worker import CandidateTimeLimit
-        first = not self.batches
-        self.batches.append(tuple(jobs))
-        targets = jobs if first and self.pin_first else jobs[:1]
-        for result in self.fake(targets, workers):
-            self.yielded.append(result)
-            yield result
-        if not (first and self.pin_first):
-            raise CandidateTimeLimit(StageOneTimeLimit.model_validate(pause_record(jobs)))
+    def __call__(self, jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed | StageOneTimedOut]:
+        self.asked.extend(job.trial_number for job in jobs if job.trial_number is not None)
+        yield from (StageOneTimedOut(job, 601.) for job in jobs if job.trial_number in self.slow)
+        yield from self.fake([job for job in jobs if job.trial_number not in self.slow], workers)
 
 
-@pytest.mark.parametrize("pin_first,expected_batch", [(False, 0), (True, 1)])
-def test_partial_batch_saves_record_before_paused_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                       pin_first: bool, expected_batch: int) -> None:
-    from aosr.search.stage_one_run import _StageOneRunner, start_stage_one_search, resume_stage_one_search
-    from aosr.search.stage_one_time_limit import StageOneTimeLimit
-    from aosr.search.run import SearchStatus, State
-    from aosr.search.sampler import Outcome, SamplerAdapter
-    from collections.abc import Mapping
-    store = search.make_store(tmp_path, workers=2)
-    compute = PausingCompute(store, monkeypatch, pin_first=pin_first)
-    save = _StageOneRunner.save
-    seen: list[StageOneTimeLimit] = []
-    told: list[dict[int, object]] = []
-    tell = SamplerAdapter.tell_batch
-    def capture_tell(self: SamplerAdapter, outcomes: Mapping[int, Outcome]) -> None:
-        told.append(dict(outcomes))
-        tell(self, outcomes)
-    def ordered_save(self: _StageOneRunner, *, state: State | None = None, message: str | None = None) -> SearchStatus:
-        if state == "paused_time_limit":
-            seen.append(StageOneTimeLimit.model_validate_json((store.path / "stage_one_time_limit.json").read_bytes()))
-        return save(self, state=state, message=message)
-    monkeypatch.setattr(_StageOneRunner, "save", ordered_save)
-    monkeypatch.setattr(SamplerAdapter, "tell_batch", capture_tell)
-    status = start_stage_one_search(store, compute=compute, probe=lambda: store.identity,
+def _start(store: SearchStore, compute: StageOneComputeFunction) -> SearchStatus:
+    from aosr.search.stage_one_run import start_stage_one_search
+    return start_stage_one_search(store, compute=compute, probe=lambda: store.identity,
         registry_path=config_path("quality_targets.toml"), run_date=cases.run_kwargs()["run_date"],
         engine_version=store.identity.program_fingerprint)
-    assert status.state == "paused_time_limit"
-    paused_jobs = compute.batches[-1]
-    assert "600" in status.message and f"試算 {paused_jobs[-1].trial_number}" in status.message
-    assert "stage_one_time_limit.json" in status.message
-    assert [record.batch for record in seen] == [expected_batch]
-    assert seen[0].model_dump(mode="json", exclude={"batch", "schema_version"}) == pause_record(paused_jobs)
-    rows = ledger.read_for(store).rows
-    if pin_first:
-        assert {row.trial_number for row in rows} == {result.job.trial_number for result in compute.yielded}
-        by_number = {result.job.trial_number: result for result in compute.yielded}
-        for row in rows:
-            result = by_number[row.trial_number]
-            assert row.seconds == result.seconds
-            assert row.score is not None and result.result.score.screening_total is not None
-            assert row.score.hex() == result.result.score.screening_total.hex()
-        assert [set(batch) for batch in told] == [{job.trial_number for job in compute.batches[0]}]
-    else:
-        assert not rows and not told
-    with pytest.raises(ValueError, match="paused_time_limit"):
-        resume_stage_one_search(store, compute=compute, probe=lambda: store.identity,
-            registry_path=config_path("quality_targets.toml"), run_date=cases.run_kwargs()["run_date"],
-            engine_version=store.identity.program_fingerprint)
 
 
-@pytest.mark.parametrize("command", ["start", "resume", "auto"])
-def test_cli_paused_search_exit_four_without_refinement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                       command: str) -> None:
-    from aosr.search import cli, stage_one_refine, stage_one_post_check
-    from aosr.search.run import SearchStatus
+@pytest.mark.parametrize("slow", [frozenset({1}), frozenset({0, 4})])
+def test_timed_out_trials_are_marked_skipped_and_the_search_goes_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                   slow: frozenset[int]) -> None:
+    """#1646 老闆 12-04「標示說這張超時，然後就跳過」：超時那一題記成超時（秒數照記、沒有候選檔、不列入排名），
+    取樣器收到「失敗」，搜尋照常算到預算；第一題就超時時，比較身分由下一個算完的題釘。"""
+    from aosr.search.sampler import Outcome, SamplerAdapter, TimedOut
+    from collections.abc import Mapping
     store = search.make_store(tmp_path, workers=2)
-    monkeypatch.setattr(cli, "_identity", lambda *a: store.identity)
-    def forbidden(*args: object, **kwargs: object) -> None:
-        pytest.fail("暫停不可開細算或入選後檢查")
-    monkeypatch.setattr(stage_one_refine, "refine_stage_one_search", forbidden)
-    monkeypatch.setattr(stage_one_post_check, "run_stage_one_post_check", forbidden)
-    compute = PausingCompute(store, monkeypatch, pin_first=False)
-    monkeypatch.setattr(cli, "_create", lambda *a: store)
-    if command != "start":
-        with pytest.raises(search.Killed):
-            search.run(store, search.FakeCompute(store, monkeypatch, kill_after=0))
-    extra = ["--modal-cache-dir", str(tmp_path / "cache")] if command == "auto" else []
-    target = ["--project", str(tmp_path / "project"), "--settings", str(tmp_path / "settings"),
-        "--root", str(tmp_path / "searches")] if command == "start" else [str(store.path)]
-    code = cli.main([command, *target, "--engine-commit", "test", *extra], compute_factory=lambda *a: compute)
-    assert code == 4
-    status = SearchStatus.model_validate_json(store.status_path.read_bytes())
-    assert status.state == "paused_time_limit"
-    if command == "auto":
-        assert status.outer.conclusion == "search_paused_time_limit"
-        assert status.outer.message == "單題搜尋成本超過上限，搜尋暫停，未完成"
+    told: dict[int, Outcome] = {}
+    tell = SamplerAdapter.tell_batch
+
+    def capture(self: SamplerAdapter, outcomes: Mapping[int, Outcome]) -> None:
+        told.update(outcomes)
+        tell(self, outcomes)
+
+    monkeypatch.setattr(SamplerAdapter, "tell_batch", capture)
+    compute = TimingOutCompute(store, monkeypatch, slow=slow)
+    status = _start(store, compute)
+    assert status.state == "budget_exhausted" and status.asked == 9
+    rows = {row.trial_number: row for row in ledger.read_for(store).rows}
+    assert len(rows) == 9 and status.timed_out == tuple(sorted(slow))
+    for number in slow:
+        row = rows[number]
+        assert (row.outcome, row.seconds, row.score, row.reason, row.result_file) == ("timed_out", 601., None, None, None)
+        assert isinstance(told[number], TimedOut)
+        assert not store.candidate_path(number).exists()
+    assert all(row.outcome == "scored" for number, row in rows.items() if number not in slow)
+    assert status.computed == 9 - len(slow) and status.comparison_trial not in slow
+    from aosr.search.stage_one_report import build_stage_one_report, render_stage_one_text
+    report = build_stage_one_report(store)
+    assert all(item.trial_number not in slow for item in (*report.ranked, *report.excluded))
+    text = render_stage_one_text(report)
+    assert f"超時跳過 {len(slow)} 題" in text and "、".join(map(str, sorted(slow))) + " 號" in text
+
+
+class _ReachedRefine(Exception):
+    """外圈接完搜尋、走到細算那一步：考卷到這裡就夠了。"""
+
+
+@pytest.mark.parametrize("entry", ["resume", "auto"])
+def test_old_paused_search_resumes_and_marks_its_over_cap_trial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                              entry: str) -> None:
+    """#1646 以前單題超時會整場暫停：那種資料夾現在接得下去（直接接續，或網頁按接續走的自動外圈），
+    暫停紀錄上超過上限的題記成超時、不重算，其餘照算。"""
+    from aosr.search import stage_one_refine
+    from aosr.search.run import SearchStatus as Status
+    from aosr.search.stage_one_outer import auto_stage_one_search
+    from aosr.search.stage_one_run import resume_stage_one_search
+    store = search.make_store(tmp_path, workers=2)
+    with pytest.raises(search.Killed):
+        search.run(store, search.FakeCompute(store, monkeypatch, kill_after=4))
+    paused_batch = 1  # 每批 K 題、預算 9；算到第 4 題時被砍，第二批算到一半
+    first_of_batch = paused_batch * store.settings.batch_size
+    done = {row.trial_number for row in ledger.read_for(store).rows}
+    over_cap = next(number for number in range(first_of_batch, first_of_batch + store.settings.batch_size)
+                    if number not in done)
+    record = {"cap_s": 600., "phase": "candidates", "batch": paused_batch, "candidates": [
+        {"trial_number": over_cap, "state": "超限", "slice_s": 100., "candidate_s": 501., "service_s": 601.}],
+        "groups": []}
+    (store.path / "stage_one_time_limit.json").write_text(json.dumps(record), encoding="utf-8")
+    status = Status.model_validate_json(store.status_path.read_bytes())
+    store.status_path.write_text(status.model_copy(update={"state": "paused_time_limit",
+        "message": "單題搜尋成本超過上限：…；搜尋暫停，未完成"}).model_dump_json(), encoding="utf-8")
+    compute = TimingOutCompute(store, monkeypatch, slow=frozenset())
+    registry, run_date, version = config_path("quality_targets.toml"), cases.run_kwargs()["run_date"], store.identity.program_fingerprint
+    if entry == "resume":
+        resumed = resume_stage_one_search(store, compute=compute, probe=lambda: store.identity, registry_path=registry,
+                                          run_date=run_date, engine_version=version)
+    else:
+        def reached(*args: object, **kw: object) -> None:
+            raise _ReachedRefine
+
+        monkeypatch.setattr(stage_one_refine, "refine_stage_one_search", reached)
+        with pytest.raises(_ReachedRefine):
+            auto_stage_one_search(store, compute=compute, refine_compute=compute, probe=lambda: store.identity,
+                                  registry_path=registry, run_date=run_date, engine_version=version)
+        resumed = Status.model_validate_json(store.status_path.read_bytes())
+    assert resumed.state == "budget_exhausted" and resumed.timed_out == (over_cap,)
+    assert over_cap not in compute.asked
+    row = next(row for row in ledger.read_for(store).rows if row.trial_number == over_cap)
+    assert (row.outcome, row.seconds) == ("timed_out", 601.)
 
 
 def test_report_snapshot_and_web_stopping_phase(tmp_path: Path) -> None:
