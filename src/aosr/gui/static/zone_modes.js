@@ -105,10 +105,16 @@ function pickableChoices(list) { return list.filter(id => !referenceOnly(id)); }
 function keepReferenceOut(next, kept) { return next.filter(id => !referenceOnly(id) || (kept ?? []).includes(id)); }
 // 一區現在的材料是不是這一類：限制檢查的判決做成了就照伺服器依方案裡那一區實際構造判的（reference_zones，貼上去的與原牆
 // 一起看；材料庫那一筆刪了也照樣認得，#1216 第 1 條）。判決在路上、或限制檢查本身沒做成（伺服器錯誤或斷線，那一份沒有
-// reference_zones）時照材料庫認：貼上去的那一筆，或原本的面本身。
+// reference_zones）時照材料庫認：貼上去的那一筆，或原本的面本身。原本的面本身是材料庫一筆多層構造（kind construction，
+// 不是固定材料；zoneLibraryMatch 的後備只找固定材料）也照內容認（Astra 補審 #1247 第 6 條：沒動的原牆就是自己的鋼板黏泡棉）。
 function zoneReferenceOnly(material, wall, key) {
   if (zoneLimitsFresh() && zoneLimits.status === "checked") return Boolean(zoneReference) && Boolean(zoneLimits.reference_zones?.[wall]?.includes(key));
-  return [libraryLabel(material, wall, key), zoneLibraryMatch(originalMaterial(material), wall, key)].some(entry => entry && zoneReference?.ids.includes(entry.id));
+  const own = originalMaterial(material);
+  if ([libraryLabel(material, wall, key), zoneLibraryMatch(own, wall, key)].some(entry => entry && zoneReference?.ids.includes(entry.id))) return true;
+  return own?.kind === "assembly" && (zoneReference?.ids ?? []).some(id => {
+    const entry = libraryEntry(id);
+    return entry?.kind === "construction" && sameMaterial(fixedSurface(entry), own);
+  });
 }
 // 伺服器說開跑會拒收的那幾句（限制檢查順便回的 reference_only：一組一句 {id, zones: [{wall, zone}…], text}，字與順序都是
 // 伺服器排的，這裡不接字）。一句是不是還「活著」只有這一支判斷（清單卡、頁底、兩顆「開始挑材料」都只吃這裡回的）：
@@ -205,22 +211,24 @@ function zoneDesignWritten(mark) {
   if (zoneSearchSaid?.generation === null) dropSearchSaid();  // 講存檔結果的那一句（做法沒存成…）：這一次存成了
   window.dropDesignUnsaved?.();  // 訊息列與「打開」旁邊講「每一區的做法沒存成」的那兩處（app.js）：自動存檔在背景補存好了也要拿掉
 }
-// 存方案之後接著存設計設定（整份換上）；對不上方案的區先拿掉（伺服器會整份拒收），原方案指到自己就清掉。
-// 從來沒設過任何一區、伺服器上也沒有這一份，就不寫（舊方案存檔不多出一個檔）。
-// 分兩步（#1187）：按下儲存那一刻先把要送的那一份做好（這裡，沒有等待點），方案存好之後才送（回傳的那一支）；
-// 中間隔著好幾個等待點，送出去的仍是按下那一刻的做法，不是那時畫面上的。
+// 設計設定跟著方案一起存（整份換上，#1468 A-4：一次請求、伺服器同一把鎖裡兩份一起寫）；對不上方案的區先拿掉（伺服器會整份拒收），
+// 原方案指到自己就清掉。從來沒設過任何一區、伺服器上也沒有這一份，就不寫（舊方案存檔不多出一個檔）。
+// 分兩段（#1187）：按下儲存那一刻先把要送的那一份做好（這裡，沒有等待點）；回傳的 payload() 在送出那一刻才叫（只補上手上是哪一版），
+// 拿到的是 null 就只送方案；finish(saved) 在伺服器回好之後叫，換上版本、清標記。中間隔著好幾個等待點，送出去的仍是按下那一刻的做法。
+// 讀不到的那一份：只送方案，finish 丟錯（方案存好、做法沒存，呼叫的人照講「每一區的做法沒存成」）。
 function prepareZoneDesignSave(name) {
   zoneDesignSaved = false;
   const mark = window.zoneEditMark?.();
-  if (zoneDesignBroken) return async () => { throw new Error("原本的設計設定讀不到，這次沒存每一區的做法（免得蓋掉原本存的）"); };
+  const nothing = {payload: () => null, finish: () => { zoneDesignWritten(mark); }};
+  if (zoneDesignBroken) {
+    return {payload: () => null, finish: () => { throw new Error("原本的設計設定讀不到，這次沒存每一區的做法（免得蓋掉原本存的）"); }};
+  }
   // 算過（或正在算）的那一份、打開之後做法沒改過：不送。伺服器凍結了那一份的做法，送回去的又是網頁整理過的寫法
   // （補上准用清單、拿掉空的面與對不上的區），跟檔裡逐字不同就被當成改了而擋下，沒改也存不成、跳不了搜尋頁（審查 #1443 複查）。
-  if (finishedNames.has(name) && zoneDesignStored && JSON.stringify(zoneDesign) === zoneDesignOpened) {
-    return async () => { zoneDesignWritten(mark); };
-  }
+  if (finishedNames.has(name) && zoneDesignStored && JSON.stringify(zoneDesign) === zoneDesignOpened) return nothing;
   const touched = zoneDesign && designHasContent(zoneDesign);
   // 沒內容、也沒存過：不寫檔。那一頁要是標過「改的還沒存」（例如左右對稱關了又開回來，#1206），這裡一樣要清掉那一句。
-  if (!touched && !zoneDesignStored) return async () => { zoneDesignWritten(mark); };
+  if (!touched && !zoneDesignStored) return nothing;
   const design = structuredClone(designForEdit());
   // 送出那一刻的設計設定長什麼樣：存好回來時畫面上的已經又改過（自動存檔不鎖頁），就不拿送出的那一份蓋回去（審查 #1443 第 2 條）。
   const sent = JSON.stringify(zoneDesign);
@@ -240,12 +248,13 @@ function prepareZoneDesignSave(name) {
     }
   }
   const generation = zoneDesignGeneration;
-  return async () => {
-    // 送出那一刻才看手上是哪一版：前一次存檔回來換過的版本也算進去。
-    const headers = zoneDesignVersion.name === name && zoneDesignVersion.version ? {"If-Match": zoneDesignVersion.version} : {};
-    const saved = await api(`/api/designs/${encodeURIComponent(name)}`, "PUT", design, headers);
-    zoneDesignWritten(mark);
-    if (generation === zoneDesignGeneration) {
+  return {
+    // 送出那一刻才看手上是哪一版：前一次存檔回來換過的版本也算進去（等於以前做法那一支的 If-Match；null 不核）。
+    payload: () => ({settings: design,
+                     version: zoneDesignVersion.name === name && zoneDesignVersion.version ? zoneDesignVersion.version : null}),
+    finish: saved => {
+      zoneDesignWritten(mark);
+      if (generation !== zoneDesignGeneration) return;
       if (JSON.stringify(zoneDesign) === sent) {
         // 存好換上的這一份只差名字（自動存成新的一份）與整理過的寫法，不算「下一個改動」：「清掉這一面」的復原照留（審查 #1443 復原那一條）。
         window.swapZoneDesignKeepingClearUndo(design);
@@ -254,8 +263,8 @@ function prepareZoneDesignSave(name) {
       } else {
         zoneDesignOpened = sent;  // 送的路上又改了：伺服器收的是送出那一刻的這一份（改回打開時的樣子也照樣要再送）
       }
-      zoneDesignStored = true; zoneDesignNote = ""; zoneDesignVersion = {name, version: saved.version ?? null};
-    }
+      zoneDesignStored = true; zoneDesignNote = ""; zoneDesignVersion = {name, version: saved.zone_design?.version ?? null};
+    },
   };
 }
 // 各面交給搜尋的區有幾塊（只算現在切法裡還在的區）。
