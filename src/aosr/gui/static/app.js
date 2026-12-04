@@ -994,6 +994,15 @@ async function openScheme(name, held = false, quiet = false) {
   // 第 2 段先看前牆（#1265 單元 5c，elevation.js 的 showFrontWall；分不出前後就照舊）。
   window.showFrontWall();
   openedId = name; openedVersion = version;
+  // 開好頁之後從選單打開別份：網址的 ?scheme=／?zones= 還指著上一份，重新整理（或換到 03 再重新整理）又開回它（第五步 5a M3）。
+  // 改成這一份，不多一筆瀏覽紀錄。開頁那一串（還沒就緒）不動網址：網址帶的那一份沒打開時，「打開」旁邊講的就是網址那一份。
+  const link = new URL(location.href);
+  if (document.body.dataset.inputReady === "true" &&
+      [link.searchParams.get("scheme"), link.searchParams.get("zones")].some(asked => asked && asked !== name)) {
+    link.searchParams.delete("zones");
+    link.searchParams.set("scheme", name);
+    history.replaceState(history.state, "", link);
+  }
   runEdited = false; dirtyField = "";
   autosavedAt = null; autosaveStuck = ""; stuckAt = null;  // 頁底「已自動存好 HH:MM」講的是這一份，不沿用上一份的時間
   $("result-link").hidden = true;
