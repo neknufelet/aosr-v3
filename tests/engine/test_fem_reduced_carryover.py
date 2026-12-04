@@ -4,6 +4,7 @@ from __future__ import annotations
 import dataclasses
 import errno
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -330,6 +331,41 @@ def test_interrupted_write_leaves_nothing_and_retry_succeeds(
         step()
     assert load_validated_reduced(path, rulers=RULERS).physics_identity == model.physics_identity
     assert store.load_operators_stamp(path)["operators_digest"] == reduced.operators_digest(operators)
+
+
+def test_npz_published_without_manifest_is_cleared_on_retry(model: ReducedModel, tmp_path: Path) -> None:
+    """3c 6 補：npz 已發布、manifest 還沒發布之間行程被砍（不會有例外，來不及收回 npz），只剩一份 npz。
+    沒有 manifest 的 npz 讀不進來、也沒有收據指得到它，是沒做完：同一路徑重試要清掉重做，不准撞「已存在」擋住。"""
+    path = tmp_path / "rom.npz"
+    store.save_reduced(model, path)
+    store.manifest_path(path).unlink()  # 留下的就是砍在兩次發布之間的樣子
+    assert store.save_reduced(model, path) == store.manifest_path(path)
+    assert store.load_reduced(path).ledger == model.ledger
+    assert sorted(item.name for item in tmp_path.iterdir()) == sorted((path.name, store.manifest_path(path).name))
+
+
+def test_publish_without_hard_links_still_exclusive(model: ReducedModel, holdout_report: ValidationReport,
+                                                    operators: FullOperators, tmp_path: Path,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """3c 6 補：檔案系統不支援硬連結（``os.link`` 拋 OSError）時，四份正式檔照樣寫得成、不留暫存檔；
+    已存在的正式檔照樣不覆寫、內容不動。"""
+
+    def no_links(*args: object, **kwargs: object) -> None:
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(os, "link", no_links)
+    path = tmp_path / "rom.npz"
+    _saved(model, holdout_report, path)
+    store.save_operators_stamp(path, operators, rulers=RULERS)
+    names = (path.name, store.manifest_path(path).name, receipt_path(path).name, store.operators_path(path).name)
+    assert sorted(item.name for item in tmp_path.iterdir()) == sorted(names)
+    assert load_validated_reduced(path, rulers=RULERS).physics_identity == model.physics_identity
+    manifest = store.manifest_path(path)
+    text = manifest.read_bytes()
+    with pytest.raises(FileExistsError):
+        store.publish_exclusive(manifest, b"{}")
+    assert manifest.read_bytes() == text
+    assert sorted(item.name for item in tmp_path.iterdir()) == sorted(names)
 
 
 def test_operators_digest_without_physics_identity_is_refused(model: ReducedModel, holdout_report: ValidationReport,
