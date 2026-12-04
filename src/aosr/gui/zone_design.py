@@ -500,6 +500,11 @@ class DesignHandlers:
                                          lambda: self.in_use(name))
                 if refused is not None:
                     return refused
+                # 單獨存做法時位置照伺服器現在的方案蓋章：送來的做法寫到的區，位置紀錄跟現在的方案不同，就是別的分頁存方案時
+                # 重切過、這一頁的做法是對舊切法講的。照蓋會把「移過」洗掉、舊做法套到新位置（第五步 5b 5-11、第二步 g1 2-03），
+                # 照「別處改過」擋下。網頁讀做法時已經拿掉移過的區（見上面 GET），照它拿到的存回來不會被擋。
+                if moved_zones(settings, scheme, read_places(self.data_dir, name)):
+                    return _error(f"方案「{name}」的切區{STALE_WORDS}", 409)
                 write_design(self.data_dir, settings, scheme)
                 return JSONResponse(design_saved(self.data_dir, name, settings, scheme))
         except FileNotFoundError as exc:
