@@ -155,6 +155,16 @@ def _checked_pairing(model: ReducedModel, operators: FullOperators) -> None:
     # 斜牆換材質不換網格：網格雜湊一樣，要另比固定圖層的名字與替身頻率軸上的阻抗（#1403 第四刀 e1 審查）。
     if (model.fixed_layers, model.fixed_impedances) != fixed_fields(operators, model.frequencies_hz):
         raise ValueError("替身的斜牆（固定圖層）材質跟完整模型不同")
+    # 網格雜湊與物理身分都不含位置：同名座位搬了，替身仍是舊位置的點源與取值列（3c 2）。
+    recorded = model.build_points()
+    if recorded is not None:
+        for built, actual, label in ((recorded[0], operators.source_points, "喇叭"),
+                                     (recorded[1], operators.receiver_points, "座位")):
+            current = points_hex({name: actual[name] for name in built})
+            for name in built:
+                if tuple(built[name]) != current[name]:
+                    raise ValueError(f"{label} {name} 的座標跟替身建模時的不同（建模 {list(built[name])}、這次 "
+                                     f"{list(current[name])}）：替身是別的位置建的，不能拿這份完整模型驗它")
 
 
 def _band_db(bands: Sequence[Band], full: NDArray[np.complex128], reduced: NDArray[np.complex128],

@@ -141,6 +141,15 @@ def _checked_report(report: ValidationReport, model: ReducedModel, seconds: floa
                                  (report.receiver_points, model.receiver_names, "座位")):
         if set(points) != set(names) or not all(_is_point_hex(list(value)) for value in points.values()):
             raise ValueError(f"驗證報告的{label}座標跟替身的{label}不同或不是三個有限的 float.hex：{_UNFINISHED}")
+    # 收據記的座標從報告抄；替身記了建模那份的座標就要逐名相同，舊位置建的替身拿不到新位置的收據（3c 2）。
+    recorded = model.build_points()
+    if recorded is not None:
+        for built, reported, label in ((recorded[0], report.source_points, "喇叭"),
+                                       (recorded[1], report.receiver_points, "座位")):
+            for name in built:
+                if tuple(reported[name]) != tuple(built[name]):
+                    raise ValueError(f"驗證報告的{label} {name} 座標跟替身建模時的不同：替身是別的位置建的，"
+                                     "不能發這個位置的收據")
 
 
 def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers: HoldoutRulers,

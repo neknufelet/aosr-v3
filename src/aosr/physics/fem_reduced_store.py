@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import uuid
 import zipfile
@@ -25,7 +26,7 @@ from numpy.typing import NDArray
 from aosr.config.fem_reduced import ReducedModelSettings
 from aosr.geometry.shoebox import Wall
 from aosr.physics.fem_reduced import (
-    BuildLedger, FullOperators, GreedyRound, ReducedMatrices, ReducedModel, fixed_fields, operators_digest,
+    BuildLedger, FullOperators, GreedyRound, PointHex, ReducedMatrices, ReducedModel, fixed_fields, operators_digest,
 )
 
 from aosr.physics.fem_reduced_boundary import PatchKeys, boundary_patches, checked_patch_keys
@@ -262,6 +263,7 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
         "mesh_hash": model.mesh_hash, "physics_identity": model.physics_identity,
         "input_hash": model.input_hash, "ledger": _ledger_document(model.ledger),
         **({"fixed": _fixed_document(model)} if model.fixed_layers else {}),
+        **({"build_points": _points_document(model)} if model.build_points() is not None else {}),
         "arrays": {name: {"dtype": str(array.dtype), "shape": list(array.shape), "sha256": _sha(array.tobytes())}
                    for name, array in arrays.items()},
         "npz_sha256": _sha(payload),
@@ -275,6 +277,40 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
         npz_path.unlink()  # 這一次剛發布的 npz；manifest 沒寫成就一起收掉，同一路徑可以重試
         raise
     return target
+
+
+def _points_document(model: ReducedModel) -> dict[str, dict[str, list[str]]]:
+    """建模那份的喇叭與座位座標（3c 2）；沒記的替身不寫這一格，原檔逐位照舊。"""
+    points = model.build_points()
+    assert points is not None
+    return {"sources": {name: list(points[0][name]) for name in model.source_names},
+            "receivers": {name: list(points[1][name]) for name in model.receiver_names}}
+
+
+def _points_from(document: dict[str, object], kind: str, names: tuple[str, ...]) -> dict[str, PointHex] | None:
+    """manifest 記的建模座標，照名字順序；沒記是 None，記了就要每個名字三個正規化的有限 ``float.hex()``。"""
+    raw = document.get("build_points")
+    if raw is None:
+        return None
+    points = raw.get(kind) if isinstance(raw, dict) else None
+    if not isinstance(points, dict) or set(points) != set(names):
+        raise ValueError("替身 manifest 的建模座標格式不符或名字跟喇叭、座位不同")
+    found: dict[str, PointHex] = {}
+    for name in names:
+        value = points[name]
+        if (not isinstance(value, list) or len(value) != len(("x", "y", "z"))
+                or not all(isinstance(item, str) and _is_finite_hex(item) for item in value)):
+            raise ValueError(f"替身 manifest 的建模座標 {name} 不是三個有限的 float.hex")
+        found[name] = (str(value[0]), str(value[1]), str(value[2]))
+    return found
+
+
+def _is_finite_hex(text: str) -> bool:
+    try:
+        number = float.fromhex(text)
+    except (ValueError, OverflowError):
+        return False
+    return math.isfinite(number) and number.hex() == text
 
 
 def _checked_manifest(npz_path: Path) -> dict[str, object]:
@@ -364,7 +400,9 @@ def load_reduced(npz_path: Path, *, expected_mesh_hash: str | None = None,
         sound_speed_m_s=float.fromhex(str(document["speed_hex"])),
         mesh_hash=str(document["mesh_hash"]), physics_identity=str(document["physics_identity"]),
         input_hash=str(document["input_hash"]), ledger=ledger, patch_keys=keys,
-        fixed_layers=fixed_layers, fixed_impedances=fixed_impedances)
+        fixed_layers=fixed_layers, fixed_impedances=fixed_impedances,
+        source_points=_points_from(document, "sources", source_names),
+        receiver_points=_points_from(document, "receivers", receiver_names))
 
 
 def _floats(array: NDArray[np.generic]) -> NDArray[np.float64]:

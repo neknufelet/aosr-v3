@@ -251,9 +251,22 @@ class BuildLedger:
     settings: ReducedModelSettings
 
 
+PointHex = tuple[str, str, str]
+
+
+def recorded_points(points: Mapping[str, Point], names: Sequence[str]) -> dict[str, PointHex] | None:
+    """建模時記下的座標：照 ``names`` 的順序、每點三個 ``float.hex()``；座標的名字跟點源或取值列對不上就不記（None）。"""
+    if set(points) != set(names):
+        return None
+    return {name: (float(points[name].x).hex(), float(points[name].y).hex(), float(points[name].z).hex()) for name in names}
+
+
 @dataclass(frozen=True)
 class ReducedModel:
-    """替身本體與它的出身：頻率軸、空氣、喇叭與座位順序、網格雜湊、物理身分、輸入雜湊、建模帳。"""
+    """替身本體與它的出身：頻率軸、空氣、喇叭與座位順序、網格雜湊、物理身分、輸入雜湊、建模帳。
+
+    ``source_points``／``receiver_points`` 是建模那份完整模型的喇叭與座位座標（3c 2）：替身的點源與取值列就是那幾個點，
+    驗證與收據拿它核這一次的座標是不是建模那一份。舊檔、手組的替身沒有（None）。"""
 
     matrices: ReducedMatrices
     source_names: tuple[str, ...]
@@ -268,6 +281,16 @@ class ReducedModel:
     patch_keys: PatchKeys = boundary_patches()
     fixed_layers: tuple[str, ...] = ()
     fixed_impedances: tuple[tuple[Impedance | None, ...], ...] = ()
+    source_points: Mapping[str, PointHex] | None = None
+    receiver_points: Mapping[str, PointHex] | None = None
+
+    def build_points(self) -> tuple[Mapping[str, PointHex], Mapping[str, PointHex]] | None:
+        """建模那份的喇叭與座位座標；沒記，或名字跟這份替身的喇叭、座位不同（換過座位名的衍生替身）就是 None、不核。"""
+        sources, receivers = self.source_points, self.receiver_points
+        if (sources is None or receivers is None or set(sources) != set(self.source_names)
+                or set(receivers) != set(self.receiver_names)):
+            return None
+        return sources, receivers
 
     def fixed_coefficients(self, index: int) -> NDArray[np.complex128]:
         """第 ``index`` 個頻點固定圖層的 ``jωρ/Z``；長方體是空的。"""
