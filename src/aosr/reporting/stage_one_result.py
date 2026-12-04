@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -73,7 +74,9 @@ def wall_assumption_text(scheme: Scheme) -> str:
     if walls is None:
         raise ValueError("缺少六面固定阻抗")
     multiple = next(iter(walls.values())) / (scheme.scene.density_kg_m3 * scheme.scene.sound_speed_m_s)
-    return f"在這個牆面假設下：六面同一個頻率無關實數阻抗 {multiple:.1f} ρc（ρc 是空氣特性阻抗）"
+    # 一倍以上照舊印一位小數；不到一倍時多給小數位，留兩位有效數字（0.024ρc 不印成 0.0，#1468 第四步 4-09）。
+    decimals = max(1, 1 - math.floor(math.log10(multiple)))
+    return f"在這個牆面假設下：六面同一個頻率無關實數阻抗 {multiple:.{decimals}f} ρc（ρc 是空氣特性阻抗）"
 
 
 def stage_one_input(
