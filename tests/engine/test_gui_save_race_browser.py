@@ -60,9 +60,10 @@ def _control_save(page: Page, tmp_path: Path) -> tuple[bytes, bytes]:
     """打開 A、沒人打擾地存一次：磁碟上那兩個檔就是「按下儲存那一刻 A 的方案與做法」的逐位答案。"""
     _open_scheme(page, A)
     page.wait_for_load_state("networkidle")
-    with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")) as design:
+    with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as design:
         press_save(page)
     assert design.value.ok, design.value.text()
+    assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
     _settle(page)
     return _files(tmp_path, A)
 
@@ -125,9 +126,10 @@ def test_opening_another_scheme_while_saving_is_refused_and_the_saved_design_is_
             press_save(page)
         _try_open_b(page, open_b)
         _assert_open_was_refused(page, seen)
-        with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")) as design:
+        with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as design:
             held[0].continue_()
         assert design.value.ok, design.value.text()
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _settle(page)
         assert _files(tmp_path, A) == control
         assert _files(tmp_path, B) == b_before
@@ -234,9 +236,10 @@ def test_fields_changed_behind_the_lock_do_not_leak_into_the_save(tmp_path: Path
                 zoneDesign.zones.x0.whole_wall.allowed.push('glass_wool_96k');
             }""")
         assert page.evaluate("[scheme.scene.room_m.Lx, zoneDesign.room_max_depth_m]") == [5.5, 0.37]
-        with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")) as design:
+        with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as design:
             held[0].continue_()
         assert design.value.ok, design.value.text()
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _settle(page)
         assert _files(tmp_path, A) == control
         assert json.loads(control[0])["scene"]["room_m"]["Lx"] == ROOM_A["Lx"]
@@ -345,19 +348,20 @@ def test_a_save_as_reply_does_not_rename_a_page_that_was_swapped_behind_the_lock
 
 def test_a_save_reply_does_not_put_the_old_design_back_on_a_page_swapped_behind_the_lock(
         tmp_path: Path, browser: Browser) -> None:
-    """第二道守衛之二（zone_modes.js::prepareZoneDesignSave 回來那一行的比對）：儲存卡在存做法那一步時表單被換成 B，
-    晚到的回覆不准把 A 的做法寫回頁面；A 的兩個檔照樣逐位等於按下那一刻的。"""
+    """第二道守衛之二（zone_modes.js::prepareZoneDesignSave 回來那一段 finish 的比對）：儲存卡在存檔那一個請求時（#1468 起方案與做法
+    一起送）表單被換成 B，晚到的回覆不准把 A 的做法寫回頁面；A 的兩個檔照樣逐位等於按下那一刻的。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         control = _control_save(page, tmp_path)
-        held = _hold_first(page, f"**/api/designs/{A}", "PUT")
-        with page.expect_request(lambda r: _is_put(r, f"/api/designs/{A}")):
+        held = _hold_first(page, f"**/api/schemes/{A}", "PUT")
+        with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
             press_save(page)
         page.evaluate(_SWAP_TO_B, [B, DESIGN_B])
-        with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")) as design:
+        with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as design:
             held[0].continue_()
         assert design.value.ok, design.value.text()
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _settle(page)
         assert page.evaluate(_PAGE_NAMES) == [B, B, B, B, 0.23]
         assert page.evaluate("zoneDesign.zones") == DESIGN_B["zones"]
@@ -369,7 +373,7 @@ def test_a_save_reply_does_not_change_which_scheme_is_open_on_a_page_swapped_beh
         tmp_path: Path, browser: Browser) -> None:
     """第二道守衛在「儲存」那一處（app.js::storeScheme 的 samePage）：儲存卡在存方案那一步時表單被換成 B，
     回覆回來不准把「現在開著哪一份」改回 A（改回去的話，下一次按儲存會把 B 當成新檔、或拿 A 的名字去比）；
-    上一題攔的是後面存做法那一步，這一處在那之前就跑完了，所以另開一題攔存方案。"""
+    #1468 之前上一題攔的是後面另外存做法那一步、這一題攔存方案；現在兩份一起送，兩題攔同一個請求、各看各的那一處。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -378,9 +382,10 @@ def test_a_save_reply_does_not_change_which_scheme_is_open_on_a_page_swapped_beh
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
             press_save(page)
         page.evaluate(_SWAP_TO_B, [B, DESIGN_B])
-        with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")) as design:
+        with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as design:
             held[0].continue_()
         assert design.value.ok, design.value.text()
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _settle(page)
         assert page.evaluate(_PAGE_NAMES) == [B, B, B, B, 0.23]
         assert _files(tmp_path, A) == control
@@ -400,8 +405,9 @@ def test_the_cursor_goes_back_to_where_it_was_after_a_save(tmp_path: Path, brows
         with page.expect_request(lambda r: _is_put(r, f"/api/schemes/{A}")):
             press_save(page)
         assert page.evaluate("document.activeElement.tagName") == "BODY"
-        with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")):
+        with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as saved:
             held[0].continue_()
+        assert "zone_design" in cast(dict[str, object], saved.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _settle(page)
         assert page.evaluate("document.activeElement.id") == "room-min-Lx"
         page.keyboard.press("ControlOrMeta+A")
@@ -426,8 +432,9 @@ def test_a_field_changed_during_the_save_gets_its_preview_once_the_page_unlocks(
             in_step(page, "#room-Lx").evaluate(
                 "node => { node.value = '5.5'; node.dispatchEvent(new Event('input', {bubbles: true})); }")
         assert "POST /api/input-preview" not in seen
-        with page.expect_response(lambda r: _is_put(r.request, f"/api/designs/{A}")):
+        with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{A}")) as saved:
             held[0].continue_()
+        assert "zone_design" in cast(dict[str, object], saved.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         page.wait_for_function("inputPreview.field_values['room-Lx'].value === 5.5")
         _settle(page)
         assert seen.count("POST /api/input-preview") == 1

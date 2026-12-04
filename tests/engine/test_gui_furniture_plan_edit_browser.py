@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -100,6 +101,33 @@ def test_drag_moves_in_tenth_metre_steps_and_stops_at_the_wall(tmp_path: Path, b
         expect(page.locator("#furniture-sofa-x")).to_have_value("5.625")
         expect(page.locator("#furniture-sofa-fields")).to_be_visible()
         expect(page.locator("#furniture-table-fields")).to_be_hidden()
+        _assert_quiet(watched)
+
+
+def test_releasing_outside_the_plan_ends_the_drag(tmp_path: Path, browser: Browser) -> None:
+    """按住沙發一下就甩出平面圖外、在圖外放開（逐塊審主線第二步 agy 第二輪 B06）：放開那一下要收得到——
+    照一般拖法寫回一次（拖過頭就停在後牆），之後滑鼠空手移回圖上，沙發不准黏著游標跑，在那裡點一下也不再挪。
+    修前移動與放開只綁在圖上，圖外放開收不到，拖到一半的狀態一直留著。"""
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        _listening_room(page, url, tmp_path)
+        pick_furniture(page, "sofa")
+        box = page.locator("#plan-xy").bounding_box()
+        assert box is not None
+        x0, y0 = page.evaluate(SCREEN, [3.4, 2.8])
+        page.mouse.move(x0, y0)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] + 40, y0)  # 一下就到圖外
+        page.mouse.up()
+        wait_settled(page)
+        after = cast(dict[str, float], _item(page, "sofa")["placement"])
+        assert after["forward_m"] == pytest.approx(-2.425)  # 往 +x 拖過頭：後緣停在後牆 x 6
+        x1, y1 = page.evaluate(SCREEN, [1.0, 1.0])
+        page.mouse.move(x1, y1, steps=4)  # 空手移回圖上
+        expect(page.locator('#plan-xy g[data-furniture="sofa"]')).not_to_have_attribute("transform", re.compile("."))
+        page.mouse.click(x1, y1)
+        wait_settled(page)
+        assert cast(dict[str, float], _item(page, "sofa")["placement"]) == after
         _assert_quiet(watched)
 
 

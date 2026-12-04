@@ -21,6 +21,16 @@ ROOM = "room-copied"
 READY = "!inputBusy && !document.querySelector('main').inert"
 
 
+# 複製那一次（storeSchemeAs）方案存好、每一區的做法沒存成：#1468 起做法跟方案一起送、伺服器一邊拒收兩邊都不寫，
+# 這個樣子只剩「做法讀不到、這次不送」那一種。只讓複製那一次讀不到：它一回來就放開（同一個回合裡、自動存檔插不進來），
+# 之後自動存檔照常帶著做法補存。
+_DESIGN_FAILS_ONCE = """() => {
+    const real = storeSchemeAs;
+    zoneDesignBroken = true;
+    storeSchemeAs = async (...args) => { try { return await real(...args); } finally { zoneDesignBroken = false; storeSchemeAs = real; } };
+}"""
+
+
 def _press_copy(page: Page) -> None:
     close_results(page)
     if page.locator("#scheme-menu").is_hidden():
@@ -30,7 +40,7 @@ def _press_copy(page: Page) -> None:
 
 def test_copy_whose_zone_design_failed_stays_unsaved_and_retries(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """審查 #1456 第 3 條：複製這一間時方案存好、每一區的做法沒存成（伺服器回錯一次）。副本缺做法，不准當成都存好了：
+    """審查 #1456 第 3 條：複製這一間時方案存好、每一區的做法沒存成（那一次做法讀不到、沒送）。副本缺做法，不准當成都存好了：
     表單標成還沒存，自動存檔下一次照樣把做法補存上去（之前換房直接放行，副本永遠缺做法）。"""
     _saved(tmp_path, _renamed(result, ROOM))
     designs = tmp_path / "designs"
@@ -42,9 +52,7 @@ def test_copy_whose_zone_design_failed_stays_unsaved_and_retries(
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         page.wait_for_function(f"openedId === '{ROOM}' && {READY}")
-        page.route(f"**/api/designs/{copy}", lambda route: route.fulfill(
-            status=500, content_type="application/json", body=json.dumps({"error": "考卷擋下的這一次做法存檔"}, ensure_ascii=False))
-            if route.request.method == "PUT" else route.continue_(), times=1)
+        page.evaluate(_DESIGN_FAILS_ONCE)
         _press_copy(page)
         expect(page.locator("#open-note")).to_contain_text(f"已複製成「{copy}」，但每一區的做法沒存成")
         assert page.evaluate("openedId") == copy
@@ -79,7 +87,7 @@ def test_copy_from_the_menu_takes_the_clear_undo_away(tmp_path: Path, browser: B
 
 def test_notes_about_the_failed_zone_design_go_away_once_autosave_stores_it(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """審查 #1456 第 3 條複查：複製這一間時每一區的做法沒存成（伺服器回錯一次），「打開」旁邊那一行與訊息列都寫「每一區的做法沒存成」。
+    """審查 #1456 第 3 條複查：複製這一間時每一區的做法沒存成（那一次做法讀不到、沒送），「打開」旁邊那一行與訊息列都寫「每一區的做法沒存成」。
     自動存檔在背景把做法補存好之後，這兩處不准還說沒存成。"""
     _saved(tmp_path, _renamed(result, ROOM))
     designs = tmp_path / "designs"
@@ -92,11 +100,10 @@ def test_notes_about_the_failed_zone_design_go_away_once_autosave_stores_it(
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         page.wait_for_function(f"openedId === '{ROOM}' && {READY}")
-        page.route(f"**/api/designs/{copy}", lambda route: route.fulfill(
-            status=500, content_type="application/json", body=json.dumps({"error": "考卷擋下的這一次做法存檔"}, ensure_ascii=False))
-            if route.request.method == "PUT" else route.continue_(), times=1)
-        with page.expect_response(lambda reply: reply.url.endswith(f"/api/designs/{copy}") and reply.request.method == "PUT"
-                                  and reply.ok):
+        page.evaluate(_DESIGN_FAILS_ONCE)
+        # 自動存檔帶著做法補存那一次（複製那一次沒帶 zone_design）。
+        with page.expect_response(lambda reply: reply.url.endswith(f"/api/schemes/{copy}") and reply.request.method == "PUT"
+                                  and reply.ok and "zone_design" in (reply.request.post_data_json or {})):
             _press_copy(page)
         page.wait_for_function(f"!formHasEdits() && !autosaving && {READY}")
         assert json.loads((designs / f"{copy}.json").read_text(encoding="utf-8"))["zones"] == design["zones"]
