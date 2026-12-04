@@ -89,6 +89,8 @@ class TemplateHeader(BaseModel):
     ties: Ties = Field(default=(), exclude_if=lambda value: not value)
     # #1199（版本不升）：每一區自己的可調範圍抄庚二帳本標頭（已展開到面片）；沒有不寫（逐位等於加這一格之前）。
     ranges: ZoneRanges = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # 逐塊審主線第三步高 3b-02（版本不升）：帶自己散射的材料的散射摘要抄庚二帳本標頭；沒有不寫（逐位等於加這一格之前）。
+    scattering_digests: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _surfaces(self) -> Self:
