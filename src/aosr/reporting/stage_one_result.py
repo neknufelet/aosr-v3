@@ -36,7 +36,7 @@ from aosr.scoring.stage_one_score import (
 
 
 def check_stage_one_prerequisites(scheme: Scheme) -> None:
-    """第一階段的計算前提；只驗七點的角色與方向，不另驗距離。"""
+    """第一階段的計算前提；驗七點的角色與方向字，以及座標對得上方向字，不另驗距離。"""
     if scheme.source_model != "omnidirectional":
         raise ValueError("第一階段只收全向聲源，請把聲源設成全向")
     if scheme.speaker_setup is not None and scheme.speaker_setup.mount == "desk":
@@ -65,6 +65,27 @@ def check_stage_one_prerequisites(scheme: Scheme) -> None:
             or len(directions) != len(set(directions))
             or set(directions) != STAGE_ONE_SURROUNDING_DIRECTIONS):
         raise ValueError("第一階段座位必須剛好是一個主位，加前後左右上下六個方向，不可多也不可少")
+    _check_seat_positions(scheme)
+
+
+def _check_seat_positions(scheme: Scheme) -> None:
+    """座標要對得上方向字（#1468 第四步 4-03：七點全疊在主位也曾得到穩健性 0 dB）。
+
+    只比正負、不設距離門檻，各方案自己的周圍距離照留：六點都不跟主位重合；前後、左右、上下兩兩在主位兩側；
+    上點在主位上方、下點在下方；左點在面向前點時的左手邊（跟 ``receiver_set.primary_cross`` 同一個慣例，
+    前牆在哪一面都成立）。
+    """
+    primary = scheme.receiver_set.primary.position_m
+    moves = {point.direction_relative_to_primary: tuple(a - b for a, b in zip(point.position_m, primary, strict=True))
+             for point in scheme.receiver_set.points if point.role == ReceiverRole.SURROUNDING}
+    front, left = moves["front"], moves["left"]
+    if (any(not any(move) for move in moves.values())
+            or any(sum(x * y for x, y in zip(moves[one], moves[other], strict=True)) >= 0
+                   for one, other in (("front", "back"), ("left", "right"), ("up", "down")))
+            or moves["up"][2] <= 0 or moves["down"][2] >= 0
+            or front[0] * left[1] - front[1] * left[0] <= 0):
+        raise ValueError("第一階段周圍點的實際位置要對得上方向：不可跟主位重合，前後、左右、上下各在主位兩側，"
+                         "上點在主位上方，左點在面向前點時的左手邊")
 
 
 def wall_assumption_text(scheme: Scheme) -> str:
