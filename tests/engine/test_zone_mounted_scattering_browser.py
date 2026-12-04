@@ -11,9 +11,9 @@ from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser 
 from tests.engine.test_gui_initial_materials_browser import _pick, _row, _zoned_room
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _save as _save_room, _write
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
-from tests.engine.test_gui_zone_overview_tasks_browser import _apply, _prepare, _save
+from tests.engine.test_gui_zone_overview_tasks_browser import _apply, _click_zone, _prepare, _save
 from tests.engine.test_gui_zone_page_v2_browser import _open_zone
-from tests.engine.test_zone_mounted_scattering import OWN, PANEL, ROUGH
+from tests.engine.test_zone_mounted_scattering import BUILT, OWN, PANEL, ROUGH, SAME_FIXED
 
 SHINY = {"value": 0.6, "source": "考卷自填，不是真材料的數字"}
 HARD_SHINY = {"kind": "fixed", "id": "shiny_wall", "label": "亮面硬牆（考卷自編）", "provenance": "measured", "source": "考卷自填",
@@ -71,9 +71,7 @@ def test_changing_the_wall_under_a_paste_on_page_one_records_the_new_walls_scatt
         page = watched.page
         _opened(page, ROOM)
         assert page.evaluate(record) == OWN
-        _row(page, "x0").click()  # 固定阻抗那一列寫數字不寫名字，不能用 _pick 等名字
-        page.locator("#initial-materials .initial-pick button").filter(has_text="亮面硬牆").click()
-        expect(_row(page, "x0")).to_contain_text("固定阻抗 52,000")
+        _pick(page, "x0", "亮面硬牆")  # 自己做的固定阻抗列上寫名字（老闆 12-04），不再寫「固定阻抗 52,000」
         assert page.evaluate(record) == SHINY
         assert page.evaluate("() => zoneList('x0').find(z => zoneKey(z) === 'b').scattering") == SHINY
         _save_room(page, design=True)
@@ -82,3 +80,35 @@ def test_changing_the_wall_under_a_paste_on_page_one_records_the_new_walls_scatt
         _pick(page, "x0", "一般硬牆面")
         assert page.evaluate(record) is None
         _assert_quiet(watched)
+
+
+def test_a_same_layers_pick_then_keeping_the_wall_drops_the_picked_scattering(tmp_path: Path, browser: Browser) -> None:
+    """第五步複審 H2 的網頁那一半：這一區原牆沒帶散射。選一筆層跟原牆一模一樣、散射 0.83 的成品：設計設定記下「層就是原牆」
+    （kept_wall），改回「用初始材質」時送回去，散射拿掉（修前網頁沒記這一格，改回原牆照留 0.83）。"""
+    _prepare(tmp_path)
+    path = tmp_path / "schemes" / f"{SAMPLE}.json"
+    scheme = json.loads(path.read_text(encoding="utf-8"))
+    zone, = [item for item in scheme["scene"]["surface_zones_by_wall"]["yL"] if item.get("id") == "z1"]
+    zone["material"] = wall = BUILT
+    zone.pop("scattering", None)
+    path.write_text(json.dumps(scheme), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/same_rough", data=SAME_FIXED).ok
+        page.reload()
+        _open_zone(page)
+        page.locator("#zone-panel-mode-fixed").check()
+        page.get_by_placeholder("找材料").fill("同層粗面")
+        page.locator("#zone-panel-material-same_rough").click()
+        _apply(page)
+        picked, setting = page.evaluate(Z1)
+        assert picked["material"] == wall and picked["scattering"] == ROUGH, picked
+        assert setting.get("kept_wall") is True and "picked_entry" not in setting, setting
+        # 同一頁直接再點那一區（不重開方案：重開會在自動存檔前重讀檔案，雲端偶爾那一次改動還沒進檔就被蓋回去）。
+        _click_zone(page, "yL/z1")
+        page.locator("#zone-panel-mode-keep_original").check()
+        _apply(page)
+        restored, setting = page.evaluate(Z1)
+        assert restored["material"] == wall and "scattering" not in restored, (restored.get("scattering"), setting)
+        assert "kept_wall" not in setting, setting
+        assert watched.page_errors == []

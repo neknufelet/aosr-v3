@@ -30,10 +30,24 @@ function shortName(label) { return label.replace(/（[^）]*）$/, ""); }
 function isOpening(entry) {
   return zoneBuiltinIds.has(entry.id) ? /[門窗]/.test(entry.label) : entry.placement?.group === "door_window";
 }
-// 能當初始材質的：材料庫裡本身就是一整面的那幾筆（不是貼上去的、不是門窗），而且這一組每一面都能放。
+// 能當初始材質的：材料庫裡本身就是一整面的那幾筆（不是貼上去的、不是門窗），加上自己做的整片天花（天花才有，老闆 12-04：
+// 自己做的「天花 矽酸鈣板」要在天花選得到；內建那一筆穿孔石膏板天花是吸音處理，不當原本的天花），而且這一組每一面都能放
+// （哪一面放什麼由伺服器分好：牆不列吊頂、天花不列磚牆）。只收固定材料：設計器存的構造當原牆時伺服器的判決認不出是哪一筆
+// （Fable 審 #1631 中），03 會寫成「看不出」。
+function baseEntries() {
+  return libraryEntries("fixed").filter(entry => !isOpening(entry) && (entry.placement?.group === "surface_itself"
+    || (entry.placement?.group === "ceiling_build" && !zoneBuiltinIds.has(entry.id))));
+}
 function choices(walls) {
-  return libraryEntries("fixed").filter(entry => entry.placement?.group === "surface_itself" && !isOpening(entry)
-    && walls.every(wall => usableHere(entry, wall)));
+  return baseEntries().filter(entry => walls.every(wall => usableHere(entry, wall)));
+}
+// 一面現在的材料是材料庫哪一筆：先找這一面能當初始材質的那幾筆（自己做的固定阻抗也在裡面，老闆 12-04：選了「木地板 貼混凝土」
+// 卻寫成「固定阻抗 61,740」），再找其他固定材料；固定阻抗只認這一面選得到的（Fable 審 #1631 低：牆的阻抗剛好等於自己做的
+// 地板那一筆，不寫成地板的名字）。
+function knownEntry(material, walls) {
+  const here = choices(walls).find(item => sameAsEntry(item, material));
+  if (here || material.kind === "constant_impedance") return here ?? null;
+  return libraryEntries("fixed").find(item => sameAsEntry(item, material)) ?? null;
 }
 // 實測表空白的虛部補成 0（進物理時本來就這樣補；方案檔不收空白）。
 function filled(material) {
@@ -61,21 +75,20 @@ function wallBase(wall) {
   const mounted = zones.find(zone => zone.material.kind === "mounted_on_wall");
   return under(plain ?? mounted ?? zones[0]);
 }
-// 一面現在的初始材質：{id, text, title}；固定阻抗寫數字，材料庫認不得寫「自訂」。
-function wallNow(wall) {
-  const material = wallBase(wall);
+// 一面現在的初始材質：{id, text, title}；材料庫認得的寫它的全名（老闆 12-04：切掉括號的「木地板」看不出是哪一種），
+// 認不得的固定阻抗寫數字，其他寫「自訂」。
+function materialNow(material, walls) {
+  const entry = knownEntry(material, walls);
+  if (entry) return {id: entry.id, text: entry.label, title: entry.label};
   if (material.kind === "constant_impedance")
     return {id: CONSTANT, text: `固定阻抗 ${shownNumber(material.impedance_pa_s_m)}`, title: "帕·秒／公尺"};
-  const entry = libraryEntries("fixed").find(item => sameAsEntry(item, material));
-  return entry ? {id: entry.id, text: shortName(entry.label), title: entry.label} : {id: null, text: "自訂", title: wallText(material)};
+  return {id: null, text: "自訂", title: wallText(material)};
 }
+function wallNow(wall) { return materialNow(wallBase(wall), [wall]); }
 // 斜牆的初始材質：自己給了就照它（方案的 scene.plan.corner_materials），沒給跟那一側的側牆一樣。
 function cornerNow(group) {
   const own = scheme.scene.plan?.corner_materials?.[group.corner]?.material;
-  if (!own) return wallNow(group.walls[0]);
-  if (own.kind === "constant_impedance") return {id: CONSTANT, text: `固定阻抗 ${shownNumber(own.impedance_pa_s_m)}`, title: "帕·秒／公尺"};
-  const entry = libraryEntries("fixed").find(item => sameAsEntry(item, own));
-  return entry ? {id: entry.id, text: shortName(entry.label), title: entry.label} : {id: null, text: "自訂", title: wallText(own)};
+  return own ? materialNow(own, group.walls) : wallNow(group.walls[0]);
 }
 function groupNow(group) {
   if (group.corner) return cornerNow(group);
@@ -103,8 +116,13 @@ function openingsText() {
   const parts = Object.entries(count).filter(([, n]) => n).map(([word, n]) => `${word} ${n}`);
   return parts.length ? parts.join(" · ") : "沒有";
 }
-function openingChoices(wall) {
-  return libraryEntries("fixed").filter(entry => entry.placement?.group === "surface_itself" && isOpening(entry) && usableHere(entry, wall));
+// 門窗的種類：材料庫裡的固定門窗，內建的與自己做的都列（老闆 12-04：自己做的「玻璃窗 10 mm」在這裡選不到，只剩 3 mm 玻璃）。
+// 設計器存的構造門窗不列：在這裡放上去沒有記選了哪一筆，伺服器認不出它是門窗，之後再加一扇會把它裁掉（Fable 審 #1631 高）。
+// 3 mm 單層玻璃不再給新加的選（老闆 12-04「現在沒有用 3 mm 玻璃了，起碼 8 mm」）；已經放了的那一扇，自己那一格照樣列它。
+const RETIRED_OPENINGS = new Set(["glass_single_3mm"]);
+function openingChoices(wall, keep = null) {
+  return libraryEntries("fixed").filter(entry => isOpening(entry) && usableHere(entry, wall)
+    && (!RETIRED_OPENINGS.has(entry.id) || entry.id === keep));
 }
 // 一區換成那一筆門窗：整份方案照 walls.js 同一條路送。方案在 changeInputScheme 等完自動存檔之後才拿（Astra 審 12-01 第 2 條：
 // 先拿的話，算過的房間正自動另存成新名字時，送去換的是舊名字那一份，表單被切回舊名、之後存檔被拒）。
@@ -343,7 +361,7 @@ function openingsEditor() {
     const line = document.createElement("div");
     line.className = "initial-opening"; line.dataset.wall = wall; line.dataset.zone = zone.id;
     const place = openingPlace(wall, zone);
-    const kinds = openingChoices(wall);
+    const kinds = openingChoices(wall, entry.id);
     const kind = select(kinds.map(item => [item.id, shortName(item.label)]), entry.id,
                         value => action(async () => { await setZoneMaterial(wall, zone.id, libraryEntry(value)); renderInitialMaterials(); }), "種類",
                         `${wall}:${zone.id}:kind`);
@@ -398,8 +416,8 @@ function picker(group, now) {
   list.className = "initial-pick"; list.setAttribute("role", "group"); list.setAttribute("aria-label", `${group.name}換成`);
   // 斜牆還不收實測表（引擎那一格會退），選單先不列。
   const entries = choices(group.walls).filter(entry => !group.corner || fixedSurface(entry)?.kind !== "measured_impedance");
-  const text = (entry) => entries.filter(item => shortName(item.label) === shortName(entry.label)).length > 1 ? entry.label : shortName(entry.label);
-  const options = [...entries.map(entry => ({id: entry.id, text: text(entry), title: entry.label, entry})),
+  // 寫全名（老闆 12-04：「木地板」跟「木地板 16 mm＋40 mm 龍骨」看不出差在哪；全名寫了墊木條鋪在混凝土上）。
+  const options = [...entries.map(entry => ({id: entry.id, text: entry.label, title: entry.label, entry})),
                    {id: CONSTANT, text: "固定阻抗", title: "帕·秒／公尺", entry: null}];
   for (const option of options) {
     const button = document.createElement("button");

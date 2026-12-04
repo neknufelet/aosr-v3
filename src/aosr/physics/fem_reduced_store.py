@@ -5,12 +5,17 @@
 最後一格是 manifest 其餘內容的 SHA-256。存之前與讀回時都核每個陣列的 dtype 與形狀（K、M、B 是 float64，
 f_r 是 complex128，c_r 是 float64；r 取建模帳），不符就拒收、不轉型。讀回時雜湊三層都核：manifest 自己、整份 npz、逐陣列；
 任何一位不同就拒收（這是防損壞與誤配，不是防有心竄改）。寫入前先確認兩個檔都不在，不覆寫既有檔。
+正式檔一律經 :func:`publish_exclusive` 寫：寫到一半中斷不留半份正式檔占住檔名，同一路徑可以重試（3c 6）。
 """
 from __future__ import annotations
 
 import hashlib
 import io
 import json
+import logging
+import math
+import os
+import uuid
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -22,13 +27,15 @@ from numpy.typing import NDArray
 from aosr.config.fem_reduced import ReducedModelSettings
 from aosr.geometry.shoebox import Wall
 from aosr.physics.fem_reduced import (
-    BuildLedger, FullOperators, GreedyRound, ReducedMatrices, ReducedModel, fixed_fields, operators_digest,
+    BuildLedger, FullOperators, GreedyRound, PointHex, ReducedMatrices, ReducedModel, fixed_fields, operators_digest,
 )
 
 from aosr.physics.fem_reduced_boundary import PatchKeys, boundary_patches, checked_patch_keys
 
 if TYPE_CHECKING:
     from aosr.physics.fem_reduced_receipt import HoldoutRulers
+
+_LOG = logging.getLogger(__name__)
 
 FORMAT_VERSION = 2
 # 帶固定圖層（非長方形房間的斜牆）的存檔另用一個版本號：版本 2 的讀檔程式不認得斜牆，讀得進就會漏算（#1462 回頭審）。
@@ -54,6 +61,68 @@ def _check_arrays(arrays: Mapping[str, NDArray[np.generic]], sources: int, recei
         array = arrays[name]
         if array.dtype != dtype or array.shape != shape:
             raise ValueError(f"替身陣列 {name} 必須是 {dtype} {shape}，收到 {array.dtype} {array.shape}")
+
+
+def publish_exclusive(target: Path, data: bytes) -> None:
+    """寫一份正式檔、不覆寫既有的：先在同一個資料夾把整份寫進暫存檔並落盤，再用硬連結一步發布成正式檔名
+    （已存在就 :class:`FileExistsError`），成敗都刪暫存檔，發布後資料夾也落盤。寫到一半中斷（磁碟滿、行程被砍）
+    不會留下半份正式檔。檔案系統不給硬連結時改走 :func:`_publish_by_rename`（3c 6 補）。
+
+    成敗只有兩種（G戊 Fable M1）：回傳時正式檔已整份發布；拋例外時這一次沒有留下正式檔——發布之後才出事
+    （替資料夾落盤時 Ctrl-C 之類的 BaseException），就把這一次剛發布的那一份收回，不碰本來就在的別人的檔。
+    發布之後收暫存檔失敗不算沒寫成，只記警告（留下的是隱藏的暫存檔名，不占正式檔名）。"""
+    temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    published = False
+    try:
+        with temporary.open("xb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            target.hardlink_to(temporary)
+        except FileExistsError:
+            raise
+        except (OSError, NotImplementedError):
+            _publish_by_rename(temporary, target)
+        published = True
+        _fsync_directory(target.parent)
+    except BaseException:
+        if published:
+            target.unlink(missing_ok=True)
+        raise
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError as error:
+            _LOG.warning("替身暫存檔收不掉（正式檔不受影響）：%s：%s", temporary, error)
+
+
+def _publish_by_rename(temporary: Path, target: Path) -> None:
+    """沒有硬連結的退路：先獨占建一個空的正式檔名佔住（已存在就 :class:`FileExistsError`、不覆寫），再把寫好的暫存檔
+    整份換名蓋上去。換名失敗就收掉自己佔的空檔；只有行程恰好在佔名與換名之間被砍，才會留下一個空的正式檔。"""
+    os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
+    try:
+        temporary.replace(target)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def _fsync_directory(directory: Path) -> None:
+    """發布後把資料夾落盤，斷電後新檔名才確定在；沒有資料夾開檔旗標的系統（Windows）跳過。
+    盡力而為：這時正式檔已經整份發布好，資料夾落盤失敗（有的檔案系統不給）只記警告、不報錯——報錯會讓呼叫端把剛發布的檔
+    當成沒寫成，save_reduced 收掉 npz 留下只有 manifest、之後每次重試都撞「已存在」（3c 6 補）。"""
+    flag = getattr(os, "O_DIRECTORY", None)
+    if flag is None:
+        return
+    try:
+        descriptor = os.open(directory, os.O_RDONLY | flag)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    except OSError as error:
+        _LOG.warning("替身資料夾落盤失敗（正式檔已發布，斷電時新檔名可能不在）：%s：%s", directory, error)
 
 
 def manifest_path(npz_path: Path) -> Path:
@@ -90,7 +159,7 @@ def load_operators_stamp(npz_path: Path) -> dict[str, object]:
 
 
 def save_operators_stamp(npz_path: Path, operators: FullOperators, *, rulers: HoldoutRulers) -> Path:
-    """補指紋的 Python 入口：原身分、網格、座標、面片、完整驗證收據全過才獨佔寫檔。
+    """補指紋的 Python 入口：原身分、網格、座標、面片、空氣、完整驗證收據全過才獨佔寫檔。
 
     建模腳本建完並存好合格收據後可直接呼叫；已存在的相同內容原樣回傳，不同內容拒絕覆寫。
     """
@@ -104,6 +173,9 @@ def save_operators_stamp(npz_path: Path, operators: FullOperators, *, rulers: Ho
         expected_receiver_points=points_hex(operators.receiver_points))
     if model.physics_identity != operators.physics_identity or model.patch_keys != operators.patch_keys:
         raise ValueError("補指紋時替身的物理身分或面片與完整模型不同")
+    # 空氣換了網格雜湊不變：錯的空氣寫成正式指紋，之後正確的方案反而補不了、沿用不了（3c 5）。
+    if model.density_kg_m3 != operators.density_kg_m3 or model.sound_speed_m_s != operators.sound_speed_m_s:
+        raise ValueError("補指紋時替身的空氣條件（密度或聲速）跟完整模型不同")
     # 斜牆換材質網格雜湊不變：替身記的斜牆阻抗要逐層逐頻等於這份完整模型的，不然指紋會綁到別的斜牆。
     if (model.fixed_layers, model.fixed_impedances) != fixed_fields(operators, model.frequencies_hz):
         raise ValueError("補指紋時替身的斜牆（固定圖層）材質跟完整模型的不同")
@@ -118,8 +190,8 @@ def save_operators_stamp(npz_path: Path, operators: FullOperators, *, rulers: Ho
         document["fixed_sha256"] = fixed_digest(model)
     target = operators_path(npz_path)
     try:
-        with target.open("x", encoding="utf-8") as handle:
-            handle.write(json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n")
+        publish_exclusive(target, (json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False)
+                                   + "\n").encode("utf-8"))
     except FileExistsError:
         if load_operators_stamp(npz_path) != document:
             raise ValueError("指紋小檔內容不同，不覆寫") from None
@@ -198,16 +270,28 @@ def _fixed_from(document: dict[str, object], axis: int) -> tuple[tuple[str, ...]
     return tuple(str(name) for name in raw["layers"]), tuple(rows)
 
 
+def _round_document(item: GreedyRound) -> dict[str, object]:
+    """一輪的建模帳；``singular`` 只在為真時寫（3c 8 補）：沒遇到奇異候選的跟舊版逐位同形，舊檔沒有這一格讀回當成 False。"""
+    document: dict[str, object] = dict(vars(item))
+    if not item.singular:
+        del document["singular"]
+    return document
+
+
 def _ledger_document(ledger: BuildLedger) -> dict[str, object]:
     return {"full_solves": ledger.full_solves, "snapshots": ledger.snapshots, "rank": ledger.rank,
-            "rounds": [vars(item) for item in ledger.rounds], "stop_reason": ledger.stop_reason,
+            "rounds": [_round_document(item) for item in ledger.rounds], "stop_reason": ledger.stop_reason,
             "seconds": dict(ledger.seconds), "settings": ledger.settings.model_dump(mode="json")}
 
 
 def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
     """寫 npz 與 manifest，回 manifest 路徑。
 
-    陣列 dtype 或形狀不合（見 :func:`_required`）、或兩個檔有任何一個已經在，就在寫任何東西之前報錯，不覆寫。
+    陣列 dtype 或形狀不合（見 :func:`_required`）、或兩個檔有任何一個已經在，就在寫任何東西之前報錯，不覆寫；
+    只有 npz、沒有 manifest 是上一次沒做完，先清掉那份 npz 再寫（3c 6 補）。
+
+    保護範圍（G戊 Fable M2）：一個 stage（一份替身的存放資料夾）只有一個寫者。兩個行程同時存同一路徑不在保護範圍——
+    其中一個可能把另一個剛發布、manifest 還沒發布的 npz 當成沒做完清掉；不加鎖，靠呼叫端一次建模一個專屬資料夾。
     """
     target = manifest_path(npz_path)
     arrays: dict[str, NDArray[np.generic]] = {
@@ -226,6 +310,10 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
         if fixed.dtype != _FLOAT or fixed.shape != (len(model.fixed_layers), rank, rank):
             raise ValueError(f"替身陣列 fixed_boundary 必須是 {_FLOAT} {(len(model.fixed_layers), rank, rank)}")
         arrays["fixed_boundary"] = np.ascontiguousarray(fixed)
+    if npz_path.exists() and not target.exists():
+        # npz 已發布、manifest 還沒發布之間行程被砍（3c 6 補）：沒有 manifest 的 npz 讀不進來、沒有收據指得到，是沒做完，清掉重做。
+        # 這裡假設同一個 stage 只有一個寫者（見上面說明），別的行程正在寫的 npz 也會被清掉。
+        npz_path.unlink()
     for path in (npz_path, target):
         if path.exists():
             raise FileExistsError(f"替身檔已存在，不覆寫：{path}")
@@ -242,21 +330,54 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
         "mesh_hash": model.mesh_hash, "physics_identity": model.physics_identity,
         "input_hash": model.input_hash, "ledger": _ledger_document(model.ledger),
         **({"fixed": _fixed_document(model)} if model.fixed_layers else {}),
+        **({"build_points": _points_document(model)} if model.build_points() is not None else {}),
         "arrays": {name: {"dtype": str(array.dtype), "shape": list(array.shape), "sha256": _sha(array.tobytes())}
                    for name, array in arrays.items()},
         "npz_sha256": _sha(payload),
     }
     document[_DIGEST_FIELD] = _sha(_canonical(document))
     text = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n"
-    with npz_path.open("xb") as handle:
-        handle.write(payload)
+    publish_exclusive(npz_path, payload)
     try:
-        with target.open("x", encoding="utf-8") as handle:
-            handle.write(text)
+        publish_exclusive(target, text.encode("utf-8"))
     except BaseException:
-        npz_path.unlink()
+        npz_path.unlink()  # 這一次剛發布的 npz；manifest 沒寫成就一起收掉，同一路徑可以重試
         raise
     return target
+
+
+def _points_document(model: ReducedModel) -> dict[str, dict[str, list[str]]]:
+    """建模那份的喇叭與座位座標（3c 2）；沒記的替身不寫這一格，原檔逐位照舊。"""
+    points = model.build_points()
+    assert points is not None
+    return {"sources": {name: list(points[0][name]) for name in model.source_names},
+            "receivers": {name: list(points[1][name]) for name in model.receiver_names}}
+
+
+def _points_from(document: dict[str, object], kind: str, names: tuple[str, ...]) -> dict[str, PointHex] | None:
+    """manifest 記的建模座標，照名字順序；沒記是 None，記了就要每個名字三個正規化的有限 ``float.hex()``。"""
+    raw = document.get("build_points")
+    if raw is None:
+        return None
+    points = raw.get(kind) if isinstance(raw, dict) else None
+    if not isinstance(points, dict) or set(points) != set(names):
+        raise ValueError("替身 manifest 的建模座標格式不符或名字跟喇叭、座位不同")
+    found: dict[str, PointHex] = {}
+    for name in names:
+        value = points[name]
+        if (not isinstance(value, list) or len(value) != len(("x", "y", "z"))
+                or not all(isinstance(item, str) and _is_finite_hex(item) for item in value)):
+            raise ValueError(f"替身 manifest 的建模座標 {name} 不是三個有限的 float.hex")
+        found[name] = (str(value[0]), str(value[1]), str(value[2]))
+    return found
+
+
+def _is_finite_hex(text: str) -> bool:
+    try:
+        number = float.fromhex(text)
+    except (ValueError, OverflowError):
+        return False
+    return math.isfinite(number) and number.hex() == text
 
 
 def _checked_manifest(npz_path: Path) -> dict[str, object]:
@@ -346,7 +467,9 @@ def load_reduced(npz_path: Path, *, expected_mesh_hash: str | None = None,
         sound_speed_m_s=float.fromhex(str(document["speed_hex"])),
         mesh_hash=str(document["mesh_hash"]), physics_identity=str(document["physics_identity"]),
         input_hash=str(document["input_hash"]), ledger=ledger, patch_keys=keys,
-        fixed_layers=fixed_layers, fixed_impedances=fixed_impedances)
+        fixed_layers=fixed_layers, fixed_impedances=fixed_impedances,
+        source_points=_points_from(document, "sources", source_names),
+        receiver_points=_points_from(document, "receivers", receiver_names))
 
 
 def _floats(array: NDArray[np.generic]) -> NDArray[np.float64]:

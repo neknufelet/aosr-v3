@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import dataclasses
+import errno
 import json
+import os
+import stat
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -16,9 +20,11 @@ from aosr.physics import fem_reduced_store as store
 from aosr.physics.fem_reduced import FullOperators, ReducedModel, even_indices
 from aosr.physics.fem_reduced_check import ValidationReport, points_hex
 from aosr.physics.fem_reduced_boundary import BoundaryImpedances, PatchKeys, boundary_patches
-from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated, load_validated_reduced, receipt_path
+from aosr.physics.fem_reduced_receipt import (
+    ReducedModelNotValidated, load_validated_reduced, receipt_path, save_validation_receipt,
+)
 from tests.engine.test_fem_reduced import AXIS, HOLDOUT, holdout_report, model, operators
-from tests.engine.test_fem_reduced_receipt import RULERS, _saved
+from tests.engine.test_fem_reduced_receipt import RULERS, VALIDATION_SECONDS, _saved
 
 OTHER_IDENTITY = "phys-v1:" + "1" * 64
 
@@ -248,3 +254,186 @@ def test_spot_check_rejects_missing_name(model: ReducedModel, operators: FullOpe
     with pytest.raises(ValueError, match="喇叭或座位"):
         check.spot_check_reduced(model, operators, HOLDOUT[0], AXIS, ruler_name=RULERS.frequency.name,
                                  frequency_db=RULERS.frequency.value)
+
+
+@pytest.mark.parametrize("air", ("density", "speed"))
+def test_stamp_refuses_operators_with_other_air(model: ReducedModel, holdout_report: ValidationReport,
+                                                operators: FullOperators, tmp_path: Path, air: str) -> None:
+    """3c 5（與第二輪新-1 同一條）：空氣密度或聲速不同時網格完全相同，補指紋只核網格、座標、面片與斜牆，錯的空氣也寫成
+    正式指紋小檔；之後拿正確的方案補章反而被「內容不同，不覆寫」擋住。錯空氣要拒、不留檔，正確的照樣補得上。"""
+    path = tmp_path / "rom.npz"
+    _saved(model, holdout_report, path)
+    wrong = (dataclasses.replace(operators, density_kg_m3=operators.density_kg_m3 * 1.5) if air == "density"
+             else dataclasses.replace(operators, sound_speed_m_s=operators.sound_speed_m_s + 1.0))
+    assert wrong.mesh_hash == operators.mesh_hash
+    with pytest.raises(ValueError, match="空氣"):
+        store.save_operators_stamp(path, wrong, rulers=RULERS)
+    assert not store.operators_path(path).exists()
+    assert store.save_operators_stamp(path, operators, rulers=RULERS) == store.operators_path(path)
+    assert store.load_operators_stamp(path)["operators_digest"] == reduced.operators_digest(operators)
+
+
+class _HalfWritten:
+    """寫進去前四個字就拋「磁碟滿」，模擬寫到一半中斷；其餘照原檔案物件。"""
+
+    def __init__(self, handle: object) -> None:
+        self._handle = handle
+
+    def __enter__(self) -> _HalfWritten:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        getattr(self._handle, "close")()
+
+    def write(self, data: str | bytes) -> int:
+        getattr(self._handle, "write")(data[:4])  # 文字或位元組照原檔案物件的模式
+        getattr(self._handle, "flush")()
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._handle, name)
+
+
+@pytest.mark.parametrize("interrupted", ("npz", "manifest", "receipt", "stamp"))
+def test_interrupted_write_leaves_nothing_and_retry_succeeds(
+        model: ReducedModel, holdout_report: ValidationReport, operators: FullOperators, tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch, interrupted: str) -> None:
+    """3c 6（與第二輪新-2 同一條）：替身 npz、manifest、驗證收據、指紋小檔寫到一半中斷（磁碟滿、行程被砍），
+    不准留下半份正式檔占住檔名：之後同一路徑重試要成功（現在分別撞「已存在，不覆寫」或讀半截 JSON 失敗），
+    寫 npz 本身失敗也不准留半份 npz。"""
+    path = tmp_path / "rom.npz"
+    names = {"npz": path.name, "manifest": store.manifest_path(path).name, "receipt": receipt_path(path).name,
+             "stamp": store.operators_path(path).name}
+    steps: list[Callable[[], Path]] = [
+        lambda: store.save_reduced(model, path),
+        lambda: save_validation_receipt(path, holdout_report, rulers=RULERS, seconds=VALIDATION_SECONDS),
+        lambda: store.save_operators_stamp(path, operators, rulers=RULERS)]
+    first = {"npz": 0, "manifest": 0, "receipt": 1, "stamp": 2}[interrupted]
+    for step in steps[:first]:
+        step()
+    before = sorted(tmp_path.iterdir())
+    original: Callable[..., object] = Path.open
+    hits: list[Path] = []
+
+    def half_open(self: Path, mode: str = "r", *args: object, **kwargs: object) -> object:
+        handle = original(self, mode, *args, **kwargs)
+        if names[interrupted] in self.name and any(flag in mode for flag in "wxa"):
+            hits.append(self)
+            return _HalfWritten(handle)
+        return handle
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "open", half_open)
+        with pytest.raises(OSError):
+            steps[first]()
+    assert hits, "沒有打到要中斷的那一份寫檔"
+    assert sorted(tmp_path.iterdir()) == before  # 中斷不留任何新檔（含半份正式檔）
+    for step in steps[first:]:
+        step()
+    assert load_validated_reduced(path, rulers=RULERS).physics_identity == model.physics_identity
+    assert store.load_operators_stamp(path)["operators_digest"] == reduced.operators_digest(operators)
+
+
+def test_npz_published_without_manifest_is_cleared_on_retry(model: ReducedModel, tmp_path: Path) -> None:
+    """3c 6 補：npz 已發布、manifest 還沒發布之間行程被砍（不會有例外，來不及收回 npz），只剩一份 npz。
+    沒有 manifest 的 npz 讀不進來、也沒有收據指得到它，是沒做完：同一路徑重試要清掉重做，不准撞「已存在」擋住。"""
+    path = tmp_path / "rom.npz"
+    store.save_reduced(model, path)
+    store.manifest_path(path).unlink()  # 留下的就是砍在兩次發布之間的樣子
+    assert store.save_reduced(model, path) == store.manifest_path(path)
+    assert store.load_reduced(path).ledger == model.ledger
+    assert sorted(item.name for item in tmp_path.iterdir()) == sorted((path.name, store.manifest_path(path).name))
+
+
+def test_publish_without_hard_links_still_exclusive(model: ReducedModel, holdout_report: ValidationReport,
+                                                    operators: FullOperators, tmp_path: Path,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """3c 6 補：檔案系統不支援硬連結（``os.link`` 拋 OSError）時，四份正式檔照樣寫得成、不留暫存檔；
+    已存在的正式檔照樣不覆寫、內容不動。換掉的 ``os.link`` 要真的被叫到（四份各一次），不然考的不是退路。"""
+    links: list[tuple[object, ...]] = []
+
+    def no_links(*args: object, **kwargs: object) -> None:
+        links.append(args)
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(os, "link", no_links)
+    path = tmp_path / "rom.npz"
+    _saved(model, holdout_report, path)
+    store.save_operators_stamp(path, operators, rulers=RULERS)
+    assert len(links) == 4, links
+    names = (path.name, store.manifest_path(path).name, receipt_path(path).name, store.operators_path(path).name)
+    assert sorted(item.name for item in tmp_path.iterdir()) == sorted(names)
+    assert load_validated_reduced(path, rulers=RULERS).physics_identity == model.physics_identity
+    manifest = store.manifest_path(path)
+    text = manifest.read_bytes()
+    with pytest.raises(FileExistsError):
+        store.publish_exclusive(manifest, b"{}")
+    assert manifest.read_bytes() == text
+    assert sorted(item.name for item in tmp_path.iterdir()) == sorted(names)
+
+
+def test_directory_sync_failure_does_not_strand_published_files(model: ReducedModel, holdout_report: ValidationReport,
+                                                                operators: FullOperators, tmp_path: Path,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """3c 6 補：發布後替資料夾落盤失敗（有的檔案系統不給資料夾 fsync）時，正式檔已經整份發布好了；不准因此報錯，
+    讓 save_reduced 收掉 npz、留下只有 manifest 的樣子，之後每次重試都撞「已存在」。四份照樣寫得成、讀得回。"""
+    real_fsync = os.fsync
+
+    def no_directory_sync(descriptor: int) -> None:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EINVAL, "Invalid argument")
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", no_directory_sync)
+    path = tmp_path / "rom.npz"
+    _saved(model, holdout_report, path)
+    store.save_operators_stamp(path, operators, rulers=RULERS)
+    assert load_validated_reduced(path, rulers=RULERS).physics_identity == model.physics_identity
+    assert store.load_operators_stamp(path)["operators_digest"] == reduced.operators_digest(operators)
+
+
+@pytest.mark.parametrize("failure", ("interrupt", "temporary_cleanup"))
+def test_failure_after_manifest_published_leaves_retry_open(model: ReducedModel, tmp_path: Path,
+                                                            monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    """G戊 Fable M1：manifest 已經用硬連結發布之後才出事——替資料夾落盤時按了 Ctrl-C（KeyboardInterrupt），或收暫存檔時
+    拋 OSError——save_reduced 只收掉 npz、留下 manifest，之後每次重試都撞「替身檔已存在，不覆寫」。
+    出事之後不准只剩其中一份；中斷的那次報錯可以，但同一路徑重試要寫得成、讀得回。"""
+    path = tmp_path / "rom.npz"
+    manifest = store.manifest_path(path)
+    if failure == "interrupt":
+        original_sync = store._fsync_directory
+
+        def interrupted(directory: Path) -> None:
+            if manifest.exists():  # manifest 已發布，正在替資料夾落盤
+                raise KeyboardInterrupt
+            original_sync(directory)
+
+        monkeypatch.setattr(store, "_fsync_directory", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            store.save_reduced(model, path)
+    else:
+        original_unlink = Path.unlink
+
+        def unlink(self: Path, missing_ok: bool = False) -> None:
+            if self.name.startswith(f".{manifest.name}.") and self.name.endswith(".tmp"):
+                raise OSError(errno.EBUSY, "Device or resource busy")
+            original_unlink(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", unlink)
+        store.save_reduced(model, path)  # 正式檔已整份發布；暫存檔收不掉不算這次沒寫成
+    monkeypatch.undo()
+    assert path.exists() == manifest.exists(), sorted(item.name for item in tmp_path.iterdir())
+    if not manifest.exists():
+        store.save_reduced(model, path)
+    assert store.load_reduced(path).ledger == model.ledger
+
+
+def test_operators_digest_without_physics_identity_is_refused(model: ReducedModel, holdout_report: ValidationReport,
+                                                               tmp_path: Path) -> None:
+    """3c 第二輪新-3（未驗）：給了完整模型指紋卻沒給物理身分，閘門整段跳過指紋比對照樣放行（沒有指紋小檔、指紋是假的也過）。
+    這種參數組合要明拒。同身分給指紋不讀小檔是刻意的（見 test_same_identity_never_reads_stamp），這一題不管那一半。"""
+    path = tmp_path / "rom.npz"
+    _saved(model, holdout_report, path)
+    assert not store.operators_path(path).exists()
+    with pytest.raises(ReducedModelNotValidated, match="物理身分"):
+        load_validated_reduced(path, rulers=RULERS, current_operators_digest="0" * 64)
