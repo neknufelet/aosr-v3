@@ -1,6 +1,6 @@
 """結果頁等計算、跟計算的那一段輪詢（審查 4a 19、4a 20、另一家 新-03）：真伺服器、真瀏覽器，結果 API 多半由考卷攔下來改。
 
-一般計算還在跑時，結果頁每隔幾秒再讀一次結果 API；這裡考五種情況（計算行程不在、失敗沒寫出結果、等滿一小時上限、結果檔寫出來但還在算、
+一般計算還在跑時，結果頁每隔幾秒再讀一次結果 API；這裡考六種情況（計算行程不在、失敗或被停掉而沒寫出結果、等滿一小時上限、結果檔寫出來但還在算、
 一次斷線）：頁面不准停在錯的字上，也不准提早不再讀或一直等。
 房間是考卷共用的那一份結果（test_gui_browser 的 result），不是真資料。"""
 from __future__ import annotations
@@ -116,6 +116,29 @@ def test_result_page_says_the_run_failed_without_showing_any_code(tmp_path: Path
             expect(page.locator("#reject-reason")).to_have_text("這次計算失敗了，沒有寫出結果")
             shown = page.locator("#rejection").inner_text()
             assert RUN_ID not in shown and "離開碼" not in shown and "404" not in shown, shown
+            expect(page.locator("#reject-restart")).to_have_attribute("href", "/?scheme=%E5%AE%A2%E5%BB%B3%20A")
+        finally:
+            page.close()
+
+
+def test_result_page_says_the_run_was_stopped_without_showing_any_code(tmp_path: Path, browser: Browser) -> None:
+    """審查 4a 19 補（協調方 12-04）：真伺服器上一筆計算被停掉、結果檔沒寫出來：結果頁不准印「伺服器回應 404：<代號>」，
+    畫面上不准有計算代號；要說「這次計算被停掉了，沒有寫出結果」，給回 01 打開那個方案的連結。"""
+    for folder in ("results", "runs"):
+        (tmp_path / folder).mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    (tmp_path / "runs" / f"{RUN_ID}.json").write_text(json.dumps({
+        "run_id": RUN_ID, "scheme_id": "客廳 A", "status": "stopped", "stop_requested": True,
+        "started_at": now - 5, "finished_at": now - 1, "pid": 0, "exit_code": -15,
+        "result_path": str(tmp_path / "results" / f"{RUN_ID}.json"), "stderr_path": str(tmp_path / "gone.stderr")}),
+        encoding="utf-8")
+    with _serve(tmp_path) as base:
+        page = browser.new_page(viewport={"width": 1400, "height": 1100})
+        try:
+            page.goto(f"{base}/results/{RUN_ID}")
+            expect(page.locator("#reject-reason")).to_have_text("這次計算被停掉了，沒有寫出結果")
+            shown = page.locator("#rejection").inner_text()
+            assert RUN_ID not in shown and "404" not in shown, shown
             expect(page.locator("#reject-restart")).to_have_attribute("href", "/?scheme=%E5%AE%A2%E5%BB%B3%20A")
         finally:
             page.close()

@@ -442,7 +442,7 @@ def test_dead_run_with_missing_stderr_settles_after_restart(
 
 
 def test_result_still_being_computed_answers_waiting_not_a_bare_404(
-        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], caplog: pytest.LogCaptureFixture) -> None:
     """結果檔還沒寫出來的那一筆：404 帶計算中與一句「還在算」，結果頁照這句等（2026-11-29 老闆看到「伺服器回應 404」）。"""
     a, _ = pair
     runner = _runner(tmp_path, {a.scheme.scheme_id: (a, 0, True)})
@@ -459,9 +459,15 @@ def test_result_still_being_computed_answers_waiting_not_a_bare_404(
         finally:
             client.post(f"/api/runs/{waiting}/stop", json={})
         _wait_state(client, waiting, "stopped")
-        # 停止那一句講「結果檔寫出來了、留著供診斷」，檔案根本沒寫出來時不帶（審查第 2 點），照舊只回找不到。
-        stopped = client.get(f"/api/results/{waiting}")
-        assert stopped.status_code == 404 and set(stopped.json()) == {"error"}
+        # 停止那一句講「結果檔寫出來了、留著供診斷」，檔案根本沒寫出來時不帶（審查第 2 點）；也不准只回計算代號：
+        # 說「這次計算被停掉了，沒有寫出結果」，代號只進伺服器日誌（審查 4a 19 補，協調方 12-04）。
+        with caplog.at_level(logging.INFO):
+            stopped = client.get(f"/api/results/{waiting}")
+        assert stopped.status_code == 404
+        assert stopped.json() == {"error": "這次計算被停掉了，沒有寫出結果", "run_stopped": True}, stopped.text
+        assert waiting not in stopped.text
+    # 只看產品自己的日誌：測試用戶端（httpx）印的網址裡本來就有代號。
+    assert any(record.name.startswith("aosr.") and waiting in record.getMessage() for record in caplog.records)
 
 
 def test_dead_run_without_result_file_says_state_unknown_not_a_bare_404(
@@ -501,9 +507,11 @@ def test_failed_run_without_result_file_says_it_failed_without_any_code(
         "started_at": now - 5, "finished_at": now - 1, "pid": 0, "exit_code": 3,
         "result_path": str(_path(tmp_path, "results", run_id)), "stderr_path": str(tmp_path / "gone.stderr")}),
         encoding="utf-8")
-    with caplog.at_level(logging.INFO, logger="aosr.gui.app"), _client(tmp_path, (sys.executable,)) as client:
+    with caplog.at_level(logging.INFO), _client(tmp_path, (sys.executable,)) as client:
         response = client.get(f"/api/results/{run_id}")
         assert response.status_code == 404
         assert response.json().get("error") == "這次計算失敗了，沒有寫出結果", response.text
         assert run_id not in response.text and "離開碼" not in response.text
-    assert any(run_id in record.getMessage() and "3" in record.getMessage() for record in caplog.records)
+    # 只看產品自己的日誌：測試用戶端（httpx）印的網址裡本來就有代號。
+    assert any(record.name.startswith("aosr.") and run_id in record.getMessage() and "3" in record.getMessage()
+               for record in caplog.records)
