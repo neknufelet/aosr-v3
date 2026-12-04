@@ -178,6 +178,7 @@ window.swapZoneDesignKeepingClearUndo = design => {
 async function applyRoomResize(live, request) {
   const changes = await request;
   if (live !== scheme || request !== resizeRequest) return;
+  let moved = false;
   for (const [wall, change] of Object.entries(changes)) {
     if (change.scaled) resizeFitted.set(wall, zoneDesignGeneration); else resizeFitted.delete(wall);
     if (change.blocked) {
@@ -191,7 +192,12 @@ async function applyRoomResize(live, request) {
       window.zoneOverviewResized(wall, zone, next);
       Object.assign(zone, next);
     }
+    moved = true;
   }
+  // 分區座標是程式換的、不發 input：改動號碼在這裡加一（同 app.js 程式挪喇叭座位那兩處），自動存檔才會再存一次。
+  // 上一趟調整失敗時新房間配舊分區存不進去、記成「沒存成」；按「再調一次」成功之後號碼沒變，自動存檔一直當成同一份跳過
+  // （逐塊審主線第五步 agy 5a N2）。
+  if (moved) { ++editRevision; runEdited = true; }
   // 每一區的新座標由下面重畫立面圖時一起寫進第 2 段右欄「每一區的位置與大小」（#1265 單元 3：牆面表單不再列分區的牆）。
   // 先畫後問（同 applyCut）：上一版判決對的是舊尺寸；走到這裡 request 還是最新那一次，resizeRoom 的 finally 一定接著重問
   // （#1265 單元 3 之二收尾追加第 4 條順手查到的）。
