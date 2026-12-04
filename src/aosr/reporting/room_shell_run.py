@@ -94,6 +94,13 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
     chosen = snapshot["material_by_layer"]
     if not isinstance(chosen, dict):
         raise ValueError("快照缺每個圖層的材料")
+    # 喇叭貼著主聽位：低頻照算只會得到一條跟著網格漂的假曲線。照高音那一支同一條界線拒算、點名喇叭，切網格之前就擋
+    # （逐塊審主線第五步 agy R2-04）。
+    from aosr.reporting.room_shell_high_run import MIN_SPEAKER_SEAT_M
+    main_seat = next(item for item in room.seats if item.kind == MAIN_SEAT).position
+    for number, speaker in enumerate(room.speakers, start=1):
+        if float(np.linalg.norm(np.subtract(speaker.position, main_seat))) < MIN_SPEAKER_SEAT_M:
+            raise ValueError(f"喇叭 {number} 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開")
     mesh = generate_room_shell_mesh(room, weld_m=settings.weld_m, max_frequency_hz=max_frequency_hz,
                                     elements_per_wavelength=ELEMENTS_PER_WAVELENGTH,
                                     sound_speed_m_s=air.sound_speed_m_s, random_seed=MESH_RANDOM_SEED)
