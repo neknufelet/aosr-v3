@@ -43,10 +43,10 @@ def test_pressing_the_resize_handle_without_moving_changes_nothing(tmp_path: Pat
 
 
 def test_dragging_the_handle_straight_down_changes_only_the_height(tmp_path: Path, browser: Browser) -> None:
-    """逐塊審主線第五步 Astra 5a M10：上面另有一框 z2（左右兩邊各比 z1 多 10 公分、在吸附距離內，高度不相交）。
-    拉 z1 右上角的把手只往下拉（只改高度），修前放開時四條邊都拿去吸，左右兩邊被吸到 z2 的邊、整框橫移 10 公分；
-    要像打數字改框那樣，只吸這一次改到的邊（elevation.js 的 editSelected）。"""
-    above = CutBox(id="z2", u_m=(0.65, 1.45), v_m=(2.2, 3.15))
+    """逐塊審主線第五步 Astra 5a M10：上面另有一框 z2（從牆邊到比 z1 右緣多 10 公分，在吸附距離內；高度不相交）。
+    拉 z1 右上角的把手只往下拉（只改高度），修前放開時四條邊都拿去吸，沒動的那一條直立邊被吸到 z2 的邊、框變寬 10 公分；
+    要像打數字改框那樣，只吸這一次改到的邊（elevation.js 的 editSelected）。z2 從牆邊起，補滿之後沒有窄條（不然開頁那一刀就被擋）。"""
+    above = CutBox(id="z2", u_m=(0.0, 1.45), v_m=(2.2, 3.15))
     with _room(tmp_path, browser, (FIRST, above)) as page:
         in_step(page, "#elevation [data-zone-id=z1] > rect").click()
         _settled(page)
