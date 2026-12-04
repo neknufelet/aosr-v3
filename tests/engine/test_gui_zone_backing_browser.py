@@ -387,3 +387,26 @@ def test_backing_changed_back_to_the_wall_is_not_unapplied(tmp_path: Path, brows
         expect(page.locator("#zone-map")).to_be_hidden()
         expect(page.locator("#zone-pending-note")).to_have_count(0)
         assert base
+
+
+def test_backing_and_a_narrowed_range_apply_together_on_a_zone_with_a_mounted_layer(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 agy N1：貼在原牆上的一區，同一次換成最佳化材料、背後選 VPR、又收窄一格範圍。套用前範圍檢查要照
+    貼之前的那一面原牆記背後（修前把整個貼層構造當原牆送去，伺服器回「設計設定格式不對」、這一區永遠套用不了）。"""
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_search_panel(page)
+        page.locator("#zone-panel-backing-pick").select_option(VPR)
+        page.locator("#zone-panel-depth").fill("25")
+        expect(page.locator("#zone-panel-form")).to_have_attribute("data-candidates", "checked")
+        page.locator(_cell(page, "glass_wool_48k", "porous", "low")).select_option("0.1")
+        page.locator(_cell(page, "glass_wool_48k", "porous", "high")).select_option("0.1")
+        _apply(page)
+        _leave_and_save(page)
+        settings, materials = _stored(tmp_path)
+        saved = cast(dict[str, dict[str, object]], settings[ZONE[0]])[ZONE[1]]
+        assert saved["backing_entry"] == VPR
+        assert saved["backing_wall"] == _original_wall()
+        assert cast(dict[str, dict[str, object]], saved["ranges"])["glass_wool_48k"]["porous_m"] == [0.1, 0.1]
+        assert materials[ZONE[0]][ZONE[1]] == _vpr_material()
+        assert base

@@ -1200,8 +1200,13 @@ function plannedBacking(items, method, design) {
       if (saved.backing_wall) zone.material = saved.backing_wall;
       delete setting.backing_entry; delete setting.backing_wall; delete setting.backing_scattering;
     } else {
-      setting.backing_entry = method.backing; setting.backing_wall = saved.backing_wall ?? zone.material;
-      if (!saved.backing_wall && zone.scattering) setting.backing_scattering = zone.scattering;
+      // 貼在原牆上的區：背後記的是貼之前那一面原牆與它自己的散射（同伺服器換背後那一步；逐塊審主線第五步 agy N1：
+      // 修前把整個貼層構造記成原牆，伺服器回格式不對、這一區永遠套用不了）。貼層整塊換掉，貼之前的散射紀錄跟著拿掉。
+      const mounted = zone.material?.kind === "mounted_on_wall";
+      setting.backing_entry = method.backing; setting.backing_wall = saved.backing_wall ?? (mounted ? zone.material.wall : zone.material);
+      const before = mounted ? saved.mounted_wall_scattering : zone.scattering;
+      if (!saved.backing_wall && before) setting.backing_scattering = before;
+      delete setting.mounted_wall_scattering;
       zone.material = fixedSurface(libraryEntry(method.backing) ?? {}) ?? zone.material;
     }
   }
