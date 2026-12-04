@@ -189,7 +189,9 @@ async function fetchZoneDesign(name) {
   try {
     const data = await api(`/api/designs/${encodeURIComponent(name)}`);
     const stored = designHasContent(data.design);
-    const note = data.problems.length ? `設計設定有幾條跟方案對不上（下次儲存時拿掉）：${data.problems.join("；")}` : "";
+    // notice：伺服器另外講的一句（分區位置檔壞了、存一次就會重建），跟對不上那一句寫在同一處。
+    const note = [data.problems.length ? `設計設定有幾條跟方案對不上（下次儲存時拿掉）：${data.problems.join("；")}` : "",
+      data.notice ?? ""].filter(Boolean).join("；");
     // schemeVersion：讀這一份做法時伺服器上的方案是哪一版（打開方案時拿來跟先讀到的方案比，app.js 的 openScheme）。
     return {design: data.design, stored, broken: false, note, version: {name, version: data.version ?? null},
             schemeVersion: data.scheme_version ?? null};

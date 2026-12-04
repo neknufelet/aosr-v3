@@ -201,6 +201,20 @@ def moved_zones(settings: DesignSettings, scheme: Scheme, places: Places | None)
     return [(wall, zone_id) for wall, zones in settings.zones.items() for zone_id in zones if moved(wall, zone_id)]
 
 
+# 讀做法時分區位置檔壞了，回給網頁的那一句（網頁照「設計設定有幾條對不上」那一行一樣寫在清單上方）。
+PLACES_BROKEN_WORDS = "位置檔壞了，存一次就會重建"
+
+
+def _places_for_reading(data_dir: Path, scheme_id: str) -> tuple[Places | None, bool]:
+    """讀做法用：分區位置檔壞了（讀不出來）就當成沒有位置紀錄照讀、回 True，不回 400 把人卡住（協調方 12-04）。
+    讀取不動檔：壞檔的備份與重建留給下一次存做法（:func:`_places_or_set_aside`）。"""
+    try:
+        return read_places(data_dir, scheme_id), False
+    except ValueError as exc:
+        _LOG.warning("讀做法時%s；當成沒有位置紀錄", exc)
+        return None, True
+
+
 def _places_or_set_aside(data_dir: Path, scheme_id: str) -> tuple[Places | None, str | None]:
     """單獨存做法用：讀分區位置檔。讀不出來（壞了）就在同一個資料夾改名留著（後綴 .broken-<時間>），當成沒有位置紀錄，
     接著寫做法時照現在的方案重建，回一句白話。不回 400 叫人找助理：位置檔照方案就重算得出來，壞了不該把人卡住（協調方 12-04）。"""
@@ -514,7 +528,8 @@ class DesignHandlers:
                 if request.method == "GET":
                     settings = read_design(self.data_dir, name)
                     # 重新切過、位置對不上的那幾區不交給網頁（也不算進做法）：網頁下一次存檔就拿掉它們，不會連同新位置把舊做法存回去。
-                    moved = moved_zones(settings, scheme, read_places(self.data_dir, name)) if settings is not None else []
+                    places, broken = _places_for_reading(self.data_dir, name)
+                    moved = moved_zones(settings, scheme, places) if settings is not None else []
                     kept = without_zones(settings, moved) if settings is not None else None
                     # 網頁只看得到每一區的深度上限：房間、每面牆兩層先折進去（對不上方案那幾條照舊用原檔列）。
                     shown = fold_depths(kept, scheme) if kept is not None else DesignSettings(scheme_id=name)
@@ -525,7 +540,7 @@ class DesignHandlers:
                         "scheme_version": file_version(self.data_dir / "schemes" / f"{name}.json"),
                         "modes": effective_modes(kept, scheme), "mode_words": MODE_WORDS,
                         "problems": [*mismatches(settings, scheme), *(moved_text(*pair) for pair in moved)]
-                        if settings is not None else []})
+                        if settings is not None else [], **({"notice": PLACES_BROKEN_WORDS} if broken else {})})
                 settings = DesignSettings.model_validate(body)
                 refused = design_refusal(self.data_dir, name, settings, request.headers.get("if-match"), scheme,
                                          lambda: self.in_use(name))
