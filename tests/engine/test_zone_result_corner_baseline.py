@@ -202,9 +202,9 @@ def test_a_slanted_wall_that_follows_its_side_wall_is_counted_once() -> None:
     base = small_scheme(zoned=True)
     document = base.model_dump(mode="json")
     zones = document["scene"]["surface_zones_by_wall"]
-    (whole,) = zones["y0"]
-    zones["y0"] = [WholeWallZone.model_validate(whole).model_copy(update={"material": mounted(
-        WholeWallZone.model_validate(whole).material)}).model_dump(mode="json")]
+    (whole,) = (WholeWallZone.model_validate(zone) for zone in zones["y0"])
+    assert isinstance(whole.material, ConstantImpedance)
+    zones["y0"] = [whole.model_copy(update={"material": mounted(whole.material)}).model_dump(mode="json")]
     scheme = _planned("design", None, base=Scheme.model_validate(document))
     baseline = derive_baseline(scheme)
     built = build_list(baseline, scheme, ())

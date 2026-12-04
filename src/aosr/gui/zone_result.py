@@ -368,7 +368,7 @@ def _corner_rows(plan: RoomPlan, room: Room, designed: Mapping[CornerName, PlanC
     own = set(plan.corner_materials or {})
     found = []
     for edge in plan.plan_walls(room).edges(plan_limits()):
-        item = designed.get(cast(CornerName, edge.wall)) if edge.wall in CORNERS and edge.wall in own else None
+        item = designed.get(edge.wall) if edge.wall in own else None
         if item is None:
             continue
         base = based.get(cast(CornerName, edge.wall))
