@@ -10,7 +10,6 @@
 修前網頁先存方案、回來才存做法，中間被別頁刪掉（封存），包裡就是新方案配舊做法。沒帶這一格照舊只存方案。"""
 from __future__ import annotations
 
-import errno
 import functools
 import json
 import logging
@@ -25,13 +24,11 @@ from starlette.responses import JSONResponse, Response
 
 from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
-from aosr.gui.zone_design import DesignSettings, begin_swaps, design_files, design_refusal, design_saved
+from aosr.gui.zone_design import DesignSettings, begin_swaps, design_files, design_refusal, design_saved, plain_reason
 from aosr.reporting.scheme import Scheme
 
 DESIGN_FIELD = "zone_design"
 _LOG = logging.getLogger(__name__)
-# 換檔失敗時給人看的原因（審查 A-4 L1）：原始錯誤是英文、帶伺服器上的路徑，只進日誌；沒列的一律「寫檔失敗」。
-_PLAIN_REASONS = {errno.ENOSPC: "磁碟滿了", errno.EACCES: "沒有寫入權限", errno.EPERM: "沒有寫入權限"}
 
 
 class DesignPart(BaseModel):
@@ -156,7 +153,11 @@ def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, 
         for target, text in files:
             target.parent.mkdir(parents=True, exist_ok=True)
             staged.append((target, _stage(target, text)))
-        journal, before = begin_swaps(data_dir, path.stem, [target for target, _temporary in staged])
+        try:
+            journal, before = begin_swaps(data_dir, path.stem, [target for target, _temporary in staged])
+        except OSError as exc:
+            # 「換到一半」紀錄自己寫不進去（例如磁碟滿了）：還沒換上任何一份，照換檔失敗那一句講白話，原始錯誤只進日誌。
+            raise _put_back(data_dir, [], {}, exc) from exc
         done: list[Path] = []
         for target, temporary in staged:
             create_only = save_as and target == path
@@ -215,7 +216,7 @@ def _put_back(data_dir: Path, done: list[Path], before: dict[Path, bytes | None]
             stuck.append(target.relative_to(data_dir).as_posix())
     # 原始錯誤（錯誤代碼、伺服器上的路徑）只進伺服器日誌給助理查；回給網頁的那一句換成白話原因。
     _LOG.warning("方案與每一區的做法換檔失敗：%s；已換上 %d 份，放不回原本的：%s", cause, len(done), "、".join(stuck) or "沒有")
-    reason = _PLAIN_REASONS.get(cause.errno, "寫檔失敗") if cause.errno is not None else "寫檔失敗"
+    reason = plain_reason(cause)
     if stuck:
         return OSError(f"方案與每一區的做法存到一半失敗（{reason}），{'、'.join(stuck)} 放不回原本的："
                        "這幾檔可能是新方案配舊做法，請助理檢查")

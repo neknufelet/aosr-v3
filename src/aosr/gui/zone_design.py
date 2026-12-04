@@ -34,6 +34,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import logging
 import os
@@ -58,6 +59,9 @@ from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 
 _LOG = logging.getLogger(__name__)
+# 存檔失敗時給人看的原因（審查 A-4 L1）：原始錯誤是英文、帶伺服器上的路徑，只進日誌；沒列的一律「寫檔失敗」。
+# 一起存（scheme_store）與單獨存做法共用這一套。
+_PLAIN_REASONS = {errno.ENOSPC: "磁碟滿了", errno.EACCES: "沒有寫入權限", errno.EPERM: "沒有寫入權限"}
 WHOLE_WALL_KEY = "whole_wall"
 WallName = Literal["floor", "ceiling", "x0", "xL", "y0", "yL"]
 Depth = Annotated[float, Field(gt=0.0, allow_inf_nan=False)]
@@ -295,7 +299,12 @@ def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, st
     files = design_files(data_dir, settings, scheme, stamp=stamp)
     for target, _text in files:
         target.parent.mkdir(parents=True, exist_ok=True)
-    journal, before = begin_swaps(data_dir, settings.scheme_id, [target for target, _text in files])
+    try:
+        journal, before = begin_swaps(data_dir, settings.scheme_id, [target for target, _text in files])
+    except OSError as exc:
+        # 紀錄自己寫不進去（例如磁碟滿了）：還沒換上任何一份，照換檔失敗那一句講白話，原始錯誤只進日誌。
+        _LOG.warning("每一區的做法換檔前寫「換到一半」紀錄失敗：%s", exc)
+        raise OSError(f"每一區的做法沒存成（{plain_reason(exc)}），做法與分區位置都還是原本的") from exc
     done: list[Path] = []
     try:
         for target, text in files:
@@ -307,8 +316,13 @@ def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, st
         _LOG.warning("每一區的做法換檔失敗：%s；放不回原本的：%s", exc, "、".join(stuck) or "沒有")
         if stuck:
             raise OSError(f"每一區的做法存到一半失敗，{'、'.join(stuck)} 放不回原本的：做法與分區位置可能對不上，請助理檢查") from exc
-        raise OSError("每一區的做法沒存成（寫檔失敗），做法與分區位置都還是原本的") from exc
+        raise OSError(f"每一區的做法沒存成（{plain_reason(exc)}），做法與分區位置都還是原本的") from exc
     journal.unlink(missing_ok=True)
+
+
+def plain_reason(exc: OSError) -> str:
+    """存檔失敗講給人聽的原因（磁碟滿了、沒有寫入權限，其餘「寫檔失敗」）。"""
+    return _PLAIN_REASONS.get(exc.errno, "寫檔失敗") if exc.errno is not None else "寫檔失敗"
 
 
 # 一起換上的幾份檔「換到一半」紀錄放這裡，一份方案一份：不跟 schemes、designs 最上層的 *.json 放一起（那裡的會被當成方案或做法）。
