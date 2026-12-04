@@ -15,7 +15,8 @@
 - A34：存檔途中換到「元件」頁、打了搜尋字；修前晚到的回覆把人拉回舊頁籤、清空搜尋。
 
 #1468 第二步包甲 Fable 審查那一輪：M1（帶多孔層的 A11、A14）、L1（新增收到 5xx）、L3～L5（新增斷線後核對清單那段時間）、
-L6（刪的正是編輯器開著的那一筆）、L7（錯誤回覆內文是 null）。"""
+L6（刪的正是編輯器開著的那一筆）、L7（錯誤回覆內文是 null）；
+協調方補：L7 同類（刪除、存檔回覆內文是 null）、L6 新草稿代號撞到被刪的那一筆不關。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -526,3 +527,109 @@ def test_l7_a_list_error_whose_body_is_null_is_reported(tmp_path: Path, browser:
         expect(page.locator("#editor-message")).to_contain_text("已儲存「很硬的牆」")
         assert watched.page_errors == []
     assert _materials(tmp_path)["hard_wall"]["label"] == "很硬的牆"
+
+
+# ---- 協調方補的兩件：L7 同類（刪除、存檔回覆內文是 null）、L6 新草稿代號撞到被刪的那一筆 ----
+
+def test_l7_a_delete_refusal_whose_body_is_null_says_it_was_not_deleted(tmp_path: Path, browser: Browser) -> None:
+    """L7 同類（刪除那一頭）：按刪除收到 500、內文是 JSON 的 null；修前讀 null 的 error 丟例外，什麼都不講。
+    要照狀態碼講刪不掉，那一列留著。"""
+    said: list[str] = []
+
+    def answer(dialog: Dialog) -> None:
+        said.append(dialog.message)
+        dialog.accept()
+
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _hard_wall(page)
+        _saved(page)
+        page.locator("#close").click()
+        page.route("**/api/materials/hard_wall/delete",
+                   lambda route: route.fulfill(status=500, content_type="application/json", body="null"), times=1)
+        page.on("dialog", answer)
+        _row(page, "fixed", "hard_wall", "delete")
+        for _ in range(200):                                             # 等確認框之後那一個提示框，最多 10 秒
+            if len(said) >= 2:
+                break
+            page.wait_for_timeout(50)
+        assert said[1:] == ["刪不掉（狀態 500）"], said
+        expect(_user_row(page, "hard_wall")).to_contain_text("很硬的牆")
+        assert watched.page_errors == []
+    assert "hard_wall" in _materials(tmp_path)
+
+
+@pytest.mark.parametrize("how", ["refused", "saved"])
+def test_l7_a_save_reply_whose_body_is_null_does_not_hang(tmp_path: Path, browser: Browser, how: str) -> None:
+    """L7 同類（存檔那一頭）：refused：按儲存收到 500、內文是 null；saved：伺服器寫進去了、回 200 但內文是 null。
+    修前讀 null 的 conflict／version 丟例外，畫面卡在「儲存中…」。要照講沒存（帶狀態碼）或已儲存，存好的那一筆下一次照樣存得進去。"""
+
+    def null_reply(route: Route) -> None:
+        if route.request.method != "PUT":
+            route.fallback()
+            return
+        if how == "saved":
+            assert route.fetch().ok                                      # 伺服器收下、寫進去了
+        route.fulfill(status=200 if how == "saved" else 500, content_type="application/json", body="null")
+
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _hard_wall(page)
+        page.route("**/api/materials/hard_wall", null_reply, times=1)
+        page.locator("#save").click()
+        if how == "refused":
+            expect(page.locator("#editor-message")).to_contain_text("沒有存")
+            expect(page.locator("#editor-message")).to_contain_text("500")
+            expect(page.locator("#editor-message")).to_have_class("notice")
+        else:
+            expect(page.locator("#editor-message")).to_contain_text("已儲存「很硬的牆」")
+        page.locator("#material-label").fill("再改一次的牆")
+        _saved(page)
+        assert watched.page_errors == []
+    assert _materials(tmp_path)["hard_wall"]["label"] == "再改一次的牆"
+
+
+@pytest.mark.parametrize("how", ["dropped", "gone"])
+def test_l6_a_new_draft_whose_id_is_deleted_stays_open(tmp_path: Path, browser: Browser, how: str) -> None:
+    """L6 條件：開著的是還沒存的新草稿，代號剛好跟清單上被刪的那一筆一樣（另一個分頁用同一個代號建了一筆，又刪了）。
+    dropped：刪除斷線、重讀清單它已經不在；gone：先被別頁刪了、這裡收到 404。草稿不是那一筆，要照舊開著、各格不變、可再存
+    （e8af572df 只比代號，把草稿關掉）。"""
+    spare = {"kind": "fixed", "id": "spare_wall", "label": "備用牆（自編）", "provenance": "literature", "source": "考卷自編",
+             "material": {"kind": "constant_impedance", "impedance_pa_s_m": 30000.0}}
+
+    def dropped(route: Route) -> None:
+        assert route.fetch().ok                                          # 伺服器刪了
+        route.abort()                                                    # 回覆沒回來
+
+    def answer(dialog: Dialog) -> None:
+        dialog.accept()
+
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/spare_wall", data=spare, headers={"If-None-Match": "*"}).ok
+        page.goto(f"{base}/materials")
+        page.locator("#new-fixed").click()
+        expect(page.locator("#material-id")).to_have_value("new_material")   # 新草稿自己取的代號
+        page.locator("#material-label").fill("草稿牆")
+        page.locator("#provenance").select_option("literature")
+        page.locator("#source").fill("考卷自編")
+        page.locator("#fixed-kind").select_option("constant_impedance")
+        page.locator("#impedance").fill("52000")
+        twin = dict(spare, id="new_material", label="別頁建的同代號")
+        assert page.request.put(f"{base}/api/materials/new_material", data=twin, headers={"If-None-Match": "*"}).ok  # 另一個分頁
+        page.on("dialog", answer)
+        _row(page, "fixed", "spare_wall", "delete")                     # 刪別筆、清單重讀：同代號那一筆出現在清單上
+        expect(_user_row(page, "new_material")).to_have_count(1)
+        if how == "dropped":
+            page.route("**/api/materials/new_material/delete", dropped, times=1)
+        else:
+            assert page.request.post(f"{base}/api/materials/new_material/delete", data={}).ok   # 另一個分頁刪掉
+        _row(page, "fixed", "new_material", "delete")
+        expect(page.locator('.catalog-list [data-id="new_material"]')).to_have_count(0)
+        expect(page.locator("#editor")).to_be_visible()
+        expect(page.locator("#material-id")).to_have_value("new_material")
+        expect(page.locator("#material-label")).to_have_value("草稿牆")
+        expect(page.locator("#impedance")).to_have_value("52000")
+        _saved(page)
+        assert watched.page_errors == []
+    assert _materials(tmp_path)["new_material"]["label"] == "草稿牆"
