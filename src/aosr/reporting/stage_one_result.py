@@ -113,13 +113,11 @@ def _wall_sentence(multiple_text: str) -> str:
 
 
 def wall_assumption_text(scheme: Scheme) -> str:
-    """六面同一個阻抗照舊寫幾倍 ρc；其餘一律是這間房自己的牆。"""
-    check_stage_one_prerequisites(scheme)
-    return _wall_text(scheme)
+    """六面同一個阻抗照舊寫幾倍 ρc；其餘一律是這間房自己的牆。
 
-
-def _wall_text(scheme: Scheme) -> str:
-    """牆面那一句本身，不再驗前提（讀存檔時前提已照存檔的寬鬆規則驗過，R丙 Fable L2）。"""
+    只驗跟牆面有關的那幾條前提、不看周圍點座標：座標擺反的舊檔讀回時也要重印這一句（R丙 Fable L2）。
+    """
+    _check_stage_one_layout(scheme)
     if not uniform_walls(scheme):
         return OWN_WALLS_TEXT
     multiple = _wall_multiple(scheme)
@@ -334,7 +332,7 @@ def reload_stage_one_result(
         if stored.physics_identity == physics_identity:
             raise ValueError("結果原始曲線的頻率跟現行低頻軸不同，物理身分卻相同")
         # 現行評估器只認現行軸，重評只會得到每支喇叭「頻率軸對不上」；評估、分數、計分設定三樣一起照存檔（R丙 Fable M1）。
-        shown = StageOneResult.model_validate({**stored.model_dump(), "wall_assumption_text": _wall_text(stored.scheme)},
+        shown = StageOneResult.model_validate({**stored.model_dump(), "wall_assumption_text": wall_assumption_text(stored.scheme)},
                                               context={STORED_FILE: True})
         return LoadedStageOneResult(result=shown, standing=ResultStanding.NEEDS_PHYSICS, stored=stored,
                                     note="；".join(text for text in (AXIS_REVISED_NOTE, seats_note) if text),
@@ -357,7 +355,7 @@ def reload_stage_one_result(
         standing = ResultStanding.CURRENT
     # 牆面那一句用現在的印法重印；存檔原件照樣留在 stored。
     result = StageOneResult.model_validate({**stored.model_dump(), "evaluation": evaluation,
-        "score": score, "score_settings": settings, "wall_assumption_text": _wall_text(stored.scheme)},
+        "score": score, "score_settings": settings, "wall_assumption_text": wall_assumption_text(stored.scheme)},
         context={STORED_FILE: True})
     return LoadedStageOneResult(result=result, standing=standing, stored=stored, note=seats_note, comparable=not misplaced)
 
