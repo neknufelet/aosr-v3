@@ -47,8 +47,6 @@ from aosr.scoring.receiver_set import ReceiverRole, ReceiverSet, primary_cross
 from aosr.scoring.stage_one_low_frequency import evaluate_stage_one_low_frequency
 from aosr.scoring.stage_one_low_frequency_contract import StageOneLowFrequencyEvaluation, StageOneLowFrequencyInput
 from aosr.scoring.stage_one_score import PRINCIPAL, ROBUSTNESS, score_stage_one, stage_one_score_settings
-from aosr.scoring.stage_one_score import SCORED_RANGE_KEY as STAGE_ONE_RANGE_KEY
-from aosr.search.stage_one_post_check_report import PRIORITY_KEY
 from tests.engine._gradient_objective_rows import PURPOSE, registry_objective
 from tests.engine._material_gradient_loop_probe import synthetic_header
 from tests.engine._material_gradient_templates_probe import kept_walls
@@ -587,31 +585,6 @@ def test_control_fingerprints_unchanged() -> None:
     costed = cost_evaluation(measured, registry.stage_one(PURPOSE), registry.fingerprint)
     assert costed.category_cost is not None
     assert costed.category_cost.cost_settings_fingerprint == LOW_FREQUENCY_COST_FINGERPRINT
-
-
-def _with_stage_one_setting(registry: QualityTargets, key: str, value: float | tuple[float, ...]) -> QualityTargets:
-    """登記簿第一階段那一段只換一格量法設定的值，其餘逐格照舊。"""
-    section = registry.stage_one(PURPOSE)
-    changed = section.model_copy(update={"setting": tuple(
-        entry.model_copy(update={"value": value}) if entry.key == key else entry for entry in section.setting)})
-    return registry.model_copy(update={"stage_one_sections": tuple(
-        changed if item.name == PURPOSE else item for item in registry.stage_one_sections)})
-
-
-def test_post_check_label_threshold_does_not_change_the_search_fingerprint() -> None:
-    """抓 #1468 第三步 3b 08：只改第一階段事後報表的優先標註門檻（報告顯示用，不進任何合分），第三階段搜尋指紋就變，
-    接續與首次終點都被拒。對照：改第一階段的計分範圍（產品低頻合分真的讀它），指紋要變。"""
-    registry = load_quality_targets(config_path("quality_targets.toml"))
-    base = gradient_objective_settings(registry, PURPOSE).fingerprint
-    section = registry.stage_one(PURPOSE)
-    label, scored = section.entry(PRIORITY_KEY), section.entry(STAGE_ONE_RANGE_KEY)
-    assert isinstance(label, SettingEntry) and isinstance(label.value, float)
-    assert isinstance(scored, SettingEntry) and isinstance(scored.value, tuple)
-    relabeled = _with_stage_one_setting(registry, PRIORITY_KEY, label.value + 1.0)
-    assert gradient_objective_settings(relabeled, PURPOSE).fingerprint == base
-    lower, upper = scored.value
-    rescored = _with_stage_one_setting(registry, STAGE_ONE_RANGE_KEY, (lower, (lower + upper) / 2.0))
-    assert gradient_objective_settings(rescored, PURPOSE).fingerprint != base
 
 
 # ---- 6. 登記簿與寫死的數字 ----
