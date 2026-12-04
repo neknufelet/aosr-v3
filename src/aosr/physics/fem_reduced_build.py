@@ -3,7 +3,7 @@
 照 #610 實驗那一版：起點是平均挑的幾組訓練材料 × 平均挑的幾個頻點；之後每輪用固定種子從還沒解過的
 （材料、頻點）抽候選，以完整算子直接形成 ``b − A(Vq)`` 量替身殘差，取最大的一批完整解補進快照。
 每輪補完快照、重做基底之後先抽候選量殘差，再決定停不停：候選用完記「候選用完」；抽到的最大殘差不超過停止值記
-「抽到的候選殘差都在停止值內」（同時到預算也記這個，殘差是量到的事實）；否則完整解用滿預算記「預算停止、殘差目標未達」
+「抽到的候選殘差都在停止值內」（同時到預算也記這個，殘差是量到的事實；那一輪有奇異候選時不算，見 ``_stop``）；否則完整解用滿預算記「預算停止、殘差目標未達」
 （這時殘差真的量過、真的沒達，那一輪準備了下一批但不解，``solved`` 記 0）。停止值只是選點用的，不是驗證門檻；
 替身準不準由 :mod:`aosr.physics.fem_reduced_check` 用留出材料對完整解判。
 
@@ -225,10 +225,13 @@ class ReducedModelBuilder:
                 elapsed_s=elapsed_since(self.started)))
 
     def _stop(self, build: _Build, outcome: tuple[float, list[Point2]] | None) -> str | None:
-        """這一輪量完之後停不停（規則見模組說明）；不停回 None。"""
+        """這一輪量完之後停不停（規則見模組說明）；不停回 None。
+
+        這一輪有候選點的降階系統奇異時，不准以殘差達標收尾（G戊 Fable L1）：載重剛好相容時最小平方解的殘差可以落在
+        停止值內，但替身在那一點照樣解不出來；照其他出口走——還有預算就補（奇異那點排在最前面），沒預算記預算停止。"""
         if outcome is None:
             return STOP_CANDIDATES_EXHAUSTED
-        if outcome[0] <= self.settings.stop_residual:
+        if outcome[0] <= self.settings.stop_residual and not build.rounds[-1].singular:
             return STOP_RESIDUAL_MET
         if build.solves >= self.settings.max_full_solves:
             return STOP_BUDGET
