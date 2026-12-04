@@ -184,11 +184,32 @@ def test_a_changed_slanted_wall_is_in_the_build_list() -> None:
 
 
 def test_an_unchanged_slanted_wall_is_not_in_the_build_list() -> None:
-    """控制組：斜牆跟基準一樣就不列，六面牆的那幾塊寫出來的格子逐位照舊（沒有 ``ends_m``）。"""
+    """控制組：斜牆跟基準一樣就不列（斜牆那一格有，只是沒改）。"""
     from aosr.gui.build_list import build_list
     scheme = _planned("design", {"back_left": _corner(original_x0().model_dump(mode="json"))})
     baseline = derive_baseline(scheme)
-    assert not baseline.corner_changed
+    assert not baseline.corner_changed and [corner.corner for corner in baseline.corners] == ["back_left"]
     built = build_list(baseline, scheme, ())
-    assert built is None or all("斜牆" not in row.where_text and all("ends_m" not in patch.model_dump()
-                                                                    for patch in row.patches) for row in built.rows)
+    assert built is None or all("斜牆" not in row.where_text for row in built.rows)
+
+
+def test_a_slanted_wall_that_follows_its_side_wall_is_counted_once() -> None:
+    """抓斜牆沒自己給材質、跟著改過的側牆走時算兩次（複審 H1）：那一面斜牆的面積已算進側牆整面一區，施工清單的
+    總面積要等於逐區面積加起來，不另列斜牆。"""
+    from aosr.gui.build_list import build_list
+    from aosr.gui.zone_areas import zone_areas
+    from aosr.physics.report_surfaces import WholeWallZone
+    base = small_scheme(zoned=True)
+    document = base.model_dump(mode="json")
+    zones = document["scene"]["surface_zones_by_wall"]
+    (whole,) = zones["y0"]
+    zones["y0"] = [WholeWallZone.model_validate(whole).model_copy(update={"material": mounted(
+        WholeWallZone.model_validate(whole).material)}).model_dump(mode="json")]
+    scheme = _planned("design", None, base=Scheme.model_validate(document))
+    baseline = derive_baseline(scheme)
+    built = build_list(baseline, scheme, ())
+    assert built is not None
+    areas = zone_areas(scheme)
+    changed = sum(areas.get((zone.wall, zone.zone_id), 0.0) for zone in baseline.zones if zone.design != zone.baseline)
+    assert built.lead_text == f"貼 {changed:.1f} m² 以後"
+    assert all("斜牆" not in row.where_text for row in built.rows)

@@ -135,9 +135,10 @@ def _flutter(result: SchemeResult, view: ResultView) -> SummaryFigure:
     names = wall_words(result.scheme)
     pairs = [f"{names.get(first, first)}↔{names.get(second, second)}" for first, second in
              (group.walls for group in view.flutter_groups)]
-    # 沒有反射評估（沒有牆對可判）就是量不到，不是「沒有」（逐塊審主線第四步 Astra 高 4a-03）。
+    # 沒有反射評估（沒有牆對可判）就是量不到，不是「沒有」（逐塊審主線第四步 Astra 高 4a-03）；顫動警報只有排得上或被淘汰
+    # 的方案才算過（有類別還沒評的方案沒有警報那一格），其餘也是量不到（複審 M1）。
     evaluated = isinstance(payload := _payload(result, QualityCategory.REFLECTIONS_AND_ECHO), ReflectionsAndEchoPayload) \
-        and bool(payload.wall_pairs)
+        and bool(payload.wall_pairs) and view.ranking_status in ("rankable", "eliminated")
     return SummaryFigure(key="flutter", category=QualityCategory.REFLECTIONS_AND_ECHO.value, label="顫動回音",
                          value_text=f"{len(pairs)} 對牆" if pairs else "沒有" if evaluated else "量不到", target_text="",
                          detail_text="、".join(pairs), verdict="above" if pairs else "within" if evaluated else "none")

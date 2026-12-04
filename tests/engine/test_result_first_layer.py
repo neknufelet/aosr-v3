@@ -151,6 +151,10 @@ def test_a_flutter_alert_is_in_the_first_sentence_and_no_data_is_not_none(result
     quiet = view.model_copy(update={"flutter_groups": ()})
     figure = build_summary(without, quiet, registry).figures[-1]
     assert (figure.value_text, figure.verdict) == ("量不到", "none")
+    # 有類別還沒評的方案沒算過顫動警報：有反射評估也不准說「沒有」（複審 M1）。
+    assert build_summary(result, quiet, registry).figures[-1].value_text == "沒有"
+    pending = build_summary(result, quiet.model_copy(update={"ranking_status": "not_evaluated"}), registry).figures[-1]
+    assert (pending.value_text, pending.verdict) == ("量不到", "none")
 
 
 def _plate(wall: ConstantImpedance, thickness_m: float) -> MountedOnWall:

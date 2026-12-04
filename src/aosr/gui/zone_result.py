@@ -362,11 +362,13 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None, *, se
 
 def _corner_rows(plan: RoomPlan, room: Room, designed: Mapping[CornerName, PlanCornerMaterial],
                  based: Mapping[CornerName, PlanCornerMaterial]) -> tuple[BaselineCorner, ...]:
-    """有切到、設計有材質的每一面斜牆（照平面一圈的先後）：面積＝斜邊長乘房高，兩端換回房間座標。"""
+    """有切到、自己給了材質的每一面斜牆（照平面一圈的先後）：面積＝斜邊長乘房高，兩端換回房間座標。
+    沒自己給的斜牆跟著側牆走，面積已算進那一面整面一區（``zone_areas``），這裡再列就算兩次（複審 H1）。"""
     frame = plan.frame(room)
+    own = set(plan.corner_materials or {})
     found = []
     for edge in plan.plan_walls(room).edges(plan_limits()):
-        item = designed.get(cast(CornerName, edge.wall)) if edge.wall in CORNERS else None
+        item = designed.get(cast(CornerName, edge.wall)) if edge.wall in CORNERS and edge.wall in own else None
         if item is None:
             continue
         base = based.get(cast(CornerName, edge.wall))
