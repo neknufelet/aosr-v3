@@ -225,7 +225,9 @@ class GreedyRound:
     """一輪殘差貪婪：當時的快照數與基底大小、抽了幾個候選、抽到的殘差。
 
     ``proposed`` 是殘差最大、準備完整解的點數；``solved`` 是之後實際完整解的點數——這輪殘差已在停止值內
-    就是 0，解次上限只剩幾次就只解那幾次。
+    就是 0，解次上限只剩幾次就只解那幾次。``singular`` 是這一輪有沒有候選點的降階系統奇異（替身在那一點解不出來，
+    3c 8 補）：有的話那幾點排在最前面先補。舊的建模帳沒有這一格，讀回一律當成沒有（預設 False）；存檔時也只在
+    為真時才寫，沒遇到奇異的建模 manifest 跟舊版同形。
     """
 
     round: int
@@ -236,6 +238,7 @@ class GreedyRound:
     median_residual: float
     proposed: int
     solved: int
+    singular: bool = False
 
 
 @dataclass(frozen=True)

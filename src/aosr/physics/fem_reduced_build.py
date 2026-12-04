@@ -89,6 +89,8 @@ class _Build:
     snapshots: int = 0
     subspace: GrowingSubspace | None = None
     seen: set[Point2] = field(default_factory=set)
+    # 這一輪量殘差時降階系統奇異的候選點（3c 8 補）；每輪量之前清空，基底一長大奇異與否就可能不同。
+    singular: set[Point2] = field(default_factory=set)
     rounds: list[GreedyRound] = field(default_factory=list)
     seconds: dict[str, float] = field(default_factory=lambda: dict.fromkeys(
         ("snapshot", "svd", "projection", "greedy"), 0.0))
@@ -146,7 +148,9 @@ class _Build:
         except np.linalg.LinAlgError:
             # 降階系統在這一點剛好奇異（3c 8）：替身在這裡解不出來，正是最該補快照的點，不能讓整次建模中止。
             # 改取最小平方解照常量完整殘差（解不出的方向那一份是零，殘差照實變大）；量到的是真的殘差、是有限數，建模帳存得進去。
+            # 記下這一點奇異，選點時排在所有不奇異的候選前面（3c 8 補）。
             coordinates = np.linalg.lstsq(system, matrices.sources.T)[0]
+            self.singular.add(point)
         # 一次實數乘法重建實、虛部，避免 N×r 基底整份升成複數暫存。
         parts = basis @ np.concatenate((coordinates.real, coordinates.imag), axis=1)
         columns = coordinates.shape[1]
@@ -161,24 +165,28 @@ class _Build:
 
     def greedy_round(self, rng: np.random.Generator, basis: NDArray[np.float64],
                      matrices: ReducedMatrices, first: int = 0) -> tuple[float, list[Point2]] | None:
-        """抽候選、量殘差、記一輪；候選用完回 None。``first`` 給了只從第幾組材料之後抽（補訓練只抽新的那一批）。"""
+        """抽候選、量殘差、記一輪；候選用完回 None。``first`` 給了只從第幾組材料之後抽（補訓練只抽新的那一批）。
+
+        排序：降階系統奇異的候選（替身在那一點解不出來）排最前面，其餘照殘差由大到小（3c 8 補）；沒有奇異候選時
+        跟原本只照殘差排逐位相同。回的與帳上記的最大殘差是量到的最大值，不是排第一的那一點。"""
         pool = [(material, index) for material in range(first, len(self.training))
                 for index in range(len(self.axis)) if (material, index) not in self.seen]
         if not pool:
             return None
         start = time.perf_counter()
         chosen = rng.choice(len(pool), size=min(self.settings.candidates_per_round, len(pool)), replace=False)
+        self.singular.clear()
         with dense_blas_threads(self.dense_threads):
-            scored = sorted(((self.residual(basis, matrices, pool[int(i)]), pool[int(i)]) for i in chosen),
-                            key=lambda item: item[0], reverse=True)
+            measured = [(self.residual(basis, matrices, pool[int(i)]), pool[int(i)]) for i in chosen]
+        scored = sorted(measured, key=lambda item: (item[1] in self.singular, item[0]), reverse=True)
         self.seconds["greedy"] += elapsed_since(start)
         selected = [point for _, point in scored[:self.settings.batch]]
         values = [value for value, _ in scored]
         self.rounds.append(GreedyRound(
             round=len(self.rounds), snapshots=self.snapshots, rank=basis.shape[1],
-            candidates=len(scored), max_residual=values[0], median_residual=float(np.median(values)),
-            proposed=len(selected), solved=0))
-        return values[0], selected
+            candidates=len(scored), max_residual=max(values), median_residual=float(np.median(values)),
+            proposed=len(selected), solved=0, singular=bool(self.singular)))
+        return max(values), selected
 
 
 class ReducedModelBuilder:

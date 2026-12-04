@@ -219,9 +219,17 @@ def _fixed_from(document: dict[str, object], axis: int) -> tuple[tuple[str, ...]
     return tuple(str(name) for name in raw["layers"]), tuple(rows)
 
 
+def _round_document(item: GreedyRound) -> dict[str, object]:
+    """一輪的建模帳；``singular`` 只在為真時寫（3c 8 補）：沒遇到奇異候選的跟舊版逐位同形，舊檔沒有這一格讀回當成 False。"""
+    document: dict[str, object] = dict(vars(item))
+    if not item.singular:
+        del document["singular"]
+    return document
+
+
 def _ledger_document(ledger: BuildLedger) -> dict[str, object]:
     return {"full_solves": ledger.full_solves, "snapshots": ledger.snapshots, "rank": ledger.rank,
-            "rounds": [vars(item) for item in ledger.rounds], "stop_reason": ledger.stop_reason,
+            "rounds": [_round_document(item) for item in ledger.rounds], "stop_reason": ledger.stop_reason,
             "seconds": dict(ledger.seconds), "settings": ledger.settings.model_dump(mode="json")}
 
 
