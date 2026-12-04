@@ -49,7 +49,7 @@ from aosr.gui.gradient_jobs import (
 from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
 from aosr.gui.plan_view import plan_outline
-from aosr.gui.room_search import RoomSearchRefused, room_curve, room_rows, room_search_settings, stage_one_snapshot
+from aosr.gui.room_search import RoomSearchRefused, best_curve, room_curve, room_rows, room_search_settings, stage_one_snapshot
 from aosr.gui.search_exec import Chain, ChainStep, StepName
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
 from aosr.gui.wall_words import front_wall_guess
@@ -600,7 +600,16 @@ class SearchJobs:
             raise ActionRefused("試算編號要是整數")
         try:
             return room_curve(self._done_folder(job_id), int(trial))
-        except (RoomSearchRefused, OSError) as error:
+        except (RoomSearchRefused, OSError, KeyError) as error:
+            raise ActionRefused(str(error)) from error
+
+    def best_curve(self, job_id: str, trial: str) -> dict[str, object]:
+        """搜房型中目前第一名那一題的兩張曲線（01 房間圖下面）；第一名換了頁面才來問一次。"""
+        if not trial.isdigit():
+            raise ActionRefused("試算編號要是整數")
+        try:
+            return best_curve(self._done_folder(job_id), int(trial))
+        except (RoomSearchRefused, OSError, ValueError, KeyError) as error:
             raise ActionRefused(str(error)) from error
 
     def _placement_folder(self, job_id: str) -> Path:
@@ -799,6 +808,10 @@ class SearchJobHandlers:
         job_id, trial = request.path_params["job_id"], request.path_params["trial"]
         return await self._respond(lambda: self.jobs.room_curve(job_id, trial))
 
+    async def best_curve(self, request: Request) -> Response:
+        job_id, trial = request.path_params["job_id"], request.path_params["trial"]
+        return await self._respond(lambda: self.jobs.best_curve(job_id, trial))
+
     async def placements(self, request: Request) -> Response:
         job_id = request.path_params["job_id"]
         return await self._respond(lambda: self.jobs.placements(job_id))
@@ -835,6 +848,7 @@ def search_job_routes(jobs: SearchJobs) -> list[Route]:
             Route("/api/search-jobs/{job_id}", handlers.item),
             Route("/api/search-jobs/{job_id}/rooms", handlers.rooms),
             Route("/api/search-jobs/{job_id}/rooms/{trial}", handlers.room_curve),
+            Route("/api/search-jobs/{job_id}/best/{trial}", handlers.best_curve),
             Route("/api/search-jobs/{job_id}/placements", handlers.placements),
             Route("/api/search-jobs/{job_id}/placements/{trial}", handlers.placement),
             Route("/api/search-jobs/{job_id}/{action}", handlers.action, methods=["POST"])]
