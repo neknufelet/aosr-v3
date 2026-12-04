@@ -65,6 +65,7 @@ from aosr.gui.zone_construction import (
     Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick,
     different_from_original, mismatch_words,
 )
+from aosr.gui.zone_targets import DepthTargets as DepthTargets, catalog_fixed_fit, default_candidates, target_fits as target_fits, unknown_codes
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_room, too_small
 from aosr.materials.construction_models import (
     Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial,
@@ -82,26 +83,6 @@ WALLS = ("floor", "ceiling", "x0", "xL", "y0", "yL")
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
 _SCENE_NUMBER: TypeAdapter[float] = TypeAdapter(float, config=SCHEME_CONFIG)
 RangeCheck = Callable[[SurfaceMaterial], dict[str, object]]
-
-
-@dataclass(frozen=True)
-class DepthTargets:
-    """判一區准用材料組放不放得進上限要的三樣：這一場的搜尋設定（家族，含使用者可最佳化材料）、固定材料（代號 → 材料，
-    內建構造與使用者固定材料）與顯示名（代號 → 材料庫的名字，沒有就照代號）。"""
-
-    settings: MaterialGradientSettings
-    fixed: Mapping[str, object]
-    labels: Mapping[str, str]
-    standalone_constructions: frozenset[str] = frozenset()
-    wall_dependent: frozenset[str] = frozenset()
-    read_original: OriginalReader | None = None
-    legacy_replacements: frozenset[str] = frozenset()
-    # 這一份是接了整個材料庫的（網頁那一份）：清單裡它不認識的代號才確定是材料庫裡沒有的。只有內建那一份時
-    # （命令列、考卷）使用者的材料本來就不在裡面，那幾筆照開跑那邊的代號清單判（``gradient_plan._targets``）。
-    whole_library: bool = False
-
-    def label(self, identifier: str) -> str:
-        return self.labels.get(identifier, identifier)
 
 
 class CandidateSelection(BaseModel):
@@ -431,19 +412,10 @@ def picked_entry(material: SurfaceMaterial | float, targets: DepthTargets) -> st
     return None
 
 
-def _fixed_fit(target: str, material: object, cap: float) -> TargetFit:
-    """``depth_fit.fixed_fit`` 加一條：型錄表面（底構造只是補值用的 1 mm 空氣，不是施工構造）有上限時看不出多深，
-    跟背後那一條路（第二步高 2-05）同一個判法（逐塊審主線第五步 Astra 5-02：修前照 1 mm 量，雙層石膏板牆過得了 2 cm 上限）。
-    加在這一層、不改 ``depth_fit``：那一支在固定材料核對的程式身分裡，改了每一筆固定候選都要重核。"""
-    if math.isfinite(cap) and catalog_stand_in(material):
-        return TargetFit(target, False, "fixed_not_comparable", None, "case")
-    return fixed_fit(target, material, cap)
-
-
 def _picked_problems(identifier: str, cap: DepthCap, targets: DepthTargets) -> list[Problem]:
     """固定區選了材料庫直接取代牆面的那一筆：照搜尋的固定材料候選同一把判（``fixed_fit``，實測表照底構造算總深），
     句子同段 2-4 那一行（``target_line``）。"""
-    fit = _fixed_fit(fixed_target(identifier), targets.fixed[identifier], cap.value_m)
+    fit = catalog_fixed_fit(fixed_target(identifier), targets.fixed[identifier], cap.value_m)
     text = str(target_line(fit, cap, targets)["text"])
     if fit.usable:
         return [Problem(code="depth_fits", level="note", text=text)]
@@ -464,7 +436,7 @@ def _board_unknown(cap: DepthCap) -> Problem:
 def _saved_depth_problems(material: ComparisonMaterial, cap: DepthCap, blocked: str = "") -> list[Problem]:
     """``blocked`` 是指了原方案、卻比不出原牆的原因（:meth:`_ZoneCatalog.blocked_original`）：這時換材料那一支也會先卡在
     原方案，拒收句先講原因、叫人先處理「原方案」，再重選材料（Astra 補審 #1285 第 6 條）。"""
-    fit = _fixed_fit(SCHEME_MATERIAL, material, cap.value_m)
+    fit = catalog_fixed_fit(SCHEME_MATERIAL, material, cap.value_m)
     if fit.reason == "fixed_board_thickness_unknown":
         return [_board_unknown(cap)]
     if fit.material_m is None:
@@ -484,7 +456,7 @@ def _replaced_problems(material: ComparisonMaterial, cap: DepthCap) -> list[Prob
     量方案裡存的整份，材料庫只拿來叫名字（逐塊審主線第五步 Astra 5-03：修前上面再貼一層只量貼的那一層、材料庫那一筆
     改了或刪了判決跟著變）。不是這幾種回 None，照原來的判法。"""
     if isinstance(material, MountedOnWall) and isinstance(material.wall, (Assembly, ConstantImpedance, MeasuredImpedance)):
-        under = _fixed_fit(SCHEME_MATERIAL, material.wall, cap.value_m)
+        under = catalog_fixed_fit(SCHEME_MATERIAL, material.wall, cap.value_m)
         if under.material_m is None:
             return [Problem(code="depth_unknown", level="red",
                             text=f"貼層背後那一塊是之前選上去取代牆面的，看不出它有多深，無法確認是否符合上限 {cap.words()}。"
@@ -525,7 +497,7 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
             return []
         if comparison.state == "picked":
             return _picked_problems(identifier, cap, loaded) if cap else []
-        fit = _fixed_fit(fixed_target(identifier), loaded.fixed[identifier], cap.value_m if cap else math.inf)
+        fit = catalog_fixed_fit(fixed_target(identifier), loaded.fixed[identifier], cap.value_m if cap else math.inf)
         relation = "放得進" if fit.usable else "看不出放不放得進" if fit.reason == "fixed_board_thickness_unknown" else "超過"
         limit = f"{relation}深度上限 {cap.words()}" if cap else "這一區沒設深度上限"
         return [Problem(code="depth_origin_unknown", level="note",
@@ -552,33 +524,6 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
         return [Problem(code="depth_over", level="red",
                         text=f"貼上去總深 {metres_words(depth, cap.value_m)}，超過深度上限 {cap.words()}")]
     return [_board_unknown(cap)] if isinstance(material, MountedOnWall) and unmeasured_boards(material.layers) else []
-
-
-def _default_candidates(targets: DepthTargets) -> tuple[str, ...]:
-    return (*(family.id for family in targets.settings.family), NONE_TARGET)
-
-
-def unknown_codes(allowed: Sequence[str] | None, targets: DepthTargets) -> list[str]:
-    """准用清單裡材料庫找不到的代號（刪了、或從沒有過）：不是不貼、不是可最佳化材料、也不是固定材料（要接原牆的構造另有一句紅）。"""
-    families = {family.id for family in targets.settings.family}
-    return [item for item in dict.fromkeys(allowed or ())
-            if item != NONE_TARGET and item not in families and item not in targets.fixed and item not in targets.wall_dependent]
-
-
-def zone_targets(allowed: Sequence[str] | None, targets: DepthTargets) -> tuple[str, ...]:
-    """一區可選的目標（引擎的寫法：家族代號、``fixed:<代號>``、none）：沒寫清單是全部家族加不貼。清單裡不認識的代號
-    跳過、其餘照判（逐塊審主線第五步 agy 5B-04：修前整區回 None，深度判決全部跳過）；那幾筆由 :func:`unknown_codes`
-    在分區頁與開跑標紅。"""
-    families = {family.id for family in targets.settings.family}
-    if allowed is None:
-        return _default_candidates(targets)
-    found: list[str] = []
-    for item in allowed:
-        if item == NONE_TARGET or item in families:
-            found.append(item)
-        elif item in targets.fixed:
-            found.append(fixed_target(item))
-    return tuple(found)
 
 
 def zone_range_problems(ranges: Mapping[str, ZoneRange] | None, targets: DepthTargets) -> tuple[list[Problem], dict[str, ZoneRange]]:
@@ -627,16 +572,6 @@ def target_line(fit: TargetFit, cap: DepthCap, targets: DepthTargets, *, level_w
         text = f"{name}：生效 {fit.effective_m:g} 公尺（{level_words or LEVEL_WORDS[cap.level]}的上限擋住{own}）"
     return {"target": fit.target, "label": name, "usable": fit.usable, "effective_m": fit.effective_m,
             "blocker": fit.blocker, "text": text}
-
-
-def target_fits(allowed: Sequence[str] | None, cap: float, targets: DepthTargets,
-                ranges: Mapping[str, ZoneRange] | None = None) -> tuple[TargetFit, ...]:
-    """一區每一個材料組（不含不貼）在上限 ``cap`` 下的判決；清單裡不認識的代號不判（:func:`zone_targets`）。
-    ``ranges`` 是這一區核過的可調範圍（:func:`zone_range_problems` 回的）：有範圍的組照收窄後的判。"""
-    listed = zone_targets(allowed, targets)
-    fixed = {fixed_target(key): material for key, material in targets.fixed.items()}
-    return tuple(_fixed_fit(target, fixed[target], cap) if target in fixed else target_fit(target, cap, targets.settings, fixed, ranges)
-                 for target in listed if target != NONE_TARGET)
 
 
 def no_group_words(lines: Sequence[Mapping[str, object]]) -> str:
@@ -814,7 +749,7 @@ class _ZoneCatalog:
     def record_candidates(self, wall: str, key: str, setting: ZoneDesign | None, cap: DepthCap | None, include_candidate_rows: bool) -> None:
         if setting is None or (setting.allowed is None and not include_candidate_rows) or self.targets is None:
             return
-        allowed = setting.allowed if setting.allowed is not None else _default_candidates(self.targets)
+        allowed = setting.allowed if setting.allowed is not None else default_candidates(self.targets)
         selection = CandidateSelection(allowed=allowed, ranges=setting.ranges, cap=cap.value_m if cap else None)
         effective = effective_candidates(selection, self.targets)
         if include_candidate_rows or effective.allowed != allowed:
