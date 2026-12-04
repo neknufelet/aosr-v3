@@ -391,6 +391,15 @@ async function load() {
   window.drawFirstLayer?.(view);  // 第一層（result_summary.js）
   loadModalDiagnosis(resultId);
   loadZoneResult(resultId);
+  if (data.run_status === "running") window.setTimeout(followRun, WAITING_POLL_MS);
+}
+// 結果檔寫出來了、計算紀錄卻還是「計算中」：畫完之後照樣隔幾秒問一次，不是計算中了就整頁重讀一次、畫最後那一份；
+// 一時連不上就下一次再問（審查 4a 20）。不重跑 load()：它會再掛一次模態與分區的輪詢。
+async function followRun() {
+  const response = await fetch(`/api/results/${resultId}`).catch(() => null);
+  const data = response && await response.json().catch(() => null);
+  if (!data || (response.ok && data.run_status === "running")) { window.setTimeout(followRun, WAITING_POLL_MS); return; }
+  location.reload();
 }
 function showLoadError(error) {
   $("loading").hidden = true;
