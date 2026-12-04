@@ -387,3 +387,28 @@ async def _broken_places(tmp_path: Path, client: httpx.AsyncClient) -> None:
     assert cast(str, saved.json()["notice"]).startswith("分區位置檔壞了，已經照現在的方案重建"), saved.text
     assert str(tmp_path) not in saved.text
     assert (await client.get(f"/api/designs/{NAME}")).json()["modes"]["ceiling"]["r1_c1"] == "keep_original"
+
+
+def test_a_broken_places_file_is_read_as_no_record_and_left_untouched(tmp_path: Path) -> None:
+    """讀做法遇到壞掉的分區位置檔（協調方 12-04）：讀取不准回 400 把人卡住，也不准動檔——當成沒有位置紀錄照讀，回覆帶一句白話
+    「位置檔壞了，存一次就會重建」；壞檔內容與檔名原封不動、不多出備份。備份與重建留給下一次存做法（接著單獨存一次就重建、留下備份）。
+    修前讀位置檔那一下丟錯，整支回 400。"""
+    _run(tmp_path, lambda client: _broken_places_read(tmp_path, client))
+
+
+async def _broken_places_read(tmp_path: Path, client: httpx.AsyncClient) -> None:
+    _write_scheme(tmp_path, rectangle_document())
+    assert (await client.put(f"/api/designs/{NAME}", json=_design({"ceiling": {"r1_c1": {"mode": "search"}}}))).status_code == 200
+    places = tmp_path / "designs" / "places" / f"{NAME}.json"
+    stamped = places.read_bytes()
+    places.write_text("{壞掉的", encoding="utf-8")
+    listing = sorted(path.name for path in places.parent.iterdir())
+    read = await client.get(f"/api/designs/{NAME}")
+    assert read.status_code == 200, read.text
+    assert read.json()["notice"] == "位置檔壞了，存一次就會重建"
+    assert read.json()["modes"]["ceiling"]["r1_c1"] == "search"
+    assert places.read_text(encoding="utf-8") == "{壞掉的" and sorted(path.name for path in places.parent.iterdir()) == listing
+    saved = await client.put(f"/api/designs/{NAME}", json=read.json()["design"])
+    assert saved.status_code == 200, saved.text
+    assert places.read_bytes() == stamped
+    assert [backup.read_text(encoding="utf-8") for backup in places.parent.glob(f"{NAME}.json.broken-*")] == ["{壞掉的"]
