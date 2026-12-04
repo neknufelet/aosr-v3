@@ -7,13 +7,18 @@ from __future__ import annotations
 
 import pytest
 
-from aosr.config.material_gradient import MOUNT_ON_WALL
+from aosr.config.construction_environment import construction_environment
+from aosr.config.material_gradient import MOUNT_ON_WALL, MaterialGradientSettings
+from aosr.geometry.shoebox import Wall
 from aosr.gradient import run
 from aosr.gradient.material_gradient import depth_limits, design_bounds, project_to_limits
 from aosr.gradient.surrogate_coverage import coverage_for
+from aosr.gradient.surrogate_training import TrainingSets
 from aosr.materials import library
+from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
+from aosr.materials.search_library import with_user_materials
 from tests.engine.test_material_gradient_library import _optimizable
-from tests.engine.test_surrogate_training import _user_sets
+from tests.engine.test_surrogate_training import SAMPLING, SEARCH, _user_sets
 
 PANEL = "panel_capped"
 
@@ -62,3 +67,26 @@ def test_training_and_coverage_reach_as_thick_as_the_search(cavity: bool) -> Non
     assert coverage is not None
     [row] = [family for family in coverage.families if family.id == PANEL]
     assert row.thickness_m == (0.05, reach)
+
+
+def test_built_in_24k_family_capped_at_15_cm_trains_and_covers_as_thick_as_the_search() -> None:
+    """3a 替-05 銷帳（Astra 原數字；36ef0737b 已修，這題在主線就該綠）：內建 24K 家族的總深度上限改 0.15 m、規格照舊
+    （5／10／20 cm），連續下降走得到 0.15 m；修前訓練盒界與涵蓋說明都停在放得進的最厚規格 0.1 m，替身在 0.1～0.15 m
+    沒訓練過卻照樣被求值、涵蓋關卡也放行。兩邊上端都要等於搜尋走得到的最厚，下端照舊是最薄那一格。"""
+    raw = SEARCH.model_dump(mode="json")
+    next(family for family in raw["family"] if family["id"] == "glass_wool_24k")["max_total_depth_m"] = 0.15
+    settings = MaterialGradientSettings.model_validate(raw)
+    kept: dict[Wall | tuple[Wall, str], SurfaceMaterial | MountedOnWall] = dict.fromkeys(
+        Wall.all(), ConstantImpedance(impedance_pa_s_m=4000.0))
+    template = settings.family_by_id("glass_wool_24k").template_preset
+    design = run.designs_for((template,) + (None,) * 5, settings, kept=kept)[0]
+    lower, upper = design_bounds((design,))
+    reach = float(project_to_limits(upper, lower, upper, depth_limits((design,)))[0])
+    assert reach == pytest.approx(0.15)
+    air, ranges = construction_environment(density_kg_m3=1.2, sound_speed_m_s=343.0)
+    sets = TrainingSets(kept, settings, SAMPLING, air=air, ranges=ranges, frequencies_hz=(125.0,))
+    assert sets.boxes["glass_wool_24k"].thickness == pytest.approx((0.05, reach))
+    coverage = coverage_for(with_user_materials(settings, run.presets_table(), ()))
+    assert coverage is not None
+    [row] = [family for family in coverage.families if family.id == "glass_wool_24k"]
+    assert row.thickness_m == pytest.approx((0.05, reach))

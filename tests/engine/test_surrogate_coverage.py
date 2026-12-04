@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import cast
@@ -19,9 +20,10 @@ from aosr.gradient.surrogate_coverage import (
     COVERAGE_VERSION, NOT_TRAINED_TEXT, TRAINING_VERSION, FixedTarget, SurrogateNotTrainedOn, check_covers, coverage_for,
     fixed_targets, only_product_families, reachable_families,
 )
-from aosr.gradient.surrogate_files import TRAINING_FILE
+from aosr.gradient.surrogate_files import MODEL_FILE, TRAINING_FILE
 from aosr.materials import library
 from aosr.materials.search_library import SearchMaterials, fixed_candidates, with_user_materials
+from aosr.physics.fem_reduced_store import manifest_path
 from tests.engine._surrogate_coverage import trained_on
 from tests.engine.test_material_gradient_library import _ENTRY, USER, _fixed, _optimizable
 
@@ -343,3 +345,44 @@ def test_a_v2_note_without_its_coverage_section_is_refused(tmp_path: Path) -> No
     path.write_text(json.dumps({"version": COVERAGE_VERSION, "families": [family.id for family in BASE.family]}) + "\n",
                     encoding="utf-8")
     _refused(path, _materials(), "讀不懂")
+
+
+def test_a_built_in_template_whose_content_changed_under_the_same_id_is_refused(tmp_path: Path) -> None:
+    """3a 替-08：只用產品家族建的替身修前不寫涵蓋（訓練說明沒記樣板內容），產品構造表之後把 48K 樣板的流阻從 19100 改成
+    30000、代號不變，開跑照舊放行。建模要記下訓練時樣板的內容摘要，開跑拿現在的構造表比，內容不同就拒收、點名那個家族；
+    同一份構造表照收。訓練說明照建模那一支寫（``coverage_for`` 給什麼就寫什麼）。"""
+    old = _materials()
+    template = BASE.family[0].template_preset
+    table = []
+    for preset in run.presets_table():
+        material = json.loads(json.dumps(preset.material))
+        if preset.id == template:
+            material["layers"][0]["flow_resistivity_pa_s_m2"] = 30000.0
+        table.append(preset.model_copy(update={"material": material}))
+    coverage = coverage_for(old)
+    document = ({"version": TRAINING_VERSION} if coverage is None
+                else {"version": COVERAGE_VERSION, "coverage": coverage.model_dump(mode="json")})
+    training = tmp_path / TRAINING_FILE
+    training.write_text(json.dumps(document), encoding="utf-8")
+    check_covers(training, old, reachable={BASE.family[0].id})
+    with pytest.raises(SurrogateNotTrainedOn, match=f"家族 {BASE.family[0].id} 的材料內容跟訓練時不同"):
+        check_covers(training, old._replace(presets=tuple(table)), reachable={BASE.family[0].id})
+
+
+def test_a_training_note_bound_to_another_model_is_refused(tmp_path: Path) -> None:
+    """3a 替-10：准用閘門信同資料夾的 ``training.json``，修前模型（manifest、收據）沒綁它：局部還原時模型三件來自 A、訓練說明
+    來自 B（B 訓練過這個使用者家族、A 沒有），閘門就照 B 的涵蓋放行。訓練說明記著它是哪一份模型的（manifest 檔的 SHA-256），
+    跟旁邊那一份 manifest 對不上就拒收；對得上照收。"""
+    materials = _materials(_optimizable())
+    surrogate = tmp_path / MODEL_FILE
+    manifest_path(surrogate).write_bytes(b"model A manifest")
+    training = trained_on(surrogate, materials)
+    document = json.loads(training.read_text(encoding="utf-8"))
+    for model, refused in ((b"model A manifest", False), (b"model B manifest", True)):
+        document["model_manifest_sha256"] = hashlib.sha256(model).hexdigest()
+        training.write_text(json.dumps(document), encoding="utf-8")
+        if not refused:
+            check_covers(training, materials)
+            continue
+        with pytest.raises(SurrogateNotTrainedOn, match="訓練說明不是這一份替身的"):
+            check_covers(training, materials)

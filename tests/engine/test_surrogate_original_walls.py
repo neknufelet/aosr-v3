@@ -197,3 +197,36 @@ def test_a_held_patch_is_compared_with_the_original_walls_when_nothing_was_mount
     held = {RIGHT: SCHEME_MATERIAL}
     check_original_walls(path, _originals(scheme()), held_walls(_saved(scheme()), held))
     assert changed_held_walls(path, held_walls(_saved(_mounted_scheme()), held)) == (RIGHT,)
+
+
+def test_a_search_patch_that_may_keep_its_saved_construction_needs_a_surrogate_trained_on_it(tmp_path: Path) -> None:
+    """逐塊審主線第三步 3a 替-03：交給搜尋的片准用清單有「不貼」時，選到不貼搜尋就保留方案存的整份貼面構造（替身每一步算它），
+    修前開跑只核拆掉面層後的原牆，替身照裸牆方案建、後來右區才貼上的構造沒訓練過也照收。准用清單有不貼的那一片要跟
+    訓練說明記的存檔比、換過就拒收；清單沒有不貼（搜尋一定換掉存的）照舊不管。"""
+    from types import SimpleNamespace
+    from typing import cast
+
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.config.paths import config_path
+    from aosr.gradient import cli, run
+    from aosr.gradient.material_gradient import SurfaceDesign
+    from aosr.gradient.surrogate_files import MODEL_FILE, TRAINING_FILE
+    from aosr.materials.search_library import with_user_materials
+    from aosr.physics.fem_reduced import ReducedModel
+
+    base = scheme()
+    _trained(tmp_path, base).rename(tmp_path / TRAINING_FILE)
+    materials = with_user_materials(load_material_gradient_settings(config_path("material_gradient.toml")),
+                                    run.presets_table(), ())
+    designs = cast(tuple[SurfaceDesign, ...], tuple(SimpleNamespace(surface_id=name) for name in _originals(base)))
+    model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
+    lists: dict[str, tuple[str, ...]] = {name: ("glass_wool_48k",) for name in _originals(base)}
+
+    def check(allowed: dict[str, tuple[str, ...]]) -> None:
+        cli._check_start_materials(materials, model, _mounted_scheme(), tmp_path / MODEL_FILE, allowed, designs, {},
+                                   CAPABILITIES, DIRECTIVITY)
+
+    with pytest.raises(SurrogateNotTrainedOn, match=f"不貼.*{RIGHT}") as refused:
+        check({**lists, RIGHT: ("glass_wool_48k", "none")})
+    assert "要重建" in str(refused.value)
+    check(lists)
