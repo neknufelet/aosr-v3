@@ -21,7 +21,7 @@ from aosr.config.frequency_axis import (
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import generate_shoebox_mesh
 from aosr import runtime
-from aosr.physics import fem_helmholtz, geometric_lane, three_lane_report
+from aosr.physics import fem_helmholtz, fem_sweep_systems, geometric_lane, three_lane_report
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics import three_lane_report_batch
 from aosr.physics.late_decay import LateDecayBand, LateDecayResult
@@ -92,8 +92,14 @@ def _loads(operators: fem_helmholtz.P2Operators) -> dict[str, np.ndarray]:
     }
 
 
-def _many(operators: fem_helmholtz.P2Operators) -> dict[tuple[str, str], np.ndarray]:
-    return fem_helmholtz.solve_frequency_responses_many(
+# 掃描迴圈兩支：原本的 fem_helmholtz 與照抄、只換組矩陣的 fem_sweep_systems（#1672）。
+SWEEPS = ("fem_helmholtz", "fem_sweep_systems")
+
+
+def _many(operators: fem_helmholtz.P2Operators, sweep: str) -> dict[tuple[str, str], np.ndarray]:
+    solve = (fem_helmholtz.solve_frequency_responses_many if sweep == "fem_helmholtz"
+             else fem_sweep_systems.solve_frequency_responses_many)
+    return solve(
         operators,
         right_hand_sides=_loads(operators),
         receivers=FEM_RECEIVERS,
@@ -104,11 +110,12 @@ def _many(operators: fem_helmholtz.P2Operators) -> dict[tuple[str, str], np.ndar
     )
 
 
+@pytest.mark.parametrize("sweep", SWEEPS)
 def test_many_fem_responses_equal_individual_solves_bitwise(
-    operators: fem_helmholtz.P2Operators,
+    operators: fem_helmholtz.P2Operators, sweep: str,
 ) -> None:
     """若多源路徑改變求解或取值順序，逐點聲壓會失去逐位相等。"""
-    actual = _many(operators)
+    actual = _many(operators, sweep)
     loads = _loads(operators)
     assert set(actual) == {(source, receiver) for source in FEM_SOURCES for receiver in FEM_RECEIVERS}
     for (source, receiver), pressure in actual.items():
@@ -124,8 +131,9 @@ def test_many_fem_responses_equal_individual_solves_bitwise(
         assert tuple(pressure) == tuple(individual)
 
 
+@pytest.mark.parametrize("sweep", SWEEPS)
 def test_many_fem_factors_once_per_frequency(
-    operators: fem_helmholtz.P2Operators, monkeypatch: pytest.MonkeyPatch,
+    operators: fem_helmholtz.P2Operators, monkeypatch: pytest.MonkeyPatch, sweep: str,
 ) -> None:
     """新增聲源只增加 solve，不增加 factor 或 refactor。"""
     runtime.preload_mkl()
@@ -153,7 +161,7 @@ def test_many_fem_factors_once_per_frequency(
             return self.solver.solve(right_hand_side)
 
     monkeypatch.setattr(mkl_solver, "MKLPardisoSolver", CountedSolver)
-    actual = _many(operators)
+    actual = _many(operators, sweep)
     assert set(actual) == {(source, receiver) for source in FEM_SOURCES for receiver in FEM_RECEIVERS}
     expected = ["construct"] + [event for _ in FREQUENCIES
                                 for event in ["refactor"] + ["solve" for _ in FEM_SOURCES]]

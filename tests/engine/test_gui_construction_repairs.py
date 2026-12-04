@@ -10,13 +10,15 @@ import pytest
 from aosr.gui.app import GuiSettings, create_app
 from aosr.config.paths import config_path
 from aosr.config.porous_model_ranges import load_porous_model_ranges
-from aosr.gui.construction_input import material_field_values, material_input_problems, wall_materials
+from aosr.gui.construction_input import material_field_values, material_input_problems, wall_materials, web_scheme_problems
+from aosr.gui.input_setup import InputShapeError, check_input_shape
 from aosr.gui.problem_text import material_form_spec, plain_problems
 from aosr.reporting.validation import SchemeProblem, validate_scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, reference_document
 from tests.engine.test_construction_presets import preset_document
 from tests.engine.test_gui_app import _app
+from tests.engine.test_zone_result_corner_baseline import _constant, _corner, _planned
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 
 
@@ -355,3 +357,59 @@ def test_hole_pattern_options_are_plain_chinese() -> None:
 def test_pattern_route_api_save_reload_preview(tmp_path: Path, name: str) -> None:
     """孔距＋排法或縫距那條路：存進去、讀回逐欄相等、讀回再預覽也收。"""
     asyncio.run(_pattern_api_roundtrip(tmp_path, name))
+
+
+# 小松纖維模型流阻 3000 Pa·s/m²：比手動下限低（數字考卷自填，不是哪一種真材料）。
+LOW_FLOW_WALL: dict[str, object] = {"kind": "assembly", "backing": "rigid", "layers": [
+    {"kind": "porous", "model": "komatsu", "material_class": "fibrous", "thickness_m": 0.05,
+     "flow_resistivity_pa_s_m2": 3000.0}]}
+
+
+def test_flow_resistivity_out_of_range_is_named_on_the_wall_behind_a_mounted_layer() -> None:
+    """Astra 審第二步第 3 組 2-15：同一筆超出小松範圍的流阻，直接當牆會被網頁點名；包成貼層背後的原牆，修前網頁放行，
+    要到實算求阻抗才拒收。網頁檢查要走跟求解同一個結構，點名到原牆那一層。"""
+    mounted: dict[str, object] = {"kind": "mounted_on_wall", "layers": [{"kind": "air", "thickness_m": 0.02}], "wall": deepcopy(LOW_FLOW_WALL)}
+    problems = web_scheme_problems(preset_document(mounted), capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    assert ("scene.surface_zones_by_wall.floor.0.material.mounted_on_wall.wall.assembly.layers.0.porous.flow_resistivity_pa_s_m2"
+            in [problem.path for problem in problems])
+
+
+def test_flow_resistivity_out_of_range_is_named_on_a_slanted_wall() -> None:
+    """2-15 另一半：切角房的斜牆自己給的材料（``scene.plan.corner_materials``）不在六面分區裡，修前網頁檢查不看它。"""
+    document = _planned("cut", {"back_left": _corner(_constant(2100.0))}).model_dump(mode="json")
+    document["scene"]["plan"]["corner_materials"]["back_left"]["material"] = deepcopy(LOW_FLOW_WALL)
+    problems = web_scheme_problems(document, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    assert ("scene.plan.corner_materials.back_left.material.assembly.layers.0.porous.flow_resistivity_pa_s_m2"
+            in [problem.path for problem in problems])
+
+
+def _flow_problem(problems: tuple[SchemeProblem, ...], path: str) -> SchemeProblem:
+    found = [problem for problem in problems if problem.path == path]
+    assert len(found) == 1, [problem.path for problem in problems]
+    return found[0]
+
+
+def test_flow_resistivity_behind_a_mounted_layer_names_the_original_wall_in_words() -> None:
+    """Fable 審丙丁 M1（2-15 的字）：貼層背後原牆那一層流阻超出範圍，修前畫面寫「地板材料構造 › 第 1 層 › 流阻」，
+    看起來是貼層的第 1 層（這裡是空氣層，沒有流阻），沒講是原本的牆；輸入頁每改一下都被這一句拒收。"""
+    mounted: dict[str, object] = {"kind": "mounted_on_wall", "layers": [{"kind": "air", "thickness_m": 0.02}], "wall": deepcopy(LOW_FLOW_WALL)}
+    document = preset_document(mounted)
+    problems = web_scheme_problems(document, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    problem = _flow_problem(problems, "scene.surface_zones_by_wall.floor.0.material.mounted_on_wall.wall.assembly.layers.0"
+                                      ".porous.flow_resistivity_pa_s_m2")
+    expected = f"地板材料構造 › 原本的牆 › 第 1 層 › 流阻，Pa·s/m²：{problem.message}"
+    assert [row["text"] for row in plain_problems((problem,), document)] == [expected]
+    with pytest.raises(InputShapeError) as refused:
+        check_input_shape(document, CAPABILITIES, DIRECTIVITY)
+    assert expected in str(refused.value)
+
+
+def test_flow_resistivity_on_a_slanted_wall_names_the_corner_in_words() -> None:
+    """Fable 審丙丁 M1（2-15 的字）：切角房斜牆自己的材料流阻超出範圍，修前畫面寫英文鍵名
+    （「房間與材料 › plan › corner_materials › back_left › …」）。斜牆照結果頁施工清單的叫法（左後斜牆）。"""
+    document = _planned("cut", {"back_left": _corner(_constant(2100.0))}).model_dump(mode="json")
+    document["scene"]["plan"]["corner_materials"]["back_left"]["material"] = deepcopy(LOW_FLOW_WALL)
+    problems = web_scheme_problems(document, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    problem = _flow_problem(problems, "scene.plan.corner_materials.back_left.material.assembly.layers.0.porous.flow_resistivity_pa_s_m2")
+    expected = f"左後斜牆材料構造 › 第 1 層 › 流阻，Pa·s/m²：{problem.message}"
+    assert [row["text"] for row in plain_problems((problem,), document)] == [expected]

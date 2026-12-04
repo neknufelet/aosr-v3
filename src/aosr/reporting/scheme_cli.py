@@ -54,6 +54,7 @@ def _parser() -> argparse.ArgumentParser:
     sliced.add_argument("--out", type=Path, required=True)
     sliced.add_argument("--capabilities", type=Path, required=True)
     sliced.add_argument("--engine-commit", required=True)
+    sliced.add_argument("--gpu-slots", type=int, default=1, help="這一段同時准幾支上卡（開分片的父行程照規定表寫）")
     compare = sub.add_parser("compare", help="並排比較多份已存結果")
     compare.add_argument("results", type=Path, nargs="+")
     compare.add_argument("--capabilities", type=Path, required=True)
@@ -264,15 +265,17 @@ def _run(args: argparse.Namespace) -> int:
     built = None if views is None else _build_views(result, views)
     if _identities_changed(args.capabilities, before, physics_before):
         return PROGRAM_CHANGED_EXIT
-    save_result(result, args.out)
-    if built is not None:
-        _save_views(built, args.views_out)
+    # 會失敗的步驟都做完才寫結果檔：網頁重開後只憑結果檔在不在判完成，寫完結果再失敗會被當成算完（第 1 組 2-20）。
     timing = result.timings
     print(f"秒數：求解 {timing.solve_s:.3f}，輸出與反射 {timing.output_s:.3f}，"
           f"評估 {timing.evaluate_s:.3f}，全程 {timing.total_s:.3f}")
     ranking = compare_results([result], quality_targets=load_quality_targets(target_path),
                               run_date=run_date)
     _print_result(result, ranking)
+    # 結果頁資料也排在結果檔前面：它丟出 OSError 以外的錯時，結果檔還沒寫，不會被當成算完（丙丁 Fable L3）。
+    if built is not None:
+        _save_views(built, args.views_out)
+    save_result(result, args.out)
     return 0
 
 
@@ -315,7 +318,7 @@ def _build_views(result: SchemeResult,
 
 
 def _save_views(views: RunViews, out: Path) -> None:
-    """結果檔已存好才寫；寫不出來同樣只講原因。"""
+    """寫在結果檔之前（結果檔要是最後一步）；寫不出來（OSError）只講原因，主結果照存。"""
     from aosr.reporting.run_views import save_views
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -355,7 +358,7 @@ def _fem_slice(args: argparse.Namespace) -> int:
     """批次解一段頻率，身份穩定才原子寫包裝；成功不印字。"""
     start = time.perf_counter()
     before, table, directivity, physics_before = _calculation_start(args.capabilities)
-    _prepare_fem_device()
+    _prepare_fem_device(gpu_slots=args.gpu_slots)
     from aosr.reporting import fem_slices
     from aosr.reporting.fem_identity import fem_identity
     from aosr.reporting.scheme import load_scheme
@@ -698,10 +701,10 @@ def _execute_calculation(args: argparse.Namespace) -> int:
         raise
 
 
-def _prepare_fem_device() -> None:
-    """量完開跑指紋之後才載入：選了顯卡就登記真的顯卡分解器（#1639）。"""
+def _prepare_fem_device(*, gpu_slots: int = 1) -> None:
+    """量完開跑指紋之後才載入：選了顯卡就登記真的顯卡分解器（#1639）；分片照父行程寫的位子數挑顯卡鎖（#1672）。"""
     from aosr.reporting.fem_devices import prepare_fem_device
-    prepare_fem_device()
+    prepare_fem_device(gpu_slots=gpu_slots)
 
 
 if TYPE_CHECKING:

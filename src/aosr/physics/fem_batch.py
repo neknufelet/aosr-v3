@@ -15,8 +15,8 @@ from aosr.geometry.shoebox_mesh import MeshRectangle, generate_shoebox_mesh
 from aosr.physics.fem_shell import assemble_shell_operators, solve_shell_responses_many
 from aosr.physics.fem_helmholtz import (
     FrequencyWallImpedances, FrequencyZoneImpedances, Impedance, assemble_p2_operators, point_source_load,
-    solve_frequency_responses_many,
 )
+from aosr.physics.fem_sweep_systems import solve_frequency_responses_many
 
 Candidates = Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]]
 

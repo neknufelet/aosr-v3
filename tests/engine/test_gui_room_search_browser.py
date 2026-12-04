@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -15,7 +16,7 @@ from playwright.sync_api import Browser, Route, expect
 
 from aosr.search.store import SearchStore, refine_result_name
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
-from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
+from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _reopen, _room, _write
 from tests.engine.test_stage_one_shortlist import _finished
 
 JOB = "9" * 32
@@ -181,3 +182,76 @@ def test_a_late_check_from_the_mode_change_does_not_cover_the_warning(
         assert page.locator("#check-state").get_attribute("data-kind") != "pending"
         assert "/search-start" not in page.url
         _assert_quiet(watched)
+
+
+def test_adopting_a_room_whose_surrounding_point_comes_before_the_main_seat(
+        tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 審第二步第 1 組 2-06（＝第一步第 19 條）：「用第 N 間，下一步」照那一間座位點的順序一格一格填；周圍點排在
+    主位前面時，先填進去的周圍點照舊主位記了位移，主位填進去又把它整個平移一次，存進方案的周圍點不是那一間的
+    （審查例：那一間 3.1，表單變 4.1）。伺服器回的清單由考卷把每一間的座位點改成表單的兩個代號、周圍點排前面
+    （周圍點離主位的位移跟表單一樣，只有主位換到那一間的主位），其餘照真的那一場。"""
+    data = tmp_path / "data"
+    _write(data, _room(ROOM))
+    folder = _finished_job(tmp_path, monkeypatch, data)
+    wanted: dict[str, list[float]] = {}
+
+    def side_first(route: Route) -> None:
+        reply = route.fetch()
+        listed = reply.json()
+        for row in listed["rooms"]:
+            if "placed" in row:
+                main = row["placed"]["primary_m"]
+                row["placed"]["receivers"] = {"side": [main[0] + .1, main[1], main[2]], "main": main}
+        wanted.update(listed["rooms"][0]["placed"]["receivers"])
+        route.fulfill(response=reply, json=listed)
+
+    top = _top(folder)
+    assert len(top) >= 1, "那一場要有細算的候選房，清單按鈕數才不會是 0 == 0 混過"
+    rooms = f"**/api/search-jobs/{JOB}/rooms"
+    with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        # 開頁（_open 的 goto）時已經打開最近存的那一份（就是 ROOM），房型清單在那一下就讀完了；之後再開同一份
+        # 不會重讀（room_search.js 的 renderRoomSearch 只在換方案時追那一場）。所以先掛攔截再整頁重開，清單才會經過 side_first。
+        page.route(rooms, side_first)
+        _reopen(page, ROOM)
+        expect(page.locator("#room-search-list button")).to_have_count(len(top))
+        assert list(wanted) == ["side", "main"]
+        form = page.evaluate("collect().receiver_set.points.find((point) => point.role === 'primary').position_m")
+        assert form != pytest.approx(wanted["main"])  # 那一間的主位跟表單上的不同，周圍點才會被多搬一次
+        # 02 的頂列（search_source.js）也讀同一份房型清單：走之前拿掉攔截，免得關頁時 side_first 的 route.fetch 還在路上。
+        # side_first 沒有扣著任何請求（每一個都當場回），不用先放行。
+        page.unroute(rooms)
+        with page.expect_request(lambda request: "/search-start?" in request.url):
+            page.locator("#to-step-02").click()
+        stored = json.loads((data / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        points = {point["receiver_id"]: point["position_m"] for point in stored["receiver_set"]["points"]}
+        assert points == {key: pytest.approx(value) for key, value in wanted.items()}
+        _assert_quiet(watched)
+
+
+def test_confirming_the_fixed_room_again_while_it_runs_starts_nothing_new(tmp_path: Path, browser: Browser) -> None:
+    """Astra 審第二步第 1 組 2-29：三邊都固定時 01 的「確認，算這間房」按的是頁底那顆一般計算鈕（算著時藏起來、沒停用）；
+    第一次開算之後、還在算時再按一次，修前又開一筆同一份的計算。還在算就講一句，不再開。"""
+    script = tmp_path / "sleep-runner.py"
+    script.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    data = tmp_path / "data"
+    _write(data, _room(ROOM))
+    posted: list[str] = []
+    headers = {"Content-Type": "application/json"}
+    with _serve(data, (sys.executable, str(script))) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        page.on("request", lambda request: posted.append(request.url)
+                if request.method == "POST" and request.url == f"{base}/api/runs" else None)
+        try:
+            _opened(page, ROOM)
+            go = page.locator("#room-search")
+            expect(go).to_have_text("確認，算這間房")
+            go.click()
+            page.wait_for_function("Boolean(formRunning())")
+            go.click()
+            expect(page.locator("#messages")).to_contain_text("這一次沒有再開")
+            assert len(posted) == 1
+            _assert_quiet(watched)
+        finally:
+            for state in page.request.get(f"{base}/api/runs").json()["running"]:
+                page.request.post(f"{base}/api/runs/{state['run_id']}/stop", data="{}", headers=headers)

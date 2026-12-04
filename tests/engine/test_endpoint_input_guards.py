@@ -15,7 +15,7 @@ from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
-from aosr.gradient import cli, endpoint_run, endpoint_six, run
+from aosr.gradient import cli, endpoint_run, endpoint_six, folder_files, run
 from aosr.gradient.boundary import scheme_patch_keys
 from aosr.materials.construction_models import Assembly, MeasuredImpedance, MountedOnWall
 from aosr.physics import fem_reduced
@@ -141,6 +141,56 @@ def test_endpoint_accepts_bare_measured_original_wall(tmp_path: Path, monkeypatc
     monkeypatch.setattr(fem_reduced.FullSolver, 'solve', _unexpected_work)
     with pytest.raises(_ReachedOperators):
         endpoint_run.run_endpoint(tmp_path)
+
+
+def test_endpoint_phase_file_starts_fresh_and_names_the_running_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                      capsys: pytest.CaptureFixture[str]) -> None:
+    """#1384：上一次終點留下的段落檔開跑就清掉；走到匯出完整算子時段落檔寫「export」，輸出印這一段開始。"""
+    _saved_inputs(tmp_path, monkeypatch)
+    (tmp_path / run.RESULT_FILE).write_text('{}')
+    stale = folder_files.EndpointPhase(phase='six_category', started_at='2026-11-29T18:11:57+08:00')
+    (tmp_path / folder_files.ENDPOINT_PHASE_FILE).write_text(stale.model_dump_json())
+    seen: list[str] = []
+    stale_at_read: list[bool] = []
+    read_project = run.read_project
+
+    def reading(folder: Path) -> object:
+        stale_at_read.append((folder / folder_files.ENDPOINT_PHASE_FILE).exists())
+        return read_project(folder)
+
+    def reached(*args: object, **kwargs: object) -> object:
+        seen.append(folder_files.EndpointPhase.model_validate_json(
+            (tmp_path / folder_files.ENDPOINT_PHASE_FILE).read_text()).phase)
+        raise _ReachedOperators
+    monkeypatch.setattr(endpoint_run, 'read_project', reading)
+    monkeypatch.setattr(endpoint_run, 'read_result', lambda folder: run.GradientResult.model_construct(
+        format_version=run.RESULT_VERSION))
+    monkeypatch.setattr(endpoint_run, 'export_operators', reached)
+    with pytest.raises(_ReachedOperators):
+        endpoint_run.run_endpoint(tmp_path)
+    assert stale_at_read == [False], '上一次的段落檔要在讀專案之前就清掉'
+    assert seen == ['export'] and '終點：開始匯出完整模型' in capsys.readouterr().err
+
+
+def test_endpoint_phase_log_prints_the_same_seconds_it_records(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """#1384 審查中 1：紀錄印的「做完 N 秒」就是存進 endpoint.json 的那個數，不包兩段之間的準備工作。"""
+    start = endpoint_run._enter_phase(tmp_path, 'six_category')
+    assert folder_files.EndpointPhase.model_validate_json(
+        (tmp_path / folder_files.ENDPOINT_PHASE_FILE).read_text()).phase == 'six_category'
+    seconds = endpoint_run._leave_phase('six_category', start)
+    lines = capsys.readouterr().err.splitlines()
+    assert lines == ['終點：開始六類評分對照：改後、原牆各算一次高頻報告',
+                     f'終點：六類評分對照：改後、原牆各算一次高頻報告做完，{seconds:.1f} 秒']
+
+
+def test_endpoint_seconds_six_category_is_optional_and_reported() -> None:
+    """#1384：舊終點檔沒有六類評分對照那一格，讀成 None、報告那行不變；新檔有就印出來。"""
+    old = endpoint_run.EndpointSeconds.model_validate({'export_operators': 0.9, 'endpoint': 9.5, 'baseline': 8.0})
+    assert old.six_category is None
+    new = endpoint_run.EndpointSeconds(export_operators=0.9, endpoint=9.5, baseline=8.0, six_category=2345.6)
+    assert new.six_category == 2345.6
+    with pytest.raises(ValueError):
+        endpoint_run.EndpointSeconds(export_operators=0.9, endpoint=9.5, baseline=8.0, six_category=-1.0)
 
 
 def test_start_accepts_original_mounted_on_measured_wall(

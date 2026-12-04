@@ -56,7 +56,10 @@ from aosr.gradient.surrogate_files import TRAINING_FILE
 from aosr.gradient.surrogate_fixed_checks import (
     INACCURATE_STATE_TEXT, FixedCandidateInaccurate, configuration_document, unchecked_reason,
 )
-from aosr.gradient.folder_files import ENDPOINT_FILE, EXPORTED_SCHEME_FILE, PROJECT_FILE, STATUS_FILE, STOP_FILE, GradientStatus
+from aosr.gradient.folder_files import (
+    ENDPOINT_FILE, ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EXPORTED_SCHEME_FILE, PROJECT_FILE, STATUS_FILE, STOP_FILE, EndpointPhase,
+    GradientStatus,
+)
 from aosr.gui.gradient_exec import StepExit, write_exit
 from aosr.gui.gradient_progress import live_progress
 from aosr.gui.gradient_plan import (
@@ -125,6 +128,17 @@ STATE_TEXTS: Final[dict[str, str]] = {
 NOT_TRAINED_STATE_TEXT: Final = f"{NOT_TRAINED_TEXT}（搜尋要用的材料有替身建模時沒訓練過的；重建時會一起訓練）"
 ENDPOINT_BASELINE_TEXT: Final = ("終點檔裡的基準是方案存檔那一份材料（固定的區已經算貼上），不是「同一套切法、每區都不貼」；"
                                  "改善多少以結果頁算的為準")
+
+
+def endpoint_phase_text(folder: Path | None) -> str | None:
+    """終點現在跑的那一段給人看的字（#1384）；沒有段落檔、讀不懂或正在換寫就回 None，照舊寫「完整模型重算」。"""
+    if folder is None:
+        return None
+    try:
+        phase = EndpointPhase.model_validate_json((folder / ENDPOINT_PHASE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return ENDPOINT_PHASE_TEXTS[phase.phase]
 
 
 class NeedsSurrogate(ValueError):
@@ -589,6 +603,10 @@ class GradientJobs:
             return dict(WALLS)
 
     def _state_text(self, job: GradientJob, state: str) -> str:
+        if state == "endpoint_running":
+            phase = endpoint_phase_text(self.folder(job))
+            if phase is not None:
+                return f"終點計算中（{phase}）"
         if state == "surrogate_refused":
             refusal = self._refusal(job)
             if refusal is SurrogateNotTrainedOn:
@@ -821,6 +839,8 @@ class GradientJobs:
                 raise JobBusy(busy)
             if action == "resume":
                 return self.view(self._launch(job, "resume", ["resume", str(folder), "--compute-check"]))
+            # 上一跑留下的段落檔先清：新行程走到它自己清檔之前，網頁不准讀到舊段落（#1384 審查中 2）。
+            (folder / ENDPOINT_PHASE_FILE).unlink(missing_ok=True)
             return self.view(self._launch(job, "endpoint", endpoint_arguments(folder, job.plan.request.device)))
 
     def resume(self, job_id: str) -> dict[str, object]:

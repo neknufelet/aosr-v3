@@ -25,6 +25,7 @@ from uuid import uuid4
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT, PROGRAM_CHANGED_MARKER
+from aosr.config.compute_devices import stage_gpu_processes
 from aosr.reporting.fem_devices import FemStage, checked_fem_compute
 from aosr.runtime import FemCompute, child_process_env
 from aosr.search.run import CandidateJob, ComputedCandidate, ComputeFailed, IdentityChanged
@@ -231,15 +232,20 @@ class SubprocessCompute:
         return 1 if self.fem.device == "gpu" else min(self.fem.cpu_cores, frequencies)
 
     def _slice_workers(self, max_workers: int) -> int:
-        """分片同時最多開幾支：顯卡一支；處理器照核心數。"""
+        """分片同時最多開幾支：顯卡照規定表那一段准幾支上卡（沒寫是一支）；處理器照核心數。"""
         if self.fem is None:
             return max_workers
-        return 1 if self.fem.device == "gpu" else self.fem.cpu_cores
+        return min(max_workers, self._card_processes()) if self.fem.device == "gpu" else self.fem.cpu_cores
+
+    def _card_processes(self) -> int:
+        """顯卡這一段同時准幾支上卡（規定表 gpu_processes，#1672）。"""
+        return stage_gpu_processes(self.fem_stage)
 
     def _spawn(self, command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
+        env = child_process_env(threads=1, fem=self._child_fem())
         with stderr_path.open("wb") as stderr:
             return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
-                                    env=child_process_env(threads=1, fem=self._child_fem()), start_new_session=True,
+                                    env=env, start_new_session=True,
                                     pass_fds=() if self.lock_fd is None else (self.lock_fd,),
                                     cwd=Path(__file__).resolve().parents[3])
 
@@ -282,8 +288,15 @@ class SubprocessCompute:
         commands = tuple((*self.slice_runner, *(str(path) for path in schemes),
                           "--slice", str(index), "--slices", str(count), "--out", str(part),
                           "--capabilities", str(self.capabilities_path.resolve()),
-                          "--engine-commit", self.engine_commit) for index, part in enumerate(parts))
+                          "--engine-commit", self.engine_commit, *self._gpu_slots_arguments())
+                         for index, part in enumerate(parts))
         return parts, commands
+
+    def _gpu_slots_arguments(self) -> tuple[str, ...]:
+        """顯卡准好幾支同時上卡時，告訴分片子行程有幾個位子（它照這個挑自己的顯卡鎖，#1672）；一個位子不寫，命令跟以前一樣。"""
+        if self.fem is None or self.fem.device != "gpu" or self._card_processes() == 1:
+            return ()
+        return ("--gpu-slots", str(self._card_processes()))
 
     def _plan_parts(self, jobs: Sequence[CandidateJob], max_workers: int,
                     observe: Callable[[Sequence[CandidateJob], int, _Slice | None], None] | None

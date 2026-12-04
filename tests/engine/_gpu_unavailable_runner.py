@@ -19,7 +19,7 @@ def _no_device(*_args: object) -> object:
 def main() -> int:
     setattr(fem_full_gpu, "nvmath_factor", _no_device)
     out = Path(sys.argv[sys.argv.index("--out") + 1])
-    setattr(fem_devices, "gpu_lock_path", lambda: out.parent / "gpu.lock")
+    setattr(fem_devices, "gpu_lock_path", lambda slots: out.parent / "gpu.lock")
     return scheme_cli.main(sys.argv[1:])
 
 
