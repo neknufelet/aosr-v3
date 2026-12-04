@@ -3,8 +3,8 @@
 - 處理器：pydiso（MKL PARDISO）雙精度，同一個物件每頻 ``refactor``，右側逐一一維解——跟改之前同一串呼叫，
   所以單緒時逐位不變；核心數由 :func:`aosr.runtime.fem_compute` 決定（沒設＝舊的單緒）。
 - 顯卡：cuDSS 單精度分解（:func:`aosr.physics.fem_full_gpu.nvmath_factor`，第一頻 plan、之後 ``reset_operands``），
-  全部右側一次解，再在處理器上用雙精度殘差修正到既有的 ``full_solve_max_relative_residual``（跟建替身同一個上限、
-  同一個修正迴圈 :func:`refine_to_limit`）；修不到、出現非有限數就報錯。顯卡不能用就丟 :class:`FemDeviceUnavailable`，
+  全部右側一次解，再在處理器上用雙精度殘差修正到既有的 ``full_solve_max_relative_residual``（跟建替身同一個上限，
+  由入口登記進來；同一個修正迴圈 :func:`refine_to_limit`）；修不到、出現非有限數就報錯。顯卡不能用就丟 :class:`FemDeviceUnavailable`，
   不退回處理器。
 
 組裝矩陣、錨定非零位置、取座位都留在呼叫端；這裡只管「這一頻的矩陣、這幾個右側 → 這幾個解」。
@@ -22,8 +22,6 @@ from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
 
 from aosr import runtime
-from aosr.config.fem_reduced import load_reduced_model_settings
-from aosr.config.paths import config_path
 
 if TYPE_CHECKING:
     from pydiso.mkl_solver import MKLPardisoSolver
@@ -112,20 +110,27 @@ class CpuSweep:
 
 
 class _GpuFactory:
-    """入口登記的顯卡分解器工廠（:func:`use_gpu_factory`）；沒登記就選了顯卡是接線錯，照實報錯。"""
+    """入口登記的顯卡分解器工廠與收解上限（:func:`use_gpu_factory`）；沒登記就選了顯卡是接線錯，照實報錯。"""
 
     factory: FactorFactory | None = None
+    max_relative_residual: float | None = None
 
 
-def use_gpu_factory(factory: FactorFactory) -> None:
-    """計算入口（命令列，不在物理身分閉包裡）選了顯卡時登記真的顯卡分解器；考卷登記假的。"""
+def use_gpu_factory(factory: FactorFactory, *, max_relative_residual: float) -> None:
+    """計算入口（命令列，不在物理身分閉包裡）選了顯卡時登記真的顯卡分解器與修正上限；考卷登記假的。
+
+    上限由入口讀建替身完整解那一格（``fem_reduced.toml`` 的 ``full_solve_max_relative_residual``）交進來，
+    這一支不讀設定檔：它在物理與模態身分的閉包裡，多讀一份設定檔就多一個會讓舊結果失效的開關。
+    """
     _GpuFactory.factory = factory
+    _GpuFactory.max_relative_residual = max_relative_residual
 
 
-def _registered_factory() -> FactorFactory:
-    if _GpuFactory.factory is None:
+def _registered() -> tuple[FactorFactory, float]:
+    factory, limit = _GpuFactory.factory, _GpuFactory.max_relative_residual
+    if factory is None or limit is None:
         raise FemDeviceUnavailable("顯卡不能用：這個入口沒有接上顯卡分解器（選了顯卡卻沒登記，請回報）")
-    return _GpuFactory.factory
+    return factory, limit
 
 
 class GpuSweep:
@@ -146,7 +151,7 @@ class GpuSweep:
             raise RuntimeError("顯卡求解器已關閉")
         a, b = system.astype(np.complex64), np.asfortranarray(loads.astype(np.complex64))
         if self._factor is None:
-            factory = self._factory if self._factory is not None else _registered_factory()
+            factory = self._factory if self._factory is not None else _registered()[0]
             try:
                 self._factor = factory(a, b)
                 self._factor.plan()
@@ -185,11 +190,6 @@ class GpuSweep:
             factor.free()
 
 
-def full_solve_limit() -> float:
-    """顯卡修正的收解上限：沿用建替身完整解那一格（``fem_reduced.toml``），這裡不另立數字。"""
-    return load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
-
-
 def open_sweep(anchor: csr_matrix[np.complex128], *, compute: runtime.FemCompute | None = None,
                factor_factory: FactorFactory | None = None) -> FrequencySweep:
     """照這個行程的裝置設定開一個求解器；``compute`` 不給就讀 :func:`aosr.runtime.fem_compute`。
@@ -199,5 +199,6 @@ def open_sweep(anchor: csr_matrix[np.complex128], *, compute: runtime.FemCompute
     """
     chosen = runtime.fem_compute() if compute is None else compute
     if chosen.device == "gpu":
-        return GpuSweep(max_relative_residual=full_solve_limit(), factor_factory=factor_factory)
+        factory, limit = _registered()
+        return GpuSweep(max_relative_residual=limit, factor_factory=factor_factory or factory)
     return CpuSweep(anchor, threads=chosen.cpu_cores)

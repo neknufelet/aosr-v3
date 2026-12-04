@@ -49,6 +49,7 @@ def _use_gpu(monkeypatch: pytest.MonkeyPatch, factory: Callable[..., object] | N
     """把這個行程的裝置換成顯卡、登記替身分解器；不碰真的環境變數。"""
     monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("gpu", 6))
     monkeypatch.setattr(fem_sweep._GpuFactory, "factory", factory)
+    monkeypatch.setattr(fem_sweep._GpuFactory, "max_relative_residual", LIMIT)
 
 
 # ---- 裝置設定 ----
@@ -280,6 +281,7 @@ def test_fem_slice_reports_gpu_unavailable_and_writes_nothing(tmp_path: Path, mo
     monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("gpu", 6))
     monkeypatch.setattr(fem_full_gpu, "nvmath_factor", no_device)
     monkeypatch.setattr(fem_sweep._GpuFactory, "factory", None)
+    monkeypatch.setattr(fem_sweep._GpuFactory, "max_relative_residual", None)
     scheme = tmp_path / "trial.json"
     scheme.write_text(cases.small_scheme("trial").model_dump_json(), encoding="utf-8")
     out = tmp_path / "part.json"

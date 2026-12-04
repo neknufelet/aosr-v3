@@ -47,7 +47,11 @@ def prepare_fem_device() -> runtime.FemCompute:
     """
     compute = runtime.fem_compute()
     if compute.device == "gpu":
+        from aosr.config.fem_reduced import load_reduced_model_settings
+        from aosr.config.paths import config_path
         from aosr.physics.fem_full_gpu import nvmath_factor
         from aosr.physics.fem_sweep import use_gpu_factory
-        use_gpu_factory(nvmath_factor)
+        # 修正上限沿用建替身完整解那一格，不另立數字。
+        limit = load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
+        use_gpu_factory(nvmath_factor, max_relative_residual=limit)
     return compute

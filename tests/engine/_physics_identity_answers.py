@@ -55,6 +55,7 @@ CLOSURE = (
     'aosr.physics.fem_batch',
     'aosr.physics.fem_helmholtz',
     'aosr.physics.fem_shell',
+    'aosr.physics.fem_sweep',
     'aosr.physics.finite_reflector',
     'aosr.physics.furniture_paths',
     'aosr.physics.furniture_scene',
@@ -200,4 +201,6 @@ PYTHON_MINOR = (3, 12)
 # 同一支審查修補（會吸音的輸入數字逐位不變）：late_energy 與殼的晚期能量在解之前先查，一個頻率上沒有任何一面會吸音時
 # 清楚報錯（原本解奇異矩陣回垃圾數字）；late_family_jax 固定阻抗換算收實部 0、吸音率恰為 0，跟 CPU 同規則。
 # 身分閉包裡多動 late_energy、shell_late_energy、late_family_jax；正式 physics_identity_parts 重算，閉包與資料清單不變。
-CODE_DIGEST = "0fb9bdbcdb7b6ed90ea5983ae9787524a86123cf02f87216bf78abb35efe104a"
+# #1639 物理變更（處理器單緒那一路數字逐位不變）：低頻有限元素四條逐頻分解迴圈改走新模組 fem_sweep（處理器 pydiso 照舊一串呼叫，
+# 另有顯卡 cuDSS 單精度＋雙精度修正那一路）；閉包多 fem_sweep 一支，資料清單不變；正式 physics_identity_parts 重算。
+CODE_DIGEST = "f3ab6cfb9b5bb44cb53fde94189f9c0ee6cedd4066b0dfaa9cb34ed27064e7d2"

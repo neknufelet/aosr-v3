@@ -11,7 +11,7 @@ CLOSURE = (
     "aosr", "aosr.config", "aosr.config.fem_lane", "aosr.config.frequency_axis", "aosr.config.paths",
     "aosr.geometry", "aosr.geometry.shoebox", "aosr.geometry.shoebox_mesh", "aosr.physics",
     "aosr.physics.fem_helmholtz", "aosr.physics.fem_modal", "aosr.physics.fem_modal_check",
-    "aosr.physics.fem_modal_participation", "aosr.physics.modal_convention", "aosr.reporting",
+    "aosr.physics.fem_modal_participation", "aosr.physics.fem_sweep", "aosr.physics.modal_convention", "aosr.reporting",
     "aosr.reporting.import_closure", "aosr.reporting.modal_diagnosis", "aosr.reporting.modal_diagnosis_cache",
     "aosr.reporting.modal_diagnosis_model", "aosr.runtime",
 )
@@ -28,7 +28,9 @@ PYTHON_MINOR = (3, 12)
 # 公開驗證與建網格共用同一個準備、釘點上限照節點型別；沒撞到的分區網格逐位不變（有主線對照組），閉包不變。
 # #1591 模態快取作廢（數字不變）：runtime 加兩支查顯卡的小函式（查顯卡子行程的環境、顯卡有沒有被藏起來），
 # 模態閉包裡只動 runtime；實跑重錄，閉包不變，#693 讓新舊快取並存。
-CODE_DIGEST = "4282edb0fcec6114bea90bb60ece8739880cd58c6dccc475db759dbf610cff71"
+# #1639 模態快取作廢（模態數字不變；網頁與搜尋開的模態改用處理器多核，最後幾位會動）：fem_helmholtz 的逐頻迴圈改走新模組
+# fem_sweep（閉包多這一支，資料清單不變）、runtime 加裝置設定、modal_diagnosis 照父行程核心數開 PARDISO 緒數（不進鑰匙）；實跑重錄。
+CODE_DIGEST = "510f067d94c7386578b1ff989265e62f9585938dc22895855b5f191f4c16f958"
 
 # #693 老闆 2026-10-10 拍：改模態程式之前必須先修 #693（快取鑰匙或路徑納入模態身分，不同版本並存、不互相覆寫）。
 # 這是修 #693 之前的模態程式摘要。快取還不能讓兩個身分並存時，模態程式只准是這一份：

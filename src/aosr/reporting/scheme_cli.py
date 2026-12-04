@@ -208,6 +208,7 @@ def _read_fem_parts(paths: list[Path]) -> list[FemShard]:
 
 def _run(args: argparse.Namespace) -> int:
     before, table, directivity, physics_before = _calculation_start(args.capabilities)
+    _prepare_fem_device()
     from aosr.config.paths import config_path
     from aosr.config.quality_targets import load_quality_targets
     from aosr.reporting import fem_slices
@@ -343,6 +344,7 @@ def _fem_slice(args: argparse.Namespace) -> int:
     """批次解一段頻率，身份穩定才原子寫包裝；成功不印字。"""
     start = time.perf_counter()
     before, table, directivity, physics_before = _calculation_start(args.capabilities)
+    _prepare_fem_device()
     from aosr.reporting import fem_slices
     from aosr.reporting.fem_identity import fem_identity
     from aosr.reporting.scheme import load_scheme
@@ -362,6 +364,7 @@ def _fem_slice(args: argparse.Namespace) -> int:
 def _stage_one(args: argparse.Namespace) -> int:
     """有限元素第一階段沿用求解前後的兩種身分核對。"""
     before, table, directivity, physics_before = _calculation_start(args.capabilities)
+    _prepare_fem_device()
     from aosr.config.paths import config_path
     from aosr.config.quality_targets import load_quality_targets
     from aosr.reporting.fem_identity import fem_identity
@@ -658,10 +661,7 @@ def _modal(args: argparse.Namespace) -> int:
 
 def _execute_calculation(args: argparse.Namespace) -> int:
     """輸入、分片或檔案錯誤留下原因並非零離開；顯卡不能用（#1639）一律照實報錯，不改用處理器。"""
-    from aosr.physics.fem_sweep import FemDeviceUnavailable
-    from aosr.reporting.fem_devices import prepare_fem_device
     try:
-        prepare_fem_device()
         if args.command == "run" and args.fem_parts is None:
             return _run(args)
         try:
@@ -671,9 +671,19 @@ def _execute_calculation(args: argparse.Namespace) -> int:
         except (OSError, ValueError, KeyError, TypeError) as exc:
             sys.stderr.write(f"{exc}\n")
             return 1
-    except FemDeviceUnavailable as exc:
-        sys.stderr.write(f"{exc}；要改用處理器請到進階參數把低頻有限元素裝置改成處理器\n")
+    except RuntimeError as exc:
+        # 指紋要先於計算程式載入，所以這裡等出錯才載入例外型別。
+        from aosr.physics.fem_sweep import FemDeviceUnavailable
+        if not isinstance(exc, FemDeviceUnavailable):
+            raise
+        sys.stderr.write(f"{exc}；要改用處理器請到「所有參數」頁把「低頻用哪個算」改成處理器\n")
         return 1
+
+
+def _prepare_fem_device() -> None:
+    """量完開跑指紋之後才載入：選了顯卡就登記真的顯卡分解器（#1639）。"""
+    from aosr.reporting.fem_devices import prepare_fem_device
+    prepare_fem_device()
 
 
 if TYPE_CHECKING:
