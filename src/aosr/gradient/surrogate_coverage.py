@@ -82,7 +82,7 @@ class FamilyCoverage(_Frozen):
     cavity_m: tuple[float, float] | None
     max_total_depth_m: float
     # 有沒有「沒有空氣層」的構造（空腔小於匯出下限被拿掉、或成員本來就沒有空氣層）：替身得另外見過這一種（#1113 r1-2、r1-4）。
-    # 舊紀錄沒有這一格（None）：照它記的空腔範圍推（沒空腔、或下界小於這一場的匯出下限，就當見過）。新紀錄的 ``cavity_m`` 是
+    # 舊紀錄沒有這一格（None）：照它記的空腔範圍推（沒空腔、或下界是 0，就當見過；agy 新-05）。新紀錄的 ``cavity_m`` 是
     # 匯出後真的留下空氣層的那一段，舊紀錄是設定上的範圍。
     bare: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # 其他可調參數（#1564）訓練過的範圍：樣板變數名 → (下, 上)；沒有是 None、不寫出來，舊紀錄逐位照舊。
