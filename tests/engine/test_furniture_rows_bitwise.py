@@ -5,11 +5,14 @@
 """
 from __future__ import annotations
 
+import cmath
+
 import numpy as np
 import pytest
 
 from aosr.geometry.furniture import FaceDirection, FurnitureFace
-from aosr.physics import furniture_paths
+from aosr.physics import finite_reflector, furniture_paths
+from aosr.physics.amplitude_jax import _phase_row
 from aosr.physics.finite_reflector import finite_size_energy
 from aosr.physics.furniture_paths import furniture_path_pressure, furniture_reflection_coefficients
 
@@ -28,6 +31,8 @@ def _bits(values: tuple[complex, ...] | tuple[float, ...]) -> list[tuple[str, st
 
 def test_finite_size_energy_row_matches_scalar_bits() -> None:
     kwargs = {"d_inc": 1.3, "d_refl": 2.1, "c": 343.0}
+    row = finite_reflector.plain_float_row(AXIS)
+    assert row is not None and bool(np.all(row > 0.0))  # 前提：整列算法的條件成立（全是一般正浮點數）
     fast = finite_size_energy(AXIS, FACE, (0.3, -0.2, -0.9), **kwargs)
     slow = finite_size_energy(_scalars(AXIS), FACE, (0.3, -0.2, -0.9), **kwargs)
     assert any(0.0 < v < 1.0 for v in fast)  # 前提：截止頻率落在軸上，兩段都走到
@@ -63,3 +68,21 @@ def test_bad_cell_still_reports_the_first_bad_cell() -> None:
     with pytest.raises(ValueError, match="有限尺寸能量比須在零到一之間"):
         furniture_path_pressure(AXIS, dist_m=3.0, c=343.0, refl_per_freq=(0.5 + 0j,) * len(AXIS),
                                 energy_factors=energy)
+
+
+def test_bad_frequency_and_impedance_cells_still_report_the_original_message() -> None:
+    """另兩支整列算法遇到壞格（頻率零、阻抗負）也退回逐格，照原本的訊息報。"""
+    axis = AXIS[:10] + (0.0,) + AXIS[11:]
+    with pytest.raises(ValueError, match="頻率"):
+        finite_size_energy(axis, FACE, (0.3, -0.2, -0.9), d_inc=1.3, d_refl=2.1, c=343.0)
+    impedances = (400.0,) * 10 + (-1.0,) + (400.0,) * (len(AXIS) - 11)
+    with pytest.raises(ValueError, match="家具阻抗"):
+        furniture_reflection_coefficients(impedances, cos_theta=0.5, rho_c=411.6)
+
+
+@pytest.mark.parametrize("delay_s", (3.71 / 343.0, 0.0123456789, 1.0e-4))
+def test_phase_row_matches_cmath_exp_bits(delay_s: float) -> None:
+    """鏡像路的相位整列算（純虛數指數）跟逐格 ``cmath.exp(complex(0, -ω·τ))`` 逐位相同。"""
+    omega = 2.0 * np.pi * np.asarray(AXIS)
+    slow = tuple(cmath.exp(complex(0.0, -float(w) * delay_s)) for w in omega)
+    assert _bits(tuple(_phase_row(omega, delay_s).tolist())) == _bits(slow)

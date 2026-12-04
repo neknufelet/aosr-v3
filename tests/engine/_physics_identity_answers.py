@@ -212,4 +212,5 @@ PYTHON_MINOR = (3, 12)
 # 老闆 12-04 高頻改整批算 物理變更（對舊的逐組逐頻路只差捨入，雙精度最大絕對差約 2e-15）：0.5 Hz 密軸早期路改成
 # 全部聲源×座位一次建表、一次編譯的陣列版（新模組 geometric_early_dense，經 geometric_early_jax、amplitude_jax 進閉包）；
 # runtime 加逐執行緒的雙精度區段；指向性倍率表與家具路徑三支改整列算（逐位不變）。閉包多三支，資料清單不變；正式重算。
-CODE_DIGEST = "03146a393f6a9964ecbe816c9e833a0a9c201a0e5e4a1d5b080b6a0ac1a0727f"
+# 同一支審查修補：整批那支改成求解時才載入（物理層載入時不帶 JAX）、補說明文字；閉包不變，重算。
+CODE_DIGEST = "2bcb9fedfd62d6bb436d70b248100584e43e38065eb462df53b8ca4a3a3730c7"

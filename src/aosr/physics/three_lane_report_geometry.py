@@ -17,7 +17,6 @@ from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.report_source import SourceModelSpec
 from aosr.physics.three_lane_report_materials import _scattering_by_name
-from aosr.physics.geometric_early_dense import solve_dense_early_lanes
 
 
 def _solve_geometric_report_lane(
@@ -131,7 +130,10 @@ def solve_dense_report_lanes(
     """0.5 Hz 密軸早期路：一間房全部聲源×座位一次建常數、一次求值（:func:`solve_dense_early_lanes`，老闆 12-04）。
 
     逐組那一支 :func:`_solve_dense_geometric_report_lane` 留給單組考卷與對照；報表一律走這一支。
-    構造牆的說明併進 ``notes_by_wall``（全部組實際打到的角一起求一次）。"""
+    構造牆的說明併進 ``notes_by_wall``（全部組實際打到的角一起求一次）。
+    陣列核心要 JAX：求解時才載入，物理那一層載入時不帶 JAX（行程的 JAX 設定要在第一次載入前寫好）。"""
+    from aosr.physics.geometric_early_dense import solve_dense_early_lanes
+
     reflection = lane_reflection_sources(materials_by_wall, GEOMETRIC_BAND_FREQUENCIES_HZ,
         rho_c_pa_s_per_m=rho_c_pa_s_per_m, sound_speed_m_s=sound_speed_m_s, density_kg_m3=density_kg_m3,
         notes_by_wall=notes_by_wall, surface_zones_by_wall=surface_zones_by_wall, room=room)
