@@ -50,6 +50,7 @@ CLOSURE = (
     'aosr.physics',
     'aosr.physics.air_absorption',
     'aosr.physics.amplitude',
+    'aosr.physics.amplitude_jax',
     'aosr.physics.compare',
     'aosr.physics.crossover',
     'aosr.physics.fem_batch',
@@ -59,6 +60,8 @@ CLOSURE = (
     'aosr.physics.finite_reflector',
     'aosr.physics.furniture_paths',
     'aosr.physics.furniture_scene',
+    'aosr.physics.geometric_early_dense',
+    'aosr.physics.geometric_early_jax',
     'aosr.physics.geometric_lane',
     'aosr.physics.late_decay',
     'aosr.physics.late_energy',
@@ -206,4 +209,7 @@ PYTHON_MINOR = (3, 12)
 # 同一支審查修補（#1645 Codex 第一輪）：fem_sweep 加顯卡鎖、顯卡後段失敗改報顯卡錯；fem_slices 分片記顯卡收解上限。數字不變、閉包不變。
 # 同一支第二輪（物理核對）：顯卡修正目標 fem_gpu_refinement_target（2^-40）、修正量對齊形狀、分片記修正目標與只到收解上限的頻點；處理器數字不變、閉包不變。
 # 合主線 #1648 時把「至少修一步、殘差為零不除」帶進共用修正迴圈 fem_sweep.refine_to_limit；閉包不變。
-CODE_DIGEST = "d0ec7249fa5af6f49377ea8993f2af7a954ab8f2ca9e806860f229c8d32c8c28"
+# 老闆 12-04 高頻改整批算 物理變更（對舊的逐組逐頻路只差捨入，雙精度最大絕對差約 2e-15）：0.5 Hz 密軸早期路改成
+# 全部聲源×座位一次建表、一次編譯的陣列版（新模組 geometric_early_dense，經 geometric_early_jax、amplitude_jax 進閉包）；
+# runtime 加逐執行緒的雙精度區段；指向性倍率表與家具路徑三支改整列算（逐位不變）。閉包多三支，資料清單不變；正式重算。
+CODE_DIGEST = "03146a393f6a9964ecbe816c9e833a0a9c201a0e5e4a1d5b080b6a0ac1a0727f"
