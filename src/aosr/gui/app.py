@@ -46,7 +46,7 @@ from aosr.gui.search_best import BestCache, build_best_view
 from aosr.gui.home_view import home_routes
 from aosr.gui.room_model import RoomModels, room_model_routes
 from aosr.gui.room_model_high import RoomModelHigh, room_model_high_routes
-from aosr.gui.labels import RESULT_SCHEME_CHANGED_TEXT, RESULT_WAITING_TEXT, label_tables
+from aosr.gui.labels import RESULT_RUN_GONE_TEXT, RESULT_SCHEME_CHANGED_TEXT, RESULT_WAITING_TEXT, label_tables
 from aosr.gui.material_curves import material_curve_routes, range_check
 from aosr.gui.material_editor import material_routes
 from aosr.gui.params_view import params_routes
@@ -686,7 +686,8 @@ class GuiHandlers:
         if self._server_stale():
             return self._updated_response()
         path = self._result_path(run_id)
-        run_fields: dict[str, object] = dict(self.jobs.result_status(run_id).notice_fields())
+        run_status = self.jobs.result_status(run_id)
+        run_fields: dict[str, object] = dict(run_status.notice_fields())
         try:
             if not path.is_file():
                 raise FileNotFoundError(run_id)
@@ -721,6 +722,9 @@ class GuiHandlers:
         except FileNotFoundError as exc:
             # 還在算的那一筆結果檔還沒寫出來：帶計算狀態與一句「還在算」，結果頁照這句等、不當成讀取失敗。
             # 停止或失敗的那幾句講的是「結果檔寫出來了、留著供診斷」，檔案不在時不帶，照舊只回找不到。
+            # 失敗又收不到離開碼＝計算行程已經不在（伺服器判過）：說狀態不明、不帶計算代號，結果頁就不再等（審查 4a 19）。
+            if run_status.status == "failed" and run_status.exit_code is None:
+                return JSONResponse({"error": RESULT_RUN_GONE_TEXT, "run_unknown": True}, status_code=404)
             if run_fields.get("run_status") != "running":
                 return _bad(exc, 404)
             return JSONResponse({"error": str(exc), **run_fields, "waiting_text": RESULT_WAITING_TEXT}, status_code=404)

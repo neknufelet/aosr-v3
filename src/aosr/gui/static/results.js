@@ -351,6 +351,18 @@ function showRejection(response, data) {
   $("rerun").hidden = response.status !== 409 || !!data.server_notice || !data.rerun_url;
   if (!$("rerun").hidden) $("rerun").onclick = () => rerun(data.rerun_url, "rerun-state", $("rerun"));
 }
+// 計算行程已經不在（伺服器判的），或等滿上限還沒等到：不說「讀取失敗」，說這次計算的狀態不明、講原因，
+// 給回 01 打開這個方案的連結（那裡看得到還在算的那一筆、停得掉，或再算一次）；方案名從現成的計算紀錄拿，拿不到就只回 01（審查 4a 19）。
+async function showUnknown(reason, next) {
+  $("run-notice").hidden = true;
+  $("rejection").hidden = false;
+  $("rejection-title").textContent = "這次計算的狀態不明";
+  $("reject-reason").textContent = reason;
+  $("reject-next").hidden = false;
+  $("reject-restart").textContent = next;
+  const run = await fetch(`/api/runs/${resultId}`).then((response) => response.json()).catch(() => ({}));
+  if (typeof run.scheme_id === "string") $("reject-restart").href = `/?scheme=${encodeURIComponent(run.scheme_id)}`;
+}
 async function load() {
   let response, data;
   try {
@@ -362,6 +374,11 @@ async function load() {
   $("run-notice").hidden = !(waiting || data.run_notice);
   $("run-notice").textContent = waiting ? data.waiting_text : (data.run_notice || "");
   if (waiting) { window.setTimeout(pollWhileWaiting, WAITING_POLL_MS); return; }
+  if (!response.ok && data.waiting_text) {
+    showUnknown("等了超過一小時還沒有結果；伺服器那邊還記著「計算中」", "回 01 看這次計算");
+    return;
+  }
+  if (!response.ok && data.run_unknown) { showUnknown(data.error, "回 01 再算一次"); return; }
   if (!response.ok) { showRejection(response, data); return; }
   if (data.scheme_id) $("back-to-input").href = `/?scheme=${encodeURIComponent(data.scheme_id)}`;
   view = data; $("content").hidden = false;
