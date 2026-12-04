@@ -1511,7 +1511,7 @@ async function clearArchive(preview) {
 }
 async function loadArchiveList() {
   const data = await api("/api/archive");
-  const archive = $("archived"), list = $("archived-list");
+  const archive = $("archived");
   const packages = data.packages || [];
   const preview = data.clear_preview;
   $("clear-archive").hidden = !preview || (!preview.package_ids.length && !preview.run_ids.length);
@@ -1524,13 +1524,26 @@ async function loadArchiveList() {
   $("archive-none").hidden = !(archiveAsked && archive.hidden);
   archive.querySelector(".archive-scroll-note").hidden = archive.hidden;
   noteDrawerFocus();
-  const packageList = $("archived-packages-list"); packageList.replaceChildren();
   $("archived-packages").hidden = !packages.length;
   // 空畫面卡片那一句（5c 第二趟，設計洞 3）：只有舊的單筆封存結果（archive/results/）也要打得開抽屜。
   const legacy = data.results.length;
   $("empty-archived").hidden = !packages.length && !legacy;
   $("empty-archived").textContent = !legacy ? `救回刪掉的方案（${packages.length} 份）` :
     !packages.length ? `救回刪掉的結果（${legacy} 筆）` : `救回刪掉的方案（${packages.length} 份）與結果（${legacy} 筆）`;
+  $("legacy-archive").hidden = !data.results.length;
+  // 兩張表只照伺服器回的這兩份畫：跟上一次畫的一樣就不重畫（換到 04 那一下重讀，第 34 列）。重畫會把正在看、正在量的
+  // 那幾列整個換掉（#1653 雲端量日期量到已拿掉的那一格）；內容變了才換。
+  const drawn = JSON.stringify([packages, data.results]);
+  if (drawn !== archiveDrawn) {
+    drawArchiveRows(packages, data.results);
+    archiveDrawn = drawn;
+  }
+  keepDrawerFocus();
+}
+let archiveDrawn = null;  // 封存區兩張表上一次照哪一份畫的（伺服器回覆的 JSON）
+function drawArchiveRows(packages, results) {
+  const packageList = $("archived-packages-list"), list = $("archived-list");
+  packageList.replaceChildren();
   for (const item of packages) {
     const row = document.createElement("tr"); row.dataset.packageId = item.package_id;
     row.dataset.schemeId = item.scheme_id;
@@ -1550,16 +1563,14 @@ async function loadArchiveList() {
     else row.append(document.createElement("td"));
     packageList.append(row);
   }
-  $("legacy-archive").hidden = !data.results.length;
   list.replaceChildren();
-  for (const item of data.results) {
+  for (const item of results) {
     const row = resultRow(item, true);
     if (item.restore_available) rowButton(row, "救回", () => moveResult(item, true));
     else row.append(document.createElement("td"));
     rowButton(row, "永久刪除", () => deleteArchive(item, false), true);
     list.append(row);
   }
-  keepDrawerFocus();
 }
 async function loadResultList() {
   // 選單每份方案底下那一句白話跟著重讀（算完之後「電腦挑過材料」之類會變）；它讀不到只少那一句，不擋清單。
