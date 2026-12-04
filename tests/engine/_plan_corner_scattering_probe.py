@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import numpy as np
 
@@ -13,13 +14,14 @@ from aosr.runtime import configure_calculation_jax
 
 configure_calculation_jax()
 
-from aosr.geometry.shoebox import Wall  # noqa: E402
-from aosr.gradient.endpoint import scene_with_materials  # noqa: E402
-from aosr.gradient.six_category_chain import design_scattering  # noqa: E402
-from aosr.materials.construction_models import ConstantImpedance  # noqa: E402
-from aosr.materials.scattering import MaterialScattering  # noqa: E402
-from aosr.reporting.scheme import Scheme  # noqa: E402
-from tests.engine._six_category_plan_probe import constants, plan_case  # noqa: E402
+from aosr.geometry.shoebox import Wall
+from aosr.gradient.endpoint import scene_with_materials
+from aosr.gradient.six_category_chain import design_scattering
+from aosr.gradient.surface_design import SurfaceDesign
+from aosr.materials.construction_models import ConstantImpedance
+from aosr.materials.scattering import MaterialScattering
+from aosr.reporting.scheme import Scheme
+from tests.engine._six_category_plan_probe import constants, plan_case
 
 NEW = MaterialScattering(value=.9, source="考卷自填，不是真材料的數字")
 OWN = {"value": .3, "source": "考卷自填，不是真材料的數字"}
@@ -43,7 +45,7 @@ def measure(own: bool) -> dict[str, object]:
     designs = [SimpleNamespace(scattering=NEW if str(patch) == side else None) for patch in c.patch_ids]
     exported = Scheme.model_validate(scheme.model_dump(mode="json") | {"scene": scene_with_materials(
         scheme.scene, dict.fromkeys(Wall.all(), hard), scattering={side: NEW}).model_dump(mode="json")})
-    return {"searched": _rows(design_scattering(designs, c).scattering_by_patch),  # type: ignore[arg-type]
+    return {"searched": _rows(design_scattering(cast(list[SurfaceDesign], designs), c).scattering_by_patch),
             "exported": _rows(constants(exported).scattering_by_patch),
             "slanted": len(c.patch_ids) + [str(name) for name in c.fixed_patch_ids].index("back_left")}
 
