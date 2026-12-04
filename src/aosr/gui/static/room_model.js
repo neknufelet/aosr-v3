@@ -5,7 +5,8 @@
   // 顏色從外框的色票讀（app.css），深底上分得開；讀不到才用後面的備用色。
   const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
   const COLORS = [css("--c1", "#6fa8dc"), css("--c2", "#ef8a2e"), css("--c3", "#8fbf7f"), css("--c4", "#b39ddb")];
-  let model = null, timer = null, plot = null, activeRun = null, upload = 0, picks = 0;
+  // starting：還在等回覆的那一次「算低頻」的記號（沒有就是 null），stopPolling 會清掉。
+  let model = null, timer = null, plot = null, activeRun = null, upload = 0, starting = null;
   // 每份模型各自記著選好的材料（逐塊審主線第五步 Astra 5-03：修前換檔失敗或選回同一檔，每一層都重設成硬牆）。
   const drafts = new Map();
 
@@ -89,8 +90,9 @@
     $("facts").textContent = `網格 ${result.mesh.tetrahedra} 個四面體，空氣 ${result.mesh.volume_m3} m³，算了 ${result.seconds} 秒`;
   }
 
+  // 放掉這一份低頻工作：在輪詢的不再問，還在等起算回覆的那一次也不接（換房、改材料、重按都走這裡）。
   function stopPolling() {
-    clearInterval(timer); timer = null; activeRun = null;
+    clearInterval(timer); timer = null; activeRun = null; starting = null;
   }
 
   async function poll(runId) {
@@ -128,7 +130,6 @@
     const select = event.target.closest?.("select[data-layer]");
     if (!select || !model) return;
     drafts.set(model.id, {...drafts.get(model.id), [select.dataset.layer]: select.value});
-    picks += 1;
     const had = activeRun !== null || !$("result").hidden;
     stopPolling();
     $("result").hidden = true;
@@ -168,17 +169,19 @@
     document.querySelectorAll("#layers select").forEach((select) => { materials[select.dataset.layer] = select.value; });
     $("run").disabled = true;
     $("result").hidden = true;  // 這一跑算的是現在這一組材料：上一組的曲線先拿掉，重算失敗也不留著（Astra 5-01）
-    const asked = picks;
+    // 等回覆時換了房、改了材料（stopPolling 清掉記號）或又按了一次（換了記號），這一次的回覆成功失敗都不接
+    // （逐塊審主線第五步 Astra 5-08②：修前起算失敗晚到，把已換上、沒過檢查那一份的低頻鈕解鎖，蓋掉「沒過檢查」）。
+    const mine = starting = {};
     try {
-      const forModel = model.id;
-      const job = await call(`/api/room-models/${forModel}/runs`, {materials});
-      if (!model || model.id !== forModel) return;  // 等回應時換了房
-      if (asked !== picks) { $("run").disabled = !model.ok; return; }  // 等回應時改了材料：這一跑不是現在這一組
+      const job = await call(`/api/room-models/${model.id}/runs`, {materials});
+      if (starting !== mine) return;
       $("state").textContent = job.display_text || "計算低頻中";
       stopPolling();
       activeRun = job.run_id;
       timer = setInterval(() => poll(job.run_id), 3000);
     } catch (error) {
+      if (starting !== mine) return;
+      starting = null;
       $("run").disabled = false;
       $("state").textContent = error.message;
     }
