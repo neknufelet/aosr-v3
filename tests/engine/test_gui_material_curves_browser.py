@@ -73,6 +73,7 @@ def test_redraw_uses_unsaved_form_values_and_says_when_the_curve_is_stale(tmp_pa
         state = page.locator("#curve-state")
         page.locator("#new-fixed").click()
         page.locator("#fixed-kind").select_option("assembly")  # 「填一張實測表」開的是實測表（g2 A35）：多層構造要自己選
+        page.locator("#curve-redraw").click()  # 換種類只標「表單改過」不重算：按重畫才拿到多層構造那一份「還沒填齊」
         expect(state).to_have_text("表單還沒填齊，曲線畫不出來：數字從哪來：必填；出處與條件：不可空白；"
                                    "多層構造›第 1 層›多孔層›層厚度：必填；多層構造›第 1 層›多孔層›流阻：必填", timeout=COMPUTED_MS)
         expect(page.locator("#curve-chart canvas")).to_have_count(0)
