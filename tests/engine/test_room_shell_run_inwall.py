@@ -1,0 +1,39 @@
+"""自訂房間低頻子行程（room_shell_run）收喇叭的兩個邊界：嵌牆喇叭差一點點穿到牆後、喇叭跟主聽位疊在一起。
+
+房間是 test_room_shell 的 good_room（考卷自編的 5 × 4 × 3 公尺長方體加一片天雲），讀檔那一步換成直接給它；網格切到 20 Hz
+（``max_frequency_hz`` 本來就是給考卷切小網格用的），只算一個頻點。"""
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from aosr.geometry.room_shell import Placement, RoomShell
+from aosr.reporting import room_shell_run
+from tests.engine.test_room_shell import good_room
+
+_SMALL_MESH_HZ = 20.0
+
+
+def _run(monkeypatch: pytest.MonkeyPatch, room: RoomShell) -> dict[str, object]:
+    monkeypatch.setattr(room_shell_run, "read_rhino_room", lambda *_args: room)
+    return room_shell_run.run({"model_path": "unused.3dm", "material_by_layer": {}},
+                              max_frequency_hz=_SMALL_MESH_HZ, engine_commit="a" * 40)
+
+
+def test_an_in_wall_speaker_just_behind_the_wall_still_gets_a_curve(monkeypatch: pytest.MonkeyPatch) -> None:
+    """逐塊審主線第五步 Astra 5c 5-10：嵌牆喇叭的聲學中心因轉檔落在牆後 0.05 mm，匯入容差內照收（test_room_shell 有一題）；
+    修前低頻拿原座標去網格取值，判在網格外丟「Point is outside of the mesh」，整份工作失敗。"""
+    behind = Placement("SPK_INWALL", (-0.00005, 2.0, 1.2), (1.0, 0.0, 0.0))
+    result = _run(monkeypatch, replace(good_room(), speakers=(behind,)))
+    curves = result["curves"]
+    assert isinstance(curves, list) and len(curves) == 1
+
+
+def test_a_speaker_on_the_main_seat_is_refused_like_the_high_lane(monkeypatch: pytest.MonkeyPatch) -> None:
+    """逐塊審主線第五步 agy R2-04：喇叭跟主聽位放在同一點，匯入與低頻都不擋，低頻照算出一條隨網格漂的假曲線；
+    高音那一支（room_shell_high_run）同一種模型會拒算、點名喇叭。"""
+    room = good_room()
+    on_seat = Placement("SPK_BOOKSHELF", room.seats[0].position, (1.0, 0.0, 0.0))
+    with pytest.raises(ValueError, match="喇叭 1"):
+        _run(monkeypatch, replace(room, speakers=(on_seat,)))
