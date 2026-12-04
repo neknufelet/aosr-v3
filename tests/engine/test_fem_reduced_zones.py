@@ -329,7 +329,7 @@ def test_gradient_gate_accepts_validated_partitioned_model(zoned_model: reduced.
     save_validation_receipt(path, report, rulers=run.holdout_rulers(), seconds=1.0)
     loaded = run.gated_surrogate(path, mesh_hash=zoned_model.mesh_hash, physics_identity=zoned_model.physics_identity,
         points=run.SchemePoints(points_hex(zoned_operators.source_points), points_hex(zoned_operators.receiver_points)),
-        purpose="music_stereo")
+        purpose="dedicated_two_channel_listening_room")
     assert loaded.patch_keys == zoned_model.patch_keys
 
 

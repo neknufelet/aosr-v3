@@ -387,7 +387,8 @@ def test_build_passes_device_to_holdout_validation(operators: FullOperators, tmp
         seen.append(kwargs.get("device"))
         raise _Stop
 
-    job = SimpleNamespace(progress=_quiet_progress(), stage=tmp_path, workers=1, dense_threads=None, device="gpu")
+    job = SimpleNamespace(progress=_quiet_progress(), stage=tmp_path, workers=1, dense_threads=None, device="gpu",
+                          scheme=SimpleNamespace(purpose="dedicated_two_channel_listening_room"))
     prepared = SimpleNamespace(operators=operators, axis=AXIS, holdout=(WALLS[2],))
     monkeypatch.setattr(surrogate_build, "_identity_before_loading", lambda: "x")
     monkeypatch.setattr(surrogate_build, "_open", lambda args, identity: job)
