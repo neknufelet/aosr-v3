@@ -190,7 +190,9 @@ async function fetchZoneDesign(name) {
     const data = await api(`/api/designs/${encodeURIComponent(name)}`);
     const stored = designHasContent(data.design);
     const note = data.problems.length ? `設計設定有幾條跟方案對不上（下次儲存時拿掉）：${data.problems.join("；")}` : "";
-    return {design: data.design, stored, broken: false, note, version: {name, version: data.version ?? null}};
+    // schemeVersion：讀這一份做法時伺服器上的方案是哪一版（打開方案時拿來跟先讀到的方案比，app.js 的 openScheme）。
+    return {design: data.design, stored, broken: false, note, version: {name, version: data.version ?? null},
+            schemeVersion: data.scheme_version ?? null};
   } catch (error) {
     return {design: null, stored: false, broken: true, version: {name: null, version: null},
             note: `每一區的做法讀不到（${errorText(error)}）：這一頁改的做法不會存回去，免得蓋掉原本存的；先處理好再重新打開方案`};

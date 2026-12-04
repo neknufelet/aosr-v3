@@ -490,8 +490,11 @@ class DesignHandlers:
                     kept = without_zones(settings, moved) if settings is not None else None
                     # 網頁只看得到每一區的深度上限：房間、每面牆兩層先折進去（對不上方案那幾條照舊用原檔列）。
                     shown = fold_depths(kept, scheme) if kept is not None else DesignSettings(scheme_id=name)
+                    # scheme_version：讀這一份做法時方案是哪一版（同一把鎖裡，存方案進不來）。網頁打開方案是先讀方案、再另外讀做法，
+                    # 中間別的分頁存了就拼成兩版；拿這一格跟先讀到的方案版本比，不同就整組重讀（第五步 5b 5-11，app.js 的 openScheme）。
                     return JSONResponse({
                         "design": shown.model_dump(mode="json"), "version": file_version(self.data_dir / design_relative(name)),
+                        "scheme_version": file_version(self.data_dir / "schemes" / f"{name}.json"),
                         "modes": effective_modes(kept, scheme), "mode_words": MODE_WORDS,
                         "problems": [*mismatches(settings, scheme), *(moved_text(*pair) for pair in moved)]
                         if settings is not None else []})

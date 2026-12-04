@@ -964,10 +964,17 @@ async function openScheme(name, held = false, quiet = false) {
   let zoneState, version = null;
   if (!await changeInputScheme(async () => {
     // 方案讀得到才讀做法：做法那一頁要拿方案比對分區，方案壞了它也只會回錯，不多打一個注定失敗的請求。
-    const opened = await api(`/api/schemes/${encodeURIComponent(name)}`);
-    const [design, library] = await Promise.all([fetchZoneDesign(name), fetchZoneLibrary()]);
-    zoneState = {design, library}; version = opened.version ?? null;
-    return opened.scheme;
+    // 方案與做法分兩次讀，中間別的分頁存了這一份就拼成舊方案配新做法（第五步 5b 5-11）：做法那一頁回它讀的時候方案是哪一版，
+    // 跟先讀到的不同就整組再讀一次；再讀還對不上（那邊一直在存）就不打開、講原因，不拼。讀不到做法時沒有那一格，照舊。
+    for (let again = false; ; again = true) {
+      const opened = await api(`/api/schemes/${encodeURIComponent(name)}`);
+      const [design, library] = await Promise.all([fetchZoneDesign(name), fetchZoneLibrary()]);
+      const mixed = design.schemeVersion != null && opened.version != null && design.schemeVersion !== opened.version;
+      if (mixed && again) throw new Error(`「${name}」正在別的分頁存檔，方案與每一區的做法讀到不同版；等一下再打開一次`);
+      if (mixed) continue;
+      zoneState = {design, library}; version = opened.version ?? null;
+      return opened.scheme;
+    }
   }, held)) {
     // 存著的那一份現在檢查不過（或讀不出）：表單維持原樣，原因寫在訊息列（changeInputScheme 剛寫的），也寫在「打開」旁邊。
     if (!quiet) sayBeside("open-note", `沒有打開「${name}」：${$("messages").textContent}`, "notice");
