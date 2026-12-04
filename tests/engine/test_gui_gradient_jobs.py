@@ -369,6 +369,24 @@ def test_one_job_at_a_time_on_the_whole_machine(tmp_path: Path) -> None:
     assert jobs.preview(NAME, GradientRequest())["busy"] == first["job_id"]
 
 
+def _endpoint_clearing_stale_phase(jobs: GradientJobs, launcher: FakeLauncher, folder: Path, job_id: str,
+                                   monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    """#1384 審查：上一跑留下的段落檔，按跑終點就清掉，而且在開新行程之前（新行程還沒起來前不准顯示舊段落）。"""
+    stale = folder_files.EndpointPhase(phase="six_category", started_at="2026-11-29T18:11:57+08:00")
+    (folder / folder_files.ENDPOINT_PHASE_FILE).write_text(stale.model_dump_json(), encoding="utf-8")
+    stale_at_launch: list[bool] = []
+    launch = launcher.launch
+
+    def launching(unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
+        stale_at_launch.append((folder / folder_files.ENDPOINT_PHASE_FILE).exists())
+        launch(unit, argv, env=env, cwd=cwd)
+    monkeypatch.setattr(launcher, "launch", launching)
+    view = jobs.endpoint(job_id)
+    monkeypatch.setattr(launcher, "launch", launch)
+    assert stale_at_launch == [False], "舊段落檔要在開新行程之前就清掉"
+    return view
+
+
 def test_stop_marker_then_resume_then_endpoint_then_done(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """整條：搜尋中有進度、停止放記號（不砍服務）、離開碼 3 是已停止、接續換新服務名、做完跑終點、終點做完。"""
     data_dir = _data(tmp_path)
@@ -392,19 +410,7 @@ def test_stop_marker_then_resume_then_endpoint_then_done(tmp_path: Path, monkeyp
     assert unit.endswith("-1") and argv[-3:] == ["resume", str(folder), "--compute-check"] and view["state"] == "searching"
     _finish(data_dir, launcher, view, 0)
     assert jobs.get(str(view["job_id"]))["state"] == "searched"
-    # #1384 審查中 2：上一跑留下的段落檔，按跑終點就清掉，新行程還沒起來前不准顯示舊段落。
-    stale = folder_files.EndpointPhase(phase="six_category", started_at="2026-11-29T18:11:57+08:00")
-    (folder / folder_files.ENDPOINT_PHASE_FILE).write_text(stale.model_dump_json(), encoding="utf-8")
-    stale_at_launch: list[bool] = []
-    launch = launcher.launch
-
-    def launching(unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
-        stale_at_launch.append((folder / folder_files.ENDPOINT_PHASE_FILE).exists())
-        launch(unit, argv, env=env, cwd=cwd)
-    monkeypatch.setattr(launcher, "launch", launching)
-    view = jobs.endpoint(str(view["job_id"]))
-    monkeypatch.setattr(launcher, "launch", launch)
-    assert stale_at_launch == [False], "舊段落檔要在開新行程之前就清掉"
+    view = _endpoint_clearing_stale_phase(jobs, launcher, folder, str(view["job_id"]), monkeypatch)
     unit, argv, _, _ = launcher.launched[-1]
     assert unit.endswith("-2") and argv[-5:] == ["endpoint", str(folder), "--device", "gpu", "--compute-check"]
     assert view["state"] == "endpoint_running" and view["state_text"] == "終點計算中（完整模型重算）"

@@ -18,6 +18,7 @@ from tests.engine._scheme_cache import bitwise_equal
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.geometry.shoebox import Wall
 from aosr.gradient import endpoint
+from aosr.gradient import folder_files
 from aosr.gradient import material_gradient as gradient_search
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import endpoint_run, run
@@ -102,8 +103,8 @@ def test_endpoint_writes_record_bound_to_result_and_ledger_files(runs: tuple[Pat
     # #1384：六類評分對照有計時（印的那行與存的同一個數），段落檔停在最後一段。
     six_seconds = record.seconds.six_category
     assert six_seconds is not None and f"六類評分對照：改後、原牆各算一次高頻報告做完，{six_seconds:.1f} 秒" in str(case["stderr"])
-    assert endpoint_run.EndpointPhase.model_validate_json(
-        (folder / endpoint_run.ENDPOINT_PHASE_FILE).read_text(encoding="utf-8")).phase == "six_category"
+    assert folder_files.EndpointPhase.model_validate_json(
+        (folder / folder_files.ENDPOINT_PHASE_FILE).read_text(encoding="utf-8")).phase == "six_category"
 
 def test_endpoint_report_and_baseline_equal_direct_calls(runs: tuple[Path, Record]) -> None:
     """抓終點接錯輸入（θ、設計、評分設定、空氣、軸）、基準用了替身或不是方案原本的六面：探針同一行程裡產品入口

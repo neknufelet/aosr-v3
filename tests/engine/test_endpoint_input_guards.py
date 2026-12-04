@@ -152,7 +152,7 @@ def test_endpoint_phase_file_starts_fresh_and_names_the_running_phase(tmp_path: 
     (tmp_path / folder_files.ENDPOINT_PHASE_FILE).write_text(stale.model_dump_json())
     seen: list[str] = []
     stale_at_read: list[bool] = []
-    read_project = endpoint_run.read_project
+    read_project = run.read_project
 
     def reading(folder: Path) -> object:
         stale_at_read.append((folder / folder_files.ENDPOINT_PHASE_FILE).exists())
