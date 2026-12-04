@@ -101,7 +101,10 @@
       if (data.status === "running") return;
       stopPolling();
       $("run").disabled = false;
-      if (data.result) draw(data.result);
+      // 畫圖拋錯在這裡接住、說一句：上面已停輪詢，丟到下面的 catch 會被當成過期回覆吞掉，畫面空白沒原因（逐塊審主線第五步 Astra 5-17）。
+      if (data.result) {
+        try { draw(data.result); } catch (error) { $("result").hidden = true; $("state").textContent = "畫圖失敗：" + error.message; }
+      }
     } catch (error) {
       if (runId !== activeRun) return;
       stopPolling();
