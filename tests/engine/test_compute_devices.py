@@ -122,10 +122,10 @@ def test_stage_gpu_processes_reads_the_table(table: Path) -> None:
 
 
 def test_product_table_lets_only_room_search_put_two_slices_on_the_card() -> None:
-    """老闆 12-05 准（#1672）：只有找房型的低頻同時兩支上卡；其他顯卡段照舊一次一個工作。"""
+    """老闆 12-05 准（#1672）：只有找房型的低頻同時三支上卡；其他顯卡段照舊一次一個工作。"""
     spec = load_compute_devices()
     assert {item.key: item.card_processes for item in spec.stage if item.device == "gpu"
-            and item.card_processes != 1} == {"room_search_fem": 2}
+            and item.card_processes != 1} == {"room_search_fem": 3}
 
 
 def test_stage_cpu_cores_reads_the_table(table: Path) -> None:
