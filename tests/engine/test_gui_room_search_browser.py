@@ -149,10 +149,8 @@ def test_a_late_check_from_the_mode_change_does_not_cover_the_warning(
         expect(page.locator("#room-search-list button")).to_have_count(len(_top(folder)))
         other = "listening" if searched != 1.05 else "working"
         held: list[Route] = []
-        asked: list[Route] = []
 
         def hold_first(route: Route) -> None:
-            asked.append(route)
             if held:
                 route.continue_()
             else:
@@ -164,13 +162,17 @@ def test_a_late_check_from_the_mode_change_does_not_cover_the_warning(
         expect(page.locator(f"#shortcut-{other}")).to_have_attribute("aria-pressed", "true")
         page.wait_for_function("!inputBusy")
         assert len(held) == 1
+        # 壓著那一次是第幾號（refreshPlan 開頭取的 planSeq）：回來時比這一把，不是最新就整筆丟掉。
+        turn = page.evaluate("planSeq")
         page.locator("#to-step-02").click()
         warning = "這幾間是照另一個模式搜的"
         expect(page.locator("#messages")).to_contain_text(warning)
         shown = "planShownFor.scheme === scheme && planShownFor.revision === editRevision"
         assert not page.evaluate(shown), "頂條要還在等換模式那一次檢查，下面等的才是它晚回來那一下"
-        # 中間要是又問了一次，壓著那一次就不是最新、回來整筆丟掉，下面幾行會沒考到就過：只准問過壓著的那一次。
-        assert len(asked) == 1
+        # 中間要是又取了一次號（又問了一次檢查），壓著那一次就不是最新、回來整筆丟掉，下面幾行會沒考到就過。
+        # 比號碼、不數請求：自動存檔每秒那一下存之前也問 /api/plan（autosavePlanCheck），它不取號、不動頂條，
+        # 落在這段空檔裡是運氣（雲端 #1637 shard-d 數到 2），不是壓著那一次被作廢。
+        assert page.evaluate("planSeq") == turn
         with page.expect_response("**/api/plan"):
             held[0].continue_()
         page.wait_for_function(shown)
