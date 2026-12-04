@@ -237,3 +237,23 @@ def test_air_is_constant_and_zero_preserves_family_bitwise(run: dict[str, object
     """空氣不能參與反傳，零空氣不能改動既有晚期陣列。"""
     np.testing.assert_array_equal(np.asarray(run["air_gradient"]), 0.0)
     assert run["zero_air_bitwise"] is True
+
+
+def test_constant_absorption_takes_zero_real_part_like_cpu() -> None:
+    """#1468 包戊 F2：固定阻抗的 JAX 換算跟 CPU 那支（complex_random_incidence_absorption）同一條規則。
+
+    實部 ≥ 0 且 Z ≠ 0 收下，實部 0（只存不吸）吸音率恰為 0；Z＝0、實部負照舊失效。修前實部 0 被當成失效、值是 NaN。
+    """
+    import jax.numpy as jnp
+
+    from aosr.materials.catalog_absorption import complex_random_incidence_absorption
+    from aosr.physics.late_family_jax import constant_absorption_arrays
+
+    rho_c = 413.0
+    lossless = (complex(0.0, 900.0), complex(0.0, -300.0))
+    impedance = jnp.asarray([*lossless, 0j, complex(-1.0, 50.0), complex(2000.0, 50.0)])
+    result = constant_absorption_arrays(impedance, rho_c)
+    values = np.asarray(result.values)
+    assert np.asarray(result.invalid).tolist() == [False, False, True, True, False]
+    assert values[:2].tolist() == [complex_random_incidence_absorption(z / rho_c) for z in lossless] == [0.0, 0.0]
+    assert np.isnan(values[2]) and np.isnan(values[3]) and np.isfinite(values[4])

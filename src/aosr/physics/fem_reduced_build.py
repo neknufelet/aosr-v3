@@ -35,7 +35,7 @@ from aosr.physics.dense_threads import checked_dense_threads, dense_blas_threads
 from aosr.physics.fem_full_batch import FullSolveBatch, checked_device_workers, checked_workers
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 from aosr.physics.fem_reduced import (
-    BuildLedger, FullOperators, FullSolver, GreedyRound, ImpedanceRows, ReducedMatrices, ReducedModel,
+    BuildLedger, FullOperators, FullSolver, GreedyRound, ImpedanceRows, ReducedMatrices, ReducedModel, boundary_sum,
     checked_axis, elapsed_since, even_indices, fixed_fields, impedance_rows, input_hash, system_coefficients, walls_at,
 )
 from aosr.physics.fem_reduced_subspace import GrowingSubspace
@@ -137,9 +137,9 @@ class _Build:
             self.axis[index], walls, density_kg_m3=operators.density_kg_m3,
             sound_speed_m_s=operators.sound_speed_m_s, patch_keys=operators.patch_keys)
         fixed = operators.fixed_coefficients(self.axis[index])
-        system = matrices.stiffness - k_squared * matrices.mass + np.tensordot(coefficients, matrices.boundary, axes=1)
+        system = matrices.stiffness - k_squared * matrices.mass + boundary_sum(coefficients, matrices.boundary)
         if matrices.fixed_boundary is not None and len(fixed):  # 非長方形房間的斜牆（#1403 第四刀 e1）
-            system = system + np.tensordot(fixed, matrices.fixed_boundary, axes=1)
+            system = system + boundary_sum(fixed, matrices.fixed_boundary)
         coordinates = np.linalg.solve(system, matrices.sources.T)
         # 一次實數乘法重建實、虛部，避免 N×r 基底整份升成複數暫存。
         parts = basis @ np.concatenate((coordinates.real, coordinates.imag), axis=1)

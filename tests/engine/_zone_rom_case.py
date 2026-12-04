@@ -20,7 +20,9 @@ ROOM = Room(1.6, 1.2, 1.0)
 PARTITIONS: WallPartitions = {Wall.X0: (("right", (0.6, 1.2), (0.0, 1.0)),
                                         ("left", (0.0, 0.6), (0.0, 1.0)))}
 SETTINGS = load_reduced_model_settings(config_path("fem_reduced.toml")).model_copy(update={
-    "initial_impedance_count": 8, "initial_frequency_count": 4, "max_full_solves": 32})
+    "initial_impedance_count": 8, "initial_frequency_count": 4, "max_full_solves": 32,
+    # 釘值題的輸入雜湊錄在預設 1e-3 的時候；#1603 預設收到 1e-4，這裡釘住原值，雜湊不跟產品預設走。
+    "stop_residual": 1.0e-3})
 
 
 def operators() -> FullOperators:
