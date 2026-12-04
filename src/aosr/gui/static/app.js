@@ -1587,12 +1587,19 @@ async function loadResultList() {
 }
 // 抽屜裡的結果列：每次重讀清單、打開抽屜（「現在開著」跟著換）都重畫；勾選跟著計算代號留住（清單裡沒有了就放掉），
 // 游標放回同一列的同一顆（那一列不在了放原本在它下面、還在的第一列，home.js 的 keepDrawerFocus）。
+let resultRowsDrawn = null;  // 結果清單上一次照哪一份畫的（清單與開著的方案代號的 JSON）
 function drawResultRows() {
   const fresh = picked => resultRows.find(row => row.run_id === picked.run_id);
   dropCompare(picked => !fresh(picked));
   for (const side of ["a", "b"]) if (compareChoice[side]) compareChoice[side] = fresh(compareChoice[side]);
   noteDrawerFocus();
-  $("results-list").replaceChildren(...resultRows.map(item => resultRow(item)));
+  // 列只照清單與現在開著哪一份（「現在開著」那一註）畫：跟上一次畫的一樣就不換列（換到 04 那一下重讀，第 34 列；
+  // #1653 同一個洞），勾選與 A／B 由下面 drawCompareChoice 照記的那兩筆就地改。內容變了照舊整張換。
+  const drawn = JSON.stringify([resultRows, openedId]);
+  if (drawn !== resultRowsDrawn) {
+    $("results-list").replaceChildren(...resultRows.map(item => resultRow(item)));
+    resultRowsDrawn = drawn;
+  }
   const empty = !resultRows.length;
   $("results-empty").hidden = !empty || !resultsListed;
   // 空畫面（#1265 單元 5c）：頁底那顆「照現在牆上貼的算一次」不在畫面上，那一句改指卡片；有結果時卡片底下多一句打開抽屜。
