@@ -255,7 +255,9 @@ def _cell_list(node: object, where: str, n_freq: int) -> list[object]:
 
 
 def _frac(diff: float, bound: float) -> float:
-    """差／界線，界線為 0 且差非 0 回 inf。"""
+    """差／界線，界線為 0 且差非 0 回 inf；任一邊 NaN／無限大也回 inf（審查 6c-01：不准被 max 吃掉）。"""
+    if not math.isfinite(diff) or not math.isfinite(bound):
+        return float("inf")
     if bound == 0.0:
         return float("inf") if diff != 0.0 else 0.0
     return diff / bound
@@ -348,7 +350,7 @@ def compare_totals(
             reflected_tolerance_rel_floor,
         )
         for field, kind, difference, bound in measurements:
-            if difference > bound:
+            if not difference <= bound:  # NaN 也算超界
                 diffs.append(f"{field}[{i}] 超界：差 {difference!r} > 界線 {bound!r}")
                 _note_worst(kind, i, difference, bound)
             max_fractions[kind] = max(max_fractions[kind], _frac(difference, bound))
