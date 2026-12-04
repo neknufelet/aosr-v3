@@ -68,7 +68,7 @@ def trial_solve() -> None:
 
 
 class GPUFullSolver(FullSolver):
-    """沿用 FullSolver.system；每頻一次分解，全部喇叭以雙精度殘差通過才交回。"""
+    """沿用 FullSolver.system；每頻一次分解，至少一次雙精度殘差修正、全部喇叭以雙精度殘差通過才交回。"""
 
     def __init__(self, operators: FullOperators, *, max_relative_residual: float,
                  factor_factory: FactorFactory | None = None) -> None:

@@ -431,23 +431,43 @@ SYSTEM_2I = csr_matrix(np.eye(4, dtype=np.complex128) * 2.0)
 LOAD_2I = np.array([[1.0], [2.0], [3.0], [4.0]], dtype=np.complex128)
 
 
+class _StuckTwo(_ExactTwo):
+    """修正量永遠是零：殘差停在起點那個值，看修正迴圈在第幾步收（或修滿才收）。"""
+
+    def solve(self) -> NDArray[np.complex64]:
+        return np.zeros((4, 1), dtype=np.complex64)
+
+
 def _steps_at(epsilon: float, target: float | None = TARGET) -> int:
-    """雙精度的起點解跟精確解差 ε（相對殘差正好是 ε），看修正迴圈修幾步才收。"""
+    """雙精度的起點解跟精確解差 ε（相對殘差正好是 ε、修正不動它），看修正迴圈修幾步才收。"""
     from aosr.physics.fem_sweep import refine_to_limit
 
     start = LOAD_2I / 2 * (1.0 - epsilon)
     assert relative_residual(SYSTEM_2I, start[:, 0], LOAD_2I[:, 0]) == pytest.approx(epsilon, rel=1e-3)
-    _, steps = refine_to_limit(SYSTEM_2I, LOAD_2I, start, _ExactTwo(), limit=LIMIT, target=target,
+    _, steps = refine_to_limit(SYSTEM_2I, LOAD_2I, start, _StuckTwo(), limit=LIMIT, target=target,
                                frequency_hz=40.0, names=["左"])
     return steps
 
 
 def test_refinement_target_mutant_beyond_tolerance_is_red() -> None:
-    """殘差在目標內推 δ：不修就收；目標外推 δ：要再修一步（不能拿收解上限 1e-9 就收）。"""
-    assert _steps_at((1.0 - MUTANT_MARGIN) * TARGET) == 0
-    assert _steps_at((1.0 + MUTANT_MARGIN) * TARGET) == 1
-    # 收解上限與目標之間的殘差：沒有目標（建替身那一路）就收，有目標就再修。
-    assert TARGET < LIMIT and _steps_at(LIMIT / 2, target=None) == 0 and _steps_at(LIMIT / 2) == 1
+    """殘差在目標內推 δ：修完第一步就收（第 0 步的單精度解再好也不收，3c 1）；目標外推 δ：不收，修滿上限步數
+    才照收解上限收（不能拿收解上限 1e-9 就提早收）。"""
+    from aosr.physics.fem_sweep import MAX_REFINEMENT_STEPS
+
+    assert _steps_at((1.0 - MUTANT_MARGIN) * TARGET) == 1
+    assert _steps_at((1.0 + MUTANT_MARGIN) * TARGET) == MAX_REFINEMENT_STEPS
+    # 收解上限與目標之間的殘差：沒有目標（建替身那一路）第一步就收，有目標就修滿。
+    assert TARGET < LIMIT and _steps_at(LIMIT / 2, target=None) == 1 and _steps_at(LIMIT / 2) == MAX_REFINEMENT_STEPS
+
+
+def test_exact_start_still_refines_once_and_does_not_divide_by_zero() -> None:
+    """起點已是精確解（殘差剛好是零）：照樣要走一步才收，而且那一步不除以零（主線 #1648 的兩條，共用迴圈也守）。"""
+    from aosr.physics.fem_sweep import refine_to_limit
+
+    exact = LOAD_2I / 2
+    solution, steps = refine_to_limit(SYSTEM_2I, LOAD_2I, exact, _StuckTwo(), limit=LIMIT, target=TARGET,
+                                      frequency_hz=40.0, names=["左"])
+    assert steps == 1 and np.array_equal(solution, exact)
 
 
 def test_refinement_accepts_at_the_fail_limit_only_after_the_last_step() -> None:

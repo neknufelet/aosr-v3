@@ -205,4 +205,5 @@ PYTHON_MINOR = (3, 12)
 # 另有顯卡 cuDSS 單精度＋雙精度修正那一路）；閉包多 fem_sweep 一支，資料清單不變；正式 physics_identity_parts 重算。
 # 同一支審查修補（#1645 Codex 第一輪）：fem_sweep 加顯卡鎖、顯卡後段失敗改報顯卡錯；fem_slices 分片記顯卡收解上限。數字不變、閉包不變。
 # 同一支第二輪（物理核對）：顯卡修正目標 fem_gpu_refinement_target（2^-40）、修正量對齊形狀、分片記修正目標與只到收解上限的頻點；處理器數字不變、閉包不變。
-CODE_DIGEST = "f2724e5b542ddcbce7752c0a96ded552dec3b09e048ee0735ddeadebf6c583d9"
+# 合主線 #1648 時把「至少修一步、殘差為零不除」帶進共用修正迴圈 fem_sweep.refine_to_limit；閉包不變。
+CODE_DIGEST = "d0ec7249fa5af6f49377ea8993f2af7a954ab8f2ca9e806860f229c8d32c8c28"

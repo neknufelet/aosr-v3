@@ -69,7 +69,7 @@ def refine_to_limit(system: csr_matrix[np.complex128], loads: NDArray[np.complex
                     target: float | None = None) -> tuple[NDArray[np.complex128], int]:
     """單精度解交進來，雙精度殘差修正；回（解, 修了幾步）。
 
-    每一欄都 ≤ ``target`` 就收（不給 ``target`` 就是 ``limit``，建替身那一路照舊）；修滿 :data:`MAX_REFINEMENT_STEPS`
+    至少修一步（第 0 步的單精度解再好也不收，3c 1）；每一欄都 ≤ ``target`` 就收（不給 ``target`` 就是 ``limit``，建替身那一路照舊）；修滿 :data:`MAX_REFINEMENT_STEPS`
     步還沒到 ``target``、但每一欄都 ≤ ``limit`` 也收；超過 ``limit`` 或出現非有限數就報錯。
     ``loads``／``solution`` 是 (自由度, 右側數)；``factor`` 已分解好這一頻、第 0 步的解已解過。
     每一步把全部欄的殘差除以同一個最大值、轉單精度再解一次。
@@ -80,13 +80,16 @@ def refine_to_limit(system: csr_matrix[np.complex128], loads: NDArray[np.complex
         for name, residual in zip(names, residuals, strict=True):
             if not math.isfinite(residual) or (steps == MAX_REFINEMENT_STEPS and residual > limit):
                 raise RuntimeError(f"完整解殘差失常：{frequency_hz} Hz、喇叭 {name}、相對殘差 {residual}")
-        if all(residual <= goal for residual in residuals) or steps == MAX_REFINEMENT_STEPS:
+        # 第一次單精度解殘差已在上限內也不收（3c 1）：接近共振時單精度把負載的小量捨掉，殘差很小、座位聲壓卻差好幾倍；
+        # 至少做一次雙精度殘差修正才收。
+        if steps > 0 and (all(residual <= goal for residual in residuals) or steps == MAX_REFINEMENT_STEPS):
             return solution, steps
         residual_vector = loads - np.asarray(system @ solution, dtype=np.complex128)
         scale = float(np.max(np.abs(residual_vector)))
-        factor.reset_operands(b=np.asfortranarray((residual_vector / scale).astype(np.complex64)))
-        # 對齊成 solution 的形狀：分解器單一右側回一維時，(N, 1) + (N,) 會被廣播成 (N, N)（審查 #1645 agy 中 2）。
-        solution = solution + scale * np.asarray(factor.solve(), dtype=np.complex128).reshape(solution.shape)
+        if scale > 0.0:  # 殘差剛好是零（已是精確解）時修正量就是零，不除零
+            factor.reset_operands(b=np.asfortranarray((residual_vector / scale).astype(np.complex64)))
+            # 對齊成 solution 的形狀：分解器單一右側回一維時，(N, 1) + (N,) 會被廣播成 (N, N)（審查 #1645 agy 中 2）。
+            solution = solution + scale * np.asarray(factor.solve(), dtype=np.complex128).reshape(solution.shape)
     raise RuntimeError("完整解修正未收斂")
 
 
