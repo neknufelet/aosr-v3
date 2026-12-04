@@ -745,10 +745,15 @@ function resizeHandle(svg, wall, box, g) {
     const [left, , bottom] = screenBox(view, g.width, g.height, box);
     const others = drawnBoxes(wall).filter(other => other.id !== box.id);
     const previewMirror = mirrorPreview(svg, wall, g, box, () => followsEdit(wall, box.id));
+    // 只吸這一次拉動的邊，沒動的邊照原值（同 editSelected；逐塊審主線第五步 Astra 5a M10：修前四邊都吸，只往下拉，
+    // 左右兩邊也被吸到旁邊那一框的邊上、整框橫移）。
     const landing = e => {
       const [a, b] = pointerMetres(svg, e, g);
-      return snapEdges(wallBox(view, g.width, g.height, left, Math.max(left, gridSnap(a, g.width)), bottom,
-        Math.max(bottom, gridSnap(b, g.height)), box.id), others, g.width, g.height);
+      const typed = wallBox(view, g.width, g.height, left, Math.max(left, gridSnap(a, g.width)), bottom,
+        Math.max(bottom, gridSnap(b, g.height)), box.id);
+      const snapped = snapEdges(typed, others, g.width, g.height), tolerance = cutSpec().edge_merge_tol_m;
+      const edge = (axis, i) => Math.abs(typed[axis][i] - box[axis][i]) <= tolerance ? box[axis][i] : snapped[axis][i];
+      return {id: box.id, u_m: [edge("u_m", 0), edge("u_m", 1)], v_m: [edge("v_m", 0), edge("v_m", 1)]};
     };
     const preview = node("rect", {class: "zone-preview", ...bounds});
     svg.append(preview);
