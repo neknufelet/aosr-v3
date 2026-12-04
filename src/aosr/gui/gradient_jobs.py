@@ -818,7 +818,7 @@ class GradientJobs:
             if busy is not None:
                 raise JobBusy(busy)
             if action == "resume":
-                return self.view(self._launch(job, "resume", ["resume", str(folder)]))
+                return self.view(self._launch(job, "resume", ["resume", str(folder), "--compute-check"]))
             return self.view(self._launch(job, "endpoint", endpoint_arguments(folder, job.plan.request.device)))
 
     def resume(self, job_id: str) -> dict[str, object]:

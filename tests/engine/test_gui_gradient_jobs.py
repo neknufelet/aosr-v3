@@ -389,7 +389,7 @@ def test_stop_marker_then_resume_then_endpoint_then_done(tmp_path: Path) -> None
         jobs.endpoint(str(view["job_id"]))
     view = jobs.resume(str(view["job_id"]))
     unit, argv, _, _ = launcher.launched[-1]
-    assert unit.endswith("-1") and argv[-2:] == ["resume", str(folder)] and view["state"] == "searching"
+    assert unit.endswith("-1") and argv[-3:] == ["resume", str(folder), "--compute-check"] and view["state"] == "searching"
     _finish(data_dir, launcher, view, 0)
     assert jobs.get(str(view["job_id"]))["state"] == "searched"
     view = jobs.endpoint(str(view["job_id"]))

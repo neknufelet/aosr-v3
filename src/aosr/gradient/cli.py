@@ -184,6 +184,8 @@ def _parser() -> argparse.ArgumentParser:
                             "棉厚下上要是產品厚度；搜尋（起跑、換樣板、終點）在那一面用那一族時只在範圍裡調；不給照家族的範圍")
     resume = commands.add_parser("resume", help="接續")
     resume.add_argument("folder", type=Path)
+    resume.add_argument("--compute-check", action="store_true",
+                        help="接續前照規定表 compute_devices.toml 比對實際用什麼跑，不合就停下報錯（網頁開的每一跑都帶）")
     stop = commands.add_parser("stop", help="建立停止記號")
     stop.add_argument("folder", type=Path)
     endpoint = commands.add_parser("endpoint", help="終點：完整模型重算、原牆基準、匯出方案檔")
@@ -262,9 +264,17 @@ def checked_search_compute(device: Device) -> str:
 
 
 def _report_search_compute(args: argparse.Namespace) -> None:
-    """``--compute-check``：讀任何檔之前先比對第三階段搜材料用什麼跑，不合就停下（:func:`checked_search_compute`）。"""
-    if args.compute_check:
-        sys.stderr.write(f"第三階段搜材料 {checked_search_compute(args.device)}\n")
+    """``--compute-check``：讀任何檔之前先比對第三階段搜材料用什麼跑，不合就停下（:func:`checked_search_compute`）。
+
+    准用清單有固定材料時，開跑前那一道核對的裝置與工人數這時也已經知道（顯卡一律 1 個工人），先比一次、不合就在讀檔與組
+    完整模型之前停；真的開解時 :func:`_fixed_candidate_checks` 再比一次並印那一行。"""
+    if not args.compute_check:
+        return
+    from aosr.gradient.fixed_surfaces import fixed_targets_of, parse_allowed_targets
+
+    sys.stderr.write(f"第三階段搜材料 {checked_search_compute(args.device)}\n")
+    if fixed_targets_of(parse_allowed_targets(args.allowed)):
+        checked_fixed_compute(args.device, 1 if args.device == "gpu" else args.workers)
 
 
 def checked_fixed_compute(device: Device, workers: int) -> str:
@@ -774,6 +784,8 @@ def _resume(args: argparse.Namespace) -> int:
 
     folder = args.folder.resolve()
     project = run.read_project(folder)
+    if args.compute_check:
+        sys.stderr.write(f"第三階段搜材料 {checked_search_compute(project.device)}\n")
     with _locked(folder) as descriptor:
         current = physics_identity(capabilities=load_capabilities(project.capabilities_path),
                                    directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))

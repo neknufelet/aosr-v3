@@ -164,6 +164,58 @@ def test_search_check_on_cpu_reports_the_allowed_cores(monkeypatch: pytest.Monke
         cli.checked_search_compute("cpu")
 
 
+def _start_arguments(tmp_path: Path, *extra: str) -> list[str]:
+    return ["start", "--scheme", str(tmp_path / "s.json"), "--surrogate", str(tmp_path / "r.npz"), "--presets", ",".join(["none"] * 6),
+            "--purpose", "mixing", "--root", str(tmp_path / "root"), *extra]
+
+
+def test_start_check_stops_before_any_file_is_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """抓開跑比對被拿掉、或排在讀檔與組完整模型之後：處理器搜尋、准用只剩 1 核時一開始就停，方案檔與替身都還沒讀。"""
+    monkeypatch.setattr(compute_devices, "allowed_cpu_cores", lambda: 1)
+
+    def forbidden(*args: object, **kwargs: object) -> object:
+        pytest.fail("比對沒過就不准讀方案檔與替身")
+
+    monkeypatch.setattr(cli.StartInputs, "read", forbidden)
+    with pytest.raises(ComputeSpecMismatch, match="第三階段搜材料.*不准單核"):
+        cli._start(cli._parser().parse_args(_start_arguments(tmp_path, "--device", "cpu", "--compute-check")))
+
+
+def test_single_worker_fixed_check_on_cpu_stops_before_any_file_is_read(tmp_path: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """抓准用清單有固定材料、選處理器卻只開 1 個完整解工人（命令列預設）：搜尋那一段合格，固定材料核對那一段在讀檔前就停。"""
+    monkeypatch.setattr(compute_devices, "allowed_cpu_cores", lambda: 8)
+
+    def forbidden(*args: object, **kwargs: object) -> object:
+        pytest.fail("比對沒過就不准讀方案檔與替身")
+
+    monkeypatch.setattr(cli.StartInputs, "read", forbidden)
+    args = cli._parser().parse_args(_start_arguments(tmp_path, "--device", "cpu", "--allowed", "x0=fixed:a",
+                                                     "--compute-check"))
+    with pytest.raises(ComputeSpecMismatch, match="開跑前固定材料核對.*不准單核"):
+        cli._start(args)
+    assert cli.checked_fixed_compute("cpu", 4).startswith("實際：處理器 4 核")
+    with pytest.raises(ComputeSpecMismatch, match="不准單核"):
+        cli.checked_fixed_compute("cpu", 1)
+
+
+def test_resume_check_stops_before_the_lock_and_any_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """抓網頁開的接續沒帶比對：處理器接續、准用只剩 1 核，在拿鎖與開子行程之前就停。"""
+    from types import SimpleNamespace
+
+    from aosr.gradient import run
+
+    monkeypatch.setattr(run, "read_project", lambda folder: SimpleNamespace(device="cpu"))
+    monkeypatch.setattr(compute_devices, "allowed_cpu_cores", lambda: 1)
+
+    def forbidden(*args: object, **kwargs: object) -> object:
+        pytest.fail("比對沒過就不准拿鎖")
+
+    monkeypatch.setattr(cli, "_locked", forbidden)
+    with pytest.raises(ComputeSpecMismatch, match="不准單核"):
+        cli._resume(cli._parser().parse_args(["resume", str(tmp_path), "--compute-check"]))
+
+
 def test_fixed_check_on_gpu_tries_the_card_and_uses_one_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     """開跑前固定材料核對跟搜尋同一個裝置：顯卡先試解、1 個工人、完整解交顯卡；顯卡用不了就停，不退回處理器。"""
     from aosr.gradient import fixed_candidates, surrogate_coverage
