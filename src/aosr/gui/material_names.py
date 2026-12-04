@@ -22,7 +22,7 @@ from aosr.materials.construction_models import (
     AirLayer, Assembly, BoardLayer, ConstantImpedance, Layer, MeasuredImpedance, MountedOnWall, PorousLayer,
     SurfaceMaterial)
 from aosr.materials.library import ConstructionEntry, LibraryEntry, OptimizableEntry, fixed_surface
-from aosr.materials.scattering import MaterialScattering
+from aosr.materials.scattering import MaterialScattering, ScatteringBand
 
 COMPOSED_NOTE = "（依參數組名）"
 MOUNTED_NOTE = "貼在原牆上"
@@ -128,6 +128,12 @@ def material_name(material: SurfaceMaterial, library: Sequence[LibraryEntry]) ->
         return MaterialName(f"{kind_word(material.kind)}（{points[0].frequency_hz:g}–{points[-1].frequency_hz:g} Hz，"
                             f"{len(points)} 列）")
     return layers_name(material.layers, library)
+
+
+def scattering_numbers(scattering: MaterialScattering | None) -> tuple[float | None, tuple[ScatteringBand, ...] | None] | None:
+    """散射係數的數字（出處文字不算）：兩份算不算同一種散射都照這一份比——03 換材料（zone_modes 的 ``_same_scattering``）
+    與結果頁施工清單分行（build_list）同一套判法，只差出處文字的兩份不分成兩行（丙丁 Fable L1）。"""
+    return None if scattering is None else (scattering.value, scattering.bands)
 
 
 def scattered_material_name(material: SurfaceMaterial, scattering: MaterialScattering | None,

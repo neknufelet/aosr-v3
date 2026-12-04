@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from aosr.gui.material_names import material_name, scattered_material_name
+from aosr.gui.material_names import material_name, scattered_material_name, scattering_numbers
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_result import Baseline
 from aosr.materials.construction_models import (
@@ -127,7 +127,8 @@ def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntr
     # 散射不同也不併：阻抗相同、散射不同的兩種材料是兩種東西，面積不准全算到第一種（Astra 審第二步第 3 組 2-16）。
     groups: dict[tuple[str, str, str], list[_Piece]] = {}
     for piece in changed:
-        scattering = "" if piece.scattering is None else piece.scattering.model_dump_json()
+        # 散射只比數字、不比出處文字（跟 03 換材料同一套判法，丙丁 Fable L1）：只差出處的兩區照樣併成一行。
+        scattering = repr(scattering_numbers(piece.scattering))
         groups.setdefault((_name(piece, library), _method_key(piece.design), scattering), []).append(piece)
     names = wall_words(scheme) | CORNER_WORDS
 

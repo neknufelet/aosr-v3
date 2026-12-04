@@ -40,6 +40,7 @@ from starlette.routing import Route
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.gui.material_editor import plain_error, user_library_path
+from aosr.gui.material_names import scattering_numbers
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, legacy_replacement, placement
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.wall_words import draft_wall_words
@@ -302,10 +303,8 @@ def _replaced_record(choice: ZoneChoice, entry: LibraryEntry | None, change: Zon
 
 
 def _same_scattering(first: MaterialScattering | None, second: MaterialScattering | None) -> bool:
-    """兩份散射係數數字一樣嗎（出處文字不算）。"""
-    if first is None or second is None:
-        return first is second
-    return (first.value, first.bands) == (second.value, second.bands)
+    """兩份散射係數數字一樣嗎（出處文字不算；跟施工清單分行共用 :func:`scattering_numbers`）。"""
+    return scattering_numbers(first) == scattering_numbers(second)
 
 
 @dataclass(frozen=True)
