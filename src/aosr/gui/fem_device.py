@@ -16,10 +16,9 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from aosr.gui.params_view import advanced_text
+from aosr.reporting.fem_devices import FemStage, fem_cores
 from aosr.runtime import FemCompute, FemDevice
 
-# 選處理器（或模態檢查）時開幾核。裝置對照表（compute_devices.toml）合進主線後改讀表上那一格，這裡只留這一個數字。
-FEM_CPU_CORES: Final = 6
 SETTING_FILE: Final = "fem_device.json"
 DEVICES: Final = ("gpu", "cpu")
 
@@ -58,19 +57,19 @@ class FemDeviceSetting:
         Path(stream.name).replace(self.path)
         return chosen
 
-    def compute(self) -> FemCompute:
-        """低頻有限元素（算這間房、搜尋分片、自訂房間）交給子行程的那兩格。"""
-        return FemCompute(self.device(), FEM_CPU_CORES)
+    def compute(self, stage: FemStage) -> FemCompute:
+        """低頻有限元素（算這間房、搜尋、自訂房間）交給子行程的那兩格；核心數照規定表那一段（選處理器時才用得到）。"""
+        return FemCompute(self.device(), fem_cores(stage))
 
     @staticmethod
     def modal() -> FemCompute:
-        """模態檢查沒有顯卡路線：一律處理器多核。"""
-        return FemCompute("cpu", FEM_CPU_CORES)
+        """模態檢查沒有顯卡路線：一律處理器，核心數照規定表。"""
+        return FemCompute("cpu", fem_cores("modal_check"))
 
 
 def fem_device_routes(setting: FemDeviceSetting) -> list[Route]:
     async def read(request: Request) -> Response:
-        return JSONResponse({"device": setting.device(), "default": setting.default(), "cpu_cores": FEM_CPU_CORES})
+        return JSONResponse({"device": setting.device(), "default": setting.default(), "cpu_cores": fem_cores("room_run_fem")})
 
     async def write(request: Request) -> Response:
         try:
@@ -78,6 +77,6 @@ def fem_device_routes(setting: FemDeviceSetting) -> list[Route]:
             chosen = setting.set(body.get("device") if isinstance(body, dict) else None)
         except ValueError as error:
             return JSONResponse({"error": str(error)}, status_code=400)
-        return JSONResponse({"device": chosen, "default": setting.default(), "cpu_cores": FEM_CPU_CORES})
+        return JSONResponse({"device": chosen, "default": setting.default(), "cpu_cores": fem_cores("room_run_fem")})
 
     return [Route("/api/fem-device", read), Route("/api/fem-device", write, methods=["POST"])]

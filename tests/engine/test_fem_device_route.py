@@ -255,16 +255,34 @@ def test_search_parent_lays_out_slices_by_device(tmp_path: Path, fem_compute: Fe
     assert ("顯卡 1 張" if fem_compute.device == "gpu" else f"處理器 {slices} 核") in line
 
 
+def test_search_parent_refuses_a_one_core_layout(tmp_path: Path) -> None:
+    """選處理器卻只給一核：開分片之前規定表就擋下（不准單核），一支分片都不開。"""
+    from aosr.config.compute_devices import ComputeSpecMismatch
+    from tests.engine.test_search_worker import setup_worker
+    from tests.engine.test_search_worker_fem import slice_events
+
+    worker, jobs = setup_worker(tmp_path, {}, (0,))
+    worker.fem = FemCompute("cpu", 1)
+    with pytest.raises(ComputeSpecMismatch, match="不准單核"):
+        list(worker(jobs, 6))
+    assert slice_events(tmp_path) == []
+
+
 def test_search_cli_and_modal_children_get_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
     """搜尋行程從環境拿到裝置才交給分片；模態子行程一律處理器、核心數照搜尋行程那一格；沒寫的照舊不寫。"""
     from aosr.search import cli, modal_attach
 
-    monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("cpu", 1, explicit=False))
-    assert cli._fem() is None and modal_attach.modal_compute() is None
-    monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("gpu", 6))
-    monkeypatch.setattr(modal_attach, "fem_compute", lambda **_: FemCompute("gpu", 6))
-    assert cli._fem() == FemCompute("gpu", 6)
-    assert modal_attach.modal_compute() == FemCompute("cpu", 6)
+    from aosr.reporting.fem_devices import fem_cores
+
+    legacy = FemCompute("cpu", 1, explicit=False)
+    monkeypatch.setattr(runtime, "fem_compute", lambda **_: legacy)
+    monkeypatch.setattr(modal_attach, "fem_compute", lambda **_: legacy)
+    assert cli._fem("room_search_fem") is None and modal_attach.modal_compute() is None
+    monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("gpu", 3))
+    monkeypatch.setattr(modal_attach, "fem_compute", lambda **_: FemCompute("gpu", 3))
+    # 核心數不照環境那一格，照規定表那一段。
+    assert cli._fem("room_search_fem") == FemCompute("gpu", fem_cores("room_search_fem"))
+    assert modal_attach.modal_compute() == FemCompute("cpu", fem_cores("modal_check"))
 
 
 # ---- 命令列：顯卡不能用照實報錯、不寫分片 ----

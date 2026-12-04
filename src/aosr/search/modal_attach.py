@@ -12,6 +12,7 @@ from uuid import uuid4
 from aosr.reporting.modal_diagnosis import modal_identity
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from aosr.reporting.modal_lookup import key_from_scheme, save_diagnosis, scheme_scope_reason
+from aosr.reporting.fem_devices import fem_cores
 from aosr.runtime import FemCompute, child_process_env, fem_compute
 from aosr.reporting.scheme import Scheme
 from aosr.search.modal_record import (
@@ -110,9 +111,8 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
 
 
 def modal_compute() -> FemCompute | None:
-    """模態檢查子行程的裝置：一律處理器，核心數照搜尋行程拿到的那一格（#1639）；搜尋行程沒寫（手動）就不寫、子行程單緒。"""
-    own = fem_compute()
-    return FemCompute("cpu", own.cpu_cores) if own.explicit else None
+    """模態檢查子行程的裝置：一律處理器，核心數照規定表（#1639）；搜尋行程沒寫裝置（手動）就不寫、子行程單緒。"""
+    return FemCompute("cpu", fem_cores("modal_check")) if fem_compute().explicit else None
 
 
 def _compute(item: RoleInput, output: Path, *, cache_dir: Path, lock_fd: int | None,

@@ -12,7 +12,9 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiHandlers, GuiSettings
-from aosr.gui.fem_device import FEM_CPU_CORES, FemDeviceSetting, fem_device_routes
+from aosr.gui.fem_device import FemDeviceSetting, fem_device_routes
+from aosr.gui.jobs import JobManager
+from aosr.reporting.fem_devices import FemStage, fem_cores
 from aosr.runtime import FEM_CPU_CORES_VAR, FEM_DEVICE_VAR, FemCompute
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._modal_cases import scheme
@@ -21,10 +23,11 @@ from tests.engine._modal_cases import scheme
 def test_setting_defaults_to_gpu_and_remembers_cpu(tmp_path: Path) -> None:
     setting = FemDeviceSetting(tmp_path)
     assert setting.device() == setting.default() == "gpu"
-    assert setting.compute() == FemCompute("gpu", FEM_CPU_CORES)
+    # 核心數照規定表那一段（compute_devices.toml），這裡不另寫數字。
+    assert setting.compute("room_run_fem") == FemCompute("gpu", fem_cores("room_run_fem"))
     assert setting.set("cpu") == "cpu"
-    assert FemDeviceSetting(tmp_path).compute() == FemCompute("cpu", FEM_CPU_CORES)
-    assert FemDeviceSetting.modal() == FemCompute("cpu", FEM_CPU_CORES)
+    assert FemDeviceSetting(tmp_path).compute("room_model_fem") == FemCompute("cpu", fem_cores("room_model_fem"))
+    assert FemDeviceSetting.modal() == FemCompute("cpu", fem_cores("modal_check"))
     with pytest.raises(ValueError):
         setting.set("cuda")
     (tmp_path / "fem_device.json").write_text('{"device": "tpu"}', encoding="utf-8")
@@ -34,7 +37,7 @@ def test_setting_defaults_to_gpu_and_remembers_cpu(tmp_path: Path) -> None:
 
 def test_routes_read_and_change_the_one_setting(tmp_path: Path) -> None:
     client = TestClient(Starlette(routes=fem_device_routes(FemDeviceSetting(tmp_path))))
-    assert client.get("/api/fem-device").json() == {"device": "gpu", "default": "gpu", "cpu_cores": FEM_CPU_CORES}
+    assert client.get("/api/fem-device").json() == {"device": "gpu", "default": "gpu", "cpu_cores": fem_cores("room_run_fem")}
     changed = client.post("/api/fem-device", json={"device": "cpu"})
     assert changed.status_code == 200 and changed.json()["device"] == "cpu"
     assert client.get("/api/fem-device").json()["device"] == "cpu"
@@ -52,13 +55,15 @@ def test_every_web_fem_entry_hands_the_device_to_its_child(tmp_path: Path, monke
                                        startup_fingerprint="f", startup_physics_identity="p"))
     for device in ("gpu", "cpu"):
         handlers.fem_device.set(device)
-        expected = FemCompute(device, FEM_CPU_CORES)
-        for name, manager in (("jobs", handlers.jobs), ("archive", handlers.archive_jobs),
-                              ("room_models", handlers.room_models.manager)):
-            assert manager.fem is not None and manager.fem() == expected, name
-        assert handlers.search_jobs.fem is not None and handlers.search_jobs.fem() == expected
+        entries: tuple[tuple[str, JobManager, FemStage], ...] = (
+            ("jobs", handlers.jobs, "room_run_fem"), ("archive", handlers.archive_jobs, "room_run_fem"),
+            ("room_models", handlers.room_models.manager, "room_model_fem"))
+        for name, manager, stage in entries:
+            assert manager.fem is not None and manager.fem() == FemCompute(device, fem_cores(stage)), name
+        assert handlers.search_jobs.fem is not None
+        assert handlers.search_jobs.fem() == FemCompute(device, fem_cores("placement_search_fem"))
         assert handlers.modal_jobs.manager.fem is not None
-        assert handlers.modal_jobs.manager.fem() == FemCompute("cpu", FEM_CPU_CORES)
+        assert handlers.modal_jobs.manager.fem() == FemCompute("cpu", fem_cores("modal_check"))
 
     seen: list[dict[str, str]] = []
 
@@ -75,7 +80,7 @@ def test_every_web_fem_entry_hands_the_device_to_its_child(tmp_path: Path, monke
     with pytest.raises(_PopenReached):
         handlers.modal_jobs._start(scheme(), cache_only=False, result_id="test")
     assert [(env[FEM_DEVICE_VAR], env[FEM_CPU_CORES_VAR]) for env in seen] == [
-        ("gpu", str(FEM_CPU_CORES)), ("cpu", str(FEM_CPU_CORES))]
+        ("gpu", str(fem_cores("room_run_fem"))), ("cpu", str(fem_cores("modal_check")))]
     assert all(env["OMP_NUM_THREADS"] == "1" for env in seen)
 
 
@@ -84,7 +89,7 @@ def test_search_launch_carries_the_device(tmp_path: Path) -> None:
 
     launcher = FakeLauncher()
     search = _jobs(tmp_path, launcher)
-    search.fem = lambda: FemCompute("cpu", FEM_CPU_CORES)
+    search.fem = lambda: FemCompute("cpu", fem_cores("placement_search_fem"))
     search.start(NAME, _body())
     _, _, env, _ = launcher.launched[0]
-    assert (env[FEM_DEVICE_VAR], env[FEM_CPU_CORES_VAR]) == ("cpu", str(FEM_CPU_CORES))
+    assert (env[FEM_DEVICE_VAR], env[FEM_CPU_CORES_VAR]) == ("cpu", str(fem_cores("placement_search_fem")))

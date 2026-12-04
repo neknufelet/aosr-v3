@@ -673,11 +673,15 @@ def _execute_calculation(args: argparse.Namespace) -> int:
             return 1
     except RuntimeError as exc:
         # 指紋要先於計算程式載入，所以這裡等出錯才載入例外型別。
+        from aosr.config.compute_devices import ComputeSpecMismatch
         from aosr.physics.fem_sweep import FemDeviceUnavailable
-        if not isinstance(exc, FemDeviceUnavailable):
-            raise
-        sys.stderr.write(f"{exc}；要改用處理器請到「所有參數」頁把「低頻用哪個算」改成處理器\n")
-        return 1
+        if isinstance(exc, FemDeviceUnavailable):
+            sys.stderr.write(f"{exc}；要改用處理器請到「所有參數」頁把「低頻用哪個算」改成處理器\n")
+            return 1
+        if isinstance(exc, ComputeSpecMismatch):
+            sys.stderr.write(f"{exc}\n")
+            return 1
+        raise
 
 
 def _prepare_fem_device() -> None:

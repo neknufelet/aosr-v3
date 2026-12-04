@@ -1,9 +1,8 @@
-"""低頻有限元素實際怎麼算：每個入口一個呼叫點，跟「各段用顯卡還是處理器」那張表對（#1639）。
+"""低頻有限元素實際怎麼算：每個入口一個呼叫點，跟「各段用顯卡還是處理器」那張規定表對（#1639）。
 
 誰排版誰叫：搜尋那兩段由開分片的父行程（:class:`aosr.search.worker.SubprocessCompute`）叫一次，報它同時開了幾支、
 每支幾緒；算這間房、自訂房間、模態檢查是單一行程，在那個行程裡叫。交的是**實際**開的，不是想要的。
-表那一支（``aosr.config.compute_devices.checked_compute``）合進主線後接在 :func:`checked_fem_compute` 裡面；
-在那之前這裡只組「實際用了什麼」那一行，不擋。
+比對本身在 :func:`aosr.config.compute_devices.checked_compute`：不合就丟 ``ComputeSpecMismatch``，不改用別的裝置。
 """
 from __future__ import annotations
 
@@ -11,23 +10,22 @@ import sys
 from typing import Literal
 
 from aosr import runtime
+from aosr.config.compute_devices import ActualCompute, checked_compute, stage_cpu_cores
 
 FemStage = Literal["room_search_fem", "placement_search_fem", "room_run_fem", "room_model_fem", "modal_check"]
 
 
 def checked_fem_compute(stage: FemStage, *, device: runtime.FemDevice, processes: int, threads_per_process: int,
                         chosen_cpu: bool) -> str:
-    """回一行白話「實際：…」並寫到 stderr；表接上後不合就丟錯（顯卡段同時兩支以上、處理器一核等）。"""
-    if processes < 1 or threads_per_process < 1:
-        raise ValueError(f"{stage}：行程數與每行程緒數都要是正整數")
-    if device == "gpu":
-        line = f"{stage} 實際：顯卡 1 張（{processes} 行程）"
-    else:
-        reason = "（使用者選處理器）" if chosen_cpu else ""
-        line = (f"{stage} 實際：處理器 {processes * threads_per_process} 核"
-                f"（{processes} 行程 × {threads_per_process} 緒）{reason}")
-    sys.stderr.write(line + "\n")
+    """跟規定表比；合就回那一行白話並寫到 stderr，不合丟 ``ComputeSpecMismatch``（顯卡段同時兩支以上、處理器一核等）。"""
+    line = checked_compute(stage, ActualCompute(device, processes, threads_per_process, chosen_cpu=chosen_cpu))
+    sys.stderr.write(f"{stage} {line}\n")
     return line
+
+
+def fem_cores(stage: FemStage) -> int:
+    """這一段用處理器時開幾核：規定表上那一格（處理器段的 cpu_cores、顯卡段准退回的 downgrade_cpu_cores）。"""
+    return stage_cpu_cores(stage)
 
 
 def in_process_fem_compute(stage: FemStage) -> str | None:

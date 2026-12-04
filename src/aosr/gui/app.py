@@ -275,10 +275,10 @@ class GuiHandlers:
         # 低頻有限元素用哪個裝置（#1639）：整個網頁一個設定，每次開計算現讀、交給子行程。
         self.fem_device = FemDeviceSetting(self.data_dir)
         self.jobs = JobManager(self.data_dir, runner, settings.engine_commit, capabilities_path, save_views=True,
-                               fem=self.fem_device.compute)
+                               fem=lambda: self.fem_device.compute("room_run_fem"))
         self.archive_jobs = JobManager(self.data_dir / "archive", runner,
                                        settings.engine_commit, capabilities_path, save_views=True,
-                                       fem=self.fem_device.compute)
+                                       fem=lambda: self.fem_device.compute("room_run_fem"))
         # 兩區共用同一把鎖：讀清單、查狀態與搬動互斥，封存區只讀自己的計算紀錄。
         self.archive_jobs._lock = self.jobs._lock
         self.scheme_archive = SchemeArchive(self.jobs, searching=lambda name: self.search_jobs.live(name))
@@ -288,7 +288,7 @@ class GuiHandlers:
                                     fem=FemDeviceSetting.modal)
         room_model_runner = settings.room_model_runner or (sys.executable, "-m", "aosr.reporting.room_shell_run")
         self.room_models = RoomModels(self.data_dir, room_model_runner, settings.engine_commit, capabilities_path,
-                                      fem=self.fem_device.compute)
+                                      fem=lambda: self.fem_device.compute("room_model_fem"))
         high_runner = settings.room_model_high_runner or (sys.executable, "-m", "aosr.reporting.room_shell_high_run")
         self.room_model_high = RoomModelHigh(self.room_models, self.data_dir, high_runner, settings.engine_commit,
                                              capabilities_path)
@@ -299,7 +299,7 @@ class GuiHandlers:
         search_launcher = settings.search_launcher or settings.gradient_launcher or SystemdLauncher(memory_max=SEARCH_MEMORY_MAX)
         self.search_jobs = SearchJobs(self.data_dir, launcher=search_launcher, engine_commit=settings.engine_commit,
                                       capabilities=capabilities_path, scheme_lock=self.jobs._lock, others=lambda: self.gradient.active_job(),
-                                      fem=self.fem_device.compute)
+                                      fem=lambda: self.fem_device.compute("placement_search_fem"))
         self.startup_fingerprint = (settings.startup_fingerprint or
                                     calculation_fingerprint(capabilities_path=capabilities_path))
         self.startup_physics_identity = (settings.startup_physics_identity or
