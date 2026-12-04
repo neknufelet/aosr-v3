@@ -16,7 +16,7 @@ from aosr.gui.labels import LOW_FREQUENCY_AXES, speaker_label
 from aosr.gui.plan_view import plan_for
 from aosr.gui.result_view import frequency_responses_for
 from aosr.gui.search_view import _document, _reason, best_versions
-from aosr.reporting.result import PairResult, RESULT_SCHEMA_VERSION, SchemeResult
+from aosr.reporting.result import PairResult, RESULT_SCHEMA_VERSION, ResultOrigin, SchemeResult
 from aosr.reporting.display import FURNITURE_MODEL_NOTE, FURNITURE_REFLECTION_NOTE, level_db
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_one_result import StageOneResult
@@ -204,6 +204,27 @@ def _axis(document: dict[str, object]) -> str:
     return LOW_FREQUENCY_AXES[axis.value]
 
 
+def _origin_words(origin: ResultOrigin, search_id: str) -> str:
+    other = "" if origin.search_id == search_id else "另一場搜尋的"
+    if origin.kind == "search_placement_shift":
+        return f"{other}擺位挪動結果"
+    return other + ("原方案" if origin.trial_number is None else f"試算 {origin.trial_number}")
+
+
+def _check_origin(document: dict[str, object], search_id: str, candidate: str) -> None:
+    """帳本指的那一份要是檔裡那一份（審查 4a 05）：檔裡記的搜尋出處跟帳本的候選號、這場搜尋對不上，就整頁不畫。
+    出處是一般執行（run）的檔不帶搜尋身分、比不了，照舊放行（考卷的搜尋樣本就是這種）。"""
+    found = ResultOrigin.model_validate(document.get("origin"))
+    if found.kind == "run":
+        return
+    number = None if candidate == "baseline" else int(candidate)
+    expected = ResultOrigin(kind="search_baseline" if number is None else "search_candidate",
+                            search_id=search_id, trial_number=number)
+    if found != expected:
+        raise ValueError(f"結果檔不是帳本指的那一份：帳本指的是{_origin_words(expected, search_id)}，"
+                         f"檔裡寫的是{_origin_words(found, search_id)}")
+
+
 def build_best_view(path: Path, *, which: str | None, cache: BestCache, directivity: DirectivityDefaults) -> dict[str, object]:
     if which is not None and which not in {"search", "refine"}:
         raise ValueError("which 只接受 search（搜尋）或 refine（細算）")
@@ -220,6 +241,7 @@ def build_best_view(path: Path, *, which: str | None, cache: BestCache, directiv
         content = store.value.identity.purpose_settings.content
         stage_one = store.value.settings.stage == "stage_one_fem_only"
         document = cache.read(path / selected.result_file, stage_one=stage_one)
+        _check_origin(document, store.value.search_id, selected.candidate)
         axis = _chart(lambda: {"text": _stage_one_axis(document) if stage_one else _axis(document)})
         title += f"／{axis.get('text', axis['error'])}"
         charts = {"frequency": _chart(lambda: _stage_one_frequency(document) if stage_one else _frequency(document)),
