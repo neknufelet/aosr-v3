@@ -72,3 +72,29 @@ def test_only_the_cut_beyond_the_original_counts() -> None:
     project = _inset_project(0.8, {"x0": (4.0, 3.0, [Box("window", (0.5, 3.0), (1.0, 2.0))])})
     _, short = refit_walls(project_in(project, Room(6.0, 3.0, 3.0)), project)
     assert short == pytest.approx(0.8, abs=1e-9)
+
+
+def test_a_floor_zone_cut_by_the_plan_after_resizing_is_not_short() -> None:
+    # 地板分區照平面多邊形裁：房間換尺寸、內縮比例不變，地板被裁的量跟著變，但不是門窗放不下。
+    project = _inset_project(0.8, {"floor": (6.0, 4.0, [Box("rug", (0.0, 3.0), (0.0, 4.0)), Box("wood", (3.0, 6.0), (0.0, 4.0))])})
+    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 2.5)), project)
+    assert short == 0.0
+    plan = project.scene.plan
+    assert plan is not None
+    deeper = plan.model_copy(update={"left": plan.left.model_copy(update={"front_inset_m": 1.0, "back_inset_m": 1.0}),
+                                     "right": plan.right.model_copy(update={"front_inset_m": 1.0, "back_inset_m": 1.0})})
+    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 3.0), deeper, replace_plan=True), project)
+    assert short == 0.0
+
+
+@pytest.mark.parametrize("length", [6.5, 7.0, 9.0])
+def test_a_window_on_a_slanted_side_wall_still_fits_a_longer_room(length: float) -> None:
+    # 側牆前內縮 0.8、後不內縮：斜牆比外框長，窗整扇在牆上；房間加長斜得更少，不能算成多裁。
+    project = _inset_project(0.8, {"y0": (6.0, 3.0, [Box("window", (1.0, 3.0), (1.0, 2.0))])})
+    plan = project.scene.plan
+    assert plan is not None
+    side = plan.left.model_copy(update={"front_inset_m": 0.8, "back_inset_m": 0.0})
+    project = project.model_copy(update={"scene": project.scene.model_copy(update={
+        "plan": plan.model_copy(update={"left": side, "right": side})})})
+    _, short = refit_walls(project_in(project, Room(length, 4.0, 3.0)), project)
+    assert short == 0.0

@@ -211,7 +211,8 @@ def _cut_by_plan(project: Scheme) -> dict[tuple[str, str], tuple[float, float]]:
         for zone in cells:
             if isinstance(zone, RectangleZone) and not is_fill_id(zone.id):
                 height, width = zone.v_m[1] - zone.v_m[0], zone.u_m[1] - zone.u_m[0]
-                cuts[(wall, zone.id)] = (width - kept.get((wall, zone.id), 0.0) / height, width)
+                # 斜的側牆（前後內縮不同）比外框長，留下的面積會比門窗還大：負的不算裁掉（複查：不然直一點的房反而算多裁）。
+                cuts[(wall, zone.id)] = (max(0.0, width - kept.get((wall, zone.id), 0.0) / height), width)
     return cuts
 
 
