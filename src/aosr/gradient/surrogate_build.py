@@ -777,18 +777,22 @@ def _train_fixed(job: _Run, builder: ReducedModelBuilder, model: ReducedModel, p
 
 
 def _refuse_fixed(job: _Run, extension: _Extension) -> None:
-    """補訓練完還有候選沒過：照實寫判決（數字抄差最多的那一個候選的報告），不放進格子。"""
+    """補訓練完還有候選沒過：照實寫判決（數字抄差最多的那一個候選的報告；算不出有限數的那一格寫 None，3a 替-25），不放進格子。"""
     from aosr.gradient.run import holdout_rulers
 
     ledger = extension.model.ledger
     worst = max((verdict for verdict in extension.verdicts.values() if not verdict.passed),
                 key=lambda verdict: verdict.frequency_db)
     rulers = holdout_rulers()
+
+    def finite(by_seat: Mapping[str, float]) -> dict[str, float | None]:
+        return {seat: value if math.isfinite(value) else None for seat, value in by_seat.items()}
+
     _result(job.work, SurrogateResult(
         verdict="not_validated", message=_extension_failure(job, extension), stop_reason=ledger.stop_reason,
         full_solves=ledger.full_solves, rank=ledger.rank, build_seconds=ledger.seconds["total"], device=job.device,
         device_reason=job.device_reason,
-        frequency_db_by_seat=dict(worst.report.frequency_db_by_seat), band_db_by_seat=dict(worst.report.band_db_by_seat),
+        frequency_db_by_seat=finite(worst.report.frequency_db_by_seat), band_db_by_seat=finite(worst.report.band_db_by_seat),
         rulers={"frequency": rulers.frequency.value, "band": rulers.band.value}, within_contract=False,
         finished_at=time.time()))
 

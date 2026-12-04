@@ -153,8 +153,9 @@ class SurrogateResult(_Frozen):
     validation_seconds: float | None = None
     device: Literal["cpu", "gpu"] = "cpu"  # 這份替身的完整解在哪個裝置解的（#1591）；舊檔沒有這一格就是 CPU
     device_reason: str | None = None
-    frequency_db_by_seat: dict[str, float] = Field(default_factory=dict)
-    band_db_by_seat: dict[str, float] = Field(default_factory=dict)
+    # 每座位的差；固定材料核對算不出有限數的那一格寫 None（不可估，3a 替-25：修前整份判決寫不出來、整件變一般失敗）。
+    frequency_db_by_seat: dict[str, float | None] = Field(default_factory=dict)
+    band_db_by_seat: dict[str, float | None] = Field(default_factory=dict)
     # 留出材料分數誤差的最大值（#1603：准用看它與帶能量；逐頻只報不判）。舊檔沒有這一格；算不出有限數也是 None（判不過）。
     score_error: float | None = Field(default=None, ge=0.0)
     rulers: dict[str, float] = Field(default_factory=dict)
