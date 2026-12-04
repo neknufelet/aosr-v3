@@ -270,7 +270,8 @@ async function followBest() {
     const data = await getJson(`/api/search-jobs/${asked}/best/${trial}`);
     if (job?.job_id === asked && rooms?.best_trial === trial) live = {job: asked, trial, data};
   } catch {
-    // 讀不到就先不畫這一題（房間圖照樣換）；下一輪再問一次。
+    // 讀不到就收起來（房間圖照樣換），舊那一題也不留：不然每一輪重問時舊的又冒出來、房間圖一縮一放。下一輪再問一次。
+    if (job?.job_id === asked) live = null;
   } finally {
     if (liveAsked === key) liveAsked = null;
   }
@@ -484,7 +485,9 @@ window.renderRoomSearch = () => {
   if (savedName() !== followedName) {
     followedName = savedName();
     job = null; rooms = null; drawnFor = null;
+    live = null; liveAsked = null;  // 換了方案：上一份那一場的曲線不留（新方案沒存過名字時 follow 不會再畫）
     show(null);
+    renderLive();
     follow();
   }
   renderGo();

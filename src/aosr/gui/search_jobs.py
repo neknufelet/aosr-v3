@@ -574,7 +574,7 @@ class SearchJobs:
             raise ActionRefused("試算編號要是整數")
         try:
             return room_curve(self._done_folder(job_id), int(trial))
-        except (RoomSearchRefused, OSError) as error:
+        except (RoomSearchRefused, OSError, KeyError) as error:
             raise ActionRefused(str(error)) from error
 
     def best_curve(self, job_id: str, trial: str) -> dict[str, object]:
@@ -583,7 +583,7 @@ class SearchJobs:
             raise ActionRefused("試算編號要是整數")
         try:
             return best_curve(self._done_folder(job_id), int(trial))
-        except (RoomSearchRefused, OSError, ValueError) as error:
+        except (RoomSearchRefused, OSError, ValueError, KeyError) as error:
             raise ActionRefused(str(error)) from error
 
     def _placement_folder(self, job_id: str) -> Path:
