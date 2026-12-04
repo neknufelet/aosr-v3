@@ -91,6 +91,11 @@ function drawSchemeMenu() {
   $("all-schemes").textContent = `看全部方案（${names.length} 份）`;
 }
 function formHasEdits() { return runEdited || window.zonePageHasEdits(); }
+// 實測阻抗表草稿（measured.js）：還沒按套用、不在方案裡，自動存檔存不到；有貼表或填了量測條件就算沒存的改動，離開前要問
+// （逐塊審主線第二步「構造與實測輸入」高 2-07：修前打開別份方案不問，開好就把每一面的草稿清掉）。
+function measuredDraftsPending() {
+  return Object.values(measuredDrafts).some(draft => draft.paste.trim() || draft.source_and_conditions.trim());
+}
 // 換方案、離開這一頁之前先把還沒存的自動存一次（app.js 的 flushAutosave）。存不進去（圖面檢查沒過、伺服器不收）才問：
 // 取消（留下來改好）或不存走。回 false 時 leaveProblem 是空字串（使用者按了取消）。
 let leaveProblem = "";
@@ -100,9 +105,10 @@ async function canLeaveForm() {
   if (inputBusy) return true;
   await window.flushAutosave();
   // 等存檔的時候別的動作拿了鎖：照鎖頁那條路走（呼叫的人看 inputBusy 講被擋那一句），不問。
-  if (!formHasEdits() || inputBusy) return true;
+  if ((!formHasEdits() && !measuredDraftsPending()) || inputBusy) return true;
   const dialog = $("leave-edits");
-  $("leave-note").textContent = window.autosaveStuck() || "改的還沒存好";
+  $("leave-note").textContent = (formHasEdits() && window.autosaveStuck()) || (formHasEdits() ? "改的還沒存好"
+    : "實測阻抗表草稿還沒按「套用」，離開就不見了");
   dialog.returnValue = "cancel";
   dialog.showModal();
   await new Promise(resolve => dialog.addEventListener("close", resolve, {once: true}));
@@ -111,7 +117,7 @@ async function canLeaveForm() {
 function bindBars() {
   const guardLeave = event => {
     const link = event.target.closest?.("a[href]");
-    if (!link || event.defaultPrevented || link.hash || link.target === "_blank" || link.hasAttribute("download") || !formHasEdits()
+    if (!link || event.defaultPrevented || link.hash || link.target === "_blank" || link.hasAttribute("download") || !(formHasEdits() || measuredDraftsPending())
         || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     // 別的動作拿著鎖（存檔、開算）就不走：canLeaveForm 在鎖著時回真是給「打開」那條路自己講被擋的，連結沒有那一段（審查 #1443 第 5 條）。
@@ -121,6 +127,7 @@ function bindBars() {
       // 離開前那一次自動存檔可能把算過的那一份存成新的名字：帶著方案名字的連結換成現在開著的這一份（審查 #1443 第 6 條）。
       const target = new URL(link.href, location.href);
       if (target.searchParams.has("scheme") && openedId) target.searchParams.set("scheme", openedId);
+      window.leavingAsked = true;  // 問過了：app.js 的離頁那一問不再跳
       location.assign(target.href);
     });
   };

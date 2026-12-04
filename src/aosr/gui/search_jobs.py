@@ -48,6 +48,7 @@ from aosr.gui.gradient_jobs import (
 )
 from aosr.gui.material_editor import plain_error
 from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
+from aosr.gui.plan_view import plan_outline
 from aosr.gui.room_search import RoomSearchRefused, room_curve, room_rows, room_search_settings, stage_one_snapshot
 from aosr.gui.search_exec import Chain, ChainStep, StepName
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
@@ -172,7 +173,10 @@ def spoken_cloud_tilt(scheme: Scheme) -> float | None:
 
 
 def scheme_facts(scheme: Scheme) -> dict[str, object]:
-    """表單旁邊要給人看的方案事實：房間、主位、兩支喇叭現在在哪、喇叭類型、有沒有家具。"""
+    """表單旁邊要給人看的方案事實：房間、主位、兩支喇叭現在在哪、喇叭類型、有沒有家具。
+
+    非長方形房間（``scene.plan``，切角或推牆的地板）另給 ``plan_m``：地板的角（房間座標、逆時針），02 平面圖照它畫外框、
+    判周圍點出界（主線審查第一步第 34 條：修前只給外框，切掉的角畫成房內）；長方形房間不給這一鍵。"""
     room = scheme.scene.room_m
     front = front_wall_guess(scheme)
     setup = scheme.speaker_setup
@@ -198,7 +202,8 @@ def scheme_facts(scheme: Scheme) -> dict[str, object]:
             "furniture": len(scheme.furniture or ()),
             "has_cloud": any(item.kind == FurnitureKind.CEILING_CLOUD for item in scheme.furniture or ()),
             "cloud_tilt_default": DEFAULT_CLOUD_TILT_DEG.model_dump(), "cloud_tilt_deg": spoken_cloud_tilt(scheme),
-            "front_wall_guess": front, "seat_locked_note": SEAT_LOCKED_NOTE, "zoned": zoned}
+            "front_wall_guess": front, "seat_locked_note": SEAT_LOCKED_NOTE, "zoned": zoned,
+            **({"plan_m": outline} if (outline := plan_outline(scheme)) is not None else {})}
 
 
 class SearchJobs:
@@ -357,7 +362,14 @@ class SearchJobs:
             start_done = (self._steps(job.job_id) / f"{index}.start.exit.json").is_file()
             return "finishing" if step.kind == "resume" or start_done else "searching"
         if status == "vanished":
-            return "stopped" if step.stop_requested else "interrupted"
+            if step.stop_requested:
+                return "stopped"
+            # 整條的離開碼檔還沒寫、服務就不見了：auto 那一小步已經正常結束、外圈也有對得上的結論，照結論判
+            # （修前一律判中斷、又不給接續，頁面卡住；主線審查第一步第 46 條）。
+            auto = self._record(self._steps(job.job_id) / f"{index}.auto.exit.json") if auto_ran else None
+            concluded = auto is not None and auto.exit_code == 0 and not auto.signals
+            conclusion = self._conclusion(self._status(folder)) if concluded else None
+            return "interrupted" if conclusion is None else CONCLUSION_STATES.get(conclusion, "concluded")
         code = None if record is None else record.exit_code
         if step.stop_requested:
             return "stopped"

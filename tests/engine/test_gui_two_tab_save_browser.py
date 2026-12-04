@@ -51,6 +51,8 @@ def test_the_second_tab_does_not_overwrite_what_the_first_tab_saved(tmp_path: Pa
 
 
 def test_zone_settings_saved_elsewhere_are_not_overwritten(tmp_path: Path, browser: Browser) -> None:
+    """別的分頁先存了每一區的做法：這一頁存檔時做法那一邊被擋（舊版），#1468 起方案與做法一起送、一邊被擋兩邊都不寫，
+    方案也不先存進去（以前方案照存、只講「每一區的做法沒存成」，留下這一頁的方案配那邊的做法）；那一句照舊指去「複製這一間」。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -62,9 +64,9 @@ def test_zone_settings_saved_elsewhere_are_not_overwritten(tmp_path: Path, brows
         set_room(page, "Lx", "4.6")
         press_save(page)
         wait_settled(page)
-        assert _length(tmp_path) == 4.6  # 方案那一份沒人動過，照存
-        expect(page.locator("#messages")).to_contain_text("每一區的做法沒存成")
-        expect(page.locator("#messages")).to_contain_text("別的分頁")
+        assert _length(tmp_path) == 5.0  # 做法那一邊被擋，方案也不寫
+        expect(page.locator("#messages")).to_contain_text("每一區的做法在別的分頁")
+        expect(page.locator("#messages")).to_contain_text("複製這一間")
         assert _stored(tmp_path, "designs")["room_max_depth_m"] == 0.23
 
 

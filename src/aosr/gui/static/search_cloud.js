@@ -25,18 +25,22 @@ async function call(path, method, body) {
 }
 
 let sayAt = "cloud-message";  // 這一件改動的話講在哪一行：天雲那一塊或喇叭類型底下
-function say(text, bad = false) {
-  const line = byId(sayAt);
+function say(text, bad = false, where = sayAt) {
+  const line = byId(where);
   line.textContent = text;
   line.classList.toggle("notice", bad);
 }
+
+// 頁面已換到別份、右欄還沒讀到那一份（讀的路上或讀失敗）：右欄畫的還是上一份，控制收起來、不收新改動（主線審查第一步第 24 條）。
+// 頁面方案暫時是 null（存好之後重讀那一段）不算：那時改的格子仍是畫面上這一份的。
+const stale = () => Boolean(window.searchSchemeName()) && window.searchSchemeName() !== documentName;
 
 function render() {
   drawSpeakerKind();
   const box = byId("cloud-block");
   if (!box) return;
-  box.hidden = !documentNow;
-  if (!documentNow) return;
+  box.hidden = !documentNow || stale();
+  if (box.hidden) return;
   const cloud = cloudOf(documentNow), room = documentNow.scene.room_m;
   byId("cloud-on").setAttribute("aria-pressed", String(Boolean(cloud)));
   byId("cloud-off").setAttribute("aria-pressed", String(!cloud));
@@ -59,17 +63,24 @@ function render() {
   byId("furniture-back").href = `/?scheme=${encodeURIComponent(window.searchSchemeName() ?? documentName ?? "")}`;
 }
 
+let loads = 0;  // 右欄讀方案第幾次：只收最新那一次（同一份兩次讀倒序回來，舊的不准畫回去，第 24 條）
+let readProblem = null;  // 最新那一次右欄讀方案讀不到的原因（還在讀或讀到了是 null）：擋改動時照這個講（包一審查 L2）
 async function load() {
-  const facts = window.searchFacts?.(), since = saved, name = window.searchSchemeName();
+  const facts = window.searchFacts?.(), since = saved, name = window.searchSchemeName(), mine = ++loads;
+  readProblem = null;
   if (!facts) { documentNow = null; documentName = null; render(); return; }
   try {
     const fresh = (await call(`/api/schemes/${encodeURIComponent(name)}`, "GET")).scheme;
+    if (mine !== loads) return;  // 讀的路上又讀了一次：歸後來那一次管
     // 讀的路上頁面又換了方案：歸後來那一次管。讀的路上又存好了一次：同一份才算這一份讀舊了；
     // 存的是別份（換讀的路上改了舊方案），這一份照收，不然畫面停在舊方案（12-02 Fable 審查第 2 條）。
     if (name === window.searchSchemeName() && (since === saved || name !== documentName)) { documentNow = fresh; documentName = name; }
   } catch (error) {
+    if (mine !== loads) return;
+    readProblem = error.message;
     // 讀的路上又存好了一次：這一份讀失敗已經不要緊，不准蓋掉後來那一句「已存」。
-    if (since === saved) say(`方案讀不到：${error.message}`, true);
+    // 換讀別份讀不到：天雲那一塊收起來，這一句講在喇叭那一塊底下（收起來的那一行看不到）。
+    if (since === saved) say(`方案讀不到：${error.message}`, true, stale() ? "speaker-kind-message" : sayAt);
   }
   render();
 }
@@ -84,13 +95,27 @@ window.searchSchemeDocument = () => documentNow;
 let lastFailed = false;
 let owner = null;  // 正在做的這一件是排進來那一刻的哪一份方案
 const here = () => owner === window.searchSchemeName();
+let failures = [];  // 這一批沒存成的那幾件：哪一份方案（給人看的名字）、為什麼
+// 記下這一件沒存成。頁面已不在排進來的那一份：照樣講出來、講明是哪一份（天雲那一塊收著就講在喇叭那一塊底下），
+// 不准默默吞掉、讓別份的開跑或使用只說「右欄改的沒存成」（包一複查 L-c）。
+function failed(error) {
+  lastFailed = true;
+  failures.push({name: owner, text: error.message});
+  if (here()) return;
+  say(`「${owner}」那一筆沒存成：${error.message}`, true, sayAt === "cloud-message" && byId("cloud-block")?.hidden ? "speaker-kind-message" : sayAt);
+}
+// 這一批沒存成的全是別份方案的（頁面這一份自己的都存成了）：開跑、使用要講明是哪一份那一筆；有這一份自己的就回 null，照原來那一句講。
+window.savesProblem = () => {
+  const mine = window.searchSchemeName(), last = failures.at(-1);
+  if (!last || failures.some((item) => item.name === mine)) return null;
+  return `「${last.name}」那一筆沒存成：${last.text}`;
+};
 // 回 true＝存進去了（模式鈕照這個才換範圍；這一頁是不是還在這一份、正在讀，由 search_start.js 等讀檔落定再看）。
 async function save(next) {
   if (here()) say("存檔中…");
   try {
     await call(`/api/schemes/${encodeURIComponent(owner)}`, "PUT", next);
-    saved += 1;
-    lastFailed = false;
+    saved += 1;  // 存成不清失敗記號：同一批前面那一件失敗了，後面這件存成也不算整批存成（主線審查第一步第 27 條）
     if (!here()) return true;
     documentNow = next;
     // 後面還有排著的改動（waiting 含這一件）就照寫「存檔中…」，全部存完才寫「已存」：人看到「已存」就關頁、重新整理，
@@ -98,7 +123,7 @@ async function save(next) {
     say(waiting > 1 ? "存檔中…" : sayAt === "cloud-message" ? "已存" : "");
     await window.reloadSearchScheme?.();
   } catch (error) {
-    lastFailed = true;
+    failed(error);
     if (!here()) return false;
     say(error.message, true);
     await window.reloadSearchScheme?.();
@@ -111,17 +136,35 @@ async function save(next) {
 }
 
 let waiting = 0;  // 排著還沒做完的改動件數
+// 右欄畫的還是上一份（換方案、新的那一份還沒讀到或讀不到）：這一下不收，不准拿上一份的畫面改到頁面這一份（第 24 條）；
+// 格子照頁面這一份填回，不留沒存進去的字。讀不到就講讀不到、請人再按「讀這份」，還在讀才叫人等（包一審查 L2）。
+// 頁底正在把選的那一組寫回方案（search_results.js 的 use）：這一下也不收，格子照存著的填回（包一複查 L-b）。
+const APPLYING = "正在把選的那一組寫回方案，這一下沒收";
+function refuse(where) {
+  if (stale()) say(readProblem ? `方案讀不到：${readProblem}；請再按「讀這份」` : "右欄還沒換成這一份方案，等一下再改", true, where);
+  else if (window.searchApplying?.()) { say(APPLYING, true, where); render(); }
+  else return false;
+  window.searchRefillNow?.();
+  return true;
+}
+
 // 存好之後頁面重讀方案的那段時間 searchSchemeName() 暫時是 null；這時改的格子仍是畫面上那一份的（documentName），
 // 照它排，不准記成「沒有方案」被默默跳過（12-02：改完厚度接著改下緣，下緣沒存到）。
+// 排進來的那一件輪到時只看排進來那一份（owner，由 current() 讀），不看畫面上現在那一份（documentNow）：
+// 等的時候換到沒有天雲或還沒讀到的別份，不准因此默默跳過還算存成；那一份自己沒有天雲了才算失敗（主線審查第一步第 26 條）。
 const later = (task, where = "cloud-message") => {
+  // 右欄畫的還是上一份：這一下不收（refuse）；已經排進去的照排進來那一刻的方案存完。
+  if (refuse(where)) return;
   const name = window.searchSchemeName() ?? documentName;
+  // 只看這一批（從隊伍空著時排進第一件起、到全部做完）有沒有每一件都存成：隊伍空著才是新的一批、才清掉上一批的失敗，
+  // 排著的時候再排進來的算同一批，前面一件失敗、後面一件存成，整批仍算沒存成（主線審查第一步第 27 條）。
+  if (!waiting) { lastFailed = false; failures = []; }
   waiting += 1;
   drawModes();
-  lastFailed = false;  // 只看這一批排著的有沒有存成，不讓更早的一次失敗擋住
   queue = queue.then(() => { if (!name) return undefined; owner = name; sayAt = where; return task(); })
     .catch((error) => {
-      lastFailed = true;
-      if (owner === window.searchSchemeName()) { say(error.message, true); window.searchRefillNow?.(); }
+      failed(error);
+      if (here()) { say(error.message, true); window.searchRefillNow?.(); }
     }).finally(() => { waiting -= 1; drawModes(); });
 };
 // 頂列「開新房間」離頁前、橘鈕開跑前先等排隊的存檔做完（Astra 審 12-01 第 6 條：改了天雲按 Tab、重讀還沒回來就按，離頁後排著的那次存檔
@@ -137,7 +180,6 @@ const WALL = {x0: [0, 1], xL: [0, -1], y0: [1, 1], yL: [1, -1]};  // 垂直哪�
 const LEFT = {x0: -1, xL: 1, y0: 1, yL: -1};  // 面向前牆時左手往沿牆那一軸的哪一邊（同 search_plan.js）
 function moveLayout({wall, changes}) {
   later(async () => {
-    if (!documentNow) return;
     const next = structuredClone(await current());
     const [axis, inward] = WALL[wall], across = 1 - axis, keys = ["x", "y"];
     const roles = Object.fromEntries(next.channel_group.channels.map((channel) => [channel.role, channel.speaker_id]));
@@ -187,9 +229,9 @@ function pickPosture(name) {
   if (window.searchFacts?.()?.posture === name) { window.searchRangesFollowMode?.(); return; }  // 亮著的：範圍放回模式預設，不動方案
   if (!documentNow) return;
   const scheme = window.searchSchemeName() ?? documentName;
+  if (refuse("now-message")) return;  // 這一下不收就不先作廢檢查過的設定（包一審查 L3）
   window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
-    if (!documentNow) return;
     const base = await current();
     const stored = await save(await followHeight((await call("/api/input-edit", "POST", {scheme: base, action: "shortcut", value: name})).scheme));
     if (stored) await window.searchModeSaved?.(scheme, name);
@@ -205,7 +247,6 @@ window.drawSearchModes = drawModes;
 // 周圍點離主位多遠：每一點照原來的方向拉到同一個距離（老闆 12-01，02 一格）。
 function moveAround(distance) {
   later(async () => {
-    if (!documentNow) return;
     const next = structuredClone(await current());
     const primary = next.receiver_set.points.find((point) => point.role === "primary").position_m;
     for (const point of next.receiver_set.points) {
@@ -217,16 +258,55 @@ function moveAround(distance) {
   }, "now-message");
 }
 window.moveSearchAround = moveAround;
+// 周圍點整組搬回主位旁邊（search_start.js 的 aroundShift 判、算平移；彼此間距不變，只動周圍點）：照剛讀回的那一份算，不照畫面上的事實。
+function moveAroundBack() {
+  later(async () => {
+    const next = structuredClone(await current());
+    const points = next.receiver_set.points, primary = points.find((point) => point.role === "primary").position_m;
+    const around = points.filter((point) => point.role === "surrounding");
+    const shift = window.searchAroundShift(around.map((point) => point.position_m.map((value, index) => value - primary[index])));
+    // 讀回來已經圍著主位（連按兩下的第二下、或別的分頁剛搬好）：不存，把「存檔中…」收掉、重讀，提醒跟著收（Fable 審第 1 條）。
+    if (!shift) { if (here()) say(""); await window.reloadSearchScheme?.(); return; }
+    const moved = around.map((point) => point.position_m.map((value, index) => Number((value + shift[index]).toFixed(6))));
+    // 搬過去會出房間（主位貼著牆、這組不對稱）：先講，不送去給伺服器擋（同「周圍點離主位」那一格，Fable 審第 4 條）。
+    const room = [next.scene.room_m.Lx, next.scene.room_m.Ly, next.scene.room_m.Lz];
+    if (moved.some((position) => position.some((value, axis) => value < 0 || value > room[axis]))) {
+      if (here()) say("搬回主位旁邊會超出房間：先把主位挪離牆一點", true);
+      return;
+    }
+    around.forEach((point, index) => { point.position_m = moved[index]; });
+    await save(next);
+  }, "now-message");
+}
+window.moveSearchAroundBack = moveAroundBack;
 
 // ---- 喇叭類型 ----
 // 方案沒設喇叭類型：搜尋照書架、腳架的代表箱體（search_start.js 填進進階那幾格），兩排按鈕就亮在書架、腳架，不用人填（老闆 12-01）。
 const SHOWN = {kind: "bookshelf", mount: "stand"};
 const NAMES = {bookshelf: "書架喇叭", floorstanding: "落地喇叭", stand: "放腳架", desk: "放桌面", floor: ""};
+// 方案沒設喇叭類型：搜尋照進階那幾格的喇叭高與箱體（search_start.js 的 readForm），右欄的摘要與箱體圖也照那幾格畫，
+// 不照方案原高與代表箱體（主線審查第一步第 48 條）。空白或不合理的格子退回方案原高／代表箱體，不畫出壞圖。
+const CABINET_FIELDS = {"cabinet-width": "width_m", "cabinet-depth": "depth_m", "cabinet-height": "height_m"};
+function typedNumber(id) {
+  const text = byId(id)?.value.trim() ?? "", value = Number(text);
+  return text !== "" && Number.isFinite(value) ? value : null;
+}
+function typedSpeaker(schemeZ) {
+  const fallback = window.searchDefaultCabinet?.() ?? null, cabinet = {}, height = typedNumber("speaker-height");
+  for (const [id, key] of Object.entries(CABINET_FIELDS)) cabinet[key] = typedNumber(id) > 0 ? typedNumber(id) : fallback?.[key];
+  const z = height > 0 ? height : schemeZ;
+  if (!Object.values(cabinet).every((value) => value > 0)) return {z, cabinet: null, typed: false};
+  const behind = typedNumber("cabinet-behind"), above = typedNumber("cabinet-above");
+  cabinet.acoustic_center_behind_front_m = behind ?? 0;  // 空白＝貼前面板（同 readForm）
+  cabinet.acoustic_center_above_bottom_m = above !== null && above >= 0 ? above : cabinet.height_m / 2;  // 空白＝箱高一半
+  // 代表箱體沒載入卻湊得出一整組：每一格都是人填的，不准標成代表箱體（包一審查 L4）。
+  return {z, cabinet, typed: !fallback || Object.keys(cabinet).some((key) => cabinet[key] !== fallback[key])};
+}
 function drawSpeakerKind() {
   const setup = documentNow?.speaker_setup ?? null, shown = setup ?? SHOWN;
   for (const button of document.querySelectorAll("#speaker-kind button")) {
     button.setAttribute("aria-pressed", String(shown.kind === button.dataset.kind));
-    button.disabled = !documentNow;
+    button.disabled = !documentNow || stale();
   }
   const mounts = byId("speaker-mount");
   if (!mounts) return;
@@ -237,12 +317,18 @@ function drawSpeakerKind() {
   // 產品預設指向的喇叭搜尋時每一組都朝主位重新對準（老闆 12-01：預設就朝聽的人），摘要照講；全向聲源沒有朝向。
   const aimed = documentNow?.source_model === "product_default" ? "朝向主位" : "";
   const words = [NAMES[shown.kind], NAMES[shown.mount], aimed].filter(Boolean).join("・");
-  byId("speaker-summary").textContent = documentNow ? `${words}　聲學中心 ${Number.isFinite(z) ? z.toFixed(2) : "—"} m${setup ? "" : "（代表箱體）"}` : "";
+  const own = setup ? null : typedSpeaker(z), centre = own ? own.z : z;
+  const note = setup ? "" : own.typed ? "（照進階填的箱體）" : "（代表箱體）";
+  byId("speaker-summary").textContent = documentNow ? `${words}　聲學中心 ${Number.isFinite(centre) ? centre.toFixed(2) : "—"} m${note}` : "";
   const sketch = byId("speaker-sketch-02");
   sketch.replaceChildren();
-  const cabinet = setup?.cabinet ?? window.searchDefaultCabinet?.();
-  if (documentNow && cabinet && window.speakerSketchSvg) sketch.append(window.speakerSketchSvg({...shown, cabinet}, documentNow));
+  const cabinet = setup ? setup.cabinet : own.cabinet, where = setup ? documentNow : {speakers: {left: {z: centre}}};
+  if (documentNow && cabinet && window.speakerSketchSvg) sketch.append(window.speakerSketchSvg({...shown, cabinet}, where));
 }
+// 沒設喇叭類型時，進階那幾格一改就重畫摘要與箱體圖（第 48 條；聽者另外掛在這裡，不動檔尾那一段）。
+window.addEventListener("DOMContentLoaded", () => {
+  for (const id of ["speaker-height", ...Object.keys(CABINET_FIELDS), "cabinet-behind", "cabinet-above"]) byId(id)?.addEventListener("input", drawSpeakerKind);
+});
 
 // 落地、放桌面的高度由擺法決定：兩支喇叭跟著搬到那個高度（02 沒有座標格可以手改）。
 async function followHeight(next) {
@@ -261,7 +347,6 @@ function standAtEar(before, next) {
 // 照 01 同一條路改（/api/input-edit）：沒設過喇叭先設一組代表箱體，再換類型；書架預設腳架，桌面要先有書桌（伺服器講）。
 function pickKind(kind) {
   later(async () => {
-    if (!documentNow) return;
     let next = await current();
     if (next.speaker_setup?.kind === kind) return;
     const before = next.speaker_setup?.mount;
@@ -272,11 +357,15 @@ function pickKind(kind) {
 }
 function pickMount(mount) {
   later(async () => {
-    if (!documentNow) return;
-    const base = await current();
-    if (!base.speaker_setup || base.speaker_setup.mount === mount) return;
-    const next = (await call("/api/input-edit", "POST", {scheme: base, action: "mount", value: mount})).scheme;
-    await save(standAtEar(base.speaker_setup.mount, await followHeight(next)));
+    let next = await current();
+    if (next.speaker_setup?.mount === mount) return;
+    if ((next.speaker_setup ?? SHOWN).mount === mount) return;  // 沒設過喇叭時亮著的是腳架：按它不動，不補代表箱體、不收進階（包一審查 M2，同 01）
+    const before = next.speaker_setup?.mount;
+    // 沒設過喇叭：跟換類型同一條，先設一組代表箱體（書架、腳架）再換擺法，不准按了沒反應（主線審查第一步第 43 條）。
+    if (!next.speaker_setup) next = (await call("/api/input-edit", "POST", {scheme: next, action: "setup", value: true})).scheme;
+    if (next.speaker_setup.mount !== mount) next = (await call("/api/input-edit", "POST", {scheme: next, action: "mount", value: mount})).scheme;
+    // 從落地或桌面換回腳架：兩支放到主位耳高（主線 standAtEar，逐塊審主線 02 A6）；沒設過喇叭的照擺法給的高度。
+    await save(standAtEar(before, await followHeight(next)));
   }, "speaker-kind-message");
 }
 
@@ -290,7 +379,6 @@ async function current() {
 // 天雲有沒有（老闆 12-01：「有／沒有」一排，按已經是的那一顆不動）。
 function setCloud(wanted) {
   later(async () => {
-    if (!documentNow) return;
     const base = await current(), cloud = cloudOf(base);
     if (Boolean(cloud) === wanted) { render(); return; }
     if (cloud && cloud.furniture_id !== "cloud") {
@@ -303,8 +391,9 @@ function setCloud(wanted) {
     }
     const edited = await call("/api/input-edit", "POST",
       {scheme: base, action: cloud ? "remove_furniture" : "furniture", value: cloud ? "cloud" : "ceiling_cloud"});
-    await save(edited.scheme);
-    if (!cloud && cloudOf(documentNow)) setTiltMode(true);  // 新加的天雲照預設範圍搜角度
+    const stored = await save(edited.scheme);
+    // 新加的天雲照預設範圍搜角度：只對存成、頁面還在發出這一下的那一份；等存檔時換到別份，不准把別份改成程式搜（主線審查第一步第 25 條）。
+    if (stored && here() && !cloud && cloudOf(documentNow)) setTiltMode(true);
   });
 }
 
@@ -330,15 +419,16 @@ function setTiltMode(search) {
   low.dispatchEvent(new Event("change"));
   render();
 }
+// 排著的天雲改動輪到時，排進來那一份已經沒有天雲（別的分頁拿掉了）：改不到，照失敗算、講出來（第 26 條）。
+const CLOUD_GONE = "這份方案已經沒有天雲，這一下沒改到";
 function editAngle() {
   const text = byId("cloud-angle").value.trim(), angle = Number(text);
   if (text === "") { render(); return; }  // 清空不是 0 度：照方案現在的角度填回
   if (!Number.isFinite(angle) || Math.abs(angle) >= 90) { say("傾角要在 −90° 到 90° 之間", true); return; }
   // 跟搜尋同一條換算（伺服器 cloud_tilt：正負照天雲朝向與聆聽方向、最高點留在原高），不直接寫裸值（Astra 審包三＋四第 5 條）。
   later(async () => {
-    if (!cloudOf(documentNow)) return;
     const base = await current();
-    if (!cloudOf(base)) { render(); return; }
+    if (!cloudOf(base)) { render(); throw new Error(CLOUD_GONE); }
     await save((await call("/api/input-edit", "POST", {scheme: base, action: "cloud_tilt", value: String(angle)})).scheme);
   });
 }
@@ -352,9 +442,8 @@ function edit(event) {
   if (values.some((item) => !Number.isFinite(item) || item <= 0)) { say("天雲的四格都要填大於 0 的數字", true); return; }
   if (values[2] >= values[3]) { say(CLOUD_GAP, true); return; }
   later(async () => {
-    if (!cloudOf(documentNow)) return;
     const next = structuredClone(await current()), cloud = cloudOf(next), room = next.scene.room_m;
-    if (!cloud) { render(); return; }
+    if (!cloud) { render(); throw new Error(CLOUD_GONE); }
     const bottom = cloud.placement.bottom_center_m;
     const thick = id === "cloud-thick" ? value : cloud.height_m * 100;
     const gap = id === "cloud-gap" ? value : (room.Lz - bottom[2]) * 100;

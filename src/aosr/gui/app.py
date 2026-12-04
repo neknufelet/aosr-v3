@@ -32,6 +32,7 @@ from aosr.gui.listen import (
 )
 from aosr.gui.archive_delete import ArchiveDelete, delete_response
 from aosr.gui.cache_policy import ask_every_time
+from aosr.gui.gpu_status import GpuCheck, GpuWatch
 from aosr.gui.gradient_jobs import GradientJobs, Launcher, SystemdLauncher, gradient_routes
 from aosr.gui.search_jobs import MEMORY_MAX as SEARCH_MEMORY_MAX, SearchJobs, search_job_routes
 from aosr.gui.gradient_follow import GradientFollow, gradient_follow_routes
@@ -53,7 +54,7 @@ from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, 
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.result_list import ResultList, ResultSummary
 from aosr.gui.zone_design import design_routes
-from aosr.gui.scheme_store import read_scheme_and_version, store_scheme
+from aosr.gui.scheme_store import read_scheme_and_version, store_scheme, take_design
 from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
 from aosr.gui.zone_modes import zone_material_routes
@@ -125,6 +126,8 @@ class GuiSettings:
     gradient_launcher: Launcher | None = None
     gradient_settings: Path | None = None
     search_launcher: Launcher | None = None  # 第一、二階段搜尋（#700）；不給就跟第三階段共用，整台一次一件才看得到彼此
+    # 開機查顯卡（#1591）：正式入口交 gpu_status.probe_gpu；不給就不查、頂列不提醒（考卷交假的查法）。
+    gpu_check: GpuCheck | None = None
 
 
 def _scheme_path(data_dir: Path, name: str) -> Path:
@@ -264,6 +267,7 @@ class GuiHandlers:
                 raise ValueError(f"{name} 不准在 repo 內")
         capabilities_path = config_path("capabilities.toml")
         self.capabilities: CapabilityTable = load_capabilities(capabilities_path)
+        self.gpu = GpuWatch(settings.gpu_check)
         self.directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
         self.best_cache = BestCache()
         runner = settings.runner or (sys.executable, "-m", "aosr.reporting.scheme_cli", "run")
@@ -374,6 +378,9 @@ class GuiHandlers:
     async def labels(self, request: Request) -> Response:
         return JSONResponse(label_tables())
 
+    async def gpu_status(self, request: Request) -> Response:
+        return JSONResponse(self.gpu.view())
+
     async def input_defaults(self, request: Request) -> Response:
         return JSONResponse(input_defaults())
 
@@ -465,6 +472,7 @@ class GuiHandlers:
                 opened, version = read_scheme_and_version(path)
                 return JSONResponse({"scheme": opened.model_dump(mode="json"), "version": version})
             document = cast(object, await request.json())
+            design = take_design(document)  # 跟著一起存的每一區做法（scheme_store 檔頭）；方案照原本的驗
             _require_scheme_id(path, document)
             problems = web_scheme_problems(document, capabilities=self.capabilities,
                                        directivity=self.directivity)
@@ -473,7 +481,7 @@ class GuiHandlers:
                 return _problems_response(problems, document)
             scheme = Scheme.model_validate(document)
             save_as = request.headers.get("if-none-match") == "*"
-            return await run_in_threadpool(store_scheme, self.jobs._lock, self._scheme_in_use, path, scheme, save_as, request.headers.get("if-match"))
+            return await run_in_threadpool(store_scheme, self.jobs._lock, self._scheme_in_use, path, scheme, save_as, request.headers.get("if-match"), design)
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
@@ -901,7 +909,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/searches/{search_id}", handlers.search_item),
         Route("/api/searches/{search_id}/best", handlers.search_best),
         Route("/api/example", handlers.example),
-        Route("/api/labels", handlers.labels),
+        Route("/api/labels", handlers.labels), Route("/api/gpu-status", handlers.gpu_status),
         Route("/api/input-defaults", handlers.input_defaults),
         Route("/api/input-edit", handlers.input_edit, methods=["POST"]),
         Route("/api/input-preview", handlers.input_preview, methods=["POST"]),
@@ -922,7 +930,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/modal-jobs/{run_id}", handlers.modal_job),
         Route("/api/modal-jobs/{run_id}/stop", handlers.modal_job, methods=["POST"]),
         Route("/api/results/{run_id}/rerun", handlers.rerun_result, methods=["POST"]), *result_views_routes(handlers.data_dir),
-        *material_routes(handlers.data_dir, handlers.gradient.search_settings), *material_curve_routes(), *params_routes(),
+        *material_routes(handlers.data_dir, handlers.gradient.search_settings), *material_curve_routes(), *params_routes(handlers.gradient.settings_path),
         *room_model_routes(handlers.room_models, STATIC), *room_model_high_routes(handlers.room_model_high),
         *zone_result_routes(ZoneResultDeps(handlers.data_dir, handlers.jobs, handlers.capabilities, handlers.directivity,
             handlers.startup_physics_identity, handlers._server_stale, handlers._updated_response, handlers._load_result)),

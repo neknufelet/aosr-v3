@@ -69,6 +69,10 @@ class LibraryPreset(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     id: str
     material: dict[str, object]
+    # 材料庫那一筆自己帶的散射係數：搜尋放上這一種的那一片評分與匯出都用它（同固定候選 FixedCandidate，#1400；
+    # 逐塊審主線第二步「構造與實測輸入」高 2-04：修前只帶構造，評分照方案原牆那一區的散射）。沒帶是 None、不寫出來，
+    # 沒帶散射的材料快照逐位不變。
+    scattering: MaterialScattering | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 SearchEntry: TypeAlias = OptimizableEntry | TunableLayersEntry
@@ -120,6 +124,14 @@ def _name(entry: LibraryEntry) -> str:
     return f"材料「{entry.label}」（{entry.id}）"
 
 
+def preset_links_fix(label: str) -> str:
+    """材料庫裡已經有一筆掛了構造預設的使用者可最佳化材料（#1468 N-03：修前網頁存檔收下）時，拒收句教的修法：只寫畫面上
+    真的有的路、按鈕照畫面上的字，不提改檔——設計器打開直接存一次會丟掉這兩格；或複製（複本不帶這兩格）再刪舊的。
+    開跑與材料頁存檔兩句共用。"""
+    return (f"請在材料頁打開「{label}」直接儲存一次就會修好（或在清單上按「複製去改」、在設計器按「複製一份」存成新的，"
+            "再刪掉舊的）")
+
+
 def read_user_entries(path: Path) -> tuple[LibraryEntry, ...]:
     """使用者材料庫；檔案不在是空的，讀不進來照講原因拒收（不當成空的）。"""
     try:
@@ -134,10 +146,12 @@ def _family(entry: OptimizableEntry, known_presets: frozenset[str],
                        ("template_preset（換樣板構造）", () if entry.template_preset is None else (entry.template_preset,))):
         missing = [item for item in ids if item not in known_presets]
         if missing:
-            raise MaterialsRefused(f"{_name(entry)}的 {field} 填了不存在的構造預設代號 {missing}，搜尋不開")
+            raise MaterialsRefused(f"{_name(entry)}的 {field} 填了不存在的構造預設代號 {missing}，搜尋不開；"
+                                   f"{preset_links_fix(entry.label)}，再開搜尋")
         if ids:
-            raise MaterialsRefused(f"{_name(entry)}的 {field} 有填：使用者材料不能掛構造預設（這兩格只給內建材料對應舊家族用），"
-                                   "請清掉這一格再開搜尋")
+            # 材料庫整份接成家族：這一筆不管方案選不選都擋，所以句子講明這件事。
+            raise MaterialsRefused(f"{_name(entry)}的 {field} 有填：使用者材料不能掛構造預設（這兩格只給內建材料對應舊家族用）；"
+                                   f"材料庫裡有這一筆，不管這次方案有沒有選它，搜尋都開不了。{preset_links_fix(entry.label)}，再開搜尋")
     porous, cavity = entry.porous_thickness, entry.cavity
     if cavity is not None:
         floor = export.cavity_floor_problem(float(cavity.range_m[0]), adjustable=cavity.adjustable)
@@ -191,7 +205,19 @@ def vpr_search_family(entry: TunableLayersEntry) -> tuple[FamilySettings, Librar
             fixed_depth_m=untuned_depth_m(layers, () if mass is None else (plate_index + 1,)))
     except ValueError as error:  # pydantic 的 ValidationError 也是 ValueError
         raise MaterialsRefused(f"{_name(entry)}接不成搜尋家族：{error}") from error
-    return family, LibraryPreset(id=entry.id, material=Assembly(layers=layers, backing="rigid").model_dump(mode="json"))
+    return family, LibraryPreset(id=entry.id, material=Assembly(layers=layers, backing="rigid").model_dump(mode="json"),
+                                 scattering=entry.scattering)
+
+
+def refuse_family_clash(settings: MaterialGradientSettings, entries: Sequence[LibraryEntry]) -> None:
+    """材料庫有材料的代號跟搜尋設定的材料家族同名就拒收（#1202-2；#1506-r 起網頁與命令列共用這一支）。
+
+    要在 :func:`with_user_materials` 之前叫：可最佳化材料撞名時才不會先丟出 pydantic（資料驗證套件）的原始錯誤。
+    撞名的每一筆都點名（照代號排），一句話講完。"""
+    family_ids = {family.id for family in settings.family}
+    clash = sorted((entry for entry in entries if entry.id in family_ids), key=lambda entry: entry.id)
+    if clash:
+        raise MaterialsRefused("、".join(_name(entry) for entry in clash) + "的代號跟搜尋設定的材料家族同名，請到材料庫改代號")
 
 
 def zone_wall_words(label: str) -> str:
@@ -212,7 +238,7 @@ def library_preset(entry: SearchEntry) -> LibraryPreset:
     """一筆接成家族的使用者材料的構造：代號＝材料代號、材料＝初值排法（剛背；可調 VPR 的鋼板寫上板厚）。"""
     if isinstance(entry, TunableLayersEntry):
         return vpr_search_family(entry)[1]
-    return LibraryPreset(id=entry.id, material=template_assembly(entry).model_dump(mode="json"))
+    return LibraryPreset(id=entry.id, material=template_assembly(entry).model_dump(mode="json"), scattering=entry.scattering)
 
 
 def with_user_presets(presets: Sequence[PresetMaterial], entries: Sequence[SearchEntry]) -> tuple[PresetMaterial, ...]:

@@ -28,7 +28,7 @@ from aosr.materials.construction_models import (
 from aosr.materials.library import cavity_layers, tuned_layer, untuned_depth_m, wool_layer
 from aosr.materials.variable_names import variable_name
 from aosr.materials.scattering import MaterialScattering
-from aosr.materials.search_library import FixedCandidate, PresetMaterial
+from aosr.materials.search_library import FixedCandidate, LibraryPreset, PresetMaterial
 
 _THICKNESS = "thickness_m"
 # 貼在原牆上時原牆收的型別（``MountedOnWall.wall``）：不收本身已是貼牆構造的材料（只有一層巢狀）。
@@ -254,7 +254,9 @@ def _surface_design(surface_id: str, preset_id: str, settings: MaterialGradientS
         lower=(*lower, *extra_lower), upper=(*upper, *extra_upper), thickness_variable=thickness, cavity_variable=cavity,
         legal_thicknesses_m=family.thicknesses_m, max_total_depth_m=family.max_total_depth_m,
         mount=mount, backing_material=_backing(surface_id, material, mount, kept),
-        extras=extras, fixed_depth_m=family.fixed_depth_m)
+        extras=extras, fixed_depth_m=family.fixed_depth_m,
+        # 使用者可最佳化材料自己帶的散射：放上它的那一片評分與匯出用它（逐塊審主線第二步高 2-04）；內建家族沒有這一格。
+        scattering=preset.scattering if isinstance(preset, LibraryPreset) else None)
 
 
 def _backing(surface_id: str, material: Assembly, mount: Mount,

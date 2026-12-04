@@ -123,7 +123,10 @@ function rangeText(entry) {
   const wool = entry.porous_thickness;
   if (wool?.adjustable) parts.push("棉 " + (wool.choices_m?.length ? wool.choices_m.map(mm).join("／") : wool.range_m.map(mm).join("–")));
   const gap = entry.cavity;
-  if (gap?.adjustable) parts.push("空腔 " + (gap.choices_m?.length ? gap.choices_m.map(mm).join("／") : gap.range_m.map(mm).join("–")));
+  // 空腔初值空白或 0：樣板沒有空氣層，搜尋不調它（search_library.cavity_notes 同一條規則），不列成可調範圍
+  // （逐塊審主線第二步「材料庫與設計器」高 7：修前內建 24K、96K 寫「空腔 0–250」，搜尋實際不調）。
+  if (gap?.adjustable && !gap.initial_m) parts.push("直接貼牆，這一場不調空腔");
+  else if (gap?.adjustable) parts.push("空腔 " + (gap.choices_m?.length ? gap.choices_m.map(mm).join("／") : gap.range_m.map(mm).join("–")));
   // 前面疊的層給程式調的格子（#1564 第 4 支）：「圓孔板孔徑 6–10」，有規格寫規格。
   for (const item of entry.front_variables ?? []) {
     const layer = entry.front[item.layer], spec = form()[layer.kind];
@@ -142,7 +145,7 @@ function rowActions(row) {
   if (tunableLayers(entry)) actions.append(el("small", {text: "這一頁還不能看內容與編輯"}));
   else if (entry.kind === "construction" || entry.kind === "optimizable") {
     actions.append(el("button", {type: "button", class: "copy quiet", text: "複製去改", disabled: locked,
-      on: {click: () => location.assign(designerUrl(entry.id, true))}}));
+      on: {click: () => leavePage(designerUrl(entry.id, true))}}));
   } else actions.append(el("button", {type: "button", class: "copy quiet", text: "複製", disabled: locked, on: {click: () => copyFromList(entry)}}));
   if (!builtin) actions.append(el("button", {type: "button", class: "delete danger", text: "刪除", on: {click: () => deleteEntry(entry, row.version)}}));
   return actions;
@@ -166,8 +169,13 @@ function catalogRow(row, previews) {
   previews.push({entry, box});
   const inDesigner = entry.kind === "construction" || entry.kind === "optimizable";
   const open = tunableLayers(entry) ? el("span", {class: "open-name", text: entry.label}) :
-    inDesigner ? el("a", {class: "open", href: designerUrl(entry.id), text: entry.label}) :
-      el("button", {type: "button", class: "open", text: entry.label, on: {click: () => openEntry(row, false)}});
+    inDesigner ? el("a", {class: "open", href: designerUrl(entry.id), text: entry.label, on: {click: event => {
+      // 用新分頁開（Ctrl／Shift／中鍵）這一頁留著，不用問；這一頁換過去才照編輯器的草稿問一次。
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return;
+      event.preventDefault();
+      leavePage(designerUrl(entry.id));
+    }}}) :
+      el("button", {type: "button", class: "open", text: entry.label, on: {click: () => { if (draftMayGo()) openEntry(row, false); }}});
   const total = layers.some(l => l.hasThickness) ? Number(layers.reduce((sum, layer) => sum + layer.mm, 0).toFixed(2)) + " mm" : "未知";
   const details = el("dl");
   for (const [name, value] of [["代號", entry.id], ["種類", kindText(entry)], ["總厚", total], ["阻抗怎麼得到", basis],

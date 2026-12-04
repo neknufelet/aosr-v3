@@ -182,6 +182,7 @@ function renderLimits(active) {
     const name = elementName(layer).split(/\s{2,}|　/)[0];
     if (isFront(layer)) return frontTuned(layer).map(key => [name, frontFieldLabel(layer, key), range(frontSpecs.get(layer).fields[key])]);
     const spec = thicknessSpecs.get(layer);
+    if (layer.kind === "air" && spec?.adjustable && !spec.initial_m) return [["空腔", "深度", "直接貼牆，這一場不調"]];  // 同清單（高 7）
     return spec?.adjustable ? [[layer.kind === "air" ? "空腔" : name, layer.kind === "air" ? "深度" : "厚度", range(spec)]] : [];
   });
   if (depthLimits.max_total_depth_m) rows.push(["合計", "最深", String(millimeters(depthLimits.max_total_depth_m))]);
@@ -229,6 +230,25 @@ function draftDocument() {
     if (value != null || Object.hasOwn(original, key)) entry[key] = value ?? null;
   }
   return entry;
+}
+
+// 使用者可最佳化材料帶著內建才有的構造預設對應（#1468 N-03：修前存得進去的舊筆，伺服器現在拒收、開跑整份擋）：存回前丟掉
+// 這兩格，存好這一筆就修好了，不用手動改檔。只咬這種筆：兩格空的（[]、null）或沒寫、別的種類原樣送，逐位元組不變；
+// 內建與成品唯讀，走不到存檔。
+function withoutPresetLinks(document) {
+  const linked = document.kind === "optimizable" && (document.preset_members?.length > 0 || document.template_preset != null);
+  if (!linked) return document;
+  const {preset_members, template_preset, ...kept} = document;
+  return kept;
+}
+
+// 總深超過合計最深：照後端 aosr.config.material_gradient.exceeds_depth_cap 同一條比法（#1257-d／#1202-1）——
+// 各層照寫下來相加，剛好等於上限時可能多一格浮點尾數（0.05＋0.0015 得 0.051500000000000004），只放過上限往上的下一個浮點數，不另加容差。
+// 呼叫前已確認 cap 不是負數：0 與正數的位元加一就是往上的下一個浮點數（後端的 nextafter）。
+function exceedsDepthCap(depth, cap) {
+  const bits = new BigInt64Array(new Float64Array([cap]).buffer);
+  bits[0] += 1n;
+  return depth > new Float64Array(bits.buffer)[0];
 }
 
 // 前層的問題（#1564 第 4 支）：開了給程式調的層至少填一格、每格 0 < 下限 < 上限（不准到零）、初值在範圍內、規格合法。
@@ -296,10 +316,12 @@ function tuningProblem(entry) {
   const cap = entry.max_total_depth_m, suggested = entry.suggested_total_depth_m;
   const low = stackDepth(entry, 0), high = stackDepth(entry, 1);
   if (cap != null && cap <= 0) return "合計最深要大於 0";
-  if (cap != null && (low > cap || stackDepth(entry, null) > cap)) {
+  if (cap != null && (exceedsDepthCap(low, cap) || exceedsDepthCap(stackDepth(entry, null), cap))) {
     return "合計最深要容得下最薄排法與初值總深";
   }
-  if (suggested != null && (suggested <= 0 || suggested < low || suggested > Math.min(high, cap ?? Infinity))) {
+  // 建議總深兩端照後端同一條（材料庫 OptimizableEntry._depths）：最淺只比建議多一格尾數算排得出，建議只比最深（或合計最深）多一格也收。
+  const top = cap == null ? high : Math.min(high, cap);
+  if (suggested != null && (suggested <= 0 || exceedsDepthCap(low, suggested) || exceedsDepthCap(suggested, top))) {
     return "建議總深排不出來，請核對各層範圍與合計最深";
   }
   return "";

@@ -190,4 +190,6 @@ PYTHON_MINOR = (3, 12)
 # shell_late_energy 與 room_shell 兩支；正式 physics_identity_parts 重算，閉包與資料清單不變。
 # #1468 Fable 複查補一輪物理變更（數字不變，只動匯入訊息字）：room_shell「不在房間裡面」「沒有朝向」兩句改白話、新加公開的
 # plain_position；身分閉包裡這一輪只動 room_shell；正式 physics_identity_parts 重算，閉包與資料清單不變。
-CODE_DIGEST = "f586f2d2515fe08d96f1cc97360a2925515ec1a692a61ce83d6e52b9d14a7a9b"
+# #1591 物理變更（數字不變）：runtime 加兩支查顯卡的小函式（查顯卡子行程的環境、顯卡有沒有被藏起來）；
+# 身分閉包裡只動 runtime；正式 physics_identity_parts 重算，閉包與資料清單不變。
+CODE_DIGEST = "acf90b296672c08e20403aa1f8e4f62cbdf499d0294396281ccb8299cfbfcfba"

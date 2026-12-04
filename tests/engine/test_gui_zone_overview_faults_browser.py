@@ -813,9 +813,10 @@ def test_changes_on_this_page_save_themselves_and_no_not_saved_line_shows(tmp_pa
         _settled(page)
         line = page.locator("#zone-page-unsaved")
         expect(line).to_have_count(0)
-        with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{SAMPLE}") and r.request.method == "PUT") as saved:
+        with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as saved:
             page.locator("#zone-rule-mode").select_option("search")
         assert saved.value.ok, saved.value.text()
+        assert "zone_design" in cast(dict[str, object], saved.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         page.wait_for_function("!formHasEdits() && !autosaving")
         expect(line).to_have_count(0)
         assert json.loads((tmp_path / "designs" / f"{SAMPLE}.json").read_text(encoding="utf-8"))["zones"]
@@ -824,7 +825,8 @@ def test_changes_on_this_page_save_themselves_and_no_not_saved_line_shows(tmp_pa
 
 
 def test_the_not_saved_line_shows_only_while_the_autosave_could_not_store_everything(tmp_path: Path, browser: Browser) -> None:
-    """「改的還沒存進檔案」只在自動存檔沒存全的時候出現：每一區的做法被伺服器拒收（500）時那一句在、一行、第一屏看得到，
+    """「改的還沒存進檔案」只在自動存檔沒存全的時候出現：存檔被伺服器拒收（500；#1468 起每一區的做法跟方案一起送，
+    拒收的就是那一個請求）時那一句在、一行、第一屏看得到，
     而且不每一秒重送；放行之後再改一下，自動存好，那一句不見。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -838,7 +840,7 @@ def test_the_not_saved_line_shows_only_while_the_autosave_could_not_store_everyt
             else:
                 route.continue_()
 
-        page.route("**/api/designs/*", refuse_design)
+        page.route("**/api/schemes/*", refuse_design)
         _open_overview(page)
         _settled(page)
         line = page.locator("#zone-page-unsaved")
@@ -847,11 +849,14 @@ def test_the_not_saved_line_shows_only_while_the_autosave_could_not_store_everyt
         _apply(page)
         expect(line).to_be_visible(timeout=15_000)  # 自動存檔每秒一次、先過圖面檢查再存：三支並跑時給寬一點
         assert line.text_content() == "改的還沒存進檔案"
+        # 訊息列那一句（say）先叫這一頁重畫、那一句就掛上；這一次自動存檔還在路上重讀結果清單與正在算的那幾筆，收尾（app.js 的 finally）再整頁重畫一次：
+        # 等它收尾再量，不然量到一半底列被換掉，bounding_box 拿到已經拆下來的那一條、回 None。
+        page.wait_for_function("!autosaving")
         _check_unsaved_header_layout(page)
         page.set_viewport_size({"width": 1400, "height": 1000})
         page.wait_for_timeout(2500)
         assert len(refused) == 1, refused
-        page.unroute("**/api/designs/*")
+        page.unroute("**/api/schemes/*")
         _click_zone(page, "yL/z1")
         page.locator("#zone-panel-mode-keep_original").check()
         _apply(page)

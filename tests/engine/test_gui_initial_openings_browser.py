@@ -365,3 +365,83 @@ def test_changing_a_door_while_a_computed_room_autosaves_as_a_copy_stays_on_the_
         assert [zone["id"] for zone in front if zone["material"] == _material(WINDOW)] == ["z1"], front
         assert (tmp_path / "schemes" / f"{COMPUTED}.json").read_text(encoding="utf-8") == original
         _assert_quiet(watched)
+
+
+def test_typing_only_the_left_gap_moves_the_door_without_resizing_it(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第二步「材料庫與設計器」高 5（Astra）：只把門的「離左」改成 0.1，左邊貼到牆邊、右邊留在原處，寬從 0.9 變 1.0；
+    牆面圖上整塊拖到同一處會保寬。離左、離地是搬，寬、高才是改大小。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _row(page).click()
+        editor = page.locator(".initial-openings")
+        editor.get_by_label("加在哪面牆").select_option(label="前牆")
+        editor.get_by_label("加哪一種").select_option(DOOR)
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("門 1")
+        line = editor.locator(".initial-opening")
+        left = line.get_by_label("離左")
+        expect(left).to_have_value("0.3")
+        left.fill("0.1")
+        left.press("Tab")
+        expect(left).to_have_value("0")  # 離牆邊 0.1 不到最小邊：整塊貼過去
+        expect(line.get_by_label("寬")).to_have_value("0.9")
+        _save(page)
+        door, = _openings(tmp_path, DOOR)
+        u = cast(list[float], door["u_m"])
+        assert round(u[1] - u[0], 6) == 0.9, u
+        _assert_quiet(watched)
+
+
+_STUDIO_WINDOW: Doc = {"kind": "construction", "id": "studio_window", "label": "Studio glazing", "provenance": "literature",
+                       "source": "考卷自編", "placement": "door_window", "backing": "air", "product": False,
+                       "layers": [{"kind": "board", "surface_mass_kg_m2": 25.0, "resistance_pa_s_m": 0.0, "thickness_m": 0.01}]}
+
+
+def test_a_custom_window_set_on_03_is_an_opening_on_01(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第二步「材料庫與設計器」高 6（Astra）：設計器做的、用途標明是門窗的自製窗，在 03 套到一區；回 01，修前只認
+    內建門窗，這一區不算開口（門窗那一列寫「沒有」，加門也不避開它）；修後照明示的用途算窗。"""
+    from aosr.materials.library import ConstructionEntry
+    glazing = fixed_surface(ConstructionEntry.model_validate(_STUDIO_WINDOW))
+    assert glazing is not None
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/studio_window", data=_STUDIO_WINDOW).ok
+        _opened(page, ROOM)
+        _row(page).click()
+        editor = page.locator(".initial-openings")
+        editor.get_by_label("加在哪面牆").select_option(label="前牆")
+        editor.get_by_label("加哪一種").select_option(WINDOW)
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("窗 1")
+        _save(page)
+        path = tmp_path / "schemes" / f"{ROOM}.json"
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        window, = [zone for zone in stored["scene"]["surface_zones_by_wall"]["x0"] if zone["material"] == _material(WINDOW)]
+        window["material"] = glazing.model_dump(mode="json")  # 等於在 03 把這一區指定成自製窗
+        path.write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
+        design = {"schema_version": "aosr.zone_design.v1", "scheme_id": ROOM,
+                  "zones": {"x0": {window["id"]: {"mode": "fixed", "picked_entry": "studio_window"}}}}
+        (tmp_path / "designs").mkdir(exist_ok=True)
+        (tmp_path / "designs" / f"{ROOM}.json").write_text(json.dumps(design), encoding="utf-8")
+        page.reload()
+        _opened(page, ROOM)
+        expect(_row(page)).to_contain_text("窗 1")
+        # 切牆之後判決還在路上的那一下（每切一次都有）：照設計設定記的那一筆照樣認（Fable 審第二批 H1）。
+        assert page.evaluate("staleZoneLimits(), initialOpenings.items('x0').length") == 1
+        page.evaluate("refreshZoneLimits()")
+        page.wait_for_function("zoneLimitsFresh()")
+        # 在 01 把它的種類換成內建窗：03 選的那一筆講的是自製窗，跟著拿掉（逐塊審主線第二步 agy 第二輪 B04 的 Fable 審 M1：
+        # 修前留著，伺服器拿內建窗去比自製窗，說對不上、有深度上限的就標紅）。
+        _row(page).click()
+        _pick(page, 0)
+        page.locator(".initial-opening").get_by_label("種類").select_option(WINDOW)
+        page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
+        _save(page, design=True)
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        assert [zone["material"] for zone in stored["scene"]["surface_zones_by_wall"]["x0"] if zone["id"] == window["id"]] == [_material(WINDOW)]
+        setting = json.loads((tmp_path / "designs" / f"{ROOM}.json").read_text(encoding="utf-8"))["zones"].get("x0", {}).get(window["id"], {})
+        assert "picked_entry" not in setting, setting
+        _assert_quiet(watched)

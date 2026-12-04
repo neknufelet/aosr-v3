@@ -76,9 +76,10 @@ def test_nothing_can_be_changed_between_the_save_of_send_to_search_and_the_jump(
         sent: list[str] = []
         boxes = _press_search_with_one_more_zone_ready(page, sent)
         results = _hold_gets(page, "**/api/results")
-        with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{SAMPLE}") and r.request.method == "PUT") as design:
+        with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
             page.locator("#zone-page-search").click()
         assert design.value.ok
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _wait_routes(page, results, 1)
         _mouse_cannot_change_anything(page, boxes, sent)
         results[0].continue_()
@@ -140,6 +141,73 @@ def test_a_search_page_that_never_opens_gives_this_page_back_and_says_so(tmp_pat
         assert watched.page_errors == []
     stored = json.loads((tmp_path / "designs" / f"{SAMPLE}.json").read_text(encoding="utf-8"))["zones"]
     assert stored == {"yL": {"z3": SEARCH}}
+
+
+def test_a_result_list_that_never_comes_back_does_not_keep_the_page_locked(tmp_path: Path, browser: Browser) -> None:
+    """Astra 補審 #1196 第 3 條：方案與做法都存好了，存好之後重讀結果清單那一下一直不回（這裡扣住、整題都不放）。
+    不准一直鎖在這一頁：等跟搜尋頁一樣久（這裡把頁面的時鐘往前撥，不真的等）就照樣跳去搜尋頁，搜尋頁讀的是存好的那一份。"""
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        no_autosave(page)
+        _settled(page)
+        _click_zone(page, "yL/z3")
+        page.locator("#zone-panel-mode-search").check()
+        _apply(page)
+        results = _hold_gets(page, "**/api/results")
+        page.clock.install()
+        with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
+            page.locator("#zone-page-search").click()
+        assert design.value.ok
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
+        _wait_routes(page, results, 1)
+        page.clock.fast_forward(60_000)
+        page.wait_for_url(f"**/gradient?scheme={SAMPLE}")
+        assert watched.page_errors == []
+    stored = json.loads((tmp_path / "designs" / f"{SAMPLE}.json").read_text(encoding="utf-8"))["zones"]
+    assert stored == {"yL": {"z3": SEARCH}}
+
+
+def test_a_result_list_that_fails_after_the_wait_does_not_cover_the_search_page_words(tmp_path: Path, browser: Browser) -> None:
+    """審查 L5（接 #1196 第 3 條）：存好之後重讀結果清單那一下一直不回，等到上限照樣往下走、送出跳頁；那一下這時才失敗。
+    那時已經往下走了，不准再寫「結果清單更新不了」：訊息列與這一頁都不寫，搜尋頁沒打開（這裡回「沒有內容」）那一句照樣在。
+    失敗放在等搜尋頁的那一段裡（第二次撥時鐘之前）：撥過等搜尋頁的上限時頁面會叫 window.stop()，扣著的請求可能被它順手取消，
+    考卷就放不了那一下。"""
+    _prepare(tmp_path)
+    stayed = "方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「開始挑材料」"
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        no_autosave(page)
+        _settled(page)
+        _click_zone(page, "yL/z3")
+        page.locator("#zone-panel-mode-search").check()
+        _apply(page)
+        results = _hold_gets(page, "**/api/results")
+        page.route("**/gradient?scheme=*", lambda route: route.fulfill(status=204, content_type="text/plain", body=""))
+        page.clock.install()
+        with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
+            page.locator("#zone-page-search").click()
+        assert design.value.ok
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
+        _wait_routes(page, results, 1)
+        # 撥過重讀清單的上限：往下走、送出跳頁（搜尋頁回「沒有內容」，留在這一頁等）。
+        with page.expect_response("**/gradient?scheme=*"):
+            page.clock.fast_forward(60_000)
+        # 扣住的那一下這時才失敗：等瀏覽器回報它結束，再跟頁面往返一次（失敗那一條路在頁面上跑完）。時鐘是假的，往返只讀一個值。
+        with page.expect_event("requestfinished", lambda request: request.url.endswith("/api/results")):
+            results[0].fulfill(status=500, content_type="application/json",
+                               body=json.dumps({"error": "考卷擋下的結果清單"}, ensure_ascii=False))
+        page.evaluate("() => inputBusy")
+        # 撥過等搜尋頁的上限：留在這一頁、寫那一句。
+        page.clock.fast_forward(60_000)
+        _released(page)
+        expect(page.locator("#zone-page-note")).to_have_text(stayed)
+        assert "結果清單更新不了" not in (page.locator("#messages").text_content() or "")
+        expect(page.locator("#zone-page")).not_to_contain_text("結果清單更新不了")
+        assert page.url == f"{base}/?step=03"
+        assert watched.page_errors == []
 
 
 def test_the_words_of_a_blocked_send_to_search_are_still_there_after_what_blocked_it_lands(tmp_path: Path, browser: Browser) -> None:
@@ -312,9 +380,10 @@ def test_a_scheme_swapped_in_by_the_page_itself_before_the_jump_is_not_what_the_
         jumps: list[str] = []
         page.on("request", lambda request: jumps.append(request.url) if "/gradient" in request.url else None)
         page.route("**/gradient?scheme=*", lambda route: route.fulfill(status=200, content_type="text/plain", body="gradient"))
-        with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{SAMPLE}") and r.request.method == "PUT") as design:
+        with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{SAMPLE}") and r.request.method == "PUT") as design:
             page.locator("#zone-page-search").click()
         assert design.value.ok
+        assert "zone_design" in cast(dict[str, object], design.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
         _wait_routes(page, results, 1)
         assert page.evaluate("[document.getElementById('zone-page').inert, inputBusy]") == [True, True]
         assert sent == []
@@ -385,7 +454,7 @@ def test_combined_search_holds_selection_until_check_finishes(tmp_path: Path, br
         assert saved == []
         held.release()
         page.wait_for_url(f"**/gradient?scheme={SAMPLE}")
-        assert len(saved) == 2 and watched.page_errors == []
+        assert len(saved) == 1 and watched.page_errors == []  # 方案與做法同一個請求一起存（#1468 A-4）
     assert json.loads((tmp_path / "designs" / f"{SAMPLE}.json").read_text())["zones"] == {"yL": {"z1": SEARCH}}
 
 

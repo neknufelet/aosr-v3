@@ -62,6 +62,7 @@ class SurrogateProgress(_Frozen):
     workers: int = Field(ge=1)
     dense_threads: int | None = None
     device: Literal["cpu", "gpu"] = "cpu"  # 完整解裝置（#1591）；舊檔沒有這一格就是 CPU
+    device_reason: str | None = None  # 為什麼是這個裝置（auto 怎麼選的、或指定）；舊檔沒有這一格
     patches: int = Field(ge=1)
     dofs: int | None = None
     axis_points: int | None = None
@@ -151,6 +152,7 @@ class SurrogateResult(_Frozen):
     build_seconds: float
     validation_seconds: float | None = None
     device: Literal["cpu", "gpu"] = "cpu"  # 這份替身的完整解在哪個裝置解的（#1591）；舊檔沒有這一格就是 CPU
+    device_reason: str | None = None
     frequency_db_by_seat: dict[str, float] = Field(default_factory=dict)
     band_db_by_seat: dict[str, float] = Field(default_factory=dict)
     rulers: dict[str, float] = Field(default_factory=dict)
@@ -158,6 +160,13 @@ class SurrogateResult(_Frozen):
     slot: str | None = None
     retired: str | None = None
     finished_at: float
+
+
+def device_warning(device: Literal["cpu", "gpu"], reason: str | None) -> str | None:
+    """完整解沒用顯卡時給網頁的一句白話提醒（老闆 12-03：沒用顯卡要提醒，不然一直用 CPU 算也沒人發現）；用了顯卡回 None。"""
+    if device == "gpu":
+        return None
+    return f"這次替身的完整解用處理器算、沒用顯卡（{reason or '舊紀錄沒寫原因'}），會慢好幾倍。"
 
 
 def _per_round(progress: SurrogateProgress) -> tuple[float, int] | None:

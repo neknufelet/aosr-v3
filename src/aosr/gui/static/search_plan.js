@@ -73,7 +73,11 @@ function draw() {
   pattern.append(node("line", {x1: 0, y1: 0, x2: 0, y2: 7, stroke: "currentColor", "stroke-width": 1.2}));
   const defs = node("defs", {});
   defs.append(pattern);
-  svg.append(defs, node("rect", {x: pad, y: pad, width: room.Lx * scale, height: room.Lx > 0 ? room.Ly * scale : 0, class: "room"}));
+  // 非長方形房間（方案有平面：切角、推牆）照地板的角畫外框；搜房型時房間大小變了、那張平面對不上，照外框畫長方形（主線審查第一步第 34 條）。
+  const outline = facts.plan_m && room.Lx === facts.room_m.Lx && room.Ly === facts.room_m.Ly ? facts.plan_m : null;
+  svg.append(defs);
+  if (outline) box(outline, {class: "room"});
+  else svg.append(node("rect", {x: pad, y: pad, width: room.Lx * scale, height: room.Lx > 0 ? room.Ly * scale : 0, class: "room"}));
   // 前牆那一邊加粗、寫字；中軸一條點劃線。
   const deep = wall[0] === "x" ? room.Lx : room.Ly, along = wall[0] === "x" ? room.Ly : room.Lx;
   const half = along / 2;
@@ -159,8 +163,15 @@ function draw() {
       const corner = (u, v) => [x + u * c - v * s, y + u * s + v * c];
       return [corner(-half.d, -half.w), corner(half.d, -half.w), corner(half.d, half.w), corner(-half.d, half.w)];
     };
-    [[left, "左"], [-left, "右"]].forEach(([side, name]) => {
-      const at2 = point(nowF, side * nowS / 2), [a] = along === 0 ? [d, w] : [w, d];
+    // 兩支各照自己離前牆多深畫（不對稱的兩支不畫成平均深度）；「離前牆」那一格改了，兩支一起平移同一段
+    // （同 search_cloud.js 的 moveLayout 存回方案的搬法；主線審查第一步第 44 條）。畫在中線哪一側照那一支真的在哪一側
+    // （選對面牆、或左右聲道對調時，牆的左手邊不是它那一側；兩支沿牆同一點才照左手邊，同 moveLayout；包二複查 L1）。
+    const own = facts.speakers_m.map((speaker) => (speaker[along] - plane) * inward), shift = nowF - (own[0] + own[1]) / 2;
+    // 兩支離前牆比平均淺多少、深多少：拖「現在的喇叭」時每一支各自夾在最近距離與後牆之間（包二複查 L2）。
+    view.now.spread = [Math.min(...own) - (own[0] + own[1]) / 2, Math.max(...own) - (own[0] + own[1]) / 2];
+    const sides = facts.speakers_m.map((speaker, index) => Math.sign(speaker[across] - mid) || (index === 0 ? left : -left));
+    [[sides[0], "左", own[0]], [sides[1], "右", own[1]]].forEach(([side, name, depth]) => {
+      const at2 = point(depth + shift, side * nowS / 2), [a] = along === 0 ? [d, w] : [w, d];
       box(turned(at2, {d, w}), {class: "now", "data-drag": "now-speaker"});
       text([at2[0] + a, at2[1]], name, {class: "word", dx: 6, dy: 4});
     });
@@ -171,7 +182,7 @@ function draw() {
       text([seat[0], seat[1] + SEAT / 2], "主位", {class: "word", dy: -6, "text-anchor": "middle"});
     }
   }
-  drawAround(svg, px, room, view.now ? view.now.seatAt : null);
+  drawAround(svg, px, room, view.now ? view.now.seatAt : null, outline);
   // 搜擺位結果點了一組：那一組的兩支喇叭（小方塊）與主位（圓）畫實線。
   const placed = window.searchChosenPlacement?.();
   if (placed) {
@@ -214,11 +225,18 @@ function draw() {
   byId("plan-note").textContent = front && spacing ? "" : "填了離前牆與間距就畫出能動的範圍";
 }
 // 周圍座位（主位旁邊那幾點）跟著主位畫小點；現在、或座位搬到搜尋範圍兩端時會出房間的標紅，右欄一行講是哪幾點（老闆 12-01）。
+// 有地板輪廓（逆時針的角）時水平照輪廓判：每一面牆都在左手邊才算房內，同搜尋判座位越界那一條（第 34 條）。
 const DIRECTION = {left: "左", right: "右", front: "前", back: "後", up: "上", down: "下"};
 const COUNT = ["", "一", "兩", "三", "四", "五", "六", "七", "八", "九"];
-function drawAround(svg, px, room, seat) {
+function drawAround(svg, px, room, seat, outline) {
   const facts = window.searchFacts?.(), out = [];
-  const inside = ([x, y, z]) => x >= 0 && x <= room.Lx && y >= 0 && y <= room.Ly && z >= 0 && z <= room.Lz;
+  const onFloor = (x, y) => (outline
+    ? outline.every(([x0, y0], index) => {
+      const [x1, y1] = outline[(index + 1) % outline.length];
+      return (x1 - x0) * (y - y0) - (y1 - y0) * (x - x0) >= 0;
+    })
+    : x >= 0 && x <= room.Lx && y >= 0 && y <= room.Ly);
+  const inside = ([x, y, z]) => onFloor(x, y) && z >= 0 && z <= room.Lz;
   for (const item of seat ? facts?.surrounding_m ?? [] : []) {
     // 第一個是現在那一點，其餘是搜尋範圍的兩端（照搜尋放座位的那一條線）。
     const near = (s, index) => seat.at(s, index > 0).map((value, axis) => value + item.offset_m[axis]);
@@ -265,10 +283,14 @@ function moveTo(raw) {
   // 座位範圍從現在的喇叭量起（畫的時候也是）：拖哪一端就是那一端離喇叭多遠，往前往後都拖得動。
   else if (kind === "listen-low") setField("listen-low", clamp(at.d - (number("now-front") ?? 0), min, number("listen-high") - gap));
   else if (kind === "listen-high") setField("listen-high", clamp(at.d - (number("now-front") ?? 0), number("listen-low") + gap, deep - (number("now-front") ?? 0)));
-  else if (kind === "now-speaker" && view.now) {
-    const front = clamp(at.d, min, deep), across = view.now.across === 0 ? raw.x : raw.y;
-    setField("now-front", front);
-    setField("now-spacing", clamp(snap(2 * Math.abs(across - view.now.mid)), min, wide));
+  else if (kind === "now-speaker" && view.now && drag.start) {
+    // 照按下之後指標移了多少搬（按下時存的 drag.from 與那時兩格的值），不照指標停在哪一點：不對稱的兩支各畫在自己的深度、
+    // 抓在箱子邊上，按一下都不准跳（第 44 條）。對齊後沒移的那一軸照按下時的值放回，不經過夾（本來出界的不被偷改）。
+    // 離前牆夾的是每一支自己的深度（較淺那支不准拖穿前牆、較深那支不准穿後牆），不是兩支的平均（包二複查 L2）。
+    const {front, spacing, side, spread} = drag.start, lateral = (point) => (view.now.across === 0 ? point.x : point.y);
+    const deeper = snap(raw.d - drag.from.d), wider = snap(2 * side * (lateral(raw) - lateral(drag.from)));
+    setField("now-front", deeper ? clamp(front + deeper, min - spread[0], deep - spread[1]) : front);
+    setField("now-spacing", wider ? clamp(spacing + wider, min, wide) : spacing);
   } else if (kind === "now-seat" && view.now) setField("now-listen", clamp(at.d - (number("now-front") ?? 0), min, deep));
   else if (kind === "keep-out" || kind === "keep-out-size") {
     const inputs = [...drag.row.querySelectorAll("input")];
@@ -291,9 +313,18 @@ function down(event) {
     row?.querySelector("button")?.click();
     return;
   }
+  // 「現在」那幾格停用（照選的前牆量不出能用的現在位置，search_start.js 的 nowAway／drawNowAway）：現在的喇叭與主位不收拖，
+  // 不然拖了寫進停用的格子、存不進去又擋開跑（主線審查第一步包二審查 M2；只看停用與否，不看前牆是不是最近那面，複查 M-A）。
+  if (handle.dataset.drag.startsWith("now-") && byId("now-front")?.disabled) return;
   const at = where(event);
   if (!at) return;
   drag = {kind: handle.dataset.drag, pointer: event.pointerId, from: at};
+  if (drag.kind === "now-speaker" && view.now) {
+    // 抓的是中線哪一側那一支：往外拉間距變寬、往中線拉變窄。
+    const across = view.now.across === 0 ? at.x : at.y;
+    drag.start = {front: number("now-front"), spacing: number("now-spacing"), side: Math.sign(across - view.now.mid) || 1,
+      spread: view.now.spread ?? [0, 0]};
+  }
   if (handle.dataset.row !== undefined) {
     drag.row = byId("keep-out").querySelectorAll(".box-row")[Number(handle.dataset.row)];
     drag.box = [...drag.row.querySelectorAll("input")].map((input) => Number(input.value));

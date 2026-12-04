@@ -53,7 +53,7 @@ function collectMeasured(name, material) {
 }
 function startMeasuredDraft(name) {
   collect();
-  const material = wallMaterial(name);
+  const material = originalWall(name);
   measuredDrafts[name] = {paste: "", source_and_conditions: "", error: "",
     base_assembly: material.kind === "assembly" ? structuredClone(material) : null};
   renderWalls();
@@ -101,12 +101,12 @@ async function applyMeasuredDraft(name) {
     if (!draft.base_assembly) throw new Error("請選底構造，描述同一面牆的構造");
     const points = parsePastedTable(draft.paste);
     const document = wallDocument();
-    document.scene.surface_zones_by_wall[name][0].material = {kind: "measured_impedance", points,
+    putOriginalWall(document.scene.surface_zones_by_wall[name][0], {kind: "measured_impedance", points,
       source_and_conditions: draft.source_and_conditions, base_assembly: structuredClone(draft.base_assembly),
-      fill_rule: inputDefaults.material_form.measured_impedance.fields.fill_rule.default};
+      fill_rule: inputDefaults.material_form.measured_impedance.fields.fill_rule.default});
     // 白話拒收理由保留在草稿；正式交接走與其他種類相同的 changeInputScheme。
     if (await changeInputScheme(async () => document)) {
-      forgetReplacedEntry(name, zoneKey(document.scene.surface_zones_by_wall[name][0]));
+      forgetOriginalWall(name);
       delete measuredDrafts[name]; renderWalls(); markStale(); await refreshPlan();
     } else {
       draft.error = $("messages").textContent; $(`measured-error-${name}`).textContent = draft.error;

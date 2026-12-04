@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 import pytest
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Page, Route, expect
 from aosr.gui import reference_only
 from tests.engine._zone_material_steps import open_groups
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
@@ -14,7 +14,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._zone_symmetry_room import NAME, symmetry_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine._bonded_backing_cases import BONDED_VPR
-from tests.engine.test_gui_vpr_reference import HIT, HIT_LABEL, PLAIN_ID, _write_user_library
+from tests.engine.test_gui_vpr_reference import HIT, HIT_LABEL, PLAIN_ID, _fixed, _write_user_library
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
 from tests.engine.test_gui_zone_material_pick_browser import _add_candidate
 from tests.engine.test_gui_vpr_reference_browser import (
@@ -187,6 +187,61 @@ def test_back_to_the_other_walls_says_why_it_cannot_and_changes_nothing(tmp_path
         _settled(page)
         assert _allowed(page)["y0/s"] == WOOLS
         expect(page.locator("#zone-special-reset")).to_have_count(0)
+        assert (watched.console_errors, watched.page_errors) == ([], [])
+
+
+def test_back_to_the_other_walls_goes_through_when_every_zone_set_apart_already_lists_the_bonded_entry(
+        tmp_path: Path, browser: Browser) -> None:
+    """#1216-e（Astra 補審 #1216 第 5 條）：其他牆面的清單有命中那一筆（LISTED）；另外指定的那一區清單本來就有它、只多一種 24K。
+    按「改回跟其他牆面一樣」只是拿掉 24K，命中那一筆不是新加進去的：照改，那一區的清單變成跟其他牆面同一份（命中那一筆留著），
+    「改回」那一顆沒了（修前規則清單裡有它就整個擋，寫「先在其他牆面取消它」）。"""
+    shared = [zone for zone in _wall_zones() if zone != "y0/s"]
+    _prepare(tmp_path, {**dict.fromkeys(shared, LISTED), "y0/s": [*LISTED, "glass_wool_24k"]})
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_page(page)
+        open_groups(page)
+        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
+        expect(page.locator("#zone-special-reset")).to_have_count(1)
+        page.locator("#zone-special-reset").click()
+        expect(page.locator("#zone-special-reset")).to_have_count(0)
+        _settled(page)
+        assert _allowed(page)["y0/s"] == LISTED
+        expect(page.locator("#zone-page-note")).not_to_contain_text("才能改回跟其他牆面一樣")
+        assert (watched.console_errors, watched.page_errors) == ([], [])
+
+
+_USER_FILE_PROBLEM = "考卷植的：使用者檔壞了"
+
+
+def _user_file_broken(page: Page) -> None:
+    """材料庫回覆照伺服器的，只多一句「使用者檔讀不進來」（網頁這時材料庫沒讀全）；內建的命中那一筆照樣在，只能參考那一格照樣回。"""
+    def broken(route: Route) -> None:
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "user_file_problem": _USER_FILE_PROBLEM})
+    page.route("**/api/materials", broken)
+
+
+def test_back_to_the_other_walls_with_the_library_not_fully_read_says_so_and_changes_nothing(
+        tmp_path: Path, browser: Browser) -> None:
+    """#1468 分區 P3 L3（#1216-e 那一支）：同 #1216-e 那一題的清單（另外指定的那一區本來就有命中那一筆、只多 24K），
+    但材料庫沒讀全（使用者檔讀不進來）：列不出這幾區貼得了哪幾種，不改，照實講材料庫沒讀全
+    （修前講「先在其他牆面取消它」，那不是原因，那一筆本來就在、也不是新加的）。"""
+    shared = [zone for zone in _wall_zones() if zone != "y0/s"]
+    _prepare(tmp_path, {**dict.fromkeys(shared, LISTED), "y0/s": [*LISTED, "glass_wool_24k"]})
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _user_file_broken(page)
+        _open_page(page)
+        open_groups(page)
+        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
+        before = page.evaluate("JSON.stringify([zoneDesign.zones, scheme.scene.surface_zones_by_wall])")
+        page.locator("#zone-special-reset").click()
+        expect(page.locator("#zone-page-note")).to_have_text(
+            f"沒有改：材料庫沒讀全，列不出這幾區貼得了哪幾種（使用者材料庫讀不進來，選單只列內建材料：{_USER_FILE_PROBLEM}）")
+        _settled(page)
+        assert page.evaluate("JSON.stringify([zoneDesign.zones, scheme.scene.surface_zones_by_wall])") == before
+        expect(page.locator("#zone-special-reset")).to_have_count(1)
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
@@ -508,3 +563,28 @@ def test_the_panel_curve_keeps_the_band_inside_the_chart_and_folds_the_reason_ag
             else:
                 assert seen["band"] is None, seen
             assert (watched.console_errors, watched.page_errors) == ([], [])
+
+
+def test_a_plain_entry_rewritten_as_bonded_vpr_under_the_same_id_gets_the_band_and_the_reminder(tmp_path: Path, browser: Browser) -> None:
+    """#1216-d（Astra 補審 #1216 第 3 條，同 #1247-a 的曲線快取）：分區頁先看過「自編對照板」（沒黏住，沒有藍底與提醒）的曲線；
+    另一個分頁把同一個代號改成鋼板黏棉（BONDED_VPR），回來重新打開方案、再選它：面板曲線要照新的內容重算，藍底與提醒都要有
+    （修前曲線快取只認代號，一直畫舊那一份、沒有藍底也沒有提醒）。"""
+    _prepare(tmp_path)
+    with real_server(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_page(page)
+        _click_zone(page, "x0/b")
+        pick_fixed_row(page, PLAIN_ID)
+        expect(page.locator("#zone-panel .zv-curve-chart")).to_have_count(1, timeout=COMPUTED_MS)
+        expect(page.locator("#zone-panel-ref-note")).to_have_count(0)
+        expect(page.locator("#zone-panel .zv-ref-band")).to_have_count(0)
+        page.locator("#zone-panel-cancel").click()
+        expect(page.locator("#zone-panel")).to_have_count(0)
+        assert page.request.put(f"{base}/api/materials/{PLAIN_ID}", data=_fixed(PLAIN_ID, "自編對照板", BONDED_VPR)).ok
+        page.locator("#zone-page-close").click()
+        _open_page(page)
+        _click_zone(page, "x0/b")
+        pick_fixed_row(page, PLAIN_ID)
+        expect(page.locator("#zone-panel-ref-note")).to_have_count(1, timeout=COMPUTED_MS)
+        expect(page.locator("#zone-panel .zv-ref-band")).to_have_count(1)
+        assert (watched.console_errors, watched.page_errors) == ([], [])

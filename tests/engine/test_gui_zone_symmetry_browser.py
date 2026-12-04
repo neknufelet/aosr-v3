@@ -65,9 +65,10 @@ def _open_page(page: Page) -> None:
 
 def _save(page: Page) -> None:
     page.locator("#zone-page-close").click()
-    with page.expect_response(lambda r: r.url.endswith(f"/api/designs/{NAME}") and r.request.method == "PUT") as stored:
+    with page.expect_response(lambda r: r.url.endswith(f"/api/schemes/{NAME}") and r.request.method == "PUT") as stored:
         press_save(page)
     assert stored.value.ok
+    assert "zone_design" in cast(dict[str, object], stored.value.request.post_data_json)  # 做法跟方案一起送了（#1468 A-4）
     expect(page.locator("#messages")).to_have_text(re.compile("已儲存|方案沒有變動"))
 
 

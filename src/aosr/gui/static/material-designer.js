@@ -633,7 +633,8 @@ async function saveConstruction() {
   try {
     const recovered = await recoverCreate();
     const unchanged = unchangedOptimizable();
-    const document = unchanged ? structuredClone(openedEntry) : draftDocument();
+    // 沒改動原樣送與改過組草稿兩條路都過 withoutPresetLinks：只有帶構造預設對應的舊筆會變（#1468 N-03）。
+    const document = withoutPresetLinks(unchanged ? structuredClone(openedEntry) : draftDocument());
     if (!unchanged) {
       const problem = (draft.layers.length ? "" : "至少要加一層材料") || missingLayerField() || tuningProblem(document) ||
         scatteringProblem(document);
@@ -652,6 +653,11 @@ async function saveConstruction() {
       copy = modelCopyCitation(copiedOptimizable, draft.notes);
     }
     if (copy) {
+      // 出處、網址是畫面上看得到、改得到的兩格：使用者自己填過（跟原本那一筆不同）就照填的存，不換成「照…改的」
+      // （逐塊審主線第二步「材料庫與設計器」高 8，Astra：可調棉關掉給程式調、填好自己的測試報告，存檔被改寫）。
+      const before = copiedOptimizable ?? openedEntry;
+      if (document.source && document.source !== before.source) delete copy.source;
+      if ((document.links ?? []).length && JSON.stringify(document.links) !== JSON.stringify(before.links ?? [])) delete copy.links;
       Object.assign(document, copy);
     } else if (!unchanged && !unchangedPorousSource()) {
       const original = copiedOptimizable ?? openedEntry ?? draft;

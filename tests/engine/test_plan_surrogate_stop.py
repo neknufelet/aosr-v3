@@ -89,7 +89,7 @@ def test_build_opening_writes_the_room_default_into_progress_and_settings(tmp_pa
     path.write_text(case.model_dump_json(), encoding="utf-8")
     args = surrogate_build._parser().parse_args([
         "--scheme", str(path), "--work", str(tmp_path / "work"), "--slot", str(tmp_path / "slot"),
-        "--capabilities", str(config_path("capabilities.toml"))])
+        "--capabilities", str(config_path("capabilities.toml")), "--device", "cpu"])  # 不去問這台真的顯卡
     job = surrogate_build._open(args)
     expected = 1e-4 if plan_room else 1e-3
     assert job.settings.stop_residual == expected

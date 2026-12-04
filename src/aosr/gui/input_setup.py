@@ -432,8 +432,13 @@ def _wall_preset(document: dict[str, object], wall: str | None, value: str | boo
     material = entry.get("material")
     if isinstance(material, dict) and material.get("kind") == "measured_impedance":
         material["base_assembly"] = deepcopy(preset["material"])
+    elif isinstance(material, dict) and material.get("kind") == "mounted_on_wall":
+        # 「換原本的牆」：貼了構造的那一面只換貼層背後的牆，貼層與它的散射照留（逐塊審主線第二步「構造與實測輸入」高 2-01）。
+        material["wall"] = deepcopy(preset["material"])
     else:
+        # 整面換掉：材料帶來的散射一起拿掉，回到這面牆的一般值（同上高 2-03：修前計算照舊用上一種材料的散射）。
         entry["material"] = deepcopy(preset["material"])
+        entry.pop("scattering", None)
 
 
 def _readonly_text(item: dict[str, object]) -> str:

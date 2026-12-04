@@ -144,3 +144,88 @@ def test_changing_a_layer_kind_with_a_half_typed_number_still_changes_it(tmp_pat
         layer.locator('select[name="layer-kind"]').select_option("air")
         expect(layer.locator('input[name="flow_resistivity_pa_s_m2"]')).to_have_count(0)
         assert watched.page_errors == []
+
+
+_LAB_WALL = {"kind": "construction", "id": "lab_wall", "label": "自編牆貼", "provenance": "literature", "source": "本次自編",
+             "layers": [{"kind": "porous", "material_class": "fibrous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 16000.0}],
+             "backing": "zone_wall", "placement": "wall", "product": False}
+
+
+@pytest.mark.parametrize("how", ["open", "copy", "new", "close", "new-construction", "construction-name", "copied"])
+def test_switching_to_another_entry_asks_before_dropping_the_draft(tmp_path: Path, browser: Browser, how: str) -> None:
+    """逐塊審主線第二步「材料庫與設計器」高 10（Astra）：A 改到一半還沒存，打開或複製別筆、按「新增」，修前直接換掉編輯器、
+    不問；修後先問一句，按取消就留在 A、改的還在。Fable 審修補：關掉編輯器、去設計器（「新增構造」、構造的名字）也問；
+    按「複製」帶著剛改的那一份複本，換成別筆前一樣要問。"""
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        if how == "construction-name":
+            assert page.request.put(f"{base}/api/materials/lab_wall", data=_LAB_WALL).ok
+            page.reload()
+            expect(page.locator("#list-state")).to_contain_text("我的材料 1 筆")
+        _hard_wall(page)  # 顯示名改成「很硬的牆」還沒存
+        label = "很硬的牆"
+        if how == "copied":
+            page.locator("#copy").click()
+            label = "很硬的牆（複本）"
+            expect(page.locator("#material-label")).to_have_value(label)
+        asked: list[str] = []
+
+        def cancel(dialog: Dialog) -> None:
+            asked.append(dialog.message)
+            dialog.dismiss()
+        page.on("dialog", cancel)
+        if how in ("open", "copied"):
+            page.locator("#tab-fixed").click()
+            _row(page, "fixed", "glass_single_3mm", "open")
+        elif how == "copy":
+            page.locator("#tab-fixed").click()
+            _row(page, "fixed", "door_wood_solid", "copy")
+        elif how == "construction-name":
+            page.locator("#tab-fixed").click()
+            _row(page, "fixed", "lab_wall", "open")
+        else:
+            page.locator({"new": "#new-fixed", "close": "#close", "new-construction": "#new-construction"}[how]).click()
+        expect(page.locator("#material-label")).to_have_value(label)
+        assert len(asked) == 1 and "還沒存" in asked[0], asked
+        assert page.url == f"{base}/materials"
+        assert watched.page_errors == []
+
+
+def test_reloading_with_an_unsaved_draft_asks_first(tmp_path: Path, browser: Browser) -> None:
+    """Fable 審修補（同一組高 10）：改到一半按重新整理或關分頁，瀏覽器先問一句；按「留下」草稿還在。"""
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _hard_wall(page)
+        asked: list[str] = []
+
+        def stay(dialog: Dialog) -> None:
+            asked.append(dialog.type)
+            dialog.dismiss()
+        page.on("dialog", stay)
+        with page.expect_event("dialog", timeout=10_000):
+            page.context.new_cdp_session(page).send("Page.close")  # 同重新整理、關分頁：Playwright 的 page.close 不跑離頁那一問
+        assert asked == ["beforeunload"]
+        expect(page.locator("#material-label")).to_have_value("很硬的牆")
+        assert watched.page_errors == []
+
+
+def test_copy_to_designer_with_a_kind_the_designer_cannot_show_keeps_the_draft(tmp_path: Path, browser: Browser) -> None:
+    """同一組高 9（Astra）：自己的多層構造改成固定阻抗後按「複製去改」，設計器開不了固定阻抗，修前默默打開存檔裡的舊多層構造；
+    修後在原頁講清楚、草稿留著。"""
+    old = {"kind": "fixed", "id": "loom_panel", "label": "織房試板", "source": "試片簿", "provenance": "measured",
+           "links": [], "notes": [], "material": {"kind": "assembly", "backing": "air",
+           "layers": [{"kind": "porous", "thickness_m": .034, "flow_resistivity_pa_s_m2": 13217, "material_class": "fibrous"},
+                      {"kind": "air", "thickness_m": .023}]}}
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/loom_panel", data=old).ok
+        page.reload()
+        page.locator("#tab-fixed").click()
+        _row(page, "fixed", "loom_panel", "open")
+        page.locator("#fixed-kind").select_option("constant_impedance")
+        page.locator("#impedance").fill("41000")
+        page.locator("#copy-to-designer").click()
+        expect(page.locator("#editor-message")).to_contain_text("設計器")
+        assert "/materials/designer" not in page.url
+        expect(page.locator("#impedance")).to_have_value("41000")
+        assert watched.page_errors == []
