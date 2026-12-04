@@ -11,8 +11,9 @@ let uncertainSnapshot;
 // 打開的那一筆在材料庫檔裡的版本（清單每一筆帶 version）：改回同一筆時帶著（If-Match），別的分頁先改過就被擋，
 // 不拿這一頁的舊草稿蓋過去（Astra 補審 #1286 第 1 條）。新的一筆、複製出來的沒有版本。
 let openedVersion = null;
-// 改回已存那一筆、回覆沒收到（斷線或 5xx）的那一份：下一次被擋在「別的分頁改過」時，檔裡那一筆就是它，表示上一次其實存進去了。
-let unsureUpdate = null;
+// 改回已存那一筆、回覆沒收到（斷線或 5xx）的那幾份，照送出先後排：下一次被擋在「別的分頁改過」時，檔裡那一筆是其中一份，
+// 表示那一次其實存進去了。一份一份都留著（g2 B01 補完：修前只記最後一份，第二次又斷線就把第一次那一份忘了）。
+let unsureUpdates = [];
 let copiedOptimizable;
 let selected = -1;
 let readOnly = false;
@@ -568,20 +569,21 @@ async function initDesigner() {
 
 async function putConstruction(document, create, version = null) {
   // 斷線時只記這一頁剛送出的那份；收到明確拒收就不是遺失回覆。
-  const earlier = unsureUpdate;
+  const earlier = unsureUpdates;
   if (create) {
     uncertainCreate = structuredClone(document);
     // 送出那一刻的草稿快照：回覆遺失、之後找回這一筆時，比對基準就是它（#1257-c）。
     uncertainSnapshot = snapshot();
-  } else unsureUpdate = structuredClone(document);
+  } else unsureUpdates = [...earlier, structuredClone(document)];
   const guard = create ? {"If-None-Match": "*"} : version ? {"If-Match": version} : {};
   const reply = await api("/api/materials/" + encodeURIComponent(document.id), {method: "PUT",
     headers: {"Content-Type": "application/json", ...guard}, body: JSON.stringify(document)});
   if (reply.ok && !reply.body.material_id) throw new Error(reply.body.error || "沒有收到存檔回覆");
   if (reply.ok || (create && reply.status < 500)) uncertainCreate = null;
-  // 被擋在「別的分頁改過」：這一次送的沒寫進去，但先前沒收到回覆的那一份還沒核對過，留著等 changedElsewhere 核對
+  // 被擋在「別的分頁改過」：這一次送的沒寫進去，拿掉；先前沒收到回覆的那幾份還沒核對過，留著等 changedElsewhere 核對。
+  // 斷線（上面 api 丟例外）或 5xx：這一份跟先前的都留著，不知道哪一份寫進去了。
   // （g2 B01：修前這一下就忘掉，核對那一次清單又斷線的話，之後每次存檔都當成別的分頁改過）。
-  if (reply.ok || (reply.status && reply.status < 500)) unsureUpdate = reply.body?.conflict === "changed" ? earlier : null;
+  if (reply.ok || (reply.status && reply.status < 500)) unsureUpdates = reply.body?.conflict === "changed" ? earlier : [];
   return reply;
 }
 
@@ -601,18 +603,18 @@ function comparableEntry(entry) {
   });
 }
 
-// 改回同一筆被擋在「別的分頁改過」：先核對檔裡那一筆。就是這一頁送過、回覆沒收到的那一份（上一次其實存進去了），
+// 改回同一筆被擋在「別的分頁改過」：先核對檔裡那一筆。是這一頁送過、回覆沒收到的其中一份（earlier 逐一比；那一次其實存進去了），
 // 跟這次要存的一樣就算存好，不一樣就照檔裡現在的版本再送這一份；都不是就照講，草稿留著不蓋
 // （Astra 補審 #1286 第 1 條：回覆遺失先核對）。
 async function changedElsewhere(document, refused, earlier) {
   const reply = await api("/api/materials");
   const row = reply.ok ? reply.body.materials?.find(item => item.entry.id === document.id && !item.builtin) : null;
   const stored = row && comparableEntry(row.entry);
-  if (!row || ![document, earlier].some(sent => sent?.id === document.id && comparableEntry(sent) === stored)) return refused;
+  if (!row || ![document, ...earlier].some(sent => sent?.id === document.id && comparableEntry(sent) === stored)) return refused;
   // 核對到了：檔裡那一筆就是這一頁送過的，當下記住它的版本、不再當成沒收到回覆（g2 B01：修前要等重送成功才記，
   // 重送被別的原因擋下（例如名稱撞名）時版本停在舊的，之後每次存檔都被當成別的分頁改過）。
   if (document.id === openedEntry?.id) openedVersion = row.version ?? null;
-  if (unsureUpdate?.id === document.id) unsureUpdate = null;
+  unsureUpdates = unsureUpdates.filter(sent => sent.id !== document.id);
   if (stored === comparableEntry(document)) return {ok: true, status: 200, body: {material_id: document.id, version: row.version}};
   return putConstruction(document, false, row.version);
 }
@@ -701,10 +703,10 @@ async function saveConstruction() {
     }
     const create = isNew || (switching && recovered?.entry.kind !== document.kind);
     const version = document.id === openedEntry?.id ? openedVersion : recovered?.entry.id === document.id ? recovered.version : null;
-    const earlier = unsureUpdate;
+    const earlier = unsureUpdates;
     let reply = await putConstruction(document, create, version);
     if (create && reply.status === 409 && reply.body.conflict === "id" && lateCreate?.id === document.id) {
-      reply = await changedElsewhere(document, reply, lateCreate);
+      reply = await changedElsewhere(document, reply, [lateCreate]);
     }
     if (create && reply.status === 409 && reply.body.conflict === "id") {
       collidingIds.add(document.id);
