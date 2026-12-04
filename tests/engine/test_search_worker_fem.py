@@ -40,6 +40,7 @@ class SliceEvent(TypedDict):
     slices: int
     out: str
     engine_commit: str
+    gpu_slots: int
 
 
 def slice_events(tmp_path: Path) -> list[SliceEvent]:

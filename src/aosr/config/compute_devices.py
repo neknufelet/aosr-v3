@@ -24,7 +24,7 @@ from aosr.config.paths import config_path
 
 Device = Literal["cpu", "gpu"]
 DEVICE_WORDS: dict[str, str] = {"gpu": "顯卡", "cpu": "處理器"}
-# 顯卡一律一張卡一次一個工作：同時在卡上跑的行程超過這個數就是違規（改它＝改規定）。
+# 顯卡預設一張卡一次一個工作；規定表某一段寫了 gpu_processes 才准同時那麼多支（改它＝改規定，老闆 12-05 准第一階段兩支）。
 GPU_PROCESSES = 1
 # 不准單核（老闆 12-04）：處理器那一側至少要這麼多核。
 MIN_CPU_CORES = 2
@@ -51,6 +51,7 @@ class StageSpec(_Frozen):
     device: Device
     cpu_cores: int | None = Field(default=None, strict=True)
     downgrade_cpu_cores: int | None = Field(default=None, strict=True)
+    gpu_processes: int | None = Field(default=None, strict=True, ge=1)
 
     @model_validator(mode="after")
     def _cores_match_device(self) -> StageSpec:
@@ -58,7 +59,14 @@ class StageSpec(_Frozen):
             raise ValueError(f"{self.key}：用處理器的段要寫 cpu_cores、不寫 downgrade_cpu_cores")
         if self.device == "gpu" and self.cpu_cores is not None:
             raise ValueError(f"{self.key}：用顯卡的段不寫 cpu_cores（退回處理器的核數寫 downgrade_cpu_cores）")
+        if self.device == "cpu" and self.gpu_processes is not None:
+            raise ValueError(f"{self.key}：用處理器的段不寫 gpu_processes")
         return self
+
+    @property
+    def card_processes(self) -> int:
+        """同時准幾支行程上卡：寫了 gpu_processes 就是它，沒寫是 :data:`GPU_PROCESSES`。"""
+        return GPU_PROCESSES if self.gpu_processes is None else self.gpu_processes
 
 
 class ComputeDevices(_Frozen):
@@ -130,7 +138,7 @@ def actual_line(actual: ActualCompute) -> str:
 def checked_compute(stage: str, actual: ActualCompute, *, path: str | Path | None = None) -> str:
     """拿實際跟規定比；合就回 :func:`actual_line` 那一行，不合丟 :class:`ComputeSpecMismatch`。
 
-    規則：規定顯卡 → 實際顯卡、同時只 1 個工作；或人明確選了退回處理器、規定表准退（寫了 downgrade_cpu_cores），
+    規則：規定顯卡 → 實際顯卡、同時不超過那一段的 gpu_processes（沒寫是 1）；或人明確選了退回處理器、規定表准退（寫了 downgrade_cpu_cores），
     而且處理器核數在 2 到上限之間。規定處理器 → 實際處理器、核數在 2 到上限之間。一核在哪裡都不准。
     """
     table = load_compute_devices(path)
@@ -140,8 +148,9 @@ def checked_compute(stage: str, actual: ActualCompute, *, path: str | Path | Non
     if actual.device == "gpu":
         if spec.device != "gpu":
             raise ComputeSpecMismatch(f"{head}，實際卻在顯卡上跑；要改用顯卡得先改規定表")
-        if actual.processes != GPU_PROCESSES:
-            raise ComputeSpecMismatch(f"{head}，一張卡一次只准一個工作，實際同時開了 {actual.processes} 個")
+        if actual.processes > spec.card_processes:
+            allowed = "一張卡一次只准一個工作" if spec.card_processes == 1 else f"一張卡同時最多 {spec.card_processes} 個工作"
+            raise ComputeSpecMismatch(f"{head}，{allowed}，實際同時開了 {actual.processes} 個")
         return actual_line(actual)
     if spec.device == "gpu":
         if not actual.chosen_cpu:
@@ -166,6 +175,14 @@ def allowed_cpu_cores() -> int:
         except OSError:
             pass
     return os.cpu_count() or 1
+
+
+def stage_gpu_processes(stage: str, *, path: str | Path | None = None) -> int:
+    """這一段用顯卡時同時准幾支行程上卡（規定表的 gpu_processes，沒寫是 1）；規定用處理器的段丟錯。"""
+    spec = load_compute_devices(path).spec(stage)
+    if spec.device != "gpu":
+        raise ComputeSpecMismatch(f"「{spec.name}」規定用處理器，沒有顯卡同時幾支這一格")
+    return spec.card_processes
 
 
 def stage_cpu_cores(stage: str, *, path: str | Path | None = None) -> int:

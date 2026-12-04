@@ -54,6 +54,7 @@ def _parser() -> argparse.ArgumentParser:
     sliced.add_argument("--out", type=Path, required=True)
     sliced.add_argument("--capabilities", type=Path, required=True)
     sliced.add_argument("--engine-commit", required=True)
+    sliced.add_argument("--gpu-slots", type=int, default=1, help="這一段同時准幾支上卡（開分片的父行程照規定表寫）")
     compare = sub.add_parser("compare", help="並排比較多份已存結果")
     compare.add_argument("results", type=Path, nargs="+")
     compare.add_argument("--capabilities", type=Path, required=True)
@@ -357,7 +358,7 @@ def _fem_slice(args: argparse.Namespace) -> int:
     """批次解一段頻率，身份穩定才原子寫包裝；成功不印字。"""
     start = time.perf_counter()
     before, table, directivity, physics_before = _calculation_start(args.capabilities)
-    _prepare_fem_device()
+    _prepare_fem_device(gpu_slots=args.gpu_slots)
     from aosr.reporting import fem_slices
     from aosr.reporting.fem_identity import fem_identity
     from aosr.reporting.scheme import load_scheme
@@ -700,10 +701,10 @@ def _execute_calculation(args: argparse.Namespace) -> int:
         raise
 
 
-def _prepare_fem_device() -> None:
-    """量完開跑指紋之後才載入：選了顯卡就登記真的顯卡分解器（#1639）。"""
+def _prepare_fem_device(*, gpu_slots: int = 1) -> None:
+    """量完開跑指紋之後才載入：選了顯卡就登記真的顯卡分解器（#1639）；分片照父行程寫的位子數挑顯卡鎖（#1672）。"""
     from aosr.reporting.fem_devices import prepare_fem_device
-    prepare_fem_device()
+    prepare_fem_device(gpu_slots=gpu_slots)
 
 
 if TYPE_CHECKING:
