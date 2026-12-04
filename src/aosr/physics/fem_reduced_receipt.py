@@ -406,7 +406,10 @@ def load_validated_reduced(npz_path: Path, *, rulers: HoldoutRulers, expected_me
                            expected_receiver_points: Mapping[str, PointHex] | None = None) -> ReducedModel:
     """准用閘門：:func:`load_reduced` 核完替身，再核驗證收據；任何一條不過都拋 :class:`ReducedModelNotValidated`
     （替身本身讀不進來也包成它，原錯誤留在 ``__cause__``）。給了預期的喇叭或座位座標（名字 → 三個 ``float.hex()``）
-    就跟收據記的逐名逐座標比；版本 1 收據沒有座標，給了預期一律拒。"""
+    就跟收據記的逐名逐座標比；版本 1 收據沒有座標，給了預期一律拒。給了完整模型指紋就一定要給物理身分（3c 第二輪新-3：
+    沒給身分時指紋比對整段跳過、照樣放行）；同身分不讀指紋小檔是刻意的（沒換身分就不是沿用）。"""
+    if current_operators_digest is not None and expected_physics_identity is None:
+        raise ReducedModelNotValidated("給了完整模型指紋卻沒給這一次的物理身分：判不了是不是跨身分沿用，拒用")
     try:
         model = load_reduced(npz_path, expected_mesh_hash=expected_mesh_hash,
                              expected_physics_identity=expected_physics_identity if current_operators_digest is None else None)
