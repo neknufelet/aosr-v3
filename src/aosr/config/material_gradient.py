@@ -179,43 +179,33 @@ class ExportSettings(BaseModel):
 
     min_cavity_m: ExactFloat = Field(gt=0.0)
 
-    def cavity_floor_problem(self, low_m: float, *, adjustable: bool = True, high_m: float | None = None) -> str | None:
+    def cavity_floor_problem(self, low_m: float, *, adjustable: bool = True) -> str | None:
         """空腔範圍的下限合不合匯出規則（#1234）：0（可以沒有空腔）或至少 ``min_cavity_m`` 才收，介於中間回一句白話（公分）。
 
         下限介於中間時，搜尋落在下限附近、匯出照規則整層拿掉，交出去的構造違反範圍；下限 0 本來就是「可以沒有空腔」，
         拿掉不違反。判法只有這一份：分區範圍（``depth_fit.range_problem``）、材料庫接成家族（``search_library``）、
         材料頁存檔、搜尋設定的家族都叫這裡；句子只講空腔本身，哪一區、哪一份材料由呼叫端加。
         ``adjustable`` 只換字、不換判法：材料頁上不能調的空腔（上下限相等）那一格只有「深度」，句子照那一格的字面講
-        「空腔深度…要至少…，或取消勾選「有空腔這一格」」（``materials.js`` 那一個勾選的名字）；能調的與分區範圍講下限。
-        ``high_m``（空腔上限）給了就連上限一起核（#1468 第三步 3b agy N2）：下限 0、上限介於 0 和 ``min_cavity_m`` 之間也拒收——
-        整段都比最小空腔薄，替身只練到沒有空腔，搜尋卻在薄空腔上調，匯出又整層拿掉。材料頁存檔那一處還沒傳上限。"""
-        if 0.0 < low_m < self.min_cavity_m:
-            low, floor = self._shown(low_m)
-            reason = f"因為比 {floor} cm 薄的空腔匯出時會整層拿掉"
-            if not adjustable:
-                return f"空腔深度 {low} cm 要至少 {floor} cm，或取消勾選「有空腔這一格」，{reason}"
-            return f"空腔下限 {low} cm 要寫 0（可以沒有空腔）或至少 {floor} cm，{reason}"
-        if high_m is not None and 0.0 < high_m < self.min_cavity_m:
-            high, floor = self._shown(high_m)
-            return f"空腔上限 {high} cm 要寫 0（不要空腔）或至少 {floor} cm，因為比 {floor} cm 薄的空腔匯出時會整層拿掉"
-        return None
-
-    def _shown(self, value_m: float) -> tuple[str, str]:
-        """拒收的那個值與最小空腔的公分寫法：兩數要分得開，而且照提示換回公尺恰好是最小空腔。"""
+        「空腔深度…要至少…，或取消勾選「有空腔這一格」」（``materials.js`` 那一個勾選的名字）；能調的與分區範圍講下限。"""
+        if not 0.0 < low_m < self.min_cavity_m:
+            return None
         # 從原本的六位有效數字開始，直到兩數分得開，且照提示換回公尺恰好是下限。
         for digits in range(6, 18):
-            value = centimeters(value_m, digits=digits)
+            low = centimeters(low_m, digits=digits)
             floor = centimeters(self.min_cavity_m, digits=digits)
-            if value != floor and float(floor) / 100 == self.min_cavity_m:
+            if low != floor and float(floor) / 100 == self.min_cavity_m:
                 break
         else:
             # 十七位已能還原公分浮點數。換回仍偏低就把提示抬一格，兩數仍相同則把拒收值的顯示降一格。
             floor_cm = float(floor)
             if floor_cm / 100 < self.min_cavity_m:
                 floor = f"{nextafter(floor_cm, inf):.17g}"
-            elif value == floor:
-                value = f"{nextafter(float(value), 0.0):.17g}"
-        return value, floor
+            elif low == floor:
+                low = f"{nextafter(float(low), 0.0):.17g}"
+        reason = f"因為比 {floor} cm 薄的空腔匯出時會整層拿掉"
+        if not adjustable:
+            return f"空腔深度 {low} cm 要至少 {floor} cm，或取消勾選「有空腔這一格」，{reason}"
+        return f"空腔下限 {low} cm 要寫 0（可以沒有空腔）或至少 {floor} cm，{reason}"
 
 
 def exceeds_depth_cap(depth: float, cap: float) -> bool:
@@ -373,10 +363,10 @@ class MaterialGradientSettings(BaseModel):
 
     @model_validator(mode="after")
     def _cavity_floors(self) -> Self:
-        """每個家族的空腔下限（與上限，#1468 3b agy N2）照匯出規則核（:meth:`ExportSettings.cavity_floor_problem`，#1234）：家族的範圍跟最小空腔
+        """每個家族的空腔下限照匯出規則核（:meth:`ExportSettings.cavity_floor_problem`，#1234）：家族的範圍跟最小空腔
         只在這一份設定裡碰得到面，設定檔的家族在這裡擋；使用者材料接成家族那一步先點名材料擋過。"""
         for item in self.family:
-            problem = self.export.cavity_floor_problem(item.cavity_range_m[0], high_m=item.cavity_range_m[1])
+            problem = self.export.cavity_floor_problem(item.cavity_range_m[0])
             if problem is not None:
                 raise ValueError(f"家族 {item.id} 的{problem}")
         return self

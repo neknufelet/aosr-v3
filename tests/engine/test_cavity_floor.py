@@ -49,8 +49,7 @@ def _doubled() -> MaterialGradientSettings:
 
 
 def _cases(minimum: float) -> tuple[tuple[str, float, float], ...]:
-    """（名字, 下限, 上限），全照這一場的最小空腔換算：下限 0 與恰好最小空腔照收，介於中間的拒收（固定深度是下限＝上限）；
-    上限介於中間也拒收（#1468 第三步 3b agy N2：下限 0、上限比最小空腔薄，整段都會被匯出拿掉）。"""
+    """（名字, 下限, 上限），全照這一場的最小空腔換算：下限 0 與恰好最小空腔照收，介於中間的拒收（固定深度是下限＝上限）。"""
     return (("兩端都比最小空腔薄", minimum / 2.0, minimum * 0.8),
             ("下限 0、上限比最小空腔薄", 0.0, minimum * 0.8),
             ("下限恰是最小空腔", minimum, minimum * 2.0),
@@ -121,7 +120,7 @@ def test_accepted_cavity_ranges_are_kept_by_the_exported_material(tmp_path: Path
         for name, low, high in _cases(minimum):
             for source, build in sources:
                 key = (source, minimum, name)
-                if 0.0 < low < minimum or 0.0 < high < minimum:
+                if 0.0 < low < minimum:
                     expected.add(key)
                 try:
                     designs = build(settings, (low, high), tmp_path)
