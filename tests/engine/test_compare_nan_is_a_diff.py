@@ -32,3 +32,9 @@ def test_nan_reflections_are_reported_as_differences() -> None:
     assert sum(bool(result.diffs) for result in results) == sum(path.order > 0 for path in paths)
     compared = totals.compare_totals(broken, answer_totals, FREQUENCIES, 4e-16, 1e-12, 1e-9)
     assert compared.diffs and math.isinf(compared.max_reflected_frac), compared
+
+    # 答案那一邊是無限大：相對界線也變無限大，差（無限大）≤ 界線（無限大）成立，修前照樣放行。
+    cells = cast(list[object], answer_totals["ism_direct_E"])
+    infinite = {**answer_totals, "ism_direct_E": [{"dec": "inf", "hex": "inf"}, *cells[1:]]}
+    compared = totals.compare_totals(paths, infinite, FREQUENCIES, 4e-16, 1e-12, 1e-9)
+    assert compared.diffs and math.isinf(compared.max_direct_frac), compared

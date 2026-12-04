@@ -214,6 +214,11 @@ def _answer_complex_list(node: object, where: str) -> list[complex]:
     return [_answer_complex_cell(entry, f"{where}[{idx}]") for idx, entry in enumerate(node)]
 
 
+def _within(diff: float, bound: float) -> bool:
+    """差在界線內：兩邊都要是有限數（NaN、無限大一律超界，答案那一邊是無限大時相對界線也是無限大，不准放行）。"""
+    return math.isfinite(diff) and math.isfinite(bound) and diff <= bound
+
+
 def _fraction(diff: float, bound: float) -> float:
     """差／界線，界線為 0 且差非 0 回 inf；任一邊 NaN／無限大也回 inf（審查 6c-01：不准被 max 吃掉）。"""
     if not math.isfinite(diff) or not math.isfinite(bound):
@@ -265,7 +270,7 @@ def _compare_amplitude(
             tol = reflection_tolerance(
                 freq, tau, abs(refl_answer), reflection_tolerance_ulp
             )
-            if not diff <= tol:  # NaN 也算超界
+            if not _within(diff, tol):
                 diffs.append(
                     f"reflection_product[{f_idx}].{comp_name} 超界：差 {diff!r} > 界線 {tol!r}"
                 )
@@ -284,7 +289,7 @@ def _compare_amplitude(
         )
         abs_tol = tol_rel * abs(pp_answer)
         diff = abs(pp_mine - pp_answer)
-        if not diff <= abs_tol:  # NaN 也算超界
+        if not _within(diff, abs_tol):
             diffs.append(
                 f"path_pressure[{f_idx}] 超界：複數差模 {diff!r} > 界線 {abs_tol!r}"
             )
