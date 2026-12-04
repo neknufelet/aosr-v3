@@ -8,6 +8,7 @@ from pathlib import Path
 
 from playwright.sync_api import Browser, Route, expect
 
+from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_compare_browser import A_ID, B_ID
 

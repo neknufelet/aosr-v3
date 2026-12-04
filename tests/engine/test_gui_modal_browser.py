@@ -115,6 +115,7 @@ def test_progress_poll_survives_one_dropped_request(tmp_path: Path, browser: Bro
     import re
     import time
     from playwright.sync_api import Route, expect
+    from tests.engine._result_more import RESULT_MORE_OPEN
     _save(tmp_path, result)
     command = runner(tmp_path, ModalDiagnosis(state=ModalDiagnosisState.NOT_COMPUTED), wait=True)
     polls: list[str] = []
@@ -129,6 +130,7 @@ def test_progress_poll_survives_one_dropped_request(tmp_path: Path, browser: Bro
     with _serve(tmp_path, modal_runner=command) as base:
         page = browser.new_page(viewport={"width": 1400, "height": 1100})
         try:
+            page.add_init_script(RESULT_MORE_OPEN)  # 模態區住在「全部明細」裡，先記成打開（同 _open）
             page.route(re.compile(rf"/api/results/{RUN_ID}/modal"), drop_second)
             page.goto(f"{base}/results/{RUN_ID}")
             expect(page.locator("#modal-stop")).to_be_visible()
