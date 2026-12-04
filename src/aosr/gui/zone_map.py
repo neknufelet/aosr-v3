@@ -17,7 +17,7 @@ from aosr.gui.material_names import material_name, plain_words, registered_entry
 from aosr.gui.material_surfaces import placement
 from aosr.gui.reference_only import reference_only
 from aosr.gui.wall_words import wall_words
-from aosr.gui.zone_design import DesignSettings
+from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.gui.zone_edit import EDGE_MERGE_TOL
 from aosr.gui.zone_construction import ComparisonWalls, OriginalProblem, different_from_original
 from aosr.gui.zone_limits import backing_depth_m, depth_cap
@@ -115,6 +115,14 @@ def _targets(plan: SearchPlan, surface: str, labels: Mapping[str, str]) -> tuple
     return words, blocked
 
 
+def _design_item(design: DesignSettings | None, wall: str, key: str,
+                 entry: LibraryEntry | None) -> tuple[ZoneDesign | None, bool]:
+    """這一區的設計設定，以及「記著這一塊是材料庫哪一筆直接取代牆面的（replaced_entry）、那一筆卻刪了」：
+    刪了就認不出名字，但也不是原牆（逐塊審主線第五步 Astra 5b 5-19：修前畫成保留原牆）。"""
+    item = design.zones.get(wall, {}).get(key) if design is not None else None
+    return item, entry is None and item is not None and item.replaced_entry is not None
+
+
 def zone_map(scheme: Scheme, design: DesignSettings | None, plan: SearchPlan, library: Sequence[LibraryEntry],
              builtin_ids: frozenset[str], labels: Mapping[str, str],
              original: ComparisonWalls | OriginalProblem | None = None) -> dict[str, object]:
@@ -142,13 +150,14 @@ def zone_map(scheme: Scheme, design: DesignSettings | None, plan: SearchPlan, li
             entry = None if material is None else registered_entry(material, library)
             # 「指定」但其實沒貼東西（還是原本的牆）跟「這間房貼什麼」一樣畫成初始材質；門、窗、地毯也是原本就在的東西；
             # 跟原本那一份同一個位置一模一樣的裸構造也是原牆。
+            item, gone = _design_item(design, wall, key, entry)
             pasted = isinstance(material, MountedOnWall) or (
-                entry is not None and _special(entry, builtin_ids) is None and not _same_as_original(original, scheme, wall, zone))
+                (gone or (entry is not None and _special(entry, builtin_ids) is None))
+                and not _same_as_original(original, scheme, wall, zone))
             shown = "keep" if mode == "fixed" and not pasted else _MODE_SHOWN[mode]
             row: dict[str, object] = {"key": key, "mode": shown, "entry": _entry_json(entry, builtin_ids)}
             if isinstance(zone, RectangleZone):
                 row.update(u_m=list(zone.u_m), v_m=list(zone.v_m))
-            item = design.zones.get(wall, {}).get(key) if design is not None else None
             if mode == "search":
                 row["allowed"], blocked = _targets(plan, surface, labels)
                 if blocked:
@@ -165,7 +174,7 @@ def zone_map(scheme: Scheme, design: DesignSettings | None, plan: SearchPlan, li
                     # 剖面圖上那一筆的名字：鋼板直接貼棉那一類寫 VPR（老闆 11-29「底牆是 VPR 怎麼辦」），其他寫「背後」。
                     row["backing_short"] = "VPR" if reference_only(material) else "背後"
             elif shown == "fixed" and material is not None:
-                row["words"] = _fixed_words(material, entry, library)
+                row["words"] = material_name(material, library).shown() if gone else _fixed_words(material, entry, library)
                 row["layers"] = section_layers(material)
                 cap = depth_cap(design, wall, key)
                 if cap is not None:
