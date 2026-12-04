@@ -668,3 +668,29 @@ def test_abandoned_group_reports_a_slice_killed_from_outside(tmp_path: Path) -> 
     (tmp_path / "a.stderr").write_text("", encoding="utf-8")
     with pytest.raises(ComputeFailed, match="分片 0 離開碼 -9"):
         run.woke()
+
+
+@pytest.mark.parametrize("ending", ["exit-7", "outside-sigkill"])
+def test_over_cap_candidate_that_ended_on_its_own_raises_even_before_its_stamp(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str) -> None:
+    """審查 #1646 第三輪（候選那一邊）：超限的候選在我們動手之前已經自己失敗、或被外面用 SIGKILL 殺掉，
+    看守執行緒還沒蓋完成戳記；「超限一律停掉」那一圈處理到它時照舊丟錯，不准記成超時。"""
+    from aosr.search.run import ComputeFailed
+    from aosr.search.stage_one_time_limit import TimeLimitTracker
+    from aosr.search.worker import _Active
+    worker, job = capped(tmp_path, monkeypatch, 10.)
+    stderr_path = tmp_path / "candidate.stderr"
+    with stderr_path.open("wb") as stderr:
+        code = "import sys; sys.exit(7)" if ending == "exit-7" else "import time; time.sleep(30)"
+        process = subprocess.Popen([sys.executable, "-c", code], start_new_session=True, stderr=stderr)
+    if ending == "outside-sigkill":
+        os.kill(process.pid, signal.SIGKILL)
+    os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)  # 已結束、還沒收屍、還沒蓋戳記
+    item = _Active(job, process, stderr_path)
+    tracker = TimeLimitTracker((job,), 10.)
+    monkeypatch.setattr(tracker, "over_cap_candidates", lambda *args: {id(item): 12.})
+    active = [item]
+    expected = "離開碼 7" if ending == "exit-7" else "離開碼 -9"
+    with pytest.raises(ComputeFailed, match=expected):
+        list(worker._reap(None, active, {id(item): 0.}, _StampedQueue(), tracker))
+    assert active == []
