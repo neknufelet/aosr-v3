@@ -93,7 +93,7 @@ def test_cut_corner_without_its_own_material_is_refused(measured: dict[str, obje
 
 def test_box_fingerprint_ignores_the_empty_slanted_wall_fields() -> None:
     """抓：長方體的評分常數指紋因為加了斜牆幾欄就變（舊帳本續跑會被拒）；有斜牆時材質那三欄要進指紋，繼承散射那一欄不進。"""
-    from aosr.gradient.material_gradient_ledger import objective_fingerprint
+    from aosr.gradient.material_gradient_ledger import FINGERPRINT_SKIPPED_FIELDS, objective_fingerprint
     from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
 
     values = {name: np.asarray(0.) for name in SixCategoryConstants._fields}
@@ -106,8 +106,9 @@ def test_box_fingerprint_ignores_the_empty_slanted_wall_fields() -> None:
     plan = box._replace(fixed_patch_ids=np.asarray(['back_left']), fixed_normal=np.full((1, 3), 1300.+0j),
                         fixed_late_alpha=np.full((1, 4), .2), fixed_scattering_source=np.asarray([4]))
     for name in PLAN_ONLY_FIELDS:
-        if name == "fixed_scattering_source":
+        if name in FINGERPRINT_SKIPPED_FIELDS:
             continue
         assert objective_fingerprint(plan) != objective_fingerprint(plan._replace(**{name: box._asdict()[name]})), name
     # 斜牆照哪一面繼承散射不進指紋（審查 M1）：沒有帶散射材料的切角房，舊帳本照收；帶了由 scattering_digests 擋。
+    assert FINGERPRINT_SKIPPED_FIELDS == ("fixed_scattering_source",)
     assert objective_fingerprint(plan) == objective_fingerprint(plan._replace(fixed_scattering_source=np.asarray([-1])))
