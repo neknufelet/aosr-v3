@@ -6,8 +6,7 @@
         --out-dir governance/receipts/steps -- uv run python -m governance.checks.<x> --scan-root .
 
 **它不是裁判，是抄寫員。** 子程序回幾就回幾：0 就 0、1 就 1、2 就 2；被訊號殺掉就照 shell
-的慣例回 128 加訊號號碼——沒有任何一條路會把非零翻成零。唯一的例外是雲端快到 job 上限、這一層先把子程序收掉
-（``governance/status/job_deadline.py``）：那一步沒跑完，回 2、不寫片段。理由在決策紙
+的慣例回 128 加訊號號碼——沒有任何一條路會把非零翻成零。理由在決策紙
 `docs/decisions/cloud-run-authority-and-receipts.md`：收據要寫得出「每支檢查的離開碼
 與報告行」，而 GitHub 只記每一步是綠是紅，0／1／2 那三種結局（乾淨／違規／工具自壞）在
 GitHub 的紀錄裡分不開。這一層只補那個細節；紅綠的權威仍是 GitHub 記的那一步結論，
@@ -39,14 +38,13 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO, BinaryIO
 
 from governance.exit_codes import TOOL_BROKEN, ToolBroken, note
-from governance.status.job_deadline import DRAIN_AFTER_STOP_S, Watch, become_subreaper, stop_at
 
 # 判決收據那一行的形狀（governance/exit_codes.py 的 report() 印的）。
 REPORT_RE = re.compile(r"^scan_root=.* files=\d+ hits=\d+$")
@@ -155,23 +153,10 @@ def pump(source: IO[bytes], sink: BinaryIO, kept: list[bytes], broken: list[OSEr
             broken.append(exc)
 
 
-def drain(thread: threading.Thread, watch: Watch | None) -> None:
-    """等轉發輸出的緒讀完。收手之後還有行程佔著管線（強制收掉也收不到的）就最多再等一下，不讓這一步卡到 job 上限。"""
-    while thread.is_alive():
-        thread.join(1.0)
-        if watch is not None and watch.stopped_for(DRAIN_AFTER_STOP_S + watch.grace):
-            return
-
-
-def run_child(child: Sequence[str], name: str, tail_lines: int, output: str | None = None,
-              environ: Mapping[str, str] | None = None) -> Fragment:
+def run_child(child: Sequence[str], name: str, tail_lines: int, output: str | None = None) -> Fragment:
     """跑子程序、把輸出原樣轉出去、量出片段。子程序叫不動就 ToolBroken。"""
-    environ = os.environ if environ is None else environ
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     clock = time.monotonic()
-    on_actions = environ.get("GITHUB_ACTIONS") == "true"
-    # 收手時找得到子程序先死留下的孫行程（見 job_deadline）。
-    adopter = os.getpid() if on_actions and become_subreaper() else None
     try:
         proc = subprocess.Popen([*child], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except FileNotFoundError as exc:
@@ -186,28 +171,17 @@ def run_child(child: Sequence[str], name: str, tail_lines: int, output: str | No
              threading.Thread(target=pump, args=(proc.stderr, sys.stderr.buffer, kept["stderr"], broken["stderr"]), daemon=True)]
     for thread in pumps:
         thread.start()
-    # 雲端上另起一支看守緒：定時印記憶體那一行，快到 job 上限時先收掉這一步（見 job_deadline）。
-    watch = None
-    if on_actions:
-        deadline, why = stop_at(environ)
-        note(f"這一步的收手時刻：{'沒有' if deadline is None else time.strftime('%H:%M:%S', time.gmtime(deadline)) + ' UTC'}（{why}）")
-        watch = Watch(proc.pid, deadline, note, adopter=adopter)
-        watch.start()
     try:
         returncode = proc.wait()
         for thread in pumps:
-            drain(thread, watch)
+            thread.join()
     except BaseException:
         # 這一層自己被中斷（例如 Ctrl-C）：子程序跟著收掉，不留一支沒人等的行程。
         proc.kill()
         raise
     finally:
-        if watch is not None:
-            watch.finish()
         proc.stdout.close()
         proc.stderr.close()
-    if watch is not None and watch.stopped:
-        raise ToolBroken(f"快到 job 上限，這一步被先收掉了（子程序離開碼 {returncode}），沒跑完，片段不算數")
     if broken["stdout"] or broken["stderr"]:
         errors = "；".join(f"{stream}：{errs[0]}" for stream, errs in broken.items() if errs)
         raise ToolBroken(f"子程序的輸出沒有完整轉到 log（{errors}），子程序離開碼 {returncode}，這一步的片段不算數")
