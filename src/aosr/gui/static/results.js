@@ -353,7 +353,7 @@ function showRejection(response, data) {
 }
 // 計算行程已經不在（伺服器判的），或等滿上限還沒等到：不說「讀取失敗」，說這次計算的狀態不明、講原因，
 // 給回 01 打開這個方案的連結（那裡看得到還在算的那一筆、停得掉，或再算一次）；方案名從現成的計算紀錄拿，拿不到就只回 01（審查 4a 19）。
-// 失敗又沒寫出結果（審查 4a 19 補）走同一條路，只換標題；代號與離開碼不上畫面。
+// 失敗或被停掉而沒寫出結果（審查 4a 19 補）走同一條路，只換標題；代號與離開碼不上畫面。
 async function showUnknown(reason, next, title = "這次計算的狀態不明") {
   $("run-notice").hidden = true;
   $("rejection").hidden = false;
@@ -381,6 +381,7 @@ async function load() {
   }
   if (!response.ok && data.run_unknown) { showUnknown(data.error, "回 01 再算一次"); return; }
   if (!response.ok && data.run_failed) { showUnknown(data.error, "回 01 再算一次", "計算失敗"); return; }
+  if (!response.ok && data.run_stopped) { showUnknown(data.error, "回 01 再算一次", "計算被停掉了"); return; }
   if (!response.ok) { showRejection(response, data); return; }
   if (data.scheme_id) $("back-to-input").href = `/?scheme=${encodeURIComponent(data.scheme_id)}`;
   view = data; $("content").hidden = false;
