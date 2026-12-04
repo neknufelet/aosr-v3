@@ -1,4 +1,4 @@
-"""替身建模：起點快照、殘差貪婪補點、實數 SVD、投影（#561）。
+"""替身建模：起點快照、殘差貪婪補點、實數基底、投影（#561）。
 
 照 #610 實驗那一版：起點是平均挑的幾組訓練材料 × 平均挑的幾個頻點；之後每輪用固定種子從還沒解過的
 （材料、頻點）抽候選，以完整算子直接形成 ``b − A(Vq)`` 量替身殘差，取最大的一批完整解補進快照。
@@ -9,7 +9,10 @@
 
 補訓練（#1082 段 2-8，:class:`ReducedModelBuilder`）：建完之後再交一批新的訓練材料，接著同一份快照、同一個抽樣器往下補點，
 候選只從新的那一批抽（舊的已經量到停止值內）；停止規則與預算照舊，完整解次數跟建模那一段合計算預算。
-只用 :func:`build_reduced_model` 不補訓練時，選點、快照、建模帳與替身逐位照舊。
+只用 :func:`build_reduced_model` 不補訓練時，選點、快照、建模帳與替身跟補訓練之前一樣。
+
+基底與投影逐輪長大（#1612 第二步，:class:`aosr.physics.fem_reduced_subspace.GrowingSubspace`）：每輪只把新補的快照
+正交化、截斷後接到基底後面，投影只算新欄，不再每輪重做整份 SVD 與整份投影；跟整份重做只差捨入與截斷位置。
 
 完整解裝置（#1591）：預設 ``device="cpu"`` 走 pydiso 雙精度，逐位照舊；``"gpu"`` 走 :class:`aosr.physics.fem_full_gpu.GPUFullSolver`
 （cuDSS 單精度分解＋中央處理器雙精度殘差修正到同一個完整解殘差上限，不收斂就報錯、不退回中央處理器），只能單工人。
@@ -33,9 +36,9 @@ from aosr.physics.fem_full_batch import FullSolveBatch, checked_device_workers, 
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 from aosr.physics.fem_reduced import (
     BuildLedger, FullOperators, FullSolver, GreedyRound, ImpedanceRows, ReducedMatrices, ReducedModel,
-    checked_axis, elapsed_since, even_indices, fixed_fields, impedance_rows, input_hash, project,
-    snapshot_basis, system_coefficients, walls_at,
+    checked_axis, elapsed_since, even_indices, fixed_fields, impedance_rows, input_hash, system_coefficients, walls_at,
 )
+from aosr.physics.fem_reduced_subspace import GrowingSubspace
 
 Point2 = tuple[int, int]
 STOP_CANDIDATES_EXHAUSTED: Final = "候選用完"
@@ -80,7 +83,10 @@ class _Build:
     workers: int
     dense_threads: int | None = None
     done: int = 0
-    snapshots: list[NDArray[np.complex128]] = field(default_factory=list)
+    # 還沒併進基底的新快照；併進去就丟掉，只留個數（#1612：基底逐輪長大，不用留全部快照重做 SVD）。
+    fresh: list[NDArray[np.complex128]] = field(default_factory=list)
+    snapshots: int = 0
+    subspace: GrowingSubspace | None = None
     seen: set[Point2] = field(default_factory=set)
     rounds: list[GreedyRound] = field(default_factory=list)
     seconds: dict[str, float] = field(default_factory=lambda: dict.fromkeys(
@@ -101,21 +107,26 @@ class _Build:
         for material, index in chosen:
             solutions = (self.solver.solve(self.axis[index], walls_at(self.training[material], index))
                          if parallel is None else next(parallel))
-            self.snapshots.extend(solutions)
+            self.fresh.extend(solutions)
+            self.snapshots += len(solutions)
             self.seen.add((material, index))
         if self.rounds:
             self.rounds[-1] = dataclasses.replace(self.rounds[-1], solved=len(chosen))
         self.seconds["snapshot"] += elapsed_since(start)
 
     def reduce(self) -> tuple[NDArray[np.float64], ReducedMatrices]:
+        """把新補的快照併進基底（:class:`GrowingSubspace`）：正交化與小 SVD 記在 ``svd``、新欄的投影記在 ``projection``。"""
+        if self.subspace is None:
+            self.subspace = GrowingSubspace(self.operators, self.settings.svd_relative_cutoff)
         with dense_blas_threads(self.dense_threads):
             start = time.perf_counter()
-            basis = snapshot_basis(self.snapshots, self.settings.svd_relative_cutoff)
+            directions = self.subspace.directions(self.fresh)
+            self.fresh.clear()
             self.seconds["svd"] += elapsed_since(start)
             start = time.perf_counter()
-            matrices = project(self.operators, basis)
+            self.subspace.extend(directions)
             self.seconds["projection"] += elapsed_since(start)
-        return basis, matrices
+        return self.subspace.basis, self.subspace.matrices
 
     def residual(self, basis: NDArray[np.float64], matrices: ReducedMatrices, point: Point2) -> float:
         """完整算子乘替身重建的場，逐支喇叭取相對殘差的最大值；不組裝完整系統矩陣。"""
@@ -158,7 +169,7 @@ class _Build:
         selected = [point for _, point in scored[:self.settings.batch]]
         values = [value for value, _ in scored]
         self.rounds.append(GreedyRound(
-            round=len(self.rounds), snapshots=len(self.snapshots), rank=basis.shape[1],
+            round=len(self.rounds), snapshots=self.snapshots, rank=basis.shape[1],
             candidates=len(scored), max_residual=values[0], median_residual=float(np.median(values)),
             proposed=len(selected), solved=0))
         return values[0], selected
@@ -195,7 +206,7 @@ class ReducedModelBuilder:
         if self.progress is not None:
             self.progress(BuildProgress(
                 full_solves=build.solves, max_full_solves=self.settings.max_full_solves,
-                snapshots=len(build.snapshots), rank=basis.shape[1], stop_residual=self.settings.stop_residual,
+                snapshots=build.snapshots, rank=basis.shape[1], stop_residual=self.settings.stop_residual,
                 latest=None if outcome is None else build.rounds[-1], seconds=dict(build.seconds),
                 elapsed_s=elapsed_since(self.started)))
 
@@ -288,7 +299,7 @@ class ReducedModelBuilder:
         self._build, self._basis, self._matrices, self.stop_reason = build, basis, matrices, stop
         operators, settings = self.operators, self.settings
         ledger = BuildLedger(
-            full_solves=build.solves, snapshots=len(build.snapshots), rank=basis.shape[1],
+            full_solves=build.solves, snapshots=build.snapshots, rank=basis.shape[1],
             rounds=tuple(build.rounds), stop_reason=stop,
             seconds={**build.seconds, "total": elapsed_since(self.started)}, settings=settings)
         fixed_layers, fixed_impedances = fixed_fields(operators, self.axis)

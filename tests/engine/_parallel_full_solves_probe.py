@@ -23,8 +23,9 @@ from aosr.config.physics_constants import load_physics_constants
 from aosr.config.porous_model_ranges import load_porous_model_ranges
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import fem_reduced_build as builder
-from aosr.physics.fem_reduced import FullOperators, FullSolver, ReducedModel, export_room_operators, snapshot_basis
+from aosr.physics.fem_reduced import FullOperators, FullSolver, ReducedModel, export_room_operators
 from aosr.physics.fem_full_batch import FullSolveBatch
+from aosr.physics.fem_reduced_subspace import GrowingSubspace
 from aosr.physics.fem_reduced_check import validate_reduced
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, save_validation_receipt
 from aosr.physics.fem_reduced_store import manifest_path, save_reduced
@@ -72,13 +73,13 @@ def _normal_time(model: ReducedModel) -> ReducedModel:
 def build(directory: Path) -> None:
     operators = _operators()
     snapshots: list[NDArray[np.complex128]] = []
-    original = snapshot_basis
+    original = GrowingSubspace.directions
 
-    def capture(rows: list[NDArray[np.complex128]], cutoff: float) -> NDArray[np.float64]:
-        snapshots.append(np.asarray(rows).copy())
-        return original(rows, cutoff)
+    def capture(subspace: GrowingSubspace, rows: list[NDArray[np.complex128]]) -> NDArray[np.float64]:
+        snapshots.append(np.asarray(rows).copy())  # 每輪新補的快照（#1612 起基底逐輪長大，只收新的）
+        return original(subspace, rows)
 
-    with patch.object(builder, "snapshot_basis", capture):
+    with patch.object(GrowingSubspace, "directions", capture):
         single = _timed("build workers=1", lambda: _model(operators))
         split = len(snapshots)
         parallel = _timed("build workers=2", lambda: _model(operators, 2))
