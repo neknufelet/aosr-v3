@@ -83,18 +83,6 @@ min_open = true
 blurb = "按鈕旁邊「約幾小時」用的：10-23 那一場實跑 120 題花了 5 小時 49 分（同時算 6 題）；房間越大越慢，只是估。"
 
 [[param]]
-key = "room_search.wall_rho_c_multiple"
-page = "input"
-field = "room-search"
-name = "第一階段六面牆的阻抗"
-unit = "ρc"
-kind = "number"
-default = 30.0
-min = 0
-min_open = true
-blurb = "第一階段只比房型：六面一律同一個頻率無關阻抗（空氣特性阻抗 ρc 的幾倍）；01 選的初始材質到第二、三階段才用（老闆 11-30 選的）。"
-
-[[param]]
 key = "room_search.convergence_run"
 page = "input"
 field = "room-search"

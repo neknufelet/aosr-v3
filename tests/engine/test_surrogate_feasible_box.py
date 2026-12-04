@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import pytest
 
+from aosr.config.material_gradient import MOUNT_ON_WALL
+from aosr.gradient import run
+from aosr.gradient.material_gradient import depth_limits, design_bounds, project_to_limits
 from aosr.gradient.surrogate_coverage import coverage_for
 from aosr.materials import library
 from tests.engine.test_material_gradient_library import _optimizable
@@ -41,10 +44,21 @@ def test_a_cap_between_the_thinnest_and_thickest_still_builds(cavity: bool) -> N
 
 
 @pytest.mark.parametrize("cavity", (False, True))
-def test_coverage_records_the_thickness_that_fits(cavity: bool) -> None:
-    """抓涵蓋說明照設定記最厚規格：記的要是實際抽得到的（放得進上限的最厚那一格）。"""
-    _, materials = _user_sets(_capped(cavity=cavity))
+def test_training_and_coverage_reach_as_thick_as_the_search(cavity: bool) -> None:
+    """抓替身只訓練到放得進的最厚合法格（逐塊審主線第三步高 3b-01）：上限 8 cm 落在 7.5 與 10 cm 之間，連續下降走到 8 cm，
+    訓練盒界與涵蓋說明卻只到 7.5 cm，替身在沒訓練過的厚度被求值、涵蓋關卡照樣放行。兩邊的上端都要等於搜尋走得到的最厚
+    （有空腔那組：上限 9 cm 減空腔下界 1.5 cm），下端照舊是最薄那一格。"""
+    sets, materials = _user_sets(_capped(cavity=cavity))
+    design = run.designs_for([sets.settings.family_by_id(PANEL).template_preset] * len(sets.keys), sets.settings,
+                             kept=sets.originals, mount=MOUNT_ON_WALL, table=sets.presets)[0]
+    lower, upper = design_bounds((design,))
+    farthest = upper.copy()
+    if cavity:
+        farthest[1] = lower[1]
+    reach = float(project_to_limits(farthest, lower, upper, depth_limits((design,)))[0])
+    assert reach == pytest.approx(0.075 if cavity else 0.08)
+    assert sets.boxes[PANEL].thickness == (0.05, reach)
     coverage = coverage_for(materials)
     assert coverage is not None
     [row] = [family for family in coverage.families if family.id == PANEL]
-    assert row.thickness_m == ((0.05, 0.075) if not cavity else (0.05, 0.07))
+    assert row.thickness_m == (0.05, reach)

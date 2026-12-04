@@ -44,7 +44,7 @@ from aosr.config.material_gradient import (
     room_under_fixed,
 )
 from aosr.config.paths import config_path
-from aosr.gradient.extra_depth import fits_with_extras
+from aosr.gradient.extra_depth import reachable_thickness
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
 from aosr.materials.construction_models import MountedOnWall
 from aosr.materials.variable_names import variable_name
@@ -180,19 +180,20 @@ def family_coverage(settings: MaterialGradientSettings, presets: Sequence[Preset
         # 有沒有沒有空氣層的構造兩邊都記：訓練那一邊照建模當時的匯出下限算，開跑換了下限也核得出來（舊紀錄沒有這一格，
         # 由空腔範圍推，:func:`_seen_bare`）。
         cavity, bare = _cavities(family, shapes, settings.export.min_cavity_m)
-        # 厚度範圍只記放得進總深度上限的那幾格（建模抽得到、搜尋走得到的；#1113 r1-7）。每一個構造都有空氣層才加空腔下界：
+        # 厚度範圍只記放得進總深度上限的部分（建模抽得到、搜尋走得到的；#1113 r1-7）。每一個構造都有空氣層才加空腔下界：
         # 沒有空氣層的成員可以更厚，開跑那一邊要記寬一點、核得嚴一點。
         low = family.cavity_range_m[0] if all(has_air_layer(shape) for shape in shapes) else 0.0
         # #1564：加最薄的板與不調的層；判法跟搜尋取規格、替身抽樣的盒界同一支（fits_with_extras：不調的層加回去對原上限判），
         # 不先把板厚下限從頂扣掉再判（#1468 審查 M2）。
         top = np.float64(room_under_fixed(family.max_total_depth_m, family.fixed_depth_m))
         plates = [np.float64(item.range_m[0]) for item in family.extra if item.counts_depth]
-        fits = tuple(value for value in family.thicknesses_m
-                     if fits_with_extras(top, np.float64(value), np.float64(low), plates, family.fixed_depth_m,
-                                         family.max_total_depth_m)) or (min(family.thicknesses_m),)
+        # 上端是搜尋求得到值的最厚（連續下降走到的、取規格落到的取大；跟替身抽樣的盒界同一支，逐塊審主線第三步高 3b-01）。
+        thinnest = min(family.thicknesses_m)
+        thickest = reachable_thickness(top, thinnest, max(family.thicknesses_m), np.float64(low), plates, family.thicknesses_m,
+                                       family.fixed_depth_m, family.max_total_depth_m)
         rows.append(FamilyCoverage(id=family.id, template_preset=family.template_preset,
                                    template_sha256=template_sha256(template.material),
-                                   thickness_m=(min(fits), max(fits)),
+                                   thickness_m=(thinnest, thickest),
                                    cavity_m=cavity, max_total_depth_m=family.max_total_depth_m, bare=bare,
                                    extras={variable_name(item.layer, item.field): item.range_m for item in family.extra}
                                    if family.extra else None))

@@ -33,6 +33,7 @@ from aosr.materials.search_library import MaterialsRefused
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 
 if TYPE_CHECKING:
+    from aosr.gradient.depth_fit import ZoneRange
     from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 
 FIXED_CHECKS_FILE: Final = "fixed_checks.json"
@@ -238,14 +239,24 @@ def impedances_sha256(impedances: FrequencyBoundaryImpedances) -> str:
 
 def configuration_document(*, presets: Sequence[str | None], mount: str, fixed_surfaces: Mapping[str, str],
                            max_depths: Mapping[str, float], allowed: Mapping[str, Sequence[str]],
-                           scene_json: str) -> dict[str, object]:
+                           scene_json: str, ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None) -> dict[str, object]:
     """一組起跑配置的正規寫法（面片序照起跑樣板；字典照鍵排、准用目標照字排；深度用 ``float.hex()`` 逐位比）。
-    建替身由命令列參數、網頁由搜尋計畫各自算，兩邊要逐位相同才算同一組。``scene_json`` 是方案場景的 JSON 原文。"""
-    return {"presets": [None if preset is None else str(preset) for preset in presets], "mount": str(mount),
-            "fixed_surfaces": {name: str(value) for name, value in sorted(fixed_surfaces.items())},
-            "max_depths": {name: float(value).hex() for name, value in sorted(max_depths.items())},
-            "allowed": {name: sorted(str(target) for target in targets) for name, targets in sorted(allowed.items())},
-            "scene_sha256": hashlib.sha256(scene_json.encode("utf-8")).hexdigest()}
+    建替身由命令列參數、網頁由搜尋計畫各自算，兩邊要逐位相同才算同一組。``scene_json`` 是方案場景的 JSON 原文。
+
+    ``ranges`` 是每一區的可調範圍（``--range``）：起點照它投影，核對配置的阻抗跟著變，所以算進起跑配置（逐塊審主線第三步
+    agy 高 新-01：修前建替身不收範圍、只核沒投影的起點，網頁照「核過」講，開跑重核沒過叫重建、重建又只核沒投影的，
+    永遠過不了）。照命令列那一格的寫法排序記；沒有範圍不寫這一鍵（逐位等於加這一格之前）。"""
+    from aosr.gradient.fixed_surfaces import range_argument
+
+    document: dict[str, object] = {
+        "presets": [None if preset is None else str(preset) for preset in presets], "mount": str(mount),
+        "fixed_surfaces": {name: str(value) for name, value in sorted(fixed_surfaces.items())},
+        "max_depths": {name: float(value).hex() for name, value in sorted(max_depths.items())},
+        "allowed": {name: sorted(str(target) for target in targets) for name, targets in sorted(allowed.items())},
+        "scene_sha256": hashlib.sha256(scene_json.encode("utf-8")).hexdigest()}
+    given = sorted(range_argument(face, family, zone) for face, families in (ranges or {}).items()
+                   for family, zone in families.items())
+    return {**document, "ranges": given} if given else document
 
 
 def configuration_sha256(document: Mapping[str, object]) -> str:

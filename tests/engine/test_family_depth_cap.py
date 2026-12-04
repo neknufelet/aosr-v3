@@ -370,17 +370,18 @@ def _m2_sets(settings: MaterialGradientSettings, presets: tuple[PresetMaterial, 
                         user_families=(M2_FAMILY,))
 
 
-@pytest.mark.parametrize(("cap", "thickest"), ((M2_CAP, 0.0495), (math.nextafter(M2_CAP, 0.0), 0.03)),
+@pytest.mark.parametrize(("cap", "thickest", "snaps"), ((M2_CAP, 0.0495, True), (math.nextafter(M2_CAP, 0.0), 0.04949999999999998, False)),
                          ids=("at_cap", "one_float_under"))
-def test_surrogate_box_and_coverage_take_the_wool_the_search_takes(cap: float, thickest: float) -> None:
+def test_surrogate_box_and_coverage_take_the_wool_the_search_takes(cap: float, thickest: float, snaps: bool) -> None:
     """搜尋（``fits_with_extras``：不調的層加回去對原上限照共用比法判）收棉 0.0495；修前替身盒子與涵蓋檢查先算
     「頂減板厚下限」0.05949999999999999 再叫 ``fitting_thicknesses``，0.0495＋0.01 得 0.059500000000000004 被拒，
     最厚那一格沒進訓練與涵蓋紀錄、搜尋卻走得到。修後兩邊跟搜尋同一支，厚度範圍到 0.0495。
-    控制組：上限往下一個浮點數（總深多兩格），搜尋、盒子、涵蓋都只到 0.03——沒有放寬。"""
+    控制組：上限往下一個浮點數（總深多兩格），取規格只落得到 0.03，但連續下降照嚴格比走得到 0.04949999999999998，
+    盒子與涵蓋跟著到那裡（逐塊審主線第三步高 3b-01：替身要涵蓋搜尋求值的每一點），不到 0.0495——沒有放寬。"""
     assert stack_total(0.0495, 0.01, [0.0032], 0.0015) == math.nextafter(M2_CAP, math.inf)
     top = np.float64(room_under_fixed(cap, 0.0015))
     searched = fits_with_extras(top, np.float64(0.0495), np.float64(0.01), [np.float64(0.0032)], 0.0015, cap)
-    assert searched == (thickest == 0.0495)
+    assert searched == snaps
     settings, presets = _m2_materials(cap)
     coverage = {row.id: row for row in family_coverage(settings, presets)}[M2_FAMILY]
     assert coverage.thickness_m == (0.03, thickest)
