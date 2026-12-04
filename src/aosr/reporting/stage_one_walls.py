@@ -18,7 +18,9 @@ from collections.abc import Sequence
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
+from aosr.geometry.plan_zones import plan_wall_of, zone_of
 from aosr.physics.report_surfaces import RectangleZone
+from aosr.physics.three_lane_report_plan import PlanRoom
 from aosr.physics.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
 from aosr.reporting.scheme import Scheme
 
@@ -171,7 +173,40 @@ def refit_walls(project: Scheme) -> tuple[Scheme, float]:
         if (width, height) != (old_w, old_h):
             changed[wall], missing = _refit_wall(wall, rectangles, width, height, old_w, old_h)
             short += missing
-    if not changed:
-        return project, short
-    scene = project.scene.model_copy(update={"surface_zones_by_wall": {**zones, **changed}})
-    return project.model_copy(update={"scene": scene}), short
+    if changed:
+        scene = project.scene.model_copy(update={"surface_zones_by_wall": {**zones, **changed}})
+        project = project.model_copy(update={"scene": scene})
+    if short == 0.0 and project.scene.plan is not None:
+        short = _cut_by_plan(project)
+    return project, short
+
+
+def _cut_by_plan(project: Scheme) -> float:
+    """不規則房：門窗被平面裁掉的那一截（各門窗裁掉的面積 ÷ 它的高，公尺相加）；整扇都在牆上是 0。
+
+    外框牆寬放得下不代表真的牆放得下：側牆內縮、切角都讓那一面比外框短（逐塊審主線第六步 Astra 高 6b-02：
+    修前 2 m² 的窗被裁成 1.2 m² 照樣送算）。平面本身建不起來（牆太短）交給搜尋的限制檢查，這裡不另判。"""
+    scene = project.scene
+    assert scene.plan is not None
+    try:
+        room = PlanRoom.of(scene.plan, scene.room_m, scene.surface_zones_by_wall or {})
+        areas = room.layer_areas_m2()
+    except ValueError:
+        return 0.0
+    kept: dict[tuple[str, str | None], float] = {}
+    for layer, area in areas.items():
+        key = (room.frame.box_wall(plan_wall_of(layer)), zone_of(layer))
+        kept[key] = kept.get(key, 0.0) + area
+    missing = 0.0
+    for wall, cells in (scene.surface_zones_by_wall or {}).items():
+        for zone in cells:
+            if isinstance(zone, RectangleZone) and not is_fill_id(zone.id):
+                height = zone.v_m[1] - zone.v_m[0]
+                cut = height * (zone.u_m[1] - zone.u_m[0]) - kept.get((wall, zone.id), 0.0)
+                if cut > _CUT_TOLERANCE * height * (zone.u_m[1] - zone.u_m[0]):
+                    missing += cut / height
+    return missing
+
+
+# 三角化面積加總的捨入（相對）：小於這個比例的差當整扇都在。
+_CUT_TOLERANCE = 1e-9
