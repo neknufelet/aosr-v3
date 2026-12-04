@@ -163,8 +163,13 @@ def _checked_pairing(model: ReducedModel, operators: FullOperators) -> None:
             current = points_hex({name: actual[name] for name in built})
             for name in built:
                 if tuple(built[name]) != current[name]:
-                    raise ValueError(f"{label} {name} 的座標跟替身建模時的不同（建模 {list(built[name])}、這次 "
-                                     f"{list(current[name])}）：替身是別的位置建的，不能拿這份完整模型驗它")
+                    raise ValueError(f"{label} {name} 跟建替身時的位置不同（建模時 {_meters(built[name])}，這次 "
+                                     f"{_meters(current[name])}）：替身是別的位置建的，請重建替身")
+
+
+def _meters(point: Sequence[str]) -> str:
+    """給人看的座標：三個 ``float.hex`` 轉十進位公尺、到毫米（G戊 Fable L4）。"""
+    return ", ".join(f"{float.fromhex(value):.3f}" for value in point) + " 公尺"
 
 
 def _band_db(bands: Sequence[Band], full: NDArray[np.complex128], reduced: NDArray[np.complex128],
