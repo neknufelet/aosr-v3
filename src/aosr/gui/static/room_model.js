@@ -5,7 +5,9 @@
   // 顏色從外框的色票讀（app.css），深底上分得開；讀不到才用後面的備用色。
   const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
   const COLORS = [css("--c1", "#6fa8dc"), css("--c2", "#ef8a2e"), css("--c3", "#8fbf7f"), css("--c4", "#b39ddb")];
-  let model = null, timer = null, plot = null, activeRun = null, upload = 0;
+  let model = null, timer = null, plot = null, activeRun = null, upload = 0, picks = 0;
+  // 每份模型各自記著選好的材料（逐塊審主線第五步 Astra 5-03：修前換檔失敗或選回同一檔，每一層都重設成硬牆）。
+  const drafts = new Map();
 
   async function call(url, body) {
     const response = await fetch(url, body === undefined ? {} :
@@ -23,6 +25,7 @@
   }
 
   function showModel(data) {
+    const changed = model?.id !== data.id;
     model = data;
     Object.assign($("model").dataset, {id: data.id, ok: String(data.ok)});  // 高音那一支（room_model_high.js）讀這兩格
     $("model").hidden = false;
@@ -43,7 +46,8 @@
       const select = document.createElement("select");
       select.dataset.layer = layer.name;
       const groups = new Map();
-      data.choices.forEach((choice) => {
+      // 只列這一層那一種面用得上的（伺服器同一把擋；Astra 5-04：只鋪地板的不列在天花那一層）。造型層不限。
+      data.choices.filter((choice) => !layer.face || !choice.faces || choice.faces.includes(layer.face)).forEach((choice) => {
         if (!choice.group) { select.add(new Option(choice.label, choice.key)); return; }
         if (!groups.has(choice.group)) {
           const group = document.createElement("optgroup");
@@ -53,10 +57,13 @@
         }
         groups.get(choice.group).append(new Option(choice.label, choice.key));
       });
+      const kept = drafts.get(data.id)?.[layer.name];
+      if (kept !== undefined && [...select.options].some((option) => option.value === kept)) select.value = kept;
       pick.append(select);
       row.append(name, area, pick);
       return row;
     }));
+    if (changed) document.dispatchEvent(new CustomEvent("room-model-shown"));  // 高音那一支換房才放掉舊結果
     $("preview").innerHTML = data.preview_svg;
     $("run").disabled = !data.ok;
     $("state").textContent = data.ok ? "" : "沒過檢查，不能算";
@@ -102,33 +109,53 @@
     }
   }
 
-  // 「長方形」回 01：從 01 按「自訂」過來的，回原本開著的那一份（帶著那一頁的網址），不讓 / 改開最近存的別份。
-  try {
+  // 「長方形」回 01：網址帶著方案（01 按「自訂」時帶上開著的那一份，app_shell.js）就回那一份，頂列 01／03 也照它
+  // （逐塊審主線第五步 Astra 5-02：修前頂列「03」開最近存的別份）；沒帶才看從哪一頁來的。
+  const own = new URLSearchParams(location.search).get("scheme");
+  if (own) $("shape-box").href = "/?scheme=" + encodeURIComponent(own);
+  else try {
     const from = new URL(document.referrer);
     if (from.origin === location.origin && from.pathname === "/") $("shape-box").href = from.pathname + from.search;
   } catch { /* 沒有來源頁（直接打網址）：照舊回 / */ }
 
+  // 改了任何一層的材料：記進這份模型的草稿，還在算或已畫的低頻結果是上一組材料的，放掉、說一句
+  // （逐塊審主線第五步 Astra 5-01：修前選單顯示新的、曲線是舊的）。高音那一支聽同一個事件。
+  $("layers").addEventListener("change", (event) => {
+    const select = event.target.closest?.("select[data-layer]");
+    if (!select || !model) return;
+    drafts.set(model.id, {...drafts.get(model.id), [select.dataset.layer]: select.value});
+    picks += 1;
+    const had = activeRun !== null || !$("result").hidden;
+    stopPolling();
+    $("result").hidden = true;
+    $("run").disabled = !model.ok;
+    if (had) $("state").textContent = "材料改了，按「算低頻」重算";
+    document.dispatchEvent(new CustomEvent("room-model-materials"));
+  });
+
   $("file").addEventListener("change", async () => {
     const file = $("file").files[0];
     if (!file) return;
-    $("file-name").textContent = file.name;
-    // 一選新檔就放掉舊房：還在路上的起算回應、輪詢、較早的上傳回應都對不上，不會畫到新房上。
+    // 較早的上傳回應對不上就不畫。舊房（選好的材料、結果）等新檔讀成功才換掉：讀不成照舊留著（Astra 5-03）。
     const mine = ++upload;
-    model = null;
-    stopPolling();
-    $("run").disabled = true;
-    $("result").hidden = true;
     $("state").textContent = "讀取中…";
     try {
-      const data = await call("/api/room-models", {file_name: file.name, data_base64: base64(await file.arrayBuffer())});
+      const buffer = await file.arrayBuffer();
+      // 讀完就清掉選檔格：在 Rhino 改完存回同一個檔名再選一次，瀏覽器才會再通知（agy R2-01：修前選同一檔沒反應，
+      // 照舊模型算）。程式清掉不會再觸發 change。
+      $("file").value = "";
+      const data = await call("/api/room-models", {file_name: file.name, data_base64: base64(buffer)});
       if (mine !== upload) return;
-      stopPolling();
+      $("file-name").textContent = file.name;
+      if (model?.id !== data.id) {
+        stopPolling();
+        $("result").hidden = true;
+      }
       showModel(data);
     } catch (error) {
       if (mine !== upload) return;
-      $("model").hidden = true;
-      $("preview").replaceChildren();  // 模型圖在中間欄、不在 #model 裡，讀檔失敗要自己清掉舊圖
-      $("state").textContent = error.message;
+      $("file").value = "";
+      $("state").textContent = `「${file.name}」沒讀成：${error.message}` + (model ? "；畫面上還是原來那一份" : "");
     }
   });
 
@@ -136,10 +163,13 @@
     const materials = Object.create(null);  // 圖層名剛好叫 __proto__ 也照樣送
     document.querySelectorAll("#layers select").forEach((select) => { materials[select.dataset.layer] = select.value; });
     $("run").disabled = true;
+    $("result").hidden = true;  // 這一跑算的是現在這一組材料：上一組的曲線先拿掉，重算失敗也不留著（Astra 5-01）
+    const asked = picks;
     try {
       const forModel = model.id;
       const job = await call(`/api/room-models/${forModel}/runs`, {materials});
       if (!model || model.id !== forModel) return;  // 等回應時換了房
+      if (asked !== picks) { $("run").disabled = !model.ok; return; }  // 等回應時改了材料：這一跑不是現在這一組
       $("state").textContent = job.display_text || "計算低頻中";
       stopPolling();
       activeRun = job.run_id;
