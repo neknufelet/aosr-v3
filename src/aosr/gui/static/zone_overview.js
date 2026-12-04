@@ -657,8 +657,11 @@ async function pick(next, toggled = null) {
     const discarded = draft.notice === message || Object.keys(draft.ticks).length || Object.keys(draft.ranges).length;
     const inheritDepth = draft.depthText !== null && !draft.modeChanged && !discarded;
     const common = inheritDepth ? startingDraft() : draft;
+    // 背後選了材料庫一筆（例如 VPR）也帶過去（逐塊審主線第五步 H5：修前加選一區就無聲掉了）；新加的區用不上那一筆，
+    // draftProblem 會點名、不准套用。
     draft = {...untouched(), mode: common?.mode ?? null, modeChanged: draft.modeChanged, materialChanged: draft.materialChanged,
-             materialId: common?.materialId ?? "", depthText: draft.depthText, depthBad: draft.depthBad};
+             materialId: common?.materialId ?? "", depthText: draft.depthText, depthBad: draft.depthBad,
+             ...(draft.backing !== undefined ? {backing: draft.backing} : {})};
     if (discarded) draft.notice = message;
     renderZoneOverview(); return;
   }
@@ -1265,6 +1268,14 @@ async function rangesPass(items, method, edits) {
 // 小框現在能不能套用：指定材料與最佳化材料都檢查最深；最佳化材料另看每個選中區套用後的清單。
 function draftProblem(items) {
   if (!draft || draft.mode === "keep_original") return "";
+  // 選了一筆材料之後又加選別的面：每一面都要用得上那一筆才准套用（逐塊審主線第五步 H2：修前先選牆用的棉、再加選地板，
+  // 套用時地板也貼上棉；伺服器對內建材料的位置只當清單用、不擋）。背後那一筆同理（H5）。
+  const offFace = id => {
+    const entry = id ? libraryEntry(id) : null, off = entry ? items.find(item => !usableHere(entry, item.wall)) : null;
+    return off ? `「${entry.label}」不能用在${zoneWhereText(off)}；換一筆選中的每一面都能用的，或把那一區從選區拿掉` : "";
+  };
+  if (draft.mode === "fixed" && draft.materialChanged && offFace(draft.materialId)) return offFace(draft.materialId);
+  if (draft.mode === "search" && draft.backing && offFace(draft.backing)) return `背後${offFace(draft.backing)}`;
   const ticks = draft.mode === "search" && panelTicks(items);
   if (ticks) {
     const who = index => items.length > 1 ? `${zoneWhereText(items[index])}：` : "";
