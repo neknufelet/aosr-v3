@@ -289,6 +289,12 @@ class LoadedStageOneResult:
     result: StageOneResult
     standing: ResultStanding
     stored: StageOneResult
+    # 給人看的一句：為什麼照存檔顯示、或為什麼要重跑；沒有就是空字串。
+    note: str = ""
+
+
+# 低頻軸改版後的舊結果（R丙 Fable M1）：現行評估器量不了舊軸的曲線，照存檔的評估與分數顯示。
+AXIS_REVISED_NOTE: Final = "低頻軸改版了，這份的曲線是舊軸算的：照存檔的評估與分數顯示，要重跑物理才有現在的數字"
 
 
 def reload_stage_one_result(
@@ -303,10 +309,14 @@ def reload_stage_one_result(
         raise ValueError("認不得的結果檔格式")
     stored = StageOneResult.model_validate_json(path.read_text(encoding="utf-8"), context={STORED_FILE: True})
     # 物理身分沒換，曲線就必須落在現行軸上；換了就是要重算物理，舊軸的曲線照樣讀回分級（#1468 第四步 4-10）。
-    if (stored.physics_identity == physics_identity
-            and tuple(value.hex() for value in stored.curves[0].primary.frequencies_hz)
+    if (tuple(value.hex() for value in stored.curves[0].primary.frequencies_hz)
             != _current_frequencies(stored.low_frequency_axis)):
-        raise ValueError("結果原始曲線的頻率跟現行低頻軸不同，物理身分卻相同")
+        if stored.physics_identity == physics_identity:
+            raise ValueError("結果原始曲線的頻率跟現行低頻軸不同，物理身分卻相同")
+        # 現行評估器只認現行軸，重評只會得到每支喇叭「頻率軸對不上」；評估、分數、計分設定三樣一起照存檔（R丙 Fable M1）。
+        shown = StageOneResult.model_validate({**stored.model_dump(), "wall_assumption_text": wall_assumption_text(stored.scheme)},
+                                              context={STORED_FILE: True})
+        return LoadedStageOneResult(result=shown, standing=ResultStanding.NEEDS_PHYSICS, stored=stored, note=AXIS_REVISED_NOTE)
     data = StageOneLowFrequencyInput(candidate_id=stored.scheme.scheme_id,
         low_frequency_axis=stored.low_frequency_axis, speakers=stored.curves)
     try:

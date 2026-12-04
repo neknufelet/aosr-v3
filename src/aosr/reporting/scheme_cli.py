@@ -432,7 +432,7 @@ def _stage_one_compare(args: argparse.Namespace) -> int:
     loaded = [reload_stage_one_result(path, registry=registry, physics_identity=physics) for path in args.results]
     entries = [(path, item.result) for path, item in zip(args.results, loaded, strict=True)]
     for path, item in zip(args.results, loaded, strict=True):
-        print(f"{path.name} | 讀回等級 {item.standing.value}")
+        print(f"{path.name} | 讀回等級 {item.standing.value}" + (f" | {item.note}" if item.note else ""))
         _print_stage_one_comparison_result(item.result)
     first_path, first = entries[0]
     identity = stage_one_comparison_identity(first)
