@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -133,9 +135,9 @@ def test_web_preview_and_start_say_rebuild_when_only_the_original_walls_changed(
         jobs.start(NAME, GradientRequest())
     mounted = _mounted_scheme()
     (data_dir / "schemes" / f"{NAME}.json").write_text(mounted.model_dump_json(), encoding="utf-8")
-    # 右區交給搜尋（``_data`` 的設計，沒寫准用清單＝走得到不貼）：選到不貼就保留存的構造，替身沒照它訓練，要重建（3a 替-03）
-    kept = surrogate()
-    assert kept["found"] is False and "准用不貼" in str(kept["message"]), kept
+    # 右區交給搜尋（``_data`` 的設計，沒寫准用清單＝走得到不貼）：選到不貼保留存的構造，那是 48K 家族換樣板的層、厚度與空腔
+    # 在訓練盒內（替身在那一片訓練過），照收（3a 替-03 判法，協調方 12-04）
+    assert surrogate()["found"] is True
     write_design(data_dir, DesignSettings(scheme_id=NAME, zones={
         "x0": {"right": ZoneDesign(mode="fixed"), "left": ZoneDesign(mode="search")}}), mounted)
     held = surrogate()
@@ -171,7 +173,7 @@ def test_command_line_start_refuses_a_surrogate_trained_on_other_original_walls(
     check(base)
     with pytest.raises(SurrogateNotTrainedOn, match="原牆換過"):
         check(_with_wall(base, "ceiling", 1.0e7))
-    check(_mounted_scheme(), allowed={RIGHT: ("glass_wool_48k",)})  # 那一片交給搜尋、准用清單沒有不貼：存什麼不管（3a 替-03）
+    check(_mounted_scheme())  # 那一片交給搜尋：存的是家族構造、在訓練盒內，選到不貼也照收（3a 替-03 判法）
     with pytest.raises(SurrogateNotTrainedOn, match="固定的片存的材料換過"):
         check(_mounted_scheme(), {RIGHT: SCHEME_MATERIAL})
 
@@ -201,12 +203,26 @@ def test_a_held_patch_is_compared_with_the_original_walls_when_nothing_was_mount
     assert changed_held_walls(path, held_walls(_saved(_mounted_scheme()), held)) == (RIGHT,)
 
 
-def test_a_search_patch_that_may_keep_its_saved_construction_needs_a_surrogate_trained_on_it(tmp_path: Path) -> None:
-    """逐塊審主線第三步 3a 替-03：交給搜尋的片准用清單有「不貼」時，選到不貼搜尋就保留方案存的整份貼面構造（替身每一步算它），
-    修前開跑只核拆掉面層後的原牆，替身照裸牆方案建、後來右區才貼上的構造沒訓練過也照收。准用清單有不貼的那一片要跟
-    訓練說明記的存檔比、換過就拒收；清單沒有不貼（搜尋一定換掉存的）照舊不管。"""
+def _with_right(material: MountedOnWall) -> Scheme:
+    """x0 右區（``RIGHT``）存成 ``material``，其餘照 ``scheme()``。"""
+    document = scheme().model_dump(mode="json")
+    document["scene"]["surface_zones_by_wall"]["x0"][0]["material"] = material.model_dump(mode="json")
+    return Scheme.model_validate(document)
+
+
+def _layers_of(preset_id: str, **thickness: float) -> MountedOnWall:
+    """產品構造 ``preset_id`` 的層（``thickness`` 照層的種類換厚度，例如 ``porous=0.25``）貼在右區原牆上。"""
+    from aosr.gradient import run
+
+    material = next(preset.material for preset in run.presets_table() if preset.id == preset_id)
+    layers = [{**layer, "thickness_m": thickness.get(str(layer["kind"]), layer["thickness_m"])}
+              for layer in cast(list[dict[str, object]], material["layers"])]
+    return MountedOnWall.model_validate({"layers": layers, "wall": _saved(scheme())[RIGHT].model_dump(mode="json")})
+
+
+def _search_check(tmp_path: Path) -> Callable[[Scheme, dict[str, tuple[str, ...]]], None]:
+    """照裸牆的 ``scheme()`` 建模寫的訓練說明，回一支用命令列開跑那一道（``_check_start_materials``）核方案的函式。"""
     from types import SimpleNamespace
-    from typing import cast
 
     from aosr.config.material_gradient import load_material_gradient_settings
     from aosr.config.paths import config_path
@@ -222,13 +238,40 @@ def test_a_search_patch_that_may_keep_its_saved_construction_needs_a_surrogate_t
                                     run.presets_table(), ())
     designs = cast(tuple[SurfaceDesign, ...], tuple(SimpleNamespace(surface_id=name) for name in _originals(base)))
     model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
-    lists: dict[str, tuple[str, ...]] = {name: ("glass_wool_48k",) for name in _originals(base)}
 
-    def check(allowed: dict[str, tuple[str, ...]]) -> None:
-        cli._check_start_materials(materials, model, _mounted_scheme(), tmp_path / MODEL_FILE, allowed, designs, {},
+    def check(case: Scheme, allowed: dict[str, tuple[str, ...]]) -> None:
+        cli._check_start_materials(materials, model, case, tmp_path / MODEL_FILE, allowed, designs, {},
                                    CAPABILITIES, DIRECTIVITY)
+    return check
 
-    with pytest.raises(SurrogateNotTrainedOn, match=f"不貼.*{RIGHT}") as refused:
-        check({**lists, RIGHT: ("glass_wool_48k", "none")})
+
+NONE_ON_RIGHT: dict[str, tuple[str, ...]] = {RIGHT: ("glass_wool_48k", "none")}
+
+
+def test_an_adopted_family_construction_on_a_search_patch_is_covered_without_a_rebuild(tmp_path: Path) -> None:
+    """3a 替-03（協調方 12-04 定的判法）：採用第三階段結果之後，搜尋區存的是終點匯出那種「家族換樣板的層貼在原牆上」
+    （``materials_from_surfaces``，48K 棉 8 cm＋空腔 2 cm），厚度與空腔都在訓練盒內、背後原牆沒換——替身在那一片訓練過
+    這個家族，選到不貼也照收，不必重建。"""
+    check = _search_check(tmp_path)
+    check(_mounted_scheme(OTHER), NONE_ON_RIGHT)
+    check(_mounted_scheme(OTHER), {})
+
+
+def test_a_search_patch_that_may_keep_its_saved_construction_needs_a_surrogate_trained_on_it(tmp_path: Path) -> None:
+    """逐塊審主線第三步 3a 替-03：交給搜尋的片准用清單有「不貼」時，選到不貼搜尋就保留方案存的整份貼面構造（替身每一步算它），
+    修前開跑只核拆掉面層後的原牆，替身照裸牆方案建、後來右區才貼上的構造沒訓練過也照收。存的構造認不出是哪一個家族
+    （手填的微孔板）就要重建、白話講是哪一片、哪一樣對不上；清單沒有不貼（搜尋一定換掉存的）照舊不管。"""
+    check = _search_check(tmp_path)
+    board = _with_right(_layers_of("mpp_t1mm_d0p5_gap50"))
+    with pytest.raises(SurrogateNotTrainedOn, match=f"{RIGHT}.*認不出是哪一個家族") as refused:
+        check(board, NONE_ON_RIGHT)
     assert "要重建" in str(refused.value)
-    check(lists)
+    check(board, {RIGHT: ("glass_wool_48k",)})
+
+
+def test_a_kept_family_construction_thicker_than_the_training_box_needs_a_rebuild(tmp_path: Path) -> None:
+    """3a 替-03（協調方 12-04 定的判法）：存的是 48K 家族的層，可是棉 25 cm 超出訓練盒（最厚 20 cm）：替身沒在那個厚度訓練過，
+    要重建、點名那一片與棉厚。"""
+    check = _search_check(tmp_path)
+    with pytest.raises(SurrogateNotTrainedOn, match=f"{RIGHT}.*棉厚 0.25 m"):
+        check(_with_right(_layers_of("glass_wool_48k_50mm_gap50", porous=0.25)), NONE_ON_RIGHT)
