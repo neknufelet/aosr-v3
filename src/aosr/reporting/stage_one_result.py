@@ -95,6 +95,11 @@ def _stored_file(info: ValidationInfo) -> bool:
     return isinstance(info.context, dict) and info.context.get(STORED_FILE) is True
 
 
+def _current_frequencies(axis: LowFrequencyAxis) -> tuple[str, ...]:
+    """現行有限元素軸逐點的十六進位字串。"""
+    return tuple(float(value).hex() for value in low_frequency_axis_frequencies(axis)[0])
+
+
 def additions_round_once() -> bool:
     """這台機器的浮點加法是不是每一步只捨入一次（沒有先捨到延伸精度、再捨到雙精度的雙重捨入）。
 
@@ -112,7 +117,8 @@ class StageOneResult(BaseModel):
     計分只用 Python 浮點的乘除與 ``math.fsum``，在每步只捨入一次的機器上逐位相同，有雙重捨入的機器
     直接拒收、不判成壞檔；評估跟原始曲線的數值是否一致，由 ``reload_stage_one_result`` 從曲線重算判。存下的計分設定
     只守形狀（見 ``StageOneScoreSettings``），它是不是當時登記簿那一份，讀回時不查現行登記簿。
-    驗證脈絡帶 ``STORED_FILE`` 時是讀舊檔：牆面那一句是現在的程式印的字，印法改版不能讓舊檔變壞檔，不逐字比。
+    驗證脈絡帶 ``STORED_FILE`` 時是讀舊檔：牆面那一句是現在的程式印的字，印法改版不能讓舊檔變壞檔，不逐字比；
+    曲線頻率只要求彼此同一組，要不要跟現行軸逐點相等由讀回照物理身分判（軸改版時物理身分跟著換）。
     """
 
     model_config = FROZEN
@@ -144,7 +150,8 @@ class StageOneResult(BaseModel):
                           ("評估", [item.speaker_id for item in self.evaluation.speakers])):
             if sorted(ids) != speakers:
                 raise ValueError(f"結果{part}的喇叭與方案不同（不可多、不可少、不可重複）")
-        frequencies = tuple(float(value).hex() for value in low_frequency_axis_frequencies(axis)[0])
+        frequencies = (tuple(value.hex() for value in self.curves[0].primary.frequencies_hz) if _stored_file(info)
+                       else _current_frequencies(axis))
         points = {point.receiver_id: point.direction_relative_to_primary for point in self.scheme.receiver_set.points}
         for speaker in self.curves:
             seats = (speaker.primary, *speaker.surrounding)
@@ -248,6 +255,11 @@ def reload_stage_one_result(
             raise ValueError("這是第二階段結果檔，請用 compare")
         raise ValueError("認不得的結果檔格式")
     stored = StageOneResult.model_validate_json(path.read_text(encoding="utf-8"), context={STORED_FILE: True})
+    # 物理身分沒換，曲線就必須落在現行軸上；換了就是要重算物理，舊軸的曲線照樣讀回分級（#1468 第四步 4-10）。
+    if (stored.physics_identity == physics_identity
+            and tuple(value.hex() for value in stored.curves[0].primary.frequencies_hz)
+            != _current_frequencies(stored.low_frequency_axis)):
+        raise ValueError("結果原始曲線的頻率跟現行低頻軸不同，物理身分卻相同")
     data = StageOneLowFrequencyInput(candidate_id=stored.scheme.scheme_id,
         low_frequency_axis=stored.low_frequency_axis, speakers=stored.curves)
     try:
