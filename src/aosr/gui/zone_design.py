@@ -178,12 +178,22 @@ def read_places(data_dir: Path, scheme_id: str) -> Places | None:
 
 
 def moved_zones(settings: DesignSettings, scheme: Scheme, places: Places | None) -> list[tuple[str, str]]:
-    """設計設定寫了做法、而且存的時候位置跟方案現在不同的那幾區（牆、區代號）：重新切過區，做法不套到現在這一區。"""
+    """設計設定寫了做法、而且存的時候位置跟方案現在不同的那幾區（牆、區代號）：重新切過區，做法不套到現在這一區。
+
+    整面一區（保留字 ``whole_wall``）在位置紀錄裡沒有位置：存的時候是整面、現在是一塊代號剛好也叫 whole_wall 的矩形（或反過來），
+    也算移過（第五步 5b 5-13：修前兩邊都要有位置才比，整面的做法照名字套到那一小塊）。存的時候整面跟矩形一樣都核過對得上方案，
+    所以紀錄裡沒有 whole_wall 那一格就是當時是整面。"""
     if places is None:
         return []
     now = zone_places(scheme)
-    return [(wall, zone_id) for wall, zones in settings.zones.items() for zone_id in zones
-            if zone_id in places.get(wall, {}) and zone_id in now.get(wall, {}) and places[wall][zone_id] != now[wall][zone_id]]
+
+    def moved(wall: str, zone_id: str) -> bool:
+        then, current = places.get(wall, {}).get(zone_id), now.get(wall, {}).get(zone_id)
+        if zone_id == WHOLE_WALL_KEY:
+            return then != current
+        return then is not None and current is not None and then != current
+
+    return [(wall, zone_id) for wall, zones in settings.zones.items() for zone_id in zones if moved(wall, zone_id)]
 
 
 def moved_text(wall: str, zone_id: str) -> str:
