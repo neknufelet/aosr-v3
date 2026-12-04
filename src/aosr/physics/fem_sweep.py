@@ -128,6 +128,8 @@ class _GpuFactory:
     max_relative_residual: float | None = None
     refinement_target: float | None = None
     lock_path: Path | None = None
+    # 修滿步數只到收解上限、沒到修正目標的頻點（Hz）：照實記下來，由入口寫進分片、結果與 stderr，不默默收。
+    short_of_target: list[float] = []
 
 
 def use_gpu_factory(factory: FactorFactory, *, max_relative_residual: float, refinement_target: float,
@@ -141,6 +143,14 @@ def use_gpu_factory(factory: FactorFactory, *, max_relative_residual: float, ref
     _GpuFactory.max_relative_residual = max_relative_residual
     _GpuFactory.refinement_target = refinement_target
     _GpuFactory.lock_path = lock_path
+    _GpuFactory.short_of_target = []
+
+
+def take_short_of_target() -> tuple[float, ...]:
+    """交出這個行程到現在為止「只修到收解上限、沒到修正目標」的頻點並清空（入口在開算前後各叫一次）。"""
+    taken = tuple(_GpuFactory.short_of_target)
+    _GpuFactory.short_of_target.clear()
+    return taken
 
 
 def gpu_residual_limit() -> float | None:
@@ -175,6 +185,7 @@ class GpuSweep:
         self._closed = False
         self._lock: TextIO | None = None
         self.refinement_steps: list[int] = []
+        self.short_of_target: list[float] = []
 
     def _take_card(self) -> None:
         """整台機器的顯卡一次只給一支行程算（規定表：一張卡一次一個工作）：別人在算就照順序等，不報錯、不換處理器。
@@ -237,10 +248,18 @@ class GpuSweep:
             # 這三種在算這間房存圖那條會被當成「聲壓場沒算成」吞掉、改走一般算法；顯卡的錯要照實報出來。
             raise FemDeviceUnavailable(f"顯卡計算失敗：{frequency_hz} Hz（{type(exc).__name__}: {exc}）") from exc
         self.refinement_steps.append(steps)
+        if (self._target is not None and steps == MAX_REFINEMENT_STEPS
+                and any(relative_residual(system, solution[:, i], block[:, i]) > self._target for i in range(len(loads)))):
+            self.short_of_target.append(frequency_hz)
+            _GpuFactory.short_of_target.append(frequency_hz)
         return [np.ascontiguousarray(solution[:, i]) for i in range(len(loads))]
 
     def close(self) -> None:
-        """釋放顯卡資源與顯卡鎖；成功、失敗都由擁有者在區段結束時呼叫。"""
+        """釋放顯卡資源與顯卡鎖；成功、失敗都由擁有者在區段結束時呼叫。只修到收解上限的頻點在這裡照實寫到 stderr。"""
+        if self.short_of_target and not self._closed:
+            listed = "、".join(f"{frequency:g}" for frequency in self.short_of_target)
+            sys.stderr.write(f"顯卡修正有 {len(self.short_of_target)} 個頻點修滿 {MAX_REFINEMENT_STEPS} 步只到收解上限、"
+                             f"沒到修正目標（照收）：{listed} Hz\n")
         self._closed = True
         try:
             if self._factor is not None:

@@ -204,5 +204,5 @@ PYTHON_MINOR = (3, 12)
 # #1639 物理變更（處理器單緒那一路數字逐位不變）：低頻有限元素四條逐頻分解迴圈改走新模組 fem_sweep（處理器 pydiso 照舊一串呼叫，
 # 另有顯卡 cuDSS 單精度＋雙精度修正那一路）；閉包多 fem_sweep 一支，資料清單不變；正式 physics_identity_parts 重算。
 # 同一支審查修補（#1645 Codex 第一輪）：fem_sweep 加顯卡鎖、顯卡後段失敗改報顯卡錯；fem_slices 分片記顯卡收解上限。數字不變、閉包不變。
-# 同一支第二輪（物理核對）：顯卡修正目標 fem_gpu_refinement_target（2^-40）、修正量對齊形狀、分片記修正目標；處理器數字不變、閉包不變。
-CODE_DIGEST = "6dc44c7943be05a4b746b56bac116fa0582b42aa0e8df85c2e296d525d175759"
+# 同一支第二輪（物理核對）：顯卡修正目標 fem_gpu_refinement_target（2^-40）、修正量對齊形狀、分片記修正目標與只到收解上限的頻點；處理器數字不變、閉包不變。
+CODE_DIGEST = "f2724e5b542ddcbce7752c0a96ded552dec3b09e048ee0735ddeadebf6c583d9"

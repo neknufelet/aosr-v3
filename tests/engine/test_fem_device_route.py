@@ -409,17 +409,10 @@ def test_refinement_keeps_the_solution_shape_for_a_single_right_hand_side() -> N
 
 # ---- 修正目標（精度契約 fem_gpu_refinement_target，低頻有限元素那把 FEniCS 尺定的）----
 
-class _ScaledExact:
-    """每次解都回「精確解 × (1 − ε)」：第 k 步修完的相對殘差正好是 ε^(k+1)，拿來把殘差放在界線兩側。"""
+class _ExactTwo:
+    """系統是 2·I：每次修正都解得精確（單精度也精確），修一步殘差就掉到捨入等級。"""
 
-    def __init__(self, epsilon: float) -> None:
-        self.epsilon = epsilon
-        self.a: csr_matrix[np.complex64] | None = None
-        self.b: NDArray[np.complex64] | None = None
-
-    def __call__(self, a: csr_matrix[np.complex64], b: NDArray[np.complex64]) -> _ScaledExact:
-        self.a, self.b = a, b
-        return self
+    b: NDArray[np.complex64] | None = None
 
     def plan(self) -> None: ...
     def factorize(self) -> None: ...
@@ -427,24 +420,26 @@ class _ScaledExact:
 
     def reset_operands(self, *, a: csr_matrix[np.complex64] | None = None,
                        b: NDArray[np.complex64] | None = None) -> None:
-        if b is not None:
-            self.b = b
+        self.b = b
 
     def solve(self) -> NDArray[np.complex64]:
         assert self.b is not None
-        exact = np.asarray(self.b, dtype=np.complex128) / 2.0  # 系統是 2·I
-        return np.asarray(exact * (1.0 - self.epsilon), dtype=np.complex64)
+        return np.asarray(self.b / 2, dtype=np.complex64)
 
 
-def _steps_at(epsilon: float) -> int:
-    system = csr_matrix(np.eye(4, dtype=np.complex128) * 2.0)
-    load = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.complex128)
-    sweep = GpuSweep(max_relative_residual=LIMIT, refinement_target=TARGET, factor_factory=_ScaledExact(epsilon))
-    try:
-        sweep.solve(system, [load], 40.0)
-    finally:
-        sweep.close()
-    return sweep.refinement_steps[0]
+SYSTEM_2I = csr_matrix(np.eye(4, dtype=np.complex128) * 2.0)
+LOAD_2I = np.array([[1.0], [2.0], [3.0], [4.0]], dtype=np.complex128)
+
+
+def _steps_at(epsilon: float, target: float | None = TARGET) -> int:
+    """雙精度的起點解跟精確解差 ε（相對殘差正好是 ε），看修正迴圈修幾步才收。"""
+    from aosr.physics.fem_sweep import refine_to_limit
+
+    start = LOAD_2I / 2 * (1.0 - epsilon)
+    assert relative_residual(SYSTEM_2I, start[:, 0], LOAD_2I[:, 0]) == pytest.approx(epsilon, rel=1e-3)
+    _, steps = refine_to_limit(SYSTEM_2I, LOAD_2I, start, _ExactTwo(), limit=LIMIT, target=target,
+                               frequency_hz=40.0, names=["左"])
+    return steps
 
 
 def test_refinement_target_mutant_beyond_tolerance_is_red() -> None:
@@ -452,33 +447,50 @@ def test_refinement_target_mutant_beyond_tolerance_is_red() -> None:
     assert _steps_at((1.0 - MUTANT_MARGIN) * TARGET) == 0
     assert _steps_at((1.0 + MUTANT_MARGIN) * TARGET) == 1
     # 收解上限與目標之間的殘差：沒有目標（建替身那一路）就收，有目標就再修。
-    assert TARGET < LIMIT and _steps_at(LIMIT / 2) == 1
+    assert TARGET < LIMIT and _steps_at(LIMIT / 2, target=None) == 0 and _steps_at(LIMIT / 2) == 1
 
 
 def test_refinement_accepts_at_the_fail_limit_only_after_the_last_step() -> None:
     """修滿上限步數還沒到目標、但每一欄都不超過收解上限：照收（記修滿的步數）；超過就報錯。"""
     from aosr.physics.fem_sweep import MAX_REFINEMENT_STEPS, refine_to_limit
 
-    system = csr_matrix(np.eye(3, dtype=np.complex128))
-    load = np.ones((3, 1), dtype=np.complex128)
-
-    class _Stuck:
+    class _Stuck(_ExactTwo):
         """修正量永遠是零：殘差停在一開始那個值。"""
 
-        def plan(self) -> None: ...
-        def factorize(self) -> None: ...
-        def free(self) -> None: ...
-
-        def reset_operands(self, *, a: csr_matrix[np.complex64] | None = None,
-                           b: NDArray[np.complex64] | None = None) -> None: ...
-
         def solve(self) -> NDArray[np.complex64]:
-            return np.zeros((3, 1), dtype=np.complex64)
+            return np.zeros((4, 1), dtype=np.complex64)
 
-    within = load * (1.0 - LIMIT / 2)
-    solution, steps = refine_to_limit(system, load, within, _Stuck(), limit=LIMIT, target=TARGET,
+    within = LOAD_2I / 2 * (1.0 - LIMIT / 2)
+    solution, steps = refine_to_limit(SYSTEM_2I, LOAD_2I, within, _Stuck(), limit=LIMIT, target=TARGET,
                                       frequency_hz=40.0, names=["左"])
     assert steps == MAX_REFINEMENT_STEPS and np.array_equal(solution, within)
     with pytest.raises(RuntimeError, match="完整解殘差失常"):
-        refine_to_limit(system, load, load * (1.0 - 2 * LIMIT), _Stuck(), limit=LIMIT, target=TARGET,
+        refine_to_limit(SYSTEM_2I, LOAD_2I, LOAD_2I / 2 * (1.0 - 2 * LIMIT), _Stuck(), limit=LIMIT, target=TARGET,
                         frequency_hz=40.0, names=["左"])
+
+
+def test_points_accepted_only_at_the_fail_limit_are_counted_and_said(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """修滿步數只到收解上限、沒到修正目標：照收，但頻點要記下來、寫到 stderr（協調者 12-04：不准默默收）。"""
+    from aosr.physics.fem_sweep import MAX_REFINEMENT_STEPS, take_short_of_target
+
+    def stuck_at_limit(system: csr_matrix[np.complex128], loads: NDArray[np.complex128],
+                       solution: NDArray[np.complex128], factor: object, **_: object
+                       ) -> tuple[NDArray[np.complex128], int]:
+        return loads / 2 * (1.0 - LIMIT / 4), MAX_REFINEMENT_STEPS
+
+    monkeypatch.setattr(fem_sweep, "refine_to_limit", stuck_at_limit)
+    take_short_of_target()
+    def factory(a: csr_matrix[np.complex64], b: NDArray[np.complex64]) -> _ExactTwo:
+        made = _ExactTwo()
+        made.reset_operands(b=b)
+        return made
+
+    sweep = GpuSweep(max_relative_residual=LIMIT, refinement_target=TARGET, factor_factory=factory)
+    try:
+        sweep.solve(SYSTEM_2I, [LOAD_2I[:, 0]], 63.5)
+    finally:
+        sweep.close()
+    assert sweep.short_of_target == [63.5]
+    assert take_short_of_target() == (63.5,) and take_short_of_target() == ()
+    assert "1 個頻點" in capsys.readouterr().err

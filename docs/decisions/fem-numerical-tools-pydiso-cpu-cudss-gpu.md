@@ -35,7 +35,7 @@ summary: "沿用 scikit-fem 組裝、P2 二次元素與 gmsh 每波長六格的�
 4. pydiso 的建置設定加入 `no-build-isolation-package`（不隔離編譯套件），CI（雲端持續整合）設定 `PKG_CONFIG_PATH=.venv/lib/pkgconfig`（編譯套件查找路徑）。
 5. 開工前先查上述套件的型別資訊，因為 `type-guard`（型別檢查規矩）沒有逐模組豁免。
 6. 低頻有限元素（找房間、找擺位與擺位穩定度、算這間房含存圖、自訂房間）預設用顯卡：nvmath（cuDSS 的 Python 介面）複數對稱（不是 Hermitian）單精度分解，第一頻 plan、之後只換數值；全部右側一次解，處理器上雙精度殘差 `‖b − Ax‖/‖b‖` 逐欄修正。顯卡用不了（沒卡、驅動、套件、算到一半失敗）一律報錯，不退回處理器。同一台機器同時只准一支行程用顯卡，其餘照順序等。
-7. 修正目標：每一欄都 ≤ `fem_gpu_refinement_target`（2^-40，登記在 `blueprint/precision_contracts.toml`）才收。修滿 10 步還沒到目標、但每一欄都 ≤ `full_solve_max_relative_residual`（1e-9）照收；超過 1e-9 或出現非有限數就報錯。建替身那一路（`GPUFullSolver`）不用這個目標，照舊修到 1e-9。
+7. 修正目標：每一欄都 ≤ `fem_gpu_refinement_target`（2^-40，登記在 `blueprint/precision_contracts.toml`）才收。修滿 10 步還沒到目標、但每一欄都 ≤ `full_solve_max_relative_residual`（1e-9）照收，但不默默收：那些頻點照實寫到 stderr，並記進分片與結果檔；超過 1e-9 或出現非有限數就報錯。建替身那一路（`GPUFullSolver`）不用這個目標，照舊修到 1e-9。
 8. 顯卡分片記下當時的收解上限與修正目標，兩個任一改了，舊的顯卡分片不收；處理器與顯卡的分片不准拼在同一條軸上。
 9. 顯卡那一路的收解由 FEniCS 那把尺守：本機合併前由驗收者跑 `tests/engine/slow_fem_gpu_fenics.py`（要真顯卡，雲端不收），尺跟處理器那一題同一把 `fem_vs_fenics_frozen`。
 

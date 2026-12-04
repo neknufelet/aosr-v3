@@ -12,7 +12,7 @@ def test_capabilities_describe_furniture_scope_and_preserve_identities() -> None
     assert all("家具不在模型" not in text and "房間是空的六面盒" not in text for text in texts)
     assert "家具只算一次反射；家具與牆的混合反射未納入" in texts
     assert any("控台、螢幕" in text for text in texts)
-    assert modal_identity() == "modal-v1:90cd7f9f4a06eff1af3ecc62c08a261e65b2f309e29fbe663a19898343ade2d4"
+    assert modal_identity() == "modal-v1:cae26a65d60b712e0e5b32cc8fac69214310c9d0bd02af49d6978f11e73b3ce5"
 
 
 def test_display_lists_never_repeat_a_clause_across_items() -> None:

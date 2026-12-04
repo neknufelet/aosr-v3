@@ -20,7 +20,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, checked_partitions
 from aosr.physics import report_io
 from aosr.physics.fem_batch import solve_fem_energies_many, solve_plan_fem_energies_many
-from aosr.physics.fem_sweep import gpu_refinement_target, gpu_residual_limit
+from aosr.physics.fem_sweep import gpu_refinement_target, gpu_residual_limit, take_short_of_target
 from aosr.physics.fem_helmholtz import (
     FrequencyWallImpedances, FrequencyZoneImpedances, Impedance, checked_impedance_rows, checked_zone_impedance_rows,
 )
@@ -347,6 +347,8 @@ class FemShard(BaseModel):
     gpu_residual_limit_hex: str | None = Field(default=None, exclude_if=lambda v: v is None)
     # 顯卡分片當時的修正目標（float.hex，精度契約 fem_gpu_refinement_target）：目標改了，舊的顯卡分片同樣不收。
     gpu_refinement_target_hex: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # 修滿步數只到收解上限、沒到修正目標的頻點（float.hex，照收但照實記）；沒有就不寫這一格。
+    gpu_short_of_target_hz: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _valid_slice(self) -> Self:
@@ -391,6 +393,7 @@ def solve_slice(
     if first.partitions:
         zone_args = _ZonedFemArguments(partitions=first.partitions, zone_impedances=first.zone_impedances)
     candidates = {name: (item.sources, item.receivers) for name, item in inputs.items()}
+    take_short_of_target()  # 只記這一片自己的
     if first.plan is not None:
         energies = solve_plan_fem_energies_many(
             plan=first.plan.plan_walls(first.room), frame=first.plan.frame(first.room),
@@ -414,6 +417,7 @@ def solve_slice(
         device=compute.device if compute.explicit else None,
         gpu_residual_limit_hex=None if limit is None else float(limit).hex(),
         gpu_refinement_target_hex=None if target is None else float(target).hex(),
+        gpu_short_of_target_hz=tuple(float(value).hex() for value in take_short_of_target()),
         physics_identity=physics_identity, fem_identity=fem_identity, fem_key=key, slices=slices, slice_index=slice_index,
         indices=indices, frequency_hex=tuple(key.frequency_hex[index] for index in indices),
         candidates={name: FemCandidate(

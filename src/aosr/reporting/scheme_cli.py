@@ -257,7 +257,9 @@ def _run(args: argparse.Namespace) -> int:
                         physics_identity=physics_before,
                         run_date=run_date, origin=_origin(args), fem_energies=energies)
     if fem_device is not None:
-        result = result.model_copy(update={"fem_device": fem_device})
+        from aosr.physics.fem_sweep import take_short_of_target
+        short = take_short_of_target() if args.fem_parts is None else _shards_short_of_target(parts)
+        result = result.model_copy(update={"fem_device": fem_device, "fem_gpu_short_of_target_hz": short})
     # 結果頁資料在最後一次身分檢查之前組好：組的時候會再讀家具材質表，檢查要涵蓋這一步。
     built = None if views is None else _build_views(result, views)
     if _identities_changed(args.capabilities, before, physics_before):
@@ -272,6 +274,11 @@ def _run(args: argparse.Namespace) -> int:
                               run_date=run_date)
     _print_result(result, ranking)
     return 0
+
+
+def _shards_short_of_target(parts: list[FemShard]) -> tuple[float, ...]:
+    """分片記下的「只修到收解上限」頻點，照頻率排、去重。"""
+    return tuple(sorted({float.fromhex(value) for part in parts for value in part.gpu_short_of_target_hz}))
 
 
 def _own_fem_device() -> Literal["cpu", "gpu"] | None:

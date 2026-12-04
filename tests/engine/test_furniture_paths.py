@@ -264,4 +264,4 @@ def test_furniture_modules_enter_physics_identity_but_stay_outside_modal_identit
                          "aosr.reporting.furniture_layout"}
     assert furniture_modules <= set(physics_import_closure().modules)
     assert furniture_modules.isdisjoint(modal_import_closure().modules)
-    assert modal_identity() == "modal-v1:90cd7f9f4a06eff1af3ecc62c08a261e65b2f309e29fbe663a19898343ade2d4"
+    assert modal_identity() == "modal-v1:cae26a65d60b712e0e5b32cc8fac69214310c9d0bd02af49d6978f11e73b3ce5"
