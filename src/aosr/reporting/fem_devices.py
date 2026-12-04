@@ -6,10 +6,11 @@
 """
 from __future__ import annotations
 
+import fcntl
 import os
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TextIO
 
 from aosr import runtime
 from aosr.config.compute_devices import ActualCompute, checked_compute, stage_cpu_cores
@@ -67,6 +68,40 @@ def current_gpu_target() -> float:
     return load_precision_contracts(default_precision_contracts_path())["fem_gpu_refinement_target"].value
 
 
-def gpu_lock_path() -> Path:
-    """整台機器共用的顯卡鎖檔：固定放 /tmp（不跟 TMPDIR 走，網頁、搜尋、命令列開的行程才對得上同一個檔），一個使用者一個。"""
-    return Path("/tmp") / f"aosr-fem-gpu-{os.getuid()}.lock"
+# 開分片的父行程寫給子行程：這一段同時准幾支上卡（規定表 gpu_processes，#1672）。沒寫＝1，跟以前一樣只有一個位子。
+GPU_SLOTS_VAR = "AOSR_FEM_GPU_SLOTS"
+# 這支行程佔住的位子（保留鎖開著直到行程結束，別支就挑別的位子）；同一支行程只挑一次。
+_RESERVED: list[tuple[TextIO, int]] = []
+
+
+def gpu_lock_path(*, directory: Path = Path("/tmp")) -> Path:
+    """整台機器共用的顯卡鎖檔：固定放 /tmp（不跟 TMPDIR 走，網頁、搜尋、命令列開的行程才對得上同一個檔），一個使用者一個。
+
+    父行程准同時好幾支上卡時（環境 ``AOSR_FEM_GPU_SLOTS``＞1），每支行程開算前先佔一個位子（第 k 個位子的保留鎖，
+    不等、佔不到就試下一個），顯卡鎖用那個位子的檔：同時上卡的行程不超過位子數，每個位子仍一次一支。
+    第 0 個位子就是原本那一個鎖檔，網頁算這間房、建替身這些只有一個位子的照舊跟它排隊。位子全滿（不該發生）就用第 0 個、照順序等。
+    ``directory`` 只給考卷換地方，不碰這台機器真的鎖。
+    """
+    base = f"aosr-fem-gpu-{os.getuid()}"
+    slots = os.environ.get(GPU_SLOTS_VAR, "1")
+    if not slots.isdigit() or int(slots) < 1:
+        raise ValueError(f"顯卡位子數看不懂：{GPU_SLOTS_VAR}={slots!r}")
+    if int(slots) > 1:
+        slot = _RESERVED[0][1] if _RESERVED else _reserve(directory, base, int(slots))
+        if slot:
+            return directory / f"{base}-{slot}.lock"
+    return directory / f"{base}.lock"
+
+
+def _reserve(directory: Path, base: str, slots: int) -> int:
+    """挑第一個沒人佔的位子並一直佔著（行程結束才放）；全滿回 0。"""
+    for slot in range(slots):
+        handle = (directory / f"{base}.slot{slot}").open("a", encoding="utf-8")
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.close()
+            continue
+        _RESERVED.append((handle, slot))
+        return slot
+    return 0

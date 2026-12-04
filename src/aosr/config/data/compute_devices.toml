@@ -10,7 +10,7 @@
 #   device   "gpu"＝顯卡；"cpu"＝處理器
 #   cpu_cores            device = "cpu" 時必填：同時用幾核（行程數 × 每支緒數）
 #   downgrade_cpu_cores  device = "gpu" 時選填：只有人明確選了「退回處理器」才准走處理器，而且一定多核
-# 顯卡一律「一張卡一次一個工作」：同時在顯卡上跑的行程只准 1 支。
+#   gpu_processes        device = "gpu" 時選填：同時准幾支行程上同一張卡（沒寫＝1，「一張卡一次一個工作」）
 # 處理器不准單核（老闆 12-04）：cpu_cores 與 downgrade_cpu_cores 都要在 2 到 max_cpu_cores 之間。
 # 實測數字與來由：/mnt/project-files/compute-devices-1204/ 那張表（老闆房間副本，florian-coder）。
 
@@ -23,6 +23,8 @@ default_cpu_cores = 6
 key = "room_search_fem"
 name = "找房型：低頻"
 device = "gpu"
+# 老闆 12-05 准：一片只把顯卡用到一半（處理器那側組矩陣、修正時卡在等），同時兩片上卡；每片的數字不變（#1672）。
+gpu_processes = 2
 downgrade_cpu_cores = 6
 
 [[stage]]
