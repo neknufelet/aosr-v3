@@ -38,7 +38,8 @@ async function loadListing() {
   // 回 200 但內文斷掉或缺清單（g2 A22）：也算讀不到，不拿它換掉手上的清單（修前換掉之後畫清單丟例外，畫面卡在「儲存中…」）。
   const broken = reply.ok && !Array.isArray(reply.body?.materials);
   if (!reply.ok || broken) {
-    byId("list-state").textContent = `讀不到材料庫：${reply.body.error || (broken ? "清單內容不完整" : reply.status)}`;
+    // 錯誤回覆的內文是 null（JSON 的空值）也照講讀不到，不讀 null 的 error 丟例外（Fable 審 L7）。
+    byId("list-state").textContent = `讀不到材料庫：${reply.body?.error || (broken ? "清單內容不完整" : reply.status)}`;
     byId("list-state").className = "notice";
     return false;
   }
