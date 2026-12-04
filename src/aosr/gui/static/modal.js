@@ -47,7 +47,7 @@ function loadModalDiagnosis(resultId) {
     jobId = job?.run_id || null;
     const running = job?.status === "running";
     element("modal-progress").textContent = running ? job.display_text : "";
-    element("modal-stop").hidden = !running;
+    element("modal-stop").hidden = !(running && body.can_stop);  // 別頁開的工作只看進度、不給停（審查 4a 06）
     element("modal-calculate").hidden = true; element("modal-compute-note").hidden = true;
     if (body.view) {
       const view = body.view;

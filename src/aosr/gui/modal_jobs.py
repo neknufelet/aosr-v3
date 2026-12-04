@@ -50,11 +50,12 @@ class ModalJobs:
         return self.manager.start_snapshot(scheme.model_dump_json(), self._room_label(scheme),
             extra_args=extra, job_fields=fields)
 
-    def _response(self, scheme: Scheme, job: dict[str, object]) -> dict[str, object]:
+    def _response(self, scheme: Scheme, job: dict[str, object], result_id: str = "") -> dict[str, object]:
         if job["status"] == "running":
+            # 同房別的結果頁開的工作照樣給看進度，但只有開它的那一頁能停（審查 4a 06）。
             return {"state": "checking_cache" if job.get("cache_only") else "computing",
                     "state_text": "查快取中" if job.get("cache_only") else "計算低頻模態診斷中",
-                    "job": job}
+                    "job": job, "can_stop": bool(result_id) and job.get("source_result_id") == result_id}
         if job["status"] == "done":
             diagnosis = ModalDiagnosis.model_validate_json(Path(str(job["result_path"])).read_text(encoding="utf-8"))
             if diagnosis.state is ModalDiagnosisState.DIAGNOSED_NOT_SCORED:
@@ -95,11 +96,11 @@ class ModalJobs:
                 if job["scheme_id"] != self._room_label(scheme):
                     raise ValueError("模態工作不是這個房間")
                 if job.get("placement_digest") == placement_digest(scheme) or job["status"] == "running":
-                    return self._response(scheme, job)
+                    return self._response(scheme, job, result_id)
             running = self.manager.list_recent()["running"]
             if isinstance(running, list):
                 for active in running:
                     if isinstance(active, dict) and active.get("scheme_id") == self._room_label(scheme) \
                             and not (calculate and active.get("cache_only")):
-                        return self._response(scheme, active)
-            return self._response(scheme, self._start(scheme, cache_only=not calculate, result_id=result_id))
+                        return self._response(scheme, active, result_id)
+            return self._response(scheme, self._start(scheme, cache_only=not calculate, result_id=result_id), result_id)
