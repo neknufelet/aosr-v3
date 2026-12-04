@@ -15,7 +15,8 @@ from numpy.typing import NDArray
 from aosr.physics import fem_reduced_build as builder, fem_reduced_check as check
 from aosr.physics import dense_threads as dense
 from aosr.physics.fem_full_batch import FullSolveBatch, FullSolveJob
-from aosr.physics.fem_reduced import FullOperators, FullSolver, ReducedMatrices, evaluate_reduced, project, snapshot_basis
+from aosr.physics.fem_reduced import FullOperators, FullSolver, ReducedMatrices, evaluate_reduced
+from aosr.physics.fem_reduced_subspace import GrowingSubspace
 from aosr.physics.fem_reduced_boundary import BoundaryImpedances
 from tests.engine._parallel_full_solves_probe import AXIS, SETTINGS, WALLS, _operators
 
@@ -117,17 +118,17 @@ def test_build_dense_sections_and_snapshot_boundary(
     pools = importlib.import_module("threadpoolctl")
     monkeypatch.setattr(dense, "default_dense_threads", lambda: 2)
     observed: dict[str, list[list[int]]] = {name: [] for name in ("svd", "project", "greedy", "snapshot")}
-    original_svd, original_project = snapshot_basis, project
+    original_svd, original_project = GrowingSubspace.directions, GrowingSubspace.extend
     original_residual, original_solve = builder._Build.residual, FullSolver.solve
     original_map = FullSolveBatch.map
 
-    def svd(snapshots: Sequence[NDArray[np.complex128]], cutoff: float) -> NDArray[np.float64]:
+    def svd(subspace: GrowingSubspace, snapshots: Sequence[NDArray[np.complex128]]) -> NDArray[np.float64]:
         observed["svd"].append(_blas_threads())
-        return original_svd(snapshots, cutoff)
+        return original_svd(subspace, snapshots)
 
-    def projected(ops: FullOperators, basis: NDArray[np.float64]) -> ReducedMatrices:
+    def projected(subspace: GrowingSubspace, fresh: NDArray[np.float64]) -> None:
         observed["project"].append(_blas_threads())
-        return original_project(ops, basis)
+        original_project(subspace, fresh)
 
     def residual(build: builder._Build, basis: NDArray[np.float64], matrices: ReducedMatrices,
                  point: builder.Point2) -> float:
@@ -144,8 +145,8 @@ def test_build_dense_sections_and_snapshot_boundary(
             observed["snapshot"].append(_blas_threads())
             yield solution
 
-    monkeypatch.setattr(builder, "snapshot_basis", svd)
-    monkeypatch.setattr(builder, "project", projected)
+    monkeypatch.setattr(GrowingSubspace, "directions", svd)
+    monkeypatch.setattr(GrowingSubspace, "extend", projected)
     monkeypatch.setattr(builder._Build, "residual", residual)
     monkeypatch.setattr(FullSolver, "solve", solve)
     monkeypatch.setattr(FullSolveBatch, "map", mapped)
