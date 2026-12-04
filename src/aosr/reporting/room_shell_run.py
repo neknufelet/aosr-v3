@@ -45,6 +45,11 @@ MESH_RANDOM_SEED = 1
 _ENTRY: TypeAdapter[LibraryEntry] = TypeAdapter(LibraryEntry)
 # 不是我們寫給人看的那幾句（程式庫丟的英文、程式自己的核對）時，錯誤輸出印的那一句。
 GENERAL_REFUSAL = "低頻這一跑沒算成，房間模型可能有地方不對，請檢查後重新匯入"
+# 解方程的 PARDISO 吃 32 位元索引（同 physics/fem_shell.py 的 _Pattern 那一關；那支在物理身分閉包裡，不在那裡加專用類別，
+# 這裡先用同一個上限自己量，量到就講白話，不比對它丟的英文字句）。網頁上沒有可以調粗網格的設定，改法只能是簡化模型。
+_PARDISO_INDEX_LIMIT = np.iinfo(np.int32).max
+TOO_BIG_REFUSAL = ("這個房間對低頻計算太大了（網格照房間大小與造型細節切，這一頁沒有可以調粗的設定）；"
+                   "請在 Rhino 裡拿掉不需要的小造型、簡化模型後重新上傳")
 
 
 class RoomShellRefused(ValueError):
@@ -91,6 +96,15 @@ def _source_point(speaker: Placement, operators: ShellOperators, room: RoomShell
     return speaker.position
 
 
+def _refuse_too_big(operators: ShellOperators) -> None:
+    """系統矩陣的非零位置（剛度、質量、各圖層的聯集，同 fem_shell 的 _Pattern）超過 PARDISO 索引上限就先擋。"""
+    union = abs(operators.stiffness) + abs(operators.mass)
+    for name in sorted(operators.layer_mass):
+        union = union + abs(operators.layer_mass[name])
+    if union.nnz >= _PARDISO_INDEX_LIMIT:
+        raise RoomShellRefused(TOO_BIG_REFUSAL)
+
+
 def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commit: str) -> dict[str, object]:
     started = time.monotonic()
     air, _ = product_air_environment()  # 自訂房間沒有場景，用產品標準空氣（跟材料頁同一支）
@@ -118,6 +132,7 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
         # 那一支在物理身分閉包裡，不在那裡加專用類別，在這裡照呼叫的地方轉。
         raise RoomShellRefused(str(exc)) from exc
     operators = assemble_shell_operators(mesh)
+    _refuse_too_big(operators)
     modes = rigid_mode_frequencies(operators, count=MODE_COUNT, sound_speed_m_s=air.sound_speed_m_s)
     frequencies = tuple(f for f in FEM_LANE_FREQUENCIES_HZ if f <= max_frequency_hz)
     impedances: dict[str, float | None | tuple[complex, ...]] = {}
