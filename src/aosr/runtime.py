@@ -21,7 +21,8 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Iterator, Mapping, MutableMapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, cast
@@ -224,3 +225,17 @@ def jax_settings(*, env: Mapping[str, str] | None = None) -> tuple[str | None, b
     if flag not in {"y", "yes", "t", "true", "on", "1", "n", "no", "f", "false", "off", "0"}:
         raise ValueError(f"無效的 JAX 雙精度設定：{flag!r}")
     return source.get(PLATFORMS_VAR) or None, flag in {"y", "yes", "t", "true", "on", "1"}
+
+
+@contextmanager
+def double_precision() -> Iterator[None]:
+    """這一段 JAX 計算用雙精度，離開就回到行程原本的設定；只影響叫它的那一條執行緒（JAX 的上下文設定是逐執行緒的）。
+
+    給「同一支程式在單精度行程裡也要算雙精度真值」的地方用（密軸早期路的陣列版，老闆 12-04 高頻改整批算）：
+    不改全域、不在載入時翻，所以不是 v2 事故 ``import-time-global-flip-poisons-suite`` 的形狀。
+    呼叫時 JAX 一定已經被呼叫端載入，這裡才 import，不會為了它提早載入 JAX。
+    """
+    import jax
+
+    with jax.enable_x64(True):
+        yield
