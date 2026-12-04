@@ -555,9 +555,15 @@ class SearchJobs:
             raise ActionRefused("這一跑不是搜房型，或搜尋資料夾還沒建好")
         return folder
 
+    def _elapsed(self, job_id: str) -> dict[str, object]:
+        """這一場從開始到現在跑了幾秒（頁底「跑了多久」）；照伺服器的鐘，不信瀏覽器的鐘。"""
+        with self.lock:
+            job = self._job(job_id)
+        return {"elapsed_s": round(max(0.0, time.time() - job.created_at))}
+
     def rooms(self, job_id: str) -> dict[str, object]:
         try:
-            return room_rows(self._done_folder(job_id))
+            return room_rows(self._done_folder(job_id)) | self._elapsed(job_id)
         except OSError as error:
             raise ActionRefused(f"搜房型結果讀不到：{_plain(error)}") from error
 
@@ -580,7 +586,7 @@ class SearchJobs:
     def placements(self, job_id: str) -> dict[str, object]:
         """02 搜擺位結果帶：收斂與細算前 5 組。"""
         try:
-            return placement_rows(self._placement_folder(job_id))
+            return placement_rows(self._placement_folder(job_id)) | self._elapsed(job_id)
         except (PlacementRefused, OSError, ValueError) as error:
             raise ActionRefused(f"搜擺位結果讀不到：{_plain(error)}") from error
 

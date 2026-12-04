@@ -24,6 +24,7 @@ from aosr.gui.material_names import registered_entry
 from aosr.gui.material_surfaces import placement
 from aosr.gui.params_view import advanced_default, advanced_number
 from aosr.gui.search_best import _stage_one_frequency
+from aosr.gui.search_clock import search_clock
 from aosr.gui.wall_words import front_wall_guess
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneDesign
 from aosr.gui.zone_result import BaselineRefused, derive_baseline
@@ -35,6 +36,7 @@ from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZo
 from aosr.physics.zone_fill import fill_wall, is_fill_id, wall_size_m
 from aosr.reporting.scheme import Scheme
 from aosr.search.run import SearchStatus
+from aosr.search.stage_one_refine_record import StageOneRefineStatus
 from aosr.search.stage_one_shortlist import stage_one_shortlist
 from aosr.search.store import SearchStore
 
@@ -263,7 +265,17 @@ def _progress(store: SearchStore) -> dict[str, object]:
         best = placed(json.loads(store.candidate_path(status.best_trial).read_bytes())["scheme"])
     # 這一場照哪個耳高搜（模式的耳高）：01 換了模式後「用第 N 間」要先比對，不把另一個模式的座位存回方案（Astra 審 #1557 第 1 條）。
     return {"asked": status.asked, "budget": store.settings.budget, "best": best,
-            "ear_height_m": store.settings.layout.ear_height_m}
+            "ear_height_m": store.settings.layout.ear_height_m, "best_trial": status.best_trial,
+            **search_clock(status, store.settings.budget), "refine": _refine_count(store)}
+
+
+def _refine_count(store: SearchStore) -> dict[str, int] | None:
+    """最後細算那一段做到第幾份（頁底「細算 2／7 間」）：入選的每一間都算（前幾名加對照）；還沒開始細算是 None。"""
+    try:
+        status = StageOneRefineStatus.model_validate_json((store.path / "stage_one_refine.json").read_bytes())
+    except FileNotFoundError:
+        return None
+    return {"done": sum(seat.state != "pending" for seat in status.results), "total": len(status.selection.candidates)}
 
 
 def placed(document: dict[str, object]) -> dict[str, object]:

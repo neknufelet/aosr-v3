@@ -164,9 +164,13 @@ def test_rooms_before_refine_is_an_empty_list(tmp_path: Path) -> None:
         identity=SearchIdentity("phys-test", "calc-test", purpose_settings(config_path("quality_targets.toml"), project.purpose)))
     (folder / "search.id").write_text(store.search_id + "\n", encoding="utf-8")
     empty = {"rooms": [], "asked": 0, "budget": settings.budget, "best": None,
-             "ear_height_m": settings.layout.ear_height_m}  # 01 換了模式後比對用（Astra 審 #1557 第 1 條）
+             "ear_height_m": settings.layout.ear_height_m,  # 01 換了模式後比對用（Astra 審 #1557 第 1 條）
+             "best_trial": None, "finished": 0, "remaining_s": None, "refine": None}  # 頁底進度條：還沒算完一題就不估
     assert room_rows(store.path) == empty
-    assert jobs.rooms(str(view["job_id"])) == empty
+    served = jobs.rooms(str(view["job_id"]))
+    elapsed = served.pop("elapsed_s")
+    assert isinstance(elapsed, int) and elapsed >= 0  # 跑了多久照伺服器的鐘
+    assert served == empty
 
 
 def test_rooms_after_refine_list_top_seats_in_refine_order_with_their_own_numbers(
@@ -184,6 +188,9 @@ def test_rooms_after_refine_list_top_seats_in_refine_order_with_their_own_number
     status = json.loads(store.status_path.read_bytes())
     best = json.loads(store.candidate_path(status["best_trial"]).read_bytes())["scheme"]["scene"]["room_m"]
     assert (shown["asked"], shown["budget"]) == (status["asked"], store.settings.budget)
+    # 頁底「細算 k／n 間」：入選的每一間（前幾名加對照）都細算完了。
+    assert shown["refine"] == {"done": len(raw["selection"]["candidates"]), "total": len(raw["selection"]["candidates"])}
+    assert shown["finished"] == status["computed"] + status["illegal"] + len(status.get("timed_out", []))
     best_shown = shown["best"]
     assert isinstance(best_shown, dict) and best_shown["room_m"] == best
     assert [row["trial"] for row in rows] == top  # 對照不列

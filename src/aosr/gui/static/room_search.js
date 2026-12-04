@@ -1,7 +1,8 @@
 "use strict";
 // 01 頁底「確認，開始搜房型」與「搜房型結果」（#1342 設計稿 v50 起）。
 // 有一邊是範圍：存好方案、整間房搜（gui/room_search.py 照進階參數清單補設定），最多幾題那一格旁邊寫約多久；
-// 搜尋中每算完一批，3D 換成目前第一名那一間；搜完列細算的前幾間，點一間 3D 與主位頻響一起換，
+// 搜尋中每算完一批，3D、平面、側面都換成目前第一名那一間（圖上方一行寫明畫的是哪一間、多大）；搜完列細算的前幾間，
+// 點一間三張圖與主位頻響一起換；頁底一條進度條：已算幾題、跑了多久、約剩多久（照這一場實際的速度估），細算時寫第幾間；
 // 「用第 N 間，下一步」把那一間的長寬高、喇叭、座位填回表單、存好再去 02。
 // 三邊都固定：同一顆鈕換成「確認，算這間房」，就是 03 頁底「照現在牆上貼的算一次」那一顆。
 (() => {
@@ -12,7 +13,10 @@ let defaults = null;   // 進階參數清單：題數預設、每題約幾分鐘
 let job = null;        // 這一份方案最新的那一場搜房型（伺服器的工作）
 let rooms = null;      // /rooms 的回覆
 let chosen = 0;        // 選中第幾間（rooms.rooms 的索引）
-let shown = null;      // 3D 現在畫的那一間（null＝照表單）
+let shown = null;      // 圖上現在畫的那一間（null＝照表單）
+let shownLabel = "";   // 那一間叫什麼：「目前第一名」或「第 N 間」
+let bestPlan = null;   // 那一間的平面、側面圖（/api/plan 照那一間排的；null＝照表單那一份）
+let planFor = null;    // bestPlan 是照哪一間問的（同一間不重問）
 let timer = null;
 let budgetTyped = false;
 let drawnFor = null;   // 清單畫給哪一場、哪一組名次（同一份不重畫，免得點選被洗掉）
@@ -43,7 +47,22 @@ function running() {
   return Boolean(job && RUNNING.has(job.state));
 }
 
-// 頁底那一組：固定房＝「確認，算這間房」、不寫題數；範圍＝最多幾題、約多久、橘鈕；搜尋中＝進度與停止。
+// 搜尋中頁底那一行與進度條（0～1）：搜的時候是已算幾題、跑了多久、約剩多久；最後細算時是細算到第幾間。
+function runningWords() {
+  const ran = Number.isFinite(rooms?.elapsed_s) ? ` · 跑了 ${window.durationWords(rooms.elapsed_s)}` : "";
+  if (job.state === "stopping") return {text: "停止中", part: null};
+  if (job.state === "finishing") {
+    const refine = rooms?.refine;
+    if (!refine?.total) return {text: `細算前幾間中${ran}`, part: null};
+    return {text: `細算 ${refine.done}／${refine.total} 間${ran}`, part: refine.done / refine.total};
+  }
+  if (!rooms) return {text: "搜房型中", part: null};
+  const done = rooms.finished ?? 0, budget = rooms.budget;
+  const left = Number.isFinite(rooms.remaining_s) && done < budget ? ` · 約剩 ${window.durationWords(rooms.remaining_s)}` : "";
+  return {text: `已算 ${done}／${budget} 題${ran}${left}`, part: budget ? Math.min(1, done / budget) : 0};
+}
+
+// 頁底那一組：固定房＝「確認，算這間房」、不寫題數；範圍＝最多幾題、約多久、橘鈕；搜尋中＝進度條與停止。
 function renderGo() {
   const fixed = fixedRoom(), go = byId("room-search"), budget = byId("room-search-budget");
   if (!go) return;
@@ -52,11 +71,13 @@ function renderGo() {
   byId("room-search-stop").hidden = !running() || !job.actions?.stop;
   go.hidden = running();
   go.textContent = fixed ? "確認，算這間房" : "確認，開始搜房型";
-  const text = running()
-    ? `${job.state === "finishing" ? "細算前幾間中" : job.state === "stopping" ? "停止中" : "搜房型中"}` +
-      (rooms ? ` · 已算 ${rooms.asked}／${rooms.budget} 題` : "")
-    : fixed ? "" : eta(Number(budget.value));
-  byId("room-search-eta").textContent = text;
+  const words = running() ? runningWords() : null, bar = byId("room-search-progress");
+  bar.hidden = words?.part === null || words?.part === undefined;
+  if (!bar.hidden) bar.style.setProperty("--p", String(words.part));
+  const line = byId("room-search-eta");
+  line.textContent = words ? words.text : fixed ? "" : eta(Number(budget.value));
+  line.title = words && job.state === "searching"
+    ? "約剩多久照這一場每題實際平均花的時間估，是搜到題數上限的時間；分數一直沒進步會提早停，搜完還要細算前幾間" : "";
   const link = byId("to-step-02"), row = rooms?.rooms?.[chosen];
   link.textContent = row && row.placed ? `用第 ${chosen + 1} 間，下一步` : "下一步";
 }
@@ -121,8 +142,7 @@ async function choose(index) {
     const facts = document.createElement("span");
     facts.textContent = `主位離前牆 ${metres(row.seat_from_front_m)} m　低頻起伏 ${row.principal_db.toFixed(1)} dB`;
     pick.append(name, facts);
-    shown = row.placed;
-    window.drawRoom3d?.();
+    show(row.placed, `搜出來的第 ${index + 1} 間`);
     // 回來時還是同一場、同一間才畫或講：只核第幾間的話，前一場同一名次的頻響晚到會蓋掉這一場的（主線審查第一步第 22b 條，同 02 的 22a）。
     const asked = job.job_id;
     const still = () => chosen === index && job?.job_id === asked && rooms?.rooms?.[index]?.trial === row.trial;
@@ -189,8 +209,8 @@ async function follow() {
     // 找到的是另一場：先丟掉上一場的房型與選的那一間，新那一場的房型讀不到也不准留著給人採用（主線審查第一步第 23 條，
     // 同 02 的 #1137 r2-N1）。
     if (mine?.job_id !== job?.job_id) {
-      job = mine; rooms = null; chosen = 0; shown = null; drawnFor = null;
-      window.drawRoom3d?.();
+      job = mine; rooms = null; chosen = 0; drawnFor = null;
+      show(null);
     }
     const found = mine?.search_id ? await getJson(`/api/search-jobs/${mine.job_id}/rooms`) : null;
     if (savedName() !== name || turn !== follows) return;  // 等房型清單時換了方案或又追了一次：歸後來那一次管，不畫、不留
@@ -201,13 +221,62 @@ async function follow() {
     failed = true;
     byId("room-search-note").textContent = `搜房型的進度讀不到：${error.message}`;
   }
-  if (running() && rooms?.best && !rooms.rooms.length) { shown = rooms.best; window.drawRoom3d?.(); }
-  if (!rooms?.rooms?.length && !running()) shown = null;
+  if (running() && rooms?.best && !rooms.rooms.length) show(rooms.best, "目前第一名");
+  if (!rooms?.rooms?.length && !running()) show(null);
   renderList();
   renderGo();
   // 讀不到也繼續追（第 23 條）：那一場搜完了也一樣，不然新那一場的房型要等人重新整理才看得到。
   if (running() || failed) timer = setTimeout(follow, POLL_MS);
 }
+
+// 圖上換成那一間（null＝回到表單那一間）：3D 照 room3dScheme 重畫；平面、側面照那一間向伺服器要一份圖（同一間不重問），
+// 要到之前、要不到都先照表單那一份畫（圖上方那一行照樣寫畫的是哪一間）；頂列右邊的尺寸跟著換。
+function show(next, label = "") {
+  shown = next;
+  shownLabel = next ? label : "";
+  window.drawRoom3d?.();
+  const caption = byId("room-search-shown");
+  if (caption) {
+    caption.hidden = !shown;
+    caption.replaceChildren();
+    if (shown) {
+      const size = document.createElement("b");
+      size.textContent = `${["Lx", "Ly", "Lz"].map((key) => metres(shown.room_m[key])).join(" × ")} m`;
+      caption.append(`${running() ? "搜尋中，" : ""}圖上是${shownLabel}：`, size);
+    }
+  }
+  window.renderTopRoomSize?.();
+  followPlan();
+}
+
+async function followPlan() {
+  const key = shown ? JSON.stringify(shown) : null;
+  if (key === planFor) return;
+  planFor = key;
+  bestPlan = null;
+  window.drawShownPlan?.();
+  const drawn = shown ? window.room3dScheme() : null;
+  if (!drawn) return;
+  // 家具與牆上分區不帶：搜房型本來就不放家具，分區是照表單那間的牆量的，換了尺寸可能掉到牆外、整張圖要不到。
+  // 拿掉分區之後牆要有一個值才驗得過：只為了排圖，圖上不畫牆的材料，這一份也不存、不算（數字是範本牆的阻抗）。
+  const scene = drawn.scene.surface_zones_by_wall ? {...drawn.scene, surface_zones_by_wall: null,
+    impedance_pa_s_per_m_by_wall: Object.fromEntries(["x0", "xL", "y0", "yL", "floor", "ceiling"].map((wall) => [wall, 1646.4]))}
+    : drawn.scene;
+  const asked = {...drawn, furniture: null, scene};
+  let plan = null;
+  try {
+    const reply = await fetch("/api/plan", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(asked)});
+    if (reply.ok) plan = await reply.json();
+  } catch { plan = null; }
+  if (planFor !== key) return;  // 等的時候又換了一間：歸後來那一次管
+  bestPlan = plan;
+  if (plan) window.drawShownPlan?.();
+}
+
+// 平面、側面要畫的那一份（app.js 的 drawShownPlan 問這裡）：圖上換成搜出來的那一間、伺服器也排好了才給，不然照表單。
+window.searchShownPlan = () => (shown ? bestPlan : null);
+// 頂列右邊那一行（room_facts.js 問這裡）：圖上換成搜出來的那一間時寫那一間。
+window.roomSearchShown = () => (shown ? {room_m: shown.room_m, label: shownLabel} : null);
 
 // 3D 要畫的那一份（room3d.js 問這裡）：選了一間或搜尋中的第一名就換成那一間，座位點跟著那一間走；不然照表單。
 window.room3dScheme = () => {
@@ -288,7 +357,7 @@ document.addEventListener("click", (event) => {
     }
     const press = bottomPressed();
     fill(row);
-    shown = null;
+    show(null);
     const stored = await storeThen(press, async (saved) => saved);
     if (!stored) return;
     const url = new URL(link.href, location.href);
@@ -313,7 +382,8 @@ let followedName = null;
 window.renderRoomSearch = () => {
   if (savedName() !== followedName) {
     followedName = savedName();
-    job = null; rooms = null; shown = null; drawnFor = null;
+    job = null; rooms = null; drawnFor = null;
+    show(null);
     follow();
   }
   renderGo();
