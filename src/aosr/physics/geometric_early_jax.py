@@ -25,7 +25,7 @@ from aosr.physics.geometric_lane import _add_furniture_pressure, _unblocked_room
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.physics.room_paths import image_source_paths
-from aosr.physics.source_directivity import SourceModel, apply_pressure_factor
+from aosr.physics.source_directivity import SourceModel, pressure_factor_rows
 
 
 @dataclass(frozen=True, eq=False)
@@ -82,14 +82,11 @@ def _pair_table(
         paths = list(_unblocked_room_paths(tuple(paths), source, receiver, furniture))
     table = aj.build_path_table(paths, receiver.as_tuple(), axis, rectangle_zones_by_wall=zones)
     table.direct_index()
-    directivity = np.ones((len(paths), len(axis)), dtype=np.float64)
     directed = directivity_to_apply(model)
-    if directed is not None:
-        units = [replace(p, path_pressure=(1.+0j,)*len(axis)) for p in paths]
-        scaled = apply_pressure_factor(units, receiver, axis, SourceModel.TWO_PARAMETER,
-            source=source, aim=directed[1], params=directed[0])
-        assert all(z.imag == 0. for p in scaled for z in p.path_pressure), "指向性倍率須為實數"
-        directivity = np.asarray([[z.real for z in p.path_pressure] for p in scaled], dtype=np.float64)
+    # 指向性倍率是實數表，直接取（等於舊寫法「單位聲壓逐格乘 D 再取實部」的逐位值）。
+    directivity = (np.ones((len(paths), len(axis)), dtype=np.float64) if directed is None else
+                   pressure_factor_rows(paths, receiver, axis, SourceModel.TWO_PARAMETER,
+                                        source=source, aim=directed[1], params=directed[0]))
     pressure = (0j,)*len(axis)
     if furniture is not None:
         pressure = _add_furniture_pressure(pressure, furniture, source, receiver, axis, rho_c, c, model)

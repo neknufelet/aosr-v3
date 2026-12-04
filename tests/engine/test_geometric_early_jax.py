@@ -20,6 +20,7 @@ import pytest
 from aosr.geometry.shoebox import Point, Wall, wall_count_signature
 from aosr.physics import amplitude as amp, amplitude_jax as aj
 from aosr.physics import geometric_early_jax as gj
+from aosr.physics import source_directivity
 from aosr.physics.report_surfaces import rectangle_zone_at
 from aosr.physics.room_paths import image_source_paths
 from aosr.physics.room_paths import RoomPath
@@ -196,11 +197,11 @@ def test_flags_nan_and_valid_frequency_gradients(bad: str, quantity: str) -> Non
 
 
 def test_directivity_rejects_phase_before_taking_real(monkeypatch: pytest.MonkeyPatch) -> None:
-    """抓：日後指向倍率帶相位時，取實部靜靜丟掉聲壓。"""
-    def with_phase(paths: list[RoomPath], *args: object, **kwargs: object) -> list[RoomPath]:
-        return [replace(p, path_pressure=tuple(z*1j for z in p.path_pressure)) for p in paths]
-    monkeypatch.setattr(gj, "apply_pressure_factor", with_phase)
-    with pytest.raises(AssertionError, match="指向性倍率"):
+    """抓：日後指向倍率帶相位時，塞進實數倍率表靜靜丟掉虛部。"""
+    def with_phase(*args: object, **kwargs: object) -> np.ndarray:
+        return np.full(3, 0.5j)  # 三點軸、純相位的倍率
+    monkeypatch.setattr(source_directivity, "pressure_factor_for_direction", with_phase)
+    with pytest.raises(ValueError, match="指向性倍率"):
         gj.build_geometric_early_table(room=case.ROOM, sources=case.SOURCES[1:], receivers=case.RECEIVERS[:1],
             source_models=case.models()[1:], sound_speed_m_s=case.SPEED, rho_c_pa_s_per_m=case.RHO*case.SPEED,
             frequencies_hz=(125., 503., 1009.))
