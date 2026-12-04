@@ -22,8 +22,9 @@ import ctypes
 import os
 import sys
 from collections.abc import Mapping, MutableMapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Literal, Protocol, cast
 
 # JAX 讀這兩格決定「跑在哪個裝置上」與「浮點數要不要六十四位元」。
 # 名字寫在這裡是這個模組的特權：別的模組寫出同樣的字串就紅。
@@ -41,13 +42,50 @@ TRUE_TEXT = "true"
 FALSE_TEXT = "false"
 DEFAULT_PARDISO_THREADS = 1
 _CHILD_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "VIRTUAL_ENV", "TMPDIR")
+# 低頻有限元素用哪個裝置算（#1639）：父行程（網頁、搜尋）決定，經 child_process_env 交給子行程，子行程只在這裡讀。
+FEM_DEVICE_VAR = "AOSR_FEM_DEVICE"
+FEM_CPU_CORES_VAR = "AOSR_FEM_CPU_CORES"
+FemDevice = Literal["cpu", "gpu"]
 
 
-def child_process_env(*, threads: int | None = None, env: Mapping[str, str] | None = None) -> dict[str, str]:
+@dataclass(frozen=True)
+class FemCompute:
+    """低頻有限元素的裝置與這個行程可用的處理器核心數（顯卡時核心數只給父行程排版用）。
+
+    ``explicit`` 是不是父行程明寫的：沒寫的是直接叫函式庫或命令列（考卷、手動），走舊的單緒處理器路線。
+    """
+
+    device: FemDevice
+    cpu_cores: int
+    explicit: bool = True
+
+    def __post_init__(self) -> None:
+        if self.device not in ("cpu", "gpu"):
+            raise ValueError(f"有限元素裝置只收 cpu 或 gpu，收到 {self.device!r}")
+        if isinstance(self.cpu_cores, bool) or not isinstance(self.cpu_cores, int) or self.cpu_cores < 1:
+            raise ValueError(f"有限元素處理器核心數必須是正整數，收到 {self.cpu_cores!r}")
+
+
+def fem_compute(*, env: Mapping[str, str] | None = None) -> FemCompute:
+    """這個行程的低頻有限元素裝置：兩格都沒寫＝舊的單緒處理器路線；只寫一格或寫錯字就停，不猜。"""
+    source = os.environ if env is None else env
+    device, cores = source.get(FEM_DEVICE_VAR), source.get(FEM_CPU_CORES_VAR)
+    if device is None and cores is None:
+        return FemCompute("cpu", DEFAULT_PARDISO_THREADS, explicit=False)
+    if device is None or cores is None:
+        raise ValueError(f"{FEM_DEVICE_VAR} 與 {FEM_CPU_CORES_VAR} 要一起給")
+    if device not in ("cpu", "gpu") or not cores.isdigit():
+        raise ValueError(f"有限元素裝置設定看不懂：{FEM_DEVICE_VAR}={device!r}、{FEM_CPU_CORES_VAR}={cores!r}")
+    return FemCompute(cast(FemDevice, device), int(cores))
+
+
+def child_process_env(*, threads: int | None = None, env: Mapping[str, str] | None = None,
+                      fem: FemCompute | None = None) -> dict[str, str]:
     """計算子行程只繼承執行所需環境，並固定使用伺服器的套件來源。
 
     ``threads`` 不給時維持既有環境；正整數時另設 OpenMP、MKL、OpenBLAS 的
     執行緒數。搜尋的工作行程之後會用 1；小於 1 拒收。
+    ``fem`` 給了就寫低頻有限元素的裝置與核心數兩格（#1639）；不給就不寫，子行程走舊的單緒處理器路線。
     ``env`` 供測試注入繼承來源；JAX 由子行程正式入口自行設定。
     """
     if threads is not None and (isinstance(threads, bool) or threads < 1):
@@ -61,6 +99,9 @@ def child_process_env(*, threads: int | None = None, env: Mapping[str, str] | No
     if threads is not None:
         for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
             child[name] = str(threads)
+    if fem is not None:
+        child[FEM_DEVICE_VAR] = fem.device
+        child[FEM_CPU_CORES_VAR] = str(fem.cpu_cores)
     return child
 
 

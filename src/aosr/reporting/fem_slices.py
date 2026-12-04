@@ -8,10 +8,11 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Annotated, Self, TypedDict, NotRequired
+from typing import Annotated, Literal, Self, TypedDict, NotRequired
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from aosr import runtime
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.frequency_axis import low_frequency_axis_frequencies
@@ -19,6 +20,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, checked_partitions
 from aosr.physics import report_io
 from aosr.physics.fem_batch import solve_fem_energies_many, solve_plan_fem_energies_many
+from aosr.physics.fem_sweep import gpu_refinement_target, gpu_residual_limit, take_short_of_target
 from aosr.physics.fem_helmholtz import (
     FrequencyWallImpedances, FrequencyZoneImpedances, Impedance, checked_impedance_rows, checked_zone_impedance_rows,
 )
@@ -339,6 +341,14 @@ class FemShard(BaseModel):
     indices: tuple[Index, ...]
     frequency_hex: tuple[str, ...]
     candidates: dict[str, FemCandidate]
+    # 用哪個裝置算的（#1639）：父行程明寫了才記；沒記的（舊分片、考卷與手動命令列）是單緒處理器。不進鑰匙。
+    device: Literal["cpu", "gpu"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    # 顯卡分片當時的收解上限（float.hex）：上限改了，舊的顯卡分片不收（審查 #1645 中 3）。處理器分片沒有這一格。
+    gpu_residual_limit_hex: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # 顯卡分片當時的修正目標（float.hex，精度契約 fem_gpu_refinement_target）：目標改了，舊的顯卡分片同樣不收。
+    gpu_refinement_target_hex: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # 修滿步數只到收解上限、沒到修正目標的頻點（float.hex，照收但照實記）；沒有就不寫這一格。
+    gpu_short_of_target_hz: tuple[str, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _valid_slice(self) -> Self:
@@ -383,6 +393,7 @@ def solve_slice(
     if first.partitions:
         zone_args = _ZonedFemArguments(partitions=first.partitions, zone_impedances=first.zone_impedances)
     candidates = {name: (item.sources, item.receivers) for name, item in inputs.items()}
+    take_short_of_target()  # 只記這一片自己的
     if first.plan is not None:
         energies = solve_plan_fem_energies_many(
             plan=first.plan.plan_walls(first.room), frame=first.plan.frame(first.room),
@@ -399,7 +410,14 @@ def solve_slice(
             wall_impedances=first.wall_impedances, frequencies_hz=first.frequencies_hz,
             density_kg_m3=first.density_kg_m3, sound_speed_m_s=first.sound_speed_m_s,
             frequency_indices=indices, **zone_args)
+    compute = runtime.fem_compute()
+    limit = gpu_residual_limit() if compute.device == "gpu" else None
+    target = gpu_refinement_target() if compute.device == "gpu" else None
     return FemShard(
+        device=compute.device if compute.explicit else None,
+        gpu_residual_limit_hex=None if limit is None else float(limit).hex(),
+        gpu_refinement_target_hex=None if target is None else float(target).hex(),
+        gpu_short_of_target_hz=tuple(float(value).hex() for value in take_short_of_target()),
         physics_identity=physics_identity, fem_identity=fem_identity, fem_key=key, slices=slices, slice_index=slice_index,
         indices=indices, frequency_hex=tuple(key.frequency_hex[index] for index in indices),
         candidates={name: FemCandidate(
@@ -444,6 +462,7 @@ def energies_from_shards(
         (source, receiver): [0.0] * n for source in inputs.sources for receiver in inputs.receivers}
     seen: set[int] = set()
     slices = shards[0].slices
+    shard_device(shards)
     for shard in shards:
         candidate = _checked_candidate(shard, scheme, inputs, physics_identity, fem_identity)
         if shard.slices != slices:
@@ -460,3 +479,20 @@ def energies_from_shards(
     if seen != set(range(n)):
         raise ValueError("分片頻率索引有洞，必須覆蓋整條軸")
     return {pair: tuple(energy) for pair, energy in values.items()}
+
+
+def shard_device(shards: Sequence[FemShard]) -> Literal["cpu", "gpu"]:
+    """一組分片是哪個裝置算的；處理器與顯卡的分片混在一起就停（#1639），沒記裝置的舊分片算處理器。"""
+    devices = {shard.device or "cpu" for shard in shards}
+    if len(devices) != 1:
+        raise ValueError("分片混用處理器與顯卡算的結果，不能拼成一條軸；請整組重算")
+    return "gpu" if "gpu" in devices else "cpu"
+
+
+def check_gpu_limit(shards: Sequence[FemShard], limit: float, target: float) -> None:
+    """顯卡分片要是用現在這個收解上限與修正目標修出來的；改過（或沒記）就停，請整組重算。處理器分片不看這兩格。"""
+    expected = (float(limit).hex(), float(target).hex())
+    stale = [shard for shard in shards if shard.device == "gpu"
+             and (shard.gpu_residual_limit_hex, shard.gpu_refinement_target_hex) != expected]
+    if stale:
+        raise ValueError(f"顯卡分片的收解上限或修正目標跟現在（{limit}、{target}）不同或沒記，不能沿用；請整組重算")

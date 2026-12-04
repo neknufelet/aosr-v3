@@ -12,7 +12,8 @@ from uuid import uuid4
 from aosr.reporting.modal_diagnosis import modal_identity
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from aosr.reporting.modal_lookup import key_from_scheme, save_diagnosis, scheme_scope_reason
-from aosr.runtime import child_process_env
+from aosr.reporting.fem_devices import fem_cores
+from aosr.runtime import FemCompute, child_process_env, fem_compute
 from aosr.reporting.scheme import Scheme
 from aosr.search.modal_record import (
     AttachmentState, ModalRole, ModalSummary, RoleInput, document_record, read_diagnosis, read_summary, role_inputs,
@@ -109,12 +110,17 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
             raise
 
 
+def modal_compute() -> FemCompute | None:
+    """模態檢查子行程的裝置：一律處理器，核心數照規定表（#1639）；搜尋行程沒寫裝置（手動）就不寫、子行程單緒。"""
+    return FemCompute("cpu", fem_cores("modal_check")) if fem_compute().explicit else None
+
+
 def _compute(item: RoleInput, output: Path, *, cache_dir: Path, lock_fd: int | None,
              runner: tuple[str, ...]) -> int:
     command = (*runner, str(item.scheme_path.resolve()), "--out", str(output.resolve()), "--cache-dir", str(cache_dir))
     with output.with_suffix(".stderr").open("wb") as stderr:
         process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
-            cwd=Path(__file__).resolve().parents[3], env=child_process_env(threads=1),
+            cwd=Path(__file__).resolve().parents[3], env=child_process_env(threads=1, fem=modal_compute()),
             pass_fds=() if lock_fd is None else (lock_fd,), start_new_session=True)
     try:
         return process.wait()

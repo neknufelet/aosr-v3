@@ -87,7 +87,6 @@ from governance import gh_replay, repo_residue
 from governance.exit_codes import TEMP_REPO_QUIET_CONFIG, ToolBroken
 from governance.loader import load_all_cards
 from governance.status import mirror_receipts
-from tests import _worker_crash as worker_crash
 
 MIRROR_TIMEOUT = 60
 
@@ -195,36 +194,8 @@ def _openblas_cores() -> str:
     return "、".join(names) or "未載入"
 
 
-_CRASH_NOTES: list[str] = []
-
-
-@pytest.hookimpl(optionalhook=True)
-def pytest_testnodedown(node: object, error: object | None) -> None:
-    """xdist 的主控在工人下線時叫這一支；error 不是 None 就是工人死掉（不是做完收工）。
-    當場記下記憶體與系統紀錄（`tests/_worker_crash.py`），摘要時跟失敗清單排在一起印。"""
-    if error is None:
-        return
-    gateway = getattr(node, "gateway", None)
-    # 這裡丟錯會從 xdist 換工人那一段往外冒，整跑變 INTERNALERROR、離開碼與收據都變：診斷自己出錯只記一行。
-    try:
-        # 離開碼從 execnet 開的那個子程序拿（不是公開介面，拿不到就照講拿不到）：負數是被哪一個訊號砍掉。
-        # 管線先斷、行程晚一點才收得回來：最多等 2 秒；之後 execnet 自己再 wait 拿到的是同一個值。
-        popen = getattr(getattr(gateway, "_io", None), "popen", None)
-        wait = getattr(popen, "wait", None)
-        returncode = wait(timeout=2) if callable(wait) else None
-    except Exception:  # 拿不到離開碼照講，不讓這一跑變內部錯誤
-        returncode = None
-    try:
-        _CRASH_NOTES.extend(worker_crash.crash_note(str(getattr(gateway, "id", "?")),
-                                                    returncode if isinstance(returncode, int) else None))
-    except Exception as broken:  # 同上
-        _CRASH_NOTES.append(f"工人 {getattr(gateway, 'id', '?')} 整個死掉；記死因的診斷本身失敗：{broken!r}")
-
-
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     """設定檔帶 -q，表頭會被藏起來；摘要那一段 -q 也照印，紅的時候跟失敗清單排在一起。"""
-    for line in _CRASH_NOTES:
-        terminalreporter.write_line(line)
     for line in machine_lines():
         terminalreporter.write_line(line)
 

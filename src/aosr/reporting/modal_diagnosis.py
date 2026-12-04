@@ -4,10 +4,11 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Mapping
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from time import perf_counter
 
+from aosr import runtime
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import ShoeboxMesh, generate_shoebox_mesh
 from aosr.physics.fem_helmholtz import assemble_p2_operators
@@ -118,6 +119,14 @@ def _supported(wall_impedances: Mapping[Wall, object]) -> bool:
         return False
 
 
+def _threaded(options: ModalSolverOptions) -> ModalSolverOptions:
+    """分解緒數照父行程交的核心數（#1639 模態檢查用處理器多核）；沒交（考卷、手動命令列）照鑰匙上的單緒。
+
+    緒數只改分解的最後幾位，不進鑰匙：網頁、搜尋與考卷查同一份快取。"""
+    compute = runtime.fem_compute()
+    return replace(options, pardiso_threads=compute.cpu_cores) if compute.explicit else options
+
+
 def diagnose_modes(*, room: Room, wall_impedances: Mapping[Wall, object], density_kg_m3: float,
                    sound_speed_m_s: float, sources: Mapping[str, Point], receivers: Mapping[str, Point],
                    cache_dir: Path, options: ModalSolverOptions = ModalSolverOptions()) -> ModalDiagnosis:
@@ -144,7 +153,7 @@ def diagnose_modes(*, room: Room, wall_impedances: Mapping[Wall, object], densit
                 started = perf_counter()
                 spectrum = solve_fem_modes(mesh, wall_impedances=walls, density_kg_m3=hex_value(key.density_hex),
                     sound_speed_m_s=hex_value(key.speed_hex), frequency_max_hz=hex_value(key.mesh_frequency_max_hex),
-                    options=key.solver_options, retain_shapes=True)
+                    options=_threaded(key.solver_options), retain_shapes=True)
                 layer = room_layer_from_spectrum(spectrum, key=key, identity=identity, mesh_sha256=fingerprint,
                                                  solve_seconds=perf_counter() - started)
                 cached = CachedRoom(layer, spectrum)

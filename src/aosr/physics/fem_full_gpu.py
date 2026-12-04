@@ -1,35 +1,19 @@
 """cuDSS 單精度分解、CPU 雙精度殘差修正；沿用完整模型組裝與殘差上限（#1030）。"""
 from __future__ import annotations
 
-import math
-from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
 
-from aosr.physics import fem_reduced
 from aosr.physics.fem_reduced import FullOperators, FullSolver
 from aosr.physics.fem_reduced_boundary import BoundaryImpedances
-
-# 2026-11-07：109 房 105,462 自由度實測 1–2 步；沿用實驗的 10 步保護上限。
-# 這是失敗截止次數，不是精度門檻；收解仍只看既有 full_solve_max_relative_residual。
-MAX_REFINEMENT_STEPS = 10
-
-
-class SinglePrecisionFactor(Protocol):
-    """可替換的單精度分解器；操作順序與 nvmath DirectSolver 相同。"""
-
-    def plan(self) -> None: ...
-    def reset_operands(self, *, a: csr_matrix[np.complex64] | None = None,
-                       b: NDArray[np.complex64] | None = None) -> None: ...
-    def factorize(self) -> None: ...
-    def solve(self) -> NDArray[np.complex64]: ...
-    def free(self) -> None: ...
-
-
-FactorFactory = Callable[[csr_matrix[np.complex64], NDArray[np.complex64]], SinglePrecisionFactor]
+# 修正迴圈與單精度分解器的介面搬到 fem_sweep（#1639，低頻有限元素的顯卡那一路共用）；名字照舊從這裡也拿得到。
+from aosr.physics.fem_sweep import MAX_REFINEMENT_STEPS as MAX_REFINEMENT_STEPS
+from aosr.physics.fem_sweep import FactorFactory as FactorFactory
+from aosr.physics.fem_sweep import SinglePrecisionFactor as SinglePrecisionFactor
+from aosr.physics.fem_sweep import refine_to_limit
 
 
 class NvmathSolverOptions(Protocol):
@@ -131,20 +115,7 @@ class GPUFullSolver(FullSolver):
         loads = np.asfortranarray(np.asarray(list(self._operators.sources.values()), dtype=np.complex128).T)
         factor = self._factorized(system, loads)
         solution = np.asarray(factor.solve(), dtype=np.complex128)
-        for steps in range(MAX_REFINEMENT_STEPS + 1):
-            residuals = [fem_reduced.relative_residual(system, solution[:, i], loads[:, i])
-                         for i in range(loads.shape[1])]
-            for name, residual in zip(self._operators.sources, residuals, strict=True):
-                if not math.isfinite(residual) or (steps == MAX_REFINEMENT_STEPS and residual > self._limit):
-                    raise RuntimeError(f"完整解殘差失常：{frequency_hz} Hz、喇叭 {name}、相對殘差 {residual}")
-            # 第一次單精度解殘差已在上限內也不收（3c 1）：接近共振時單精度把負載的小量捨掉，殘差很小、座位聲壓卻差好幾倍；
-            # 至少做一次雙精度殘差修正才收。
-            if steps > 0 and all(residual <= self._limit for residual in residuals):
-                self.refinement_steps.append(steps)
-                return np.asarray(solution.T, dtype=np.complex128)
-            residual_vector = loads - np.asarray(system @ solution, dtype=np.complex128)
-            scale = float(np.max(np.abs(residual_vector)))
-            if scale > 0.0:  # 殘差剛好是零（已是精確解）時修正量就是零，不除零
-                factor.reset_operands(b=np.asfortranarray((residual_vector / scale).astype(np.complex64)))
-                solution = solution + scale * np.asarray(factor.solve(), dtype=np.complex128)
-        raise RuntimeError("完整解修正未收斂")
+        solution, steps = refine_to_limit(system, loads, solution, factor, limit=self._limit,
+                                          frequency_hz=frequency_hz, names=list(self._operators.sources))
+        self.refinement_steps.append(steps)
+        return np.asarray(solution.T, dtype=np.complex128)

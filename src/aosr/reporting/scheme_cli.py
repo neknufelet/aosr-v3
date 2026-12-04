@@ -15,7 +15,7 @@ import time
 from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint, short_fingerprint
 
@@ -203,11 +203,16 @@ def _read_fem_parts(paths: list[Path]) -> list[FemShard]:
         if not isinstance(envelope, dict) or "shard" not in envelope:
             raise ValueError(f"分片檔 {path} 缺少 shard 包裝欄位")
         shards.append(FemShard.model_validate(envelope["shard"]))
+    if any(shard.device == "gpu" for shard in shards):
+        from aosr.reporting.fem_devices import current_gpu_limit, current_gpu_target
+        from aosr.reporting.fem_slices import check_gpu_limit
+        check_gpu_limit(shards, current_gpu_limit(), current_gpu_target())
     return shards
 
 
 def _run(args: argparse.Namespace) -> int:
     before, table, directivity, physics_before = _calculation_start(args.capabilities)
+    _prepare_fem_device()
     from aosr.config.paths import config_path
     from aosr.config.quality_targets import load_quality_targets
     from aosr.reporting import fem_slices
@@ -220,6 +225,7 @@ def _run(args: argparse.Namespace) -> int:
     run_date = args.run_date or date.today()
     scheme = load_scheme(args.scheme)
     energies = None
+    fem_device = _own_fem_device()
     if args.fem_parts is not None:
         parts = _read_fem_parts(args.fem_parts)
         try:
@@ -229,6 +235,11 @@ def _run(args: argparse.Namespace) -> int:
         except fem_slices.ShardIdentityMismatch as exc:
             return _changed(str(exc))
         _note_fem_reuse(parts, physics_before)
+        fem_device = fem_slices.shard_device(parts) if any(part.device is not None for part in parts) else None
+    else:
+        # 這一跑自己解有限元素（算這間房）：單一行程，在這裡報實際用了什麼（#1639）。
+        from aosr.reporting.fem_devices import in_process_fem_compute
+        in_process_fem_compute("room_run_fem")
     if args.views_out is not None:
         # 同一路徑重跑時，上一跑留下的圖不能冒充這一跑的；清不掉只講原因，主結果照算（寫圖那一步會再講一次）。
         try:
@@ -245,6 +256,10 @@ def _run(args: argparse.Namespace) -> int:
                         engine_commit=args.engine_commit, program_fingerprint=before,
                         physics_identity=physics_before,
                         run_date=run_date, origin=_origin(args), fem_energies=energies)
+    if fem_device is not None:
+        from aosr.physics.fem_sweep import take_short_of_target
+        short = take_short_of_target() if args.fem_parts is None else _shards_short_of_target(parts)
+        result = result.model_copy(update={"fem_device": fem_device, "fem_gpu_short_of_target_hz": short})
     # 結果頁資料在最後一次身分檢查之前組好：組的時候會再讀家具材質表，檢查要涵蓋這一步。
     built = None if views is None else _build_views(result, views)
     if _identities_changed(args.capabilities, before, physics_before):
@@ -259,6 +274,17 @@ def _run(args: argparse.Namespace) -> int:
                               run_date=run_date)
     _print_result(result, ranking)
     return 0
+
+
+def _shards_short_of_target(parts: list[FemShard]) -> tuple[float, ...]:
+    """分片記下的「只修到收解上限」頻點，照頻率排、去重。"""
+    return tuple(sorted({float.fromhex(value) for part in parts for value in part.gpu_short_of_target_hz}))
+
+
+def _own_fem_device() -> Literal["cpu", "gpu"] | None:
+    """這個行程的低頻有限元素裝置（父行程明寫才算數，#1639）；沒寫的是考卷與手動命令列，不記。"""
+    compute = runtime.fem_compute()
+    return compute.device if compute.explicit else None
 
 
 def _views_inputs(scheme: object, table: CapabilityTable, directivity: DirectivityDefaults, *,
@@ -329,6 +355,7 @@ def _fem_slice(args: argparse.Namespace) -> int:
     """批次解一段頻率，身份穩定才原子寫包裝；成功不印字。"""
     start = time.perf_counter()
     before, table, directivity, physics_before = _calculation_start(args.capabilities)
+    _prepare_fem_device()
     from aosr.reporting import fem_slices
     from aosr.reporting.fem_identity import fem_identity
     from aosr.reporting.scheme import load_scheme
@@ -336,6 +363,9 @@ def _fem_slice(args: argparse.Namespace) -> int:
         [load_scheme(path) for path in args.schemes], capabilities=table,
         directivity=directivity, slices=args.slices, slice_index=args.slice_index,
         physics_identity=physics_before, fem_identity=fem_identity())
+    if shard.device is not None:
+        # 開分片的父行程報整段的排版；這裡只留這一片自己用了哪個裝置，出錯時看 stderr 對得上。
+        sys.stderr.write(f"有限元素分片 {args.slice_index}/{args.slices}：{shard.device}\n")
     if _identities_changed(args.capabilities, before, physics_before):
         return PROGRAM_CHANGED_EXIT
     _write_fem_part(shard, args.out, time.perf_counter() - start)
@@ -345,6 +375,7 @@ def _fem_slice(args: argparse.Namespace) -> int:
 def _stage_one(args: argparse.Namespace) -> int:
     """有限元素第一階段沿用求解前後的兩種身分核對。"""
     before, table, directivity, physics_before = _calculation_start(args.capabilities)
+    _prepare_fem_device()
     from aosr.config.paths import config_path
     from aosr.config.quality_targets import load_quality_targets
     from aosr.reporting.fem_identity import fem_identity
@@ -623,6 +654,9 @@ def _modal(args: argparse.Namespace) -> int:
     from aosr.reporting.scheme import load_scheme
     previous = signal.signal(signal.SIGTERM, _exit_on_termination)
     try:
+        if not args.cache_only:
+            from aosr.reporting.fem_devices import in_process_fem_compute
+            in_process_fem_compute("modal_check")
         diagnosis = diagnose_scheme(load_scheme(args.scheme), cache_dir=args.cache_dir, cache_only=args.cache_only)
         save_diagnosis(diagnosis, args.out)
         print(f"低頻模態診斷（不計分）：{diagnosis.state.value}")
@@ -637,16 +671,34 @@ def _modal(args: argparse.Namespace) -> int:
 
 
 def _execute_calculation(args: argparse.Namespace) -> int:
-    """輸入、分片或檔案錯誤留下原因並非零離開。"""
-    if args.command == "run" and args.fem_parts is None:
-        return _run(args)
+    """輸入、分片或檔案錯誤留下原因並非零離開；顯卡不能用（#1639）一律照實報錯，不改用處理器。"""
     try:
-        if args.command == "stage-one":
-            return _stage_one(args)
-        return _fem_slice(args) if args.command == "fem-slice" else _run(args)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        sys.stderr.write(f"{exc}\n")
-        return 1
+        if args.command == "run" and args.fem_parts is None:
+            return _run(args)
+        try:
+            if args.command == "stage-one":
+                return _stage_one(args)
+            return _fem_slice(args) if args.command == "fem-slice" else _run(args)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            sys.stderr.write(f"{exc}\n")
+            return 1
+    except RuntimeError as exc:
+        # 指紋要先於計算程式載入，所以這裡等出錯才載入例外型別。
+        from aosr.config.compute_devices import ComputeSpecMismatch
+        from aosr.physics.fem_sweep import FemDeviceUnavailable
+        if isinstance(exc, FemDeviceUnavailable):
+            sys.stderr.write(f"{exc}；要改用處理器請到「所有參數」頁把「低頻用哪個算」改成處理器\n")
+            return 1
+        if isinstance(exc, ComputeSpecMismatch):
+            sys.stderr.write(f"{exc}\n")
+            return 1
+        raise
+
+
+def _prepare_fem_device() -> None:
+    """量完開跑指紋之後才載入：選了顯卡就登記真的顯卡分解器（#1639）。"""
+    from aosr.reporting.fem_devices import prepare_fem_device
+    prepare_fem_device()
 
 
 if TYPE_CHECKING:

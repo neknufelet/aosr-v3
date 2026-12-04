@@ -126,6 +126,8 @@ class StageOneResult(BaseModel):
     score_settings: StageOneScoreSettings
     wall_assumption_text: str
     run_date: date
+    # 低頻有限元素用哪個裝置算的（#1639）：分片記了才跟著記；不參與分數與身分。
+    fem_device: Literal["cpu", "gpu"] | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -202,7 +204,8 @@ def run_stage_one(
         scheme=scheme, origin=origin or ResultOrigin(kind="run"), engine_commit=engine_commit,
         physics_identity=physics_identity, program_fingerprint=program_fingerprint,
         low_frequency_axis=data.low_frequency_axis, curves=data.speakers, evaluation=evaluation,
-        score=score_stage_one(evaluation, settings), score_settings=settings, wall_assumption_text=wall_assumption_text(scheme), run_date=run_date)
+        score=score_stage_one(evaluation, settings), score_settings=settings, wall_assumption_text=wall_assumption_text(scheme), run_date=run_date,
+        fem_device=fem_slices.shard_device(parts) if any(part.device is not None for part in parts) else None)
 
 
 def save_stage_one_result(result: StageOneResult, path: Path) -> None:
