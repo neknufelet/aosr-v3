@@ -656,3 +656,15 @@ def test_axis_conversion_rejects_invalid_frequency(frequency_hz: float) -> None:
     catalog = subject.CatalogAbsorption("valid", (500.0,), (0.3,))
     with pytest.raises(ValueError, match=r"frequencies_hz point 2=.*finite.*> 0"):
         subject.impedance_on_axis(catalog, (500.0, frequency_hz), 400.0)
+
+
+@pytest.mark.parametrize("impedance", (complex(0.0, -316.0814280284388), complex(-0.0, 250.0)))
+def test_lossless_surface_impedance_absorbs_nothing_on_the_shell_late_path(impedance: complex) -> None:
+    """g3 2-17：剛背空腔只有空氣層，正式構造入口算出有限、實部為零的純虛數阻抗（被動無損，構造入口照收）。
+
+    自訂房間殼的高音與晚期都用這一支把每個圖層的阻抗換成無規入射吸音率；無損面一點也不吸，吸音率要是 0，
+    不能整件報錯。第一個值是審查重現 D（剛背 50 mm 空氣層、1000 Hz、ρc 411.6）的阻抗；第二個是負零實部。
+    """
+    from aosr.physics.wall_surfaces import impedance_absorption_rows
+
+    assert impedance_absorption_rows({"Wall": (impedance,)}, 411.6) == {"Wall": (0.0,)}

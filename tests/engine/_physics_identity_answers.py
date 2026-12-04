@@ -192,4 +192,12 @@ PYTHON_MINOR = (3, 12)
 # plain_position；身分閉包裡這一輪只動 room_shell；正式 physics_identity_parts 重算，閉包與資料清單不變。
 # #1591 物理變更（數字不變）：runtime 加兩支查顯卡的小函式（查顯卡子行程的環境、顯卡有沒有被藏起來）；
 # 身分閉包裡只動 runtime；正式 physics_identity_parts 重算，閉包與資料清單不變。
-CODE_DIGEST = "acf90b296672c08e20403aa1f8e4f62cbdf499d0294396281ccb8299cfbfcfba"
+# #1468 第二步包戊物理變更（實部大於 0 的阻抗算出的吸音率逐位不變；實測表表列之間的內插值末幾位會動）：
+# 2-17 純虛數、有限的表面阻抗收下、吸音率 0（原本整件報錯）；2-18 正式雙精度實測表內插照原頻率選段、用 log1p 權重
+# （自編每 2 Hz 表最大相對差約 4e-12、內建硬面表約 3e-15）；2-19 單精度搜尋照雙精度原軸判命中（不在身分閉包）；
+# 身分閉包裡這一輪動到的是 catalog_absorption 與 construction 兩支，有限元素分片身分跟著換；正式 physics_identity_parts 重算，
+# 閉包與資料清單不變。
+# 同一支審查修補（會吸音的輸入數字逐位不變）：late_energy 與殼的晚期能量在解之前先查，一個頻率上沒有任何一面會吸音時
+# 清楚報錯（原本解奇異矩陣回垃圾數字）；late_family_jax 固定阻抗換算收實部 0、吸音率恰為 0，跟 CPU 同規則。
+# 身分閉包裡多動 late_energy、shell_late_energy、late_family_jax；正式 physics_identity_parts 重算，閉包與資料清單不變。
+CODE_DIGEST = "0fb9bdbcdb7b6ed90ea5983ae9787524a86123cf02f87216bf78abb35efe104a"

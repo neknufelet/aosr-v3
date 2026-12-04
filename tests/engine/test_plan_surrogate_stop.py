@@ -25,10 +25,11 @@ def _plan() -> Scheme:
 
 
 def test_plan_room_default_stop_is_tighter_and_nothing_else_moves() -> None:
-    """抓：切角房間照長方體那一格停（e4 實跑留出沒過），或換停止值時連別的建模設定也跟著換。"""
+    """抓：切角房間照長方體那一格停（e4 實跑留出沒過），或換停止值時連別的建模設定也跟著換。#1603 起長方體也收到 1e-4，
+    兩格相等（切角那一格只准一樣或更嚴）。"""
     box = load_reduced_model_settings(SETTINGS)
     plan = load_reduced_model_settings(SETTINGS, plan_room=True)
-    assert box.stop_residual == 1e-3 and plan.stop_residual == 1e-4
+    assert box.stop_residual == 1e-4 and plan.stop_residual == 1e-4
     assert plan == box.model_copy(update={"stop_residual": plan.stop_residual})
 
 
@@ -42,7 +43,7 @@ def test_plan_room_stop_may_only_be_tighter(tmp_path: Path) -> None:
         load_reduced_model_settings(looser, plan_room=True)
     missing = tmp_path / "missing.toml"
     missing.write_text(text.split("[plan_room]")[0], encoding="utf-8")
-    assert load_reduced_model_settings(missing).stop_residual == 1e-3
+    assert load_reduced_model_settings(missing).stop_residual == 1e-4
     with pytest.raises(ValueError, match="plan_room"):
         load_reduced_model_settings(missing, plan_room=True)
 
@@ -52,10 +53,10 @@ def test_command_line_build_takes_the_room_default_unless_told() -> None:
     plan, box = _plan(), scheme()
     assert plan.scene.plan is not None and box.scene.plan is None
     assert build_settings(plan, max_full_solves=None, stop_residual=None).stop_residual == 1e-4
-    assert build_settings(box, max_full_solves=None, stop_residual=None).stop_residual == 1e-3
+    assert build_settings(box, max_full_solves=None, stop_residual=None).stop_residual == 1e-4
     told = build_settings(plan, max_full_solves=700, stop_residual=3e-4)
     assert (told.stop_residual, told.max_full_solves) == (3e-4, 700)
-    assert build_settings(box, max_full_solves=None, stop_residual=1e-4).stop_residual == 1e-4
+    assert build_settings(box, max_full_solves=None, stop_residual=1e-5).stop_residual == 1e-5
 
 
 @pytest.mark.parametrize("plan_room", [False, True])
@@ -74,7 +75,7 @@ def test_web_preview_shows_the_default_the_build_will_use(tmp_path: Path, plan_r
     defaults = builds.preview(NAME, SurrogateRequest())["defaults"]
     assert isinstance(defaults, dict)
     assert defaults["stop_residual"] == build_settings(case, max_full_solves=None, stop_residual=None).stop_residual
-    assert defaults["stop_residual"] == (1e-4 if plan_room else 1e-3)
+    assert defaults["stop_residual"] == 1e-4
 
 
 @pytest.mark.parametrize("plan_room", [False, True])
@@ -91,7 +92,7 @@ def test_build_opening_writes_the_room_default_into_progress_and_settings(tmp_pa
         "--scheme", str(path), "--work", str(tmp_path / "work"), "--slot", str(tmp_path / "slot"),
         "--capabilities", str(config_path("capabilities.toml")), "--device", "cpu"])  # 不去問這台真的顯卡
     job = surrogate_build._open(args)
-    expected = 1e-4 if plan_room else 1e-3
+    expected = 1e-4
     assert job.settings.stop_residual == expected
     written = SurrogateProgress.model_validate_json((tmp_path / "work" / PROGRESS_FILE).read_text(encoding="utf-8"))
     assert written.stop_residual == expected

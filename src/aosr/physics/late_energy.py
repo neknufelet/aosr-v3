@@ -141,6 +141,7 @@ class _ReflectionProblem:
     patches: _Patches
     alpha_by_wall: NDArray[np.float64]
     transfer: NDArray[np.float64]
+    alpha_patch: NDArray[np.float64]
 
 
 def _mapping(value: object, where: str) -> dict[str, object]:
@@ -418,6 +419,19 @@ def _patch_absorption(inputs: LateEnergyInputs) -> NDArray[np.float64]:
     return alpha_patch
 
 
+def _require_some_absorption(alpha_patch: NDArray[np.float64], frequencies_hz: Sequence[float]) -> None:
+    """解晚期能量之前先確認每個頻率至少有一格會吸音（逐格吸音率（格數 × 頻點數）大於 0）。
+
+    全部是 0（例如每一面都是剛性背板加空氣腔，阻抗只有虛部）時 ``I−T`` 奇異，直接解會丟 LinAlgError
+    或默默回 1e15 量級的假數字。判斷跟 JAX 那一支（``late_family_jax`` 的 ``jnp.any(patches > 0.0)``）同一條。
+    """
+    silent = ~np.any(alpha_patch > 0.0, axis=0)
+    if np.any(silent):
+        frequency = frequencies_hz[int(np.argmax(silent))]
+        raise ValueError(f"{frequency:g} Hz 這個頻率上沒有任何一面會吸音，晚期能量算不出來"
+                         "（每一面的吸音率都是 0，例如全是剛性背板加空氣腔）")
+
+
 def _raw_energy_and_orders(
     transfer: NDArray[np.float64],
     patch_areas: NDArray[np.float64],
@@ -480,7 +494,7 @@ def _reflection_problem(inputs: LateEnergyInputs) -> _ReflectionProblem:
         (1.0 - alpha_patch)[:, None, :] * form_factors[:, :, None],
         dtype=np.float64,
     )
-    return _ReflectionProblem(patches, alpha_by_wall, transfer)
+    return _ReflectionProblem(patches, alpha_by_wall, transfer, alpha_patch)
 
 
 def _eyring_ratio(alpha_bar: float) -> float:
@@ -510,6 +524,7 @@ def _band_eyring_ratios(
 def solve_late_energy(inputs: LateEnergyInputs) -> LateEnergyResult:
     """以六面分格形狀因子與 float64 直接解回傳逐頻晚期能量。"""
     problem = _reflection_problem(inputs)
+    _require_some_absorption(problem.alpha_patch, inputs.frequencies_hz)
     raw_energy = _exact_raw_energy(problem.transfer, problem.patches.areas)
     ratios = _band_eyring_ratios(problem, inputs.room, len(inputs.frequencies_hz))
     bands = []
@@ -574,6 +589,7 @@ def solve_late_energy_by_order(
     if max_order < 1:
         raise ValueError(f"max_order 必須至少是 1，收到 {max_order}")
     problem = _reflection_problem(inputs)
+    _require_some_absorption(problem.alpha_patch, inputs.frequencies_hz)
     raw_total, raw_by_order = _raw_energy_and_orders(
         problem.transfer, problem.patches.areas, max_order
     )
