@@ -107,7 +107,8 @@ def test_a_start_whose_first_state_write_fails_takes_the_process_back(
             manager.start(scheme)
         leftover = list(manager.processes.values())
         assert leftover == [] and manager.process_schemes == {}
-        assert SchemeArchive(manager).preview("X", []).paths == ["schemes/X.json"]
+        name = "X"
+        assert SchemeArchive(manager).preview(name, []).paths == [f"schemes/{name}.json"]
     finally:
         for process in leftover:
             process.kill()
