@@ -434,7 +434,9 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
 
 def test_an_unknown_name_in_the_list_is_not_counted_as_a_fixed_product(tmp_path: Path, browser: Browser) -> None:
     """紅框只在清單每一種都是材料庫認得的固定成品時出現（#1176）：材料庫找不到的代號（使用者材料庫沒讀全時可能是可調材料）
-    不當固定成品——不出紅框、不擋「開始挑材料」，照「材料庫找不到」那一行講（開跑時伺服器點名）；拿掉它只剩固定成品才出紅框。"""
+    不當固定成品——不出紅框，照「材料庫找不到」那一行講；拿掉它只剩固定成品才出紅框。
+    逐塊審主線第五步 agy 5B-04 起：伺服器（接了整個材料庫）認定找不到的代號在分區檢查標紅，「開始挑材料」先擋（那一區那一句點名它）
+    （修前不擋，開跑時伺服器才拒；中間那一區的深度判決整個跳過）。"""
     _write(tmp_path, room109_document())
     design = tmp_path / "designs" / "room109.json"
     design.parent.mkdir(exist_ok=True)
@@ -449,7 +451,7 @@ def test_an_unknown_name_in_the_list_is_not_counted_as_a_fixed_product(tmp_path:
             # 舊表「清單裡有材料庫找不到的：…」那一行跟著表走（丙）；右欄那一區那一句照樣點名它。紅框沒有＝頁底不點名紅框。
             expect(in_step(page, f"#wall-zone-what-{wall}-whole_wall")).to_contain_text("ghost_material")
             expect(in_step(page, "#zone-to-search-note")).not_to_contain_text("紅框")
-            expect(in_step(page, "#zone-to-search")).to_be_enabled()
+            expect(in_step(page, "#zone-to-search")).to_be_disabled()
         in_step(page, "#elevation-wall-x0").click()
         open_panel(page, "x0", "whole_wall")
         row_options(page, "ghost_material")
