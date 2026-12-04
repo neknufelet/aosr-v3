@@ -14,7 +14,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Collection, Generator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, Queue
@@ -118,30 +118,6 @@ def _settle(finished: _Slice, active: list[_Slice]) -> None:
     active.remove(finished)
 
 
-def _drain(completed: Queue[_Slice], active: list[_Slice]) -> None:
-    """開下一片之前先讀完已排隊的完成通知，已經失敗就不再開新的一片。
-
-    檢查之後、開出下一片之前才到的失敗，這一片照開，讀到失敗時跟其他片一起停掉。"""
-    while True:
-        try:
-            finished = completed.get_nowait()
-        except Empty:
-            return
-        _settle(finished, active)
-
-
-def _drain_observed(completed: Queue[_Slice], active: list[_Slice], wake: Callable[[float], None]) -> None:
-    """只在啟用觀測時使用：逐筆通知與沒有通知的醒來，都先查上限再開新分片。"""
-    while True:
-        try:
-            finished = completed.get_nowait()
-        except Empty:
-            wake(_clock())
-            return
-        wake(_clock())
-        _settle(finished, active)
-
-
 def _check_exit(item: _Active | _Slice, label: str) -> None:
     code = item.process.returncode
     if code == 0:
@@ -151,6 +127,69 @@ def _check_exit(item: _Active | _Slice, label: str) -> None:
     if code == PROGRAM_CHANGED_EXIT and PROGRAM_CHANGED_MARKER in stderr.splitlines():
         raise IdentityChanged(message)
     raise ComputeFailed(message)
+
+
+def still_running(item: _Active | _Slice) -> bool:
+    """這一支此刻還在跑嗎：不收屍地偷看（WNOWAIT）；已經結束或已被收屍都算不在跑。"""
+    if item.process.returncode is not None:
+        return False
+    try:
+        return os.waitid(os.P_PID, item.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+    except ChildProcessError:
+        return False
+
+
+def stopped_by_us(item: _Active | _Slice, running: Collection[int]) -> bool:
+    """是不是我們停掉的：停之前還在跑，停完離開碼是 -SIGKILL（只看離開碼分不出外面用 SIGKILL 殺的，審查 #1646）。"""
+    return id(item) in running and item.process.returncode == -signal.SIGKILL
+
+
+@dataclass
+class _SliceRun:
+    """一次分片的活名單，加上 #1646 的「放棄超過上限的組」：``wake`` 回哪幾組（場景鍵）就停掉那幾組。"""
+
+    wake: Callable[[float], Collection[str]] | None
+    active: list[_Slice] = field(default_factory=list)
+    owner: dict[int, str] = field(default_factory=dict)
+    abandoned: set[str] = field(default_factory=set)
+
+    def add(self, item: _Slice, key: str) -> None:
+        self.active.append(item)
+        self.owner[id(item)] = key
+
+    def woke(self) -> None:
+        if self.wake is None:
+            return
+        fresh = set(self.wake(_clock())) - self.abandoned
+        if not fresh:
+            return
+        self.abandoned.update(fresh)
+        doomed = [item for item in self.active if self.owner[id(item)] in fresh]
+        running = {id(item) for item in doomed if still_running(item)}
+        _stop_all(doomed)
+        for item in doomed:
+            self.active.remove(item)
+        # 停之前還在跑、停完離開碼是 -SIGKILL 的才是我們停的；其他非零的是在我們動手前自己結束（或被外面殺掉）的，
+        # 照舊丟錯，不能跟著整組當成超時放棄（審查 #1646 高 2）。
+        for item in doomed:
+            if not stopped_by_us(item, running) and item.process.returncode != 0:
+                _check_exit(item, f"分片 {item.slice_index}")
+
+    def settle(self, finished: _Slice) -> None:
+        """醒一次再收這一片；那一組已經放棄就只略過（停掉時已收乾淨、移出名單）。"""
+        self.woke()
+        if self.owner[id(finished)] not in self.abandoned:
+            _settle(finished, self.active)
+
+    def drain(self, completed: Queue[_Slice]) -> None:
+        """開下一片之前先收完已排隊的完成通知；已經失敗就丟錯、不再開新的一片。"""
+        while True:
+            try:
+                finished = completed.get_nowait()
+            except Empty:
+                self.woke()
+                return
+            self.settle(finished)
 
 
 class SubprocessCompute:
@@ -270,59 +309,70 @@ class SubprocessCompute:
         return tuple(parts_by_key[key] for key in keys), parts_by_key, commands
 
     def _parts_by_job(self, jobs: Sequence[CandidateJob], max_workers: int, *,
-                      observe: Callable[[Sequence[CandidateJob], int, _Slice | None], None] | None = None,
-                      wake: Callable[[float], None] | None = None) -> tuple[tuple[Path, ...], ...]:
+                      observe: Callable[[Sequence[CandidateJob], int, _Slice | None], None] | None = None
+                      ) -> tuple[tuple[Path, ...], ...]:
         """按場景序列化位元組分組，所有分片成功、整群收乾淨後回傳與候選對齊的路徑。
 
         場景鍵比有限元素鍵細：散射、反射階數、軸未給與明寫預設均會分組，只會多算。
         搜尋層不重建有限元素鍵；若將來場景鍵變粗，分片子行程原有的核鍵拒收仍會報錯。
         組照首次出現、組內照分片序共用一條佇列，同時活著的分片不超過 max_workers。
         """
+        by_job = self._parts_or_abandoned(jobs, max_workers, observe=observe)
+        parts = tuple(item for item in by_job if item is not None)
+        if len(parts) != len(by_job):
+            raise RuntimeError("沒有上限的分片不應該有被放棄的組")
+        return parts
+
+    def _parts_or_abandoned(self, jobs: Sequence[CandidateJob], max_workers: int, *,
+                            observe: Callable[[Sequence[CandidateJob], int, _Slice | None], None] | None = None,
+                            wake: Callable[[float], Collection[str]] | None = None,
+                            ) -> tuple[tuple[Path, ...] | None, ...]:
+        """同 :meth:`_parts_by_job`；另收 ``wake``：每次醒來問它哪幾組（場景鍵）超過上限，那幾組的分片當場停掉、
+        還沒開的不開，那幾組的候選回 ``None``（#1646 單題超時跳過），其他組照算。被停掉的分片離開碼非零，不當成失敗。
+        """
         by_job, parts_by_key, commands = self._plan_parts(jobs, max_workers, observe)
+        keys = tuple(job.scheme.scene.model_dump_json() for job in jobs)
         limit = self._slice_workers(max_workers)
         if self.fem is not None:
             # 開分片的是這一層，排版由這一層報（#1639）：同時活著的分片數 × 每支緒數。
             checked_fem_compute(self.fem_stage, device=self.fem.device, processes=min(limit, len(commands)),
                                 threads_per_process=1, chosen_cpu=self.fem.device == "cpu")
         pending = iter(commands)
-        active: list[_Slice] = []
+        run = _SliceRun(wake)
         completed: Queue[_Slice] = Queue() if observe is None else _SliceStampedQueue()
         order = Lock()
         exhausted = False
         try:
-            while active or not exhausted:
-                while len(active) < limit and not exhausted:
-                    if wake is None:
-                        _drain(completed, active)
-                    else:
-                        _drain_observed(completed, active, wake)
+            while run.active or not exhausted:
+                while len(run.active) < limit and not exhausted:
+                    run.drain(completed)
                     task = next(pending, None)
                     if task is None:
                         exhausted = True
-                    else:
-                        index, part, command, group = task
-                        stderr_path = SearchStore.stderr_path_for(part)
-                        started = _clock() if observe is not None else None
-                        item = _Slice(index, self._spawn(command, stderr_path), stderr_path)
-                        item.started = started
-                        active.append(item)
-                        if observe is not None:
-                            observe(group, len(parts_by_key[group[0].scheme.scene.model_dump_json()]), item)
-                        _watch(item, completed, order)
-                if not active:
+                        continue
+                    index, part, command, group = task
+                    key = group[0].scheme.scene.model_dump_json()
+                    if key in run.abandoned:
+                        continue
+                    stderr_path = SearchStore.stderr_path_for(part)
+                    started = _clock() if observe is not None else None
+                    item = _Slice(index, self._spawn(command, stderr_path), stderr_path)
+                    item.started = started
+                    run.add(item, key)
+                    if observe is not None:
+                        observe(group, len(parts_by_key[key]), item)
+                    _watch(item, completed, order)
+                if not run.active:
                     break
                 try:
                     finished = completed.get(timeout=self.poll_s)
                 except Empty:
-                    if wake is not None:
-                        wake(_clock())
+                    run.woke()
                     continue
-                if wake is not None:
-                    wake(_clock())
-                _settle(finished, active)
-            return by_job
+                run.settle(finished)
+            return tuple(None if key in run.abandoned else parts for key, parts in zip(keys, by_job, strict=True))
         finally:
-            _stop_all(active)
+            _stop_all(run.active)
 
     def _result(self, item: _Active) -> ComputedCandidate:
         job = item.job
