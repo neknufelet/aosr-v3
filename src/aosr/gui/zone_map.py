@@ -98,7 +98,8 @@ def _targets(plan: SearchPlan, surface: str, labels: Mapping[str, str]) -> tuple
     lines = plan.depth_targets.get(surface, ())
     blocked = [line.label for line in lines if not line.usable]
     if lines:
-        usable = [line.label for line in lines if line.usable]
+        # 計畫的准用清單已經拿掉家族涵蓋的成品（程式不另外試它）：照最後那份清單列，不照逐組判決全列（逐塊審主線第五步 Astra 5b 5-18）。
+        usable = [line.label for line in lines if line.usable and (targets is None or line.target in targets)]
         return usable + (["不貼"] if targets is None or NONE_TARGET in targets else []), blocked
     if targets is None:
         return None, blocked
