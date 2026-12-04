@@ -2,7 +2,7 @@
 // 01 頁底「確認，開始搜房型」與「搜房型結果」（#1342 設計稿 v50 起）。
 // 有一邊是範圍：存好方案、整間房搜（gui/room_search.py 照進階參數清單補設定），最多幾題那一格旁邊寫約多久；
 // 搜尋中每算完一批，3D、平面、側面都換成目前第一名那一間（圖上方一行寫明畫的是哪一間、多大）；搜完列細算的前幾間，
-// 點一間三張圖與主位頻響一起換；頁底一條進度條：已算幾題、跑了多久、約剩多久（照這一場實際的速度估），細算時寫第幾間；
+// 點一間三張圖與主位頻響、周圍六點減主位一起換；搜的時候房間圖下面也有這兩張，畫目前第一名那一題，第一名換了才重問；頁底一條進度條：已算幾題、跑了多久、約剩多久（照這一場實際的速度估），細算時寫第幾間；
 // 「用第 N 間，下一步」把那一間的長寬高、喇叭、座位填回表單、存好再去 02。
 // 三邊都固定：同一顆鈕換成「確認，算這間房」，就是 03 頁底「照現在牆上貼的算一次」那一顆。
 (() => {
@@ -84,45 +84,85 @@ function renderGo() {
 
 // ---- 搜房型結果 ----
 
-function chart(row) {
-  const box = byId("room-search-chart");
+// 周圍六點的顏色與名字（圖表線，不用橘色：橘色只給大步驟鈕）。
+const SEATS = [["front", "前", "--c1"], ["back", "後", "--c3"], ["left", "左", "--c4"], ["right", "右", "--c5"],
+  ["up", "上", "--c6"], ["down", "下", "--c7"]];
+const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+
+// 一張 20–200 Hz 的線圖：lines＝[{points, stroke, dash, width}]；centred＝上下對稱、0 那一條加深（周圍減主位那一張）。
+function plot(box, lines, label, centred, legend) {
   box.replaceChildren();
-  if (!row.curves) return;
-  const W = 640, H = 200, L = 40, R = 10, T = 10, B = 26;
+  const W = 480, H = 190, L = 34, R = 14, T = 10, B = 24;
   const lo = Math.log10(20), hi = Math.log10(200);
   const x = (f) => L + (Math.log10(f) - lo) / (hi - lo) * (W - L - R);
-  const points = row.curves.flatMap((curve) => curve.points.filter(([f]) => f >= 20 && f <= 200));
-  if (!points.length) return;
-  const top = Math.ceil(Math.max(...points.map((p) => p[1])) / 5) * 5, bottom = Math.floor(Math.min(...points.map((p) => p[1])) / 5) * 5;
+  const kept = lines.map((line) => ({...line, points: line.points.filter(([f, db]) => f >= 20 && f <= 200 && Number.isFinite(db))}));
+  const values = kept.flatMap((line) => line.points.map((p) => p[1]));
+  if (!values.length) return;
+  let top, bottom;
+  if (centred) {
+    top = Math.max(10, Math.ceil(Math.max(...values.map(Math.abs)) / 5) * 5);
+    bottom = -top;
+  } else {
+    top = Math.ceil(Math.max(...values) / 5) * 5;
+    bottom = Math.floor(Math.min(...values) / 5) * 5;
+  }
   const span = Math.max(5, top - bottom);
   const y = (db) => T + (top - db) / span * (H - T - B);
   const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "主位頻響 20 到 200 Hz");
+  svg.setAttribute("aria-label", label);
   const add = (tag, attrs, text) => {
     const node = document.createElementNS(ns, tag);
     for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
     if (text !== undefined) node.textContent = text;
     svg.append(node);
   };
-  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  const grid = css("--line") || "#4d5056", faint = css("--faint") || "#a3a7ae";
+  const grid = css("--line", "#4d5056"), faint = css("--faint", "#a3a7ae"), strong = css("--line-strong", "#6b6f76");
   for (const f of [20, 50, 100, 200]) {
     add("line", {x1: x(f), x2: x(f), y1: T, y2: H - B, stroke: grid});
     add("text", {x: x(f), y: H - 8, "font-size": 11, fill: faint, "text-anchor": "middle"}, `${f}`);
   }
   for (let db = bottom; db <= top; db += span > 20 ? 10 : 5) {
-    add("line", {x1: L, x2: W - R, y1: y(db), y2: y(db), stroke: grid});
-    add("text", {x: L - 6, y: y(db) + 4, "font-size": 11, fill: faint, "text-anchor": "end"}, `${db}`);
+    add("line", {x1: L, x2: W - R, y1: y(db), y2: y(db), stroke: centred && db === 0 ? strong : grid});
+    add("text", {x: L - 6, y: y(db) + 4, "font-size": 11, fill: faint, "text-anchor": "end"}, centred && db > 0 ? `+${db}` : `${db}`);
   }
-  row.curves.forEach((curve, index) => {
-    const line = curve.points.filter(([f]) => f >= 20 && f <= 200).map(([f, db]) => `${x(f).toFixed(1)},${y(db).toFixed(1)}`);
-    // 橘色只給大步驟鈕：左聲道白實線、右聲道灰虛線。
-    add("polyline", {points: line.join(" "), fill: "none", stroke: index ? (css("--faint") || "#a3a7ae") : (css("--ink") || "#e4e5e7"),
-      "stroke-width": 1.6, "stroke-dasharray": index ? "5 4" : "none"});
-  });
-  box.append(svg);
+  for (const line of kept) {
+    add("polyline", {points: line.points.map(([f, db]) => `${x(f).toFixed(1)},${y(db).toFixed(1)}`).join(" "), fill: "none",
+      stroke: line.stroke, "stroke-width": line.width ?? 1.4, "stroke-dasharray": line.dash ?? "none"});
+  }
+  const key = document.createElement("p");
+  key.className = "chart-legend";
+  for (const [name, stroke, dash] of legend) {
+    const item = document.createElement("span"), mark = document.createElement("i");
+    mark.style.borderTopColor = stroke;
+    if (dash) mark.style.borderTopStyle = "dashed";
+    item.append(mark, name);
+    key.append(item);
+  }
+  box.append(svg, key);
+}
+
+// 主位頻響：左聲道白實線、右聲道灰虛線（橘色只給大步驟鈕）。
+function mainChart(box, curves) {
+  const ink = css("--ink", "#e4e5e7"), faint = css("--faint", "#a3a7ae");
+  const lines = (curves || []).map((curve, index) => ({points: curve.points, stroke: index ? faint : ink, dash: index ? "5 4" : "none", width: 1.6}));
+  plot(box, lines, "主位頻響 20 到 200 Hz", false, [["左聲道", ink, false], ["右聲道", faint, true]]);
+}
+
+// 周圍六點減主位：兩支喇叭一起放（伺服器照能量相加），一個方向一條線。
+function seatChart(box, seats) {
+  const colour = Object.fromEntries(SEATS.map(([key, , name]) => [key, css(name, "#cdd5e0")]));
+  const lines = (seats || []).map((seat) => ({points: seat.points, stroke: colour[seat.direction] || css("--c8", "#cdd5e0")}));
+  plot(box, lines, "周圍 6 點減主位，兩支一起，20 到 200 Hz", true, SEATS.map(([key, word]) => [word, colour[key], false]));
+}
+
+function chart(row) {
+  byId("room-search-chart").replaceChildren();
+  byId("room-search-seats").replaceChildren();
+  if (!row.curves) return;
+  mainChart(byId("room-search-chart"), row.curves);
+  seatChart(byId("room-search-seats"), row.seats);
 }
 
 async function choose(index) {
@@ -135,6 +175,7 @@ async function choose(index) {
   if (!row.placed) {
     pick.textContent = `第 ${index + 1} 間：${row.problem || "讀不回"}`;
     byId("room-search-chart").replaceChildren();
+    byId("room-search-seats").replaceChildren();
   } else {
     const [l, w, h] = row.room_m;
     const name = document.createElement("b");
@@ -152,6 +193,7 @@ async function choose(index) {
         const data = await reply.json();
         if (!reply.ok) throw new Error(data.error || `狀態 ${reply.status}`);
         row.curves = data.curves;
+        row.seats = data.seats;
       } catch (error) {
         if (still()) byId("room-search-note").textContent = `第 ${index + 1} 間的頻響讀不到：${error.message}`;
       }
@@ -182,6 +224,57 @@ function renderList() {
   }));
   byId("room-search-note").textContent = "";
   choose(0);
+}
+
+// ---- 搜的時候：目前第一名的兩張曲線（房間圖下面） ----
+
+let live = null;      // {job, trial, data}：畫著的那一題
+let liveAsked = null; // 正在問哪一場的哪一題（同一題不重問）
+
+function renderLive() {
+  const section = byId("room-search-live");
+  if (!section) return;
+  // 第一名剛換、新那一題的曲線還在路上：先留著舊那一題（上面一行寫明是第幾題），免得房間圖一縮一放；問不到就收起來。
+  const pending = liveAsked === `${job?.job_id}:${rooms?.best_trial}`;
+  const on = running() && job?.job_id === live?.job && (rooms?.best_trial === live?.trial || pending);
+  section.hidden = !on;
+  if (!on) return;
+  const data = live.data, head = byId("room-search-live-head");
+  const facts = document.createElement("span");
+  const number = (value) => (Number.isFinite(value) ? `${value.toFixed(1)} dB` : "—");
+  facts.textContent = `第 ${live.trial + 1} 題 · 主位起伏 ${number(data.principal_db)} · 跟周圍差 ${number(data.robustness_db)}`;
+  const title = document.createElement("b");
+  title.textContent = "目前第一名";
+  head.replaceChildren(title, facts);
+  if (Number.isFinite(data.gain) && data.gain > 0) {
+    const gain = document.createElement("span");
+    gain.className = "gain";
+    gain.textContent = `比上一個第一名好 ${Math.max(1, Math.round(data.gain * 100))}%`;
+    head.append(gain);
+  }
+  mainChart(byId("room-search-live-chart"), data.curves);
+  seatChart(byId("room-search-live-seats"), data.seats);
+}
+
+// 第一名換了才問一次；問的時候換了一場或又換了第一名，晚到的那一份不畫（同第 21、23 條）。
+async function followBest() {
+  const trial = rooms?.best_trial;
+  if (!running() || !job || !Number.isInteger(trial)) { renderLive(); return; }
+  const key = `${job.job_id}:${trial}`;
+  if (live && `${live.job}:${live.trial}` === key) { renderLive(); return; }
+  if (liveAsked === key) return;
+  liveAsked = key;
+  renderLive();
+  const asked = job.job_id;
+  try {
+    const data = await getJson(`/api/search-jobs/${asked}/best/${trial}`);
+    if (job?.job_id === asked && rooms?.best_trial === trial) live = {job: asked, trial, data};
+  } catch {
+    // 讀不到就先不畫這一題（房間圖照樣換）；下一輪再問一次。
+  } finally {
+    if (liveAsked === key) liveAsked = null;
+  }
+  renderLive();
 }
 
 // ---- 跟著那一場 ----
@@ -226,6 +319,7 @@ async function follow() {
   if (!rooms?.rooms?.length && !running()) show(null);
   renderList();
   renderGo();
+  followBest();
   // 搜完（或又開始搜）：平面、側面與頂列尺寸跟著換回表單那一間（或換成目前第一名），圖上方那一行也改寫。
   if (turn === follows && wasRunning !== running()) { show(shown, shownLabel); window.drawShownPlan?.(); }
   // 讀不到也繼續追（第 23 條）：那一場搜完了也一樣，不然新那一場的房型要等人重新整理才看得到。

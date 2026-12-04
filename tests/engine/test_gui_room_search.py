@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -214,6 +215,87 @@ def test_rooms_after_refine_list_top_seats_in_refine_order_with_their_own_number
     assert len(curve[0]["points"]) == len(result["curves"][0]["primary"]["frequencies_hz"])
     with pytest.raises(RoomSearchRefused, match="沒有細算結果"):
         room_curve(store.path, 10 ** 6)
+
+
+def _together_db(raw: dict[str, object], direction: str | None) -> list[float | None]:
+    """考卷自己算：兩支喇叭在那一點的能量相加再換 dB（主位是 direction None）；有一支沒值就是 None。"""
+    speakers = raw["curves"]
+    assert isinstance(speakers, list)
+    columns = [speaker["primary"]["fem_energy"] if direction is None else
+               next(seat for seat in speaker["surrounding"] if seat["direction_relative_to_primary"] == direction)["fem_energy"]
+               for speaker in speakers]
+    out: list[float | None] = []
+    for energies in zip(*columns, strict=True):
+        total = sum(energies) if all(value is not None for value in energies) else None
+        out.append(10 * math.log10(total) if total is not None and total > 0 else None)
+    return out
+
+
+def _flat(points: list[list[float]]) -> list[float]:
+    return [value for point in points for value in point]
+
+
+def _expected_seats(raw: dict[str, object]) -> dict[str, list[list[float]]]:
+    speakers = raw["curves"]
+    assert isinstance(speakers, list)
+    frequencies = speakers[0]["primary"]["frequencies_hz"]
+    main = _together_db(raw, None)
+    return {direction: [[f, here - base] for f, here, base in zip(frequencies, _together_db(raw, direction), main, strict=True)
+                        if here is not None and base is not None]
+            for direction in ("front", "back", "left", "right", "up", "down")}
+
+
+def test_refined_room_curve_also_gives_six_seats_minus_main_with_both_speakers_together(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.gui.room_search import room_curve
+    from tests.engine.test_stage_one_shortlist import _finished
+    store = _finished(tmp_path, monkeypatch)
+    rows = room_rows(store.path)["rooms"]
+    assert isinstance(rows, list)
+    trial = rows[0]["trial"]
+    assert isinstance(trial, int)
+    seats = room_curve(store.path, trial)["seats"]
+    assert isinstance(seats, list)
+    raw = json.loads(store.refine_result_path(trial).read_bytes())
+    got = {seat["direction"]: seat["points"] for seat in seats}
+    want = _expected_seats(raw)
+    assert got.keys() == want.keys()
+    for direction, points in want.items():
+        assert len(got[direction]) == len(points) > 0
+        assert _flat(got[direction]) == pytest.approx(_flat(points), abs=1e-9)
+
+
+def test_best_curve_during_search_draws_the_scored_trial_and_how_much_better_than_the_previous_best(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.gui.room_search import best_curve
+    from aosr.search import ledger
+    from tests.engine.test_stage_one_shortlist import _finished
+    store = _finished(tmp_path, monkeypatch, budget=6)
+    rows = ledger.read_for(store).rows
+    scored = [row for row in rows if row.outcome == "scored" and row.score is not None]
+    assert len(scored) >= 2
+    for row in scored:
+        shown = best_curve(store.path, row.trial_number)
+        raw = json.loads(store.candidate_path(row.trial_number).read_bytes())
+        parts = {item["name"]: item["value_db"] for item in raw["score"]["components"]}
+        assert shown["trial"] == row.trial_number
+        assert (shown["principal_db"], shown["robustness_db"]) == (parts["own_line_ripple_rms_db"], parts["seat_robustness_rms_db"])
+        curves, seats = shown["curves"], shown["seats"]
+        assert isinstance(curves, list) and isinstance(seats, list)
+        assert {curve["role"] for curve in curves} == {"left", "right"}
+        got = {seat["direction"]: seat["points"] for seat in seats}
+        for direction, points in _expected_seats(raw).items():
+            assert _flat(got[direction]) == pytest.approx(_flat(points), abs=1e-9)
+        earlier = [other.score for other in rows[:rows.index(row)] if other.outcome == "scored" and other.score is not None]
+        if not earlier:
+            assert shown["gain"] is None  # 第一個有分數的沒有「上一個第一名」
+        else:
+            previous = min(earlier)
+            assert row.score is not None
+            assert shown["gain"] == pytest.approx((previous - row.score) / previous)
+    unscored = next((row.trial_number for row in rows if row.outcome != "scored"), 10 ** 6)
+    with pytest.raises(RoomSearchRefused, match="還沒有分數"):
+        best_curve(store.path, unscored)
 
 
 def test_stage_one_uses_each_faces_own_initial_material(tmp_path: Path) -> None:
