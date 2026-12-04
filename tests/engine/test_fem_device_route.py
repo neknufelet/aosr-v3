@@ -379,3 +379,24 @@ def test_gpu_shards_from_another_residual_limit_are_refused() -> None:
         check_gpu_limit([fresh, stale], LIMIT)
     with pytest.raises(ValueError, match="收解上限"):
         check_gpu_limit([FemShard.model_construct(device="gpu", gpu_residual_limit_hex=None)], LIMIT)
+
+
+# ---- 第二輪審查（agy，物理角度）補的一題 ----
+
+class _FlatFactor(SingleFactor):
+    """單一右側時回一維 (N,)：別家分解器可能這樣回；修正那一步不准把 (N, 1) 跟 (N,) 廣播成 (N, N)。"""
+
+    def solve(self) -> NDArray[np.complex64]:
+        return super().solve().reshape(-1)
+
+
+def test_refinement_keeps_the_solution_shape_for_a_single_right_hand_side() -> None:
+    sweep = GpuSweep(max_relative_residual=LIMIT, factor_factory=_FlatFactor)
+    system, loads = _small_system()
+    try:
+        [solution] = sweep.solve(system, loads[:1], 40.0)
+        assert solution.shape == loads[0].shape
+        assert relative_residual(system, solution, loads[0]) <= LIMIT
+        assert sweep.refinement_steps[0] > 0
+    finally:
+        sweep.close()

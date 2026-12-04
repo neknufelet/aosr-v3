@@ -81,7 +81,8 @@ def refine_to_limit(system: csr_matrix[np.complex128], loads: NDArray[np.complex
         residual_vector = loads - np.asarray(system @ solution, dtype=np.complex128)
         scale = float(np.max(np.abs(residual_vector)))
         factor.reset_operands(b=np.asfortranarray((residual_vector / scale).astype(np.complex64)))
-        solution = solution + scale * np.asarray(factor.solve(), dtype=np.complex128)
+        # 對齊成 solution 的形狀：分解器單一右側回一維時，(N, 1) + (N,) 會被廣播成 (N, N)（審查 #1645 agy 中 2）。
+        solution = solution + scale * np.asarray(factor.solve(), dtype=np.complex128).reshape(solution.shape)
     raise RuntimeError("完整解修正未收斂")
 
 
