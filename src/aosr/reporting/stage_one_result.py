@@ -320,6 +320,10 @@ class StageOneComparisonIdentity:
     low_frequency_axis: LowFrequencyAxis = field(metadata={"label": "低頻軸"})
     energy_column: str = field(metadata={"label": "能量欄"})
     wall_and_air_assumptions: tuple[str, ...] = field(metadata={"label": "牆面與空氣假設"})
+    # 用途不同不准同表（第二階段 compare 也拒；#1468 第四步 agy 2-04）。這一格不進 ==：細算紀錄
+    # stage_one_refine.json 存過比較身分、舊檔沒有這一格，進了 == 舊紀錄就全被判成身分不同；同一場搜尋用途本來固定。
+    # 能不能同表一律走 identity_differences 逐欄比，含這一格。
+    purpose: str = field(default="", compare=False, metadata={"label": "用途"})
 
 
 def stage_one_comparison_identity(result: StageOneResult) -> StageOneComparisonIdentity:
@@ -336,7 +340,7 @@ def stage_one_comparison_identity(result: StageOneResult) -> StageOneComparisonI
         channel_group_fingerprint=result.scheme.channel_group.fingerprint,
         receiver_layout_fingerprint=result.scheme.receiver_set.layout_fingerprint,
         low_frequency_axis=result.low_frequency_axis, energy_column=result.evaluation.energy_column,
-        wall_and_air_assumptions=wall_and_air)
+        wall_and_air_assumptions=wall_and_air, purpose=result.scheme.purpose)
 
 
 def identity_differences(a: StageOneComparisonIdentity, b: StageOneComparisonIdentity) -> tuple[str, ...]:
