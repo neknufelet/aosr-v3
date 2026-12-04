@@ -172,7 +172,10 @@ def _parser() -> argparse.ArgumentParser:
                        help="每面（或面片）准用的換樣板目標，可重複：家族代號、fixed:<材料代號>（整塊換成固定材料）、none；"
                             "沒給的面照舊換全部家族與 none；起跑那一面的目標一定要在清單裡")
     start.add_argument("--workers", type=_workers, default=1,
-                       help="准用清單有固定材料時，開跑前替身留出驗證的完整解工人數；預設 1")
+                       help="准用清單有固定材料、而且 --device cpu 時，開跑前替身留出驗證的完整解工人數；預設 1；"
+                            "--device gpu 時核對也在顯卡上解、一律 1 個工人")
+    start.add_argument("--compute-check", action="store_true",
+                       help="開跑前照規定表 compute_devices.toml 比對實際用什麼跑，不合就停下報錯（網頁開的每一跑都帶）")
     start.add_argument("--tie", action="append", default=[], metavar="片=片",
                        help="成對的兩片（面片代號），可重複，例如 y0@a=yL@a：這兩片的厚度與空腔每一步都相同、換樣板一起換；"
                             "兩片的家族、起跑樣板、上下界、深度上限、裝法、准用清單要完全相同，不同就拒收；不給就是不綁")
@@ -181,12 +184,16 @@ def _parser() -> argparse.ArgumentParser:
                             "棉厚下上要是產品厚度；搜尋（起跑、換樣板、終點）在那一面用那一族時只在範圍裡調；不給照家族的範圍")
     resume = commands.add_parser("resume", help="接續")
     resume.add_argument("folder", type=Path)
+    resume.add_argument("--compute-check", action="store_true",
+                        help="接續前照規定表 compute_devices.toml 比對實際用什麼跑，不合就停下報錯（網頁開的每一跑都帶）")
     stop = commands.add_parser("stop", help="建立停止記號")
     stop.add_argument("folder", type=Path)
     endpoint = commands.add_parser("endpoint", help="終點：完整模型重算、原牆基準、匯出方案檔")
     endpoint.add_argument("folder", type=Path)
     endpoint.add_argument("--device", choices=("cpu", "gpu"), default="cpu", help="完整解裝置；預設 cpu")
     endpoint.add_argument("--workers", type=_workers, default=1, help="完整解工人數；預設 1（單行程）")
+    endpoint.add_argument("--compute-check", action="store_true",
+                          help="開跑前照規定表 compute_devices.toml 比對實際用什麼跑，不合就停下報錯（網頁開的每一跑都帶）")
     report = commands.add_parser("report", help="只讀報告")
     report.add_argument("--folder", type=Path, required=True)
     stamp = commands.add_parser("stamp-surrogate", help="用原身分與完整算子替已驗過的替身補指紋")
@@ -244,6 +251,48 @@ def keep_signal_handlers() -> Iterator[None]:
                 signal.signal(number, handler)
 
 
+def checked_search_compute(device: Device) -> str:
+    """第三階段搜材料實際用的跟規定表比（老闆 12-04）：顯卡＝1 支行程（工人行程開跑時另核 JAX 真的接上顯卡）；
+    處理器＝人在進階設定選了退回，JAX 在一支行程裡自己開多緒，報這支行程准用的核數（不超過規定表的上限）。"""
+    from aosr.config.compute_devices import ActualCompute, allowed_cpu_cores, checked_compute, stage_cpu_cores
+
+    if device == "gpu":
+        return checked_compute("gradient_search", ActualCompute(device="gpu", processes=1, threads_per_process=1))
+    threads = min(allowed_cpu_cores(), stage_cpu_cores("gradient_search"))
+    return checked_compute("gradient_search", ActualCompute(device="cpu", processes=1, threads_per_process=threads,
+                                                            chosen_cpu=True))
+
+
+def _report_search_compute(args: argparse.Namespace) -> None:
+    """``--compute-check``：讀任何檔之前先比對第三階段搜材料用什麼跑，不合就停下（:func:`checked_search_compute`）。
+
+    准用清單有固定材料時，開跑前那一道核對的裝置與工人數這時也已經知道（顯卡一律 1 個工人），先比一次、不合就在讀檔與組
+    完整模型之前停；真的開解時 :func:`_fixed_candidate_checks` 再比一次並印那一行。"""
+    if not args.compute_check:
+        return
+    from aosr.gradient.fixed_surfaces import fixed_targets_of, parse_allowed_targets
+
+    sys.stderr.write(f"第三階段搜材料 {checked_search_compute(args.device)}\n")
+    if fixed_targets_of(parse_allowed_targets(args.allowed)):
+        checked_fixed_compute(args.device, 1 if args.device == "gpu" else args.workers)
+
+
+def checked_fixed_compute(device: Device, workers: int) -> str:
+    """開跑前固定材料核對實際用的（裝置、完整解行程數，每支 1 緒）跟規定表比；處理器＝人選了退回。"""
+    from aosr.config.compute_devices import ActualCompute, checked_compute
+
+    return checked_compute("fixed_material_check", ActualCompute(device=device, processes=workers, threads_per_process=1,
+                                                                 chosen_cpu=device == "cpu"))
+
+
+def checked_endpoint_compute(device: Device, workers: int) -> str:
+    """算終點實際用的（裝置、完整解行程數，每支 1 緒）跟規定表比；處理器＝人選了退回，要多核（網頁給規定表的核數）。"""
+    from aosr.config.compute_devices import ActualCompute, checked_compute
+
+    return checked_compute("endpoint", ActualCompute(device=device, processes=workers, threads_per_process=1,
+                                                     chosen_cpu=device == "cpu"))
+
+
 def _spawn_and_wait(folder: Path, mode: str, lock_fd: int, *, workers: int = 1, device: Device = "cpu") -> int:
     """起雙精度子行程（單緒、新的行程群、繼承鎖），等它結束、把離開碼傳出來。"""
     env = runtime.child_process_env(threads=1)
@@ -278,14 +327,14 @@ def _spawn_and_wait(folder: Path, mode: str, lock_fd: int, *, workers: int = 1, 
 def _start(args: argparse.Namespace) -> int:
     from aosr.config.capabilities import load_capabilities
     from aosr.config.directivity_defaults import load_directivity_defaults
-    from aosr.gradient import run
+    from aosr.gradient import boundary, run
     from aosr.gradient.fixed_surfaces import fixed_targets_of, parse_allowed_targets, parse_fixed_surfaces, parse_max_depths, parse_ranges
     from aosr.physics import fem_reduced, fem_reduced_check, fem_reduced_receipt
-    from aosr.gradient import boundary
     from aosr.reporting.fem_reduced_scheme import export_operators
     from aosr.gradient.surrogate_fixed_checks import configuration_document
     from aosr.gradient.ties import parse_ties
 
+    _report_search_compute(args)
     fixed, caps, allowed, ties, ranges = parse_fixed_surfaces(args.fixed_surface), parse_max_depths(args.max_depth), parse_allowed_targets(args.allowed), parse_ties(args.tie), parse_ranges(args.range)
     scheme_path, surrogate, settings_path = args.scheme.resolve(), args.surrogate.resolve(), args.settings.resolve()
     inputs = StartInputs.read(scheme_path, surrogate)
@@ -313,7 +362,7 @@ def _start(args: argparse.Namespace) -> int:
                                            allowed=allowed, scene_json=scheme.scene.model_dump_json(), ranges=ranges)
     checks = _fixed_candidate_checks(model, full_operators, designs, expanded, materials.presets, scheme, args.workers,
                                      surrogate, configuration=configuration, carryover=fingerprint is not None, ranges=ranges,
-                                     manifest_file_sha256=inputs.manifest_file_sha256, ties=ties)
+                                     manifest_file_sha256=inputs.manifest_file_sha256, ties=ties, device=args.device, compute_check=args.compute_check)
     del full_operators
     spot = None
     if fingerprint is not None:
@@ -503,6 +552,7 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
                             workers: int, surrogate: Path, *, configuration: Mapping[str, object],
                             carryover: bool, ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None,
                             manifest_file_sha256: str | None = None, ties: Sequence[tuple[str, str]] = (),
+                            device: Device = "cpu", compute_check: bool = False,
                             ) -> tuple[FixedCandidateCheck, ...]:
     """准用清單有固定材料：表外補值照實印、每一個各做一組替身留出驗證（全部核完、有沒過的就拒收）；沒有就什麼都不做。
     替身旁訓練說明記過的固定材料算「訓練過」（拒收的句子說訓練過但在哪個頻率不夠準，不說沒學過）。
@@ -512,7 +562,10 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
     ``carryover``）沿用的，照舊重核，輸出講為什麼沒沿用。兩句都用「注意：」開頭，網頁那一跑的「注意」一節看得到。
 
     ``ranges``（``--range``，#1199）：核對配置裡沒換成固定材料的片，起點照可調範圍投影（同下降起點）；建替身那一份不帶範圍，
-    起點被投影時核對配置的阻抗跟紀錄對不上，就照舊重核。"""
+    起點被投影時核對配置的阻抗跟紀錄對不上，就照舊重核。
+
+    ``device``：完整解那一側跟搜尋同一個裝置（老闆 12-04 規定表：這一道核對規定用顯卡）；顯卡一律 1 個工人，開解之前先試解一題，
+    用不了就停下報錯、不退回處理器。``compute_check`` 為真時照規定表比對實際用什麼跑（:func:`checked_fixed_compute`）。"""
     from aosr.gradient.fixed_candidates import check_fixed_candidates, reused_check, table_range_notes
     from aosr.gradient.fixed_surfaces import fixed_targets_of, ranged_starts
     from aosr.gradient.surrogate_coverage import read_coverage
@@ -541,9 +594,16 @@ def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None
         sys.stderr.write(f"注意：不沿用建替身時核過的固定材料數字（{found}），開跑前照舊重核\n")
     coverage = read_coverage(surrogate.parent / TRAINING_FILE)
     trained = frozenset(item.target for item in coverage.fixed) if coverage is not None else frozenset()
+    if device == "gpu":
+        from aosr.gradient.surrogate_build import resolved_device
+
+        resolved_device("gpu", 1, 0)  # 套件、卡、試解一題：用不了就在完整解之前停下，不退回處理器
+        workers = 1
+    if compute_check:
+        sys.stderr.write(f"開跑前固定材料核對 {checked_fixed_compute(device, workers)}\n")
     checks = check_fixed_candidates(model, operators, designs, allowed, table, density_kg_m3=scheme.scene.density_kg_m3,
                                     sound_speed_m_s=scheme.scene.sound_speed_m_s, workers=workers, trained=trained,
-                                    configurations=configurations, ranged=ranged, ties=ties)
+                                    configurations=configurations, ranged=ranged, ties=ties, device=device)
     for check in checks:
         sys.stderr.write(f"固定材料 {check.target}{_unit_words(check, allowed)} 替身留出驗證通過：逐頻最大差 {check.frequency_db:g} dB、帶能量最大差 "
                          f"{check.band_db:g} dB（完整解 {check.full_solves} 次、{check.seconds:.1f} 秒）\n")
@@ -724,6 +784,8 @@ def _resume(args: argparse.Namespace) -> int:
 
     folder = args.folder.resolve()
     project = run.read_project(folder)
+    if args.compute_check:
+        sys.stderr.write(f"第三階段搜材料 {checked_search_compute(project.device)}\n")
     with _locked(folder) as descriptor:
         current = physics_identity(capabilities=load_capabilities(project.capabilities_path),
                                    directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
@@ -753,6 +815,12 @@ def _endpoint(args: argparse.Namespace) -> int:
     checked_device_workers(args.device, args.workers)
     folder = args.folder.resolve()
     run.read_project(folder)
+    if args.compute_check:
+        if args.device == "gpu":
+            from aosr.gradient.surrogate_build import resolved_device
+
+            resolved_device("gpu", 1, 0)  # 套件、卡、試解一題：用不了就在開子行程之前停下，不退回處理器
+        sys.stderr.write(f"算終點 {checked_endpoint_compute(args.device, args.workers)}\n")
     with _locked(folder) as descriptor:
         if args.device == "gpu":
             return _spawn_and_wait(folder, "endpoint", descriptor, workers=args.workers, device=args.device)

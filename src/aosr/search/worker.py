@@ -25,7 +25,8 @@ from uuid import uuid4
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT, PROGRAM_CHANGED_MARKER
-from aosr.runtime import child_process_env
+from aosr.reporting.fem_devices import FemStage, checked_fem_compute
+from aosr.runtime import FemCompute, child_process_env
 from aosr.search.run import CandidateJob, ComputedCandidate, ComputeFailed, IdentityChanged
 from aosr.search.store import JSON_SUFFIX, SearchIdentity, SearchStore
 
@@ -161,9 +162,14 @@ class SubprocessCompute:
     def __init__(self, *, capabilities_path: Path, engine_commit: str, search_id: str, fem_root: Path,
                  runner: Sequence[str] = (sys.executable, "-m", "aosr.reporting.scheme_cli", "run"),
                  slice_runner: Sequence[str] = (sys.executable, "-m", "aosr.reporting.scheme_cli", "fem-slice"),
-                 poll_s: float = 0.5, lock_fd: int | None = None) -> None:
+                 poll_s: float = 0.5, lock_fd: int | None = None, fem: FemCompute | None = None,
+                 fem_stage: FemStage = "placement_search_fem") -> None:
         if not math.isfinite(poll_s) or poll_s <= 0:
             raise ValueError("poll_s 必須有限且為正數")
+        # 低頻有限元素裝置（#1639）：不給是舊排版（分片數＝同時工作數、子行程單緒處理器），只留給考卷與手動命令列。
+        # 給了就照它排：顯卡每組場景一片、同時只開一支；處理器每組切 cpu_cores 片、同時最多 cpu_cores 支、每支單緒。
+        self.fem = fem
+        self.fem_stage: FemStage = fem_stage
         self.capabilities_path = capabilities_path
         self.engine_commit = engine_commit
         self.search_id = search_id
@@ -173,10 +179,28 @@ class SubprocessCompute:
         self.poll_s = poll_s
         self.lock_fd = lock_fd
 
+    def _child_fem(self) -> FemCompute | None:
+        """每支子行程拿到的裝置設定：顯卡照原樣；處理器每支一核（同時開幾支由父行程排）。"""
+        if self.fem is None or self.fem.device == "gpu":
+            return self.fem
+        return FemCompute("cpu", 1)
+
+    def _slice_count(self, frequencies: int, max_workers: int) -> int:
+        """一組場景切幾片：顯卡整條軸一片（一支行程算完，不讓好幾支搶一張卡）；處理器照核心數。"""
+        if self.fem is None:
+            return min(max_workers, frequencies)
+        return 1 if self.fem.device == "gpu" else min(self.fem.cpu_cores, frequencies)
+
+    def _slice_workers(self, max_workers: int) -> int:
+        """分片同時最多開幾支：顯卡一支；處理器照核心數。"""
+        if self.fem is None:
+            return max_workers
+        return 1 if self.fem.device == "gpu" else self.fem.cpu_cores
+
     def _spawn(self, command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
         with stderr_path.open("wb") as stderr:
             return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
-                                    env=child_process_env(threads=1), start_new_session=True,
+                                    env=child_process_env(threads=1, fem=self._child_fem()), start_new_session=True,
                                     pass_fds=() if self.lock_fd is None else (self.lock_fd,),
                                     cwd=Path(__file__).resolve().parents[3])
 
@@ -211,7 +235,7 @@ class SubprocessCompute:
         for job, path in zip(jobs, schemes, strict=True):
             path.write_text(job.scheme.model_dump_json() + "\n", encoding="utf-8")
         axis = jobs[0].scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH
-        count = min(max_workers, len(low_frequency_axis_frequencies(axis)[0]))
+        count = self._slice_count(len(low_frequency_axis_frequencies(axis)[0]), max_workers)
         self.fem_root.mkdir(parents=True, exist_ok=True)
         batch = self.fem_root.resolve() / uuid4().hex
         batch.mkdir()
@@ -255,6 +279,11 @@ class SubprocessCompute:
         組照首次出現、組內照分片序共用一條佇列，同時活著的分片不超過 max_workers。
         """
         by_job, parts_by_key, commands = self._plan_parts(jobs, max_workers, observe)
+        limit = self._slice_workers(max_workers)
+        if self.fem is not None:
+            # 開分片的是這一層，排版由這一層報（#1639）：同時活著的分片數 × 每支緒數。
+            checked_fem_compute(self.fem_stage, device=self.fem.device, processes=min(limit, len(commands)),
+                                threads_per_process=1, chosen_cpu=self.fem.device == "cpu")
         pending = iter(commands)
         active: list[_Slice] = []
         completed: Queue[_Slice] = Queue() if observe is None else _SliceStampedQueue()
@@ -262,7 +291,7 @@ class SubprocessCompute:
         exhausted = False
         try:
             while active or not exhausted:
-                while len(active) < max_workers and not exhausted:
+                while len(active) < limit and not exhausted:
                     if wake is None:
                         _drain(completed, active)
                     else:

@@ -149,6 +149,10 @@ class SchemeResult(BaseModel):
     timings: Timings
     pairs: tuple[PairResult, ...]
     candidate: CandidateEvaluation
+    # 低頻有限元素用哪個裝置算的（#1639）：父行程明寫了才記；不參與任何評估身分。
+    fem_device: Literal["cpu", "gpu"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    # 顯卡修正修滿步數只到收解上限、沒到修正目標的頻點（Hz，照收但照實記）；沒有就不寫這一格。
+    fem_gpu_short_of_target_hz: tuple[float, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @classmethod
     def validate_saved_parts(cls, document: object) -> tuple[Self, dict[str, object]]:

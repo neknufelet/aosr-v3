@@ -14,12 +14,25 @@ from __future__ import annotations
 import datetime
 import json
 import math
+import re
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default_speaker_setup, mode_ranges
+from aosr.gui.material_editor import plain_error
+from aosr.gui.material_names import registered_entry
+from aosr.gui.material_surfaces import placement
 from aosr.gui.params_view import advanced_default, advanced_number
 from aosr.gui.search_best import _stage_one_frequency
 from aosr.gui.wall_words import front_wall_guess
+from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneDesign
+from aosr.gui.zone_result import BaselineRefused, derive_baseline
+from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
+from aosr.materials.library import LibraryEntry, builtin_entries
+from aosr.materials.scattering import MaterialScattering
+from aosr.physics.report_plan import PlanCornerMaterial
+from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
+from aosr.physics.zone_fill import fill_wall, is_fill_id, wall_size_m
 from aosr.reporting.scheme import Scheme
 from aosr.search.run import SearchStatus
 from aosr.search.stage_one_shortlist import stage_one_shortlist
@@ -126,10 +139,92 @@ def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) 
     }
 
 
-def stage_one_snapshot(scheme: Scheme) -> Scheme:
+def _opening_ids(library: Sequence[LibraryEntry]) -> Callable[[SurfaceMaterial, ZoneDesign | None], bool]:
+    """01 認門窗的同一條（``initial_materials.js`` 的 ``isOpening``）：內建那幾筆看名字有沒有「門」「窗」，其餘看材料庫
+    分組是不是門窗。一區放的是哪一筆照材料逐位比（``registered_entry``），比不到再看設計設定記的那一筆。"""
+    builtin = {entry.id for entry in builtin_entries()}
+    by_id = {entry.id: entry for entry in library}
+
+    def opening(entry: LibraryEntry | None) -> bool:
+        if entry is None:
+            return False
+        if entry.id in builtin:
+            return re.search("[門窗]", entry.label) is not None
+        return placement(entry).group == "door_window"
+
+    def check(material: SurfaceMaterial, setting: ZoneDesign | None) -> bool:
+        if opening(registered_entry(material, library)):
+            return True
+        # 03 選上去的整塊構造（自製門窗）材料比不到材料庫那一筆，照設計設定記的那一筆（01 的 entryAt 也只看它）。
+        named = setting.picked_entry if setting is not None else None
+        return named is not None and opening(by_id.get(named))
+    return check
+
+
+def _under(zone: SurfaceZone, setting: ZoneDesign | None) -> tuple[SurfaceMaterial, MaterialScattering | None]:
+    """一區底下的原牆（``wallBase`` 的 ``under``）：背後換過的照設計設定記的換之前那一面，貼上去的層拆掉，其餘就是它。"""
+    if setting is not None and setting.backing_entry is not None and setting.backing_wall is not None:
+        return setting.backing_wall, setting.backing_scattering
+    if isinstance(zone.material, MountedOnWall):
+        return zone.material.wall, setting.mounted_wall_scattering if setting is not None else None
+    return zone.material, zone.scattering
+
+
+def _own_wall(wall: str, zones: Sequence[SurfaceZone], size: tuple[float, float], settings: DesignSettings | None,
+              is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool]) -> tuple[SurfaceZone, ...]:
+    """一面牆換成 01 看到的樣子：門窗原地留著，其餘照 01 那一列的初始材質（``wallBase`` 的挑法）整面補滿。"""
+    listed = settings.zones.get(wall, {}) if settings is not None else {}
+
+    def setting(zone: SurfaceZone) -> ZoneDesign | None:
+        return listed.get(zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY)
+    openings = [zone for zone in zones if isinstance(zone, RectangleZone) and is_opening(zone.material, setting(zone))]
+    rest = [zone for zone in zones if zone not in openings] or list(zones)
+    plain = next((zone for zone in rest if (found := setting(zone)) is not None
+                  and found.mode in ("keep_original", "search")), None)
+    mounted = next((zone for zone in rest if isinstance(zone.material, MountedOnWall)), None)
+    base = rest[0] if len(rest) == 1 else plain or mounted or rest[0]
+    material, scattering = _under(base, setting(base))
+    if len(openings) == len(zones):
+        return tuple(zones)  # 整面都是門窗：照原樣（房型會變的搜尋建目錄前另擋，見 stage_one_walls.refit_problem）
+    if not openings:
+        return (WholeWallZone(area="whole_wall", material=material, scattering=scattering),)
+    # 門窗的代號剛好長得像補滿（auto 接數字）就換一個沒人用的：房型搜尋換尺寸時補滿區會整批重編。
+    used = {zone.id for zone in openings}
+    kept: list[RectangleZone] = []
+    for zone in openings:
+        if is_fill_id(zone.id):
+            fresh = next(name for index in range(1, len(openings) + 2) if (name := f"opening{index}") not in used)
+            used.add(fresh)
+            zone = zone.model_copy(update={"id": fresh})
+        kept.append(zone)
+    filled = fill_wall(wall, *size, kept, min_side_m=0.0)
+    if filled.problems:
+        raise RoomSearchRefused(f"門窗跟牆對不上，沒辦法用初始材質搜房型：{'；'.join(filled.problems)}")
+    return (*kept, *(RectangleZone(area="rectangle", id=box.id, u_m=box.u_m, v_m=box.v_m, material=material,
+                                   scattering=scattering) for box in filled.zones if box.id in filled.filled_ids))
+
+
+def _own_corners(scheme: Scheme, settings: DesignSettings | None) -> dict[str, object] | None:
+    """斜牆的初始材質：自己給了照它，03 貼上去的層拆掉、背後換過的換回（跟 04 的原牆同一支）。"""
+    plan = scheme.scene.plan
+    if plan is None or not plan.corner_materials:
+        return None
+    if scheme.scene.surface_zones_by_wall is None:
+        return {name: (PlanCornerMaterial(material=item.material.wall) if isinstance(item.material, MountedOnWall)
+                       else item).model_dump(mode="json") for name, item in plan.corner_materials.items()}
+    try:
+        baseline = derive_baseline(scheme, settings=settings).scheme.scene.plan
+    except BaselineRefused as exc:
+        raise RoomSearchRefused(f"斜牆的初始材質推不出來，沒辦法用初始材質搜房型：{exc}") from exc
+    assert baseline is not None  # 原牆跟設計同一個平面
+    return {name: item.model_dump(mode="json") for name, item in (baseline.corner_materials or {}).items()}
+
+
+def stage_one_snapshot(scheme: Scheme, *, library: Sequence[LibraryEntry] = (), settings: DesignSettings | None = None) -> Scheme:
     """開跑那一份方案快照照第一階段的前提改：聲源當全向、家具與天雲拿掉（設計稿 01：第一階段有限元素不含家具，
-    家具、天雲到 02 才進來）、六面牆與斜牆一律同一個頻率無關阻抗（進階參數幾倍 ρc，用方案自己的密度與聲速；老闆 11-30 選 B：
-    第一階段只比房型，01 的初始材質到第二、三階段才用）。存著的方案不動；其餘前提（主位加六方向）照搜尋那一道檢查講。"""
+    家具、天雲到 02 才進來）。牆面用這間房自己的（老闆 12-04 拍板，取代 11-30 的六面同一個阻抗）：每一面照 01 那一列的
+    初始材質，門窗原地留著，03 貼上去的東西拿掉；斜牆照它自己的初始材質。``library`` 與 ``settings`` 是認門窗與原牆用的
+    材料庫與設計設定。存著的方案不動；其餘前提（主位加六方向）照搜尋那一道檢查講。"""
     if scheme.speaker_setup is not None and scheme.speaker_setup.mount == "desk":
         raise RoomSearchRefused("搜房型只收書架腳架或落地，不收桌面")
     document = scheme.model_dump(mode="json") | {"source_model": "omnidirectional", "furniture": None}
@@ -138,15 +233,18 @@ def stage_one_snapshot(scheme: Scheme) -> Scheme:
     if scheme.speaker_setup is None:
         document["speaker_setup"] = default_speaker_setup()
     scene = scheme.scene
-    impedance = advanced_number("room_search.wall_rho_c_multiple") * scene.density_kg_m3 * scene.sound_speed_m_s
-    walls = ("floor", "ceiling", "x0", "xL", "y0", "yL")
-    document["scene"] = {key: value for key, value in document["scene"].items() if key != "surface_zones_by_wall"} | {
-        "impedance_pa_s_per_m_by_wall": dict.fromkeys(walls, impedance)}
-    plan = document["scene"].get("plan")
-    if isinstance(plan, dict):
-        # 斜牆也照六面同一個阻抗（老闆 11-30 選 B）：01 給斜牆的初始材質到第二、三階段才用。
-        document["scene"]["plan"] = {key: value for key, value in plan.items() if key != "corner_materials"}
-    return Scheme.model_validate(document)
+    if scene.surface_zones_by_wall is not None:
+        is_opening = _opening_ids(library)
+        document["scene"]["surface_zones_by_wall"] = {
+            wall: [zone.model_dump(mode="json") for zone in _own_wall(wall, zones, wall_size_m(scene.room_m, wall), settings,
+                                                                      is_opening)]
+            for wall, zones in scene.surface_zones_by_wall.items()}
+    if scene.plan is not None and scene.plan.corner_materials:
+        document["scene"]["plan"] = document["scene"]["plan"] | {"corner_materials": _own_corners(scheme, settings)}
+    try:
+        return Scheme.model_validate(document)
+    except ValueError as exc:
+        raise RoomSearchRefused(f"用初始材質整理出來的房間驗不過：{plain_error(exc)}") from exc
 
 
 def _from_front(scheme: Scheme, front: str) -> float:

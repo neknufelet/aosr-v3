@@ -92,12 +92,14 @@ class ZoneCut(BaseModel):
 
 
 class ZoneCutError(ValueError):
-    """切不下去：白話原因；``thin`` 是補滿後太窄的那幾條（給畫面用紅虛線標出位置）。"""
+    """切不下去：白話原因；``thin`` 是補滿後太窄的那幾條、``outside`` 是框外會被換掉材料或做法的那幾塊（兩種都給畫面用
+    紅虛線標出位置；鏡像那一邊只把 ``thin`` 當成「放不下」，第五步複審 M6）。"""
 
-    def __init__(self, message: str, problems: Sequence[str] = (), thin: Sequence[Box] = ()) -> None:
+    def __init__(self, message: str, problems: Sequence[str] = (), thin: Sequence[Box] = (), outside: Sequence[Box] = ()) -> None:
         super().__init__(message)
         self.problems = tuple(problems) or (message,)
         self.thin = tuple(thin)
+        self.outside = tuple(outside)
 
 
 def zone_cut_defaults() -> dict[str, object]:
@@ -246,14 +248,72 @@ def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: di
     return FillResult(zones=(*drawn, *filled), filled_ids=tuple(box.id for box in filled), problems=())
 
 
+def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
+                            sources: Mapping[str, tuple[str, dict[str, object]]], drawn: Sequence[Box],
+                            settings: Mapping[str, object] | None) -> None:
+    """新框與舊畫框以外的地方，材料、散射與做法都要跟切之前一樣（逐塊審主線第五步 Astra 高 H1）。補滿時離新框不到最小邊的
+    舊分界不切（不然剩一條窄條），那一條照中心所在的原區認：兩邊不一樣就是默默換掉框外的東西（修前右上 0.2 m² 從 15000 變
+    12000、做法與深度上限也跟著掉）。這種一刀就拒收，點名哪一塊、標出位置；舊分界兩邊一樣、或只差浮點那一絲的照切。"""
+    autos = [(box, surface) for box, surface in rectangles if is_fill_id(box.id)]
+    if not autos:
+        return
+    kept = [box for box, _ in rectangles if not is_fill_id(box.id)] + list(drawn)
+
+    def key(source: str, surface: dict[str, object]) -> str:
+        setting = settings.get(source) if settings else None
+        return json.dumps([surface, setting], sort_keys=True, ensure_ascii=False, default=str)
+
+    def lines(low: float, high: float, edges: Iterable[float]) -> list[float]:
+        return sorted({low, high, *(edge for edge in edges if low < edge < high)})
+
+    problems: list[str] = []
+    marked: list[Box] = []
+    for zone in result.zones:
+        if zone.id not in result.filled_ids:
+            continue
+        new_source, new_surface = sources[zone.id]
+        us = lines(*zone.u_m, (edge for box, _ in autos for edge in box.u_m))
+        us = lines(*zone.u_m, (*us, *(edge for box in kept for edge in box.u_m)))
+        vs = lines(*zone.v_m, (edge for box, _ in autos for edge in box.v_m))
+        vs = lines(*zone.v_m, (*vs, *(edge for box in kept for edge in box.v_m)))
+        for u0, u1 in zip(us, us[1:]):
+            for v0, v1 in zip(vs, vs[1:]):
+                if u1 - u0 <= EDGE_MERGE_TOL or v1 - v0 <= EDGE_MERGE_TOL:
+                    continue
+                u, v = (u0 + u1) / 2, (v0 + v1) / 2
+                if any(box.u_m[0] <= u <= box.u_m[1] and box.v_m[0] <= v <= box.v_m[1] for box in kept):
+                    continue
+                old_source, old_surface = _source_at(rectangles, u, v, whole)
+                if key(old_source, old_surface) == key(new_source, new_surface):
+                    continue
+                marked.append(Box(id=zone.id, u_m=(u0, u1), v_m=(v0, v1)))
+                problems.append(f"牆面 {wall}：這一刀會把框外 u {u0:.3f}–{u1:.3f}、v {v0:.3f}–{v1:.3f} 公尺那一塊從「{old_source}」"
+                                f"換成「{new_source}」的材料或做法（舊的分界離新框不到最小邊 {MIN_SIDE_M:g} 公尺，切不出那一條）；"
+                                f"請把框邊對齊舊的分界，或離開至少 {MIN_SIDE_M:g} 公尺")
+    if problems:
+        raise ZoneCutError("；".join(problems), problems, outside=marked)
+
+
 def _inherited(result: FillResult, rectangles: Sequence[MaterialBox],
                whole: dict[str, object]) -> dict[str, tuple[str, dict[str, object]]]:
-    """畫框與尺寸調整用同一份歸屬：原來畫的框認代號，自動補滿的框認中心所在的原區。"""
+    """畫框與尺寸調整用同一份歸屬：原來畫的框認代號；自動補滿的框蓋到切之前的自動區就認那一區（``_kept_apart`` 併格就是
+    照它併的，一塊裡每一格的材料與做法都一樣），整塊都在搬走、改小或刪掉的框空出來的地方才認中心所在的原區。
+    修前一律認中心：框改小或刪掉，空出來的地方跟旁邊的自動區併成一塊、中心落在舊框裡，整塊連框外那一區都換成舊框的材料
+    （逐塊審主線第五步複審第三輪：框 u 1–3 改成 2.5–3，從沒動過的 u 0–1 也從 12000 變 20000）。"""
     old = {box.id: material for box, material in rectangles}
+    fills = [(box, material) for box, material in rectangles if is_fill_id(box.id)]
     sources = {}
     for zone in result.zones:
         if zone.id not in result.filled_ids and zone.id in old:
             sources[zone.id] = (zone.id, old[zone.id])
+            continue
+        overlapping = [(box, material) for box, material in fills
+                       if min(zone.u_m[1], box.u_m[1]) - max(zone.u_m[0], box.u_m[0]) > EDGE_MERGE_TOL
+                       and min(zone.v_m[1], box.v_m[1]) - max(zone.v_m[0], box.v_m[0]) > EDGE_MERGE_TOL]
+        if zone.id in result.filled_ids and overlapping:
+            box, material = max(overlapping, key=lambda item: (min(zone.u_m[1], item[0].u_m[1]) - max(zone.u_m[0], item[0].u_m[0]))
+                                * (min(zone.v_m[1], item[0].v_m[1]) - max(zone.v_m[0], item[0].v_m[0])))
+            sources[zone.id] = (box.id, material)
         else:
             sources[zone.id] = _source_at(rectangles, sum(zone.u_m) / 2, sum(zone.v_m) / 2, whole)
     return sources
@@ -349,6 +409,7 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
                     f"比最小邊 {MIN_SIDE_M:g} 公尺還窄；請把畫的框貼齊牆邊或鄰框，或離開至少 {MIN_SIDE_M:g} 公尺" for box in thin]
         raise ZoneCutError("；".join(problems), problems, thin)
     sources = _inherited(result, previous, whole)
+    _refuse_outside_changes(wall, result, previous, whole, sources, drawn, settings.get(wall) if settings else None)
     zones: list[dict[str, object]] = []
     inherited: dict[str, str] = {}
     for zone in result.zones:
@@ -670,7 +731,7 @@ async def zone_cut(request: Request) -> Response:
         return JSONResponse(cut_wall(body.scheme, body.wall, body.boxes, body.zone_settings))
     except ZoneCutError as exc:
         return JSONResponse({"error": str(exc), "problems": [{"text": text} for text in exc.problems],
-                             "thin": [{"u_m": list(box.u_m), "v_m": list(box.v_m)} for box in exc.thin]},
+                             "thin": [{"u_m": list(box.u_m), "v_m": list(box.v_m)} for box in (*exc.thin, *exc.outside)]},
                             status_code=400)
 
 

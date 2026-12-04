@@ -4,7 +4,7 @@
 ``e^(+jωt)``、``A = K - k²M + jωρ Σ_l (B_l / Z_l)``、右側是音源點 P2 基底值乘 ``4π``。
 差別只在邊界：長方體每面一個牆名，這裡每個材料圖層一份邊界質量 ``B_l``，``None`` 表示硬牆。
 
-求解用 PARDISO（跟長方體那一路同一個），模態用 scipy 的位移反轉 Lanczos（ARPACK）。
+求解跟長方體那一路同一個逐頻分解（處理器 PARDISO 或顯卡，見 :mod:`aosr.physics.fem_sweep`），模態用 scipy 的位移反轉 Lanczos（ARPACK）。
 物理量（聲速、密度）一律由呼叫端傳入。
 """
 from __future__ import annotations
@@ -20,9 +20,9 @@ from scipy.sparse.linalg import eigsh
 from skfem import Basis, ElementTetP2, FacetBasis, MeshTet, asm
 from skfem.models.poisson import laplace, mass
 
-from aosr import runtime
 from aosr.geometry.room_shell_mesh import ShellMesh
 from aosr.physics.fem_helmholtz import P2_PRODUCT_INTEGRATION_ORDER, POINT_SOURCE_STRENGTH
+from aosr.physics.fem_sweep import FrequencySweep, open_sweep
 
 Vec3 = tuple[float, float, float]
 Impedance = float | complex
@@ -132,21 +132,20 @@ def solve_shell_responses(
     impedances = _checked(layer_impedances, operators, frequencies_hz)
     load = np.array(POINT_SOURCE_STRENGTH * _probe(operators, source).toarray().ravel(), dtype=np.complex128)
     probes = [_probe(operators, point) for point in receivers]
-    runtime.preload_mkl()
-    runtime.set_pardiso_threads()
-    from pydiso.mkl_solver import MKLPardisoSolver
-
     result = np.zeros((len(frequencies_hz), len(receivers)), dtype=np.complex128)
     pattern = _Pattern(operators.stiffness, operators.mass, operators.layer_mass)
-    solver = None
-    for row_index, frequency in enumerate(frequencies_hz):
-        row_impedances = {name: row[row_index] for name, row in impedances.items()}
-        system = pattern.system(row_impedances, float(frequency), density_kg_m3, sound_speed_m_s)
-        if solver is None:
-            solver = MKLPardisoSolver(system, matrix_type="complex_symmetric", factor=False)
-        solver.refactor(system)
-        pressure = solver.solve(load)
-        result[row_index] = [complex((probe @ pressure)[0]) for probe in probes]
+    sweep: FrequencySweep | None = None
+    try:
+        for row_index, frequency in enumerate(frequencies_hz):
+            row_impedances = {name: row[row_index] for name, row in impedances.items()}
+            system = pattern.system(row_impedances, float(frequency), density_kg_m3, sound_speed_m_s)
+            if sweep is None:
+                sweep = open_sweep(system)
+            [pressure] = sweep.solve(system, [load], float(frequency))
+            result[row_index] = [complex((probe @ pressure)[0]) for probe in probes]
+    finally:
+        if sweep is not None:
+            sweep.close()
     return result
 
 
@@ -169,23 +168,22 @@ def solve_shell_responses_many[SourceKey: Hashable, ReceiverKey: Hashable](
     loads = {name: np.array(POINT_SOURCE_STRENGTH * _probe(operators, point).toarray().ravel(), dtype=np.complex128)
              for name, point in sources.items()}
     probes = {name: _probe(operators, point) for name, point in receivers.items()}
-    runtime.preload_mkl()
-    runtime.set_pardiso_threads()
-    from pydiso.mkl_solver import MKLPardisoSolver
-
     rows: dict[tuple[SourceKey, ReceiverKey], list[complex]] = {(s, r): [] for s in sources for r in receivers}
     pattern = _Pattern(operators.stiffness, operators.mass, operators.layer_mass)
-    solver = None
-    for index in indices:
-        row_impedances = {name: row[index] for name, row in impedances.items()}
-        system = pattern.system(row_impedances, float(frequencies_hz[index]), density_kg_m3, sound_speed_m_s)
-        if solver is None:
-            solver = MKLPardisoSolver(system, matrix_type="complex_symmetric", factor=False)
-        solver.refactor(system)
-        for source, load in loads.items():
-            pressure = solver.solve(load)
-            for receiver, probe in probes.items():
-                rows[source, receiver].append(complex((probe @ pressure)[0]))
+    sweep: FrequencySweep | None = None
+    try:
+        for index in indices:
+            row_impedances = {name: row[index] for name, row in impedances.items()}
+            system = pattern.system(row_impedances, float(frequencies_hz[index]), density_kg_m3, sound_speed_m_s)
+            if sweep is None:
+                sweep = open_sweep(system)
+            solutions = sweep.solve(system, list(loads.values()), float(frequencies_hz[index]))
+            for source, pressure in zip(loads, solutions, strict=True):
+                for receiver, probe in probes.items():
+                    rows[source, receiver].append(complex((probe @ pressure)[0]))
+    finally:
+        if sweep is not None:
+            sweep.close()
     return {pair: tuple(values) for pair, values in rows.items()}
 
 

@@ -46,18 +46,19 @@ from aosr.gui.input_setup import current_posture, mode_ears, mode_ranges
 from aosr.gui.gradient_jobs import (
     REPO_ROOT, SEARCH_UNIT_PREFIX, ActionRefused, LaunchFailed, Launcher, tail_lines, write_text_atomic,
 )
-from aosr.gui.material_editor import plain_error
+from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
 from aosr.gui.plan_view import plan_outline
 from aosr.gui.room_search import RoomSearchRefused, room_curve, room_rows, room_search_settings, stage_one_snapshot
 from aosr.gui.search_exec import Chain, ChainStep, StepName
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
 from aosr.gui.wall_words import front_wall_guess
-from aosr.gui.zone_design import NAME
+from aosr.gui.zone_design import NAME, read_design
+from aosr.materials.library import LibraryEntry, full_library
 from aosr.reporting.evaluation import purpose_settings
 from aosr.reporting.scheme import RoomPlacement, Scheme, project_facing, scheme_from_document, speaker_pair_ids
 from aosr.reporting.validation import SchemeValidationError
-from aosr.runtime import child_process_env
+from aosr.runtime import FemCompute, child_process_env
 from aosr.scoring.receiver_set import ReceiverRole
 from aosr.search.labels import SEAT_LOCKED_NOTE, speaker_setup_text
 from aosr.search.layout import cloud_tilt_stored
@@ -211,7 +212,9 @@ class SearchJobs:
 
     def __init__(self, data_dir: Path, *, launcher: Launcher, engine_commit: str, capabilities: Path,
                  scheme_lock: AbstractContextManager[object], others: Callable[[], str | None] = lambda: None,
-                 python: str = sys.executable) -> None:
+                 python: str = sys.executable, fem: Callable[[], FemCompute] | None = None) -> None:
+        # 低頻有限元素用哪個裝置（#1639）：每開一步現讀網頁那一個設定，經環境交給搜尋行程，由它排分片。
+        self.fem = fem
         self.data_dir = data_dir.resolve()
         self.root = self.data_dir / JOBS_DIR
         self.root.mkdir(parents=True, exist_ok=True)
@@ -467,7 +470,8 @@ class SearchJobs:
         job = job.model_copy(update={"steps": (*job.steps, step)})
         self._save(job)
         try:
-            self.launcher.launch(step.unit, argv, env=child_process_env(threads=1), cwd=REPO_ROOT)
+            self.launcher.launch(step.unit, argv, env=child_process_env(threads=1, fem=None if self.fem is None else self.fem()),
+                                 cwd=REPO_ROOT)
         except (LaunchFailed, OSError) as error:
             write_exit(steps_dir / f"{index}.exit.json", StepExit(exit_code=None, error=str(error), finished_at=time.time()))
             raise LaunchFailed(str(error)) from error
@@ -527,7 +531,17 @@ class SearchJobs:
         _, scheme = self.inputs(scheme_id)
         try:
             settings = room_search_settings(scheme, body, today=datetime.date.today())
-            snapshot = stage_one_snapshot(scheme)
+            # 第一階段用這間房自己的牆（老闆 12-04）：認門窗要材料庫、認原牆要設計設定（讀不進來就停，不猜）。
+            try:
+                library: tuple[LibraryEntry, ...] = tuple(full_library(user_library_path(self.data_dir)))
+            except (OSError, ValueError) as error:
+                # 只比內建會把自製門窗當成牆換掉、悄悄算錯房間：讀不進來就停（同設計設定）。
+                raise RoomSearchRefused(f"材料庫讀不進來，認不出哪幾塊是門窗：{_plain(error)}") from error
+            try:
+                design = read_design(self.data_dir, scheme.scheme_id)
+            except (OSError, ValueError) as error:
+                raise RoomSearchRefused(f"設計設定讀不進來，認不出哪一塊是原牆：{_plain(error)}") from error
+            snapshot = stage_one_snapshot(scheme, library=library, settings=design)
         except RoomSearchRefused as error:
             raise SettingsRefused(str(error)) from error
         return self._start(scheme_id, snapshot.model_dump_json(), snapshot, settings)
