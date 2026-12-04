@@ -15,6 +15,7 @@ from numpy.typing import NDArray
 
 from aosr import runtime
 from aosr.config.paths import config_path
+from aosr.geometry.room_shell import RoomShell
 from aosr.reporting import room_shell_run
 from tests.engine.test_room_shell import good_room
 
@@ -45,3 +46,29 @@ def test_a_silent_low_frequency_result_is_not_written_as_done(monkeypatch: pytes
         code = None
     assert code != 0
     assert not out.exists() or _finite_json(out.read_text(encoding="utf-8"))
+
+
+def run_main(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, room: RoomShell) -> tuple[int | str, Path]:
+    """照網頁起子行程那樣叫 main（讀檔換成直接給 ``room``、不改這個考卷行程的 JAX 全域設定）；回離開碼與結果檔路徑。
+    main 自己把錯丟出來（子行程會帶著 Python 的追蹤訊息結束）時，回「丟出 <種類>」那一句。"""
+    monkeypatch.setattr(room_shell_run, "read_rhino_room", lambda *_args: room)
+    monkeypatch.setattr(runtime, "configure_calculation_jax", lambda: None)
+    snapshot, out = tmp_path / "snapshot.json", tmp_path / "out" / "result.json"
+    snapshot.write_text(json.dumps({"model_path": "unused.3dm", "material_by_layer": {}}), encoding="utf-8")
+    try:
+        return room_shell_run.main([str(snapshot), "--out", str(out), "--engine-commit", "a" * 40,
+                                    "--capabilities", str(config_path("capabilities.toml")), "--max-frequency-hz", "20"]), out
+    except ValueError as exc:
+        return f"丟出 {type(exc).__name__}", out
+
+
+def test_a_silent_result_tells_the_page_one_plain_sentence(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                                           capsys: pytest.CaptureFixture[str]) -> None:
+    """協調方追加（R2-03 那一句上得了畫面）：網頁把子行程錯誤輸出的最後幾行原樣顯示（gui/room_model.py 的 job）。
+    算不了的原因要只是那一句白話、非零離開、不寫結果檔；修前 main 不接 run 丟的錯，使用者看到的是 Python 追蹤訊息的尾巴。"""
+    monkeypatch.setattr(room_shell_run, "solve_shell_responses", _silent)
+    code, out = run_main(monkeypatch, tmp_path, good_room())
+    err = capsys.readouterr().err.strip()
+    assert isinstance(code, int) and code != 0, code
+    assert err == "喇叭 1 到主聽位的聲壓有頻點算出零或不是有限的數，這一份不寫出結果", err
+    assert "Traceback" not in err and "ValueError" not in err and not out.exists()

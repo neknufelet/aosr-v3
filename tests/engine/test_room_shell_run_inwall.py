@@ -5,12 +5,15 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from aosr.geometry.room_shell import Placement, RoomShell
 from aosr.reporting import room_shell_run
+from aosr.reporting.room_shell_high_run import MIN_SPEAKER_SEAT_M
 from tests.engine.test_room_shell import good_room
+from tests.engine.test_room_shell_run_finite import run_main
 
 _SMALL_MESH_HZ = 20.0
 
@@ -37,3 +40,17 @@ def test_a_speaker_on_the_main_seat_is_refused_like_the_high_lane(monkeypatch: p
     on_seat = Placement("SPK_BOOKSHELF", room.seats[0].position, (1.0, 0.0, 0.0))
     with pytest.raises(ValueError, match="喇叭 1"):
         _run(monkeypatch, replace(room, speakers=(on_seat,)))
+
+
+def test_a_speaker_on_the_main_seat_tells_the_page_how_to_fix_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                                                 capsys: pytest.CaptureFixture[str]) -> None:
+    """協調方追加（R2-04 那一句上得了畫面）：網頁把子行程錯誤輸出的最後幾行原樣顯示（gui/room_model.py 的 job）。
+    拒算的原因要只是那一句白話（點名喇叭、講怎麼改）、非零離開、不寫結果檔；修前 main 不接 run 丟的錯，
+    使用者看到的是 Python 追蹤訊息的尾巴（File …、ValueError: …）。"""
+    room = good_room()
+    on_seat = Placement("SPK_BOOKSHELF", room.seats[0].position, (1.0, 0.0, 0.0))
+    code, out = run_main(monkeypatch, tmp_path, replace(room, speakers=(on_seat,)))
+    err = capsys.readouterr().err.strip()
+    assert isinstance(code, int) and code != 0, code
+    assert err == f"喇叭 1 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開", err
+    assert "Traceback" not in err and "ValueError" not in err and not out.exists()
