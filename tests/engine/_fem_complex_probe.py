@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections import defaultdict
 from contextlib import AbstractContextManager, ExitStack
 from dataclasses import replace
 from pathlib import Path
@@ -74,9 +75,10 @@ def _forbidden(*args: object, **kwargs: object) -> None:
 def _formal_energies(
     rows: fem.FrequencyWallImpedances | None = None, *, batched: bool = True,
 ) -> dict[tuple[str, str], tuple[float, ...]]:
-    """保留正式準備與求解；只省略與本題無關的鏡像接合。
+    """保留正式準備與求解；只省略與本題無關的鏡像接合（逐對報表與密軸早期那一條整批鏡像法都換掉）。
 
     Scene 尚未開放構造，故構造只注入已求值的內部有限元素欄，其餘準備照真跑。
+    密軸早期整批是陣列算（JAX，老闆 12-04 高頻改整批算），不屬於有限元素；這裡守的是有限元素那一段不碰 JAX。
     """
     original = batch._prepare
 
@@ -88,10 +90,15 @@ def _formal_energies(
         return shared if rows is None else replace(shared, fem_wall_impedances=rows)
 
     def pair(shared: batch._Shared, source: Point, receiver: Point,
-             fem_energy: tuple[float, ...]) -> tuple[float, ...]:
+             fem_energy: tuple[float, ...], dense_early: object, dense_notes: object) -> tuple[float, ...]:
         return fem_energy
 
-    with patch.object(batch, '_prepare', prepare), patch.object(batch, '_pair_report', pair):
+    def no_dense(shared: batch._Shared, sources: object, receivers: object
+                 ) -> tuple[defaultdict[object, None], dict[object, object]]:
+        return defaultdict(lambda: None), {}
+
+    with patch.object(batch, '_prepare', prepare), patch.object(batch, '_pair_report', pair), \
+            patch.object(batch, '_dense_early', no_dense):
         values = batch.solve_reports(source_model=SOURCE_MODEL, room=ROOM,
             sources=_points('sources'), receivers=_points('receivers'),
             density_kg_m3=RHO, sound_speed_m_s=SPEED, impedance_by_wall=_walls(),
