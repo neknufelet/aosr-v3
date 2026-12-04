@@ -12,9 +12,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
+import pytest
 from playwright.sync_api import Browser
 
-from aosr.gui.zone_edit import CutBox, MirrorChange, ZoneCut, cut_mirrored, cut_wall
+from aosr.gui.zone_edit import CutBox, MirrorChange, ZoneCut, ZoneCutError, cut_mirrored, cut_wall
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_symmetry_room import symmetry_document
 from tests.engine.test_gui_browser import browser as browser
@@ -172,14 +173,17 @@ def test_the_page_keeps_the_mode_and_cap_of_a_corner_outside_a_new_box(tmp_path:
 
 
 def test_a_box_near_an_old_boundary_between_two_fill_zones_still_cuts() -> None:
-    """Fable 審 #1468 包 5–7 第 1 條（12-02）：兩個自動區的界線（v 1.5）離新框下緣只有 10 公分（或差一點點就貼齊）。
-    沿界線切開會剩一條不到最小邊的窄條，修前（只認中心）切得下去，第一版修補卻整個拒收；那一條窄的照中心認就好。"""
+    """Fable 審 #1468 包 5–7 第 1 條（12-02）：兩個自動區的界線（v 1.5）離新框下緣差一點點就貼齊：照切，那一絲照中心認。
+    離 10 公分時那一條 v 1.5–1.6（整排 4 m 長）切不出來、照中心認就是把框外 30000 默默換成 20000——逐塊審主線第五步
+    Astra 高 H1 把它判成錯：改成拒收、點名那一條（見 test_zone_cut_refuses_outside_change）。"""
     room = symmetry_document({"y0": [("k", (3.0, 4.0), (1.5, 2.7))]})
     _set(room, "y0", "auto1", impedance=20000.0)
     _set(room, "y0", "auto2", impedance=30000.0)
     drawn = CutBox(id="m", u_m=(4.0, 5.0), v_m=(0.0, 0.5))
     _zones(room, "y0")[:] = cast(list[Doc], cut_wall(room, "y0", [drawn])["zones"])   # 刪掉 k、另畫 m：兩個自動區上下相鄰
-    for bottom in (1.6, 1.5 + 1e-9):
+    with pytest.raises(ZoneCutError, match="v 1.500–1.600"):
+        cut_wall(room, "y0", [drawn, CutBox(id="z", u_m=(0.5, 1.3), v_m=(1.6, 2.2))])
+    for bottom in (1.5 + 1e-9,):
         cut = cut_wall(room, "y0", [drawn, CutBox(id="z", u_m=(0.5, 1.3), v_m=(bottom, 2.2))])
         zones = cast(list[Doc], cut["zones"])
         assert {str(zone.get("id")) for zone in zones} >= {"m", "z"}, bottom

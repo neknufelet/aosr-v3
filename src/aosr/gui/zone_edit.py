@@ -246,6 +246,52 @@ def _kept_apart(result: FillResult, rectangles: Sequence[MaterialBox], whole: di
     return FillResult(zones=(*drawn, *filled), filled_ids=tuple(box.id for box in filled), problems=())
 
 
+def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[MaterialBox], whole: dict[str, object],
+                            sources: Mapping[str, tuple[str, dict[str, object]]], drawn: Sequence[Box],
+                            settings: Mapping[str, object] | None) -> None:
+    """新框與舊畫框以外的地方，材料、散射與做法都要跟切之前一樣（逐塊審主線第五步 Astra 高 H1）。補滿時離新框不到最小邊的
+    舊分界不切（不然剩一條窄條），那一條照中心所在的原區認：兩邊不一樣就是默默換掉框外的東西（修前右上 0.2 m² 從 15000 變
+    12000、做法與深度上限也跟著掉）。這種一刀就拒收，點名哪一塊、標出位置；舊分界兩邊一樣、或只差浮點那一絲的照切。"""
+    autos = [(box, surface) for box, surface in rectangles if is_fill_id(box.id)]
+    if not autos:
+        return
+    kept = [box for box, _ in rectangles if not is_fill_id(box.id)] + list(drawn)
+
+    def key(source: str, surface: dict[str, object]) -> str:
+        setting = settings.get(source) if settings else None
+        return json.dumps([surface, setting], sort_keys=True, ensure_ascii=False, default=str)
+
+    def lines(low: float, high: float, edges: Iterable[float]) -> list[float]:
+        return sorted({low, high, *(edge for edge in edges if low < edge < high)})
+
+    problems: list[str] = []
+    marked: list[Box] = []
+    for zone in result.zones:
+        if zone.id not in result.filled_ids:
+            continue
+        new_source, new_surface = sources[zone.id]
+        us = lines(*zone.u_m, (edge for box, _ in autos for edge in box.u_m))
+        us = lines(*zone.u_m, (*us, *(edge for box in kept for edge in box.u_m)))
+        vs = lines(*zone.v_m, (edge for box, _ in autos for edge in box.v_m))
+        vs = lines(*zone.v_m, (*vs, *(edge for box in kept for edge in box.v_m)))
+        for u0, u1 in zip(us, us[1:]):
+            for v0, v1 in zip(vs, vs[1:]):
+                if u1 - u0 <= EDGE_MERGE_TOL or v1 - v0 <= EDGE_MERGE_TOL:
+                    continue
+                u, v = (u0 + u1) / 2, (v0 + v1) / 2
+                if any(box.u_m[0] <= u <= box.u_m[1] and box.v_m[0] <= v <= box.v_m[1] for box in kept):
+                    continue
+                old_source, old_surface = _source_at(rectangles, u, v, whole)
+                if key(old_source, old_surface) == key(new_source, new_surface):
+                    continue
+                marked.append(Box(id=zone.id, u_m=(u0, u1), v_m=(v0, v1)))
+                problems.append(f"牆面 {wall}：這一刀會把框外 u {u0:.3f}–{u1:.3f}、v {v0:.3f}–{v1:.3f} 公尺那一塊從「{old_source}」"
+                                f"換成「{new_source}」的材料或做法（舊的分界離新框不到最小邊 {MIN_SIDE_M:g} 公尺，切不出那一條）；"
+                                f"請把框邊對齊舊的分界，或離開至少 {MIN_SIDE_M:g} 公尺")
+    if problems:
+        raise ZoneCutError("；".join(problems), problems, marked)
+
+
 def _inherited(result: FillResult, rectangles: Sequence[MaterialBox],
                whole: dict[str, object]) -> dict[str, tuple[str, dict[str, object]]]:
     """畫框與尺寸調整用同一份歸屬：原來畫的框認代號，自動補滿的框認中心所在的原區。"""
@@ -349,6 +395,7 @@ def cut_wall(document: dict[str, object], wall: WallName, boxes: Sequence[CutBox
                     f"比最小邊 {MIN_SIDE_M:g} 公尺還窄；請把畫的框貼齊牆邊或鄰框，或離開至少 {MIN_SIDE_M:g} 公尺" for box in thin]
         raise ZoneCutError("；".join(problems), problems, thin)
     sources = _inherited(result, previous, whole)
+    _refuse_outside_changes(wall, result, previous, whole, sources, drawn, settings.get(wall) if settings else None)
     zones: list[dict[str, object]] = []
     inherited: dict[str, str] = {}
     for zone in result.zones:
