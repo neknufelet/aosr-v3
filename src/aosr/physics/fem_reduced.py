@@ -42,6 +42,8 @@ from aosr.physics.fem_helmholtz import _check_impedance as check_impedance
 from aosr.physics.fem_helmholtz import _checked_impedances as checked_wall_impedances
 from aosr.physics.fem_full_pattern import ShoeboxPattern, shoebox_coefficients
 from aosr.physics.fem_shell import ShellOperators, _Pattern, assemble_shell_operators
+# 殘差式子住 fem_sweep（#1639 顯卡修正共用）；這裡照舊拿得到。
+from aosr.physics.fem_sweep import relative_residual as relative_residual
 
 if TYPE_CHECKING:
     from pydiso.mkl_solver import MKLPardisoSolver
@@ -579,13 +581,6 @@ class FullSolver:
                 raise RuntimeError(f"完整解殘差失常：{frequency_hz} Hz、喇叭 {name}、相對殘差 {residual}")
             rows.append(solution)
         return np.asarray(rows, dtype=np.complex128)
-
-
-def relative_residual(system: csr_matrix[np.complex128], solution: NDArray[np.complex128],
-                      load: NDArray[np.complex128]) -> float:
-    """直接形成 ``b − A u`` 再取範數比；不用 Gram 平方差那種會相消的寫法。"""
-    product = np.asarray(system @ solution, dtype=np.complex128)
-    return float(np.linalg.norm(load - product) / np.linalg.norm(load))
 
 
 def snapshot_basis(snapshots: Sequence[NDArray[np.complex128]], cutoff: float) -> NDArray[np.float64]:

@@ -1,0 +1,196 @@
+"""低頻有限元素「每頻分解一次、一次解好幾個右側」的兩個實作：處理器與顯卡（#1639）。
+
+- 處理器：pydiso（MKL PARDISO）雙精度，同一個物件每頻 ``refactor``，右側逐一一維解——跟改之前同一串呼叫，
+  所以單緒時逐位不變；核心數由 :func:`aosr.runtime.fem_compute` 決定（沒設＝舊的單緒）。
+- 顯卡：cuDSS 單精度分解（:func:`aosr.physics.fem_full_gpu.nvmath_factor`，第一頻 plan、之後 ``reset_operands``），
+  全部右側一次解，再在處理器上用雙精度殘差修正到既有的 ``full_solve_max_relative_residual``（跟建替身同一個上限、
+  同一個修正迴圈 :func:`refine_to_limit`）；修不到、出現非有限數就報錯。顯卡不能用就丟 :class:`FemDeviceUnavailable`，
+  不退回處理器。
+
+組裝矩陣、錨定非零位置、取座位都留在呼叫端；這裡只管「這一頻的矩陣、這幾個右側 → 這幾個解」。
+顯卡選用依賴（nvmath）只在真的選顯卡時才用 ``import_module`` 載入：它不在雲端裝的那一組裡，
+也跟執行緒數一樣不進物理身分（裝置不改算式，只改最後幾位；用了哪個裝置另記在分片與結果裡）。
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Sequence
+from importlib import import_module
+from typing import TYPE_CHECKING, Protocol, cast
+
+import numpy as np
+from numpy.typing import NDArray
+from scipy.sparse import csr_matrix
+
+from aosr import runtime
+from aosr.config.fem_reduced import load_reduced_model_settings
+from aosr.config.paths import config_path
+
+if TYPE_CHECKING:
+    from pydiso.mkl_solver import MKLPardisoSolver
+
+# 2026-11-07：109 房 105,462 自由度實測 1–2 步；沿用實驗的 10 步保護上限。
+# 這是失敗截止次數，不是精度門檻；收解仍只看既有 full_solve_max_relative_residual。
+MAX_REFINEMENT_STEPS = 10
+
+
+class SinglePrecisionFactor(Protocol):
+    """可替換的單精度分解器；操作順序與 nvmath DirectSolver 相同。"""
+
+    def plan(self) -> None: ...
+    def reset_operands(self, *, a: csr_matrix[np.complex64] | None = None,
+                       b: NDArray[np.complex64] | None = None) -> None: ...
+    def factorize(self) -> None: ...
+    def solve(self) -> NDArray[np.complex64]: ...
+    def free(self) -> None: ...
+
+
+FactorFactory = Callable[[csr_matrix[np.complex64], NDArray[np.complex64]], SinglePrecisionFactor]
+
+
+class FemDeviceUnavailable(RuntimeError):
+    """選了顯卡但顯卡（或它的套件）用不了；呼叫端照實報錯，不改用處理器。"""
+
+
+def relative_residual(system: csr_matrix[np.complex128], solution: NDArray[np.complex128],
+                      load: NDArray[np.complex128]) -> float:
+    """直接形成 ``b − A u`` 再取範數比；跟 :func:`aosr.physics.fem_reduced.relative_residual` 同一條式子。"""
+    product = np.asarray(system @ solution, dtype=np.complex128)
+    return float(np.linalg.norm(load - product) / np.linalg.norm(load))
+
+
+def refine_to_limit(system: csr_matrix[np.complex128], loads: NDArray[np.complex128],
+                    solution: NDArray[np.complex128], factor: SinglePrecisionFactor, *, limit: float,
+                    frequency_hz: float, names: Sequence[str]) -> tuple[NDArray[np.complex128], int]:
+    """單精度解交進來，雙精度殘差修正到每一欄都 ≤ ``limit``；回（解, 修了幾步）。
+
+    ``loads``／``solution`` 是 (自由度, 右側數)；``factor`` 已分解好這一頻、第 0 步的解已解過。
+    每一步把全部欄的殘差除以同一個最大值、轉單精度再解一次；非有限數或修滿 :data:`MAX_REFINEMENT_STEPS` 步還超過就報錯。
+    """
+    for steps in range(MAX_REFINEMENT_STEPS + 1):
+        residuals = [relative_residual(system, solution[:, i], loads[:, i]) for i in range(loads.shape[1])]
+        for name, residual in zip(names, residuals, strict=True):
+            if not math.isfinite(residual) or (steps == MAX_REFINEMENT_STEPS and residual > limit):
+                raise RuntimeError(f"完整解殘差失常：{frequency_hz} Hz、喇叭 {name}、相對殘差 {residual}")
+        if all(residual <= limit for residual in residuals):
+            return solution, steps
+        residual_vector = loads - np.asarray(system @ solution, dtype=np.complex128)
+        scale = float(np.max(np.abs(residual_vector)))
+        factor.reset_operands(b=np.asfortranarray((residual_vector / scale).astype(np.complex64)))
+        solution = solution + scale * np.asarray(factor.solve(), dtype=np.complex128)
+    raise RuntimeError("完整解修正未收斂")
+
+
+class FrequencySweep(Protocol):
+    """一頻一個矩陣、好幾個一維右側，回同樣次序的一維解（complex128）。"""
+
+    @property
+    def device(self) -> runtime.FemDevice: ...
+    def solve(self, system: csr_matrix[np.complex128], loads: Sequence[NDArray[np.complex128]],
+              frequency_hz: float) -> list[NDArray[np.complex128]]: ...
+    def close(self) -> None: ...
+
+
+class CpuSweep:
+    """pydiso 雙精度：建構時錨定（``factor=False``），每頻 ``refactor``，右側逐一一維解（整塊解會改最後一位）。"""
+
+    device: runtime.FemDevice = "cpu"
+
+    def __init__(self, anchor: csr_matrix[np.complex128], *, threads: int) -> None:
+        runtime.preload_mkl()
+        runtime.set_pardiso_threads(threads)
+        from pydiso.mkl_solver import MKLPardisoSolver as solver_type
+
+        self._solver: MKLPardisoSolver = solver_type(anchor, matrix_type="complex_symmetric", factor=False)
+
+    def solve(self, system: csr_matrix[np.complex128], loads: Sequence[NDArray[np.complex128]],
+              frequency_hz: float) -> list[NDArray[np.complex128]]:
+        self._solver.refactor(system)
+        return [self._solver.solve(load) for load in loads]
+
+    def close(self) -> None:
+        """pydiso 物件由回收器釋放；留這一格讓兩個實作同一個收尾寫法。"""
+
+
+def _nvmath_factory() -> FactorFactory:
+    """真的選了顯卡才載入顯卡那一支（它再載入 nvmath）；套件不在就是顯卡用不了。"""
+    try:
+        module = import_module("aosr.physics.fem_full_gpu")
+    except ImportError as exc:
+        raise FemDeviceUnavailable(f"顯卡不能用：載入顯卡分解器失敗（{exc}）") from exc
+    return cast(FactorFactory, module.nvmath_factor)
+
+
+class GpuSweep:
+    """cuDSS 單精度分解＋處理器雙精度修正；第一頻 plan，之後只換數值。非零位置跟第一頻不同就停。"""
+
+    device: runtime.FemDevice = "gpu"
+
+    def __init__(self, *, max_relative_residual: float, factor_factory: FactorFactory | None = None) -> None:
+        self._factory = factor_factory
+        self._limit = max_relative_residual
+        self._factor: SinglePrecisionFactor | None = None
+        self._anchor: csr_matrix[np.complex128] | None = None
+        self._closed = False
+        self.refinement_steps: list[int] = []
+
+    def _factorized(self, system: csr_matrix[np.complex128], loads: NDArray[np.complex128]) -> SinglePrecisionFactor:
+        if self._closed:
+            raise RuntimeError("顯卡求解器已關閉")
+        a, b = system.astype(np.complex64), np.asfortranarray(loads.astype(np.complex64))
+        if self._factor is None:
+            factory = self._factory if self._factory is not None else _nvmath_factory()
+            try:
+                self._factor = factory(a, b)
+                self._factor.plan()
+            except FemDeviceUnavailable:
+                raise
+            except Exception as exc:
+                self.close()
+                raise FemDeviceUnavailable(f"顯卡不能用：建顯卡分解器失敗（{type(exc).__name__}: {exc}）") from exc
+            self._anchor = system.copy()
+        else:
+            anchor = self._anchor
+            if anchor is None or not (system.shape == anchor.shape and np.array_equal(system.indptr, anchor.indptr)
+                                      and np.array_equal(system.indices, anchor.indices)):
+                raise ValueError("有限元素矩陣非零位置與錨定矩陣不同")
+            self._factor.reset_operands(a=a, b=b)
+        self._factor.factorize()
+        return self._factor
+
+    def solve(self, system: csr_matrix[np.complex128], loads: Sequence[NDArray[np.complex128]],
+              frequency_hz: float) -> list[NDArray[np.complex128]]:
+        if not loads:
+            return []
+        block = np.asfortranarray(np.stack([np.asarray(load, dtype=np.complex128) for load in loads], axis=1))
+        factor = self._factorized(system, block)
+        solution = np.asarray(factor.solve(), dtype=np.complex128).reshape(block.shape)
+        solution, steps = refine_to_limit(system, block, solution, factor, limit=self._limit,
+                                          frequency_hz=frequency_hz, names=[f"右側 {i}" for i in range(len(loads))])
+        self.refinement_steps.append(steps)
+        return [np.ascontiguousarray(solution[:, i]) for i in range(len(loads))]
+
+    def close(self) -> None:
+        """釋放顯卡資源；成功、失敗都由擁有者在區段結束時呼叫。"""
+        self._closed = True
+        if self._factor is not None:
+            factor, self._factor = self._factor, None
+            factor.free()
+
+
+def full_solve_limit() -> float:
+    """顯卡修正的收解上限：沿用建替身完整解那一格（``fem_reduced.toml``），這裡不另立數字。"""
+    return load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
+
+
+def open_sweep(anchor: csr_matrix[np.complex128], *, compute: runtime.FemCompute | None = None,
+               factor_factory: FactorFactory | None = None) -> FrequencySweep:
+    """照這個行程的裝置設定開一個求解器；``compute`` 不給就讀 :func:`aosr.runtime.fem_compute`。
+
+    處理器那一路用 ``anchor`` 錨定（呼叫端決定錨哪一頻）；顯卡那一路錨第一個真的解的矩陣。
+    ``factor_factory`` 只給考卷換掉真的顯卡分解器。
+    """
+    chosen = runtime.fem_compute() if compute is None else compute
+    if chosen.device == "gpu":
+        return GpuSweep(max_relative_residual=full_solve_limit(), factor_factory=factor_factory)
+    return CpuSweep(anchor, threads=chosen.cpu_cores)
