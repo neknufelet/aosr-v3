@@ -88,16 +88,30 @@ def _check_seat_positions(scheme: Scheme) -> None:
                          "上點在主位上方，左點在面向前點時的左手邊")
 
 
-def wall_assumption_text(scheme: Scheme) -> str:
+def _wall_multiple(scheme: Scheme) -> float:
     """以方案自己的空氣條件現算阻抗倍數，不在程式寫基準材料數值。"""
     check_stage_one_prerequisites(scheme)
     walls = scheme.scene.impedance_pa_s_per_m_by_wall
     if walls is None:
         raise ValueError("缺少六面固定阻抗")
-    multiple = next(iter(walls.values())) / (scheme.scene.density_kg_m3 * scheme.scene.sound_speed_m_s)
+    return next(iter(walls.values())) / (scheme.scene.density_kg_m3 * scheme.scene.sound_speed_m_s)
+
+
+def _wall_sentence(multiple_text: str) -> str:
+    return f"在這個牆面假設下：六面同一個頻率無關實數阻抗 {multiple_text} ρc（ρc 是空氣特性阻抗）"
+
+
+def wall_assumption_text(scheme: Scheme) -> str:
+    """結果開頭那一句牆面假設；倍數由方案自己的空氣條件現算。"""
+    multiple = _wall_multiple(scheme)
     # 一倍以上照舊印一位小數；不到一倍時多給小數位，留兩位有效數字（0.024ρc 不印成 0.0，#1468 第四步 4-09）。
     decimals = max(1, 1 - math.floor(math.log10(multiple)))
-    return f"在這個牆面假設下：六面同一個頻率無關實數阻抗 {multiple:.{decimals}f} ρc（ρc 是空氣特性阻抗）"
+    return _wall_sentence(f"{multiple:.{decimals}f}")
+
+
+def _accepted_wall_texts(scheme: Scheme) -> tuple[str, str]:
+    """存檔裡認得的牆面那一句：現在的印法，加上 4-09 以前固定一位小數的印法（那時存的結果照樣讀得回）。"""
+    return wall_assumption_text(scheme), _wall_sentence(f"{_wall_multiple(scheme):.1f}")
 
 
 def stage_one_input(
@@ -167,7 +181,7 @@ class StageOneResult(BaseModel):
         axis = self.scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH
         if self.low_frequency_axis != axis or self.evaluation.low_frequency_axis != axis:
             raise ValueError("結果低頻軸與方案不同")
-        if not _stored_file(info) and self.wall_assumption_text != wall_assumption_text(self.scheme):
+        if not _stored_file(info) and self.wall_assumption_text not in _accepted_wall_texts(self.scheme):
             raise ValueError("結果牆面假設與方案不同")
         speakers = sorted(self.scheme.speakers)
         for part, ids in (("原始曲線", [item.speaker_id for item in self.curves]),
