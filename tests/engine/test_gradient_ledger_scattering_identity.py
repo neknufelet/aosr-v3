@@ -69,9 +69,11 @@ def test_a_swap_candidate_with_its_own_scattering_is_in_the_identity(table: bool
 
 
 def test_without_scattering_the_header_bytes_do_not_move() -> None:
-    """控制組：構造清單裡沒有帶散射的材料，標頭逐位等於不交構造清單的（不寫散射摘要那一格）。"""
+    """控制組：構造清單裡沒有帶散射的材料，標頭除了構造內容摘要（3a 替-08 起交了構造清單就記）以外逐位等於不交構造清單的
+    （不寫散射摘要那一格）。"""
     with_table = _header(BUILTIN, scattering=False, table=True)
-    assert with_table == _header(BUILTIN, scattering=False, table=False)
+    assert with_table.material_digests
+    assert with_table.model_copy(update={"material_digests": {}}) == _header(BUILTIN, scattering=False, table=False)
     assert "scattering_digests" not in with_table.model_dump()
 
 

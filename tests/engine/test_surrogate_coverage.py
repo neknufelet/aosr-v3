@@ -50,11 +50,13 @@ def _refused(training: Path, materials: SearchMaterials, *words: str) -> None:
     assert all(word in message for word in words), message
 
 
-def test_product_families_write_nothing_and_old_surrogates_still_pass(tmp_path: Path) -> None:
-    """抓材料庫空的（或只有固定材料）也寫涵蓋（訓練說明位元組變了），或舊替身——旁邊沒有訓練說明、或 #1098 那一版——
-    在只有產品家族的一場被拒收（舊替身行為要照舊）。"""
+def test_product_families_record_their_templates_and_old_surrogates_still_pass(tmp_path: Path) -> None:
+    """抓舊替身——旁邊沒有訓練說明、或 #1098 那一版——在只有產品家族的一場被拒收（舊替身行為要照舊）。
+    3a 替-08 起材料庫空的（或只有固定材料）也寫涵蓋（記下每個換樣板的內容摘要；修前這一格是「不寫、訓練說明逐位照舊」）。"""
     for materials in (_materials(), _materials(_fixed())):
-        assert only_product_families(materials) and coverage_for(materials) is None
+        coverage = coverage_for(materials)
+        assert only_product_families(materials) and [family.id for family in coverage.families] == [
+            family.id for family in BASE.family]
         check_covers(tmp_path / "absent" / TRAINING_FILE, materials)
         check_covers(_legacy(tmp_path), materials)
 

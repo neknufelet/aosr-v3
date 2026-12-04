@@ -19,7 +19,8 @@
 
 訓練說明（``training.json``）沒有 ``coverage`` 這一節的是舊替身：#1098 那一版、或手建的替身旁邊根本沒有訓練說明，
 都當成只用產品設定檔那幾個家族訓練過。這一場的家族就是產品設定檔那幾個時照舊放行；有別的家族就拒收、要重建。
-建模時這一場的家族就是產品設定檔那幾個（材料庫沒有可最佳化材料、也沒換家族設定）就不寫這一節，訓練說明逐位照舊。
+舊替身沒記訓練時的樣板內容，產品構造表之後同代號換了內容也比不出來（照實記下）。3a 替-08 起建模一律寫這一節
+（只有產品家族也寫），之後建的替身換了內容就拒收。
 
 每區准用清單裡的固定材料候選（#1082 段 2-3b 的 ``fixed:<代號>``，整塊取代那一片的牆）也一樣（主對話 11-12 定）：
 建模照設計設定的准用清單把每個候選放進訓練與留出，記下「哪一個、材料內容摘要、准用在哪幾片」；開跑時這一場的每個候選
@@ -281,10 +282,9 @@ def only_product_families(materials: SearchMaterials) -> bool:
     return not materials.entries and materials.settings.family == product.family and materials.settings.export == product.export
 
 
-def coverage_for(materials: SearchMaterials, fixed: Sequence[FixedTarget] = ()) -> Coverage | None:
-    """建模要寫進訓練說明的那一節；只有產品設定檔那幾個家族、也沒有固定材料候選時是 None（訓練說明逐位照舊）。"""
-    if only_product_families(materials) and not fixed:
-        return None
+def coverage_for(materials: SearchMaterials, fixed: Sequence[FixedTarget] = ()) -> Coverage:
+    """建模要寫進訓練說明的那一節。只有產品設定檔那幾個家族也寫（3a 替-08）：記下訓練時每個換樣板的內容摘要，產品構造表
+    同代號換了內容（流阻之類），開跑拿現在的構造表比得出來；修前不寫，開跑走舊替身那一條、照現在的表當基準就比不出來。"""
     library = None if not materials.entries else hashlib.sha256(snapshot_bytes(materials.entries)).hexdigest()
     return Coverage(families=family_coverage(materials.settings, materials.presets),
                     fixed=tuple(target.coverage() for target in fixed),

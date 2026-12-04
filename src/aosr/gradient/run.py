@@ -863,7 +863,7 @@ def template_header_for[K: BoundaryKey](header: MaterialGradientHeader, settings
         kept_digests=digests, mount=header.mount,
         fixed_surfaces=header.fixed_surfaces, max_depths=header.max_depths, boundary_patches=header.boundary_patches,
         allowed_targets=dict(allowed or {}), fixed_candidate_digests=candidate_digests, ties=header.ties, ranges=header.ranges,
-        scattering_digests=header.scattering_digests)
+        scattering_digests=header.scattering_digests, material_digests=header.material_digests)
 
 
 def _template_segment(problem: GradientProblem, folder: Path, should_stop: StopCheck | None, *,
