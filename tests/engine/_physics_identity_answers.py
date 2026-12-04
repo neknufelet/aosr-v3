@@ -54,9 +54,11 @@ CLOSURE = (
     'aosr.physics.compare',
     'aosr.physics.crossover',
     'aosr.physics.fem_batch',
+    'aosr.physics.fem_full_pattern',
     'aosr.physics.fem_helmholtz',
     'aosr.physics.fem_shell',
     'aosr.physics.fem_sweep',
+    'aosr.physics.fem_sweep_systems',
     'aosr.physics.finite_reflector',
     'aosr.physics.furniture_paths',
     'aosr.physics.furniture_scene',
@@ -218,4 +220,6 @@ PYTHON_MINOR = (3, 12)
 # 閉包與資料清單不變。
 # #1384 物理變更（身分換、數字逐位不變）：構造牆逐角阻抗同材料併起來求一次（密軸早期那一條），角數補到 8、16、32… 幾種長度、
 # 構造註記照樣進每一面用到它的牆、共用構造被拒收時訊息講出共用的每一面；閉包與資料清單不變，正式重算。
-CODE_DIGEST = "e59f2f6b07a78d7102671db6b04a086643a261be93626a66b4ab99d875bf24dc"
+# #1672 物理變更（身分換、數字逐位不變）：有限元素分片那一路每頻組矩陣改走固定非零位置（新模組 fem_sweep_systems，
+# 沿用建替身那一支 fem_full_pattern）；閉包多這兩支，資料清單不變，正式重算。
+CODE_DIGEST = "e9694fd6791cf1eb4279bca29394f44c5c394df92b0e837e8a96e5fd62992d66"

@@ -12,6 +12,7 @@ from aosr import runtime
 from aosr.geometry.shoebox import Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, ShoeboxMesh, generate_shoebox_mesh
 from aosr.physics import fem_helmholtz as fem
+from aosr.physics import fem_sweep_systems as sweep_systems
 from tests.engine import _fem_shared_cases as cases
 from tests.engine.test_three_lane_reports_batch import (
     DENSITY, FEM_RECEIVERS, FEM_ROOM, FEM_SOURCES, SOUND_SPEED, WALLS,
@@ -70,17 +71,15 @@ def test_solver_anchor_and_call_order(
 
     builds = _track_discretization(monkeypatch)
     real = mkl_solver.MKLPardisoSolver
-    assemble = fem.assemble_helmholtz_system
+    # 分片那一路（solve_fem_energies_many）每頻組矩陣走固定位置那一支（#1672）。
+    assemble = sweep_systems.FrequencySystems.__call__
     systems: dict[int, int] = {}
     events: list[tuple[str, int]] = []
 
-    def tracked(ops: fem.P2Operators, *, frequency_hz: float,
-                wall_impedances: fem.WallImpedances, density_kg_m3: float,
-                sound_speed_m_s: float) -> csr_matrix[np.complex128]:
-        system = assemble(ops, frequency_hz=frequency_hz, wall_impedances=wall_impedances,
-                          density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
-        systems[id(system)] = cases.FREQUENCIES.index(frequency_hz)
-        events.append(("assemble", cases.FREQUENCIES.index(frequency_hz)))
+    def tracked(self: sweep_systems.FrequencySystems, index: int) -> csr_matrix[np.complex128]:
+        system = assemble(self, index)
+        systems[id(system)] = index
+        events.append(("assemble", index))
         return system
 
     class Tracked:
@@ -105,7 +104,7 @@ def test_solver_anchor_and_call_order(
             events.append(("solve", events[-1][1]))
             return self.solver.solve(load)
 
-    monkeypatch.setattr(fem, "assemble_helmholtz_system", tracked)
+    monkeypatch.setattr(sweep_systems.FrequencySystems, "__call__", tracked)
     monkeypatch.setattr(mkl_solver, "MKLPardisoSolver", Tracked)
     for part in range(slices):
         events.clear()
