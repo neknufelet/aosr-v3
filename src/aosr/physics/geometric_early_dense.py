@@ -44,18 +44,32 @@ def _patch_material(sources: WallReflectionSources, patch_id: str) -> tuple[str,
 
 
 def _angle_impedances(sources: WallReflectionSources, table: GeometricEarlyTable) -> list[NDArray[np.complex128]]:
-    """每一片 (F, 該片角數)：固定阻抗整片同一個值；構造照全部組實際打到的 cos 求一次（同舊路的求值函式）。"""
+    """每一片 (F, 該片角數)：固定阻抗整片同一個值；構造照全部組實際打到的 cos 求（同舊路的求值函式）。
+
+    同一個構造材料用在好幾片（分區常這樣）時，把那幾片的 cos 併起來求一次再分回去：構造核心逐角獨立，
+    值跟一片一片求逐位相同，只是少叫幾十次、少編譯幾百次（#1384，老闆房間 25 區時這一段比計算本身還久）。
+    """
     axis = sources.fixed_materials.frequencies_hz
+    materials = [_patch_material(sources, patch_id) for patch_id in table.patch_ids]
+    groups: dict[str, tuple[SurfaceMaterial, list[str], dict[float, None]]] = {}
+    for (wall, material), cosines in zip(materials, table.incidence_cosines, strict=True):
+        if isinstance(material, ConstantImpedance) or not len(cosines):
+            continue
+        _, walls, union = groups.setdefault(material.model_dump_json(), (material, [], {}))
+        if wall not in walls:
+            walls.append(wall)
+        union.update(dict.fromkeys(float(c) for c in cosines))
+    solved = {key: wall_path_impedances(material, axis, tuple(union), wall_name=walls[0], note_walls=tuple(walls),
+                                        density_kg_m3=sources.density_kg_m3, sound_speed_m_s=sources.sound_speed_m_s,
+                                        notes_by_wall=sources.notes_by_wall)
+              for key, (material, walls, union) in groups.items()}
     rows = []
-    for patch_id, cosines in zip(table.patch_ids, table.incidence_cosines, strict=True):
-        wall, material = _patch_material(sources, patch_id)
+    for (_, material), cosines in zip(materials, table.incidence_cosines, strict=True):
         if isinstance(material, ConstantImpedance) or not len(cosines):
             value = (complex(material.impedance_pa_s_m) if isinstance(material, ConstantImpedance) else 0j)
             rows.append(np.full((len(axis), len(cosines)), value, dtype=np.complex128))
             continue
-        by_cos = wall_path_impedances(material, axis, tuple(float(c) for c in cosines), wall_name=wall,
-                                      density_kg_m3=sources.density_kg_m3, sound_speed_m_s=sources.sound_speed_m_s,
-                                      notes_by_wall=sources.notes_by_wall)
+        by_cos = solved[material.model_dump_json()]
         rows.append(np.stack([by_cos[float(c)] for c in cosines], axis=1))
     return rows
 
