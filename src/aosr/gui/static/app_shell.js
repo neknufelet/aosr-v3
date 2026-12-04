@@ -109,7 +109,8 @@ window.LEAVE_WAIT_MS = 10000;
   // （同 search_start.js 開跑前那一段），全部存好才走；有一筆沒存成就留下，頂列講一句。只接一般的左鍵；比 withScheme 先接住，
   // 網址照它改好的走。
   async function leaveAfterSaves(event) {
-    const link = event.target.closest?.(".app-steps a");
+    // 頂列「材料庫」與左上 AOSR 也會離開這一頁（第五步 5a M8 另一半，協調方 12-04），跟 01～04 同一條。
+    const link = event.target.closest?.(".app-steps a, .app-more a, .app-top a.brand");
     let waiting = link ? window.pendingSaves?.() : null;
     if (!waiting || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
