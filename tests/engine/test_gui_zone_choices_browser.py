@@ -24,7 +24,7 @@ from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone
 from tests.engine.test_gui_zone_modes_browser import _modes, _save
-from tests.engine._input_step import in_step
+from tests.engine._input_step import in_step, show_step
 
 HIDDEN_ON_WALLS = ("ceiling_gypsum9mm_gap300",
                    "perforated_gypsum_8_18r_backed_gw30_ceiling", "carpet_on_concrete", "joist_floor_plank_fixed",
@@ -894,4 +894,22 @@ def test_a_list_naming_a_missing_material_says_so_instead_of_over_the_limits(tmp
         expect(why).not_to_contain_text("超過限制")
         expect(why).to_contain_text("找不到")
         expect(page.locator("#zone-page-blocked > p")).not_to_contain_text("超過限制")
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_the_top_bar_counts_a_missing_material_apart_from_the_limits(tmp_path: Path, browser: Browser) -> None:
+    """雲端新增 C-3 的頂條那一半（協調方 12-04 加）：同上一題，准用清單裡只有一個材料庫找不到的代號、沒有任何超過限制。
+    03 頂條那一顆字講「材料庫找不到」，不准講成「1 條超過限制」（修前頂條只寫條數加「超過限制」）。"""
+    _write(tmp_path, room109_document())
+    design = tmp_path / "designs" / "room109.json"
+    design.parent.mkdir(exist_ok=True)
+    design.write_text(json.dumps({"schema_version": "aosr.zone_design.v1", "scheme_id": "room109", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k_50mm", "ghost_material"]}}}}), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, "room109")
+        show_step(page, "03")
+        limits = page.locator("#check-limits")
+        expect(limits).to_contain_text("找不到")
+        expect(limits).not_to_contain_text("超過限制")
         assert watched.page_errors == [] and watched.console_errors == []
