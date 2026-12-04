@@ -142,6 +142,9 @@ def read_original_document(document: bytes, name: str, resolve: Callable[[Scheme
             return OriginalProblem(f"原方案「{name}」讀不進來：檔案格式不對")
         reasons = _problem_text(_model_problems(exc), fields)
         return OriginalProblem(f"原方案「{name}」讀不進來：{reasons}")
+    # 檔名跟檔裡記的方案代號對不上（被換過或抄錯的檔）：不拿另一間房當原牆（逐塊審主線第五步 Astra 5b 5-17）。
+    if scheme.scheme_id != name:
+        return OriginalProblem(f"原方案「{name}」的檔案裡記的是另一份方案「{scheme.scheme_id}」，對不上；在上面「原方案」重選")
     try:
         return resolve(scheme)
     except BaselineRefused as exc:
