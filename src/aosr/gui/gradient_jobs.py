@@ -837,6 +837,8 @@ class GradientJobs:
                 raise JobBusy(busy)
             if action == "resume":
                 return self.view(self._launch(job, "resume", ["resume", str(folder), "--compute-check"]))
+            # 上一跑留下的段落檔先清：新行程走到它自己清檔之前，網頁不准讀到舊段落（#1384 審查中 2）。
+            (folder / ENDPOINT_PHASE_FILE).unlink(missing_ok=True)
             return self.view(self._launch(job, "endpoint", endpoint_arguments(folder, job.plan.request.device)))
 
     def resume(self, job_id: str) -> dict[str, object]:
