@@ -138,6 +138,7 @@ def test_changing_a_layer_kind_with_a_half_typed_number_still_changes_it(tmp_pat
     with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         page.locator("#new-fixed").click()
+        page.locator("#fixed-kind").select_option("assembly")  # 「填一張實測表」開的是實測表（g2 A35）：多層構造要自己選
         layer = page.locator("#assembly-layers > li").nth(0)
         layer.locator('input[name="thickness_m"]').fill("")
         layer.locator('input[name="thickness_m"]').press_sequentially(".")
@@ -229,3 +230,33 @@ def test_copy_to_designer_with_a_kind_the_designer_cannot_show_keeps_the_draft(t
         assert "/materials/designer" not in page.url
         expect(page.locator("#impedance")).to_have_value("41000")
         assert watched.page_errors == []
+
+
+@pytest.mark.parametrize("how", ["refused", "dropped"])
+def test_m2_a_failed_save_after_switching_away_offers_the_draft_back(tmp_path: Path, browser: Browser, how: str) -> None:
+    """Fable 審第一包 M2：按儲存後、回覆回來前換成別筆（存的途中沒再改，所以換的時候不問）；那次存檔沒成（被擋、或斷線），
+    修前剛改的只剩清單那一行字。修後問一句要不要把那次送出的內容放回編輯器；按確定放回來，再按儲存存得進去。"""
+    held: list[Route] = []
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _hard_wall(page)  # 顯示名改成「很硬的牆」還沒存
+        _hold_once(page, held, "put")
+        page.locator("#save").click()
+        route = _wait_held(page, held)
+        page.locator("#new-fixed").click()
+        expect(page.locator("#material-id")).to_have_value("new_material")
+        asked: list[str] = []
+
+        def accept(dialog: Dialog) -> None:
+            asked.append(dialog.message)
+            dialog.accept()
+        page.on("dialog", accept)
+        if how == "refused":
+            route.fulfill(status=400, json={"error": "考卷擋下的"})
+        else:
+            route.abort()
+        expect(page.locator("#material-label")).to_have_value("很硬的牆")
+        assert len(asked) == 1 and "很硬的牆" in asked[0], asked
+        _saved(page)
+        assert watched.page_errors == []
+    assert _materials(tmp_path)["hard_wall"]["label"] == "很硬的牆"

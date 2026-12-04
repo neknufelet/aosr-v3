@@ -6,13 +6,18 @@ from pathlib import Path
 
 import pytest
 
-from aosr.config.capabilities import load_capabilities
+from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
+from aosr.gui.result_summary import build_summary
+from aosr.gui.result_view import build_result_view
+from aosr.geometry.shoebox import Point
+from aosr.physics.report_source import default_source_model
 from aosr.reporting.evaluation import (
     LoadedResult, ResultStanding, _same_measurement, load_result, purpose_settings,
 )
 from aosr.reporting.result import PurposeSettings, ResultOrigin, SchemeResult, save_result
+from aosr.scoring.contract import QualityCategory
 from tests.engine import _scoring_source_model_control as control
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine.test_scheme_repair import result
@@ -106,6 +111,114 @@ def test_format_version_messages(tmp_path: Path, result: SchemeResult,
                     directivity=DIRECTIVITY, quality_targets_path=control.TARGETS,
                     physics_identity=result.physics_identity)
 
+
+def test_source_withdrawn_after_run_reads_as_needs_physics(tmp_path: Path, result: SchemeResult) -> None:
+    """#1468 第四步 4-08：算完後能力表停用了這種聲源（物理身分跟著換），舊結果仍要讀得回、標「要重跑物理」。
+
+    指向聲源的存檔照管線的寫法拼（方案改產品預設指向、每對輸入帶同一個預設聲源模型）；存下的候選包沿用全向那一份，
+    這一題只考讀檔順序，不考數字。物理身分相同時現行能力表不收，仍然拒讀。
+    """
+    document = result.model_dump(mode="json")
+    document["scheme"]["source_model"] = "product_default"
+    model = default_source_model(Point(*result.scheme.receiver_set.primary.position_m), DIRECTIVITY)
+    for pair in document["pairs"]:
+        pair["input_document"]["source_model"] = model.model_dump(mode="json")
+    path = tmp_path / f"directional{'.json'}"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    table = load_capabilities(config_path("capabilities.toml")).model_dump()
+    entry = next(item for item in table["entry"] if item["name"] == "source_directivity")
+    entry["capability"][0].update(status="unsupported", note="disabled after run")
+    withdrawn = CapabilityTable.model_validate(table)
+    loaded = load_result(path, capabilities=withdrawn, directivity=DIRECTIVITY, quality_targets_path=control.TARGETS,
+                         physics_identity="phys-v1:" + "f" * 64)
+    assert loaded.standing is ResultStanding.NEEDS_PHYSICS
+    assert loaded.stored_candidate == result.candidate
+    assert loaded.result.candidate == result.candidate
+    with pytest.raises(ValueError, match="disabled after run"):
+        load_result(path, capabilities=withdrawn, directivity=DIRECTIVITY, quality_targets_path=control.TARGETS,
+                    physics_identity=result.physics_identity)
+
+
+
+@pytest.mark.parametrize("withdraw", [False, True], ids=["omni-bad-parameters", "withdrawn-plus-bad-parameters"])
+def test_other_input_errors_still_refuse_under_new_physics(tmp_path: Path, result: SchemeResult,
+                                                           withdraw: bool) -> None:
+    """#1468 第四步 4-08 收窄：物理身分不同也不代表什麼錯都改走「照存檔顯示」。
+
+    只有現行能力表停用了當時的聲源才退回存檔；聲源參數本身壞掉（全向帶參數、指向多一個參數）
+    是存檔壞了，不是版本換了，物理身分不同也照舊報錯。第二組連能力表也停用，仍要報錯。
+    """
+    document = result.model_dump(mode="json")
+    if withdraw:
+        document["scheme"]["source_model"] = "product_default"
+        model = default_source_model(Point(*result.scheme.receiver_set.primary.position_m), DIRECTIVITY)
+        broken = model.model_dump(mode="json")
+        broken["parameters"]["bogus"] = 1
+    else:
+        broken = {"kind": "omnidirectional", "parameters": {"bogus": 1}}
+    for pair in document["pairs"]:
+        pair["input_document"]["source_model"] = broken
+    path = tmp_path / f"broken{'.json'}"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    table = load_capabilities(config_path("capabilities.toml")).model_dump()
+    if withdraw:
+        entry = next(item for item in table["entry"] if item["name"] == "source_directivity")
+        entry["capability"][0].update(status="unsupported", note="disabled after run")
+    with pytest.raises(ValueError, match=r"source_model\.\S*parameters"):
+        load_result(path, capabilities=CapabilityTable.model_validate(table), directivity=DIRECTIVITY,
+                    quality_targets_path=control.TARGETS, physics_identity="phys-v1:" + "f" * 64)
+
+
+def _withdrawn_directional(tmp_path: Path, result: SchemeResult) -> tuple[Path, CapabilityTable]:
+    """跟上面 4-08 那題同一個做法：指向聲源的存檔，加一張算完後停用那種聲源的能力表。"""
+    document = result.model_dump(mode="json")
+    document["scheme"]["source_model"] = "product_default"
+    model = default_source_model(Point(*result.scheme.receiver_set.primary.position_m), DIRECTIVITY)
+    for pair in document["pairs"]:
+        pair["input_document"]["source_model"] = model.model_dump(mode="json")
+    path = tmp_path / f"directional{'.json'}"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    table = load_capabilities(config_path("capabilities.toml")).model_dump()
+    entry = next(item for item in table["entry"] if item["name"] == "source_directivity")
+    entry["capability"][0].update(status="unsupported", note="disabled after run")
+    return path, CapabilityTable.model_validate(table)
+
+
+REGISTRY_EDITS: dict[str, tuple[str, str] | None] = {
+    "same": None,
+    "weight": ('name = "timbre_balance"\nvalue = 1.0', 'name = "timbre_balance"\nvalue = 2.0'),
+    "target": ('key = "timbre_balance.target_tilt_db_per_octave"\nvalue = 0.0',
+               'key = "timbre_balance.target_tilt_db_per_octave"\nvalue = -1.0'),
+    "dropped-category": ('  "channel_matching",\n', ""),
+}
+
+
+@pytest.mark.parametrize("change", list(REGISTRY_EDITS))
+def test_stored_fallback_opens_on_result_page(tmp_path: Path, result: SchemeResult, change: str) -> None:
+    """R丙 Fable M2：照存檔顯示的舊結果要一路打得開結果頁與摘要，品質登記簿改過也一樣。
+
+    存檔候選是當時的量法：現行登記簿改了目標、或不再列某一類時，排不進現行登記簿的那幾類拿掉並白話說明，
+    其餘照存檔顯示。登記簿沒改、只改權重的兩組是對照：存檔候選原樣顯示。
+    """
+    edit = REGISTRY_EDITS[change]
+    registry = control.TARGETS if edit is None else registry_change(tmp_path, *edit)
+    path, withdrawn = _withdrawn_directional(tmp_path, result)
+    loaded = load_result(path, capabilities=withdrawn, directivity=DIRECTIVITY, quality_targets_path=registry,
+                         physics_identity="phys-v1:" + "f" * 64)
+    assert loaded.standing is ResultStanding.NEEDS_PHYSICS
+    view = build_result_view(loaded.result, quality_targets_path=registry)
+    build_summary(loaded.result, view, load_quality_targets(registry))
+    shown = {item.category for item in loaded.result.candidate.evaluations}
+    if edit is None or change == "weight":
+        assert loaded.result.candidate == result.candidate
+        return
+    gone = QualityCategory.TIMBRE_BALANCE if change == "target" else QualityCategory.CHANNEL_MATCHING
+    assert gone not in shown and shown < {item.category for item in result.candidate.evaluations}
+    assert loaded.shown_as_stored and "照存檔顯示" in loaded.note
+    # 只講看得到的事、不推斷原因（協調方 12-04）：這幾類現在的評分不認得。
+    label = "音色平衡" if change == "target" else "聲道匹配"
+    assert "這幾類現在的評分不認得，先不顯示：" in loaded.note
+    assert label in loaded.note.split("先不顯示：", 1)[1]
 
 def test_weight_change_reranks(tmp_path: Path, result: SchemeResult) -> None:
     registry = registry_change(tmp_path, 'name = "timbre_balance"\nvalue = 1.0',

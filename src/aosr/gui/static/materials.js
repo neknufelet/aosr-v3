@@ -35,8 +35,11 @@ async function loadListing() {
   let reply;
   // 斷線時 fetch 直接拋例外：照「讀不到」講、回 false，不讓存檔那一頭卡在「儲存中…」（#1197-e）。
   try { reply = await api("/api/materials"); } catch { reply = {ok: false, body: {error: "連線中斷"}}; }
-  if (!reply.ok) {
-    byId("list-state").textContent = `讀不到材料庫：${reply.body.error || reply.status}`;
+  // 回 200 但內文斷掉或缺清單（g2 A22）：也算讀不到，不拿它換掉手上的清單（修前換掉之後畫清單丟例外，畫面卡在「儲存中…」）。
+  const broken = reply.ok && !Array.isArray(reply.body?.materials);
+  if (!reply.ok || broken) {
+    // 錯誤回覆的內文是 null（JSON 的空值）也照講讀不到，不讀 null 的 error 丟例外（Fable 審 L7）。
+    byId("list-state").textContent = `讀不到材料庫：${reply.body?.error || (broken ? "清單內容不完整" : reply.status)}`;
     byId("list-state").className = "notice";
     return false;
   }
@@ -69,7 +72,9 @@ function newEntry(kind) {
             cavity: {adjustable: true, range_m: [0, 0.2], choices_m: null, initial_m: null},
             max_total_depth_m: null, suggested_total_depth_m: null};
   }
-  return {...common, kind, material: {kind: "assembly", backing: "rigid", layers: [{...defaultsFor("porous"), material_class: "fibrous"}]}};
+  // 「填一張實測表」開的就是實測阻抗表（g2 A35：修前開成多層構造）；換成多層構造時第一層照舊是纖維類的多孔層（fixedBlock）。
+  return {...common, kind, material: {kind: "measured_impedance", points: [], source_and_conditions: "",
+                                      base_assembly: {kind: "assembly", layers: [{kind: "air", thickness_m: 0.1}], backing: "rigid"}}};
 }
 
 // 清單上按「複製」或編輯器的「複製」：要複製的正是編輯器開著、改到一半的那一筆自己的材料時，從草稿複製（不然複本換掉編輯器，
@@ -122,10 +127,27 @@ function copyEntry(entry) {
 async function deleteEntry(entry, version = null) {
   if (!window.confirm(`確定刪除「${entry.label}」？刪了就不見了。`)) return;
   const headers = {"Content-Type": "application/json", ...(version ? {"If-Match": version} : {})};
-  const reply = await api(`/api/materials/${encodeURIComponent(entry.id)}/delete`, {method: "POST", headers, body: "{}"});
+  let reply;
+  try {
+    reply = await api(`/api/materials/${encodeURIComponent(entry.id)}/delete`, {method: "POST", headers, body: "{}"});
+    reply.body ??= {};  // 內文是 JSON 的 null：當成沒有字句，照狀態碼講，不讀 null 的 error／conflict 丟例外（L7 同類）
+  } catch {
+    // 斷線（g2 A33）：伺服器可能已經刪了、只是回覆沒回來；重讀清單照實講它還在不在（修前沒包，頁面什麼都不講、清單留著舊列）。
+    const listed = await loadListing();
+    const still = listed && listing.materials.some((row) => !row.builtin && row.entry.id === entry.id);
+    // 確定已經不在了：編輯器開的正是那一筆（已存的那一筆，不是代號剛好一樣的新草稿）就跟刪除成功一樣關掉（Fable 審 L6）。
+    if (listed && !still && current && !current.isNew && current.entry.id === entry.id) closeEditor();
+    byId("list-state").textContent += !listed ? `；刪「${entry.label}」時連線中斷，還不能確認有沒有刪掉`
+      : still ? `；刪「${entry.label}」時連線中斷，重讀清單後它還在，沒有刪掉` : `；刪「${entry.label}」時連線中斷，重讀清單後它已經不在了`;
+    byId("list-state").className = "notice";
+    return;
+  }
   if (!reply.ok) {
     window.alert(reply.body.error || `刪不掉（狀態 ${reply.status}）`);
-    if (reply.body.conflict === "changed") await loadListing();
+    // 404＝已經不在（別的分頁刪了、或上一次斷線其實刪了）：一樣重讀清單，不留著那一列（g2 A33）。
+    if (reply.body.conflict === "changed" || reply.status === 404) await loadListing();
+    // 已經不在：開著的正是已存的那一筆就一樣關掉；代號剛好一樣的新草稿不是那一筆，留著（Fable 審 L6）。
+    if (reply.status === 404 && current && !current.isNew && current.entry.id === entry.id) closeEditor();
     return;
   }
   if (current && current.entry.id === entry.id) closeEditor();
@@ -347,7 +369,7 @@ function fixedBlock(entry, readonly) {
   const kindSelect = el("select", {id: "fixed-kind", disabled: readonly});
   for (const kind of listing.fixed_kinds) kindSelect.append(el("option", {value: kind, text: form()[kind].label}));
   kindSelect.value = material.kind;
-  const assembly = material.kind === "assembly" ? material : {layers: [defaultsFor("porous")], backing: "rigid"};
+  const assembly = material.kind === "assembly" ? material : {layers: [{...defaultsFor("porous"), material_class: "fibrous"}], backing: "rigid"};
   const measured = material.kind === "measured_impedance" ? material : {points: [], base_assembly: {layers: [{kind: "air", thickness_m: 0.1}], backing: "rigid"}, source_and_conditions: ""};
   const assemblyLayers = layerEditor("assembly-layers", assembly.layers, readonly);
   const baseLayers = layerEditor("base-layers", measured.base_assembly.layers, readonly);
@@ -579,40 +601,130 @@ function savedNewEntry(document) {
   byId("copy-to-designer").hidden = !(document.kind === "fixed" && document.material.kind === "assembly");
 }
 
+// 清單上的那一筆是不是剛送出的那一份（g2 A11）：送出的每一格都要跟清單那一筆一樣；清單多出來的格子（伺服器補的預設）不算。
+// 兩邊先照存檔的樣子整理（Fable 審 M1：表單對每一層多孔層都送「流阻從哪裡來：未註明」，伺服器存檔不留這一格，修前帶多孔層的
+// 永遠對不上）：照設計器 comparableEntry 那一套，「未註明」拿掉、沒填的多孔模型補預設、字串去頭尾空白、空陣列跟沒有一樣。
+function storedShape(entry) {
+  return JSON.parse(JSON.stringify(entry, (_, value) => {
+    if (typeof value === "string") return value.trim();
+    if (Array.isArray(value)) return value.length ? value : null;
+    if (!value || typeof value !== "object" || value.kind !== "porous") return value;
+    const fields = {...value, model: value.model ?? form().porous.fields.model.default};
+    if (fields.flow_resistivity_source === "unspecified") delete fields.flow_resistivity_source;
+    return fields;
+  }));
+}
+function sentMatches(sent, listed) {
+  return covers(storedShape(sent), storedShape(listed));
+}
+function covers(sent, listed) {
+  if (Array.isArray(sent)) return Array.isArray(listed) && listed.length === sent.length && sent.every((item, i) => covers(item, listed[i]));
+  if (sent && typeof sent === "object") {
+    return Boolean(listed) && typeof listed === "object" && Object.entries(sent).every(([key, value]) => covers(value, listed[key] ?? null));
+  }
+  return sent === listed;
+}
+
+// 上一次新增沒收到回覆（g2 A14）：伺服器可能已經寫進去了。再按儲存時先重讀清單核對，不直接再送「只准新增」——那一筆在別的分頁
+// 被刪掉時，修前會把它建回來。落地的正是送出的那一份就改成「改這一筆」；查無就講清楚、這一次不送，人再按一次儲存才建。
+// 用到 sentMatches（g2 A11 那一顆加的）。
+async function settleUnsureCreate(opened) {
+  const sent = opened.unsureCreate;
+  // 核對這段時間草稿還沒送出：照樣算改到一半還沒存，開別筆、關掉、離開都先問（Fable 審 L3：修前不問就換掉，回來也不送）。
+  const sending = savingDraft;
+  savingDraft = null;
+  const listed = await loadListing();
+  savingDraft = sending;
+  if (current !== opened) return false;
+  if (!listed) {
+    say("上一次儲存沒收到回覆，現在又讀不到材料庫，還不能核對；稍後再按一次儲存。", "notice");
+    return false;
+  }
+  opened.unsureCreate = null;
+  const row = listing.materials.find((item) => !item.builtin && item.entry.id === sent.id);
+  if (!row) {
+    say("上一次儲存沒收到回覆，材料庫裡也沒有這一筆（可能沒存進去，也可能別的分頁刪掉了）；要建成一筆新的就再按一次儲存。", "notice");
+    return false;
+  }
+  if (sentMatches(sent, row.entry)) {
+    // 斷線之後代號格打開過、人改了代號：這次還是存到已經存成的那一筆，存好時講明白（Fable 審 L5：修前默默改回舊代號，只說已儲存）。
+    if (byId("material-id").value.trim() !== sent.id) opened.landedAs = sent.id;
+    savedNewEntry(sent);
+    Object.assign(opened, {entry: row.entry, isNew: false, version: row.version});
+  }
+  return true;
+}
+
+// 存檔沒成、編輯器已經換成別筆或關了（Fable 審第一包 M2）：剛改的只活在這次送出的內容裡。問一句要不要放回編輯器；
+// 按取消照舊（清單那一行講沒存），按確定放回來、接回送出那一份的狀態（版本、是不是新的），算改過還沒存。
+function offerDraftBack(opened, document, what) {
+  const losing = draftPending() ? `現在開著的「${current.entry.label}」改到一半的會丟掉。` : "";
+  if (!window.confirm(`「${document.label}」${what}。要把那次送出的內容放回編輯器嗎？${losing}`)) return false;
+  openEntry({entry: document, builtin: false, version: opened.version}, opened.isNew);
+  current = Object.assign(opened, {revision: -1});
+  return true;
+}
+
+// 清單現在停在哪一頁、搜尋什麼字（g2 A34）。
+function catalogView() {
+  const tab = catalogKinds.find((kind) => byId("tab-" + kind).getAttribute("aria-selected") === "true");
+  return `${tab}\n${byId("catalog-search").value}`;
+}
+
 async function save() {
   if (saving) return;
   let document;
   try { document = collect(); } catch (error) { say(error.message, "notice"); return; }
-  const headers = {"Content-Type": "application/json"};
-  if (current.isNew) headers["If-None-Match"] = "*";
-  // 打開時的版本帶回去：別的分頁先改過或刪掉了就被擋，不拿這裡的舊內容蓋回去、也不建回來（Astra 補審 #1257-5）。
-  else if (current.version) headers["If-Match"] = current.version;
-  const target = current.isNew ? document.id : current.entry.id;
   // 回覆回來時編輯器還開著按下那一刻的這一筆，才把結果寫回編輯器；中途打開了別筆（或關掉了）就只更新清單，
   // 那一句寫在清單那一行並講是哪一筆——不換掉、也不講在人正在改的另一筆草稿上（#1188 第 2 條）。
   const opened = current, pressed = editRevision;
   saving = true; savingDraft = {opened, pressed};
   byId("save").disabled = true;
+  // 新材料送出後代號就定了：存檔途中不准改（g2 A32：修前回覆一到，把途中新打的代號改回送出的那一個並鎖住）；沒存成再打開。
+  if (opened.isNew) byId("material-id").disabled = true;
+  // 按下那一刻清單停在哪（g2 A34）：回覆回來時人已經換了頁籤或搜尋字，就不把人拉回去。
+  const view = catalogView();
   say("儲存中…", "");
   try {
+    if (opened.unsureCreate) {
+      if (!(await settleUnsureCreate(opened))) return;
+      // 核對那段時間又打了字：照第一次收表單那樣，打到一半的數字講出來、這次不送（Fable 審 L4：修前丟例外，卡在「儲存中…」）。
+      try { document = collect(); } catch (error) { say(error.message, "notice"); return; }
+    }
+    const headers = {"Content-Type": "application/json"};
+    if (current.isNew) headers["If-None-Match"] = "*";
+    // 打開時的版本帶回去：別的分頁先改過或刪掉了就被擋，不拿這裡的舊內容蓋回去、也不建回來（Astra 補審 #1257-5）。
+    else if (current.version) headers["If-Match"] = current.version;
+    const target = current.isNew ? document.id : current.entry.id;
     let reply;
     try {
       reply = await api(`/api/materials/${encodeURIComponent(target)}`, {method: "PUT", headers, body: JSON.stringify(document)});
+      // 內文是 JSON 的 null：當成沒有字句與版本，擋下照狀態碼講、存好照「版本不知道」處理，不讀 null 的 conflict／error／version
+      // 丟例外卡在「儲存中…」（L7 同類）。
+      reply.body ??= {};
     } catch {
       // 斷線（#1197-e）：請求可能沒送到，也可能寫進去了只是回覆沒回來；照講還不能確認，草稿原樣留著。
+      // 新材料記下這一份，下一次存先核對（g2 A14）。
+      if (opened.isNew) opened.unsureCreate = document;
       if (current === opened) say("連線中斷，還不能確認有沒有存好。", "notice");
       else {
         byId("list-state").textContent += `；「${document.label}」連線中斷，還不能確認有沒有存好`;
         byId("list-state").className = "notice";
+        if (offerDraftBack(opened, document, "存檔時連線中斷，還不能確認有沒有存好")) say("連線中斷，還不能確認有沒有存好。", "notice");
       }
       return;
     }
     if (!reply.ok) {
+      // 新增收到 5xx：伺服器可能已經寫進去了，跟斷線一樣記下這一份，下一次存先核對（Fable 審 L1，照設計器 putConstruction）。
+      if (opened.isNew && reply.status >= 500) opened.unsureCreate = document;
+      // 被擋是因為別的分頁改過（g2 A23）：重讀清單，清單上「打開」拿到的才是現在的內容與版本；草稿留著。
+      if (reply.body.conflict === "changed") await loadListing();
       const why = String(reply.body.error || reply.status);
       if (current === opened) say(`沒有存：\n${why.split("；").join("\n")}`, "notice");
       else {
         byId("list-state").textContent += `；沒有存「${document.label}」：${why}`;
         byId("list-state").className = "notice";
+        if (offerDraftBack(opened, document, `沒有存：${why}`)) say(`沒有存：\n${why.split("；").join("\n")}`, "notice");
       }
       return;
     }
@@ -630,7 +742,10 @@ async function save() {
         // 草稿就是剛存的那一份再往下改：照剛存的版本核下一次；版本不知道就記一定對不上的那個。
         if (current.isNew) savedNewEntry(document);
         current.entry = document; current.isNew = false; current.revision = pressed;
-        current.version = savedVersion ?? (listed ? listing.materials.find((item) => item.entry.id === target)?.version : null) ?? UNKNOWN_VERSION;
+        // 回覆沒帶版本時才看清單；清單那一筆要正是剛送出的那一份才認它的版本（g2 A11：修前照撿，撿到的可能是別的分頁
+        // 接著存的新版本，下一次存就合法蓋掉它）。
+        const listedRow = listed ? listing.materials.find((item) => item.entry.id === target) : null;
+        current.version = savedVersion ?? (listedRow && sentMatches(document, listedRow.entry) ? listedRow.version : null) ?? UNKNOWN_VERSION;
         say(`已儲存「${document.label}」；儲存途中改的還沒存，要留就再按一次儲存。`, "ok");
       } else {
         // 重開的是存檔前的舊內容再改：版本留舊的，下一次存會被擋，不拿舊內容蓋掉剛存的。
@@ -639,7 +754,7 @@ async function save() {
       byId("editor-message").scrollIntoView({block: "nearest"});
     } else if (sameEntry) {
       const row = listed ? listing.materials.find((item) => item.entry.id === target) : null;
-      const location = row ? "：" + revealSavedEntry(row.entry) : "";
+      const location = row && catalogView() === view ? "：" + revealSavedEntry(row.entry) : "";
       if (row) openEntry(row, false, false);
       // 清單沒讀到：等回覆時從清單重開的是存檔前的舊內容，換成確定寫進去的這一份（Astra 補審 #1197-1：修前留著舊名字、
       // 再按儲存把舊名字寫回去）；一路沒換過的編輯器本來就是這一份，只換版本。下一次存照剛存的版本核對。
@@ -655,8 +770,11 @@ async function save() {
     } else {
       byId("list-state").textContent += `；已儲存「${document.label}」${current ? "（編輯器現在開著的是另一筆，沒有動它）" : ""}`;
     }
+    // 這次存進的是斷線那次已經存成的代號、不是人後來改的那一個（Fable 審 L5）：接在「已儲存」後面講明白。
+    if (opened.landedAs) byId(sameEntry ? "editor-message" : "list-state").textContent += `；剛才那筆其實已經存成「${opened.landedAs}」，這次存到那一筆`;
   } finally {
-    saving = false; savingDraft = null;
+    saving = false; savingDraft = null; opened.landedAs = null;
+    if (current === opened && current.isNew) byId("material-id").disabled = false;
     byId("save").disabled = Boolean(listing.user_file_problem);
   }
 }
