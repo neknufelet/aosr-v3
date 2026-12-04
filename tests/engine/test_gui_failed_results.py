@@ -461,3 +461,27 @@ def test_result_still_being_computed_answers_waiting_not_a_bare_404(
         # 停止那一句講「結果檔寫出來了、留著供診斷」，檔案根本沒寫出來時不帶（審查第 2 點），照舊只回找不到。
         stopped = client.get(f"/api/results/{waiting}")
         assert stopped.status_code == 404 and set(stopped.json()) == {"error"}
+
+
+def test_dead_run_without_result_file_says_state_unknown_not_a_bare_404(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """審查 4a 19（協調方 12-04 改法）：伺服器重開過（沒有行程把手）、計算行程已經不在、結果檔也沒寫出來：
+    結果 API 不准只回一個計算代號，要講計算行程已經不在、結果檔沒寫出來，並標明狀態不明，讓結果頁不再等；
+    結果頁要的方案名從現成的計算紀錄拿得到（回 01 打開那個方案再算一次）。"""
+    dead = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+    dead.wait()
+    run_id = "e" * 32
+    for folder in ("results", "runs"):
+        (tmp_path / folder).mkdir(parents=True, exist_ok=True)
+    _path(tmp_path, "runs", run_id).write_text(json.dumps({
+        "run_id": run_id, "scheme_id": pair[0].scheme.scheme_id, "status": "running",
+        "started_at": time.time() - 5, "pid": dead.pid, "exit_code": None,
+        "result_path": str(_path(tmp_path, "results", run_id)), "stderr_path": str(tmp_path / "gone.stderr")}),
+        encoding="utf-8")
+    with _client(tmp_path, (sys.executable,)) as client:
+        response = client.get(f"/api/results/{run_id}")
+        assert response.status_code == 404
+        body = response.json()
+        assert body.get("run_unknown") is True, body
+        assert "計算行程已經不在" in body["error"] and run_id not in body["error"]
+        assert client.get(f"/api/runs/{run_id}").json()["scheme_id"] == pair[0].scheme.scheme_id
