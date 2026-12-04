@@ -44,6 +44,7 @@ from aosr.physics.fem_reduced_check import (
 )
 from aosr.physics.fem_reduced_store import (
     computation_digest, fixed_digest, load_operators_stamp, load_reduced, manifest_path, matrices_digest, operators_path,
+    publish_exclusive,
 )
 
 RECEIPT_FORMAT_VERSION = 2
@@ -190,8 +191,7 @@ def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers:
                                        "category_weights": [_number(value) for value in basis.category_weights]}}
     text = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n"
     target = receipt_path(npz_path)
-    with target.open("x", encoding="utf-8") as handle:
-        handle.write(text)
+    publish_exclusive(target, text.encode("utf-8"))  # 寫到一半中斷不留半份收據（3c 6）
     return target
 
 

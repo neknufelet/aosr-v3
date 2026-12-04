@@ -5,12 +5,15 @@
 最後一格是 manifest 其餘內容的 SHA-256。存之前與讀回時都核每個陣列的 dtype 與形狀（K、M、B 是 float64，
 f_r 是 complex128，c_r 是 float64；r 取建模帳），不符就拒收、不轉型。讀回時雜湊三層都核：manifest 自己、整份 npz、逐陣列；
 任何一位不同就拒收（這是防損壞與誤配，不是防有心竄改）。寫入前先確認兩個檔都不在，不覆寫既有檔。
+正式檔一律經 :func:`publish_exclusive` 寫：寫到一半中斷不留半份正式檔占住檔名，同一路徑可以重試（3c 6）。
 """
 from __future__ import annotations
 
 import hashlib
 import io
 import json
+import os
+import uuid
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -54,6 +57,20 @@ def _check_arrays(arrays: Mapping[str, NDArray[np.generic]], sources: int, recei
         array = arrays[name]
         if array.dtype != dtype or array.shape != shape:
             raise ValueError(f"替身陣列 {name} 必須是 {dtype} {shape}，收到 {array.dtype} {array.shape}")
+
+
+def publish_exclusive(target: Path, data: bytes) -> None:
+    """寫一份正式檔、不覆寫既有的：先在同一個資料夾把整份寫進暫存檔並落盤，再用硬連結一步發布成正式檔名
+    （已存在就 :class:`FileExistsError`），成敗都刪暫存檔。寫到一半中斷（磁碟滿、行程被砍）不會留下半份正式檔。"""
+    temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("xb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        target.hardlink_to(temporary)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def manifest_path(npz_path: Path) -> Path:
@@ -121,8 +138,8 @@ def save_operators_stamp(npz_path: Path, operators: FullOperators, *, rulers: Ho
         document["fixed_sha256"] = fixed_digest(model)
     target = operators_path(npz_path)
     try:
-        with target.open("x", encoding="utf-8") as handle:
-            handle.write(json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n")
+        publish_exclusive(target, (json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False)
+                                   + "\n").encode("utf-8"))
     except FileExistsError:
         if load_operators_stamp(npz_path) != document:
             raise ValueError("指紋小檔內容不同，不覆寫") from None
@@ -251,13 +268,11 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
     }
     document[_DIGEST_FIELD] = _sha(_canonical(document))
     text = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n"
-    with npz_path.open("xb") as handle:
-        handle.write(payload)
+    publish_exclusive(npz_path, payload)
     try:
-        with target.open("x", encoding="utf-8") as handle:
-            handle.write(text)
+        publish_exclusive(target, text.encode("utf-8"))
     except BaseException:
-        npz_path.unlink()
+        npz_path.unlink()  # 這一次剛發布的 npz；manifest 沒寫成就一起收掉，同一路徑可以重試
         raise
     return target
 
