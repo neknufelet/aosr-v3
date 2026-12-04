@@ -42,7 +42,7 @@ from aosr.reporting.scheme import load_scheme
 from tests.engine._precision_contracts import contract_value
 from tests.engine._surrogate_coverage import trained_on
 from tests.engine.slow_material_gradient_library_cli import _run
-from tests.engine.test_material_gradient_allowed import BUILT, CARPET, MEASURED, _built
+from tests.engine.test_material_gradient_allowed import _ENTRY, BUILT, CARPET, MEASURED
 from tests.engine.test_material_gradient_cli import NARROWED_STEPS, Record, _command, _settings_text, _start_args
 from tests.engine.test_material_gradient_endpoint_cli import _inputs
 from tests.engine.test_fem_reduced import DENSITY, SOUND_SPEED, _settings
@@ -56,6 +56,17 @@ ALLOWED = ("floor=glass_wool_48k", "ceiling=none,fixed:" + BUILT, "x0=glass_wool
 # 它單獨當構造六類就不可估，換上去也一樣不可估（搜尋照實記「快速評分不可估」），考不到終點。
 REAL_ROWS = ((50.0, 371.9), (100.0, 334.0), (200.0, 308.1), (400.0, 298.5), (800.0, 320.3), (1600.0, 437.9),
              (3150.0, 526.5), (6300.0, 487.4))
+
+
+def _built() -> library.FixedEntry:
+    """這一場的使用者構造型固定材料：10 cm 纖維類多孔層（流阻 10000）加 10 cm 空氣層、剛背。第 0 輪換到天花板要真的贏過原樣重調
+    （換樣板門檻 0.05）：快考卷那一份 5 cm＋5 cm 的板在這間小房重調後是 2.935 對原樣 2.886、從來沒贏過（11-30 起的主線
+    逐顆一樣，之前被開跑那一步先紅蓋住）；這一份雲端實量 2.754 對 2.886，贏 0.13。"""
+    return cast(library.FixedEntry, _ENTRY.validate_python({
+        "kind": "fixed", "id": BUILT, "label": "自組厚吸音板（自填）", "provenance": "model", "source": "自填構造",
+        "material": {"kind": "assembly", "layers": [
+            {"kind": "porous", "thickness_m": 0.1, "flow_resistivity_pa_s_m2": 10000.0, "material_class": "fibrous"},
+            {"kind": "air", "thickness_m": 0.1}], "backing": "rigid"}}))
 
 
 def _real_only() -> library.FixedEntry:
