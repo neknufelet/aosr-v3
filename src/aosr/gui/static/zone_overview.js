@@ -3123,6 +3123,8 @@ window.openZoneOverview = id => {
 // 這一頁打開時從空的開始（上面那一行）：打開之前輸入頁講過的話不帶進來。
 // 方案與每一區的做法都存進檔案了（自動存檔，或「開始挑材料」先存的那一步）：那一句拿掉。mark 是存的那一刻的改動號碼，
 // 存的路上又改過就照留「還沒存」，下一次自動存檔再存。
+// 右欄有沒套用的改動（換方案、離頁前要問；逐塊審主線第五步 H4）。
+window.zoneDraftPending = () => hasPendingDraft();
 window.zonePageHasEdits = () => unsaved && (seenGeneration === zoneDesignGeneration || symmetryEditGeneration === zoneDesignGeneration);
 window.zonePageSaved = (mark) => {
   if (mark !== undefined && mark !== unsavedMark) return;

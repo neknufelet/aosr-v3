@@ -54,8 +54,9 @@ function collectMeasured(name, material) {
 function startMeasuredDraft(name) {
   collect();
   const material = originalWall(name);
-  measuredDrafts[name] = {paste: "", source_and_conditions: "", error: "",
-    base_assembly: material.kind === "assembly" ? structuredClone(material) : null};
+  const base = material.kind === "assembly" ? structuredClone(material) : null;
+  // started：打開草稿那一刻的底構造（逐塊審主線第五步 H6：只改底構造也算沒存的改動，離開前要問）。
+  measuredDrafts[name] = {paste: "", source_and_conditions: "", error: "", base_assembly: base, started: JSON.stringify(base)};
   renderWalls();
 }
 function renderMeasuredDraft(name, row) {
