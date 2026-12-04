@@ -24,7 +24,8 @@ from aosr.gui.params_view import REGISTRY, REGISTRY_FILE, params_listing
 from aosr.gui.zone_edit import MIN_SIDE_M, SNAP_M, zone_cut_defaults
 
 STATIC = Path(__file__).resolve().parents[2] / "src" / "aosr" / "gui" / "static"
-PAGE_FILES = {"input": "index.html", "search_start": "search_start.html", "gradient": "gradient.html"}
+PAGE_FILES = {"input": "index.html", "search_start": "search_start.html", "gradient": "gradient.html",
+              "compute": "params.html"}
 
 
 def _registry() -> AdvancedParams:

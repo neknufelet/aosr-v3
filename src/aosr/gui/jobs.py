@@ -15,7 +15,7 @@ from pathlib import Path
 
 from aosr.gui.labels import RESULT_RUN_LABELS, RUN_EXIT_TEXT
 from aosr.gui.result_views import views_file
-from aosr.runtime import child_process_env
+from aosr.runtime import FemCompute, child_process_env
 
 
 REFERENCE_SECONDS = 360
@@ -98,8 +98,10 @@ class JobManager:
     def __init__(self, data_dir: Path, runner: tuple[str, ...], engine_commit: str,
                  capabilities: Path, *, reference_seconds: int = REFERENCE_SECONDS,
                  reference_label: str = "", result_url_template: str = "/results/{run_id}",
-                 save_views: bool = False) -> None:
+                 save_views: bool = False, fem: Callable[[], FemCompute] | None = None) -> None:
         self.data_dir = data_dir
+        # 低頻有限元素用哪個裝置（#1639）：每次開計算現讀網頁那一個設定，交給子行程；不給的管理員（高頻那支）不寫。
+        self.fem = fem
         # 只有方案一般計算那條入口收 --views-out（結果頁資料）；模態、自訂房間的入口不收，給了就退出碼 2。
         self.save_views = save_views
         self.runner = runner
@@ -231,8 +233,8 @@ class JobManager:
         command += extra_args
         # 執行緒與數值庫開關不繼承：MKL_CBWR 會改末位數字。三個數值函式庫執行緒變數一律給 1
         # （#577）：晚期混響的線性方程解會隨執行緒數差最後一位，網頁、考卷與搜尋的工作行程
-        # 用同一個值，同一個方案在這台機器上算出逐位相同的物理結果；計算入口另固定 PARDISO 單緒。
-        child_env = child_process_env(threads=1)
+        # 用同一個值，同一個方案在這台機器上算出逐位相同的物理結果；低頻有限元素的裝置與核心數另由 fem 交給子行程（#1639）。
+        child_env = child_process_env(threads=1, fem=None if self.fem is None else self.fem())
         child_env[RUN_ID_ENV] = run_id
         with stderr_path.open("wb") as stderr:
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,

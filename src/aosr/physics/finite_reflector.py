@@ -16,6 +16,9 @@ from __future__ import annotations
 import math
 from numbers import Real
 
+import numpy as np
+from numpy.typing import NDArray
+
 from aosr.geometry.furniture import FurnitureFace, Vec3
 
 
@@ -31,6 +34,17 @@ def _positive(value: float, label: str) -> float:
     if value <= 0.0:
         raise ValueError(f"{label}必須是正數")
     return value
+
+
+def plain_float_row(values: tuple[float, ...]) -> NDArray[np.float64] | None:
+    """整列都是一般浮點數時轉成陣列，否則回 None（呼叫端照逐格寫法走，逐格拒收的訊息與順序不變）。
+
+    密軸 22451 點時逐格查型別與有限性是家具路徑最慢的一段（老闆 12-04 高頻改整批算）；陣列只做轉型，
+    值域檢查由呼叫端在陣列上做，有任何一格不合就退回逐格，讓第一個壞格照原本的訊息報出來。
+    """
+    if not all(type(value) is float for value in values):
+        return None
+    return np.array(values, dtype=np.float64)
 
 
 def _unit_direction(direction: Vec3) -> Vec3:
@@ -82,5 +96,10 @@ def finite_size_energy(frequencies_hz: tuple[float, ...], face: FurnitureFace,
                        c: float) -> tuple[float, ...]:
     """逐頻回鏡面能量 K₁K₂；唯一夾值是決策紙指定的 min(1, f/f_i)。"""
     first, second = cutoff_frequencies(face, incident_direction, d_inc=d_inc, d_refl=d_refl, c=c)
+    row = plain_float_row(frequencies_hz)
+    if row is not None and bool(np.all(np.isfinite(row) & (row > 0.0))):
+        # 逐格同一組運算（除、取小、乘），陣列一次算，值逐位相同。
+        energy: list[float] = (np.minimum(1.0, row / first) * np.minimum(1.0, row / second)).tolist()
+        return tuple(energy)
     frequencies = tuple(_positive(frequency, "頻率") for frequency in frequencies_hz)
     return tuple(min(1.0, frequency / first) * min(1.0, frequency / second) for frequency in frequencies)

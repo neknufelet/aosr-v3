@@ -531,11 +531,13 @@ def test_new_ledger_low_frequency_and_six_categories_are_bitwise_controls(runs: 
     assert control["actual"] == control["expected"], control
 
 def test_all_six_constants_participate_in_fingerprint(runs: tuple[Path, Record]) -> None:
+    """每一欄都進指紋，只有登記刻意不餵的那幾欄（斜牆繼承散射，另有方案檔雜湊與散射摘要守）改了也不變。"""
+    from aosr.gradient.material_gradient_ledger import FINGERPRINT_SKIPPED_FIELDS
     from aosr.scoring.six_category_jax import SixCategoryConstants
     control = cast(Record, _probe_section(runs, "control"))
     fingerprints = cast(dict[str, bool], control['fingerprints'])
     assert set(fingerprints) == set(SixCategoryConstants._fields)
-    assert all(fingerprints.values()), fingerprints
+    assert {name for name, changed in fingerprints.items() if not changed} == set(FINGERPRINT_SKIPPED_FIELDS), fingerprints
 
 def test_reversed_surrogate_source_axis_keeps_geometry_aligned(runs: tuple[Path, Record]) -> None:
     from tests.engine.test_six_category_jax import _tolerances

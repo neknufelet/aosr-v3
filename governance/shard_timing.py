@@ -79,7 +79,7 @@ def resolve_snapshot(event: Mapping[str, object], reader: Callable[[str], tuple[
 
 
 def assign(files: Sequence[str], registry: Registry, times: Mapping[str, float]) -> dict[str, str]:
-    """每群或單檔是一個單位；秒數相同按完整路徑，負載相同先比檔數、再比片名。"""
+    """每群或單檔是一個單位；登記了 head_start 的片從那個秒數起算；秒數相同按完整路徑，負載相同先比檔數、再比片名。"""
     if not files or len(set(files)) != len(files):
         raise ToolBroken('考卷清單不得空白或重複')
     if any(isinstance(value, bool) or not math.isfinite(value) or value < 0 for value in times.values()):
@@ -101,6 +101,8 @@ def assign(files: Sequence[str], registry: Registry, times: Mapping[str, float])
         units.append(tuple(sorted(group.files)))
     units.extend((file,) for file in sorted(set(files) - grouped))
     loads = dict.fromkeys(sorted(registry.shards), 0.0)
+    # 有別的步驟要跑的那幾片先帶著秒數起跑（登記簿的 head_start），分到的考卷就少一些、跟別片同時收尾。
+    loads.update(registry.head_start)
     counts = dict.fromkeys(registry.shards, 0)
     assigned: dict[str, str] = {}
     for unit in sorted(units, key=lambda unit: (-sum(weights[file] for file in unit), unit)):
@@ -136,7 +138,7 @@ def validate_snapshot(raw: object) -> dict[str, object]:
 
 
 def from_snapshot(files: Sequence[str], registry: Registry, raw: object) -> dict[str, str]:
-    """五片與本機預覽共用；整跑退回才採原登記簿與路徑雜湊。"""
+    """各片與本機預覽共用；整跑退回才採原登記簿與路徑雜湊（不看 head_start）。"""
     snapshot = validate_snapshot(raw)
     if snapshot['timing_source'] == 'history':
         return assign(files, registry, cast(dict[str, float], snapshot['times']))

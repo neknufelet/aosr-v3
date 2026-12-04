@@ -21,7 +21,7 @@ from aosr.physics import fem_reduced_check as check
 from aosr.physics.fem_full_batch import FullSolveBatch, FullSolveJob
 from aosr.physics.fem_reduced import (
     FullOperators, ReducedMatrices, ReducedModel, evaluate_reduced, export_room_operators, impedance_rows,
-    project, relative_residual, system_coefficients, walls_at,
+    project, relative_residual, snapshot_basis, system_coefficients, walls_at,
 )
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 from aosr.physics.fem_reduced_build import Point2, _Build, build_reduced_model
@@ -51,6 +51,10 @@ def _case(name: str) -> Case:
     return zones._zoned_operators(), AXIS, zones._zoned_materials(1, 8), settings
 
 
+# 每一題最後一輪長大中的基底、它的小矩陣與整支建模的狀態（量殘差、比投影用的是長大中的那一份，替身交出去的是收過的）。
+_GROWN: dict[str, tuple[ReducedMatrices, _Build]] = {}
+
+
 @pytest.fixture(scope="module", params=("whole", "zones", "zones_greedy"))
 def built(request: pytest.FixtureRequest) -> tuple[str, Case, ReducedModel, NDArray[np.float64], list[list[Point2]]]:
     name = str(request.param)
@@ -67,6 +71,7 @@ def built(request: pytest.FixtureRequest) -> tuple[str, Case, ReducedModel, NDAr
     def reduce(build: _Build) -> tuple[NDArray[np.float64], ReducedMatrices]:
         basis, matrices = original_reduce(build)
         bases[:] = [basis]
+        _GROWN[name] = (matrices, build)
         return basis, matrices
 
     with pytest.MonkeyPatch.context() as patch:
@@ -146,16 +151,32 @@ def test_projection_matches_full_support_control(
 
     #1612 第二步起投影分塊累積（``Vᵀ K U`` 與 ``Uᵀ K U``），矩陣乘法分塊不同只差捨入，所以不再逐位比。
     """
-    _, (operators, _, _, _), model, basis, _ = built
+    name, (operators, _, _, _), _, basis, _ = built
     reference = _legacy_project(operators, basis)
     for field in dataclasses.fields(reference):
         expected = getattr(reference, field.name)
-        actual = getattr(model.matrices, field.name)
+        actual = getattr(_GROWN[name][0], field.name)
         if expected is None:  # 長方體沒有斜牆（固定圖層）
             assert actual is None, field.name
         else:
             assert actual.shape == expected.shape, field.name
             assert np.max(np.abs(actual - expected)) <= ROUNDING * np.max(np.abs(expected)), field.name
+
+
+def test_handed_over_model_has_the_full_rebuild_rank(
+    built: tuple[str, Case, ReducedModel, NDArray[np.float64], list[list[Point2]]],
+) -> None:
+    """抓交出去的替身帶著逐批截斷多留的雜訊方向：秩等於同一批快照整份 SVD 的秩，小矩陣就是收完那幾個方向的整份投影。"""
+    name, (operators, _, _, settings), model, basis, _ = built
+    _, build = _GROWN[name]
+    assert len(build.history) == model.ledger.snapshots
+    assert model.ledger.rank == snapshot_basis(build.history, settings.svd_relative_cutoff).shape[1]
+    assert build.subspace is not None
+    reference = _legacy_project(operators, basis @ build.subspace.kept_coordinates(build.history))
+    for field in ("stiffness", "mass", "boundary", "sources", "receivers"):
+        expected, actual = getattr(reference, field), getattr(model.matrices, field)
+        assert actual.shape == expected.shape, field
+        assert np.max(np.abs(actual - expected)) <= ROUNDING * basis.shape[1] * np.max(np.abs(expected)), field
 
 
 def test_boundary_projection_does_not_multiply_full_basis(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -213,7 +234,7 @@ def test_greedy_residual_avoids_assembly_and_complex_basis(
             walls = walls_at(rows[point[0]], point[1])
             k2, coefficients = system_coefficients(axis[point[1]], walls, density_kg_m3=operators.density_kg_m3,
                 sound_speed_m_s=operators.sound_speed_m_s, patch_keys=operators.patch_keys)
-            m = model.matrices
+            m = _GROWN[name][0]
             q = np.linalg.solve(m.stiffness - k2 * m.mass + np.tensordot(coefficients, m.boundary, axes=1), m.sources.T)
             fields = basis @ q
             system = batch.solver.system(axis[point[1]], walls)

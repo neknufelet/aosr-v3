@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -11,10 +11,12 @@ from pydantic import BaseModel, ConfigDict
 
 from aosr.gui.jobs import ResultStatus
 from aosr.gui.labels import RESULT_RUN_LABELS
-from aosr.config.quality_targets import load_quality_targets
+from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.reporting.calculation_fingerprint import short_fingerprint
+from aosr.reporting.evaluation import stage_one_scoped_categories
 from aosr.reporting.result import RESULT_SCHEMA_VERSION
 from aosr.reporting.scheme import Scheme
+from aosr.scoring.stage_one_score import stage_one_settings_from_section
 
 
 class ResultSummary(BaseModel):
@@ -66,9 +68,27 @@ def _format_summary(base: dict[str, str], scheme_id: str, path: Path,
                          calculation_text="格式認不得，要重算", calculation_detail=_format_detail(version))
 
 
+def _stage_one_changed(candidate: object, current: str | None) -> bool:
+    """存下的低頻那幾類（讀第一階段那一段設定）有一類的設定指紋跟現在不同，就是評分設定改過。
+
+    用途指紋刻意不收第一階段那一段，只比它會漏掉低頻權重的改動（#1468 第四步 4-07）；判準跟明細讀回的
+    ``evaluation._stage_one_settings_changed`` 同一份類別。存檔裡沒有這幾類（只有骨架的摘要檔）就不比。
+    """
+    evaluations = candidate.get("evaluations") if isinstance(candidate, dict) else None
+    if not isinstance(evaluations, list):
+        return False
+    scoped = stage_one_scoped_categories()
+    return any(isinstance(item, dict) and item.get("category") in scoped
+               and item.get("settings_fingerprint") != current for item in evaluations)
+
+
 def summarize_result(path: Path, current_physics_identity: str,
-                     settings_fingerprints: dict[str, str]) -> ResultSummary:
-    """讀一份結果的摘要；壞檔仍留一列給使用者找得到。"""
+                     settings_fingerprints: dict[str, str],
+                     stage_one_fingerprints: Mapping[str, str] | None = None) -> ResultSummary:
+    """讀一份結果的摘要；壞檔仍留一列給使用者找得到。
+
+    ``stage_one_fingerprints`` 是每個用途第一階段那一段的計分設定指紋；給了才比存下的低頻那幾類（清單一律給）。
+    """
     run_id = path.stem
     base = {"run_id": run_id, "result_url": f"/results/{run_id}"}
     scheme_id: str | None = None
@@ -96,6 +116,8 @@ def summarize_result(path: Path, current_physics_identity: str,
                 or re.fullmatch(r"calc-v1:[0-9a-f]{64}", program) is None
                 or re.fullmatch(r"[0-9a-f]{64}", settings) is None):
             raise ValueError("結果檔欄位不符合現行格式")
+        stage_one_changed = (stage_one_fingerprints is not None
+                             and _stage_one_changed(result.get("candidate"), stage_one_fingerprints.get(purpose)))
         finished = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
     except (KeyError, TypeError, ValueError, OSError, UnicodeDecodeError):
         return ResultSummary(**base, scheme_id=scheme_id or "（結果檔讀不出方案代號）",
@@ -105,7 +127,7 @@ def summarize_result(path: Path, current_physics_identity: str,
     # 格子裡只講白話；物理身分與程式提交代號收進滑鼠停留的說明。
     version = "跟現在相同" if physics == current_physics_identity else "物理改過，要重算"
     # 欄名已經是「評分設定」，格子裡不再重說一次。
-    registry = ("跟現在相同" if settings == settings_fingerprints.get(purpose)
+    registry = ("跟現在相同" if settings == settings_fingerprints.get(purpose) and not stage_one_changed
                 else "改過：打開時自動重新排名或重量，不用重算")
     return ResultSummary(**base, scheme_id=scheme_id, finished_text=finished,
                          duration_text=f"{duration:.3f} 秒", calculation_text=version,
@@ -132,6 +154,17 @@ def _no_saved_scheme(_scheme_id: str) -> dict[str, object] | None:
     return None
 
 
+def _stage_one_fingerprints(registry: QualityTargets) -> dict[str, str]:
+    """每個用途第一階段那一段的計分設定指紋（第二階段低頻頻響類存的就是這一個）。"""
+    found: dict[str, str] = {}
+    for section in registry.stage_one_sections:
+        try:
+            found[section.name] = stage_one_settings_from_section(section).fingerprint
+        except (KeyError, TypeError, ValueError):
+            continue  # 這一段讀不出：該用途的結果一律標改過，打開明細時照實報錯
+    return found
+
+
 class ResultList:
     """每個網頁伺服器各自保留摘要；檔案變動就重讀。"""
 
@@ -139,16 +172,19 @@ class ResultList:
         self.startup_physics_identity = startup_physics_identity
         self.quality_targets_path = quality_targets_path
         self.settings_fingerprints: dict[str, str] = {}
+        self.stage_one_fingerprints: dict[str, str] = {}
         self._cache: dict[Path, tuple[tuple[int, int], ResultSummary, dict[str, object] | None]] = {}
 
     def list(self, paths: list[Path], result_status: Callable[[str], ResultStatus],
              saved_scheme: SchemeLookup = _no_saved_scheme) -> list[ResultSummary]:
         # 原寫法：每次請求都現量；伺服器開著時程式改了，不能沿用上次的「現在」標籤。
         # 現在沿用伺服器啟動的物理身分；程式變動由伺服器過期檢查擋住，評分快照仍每次讀。
-        current = {purpose.name: purpose.fingerprint
-                   for purpose in load_quality_targets(self.quality_targets_path).purposes}
-        if current != self.settings_fingerprints:
+        registry = load_quality_targets(self.quality_targets_path)
+        current = {purpose.name: purpose.fingerprint for purpose in registry.purposes}
+        stage_one = _stage_one_fingerprints(registry)
+        if current != self.settings_fingerprints or stage_one != self.stage_one_fingerprints:
             self.settings_fingerprints = current
+            self.stage_one_fingerprints = stage_one
             self._cache.clear()
         found: list[ResultSummary] = []
         # 存著的方案檔可能另外改過，不能跟著結果檔快取；同一次清單每個代號只讀一次。
@@ -161,8 +197,8 @@ class ResultList:
             key = (stat.st_mtime_ns, stat.st_size)
             cached = self._cache.get(path)
             if cached is None or cached[0] != key:
-                cached = (key, summarize_result(path, self.startup_physics_identity,
-                                                self.settings_fingerprints), scheme_snapshot(path))
+                cached = (key, summarize_result(path, self.startup_physics_identity, self.settings_fingerprints,
+                                                self.stage_one_fingerprints), scheme_snapshot(path))
                 self._cache[path] = cached
             # 計算可能已經結束但產物沒動；狀態不能沿用結果檔的快取。
             status = result_status(path.stem)

@@ -1765,7 +1765,9 @@ async function checkPlan(sent, latest, settle, auto, quiet, said) {
 // 「這間房貼什麼」那一頁關掉、輸入頁重新看得到時照同一份再畫一次（zone_overview.js），不必再問伺服器。
 let shownPlan = null;
 function drawShownPlan() {
-  if (shownPlan) drawPlan(shownPlan, {planXY: "plan-xy", planXZ: "plan-xz", zoomXY: "zoom-xy",
+  // 01 搜房型時圖上換成搜出來的那一間（room_search.js 排好那一間的圖才給），不然照表單這一份。
+  const plan = window.searchShownPlan?.() || shownPlan;
+  if (plan) drawPlan(plan, {planXY: "plan-xy", planXZ: "plan-xz", zoomXY: "zoom-xy",
     zoomXZ: "zoom-xz", detail: $("plan-detail"), legend: $("plan-legend")});
 }
 async function poll() {

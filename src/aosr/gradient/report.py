@@ -452,7 +452,8 @@ def _legacy_endpoint_section(record: EndpointRecord) -> list[str]:
         *_unscored_lines(record),
         f"  拿掉的空腔（小於最小空腔不放空氣層）：{dropped}",
         f"  匯出方案：{record.exported_scheme}（SHA-256 {record.exported_scheme_sha256}）",
-        f"  秒數：匯出算子 {seconds.export_operators:.1f}、終點重算 {seconds.endpoint:.1f}、基準 {seconds.baseline:.1f}",
+        f"  秒數：匯出算子 {seconds.export_operators:.1f}、終點重算 {seconds.endpoint:.1f}、基準 {seconds.baseline:.1f}"
+        + ("" if seconds.six_category is None else f"、六類評分對照 {seconds.six_category:.1f}"),
     ]
 
 

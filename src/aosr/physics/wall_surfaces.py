@@ -187,14 +187,25 @@ def wall_normal_impedances(
     return result
 
 
+def _bucket(count: int) -> int:
+    """角數補到的長度：至少 8、再來是 2 的冪次。"""
+    size = 8
+    while size < count:
+        size *= 2
+    return size
+
+
 def wall_path_impedances(
     material: SurfaceMaterial, frequencies_hz: tuple[float, ...], cosines: tuple[float, ...],
     *, wall_name: str, density_kg_m3: float, sound_speed_m_s: float,
     notes_by_wall: dict[Wall, tuple[ConstructionNote, ...]] | None = None,
+    note_walls: tuple[str, ...] = (),
 ) -> dict[float, NDArray[np.complex128]]:
     """已驗反射來源的單面逐路徑 Z；構造核心仍只從本模組的延後匯入分支進來。
 
-    固定材料不碰 JAX（陣列算數函式庫）；構造直接求角，補到八欄桶、補欄結果丟掉。
+    固定材料不碰 JAX（陣列算數函式庫）；構造直接求角，角數補到 8、16、32…這幾種長度（補欄結果丟掉）：
+    構造核心是逐運算即時編譯，每多一種長度每個運算就多編一次，分區多時編譯比計算還久（#1384）。
+    ``note_walls``：同一個材料在別面牆也用到、這一次一起求的，構造註記也併進那幾面（拒收訊息仍掛 ``wall_name``）。
     """
     if isinstance(material, ConstantImpedance):
         row = np.full(len(frequencies_hz), complex(material.impedance_pa_s_m), dtype=np.complex128)
@@ -203,14 +214,15 @@ def wall_path_impedances(
     from aosr.materials.construction import surface_impedance_at_angles
 
     angles = tuple(math.degrees(math.acos(cos)) for cos in cosines)
-    padded = angles + (angles[-1],) * (-len(angles) % 8)
+    padded = angles + (angles[-1],) * (_bucket(len(angles)) - len(angles))
     air, ranges = construction_environment(density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
     try:
         values, notes = surface_impedance_at_angles(material, jnp.asarray(np.asarray(frequencies_hz, dtype=np.float64)),
                                                     jnp.asarray(padded), air=air, ranges=ranges)
     except ValueError as exc:
         raise ValueError(f"{wall_name}：{exc}") from exc
-    merge_construction_notes(notes_by_wall, Wall.from_name(wall_name), notes)
+    for name in (wall_name, *(other for other in note_walls if other != wall_name)):
+        merge_construction_notes(notes_by_wall, Wall.from_name(name), notes)
     array = np.asarray(values, dtype=np.complex128)
     return {cos: array[:, i] for i, cos in enumerate(cosines)}
 
