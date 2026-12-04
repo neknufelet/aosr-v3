@@ -133,6 +133,8 @@ async function deleteEntry(entry, version = null) {
     // 斷線（g2 A33）：伺服器可能已經刪了、只是回覆沒回來；重讀清單照實講它還在不在（修前沒包，頁面什麼都不講、清單留著舊列）。
     const listed = await loadListing();
     const still = listed && listing.materials.some((row) => !row.builtin && row.entry.id === entry.id);
+    // 確定已經不在了：編輯器開的正是那一筆就跟刪除成功一樣關掉（Fable 審 L6）。
+    if (listed && !still && current && current.entry.id === entry.id) closeEditor();
     byId("list-state").textContent += !listed ? `；刪「${entry.label}」時連線中斷，還不能確認有沒有刪掉`
       : still ? `；刪「${entry.label}」時連線中斷，重讀清單後它還在，沒有刪掉` : `；刪「${entry.label}」時連線中斷，重讀清單後它已經不在了`;
     byId("list-state").className = "notice";
@@ -142,6 +144,7 @@ async function deleteEntry(entry, version = null) {
     window.alert(reply.body.error || `刪不掉（狀態 ${reply.status}）`);
     // 404＝已經不在（別的分頁刪了、或上一次斷線其實刪了）：一樣重讀清單，不留著那一列（g2 A33）。
     if (reply.body.conflict === "changed" || reply.status === 404) await loadListing();
+    if (reply.status === 404 && current && current.entry.id === entry.id) closeEditor();  // 已經不在：開著的那一筆一樣關掉（Fable 審 L6）
     return;
   }
   if (current && current.entry.id === entry.id) closeEditor();
