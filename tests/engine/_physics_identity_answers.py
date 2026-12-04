@@ -222,4 +222,4 @@ PYTHON_MINOR = (3, 12)
 # 構造註記照樣進每一面用到它的牆、共用構造被拒收時訊息講出共用的每一面；閉包與資料清單不變，正式重算。
 # #1672 物理變更（身分換、數字逐位不變）：有限元素分片那一路每頻組矩陣改走固定非零位置（新模組 fem_sweep_systems，
 # 沿用建替身那一支 fem_full_pattern）；閉包多這兩支，資料清單不變，正式重算。
-CODE_DIGEST = "e9694fd6791cf1eb4279bca29394f44c5c394df92b0e837e8a96e5fd62992d66"
+CODE_DIGEST = "3540bbda609f8ca26235a3ca637d2adb8443ce72f9c3655fc5fd409ed779c71a"
