@@ -70,3 +70,43 @@ def test_the_same_material_on_both_sides_of_the_old_boundary_still_cuts() -> Non
     document, _ = _first_cut()
     zones = _cut(document, 2.1)
     assert _upper_right(zones)["material"] == _material(12000.0)
+
+
+def _painted(first: list[CutBox], paint: list[tuple[float, float, float]]) -> Doc:
+    """4 × 3 m 的牆照 ``first`` 切一次，再把中心在 u 區間裡的每一區換成指定阻抗（u0, u1, 阻抗）。"""
+    document = _room()
+    zones = cast(list[Doc], cut_wall(document, "x0", first)["zones"])
+    for zone in zones:
+        middle = sum(cast(list[float], zone["u_m"])) / 2
+        for low, high, value in paint:
+            if low < middle < high:
+                zone["material"] = _material(value)
+    _zones(document)[:] = zones
+    return document
+
+
+def _impedance_at(zones: list[Doc], u: float, v: float) -> float:
+    zone = next(zone for zone in zones if cast(list[float], zone["u_m"])[0] < u < cast(list[float], zone["u_m"])[1]
+                and cast(list[float], zone["v_m"])[0] < v < cast(list[float], zone["v_m"])[1])
+    return cast(float, cast(Doc, zone["material"])["impedance_pa_s_m"])
+
+
+@pytest.mark.parametrize(("after", "kept"), [
+    ([CutBox(id="z1", u_m=(2.5, 3.0), v_m=(0.0, 3.0))], {0.5: 12000.0, 3.5: 15000.0, 2.75: 20000.0}),
+    ([CutBox(id="z1", u_m=(1.0, 1.5), v_m=(0.0, 3.0))], {0.5: 12000.0, 3.5: 15000.0, 1.25: 20000.0}),
+    ([CutBox(id="z1", u_m=(3.1, 4.0), v_m=(0.0, 3.0))], {0.5: 12000.0, 3.05: 15000.0, 3.5: 20000.0}),
+])
+def test_shrinking_or_moving_a_box_leaves_the_areas_outside_alone(after: list[CutBox], kept: dict[float, float]) -> None:
+    """第五步複審第三輪：框 u 1–3（20000）左右兩塊自動區 12000、15000。改小或搬走，空出來的地方跟旁邊自動區併成一塊時，
+    那一塊照旁邊那一區認，從沒動過的地方不准換成舊框的材料（修前照中心認，u 0–1 整塊從 12000 變 20000）。"""
+    document = _painted([CutBox(id="z1", u_m=(1.0, 3.0), v_m=(0.0, 3.0))], [(1.0, 3.0, 20000.0), (3.0, 4.0, 15000.0)])
+    zones = cast(list[Doc], cut_wall(document, "x0", after)["zones"])
+    assert {u: _impedance_at(zones, u, 1.5) for u in kept} == kept
+
+
+def test_deleting_one_box_leaves_the_areas_outside_alone() -> None:
+    """同上，刪掉 z1、留著 u 3.5–4 的 z2：空出來的地方接旁邊的自動區，u 0–1 照舊 12000（修前整塊變 20000）。"""
+    first = [CutBox(id="z1", u_m=(1.0, 3.0), v_m=(0.0, 3.0)), CutBox(id="z2", u_m=(3.5, 4.0), v_m=(0.0, 3.0))]
+    document = _painted(first, [(1.0, 3.0, 20000.0), (3.0, 3.5, 15000.0)])
+    zones = cast(list[Doc], cut_wall(document, "x0", first[1:])["zones"])
+    assert _impedance_at(zones, 0.5, 1.5) == 12000.0 and _impedance_at(zones, 3.25, 1.5) == 15000.0

@@ -296,12 +296,24 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
 
 def _inherited(result: FillResult, rectangles: Sequence[MaterialBox],
                whole: dict[str, object]) -> dict[str, tuple[str, dict[str, object]]]:
-    """畫框與尺寸調整用同一份歸屬：原來畫的框認代號，自動補滿的框認中心所在的原區。"""
+    """畫框與尺寸調整用同一份歸屬：原來畫的框認代號；自動補滿的框蓋到切之前的自動區就認那一區（``_kept_apart`` 併格就是
+    照它併的，一塊裡每一格的材料與做法都一樣），整塊都在搬走、改小或刪掉的框空出來的地方才認中心所在的原區。
+    修前一律認中心：框改小或刪掉，空出來的地方跟旁邊的自動區併成一塊、中心落在舊框裡，整塊連框外那一區都換成舊框的材料
+    （逐塊審主線第五步複審第三輪：框 u 1–3 改成 2.5–3，從沒動過的 u 0–1 也從 12000 變 20000）。"""
     old = {box.id: material for box, material in rectangles}
+    fills = [(box, material) for box, material in rectangles if is_fill_id(box.id)]
     sources = {}
     for zone in result.zones:
         if zone.id not in result.filled_ids and zone.id in old:
             sources[zone.id] = (zone.id, old[zone.id])
+            continue
+        overlapping = [(box, material) for box, material in fills
+                       if min(zone.u_m[1], box.u_m[1]) - max(zone.u_m[0], box.u_m[0]) > EDGE_MERGE_TOL
+                       and min(zone.v_m[1], box.v_m[1]) - max(zone.v_m[0], box.v_m[0]) > EDGE_MERGE_TOL]
+        if zone.id in result.filled_ids and overlapping:
+            box, material = max(overlapping, key=lambda item: (min(zone.u_m[1], item[0].u_m[1]) - max(zone.u_m[0], item[0].u_m[0]))
+                                * (min(zone.v_m[1], item[0].v_m[1]) - max(zone.v_m[0], item[0].v_m[0])))
+            sources[zone.id] = (box.id, material)
         else:
             sources[zone.id] = _source_at(rectangles, sum(zone.u_m) / 2, sum(zone.v_m) / 2, whole)
     return sources
