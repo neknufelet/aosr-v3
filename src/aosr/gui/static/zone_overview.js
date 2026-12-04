@@ -92,6 +92,11 @@ function overviewRoles() {
 // 指定材料的是哪一種只看貼上去的（沒貼東西的一律算原牆原樣，跟「不貼」同一個做法）。
 // shown：search 最佳化材料、fixed 指定材料（真的有貼東西）、still 初始材質（不貼，或指定材料但其實沒貼；地毯也算）、
 // opening 門窗（沒被改成別的做法時畫斜線）、unknown 裸構造與原牆的關係看不出來。
+// 一區真的在房間殼上的面積（伺服器照推牆、切角裁過）；判決還沒回來或不是這一份草稿的，回 undefined 照框算（第五步 H3）。
+function shellArea(wall, key) {
+  const value = zoneLimitsFresh() ? zoneLimits.areas?.[wall]?.[key] : undefined;
+  return typeof value === "number" ? value : undefined;
+}
 function faceZones(wall) {
   const {views, wallSize, screenBox} = window.elevationGeometry;
   const size = wallSize(wall), labels = zoneLabels(wall);
@@ -107,7 +112,7 @@ function faceZones(wall) {
     const replaced = !pasted && zone.material.kind !== "assembly" ? setting.replaced_entry ?? null : null;
     const fixedId = construction?.state === "picked" ? construction.id : pasted ? entry?.id : replaced;
     const item = {construction, id: `${wall}/${key}`, wall, key, zone, setting, label, entry, special, opening, box, pasted,
-                  area: box ? (box[1] - box[0]) * (box[3] - box[2]) : 0, mode: setting.mode,
+                  area: shellArea(wall, key) ?? (box ? (box[1] - box[0]) * (box[3] - box[2]) : 0), mode: setting.mode,
                   allowed: setting.allowed ?? serverDefaultAllowed(), ranges: setting.mode === "search" ? setting.ranges ?? null : null,
                   fixed: zoneFixedIdentity(zone.material, fixedId)};
     item.effectiveAllowed = (zoneLimitsFresh() && zoneLimits.candidates?.[wall]?.[key]?.allowed) || item.allowed;

@@ -59,6 +59,7 @@ from aosr.gradient.depth_fit import (
 from aosr.gui.labels import WALLS as WALL_WORDS
 from aosr.gui.reference_only import plan_refused, reference_only
 from aosr.gui.wall_words import draft_wall_words
+from aosr.gui.zone_areas import draft_zone_areas
 from aosr.gui.zone_design import DEFAULT_MODE, WHOLE_WALL_KEY, DesignSettings, ZoneDesign, ZoneMode
 from aosr.gui.zone_construction import (
     Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick,
@@ -932,6 +933,7 @@ def zone_limit_routes(range_check: RangeCheck | None,
             result["reference_zones"] = flagged
         if symmetry is not None:
             result["symmetry"] = symmetry(scheme, design)
+        result["areas"] = draft_zone_areas(scheme)  # 裁過的真面積（逐塊審主線第五步 H3）
         return result
 
     async def limits(request: Request) -> Response:
