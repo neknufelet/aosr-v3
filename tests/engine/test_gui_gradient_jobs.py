@@ -395,11 +395,20 @@ def test_stop_marker_then_resume_then_endpoint_then_done(tmp_path: Path) -> None
     view = jobs.endpoint(str(view["job_id"]))
     unit, argv, _, _ = launcher.launched[-1]
     assert unit.endswith("-2") and argv[-5:] == ["endpoint", str(folder), "--device", "gpu", "--compute-check"]
-    assert view["state"] == "endpoint_running"
+    assert view["state"] == "endpoint_running" and view["state_text"] == "終點計算中（完整模型重算）"
+    # #1384：終點寫了段落檔，網頁把那一段接在後面；讀不懂（換寫到一半）就照舊那一句。
+    phase = folder_files.EndpointPhase(phase="six_category", started_at="2026-12-04T12:00:00+00:00")
+    (folder / folder_files.ENDPOINT_PHASE_FILE).write_text(phase.model_dump_json(), encoding="utf-8")
+    view = jobs.get(str(view["job_id"]))
+    assert view["state_text"] == "終點計算中（六類評分對照：改後、原牆各算一次高頻報告）"
+    (folder / folder_files.ENDPOINT_PHASE_FILE).write_text("{", encoding="utf-8")
+    assert jobs.get(str(view["job_id"]))["state_text"] == "終點計算中（完整模型重算）"
+    (folder / folder_files.ENDPOINT_PHASE_FILE).write_text(phase.model_dump_json(), encoding="utf-8")
     _finish(data_dir, launcher, view, 0)
     (folder / folder_files.ENDPOINT_FILE).write_text("{}", encoding="utf-8")
     view = jobs.get(str(view["job_id"]))
     assert view["state"] == "done" and not any(cast(dict[str, bool], view["actions"]).values())
+    assert view["state_text"] == "做完了：終點算好、方案已匯出"  # 段落檔只在終點計算中讀
     endpoint = cast(Record, view["endpoint"])
     assert endpoint["exported_scheme"] == str(folder / folder_files.EXPORTED_SCHEME_FILE)
     assert "不是「同一套切法、每區都不貼」" in str(endpoint["baseline_note"])

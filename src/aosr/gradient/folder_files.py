@@ -17,6 +17,17 @@ RESULT_FILE: Final = "result.json"
 STOP_FILE: Final = "stop"
 ENDPOINT_FILE: Final = "endpoint.json"
 EXPORTED_SCHEME_FILE: Final = "scheme-endpoint.json"
+ENDPOINT_PHASE_FILE: Final = "endpoint-phase.json"
+
+# 終點跑到哪一段（#1384：重算之後那段六類評分對照沒進度、沒計時，2026-11-29 看起來卡了 39 分鐘）。
+# 終點每進一段就整檔換寫一次；網頁在「終點計算中」時讀它、把這一段的字接在後面。
+EndpointPhaseName = Literal["export", "endpoint", "baseline", "six_category"]
+ENDPOINT_PHASE_TEXTS: Final[dict[str, str]] = {
+    "export": "匯出完整模型",
+    "endpoint": "完整模型重算：改後",
+    "baseline": "完整模型重算：原牆",
+    "six_category": "六類評分對照：改後、原牆各算一次高頻報告",
+}
 
 State = Literal["running", "finished", "stopped", "failed", "interrupted"]
 
@@ -38,3 +49,11 @@ class GradientStatus(BaseModel):
     template_rounds_done: int = Field(default=0, ge=0, strict=True)
     pid: int = Field(ge=1, strict=True)
     message: str | None = None
+
+
+class EndpointPhase(BaseModel):
+    """``endpoint-phase.json``：終點現在跑哪一段、這一段幾點開始（ISO 8601）。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    phase: EndpointPhaseName
+    started_at: str
