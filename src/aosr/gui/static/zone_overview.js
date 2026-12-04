@@ -752,15 +752,18 @@ function cutFace(wall) {
   done.focus({preventScroll: true});
 }
 
-function restoreElevation() {
+// switched：切區中換了方案才收（renderZoneOverview）：那一刀是上一份的，不把新開的這一份標成沒存（agy N3）。
+// 收的途中重畫立面圖會繞回 renderZoneOverview：先記「正在收」，那一次照舊不重畫，收完才照新的這一份畫。
+function restoreElevation(switched = false) {
   const {map, home, title, done, revision} = cutting;
+  cutting.closing = true;
   if (window.elevationDrawing()) renderElevation();  // 中途離開：撤掉指標監聽，放開不會送出
   const panel = $("elevation-panel");
   panel.replaceWith(map);
   home.replaceWith(panel);
   $("elevation-wall-line").append($("elevation-clear-slot"));
   title.remove(); done.remove();
-  if (revision !== editRevision) markUnsaved();
+  if (!switched && revision !== editRevision) markUnsaved();
   renderElevation();
   cutting = null;
 }
@@ -2935,6 +2938,8 @@ function renderZoneOverview() {
   document.body.classList.toggle("zone-page-open", overviewOpen);
   // 整份文件也掛一個記號：底列黏在視窗下緣，瀏覽器自己把東西捲進畫面時要讓出底列那一段（zone_overview.css）。
   document.documentElement.classList.toggle("zone-page-open", overviewOpen);
+  // 切區中從頂列換了方案（打開別間、開新房間）：切區收掉，照新的這一份畫（agy N3：修前一直跳過重畫，外框、右欄、底列都留著上一份）。
+  if (overviewOpen && cutting && !cutting.closing && seenGeneration !== zoneDesignGeneration) restoreElevation(true);
   if (!overviewOpen || cutting) return;  // 切完才換掉選取快照與右欄草稿
   const scrolled = window.scrollY;
   const mapScroll = page.querySelector(".zv-mapwrap")?.scrollTop ?? 0;
