@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import IO, BinaryIO
 
 from governance.exit_codes import TOOL_BROKEN, ToolBroken, note
-from governance.status.job_deadline import DRAIN_AFTER_STOP_S, Watch, become_subreaper, stop_at
+from governance.status.job_deadline import DRAIN_AFTER_STOP_S, Watch, stop_at
 
 # 判決收據那一行的形狀（governance/exit_codes.py 的 report() 印的）。
 REPORT_RE = re.compile(r"^scan_root=.* files=\d+ hits=\d+$")
@@ -170,8 +170,6 @@ def run_child(child: Sequence[str], name: str, tail_lines: int, output: str | No
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     clock = time.monotonic()
     on_actions = environ.get("GITHUB_ACTIONS") == "true"
-    # 收手時找得到子程序先死留下的孫行程（見 job_deadline）。
-    adopter = os.getpid() if on_actions and become_subreaper() else None
     try:
         proc = subprocess.Popen([*child], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except FileNotFoundError as exc:
@@ -191,7 +189,7 @@ def run_child(child: Sequence[str], name: str, tail_lines: int, output: str | No
     if on_actions:
         deadline, why = stop_at(environ)
         note(f"這一步的收手時刻：{'沒有' if deadline is None else time.strftime('%H:%M:%S', time.gmtime(deadline)) + ' UTC'}（{why}）")
-        watch = Watch(proc.pid, deadline, note, adopter=adopter)
+        watch = Watch(proc.pid, deadline, note)
         watch.start()
     try:
         returncode = proc.wait()

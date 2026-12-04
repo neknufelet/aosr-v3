@@ -18,7 +18,6 @@
 """
 from __future__ import annotations
 
-import ctypes
 import os
 import signal
 import threading
@@ -38,8 +37,6 @@ RESOURCE_EVERY_S = 60
 # 那一行列幾支最吃記憶體的行程、命令列留幾個字。
 RESOURCE_TOP = 4
 RESOURCE_ARGS_CHARS = 160
-# Linux prctl 的「接住子孫裡的孤兒」選項號碼（核心標頭 prctl.h 裡的 PR_SET_CHILD_SUBREAPER）。
-PR_SET_CHILD_SUBREAPER = 36
 # 收手之後，轉發輸出的緒最多再等幾秒（還有行程佔著管線就不等了，這一步照樣記成沒跑完）。
 DRAIN_AFTER_STOP_S = 5
 # 平台每個 job 起的那支行程（/proc/<pid>/comm 的名字）。
@@ -134,16 +131,6 @@ def descendants(root: int, proc_root: Path = Path("/proc")) -> dict[int, str]:
     return found
 
 
-def become_subreaper() -> bool:
-    """讓這支行程接住子孫裡的孤兒（Linux 的 PR_SET_CHILD_SUBREAPER）：子程序先死、孫行程還卡著時，孫行程掛回這裡，
-    收手時從這支行程往下找得到它。做不到回 False（收手時改用送中斷那一刻記下的名單補）。"""
-    try:
-        libc = ctypes.CDLL(None, use_errno=True)
-        return int(libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)) == 0
-    except (OSError, AttributeError):
-        return False
-
-
 def resource_line(proc_root: Path = Path("/proc")) -> str:
     """一行：可用記憶體、置換區用量、最吃記憶體的幾支行程（RSS 與命令列開頭）。讀不到的格子寫「?」。"""
     meminfo: dict[str, int] = {}
@@ -190,8 +177,9 @@ def _signal_all(pids: Mapping[int, str], number: int, proc_root: Path) -> None:
 @dataclass
 class Watch:
     """跟著一支子程序跑的看守緒：定時印資源那一行；到了收手時刻就送中斷給子程序整棵行程樹，等一下再強制收掉。
-    ``adopter`` 是當上孤兒收容者的抄寫員自己（沒當上就是 None）：子程序先死留下的孫行程掛在它底下，也一起收。
-    只在當上收容者時才往抄寫員底下找——抄寫員在同一支行程裡被別人呼叫時（例如考卷），不碰呼叫者自己的其他子行程。"""
+    只從子程序往下找，不碰呼叫者自己的其他子行程。送中斷之後才變孤兒的孫行程靠送中斷那一刻記下的名單收；更早就變孤兒的找不到，只靠轉發緒的等待上限不卡住。
+    刻意不當孤兒收容者（subreaper）：那會讓整個考卷套件裡的孤兒死後變成殭屍掛在抄寫員底下、還「看得到」，
+    改掉考卷所在的環境（#1678 雲端第一跑三題紅就是這樣）。"""
 
     child: int
     deadline: float | None
@@ -200,7 +188,6 @@ class Watch:
     clock: Callable[[], float] = time.time
     every: float = RESOURCE_EVERY_S
     grace: float = STOP_GRACE_S
-    adopter: int | None = None
     stopped: bool = False
 
     def __post_init__(self) -> None:
@@ -240,14 +227,12 @@ class Watch:
             pass
 
     def _tree(self) -> dict[int, str]:
-        """子程序自己、它底下整棵，加上（當上收容者時）掛回抄寫員底下的孤兒；pid 對啟動時脈。"""
+        """子程序自己與它底下整棵；pid 對啟動時脈。"""
         tree: dict[int, str] = {}
         fields = _stat_fields(self.proc_root, self.child)
         if fields is not None and len(fields) > 19:
             tree[self.child] = fields[19]
         tree.update(descendants(self.child, self.proc_root))
-        if self.adopter is not None:
-            tree.update(descendants(self.adopter, self.proc_root))
         return tree
 
     def _stop(self) -> None:
@@ -257,7 +242,7 @@ class Watch:
         self.stopped = True
         self._stopped_at = time.monotonic()
         if not self._done.wait(self.grace):
-            # 再找一次，加上送中斷那一刻的名單（沒當上收容者時，子程序先死留下的孤兒只在這份名單裡），啟動時脈對得上的才送。
+            # 再找一次，加上送中斷那一刻的名單（子程序先死留下的孤兒只在這份名單裡），啟動時脈對得上的才送。
             _signal_all({**first, **self._tree()}, signal.SIGKILL, self.proc_root)
         self._say(f"快到 job 上限：已送中斷給這一步整棵子行程樹（{len(first)} 支），{self.grace:g} 秒後還在的已強制收掉，"
                   "讓 log 與收據留得下來（這一步記成沒跑完）")
