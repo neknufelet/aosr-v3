@@ -283,10 +283,12 @@ def test_failed_kind_change_keeps_original_draft(tmp_path: Path, browser: Browse
         page.on("dialog", lambda dialog: dialog.accept())
         if not written:
             # B02：換種類另存失敗後不知道複本有沒有寫進去，材料庫裡又沒有這一筆時，第一次按儲存先講清楚、不默默建
-            # （可能是別的分頁刪掉的）；照那一句再按一次才建成新的一筆。
+            # （可能是別的分頁刪掉的）；照那一句再按一次才另存成新的一份。字句講的是另存的複本、伺服器回了錯誤
+            # （g2 B02 訊息：修前說「材料庫裡也沒有這一筆」、「沒收到回覆」，可是打開的那一筆在、這一次收到的是 500）。
             page.get_by_role("button", name="儲存", exact=True).click()
             _saving_done(page)
-            expect(page.locator("#save-message")).to_contain_text("要建成一筆新的就再按一次儲存")
+            expect(page.locator("#save-message")).to_contain_text("伺服器回了錯誤，另存的複本不在材料庫裡")
+            expect(page.locator("#save-message")).to_contain_text("要再另存一份就再按一次儲存")
             assert set(_stored(page, base)) == {"woven_sample"}
         _save(page, "最佳化材料")
         entries = _stored(page, base)

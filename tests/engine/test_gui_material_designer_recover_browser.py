@@ -1,6 +1,7 @@
 """材料設計器新增時回覆遺失：下一次存檔先讀清單找回那一筆（recoverCreate），改名照它的版本核對。
 
 從 test_gui_material_designer_browser.py 拆出來（那一支到了寫法警衛的行數上限）。"""
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -252,20 +253,44 @@ def test_b01_a_lost_update_whose_check_failed_is_still_recognised(tmp_path: Path
         assert watched.page_errors == []
 
 
+@pytest.mark.parametrize("second", ["dropped", "server_error"])
+def test_b01_a_lost_update_then_a_second_failed_save_is_still_recognised(tmp_path: Path, browser: Browser, second: str) -> None:
+    """g2 B01 補完：第一次改存寫進去了、回覆丟了；還沒恢復時再改厚度再存，第二次也失敗（斷線沒送到，或伺服器回錯誤、沒寫進去）。
+    修前第二次送出時就把「第一次送了、沒收到回覆」那一份換成第二次的，第一次那一份被忘掉；恢復後再存帶著舊版本被擋在
+    「別的分頁改過」，檔裡是第一次那一份、跟這一次和第二次都不一樣，核對不到，之後每次存都被擋。兩份沒確認的都要留著逐一核對。"""
+    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _first_update_lost(page, base)
+        _air_thickness(page, "80")
+        page.route(f"{base}/api/materials/rush_board", _drop if second == "dropped" else _server_error, times=1)
+        page.locator("#save").click()
+        _saving_done(page)
+        expect(page.locator("#save-message")).to_have_class("notice")
+        assert _stored(page, base)["rush_board"]["layers"][1]["thickness_m"] == 0.07
+        _save(page, "最佳化材料")
+        assert _stored(page, base)["rush_board"]["layers"][1]["thickness_m"] == 0.08
+        assert watched.page_errors == []
+
+
 def _drop(route: Route) -> None:
     """斷線：請求沒送到後端。"""
     route.abort()
 
 
-def _kind_change_lost(page: Page, base: str, landed: bool) -> Request:
+def _server_error(route: Route) -> None:
+    """伺服器回錯誤：請求沒寫進去，回 500 與一句自編的錯誤。"""
+    route.fulfill(status=500, json={"error": "考卷自編的寫入失敗"})
+
+
+def _kind_change_lost(page: Page, base: str, landed: bool, reply: Callable[[Route], None] | None = None) -> Request:
     """打開可調棉「試織棉樣」、關掉給程式調（換種類，只能另存複本），按儲存、確認；這一次回覆丟了。
-    ``landed``：請求有沒有真的寫進去。回送出的那一個請求。"""
+    ``landed``：請求有沒有真的寫進去。``reply``：換掉怎麼回（例如伺服器回錯誤）。回送出的那一個請求。"""
     assert page.request.put(f"{base}/api/materials/woven_sample", data=_tuning_sample(False)).ok
     page.goto(f"{base}/materials/designer?id=woven_sample")
     expect(page.locator("#name")).to_have_value("試織棉樣")
     page.on("dialog", lambda dialog: dialog.accept())
     page.get_by_role("switch").click()
-    page.route("**/api/materials/*", _lose_reply if landed else _drop, times=1)
+    page.route("**/api/materials/*", reply or (_lose_reply if landed else _drop), times=1)
     with page.expect_request(lambda request: request.method == "PUT") as sent:
         page.locator("#save").click()
     _saving_done(page)
@@ -312,4 +337,27 @@ def test_b02_a_kind_change_copy_landing_late_is_updated_not_duplicated(tmp_path:
         stored = _stored(page, base)
         assert set(stored) == {"woven_sample", "woven_sample_copy"}
         assert stored["woven_sample_copy"]["label"] == "試織修改（複本）"
+        assert watched.page_errors == []
+
+
+@pytest.mark.parametrize("server_error", [False, True], ids=["reply_lost", "server_error"])
+def test_b02_the_kind_change_copy_message_names_the_copy_and_what_came_back(tmp_path: Path, browser: Browser,
+                                                                           server_error: bool) -> None:
+    """g2 B02 的訊息：換種類另存複本沒存成（斷線沒送到，或伺服器回錯誤），材料庫裡沒有那份複本，再按儲存先照講、不建。
+    修前那一句說「材料庫裡也沒有這一筆」，可是打開的那一筆明明在，沒有的是複本；伺服器回了錯誤也照樣說「沒收到回覆」。
+    要講是另存的複本，收到錯誤就講伺服器回了錯誤。"""
+    with real_server(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        _kind_change_lost(page, base, landed=False, reply=_server_error if server_error else None)
+        page.locator("#save").click()
+        _saving_done(page)
+        assert set(_stored(page, base)) == {"woven_sample"}
+        message = page.locator("#save-message")
+        expect(message).to_contain_text("另存的複本")
+        expect(message).not_to_contain_text("材料庫裡也沒有這一筆")
+        if server_error:
+            expect(message).to_contain_text("伺服器回了錯誤")
+            expect(message).not_to_contain_text("沒收到回覆")
+        else:
+            expect(message).to_contain_text("沒收到回覆")
         assert watched.page_errors == []
