@@ -253,16 +253,18 @@ def check_fixed_candidates(model: ReducedModel, operators: FullOperators, design
                            trained: Collection[str] = (),
                            configurations: Mapping[str, FrequencyBoundaryImpedances] | None = None,
                            ranged: Collection[str] = (), ties: Iterable[Sequence[str]] = (),
+                           device: Literal["cpu", "gpu"] = "cpu",
                            ) -> tuple[FixedCandidateCheck, ...]:
     """准用清單裡每一個固定材料各一組留出驗證（整條頻率軸、兩把尺）；全部過了回每一筆的紀錄，有沒過的就全部核完再拒收、
     一次寫出每一個沒過的數字與尺，不放寬。``trained`` 是替身訓練說明記過的固定材料（措辭用：訓練過但不夠準、或沒學過）。
     算不出阻抗（物理拒算、不是有限數）也拒收、點名哪一個。``configurations`` 給了就用它（開跑那一道先算好、比過沿用不成的
-    那一份，:func:`candidate_configurations` 同一支算的），沒給就在這裡算（``ranged`` 同那一支）。"""
+    那一份，:func:`candidate_configurations` 同一支算的），沒給就在這裡算（``ranged`` 同那一支）。``device`` 只管完整解那一側
+    （開跑那一道跟搜尋同一個裝置，老闆 12-04 規定表）。"""
     axis = tuple(float(value) for value in model.frequencies_hz)
     if configurations is None:
         configurations = candidate_configurations(designs, allowed, table, axis, density_kg_m3=density_kg_m3,
                                                   sound_speed_m_s=sound_speed_m_s, ranged=ranged, ties=ties)
-    verdicts = judge_candidates(model, operators, configurations, allowed, workers=workers, ties=ties)
+    verdicts = judge_candidates(model, operators, configurations, allowed, workers=workers, device=device, ties=ties)
     failed = [verdict for verdict in verdicts.values() if not verdict.passed]
     frequency_ruler, band_ruler = holdout_ruler_values()
     if failed:

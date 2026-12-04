@@ -72,7 +72,8 @@ def _arguments() -> tuple[GradientJobs, GradientRequest, str, list[str]]:
     jobs = GradientJobs(data_dir, launcher=launcher, engine_commit="c" * 40, capabilities=config_path("capabilities.toml"),
                         scheme_lock=threading.RLock())
     search = GradientRequest(device="cpu")
-    view = SurrogateBuilds(jobs).start(NAME, SurrogateRequest(workers=1, dense_threads=1, stop_residual=1e-4, search=search))
+    # 處理器那一側不准單核（compute_devices.toml，老闆 12-04）：建替身選處理器至少 2 個完整解工人。
+    view = SurrogateBuilds(jobs).start(NAME, SurrogateRequest(workers=2, dense_threads=1, stop_residual=1e-4, search=search))
     (_, argv, _, _), = launcher.launched
     return jobs, search, str(view["build_id"]), argv[argv.index("aosr.gradient.surrogate_build") + 1:]
 

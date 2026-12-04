@@ -292,6 +292,7 @@ def test_start_snapshots_inputs_and_launches_the_cli_through_the_wrapper(tmp_pat
     assert command[command.index("--root") + 1] == str(job_dir / "root")
     assert command[command.index("--purpose") + 1] == _scheme().purpose
     assert command[command.index("--engine-commit") + 1] == "c" * 40
+    assert "--compute-check" in command  # 網頁開的每一跑都照規定表比對（老闆 12-04）
     assert command[-2:] == ["--max-steps", "5"]
     assert env["OMP_NUM_THREADS"] == env["MKL_NUM_THREADS"] == env["OPENBLAS_NUM_THREADS"] == "1"
     assert (cwd / "pyproject.toml").is_file()
@@ -393,7 +394,7 @@ def test_stop_marker_then_resume_then_endpoint_then_done(tmp_path: Path) -> None
     assert jobs.get(str(view["job_id"]))["state"] == "searched"
     view = jobs.endpoint(str(view["job_id"]))
     unit, argv, _, _ = launcher.launched[-1]
-    assert unit.endswith("-2") and argv[-4:] == ["endpoint", str(folder), "--device", "gpu"]
+    assert unit.endswith("-2") and argv[-5:] == ["endpoint", str(folder), "--device", "gpu", "--compute-check"]
     assert view["state"] == "endpoint_running"
     _finish(data_dir, launcher, view, 0)
     (folder / folder_files.ENDPOINT_FILE).write_text("{}", encoding="utf-8")
