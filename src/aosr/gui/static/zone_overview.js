@@ -1219,9 +1219,10 @@ function plannedBacking(items, method, design) {
       // 修前把整個貼層構造記成原牆，伺服器回格式不對、這一區永遠套用不了）。貼層整塊換掉，貼之前的散射紀錄跟著拿掉。
       const mounted = zone.material?.kind === "mounted_on_wall";
       setting.backing_entry = method.backing; setting.backing_wall = saved.backing_wall ?? (mounted ? zone.material.wall : zone.material);
-      const before = mounted ? saved.mounted_wall_scattering : zone.scattering;
+      // 層就是原牆、只換了散射的區（kept_wall）：原牆自己的散射是記的那一份，不是這一區現在帶的（第五步複審第二輪 L3）。
+      const before = mounted || saved.kept_wall ? saved.mounted_wall_scattering : zone.scattering;
       if (!saved.backing_wall && before) setting.backing_scattering = before;
-      delete setting.mounted_wall_scattering;
+      delete setting.mounted_wall_scattering; delete setting.kept_wall;
       zone.material = fixedSurface(libraryEntry(method.backing) ?? {}) ?? zone.material;
     }
   }

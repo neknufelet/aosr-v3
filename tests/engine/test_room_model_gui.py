@@ -239,6 +239,8 @@ def test_a_layer_holding_floor_and_ceiling_needs_a_material_for_both() -> None:
         return SimpleNamespace(a=(0.0, 0.0, 0.0), b=(size, 0.0, 0.0), c=(0.0, 0.0, size), layer=layer)
 
     shell = [triangle("Mixed", 0.0, True, 1.0), triangle("Mixed", 3.0, False, 0.95),
-             wall("Panel", 1.0), triangle("Panel", 1.0, True, 0.3), triangle("Panel", 0.0, False, 0.3)]
+             wall("Panel", 1.0), triangle("Panel", 1.0, True, 0.3), triangle("Panel", 0.0, False, 0.3),
+             # 整間房畫在一層：地板、天花各不到四分之一，但都是整面（大過一平方公尺）照樣算（複審第二輪 M1）。
+             triangle("All", 0.0, True, 4.0), triangle("All", 2.7, False, 4.0), wall("All", 6.0), wall("All", 6.0)]
     faces = _layer_faces(cast(RoomShell, SimpleNamespace(shell=shell, solids=())))
-    assert faces == {"Mixed": ["floor", "ceiling"], "Panel": ["wall"]}, faces
+    assert faces == {"Mixed": ["floor", "ceiling"], "Panel": ["wall"], "All": ["floor", "ceiling", "wall"]}, faces

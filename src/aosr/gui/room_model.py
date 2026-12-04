@@ -52,14 +52,15 @@ def _layer_areas(room: RoomShell) -> dict[str, float]:
 
 
 _FACE_WORDS = {"floor": "地板", "ceiling": "天花", "wall": "牆面"}
-# 一層裡某一種面佔外殼面積至少這麼多才算那一層有這種面：貼在牆上的吸音板上下兩小條邊不算地板、天花；
-# 地板天花畫在同一層這種混的兩種都算，材料要兩種面都能用（第五步複審 M5：修前只照最大那一種）。
+# 一層裡某一種面佔外殼面積至少這麼多、或至少這麼大（平方公尺），才算那一層有這種面：貼在牆上的吸音板上下兩小條邊不算
+# 地板、天花；地板天花畫在同一層、整間房畫在一層這種混的每一種都算，材料要每一種面都能用（第五步複審 M5：修前只照最大那一種）。
 _FACE_SHARE = 0.25
+_FACE_AREA_M2 = 1.0
 
 
 def _layer_faces(room: RoomShell) -> dict[str, list[str]]:
     """外殼每一層有哪幾種面（地板、天花、牆面）：外殼三角形的法線朝房內，朝上是地板、朝下是天花、其餘是牆面，
-    佔那一層面積 ``_FACE_SHARE`` 以上的才算。只有造型（雲板之類）的層不在裡面、不限材料
+    佔那一層面積 ``_FACE_SHARE`` 以上、或大過 ``_FACE_AREA_M2`` 的才算。只有造型（雲板之類）的層不在裡面、不限材料
     （逐塊審主線第五步 Astra 5-04：修前每一層同一份選單、伺服器只核代號，只鋪地板的材料套得到天花）。"""
     totals: dict[str, dict[str, float]] = {}
     for t in room.shell:
@@ -68,7 +69,8 @@ def _layer_faces(room: RoomShell) -> dict[str, list[str]]:
         kind = ("floor" if normal[2] > 0 else "ceiling") if float(normal[2] ** 2) > across else "wall"
         layer = totals.setdefault(t.layer, {})
         layer[kind] = layer.get(kind, 0.0) + float(np.linalg.norm(normal)) / 2.0
-    return {name: [kind for kind in _FACE_WORDS if found.get(kind, 0.0) >= _FACE_SHARE * sum(found.values())]
+    return {name: [kind for kind in _FACE_WORDS
+                   if found.get(kind, 0.0) >= min(_FACE_SHARE * sum(found.values()), _FACE_AREA_M2)]
             for name, found in totals.items()}
 
 
