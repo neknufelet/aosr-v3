@@ -130,6 +130,7 @@ async function deleteEntry(entry, version = null) {
   let reply;
   try {
     reply = await api(`/api/materials/${encodeURIComponent(entry.id)}/delete`, {method: "POST", headers, body: "{}"});
+    reply.body ??= {};  // 內文是 JSON 的 null：當成沒有字句，照狀態碼講，不讀 null 的 error／conflict 丟例外（L7 同類）
   } catch {
     // 斷線（g2 A33）：伺服器可能已經刪了、只是回覆沒回來；重讀清單照實講它還在不在（修前沒包，頁面什麼都不講、清單留著舊列）。
     const listed = await loadListing();
@@ -697,6 +698,9 @@ async function save() {
     let reply;
     try {
       reply = await api(`/api/materials/${encodeURIComponent(target)}`, {method: "PUT", headers, body: JSON.stringify(document)});
+      // 內文是 JSON 的 null：當成沒有字句與版本，擋下照狀態碼講、存好照「版本不知道」處理，不讀 null 的 conflict／error／version
+      // 丟例外卡在「儲存中…」（L7 同類）。
+      reply.body ??= {};
     } catch {
       // 斷線（#1197-e）：請求可能沒送到，也可能寫進去了只是回覆沒回來；照講還不能確認，草稿原樣留著。
       // 新材料記下這一份，下一次存先核對（g2 A14）。
