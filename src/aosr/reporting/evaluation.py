@@ -18,6 +18,7 @@ from aosr.config.precision_contracts import default_precision_contracts_path, fu
 from aosr.config.quality_targets import QualityPurpose, SettingEntry, load_quality_targets
 from aosr.physics.reflection_window import ReflectionWindow, build_reflection_window
 from aosr.physics.report_io import ReportInput, ReportOutput, load_input_document, solver_inputs
+from aosr.physics.report_validation import ReportInputError
 from aosr.scoring.category_registry import CATEGORY_REGISTRY
 from aosr.scoring.channel_matching import ChannelPointInput, ChannelResponse, evaluate_channel_matching
 from aosr.scoring.channel_matching_settings import BROADBAND_KEY
@@ -355,6 +356,14 @@ def _check_result_version(document: object) -> None:
     raise ValueError("結果檔格式認不得（欄位 schema_version），請用現在的程式重算")
 
 
+def _stored_candidate(stored_document: dict[str, object]) -> CandidateEvaluation | None:
+    """存下的候選包照現行評分契約讀；形狀對不上回 None（照「已重新量指標」處理）。"""
+    try:
+        return CandidateEvaluation.model_validate(stored_document)
+    except ValidationError:
+        return None
+
+
 def load_result(path: Path, *, capabilities: CapabilityTable,
                 directivity: DirectivityDefaults, quality_targets_path: Path,
                 physics_identity: str) -> LoadedResult:
@@ -363,18 +372,24 @@ def load_result(path: Path, *, capabilities: CapabilityTable,
         document = json.load(handle)
     _check_result_version(document)
     result, stored_document = SchemeResult.validate_saved_parts(document)
-    for pair in result.pairs:
-        load_input_document(pair.input_document, capabilities, directivity)
+    try:
+        for pair in result.pairs:
+            load_input_document(pair.input_document, capabilities, directivity)
+    except ReportInputError:
+        # 物理身分已不同、現在的能力表又不收當時的輸入（例如算完後停用某種聲源，#1468 第四步 4-08）：
+        # 現版重評不了，照存檔量出的候選包顯示、標「要重跑物理」（決策紙 shared-search-flow 九之 3：舊物理照樣顯示）。
+        stored = _stored_candidate(stored_document)
+        if result.physics_identity == physics_identity or stored is None:
+            raise
+        return LoadedResult(SchemeResult.model_validate({**document, "candidate": stored}),
+                            ResultStanding.NEEDS_PHYSICS, stored)
     if result.physics_identity == physics_identity:
         check_declared_axes(result)
     current_settings = purpose_settings(quality_targets_path, result.scheme.purpose)
     remeasured = reevaluate(result, quality_targets_path=quality_targets_path,
                            capabilities=capabilities, directivity=directivity)
     result = SchemeResult.model_validate({**document, "candidate": remeasured})
-    try:
-        stored = CandidateEvaluation.model_validate(stored_document)
-    except ValidationError:
-        stored = None
+    stored = _stored_candidate(stored_document)
     if result.physics_identity != physics_identity:
         standing = ResultStanding.NEEDS_PHYSICS
     elif stored is None or (stored != remeasured and not _same_measurement(stored, remeasured)):
