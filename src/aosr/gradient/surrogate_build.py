@@ -275,6 +275,8 @@ class _Run:
     start: _Start | None = None
     device: Literal["cpu", "gpu"] = "cpu"
     device_reason: str | None = None
+    # 命令列的固定面展開到面片（面片 → 構造代號）：裝進格子前的閘門照它核（3a 替-19）。
+    fixed_surfaces: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -432,8 +434,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     from aosr.gradient.check_identity import check_code_identity
     from aosr.gradient.cli import user_entries
     from aosr.gradient.fixed_surfaces import (
-        expanded_allowed_targets, fixed_targets_of, parse_allowed_targets, parse_fixed_surfaces, parse_max_depths,
-        parse_ranges,
+        expanded_allowed_targets, fixed_targets_of, parse_allowed_targets, parse_max_depths, parse_ranges,
     )
     from aosr.gradient.run import presets_table
     from aosr.gradient.surrogate_coverage import fixed_targets
@@ -472,6 +473,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     candidates = fixed_candidates(targets, materials.presets,
                                   user_fixed_entries([fixed_target_id(target) for target in targets], entries))
     fixed = fixed_targets(allowed, candidates)
+    surfaces, frozen = _checked_fixed_surfaces(args.fixed_surface, scheme, materials, fixed)
     start = None
     if fixed:
         if args.presets is None:
@@ -479,7 +481,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
                              "裝進格子之前要照它核固定材料")
         # 程式身分在建模之前量（#1142）：數字是這一個行程開頭載入的程式算的，不是建完那一刻磁碟上的（網頁起的建替身
         # 跑主 repo 那份程式，建模途中主線可能拉了新提交）；算不出來也在長計算之前就停。
-        start = _Start(presets=args.presets, mount=args.mount, fixed_surfaces=parse_fixed_surfaces(args.fixed_surface),
+        start = _Start(presets=args.presets, mount=args.mount, fixed_surfaces=surfaces,
                        max_depths=parse_max_depths(args.max_depth), allowed=parse_allowed_targets(args.allowed),
                        table=(*materials.presets, *candidates),
                        code_identity=code_identity if code_identity is not None else check_code_identity(),
@@ -489,7 +491,27 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
         dense_threads=args.dense_threads, device=device, device_reason=reason, patches=len(scheme_patch_keys(scheme)),
         max_full_solves=settings.max_full_solves, stop_residual=settings.stop_residual))
     return _Run(work, stage, slot, replace, scheme, sampling, settings, materials, fixed, workers, args.dense_threads,
-                progress, start, device=device, device_reason=reason)
+                progress, start, device=device, device_reason=reason, fixed_surfaces=frozen)
+
+
+def _checked_fixed_surfaces(given: Sequence[str], scheme: Scheme, materials: SearchMaterials,
+                            fixed: Sequence[FixedTarget]) -> tuple[dict[str, str], dict[str, str]]:
+    """命令列的固定面（原樣解好、展開到面片兩份）。建模前先核這一次訓練蓋不蓋得住它（3a 替-19：修前沒給固定材料候選就不存、
+    不核，整場建完裝進格子、開跑才拒收）：不屬於任何家族的構造要准用清單的固定材料候選把它放在那幾片才訓練得到；
+    屬於家族的那一份本身要在這一場家族設定訓練得出的範圍裡（開跑同兩條，``surrogate_coverage``）。蓋不住就不建。"""
+    from aosr.gradient.boundary import scheme_patch_keys, surface_ids
+    from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces, parse_fixed_surfaces
+    from aosr.gradient.surrogate_coverage import _fixed_preset_problems, _fixed_surface_problems, family_coverage
+
+    surfaces = parse_fixed_surfaces(given)
+    frozen = expanded_fixed_surfaces(surfaces, surface_ids(scheme_patch_keys(scheme))) if surfaces else {}
+    settings = materials.settings
+    problems = (_fixed_surface_problems(settings, frozen, [item.coverage() for item in fixed])
+                + _fixed_preset_problems(settings, materials.presets, frozen.values(),
+                                         family_coverage(settings, materials.presets)))
+    if problems:
+        raise ValueError(f"這樣建出來的替身，搜尋開跑一定拒收（重建也一樣）：{'；'.join(problems)}。不建替身")
+    return surfaces, frozen
 
 
 def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
@@ -939,7 +961,7 @@ def build(args: argparse.Namespace) -> int:
         run.check_surrogate_matches_scheme(gated, job.scheme, points)
         run.check_surrogate_axis_covers_scoring(gated, job.scheme,
                                                 run.search_objective_settings(job.scheme.purpose).stage_one)
-        check_covers(job.stage / TRAINING_FILE, job.materials, job.fixed)
+        check_covers(job.stage / TRAINING_FILE, job.materials, job.fixed, fixed_surfaces=job.fixed_surfaces)
     except ValueError as error:
         verdict("gate_refused", f"搜尋開跑那一道准用閘門不收（{type(error).__name__}：{error}），沒有放進格子")
         return EXIT_NOT_USABLE
