@@ -261,7 +261,8 @@ def confirmation_round(objective: ChainObjective, theta_feasible: jax.Array | Fl
     check_stop(should_stop)
     clock = time.perf_counter()
     (value, aux), gradient = compiled_evaluator(objective)(jnp.asarray(theta))
-    if not estimable(value, aux):
+    # 梯度非有限也是不可估（比照下降起點；#1468 第三步 3b agy N4），不交給候選產生拋一般錯、讓整場判失敗。
+    if not estimable(value, aux) or not np.all(np.isfinite(np.asarray(gradient))):
         raise Unestimable("候選確認起點不可估")
     start_value = float(value)
     candidates = candidates_from_gradient(theta, np.asarray(gradient), designs, settings, ties)
