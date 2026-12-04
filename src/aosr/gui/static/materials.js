@@ -699,6 +699,8 @@ async function save() {
       return;
     }
     if (!reply.ok) {
+      // 新增收到 5xx：伺服器可能已經寫進去了，跟斷線一樣記下這一份，下一次存先核對（Fable 審 L1，照設計器 putConstruction）。
+      if (opened.isNew && reply.status >= 500) opened.unsureCreate = document;
       // 被擋是因為別的分頁改過（g2 A23）：重讀清單，清單上「打開」拿到的才是現在的內容與版本；草稿留著。
       if (reply.body.conflict === "changed") await loadListing();
       const why = String(reply.body.error || reply.status);
