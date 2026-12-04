@@ -608,6 +608,8 @@ def test_l6_a_new_draft_whose_id_is_deleted_stays_open(tmp_path: Path, browser: 
         page = watched.page
         assert page.request.put(f"{base}/api/materials/spare_wall", data=spare, headers={"If-None-Match": "*"}).ok
         page.goto(f"{base}/materials")
+        # 等清單讀完再按新增：goto 只等到頁面載入，清單還在路上時按「填一張實測表」，取代號要讀的清單還沒有，編輯器開不起來。
+        expect(page.locator('.catalog-list [data-id="spare_wall"]')).to_have_count(1)
         page.locator("#new-fixed").click()
         expect(page.locator("#material-id")).to_have_value("new_material")   # 新草稿自己取的代號
         page.locator("#material-label").fill("草稿牆")
