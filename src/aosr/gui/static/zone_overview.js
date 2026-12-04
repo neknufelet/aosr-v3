@@ -2270,7 +2270,8 @@ function openMaterialBuilder() {
   const bar = el("div", "zv-drawer-head");
   const status = el("span", null, label); status.setAttribute("role", "status");
   const frame = el("iframe"); frame.title = "材料設計器"; frame.src = "/materials/designer?" + query;
-  let savedId = null, loading = false;
+  // refused：這一筆加不進來是材料本身的關係（種類、能貼哪一面），再讀一次材料庫也一樣；關抽屜時不再重讀、不掛「重試」（agy N5）。
+  let savedId = null, loading = false, refused = false;
   const stillHere = () => revision === draftRevision && generation === zoneDesignGeneration && selected.join(",") === ids && draft?.mode === mode;
   const refresh = async () => {
     if (loading || !stillHere()) return;
@@ -2287,11 +2288,11 @@ function openMaterialBuilder() {
       const entry = libraryEntry(savedId);
       if (!entry) throw new Error("材料庫沒有這一筆");
       if (mode === "search") {
-        if (!currentItems.every(item => fitsHere(savedId, item.wall)) || referenceOnly(savedId)) throw new Error("這筆材料不能加入所選區的候選");
+        if (!currentItems.every(item => fitsHere(savedId, item.wall)) || referenceOnly(savedId)) { refused = true; throw new Error("這筆材料不能加入所選區的候選"); }
         draft.query = "";
         candidateAction(currentItems, panelTicks(currentItems), savedId, "add");
       } else {
-        if (!assignableEntries().includes(entry)) throw new Error("這筆材料只能最佳化材料");
+        if (!assignableEntries().includes(entry)) { refused = true; throw new Error("這筆材料只能最佳化材料"); }
         draft.modeChanged = true; draft.materialChanged = true; draft.materialId = savedId; draft.query = ""; markDraftEdited();
         renderZoneOverview();
       }
@@ -2304,7 +2305,7 @@ function openMaterialBuilder() {
   };
   const closeDrawer = () => {
     if (loading || frame.contentWindow?.designerSaving?.()) return;
-    if (savedId) { dialog.close(); void refresh(); return; }
+    if (savedId) { dialog.close(); if (!refused) void refresh(); return; }
     if (!frame.contentWindow?.hasUnsavedDraft?.()) { dialog.close(); return; }
     bar.hidden = true; confirm.hidden = false; frame.inert = true; resume.focus();
   };
