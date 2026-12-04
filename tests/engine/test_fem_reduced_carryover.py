@@ -5,6 +5,7 @@ import dataclasses
 import errno
 import json
 import os
+import stat
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -366,6 +367,26 @@ def test_publish_without_hard_links_still_exclusive(model: ReducedModel, holdout
         store.publish_exclusive(manifest, b"{}")
     assert manifest.read_bytes() == text
     assert sorted(item.name for item in tmp_path.iterdir()) == sorted(names)
+
+
+def test_directory_sync_failure_does_not_strand_published_files(model: ReducedModel, holdout_report: ValidationReport,
+                                                                operators: FullOperators, tmp_path: Path,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """3c 6 補：發布後替資料夾落盤失敗（有的檔案系統不給資料夾 fsync）時，正式檔已經整份發布好了；不准因此報錯，
+    讓 save_reduced 收掉 npz、留下只有 manifest 的樣子，之後每次重試都撞「已存在」。四份照樣寫得成、讀得回。"""
+    real_fsync = os.fsync
+
+    def no_directory_sync(descriptor: int) -> None:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EINVAL, "Invalid argument")
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", no_directory_sync)
+    path = tmp_path / "rom.npz"
+    _saved(model, holdout_report, path)
+    store.save_operators_stamp(path, operators, rulers=RULERS)
+    assert load_validated_reduced(path, rulers=RULERS).physics_identity == model.physics_identity
+    assert store.load_operators_stamp(path)["operators_digest"] == reduced.operators_digest(operators)
 
 
 def test_operators_digest_without_physics_identity_is_refused(model: ReducedModel, holdout_report: ValidationReport,
