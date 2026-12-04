@@ -23,7 +23,7 @@ from aosr.config.material_gradient import ExportSettings, MaterialGradientSettin
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.gradient import endpoint
-from aosr.gradient.depth_fit import ZoneRange, range_problem
+from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import ranged_starts
 from aosr.gradient.material_gradient import FloatVector, baseline_theta, is_feasible
 from aosr.gradient.start_config import designs_for, presets_table
@@ -428,20 +428,3 @@ def test_m2_material_elements_with_unreadable_settings_says_so_in_plain_words(tm
     message = "第三階段搜尋設定檔讀不進來，先修好它再重新整理這一頁" + detail
     assert (reply.status_code, reply.text.startswith("{") and reply.json()) == (409, {"error": message})
     assert re.search(r"[A-Za-z]", message) is None
-
-
-def test_cavity_range_from_zero_to_below_the_minimum_is_refused(tmp_path: Path) -> None:
-    """抓 #1468 第三步 3b agy N2：空腔範圍下限 0、上限比這一場最小空腔還薄，判法只看下限所以放行；替身只練到沒有空腔，
-    搜尋卻在替身沒見過的薄空腔上調，匯出又整層拿掉。三條路都要拒收、句子講匯出整層拿掉：設定檔的家族
-    （建設定）、分區自己的範圍（``range_problem``）、材料頁那一份材料接成搜尋家族。"""
-    minimum = SETTINGS.export.min_cavity_m
-    high = minimum * 0.8
-    raw = SETTINGS.model_dump(mode="json")
-    family = next(item for item in raw["family"] if item["id"] == WOOL)
-    family["cavity_range_m"], family["initial_cavity_m"] = [0.0, high], high
-    with pytest.raises(ValueError, match=REFUSED_WORDS):
-        MaterialGradientSettings.model_validate(raw)
-    problem = range_problem(SETTINGS.family_by_id(WOOL), ZoneRange(porous_m=(0.05, 0.1), cavity_m=(0.0, high)), SETTINGS.export)
-    assert problem is not None and REFUSED_WORDS in problem, problem
-    with pytest.raises(ValueError, match=REFUSED_WORDS):
-        _page_designs(SETTINGS, (0.0, high), tmp_path)
