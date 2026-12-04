@@ -7,18 +7,21 @@ from pathlib import Path
 from typing import cast
 
 from playwright.sync_api import Browser, Locator, Page, Route, expect
+from pydantic import TypeAdapter
 
-from aosr.materials.library import builtin_entries, fixed_surface
+from aosr.gui.material_editor import user_library_path
+from aosr.materials.library import FixedEntry, LibraryEntry, builtin_entries, dump_user_library, fixed_surface
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._input_page_steps import reveal
+from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _save, _write
 
 Doc = dict[str, object]
 DOOR = "door_wood_solid"
-WINDOW = "glass_single_3mm"
+WINDOW = "glass_double_gap30"  # 3 mm 單層玻璃不再給新加的選（老闆 12-04）
 
 
 # 別處把門改矮成 1.5 m（照 elevation.js 縮放那一下直接改方案裡那一區），再叫這一塊重畫（正在打字時延後）。
@@ -444,4 +447,32 @@ def test_a_custom_window_set_on_03_is_an_opening_on_01(tmp_path: Path, browser: 
         assert [zone["material"] for zone in stored["scene"]["surface_zones_by_wall"]["x0"] if zone["id"] == window["id"]] == [_material(WINDOW)]
         setting = json.loads((tmp_path / "designs" / f"{ROOM}.json").read_text(encoding="utf-8"))["zones"].get("x0", {}).get(window["id"], {})
         assert "picked_entry" not in setting, setting
+        _assert_quiet(watched)
+
+
+def test_add_offers_my_own_windows_and_no_longer_the_3mm_glass(tmp_path: Path, browser: Browser) -> None:
+    """老闆 12-04：自己做的「玻璃窗 10 mm」在 01「加哪一種」選不到，只剩內建三筆（含 3 mm 玻璃）；現在沒人用 3 mm 玻璃。
+    合成材料庫（考卷自編）兩扇窗與一扇門都列得到、3 mm 單層玻璃與設計器存的構造窗不列；選自己那一扇加上去，存進去的就是那一筆。"""
+    _write(tmp_path, _room(ROOM))
+    entries = TypeAdapter(tuple[LibraryEntry, ...]).validate_python([*SAMPLE_USER_ENTRIES, _STUDIO_WINDOW])
+    user_library_path(tmp_path).write_text(dump_user_library(entries), encoding="utf-8")
+    mine = next(entry for entry in entries if entry.id == "side_window_glass_12mm_single")
+    assert isinstance(mine, FixedEntry)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _row(page).click()
+        editor = page.locator(".initial-openings")
+        kinds = editor.get_by_label("加哪一種").locator("option")
+        offered = kinds.evaluate_all("options => options.map(option => option.value)")
+        assert {"side_window_glass_12mm_single", "side_window_glass_table_upper", "hall_door_hollow_core", DOOR} <= set(offered)
+        assert "glass_single_3mm" not in offered
+        # 設計器存的構造門窗不列：放上去沒記選了哪一筆，伺服器認不出它是門窗（Fable 審 #1631 高）。
+        assert "studio_window" not in offered
+        editor.get_by_label("加在哪面牆").select_option(label="前牆")
+        editor.get_by_label("加哪一種").select_option(mine.id)
+        editor.locator("#initial-opening-add").click()
+        expect(_row(page)).to_contain_text("窗 1")
+        _save(page)
+        assert [zone["material"] for zone in _front(tmp_path) if zone["material"] == mine.material.model_dump(mode="json")]
         _assert_quiet(watched)

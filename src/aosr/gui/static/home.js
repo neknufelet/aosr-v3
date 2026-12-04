@@ -6,10 +6,11 @@ function homeElement(tag, text = "", className = "") {
   if (className) node.className = className;
   return node;
 }
-// 每讀一次加一：晚到的舊回覆不蓋掉新的（開頁時這一支與結果清單各叫一次）。讀不到只是選單少那一句白話，
-// 方案名字、存的時間、算過沒照樣列，不另外講。
-let homeSeq = 0;
-async function refreshHome() {
+// 每讀一次加一：晚到的舊回覆不蓋掉新的。讀不到只是選單少那一句白話，方案名字、存的時間、算過沒照樣列，不另外講。
+// 那一句只在選單裡看得到，所以只有開頁讀一次、之後只在選單打開時讀（老闆 12-04「網頁鈍鈍的」：修前每次自動存檔
+// 讀兩次 /api/home，一次要半秒）：存檔、算完只把它記成舊的（homeStale），打開選單時再讀、讀到就地補上那一句。
+let homeSeq = 0, homeStale = true;
+async function fetchHome() {
   const mine = ++homeSeq;
   let data;
   try {
@@ -18,10 +19,17 @@ async function refreshHome() {
     data = await reply.json();
   } catch { return; }
   if (mine !== homeSeq) return;
+  homeStale = false;
   schemeSummaries = new Map(data.schemes.map(item => [item.name, item.text]));
-  if ($("scheme-menu").hidden) drawSchemeMenu();
+  if ($("scheme-menu").hidden) drawSchemeMenu(); else fillSchemeSummaries();
 }
-window.addEventListener("DOMContentLoaded", refreshHome);
+// 存檔、另存、從範本開新的、算完之後叫：選單開著就馬上讀，收著就等下次打開。
+function refreshHome() {
+  homeStale = true;
+  homeSeq += 1;  // 還在路上的那一次是存檔前的，回來不准把「舊了」記號清掉（Fable 審 #1631 低）
+  if (!$("scheme-menu").hidden) return fetchHome();
+}
+window.addEventListener("DOMContentLoaded", fetchHome);
 
 // 輸入頁兩條操作列。存檔與計算仍走 app.js 共用的鎖；狀態用同一份表單的改動記號。
 let schemeNames = [], savedTimes = {}, schemeSummaries = new Map(), finishedNames = new Set();
@@ -55,10 +63,18 @@ function toggleMenu() {
   $("scheme-menu").hidden = false;
   $("scheme-menu-button").setAttribute("aria-expanded", "true");
   menuItems()[0]?.focus();
+  if (homeStale) fetchHome();
 }
 // 存著的方案新到舊（照存檔時間）：選單「最近的方案」那幾列、開頁先開哪一份（app.js 的 openStartScheme）都用這一份排序。
 function schemesNewestFirst() {
   return [...schemeNames].sort((a, b) => (savedTimes[b] || 0) - (savedTimes[a] || 0));
+}
+// 選單開著時讀到那一句：只換每一列底下那一行字，不重畫（重畫會把焦點從正在選的那一列拿走）。
+function fillSchemeSummaries() {
+  for (const row of $("home-schemes").querySelectorAll("[data-scheme]")) {
+    const line = row.querySelector(".home-summary");
+    if (line) line.textContent = schemeSummaries.get(row.dataset.scheme) ?? "";
+  }
 }
 function drawSchemeMenu() {
   const rows = $("home-schemes");
@@ -74,7 +90,7 @@ function drawSchemeMenu() {
     const when = saved ? new Date(saved * 1000).toLocaleString("zh-TW", {hour12: false}) + " 存的，" : "";
     const status = runningFor(name) ? "正在算" : finishedNames.has(name) ? "算過" : "還沒算過";
     open.append(homeElement("b", name), homeElement("small", (name === openedId ? "現在開著；" : "") + when + status));
-    if (schemeSummaries.get(name)) open.append(homeElement("small", schemeSummaries.get(name)));
+    open.append(homeElement("small", schemeSummaries.get(name) ?? "", "home-summary"));
     open.setAttribute("aria-label", name);
     open.setAttribute("aria-current", String(name === openedId));
     open.onclick = () => action(async () => {

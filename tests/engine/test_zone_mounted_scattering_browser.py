@@ -71,9 +71,7 @@ def test_changing_the_wall_under_a_paste_on_page_one_records_the_new_walls_scatt
         page = watched.page
         _opened(page, ROOM)
         assert page.evaluate(record) == OWN
-        _row(page, "x0").click()  # 固定阻抗那一列寫數字不寫名字，不能用 _pick 等名字
-        page.locator("#initial-materials .initial-pick button").filter(has_text="亮面硬牆").click()
-        expect(_row(page, "x0")).to_contain_text("固定阻抗 52,000")
+        _pick(page, "x0", "亮面硬牆")  # 自己做的固定阻抗列上寫名字（老闆 12-04），不再寫「固定阻抗 52,000」
         assert page.evaluate(record) == SHINY
         assert page.evaluate("() => zoneList('x0').find(z => zoneKey(z) === 'b').scattering") == SHINY
         _save_room(page, design=True)
