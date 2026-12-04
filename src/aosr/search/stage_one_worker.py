@@ -12,7 +12,6 @@ from threading import Lock
 from typing import TypeAlias
 
 from aosr.reporting.result import ResultOrigin
-from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT
 from aosr.reporting.stage_one_result import StageOneResult, load_stage_one_result
 from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged
 from aosr.runtime import FemCompute
@@ -194,18 +193,24 @@ class StageOneCompute:
             _stop_all((finished,))
             active.remove(finished)
             if id(finished) in over:
-                if finished.process.returncode == PROGRAM_CHANGED_EXIT:
-                    _check_exit(finished, f"試算 {finished.job.trial_number}")  # 身分改了照舊停整場，不蓋成超時
-                # 算完卻超時：結果不收，留下的結果檔也清掉，免得日後被當成這一題的結果讀走。
-                finished.job.result_path.unlink(missing_ok=True)
-                yield StageOneTimedOut(finished.job, over.pop(id(finished)))
+                yield self._over(finished, over.pop(id(finished)))
             else:
                 result = self._result(finished, seconds)
                 tracker.accept(finished, result.seconds)
                 yield result
         for item in [item for item in active if id(item) in over]:
+            finished_alone = id(item) in completed.ended  # 完成通知已經排隊：是它自己結束的，不是我們停的
             _stop_all((item,))
             active.remove(item)
             starts.pop(id(item))
             completed.ended.pop(id(item), None)
-            yield StageOneTimedOut(item.job, over[id(item)])
+            yield self._over(item, over[id(item)]) if finished_alone else StageOneTimedOut(item.job, over[id(item)])
+
+    @staticmethod
+    def _over(item: _Active, seconds: float) -> StageOneTimedOut:
+        """自己結束但服務秒數超過上限的那一支：失敗與身分改了照舊丟錯（超時不准把錯誤吞掉，審查 #1646 高 3）；
+        算完的才記成超時，結果不收、留下的結果檔也清掉，免得日後被當成這一題的結果讀走。"""
+        if item.process.returncode != 0:
+            _check_exit(item, f"試算 {item.job.trial_number}")
+        item.job.result_path.unlink(missing_ok=True)
+        return StageOneTimedOut(item.job, seconds)

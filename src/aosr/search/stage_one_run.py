@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-from itertools import chain
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -24,7 +23,6 @@ from aosr.search.sampler import Excluded, Outcome, Proposal, ReplayMismatch, Sco
 from aosr.search.stage_one_worker import (
     StageOneComputed, StageOneComputeFunction, StageOneTimedOut, check_stage_one_result,
 )
-from aosr.search.stage_one_time_limit import paused_timed_out
 from aosr.search.store import SearchStore, candidate_name, check_search_axis
 from aosr.search.timings import WallClock
 
@@ -36,8 +34,6 @@ class _StageOneRunner(_Runner):
     stage_compute: StageOneComputeFunction | None = None
     comparison: StageOneComparisonIdentity | None = None
     batch_index: int | None = None
-    # 從舊的「因單題時間上限暫停」接續時（#1646）：那一批紀錄上超過上限的題（試算編號 → 服務秒數），記成超時、不重算。
-    paused_over_cap: dict[int, float] | None = None
 
     def baseline(self, *, resume: bool) -> bool:
         self.status = self.status.model_copy(update={"baseline_outcome": "not_computed"})
@@ -71,7 +67,8 @@ class _StageOneRunner(_Runner):
 
     def restore_missing_comparison(self) -> None:
         for row in sorted(ledger.read_for(self.store).rows, key=lambda item: item.trial_number):
-            if row.outcome != "illegal":
+            # 不合法與超時都沒有結果檔：跳過，從第一個真的算完的題重推（審查 #1646 高 4）。
+            if row.outcome not in ("illegal", "timed_out"):
                 result = self._read_comparison(row.trial_number, label=f"重推比較身分時讀到的試算 {row.trial_number}")
                 self.comparison = stage_one_comparison_identity(result)
                 self.status = self.status.model_copy(update={"comparison_trial": row.trial_number})
@@ -143,11 +140,6 @@ class _StageOneRunner(_Runner):
         assert number is not None
         return self._accept(result, expected), result.seconds, candidate_name(number)
 
-    def _carried_timeouts(self, jobs: dict[int, CandidateJob]) -> dict[int, StageOneTimedOut]:
-        """舊的暫停紀錄裡超過上限的題，接續時直接記成超時（只用一次：用過就清掉）。"""
-        listed, self.paused_over_cap = self.paused_over_cap or {}, None
-        return {number: StageOneTimedOut(job, listed[number]) for number, job in jobs.items() if number in listed}
-
     def batch(self, index: int, proposals: Sequence[Proposal], saved: Sequence[ledger.LedgerRow]) -> None:
         self.batch_index = index
         outcomes, jobs, meters = self._prepare(proposals, saved)
@@ -160,11 +152,8 @@ class _StageOneRunner(_Runner):
         pending = dict(jobs)
         completed: dict[int, StageOneComputed | StageOneTimedOut] = {}
         assert self.stage_compute is not None
-        carried = self._carried_timeouts(jobs)
-        to_compute = tuple(job for number, job in jobs.items() if number not in carried)
-        computed = self.stage_compute(to_compute, self.store.settings.max_workers) if to_compute else iter(())
         # 一題交回就落帳一列（逐題串著讀，不先收齊）：中途被砍時已交回的照樣留得住。
-        for result in chain(carried.values(), computed):
+        for result in self.stage_compute(tuple(jobs.values()), self.store.settings.max_workers) if jobs else ():
             returned = result.job.trial_number
             if returned is None or returned not in pending:
                 raise ValueError("計算交回重複或未要求的試算編號")
@@ -239,20 +228,13 @@ def resume_stage_one_search(store: SearchStore, *, compute: StageOneComputeFunct
         previous = SearchStatus(timed_from_start=not _has_candidate_rows(store))
     except (OSError, ValueError) as error:
         raise ValueError(f"狀態檔讀不回來（{error}），不能判斷這次搜尋停了沒，拒絕接續") from error
-    if previous.state not in ("running", "paused_time_limit"):
+    if previous.state != "running":
         raise ValueError(f"搜尋已停止（{previous.state}），不能接續")
     if store.settings.search_time_budget_s is not None and not previous.timed_from_start:
         # 狀態檔遺失後重建的秒數是空的：先前花掉多少追不回來，不把不知道的成本當零再跑一整份預算（審查）。
         raise ValueError("設了搜尋時間預算，但狀態檔不是從開搜尋起就有計時（遺失後重建），先前用掉的搜尋時間追不回來，拒絕接續")
     runner = _runner(store, compute, probe, registry_path, run_date, engine_version, ledger.Ledger(store.ledger_path), WallClock())
     runner.status = previous.model_copy(update={"baseline_outcome": "not_computed"})
-    if previous.state == "paused_time_limit":
-        # #1646 以前，單題超過上限會整場暫停；現在接得下去：紀錄上超過上限的題記成超時、不重算，其餘照算。
-        try:
-            runner.paused_over_cap = paused_timed_out(store)
-        except (OSError, ValueError) as error:
-            return runner.save(state="interrupted", message=f"單題時間上限的暫停紀錄讀不回：{error}")
-        runner.status = runner.status.model_copy(update={"state": "running", "message": "搜尋進行中"})
     try:
         recorded = _resume_inputs(store)
         check_search_axis(store.project)

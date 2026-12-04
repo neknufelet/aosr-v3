@@ -386,11 +386,15 @@ def test_completed_earlier_group_is_not_marked_as_stopped_mid_computation(tmp_pa
     assert [(row.trial_number, row.state) for row in record.candidates] == [(0, "沒開始"), (1, "超限")]
 
 
-def test_queued_overrun_is_timed_out_by_its_stamp_not_returned(tmp_path: Path,
-                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("fails", [False, True])
+def test_queued_overrun_is_timed_out_by_its_stamp_not_returned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                            fails: bool) -> None:
     from threading import Event, Semaphore
+    from aosr.search.run import ComputeFailed
     worker, job = capped(tmp_path, monkeypatch, 10.)
     other = _second_job(tmp_path, job)
+    if fails:
+        (tmp_path / "candidates-1-fail").write_text("")
     first_queued, queued = Event(), Semaphore(0)
     thread_time = local()
     monkeypatch.setattr(slices, "_clock", lambda: 0. if current_thread() is main_thread() else 4.)
@@ -419,6 +423,12 @@ def test_queued_overrun_is_timed_out_by_its_stamp_not_returned(tmp_path: Path,
     results = worker((job, other), 2)
     first = computed(next(results))
     assert first.job == job and first.seconds == 1.
+    if fails:
+        # 審查 #1646 高 3：第二題是在「超限一律停掉」那一圈被處理的；它是自己失敗結束的，照舊丟錯，不蓋成超時。
+        with pytest.raises(ComputeFailed, match="試算 1"):
+            next(results)
+        assert_no_children(tmp_path)
+        return
     # 兩筆完成通知都已排隊、主執行緒時鐘一直是 4：第二題照它的入列戳記算出服務 4＋6.25 超限，記成超時、不交回結果。
     returned = timed_out(next(results))
     assert returned.job == other and returned.seconds == 10.25
@@ -464,21 +474,13 @@ def test_failed_candidate_raises_only_when_not_over(tmp_path: Path, monkeypatch:
     monkeypatch.setattr(slices, "_clock", lambda: 0. if current_thread() is main_thread() else 4.)
     stamp_candidates(monkeypatch, lambda: 4., {0: candidate_end, 1: 5.})
     results = worker((job, other), 1)
-    if over:
-        # 實作照「超時優先」：服務秒數已超過上限的那一支不看離開碼，直接記成超時跳過，不丟 ComputeFailed；
-        # 下一題照開、照交回。
-        collected = list(results)
-        stopped = timed_out(collected[0])
-        assert stopped.job == job and stopped.seconds == 10.25
-        assert computed(collected[1]).job == other
-        assert len(collected) == 2
-        assert [item.job.trial_number for item in launched] == [0, 1]
-    else:
-        # 沒超過上限的失敗照舊是計算失敗、整批中斷：一個工人時下一題還沒開。
-        with pytest.raises(ComputeFailed, match="試算 0"):
-            next(results)
-        assert not other.result_path.exists()
-        assert [item.job.trial_number for item in launched] == [0]
+    # 自己失敗的題不管有沒有超過上限都照舊是計算失敗、整批中斷（審查 #1646 高 3：超時不准把錯誤吞掉）；
+    # 一個工人時下一題還沒開。
+    del over
+    with pytest.raises(ComputeFailed, match="試算 0"):
+        next(results)
+    assert not other.result_path.exists()
+    assert [item.job.trial_number for item in launched] == [0]
     assert_no_children(tmp_path)
 
 
@@ -609,3 +611,30 @@ def test_program_change_wins_over_the_time_limit(tmp_path: Path, monkeypatch: py
     with pytest.raises(IdentityChanged):
         list(worker((job, other), 1))
     assert_no_children(tmp_path)
+
+
+def test_abandoned_group_still_reports_a_slice_that_failed_on_its_own(tmp_path: Path) -> None:
+    """審查 #1646 高 2：同一組裡 A 片自己失敗（完成通知已排隊）、B 片剛好超過上限，整組被放棄時 A 的失敗照舊丟出，
+    不准跟著整組被當成超時吞掉；B 是我們停掉的，不算失敗。"""
+    from aosr.search.run import ComputeFailed
+    from aosr.search.worker import _Slice, _SliceRun
+    with (tmp_path / "a.stderr").open("wb") as stderr:
+        failed = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(7)"], start_new_session=True,
+                                  stderr=stderr)
+        failed.wait(timeout=10)
+    asleep = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
+    a = _Slice(0, failed, tmp_path / "a.stderr")
+    a.ended = 1.0
+    b = _Slice(1, asleep, tmp_path / "b.stderr")
+    run = _SliceRun(lambda now: {"group"})
+    run.add(a, "group")
+    run.add(b, "group")
+    with pytest.raises(ComputeFailed, match="分片 0 離開碼 7"):
+        run.woke()
+    assert asleep.poll() is not None and run.active == []
+    # 對照：完成通知還沒排隊的（我們停掉的）不丟錯。
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
+    quiet = _SliceRun(lambda now: {"group"})
+    quiet.add(_Slice(2, sleeper, tmp_path / "c.stderr"), "group")
+    quiet.woke()
+    assert sleeper.poll() is not None and quiet.active == [] and quiet.abandoned == {"group"}

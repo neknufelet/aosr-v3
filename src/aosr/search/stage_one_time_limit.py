@@ -216,15 +216,3 @@ def time_limit_lines(store: SearchStore) -> tuple[str, ...]:
         lines.append(f"分片組 {','.join(str(number) for number in group.trial_numbers)}：排隊 {group.queue_s} 秒")
     return tuple(lines)
 
-
-def paused_timed_out(store: SearchStore) -> dict[int, float]:
-    """#1646 以前的暫停紀錄裡，超過上限（或交回但超限）的題 → 服務秒數；接續時這幾題記成超時、不重算。
-
-    紀錄不在就是空的（沒有哪一題要預先記成超時，照算）；紀錄壞掉就丟錯，由呼叫端中斷。
-    """
-    path = store.path / TIME_LIMIT_FILE
-    if not path.exists():
-        return {}
-    record = StageOneTimeLimit.model_validate_json(path.read_bytes())
-    return {row.trial_number: row.service_s if row.service_s is not None else record.cap_s
-            for row in record.candidates if row.state in ("超限", "交回但超限")}

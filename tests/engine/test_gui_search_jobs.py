@@ -710,16 +710,14 @@ def test_a_service_gone_after_auto_concluded_is_judged_by_the_conclusion(tmp_pat
 
 
 @pytest.mark.parametrize("stage_one", [True, False])
-def test_old_paused_stage_one_search_offers_resume(tmp_path: Path, stage_one: bool) -> None:
-    """#1646：舊版第一階段單題超時會整場暫停；那種搜尋現在按得了接續（auto 會把超時那幾題記成超時、其餘照算）。
-    第二階段沒有這種停法，照舊不給。"""
+def test_old_paused_search_says_restart_and_offers_no_resume(tmp_path: Path, stage_one: bool) -> None:
+    """#1646：舊版單題超時的整場暫停不接續（換了程式過不了身分守門）；頁上照實說請重開一場，不給接續鈕。"""
+    from aosr.gui.search_jobs import STATE_TEXTS
     launcher = FakeLauncher()
     jobs = _jobs(tmp_path, launcher)
     job_id = cast(str, jobs.start(NAME, _body())["job_id"])
     folder = _folder(jobs, job_id, SearchStatus(state="paused_time_limit", message="單題搜尋成本超過上限"))
     launcher.active.clear()
     job = jobs._job(job_id).model_copy(update={"stage_one": stage_one})
-    status = jobs._status(folder)
-    assert status is not None and status.state == "paused_time_limit"
-    actions = jobs._actions(job, "paused_time_limit", folder, status)
-    assert actions["resume"] is stage_one
+    assert jobs._actions(job, "paused_time_limit", folder, jobs._status(folder))["resume"] is False
+    assert "程式已更新，請重開一場搜尋" in STATE_TEXTS["paused_time_limit"]

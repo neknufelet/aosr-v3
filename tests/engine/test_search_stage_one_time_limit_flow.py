@@ -73,52 +73,19 @@ def test_timed_out_trials_are_marked_skipped_and_the_search_goes_on(tmp_path: Pa
     assert f"超時跳過 {len(slow)} 題" in text and "、".join(map(str, sorted(slow))) + " 號" in text
 
 
-class _ReachedRefine(Exception):
-    """外圈接完搜尋、走到細算那一步：考卷到這裡就夠了。"""
-
-
-@pytest.mark.parametrize("entry", ["resume", "auto"])
-def test_old_paused_search_resumes_and_marks_its_over_cap_trial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                              entry: str) -> None:
-    """#1646 以前單題超時會整場暫停：那種資料夾現在接得下去（直接接續，或網頁按接續走的自動外圈），
-    暫停紀錄上超過上限的題記成超時、不重算，其餘照算。"""
-    from aosr.search import stage_one_refine
-    from aosr.search.run import SearchStatus as Status
-    from aosr.search.stage_one_outer import auto_stage_one_search
+def test_old_paused_search_is_not_resumed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1646 起單題超時不再整場暫停；舊的「因單題時間上限暫停」不接續（換了程式本來就過不了身分守門），請重開一場。"""
     from aosr.search.stage_one_run import resume_stage_one_search
     store = search.make_store(tmp_path, workers=2)
     with pytest.raises(search.Killed):
         search.run(store, search.FakeCompute(store, monkeypatch, kill_after=4))
-    paused_batch = 1  # 每批 K 題、預算 9；算到第 4 題時被砍，第二批算到一半
-    first_of_batch = paused_batch * store.settings.batch_size
-    done = {row.trial_number for row in ledger.read_for(store).rows}
-    over_cap = next(number for number in range(first_of_batch, first_of_batch + store.settings.batch_size)
-                    if number not in done)
-    record = {"cap_s": 600., "phase": "candidates", "batch": paused_batch, "candidates": [
-        {"trial_number": over_cap, "state": "超限", "slice_s": 100., "candidate_s": 501., "service_s": 601.}],
-        "groups": []}
-    (store.path / "stage_one_time_limit.json").write_text(json.dumps(record), encoding="utf-8")
-    status = Status.model_validate_json(store.status_path.read_bytes())
-    store.status_path.write_text(status.model_copy(update={"state": "paused_time_limit",
-        "message": "單題搜尋成本超過上限：…；搜尋暫停，未完成"}).model_dump_json(), encoding="utf-8")
-    compute = TimingOutCompute(store, monkeypatch, slow=frozenset())
-    registry, run_date, version = config_path("quality_targets.toml"), cases.run_kwargs()["run_date"], store.identity.program_fingerprint
-    if entry == "resume":
-        resumed = resume_stage_one_search(store, compute=compute, probe=lambda: store.identity, registry_path=registry,
-                                          run_date=run_date, engine_version=version)
-    else:
-        def reached(*args: object, **kw: object) -> None:
-            raise _ReachedRefine
-
-        monkeypatch.setattr(stage_one_refine, "refine_stage_one_search", reached)
-        with pytest.raises(_ReachedRefine):
-            auto_stage_one_search(store, compute=compute, refine_compute=compute, probe=lambda: store.identity,
-                                  registry_path=registry, run_date=run_date, engine_version=version)
-        resumed = Status.model_validate_json(store.status_path.read_bytes())
-    assert resumed.state == "budget_exhausted" and resumed.timed_out == (over_cap,)
-    assert over_cap not in compute.asked
-    row = next(row for row in ledger.read_for(store).rows if row.trial_number == over_cap)
-    assert (row.outcome, row.seconds) == ("timed_out", 601.)
+    status = SearchStatus.model_validate_json(store.status_path.read_bytes())
+    store.status_path.write_text(status.model_copy(update={"state": "paused_time_limit"}).model_dump_json(),
+                                 encoding="utf-8")
+    with pytest.raises(ValueError, match="paused_time_limit"):
+        resume_stage_one_search(store, compute=TimingOutCompute(store, monkeypatch, slow=frozenset()),
+            probe=lambda: store.identity, registry_path=config_path("quality_targets.toml"),
+            run_date=cases.run_kwargs()["run_date"], engine_version=store.identity.program_fingerprint)
 
 
 def test_report_snapshot_and_web_stopping_phase(tmp_path: Path) -> None:
@@ -289,3 +256,25 @@ def test_auto_routes_refine_to_separate_uncapped_compute(tmp_path: Path, monkeyp
         registry_path=config_path("quality_targets.toml"), run_date=cases.run_kwargs()["run_date"],
         engine_version=store.identity.program_fingerprint)
     assert status.outer.conclusion == "complete" and searched and refined
+
+
+def test_first_batch_all_timed_out_then_killed_still_resumes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查 #1646 高 4：第一批全部超時、比較身分還沒釘就被砍；接續時重推比較身分不准去讀超時題（它們沒有結果檔）。"""
+    from aosr.search.stage_one_run import resume_stage_one_search
+    store = search.make_store(tmp_path, workers=2)
+    size = store.settings.batch_size
+
+    class FirstBatchSlowThenKilled(TimingOutCompute):
+        def __call__(self, jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed | StageOneTimedOut]:
+            if any(job.trial_number is not None and job.trial_number >= size for job in jobs):
+                raise search.Killed()
+            yield from super().__call__(jobs, workers)
+
+    with pytest.raises(search.Killed):
+        _start(store, FirstBatchSlowThenKilled(store, monkeypatch, slow=frozenset(range(size))))
+    assert {row.outcome for row in ledger.read_for(store).rows} == {"timed_out"}
+    resumed = resume_stage_one_search(store, compute=TimingOutCompute(store, monkeypatch, slow=frozenset()),
+        probe=lambda: store.identity, registry_path=config_path("quality_targets.toml"),
+        run_date=cases.run_kwargs()["run_date"], engine_version=store.identity.program_fingerprint)
+    assert resumed.state == "budget_exhausted" and resumed.timed_out == tuple(range(size))
+    assert resumed.comparison_trial is not None and resumed.comparison_trial >= size
