@@ -8,9 +8,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from datetime import date
 from pathlib import Path
-from typing import Literal, Self
+from typing import Final, Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, model_validator
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
@@ -86,6 +86,15 @@ def stage_one_input(
         energies=energies, frequency_hex=fem_key.frequency_hex)
 
 
+# 讀存檔用的驗證脈絡鍵：帶它驗的是「存下來的舊結果」，只拿現在的程式重印的東西（牆面那一句）不逐字比，
+# 交給 ``reload_stage_one_result`` 用現在的印法重印；結構與代號照樣全驗（#1468 第四步 agy 2-01）。
+STORED_FILE: Final = "stored_file"
+
+
+def _stored_file(info: ValidationInfo) -> bool:
+    return isinstance(info.context, dict) and info.context.get(STORED_FILE) is True
+
+
 def additions_round_once() -> bool:
     """這台機器的浮點加法是不是每一步只捨入一次（沒有先捨到延伸精度、再捨到雙精度的雙重捨入）。
 
@@ -103,6 +112,7 @@ class StageOneResult(BaseModel):
     計分只用 Python 浮點的乘除與 ``math.fsum``，在每步只捨入一次的機器上逐位相同，有雙重捨入的機器
     直接拒收、不判成壞檔；評估跟原始曲線的數值是否一致，由 ``reload_stage_one_result`` 從曲線重算判。存下的計分設定
     只守形狀（見 ``StageOneScoreSettings``），它是不是當時登記簿那一份，讀回時不查現行登記簿。
+    驗證脈絡帶 ``STORED_FILE`` 時是讀舊檔：牆面那一句是現在的程式印的字，印法改版不能讓舊檔變壞檔，不逐字比。
     """
 
     model_config = FROZEN
@@ -122,12 +132,12 @@ class StageOneResult(BaseModel):
     run_date: date
 
     @model_validator(mode="after")
-    def _consistent(self) -> Self:
+    def _consistent(self, info: ValidationInfo) -> Self:
         check_stage_one_prerequisites(self.scheme)
         axis = self.scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH
         if self.low_frequency_axis != axis or self.evaluation.low_frequency_axis != axis:
             raise ValueError("結果低頻軸與方案不同")
-        if self.wall_assumption_text != wall_assumption_text(self.scheme):
+        if not _stored_file(info) and self.wall_assumption_text != wall_assumption_text(self.scheme):
             raise ValueError("結果牆面假設與方案不同")
         speakers = sorted(self.scheme.speakers)
         for part, ids in (("原始曲線", [item.speaker_id for item in self.curves]),
@@ -237,7 +247,7 @@ def reload_stage_one_result(
         if isinstance(version, str) and version.startswith("aosr.scheme_result.v"):
             raise ValueError("這是第二階段結果檔，請用 compare")
         raise ValueError("認不得的結果檔格式")
-    stored = load_stage_one_result(path)
+    stored = StageOneResult.model_validate_json(path.read_text(encoding="utf-8"), context={STORED_FILE: True})
     data = StageOneLowFrequencyInput(candidate_id=stored.scheme.scheme_id,
         low_frequency_axis=stored.low_frequency_axis, speakers=stored.curves)
     try:
@@ -254,8 +264,10 @@ def reload_stage_one_result(
         standing = ResultStanding.RERANKED
     else:
         standing = ResultStanding.CURRENT
+    # 牆面那一句用現在的印法重印；存檔原件照樣留在 stored。
     result = StageOneResult.model_validate({**stored.model_dump(), "evaluation": evaluation,
-        "score": score, "score_settings": settings})
+        "score": score, "score_settings": settings, "wall_assumption_text": wall_assumption_text(stored.scheme)},
+        context={STORED_FILE: True})
     return LoadedStageOneResult(result=result, standing=standing, stored=stored)
 
 
