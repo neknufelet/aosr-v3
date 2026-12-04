@@ -96,6 +96,8 @@ class _Progress:
         write_json_atomic(self.path, self.current)
 
     def update(self, **fields: object) -> None:
+        # 每寫一次進度就看一次有沒有被吞掉的停止（見 :class:`_StopGate`）：建模、驗證每一輪都會寫，停止最晚晚一格生效。
+        STOPS.checkpoint()
         self.current = self.current.model_copy(update={**fields, "updated_at": time.time()})
         self._write()
 
@@ -163,6 +165,8 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _result(work: Path, result: SurrogateResult) -> None:
+    # 每一種判決都從這裡寫：被吞掉的停止（見 :class:`_StopGate`）不准寫成「沒過／不收」，照停；放進格子那一次已關住，不受影響。
+    STOPS.checkpoint()
     from aosr.gradient.run import write_json_atomic
     write_json_atomic(work / RESULT_FILE, result)
 
@@ -190,12 +194,29 @@ class _StopGate:
     def __init__(self) -> None:
         self.holding = False
         self.deferred: list[int] = []
+        # 沒擋住時收到的停止：先記下再丟中斷。中斷落在 Python 只印「Exception ignored」就吞掉的地方（垃圾回收的回呼、
+        # ``__del__``、弱參照回呼；#1666 雲端抓到落在 JAX 的 ``_xla_gc_callback`` 裡）時，建模照跑；記下的這一筆由
+        # :meth:`checkpoint` 與 :meth:`hold` 補上，不讓被吞掉的停止一路跑到放進格子。
+        self.requested: int | None = None  # 記下就不清：一個行程只建一次，被停之後這個行程就該結束
 
     def __call__(self, signum: int, frame: FrameType | None) -> None:
         if self.holding:
             self.deferred.append(signum)
             return
+        self.requested = signum
         raise KeyboardInterrupt
+
+    def checkpoint(self) -> None:
+        """之前收到過停止（中斷可能被吞掉了）而且還沒關住：在這裡補丟一次中斷。"""
+        if self.requested is not None and not self.holding:
+            raise KeyboardInterrupt
+
+    def hold(self) -> None:
+        """關住停止訊號，從此只記不打斷；關住之前收到過的停止（含被吞掉的）照停，不進提交。
+        先關再看旗標：處理函式只在主緒、兩行位元組碼之間跑，停止不是落在關住之前（旗標已記）就是之後（記進 deferred）。"""
+        self.holding = True
+        if self.requested is not None:
+            raise KeyboardInterrupt
 
 
 STOPS: Final = _StopGate()
@@ -246,7 +267,7 @@ def _note_retired(stage: Path, slot: Path, replace: Path) -> None:
 def _commit(gate: _StopGate, stage: Path, slot: Path, replace: Path | None,
             record: Callable[[str | None], None]) -> None:
     """放進格子＋寫 installed 判決是一段不被停打斷的提交：先關住停止訊號（見 :class:`_StopGate`），再換名、再寫判決。"""
-    gate.holding = True
+    gate.hold()
     record(_install(stage, slot, replace))
 
 
