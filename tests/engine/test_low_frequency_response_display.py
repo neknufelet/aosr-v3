@@ -178,6 +178,27 @@ def test_worst_channel_names_the_right_speaker_when_it_is_worse(saved: SchemeRes
     assert_details(row.note, low_frequency(changed))
 
 
+def test_each_speaker_has_its_own_numbers_on_the_result_page(saved: SchemeResult) -> None:
+    """抓結果頁低頻那一格切左右喇叭時兩個數仍是兩聲道平均（逐塊審主線第四步 Astra 高 4a-04）：每支喇叭帶自己那一支的
+    起伏與座位差異（照聲道角色），左右造得不一樣印出來也不一樣；平均那一格照舊。答案直接讀每支喇叭自己的評估。"""
+    from aosr.gui.result_summary import build_summary
+    ripple = 3.0 * np.sin(np.arange(len(ZEROS)))
+    changed = measured(saved, speaker(ZEROS, {name: ZEROS + 1.0 for name in DIRECTIONS}, speaker_id="left"),
+                       speaker(ripple, {name: ripple + 6.0 for name in DIRECTIONS}, speaker_id="right"))
+    payload = low_frequency(changed).payload
+    assert isinstance(payload, LowFrequencyResponsePayload)
+    own = {item.speaker_id: item.payload for item in payload.evaluation.speakers}
+    assert all(value is not None for value in own.values()) and set(own) == {"left", "right"}
+    roles = {channel.speaker_id: channel.role for channel in changed.scheme.channel_group.channels}
+    view = build_result_view(changed, quality_targets_path=TARGETS)
+    _, low, seats, _, _ = build_summary(changed, view, load_quality_targets(TARGETS)).figures
+    assert low.channels == {roles[key]: f"{value.own_line_ripple_rms_db:.1f} dB" for key, value in own.items() if value}
+    assert seats.channels == {roles[key]: f"{value.seat_robustness_rms_db:.1f} dB" for key, value in own.items() if value}
+    assert len(set(low.channels.values())) == len(set(seats.channels.values())) == 2
+    script = (Path(__file__).parents[2] / "src/aosr/gui/static/result_summary.js").read_text(encoding="utf-8")
+    assert "figure.channels?.[first.role] ?? figure.value_text" in script
+
+
 @pytest.mark.parametrize("reason,chinese", [
     (ReasonCode.MISSING_DECLARED_POINT, "低頻軸缺少有限元素點"),
     (ReasonCode.INSUFFICIENT_POINTS, "低頻資料點不足"),
