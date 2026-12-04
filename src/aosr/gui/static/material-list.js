@@ -136,11 +136,13 @@ function rangeText(entry) {
     parts.push(spec.label + what + " " + (item.choices?.length ? item.choices.map(fine).join("／") : item.range.map(fine).join("–")));
   }
   // 可調多層構造（可調 VPR）照它登記的每一格變數寫（g2 A29：修前一律「上下限未定」）；不是長度的（板的面密度）照原單位寫，不換成 mm。
+  // 可調 VPR 用跟分區頁、搜尋同一套字：鋼板的「板重」、「背襯厚」（Fable 審 L9：修前寫層種類通用名「薄板層面密度」「多孔層厚」）。
+  const vpr = entry.structure === "vpr", vprLayer = {board: "鋼板", porous: "背襯"}, vprField = {surface_mass_kg_m2: "板重"};
   for (const item of entry.kind === "tunable_layers" ? entry.variables : []) {
-    const spec = form()[entry.layers[item.layer].kind], field = spec.fields[item.field];
+    const kind = entry.layers[item.layer].kind, spec = form()[kind], field = spec.fields[item.field];
     const metres = item.field.endsWith("_m"), show = value => metres ? mm(value) : value;
-    const what = item.field === "thickness_m" ? "厚" : field.label;
-    parts.push(spec.label + what + " " + (item.choices?.length ? item.choices.map(show).join("／") : item.range.map(show).join("–")) +
+    const what = (vpr && vprField[item.field]) || (item.field === "thickness_m" ? "厚" : field.label);
+    parts.push(((vpr && vprLayer[kind]) || spec.label) + what + " " + (item.choices?.length ? item.choices.map(show).join("／") : item.range.map(show).join("–")) +
       (metres ? "" : " " + field.unit));
   }
   if (entry.max_total_depth_m) parts.push("合計 ≤ " + mm(entry.max_total_depth_m));
