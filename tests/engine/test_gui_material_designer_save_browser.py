@@ -10,7 +10,7 @@ from tests.engine._construction_cases import construction
 from tests.engine._construction_gui_server import real_server
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_material_designer_browser import (
-    _add, _advanced, _designer, _fields, _list_row, _open_sample, _save, _stored, _tuning_sample,
+    _add, _advanced, _designer, _fields, _list_row, _open_sample, _save, _saving_done, _stored, _tuning_sample,
 )
 
 
@@ -280,7 +280,16 @@ def test_failed_kind_change_keeps_original_draft(tmp_path: Path, browser: Browse
         expect(page.get_by_role("switch")).not_to_be_checked()
         assert page.url == original_url
         assert set(_stored(page, base)) == ({"woven_sample", "woven_sample_copy"} if written else {"woven_sample"})
-        page.once("dialog", lambda dialog: dialog.accept())
+        page.on("dialog", lambda dialog: dialog.accept())
+        if not written:
+            # B02：換種類另存失敗後不知道複本有沒有寫進去，材料庫裡又沒有這一筆時，第一次按儲存先講清楚、不默默建
+            # （可能是別的分頁刪掉的）；照那一句再按一次才另存成新的一份。字句講的是另存的複本、伺服器回了錯誤
+            # （g2 B02 訊息：修前說「材料庫裡也沒有這一筆」、「沒收到回覆」，可是打開的那一筆在、這一次收到的是 500）。
+            page.get_by_role("button", name="儲存", exact=True).click()
+            _saving_done(page)
+            expect(page.locator("#save-message")).to_contain_text("伺服器回了錯誤，另存的複本不在材料庫裡")
+            expect(page.locator("#save-message")).to_contain_text("要再另存一份就再按一次儲存")
+            assert set(_stored(page, base)) == {"woven_sample"}
         _save(page, "最佳化材料")
         entries = _stored(page, base)
         assert set(entries) == {"woven_sample", "woven_sample_copy"}
@@ -493,3 +502,21 @@ def test_switching_a_copied_tunable_wool_to_fixed_keeps_the_typed_source(tmp_pat
         saved = next(entry for entry in _stored(page, base).values() if entry["kind"] == "construction")
         assert (saved["source"], saved["links"]) == ("新測試報告", ["https://example.org/new"])
         expect(page.locator("#citation-source")).to_have_value("新測試報告")
+
+
+def test_l5_typed_source_with_untouched_links_keeps_the_shown_links(tmp_path: Path, browser: Browser) -> None:
+    """#1468 第一包 L5（高 8 的漏網）：複製一筆可調棉、關掉「給程式調」改成固定，自己打了出處、網址那一格沒動。
+    修前只有網址也改過才照畫面存，網址照樣被清成空的（存完畫面也跟著清掉）；出處照填的存時，網址也要照畫面上那一格存。"""
+    with _designer(tmp_path, browser) as (page, base):
+        entry = _tuning_sample(False) | {"provenance": "literature", "links": ["https://example.org/weave-sheet"]}
+        assert page.request.put(f"{base}/api/materials/woven_sample", data=entry).ok
+        _open_sample(page, base)
+        page.get_by_role("button", name="複製一份").click()
+        page.get_by_role("switch").click()
+        page.get_by_text("出處與註記", exact=True).click()
+        page.locator("#citation-source").fill("自己量的報告")
+        expect(page.locator("#citation-links")).to_have_value("https://example.org/weave-sheet")
+        _save(page, "最佳化材料")
+        saved = next(row for key, row in _stored(page, base).items() if key != "woven_sample")
+        assert (saved["kind"], saved["source"], saved["links"]) == ("construction", "自己量的報告", ["https://example.org/weave-sheet"])
+        expect(page.locator("#citation-links")).to_have_value("https://example.org/weave-sheet")

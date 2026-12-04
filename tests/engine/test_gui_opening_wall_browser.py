@@ -159,3 +159,57 @@ def test_a_door_on_the_back_wall_moves_the_way_it_is_seen(tmp_path: Path, browse
         assert page.evaluate(PLACE) == pytest.approx({"left": 0.9, "bottom": 0, "width": 0.9, "height": 2.1})
         assert cast(dict[str, object], page.evaluate(zone))["u_m"] == pytest.approx([4.2, 5.1])
         _assert_quiet(watched)
+
+
+DOOR_AT_START = {"left": 0.3, "bottom": 0, "width": 0.9, "height": 2.1}
+FRONT_DOOR = "() => initialOpenings.items('x0')[0].place"
+
+
+def test_a24_a_drag_held_across_a_scheme_switch_writes_nothing(tmp_path: Path, browser: Browser) -> None:
+    """g2 A24：在 A 方案按住門拖到一半，另一個動作（這裡直接叫頁面自己的打開）換到 B 方案——同一面前牆、同樣有一個代號 z1 的門，
+    才放開。修前拖曳只記牆，放開就把位置寫進 B 的門；換了方案這一次拖就作廢，B 的門不動。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _door_on_front_wall(page)
+        other = cast(dict[str, object], page.evaluate("() => structuredClone(scheme)")) | {"scheme_id": "room-other"}
+        assert page.request.put(f"{base}/api/schemes/room-other", data=other, headers={"If-None-Match": "*"}).ok
+        x0, y0 = page.evaluate(SCREEN, [0.75, 1.0])
+        x1, y1 = page.evaluate(SCREEN, [1.75, 1.0])
+        page.mouse.move(x0, y0)
+        page.mouse.down()
+        page.mouse.move(x1, y1, steps=4)
+        assert page.evaluate("name => openScheme(name)", "room-other") is True
+        page.wait_for_function("name => document.getElementById('save-id').value === name", arg="room-other")
+        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
+        page.mouse.move(x1 + 4, y1, steps=2)
+        page.mouse.up()
+        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
+        wait_settled(page)
+        assert page.evaluate(FRONT_DOOR) == pytest.approx(DOOR_AT_START)
+        assert watched.page_errors == []
+
+
+def test_l2_a_buttonless_mouse_move_drops_a_drag_that_never_started(tmp_path: Path, browser: Browser) -> None:
+    """agy 修補 L2（Fable 審）：按住門、還沒拖到 3 px 就在視窗外放開，頁面收不到放開；之後空手把滑鼠移回圖上，瀏覽器送的是
+    buttons 0 的滑鼠移動。修前沒看 buttons，照樣當成拖，門跟著游標跑、下一次放開就寫回去；空手移動要當成手勢取消，不寫回。
+    視窗外放開做不出來：按住之後直接送一個 buttons 0 的滑鼠移動（指標代號用按下那一下的），再放開。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _door_on_front_wall(page)
+        x0, y0 = page.evaluate(SCREEN, [0.75, 1.0])
+        x1, y1 = page.evaluate(SCREEN, [2.75, 1.0])
+        page.evaluate("() => window.addEventListener('pointerdown', event => { window.heldPointer = event.pointerId; }, {once: true, capture: true})")
+        page.mouse.move(x0, y0)
+        page.mouse.down()
+        page.mouse.move(x0 + 1, y0)
+        page.evaluate("""([x, y]) => window.dispatchEvent(new PointerEvent('pointermove',
+            {pointerId: window.heldPointer, pointerType: 'mouse', isPrimary: true, buttons: 0, clientX: x, clientY: y}))""", [x1, y1])
+        page.mouse.up()
+        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
+        wait_settled(page)
+        assert page.evaluate(PLACE) == pytest.approx(DOOR_AT_START)
+        assert watched.page_errors == []
