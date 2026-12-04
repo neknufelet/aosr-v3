@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -235,6 +236,9 @@ def _compare_amplitude(
     worst: tuple[str, int, float, float, float] | None = None
 
     def _frac(diff: float, tol: float) -> float:
+        # 算出 NaN／無限大（任一邊）一律當最壞，不准被 max 吃掉（審查 6c-01）。
+        if not math.isfinite(diff) or not math.isfinite(tol):
+            return float("inf")
         if tol == 0.0:
             return float("inf") if diff != 0.0 else 0.0
         return diff / tol
@@ -260,7 +264,7 @@ def _compare_amplitude(
             tol = reflection_tolerance(
                 freq, tau, abs(refl_answer), reflection_tolerance_ulp
             )
-            if diff > tol:
+            if not diff <= tol:  # NaN 也算超界
                 diffs.append(
                     f"reflection_product[{f_idx}].{comp_name} 超界：差 {diff!r} > 界線 {tol!r}"
                 )
@@ -279,7 +283,7 @@ def _compare_amplitude(
         )
         abs_tol = tol_rel * abs(pp_answer)
         diff = abs(pp_mine - pp_answer)
-        if diff > abs_tol:
+        if not diff <= abs_tol:  # NaN 也算超界
             diffs.append(
                 f"path_pressure[{f_idx}] 超界：複數差模 {diff!r} > 界線 {abs_tol!r}"
             )
