@@ -163,7 +163,7 @@ def design_scattering(designs: Sequence[SurfaceDesign], c: SixCategoryConstants)
     共用方案原牆的散射，匯出也留舊值）；其餘片照常數原樣。面片序就是設計序（:func:`_check_inputs` 核過）。"""
     overrides = {index: design.scattering for index, design in enumerate(designs) if design.scattering is not None}
     # 沒給自己散射的斜牆照外框那一面整面一區繼承：那一面換上帶散射的材料，斜牆跟著換（匯出方案重新繼承的就是它；
-    # 逐塊審主線第三步 Astra 替-01：修前斜牆留舊值，搜尋 0.36、正式評分 0.9）。
+    # 逐塊審主線第三步 Astra 替-01：修前斜牆留舊值，搜尋與正式評分的斜牆散射不一樣）。
     overrides |= {len(designs) + slot: overrides[int(source)]
                   for slot, source in enumerate(np.asarray(c.fixed_scattering_source)) if int(source) in overrides}
     if not overrides:
