@@ -9,6 +9,9 @@
   let model = null, timer = null, plot = null, activeRun = null, upload = 0, starting = null;
   // 每份模型各自記著選好的材料（逐塊審主線第五步 Astra 5-03：修前換檔失敗或選回同一檔，每一層都重設成硬牆）。
   const drafts = new Map();
+  // 檔名 → 那個檔名上一次讀成的模型代號：在 Rhino 改完存回同一個檔名再傳，內容變了代號跟著變，同名圖層選好的材料
+  // 照上一版帶過去、說一句（逐塊審主線第五步 Fable F-L3：修前全回硬牆）。
+  const lastOf = new Map();
 
   async function call(url, body) {
     const response = await fetch(url, body === undefined ? {} :
@@ -153,11 +156,17 @@
       const data = await call("/api/room-models", {file_name: file.name, data_base64: base64(buffer)});
       if (mine !== upload) return;
       $("file-name").textContent = file.name;
+      const before = lastOf.get(file.name), was = before === undefined ? undefined : drafts.get(before);
+      const carried = before !== data.id && !drafts.has(data.id) && was !== undefined &&
+        data.layers.some((layer) => Object.hasOwn(was, layer.name));
+      if (carried) drafts.set(data.id, {...was});
+      lastOf.set(file.name, data.id);
       if (model?.id !== data.id) {
         stopPolling();
         $("result").hidden = true;
       }
       showModel(data);
+      if (carried && data.ok) $("state").textContent = `「${file.name}」改過了：同名圖層選好的材料照上一版帶過來，請再核對`;
     } catch (error) {
       if (mine !== upload) return;
       $("file").value = "";
