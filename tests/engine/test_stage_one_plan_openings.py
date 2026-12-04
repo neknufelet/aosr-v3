@@ -23,7 +23,8 @@ def _inset_project(inset_m: float) -> Scheme:
     """6×4×3 的房間、前牆 x0（寬 4 m）兩側各內縮 ``inset_m``；前牆中間一扇 2×1 m 的窗（u 1–3、v 1–2），其餘補滿。"""
     document = zoned_project().model_dump(mode="json")
     boxes = fill_wall("x0", 4.0, 3.0, [Box("window", (1.0, 3.0), (1.0, 2.0))], min_side_m=0.001).zones
-    walls = {wall: [{"area": "whole_wall", "material": WALL}] for wall in ("floor", "ceiling", "xL", "y0", "yL")}
+    walls: dict[str, list[dict[str, object]]] = {
+        wall: [{"area": "whole_wall", "material": WALL}] for wall in ("floor", "ceiling", "xL", "y0", "yL")}
     walls["x0"] = [{"area": "rectangle", "id": box.id, "u_m": list(box.u_m), "v_m": list(box.v_m),
                     "material": GLASS if box.id == "window" else WALL} for box in boxes]
     side = {"front_inset_m": inset_m, "back_inset_m": inset_m}
