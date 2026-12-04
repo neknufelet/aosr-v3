@@ -61,7 +61,8 @@ class BestCache:
                         raise ValueError("結果檔正在更新，請等下一次讀取")
                     self._items[key] = document
                 # 第一階段模型驗證會用存下的分項重算合分，數值大到溢位時丟 OverflowError（審查）；一樣只算這份檔讀不到。
-                except (OSError, ValueError, UnicodeError, OverflowError) as error:
+                # 讀檔本身出錯（OSError，暫時讀不動）不接、不記成這一版的固定結果，下一次同一版照樣重讀（審查 4a 08）。
+                except (ValueError, UnicodeError, OverflowError) as error:
                     self._items[key] = _reason(error)
             self._items.move_to_end(key)
             while len(self._items) > self.capacity:
@@ -210,6 +211,7 @@ def build_best_view(path: Path, *, which: str | None, cache: BestCache, directiv
     name = "搜尋第一名" if which == "search" else "細算第一名"
     number = "原方案" if selected.candidate == "baseline" else f"試算 {selected.candidate}" if selected.candidate else "尚無候選"
     title = f"目前最佳：{name}／{number}"
+    retry = False
     try:
         if selected.error or store.value is None:
             raise ValueError(selected.error.removeprefix("讀不到：") or store.error.removeprefix("讀不到："))
@@ -224,4 +226,6 @@ def build_best_view(path: Path, *, which: str | None, cache: BestCache, directiv
                   "plan": _chart(lambda: {"data": plan_for(_scheme(document), directivity)})}
     except (OSError, ValueError, UnicodeError) as error:
         charts = {key: {"error": f"讀不到：{_reason(error)}"} for key in ("frequency", "rfz", "plan")}
-    return {"which": which, "version": selected.version, "title": title, **charts}
+        # 讀檔出錯（OSError）可能下一刻就讀得動：告訴瀏覽器這一版還要再問，不記成已顯示（審查 4a 08）。
+        retry = isinstance(error, OSError)
+    return {"which": which, "version": selected.version, "title": title, "retry": retry, **charts}
