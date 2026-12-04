@@ -21,8 +21,7 @@ from typing import Final
 from aosr.config.quality_targets import EntryStatus, QualityPurpose, QualityTargets, SettingEntry, TargetEntry
 from aosr.scoring.cost_shapes import target, weight_table
 from aosr.scoring.stage_one_score import (
-    PRINCIPAL, SCORED_RANGE_KEY as STAGE_ONE_RANGE_KEY, StageOneScoreSettings, stage_one_score_settings,
-    stage_one_settings_from_section,
+    PRINCIPAL, SCORED_RANGE_KEY as STAGE_ONE_RANGE_KEY, StageOneScoreSettings, stage_one_settings_from_section,
 )
 
 GRADIENT_OBJECTIVE_VERSION: Final = "aosr.scoring.gradient_objective.v2"
@@ -79,15 +78,13 @@ def gradient_objective_settings(registry: QualityTargets, purpose_name: str) -> 
     low = gradient_objective_settings_from_section(registry.stage_one(purpose_name))
     section = registry.purpose(purpose_name)
     # 摘要涵蓋六類的量法、代價形狀、類內權重、反射分區與類間權重；來源也保留在正規化內容裡。
-    # 產品低頻那一欄只收產品第一階段合分真的讀的那幾格（它自己的設定指紋）；整段第一階段還有事後報表的標註門檻、
-    # 名次選法與出處文字，改它們不動任何分數，不該讓第三階段拒絕接續或首次終點（#1468 第三步 3b 08）。
     prefixes = ("timbre_balance.", "listening_area_stability.", "reflections_and_echo.",
                 "reverberation.", "channel_matching.", "direction_zones.")
     summary = [entry.model_dump(mode="json") for entry in sorted(section.entries, key=lambda entry: entry.key)
                if entry.key.startswith(prefixes) or entry.key == "ranking.category_weights"]
     canonical = json.dumps({"objective_version": GRADIENT_OBJECTIVE_VERSION,
         "low_frequency_fingerprint": low.fingerprint, "six_category_settings": summary,
-        "product_low_frequency": stage_one_score_settings(registry, purpose_name).fingerprint},
+        "product_low_frequency": registry.stage_one(purpose_name).canonical()},
         sort_keys=True, separators=(",", ":"), allow_nan=False)
     return replace(low, fingerprint=hashlib.sha256(canonical.encode("utf-8")).hexdigest())
 
