@@ -203,6 +203,25 @@ function refusalSpans() {
 // 超過限制只講一次（KKT 12-01：同一件事左欄、主區、上下各講一遍，還夾著內部代號）：一行結論；哪幾處收在點開之後，
 // 同一面同一句的區併成一句、照畫面上的號碼與名字叫（不露 z2、auto1 這種代號）。那一面已經寫在各區底下的不再列。
 const LIMITS_RED_WORDS = "標紅的區超過限制，改好才能開始挑材料";
+// 標紅的不一定是超過限制（雲端新增 C-3）：准用清單裡材料庫找不到的代號（伺服器那一條的代號 allowed_unknown）也標紅、也擋開跑，
+// 但那是材料不在了，照實講；兩種都有就兩件事都講。認法照伺服器那一條的代號，不比對字。
+const MISSING_RED_CODE = "allowed_unknown";
+const MISSING_RED_WORDS = "准用清單有材料庫找不到的材料（可能刪了），拿掉或換一筆才能開始挑材料";
+const BOTH_RED_WORDS = "標紅的區超過限制，准用清單也有材料庫找不到的材料，改好才能開始挑材料";
+function redLineCodes() {
+  const lines = [...(zoneLimits?.design ?? []), ...Object.values(zoneLimits?.walls ?? {}).flat(),
+    ...Object.values(zoneLimits?.zones ?? {}).flatMap(items => Object.values(items).flat())];
+  return lines.filter(line => line.level === "red").map(line => line.code);
+}
+function limitsRedWords() {
+  const codes = redLineCodes(), missing = codes.filter(code => code === MISSING_RED_CODE).length;
+  return !missing ? LIMITS_RED_WORDS : missing === codes.length ? MISSING_RED_WORDS : BOTH_RED_WORDS;
+}
+// 「這間房貼什麼」那一頁「開始挑材料」底下那一小句（zone_overview.js）同一種分法。
+function limitsRedWhy() {
+  const codes = redLineCodes(), missing = codes.filter(code => code === MISSING_RED_CODE).length;
+  return !missing ? "有超過限制的區要先改" : missing === codes.length ? "准用清單有找不到的材料要先處理" : "有超過限制或找不到材料的區要先改";
+}
 function limitGroups(skip = () => false) {
   const groups = new Map();
   const add = (wall, text, name) => {
@@ -245,7 +264,7 @@ function limitsSummary(wall, keys) {
   // 都沒超過：右欄不寫（#1265 單元 6）。「檢查通過」只寫在頂條狀態旁（check_state.js），回 null 由呼叫的人略過。
   if (!limitsRedCount()) return null;
   line.className = "limit-red";
-  const words = document.createElement("p"); words.textContent = LIMITS_RED_WORDS;
+  const words = document.createElement("p"); words.textContent = limitsRedWords();
   const shown = (at, key) => at === wall && (key === null || keys.includes(key));
   line.append(words, ...[limitsDetails(limitGroups(shown))].filter(Boolean));
   return line;

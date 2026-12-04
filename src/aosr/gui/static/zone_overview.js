@@ -2855,7 +2855,7 @@ function resultBar(cannotApply) {
   }));
   // 按不下去時旁邊一句講為什麼（細節在上面那一行紅字）。
   const remaining = all.some(item => pending && draft.mode !== null && selected.includes(item.id) ? draft.mode === "search" : item.shown === "search");
-  const why = pending && cannotApply ? "先完成這幾區的設定" : !remaining ? "還沒有最佳化材料的區" : pending ? "" : stuckZoneNames().length || referenceRefusals().length ? "清單有紅框要先處理" : limitsRedCount() > 0 ? "有超過限制的區要先改" : "";
+  const why = pending && cannotApply ? "先完成這幾區的設定" : !remaining ? "還沒有最佳化材料的區" : pending ? "" : stuckZoneNames().length || referenceRefusals().length ? "清單有紅框要先處理" : limitsRedCount() > 0 ? limitsRedWhy() : "";
   go.disabled = Boolean(why);
   // 原因那一句收在按鈕正下方（小字一行），不跟前面三項搶同一行的寬度。
   const box = el("span", "zv-gobox"); box.append(go);
@@ -2869,7 +2869,7 @@ function noteLines() {
   const red = limitsRedCount(), stuck = stuckZoneNames();
   // 清單裡有「鋼板直接貼在棉上」的構造（#1208）：開跑會拒收的那一句（伺服器給的）也寫在這一行。
   const blocked = [...(stuck.length ? [stuckWords(stuck)] : []), ...referenceRefusals().map(line => line.text),
-    ...(red ? [LIMITS_RED_WORDS] : [])];
+    ...(red ? [limitsRedWords()] : [])];
   if (blocked.length) {
     const line = el("div", "limit-red"); line.id = "zone-page-blocked";
     line.append(el("p", null, blocked.join("；")), ...[red ? limitsDetails(limitGroups()) : null].filter(Boolean));
