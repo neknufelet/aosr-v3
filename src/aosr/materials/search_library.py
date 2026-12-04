@@ -80,6 +80,11 @@ SearchEntry: TypeAlias = OptimizableEntry | TunableLayersEntry
 _SnapshotEntry: TypeAlias = Annotated[SearchEntry, Field(discriminator="kind")]
 
 
+SearchEntry: TypeAlias = OptimizableEntry | TunableLayersEntry
+"""接成搜尋家族的使用者材料：可最佳化材料（可帶前面的層）與可調 VPR（#1564）。"""
+_SnapshotEntry: TypeAlias = Annotated[SearchEntry, Field(discriminator="kind")]
+
+
 class MaterialsRefused(ValueError):
     """材料庫接不進搜尋；訊息是給人看的白話，點名哪一筆、哪一格。"""
 
