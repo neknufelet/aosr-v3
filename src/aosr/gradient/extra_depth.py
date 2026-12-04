@@ -67,6 +67,30 @@ def fits_with_extras(top: np.floating, thickness: np.floating, cavity_low: np.fl
     return not stack_exceeds_cap(extras_total(thickness, cavity_low, extras), fixed, float(top) if cap is None else cap)
 
 
+def reachable_thickness(top: np.floating, low: float, high: float, cavity_low: np.floating, extras: Sequence[np.floating],
+                        legal: Sequence[float], fixed: float = 0.0, cap: float | None = None) -> float:
+    """棉厚在 ``[low, high]`` 裡搜尋求得到值的最厚那一點（雙精度；逐塊審主線第三步高 3b-01）：連續下降的投影照嚴格比
+    （「厚度＋空腔下界＋板厚」≤ ``top``，同 ``project_to_limits``）走到的最厚，與取規格落得到的最厚合法厚度
+    （:func:`fits_with_extras`，共用比法），取大。替身的訓練盒界與涵蓋說明共用這一把，替身才涵蓋搜尋求值的每一點；
+    只取合法厚度時，上限落在兩格之間（5／7.5／10 cm、上限 8 cm），搜尋走到 8 cm、替身只訓練到 7.5 cm。
+    最薄也放不下就是 ``low``（搜尋把它留在下界）。"""
+    def within(value: np.floating) -> bool:
+        return bool(extras_total(value, cavity_low, extras) <= top)
+
+    good, bad = np.float64(low), np.float64(high)
+    if within(bad):
+        good = bad
+    elif within(good):
+        while good < (middle := good + (bad - good) / 2) < bad:
+            if within(middle):
+                good = middle
+            else:
+                bad = middle
+    snapped = [value for value in legal if low <= value <= high
+               and fits_with_extras(top, np.float64(value), cavity_low, extras, fixed, cap)]
+    return float(max([float(good), *snapped]))
+
+
 def cavity_with_extras(top: np.floating, thickness: np.floating, cavity: np.floating, cavity_low: np.floating,
                        extras: Sequence[np.floating]) -> np.floating:
     """空腔切到「上限減厚度減板厚」（同 ``_depth_room`` 只往下修、不往上補），不低於下界

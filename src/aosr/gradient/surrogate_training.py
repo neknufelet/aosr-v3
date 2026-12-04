@@ -46,7 +46,7 @@ from aosr.config.surrogate_training import SurrogateTrainingSettings
 from aosr.gradient import run
 from aosr.gradient.boundary import BoundaryKey, surface_id
 from aosr.gradient.endpoint import material_impedances, materials_from_surfaces
-from aosr.gradient.extra_depth import fits_with_extras
+from aosr.gradient.extra_depth import reachable_thickness
 from aosr.gradient.material_gradient import (SurfaceDesign, cavity_with, checked_theta, depth_limits, depth_room,
                                              design_top, fits_with, fitted_cavity, layered, limit_exceeds, limit_total)
 from aosr.gradient.surrogate_coverage import COVERAGE_VERSION, TRAINING_VERSION, Coverage, FixedTarget
@@ -234,14 +234,15 @@ class TrainingSets:
         if top is not None and layered(design):
             top = float(design_top(design, np.float64))
         if top is not None and design.max_total_depth_m is not None:
-            # 厚度上界只取放得進總深度上限（加空腔下界）的最厚那一格：角點、中點、隨機點才都抽得到可行配置（#1113 r1-7）。
-            # 有板厚時加最薄的板（#1564）。判法跟搜尋取規格同一支（fits_with_extras：不調的層加回去對原上限判），
+            # 厚度上界只取放得進總深度上限（加空腔下界）的：角點、中點、隨機點才都抽得到可行配置（#1113 r1-7）。
+            # 有板厚時加最薄的板（#1564）。取規格那一半跟搜尋同一支（fits_with_extras：不調的層加回去對原上限判），
             # 不先把板厚下限從頂扣掉再判——兩次減法的捨入跟搜尋的加法不同，最厚那一格搜尋走得到、盒子卻拒（#1468 審查 M2）。
             plates = [np.float64(bottom) for (bottom, _), extra in zip(extras, design.extras, strict=True) if extra.depth]
             floor = np.float64(cavity[0] if cavity is not None else 0.0)
-            legal = [value for value in design.legal_thicknesses_m if low <= value <= high]
-            high = max((value for value in legal if fits_with_extras(np.float64(top), np.float64(value), floor, plates,
-                                                                     design.fixed_depth_m, design.max_total_depth_m)), default=low)
+            # 上界是搜尋求得到值的最厚（連續下降走到的、取規格落到的取大，逐塊審主線第三步高 3b-01）：只取合法厚度時上限落在兩格
+            # 之間，搜尋走到上限、替身只訓練到較薄那一格。
+            high = reachable_thickness(np.float64(top), low, high, floor, plates, design.legal_thicknesses_m,
+                                       design.fixed_depth_m, design.max_total_depth_m)
         return _FamilyBox((low, high), cavity, design.max_total_depth_m, extras, tuple(extra.depth for extra in design.extras),
                           top if layered(design) else None, design.fixed_depth_m)
 
