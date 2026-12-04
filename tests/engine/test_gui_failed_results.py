@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import subprocess
 import sys
 import time
@@ -485,3 +486,24 @@ def test_dead_run_without_result_file_says_state_unknown_not_a_bare_404(
         assert body.get("run_unknown") is True, body
         assert "計算行程已經不在" in body["error"] and run_id not in body["error"]
         assert client.get(f"/api/runs/{run_id}").json()["scheme_id"] == pair[0].scheme.scheme_id
+
+
+def test_failed_run_without_result_file_says_it_failed_without_any_code(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], caplog: pytest.LogCaptureFixture) -> None:
+    """審查 4a 19 補（協調方 12-04）：計算失敗、收得到離開碼、結果檔沒寫出來：結果 API 不准只回計算代號，
+    要說「這次計算失敗了，沒有寫出結果」，回覆裡沒有代號、也沒有離開碼；代號與離開碼只寫進伺服器日誌。"""
+    run_id = "f" * 32
+    for folder in ("results", "runs"):
+        (tmp_path / folder).mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    _path(tmp_path, "runs", run_id).write_text(json.dumps({
+        "run_id": run_id, "scheme_id": pair[0].scheme.scheme_id, "status": "failed",
+        "started_at": now - 5, "finished_at": now - 1, "pid": 0, "exit_code": 3,
+        "result_path": str(_path(tmp_path, "results", run_id)), "stderr_path": str(tmp_path / "gone.stderr")}),
+        encoding="utf-8")
+    with caplog.at_level(logging.INFO, logger="aosr.gui.app"), _client(tmp_path, (sys.executable,)) as client:
+        response = client.get(f"/api/results/{run_id}")
+        assert response.status_code == 404
+        assert response.json().get("error") == "這次計算失敗了，沒有寫出結果", response.text
+        assert run_id not in response.text and "離開碼" not in response.text
+    assert any(run_id in record.getMessage() and "3" in record.getMessage() for record in caplog.records)

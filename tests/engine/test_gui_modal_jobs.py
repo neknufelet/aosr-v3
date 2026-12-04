@@ -14,8 +14,10 @@ from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.labels import RUN_EXIT_TEXT
+from aosr.gui.modal_jobs import ModalJobs
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from aosr.reporting.result import SchemeResult
+from aosr.reporting.scheme import Scheme
 from tests.engine._gui_cache import gui_startup_identity_memo
 from tests.engine._modal_cases import runner, sample
 from tests.engine.test_gui_browser import RUN_ID, _save
@@ -332,25 +334,71 @@ def test_cache_lookup_waiting_for_room_lock_keeps_lookup_progress(tmp_path: Path
             jobs.manager.stop(active)
 
 
-def test_other_result_page_sees_the_shared_job_but_cannot_stop_it(tmp_path: Path, result: SchemeResult,
-                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
-    """審查 4a 06：同一間房、喇叭擺位不同的 A、B 兩頁。A 開的模態工作還在跑時開 B：B 照樣接回去看進度，
-    但那份工作不是 B 開的，回覆不准讓 B 停它；A 自己那一頁照樣可以停。"""
+def _shared_job(tmp_path: Path, result: SchemeResult, monkeypatch: pytest.MonkeyPatch
+                ) -> tuple[ModalJobs, Scheme, dict[str, object]]:
+    """同一間房、喇叭擺位不同的 A（RUN_ID）、B 兩頁；A 開的模態工作還在跑（列出與查得到都是它），回 B 那份方案與那份工作。"""
     from aosr.config.paths import config_path
     from aosr.geometry.shoebox import Point
-    from aosr.gui.modal_jobs import ModalJobs
     original = result.scheme
     name = next(iter(original.speakers))
     point = original.speakers[name]
     moved = original.model_copy(update={"speakers": {**original.speakers, name: Point(point.x + 0.2, point.y, point.z)}})
     jobs = ModalJobs(tmp_path, ("must-not-run",), "a" * 40, config_path("capabilities.toml"))
-    a_id, b_id = RUN_ID, "b" * 32
     running: dict[str, object] = {"run_id": "a" * 32, "status": "running", "scheme_id": jobs._room_label(original),
-                                  "cache_only": False, "source_result_id": a_id, "display_text": "計算中"}
+                                  "cache_only": False, "source_result_id": RUN_ID, "display_text": "計算中"}
     assert jobs._room_label(moved) == running["scheme_id"]
     monkeypatch.setattr(jobs.manager, "list_recent", lambda: {"running": [running]})
+    monkeypatch.setattr(jobs.manager, "get", lambda run_id: running)
     monkeypatch.setattr("aosr.gui.modal_jobs.read_placement", lambda *args, **kwargs: None)
-    seen = jobs.lookup(moved, result_id=b_id)
+    return jobs, moved, running
+
+
+def test_other_result_page_sees_the_shared_job_but_cannot_stop_it(tmp_path: Path, result: SchemeResult,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查 4a 06：同一間房、喇叭擺位不同的 A、B 兩頁。A 開的模態工作還在跑時開 B：B 照樣接回去看進度，
+    但那份工作不是 B 開的，回覆不准讓 B 停它；A 自己那一頁照樣可以停（A 的結果檔還在，回得去）。"""
+    _save(tmp_path, result)
+    jobs, moved, running = _shared_job(tmp_path, result, monkeypatch)
+    seen = jobs.lookup(moved, result_id="b" * 32)
     assert cast(dict[str, object], seen["job"])["run_id"] == running["run_id"]
     assert seen.get("can_stop") is False
-    assert jobs.lookup(original, result_id=a_id).get("can_stop") is True
+    assert jobs.lookup(result.scheme, result_id=RUN_ID).get("can_stop") is True
+
+
+def test_any_page_may_stop_a_job_whose_own_page_is_gone(tmp_path: Path, result: SchemeResult,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查 4a 06 補 B1（協調方 12-04）：開這份工作的 A 頁結果檔已經不在（回不去了）：B 頁接回時停止鈕要能按、
+    停止端點也要准 B 停，不然這個行程沒有人停得掉。"""
+    jobs, moved, running = _shared_job(tmp_path, result, monkeypatch)
+    stopped: list[str] = []
+
+    def stop(run_id: str) -> dict[str, object]:
+        stopped.append(run_id)
+        return {"status": "stopped"}
+
+    monkeypatch.setattr(jobs.manager, "stop", stop)
+    assert jobs.lookup(moved, result_id="b" * 32).get("can_stop") is True
+    assert jobs.stop(str(running["run_id"]), result_id="b" * 32) == {"status": "stopped"}
+    assert stopped == [running["run_id"]]
+
+
+def test_stop_request_that_does_not_say_which_page_is_refused_in_plain_words(tmp_path: Path,
+                                                                            result: SchemeResult) -> None:
+    """審查 4a 06 補 B2（協調方 12-04）：停止請求的內文不是 JSON、是空的、或沒帶 result_id：伺服器用白話拒收
+    （不回 JSON 解析器的技術字），工作照跑。"""
+    _save(tmp_path, result)
+    command = runner(tmp_path, sample(result.scheme)[0], wait=True)
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path,
+                                          modal_runner=command)), base_url="http://localhost") as client:
+        job = client.post(f"/api/results/{RUN_ID}/modal", json={}).json()["job"]
+        stop = f"/api/modal-jobs/{job['run_id']}/stop"
+        try:
+            wait_for_args(job)
+            for content in (b"not json", b"", b'{"other": 1}', b'{"result_id": 7}'):
+                refused = client.post(stop, content=content, headers={"Content-Type": "application/json"})
+                assert refused.status_code == 400, (content, refused.text)
+                error = refused.json()["error"]
+                assert "結果頁" in error and "Expecting" not in error and "JSON" not in error, (content, error)
+                assert client.get(f"/api/modal-jobs/{job['run_id']}").json()["status"] == "running"
+        finally:
+            client.post(stop, json={"result_id": RUN_ID})
