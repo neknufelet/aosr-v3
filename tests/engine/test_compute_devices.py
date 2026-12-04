@@ -12,6 +12,7 @@ import pytest
 from aosr.config import compute_devices
 from aosr.config.compute_devices import (
     ActualCompute, ComputeSpecMismatch, actual_line, checked_compute, load_compute_devices, stage_cpu_cores,
+    stage_gpu_processes,
 )
 from aosr.gradient import cli, surrogate_build
 
@@ -38,6 +39,12 @@ key = "cores"
 name = "處理器段"
 device = "cpu"
 cpu_cores = 6
+
+[[stage]]
+key = "pair"
+name = "兩支上卡"
+device = "gpu"
+gpu_processes = 2
 """
 
 
@@ -67,6 +74,8 @@ def test_product_table_puts_every_fem_stage_on_the_gpu_and_never_one_core() -> N
     ("card", ActualCompute("cpu", 1, 8, chosen_cpu=True), "實際：處理器 8 核（1 行程 × 8 緒；人選了退回處理器）"),
     ("cores", ActualCompute("cpu", 6, 1), "實際：處理器 6 核（6 行程 × 1 緒）"),
     ("cores", ActualCompute("cpu", 2, 1), "實際：處理器 2 核（2 行程 × 1 緒）"),
+    ("pair", ActualCompute("gpu", 2, 1), "實際：顯卡，同時 2 個工作"),
+    ("pair", ActualCompute("gpu", 1, 1), "實際：顯卡 1 張"),
 ])
 def test_matching_layout_returns_the_line_for_progress_and_records(table: Path, stage: str, actual: ActualCompute,
                                                                    line: str) -> None:
@@ -78,6 +87,7 @@ def test_matching_layout_returns_the_line_for_progress_and_records(table: Path, 
     ("card", ActualCompute("cpu", 1, 1, chosen_cpu=True), "不准單核"),  # 選了退回也不准單核
     ("card", ActualCompute("cpu", 9, 1, chosen_cpu=True), "2 到 8 核"),
     ("card", ActualCompute("gpu", 2, 1), "一次只准一個工作"),
+    ("pair", ActualCompute("gpu", 3, 1), "同時最多 2 個工作"),
     ("card_only", ActualCompute("cpu", 6, 1, chosen_cpu=True), "沒准這一段退回處理器"),
     ("cores", ActualCompute("cpu", 1, 1), "不准單核"),
     ("cores", ActualCompute("gpu", 1, 1), "實際卻在顯卡上跑"),
@@ -95,12 +105,27 @@ def test_mismatch_stops_with_a_plain_reason(table: Path, stage: str, actual: Act
     TABLE.replace('key = "cores"', 'key = "card"'),                        # 同一段兩次
     TABLE.replace("cpu_cores = 6\n", ""),                                  # 處理器段沒寫核數
     TABLE.replace("default_cpu_cores = 6", "default_cpu_cores = 9"),
+    TABLE.replace("gpu_processes = 2", "gpu_processes = 0"),               # 顯卡同時零支
+    TABLE.replace("cpu_cores = 6\n\n[[stage]]\nkey = \"pair\"", "cpu_cores = 6\ngpu_processes = 2\n\n[[stage]]\nkey = \"pair\""),  # 處理器段寫上卡支數
 ])
 def test_bad_tables_are_refused(tmp_path: Path, text: str) -> None:
     path = tmp_path / "bad.toml"
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ValueError):
         load_compute_devices(path)
+
+
+def test_stage_gpu_processes_reads_the_table(table: Path) -> None:
+    assert stage_gpu_processes("pair", path=table) == 2 and stage_gpu_processes("card", path=table) == 1
+    with pytest.raises(ComputeSpecMismatch, match="規定用處理器"):
+        stage_gpu_processes("cores", path=table)
+
+
+def test_product_table_lets_only_room_search_put_two_slices_on_the_card() -> None:
+    """老闆 12-05 准（#1672）：只有找房型的低頻同時兩支上卡；其他顯卡段照舊一次一個工作。"""
+    spec = load_compute_devices()
+    assert {item.key: item.card_processes for item in spec.stage if item.device == "gpu"
+            and item.card_processes != 1} == {"room_search_fem": 2}
 
 
 def test_stage_cpu_cores_reads_the_table(table: Path) -> None:

@@ -25,7 +25,8 @@ from uuid import uuid4
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT, PROGRAM_CHANGED_MARKER
-from aosr.reporting.fem_devices import FemStage, checked_fem_compute
+from aosr.config.compute_devices import stage_gpu_processes
+from aosr.reporting.fem_devices import GPU_SLOTS_VAR, FemStage, checked_fem_compute
 from aosr.runtime import FemCompute, child_process_env
 from aosr.search.run import CandidateJob, ComputedCandidate, ComputeFailed, IdentityChanged
 from aosr.search.store import JSON_SUFFIX, SearchIdentity, SearchStore
@@ -231,15 +232,23 @@ class SubprocessCompute:
         return 1 if self.fem.device == "gpu" else min(self.fem.cpu_cores, frequencies)
 
     def _slice_workers(self, max_workers: int) -> int:
-        """分片同時最多開幾支：顯卡一支；處理器照核心數。"""
+        """分片同時最多開幾支：顯卡照規定表那一段准幾支上卡（沒寫是一支）；處理器照核心數。"""
         if self.fem is None:
             return max_workers
-        return 1 if self.fem.device == "gpu" else self.fem.cpu_cores
+        return min(max_workers, self._card_processes()) if self.fem.device == "gpu" else self.fem.cpu_cores
+
+    def _card_processes(self) -> int:
+        """顯卡這一段同時准幾支上卡（規定表 gpu_processes，#1672）。"""
+        return stage_gpu_processes(self.fem_stage)
 
     def _spawn(self, command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
+        env = child_process_env(threads=1, fem=self._child_fem())
+        if self.fem is not None and self.fem.device == "gpu":
+            # 子行程照這一格決定自己用第幾個顯卡位子（同時上卡的不超過規定表那一格，#1672）。
+            env[GPU_SLOTS_VAR] = str(self._card_processes())
         with stderr_path.open("wb") as stderr:
             return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
-                                    env=child_process_env(threads=1, fem=self._child_fem()), start_new_session=True,
+                                    env=env, start_new_session=True,
                                     pass_fds=() if self.lock_fd is None else (self.lock_fd,),
                                     cwd=Path(__file__).resolve().parents[3])
 
