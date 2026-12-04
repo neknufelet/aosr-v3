@@ -46,14 +46,15 @@ from aosr.gui.input_setup import current_posture, mode_ears, mode_ranges
 from aosr.gui.gradient_jobs import (
     REPO_ROOT, SEARCH_UNIT_PREFIX, ActionRefused, LaunchFailed, Launcher, tail_lines, write_text_atomic,
 )
-from aosr.gui.material_editor import plain_error
+from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
 from aosr.gui.plan_view import plan_outline
 from aosr.gui.room_search import RoomSearchRefused, room_curve, room_rows, room_search_settings, stage_one_snapshot
 from aosr.gui.search_exec import Chain, ChainStep, StepName
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
 from aosr.gui.wall_words import front_wall_guess
-from aosr.gui.zone_design import NAME
+from aosr.gui.zone_design import NAME, read_design
+from aosr.materials.library import LibraryEntry, full_library
 from aosr.reporting.evaluation import purpose_settings
 from aosr.reporting.scheme import RoomPlacement, Scheme, project_facing, scheme_from_document, speaker_pair_ids
 from aosr.reporting.validation import SchemeValidationError
@@ -553,7 +554,17 @@ class SearchJobs:
         with self._preparing_inputs(scheme_id) as (_, scheme):
             try:
                 settings = room_search_settings(scheme, body, today=datetime.date.today())
-                snapshot = stage_one_snapshot(scheme)
+                # 第一階段用這間房自己的牆（老闆 12-04）：認門窗要材料庫、認原牆要設計設定（讀不進來就停，不猜）。
+                try:
+                    library: tuple[LibraryEntry, ...] = tuple(full_library(user_library_path(self.data_dir)))
+                except (OSError, ValueError) as error:
+                    # 只比內建會把自製門窗當成牆換掉、悄悄算錯房間：讀不進來就停（同設計設定）。
+                    raise RoomSearchRefused(f"材料庫讀不進來，認不出哪幾塊是門窗：{_plain(error)}") from error
+                try:
+                    design = read_design(self.data_dir, scheme.scheme_id)
+                except (OSError, ValueError) as error:
+                    raise RoomSearchRefused(f"設計設定讀不進來，認不出哪一塊是原牆：{_plain(error)}") from error
+                snapshot = stage_one_snapshot(scheme, library=library, settings=design)
             except RoomSearchRefused as error:
                 raise SettingsRefused(str(error)) from error
             return self._start(scheme_id, snapshot.model_dump_json(), snapshot, settings)

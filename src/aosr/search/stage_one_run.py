@@ -12,6 +12,7 @@ from aosr.reporting.scheme import Scheme
 from aosr.reporting.stage_one_result import (
     StageOneComparisonIdentity, StageOneResult, load_stage_one_result, stage_one_comparison_identity,
 )
+from aosr.reporting.stage_one_walls import refit_walls
 from aosr.search.sampler import RankingZone
 from aosr.search import constraints, layout, ledger
 from aosr.search.run import (
@@ -82,17 +83,22 @@ class _StageOneRunner(_Runner):
                 continue
             params = layout.params_from_unit(proposal.params, self.store.settings.layout, project=self.store.project)
             project = self.store.project
+            short = 0.0
             if self.store.settings.layout.room_range is None:
                 meters[number] = layout.params_to_meters(params)
             else:
                 chosen = self.store.settings.layout
                 room = layout.room_from_unit(proposal.params, chosen, project)
                 plan = layout.plan_from_unit(proposal.params, chosen, project)
-                project = layout.project_in(project, room, plan, replace_plan=True)
+                # 房間尺寸換了，門窗跟著挪、空出來的地方補回那一面的初始材質（老闆 12-04：第一階段用自己的牆）；
+                # 門窗照原大小放不進去就是這一題不合法，跟其他硬限制一起記。
+                project, short = refit_walls(layout.project_in(project, room, plan, replace_plan=True))
                 meters[number] = layout.params_to_meters(params, room, plan=plan,
                                                          plan_recorded=chosen.room_range is not None and chosen.room_range.plan is not None)
             placement = layout.place(project, self.store.settings.layout, params)
             violations = constraints.check(project, self.store.settings.layout, placement, shell_clearance=False)
+            if short > 0:
+                violations = (*violations, constraints.Violation(constraints.Reason.OPENINGS_DO_NOT_FIT, short))
             if violations:
                 outcomes[number] = constraints.to_illegal(violations)
             else:

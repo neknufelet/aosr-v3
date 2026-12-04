@@ -535,7 +535,7 @@ def test_the_build_hands_its_tied_pairs_to_the_check_configurations(monkeypatch:
 
     monkeypatch.setattr(fixed_candidates, "candidate_configurations", configurations)
     start = SimpleNamespace(table=(), presets=(), mount="on_wall", fixed_surfaces={}, max_depths={}, allowed={},
-                            ties=(("y0", "yL"),))
+                            ties=(("y0", "yL"),), ranges={})
     scene = SimpleNamespace(density_kg_m3=1.2, sound_speed_m_s=343.0)
     job = SimpleNamespace(start=start, scheme=SimpleNamespace(scene=scene), materials=SimpleNamespace(settings=None))
     surrogate_build._configurations(cast("surrogate_build._Run", job), AXIS, cast("CapabilityTable", None),

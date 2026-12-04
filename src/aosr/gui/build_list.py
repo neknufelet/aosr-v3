@@ -1,6 +1,7 @@
 """結果頁第一層的施工清單（#1342 04 結果）：改過的區照「做法＋總厚度」併成一行，寫貼哪裡與面積。
 
-只讀原牆基準推出來的逐區（:class:`~aosr.gui.zone_result.Baseline`），跟逐區表同一份；設計跟原牆一樣的區不列。
+只讀原牆基準推出來的逐區（:class:`~aosr.gui.zone_result.Baseline`），跟逐區表同一份；設計跟原牆一樣的區不列。切角房改過的斜牆
+也列（4a-01），貼哪裡寫角名、3D 照斜牆兩端塗。
 名字照逐區表的叫法（材料庫對得到就用材料庫的名字，對不到就照層的參數組）。厚度只加有厚度的層（棉、空腔、孔板、填了板厚的薄板），
 沒填板厚的薄板、布、固定阻抗、實測表沒有厚度，那一格空著。數字只是給人看的收位，不進任何計算。
 """
@@ -8,20 +9,22 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import dataclass
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from aosr.gui.material_names import scattered_material_name
-from aosr.gui.wall_words import wall_words
-from aosr.gui.zone_result import Baseline, BaselineZone
+from aosr.gui.material_names import material_name, scattered_material_name
+from aosr.gui.wall_words import CORNER_WORDS, wall_words
+from aosr.gui.zone_result import Baseline
 from aosr.materials.construction_models import (
     AirLayer, Assembly, BoardLayer, Layer, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer,
     SurfaceMaterial, layer_depth_m)
 from aosr.materials.library import LibraryEntry
+from aosr.materials.scattering import MaterialScattering
 from aosr.reporting.scheme import Scheme
 
-# 牆的順序：照人在房間裡看的順序排「貼哪裡」那一格。
-_WALL_ORDER = ("x0", "xL", "y0", "yL", "ceiling", "floor")
+# 牆的順序：照人在房間裡看的順序排「貼哪裡」那一格；切角房的斜牆排在六面後面。
+_WALL_ORDER = ("x0", "xL", "y0", "yL", "ceiling", "floor", *CORNER_WORDS)
 
 
 class BuildPatch(BaseModel):
@@ -31,6 +34,8 @@ class BuildPatch(BaseModel):
     wall: str
     u_m: tuple[float, float]
     v_m: tuple[float, float]
+    # 切角房的斜牆（``wall`` 是角名）：地板上兩端的房間座標，u 沿這一段量、v 是高度。六面牆沒有，不寫出來。
+    ends_m: tuple[tuple[float, float], tuple[float, float]] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class BuildRow(BaseModel):
@@ -62,15 +67,41 @@ def depth_m(material: SurfaceMaterial) -> float | None:
     return sum(thick) if thick else None
 
 
-def _area(zone: BaselineZone) -> float:
-    """真的在房間殼上的面積（非長方形房間裁掉平面外那一截；Astra 補審第九批 #1140 r2-N1）。"""
-    return zone.area_m2
+@dataclass(frozen=True)
+class _Piece:
+    """施工清單的一塊：一區或一面斜牆（面積是真的在房間殼上的那一份）。"""
+
+    wall: str
+    design: SurfaceMaterial
+    area_m2: float
+    patch: BuildPatch
+    # 區帶它的設計散射：散射不同不併成一行、名字照材料與散射都相同的那一筆（第 3 組 2-16）。斜牆的基準（BaselineCorner）
+    # 沒有帶散射，照它進來時的寫法只比材料（scattering_known 為假、名字照 material_name）。
+    scattering: MaterialScattering | None = None
+    scattering_known: bool = False
 
 
-def _where(zones: Sequence[BaselineZone], names: dict[str, str]) -> str:
+def _name(piece: _Piece, library: Sequence[LibraryEntry]) -> str:
+    if piece.scattering_known:
+        return scattered_material_name(piece.design, piece.scattering, library).text
+    return material_name(piece.design, library).text
+
+
+def _pieces(baseline: Baseline) -> tuple[_Piece, ...]:
+    """改過的區與改過的斜牆；整塊被平面裁掉的區不用施工，不進清單（#1140 r2-N1）。斜牆改了也要列（4a-01）。"""
+    zones = tuple(_Piece(zone.wall, zone.design, zone.area_m2, BuildPatch(wall=zone.wall, u_m=zone.u_m, v_m=zone.v_m),
+                         zone.design_scattering, scattering_known=True)
+                  for zone in baseline.zones if zone.design != zone.baseline and zone.area_m2 > 0.0)
+    corners = tuple(_Piece(corner.corner, corner.design, corner.area_m2, BuildPatch(
+        wall=corner.corner, u_m=(0.0, corner.area_m2 / corner.height_m), v_m=(0.0, corner.height_m), ends_m=corner.ends_m))
+        for corner in baseline.corners if corner.design != corner.baseline and corner.area_m2 > 0.0)
+    return zones + corners
+
+
+def _where(pieces: Sequence[_Piece], names: dict[str, str]) -> str:
     counts: dict[str, int] = {}
-    for zone in zones:
-        counts[zone.wall] = counts.get(zone.wall, 0) + 1
+    for piece in pieces:
+        counts[piece.wall] = counts.get(piece.wall, 0) + 1
     ordered = sorted(counts, key=lambda wall: _WALL_ORDER.index(wall) if wall in _WALL_ORDER else len(_WALL_ORDER))
     return "、".join(names.get(wall, wall) + (f" {counts[wall]} 塊" if counts[wall] > 1 else "") for wall in ordered)
 
@@ -87,30 +118,28 @@ def _method_key(material: SurfaceMaterial) -> str:
 
 
 def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntry]) -> BuildList | None:
-    """改過的區併成施工清單：同一個做法（名字一樣）一行，厚的排前面、沒有厚度的排最後。"""
-    # 整塊被平面裁掉的區不用施工，不進清單（#1140 r2-N1）。
-    changed = tuple(zone for zone in baseline.zones if zone.design != zone.baseline and zone.area_m2 > 0.0)
+    """改過的區（與切角房改過的斜牆）併成施工清單：同一個做法（名字一樣）一行，厚的排前面、沒有厚度的排最後。"""
+    changed = _pieces(baseline)
     if not changed:
         return None
     # 名字一樣、做法不一樣（例如孔徑開孔率相同、厚度不同的圓孔板）不准併成一行：總深只照第一塊、面積全掛在它底下
     # （Astra 補審第十批 #1120 r2-N1）。一行＝同一個名字而且同一份做法。
     # 散射不同也不併：阻抗相同、散射不同的兩種材料是兩種東西，面積不准全算到第一種（Astra 審第二步第 3 組 2-16）。
-    groups: dict[tuple[str, str, str], list[BaselineZone]] = {}
-    for zone in changed:
-        scattering = "" if zone.design_scattering is None else zone.design_scattering.model_dump_json()
-        name = scattered_material_name(zone.design, zone.design_scattering, library).text
-        groups.setdefault((name, _method_key(zone.design), scattering), []).append(zone)
-    names = wall_words(scheme)
+    groups: dict[tuple[str, str, str], list[_Piece]] = {}
+    for piece in changed:
+        scattering = "" if piece.scattering is None else piece.scattering.model_dump_json()
+        groups.setdefault((_name(piece, library), _method_key(piece.design), scattering), []).append(piece)
+    names = wall_words(scheme) | CORNER_WORDS
 
-    def order(item: tuple[tuple[str, str, str], list[BaselineZone]]) -> tuple[float, str, str, str]:
+    def order(item: tuple[tuple[str, str, str], list[_Piece]]) -> tuple[float, str, str, str]:
         depth = depth_m(item[1][0].design)
         return (-(depth if depth is not None else -1.0), *item[0])
 
     rows = tuple(BuildRow(
-        depth_text="" if (depth := depth_m(zones[0].design)) is None else _cm(depth),
-        method_text=key[0], where_text=_where(zones, names),
-        area_text=f"{sum(_area(zone) for zone in zones):.1f} m²",
-        patches=tuple(BuildPatch(wall=zone.wall, u_m=zone.u_m, v_m=zone.v_m) for zone in zones))
-        for key, zones in sorted(groups.items(), key=order))
-    total = sum(_area(zone) for zone in changed)
+        depth_text="" if (depth := depth_m(pieces[0].design)) is None else _cm(depth),
+        method_text=key[0], where_text=_where(pieces, names),
+        area_text=f"{sum(piece.area_m2 for piece in pieces):.1f} m²",
+        patches=tuple(piece.patch for piece in pieces))
+        for key, pieces in sorted(groups.items(), key=order))
+    total = sum(piece.area_m2 for piece in changed)
     return BuildList(lead_text=f"貼 {total:.1f} m² 以後", rows=rows)

@@ -44,7 +44,6 @@ from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
     MOUNT_RIGID, MaterialGradientSettings, fixed_target_id, is_fixed_target, load_material_gradient_settings,
 )
-from aosr.config.surrogate_training import load_surrogate_training_settings
 from aosr.config.paths import config_path
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
@@ -61,7 +60,7 @@ from aosr.gradient.folder_files import ENDPOINT_FILE, EXPORTED_SCHEME_FILE, PROJ
 from aosr.gui.gradient_exec import StepExit, write_exit
 from aosr.gui.gradient_progress import live_progress
 from aosr.gui.gradient_plan import (
-    GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, fixed_depths, library_depth_targets, plan_search,
+    Device, GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, fixed_depths, library_depth_targets, plan_search,
     start_arguments, used_ranges,
 )
 from aosr.gui.material_curves import range_check
@@ -315,7 +314,8 @@ def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[Fixed
 def plan_configuration(plan: SearchPlan, scheme: Scheme) -> dict[str, object]:
     """這一份搜尋計畫交給開跑的那一組起跑配置（正規寫法，跟建替身寫進核對紀錄的同一支 ``configuration_document``）。"""
     return configuration_document(presets=plan.presets, mount=plan.request.mount, fixed_surfaces=plan.fixed_surfaces,
-                                  max_depths=plan.max_depths, allowed=plan.allowed, scene_json=scheme.scene.model_dump_json())
+                                  max_depths=plan.max_depths, allowed=plan.allowed, scene_json=scheme.scene.model_dump_json(),
+                                  ranges=plan.ranges)
 
 
 def _unchecked(surrogate: Path, plan: SearchPlan, scheme: Scheme, fixed: tuple[FixedTarget, ...]) -> str | None:
@@ -741,9 +741,10 @@ class GradientJobs:
             write_snapshot_atomic(snapshot, text)
             if design is not None:
                 write_text_atomic(directory / "design.json", design.model_dump_json())
+            # 每一跑都照規定表比對實際用什麼跑，不合就停下報錯（老闆 12-04，compute_devices.toml）。
             arguments = ["start", "--scheme", str(snapshot), "--surrogate", str(surrogate), "--purpose", scheme.purpose,
                          "--root", str(directory / "root"), "--capabilities", str(self.capabilities),
-                         "--engine-commit", self.engine_commit]
+                         "--engine-commit", self.engine_commit, "--compute-check"]
             if self.settings_path is not None:
                 arguments.extend(("--settings", str(self.settings_path)))
             if entries:
@@ -751,9 +752,11 @@ class GradientJobs:
                 write_text_atomic(library, dump_user_library(entries))
                 arguments.extend(("--materials", str(library)))
             if any(is_fixed_target(target) for targets in plan.allowed.values() for target in targets):
-                # 准用清單有固定材料：開跑前每個各做一組完整解留出驗證，行程數照建替身那一份（109 實量 4 行程，#1036）。
-                compute = load_surrogate_training_settings(config_path("surrogate_training.toml")).compute
-                arguments.extend(("--workers", str(compute.workers)))
+                # 准用清單有固定材料：開跑前每個各做一組完整解留出驗證。顯卡一律 1 個工人（命令列自己定）；
+                # 人選了退回處理器時照規定表開多核（109 實量 4 行程，#1036；老闆 12-04 不准單核）。
+                from aosr.config.compute_devices import stage_cpu_cores
+
+                arguments.extend(("--workers", str(stage_cpu_cores("fixed_material_check"))))
             job = GradientJob(job_id=job_id, scheme_id=scheme_id, created_at=time.time(), plan=plan,
                               surrogate=str(surrogate))
             self._save(job)
@@ -815,14 +818,24 @@ class GradientJobs:
             if busy is not None:
                 raise JobBusy(busy)
             if action == "resume":
-                return self.view(self._launch(job, "resume", ["resume", str(folder)]))
-            return self.view(self._launch(job, "endpoint", ["endpoint", str(folder), "--device", job.plan.request.device]))
+                return self.view(self._launch(job, "resume", ["resume", str(folder), "--compute-check"]))
+            return self.view(self._launch(job, "endpoint", endpoint_arguments(folder, job.plan.request.device)))
 
     def resume(self, job_id: str) -> dict[str, object]:
         return self._follow_up(job_id, "resume")
 
     def endpoint(self, job_id: str) -> dict[str, object]:
         return self._follow_up(job_id, "endpoint")
+
+
+def endpoint_arguments(folder: Path, device: Device) -> list[str]:
+    """算終點的命令列：每一跑都比對規定表；人選了退回處理器時照規定表開多核（老闆 12-04：不准單核）。"""
+    from aosr.config.compute_devices import stage_cpu_cores
+
+    arguments = ["endpoint", str(folder), "--device", device, "--compute-check"]
+    if device == "cpu":
+        arguments.extend(("--workers", str(stage_cpu_cores("endpoint"))))
+    return arguments
 
 
 # ---- 網址 ----
