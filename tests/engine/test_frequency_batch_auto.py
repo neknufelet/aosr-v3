@@ -107,6 +107,22 @@ def test_service_memory_limit_is_the_strictest_ancestor(tmp_path: Path) -> None:
     assert frequency_batch.cgroup_memory_limit(proc=tmp_path / "missing", root=root) is None
 
 
+def test_service_limit_is_found_when_only_a_cgroup_subtree_is_mounted(tmp_path: Path) -> None:
+    """抓 #1468 第三步 3c 10：容器只掛 cgroup 子樹（cgroup2 的掛載根是 /上一層），行程記的路徑 /上一層/服務 在掛載點底下
+    其實是 服務；直接把行程路徑接在掛載點後面會多一層、讀不到服務的上限，自動分批就照整台機器算。掛載根從 mountinfo 讀
+    （跟 cgroup 那個檔同一個資料夾，正式是 /proc/self/）；這裡全是假檔，不讀這台機器的。"""
+    root = tmp_path / "cgroup"
+    (root / SERVICE).mkdir(parents=True)
+    (root / SERVICE / "memory.max").write_text("34359738368\n", encoding="utf-8")
+    proc = tmp_path / "proc" / "cgroup"
+    proc.parent.mkdir()
+    proc.write_text(f"0::/{NESTED}\n", encoding="utf-8")
+    (proc.parent / "mountinfo").write_text(
+        "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n"
+        f"30 22 0:26 /{PARENT} {root} rw,nosuid,nodev,noexec,relatime shared:4 - cgroup2 cgroup2 rw\n", encoding="utf-8")
+    assert frequency_batch.cgroup_memory_limit(proc=proc, root=root) == 34359738368
+
+
 def test_a_huge_host_inside_a_32g_service_still_splits() -> None:
     """1 TiB 的機器裡、32 GiB 上限的服務：雙精度那份替身不能一次全部（光系統矩陣就 37.8 GiB）。"""
     budget = int(frequency_batch.CPU_MEMORY_SHARE * min(1 << 40, 32 * GIB))

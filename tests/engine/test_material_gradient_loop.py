@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import cast
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 from numpy.typing import NDArray
@@ -908,3 +909,40 @@ def test_projection_accepts_a_pinned_cavity_whose_subtraction_rounds_up() -> Non
     low, high = np.asarray([0.05, 0.075]), np.asarray([0.3, 0.075])
     projected = gradient_search.project_to_limits(np.asarray([0.3, 0.2]), low, high, (gradient_search.DepthLimit(0, 1, 0.225),))
     assert bool(np.all(projected >= low)) and bool(np.all(projected <= high)) and projected[0] + projected[1] <= 0.225
+
+
+def _sqrt_aux(value: jax.Array) -> GradientObjectiveArrays:
+    return GradientObjectiveArrays(value[None], value[None], value, value, value, value, value, value)
+
+
+def test_line_search_does_not_accept_a_trial_with_an_infinite_gradient() -> None:
+    """抓 #1468 第三步 3b 11：試探點的分數有限、也比起點好，但那一點的導數是非有限值（sqrt(|x|) 在 0），線搜尋只看分數就收下，
+    把非有限的梯度帶進帳本，寫列時整場才失敗。修後那種試探當不可估、照樣回溯：每一列的投影梯度範數都有限，帳本列寫得出來。"""
+    def objective(theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
+        value = jnp.sqrt(jnp.abs(theta[0]))
+        return value, _sqrt_aux(value)
+
+    settings = _settings().descent.model_copy(update={"initial_step": 2.0, "max_steps": 1})
+    result = gradient_search.projected_descent(objective, np.asarray([1.0]), (np.asarray([-1.0]), np.asarray([2.0])),
+                                               settings, limits=())
+    norms = [step.gradient_norm for step in result.steps]
+    assert all(np.isfinite(norm) for norm in norms), norms
+    assert len(ledger.descent_rows(result, "descent", 0)) == len(result.steps)
+
+
+def test_confirmation_start_with_a_non_finite_gradient_stops_as_unestimable() -> None:
+    """抓 #1468 第三步 3b agy N4：候選確認起點的分數有限、梯度非有限，只查分數就把梯度交給候選產生、拋一般的 ValueError，
+    工人把整場判成失敗。修後比照下降起點，拋 Unestimable（停在不可估、保留已寫的列）。"""
+    designs = _designs(DESCENT_CASE)
+    top = _settings().family[0].max_total_depth_m
+    theta = _theta(designs, {"floor.layer1.thickness_m": 0.05, "floor.layer2.thickness_m": 0.08,
+                             "x0.layer1.thickness_m": 0.1, "x0.layer2.thickness_m": _largest_cavity(top, 0.1),
+                             "xL.layer1.thickness_m": 0.05, "yL.layer1.thickness_m": 0.05})
+
+    def objective(values: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
+        value = jnp.sqrt(jnp.abs(values[0] - values[0]))  # 值恆為 0（有限），導數是 0 × 無限大＝NaN
+        return value, _sqrt_aux(value)
+
+    with pytest.raises(ValueError) as caught:
+        loop.confirmation_round(objective, theta, designs, _settings(), budget_left=1_000_000)
+    assert type(caught.value) is gradient_search.Unestimable, repr(caught.value)
