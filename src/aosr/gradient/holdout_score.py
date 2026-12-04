@@ -23,9 +23,10 @@ import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
 
-from aosr.gradient.endpoint_six import ScoringContext, baseline_impedances
+from aosr.gradient.endpoint_six import CATEGORY_NAMES, ScoringContext, baseline_impedances
 from aosr.gradient.material_gradient import SurfaceDesign
 from aosr.physics.fem_reduced import ReducedModel
+from aosr.physics.fem_reduced_receipt import ScoreBasis
 from aosr.runtime import configure_calculation_jax
 from aosr.scoring.six_category_jax import SixCategoryArrays, six_category_costs
 
@@ -37,6 +38,17 @@ def _pressure_terms(costs: SixCategoryArrays) -> jax.Array:
     return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_objective))
 
 
+def score_basis(purpose: str) -> ScoreBasis:
+    """這個用途現在的六類權重（照 ``CATEGORY_NAMES`` 的序，跟評分常數 ``category_weights`` 同一份登記簿、同一個序）；
+    寫進驗證收據、准用時再算一次比，用途或權重換了，收據記的分數就不算數。"""
+    from aosr.config.paths import config_path
+    from aosr.config.quality_targets import load_quality_targets
+    from aosr.scoring.ranking import read_ranking_rules
+
+    weights = read_ranking_rules(load_quality_targets(config_path("quality_targets.toml")), purpose).category_weights
+    return ScoreBasis(purpose, tuple(float(weights[name]) for name in CATEGORY_NAMES))
+
+
 def holdout_score_errors(context: ScoringContext, model: ReducedModel, holdouts: Sequence[Sequence[SurfaceDesign]],
                          full: NDArray[np.complex128], reduced: NDArray[np.complex128]) -> tuple[float, ...]:
     """每一組留出材料一格：跟聲壓有關的幾類，完整解聲壓與替身聲壓加權合分的差（模組說明）。``holdouts`` 是每一組的
@@ -46,6 +58,9 @@ def holdout_score_errors(context: ScoringContext, model: ReducedModel, holdouts:
     if full.shape != reduced.shape or full.ndim != 4 or full.shape[0] != len(holdouts):
         raise ValueError(f"留出聲壓的形狀 {full.shape}／{reduced.shape} 跟 {len(holdouts)} 組留出材料對不上")
     c = context.constants
+    for designs in holdouts:
+        if tuple(design.surface_id for design in designs) != tuple(str(item) for item in c.patch_ids):
+            raise ValueError("留出材料的面片順序跟評分常數的面片清單不同，阻抗會對錯面")
     weights = np.asarray([float(c.category_weights[index]) for index in _PRESSURE_CATEGORIES])
 
     # 兩份聲壓（完整解、替身）沿第一軸一起算：跟聲壓無關的幾何、反射路徑只算一次；同一份常數整次建模只編譯一次。

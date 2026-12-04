@@ -17,7 +17,7 @@ import pytest
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_check import ValidationReport
 from aosr.physics.fem_reduced_receipt import (
-    RECEIPT_FORMAT_VERSION, SCORED_RECEIPT_VERSION, HoldoutRulers, ReducedModelNotValidated, Ruler,
+    RECEIPT_FORMAT_VERSION, SCORED_RECEIPT_VERSION, HoldoutRulers, ReducedModelNotValidated, Ruler, ScoreBasis,
     load_validated_reduced, receipt_frequency_db, receipt_path, save_validation_receipt,
 )
 from aosr.physics.fem_reduced_store import save_reduced
@@ -28,8 +28,10 @@ from tests.engine.test_fem_reduced import HOLDOUT, holdout_report, model, operat
 FREQUENCY_NAME, BAND_NAME, SCORE_NAME = (
     "fem_reduced_holdout_frequency_db", "fem_reduced_holdout_band_db", "fem_reduced_holdout_score")
 SCORE = Ruler(SCORE_NAME, contract_value(SCORE_NAME))
+# 合成的用途與六類權重（收據只記、閘門只比逐位相同，不拿來算）。
+BASIS = ScoreBasis("music_stereo", (0.2, 0.15, 0.15, 0.1, 0.15, 0.25))
 RULERS = HoldoutRulers(frequency=Ruler(FREQUENCY_NAME, contract_value(FREQUENCY_NAME)),
-                       band=Ruler(BAND_NAME, contract_value(BAND_NAME)), score=SCORE)
+                       band=Ruler(BAND_NAME, contract_value(BAND_NAME)), score=SCORE, score_basis=BASIS)
 SECONDS = 3.5
 
 
@@ -67,7 +69,9 @@ def test_scored_receipt_records_scores_and_rulers_and_ignores_the_frequency_rule
     scores = _scores()
     document = json.loads(_saved(model, _coarse(holdout_report), path, scores).read_text(encoding="utf-8"))
     assert document["format_version"] == SCORED_RECEIPT_VERSION != RECEIPT_FORMAT_VERSION
-    assert document["score"] == {"holdout_errors": [_number(value) for value in scores], "max": _number(max(scores))}
+    assert document["score"] == {"holdout_errors": [_number(value) for value in scores], "max": _number(max(scores)),
+                                 "basis": {"purpose": BASIS.purpose,
+                                           "category_weights": [_number(value) for value in BASIS.category_weights]}}
     assert set(document["rulers"]) == {"band", "score"}
     assert document["rulers"]["score"] == {"name": SCORE_NAME, "value": _number(contract_value(SCORE_NAME))}
     assert document["within_contract"] is True and document["status"] == "通過"
@@ -104,10 +108,16 @@ def _shift_one(doc: dict[str, object]) -> None:
     (lambda doc: doc.pop("score"), "score"),
     (lambda doc: doc["rulers"].pop("score"), "尺"),
     (lambda doc: doc["rulers"]["score"].update(name=FREQUENCY_NAME), "尺"),
-], ids=["max-not-max", "count", "hex-decimal", "no-score", "no-score-ruler", "renamed-ruler"])
+    (lambda doc: doc["score"]["holdout_errors"][0].update(_number(-0.0)), "負"),
+    (lambda doc: doc.update(format_version=RECEIPT_FORMAT_VERSION), "尺"),
+    (lambda doc: doc["score"].pop("basis"), "用途"),
+    (lambda doc: doc["score"]["basis"].update(purpose="music_multichannel"), "用途"),
+], ids=["max-not-max", "count", "hex-decimal", "no-score", "no-score-ruler", "renamed-ruler", "negative-zero",
+        "renumbered-v2", "no-basis", "other-purpose-recorded"])
 def test_a_tampered_scored_receipt_is_refused(model: ReducedModel, holdout_report: ValidationReport, tmp_path: Path,
                                               change: Callable[[dict[str, object]], object], words: str) -> None:
-    """抓收據的分數區被改（最大值不是最大、組數少一組、hex 與十進位對不上、整區拿掉）或尺名換掉還准用。"""
+    """抓收據的分數區被改（最大值不是最大、組數少一組、hex 與十進位對不上、整區拿掉、分數改成負的、沒記用途或改了用途）、
+    尺名換掉、或版本號改回 2（改用逐頻判）還准用。"""
     path = tmp_path / "rom.npz"
     _saved(model, holdout_report, path, _scores())
     _edit(path, change)
@@ -129,6 +139,21 @@ def test_scored_receipt_needs_a_score_ruler_to_be_judged(
     third = tmp_path / "third.npz"
     with pytest.raises(ValueError, match="留出材料"):
         _saved(model, holdout_report, third, _scores()[:-1])
+    fourth = tmp_path / "fourth.npz"
+    with pytest.raises(ValueError, match="score_basis"):
+        _saved(model, holdout_report, fourth, _scores(), rulers=dataclasses.replace(RULERS, score_basis=None))
+
+
+@pytest.mark.parametrize("basis", [ScoreBasis("music_multichannel", BASIS.category_weights),
+                                   ScoreBasis(BASIS.purpose, (*BASIS.category_weights[:-1], 0.3))], ids=["purpose", "weights"])
+def test_scored_receipt_is_refused_under_another_purpose_or_changed_weights(
+        model: ReducedModel, holdout_report: ValidationReport, tmp_path: Path, basis: ScoreBasis) -> None:
+    """抓用 A 用途（或舊權重）算的分數拿去准用 B 用途（或改過權重）的搜尋：低頻權重一變，同一份聲壓差的分數誤差就不一樣。"""
+    path = tmp_path / "rom.npz"
+    _saved(model, holdout_report, path, _scores())
+    assert load_validated_reduced(path, rulers=RULERS).ledger == model.ledger
+    with pytest.raises(ReducedModelNotValidated, match="用途"):
+        load_validated_reduced(path, rulers=dataclasses.replace(RULERS, score_basis=basis))
 
 
 def test_receipts_from_before_the_score_ruler_are_still_judged_by_frequency_and_band(
