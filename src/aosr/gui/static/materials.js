@@ -624,7 +624,11 @@ function covers(sent, listed) {
 // 用到 sentMatches（g2 A11 那一顆加的）。
 async function settleUnsureCreate(opened) {
   const sent = opened.unsureCreate;
+  // 核對這段時間草稿還沒送出：照樣算改到一半還沒存，開別筆、關掉、離開都先問（Fable 審 L3：修前不問就換掉，回來也不送）。
+  const sending = savingDraft;
+  savingDraft = null;
   const listed = await loadListing();
+  savingDraft = sending;
   if (current !== opened) return false;
   if (!listed) {
     say("上一次儲存沒收到回覆，現在又讀不到材料庫，還不能核對；稍後再按一次儲存。", "notice");
