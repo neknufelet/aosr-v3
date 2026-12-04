@@ -1,4 +1,4 @@
-"""#1031 三處浪費的控制組與防退化考卷；控制值在起點 2b1b78f6 單緒實量。
+"""#1031 三處浪費的控制組與防退化考卷；控制值在起點 2b1b78f6 單緒實量，#1612 第二步（基底逐輪長大）重量一次。
 
 選點逐點釘住（包含解次預算截斷），數值差以雙精度捨入尺度比較；不改既有精度契約。
 """
@@ -142,7 +142,10 @@ def _legacy_project(operators: FullOperators, basis: NDArray[np.float64]) -> Red
 def test_projection_matches_full_support_control(
     built: tuple[str, Case, ReducedModel, NDArray[np.float64], list[list[Point2]]],
 ) -> None:
-    """抓面片漏行、漏列、排序或轉置錯誤：所有矩陣對起點全域投影只容許捨入差。"""
+    """抓面片漏行、漏列、排序或轉置錯誤：逐輪長大的投影對最後基底的全域投影只容許捨入差。
+
+    #1612 第二步起投影分塊累積（``Vᵀ K U`` 與 ``Uᵀ K U``），矩陣乘法分塊不同只差捨入，所以不再逐位比。
+    """
     _, (operators, _, _, _), model, basis, _ = built
     reference = _legacy_project(operators, basis)
     for field in dataclasses.fields(reference):
@@ -150,10 +153,9 @@ def test_projection_matches_full_support_control(
         actual = getattr(model.matrices, field.name)
         if expected is None:  # 長方體沒有斜牆（固定圖層）
             assert actual is None, field.name
-        elif field.name == "boundary":
-            assert np.max(np.abs(actual - expected)) <= ROUNDING * np.max(np.abs(expected))
         else:
-            assert actual.tobytes() == expected.tobytes()
+            assert actual.shape == expected.shape, field.name
+            assert np.max(np.abs(actual - expected)) <= ROUNDING * np.max(np.abs(expected)), field.name
 
 
 def test_boundary_projection_does_not_multiply_full_basis(monkeypatch: pytest.MonkeyPatch) -> None:
