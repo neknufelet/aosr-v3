@@ -217,9 +217,12 @@ def _cavities(family: FamilySettings, shapes: Sequence[Mapping[str, object]],
 
 
 def _seen_bare(seen: FamilyCoverage, min_cavity_m: float) -> bool:
+    """有沒有見過沒有空氣層的構造。舊紀錄（沒有 bare 這一格，記的是設定上的空腔範圍）只照它自己記的推：沒有空腔、或下界是 0
+    （訓練抽過 0 那一角）才算見過。不拿這一場的匯出下限 ``min_cavity_m`` 推（agy 新-05：這一場把下限調大，舊紀錄的正下界
+    就被誤當見過而放行）；這一格留著是呼叫端同一個寫法。"""
     if seen.bare is not None:
         return seen.bare
-    return seen.cavity_m is None or seen.cavity_m[0] < min_cavity_m
+    return seen.cavity_m is None or seen.cavity_m[0] <= 0.0
 
 
 def reachable_families(settings: MaterialGradientSettings, search_surfaces: Iterable[str],
