@@ -95,7 +95,9 @@
     drag = [e.clientX, e.clientY];
     draw3d();
   });
-  $("high-3d").addEventListener("pointerup", () => { drag = null; });
+  // 拖曳被系統打斷（觸控手勢被接管、跳出系統視窗）只會來 pointercancel／lostpointercapture、沒有 pointerup：一樣放掉，
+  // 不然之後不按鍵滑過畫布也一直轉（逐塊審主線第五步 agy R2-05）。
+  for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) $("high-3d").addEventListener(end, () => { drag = null; });
   window.addEventListener("resize", draw3d);
 
   // ---- 平面圖：同一套座標框（格線、刻度、軸名）----
