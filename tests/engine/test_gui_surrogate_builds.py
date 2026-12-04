@@ -130,7 +130,7 @@ def test_build_installs_a_surrogate_the_search_gate_accepts(installed: tuple[Pat
                                  directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
     points = run.SchemePoints(points_hex(operators.source_points), points_hex(operators.receiver_points))
     model = run.gated_surrogate(npz, mesh_hash=operators.mesh_hash, physics_identity=operators.physics_identity,
-                                points=points)
+                                points=points, purpose=base.purpose)
     run.check_surrogate_matches_scheme(model, base, points)
     run.check_surrogate_axis_covers_scoring(model, base, run.search_objective_settings(base.purpose).stage_one)
     result = cast(Record, view["result"])
@@ -345,7 +345,7 @@ def test_loose_stop_fails_holdouts_here_and_the_gate_refuses_it(tmp_path: Path) 
     points = run.SchemePoints(points_hex(operators.source_points), points_hex(operators.receiver_points))
     with pytest.raises(ReducedModelNotValidated):
         run.gated_surrogate(stage, mesh_hash=operators.mesh_hash, physics_identity=operators.physics_identity,
-                            points=points)
+                            points=points, purpose=base.purpose)
     jobs, _ = _managers(data_dir, FakeLauncher())
     with pytest.raises(NeedsSurrogate):
         jobs.start(NAME, GradientRequest())

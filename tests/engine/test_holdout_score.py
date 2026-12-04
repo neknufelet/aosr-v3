@@ -73,9 +73,10 @@ def _score_check() -> None:
     from aosr.config.directivity_defaults import load_directivity_defaults
     from aosr.config.material_gradient import load_material_gradient_settings
     from aosr.config.paths import config_path
-    from aosr.gradient.holdout_score import holdout_score_errors
+    from aosr.gradient.holdout_score import holdout_score_errors, score_basis
     from tests.engine._six_category_endpoint_probe import _small_scheme
     from tests.engine.test_endpoint_input_guards import _context, _model
+    from tests.engine.test_material_gradient_mount import _project
 
     scheme = _small_scheme()
     model = _model(scheme)
@@ -100,6 +101,11 @@ def _score_check() -> None:
     broken = full.copy()
     broken[1, 0, 0, 0] = np.nan
     assert holdout_score_errors(context, model, holdouts, full, broken) == (0.0, math.inf)
+    assert holdout_score_errors(context, model, holdouts, broken, full) == (0.0, math.inf)
+    # 收據記的權重（照類名序從登記簿讀）要逐位等於評分常數算分數用的那一份。
+    assert score_basis(_project().purpose).category_weights == tuple(float(value) for value in context.constants.category_weights)
+    with pytest.raises(ValueError, match="面片順序"):
+        holdout_score_errors(context, model, [designs[::-1], designs], full, full)
     with pytest.raises(ValueError, match="對不上"):
         holdout_score_errors(context, model, [designs], full, full)
 

@@ -78,6 +78,18 @@ class HoldoutRulers:
     frequency: Ruler
     band: Ruler
     score: Ruler | None = None
+    score_basis: ScoreBasis | None = None
+
+
+@dataclass(frozen=True)
+class ScoreBasis:
+    """分數誤差是在哪一個用途、哪一組六類權重下算的（#1603 審查）：權重跟用途走、也可能改，換了就不是同一個分數。
+
+    寫版本 3 收據要給；准用時給了就要跟收據記的逐位相同（用途字串、權重的 hex），不同就拒（分數要照現在的用途重驗）。
+    """
+
+    purpose: str
+    category_weights: tuple[float, ...]
 
 
 def receipt_path(npz_path: Path) -> Path:
@@ -172,7 +184,10 @@ def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers:
     if scored is not None:
         errors, score_ruler = scored
         cast(dict[str, object], document["rulers"])["score"] = {"name": score_ruler.name, "value": _number(score_ruler.value)}
-        document["score"] = {"holdout_errors": [_number(value) for value in errors], "max": _number(max(errors))}
+        basis = cast(ScoreBasis, rulers.score_basis)
+        document["score"] = {"holdout_errors": [_number(value) for value in errors], "max": _number(max(errors)),
+                             "basis": {"purpose": basis.purpose,
+                                       "category_weights": [_number(value) for value in basis.category_weights]}}
     text = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n"
     target = receipt_path(npz_path)
     with target.open("x", encoding="utf-8") as handle:
@@ -187,10 +202,12 @@ def _checked_scores(report: ValidationReport, rulers: HoldoutRulers,
         return None
     if rulers.score is None:
         raise ValueError("給了分數誤差卻沒給分數尺，收據判不了")
+    if rulers.score_basis is None:
+        raise ValueError("給了分數誤差卻沒說是哪個用途、哪組權重算的（score_basis），收據判不了")
     errors = tuple(float(value) for value in score_errors)
     if len(errors) != report.full_pressure.shape[0]:
         raise ValueError(f"分數誤差有 {len(errors)} 格，留出材料有 {report.full_pressure.shape[0]} 組：{_UNFINISHED}")
-    if any(value < 0.0 for value in errors):
+    if any(value < 0.0 or math.copysign(1.0, value) < 0.0 for value in errors):
         raise ValueError("分數誤差是兩個分數相減的絕對值，不會是負的")
     return errors, rulers.score
 
@@ -320,10 +337,24 @@ def _score_values(document: Mapping[str, object]) -> tuple[float, ...]:
     values = tuple(_hex_value(f"留出第 {index + 1} 組", "score", entry) for index, entry in enumerate(entries))
     if len(values) != _section(document, "validation").get("holdout_sets"):
         raise ReducedModelNotValidated(f"驗證收據的分數誤差組數不等於留出組數：{_UNFINISHED}，拒用")
+    if any(value < 0.0 or math.copysign(1.0, value) < 0.0 for value in values):
+        raise ReducedModelNotValidated("驗證收據的分數誤差有負的（兩個分數相減的絕對值不會是負的），拒用")
     largest = _hex_value("全部留出材料", "score.max", score.get("max"))
     if largest.hex() != max(values).hex():
         raise ReducedModelNotValidated("驗證收據記的最大分數誤差不是每組分數誤差的最大值，拒用")
     return values
+
+
+def _check_basis(document: Mapping[str, object], expected: ScoreBasis | None) -> None:
+    """版本 3 收據記的用途與六類權重要齊；這次給了預期就逐位比（權重比 hex），不同就拒。"""
+    basis = _section(document, "score").get("basis")
+    weights = basis.get("category_weights") if isinstance(basis, dict) else None
+    if not isinstance(basis, dict) or not isinstance(basis.get("purpose"), str) or not isinstance(weights, list) or not weights:
+        raise ReducedModelNotValidated("驗證收據沒記分數是哪個用途、哪組權重算的，拒用")
+    recorded = (basis["purpose"], tuple(_hex_value(f"第 {i + 1} 類", "category_weights", w).hex() for i, w in enumerate(weights)))
+    if expected is not None and recorded != (expected.purpose, tuple(value.hex() for value in expected.category_weights)):
+        raise ReducedModelNotValidated(f"驗證收據的分數是用途「{recorded[0]}」那組權重算的，跟這次的用途「{expected.purpose}」"
+                                       "或現在的權重不同，分數不算數，要照這次的用途重建（重驗）替身，拒用")
 
 
 def _check_verdict(document: Mapping[str, object], model: ReducedModel, rulers: HoldoutRulers) -> None:
@@ -347,6 +378,7 @@ def _check_verdict(document: Mapping[str, object], model: ReducedModel, rulers: 
     if scored:
         frequency = _seat_values(document, model, "frequency_db")  # 只報不判，但兩份數字一樣要一致
         assert rulers.score is not None
+        _check_basis(document, rulers.score_basis)
         if not all(math.isfinite(value) for value in frequency.values()) or not scored_within_contract(
                 _seat_values(document, model, "band_db"), _score_values(document),
                 band_db=rulers.band.value, score=rulers.score.value):

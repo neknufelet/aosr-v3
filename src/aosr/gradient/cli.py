@@ -304,7 +304,7 @@ def _start(args: argparse.Namespace) -> int:
     fingerprint = fem_reduced.operators_digest(operators) if manifest_identity != physics else None
     if fingerprint is None:
         del operators
-    model = run.gated_surrogate(surrogate, mesh_hash=mesh, physics_identity=physics, points=points,
+    model = run.gated_surrogate(surrogate, mesh_hash=mesh, physics_identity=physics, points=points, purpose=args.purpose,
                                 current_operators_digest=fingerprint)
     run.check_surrogate_matches_scheme(model, scheme, points)
     run.check_surrogate_axis_covers_scoring(model, scheme, objective.stage_one)

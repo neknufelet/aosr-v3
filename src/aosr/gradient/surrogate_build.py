@@ -797,12 +797,12 @@ def _validate(job: _Run, prepared: _Prepared, model: ReducedModel, npz: Path,
     from aosr.physics.fem_reduced_check import scored_within_contract, validate_reduced
     from aosr.physics.fem_reduced_receipt import save_validation_receipt
 
-    rulers = run.holdout_rulers()
-    assert rulers.score is not None
+    rulers = run.holdout_rulers(job.scheme.purpose)
+    assert rulers.score is not None and rulers.score_basis is not None
     clock = time.perf_counter()
     report = validate_reduced(model, prepared.operators, prepared.holdout, workers=job.workers, device=job.device,
                               dense_threads=job.dense_threads, progress=job.progress.validation)
-    scores = _holdout_scores(job, prepared, model, report, capabilities_path)
+    scores = _holdout_scores(job, prepared, model, report, capabilities_path, rulers.score_basis.category_weights)
     seconds = time.perf_counter() - clock
     save_validation_receipt(npz, report, rulers=rulers, seconds=seconds, score_errors=scores)
     within = scored_within_contract(report.band_db_by_seat, scores, band_db=rulers.band.value, score=rulers.score.value)
@@ -810,7 +810,7 @@ def _validate(job: _Run, prepared: _Prepared, model: ReducedModel, npz: Path,
 
 
 def _holdout_scores(job: _Run, prepared: _Prepared, model: ReducedModel, report: ValidationReport,
-                    capabilities_path: Path) -> tuple[float, ...]:
+                    capabilities_path: Path, weights: tuple[float, ...]) -> tuple[float, ...]:
     """每組留出材料用替身與完整解聲壓各算一次搜尋目標的差（:mod:`aosr.gradient.holdout_score`），評分常數跟終點同一支建。"""
     from aosr.config.capabilities import load_capabilities
     from aosr.config.directivity_defaults import load_directivity_defaults
@@ -822,6 +822,8 @@ def _holdout_scores(job: _Run, prepared: _Prepared, model: ReducedModel, report:
     context = scoring_context(job.scheme, model, job.scheme.purpose, capabilities=load_capabilities(path),
                               directivity=load_directivity_defaults(config_path("directivity_defaults.toml")),
                               capabilities_path=path, engine_commit=None)
+    if tuple(float(value) for value in context.constants.category_weights) != weights:
+        raise ValueError("評分常數的六類權重跟收據要記的（這個用途現在的權重）不同，分數會記錯依據")
     designs = [prepared.sets.scoring_designs(item) for item in prepared.holdout_sets]
     return holdout_score_errors(context, model, designs, report.full_pressure, report.reduced_pressure)
 
@@ -846,7 +848,7 @@ def build(args: argparse.Namespace) -> int:
     job.progress.phase("validating", stop_reason=ledger.stop_reason, build_seconds=ledger.seconds["total"],
                        full_solves=ledger.full_solves, rank=ledger.rank, validation_done=0,
                        validation_total=len(holdout) * len(axis))
-    rulers = run.holdout_rulers()
+    rulers = run.holdout_rulers(job.scheme.purpose)
     report, seconds, scores, within = _validate(job, prepared, model, npz, args.capabilities)
     assert rulers.score is not None
     score_ruler = rulers.score.value
@@ -875,7 +877,7 @@ def build(args: argparse.Namespace) -> int:
     del model
     try:
         gated = run.gated_surrogate(npz, mesh_hash=operators.mesh_hash, physics_identity=operators.physics_identity,
-                                    points=points)
+                                    points=points, purpose=job.scheme.purpose)
         run.check_surrogate_matches_scheme(gated, job.scheme, points)
         run.check_surrogate_axis_covers_scoring(gated, job.scheme,
                                                 run.search_objective_settings(job.scheme.purpose).stage_one)
