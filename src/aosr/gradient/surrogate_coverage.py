@@ -40,14 +40,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    NONE_TARGET, SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, exceeds_depth_cap, is_fixed_target,
+    DEPTH_FIELD, NONE_TARGET, SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, exceeds_depth_cap, is_fixed_target,
     load_material_gradient_settings, room_under_fixed,
 )
 from aosr.config.paths import config_path
 from aosr.gradient.extra_depth import reachable_thickness
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
 from aosr.materials.construction_models import MountedOnWall
-from aosr.materials.variable_names import variable_name
+from aosr.materials.variable_names import LINKED_MASS_FIELD, variable_name
 from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 
 if TYPE_CHECKING:
@@ -243,12 +243,30 @@ def _member_problems(settings: MaterialGradientSettings, presets: Sequence[Prese
     for family in settings.family:
         if reachable is not None and family.id not in reachable:
             continue
-        porous = porous_identity(_preset(table, family, family.template_preset).material)
+        template = _preset(table, family, family.template_preset).material
+        porous, shape = porous_identity(template), _shape_identity(template, family)
         for member in family.presets:
-            if porous_identity(_preset(table, family, member).material) != porous:
+            material = _preset(table, family, member).material
+            if porous_identity(material) != porous:
                 problems.append(f"家族 {family.id} 的構造 {member} 的多孔層跟換樣板 {family.template_preset} 不同"
                                 "（替身只用換樣板訓練過）")
+            elif _shape_identity(material, family) != shape:
+                problems.append(f"家族 {family.id} 的構造 {member} 棉厚與空腔以外的層（面板、背板、不調的層）跟換樣板 "
+                                f"{family.template_preset} 不同（替身只用換樣板訓練過）")
     return problems
+
+
+def _shape_identity(material: Mapping[str, object], family: FamilySettings) -> list[dict[str, object]]:
+    """構造去掉搜尋變數之後的層（3a 替-07）：搜尋調的那一層棉的厚度、棉後面當空腔的空氣層（有沒有、多厚都是搜尋變數）、
+    家族另外列的可調參數（#1564；板厚可調時跟著走的面密度也算）不比，其他每一層的內容都要跟換樣板一樣——同一層棉前面
+    多一片穿孔板，替身沒見過。"""
+    layers = _layers(material)
+    wool, gaps = _wool_and_cavities(layers)
+    adjustable = {(item.layer - 1, item.field) for item in family.extra}
+    adjustable |= {(index, LINKED_MASS_FIELD) for index, field in adjustable if field == DEPTH_FIELD}
+    return [{key: value for key, value in layer.items()
+             if not (index == wool and key == "thickness_m") and (index, key) not in adjustable}
+            for index, layer in enumerate(layers) if index not in gaps]
 
 
 def product_families() -> tuple[FamilySettings, ...]:
