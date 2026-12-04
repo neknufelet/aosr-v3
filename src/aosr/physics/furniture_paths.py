@@ -16,6 +16,10 @@ import cmath
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import cast
+
+import numpy as np
+from numpy.typing import NDArray
 
 from aosr.geometry.furniture import (
     FaceDirection,
@@ -27,7 +31,7 @@ from aosr.geometry.furniture import (
     single_bounce_point,
 )
 from aosr.physics.amplitude import reflection_coefficient
-from aosr.physics.finite_reflector import _finite_real, _positive, finite_size_energy
+from aosr.physics.finite_reflector import _finite_real, _positive, finite_size_energy, plain_float_row
 from aosr.physics.room_paths import RoomPath
 
 
@@ -133,6 +137,12 @@ def furniture_reflection_coefficients(impedance_per_freq: tuple[float, ...], *,
     cosine = _finite_real(cos_theta, "入射角餘弦")
     if not 0.0 <= cosine <= 1.0:
         raise ValueError("入射角餘弦須在零到一之間")
+    row = plain_float_row(impedance_per_freq)
+    if row is not None and bool(np.all(np.isfinite(row) & (row > 0.0))):
+        # 實數 Z：複數寫法的虛部恆為 +0、實部是 (Z·cosθ − ρc)/(Z·cosθ + ρc)，陣列一次算、逐位相同。
+        z_cos = row * cosine
+        real: list[float] = ((z_cos - medium) / (z_cos + medium)).tolist()
+        return tuple(complex(value, 0.0) for value in real)
     return tuple(reflection_coefficient(complex(_positive(z, "家具阻抗"), 0.0), cosine, medium)
                  for z in impedance_per_freq)
 
@@ -148,6 +158,9 @@ def furniture_path_pressure(frequencies_hz: tuple[float, ...], *, dist_m: float,
     distance, speed = _positive(dist_m, "路徑距離"), _positive(c, "聲速")
     if len(frequencies_hz) != len(refl_per_freq) or len(frequencies_hz) != len(energy_factors):
         raise ValueError("頻率、反射係數與有限尺寸能量的列長必須一致")
+    fast = _path_pressure_row(frequencies_hz, distance, speed, refl_per_freq, energy_factors)
+    if fast is not None:
+        return fast
     out: list[complex] = []
     for frequency, coefficient, factor in zip(frequencies_hz, refl_per_freq, energy_factors, strict=True):
         f = _positive(frequency, "頻率")
@@ -161,6 +174,39 @@ def furniture_path_pressure(frequencies_hz: tuple[float, ...], *, dist_m: float,
         phase = cmath.exp(complex(0.0, -omega * tau))
         out.append((1.0 / distance) * coefficient * math.sqrt(energy) * phase)
     return tuple(out)
+
+
+def _path_pressure_row(frequencies_hz: tuple[float, ...], distance: float, speed: float,
+                       refl_per_freq: tuple[complex, ...], energy_factors: tuple[float, ...]
+                       ) -> tuple[complex, ...] | None:
+    """:func:`furniture_path_pressure` 的整列算法：每一格跟逐格寫法逐位相同，任一格要拒收就回 None 讓逐格報錯。
+
+    複數乘法拆成實部虛部各自的乘、加減（跟 Python 的複數乘法同一條算式、各自捨入；numpy 的複數乘法會合併乘加，
+    差最後一位）。實數乘複數照 Python 的寫法當成虛部為零的複數。相位的實部恰為 0，exp 逐位等於 cmath.exp。
+    """
+    frequencies, energy = plain_float_row(frequencies_hz), plain_float_row(energy_factors)
+    if frequencies is None or energy is None or not all(type(value) is complex for value in refl_per_freq):
+        return None
+    coefficient = np.array(refl_per_freq, dtype=np.complex128)
+    valid = (np.isfinite(frequencies) & (frequencies > 0.0) & np.isfinite(energy) & (energy >= 0.0) & (energy <= 1.0)
+             & np.isfinite(coefficient.real) & np.isfinite(coefficient.imag))
+    if not bool(np.all(valid)):
+        return None
+    argument = np.zeros(frequencies.shape, dtype=np.complex128)
+    argument.imag = -(2.0 * math.pi * frequencies) * (distance / speed)
+    phase = np.exp(argument)
+    real, imag = _times_real(1.0 / distance, coefficient.real, coefficient.imag)
+    real, imag = _times_real(np.sqrt(energy), real, imag)
+    out = np.empty(frequencies.shape, dtype=np.complex128)
+    out.real = real * phase.real - imag * phase.imag
+    out.imag = real * phase.imag + imag * phase.real
+    return tuple(cast(list[complex], out.tolist()))
+
+
+def _times_real(factor: float | NDArray[np.float64], real: NDArray[np.float64], imag: NDArray[np.float64]
+                ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Python 的「實數 × 複數」：把實數當成虛部為零的複數，用完整的複數乘法式。"""
+    return factor * real - 0.0 * imag, factor * imag + 0.0 * real
 
 
 def furniture_path_amplitude(path: FurniturePath, frequencies_hz: tuple[float, ...],

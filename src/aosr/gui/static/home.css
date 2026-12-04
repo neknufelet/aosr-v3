@@ -609,6 +609,10 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
 #room-search-budget-box{margin:0;gap:6px;font-size:13px;color:var(--soft)}
 #room-search-budget{width:5.5em;text-align:right}
 #room-search-eta{font-size:13px;color:var(--soft);white-space:nowrap}
+/* 搜房型時圖上方那一行：畫的是目前第一名那一間，不是表單那一間（平面、側面、3D 都換成它）。 */
+.room-search-shown{margin:0 0 8px;font-size:13px;color:var(--soft)}
+.room-search-shown b{color:var(--ink);font-weight:600}
+.room-search-shown[hidden]{display:none}
 /* 搜房型結果：整排寬，左邊前 5 間、右邊選中那一間的房間與主位頻響。搜完才出現（hidden）。 */
 #room-search-result{margin:8px 0 0;padding:12px 20px 8px;border-top:1px solid var(--line-strong)}
 body:not([data-step="01"]) #room-search-result{display:none}
