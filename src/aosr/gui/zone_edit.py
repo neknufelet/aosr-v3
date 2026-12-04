@@ -268,10 +268,15 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
 
     problems: list[str] = []
     marked: list[Box] = []
+    drawn_before = {box.id for box, _ in rectangles if not is_fill_id(box.id)}
     for zone in result.zones:
         if zone.id not in result.filled_ids:
             continue
         new_source, new_surface = sources[zone.id]
+        if new_source in drawn_before:
+            # 這一塊接的是刪掉或搬走的那一框（刪框、搬門窗）：空出來的地方接什麼由那一條路決定（門窗那一條網頁換成周圍的），
+            # 不在這裡擋；這裡只擋框外兩塊補滿互換（雲端完整考卷：修前刪框、拖門一律被拒）。
+            continue
         us = lines(*zone.u_m, (edge for box, _ in autos for edge in box.u_m))
         us = lines(*zone.u_m, (*us, *(edge for box in kept for edge in box.u_m)))
         vs = lines(*zone.v_m, (edge for box, _ in autos for edge in box.v_m))
