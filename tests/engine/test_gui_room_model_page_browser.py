@@ -349,3 +349,20 @@ def test_a_reloaded_edited_file_keeps_the_materials_picked_by_layer_name(browser
         page.wait_for_function(f"document.getElementById('model').dataset.id === '{'e' * 64}'")
         assert page.locator("#layers select[data-layer='Wall_乳膠漆']").input_value() == picked
         expect(page.locator("#state")).to_contain_text("帶過來")
+
+
+def test_changing_a_material_while_the_high_run_is_being_started_says_so(browser: Browser, tmp_path: Path) -> None:
+    """高音那一支的 F-L2（協調方 12-04 加進新庚）：按了「算高音」、起算的回覆還在路上時改材料，畫面要說一句「材料改了」；
+    回覆回來不接、不默默作廢。"""
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _uploaded(page, base)
+        held: list[Route] = []
+        page.route("**/api/room-models/*/high-runs", lambda route: held.append(route))
+        page.locator("#run-high").click()
+        _seen(page, held, "高音起算")
+        _pick_other(page, "Wall_乳膠漆")
+        with page.expect_response("**/api/room-models/*/high-runs"):
+            _fulfill_json(held[0], {"run_id": "b" * 32, "display_text": "計算高音中"})
+        expect(page.locator("#high-state")).to_contain_text("材料改了")
+        expect(page.locator("#run-high")).to_be_enabled()
