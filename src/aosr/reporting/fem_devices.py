@@ -49,7 +49,8 @@ def prepare_fem_device() -> runtime.FemCompute:
     if compute.device == "gpu":
         from aosr.physics.fem_full_gpu import nvmath_factor
         from aosr.physics.fem_sweep import use_gpu_factory
-        use_gpu_factory(nvmath_factor, max_relative_residual=current_gpu_limit(), lock_path=gpu_lock_path())
+        use_gpu_factory(nvmath_factor, max_relative_residual=current_gpu_limit(),
+                        refinement_target=current_gpu_target(), lock_path=gpu_lock_path())
     return compute
 
 
@@ -58,6 +59,12 @@ def current_gpu_limit() -> float:
     from aosr.config.fem_reduced import load_reduced_model_settings
     from aosr.config.paths import config_path
     return load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
+
+
+def current_gpu_target() -> float:
+    """顯卡修正的目標：低頻有限元素對 FEniCS 那把尺（2^-30）要的，住精度契約登記簿 ``fem_gpu_refinement_target``。"""
+    from aosr.config.precision_contracts import default_precision_contracts_path, load_precision_contracts
+    return load_precision_contracts(default_precision_contracts_path())["fem_gpu_refinement_target"].value
 
 
 def gpu_lock_path() -> Path:

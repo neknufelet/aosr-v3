@@ -22,7 +22,7 @@ TOLERANCE_REL = contract_value("fem_vs_fenics_frozen")
 
 def test_gpu_route_meets_the_fenics_contract(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runtime, "fem_compute", lambda **_: runtime.FemCompute("gpu", 6))
-    for name in ("factory", "max_relative_residual", "lock_path"):
+    for name in ("factory", "max_relative_residual", "refinement_target", "lock_path"):
         monkeypatch.setattr(fem_sweep._GpuFactory, name, None)
     assert prepare_fem_device().device == "gpu"
     opened: list[fem_sweep.GpuSweep] = []

@@ -65,18 +65,22 @@ def relative_residual(system: csr_matrix[np.complex128], solution: NDArray[np.co
 
 def refine_to_limit(system: csr_matrix[np.complex128], loads: NDArray[np.complex128],
                     solution: NDArray[np.complex128], factor: SinglePrecisionFactor, *, limit: float,
-                    frequency_hz: float, names: Sequence[str]) -> tuple[NDArray[np.complex128], int]:
-    """單精度解交進來，雙精度殘差修正到每一欄都 ≤ ``limit``；回（解, 修了幾步）。
+                    frequency_hz: float, names: Sequence[str],
+                    target: float | None = None) -> tuple[NDArray[np.complex128], int]:
+    """單精度解交進來，雙精度殘差修正；回（解, 修了幾步）。
 
+    每一欄都 ≤ ``target`` 就收（不給 ``target`` 就是 ``limit``，建替身那一路照舊）；修滿 :data:`MAX_REFINEMENT_STEPS`
+    步還沒到 ``target``、但每一欄都 ≤ ``limit`` 也收；超過 ``limit`` 或出現非有限數就報錯。
     ``loads``／``solution`` 是 (自由度, 右側數)；``factor`` 已分解好這一頻、第 0 步的解已解過。
-    每一步把全部欄的殘差除以同一個最大值、轉單精度再解一次；非有限數或修滿 :data:`MAX_REFINEMENT_STEPS` 步還超過就報錯。
+    每一步把全部欄的殘差除以同一個最大值、轉單精度再解一次。
     """
+    goal = limit if target is None else target
     for steps in range(MAX_REFINEMENT_STEPS + 1):
         residuals = [relative_residual(system, solution[:, i], loads[:, i]) for i in range(loads.shape[1])]
         for name, residual in zip(names, residuals, strict=True):
             if not math.isfinite(residual) or (steps == MAX_REFINEMENT_STEPS and residual > limit):
                 raise RuntimeError(f"完整解殘差失常：{frequency_hz} Hz、喇叭 {name}、相對殘差 {residual}")
-        if all(residual <= limit for residual in residuals):
+        if all(residual <= goal for residual in residuals) or steps == MAX_REFINEMENT_STEPS:
             return solution, steps
         residual_vector = loads - np.asarray(system @ solution, dtype=np.complex128)
         scale = float(np.max(np.abs(residual_vector)))
@@ -122,10 +126,12 @@ class _GpuFactory:
 
     factory: FactorFactory | None = None
     max_relative_residual: float | None = None
+    refinement_target: float | None = None
     lock_path: Path | None = None
 
 
-def use_gpu_factory(factory: FactorFactory, *, max_relative_residual: float, lock_path: Path) -> None:
+def use_gpu_factory(factory: FactorFactory, *, max_relative_residual: float, refinement_target: float,
+                    lock_path: Path) -> None:
     """計算入口（命令列，不在物理身分閉包裡）選了顯卡時登記真的顯卡分解器與修正上限；考卷登記假的。
 
     上限由入口讀建替身完整解那一格（``fem_reduced.toml`` 的 ``full_solve_max_relative_residual``）交進來，
@@ -133,6 +139,7 @@ def use_gpu_factory(factory: FactorFactory, *, max_relative_residual: float, loc
     """
     _GpuFactory.factory = factory
     _GpuFactory.max_relative_residual = max_relative_residual
+    _GpuFactory.refinement_target = refinement_target
     _GpuFactory.lock_path = lock_path
 
 
@@ -141,11 +148,16 @@ def gpu_residual_limit() -> float | None:
     return _GpuFactory.max_relative_residual
 
 
-def _registered() -> tuple[FactorFactory, float]:
-    factory, limit = _GpuFactory.factory, _GpuFactory.max_relative_residual
-    if factory is None or limit is None:
+def gpu_refinement_target() -> float | None:
+    """這個行程登記的顯卡修正目標（低頻有限元素那把尺定的，比收解上限嚴）；沒選顯卡是 ``None``。"""
+    return _GpuFactory.refinement_target
+
+
+def _registered() -> tuple[FactorFactory, float, float]:
+    factory, limit, target = _GpuFactory.factory, _GpuFactory.max_relative_residual, _GpuFactory.refinement_target
+    if factory is None or limit is None or target is None:
         raise FemDeviceUnavailable("顯卡不能用：這個入口沒有接上顯卡分解器（選了顯卡卻沒登記，請回報）")
-    return factory, limit
+    return factory, limit, target
 
 
 class GpuSweep:
@@ -153,9 +165,11 @@ class GpuSweep:
 
     device: runtime.FemDevice = "gpu"
 
-    def __init__(self, *, max_relative_residual: float, factor_factory: FactorFactory | None = None) -> None:
+    def __init__(self, *, max_relative_residual: float, factor_factory: FactorFactory | None = None,
+                 refinement_target: float | None = None) -> None:
         self._factory = factor_factory
         self._limit = max_relative_residual
+        self._target = refinement_target
         self._factor: SinglePrecisionFactor | None = None
         self._anchor: csr_matrix[np.complex128] | None = None
         self._closed = False
@@ -215,7 +229,7 @@ class GpuSweep:
         try:
             factor = self._factorized(system, block)
             solution = np.asarray(factor.solve(), dtype=np.complex128).reshape(block.shape)
-            solution, steps = refine_to_limit(system, block, solution, factor, limit=self._limit,
+            solution, steps = refine_to_limit(system, block, solution, factor, limit=self._limit, target=self._target,
                                               frequency_hz=frequency_hz, names=[f"右側 {i}" for i in range(len(loads))])
         except _PatternChanged:
             raise
@@ -247,6 +261,6 @@ def open_sweep(anchor: csr_matrix[np.complex128], *, compute: runtime.FemCompute
     """
     chosen = runtime.fem_compute() if compute is None else compute
     if chosen.device == "gpu":
-        factory, limit = _registered()
-        return GpuSweep(max_relative_residual=limit, factor_factory=factor_factory or factory)
+        factory, limit, target = _registered()
+        return GpuSweep(max_relative_residual=limit, refinement_target=target, factor_factory=factor_factory or factory)
     return CpuSweep(anchor, threads=chosen.cpu_cores)

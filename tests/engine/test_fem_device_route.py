@@ -26,6 +26,7 @@ from aosr.physics.fem_sweep import FemDeviceUnavailable, GpuSweep, relative_resi
 from aosr.runtime import FEM_CPU_CORES_VAR, FEM_DEVICE_VAR, FemCompute
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._full_gpu_fake import SingleFactor
+from tests.engine._precision_contracts import MUTANT_MARGIN, contract_value
 from tests.engine.test_fem_shell import LENGTHS, WELD_M, box
 from tests.engine.test_three_lane_reports_batch import (
     DENSITY, FEM_RECEIVERS, FEM_SOURCES, SOUND_SPEED, WALLS,
@@ -33,6 +34,7 @@ from tests.engine.test_three_lane_reports_batch import (
 )
 
 LIMIT = load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
+TARGET = contract_value("fem_gpu_refinement_target")
 FREQUENCIES = (40.0, 80.0, 160.0)
 
 
@@ -51,6 +53,7 @@ def _use_gpu(monkeypatch: pytest.MonkeyPatch, factory: Callable[..., object] | N
     monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("gpu", 6))
     monkeypatch.setattr(fem_sweep._GpuFactory, "factory", factory)
     monkeypatch.setattr(fem_sweep._GpuFactory, "max_relative_residual", LIMIT)
+    monkeypatch.setattr(fem_sweep._GpuFactory, "refinement_target", TARGET)
 
 
 # ---- 裝置設定 ----
@@ -303,6 +306,7 @@ def test_fem_slice_reports_gpu_unavailable_and_writes_nothing(tmp_path: Path, mo
     monkeypatch.setattr(fem_devices, "gpu_lock_path", lambda: tmp_path / "gpu.lock")  # 不碰這台機器真的顯卡鎖
     monkeypatch.setattr(fem_sweep._GpuFactory, "factory", None)
     monkeypatch.setattr(fem_sweep._GpuFactory, "max_relative_residual", None)
+    monkeypatch.setattr(fem_sweep._GpuFactory, "refinement_target", None)
     scheme = tmp_path / "trial.json"
     scheme.write_text(cases.small_scheme("trial").model_dump_json(), encoding="utf-8")
     out = tmp_path / "part.json"
@@ -371,14 +375,15 @@ def test_gpu_shards_from_another_residual_limit_are_refused() -> None:
     """審查中 3：顯卡分片記下當時的收解上限；上限改了，舊的顯卡分片不准再拿來拼（處理器分片沒有這一格，不管）。"""
     from aosr.reporting.fem_slices import FemShard, check_gpu_limit
 
-    fresh = FemShard.model_construct(device="gpu", gpu_residual_limit_hex=float(LIMIT).hex())
-    stale = FemShard.model_construct(device="gpu", gpu_residual_limit_hex=float(LIMIT * 10).hex())
-    cpu = FemShard.model_construct(device="cpu", gpu_residual_limit_hex=None)
-    check_gpu_limit([fresh, cpu], LIMIT)
-    with pytest.raises(ValueError, match="收解上限"):
-        check_gpu_limit([fresh, stale], LIMIT)
-    with pytest.raises(ValueError, match="收解上限"):
-        check_gpu_limit([FemShard.model_construct(device="gpu", gpu_residual_limit_hex=None)], LIMIT)
+    def shard(device: str, limit: float | None, target: float | None) -> FemShard:
+        return FemShard.model_construct(device=device, gpu_residual_limit_hex=None if limit is None else limit.hex(),
+                                        gpu_refinement_target_hex=None if target is None else target.hex())
+
+    fresh = shard("gpu", LIMIT, TARGET)
+    check_gpu_limit([fresh, shard("cpu", None, None)], LIMIT, TARGET)
+    for stale in (shard("gpu", LIMIT * 10, TARGET), shard("gpu", LIMIT, TARGET * 10), shard("gpu", None, None)):
+        with pytest.raises(ValueError, match="收解上限或修正目標"):
+            check_gpu_limit([fresh, stale], LIMIT, TARGET)
 
 
 # ---- 第二輪審查（agy，物理角度）補的一題 ----
@@ -400,3 +405,80 @@ def test_refinement_keeps_the_solution_shape_for_a_single_right_hand_side() -> N
         assert sweep.refinement_steps[0] > 0
     finally:
         sweep.close()
+
+
+# ---- 修正目標（精度契約 fem_gpu_refinement_target，低頻有限元素那把 FEniCS 尺定的）----
+
+class _ScaledExact:
+    """每次解都回「精確解 × (1 − ε)」：第 k 步修完的相對殘差正好是 ε^(k+1)，拿來把殘差放在界線兩側。"""
+
+    def __init__(self, epsilon: float) -> None:
+        self.epsilon = epsilon
+        self.a: csr_matrix[np.complex64] | None = None
+        self.b: NDArray[np.complex64] | None = None
+
+    def __call__(self, a: csr_matrix[np.complex64], b: NDArray[np.complex64]) -> _ScaledExact:
+        self.a, self.b = a, b
+        return self
+
+    def plan(self) -> None: ...
+    def factorize(self) -> None: ...
+    def free(self) -> None: ...
+
+    def reset_operands(self, *, a: csr_matrix[np.complex64] | None = None,
+                       b: NDArray[np.complex64] | None = None) -> None:
+        if b is not None:
+            self.b = b
+
+    def solve(self) -> NDArray[np.complex64]:
+        assert self.b is not None
+        exact = np.asarray(self.b, dtype=np.complex128) / 2.0  # 系統是 2·I
+        return np.asarray(exact * (1.0 - self.epsilon), dtype=np.complex64)
+
+
+def _steps_at(epsilon: float) -> int:
+    system = csr_matrix(np.eye(4, dtype=np.complex128) * 2.0)
+    load = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.complex128)
+    sweep = GpuSweep(max_relative_residual=LIMIT, refinement_target=TARGET, factor_factory=_ScaledExact(epsilon))
+    try:
+        sweep.solve(system, [load], 40.0)
+    finally:
+        sweep.close()
+    return sweep.refinement_steps[0]
+
+
+def test_refinement_target_mutant_beyond_tolerance_is_red() -> None:
+    """殘差在目標內推 δ：不修就收；目標外推 δ：要再修一步（不能拿收解上限 1e-9 就收）。"""
+    assert _steps_at((1.0 - MUTANT_MARGIN) * TARGET) == 0
+    assert _steps_at((1.0 + MUTANT_MARGIN) * TARGET) == 1
+    # 收解上限與目標之間的殘差：沒有目標（建替身那一路）就收，有目標就再修。
+    assert TARGET < LIMIT and _steps_at(LIMIT / 2) == 1
+
+
+def test_refinement_accepts_at_the_fail_limit_only_after_the_last_step() -> None:
+    """修滿上限步數還沒到目標、但每一欄都不超過收解上限：照收（記修滿的步數）；超過就報錯。"""
+    from aosr.physics.fem_sweep import MAX_REFINEMENT_STEPS, refine_to_limit
+
+    system = csr_matrix(np.eye(3, dtype=np.complex128))
+    load = np.ones((3, 1), dtype=np.complex128)
+
+    class _Stuck:
+        """修正量永遠是零：殘差停在一開始那個值。"""
+
+        def plan(self) -> None: ...
+        def factorize(self) -> None: ...
+        def free(self) -> None: ...
+
+        def reset_operands(self, *, a: csr_matrix[np.complex64] | None = None,
+                           b: NDArray[np.complex64] | None = None) -> None: ...
+
+        def solve(self) -> NDArray[np.complex64]:
+            return np.zeros((3, 1), dtype=np.complex64)
+
+    within = load * (1.0 - LIMIT / 2)
+    solution, steps = refine_to_limit(system, load, within, _Stuck(), limit=LIMIT, target=TARGET,
+                                      frequency_hz=40.0, names=["左"])
+    assert steps == MAX_REFINEMENT_STEPS and np.array_equal(solution, within)
+    with pytest.raises(RuntimeError, match="完整解殘差失常"):
+        refine_to_limit(system, load, load * (1.0 - 2 * LIMIT), _Stuck(), limit=LIMIT, target=TARGET,
+                        frequency_hz=40.0, names=["左"])
