@@ -159,11 +159,12 @@ def test_a_late_check_from_the_mode_change_does_not_cover_the_warning(
         page.route("**/api/plan", hold_first)
         with page.expect_request("**/api/plan"):
             page.locator(f"#shortcut-{other}").click()
+        # 壓著那一次是第幾號（refreshPlan 開頭取的 planSeq）：它一送出就記，之後換模式自己要是又問一次也抓得到。
+        # 回來時比這一把，不是最新就整筆丟掉。
+        turn = page.evaluate("planSeq")
         expect(page.locator(f"#shortcut-{other}")).to_have_attribute("aria-pressed", "true")
         page.wait_for_function("!inputBusy")
         assert len(held) == 1
-        # 壓著那一次是第幾號（refreshPlan 開頭取的 planSeq）：回來時比這一把，不是最新就整筆丟掉。
-        turn = page.evaluate("planSeq")
         page.locator("#to-step-02").click()
         warning = "這幾間是照另一個模式搜的"
         expect(page.locator("#messages")).to_contain_text(warning)

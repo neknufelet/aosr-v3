@@ -266,7 +266,8 @@ def test_saving_while_another_scheme_is_being_opened_is_refused(tmp_path: Path, 
         held[0].continue_()
         page.wait_for_function("name => document.getElementById('save-id').value === name", arg=B)
         _settle(page)
-        # 打開 B 那一次的圖面檢查回來了才數：鎖頁在問檢查之前就放開，networkidle 已經到過一次就不再等（#1633 雲端數到 0）。
+        # 打開 B 那一次的圖面檢查回來了才數：鎖頁一放開就數，送出那一筆的事件可能還沒傳到考卷這邊；networkidle 一頁只到一次，
+        # 之後不再等（#1633 雲端數到 0）。
         page.wait_for_function("planShownFor.scheme === scheme && planShownFor.revision === editRevision")
         # 被擋下的那一次一個請求都沒送；圖面檢查只有打開 B 成功後自己問的那一次。
         assert not [line for line in seen if line.startswith(("PUT ", "POST /api/runs"))]
