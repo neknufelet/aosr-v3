@@ -11,7 +11,9 @@ from typing import TypedDict, cast
 
 from playwright.sync_api import Browser, Locator, Page, expect
 
-from aosr.materials.library import builtin_entries, fixed_surface
+from pydantic import TypeAdapter
+
+from aosr.materials.library import LibraryEntry, builtin_entries, fixed_surface
 import json
 import re
 
@@ -387,3 +389,121 @@ def test_backing_changed_back_to_the_wall_is_not_unapplied(tmp_path: Path, brows
         expect(page.locator("#zone-map")).to_be_hidden()
         expect(page.locator("#zone-pending-note")).to_have_count(0)
         assert base
+
+
+def test_backing_and_a_narrowed_range_apply_together_on_a_zone_with_a_mounted_layer(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 agy N1：貼在原牆上的一區，同一次換成最佳化材料、背後選 VPR、又收窄一格範圍。套用前範圍檢查要照
+    貼之前的那一面原牆記背後（修前把整個貼層構造當原牆送去，伺服器回「設計設定格式不對」、這一區永遠套用不了）。"""
+    _prepare(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_search_panel(page)
+        page.locator("#zone-panel-backing-pick").select_option(VPR)
+        page.locator("#zone-panel-depth").fill("25")
+        expect(page.locator("#zone-panel-form")).to_have_attribute("data-candidates", "checked")
+        page.locator(_cell(page, "glass_wool_48k", "porous", "low")).select_option("0.1")
+        page.locator(_cell(page, "glass_wool_48k", "porous", "high")).select_option("0.1")
+        _apply(page)
+        _leave_and_save(page)
+        settings, materials = _stored(tmp_path)
+        saved = cast(dict[str, dict[str, object]], settings[ZONE[0]])[ZONE[1]]
+        assert saved["backing_entry"] == VPR
+        assert saved["backing_wall"] == _original_wall()
+        assert cast(dict[str, dict[str, object]], saved["ranges"])["glass_wool_48k"]["porous_m"] == [0.1, 0.1]
+        assert materials[ZONE[0]][ZONE[1]] == _vpr_material()
+        assert base
+
+
+def test_back_to_the_wall_over_a_replacement_backing_changes_nothing_and_says_why(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 agy 5B-01：背後換之前那一塊是之前從材料庫選上去取代牆面的（設計設定記著 replaced_entry）。改成
+    「用初始材質」：看不出原牆，這一區整個不改（方案還是 VPR、設計設定還記著背後），上面那句說為什麼；修前材料換回那一塊、
+    設計設定記成用初始材質，深度上限與改善基準都繞過。"""
+    panel = {"kind": "constant_impedance", "impedance_pa_s_m": 5000.0}
+    design: dict[str, object] = {"schema_version": "aosr.zone_design.v1", "scheme_id": SAMPLE, "zones": {ZONE[0]: {ZONE[1]: {
+        "mode": "search", "allowed": ["glass_wool_48k", "none"], "max_depth_m": 0.25, "backing_entry": VPR, "backing_wall": panel,
+        "replaced_entry": "some_measured_panel"}}}}
+    _prepare(tmp_path, design)
+    path = tmp_path / "schemes" / f"{SAMPLE}.json"
+    scheme = json.loads(path.read_text(encoding="utf-8"))
+    zone, = [item for item in scheme["scene"]["surface_zones_by_wall"][ZONE[0]] if item.get("id") == ZONE[1]]
+    zone["material"] = _vpr_material()
+    path.write_text(json.dumps(scheme), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        _open_overview(page)
+        _click_zone(page, "/".join(ZONE))
+        page.locator("#zone-panel-mode-keep_original").check()
+        page.locator("#zone-panel-apply").click()
+        expect(page.locator("#zone-page")).to_contain_text("看不出")
+        _leave_and_save(page)
+        settings, materials = _stored(tmp_path)
+        saved = cast(dict[str, dict[str, object]], settings[ZONE[0]])[ZONE[1]]
+        assert saved["mode"] == "search" and saved["backing_entry"] == VPR and saved["backing_wall"] == panel
+        assert materials[ZONE[0]][ZONE[1]] == _vpr_material()
+        assert base
+
+
+def test_a_picked_construction_with_a_layer_on_it_keeps_the_layer_when_search_is_refused(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 Astra 5-01：這一區是之前選上去的裸構造（記著選料代號）、上面再貼一層。改成最佳化材料：伺服器說
+    看不出原牆、交給搜尋會把裸構造當牆，這一區不改——方案那一區的貼層要原樣留著（修前材料先換成拆掉貼層的那一塊，
+    設計設定卻沒動，存檔後貼層不見了）。"""
+    entry = construction("rigid", id="picked_panel", label="自編硬背板")
+    surface = fixed_surface(TypeAdapter(LibraryEntry).validate_python(entry))
+    assert surface is not None
+    panel = cast(dict[str, object], surface.model_dump(mode="json"))
+    design: dict[str, object] = {"schema_version": "aosr.zone_design.v1", "scheme_id": SAMPLE,
+              "zones": {ZONE[0]: {ZONE[1]: {"mode": "fixed", "picked_entry": "picked_panel"}}}}
+    _prepare(tmp_path, design)
+    path = tmp_path / "schemes" / f"{SAMPLE}.json"
+    scheme = json.loads(path.read_text(encoding="utf-8"))
+    zone, = [item for item in scheme["scene"]["surface_zones_by_wall"][ZONE[0]] if item.get("id") == ZONE[1]]
+    assert zone["material"]["kind"] == "mounted_on_wall"
+    zone["material"]["wall"] = panel
+    mounted = json.loads(json.dumps(zone["material"]))
+    path.write_text(json.dumps(scheme), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/picked_panel", data=entry).ok
+        page.set_viewport_size({"width": 1440, "height": 900})
+        _open_overview(page)
+        _click_zone(page, "/".join(ZONE))
+        page.locator("#zone-panel-mode-search").check()
+        page.locator("#zone-panel-apply").click()
+        expect(page.locator("#zone-page")).to_contain_text("是之前選上去的")
+        _leave_and_save(page)
+        settings, materials = _stored(tmp_path)
+        saved = cast(dict[str, dict[str, object]], settings[ZONE[0]])[ZONE[1]]
+        assert saved["mode"] == "fixed" and saved["picked_entry"] == "picked_panel"
+        assert materials[ZONE[0]][ZONE[1]] == mounted
+
+
+def test_a_picked_construction_is_not_moved_behind_a_backing(tmp_path: Path, browser: Browser) -> None:
+    """第五步複審 H1（agy 5B-01 的另一條路）：這一區是之前選上去的裸構造（記著選料代號）。改成最佳化材料、背後換 VPR：伺服器
+    回了選料紀錄、看不出原牆，這一區不改、說一句（修前換背後那一步不回紀錄，網頁照換，裸構造被記成背後換之前的原牆，
+    之後換回來就當原牆、深度上限與基準都繞過）。"""
+    entry = construction("rigid", id="picked_panel", label="自編硬背板")
+    surface = fixed_surface(TypeAdapter(LibraryEntry).validate_python(entry))
+    assert surface is not None
+    panel = cast(dict[str, object], surface.model_dump(mode="json"))
+    design: dict[str, object] = {"schema_version": "aosr.zone_design.v1", "scheme_id": SAMPLE,
+              "zones": {ZONE[0]: {ZONE[1]: {"mode": "fixed", "picked_entry": "picked_panel"}}}}
+    _prepare(tmp_path, design)
+    path = tmp_path / "schemes" / f"{SAMPLE}.json"
+    scheme = json.loads(path.read_text(encoding="utf-8"))
+    zone, = [item for item in scheme["scene"]["surface_zones_by_wall"][ZONE[0]] if item.get("id") == ZONE[1]]
+    zone["material"] = panel
+    path.write_text(json.dumps(scheme), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/picked_panel", data=entry).ok
+        _open_search_panel(page)
+        page.locator("#zone-panel-backing-pick").select_option(VPR)
+        page.locator("#zone-panel-depth").fill("25")
+        page.locator("#zone-panel-apply").click()
+        expect(page.locator("#zone-page")).to_contain_text("是之前選上去的")
+        _leave_and_save(page)
+        settings, materials = _stored(tmp_path)
+        saved = cast(dict[str, dict[str, object]], settings[ZONE[0]])[ZONE[1]]
+        assert saved["mode"] == "fixed" and saved["picked_entry"] == "picked_panel" and "backing_entry" not in saved, saved
+        assert materials[ZONE[0]][ZONE[1]] == panel

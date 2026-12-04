@@ -228,6 +228,9 @@ def artifacts(data_dir: Path, *, with_vpr: bool) -> dict[str, bytes]:
     old_part = limits.json()
     assert "symmetry" in old_part
     del old_part["symmetry"]
+    # 逐塊審主線第五步 H3 起多回一格 areas（每一區切掉平面裁角之後的面積，分區頁照它算面積，另有考卷）；同樣拿掉。
+    assert "areas" in old_part
+    del old_part["areas"]
     found["api_zone_limits.json"] = json.dumps(old_part, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     return found
 
