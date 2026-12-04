@@ -53,35 +53,40 @@ def test_invalid_flags_from_the_array_core_are_refused(monkeypatch: pytest.Monke
                                       scattering_by_wall={}, reflection_order_k=3)
 
 
-def test_one_construction_on_many_patches_is_solved_once_with_the_same_bits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """抓同材料併起來求之後值走樣（#1384）：整面 x0 和地板四區都用同一個構造，只叫一次求值，
-    每一片的逐角阻抗跟一片一片求逐位相同（註記進每一面由下一題守）。"""
+@pytest.mark.parametrize("construction", ["board", "porous"])
+def test_one_construction_on_many_patches_is_solved_once_with_the_same_bits(monkeypatch: pytest.MonkeyPatch,
+                                                                            construction: str) -> None:
+    """抓同材料併起來求之後值走樣、或註記只掛一面（#1384）：整面 x0 和地板四區都用同一個構造（板＋空氣、多孔＋空氣），
+    只叫一次求值、註記掛到兩面；每一片的逐角阻抗跟改前那樣一片一片求（補到 8 的倍數）逐位相同。"""
     from aosr.geometry.shoebox import Wall
     from aosr.physics import geometric_early_jax, wall_surfaces
     from aosr.physics.report_surfaces import WholeWallZone, ZonesByWall
     from tests.engine._geometric_early_dense_probe import _grid
+    from tests.engine._geometric_early_jax_cases import CONSTRUCTION
 
-    shared = materials(True)[Wall.X0]
-    zones: ZonesByWall = {w.wall_name(): (WholeWallZone(area="whole_wall", material=m),)
-                          for w, m in materials(True).items()}
+    shared = materials(True)[Wall.X0] if construction == "board" else CONSTRUCTION
+    walls = materials(False) | {Wall.X0: shared}
+    zones: ZonesByWall = {w.wall_name(): (WholeWallZone(area="whole_wall", material=m),) for w, m in walls.items()}
     zones["floor"] = tuple(zone.model_copy(update={"material": shared}) for zone in _grid())
     sources = wall_reflections.zoned_reflection_sources(ROOM, zones, AXIS, density_kg_m3=RHO, sound_speed_m_s=C)
     table = geometric_early_jax.build_geometric_early_table(
         room=ROOM, sources=list(SOURCES.values()), receivers=list(RECEIVERS.values()), source_models=[OMNI] * 2,
         sound_speed_m_s=C, rho_c_pa_s_per_m=RHO * C, frequencies_hz=AXIS, reflection_order_k=3,
         rectangle_zones_by_wall=sources.rectangle_zones_by_wall)
-    calls: list[str] = []
+    calls: list[tuple[str, tuple[str, ...]]] = []
     real = wall_surfaces.wall_path_impedances
 
     def counted(material: SurfaceMaterial, axis: tuple[float, ...], cosines: tuple[float, ...],
                 **kwargs: Any) -> dict[float, NDArray[np.complex128]]:
-        calls.append(str(kwargs["wall_name"]))
+        calls.append((str(kwargs["wall_name"]), tuple(kwargs.get("note_walls", ()))))
         return real(material, axis, cosines, **kwargs)
 
     monkeypatch.setattr(dense, "wall_path_impedances", counted)
     with double_precision():  # 構造核心要雙精度；正式那一路整段在這個區段裡叫它
         grouped = dense._angle_impedances(sources, table)
-        assert calls == ["floor"]  # 照面片順序第一個用到它的那面掛名
+        assert calls == [("floor", ("floor", "x0"))]  # 照面片順序第一個用到它的那面掛名，註記掛兩面
+        monkeypatch.setattr(wall_surfaces, "_bucket", lambda count: count + (-count % 8))  # 改前的補法
+        checked = 0
         for patch_id, cosines, row in zip(table.patch_ids, table.incidence_cosines, grouped, strict=True):
             wall, material = dense._patch_material(sources, patch_id)
             if material == shared and len(cosines):
@@ -89,6 +94,8 @@ def test_one_construction_on_many_patches_is_solved_once_with_the_same_bits(monk
                              sound_speed_m_s=C)
                 expected = np.stack([alone[float(c)] for c in cosines], axis=1)
                 assert row.tobytes() == expected.tobytes(), patch_id
+                checked += 1
+        assert checked >= 3
 
 
 def test_shared_solve_puts_the_construction_notes_on_every_wall_that_uses_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -130,3 +137,29 @@ def test_report_wrapper_matches_the_old_per_pair_report_lane() -> None:
         for field in ("direct_energy", "reflected_energy", "interference_energy", "scattering"):
             worst = float(np.max(np.abs(np.subtract(getattr(lane, field), getattr(old, field)))))
             assert worst <= limit, (s, r, field, worst)
+
+
+def test_a_refused_shared_construction_names_every_wall_that_uses_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """抓併起來求被拒收時只講掛名那一面：壞角可能是別面牆打到的，訊息要把共用的那幾面都講出來。"""
+    from aosr.geometry.shoebox import Wall
+    from aosr.materials import construction
+    from aosr.physics import geometric_early_jax
+    from aosr.physics.report_surfaces import WholeWallZone, ZonesByWall
+    from tests.engine._geometric_early_dense_probe import _grid
+
+    shared = materials(True)[Wall.X0]
+    zones: ZonesByWall = {w.wall_name(): (WholeWallZone(area="whole_wall", material=m),)
+                          for w, m in materials(True).items()}
+    zones["floor"] = tuple(zone.model_copy(update={"material": shared}) for zone in _grid())
+    sources = wall_reflections.zoned_reflection_sources(ROOM, zones, AXIS, density_kg_m3=RHO, sound_speed_m_s=C)
+    table = geometric_early_jax.build_geometric_early_table(
+        room=ROOM, sources=list(SOURCES.values()), receivers=list(RECEIVERS.values()), source_models=[OMNI] * 2,
+        sound_speed_m_s=C, rho_c_pa_s_per_m=RHO * C, frequencies_hz=AXIS, reflection_order_k=3,
+        rectangle_zones_by_wall=sources.rectangle_zones_by_wall)
+
+    def refused(*args: object, **kwargs: object) -> None:
+        raise ValueError("最終表面阻抗非有限")
+
+    monkeypatch.setattr(construction, "surface_impedance_at_angles", refused)
+    with pytest.raises(ValueError, match="^floor：最終表面阻抗非有限（同一個構造也用在 x0，一起求）$"):
+        dense._angle_impedances(sources, table)

@@ -59,10 +59,17 @@ def _angle_impedances(sources: WallReflectionSources, table: GeometricEarlyTable
         if wall not in walls:
             walls.append(wall)
         union.update(dict.fromkeys(float(c) for c in cosines))
-    solved = {key: wall_path_impedances(material, axis, tuple(union), wall_name=walls[0], note_walls=tuple(walls),
-                                        density_kg_m3=sources.density_kg_m3, sound_speed_m_s=sources.sound_speed_m_s,
-                                        notes_by_wall=sources.notes_by_wall)
-              for key, (material, walls, union) in groups.items()}
+    solved = {}
+    for key, (material, walls, union) in groups.items():
+        try:
+            solved[key] = wall_path_impedances(
+                material, axis, tuple(union), wall_name=walls[0], note_walls=tuple(walls),
+                density_kg_m3=sources.density_kg_m3, sound_speed_m_s=sources.sound_speed_m_s,
+                notes_by_wall=sources.notes_by_wall)
+        except ValueError as exc:
+            if len(walls) == 1:
+                raise
+            raise ValueError(f"{exc}（同一個構造也用在 {'、'.join(walls[1:])}，一起求）") from exc
     rows = []
     for (_, material), cosines in zip(materials, table.incidence_cosines, strict=True):
         if isinstance(material, ConstantImpedance) or not len(cosines):
