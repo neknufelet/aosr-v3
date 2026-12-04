@@ -20,6 +20,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, checked_partitions
 from aosr.physics import report_io
 from aosr.physics.fem_batch import solve_fem_energies_many, solve_plan_fem_energies_many
+from aosr.physics.fem_sweep import gpu_residual_limit
 from aosr.physics.fem_helmholtz import (
     FrequencyWallImpedances, FrequencyZoneImpedances, Impedance, checked_impedance_rows, checked_zone_impedance_rows,
 )
@@ -342,6 +343,8 @@ class FemShard(BaseModel):
     candidates: dict[str, FemCandidate]
     # 用哪個裝置算的（#1639）：父行程明寫了才記；沒記的（舊分片、考卷與手動命令列）是單緒處理器。不進鑰匙。
     device: Literal["cpu", "gpu"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    # 顯卡分片當時的收解上限（float.hex）：上限改了，舊的顯卡分片不收（審查 #1645 中 3）。處理器分片沒有這一格。
+    gpu_residual_limit_hex: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _valid_slice(self) -> Self:
@@ -403,8 +406,10 @@ def solve_slice(
             density_kg_m3=first.density_kg_m3, sound_speed_m_s=first.sound_speed_m_s,
             frequency_indices=indices, **zone_args)
     compute = runtime.fem_compute()
+    limit = gpu_residual_limit() if compute.device == "gpu" else None
     return FemShard(
         device=compute.device if compute.explicit else None,
+        gpu_residual_limit_hex=None if limit is None else float(limit).hex(),
         physics_identity=physics_identity, fem_identity=fem_identity, fem_key=key, slices=slices, slice_index=slice_index,
         indices=indices, frequency_hex=tuple(key.frequency_hex[index] for index in indices),
         candidates={name: FemCandidate(
@@ -474,3 +479,11 @@ def shard_device(shards: Sequence[FemShard]) -> Literal["cpu", "gpu"]:
     if len(devices) != 1:
         raise ValueError("分片混用處理器與顯卡算的結果，不能拼成一條軸；請整組重算")
     return "gpu" if "gpu" in devices else "cpu"
+
+
+def check_gpu_limit(shards: Sequence[FemShard], limit: float) -> None:
+    """顯卡分片要是用現在這個收解上限修出來的；上限改過（或沒記）就停，請整組重算。處理器分片不看這一格。"""
+    expected = float(limit).hex()
+    stale = [shard for shard in shards if shard.device == "gpu" and shard.gpu_residual_limit_hex != expected]
+    if stale:
+        raise ValueError(f"顯卡分片的收解上限跟現在（{limit}）不同或沒記，不能沿用；請整組重算")

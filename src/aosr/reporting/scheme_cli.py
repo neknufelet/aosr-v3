@@ -203,6 +203,10 @@ def _read_fem_parts(paths: list[Path]) -> list[FemShard]:
         if not isinstance(envelope, dict) or "shard" not in envelope:
             raise ValueError(f"分片檔 {path} 缺少 shard 包裝欄位")
         shards.append(FemShard.model_validate(envelope["shard"]))
+    if any(shard.device == "gpu" for shard in shards):
+        from aosr.reporting.fem_devices import current_gpu_limit
+        from aosr.reporting.fem_slices import check_gpu_limit
+        check_gpu_limit(shards, current_gpu_limit())
     return shards
 
 

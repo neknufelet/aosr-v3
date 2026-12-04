@@ -299,6 +299,8 @@ def test_fem_slice_reports_gpu_unavailable_and_writes_nothing(tmp_path: Path, mo
 
     monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("gpu", 6))
     monkeypatch.setattr(fem_full_gpu, "nvmath_factor", no_device)
+    from aosr.reporting import fem_devices
+    monkeypatch.setattr(fem_devices, "gpu_lock_path", lambda: tmp_path / "gpu.lock")  # 不碰這台機器真的顯卡鎖
     monkeypatch.setattr(fem_sweep._GpuFactory, "factory", None)
     monkeypatch.setattr(fem_sweep._GpuFactory, "max_relative_residual", None)
     scheme = tmp_path / "trial.json"
@@ -324,3 +326,56 @@ def test_fem_slice_records_the_device_only_when_the_parent_wrote_it(tmp_path: Pa
     assert scheme_cli.main(_fem_cli_cases.slice_args(paths, common, told, 0, 1)) == 0
     assert "device" not in json.loads(legacy.read_text(encoding="utf-8"))["shard"]
     assert json.loads(told.read_text(encoding="utf-8"))["shard"]["device"] == "cpu"
+
+
+# ---- 第一輪審查（Codex，#1645）補的三題 ----
+
+def test_gpu_sweeps_take_turns_on_the_card(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查高 1：同一台機器上好幾支行程都選顯卡（例如算這間房同時開原牆基準），卡上同時只准一支在算。
+
+    鎖住的是「拿到顯卡分解器到收掉」那一段；第二支照順序等，不是失敗、也不是換處理器。
+    """
+    import fcntl
+
+    lock = tmp_path / "gpu.lock"
+    monkeypatch.setattr(fem_sweep._GpuFactory, "lock_path", lock)
+    _, factory = _factories()
+    sweep = GpuSweep(max_relative_residual=LIMIT, factor_factory=factory)
+    system, loads = _small_system()
+    sweep.solve(system, loads, 40.0)
+    with lock.open("a", encoding="utf-8") as other:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(other.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        sweep.close()
+        fcntl.flock(other.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+class _OutOfMemory(SingleFactor):
+    def factorize(self) -> None:
+        raise MemoryError("cuDSS: out of device memory")
+
+
+def test_gpu_failure_after_plan_is_not_swallowed_as_a_drawing_failure() -> None:
+    """審查中 2：分解器建好之後才失敗（顯存不夠、驅動錯）也要報「顯卡」錯，不能是 MemoryError／ValueError／OSError：
+    算這間房存圖那條會把那三種當成「聲壓場沒算成」吞掉、改走一般算法，顯卡的錯就被藏起來了。"""
+    sweep = GpuSweep(max_relative_residual=LIMIT, factor_factory=_OutOfMemory)
+    system, loads = _small_system()
+    try:
+        with pytest.raises(FemDeviceUnavailable, match="out of device memory"):
+            sweep.solve(system, loads, 40.0)
+    finally:
+        sweep.close()
+
+
+def test_gpu_shards_from_another_residual_limit_are_refused() -> None:
+    """審查中 3：顯卡分片記下當時的收解上限；上限改了，舊的顯卡分片不准再拿來拼（處理器分片沒有這一格，不管）。"""
+    from aosr.reporting.fem_slices import FemShard, check_gpu_limit
+
+    fresh = FemShard.model_construct(device="gpu", gpu_residual_limit_hex=float(LIMIT).hex())
+    stale = FemShard.model_construct(device="gpu", gpu_residual_limit_hex=float(LIMIT * 10).hex())
+    cpu = FemShard.model_construct(device="cpu", gpu_residual_limit_hex=None)
+    check_gpu_limit([fresh, cpu], LIMIT)
+    with pytest.raises(ValueError, match="收解上限"):
+        check_gpu_limit([fresh, stale], LIMIT)
+    with pytest.raises(ValueError, match="收解上限"):
+        check_gpu_limit([FemShard.model_construct(device="gpu", gpu_residual_limit_hex=None)], LIMIT)

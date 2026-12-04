@@ -13,9 +13,12 @@
 """
 from __future__ import annotations
 
+import fcntl
 import math
+import sys
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Protocol
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol, TextIO
 
 import numpy as np
 from numpy.typing import NDArray
@@ -46,7 +49,11 @@ FactorFactory = Callable[[csr_matrix[np.complex64], NDArray[np.complex64]], Sing
 
 
 class FemDeviceUnavailable(RuntimeError):
-    """選了顯卡但顯卡（或它的套件）用不了；呼叫端照實報錯，不改用處理器。"""
+    """選了顯卡但顯卡（或它的套件）用不了、或算到一半失敗；呼叫端照實報錯，不改用處理器。"""
+
+
+class _PatternChanged(ValueError):
+    """矩陣非零位置跟第一頻不同：是輸入的錯，不是顯卡的錯，照原樣的 ValueError 往外丟。"""
 
 
 def relative_residual(system: csr_matrix[np.complex128], solution: NDArray[np.complex128],
@@ -110,13 +117,14 @@ class CpuSweep:
 
 
 class _GpuFactory:
-    """入口登記的顯卡分解器工廠與收解上限（:func:`use_gpu_factory`）；沒登記就選了顯卡是接線錯，照實報錯。"""
+    """入口登記的顯卡分解器工廠、收解上限與顯卡鎖檔（:func:`use_gpu_factory`）；沒登記就選了顯卡是接線錯，照實報錯。"""
 
     factory: FactorFactory | None = None
     max_relative_residual: float | None = None
+    lock_path: Path | None = None
 
 
-def use_gpu_factory(factory: FactorFactory, *, max_relative_residual: float) -> None:
+def use_gpu_factory(factory: FactorFactory, *, max_relative_residual: float, lock_path: Path) -> None:
     """計算入口（命令列，不在物理身分閉包裡）選了顯卡時登記真的顯卡分解器與修正上限；考卷登記假的。
 
     上限由入口讀建替身完整解那一格（``fem_reduced.toml`` 的 ``full_solve_max_relative_residual``）交進來，
@@ -124,6 +132,12 @@ def use_gpu_factory(factory: FactorFactory, *, max_relative_residual: float) -> 
     """
     _GpuFactory.factory = factory
     _GpuFactory.max_relative_residual = max_relative_residual
+    _GpuFactory.lock_path = lock_path
+
+
+def gpu_residual_limit() -> float | None:
+    """這個行程登記的顯卡收解上限（分片記下來，上限改了舊的顯卡分片就不收）；沒選顯卡是 ``None``。"""
+    return _GpuFactory.max_relative_residual
 
 
 def _registered() -> tuple[FactorFactory, float]:
@@ -144,7 +158,28 @@ class GpuSweep:
         self._factor: SinglePrecisionFactor | None = None
         self._anchor: csr_matrix[np.complex128] | None = None
         self._closed = False
+        self._lock: TextIO | None = None
         self.refinement_steps: list[int] = []
+
+    def _take_card(self) -> None:
+        """整台機器的顯卡一次只給一支行程算（規定表：一張卡一次一個工作）：別人在算就照順序等，不報錯、不換處理器。
+
+        鎖檔由入口登記（固定路徑，每支行程都對得上）；沒登記（考卷直接建）就不鎖。收掉時放開。
+        """
+        path = _GpuFactory.lock_path
+        if path is None or self._lock is not None:
+            return
+        handle = path.open("a", encoding="utf-8")
+        try:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                sys.stderr.write("等顯卡：另一件低頻計算正在用，排在它後面\n")
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        except BaseException:
+            handle.close()
+            raise
+        self._lock = handle
 
     def _factorized(self, system: csr_matrix[np.complex128], loads: NDArray[np.complex128]) -> SinglePrecisionFactor:
         if self._closed:
@@ -152,6 +187,7 @@ class GpuSweep:
         a, b = system.astype(np.complex64), np.asfortranarray(loads.astype(np.complex64))
         if self._factor is None:
             factory = self._factory if self._factory is not None else _registered()[0]
+            self._take_card()
             try:
                 self._factor = factory(a, b)
                 self._factor.plan()
@@ -165,7 +201,7 @@ class GpuSweep:
             anchor = self._anchor
             if anchor is None or not (system.shape == anchor.shape and np.array_equal(system.indptr, anchor.indptr)
                                       and np.array_equal(system.indices, anchor.indices)):
-                raise ValueError("有限元素矩陣非零位置與錨定矩陣不同")
+                raise _PatternChanged("有限元素矩陣非零位置與錨定矩陣不同")
             self._factor.reset_operands(a=a, b=b)
         self._factor.factorize()
         return self._factor
@@ -175,19 +211,30 @@ class GpuSweep:
         if not loads:
             return []
         block = np.asfortranarray(np.stack([np.asarray(load, dtype=np.complex128) for load in loads], axis=1))
-        factor = self._factorized(system, block)
-        solution = np.asarray(factor.solve(), dtype=np.complex128).reshape(block.shape)
-        solution, steps = refine_to_limit(system, block, solution, factor, limit=self._limit,
-                                          frequency_hz=frequency_hz, names=[f"右側 {i}" for i in range(len(loads))])
+        try:
+            factor = self._factorized(system, block)
+            solution = np.asarray(factor.solve(), dtype=np.complex128).reshape(block.shape)
+            solution, steps = refine_to_limit(system, block, solution, factor, limit=self._limit,
+                                              frequency_hz=frequency_hz, names=[f"右側 {i}" for i in range(len(loads))])
+        except _PatternChanged:
+            raise
+        except (ValueError, OSError, MemoryError) as exc:
+            # 這三種在算這間房存圖那條會被當成「聲壓場沒算成」吞掉、改走一般算法；顯卡的錯要照實報出來。
+            raise FemDeviceUnavailable(f"顯卡計算失敗：{frequency_hz} Hz（{type(exc).__name__}: {exc}）") from exc
         self.refinement_steps.append(steps)
         return [np.ascontiguousarray(solution[:, i]) for i in range(len(loads))]
 
     def close(self) -> None:
-        """釋放顯卡資源；成功、失敗都由擁有者在區段結束時呼叫。"""
+        """釋放顯卡資源與顯卡鎖；成功、失敗都由擁有者在區段結束時呼叫。"""
         self._closed = True
-        if self._factor is not None:
-            factor, self._factor = self._factor, None
-            factor.free()
+        try:
+            if self._factor is not None:
+                factor, self._factor = self._factor, None
+                factor.free()
+        finally:
+            if self._lock is not None:
+                handle, self._lock = self._lock, None
+                handle.close()  # 關檔就放開 flock
 
 
 def open_sweep(anchor: csr_matrix[np.complex128], *, compute: runtime.FemCompute | None = None,

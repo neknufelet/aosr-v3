@@ -6,7 +6,9 @@
 """
 from __future__ import annotations
 
+import os
 import sys
+from pathlib import Path
 from typing import Literal
 
 from aosr import runtime
@@ -45,11 +47,19 @@ def prepare_fem_device() -> runtime.FemCompute:
     """
     compute = runtime.fem_compute()
     if compute.device == "gpu":
-        from aosr.config.fem_reduced import load_reduced_model_settings
-        from aosr.config.paths import config_path
         from aosr.physics.fem_full_gpu import nvmath_factor
         from aosr.physics.fem_sweep import use_gpu_factory
-        # 修正上限沿用建替身完整解那一格，不另立數字。
-        limit = load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
-        use_gpu_factory(nvmath_factor, max_relative_residual=limit)
+        use_gpu_factory(nvmath_factor, max_relative_residual=current_gpu_limit(), lock_path=gpu_lock_path())
     return compute
+
+
+def current_gpu_limit() -> float:
+    """顯卡修正的收解上限：沿用建替身完整解那一格（``fem_reduced.toml``），不另立數字。"""
+    from aosr.config.fem_reduced import load_reduced_model_settings
+    from aosr.config.paths import config_path
+    return load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
+
+
+def gpu_lock_path() -> Path:
+    """整台機器共用的顯卡鎖檔：固定放 /tmp（不跟 TMPDIR 走，網頁、搜尋、命令列開的行程才對得上同一個檔），一個使用者一個。"""
+    return Path("/tmp") / f"aosr-fem-gpu-{os.getuid()}.lock"
