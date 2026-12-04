@@ -61,6 +61,8 @@ from aosr.materials.scattering import MaterialScattering
 
 # 評分常數裡跟著 JAX 裝置變最後一位的欄（非長方形房間斜牆的固定材料；#1403 第四刀 e3 審查）。
 DEVICE_DEPENDENT_FIELDS: Final = ("fixed_normal", "fixed_late_alpha")
+# 評分常數裡刻意不進指紋的欄：斜牆照哪一面繼承散射，由方案檔雜湊與標頭 ``scattering_digests`` 守（審查 M1，見 objective_fingerprint）。
+FINGERPRINT_SKIPPED_FIELDS: Final = ("fixed_scattering_source",)
 LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v6"
 # 六類之前的低頻版（已有大峰代理項）：唯讀，接續與寫入拒收。
 LEGACY_LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v5"
@@ -432,7 +434,7 @@ def objective_fingerprint(constants: GradientObjectiveConstants | SixCategoryCon
         array = np.asarray(value)
         if name in PLAN_ONLY_FIELDS and array.size == 0:
             continue  # 長方體沒有斜牆：空欄不餵，指紋跟加欄之前一樣
-        if name == "fixed_scattering_source":
+        if name in FINGERPRINT_SKIPPED_FIELDS:
             # 斜牆照哪一面繼承散射（替-01）只由方案的形狀與斜牆材質決定（方案檔雜湊已守），只在那一面的材料自己帶散射時
             # 才改分數，那時標頭的 ``scattering_digests`` 不同；餵進來會讓沒有帶散射材料的切角房舊帳本無故被拒（審查 M1）。
             continue

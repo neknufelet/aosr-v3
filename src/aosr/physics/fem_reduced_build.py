@@ -84,8 +84,10 @@ class _Build:
     workers: int
     dense_threads: int | None = None
     done: int = 0
-    # 還沒併進基底的新快照；併進去就丟掉，只留個數（#1612：基底逐輪長大，不用留全部快照重做 SVD）。
+    # 還沒併進基底的新快照（#1612：基底逐輪長大，每輪只正交化新的）；``history`` 留全部快照，交出替身前收一次基底用
+    # （:meth:`GrowingSubspace.compressed`，逐批截斷多留的雜訊方向會讓替身變不準）。
     fresh: list[NDArray[np.complex128]] = field(default_factory=list)
+    history: list[NDArray[np.complex128]] = field(default_factory=list)
     snapshots: int = 0
     subspace: GrowingSubspace | None = None
     seen: set[Point2] = field(default_factory=set)
@@ -124,6 +126,7 @@ class _Build:
         with dense_blas_threads(self.dense_threads):
             start = time.perf_counter()
             directions = self.subspace.directions(self.fresh)
+            self.history.extend(self.fresh)
             self.fresh.clear()
             self.seconds["svd"] += elapsed_since(start)
             start = time.perf_counter()
@@ -313,10 +316,16 @@ class ReducedModelBuilder:
         self._build = self._basis = self._matrices = None
 
     def _finish(self, build: _Build, basis: NDArray[np.float64], matrices: ReducedMatrices, stop: str) -> ReducedModel:
+        # 補訓練接著用長大中的基底與小矩陣；交出去的替身收一次（:meth:`GrowingSubspace.compressed`），秩記收完的。
         self._build, self._basis, self._matrices, self.stop_reason = build, basis, matrices, stop
         operators, settings = self.operators, self.settings
+        assert build.subspace is not None
+        with dense_blas_threads(build.dense_threads):
+            start = time.perf_counter()
+            matrices = build.subspace.compressed(build.history)
+            build.seconds["svd"] += elapsed_since(start)
         ledger = BuildLedger(
-            full_solves=build.solves, snapshots=build.snapshots, rank=basis.shape[1],
+            full_solves=build.solves, snapshots=build.snapshots, rank=matrices.stiffness.shape[0],
             rounds=tuple(build.rounds), stop_reason=stop,
             seconds={**build.seconds, "total": elapsed_since(self.started)}, settings=settings)
         fixed_layers, fixed_impedances = fixed_fields(operators, self.axis)
