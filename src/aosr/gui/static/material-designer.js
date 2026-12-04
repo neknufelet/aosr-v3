@@ -8,6 +8,8 @@ let savedSnapshot;
 let uncertainCreate;
 // 送出 uncertainCreate 那一刻的草稿快照（#1257-c）：回覆遺失、之後找回那一筆時拿它當比對基準。
 let uncertainSnapshot;
+// 送出 uncertainCreate 那一次有沒有收到伺服器的回覆（5xx 之類的錯誤）：沒收到是斷線。找不回那一筆時照實講是哪一種（g2 B02 訊息）。
+let uncertainAnswered = false;
 // 打開的那一筆在材料庫檔裡的版本（清單每一筆帶 version）：改回同一筆時帶著（If-Match），別的分頁先改過就被擋，
 // 不拿這一頁的舊草稿蓋過去（Astra 補審 #1286 第 1 條）。新的一筆、複製出來的沒有版本。
 let openedVersion = null;
@@ -575,10 +577,12 @@ async function putConstruction(document, create, version = null) {
     uncertainCreate = structuredClone(document);
     // 送出那一刻的草稿快照：回覆遺失、之後找回這一筆時，比對基準就是它（#1257-c）。
     uncertainSnapshot = snapshot();
+    uncertainAnswered = false;
   } else unsureUpdates = [...earlier, structuredClone(document)];
   const guard = create ? {"If-None-Match": "*"} : version ? {"If-Match": version} : {};
   const reply = await api("/api/materials/" + encodeURIComponent(document.id), {method: "PUT",
     headers: {"Content-Type": "application/json", ...guard}, body: JSON.stringify(document)});
+  if (create) uncertainAnswered = true;
   if (reply.ok && !reply.body.material_id) throw new Error(reply.body.error || "沒有收到存檔回覆");
   if (reply.ok || (create && reply.status < 500)) uncertainCreate = null;
   // 被擋在「別的分頁改過」：這一次送的沒寫進去，拿掉；先前沒收到回覆的那幾份還沒核對過，留著等 changedElsewhere 核對。
@@ -652,7 +656,12 @@ async function recoverCreate() {
   uncertainCreate = null;
   // 上一次新增沒收到回覆、檔裡又找不到那一筆：可能根本沒寫進去，也可能寫進去了、別的分頁接著刪掉。分不出來就不默默再建一次
   // （Astra 補審 #1472 r1-5：修前照新增送出，把別分頁剛刪的建回來）；照講，人再按一次儲存才建。
-  if (missing) throw new Error("上一次儲存沒收到回覆，材料庫裡也沒有這一筆（可能沒存進去，也可能別的分頁刪掉了）；要建成一筆新的就再按一次儲存。");
+  // 換種類另存的（isNew 是 false）找不到的是複本、打開的那一筆還在；收到錯誤就講伺服器回了錯誤，不講沒收到回覆（g2 B02 訊息）。
+  if (missing) {
+    const lead = uncertainAnswered ? "上一次儲存時伺服器回了錯誤" : "上一次儲存沒收到回覆";
+    throw new Error(lead + (isNew ? "，材料庫裡也沒有這一筆（可能沒存進去，也可能別的分頁刪掉了）；要建成一筆新的就再按一次儲存。"
+      : "，另存的複本不在材料庫裡（可能沒存進去，也可能別的分頁刪掉了）；原本那一筆沒動，要再另存一份就再按一次儲存。"));
+  }
 }
 
 async function saveConstruction() {
