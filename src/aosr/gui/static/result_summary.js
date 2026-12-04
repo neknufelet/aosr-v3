@@ -280,7 +280,9 @@ function paneLow(pane) {
   const numbers = element("p", "rs-big");
   for (const key of ["low_frequency", "seats"]) {
     const figure = figures[key];
-    if (figure) numbers.append(element("span", "rs-cap", key === "low_frequency" ? "起伏 " : "座位差異 "), element("b", "", figure.value_text));
+    // 選了哪一支就印那一支自己的（4a-04）；舊結果沒有逐聲道那一格才退回兩聲道平均。
+    if (figure) numbers.append(element("span", "rs-cap", key === "low_frequency" ? "起伏 " : "座位差異 "),
+      element("b", "", figure.channels?.[first.role] ?? figure.value_text));
   }
   const lines = curves(first.view, (item) => item.role === first.role &&
     (item.receiver_role === "primary" || item.receiver_role === "surrounding"), 300);

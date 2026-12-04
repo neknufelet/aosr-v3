@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.quality_targets import QualityTargets
 from aosr.gui.result_view import ResultView
@@ -41,6 +41,9 @@ class SummaryFigure(BaseModel):
     target_text: str
     detail_text: str
     verdict: Verdict
+    # 低頻兩個數各聲道自己的值（聲道角色 → 字，量不到寫「量不到」）：結果頁低頻那一格選了哪一支就印那一支的
+    # （逐塊審主線第四步 Astra 高 4a-04：修前切左右只換曲線，兩個數一直是兩聲道平均）。其餘卡沒有，不寫出來。
+    channels: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class ResultSummary(BaseModel):
@@ -90,7 +93,18 @@ def _low_frequency_figure(result: SchemeResult, key: Literal["low_frequency", "s
     return SummaryFigure(key=key, category=QualityCategory.LOW_FREQUENCY_RESPONSE.value,
                          label="主位低頻起伏" if key == "low_frequency" else "座位間差異",
                          value_text="量不到" if value is None else f"{value:.1f} dB",
-                         target_text="", detail_text=detail, verdict="none")
+                         target_text="", detail_text=detail, verdict="none",
+                         channels=_channel_texts(result, payload, name))
+
+
+def _channel_texts(result: SchemeResult, payload: object, name: str) -> dict[str, str]:
+    """各聲道自己的那一個數（聲道角色 → 字）；沒有低頻評估是空的。"""
+    if not isinstance(payload, LowFrequencyResponsePayload):
+        return {}
+    roles = {channel.speaker_id: channel.role for channel in result.scheme.channel_group.channels}
+    return {str(roles.get(speaker.speaker_id, speaker.speaker_id)):
+            "量不到" if speaker.payload is None else f"{getattr(speaker.payload, name):.1f} dB"
+            for speaker in payload.evaluation.speakers}
 
 
 def _strongest(result: SchemeResult) -> ReflectionPath | None:
