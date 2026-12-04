@@ -215,6 +215,10 @@ def test_stored_fallback_opens_on_result_page(tmp_path: Path, result: SchemeResu
     gone = QualityCategory.TIMBRE_BALANCE if change == "target" else QualityCategory.CHANNEL_MATCHING
     assert gone not in shown and shown < {item.category for item in result.candidate.evaluations}
     assert loaded.shown_as_stored and "照存檔顯示" in loaded.note
+    # 只講看得到的事、不推斷原因（協調方 12-04）：這幾類現在的評分不認得。
+    label = "音色平衡" if change == "target" else "聲道匹配"
+    assert "這幾類現在的評分不認得，先不顯示：" in loaded.note
+    assert label in loaded.note.split("先不顯示：", 1)[1]
 
 def test_weight_change_reranks(tmp_path: Path, result: SchemeResult) -> None:
     registry = registry_change(tmp_path, 'name = "timbre_balance"\nvalue = 1.0',
