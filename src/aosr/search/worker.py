@@ -26,7 +26,7 @@ from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_freq
 from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT, PROGRAM_CHANGED_MARKER
 from aosr.config.compute_devices import stage_gpu_processes
-from aosr.reporting.fem_devices import GPU_SLOTS_VAR, FemStage, checked_fem_compute
+from aosr.reporting.fem_devices import FemStage, checked_fem_compute
 from aosr.runtime import FemCompute, child_process_env
 from aosr.search.run import CandidateJob, ComputedCandidate, ComputeFailed, IdentityChanged
 from aosr.search.store import JSON_SUFFIX, SearchIdentity, SearchStore
@@ -243,9 +243,6 @@ class SubprocessCompute:
 
     def _spawn(self, command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
         env = child_process_env(threads=1, fem=self._child_fem())
-        if self.fem is not None and self.fem.device == "gpu":
-            # 子行程照這一格決定自己用第幾個顯卡位子（同時上卡的不超過規定表那一格，#1672）。
-            env[GPU_SLOTS_VAR] = str(self._card_processes())
         with stderr_path.open("wb") as stderr:
             return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
                                     env=env, start_new_session=True,
@@ -291,8 +288,15 @@ class SubprocessCompute:
         commands = tuple((*self.slice_runner, *(str(path) for path in schemes),
                           "--slice", str(index), "--slices", str(count), "--out", str(part),
                           "--capabilities", str(self.capabilities_path.resolve()),
-                          "--engine-commit", self.engine_commit) for index, part in enumerate(parts))
+                          "--engine-commit", self.engine_commit, *self._gpu_slots_arguments())
+                         for index, part in enumerate(parts))
         return parts, commands
+
+    def _gpu_slots_arguments(self) -> tuple[str, ...]:
+        """顯卡准好幾支同時上卡時，告訴分片子行程有幾個位子（它照這個挑自己的顯卡鎖，#1672）；一個位子不寫，命令跟以前一樣。"""
+        if self.fem is None or self.fem.device != "gpu" or self._card_processes() == 1:
+            return ()
+        return ("--gpu-slots", str(self._card_processes()))
 
     def _plan_parts(self, jobs: Sequence[CandidateJob], max_workers: int,
                     observe: Callable[[Sequence[CandidateJob], int, _Slice | None], None] | None

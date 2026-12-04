@@ -41,8 +41,10 @@ def in_process_fem_compute(stage: FemStage) -> str | None:
                                chosen_cpu=compute.device == "cpu")
 
 
-def prepare_fem_device() -> runtime.FemCompute:
+def prepare_fem_device(*, gpu_slots: int = 1) -> runtime.FemCompute:
     """計算入口開算前叫一次：選了顯卡就把真的顯卡分解器登記給 :mod:`aosr.physics.fem_sweep`。
+
+    ``gpu_slots`` 是開分片的父行程在命令列寫的「這一段同時准幾支上卡」（規定表 gpu_processes，#1672）；別的入口一個位子。
 
     顯卡那一支（:mod:`aosr.physics.fem_full_gpu`）在這裡才載入：它帶著選用依賴 nvmath，不能進物理身分的閉包。
     """
@@ -51,7 +53,7 @@ def prepare_fem_device() -> runtime.FemCompute:
         from aosr.physics.fem_full_gpu import nvmath_factor
         from aosr.physics.fem_sweep import use_gpu_factory
         use_gpu_factory(nvmath_factor, max_relative_residual=current_gpu_limit(),
-                        refinement_target=current_gpu_target(), lock_path=gpu_lock_path())
+                        refinement_target=current_gpu_target(), lock_path=gpu_lock_path(slots=gpu_slots))
     return compute
 
 
@@ -68,26 +70,23 @@ def current_gpu_target() -> float:
     return load_precision_contracts(default_precision_contracts_path())["fem_gpu_refinement_target"].value
 
 
-# 開分片的父行程寫給子行程：這一段同時准幾支上卡（規定表 gpu_processes，#1672）。沒寫＝1，跟以前一樣只有一個位子。
-GPU_SLOTS_VAR = "AOSR_FEM_GPU_SLOTS"
 # 這支行程佔住的位子（保留鎖開著直到行程結束，別支就挑別的位子）；同一支行程只挑一次。
 _RESERVED: list[tuple[TextIO, int]] = []
 
 
-def gpu_lock_path(*, directory: Path = Path("/tmp")) -> Path:
+def gpu_lock_path(*, slots: int = 1, directory: Path = Path("/tmp")) -> Path:
     """整台機器共用的顯卡鎖檔：固定放 /tmp（不跟 TMPDIR 走，網頁、搜尋、命令列開的行程才對得上同一個檔），一個使用者一個。
 
-    父行程准同時好幾支上卡時（環境 ``AOSR_FEM_GPU_SLOTS``＞1），每支行程開算前先佔一個位子（第 k 個位子的保留鎖，
+    父行程准同時好幾支上卡時（``slots``＞1，分片命令列 ``--gpu-slots``），每支行程開算前先佔一個位子（第 k 個位子的保留鎖，
     不等、佔不到就試下一個），顯卡鎖用那個位子的檔：同時上卡的行程不超過位子數，每個位子仍一次一支。
     第 0 個位子就是原本那一個鎖檔，網頁算這間房、建替身這些只有一個位子的照舊跟它排隊。位子全滿（不該發生）就用第 0 個、照順序等。
     ``directory`` 只給考卷換地方，不碰這台機器真的鎖。
     """
     base = f"aosr-fem-gpu-{os.getuid()}"
-    slots = os.environ.get(GPU_SLOTS_VAR, "1")
-    if not slots.isdigit() or int(slots) < 1:
-        raise ValueError(f"顯卡位子數看不懂：{GPU_SLOTS_VAR}={slots!r}")
-    if int(slots) > 1:
-        slot = _RESERVED[0][1] if _RESERVED else _reserve(directory, base, int(slots))
+    if slots < 1:
+        raise ValueError(f"顯卡位子數至少一個：{slots}")
+    if slots > 1:
+        slot = _RESERVED[0][1] if _RESERVED else _reserve(directory, base, slots)
         if slot:
             return directory / f"{base}-{slot}.lock"
     return directory / f"{base}.lock"
