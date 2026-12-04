@@ -27,11 +27,7 @@ OWN_WALLS_PREFIX = "own-walls:"
 
 
 def _material_text(material: SurfaceMaterial) -> str:
-    return _json_text(material.model_dump(mode="json"))
-
-
-def _json_text(value: dict[str, object]) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(material.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def _constant_text(value: float) -> str:
