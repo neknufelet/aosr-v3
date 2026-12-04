@@ -133,10 +133,11 @@ window.LEAVE_WAIT_MS = 10000;
     const url = new URL(link.href, location.href);
     if (url.pathname !== "/" && url.pathname !== "/search-start" && url.pathname !== "/room-model") return;
     if (url.pathname === "/" && location.pathname === "/") return;  // 輸入頁上換 01／03／04 不換頁（input_steps.js）
-    const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
-    const name = opened || new URLSearchParams(location.search).get("scheme");
-    if (!name) return;
-    url.searchParams.set("scheme", name);
+    // 輸入頁看開著的那一份（openedId）：刪光方案進空畫面時它是 null，表單那一份（scheme）卻還記著刪掉那一份的代號；
+    // 別頁看網址。取不到名字也要把上一次按下時改寫進連結的那一格拿掉（第五步 5a agy N7：修前帶著已刪的那一份走）。
+    const name = typeof openedId !== "undefined" ? openedId : new URLSearchParams(location.search).get("scheme");
+    if (name) url.searchParams.set("scheme", name);
+    else url.searchParams.delete("scheme");
     link.href = url.pathname + url.search;
   }
   document.addEventListener("click", withScheme, true);
