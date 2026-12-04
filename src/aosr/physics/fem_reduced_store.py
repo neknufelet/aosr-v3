@@ -62,16 +62,46 @@ def _check_arrays(arrays: Mapping[str, NDArray[np.generic]], sources: int, recei
 
 def publish_exclusive(target: Path, data: bytes) -> None:
     """寫一份正式檔、不覆寫既有的：先在同一個資料夾把整份寫進暫存檔並落盤，再用硬連結一步發布成正式檔名
-    （已存在就 :class:`FileExistsError`），成敗都刪暫存檔。寫到一半中斷（磁碟滿、行程被砍）不會留下半份正式檔。"""
+    （已存在就 :class:`FileExistsError`），成敗都刪暫存檔，發布後資料夾也落盤。寫到一半中斷（磁碟滿、行程被砍）
+    不會留下半份正式檔。檔案系統不給硬連結時改走 :func:`_publish_by_rename`（3c 6 補）。"""
     temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
     try:
         with temporary.open("xb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        target.hardlink_to(temporary)
+        try:
+            target.hardlink_to(temporary)
+        except FileExistsError:
+            raise
+        except (OSError, NotImplementedError):
+            _publish_by_rename(temporary, target)
+        _fsync_directory(target.parent)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _publish_by_rename(temporary: Path, target: Path) -> None:
+    """沒有硬連結的退路：先獨占建一個空的正式檔名佔住（已存在就 :class:`FileExistsError`、不覆寫），再把寫好的暫存檔
+    整份換名蓋上去。換名失敗就收掉自己佔的空檔；只有行程恰好在佔名與換名之間被砍，才會留下一個空的正式檔。"""
+    os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
+    try:
+        temporary.replace(target)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def _fsync_directory(directory: Path) -> None:
+    """發布後把資料夾落盤，斷電後新檔名才確定在；沒有資料夾開檔旗標的系統（Windows）跳過。"""
+    flag = getattr(os, "O_DIRECTORY", None)
+    if flag is None:
+        return
+    descriptor = os.open(directory, os.O_RDONLY | flag)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def manifest_path(npz_path: Path) -> Path:
@@ -236,7 +266,8 @@ def _ledger_document(ledger: BuildLedger) -> dict[str, object]:
 def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
     """寫 npz 與 manifest，回 manifest 路徑。
 
-    陣列 dtype 或形狀不合（見 :func:`_required`）、或兩個檔有任何一個已經在，就在寫任何東西之前報錯，不覆寫。
+    陣列 dtype 或形狀不合（見 :func:`_required`）、或兩個檔有任何一個已經在，就在寫任何東西之前報錯，不覆寫；
+    只有 npz、沒有 manifest 是上一次沒做完，先清掉那份 npz 再寫（3c 6 補）。
     """
     target = manifest_path(npz_path)
     arrays: dict[str, NDArray[np.generic]] = {
@@ -255,6 +286,9 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
         if fixed.dtype != _FLOAT or fixed.shape != (len(model.fixed_layers), rank, rank):
             raise ValueError(f"替身陣列 fixed_boundary 必須是 {_FLOAT} {(len(model.fixed_layers), rank, rank)}")
         arrays["fixed_boundary"] = np.ascontiguousarray(fixed)
+    if npz_path.exists() and not target.exists():
+        # npz 已發布、manifest 還沒發布之間行程被砍（3c 6 補）：沒有 manifest 的 npz 讀不進來、沒有收據指得到，是沒做完，清掉重做。
+        npz_path.unlink()
     for path in (npz_path, target):
         if path.exists():
             raise FileExistsError(f"替身檔已存在，不覆寫：{path}")
