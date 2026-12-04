@@ -11,9 +11,12 @@ from typing import cast
 
 import pytest
 
+from aosr.config.capabilities import CapabilityTable
+from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.material_gradient import MOUNT_RIGID, load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gradient import cli, fixed_candidates, run, surrogate_build
+from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import parse_ranges
 from aosr.gradient.surrogate_fixed_checks import configuration_document, configuration_sha256
 from tests.engine.test_material_gradient_max_depth import PRESET, _kept
@@ -50,13 +53,13 @@ def test_build_checks_the_candidates_on_the_projected_start(monkeypatch: pytest.
                                    allowed={"x0": ("fixed:panel",)}, table=(), code_identity="c" * 64, ranges=ranges)
     job = SimpleNamespace(start=start, scheme=SimpleNamespace(scene=SimpleNamespace(density_kg_m3=1.2, sound_speed_m_s=343.0)),
                           materials=SimpleNamespace(settings=settings))
-    surrogate_build._configurations(cast(surrogate_build._Run, job), (50.0,), cast(object, None), cast(object, None))  # type: ignore[arg-type]
+    surrogate_build._configurations(cast(surrogate_build._Run, job), (50.0,), cast(CapabilityTable, None), cast(DirectivityDefaults, None))
     assert seen == {"ranges": ranges, "ranged": frozenset({"x0"})}
 
 
-def _document(**ranges: object) -> dict[str, object]:
+def _document(ranges: dict[str, dict[str, ZoneRange]] | None = None) -> dict[str, object]:
     return configuration_document(presets=(PRESET,) * 6, mount=MOUNT_RIGID, fixed_surfaces={}, max_depths={},
-                                  allowed={"x0": ("fixed:panel",)}, scene_json="{}", **ranges)  # type: ignore[arg-type]
+                                  allowed={"x0": ("fixed:panel",)}, scene_json="{}", ranges=ranges)
 
 
 def test_ranges_enter_the_start_configuration_only_when_given() -> None:

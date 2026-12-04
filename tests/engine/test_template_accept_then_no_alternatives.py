@@ -12,6 +12,7 @@ from typing import cast
 
 import pytest
 
+from aosr.config.material_gradient import MaterialGradientSettings
 from aosr.gradient import template_ledger, template_segment
 from aosr.gradient.template_ledger import TemplateDecision, TemplateOutcome, TemplateRow
 from aosr.gradient.template_rounds import TEMPLATE_STOP_NO_ALTERNATIVES, TemplateContext, TemplateRoundResult
@@ -39,4 +40,4 @@ def test_accepting_into_a_point_with_nothing_to_swap_ends_the_segment(monkeypatc
     row = cast(TemplateRow, SimpleNamespace(stop_reason=reason, round=0, surfaces=(("x0", "glass_wool_48k_50mm"),)))
     template_ledger._check_stop_reason("第 1 輪", row, decision, ())
     settings = SimpleNamespace(templates=LIMITS, candidates=SimpleNamespace(improvement_threshold=0.05))
-    template_ledger._check_settings("第 1 輪", row, decision, 0, 10.0, settings, {})  # type: ignore[arg-type]
+    template_ledger._check_settings("第 1 輪", row, decision, 0, 10.0, cast(MaterialGradientSettings, settings), {})
