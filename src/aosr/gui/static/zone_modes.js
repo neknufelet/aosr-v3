@@ -253,8 +253,9 @@ function prepareZoneDesignSave(name) {
     payload: () => ({settings: design,
                      version: zoneDesignVersion.name === name && zoneDesignVersion.version ? zoneDesignVersion.version : null}),
     finish: saved => {
-      zoneDesignWritten(mark);
+      // 先比方案換了沒，才記「存好了」：換開了別份，晚到的回覆不准把那一份記成存好（agy 工作筆記第 1 條）。
       if (generation !== zoneDesignGeneration) return;
+      zoneDesignWritten(mark);
       if (JSON.stringify(zoneDesign) === sent) {
         // 存好換上的這一份只差名字（自動存成新的一份）與整理過的寫法，不算「下一個改動」：「清掉這一面」的復原照留（審查 #1443 復原那一條）。
         window.swapZoneDesignKeepingClearUndo(design);
