@@ -336,3 +336,35 @@ def test_failed_base_uses_nearest_successful_ancestor_not_fallback() -> None:
         return subject.nearest_success([sha], rows[:1], 'main')
     assert subject.resolve_snapshot({'before': base}, reader, nowhere) == subject.fallback(
         base, '起點連祖先共 1 顆主線提交都沒有已完成而且成功的主線驗證')
+
+
+def test_head_start_shard_starts_loaded_and_gets_fewer_seconds(tmp_path: Path) -> None:
+    """先帶秒數起跑的那片，分到的考卷秒數就少那麼多；沒帶的時候跟原本一樣。"""
+    registry = replace(registry_at(tmp_path), groups=())
+    weights = dict.fromkeys(FILES, 10.0)
+    plain = subject.assign(FILES, registry, weights)
+    assert sorted(plain.values()).count('shard-a') == 2
+    loaded = subject.assign(FILES, replace(registry, head_start=(('shard-a', 15.0),)), weights)
+    assert sorted(loaded.values()).count('shard-a') == 1
+    totals = {shard: 15.0 * (shard == 'shard-a') + 10.0 * list(loaded.values()).count(shard) for shard in registry.shards}
+    assert max(totals.values()) - min(totals.values()) <= 10.0
+    assert set(loaded) == set(FILES)
+
+
+def test_head_start_is_ignored_on_whole_run_fallback(tmp_path: Path) -> None:
+    """退回路徑雜湊時不看先帶的秒數：同一份退回快照，有沒有 head_start 分法都一樣。"""
+    registry = registry_at(tmp_path)
+    snapshot = subject.fallback('0' * 40, '讀不到')
+    assert subject.from_snapshot(FILES, replace(registry, head_start=(('shard-a', 99.0),)), snapshot) == \
+        subject.from_snapshot(FILES, registry, snapshot)
+
+
+def test_head_start_ties_still_break_on_file_count_then_name(tmp_path: Path) -> None:
+    """先帶的秒數剛好等於別片的負載時，照原本的平手規則：先比檔數、再比片名；登記簿讀進來的跟直接給的一樣。"""
+    from tests.test_verify_shards import REGISTRY
+    registry = load_registry(write_registry(tmp_path, REGISTRY + '[head_start]\nshard-a = 10\n'))
+    assert registry.head_start == (('shard-a', 10.0),)
+    files = FILES[:3]
+    assigned = subject.assign(files, replace(registry, groups=()), dict.fromkeys(files, 10.0))
+    # 第一檔：a 起跑就 10，b 是 0，給 b；第二檔：兩片都 10 秒平手，a 0 檔、b 1 檔，檔數少的 a 拿；第三檔：b 10 秒比 a 20 秒少，給 b。
+    assert assigned == {FILES[0]: 'shard-b', FILES[1]: 'shard-a', FILES[2]: 'shard-b'}
