@@ -415,13 +415,18 @@ def test_receipt_refuses_seat_moved_since_the_build(
     path = tmp_path / "rom.npz"
     save_reduced(model, path)
     moved = _moved(_receivers(operators), FIRST_SEAT)
-    with pytest.raises(ValueError, match="座位"):
+    with pytest.raises(ValueError, match="建模時"):
         save_validation_receipt(path, dataclasses.replace(holdout_report, receiver_points=moved), rulers=RULERS,
                                 seconds=VALIDATION_SECONDS)
     assert not receipt_path(path).exists()
     x, y, z = (float.fromhex(value) for value in moved[FIRST_SEAT])
     elsewhere = dataclasses.replace(operators, receiver_points={**operators.receiver_points, FIRST_SEAT: Point(x, y, z)})
-    with pytest.raises(ValueError, match="座位"):
-        report = validate_reduced(model, elsewhere, HOLDOUT[:1])
+    with pytest.raises(ValueError, match="建模時") as refused:
+        validate_reduced(model, elsewhere, HOLDOUT[:1])
+    message = str(refused.value)  # G戊 Fable L4：給人看的是十進位公尺，不是 float.hex
+    assert "請重建替身" in message and "公尺" in message and "0x" not in message, message
+    # 驗證那一關擋住之後，收據這一關也要自己擋得住：拿沒記建模座標的同一份替身在新位置真的驗完，報告交給收據。
+    report = validate_reduced(dataclasses.replace(model, source_points=None, receiver_points=None), elsewhere, HOLDOUT[:1])
+    with pytest.raises(ValueError, match="建模時"):
         save_validation_receipt(path, report, rulers=RULERS, seconds=VALIDATION_SECONDS)
     assert not receipt_path(path).exists()

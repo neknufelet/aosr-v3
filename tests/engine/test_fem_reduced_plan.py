@@ -30,7 +30,7 @@ from aosr.physics import fem_reduced as reduced
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
 from aosr.physics.fem_helmholtz import Impedance, P2Operators
 from aosr.physics.fem_reduced_boundary import boundary_patches
-from aosr.physics.fem_reduced_build import STOP_CANDIDATES_EXHAUSTED, _Build, build_reduced_model
+from aosr.physics.fem_reduced_build import STOP_CANDIDATES_EXHAUSTED, STOP_RESIDUAL_MET, _Build, build_reduced_model
 from aosr.physics.fem_reduced_check import validate_reduced, within_reduced_contract
 from aosr.physics.fem_reduced_receipt import (
     HoldoutRulers, ReducedModelNotValidated, Ruler, load_validated_reduced, save_validation_receipt,
@@ -430,3 +430,26 @@ def test_ledger_rounds_without_singular_flag_read_as_not_singular(tmp_path: Path
     document = json.loads(manifest_path(path).read_text(encoding="utf-8"))
     assert all("singular" not in item for item in document["ledger"]["rounds"]), document["ledger"]
     assert load_reduced(path).ledger.rounds == model.ledger.rounds
+
+
+def test_round_with_singular_candidate_does_not_stop_as_residual_met(monkeypatch: pytest.MonkeyPatch) -> None:
+    """G戊 Fable L1：候選點的降階系統奇異、但載重剛好相容時，最小平方解的殘差可以落在停止值內；這時記「殘差達標」收尾，
+    替身在那個訓練點照樣解不出來（執行時 np.linalg.solve 拋 LinAlgError）。有奇異候選的那一輪不准以殘差達標收尾，
+    照其他出口走：還有預算就把奇異那點補進快照。這裡在量殘差那一層手造「50 Hz 奇異、殘差 0」，其餘候選殘差也是 0。"""
+    singular_point = (0, 2)
+
+    def compatible(build: _Build, basis: NDArray[np.float64], matrices: reduced.ReducedMatrices,
+                   point: tuple[int, int]) -> float:
+        if point == singular_point:
+            build.singular.add(point)
+        return 0.0
+
+    monkeypatch.setattr(_Build, "residual", compatible)
+    settings = SETTINGS.model_copy(update={"initial_impedance_count": 1, "initial_frequency_count": 1,
+                                           "candidates_per_round": 2, "batch": 1, "max_full_solves": 3})
+    ledger = build_reduced_model(_two_unknown_operators(), (25.0, 49.0, 50.0), [dict.fromkeys(Wall.all(), 800.0)],
+                                 settings=settings, dense_threads=1).ledger
+    first = ledger.rounds[0]
+    assert first.singular and first.max_residual <= settings.stop_residual, first
+    assert first.solved == 1 and ledger.full_solves == 2, ledger  # 第一輪不准收尾，奇異那點要補
+    assert ledger.stop_reason == STOP_RESIDUAL_MET and not ledger.rounds[-1].singular, ledger

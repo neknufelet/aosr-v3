@@ -349,15 +349,18 @@ def test_publish_without_hard_links_still_exclusive(model: ReducedModel, holdout
                                                     operators: FullOperators, tmp_path: Path,
                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     """3c 6 補：檔案系統不支援硬連結（``os.link`` 拋 OSError）時，四份正式檔照樣寫得成、不留暫存檔；
-    已存在的正式檔照樣不覆寫、內容不動。"""
+    已存在的正式檔照樣不覆寫、內容不動。換掉的 ``os.link`` 要真的被叫到（四份各一次），不然考的不是退路。"""
+    links: list[tuple[object, ...]] = []
 
     def no_links(*args: object, **kwargs: object) -> None:
+        links.append(args)
         raise OSError(errno.EPERM, "Operation not permitted")
 
     monkeypatch.setattr(os, "link", no_links)
     path = tmp_path / "rom.npz"
     _saved(model, holdout_report, path)
     store.save_operators_stamp(path, operators, rulers=RULERS)
+    assert len(links) == 4, links
     names = (path.name, store.manifest_path(path).name, receipt_path(path).name, store.operators_path(path).name)
     assert sorted(item.name for item in tmp_path.iterdir()) == sorted(names)
     assert load_validated_reduced(path, rulers=RULERS).physics_identity == model.physics_identity
@@ -387,6 +390,42 @@ def test_directory_sync_failure_does_not_strand_published_files(model: ReducedMo
     store.save_operators_stamp(path, operators, rulers=RULERS)
     assert load_validated_reduced(path, rulers=RULERS).physics_identity == model.physics_identity
     assert store.load_operators_stamp(path)["operators_digest"] == reduced.operators_digest(operators)
+
+
+@pytest.mark.parametrize("failure", ("interrupt", "temporary_cleanup"))
+def test_failure_after_manifest_published_leaves_retry_open(model: ReducedModel, tmp_path: Path,
+                                                            monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    """G戊 Fable M1：manifest 已經用硬連結發布之後才出事——替資料夾落盤時按了 Ctrl-C（KeyboardInterrupt），或收暫存檔時
+    拋 OSError——save_reduced 只收掉 npz、留下 manifest，之後每次重試都撞「替身檔已存在，不覆寫」。
+    出事之後不准只剩其中一份；中斷的那次報錯可以，但同一路徑重試要寫得成、讀得回。"""
+    path = tmp_path / "rom.npz"
+    manifest = store.manifest_path(path)
+    if failure == "interrupt":
+        original_sync = store._fsync_directory
+
+        def interrupted(directory: Path) -> None:
+            if manifest.exists():  # manifest 已發布，正在替資料夾落盤
+                raise KeyboardInterrupt
+            original_sync(directory)
+
+        monkeypatch.setattr(store, "_fsync_directory", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            store.save_reduced(model, path)
+    else:
+        original_unlink = Path.unlink
+
+        def unlink(self: Path, missing_ok: bool = False) -> None:
+            if self.name.startswith(f".{manifest.name}.") and self.name.endswith(".tmp"):
+                raise OSError(errno.EBUSY, "Device or resource busy")
+            original_unlink(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", unlink)
+        store.save_reduced(model, path)  # 正式檔已整份發布；暫存檔收不掉不算這次沒寫成
+    monkeypatch.undo()
+    assert path.exists() == manifest.exists(), sorted(item.name for item in tmp_path.iterdir())
+    if not manifest.exists():
+        store.save_reduced(model, path)
+    assert store.load_reduced(path).ledger == model.ledger
 
 
 def test_operators_digest_without_physics_identity_is_refused(model: ReducedModel, holdout_report: ValidationReport,
