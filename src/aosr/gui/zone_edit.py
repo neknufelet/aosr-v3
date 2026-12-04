@@ -92,12 +92,14 @@ class ZoneCut(BaseModel):
 
 
 class ZoneCutError(ValueError):
-    """切不下去：白話原因；``thin`` 是補滿後太窄的那幾條（給畫面用紅虛線標出位置）。"""
+    """切不下去：白話原因；``thin`` 是補滿後太窄的那幾條、``outside`` 是框外會被換掉材料或做法的那幾塊（兩種都給畫面用
+    紅虛線標出位置；鏡像那一邊只把 ``thin`` 當成「放不下」，第五步複審 M6）。"""
 
-    def __init__(self, message: str, problems: Sequence[str] = (), thin: Sequence[Box] = ()) -> None:
+    def __init__(self, message: str, problems: Sequence[str] = (), thin: Sequence[Box] = (), outside: Sequence[Box] = ()) -> None:
         super().__init__(message)
         self.problems = tuple(problems) or (message,)
         self.thin = tuple(thin)
+        self.outside = tuple(outside)
 
 
 def zone_cut_defaults() -> dict[str, object]:
@@ -289,7 +291,7 @@ def _refuse_outside_changes(wall: str, result: FillResult, rectangles: Sequence[
                                 f"換成「{new_source}」的材料或做法（舊的分界離新框不到最小邊 {MIN_SIDE_M:g} 公尺，切不出那一條）；"
                                 f"請把框邊對齊舊的分界，或離開至少 {MIN_SIDE_M:g} 公尺")
     if problems:
-        raise ZoneCutError("；".join(problems), problems, marked)
+        raise ZoneCutError("；".join(problems), problems, outside=marked)
 
 
 def _inherited(result: FillResult, rectangles: Sequence[MaterialBox],
@@ -717,7 +719,7 @@ async def zone_cut(request: Request) -> Response:
         return JSONResponse(cut_wall(body.scheme, body.wall, body.boxes, body.zone_settings))
     except ZoneCutError as exc:
         return JSONResponse({"error": str(exc), "problems": [{"text": text} for text in exc.problems],
-                             "thin": [{"u_m": list(box.u_m), "v_m": list(box.v_m)} for box in exc.thin]},
+                             "thin": [{"u_m": list(box.u_m), "v_m": list(box.v_m)} for box in (*exc.thin, *exc.outside)]},
                             status_code=400)
 
 

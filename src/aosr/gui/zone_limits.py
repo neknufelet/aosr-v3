@@ -441,6 +441,7 @@ def _saved_depth_problems(material: ComparisonMaterial, cap: DepthCap, blocked: 
         return [_board_unknown(cap)]
     if fit.material_m is None:
         reason = ("這一區存的是固定阻抗，從阻抗值看不出加貼厚度" if isinstance(material, (ConstantImpedance, float))
+                  else "這一區存的是型錄表面，只有吸音數字、看不出施工多厚" if catalog_stand_in(material)
                   else "看不出這一區現在的材料有多深")
         first = f"原方案比不了（{blocked}），先把上面「原方案」清掉或重選，再" if blocked else "請"
         return [Problem(code="depth_unknown", level="red",

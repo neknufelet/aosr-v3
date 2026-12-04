@@ -391,3 +391,20 @@ def test_a_new_backing_records_the_original_scheme_scattering_not_the_old_record
                          "backing_wall": got["backing_wall"], "backing_scattering": OLD_SCATTER}]}
     back = cast(list[Doc], gui.call("POST", "/api/zone-material/batch", body)["changes"])[0]
     assert back["backing_scattering"] == BEFORE_SCATTER, back
+
+
+def test_a_picked_construction_moved_to_the_back_keeps_its_record(tmp_path: Path) -> None:
+    """第五步複審 H1（agy 5B-01 的另一條路）：這一區之前選上去的是自己的裸構造（設計設定記 picked_entry）、再換到背後：
+    換背後的回覆要帶著那一筆紀錄，換回原牆時才回「看不出原牆」；修前背後那一步不回紀錄、網頁拿掉，換回來回 unwrapped、
+    那一塊被記成用初始材質，深度上限與基準都繞過。"""
+    gui = _Gui(tmp_path)
+    gui.call("PUT", "/api/materials/panel", construction(id="panel", label="自編裸構造"))
+    document = _room()
+    picked = gui.change(document, choice="fixed", material_id="panel")
+    assert picked["picked_entry"] == "panel", picked
+    _front(document)["material"] = picked["material"]
+    back = gui.change(document, choice="backing", material_id=VPR, picked_entry="panel")
+    assert back["origin"] == "unknown" and back.get("picked_entry") == "panel", back
+    _front(document)["material"] = back["material"]
+    again = gui.change(document, choice="original", backing_wall=back["backing_wall"], picked_entry=back["picked_entry"])
+    assert again["origin"] == "unknown", again

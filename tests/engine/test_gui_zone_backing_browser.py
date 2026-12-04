@@ -476,3 +476,34 @@ def test_a_picked_construction_with_a_layer_on_it_keeps_the_layer_when_search_is
         saved = cast(dict[str, dict[str, object]], settings[ZONE[0]])[ZONE[1]]
         assert saved["mode"] == "fixed" and saved["picked_entry"] == "picked_panel"
         assert materials[ZONE[0]][ZONE[1]] == mounted
+
+
+def test_a_picked_construction_is_not_moved_behind_a_backing(tmp_path: Path, browser: Browser) -> None:
+    """第五步複審 H1（agy 5B-01 的另一條路）：這一區是之前選上去的裸構造（記著選料代號）。改成最佳化材料、背後換 VPR：伺服器
+    回了選料紀錄、看不出原牆，這一區不改、說一句（修前換背後那一步不回紀錄，網頁照換，裸構造被記成背後換之前的原牆，
+    之後換回來就當原牆、深度上限與基準都繞過）。"""
+    entry = construction("rigid", id="picked_panel", label="自編硬背板")
+    surface = fixed_surface(TypeAdapter(LibraryEntry).validate_python(entry))
+    assert surface is not None
+    panel = cast(dict[str, object], surface.model_dump(mode="json"))
+    design: dict[str, object] = {"schema_version": "aosr.zone_design.v1", "scheme_id": SAMPLE,
+              "zones": {ZONE[0]: {ZONE[1]: {"mode": "fixed", "picked_entry": "picked_panel"}}}}
+    _prepare(tmp_path, design)
+    path = tmp_path / "schemes" / f"{SAMPLE}.json"
+    scheme = json.loads(path.read_text(encoding="utf-8"))
+    zone, = [item for item in scheme["scene"]["surface_zones_by_wall"][ZONE[0]] if item.get("id") == ZONE[1]]
+    zone["material"] = panel
+    path.write_text(json.dumps(scheme), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/picked_panel", data=entry).ok
+        _open_search_panel(page)
+        page.locator("#zone-panel-backing-pick").select_option(VPR)
+        page.locator("#zone-panel-depth").fill("25")
+        page.locator("#zone-panel-apply").click()
+        expect(page.locator("#zone-page")).to_contain_text("是之前選上去的")
+        _leave_and_save(page)
+        settings, materials = _stored(tmp_path)
+        saved = cast(dict[str, dict[str, object]], settings[ZONE[0]])[ZONE[1]]
+        assert saved["mode"] == "fixed" and saved["picked_entry"] == "picked_panel" and "backing_entry" not in saved, saved
+        assert materials[ZONE[0]][ZONE[1]] == panel

@@ -54,7 +54,8 @@ def test_moving_a_box_edge_does_not_change_the_material_outside_both_boxes() -> 
     with pytest.raises(ZoneCutError, match="框外 u 2.000–4.000、v 2.000–2.100") as caught:
         _cut(document, 2.1)
     assert upper in str(caught.value)
-    (marked,) = caught.value.thin
+    (marked,) = caught.value.outside
+    assert caught.value.thin == (), "框外會被換掉的那一塊不是窄條：鏡像那一邊不准把它當成放不下（第五步複審 M6）"
     assert marked.u_m == pytest.approx((2.0, 4.0)) and marked.v_m == pytest.approx((2.0, 2.1))
 
 

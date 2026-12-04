@@ -46,8 +46,9 @@
       const select = document.createElement("select");
       select.dataset.layer = layer.name;
       const groups = new Map();
-      // 只列這一層那一種面用得上的（伺服器同一把擋；Astra 5-04：只鋪地板的不列在天花那一層）。造型層不限。
-      data.choices.filter((choice) => !layer.face || !choice.faces || choice.faces.includes(layer.face)).forEach((choice) => {
+      // 只列這一層每一種面都用得上的（伺服器同一把擋；Astra 5-04：只鋪地板的不列在天花那一層；地板天花畫在同一層的要兩種都能用）。
+      // 造型層不限。
+      data.choices.filter((choice) => !layer.faces || !choice.faces || layer.faces.every((face) => choice.faces.includes(face))).forEach((choice) => {
         if (!choice.group) { select.add(new Option(choice.label, choice.key)); return; }
         if (!groups.has(choice.group)) {
           const group = document.createElement("optgroup");

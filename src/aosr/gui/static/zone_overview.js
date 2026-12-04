@@ -872,7 +872,8 @@ async function applyMethod(items, method, written = () => {}) {
         body: JSON.stringify({scheme: document_, original_scheme_id: zoneDesign?.original_scheme_id ?? null,
           changes: changes.map(change => ({...change, picked_entry: zoneSetting(change.wall, change.zone).picked_entry ?? null,
             ...(zoneSetting(change.wall, change.zone).replaced_entry ? {replaced_entry: zoneSetting(change.wall, change.zone).replaced_entry} : {}),
-            ...(zoneSetting(change.wall, change.zone).mounted_wall_scattering ? {mounted_wall_scattering: zoneSetting(change.wall, change.zone).mounted_wall_scattering} : {})}))})}));
+            ...(zoneSetting(change.wall, change.zone).mounted_wall_scattering ? {mounted_wall_scattering: zoneSetting(change.wall, change.zone).mounted_wall_scattering} : {}),
+            ...(zoneSetting(change.wall, change.zone).kept_wall ? {kept_wall: true} : {})}))})}));
       if (generation !== zoneDesignGeneration) return false;
       if (!response.ok) {
         const where = data.wall && data.zone && view.byId.get(`${data.wall}/${data.zone}`);
@@ -933,7 +934,8 @@ async function applyMethod(items, method, written = () => {}) {
   const pickedNotes = new Set(results.filter((change, index) => !pickedBlock(index) && (change.picked_entry || change.backing_entry ||
     (method.mode === "keep_original" && change.origin === "original_scheme") || dropped(change, index))).map(change => change.note));
   const unrestored = results.flatMap((change, index) => {
-    if (changes[index].choice !== "original" || change.origin !== "unknown") return [];
+    // 換背後那一步也一樣（第五步複審 H1：之前選上去的裸構造換到背後，伺服器回了紀錄，這一區不動、照樣說一句）。
+    if ((changes[index].choice !== "original" && !pickedBlock(index)) || change.origin !== "unknown") return [];
     const item = items[index];
     const material = item.entry ? `「${item.entry.label}」` : "目前材料";
     if (pickedBlock(index)) {
@@ -970,6 +972,8 @@ function settingAfter(item, method, change) {
     if (change.replaced_entry) next.replaced_entry = change.replaced_entry; else delete next.replaced_entry;
     // 貼上去之前原牆自己帶的散射（Astra 補審 #1109 r2-N2）：伺服器回了就記著，拆掉貼層時送回去放回；沒回（沒貼、原牆沒帶）就拿掉。
     if (change.mounted_wall_scattering) next.mounted_wall_scattering = change.mounted_wall_scattering; else delete next.mounted_wall_scattering;
+    // 層就是原牆、只換了散射（第五步複審 H2）：伺服器回了就記著，原牆自己的散射照上一格（沒有就是原牆沒帶）。
+    if (change.kept_wall) next.kept_wall = true; else delete next.kept_wall;
     // 背後（#1330）：伺服器回了就照記（哪一筆、換之前的原牆與散射），沒回就是背後放原牆了，幾格一起拿掉。
     if (change.backing_entry) {
       next.backing_entry = change.backing_entry; next.backing_wall = change.backing_wall;

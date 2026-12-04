@@ -52,11 +52,14 @@ def _layer_areas(room: RoomShell) -> dict[str, float]:
 
 
 _FACE_WORDS = {"floor": "地板", "ceiling": "天花", "wall": "牆面"}
+# 一層裡某一種面佔外殼面積至少這麼多才算那一層有這種面：貼在牆上的吸音板上下兩小條邊不算地板、天花；
+# 地板天花畫在同一層這種混的兩種都算，材料要兩種面都能用（第五步複審 M5：修前只照最大那一種）。
+_FACE_SHARE = 0.25
 
 
-def _layer_faces(room: RoomShell) -> dict[str, str]:
-    """外殼每一層是哪一種面（地板、天花、牆面）：外殼三角形的法線朝房內，朝上是地板、朝下是天花、其餘是牆面，
-    一層照面積最大的那一種（貼在牆上的吸音板有上下兩小條邊，不因此算成地板）。只有造型（雲板之類）的層不在裡面、不限材料
+def _layer_faces(room: RoomShell) -> dict[str, list[str]]:
+    """外殼每一層有哪幾種面（地板、天花、牆面）：外殼三角形的法線朝房內，朝上是地板、朝下是天花、其餘是牆面，
+    佔那一層面積 ``_FACE_SHARE`` 以上的才算。只有造型（雲板之類）的層不在裡面、不限材料
     （逐塊審主線第五步 Astra 5-04：修前每一層同一份選單、伺服器只核代號，只鋪地板的材料套得到天花）。"""
     totals: dict[str, dict[str, float]] = {}
     for t in room.shell:
@@ -65,7 +68,8 @@ def _layer_faces(room: RoomShell) -> dict[str, str]:
         kind = ("floor" if normal[2] > 0 else "ceiling") if float(normal[2] ** 2) > across else "wall"
         layer = totals.setdefault(t.layer, {})
         layer[kind] = layer.get(kind, 0.0) + float(np.linalg.norm(normal)) / 2.0
-    return {name: max(found, key=lambda kind: found[kind]) for name, found in totals.items()}
+    return {name: [kind for kind in _FACE_WORDS if found.get(kind, 0.0) >= _FACE_SHARE * sum(found.values())]
+            for name, found in totals.items()}
 
 
 def _entry_faces(entry: LibraryEntry) -> list[str]:
@@ -151,7 +155,7 @@ class RoomModels:
         (folder / "summary.json").write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
         return {"id": model_id, "ok": report.ok,
                 "problems": [{"text": p.text, "blocking": p.blocking} for p in report.problems],
-                "layers": [{"name": name, "area_m2": round(area[name], 2), "color": layer_color(i), "face": faces.get(name)}
+                "layers": [{"name": name, "area_m2": round(area[name], 2), "color": layer_color(i), "faces": faces.get(name)}
                            for i, name in enumerate(names)],
                 "speakers": len(room.speakers), "choices": self.choices(),
                 "preview_svg": _preview(room, names)}
@@ -179,11 +183,15 @@ class RoomModels:
                              "請改選別的材料（修前這一種照剛背默默算）")
         faces = summary.get("faces")
         if isinstance(faces, dict):  # 舊的上傳紀錄沒有這一格：照舊不核，重新上傳就有
-            wrong = [(name, entries[value]) for name, value in chosen.items()
-                     if value != HARD_KEY and isinstance(face := faces.get(name), str) and face not in _entry_faces(entries[value])]
+            def off(name: str, entry: LibraryEntry) -> list[str]:
+                found = faces.get(name)
+                kinds = [found] if isinstance(found, str) else found if isinstance(found, list) else []
+                return [kind for kind in kinds if kind not in _entry_faces(entry)]
+            wrong = [(name, entries[value], missing) for name, value in chosen.items()
+                     if value != HARD_KEY and (missing := off(name, entries[value]))]
             if wrong:
-                name, entry = wrong[0]
-                where = _FACE_WORDS.get(str(faces[name]), str(faces[name]))
+                name, entry, missing = wrong[0]
+                where = "、".join(_FACE_WORDS.get(str(kind), str(kind)) for kind in missing)
                 raise ValueError(f"「{entry.label}」不能用在{where}（圖層「{name}」）；材料庫寫它只能用在"
                                  f"{'、'.join(_FACE_WORDS[kind] for kind in _entry_faces(entry)) or '別的地方'}，請改選別的材料")
         snapshot = {"model_path": str(self.models / model_id / "model.3dm"),

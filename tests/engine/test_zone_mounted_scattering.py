@@ -38,7 +38,7 @@ def _apply(document: dict[str, object], setting: dict[str, object], result: dict
         zone["scattering"] = result["scattering"]
     else:
         zone.pop("scattering", None)
-    for key in ("mounted_wall_scattering", "backing_entry", "backing_wall", "backing_scattering"):
+    for key in ("mounted_wall_scattering", "kept_wall", "backing_entry", "backing_wall", "backing_scattering"):
         if key in result:
             setting[key] = result[key]
         else:
@@ -161,3 +161,25 @@ def test_a_same_layers_pick_then_back_to_the_wall_brings_back_the_wall_scatterin
     status, back = _post(client, document, "z1", choice="original", **setting)
     assert status == 200 and back["material"] == BUILT and back.get("scattering") == OWN, back
     assert "mounted_wall_scattering" not in back, back
+
+
+def test_a_same_layers_pick_on_a_wall_without_its_own_scattering_goes_back_to_none(client: TestClient, tmp_path: Path) -> None:
+    """第五步複審 H2：同上，但原牆自己沒帶散射（舊方案大多如此）。選的那一筆帶 0.83：改回原牆不帶散射、原牆基準也不帶、
+    再選同一筆不是「一樣」（修前沒有紀錄，改回原牆帶著 0.83、重選回「當成不貼」、基準用 0.83）。"""
+    entry = SAME_FIXED
+    _library_with(tmp_path, entry)
+    document = _cut_document()
+    _zone(document)["material"] = deepcopy(BUILT)
+    _zone(document).pop("scattering", None)
+    setting: dict[str, object] = {}
+    status, picked = _post(client, document, "z1", choice="fixed", material_id=entry["id"])
+    assert status == 200 and picked.get("scattering") == ROUGH and picked.get("kept_wall") is True, picked
+    _apply(document, setting, picked)
+    saved = DesignSettings.model_validate({"scheme_id": "room109", "zones": {"x0": {"z1": {"mode": "fixed", **setting}}}})
+    row = next(zone for zone in derive_baseline(Scheme.model_validate(document), settings=saved).zones
+               if zone.wall == "x0" and zone.zone_id == "z1")
+    assert row.baseline_scattering is None, row
+    status, again = _post(client, document, "z1", choice="fixed", material_id=entry["id"], **setting)
+    assert status == 200 and again["same_as_original"] is False and again.get("scattering") == ROUGH, again
+    status, back = _post(client, document, "z1", choice="original", **setting)
+    assert status == 200 and back["material"] == BUILT and "scattering" not in back, back
