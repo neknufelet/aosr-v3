@@ -21,7 +21,7 @@ IDENTITY = {'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': '2', 'GITHUB_JOB': 'sh
 
 @pytest.fixture(autouse=True)
 def isolated_identity(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in IDENTITY:
+    for key in (*IDENTITY, 'GITHUB_ACTIONS'):
         monkeypatch.delenv(key, raising=False)
 
 
