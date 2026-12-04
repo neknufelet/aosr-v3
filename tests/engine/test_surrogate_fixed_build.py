@@ -18,11 +18,13 @@ from typing import cast
 import numpy as np
 import pytest
 
+from aosr.config.material_gradient import fixed_target
 from aosr.gradient import fixed_candidates
 from aosr.gradient.surrogate_fixed_checks import (
     NO_RECORD_TEXT,
     OTHER_CONFIGURATION_TEXT,
     FixedCandidateInaccurate,
+    check_keys,
     read_record,
     write_record,
 )
@@ -199,6 +201,21 @@ def test_extend_with_no_budget_left_solves_nothing_and_says_budget() -> None:
 
 
 # ---- 開跑那一道：全部核完、措辭分訓練過與沒學過 ----
+
+def test_recheck_refuses_full_pressure_solved_for_other_materials() -> None:
+    """3c 3：補訓練後重判只重算替身那一側，完整解聲壓照上一次的；上一次的聲壓只核形狀，換了材料照樣拿舊聲壓重判，
+    把實際超尺的誤差判成零（審查重現：舊聲壓判 0 dB 准用，重解是 7.1 dB）。同一個鍵換了材料要拒；材料沒換照舊重判、
+    跟上一次逐位相同（核對不是什麼都拒）。"""
+    operators, materials = zones._zoned_operators(), zones._zoned_materials(1, 6)
+    model = build_reduced_model(operators, AXIS, materials[:4], settings=SETTINGS, dense_threads=1)
+    allowed = {"x0": [fixed_target("glass_wool_probe")]}
+    ((key, _, _),) = check_keys(allowed)
+    first = fixed_candidates.judge_candidates(model, operators, {key: materials[4]}, allowed)
+    with pytest.raises(ValueError, match="完整解聲壓"):
+        fixed_candidates.judge_candidates(model, operators, {key: materials[5]}, allowed, previous=first)
+    again = fixed_candidates.judge_candidates(model, operators, {key: materials[4]}, allowed, previous=first)
+    assert bitwise_equal(again[key].report, first[key].report)
+
 
 def _fake_gate(monkeypatch: pytest.MonkeyPatch, numbers: dict[str, float]) -> tuple[object, object, tuple[str, ...]]:
     """完整解那一步換成回固定數字的報告（每個候選一個逐頻差，帶能量差 0.001）；回替身、完整模型、兩個候選目標。"""

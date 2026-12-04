@@ -12,10 +12,12 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pytest
 from numpy.typing import NDArray
+from scipy.sparse import csr_matrix
 
 from aosr.config.fem_reduced import load_reduced_model_settings
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
@@ -25,9 +27,9 @@ from aosr.geometry.plan_zones import ZoneCell
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import fem_reduced as reduced
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
-from aosr.physics.fem_helmholtz import Impedance
+from aosr.physics.fem_helmholtz import Impedance, P2Operators
 from aosr.physics.fem_reduced_boundary import boundary_patches
-from aosr.physics.fem_reduced_build import build_reduced_model
+from aosr.physics.fem_reduced_build import STOP_CANDIDATES_EXHAUSTED, build_reduced_model
 from aosr.physics.fem_reduced_check import validate_reduced, within_reduced_contract
 from aosr.physics.fem_reduced_receipt import (
     HoldoutRulers, ReducedModelNotValidated, Ruler, load_validated_reduced, save_validation_receipt,
@@ -39,6 +41,9 @@ from aosr.physics.fem_reduced_store import (
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._precision_contracts import contract_value
+
+if TYPE_CHECKING:
+    from skfem import Basis
 
 AXIS = (40.0, 50.0, 63.0, 80.0)
 ROOM = Room(2.0, 1.6, 1.1)
@@ -354,3 +359,27 @@ def test_greedy_residuals_equal_the_full_system_residual(operators: reduced.Full
     tolerance = SETTINGS.full_solve_max_relative_residual
     assert abs(max(values) - first.max_residual) <= tolerance, (max(values), first.max_residual)
     assert abs(float(np.median(values)) - first.median_residual) <= tolerance, (np.median(values), first.median_residual)
+
+
+def test_singular_reduced_candidate_is_solved_instead_of_aborting(tmp_path: Path) -> None:
+    """3c 8：貪婪選點量候選殘差時，候選那一點的降階系統剛好奇異（25 Hz 快照得一階基底 [1, 0]，50 Hz 落在它的共振點），
+    同一點的完整系統其實解得出來，也還有預算補快照。現在的替身在那一點解不出來，正是最該補的點，不能讓整次建模中止；
+    補完要建得成、存得進去（建模帳寫進 manifest 不准有非有限數）。"""
+    walls = Wall.all()
+    layer = {wall: csr_matrix(np.diag([0.0, 1.0])) for wall in walls}
+    shell = reduced.ShellLayers({wall.wall_name(): mass for wall, mass in layer.items()},
+                                {(wall, ""): wall.wall_name() for wall in walls}, {})
+    operators = reduced.FullOperators(
+        P2Operators(cast("Basis", None), csr_matrix([[1.0, -0.25], [-0.25, 1.0]]), csr_matrix(np.eye(2)), layer),
+        {"source": Point(0.5, 0.5, 0.5)}, {"seat": Point(0.1, 0.5, 0.5)},
+        {"source": np.array([0.75, -0.25], dtype=np.complex128)}, {"seat": np.array([1.0, 0.0])},
+        1.2, 2 * np.pi * 50.0, "mesh", IDENTITY, shell=shell)  # 50 Hz 時 k = 1，降階的 K − k²M 是 0
+    settings = SETTINGS.model_copy(update={"initial_impedance_count": 1, "initial_frequency_count": 1,
+                                           "candidates_per_round": 1, "batch": 1})
+    model = build_reduced_model(operators, (25.0, 50.0), [dict.fromkeys(walls, 800.0)], settings=settings, dense_threads=1)
+    ledger = model.ledger
+    assert ledger.full_solves == 2 and ledger.rounds[0].solved == 1, ledger
+    assert ledger.stop_reason == STOP_CANDIDATES_EXHAUSTED
+    assert all(np.isfinite(item.max_residual) and np.isfinite(item.median_residual) for item in ledger.rounds)
+    save_reduced(model, tmp_path / "singular.npz")
+    assert load_reduced(tmp_path / "singular.npz").ledger.rounds == ledger.rounds

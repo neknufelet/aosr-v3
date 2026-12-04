@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import dataclasses
+import errno
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -16,9 +18,11 @@ from aosr.physics import fem_reduced_store as store
 from aosr.physics.fem_reduced import FullOperators, ReducedModel, even_indices
 from aosr.physics.fem_reduced_check import ValidationReport, points_hex
 from aosr.physics.fem_reduced_boundary import BoundaryImpedances, PatchKeys, boundary_patches
-from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated, load_validated_reduced, receipt_path
+from aosr.physics.fem_reduced_receipt import (
+    ReducedModelNotValidated, load_validated_reduced, receipt_path, save_validation_receipt,
+)
 from tests.engine.test_fem_reduced import AXIS, HOLDOUT, holdout_report, model, operators
-from tests.engine.test_fem_reduced_receipt import RULERS, _saved
+from tests.engine.test_fem_reduced_receipt import RULERS, VALIDATION_SECONDS, _saved
 
 OTHER_IDENTITY = "phys-v1:" + "1" * 64
 
@@ -248,3 +252,92 @@ def test_spot_check_rejects_missing_name(model: ReducedModel, operators: FullOpe
     with pytest.raises(ValueError, match="喇叭或座位"):
         check.spot_check_reduced(model, operators, HOLDOUT[0], AXIS, ruler_name=RULERS.frequency.name,
                                  frequency_db=RULERS.frequency.value)
+
+
+@pytest.mark.parametrize("air", ("density", "speed"))
+def test_stamp_refuses_operators_with_other_air(model: ReducedModel, holdout_report: ValidationReport,
+                                                operators: FullOperators, tmp_path: Path, air: str) -> None:
+    """3c 5（與第二輪新-1 同一條）：空氣密度或聲速不同時網格完全相同，補指紋只核網格、座標、面片與斜牆，錯的空氣也寫成
+    正式指紋小檔；之後拿正確的方案補章反而被「內容不同，不覆寫」擋住。錯空氣要拒、不留檔，正確的照樣補得上。"""
+    path = tmp_path / "rom.npz"
+    _saved(model, holdout_report, path)
+    wrong = (dataclasses.replace(operators, density_kg_m3=operators.density_kg_m3 * 1.5) if air == "density"
+             else dataclasses.replace(operators, sound_speed_m_s=operators.sound_speed_m_s + 1.0))
+    assert wrong.mesh_hash == operators.mesh_hash
+    with pytest.raises(ValueError, match="空氣"):
+        store.save_operators_stamp(path, wrong, rulers=RULERS)
+    assert not store.operators_path(path).exists()
+    assert store.save_operators_stamp(path, operators, rulers=RULERS) == store.operators_path(path)
+    assert store.load_operators_stamp(path)["operators_digest"] == reduced.operators_digest(operators)
+
+
+class _HalfWritten:
+    """寫進去前四個字就拋「磁碟滿」，模擬寫到一半中斷；其餘照原檔案物件。"""
+
+    def __init__(self, handle: object) -> None:
+        self._handle = handle
+
+    def __enter__(self) -> _HalfWritten:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        getattr(self._handle, "close")()
+
+    def write(self, data: str | bytes) -> int:
+        getattr(self._handle, "write")(data[:4])  # 文字或位元組照原檔案物件的模式
+        getattr(self._handle, "flush")()
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._handle, name)
+
+
+@pytest.mark.parametrize("interrupted", ("npz", "manifest", "receipt", "stamp"))
+def test_interrupted_write_leaves_nothing_and_retry_succeeds(
+        model: ReducedModel, holdout_report: ValidationReport, operators: FullOperators, tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch, interrupted: str) -> None:
+    """3c 6（與第二輪新-2 同一條）：替身 npz、manifest、驗證收據、指紋小檔寫到一半中斷（磁碟滿、行程被砍），
+    不准留下半份正式檔占住檔名：之後同一路徑重試要成功（現在分別撞「已存在，不覆寫」或讀半截 JSON 失敗），
+    寫 npz 本身失敗也不准留半份 npz。"""
+    path = tmp_path / "rom.npz"
+    names = {"npz": path.name, "manifest": store.manifest_path(path).name, "receipt": receipt_path(path).name,
+             "stamp": store.operators_path(path).name}
+    steps: list[Callable[[], Path]] = [
+        lambda: store.save_reduced(model, path),
+        lambda: save_validation_receipt(path, holdout_report, rulers=RULERS, seconds=VALIDATION_SECONDS),
+        lambda: store.save_operators_stamp(path, operators, rulers=RULERS)]
+    first = {"npz": 0, "manifest": 0, "receipt": 1, "stamp": 2}[interrupted]
+    for step in steps[:first]:
+        step()
+    before = sorted(tmp_path.iterdir())
+    original: Callable[..., object] = Path.open
+    hits: list[Path] = []
+
+    def half_open(self: Path, mode: str = "r", *args: object, **kwargs: object) -> object:
+        handle = original(self, mode, *args, **kwargs)
+        if names[interrupted] in self.name and any(flag in mode for flag in "wxa"):
+            hits.append(self)
+            return _HalfWritten(handle)
+        return handle
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "open", half_open)
+        with pytest.raises(OSError):
+            steps[first]()
+    assert hits, "沒有打到要中斷的那一份寫檔"
+    assert sorted(tmp_path.iterdir()) == before  # 中斷不留任何新檔（含半份正式檔）
+    for step in steps[first:]:
+        step()
+    assert load_validated_reduced(path, rulers=RULERS).physics_identity == model.physics_identity
+    assert store.load_operators_stamp(path)["operators_digest"] == reduced.operators_digest(operators)
+
+
+def test_operators_digest_without_physics_identity_is_refused(model: ReducedModel, holdout_report: ValidationReport,
+                                                               tmp_path: Path) -> None:
+    """3c 第二輪新-3（未驗）：給了完整模型指紋卻沒給物理身分，閘門整段跳過指紋比對照樣放行（沒有指紋小檔、指紋是假的也過）。
+    這種參數組合要明拒。同身分給指紋不讀小檔是刻意的（見 test_same_identity_never_reads_stamp），這一題不管那一半。"""
+    path = tmp_path / "rom.npz"
+    _saved(model, holdout_report, path)
+    assert not store.operators_path(path).exists()
+    with pytest.raises(ReducedModelNotValidated, match="物理身分"):
+        load_validated_reduced(path, rulers=RULERS, current_operators_digest="0" * 64)
