@@ -211,9 +211,13 @@ def checked_inputs(project: Scheme, settings: SearchSettings) -> tuple[Scheme, S
         from aosr.reporting.stage_one_result import check_stage_one_prerequisites
         from aosr.scoring.stage_one_score import stage_one_score_settings
 
-        # 第一階段只收整面牆；第二階段牆面材料固定不動，分區（窗、地毯）照方案原樣進三路計算。
-        project.scene.require_whole_walls()
+        from aosr.reporting.stage_one_walls import refit_problem
+
+        # 第一階段用這間房自己的牆（老闆 12-04）：門窗分區照收；房型會變時每面分區要重排得出來（補滿區同一種材料）。
         check_stage_one_prerequisites(project)
+        problem = refit_problem(project) if settings.layout.room_range is not None else None
+        if problem is not None:
+            raise ValueError(problem)
         try:
             stage_one_score_settings(load_quality_targets(config_path("quality_targets.toml")), project.purpose)
         except KeyError as error:

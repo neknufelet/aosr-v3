@@ -248,7 +248,7 @@ def _box_values(first: ReportInput, solved: Sequence[SolverInputs], channels: in
         air_absorption_fraction=room_air_absorption_fraction(first.room_m, union),
         scattering_by_patch=_scattering_by_patch(first, data.patch_ids, report),
         fixed_patch_ids=np.zeros(0, dtype=np.str_), fixed_normal=np.zeros((0, len(report)), dtype=np.complex128),
-        fixed_late_alpha=np.zeros((0, len(union)), dtype=np.float64))
+        fixed_late_alpha=np.zeros((0, len(union)), dtype=np.float64), fixed_scattering_source=np.zeros(0, dtype=np.int64))
     return values, coverage
 
 

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.quality_targets import QualityTargets
 from aosr.gui.result_view import ResultView
@@ -41,6 +41,9 @@ class SummaryFigure(BaseModel):
     target_text: str
     detail_text: str
     verdict: Verdict
+    # 低頻兩個數各聲道自己的值（聲道角色 → 字，量不到寫「量不到」）：結果頁低頻那一格選了哪一支就印那一支的
+    # （逐塊審主線第四步 Astra 高 4a-04：修前切左右只換曲線，兩個數一直是兩聲道平均）。其餘卡沒有，不寫出來。
+    channels: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class ResultSummary(BaseModel):
@@ -90,7 +93,18 @@ def _low_frequency_figure(result: SchemeResult, key: Literal["low_frequency", "s
     return SummaryFigure(key=key, category=QualityCategory.LOW_FREQUENCY_RESPONSE.value,
                          label="主位低頻起伏" if key == "low_frequency" else "座位間差異",
                          value_text="量不到" if value is None else f"{value:.1f} dB",
-                         target_text="", detail_text=detail, verdict="none")
+                         target_text="", detail_text=detail, verdict="none",
+                         channels=_channel_texts(result, payload, name))
+
+
+def _channel_texts(result: SchemeResult, payload: object, name: str) -> dict[str, str]:
+    """各聲道自己的那一個數（聲道角色 → 字）；沒有低頻評估是空的。"""
+    if not isinstance(payload, LowFrequencyResponsePayload):
+        return {}
+    roles = {channel.speaker_id: channel.role for channel in result.scheme.channel_group.channels}
+    return {str(roles.get(speaker.speaker_id, speaker.speaker_id)):
+            "量不到" if speaker.payload is None else f"{getattr(speaker.payload, name):.1f} dB"
+            for speaker in payload.evaluation.speakers}
 
 
 def _strongest(result: SchemeResult) -> ReflectionPath | None:
@@ -121,9 +135,13 @@ def _flutter(result: SchemeResult, view: ResultView) -> SummaryFigure:
     names = wall_words(result.scheme)
     pairs = [f"{names.get(first, first)}↔{names.get(second, second)}" for first, second in
              (group.walls for group in view.flutter_groups)]
+    # 沒有反射評估（沒有牆對可判）就是量不到，不是「沒有」（逐塊審主線第四步 Astra 高 4a-03）；顫動警報只有排得上或被淘汰
+    # 的方案才算過（有類別還沒評的方案沒有警報那一格），其餘也是量不到（複審 M1）。
+    evaluated = isinstance(payload := _payload(result, QualityCategory.REFLECTIONS_AND_ECHO), ReflectionsAndEchoPayload) \
+        and bool(payload.wall_pairs) and view.ranking_status in ("rankable", "eliminated")
     return SummaryFigure(key="flutter", category=QualityCategory.REFLECTIONS_AND_ECHO.value, label="顫動回音",
-                         value_text=f"{len(pairs)} 對牆" if pairs else "沒有", target_text="",
-                         detail_text="、".join(pairs), verdict="above" if pairs else "within")
+                         value_text=f"{len(pairs)} 對牆" if pairs else "沒有" if evaluated else "量不到", target_text="",
+                         detail_text="、".join(pairs), verdict="above" if pairs else "within" if evaluated else "none")
 
 
 def _worst(alerts: tuple[PeakDipReviewAlert, ...], kind: str) -> PeakDipReviewAlert | None:
@@ -131,7 +149,7 @@ def _worst(alerts: tuple[PeakDipReviewAlert, ...], kind: str) -> PeakDipReviewAl
     return max(over, key=lambda alert: abs(alert.depth_db) - alert.limit_db, default=None)
 
 
-def _issues(result: SchemeResult, registry: QualityTargets, reverberation: SummaryFigure) -> str:
+def _issues(result: SchemeResult, registry: QualityTargets, reverberation: SummaryFigure, flutter: SummaryFigure) -> str:
     ranking = compare_results((result,), quality_targets=registry, run_date=result.run_date)
     rows = tuple(ranking.rankable) + tuple(ranking.eliminated)
     primary = result.scheme.receiver_set.primary.receiver_id
@@ -144,12 +162,15 @@ def _issues(result: SchemeResult, registry: QualityTargets, reverberation: Summa
         alert = _worst(alerts, kind)
         if alert is not None:
             issues.append(f"{alert.center_frequency_hz:.0f} Hz 一帶{word} {abs(alert.depth_db):.0f} dB")
+    # 顫動卡判了有，第一句也要講（4a-03：修前只看殘響與主位峰谷，有顫動警報照說「沒有超過警戒線的地方」）。
+    if flutter.verdict == "above":
+        issues.append(f"{flutter.value_text}有顫動回音")
     return "，".join(issues) or NOTHING_OVER
 
 
 def build_summary(result: SchemeResult, view: ResultView, registry: QualityTargets) -> ResultSummary:
     """只接受先經讀回驗證的結果（同結果頁）。"""
-    reverberation = _reverberation(view, result, registry)
-    return ResultSummary(issues_text=_issues(result, registry, reverberation),
+    reverberation, flutter = _reverberation(view, result, registry), _flutter(result, view)
+    return ResultSummary(issues_text=_issues(result, registry, reverberation, flutter),
                          figures=(reverberation, _low_frequency_figure(result, "low_frequency"),
-                                  _low_frequency_figure(result, "seats"), _reflection(result), _flutter(result, view)))
+                                  _low_frequency_figure(result, "seats"), _reflection(result), flutter))

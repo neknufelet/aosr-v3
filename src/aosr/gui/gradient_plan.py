@@ -35,8 +35,9 @@
 收窄後放得下）跟立面圖標紅同一把（``zone_limits.zone_range_problems``，紅的就不開；命令列開跑照同一條再核一次），
 第三階段頁另填的上限（分區頁看不到）收窄後放不下也拒收、同一句（:func:`_depth_targets`）。
 起跑那一族有範圍時起跑值（樣板的初值）不在範圍裡不拒收：引擎照換樣板那一把把起點投影進範圍（``material_gradient.project_initial``）。
-計畫記 ``ranges``（面片代號 → 家族 → 範圍），開跑參數每一族多一個 ``--range``（只加在 :func:`start_arguments`：
-範圍只收窄、家族代號不變，建替身那一份不帶、不用重建替身）。沒有範圍時這一段一個字都不產生，計畫與參數跟之前逐位相同。
+計畫記 ``ranges``（面片代號 → 家族 → 範圍），開跑參數每一族多一個 ``--range``（:func:`range_arguments`；範圍只收窄、家族代號
+不變，訓練不用重建。建替身也帶：准用清單有固定材料時，建替身照投影後的起點核，起跑配置的寫法也記範圍——逐塊審主線第三步
+agy 高 新-01）。沒有範圍時這一段一個字都不產生，計畫與參數跟之前逐位相同。
 
 這裡只擋網頁講得清楚的事（設計設定對不上方案、一區都沒交給搜尋、家族不認識、深度上限給在不是搜尋的區、准用清單的代號
 不認識或排不出起點、有超過限制的區、准用的材料組一組都放不下）。
@@ -539,6 +540,15 @@ def configuration_arguments(plan: SearchPlan) -> list[str]:
     return arguments
 
 
+def range_arguments(plan: SearchPlan) -> list[str]:
+    """每一區的可調範圍（#1199）的命令列參數：開跑與建替身同一份（建替身照投影後的起點核固定材料，新-01）；
+    寫法跟命令列讀回那一支同一份。沒有範圍是空的。"""
+    from aosr.gradient.fixed_surfaces import range_argument
+
+    return [item for surface, families in plan.ranges.items() for code, given in families.items()
+            for item in ("--range", range_argument(surface, code, given))]
+
+
 def start_arguments(plan: SearchPlan) -> list[str]:
     """``aosr.gradient.cli start`` 裡跟設計有關的那幾格（方案、替身、根目錄等由呼叫端補）。"""
     configuration = configuration_arguments(plan)
@@ -550,12 +560,7 @@ def start_arguments(plan: SearchPlan) -> list[str]:
         arguments.extend(("--max-steps", str(plan.request.max_steps)))
     for surface, targets in plan.allowed.items():
         arguments.extend(("--allowed", f"{surface}={','.join(targets)}"))
-    # 每一區的可調範圍（#1199）：同綁定只加在這裡（建替身那一份不帶，範圍只收窄、不用重建替身）；寫法跟命令列讀回那一支同一份。
-    from aosr.gradient.fixed_surfaces import range_argument
-
-    for surface, families in plan.ranges.items():
-        for code, given in families.items():
-            arguments.extend(("--range", range_argument(surface, code, given)))
+    arguments.extend(range_arguments(plan))
     # 成對的兩片（#1206）：只加在這裡、不進 configuration_arguments（建替身照那一份核固定材料，綁定不改起跑配置）。
     for first, second in plan.ties:
         arguments.extend(("--tie", f"{first}={second}"))

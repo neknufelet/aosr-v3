@@ -315,7 +315,8 @@ def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[Fixed
 def plan_configuration(plan: SearchPlan, scheme: Scheme) -> dict[str, object]:
     """這一份搜尋計畫交給開跑的那一組起跑配置（正規寫法，跟建替身寫進核對紀錄的同一支 ``configuration_document``）。"""
     return configuration_document(presets=plan.presets, mount=plan.request.mount, fixed_surfaces=plan.fixed_surfaces,
-                                  max_depths=plan.max_depths, allowed=plan.allowed, scene_json=scheme.scene.model_dump_json())
+                                  max_depths=plan.max_depths, allowed=plan.allowed, scene_json=scheme.scene.model_dump_json(),
+                                  ranges=plan.ranges)
 
 
 def _unchecked(surrogate: Path, plan: SearchPlan, scheme: Scheme, fixed: tuple[FixedTarget, ...]) -> str | None:
