@@ -376,8 +376,12 @@ def test_drawer_buttons_do_nothing_while_save_holds_the_page(
         held: list[Route] = []
         page.route("**/api/schemes/*", lambda route: held.append(route) if route.request.method == "PUT"
                    else route.continue_())
+        # 記封存那一串的每一個請求（先問 archive-preview、確認後才 POST archive）。只有讀刪掉清單那一個（GET /api/archive）不記：
+        # 換到 04 那一下重讀結果清單時順手讀它（合併表第 34 列），跟按「刪掉」無關；按刪掉要等封存送出去之後才會再讀它，
+        # 所以鎖頁時真的按得動，archive-preview 照樣記到、照樣紅。
         asked: list[str] = []
-        page.on("request", lambda request: asked.append(request.url) if "archive" in request.url else None)
+        page.on("request", lambda request: asked.append(request.url)
+                if "archive" in request.url and urlsplit(request.url).path != "/api/archive" else None)
         dialogs: list[str] = []
 
         def dismiss(dialog: Dialog) -> None:
