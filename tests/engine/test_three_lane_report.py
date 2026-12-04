@@ -30,6 +30,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import ShoeboxMesh, generate_shoebox_mesh
 from aosr.materials import catalog_absorption
 from aosr.physics import three_lane_report
+from aosr.physics import three_lane_report_geometry as report_geometry
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.crossover import (
     CrossoverWeights,
@@ -41,7 +42,6 @@ from aosr.physics.fem_helmholtz import WallImpedances
 from aosr.physics.geometric_lane import (
     GeometricEarlyResult,
     GeometricLaneResult,
-    solve_geometric_early_lane,
     solve_geometric_lane,
 )
 from aosr.physics.late_decay import LateDecayBand, LateDecayResult, solve_late_decay
@@ -346,6 +346,17 @@ def _expected_decay(report: ThreeLaneReport, lower: float, upper: float) -> tupl
     return t20, t30
 
 
+def _report_dense_early(impedance: float, scattering: float | None = None) -> GeometricEarlyResult:
+    """報表實際用的那一條密軸早期路（全部組整批的陣列版）；它對舊的逐路徑逐頻路由 test_geometric_early_dense 守。"""
+    return report_geometry.solve_dense_report_lanes(
+        source_model=SourceModelSpec(kind=SourceModelKind.OMNIDIRECTIONAL), room=ROOM,
+        sources={"s": SOURCE}, receivers={"r": RECEIVER},
+        scattering_by_wall=None if scattering is None else {wall: scattering for wall in Wall.all()},
+        rho_c_pa_s_per_m=RHO_C_PA_S_PER_M, sound_speed_m_s=SOUND_SPEED_M_S, reflection_order_k=REFLECTION_ORDER_K,
+        furniture_inputs=None, materials_by_wall=_flow_materials(_walls(impedance)), density_kg_m3=DENSITY_KG_M3,
+        notes_by_wall={})[("s", "r")]
+
+
 def _expected_band_means(
     report: ThreeLaneReport,
     band: ThreeLaneBandReport,
@@ -416,16 +427,7 @@ def _assert_band_means(report: ThreeLaneReport, impedance: float) -> None:
     fem_by_frequency = dict(
         zip(report.fem_frequencies_hz, report.fem_energy, strict=True)
     )
-    dense = solve_geometric_early_lane(
-        source_model=SourceModelSpec(kind=SourceModelKind.OMNIDIRECTIONAL),
-        room=ROOM,
-        source=SOURCE,
-        receiver=RECEIVER,
-        sound_speed_m_s=SOUND_SPEED_M_S,
-        rho_c_pa_s_per_m=RHO_C_PA_S_PER_M,
-        frequencies_hz=GEOMETRIC_BAND_FREQUENCIES_HZ,
-        impedance_by_wall={wall.wall_name(): complex(impedance) for wall in Wall.all()},
-    )
+    dense = _report_dense_early(impedance)
     dense_weights = crossover_weights(
         GEOMETRIC_BAND_FREQUENCIES_HZ, report.f_s_hz
     )
@@ -542,19 +544,7 @@ def test_real_crossover_band_uses_dense_point_weights_for_early_energy(
     fine_points = tuple(
         point for point in report.points if lower <= point.frequency_hz < upper
     )
-    dense = solve_geometric_early_lane(
-        source_model=SourceModelSpec(kind=SourceModelKind.OMNIDIRECTIONAL),
-        room=ROOM,
-        source=SOURCE,
-        receiver=RECEIVER,
-        sound_speed_m_s=SOUND_SPEED_M_S,
-        rho_c_pa_s_per_m=RHO_C_PA_S_PER_M,
-        frequencies_hz=GEOMETRIC_BAND_FREQUENCIES_HZ,
-        impedance_by_wall={
-            wall.wall_name(): complex(impedance) for wall in Wall.all()
-        },
-        scattering_by_wall={wall.wall_name(): scattering for wall in Wall.all()},
-    )
+    dense = _report_dense_early(impedance, scattering)
     dense_weights = crossover_weights(GEOMETRIC_BAND_FREQUENCIES_HZ, report.f_s_hz)
     dense_indices = tuple(
         index

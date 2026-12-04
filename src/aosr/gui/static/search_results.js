@@ -227,10 +227,16 @@ function renderGo() {
   byId("start").hidden = running();
   byId("pr-stop").hidden = !running() || !job.actions?.stop;
   if (running()) {
-    const asked = data?.asked ?? 0, budget = data?.budget ?? 0;
-    progress.style.setProperty("--p", String(budget ? Math.min(1, asked / budget) : 0));
-    byId("pr-progress-text").textContent = job.state === "finishing" ? `細算前 ${rows.length || 5} 組中`
-      : job.state === "stopping" ? "停止中" : `搜擺位中 · 已算 ${asked}／${budget} 題`;
+    // 已算＝算完交回的題（一批派出去還在算的不算）；跑了多久照伺服器的鐘，約剩多久照這一場實際每題平均時間估（search_clock.py）。
+    const done = data?.finished ?? 0, budget = data?.budget ?? 0;
+    const ran = Number.isFinite(data?.elapsed_s) ? ` · 跑了 ${window.durationWords(data.elapsed_s)}` : "";
+    const left = Number.isFinite(data?.remaining_s) && done < budget ? ` · 約剩 ${window.durationWords(data.remaining_s)}` : "";
+    progress.style.setProperty("--p", String(budget ? Math.min(1, done / budget) : 0));
+    const text = byId("pr-progress-text");
+    text.textContent = job.state === "finishing" ? `細算前 ${rows.length || 5} 組中${ran}`
+      : job.state === "stopping" ? "停止中" : `搜擺位中 · 已算 ${done}／${budget} 題${ran}${left}`;
+    text.title = job.state === "searching"
+      ? "約剩多久照這一場每題實際平均花的時間估，是搜到題數上限的時間；分數一直沒進步會提早停，搜完還要細算前幾組" : "";
   }
 }
 
