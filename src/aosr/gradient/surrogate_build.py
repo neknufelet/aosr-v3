@@ -523,8 +523,12 @@ def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
     users = tuple(entry.id for entry in materials.entries)
     sets = TrainingSets(saved, materials.settings, job.sampling, air=air, ranges=ranges, frequencies_hz=axis,
                         presets=materials.presets if users else None, user_families=users, fixed=job.fixed)
-    training_sets, holdout_sets = sets.training_sets(), sets.holdout_sets()
-    training = [sets.impedances(item) for item in training_sets]
+    # 核對那一組（固定材料放在准用的片、其他片照起跑配置）本身不進初始訓練，留著當留出（補訓練那一段同一條，3a 替-04）。
+    pairs = [(item, sets.impedances(item)) for item in sets.training_sets()]
+    pairs = [(item, impedances) for item, impedances in pairs
+             if not any(same_configuration(impedances, held) for held in configurations.values())]
+    training_sets, holdout_sets = [item for item, _ in pairs], sets.holdout_sets()
+    training = [impedances for _, impedances in pairs]
     holdout = [sets.impedances(item) for item in holdout_sets]
     job.stage.mkdir(parents=True)
     _write_training(job, sets, training_sets, holdout_sets)
@@ -575,10 +579,16 @@ def _configurations(job: _Run, axis: Sequence[float], capabilities: CapabilityTa
 
 def same_configuration(left: FrequencyBoundaryImpedances, right: FrequencyBoundaryImpedances) -> bool:
     """兩組材料是不是同一組（每片、每個頻點的阻抗相對差都在 1e-9 內；剛性對剛性）：補訓練的組跟核對那一組相同就剔除——
-    核對那一組要留著當留出，不准進訓練。訓練鏈與搜尋鏈算同一份材料可能差在最後幾位，所以不比逐位。"""
+    核對那一組要留著當留出，不准進訓練。訓練鏈與搜尋鏈算同一份材料可能差在最後幾位，所以不比逐位。
+    面片鍵照求解器那一份比：整面的 ``Wall`` 跟 ``(Wall, "")`` 是同一片（訓練那一側用前者、開跑核對用後者，3a 替-04）。"""
     import numpy as np
 
-    first_rows, second_rows = cast(Mapping[object, object], left), cast(Mapping[object, object], right)
+    from aosr.geometry.shoebox import Wall
+
+    def solver_keys(rows: FrequencyBoundaryImpedances) -> Mapping[object, object]:
+        return {(key, "") if isinstance(key, Wall) else key: value for key, value in rows.items()}
+
+    first_rows, second_rows = solver_keys(left), solver_keys(right)
     if set(first_rows) != set(second_rows):
         return False
     for key in first_rows:
