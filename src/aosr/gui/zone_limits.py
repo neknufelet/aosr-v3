@@ -431,10 +431,19 @@ def picked_entry(material: SurfaceMaterial | float, targets: DepthTargets) -> st
     return None
 
 
+def _fixed_fit(target: str, material: object, cap: float) -> TargetFit:
+    """``depth_fit.fixed_fit`` 加一條：型錄表面（底構造只是補值用的 1 mm 空氣，不是施工構造）有上限時看不出多深，
+    跟背後那一條路（第二步高 2-05）同一個判法（逐塊審主線第五步 Astra 5-02：修前照 1 mm 量，雙層石膏板牆過得了 2 cm 上限）。
+    加在這一層、不改 ``depth_fit``：那一支在固定材料核對的程式身分裡，改了每一筆固定候選都要重核。"""
+    if math.isfinite(cap) and catalog_stand_in(material):
+        return TargetFit(target, False, "fixed_not_comparable", None, "case")
+    return fixed_fit(target, material, cap)
+
+
 def _picked_problems(identifier: str, cap: DepthCap, targets: DepthTargets) -> list[Problem]:
     """固定區選了材料庫直接取代牆面的那一筆：照搜尋的固定材料候選同一把判（``fixed_fit``，實測表照底構造算總深），
     句子同段 2-4 那一行（``target_line``）。"""
-    fit = fixed_fit(fixed_target(identifier), targets.fixed[identifier], cap.value_m)
+    fit = _fixed_fit(fixed_target(identifier), targets.fixed[identifier], cap.value_m)
     text = str(target_line(fit, cap, targets)["text"])
     if fit.usable:
         return [Problem(code="depth_fits", level="note", text=text)]
@@ -455,7 +464,7 @@ def _board_unknown(cap: DepthCap) -> Problem:
 def _saved_depth_problems(material: ComparisonMaterial, cap: DepthCap, blocked: str = "") -> list[Problem]:
     """``blocked`` 是指了原方案、卻比不出原牆的原因（:meth:`_ZoneCatalog.blocked_original`）：這時換材料那一支也會先卡在
     原方案，拒收句先講原因、叫人先處理「原方案」，再重選材料（Astra 補審 #1285 第 6 條）。"""
-    fit = fixed_fit(SCHEME_MATERIAL, material, cap.value_m)
+    fit = _fixed_fit(SCHEME_MATERIAL, material, cap.value_m)
     if fit.reason == "fixed_board_thickness_unknown":
         return [_board_unknown(cap)]
     if fit.material_m is None:
@@ -491,7 +500,7 @@ def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap 
             return []
         if comparison.state == "picked":
             return _picked_problems(identifier, cap, loaded) if cap else []
-        fit = fixed_fit(fixed_target(identifier), loaded.fixed[identifier], cap.value_m if cap else math.inf)
+        fit = _fixed_fit(fixed_target(identifier), loaded.fixed[identifier], cap.value_m if cap else math.inf)
         relation = "放得進" if fit.usable else "看不出放不放得進" if fit.reason == "fixed_board_thickness_unknown" else "超過"
         limit = f"{relation}深度上限 {cap.words()}" if cap else "這一區沒設深度上限"
         return [Problem(code="depth_origin_unknown", level="note",
@@ -601,7 +610,8 @@ def target_fits(allowed: Sequence[str] | None, cap: float, targets: DepthTargets
     ``ranges`` 是這一區核過的可調範圍（:func:`zone_range_problems` 回的）：有範圍的組照收窄後的判。"""
     listed = zone_targets(allowed, targets)
     fixed = {fixed_target(key): material for key, material in targets.fixed.items()}
-    return tuple(target_fit(target, cap, targets.settings, fixed, ranges) for target in listed if target != NONE_TARGET)
+    return tuple(_fixed_fit(target, fixed[target], cap) if target in fixed else target_fit(target, cap, targets.settings, fixed, ranges)
+                 for target in listed if target != NONE_TARGET)
 
 
 def no_group_words(lines: Sequence[Mapping[str, object]]) -> str:
