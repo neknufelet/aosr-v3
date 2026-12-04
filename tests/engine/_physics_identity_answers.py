@@ -197,4 +197,7 @@ PYTHON_MINOR = (3, 12)
 # （自編每 2 Hz 表最大相對差約 4e-12、內建硬面表約 3e-15）；2-19 單精度搜尋照雙精度原軸判命中（不在身分閉包）；
 # 身分閉包裡這一輪動到的是 catalog_absorption 與 construction 兩支，有限元素分片身分跟著換；正式 physics_identity_parts 重算，
 # 閉包與資料清單不變。
-CODE_DIGEST = "7755b3aa444dba6ea33b227719cec4072eb5d10a6bcffd6153b3d2cf5851b977"
+# 同一支審查修補（會吸音的輸入數字逐位不變）：late_energy 與殼的晚期能量在解之前先查，一個頻率上沒有任何一面會吸音時
+# 清楚報錯（原本解奇異矩陣回垃圾數字）；late_family_jax 固定阻抗換算收實部 0、吸音率恰為 0，跟 CPU 同規則。
+# 身分閉包裡多動 late_energy、shell_late_energy、late_family_jax；正式 physics_identity_parts 重算，閉包與資料清單不變。
+CODE_DIGEST = "0fb9bdbcdb7b6ed90ea5983ae9787524a86123cf02f87216bf78abb35efe104a"
