@@ -69,13 +69,15 @@ function refreshZoneLimits() {
 function lateZoneLimits() {
   return {status: "error", message: "限制檢查等了一陣子還沒回來", late: true, red: 0, zones: {}, walls: {}, caps: {}, refusals: []};
 }
+// 標了「之前收的不算」、新的一次還沒送出去（staleZoneLimits 之後、refreshZoneLimits 之前）也照樣等（agy N6：修前那一下立刻回舊判決，
+// 「開始挑材料」與選區照舊判決放行）：等的是 zoneLimitsFresh 那一個訊號，跟配對、鏡子、右欄上限看的同一個。
 async function settledZoneLimits() {
   const deadline = Date.now() + window.LEAVE_WAIT_MS;
-  while (zoneLimitsReceived !== zoneLimitsGeneration) {
+  while (!zoneLimitsFresh()) {
     if (Date.now() >= deadline) return lateZoneLimits();
     const pending = zoneLimitsRequest;
     await Promise.race([pending, new Promise(resolve => setTimeout(resolve, 50))]);
-    if (pending === zoneLimitsRequest && zoneLimitsReceived !== zoneLimitsGeneration)
+    if (pending === zoneLimitsRequest && !zoneLimitsFresh())
       await new Promise(resolve => setTimeout(resolve, 50));
   }
   return zoneLimits;

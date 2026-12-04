@@ -632,7 +632,7 @@ function chooseZones(ids, partners) {
 }
 // 換成選這幾區：面板上已經自己點過選項就留著（只換選了哪幾區），沒點過就照新選的那幾區重新起頭。
 async function pick(next, toggled = null) {
-  if (symmetryIsOn() && zoneLimitsReceived !== zoneLimitsGeneration) {
+  if (symmetryIsOn() && !zoneLimitsFresh()) {  // 標了舊的、新的還沒送出去也等（agy N6）
     const generation = zoneDesignGeneration, beforeCut = cutGeneration, cleared = selectionCleared;
     const verdict = await settledZoneLimits();
     if (!overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || selectionCleared !== cleared) return;
