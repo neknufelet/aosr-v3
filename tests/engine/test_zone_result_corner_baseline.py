@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from aosr.config.capabilities import load_capabilities
@@ -156,3 +158,37 @@ def test_the_route_that_reads_the_original_refuses_a_different_cut() -> None:
     design = _planned("design", {"back_left": _corner(_constant(480.0))})
     with pytest.raises(BaselineRefused):
         derive_baseline(design, resolve_original_walls(original, design, capabilities=CAPABILITIES, directivity=DIRECTIVITY))
+
+
+def test_a_changed_slanted_wall_is_in_the_build_list() -> None:
+    """抓斜牆改了、結果頁施工清單卻是空的（逐塊審主線第四步 Astra 高 4a-01）：總覽寫「沒有貼東西」、3D 與 CSV 也沒有它。
+    修後斜牆照分區那樣進施工清單：貼哪裡寫角名、面積＝斜邊長乘房高、3D 那一塊帶斜牆地板上兩端（房間座標）。"""
+    from aosr.gui.build_list import build_list
+    scheme = _planned("design", {"back_left": _corner(mounted(original_x0()).model_dump(mode="json"))})
+    baseline = derive_baseline(scheme)
+    assert baseline.corner_changed
+    built = build_list(baseline, scheme, ())
+    assert built is not None
+    room = scheme.scene.room_m
+    area = math.hypot(CUT["along_end_m"], CUT["along_side_m"]) * room.Lz
+    row = next(item for item in built.rows if "左後斜牆" in item.where_text)
+    assert row.area_text == f"{area:.1f} m²" and row.where_text == "左後斜牆"
+    (patch,) = row.patches
+    # 前牆 x0、後牆 xL、左牆 y0：左後角在 (Lx, 0)，沿後牆切 0.6 到 (Lx, 0.6)、沿左牆切 0.6 到 (Lx − 0.6, 0)。
+    assert patch.wall == "back_left" and patch.ends_m is not None
+    assert {tuple(round(value, 9) for value in end) for end in patch.ends_m} == {
+        (round(room.Lx, 9), round(CUT["along_end_m"], 9)), (round(room.Lx - CUT["along_side_m"], 9), 0.0)}
+    assert patch.u_m == pytest.approx((0.0, area / room.Lz)) and patch.v_m == (0.0, room.Lz)
+    zones = sum(zone.area_m2 for zone in baseline.zones if zone.design != zone.baseline and zone.area_m2 > 0.0)
+    assert built.lead_text == f"貼 {zones + area:.1f} m² 以後"
+
+
+def test_an_unchanged_slanted_wall_is_not_in_the_build_list() -> None:
+    """控制組：斜牆跟基準一樣就不列，六面牆的那幾塊寫出來的格子逐位照舊（沒有 ``ends_m``）。"""
+    from aosr.gui.build_list import build_list
+    scheme = _planned("design", {"back_left": _corner(original_x0().model_dump(mode="json"))})
+    baseline = derive_baseline(scheme)
+    assert not baseline.corner_changed
+    built = build_list(baseline, scheme, ())
+    assert built is None or all("斜牆" not in row.where_text and all("ends_m" not in patch.model_dump()
+                                                                    for patch in row.patches) for row in built.rows)
