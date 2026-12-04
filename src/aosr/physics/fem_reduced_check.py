@@ -280,3 +280,14 @@ def seats_within_contract(frequency_db_by_seat: Mapping[str, float], band_db_by_
     return (all(math.isfinite(value) for value in values)
             and all(value <= frequency_db for value in frequency_db_by_seat.values())
             and all(value <= band_db for value in band_db_by_seat.values()))
+
+
+def scored_within_contract(band_db_by_seat: Mapping[str, float], score_errors: Sequence[float], *,
+                           band_db: float, score: float) -> bool:
+    """分數版的准用判法（#1603，老闆 2026-12-03 拍板）：每座位完整覆蓋帶的最大帶能量 dB 差 ≤ ``band_db``，而且每一組
+    留出材料的分數誤差 ≤ ``score``；逐頻 dB 差只報不判。兩把尺都由呼叫端從精度契約登記簿讀進來；
+    沒有任何一組分數、或任何一格不是有限數，一律判不過。"""
+    values = (*band_db_by_seat.values(), *score_errors)
+    return (bool(score_errors) and all(math.isfinite(value) for value in values)
+            and all(value <= band_db for value in band_db_by_seat.values())
+            and all(value <= score for value in score_errors))

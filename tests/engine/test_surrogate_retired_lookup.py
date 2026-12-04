@@ -91,7 +91,7 @@ def test_resume_checks_run_on_the_copy_found_by_digest(tmp_path: Path, monkeypat
         scheme_path=str(scheme), scheme_sha256=run.file_sha256(scheme), surrogate_path=str(recorded),
         surrogate_manifest_sha256=_digest("a"), receipt_sha256=run.file_sha256(receipt_path(retired / "key-1" / MODEL_FILE)),
         source_points=(), receiver_points=(), mesh_hash="m", physics_identity="p", surrogate_physics_identity=None,
-        operators_digest=None)
+        operators_digest=None, purpose="p")
     with pytest.raises(_Stop):
         run.check_inputs(project, allow_legacy_objective=True)
     assert gated == [retired / "key-1" / MODEL_FILE]
