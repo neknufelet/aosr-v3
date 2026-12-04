@@ -28,7 +28,8 @@ from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.gradient_plan import SearchPlan
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.gui.zone_symmetry import pair_zones
-from aosr.materials.library import builtin_entries, fixed_surface
+from aosr.materials.library import LibraryEntry, builtin_entries, fixed_surface
+from pydantic import TypeAdapter
 from aosr.reporting.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
@@ -337,3 +338,56 @@ def test_a_floor_construction_cannot_be_the_backing_of_a_wall(tmp_path: Path) ->
     body = {"scheme": _room(), "changes": [{"wall": "x0", "zone": "whole_wall", "choice": "backing", "material_id": "lab_floor"}]}
     refused = gui.call("POST", "/api/zone-material/batch", body, 400)
     assert "地板用的構造" in cast(str, refused["error"])
+
+
+# ---- 逐塊審主線第五步：背後換過的區，原牆與散射從同一個地方找 ----
+
+OLD_SCATTER: Doc = {"value": 0.1, "source": "考卷自填，不是真材料的數字"}
+BEFORE_SCATTER: Doc = {"value": 0.7, "source": "考卷自填，不是真材料的數字"}
+_ENTRY_ADAPTER: TypeAdapter[LibraryEntry] = TypeAdapter(LibraryEntry)
+
+
+def _surface(entry: Doc) -> Doc:
+    material = fixed_surface(_ENTRY_ADAPTER.validate_python(entry))
+    assert material is not None
+    return cast(Doc, material.model_dump(mode="json"))
+
+
+def test_a_backing_that_was_a_replacement_is_not_called_the_original_wall(backed: Backed) -> None:
+    """agy 5B-01：背後換之前那一塊是之前從材料庫選上去取代牆面的（設計設定記著 replaced_entry）：改回原牆時伺服器要說
+    看不出原牆（origin unknown），網頁才不會把那一塊當原牆、記成用初始材質（修前回 unwrapped）。沒有紀錄的照舊是 unwrapped。"""
+    gui, document, got, _ = backed
+    panel = {"kind": "constant_impedance", "impedance_pa_s_m": 5000.0}
+    replaced = gui.change(document, choice="original", backing_wall=panel, replaced_entry="some_measured_panel")
+    assert replaced["origin"] == "unknown" and replaced.get("replaced_entry") == "some_measured_panel", replaced
+    plain = gui.change(document, choice="original", backing_wall=got["backing_wall"])
+    assert plain["origin"] == "unwrapped", plain
+
+
+def test_a_pick_with_the_same_layers_as_the_backing_wall_compares_the_recorded_scattering(tmp_path: Path) -> None:
+    """Astra 5-05 之一：背後換過的區改指定材料，選的那一筆層跟記的原牆一樣、散射不同（它沒帶，原牆記的是 0.8）：
+    比對與回覆用同一份（記的那一份），不是一樣的、散射照選的那一筆（不帶）（修前比的是沒有、回的卻是 0.8，判成跟原牆一樣）。"""
+    gui = _Gui(tmp_path)
+    entry = construction(id="samepanel", label="同層自編板")
+    gui.call("PUT", "/api/materials/samepanel", entry)
+    wall = _surface(entry)
+    document = _room()
+    _front(document)["material"] = _vpr()
+    rough = {"value": 0.8, "source": "考卷自填，不是真材料的數字"}
+    got = gui.change(document, choice="fixed", material_id="samepanel", backing_wall=wall, backing_scattering=rough)
+    assert got["same_as_original"] is False and "scattering" not in got, got
+
+
+def test_a_new_backing_records_the_original_scheme_scattering_not_the_old_record(backed: Backed) -> None:
+    """Astra 5-05 之二：指了原方案、那一區原方案帶 0.7；設計設定還記著之前沒指原方案時的 0.1。重選背後時記下換之前的散射
+    要照原方案那一份（同原牆那一份），不是舊紀錄（修前照抄 0.1，換回原牆就拿錯）。"""
+    gui, document, got, _ = backed
+    other = _room()
+    other["scheme_id"] = "before"
+    _front(other)["scattering"] = BEFORE_SCATTER
+    gui.call("PUT", "/api/schemes/before", other)
+    body = {"scheme": document, "original_scheme_id": "before",
+            "changes": [{"wall": "x0", "zone": "whole_wall", "choice": "backing", "material_id": VPR,
+                         "backing_wall": got["backing_wall"], "backing_scattering": OLD_SCATTER}]}
+    back = cast(list[Doc], gui.call("POST", "/api/zone-material/batch", body)["changes"])[0]
+    assert back["backing_scattering"] == BEFORE_SCATTER, back

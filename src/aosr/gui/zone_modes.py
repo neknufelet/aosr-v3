@@ -266,6 +266,10 @@ def _zone_scattering(scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone,
     選的一筆跟原牆一模一樣當成保留原樣（``entry`` 傳 None），散射也照原牆。"""
     if entry is not None:
         return entry.scattering
+    if choice.backing_wall is not None and scene.original_walls is None:
+        # 背後換過、沒指原方案：原牆照設計設定記的那一份，散射也照它記的（比對、回覆與換背後的紀錄都用這一份，
+        # 逐塊審主線第五步 Astra 5-05：修前比對用沒有、回覆用記的，判成跟原牆一樣）。
+        return choice.backing_scattering
     if base.source == "original_scheme" and scene.original_walls is not None:
         try:
             return original_zone(scene.original_walls, choice.wall, choice.zone, box).scattering
@@ -383,7 +387,10 @@ class ZoneMaterialHandlers:
         record = None
         from_backing = choice.backing_wall is not None and scene.original_walls is None
         if from_backing:
-            base = Origin(cast(SurfaceMaterial, choice.backing_wall), "unwrapped")
+            # 背後換之前那一塊是之前從材料庫選上去取代牆面的（記著代號）：看不出原牆，不准說成拆出原牆
+            # （逐塊審主線第五步 agy 5B-01：修前一律 unwrapped，網頁把那一塊記成用初始材質，深度上限與基準都繞過）。
+            known = choice.replaced_entry is None and choice.picked_entry is None
+            base = Origin(cast(SurfaceMaterial, choice.backing_wall), "unwrapped" if known else "unknown")
             pick = None
         else:
             base, pick, record = self._base(scene, choice, current, box)
@@ -417,7 +424,7 @@ class ZoneMaterialHandlers:
         # 這一區最後帶的散射係數（#1400）不是空的才多這一格，網頁照它寫進這一區；沒有這一格就是這一區不帶（照牆或預設值），
         # 舊材料與舊方案都沒帶，所以回覆跟之前逐位相同。
         # 換回背後換之前的原牆：散射也放回換之前那一份（設計設定記的；舊設計設定沒記就不帶）。
-        under = choice.backing_scattering if from_backing else _zone_scattering(scene, choice, item, box, base, None)
+        under = _zone_scattering(scene, choice, item, box, base, None)
         scattering = under if entry is None or change.same_as_original else entry.scattering
         if scattering is not None:
             result["scattering"] = scattering.model_dump(mode="json")
@@ -460,8 +467,7 @@ class ZoneMaterialHandlers:
         # 新換上的那一筆整塊朝房間，帶它自己的散射（背後沒重選時方案那一區原樣留著，網頁不動散射）。
         # 沒換過時照原牆那一面的散射（同放回原牆那一條）：這一區貼著一層時方案那一區帶的是貼上去那一筆的，原牆自己的只剩
         # 設計設定記的那一份（Astra 補審 #1109 r2-N2 複審：修前照抄貼上去那一筆的，換回原牆就拿錯）。
-        before = (choice.backing_scattering if choice.backing_wall is not None
-                  else _zone_scattering(scene, choice, item, box, base, None))
+        before = _zone_scattering(scene, choice, item, box, base, None)
         if before is not None:
             result["backing_scattering"] = before.model_dump(mode="json")
         if kept is None and entry.scattering is not None:

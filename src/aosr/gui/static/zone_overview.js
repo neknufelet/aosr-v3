@@ -843,6 +843,10 @@ function tickedList(item, ticks) {
 // 方案那幾區的材料先交伺服器一批換（指定材料：貼上那一筆；其餘兩種：放回原樣），全部成了才改做法；不成就一區都不動、照講。
 // 等伺服器回那一批的時候整頁鎖住（inert：點圖、按套用都沒作用），所以同時只會有一批在路上。
 // written：做法寫完之後、第一次重畫之前要同步做的事（這一頁自己的變數在這裡改；平面圖檢查回來之後不准再寫）。
+// 看不出原牆、那一塊又是之前選上去的裸構造（伺服器回了選料代號）：交給搜尋會把它當成牆，這一區不改。
+function pickedStays(method, change) { return method.mode === "search" && change?.origin === "unknown" && Boolean(change?.picked_entry); }
+// 伺服器回了、這一區卻留著不改：改回原牆看不出原牆，或上面那一種。材料、散射、設計設定都不寫。
+function stays(method, change) { return (method.mode === "keep_original" && change?.origin === "unknown") || pickedStays(method, change); }
 async function applyMethod(items, method, written = () => {}) {
   const generation = zoneDesignGeneration;
   const drafted = items.find(item => measuredDrafts[item.wall]);
@@ -883,6 +887,9 @@ async function applyMethod(items, method, written = () => {}) {
       // 散射係數（#1400）：回覆帶 scattering 就寫進那一區，沒帶就是這一區不帶散射，拿掉原本那一格；
       // 背後沒重選（keep_backing，只改候選清單）材料原樣留著，散射也照留。
       changes.forEach((change, index) => {
+        // 這一區留著不改的（stays：改回原牆卻看不出原牆、或之前選上去的裸構造不准交給搜尋）：材料與散射都不寫，
+        // 跟下面不動的設計設定對得上（逐塊審主線第五步 agy 5B-01、Astra 5-01：修前材料先寫進去，貼層或背後就不見了）。
+        if (stays(method, results[index])) return;
         const zone = scheme.scene.surface_zones_by_wall[change.wall].find(entry => zoneKey(entry) === change.zone);
         zone.material = results[index].material;
         if (results[index].scattering) zone.scattering = results[index].scattering;
@@ -901,7 +908,7 @@ async function applyMethod(items, method, written = () => {}) {
   const same = items.filter((item, index) => method.mode === "fixed" && results[index]?.same_as_original);
   // 看不出原牆、那一塊又是之前選上去的裸構造（伺服器回了選料代號）：交給搜尋會把它當成牆、在前面再加層，深度上限量不到它，
   // 這一區不改（做法與紀錄留著），上面那句點名（第 4 包複審 H2）。門那種直接取代牆面的沒有紀錄，照舊當背後的牆。
-  const pickedBlock = index => method.mode === "search" && results[index]?.origin === "unknown" && Boolean(results[index]?.picked_entry);
+  const pickedBlock = index => pickedStays(method, results[index]);
   // 「選的跟原本一樣」那一區自己寫為什麼（第 2 段右欄那一區底下，#1265 單元 3 之二第二趟）：這一次選到一樣的記下選的那一筆，
   // 其餘這一次改到的區拿掉（再改做法、選別的就不寫）。
   items.forEach((item, index) => {
@@ -913,8 +920,7 @@ async function applyMethod(items, method, written = () => {}) {
       }
       return;
     }
-    if (method.mode === "keep_original" && results[index]?.origin === "unknown") return;
-    if (pickedBlock(index)) return;
+    if (stays(method, results[index])) return;
     setZoneSetting(item.wall, item.key, settingAfter(item, method, results[index]));
     if (same.includes(item)) rememberSameAsOriginal(item.wall, item.key, libraryEntry(method.materialId).label);
     else zoneSameAsOriginal.delete(item.id);
@@ -933,6 +939,11 @@ async function applyMethod(items, method, written = () => {}) {
     if (pickedBlock(index)) {
       return [`${zoneWhereText(item)}：${material}是之前選上去的，看不出${faceWord(item.wall)}；交給最佳化會把它當成${faceWord(item.wall)}、` +
         `深度上限量不到它，這一區沒改。要交給最佳化，請在上面「原方案」選切之前那一份方案`];
+    }
+    if (method.mode === "keep_original" && zoneSetting(item.wall, item.key).backing_entry) {
+      const face = faceWord(item.wall);
+      return [`${zoneWhereText(item)}：背後換之前那一塊是之前從材料庫選上去的，不是${face}；看不出${face}，這一區沒改。` +
+        `要換回${face}，請在上面「原方案」選切之前那一份方案`];
     }
     const backing = method.mode === "search" ? `。把${material}當作最佳化時背後的${faceWord(item.wall)}` : "";
     return [`${zoneWhereText(item)}：${change.note}${backing}`];
