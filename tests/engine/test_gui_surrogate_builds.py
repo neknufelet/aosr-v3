@@ -68,9 +68,12 @@ NAME = "zoned"
 Record = dict[str, object]
 RUNNING = ("preparing", "building", "fixed_checking", "validating", "checking", "installing", "stopping")
 WAIT_S = 300.0
-QUICK = SurrogateRequest(workers=1, dense_threads=1)
-# 這一次建模更嚴的停止殘差（設定檔預設 0.001 不動）；暫存區實量：這間小房間 160 次停、九組留出全過（帶能量 0.0003 dB）。
+# 考卷把顯卡藏起來：建替身照規定表要用顯卡、用不了就停（老闆 12-04），所以這裡明確選退回處理器、而且不准單核。
+QUICK = SurrogateRequest(device="cpu", workers=2, dense_threads=1)
+# 這一次建模的停止殘差（#1603 起等於設定檔預設 1e-4）；暫存區實量：這間小房間 160 次停、九組留出全過（帶能量 0.0003 dB）。
 STRICT = QUICK.model_copy(update={"stop_residual": 1e-4})
+# 比預設鬆的停止殘差：這間小房間殘差先達標就停、留出沒過（考「沒過不放進格子」那一題用）。
+LOOSE = QUICK.model_copy(update={"stop_residual": 1e-2})
 
 
 def _data(tmp_path: Path, case: Scheme | None = None, *, search: bool = True, allowed: tuple[str, ...] | None = None) -> Path:
@@ -128,16 +131,17 @@ def test_build_installs_a_surrogate_the_search_gate_accepts(installed: tuple[Pat
                                  directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
     points = run.SchemePoints(points_hex(operators.source_points), points_hex(operators.receiver_points))
     model = run.gated_surrogate(npz, mesh_hash=operators.mesh_hash, physics_identity=operators.physics_identity,
-                                points=points)
+                                points=points, purpose=base.purpose)
     run.check_surrogate_matches_scheme(model, base, points)
     run.check_surrogate_axis_covers_scoring(model, base, run.search_objective_settings(base.purpose).stage_one)
     result = cast(Record, view["result"])
     assert result["verdict"] == "installed" and result["within_contract"] is True
     assert result["slot"] == str(npz.parent) and result["retired"] is None
     assert view["estimate"] is None and view["actions"] == {"stop": False}
-    # 沒用顯卡就提醒（#1591，老闆 12-03）：這裡把顯卡藏起來，auto 選 CPU，結果檔記原因、網頁那一句一定在。
-    assert result["device"] == "cpu" and "CUDA_VISIBLE_DEVICES" in str(result["device_reason"])
-    assert "沒用顯卡" in str(view["device_warning"]) and "CUDA_VISIBLE_DEVICES" in str(view["device_warning"])
+    # 沒用顯卡就提醒（#1591，老闆 12-03）：這裡明確選了退回處理器，結果檔記原因與實際核數（規定表比對過）、網頁那一句一定在。
+    assert result["device"] == "cpu" and "指定用處理器" in str(result["device_reason"])
+    assert "實際：處理器 2 核" in str(result["device_reason"])
+    assert "沒用顯卡" in str(view["device_warning"]) and "指定用處理器" in str(view["device_warning"])
 
 
 def test_installed_build_records_progress_and_settings(installed: tuple[Path, SurrogateBuilds, Record]) -> None:
@@ -150,10 +154,11 @@ def test_installed_build_records_progress_and_settings(installed: tuple[Path, Su
     _, _, view = installed
     progress = SurrogateProgress.model_validate(view["progress"])
     reduced = load_reduced_model_settings(config_path("fem_reduced.toml"))
-    assert progress.max_full_solves == reduced.max_full_solves and progress.stop_residual == 1e-4 != reduced.stop_residual
+    # 這一次的值跟預設相同（#1603 起）；跟預設不同的值有記進進度檔，由 LOOSE 那一題考。
+    assert progress.max_full_solves == reduced.max_full_solves and progress.stop_residual == STRICT.stop_residual
     stored = load_reduced(_slot_npz(installed[0])).ledger.settings
-    assert stored == reduced.model_copy(update={"stop_residual": 1e-4})
-    assert progress.workers == 1 and progress.dense_threads == 1 and progress.patches == 7
+    assert stored == reduced.model_copy(update={"stop_residual": STRICT.stop_residual})
+    assert progress.workers == QUICK.workers and progress.dense_threads == 1 and progress.patches == 7
     assert progress.rounds and progress.rank == progress.rounds[-1].rank and progress.stop_reason == STOP_RESIDUAL_MET
     sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
     assert progress.holdout_sets == 2 + sampling.holdout.random_sets
@@ -303,7 +308,7 @@ def test_starved_build_fails_validation_and_never_enters_the_slot(tmp_path: Path
     assert view["state"] == "not_validated", view
     result = SurrogateResult.model_validate(view["result"])
     assert result.within_contract is False and result.full_solves == 8 and result.stop_reason == STOP_BUDGET
-    assert set(result.rulers) == {"frequency", "band"} and "沒有放進格子" in result.message
+    assert set(result.rulers) == {"score", "band"} and "沒有放進格子" in result.message and "只報不判" in result.message
     assert "加大完整解預算" in result.message
     assert not slot_dir(data_dir, scheme()).exists()
     stage = tmp_path / "data" / SLOTS_DIR / "builds" / str(view["build_id"]) / "work" / STAGE_DIR
@@ -315,23 +320,24 @@ def test_starved_build_fails_validation_and_never_enters_the_slot(tmp_path: Path
 
 # ---- 真跑：產品預設的停止值、這間小房間留出驗證沒過 ----
 
-def test_default_stop_fails_holdouts_here_and_the_gate_refuses_it(tmp_path: Path) -> None:
-    """照產品預設建（停止值、預算、抽法、留出組數一格不換）：這間小房間殘差在抽到的候選上先達標就停，留出沒過。
-    抓沒過也放進格子、閘門照樣收、網頁沒照實回（判決、兩個差、兩把尺、重建有沒有用），或開搜尋不再要求先建替身。"""
+def test_loose_stop_fails_holdouts_here_and_the_gate_refuses_it(tmp_path: Path) -> None:
+    """停止殘差比預設鬆（預算、抽法、留出組數一格不換）：這間小房間殘差在抽到的候選上先達標就停，留出沒過。
+    抓沒過也放進格子、閘門照樣收、網頁沒照實回（判決、分數與帶能量兩個差、兩把尺、重建有沒有用），或開搜尋不再要求先建替身。"""
     from aosr.config.fem_reduced import load_reduced_model_settings
     from aosr.physics.fem_reduced_receipt import ReducedModelNotValidated
 
     data_dir = _data(tmp_path)
     _, builds = _managers(data_dir, LocalLauncher(tmp_path, hide_gpu=True))
-    view = _wait(builds, str(builds.start(NAME, QUICK)["build_id"]))
+    view = _wait(builds, str(builds.start(NAME, LOOSE)["build_id"]))
     assert view["state"] == "not_validated", view
     result = SurrogateResult.model_validate(view["result"])
     reduced = load_reduced_model_settings(config_path("fem_reduced.toml"))
     progress = SurrogateProgress.model_validate(view["progress"])
-    assert progress.stop_residual == reduced.stop_residual and progress.max_full_solves == reduced.max_full_solves
+    assert progress.stop_residual == LOOSE.stop_residual and progress.max_full_solves == reduced.max_full_solves
     assert result.stop_reason == STOP_RESIDUAL_MET and result.within_contract is False
-    over = [name for name, ruler in result.rulers.items()
-            if max((result.frequency_db_by_seat if name == "frequency" else result.band_db_by_seat).values()) > ruler]
+    measured = {"score": math.inf if result.score_error is None else result.score_error,
+                "band": max(result.band_db_by_seat.values())}
+    over = [name for name, ruler in result.rulers.items() if measured[name] > ruler]
     assert over and "加預算沒用" in result.message and "stop_residual" in result.message
     assert not slot_dir(data_dir, scheme()).exists()
     stage = data_dir / SLOTS_DIR / "builds" / str(view["build_id"]) / "work" / STAGE_DIR / MODEL_FILE
@@ -341,7 +347,7 @@ def test_default_stop_fails_holdouts_here_and_the_gate_refuses_it(tmp_path: Path
     points = run.SchemePoints(points_hex(operators.source_points), points_hex(operators.receiver_points))
     with pytest.raises(ReducedModelNotValidated):
         run.gated_surrogate(stage, mesh_hash=operators.mesh_hash, physics_identity=operators.physics_identity,
-                            points=points)
+                            points=points, purpose=base.purpose)
     jobs, _ = _managers(data_dir, FakeLauncher())
     with pytest.raises(NeedsSurrogate):
         jobs.start(NAME, GradientRequest())
@@ -421,6 +427,7 @@ def test_command_line_snapshots_the_scheme_and_goes_through_the_wrapper(tmp_path
                         ("--dense-threads", "3")):
         assert argv[argv.index(flag) + 1] == value
     assert "--replace" not in argv and "--materials" not in argv and "--settings" not in argv
+    assert "--device" not in argv  # 沒選＝auto：建替身照規定表用顯卡（compute_devices.toml）
     launcher.active.clear()
     slot_dir(data_dir, scheme()).mkdir(parents=True)
     replacing = builds.start(NAME, SurrogateRequest(replace=True))
@@ -562,7 +569,7 @@ def test_preview_shows_slot_defaults_history_and_latest(tmp_path: Path) -> None:
     preview = builds.preview(NAME, SurrogateRequest())
     defaults = cast(Record, preview["defaults"])
     assert preview["found"] is False and preview["exists"] is False and preview["latest"] is None
-    assert defaults == {"max_full_solves": 1000, "stop_residual": 0.001, "workers": 4}
+    assert defaults == {"max_full_solves": 1000, "stop_residual": 0.0001, "workers": 4}
     assert preview["history"] == [] and ESTIMATE_LABEL in str(preview["estimate_note"])
     view = builds.start(NAME, QUICK)
     work = _work(data_dir, view)

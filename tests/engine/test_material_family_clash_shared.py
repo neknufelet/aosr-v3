@@ -71,7 +71,7 @@ def test_command_line_surrogate_build_refuses_a_clash_with_the_web_words_and_ope
         args = surrogate_build._parser().parse_args([
             "--scheme", str(scheme_path), "--work", str(tmp_path / name / "work"), "--slot", str(tmp_path / name / "slot"),
             "--capabilities", str(config_path("capabilities.toml")), "--settings", str(settings),
-            "--materials", str(library_path)])
+            "--materials", str(library_path), "--device", "cpu"])  # 雲端沒顯卡：明確退回處理器，不碰顯卡比對
         return surrogate_build._open(args)
 
     with pytest.raises(MaterialsRefused) as refused:

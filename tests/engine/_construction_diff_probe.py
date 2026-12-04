@@ -5,6 +5,7 @@ import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 from aosr.runtime import configure_calculation_jax
 
@@ -207,12 +208,75 @@ def rejections(templates: dict[str, ConstructionTemplate], air: PhysicsConstants
     }
 
 
+def table_hits(templates: dict[str, ConstructionTemplate], air: PhysicsConstants) -> dict[str, object]:
+    """g3 2-19：實測表第一列正好是產品頻率軸上的 987.0149… Hz（單精度存不下），第二列高 0.00003 Hz；阻抗 1000、2000（考卷自編）。
+    x0 是貼在這張表原牆上的構造，其餘五面保留這張表（頂層實測固定材料）。單精度求值兩條搜尋鏈：梯度搜尋那一條
+    （``design_templates`` → ``wall_impedances_from_templates``）、六類那一條（有限元素軸、報表軸、無規入射的聯集軸），
+    直接與 jit 各一次；回 x0 與 x1 整條軸的值，與既有入口（雙精度）同一條軸的值。不用 ``templates``（預設構造與這題無關）。"""
+    from types import SimpleNamespace
+
+    from aosr.config.frequency_axis import GEOMETRIC_LANE_FREQUENCIES_HZ
+    from aosr.config.material_gradient import MOUNT_ON_WALL, load_material_gradient_settings
+    from aosr.geometry.shoebox import Wall
+    from aosr.gradient import material_gradient as gradient_search, six_category_chain
+    from aosr.gradient.boundary import surface_id
+    from aosr.materials.construction_models import AirLayer, Assembly, MeasuredImpedance, MeasuredImpedancePoint, MountedOnWall
+    from aosr.physics.fem_reduced_jax import wall_impedances_from_templates
+    from aosr.scoring.six_category_jax import SixCategoryConstants
+
+    ranges = load_porous_model_ranges(config_path("porous_model_ranges.toml"))
+    lane = np.asarray(GEOMETRIC_LANE_FREQUENCIES_HZ, dtype=np.float64)
+    at = int(np.flatnonzero((lane > 986.) & (lane < 988.))[0])
+    axis = lane[at - 2:at + 3]
+    hit = float(axis[2])
+    assert float(np.float32(hit)) != hit and float(np.float32(hit)) == float(np.float32(hit + .00003))
+    wall = MeasuredImpedance(points=(MeasuredImpedancePoint(frequency_hz=hit, real_pa_s_m=1000., imag_pa_s_m=0.),
+                                     MeasuredImpedancePoint(frequency_hz=hit + .00003, real_pa_s_m=2000., imag_pa_s_m=0.)),
+                             base_assembly=Assembly(layers=(AirLayer(thickness_m=.1),), backing="air"), source_and_conditions="考卷自編")
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    presets = load_construction_presets(config_path("construction_presets.toml"))
+    walls = tuple(Wall.all())
+    designs = gradient_search.wall_designs_from_presets(
+        ("glass_wool_48k_50mm_gap50", *(None,) * (len(walls) - 1)), settings, presets,
+        kept={surface_id(item): wall for item in walls}, mount=MOUNT_ON_WALL)
+    mounted = gradient_search.design_template_material(designs[0])
+    assert isinstance(mounted, MountedOnWall) and mounted.wall == wall and designs[1].kept_material == wall
+    theta = jnp.asarray(gradient_search.baseline_theta(designs), dtype=jnp.float32)
+    bound = gradient_search.design_templates(designs, jnp.asarray(axis), air=air, ranges=ranges)
+    single_axis = jnp.asarray(axis, dtype=jnp.float32)
+    paris = np.asarray([45.])
+    constants = SimpleNamespace(fem_frequencies_hz=axis, frequencies_hz=axis, union_frequencies_hz=axis,
+                                angle_offsets=np.zeros(len(walls) + 1, dtype=int), angles_deg=np.zeros(0), paris_angles_deg=paris)
+    arrays = cast(SixCategoryConstants, constants)
+    impedances = six_category_chain._impedance_function(designs, arrays, air=air, ranges=ranges, single_precision=True)
+
+    def chain(values: jax.Array) -> jax.Array:
+        return wall_impedances_from_templates(bound, gradient_search.surface_parameters(designs, values), single_axis, air=air).values[0]
+
+    def six(values: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
+        return impedances(values, arrays)
+
+    rows: dict[str, object] = {}
+    for mode, run_chain, run_six in (("eager", chain, six), ("jit", jax.jit(chain), jax.jit(six))):
+        fem, normal, _, diffuse = run_six(theta)
+        rows[mode] = {"chain_x0": _bits(run_chain(theta)), "fem_x0": _bits(fem[0]), "normal_x0": _bits(normal[0]),
+                      "paris_x0": _bits(diffuse[0][:, 0]), "fem_x1": _bits(fem[1]), "normal_x1": _bits(normal[1]),
+                      "paris_x1": _bits(diffuse[1][:, 0])}
+    exact, angles = jnp.asarray(axis), jnp.asarray(paris)
+    rows["existing"] = {
+        "x0": _bits(construction.surface_impedance(mounted, exact, air=air, ranges=ranges)[0]),
+        "x0_paris": _bits(construction.surface_impedance_at_angles(mounted, exact, angles, air=air, ranges=ranges)[0][:, 0]),
+        "x1": _bits(construction.surface_impedance(wall, exact, air=air, ranges=ranges)[0]),
+        "x1_paris": _bits(construction.surface_impedance_at_angles(wall, exact, angles, air=air, ranges=ranges)[0][:, 0])}
+    return rows
+
+
 def main() -> None:
     mode, output, extra = sys.argv[1:]
     air = load_physics_constants(config_path("physics_constants.toml"))
     templates = _templates(air, json.loads(Path(extra).read_text()))
     actions = {"identity": identity, "gradients": gradients, "transforms": transforms, "single": single,
-               "rejections": rejections, "perturb": perturb}
+               "rejections": rejections, "perturb": perturb, "table_hits": table_hits}
     result = {"dtype": str(jnp.asarray(0.).dtype), "rows": actions[mode](templates, air)}
     Path(output).write_text(json.dumps(result, allow_nan=False))
 

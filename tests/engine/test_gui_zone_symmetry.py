@@ -25,7 +25,7 @@ from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gui.app import GuiSettings, create_app
-from aosr.gui.gradient_plan import GradientRequest, SearchPlan, TieInputs, configuration_arguments, plan_search, plan_symmetry, start_arguments
+from aosr.gui.gradient_plan import GradientRequest, PlanRefused, SearchPlan, TieInputs, configuration_arguments, plan_search, plan_symmetry, start_arguments
 from aosr.gui.zone_design import DesignSettings, read_design, write_design
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_edit import CutBox, WallName, cut_wall, snap_edges
@@ -749,7 +749,9 @@ def test_a_start_check_that_cannot_even_load_its_inputs_pairs_nothing_instead_of
     for item in found.missed:
         assert (item.summary, item.reason, item.detail) == (_CANNOT_START, "這份設定開跑前檢查沒過", _NOT_CHECKED)
         assert "missing.toml" not in item.summary + item.reason + item.detail
-    assert plan_search(scheme, design, GradientRequest(), SETTINGS, tie_inputs=TieInputs(capabilities=tmp_path / "missing.toml")).ties == ()
+    # 正式組計畫（開跑那一條）不准悄悄不綁、開出左右不對稱的搜尋：照拒收（逐塊審主線第五步 agy 5B-05；修前回一份 ties 空的計畫）。
+    with pytest.raises(PlanRefused, match="左右對稱開著"):
+        plan_search(scheme, design, GradientRequest(), SETTINGS, tie_inputs=TieInputs(capabilities=tmp_path / "missing.toml"))
 
 
 def test_resuming_a_search_started_before_ties_sends_no_tie(tmp_path: Path) -> None:
@@ -780,7 +782,7 @@ def test_resuming_a_search_started_before_ties_sends_no_tie(tmp_path: Path) -> N
     assert jobs.plan(scheme, read_design(data_dir, NAME), GradientRequest())[0].ties == (FRONT, SIDES)
     jobs.resume(str(view["job_id"]))
     argv = launcher.launched[-1][1]
-    assert argv[-2:] == ["resume", str(folder)] and "--tie" not in argv
+    assert argv[-3:] == ["resume", str(folder), "--compute-check"] and "--tie" not in argv
     assert "ties" not in json.loads(job_file.read_text(encoding="utf-8"))["plan"]
 
 

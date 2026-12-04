@@ -11,7 +11,7 @@
 （:class:`TemplateImpedances`）交出，漏接遮罩會在呼叫時就被擋，不會靜默算出 jωρ/0。
 具體遮罩拒收分區剛性；追蹤中的遮罩一律忽略分區的剛性位元。
 其餘只檢查靜態形狀與型別；頻率、空氣、材料參數與未遮阻抗的合法值由呼叫端守。
-決策紙 ``docs/decisions/fem-reduced-model-jax-evaluation-for-stage-three.md``。
+決策紙 ``docs/decisions/fem-reduced-model-holdout-score-ruler.md``。
 """
 from __future__ import annotations
 

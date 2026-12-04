@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from aosr.config.directivity_defaults import DirectivityDefaults
     from aosr.config.fem_reduced import ReducedModelSettings
     from aosr.config.material_gradient import Mount
+    from aosr.gradient.depth_fit import ZoneRange
     from aosr.gradient.fixed_candidates import CandidateVerdict
     from aosr.gradient.surrogate_training import MaterialSet, TrainingSets
     from aosr.materials.search_library import PresetMaterial
@@ -64,6 +65,7 @@ if TYPE_CHECKING:
     from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
     from aosr.physics.fem_reduced_build import BuildProgress
     from aosr.reporting.scheme import Scheme
+    from aosr.physics.fem_reduced_check import ValidationReport
 
 SIGNALS: Final = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 # 補訓練最多加幾批新的組（一批補到池裡殘差到停止值才加下一批；預算先用完就先停）。
@@ -77,6 +79,8 @@ GPU_QUERY_TIMEOUT_S: Final = 10
 GPU_TRIAL_TIMEOUT_S: Final = 60
 # 子行程照這個行程自己的環境（含 CUDA_VISIBLE_DEVICES 選哪張卡）跑試解；失敗會丟錯、離開碼非零，最後一行是原因。
 GPU_TRIAL: Final = "from aosr.physics.fem_full_gpu import trial_solve; trial_solve()"
+# 規定表（compute_devices.toml）裡建替身那一段的名字。
+COMPUTE_STAGE: Final = "surrogate_build"
 
 
 class _Progress:
@@ -140,6 +144,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="開跑的綁定兩片（跟開跑的 --tie 同一個寫法，可重複）：固定材料准用三片以上時兩片一起換再核一組")
     parser.add_argument("--max-depth", action="append", default=[], metavar="面=公尺",
                         help="開跑的深度上限（跟開跑的 --max-depth 同一個寫法，可重複）")
+    parser.add_argument("--range", action="append", default=[], metavar="面=家族:棉下,棉上[:空腔下,空腔上]",
+                        help="開跑的每區可調範圍（跟開跑的 --range 同一個寫法，可重複）：起點照它投影，固定材料照投影後的起點核")
     parser.add_argument("--replace", type=Path, default=None,
                         help="格子裡已經有一份（例如閘門拒收的舊替身）：新的核過之後把舊的整個搬到這裡，再放新的")
     parser.add_argument("--max-full-solves", type=int, default=None,
@@ -150,7 +156,7 @@ def _parser() -> argparse.ArgumentParser:
                         help="完整解行程數；不給照 surrogate_training.toml（用顯卡時不給＝1，給別的拒收）")
     parser.add_argument("--device", choices=("auto", "cpu", "gpu"), default=None,
                         help="建模快照、固定材料核對與留出驗證的完整解裝置（#1591）：不給照 surrogate_training.toml（auto）；"
-                             "auto＝裝了顯卡選用依賴、顯卡剩的記憶體夠、沒指定多個工人就用顯卡，否則 CPU；"
+                             "auto＝照規定表 compute_devices.toml（顯卡），顯卡用不了就停下報錯、不退回 CPU（老闆 12-04）；"
                              "cpu 是 pydiso 雙精度；gpu 是 cuDSS 單精度分解＋雙精度殘差修正到同一個殘差上限，只能單工人")
     parser.add_argument("--dense-threads", type=int, default=None, help="稠密段 BLAS 緒數；不給＝實體核數")
     return parser
@@ -278,6 +284,7 @@ class _Start:
     table: tuple[PresetMaterial, ...]
     code_identity: str
     ties: tuple[tuple[str, str], ...] = ()
+    ranges: dict[str, dict[str, ZoneRange]] = field(default_factory=dict)
 
 
 @dataclass
@@ -322,9 +329,9 @@ def _has_gpu_solver() -> bool:
 
 
 def _require_gpu_solver() -> None:
-    """選 gpu 卻沒裝顯卡選用依賴（nvmath）：在開資料夾、組裝之前就停，不要算到第一次完整解才爆。"""
+    """要用顯卡卻沒裝顯卡選用依賴（nvmath）：在開資料夾、組裝之前就停，不要算到第一次完整解才爆。"""
     if not _has_gpu_solver():
-        raise RuntimeError("--device gpu 需要顯卡選用依賴 nvmath-python（顯卡環境用 uv sync --extra gpu 裝）；這台沒有")
+        raise RuntimeError("用顯卡需要顯卡選用依賴 nvmath-python（顯卡環境用 uv sync --extra gpu 裝）；這台沒有")
 
 
 def gpu_free_mib() -> int | None:
@@ -368,34 +375,46 @@ def gpu_solver_problem() -> str | None:
 
 def resolved_device(requested: Literal["auto", "cpu", "gpu"], workers: int | None, min_free_mib: int,
                     ) -> tuple[Literal["cpu", "gpu"], str]:
-    """auto 在開資料夾之前選一次、整支不換：沒指定多個工人、沒把卡藏起來、裝了顯卡選用依賴、顯卡剩的記憶體不少於
-    ``min_free_mib``、試解一題通了才用顯卡，否則 CPU；回（裝置, 白話理由），理由寫進進度與結果檔、網頁照著提醒。
-    指定 cpu 照指定；指定 gpu 不看記憶體（人說了算），但卡藏起來、沒裝套件、試解不通就當場拒收，不退回 CPU。"""
+    """在開資料夾之前選一次、整支不換，回（裝置, 白話理由）；理由寫進進度與結果檔。
+
+    老闆 12-04：規定用什麼跑寫在 ``compute_devices.toml``，用不了就停下報錯，**不自動退回處理器**。
+    auto＝照規定表（建替身規定顯卡）：卡藏起來、沒裝顯卡選用依賴、指定了多個工人、顯卡剩的記憶體少於 ``min_free_mib``、
+    試解不通，一律丟錯、講原因。指定 cpu＝人明確選了退回處理器（規定表要准、而且多核，:func:`checked_build_compute` 比）。
+    指定 gpu 不看記憶體（人說了算），其餘同 auto。"""
+    from aosr.config.compute_devices import load_compute_devices
+
     if requested == "cpu":
         return "cpu", "指定用處理器"
-    if requested == "gpu":
-        if runtime.cuda_devices_hidden():
-            raise RuntimeError("--device gpu 用不了：這個行程把顯卡藏起來了（CUDA_VISIBLE_DEVICES 是空的或 -1）")
-        _require_gpu_solver()
-        problem = gpu_solver_problem()
-        if problem is not None:
-            raise RuntimeError(f"--device gpu 用不了：{problem}")
-        return "gpu", "指定用顯卡"
-    if workers is not None and workers > 1:
-        return "cpu", f"指定了 {workers} 個工人（顯卡只能 1 個）"
+    if requested == "auto" and load_compute_devices().spec(COMPUTE_STAGE).device == "cpu":
+        return "cpu", "規定表規定用處理器"
+    head = "--device gpu 用不了：" if requested == "gpu" else "建替身規定用顯卡（compute_devices.toml），可是用不了："
+    tail = "；不退回處理器，要用處理器得明確指定 --device cpu"
+    if requested == "auto" and workers is not None and workers > 1:
+        raise RuntimeError(f"{head}指定了 {workers} 個工人（顯卡只能 1 個）{tail}")
     if runtime.cuda_devices_hidden():
-        return "cpu", "這個行程把顯卡藏起來了（CUDA_VISIBLE_DEVICES 是空的或 -1）"
+        raise RuntimeError(f"{head}這個行程把顯卡藏起來了（CUDA_VISIBLE_DEVICES 是空的或 -1）{tail}")
     if not _has_gpu_solver():
-        return "cpu", "沒裝顯卡選用依賴 nvmath"
-    free = gpu_free_mib()
-    if free is None:
-        return "cpu", "問不到顯卡剩多少記憶體"
-    if free < min_free_mib:
-        return "cpu", f"顯卡只剩 {free} MiB，少於 {min_free_mib} MiB（可能有別的程式在用）"
+        raise RuntimeError(f"{head}沒裝顯卡選用依賴 nvmath-python（顯卡環境用 uv sync --extra gpu 裝）{tail}")
+    reason = "指定用顯卡"
+    if requested == "auto":
+        free = gpu_free_mib()
+        if free is None:
+            raise RuntimeError(f"{head}問不到顯卡剩多少記憶體{tail}")
+        if free < min_free_mib:
+            raise RuntimeError(f"{head}顯卡只剩 {free} MiB，少於 {min_free_mib} MiB（可能有別的程式在用）{tail}")
+        reason = f"顯卡剩 {free} MiB"
     problem = gpu_solver_problem()
     if problem is not None:
-        return "cpu", problem
-    return "gpu", f"顯卡剩 {free} MiB"
+        raise RuntimeError(f"{head}{problem}{tail}")
+    return "gpu", reason
+
+
+def checked_build_compute(device: Literal["cpu", "gpu"], workers: int) -> str:
+    """建替身實際用的（裝置、完整解行程數，每支 1 緒）跟規定表比；合回「實際：…」那一行，不合丟錯（老闆 12-04）。"""
+    from aosr.config.compute_devices import ActualCompute, checked_compute
+
+    return checked_compute(COMPUTE_STAGE, ActualCompute(device=device, processes=workers, threads_per_process=1,
+                                                       chosen_cpu=device == "cpu"))
 
 
 def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
@@ -408,6 +427,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     from aosr.gradient.cli import user_entries
     from aosr.gradient.fixed_surfaces import (
         expanded_allowed_targets, fixed_targets_of, parse_allowed_targets, parse_fixed_surfaces, parse_max_depths,
+        parse_ranges,
     )
     from aosr.gradient.run import presets_table
     from aosr.gradient.surrogate_coverage import fixed_targets
@@ -429,7 +449,9 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     if requested == "gpu":  # 長計算、甚至開資料夾之前就拒收：顯卡只能單工人（套件與試解在 resolved_device）
         checked_device_workers("gpu", 1 if args.workers is None else args.workers)
     device, reason = resolved_device(requested, args.workers, sampling.compute.gpu_min_free_mib)
-    sys.stderr.write(f"完整解裝置 {device}（{requested}：{reason}）\n")
+    actual = checked_build_compute(device, resolved_workers(device, args.workers, sampling.compute.workers))
+    reason = f"{actual}（{reason}）"
+    sys.stderr.write(f"完整解裝置 {device}：{reason}\n")
     work.mkdir(parents=True, exist_ok=True)
     scheme = load_scheme(args.scheme.resolve())
     settings = build_settings(scheme, max_full_solves=args.max_full_solves, stop_residual=args.stop_residual)
@@ -455,7 +477,7 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
                        max_depths=parse_max_depths(args.max_depth), allowed=parse_allowed_targets(args.allowed),
                        table=(*materials.presets, *candidates),
                        code_identity=code_identity if code_identity is not None else check_code_identity(),
-                       ties=parse_ties(args.tie))
+                       ties=parse_ties(args.tie), ranges=parse_ranges(args.range))
     progress = _Progress(work / PROGRESS_FILE, SurrogateProgress(
         phase="preparing", started_at=started, phase_started_at=started, updated_at=started, workers=workers,
         dense_threads=args.dense_threads, device=device, device_reason=reason, patches=len(scheme_patch_keys(scheme)),
@@ -532,7 +554,7 @@ def _configurations(job: _Run, axis: Sequence[float], capabilities: CapabilityTa
     起跑配置開跑會拒收的（准用清單跟起跑樣板不合、深度放不下），這裡也先拒收。"""
     from aosr.gradient.cli import start_designs
     from aosr.gradient.fixed_candidates import candidate_configurations
-    from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces
+    from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces, ranged_starts
 
     start = job.start
     if start is None:
@@ -540,12 +562,14 @@ def _configurations(job: _Run, axis: Sequence[float], capabilities: CapabilityTa
     scheme = job.scheme
     designs, expanded = start_designs(scheme, job.materials.settings, start.table, start.presets, mount=start.mount,
                                       fixed=start.fixed_surfaces, caps=start.max_depths, allowed=start.allowed,
-                                      capabilities=capabilities, directivity=directivity)
+                                      capabilities=capabilities, directivity=directivity, ranges=start.ranges)
     names = [design.surface_id for design in designs]
     frozen = expanded_fixed_surfaces(start.fixed_surfaces, names) if start.fixed_surfaces else {}
+    # 有可調範圍的片起點照範圍投影（同開跑的核對與下降起點，新-01）；沒有範圍逐位照舊。
     configurations = candidate_configurations(designs, expanded, start.table, axis,
                                               density_kg_m3=scheme.scene.density_kg_m3,
-                                              sound_speed_m_s=scheme.scene.sound_speed_m_s, ties=start.ties)
+                                              sound_speed_m_s=scheme.scene.sound_speed_m_s, ties=start.ties,
+                                              ranged=ranged_starts(designs, start.ranges))
     return configurations, tuple(name for name in names if name not in frozen), expanded
 
 
@@ -734,7 +758,7 @@ def _fixed_record(job: _Run, npz: Path, verdicts: Mapping[str, CandidateVerdict]
     assert start is not None
     configuration = configuration_document(presets=start.presets, mount=start.mount, fixed_surfaces=start.fixed_surfaces,
                                            max_depths=start.max_depths, allowed=start.allowed,
-                                           scene_json=job.scheme.scene.model_dump_json())
+                                           scene_json=job.scheme.scene.model_dump_json(), ranges=start.ranges)
     frequency_ruler, band_ruler = holdout_ruler_values()
     materials = {item.target: item.coverage().material_sha256 for item in job.fixed}
     record = FixedChecksRecord(
@@ -790,11 +814,49 @@ def _identity_before_loading() -> str | None:
         return None
 
 
+def _validate(job: _Run, prepared: _Prepared, model: ReducedModel, npz: Path,
+              capabilities_path: Path) -> tuple[ValidationReport, float, tuple[float, ...], bool]:
+    """留出驗證：整條頻率軸完整解對替身、每組留出材料的分數誤差（#1603），寫驗證收據（版本 3）；回報告、耗時（含算分數）、
+    每組分數誤差、准不准用（帶能量與分數兩把尺都過；逐頻 dB 差只報不判）。"""
+    from aosr.gradient import run
+    from aosr.physics.fem_reduced_check import scored_within_contract, validate_reduced
+    from aosr.physics.fem_reduced_receipt import save_validation_receipt
+
+    rulers = run.holdout_rulers(job.scheme.purpose)
+    assert rulers.score is not None and rulers.score_basis is not None
+    clock = time.perf_counter()
+    report = validate_reduced(model, prepared.operators, prepared.holdout, workers=job.workers, device=job.device,
+                              dense_threads=job.dense_threads, progress=job.progress.validation)
+    scores = _holdout_scores(job, prepared, model, report, capabilities_path, rulers.score_basis.category_weights)
+    seconds = time.perf_counter() - clock
+    save_validation_receipt(npz, report, rulers=rulers, seconds=seconds, score_errors=scores)
+    within = scored_within_contract(report.band_db_by_seat, scores, band_db=rulers.band.value, score=rulers.score.value)
+    return report, seconds, scores, within
+
+
+def _holdout_scores(job: _Run, prepared: _Prepared, model: ReducedModel, report: ValidationReport,
+                    capabilities_path: Path, weights: tuple[float, ...]) -> tuple[float, ...]:
+    """每組留出材料用替身與完整解聲壓各算一次搜尋目標的差（:mod:`aosr.gradient.holdout_score`），評分常數跟終點同一支建。"""
+    from aosr.config.capabilities import load_capabilities
+    from aosr.config.directivity_defaults import load_directivity_defaults
+    from aosr.config.paths import config_path
+    from aosr.gradient.endpoint_six import scoring_context
+    from aosr.gradient.holdout_score import holdout_score_errors
+
+    path = capabilities_path.resolve()
+    context = scoring_context(job.scheme, model, job.scheme.purpose, capabilities=load_capabilities(path),
+                              directivity=load_directivity_defaults(config_path("directivity_defaults.toml")),
+                              capabilities_path=path, engine_commit=None)
+    if tuple(float(value) for value in context.constants.category_weights) != weights:
+        raise ValueError("評分常數的六類權重跟收據要記的（這個用途現在的權重）不同，分數會記錯依據")
+    designs = [prepared.sets.scoring_designs(item) for item in prepared.holdout_sets]
+    return holdout_score_errors(context, model, designs, report.full_pressure, report.reduced_pressure)
+
+
 def build(args: argparse.Namespace) -> int:
     code_identity = _identity_before_loading()  # 先量、再載入（#1146 r1-1）
     from aosr.gradient import run
-    from aosr.physics.fem_reduced_check import points_hex, validate_reduced, within_reduced_contract
-    from aosr.physics.fem_reduced_receipt import save_validation_receipt
+    from aosr.physics.fem_reduced_check import points_hex
     from aosr.gradient.surrogate_coverage import check_covers
     from aosr.physics.fem_reduced_store import save_operators_stamp, save_reduced
 
@@ -811,13 +873,10 @@ def build(args: argparse.Namespace) -> int:
     job.progress.phase("validating", stop_reason=ledger.stop_reason, build_seconds=ledger.seconds["total"],
                        full_solves=ledger.full_solves, rank=ledger.rank, validation_done=0,
                        validation_total=len(holdout) * len(axis))
-    rulers = run.holdout_rulers()
-    clock = time.perf_counter()
-    report = validate_reduced(model, operators, holdout, workers=job.workers, device=job.device,
-                              dense_threads=job.dense_threads, progress=job.progress.validation)
-    seconds = time.perf_counter() - clock
-    save_validation_receipt(npz, report, rulers=rulers, seconds=seconds)
-    within = within_reduced_contract(report, frequency_db=rulers.frequency.value, band_db=rulers.band.value)
+    rulers = run.holdout_rulers(job.scheme.purpose)
+    report, seconds, scores, within = _validate(job, prepared, model, npz, args.capabilities)
+    assert rulers.score is not None
+    score_ruler = rulers.score.value
     extended = ("" if extension is None or not extension.added else
                 f"；開跑前那一道固定材料核對先沒過，補訓練 {len(extension.added)} 組之後過了（完整解合計 {ledger.full_solves} 次）")
 
@@ -827,13 +886,15 @@ def build(args: argparse.Namespace) -> int:
             rank=ledger.rank, build_seconds=ledger.seconds["total"], validation_seconds=seconds, device=job.device,
             device_reason=job.device_reason,
             frequency_db_by_seat=dict(report.frequency_db_by_seat), band_db_by_seat=dict(report.band_db_by_seat),
-            rulers={"frequency": rulers.frequency.value, "band": rulers.band.value}, within_contract=within,
+            score_error=max(scores) if math.isfinite(max(scores)) else None,
+            rulers={"score": score_ruler, "band": rulers.band.value}, within_contract=within,
             slot=slot_text, retired=retired, finished_at=time.time()))
 
     if not within:
-        verdict("not_validated", f"留出驗證沒過（逐頻最大差 {max(report.frequency_db_by_seat.values()):.4g} dB，尺 "
-                f"{rulers.frequency.value:g} dB；帶能量最大差 {max(report.band_db_by_seat.values()):.4g} dB，尺 "
-                f"{rulers.band.value:g} dB）：這份替身不能用，沒有放進格子。{_rebuild_hint(ledger.stop_reason)}")
+        verdict("not_validated", f"留出驗證沒過（分數最大差 {max(scores):.4g}，尺 {score_ruler:g}；帶能量最大差 "
+                f"{max(report.band_db_by_seat.values()):.4g} dB，尺 {rulers.band.value:g} dB；逐頻最大差 "
+                f"{max(report.frequency_db_by_seat.values()):.4g} dB 只報不判）：這份替身不能用，沒有放進格子。"
+                f"{_rebuild_hint(ledger.stop_reason)}")
         return EXIT_NOT_USABLE
     job.progress.phase("checking")
     save_operators_stamp(npz, operators, rulers=rulers)
@@ -841,7 +902,7 @@ def build(args: argparse.Namespace) -> int:
     del model
     try:
         gated = run.gated_surrogate(npz, mesh_hash=operators.mesh_hash, physics_identity=operators.physics_identity,
-                                    points=points)
+                                    points=points, purpose=job.scheme.purpose)
         run.check_surrogate_matches_scheme(gated, job.scheme, points)
         run.check_surrogate_axis_covers_scoring(gated, job.scheme,
                                                 run.search_objective_settings(job.scheme.purpose).stage_one)
@@ -853,7 +914,7 @@ def build(args: argparse.Namespace) -> int:
         _fixed_record(job, npz, extension.verdicts, prepared, gated.frequencies_hz)
     job.progress.phase("installing")
     _commit(STOPS, job.stage, job.slot, job.replace, lambda retired: verdict(
-        "installed", "建好、留出驗證兩把尺都過、搜尋的准用閘門核過，已放進這份切法的格子" + extended,
+        "installed", "建好、留出驗證兩把尺（分數、帶能量）都過、搜尋的准用閘門核過，已放進這份切法的格子" + extended,
         slot_text=str(job.slot), retired=retired))
     return EXIT_INSTALLED
 

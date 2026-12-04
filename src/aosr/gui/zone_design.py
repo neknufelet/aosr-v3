@@ -94,6 +94,9 @@ class ZoneDesign(BaseModel):
     # 這一區貼在原牆上時，貼上去之前原牆自己帶的散射係數：方案那一區朝房間的是貼的那一筆的散射，拆掉貼層、原牆基準
     # 都照這一份放回（Astra 補審 #1109 r2-N2：修前沒地方記，拆掉就掉回整面預設）。
     mounted_wall_scattering: MaterialScattering | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 這一區的層就是原牆、只換了散射（選的那一筆層跟原牆一樣，逐塊審主線第五步 agy 5B-02 與複審 H2）：原牆自己的散射照上一格，
+    # 上一格沒有就是原牆沒帶，不拿方案那一區現在帶的（那是選的那一筆的）。
+    kept_wall: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _fields_for_mode(self) -> Self:

@@ -83,8 +83,7 @@ from aosr.gradient.ties import Ties, check_ties_against_start, checked_ties, tie
 from aosr.gradient.material_gradient import (
     COMPONENT_NAMES, Unestimable, ChainObjective, FloatVector, StopCheck, SurfaceDesign, baseline_theta, check_stop, objective_reading,
     designs_from_presets, is_feasible, split_extras,
-    compiled_evaluator, depth_limits, design_bounds, design_names, projected_descent, retune_cavities, snap_to_specs,
-    estimable,
+    compiled_evaluator, depth_limits, design_bounds, design_names, projected_descent, retune_cavities, snap_to_specs, estimable,
 )
 from aosr.gradient.material_gradient_ledger import (
     LEDGER_VERSION, LEGACY_LEDGER_VERSION, PROXY_RERUN_TEXT, SCORED_RANGE_RERUN_TEXT, MaterialGradientHeader, MaterialGradientRow, append_rows, descent_rows, header_for, read_ledger, snap_row,
@@ -142,6 +141,7 @@ LEGACY_RESULT_VERSIONS: Final = (LOW_FREQUENCY_RESULT_VERSION, LOW_FREQUENCY_MOU
 LEGACY_RESULT_VERSION: Final = "aosr.material_gradient_result.v3"
 FREQUENCY_RULER: Final = "fem_reduced_holdout_frequency_db"
 BAND_RULER: Final = "fem_reduced_holdout_band_db"
+SCORE_RULER: Final = "fem_reduced_holdout_score"
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 _SHA256 = r"^[0-9a-f]{64}$"
 
@@ -365,11 +365,12 @@ def manifest_sha256_of(content: bytes) -> str:
     return str(document["manifest_sha256"])
 
 
-def holdout_rulers() -> HoldoutRulers:
-    """准用閘門的兩把尺，數字從精度契約登記簿讀，程式裡不寫。"""
+def holdout_rulers(purpose: str | None = None) -> HoldoutRulers:
+    """准用閘門的尺（帶能量、分數誤差；逐頻留給舊收據與沿用抽查，#1603），數字從精度契約登記簿讀，程式裡不寫；給了用途就帶分數的用途與權重。"""
+    from aosr.gradient.holdout_score import score_basis
     contracts = load_precision_contracts(default_precision_contracts_path())
-    return HoldoutRulers(frequency=Ruler(FREQUENCY_RULER, contracts[FREQUENCY_RULER].value),
-                         band=Ruler(BAND_RULER, contracts[BAND_RULER].value))
+    frequency, band, score = (Ruler(name, contracts[name].value) for name in (FREQUENCY_RULER, BAND_RULER, SCORE_RULER))
+    return HoldoutRulers(frequency, band, score, None if purpose is None else score_basis(purpose))
 
 
 def gradient_id(*, scheme_sha256: str, surrogate_manifest_sha256: str, presets: Sequence[str | None], purpose: str,
@@ -477,10 +478,10 @@ def scheme_points_hex(scheme: Scheme) -> SchemePoints:
     return SchemePoints(points_hex(sources), points_hex(receivers))
 
 
-def gated_surrogate(surrogate: Path, *, mesh_hash: str, physics_identity: str, points: SchemePoints,
+def gated_surrogate(surrogate: Path, *, mesh_hash: str, physics_identity: str, points: SchemePoints, purpose: str,
                     current_operators_digest: str | None = None) -> ReducedModel:
-    """准用閘門：兩把尺從登記簿讀，網格雜湊、物理身分、喇叭與座位座標都要跟驗證收據對上。"""
-    model = load_validated_reduced(surrogate, rulers=holdout_rulers(), expected_mesh_hash=mesh_hash,
+    """准用閘門：尺從登記簿讀，網格雜湊、物理身分、喇叭與座位座標、分數的用途與權重都要跟驗證收據對上。"""
+    model = load_validated_reduced(surrogate, rulers=holdout_rulers(purpose), expected_mesh_hash=mesh_hash,
                                   expected_physics_identity=physics_identity, expected_source_points=points.sources,
                                   expected_receiver_points=points.receivers, current_operators_digest=current_operators_digest)
     require_matching_patches(model)
@@ -606,7 +607,7 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
     _check_same_points(SchemePoints(project.source_points, project.receiver_points), points, "project.json 記的")
     model = gated_surrogate(surrogate, mesh_hash=project.mesh_hash,
                             physics_identity=project.surrogate_physics_identity or project.physics_identity,
-                            points=points, current_operators_digest=project.operators_digest)
+                            points=points, purpose=project.purpose, current_operators_digest=project.operators_digest)
     if manifest_sha256(surrogate) != project.surrogate_manifest_sha256:
         raise ValueError("替身跟開始時不同（manifest 摘要變了），不接續")
     if file_sha256(receipt_path(surrogate)) != project.receipt_sha256:
@@ -689,7 +690,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
                               ranges=zone_ranges or None)
     check_ties_against_start(project.ties, designs, context.allowed or {}, zone_ranges, settings=settings)
     return GradientProblem(designs, settings, objective, header_for(model, designs, settings, objective_constants=six,
-                              ties=project.ties, ranges=zone_ranges), kept, context, _project_identity(project, scheme))
+                              ties=project.ties, ranges=zone_ranges, table=table), kept, context, _project_identity(project, scheme))
 
 
 def check_user_families(materials: SearchMaterials, frequencies_hz: Sequence[float], *, density_kg_m3: float,
@@ -861,7 +862,8 @@ def template_header_for[K: BoundaryKey](header: MaterialGradientHeader, settings
         initial_surfaces=header.surfaces, score_constants=header.score_constants,
         kept_digests=digests, mount=header.mount,
         fixed_surfaces=header.fixed_surfaces, max_depths=header.max_depths, boundary_patches=header.boundary_patches,
-        allowed_targets=dict(allowed or {}), fixed_candidate_digests=candidate_digests, ties=header.ties, ranges=header.ranges)
+        allowed_targets=dict(allowed or {}), fixed_candidate_digests=candidate_digests, ties=header.ties, ranges=header.ranges,
+        scattering_digests=header.scattering_digests)
 
 
 def _template_segment(problem: GradientProblem, folder: Path, should_stop: StopCheck | None, *,

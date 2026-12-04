@@ -849,3 +849,28 @@ def test_plane_grouping_does_not_depend_on_triangle_order(settings: RoomShellImp
     here = _stacked_triangle_partitions(settings, 0.0)
     assert len(here) == 1
     assert _stacked_triangle_partitions(settings, 1000.0) == here
+
+
+_LOSSLESS = complex(0.0, 900.0)  # 實部 0（剛性背板加空氣腔那種只存不吸）：2-17 起吸音率恰為 0
+
+
+def test_late_energy_refuses_a_frequency_where_no_visible_face_absorbs(settings: RoomShellImportSettings) -> None:
+    """#1468 包戊 F1：每一個圖層都是實部 0 的阻抗，看得到的每一格吸音率都是 0，I−T 奇異。
+
+    修前殼那一路默默回約 4.8e15 的假數字；要清楚說沒有任何一面會吸音，不准是 LinAlgError、不准回數字。
+    """
+    prepared = prepare_shell_acoustics(_shoebox_shell(), SOURCE, RECEIVER, settings)
+    lossless = {layer: _LOSSLESS for layer in IMPEDANCE}
+    with pytest.raises(ValueError, match="沒有任何一面會吸音，晚期能量算不出來") as excinfo:
+        solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C, rho_c_pa_s_per_m=RHO_C,
+                                   frequencies_hz=FREQUENCIES, impedance_by_layer=lossless)
+    assert not isinstance(excinfo.value, np.linalg.LinAlgError)
+
+
+def test_late_energy_with_one_lossless_layer_is_still_finite(settings: RoomShellImportSettings) -> None:
+    """控制組（2-17 原題）：只有天花板實部 0、吸音率 0，其他圖層會吸音，殼那一路的晚期照樣是有限的正數。"""
+    prepared = prepare_shell_acoustics(_shoebox_shell(), SOURCE, RECEIVER, settings)
+    lane = solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C, rho_c_pa_s_per_m=RHO_C,
+                                      frequencies_hz=FREQUENCIES, impedance_by_layer=IMPEDANCE | {"ceiling": _LOSSLESS})
+    assert len(lane.late_energy) == len(FREQUENCIES)
+    assert all(math.isfinite(energy) and energy > 0.0 for energy in lane.late_energy)

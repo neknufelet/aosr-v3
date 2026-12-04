@@ -1,6 +1,6 @@
 """有限元素替身方程式（投影式降階）：完整模型快照 → 實數 SVD 基底 → 投影小矩陣（#561）。
 
-決策紙 ``docs/decisions/fem-reduced-model-jax-evaluation-for-stage-three.md``。公式照 #610 實驗：
+決策紙 ``docs/decisions/fem-reduced-model-holdout-score-ruler.md``。公式照 #610 實驗：
 ``A(ω) = K − k²M + Σ_w (jωρ/Z_w) B_w``，``k² = (ω/c)²``；K、M、各面片 B 跟頻率與材料無關，
 所以投影一次 ``Vᵀ K V``、``Vᵀ M V``、``Vᵀ B_w V``、``Vᵀ b``、``c V`` 之後，每個頻點只解 r×r 的小系統。
 完整解的矩陣逐位等於產品的 :func:`~aosr.physics.fem_helmholtz.assemble_helmholtz_system`（長方體走固定非零位置的
@@ -225,7 +225,9 @@ class GreedyRound:
     """一輪殘差貪婪：當時的快照數與基底大小、抽了幾個候選、抽到的殘差。
 
     ``proposed`` 是殘差最大、準備完整解的點數；``solved`` 是之後實際完整解的點數——這輪殘差已在停止值內
-    就是 0，解次上限只剩幾次就只解那幾次。
+    就是 0，解次上限只剩幾次就只解那幾次。``singular`` 是這一輪有沒有候選點的降階系統奇異（替身在那一點解不出來，
+    3c 8 補）：有的話那幾點排在最前面先補。舊的建模帳沒有這一格，讀回一律當成沒有（預設 False）；存檔時也只在
+    為真時才寫，沒遇到奇異的建模 manifest 跟舊版同形。
     """
 
     round: int
@@ -236,6 +238,7 @@ class GreedyRound:
     median_residual: float
     proposed: int
     solved: int
+    singular: bool = False
 
 
 @dataclass(frozen=True)
@@ -251,9 +254,22 @@ class BuildLedger:
     settings: ReducedModelSettings
 
 
+PointHex = tuple[str, str, str]
+
+
+def recorded_points(points: Mapping[str, Point], names: Sequence[str]) -> dict[str, PointHex] | None:
+    """建模時記下的座標：照 ``names`` 的順序、每點三個 ``float.hex()``；座標的名字跟點源或取值列對不上就不記（None）。"""
+    if set(points) != set(names):
+        return None
+    return {name: (float(points[name].x).hex(), float(points[name].y).hex(), float(points[name].z).hex()) for name in names}
+
+
 @dataclass(frozen=True)
 class ReducedModel:
-    """替身本體與它的出身：頻率軸、空氣、喇叭與座位順序、網格雜湊、物理身分、輸入雜湊、建模帳。"""
+    """替身本體與它的出身：頻率軸、空氣、喇叭與座位順序、網格雜湊、物理身分、輸入雜湊、建模帳。
+
+    ``source_points``／``receiver_points`` 是建模那份完整模型的喇叭與座位座標（3c 2）：替身的點源與取值列就是那幾個點，
+    驗證與收據拿它核這一次的座標是不是建模那一份。舊檔、手組的替身沒有（None）。"""
 
     matrices: ReducedMatrices
     source_names: tuple[str, ...]
@@ -268,6 +284,16 @@ class ReducedModel:
     patch_keys: PatchKeys = boundary_patches()
     fixed_layers: tuple[str, ...] = ()
     fixed_impedances: tuple[tuple[Impedance | None, ...], ...] = ()
+    source_points: Mapping[str, PointHex] | None = None
+    receiver_points: Mapping[str, PointHex] | None = None
+
+    def build_points(self) -> tuple[Mapping[str, PointHex], Mapping[str, PointHex]] | None:
+        """建模那份的喇叭與座位座標；沒記，或名字跟這份替身的喇叭、座位不同（換過座位名的衍生替身）就是 None、不核。"""
+        sources, receivers = self.source_points, self.receiver_points
+        if (sources is None or receivers is None or set(sources) != set(self.source_names)
+                or set(receivers) != set(self.receiver_names)):
+            return None
+        return sources, receivers
 
     def fixed_coefficients(self, index: int) -> NDArray[np.complex128]:
         """第 ``index`` 個頻點固定圖層的 ``jωρ/Z``；長方體是空的。"""
@@ -438,6 +464,19 @@ def system_coefficients(
     return wave_number**2, np.asarray(coefficients, dtype=np.complex128)
 
 
+def boundary_sum(coefficients: NDArray[np.complex128], boundary: NDArray[np.float64]) -> NDArray[np.complex128]:
+    """``Σ c_w B_w``：實部、虛部各乘一次實數邊界矩陣（同 :mod:`aosr.physics.fem_reduced_jax`）。
+
+    複數係數直接交給 ``np.tensordot`` 會先把整份邊界矩陣（面片 × 秩²）升成複數副本：109 房秩 2811 時每次多配 1.6 GB，
+    機器記憶體零碎時每次都卡在核心整理記憶體（#1612 實測固定材料核對每組 100 s 變 600 s）。分開乘數學一樣，只差捨入。
+    """
+    coefficients = np.asarray(coefficients)
+    out = np.empty(boundary.shape[1:], dtype=np.complex128)
+    out.real = np.tensordot(coefficients.real, boundary, axes=1)
+    out.imag = np.tensordot(coefficients.imag, boundary, axes=1)
+    return out
+
+
 def reduced_pressure(
     stiffness: NDArray[np.float64], mass: NDArray[np.float64], boundary: NDArray[np.float64],
     sources: NDArray[np.complex128], receivers: NDArray[np.float64],
@@ -446,15 +485,15 @@ def reduced_pressure(
 ) -> NDArray[np.complex128]:
     """純陣列：``(K_r − k²M_r + Σ c_w B_r,w + Σ c_f B_r,f) q = f_r``，回 (喇叭, 座位) 複數聲壓；沒有 IO 與全域狀態。
 
-    固定圖層（非長方形房間的斜牆）兩格要一起給或一起不給；長方體不給，算式逐位照舊。
+    固定圖層（非長方形房間的斜牆）兩格要一起給或一起不給；長方體不給。邊界那一項用 :func:`boundary_sum`。
     """
-    system = stiffness - k_squared * mass + np.tensordot(wall_coefficients, boundary, axes=1)
+    system = stiffness - k_squared * mass + boundary_sum(wall_coefficients, boundary)
     if (fixed_boundary is None) != (fixed_coefficients is None):
         raise ValueError("固定圖層的 B 與係數要一起給")
     if fixed_boundary is not None and fixed_coefficients is not None:
         if fixed_coefficients.shape != fixed_boundary.shape[:1]:
             raise ValueError(f"固定圖層係數要每一面斜牆一個：{fixed_boundary.shape[0]} 面，收到形狀 {fixed_coefficients.shape}")
-        system = system + np.tensordot(fixed_coefficients, fixed_boundary, axes=1)
+        system = system + boundary_sum(fixed_coefficients, fixed_boundary)
     coordinates = np.linalg.solve(system, sources.T)
     return np.asarray((receivers @ coordinates).T, dtype=np.complex128)
 

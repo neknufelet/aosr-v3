@@ -37,14 +37,18 @@ BUILTIN_GROUPS = {
     "concrete_floor": "surface_itself", "hard_surface_average": "surface_itself",
     "glass_wool_48k": "wall", "glass_wool_24k": "wall", "glass_wool_96k": "wall",
 }
-# 文獻硬面裡講地板的只鋪地板；名字同時講牆與地板的六面都能用；其餘在牆與天花。
+# 文獻硬面各放哪幾面（老闆 12-04：牆不列吊頂、天花不列磚牆，天花要有混凝土）：地板類只鋪地板；名字同時講牆與地板的六面都能用；
+# 吊頂只在天花；混凝土牆與天花；石膏板牆、磚牆、門窗只在四面牆。
 CATALOG_SURFACES = {"wood_floor_on_joists": ("floor",), "wood_floor_on_sleepers": ("floor",), "concrete_floor": ("floor",),
-                    "hard_surface_average": ("x0", "xL", "y0", "yL", "ceiling", "floor")}
-# 合成材料庫：玻璃窗表列上限是實測表，照規則先後歸「牆面、地面本身」（在牆面與天花可選）。
+                    "hard_surface_average": ("x0", "xL", "y0", "yL", "ceiling", "floor"),
+                    "plasterboard_ceiling": ("ceiling",), "concrete_smooth": WALL_GROUP,
+                    "gypsum_double_13mm_stud": WALLS, "brick_rendered": WALLS, "brick_painted": WALLS,
+                    "door_wood_solid": WALLS, "glass_double_gap30": WALLS, "glass_single_3mm": WALLS}
+# 合成材料庫：玻璃窗表列上限是實測表，名字講玻璃窗，歸門窗（老闆 12-04：自己做的玻璃窗跑進牆和天花的初始材質選單）。
 SAMPLE_GROUPS = {
     "demo109_rockwool60k_capped": "demo109", "demo109_measured_pet35_synthetic_b7": "demo109",
     "hall_door_hollow_core": "door_window", "joist_floor_plank_fixed": "surface_itself",
-    "side_window_glass_12mm_single": "door_window", "side_window_glass_table_upper": "surface_itself",
+    "side_window_glass_12mm_single": "door_window", "side_window_glass_table_upper": "door_window",
     "ceiling_gypsum9mm_gap300": "ceiling_build",
     "ceiling_fibrecement8mm_wool30_on_board_gap180": "ceiling_build",
     "ceiling_fibrecement8mm_gap180_wool30_on_slab": "ceiling_build",
@@ -63,17 +67,19 @@ def test_every_current_material_lands_in_its_pinned_group() -> None:
     found = {entry.id: placement(entry) for entry in (*builtin_entries(), *_sample())}
     assert {key: item.group for key, item in found.items()} == BUILTIN_GROUPS | SAMPLE_GROUPS
     for key, item in found.items():
-        assert item.surfaces == (CATALOG_SURFACES.get(key) or (("floor",) if key == "joist_floor_plank_fixed" else SURFACES[item.group])), key
+        wanted = CATALOG_SURFACES[key] if key in CATALOG_SURFACES else ("floor",) if key == "joist_floor_plank_fixed" else SURFACES[item.group]
+        assert item.surfaces == wanted, key
         assert item.reason and item.group in GROUP_WORDS, key
     walls = {key for key, item in found.items() if "x0" in item.surfaces}
     expected = {key for key, group in (BUILTIN_GROUPS | SAMPLE_GROUPS).items() if group in ("wall", "door_window")}
-    hard_walls = {"door_wood_solid", "glass_single_3mm", "glass_double_gap30", "gypsum_double_13mm_stud", "plasterboard_ceiling",
+    hard_walls = {"door_wood_solid", "glass_single_3mm", "glass_double_gap30", "gypsum_double_13mm_stud",
                   "brick_rendered", "brick_painted", "concrete_smooth", "hard_surface_average"}
-    assert walls == expected | {"side_window_glass_table_upper"} | hard_walls
+    assert walls == expected | hard_walls
     assert {key for key, item in found.items() if "floor" in item.surfaces} == {
         "carpet_on_concrete", "joist_floor_plank_fixed", "wood_floor_on_joists", "wood_floor_on_sleepers", "concrete_floor", "hard_surface_average"}
     assert {key for key, item in found.items() if "ceiling" in item.surfaces} == {
-        key for key, group in (BUILTIN_GROUPS | SAMPLE_GROUPS).items() if group in ("wall", "ceiling_build")} | {"side_window_glass_table_upper"} | hard_walls
+        key for key, group in (BUILTIN_GROUPS | SAMPLE_GROUPS).items() if group in ("wall", "ceiling_build")} | {
+        "plasterboard_ceiling", "concrete_smooth", "hard_surface_average"}
 
 
 def test_the_ceiling_label_rule_and_the_floor_name_rule_each_hold_a_material() -> None:
@@ -149,3 +155,19 @@ def test_floor_only_label_mentioning_wall_stays_on_floor() -> None:
     entry = next(item for item in legacy_entries() if item.id == "pin_impedance")
     floor = entry.model_copy(update={"id": "exam_finish", "label": "地板專用（不可上牆）"})
     assert placement(floor).surfaces == ("floor",)
+
+
+def test_a_typed_whole_surface_goes_where_its_name_says() -> None:
+    """自己輸入的整面表（實測表、固定阻抗）：名字講門或玻璃窗的歸門窗、只在四面牆；名字以「天花」開頭的只在天花；
+    「窗下磚牆」不是窗，照舊牆與天花（老闆 12-04：自己做的「玻璃窗 型錄上限」跑進牆與天花的初始材質選單）。"""
+    entry = next(item for item in legacy_entries() if item.id == "pin_impedance")
+    window = entry.model_copy(update={"id": "exam_window", "label": "玻璃窗 型錄上限"})
+    door = entry.model_copy(update={"id": "exam_door", "label": "木門 實心"})
+    ceiling = entry.model_copy(update={"id": "exam_board", "label": "天花 矽酸鈣板 平頂"})
+    brick = entry.model_copy(update={"id": "exam_brick", "label": "窗下磚牆"})
+    hall = entry.model_copy(update={"id": "exam_hall", "label": "門廳牆面 實測"})
+    assert (placement(hall).group, placement(hall).surfaces) == ("surface_itself", WALL_GROUP)
+    assert (placement(window).group, placement(window).surfaces) == ("door_window", WALLS)
+    assert (placement(door).group, placement(door).surfaces) == ("door_window", WALLS)
+    assert (placement(ceiling).group, placement(ceiling).surfaces) == ("surface_itself", ("ceiling",))
+    assert (placement(brick).group, placement(brick).surfaces) == ("surface_itself", WALL_GROUP)
