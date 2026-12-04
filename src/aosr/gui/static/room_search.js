@@ -397,7 +397,15 @@ function roomRangeBody() {
 }
 
 async function start() {
-  if (fixedRoom()) { byId("calculate")?.click(); return; }
+  if (fixedRoom()) {
+    // 頁底那顆一般計算鈕算著時只是藏起來：這一份還在算就不再按它，免得同一份再開一筆（第 1 組 2-29）。
+    if (typeof formRunning === "function" && formRunning()) {
+      say("這一份正在算，這一次沒有再開一筆；等它算完，或先按「停止」", "notice");
+      return;
+    }
+    byId("calculate")?.click();
+    return;
+  }
   const press = bottomPressed();
   if (inputBusy) { say(`${busyWords}，這一次沒有開始搜房型；等它做完再按一次`, "notice"); return; }
   const budget = Number(byId("room-search-budget").value);
@@ -431,7 +439,10 @@ function fill(row) {
   };
   for (const key of ["Lx", "Ly", "Lz"]) set(`room-${key}`, row.placed.room_m[key]);
   for (const [id, point] of Object.entries(row.placed.speakers)) for (const axis of ["x", "y", "z"]) set(`speaker-${id}-${axis}`, point[axis]);
-  for (const [id, point] of Object.entries(row.placed.receivers)) ["x", "y", "z"].forEach((axis, i) => set(`receiver-${id}-${axis}`, point[i]));
+  // 主位先填：表單改主位時周圍點跟著平移，周圍點先填會被主位再搬一次（第 1 組 2-06）；主位填好再把每個周圍點填成那一間的。
+  const primary = collect().receiver_set?.points?.find((point) => point.role === "primary")?.receiver_id;
+  const receivers = Object.entries(row.placed.receivers).sort(([a], [b]) => (b === primary) - (a === primary));
+  for (const [id, point] of receivers) ["x", "y", "z"].forEach((axis, i) => set(`receiver-${id}-${axis}`, point[i]));
 }
 
 document.addEventListener("click", (event) => {
