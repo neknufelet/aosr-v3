@@ -14,6 +14,7 @@ import binascii
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +32,7 @@ from aosr.gui.material_editor import user_library_path
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, placement
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, full_library
 from aosr.reporting.room_shell_picture import cutaway_svg, layer_color
+from aosr.runtime import FemCompute
 
 # 「硬牆」的選項代號：材料代號一定是小寫英文字母開頭，這個代號不會跟任何一筆材料撞到。
 HARD_KEY = "-"
@@ -96,7 +98,8 @@ def _preview(room: RoomShell, names: list[str]) -> str:
 
 
 class RoomModels:
-    def __init__(self, data_dir: Path, runner: tuple[str, ...], engine_commit: str, capabilities: Path) -> None:
+    def __init__(self, data_dir: Path, runner: tuple[str, ...], engine_commit: str, capabilities: Path,
+                 *, fem: Callable[[], FemCompute] | None = None) -> None:
         self.models = data_dir / "room-models"
         self.library_path = user_library_path(data_dir)
         self.models.mkdir(parents=True, exist_ok=True)
@@ -107,7 +110,7 @@ class RoomModels:
         self.started: dict[str, dict[str, object]] = {}
         self.manager = JobManager(data_dir / "room-model-jobs", runner, engine_commit, capabilities,
                                   reference_seconds=REFERENCE_SECONDS, reference_label=REFERENCE_LABEL,
-                                  result_url_template="/api/room-model-jobs/{run_id}")
+                                  result_url_template="/api/room-model-jobs/{run_id}", fem=fem)
 
     def library(self) -> tuple[LibraryEntry, ...]:
         """內建＋使用者材料；使用者檔讀不進來就只列內建（材料庫那一頁會講原因）。"""

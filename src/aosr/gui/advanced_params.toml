@@ -27,6 +27,11 @@ id = "gradient"
 name = "第三階段搜尋（牆面材料）"
 path = "/gradient"
 
+[[page]]
+id = "compute"
+name = "計算裝置（整個網頁一個設定）"
+path = "/params"
+
 # ---- 方案輸入頁：牆上切區 ----
 
 [[param]]
@@ -343,3 +348,17 @@ min_open = true
 max = 1
 max_open = true
 blurb = "替身誤差小到這個值就停止加點；非長方形房間沒填時改用設定檔另一格更嚴的預設。"
+
+# ---- 計算裝置（#1639，老闆 12-04：預設顯卡；顯卡不能用就報錯；選處理器要多核心） ----
+# 這一格是預設；「所有參數」頁上可以改成處理器，改了存在資料夾的 fem_device.json，整個網頁一個設定。
+
+[[param]]
+key = "fem.device"
+page = "compute"
+field = "fem-device"
+name = "低頻有限元素用哪個算"
+unit = ""
+kind = "choice"
+default = "gpu"
+choices = [{ value = "gpu", label = "顯卡" }, { value = "cpu", label = "處理器" }]
+blurb = "算這間房、搜房型、找擺位、自訂房間的低頻都照這一格；顯卡不能用時會報錯，不會自己換處理器。"
