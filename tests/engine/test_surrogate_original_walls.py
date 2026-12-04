@@ -233,6 +233,7 @@ def _search_check(tmp_path: Path) -> Callable[[Scheme, dict[str, tuple[str, ...]
     from aosr.physics.fem_reduced import ReducedModel
 
     base = scheme()
+    tmp_path.mkdir(parents=True, exist_ok=True)
     _trained(tmp_path, base).rename(tmp_path / TRAINING_FILE)
     materials = with_user_materials(load_material_gradient_settings(config_path("material_gradient.toml")),
                                     run.presets_table(), ())
@@ -257,21 +258,47 @@ def test_an_adopted_family_construction_on_a_search_patch_is_covered_without_a_r
     check(_mounted_scheme(OTHER), {})
 
 
+def _web_refusal(tmp_path: Path, case: Scheme) -> str:
+    """照裸牆的 ``scheme()`` 建好格子與訓練說明，方案存成 ``case``，回網頁預覽的替身那一句（右區交給搜尋、沒寫准用清單＝走得到
+    不貼，``_data`` 的設計）；照收就回空字串。"""
+    from aosr.gui.gradient_plan import GradientRequest
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+    from tests.engine.test_gui_surrogate_builds import NAME, _data, _managers
+
+    base = scheme()
+    data_dir = _data(tmp_path, base)
+    jobs, _ = _managers(data_dir, FakeLauncher())
+    _slot_with_training(data_dir, jobs.inputs(NAME)[1], base)
+    (data_dir / "schemes" / f"{NAME}.json").write_text(case.model_dump_json(), encoding="utf-8")
+    found = jobs.preview(NAME, GradientRequest())["surrogate"]
+    assert isinstance(found, dict)
+    return "" if found["found"] is True else str(found["message"])
+
+
+# 畫面上的叫法：牆名照分區頁（``wall_words``，這間的 x 起點牆是前牆）、區名照逐區表（畫的框寫它的代號）、材料照材料庫顯示名。
+RIGHT_WORDS = "前牆「right」"
+CODES = ("x0", "@", "glass_wool", "mpp_", "_gap")
+
+
+def _plain(message: str, sentence: str) -> None:
+    assert message == f"替身沒用這些材料訓練過，要重建：{sentence}", message
+    assert not any(code in message for code in CODES), message
+
+
 def test_a_search_patch_that_may_keep_its_saved_construction_needs_a_surrogate_trained_on_it(tmp_path: Path) -> None:
     """逐塊審主線第三步 3a 替-03：交給搜尋的片准用清單有「不貼」時，選到不貼搜尋就保留方案存的整份貼面構造（替身每一步算它），
     修前開跑只核拆掉面層後的原牆，替身照裸牆方案建、後來右區才貼上的構造沒訓練過也照收。存的構造認不出是哪一個家族
-    （手填的微孔板）就要重建、白話講是哪一片、哪一樣對不上；清單沒有不貼（搜尋一定換掉存的）照舊不管。"""
-    check = _search_check(tmp_path)
+    （手填的微孔板）就要重建；拒收句上網頁，用畫面上的牆名、區名白話講，不露面片與材料代號（協調方 12-04）。
+    清單沒有不貼（搜尋一定換掉存的）照舊不管（命令列那一道）。"""
     board = _with_right(_layers_of("mpp_t1mm_d0p5_gap50"))
-    with pytest.raises(SurrogateNotTrainedOn, match=f"{RIGHT}.*認不出是哪一個家族") as refused:
-        check(board, NONE_ON_RIGHT)
-    assert "要重建" in str(refused.value)
-    check(board, {RIGHT: ("glass_wool_48k",)})
+    _plain(_web_refusal(tmp_path, board),
+           f"{RIGHT_WORDS}現在貼的構造（選到不貼會保留它）認不出是材料庫哪一種可調材料（例如手填的別種板），"
+           "替身沒在這一區訓練過它")
+    _search_check(tmp_path / "cli")(board, {RIGHT: ("glass_wool_48k",)})
 
 
 def test_a_kept_family_construction_thicker_than_the_training_box_needs_a_rebuild(tmp_path: Path) -> None:
-    """3a 替-03（協調方 12-04 定的判法）：存的是 48K 家族的層，可是棉 25 cm 超出訓練盒（最厚 20 cm）：替身沒在那個厚度訓練過，
-    要重建、點名那一片與棉厚。"""
-    check = _search_check(tmp_path)
-    with pytest.raises(SurrogateNotTrainedOn, match=f"{RIGHT}.*棉厚 0.25 m"):
-        check(_with_right(_layers_of("glass_wool_48k_50mm_gap50", porous=0.25)), NONE_ON_RIGHT)
+    """3a 替-03（協調方 12-04 定的判法）：存的是 48K 家族的層，可是棉 25 公分超出訓練盒（最厚 20 公分）：替身沒在那個厚度訓練過，
+    要重建；拒收句點名那一區、那一種材料、棉厚與訓練過的範圍，用公分白話講、不露代號。"""
+    _plain(_web_refusal(tmp_path, _with_right(_layers_of("glass_wool_48k_50mm_gap50", porous=0.25))),
+           f"{RIGHT_WORDS}現在貼的 48K 玻璃棉構造（選到不貼會保留它）：棉厚 25 公分，超出替身訓練過的 5～20 公分")
