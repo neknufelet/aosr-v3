@@ -690,7 +690,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
                               ranges=zone_ranges or None)
     check_ties_against_start(project.ties, designs, context.allowed or {}, zone_ranges, settings=settings)
     return GradientProblem(designs, settings, objective, header_for(model, designs, settings, objective_constants=six,
-                              ties=project.ties, ranges=zone_ranges), kept, context, _project_identity(project, scheme))
+                              ties=project.ties, ranges=zone_ranges, table=table), kept, context, _project_identity(project, scheme))
 
 
 def check_user_families(materials: SearchMaterials, frequencies_hz: Sequence[float], *, density_kg_m3: float,
@@ -862,7 +862,8 @@ def template_header_for[K: BoundaryKey](header: MaterialGradientHeader, settings
         initial_surfaces=header.surfaces, score_constants=header.score_constants,
         kept_digests=digests, mount=header.mount,
         fixed_surfaces=header.fixed_surfaces, max_depths=header.max_depths, boundary_patches=header.boundary_patches,
-        allowed_targets=dict(allowed or {}), fixed_candidate_digests=candidate_digests, ties=header.ties, ranges=header.ranges)
+        allowed_targets=dict(allowed or {}), fixed_candidate_digests=candidate_digests, ties=header.ties, ranges=header.ranges,
+        scattering_digests=header.scattering_digests)
 
 
 def _template_segment(problem: GradientProblem, folder: Path, should_stop: StopCheck | None, *,

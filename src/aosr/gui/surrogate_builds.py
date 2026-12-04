@@ -41,7 +41,7 @@ from aosr.gui.gradient_exec import StepExit, write_exit
 from aosr.gui.gradient_jobs import (
     REPO_ROOT, UNIT_PREFIX, ActionRefused, GradientJobs, JobBusy, LaunchFailed, tail_lines, write_snapshot_atomic, write_text_atomic,
 )
-from aosr.gui.gradient_plan import GradientRequest, PlanRefused, configuration_arguments
+from aosr.gui.gradient_plan import GradientRequest, PlanRefused, configuration_arguments, range_arguments
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.surrogate_slots import SLOTS_DIR, SURROGATE_FILE, missing_parts, slot_dir, slot_key
@@ -263,7 +263,8 @@ class SurrogateBuilds:
         # 建替身只看准用清單與起跑配置的參數，不需要配對（#1206：綁定不進 configuration_arguments）。
         plan, _, entries = self.jobs.plan(scheme, design, search or GradientRequest(), pair=False)
         return (text, slot_dir(self.data_dir, scheme), slot_key(scheme), entries, plan.allowed,
-                [*configuration_arguments(plan), *self._tie_arguments(scheme, design, search, plan.allowed)])
+                [*configuration_arguments(plan), *range_arguments(plan),
+                 *self._tie_arguments(scheme, design, search, plan.allowed)])
 
     def _tie_arguments(self, scheme: Scheme, design: DesignSettings | None, search: GradientRequest | None,
                        allowed: Mapping[str, Sequence[str]]) -> list[str]:
