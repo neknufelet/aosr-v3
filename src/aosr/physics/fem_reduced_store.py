@@ -289,6 +289,9 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
 
     陣列 dtype 或形狀不合（見 :func:`_required`）、或兩個檔有任何一個已經在，就在寫任何東西之前報錯，不覆寫；
     只有 npz、沒有 manifest 是上一次沒做完，先清掉那份 npz 再寫（3c 6 補）。
+
+    保護範圍（G戊 Fable M2）：一個 stage（一份替身的存放資料夾）只有一個寫者。兩個行程同時存同一路徑不在保護範圍——
+    其中一個可能把另一個剛發布、manifest 還沒發布的 npz 當成沒做完清掉；不加鎖，靠呼叫端一次建模一個專屬資料夾。
     """
     target = manifest_path(npz_path)
     arrays: dict[str, NDArray[np.generic]] = {
@@ -309,6 +312,7 @@ def save_reduced(model: ReducedModel, npz_path: Path) -> Path:
         arrays["fixed_boundary"] = np.ascontiguousarray(fixed)
     if npz_path.exists() and not target.exists():
         # npz 已發布、manifest 還沒發布之間行程被砍（3c 6 補）：沒有 manifest 的 npz 讀不進來、沒有收據指得到，是沒做完，清掉重做。
+        # 這裡假設同一個 stage 只有一個寫者（見上面說明），別的行程正在寫的 npz 也會被清掉。
         npz_path.unlink()
     for path in (npz_path, target):
         if path.exists():
