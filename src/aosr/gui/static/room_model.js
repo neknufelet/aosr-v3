@@ -130,7 +130,8 @@
     const select = event.target.closest?.("select[data-layer]");
     if (!select || !model) return;
     drafts.set(model.id, {...drafts.get(model.id), [select.dataset.layer]: select.value});
-    const had = activeRun !== null || !$("result").hidden;
+    // 起算的請求還在路上也算（Fable F-L2：修前那一跑回來默默作廢，畫面不說一句）。
+    const had = activeRun !== null || starting !== null || !$("result").hidden;
     stopPolling();
     $("result").hidden = true;
     $("run").disabled = !model.ok;
