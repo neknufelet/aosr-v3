@@ -53,6 +53,40 @@ def _layer_areas(room: RoomShell) -> dict[str, float]:
     return areas
 
 
+_FACE_WORDS = {"floor": "地板", "ceiling": "天花", "wall": "牆面"}
+# 一層裡某一種面佔外殼面積至少這麼多、或至少這麼大（平方公尺），才算那一層有這種面：貼在牆上的吸音板上下兩小條邊不算
+# 地板、天花；地板天花畫在同一層、整間房畫在一層這種混的每一種都算，材料要每一種面都能用（第五步複審 M5：修前只照最大那一種）。
+_FACE_SHARE = 0.25
+_FACE_AREA_M2 = 1.0
+
+
+def _layer_faces(room: RoomShell) -> dict[str, list[str]]:
+    """外殼每一層有哪幾種面（地板、天花、牆面）：外殼三角形的法線朝房內，朝上是地板、朝下是天花、其餘是牆面，
+    佔那一層面積 ``_FACE_SHARE`` 以上、或大過 ``_FACE_AREA_M2`` 的才算。只有造型（雲板之類）的層不在裡面、不限材料
+    （逐塊審主線第五步 Astra 5-04：修前每一層同一份選單、伺服器只核代號，只鋪地板的材料套得到天花）。"""
+    totals: dict[str, dict[str, float]] = {}
+    for t in room.shell:
+        normal = np.cross(np.subtract(t.b, t.a), np.subtract(t.c, t.a))
+        across = float(normal[0] ** 2 + normal[1] ** 2)
+        kind = ("floor" if normal[2] > 0 else "ceiling") if float(normal[2] ** 2) > across else "wall"
+        layer = totals.setdefault(t.layer, {})
+        layer[kind] = layer.get(kind, 0.0) + float(np.linalg.norm(normal)) / 2.0
+    return {name: [kind for kind in _FACE_WORDS
+                   if found.get(kind, 0.0) >= min(_FACE_SHARE * sum(found.values()), _FACE_AREA_M2)]
+            for name, found in totals.items()}
+
+
+def _entry_faces(entry: LibraryEntry) -> list[str]:
+    """這一筆能用在哪幾種面（材料庫「能用在哪」，四面牆併成牆面）。"""
+    surfaces = placement(entry).surfaces
+    return [kind for kind in _FACE_WORDS if (kind == "wall" and any(face not in ("floor", "ceiling") for face in surfaces))
+            or kind in surfaces]
+
+
+def _choice(entry: LibraryEntry) -> dict[str, object]:
+    return {"key": entry.id, "label": entry.label, "group": GROUP_SHORT_WORDS[placement(entry).group], "faces": _entry_faces(entry)}
+
+
 def _preview(room: RoomShell, names: list[str]) -> str:
     """原模型的剖視圖：外殼面朝房內、造型面朝外，三角形自己的法線就朝空氣。"""
     triangles = [*room.shell, *(t for solid in room.solids for t in solid.triangles)]
@@ -85,14 +119,13 @@ class RoomModels:
         except (ValueError, ValidationError, OSError):
             return builtin_entries()
 
-    def choices(self) -> list[dict[str, str]]:
+    def choices(self) -> list[dict[str, object]]:
         """下拉選單：硬牆在最前，材料照「能用在哪」分組（組的順序同材料庫那一頁），組內照材料庫順序。
         要貼在原牆上的構造不列：一個圖層只有一個材料欄，指定不了被貼的那面牆。"""
         order = list(GROUP_SHORT_WORDS)
         entries = sorted((entry for entry in self.library() if not _needs_wall(entry)), key=lambda entry: order.index(placement(entry).group))
-        return [{"key": HARD_KEY, "label": "硬牆", "group": ""},
-                *({"key": entry.id, "label": entry.label, "group": GROUP_SHORT_WORDS[placement(entry).group]}
-                  for entry in entries)]
+        return [{"key": HARD_KEY, "label": "硬牆", "group": "", "faces": list(_FACE_WORDS)},
+                *(_choice(entry) for entry in entries)]
 
     def upload(self, document: object) -> dict[str, object]:
         if not isinstance(document, dict) or not isinstance(document.get("data_base64"), str):
@@ -122,11 +155,12 @@ class RoomModels:
         report = check_room_shell(room, self.settings)
         area = _layer_areas(room)
         names = sorted(area)
-        summary = {"id": model_id, "ok": report.ok, "layers": names}
+        faces = _layer_faces(room)
+        summary = {"id": model_id, "ok": report.ok, "layers": names, "faces": faces}
         (folder / "summary.json").write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
-        return {**summary,
+        return {"id": model_id, "ok": report.ok,
                 "problems": [{"text": p.text, "blocking": p.blocking} for p in report.problems],
-                "layers": [{"name": name, "area_m2": round(area[name], 2), "color": layer_color(i)}
+                "layers": [{"name": name, "area_m2": round(area[name], 2), "color": layer_color(i), "faces": faces.get(name)}
                            for i, name in enumerate(names)],
                 "speakers": len(room.speakers), "choices": self.choices(),
                 "preview_svg": _preview(room, names)}
@@ -152,6 +186,19 @@ class RoomModels:
         if mounted:
             raise ValueError(f"「{'」「'.join(mounted)}」要貼在原牆上才成立；自訂房間的圖層還指定不了被貼的那面牆，"
                              "請改選別的材料（修前這一種照剛背默默算）")
+        faces = summary.get("faces")
+        if isinstance(faces, dict):  # 舊的上傳紀錄沒有這一格：照舊不核，重新上傳就有
+            def off(name: str, entry: LibraryEntry) -> list[str]:
+                found = faces.get(name)
+                kinds = [found] if isinstance(found, str) else found if isinstance(found, list) else []
+                return [kind for kind in kinds if kind not in _entry_faces(entry)]
+            wrong = [(name, entries[value], missing) for name, value in chosen.items()
+                     if value != HARD_KEY and (missing := off(name, entries[value]))]
+            if wrong:
+                name, entry, missing = wrong[0]
+                where = "、".join(_FACE_WORDS.get(str(kind), str(kind)) for kind in missing)
+                raise ValueError(f"「{entry.label}」不能用在{where}（圖層「{name}」）；材料庫寫它只能用在"
+                                 f"{'、'.join(_FACE_WORDS[kind] for kind in _entry_faces(entry)) or '別的地方'}，請改選別的材料")
         snapshot = {"model_path": str(self.models / model_id / "model.3dm"),
                     "material_by_layer": {name: None if chosen[name] == HARD_KEY
                                           else entries[chosen[name]].model_dump(mode="json") for name in layers}}
