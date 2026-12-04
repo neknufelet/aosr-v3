@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import cast
 
@@ -231,6 +232,8 @@ def test_each_face_lists_its_own_materials_by_full_name(tmp_path: Path, browser:
         expect(choices.filter(has_text="平滑混凝土")).to_have_count(1)
         for word in ("磚牆", "石膏板牆", "玻璃窗"):
             expect(choices.filter(has_text=word)).to_have_count(0)
+        shots = Path(os.environ.get("AOSR_SHOTS") or tmp_path)
+        page.locator("#initial-materials").screenshot(path=str(shots / "initial-ceiling-menu.png"))
         _row(page, "floor").click()
         expect(choices.filter(has_text="木地板（墊木條鋪在混凝土上）")).to_have_count(1)
         expect(choices.filter(has_text=floor.label)).to_have_attribute("aria-pressed", "true")
