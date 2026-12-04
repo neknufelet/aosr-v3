@@ -34,6 +34,19 @@ def _lines(page: Page, box: str) -> int:
     return page.locator(f"#{box} polyline").count()
 
 
+def _finish(page: Page, replies: dict[str, object]) -> None:
+    """搜完：這一塊收起來，換回前幾間的清單；點的那一間兩張圖都畫。"""
+    live = page.locator("#room-search-live")
+    replies["/api/search-jobs"] = {"jobs": [_job("j1")]}
+    replies["/api/search-jobs/j1/rooms"] = {"rooms": [_row(12, 7.2, curves=2) | {"seats": _seats()}], "asked": 150,
+                                            "budget": 150, "finished": 150, "remaining_s": 0, "elapsed_s": 0, "refine": None}
+    page.clock.run_for(5100)
+    expect(live).to_be_hidden()
+    expect(page.locator("#room-search-result")).to_be_visible()
+    expect(page.locator("#room-search-chart polyline")).to_have_count(2)
+    expect(page.locator("#room-search-seats polyline")).to_have_count(6)
+
+
 def test_searching_draws_the_current_best_curves_under_the_room_and_follows_a_new_best(browser: Browser, tmp_path: Path) -> None:
     data = tmp_path / "data"
     _write(data, _room(ROOM))
@@ -76,14 +89,18 @@ def test_searching_draws_the_current_best_curves_under_the_room_and_follows_a_ne
         page.route(f"{base}/api/search-jobs/j1/best/14", lambda route: route.fulfill(status=500, json={"error": "讀不到"}))
         page.clock.run_for(5100)
         expect(live).to_be_hidden()
-
-        # 搜完：這一塊收起來，換回前幾間的清單；點的那一間兩張圖都畫。
-        replies["/api/search-jobs"] = {"jobs": [_job("j1")]}
-        replies["/api/search-jobs/j1/rooms"] = {"rooms": [_row(12, 7.2, curves=2) | {"seats": _seats()}], "asked": 150,
-                                                "budget": 150, "finished": 150, "remaining_s": 0, "elapsed_s": 0, "refine": None}
-        page.clock.run_for(5100)
+        page.clock.run_for(5100)  # 每一輪重問的時候，舊那一題不准又冒出來
         expect(live).to_be_hidden()
-        expect(page.locator("#room-search-result")).to_be_visible()
-        expect(page.locator("#room-search-chart polyline")).to_have_count(2)
-        expect(page.locator("#room-search-seats polyline")).to_have_count(6)
+        # 換到別頁：搜尋照跑，曲線那一塊看不到，3D 也不再為了它縮著。
+        replies["/api/search-jobs/j1/best/14"] = _best(14, None)
+        page.unroute(f"{base}/api/search-jobs/j1/best/14")
+        page.clock.run_for(5100)
+        expect(head).to_contain_text("第 15 題")
+        cap = "getComputedStyle(document.getElementById('room-3d')).maxHeight"
+        shrunk = page.evaluate(cap)
+        page.evaluate("document.body.dataset.step = '02'")
+        assert page.evaluate(cap) != shrunk
+        page.evaluate("document.body.dataset.step = '01'")
+
+        _finish(page, replies)
         assert watched.page_errors == []

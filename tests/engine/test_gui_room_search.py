@@ -23,6 +23,7 @@ from aosr.gui.search_jobs import SearchJobs, SettingsRefused
 from aosr.gui.wall_words import front_wall_guess
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.reporting.scheme import Scheme
+from aosr.scoring.stage_one_low_frequency_contract import StageOneSpeakerCurves
 from aosr.scoring.receiver_set import primary_cross
 from tests.engine._search_speaker_setup_cases import flow_project
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
@@ -286,7 +287,8 @@ def test_best_curve_during_search_draws_the_scored_trial_and_how_much_better_tha
         got = {seat["direction"]: seat["points"] for seat in seats}
         for direction, points in _expected_seats(raw).items():
             assert _flat(got[direction]) == pytest.approx(_flat(points), abs=1e-9)
-        earlier = [other.score for other in rows[:rows.index(row)] if other.outcome == "scored" and other.score is not None]
+        earlier = [other.score for other in rows
+                   if other.trial_number < row.trial_number and other.outcome == "scored" and other.score is not None]
         if not earlier:
             assert shown["gain"] is None  # 第一個有分數的沒有「上一個第一名」
         else:
@@ -296,6 +298,32 @@ def test_best_curve_during_search_draws_the_scored_trial_and_how_much_better_tha
     unscored = next((row.trial_number for row in rows if row.outcome != "scored"), 10 ** 6)
     with pytest.raises(RoomSearchRefused, match="還沒有分數"):
         best_curve(store.path, unscored)
+
+
+def _speaker(name: str, main: list[float | None], seat: dict[str, list[float | None]],
+             frequencies: tuple[float, ...] = (20.0, 30.0, 40.0)) -> StageOneSpeakerCurves:
+    others = [{"receiver_id": f"{name}-{direction}", "direction_relative_to_primary": direction, "report_id": f"r-{direction}",
+               "frequencies_hz": list(frequencies), "fem_energy": seat.get(direction, [1.0] * len(frequencies))}
+              for direction in ("front", "back", "left", "right", "up", "down")]
+    return StageOneSpeakerCurves.model_validate({
+        "speaker_id": name, "surrounding": others,
+        "primary": {"receiver_id": "main", "direction_relative_to_primary": None, "report_id": "r-main",
+                    "frequencies_hz": list(frequencies), "fem_energy": main}})
+
+
+def test_seat_differences_add_both_speakers_energy_and_drop_points_one_speaker_lacks() -> None:
+    """兩支不一樣大（只用一支、或把 dB 平均的寫法這裡會錯）；某一支沒值、非正的頻點不畫，不拿另一支補。"""
+    from aosr.gui.room_search import _seat_differences
+    left = _speaker("L", [1.0, 2.0, 1.0], {"front": [3.0, None, 4.0]})
+    right = _speaker("R", [3.0, 2.0, 1.0], {"front": [1.0, 5.0, -1.0]})
+    rows = {row["direction"]: row["points"] for row in _seat_differences([left, right])}
+    assert rows["front"] == [[20.0, pytest.approx(10 * math.log10(4.0) - 10 * math.log10(4.0))]]
+    assert rows["back"] == [[20.0, pytest.approx(10 * math.log10(2.0) - 10 * math.log10(4.0))],
+                            [30.0, pytest.approx(10 * math.log10(2.0) - 10 * math.log10(4.0))],
+                            [40.0, pytest.approx(10 * math.log10(2.0) - 10 * math.log10(2.0))]]
+    other_axis = _speaker("R", [3.0, 2.0, 1.0], {}, frequencies=(20.0, 30.0, 50.0))
+    with pytest.raises(RoomSearchRefused, match="頻率軸不一樣"):
+        _seat_differences([left, other_axis])
 
 
 def test_stage_one_uses_each_faces_own_initial_material(tmp_path: Path) -> None:

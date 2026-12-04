@@ -339,7 +339,8 @@ def room_curve(folder: Path, trial: int) -> dict[str, object]:
 def best_curve(folder: Path, trial: int) -> dict[str, object]:
     """搜尋中目前第一名那一題（搜的時候 01 房間圖下面那兩張）：跟細算那一份同樣的兩組曲線，加上兩個分項與比上一個第一名好幾成。
 
-    只給帳本裡有分數的那一題；「上一個第一名」是帳本裡排在這一題前面、有分數的各題裡分數最小的那一題。
+    只給帳本裡有分數的那一題；「上一個第一名」是試算編號比這一題小、有分數的各題裡分數最小的那一題
+    （照編號、不照帳本的行序：一批裡誰先算完誰先寫，跟搜尋自己判第一名的順序一樣照編號）。
     """
     store = SearchStore.open(folder)
     rows = ledger.read_for(store).rows
@@ -347,7 +348,7 @@ def best_curve(folder: Path, trial: int) -> dict[str, object]:
     if index is None:
         raise RoomSearchRefused(f"試算 {trial} 還沒有分數")
     document = json.loads(store.candidate_path(trial).read_bytes())
-    before = [row.score for row in rows[:index] if row.outcome == "scored" and row.score is not None]
+    before = [row.score for row in rows if row.trial_number < trial and row.outcome == "scored" and row.score is not None]
     score, previous = rows[index].score, min(before, default=None)
     gain = None if score is None or previous is None or previous <= 0 else (previous - score) / previous
     parts = {item.name: item.value_db for item in TypeAdapter(StageOneScore).validate_python(document["score"]).components}
@@ -358,15 +359,19 @@ def best_curve(folder: Path, trial: int) -> dict[str, object]:
 def _curves(document: dict[str, object]) -> dict[str, object]:
     curves = _stage_one_frequency(document)["curves"]
     assert isinstance(curves, list)
+    try:
+        seats = _seat_differences(TypeAdapter(tuple[StageOneSpeakerCurves, ...]).validate_python(document["curves"]))
+    except RoomSearchRefused:
+        seats = []  # 各支頻率軸對不上：周圍那張不畫，主位那張照畫（不拖累原本就畫得出來的）
     return {"curves": [{"role": curve["role"], "points": [point for point in curve["points"]
                                                            if point[1] is not None and math.isfinite(point[1])]}
                        for curve in curves],
-            "seats": _seat_differences(TypeAdapter(tuple[StageOneSpeakerCurves, ...]).validate_python(document["curves"]))}
+            "seats": seats}
 
 
 def _seat_differences(speakers: Sequence[StageOneSpeakerCurves]) -> list[dict[str, object]]:
     """周圍每一點減主位（dB），兩支喇叭一起放：每一點把各支的能量相加再換 dB，主位也一樣（各支分開算的，沒有相位，只能照能量加）。
-    某一支在那個頻點沒有值、或加起來不是正數，那個頻點就不畫。"""
+    某一支在那個頻點沒有值、不是有限的正數，那個頻點就不畫（不拿另一支的能量補）。"""
     frequencies = speakers[0].primary.frequencies_hz
     if any(seat.frequencies_hz != frequencies for speaker in speakers for seat in (speaker.primary, *speaker.surrounding)):
         raise RoomSearchRefused("各支喇叭的頻率軸不一樣，周圍點的差畫不出來")
@@ -374,7 +379,7 @@ def _seat_differences(speakers: Sequence[StageOneSpeakerCurves]) -> list[dict[st
     def together(columns: Sequence[tuple[float | None, ...]]) -> list[float | None]:
         levels: list[float | None] = []
         for energies in zip(*columns, strict=True):
-            usable = [value for value in energies if value is not None and math.isfinite(value)]
+            usable = [value for value in energies if value is not None and math.isfinite(value) and value > 0]
             levels.append(level_db(math.fsum(usable)) if len(usable) == len(energies) else None)
         return levels
 
