@@ -73,8 +73,8 @@ _V2_VERSION: Final = "aosr.material_gradient_ledger.v2"
 SCORED_RANGE_RERUN_TEXT: Final = "第三階段計分範圍改了（#1032），舊範圍資料夾要重新開始搜尋"
 PROXY_RERUN_TEXT: Final = "評分常數指紋不同：梯度目標換成六類（舊版曾加大峰代理項），要重跑"
 CONSTANTS_RERUN_TEXT: Final = (
-    "評分常數指紋不同：方案、品質目標或設定變了，或這台機器的指令集／處理器釘選跟寫帳本那台不同；"
-    "要在同一台、同一環境接續，或重新開始")
+    "評分常數指紋不同：方案、品質目標或設定變了，程式更新改了評分常數（例如殘響加了排名資格），"
+    "或這台機器的指令集／處理器釘選跟寫帳本那台不同；要在同一台、同一環境、同一版程式接續，或重新開始")
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 Phase = Literal["descent", "snap", "retune", "baseline_retune", "candidate_jump", "candidate_retune", "round_decision"]
 SegmentPhase = Literal["descent", "retune", "baseline_retune", "candidate_retune"]
@@ -807,7 +807,7 @@ def read_ledger(path: Path, *, expected_header: MaterialGradientHeader | None = 
 
     標頭先看版本：不是這一版（例如 v1）就拒收、訊息講明版本，不做舊版相容；v2 另外講明少了評分常數指紋；
     v4／v5 是六類目標之前的帳本，講明要重跑。``legacy=True`` 供報告與舊終點唯讀重建，照舊版列形狀驗。
-    現行版評分常數指紋不同時，說明輸入或處理器環境不同；舊版才說明六類目標換版。
+    現行版評分常數指紋不同時，說明輸入、程式版本或處理器環境不同；舊版才說明六類目標換版。
     """
     with path.open("rb") as handle:
         lines = handle.readlines()
