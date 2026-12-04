@@ -229,21 +229,47 @@ class SearchJobs:
         self.others = others
         self.python = python
         self.lock = threading.RLock()
+        # 讀走了方案、還沒登記成一場的開跑（照方案代號計數）：封存要看得到它（第 1 組 2-15）。
+        self._preparing: dict[str, int] = {}
 
     # ---- 讀輸入 ----
 
-    def inputs(self, scheme_id: str) -> tuple[str, Scheme]:
+    def _text(self, scheme_id: str) -> str:
+        """呼叫端持 ``scheme_lock``。"""
         if not NAME.fullmatch(scheme_id):
             raise ValueError("方案代號只收英數字、底線與連字號")
-        with self.scheme_lock:
-            path = self.data_dir / "schemes" / f"{scheme_id}.json"
-            if not path.is_file():
-                raise FileNotFoundError(f"沒有方案「{scheme_id}」")
-            text = path.read_text(encoding="utf-8")
+        path = self.data_dir / "schemes" / f"{scheme_id}.json"
+        if not path.is_file():
+            raise FileNotFoundError(f"沒有方案「{scheme_id}」")
+        return path.read_text(encoding="utf-8")
+
+    @staticmethod
+    def _parsed(text: str) -> Scheme:
         try:
-            return text, scheme_from_document(json.loads(text))
+            return scheme_from_document(json.loads(text))
         except (ValueError, ValidationError) as error:
             raise SettingsRefused(f"方案讀不進來：{_plain(error)}") from error
+
+    def inputs(self, scheme_id: str) -> tuple[str, Scheme]:
+        with self.scheme_lock:
+            text = self._text(scheme_id)
+        return text, self._parsed(text)
+
+    @contextmanager
+    def _preparing_inputs(self, scheme_id: str) -> Iterator[tuple[str, Scheme]]:
+        """開跑讀方案：讀的那一刻（還拿著存方案那一把鎖）就記「準備開跑」，到登記完或沒開成才拿掉。
+        讀走方案、還在組設定時封存同一份，修前封存看不到這一場，照樣封存，那一場隨後掛在已封存的名字底下（第 1 組 2-15）。"""
+        with self.scheme_lock:
+            text = self._text(scheme_id)
+            with self.lock:
+                self._preparing[scheme_id] = self._preparing.get(scheme_id, 0) + 1
+        try:
+            yield text, self._parsed(text)
+        finally:
+            with self.lock:
+                left = self._preparing.pop(scheme_id) - 1
+                if left:
+                    self._preparing[scheme_id] = left
 
     def settings(self, scheme: Scheme, body: object) -> SearchSettings:
         """表單 → 搜尋設定：用途照方案；可從方案推出的三格照命令列同一支補；再過建資料夾前的全部檢查（不寫檔）。"""
@@ -501,10 +527,10 @@ class SearchJobs:
     def start(self, scheme_id: str, body: object, checked: str | None = None) -> dict[str, object]:
         """``checked``：網頁檢查時拿到的方案版本（``preview`` 的 ``scheme_version``）。給了而方案檔已經不是那一版（別的分頁
         改存了同名方案）就不開跑（Astra 補審 #1130 r1-1：檢查的是 6.3 m 的房、開跑的是 7.25 m 的）；沒給的照舊（命令列、搜房型）。"""
-        text, scheme = self.inputs(scheme_id)
-        if checked is not None and checked != _version(text):
-            raise ActionRefused("方案在檢查之後改過了（可能是別的分頁存了同名方案），這次沒有開跑；再按一次會照現在的方案重新檢查")
-        return self._start(scheme_id, text, scheme, body)
+        with self._preparing_inputs(scheme_id) as (text, scheme):
+            if checked is not None and checked != _version(text):
+                raise ActionRefused("方案在檢查之後改過了（可能是別的分頁存了同名方案），這次沒有開跑；再按一次會照現在的方案重新檢查")
+            return self._start(scheme_id, text, scheme, body)
 
     def _start(self, scheme_id: str, text: str, scheme: Scheme, body: object) -> dict[str, object]:
         settings = self.settings(scheme, body)
@@ -529,23 +555,23 @@ class SearchJobs:
 
     def room_search(self, scheme_id: str, body: object) -> dict[str, object]:
         """01 一鍵搜房型：整間房的第一階段設定照進階參數清單補齊（room_search.py），其餘跟「開始」同一條路。"""
-        _, scheme = self.inputs(scheme_id)
-        try:
-            settings = room_search_settings(scheme, body, today=datetime.date.today())
-            # 第一階段用這間房自己的牆（老闆 12-04）：認門窗要材料庫、認原牆要設計設定（讀不進來就停，不猜）。
+        with self._preparing_inputs(scheme_id) as (_, scheme):
             try:
-                library: tuple[LibraryEntry, ...] = tuple(full_library(user_library_path(self.data_dir)))
-            except (OSError, ValueError) as error:
-                # 只比內建會把自製門窗當成牆換掉、悄悄算錯房間：讀不進來就停（同設計設定）。
-                raise RoomSearchRefused(f"材料庫讀不進來，認不出哪幾塊是門窗：{_plain(error)}") from error
-            try:
-                design = read_design(self.data_dir, scheme.scheme_id)
-            except (OSError, ValueError) as error:
-                raise RoomSearchRefused(f"設計設定讀不進來，認不出哪一塊是原牆：{_plain(error)}") from error
-            snapshot = stage_one_snapshot(scheme, library=library, settings=design)
-        except RoomSearchRefused as error:
-            raise SettingsRefused(str(error)) from error
-        return self._start(scheme_id, snapshot.model_dump_json(), snapshot, settings)
+                settings = room_search_settings(scheme, body, today=datetime.date.today())
+                # 第一階段用這間房自己的牆（老闆 12-04）：認門窗要材料庫、認原牆要設計設定（讀不進來就停，不猜）。
+                try:
+                    library: tuple[LibraryEntry, ...] = tuple(full_library(user_library_path(self.data_dir)))
+                except (OSError, ValueError) as error:
+                    # 只比內建會把自製門窗當成牆換掉、悄悄算錯房間：讀不進來就停（同設計設定）。
+                    raise RoomSearchRefused(f"材料庫讀不進來，認不出哪幾塊是門窗：{_plain(error)}") from error
+                try:
+                    design = read_design(self.data_dir, scheme.scheme_id)
+                except (OSError, ValueError) as error:
+                    raise RoomSearchRefused(f"設計設定讀不進來，認不出哪一塊是原牆：{_plain(error)}") from error
+                snapshot = stage_one_snapshot(scheme, library=library, settings=design)
+            except RoomSearchRefused as error:
+                raise SettingsRefused(str(error)) from error
+            return self._start(scheme_id, snapshot.model_dump_json(), snapshot, settings)
 
     def _done_folder(self, job_id: str) -> Path:
         with self.lock:
@@ -635,7 +661,8 @@ class SearchJobs:
     def live(self, scheme_id: str) -> bool:
         """這個名字底下有沒有還在算的搜尋：封存要先擋（算到一半的那一場封存後還照名字列著，建回同名方案會被當成新方案的）。"""
         with self.lock:
-            return any(self._state(job, self.folder(job)) in LIVE_STATES for job in self._jobs() if job.scheme_id == scheme_id)
+            return scheme_id in self._preparing or any(
+                self._state(job, self.folder(job)) in LIVE_STATES for job in self._jobs() if job.scheme_id == scheme_id)
 
     def revive(self, package_id: str) -> str:
         """救回封存包：記著這一包的那幾場拿掉記號，清單照列。回給救回訊息接在後面的一句（同 ``retire``）。"""

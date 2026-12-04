@@ -40,6 +40,7 @@ from starlette.routing import Route
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.gui.material_editor import plain_error, user_library_path
+from aosr.gui.material_names import scattering_numbers
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, legacy_replacement, placement
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.wall_words import draft_wall_words
@@ -221,12 +222,23 @@ def refuse_off_face(entry: LibraryEntry, wall: str | None) -> None:
                                 "；要用在這裡，請在材料設計器把貼法改成這一面能用的，再存一份")
 
 
-def zone_material(current: SurfaceMaterial, base: Origin, entry: LibraryEntry | None, wall: str | None = None) -> ZoneChange:
-    """選了之後這一區放什麼，和一句給畫面的說明（照 ``wall`` 那一面叫原本的面）。``entry`` 是 None 表示放原牆。"""
+def already_on(current: SurfaceMaterial, entry: LibraryEntry) -> bool:
+    """這一區現在就是那一筆放上去的樣子（貼在原牆上的比貼上去的那幾層，其餘比整份材料）。"""
+    if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall":
+        return isinstance(current, MountedOnWall) and current.layers == entry.layers
+    return current == fixed_surface(entry)
+
+
+def zone_material(current: SurfaceMaterial, base: Origin, entry: LibraryEntry | None, wall: str | None = None, *,
+                  already_here: bool = False) -> ZoneChange:
+    """選了之後這一區放什麼，和一句給畫面的說明（照 ``wall`` 那一面叫原本的面）。``entry`` 是 None 表示放原牆。
+
+    ``already_here``：這一區本來就是這一筆（舊方案在擋法出現前貼上去的），重套不擋，不讓沒換的那一區把整批擋掉（第一包 L2）。"""
     face = original_face(wall)
     if entry is None:
         return ZoneChange(base.material, unknown_origin(wall) if base.source == "unknown" else f"這一區放回{face}")
-    refuse_off_face(entry, wall)
+    if not already_here:
+        refuse_off_face(entry, wall)
     chosen = fixed_surface(entry)
     if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall":
         layers = entry.layers
@@ -302,10 +314,24 @@ def _replaced_record(choice: ZoneChoice, entry: LibraryEntry | None, change: Zon
 
 
 def _same_scattering(first: MaterialScattering | None, second: MaterialScattering | None) -> bool:
-    """兩份散射係數數字一樣嗎（出處文字不算）。"""
-    if first is None or second is None:
-        return first is second
-    return (first.value, first.bands) == (second.value, second.bands)
+    """兩份散射係數數字一樣嗎（出處文字不算；跟施工清單分行共用 :func:`scattering_numbers`）。"""
+    return scattering_numbers(first) == scattering_numbers(second)
+
+
+def _picked_entry(scene: ZoneScene, choice: ZoneChoice, entry: LibraryEntry | None, change: ZoneChange,
+                  kept_wall: bool, record: str | None) -> dict[str, object]:
+    """``_one`` 回覆最後那一格 ``picked_entry``（從 ``_one`` 拆出來，判斷與字不變）：要帶時回只有這一格的字典，不帶回空的。"""
+    # 新頁面每次帶這一區記的代號（可為 null）。舊呼叫端只用舊材料庫時保留原回覆的每個位元組。
+    if not ("picked_entry" in choice.model_fields_set or any(isinstance(item, ConstructionEntry) for item in scene.entries)):
+        return {}
+    picked = (entry.id if entry and (entry.id in scene.standalone or entry.id in scene.legacy)
+              and not change.same_as_original and not kept_wall else None)
+    if picked is None and record is not None and (entry is None or isinstance(change.material, MountedOnWall)):
+        # 看不出原牆的那一塊（之前選上去的裸構造）還留在這一區（原樣或貼在它上面）：選料紀錄跟著留，下一次拆掉貼層
+        # 才認得出它不是原牆（Astra 再審 #1472 r1-1：修前紀錄被清掉，拆層回「拆出原牆」，網頁記成用初始材質，
+        # 63 mm 繞過 50 mm 上限）。
+        picked = record
+    return {"picked_entry": picked}
 
 
 @dataclass(frozen=True)
@@ -405,7 +431,9 @@ class ZoneMaterialHandlers:
         if choice.choice == "backing":
             return self._backing(scene, choice, item, box, base, current if choice.keep_backing else None, record)
         entry = self._entry(scene.entries, choice.material_id) if choice.choice == "fixed" and choice.material_id else None
-        change = zone_material(current, base, entry, choice.wall)
+        # 只看方案裡那一區是不是已經是它：貼在原牆上的構造網頁不記 picked_entry（不在 standalone），重套送來的是 null。
+        already = entry is not None and already_on(current, entry)
+        change = zone_material(current, base, entry, choice.wall, already_here=already)
         note = change.note
         kept_wall = False  # 層跟原牆一樣、只換散射：那一塊還是原牆，原牆自己的散射另記（下面）
         if pick and pick.mismatch:
@@ -444,15 +472,7 @@ class ZoneMaterialHandlers:
             result["mounted_wall_scattering"] = under.model_dump(mode="json")
         if kept_wall:
             result["kept_wall"] = True
-        # 新頁面每次帶這一區記的代號（可為 null）。舊呼叫端只用舊材料庫時保留原回覆的每個位元組。
-        if "picked_entry" in choice.model_fields_set or any(isinstance(item, ConstructionEntry) for item in scene.entries):
-            result["picked_entry"] = (entry.id if entry and (entry.id in scene.standalone or entry.id in scene.legacy)
-                                      and not change.same_as_original and not kept_wall else None)
-            if result["picked_entry"] is None and record is not None and (entry is None or isinstance(change.material, MountedOnWall)):
-                # 看不出原牆的那一塊（之前選上去的裸構造）還留在這一區（原樣或貼在它上面）：選料紀錄跟著留，下一次拆掉貼層
-                # 才認得出它不是原牆（Astra 再審 #1472 r1-1：修前紀錄被清掉，拆層回「拆出原牆」，網頁記成用初始材質，
-                # 63 mm 繞過 50 mm 上限）。
-                result["picked_entry"] = record
+        result.update(_picked_entry(scene, choice, entry, change, kept_wall, record))
         return result
 
     def _backing(self, scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone,

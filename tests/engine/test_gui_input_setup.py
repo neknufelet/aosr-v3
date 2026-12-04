@@ -11,7 +11,9 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.gui.app import STATIC, GuiSettings, create_app
-from aosr.gui.input_setup import InputEdit, InputShapeError, edit_input
+from aosr.gui.input_setup import InputEdit, InputShapeError, edit_input, mode_ranges
+from aosr.gui.room_search import _spans
+from aosr.reporting.scheme import Scheme
 from tests.engine import _furniture_cases as cases
 from tests.engine._gui_input_answers import CABINETS, FURNITURE
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -432,3 +434,65 @@ def test_a_mode_carries_desk_speakers_to_the_new_table_top(tmp_path: Path) -> No
         assert all(abs(z - wanted) > 0.01 for z in desk_z)
         moved["scheme_id"] = "desk-speakers"
         assert client.put("/api/schemes/desk-speakers", json=moved).status_code == 200
+
+
+def _desk(document: dict[str, object]) -> dict[str, object]:
+    return next(item for item in cast(list[dict[str, object]], document["furniture"]) if item["kind"] == "desk")
+
+
+def test_pressing_the_mode_the_scheme_already_is_keeps_the_desk_another_tab_saved(tmp_path: Path) -> None:
+    """Astra 審第二步第 3 組 2-09：A 分頁停在聆聽，B 分頁換成工作、把桌寬改成 1.93 公尺存好；A 按「工作」先取回 B 存的
+    那一份，修前照樣把桌子重建成預設的 1.4 公尺。已經是這個模式要的那一種桌子就不重建。"""
+    with _app(tmp_path) as client:
+        document = edit(client, cases.reference_document(), "shortcut", "working")
+        _desk(document)["width_m"] = 1.93
+        again = edit(client, document, "shortcut", "working")
+    assert _desk(again)["width_m"] == 1.93
+
+
+def test_a_turned_desk_still_counts_as_the_working_mode(tmp_path: Path) -> None:
+    """2-10：轉 90° 的工作桌這一頁改不了（唯讀），但它還是工作桌；修前認姿勢時把它排除，「工作」看起來按下了，
+    搜房型卻一直照沒選模式的整間房範圍找。"""
+    with _app(tmp_path) as client:
+        document = edit(client, cases.reference_document(), "shortcut", "working")
+        cast(dict[str, object], _desk(document)["placement"])["yaw_deg"] = 90
+        document = edit(client, document, "shortcut", "working")
+        facts = client.post("/api/input-preview", json=document).json()["room_facts"]
+    assert facts["posture"] == "working"
+    working = cast(dict[str, object], mode_ranges("working"))
+    assert _spans(Scheme.model_validate(document), 6.0, 4.0)["spacing_m"] == working["spacing_m"]
+
+
+def test_a_mode_does_not_add_a_second_table_beside_the_desk_holding_the_speakers(tmp_path: Path) -> None:
+    """2-11：只有一張自訂代號的書桌 my_desk、喇叭放在它上面（存得進去）；按「聆聽」修前照代號 table 找不到它，
+    又加一張茶几，喇叭底下變兩張桌子，整份存不進去。承托的桌子不是這一頁建的就照唯讀原件留著。"""
+    with _app(tmp_path) as client:
+        document = edit(client, cases.reference_document(), "shortcut", "working")
+        for action, value in (("setup", True), ("mount", "desk"), ("follow_mount_height", True)):
+            document = edit(client, document, action, value)
+        _desk(document)["furniture_id"] = "my_desk"
+        moved = edit(client, document, "shortcut", "listening")
+        assert [item["furniture_id"] for item in cast(list[dict[str, object]], moved["furniture"])] == ["my_desk", "sofa"]
+        moved["scheme_id"] = "my-desk"
+        saved = client.put("/api/schemes/my-desk", json=moved)
+    assert saved.status_code == 200, saved.text
+
+
+@pytest.mark.parametrize("blank", ["centre", "top", "bottom"])
+def test_a_blank_cabinet_or_table_height_is_a_chinese_400_not_a_500(tmp_path: Path, blank: str) -> None:
+    """agy 第二輪 N-02（未驗）：箱體「聲學中心離底高」或桌子板厚／底面高清空（null），按模式或跟著擺法改高度時
+    修前 float(None) 丟型別錯誤，網頁回 500「伺服器的回覆讀不懂」。缺值要回 400 與中文原因。"""
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path))
+    with TestClient(app, base_url="http://localhost", raise_server_exceptions=False) as client:
+        document = edit(client, cases.reference_document(), "shortcut", "working")
+        for action, value in (("setup", True), ("mount", "desk")):
+            document = edit(client, document, action, value)
+        if blank == "centre":
+            cast(dict[str, dict[str, object]], document["speaker_setup"])["cabinet"]["acoustic_center_above_bottom_m"] = None
+        elif blank == "top":
+            _desk(document)["height_m"] = None
+        else:
+            cast(dict[str, object], _desk(document)["placement"])["bottom_height_m"] = None
+        response = client.post("/api/input-edit", json={"scheme": document, "action": "follow_mount_height", "value": True})
+    assert response.status_code == 400, response.text
+    assert set(response.json()) == {"error"} and "還沒填" in response.json()["error"]

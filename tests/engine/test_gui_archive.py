@@ -455,3 +455,36 @@ def test_running_scheme_is_blocked_when_status_display_cannot_be_read(
                     if path.parent.name == "runs":
                         path.replace(_path(tmp_path, "runs", run_id))
             assert client.post(f"/api/runs/{run_id}/stop", json={}).status_code == 200
+
+
+class _Interrupted(BaseException):
+    """像網頁行程被砍：不經過一般例外的反向復原。"""
+
+
+def test_an_interrupted_legacy_restore_is_not_shown_as_finished_and_can_be_pressed_again(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 審第二步第 1 組 2-13：舊格式單筆救回，搬了第一個檔就斷掉。修前先搬結果檔：作用中的清單看到結果、查不到
+    計算紀錄就當成完成（原本是失敗的），封存區又只照結果檔列，那一筆兩邊都接不回去。結果檔要最後才搬回；斷掉之後
+    封存區照樣列著，再按救回認得自己已經搬回的那幾個。"""
+    run_id = "a" * 32
+    with _client(tmp_path, (sys.executable,)) as client:
+        _bundle(tmp_path / "archive", pair[0], run_id, "failed")
+        before = _contents(tmp_path / "archive", run_id)
+        replace = Path.replace
+
+        def interrupt(origin: Path, destination: Path) -> Path:
+            moved = replace(origin, destination)
+            if origin.is_relative_to(tmp_path / "archive"):
+                raise _Interrupted()
+            return moved
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "replace", interrupt)
+            with pytest.raises(_Interrupted):
+                JobManager(tmp_path, (), "a" * 40, tmp_path / "unused").restore_result(run_id)
+        assert not _path(tmp_path, "results", run_id).exists()
+        assert [row["run_id"] for row in client.get("/api/archive").json()["results"]] == [run_id]
+        response = client.post(f"/api/archive/{run_id}/restore", json={})
+        assert response.status_code == 200, response.text
+        assert _contents(tmp_path, run_id) == before
+        assert client.get("/api/archive").json()["results"] == []
