@@ -99,7 +99,8 @@ def _scattering(sources: WallReflectionSources, patch_ids: tuple[str, ...],
 def _solve(table: GeometricEarlyTable, impedances: list[jax.Array], normal: jax.Array,
            scattering: jax.Array) -> GeometricEarlyJaxResult:
     """編譯一次求全部組。逐路徑逐頻的大陣列（相位、指向性、家具聲壓）當引數傳進去，不烘成編譯常數：
-    烘進去時 14 組密軸的常數有上百 MB，光雜湊與編譯就要兩秒，而且換一間房就全部重編。"""
+    烘進去時 14 組密軸的常數有上百 MB，光雜湊與編譯就要兩秒。路徑數與遮罩跟著房間與位置變，每次呼叫照樣重編一次
+    （約一秒；一份報表只呼叫一次）。"""
     def run(phases: tuple[jax.Array, ...], directivity: tuple[jax.Array, ...], furniture: tuple[jax.Array, ...],
             z: list[jax.Array], n: jax.Array, s: jax.Array) -> GeometricEarlyJaxResult:
         # 編譯時這三格是追蹤中的陣列，不是 numpy；陣列核心對它們只做 jnp.asarray 與相乘，所以照原欄位型別交進去。
