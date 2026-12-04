@@ -304,7 +304,7 @@ def _start(args: argparse.Namespace) -> int:
     fingerprint = fem_reduced.operators_digest(operators) if manifest_identity != physics else None
     if fingerprint is None:
         del operators
-    model = run.gated_surrogate(surrogate, mesh_hash=mesh, physics_identity=physics, points=points,
+    model = run.gated_surrogate(surrogate, mesh_hash=mesh, physics_identity=physics, points=points, purpose=args.purpose,
                                 current_operators_digest=fingerprint)
     run.check_surrogate_matches_scheme(model, scheme, points)
     run.check_surrogate_axis_covers_scoring(model, scheme, objective.stage_one)
@@ -317,7 +317,7 @@ def _start(args: argparse.Namespace) -> int:
     del full_operators
     spot = None
     if fingerprint is not None:
-        spot = _carryover_spot_check(model, operators, designs, scheme, ranges)
+        spot = _carryover_spot_check(model, operators, designs, scheme, ranges, surrogate=surrogate)
         del operators
     del model
     inputs.require_unchanged(scheme_path, surrogate)
@@ -647,16 +647,25 @@ def _surrogate_identity(surrogate: Path, current: str) -> str:
 
 
 def _carryover_spot_check(model: ReducedModel, operators: FullOperators, designs: tuple[SurfaceDesign, ...],
-                           scheme: Scheme, ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None) -> SurrogateSpotCheck:
-    """用下降真正的起跑材料做抽查（``ranges`` 有範圍的面起點照範圍投影，#1199），尺由登記簿讀；不套終點離散規格與匯出空腔裁切。"""
+                           scheme: Scheme, ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None, *,
+                           surrogate: Path | None = None) -> SurrogateSpotCheck:
+    """用下降真正的起跑材料做抽查（``ranges`` 有範圍的面起點照範圍投影，#1199），尺由登記簿讀；不套終點離散規格與匯出空腔裁切。
+
+    分數尺之後（#1603）逐頻 dB 差只報不判，准用的替身逐頻差可以比登記簿那把大：抽查的值取登記簿那把與驗證收據記的逐頻
+    最大差（``surrogate`` 給了才讀它的收據）較大的那一個——抽查抓的是完整解與替身的組式漂移，不該比建的時候驗過的還嚴。"""
+    from dataclasses import replace
+
     from aosr.gradient.fixed_surfaces import ranged_starts
     from aosr.gradient.run import holdout_rulers
     from aosr.physics.fem_reduced import even_indices
     from aosr.physics.fem_reduced_check import spot_check_reduced
+    from aosr.physics.fem_reduced_receipt import receipt_frequency_db
 
     axis = tuple(model.frequencies_hz[index] for index in even_indices(8, len(model.frequencies_hz)))
     impedances = _starting_impedances(designs, axis, scheme, ranged_starts(designs, ranges))
-    ruler = holdout_rulers().frequency
+    registered = holdout_rulers().frequency
+    validated = 0.0 if surrogate is None else receipt_frequency_db(surrogate)
+    ruler = replace(registered, value=max(registered.value, validated))
     spot = spot_check_reduced(model, operators, impedances, axis, ruler_name=ruler.name, frequency_db=ruler.value)
     if not spot.passed:
         raise ValueError(f"替身沿用抽查不通過：最大差 {spot.max_db} dB（尺 {ruler.name}={ruler.value} dB），要重建")

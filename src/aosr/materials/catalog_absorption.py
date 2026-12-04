@@ -52,15 +52,19 @@ def complex_random_incidence_absorption(zeta: complex) -> float:
 
     以 256 點 Gauss--Legendre 計算
     ``2 integral_0^1 (1-|((zeta*mu-1)/(zeta*mu+1))|^2) mu dmu``。
-    被動局部反應邊界要求有限且 ``Re(zeta) > 0``；不符就直接報錯。
+    被動局部反應邊界要求有限且 ``Re(zeta) >= 0``：實部等於 0（純虛數、被動無損，構造入口照收）一點也不吸，回 0；
+    實部小於 0、非有限或 ``zeta == 0`` 直接報錯（#1468 第二步 2-17）。
     """
     value = complex(zeta)
     if (
         not math.isfinite(value.real)
         or not math.isfinite(value.imag)
-        or value.real <= 0.0
+        or value.real < 0.0
+        or value == 0
     ):
-        raise ValueError(f"zeta={value!r} must be finite with real part > 0")
+        raise ValueError(f"zeta={value!r} must be finite and nonzero with real part > 0 or == 0")
+    if value.real == 0.0:
+        return 0.0
     reflection = (value * _PARIS_MU - 1.0) / (value * _PARIS_MU + 1.0)
     angle_absorption = 1.0 - np.abs(reflection) ** 2
     return float(

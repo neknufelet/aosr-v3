@@ -78,8 +78,9 @@ def kept_material_precision() -> dict[str, object]:
     original = chain._angle_impedance
     def observe(material: SurfaceMaterial, template: ConstructionTemplate | None, parameters: dict[str,jax.Array],
                 axis: jax.Array, angles: jax.Array | None, *, air: PhysicsConstants,
-                outside: NDArray[np.bool_] | None = None) -> jax.Array:
-        value = original(material,template,parameters,axis,angles,air=air,outside=outside)
+                outside: NDArray[np.bool_] | None = None, hits: NDArray[np.intp] | None = None) -> jax.Array:
+        # 跟著產品簽名把命中列（hits，2-19）原樣轉交，只旁聽、不改算法。
+        value = original(material,template,parameters,axis,angles,air=air,outside=outside,hits=hits)
         if isinstance(material,Assembly) and angles is None and axis.size == c.fem_frequencies_hz.size:
             calls.append([str(axis.dtype),str(value.dtype)])
         return value

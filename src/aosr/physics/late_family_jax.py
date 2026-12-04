@@ -59,16 +59,21 @@ def paris_absorption_arrays(impedance_pa_s_m: jax.Array, incidence_angles_deg: j
 
 
 def constant_absorption_arrays(impedance_pa_s_m: jax.Array, rho_c_pa_s_m: float | jax.Array) -> CheckedBands:
-    """固定阻抗 Z(...,F) 的正式 256 點 Gauss–Legendre 換算，與構造角度積分分開。"""
+    """固定阻抗 Z(...,F) 的正式 256 點 Gauss–Legendre 換算，與構造角度積分分開。
+
+    收不收跟 CPU 那支 ``complex_random_incidence_absorption`` 同一條：有限、實部 ≥ 0 且 Z ≠ 0 收下，
+    實部 0（只存不吸）吸音率恰為 0（#1468 第二步 2-17）；其餘逐頻失效。
+    """
     z = jnp.asarray(impedance_pa_s_m)
     rho = jnp.asarray(rho_c_pa_s_m, dtype=z.real.dtype)
     valid_rho = jnp.isfinite(rho) & (rho > 0.0)
-    valid = jnp.isfinite(z) & (z.real > 0.0) & valid_rho
+    valid = jnp.isfinite(z) & (z.real >= 0.0) & (z != 0.0) & valid_rho
     safe_z, safe_rho = jnp.where(valid, z, 1.0 + 0j), jnp.where(valid_rho, rho, 1.0)
     zeta = safe_z / safe_rho
     mu, weights = jnp.asarray(_PARIS_MU, dtype=z.real.dtype), jnp.asarray(_PARIS_MAPPED_WEIGHTS, dtype=z.real.dtype)
     reflection = (zeta[..., None] * mu - 1.0) / (zeta[..., None] * mu + 1.0)
     result = 2.0 * jnp.sum(weights * (1.0 - jnp.abs(reflection) ** 2) * mu, axis=-1)
+    result = jnp.where(valid & (z.real == 0.0), jnp.zeros_like(result), result)
     valid = valid & jnp.isfinite(result)
     return CheckedBands(jnp.where(valid, result, jnp.nan), ~valid)
 
