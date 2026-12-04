@@ -133,6 +133,19 @@ def original_walls(original: Scheme, design: Scheme, *, capabilities: Capability
 
 
 @dataclass(frozen=True)
+class BaselineCorner:
+    """切角房一面有切到的斜牆：設計與基準的材料、真的面積、地板上兩端（房間座標，公尺）與高度；施工清單照它列
+    （逐塊審主線第四步 Astra 高 4a-01：修前斜牆改了，結果頁總覽寫「沒有貼東西」、3D 與 CSV 也沒有它）。"""
+
+    corner: str
+    design: SurfaceMaterial
+    baseline: SurfaceMaterial | None
+    area_m2: float
+    ends_m: tuple[tuple[float, float], tuple[float, float]]
+    height_m: float
+
+
+@dataclass(frozen=True)
 class Baseline:
     scheme: Scheme
     zones: tuple[BaselineZone, ...]
@@ -140,6 +153,7 @@ class Baseline:
     wall_scattering_changed: bool = False
     # 切角房的斜牆（材料或散射）跟基準不同（Astra 補審第十二批 #1096 第 7 條）。
     corner_changed: bool = False
+    corners: tuple[BaselineCorner, ...] = ()
 
     @property
     def changed(self) -> bool:
@@ -333,12 +347,35 @@ def derive_baseline(design: Scheme, original: OriginalWalls | None = None, *, se
     # 切角房的斜牆也換回原牆（Astra 補審第十二批 #1096 第 7 條）：材料或散射不同就算動過。
     corners = _baseline_corners(design, original, settings)
     plan, room = design.scene.plan, design.scene.room_m
-    corner_changed = plan is not None and (_filled_corners(plan, room, design.scene.surface_zones_by_wall, plan.corner_materials)
-                                           != _filled_corners(plan, room, laid_by_wall, corners))
+    built: tuple[BaselineCorner, ...] = ()
+    corner_changed = False
+    if plan is not None:
+        designed = _filled_corners(plan, room, design.scene.surface_zones_by_wall, plan.corner_materials)
+        based = _filled_corners(plan, room, laid_by_wall, corners)
+        corner_changed = designed != based
+        built = _corner_rows(plan, room, designed, based)
     return Baseline(_baseline_scheme(design, laid_by_wall, walls, corners), tuple(rows),
                     original.scheme_id if original is not None else None,
                     dict(walls or {}) != dict(design.scene.scattering_by_wall or {}),
-                    corner_changed)
+                    corner_changed, built)
+
+
+def _corner_rows(plan: RoomPlan, room: Room, designed: Mapping[CornerName, PlanCornerMaterial],
+                 based: Mapping[CornerName, PlanCornerMaterial]) -> tuple[BaselineCorner, ...]:
+    """有切到、自己給了材質的每一面斜牆（照平面一圈的先後）：面積＝斜邊長乘房高，兩端換回房間座標。
+    沒自己給的斜牆跟著側牆走，面積已算進那一面整面一區（``zone_areas``），這裡再列就算兩次（複審 H1）。"""
+    frame = plan.frame(room)
+    own = set(plan.corner_materials or {})
+    found = []
+    for edge in plan.plan_walls(room).edges(plan_limits()):
+        item = designed.get(edge.wall) if edge.wall in own else None
+        if item is None:
+            continue
+        base = based.get(cast(CornerName, edge.wall))
+        found.append(BaselineCorner(edge.wall, item.material, None if base is None else base.material,
+                                    edge.length_m() * room.Lz, (frame.to_room(edge.start), frame.to_room(edge.end)),
+                                    room.Lz))
+    return tuple(found)
 
 
 def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Sequence[LibraryEntry]) -> tuple[str, ...]:

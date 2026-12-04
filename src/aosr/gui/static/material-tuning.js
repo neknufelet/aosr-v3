@@ -131,7 +131,9 @@ function frontTuningFields(layer) {
     const inputs = ["下限", "上限"].map((label, index) => {
       const input = el("input", {type: "number", step: "any", min: 0, disabled: readOnly, value: millimeters(item.range_m[index]),
         "aria-label": `${name}${label}（mm）`});
-      input.addEventListener("input", () => { item.range_m[index] = meters(input.value); requestCurve(); });
+      // 打到一半（例如 1e）瀏覽器給空字串、badInput 為真：不當成清空，範圍照舊；曲線與存檔由設計器的 unfinishedNumber 擋下
+      // （g2 A19 同類：修前兩格都當成清空，這一格變成不調，同層別格有調就默默存成少了這一格變數）。
+      input.addEventListener("input", () => { if (!input.validity.badInput) item.range_m[index] = meters(input.value); requestCurve(); });
       return el("label", {}, label, input);
     });
     // 每一格都可以填買得到的值（可空＝連續）：材料庫收任何一格的規格，畫面看不到就改不了（審查中 4）。
@@ -148,7 +150,8 @@ function tuningFields(layer) {
   const fields = ["下限", "上限"].map((label, index) => {
     const input = el("input", {type: "number", step: "any", min: 0, disabled: readOnly, value: millimeters(spec.range_m[index]),
       "aria-label": `範圍${label}（mm）`});
-    input.addEventListener("input", () => { spec.range_m[index] = meters(input.value); requestCurve(); });
+    // 打到一半同前層那幾格（g2 A19 同類）：範圍照舊，由 unfinishedNumber 講哪一格還沒打完，不講成沒填。
+    input.addEventListener("input", () => { if (!input.validity.badInput) spec.range_m[index] = meters(input.value); requestCurve(); });
     return el("label", {}, label, input);
   });
   if (layer.kind === "porous") fields.push(el("label", {}, "買得到的厚度（mm）", choicesInput(spec)));
@@ -328,5 +331,10 @@ function tuningProblem(entry) {
 }
 
 for (const input of byId("depth-limits").querySelectorAll("input")) {
-  input.addEventListener("input", () => { depthLimits[input.name] = meters(input.value); requestCurve(); });
+  input.addEventListener("input", () => {
+    // 打到一半（例如 1e）瀏覽器給空字串、badInput 為真：不當成清空上限，草稿照舊；曲線與存檔由設計器的 unfinishedNumber 擋下
+    // （g2 A19：修前當成取消合計最深，上限默默拿掉存進去）。
+    if (!input.validity.badInput) depthLimits[input.name] = meters(input.value);
+    requestCurve();
+  });
 }

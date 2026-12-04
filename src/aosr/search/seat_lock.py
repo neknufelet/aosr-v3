@@ -221,6 +221,10 @@ def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: boo
     if searched and plan is not None and plan.corner_materials:
         # 搜房型時斜牆跟著換長短、可能切沒了；候選平面不帶斜牆材質，算出來會跟專案不是同一間（#1445 審查）。
         problems.append(SchemeProblem("scene.plan.corner_materials", "房型搜尋還不收斜牆自己的材質"))
+    if searched and any(getattr(zone, "area", None) == "rectangle" for wall in ("x0", "xL", "y0", "yL")
+                        for zone in (project.scene.surface_zones_by_wall or {}).get(wall, ())):
+        # 側牆分了區（門窗），切出來的斜牆要自己給材質；候選平面不帶斜牆材質，切出新角就驗不過（12-04 第一階段用自己的牆）。
+        problems.append(SchemeProblem("scene.surface_zones_by_wall", "搜推牆切角時側牆還不收門窗分區"))
     if problems:
         raise SchemeValidationError(tuple(problems))
     if plan is not None:
