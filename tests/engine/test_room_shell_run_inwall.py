@@ -68,3 +68,47 @@ def test_a_library_error_is_shown_as_one_general_plain_sentence(monkeypatch: pyt
     assert isinstance(code, int) and code != 0, code
     assert err == "低頻這一跑沒算成，房間模型可能有地方不對，請檢查後重新匯入", err
     assert "outside" not in err and "Traceback" not in err and not out.exists()
+
+
+def test_a_failed_run_keeps_the_full_trace_beside_the_result_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    """協調方追加：錯誤輸出只剩一句白話之後，查錯要的英文原文與追蹤訊息改寫進結果檔旁的 ``<結果檔同名>.trace.log``
+    （網頁給子行程的 --out 是 results/<代號>.json），不能就此不見；錯誤輸出裡照樣沒有。"""
+    def outside(*_args: object, **_kwargs: object) -> object:
+        raise ValueError("Point is outside of the mesh.")
+    monkeypatch.setattr(room_shell_run, "solve_shell_responses", outside)
+    code, out = run_main(monkeypatch, tmp_path, good_room())
+    err = capsys.readouterr().err
+    trace = out.with_suffix(".trace.log")
+    assert isinstance(code, int) and code != 0, code
+    assert trace.is_file(), sorted(path.name for path in tmp_path.rglob("*"))
+    kept = trace.read_text(encoding="utf-8")
+    assert "Point is outside of the mesh." in kept and "Traceback" in kept, kept
+    assert "outside" not in err and "Traceback" not in err, err
+
+
+def test_a_room_too_big_for_the_solver_says_so_and_what_to_do(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                                               capsys: pytest.CaptureFixture[str]) -> None:
+    """協調方追加：系統矩陣非零格數超過 PARDISO（解方程的函式庫）32 位元索引的上限時，修前印的是通用那一句（說模型可能
+    有地方不對，其實是房間太大）。考卷把上限換成 0（小房間也超過），看錯誤輸出是「太大」那一句、講使用者做得到的改法。"""
+    monkeypatch.setattr(room_shell_run, "_PARDISO_INDEX_LIMIT", 0, raising=False)
+    code, out = run_main(monkeypatch, tmp_path, good_room())
+    err = capsys.readouterr().err.strip()
+    assert isinstance(code, int) and code != 0, code
+    assert err == ("這個房間對低頻計算太大了（網格照房間大小與造型細節切，這一頁沒有可以調粗的設定）；"
+                   "請在 Rhino 裡拿掉不需要的小造型、簡化模型後重新上傳"), err
+    assert not out.exists()
+
+
+def test_running_out_of_memory_says_so_and_what_to_do(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                                      capsys: pytest.CaptureFixture[str]) -> None:
+    """協調方追加：記憶體不夠（MemoryError）時，修前印的是通用那一句（說模型可能有地方不對）。"""
+    def no_memory(*_args: object, **_kwargs: object) -> object:
+        raise MemoryError
+    monkeypatch.setattr(room_shell_run, "solve_shell_responses", no_memory)
+    code, out = run_main(monkeypatch, tmp_path, good_room())
+    err = capsys.readouterr().err.strip()
+    assert isinstance(code, int) and code != 0, code
+    assert err == ("這台電腦記憶體不夠算這一跑：先等別頁正在跑的計算算完、或把它停掉，再按一次「算低頻」；"
+                   "還是不夠就在 Rhino 裡拿掉不需要的小造型、簡化模型後重新上傳"), err
+    assert not out.exists()
