@@ -149,6 +149,40 @@ def test_wall_assumption_uses_scheme_air_and_impedance() -> None:
         "在這個牆面假設下：六面同一個頻率無關實數阻抗 18.5 ρc（ρc 是空氣特性阻抗）")
 
 
+def test_wall_text_keeps_digits_below_one_rho_c() -> None:
+    """#1468 第四步 4-09：0.024ρc 這種合法正阻抗不准印成 0.0 ρc。"""
+    module = importlib.import_module("aosr.reporting.stage_one_result")
+    item = cases.scheme()
+    walls = item.scene.impedance_pa_s_per_m_by_wall
+    assert walls is not None
+    scene = item.scene.model_copy(update={"impedance_pa_s_per_m_by_wall": dict.fromkeys(walls, 10.0)})
+    assert f"{10.0 / (scene.density_kg_m3 * scene.sound_speed_m_s):.4f}" == "0.0243"
+    text = module.wall_assumption_text(item.model_copy(update={"scene": scene}))
+    assert " 0.0 ρc" not in text
+    assert "0.024" in text
+
+
+@pytest.mark.parametrize("damage", ["all-at-primary", "front-behind"])
+def test_prerequisites_check_actual_seat_positions(damage: str) -> None:
+    """#1468 第四步 4-03：只核角色與方向字不夠；七點疊在主位、前點擺到主位後方都要拒收。"""
+    module = importlib.import_module("aosr.reporting.stage_one_result")
+    item = cases.scheme()
+    module.check_stage_one_prerequisites(item)
+    primary = item.receiver_set.primary.position_m
+    points = item.receiver_set.points
+    if damage == "all-at-primary":
+        points = tuple(point.model_copy(update={"position_m": primary}) for point in points)
+    else:
+        back = next(point for point in points if point.direction_relative_to_primary == "back")
+        # 擺在主位與後點中間：不跟任何一點重合，只有方向錯。
+        behind = tuple(a + (b - a) / 2 for a, b in zip(primary, back.position_m, strict=True))
+        points = tuple(point.model_copy(update={"position_m": behind})
+                       if point.direction_relative_to_primary == "front" else point for point in points)
+    item = item.model_copy(update={"receiver_set": item.receiver_set.model_copy(update={"points": points})})
+    with pytest.raises(ValueError, match="實際位置"):
+        module.check_stage_one_prerequisites(item)
+
+
 def test_stage_two_loader_rejects_stage_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     module = importlib.import_module("aosr.reporting.stage_one_result")
     item = cases.scheme()

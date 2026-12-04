@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from aosr.config.capabilities import load_capabilities
+from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
+from aosr.geometry.shoebox import Point
+from aosr.physics.report_source import default_source_model
 from aosr.reporting.evaluation import (
     LoadedResult, ResultStanding, _same_measurement, load_result, purpose_settings,
 )
@@ -104,6 +106,33 @@ def test_format_version_messages(tmp_path: Path, result: SchemeResult,
     with pytest.raises(ValueError, match=message):
         load_result(path, capabilities=load_capabilities(config_path("capabilities.toml")),
                     directivity=DIRECTIVITY, quality_targets_path=control.TARGETS,
+                    physics_identity=result.physics_identity)
+
+
+def test_source_withdrawn_after_run_reads_as_needs_physics(tmp_path: Path, result: SchemeResult) -> None:
+    """#1468 第四步 4-08：算完後能力表停用了這種聲源（物理身分跟著換），舊結果仍要讀得回、標「要重跑物理」。
+
+    指向聲源的存檔照管線的寫法拼（方案改產品預設指向、每對輸入帶同一個預設聲源模型）；存下的候選包沿用全向那一份，
+    這一題只考讀檔順序，不考數字。物理身分相同時現行能力表不收，仍然拒讀。
+    """
+    document = result.model_dump(mode="json")
+    document["scheme"]["source_model"] = "product_default"
+    model = default_source_model(Point(*result.scheme.receiver_set.primary.position_m), DIRECTIVITY)
+    for pair in document["pairs"]:
+        pair["input_document"]["source_model"] = model.model_dump(mode="json")
+    path = tmp_path / f"directional{'.json'}"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    table = load_capabilities(config_path("capabilities.toml")).model_dump()
+    entry = next(item for item in table["entry"] if item["name"] == "source_directivity")
+    entry["capability"][0].update(status="unsupported", note="disabled after run")
+    withdrawn = CapabilityTable.model_validate(table)
+    loaded = load_result(path, capabilities=withdrawn, directivity=DIRECTIVITY, quality_targets_path=control.TARGETS,
+                         physics_identity="phys-v1:" + "f" * 64)
+    assert loaded.standing is ResultStanding.NEEDS_PHYSICS
+    assert loaded.stored_candidate == result.candidate
+    assert loaded.result.candidate == result.candidate
+    with pytest.raises(ValueError, match="disabled after run"):
+        load_result(path, capabilities=withdrawn, directivity=DIRECTIVITY, quality_targets_path=control.TARGETS,
                     physics_identity=result.physics_identity)
 
 

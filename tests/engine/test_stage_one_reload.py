@@ -7,11 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from aosr.config.frequency_axis import LowFrequencyAxis
+from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.config.quality_targets import QualityTargets
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.reporting import fem_slices, stage_one_result as results
 from aosr.reporting.evaluation import ResultStanding
+from aosr.reporting.scheme import Scheme
 from aosr.scoring.stage_one_low_frequency import evaluate_stage_one_low_frequency
 from aosr.scoring.stage_one_low_frequency_contract import StageOneLowFrequencyInput
 from aosr.scoring.stage_one_score import SCORED_RANGE_KEY, WEIGHTS_KEY, score_stage_one, stage_one_score_settings
@@ -254,3 +255,72 @@ def test_identity_keeps_wall_order_when_impedances_differ(saved: tuple[Path, res
     changed = stored.model_copy(update={"scheme": stored.scheme.model_copy(update={"scene": scene})})
     walls = results.stage_one_comparison_identity(changed).wall_and_air_assumptions[:6]
     assert walls == tuple(value.hex() for value in (6.0, 1.0, 5.0, 2.0, 4.0, 3.0))
+
+
+def test_wall_text_wording_change_still_reloads(saved: tuple[Path, results.StageOneResult],
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1468 第四步 agy 2-01：牆面假設那句的印法改版，舊結果讀回不准當壞檔；畫面用現在的印法重印。"""
+    path, stored = saved
+    original = results.wall_assumption_text
+
+    def reworded(scheme: Scheme) -> str:
+        return original(scheme) + "（印法改版）"
+
+    monkeypatch.setattr(results, "wall_assumption_text", reworded)
+    loaded = results.reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=stored.physics_identity)
+    assert loaded.standing is ResultStanding.CURRENT
+    assert loaded.stored == stored
+    assert loaded.result.wall_assumption_text == reworded(stored.scheme)
+
+
+def _shift_current_axis(monkeypatch: pytest.MonkeyPatch) -> None:
+    """模擬頻率軸改版：讀回這一支看到的現行有限元素軸，首點移 0.01 Hz。"""
+    def shifted(axis: LowFrequencyAxis) -> tuple[tuple[float, ...], tuple[float, ...]]:
+        fem, report = low_frequency_axis_frequencies(axis)
+        return (fem[0] + .01, *fem[1:]), report
+
+    monkeypatch.setattr("aosr.reporting.stage_one_result.low_frequency_axis_frequencies", shifted)
+
+
+def test_axis_revision_reads_old_curves_as_needs_physics(saved: tuple[Path, results.StageOneResult],
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1468 第四步 4-10：軸改版（物理身分跟著換）的舊檔要走到「要重算物理」，不准在讀檔那一步就當壞檔。"""
+    path, stored = saved
+    _shift_current_axis(monkeypatch)
+    loaded = results.reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity="phys-v1:" + "f" * 64)
+    assert loaded.standing is ResultStanding.NEEDS_PHYSICS
+    assert loaded.stored == stored
+
+
+def test_axis_mismatch_under_same_physics_is_still_refused(saved: tuple[Path, results.StageOneResult],
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """4-10 的反面：物理身分相同、曲線頻率卻跟現行軸不同，仍是壞檔（放寬只給物理已換的舊檔）。"""
+    path, stored = saved
+    _shift_current_axis(monkeypatch)
+    with pytest.raises(ValueError, match="頻率"):
+        results.reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=stored.physics_identity)
+
+
+def test_old_one_decimal_wall_text_still_reloads(saved: tuple[Path, results.StageOneResult]) -> None:
+    """#1468 第四步 4-09 第二題：改印法以前存的一位小數牆面字（0.024ρc 存成 0.0 ρc）讀回不准變壞檔。"""
+    path, stored = saved
+    document = json.loads(path.read_text())
+    scene = document["scheme"]["scene"]
+    scene["impedance_pa_s_per_m_by_wall"] = dict.fromkeys(scene["impedance_pa_s_per_m_by_wall"], 10.0)
+    multiple = 10.0 / (scene["density_kg_m3"] * scene["sound_speed_m_s"])
+    # 改版前 wall_assumption_text 的原樣印法（固定一位小數），照抄在這裡當舊檔的樣子。
+    document["wall_assumption_text"] = f"在這個牆面假設下：六面同一個頻率無關實數阻抗 {multiple:.1f} ρc（ρc 是空氣特性阻抗）"
+    path.write_text(json.dumps(document))
+    loaded = results.reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=stored.physics_identity)
+    assert loaded.standing is ResultStanding.CURRENT
+    assert loaded.result.wall_assumption_text == results.wall_assumption_text(loaded.stored.scheme)
+
+
+def test_purpose_difference_blocks_comparison(saved: tuple[Path, results.StageOneResult]) -> None:
+    """#1468 第四步 agy 2-04：兩個用途的第一階段設定剛好相同，也不准排進同一張表。"""
+    _, original = saved
+    changed = original.model_copy(update={"scheme": original.scheme.model_copy(update={"purpose": "another_purpose"})})
+    assert changed.score.settings_fingerprint == original.score.settings_fingerprint
+    differences = results.identity_differences(results.stage_one_comparison_identity(original),
+                                               results.stage_one_comparison_identity(changed))
+    assert differences == ("用途",)
