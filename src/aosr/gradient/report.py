@@ -48,7 +48,7 @@ from aosr.gradient.run import (
 )
 from aosr.gradient.template_ledger import TemplateRow, decisions_seconds, read_template_ledger, template_progress
 from aosr.materials.construction_models import Assembly, ConstantImpedance, Layer, MountedOnWall, SurfaceMaterial
-from aosr.reporting.scheme import load_scheme
+from aosr.reporting.scheme import Scheme, load_scheme
 
 FULL_MODEL_LINE: Final = "終點完整模型重算：未做（跑 endpoint <資料夾>）"
 STALE_ENDPOINT_LINE: Final = "終點報告過期：endpoint.json 跟現在的帳本、結果檔或搜尋身分對不上，要重跑 endpoint"
@@ -189,11 +189,29 @@ def _fixed_text(material_id: str, scheme_material: SurfaceMaterial | None) -> st
     return f"固定（方案這一面自己的材料：{material_text(scheme_material)}）"
 
 
+class _SchemeChanged(ValueError):
+    """方案檔在開跑之後被改過（雜湊跟 ``project.json`` 記的不同）：重讀出來的牆不是這次搜尋算的那一份。"""
+
+
+SCHEME_CHANGED_WORDS: Final = "方案檔開跑後改過，這次搜尋用的原牆無法還原"
+
+
+def _started_scheme(project: GradientProject) -> Scheme:
+    """這次搜尋開跑時的方案：方案檔的 SHA-256 要等於 ``project.json`` 記的（逐塊審主線第三步 Astra 替-02：修前直接重讀，
+    命令列對著可編輯的原檔開跑、之後改了天花，舊報告的「保留原牆」就印新數字配舊分數）。"""
+    path = Path(project.scheme_path)
+    if file_sha256(path) != project.scheme_sha256:
+        raise _SchemeChanged(SCHEME_CHANGED_WORDS)
+    return load_scheme(path)
+
+
 def _kept_texts(project: GradientProject) -> dict[str, str]:
-    """不貼的面那一句：方案檔那一面原本的牆；方案檔讀不到時每面都說讀不到（報告照印，不中斷）。"""
+    """不貼的面那一句：方案檔那一面原本的牆；方案檔讀不到、或開跑後改過時每面都照實說（報告照印，不中斷）。"""
     fixed = {face: _fixed_text(material, None) for face, material in project.fixed_surfaces.items()}
     try:
-        materials = project_wall_materials(project, load_scheme(Path(project.scheme_path)))
+        materials = project_wall_materials(project, _started_scheme(project))
+    except _SchemeChanged:
+        return {**{wall.wall_name(): f"不貼（保留原牆；{SCHEME_CHANGED_WORDS}）" for wall in Wall.all()}, **fixed}
     except (OSError, ValueError) as error:
         return {**{wall.wall_name(): f"不貼（保留原牆；方案檔讀不到：{type(error).__name__}）" for wall in Wall.all()},
                 **fixed}
@@ -213,7 +231,9 @@ def _mounted_texts(project: GradientProject) -> dict[str, str]:
     if project.mount != MOUNT_ON_WALL:
         return {}
     try:
-        materials = project_wall_materials(project, load_scheme(Path(project.scheme_path)))
+        materials = project_wall_materials(project, _started_scheme(project))
+    except _SchemeChanged:
+        return {wall.wall_name(): f"，{MOUNTED_TEXT}（{SCHEME_CHANGED_WORDS}）" for wall in Wall.all()}
     except (OSError, ValueError) as error:
         return {wall.wall_name(): f"，{MOUNTED_TEXT}（方案檔讀不到：{type(error).__name__}）" for wall in Wall.all()}
     return {name: f"，{MOUNTED_TEXT}（原牆：{material_text(material)}）" for name, material in named_materials(materials).items()}
