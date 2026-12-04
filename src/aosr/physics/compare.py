@@ -214,6 +214,15 @@ def _answer_complex_list(node: object, where: str) -> list[complex]:
     return [_answer_complex_cell(entry, f"{where}[{idx}]") for idx, entry in enumerate(node)]
 
 
+def _fraction(diff: float, bound: float) -> float:
+    """差／界線，界線為 0 且差非 0 回 inf；任一邊 NaN／無限大也回 inf（審查 6c-01：不准被 max 吃掉）。"""
+    if not math.isfinite(diff) or not math.isfinite(bound):
+        return float("inf")
+    if bound == 0.0:
+        return float("inf") if diff != 0.0 else 0.0
+    return diff / bound
+
+
 def _compare_amplitude(
     ours: RoomPath,
     their_refl: list[complex],
@@ -235,17 +244,9 @@ def _compare_amplitude(
     max_pp_frac = 0.0
     worst: tuple[str, int, float, float, float] | None = None
 
-    def _frac(diff: float, tol: float) -> float:
-        # 算出 NaN／無限大（任一邊）一律當最壞，不准被 max 吃掉（審查 6c-01）。
-        if not math.isfinite(diff) or not math.isfinite(tol):
-            return float("inf")
-        if tol == 0.0:
-            return float("inf") if diff != 0.0 else 0.0
-        return diff / tol
-
     def _note_worst(kind: str, f_idx: int, diff: float, tol: float) -> None:
         nonlocal worst
-        frac = _frac(diff, tol)
+        frac = _fraction(diff, tol)
         if worst is None or frac > worst[4]:
             worst = (kind, f_idx, diff, tol, frac)
 
@@ -269,7 +270,7 @@ def _compare_amplitude(
                     f"reflection_product[{f_idx}].{comp_name} 超界：差 {diff!r} > 界線 {tol!r}"
                 )
                 _note_worst("reflection_product", f_idx, diff, tol)
-            max_refl_frac = max(max_refl_frac, _frac(diff, tol))
+            max_refl_frac = max(max_refl_frac, _fraction(diff, tol))
 
     # 路徑壓力：複數差的模 ≤ tol·|p|（不是逐分量各比）。
     for f_idx, freq in enumerate(frequencies):
@@ -288,7 +289,7 @@ def _compare_amplitude(
                 f"path_pressure[{f_idx}] 超界：複數差模 {diff!r} > 界線 {abs_tol!r}"
             )
             _note_worst("path_pressure", f_idx, diff, abs_tol)
-        max_pp_frac = max(max_pp_frac, _frac(diff, abs_tol))
+        max_pp_frac = max(max_pp_frac, _fraction(diff, abs_tol))
 
     return diffs, max_refl_frac, max_pp_frac, worst
 
