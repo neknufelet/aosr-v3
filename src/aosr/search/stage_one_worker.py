@@ -145,7 +145,7 @@ class StageOneCompute:
 
     def _capped(self, jobs: Sequence[CandidateJob], max_workers: int,
                 cap_s: float) -> Generator[StageOneComputed | StageOneTimedOut, None, None]:
-        """有上限的一批（#1646，老闆 12-04「標示說這張超時，然後就跳過」）：超過上限的題只停它自己、交回
+        """有上限的一批（#1646，老闆 12-04「標示說這張超時，然後就跳過就好了」）：超過上限的題只停它自己、交回
         :class:`StageOneTimedOut`，其他題照算、沒開的照開；已交回但服務秒數超過上限的同樣算超時，上限照舊。"""
         tracker = TimeLimitTracker(jobs, cap_s)
         parts = self._limited_parts(jobs, max_workers, tracker)
