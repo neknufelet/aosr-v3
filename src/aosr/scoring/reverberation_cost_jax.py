@@ -19,6 +19,7 @@ from aosr.scoring.reverberation_cost import (
     _number,
     _principal_weights,
     _setting,
+    eligibility_rules,
     target_intervals,
 )
 
@@ -66,6 +67,32 @@ def reverberation_cost_settings(purpose: QualityPurpose, centers_hz: tuple[float
                                      interval.worse_reference, scalar(jump), jump.worse_reference,
                                      _number(_setting(purpose, LOG_BASE_KEY, "1")),
                                      np.asarray([weights["t20_target_interval"], weights["adjacent_t20_jump"]]))
+
+
+class ReverberationEligibility(NamedTuple):
+    """三條排名資格（跟 CPU 排名同一份登記簿）：逐帶「是不是關鍵帶」、不可估帶上限、最低有效帶數。"""
+
+    critical_mask: NDArray[np.bool_]
+    max_unavailable_bands: int
+    min_valid_bands: int
+
+
+def reverberation_eligibility(purpose: QualityPurpose, centers_hz: tuple[float, ...] | None = None) -> ReverberationEligibility:
+    """跟 :func:`reverberation_cost_settings` 同一組頻帶序；值照 ``eligibility_rules``，不另讀。"""
+    centers = tuple(target_intervals(purpose)) if centers_hz is None else centers_hz
+    max_unavailable, critical, min_valid = eligibility_rules(purpose)
+    return ReverberationEligibility(np.asarray([center in critical for center in centers]), max_unavailable, min_valid)
+
+
+def reverberation_eligible(rules: ReverberationEligibility, unavailable: jax.Array) -> jax.Array:
+    """不可估帶不超過上限、關鍵帶都可估、可估帶夠多，三條都過才是 True（CPU ``reverberation_eligibility_reasons`` 沒有原因）。
+
+    逐塊審主線第六步 agy 高 6-24：修前 JAX 六類只看類代價有限，關鍵帶 125 Hz 衰減不夠深照樣算有效，
+    難算的帶被剔出分母、總分反而更低；CPU 排名同一個方案判「未評估」。"""
+    missing = jnp.asarray(unavailable)
+    critical = jnp.asarray(rules.critical_mask)
+    return ((jnp.sum(missing) <= rules.max_unavailable_bands) & ~jnp.any(missing & critical)
+            & (jnp.sum(~missing) >= rules.min_valid_bands))
 
 
 def _masked_mean(values: jax.Array, valid: jax.Array) -> tuple[jax.Array, jax.Array]:
