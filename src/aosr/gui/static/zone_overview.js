@@ -634,8 +634,10 @@ function chooseZones(ids, partners) {
 async function pick(next, toggled = null) {
   if (symmetryIsOn() && zoneLimitsReceived !== zoneLimitsGeneration) {
     const generation = zoneDesignGeneration, beforeCut = cutGeneration, cleared = selectionCleared;
-    await settledZoneLimits();
+    const verdict = await settledZoneLimits();
     if (!overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || selectionCleared !== cleared) return;
+    // 等到頂還沒收下最新的判決（Astra M9）：不拿舊的配對選，照講。
+    if (verdict?.late) { zoneNote("左右對稱的配對還沒確認好，這次沒有選；等一下再點一次", "notice"); return; }
   }
   const partners = symmetryIsOn() ? zoneLimits?.symmetry?.partners : null;
   const partner = id => partners?.[id.replace("/", "@")]?.replace("@", "/");
@@ -683,8 +685,10 @@ async function pickWholeFace(wall) {
   const moved = () => !overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || selectionCleared !== cleared;
   for (let round = 0; !zoneLimitsFresh(); round++) {
     if (round >= WHOLE_FACE_WAIT_ROUNDS) return;
-    await settledZoneLimits();
+    const verdict = await settledZoneLimits();
     if (moved() || !view?.faces?.[wall]) return;
+    // 等到頂還沒收下最新的判決（Astra M9）：一次就停，不再一輪一輪等下去；照講哪一步沒做完。
+    if (verdict?.late) { zoneNote("限制檢查還沒回來，這次沒有選整面；等一下再按一次", "notice"); return; }
     if (!zoneLimitsFresh()) await new Promise(resolve => setTimeout(resolve, 50));
   }
   // 等過了就再核一次：等的那一下頁面關了、又切了一刀、按了取消，就不選。
@@ -1346,8 +1350,9 @@ async function applyDraft() {
     const changed = () => !overviewOpen || zoneDesignGeneration !== generation || cutGeneration !== beforeCut || shape() !== before;
     for (let round = 0; !zoneLimitsFresh(); round++) {
       if (round >= PAIRING_WAIT_ROUNDS) { zoneNote("左右對稱的配對還沒確認好，這次沒有套用；等一下再按一次", "notice"); return false; }
-      await settledZoneLimits();
+      const verdict = await settledZoneLimits();
       if (changed()) return false;
+      if (verdict?.late) { zoneNote("左右對稱的配對還沒確認好，這次沒有套用；等一下再按一次", "notice"); return false; }  // Astra M9
       if (!zoneLimitsFresh()) await new Promise(resolve => setTimeout(resolve, 50));
     }
     if (changed()) return false;

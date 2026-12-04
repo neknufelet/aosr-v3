@@ -63,10 +63,18 @@ function refreshZoneLimits() {
 // 手上那一個請求回來了、判決卻還不是最新（中間又出去了一次，或 zoneLimitsRequest 指的是先出去的那一個）：
 // 不能再 await 同一個已經好了的請求——那只讓出微任務、不讓出事件迴圈，整頁會卡死（雲端考卷關分頁時卡住 30 分鐘）。
 // 換等目前的請求；還是同一個就讓出事件迴圈一下再看。
+// 手上那一個一直不回、較新的一次卻已經收下（逐塊審主線第五步 Astra M9）：不死等它，最多 50 毫秒就回頭看一次。
+// 整段最多等跟搜尋頁一樣久（app_shell.js 的 LEAVE_WAIT_MS）：等到了還沒收下最新那一次，回一份「沒檢查成」的判決
+// （late，不寫進 zoneLimits），呼叫的人照「沒檢查成」講、放開鎖，不讓整頁一直鎖著。
+function lateZoneLimits() {
+  return {status: "error", message: "限制檢查等了一陣子還沒回來", late: true, red: 0, zones: {}, walls: {}, caps: {}, refusals: []};
+}
 async function settledZoneLimits() {
+  const deadline = Date.now() + window.LEAVE_WAIT_MS;
   while (zoneLimitsReceived !== zoneLimitsGeneration) {
+    if (Date.now() >= deadline) return lateZoneLimits();
     const pending = zoneLimitsRequest;
-    await pending;
+    await Promise.race([pending, new Promise(resolve => setTimeout(resolve, 50))]);
     if (pending === zoneLimitsRequest && zoneLimitsReceived !== zoneLimitsGeneration)
       await new Promise(resolve => setTimeout(resolve, 50));
   }
