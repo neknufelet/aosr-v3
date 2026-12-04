@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import math
 import os
 import uuid
@@ -33,6 +34,8 @@ from aosr.physics.fem_reduced_boundary import PatchKeys, boundary_patches, check
 
 if TYPE_CHECKING:
     from aosr.physics.fem_reduced_receipt import HoldoutRulers
+
+_LOG = logging.getLogger(__name__)
 
 FORMAT_VERSION = 2
 # 帶固定圖層（非長方形房間的斜牆）的存檔另用一個版本號：版本 2 的讀檔程式不認得斜牆，讀得進就會漏算（#1462 回頭審）。
@@ -93,15 +96,20 @@ def _publish_by_rename(temporary: Path, target: Path) -> None:
 
 
 def _fsync_directory(directory: Path) -> None:
-    """發布後把資料夾落盤，斷電後新檔名才確定在；沒有資料夾開檔旗標的系統（Windows）跳過。"""
+    """發布後把資料夾落盤，斷電後新檔名才確定在；沒有資料夾開檔旗標的系統（Windows）跳過。
+    盡力而為：這時正式檔已經整份發布好，資料夾落盤失敗（有的檔案系統不給）只記警告、不報錯——報錯會讓呼叫端把剛發布的檔
+    當成沒寫成，save_reduced 收掉 npz 留下只有 manifest、之後每次重試都撞「已存在」（3c 6 補）。"""
     flag = getattr(os, "O_DIRECTORY", None)
     if flag is None:
         return
-    descriptor = os.open(directory, os.O_RDONLY | flag)
     try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
+        descriptor = os.open(directory, os.O_RDONLY | flag)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    except OSError as error:
+        _LOG.warning("替身資料夾落盤失敗（正式檔已發布，斷電時新檔名可能不在）：%s：%s", directory, error)
 
 
 def manifest_path(npz_path: Path) -> Path:
