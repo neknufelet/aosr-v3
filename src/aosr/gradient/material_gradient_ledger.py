@@ -432,6 +432,10 @@ def objective_fingerprint(constants: GradientObjectiveConstants | SixCategoryCon
         array = np.asarray(value)
         if name in PLAN_ONLY_FIELDS and array.size == 0:
             continue  # 長方體沒有斜牆：空欄不餵，指紋跟加欄之前一樣
+        if name == "fixed_scattering_source":
+            # 斜牆照哪一面繼承散射（替-01）只由方案的形狀與斜牆材質決定（方案檔雜湊已守），只在那一面的材料自己帶散射時
+            # 才改分數，那時標頭的 ``scattering_digests`` 不同；餵進來會讓沒有帶散射材料的切角房舊帳本無故被拒（審查 M1）。
+            continue
         # 斜牆的阻抗與吸音率是材料模型在當下的 JAX 裝置上算的：顯卡工人（搜尋）跟 CPU 的終點最後一位會不同，只餵名字、
         # dtype 與形狀。斜牆材質換了另有兩道擋：方案檔雜湊（project.json）與替身配方案時比的斜牆阻抗（CPU 上比）。
         values = b"" if name in DEVICE_DEPENDENT_FIELDS else np.ascontiguousarray(array).tobytes()

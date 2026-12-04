@@ -189,6 +189,10 @@ def _fixed_text(material_id: str, scheme_material: SurfaceMaterial | None) -> st
     return f"固定（方案這一面自己的材料：{material_text(scheme_material)}）"
 
 
+# 方案檔開跑後改過時那一句給每一片（含分區的面片）：鍵不是面片代號（代號沒有 ``*``）。
+_EVERY_FACE: Final = "*"
+
+
 class _SchemeChanged(ValueError):
     """方案檔在開跑之後被改過（雜湊跟 ``project.json`` 記的不同）：重讀出來的牆不是這次搜尋算的那一份。"""
 
@@ -211,7 +215,9 @@ def _kept_texts(project: GradientProject) -> dict[str, str]:
     try:
         materials = project_wall_materials(project, _started_scheme(project))
     except _SchemeChanged:
-        return {**{wall.wall_name(): f"不貼（保留原牆；{SCHEME_CHANGED_WORDS}）" for wall in Wall.all()}, **fixed}
+        # 分區的面片（``x0@r0_c0``）不在六面名字裡：``_EVERY_FACE`` 那一句照樣給它們（審查 L4）。
+        return {**{wall.wall_name(): f"不貼（保留原牆；{SCHEME_CHANGED_WORDS}）" for wall in Wall.all()},
+                _EVERY_FACE: f"不貼（保留原牆；{SCHEME_CHANGED_WORDS}）", **fixed}
     except (OSError, ValueError) as error:
         return {**{wall.wall_name(): f"不貼（保留原牆；方案檔讀不到：{type(error).__name__}）" for wall in Wall.all()},
                 **fixed}
@@ -233,10 +239,16 @@ def _mounted_texts(project: GradientProject) -> dict[str, str]:
     try:
         materials = project_wall_materials(project, _started_scheme(project))
     except _SchemeChanged:
-        return {wall.wall_name(): f"，{MOUNTED_TEXT}（{SCHEME_CHANGED_WORDS}）" for wall in Wall.all()}
+        return {**{wall.wall_name(): f"，{MOUNTED_TEXT}（{SCHEME_CHANGED_WORDS}）" for wall in Wall.all()},
+                _EVERY_FACE: f"，{MOUNTED_TEXT}（{SCHEME_CHANGED_WORDS}）"}
     except (OSError, ValueError) as error:
         return {wall.wall_name(): f"，{MOUNTED_TEXT}（方案檔讀不到：{type(error).__name__}）" for wall in Wall.all()}
     return {name: f"，{MOUNTED_TEXT}（原牆：{material_text(material)}）" for name, material in named_materials(materials).items()}
+
+
+def face_text(texts: Mapping[str, str], face: str, default: str) -> str:
+    """一片的那一句：照片名；沒有時照「每一片」那一句（方案檔開跑後改過，分區的面片也講），再沒有才用 ``default``。"""
+    return texts.get(face, texts.get(_EVERY_FACE, default))
 
 
 def _extra_words(extras: Mapping[str, float] | None) -> str:
@@ -255,7 +267,7 @@ def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
     lines = [f"最後的可行點（{book}第 {row.step} 列 {row.phase}）："]
     for spec in surface_specs(layout, row.theta(), settings=settings):
         if spec.preset_id is None:
-            lines.append(f"  {spec.surface_id}：{kept.get(spec.surface_id, '不貼（保留原牆；方案沒有這一面）')}")
+            lines.append(f"  {spec.surface_id}：{face_text(kept, spec.surface_id, '不貼（保留原牆；方案沒有這一面）')}")
             continue
         if is_fixed_target(spec.preset_id):
             lines.append(f"  {spec.surface_id}：整塊換成固定材料 {fixed_target_id(spec.preset_id)}（准用清單裡的，沒有變數）")
@@ -263,7 +275,7 @@ def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
         cavity = "沒有空腔層" if spec.cavity_m is None else f"空腔 {spec.cavity_m * _MM:.3f} mm"
         thickness = f"{spec.thickness_m * _MM:.3f}" if spec.thickness_m is not None else "？"
         lines.append(f"  {spec.surface_id}：{spec.preset_id}，棉板 {thickness} mm，{cavity}{_extra_words(spec.extras)}"
-                     f"{mounted.get(spec.surface_id, '')}")
+                     f"{face_text(mounted, spec.surface_id, '')}")
     lines.append(f"  {_scores(row)}；分項：主位起伏 {row.components[0]:.6f} dB、座位穩健性 {row.components[1]:.6f} dB")
     return lines
 
