@@ -125,6 +125,12 @@ function onFace(wall, size, u, v) {
   return {x0: [0, u, v], xL: [size.Lx, u, v], y0: [u, 0, v], yL: [u, size.Ly, v],
           floor: [u, v, 0], ceiling: [u, v, size.Lz]}[wall];
 }
+// 切角房的斜牆（ends_m 是地板上兩端）：u 沿斜邊量、v 是高度（4a-01）；六面牆照 onFace。
+function patchPoint(patch, size, u, v) {
+  if (!patch.ends_m) return onFace(patch.wall, size, u, v);
+  const [[ax, ay], [bx, by]] = patch.ends_m, t = patch.u_m[1] > 0 ? u / patch.u_m[1] : 0;
+  return [ax + (bx - ax) * t, ay + (by - ay) * t, v];
+}
 function drawRoom() {
   const picture = byId("result-room"), size = first.view.plan.room;
   const width = 560, height = 400, c = [size.Lx / 2, size.Ly / 2, size.Lz / 2];
@@ -143,7 +149,7 @@ function drawRoom() {
   const parts = [];
   for (const row of first.zones?.build?.rows ?? []) for (const patch of row.patches) {
     const [u0, u1] = patch.u_m, [v0, v1] = patch.v_m;
-    const points = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => at(onFace(patch.wall, size, u, v)).map((n) => n.toFixed(1)).join(","));
+    const points = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => at(patchPoint(patch, size, u, v)).map((n) => n.toFixed(1)).join(","));
     parts.push(svg("polygon", {points: points.join(" "), class: "rs-patch", "data-wall": patch.wall}));
   }
   // 切角或推牆的房間（plan_view 的 outline）照真的地板輪廓畫：地板、天花各一圈，每個角一條直立邊；長方形照外框。
@@ -280,7 +286,9 @@ function paneLow(pane) {
   const numbers = element("p", "rs-big");
   for (const key of ["low_frequency", "seats"]) {
     const figure = figures[key];
-    if (figure) numbers.append(element("span", "rs-cap", key === "low_frequency" ? "起伏 " : "座位差異 "), element("b", "", figure.value_text));
+    // 選了哪一支就印那一支自己的（4a-04）；舊結果沒有逐聲道那一格才退回兩聲道平均。
+    if (figure) numbers.append(element("span", "rs-cap", key === "low_frequency" ? "起伏 " : "座位差異 "),
+      element("b", "", figure.channels?.[first.role] ?? figure.value_text));
   }
   const lines = curves(first.view, (item) => item.role === first.role &&
     (item.receiver_role === "primary" || item.receiver_role === "surrounding"), 300);

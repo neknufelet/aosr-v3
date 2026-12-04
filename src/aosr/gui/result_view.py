@@ -46,7 +46,7 @@ from aosr.scoring.contract import (
 )
 from aosr.scoring.listening_area import listening_area_pair_deviations
 from aosr.scoring.listening_area_contract import DeviationAggregate
-from aosr.scoring.ranking_models import MissingCategory
+from aosr.scoring.ranking_models import EliminatedRow, MissingCategory, NotEvaluatedRow, RankingResult
 from aosr.scoring.reflections_contract import ReflectionPath, ReflectionsAndEchoPayload
 from aosr.scoring.review_alert import FlutterReviewAlert, ListeningAreaReviewAlert, PeakDipReviewAlert
 from aosr.scoring.reverberation_cost import target_intervals
@@ -393,6 +393,20 @@ def frequency_responses_for(scheme: Scheme, pairs: tuple[PairResult, ...]) -> tu
             ) for point in pair.report.points),
         ))
     return tuple(responses)
+
+
+def ranked_categories(ranking: RankingResult, candidate_id: str
+                      ) -> tuple[dict[QualityCategory, float], dict[QualityCategory, CategoryEvaluation]]:
+    """排名層重新評分過的分項（類 → 代價、類 → 評估）：排得上的照那一列；被淘汰或缺類的照它所在那一列記的評估，
+    已算出的分項代價照印（沒有總分與名次）。逐塊審主線第四步 Astra 高 4a-02：修前只從排得上的列取，被淘汰的
+    方案分項退回「已量 —」，比較頁取同一份也跟著空。"""
+    row = next((item for item in ranking.rankable if item.candidate_id == candidate_id), None)
+    if row is not None:
+        return ({line.identity.category: line.category_cost for line in row.categories},
+                {line.identity.category: line.evaluation for line in row.categories})
+    others: tuple[EliminatedRow | NotEvaluatedRow, ...] = (*ranking.eliminated, *ranking.not_evaluated)
+    other = next((item for item in others if item.candidate_id == candidate_id), None)
+    return {}, ({item.category: item for item in other.evaluations} if other is not None else {})
 
 
 def _categories(result: SchemeResult, costs: dict[QualityCategory, float],
@@ -869,9 +883,7 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
 
     registry = load_quality_targets(quality_targets_path)
     ranking = compare_results((result,), quality_targets=registry, run_date=result.run_date)
-    row = next((item for item in ranking.rankable if item.candidate_id == result.scheme.scheme_id), None)
-    costs = {line.identity.category: line.category_cost for line in row.categories} if row else {}
-    ranked = {line.identity.category: line.evaluation for line in row.categories} if row else {}
+    costs, ranked = ranked_categories(ranking, result.scheme.scheme_id)
     alert_rows = tuple(ranking.rankable) + tuple(ranking.eliminated)
     alerts = next((item.review_alerts for item in alert_rows
                    if item.candidate_id == result.scheme.scheme_id), ())
