@@ -63,7 +63,8 @@ def run_main(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, room: RoomShell) -
 
 
 def test_a_silent_result_tells_the_page_one_plain_sentence(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-                                                           capsys: pytest.CaptureFixture[str]) -> None:
+                                                           capsys: pytest.CaptureFixture[str],
+                                                           recwarn: pytest.WarningsRecorder) -> None:
     """協調方追加（R2-03 那一句上得了畫面）：網頁把子行程錯誤輸出的最後幾行原樣顯示（gui/room_model.py 的 job）。
     算不了的原因要只是那一句白話、非零離開、不寫結果檔；修前 main 不接 run 丟的錯，使用者看到的是 Python 追蹤訊息的尾巴。"""
     monkeypatch.setattr(room_shell_run, "solve_shell_responses", _silent)
@@ -72,3 +73,5 @@ def test_a_silent_result_tells_the_page_one_plain_sentence(monkeypatch: pytest.M
     assert isinstance(code, int) and code != 0, code
     assert err == "喇叭 1 到主聽位的聲壓有頻點算出零或不是有限的數，這一份不寫出結果", err
     assert "Traceback" not in err and "ValueError" not in err and not out.exists()
+    # 子行程裡 numpy 取零的對數會往錯誤輸出多印兩行警告（考卷行程裡 pytest 把它收走，所以另外查）：那兩行也會上畫面。
+    assert [str(item.message) for item in recwarn if issubclass(item.category, RuntimeWarning)] == []
