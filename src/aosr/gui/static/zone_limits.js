@@ -219,6 +219,12 @@ function limitsRedWords() {
   const codes = redLineCodes(), missing = codes.filter(code => code === MISSING_RED_CODE).length;
   return !missing ? LIMITS_RED_WORDS : missing === codes.length ? MISSING_RED_WORDS : BOTH_RED_WORDS;
 }
+// 頂條那一顆字（check_state.js）同一種分法：條數照伺服器數的（count），其中幾條是材料庫找不到照代號數。
+function limitsRedHead(count) {
+  const missing = redLineCodes().filter(code => code === MISSING_RED_CODE).length, over = count - missing;
+  if (!missing || missing > count) return `${count} 條超過限制`;
+  return over > 0 ? `${over} 條超過限制、${missing} 條材料庫找不到` : `${missing} 條材料庫找不到`;
+}
 // 「這間房貼什麼」那一頁「開始挑材料」底下那一小句（zone_overview.js）同一種分法。
 function limitsRedWhy() {
   const codes = redLineCodes(), missing = codes.filter(code => code === MISSING_RED_CODE).length;
