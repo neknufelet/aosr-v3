@@ -92,7 +92,7 @@ def test_same_room_attaches_without_freezing_name_or_hiding_results(tmp_path: Pa
             assert client.put(f"/api/schemes/{result.scheme.scheme_id}", json=value).status_code == 200
         finally:
             for body in (first, second):
-                stopped = client.post(f"/api/modal-jobs/{body['job']['run_id']}/stop", json={})
+                stopped = client.post(f"/api/modal-jobs/{body['job']['run_id']}/stop", json={"result_id": RUN_ID})
                 assert stopped.status_code == 200 and stopped.json()["status"] == "stopped"
 
 
@@ -200,7 +200,7 @@ def test_stopped_and_killed_jobs_show_cause(tmp_path: Path, result: SchemeResult
         try:
             wait_for_args(job)
             if termination == "stop":
-                assert client.post(f"/api/modal-jobs/{job['run_id']}/stop", json={}).status_code == 200
+                assert client.post(f"/api/modal-jobs/{job['run_id']}/stop", json={"result_id": RUN_ID}).status_code == 200
             else:
                 os.killpg(int(job["pid"]), signal.SIGKILL)
             view = cast(dict[str, object], poll(client, job)["view"])
@@ -214,7 +214,7 @@ def test_stopped_and_killed_jobs_show_cause(tmp_path: Path, result: SchemeResult
                 assert reason.index(RUN_EXIT_TEXT.format(code=-signal.SIGKILL)) < reason.index("錯誤輸出原文")
                 assert reason.endswith(original)
         finally:
-            client.post(f"/api/modal-jobs/{job['run_id']}/stop", json={})
+            client.post(f"/api/modal-jobs/{job['run_id']}/stop", json={"result_id": RUN_ID})
 
 
 def test_stop_endpoint_refuses_a_page_that_did_not_start_the_job(tmp_path: Path, result: SchemeResult) -> None:
@@ -258,8 +258,9 @@ def test_calculate_bypasses_other_results_cache_only_job(tmp_path: Path, result:
             assert cast(dict[str, object], poll(client, first)["view"])["state_text"] == "未計算"
             assert cast(dict[str, object], poll(client, job, other)["view"])["state_text"] == "已診斷不計分"
         finally:
-            for active in (first, job):
-                client.post(f"/api/modal-jobs/{active['run_id']}/stop", json={})
+            # 停止要由開那份工作的那一頁送（審查 4a 06）：first 是 RUN_ID 那一頁開的，job 是 other 那一頁開的。
+            for active, opened_by in ((first, RUN_ID), (job, other)):
+                client.post(f"/api/modal-jobs/{active['run_id']}/stop", json={"result_id": opened_by})
 
 
 def test_running_progress_distinguishes_cache_lookup_from_calculation(tmp_path: Path, result: SchemeResult) -> None:
