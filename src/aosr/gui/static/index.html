@@ -86,6 +86,11 @@
               <div class="drawing" data-view="zoom-xy"><h3>聆聽區平面放大</h3><svg id="zoom-xy" viewBox="0 0 600 400" role="img" aria-label="聆聽區平面放大"></svg></div>
               <div class="drawing" data-view="zoom-xz"><h3>聆聽區側面放大</h3><svg id="zoom-xz" viewBox="0 0 600 400" role="img" aria-label="聆聽區側面放大"></svg></div></div>
           </div>
+          <section id="room-search-live" aria-label="目前第一名的曲線" hidden>
+            <p id="room-search-live-head"></p>
+            <div class="room-search-charts"><div><p class="lbl">主位頻響 · 20–200 Hz</p><div id="room-search-live-chart"></div></div>
+              <div><p class="lbl">周圍 6 點減主位（dB）· 兩支一起</p><div id="room-search-live-seats"></div></div></div>
+          </section>
           <p id="plan-detail" aria-live="polite"></p>
         </div>
         <div id="input-setup" class="card facts app-left" role="group" aria-label="這間房現在">
@@ -165,7 +170,8 @@
       <section id="room-search-result" aria-labelledby="room-search-title" hidden>
         <h3 id="room-search-title" class="group-title">搜房型結果</h3>
         <div class="room-search-cols"><div><p class="lbl">前 5 間 · 主位低頻起伏</p><ol id="room-search-list"></ol></div>
-          <div id="room-search-detail"><p id="room-search-pick"></p><p class="lbl">主位頻響 · 20–200 Hz</p><div id="room-search-chart"></div></div></div>
+          <div id="room-search-detail"><p id="room-search-pick"></p><p class="lbl">主位頻響 · 20–200 Hz</p><div id="room-search-chart"></div>
+            <p class="lbl">周圍 6 點減主位（dB）· 兩支一起</p><div id="room-search-seats"></div></div></div>
         <p id="room-search-note" aria-live="polite"></p>
       </section>
       <div id="step-next"><div id="doc-bar"><p id="messages" aria-live="polite"></p>

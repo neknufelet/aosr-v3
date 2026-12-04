@@ -18,6 +18,8 @@ import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from pydantic import TypeAdapter
+
 from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default_speaker_setup, mode_ranges
 from aosr.gui.material_editor import plain_error
 from aosr.gui.material_names import registered_entry
@@ -34,7 +36,11 @@ from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_plan import PlanCornerMaterial
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
 from aosr.physics.zone_fill import fill_wall, is_fill_id, wall_size_m
+from aosr.reporting.display import level_db
 from aosr.reporting.scheme import Scheme
+from aosr.scoring.stage_one_low_frequency_contract import StageOneSpeakerCurves
+from aosr.scoring.stage_one_score import StageOneScore
+from aosr.search import ledger
 from aosr.search.run import SearchStatus
 from aosr.search.stage_one_refine_record import StageOneRefineStatus
 from aosr.search.stage_one_shortlist import stage_one_shortlist
@@ -322,14 +328,68 @@ def room_rows(folder: Path) -> dict[str, object]:
 
 
 def room_curve(folder: Path, trial: int) -> dict[str, object]:
-    """那一間細算（每 1 Hz）的主位頻響：左右兩聲道各一條；只給細算過的前幾間。"""
+    """那一間細算（每 1 Hz）的主位頻響（左右兩聲道各一條）與周圍六點減主位（兩支一起）；只給細算過的前幾間。"""
     store = SearchStore.open(folder)
     shortlist = stage_one_shortlist(store)
     if shortlist is None or not any(row.trial_number == trial and row.values is not None for row in shortlist.rows):
         raise RoomSearchRefused(f"試算 {trial} 沒有細算結果")
-    document = json.loads(store.refine_result_path(trial).read_bytes())
+    return _curves(json.loads(store.refine_result_path(trial).read_bytes()))
+
+
+def best_curve(folder: Path, trial: int) -> dict[str, object]:
+    """搜尋中目前第一名那一題（搜的時候 01 房間圖下面那兩張）：跟細算那一份同樣的兩組曲線，加上兩個分項與比上一個第一名好幾成。
+
+    只給帳本裡有分數的那一題；「上一個第一名」是試算編號比這一題小、有分數的各題裡分數最小的那一題
+    （照編號、不照帳本的行序：一批裡誰先算完誰先寫，跟搜尋自己判第一名的順序一樣照編號）。
+    """
+    store = SearchStore.open(folder)
+    rows = ledger.read_for(store).rows
+    index = next((i for i, row in enumerate(rows) if row.trial_number == trial and row.outcome == "scored"), None)
+    if index is None:
+        raise RoomSearchRefused(f"試算 {trial} 還沒有分數")
+    document = json.loads(store.candidate_path(trial).read_bytes())
+    before = [row.score for row in rows if row.trial_number < trial and row.outcome == "scored" and row.score is not None]
+    score, previous = rows[index].score, min(before, default=None)
+    gain = None if score is None or previous is None or previous <= 0 else (previous - score) / previous
+    parts = {item.name: item.value_db for item in TypeAdapter(StageOneScore).validate_python(document["score"]).components}
+    return {"trial": trial, **_curves(document), "principal_db": parts.get("own_line_ripple_rms_db"),
+            "robustness_db": parts.get("seat_robustness_rms_db"), "gain": gain}
+
+
+def _curves(document: dict[str, object]) -> dict[str, object]:
     curves = _stage_one_frequency(document)["curves"]
     assert isinstance(curves, list)
+    try:
+        seats = _seat_differences(TypeAdapter(tuple[StageOneSpeakerCurves, ...]).validate_python(document["curves"]))
+    except RoomSearchRefused:
+        seats = []  # 各支頻率軸對不上：周圍那張不畫，主位那張照畫（不拖累原本就畫得出來的）
     return {"curves": [{"role": curve["role"], "points": [point for point in curve["points"]
                                                            if point[1] is not None and math.isfinite(point[1])]}
-                       for curve in curves]}
+                       for curve in curves],
+            "seats": seats}
+
+
+def _seat_differences(speakers: Sequence[StageOneSpeakerCurves]) -> list[dict[str, object]]:
+    """周圍每一點減主位（dB），兩支喇叭一起放：每一點把各支的能量相加再換 dB，主位也一樣（各支分開算的，沒有相位，只能照能量加）。
+    某一支在那個頻點沒有值、不是有限的正數，那個頻點就不畫（不拿另一支的能量補）。"""
+    frequencies = speakers[0].primary.frequencies_hz
+    if any(seat.frequencies_hz != frequencies for speaker in speakers for seat in (speaker.primary, *speaker.surrounding)):
+        raise RoomSearchRefused("各支喇叭的頻率軸不一樣，周圍點的差畫不出來")
+
+    def together(columns: Sequence[tuple[float | None, ...]]) -> list[float | None]:
+        levels: list[float | None] = []
+        for energies in zip(*columns, strict=True):
+            usable = [value for value in energies if value is not None and math.isfinite(value) and value > 0]
+            levels.append(level_db(math.fsum(usable)) if len(usable) == len(energies) else None)
+        return levels
+
+    main = together([speaker.primary.fem_energy for speaker in speakers])
+    by_direction = [{seat.direction_relative_to_primary: seat.fem_energy for seat in speaker.surrounding} for speaker in speakers]
+    rows: list[dict[str, object]] = []
+    for seat in speakers[0].surrounding:
+        direction = seat.direction_relative_to_primary
+        here = together([energies[direction] for energies in by_direction])
+        points = [[frequency, level - base] for frequency, level, base in zip(frequencies, here, main, strict=True)
+                  if level is not None and base is not None]
+        rows.append({"direction": direction, "points": points})
+    return rows
