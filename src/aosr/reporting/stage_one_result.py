@@ -38,6 +38,14 @@ from aosr.scoring.stage_one_score import (
 
 def check_stage_one_prerequisites(scheme: Scheme) -> None:
     """第一階段的計算前提；驗七點的角色與方向字，以及座標對得上方向字，不另驗距離。"""
+    _check_stage_one_layout(scheme)
+    problem = _seat_position_problem(scheme)
+    if problem:
+        raise ValueError(problem)
+
+
+def _check_stage_one_layout(scheme: Scheme) -> None:
+    """前提裡不看座標的那幾條：聲源、擺法、家具、牆面、七點的角色與方向字。讀存檔時只驗這幾條（R丙 Fable L2）。"""
     if scheme.source_model != "omnidirectional":
         raise ValueError("第一階段只收全向聲源，請把聲源設成全向")
     if scheme.speaker_setup is not None and scheme.speaker_setup.mount == "desk":
@@ -62,11 +70,10 @@ def check_stage_one_prerequisites(scheme: Scheme) -> None:
             or len(directions) != len(set(directions))
             or set(directions) != STAGE_ONE_SURROUNDING_DIRECTIONS):
         raise ValueError("第一階段座位必須剛好是一個主位，加前後左右上下六個方向，不可多也不可少")
-    _check_seat_positions(scheme)
 
 
-def _check_seat_positions(scheme: Scheme) -> None:
-    """座標要對得上方向字（#1468 第四步 4-03：七點全疊在主位也曾得到穩健性 0 dB）。
+def _seat_position_problem(scheme: Scheme) -> str:
+    """座標要對得上方向字；對不上回拒收那一句，對得上回空字串（#1468 第四步 4-03：七點全疊在主位也曾得到穩健性 0 dB）。
 
     只比正負、不設距離門檻，各方案自己的周圍距離照留：六點都不跟主位重合；前後、左右、上下兩兩在主位兩側；
     上點在主位上方、下點在下方；左點在面向前點時的左手邊（跟 ``receiver_set.primary_cross`` 同一個慣例，
@@ -81,8 +88,9 @@ def _check_seat_positions(scheme: Scheme) -> None:
                    for one, other in (("front", "back"), ("left", "right"), ("up", "down")))
             or moves["up"][2] <= 0 or moves["down"][2] >= 0
             or front[0] * left[1] - front[1] * left[0] <= 0):
-        raise ValueError("第一階段周圍點的實際位置要對得上方向：不可跟主位重合，前後、左右、上下各在主位兩側，"
-                         "上點在主位上方，左點在面向前點時的左手邊")
+        return ("第一階段周圍點的實際位置要對得上方向：不可跟主位重合，前後、左右、上下各在主位兩側，"
+                "上點在主位上方，左點在面向前點時的左手邊")
+    return ""
 
 
 def uniform_walls(scheme: Scheme) -> bool:
@@ -107,6 +115,11 @@ def _wall_sentence(multiple_text: str) -> str:
 def wall_assumption_text(scheme: Scheme) -> str:
     """六面同一個阻抗照舊寫幾倍 ρc；其餘一律是這間房自己的牆。"""
     check_stage_one_prerequisites(scheme)
+    return _wall_text(scheme)
+
+
+def _wall_text(scheme: Scheme) -> str:
+    """牆面那一句本身，不再驗前提（讀存檔時前提已照存檔的寬鬆規則驗過，R丙 Fable L2）。"""
     if not uniform_walls(scheme):
         return OWN_WALLS_TEXT
     multiple = _wall_multiple(scheme)
@@ -186,7 +199,8 @@ class StageOneResult(BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self, info: ValidationInfo) -> Self:
-        check_stage_one_prerequisites(self.scheme)
+        # 讀存檔不因周圍點座標擺反拒收：讀回改標要重跑、白話講方向不對（R丙 Fable L2）；嚴格讀法照擋。
+        (_check_stage_one_layout if _stored_file(info) else check_stage_one_prerequisites)(self.scheme)
         axis = self.scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH
         if self.low_frequency_axis != axis or self.evaluation.low_frequency_axis != axis:
             raise ValueError("結果低頻軸與方案不同")
@@ -291,10 +305,14 @@ class LoadedStageOneResult:
     stored: StageOneResult
     # 給人看的一句：為什麼照存檔顯示、或為什麼要重跑；沒有就是空字串。
     note: str = ""
+    # 能不能排進比較表：周圍點座標擺反的舊檔數字不可信，不進表（R丙 Fable L2）。
+    comparable: bool = True
 
 
 # 低頻軸改版後的舊結果（R丙 Fable M1）：現行評估器量不了舊軸的曲線，照存檔的評估與分數顯示。
 AXIS_REVISED_NOTE: Final = "低頻軸改版了，這份的曲線是舊軸算的：照存檔的評估與分數顯示，要重跑物理才有現在的數字"
+# 4-03 以前存下、周圍點座標跟方向字對不上的舊檔（R丙 Fable L2）。
+SEATS_MISPLACED_NOTE: Final = "周圍點的實際位置跟方向對不上（例如左右或上下擺反），這份的數字不可信、不進比較表，要重跑物理"
 
 
 def reload_stage_one_result(
@@ -308,15 +326,19 @@ def reload_stage_one_result(
             raise ValueError("這是第二階段結果檔，請用 compare")
         raise ValueError("認不得的結果檔格式")
     stored = StageOneResult.model_validate_json(path.read_text(encoding="utf-8"), context={STORED_FILE: True})
+    misplaced = bool(_seat_position_problem(stored.scheme))
+    seats_note = SEATS_MISPLACED_NOTE if misplaced else ""
     # 物理身分沒換，曲線就必須落在現行軸上；換了就是要重算物理，舊軸的曲線照樣讀回分級（#1468 第四步 4-10）。
     if (tuple(value.hex() for value in stored.curves[0].primary.frequencies_hz)
             != _current_frequencies(stored.low_frequency_axis)):
         if stored.physics_identity == physics_identity:
             raise ValueError("結果原始曲線的頻率跟現行低頻軸不同，物理身分卻相同")
         # 現行評估器只認現行軸，重評只會得到每支喇叭「頻率軸對不上」；評估、分數、計分設定三樣一起照存檔（R丙 Fable M1）。
-        shown = StageOneResult.model_validate({**stored.model_dump(), "wall_assumption_text": wall_assumption_text(stored.scheme)},
+        shown = StageOneResult.model_validate({**stored.model_dump(), "wall_assumption_text": _wall_text(stored.scheme)},
                                               context={STORED_FILE: True})
-        return LoadedStageOneResult(result=shown, standing=ResultStanding.NEEDS_PHYSICS, stored=stored, note=AXIS_REVISED_NOTE)
+        return LoadedStageOneResult(result=shown, standing=ResultStanding.NEEDS_PHYSICS, stored=stored,
+                                    note="；".join(text for text in (AXIS_REVISED_NOTE, seats_note) if text),
+                                    comparable=not misplaced)
     data = StageOneLowFrequencyInput(candidate_id=stored.scheme.scheme_id,
         low_frequency_axis=stored.low_frequency_axis, speakers=stored.curves)
     try:
@@ -325,7 +347,7 @@ def reload_stage_one_result(
         raise ValueError(f"品質登記簿第一階段那一段找不到方案用途或設定：{stored.scheme.purpose}；{exc}") from exc
     evaluation = evaluate_stage_one_low_frequency(data, scoring_range_hz=settings.scored_range_hz)
     score = score_stage_one(evaluation, settings)
-    if stored.physics_identity != physics_identity:
+    if stored.physics_identity != physics_identity or misplaced:
         standing = ResultStanding.NEEDS_PHYSICS
     elif evaluation != stored.evaluation:
         standing = ResultStanding.REMEASURED
@@ -335,9 +357,9 @@ def reload_stage_one_result(
         standing = ResultStanding.CURRENT
     # 牆面那一句用現在的印法重印；存檔原件照樣留在 stored。
     result = StageOneResult.model_validate({**stored.model_dump(), "evaluation": evaluation,
-        "score": score, "score_settings": settings, "wall_assumption_text": wall_assumption_text(stored.scheme)},
+        "score": score, "score_settings": settings, "wall_assumption_text": _wall_text(stored.scheme)},
         context={STORED_FILE: True})
-    return LoadedStageOneResult(result=result, standing=standing, stored=stored)
+    return LoadedStageOneResult(result=result, standing=standing, stored=stored, note=seats_note, comparable=not misplaced)
 
 
 @dataclass(frozen=True)
