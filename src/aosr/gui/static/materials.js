@@ -680,7 +680,8 @@ async function save() {
   try {
     if (opened.unsureCreate) {
       if (!(await settleUnsureCreate(opened))) return;
-      document = collect();
+      // 核對那段時間又打了字：照第一次收表單那樣，打到一半的數字講出來、這次不送（Fable 審 L4：修前丟例外，卡在「儲存中…」）。
+      try { document = collect(); } catch (error) { say(error.message, "notice"); return; }
     }
     const headers = {"Content-Type": "application/json"};
     if (current.isNew) headers["If-None-Match"] = "*";
