@@ -605,9 +605,6 @@ def test_a_save_failure_reply_outlives_the_relabel_after_unlock_and_goes_once_sa
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        # 這一題考的是按「儲存」那一次有沒有帶做法：背景那一秒的自動存檔要是在「讀不到」那段抄了方案、送出時已經進了下面等 PUT 那一格，
-        # 等到的是它（沒帶做法），不是按下去那一次（雲端 #1645 shard-a）。
-        no_autosave(page)
         in_step(page, "#elevation-wall-x0").click()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         # 打字那兩下的預覽扣住（改完座標就按，預覽還沒回來）；第三次是解鎖後自動補問的，放它回來換牆名、重問限制。
