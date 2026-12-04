@@ -12,10 +12,15 @@
 <body class="app"><main class="params-page">
   <header>
     <h1>所有參數</h1>
-    <p class="say">網頁上進階設定的預設、單位與範圍；這一頁只看不改。</p>
+    <p class="say">網頁上進階設定的預設、單位與範圍；只有下面「低頻用哪個算」可以在這一頁改，其他只看不改。</p>
     <p id="source" class="faint"></p>
     <p id="message" aria-live="polite">正在讀取…</p>
   </header>
+  <section class="fem-device">
+    <label for="fem-device">低頻用哪個算</label>
+    <select id="fem-device" disabled></select>
+    <p id="fem-device-note" class="faint" aria-live="polite"></p>
+  </section>
   <div id="groups"></div>
   <details id="models" class="models">
     <summary>吸音模型</summary>

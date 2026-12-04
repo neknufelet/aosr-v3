@@ -3,7 +3,7 @@
 為什麼不另外算一遍：一份方案的有限元素是這一跑最貴的一段，另算一遍等於整跑變慢一倍（#461 不准悄悄膨脹）。
 為什麼不改 ``fem_helmholtz``／``fem_batch``：那兩支在物理身分與有限元素身分的閉包裡，動一個字所有已存結果、
 分片與代理模型都要重算。所以這裡照 :func:`aosr.physics.fem_helmholtz.solve_frequency_responses_many` 的
-同一套順序（錨定第零頻、``factor=False``、每頻 ``refactor``、各聲源一維 ``solve``）自己走一遍，座位能量用
+同一套順序（錨定第零頻、每頻分解一次、各聲源各解一次，經 :func:`aosr.physics.fem_sweep.open_sweep`）自己走一遍，座位能量用
 :func:`aosr.physics.fem_batch.solve_fem_energies_many` 同一條純量公式，交回主管線走「注入有限元素能量」那條
 既有的路；考卷逐位核兩邊的能量相同。
 
@@ -21,7 +21,6 @@ from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
 from scipy.sparse import vstack as sparse_vstack
 
-from aosr import runtime
 from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SEED
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ, FEM_LANE_FREQUENCIES_HZ
 from aosr.geometry.shoebox import Point, Room
@@ -30,6 +29,7 @@ from aosr.physics.fem_helmholtz import (
     P2Operators, _frequency_system, _point_operator, assemble_p2_operators, checked_impedance_rows, checked_zone_impedance_rows,
     point_source_load,
 )
+from aosr.physics.fem_sweep import open_sweep
 from aosr.physics.report_io import ReportInput, solver_inputs
 from aosr.reporting.fem_slices import FemInputs, fem_inputs
 from aosr.reporting.scheme import Scheme
@@ -163,28 +163,27 @@ def solve_fem_with_field(inputs: FemInputs, planes: tuple[FieldPlane, ...]) -> F
     probes = {name: _point_operator(operators, point) for name, point in receivers.items()}
     field_probe = _probe_matrix(operators, np.concatenate([plane.points(inputs.room) for plane in planes]))
     keep = set(display_indices(frequencies))
-    runtime.preload_mkl()
-    runtime.set_pardiso_threads()
-    from pydiso.mkl_solver import MKLPardisoSolver
-
     pressures: dict[tuple[str, str], list[complex]] = {(s, r): [] for s in sources for r in receivers}
     fields: dict[str, list[FloatArray]] = {name: [] for name in sources}
     anchor = _frequency_system(operators, frequencies, rows, zones, 0,
                                density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s)
-    solver = MKLPardisoSolver(anchor, matrix_type="complex_symmetric", factor=False)
-    for index in range(len(frequencies)):
-        system = anchor if index == 0 else _frequency_system(
-            operators, frequencies, rows, zones, index,
-            density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s)
-        if not (np.array_equal(system.indptr, anchor.indptr) and np.array_equal(system.indices, anchor.indices)):
-            raise ValueError("有限元素矩陣非零位置與錨定矩陣不同")
-        solver.refactor(system)
-        for source, load in loads.items():
-            solution = solver.solve(load)
-            for receiver, probe in probes.items():
-                pressures[source, receiver].append(complex((probe @ solution)[0]))
-            if index in keep:
-                fields[source].append(np.abs(field_probe @ solution) ** 2)
+    # 裝置照這個行程的設定（#1639）；處理器那一路跟改之前同一串呼叫，座位能量仍跟分片那一路逐位相同。
+    sweep = open_sweep(anchor)
+    try:
+        for index in range(len(frequencies)):
+            system = anchor if index == 0 else _frequency_system(
+                operators, frequencies, rows, zones, index,
+                density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s)
+            if not (np.array_equal(system.indptr, anchor.indptr) and np.array_equal(system.indices, anchor.indices)):
+                raise ValueError("有限元素矩陣非零位置與錨定矩陣不同")
+            solutions = sweep.solve(system, list(loads.values()), float(frequencies[index]))
+            for source, solution in zip(loads, solutions, strict=True):
+                for receiver, probe in probes.items():
+                    pressures[source, receiver].append(complex((probe @ solution)[0]))
+                if index in keep:
+                    fields[source].append(np.abs(field_probe @ solution) ** 2)
+    finally:
+        sweep.close()
     return FieldSolve(
         energies={pair: tuple(float(abs(value) ** 2) for value in values) for pair, values in pressures.items()},
         planes=planes, frequencies_hz=tuple(frequencies[index] for index in sorted(keep)),

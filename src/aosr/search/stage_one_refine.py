@@ -16,7 +16,7 @@ from aosr.search.stage_one_refine_record import (PENDING_CHECK, RefinedSeat, Sta
 from aosr.search.stage_one_refine_stop import StageOneRefineStopped
 from aosr.search.stage_one_selection import select_stage_one_candidates
 from aosr.search.stage_one_selection_contract import big_peak
-from aosr.search.stage_one_worker import StageOneComputeFunction, check_stage_one_result
+from aosr.search.stage_one_worker import StageOneComputeFunction, StageOneTimedOut, check_stage_one_result
 from aosr.search.store import SearchStore
 
 
@@ -135,6 +135,8 @@ def _compute_batch(runner: _Refiner, jobs: list[CandidateJob], compute: StageOne
     expected = {job.trial_number: job for job in jobs}
     completed: set[int] = set()
     for item in compute(jobs, runner.store.settings.max_workers):
+        if isinstance(item, StageOneTimedOut):
+            raise ComputeFailed("細算不設單題上限，卻交回超時的題")
         number = item.job.trial_number
         if number is None or number in completed or expected.get(number) != item.job:
             raise ComputeFailed("計算交回重複或非本批的工作")

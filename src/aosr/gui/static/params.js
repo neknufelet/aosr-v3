@@ -122,9 +122,50 @@ async function load() {
     .map((page) => [page, body.params.filter((param) => param.page === page.id)])
     .filter(([, params]) => params.length)
     .map(([page, params]) => table(page, params)));
+  loadDevice(body.params);
   byId("catalogue").textContent = `目錄檔：${body.catalogue}`;
   byId("model-list").replaceChildren(...body.models.map(modelCard),
     ...(body.unimplemented.length ? [el("h3", {class: "msub", text: "沒有實作的模型"}), ...body.unimplemented.map(unimplementedCard)] : []));
+}
+
+// 低頻有限元素用哪個算（#1639）：整個網頁一個設定；選項字照清單 fem.device，現值與核心數照伺服器。
+function deviceNote(state) {
+  return state.device === "cpu" ? `之後開的計算用處理器 ${state.cpu_cores} 核` : "之後開的計算用顯卡；顯卡不能用時會報錯";
+}
+
+async function loadDevice(params) {
+  const select = byId("fem-device");
+  const note = byId("fem-device-note");
+  const param = params.find((item) => item.key === "fem.device");
+  if (!param) return;
+  try {
+    const reply = await fetch("/api/fem-device", {cache: "no-store"});
+    const state = await reply.json();
+    if (!reply.ok) throw new Error(state.error || `狀態 ${reply.status}`);
+    select.replaceChildren(...param.choices.map((choice) =>
+      el("option", {value: choice.value, text: choice.value === state.default ? `${choice.label}（預設）` : choice.label})));
+    select.value = state.device;
+    note.textContent = deviceNote(state);
+    select.disabled = false;
+  } catch (error) {
+    note.textContent = `讀不到現在的設定：${error.message || error}`;
+    return;
+  }
+  select.addEventListener("change", async () => {
+    select.disabled = true;
+    try {
+      const reply = await fetch("/api/fem-device", {method: "POST", headers: {"content-type": "application/json"},
+        body: JSON.stringify({device: select.value})});
+      const state = await reply.json();
+      if (!reply.ok) throw new Error(state.error || `狀態 ${reply.status}`);
+      select.value = state.device;
+      note.textContent = deviceNote(state);
+    } catch (error) {
+      note.textContent = `沒改成：${error.message || error}`;
+    } finally {
+      select.disabled = false;
+    }
+  });
 }
 
 window.addEventListener("DOMContentLoaded", load);

@@ -58,7 +58,7 @@ from aosr.materials.library import LibraryEntry, full_library
 from aosr.reporting.evaluation import purpose_settings
 from aosr.reporting.scheme import RoomPlacement, Scheme, project_facing, scheme_from_document, speaker_pair_ids
 from aosr.reporting.validation import SchemeValidationError
-from aosr.runtime import child_process_env
+from aosr.runtime import FemCompute, child_process_env
 from aosr.scoring.receiver_set import ReceiverRole
 from aosr.search.labels import SEAT_LOCKED_NOTE, speaker_setup_text
 from aosr.search.layout import cloud_tilt_stored
@@ -93,7 +93,8 @@ STATE_TEXTS: Final[dict[str, str]] = {
     "stopping": "停止中（這一批算完才停；收尾附件中按停會中斷附件）",
     "stopped": "已停止",
     "interrupted": "中斷了（服務不見了、被外面送了停止訊號，或命令列回報中斷）",
-    "paused_time_limit": "因單題時間上限暫停（要調高上限接續，請叫助理）",
+    # #1646 起單題超時只跳過那一題、不再整場暫停；舊的暫停換了程式就接不下去（身分守門），只能重開。
+    "paused_time_limit": "因單題時間上限暫停（這是舊版的停法，程式已更新，請重開一場搜尋）",
     "failed": "失敗（原因看下面的輸出）",
     "concluded": "收尾了，但沒有完成（原因看外圈結論）",
     "done": "做完了：細算完成",
@@ -212,7 +213,9 @@ class SearchJobs:
 
     def __init__(self, data_dir: Path, *, launcher: Launcher, engine_commit: str, capabilities: Path,
                  scheme_lock: AbstractContextManager[object], others: Callable[[], str | None] = lambda: None,
-                 python: str = sys.executable) -> None:
+                 python: str = sys.executable, fem: Callable[[], FemCompute] | None = None) -> None:
+        # 低頻有限元素用哪個裝置（#1639）：每開一步現讀網頁那一個設定，經環境交給搜尋行程，由它排分片。
+        self.fem = fem
         self.data_dir = data_dir.resolve()
         self.root = self.data_dir / JOBS_DIR
         self.root.mkdir(parents=True, exist_ok=True)
@@ -468,7 +471,8 @@ class SearchJobs:
         job = job.model_copy(update={"steps": (*job.steps, step)})
         self._save(job)
         try:
-            self.launcher.launch(step.unit, argv, env=child_process_env(threads=1), cwd=REPO_ROOT)
+            self.launcher.launch(step.unit, argv, env=child_process_env(threads=1, fem=None if self.fem is None else self.fem()),
+                                 cwd=REPO_ROOT)
         except (LaunchFailed, OSError) as error:
             write_exit(steps_dir / f"{index}.exit.json", StepExit(exit_code=None, error=str(error), finished_at=time.time()))
             raise LaunchFailed(str(error)) from error
