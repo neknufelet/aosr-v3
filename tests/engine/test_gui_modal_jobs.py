@@ -217,6 +217,28 @@ def test_stopped_and_killed_jobs_show_cause(tmp_path: Path, result: SchemeResult
             client.post(f"/api/modal-jobs/{job['run_id']}/stop", json={})
 
 
+def test_stop_endpoint_refuses_a_page_that_did_not_start_the_job(tmp_path: Path, result: SchemeResult) -> None:
+    """審查 4a 06 補（協調方 12-04）：停止端點本身照回覆裡 can_stop 同一條核對。別頁、舊頁、或沒說自己是哪一頁的，
+    直接打停止：伺服器用白話拒收、工作照跑；開這份工作的那一頁照樣停得掉。"""
+    _save(tmp_path, result)
+    command = runner(tmp_path, sample(result.scheme)[0], wait=True)
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path,
+                                          modal_runner=command)), base_url="http://localhost") as client:
+        job = client.post(f"/api/results/{RUN_ID}/modal", json={}).json()["job"]
+        stop = f"/api/modal-jobs/{job['run_id']}/stop"
+        try:
+            wait_for_args(job)
+            for body in ({"result_id": "b" * 32}, {}):
+                refused = client.post(stop, json=body)
+                assert refused.status_code == 400, (body, refused.text)
+                assert "不能停" in refused.json()["error"] and job["run_id"] not in refused.json()["error"]
+                assert client.get(f"/api/modal-jobs/{job['run_id']}").json()["status"] == "running"
+            stopped = client.post(stop, json={"result_id": RUN_ID})
+            assert stopped.status_code == 200 and stopped.json()["status"] == "stopped"
+        finally:
+            client.post(stop, json={"result_id": RUN_ID})
+
+
 def test_calculate_bypasses_other_results_cache_only_job(tmp_path: Path, result: SchemeResult) -> None:
     from aosr.reporting.result import save_result
     _save(tmp_path, result)
