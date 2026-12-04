@@ -241,4 +241,15 @@ def plan_room_values(shell: PlanShell, item: ReportInput, report_hz: tuple[float
         scattering_by_patch=scattering, fixed_patch_ids=np.asarray(shell.fixed_patch_ids, dtype=np.str_),
         fixed_normal=np.asarray(normal, dtype=np.complex128).reshape(len(shell.fixed_patch_ids), len(report_hz)),
         fixed_late_alpha=np.asarray([absorption[corner] for corner in shell.fixed_patch_ids],
-                                    dtype=np.float64).reshape(len(shell.fixed_patch_ids), len(union_hz)))
+                                    dtype=np.float64).reshape(len(shell.fixed_patch_ids), len(union_hz)),
+        fixed_scattering_source=np.asarray([_scattering_source(shell, corner) for corner in shell.fixed_patch_ids], dtype=np.int64))
+
+
+def _scattering_source(shell: PlanShell, corner: str) -> int:
+    """斜牆的散射照哪一片設計面片繼承（同 :meth:`PlanLayerMaterials.scattering_on_axis`）：斜牆自己給了散射、或外框那一面
+    分了區（分區的牆照場景那一面填的數，不跟設計面片換）就不跟（-1）；否則是外框那一面整面一區那一片的序。"""
+    own = shell.layer_materials.own.get(corner)
+    wall = shell.layer_materials.box_wall[corner].wall_name()
+    if own is not None and own.scattering is not None:
+        return -1
+    return shell.patch_ids.index(wall) if wall in shell.patch_ids else -1

@@ -89,6 +89,8 @@ class TemplateHeader(BaseModel):
     ties: Ties = Field(default=(), exclude_if=lambda value: not value)
     # #1199（版本不升）：每一區自己的可調範圍抄庚二帳本標頭（已展開到面片）；沒有不寫（逐位等於加這一格之前）。
     ranges: ZoneRanges = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # 逐塊審主線第三步高 3b-02（版本不升）：帶自己散射的材料的散射摘要抄庚二帳本標頭；沒有不寫（逐位等於加這一格之前）。
+    scattering_digests: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _surfaces(self) -> Self:
@@ -546,7 +548,8 @@ def _check_decision(label: str, parts: _Round, start: TemplateRow | TemplateStar
 
 def _check_stop_reason(label: str, row: TemplateRow, decision: TemplateDecision, ties: Ties) -> None:
     """停止原因要跟決定內容對得上：沒開的輪只能是「沒有可換的樣板」（不記下一輪最壞值）或「求值到上限」（記）；
-    開了沒接受只能是「未找到超過門檻」；接受了只能沒有、輪數、總時間或求值到上限，沒停與停在求值上限要記下一輪最壞值。"""
+    開了沒接受只能是「未找到超過門檻」；接受了只能沒有、輪數、總時間、沒有可換的樣板（新配置沒得換，N1）或求值到上限，
+    沒停與停在求值上限要記下一輪最壞值。"""
     reason, opened = row.stop_reason, decision.quick_count > 0
     allowed: dict[str | None, bool]
     if not opened:
@@ -557,7 +560,7 @@ def _check_stop_reason(label: str, row: TemplateRow, decision: TemplateDecision,
             allowed[TEMPLATE_STOP_NO_IMPROVEMENT_TIED] = False
     else:
         allowed = {None: True, TEMPLATE_STOP_MAX_ROUNDS: False, TEMPLATE_STOP_MAX_SECONDS: False,
-                   TEMPLATE_STOP_MAX_EVALUATIONS: True}
+                   TEMPLATE_STOP_NO_ALTERNATIVES: False, TEMPLATE_STOP_MAX_EVALUATIONS: True}
     if reason not in allowed:
         raise ValueError(f"{label}：{'沒開' if not opened else '沒接受' if decision.accepted is None else '接受了候選'}"
                          f"的輪不可記停止原因「{reason}」")
@@ -589,6 +592,8 @@ def _check_settings(label: str, row: TemplateRow, decision: TemplateDecision, pr
         expected = TEMPLATE_STOP_MAX_ROUNDS
     elif seconds > limits.max_seconds:
         expected = TEMPLATE_STOP_MAX_SECONDS
+    elif count == 0:  # 接受了候選、新配置沒得換（N1）
+        expected = TEMPLATE_STOP_NO_ALTERNATIVES
     else:
         expected = TEMPLATE_STOP_MAX_EVALUATIONS if bound > limits.max_evaluations - decision.total_evaluations else None
     if reason != expected:
