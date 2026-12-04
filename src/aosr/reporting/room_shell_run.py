@@ -149,7 +149,16 @@ def main(argv: list[str] | None = None) -> int:
     snapshot: object = json.loads(args.snapshot.read_text(encoding="utf-8"))
     if not isinstance(snapshot, dict):
         raise ValueError("快照不是物件")
-    result = run(snapshot, max_frequency_hz=args.max_frequency_hz, engine_commit=args.engine_commit)
+    try:
+        # 聲壓是零時取對數，numpy 會往錯誤輸出多印兩行警告；那種結果由 run 自己核出來、講成白話，警告不另外印。
+        with np.errstate(divide="ignore"):
+            result = run(snapshot, max_frequency_hz=args.max_frequency_hz, engine_commit=args.engine_commit)
+    except ValueError as exc:
+        # 算不了的原因（模型沒過匯入檢查、喇叭貼著聽位、聲壓不是有限數…）是給人看的那一句：網頁把這裡錯誤輸出的最後幾行
+        # 原樣顯示（gui/room_model.py 的 job），所以只印那一句、非零離開、不寫結果檔，不帶 Python 的追蹤訊息
+        # （逐塊審主線第五步 R2-03、R2-04 協調方追加）。這是命令列給人看的輸出那一層。
+        print(exc, file=sys.stderr)
+        return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", encoding="utf-8", dir=args.out.parent, delete=False, suffix=".tmp") as handle:
         json.dump(result, handle, ensure_ascii=False, allow_nan=False)
