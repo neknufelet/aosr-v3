@@ -66,8 +66,13 @@ def _check_arrays(arrays: Mapping[str, NDArray[np.generic]], sources: int, recei
 def publish_exclusive(target: Path, data: bytes) -> None:
     """寫一份正式檔、不覆寫既有的：先在同一個資料夾把整份寫進暫存檔並落盤，再用硬連結一步發布成正式檔名
     （已存在就 :class:`FileExistsError`），成敗都刪暫存檔，發布後資料夾也落盤。寫到一半中斷（磁碟滿、行程被砍）
-    不會留下半份正式檔。檔案系統不給硬連結時改走 :func:`_publish_by_rename`（3c 6 補）。"""
+    不會留下半份正式檔。檔案系統不給硬連結時改走 :func:`_publish_by_rename`（3c 6 補）。
+
+    成敗只有兩種（G戊 Fable M1）：回傳時正式檔已整份發布；拋例外時這一次沒有留下正式檔——發布之後才出事
+    （替資料夾落盤時 Ctrl-C 之類的 BaseException），就把這一次剛發布的那一份收回，不碰本來就在的別人的檔。
+    發布之後收暫存檔失敗不算沒寫成，只記警告（留下的是隱藏的暫存檔名，不占正式檔名）。"""
     temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    published = False
     try:
         with temporary.open("xb") as handle:
             handle.write(data)
@@ -79,9 +84,17 @@ def publish_exclusive(target: Path, data: bytes) -> None:
             raise
         except (OSError, NotImplementedError):
             _publish_by_rename(temporary, target)
+        published = True
         _fsync_directory(target.parent)
+    except BaseException:
+        if published:
+            target.unlink(missing_ok=True)
+        raise
     finally:
-        temporary.unlink(missing_ok=True)
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError as error:
+            _LOG.warning("替身暫存檔收不掉（正式檔不受影響）：%s：%s", temporary, error)
 
 
 def _publish_by_rename(temporary: Path, target: Path) -> None:
