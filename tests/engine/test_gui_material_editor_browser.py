@@ -82,6 +82,7 @@ def test_layers_are_added_retyped_reordered_and_removed_and_a_refusal_leaves_the
     with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         page.locator("#new-fixed").click()
+        page.locator("#fixed-kind").select_option("assembly")  # 「填一張實測表」開的是實測表（g2 A35）：多層構造要自己選
         page.locator("#material-id").fill("my_panel")
         page.locator("#material-label").fill("我的吸音板")
         page.locator("#provenance").select_option("model")
@@ -627,6 +628,7 @@ def test_user_fixed_assembly_reopens_and_saves_in_place(tmp_path: Path, browser:
     with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
         page = watched.page
         page.locator("#new-fixed").click()
+        page.locator("#fixed-kind").select_option("assembly")  # 「填一張實測表」開的是實測表（g2 A35）：多層構造要自己選
         page.locator("#material-id").fill("woven_pair")
         page.locator("#material-label").fill("雙層試片")
         page.locator("#provenance").select_option("model")
@@ -701,6 +703,7 @@ def test_l3_a_new_entry_saved_while_the_list_reload_fails_shows_both_copy_button
         page.locator("#new-fixed").click()
         expect(page.locator("#copy")).to_be_hidden()
         expect(page.locator("#copy-to-designer")).to_be_hidden()
+        page.locator("#fixed-kind").select_option("assembly")  # 「填一張實測表」開的是實測表（g2 A35）：多層構造要自己選
         page.locator("#material-id").fill("woven_pair")
         page.locator("#material-label").fill("雙層試片")
         page.locator("#provenance").select_option("model")
@@ -716,3 +719,14 @@ def test_l3_a_new_entry_saved_while_the_list_reload_fails_shows_both_copy_button
         expect(page.locator("#copy-to-designer")).to_be_visible()
         assert watched.page_errors == []
     assert "woven_pair" in _materials(tmp_path)
+
+
+def test_a35_the_measured_table_button_opens_a_measured_table(tmp_path: Path, browser: Browser) -> None:
+    """g2 A35：「指定材料」頁底下那顆「填一張實測表」，開出來的要是實測阻抗表（修前開成多層構造）。"""
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        page.get_by_role("button", name="填一張實測表").click()
+        expect(page.locator("#fixed-kind")).to_have_value("measured_impedance")
+        expect(page.locator("#panel-measured_impedance")).to_be_visible()
+        expect(page.locator("#panel-assembly")).to_be_hidden()
+        assert watched.page_errors == []

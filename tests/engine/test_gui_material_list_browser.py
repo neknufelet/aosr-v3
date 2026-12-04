@@ -331,3 +331,75 @@ def test_a_cavity_the_search_does_not_tune_is_not_listed_as_a_range(tmp_path: Pa
         expect(limits).to_contain_text("直接貼牆，這一場不調")
         expect(limits).not_to_contain_text("0–250")
         assert watched.page_errors == []
+
+
+# 一列上面最近的那個分組標題（標題第一個子節點是組名，後面的 small 是筆數）。
+_HEADING = ("node => { let at = node.previousElementSibling; while (at && !at.matches('.catalog-heading')) at = at.previousElementSibling; "
+            "return at ? at.firstChild.textContent : null; }")
+
+
+def test_a28_a_total_that_skips_a_layer_says_so(tmp_path: Path, browser: Browser) -> None:
+    """g2 A28：50 mm 棉加一片沒填板厚的薄板，「總厚」修前寫「50 mm」、沒講薄板沒算進去；要跟設計器一樣標明未計的層。"""
+    board = {"kind": "fixed", "id": "wool_board", "label": "棉加薄板（自編）", "provenance": "model", "source": "考卷自編",
+             "material": {"kind": "assembly", "backing": "rigid", "layers": [
+                 {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 12000.0, "material_class": "fibrous"},
+                 {"kind": "board", "surface_mass_kg_m2": 8.0, "resistance_pa_s_m": 0.0}]}}
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/wool_board", data=board, headers={"If-None-Match": "*"}).ok
+        page.goto(f"{base}/materials")
+        row = material_row(page, "wool_board")
+        row.get_by_text("細節", exact=True).click()
+        expect(row.locator('xpath=.//dt[normalize-space()="總厚"]/following-sibling::dd[1]')).to_have_text("50 mm（未計無厚度資料的層）")
+        assert watched.page_errors == []
+
+
+def test_a29_ranges_keep_fractions_and_list_tunable_variables(tmp_path: Path, browser: Browser) -> None:
+    """g2 A29：產品厚度 12.5 與 13 mm 修前都寫成 13；可調 VPR 修前一律寫「上下限未定」，要照它登記的變數寫（板的面密度照原單位）。"""
+    porous = {"kind": "porous", "thickness_m": 0.0125, "flow_resistivity_pa_s_m2": 11000.0, "material_class": "fibrous"}
+    thin = _wool() | {"id": "thin_wool", "label": "薄棉兩規格（自編）", "porous": porous,
+                      "porous_thickness": {"adjustable": True, "range_m": [0.0125, 0.013], "choices_m": [0.0125, 0.013], "initial_m": 0.0125},
+                      "cavity": None, "max_total_depth_m": None, "suggested_total_depth_m": None}
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        for doc in (thin, _vpr()):
+            assert page.request.put(f"{base}/api/materials/{doc['id']}", data=doc, headers={"If-None-Match": "*"}).ok
+        page.goto(f"{base}/materials")
+        expect(material_row(page, "thin_wool").locator(".range")).to_have_text("棉 12.5／13")
+        vpr = material_row(page, "steel_vpr").locator(".range")
+        expect(vpr).not_to_have_text("上下限未定")
+        expect(vpr).to_contain_text("60／80／100")
+        expect(vpr).to_contain_text("7.85–23.55 kg/m²")
+        assert watched.page_errors == []
+
+
+def test_a36_groups_follow_layer_kinds_and_where_it_may_go(tmp_path: Path, browser: Browser) -> None:
+    """g2 A36：自己做的單層棉修前歸「共振（開孔板、開縫板）」，要在「多孔（棉、布）」；只准用在天花、名字叫 P1 的成品修前歸「牆」，
+    要在「天花」。"""
+    wool = construction(id="wool_single", label="自製單層棉", layers=[
+        {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 12000.0, "material_class": "fibrous"}])
+    ceiling = construction(id="p1_ceiling", label="P1", placement="ceiling_build", product=True)
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        for doc in (wool, ceiling):
+            assert page.request.put(f"{base}/api/materials/{doc['id']}", data=doc, headers={"If-None-Match": "*"}).ok
+        page.goto(f"{base}/materials")
+        assert material_row(page, "wool_single").evaluate(_HEADING) == "多孔（棉、布）"
+        assert material_row(page, "p1_ceiling").evaluate(_HEADING) == "天花"
+        assert watched.page_errors == []
+
+
+def test_l9_a_tunable_vpr_range_uses_the_plate_and_backing_words(tmp_path: Path, browser: Browser) -> None:
+    """Fable 審 L9：可調 VPR 那一列的可調範圍要跟分區頁、搜尋同一套字（鋼板的「板重」、「背襯厚」）；
+    修前照層種類的通用名寫成「薄板層面密度」「多孔層厚」。"""
+    vpr = _vpr()
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/{vpr['id']}", data=vpr, headers={"If-None-Match": "*"}).ok
+        page.goto(f"{base}/materials")
+        limits = material_row(page, str(vpr["id"])).locator(".range")
+        expect(limits).to_contain_text("鋼板板重 7.85–23.55 kg/m²")
+        expect(limits).to_contain_text("背襯厚 60／80／100")
+        expect(limits).not_to_contain_text("薄板層")
+        expect(limits).not_to_contain_text("多孔層")
+        assert watched.page_errors == []

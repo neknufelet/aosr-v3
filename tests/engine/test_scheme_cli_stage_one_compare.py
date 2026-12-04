@@ -14,6 +14,7 @@ from aosr.scoring.stage_one_score import score_stage_one
 from tests.engine import _stage_one_cases as cases
 from tests.engine._fem_cli_cases import forbid_fem
 from tests.engine.test_scheme_pipeline import _run_control
+from tests.engine.test_stage_one_reload import _swap_seats
 
 
 def _args(*paths: Path) -> list[str]:
@@ -135,4 +136,37 @@ def test_third_result_with_other_identity_still_refuses_table(
     text = capsys.readouterr().out
     assert f"不能同表：{c.name} 跟 {a.name} 的 物理身分 不同" in text
     assert f"不能同表：{b.name}" not in text
+    assert "名次 |" not in text
+
+
+def test_misplaced_seats_note_is_printed(
+        pair: tuple[Path, Path, results.StageOneResult, results.StageOneResult], capsys: pytest.CaptureFixture[str]) -> None:
+    """R丙 Fable L2：周圍點擺反的舊檔，讀回等級那一行後面要印那一句白話。"""
+    a, b, _, _ = pair
+    _swap_seats(b, "left", "right")
+    assert not scheme_cli.main(_args(a, b))
+    text = capsys.readouterr().out
+    assert f"{b.name} | 讀回等級 needs_physics | {results.SEATS_MISPLACED_NOTE}" in text
+
+
+def test_misplaced_seats_file_stays_out_of_table(
+        pair: tuple[Path, Path, results.StageOneResult, results.StageOneResult], capsys: pytest.CaptureFixture[str]) -> None:
+    """R丙 Fable L2：擺反的那一份照樣列出分項，但不進比較表；其餘的照排。"""
+    a, b, first, _ = pair
+    _swap_seats(b, "up", "down")
+    assert not scheme_cli.main(_args(a, b))
+    text = capsys.readouterr().out
+    assert f"1 | {a.name} | {first.scheme.scheme_id} | {first.score.screening_total}" in text
+    assert not any(line.split(" | ")[1:2] == [b.name] for line in text.splitlines())
+
+
+def test_all_files_misplaced_exit_zero_without_table(
+        pair: tuple[Path, Path, results.StageOneResult, results.StageOneResult], capsys: pytest.CaptureFixture[str]) -> None:
+    """R丙 Fable L2：每一份都擺反時，照樣列出、成功結束，不印比較表。"""
+    a, b, _, _ = pair
+    _swap_seats(a, "left", "right")
+    _swap_seats(b, "left", "right")
+    assert scheme_cli.main(_args(a, b)) == 0
+    text = capsys.readouterr().out
+    assert text.count(results.SEATS_MISPLACED_NOTE) == 2
     assert "名次 |" not in text

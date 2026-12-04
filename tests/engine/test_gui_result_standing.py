@@ -9,7 +9,8 @@ from starlette.testclient import TestClient
 
 from tests.engine._gui_cache import gui_startup_identity_memo
 from aosr.gui.app import STATIC, GuiSettings, create_app
-from aosr.gui.result_list import summarize_result
+from aosr.gui.jobs import ResultStatus
+from aosr.gui.result_list import ResultList, summarize_result
 from aosr.gui.result_view import build_result_view
 from tests.engine import _scoring_source_model_control as control
 from aosr.reporting.result import PurposeSettings, SchemeResult, save_result
@@ -112,6 +113,22 @@ def test_summary_physics_and_purpose_settings(tmp_path: Path, result: SchemeResu
                                   "改過：打開時自動重新排名或重量，不用重算")
     assert saved.physics_identity.split(":")[1][:12] in row.calculation_detail
     assert saved.engine_commit[:7] in row.calculation_detail
+
+
+def test_result_list_sees_stage_one_weight_change(tmp_path: Path, result: SchemeResult) -> None:
+    """#1468 第四步 4-07：只改第一階段那一段的低頻權重，清單不准還說評分設定「跟現在相同」（明細會判重排）。"""
+    path = tmp_path / "results" / f"{'b' * 32}{'.json'}"
+    path.parent.mkdir()
+    save_result(result, path)
+    text = control.TARGETS.read_text(encoding="utf-8")
+    registry = tmp_path / f"targets{'.toml'}"
+    registry.write_text(text, encoding="utf-8")
+    rows = ResultList(result.physics_identity, registry)
+    assert rows.list([path], lambda _: ResultStatus())[0].registry_text == "跟現在相同"
+    old = 'name = "own_line_ripple_rms_db"\nvalue = 1.0'
+    assert old in text
+    registry.write_text(text.replace(old, 'name = "own_line_ripple_rms_db"\nvalue = 2.0', 1), encoding="utf-8")
+    assert rows.list([path], lambda _: ResultStatus())[0].registry_text == "改過：打開時自動重新排名或重量，不用重算"
 
 
 def test_summary_v3_is_old_format(tmp_path: Path, result: SchemeResult) -> None:

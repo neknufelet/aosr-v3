@@ -23,12 +23,17 @@ function catalogGroup(entry, placement = placementOf(entry)) {
     if (label.includes("門")) return "門";
     const surfaces = placement?.surfaces ?? [];
     if (surfaces.length && surfaces.every(face => face === "floor")) return "地板";
-    if (/吊頂|天花/.test(label)) return "天花";
+    // 只准用在天花的（g2 A36：修前名字沒寫「天花」就歸「牆」）。
+    if (/吊頂|天花/.test(label) || (surfaces.length && surfaces.every(face => face === "ceiling"))) return "天花";
     return "牆";
   }
   const layers = entry.material?.layers ?? entry.layers ?? [];
   if (entry.structure === "vpr" || layers.some(layer => layer.kind === "board")) return "薄板（低頻）";
-  if (placement?.family === "porous" || entry.kind === "optimizable") return "多孔（棉、布）";
+  // 照層種類分（g2 A36：修前自己做的構造一律歸「共振」，單層棉也是）：有開孔、開縫板才是共振，只有棉、布（加空氣）是多孔。
+  if (layers.some(layer => RESONANT_LAYERS.has(layer.kind))) return "共振（開孔板、開縫板）";
+  if (placement?.family === "porous" || entry.kind === "optimizable" || layers.some(layer => POROUS_LAYERS.has(layer.kind))) return "多孔（棉、布）";
   return "共振（開孔板、開縫板）";
 }
+const RESONANT_LAYERS = new Set(["perforated", "micro_perforated", "slotted"]);
+const POROUS_LAYERS = new Set(["porous", "fabric"]);
 const CATALOG_GROUPS = {fixed: ["窗", "門", "牆", "地板", "天花"], optimizable: ["多孔（棉、布）", "共振（開孔板、開縫板）", "薄板（低頻）"]};
