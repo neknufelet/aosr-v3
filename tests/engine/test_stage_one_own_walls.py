@@ -87,7 +87,7 @@ def test_a_bigger_room_keeps_the_door_size_and_fills_the_rest_with_the_initial_m
     snapshot = stage_one_snapshot(zoned_project(), library=builtin_entries())
     room = snapshot.scene.room_m
     for bigger in (Room(Lx=7.0, Ly=room.Ly, Lz=3.4), Room(Lx=5.2, Ly=room.Ly, Lz=2.6)):
-        moved, short = refit_walls(project_in(snapshot, bigger))
+        moved, short = refit_walls(project_in(snapshot, bigger), snapshot)
         assert short == 0.0
         checked = Scheme.model_validate(moved.model_dump(mode="json"))  # 整份驗得過（分區蓋滿新牆面、不重疊）
         zones = checked.scene.surface_zones_by_wall
@@ -131,7 +131,7 @@ def test_openings_keep_their_size_in_every_room_or_the_room_is_illegal(openings:
     for _ in range(300):
         # 三分之一的房間只換寬、高度不變（只動一個方向時，沒動的那個方向一個浮點單位都不准變）。
         room = Room(Lx=generator.uniform(2.0, 9.0), Ly=4.0, Lz=3.0 if generator.random() < 1 / 3 else generator.uniform(1.9, 3.6))
-        moved, short = refit_walls(project_in(snapshot, room))
+        moved, short = refit_walls(project_in(snapshot, room), snapshot)
         need_u = sum(size[0] for size in sizes.values()) if len(openings) > 1 else max(size[0] for size in sizes.values())
         if short > 0:
             assert room.Lx < need_u + 1e-9 or room.Lz < max(size[1] for size in sizes.values()) + 1e-9
@@ -154,7 +154,7 @@ def test_openings_keep_their_size_in_every_room_or_the_room_is_illegal(openings:
 
 def test_a_room_too_small_for_the_door_reports_how_much_is_missing() -> None:
     snapshot = stage_one_snapshot(zoned_project(), library=builtin_entries())
-    _, short = refit_walls(project_in(snapshot, Room(Lx=6.0, Ly=4.0, Lz=2.0)))
+    _, short = refit_walls(project_in(snapshot, Room(Lx=6.0, Ly=4.0, Lz=2.0)), snapshot)
     assert short == pytest.approx(0.1, abs=1e-12)  # 門高 2.1 m，房間只有 2.0 m
 
 
