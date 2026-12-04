@@ -245,9 +245,15 @@ def _note_retired(stage: Path, slot: Path, replace: Path) -> None:
 
 def _commit(gate: _StopGate, stage: Path, slot: Path, replace: Path | None,
             record: Callable[[str | None], None]) -> None:
-    """放進格子＋寫 installed 判決是一段不被停打斷的提交：先關住停止訊號（見 :class:`_StopGate`），再換名、再寫判決。"""
+    """放進格子＋寫 installed 判決是一段不被停打斷的提交：先關住停止訊號（見 :class:`_StopGate`），再換名、再寫判決。
+    新的換進格子之後這一次建模就是建好了：判決檔寫不進去（例如磁碟滿）只講一句、不往外丟（3a 替-15：修前整件報失敗，
+    格子裡卻已經是新的）；網頁照離開碼 0 當已放進格子。"""
     gate.holding = True
-    record(_install(stage, slot, replace))
+    retired = _install(stage, slot, replace)
+    try:
+        record(retired)
+    except OSError as error:
+        sys.stderr.write(f"替身已放進格子 {slot}，但判決檔沒寫進去（{type(error).__name__}：{error}）\n")
 
 
 @dataclass

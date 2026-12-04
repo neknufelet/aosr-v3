@@ -199,7 +199,8 @@ class SurrogateBuilds:
         if status == "vanished":
             return "stopped" if build.step.stop_requested else "interrupted"
         code = None if record is None else record.exit_code
-        if code == EXIT_INSTALLED and result is not None and result.verdict == "installed":
+        # 離開碼 0 只在新的換進格子之後才有；判決檔沒寫成（磁碟滿之類，3a 替-15）也是已放進格子。
+        if code == EXIT_INSTALLED and (result is None or result.verdict == "installed"):
             return "installed"
         if code == EXIT_NOT_USABLE and result is not None and result.verdict != "installed":
             return result.verdict
