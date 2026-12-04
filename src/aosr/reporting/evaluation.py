@@ -18,6 +18,7 @@ from aosr.config.precision_contracts import default_precision_contracts_path, fu
 from aosr.config.quality_targets import QualityPurpose, SettingEntry, load_quality_targets
 from aosr.physics.reflection_window import ReflectionWindow, build_reflection_window
 from aosr.physics.report_io import ReportInput, ReportOutput, load_input_document, solver_inputs
+from aosr.physics.report_source import SourceModelKind
 from aosr.physics.report_validation import ReportInputError
 from aosr.scoring.category_registry import CATEGORY_REGISTRY
 from aosr.scoring.channel_matching import ChannelPointInput, ChannelResponse, evaluate_channel_matching
@@ -364,6 +365,34 @@ def _stored_candidate(stored_document: dict[str, object]) -> CandidateEvaluation
         return None
 
 
+def _source_withdrawn(pair_input: Mapping[str, object], error: ReportInputError,
+                      capabilities: CapabilityTable) -> bool:
+    """這一對被拒收，原因確定只是現行能力表停用（或不再列）當時的指向聲源種類（#1468 第四步 4-08 收窄）。
+
+    能力表變了，物理身分跟著變，這種拒收是「版本換了」；其他拒收（參數壞掉、多欄、範圍外）是存檔本身壞了。
+    只有指向聲源走能力表開關，所以全向或認不得的種類一律不算。
+    """
+    if any(path != "source_model" for path, _, _ in error.issues):
+        return False
+    source = pair_input.get("source_model")
+    kind = source.get("kind") if isinstance(source, Mapping) else None
+    if kind != SourceModelKind.ANALYTIC_AXISYMMETRIC_TWO_PARAMETER_V1.value:
+        return False
+    rows = [row for row in capabilities.for_entry("source_directivity").capability if row.materials == kind]
+    return not rows or any(row.status == "unsupported" for row in rows)
+
+
+def _rejected_inputs(result: SchemeResult, capabilities: CapabilityTable,
+                     directivity: DirectivityDefaults) -> list[tuple[Mapping[str, object], ReportInputError]]:
+    """每一對用現行能力表重驗一次，收下所有拒收（不在第一個就停，才判得出是不是每一對都只是停用聲源）。"""
+    rejected: list[tuple[Mapping[str, object], ReportInputError]] = []
+    for pair in result.pairs:
+        try:
+            load_input_document(pair.input_document, capabilities, directivity)
+        except ReportInputError as exc:
+            rejected.append((pair.input_document, exc))
+    return rejected
+
 def load_result(path: Path, *, capabilities: CapabilityTable,
                 directivity: DirectivityDefaults, quality_targets_path: Path,
                 physics_identity: str) -> LoadedResult:
@@ -372,15 +401,15 @@ def load_result(path: Path, *, capabilities: CapabilityTable,
         document = json.load(handle)
     _check_result_version(document)
     result, stored_document = SchemeResult.validate_saved_parts(document)
-    try:
-        for pair in result.pairs:
-            load_input_document(pair.input_document, capabilities, directivity)
-    except ReportInputError:
-        # 物理身分已不同、現在的能力表又不收當時的輸入（例如算完後停用某種聲源，#1468 第四步 4-08）：
-        # 現版重評不了，照存檔量出的候選包顯示、標「要重跑物理」（決策紙 shared-search-flow 九之 3：舊物理照樣顯示）。
+    rejected = _rejected_inputs(result, capabilities, directivity)
+    if rejected:
+        # 物理身分已不同、而且每一個拒收都只是現行能力表停用了當時的聲源（#1468 第四步 4-08）：現版重評不了，
+        # 照存檔量出的候選包顯示、標「要重跑物理」（決策紙 shared-search-flow 九之 3：舊物理照樣顯示）。
+        # 其他拒收是存檔本身壞了，物理身分不同也照舊報第一個錯。
         stored = _stored_candidate(stored_document)
-        if result.physics_identity == physics_identity or stored is None:
-            raise
+        if (result.physics_identity == physics_identity or stored is None
+                or not all(_source_withdrawn(pair_input, exc, capabilities) for pair_input, exc in rejected)):
+            raise rejected[0][1]
         return LoadedResult(SchemeResult.model_validate({**document, "candidate": stored}),
                             ResultStanding.NEEDS_PHYSICS, stored)
     if result.physics_identity == physics_identity:
