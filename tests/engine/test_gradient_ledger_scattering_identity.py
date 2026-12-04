@@ -7,7 +7,6 @@
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -31,12 +30,10 @@ BUILTIN = "glass_wool_48k_50mm_gap50"
 SCATTERING = {"value": 0.9, "source": "考卷自填"}
 
 
-def _header(start: str, *, scattering: bool | dict[str, object], table: bool,
-            products: tuple[PresetMaterial, ...] | None = None) -> MaterialGradientHeader:
-    """六面都放 ``start`` 的標頭；``scattering`` 是使用者材料帶不帶散射（給字典就是帶那一份），``table`` 是把構造清單交給標頭，
-    ``products`` 換掉產品構造表（不給照產品的）。"""
+def _header(start: str, *, scattering: bool | dict[str, object], table: bool) -> MaterialGradientHeader:
+    """六面都放 ``start`` 的標頭；``scattering`` 是使用者材料帶不帶散射（給字典就是帶那一份），``table`` 是把構造清單交給標頭。"""
     entry = _optimizable(scattering=SCATTERING if scattering is True else scattering) if scattering else _optimizable()
-    materials = with_user_materials(_base(), run.presets_table() if products is None else products, (entry,))
+    materials = with_user_materials(_base(), run.presets_table(), (entry,))
     designs = run.designs_for((start,) * 6, materials.settings, kept=_kept(), table=materials.presets)
     model = cast(ReducedModel, SimpleNamespace(input_hash="input-x", mesh_hash="mesh-x", physics_identity="physics-x",
                                               patch_keys=boundary_patches(), matrices=SimpleNamespace(boundary=(None,) * 6)))
@@ -69,41 +66,10 @@ def test_a_swap_candidate_with_its_own_scattering_is_in_the_identity(table: bool
 
 
 def test_without_scattering_the_header_bytes_do_not_move() -> None:
-    """控制組：構造清單裡沒有帶散射的材料，標頭除了構造內容摘要（3a 替-08 起交了構造清單就記）以外逐位等於不交構造清單的
-    （不寫散射摘要那一格）。"""
+    """控制組：構造清單裡沒有帶散射的材料，標頭逐位等於不交構造清單的（不寫散射摘要那一格）。"""
     with_table = _header(BUILTIN, scattering=False, table=True)
-    assert with_table.material_digests
-    assert with_table.model_copy(update={"material_digests": {}}) == _header(BUILTIN, scattering=False, table=False)
+    assert with_table == _header(BUILTIN, scattering=False, table=False)
     assert "scattering_digests" not in with_table.model_dump()
-
-
-def test_a_built_in_template_whose_content_changed_under_the_same_id_refuses_the_old_ledger(tmp_path: Path) -> None:
-    """3a 替-08 帳本那一半：產品構造表把 48K 樣板的流阻從 19100 改成 30000、代號不變，修前兩本帳（第一本與換樣板那本）的
-    標頭逐位相同，舊分數接著新材料算。標頭要記這一場用到的構造內容，內容不同就對不上：接續拒收、白話說要從頭重跑；
-    舊帳本照樣打開得了（不比標頭的讀法，報告與結果頁走這一條；協調方 12-04 第 5 題）。"""
-    changed = []
-    for preset in run.presets_table():
-        material = json.loads(json.dumps(preset.material))
-        if preset.id == BUILTIN:
-            material["layers"][0]["flow_resistivity_pa_s_m2"] = 30000.0
-        changed.append(preset.model_copy(update={"material": material}))
-    old = _header(BUILTIN, scattering=False, table=True)
-    new = _header(BUILTIN, scattering=False, table=True, products=tuple(changed))
-    assert new != old
-    assert (run.template_header_for(new, _base(), _kept(), base_ledger_sha256="e" * 64)
-            != run.template_header_for(old, _base(), _kept(), base_ledger_sha256="e" * 64))
-    path = tmp_path / "ledger.jsonl"
-    ledger.write_ledger(path, old, ())
-    with pytest.raises(ValueError, match="要從頭重跑"):
-        ledger.read_ledger(path, expected_header=new)
-    assert ledger.read_ledger(path)[0] == old
-    # 這一格加進來之前寫的舊帳本樣本（標頭沒有構造內容摘要）：接續拒收、講要從頭重跑；照樣打開得了。
-    stale = tmp_path / "stale.jsonl"
-    ledger.write_ledger(stale, new.model_copy(update={"material_digests": {}}), ())
-    assert "material_digests" not in stale.read_text(encoding="utf-8").splitlines()[0]
-    with pytest.raises(ValueError, match="material_digests.*要從頭重跑"):
-        ledger.read_ledger(stale, expected_header=new)
-    assert ledger.read_ledger(stale)[0].material_digests == {}
 
 
 def test_a_refused_ledger_names_the_material_whose_scattering_changed(tmp_path: Path) -> None:

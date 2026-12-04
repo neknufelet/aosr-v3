@@ -206,9 +206,6 @@ class MaterialGradientHeader(BaseModel):
     # 評分常數指紋取方案原牆的散射，材料自己的散射是評分時才套上（#1606、替-01）：不記它，換了散射、或這一版起才算進評分的
     # 舊帳本接續與交終點照收。沒有帶散射的材料不寫（逐位等於加這一格之前）；舊帳本缺這一格、這一場有，就對不上要重跑。
     scattering_digests: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
-    # 逐塊審主線第三步 3a 替-08（版本不升）：這一場用到的構造內容摘要（構造代號 → 摘要，:func:`material_digests`）。
-    # 產品構造表同代號換了內容（流阻之類），修前標頭逐位相同、舊分數接著新材料算；舊帳本缺這一格就對不上，要從頭重跑。
-    material_digests: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _score_constants_by_version(self) -> Self:
@@ -461,18 +458,6 @@ def scattering_digests(designs: Sequence[SurfaceDesign], table: Iterable[object]
     return {key: hashlib.sha256(found[key].model_dump_json().encode("utf-8")).hexdigest() for key in sorted(found)}
 
 
-def material_digests(designs: Sequence[SurfaceDesign], settings: MaterialGradientSettings,
-                     table: Iterable[object] = ()) -> dict[str, str]:
-    """構造代號 → 構造內容摘要（正規 JSON 的 SHA-256）：起跑設計的構造與搜尋設定每個家族的換樣板構造（換樣板換得到的），
-    內容取構造清單 ``table`` 同代號那一筆（3a 替-08）。構造清單沒交就是空的（不寫這一格）。"""
-    by_id = {str(getattr(preset, "id")): getattr(preset, "material") for preset in table}
-    wanted = {design.preset_id for design in designs if design.preset_id is not None}
-    wanted |= {family.template_preset for family in settings.family}
-    return {key: hashlib.sha256(json.dumps(by_id[key], sort_keys=True, separators=(",", ":"), ensure_ascii=False,
-                                           allow_nan=False).encode("utf-8")).hexdigest()
-            for key in sorted(wanted) if key in by_id}
-
-
 def header_for(model: ReducedModel, designs: Sequence[SurfaceDesign], settings: MaterialGradientSettings, *,
                objective_constants: GradientObjectiveConstants | SixCategoryConstants,
                ties: Sequence[tuple[str, str]] = (),
@@ -497,7 +482,7 @@ def header_for(model: ReducedModel, designs: Sequence[SurfaceDesign], settings: 
         fixed_surfaces=dict(sorted((d.surface_id, d.fixed_material_id) for d in designs if d.fixed_material_id is not None)),
         max_depths=dict(sorted((d.surface_id, d.max_depth_m) for d in designs if d.max_depth_m is not None)),
         ties=tuple(ties), ranges={face: dict(families) for face, families in (ranges or {}).items()},
-        scattering_digests=scattering_digests(designs, table), material_digests=material_digests(designs, settings, table))
+        scattering_digests=scattering_digests(designs, table))
 
 
 def _kept_digests(designs: Sequence[SurfaceDesign]) -> dict[str, str]:
@@ -845,9 +830,7 @@ def read_ledger(path: Path, *, expected_header: MaterialGradientHeader | None = 
         moved = sorted(key for key in {**header.scattering_digests, **expected_header.scattering_digests}
                        if header.scattering_digests.get(key) != expected_header.scattering_digests.get(key))
         note = (f"；{reason}" if "objective_fingerprint" in differing else
-                f"；材料自己帶的散射換過（{'、'.join(moved)}；或這一版起才算進評分），要重跑" if "scattering_digests" in differing else
-                "；用到的構造內容換過（或這一版起才記進身分），這份帳本是舊版算的，要從頭重跑" if "material_digests" in differing
-                else "")
+                f"；材料自己帶的散射換過（{'、'.join(moved)}；或這一版起才算進評分），要重跑" if "scattering_digests" in differing else "")
         raise ValueError(f"帳本標頭跟這一次對不上：{differing}{note}")
     rows = tuple(MaterialGradientRow.model_validate_json(line) for line in lines[1:])
     check_rows(header, rows)

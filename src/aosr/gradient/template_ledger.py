@@ -91,8 +91,6 @@ class TemplateHeader(BaseModel):
     ranges: ZoneRanges = Field(default_factory=dict, exclude_if=lambda value: not value)
     # 逐塊審主線第三步高 3b-02（版本不升）：帶自己散射的材料的散射摘要抄庚二帳本標頭；沒有不寫（逐位等於加這一格之前）。
     scattering_digests: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
-    # 3a 替-08（版本不升）：用到的構造內容摘要抄庚二帳本標頭；沒有不寫（逐位等於加這一格之前）。
-    material_digests: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _surfaces(self) -> Self:
