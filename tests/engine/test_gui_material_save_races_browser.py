@@ -12,7 +12,10 @@
 - A14：新材料第一次存檔斷線（其實寫進去了），別的分頁刪掉；修前再按儲存把它建回來。
 - A32：新材料存檔途中代號格還能改；修前回覆一到把新打的代號改回送出的那一個並鎖住。
 - A33：刪除斷線（其實刪了）或已經被別的分頁刪掉（404）；修前不重讀清單，舊列留著。
-- A34：存檔途中換到「元件」頁、打了搜尋字；修前晚到的回覆把人拉回舊頁籤、清空搜尋。"""
+- A34：存檔途中換到「元件」頁、打了搜尋字；修前晚到的回覆把人拉回舊頁籤、清空搜尋。
+
+#1468 第二步包甲 Fable 審查那一輪：M1（帶多孔層的 A11、A14）、L1（新增收到 5xx）、L3～L5（新增斷線後核對清單那段時間）、
+L6（刪的正是編輯器開著的那一筆）、L7（錯誤回覆內文是 null）。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -295,5 +298,231 @@ def test_a34_a_late_save_reply_does_not_pull_the_list_back(tmp_path: Path, brows
         expect(page.locator("#editor-message")).to_contain_text("已儲存「很硬的牆」")
         expect(page.locator("#tab-elements")).to_have_attribute("aria-selected", "true")
         expect(page.locator("#catalog-search")).to_have_value("玻璃")
+        assert watched.page_errors == []
+    assert _materials(tmp_path)["hard_wall"]["label"] == "很硬的牆"
+
+
+# ---- #1468 第二步包甲，Fable 審查那一輪（M1、L1、L3～L7） ----
+
+def _land_then_drop(route: Route) -> None:
+    """存檔請求送到了、伺服器寫進去了，回覆卻沒回來（斷線）；別的請求照放。"""
+    if route.request.method != "PUT":
+        route.fallback()
+        return
+    assert route.fetch().ok                                              # 伺服器收下、寫進去了
+    route.abort()                                                        # 回覆沒回來
+
+
+def _drop_first_save(page: Page, material_id: str = "hard_wall") -> None:
+    """按儲存，那一次其實存進去了、回覆斷線；畫面照講還不能確認。"""
+    page.route(f"**/api/materials/{material_id}", _land_then_drop, times=1)
+    page.locator("#save").click()
+    expect(page.locator("#editor-message")).to_have_text("連線中斷，還不能確認有沒有存好。")
+
+
+def _hold_put(page: Page, held: list[Route], material_id: str) -> None:
+    """扣住下一個存到這一筆的請求（PUT），只扣一個；其餘照放。"""
+
+    def handle(route: Route) -> None:
+        if route.request.method == "PUT" and not held:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(f"**/api/materials/{material_id}", handle)
+
+
+_POROUS = {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 12000.0, "material_class": "fibrous"}
+
+
+def _new_wool(page: Page, kind: str) -> None:
+    """新增一筆帶多孔層的材料（固定的多層構造、或可調的棉），填好還沒存。表單對多孔層送「流阻從哪裡來：未註明」，
+    伺服器存檔時不留這一格。"""
+    if kind == "assembly":
+        page.locator("#new-fixed").click()
+        page.locator("#fixed-kind").select_option("assembly")
+        layer = page.locator("#assembly-layers > li").first
+        layer.locator('[name="thickness_m"]').fill("0.05")
+        layer.locator('[name="flow_resistivity_pa_s_m2"]').fill("12000")
+    else:
+        page.locator("#tab-optimizable").click()
+        page.locator("#new-optimizable").click()
+        page.locator('#porous-fields input[name="flow_resistivity_pa_s_m2"]').fill("12000")
+    page.locator("#material-id").fill("wool_panel")
+    page.locator("#material-label").fill("考卷棉板（自編）")
+    page.locator("#provenance").select_option("model")
+    page.locator("#source").fill("考卷自編")
+
+
+@pytest.mark.parametrize("kind", ["assembly", "optimizable"])
+def test_m1_a14_a_dropped_first_save_with_a_porous_layer_is_found_again(tmp_path: Path, browser: Browser, kind: str) -> None:
+    """Fable 審 M1（A14 那一頭）：帶多孔層的新材料第一次存檔斷線、其實寫進去了；改了名再按儲存要改那一筆。
+    修前拿送出的那一份跟清單那一筆逐格比，多孔層「流阻從哪裡來：未註明」伺服器不存，永遠對不上，照「只准新增」送、一直撞 409。"""
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _new_wool(page, kind)
+        _drop_first_save(page, "wool_panel")
+        assert _materials(tmp_path)["wool_panel"]["label"] == "考卷棉板（自編）"
+        page.locator("#material-label").fill("改過名的棉板（自編）")
+        _saved(page)
+        assert watched.page_errors == []
+    assert _materials(tmp_path)["wool_panel"]["label"] == "改過名的棉板（自編）"
+
+
+def test_m1_a11_a_cut_off_reply_on_a_porous_assembly_keeps_its_version(tmp_path: Path, browser: Browser) -> None:
+    """Fable 審 M1（A11 那一頭）：帶多孔層的多層構造存檔途中又打字、回覆 200 但內文斷掉（沒有版本），沒有別的分頁；
+    清單那一筆就是剛送出的那一份，下一次要存得進去。修前多孔層那一格對不上，版本記成一定對不上的那個，下一次存被當成別頁改過。"""
+    panel = {"kind": "fixed", "id": "wool_panel", "label": "考卷棉板（自編）", "provenance": "model", "source": "考卷自編",
+             "material": {"kind": "assembly", "backing": "rigid", "layers": [_POROUS]}}
+    held: list[Route] = []
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/wool_panel", data=panel, headers={"If-None-Match": "*"}).ok
+        page.goto(f"{base}/materials")
+        _row(page, "fixed", "wool_panel", "open")
+        page.locator("#material-label").fill("改名的棉板（自編）")
+        _hold_put(page, held, "wool_panel")
+        page.locator("#save").click()
+        route = _wait_held(page, held)
+        page.locator("#material-label").fill("存檔途中又改的棉板（自編）")
+        assert route.fetch().ok                                          # 伺服器收下、寫進去了
+        route.fulfill(status=200, content_type="application/json", body='{"material_id": "wool')  # 內文斷在半路
+        expect(page.locator("#editor-message")).to_contain_text("儲存途中改的還沒存")
+        _saved(page)
+        assert watched.page_errors == []
+    assert _materials(tmp_path)["wool_panel"]["label"] == "存檔途中又改的棉板（自編）"
+
+
+def test_l1_a_first_save_answered_with_a_server_error_is_checked_before_creating_again(tmp_path: Path, browser: Browser) -> None:
+    """Fable 審 L1：新材料第一次存檔，伺服器其實寫進去了、卻回 502；別的分頁接著刪掉它。再按儲存不准默默建回來，
+    要先核對、講清楚（修前只有斷線才記下要核對，5xx 沒記，照「只准新增」送出把它建回來）。"""
+
+    def failed(route: Route) -> None:
+        if route.request.method != "PUT":
+            route.fallback()
+            return
+        assert route.fetch().ok                                          # 伺服器收下、寫進去了
+        route.fulfill(status=502, json={"error": "考卷：閘道回了錯誤"})
+
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _new_hard_wall(page)
+        page.route("**/api/materials/hard_wall", failed, times=1)
+        page.locator("#save").click()
+        expect(page.locator("#editor-message")).to_contain_text("考卷：閘道回了錯誤")
+        assert page.request.post(f"{base}/api/materials/hard_wall/delete", data={}).ok   # 另一個分頁刪掉
+        page.locator("#save").click()
+        expect(page.locator("#editor-message")).to_contain_text("別的分頁刪掉了")
+        assert "hard_wall" not in _materials(tmp_path), "5xx 之後再按儲存，把別的分頁刪掉的材料建回來了"
+        assert watched.page_errors == []
+
+
+def test_l3_opening_another_entry_while_the_dropped_save_is_checked_asks_first(tmp_path: Path, browser: Browser) -> None:
+    """Fable 審 L3：新材料第一次存檔斷線，再按儲存、核對清單還沒回來時，人在清單上打開別筆：草稿還沒送出，要照樣先問；
+    按取消就留在這一筆，核對完照樣存（修前這段時間不問、直接換掉，回來也不送、不講）。"""
+    held: list[Route] = []
+    asked: list[str] = []
+
+    def keep(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        dialog.dismiss()
+
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _new_hard_wall(page)
+        _drop_first_save(page)
+        _hold_once(page, held, "list")                                   # 扣住核對用的那一次重讀清單
+        page.on("dialog", keep)
+        page.locator("#save").click()
+        route = _wait_held(page, held)
+        _row(page, "fixed", "glass_wool_48k_50mm", "open")
+        expect(page.locator("#material-id")).to_have_value("hard_wall")
+        assert any("改到一半還沒存" in message for message in asked), asked
+        route.continue_()
+        expect(page.locator("#editor-message")).to_have_class("ok")
+        assert watched.page_errors == []
+    assert _materials(tmp_path)["hard_wall"]["label"] == "硬牆"
+
+
+def test_l4_an_unfinished_number_typed_while_the_dropped_save_is_checked_says_so(tmp_path: Path, browser: Browser) -> None:
+    """Fable 審 L4：新材料第一次存檔斷線，再按儲存、核對清單還沒回來時，把阻抗改成打到一半的「1e」；核對完要講那一格還沒打完，
+    不准卡在「儲存中…」（修前核對完重收表單沒包，丟例外）。"""
+    held: list[Route] = []
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _new_hard_wall(page)
+        _drop_first_save(page)
+        _hold_once(page, held, "list")                                   # 扣住核對用的那一次重讀清單
+        page.locator("#save").click()
+        route = _wait_held(page, held)
+        box = page.locator("#impedance")
+        box.fill("")
+        box.press_sequentially("1e")
+        assert box.evaluate("input => input.validity.badInput") is True
+        route.continue_()
+        expect(page.locator("#editor-message")).to_contain_text("數字還沒打完")
+        expect(page.locator("#save")).to_be_enabled()
+        assert watched.page_errors == []
+
+
+def test_l5_a_changed_id_after_a_dropped_first_save_says_where_it_was_saved(tmp_path: Path, browser: Browser) -> None:
+    """Fable 審 L5：新材料第一次存檔斷線（其實存成 hard_wall 了），代號格解鎖，人改成 other_wall 再存；這次存進的是 hard_wall
+    那一筆，要白話講明（修前默默把代號改回去，只說「已儲存」）。"""
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _new_hard_wall(page)
+        _drop_first_save(page)
+        expect(page.locator("#material-id")).to_be_enabled()
+        page.locator("#material-id").fill("other_wall")
+        page.locator("#material-label").fill("改過名的硬牆")
+        _saved(page)
+        expect(page.locator("#editor-message")).to_contain_text("剛才那筆其實已經存成「hard_wall」，這次存到那一筆")
+        expect(page.locator("#material-id")).to_have_value("hard_wall")
+        assert watched.page_errors == []
+    saved = _materials(tmp_path)
+    assert set(saved) == {"hard_wall"}
+    assert saved["hard_wall"]["label"] == "改過名的硬牆"
+
+
+@pytest.mark.parametrize("how", ["dropped", "gone"])
+def test_l6_deleting_the_entry_open_in_the_editor_closes_it(tmp_path: Path, browser: Browser, how: str) -> None:
+    """Fable 審 L6：編輯器開著的正是要刪的那一筆。dropped：刪除斷線、重讀清單它已經不在；gone：別的分頁先刪了，這裡收到 404。
+    兩種都要跟刪除成功一樣把編輯器關掉（修前留著，再按儲存會把它建回來或撞錯）。"""
+
+    def dropped(route: Route) -> None:
+        assert route.fetch().ok                                          # 伺服器刪了
+        route.abort()                                                    # 回覆沒回來
+
+    def answer(dialog: Dialog) -> None:
+        dialog.accept()
+
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _hard_wall(page)
+        _saved(page)
+        expect(_user_row(page, "hard_wall")).to_contain_text("很硬的牆")
+        if how == "dropped":
+            page.route("**/api/materials/hard_wall/delete", dropped, times=1)
+        else:
+            assert page.request.post(f"{base}/api/materials/hard_wall/delete", data={}).ok   # 另一個分頁刪掉
+        page.on("dialog", answer)
+        _row(page, "fixed", "hard_wall", "delete")
+        expect(page.locator('.catalog-list [data-id="hard_wall"]')).to_have_count(0)
+        expect(page.locator("#editor")).to_be_hidden()
+        assert watched.page_errors == []
+    assert "hard_wall" not in _materials(tmp_path)
+
+
+def test_l7_a_list_error_whose_body_is_null_is_reported(tmp_path: Path, browser: Browser) -> None:
+    """Fable 審 L7：存好之後重讀清單收到 500、內文是 JSON 的 null；修前讀 null 的 error 丟例外，畫面卡在「儲存中…」。
+    要照「讀不到」講，存檔那一頭照講已儲存。"""
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        _hard_wall(page)
+        page.route("**/api/materials", lambda route: route.fulfill(status=500, content_type="application/json", body="null"),
+                   times=1)
+        page.locator("#save").click()
+        expect(page.locator("#list-state")).to_have_text("讀不到材料庫：500")
+        expect(page.locator("#editor-message")).to_contain_text("已儲存「很硬的牆」")
         assert watched.page_errors == []
     assert _materials(tmp_path)["hard_wall"]["label"] == "很硬的牆"

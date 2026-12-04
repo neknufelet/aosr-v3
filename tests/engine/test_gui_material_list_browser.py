@@ -387,3 +387,19 @@ def test_a36_groups_follow_layer_kinds_and_where_it_may_go(tmp_path: Path, brows
         assert material_row(page, "wool_single").evaluate(_HEADING) == "多孔（棉、布）"
         assert material_row(page, "p1_ceiling").evaluate(_HEADING) == "天花"
         assert watched.page_errors == []
+
+
+def test_l9_a_tunable_vpr_range_uses_the_plate_and_backing_words(tmp_path: Path, browser: Browser) -> None:
+    """Fable 審 L9：可調 VPR 那一列的可調範圍要跟分區頁、搜尋同一套字（鋼板的「板重」、「背襯厚」）；
+    修前照層種類的通用名寫成「薄板層面密度」「多孔層厚」。"""
+    vpr = _vpr()
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        assert page.request.put(f"{base}/api/materials/{vpr['id']}", data=vpr, headers={"If-None-Match": "*"}).ok
+        page.goto(f"{base}/materials")
+        limits = material_row(page, str(vpr["id"])).locator(".range")
+        expect(limits).to_contain_text("鋼板板重 7.85–23.55 kg/m²")
+        expect(limits).to_contain_text("背襯厚 60／80／100")
+        expect(limits).not_to_contain_text("薄板層")
+        expect(limits).not_to_contain_text("多孔層")
+        assert watched.page_errors == []
