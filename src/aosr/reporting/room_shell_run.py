@@ -171,6 +171,11 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
             "layer_names": order, "seconds": round(time.monotonic() - started, 1)}
 
 
+# 記憶體不夠（MemoryError）時印的那一句：網頁上沒有調粗網格的設定，做得到的是讓出記憶體或簡化模型。
+MEMORY_REFUSAL = ("這台電腦記憶體不夠算這一跑：先等別頁正在跑的計算算完、或把它停掉，再按一次「算低頻」；"
+                  "還是不夠就在 Rhino 裡拿掉不需要的小造型、簡化模型後重新上傳")
+
+
 def _keep_trace(out: Path) -> None:
     """沒算成時，完整的追蹤訊息（含程式庫的英文原文）寫進結果檔旁的 ``<結果檔同名>.trace.log``，給助理查錯；
     錯誤輸出只留給畫面的那一句（網頁把錯誤輸出最後幾行原樣顯示），以前寫在 runs/<代號>.stderr 的查錯資訊改住這裡。
@@ -198,6 +203,10 @@ def main(argv: list[str] | None = None) -> int:
         # （逐塊審主線第五步 R2-03、R2-04 協調方追加）。這是命令列給人看的輸出那一層。
         _keep_trace(args.out)
         print(exc, file=sys.stderr)
+        return 1
+    except MemoryError:
+        _keep_trace(args.out)
+        print(MEMORY_REFUSAL, file=sys.stderr)
         return 1
     except Exception:
         # 其餘的錯（程式庫丟的英文、程式自己的核對）使用者看不懂也改不了：換成一句通用的白話；原文寫進追蹤記錄檔。
