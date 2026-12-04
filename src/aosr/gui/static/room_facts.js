@@ -45,12 +45,22 @@ function rememberedView() {
     return document.querySelector(`#plan-views [data-view="${name}"]`) ? name : "room-3d";
   } catch { return "room-3d"; }
 }
-// 頂列右邊那一行：長 × 寬 × 高，跟設計稿一樣只寫數字。
+// 頂列右邊那一行：長 × 寬 × 高，跟設計稿一樣只寫數字。01 有一邊是範圍時那一邊寫範圍（「4–6」）：方案裡那一格只是
+// 範圍裡暫放的一個值，單寫它像是房間已經定了（老闆 12-04：右上角那一行不對）；搜房型時圖上換成搜出來的那一間，就寫那一間。
+const sizeText = (value) => String(+value.toFixed(2));
 function topRoomSize() {
+  const target = byId("top-room-size");
+  const searched = window.roomSearchShown?.();
+  if (searched) {
+    target.textContent = `${searched.label} ${["Lx", "Ly", "Lz"].map(key => sizeText(searched.room_m[key])).join(" × ")} m`;
+    return;
+  }
   const room = scheme?.scene?.room_m;
   const sizes = room ? [room.Lx, room.Ly, room.Lz] : [];
-  byId("top-room-size").textContent = sizes.every(Number.isFinite) && sizes.length
-    ? `${sizes.map(value => +value.toFixed(2)).join(" × ")} m` : "";
+  const spans = window.roomRanges?.() || {};
+  target.textContent = sizes.every(Number.isFinite) && sizes.length
+    ? `${["Lx", "Ly", "Lz"].map((key, i) => spans[key] ? `${sizeText(spans[key].low)}–${sizeText(spans[key].high)}` : sizeText(sizes[i])).join(" × ")} m`
+    : "";
 }
 
 // 房間、喇叭、主位、家具四行與姿勢：伺服器那一份（每次預覽回來都重畫）。
@@ -144,6 +154,7 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 });
 window.renderRoomFacts = renderRoomFacts;
+window.renderTopRoomSize = topRoomSize;
 window.renderRoomResult = renderRoomResult;
 window.renderRoomEditors = renderRoomEditors;
 })();
