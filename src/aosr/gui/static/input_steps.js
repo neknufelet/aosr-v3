@@ -23,14 +23,20 @@ function placeDocBar(step) {
   const home = step === "01" ? document.getElementById("step-next") : document.querySelector("#input-footer .bar-row");
   if (bar && home && bar.parentElement !== home) home.prepend(bar);
 }
-// 換到那一步：網址照著改（01 不寫 step，也拿掉 ?zones=，不然重新整理又打開「這間房貼什麼」）；
-// 01 藏著的時候畫的平面圖量不到寬度，回到 01 照同一份再畫一次（app.js 的 drawShownPlan）。
+// 換到那一步：網址照著改（01 不寫 step）；01 藏著的時候畫的平面圖量不到寬度，回到 01 照同一份再畫一次（app.js 的 drawShownPlan）。
+// 換到 03 以外那一步就拿掉 ?zones=（不然重新整理又打開「這間房貼什麼」），它指的那一份改記成 ?scheme=，重新整理還是那一份
+// （逐塊審主線第五步 Astra 5a L1：修前只有換回 01 才拿掉，到 04 再重新整理又回 03）。
 function showInputStep(step, {push = false} = {}) {
   if (!STEPS.includes(step)) return;
   document.body.dataset.step = step;
   placeDocBar(step);
   const url = new URL(location.href);
-  if (step === "01") { url.searchParams.delete("step"); url.searchParams.delete("zones"); } else url.searchParams.set("step", step);
+  const zones = url.searchParams.get("zones");
+  if (step !== "03" && zones !== null) {
+    if (!url.searchParams.has("scheme")) url.searchParams.set("scheme", zones);
+    url.searchParams.delete("zones");
+  }
+  if (step === "01") url.searchParams.delete("step"); else url.searchParams.set("step", step);
   if (url.href !== location.href) history[push ? "pushState" : "replaceState"](push ? null : history.state, "", url);
   markTop(step);
   window.renderCheckState?.();  // 限制只在 03 講（check_state.js）
