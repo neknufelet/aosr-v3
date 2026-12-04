@@ -452,9 +452,9 @@ def test_a_custom_window_set_on_03_is_an_opening_on_01(tmp_path: Path, browser: 
 
 def test_add_offers_my_own_windows_and_no_longer_the_3mm_glass(tmp_path: Path, browser: Browser) -> None:
     """老闆 12-04：自己做的「玻璃窗 10 mm」在 01「加哪一種」選不到，只剩內建三筆（含 3 mm 玻璃）；現在沒人用 3 mm 玻璃。
-    合成材料庫（考卷自編）兩扇窗與一扇門都列得到、3 mm 單層玻璃不列；選自己那一扇加上去，存進去的就是那一筆。"""
+    合成材料庫（考卷自編）兩扇窗與一扇門都列得到、3 mm 單層玻璃與設計器存的構造窗不列；選自己那一扇加上去，存進去的就是那一筆。"""
     _write(tmp_path, _room(ROOM))
-    entries = TypeAdapter(tuple[LibraryEntry, ...]).validate_python(SAMPLE_USER_ENTRIES)
+    entries = TypeAdapter(tuple[LibraryEntry, ...]).validate_python([*SAMPLE_USER_ENTRIES, _STUDIO_WINDOW])
     user_library_path(tmp_path).write_text(dump_user_library(entries), encoding="utf-8")
     mine = next(entry for entry in entries if entry.id == "side_window_glass_12mm_single")
     assert isinstance(mine, FixedEntry)
@@ -467,6 +467,8 @@ def test_add_offers_my_own_windows_and_no_longer_the_3mm_glass(tmp_path: Path, b
         offered = kinds.evaluate_all("options => options.map(option => option.value)")
         assert {"side_window_glass_12mm_single", "side_window_glass_table_upper", "hall_door_hollow_core", DOOR} <= set(offered)
         assert "glass_single_3mm" not in offered
+        # 設計器存的構造門窗不列：放上去沒記選了哪一筆，伺服器認不出它是門窗（Fable 審 #1631 高）。
+        assert "studio_window" not in offered
         editor.get_by_label("加在哪面牆").select_option(label="前牆")
         editor.get_by_label("加哪一種").select_option(mine.id)
         editor.locator("#initial-opening-add").click()

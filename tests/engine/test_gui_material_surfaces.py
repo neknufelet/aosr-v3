@@ -165,6 +165,8 @@ def test_a_typed_whole_surface_goes_where_its_name_says() -> None:
     door = entry.model_copy(update={"id": "exam_door", "label": "木門 實心"})
     ceiling = entry.model_copy(update={"id": "exam_board", "label": "天花 矽酸鈣板 平頂"})
     brick = entry.model_copy(update={"id": "exam_brick", "label": "窗下磚牆"})
+    hall = entry.model_copy(update={"id": "exam_hall", "label": "門廳牆面 實測"})
+    assert (placement(hall).group, placement(hall).surfaces) == ("surface_itself", WALL_GROUP)
     assert (placement(window).group, placement(window).surfaces) == ("door_window", WALLS)
     assert (placement(door).group, placement(door).surfaces) == ("door_window", WALLS)
     assert (placement(ceiling).group, placement(ceiling).surfaces) == ("surface_itself", ("ceiling",))

@@ -39,8 +39,8 @@ _CATALOG_FACES: Final[dict[str, tuple[str, ...]]] = {
     "door_wood_solid": WALLS, "glass_double_gap30": WALLS, "glass_single_3mm": WALLS,
 }
 # 使用者自己輸入的整面表（實測表、固定阻抗）：名字講門或玻璃窗的是門窗（只在四面牆、當開口），名字以「天花」開頭的只在天花。
-# 不拿單一個「窗」字認：「窗下磚牆」不是窗。
-_OPENING_WORDS: Final = re.compile(r"門|玻璃窗")
+# 不拿單一個「窗」字認：「窗下磚牆」不是窗；「門廳」「門口」「門檻」「門框」也不是門（Fable 審 #1631 低）。
+_OPENING_WORDS: Final = re.compile(r"玻璃窗|門(?![廳口檻框])")
 _DEMO_PREFIX: Final = "demo109"
 
 

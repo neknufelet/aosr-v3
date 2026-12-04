@@ -26,6 +26,7 @@ async function fetchHome() {
 // 存檔、另存、從範本開新的、算完之後叫：選單開著就馬上讀，收著就等下次打開。
 function refreshHome() {
   homeStale = true;
+  homeSeq += 1;  // 還在路上的那一次是存檔前的，回來不准把「舊了」記號清掉（Fable 審 #1631 低）
   if (!$("scheme-menu").hidden) return fetchHome();
 }
 window.addEventListener("DOMContentLoaded", fetchHome);
