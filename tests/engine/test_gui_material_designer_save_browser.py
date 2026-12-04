@@ -10,7 +10,7 @@ from tests.engine._construction_cases import construction
 from tests.engine._construction_gui_server import real_server
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_material_designer_browser import (
-    _add, _advanced, _designer, _fields, _list_row, _open_sample, _save, _stored, _tuning_sample,
+    _add, _advanced, _designer, _fields, _list_row, _open_sample, _save, _saving_done, _stored, _tuning_sample,
 )
 
 
@@ -280,7 +280,14 @@ def test_failed_kind_change_keeps_original_draft(tmp_path: Path, browser: Browse
         expect(page.get_by_role("switch")).not_to_be_checked()
         assert page.url == original_url
         assert set(_stored(page, base)) == ({"woven_sample", "woven_sample_copy"} if written else {"woven_sample"})
-        page.once("dialog", lambda dialog: dialog.accept())
+        page.on("dialog", lambda dialog: dialog.accept())
+        if not written:
+            # B02：換種類另存失敗後不知道複本有沒有寫進去，材料庫裡又沒有這一筆時，第一次按儲存先講清楚、不默默建
+            # （可能是別的分頁刪掉的）；照那一句再按一次才建成新的一筆。
+            page.get_by_role("button", name="儲存", exact=True).click()
+            _saving_done(page)
+            expect(page.locator("#save-message")).to_contain_text("要建成一筆新的就再按一次儲存")
+            assert set(_stored(page, base)) == {"woven_sample"}
         _save(page, "最佳化材料")
         entries = _stored(page, base)
         assert set(entries) == {"woven_sample", "woven_sample_copy"}
