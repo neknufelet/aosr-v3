@@ -37,4 +37,5 @@ def test_refine_after_a_turned_search_is_not_pinned_by_the_baseline(tmp_path: Pa
     _, ledger = RefineLedger.read(store.refine_ledger_path)
     outcomes = {row.trial_number: row.outcome for row in ledger}
     assert outcomes[None] == "not_comparable", (outcomes, status.message)
-    assert status.refine.best is not None and outcomes[status.refine.best] == "scored", (status.refine, outcomes)
+    best = status.refine.best
+    assert isinstance(best, int) and outcomes[best] == "scored", (status.refine, outcomes)
