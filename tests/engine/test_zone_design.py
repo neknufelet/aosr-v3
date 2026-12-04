@@ -293,6 +293,8 @@ def test_a_design_saved_alone_and_cut_off_before_its_places_reads_back_as_one_ve
     （OSError），或行程在那一下停掉（SystemExit：不走任何收尾），重開網頁之後兩份要是同一次存的：都是原本的，或都是這次的。
     修前做法已經換成新的、位置還是舊的（之後讀的人照舊位置判，新做法被當成移過的區拿掉）。
     方案先在別處重切過（天花板兩區對調，做法寫到的 r0_c0 沒動），這一次的位置跟原本的不同，看得出哪一份換了。"""
+    for folder in ("schemes", "designs"):
+        (tmp_path / folder).mkdir()
     _write_scheme(tmp_path, rectangle_document())
     write_design(tmp_path, DesignSettings.model_validate(_design({"ceiling": {"r0_c0": {"mode": "search"}}})),
                  Scheme.model_validate(rectangle_document() | {"scheme_id": NAME}))

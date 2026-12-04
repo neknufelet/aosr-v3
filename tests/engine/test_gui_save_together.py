@@ -371,6 +371,7 @@ def test_a_save_cut_off_between_files_reads_back_as_one_version_after_a_restart(
     天花板兩區對調位置、房間深度上限改了：三份的內容都跟原本的不同，看得出哪一份換了。"""
     path = tmp_path / "schemes" / f"{NAME}.json"
     path.parent.mkdir(parents=True)
+    (tmp_path / "designs").mkdir()
     old = Scheme.model_validate(rectangle_document() | {"scheme_id": NAME})
     path.write_text(old.model_dump_json(), encoding="utf-8")
     zones = {"ceiling": {"r1_c1": {"mode": "search"}}}
