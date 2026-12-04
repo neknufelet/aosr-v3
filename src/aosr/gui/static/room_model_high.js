@@ -217,10 +217,19 @@
   }
   new MutationObserver(() => { $("run-high").disabled = !($("model").dataset.ok === "true" && $("model").dataset.id) || timer !== null; })
     .observe($("model"), {attributes: true, attributeFilter: ["data-id", "data-ok"]});
-  $("file").addEventListener("change", () => {
+  // 換了房（新檔讀成功，room_model.js 發 room-model-shown）才放掉舊結果；讀檔失敗、舊房照舊留著（逐塊審主線第五步 Astra 5-03）。
+  document.addEventListener("room-model-shown", () => {
     generation += 1; stop(); result = null;
-    delete $("model").dataset.id; delete $("model").dataset.ok;
-    $("high").hidden = true; $("high-body").hidden = true; $("run-high").disabled = true;
+    $("high").hidden = true; $("high-body").hidden = true;
+    $("run-high").disabled = !($("model").dataset.ok === "true" && $("model").dataset.id);
+  });
+  // 改了材料：還在算或已畫的高音是上一組材料的，放掉、說一句（Astra 5-01）。
+  document.addEventListener("room-model-materials", () => {
+    const had = timer !== null || !$("high-body").hidden;
+    generation += 1; stop(); result = null;
+    $("high-body").hidden = true;
+    $("run-high").disabled = !($("model").dataset.ok === "true" && $("model").dataset.id);
+    if (had) $("high-state").textContent = "材料改了，按「算高音」重算";
   });
   $("run-high").addEventListener("click", async () => {
     const forModel = $("model").dataset.id, materials = Object.create(null), mine = ++generation;

@@ -84,7 +84,7 @@ def trial_solve() -> None:
 
 
 class GPUFullSolver(FullSolver):
-    """沿用 FullSolver.system；每頻一次分解，全部喇叭以雙精度殘差通過才交回。"""
+    """沿用 FullSolver.system；每頻一次分解，至少一次雙精度殘差修正、全部喇叭以雙精度殘差通過才交回。"""
 
     def __init__(self, operators: FullOperators, *, max_relative_residual: float,
                  factor_factory: FactorFactory | None = None) -> None:
@@ -137,11 +137,14 @@ class GPUFullSolver(FullSolver):
             for name, residual in zip(self._operators.sources, residuals, strict=True):
                 if not math.isfinite(residual) or (steps == MAX_REFINEMENT_STEPS and residual > self._limit):
                     raise RuntimeError(f"完整解殘差失常：{frequency_hz} Hz、喇叭 {name}、相對殘差 {residual}")
-            if all(residual <= self._limit for residual in residuals):
+            # 第一次單精度解殘差已在上限內也不收（3c 1）：接近共振時單精度把負載的小量捨掉，殘差很小、座位聲壓卻差好幾倍；
+            # 至少做一次雙精度殘差修正才收。
+            if steps > 0 and all(residual <= self._limit for residual in residuals):
                 self.refinement_steps.append(steps)
                 return np.asarray(solution.T, dtype=np.complex128)
             residual_vector = loads - np.asarray(system @ solution, dtype=np.complex128)
             scale = float(np.max(np.abs(residual_vector)))
-            factor.reset_operands(b=np.asfortranarray((residual_vector / scale).astype(np.complex64)))
-            solution = solution + scale * np.asarray(factor.solve(), dtype=np.complex128)
+            if scale > 0.0:  # 殘差剛好是零（已是精確解）時修正量就是零，不除零
+                factor.reset_operands(b=np.asfortranarray((residual_vector / scale).astype(np.complex64)))
+                solution = solution + scale * np.asarray(factor.solve(), dtype=np.complex128)
         raise RuntimeError("完整解修正未收斂")

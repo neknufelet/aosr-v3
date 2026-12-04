@@ -313,7 +313,9 @@ def test_the_stage_three_preview_shows_the_range_the_zone_uses(tmp_path: Path, b
     """z3 改範圍（48K 棉 5～10、空腔 0～15；24K 棉 10～20）套用、按「開始挑材料」：第三階段頁房間圖點那一區，右欄那張卡的「範圍」
     一種一行「48K 玻璃棉…：棉 5～10 cm、空腔 0～15 cm」「24K 玻璃棉…：棉 10～20 cm」（不調空腔的不寫空腔）；
     沒寫範圍的區沒有這一行（截一張：第三階段預覽）。"""
-    _prepare(tmp_path, _design())
+    # 範例方案前牆 z1 是貼在原牆上的構造、這份設計卻交給搜尋：引擎建起跑配置時拒收。逐塊審主線第五步 agy 5B-05 起左右對稱
+    # 開著時開跑計畫照實拒（修前默默拆掉綁定、開到第三階段頁）；這一題要看的是範圍那一行，不核綁定，對稱關掉。
+    _prepare(tmp_path, {**_design(), "left_right_symmetry": "off"})
     with serve_gradient(tmp_path, FakeLauncher()) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)

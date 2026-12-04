@@ -1,0 +1,78 @@
+"""分區頁與開跑共用的材料組：一場的搜尋設定、固定材料與顯示名（:class:`DepthTargets`），一區准用清單換成引擎的目標，
+每一組在深度上限下的判決。從 ``zone_limits`` 拆出來（那一支檔有行數上限），判法不變。"""
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, fixed_target
+from aosr.gradient.depth_fit import TargetFit, ZoneRange, fixed_fit, target_fit
+from aosr.gui.zone_construction import OriginalReader
+from aosr.materials.library import catalog_stand_in
+
+
+@dataclass(frozen=True)
+class DepthTargets:
+    """判一區准用材料組放不放得進上限要的三樣：這一場的搜尋設定（家族，含使用者可最佳化材料）、固定材料（代號 → 材料，
+    內建構造與使用者固定材料）與顯示名（代號 → 材料庫的名字，沒有就照代號）。"""
+
+    settings: MaterialGradientSettings
+    fixed: Mapping[str, object]
+    labels: Mapping[str, str]
+    standalone_constructions: frozenset[str] = frozenset()
+    wall_dependent: frozenset[str] = frozenset()
+    read_original: OriginalReader | None = None
+    legacy_replacements: frozenset[str] = frozenset()
+    # 這一份是接了整個材料庫的（網頁那一份）：清單裡它不認識的代號才確定是材料庫裡沒有的。只有內建那一份時
+    # （命令列、考卷）使用者的材料本來就不在裡面，那幾筆照開跑那邊的代號清單判（``gradient_plan._targets``）。
+    whole_library: bool = False
+
+    def label(self, identifier: str) -> str:
+        return self.labels.get(identifier, identifier)
+
+
+def catalog_fixed_fit(target: str, material: object, cap: float) -> TargetFit:
+    """``depth_fit.fixed_fit`` 加一條：型錄表面（底構造只是補值用的 1 mm 空氣，不是施工構造）有上限時看不出多深，
+    跟背後那一條路（第二步高 2-05）同一個判法（逐塊審主線第五步 Astra 5-02：修前照 1 mm 量，雙層石膏板牆過得了 2 cm 上限）。
+    加在這一層、不改 ``depth_fit``：那一支在固定材料核對的程式身分裡，改了每一筆固定候選都要重核。"""
+    if math.isfinite(cap) and catalog_stand_in(material):
+        return TargetFit(target, False, "fixed_not_comparable", None, "case")
+    return fixed_fit(target, material, cap)
+
+
+def default_candidates(targets: DepthTargets) -> tuple[str, ...]:
+    return (*(family.id for family in targets.settings.family), NONE_TARGET)
+
+
+def unknown_codes(allowed: Sequence[str] | None, targets: DepthTargets) -> list[str]:
+    """准用清單裡材料庫找不到的代號（刪了、或從沒有過）：不是不貼、不是可最佳化材料、也不是固定材料（要接原牆的構造另有一句紅）。"""
+    families = {family.id for family in targets.settings.family}
+    return [item for item in dict.fromkeys(allowed or ())
+            if item != NONE_TARGET and item not in families and item not in targets.fixed and item not in targets.wall_dependent]
+
+
+def zone_targets(allowed: Sequence[str] | None, targets: DepthTargets) -> tuple[str, ...]:
+    """一區可選的目標（引擎的寫法：家族代號、``fixed:<代號>``、none）：沒寫清單是全部家族加不貼。清單裡不認識的代號
+    跳過、其餘照判（逐塊審主線第五步 agy 5B-04：修前整區回 None，深度判決全部跳過）；那幾筆由 :func:`unknown_codes`
+    在分區頁與開跑標紅。"""
+    families = {family.id for family in targets.settings.family}
+    if allowed is None:
+        return default_candidates(targets)
+    found: list[str] = []
+    for item in allowed:
+        if item == NONE_TARGET or item in families:
+            found.append(item)
+        elif item in targets.fixed:
+            found.append(fixed_target(item))
+    return tuple(found)
+
+
+def target_fits(allowed: Sequence[str] | None, cap: float, targets: DepthTargets,
+                ranges: Mapping[str, ZoneRange] | None = None) -> tuple[TargetFit, ...]:
+    """一區每一個材料組（不含不貼）在上限 ``cap`` 下的判決；清單裡不認識的代號不判（:func:`zone_targets`）。
+    ``ranges`` 是這一區核過的可調範圍（``zone_limits.zone_range_problems`` 回的）：有範圍的組照收窄後的判。"""
+    listed = zone_targets(allowed, targets)
+    fixed = {fixed_target(key): material for key, material in targets.fixed.items()}
+    return tuple(catalog_fixed_fit(target, fixed[target], cap) if target in fixed else target_fit(target, cap, targets.settings, fixed, ranges)
+                 for target in listed if target != NONE_TARGET)
