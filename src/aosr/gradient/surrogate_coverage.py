@@ -386,8 +386,9 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
                      min_cavity_m: float) -> list[str]:
     """一份固定構造對上它家族訓練過的盒子：每層棉厚、空腔，加上棉＋空腔的總深度不超過訓練時的上限
     （訓練照同一條「厚度＋空腔不超過上限」抽樣，盒子不是整塊長方形；Fable 審第二包 B1、B2）。
-    比這一場匯出下限淺的空氣層匯出時拿掉（:func:`_cavities` 同一條）：一層都沒留下的就是沒有空氣層的構造（空腔 0），
-    要訓練見過沒有空氣層的構造；留下的每一層要在訓練真的留下的空腔範圍裡。"""
+    固定面每一步放的是完整成品（:func:`aosr.gradient.fixed_surfaces.fixed_materials`），比匯出下限淺的空氣層也照樣在
+    （3a 替-06：修前照匯出規則先拿掉、按裸棉放行）：一層空氣都沒有的才是沒有空氣層的構造（空腔 0），要訓練見過沒有空氣層的
+    構造；每一層空氣都要在訓練真的留下的空腔範圍裡。"""
     wool, gaps = _wool_and_cavities(layers)
 
     def thick(places: Sequence[int]) -> list[float]:
@@ -396,7 +397,7 @@ def _preset_problems(preset_id: str, layers: Sequence[Mapping[str, object]], see
     problems = [f"固定面的構造 {preset_id} 的棉厚 {value:g} m 超出訓練過的 {list(seen.thickness_m)}"
                 for value in thick(() if wool is None else (wool,)) if not seen.thickness_m[0] <= value <= seen.thickness_m[1]]
     cavities = thick(gaps)
-    kept = [value for value in cavities if value >= min_cavity_m]
+    kept = cavities
     if not kept and not _seen_bare(seen, min_cavity_m):
         trained = f"訓練過的空腔 {list(seen.cavity_m)}" if seen.cavity_m is not None else "訓練沒留下空氣層"
         problems.append(f"固定面的構造 {preset_id} 的空腔 0 m（沒有空氣層），替身沒訓練過沒有空氣層的構造（{trained}）")
