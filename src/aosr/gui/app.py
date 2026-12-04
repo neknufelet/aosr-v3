@@ -46,7 +46,7 @@ from aosr.gui.search_best import BestCache, build_best_view
 from aosr.gui.home_view import home_routes
 from aosr.gui.room_model import RoomModels, room_model_routes
 from aosr.gui.room_model_high import RoomModelHigh, room_model_high_routes
-from aosr.gui.labels import RESULT_WAITING_TEXT, label_tables
+from aosr.gui.labels import RESULT_SCHEME_CHANGED_TEXT, RESULT_WAITING_TEXT, label_tables
 from aosr.gui.material_curves import material_curve_routes, range_check
 from aosr.gui.material_editor import material_routes
 from aosr.gui.params_view import params_routes
@@ -727,6 +727,16 @@ class GuiHandlers:
         except OSError as exc:
             return _bad(exc, 404)
 
+    async def result_scheme_note(self, request: Request) -> Response:
+        """回 01 之前核一次：現在存著的同名方案還是不是算這份結果的那一版（審查 4a 21）；比法同結果清單那一格。"""
+        try:
+            scheme = await run_in_threadpool(scheme_snapshot, self._result_path(request.path_params["run_id"]))
+        except (ValueError, OSError) as exc:
+            return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
+        saved = await run_in_threadpool(self._saved_scheme, scheme.scheme_id)
+        changed = saved is not None and saved != scheme.model_dump(mode="json")
+        return JSONResponse({"back_note": RESULT_SCHEME_CHANGED_TEXT.format(name=scheme.scheme_id) if changed else ""})
+
     async def result_modal(self, request: Request) -> Response:
         if self._server_stale():
             return self._updated_response()
@@ -927,6 +937,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/compare/{a}/{b}/export/{kind}", handlers.compare_item),
         Route("/api/results/{run_id}", handlers.result_item),
         Route("/api/results/{run_id}/modal", handlers.result_modal, methods=["GET", "POST"]),
+        Route("/api/results/{run_id}/scheme-note", handlers.result_scheme_note),
         Route("/api/modal-jobs/{run_id}", handlers.modal_job),
         Route("/api/modal-jobs/{run_id}/stop", handlers.modal_job, methods=["POST"]),
         Route("/api/results/{run_id}/rerun", handlers.rerun_result, methods=["POST"]), *result_views_routes(handlers.data_dir),

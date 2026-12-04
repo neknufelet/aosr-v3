@@ -321,6 +321,19 @@ function rerunStarted(target, data) {
   link.href = "/";
   target.replaceChildren(`已開始重算${wait}。\n計算進度和算好的新結果都在方案輸入頁看（新結果會列在「結果清單」）；這一頁不會自己換成新結果。`, link);
 }
+// 「回 01 改方案」按下去先問伺服器：現在存著的同名方案還是不是算這份結果的那一版（另一個分頁可能封存後另建了同名）。
+// 不是就先說清楚、留在這一頁，再按一次才去；問不到就照常去（審查 4a 21）。
+let backNoted = false;
+async function backToInput(event) {
+  if (backNoted || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  const target = event.currentTarget.href;
+  const data = await fetch(`/api/results/${resultId}/scheme-note`).then((response) => response.json()).catch(() => ({}));
+  if (!data.back_note) { location.href = target; return; }
+  backNoted = true;
+  $("back-note").hidden = false; $("back-note").textContent = data.back_note;
+}
+window.addEventListener("DOMContentLoaded", () => $("back-to-input").addEventListener("click", backToInput));
 function showRejection(response, data) {
   if (data.server_notice) {
     $("server-notice").hidden = false;
