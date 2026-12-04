@@ -241,9 +241,12 @@ def test_cli_single_and_compare_details(saved: SchemeResult, capsys: pytest.Capt
 
 
 def test_comparison_uses_same_rule_for_low_frequency_costs_and_split_tables(saved: SchemeResult) -> None:
-    other = measured(_renamed(saved, "other"), speaker(ZEROS, {name: ZEROS + 6.0 for name in DIRECTIONS}))
+    # 兩份都用同一條 48 點軸、同兩支喇叭量（存檔那一份是 24 點軸：量法不同就分表，見下面最後一段；第六步 6-01）。
+    flat = measured(saved, *(speaker(ZEROS, speaker_id=side) for side in ("left", "right")))
+    other = measured(_renamed(saved, "other"),
+                     *(speaker(ZEROS, {name: ZEROS + 6.0 for name in DIRECTIONS}, speaker_id=side) for side in ("left", "right")))
     changed = low_frequency(other)
-    for pair, better in (((saved, other), "a"), ((other, saved), "b")):
+    for pair, better in (((flat, other), "a"), ((other, flat), "b")):
         view = _view(pair)
         row = next(item for item in view.categories if item.category == LF.value)
         assert row.better == better
@@ -256,7 +259,12 @@ def test_comparison_uses_same_rule_for_low_frequency_costs_and_split_tables(save
     versioned = changed.model_copy(update={"evaluator_version": changed.evaluator_version + ".other"})
     split = other.model_copy(update={"candidate": other.candidate.model_copy(update={"evaluations": tuple(
         versioned if item.category is LF else item for item in other.candidate.evaluations)})})
-    view = _view((saved, split))
+    view = _view((flat, split))
+    row = next(item for item in view.categories if item.category == LF.value)
+    assert not view.table.same_table
+    assert not row.better and "評分條件不同" in row.comparison_text
+    # 每八度 24 點（存檔那一份）對 48 點：量法不同，不准直接比（修前同一把尺，6-01）。
+    view = _view((saved, other))
     row = next(item for item in view.categories if item.category == LF.value)
     assert not view.table.same_table
     assert not row.better and "評分條件不同" in row.comparison_text
