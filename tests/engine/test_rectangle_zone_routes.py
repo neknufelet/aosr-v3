@@ -43,13 +43,12 @@ def test_calculating_and_display_entries_refuse_rectangles(tmp_path: Path, entry
 
 
 def test_existing_whole_construction_guards_also_refuse_rectangles() -> None:
-    """模態與第一階段原本整份拒收構造，保持原界線。"""
+    """模態原本整份拒收構造，保持原界線；第一階段改收（老闆 12-04：用這間房自己的牆，門窗是矩形分區）。"""
     scheme = Scheme.model_validate(rectangle_document())
     assert scheme_scope_reason(scheme) == "construction_walls"
     assert key_from_scheme(scheme) is None
     scheme = scheme.model_copy(update={"source_model": "omnidirectional", "furniture": None})
-    with pytest.raises(ValueError, match="第一階段不收牆面分區"):
-        check_stage_one_prerequisites(scheme)
+    check_stage_one_prerequisites(scheme)
 
 
 def test_web_python_load_reads_rectangle_file_with_every_zone(tmp_path: Path) -> None:
@@ -64,8 +63,9 @@ def test_web_python_load_reads_rectangle_file_with_every_zone(tmp_path: Path) ->
     assert _last_impedance(zones["ceiling"][-1].model_dump(mode="json")) == LAST_IMPEDANCE
 
 
-def test_stage_two_search_keeps_every_zone_and_stage_one_refuses_before_creating_folder(tmp_path: Path) -> None:
-    """第二階段（擺位）牆面材料固定：分區方案原樣寫進搜尋資料夾、重開讀回最後一區也在；第一階段建資料夾時就拒收、不留資料夾。"""
+def test_stage_two_and_stage_one_searches_keep_every_zone(tmp_path: Path) -> None:
+    """第二階段（擺位）牆面材料固定：分區方案原樣寫進搜尋資料夾、重開讀回最後一區也在；第一階段也一樣收
+    （老闆 12-04：用這間房自己的牆，門窗是矩形分區；以前建資料夾時就拒收）。"""
     from aosr.search.settings import SearchSettings
     from aosr.search.stage_one_run import resume_stage_one_search, start_stage_one_search
     from aosr.search.store import SearchIdentity, SearchStore
@@ -82,14 +82,14 @@ def test_stage_two_search_keeps_every_zone_and_stage_one_refuses_before_creating
             entry(created, compute=lambda jobs, workers: iter(()), probe=lambda: created.identity,
                   registry_path=tmp_path / "registry", run_date=date(2026, 11, 30), engine_version="test")
     assert not created.status_path.exists() and not created.ledger_path.exists()
-    scheme = Scheme.model_validate(document)
+    scheme = Scheme.model_validate(document | {"source_model": "omnidirectional"})
     stage_one = SearchSettings.model_validate(settings_document() | {"purpose": scheme.purpose,
                                                                      "stage": "stage_one_fem_only"})
-    with pytest.raises(report_surfaces.RectangleZonesUnsupported, match="ceiling.*分區還不支援這一頁／這一路"):
-        SearchStore.create(tmp_path / "stage-one", project=scheme, settings=stage_one,
-                           identity=SearchIdentity("phys-test", "program-test", purpose_settings(scheme.purpose)),
-                           versions={"python": "test", "numpy": "test", "optuna": "test"})
-    assert not (tmp_path / "stage-one").exists()
+    store = SearchStore.create(tmp_path / "stage-one", project=scheme, settings=stage_one,
+                               identity=SearchIdentity("phys-test", "program-test", purpose_settings(scheme.purpose)),
+                               versions={"python": "test", "numpy": "test", "optuna": "test"})
+    zones = SearchStore.open(store.path).project.scene.surface_zones_by_wall or {}
+    assert [zone.model_dump(mode="json") for zone in zones["ceiling"]] == _scene_zones(document)["ceiling"]
 
 
 # 第二階段那兩題每面牆給不同的阻抗，存進去兩面牆對調就紅（#1423 審查）；第一階段只收六面同值，那一題照參考方案。
@@ -157,9 +157,9 @@ def test_whole_wall_scheme_enters_stage_folder_unchanged(tmp_path: Path, stage: 
 @pytest.mark.parametrize("stage", [None, "stage_one_fem_only"], ids=["stage-two", "stage-one"])
 def test_whole_wall_constants_fold_only_without_scattering(tmp_path: Path, case: str, stage: str | None) -> None:
     """說明裡「全是固定阻抗的整面分區就收回六面阻抗欄」的兩個前提各釘一題、各送兩個階段（#1423 審查第 5 條）：
-    - scattered：分區附了散射係數就不折（折了會丟那一格），分區照原樣進第二階段資料夾，第一階段拒收（不收分區）；
-    - distinct：沒附散射、六面不同值照折成六個數字，第二階段收、第一階段拒收（要六面同值）。
-    兩案都改成全向聲源，第一階段拒收的理由只會是牆面那一條。"""
+    - scattered：分區附了散射係數就不折（折了會丟那一格），分區照原樣進資料夾；
+    - distinct：沒附散射、六面不同值照折成六個數字。
+    兩個階段一樣收（老闆 12-04：第一階段用這間房自己的牆，不再要六面同值、不再拒收分區）；兩案都改成全向聲源。"""
     from aosr.search.settings import SearchSettings
     from aosr.search.store import SearchIdentity, SearchStore
     from tests.engine._search_store_cases import purpose_settings, settings_document
@@ -182,10 +182,6 @@ def test_whole_wall_constants_fold_only_without_scattering(tmp_path: Path, case:
                                   identity=SearchIdentity("phys-test", "program-test", purpose_settings(scheme.purpose)),
                                   versions={"python": "test", "numpy": "test", "optuna": "test"})
 
-    if stage is not None:
-        with pytest.raises(ValueError, match="不收牆面分區" if case == "scattered" else "六面必須使用同一個"):
-            create()
-        return
     scene = cast(dict[str, object], SearchStore.open(create().path).project.model_dump(mode="json")["scene"])
     if case == "scattered":
         assert scene.get("impedance_pa_s_per_m_by_wall") is None and _scene_zones({"scene": scene}) == _scene_zones(raw)
