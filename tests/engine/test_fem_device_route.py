@@ -24,6 +24,7 @@ from aosr.geometry.room_shell import RoomShell
 from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
 from aosr.physics import fem_helmholtz as fem
 from aosr.physics import fem_sweep
+from aosr.physics import fem_sweep_systems as sweep_systems
 from aosr.physics.fem_shell import ShellOperators, assemble_shell_operators, solve_shell_responses, solve_shell_responses_many
 from aosr.physics.fem_sweep import FemDeviceUnavailable, GpuSweep, relative_residual
 from aosr.runtime import FEM_CPU_CORES_VAR, FEM_DEVICE_VAR, FemCompute
@@ -39,6 +40,9 @@ from tests.engine.test_three_lane_reports_batch import (
 LIMIT = load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
 TARGET = contract_value("fem_gpu_refinement_target")
 FREQUENCIES = (40.0, 80.0, 160.0)
+
+# 掃描迴圈兩支：原本的 fem_helmholtz 與照抄、只換組矩陣的 fem_sweep_systems（#1672）。
+SWEEPS = ("fem_helmholtz", "fem_sweep_systems")
 
 
 def _factories() -> tuple[list[SingleFactor], Callable[[csr_matrix[np.complex64], NDArray[np.complex64]], SingleFactor]]:
@@ -142,8 +146,9 @@ def test_gpu_sweep_fails_instead_of_returning_a_bad_answer(factor: type[SingleFa
         sweep.close()
 
 
+@pytest.mark.parametrize("sweep", SWEEPS)
 def test_gpu_unavailable_is_an_error_not_a_cpu_fallback(operators: fem.P2Operators,
-                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+                                                       monkeypatch: pytest.MonkeyPatch, sweep: str) -> None:
     """顯卡建不起來（驅動、套件、記憶體）與沒登記分解器都報 FemDeviceUnavailable；處理器那一支一次都不准碰。"""
     def broken(a: csr_matrix[np.complex64], b: NDArray[np.complex64]) -> SingleFactor:
         raise OSError("libcudss.so: cannot open shared object file")
@@ -158,24 +163,27 @@ def test_gpu_unavailable_is_an_error_not_a_cpu_fallback(operators: fem.P2Operato
     for factory in (broken, None):
         _use_gpu(monkeypatch, factory)
         with pytest.raises(FemDeviceUnavailable, match="顯卡不能用"):
-            _responses(operators)
+            _responses(operators, sweep)
 
 
 # ---- 四條迴圈接上顯卡路線 ----
 
-def _responses(ops: fem.P2Operators) -> dict[tuple[str, str], NDArray[np.complex128]]:
-    return fem.solve_frequency_responses_many(
+def _responses(ops: fem.P2Operators, sweep: str) -> dict[tuple[str, str], NDArray[np.complex128]]:
+    """照抄的那一支（#1672 起找房型與自訂房間的分片走它）與原本那一支都考。"""
+    solve = fem.solve_frequency_responses_many if sweep == "fem_helmholtz" else sweep_systems.solve_frequency_responses_many
+    return solve(
         ops, right_hand_sides={name: fem.point_source_load(ops, point) for name, point in FEM_SOURCES.items()},
         receivers=FEM_RECEIVERS, frequencies_hz=FREQUENCIES, wall_impedances=WALLS,
         density_kg_m3=DENSITY, sound_speed_m_s=SOUND_SPEED)
 
 
+@pytest.mark.parametrize("sweep", SWEEPS)
 def test_helmholtz_gpu_route_matches_the_cpu_answer(operators: fem.P2Operators,
-                                                    monkeypatch: pytest.MonkeyPatch) -> None:
-    cpu = _responses(operators)
+                                                    monkeypatch: pytest.MonkeyPatch, sweep: str) -> None:
+    cpu = _responses(operators, sweep)
     made, factory = _factories()
     _use_gpu(monkeypatch, factory)
-    gpu = _responses(operators)
+    gpu = _responses(operators, sweep)
     assert set(gpu) == set(cpu)
     for pair, values in cpu.items():
         # 兩邊都把殘差修到同一個上限以下：聲壓差只剩那個量級（乘上條件數），比聽得出的差小好幾個數量級。
@@ -253,6 +261,7 @@ def test_search_parent_lays_out_slices_by_device(tmp_path: Path, fem_compute: Fe
     for row in records:
         assert (row["env"][FEM_DEVICE_VAR], row["env"][FEM_CPU_CORES_VAR]) == child
         assert row["env"]["OMP_NUM_THREADS"] == "1"
+        assert row["gpu_slots"] == 1  # 找擺位那一段一個位子，命令列不寫（跟以前一樣）
     # 同時活著的分片不超過裝置允許的支數（顯卡一支、處理器照核心數）。
     spans = sorted((row["start"], row.get("end", row["start"])) for row in records)
     for index, (start, _end) in enumerate(spans):
@@ -267,7 +276,6 @@ def test_room_search_runs_as_many_gpu_slices_at_once_as_the_table_allows(tmp_pat
     """#1672（老闆 12-05 准）：找房型那一段照規定表准幾支上卡就同時開幾片。正式是三支；這裡把那一格換成兩支、給三組場景，
     看得出上限：同時活著的最多兩片、真的有兩片一起跑，子行程拿到位子數。找擺位那一段沒寫，照舊一次一片（上面那一題）。"""
     from aosr.config.compute_devices import stage_gpu_processes
-    from aosr.reporting.fem_devices import GPU_SLOTS_VAR
     from tests.engine.test_search_worker import setup_worker
     from tests.engine.test_search_worker_fem import slice_events
 
@@ -281,7 +289,7 @@ def test_room_search_runs_as_many_gpu_slices_at_once_as_the_table_allows(tmp_pat
     monkeypatch.setattr(worker, "_card_processes", lambda: 2)  # 規定表那一格換成兩支，三組場景才看得出上限
     list(worker(jobs, 6))
     records = slice_events(tmp_path)
-    assert len(records) == 3 and all(row["env"][GPU_SLOTS_VAR] == "2" for row in records)
+    assert len(records) == 3 and all(row["gpu_slots"] == 2 for row in records)
     spans = sorted((row["start"], row["end"]) for row in records)
     alive = [sum(1 for begin, end in spans if begin <= start < end) for start, _ in spans]
     assert max(alive) == 2, alive
@@ -294,11 +302,9 @@ def test_gpu_slots_give_each_process_its_own_card_lock(tmp_path: Path, monkeypat
     from aosr.reporting import fem_devices
 
     base = f"aosr-fem-gpu-{os.getuid()}"
-    monkeypatch.delenv(fem_devices.GPU_SLOTS_VAR, raising=False)
     monkeypatch.setattr(fem_devices, "_RESERVED", [])
     assert fem_devices.gpu_lock_path(directory=tmp_path) == tmp_path / f"{base}.lock"
     assert fem_devices._RESERVED == []  # 只有一個位子就不佔
-    monkeypatch.setenv(fem_devices.GPU_SLOTS_VAR, "2")
     others = []
     for slot in (0, 1):  # 別支行程先佔走的位子（同一行程另開一份也互斥）
         handle = (tmp_path / f"{base}.slot{slot}").open("a", encoding="utf-8")
@@ -306,16 +312,15 @@ def test_gpu_slots_give_each_process_its_own_card_lock(tmp_path: Path, monkeypat
         others.append(handle)
         expected = tmp_path / (f"{base}-1.lock" if slot == 0 else f"{base}.lock")
         monkeypatch.setattr(fem_devices, "_RESERVED", [])
-        assert fem_devices.gpu_lock_path(directory=tmp_path) == expected
+        assert fem_devices.gpu_lock_path(slots=2, directory=tmp_path) == expected
         if slot == 0:
-            assert fem_devices.gpu_lock_path(directory=tmp_path) == expected  # 同一支行程只挑一次
+            assert fem_devices.gpu_lock_path(slots=2, directory=tmp_path) == expected  # 同一支行程只挑一次
             fem_devices._RESERVED[0][0].close()
     for handle in others:
         handle.close()
     monkeypatch.setattr(fem_devices, "_RESERVED", [])
-    monkeypatch.setenv(fem_devices.GPU_SLOTS_VAR, "zero")
-    with pytest.raises(ValueError, match="顯卡位子數看不懂"):
-        fem_devices.gpu_lock_path(directory=tmp_path)
+    with pytest.raises(ValueError, match="顯卡位子數至少一個"):
+        fem_devices.gpu_lock_path(slots=0, directory=tmp_path)
 
 
 def test_search_parent_refuses_a_one_core_layout(tmp_path: Path) -> None:
@@ -362,7 +367,7 @@ def test_fem_slice_reports_gpu_unavailable_and_writes_nothing(tmp_path: Path, mo
     monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("gpu", 6))
     monkeypatch.setattr(fem_full_gpu, "nvmath_factor", no_device)
     from aosr.reporting import fem_devices
-    monkeypatch.setattr(fem_devices, "gpu_lock_path", lambda: tmp_path / "gpu.lock")  # 不碰這台機器真的顯卡鎖
+    monkeypatch.setattr(fem_devices, "gpu_lock_path", lambda slots: tmp_path / "gpu.lock")  # 不碰這台機器真的顯卡鎖
     monkeypatch.setattr(fem_sweep._GpuFactory, "factory", None)
     monkeypatch.setattr(fem_sweep._GpuFactory, "max_relative_residual", None)
     monkeypatch.setattr(fem_sweep._GpuFactory, "refinement_target", None)
