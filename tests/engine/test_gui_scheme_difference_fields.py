@@ -443,3 +443,19 @@ def _measured_surface_fields(document: dict[str, Json],
         assert {row.path for row in rows} == {f'scene.{NEW}.floor'}, name
     names = set(cases) | {f'base_assembly.layers[].{name}' for name in _facing_fields(data, (*prefix, 'base_assembly', 'layers'))}
     return {f'scene.{NEW}[][].material.{name}' for name in names}
+
+
+def test_zone_scattering_that_differs_past_six_digits_still_shows_up() -> None:
+    """審查 4a 16：同一區的散射係數只差在小數第 8 位（0.12345671 對 0.12345672），另外左喇叭挪 0.1 公尺：
+    差異列要列出那一區的散射，而且兩邊印出來的字要看得出不同（不是兩格一樣的字）。"""
+    from tests.engine._surface_zone_cases import NEW, rectangle_document, rectangle_scene
+
+    document = cast(dict[str, Json], rectangle_document() | {"scene": rectangle_scene(only_wall="x0")})
+    cell = ("scene", NEW, "ceiling", 0, "scattering")
+    left = _change(document, cell, {"value": 0.12345671, "source": "考卷"})
+    nudged = _change(cast(dict[str, Json], left.model_dump(mode="json")), (*cell, "value"), 0.12345672)
+    right = _change(cast(dict[str, Json], nudged.model_dump(mode="json")), ("speakers", "left", "x"),
+                    nudged.speakers["left"].x + 0.1)
+    rows = {row.path: row for row in scheme_differences(left, right)}
+    assert set(rows) == {"scene.zone_scattering.ceiling", "speakers.left.x"}, rows
+    assert rows["scene.zone_scattering.ceiling"].a_text != rows["scene.zone_scattering.ceiling"].b_text

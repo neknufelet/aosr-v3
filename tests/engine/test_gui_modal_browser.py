@@ -107,3 +107,37 @@ def test_button_computes_without_hiding_original_result(tmp_path: Path, browser:
         page.wait_for_function("() => document.querySelector('#modal-state').textContent === '已診斷不計分'")
         assert page.locator("#ranking-state").inner_text() == before
         _assert_quiet(watched)
+
+
+def test_progress_poll_survives_one_dropped_request(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """審查 4a 10：模態工作還在跑，進度輪詢有一次斷線（網路瞬斷）：頁面不准停在「失敗」、把停止鈕藏起來、再也不查；
+    隔一下要再查，回到進度字樣，停止鈕照樣能按。"""
+    import re
+    import time
+    from playwright.sync_api import Route, expect
+    _save(tmp_path, result)
+    command = runner(tmp_path, ModalDiagnosis(state=ModalDiagnosisState.NOT_COMPUTED), wait=True)
+    polls: list[str] = []
+
+    def drop_second(route: Route) -> None:
+        polls.append(route.request.url)
+        if len(polls) == 2:
+            route.abort()
+        else:
+            route.continue_()
+
+    with _serve(tmp_path, modal_runner=command) as base:
+        page = browser.new_page(viewport={"width": 1400, "height": 1100})
+        try:
+            page.route(re.compile(rf"/api/results/{RUN_ID}/modal"), drop_second)
+            page.goto(f"{base}/results/{RUN_ID}")
+            expect(page.locator("#modal-stop")).to_be_visible()
+            deadline = time.monotonic() + 10
+            while len(polls) < 3:
+                assert time.monotonic() < deadline, f"斷線之後沒有再查：{polls}"
+                page.wait_for_timeout(100)
+            expect(page.locator("#modal-state")).to_have_text("查快取中")
+            expect(page.locator("#modal-stop")).to_be_visible()
+        finally:
+            (tmp_path / "modal-release").touch()
+            page.close()

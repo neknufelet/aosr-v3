@@ -307,3 +307,27 @@ def test_cache_lookup_waiting_for_room_lock_keeps_lookup_progress(tmp_path: Path
     finally:
         for active in jobs.manager.processes:
             jobs.manager.stop(active)
+
+
+def test_other_result_page_sees_the_shared_job_but_cannot_stop_it(tmp_path: Path, result: SchemeResult,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """審查 4a 06：同一間房、喇叭擺位不同的 A、B 兩頁。A 開的模態工作還在跑時開 B：B 照樣接回去看進度，
+    但那份工作不是 B 開的，回覆不准讓 B 停它；A 自己那一頁照樣可以停。"""
+    from aosr.config.paths import config_path
+    from aosr.geometry.shoebox import Point
+    from aosr.gui.modal_jobs import ModalJobs
+    original = result.scheme
+    name = next(iter(original.speakers))
+    point = original.speakers[name]
+    moved = original.model_copy(update={"speakers": {**original.speakers, name: Point(point.x + 0.2, point.y, point.z)}})
+    jobs = ModalJobs(tmp_path, ("must-not-run",), "a" * 40, config_path("capabilities.toml"))
+    a_id, b_id = RUN_ID, "b" * 32
+    running: dict[str, object] = {"run_id": "a" * 32, "status": "running", "scheme_id": jobs._room_label(original),
+                                  "cache_only": False, "source_result_id": a_id, "display_text": "計算中"}
+    assert jobs._room_label(moved) == running["scheme_id"]
+    monkeypatch.setattr(jobs.manager, "list_recent", lambda: {"running": [running]})
+    monkeypatch.setattr("aosr.gui.modal_jobs.read_placement", lambda *args, **kwargs: None)
+    seen = jobs.lookup(moved, result_id=b_id)
+    assert cast(dict[str, object], seen["job"])["run_id"] == running["run_id"]
+    assert seen.get("can_stop") is False
+    assert jobs.lookup(original, result_id=a_id).get("can_stop") is True
