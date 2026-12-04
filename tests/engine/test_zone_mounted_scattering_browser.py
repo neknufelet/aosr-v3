@@ -11,7 +11,7 @@ from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser 
 from tests.engine.test_gui_initial_materials_browser import _pick, _row, _zoned_room
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _save as _save_room, _write
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
-from tests.engine.test_gui_zone_overview_tasks_browser import _apply, _prepare, _save
+from tests.engine.test_gui_zone_overview_tasks_browser import _apply, _click_zone, _prepare, _save
 from tests.engine.test_gui_zone_page_v2_browser import _open_zone
 from tests.engine.test_zone_mounted_scattering import BUILT, OWN, PANEL, ROUGH, SAME_FIXED
 
@@ -106,7 +106,8 @@ def test_a_same_layers_pick_then_keeping_the_wall_drops_the_picked_scattering(tm
         picked, setting = page.evaluate(Z1)
         assert picked["material"] == wall and picked["scattering"] == ROUGH, picked
         assert setting.get("kept_wall") is True and "picked_entry" not in setting, setting
-        _open_zone(page)
+        # 同一頁直接再點那一區（不重開方案：重開會在自動存檔前重讀檔案，雲端偶爾那一次改動還沒進檔就被蓋回去）。
+        _click_zone(page, "yL/z1")
         page.locator("#zone-panel-mode-keep_original").check()
         _apply(page)
         restored, setting = page.evaluate(Z1)
