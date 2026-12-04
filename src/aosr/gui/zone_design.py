@@ -42,6 +42,7 @@ import re
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -198,6 +199,19 @@ def moved_zones(settings: DesignSettings, scheme: Scheme, places: Places | None)
         return then is not None and current is not None and then != current
 
     return [(wall, zone_id) for wall, zones in settings.zones.items() for zone_id in zones if moved(wall, zone_id)]
+
+
+def _places_or_set_aside(data_dir: Path, scheme_id: str) -> tuple[Places | None, str | None]:
+    """單獨存做法用：讀分區位置檔。讀不出來（壞了）就在同一個資料夾改名留著（後綴 .broken-<時間>），當成沒有位置紀錄，
+    接著寫做法時照現在的方案重建，回一句白話。不回 400 叫人找助理：位置檔照方案就重算得出來，壞了不該把人卡住（協調方 12-04）。"""
+    try:
+        return read_places(data_dir, scheme_id), None
+    except ValueError:
+        path = data_dir / places_relative(scheme_id)
+        backup = path.with_name(f"{path.name}.broken-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}")
+        path.replace(backup)
+        _LOG.warning("分區位置檔 %s 讀不出來，改名留著（%s），照現在的方案重建", path, backup.name)
+        return None, f"分區位置檔壞了，已經照現在的方案重建；壞掉的那份另存成 {backup.relative_to(data_dir).as_posix()}"
 
 
 def moved_text(wall: str, zone_id: str) -> str:
@@ -520,10 +534,11 @@ class DesignHandlers:
                 # 單獨存做法時位置照伺服器現在的方案蓋章：送來的做法寫到的區，位置紀錄跟現在的方案不同，就是別的分頁存方案時
                 # 重切過、這一頁的做法是對舊切法講的。照蓋會把「移過」洗掉、舊做法套到新位置（第五步 5b 5-11、第二步 g1 2-03），
                 # 照「別處改過」擋下。網頁讀做法時已經拿掉移過的區（見上面 GET），照它拿到的存回來不會被擋。
-                if moved_zones(settings, scheme, read_places(self.data_dir, name)):
+                places, rebuilt = _places_or_set_aside(self.data_dir, name)
+                if moved_zones(settings, scheme, places):
                     return _error(f"方案「{name}」的切區{STALE_WORDS}", 409)
                 write_design(self.data_dir, settings, scheme)
-                return JSONResponse(design_saved(self.data_dir, name, settings, scheme))
+                return JSONResponse(design_saved(self.data_dir, name, settings, scheme) | ({"notice": rebuilt} if rebuilt else {}))
         except FileNotFoundError as exc:
             return _error(str(exc), 404)
         except ValidationError as exc:
