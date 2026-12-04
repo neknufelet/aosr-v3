@@ -641,6 +641,8 @@ async function settleUnsureCreate(opened) {
     return false;
   }
   if (sentMatches(sent, row.entry)) {
+    // 斷線之後代號格打開過、人改了代號：這次還是存到已經存成的那一筆，存好時講明白（Fable 審 L5：修前默默改回舊代號，只說已儲存）。
+    if (byId("material-id").value.trim() !== sent.id) opened.landedAs = sent.id;
     savedNewEntry(sent);
     Object.assign(opened, {entry: row.entry, isNew: false, version: row.version});
   }
@@ -759,8 +761,10 @@ async function save() {
     } else {
       byId("list-state").textContent += `；已儲存「${document.label}」${current ? "（編輯器現在開著的是另一筆，沒有動它）" : ""}`;
     }
+    // 這次存進的是斷線那次已經存成的代號、不是人後來改的那一個（Fable 審 L5）：接在「已儲存」後面講明白。
+    if (opened.landedAs) byId(sameEntry ? "editor-message" : "list-state").textContent += `；剛才那筆其實已經存成「${opened.landedAs}」，這次存到那一筆`;
   } finally {
-    saving = false; savingDraft = null;
+    saving = false; savingDraft = null; opened.landedAs = null;
     if (current === opened && current.isNew) byId("material-id").disabled = false;
     byId("save").disabled = Boolean(listing.user_file_problem);
   }
