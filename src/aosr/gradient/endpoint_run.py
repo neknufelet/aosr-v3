@@ -224,8 +224,17 @@ def checked_result[K: BoundaryKey](folder: Path, given: GradientResult, header: 
 def _full_baseline(constants: GradientObjectiveConstants, pressures: NDArray[np.complex128],
                    peaks: dict[str, float | None]) -> tuple[EndpointBaseline, ObjectiveReading]:
     """原牆基準：完整模型聲壓 ``(F, 喇叭, 座位)`` 交同一份目標常數，記舊合分、兩分項、新合分、代理、內部最大殘差
-    與每支喇叭的大峰；一頻一解，解的次數就是 F。"""
+    與每支喇叭的大峰；一頻一解，解的次數就是 F。
+
+    原牆有喇叭在計分範圍內有座位收不到聲音（能量是零或不是有限數），那支喇叭不可估、合分不是有限數（#1468 第三步 3b 04），
+    就停在白話句、點名那幾支，不把非有限數交給紀錄模型（那裡只會丟英文驗證錯）。喇叭順序照 ``peaks`` 的鍵
+    （:func:`aosr.gradient.endpoint.big_peaks` 照聲壓第二軸的喇叭順序寫）。"""
     arrays = gradient_objective_from_pressures(constants, jnp.asarray(pressures))
+    finite = np.isfinite(np.asarray(arrays.own_line_ripple_rms_db)) & np.isfinite(np.asarray(arrays.seat_robustness_rms_db))
+    silent = [speaker for speaker, ok in zip(peaks, finite.tolist(), strict=True) if not ok]
+    if silent:
+        raise ValueError(f"原牆有座位收不到聲音，喇叭 {'、'.join(silent)} 算不出分數（計分範圍內有座位的聲音能量是零），"
+                         "沒有原牆分數可以比，這一次終點不寫")
     base = objective_reading(arrays)
     baseline = EndpointBaseline(
         full_total=base.screening_total, full_components=(base.components[0], base.components[1]),
