@@ -5,6 +5,8 @@
 （``settings`` 同 PUT /api/designs 的本文，``version`` 同那一支的 If-Match，null 不核）。同一把鎖裡先核完方案（版本、撞名、凍結）
 再核做法（:func:`~aosr.gui.zone_design.design_refusal`），都過了才寫；一邊被拒兩邊都不寫，回的碼與字句跟單獨存那一支一樣。
 寫的時候方案、做法、分區位置先各寫成暫存檔，都寫好了才依序換上；換到一半失敗，已換上的照原本的位元組還原。
+換第一份之前先把原本的位元組寫成「換到一半」紀錄（``zone_design.begin_swaps``）：行程在換到一半時停掉，重開網頁時照它放回去
+（第五步 5a M2、5b 5-10：修前原本的只在記憶體裡，重開讀到新方案配舊做法）。
 修前網頁先存方案、回來才存做法，中間被別頁刪掉（封存），包裡就是新方案配舊做法。沒帶這一格照舊只存方案。"""
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from starlette.responses import JSONResponse, Response
 
 from aosr.gui.file_version import STALE_WORDS, file_version, stale
 from aosr.gui.problem_text import checked_scheme
-from aosr.gui.zone_design import DesignSettings, design_files, design_refusal, design_saved
+from aosr.gui.zone_design import DesignSettings, begin_swaps, design_files, design_refusal, design_saved
 from aosr.reporting.scheme import Scheme
 
 DESIGN_FIELD = "zone_design"
@@ -154,7 +156,7 @@ def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, 
         for target, text in files:
             target.parent.mkdir(parents=True, exist_ok=True)
             staged.append((target, _stage(target, text)))
-        before = {target: target.read_bytes() if target.exists() else None for target, _temporary in staged}
+        journal, before = begin_swaps(data_dir, path.stem, [target for target, _temporary in staged])
         done: list[Path] = []
         for target, temporary in staged:
             create_only = save_as and target == path
@@ -163,9 +165,14 @@ def _write_together(path: Path, scheme: Scheme, save_as: bool, unchanged: bool, 
             except OSError as exc:
                 # 只准新建撞名（方案永遠第一個換，這時還沒換上任何一份）：跟只存方案一樣 409。
                 if create_only and isinstance(exc, FileExistsError):
+                    journal.unlink(missing_ok=True)
                     return _refused(name_taken(path.stem, in_use(path.stem)))
-                raise _put_back(data_dir, done, before, exc) from exc
+                # 同一個行程裡接得住的失敗當場放回去（或照實講放不回去的），之後才拿掉紀錄：紀錄只給行程停掉的時候用。
+                error = _put_back(data_dir, done, before, exc)
+                journal.unlink(missing_ok=True)
+                raise error from exc
             done.append(target)
+        journal.unlink(missing_ok=True)
     finally:
         for _target, temporary in staged:
             temporary.unlink(missing_ok=True)

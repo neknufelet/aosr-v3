@@ -33,11 +33,13 @@
 """
 from __future__ import annotations
 
+import base64
 import json
+import logging
 import os
 import re
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -55,6 +57,7 @@ from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 
+_LOG = logging.getLogger(__name__)
 WHOLE_WALL_KEY = "whole_wall"
 WallName = Literal["floor", "ceiling", "x0", "xL", "y0", "yL"]
 Depth = Annotated[float, Field(gt=0.0, allow_inf_nan=False)]
@@ -276,12 +279,96 @@ def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, st
     """先核對方案再整份換上；對不上就丟 ValueError、不寫。
 
     設計設定寫好之後才照這一刻的方案寫分區位置（:func:`places_relative`）。``stamp=False`` 位置那一份原樣不動（沒有就照樣沒有）：
-    只改設計設定別的欄、沒重看每一區做法的呼叫端用，免得把舊做法蓋章成新切法的。位置那一步失敗只會讓兩份對不上、開跑被擋，不會放行。"""
-    design, *places = design_files(data_dir, settings, scheme, stamp=stamp)
-    _replace(*design)
-    for target, text in places:
+    只改設計設定別的欄、沒重看每一區做法的呼叫端用，免得把舊做法蓋章成新切法的。
+    兩份是同一件事（第五步 5b 5-10、第二步 g1 2-14）：換第一份之前先記「換到一半」紀錄（:func:`begin_swaps`）；位置那一步失敗，
+    已換上的做法放回原本的、丟一句白話（修前留著新做法配舊位置，讀的人把新做法當成移過的區拿掉）；行程在中間停掉的，重開網頁時放回。"""
+    files = design_files(data_dir, settings, scheme, stamp=stamp)
+    for target, _text in files:
         target.parent.mkdir(parents=True, exist_ok=True)
-        _replace(target, text)
+    journal, before = begin_swaps(data_dir, settings.scheme_id, [target for target, _text in files])
+    done: list[Path] = []
+    try:
+        for target, text in files:
+            _replace(target, text)
+            done.append(target)
+    except OSError as exc:
+        stuck = put_back(data_dir, reversed(done), before)
+        journal.unlink(missing_ok=True)  # 同一個行程裡已經放回去（或照實講放不回去的）：紀錄只給行程停掉的時候用
+        _LOG.warning("每一區的做法換檔失敗：%s；放不回原本的：%s", exc, "、".join(stuck) or "沒有")
+        if stuck:
+            raise OSError(f"每一區的做法存到一半失敗，{'、'.join(stuck)} 放不回原本的：做法與分區位置可能對不上，請助理檢查") from exc
+        raise OSError("每一區的做法沒存成（寫檔失敗），做法與分區位置都還是原本的") from exc
+    journal.unlink(missing_ok=True)
+
+
+# 一起換上的幾份檔「換到一半」紀錄放這裡，一份方案一份：不跟 schemes、designs 最上層的 *.json 放一起（那裡的會被當成方案或做法）。
+SAVING_DIR = Path("designs") / "saving"
+
+
+def begin_swaps(data_dir: Path, scheme_id: str, targets: list[Path]) -> tuple[Path, dict[Path, bytes | None]]:
+    """幾份檔要當同一件事換上（方案＋做法＋分區位置，或做法＋分區位置）：換第一份之前先把每一份原本的位元組（原本沒有記 null）
+    寫成紀錄（整份換上，不會只寫一半）。換完呼叫的人自己拿掉紀錄；行程在中間停掉就留著，重開網頁時 :func:`restore_unfinished_swaps`
+    照它放回去（第五步 5a M2：原本的只在記憶體裡，行程一停就沒了，重開讀到新方案配舊做法）。回紀錄的位置與原本的位元組。"""
+    before = {target: target.read_bytes() if target.exists() else None for target in targets}
+    journal = data_dir / SAVING_DIR / f"{scheme_id}.json"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    record = {target.relative_to(data_dir).as_posix(): None if raw is None else base64.b64encode(raw).decode("ascii")
+              for target, raw in before.items()}
+    _put_bytes(journal, json.dumps(record).encode("utf-8"))
+    return journal, before
+
+
+def put_back(data_dir: Path, targets: Iterable[Path], before: Mapping[Path, bytes | None]) -> list[str]:
+    """這幾份照原本的位元組放回去（原本沒有的拿掉）；回放不回去的那幾份（資料夾底下的相對路徑）。"""
+    stuck: list[str] = []
+    for target in targets:
+        try:
+            old = before[target]
+            if old is None:
+                target.unlink(missing_ok=True)
+            else:
+                _put_bytes(target, old)
+        except OSError:
+            stuck.append(target.relative_to(data_dir).as_posix())
+    return stuck
+
+
+def restore_unfinished_swaps(data_dir: Path) -> None:
+    """重開網頁時（建路由那一刻、還沒收任何請求，見 :func:`design_routes`）：上一次一起換上幾份檔換到一半行程就停了，
+    照紀錄把每一份放回原本的位元組，都放回去了才拿掉紀錄。讀不懂或放不回去的紀錄留著、寫進日誌（下次重開再試）。"""
+    folder = data_dir / SAVING_DIR
+    for journal in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            loaded = json.loads(journal.read_text(encoding="utf-8"))
+            before = {_inside(data_dir, str(key)): None if raw is None else base64.b64decode(str(raw), validate=True)
+                      for key, raw in loaded.items()}
+        except (ValueError, TypeError, AttributeError) as exc:
+            _LOG.warning("存到一半的紀錄 %s 讀不懂，沒有放回：%s", journal.name, exc)
+            continue
+        stuck = put_back(data_dir, before, before)
+        if stuck:
+            _LOG.warning("方案 %s 上一次存到一半，這幾份放不回原本的：%s", journal.stem, "、".join(stuck))
+            continue
+        journal.unlink(missing_ok=True)
+        _LOG.warning("方案 %s 上一次存到一半行程就停了，已照紀錄放回原本的", journal.stem)
+
+
+def _inside(data_dir: Path, relative: str) -> Path:
+    target = data_dir / relative
+    if not target.resolve().is_relative_to(data_dir.resolve()):
+        raise ValueError(f"紀錄裡的 {relative} 不在資料夾底下")
+    return target
+
+
+def _put_bytes(path: Path, raw: bytes) -> None:
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(raw)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _replace(path: Path, text: str) -> None:
@@ -415,5 +502,8 @@ class DesignHandlers:
 
 def design_routes(data_dir: Path, lock: AbstractContextManager[object],
                   in_use: Callable[[str], str | None] = lambda _name: None) -> list[Route]:
+    # 網頁開起來那一刻（create_app 建路由、還沒收任何請求）：上一次存到一半行程就停掉的，先照紀錄放回原本的，
+    # 第一個讀方案或做法的人才不會讀到新方案配舊做法（第五步 5a M2、5b 5-10）。
+    restore_unfinished_swaps(data_dir)
     handlers = DesignHandlers(data_dir, lock, in_use)
     return [Route("/api/designs/{name}", handlers.item, methods=["GET", "PUT"])]
