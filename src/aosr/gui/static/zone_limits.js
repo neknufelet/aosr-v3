@@ -60,27 +60,26 @@ function refreshZoneLimits() {
   return zoneLimitsRequest;
 }
 // 「開始挑材料」要的是最新那次的判決：還在路上就等它回來（不會丟錯：檢查失敗也是一份判決）。
-// 手上那一個請求回來了、判決卻還不是最新（中間又出去了一次，或 zoneLimitsRequest 指的是先出去的那一個）：
-// 不能再 await 同一個已經好了的請求——那只讓出微任務、不讓出事件迴圈，整頁會卡死（雲端考卷關分頁時卡住 30 分鐘）。
-// 換等目前的請求；還是同一個就讓出事件迴圈一下再看。
-// 手上那一個一直不回、較新的一次卻已經收下（逐塊審主線第五步 Astra M9）：不死等它，最多 50 毫秒就回頭看一次。
+// 不 await 手上那一個請求（逐塊審主線第五步 Astra M9：那一個一直不回、較新的一次卻已經收下時會死等；它早就回來了的話再 await
+// 只讓出微任務、不讓出事件迴圈，整頁卡死，雲端考卷關分頁時卡住 30 分鐘），也不定時回頭看：等的人掛進 zoneLimitsWaiters，
+// 判決收下的那一刻（checkZoneLimits）叫醒，醒了照 zoneLimitsFresh 判是不是要的那一份。
+// 標了「之前收的不算」、新的一次還沒送出去（staleZoneLimits 之後、refreshZoneLimits 之前）也照樣等（agy N6：修前那一下立刻回舊判決，
+// 「開始挑材料」與選區照舊判決放行）：等的是 zoneLimitsFresh 那一個訊號，跟配對、鏡子、右欄上限看的同一個。
 // 整段最多等跟搜尋頁一樣久（app_shell.js 的 LEAVE_WAIT_MS）：等到了還沒收下最新那一次，回一份「沒檢查成」的判決
 // （late，不寫進 zoneLimits），呼叫的人照「沒檢查成」講、放開鎖，不讓整頁一直鎖著。
 function lateZoneLimits() {
   return {status: "error", message: "限制檢查等了一陣子還沒回來", late: true, red: 0, zones: {}, walls: {}, caps: {}, refusals: []};
 }
-// 標了「之前收的不算」、新的一次還沒送出去（staleZoneLimits 之後、refreshZoneLimits 之前）也照樣等（agy N6：修前那一下立刻回舊判決，
-// 「開始挑材料」與選區照舊判決放行）：等的是 zoneLimitsFresh 那一個訊號，跟配對、鏡子、右欄上限看的同一個。
-async function settledZoneLimits() {
-  const deadline = Date.now() + window.LEAVE_WAIT_MS;
-  while (!zoneLimitsFresh()) {
-    if (Date.now() >= deadline) return lateZoneLimits();
-    const pending = zoneLimitsRequest;
-    await Promise.race([pending, new Promise(resolve => setTimeout(resolve, 50))]);
-    if (pending === zoneLimitsRequest && !zoneLimitsFresh())
-      await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  return zoneLimits;
+const zoneLimitsWaiters = new Set();
+function wakeZoneLimitsWaiters() { for (const wake of [...zoneLimitsWaiters]) wake(); }
+function settledZoneLimits() {
+  if (zoneLimitsFresh()) return Promise.resolve(zoneLimits);
+  return new Promise(resolve => {
+    const done = verdict => { clearTimeout(timer); zoneLimitsWaiters.delete(wake); resolve(verdict); };
+    const wake = () => { if (zoneLimitsFresh()) done(zoneLimits); };
+    const timer = setTimeout(() => done(lateZoneLimits()), window.LEAVE_WAIT_MS);
+    zoneLimitsWaiters.add(wake);
+  });
 }
 function zoneLimitsDragEnded() {
   const generation = zoneLimitsAfterDrag;
@@ -103,6 +102,7 @@ async function checkZoneLimits() {
   if (generation !== zoneLimitsGeneration) return;
   zoneLimits = result;
   zoneLimitsReceived = generation;
+  wakeZoneLimitsWaiters();  // 等判決的（settledZoneLimits）照這一份判要不要醒
   renderCheckState();
   const typing = typingInElevation();
   if (typing) { typing.addEventListener("focusout", () => showZoneLimits(generation), {once: true}); return; }
