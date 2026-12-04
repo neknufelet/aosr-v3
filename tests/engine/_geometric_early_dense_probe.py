@@ -44,7 +44,8 @@ def _mixed_grid() -> tuple[RectangleZone, ...]:
     """r0c0 換成構造材料（逐入射角阻抗）、r0c1 自帶逐頻帶散射、r1c1 自帶一個數的散射。"""
     bands = MaterialScattering(bands=(ScatteringBand(frequency_hz=100.0, value=0.1),
                                       ScatteringBand(frequency_hz=1000.0, value=0.6)), source="考卷")
-    own = {"r0c0": {"material": materials(True)[Wall.X0]}, "r0c1": {"scattering": bands},
+    own: dict[str, dict[str, object]] = {
+           "r0c0": {"material": materials(True)[Wall.X0]}, "r0c1": {"scattering": bands},
            "r1c1": {"scattering": MaterialScattering(value=0.4, source="考卷")}}
     return tuple(zone.model_copy(update=own.get(zone.id, {})) for zone in _grid())
 
