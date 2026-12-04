@@ -21,11 +21,12 @@ v5（#562 C）：接六類搜尋結果 v6／v7；三組數與原牆改善必填�
 from __future__ import annotations
 
 import json
+import sys
 import time
 from dataclasses import replace
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Final, Literal, Self
+from typing import Final, Literal, Self, TypeVar
 
 import jax.numpy as jnp
 import numpy as np
@@ -71,6 +72,8 @@ from aosr.scoring.gradient_objective_jax import (
 )
 
 from aosr.gradient.folder_files import ENDPOINT_FILE as ENDPOINT_FILE, EXPORTED_SCHEME_FILE as EXPORTED_SCHEME_FILE
+from aosr.gradient.folder_files import ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EndpointPhase, EndpointPhaseName
+_T = TypeVar("_T")
 ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v5"
 PRE_SIX_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v4"
 PRE_RANGE_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v3"
@@ -112,12 +115,14 @@ class EndpointImprovement(BaseModel):
 
 
 class EndpointSeconds(BaseModel):
-    """各段牆鐘秒數：匯出完整模型算子、終點重算（``endpoint_check``）、基準完整解。"""
+    """各段牆鐘秒數：匯出完整模型算子、終點重算（``endpoint_check``）、基準完整解、六類評分對照（``score_endpoint``，
+    改後與原牆各重跑一次高頻報告；#1384 之前沒計，舊檔讀成 None）。"""
 
     model_config = _FROZEN
     export_operators: float = Field(ge=0.0)
     endpoint: float = Field(ge=0.0)
     baseline: float = Field(ge=0.0)
+    six_category: float | None = Field(default=None, ge=0.0, exclude_if=lambda value: value is None)
 
 
 class EndpointRecord(BaseModel):
@@ -324,6 +329,31 @@ def _require_low_frequency_axis(scheme: Scheme) -> None:
         raise ValueError('方案場景沒有 low_frequency_axis（低頻軸），終點量大峰要它，拒收')
 
 
+def _enter_phase(folder: Path, phase: EndpointPhaseName) -> float:
+    """換寫 ``endpoint-phase.json``、印「開始」那行（網頁「終點計算中」接這一段的字，#1384）；回這一段的起點。
+
+    寫檔與印字在取起點之前，不算進任何一段（跟改前的計時起點一致）。"""
+    write_json_atomic(folder / ENDPOINT_PHASE_FILE, EndpointPhase(phase=phase, started_at=now_text()))
+    sys.stderr.write(f"終點：開始{ENDPOINT_PHASE_TEXTS[phase]}\n")
+    sys.stderr.flush()
+    return time.perf_counter()
+
+
+def _leave_phase(phase: EndpointPhaseName, start: float) -> float:
+    """這一段算完當場結算：印的秒數就是回去存進 ``endpoint.json`` 的那個數（兩段之間的準備工作不算進去）。"""
+    seconds = time.perf_counter() - start
+    sys.stderr.write(f"終點：{ENDPOINT_PHASE_TEXTS[phase]}做完，{seconds:.1f} 秒\n")
+    sys.stderr.flush()
+    return seconds
+
+
+def _timed(folder: Path, phase: EndpointPhaseName, compute: Callable[[], _T]) -> tuple[_T, float]:
+    """一段算完：進段（寫段落檔、印開始）、算、當場結算秒數（印做完）；回 (結果, 秒數)。"""
+    start = _enter_phase(folder, phase)
+    value = compute()
+    return value, _leave_phase(phase, start)
+
+
 def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> EndpointRecord:
     """首次計算終點；低頻結果 v4/v5 也算六類、寫 endpoint v5。已有任何終點檔都拒絕覆寫。
 
@@ -332,6 +362,7 @@ def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> E
     checked_device_workers(device, workers)
     if (folder / ENDPOINT_FILE).exists():
         raise ValueError("已有 endpoint.json；要重算先把舊檔移走")
+    (folder / ENDPOINT_PHASE_FILE).unlink(missing_ok=True)  # 上一次終點留下的段落不准在這一跑開頭被網頁讀到
     refinement_steps: list[int] = []
     project = read_project(folder)
     if (folder / RESULT_FILE).exists():
@@ -346,10 +377,10 @@ def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> E
     capabilities = load_capabilities(project.capabilities_path)
     directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
     kept = scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
-    clock = time.perf_counter()
+    start = _enter_phase(folder, "export")
     with keep_signal_handlers():
         operators = export_operators(scheme, capabilities=capabilities, directivity=directivity)
-    export_seconds = time.perf_counter() - clock
+    export_seconds = _leave_phase("export", start)
     if operators.mesh_hash != project.mesh_hash or operators.physics_identity != project.physics_identity:
         raise ValueError("方案匯出的完整模型跟開始時記的網格雜湊或物理身分不同，拒收")
     check_operators_digest(project, operators)
@@ -369,20 +400,16 @@ def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> E
                             table=table, ranges=project.ranges)
     theta = np.asarray([float.fromhex(value) for value in result.theta_hex], dtype=np.float64)
     objective = search_objective_settings(project.purpose)
-    clock = time.perf_counter()
-    checked = _endpoint_for(project, scheme, model, settings, designs, theta, operators,
-                             workers=workers, device=device, refinement_steps=refinement_steps)
-    endpoint_seconds = time.perf_counter() - clock
-    clock = time.perf_counter()
-    pressures, baseline, base = _baseline_for(scheme, model, objective, operators, kept,
-        workers=workers, device=device, refinement_steps=refinement_steps)
-    baseline_seconds = time.perf_counter() - clock
+    checked, endpoint_seconds = _timed(folder, "endpoint", lambda: _endpoint_for(project, scheme, model, settings, designs, theta,
+        operators, workers=workers, device=device, refinement_steps=refinement_steps))
+    (pressures, baseline, base), baseline_seconds = _timed(folder, "baseline", lambda: _baseline_for(scheme, model, objective,
+        operators, kept, workers=workers, device=device, refinement_steps=refinement_steps))
     report, baseline = _annotate_endpoint(checked, baseline, pressures, model, scheme, objective)
     improvement = _improvement(baseline, report, base)
     exported = exported_scheme(scheme, exported_scene(scheme.scene, designs, theta, settings), project.gradient_id)
     original_designs = designs_for((None,) * len(initial), settings, kept=kept, table=table)
-    six = score_endpoint(context, model, designs, np.asarray(report.exported_theta), checked.full_pressure,
-                         checked.reduced_pressure, original_designs, pressures, exported)
+    six, six_seconds = _timed(folder, "six_category", lambda: score_endpoint(context, model, designs,
+        np.asarray(report.exported_theta), checked.full_pressure, checked.reduced_pressure, original_designs, pressures, exported))
     write_json_atomic(folder / EXPORTED_SCHEME_FILE, exported)
     record = EndpointRecord(
         device=device, max_refinement_steps=max(refinement_steps) if device == "gpu" else None,
@@ -392,7 +419,8 @@ def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> E
         improvement=improvement,
         exported_scheme=EXPORTED_SCHEME_FILE,
         exported_scheme_sha256=file_sha256(folder / EXPORTED_SCHEME_FILE),
-        seconds=EndpointSeconds(export_operators=export_seconds, endpoint=endpoint_seconds, baseline=baseline_seconds),
+        seconds=EndpointSeconds(export_operators=export_seconds, endpoint=endpoint_seconds, baseline=baseline_seconds,
+                                six_category=six_seconds),
         finished_at=now_text(), engine_commit=project.engine_commit, fixed_surfaces=project.fixed_surfaces, max_depths=project.max_depths)
     write_json_atomic(folder / ENDPOINT_FILE, record)
     return record

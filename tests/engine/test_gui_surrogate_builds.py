@@ -69,6 +69,8 @@ NAME = "zoned"
 Record = dict[str, object]
 RUNNING = ("preparing", "building", "fixed_checking", "validating", "checking", "installing", "stopping")
 WAIT_S = 300.0
+STOP_NOTE_LOG_LINES = 60
+STOP_NOTE_WORDS = ("KeyboardInterrupt", "Exception ignored", "Traceback")
 # 考卷把顯卡藏起來：建替身照規定表要用顯卡、用不了就停（老闆 12-04），所以這裡明確選退回處理器、而且不准單核。
 QUICK = SurrogateRequest(device="cpu", workers=2, dense_threads=1)
 # 這一次建模的停止殘差（#1603 起等於設定檔預設 1e-4）；暫存區實量：這間小房間 160 次停、九組留出全過（帶能量 0.0003 dB）。
@@ -437,11 +439,41 @@ def test_stopping_mid_validation_discards_the_build(tmp_path: Path) -> None:
     assert running["state"] == "validating", running
     estimate_view = cast(Record, running["estimate"])
     assert estimate_view["label"] == ESTIMATE_LABEL
+    stop_at = time.time()
     stopped = builds.stop(build_id)
     assert stopped["state"] == "stopping"
     view = _wait(builds, build_id)
-    assert view["state"] == "stopped" and view["exit_code"] == 3, view
+    assert view["state"] == "stopped" and view["exit_code"] == 3, _stop_note(data_dir, view, stop_at)
     assert not slot_dir(data_dir, scheme()).exists() and view["result"] is None
+
+
+def _stop_note(data_dir: Path, view: Record, stop_at: float) -> str:
+    """停了卻沒停成時印的證據（雲端 12-04 兩次：一次照樣放進格子離開碼 0、一次離開碼 1，本機重現不出來）：狀態、離開碼、
+    按停止的時刻與進度檔最後的階段（停止晚到 installing 之後、還是早就送到卻被吞掉）、外層收到過哪些訊號（離開碼小檔的
+    signals；空的＝停止根本沒送到外層）、建模輸出最後幾行與整份裡講中斷、被吞掉的例外、堆疊的那幾行，以及跑考卷這個行程
+    此刻擋著哪些訊號（子行程繼承遮罩：這裡擋著 SIGTERM，外層就收不到停止）。只讀、不改判；讀證據本身出錯只記一行，
+    不蓋掉原本的斷言。"""
+    progress = cast(Record | None, view.get("progress")) or {}
+    lines = [f"狀態 {view['state']}、離開碼 {view['exit_code']}、錯誤 {view.get('error')}、說明 {view.get('notes')}",
+             f"按停止 {stop_at:.3f}；進度檔階段 {progress.get('phase')}（{progress.get('phase_started_at')} 起，"
+             f"最後更新 {progress.get('updated_at')}）；結果檔 {view.get('result')}"]
+    try:
+        steps = data_dir / SLOTS_DIR / "builds" / str(view["build_id"]) / "steps"
+        for path in sorted(steps.glob("*.exit.json")):
+            lines.append(f"{path.name}：{path.read_text(encoding='utf-8', errors='replace')}")
+        for path in sorted(steps.glob("*.log")):
+            log = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            marked = [f"  第 {number} 行：{line}" for number, line in enumerate(log, 1)
+                      if any(word in line for word in STOP_NOTE_WORDS)]
+            lines += [f"{path.name} 裡講中斷、被吞掉的例外、堆疊的行（{len(marked)} 行）：", *marked]
+            tail = log[-STOP_NOTE_LOG_LINES:]
+            lines += [f"{path.name} 最後 {len(tail)} 行：", *(f"  {line}" for line in tail)]
+        status = Path("/proc/self/status")
+        if status.exists():
+            lines += [line for line in status.read_text(encoding="utf-8").splitlines() if line.startswith("SigBlk")]
+    except (OSError, KeyError) as error:
+        lines.append(f"讀證據本身出錯：{type(error).__name__}：{error}")
+    return "\n".join(lines)
 
 
 # ---- 假的開服務層：忙碌、開建前核對、狀態、網址 ----

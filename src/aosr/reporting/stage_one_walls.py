@@ -18,7 +18,9 @@ from collections.abc import Sequence
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
+from aosr.geometry.plan_zones import plan_wall_of, zone_of
 from aosr.physics.report_surfaces import RectangleZone
+from aosr.physics.three_lane_report_plan import PlanRoom
 from aosr.physics.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
 from aosr.reporting.scheme import Scheme
 
@@ -150,11 +152,12 @@ def _refit_wall(wall: str, rectangles: Sequence[RectangleZone], width: float, he
     return (*moved, *added), 0.0
 
 
-def refit_walls(project: Scheme) -> tuple[Scheme, float]:
+def refit_walls(project: Scheme, original: Scheme) -> tuple[Scheme, float]:
     """房間尺寸換過之後（``layout.project_in`` 交回、還沒驗的那一份）把每面分了區的牆照新尺寸重排；尺寸沒變的面原樣。
 
     舊尺寸取那一面分區的外緣（分區一定蓋滿整面）。門窗大小一律不變：放不下就交回放不下的量（各面相加，公尺），
     那一題由搜尋記成不合法（門窗縮了就不是同一間房）。回傳的方案同樣還沒驗，交給 ``layout.to_scheme`` 整份驗。
+    ``original`` 是使用者原來那一間：不規則房裡原房本來就被平面裁掉的那一截不算放不下，只算比原房多裁的。
     """
     zones = project.scene.surface_zones_by_wall
     if not zones:
@@ -171,7 +174,47 @@ def refit_walls(project: Scheme) -> tuple[Scheme, float]:
         if (width, height) != (old_w, old_h):
             changed[wall], missing = _refit_wall(wall, rectangles, width, height, old_w, old_h)
             short += missing
-    if not changed:
-        return project, short
-    scene = project.scene.model_copy(update={"surface_zones_by_wall": {**zones, **changed}})
-    return project.model_copy(update={"scene": scene}), short
+    if changed:
+        scene = project.scene.model_copy(update={"surface_zones_by_wall": {**zones, **changed}})
+        project = project.model_copy(update={"scene": scene})
+    if short == 0.0 and project.scene.plan is not None:
+        before = {key: cut for key, (cut, _) in _cut_by_plan(original).items()} if original.scene.plan is not None else {}
+        extra = ((cut - before.get(key, 0.0), width) for key, (cut, width) in _cut_by_plan(project).items())
+        short = sum(more for more, width in extra if more > _CUT_TOLERANCE * width)
+    return project, short
+
+
+# 平面裁到的只看四面直立的牆：地板、天花板的分區本來就照平面多邊形裁（外框四角在房外），不是門窗放不下。
+_STANDING = frozenset(wall.wall_name() for wall in (Wall.X0, Wall.XL, Wall.Y0, Wall.YL))
+
+
+def _cut_by_plan(project: Scheme) -> dict[tuple[str, str], tuple[float, float]]:
+    """不規則房：四面直立牆上每個門窗（不是補滿的分區）被平面裁掉的那一截寬（裁掉的面積 ÷ 它的高，公尺）與原寬。
+
+    外框牆寬放得下不代表真的牆放得下：側牆內縮、切角都讓那一面比外框短（逐塊審主線第六步 Astra 高 6b-02：
+    修前 2 m² 的窗被裁成 1.2 m² 照樣送算）。平面本身建不起來（牆太短）交給搜尋的限制檢查，這裡不另判。"""
+    scene = project.scene
+    assert scene.plan is not None
+    try:
+        room = PlanRoom.of(scene.plan, scene.room_m, scene.surface_zones_by_wall or {})
+        areas = room.layer_areas_m2()
+    except ValueError:
+        return {}
+    kept: dict[tuple[str, str | None], float] = {}
+    for layer, area in areas.items():
+        key = (room.frame.box_wall(plan_wall_of(layer)), zone_of(layer))
+        kept[key] = kept.get(key, 0.0) + area
+    cuts: dict[tuple[str, str], tuple[float, float]] = {}
+    for wall, cells in (scene.surface_zones_by_wall or {}).items():
+        if wall not in _STANDING:
+            continue
+        for zone in cells:
+            if isinstance(zone, RectangleZone) and not is_fill_id(zone.id):
+                height, width = zone.v_m[1] - zone.v_m[0], zone.u_m[1] - zone.u_m[0]
+                # 斜的側牆（前後內縮不同）比外框長，留下的面積會比門窗還大：負的不算裁掉（複查：不然直一點的房反而算多裁）。
+                cuts[(wall, zone.id)] = (max(0.0, width - kept.get((wall, zone.id), 0.0) / height), width)
+    return cuts
+
+
+# 三角化面積加總的捨入（相對門窗寬）：比原房多裁不到這個比例的當沒有多裁。
+_CUT_TOLERANCE = 1e-9
