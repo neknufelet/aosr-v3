@@ -62,11 +62,9 @@ def test_raw_energy_and_score_follow_independent_input(monkeypatch: pytest.Monke
 
 
 @pytest.mark.parametrize("damage,reason", [
-    ("source", "全向"), ("furniture", "家具"), ("walls", "六面"),
-    ("frequency", "頻率無關"), ("zones", "分區"),
+    ("source", "全向"), ("furniture", "家具"), ("walls", "六面"), ("no-walls", "牆面材料"),
     ("missing", "前後左右上下"), ("extra", "前後左右上下"), ("desk", "落地"),
     ("nonpositive", "正的"), ("other-seat", "前後左右上下"), ("odd-direction", "前後左右上下"),
-    ("corner", "斜牆"),
 ])
 def test_prerequisites_reject_each_invalid_case(damage: str, reason: str) -> None:
     module = importlib.import_module("aosr.reporting.stage_one_result")
@@ -87,17 +85,6 @@ def test_prerequisites_reject_each_invalid_case(damage: str, reason: str) -> Non
         assert item.scene.impedance_pa_s_per_m_by_wall is not None
         walls = {wall: 0.0 for wall in item.scene.impedance_pa_s_per_m_by_wall}
         item = item.model_copy(update={"scene": item.scene.model_copy(update={"impedance_pa_s_per_m_by_wall": walls})})
-    elif damage == "corner":
-        # #1453 回頭審：後左切 0.4 m、六面同一個阻抗，只把斜牆改成 1200；以前收下、跟沒改的那份印同一份牆面假設。
-        cut = {"along_end_m": 0.4, "along_side_m": 0.4}
-        none = {"along_end_m": 0.0, "along_side_m": 0.0}
-        side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
-        plan = {"front_wall": "x0", "left": side, "right": side, "front_left": none, "front_right": none,
-                "back_left": cut, "back_right": none, "corner_materials": {
-                    "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}
-        document = item.model_dump(mode="json")
-        document["scene"]["plan"] = plan
-        item = type(item).model_validate(document)
     elif damage in ("other-seat", "odd-direction"):
         # 六個方向不重複、角色只有主位與周圍點時，只剩總點數或方向集合那一格擋得住。
         points = item.receiver_set.points
@@ -107,18 +94,12 @@ def test_prerequisites_reject_each_invalid_case(damage: str, reason: str) -> Non
         else:
             points = (*points[:-1], points[-1].model_copy(update={"direction_relative_to_primary": "front-left"}))
         item = item.model_copy(update={"receiver_set": item.receiver_set.model_copy(update={"points": points})})
-    elif damage in ("walls", "frequency", "zones"):
+    elif damage in ("walls", "no-walls"):
+        # 方案驗證收不到這兩種，只有前提檢查在擋（換場景不經驗證）。
         assert item.scene.impedance_pa_s_per_m_by_wall is not None
         walls = dict(item.scene.impedance_pa_s_per_m_by_wall)
-        changes: dict[str, object] = {"impedance_pa_s_per_m_by_wall": walls}
-        if damage == "walls":
-            walls["floor"] *= 2
-        else:
-            from aosr.physics.report_surfaces import WholeWallZone
-            from tests.engine.test_measured_impedance import measured
-            zone = WholeWallZone.model_validate({"area": "whole_wall", "material": measured()})
-            changes["impedance_pa_s_per_m_by_wall"] = None
-            changes["surface_zones_by_wall"] = {wall: (zone,) for wall in walls}
+        walls.pop("floor")
+        changes = {"impedance_pa_s_per_m_by_wall": walls if damage == "walls" else None}
         item = item.model_copy(update={"scene": item.scene.model_copy(update=changes)})
     else:
         points = item.receiver_set.points
@@ -126,6 +107,31 @@ def test_prerequisites_reject_each_invalid_case(damage: str, reason: str) -> Non
         item = item.model_copy(update={"receiver_set": item.receiver_set.model_copy(update={"points": points})})
     with pytest.raises(ValueError, match=reason):
         module.check_stage_one_prerequisites(item)
+
+
+@pytest.mark.parametrize("walls", ["distinct", "measured-zones", "corner"])
+def test_prerequisites_accept_the_rooms_own_walls(walls: str) -> None:
+    """老闆 12-04：第一階段用這間房自己的牆——六面各不同、整面實測表、斜牆自己的材質都收（以前一律拒收）。"""
+    module = importlib.import_module("aosr.reporting.stage_one_result")
+    item = cases.scheme()
+    assert item.scene.impedance_pa_s_per_m_by_wall is not None
+    document = item.model_dump(mode="json")
+    if walls == "distinct":
+        document["scene"]["impedance_pa_s_per_m_by_wall"]["floor"] *= 2
+    elif walls == "measured-zones":
+        from tests.engine.test_measured_impedance import measured
+        zone = {"area": "whole_wall", "material": measured()}
+        document["scene"]["surface_zones_by_wall"] = {wall: [zone] for wall in document["scene"].pop("impedance_pa_s_per_m_by_wall")}
+    else:
+        cut = {"along_end_m": 0.4, "along_side_m": 0.4}
+        none = {"along_end_m": 0.0, "along_side_m": 0.0}
+        side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+        document["scene"]["plan"] = {"front_wall": "x0", "left": side, "right": side, "front_left": none, "front_right": none,
+                                     "back_left": cut, "back_right": none, "corner_materials": {
+                                         "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}
+    own = type(item).model_validate(document)
+    module.check_stage_one_prerequisites(own)
+    assert module.wall_assumption_text(own) == "在這個牆面假設下：各面用這間房自己的初始材質與門窗"
 
 
 def test_declared_axis_must_match_fem_key(monkeypatch: pytest.MonkeyPatch) -> None:

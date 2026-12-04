@@ -82,8 +82,9 @@ def test_invalid_prerequisites_create_nothing(tmp_path: Path, damage: str, reaso
         item = item.model_copy(update={"furniture": (FurnitureSpec.model_validate(relative_item()),)})
     elif damage == "walls":
         assert item.scene.impedance_pa_s_per_m_by_wall is not None
+        # 六面各不同照收（老闆 12-04：第一階段用這間房自己的牆）；少一面才擋。
         walls = dict(item.scene.impedance_pa_s_per_m_by_wall)
-        walls["floor"] *= 2
+        walls.pop("floor")
         item = item.model_copy(update={"scene": item.scene.model_copy(update={"impedance_pa_s_per_m_by_wall": walls})})
     elif damage == "seats":
         item = item.model_copy(update={"receiver_set": item.receiver_set.model_copy(update={"points": item.receiver_set.points[:-1]})})

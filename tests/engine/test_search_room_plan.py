@@ -151,11 +151,11 @@ def test_floor_area_uses_the_plan_area() -> None:
     (lambda: with_plan(plan_document(side=(0.3, 0.0))), lambda: layout_for(front_wall="xL"), "前牆要跟房間平面的前牆一樣"),
     (lambda: with_plan(plan_document(side=(0.3, 0.0), right=(0.0, 0.0))),
      lambda: plan_layout({"side_back_inset_m": {"low": 0.0, "high": 1.0}}), "只做左右對稱"),
-    # 搜房型時候選平面不帶斜牆材質，算出來會跟專案不是同一間：建目錄前就擋（#1445 審查）。第一階段一律不收斜牆
-    # 自己的材質（#1453 回頭審），所以先被第一階段的前提擋下。
+    # 搜房型時候選平面不帶斜牆材質，算出來會跟專案不是同一間：建目錄前就擋（#1445 審查）。第一階段收斜牆自己的材質
+    # （老闆 12-04：用這間房自己的牆），擋下它的是房型搜尋這一條。
     (lambda: with_plan(plan_document(back={"along_end_m": 0.8, "along_side_m": 0.8}) | {"corner_materials": {
         "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}),
-     lambda: plan_layout({"back_corner_side_m": {"low": 0.7, "high": 0.9}}), "第一階段不收斜牆自己的材質"),
+     lambda: plan_layout({"back_corner_side_m": {"low": 0.7, "high": 0.9}}), "房型搜尋還不收斜牆自己的材質"),
 ])
 def test_store_refuses_mismatched_plan(tmp_path: Path, project: Callable[[], Scheme],
                                        layout: Callable[[], LayoutSettings], message: str,
