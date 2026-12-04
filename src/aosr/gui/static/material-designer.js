@@ -290,12 +290,13 @@ function missingLayerField() {
   return "";
 }
 
-// 畫面上打到一半的數字格（g2 A19）：疊層的參數格與合計那兩格。只看露在畫面上的格子；收起來、重畫過的格子已經換回草稿的值。
+// 畫面上打到一半的數字格（g2 A19）：疊層的參數格、給程式調的範圍格（沒有 name，A19 同類）與合計那兩格。
+// 只看露在畫面上的格子；收起來、重畫過的格子已經換回草稿的值。範圍格的標籤只寫「下限」「上限」，名字取它自己的 aria-label。
 function unfinishedNumber() {
   const rows = [...byId("stack").children];
-  for (const input of document.querySelectorAll('#stack input[type="number"][name], #depth-limits input')) {
+  for (const input of document.querySelectorAll('#stack input[type="number"], #depth-limits input')) {
     if (!input.validity.badInput || input.closest("[hidden]")) continue;
-    const name = input.closest("label").firstChild.textContent.replace(/＊$/, "");
+    const name = (input.getAttribute("aria-label") ?? input.closest("label").firstChild.textContent).replace(/＊$/, "");
     const row = input.closest("#stack article");
     return (row ? `第 ${rows.indexOf(row) + 1} 層的` : "") + `「${name}」數字還沒打完，打完或清空再存`;
   }
