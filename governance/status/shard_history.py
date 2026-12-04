@@ -68,15 +68,11 @@ def _clear_download(argv: list[str]) -> None:
 
 # 起點那顆主線驗證沒成功時，連起點看幾顆（#1059）：11-10 主線往回第二十顆是 11-06 合的，約四天；再往前的秒數多半已經過時。
 ANCESTOR_LIMIT = 20
-# 提交清單一次拿幾筆（GitHub 一頁的上限）。清單照時間排、不只第一父鏈：一支整批合併帶進幾十顆分支提交，
-# 只拿 ANCESTOR_LIMIT 筆時第一父鏈第三顆就掉出清單（12-04 主線 7efc5900 只走到 2 顆，整跑退回路徑雜湊，shard-a 跑 27 分被砍）。
-# 只讀一頁：一支合併帶進九十幾顆以上的分支提交時仍會斷在這一頁裡，照舊退回（同一天那一顆用 100 筆走得到 11 顆）。
-COMMIT_PAGE = 100
 
 
 def locate(sha: str, repository: str, branch: str, *, call: Callable[[list[str]], str] = command) -> str:
     """起點沒有成功主線驗證時，沿第一父鏈找最近一顆有的祖先；找不到交給整跑退回。"""
-    commits = json.loads(call(['gh', 'api', f'repos/{repository}/commits?sha={sha}&per_page={COMMIT_PAGE}']))
+    commits = json.loads(call(['gh', 'api', f'repos/{repository}/commits?sha={sha}&per_page={ANCESTOR_LIMIT}']))
     rows = json.loads(call(['gh', 'run', 'list', '--repo', repository, '--workflow', 'verify.yml', '--branch', branch,
                             '--event', 'push', '--status', 'success', '--limit', '100',
                             '--json', 'databaseId,headSha,headBranch,event,status,conclusion']))
