@@ -449,8 +449,9 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     stage = work / STAGE_DIR
     if stage.exists() or (work / RESULT_FILE).exists():
         raise FileExistsError(f"建模資料夾 {work} 已經用過（有 {STAGE_DIR}/ 或 {RESULT_FILE}）；一次建模一個新資料夾")
-    if slot.exists() and replace is None:
-        raise FileExistsError(f"替身格子 {slot} 已經有東西；要換掉舊的得給 --replace")
+    # --replace 指到已經有東西的資料夾，舊的搬不過去：開頭就擋，不要建完才在換名那一步失敗（agy 新-06）。
+    if slot.exists() and (replace is None or replace.exists() and (not replace.is_dir() or any(replace.iterdir()))):
+        raise FileExistsError(f"替身格子 {slot} 已經有東西；要換掉舊的得給 --replace（還不存在或空的資料夾，舊的搬過去）")
     sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
     requested = sampling.compute.device if args.device is None else args.device
     if requested == "gpu":  # 長計算、甚至開資料夾之前就拒收：顯卡只能單工人（套件與試解在 resolved_device）
