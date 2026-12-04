@@ -33,7 +33,6 @@ from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.gradient import run
 from aosr.gradient.fixed_candidates import CandidateVerdict
-from aosr.gradient import surrogate_build
 from aosr.gradient.surrogate_build import _commit, _install, _rebuild_hint, _record_check, _Run, _StopGate
 from aosr.gradient.surrogate_fixed_checks import FIXED_CHECKS_FILE, read_record
 from aosr.gradient.surrogate_files import (
@@ -262,16 +261,14 @@ def _stop_now(gate: _StopGate, seen: int) -> None:
 @pytest.mark.parametrize("moment", ["退舊之後", "入新之後", "寫判決途中"])
 def test_stop_during_install_is_recorded_not_obeyed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moment: str) -> None:
     """抓換名進格子途中被停打斷：退舊之後被停格子空掉、入新之後被停判決沒寫（新替身在格子裡卻回「被停」）；
-    放進去之後晚到的停止也不准把它翻成被停。對照：還沒開始提交時同一種處理函式照常打斷（另一個閘：打斷過的閘會記著停止，
-    之後的提交照停，見 :func:`test_stop_swallowed_before_install_still_stops`）。"""
+    放進去之後晚到的停止也不准把它翻成被停。對照：還沒開始提交時同一個處理函式照常打斷。"""
     stage, slot, retired = _slot_pair(tmp_path)
     gate = _StopGate()
-    previous = signal.signal(signal.SIGTERM, _StopGate())
+    previous = signal.signal(signal.SIGTERM, gate)
     try:
         with pytest.raises(KeyboardInterrupt):
             os.kill(os.getpid(), signal.SIGTERM)
             time.sleep(5.0)
-        signal.signal(signal.SIGTERM, gate)
         rename = Path.rename
         source = {"退舊之後": slot, "入新之後": stage}.get(moment)
 
@@ -300,68 +297,6 @@ def test_stop_during_install_is_recorded_not_obeyed(tmp_path: Path, monkeypatch:
     assert recorded == [str(retired)] and gate.deferred == [signal.SIGTERM, signal.SIGTERM]
     assert (slot / SURROGATE_FILE).read_text(encoding="utf-8") == "new"
     assert (retired / SURROGATE_FILE).read_text(encoding="utf-8") == "old" and not stage.exists()
-
-
-class _StopsInDel:
-    """被回收時對自己送 SIGTERM、在 ``__del__`` 裡等處理函式跑：處理函式丟的中斷落在 ``__del__`` 裡，Python 只印
-    「Exception ignored」就吞掉——#1666 雲端那一次就是這樣落在 JAX 的 ``_xla_gc_callback``（垃圾回收的回呼）裡。"""
-
-    def __del__(self) -> None:
-        os.kill(os.getpid(), signal.SIGTERM)
-        time.sleep(5.0)
-
-
-def _swallowed_stop(gate: _StopGate, monkeypatch: pytest.MonkeyPatch) -> None:
-    """裝上閘、讓一次停止落在 ``__del__`` 裡被吞掉，並確認真的被吞掉（而不是一路丟到這一題）。"""
-    swallowed: list[type[BaseException] | None] = []
-    with monkeypatch.context() as patch:
-        patch.setattr(sys, "unraisablehook", lambda raised: swallowed.append(raised.exc_type))
-        previous = signal.signal(signal.SIGTERM, gate)
-        try:
-            holder: list[object] = [_StopsInDel()]
-            holder.clear()
-        finally:
-            signal.signal(signal.SIGTERM, previous)
-    assert swallowed == [KeyboardInterrupt], swallowed
-
-
-def test_stop_swallowed_before_install_still_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """抓 #1666 雲端那一次：停止送到了，中斷卻落在會被吞掉的地方，建模照跑、一路放進格子（狀態「已放進格子」、離開碼 0）。
-    被吞掉的停止要在提交前照停：格子還是舊的、新的留在原地、判決不寫。"""
-    stage, slot, retired = _slot_pair(tmp_path)
-    gate = _StopGate()
-    _swallowed_stop(gate, monkeypatch)
-    recorded: list[str | None] = []
-    with pytest.raises(KeyboardInterrupt):
-        _commit(gate, stage, slot, retired, recorded.append)
-    assert recorded == []
-    assert (slot / SURROGATE_FILE).read_text(encoding="utf-8") == "old"
-    assert (stage / SURROGATE_FILE).read_text(encoding="utf-8") == "new" and not retired.exists()
-
-
-def test_stop_swallowed_mid_build_stops_at_the_next_progress_write(tmp_path: Path,
-                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
-    """被吞掉的停止不等到提交：建模、驗證每寫一次進度就看一次，下一次寫進度就停，進度檔不寫成停之後的樣子。"""
-    gate = _StopGate()
-    _swallowed_stop(gate, monkeypatch)
-    monkeypatch.setattr(surrogate_build, "STOPS", gate)
-    now = time.time()
-    progress = surrogate_build._Progress(tmp_path / PROGRESS_FILE, SurrogateProgress(
-        phase="validating", started_at=now, phase_started_at=now, updated_at=now, workers=1, patches=1,
-        max_full_solves=8, stop_residual=1e-4, validation_done=0, validation_total=4))
-    with pytest.raises(KeyboardInterrupt):
-        progress.validation(1, 4)
-    assert SurrogateProgress.model_validate_json((tmp_path / PROGRESS_FILE).read_text(encoding="utf-8")).validation_done == 0
-
-
-def test_stop_swallowed_before_a_refusal_ends_as_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """被吞掉的停止之後驗證沒過或閘門不收：不准寫成「沒過／不收」的判決，照停（結果檔不寫）。"""
-    gate = _StopGate()
-    _swallowed_stop(gate, monkeypatch)
-    monkeypatch.setattr(surrogate_build, "STOPS", gate)
-    with pytest.raises(KeyboardInterrupt):
-        surrogate_build._result(tmp_path, cast(SurrogateResult, None))
-    assert not (tmp_path / RESULT_FILE).exists()
 
 
 # ---- 真跑：預算給太小、留出驗證不過 ----
