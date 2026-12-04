@@ -16,7 +16,7 @@ import json
 from collections.abc import Sequence
 
 from aosr.geometry.shoebox import Wall
-from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
+from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
@@ -28,6 +28,12 @@ OWN_WALLS_PREFIX = "own-walls:"
 
 def _material_text(material: SurfaceMaterial) -> str:
     return json.dumps(material.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _constant_text(value: float) -> str:
+    """六面固定數字那一種寫法的一面牆。只寫數字、不另建材料（固定阻抗材料只有一個出生地）；所以跟「整面一塊固定阻抗
+    材料」的寫法不算同一套牆，各自一張比較表——同一次搜尋裡每一題都同一種寫法，不影響比較。"""
+    return f"constant:{float(value)!r}"
 
 
 def own_walls_key(scheme: Scheme) -> str:
@@ -44,7 +50,7 @@ def own_walls_key(scheme: Scheme) -> str:
                                for zone in zones if isinstance(zone, RectangleZone) and not is_fill_id(zone.id))
     else:
         for wall, value in (scene.impedance_pa_s_per_m_by_wall or {}).items():
-            walls[wall].add(_material_text(ConstantImpedance(impedance_pa_s_m=float(value))))
+            walls[wall].add(_constant_text(value))
     plan = scene.plan
     if plan is not None and plan.corner_materials:
         frame = plan.frame(scene.room_m)
