@@ -57,6 +57,19 @@ def test_v4_report_snapshot_and_read_only_versions(tmp_path: Path) -> None:
 
 
 
+def test_report_seconds_line_adds_six_category_only_when_recorded(tmp_path: Path) -> None:
+    """#1384：舊檔沒有六類評分對照秒數，報告逐字照舊；新檔有就在秒數那行後面多印一段。"""
+    snapshot = json.loads(SNAPSHOT_JSON)
+    (tmp_path / 'endpoint.json').write_text(json.dumps(snapshot['record']))
+    record = read_endpoint(tmp_path, legacy=True)
+    old_lines = _endpoint_section(record)
+    assert old_lines == snapshot['lines']
+    timed = record.model_copy(update={'seconds': record.seconds.model_copy(update={'six_category': 2345.6})})
+    new_lines = _endpoint_section(timed)
+    changed = [(old, new) for old, new in zip(old_lines, new_lines, strict=True) if old != new]
+    assert len(changed) == 1 and changed[0][1] == changed[0][0] + '、六類評分對照 2345.6'
+
+
 @pytest.mark.parametrize('version', ('aosr.material_gradient_endpoint.v5', 'aosr.material_gradient_endpoint.v4',
                                   'aosr.material_gradient_endpoint.v3', 'aosr.material_gradient_endpoint.v2', 'broken'))
 def test_old_endpoint_cannot_be_recomputed_or_overwritten(tmp_path: Path, version: str) -> None:

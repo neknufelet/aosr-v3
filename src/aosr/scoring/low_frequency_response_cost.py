@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 
 from aosr.config.quality_targets import EntryStatus, QualityPurpose, WeightTable
 from aosr.scoring.contract import CategoryCost, CategoryEvaluation, EvaluationState
@@ -12,6 +13,32 @@ from aosr.scoring.stage_one_score import SETTING_KEYS, score_stage_one, stage_on
 # 這類的尺住第一階段那一段；排名註冊表據此選同用途的 section（設定段）。
 settings_scope = "stage_one"
 evaluator_keys = SETTING_KEYS
+
+
+def comparison_support(evaluation: CategoryEvaluation) -> str:
+    """回低頻實際計分的量法之可讀正規 JSON：取樣軸、計分範圍、主位與周圍點、各聲道與是否可估、聲道怎麼合。
+
+    兩邊任一格不同就不是同一把尺，排名表分表、改善表不相減（逐塊審主線第六步 Astra 高 6-01：
+    修前沒有這一格，每八度 24 點與每 1 Hz 細算被當同一把尺）。"""
+    payload = evaluation.payload
+    if not isinstance(payload, LowFrequencyResponsePayload):
+        return ""
+    scored = payload.evaluation
+    seats = sorted({(direction.receiver_id, direction.direction_relative_to_primary)
+                    for speaker in scored.speakers if speaker.payload is not None
+                    for direction in speaker.payload.directions})
+    return json.dumps(
+        {
+            "channel_summation": payload.channel_summation,
+            "low_frequency_axis": scored.low_frequency_axis.value,
+            "primary_receiver_id": scored.primary_receiver_id,
+            "scoring_range_hz": list(scored.scoring_range_hz),
+            "seats": [list(seat) for seat in seats],
+            "speakers": sorted([speaker.speaker_id, speaker.state] for speaker in scored.speakers),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
 
 
 def cost_evaluation(
