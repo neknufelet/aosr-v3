@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 import time
 from collections.abc import Mapping
@@ -27,7 +28,7 @@ from aosr.config.paths import config_path
 from aosr.config.product_air import product_air_environment
 from aosr.config.room_shell_import import RoomShellImportSettings, load_room_shell_import_settings
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
-from aosr.geometry.rhino_room import read_rhino_room
+from aosr.geometry.rhino_room import RhinoRoomError, read_rhino_room
 from aosr.geometry.room_shell import IN_WALL_SPEAKER, MAIN_SEAT, Placement, RoomShell, Vec3, check_room_shell
 from aosr.geometry.room_shell_mesh import ShellMesh, generate_room_shell_mesh
 from aosr.geometry.shell_faces import shell_faces
@@ -42,6 +43,14 @@ MODE_COUNT = 16
 ELEMENTS_PER_WAVELENGTH = 6
 MESH_RANDOM_SEED = 1
 _ENTRY: TypeAdapter[LibraryEntry] = TypeAdapter(LibraryEntry)
+_LOG = logging.getLogger(__name__)
+# 不是我們寫給人看的那幾句（程式庫丟的英文、程式自己的核對）時，錯誤輸出印的那一句。
+GENERAL_REFUSAL = "低頻這一跑沒算成，房間模型可能有地方不對，請檢查後重新匯入"
+
+
+class RoomShellRefused(ValueError):
+    """這一跑不算的原因，是寫給人看、使用者照著改得了的那一句白話：:func:`main` 照原樣印到錯誤輸出（網頁把它最後幾行
+    原樣顯示，gui/room_model.py 的 job）。其餘的錯一律換成 :data:`GENERAL_REFUSAL`，不靠比對字句分。"""
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -90,20 +99,25 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
     room = read_rhino_room(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg)
     report = check_room_shell(room, settings)
     if not report.ok:
-        raise ValueError("模型沒過匯入檢查：" + "；".join(p.text for p in report.problems if p.blocking))
+        raise RoomShellRefused("模型沒過匯入檢查：" + "；".join(p.text for p in report.problems if p.blocking))
     chosen = snapshot["material_by_layer"]
     if not isinstance(chosen, dict):
-        raise ValueError("快照缺每個圖層的材料")
+        raise RoomShellRefused("快照缺每個圖層的材料")
     # 喇叭貼著主聽位：低頻照算只會得到一條跟著網格漂的假曲線。照高音那一支同一條界線拒算、點名喇叭，切網格之前就擋
     # （逐塊審主線第五步 agy R2-04）。
     from aosr.reporting.room_shell_high_run import MIN_SPEAKER_SEAT_M
     main_seat = next(item for item in room.seats if item.kind == MAIN_SEAT).position
     for number, speaker in enumerate(room.speakers, start=1):
         if float(np.linalg.norm(np.subtract(speaker.position, main_seat))) < MIN_SPEAKER_SEAT_M:
-            raise ValueError(f"喇叭 {number} 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開")
-    mesh = generate_room_shell_mesh(room, weld_m=settings.weld_m, max_frequency_hz=max_frequency_hz,
-                                    elements_per_wavelength=ELEMENTS_PER_WAVELENGTH,
-                                    sound_speed_m_s=air.sound_speed_m_s, random_seed=MESH_RANDOM_SEED)
+            raise RoomShellRefused(f"喇叭 {number} 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開")
+    try:
+        mesh = generate_room_shell_mesh(room, weld_m=settings.weld_m, max_frequency_hz=max_frequency_hz,
+                                        elements_per_wavelength=ELEMENTS_PER_WAVELENGTH,
+                                        sound_speed_m_s=air.sound_speed_m_s, random_seed=MESH_RANDOM_SEED)
+    except ValueError as exc:
+        # 切網格那一支自己只丟一種 ValueError（空氣體積對不上：造型重疊、套在一起或貼著外殼），是白話、講得出怎麼改。
+        # 那一支在物理身分閉包裡，不在那裡加專用類別，在這裡照呼叫的地方轉。
+        raise RoomShellRefused(str(exc)) from exc
     operators = assemble_shell_operators(mesh)
     modes = rigid_mode_frequencies(operators, count=MODE_COUNT, sound_speed_m_s=air.sound_speed_m_s)
     frequencies = tuple(f for f in FEM_LANE_FREQUENCIES_HZ if f <= max_frequency_hz)
@@ -118,7 +132,7 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
             impedances[name], _ = normal_impedance(material, frequencies, density_kg_m3=air.air_density_kg_m3,
                                                    sound_speed_m_s=air.sound_speed_m_s)
         except ValueError as exc:
-            raise ValueError(f"圖層 {name}：{exc}") from exc
+            raise RoomShellRefused(f"圖層 {name}：{exc}") from exc
     seat = next(item for item in room.seats if item.kind == MAIN_SEAT)
     curves = []
     for number, speaker in enumerate(room.speakers, start=1):
@@ -130,7 +144,7 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
         # 聲壓算出零或不是有限數：不寫成 -Infinity／NaN 的「做完」（逐塊審主線第五步 agy R2-03：修前照寫、離開碼 0，
         # 網頁讀那一份時轉不成 JSON 變 404，快取又一直重用它）。
         if not np.all(np.isfinite(level)):
-            raise ValueError(f"喇叭 {number} 到主聽位的聲壓有頻點算出零或不是有限的數，這一份不寫出結果")
+            raise RoomShellRefused(f"喇叭 {number} 到主聽位的聲壓有頻點算出零或不是有限的數，這一份不寫出結果")
         curves.append({"label": f"喇叭 {number}（{speaker.kind}）", "spl_db": [round(float(v), 2) for v in level]})
     # 圖層顏色照名字排序的位置配，跟網頁上傳時那張模型圖、圖層清單同一套顏色。
     order = sorted(mesh.layer_names)
@@ -146,18 +160,24 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
 def main(argv: list[str] | None = None) -> int:
     runtime.configure_calculation_jax()  # 構造材料的阻抗要雙精度；子行程是正式入口，開機就固定
     args = _parser().parse_args(argv)
-    snapshot: object = json.loads(args.snapshot.read_text(encoding="utf-8"))
-    if not isinstance(snapshot, dict):
-        raise ValueError("快照不是物件")
     try:
+        snapshot: object = json.loads(args.snapshot.read_text(encoding="utf-8"))
+        if not isinstance(snapshot, dict):
+            raise ValueError("快照不是物件")
         # 聲壓是零時取對數，numpy 會往錯誤輸出多印兩行警告；那種結果由 run 自己核出來、講成白話，警告不另外印。
         with np.errstate(divide="ignore"):
             result = run(snapshot, max_frequency_hz=args.max_frequency_hz, engine_commit=args.engine_commit)
-    except ValueError as exc:
-        # 算不了的原因（模型沒過匯入檢查、喇叭貼著聽位、聲壓不是有限數…）是給人看的那一句：網頁把這裡錯誤輸出的最後幾行
-        # 原樣顯示（gui/room_model.py 的 job），所以只印那一句、非零離開、不寫結果檔，不帶 Python 的追蹤訊息
+    except (RoomShellRefused, RhinoRoomError) as exc:
+        # 算不了的原因（模型沒過匯入檢查、喇叭貼著聽位、聲壓不是有限數、檔讀不了…）是給人看的那一句：網頁把這裡錯誤輸出的
+        # 最後幾行原樣顯示（gui/room_model.py 的 job），所以只印那一句、非零離開、不寫結果檔，不帶 Python 的追蹤訊息
         # （逐塊審主線第五步 R2-03、R2-04 協調方追加）。這是命令列給人看的輸出那一層。
         print(exc, file=sys.stderr)
+        return 1
+    except Exception:
+        # 其餘的錯（程式庫丟的英文、程式自己的核對）使用者看不懂也改不了：換成一句通用的白話。原文只交給記錄器，
+        # 而且用低於警告的等級：子行程沒設記錄去處，Python 只把警告以上的寫到錯誤輸出，原文不會跑到畫面上。
+        _LOG.info("低頻子行程沒算成", exc_info=True)
+        print(GENERAL_REFUSAL, file=sys.stderr)
         return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", encoding="utf-8", dir=args.out.parent, delete=False, suffix=".tmp") as handle:
