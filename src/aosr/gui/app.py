@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import json
+import logging
 import re
 import sys
 import time
@@ -46,7 +47,9 @@ from aosr.gui.search_best import BestCache, build_best_view
 from aosr.gui.home_view import home_routes
 from aosr.gui.room_model import RoomModels, room_model_routes
 from aosr.gui.room_model_high import RoomModelHigh, room_model_high_routes
-from aosr.gui.labels import RESULT_RUN_GONE_TEXT, RESULT_SCHEME_CHANGED_TEXT, RESULT_WAITING_TEXT, label_tables
+from aosr.gui.labels import (
+    RESULT_RUN_FAILED_TEXT, RESULT_RUN_GONE_TEXT, RESULT_SCHEME_CHANGED_TEXT, RESULT_WAITING_TEXT, label_tables,
+)
 from aosr.gui.material_curves import material_curve_routes, range_check
 from aosr.gui.material_editor import material_routes
 from aosr.gui.params_view import params_routes
@@ -77,6 +80,7 @@ from aosr.config.quality_targets import load_quality_targets
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, validate_scheme
 
 
+_LOG = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
@@ -725,6 +729,10 @@ class GuiHandlers:
             # 失敗又收不到離開碼＝計算行程已經不在（伺服器判過）：說狀態不明、不帶計算代號，結果頁就不再等（審查 4a 19）。
             if run_status.status == "failed" and run_status.exit_code is None:
                 return JSONResponse({"error": RESULT_RUN_GONE_TEXT, "run_unknown": True}, status_code=404)
+            # 失敗、收得到離開碼：畫面只說失敗了、沒寫出結果；代號與離開碼只進伺服器日誌（審查 4a 19 補）。
+            if run_status.status == "failed":
+                _LOG.warning("計算 %s 失敗（離開碼 %s），結果檔沒有寫出來", run_id, run_status.exit_code)
+                return JSONResponse({"error": RESULT_RUN_FAILED_TEXT, "run_failed": True}, status_code=404)
             if run_fields.get("run_status") != "running":
                 return _bad(exc, 404)
             return JSONResponse({"error": str(exc), **run_fields, "waiting_text": RESULT_WAITING_TEXT}, status_code=404)
