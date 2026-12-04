@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
+from aosr.config import frequency_axis
+from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.quality_targets import QualityTargets
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.reporting import fem_slices, stage_one_result as results
@@ -274,12 +275,9 @@ def test_wall_text_wording_change_still_reloads(saved: tuple[Path, results.Stage
 
 
 def _shift_current_axis(monkeypatch: pytest.MonkeyPatch) -> None:
-    """模擬頻率軸改版：讀回這一支看到的現行有限元素軸，首點移 0.01 Hz。"""
-    def shifted(axis: LowFrequencyAxis) -> tuple[tuple[float, ...], tuple[float, ...]]:
-        fem, report = low_frequency_axis_frequencies(axis)
-        return (fem[0] + .01, *fem[1:]), report
-
-    monkeypatch.setattr("aosr.reporting.stage_one_result.low_frequency_axis_frequencies", shifted)
+    """模擬頻率軸改版：在設定層把三條有限元素軸每一點都移 0.01 Hz，讀回與評估器看到的是同一條新軸（R丙 Fable M1）。"""
+    for name in ("FEM_LANE_FREQUENCIES_HZ", "SEARCH_48_FEM_FREQUENCIES_HZ", "VERIFICATION_FEM_FREQUENCIES_HZ"):
+        monkeypatch.setattr(frequency_axis, name, tuple(value + .01 for value in getattr(frequency_axis, name)))
 
 
 def test_axis_revision_reads_old_curves_as_needs_physics(saved: tuple[Path, results.StageOneResult],
@@ -290,6 +288,12 @@ def test_axis_revision_reads_old_curves_as_needs_physics(saved: tuple[Path, resu
     loaded = results.reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity="phys-v1:" + "f" * 64)
     assert loaded.standing is ResultStanding.NEEDS_PHYSICS
     assert loaded.stored == stored
+    # R丙 Fable M1：現行評估器量不了舊軸曲線（每支喇叭都會是頻率軸對不上），要照存檔的評估與分數顯示。
+    assert stored.score.screening_total is not None
+    assert loaded.result.score == stored.score
+    assert loaded.result.evaluation == stored.evaluation
+    assert loaded.result.score_settings == stored.score_settings
+    assert "要重跑物理" in loaded.note
 
 
 def test_axis_mismatch_under_same_physics_is_still_refused(saved: tuple[Path, results.StageOneResult],
@@ -324,3 +328,47 @@ def test_purpose_difference_blocks_comparison(saved: tuple[Path, results.StageOn
     differences = results.identity_differences(results.stage_one_comparison_identity(original),
                                                results.stage_one_comparison_identity(changed))
     assert differences == ("用途",)
+
+
+def _swap_seats(path: Path, one: str, other: str) -> None:
+    """把兩個周圍點的座標對調（方向字不動），當成 4-03 以前存下、擺反了的舊檔。"""
+    document = json.loads(path.read_text())
+    points = {point["direction_relative_to_primary"]: point for point in document["scheme"]["receiver_set"]["points"]}
+    points[one]["position_m"], points[other]["position_m"] = points[other]["position_m"], points[one]["position_m"]
+    path.write_text(json.dumps(document))
+
+
+@pytest.mark.parametrize(("one", "other"), [("left", "right"), ("up", "down")])
+def test_old_file_with_misplaced_seats_reads_as_needs_physics(saved: tuple[Path, results.StageOneResult],
+                                                              one: str, other: str) -> None:
+    """R丙 Fable L2：4-03 以前存下、周圍點擺反的舊檔，讀回不准哪裡都打不開；標要重跑、白話講方向不對、不進比較表。
+
+    嚴格讀法（不是讀回分級的那幾支）照舊拒收。
+    """
+    path, stored = saved
+    _swap_seats(path, one, other)
+    loaded = results.reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=stored.physics_identity)
+    assert loaded.standing is ResultStanding.NEEDS_PHYSICS
+    assert "周圍點" in loaded.note and "要重跑物理" in loaded.note
+    assert not loaded.comparable
+    with pytest.raises(ValueError, match="實際位置"):
+        results.load_stage_one_result(path)
+
+
+def test_strict_reader_takes_old_one_decimal_wall_text_and_refuses_garbage(
+        saved: tuple[Path, results.StageOneResult]) -> None:
+    """R丙 Fable L3：不帶讀存檔旗號的嚴格讀法，改版前一位小數的牆面字要收、亂寫的牆面字要拒。"""
+    path, _ = saved
+    document = json.loads(path.read_text())
+    scene = document["scheme"]["scene"]
+    scene["impedance_pa_s_per_m_by_wall"] = dict.fromkeys(scene["impedance_pa_s_per_m_by_wall"], 10.0)
+    multiple = 10.0 / (scene["density_kg_m3"] * scene["sound_speed_m_s"])
+    # 改版前 wall_assumption_text 的原樣印法（固定一位小數），照抄在這裡當舊檔的樣子。
+    old_text = f"在這個牆面假設下：六面同一個頻率無關實數阻抗 {multiple:.1f} ρc（ρc 是空氣特性阻抗）"
+    document["wall_assumption_text"] = old_text
+    path.write_text(json.dumps(document))
+    assert results.load_stage_one_result(path).wall_assumption_text == old_text
+    document["wall_assumption_text"] = "在這個牆面假設下：隨便寫的一句"
+    path.write_text(json.dumps(document))
+    with pytest.raises(ValueError, match="牆面假設"):
+        results.load_stage_one_result(path)

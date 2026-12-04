@@ -168,9 +168,13 @@ def test_wall_text_keeps_digits_below_one_rho_c() -> None:
     assert "0.024" in text
 
 
-@pytest.mark.parametrize("damage", ["all-at-primary", "front-behind"])
+@pytest.mark.parametrize("damage", ["all-at-primary", "front-behind", "left-right-swapped", "up-down-swapped"])
 def test_prerequisites_check_actual_seat_positions(damage: str) -> None:
-    """#1468 第四步 4-03：只核角色與方向字不夠；七點疊在主位、前點擺到主位後方都要拒收。"""
+    """#1468 第四步 4-03：只核角色與方向字不夠；七點疊在主位、前點擺到主位後方、左右對調、上下對調都要拒收。
+
+    左右對調只有「左點在面向前點時的左手邊」那一格擋得住，上下對調只有「上點在上方、下點在下方」那一格擋得住
+    （兩兩仍在主位兩側），刪掉哪一格就紅哪一題（R丙 Fable L1）。
+    """
     module = importlib.import_module("aosr.reporting.stage_one_result")
     item = cases.scheme()
     module.check_stage_one_prerequisites(item)
@@ -178,6 +182,12 @@ def test_prerequisites_check_actual_seat_positions(damage: str) -> None:
     points = item.receiver_set.points
     if damage == "all-at-primary":
         points = tuple(point.model_copy(update={"position_m": primary}) for point in points)
+    elif damage in ("left-right-swapped", "up-down-swapped"):
+        one, other = ("left", "right") if damage == "left-right-swapped" else ("up", "down")
+        where = {point.direction_relative_to_primary: point.position_m for point in points}
+        swapped = {one: where[other], other: where[one]}
+        points = tuple(point.model_copy(update={"position_m": swapped[point.direction_relative_to_primary]})
+                       if point.direction_relative_to_primary in swapped else point for point in points)
     else:
         back = next(point for point in points if point.direction_relative_to_primary == "back")
         # 擺在主位與後點中間：不跟任何一點重合，只有方向錯。
