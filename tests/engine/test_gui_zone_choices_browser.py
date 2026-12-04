@@ -13,7 +13,7 @@ from aosr.materials.library import LibraryEntry, dump_user_library
 import re
 
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
-from tests.engine._input_page_steps import new_from_template
+from tests.engine._input_page_steps import new_from_template, open_zone_page
 from tests.engine._zone_panel_steps import (apply_and_return, choose_fixed, choose_mode, edit_candidates, expect_mode, fixed_value,
                                             listed, material_values, mode_words, open_alone, open_panel)
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
@@ -868,3 +868,30 @@ def test_search_uses_the_assigned_door_as_backing_and_names_its_zone(tmp_path: P
         settings = json.loads((tmp_path / "designs" / "room109.json").read_bytes())["zones"]["x0"]["whole_wall"]
         assert saved["x0"][0]["material"] == door
         assert settings["mode"] == "search" and "none" in settings["allowed"] and "picked_entry" not in settings
+
+
+def test_a_list_naming_a_missing_material_says_so_instead_of_over_the_limits(tmp_path: Path, browser: Browser) -> None:
+    """雲端新增 C-3：准用清單裡有材料庫找不到的代號（ghost_material，考卷自編的名字），伺服器把那一區標紅、「開始挑材料」擋下
+    （逐塊審主線第五步 agy 5B-04）。擋下的那一句要講「材料庫找不到」，不准講成「超過限制」（這一區沒有超過任何限制）：
+    輸入頁頁底那一句、「這間房貼什麼」那一頁按鈕底下那一句都一樣。修前兩處照「標紅的區超過限制」「有超過限制的區要先改」寫。"""
+    _write(tmp_path, room109_document())
+    design = tmp_path / "designs" / "room109.json"
+    design.parent.mkdir(exist_ok=True)
+    design.write_text(json.dumps({"schema_version": "aosr.zone_design.v1", "scheme_id": "room109", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k_50mm", "ghost_material"]}}}}), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, "room109")
+        codes = cast(list[str], page.evaluate("""[...Object.values(zoneLimits.zones ?? {}).flatMap(items => Object.values(items)),
+            ...Object.values(zoneLimits.walls ?? {}), zoneLimits.design ?? []].flat().filter(line => line.level === 'red').map(line => line.code)"""))
+        assert codes == ["allowed_unknown"], codes
+        note = in_step(page, "#zone-to-search-note")
+        expect(in_step(page, "#zone-to-search")).to_be_disabled()
+        expect(note).not_to_contain_text("超過限制")
+        expect(note).to_contain_text("找不到")
+        open_zone_page(page)
+        why = page.locator("#zone-page-search-why")
+        expect(why).not_to_contain_text("超過限制")
+        expect(why).to_contain_text("找不到")
+        expect(page.locator("#zone-page-blocked > p")).not_to_contain_text("超過限制")
+        assert watched.page_errors == [] and watched.console_errors == []

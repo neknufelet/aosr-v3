@@ -1,6 +1,8 @@
 """就地切區。房間、材料與擺位使用考卷自編的假方案。"""
 from __future__ import annotations
 
+import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -9,11 +11,13 @@ from playwright.sync_api import Browser, Page, Route, expect
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_cut_link_browser import _cut_front_inside_auto2, _said
-from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _ready_pixel
+from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _ready_pixel, _write
 from aosr.gui.zone_edit import CutBox
 from tests.engine.test_gui_zone_mirror_draw_browser import END, FIRST, H, SECOND, START, W, _drawn, _matches_mirror, _room
 from tests.engine.test_gui_zone_overview_tasks_browser import _SELECTED, _click_zone, _open_overview, _prepare, _settled
 from tests.engine._input_step import in_step
+from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
+from tests.engine.test_gui_zone_overview_browser import WOOLS
 
 
 def _enter(page: Page) -> None:
@@ -320,3 +324,37 @@ def test_held_finish_keeps_cut_warning_until_a_fresh_press(tmp_path: Path, brows
             assert _drawn(page, "x0") and not _drawn(page, "xL")
         done.click()
         expect(page.locator("#zone-map")).to_be_visible()
+
+
+OTHER = "zone-naming-other"
+
+
+def test_opening_another_room_while_cutting_ends_the_cut_and_draws_the_new_room(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 agy N3：A 打開「這間房貼什麼」，按前牆「切區 ▸」進切區；不按「切好了」，直接從頂列打開 B
+    （考卷直接叫頂列打開別間用的同一支 openScheme）。切區要收掉、03 照 B 重畫（B 的前牆 z1 是最佳化材料，A 的不是），
+    B 打開之後沒改過、不准被標成沒存（修前切區卡著不收，03 外框與右欄、底列全是 A，按「切好了」還把 B 標成沒存）。
+    B 是同一間假房間換個名字，做法檔考卷自己寫。"""
+    _prepare(tmp_path)
+    other = deepcopy(ZONE_NAMING_SCHEME)
+    other["scheme_id"] = OTHER
+    _write(tmp_path, other)
+    (tmp_path / "designs").mkdir(exist_ok=True)
+    (tmp_path / "designs" / f"{OTHER}.json").write_text(json.dumps({
+        "schema_version": "aosr.zone_design.v1", "scheme_id": OTHER,
+        "zones": {"yL": {"z1": {"mode": "search", "allowed": WOOLS}}}}), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_overview(page)
+        _settled(page)
+        expect(page.locator("#zone-map [data-wall=yL][data-zone=z1]")).not_to_have_attribute("data-shown", "search")
+        _enter(page)
+        page.evaluate(f"() => {{ void openScheme('{OTHER}'); }}")
+        page.wait_for_function("name => openedId === name && !inputBusy && !document.querySelector('main').inert", arg=OTHER)
+        expect(page.locator("#zone-finish-cut")).to_have_count(0)
+        expect(page.locator("#zone-map")).to_be_visible()
+        expect(page.locator("#zone-map [data-wall=yL][data-zone=z1]")).to_have_attribute("data-shown", "search")
+        _settled(page)
+        locked = page.evaluate("[...document.querySelectorAll('#zone-page .zv-side, #zone-page .zv-foot')].some(part => part.inert)")
+        assert locked is False, "換了方案，03 的右欄或底列還鎖著（切區那時鎖的）"
+        assert page.evaluate("formHasEdits()") is False, "B 打開之後沒改過，被標成沒存"
+        assert watched.page_errors == []

@@ -18,6 +18,9 @@ from tests.engine._zone_material_steps import pick_fixed_row, wait_candidates_sh
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
 from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone, _open_overview, _prepare, _settled
+from tests.engine._input_step import in_step
+from tests.engine._zone_symmetry_room import NAME as SYMMETRY, symmetry_document
+from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write
 
 _WOOL_LABEL = "48K 玻璃棉 50 mm 貼牆"
 
@@ -224,3 +227,25 @@ def test_the_kept_blocked_words_go_only_at_a_real_control_and_take_the_copied_li
         _click_zone(page, "xL/auto2")
         expect(said).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_a_speaker_and_the_seat_at_the_same_spot_on_a_side_wall_keep_their_own_labels(tmp_path: Path, browser: Browser) -> None:
+    """逐塊審主線第五步 Astra L3：左右對稱考卷那間假房間（前牆 x0、兩側牆 y0／yL），把左喇叭挪到跟主位同一個 x。側牆地板線下面
+    投影到同一個橫座標的喇叭與主位，標籤各寫各的：一個「喇叭」、一個「主位」（修前用座標回找第一筆，兩個都寫「喇叭」）。
+    右喇叭在別的 x，照寫「喇叭」。"""
+    document = symmetry_document()
+    seat = next(point for point in cast(list[dict[str, object]], cast(dict[str, object], document["receiver_set"])["points"])
+                if point["role"] == "primary")
+    speakers = cast(dict[str, dict[str, float]], document["speakers"])
+    speakers["left"]["x"] = cast(list[float], seat["position_m"])[0]
+    _write(tmp_path, document)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _open_scheme(page, SYMMETRY)
+        in_step(page, "#zone-page-open").click()
+        expect(page.locator("#zone-map")).to_be_visible()
+        _settled(page)
+        for wall in ("y0", "yL"):
+            labels = page.locator(f"#zone-map g.zv-face[data-face='{wall}'] .zv-mark-label").all_text_contents()
+            assert sorted(labels) == ["主位", "喇叭", "喇叭"], (wall, labels)
+        assert watched.page_errors == []
