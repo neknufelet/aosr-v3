@@ -1,6 +1,7 @@
 """搜尋成本上限：真子行程替身、獨立手算時間與整群清理；超過上限的題只停它自己、記成超時跳過（#1646）。"""
 import json
 import os
+import signal
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from threading import current_thread, main_thread, local
@@ -651,4 +652,19 @@ def test_abandoned_group_reports_a_failed_slice_even_before_its_completion_is_st
     run = _SliceRun(lambda now: {"group"})
     run.add(_Slice(0, failed, tmp_path / "a.stderr"), "group")
     with pytest.raises(ComputeFailed, match="分片 0 離開碼 7"):
+        run.woke()
+
+
+def test_abandoned_group_reports_a_slice_killed_from_outside(tmp_path: Path) -> None:
+    """審查 #1646 第三輪：A 片在我們動手之前就被外面用 SIGKILL 殺掉（例如記憶體不夠被系統殺）；離開碼一樣是 -9，
+    但不是我們停的，整組被放棄時照舊丟錯，不准當成超時吞掉。"""
+    from aosr.search.run import ComputeFailed
+    from aosr.search.worker import _Slice, _SliceRun
+    victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
+    os.kill(victim.pid, signal.SIGKILL)
+    os.waitid(os.P_PID, victim.pid, os.WEXITED | os.WNOWAIT)  # 已被外面殺掉、還沒收屍
+    run = _SliceRun(lambda now: {"group"})
+    run.add(_Slice(0, victim, tmp_path / "a.stderr"), "group")
+    (tmp_path / "a.stderr").write_text("", encoding="utf-8")
+    with pytest.raises(ComputeFailed, match="分片 0 離開碼 -9"):
         run.woke()

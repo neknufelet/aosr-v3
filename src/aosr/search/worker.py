@@ -129,6 +129,21 @@ def _check_exit(item: _Active | _Slice, label: str) -> None:
     raise ComputeFailed(message)
 
 
+def still_running(item: _Active | _Slice) -> bool:
+    """這一支此刻還在跑嗎：不收屍地偷看（WNOWAIT）；已經結束或已被收屍都算不在跑。"""
+    if item.process.returncode is not None:
+        return False
+    try:
+        return os.waitid(os.P_PID, item.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+    except ChildProcessError:
+        return False
+
+
+def stopped_by_us(item: _Active | _Slice, running: Collection[int]) -> bool:
+    """是不是我們停掉的：停之前還在跑，停完離開碼是 -SIGKILL（只看離開碼分不出外面用 SIGKILL 殺的，審查 #1646）。"""
+    return id(item) in running and item.process.returncode == -signal.SIGKILL
+
+
 @dataclass
 class _SliceRun:
     """一次分片的活名單，加上 #1646 的「放棄超過上限的組」：``wake`` 回哪幾組（場景鍵）就停掉那幾組。"""
@@ -150,13 +165,14 @@ class _SliceRun:
             return
         self.abandoned.update(fresh)
         doomed = [item for item in self.active if self.owner[id(item)] in fresh]
+        running = {id(item) for item in doomed if still_running(item)}
         _stop_all(doomed)
         for item in doomed:
             self.active.remove(item)
-        # 我們停的那幾支離開碼是 -SIGKILL；其他非零的是在我們停之前自己結束的（不管完成通知排隊了沒），
-        # 自己失敗或身分改了要照舊丟錯，不能跟著整組當成超時放棄（審查 #1646 高 2）。
+        # 停之前還在跑、停完離開碼是 -SIGKILL 的才是我們停的；其他非零的是在我們動手前自己結束（或被外面殺掉）的，
+        # 照舊丟錯，不能跟著整組當成超時放棄（審查 #1646 高 2）。
         for item in doomed:
-            if item.process.returncode not in (0, -signal.SIGKILL):
+            if not stopped_by_us(item, running) and item.process.returncode != 0:
                 _check_exit(item, f"分片 {item.slice_index}")
 
     def settle(self, finished: _Slice) -> None:

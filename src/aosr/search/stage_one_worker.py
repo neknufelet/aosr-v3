@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-import signal
 import sys
 import time
 from collections.abc import Callable, Generator, Iterator, Sequence
@@ -17,7 +16,7 @@ from aosr.reporting.stage_one_result import StageOneResult, load_stage_one_resul
 from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged
 from aosr.runtime import FemCompute
 from aosr.search.store import SearchIdentity
-from aosr.search.worker import SubprocessCompute, _Active, _check_exit, _stop_all, _watch
+from aosr.search.worker import SubprocessCompute, _Active, _check_exit, _stop_all, _watch, still_running, stopped_by_us
 from aosr.search.stage_one_time_limit import TimeLimitTracker
 
 
@@ -200,12 +199,13 @@ class StageOneCompute:
                 tracker.accept(finished, result.seconds)
                 yield result
         for item in [item for item in active if id(item) in over]:
+            running = {id(item)} if still_running(item) else set()
             _stop_all((item,))
             active.remove(item)
             starts.pop(id(item))
             completed.ended.pop(id(item), None)
-            # 我們停的離開碼是 -SIGKILL；其他的是它在我們停之前自己結束的（不管完成通知排隊了沒）。
-            yield self._over(item, over[id(item)], stopped_by_us=item.process.returncode == -signal.SIGKILL)
+            # 停之前還在跑、停完是 -SIGKILL 的才是我們停的；其他的是它在我們動手前自己結束（或被外面殺掉）的。
+            yield self._over(item, over[id(item)], stopped_by_us=stopped_by_us(item, running))
 
     @staticmethod
     def _over(item: _Active, seconds: float, *, stopped_by_us: bool = False) -> StageOneTimedOut:
