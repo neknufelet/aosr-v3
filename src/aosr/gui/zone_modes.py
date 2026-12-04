@@ -318,6 +318,22 @@ def _same_scattering(first: MaterialScattering | None, second: MaterialScatterin
     return scattering_numbers(first) == scattering_numbers(second)
 
 
+def _picked_entry(scene: ZoneScene, choice: ZoneChoice, entry: LibraryEntry | None, change: ZoneChange,
+                  kept_wall: bool, record: str | None) -> dict[str, object]:
+    """``_one`` 回覆最後那一格 ``picked_entry``（從 ``_one`` 拆出來，判斷與字不變）：要帶時回只有這一格的字典，不帶回空的。"""
+    # 新頁面每次帶這一區記的代號（可為 null）。舊呼叫端只用舊材料庫時保留原回覆的每個位元組。
+    if not ("picked_entry" in choice.model_fields_set or any(isinstance(item, ConstructionEntry) for item in scene.entries)):
+        return {}
+    picked = (entry.id if entry and (entry.id in scene.standalone or entry.id in scene.legacy)
+              and not change.same_as_original and not kept_wall else None)
+    if picked is None and record is not None and (entry is None or isinstance(change.material, MountedOnWall)):
+        # 看不出原牆的那一塊（之前選上去的裸構造）還留在這一區（原樣或貼在它上面）：選料紀錄跟著留，下一次拆掉貼層
+        # 才認得出它不是原牆（Astra 再審 #1472 r1-1：修前紀錄被清掉，拆層回「拆出原牆」，網頁記成用初始材質，
+        # 63 mm 繞過 50 mm 上限）。
+        picked = record
+    return {"picked_entry": picked}
+
+
 @dataclass(frozen=True)
 class ZoneScene:
     """一次請求（單筆或一批）共用的：驗過的方案、每一面的分區、材料庫、材料庫裡直接取代牆面的那幾種、原方案的原牆、
@@ -456,15 +472,7 @@ class ZoneMaterialHandlers:
             result["mounted_wall_scattering"] = under.model_dump(mode="json")
         if kept_wall:
             result["kept_wall"] = True
-        # 新頁面每次帶這一區記的代號（可為 null）。舊呼叫端只用舊材料庫時保留原回覆的每個位元組。
-        if "picked_entry" in choice.model_fields_set or any(isinstance(item, ConstructionEntry) for item in scene.entries):
-            result["picked_entry"] = (entry.id if entry and (entry.id in scene.standalone or entry.id in scene.legacy)
-                                      and not change.same_as_original and not kept_wall else None)
-            if result["picked_entry"] is None and record is not None and (entry is None or isinstance(change.material, MountedOnWall)):
-                # 看不出原牆的那一塊（之前選上去的裸構造）還留在這一區（原樣或貼在它上面）：選料紀錄跟著留，下一次拆掉貼層
-                # 才認得出它不是原牆（Astra 再審 #1472 r1-1：修前紀錄被清掉，拆層回「拆出原牆」，網頁記成用初始材質，
-                # 63 mm 繞過 50 mm 上限）。
-                result["picked_entry"] = record
+        result.update(_picked_entry(scene, choice, entry, change, kept_wall, record))
         return result
 
     def _backing(self, scene: ZoneScene, choice: ZoneChoice, item: SurfaceZone,
