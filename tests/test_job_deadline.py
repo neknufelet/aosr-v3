@@ -96,8 +96,6 @@ def test_step_is_stopped_before_the_job_cap_and_not_counted(tmp_path: Path, monk
     orphan：子程序一收到中斷就死、孫行程不理中斷又佔著輸出管線——孫行程變成孤兒，也要找得到、收得掉，不卡到上限。"""
     monkeypatch.setattr(record_step, 'stop_at', lambda environ: (time.time() + 1, '本題給的時刻'))
     monkeypatch.setattr(record_step, 'Watch', functools.partial(job_deadline.Watch, grace=0.5))
-    # 考卷行程不當孤兒收容者（不然死掉的孫行程會變成沒人收的殭屍掛在這裡）；孤兒靠送中斷那一刻記下的名單收，收容者另一題考。
-    monkeypatch.setattr(record_step, 'become_subreaper', lambda: False)
     ignore = 'import signal; signal.signal(signal.SIGINT, signal.SIG_IGN); ' if ignores_interrupt else ''
     grandchild = f'{ignore}import time; time.sleep({CHILD_SLEEP_S})'
     if ignores_interrupt == 'orphan':
@@ -138,18 +136,18 @@ def test_without_a_stop_time_the_step_runs_to_the_end(monkeypatch: pytest.Monkey
     assert '收手時刻：沒有（本題沒有時刻）' in capfd.readouterr().err
 
 
-def test_orphans_hang_back_onto_the_subreaper() -> None:
-    """當上孤兒收容者之後，子程序先死留下的孫行程掛回這一支，收手時從這裡往下找得到。在另一支行程裡考，不改考卷行程本身。"""
-    probe = (
-        'import os, subprocess, sys, time\n'
-        'from governance.status.job_deadline import become_subreaper, descendants\n'
-        'assert become_subreaper()\n'
-        'child = subprocess.Popen([sys.executable, "-c", "import subprocess, sys; '
-        "print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']).pid)\"], stdout=subprocess.PIPE, text=True)\n"
-        'grandchild = int(child.stdout.readline())\n'
-        'child.wait()\n'
-        'assert grandchild in descendants(os.getpid()), descendants(os.getpid())\n'
-        'os.kill(grandchild, 9)\n'
-    )
-    done = subprocess.run([sys.executable, '-c', probe], capture_output=True, text=True, timeout=STOP_WAIT_S)
-    assert done.returncode == 0, done.stderr
+def test_orphans_of_the_step_are_not_kept_as_zombies(monkeypatch: pytest.MonkeyPatch) -> None:
+    """抄寫員不准改掉考卷所在的環境：這一步留下的孤兒死了要有人收，不准變成殭屍掛在抄寫員底下、還「看得到」。
+    #1678 雲端第一跑：抄寫員當了孤兒收容者，套件裡被收掉的孫行程全成了殭屍，三題「孫行程還活著」紅。"""
+    monkeypatch.setattr(record_step, 'stop_at', lambda environ: (None, '本題沒有時刻'))
+    grandchild = 'import time; time.sleep(0.2)'
+    code = f'import subprocess, sys; print(subprocess.Popen([sys.executable, "-c", {grandchild!r}]).pid, flush=True)'
+    fragment = record_step.run_child([sys.executable, '-c', code], 'x', 5, environ={'GITHUB_ACTIONS': 'true'})
+    grandchild_pid = int(fragment.stdout_tail[0])
+    for _ in range(100):
+        try:
+            os.kill(grandchild_pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    pytest.fail(f'孫行程 {grandchild_pid} 結束後沒人收，還掛著')
