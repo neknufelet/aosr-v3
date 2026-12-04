@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from aosr.physics.amplitude import pressure_tolerance
-from aosr.physics.compare import _complex_hex_dec, _dec_hex, _fraction, _mapping
+from aosr.physics.compare import _complex_hex_dec, _dec_hex, _fraction, _mapping, _within
 
 if TYPE_CHECKING:
     from aosr.physics.room_paths import RoomPath
@@ -341,7 +341,7 @@ def compare_totals(
             reflected_tolerance_rel_floor,
         )
         for field, kind, difference, bound in measurements:
-            if not difference <= bound:  # NaN 也算超界
+            if not _within(difference, bound):
                 diffs.append(f"{field}[{i}] 超界：差 {difference!r} > 界線 {bound!r}")
                 _note_worst(kind, i, difference, bound)
             max_fractions[kind] = max(max_fractions[kind], _fraction(difference, bound))
