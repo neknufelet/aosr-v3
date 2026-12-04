@@ -240,8 +240,11 @@
     $("run-high").disabled = !($("model").dataset.ok === "true" && $("model").dataset.id);
   });
   // 改了材料：還在算或已畫的高音是上一組材料的，放掉、說一句（Astra 5-01）。
+  // asking：起算請求還在路上的那一次（generation 的值；沒有就是 0）。
+  let asking = 0;
   document.addEventListener("room-model-materials", () => {
-    const had = timer !== null || !$("high-body").hidden;
+    // 起算的請求還在路上也算（同低頻 Fable F-L2：修前那一跑回來默默作廢，畫面不說一句；協調方 12-04 加進新庚）。
+    const had = timer !== null || (asking !== 0 && asking === generation) || !$("high-body").hidden;
     generation += 1; stop(); result = null;
     $("high-body").hidden = true;
     $("run-high").disabled = !($("model").dataset.ok === "true" && $("model").dataset.id);
@@ -252,6 +255,7 @@
     document.querySelectorAll("#layers select").forEach((select) => { materials[select.dataset.layer] = select.value; });
     $("run-high").disabled = true;
     $("high").hidden = false; $("high-body").hidden = true;
+    asking = mine;
     try {
       const job = await call(`/api/room-models/${forModel}/high-runs`, {materials});
       if (mine !== generation) return;
@@ -263,6 +267,8 @@
       if (mine !== generation) return;
       $("run-high").disabled = false;
       $("high-state").textContent = error.message;
+    } finally {
+      if (asking === mine) asking = 0;
     }
   });
 })();
