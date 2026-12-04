@@ -31,8 +31,9 @@ function drawOpeningWall() {
   const svg = byId("opening-wall"), api = window.initialOpenings, geometry = window.elevationGeometry;
   if (!svg || !api || !geometry || typeof scheme === "undefined" || !scheme?.scene) return;
   const wall = api.wall();
-  // 拖到一半不重畫（放開才寫回、再畫）；拖的時候換了一面（別的地方按了牆名），這一次拖就作廢。
-  if (drag && drag.wall === wall) return;
+  // 拖到一半不重畫（放開才寫回、再畫）；拖的時候換了一面（別的地方按了牆名）或換了方案（同一面牆、同一個門窗代號也算，
+  // g2 A24：修前只比牆，放開就寫進換上來的那一份），這一次拖就作廢。
+  if (drag && drag.wall === wall && drag.scheme === scheme) return;
   drag = null;
   const size = geometry.wallSize(wall);
   renderTabs(api, wall);
@@ -145,13 +146,22 @@ window.addEventListener("DOMContentLoaded", () => {
     // 選取隨時可以（只換右欄露哪一個）；頁面忙著（存檔、切牆）時不拖。
     const item = api.items(frame.wall).find(entry => entry.id === id), from = metres(svg, event);
     if (!item || !from || busy()) return;
-    drag = {id, mode, from, wall: frame.wall, door: item.door, place: item.place, pointer: event.pointerId,
+    drag = {id, mode, from, wall: frame.wall, scheme, door: item.door, place: item.place, pointer: event.pointerId,
             pixel: [event.clientX, event.clientY], moved: false};
     event.preventDefault();
   });
   // 移動、放開、取消收在整個視窗：按下後很快甩出圖外（還沒捕捉指標）也收得到放開，不會卡在拖到一半（Astra 審 #1498 第 10 條）。
   window.addEventListener("pointermove", event => {
-    if (!drag || event.pointerId !== drag.pointer || frame?.wall !== drag.wall) return;
+    if (!drag || event.pointerId !== drag.pointer) return;
+    if (event.pointerType === "mouse" && event.buttons === 0) {
+      // 放開那一下落在視窗外收不到（按下不到 3 px 就甩出去放開）：滑鼠已經空手，當成手勢取消，不寫回、圖放回原樣
+      // （agy 修補 L2，同家具拖曳那一支；修前之後空手移回圖上，門跟著游標跑、下一次放開就寫回去）。
+      const done = drag;
+      drag = null;
+      if (done.moved) drawOpeningWall();
+      return;
+    }
+    if (frame?.wall !== drag.wall) return;
     if (!drag.moved && Math.hypot(event.clientX - drag.pixel[0], event.clientY - drag.pixel[1]) < 3) return;
     const point = metres(svg, event);
     if (!point) return;
@@ -164,7 +174,7 @@ window.addEventListener("DOMContentLoaded", () => {
     if (!drag || event.pointerId !== drag.pointer) return;
     const done = drag;
     drag = null;
-    if (frame?.wall !== done.wall) { drawOpeningWall(); return; }  // 拖的時候換了一面：不寫回
+    if (frame?.wall !== done.wall || done.scheme !== scheme) { drawOpeningWall(); return; }  // 拖的時候換了一面或換了方案：不寫回
     const same = done.next && ["left", "bottom", "width", "height"].every(key => Math.abs(done.next[key] - done.place[key]) < 1e-9);
     if (!done.moved || !done.next || same) { drawOpeningWall(); return; }
     window.initialOpenings.move(frame.wall, done.id, tidy(done.next), done.mode === "move");
