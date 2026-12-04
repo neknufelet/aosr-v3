@@ -307,7 +307,8 @@ def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[Fixed
         if saved is not None:
             search = [] if plan is None else [name for name, mode in zip(plan.surfaces, plan.modes, strict=True) if mode == "search"]
             check_original_walls(surrogate.parent / TRAINING_FILE, original_walls_of(saved),
-                                 held_walls(saved, fixed_surfaces or {}), kept_walls(saved, search, {} if plan is None else plan.allowed))
+                                 held_walls(saved, fixed_surfaces or {}), kept_walls(saved, search, {} if plan is None else plan.allowed),
+                                 materials)
     except SurrogateNotTrainedOn as error:
         return str(error)
     return None

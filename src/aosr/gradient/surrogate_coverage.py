@@ -555,6 +555,44 @@ def kept_walls(saved: Mapping[str, BaseModel | None], search: Iterable[str],
             and (allowed.get(name) is None or NONE_TARGET in allowed[name])}
 
 
+def kept_problems(training: Path, kept: Mapping[str, BaseModel | None], materials: SearchMaterials) -> list[str]:
+    """走得到不貼的搜尋片存的貼面構造（:func:`kept_walls`），跟訓練說明的存檔不同時，看替身在那一片訓練過它沒有（3a 替-03，
+    協調方 12-04 定的判法）：認得出是這一場某個家族的構造（多孔層與棉厚、空腔以外的層都跟換樣板一樣，:func:`_shape_identity`）、
+    那個家族訓練過、每一層的棉厚與空腔與總深在訓練盒內（:func:`_preset_problems` 同一條，邊界含等號），就收——訓練的角點與隨機組
+    在每一片都放過那個家族貼在原牆上的構造；背後的原牆由原牆那一條核。採用第三階段結果存進去的就是這一種。認不出來（手填的
+    別種板）、家族沒訓練過、或超出訓練盒，回白話原因（點名哪一片、哪一樣）。訓練說明沒有涵蓋那一節的舊替身照產品家族的範圍判
+    （同 :func:`check_covers`）。替身只算阻抗，散射不在替身與訓練裡（散射由搜尋帳本與方案檔雜湊守），這裡不比。"""
+    changed = changed_held_walls(training, kept)
+    if not changed:
+        return []
+    trained = read_coverage(training)
+    seen_by_id = {family.id: family for family in (trained.families if trained is not None else family_coverage(
+        load_material_gradient_settings(config_path("material_gradient.toml")),
+        load_construction_presets(config_path("construction_presets.toml"))))}
+    table = {preset.id: preset.material for preset in materials.presets}
+    problems = []
+    for name in changed:
+        material = kept[name]
+        layers = [layer.model_dump(mode="json") for layer in material.layers] if isinstance(material, MountedOnWall) else []
+        family = next((item for item in materials.settings.family if item.template_preset in table
+                       and _same_family({"layers": layers}, table[item.template_preset], item)), None)
+        seen = None if family is None else seen_by_id.get(family.id)
+        if family is None:
+            problems.append(f"{name} 存的貼面構造認不出是哪一個家族（層或材料跟每個家族的換樣板都不同，例如手填的別種板）")
+        elif seen is None:
+            problems.append(f"{name} 存的是家族 {family.id} 的構造，這個家族沒訓練過")
+        else:
+            label = f"{name} 存的 {family.id} 構造"
+            problems += [item.replace(f"固定面的構造 {label}", label, 1)
+                         for item in _preset_problems(label, layers, seen, materials.settings.export.min_cavity_m)]
+    return problems
+
+
+def _same_family(material: Mapping[str, object], template: Mapping[str, object], family: FamilySettings) -> bool:
+    return (porous_identity(material) == porous_identity(template)
+            and _shape_identity(material, family) == _shape_identity(template, family))
+
+
 def changed_original_walls(training: Path, originals: Mapping[str, BaseModel | None]) -> tuple[str, ...]:
     """替身訓練時的原牆跟這一次方案的原牆逐片比，回換過的片名（照名字排；Astra 補審第十二批 #1100）。
 
@@ -605,17 +643,18 @@ def _trained_sets(training: Path) -> dict[str, dict[str, object]]:
 
 def check_original_walls(training: Path, originals: Mapping[str, BaseModel | None],
                          held: Mapping[str, BaseModel | None] | None = None,
-                         kept: Mapping[str, BaseModel | None] | None = None) -> None:
-    """原牆換過、或固定在方案材料的片存的換過、或走得到不貼的搜尋片存的構造換過就拒收、點名哪幾片（要重建替身，網頁照
-    「替身核不過、要重建」那一條走）；見 :func:`changed_original_walls` 與 :func:`changed_held_walls`（``held`` 是
-    :func:`held_walls`，``kept`` 是 :func:`kept_walls`，兩種都跟訓練說明的存檔比）。"""
+                         kept: Mapping[str, BaseModel | None] | None = None, materials: SearchMaterials | None = None) -> None:
+    """原牆換過、或固定在方案材料的片存的換過、或走得到不貼的搜尋片存的構造替身沒訓練過就拒收、點名哪幾片（要重建替身，網頁照
+    「替身核不過、要重建」那一條走）；見 :func:`changed_original_walls`、:func:`changed_held_walls`（``held`` 是
+    :func:`held_walls`，跟訓練說明的存檔比）與 :func:`kept_problems`（``kept`` 是 :func:`kept_walls`，要給這一場的 ``materials``）。"""
     problems = []
     if changed := changed_original_walls(training, originals):
         problems.append(f"原牆換過（{'、'.join(changed)}），這份替身是照換之前的原牆訓練的")
     if held and (moved := changed_held_walls(training, held)):
         problems.append(f"固定的片存的材料換過（{'、'.join(moved)}），這份替身是照換之前的存檔訓練的")
-    if kept and (moved := changed_held_walls(training, kept)):
-        problems.append(f"交給搜尋的片准用不貼（選到不貼就保留存的貼面構造），存的構造換過（{'、'.join(moved)}），"
-                        "這份替身是照換之前的存檔訓練的")
+    if kept and materials is None:
+        raise ValueError("核走得到不貼的搜尋片要給這一場的材料（認家族、訓練盒）")
+    if kept and materials is not None and (untrained := kept_problems(training, kept, materials)):
+        problems.append(f"交給搜尋的片准用不貼（選到不貼就保留存的貼面構造），替身沒在那一片訓練過它：{'；'.join(untrained)}")
     if problems:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")

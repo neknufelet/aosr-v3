@@ -453,7 +453,7 @@ def _check_start_materials(materials: SearchMaterials, model: ReducedModel, sche
                  fixed_surfaces=frozen)
     saved = scheme_saved_walls(scheme, capabilities=capabilities, directivity=directivity)
     check_original_walls(surrogate.parent / TRAINING_FILE, original_walls_of(saved), held_walls(saved, frozen),
-                         kept_walls(saved, search, allowed))
+                         kept_walls(saved, search, allowed), materials)
 
 
 @dataclass(frozen=True)
