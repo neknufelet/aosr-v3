@@ -17,7 +17,7 @@ from aosr.gui.labels import RESULT_RUN_LABELS
 from aosr.reporting.result import SchemeResult
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine._input_step import show_step
-from tests.engine._input_page_steps import (check_result, close_results, no_autosave, open_archived, open_example_scheme, open_other_schemes, open_results, open_scheme, press_save, result_row, set_room)
+from tests.engine._input_page_steps import (EXAMPLE, check_result, close_results, no_autosave, open_archived, open_example_scheme, open_other_schemes, open_results, open_scheme, press_save, result_row, set_room)
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
 from tests.engine.test_gui_input_clear_undo_browser import _release
@@ -162,7 +162,10 @@ def test_running_and_failed_rows_say_their_state(tmp_path: Path, browser: Browse
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         page.route(f"{base}/api/results", mark_running)
-        page.reload(wait_until="networkidle")
+        # 直接開在 04：開頁那一次讀清單還沒回來前 04 不另讀（home.js 的 openResults 看 resultsListed），只讀一次。
+        # 開在 01 再換到 04，換的那一下會向伺服器重讀一次（合併表第 34 列）；這一題不等它，考完關頁時 mark_running 的
+        # route.fetch 還在路上，錯誤冒到下一題開頁那一下（整檔跑時紅在 test_same_scheme_twice_… 的 _open）。
+        page.goto(f"{base}/?scheme={EXAMPLE}&step=04", wait_until="networkidle")
         expect(result_row(page, FIRST).locator(".run-status")).to_have_text(RESULT_RUN_LABELS["failed"][0])
         expect(result_row(page, SECOND).locator(".run-status")).to_have_text(running_text)
         expect(result_row(page, THIRD).locator(".run-status")).to_have_count(0)
