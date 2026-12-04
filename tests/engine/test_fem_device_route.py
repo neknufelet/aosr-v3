@@ -262,21 +262,23 @@ def test_search_parent_lays_out_slices_by_device(tmp_path: Path, fem_compute: Fe
     assert ("顯卡 1 張" if fem_compute.device == "gpu" else f"處理器 {slices} 核") in line
 
 
-def test_room_search_runs_as_many_gpu_slices_at_once_as_the_table_allows(tmp_path: Path) -> None:
-    """#1672（老闆 12-05 准）：找房型那一段規定表寫兩支上卡；三組場景各一片，同時活著的最多兩片、真的有兩片一起跑，
-    子行程拿到位子數。找擺位那一段沒寫，照舊一次一片（上面那一題）。"""
+def test_room_search_runs_as_many_gpu_slices_at_once_as_the_table_allows(tmp_path: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672（老闆 12-05 准）：找房型那一段照規定表准幾支上卡就同時開幾片。正式是三支；這裡把那一格換成兩支、給三組場景，
+    看得出上限：同時活著的最多兩片、真的有兩片一起跑，子行程拿到位子數。找擺位那一段沒寫，照舊一次一片（上面那一題）。"""
     from aosr.config.compute_devices import stage_gpu_processes
     from aosr.reporting.fem_devices import GPU_SLOTS_VAR
     from tests.engine.test_search_worker import setup_worker
     from tests.engine.test_search_worker_fem import slice_events
 
-    assert stage_gpu_processes("room_search_fem") == 2 and stage_gpu_processes("placement_search_fem") == 1
+    assert stage_gpu_processes("room_search_fem") == 3 and stage_gpu_processes("placement_search_fem") == 1
     worker, jobs = setup_worker(tmp_path, {"slice-0": {"sleep": 0.4}}, (0, 1, 2))
     jobs = tuple(replace(job, scheme=job.scheme.model_copy(update={
         "scene": job.scheme.scene.model_copy(update={"low_frequency_axis": axis})}))
         for job, axis in zip(jobs, (LowFrequencyAxis.SEARCH, LowFrequencyAxis.SEARCH_48,
                                     LowFrequencyAxis.VERIFICATION), strict=True))
     worker.fem, worker.fem_stage = FemCompute("gpu", 6), "room_search_fem"
+    monkeypatch.setattr(worker, "_card_processes", lambda: 2)  # 規定表那一格換成兩支，三組場景才看得出上限
     list(worker(jobs, 6))
     records = slice_events(tmp_path)
     assert len(records) == 3 and all(row["env"][GPU_SLOTS_VAR] == "2" for row in records)
