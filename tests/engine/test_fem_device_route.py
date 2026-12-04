@@ -1,0 +1,305 @@
+"""#1639 低頻有限元素的顯卡路線：雲端沒有顯卡，顯卡分解器用真算 complex64 的替身（_full_gpu_fake）。
+
+守的事：顯卡那一路修正到既有殘差上限、plan 只一次、非零位置變了就停；顯卡不能用一律報錯、不改用處理器；
+沒設裝置照舊單緒處理器；分片記裝置、混用就停；搜尋父行程照裝置排分片並把裝置交給每支子行程。
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+import pytest
+from numpy.typing import NDArray
+from scipy.sparse import csr_matrix
+
+from aosr import runtime
+from aosr.config.fem_reduced import load_reduced_model_settings
+from aosr.config.paths import config_path
+from aosr.geometry.room_shell import RoomShell
+from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
+from aosr.physics import fem_helmholtz as fem
+from aosr.physics import fem_sweep
+from aosr.physics.fem_shell import ShellOperators, assemble_shell_operators, solve_shell_responses, solve_shell_responses_many
+from aosr.physics.fem_sweep import FemDeviceUnavailable, GpuSweep, relative_residual
+from aosr.runtime import FEM_CPU_CORES_VAR, FEM_DEVICE_VAR, FemCompute
+from tests.engine._full_gpu_fake import SingleFactor
+from tests.engine.test_fem_shell import LENGTHS, WELD_M, box
+from tests.engine.test_three_lane_reports_batch import (
+    DENSITY, FEM_RECEIVERS, FEM_SOURCES, SOUND_SPEED, WALLS,
+    operators as operators,
+)
+
+LIMIT = load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
+FREQUENCIES = (40.0, 80.0, 160.0)
+
+
+def _factories() -> tuple[list[SingleFactor], Callable[[csr_matrix[np.complex64], NDArray[np.complex64]], SingleFactor]]:
+    made: list[SingleFactor] = []
+
+    def factory(a: csr_matrix[np.complex64], b: NDArray[np.complex64]) -> SingleFactor:
+        made.append(SingleFactor(a, b))
+        return made[-1]
+
+    return made, factory
+
+
+def _use_gpu(monkeypatch: pytest.MonkeyPatch, factory: Callable[..., object] | None) -> None:
+    """把這個行程的裝置換成顯卡、登記替身分解器；不碰真的環境變數。"""
+    monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("gpu", 6))
+    monkeypatch.setattr(fem_sweep._GpuFactory, "factory", factory)
+
+
+# ---- 裝置設定 ----
+
+def test_fem_compute_reads_both_cells_or_none() -> None:
+    assert runtime.fem_compute(env={}) == FemCompute("cpu", 1, explicit=False)
+    assert runtime.fem_compute(env={FEM_DEVICE_VAR: "gpu", FEM_CPU_CORES_VAR: "6"}) == FemCompute("gpu", 6)
+    assert runtime.fem_compute(env={FEM_DEVICE_VAR: "cpu", FEM_CPU_CORES_VAR: "8"}) == FemCompute("cpu", 8)
+    for bad in ({FEM_DEVICE_VAR: "gpu"}, {FEM_CPU_CORES_VAR: "6"}, {FEM_DEVICE_VAR: "cuda", FEM_CPU_CORES_VAR: "6"},
+                {FEM_DEVICE_VAR: "cpu", FEM_CPU_CORES_VAR: "six"}, {FEM_DEVICE_VAR: "cpu", FEM_CPU_CORES_VAR: "0"}):
+        with pytest.raises(ValueError):
+            runtime.fem_compute(env=bad)
+
+
+def test_child_env_carries_device_only_when_the_parent_says_so() -> None:
+    inherited = {"PATH": "/bin", FEM_DEVICE_VAR: "gpu", FEM_CPU_CORES_VAR: "6"}
+    silent = runtime.child_process_env(threads=1, env=inherited)
+    # 父行程自己的那兩格不會悄悄傳下去：要交就明寫 fem=。
+    assert FEM_DEVICE_VAR not in silent and FEM_CPU_CORES_VAR not in silent
+    told = runtime.child_process_env(threads=1, env=inherited, fem=FemCompute("cpu", 6))
+    assert (told[FEM_DEVICE_VAR], told[FEM_CPU_CORES_VAR], told["MKL_NUM_THREADS"]) == ("cpu", "6", "1")
+
+
+# ---- 顯卡求解器本身 ----
+
+def _small_system() -> tuple[csr_matrix[np.complex128], list[NDArray[np.complex128]]]:
+    # float32 看不見 1e-8 的差：單精度直出的殘差一定超過上限，要靠修正。兩個右側量級不同。
+    system = csr_matrix(np.diag(np.array([1 + 1e-8, 2 + 3e-8, 3 + 2e-8], dtype=np.complex128)))
+    loads = [np.array([1, 2, 3], dtype=np.complex128), np.array([3, 1, 2], dtype=np.complex128) * 1e-4]
+    return system, loads
+
+
+def test_gpu_sweep_refines_every_column_to_the_existing_limit() -> None:
+    made, factory = _factories()
+    sweep = GpuSweep(max_relative_residual=LIMIT, factor_factory=factory)
+    system, loads = _small_system()
+    try:
+        for frequency in (40.0, 63.0):
+            solutions = sweep.solve(system, loads, frequency)
+            for load, solution in zip(loads, solutions, strict=True):
+                assert solution.dtype == np.complex128 and solution.shape == load.shape
+                assert relative_residual(system, solution, load) <= LIMIT
+        assert len(made) == 1 and made[0].plans == 1 and made[0].factorizations == 2
+        assert all(steps > 0 for steps in sweep.refinement_steps)
+    finally:
+        sweep.close()
+    assert made[0].freed
+
+
+def test_gpu_sweep_refuses_a_changed_pattern() -> None:
+    _, factory = _factories()
+    sweep = GpuSweep(max_relative_residual=LIMIT, factor_factory=factory)
+    system, loads = _small_system()
+    try:
+        sweep.solve(system, loads, 40.0)
+        moved = csr_matrix(system.toarray() + np.eye(3, k=1))
+        with pytest.raises(ValueError, match="非零位置"):
+            sweep.solve(moved, loads, 63.0)
+    finally:
+        sweep.close()
+
+
+class _NanFactor(SingleFactor):
+    def solve(self) -> NDArray[np.complex64]:
+        return np.full_like(super().solve(), np.nan)
+
+
+class _StuckFactor(SingleFactor):
+    """每次都回同一個錯的解：修正不會前進，修滿上限步數就要報錯。"""
+
+    def solve(self) -> NDArray[np.complex64]:
+        return np.zeros_like(super().solve())
+
+
+@pytest.mark.parametrize("factor", [_NanFactor, _StuckFactor])
+def test_gpu_sweep_fails_instead_of_returning_a_bad_answer(factor: type[SingleFactor]) -> None:
+    sweep = GpuSweep(max_relative_residual=LIMIT, factor_factory=factor)
+    system, loads = _small_system()
+    try:
+        with pytest.raises(RuntimeError, match="完整解殘差失常"):
+            sweep.solve(system, loads, 40.0)
+    finally:
+        sweep.close()
+
+
+def test_gpu_unavailable_is_an_error_not_a_cpu_fallback(operators: fem.P2Operators,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """顯卡建不起來（驅動、套件、記憶體）與沒登記分解器都報 FemDeviceUnavailable；處理器那一支一次都不准碰。"""
+    def broken(a: csr_matrix[np.complex64], b: NDArray[np.complex64]) -> SingleFactor:
+        raise OSError("libcudss.so: cannot open shared object file")
+
+    runtime.preload_mkl()
+    from pydiso import mkl_solver
+
+    def no_cpu(*args: object, **kwargs: object) -> None:
+        raise AssertionError("選了顯卡卻用了處理器")
+
+    monkeypatch.setattr(mkl_solver, "MKLPardisoSolver", no_cpu)
+    for factory in (broken, None):
+        _use_gpu(monkeypatch, factory)
+        with pytest.raises(FemDeviceUnavailable, match="顯卡不能用"):
+            _responses(operators)
+
+
+# ---- 四條迴圈接上顯卡路線 ----
+
+def _responses(ops: fem.P2Operators) -> dict[tuple[str, str], NDArray[np.complex128]]:
+    return fem.solve_frequency_responses_many(
+        ops, right_hand_sides={name: fem.point_source_load(ops, point) for name, point in FEM_SOURCES.items()},
+        receivers=FEM_RECEIVERS, frequencies_hz=FREQUENCIES, wall_impedances=WALLS,
+        density_kg_m3=DENSITY, sound_speed_m_s=SOUND_SPEED)
+
+
+def test_helmholtz_gpu_route_matches_the_cpu_answer(operators: fem.P2Operators,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    cpu = _responses(operators)
+    made, factory = _factories()
+    _use_gpu(monkeypatch, factory)
+    gpu = _responses(operators)
+    assert set(gpu) == set(cpu)
+    for pair, values in cpu.items():
+        # 兩邊都把殘差修到同一個上限以下：聲壓差只剩那個量級（乘上條件數），比聽得出的差小好幾個數量級。
+        np.testing.assert_allclose(gpu[pair], values, rtol=1e-6)
+    assert len(made) == 1 and made[0].plans == 1 and made[0].factorizations == len(FREQUENCIES)
+    assert made[0].freed
+
+
+def _shell_ops() -> ShellOperators:
+    from aosr.config.physics_constants import load_physics_constants
+    air = load_physics_constants(config_path("physics_constants.toml"))
+    mesh = generate_room_shell_mesh(RoomShell("m", box(0, 0, 0, *LENGTHS, "Wall", inward=True), (), (), ()),
+                                    weld_m=WELD_M, max_frequency_hz=60.0, elements_per_wavelength=6,
+                                    sound_speed_m_s=air.sound_speed_m_s, random_seed=1)
+    return assemble_shell_operators(mesh)
+
+
+def test_shell_gpu_routes_match_the_cpu_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    operators = _shell_ops()
+    walls = {"Wall": 4.0 * SOUND_SPEED * DENSITY}
+    frequencies = [25.0, 47.0]
+    sources = {"a": (1.1, 0.9, 1.2), "b": (2.0, 1.5, 1.0)}
+    receivers = {"r": (3.7, 2.6, 1.4)}
+
+    def both() -> tuple[NDArray[np.complex128], dict[tuple[str, str], tuple[complex, ...]]]:
+        single = solve_shell_responses(operators, layer_impedances=walls, source=sources["a"],
+                                       receivers=[receivers["r"]], frequencies_hz=frequencies,
+                                       density_kg_m3=DENSITY, sound_speed_m_s=SOUND_SPEED)
+        many = solve_shell_responses_many(operators, layer_impedances=walls, sources=sources, receivers=receivers,
+                                          frequencies_hz=frequencies, density_kg_m3=DENSITY,
+                                          sound_speed_m_s=SOUND_SPEED)
+        return single, many
+
+    cpu_single, cpu_many = both()
+    made, factory = _factories()
+    _use_gpu(monkeypatch, factory)
+    gpu_single, gpu_many = both()
+    np.testing.assert_allclose(gpu_single, cpu_single, rtol=1e-6)
+    for pair, values in cpu_many.items():
+        np.testing.assert_allclose(gpu_many[pair], values, rtol=1e-6)
+    assert len(made) == 2 and all(item.plans == 1 and item.freed for item in made)
+
+
+# ---- 分片記裝置、不混用 ----
+
+def test_shards_record_the_device_and_refuse_to_mix(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.reporting import fem_slices
+
+    def shard(device: str | None) -> fem_slices.FemShard:
+        return fem_slices.FemShard.model_construct(device=device)
+
+    assert fem_slices.shard_device([shard(None), shard("cpu")]) == "cpu"
+    assert fem_slices.shard_device([shard("gpu"), shard("gpu")]) == "gpu"
+    for mixed in ([shard("gpu"), shard("cpu")], [shard("gpu"), shard(None)]):
+        with pytest.raises(ValueError, match="混用"):
+            fem_slices.shard_device(mixed)
+
+
+# ---- 搜尋父行程照裝置排分片 ----
+
+@pytest.mark.parametrize(("fem_compute", "slices", "child"), [
+    (FemCompute("gpu", 6), 1, ("gpu", "6")),
+    (FemCompute("cpu", 3), 3, ("cpu", "1")),
+])
+def test_search_parent_lays_out_slices_by_device(tmp_path: Path, fem_compute: FemCompute, slices: int,
+                                                 child: tuple[str, str], capsys: pytest.CaptureFixture[str]) -> None:
+    from tests.engine.test_search_worker import setup_worker
+    from tests.engine.test_search_worker_fem import slice_events
+
+    worker, jobs = setup_worker(tmp_path, {}, (0, 1))
+    worker.fem = fem_compute
+    list(worker(jobs, 6))
+    records = slice_events(tmp_path)
+    assert len(records) == slices and {row["slices"] for row in records} == {slices}
+    for row in records:
+        assert (row["env"][FEM_DEVICE_VAR], row["env"][FEM_CPU_CORES_VAR]) == child
+        assert row["env"]["OMP_NUM_THREADS"] == "1"
+    # 同時活著的分片不超過裝置允許的支數（顯卡一支、處理器照核心數）。
+    spans = sorted((row["start"], row.get("end", row["start"])) for row in records)
+    for index, (start, _end) in enumerate(spans):
+        alive = sum(1 for other_start, other_end in spans if other_start <= start < other_end)
+        assert alive <= (1 if fem_compute.device == "gpu" else fem_compute.cpu_cores), index
+    line = capsys.readouterr().err
+    assert ("顯卡 1 張" if fem_compute.device == "gpu" else f"處理器 {slices} 核") in line
+
+
+def test_search_cli_and_modal_children_get_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    """搜尋行程從環境拿到裝置才交給分片；模態子行程一律處理器、核心數照搜尋行程那一格；沒寫的照舊不寫。"""
+    from aosr.search import cli, modal_attach
+
+    monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("cpu", 1, explicit=False))
+    assert cli._fem() is None and modal_attach.modal_compute() is None
+    monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("gpu", 6))
+    monkeypatch.setattr(modal_attach, "fem_compute", lambda **_: FemCompute("gpu", 6))
+    assert cli._fem() == FemCompute("gpu", 6)
+    assert modal_attach.modal_compute() == FemCompute("cpu", 6)
+
+
+# ---- 命令列：顯卡不能用照實報錯、不寫分片 ----
+
+def test_fem_slice_reports_gpu_unavailable_and_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                             capsys: pytest.CaptureFixture[str]) -> None:
+    from aosr.physics import fem_full_gpu
+    from aosr.reporting import scheme_cli
+    from tests.engine import _fem_shared_cases as cases
+
+    def no_device(a: csr_matrix[np.complex64], b: NDArray[np.complex64]) -> SingleFactor:
+        raise RuntimeError("CUDA driver: no CUDA-capable device is detected")
+
+    monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("gpu", 6))
+    monkeypatch.setattr(fem_full_gpu, "nvmath_factor", no_device)
+    monkeypatch.setattr(fem_sweep._GpuFactory, "factory", None)
+    scheme = tmp_path / "trial.json"
+    scheme.write_text(cases.small_scheme("trial").model_dump_json(), encoding="utf-8")
+    out = tmp_path / "part.json"
+    code = scheme_cli.main(["fem-slice", str(scheme), "--slice", "0", "--slices", "1", "--out", str(out),
+                            "--capabilities", str(config_path("capabilities.toml")), "--engine-commit", "test"])
+    assert code == 1 and not out.exists()
+    error = capsys.readouterr().err
+    assert "顯卡不能用" in error and "no CUDA-capable device" in error and "處理器" in error
+
+
+def test_fem_slice_records_the_device_only_when_the_parent_wrote_it(tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """父行程寫了裝置，分片記下來；沒寫（考卷、手動命令列）分片不多一格，舊分片逐字不變。"""
+    from aosr.reporting import scheme_cli
+    from tests.engine import _fem_cli_cases
+
+    paths, common = _fem_cli_cases.prepare(tmp_path, monkeypatch)
+    legacy, told = tmp_path / "legacy.json", tmp_path / "told.json"
+    assert scheme_cli.main(_fem_cli_cases.slice_args(paths, common, legacy, 0, 1)) == 0
+    monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("cpu", 6))
+    assert scheme_cli.main(_fem_cli_cases.slice_args(paths, common, told, 0, 1)) == 0
+    assert "device" not in json.loads(legacy.read_text(encoding="utf-8"))["shard"]
+    assert json.loads(told.read_text(encoding="utf-8"))["shard"]["device"] == "cpu"
