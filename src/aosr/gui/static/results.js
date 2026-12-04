@@ -354,14 +354,14 @@ function showRejection(response, data) {
 async function load() {
   let response, data;
   try {
-    response = await fetch(`/api/results/${resultId}`);
+    response = await fetch(`/api/results/${resultId}`).catch((error) => { throw Object.assign(error, {offline: true}); });
     data = await response.json();
   } finally { $("loading").hidden = true; }
   // 一般計算還在跑、結果檔還沒寫出來：只說還在算，隔幾秒再讀，寫出來就照常畫（不是讀取失敗）。
   const waiting = !response.ok && data.waiting_text;
   $("run-notice").hidden = !(waiting || data.run_notice);
   $("run-notice").textContent = waiting ? data.waiting_text : (data.run_notice || "");
-  if (waiting) { window.setTimeout(() => load().catch(showLoadError), WAITING_POLL_MS); return; }
+  if (waiting) { window.setTimeout(pollWhileWaiting, WAITING_POLL_MS); return; }
   if (!response.ok) { showRejection(response, data); return; }
   if (data.scheme_id) $("back-to-input").href = `/?scheme=${encodeURIComponent(data.scheme_id)}`;
   view = data; $("content").hidden = false;
@@ -405,5 +405,15 @@ function showLoadError(error) {
   $("loading").hidden = true;
   $("run-notice").hidden = true;
   $("rejection").hidden = false; $("reject-reason").textContent = String(error);
+}
+// 等算完的途中一次讀不到、而且是根本連不上（網路瞬斷、休眠喚醒）：說一句連不上、隔幾秒照樣再讀，不當成讀取失敗
+// （另一家審查 新-03）；伺服器有回、但回的讀不懂，照舊算讀取失敗。第一次開頁就連不上也照舊算讀取失敗。
+function pollWhileWaiting() {
+  load().catch((error) => {
+    if (!error.offline) { showLoadError(error); return; }
+    $("run-notice").hidden = false;
+    $("run-notice").textContent = "暫時連不上網頁伺服器，過幾秒會再讀";
+    window.setTimeout(pollWhileWaiting, WAITING_POLL_MS);
+  });
 }
 window.addEventListener("DOMContentLoaded", () => load().catch(showLoadError));
