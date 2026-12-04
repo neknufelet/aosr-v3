@@ -256,9 +256,10 @@ def _run(args: argparse.Namespace) -> int:
     ranking = compare_results([result], quality_targets=load_quality_targets(target_path),
                               run_date=run_date)
     _print_result(result, ranking)
-    save_result(result, args.out)
+    # 結果頁資料也排在結果檔前面：它丟出 OSError 以外的錯時，結果檔還沒寫，不會被當成算完（丙丁 Fable L3）。
     if built is not None:
         _save_views(built, args.views_out)
+    save_result(result, args.out)
     return 0
 
 
@@ -290,7 +291,7 @@ def _build_views(result: SchemeResult,
 
 
 def _save_views(views: RunViews, out: Path) -> None:
-    """結果檔已存好才寫；寫不出來同樣只講原因。"""
+    """寫在結果檔之前（結果檔要是最後一步）；寫不出來（OSError）只講原因，主結果照存。"""
     from aosr.reporting.run_views import save_views
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
