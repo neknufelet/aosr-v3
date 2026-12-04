@@ -596,10 +596,25 @@ function savedNewEntry(document) {
 }
 
 // 清單上的那一筆是不是剛送出的那一份（g2 A11）：送出的每一格都要跟清單那一筆一樣；清單多出來的格子（伺服器補的預設）不算。
+// 兩邊先照存檔的樣子整理（Fable 審 M1：表單對每一層多孔層都送「流阻從哪裡來：未註明」，伺服器存檔不留這一格，修前帶多孔層的
+// 永遠對不上）：照設計器 comparableEntry 那一套，「未註明」拿掉、沒填的多孔模型補預設、字串去頭尾空白、空陣列跟沒有一樣。
+function storedShape(entry) {
+  return JSON.parse(JSON.stringify(entry, (_, value) => {
+    if (typeof value === "string") return value.trim();
+    if (Array.isArray(value)) return value.length ? value : null;
+    if (!value || typeof value !== "object" || value.kind !== "porous") return value;
+    const fields = {...value, model: value.model ?? form().porous.fields.model.default};
+    if (fields.flow_resistivity_source === "unspecified") delete fields.flow_resistivity_source;
+    return fields;
+  }));
+}
 function sentMatches(sent, listed) {
-  if (Array.isArray(sent)) return Array.isArray(listed) && listed.length === sent.length && sent.every((item, i) => sentMatches(item, listed[i]));
+  return covers(storedShape(sent), storedShape(listed));
+}
+function covers(sent, listed) {
+  if (Array.isArray(sent)) return Array.isArray(listed) && listed.length === sent.length && sent.every((item, i) => covers(item, listed[i]));
   if (sent && typeof sent === "object") {
-    return Boolean(listed) && typeof listed === "object" && Object.entries(sent).every(([key, value]) => sentMatches(value, listed[key] ?? null));
+    return Boolean(listed) && typeof listed === "object" && Object.entries(sent).every(([key, value]) => covers(value, listed[key] ?? null));
   }
   return sent === listed;
 }
