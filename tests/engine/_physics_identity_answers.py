@@ -213,4 +213,7 @@ PYTHON_MINOR = (3, 12)
 # 全部聲源×座位一次建表、一次編譯的陣列版（新模組 geometric_early_dense，經 geometric_early_jax、amplitude_jax 進閉包）；
 # runtime 加逐執行緒的雙精度區段；指向性倍率表與家具路徑三支改整列算（逐位不變）。閉包多三支，資料清單不變；正式重算。
 # 同一支審查修補：整批那支改成求解時才載入（物理層載入時不帶 JAX）、補說明文字；閉包不變，重算。
-CODE_DIGEST = "2bcb9fedfd62d6bb436d70b248100584e43e38065eb462df53b8ca4a3a3730c7"
+# 第六步 6c-01 物理變更（物理數字不變，只動跟舊答案比對的判官）：compare 與 totals 的超界判定改成差與界線都要是有限數，
+# NaN／無限大一律算超界、比例當最壞（原本 NaN 被當成在界內）；身分閉包裡只動 compare、totals；正式 physics_identity_parts 重算，
+# 閉包與資料清單不變。
+CODE_DIGEST = "84837fdf5cc3c3dd28ef7d70676d91d5603154949114de9b472b95b9f455b1aa"
