@@ -28,6 +28,12 @@ FAKE_ATTEMPT = 2
 # ── 包裝器 record_step ────────────────────────────────────────────────────────
 
 
+@pytest.fixture(autouse=True)
+def not_on_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """包裝器在雲端會量 job 上限、起看守緒；這裡的題目不靠跑在哪裡。"""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+
 def wrap(tmp_path: Path, name: str, code: str) -> tuple[int, dict[str, object]]:
     """用包裝器跑一段小 Python，回（離開碼, 片段）。"""
     out_dir = tmp_path / "steps"
