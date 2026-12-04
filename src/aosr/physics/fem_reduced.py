@@ -1,6 +1,6 @@
 """有限元素替身方程式（投影式降階）：完整模型快照 → 實數 SVD 基底 → 投影小矩陣（#561）。
 
-決策紙 ``docs/decisions/fem-reduced-model-jax-evaluation-for-stage-three.md``。公式照 #610 實驗：
+決策紙 ``docs/decisions/fem-reduced-model-holdout-score-ruler.md``。公式照 #610 實驗：
 ``A(ω) = K − k²M + Σ_w (jωρ/Z_w) B_w``，``k² = (ω/c)²``；K、M、各面片 B 跟頻率與材料無關，
 所以投影一次 ``Vᵀ K V``、``Vᵀ M V``、``Vᵀ B_w V``、``Vᵀ b``、``c V`` 之後，每個頻點只解 r×r 的小系統。
 完整解的矩陣逐位等於產品的 :func:`~aosr.physics.fem_helmholtz.assemble_helmholtz_system`（長方體走固定非零位置的
@@ -438,6 +438,19 @@ def system_coefficients(
     return wave_number**2, np.asarray(coefficients, dtype=np.complex128)
 
 
+def boundary_sum(coefficients: NDArray[np.complex128], boundary: NDArray[np.float64]) -> NDArray[np.complex128]:
+    """``Σ c_w B_w``：實部、虛部各乘一次實數邊界矩陣（同 :mod:`aosr.physics.fem_reduced_jax`）。
+
+    複數係數直接交給 ``np.tensordot`` 會先把整份邊界矩陣（面片 × 秩²）升成複數副本：109 房秩 2811 時每次多配 1.6 GB，
+    機器記憶體零碎時每次都卡在核心整理記憶體（#1612 實測固定材料核對每組 100 s 變 600 s）。分開乘數學一樣，只差捨入。
+    """
+    coefficients = np.asarray(coefficients)
+    out = np.empty(boundary.shape[1:], dtype=np.complex128)
+    out.real = np.tensordot(coefficients.real, boundary, axes=1)
+    out.imag = np.tensordot(coefficients.imag, boundary, axes=1)
+    return out
+
+
 def reduced_pressure(
     stiffness: NDArray[np.float64], mass: NDArray[np.float64], boundary: NDArray[np.float64],
     sources: NDArray[np.complex128], receivers: NDArray[np.float64],
@@ -446,15 +459,15 @@ def reduced_pressure(
 ) -> NDArray[np.complex128]:
     """純陣列：``(K_r − k²M_r + Σ c_w B_r,w + Σ c_f B_r,f) q = f_r``，回 (喇叭, 座位) 複數聲壓；沒有 IO 與全域狀態。
 
-    固定圖層（非長方形房間的斜牆）兩格要一起給或一起不給；長方體不給，算式逐位照舊。
+    固定圖層（非長方形房間的斜牆）兩格要一起給或一起不給；長方體不給。邊界那一項用 :func:`boundary_sum`。
     """
-    system = stiffness - k_squared * mass + np.tensordot(wall_coefficients, boundary, axes=1)
+    system = stiffness - k_squared * mass + boundary_sum(wall_coefficients, boundary)
     if (fixed_boundary is None) != (fixed_coefficients is None):
         raise ValueError("固定圖層的 B 與係數要一起給")
     if fixed_boundary is not None and fixed_coefficients is not None:
         if fixed_coefficients.shape != fixed_boundary.shape[:1]:
             raise ValueError(f"固定圖層係數要每一面斜牆一個：{fixed_boundary.shape[0]} 面，收到形狀 {fixed_coefficients.shape}")
-        system = system + np.tensordot(fixed_coefficients, fixed_boundary, axes=1)
+        system = system + boundary_sum(fixed_coefficients, fixed_boundary)
     coordinates = np.linalg.solve(system, sources.T)
     return np.asarray((receivers @ coordinates).T, dtype=np.complex128)
 

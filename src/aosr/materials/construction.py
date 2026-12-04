@@ -293,14 +293,21 @@ def _outside_table(material: MeasuredImpedance, frequencies: jax.Array) -> np.nd
 
 
 def _table_impedance(material: MeasuredImpedance, frequencies: jax.Array) -> jax.Array:
-    """對數頻率線性內插；明確覆寫命中列，包含端點，逐位保留輸入表值。"""
+    """對數頻率線性內插；明確覆寫命中列，包含端點，逐位保留輸入表值。
+
+    落在哪一段照原頻率找，比例寫成 log1p((f−f左)/f左) ÷ log1p((f右−f左)/f左)（同 construction_diff 的寫法），
+    不先各自取 log10：極近的兩列取對數後會相等，中間值會整個取成右端那一列（#1468 第二步 2-18）。"""
     axis = np.asarray(frequencies)
     knots = np.asarray([point.frequency_hz for point in material.points])
     real = np.asarray([point.real_pa_s_m for point in material.points])
     imag = np.asarray([point.imag_pa_s_m for point in material.points])
+    x = np.clip(axis, knots[0], knots[-1])
+    left = np.clip(np.searchsorted(knots, x, side="right") - 1, 0, knots.size - 2)
+    low, high = knots[left], knots[left + 1]
+    fraction = np.log1p((x - low) / low) / np.log1p((high - low) / low)
     values = np.empty(axis.shape, dtype=np.complex128)
-    values.real = np.interp(np.log10(axis), np.log10(knots), real)
-    values.imag = np.interp(np.log10(axis), np.log10(knots), imag)
+    values.real = (real[left + 1] - real[left]) * fraction + real[left]
+    values.imag = (imag[left + 1] - imag[left]) * fraction + imag[left]
     for point in material.points:
         values[axis == point.frequency_hz] = complex(point.real_pa_s_m, point.imag_pa_s_m)
     return jnp.asarray(values)

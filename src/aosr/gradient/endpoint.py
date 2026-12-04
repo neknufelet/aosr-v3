@@ -4,7 +4,7 @@
 :func:`scene_with_materials`），用完整模型（不是替身）逐頻重解（:func:`full_model_pressures`），
 並把替身值與完整模型值、兩者的差、每支喇叭的大峰並列成 :class:`EndpointReport`（:func:`endpoint_check`）。
 
-只報數字、不下判決：替身準不準由決策紙 ``fem-reduced-model-jax-evaluation-for-stage-three.md`` 的兩把尺管，
+只報數字、不下判決：替身準不準由決策紙 ``fem-reduced-model-holdout-score-ruler.md`` 的兩把尺管，
 大峰門檻 #451 說先不訂。分數一律走第一階段低頻目標同一把尺（``objective_from_pressures``），大峰走第一階段
 評分程式的低頻量測零件（``low_frequency_input`` → ``evaluate_stage_one_low_frequency`` 的最強峰），不另寫算式。
 只用那幾個零件：第一階段整條入口（``reporting.stage_one_result`` 的前提檢查）今天不收構造牆，這是既有限制，
