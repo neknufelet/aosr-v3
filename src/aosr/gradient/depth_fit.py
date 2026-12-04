@@ -88,7 +88,7 @@ def range_problem(family: FamilySettings, given: ZoneRange, export: ExportSettin
     """一區的範圍對那一種材料（材料頁那一份，也就是這一場的家族）合不合；不合回一句白話（區名、材料名由呼叫端加），合回 None。
 
     只准收窄：超出材料頁的範圍拒收、叫人到材料頁改；棉厚兩端要是產品厚度之一；空腔要在材料的空腔範圍裡，材料搜尋不調空腔
-    （樣板沒有空氣層，同 :func:`family_shallowest_m` 的判法）時不准給；空腔下限要是 0 或至少這一場的最小空腔（``export``，
+    （樣板沒有空氣層，同 :func:`family_shallowest_m` 的判法）時不准給；空腔下限（與上限，#1468 3b agy N2）要是 0 或至少這一場的最小空腔（``export``，
     設定檔 ``[export]``，:meth:`~aosr.config.material_gradient.ExportSettings.cavity_floor_problem`，#1234：比它薄的匯出時整層拿掉，
     交出去的構造會違反範圍）；收窄後的最淺排法要放得進材料自己的總深度上限。
     句子裡的數字是公分（:func:`~aosr.config.material_gradient.centimeters`）；命令列 ``--range`` 拒收也是這一句。"""
@@ -108,7 +108,7 @@ def range_problem(family: FamilySettings, given: ZoneRange, export: ExportSettin
             return (f"空腔 {centimeters(cavity_low)}～{centimeters(cavity_high)} cm 超出材料頁的範圍"
                     f"（{centimeters(page_low)}～{centimeters(page_high)} cm）；"
                     "這裡只准收窄，要放寬請到材料頁改那份材料")
-        floor = export.cavity_floor_problem(cavity_low)
+        floor = export.cavity_floor_problem(cavity_low, high_m=cavity_high)
         if floor is not None:
             return floor
     narrowed = narrowed_family(family, given)

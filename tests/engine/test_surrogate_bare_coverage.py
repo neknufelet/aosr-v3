@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from aosr.config.material_gradient import MaterialGradientSettings
+from aosr.config.material_gradient import ExportSettings, MaterialGradientSettings
 from aosr.gradient.surrogate_coverage import COVERAGE_VERSION, check_covers, coverage_for, untrainable_problems
 from aosr.gradient.surrogate_files import TRAINING_FILE
 from tests.engine.test_surrogate_coverage import BASE, _materials, _refused
@@ -18,12 +18,15 @@ from tests.engine.test_surrogate_coverage import BASE, _materials, _refused
 
 def _settings(*, min_cavity_m: float | None = None, cavity: tuple[float, float] | None = None) -> MaterialGradientSettings:
     raw = BASE.model_dump(mode="json")
-    if min_cavity_m is not None:
-        raw["export"]["min_cavity_m"] = min_cavity_m
     if cavity is not None:
         raw["family"][0]["cavity_range_m"] = list(cavity)
         raw["family"][0]["initial_cavity_m"] = max(cavity[0], raw["family"][0]["initial_cavity_m"])
-    return MaterialGradientSettings.model_validate(raw)
+    settings = MaterialGradientSettings.model_validate(raw)
+    if min_cavity_m is None:
+        return settings
+    # 建模時的匯出下限比整族最大空腔還大：#1468 第三步 3b agy N2 之後新設定建不出這種組合（上限介於 0 和最小空腔之間拒收），
+    # 舊替身的訓練紀錄仍可能是這樣建的；這裡只換匯出下限、不重驗，照舊考涵蓋怎麼記、開跑怎麼擋。
+    return settings.model_copy(update={"export": ExportSettings(min_cavity_m=min_cavity_m)})
 
 
 def _trained(directory: Path, settings: MaterialGradientSettings, *, legacy: bool = False) -> Path:

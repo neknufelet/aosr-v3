@@ -154,7 +154,8 @@ def _family(entry: OptimizableEntry, known_presets: frozenset[str],
                                    f"材料庫裡有這一筆，不管這次方案有沒有選它，搜尋都開不了。{preset_links_fix(entry.label)}，再開搜尋")
     porous, cavity = entry.porous_thickness, entry.cavity
     if cavity is not None:
-        floor = export.cavity_floor_problem(float(cavity.range_m[0]), adjustable=cavity.adjustable)
+        floor = export.cavity_floor_problem(float(cavity.range_m[0]), adjustable=cavity.adjustable,
+                                            high_m=float(cavity.range_m[1]))
         if floor is not None:
             where = "空腔範圍" if cavity.adjustable else "空腔"
             raise MaterialsRefused(f"{_name(entry)}的{floor}；請到材料頁改那份材料的{where}，搜尋不開")
