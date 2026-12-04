@@ -8,16 +8,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 from pydantic import ValidationError
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
-from aosr.config.quality_targets import QualityPurpose, SettingEntry, load_quality_targets
+from aosr.config.quality_targets import QualityPurpose, QualityTargets, SettingEntry, load_quality_targets
 from aosr.physics.reflection_window import ReflectionWindow, build_reflection_window
 from aosr.physics.report_io import ReportInput, ReportOutput, load_input_document, solver_inputs
+from aosr.physics.report_source import SourceModelKind
+from aosr.physics.report_validation import ReportInputError
 from aosr.scoring.category_registry import CATEGORY_REGISTRY
 from aosr.scoring.channel_matching import ChannelPointInput, ChannelResponse, evaluate_channel_matching
 from aosr.scoring.channel_matching_settings import BROADBAND_KEY
@@ -32,6 +34,8 @@ from aosr.scoring.timbre import evaluate_timbre, timbre_input_from_report
 from aosr.scoring.timbre_channels import evaluate_timbre_channels
 from aosr.reporting.result import (RESULT_SCHEMA_VERSION, PairResult, PurposeSettings, SchemeResult,
                                   check_declared_axes)
+from aosr.reporting.compare import compare_results
+from aosr.reporting.display import LABELS
 from aosr.reporting.low_frequency_response import evaluate_result_low_frequency
 from aosr.reporting.scheme import Scheme
 from aosr.geometry.shoebox import Wall
@@ -272,6 +276,12 @@ class LoadedResult:
     result: SchemeResult
     standing: ResultStanding
     stored_candidate: CandidateEvaluation | None
+    # 照存檔顯示（#1468 第四步 4-08）：候選包是當時量的，不是現在的量法；note 是給人看的那一句。
+    shown_as_stored: bool = False
+    note: str = ""
+
+
+STORED_SHOWN_NOTE: Final = "照存檔顯示：現在的能力表不收這份當時的輸入，數字是當時量的，要重跑物理才有現在的數字"
 
 
 EVALUATOR_VERSION = re.compile(
@@ -326,14 +336,19 @@ def _same_measurement(a: CandidateEvaluation, b: CandidateEvaluation) -> bool:
     return _measurement(a) == _measurement(b)
 
 
+def stage_one_scoped_categories() -> frozenset[str]:
+    """讀第一階段那一段設定的類別名；明細讀回（下一支）與結果清單（``gui.result_list``）用同一份。"""
+    return frozenset(category.value for category, registration in CATEGORY_REGISTRY.items()
+                     if registration.settings_scope == "stage_one")
+
+
 def _stage_one_settings_changed(stored: CandidateEvaluation, remeasured: CandidateEvaluation) -> bool:
     """讀第一階段那一段設定的類別，評估設定指紋變了就是排名可能變了。
 
     用途設定指紋不收第一階段那一段（``QualityTargets.fingerprint`` 刻意排除），只改那一段的權重或
     較差參考時量出的數字相同、用途指紋也相同，不另判就會冒充 current（照舊）。
     """
-    scoped = {category for category, registration in CATEGORY_REGISTRY.items()
-              if registration.settings_scope == "stage_one"}
+    scoped = stage_one_scoped_categories()
     before = {item.category: item.settings_fingerprint for item in stored.evaluations if item.category in scoped}
     after = {item.category: item.settings_fingerprint for item in remeasured.evaluations if item.category in scoped}
     return before != after
@@ -350,6 +365,76 @@ def _check_result_version(document: object) -> None:
     raise ValueError("結果檔格式認不得（欄位 schema_version），請用現在的程式重算")
 
 
+def _stored_candidate(stored_document: dict[str, object]) -> CandidateEvaluation | None:
+    """存下的候選包照現行評分契約讀；形狀對不上回 None（照「已重新量指標」處理）。"""
+    try:
+        return CandidateEvaluation.model_validate(stored_document)
+    except ValidationError:
+        return None
+
+
+def _source_withdrawn(pair_input: Mapping[str, object], error: ReportInputError,
+                      capabilities: CapabilityTable) -> bool:
+    """這一對被拒收，原因確定只是現行能力表停用（或不再列）當時的指向聲源種類（#1468 第四步 4-08 收窄）。
+
+    能力表變了，物理身分跟著變，這種拒收是「版本換了」；其他拒收（參數壞掉、多欄、範圍外）是存檔本身壞了。
+    只有指向聲源走能力表開關，所以全向或認不得的種類一律不算。
+    """
+    if any(path != "source_model" for path, _, _ in error.issues):
+        return False
+    source = pair_input.get("source_model")
+    kind = source.get("kind") if isinstance(source, Mapping) else None
+    if kind != SourceModelKind.ANALYTIC_AXISYMMETRIC_TWO_PARAMETER_V1.value:
+        return False
+    rows = [row for row in capabilities.for_entry("source_directivity").capability if row.materials == kind]
+    return not rows or any(row.status == "unsupported" for row in rows)
+
+
+def _rejected_inputs(result: SchemeResult, capabilities: CapabilityTable,
+                     directivity: DirectivityDefaults) -> list[tuple[Mapping[str, object], ReportInputError]]:
+    """每一對用現行能力表重驗一次，收下所有拒收（不在第一個就停，才判得出是不是每一對都只是停用聲源）。"""
+    rejected: list[tuple[Mapping[str, object], ReportInputError]] = []
+    for pair in result.pairs:
+        try:
+            load_input_document(pair.input_document, capabilities, directivity)
+        except ReportInputError as exc:
+            rejected.append((pair.input_document, exc))
+    return rejected
+
+def _ranks_now(shown: SchemeResult, registry: QualityTargets) -> bool:
+    """這份結果能不能用現行品質登記簿排（結果頁與摘要都這樣排）；排名層整份拒收時回 False。"""
+    try:
+        compare_results((shown,), quality_targets=registry, run_date=shown.run_date)
+    except ValueError:
+        return False
+    return True
+
+
+def _shown_as_stored(document: dict[str, object], stored: CandidateEvaluation,
+                     quality_targets_path: Path) -> tuple[SchemeResult, str]:
+    """存檔候選包照當時的量法顯示；排不進現行登記簿的類拿掉、在那一句裡講明（R丙 Fable M2）。
+
+    登記簿不再列的類、或量法設定跟現行登記簿對不上的類（例如音色目標傾斜改了），排名層會整份拒收、結果頁就打不開。
+    那一句只講看得到的事（現在的評分不認得這幾類），不推斷原因：程式沒去比當時與現在的登記簿。
+    逐類試排，排得進的留下；留下的整組仍排不進就一類都不留，只顯示物理部分。登記簿沒改時存檔候選原樣顯示。
+    """
+    def with_candidate(evaluations: tuple[CategoryEvaluation, ...]) -> SchemeResult:
+        return SchemeResult.model_validate({**document, "candidate": stored.model_copy(update={"evaluations": evaluations})})
+
+    full = with_candidate(stored.evaluations)
+    purpose_settings(quality_targets_path, full.scheme.purpose)  # 用途不在登記簿：跟重評那條路同一句拒收
+    registry = load_quality_targets(quality_targets_path)
+    if _ranks_now(full, registry):
+        return full, STORED_SHOWN_NOTE
+    kept = tuple(item for item in stored.evaluations if _ranks_now(with_candidate((item,)), registry))
+    shown = with_candidate(kept)
+    if not _ranks_now(shown, registry):
+        kept, shown = (), with_candidate(())
+    dropped = "、".join(LABELS.get(item.category.value, item.category.value)
+                        for item in stored.evaluations if item not in kept)
+    return shown, f"{STORED_SHOWN_NOTE}；這幾類現在的評分不認得，先不顯示：{dropped}"
+
+
 def load_result(path: Path, *, capabilities: CapabilityTable,
                 directivity: DirectivityDefaults, quality_targets_path: Path,
                 physics_identity: str) -> LoadedResult:
@@ -358,18 +443,24 @@ def load_result(path: Path, *, capabilities: CapabilityTable,
         document = json.load(handle)
     _check_result_version(document)
     result, stored_document = SchemeResult.validate_saved_parts(document)
-    for pair in result.pairs:
-        load_input_document(pair.input_document, capabilities, directivity)
+    rejected = _rejected_inputs(result, capabilities, directivity)
+    if rejected:
+        # 物理身分已不同、而且每一個拒收都只是現行能力表停用了當時的聲源（#1468 第四步 4-08）：現版重評不了，
+        # 照存檔量出的候選包顯示、標「要重跑物理」（決策紙 shared-search-flow 九之 3：舊物理照樣顯示）。
+        # 其他拒收是存檔本身壞了，物理身分不同也照舊報第一個錯。
+        stored = _stored_candidate(stored_document)
+        if (result.physics_identity == physics_identity or stored is None
+                or not all(_source_withdrawn(pair_input, exc, capabilities) for pair_input, exc in rejected)):
+            raise rejected[0][1]
+        shown, note = _shown_as_stored(document, stored, quality_targets_path)
+        return LoadedResult(shown, ResultStanding.NEEDS_PHYSICS, stored, shown_as_stored=True, note=note)
     if result.physics_identity == physics_identity:
         check_declared_axes(result)
     current_settings = purpose_settings(quality_targets_path, result.scheme.purpose)
     remeasured = reevaluate(result, quality_targets_path=quality_targets_path,
                            capabilities=capabilities, directivity=directivity)
     result = SchemeResult.model_validate({**document, "candidate": remeasured})
-    try:
-        stored = CandidateEvaluation.model_validate(stored_document)
-    except ValidationError:
-        stored = None
+    stored = _stored_candidate(stored_document)
     if result.physics_identity != physics_identity:
         standing = ResultStanding.NEEDS_PHYSICS
     elif stored is None or (stored != remeasured and not _same_measurement(stored, remeasured)):

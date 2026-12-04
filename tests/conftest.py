@@ -61,7 +61,6 @@ import ctypes
 import importlib
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -194,30 +193,6 @@ def _openblas_cores() -> str:
                 names.append(f"{Path(path).name.split('-')[0]}={value.decode()}")
                 break
     return "、".join(names) or "未載入"
-
-
-def keep_sigpipe_ignored() -> None:
-    """寫到對方已經關掉的連線時，只丟 BrokenPipeError，不准砍掉整個行程（Python 開機時本來就這樣設）。
-
-    網格程式庫 gmsh 第一次 ``gmsh.initialize()`` 會在作業系統層把 SIGPIPE 改回預設（砍行程），Python 的
-    ``signal.getsignal`` 看不出來（它只記自己設過的值），要看 ``/proc/self/status`` 的 SigIgn。工人先跑過在行程內切網格的
-    考卷，之後介面考卷的伺服器寫到瀏覽器已經斷掉的連線，整個工人就被砍掉：雲端 11-29 起好幾次「node down」，每次死在不同的
-    介面考卷，#1650 的紀錄印出是訊號 13。``signal.signal`` 每次都真的呼叫作業系統，所以每一題前、夾具準備好之後、跑完都再設一次
-    就蓋回去（夾具在準備時第一次切網格，那一題本身也照樣護到）。gmsh 只在同一個行程第一次啟動時改，之後不再改
-    （tests/engine/test_sigpipe_stays_ignored.py 驗這兩件事）。同一題裡先第一次切網格、再寫到斷掉的連線，這裡護不到。"""
-    signal.signal(signal.SIGPIPE, signal.SIG_IGN)
-
-
-def pytest_runtest_setup(item: pytest.Item) -> None:
-    keep_sigpipe_ignored()
-
-
-def pytest_runtest_call(item: pytest.Item) -> None:
-    keep_sigpipe_ignored()
-
-
-def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> None:
-    keep_sigpipe_ignored()
 
 
 _CRASH_NOTES: list[str] = []
