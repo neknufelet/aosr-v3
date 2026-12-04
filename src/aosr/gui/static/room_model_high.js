@@ -14,8 +14,10 @@
   async function call(url, body) {
     const response = await fetch(url, body === undefined ? {} :
       {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || response.statusText);
+    // 回的不是 JSON（代理的錯誤頁、純文字 500）就說 HTTP 狀態，不讓 JSON 解析的英文錯誤蓋掉（逐塊審主線第五步 agy 筆記-1）。
+    // 讀到一半斷線（TypeError）照舊丟出去，輪詢靠它分辨「連不上」。
+    const data = await response.json().catch((error) => { if (error instanceof SyntaxError) return null; throw error; });
+    if (!response.ok || data === null) throw new Error(data?.error || `伺服器回 ${response.status}，回覆讀不懂`);
     return data;
   }
   const short = (layer) => layer.split("_").slice(1).join("") || layer;
