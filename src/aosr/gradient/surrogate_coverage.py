@@ -60,6 +60,8 @@ if TYPE_CHECKING:
 TRAINING_VERSION: Final = "aosr.gradient.surrogate_training.v1"
 COVERAGE_VERSION: Final = "aosr.gradient.surrogate_training.v2"
 NOT_TRAINED_TEXT: Final = "替身沒用這些材料訓練過，要重建"
+# 訓練說明記它是哪一份模型的（旁邊那份 manifest 檔的 SHA-256；3a 替-10）：建模裝進格子前寫，開跑、網頁預覽比。
+MODEL_KEY: Final = "model_manifest_sha256"
 
 
 class SurrogateNotTrainedOn(ReducedModelNotValidated):
@@ -301,10 +303,30 @@ def read_coverage(training: Path) -> Coverage | None:
         if section is None and isinstance(document, dict) and document.get("version") == COVERAGE_VERSION:
             # v2 一定帶涵蓋紀錄：缺這一節是壞掉的說明，不准當成舊替身照產品家族放行（Astra 補審第十批 #1123 r2-N1）。
             raise ValueError("訓練說明是 v2 卻沒有 coverage 那一節")
-        return None if section is None else Coverage.model_validate(section)
+        coverage = None if section is None else Coverage.model_validate(section)
     except (OSError, ValueError, ValidationError) as error:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明 {training} 讀不懂（{type(error).__name__}），"
                                     "看不出訓練過哪些材料") from error
+    _require_bound(training, document.get(MODEL_KEY) if isinstance(document, dict) else None)
+    return coverage
+
+
+def _require_bound(training: Path, bound: object) -> None:
+    """訓練說明記的模型（manifest 檔的 SHA-256）要等於旁邊那一份（3a 替-10）：局部還原時模型三件來自 A、訓練說明來自 B，
+    修前閘門照 B 的涵蓋放行。沒記這一格的是這一條之前建的，照舊收（比不出來，照實記下）。"""
+    from aosr.gradient.surrogate_files import MODEL_FILE
+    from aosr.physics.fem_reduced_store import manifest_path
+
+    if bound is None:
+        return
+    manifest = manifest_path(training.parent / MODEL_FILE)
+    try:
+        actual: str | None = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    except OSError:
+        actual = None
+    if actual != bound:
+        raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：替身旁的訓練說明不是這一份替身的（{training} 記的模型 manifest 跟旁邊"
+                                    "那一份不同，可能是從別份替身還原過來的），看不出這份替身訓練過哪些材料")
 
 
 def _inside(wanted: tuple[float, float], trained: tuple[float, float]) -> bool:

@@ -552,6 +552,22 @@ def _write_training(job: _Run, sets: TrainingSets, training_sets: Sequence[Mater
     temporary.replace(path)
 
 
+def _bind_training(stage: Path, npz: Path) -> None:
+    """訓練說明記下它是哪一份模型的（旁邊 manifest 檔的 SHA-256，3a 替-10）：模型三件都寫完之後、進格子前那一道閘門之前，
+    同資料夾暫存檔換名整份換一份。開跑與網頁預覽的閘門（``check_covers``）比它，從別份替身還原來的訓練說明就拒收。"""
+    import hashlib
+
+    from aosr.gradient.surrogate_coverage import MODEL_KEY
+    from aosr.physics.fem_reduced_store import manifest_path
+
+    path = stage / TRAINING_FILE
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document[MODEL_KEY] = hashlib.sha256(manifest_path(npz).read_bytes()).hexdigest()
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(document, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
 def _configurations(job: _Run, axis: Sequence[float], capabilities: CapabilityTable, directivity: DirectivityDefaults
                     ) -> tuple[dict[str, FrequencyBoundaryImpedances], tuple[str, ...], dict[str, tuple[str, ...]]]:
     """每個固定材料候選在開跑那一組起跑配置的核對配置、開跑時交給搜尋的片、展開到面片的准用清單；沒有候選全是空的。
@@ -908,6 +924,7 @@ def build(args: argparse.Namespace) -> int:
         return EXIT_NOT_USABLE
     job.progress.phase("checking")
     save_operators_stamp(npz, operators, rulers=rulers)
+    _bind_training(job.stage, npz)
     points = run.SchemePoints(points_hex(operators.source_points), points_hex(operators.receiver_points))
     del model
     try:
