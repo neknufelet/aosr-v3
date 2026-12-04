@@ -87,7 +87,8 @@ function loadModalDiagnosis(resultId) {
   element("modal-stop").onclick = async () => {
     element("modal-stop").disabled = true;
     try {
-      const response = await fetch(`/api/modal-jobs/${jobId}/stop`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+      const response = await fetch(`/api/modal-jobs/${jobId}/stop`, {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({result_id: resultId})});  // 伺服器核是不是開這份工作的那一頁（審查 4a 06）
       const body = await response.json();
       if (!response.ok) throw new Error(body.error);
       request("GET");

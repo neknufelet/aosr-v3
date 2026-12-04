@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from aosr.gui.jobs import JobManager
-from aosr.gui.labels import RUN_EXIT_TEXT
+from aosr.gui.labels import MODAL_STOP_REFUSED_TEXT, RUN_EXIT_TEXT
 from aosr.gui.modal_view import REFERENCE_ROOM, REFERENCE_SECONDS, build_modal_view
 from aosr.reporting.modal_diagnosis import modal_identity
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
@@ -23,6 +23,11 @@ def scheme_snapshot(path: Path) -> Scheme:
     if not isinstance(document, dict) or "scheme" not in document:
         raise ValueError("結果沒有方案快照")
     return Scheme.model_validate(document["scheme"])
+
+
+def _opened_by(job: dict[str, object], result_id: str) -> bool:
+    """這份工作是不是這一份結果頁開的：回覆裡的 can_stop 與停止端點共用這一條核對（審查 4a 06）。"""
+    return bool(result_id) and job.get("source_result_id") == result_id
 
 
 class ModalJobs:
@@ -55,7 +60,7 @@ class ModalJobs:
             # 同房別的結果頁開的工作照樣給看進度，但只有開它的那一頁能停（審查 4a 06）。
             return {"state": "checking_cache" if job.get("cache_only") else "computing",
                     "state_text": "查快取中" if job.get("cache_only") else "計算低頻模態診斷中",
-                    "job": job, "can_stop": bool(result_id) and job.get("source_result_id") == result_id}
+                    "job": job, "can_stop": _opened_by(job, result_id)}
         if job["status"] == "done":
             diagnosis = ModalDiagnosis.model_validate_json(Path(str(job["result_path"])).read_text(encoding="utf-8"))
             if diagnosis.state is ModalDiagnosisState.DIAGNOSED_NOT_SCORED:
@@ -81,6 +86,12 @@ class ModalJobs:
                 diagnosis = ModalDiagnosis(state=ModalDiagnosisState.FAILED,
                     reason_text=head + ("；錯誤輸出原文：\n" + original if original.strip() else ""))
         return {"view": build_modal_view(diagnosis, scheme), "job": job}
+
+    def stop(self, run_id: str, *, result_id: str) -> dict[str, object]:
+        """只有開這份工作的那一頁停得掉；別頁、舊頁直接打停止端點也照同一條核（審查 4a 06）。"""
+        if not _opened_by(self.manager.get(run_id), result_id):
+            raise ValueError(MODAL_STOP_REFUSED_TEXT)
+        return self.manager.stop(run_id)
 
     def lookup(self, scheme: Scheme, *, result_id: str, calculate: bool = False,
                job_id: str | None = None) -> dict[str, object]:

@@ -758,10 +758,13 @@ class GuiHandlers:
         if not RUN_ID.fullmatch(run_id):
             return _bad(ValueError("模態工作代號無效"))
         try:
-            manager = self.modal_jobs.manager
-            state = (await run_in_threadpool(manager.stop, run_id) if request.method == "POST"
-                     else manager.get(run_id))
-            return JSONResponse(state)
+            if request.method == "GET":
+                return JSONResponse(self.modal_jobs.manager.get(run_id))
+            # 停止要說是哪一份結果頁送的；不是開這份工作的那一頁就白話拒收（審查 4a 06）。
+            body = await request.json() if await request.body() else {}
+            asked = body.get("result_id") if isinstance(body, dict) else None
+            return JSONResponse(await run_in_threadpool(self.modal_jobs.stop, run_id,
+                                                        result_id=asked if isinstance(asked, str) else ""))
         except (ValueError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
