@@ -75,6 +75,7 @@
           <div class="viewrow"><span id="plan-views" role="group" aria-label="看哪一張圖"><span class="seg">
             <button type="button" id="view-room-3d" data-view="room-3d" aria-pressed="true" title="3D 按住拖曳旋轉；平面拖前後左右、側面拖高度">3D</button><button type="button" id="view-plan-xy" data-view="plan-xy" aria-pressed="false">平面</button><button type="button" id="view-plan-xz" data-view="plan-xz" aria-pressed="false">側面</button><button type="button" id="view-opening-wall" data-view="opening-wall" aria-pressed="false" title="門窗在牆上的位置：拖著搬、拉角改大小">牆面</button></span>
             <span class="zoom-views" hidden><button type="button" id="view-zoom-xy" data-view="zoom-xy" aria-pressed="false">聆聽區平面放大</button><button type="button" id="view-zoom-xz" data-view="zoom-xz" aria-pressed="false">聆聽區側面放大</button></span></span></div>
+          <p id="room-search-shown" class="room-search-shown" aria-live="polite" hidden></p>
           <div class="plan-frame" id="plan-frame" data-view="room-3d">
             <div class="drawings" id="plan-drawings" data-people="faint">
               <div class="drawing shown" data-view="room-3d"><h3>3D（按住拖曳旋轉）</h3><canvas id="room-3d" role="img" aria-label="房間 3D 圖"></canvas></div>
@@ -170,7 +171,7 @@
       <div id="step-next"><div id="doc-bar"><p id="messages" aria-live="polite"></p>
             <span id="save-state" role="status"></span>
             <span id="check-state" data-kind="pending" aria-live="polite" tabindex="-1">檢查中…</span></div>
-        <div id="room-search-go"><label id="room-search-budget-box">最多<input id="room-search-budget" type="number" min="1" step="1" aria-label="搜房型最多幾題">題</label><span id="room-search-eta" class="num" aria-live="polite"></span><button id="room-search-stop" type="button" hidden>停止</button><button id="room-search" class="primary" type="button">確認，開始搜房型</button></div>
+        <div id="room-search-go"><label id="room-search-budget-box">最多<input id="room-search-budget" type="number" min="1" step="1" aria-label="搜房型最多幾題">題</label><span id="room-search-progress" class="prog-box" hidden><span class="prog" role="presentation"></span></span><span id="room-search-eta" class="num" aria-live="polite"></span><button id="room-search-stop" type="button" hidden>停止</button><button id="room-search" class="primary" type="button">確認，開始搜房型</button></div>
         <a id="to-step-02" class="button-link" href="/search-start">下一步</a></div>
     </section>
     <section id="wall-section" class="room-step" aria-labelledby="wall-step-title">

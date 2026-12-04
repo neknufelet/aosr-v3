@@ -99,6 +99,7 @@ function showState() {
   state.classList.toggle("notice", Boolean(bad));
   byId("room-min-area").closest("label").hidden = !open;
   refreshLink();
+  window.renderTopRoomSize?.();  // 頂列右邊的尺寸：有範圍的那一邊寫範圍（room_facts.js）
 }
 // 重畫（換方案、房間被別處改了）：房間已經不在記著的範圍裡就丟掉那一邊的範圍（變固定），不留著等它又冒出來。
 function render() {
