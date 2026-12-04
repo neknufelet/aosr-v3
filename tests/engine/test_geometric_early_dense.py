@@ -5,13 +5,12 @@
 """
 from __future__ import annotations
 
-from typing import Any
-
 import numpy as np
 from numpy.typing import NDArray
 import pytest
 
-from aosr.materials.construction_models import SurfaceMaterial
+from aosr.geometry.shoebox import Wall
+from aosr.materials.construction_models import ConstructionNote, SurfaceMaterial
 from aosr.physics import geometric_early_dense as dense
 from aosr.physics import wall_reflections
 from tests.engine._geometric_early_dense_probe import AXIS, C, CASES, OMNI, RECEIVERS, RHO, ROOM, SOURCES, differences
@@ -76,10 +75,13 @@ def test_one_construction_on_many_patches_is_solved_once_with_the_same_bits(monk
     calls: list[tuple[str, tuple[str, ...]]] = []
     real = wall_surfaces.wall_path_impedances
 
-    def counted(material: SurfaceMaterial, axis: tuple[float, ...], cosines: tuple[float, ...],
-                **kwargs: Any) -> dict[float, NDArray[np.complex128]]:
-        calls.append((str(kwargs["wall_name"]), tuple(kwargs.get("note_walls", ()))))
-        return real(material, axis, cosines, **kwargs)
+    def counted(material: SurfaceMaterial, axis: tuple[float, ...], cosines: tuple[float, ...], *, wall_name: str,
+                density_kg_m3: float, sound_speed_m_s: float,
+                notes_by_wall: dict[Wall, tuple[ConstructionNote, ...]] | None = None,
+                note_walls: tuple[str, ...] = ()) -> dict[float, NDArray[np.complex128]]:
+        calls.append((wall_name, note_walls))
+        return real(material, axis, cosines, wall_name=wall_name, density_kg_m3=density_kg_m3,
+                    sound_speed_m_s=sound_speed_m_s, notes_by_wall=notes_by_wall, note_walls=note_walls)
 
     monkeypatch.setattr(dense, "wall_path_impedances", counted)
     with double_precision():  # 構造核心要雙精度；正式那一路整段在這個區段裡叫它
