@@ -40,10 +40,13 @@ class Reason(StrEnum):
     FURNITURE_IN_KEEP_OUT = "furniture_in_keep_out"
     FLOOR_AREA_BELOW_MINIMUM = "floor_area_below_minimum"
     PLAN_WALL_TOO_SHORT = "plan_wall_too_short"
+    # 第一階段用這間房自己的牆（老闆 12-04）：房間變小、門窗照原大小放不進牆面；量的是差多少公尺。
+    OPENINGS_DO_NOT_FIT = "openings_do_not_fit"
 
 
 # 只在房間進搜尋時才會出現的原因；固定房間的第一版帳本不收。
-ROOM_REASONS: frozenset[Reason] = frozenset({Reason.FLOOR_AREA_BELOW_MINIMUM, Reason.PLAN_WALL_TOO_SHORT})
+ROOM_REASONS: frozenset[Reason] = frozenset({Reason.FLOOR_AREA_BELOW_MINIMUM, Reason.PLAN_WALL_TOO_SHORT,
+                                             Reason.OPENINGS_DO_NOT_FIT})
 
 
 @dataclass(frozen=True)

@@ -613,7 +613,8 @@ def test_exec_constants_match_the_search_folder(tmp_path: Path) -> None:
 
 
 def test_zoned_scheme_is_flagged_before_the_form_and_taken_by_stage_two(tmp_path: Path) -> None:
-    """分區牆的方案：表單前先講一句；第二階段預覽照收（窗、地毯照原樣算），第一階段預覽拒收（只收整面牆）。"""
+    """分區牆的方案：表單前先講一句；第二階段預覽照收（窗、地毯照原樣算）。第一階段也收分區（老闆 12-04：用這間房
+    自己的牆），這一份擋下它的是聲源不是全向，不是分區。"""
     from tests.engine.test_gui_gradient_jobs import _scheme_document
 
     jobs = _jobs(tmp_path)
@@ -623,7 +624,7 @@ def test_zoned_scheme_is_flagged_before_the_form_and_taken_by_stage_two(tmp_path
     full = settings_document()
     full.pop("purpose")
     assert jobs.preview("zoned", full)
-    with pytest.raises(SettingsRefused, match="分區"):
+    with pytest.raises(SettingsRefused, match="全向"):
         jobs.preview("zoned", full | {"stage": "stage_one_fem_only"})
 
 
