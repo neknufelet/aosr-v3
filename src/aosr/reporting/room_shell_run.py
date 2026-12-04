@@ -25,13 +25,16 @@ from aosr import runtime
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ, FEM_LANE_FREQUENCIES_HZ
 from aosr.config.paths import config_path
 from aosr.config.product_air import product_air_environment
-from aosr.config.room_shell_import import load_room_shell_import_settings
+from aosr.config.room_shell_import import RoomShellImportSettings, load_room_shell_import_settings
+from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.rhino_room import read_rhino_room
-from aosr.geometry.room_shell import MAIN_SEAT, check_room_shell
+from aosr.geometry.room_shell import IN_WALL_SPEAKER, MAIN_SEAT, Placement, RoomShell, Vec3, check_room_shell
 from aosr.geometry.room_shell_mesh import ShellMesh, generate_room_shell_mesh
+from aosr.geometry.shell_faces import shell_faces
 from aosr.materials.library import LibraryEntry, preview_material
-from aosr.physics.fem_shell import assemble_shell_operators, rigid_mode_frequencies, solve_shell_responses
+from aosr.physics.fem_shell import ShellOperators, _probe, assemble_shell_operators, rigid_mode_frequencies, solve_shell_responses
 from aosr.physics.layer_impedance import normal_impedance
+from aosr.reporting.room_shell_high_run import _off_the_wall
 from aosr.reporting.room_shell_picture import cutaway_svg
 from pydantic import TypeAdapter
 
@@ -63,6 +66,21 @@ def _air_side(mesh: ShellMesh) -> NDArray[np.float64]:
     flip = np.einsum("ij,ij->i", normals, inner - corners[:, 0]) < 0
     normals[flip] *= -1.0
     return normals
+
+
+def _source_point(speaker: Placement, operators: ShellOperators, room: RoomShell,
+                  settings: RoomShellImportSettings) -> Vec3:
+    """聲源放哪裡：嵌牆喇叭在匯入容差內可以差一點點穿到牆後（匯入照收），網格在那裡取不到值；只有這種才沿那一面的法線
+    挪到空氣側，挪法同高音那一支（:func:`aosr.reporting.room_shell_high_run._off_the_wall`）。網格取得到值的照原座標，
+    算過的結果不變（逐塊審主線第五步 Astra 5c 5-10：修前整份工作丟「Point is outside of the mesh」失敗）。"""
+    if speaker.kind != IN_WALL_SPEAKER:
+        return speaker.position
+    try:
+        _probe(operators, speaker.position)
+    except ValueError:
+        faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
+        return _off_the_wall(speaker.position, faces, settings.weld_m)
+    return speaker.position
 
 
 def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commit: str) -> dict[str, object]:
@@ -97,7 +115,7 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
     seat = next(item for item in room.seats if item.kind == MAIN_SEAT)
     curves = []
     for number, speaker in enumerate(room.speakers, start=1):
-        pressure = solve_shell_responses(operators, layer_impedances=impedances, source=speaker.position,
+        pressure = solve_shell_responses(operators, layer_impedances=impedances, source=_source_point(speaker, operators, room, settings),
                                          receivers=[seat.position], frequencies_hz=frequencies,
                                          density_kg_m3=air.air_density_kg_m3,
                                          sound_speed_m_s=air.sound_speed_m_s)[:, 0]
