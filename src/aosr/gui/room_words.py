@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from typing import Final
 
-from aosr.gui.wall_words import wall_words
+from aosr.geometry.plan_walls import CORNERS
+from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_areas import zone_areas
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, MeasuredImpedance, MountedOnWall, SurfaceMaterial
@@ -62,4 +63,9 @@ def treated_words(scheme: Scheme) -> str:
         if items:
             whole = len(items) == 1 and len(every.get(wall, ())) == 1
             parts.append(f"{names[wall]}{'整面' if whole else f' {len(items)} 塊'}")
+    # 非長方形房間斜牆自己給的材料也算，排在六面後面（同 reference_only.scheme_walls；逐塊審主線第五步 Astra 5b 5-22：
+    # 修前只看六面，只在斜牆貼了材料時說「牆面都是原樣」）。
+    plan = scheme.scene.plan
+    own = {str(name): item for name, item in ((plan.corner_materials if plan is not None else None) or {}).items()}
+    parts.extend(f"{CORNER_WORDS[corner]}整面" for corner in CORNERS if corner in own and treated(own[corner].material))
     return "貼了吸音材料：" + "、".join(parts) if parts else "牆面都是原樣，沒貼吸音材料"
