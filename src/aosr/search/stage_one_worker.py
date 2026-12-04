@@ -14,6 +14,7 @@ from typing import TypeAlias
 from aosr.reporting.result import ResultOrigin
 from aosr.reporting.stage_one_result import StageOneResult, load_stage_one_result
 from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged
+from aosr.runtime import FemCompute
 from aosr.search.store import SearchIdentity
 from aosr.search.worker import SubprocessCompute, _Active, _check_exit, _stop_all, _watch
 from aosr.search.stage_one_time_limit import StageOneTimeLimit, TimeLimitTracker
@@ -71,13 +72,15 @@ class StageOneCompute:
                  identity: SearchIdentity,
                  runner: Sequence[str] = (sys.executable, "-m", "aosr.reporting.scheme_cli", "stage-one"),
                  slice_runner: Sequence[str] = (sys.executable, "-m", "aosr.reporting.scheme_cli", "fem-slice"),
-                 poll_s: float = .5, lock_fd: int | None = None, search_cap_s: float | None = None) -> None:
+                 poll_s: float = .5, lock_fd: int | None = None, search_cap_s: float | None = None,
+                 fem: FemCompute | None = None) -> None:
         if search_cap_s is not None and (not math.isfinite(search_cap_s) or search_cap_s <= 0):
             raise ValueError("search_cap_s 必須有限且為正數")
         self.search_cap_s = search_cap_s
         self.identity, self.search_id = identity, search_id
         self.processes = SubprocessCompute(capabilities_path=capabilities_path, engine_commit=engine_commit,
-            search_id=search_id, fem_root=fem_root, runner=runner, slice_runner=slice_runner, poll_s=poll_s, lock_fd=lock_fd)
+            search_id=search_id, fem_root=fem_root, runner=runner, slice_runner=slice_runner, poll_s=poll_s, lock_fd=lock_fd,
+            fem=fem, fem_stage="room_search_fem")
 
     def _result(self, item: _Active, seconds: float) -> StageOneComputed:
         _check_exit(item, f"試算 {item.job.trial_number}")

@@ -8,10 +8,11 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Annotated, Self, TypedDict, NotRequired
+from typing import Annotated, Literal, Self, TypedDict, NotRequired
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from aosr import runtime
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.frequency_axis import low_frequency_axis_frequencies
@@ -339,6 +340,8 @@ class FemShard(BaseModel):
     indices: tuple[Index, ...]
     frequency_hex: tuple[str, ...]
     candidates: dict[str, FemCandidate]
+    # 用哪個裝置算的（#1639）：父行程明寫了才記；沒記的（舊分片、考卷與手動命令列）是單緒處理器。不進鑰匙。
+    device: Literal["cpu", "gpu"] | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _valid_slice(self) -> Self:
@@ -399,7 +402,9 @@ def solve_slice(
             wall_impedances=first.wall_impedances, frequencies_hz=first.frequencies_hz,
             density_kg_m3=first.density_kg_m3, sound_speed_m_s=first.sound_speed_m_s,
             frequency_indices=indices, **zone_args)
+    compute = runtime.fem_compute()
     return FemShard(
+        device=compute.device if compute.explicit else None,
         physics_identity=physics_identity, fem_identity=fem_identity, fem_key=key, slices=slices, slice_index=slice_index,
         indices=indices, frequency_hex=tuple(key.frequency_hex[index] for index in indices),
         candidates={name: FemCandidate(
@@ -444,6 +449,7 @@ def energies_from_shards(
         (source, receiver): [0.0] * n for source in inputs.sources for receiver in inputs.receivers}
     seen: set[int] = set()
     slices = shards[0].slices
+    shard_device(shards)
     for shard in shards:
         candidate = _checked_candidate(shard, scheme, inputs, physics_identity, fem_identity)
         if shard.slices != slices:
@@ -460,3 +466,11 @@ def energies_from_shards(
     if seen != set(range(n)):
         raise ValueError("分片頻率索引有洞，必須覆蓋整條軸")
     return {pair: tuple(energy) for pair, energy in values.items()}
+
+
+def shard_device(shards: Sequence[FemShard]) -> Literal["cpu", "gpu"]:
+    """一組分片是哪個裝置算的；處理器與顯卡的分片混在一起就停（#1639），沒記裝置的舊分片算處理器。"""
+    devices = {shard.device or "cpu" for shard in shards}
+    if len(devices) != 1:
+        raise ValueError("分片混用處理器與顯卡算的結果，不能拼成一條軸；請整組重算")
+    return "gpu" if "gpu" in devices else "cpu"

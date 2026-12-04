@@ -149,6 +149,8 @@ class SchemeResult(BaseModel):
     timings: Timings
     pairs: tuple[PairResult, ...]
     candidate: CandidateEvaluation
+    # 低頻有限元素用哪個裝置算的（#1639）：父行程明寫了才記；不參與任何評估身分。
+    fem_device: Literal["cpu", "gpu"] | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @classmethod
     def validate_saved_parts(cls, document: object) -> tuple[Self, dict[str, object]]:

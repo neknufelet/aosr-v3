@@ -191,10 +191,17 @@ def _write_id_file(path: Path, search_id: str) -> None:
         raise
 
 
+def _fem() -> runtime.FemCompute | None:
+    """低頻有限元素裝置：網頁開搜尋時寫在環境裡（#1639），照它排分片；手動命令列沒寫就走舊排版。"""
+    compute = runtime.fem_compute()
+    return compute if compute.explicit else None
+
+
 def _compute(store: SearchStore, capabilities: Path, commit: str, *, lock_fd: int | None = None,
              fem_root: Path | None = None) -> Compute:
     return SubprocessCompute(capabilities_path=capabilities, engine_commit=commit,
-                             search_id=store.search_id, fem_root=fem_root if fem_root is not None else store.fem_path, lock_fd=lock_fd)
+                             search_id=store.search_id, fem_root=fem_root if fem_root is not None else store.fem_path, lock_fd=lock_fd,
+                             fem=_fem())
 
 
 def _failed(store: SearchStore | None, error: Exception) -> int:
@@ -282,7 +289,7 @@ def _stage_one_compute(args: argparse.Namespace, store: SearchStore, factory: St
     return (factory(store, args.capabilities, args.engine_commit) if factory is not None else
         StageOneCompute(capabilities_path=args.capabilities, engine_commit=args.engine_commit,
             search_id=store.search_id, fem_root=store.fem_path, identity=store.identity,
-            lock_fd=lock_fd, search_cap_s=search_cap_s))
+            lock_fd=lock_fd, search_cap_s=search_cap_s, fem=_fem()))
 
 
 def _stage_one_command(args: argparse.Namespace, store: SearchStore, factory: StageOneComputeFactory | None,

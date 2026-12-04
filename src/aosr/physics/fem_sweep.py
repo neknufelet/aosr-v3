@@ -8,15 +8,14 @@
   不退回處理器。
 
 組裝矩陣、錨定非零位置、取座位都留在呼叫端；這裡只管「這一頻的矩陣、這幾個右側 → 這幾個解」。
-顯卡選用依賴（nvmath）只在真的選顯卡時才用 ``import_module`` 載入：它不在雲端裝的那一組裡，
-也跟執行緒數一樣不進物理身分（裝置不改算式，只改最後幾位；用了哪個裝置另記在分片與結果裡）。
+顯卡分解器（nvmath，選用依賴、雲端不裝）由計算入口登記進來（:func:`use_gpu_factory`），這一支不 import 它：
+裝置跟執行緒數一樣不進物理身分（不改算式，只改最後幾位；用了哪個裝置另記在分片與結果裡）。
 """
 from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from importlib import import_module
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
@@ -112,13 +111,21 @@ class CpuSweep:
         """pydiso 物件由回收器釋放；留這一格讓兩個實作同一個收尾寫法。"""
 
 
-def _nvmath_factory() -> FactorFactory:
-    """真的選了顯卡才載入顯卡那一支（它再載入 nvmath）；套件不在就是顯卡用不了。"""
-    try:
-        module = import_module("aosr.physics.fem_full_gpu")
-    except ImportError as exc:
-        raise FemDeviceUnavailable(f"顯卡不能用：載入顯卡分解器失敗（{exc}）") from exc
-    return cast(FactorFactory, module.nvmath_factor)
+class _GpuFactory:
+    """入口登記的顯卡分解器工廠（:func:`use_gpu_factory`）；沒登記就選了顯卡是接線錯，照實報錯。"""
+
+    factory: FactorFactory | None = None
+
+
+def use_gpu_factory(factory: FactorFactory) -> None:
+    """計算入口（命令列，不在物理身分閉包裡）選了顯卡時登記真的顯卡分解器；考卷登記假的。"""
+    _GpuFactory.factory = factory
+
+
+def _registered_factory() -> FactorFactory:
+    if _GpuFactory.factory is None:
+        raise FemDeviceUnavailable("顯卡不能用：這個入口沒有接上顯卡分解器（選了顯卡卻沒登記，請回報）")
+    return _GpuFactory.factory
 
 
 class GpuSweep:
@@ -139,7 +146,7 @@ class GpuSweep:
             raise RuntimeError("顯卡求解器已關閉")
         a, b = system.astype(np.complex64), np.asfortranarray(loads.astype(np.complex64))
         if self._factor is None:
-            factory = self._factory if self._factory is not None else _nvmath_factory()
+            factory = self._factory if self._factory is not None else _registered_factory()
             try:
                 self._factor = factory(a, b)
                 self._factor.plan()
