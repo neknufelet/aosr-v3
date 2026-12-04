@@ -82,7 +82,8 @@ class SurrogateRequest(BaseModel):
     ``max_full_solves``（完整解預算）與 ``stop_residual``（停止殘差）只換這一次建模的值，設定檔 ``fem_reduced.toml`` 的預設
     不動：停止規則不變（殘差達標或預算用完就停），換了照實寫進建模帳（替身身分的一部分）；建完一定跑留出驗證、兩把尺
     都過才放進格子。``workers`` 是完整解行程數（不給照 ``surrogate_training.toml``）、``dense_threads`` 是稠密段的
-    BLAS 緒數（不給＝實體核數）。``replace``：格子裡已經有一份時，新的核過之後換掉它。
+    BLAS 緒數（不給＝實體核數）。``device``：完整解用什麼算；``auto`` 照規定表 ``compute_devices.toml``（顯卡，用不了就停下報錯、
+    不退回處理器），``cpu`` 是人明確選退回處理器（不准單核，老闆 12-04）。``replace``：格子裡已經有一份時，新的核過之後換掉它。
     ``search`` 是網頁預覽那一份開跑選項（裝法、深度上限、家族…；不給照開跑預設）：准用清單有固定材料時，建替身照它算出
     開跑那一組起跑配置、裝進格子之前先用開跑同一道核對核過（#1082 段 2-8），預覽換了選項就要照新的重建。
     """
@@ -92,6 +93,7 @@ class SurrogateRequest(BaseModel):
     stop_residual: float | None = Field(default=None, gt=0.0, lt=1.0)
     workers: int | None = Field(default=None, ge=1, strict=True)
     dense_threads: int | None = Field(default=None, ge=1, strict=True)
+    device: Literal["auto", "cpu", "gpu"] = "auto"
     replace: bool = False
     search: GradientRequest | None = None
 
@@ -342,6 +344,8 @@ class SurrogateBuilds:
                 arguments.extend(("--workers", str(request.workers)))
             if request.dense_threads is not None:
                 arguments.extend(("--dense-threads", str(request.dense_threads)))
+            if request.device != "auto":
+                arguments.extend(("--device", request.device))
             argv = (self.python, "-m", "aosr.gui.gradient_exec", str(self._exit_path(build_id)), str(self._log_path(build_id)),
                     "--", self.python, "-m", "aosr.gradient.surrogate_build", *arguments)
             build = SurrogateBuild(build_id=build_id, scheme_id=scheme_id, slot_key=key, slot=str(slot),

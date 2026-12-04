@@ -780,7 +780,7 @@ def test_resuming_a_search_started_before_ties_sends_no_tie(tmp_path: Path) -> N
     assert jobs.plan(scheme, read_design(data_dir, NAME), GradientRequest())[0].ties == (FRONT, SIDES)
     jobs.resume(str(view["job_id"]))
     argv = launcher.launched[-1][1]
-    assert argv[-2:] == ["resume", str(folder)] and "--tie" not in argv
+    assert argv[-3:] == ["resume", str(folder), "--compute-check"] and "--tie" not in argv
     assert "ties" not in json.loads(job_file.read_text(encoding="utf-8"))["plan"]
 
 

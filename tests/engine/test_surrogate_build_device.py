@@ -143,23 +143,36 @@ def _gpu_state(monkeypatch: pytest.MonkeyPatch, *, installed: bool, free: int | 
     monkeypatch.setattr(surrogate_build, "gpu_solver_problem", lambda: problem)
 
 
-@pytest.mark.parametrize(("installed", "free", "workers", "hidden", "problem", "expected", "reason"), [
-    (True, 8000, None, False, None, "gpu", "剩 8000 MiB"),
-    (True, 8000, 1, False, None, "gpu", "剩 8000 MiB"),
-    (True, 2048, None, False, None, "gpu", "剩 2048 MiB"),
-    (True, 2047, None, False, None, "cpu", "只剩 2047 MiB"),
-    (True, None, None, False, None, "cpu", "問不到"),
-    (False, 8000, None, False, None, "cpu", "nvmath"),
-    (True, 8000, 4, False, None, "cpu", "4 個工人"),
-    (True, 8000, None, True, None, "cpu", "CUDA_VISIBLE_DEVICES"),
-    (True, 8000, None, False, "顯卡分解器試解失敗（壞了）", "cpu", "試解失敗"),
+@pytest.mark.parametrize(("installed", "free", "workers", "hidden", "problem", "reason"), [
+    (True, 8000, None, False, None, "剩 8000 MiB"),
+    (True, 8000, 1, False, None, "剩 8000 MiB"),
+    (True, 2048, None, False, None, "剩 2048 MiB"),
 ])
-def test_auto_picks_gpu_only_when_installed_and_memory_left(
+def test_auto_follows_the_spec_table_and_picks_gpu(
         monkeypatch: pytest.MonkeyPatch, installed: bool, free: int | None, workers: int | None, hidden: bool,
-        problem: str | None, expected: str, reason: str) -> None:
+        problem: str | None, reason: str) -> None:
+    """auto＝照規定表 compute_devices.toml（建替身規定顯卡）：顯卡用得了就用顯卡。"""
     _gpu_state(monkeypatch, installed=installed, free=free, hidden=hidden, problem=problem)
     device, text = surrogate_build.resolved_device("auto", workers, 2048)
-    assert device == expected and reason in text
+    assert device == "gpu" and reason in text
+
+
+@pytest.mark.parametrize(("installed", "free", "workers", "hidden", "problem", "reason"), [
+    (True, 2047, None, False, None, "只剩 2047 MiB"),
+    (True, None, None, False, None, "問不到"),
+    (False, 8000, None, False, None, "nvmath"),
+    (True, 8000, 4, False, None, "4 個工人"),
+    (True, 8000, None, True, None, "CUDA_VISIBLE_DEVICES"),
+    (True, 8000, None, False, "顯卡分解器試解失敗（壞了）", "試解失敗"),
+])
+def test_auto_never_falls_back_to_cpu(
+        monkeypatch: pytest.MonkeyPatch, installed: bool, free: int | None, workers: int | None, hidden: bool,
+        problem: str | None, reason: str) -> None:
+    """老闆 12-04：顯卡用不了就停下報錯、講原因，不默默退回處理器（修前 auto 這幾種都回 cpu）。"""
+    _gpu_state(monkeypatch, installed=installed, free=free, hidden=hidden, problem=problem)
+    with pytest.raises(RuntimeError, match=reason) as refused:
+        surrogate_build.resolved_device("auto", workers, 2048)
+    assert "不退回處理器" in str(refused.value)
 
 
 @pytest.mark.parametrize("requested", ["cpu", "gpu"])
@@ -294,12 +307,26 @@ def test_gpu_free_mib_without_nvidia_smi_or_on_timeout(monkeypatch: pytest.Monke
     assert surrogate_build.gpu_free_mib() is None
 
 
-def test_auto_without_gpu_creates_no_gpu_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """auto 選到 CPU 時照 CPU 往下走（這裡在讀方案檔那一步停，代表沒被顯卡檢查擋下）。"""
+def test_auto_without_gpu_is_refused_before_any_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """auto 卻沒有顯卡：在開資料夾之前就停下報錯（修前照 CPU 往下走、只在頁上提醒）。"""
     _gpu_state(monkeypatch, installed=False, free=None)
-    args = surrogate_build._parser().parse_args(_args(tmp_path, "--workers", "3"))
-    with pytest.raises(FileNotFoundError):
+    args = surrogate_build._parser().parse_args(_args(tmp_path))
+    with pytest.raises(RuntimeError, match="nvmath"):
         surrogate_build._open(args, code_identity="x")
+    assert not (tmp_path / "work").exists()
+
+
+@pytest.mark.parametrize(("workers", "allowed"), [("1", False), ("2", True), ("4", True), ("9", False)])
+def test_chosen_cpu_must_be_multi_core(tmp_path: Path, workers: str, allowed: bool) -> None:
+    """明確選退回處理器：照規定表要 2 到 8 核，一核或超過上限都在開資料夾之前停下（老闆 12-04 不准單核）。"""
+    args = surrogate_build._parser().parse_args(_args(tmp_path, "--device", "cpu", "--workers", workers))
+    if allowed:
+        with pytest.raises(FileNotFoundError):  # 過了比對、照 CPU 往下走，停在讀方案檔那一步
+            surrogate_build._open(args, code_identity="x")
+    else:
+        with pytest.raises(RuntimeError, match="處理器要用 2 到 8 核"):
+            surrogate_build._open(args, code_identity="x")
+        assert not (tmp_path / "work").exists()
 
 
 def test_gpu_extend_opens_a_fresh_solver_and_counts_all_solves(operators: FullOperators,
