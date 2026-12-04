@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gui.wall_words import LEFT_OF, OPPOSITE, wall_words
+from aosr.gui.zone_areas import zone_areas
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, effective_modes
 from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_changed_edges
 from aosr.physics.report_surfaces import RectangleZone
@@ -607,6 +608,24 @@ def _backing_differs(scheme: Scheme, design: DesignSettings | None, first: ZoneF
     return "兩區背後不一樣" if backing(first) != backing(second) else None
 
 
+def _shell_differs(areas: dict[tuple[str, str], float] | None, first: ZoneFrame, second: ZoneFrame) -> str | None:
+    """兩區的框位置對上了，推牆或切角裁過之後真的在房間殼上的那一塊卻不一樣大（或有一區整塊被裁掉）：不准綁成一樣
+    （逐塊審主線第五步 Astra 5-04：修前照框配對，被裁掉、面積 0 的那一區也綁上去）。``areas`` 是 None＝沒有平面（長方形房），
+    框就是真面。容差同位置容差：每條邊差 :data:`PAIR_WITHIN_M` 以內換成面積。"""
+    if areas is None:
+        return None
+    sizes = []
+    for zone in (first, second):
+        wall, separator, key = zone.surface.partition("@")
+        sizes.append(areas.get((wall, key if separator else WHOLE_WALL_KEY), 0.0))
+    if min(sizes) <= 0.0:
+        return "其中一區被推牆或切角整塊裁掉了"
+    slack = PAIR_WITHIN_M * (first.u[1] - first.u[0] + first.v[1] - first.v[0] + second.u[1] - second.u[0] + second.v[1] - second.v[0])
+    if abs(sizes[0] - sizes[1]) > slack:
+        return f"推牆或切角裁過之後兩區真的面積不一樣（{sizes[0]:.2f} 對 {sizes[1]:.2f} 平方公尺）"
+    return None
+
+
 def _missing_walls(scheme: Scheme) -> tuple[str, ...]:
     """命令列面片列得到、設計設定卻沒有的牆（舊格式方案少寫一面）：照 ``surface_ids`` 的面序回代號清單。"""
     modes = effective_modes(None, scheme)
@@ -629,6 +648,7 @@ def pair_zones(scheme: Scheme, design: DesignSettings | None, check: SettingsChe
     if isinstance(axis, str):
         return Symmetry(enabled=True, reason=axis, searched=searched, alone=len(zones))
     frame = Frame(scheme, axis)
+    areas = zone_areas(scheme) if scheme.scene.plan is not None else None
     pairs: list[Pair] = []
     missed: list[Missed] = []
     centred: list[str] = []
@@ -649,6 +669,11 @@ def pair_zones(scheme: Scheme, design: DesignSettings | None, check: SettingsChe
             missed.append(Missed(first=zone.surface, second=other.surface, kind="side_walls", summary=_SIDES_SUMMARY,
                                  reason=SIDES_NOT_MIRRORED,
                                  detail=f"{{first}} 和 {{second}} 在兩面牆的同一個位置，但{SIDES_NOT_MIRRORED}，所以不配成一對。"))
+            continue
+        shell = _shell_differs(areas, zone, other)
+        if shell is not None:
+            missed.append(Missed(first=zone.surface, second=other.surface, kind="no_zone", summary=f"{shell}，各自調", reason=shell,
+                                 detail=f"{{first}} 和 {{second}} 的框位置對上了，但{shell}，所以不配成一對。"))
             continue
         refused = _backing_differs(scheme, design, zone, other) or check(zone.surface, other.surface)
         if refused is None:
