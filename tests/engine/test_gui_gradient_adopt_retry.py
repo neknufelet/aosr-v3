@@ -18,10 +18,12 @@ from aosr.gradient import folder_files
 from aosr.gui.gradient_follow import ADOPTED_FILE, GradientFollow, adopted_name
 from aosr.gui.gradient_jobs import ActionRefused
 from aosr.gui.jobs import JobManager
-from aosr.gui.zone_design import read_design, write_design
+from aosr.gui.zone_design import DesignSettings, ZoneDesign, read_design, write_design
+from aosr.gui.zone_result import derive_baseline
+from aosr.materials.scattering import MaterialScattering
 from aosr.reporting.scheme import Scheme
 from tests.engine.test_gui_gradient_follow import _done_job, _exported, _follow
-from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, Record, _data
+from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, Record, _data, _place_surrogate
 
 
 def _crash_before_record(monkeypatch: pytest.MonkeyPatch, follow: GradientFollow, job_id: str) -> None:
@@ -142,3 +144,34 @@ def test_adopt_refuses_a_run_whose_design_snapshot_is_missing(tmp_path: Path) ->
     with pytest.raises(ActionRefused, match="設計設定快照"):
         _follow(data_dir, launcher).adopt(job_id)
     assert not _runs(data_dir) and not (data_dir / "schemes" / f"{adopted_name(NAME, job_id)}.json").exists()
+
+
+def test_adopt_keeps_the_zones_own_scattering_under_the_layer_the_search_put_on(tmp_path: Path) -> None:
+    """Fable 留下的第三批 L4（照碼讀、拿不準）：搜尋區 x0 r0_c0 原本自己帶散射 0.42，終點在它上面貼一層、朝房間換成那一層
+    的散射。採用時設計設定只照開跑那一刻的快照原樣帶過去，沒記原牆自己的散射；沒指原方案時結果頁拆掉貼層的原牆基準
+    照 ``mounted_wall_scattering`` 放回，修前是空的，原牆基準掉回整面或預設值。數字考卷自填。"""
+    data_dir = _data(tmp_path)
+    own = {"value": 0.42, "source": "考卷自填"}
+    source = json.loads((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
+    source["scene"]["surface_zones_by_wall"]["x0"][0]["scattering"] = own
+    scheme = Scheme.model_validate(source)
+    (data_dir / "schemes" / f"{NAME}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+    write_design(data_dir, DesignSettings(scheme_id=NAME, zones={"x0": {"r0_c0": ZoneDesign(mode="search")}}), scheme)
+    _place_surrogate(data_dir, scheme)
+    exported = _exported()
+    cell = cast(list[dict[str, object]], cast(dict[str, dict[str, object]], exported["scene"])["surface_zones_by_wall"]["x0"])[0]
+    assert cell["id"] == "r0_c0"
+    cell["material"] = {"kind": "mounted_on_wall", "wall": cell["material"], "layers": [
+        {"kind": "porous", "model": "komatsu", "material_class": "fibrous", "thickness_m": 0.05,
+         "flow_resistivity_pa_s_m2": 16000.0}]}
+    cell["scattering"] = {"value": 0.9, "source": "考卷自填"}
+    launcher = FakeLauncher()
+    job_id = _done_job(data_dir, launcher, exported)
+    _follow(data_dir, launcher).adopt(job_id)
+    name = adopted_name(NAME, job_id)
+    carried = read_design(data_dir, name)
+    assert carried is not None
+    assert carried.zones["x0"]["r0_c0"].mounted_wall_scattering == MaterialScattering.model_validate(own)
+    adopted = Scheme.model_validate_json((data_dir / "schemes" / f"{name}.json").read_text(encoding="utf-8"))
+    row = next(row for row in derive_baseline(adopted, settings=carried).zones if (row.wall, row.zone_id) == ("x0", "r0_c0"))
+    assert row.baseline_scattering == MaterialScattering.model_validate(own)
