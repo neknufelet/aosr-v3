@@ -121,9 +121,12 @@ def _flutter(result: SchemeResult, view: ResultView) -> SummaryFigure:
     names = wall_words(result.scheme)
     pairs = [f"{names.get(first, first)}↔{names.get(second, second)}" for first, second in
              (group.walls for group in view.flutter_groups)]
+    # 沒有反射評估（沒有牆對可判）就是量不到，不是「沒有」（逐塊審主線第四步 Astra 高 4a-03）。
+    evaluated = isinstance(payload := _payload(result, QualityCategory.REFLECTIONS_AND_ECHO), ReflectionsAndEchoPayload) \
+        and bool(payload.wall_pairs)
     return SummaryFigure(key="flutter", category=QualityCategory.REFLECTIONS_AND_ECHO.value, label="顫動回音",
-                         value_text=f"{len(pairs)} 對牆" if pairs else "沒有", target_text="",
-                         detail_text="、".join(pairs), verdict="above" if pairs else "within")
+                         value_text=f"{len(pairs)} 對牆" if pairs else "沒有" if evaluated else "量不到", target_text="",
+                         detail_text="、".join(pairs), verdict="above" if pairs else "within" if evaluated else "none")
 
 
 def _worst(alerts: tuple[PeakDipReviewAlert, ...], kind: str) -> PeakDipReviewAlert | None:
@@ -131,7 +134,7 @@ def _worst(alerts: tuple[PeakDipReviewAlert, ...], kind: str) -> PeakDipReviewAl
     return max(over, key=lambda alert: abs(alert.depth_db) - alert.limit_db, default=None)
 
 
-def _issues(result: SchemeResult, registry: QualityTargets, reverberation: SummaryFigure) -> str:
+def _issues(result: SchemeResult, registry: QualityTargets, reverberation: SummaryFigure, flutter: SummaryFigure) -> str:
     ranking = compare_results((result,), quality_targets=registry, run_date=result.run_date)
     rows = tuple(ranking.rankable) + tuple(ranking.eliminated)
     primary = result.scheme.receiver_set.primary.receiver_id
@@ -144,12 +147,15 @@ def _issues(result: SchemeResult, registry: QualityTargets, reverberation: Summa
         alert = _worst(alerts, kind)
         if alert is not None:
             issues.append(f"{alert.center_frequency_hz:.0f} Hz 一帶{word} {abs(alert.depth_db):.0f} dB")
+    # 顫動卡判了有，第一句也要講（4a-03：修前只看殘響與主位峰谷，有顫動警報照說「沒有超過警戒線的地方」）。
+    if flutter.verdict == "above":
+        issues.append(f"{flutter.value_text}有顫動回音")
     return "，".join(issues) or NOTHING_OVER
 
 
 def build_summary(result: SchemeResult, view: ResultView, registry: QualityTargets) -> ResultSummary:
     """只接受先經讀回驗證的結果（同結果頁）。"""
-    reverberation = _reverberation(view, result, registry)
-    return ResultSummary(issues_text=_issues(result, registry, reverberation),
+    reverberation, flutter = _reverberation(view, result, registry), _flutter(result, view)
+    return ResultSummary(issues_text=_issues(result, registry, reverberation, flutter),
                          figures=(reverberation, _low_frequency_figure(result, "low_frequency"),
-                                  _low_frequency_figure(result, "seats"), _reflection(result), _flutter(result, view)))
+                                  _low_frequency_figure(result, "seats"), _reflection(result), flutter))

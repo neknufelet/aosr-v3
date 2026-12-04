@@ -7,7 +7,7 @@ from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.gui.build_list import build_list, depth_m
 from aosr.gui.result_summary import NOTHING_OVER, build_summary
-from aosr.gui.result_view import build_result_view
+from aosr.gui.result_view import _flutter_groups, build_result_view
 from aosr.gui.room_words import treated_words
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_areas import zone_areas
@@ -23,7 +23,7 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
-from aosr.scoring.review_alert import PeakDipReviewAlert
+from aosr.scoring.review_alert import FlutterReviewAlert, PeakDipReviewAlert
 from tests.engine._zone_result_cases import design_scheme, mounted, original_x0
 from tests.engine._zoned_report_cases import small_scheme, split_x0, with_x0
 from tests.engine.test_scheme_pipeline import shared_control_result
@@ -76,7 +76,7 @@ def test_the_five_figures_and_the_sentence_come_from_the_stored_evaluations(resu
     registry = load_quality_targets(targets)
     view = build_result_view(result, quality_targets_path=targets)
     summary = build_summary(result, view, registry)
-    reverberation, low, _, reflection, _ = summary.figures
+    reverberation, low, _, reflection, flutter = summary.figures
     assert [figure.key for figure in summary.figures] == ["reverberation", "low_frequency", "seats", "reflection", "flutter"]
     assert [figure.category for figure in summary.figures] == [
         "reverberation", "low_frequency_response", "low_frequency_response", "reflections_and_echo", "reflections_and_echo"]
@@ -115,7 +115,8 @@ def test_the_five_figures_and_the_sentence_come_from_the_stored_evaluations(resu
             assert f"{worst.center_frequency_hz:.0f} Hz 一帶{word} {abs(worst.depth_db):.0f} dB" in parts
         else:
             assert not any(f"一帶{word}" in part for part in parts)
-    assert (summary.issues_text == NOTHING_OVER) is (not over and reverberation.verdict not in ("below", "above"))
+    assert (summary.issues_text == NOTHING_OVER) is (not over and reverberation.verdict not in ("below", "above")
+                                                     and flutter.verdict != "above")
 
 
 def test_seat_spread_and_flutter_figures_read_the_same_evaluation_and_alerts(result: SchemeResult) -> None:
@@ -131,6 +132,25 @@ def test_seat_spread_and_flutter_figures_read_the_same_evaluation_and_alerts(res
     names = wall_words(result.scheme)
     pairs = [f"{names[first]}↔{names[second]}" for first, second in (group.walls for group in view.flutter_groups)]
     assert (flutter.value_text, flutter.detail_text) == (f"{len(pairs)} 對牆" if pairs else "沒有", "、".join(pairs))
+
+
+def test_a_flutter_alert_is_in_the_first_sentence_and_no_data_is_not_none(result: SchemeResult) -> None:
+    """抓有顫動警報時第一句仍說「沒有超過警戒線的地方」、沒有反射評估時顫動卡寫「沒有」（逐塊審主線第四步 Astra 高 4a-03）。"""
+    targets = config_path("quality_targets.toml")
+    registry = load_quality_targets(targets)
+    view = build_result_view(result, quality_targets_path=targets)
+    alert = FlutterReviewAlert(category=QualityCategory.REFLECTIONS_AND_ECHO, walls=("x0", "xL"), nominal_center_hz=500,
+                               center_frequency_hz=496.0, lower_hz=445.0, upper_hz=561.0, decay_duration_s=0.4,
+                               room_t20_s=0.2, decay_db=60.0, note="警戒")
+    flagged = view.model_copy(update={"flutter_groups": _flutter_groups((alert,), wall_words(result.scheme))})
+    summary = build_summary(result, flagged, registry)
+    assert summary.figures[-1].value_text == "1 對牆" and summary.figures[-1].verdict == "above"
+    assert summary.issues_text != NOTHING_OVER and "1 對牆有顫動回音" in summary.issues_text.split("，")
+    without = result.model_copy(update={"candidate": result.candidate.model_copy(update={"evaluations": tuple(
+        item for item in result.candidate.evaluations if item.category is not QualityCategory.REFLECTIONS_AND_ECHO)})})
+    quiet = view.model_copy(update={"flutter_groups": ()})
+    figure = build_summary(without, quiet, registry).figures[-1]
+    assert (figure.value_text, figure.verdict) == ("量不到", "none")
 
 
 def _plate(wall: ConstantImpedance, thickness_m: float) -> MountedOnWall:
