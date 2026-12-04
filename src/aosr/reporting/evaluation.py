@@ -415,6 +415,7 @@ def _shown_as_stored(document: dict[str, object], stored: CandidateEvaluation,
     """存檔候選包照當時的量法顯示；排不進現行登記簿的類拿掉、在那一句裡講明（R丙 Fable M2）。
 
     登記簿不再列的類、或量法設定跟現行登記簿對不上的類（例如音色目標傾斜改了），排名層會整份拒收、結果頁就打不開。
+    那一句只講看得到的事（現在的評分不認得這幾類），不推斷原因：程式沒去比當時與現在的登記簿。
     逐類試排，排得進的留下；留下的整組仍排不進就一類都不留，只顯示物理部分。登記簿沒改時存檔候選原樣顯示。
     """
     def with_candidate(evaluations: tuple[CategoryEvaluation, ...]) -> SchemeResult:
@@ -431,7 +432,7 @@ def _shown_as_stored(document: dict[str, object], stored: CandidateEvaluation,
         kept, shown = (), with_candidate(())
     dropped = "、".join(LABELS.get(item.category.value, item.category.value)
                         for item in stored.evaluations if item not in kept)
-    return shown, f"{STORED_SHOWN_NOTE}；品質登記簿改過，這幾類用現在的登記簿排不進，先不顯示：{dropped}"
+    return shown, f"{STORED_SHOWN_NOTE}；這幾類現在的評分不認得，先不顯示：{dropped}"
 
 
 def load_result(path: Path, *, capabilities: CapabilityTable,
