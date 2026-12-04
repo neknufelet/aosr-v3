@@ -101,8 +101,11 @@ class FakeCompute:
     def __init__(self, store: SearchStore, *, missing: frozenset[int | None] = frozenset(),
                  different: frozenset[int] = frozenset(), flat: bool = False,
                  fail_after: int | None = None, kill: bool = False,
-                 persist_baseline: bool = False, values: dict[int | None, float] | None = None) -> None:
+                 persist_baseline: bool = False, values: dict[int | None, float] | None = None,
+                 layout_identity: bool = False) -> None:
+        # layout_identity：音色設定指紋改用座位相對佈局的指紋（真的聆聽區評分就是這樣），面向不同的方案不同表。
         self.store = store
+        self.layout_identity = layout_identity
         self.missing = missing
         self.different = different
         self.flat = flat
@@ -125,7 +128,8 @@ class FakeCompute:
                     if self.kill:
                         raise Killed("被砍")
                     raise RuntimeError("計算失敗")
-                self._check_legal(job)
+                if not self.layout_identity:
+                    self._check_legal(job)
             self.calls.append(job.trial_number)
             left, right = job.scheme.speakers["left"], job.scheme.speakers["right"]
             primary = job.scheme.receiver_set.primary.position_m
@@ -134,7 +138,8 @@ class FakeCompute:
             candidate_id = job.scheme.scheme_id
             single = fixtures._single_timbre(
                 candidate_id, tilt=0.0, residual=value, target_deviation=value,
-                settings_fingerprint="other" if job.trial_number in self.different else "fixed")
+                settings_fingerprint="other" if job.trial_number in self.different
+                else job.scheme.receiver_set.layout_fingerprint if self.layout_identity else "fixed")
             timbre = evaluate_timbre_channels(
                 job.scheme.channel_group, job.scheme.receiver_set.primary.receiver_id,
                 {channel.role: single.model_copy(update={"provenance": single.provenance.model_copy(update={

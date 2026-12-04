@@ -25,8 +25,9 @@ class RefineCompute:
     def __init__(self, store: SearchStore, values: dict[int | None, float], *,
                  kill_after: int | None = None, missing: frozenset[int | None] = frozenset(),
                  different: frozenset[int | None] = frozenset(),
-                 excluded: frozenset[int | None] = frozenset()) -> None:
-        self.store, self.values = store, values
+                 excluded: frozenset[int | None] = frozenset(), layout_identity: bool = False) -> None:
+        # layout_identity：音色設定指紋改用座位相對佈局的指紋，面向不同的方案不同表（同 FakeCompute）。
+        self.store, self.values, self.layout_identity = store, values, layout_identity
         self.kill_after, self.missing, self.different = kill_after, missing, different
         self.excluded = excluded
         self.jobs: list[CandidateJob] = []
@@ -40,7 +41,8 @@ class RefineCompute:
             self.jobs.append(job)
             single = fixtures._single_timbre(
                 job.scheme.scheme_id, tilt=0.0, residual=self.values.get(job.trial_number, 1.0),
-                settings_fingerprint="different" if job.trial_number in self.different else "verification")
+                settings_fingerprint="different" if job.trial_number in self.different
+                else job.scheme.receiver_set.layout_fingerprint if self.layout_identity else "verification")
             timbre = evaluate_timbre_channels(
                 job.scheme.channel_group, job.scheme.receiver_set.primary.receiver_id,
                 {channel.role: single.model_copy(update={"provenance": single.provenance.model_copy(update={
