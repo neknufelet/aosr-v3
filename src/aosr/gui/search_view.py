@@ -110,7 +110,8 @@ def _best_version(path: Path, which: Literal["search", "refine"], candidate: str
         if target.resolve() != path.resolve() / filename or not target.resolve().is_relative_to(path.resolve()):
             raise ValueError("結果檔不能是符號連結或指向搜尋資料夾外")
         stat = target.stat()
-        version = f"{which}:{candidate}:{filename}:{stat.st_mtime_ns}:{stat.st_size}:{purpose}"
+        # 檔案編號與狀態變更時間也算進版本：同大小、同修改時間的換檔，瀏覽器才會重抓（審查 4a 09）。
+        version = f"{which}:{candidate}:{filename}:{stat.st_mtime_ns}:{stat.st_size}:{stat.st_ino}:{stat.st_ctime_ns}:{purpose}"
         return BestVersion(which=which, candidate=candidate, result_file=filename, version=version)
     except (OSError, ValueError) as error:
         reason = f"讀不到：{_reason(error)}"

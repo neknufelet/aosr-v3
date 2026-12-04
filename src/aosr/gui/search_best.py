@@ -34,12 +34,14 @@ class BestCache:
         if capacity < 1:
             raise ValueError("快取容量必須為正整數")
         self.capacity = capacity
-        self._items: OrderedDict[tuple[Path, int, int, bool], dict[str, object] | str] = OrderedDict()
+        self._items: OrderedDict[tuple[Path, int, int, int, int, bool], dict[str, object] | str] = OrderedDict()
         self._lock = Lock()
 
     def read(self, path: Path, *, stage_one: bool = False) -> dict[str, object]:
         stat = path.stat()
-        key = (path.resolve(), stat.st_mtime_ns, stat.st_size, stage_one)
+        # 修改時間與大小可以被保留時間戳的還原照原樣搬回來；檔案編號（inode）與狀態變更時間（ctime）搬不回來，
+        # 同一個檔名換成另一份同大小、同修改時間的檔也認得出來（審查 4a 09）。
+        key = (path.resolve(), stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns, stage_one)
         with self._lock:
             if key not in self._items:
                 try:
@@ -57,7 +59,7 @@ class BestCache:
                         if unknown:
                             raise ValueError(f"結果檔欄位不認得：{'、'.join(sorted(unknown))}")
                     after = path.stat()
-                    if (after.st_mtime_ns, after.st_size) != key[1:3]:
+                    if (after.st_mtime_ns, after.st_size, after.st_ino, after.st_ctime_ns) != key[1:5]:
                         raise ValueError("結果檔正在更新，請等下一次讀取")
                     self._items[key] = document
                 # 第一階段模型驗證會用存下的分項重算合分，數值大到溢位時丟 OverflowError（審查）；一樣只算這份檔讀不到。
