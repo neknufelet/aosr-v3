@@ -4,7 +4,7 @@
 表二：第三階段房間幾何與擺位不變，只改表面阻抗，所以路徑表（每條路徑的距離、到達時間、每次反彈打哪面牆與
 入射角餘弦）由 :func:`build_path_table` 用 CPU 雙精度從現有路徑程式算好、打包成 numpy 陣列常數；相位因子
 ``exp(−i·2πf·τ)`` 與 ``1/dist`` 也只跟幾何有關，同樣在這裡用跟 :func:`aosr.physics.amplitude.path_pressure`
-同一種寫法（``cmath.exp``）先算好。JAX 那一段只做「Z → 反射係數 → 逐反彈連乘 → 乘上幾何常數 → 加總」，
+同一組逐格值（陣列一次算，逐位等於 ``cmath.exp``）先算好。JAX 那一段只做「Z → 反射係數 → 逐反彈連乘 → 乘上幾何常數 → 加總」，
 對 Z 可以 ``jax.grad``、``jax.jit``、``jax.vmap``。
 
 **公式照現有實作，不另發明。** 反射係數 ``R = (Z·cosθ − ρc)/(Z·cosθ + ρc)``，cosθ 照攤開直線的定義
@@ -26,7 +26,6 @@
 """
 from __future__ import annotations
 
-import cmath
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -121,13 +120,12 @@ def build_path_table(
     bounce_mask = np.zeros((n_paths, n_bounces), dtype=np.bool_)
     bounce_patch = np.zeros((n_paths, n_bounces), dtype=np.int64)
     phase = np.empty((n_paths, len(freqs)), dtype=np.complex128)
+    omega = 2.0 * math.pi * np.array(freqs, dtype=np.float64)
     for i, (path, bounces) in enumerate(zip(paths, per_path, strict=True)):
         for j, (wall_index, patch_index, cos) in enumerate(bounces):
             bounce_wall[i, j], bounce_cos[i, j], bounce_mask[i, j] = wall_index, cos, True
             bounce_patch[i, j] = patch_index
-        for k, f in enumerate(freqs):
-            omega = 2.0 * math.pi * f
-            phase[i, k] = cmath.exp(complex(0.0, -omega * path.delay_s))
+        phase[i] = _phase_row(omega, path.delay_s)
     dist = np.array([p.dist_m for p in paths], dtype=np.float64)
     cosines, angles, indices = _angle_tables(bounce_patch, bounce_cos, bounce_mask, len(patch_ids))
     return PathTable(
@@ -143,6 +141,14 @@ def build_path_table(
         patch_ids=patch_ids, bounce_patch=bounce_patch, bounce_angle=indices,
         incidence_cosines=cosines, incidence_angles_deg=angles,
     )
+
+
+def _phase_row(omega: NDArray[np.float64], delay_s: float) -> NDArray[np.complex128]:
+    """一條路徑整條軸的 exp(-iωτ)：實部恰為 0、逐格跟 ``cmath.exp(complex(0.0, -ω·τ))`` 逐位相同（陣列一次算，
+    密軸 22451 點逐格用 Python 算是整批早期路最慢的一段，老闆 12-04 高頻改整批算）。"""
+    argument = np.zeros(omega.shape, dtype=np.complex128)
+    argument.imag = -omega * delay_s
+    return np.exp(argument)
 
 
 def _path_bounces(
