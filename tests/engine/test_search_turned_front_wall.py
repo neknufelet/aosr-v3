@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from aosr.search.refine import RefineLedger
+from tests.engine._search_refine_cases import RefineCompute, SearchCompute, refine
 from tests.engine._search_run_cases import FakeCompute, make_store, rows, run
 
 
@@ -24,3 +26,15 @@ def test_the_same_front_wall_still_pins_the_baseline(tmp_path: Path) -> None:
     status = run(store, registry, FakeCompute(store, layout_identity=True))
     assert "scored" in [row.outcome for row in rows(store)]
     assert status.comparison_trial is None
+
+
+def test_refine_after_a_turned_search_is_not_pinned_by_the_baseline(tmp_path: Path) -> None:
+    # 細算也一樣：原方案面向舊牆、只記「不可比」，主表由第一個細算的候選釘，最好的候選照樣排得出來。
+    store, registry = make_store(tmp_path, budget=12, refine={"budget": 50, "convergence_run": 50},
+                                 layout_changes={"front_wall": "y0"})
+    assert run(store, registry, SearchCompute(store, layout_identity=True)).state == "budget_exhausted"
+    status = refine(store, registry, RefineCompute(store, {None: 4.0}, layout_identity=True))
+    _, ledger = RefineLedger.read(store.refine_ledger_path)
+    outcomes = {row.trial_number: row.outcome for row in ledger}
+    assert outcomes[None] == "not_comparable", (outcomes, status.message)
+    assert status.refine.best is not None and outcomes[status.refine.best] == "scored", (status.refine, outcomes)
