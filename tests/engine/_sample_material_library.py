@@ -56,7 +56,7 @@ SAMPLE_USER_ENTRIES: list[dict[str, object]] = [
     # 5. 多層構造、背後 air → 第 3 條（窗）。
     _fixed("side_window_glass_12mm_single", "玻璃窗 12 mm 單層（合成版；厚度是自填值，不是實物）", "model",
            {"kind": "assembly", "layers": [_GLASS_12MM], "backing": "air"}),
-    # 6. 實測表（虛部整張沒有），底構造背後 air → 第 2 條；第 3 條看的是材料本身，實測表不是多層構造，輪不到。
+    # 6. 實測表（虛部整張沒有），底構造背後 air；名字講玻璃窗 → 門窗（老闆 12-04：自己做的玻璃窗跑進牆與天花的初始材質選單）。
     _fixed("side_window_glass_table_upper", "玻璃窗 表列上限（自編大片玻璃值，非實測）", "literature", {
         "kind": "measured_impedance",
         "points": [{"frequency_hz": f, "real_pa_s_m": re, "imag_pa_s_m": None} for f, re in _GLASS_TABLE],

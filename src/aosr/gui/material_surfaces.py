@@ -1,6 +1,7 @@
 """材料的位置與分組，供分區頁的指定材料與最佳化清單共用。"""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Final, Literal, TypeAlias, assert_never
 
@@ -29,6 +30,17 @@ GROUP_SHORT_WORDS: Final[dict[SurfaceGroup, str]] = {
     "demo109": "示範房的",
 }
 _ALL_FACE_FINISHES: Final = frozenset({"hard_surface_average"})
+# 內建文獻硬面各放哪幾面（老闆 12-04：牆的選單不該有吊頂、天花的不該有磚牆；天花用混凝土就在天花列一筆）。
+# 混凝土那一筆牆與天花共用同一份手冊數字（平滑混凝土的表面不分朝向）。
+_CATALOG_FACES: Final[dict[str, tuple[str, ...]]] = {
+    "plasterboard_ceiling": ("ceiling",),
+    "concrete_smooth": (*WALLS, "ceiling"),
+    "gypsum_double_13mm_stud": WALLS, "brick_rendered": WALLS, "brick_painted": WALLS,
+    "door_wood_solid": WALLS, "glass_double_gap30": WALLS, "glass_single_3mm": WALLS,
+}
+# 使用者自己輸入的整面表（實測表、固定阻抗）：名字講門或玻璃窗的是門窗（只在四面牆、當開口），名字以「天花」開頭的只在天花。
+# 不拿單一個「窗」字認：「窗下磚牆」不是窗。
+_OPENING_WORDS: Final = re.compile(r"門|玻璃窗")
 _DEMO_PREFIX: Final = "demo109"
 
 
@@ -79,8 +91,14 @@ def _location(entry: LibraryEntry) -> tuple[SurfaceGroup, tuple[str, ...], str]:
         return ("demo109", (), "代號是 demo109 開頭，是另一間示範房（109 號房）的材料，這間房平常用不到")
     if material is not None and not isinstance(material, Assembly):
         what = "固定阻抗" if isinstance(material, ConstantImpedance) else "實測表"
+        if entry.id in _CATALOG_FACES:
+            return ("surface_itself", _CATALOG_FACES[entry.id], f"它本身就是一整面的表面阻抗（{what}），只能整面換掉，不是貼上去的")
+        if _OPENING_WORDS.search(entry.label):
+            return ("door_window", WALLS, f"名字講的是門或玻璃窗，本身是一整塊的表面阻抗（{what}），只在牆上當開口")
         floor = any(term in text.lower() for text in (entry.id, entry.label) for term in ("carpet", "floor", "地板", "地毯"))
-        faces = (*WALLS, "ceiling", "floor") if entry.id in _ALL_FACE_FINISHES else ("floor",) if floor else (*WALLS, "ceiling")
+        ceiling = "ceiling" in entry.id or entry.label.startswith("天花")
+        faces = ((*WALLS, "ceiling", "floor") if entry.id in _ALL_FACE_FINISHES else ("floor",) if floor
+                 else ("ceiling",) if ceiling else (*WALLS, "ceiling"))
         return ("surface_itself", faces, f"它本身就是一整面的表面阻抗（{what}），只能整面換掉，不是貼上去的")
     backing = material.backing if material is not None else None  # 可最佳化材料沒有背後這一格
     if backing == "air":
