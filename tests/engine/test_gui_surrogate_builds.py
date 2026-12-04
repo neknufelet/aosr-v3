@@ -156,10 +156,11 @@ def test_installed_build_records_progress_and_settings(installed: tuple[Path, Su
     reduced = load_reduced_model_settings(config_path("fem_reduced.toml"))
     # 這一次的值跟預設相同（#1603 起）；跟預設不同的值有記進進度檔，由 LOOSE 那一題考。
     assert progress.max_full_solves == reduced.max_full_solves and progress.stop_residual == STRICT.stop_residual
-    stored = load_reduced(_slot_npz(installed[0])).ledger.settings
-    assert stored == reduced.model_copy(update={"stop_residual": STRICT.stop_residual})
+    ledger = load_reduced(_slot_npz(installed[0])).ledger
+    assert ledger.settings == reduced.model_copy(update={"stop_residual": STRICT.stop_residual})
     assert progress.workers == QUICK.workers and progress.dense_threads == 1 and progress.patches == 7
-    assert progress.rounds and progress.rank == progress.rounds[-1].rank and progress.stop_reason == STOP_RESIDUAL_MET
+    # 進度檔的秩記交出去的替身（收過一次基底）；每輪那一格是選點時長大中的基底，只會比較大或一樣。
+    assert progress.rounds and progress.rank == ledger.rank <= progress.rounds[-1].rank and progress.stop_reason == STOP_RESIDUAL_MET
     sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
     assert progress.holdout_sets == 2 + sampling.holdout.random_sets
     assert progress.holdout_sets is not None and progress.axis_points is not None
