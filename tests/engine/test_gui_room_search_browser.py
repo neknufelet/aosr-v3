@@ -16,7 +16,7 @@ from playwright.sync_api import Browser, Route, expect
 
 from aosr.search.store import SearchStore, refine_result_name
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
-from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
+from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _reopen, _room, _write
 from tests.engine.test_stage_one_shortlist import _finished
 
 JOB = "9" * 32
@@ -202,14 +202,22 @@ def test_adopting_a_room_whose_surrounding_point_comes_before_the_main_seat(
         wanted.update(listed["rooms"][0]["placed"]["receivers"])
         route.fulfill(response=reply, json=listed)
 
+    top = _top(folder)
+    assert len(top) >= 1, "那一場要有細算的候選房，清單按鈕數才不會是 0 == 0 混過"
+    rooms = f"**/api/search-jobs/{JOB}/rooms"
     with _serve(data) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
-        page.route(f"**/api/search-jobs/{JOB}/rooms", side_first)
-        _opened(page, ROOM)
-        expect(page.locator("#room-search-list button")).to_have_count(len(_top(folder)))
+        # 開頁（_open 的 goto）時已經打開最近存的那一份（就是 ROOM），房型清單在那一下就讀完了；之後再開同一份
+        # 不會重讀（room_search.js 的 renderRoomSearch 只在換方案時追那一場）。所以先掛攔截再整頁重開，清單才會經過 side_first。
+        page.route(rooms, side_first)
+        _reopen(page, ROOM)
+        expect(page.locator("#room-search-list button")).to_have_count(len(top))
         assert list(wanted) == ["side", "main"]
         form = page.evaluate("collect().receiver_set.points.find((point) => point.role === 'primary').position_m")
         assert form != pytest.approx(wanted["main"])  # 那一間的主位跟表單上的不同，周圍點才會被多搬一次
+        # 02 的頂列（search_source.js）也讀同一份房型清單：走之前拿掉攔截，免得關頁時 side_first 的 route.fetch 還在路上。
+        # side_first 沒有扣著任何請求（每一個都當場回），不用先放行。
+        page.unroute(rooms)
         with page.expect_request(lambda request: "/search-start?" in request.url):
             page.locator("#to-step-02").click()
         stored = json.loads((data / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
