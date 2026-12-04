@@ -842,7 +842,9 @@ def test_closing_the_builder_after_a_refused_save_adds_no_retry_that_can_never_w
             source: document.querySelector('#zone-builder iframe').contentWindow, data: {type: 'aosr-material-saved', id}}))""", WOOLS[0])
         expect(page.locator("#zone-builder [role=status]")).to_contain_text("只能最佳化材料")
         reads: list[str] = []
-        page.on("request", lambda request: reads.append(request.url) if request.url.endswith("/api/materials") else None)
+        # 只數分頁自己讀的材料庫（設計器那一框自己載入時也讀，不算；同檔設計器幾題照同一個分法）。
+        page.on("request", lambda request: reads.append(request.url)
+                if request.url.endswith("/api/materials") and request.frame == page.main_frame else None)
         page.locator("#zone-builder-close").click()
         expect(page.locator("#zone-builder")).to_have_count(0)
         page.wait_for_timeout(1_000)  # 修前關閉後那一次重讀材料庫、貼回右欄要一下子；本機讀材料庫是幾十毫秒
