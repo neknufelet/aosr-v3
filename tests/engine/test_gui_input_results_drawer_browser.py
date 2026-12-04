@@ -196,6 +196,44 @@ def test_same_scheme_twice_is_two_rows_and_open_one_is_marked(
         _assert_quiet(watched)
 
 
+# 記下結果清單現在的每一列，並數之後有幾列被拿掉。
+WATCH_RESULT_ROWS = """() => {
+  window.resultRowsBefore = [...document.querySelectorAll('#results-list tr')];
+  window.resultRowsDropped = 0;
+  new MutationObserver(changes => { for (const change of changes) for (const node of change.removedNodes)
+    if (node.nodeType === 1 && node.matches('tr')) window.resultRowsDropped += 1;
+  }).observe(document.getElementById('results-list'), {childList: true});
+  return window.resultRowsBefore.length;
+}"""
+
+
+def test_switching_to_04_rereads_without_redrawing_unchanged_result_rows(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """#1653 同一個洞的結果清單那一半：合併表第 34 列起換到 04 會向伺服器重讀結果清單，回來時 drawResultRows 整張換掉，
+    內容沒變也換，正在看、正在量的那幾列被拿掉。扣住那一次 /api/results、記下列，放了之後內容一樣，不准換列。
+    重讀本身照留（第 34 列）；主線沒有這一下重讀，照樣綠。"""
+    _three(tmp_path, result)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        open_example_scheme(page, base, tmp_path)
+        held: list[Route] = []
+        page.route("**/api/results", lambda route: held.append(route) if not held else route.continue_())
+        open_results(page)  # 換到 04：先照記著的那一份畫，再重讀（扣在這裡）
+        for _ in range(30):
+            if held:
+                break
+            page.wait_for_timeout(100)
+        assert page.evaluate(WATCH_RESULT_ROWS) == 3
+        if held:
+            with page.expect_response("**/api/results"):
+                _release(held)
+        page.wait_for_timeout(500)  # 回覆落地後頁面畫完（刪掉清單那一段也讀完）
+        assert page.evaluate("window.resultRowsDropped") == 0
+        assert page.evaluate("window.resultRowsBefore.every(row => row.isConnected)")
+        expect(page.locator("#results-list tr")).to_have_count(3)
+        _assert_quiet(watched)
+
+
 def test_check_two_to_compare_third_is_blocked(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
     _three(tmp_path, result)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
