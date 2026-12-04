@@ -326,14 +326,19 @@ def _same_measurement(a: CandidateEvaluation, b: CandidateEvaluation) -> bool:
     return _measurement(a) == _measurement(b)
 
 
+def stage_one_scoped_categories() -> frozenset[str]:
+    """讀第一階段那一段設定的類別名；明細讀回（下一支）與結果清單（``gui.result_list``）用同一份。"""
+    return frozenset(category.value for category, registration in CATEGORY_REGISTRY.items()
+                     if registration.settings_scope == "stage_one")
+
+
 def _stage_one_settings_changed(stored: CandidateEvaluation, remeasured: CandidateEvaluation) -> bool:
     """讀第一階段那一段設定的類別，評估設定指紋變了就是排名可能變了。
 
     用途設定指紋不收第一階段那一段（``QualityTargets.fingerprint`` 刻意排除），只改那一段的權重或
     較差參考時量出的數字相同、用途指紋也相同，不另判就會冒充 current（照舊）。
     """
-    scoped = {category for category, registration in CATEGORY_REGISTRY.items()
-              if registration.settings_scope == "stage_one"}
+    scoped = stage_one_scoped_categories()
     before = {item.category: item.settings_fingerprint for item in stored.evaluations if item.category in scoped}
     after = {item.category: item.settings_fingerprint for item in remeasured.evaluations if item.category in scoped}
     return before != after
