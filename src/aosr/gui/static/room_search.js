@@ -200,6 +200,7 @@ async function follow() {
   const name = savedName();
   if (!name || !byId("room-search")) return;
   const turn = ++follows;
+  const wasRunning = running();
   let failed = false;
   try {
     const listing = await getJson("/api/search-jobs");
@@ -225,6 +226,8 @@ async function follow() {
   if (!rooms?.rooms?.length && !running()) show(null);
   renderList();
   renderGo();
+  // 搜完（或又開始搜）：平面、側面與頂列尺寸跟著換回表單那一間（或換成目前第一名），圖上方那一行也改寫。
+  if (turn === follows && wasRunning !== running()) { show(shown, shownLabel); window.drawShownPlan?.(); }
   // 讀不到也繼續追（第 23 條）：那一場搜完了也一樣，不然新那一場的房型要等人重新整理才看得到。
   if (running() || failed) timer = setTimeout(follow, POLL_MS);
 }
@@ -242,7 +245,9 @@ function show(next, label = "") {
     if (shown) {
       const size = document.createElement("b");
       size.textContent = `${["Lx", "Ly", "Lz"].map((key) => metres(shown.room_m[key])).join(" × ")} m`;
-      caption.append(`${running() ? "搜尋中，" : ""}圖上是${shownLabel}：`, size);
+      // 搜的時候三張圖都換（平面、側面要伺服器排好那一間才換）；搜完點選的那一間只換 3D。
+      const which = running() ? (bestPlan && planFor === JSON.stringify(shown) ? "圖上" : "3D 圖") : "3D 圖";
+      caption.append(`${running() ? "搜尋中，" : ""}${which}是${shownLabel}：`, size);
     }
   }
   window.renderTopRoomSize?.();
@@ -270,13 +275,15 @@ async function followPlan() {
   } catch { plan = null; }
   if (planFor !== key) return;  // 等的時候又換了一間：歸後來那一次管
   bestPlan = plan;
-  if (plan) window.drawShownPlan?.();
+  if (plan) { window.drawShownPlan?.(); show(shown, shownLabel); }  // 圖上方那一行改寫成三張圖都換了
 }
 
-// 平面、側面要畫的那一份（app.js 的 drawShownPlan 問這裡）：圖上換成搜出來的那一間、伺服器也排好了才給，不然照表單。
-window.searchShownPlan = () => (shown ? bestPlan : null);
-// 頂列右邊那一行（room_facts.js 問這裡）：圖上換成搜出來的那一間時寫那一間。
-window.roomSearchShown = () => (shown ? {room_m: shown.room_m, label: shownLabel} : null);
+// 平面、側面只在搜的時候換成目前第一名（伺服器也排好了才給）：搜完了照表單那一份畫，家具照樣在平面圖上拖、檢查的紅點照樣看得到
+// （搜完點選第幾間只換 3D，跟以前一樣）。03、04 用的是方案自己的房間，不換。
+const following = () => Boolean(shown) && running() && document.body.dataset.step === "01";
+window.searchShownPlan = () => (following() ? bestPlan : null);
+// 頂列右邊那一行（room_facts.js 問這裡）：同上，搜的時候、在 01 才寫目前第一名。
+window.roomSearchShown = () => (following() ? {room_m: shown.room_m, label: shownLabel} : null);
 
 // 3D 要畫的那一份（room3d.js 問這裡）：選了一間或搜尋中的第一名就換成那一間，座位點跟著那一間走；不然照表單。
 window.room3dScheme = () => {

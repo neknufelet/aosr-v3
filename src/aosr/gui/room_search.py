@@ -271,8 +271,12 @@ def _progress(store: SearchStore) -> dict[str, object]:
 
 def _refine_count(store: SearchStore) -> dict[str, int] | None:
     """最後細算那一段做到第幾份（頁底「細算 2／7 間」）：入選的每一間都算（前幾名加對照）；還沒開始細算是 None。"""
+    path = store.path / "stage_one_refine.json"
     try:
-        status = StageOneRefineStatus.model_validate_json((store.path / "stage_one_refine.json").read_bytes())
+        # 比搜尋狀態舊的是上一輪留下的（外圈又開了一輪、還沒細算到這一輪）：不拿來當這一輪的細算進度。
+        if path.stat().st_mtime < store.status_path.stat().st_mtime:
+            return None
+        status = StageOneRefineStatus.model_validate_json(path.read_bytes())
     except FileNotFoundError:
         return None
     return {"done": sum(seat.state != "pending" for seat in status.results), "total": len(status.selection.candidates)}

@@ -556,10 +556,12 @@ class SearchJobs:
         return folder
 
     def _elapsed(self, job_id: str) -> dict[str, object]:
-        """這一場從開始到現在跑了幾秒（頁底「跑了多久」）；照伺服器的鐘，不信瀏覽器的鐘。"""
+        """這一場這一次開跑（接續就從接續那一刻）到現在跑了幾秒（頁底「跑了多久」）；照伺服器的鐘，不信瀏覽器的鐘。
+        不從開場算：停了隔天才接續，中間停著的那段不算跑。"""
         with self.lock:
             job = self._job(job_id)
-        return {"elapsed_s": round(max(0.0, time.time() - job.created_at))}
+        start = job.steps[-1].launched_at if job.steps else job.created_at
+        return {"elapsed_s": round(max(0.0, time.time() - start))}
 
     def rooms(self, job_id: str) -> dict[str, object]:
         try:

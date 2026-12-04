@@ -573,7 +573,9 @@ class GradientJobs:
             endpoint = {"file": str(folder / ENDPOINT_FILE), "exported_scheme": str(folder / EXPORTED_SCHEME_FILE),
                         "baseline_note": ENDPOINT_BASELINE_TEXT}
         return {"job_id": job.job_id, "scheme_id": job.scheme_id, "created_at": job.created_at,
-                "elapsed_s": round(max(0.0, time.time() - job.created_at)), "state": state, "state_text": self._state_text(job, state), "actions": self._actions(job, state, folder),
+                # 這一次開跑（接續就從接續那一刻）到現在幾秒：停著的那段不算跑。
+                "elapsed_s": round(max(0.0, time.time() - (job.steps[-1].launched_at if job.steps else job.created_at))),
+                "state": state, "state_text": self._state_text(job, state), "actions": self._actions(job, state, folder),
                 "plan": job.plan.model_dump(mode="json"), "max_steps": job.plan.max_steps,
                 "folder": None if folder is None else str(folder), "progress": progress, "progress_note": note,
                 "steps": steps, "endpoint": endpoint, "wall_names": self._wall_names(job)}
