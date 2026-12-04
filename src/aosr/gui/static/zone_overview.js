@@ -110,17 +110,20 @@ function faceZones(wall) {
     // 材料庫一筆直接取代牆面（固定阻抗、實測表）：設計設定記著選的是哪一筆，就是指定材料，不是初始材質
     // （Astra 補審第十一批 #1109 r2-N4：修前只看材料，整塊阻抗一律推成「保留原牆」）。
     const replaced = !pasted && zone.material.kind !== "assembly" ? setting.replaced_entry ?? null : null;
-    const fixedId = construction?.state === "picked" ? construction.id : pasted ? entry?.id : replaced;
+    // 判決說「換過」、代號留空：取代牆面的那一筆記著代號就用它，不然照材料內容認成指定材料（Astra M4）。
+    const picked = construction?.state === "picked";
+    const fixedId = picked ? construction.id ?? replaced : pasted ? entry?.id : replaced;
     const item = {construction, id: `${wall}/${key}`, wall, key, zone, setting, label, entry, special, opening, box, pasted,
                   area: shellArea(wall, key) ?? (box ? (box[1] - box[0]) * (box[3] - box[2]) : 0), mode: setting.mode,
                   allowed: setting.allowed ?? serverDefaultAllowed(), ranges: setting.mode === "search" ? setting.ranges ?? null : null,
-                  fixed: zoneFixedIdentity(zone.material, fixedId)};
+                  fixed: zoneFixedIdentity(zone.material, fixedId, picked)};
     item.effectiveAllowed = (zoneLimitsFresh() && zoneLimits.candidates?.[wall]?.[key]?.allowed) || item.allowed;
     item.method = zoneMethodKey(item);
     const mode = zoneMethodMode(item.method);
     // 指定材料的那一筆本身是門窗組的（例如自編的「新隔音門」）：使用者在這一頁選上去的（設計設定記著選料代號）照實際做法算指定材料，
     // 不算成初始材質的門窗（#1468 分區 P3 #1247-e）；門窗身分（opening：選整面、配對、規則都扣掉它）不變。
-    const assigned = mode === "fixed" && (!special || (opening && Boolean(setting.picked_entry)));
+    // 直接取代牆面的那一種（內建實心木門）處理器記的是 replaced_entry、不是 picked_entry，一樣是選上去的（Astra M4）。
+    const assigned = mode === "fixed" && (!special || (opening && Boolean(setting.picked_entry || setting.replaced_entry)));
     item.shown = mode === "unknown" || mode === "search" ? mode : assigned ? "fixed" : opening ? "opening" : "still";
     return item;
   }).sort((left, right) => left.label.number - right.label.number);
