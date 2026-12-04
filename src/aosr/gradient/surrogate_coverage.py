@@ -40,8 +40,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, exceeds_depth_cap, is_fixed_target, load_material_gradient_settings,
-    room_under_fixed,
+    NONE_TARGET, SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, exceeds_depth_cap, is_fixed_target,
+    load_material_gradient_settings, room_under_fixed,
 )
 from aosr.config.paths import config_path
 from aosr.gradient.extra_depth import reachable_thickness
@@ -488,6 +488,14 @@ def held_walls(saved: Mapping[str, BaseModel | None], fixed_surfaces: Mapping[st
     return {name: saved[name] for name, preset in fixed_surfaces.items() if preset == SCHEME_MATERIAL and name in saved}
 
 
+def kept_walls(saved: Mapping[str, BaseModel | None], search: Iterable[str],
+               allowed: Mapping[str, Sequence[str]]) -> dict[str, BaseModel | None]:
+    """交給搜尋、走得到「不貼」的片（准用清單有不貼，或沒寫清單：換樣板也換得到不貼）現在存的貼面構造：選到不貼時搜尋保留
+    存的整份構造、替身每一步算它，要跟訓練說明記的存檔比（逐塊審主線第三步 3a 替-03）。存的就是原牆的片由原牆那一條核。"""
+    return {name: saved[name] for name in search if isinstance(saved.get(name), MountedOnWall)
+            and (allowed.get(name) is None or NONE_TARGET in allowed[name])}
+
+
 def changed_original_walls(training: Path, originals: Mapping[str, BaseModel | None]) -> tuple[str, ...]:
     """替身訓練時的原牆跟這一次方案的原牆逐片比，回換過的片名（照名字排；Astra 補審第十二批 #1100）。
 
@@ -537,13 +545,18 @@ def _trained_sets(training: Path) -> dict[str, dict[str, object]]:
 
 
 def check_original_walls(training: Path, originals: Mapping[str, BaseModel | None],
-                         held: Mapping[str, BaseModel | None] | None = None) -> None:
-    """原牆換過、或固定在方案材料的片存的換過就拒收、點名哪幾片（要重建替身，網頁照「替身核不過、要重建」那一條走）；
-    見 :func:`changed_original_walls` 與 :func:`changed_held_walls`（``held`` 是 :func:`held_walls`）。"""
+                         held: Mapping[str, BaseModel | None] | None = None,
+                         kept: Mapping[str, BaseModel | None] | None = None) -> None:
+    """原牆換過、或固定在方案材料的片存的換過、或走得到不貼的搜尋片存的構造換過就拒收、點名哪幾片（要重建替身，網頁照
+    「替身核不過、要重建」那一條走）；見 :func:`changed_original_walls` 與 :func:`changed_held_walls`（``held`` 是
+    :func:`held_walls`，``kept`` 是 :func:`kept_walls`，兩種都跟訓練說明的存檔比）。"""
     problems = []
     if changed := changed_original_walls(training, originals):
         problems.append(f"原牆換過（{'、'.join(changed)}），這份替身是照換之前的原牆訓練的")
     if held and (moved := changed_held_walls(training, held)):
         problems.append(f"固定的片存的材料換過（{'、'.join(moved)}），這份替身是照換之前的存檔訓練的")
+    if kept and (moved := changed_held_walls(training, kept)):
+        problems.append(f"交給搜尋的片准用不貼（選到不貼就保留存的貼面構造），存的構造換過（{'、'.join(moved)}），"
+                        "這份替身是照換之前的存檔訓練的")
     if problems:
         raise SurrogateNotTrainedOn(f"{NOT_TRAINED_TEXT}：{'；'.join(problems)}")

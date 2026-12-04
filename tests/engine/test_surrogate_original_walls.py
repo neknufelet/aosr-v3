@@ -133,7 +133,9 @@ def test_web_preview_and_start_say_rebuild_when_only_the_original_walls_changed(
         jobs.start(NAME, GradientRequest())
     mounted = _mounted_scheme()
     (data_dir / "schemes" / f"{NAME}.json").write_text(mounted.model_dump_json(), encoding="utf-8")
-    assert surrogate()["found"] is True  # 右區交給搜尋（``_data`` 的設計）：存的換了不管
+    # 右區交給搜尋（``_data`` 的設計，沒寫准用清單＝走得到不貼）：選到不貼就保留存的構造，替身沒照它訓練，要重建（3a 替-03）
+    kept = surrogate()
+    assert kept["found"] is False and "准用不貼" in str(kept["message"]), kept
     write_design(data_dir, DesignSettings(scheme_id=NAME, zones={
         "x0": {"right": ZoneDesign(mode="fixed"), "left": ZoneDesign(mode="search")}}), mounted)
     held = surrogate()
@@ -162,14 +164,14 @@ def test_command_line_start_refuses_a_surrogate_trained_on_other_original_walls(
     designs = cast(tuple[SurfaceDesign, ...], tuple(SimpleNamespace(surface_id=name) for name in _originals(base)))
     model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
 
-    def check(case: Scheme, fixed: dict[str, str] | None = None) -> None:
-        cli._check_start_materials(materials, model, case, tmp_path / MODEL_FILE, {}, designs,
+    def check(case: Scheme, fixed: dict[str, str] | None = None, allowed: dict[str, tuple[str, ...]] | None = None) -> None:
+        cli._check_start_materials(materials, model, case, tmp_path / MODEL_FILE, allowed or {}, designs,
                                    fixed or {}, CAPABILITIES, DIRECTIVITY)
 
     check(base)
     with pytest.raises(SurrogateNotTrainedOn, match="原牆換過"):
         check(_with_wall(base, "ceiling", 1.0e7))
-    check(_mounted_scheme())  # 那一片交給搜尋：存什麼不管
+    check(_mounted_scheme(), allowed={RIGHT: ("glass_wool_48k",)})  # 那一片交給搜尋、准用清單沒有不貼：存什麼不管（3a 替-03）
     with pytest.raises(SurrogateNotTrainedOn, match="固定的片存的材料換過"):
         check(_mounted_scheme(), {RIGHT: SCHEME_MATERIAL})
 
