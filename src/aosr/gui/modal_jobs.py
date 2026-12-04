@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from aosr.gui.jobs import JobManager
-from aosr.gui.labels import MODAL_STOP_REFUSED_TEXT, MODAL_STOP_UNSAID_TEXT, RUN_EXIT_TEXT
+from aosr.gui.labels import MODAL_STOP_REFUSED_TEXT, RUN_EXIT_TEXT
 from aosr.gui.modal_view import REFERENCE_ROOM, REFERENCE_SECONDS, build_modal_view
 from aosr.reporting.modal_diagnosis import modal_identity
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
@@ -23,18 +23,6 @@ def scheme_snapshot(path: Path) -> Scheme:
     if not isinstance(document, dict) or "scheme" not in document:
         raise ValueError("結果沒有方案快照")
     return Scheme.model_validate(document["scheme"])
-
-
-def stop_request_page(raw: bytes) -> str:
-    """停止請求內文裡說是哪一份結果頁送的；不是 JSON、沒帶、或不是非空字串就白話拒收（審查 4a 06 補 B2）。"""
-    try:
-        body: object = json.loads(raw) if raw else None
-    except ValueError:  # 解析不了（含編碼不對）：照沒說處理
-        body = None
-    asked = body.get("result_id") if isinstance(body, dict) else None
-    if not isinstance(asked, str) or not asked:
-        raise ValueError(MODAL_STOP_UNSAID_TEXT)
-    return asked
 
 
 class ModalJobs:

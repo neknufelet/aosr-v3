@@ -39,7 +39,7 @@ from aosr.gui.search_jobs import MEMORY_MAX as SEARCH_MEMORY_MAX, SearchJobs, se
 from aosr.gui.gradient_follow import GradientFollow, gradient_follow_routes
 from aosr.gui.surrogate_builds import SurrogateBuilds, surrogate_routes
 from aosr.gui.jobs import JobManager, ResultMoveConflict, ResultStatus
-from aosr.gui.modal_jobs import ModalJobs, scheme_snapshot, stop_request_page
+from aosr.gui.modal_jobs import ModalJobs, scheme_snapshot
 from aosr.gui.compare_view import CompareView, build_compare_view, compare_run_notices, curves_csv, summary_csv
 from aosr.gui.capability_view import capability_lists
 from aosr.gui.search_view import build_search_view, list_searches, search_path
@@ -769,8 +769,10 @@ class GuiHandlers:
             if request.method == "GET":
                 return JSONResponse(self.modal_jobs.manager.get(run_id))
             # 停止要說是哪一份結果頁送的；不是開這份工作的那一頁就白話拒收（審查 4a 06）。
-            result_id = stop_request_page(await request.body())
-            return JSONResponse(await run_in_threadpool(self.modal_jobs.stop, run_id, result_id=result_id))
+            body = await request.json() if await request.body() else {}
+            asked = body.get("result_id") if isinstance(body, dict) else None
+            return JSONResponse(await run_in_threadpool(self.modal_jobs.stop, run_id,
+                                                        result_id=asked if isinstance(asked, str) else ""))
         except (ValueError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
