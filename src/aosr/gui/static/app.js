@@ -885,6 +885,15 @@ async function flushAutosave() {
 }
 window.flushAutosave = flushAutosave;
 window.autosaveStuck = () => autosaveStuck;
+// 存好之後開著的換成另一個名字（自動存檔把算過的那一份存成下一個名字）：網址的 ?scheme=／?zones= 還指著原本那一份，
+// 重新整理就開回它、剛改的那一份像不見了（逐塊審主線第五步 5a M3 另一半）。改成這一份，不多一筆瀏覽紀錄；網址沒帶名字的不加。
+function linkFollowsOpened(name) {
+  const link = new URL(location.href);
+  if (![link.searchParams.get("scheme"), link.searchParams.get("zones")].some(asked => asked && asked !== name)) return;
+  link.searchParams.delete("zones");
+  link.searchParams.set("scheme", name);
+  history.replaceState(history.state, "", link);
+}
 // 存方案與每一區做法（呼叫的人已經拿著鎖）；存成回方案代號與伺服器那一句，圖面檢查沒過回 null。
 // quiet 是自動存檔那一次：平面圖檢查照自動檢查的規矩寫訊息列，存好了不另外講（頁底那一格寫時間）。
 async function storeScheme(quiet = false) {
@@ -902,6 +911,7 @@ async function storeScheme(quiet = false) {
     zone ? {...document, zone_design: zone} : document, headers);
   if (taken.samePage()) {
     openedId = document.scheme_id; openedVersion = saved.version ?? null;
+    linkFollowsOpened(openedId);
     // 按下去的存檔（計算、開始挑材料）存好了：「清掉這一面的切法」的復原只到下一個改動之前（#1265 單元 3 審查真錯 3）。
     // 自動存檔不收：清掉之後一秒內就存了，復原那一句要留到下一個改動（復原了再自動存一次就好）。
     if (!quiet) window.forgetClearUndo();
@@ -1154,6 +1164,7 @@ async function storeSchemeAs(name, quiet = false) {
   if (taken.samePage()) {
     const from = scheme.scheme_id;
     scheme.scheme_id = name; $("save-id").value = name; openedId = name; openedVersion = saved.version ?? null;
+    linkFollowsOpened(name);
     window.roomRangeRenamed?.(from, name);  // 01 的房型範圍跟著新名字走
     // 拿鎖存成新名字：舊方案清掉前的區不准復原進新方案（#1265 單元 3 審查真錯 3）。自動存檔存成新的一份（算過的留著比較）
     // 是同一份表單換名字，清掉前的區就是這一份的，復原照留。
