@@ -162,8 +162,9 @@ def test_extend_continues_the_same_snapshots_on_the_new_sets_only() -> None:
     axis = tuple(float(value) for value in AXIS)
     assert extended.input_hash == input_hash(operators, axis, impedance_rows(materials, axis, patch_keys=operators.patch_keys),
                                              settings) != base.input_hash
+    inputs = check.full_solve_inputs(operators, AXIS, materials[4:])
     after = check.revalidate_reduced(extended, operators, materials[4:], before.full_pressure,
-                                     full_solves=before.full_solves, dense_threads=1)
+                                     full_solves=before.full_solves, full_inputs=inputs, dense_threads=1)
     assert max(after.frequency_db_by_seat.values()) < max(before.frequency_db_by_seat.values())
     # 一輪一輪補（每輪交回來一次、不給新材料就同一池接著補）跟一次補到底逐位相同；補到一半撞上限那一種也一樣
     # （上限那一輪照舊再量一次殘差才判停）。
@@ -185,7 +186,7 @@ def test_extend_continues_the_same_snapshots_on_the_new_sets_only() -> None:
     # 真的撞到上限；停止原因是上限那一輪之後量過殘差才判的（這一例殘差剛好達標），不是沒量就記「預算停止」。
     assert expected.ledger.full_solves == capped.max_full_solves and expected.ledger.stop_reason != STOP_ROUND_LIMIT
     again = check.revalidate_reduced(base, operators, materials[4:], before.full_pressure, full_solves=before.full_solves,
-                                     dense_threads=1)
+                                     full_inputs=inputs, dense_threads=1)
     assert bitwise_equal(again, before)  # 同一份替身重算替身那一側，跟完整驗證逐位相同
 
 

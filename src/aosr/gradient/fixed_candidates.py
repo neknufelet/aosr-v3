@@ -136,6 +136,8 @@ class CandidateVerdict:
     passed: bool
     seconds: float
     alone: bool = False  # 准用好幾片時、單獨換一片（或綁定兩片）的那一組（#1103 r1-1）
+    # 報告裡的完整解聲壓是拿什麼算的（:func:`~aosr.physics.fem_reduced_check.full_solve_inputs`）；補訓練後重判拿它核對（3c 3）。
+    full_inputs: str = ""
 
 
 def candidate_configurations(designs: Sequence[SurfaceDesign], allowed: Mapping[str, Sequence[str]],
@@ -196,6 +198,7 @@ def judge_candidates(model: ReducedModel, operators: FullOperators, configuratio
     for index, (key, impedances) in enumerate(configurations.items()):
         clock = time.perf_counter()
         done = index * points
+        inputs = fem_reduced_check.full_solve_inputs(operators, model.frequencies_hz, [impedances])
         if previous is None:
             report = fem_reduced_check.validate_reduced(
                 model, operators, [impedances], workers=workers, device=device,
@@ -203,7 +206,8 @@ def judge_candidates(model: ReducedModel, operators: FullOperators, configuratio
         else:
             before = previous[key].report
             report = fem_reduced_check.revalidate_reduced(model, operators, [impedances], before.full_pressure,
-                                                          full_solves=before.full_solves)
+                                                          full_solves=before.full_solves,
+                                                          full_inputs=previous[key].full_inputs)
             if progress is not None:
                 progress(done + points, total)
         seconds = time.perf_counter() - clock
@@ -216,7 +220,7 @@ def judge_candidates(model: ReducedModel, operators: FullOperators, configuratio
         found[key] = CandidateVerdict(
             target=target, surfaces=unit,
             report=report, frequency_db=frequency_db, band_db=band_db, worst_hz=worst, passed=passed, seconds=seconds,
-            alone=key != target)
+            alone=key != target, full_inputs=inputs)
     return found
 
 

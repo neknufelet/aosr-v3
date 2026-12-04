@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import sys
 import time
@@ -25,7 +27,7 @@ from aosr.geometry.shoebox import Point
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 from aosr.physics.fem_reduced import (
     FullOperators, ImpedanceRows, ReducedModel, checked_axis, evaluate_reduced, fixed_fields, impedance_rows,
-    system_coefficients,
+    operators_digest, system_coefficients,
     walls_at,
 )
 from aosr.physics.fem_reduced_store import computation_digest, matrices_digest
@@ -208,12 +210,33 @@ def validate_reduced(
     return _compared(model, operators, holdouts, full, full_solves=solver.solves, threads=threads)
 
 
+def full_solve_inputs(operators: FullOperators, frequencies_hz: Sequence[float],
+                      holdout_impedances: Sequence[FrequencyBoundaryImpedances]) -> str:
+    """一批完整解聲壓是拿什麼算的：完整模型指紋（:func:`operators_digest`）、喇叭與座位的順序、頻率軸、逐組逐面片逐頻阻抗
+    （實虛部 ``float.hex()``，硬牆 null），正規 JSON 做 SHA-256（3c 3）。驗證時記下它，重判拿舊聲壓前用它核對。"""
+    axis = checked_axis(frequencies_hz)
+    rows = impedance_rows(holdout_impedances, axis, patch_keys=operators.patch_keys)
+    document = {
+        "operators": operators_digest(operators), "sources": list(operators.sources),
+        "receivers": list(operators.receivers), "frequencies_hex": [value.hex() for value in axis],
+        "impedances": [[[None if value is None else [complex(value).real.hex(), complex(value).imag.hex()]
+                         for value in row[key]] for key in operators.patch_keys] for row in rows]}
+    text = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def revalidate_reduced(model: ReducedModel, operators: FullOperators,
                        holdout_impedances: Sequence[FrequencyBoundaryImpedances], full_pressure: NDArray[np.complex128], *,
-                       full_solves: int, dense_threads: int | None = None) -> ValidationReport:
+                       full_solves: int, full_inputs: str, dense_threads: int | None = None) -> ValidationReport:
     """同一批留出材料換一份替身再比一次（#1082 段 2-8 補訓練後重判）：完整解聲壓 ``full_pressure`` 照上一次
-    :func:`validate_reduced` 報告裡的（完整解跟替身無關，不重解），只重算替身那一側；``full_solves`` 照記上一次解了幾次。"""
+    :func:`validate_reduced` 報告裡的（完整解跟替身無關，不重解），只重算替身那一側；``full_solves`` 照記上一次解了幾次。
+
+    ``full_inputs`` 是那批聲壓算的時候的 :func:`full_solve_inputs`；跟這一次的材料、頻率軸、喇叭座位、完整模型算出來的
+    不同就拒（3c 3：原本只核形狀，換了牆材照樣拿舊聲壓重判，實際超尺的誤差被判成零）。"""
     _checked_pairing(model, operators)
+    if full_solve_inputs(operators, model.frequencies_hz, holdout_impedances) != full_inputs:
+        raise ValueError("完整解聲壓不是用這一批留出材料與這份完整模型算的（材料、頻率軸、喇叭座位或完整模型換過），"
+                         "不能拿來重判、要重解")
     holdouts = impedance_rows(holdout_impedances, model.frequencies_hz, patch_keys=operators.patch_keys)
     expected = (len(holdouts), len(model.frequencies_hz), len(model.source_names), len(model.receiver_names))
     if full_pressure.shape != expected:
