@@ -97,6 +97,13 @@ def test_a_built_in_template_whose_content_changed_under_the_same_id_refuses_the
     with pytest.raises(ValueError, match="要從頭重跑"):
         ledger.read_ledger(path, expected_header=new)
     assert ledger.read_ledger(path)[0] == old
+    # 這一格加進來之前寫的舊帳本樣本（標頭沒有構造內容摘要）：接續拒收、講要從頭重跑；照樣打開得了。
+    stale = tmp_path / "stale.jsonl"
+    ledger.write_ledger(stale, new.model_copy(update={"material_digests": {}}), ())
+    assert "material_digests" not in stale.read_text(encoding="utf-8").splitlines()[0]
+    with pytest.raises(ValueError, match="material_digests.*要從頭重跑"):
+        ledger.read_ledger(stale, expected_header=new)
+    assert ledger.read_ledger(stale)[0].material_digests == {}
 
 
 def test_a_refused_ledger_names_the_material_whose_scattering_changed(tmp_path: Path) -> None:

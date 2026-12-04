@@ -292,15 +292,16 @@ def test_ledger_header_binds_kept_wall_digests(runs: tuple[Path, Record]) -> Non
     constants = run.search_objective_constants(project, scheme, model)
     stored = ledger.read_ledger(folder / "ledger.jsonl", legacy=True)[0]
     kept = _kept_materials(runs)
+    table = run.project_presets(project)  # 3a 替-08 起標頭記用到的構造內容摘要，要交構造清單才重建得出同一份
     same = ledger.header_for(model, run.designs_for(project.presets, settings, kept=_by_wall(kept)), settings,
-                             objective_constants=constants)
+                             objective_constants=constants, table=table)
     assert same == stored and stored.kept_digests
     face = sorted(stored.kept_digests)[0]
     wall = kept[face]
     assert isinstance(wall, ConstantImpedance)
     changed = {**kept, face: ConstantImpedance(impedance_pa_s_m=wall.impedance_pa_s_m * 2.0)}
     other = ledger.header_for(model, run.designs_for(project.presets, settings, kept=_by_wall(changed)), settings,
-                              objective_constants=constants)
+                              objective_constants=constants, table=table)
     differing = {name for name, value in other.model_dump().items() if value != stored.model_dump()[name]}
     assert differing == {"kept_digests"}
     assert other.kept_digests[face] == endpoint.material_digest(changed[face])
