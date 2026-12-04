@@ -54,3 +54,17 @@ def test_a_speaker_on_the_main_seat_tells_the_page_how_to_fix_it(monkeypatch: py
     assert isinstance(code, int) and code != 0, code
     assert err == f"喇叭 1 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開", err
     assert "Traceback" not in err and "ValueError" not in err and not out.exists()
+
+
+def test_a_library_error_is_shown_as_one_general_plain_sentence(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                                                capsys: pytest.CaptureFixture[str]) -> None:
+    """協調方追加：不是我們寫給人看的那幾句（程式庫丟的英文，例如網格取值的「Point is outside of the mesh」）不原樣上畫面，
+    一律改印一句通用的白話；英文原文不進錯誤輸出（網頁把它最後幾行原樣顯示）。非零離開、不寫結果檔。"""
+    def outside(*_args: object, **_kwargs: object) -> object:
+        raise ValueError("Point is outside of the mesh.")
+    monkeypatch.setattr(room_shell_run, "solve_shell_responses", outside)
+    code, out = run_main(monkeypatch, tmp_path, good_room())
+    err = capsys.readouterr().err.strip()
+    assert isinstance(code, int) and code != 0, code
+    assert err == "低頻這一跑沒算成，房間模型可能有地方不對，請檢查後重新匯入", err
+    assert "outside" not in err and "Traceback" not in err and not out.exists()
