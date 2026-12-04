@@ -18,7 +18,7 @@ from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, C
 
 from aosr.gui.labels import (
     LISTENING_POINTS, LOW_FREQUENCY_AXES, ROOM_LENGTHS, SOURCE_MODELS, SPEAKERS, SPEAKER_SETUP, WALLS)
-from aosr.gui.wall_words import draft_wall_words
+from aosr.gui.wall_words import CORNER_WORDS, draft_wall_words
 from aosr.reporting.display import FURNITURE_FIELDS, FURNITURE_KINDS, FURNITURE_MATERIALS, FURNITURE_ROOM_ANGLE
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, validated_scheme
@@ -47,6 +47,8 @@ NAMED_FIELDS = {
     "scene.source_model.aim_m": "喇叭對準點（主位）",
 }
 WALL_FIELDS = {"impedance_pa_s_per_m_by_wall": "阻抗", "scattering_by_wall": "散射", "surface_zones_by_wall": "材料構造"}
+# 貼層背後那一面原牆：照 01「換原本的牆」與 03 面板上的叫法。
+ORIGINAL_WALL_WORD = "原本的牆"
 SEAT_FIELDS = {"importance": "重要度", "direction_relative_to_primary": "相對方向",
                "role": "角色", "receiver_id": "代號"}
 # 認不得的路徑：認得的段換中文、順序號寫第幾個，其餘照原樣，用「›」隔開。
@@ -330,14 +332,18 @@ def _material_path(rest: list[str], document: Document) -> str:
             if isinstance(value, dict) and isinstance(value.get("kind"), str) and value["kind"] in MATERIAL_MODELS:
                 kind = cast(str, value["kind"])
     parts = []
+    # 貼層背後的原牆（mounted_on_wall.wall）：先講是原本的牆，後面的第幾層數的是原牆自己的層，不是貼上去的層（丙丁 Fable M1）。
+    behind = next((index + 2 for index, part in enumerate(rest[:-1]) if part == "mounted_on_wall" and rest[index + 1] == "wall"), 0)
+    if behind:
+        parts.append(ORIGINAL_WALL_WORD)
     if "points" in rest:
         tail = rest[rest.index("points") + 1:]
         if tail and tail[0].isdigit():
             parts.append(f"實測表第 {int(tail[0]) + 1} 列")
     if "base_assembly" in rest:
         parts.append(material_field_text("measured_impedance", "base_assembly").split("；", 1)[0])
-    if "layers" in rest:
-        tail = rest[rest.index("layers") + 1:]
+    if "layers" in rest[behind:]:
+        tail = rest[rest.index("layers", behind) + 1:]
         if tail and tail[0].isdigit():
             parts.append(f"第 {int(tail[0]) + 1} 層")
     leaf = rest[-1]
@@ -370,6 +376,10 @@ def _scene_field(rest: list[str], document: Document) -> str | None:
         tail = rest[2:]
         zone = _zone_word(document, rest[1], tail[0]) if tail else ""
         return f"{wall}材料構造{zone}" + (" › " + _material_path(rest, document) if tail else "")
+    if len(rest) >= 3 and rest[:2] == ["plan", "corner_materials"]:
+        # 切角房斜牆自己的材料：照結果頁施工清單的叫法（左後斜牆…），不寫英文鍵名（丙丁 Fable M1）。
+        inside = _material_path(rest, document) if len(rest) > 3 else ""
+        return f"{CORNER_WORDS.get(rest[2], rest[2])}材料構造" + (f" › {inside}" if inside else "")
     if len(rest) == 2 and rest[0] == "room_m":
         return ROOM_LENGTHS.get(rest[1], f"房間 › {rest[1]}")
     if len(rest) == 2 and rest[0] in WALL_FIELDS:
