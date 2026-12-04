@@ -295,7 +295,7 @@ def library_depth_targets(settings: MaterialGradientSettings, entries: Sequence[
                         {entry.id: entry.label for entry in entries},
                         frozenset(entry.id for entry in entries if isinstance(entry, ConstructionEntry) and entry.backing != "zone_wall"),
                         frozenset(entry.id for entry in entries if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall"), read_original,
-                        frozenset(entry.id for entry in entries if legacy_replacement(entry)))
+                        frozenset(entry.id for entry in entries if legacy_replacement(entry)), whole_library=True)
 
 
 _LEVEL_WORDS = {"zone": "這一塊", "wall": "這面牆", "room": "房間預設", "request": "這一跑另填"}
@@ -451,7 +451,17 @@ def plan_search(scheme: Scheme, design: DesignSettings | None, request: Gradient
     plan = _plan_without_ties(scheme, design, request, settings, fixed_ids, range_check=range_check, depth_targets=depth_targets)
     if not pair or not symmetry_on(design):
         return plan
-    pairs = plan_symmetry(scheme, design, plan, settings, tie_inputs).pairs
+    check = _engine_check(scheme, plan, settings, tie_inputs or TieInputs())
+
+    def strict(first: str, second: str) -> str | Unchecked | None:
+        # 正式組計畫：開跑前檢查做不成就拒收，不准把對稱的區悄悄當成各自調、開出左右不對稱的搜尋
+        # （逐塊審主線第五步 agy 5B-05；分區頁的預覽照舊回「沒配成」，那一條走 plan_symmetry）。
+        refused = check(first, second)
+        if isinstance(refused, Unchecked):
+            raise PlanRefused(f"左右對稱開著，但{refused.because.rstrip('。')}；先改好再開")
+        return refused
+
+    pairs = pair_zones(scheme, design, strict).pairs
     return plan if not pairs else plan.model_copy(update={"ties": tuple((item.first, item.second) for item in pairs)})
 
 

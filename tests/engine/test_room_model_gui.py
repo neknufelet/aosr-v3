@@ -12,6 +12,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
@@ -21,9 +23,10 @@ from aosr.gui.app import GuiSettings, create_app
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.geometry.rhino_room import read_rhino_room
+from aosr.geometry.room_shell import RoomShell
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, placement
-from aosr.gui.room_model import HARD_KEY, RoomModels, room_model_routes
+from aosr.gui.room_model import HARD_KEY, RoomModels, _layer_faces, room_model_routes
 from aosr.materials.library import builtin_entries, dump_user_library
 from aosr.reporting.room_shell_run import run
 from aosr.runtime import child_process_env
@@ -80,7 +83,7 @@ def test_upload_lists_checks_layers_and_a_picture(tmp_path: Path) -> None:
         choices = first["choices"]
         assert isinstance(choices, list)
         # 硬牆在最前，其餘是整個材料庫（內建，含門、窗、木地板），照「能用在哪」分組、組的順序同材料庫那一頁。
-        assert choices[0] == {"key": HARD_KEY, "label": "硬牆", "group": ""}
+        assert choices[0] == {"key": HARD_KEY, "label": "硬牆", "group": "", "faces": ["floor", "ceiling", "wall"]}
         builtin = {entry.id: entry for entry in builtin_entries()}
         assert sorted(c["key"] for c in choices[1:]) == sorted(builtin)
         assert {"door_wood_solid", "glass_double_gap30", "wood_floor_on_joists", "glass_wool_48k_50mm"} <= set(builtin)
@@ -145,7 +148,7 @@ def test_user_materials_join_the_dropdown_and_a_broken_user_file_leaves_the_buil
     template = next(entry for entry in builtin_entries() if entry.id == "glass_wool_48k_50mm")
     mine = template.model_copy(update={"id": "my_panel", "label": "我的吸音板"})
     user_library_path(tmp_path).write_text(dump_user_library((mine,)), encoding="utf-8")
-    assert {"key": "my_panel", "label": "我的吸音板", "group": GROUP_SHORT_WORDS["wall"]} in models.choices()
+    assert {"key": "my_panel", "label": "我的吸音板", "group": GROUP_SHORT_WORDS["wall"], "faces": ["ceiling", "wall"]} in models.choices()
     user_library_path(tmp_path).write_text("{", encoding="utf-8")
     keys = [c["key"] for c in models.choices()]
     assert "my_panel" not in keys and len(keys) == len(builtin_entries()) + 1
@@ -201,3 +204,43 @@ def test_a_construction_that_needs_the_original_wall_is_not_offered_or_taken(tmp
         names = _layer_names(model)
         refused = client.post(f"/api/room-models/{model['id']}/runs", json={"materials": {name: "lab_coat" for name in names}})
         assert refused.status_code == 400 and "要貼在原牆上" in refused.text, refused.text
+
+
+def test_a_floor_only_material_is_refused_on_a_ceiling_layer(tmp_path: Path) -> None:
+    """逐塊審主線第五步 Astra 5-04：材料庫明寫只鋪在地板的那一筆，不准整層套到天花送去算。每一層照外殼裡有哪幾種面
+    （地板、天花、牆面，佔那一層四分之一以上的）判，上傳回覆把它帶給選單（只列每一種面都用得上的）；伺服器同一把擋。
+    造型（雲板那種）不限。"""
+    floor_only = next(entry for entry in builtin_entries() if entry.id == "wood_floor_on_joists")
+    assert placement(floor_only).surfaces == ("floor",)
+    with _client(tmp_path) as client:
+        model = _upload(client)
+        faces = {str(layer["name"]): layer.get("faces") for layer in cast(list[dict[str, object]], model["layers"])}
+        assert faces["Ceiling_石膏板"] == ["ceiling"] and faces["Floor_木地板"] == ["floor"] and faces["Wall_乳膠漆"] == ["wall"]
+        assert faces["Cloud_木板"] is None
+        choices = {str(choice["key"]): choice for choice in cast(list[dict[str, object]], model["choices"])}
+        assert choices["wood_floor_on_joists"]["faces"] == ["floor"]
+        names = _layer_names(model)
+        url = f"/api/room-models/{model['id']}/runs"
+        bad = {name: "wood_floor_on_joists" if name == "Ceiling_石膏板" else HARD_KEY for name in names}
+        refused = client.post(url, json={"materials": bad})
+        assert refused.status_code == 400 and "天花" in refused.json()["error"], refused.text
+        good = {name: "wood_floor_on_joists" if name == "Floor_木地板" else HARD_KEY for name in names}
+        assert client.post(url, json={"materials": good}).status_code == 200
+
+
+def test_a_layer_holding_floor_and_ceiling_needs_a_material_for_both() -> None:
+    """第五步複審 M5：地板與天花畫在同一層（面積差不多）兩種面都算，選單與伺服器都要那一筆兩種面都能用；修前只照面積最大的
+    那一種，只鋪地板的那一筆照樣套到同一層的天花。牆上吸音板上下兩小條邊（不到四分之一）不算地板、天花。"""
+    def triangle(layer: str, z: float, up: bool, size: float) -> SimpleNamespace:
+        a, b, c = (0.0, 0.0, z), (size, 0.0, z), (0.0, size, z)
+        return SimpleNamespace(a=a, b=b, c=c, layer=layer) if up else SimpleNamespace(a=a, b=c, c=b, layer=layer)
+
+    def wall(layer: str, size: float) -> SimpleNamespace:
+        return SimpleNamespace(a=(0.0, 0.0, 0.0), b=(size, 0.0, 0.0), c=(0.0, 0.0, size), layer=layer)
+
+    shell = [triangle("Mixed", 0.0, True, 1.0), triangle("Mixed", 3.0, False, 0.95),
+             wall("Panel", 1.0), triangle("Panel", 1.0, True, 0.3), triangle("Panel", 0.0, False, 0.3),
+             # 整間房畫在一層：地板、天花各不到四分之一，但都是整面（大過一平方公尺）照樣算（複審第二輪 M1）。
+             triangle("All", 0.0, True, 4.0), triangle("All", 2.7, False, 4.0), wall("All", 6.0), wall("All", 6.0)]
+    faces = _layer_faces(cast(RoomShell, SimpleNamespace(shell=shell, solids=())))
+    assert faces == {"Mixed": ["floor", "ceiling"], "Panel": ["wall"], "All": ["floor", "ceiling", "wall"]}, faces
