@@ -274,6 +274,7 @@ def test_an_interrupted_drag_stops_turning_the_3d_view(browser: Browser, tmp_pat
         page = watched.page
         _high_shown(page, base)
         canvas = page.locator("#high-3d")
+        canvas.scroll_into_view_if_needed()  # 畫布在預覽圖下面，可能在畫面外：滑鼠只點得到畫面裡的
         box = canvas.bounding_box()
         assert box is not None
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
