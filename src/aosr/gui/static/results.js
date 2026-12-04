@@ -5,10 +5,10 @@ let selectedRole;
 let selectedPair;
 let plot;
 const resultId = location.pathname.split("/").pop();
-// 結果還在算時多久再讀一次。原本另有一小時的等候上限，拿掉了（審查 4a 19）：伺服器只在計算紀錄是「計算中」時
-// 才給 waiting_text，而它會先查計算行程還在不在（jobs.get），死掉的先結算成失敗；頁面照伺服器說的等。
-// 只有伺服器查不動、沿用紀錄原文「計算中」時，頁面會一直說還在算。
+// 結果還在算時多久再讀一次；等超過上限就不再等（計算其實死了、紀錄卻還停在計算中時，不讓頁面永遠說還在算）。
 const WAITING_POLL_MS = 3000;
+const WAITING_LIMIT_MS = 60 * 60 * 1000;
+const waitingSince = Date.now();
 
 function label(code) { return view.labels[code] || "尚無中文標籤"; }
 // 喇叭、座位的顯示名由伺服器照顯示名稱表給；表上沒有的伺服器已填原代號。
@@ -358,7 +358,7 @@ async function load() {
     data = await response.json();
   } finally { $("loading").hidden = true; }
   // 一般計算還在跑、結果檔還沒寫出來：只說還在算，隔幾秒再讀，寫出來就照常畫（不是讀取失敗）。
-  const waiting = !response.ok && data.waiting_text;
+  const waiting = !response.ok && data.waiting_text && Date.now() - waitingSince < WAITING_LIMIT_MS;
   $("run-notice").hidden = !(waiting || data.run_notice);
   $("run-notice").textContent = waiting ? data.waiting_text : (data.run_notice || "");
   if (waiting) { window.setTimeout(pollWhileWaiting, WAITING_POLL_MS); return; }
