@@ -479,12 +479,37 @@ def _saved_depth_problems(material: ComparisonMaterial, cap: DepthCap, blocked: 
     return [Problem(code="depth_over", level="red", text=f"{depth}，超過深度上限 {cap.words()}")]
 
 
+def _replaced_problems(material: ComparisonMaterial, cap: DepthCap) -> list[Problem] | None:
+    """這一區（或貼層背後那一塊）是材料庫選上去直接取代牆面的那一筆（設計設定記著 ``replaced_entry``、沒指原方案）：
+    量方案裡存的整份，材料庫只拿來叫名字（逐塊審主線第五步 Astra 5-03：修前上面再貼一層只量貼的那一層、材料庫那一筆
+    改了或刪了判決跟著變）。不是這幾種回 None，照原來的判法。"""
+    if isinstance(material, MountedOnWall) and isinstance(material.wall, (Assembly, ConstantImpedance, MeasuredImpedance)):
+        under = _fixed_fit(SCHEME_MATERIAL, material.wall, cap.value_m)
+        if under.material_m is None:
+            return [Problem(code="depth_unknown", level="red",
+                            text=f"貼層背後那一塊是之前選上去取代牆面的，看不出它有多深，無法確認是否符合上限 {cap.words()}。"
+                                 "請回「這間房貼什麼」重選一筆材料")]
+        total = under.material_m + layers_total_m(material.layers)
+        if total > cap.value_m + EDGE_MERGE_TOL:
+            return [Problem(code="depth_over", level="red",
+                            text=f"貼上去總深 {metres_words(total, cap.value_m)}（連背後之前選上去的那一塊），超過深度上限 {cap.words()}")]
+        if under.reason == "fixed_board_thickness_unknown" or unmeasured_boards(material.layers):
+            return [_board_unknown(cap)]
+        return []
+    if isinstance(material, (Assembly, ConstantImpedance, MeasuredImpedance)):
+        return _saved_depth_problems(material, cap)
+    return None
+
+
 def _depth_problems(material: ComparisonMaterial, mode: ZoneMode, cap: DepthCap | None,
                     targets: Callable[[], DepthTargets | None] = lambda: None, *, construction: ConstructionPick | None = None,
-                    blocked: str = "") -> list[Problem]:
-    """固定區照已判的裸構造身分給深度與原因；其他直接取代牆面的材料有上限時才查。"""
+                    blocked: str = "", replaced: bool = False) -> list[Problem]:
+    """固定區照已判的裸構造身分給深度與原因；其他直接取代牆面的材料有上限時才查。``replaced``：設計設定記著這一塊是
+    選上去取代牆面的那一筆、沒指原方案（:func:`_replaced_problems`）。"""
     if mode != "fixed":
         return []
+    if replaced and cap is not None and (found := _replaced_problems(material, cap)) is not None:
+        return found
     # 有上限的裸構造也要能查材料庫；讀取失敗由 required 記進拒收理由。六面都整面固定阻抗的方案存成六個數（浮點），
     # 跟草稿那一份（逐區的固定阻抗）同一條認材料庫（Astra 補審第十批 #1123 r1-3：修前存好的那一份只給提醒、開跑照放）。
     if cap is not None and isinstance(material, (Assembly, ConstantImpedance, MeasuredImpedance, float)):
@@ -747,8 +772,9 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
             current = folded if folded is not None else material
             lines = found.setdefault(key, [])
             construction = catalog.construction(room, wall, key, entry, current, setting, lines)
+            replaced = setting is not None and setting.replaced_entry is not None and catalog.original_id is None
             lines.extend(_depth_problems(current, mode, cap, catalog.required, construction=construction,
-                                         blocked=catalog.blocked_original(construction)))
+                                         blocked=catalog.blocked_original(construction), replaced=replaced))
             if mode == "search":
                 catalog.record_candidates(wall, key, setting, cap, include_candidate_rows)
                 problems, lines_by_group = _search_problems(setting, cap, catalog.required)
