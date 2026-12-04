@@ -62,9 +62,12 @@ def test_report_prints_low_frequency_cost_and_details(saved: SchemeResult, tmp_p
     store.status_path.write_text(SearchStatus(best_trial=0).model_dump_json())
     # 第一名的低頻跟原方案不同，兩段各自要印自己的代價與詳情，誤用另一份或漏一段都會紅（審查補）。
     # 改名走存檔文字整份換代號（評估裡的候選代號也跟著換），報告讀得回。
+    # 兩份都用同一條 48 點軸、同兩支喇叭量：存檔那一份是 24 點軸，量法不同就分表、不准相減（第六步 6-01）。
+    saved = measured(saved, *(speaker(ZEROS, speaker_id=side) for side in ("left", "right")))
     renamed = SchemeResult.model_validate_json(
         saved.model_dump_json().replace(json.dumps(saved.scheme.scheme_id), json.dumps("other")))
-    best = measured(renamed, speaker(ZEROS, {name: ZEROS + 6.0 for name in DIRECTIONS}))
+    best = measured(renamed, *(speaker(ZEROS, {name: ZEROS + 6.0 for name in DIRECTIONS}, speaker_id=side)
+                               for side in ("left", "right")))
     SchemeResult.model_validate_json(best.model_dump_json())
     ranked = compare_results((saved, best), quality_targets=registry, run_date=RUN_DATE)
     costs = {row.candidate_id: next(item.category_cost for item in row.categories if item.identity.category is LF)
