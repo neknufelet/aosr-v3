@@ -9,6 +9,9 @@ const byId = (id) => document.getElementById(id);
 const KEYS = [["Lx", "長"], ["Ly", "寬"], ["Lz", "高"]];
 const memory = new Map();  // 方案名 → {Lx: {low, high}, …, area}；分頁存不了時以這裡為準
 let bad = null;  // 填錯的那一格（空的、不是正數、最多比最少小）的 id，下一步先擋下
+// 地板面積那一格填了、但不是正數（打錯、負的）：記著的那一個不動、下一步先擋下；只有清空才是不限
+// （逐塊審主線第五步 Astra 5a L2：修前不是正數就當成清空，原本的下限直接刪掉、下一步照走）。
+let areaBad = false;
 let base = null;  // 開始改範圍那一刻的房間尺寸：房間從這一份夾進範圍
 let shownFor = null;  // 格子現在畫的是哪一份方案：換了方案，上一份填錯的那一格、開始改那時的尺寸都不算數
 const schemeName = () => (typeof scheme === "undefined" ? "" : scheme?.scheme_id ?? "");
@@ -95,8 +98,9 @@ function showState() {
   const open = Object.keys(ranges()).length > 0, state = byId("room-range-state");
   for (const [key] of KEYS) for (const kind of ["min", "max"])
     byId(`room-${kind}-${key}`).toggleAttribute("aria-invalid", bad === `room-${kind}-${key}`);
-  state.textContent = bad ? "兩格都要填正數，右邊不比左邊小（一樣就是固定）" : "";
-  state.classList.toggle("notice", Boolean(bad));
+  byId("room-min-area").toggleAttribute("aria-invalid", areaBad);
+  state.textContent = bad ? "兩格都要填正數，右邊不比左邊小（一樣就是固定）" : areaWrong(open) ? "地板最少要填正數；空著就是不限" : "";
+  state.classList.toggle("notice", Boolean(state.textContent));
   byId("room-min-area").closest("label").hidden = !open;
   refreshLink();
 }
@@ -105,7 +109,7 @@ function render() {
   const where = byId("room-range");
   if (!where || typeof scheme === "undefined" || !scheme) return;
   if (!where.childElementCount) build(where);
-  if (shownFor !== schemeName()) { shownFor = schemeName(); bad = null; base = null; }
+  if (shownFor !== schemeName()) { shownFor = schemeName(); bad = null; base = null; areaBad = false; }
   // 正在改範圍（游標在這幾格裡，base 記著）：房間要等改定才夾進去，這一段房間本來就可能在範圍外。
   // 中途來的重畫（預覽回覆、分區縮放、另存新名字）不丟範圍、不改格子，只更新狀態（Fable 審查第 1 條）。
   if (base) { showState(); return; }
@@ -130,7 +134,7 @@ function render() {
       input.value = span ? span[kind === "min" ? "low" : "high"] : room ?? "";
     }
   }
-  if (document.activeElement !== byId("room-min-area")) byId("room-min-area").value = saved.area ?? "";
+  if (document.activeElement !== byId("room-min-area") && !areaBad) byId("room-min-area").value = saved.area ?? "";
   showState();
 }
 // 房間那一格換成新尺寸，照一格一格改的路發 input（自動存、預覽、立面圖都聽這個）。
@@ -142,9 +146,12 @@ function moveRoom(key, value, kind) {
 function changed(event) {
   const saved = read();
   if (event.target.id === "room-min-area") {
-    const area = Number(event.target.value);
-    if (event.target.value !== "" && area > 0) saved.area = area; else delete saved.area;
-    write(saved);
+    const input = event.target, area = Number(input.value);
+    areaBad = Boolean(input.validity?.badInput) || (input.value !== "" && !(area > 0));
+    if (!areaBad) {
+      if (input.value !== "") saved.area = area; else delete saved.area;
+      write(saved);
+    }
     showState();
     return;
   }
@@ -175,12 +182,15 @@ function committed(event) {
   if (room !== roomOf(key)) { moveRoom(key, room, "input"); byId(`room-${key}`).dispatchEvent(new Event("change", {bubbles: true})); }
   if (base) base[key] = room;
 }
+// 地板面積那一格只在有範圍時露出來：藏著時填錯的那一個不擋（看不到、也改不到）。
+function areaWrong(open = Object.keys(ranges()).length > 0) { return areaBad && open; }
 // 有一格填錯：下一步與搜房型先擋下，游標回那一格，不默默當成固定。
 document.addEventListener("click", (event) => {
-  if (!event.target.closest?.("#to-step-02, #room-search") || !bad) return;
+  const wrong = bad ?? (areaWrong() ? "room-min-area" : null);
+  if (!event.target.closest?.("#to-step-02, #room-search") || !wrong) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  byId(bad)?.focus();
+  byId(wrong)?.focus();
 }, true);
 // 另存新名字（app.js）：範圍跟著新名字走，舊名字那一份留著不動。
 function renamed(from, to) {
