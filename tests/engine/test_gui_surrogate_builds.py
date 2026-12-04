@@ -336,7 +336,7 @@ def test_loose_stop_fails_holdouts_here_and_the_gate_refuses_it(tmp_path: Path) 
     assert progress.stop_residual == LOOSE.stop_residual and progress.max_full_solves == reduced.max_full_solves
     assert result.stop_reason == STOP_RESIDUAL_MET and result.within_contract is False
     measured = {"score": math.inf if result.score_error is None else result.score_error,
-                "band": max(result.band_db_by_seat.values())}
+                "band": max(math.inf if value is None else value for value in result.band_db_by_seat.values())}
     over = [name for name, ruler in result.rulers.items() if measured[name] > ruler]
     assert over and "加預算沒用" in result.message and "stop_residual" in result.message
     assert not slot_dir(data_dir, scheme()).exists()
