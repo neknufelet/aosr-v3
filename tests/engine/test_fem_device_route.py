@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +18,7 @@ from scipy.sparse import csr_matrix
 
 from aosr import runtime
 from aosr.config.fem_reduced import load_reduced_model_settings
+from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.geometry.room_shell import RoomShell
 from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
@@ -257,6 +260,60 @@ def test_search_parent_lays_out_slices_by_device(tmp_path: Path, fem_compute: Fe
         assert alive <= (1 if fem_compute.device == "gpu" else fem_compute.cpu_cores), index
     line = capsys.readouterr().err
     assert ("顯卡 1 張" if fem_compute.device == "gpu" else f"處理器 {slices} 核") in line
+
+
+def test_room_search_runs_as_many_gpu_slices_at_once_as_the_table_allows(tmp_path: Path) -> None:
+    """#1672（老闆 12-05 准）：找房型那一段規定表寫兩支上卡；三組場景各一片，同時活著的最多兩片、真的有兩片一起跑，
+    子行程拿到位子數。找擺位那一段沒寫，照舊一次一片（上面那一題）。"""
+    from aosr.config.compute_devices import stage_gpu_processes
+    from aosr.reporting.fem_devices import GPU_SLOTS_VAR
+    from tests.engine.test_search_worker import setup_worker
+    from tests.engine.test_search_worker_fem import slice_events
+
+    assert stage_gpu_processes("room_search_fem") == 2 and stage_gpu_processes("placement_search_fem") == 1
+    worker, jobs = setup_worker(tmp_path, {"slice-0": {"sleep": 0.4}}, (0, 1, 2))
+    jobs = tuple(replace(job, scheme=job.scheme.model_copy(update={
+        "scene": job.scheme.scene.model_copy(update={"low_frequency_axis": axis})}))
+        for job, axis in zip(jobs, (LowFrequencyAxis.SEARCH, LowFrequencyAxis.SEARCH_48,
+                                    LowFrequencyAxis.VERIFICATION), strict=True))
+    worker.fem, worker.fem_stage = FemCompute("gpu", 6), "room_search_fem"
+    list(worker(jobs, 6))
+    records = slice_events(tmp_path)
+    assert len(records) == 3 and all(row["env"][GPU_SLOTS_VAR] == "2" for row in records)
+    spans = sorted((row["start"], row["end"]) for row in records)
+    alive = [sum(1 for begin, end in spans if begin <= start < end) for start, _ in spans]
+    assert max(alive) == 2, alive
+
+
+def test_gpu_slots_give_each_process_its_own_card_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """每支行程佔一個位子、顯卡鎖用那個位子的檔；第 0 個位子就是原本那一個鎖檔，位子全滿就排第 0 個。"""
+    import fcntl
+
+    from aosr.reporting import fem_devices
+
+    base = f"aosr-fem-gpu-{os.getuid()}"
+    monkeypatch.delenv(fem_devices.GPU_SLOTS_VAR, raising=False)
+    monkeypatch.setattr(fem_devices, "_RESERVED", [])
+    assert fem_devices.gpu_lock_path(directory=tmp_path) == tmp_path / f"{base}.lock"
+    assert fem_devices._RESERVED == []  # 只有一個位子就不佔
+    monkeypatch.setenv(fem_devices.GPU_SLOTS_VAR, "2")
+    others = []
+    for slot in (0, 1):  # 別支行程先佔走的位子（同一行程另開一份也互斥）
+        handle = (tmp_path / f"{base}.slot{slot}").open("a", encoding="utf-8")
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        others.append(handle)
+        expected = tmp_path / (f"{base}-1.lock" if slot == 0 else f"{base}.lock")
+        monkeypatch.setattr(fem_devices, "_RESERVED", [])
+        assert fem_devices.gpu_lock_path(directory=tmp_path) == expected
+        if slot == 0:
+            assert fem_devices.gpu_lock_path(directory=tmp_path) == expected  # 同一支行程只挑一次
+            fem_devices._RESERVED[0][0].close()
+    for handle in others:
+        handle.close()
+    monkeypatch.setattr(fem_devices, "_RESERVED", [])
+    monkeypatch.setenv(fem_devices.GPU_SLOTS_VAR, "zero")
+    with pytest.raises(ValueError, match="顯卡位子數看不懂"):
+        fem_devices.gpu_lock_path(directory=tmp_path)
 
 
 def test_search_parent_refuses_a_one_core_layout(tmp_path: Path) -> None:
