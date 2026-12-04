@@ -96,6 +96,9 @@ class DepthTargets:
     wall_dependent: frozenset[str] = frozenset()
     read_original: OriginalReader | None = None
     legacy_replacements: frozenset[str] = frozenset()
+    # 這一份是接了整個材料庫的（網頁那一份）：清單裡它不認識的代號才確定是材料庫裡沒有的。只有內建那一份時
+    # （命令列、考卷）使用者的材料本來就不在裡面，那幾筆照開跑那邊的代號清單判（``gradient_plan._targets``）。
+    whole_library: bool = False
 
     def label(self, identifier: str) -> str:
         return self.labels.get(identifier, identifier)
@@ -136,7 +139,7 @@ def effective_candidates(selection: CandidateSelection, targets: DepthTargets) -
     if selection.cap is not None:
         _, valid = zone_range_problems(selection.ranges, targets)
         fits = target_fits(selection.allowed, selection.cap, targets, valid)
-        excluded.update(fit.target.removeprefix("fixed:") for fit in fits or () if not fit.usable)
+        excluded.update(fit.target.removeprefix("fixed:") for fit in fits if not fit.usable)
     return EffectiveCandidates(allowed=tuple(code for code in selection.allowed if code not in excluded), covered=covered)
 
 
@@ -521,9 +524,17 @@ def _default_candidates(targets: DepthTargets) -> tuple[str, ...]:
     return (*(family.id for family in targets.settings.family), NONE_TARGET)
 
 
-def zone_targets(allowed: Sequence[str] | None, targets: DepthTargets) -> tuple[str, ...] | None:
-    """一區可選的目標（引擎的寫法：家族代號、``fixed:<代號>``、none）：沒寫清單是全部家族加不貼；清單有不認識的代號回 None
-    （開跑那邊照講拒收，這裡不猜）。"""
+def unknown_codes(allowed: Sequence[str] | None, targets: DepthTargets) -> list[str]:
+    """准用清單裡材料庫找不到的代號（刪了、或從沒有過）：不是不貼、不是可最佳化材料、也不是固定材料（要接原牆的構造另有一句紅）。"""
+    families = {family.id for family in targets.settings.family}
+    return [item for item in dict.fromkeys(allowed or ())
+            if item != NONE_TARGET and item not in families and item not in targets.fixed and item not in targets.wall_dependent]
+
+
+def zone_targets(allowed: Sequence[str] | None, targets: DepthTargets) -> tuple[str, ...]:
+    """一區可選的目標（引擎的寫法：家族代號、``fixed:<代號>``、none）：沒寫清單是全部家族加不貼。清單裡不認識的代號
+    跳過、其餘照判（逐塊審主線第五步 agy 5B-04：修前整區回 None，深度判決全部跳過）；那幾筆由 :func:`unknown_codes`
+    在分區頁與開跑標紅。"""
     families = {family.id for family in targets.settings.family}
     if allowed is None:
         return _default_candidates(targets)
@@ -533,8 +544,6 @@ def zone_targets(allowed: Sequence[str] | None, targets: DepthTargets) -> tuple[
             found.append(item)
         elif item in targets.fixed:
             found.append(fixed_target(item))
-        else:
-            return None
     return tuple(found)
 
 
@@ -587,12 +596,10 @@ def target_line(fit: TargetFit, cap: DepthCap, targets: DepthTargets, *, level_w
 
 
 def target_fits(allowed: Sequence[str] | None, cap: float, targets: DepthTargets,
-                ranges: Mapping[str, ZoneRange] | None = None) -> tuple[TargetFit, ...] | None:
-    """一區每一個材料組（不含不貼）在上限 ``cap`` 下的判決；清單有不認識的代號回 None。
+                ranges: Mapping[str, ZoneRange] | None = None) -> tuple[TargetFit, ...]:
+    """一區每一個材料組（不含不貼）在上限 ``cap`` 下的判決；清單裡不認識的代號不判（:func:`zone_targets`）。
     ``ranges`` 是這一區核過的可調範圍（:func:`zone_range_problems` 回的）：有範圍的組照收窄後的判。"""
     listed = zone_targets(allowed, targets)
-    if listed is None:
-        return None
     fixed = {fixed_target(key): material for key, material in targets.fixed.items()}
     return tuple(target_fit(target, cap, targets.settings, fixed, ranges) for target in listed if target != NONE_TARGET)
 
@@ -614,7 +621,7 @@ def ranged_misfit_words(fit: TargetFit, cap: DepthCap, targets: DepthTargets, *,
 def _target_problems(allowed: Sequence[str] | None, cap: DepthCap, targets: DepthTargets,
                      ranges: Mapping[str, ZoneRange] | None = None) -> tuple[list[Problem], list[dict[str, object]]]:
     fits = target_fits(allowed, cap.value_m, targets, ranges)
-    if fits is None or not fits:
+    if not fits:
         return [], []
     lines = [target_line(fit, cap, targets) for fit in fits]
     problems = [Problem(code="range_depth", level="red", text=ranged_misfit_words(fit, cap, targets))
@@ -638,6 +645,10 @@ def _search_problems(item: ZoneDesign | None, cap: DepthCap | None, targets: Cal
         # （Astra 補審 #1247 第 3 條）。
         problems = [Problem(code="zone_wall_candidate", level="red", text=zone_wall_words(listed.label(code)))
                     for code in dict.fromkeys(item.allowed) if code in listed.wall_dependent]
+        # 材料庫找不到的代號（刪了）：當場標紅，其餘候選照判（逐塊審主線第五步 agy 5B-04）。
+        problems += [Problem(code="allowed_unknown", level="red",
+                             text=f"准用清單裡的「{code}」材料庫裡找不到（可能刪了）：請在清單裡拿掉它，或換一筆")
+                     for code in (unknown_codes(item.allowed, listed) if listed.whole_library else ())]
     if ranges and (found := targets()) is not None:
         found_problems, ranges = zone_range_problems(ranges, found)
         problems = [*problems, *found_problems]

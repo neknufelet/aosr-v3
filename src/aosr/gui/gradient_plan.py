@@ -295,7 +295,7 @@ def library_depth_targets(settings: MaterialGradientSettings, entries: Sequence[
                         {entry.id: entry.label for entry in entries},
                         frozenset(entry.id for entry in entries if isinstance(entry, ConstructionEntry) and entry.backing != "zone_wall"),
                         frozenset(entry.id for entry in entries if isinstance(entry, ConstructionEntry) and entry.backing == "zone_wall"), read_original,
-                        frozenset(entry.id for entry in entries if legacy_replacement(entry)))
+                        frozenset(entry.id for entry in entries if legacy_replacement(entry)), whole_library=True)
 
 
 _LEVEL_WORDS = {"zone": "這一塊", "wall": "這面牆", "room": "房間預設", "request": "這一跑另填"}
