@@ -172,3 +172,20 @@ def test_template_and_evaluation_reject_wrong_inputs(tmp_path: Path) -> None:
     assert "零維陣列" in cast(str, rows["batched_value"])
     assert rows["subset_names"] == [rows["first"]]
     assert rows["subset_bitwise"] is True
+
+
+def test_single_precision_search_hits_measured_row_like_the_double_entry(tmp_path: Path) -> None:
+    """g3 2-19：實測表第一列正好是產品頻率軸上的頻率（單精度存不下），第二列只高 0.00003 Hz（阻抗 1000、2000，考卷自編）。
+    雙精度既有入口在那一點命中第一列、回表值 1000；單精度搜尋舊寫法只認單精度存得下的表列，命中被丟掉、改走內插，
+    回約 1845。兩條搜尋鏈（梯度搜尋、六類的有限元素軸、報表軸、無規入射的聯集軸）在 x0（貼在這張表原牆上）與
+    x1（頂層保留這張表）、直接與 jit，整條軸都要等於既有入口照單精度的尺（尺從貼牆考卷 import，不另寫數字）。"""
+    from tests.engine.test_mounted_on_wall import SINGLE_REL
+
+    rows = cast(dict[str, dict[str, Bits]], _run("table_hits", tmp_path))
+    existing = rows["existing"]
+    np.testing.assert_array_equal(_decode(existing["x1"])[2], 1000.)
+    for mode in ("eager", "jit"):
+        for key, values in rows[mode].items():
+            wall = key.rsplit("_", 1)[1]
+            expected = _decode(existing[wall + ("_paris" if key.startswith("paris") else "")])
+            np.testing.assert_allclose(_decode(values), expected, rtol=SINGLE_REL, atol=0, err_msg=f"{mode}:{key}")

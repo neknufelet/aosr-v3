@@ -312,3 +312,17 @@ def test_bonded_peaks_land_in_measured_bands(results: dict[str, dict[str, object
     for young in _BONDED_37HZ:
         peak = grid[int(np.argmax(_value(results[f"bonded_37_{young}"], "absorption").real))]
         assert abs(peak - 37.) <= 0.25, (young, peak)
+
+
+def test_measured_rows_with_equal_log_frequency_interpolate_between_them(tmp_path: Path) -> None:
+    """g3 2-18：兩列實測頻率 999.9999999999999 與 1000.0000000000001 Hz 取 log10 後相等，正式雙精度入口在 1000 Hz
+    要落在兩列阻抗（1000、2000 Pa·s/m）之間，不能整個取成右端那一列。資料是考卷自編。"""
+    points = [{"frequency_hz": 999.9999999999999, "real_pa_s_m": 1000., "imag_pa_s_m": 0.},
+              {"frequency_hz": 1000.0000000000001, "real_pa_s_m": 2000., "imag_pa_s_m": 0.}]
+    material = {"kind": "measured_impedance", "points": points, "source_and_conditions": "考卷自編",
+                "base_assembly": {"kind": "assembly", "layers": [_AIR], "backing": "rigid"}}
+    request: dict[str, object] = {"mode": "normal", "material": material, "frequencies_hz": [1000.], "angles_deg": None}
+    row = _run_requests({"close_rows": request}, tmp_path)["close_rows"]
+    assert "error" not in row, row
+    value = _value(row)
+    assert value.shape == (1,) and 1000. < value[0].real < 2000., value

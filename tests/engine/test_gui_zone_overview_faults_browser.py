@@ -849,6 +849,9 @@ def test_the_not_saved_line_shows_only_while_the_autosave_could_not_store_everyt
         _apply(page)
         expect(line).to_be_visible(timeout=15_000)  # 自動存檔每秒一次、先過圖面檢查再存：三支並跑時給寬一點
         assert line.text_content() == "改的還沒存進檔案"
+        # 訊息列那一句（say）先叫這一頁重畫、那一句就掛上；這一次自動存檔還在路上重讀結果清單與正在算的那幾筆，收尾（app.js 的 finally）再整頁重畫一次：
+        # 等它收尾再量，不然量到一半底列被換掉，bounding_box 拿到已經拆下來的那一條、回 None。
+        page.wait_for_function("!autosaving")
         _check_unsaved_header_layout(page)
         page.set_viewport_size({"width": 1400, "height": 1000})
         page.wait_for_timeout(2500)

@@ -435,6 +435,20 @@ class TrainingSets:
                 self.fixed_materials[face.target] if face.kind == "fixed" and face.target is not None else exported[key]
                 for key, face in zip(self.keys, material_set.faces, strict=True)}
 
+    def scoring_designs(self, material_set: MaterialSet) -> tuple[SurfaceDesign, ...]:
+        """留出分數誤差用的設計（#1603，:mod:`aosr.gradient.holdout_score`）：面片序照搜尋那一份，每一片都換成保留
+        這一組的材料本身（沒有樣板、沒有變數），跟留出驗證算阻抗的是同一份材料。剛性（沒有材料）的片評不了分，拒收。"""
+        materials = self.materials(material_set)
+        designs = self._designs(material_set)
+        kept = []
+        for key, design in zip(self.keys, designs, strict=True):
+            material = materials[key]
+            if material is None:
+                raise ValueError(f"「{material_set.label}」{surface_id(key)} 是剛性面、沒有材料，留出分數算不出來")
+            kept.append(SurfaceDesign(design.surface_id, None, None, None, (), (), (), None, None, (), None,
+                                      kept_material=material))
+        return tuple(kept)
+
     def impedances(self, material_set: MaterialSet) -> FrequencyBoundaryImpedances:
         rows = material_impedances(self.materials(material_set), self.axis, air=self.air, ranges=self.ranges)
         for key, row in rows.items():
