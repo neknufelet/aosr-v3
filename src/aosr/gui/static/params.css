@@ -32,3 +32,6 @@
 .params-page div.mrefs ul{list-style:none;margin-top:2px}
 .params-page div.mrefs li{color:var(--ink);overflow-wrap:anywhere}
 .params-page h3.msub{font:500 13px var(--sans);color:var(--soft);margin-top:20px;letter-spacing:.08em}
+.params-page section.fem-device{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.params-page section.fem-device label{font-weight:600}
+.params-page section.fem-device p{flex-basis:100%;margin:0}

@@ -120,7 +120,12 @@ def main(argv: list[str] | None = None) -> int:
     snapshot: object = json.loads(args.snapshot.read_text(encoding="utf-8"))
     if not isinstance(snapshot, dict):
         raise ValueError("快照不是物件")
+    from aosr.reporting.fem_devices import in_process_fem_compute, prepare_fem_device
+    prepare_fem_device()
+    line = in_process_fem_compute("room_model_fem")  # 父行程（網頁）寫了裝置才報，#1639
     result = run(snapshot, max_frequency_hz=args.max_frequency_hz, engine_commit=args.engine_commit)
+    if line is not None:
+        result["fem_device"] = runtime.fem_compute().device
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", encoding="utf-8", dir=args.out.parent, delete=False, suffix=".tmp") as handle:
         json.dump(result, handle, ensure_ascii=False)
