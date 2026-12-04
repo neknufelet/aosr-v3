@@ -68,7 +68,8 @@ NAME = "zoned"
 Record = dict[str, object]
 RUNNING = ("preparing", "building", "fixed_checking", "validating", "checking", "installing", "stopping")
 WAIT_S = 300.0
-QUICK = SurrogateRequest(workers=1, dense_threads=1)
+# 考卷把顯卡藏起來：建替身照規定表要用顯卡、用不了就停（老闆 12-04），所以這裡明確選退回處理器、而且不准單核。
+QUICK = SurrogateRequest(device="cpu", workers=2, dense_threads=1)
 # 這一次建模的停止殘差（#1603 起等於設定檔預設 1e-4）；暫存區實量：這間小房間 160 次停、九組留出全過（帶能量 0.0003 dB）。
 STRICT = QUICK.model_copy(update={"stop_residual": 1e-4})
 # 比預設鬆的停止殘差：這間小房間殘差先達標就停、留出沒過（考「沒過不放進格子」那一題用）。
@@ -137,9 +138,10 @@ def test_build_installs_a_surrogate_the_search_gate_accepts(installed: tuple[Pat
     assert result["verdict"] == "installed" and result["within_contract"] is True
     assert result["slot"] == str(npz.parent) and result["retired"] is None
     assert view["estimate"] is None and view["actions"] == {"stop": False}
-    # 沒用顯卡就提醒（#1591，老闆 12-03）：這裡把顯卡藏起來，auto 選 CPU，結果檔記原因、網頁那一句一定在。
-    assert result["device"] == "cpu" and "CUDA_VISIBLE_DEVICES" in str(result["device_reason"])
-    assert "沒用顯卡" in str(view["device_warning"]) and "CUDA_VISIBLE_DEVICES" in str(view["device_warning"])
+    # 沒用顯卡就提醒（#1591，老闆 12-03）：這裡明確選了退回處理器，結果檔記原因與實際核數（規定表比對過）、網頁那一句一定在。
+    assert result["device"] == "cpu" and "指定用處理器" in str(result["device_reason"])
+    assert "實際：處理器 2 核" in str(result["device_reason"])
+    assert "沒用顯卡" in str(view["device_warning"]) and "指定用處理器" in str(view["device_warning"])
 
 
 def test_installed_build_records_progress_and_settings(installed: tuple[Path, SurrogateBuilds, Record]) -> None:
@@ -156,7 +158,7 @@ def test_installed_build_records_progress_and_settings(installed: tuple[Path, Su
     assert progress.max_full_solves == reduced.max_full_solves and progress.stop_residual == STRICT.stop_residual
     stored = load_reduced(_slot_npz(installed[0])).ledger.settings
     assert stored == reduced.model_copy(update={"stop_residual": STRICT.stop_residual})
-    assert progress.workers == 1 and progress.dense_threads == 1 and progress.patches == 7
+    assert progress.workers == QUICK.workers and progress.dense_threads == 1 and progress.patches == 7
     assert progress.rounds and progress.rank == progress.rounds[-1].rank and progress.stop_reason == STOP_RESIDUAL_MET
     sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
     assert progress.holdout_sets == 2 + sampling.holdout.random_sets
@@ -425,6 +427,7 @@ def test_command_line_snapshots_the_scheme_and_goes_through_the_wrapper(tmp_path
                         ("--dense-threads", "3")):
         assert argv[argv.index(flag) + 1] == value
     assert "--replace" not in argv and "--materials" not in argv and "--settings" not in argv
+    assert "--device" not in argv  # 沒選＝auto：建替身照規定表用顯卡（compute_devices.toml）
     launcher.active.clear()
     slot_dir(data_dir, scheme()).mkdir(parents=True)
     replacing = builds.start(NAME, SurrogateRequest(replace=True))
