@@ -12,6 +12,10 @@ from aosr.gui.scheme_archive import (ArchivePackage, IDENTITY, PACKAGE_DELETING_
                                      result_relatives)
 
 
+# 救回到一半被砍的包（清單記著 restoring）：不給刪，再按一次那一包的「救回」就會把剩下的搬回來（第 1 組 2-12；丙丁 Fable L2）。
+RESTORE_UNFINISHED_TEXT = "這一包救回沒做完，不能刪；先按這一包的「救回」把剩下的搬回來，沒有刪任何檔案"
+
+
 class DeleteConflict(ValueError):
     """尚未開始刪除，整筆跳過。"""
 
@@ -143,6 +147,8 @@ class ArchiveDelete:
             raise
         except (OSError, ValueError) as exc:
             raise DeleteConflict("這一包清單讀不出，不能刪；請助理檢查，沒有刪任何檔案") from exc
+        if package.status == "restoring":
+            raise DeleteConflict(RESTORE_UNFINISHED_TEXT)
         if package.status != "complete":
             raise DeleteConflict("這一包封存沒做完，不能刪；請助理檢查，沒有刪任何檔案")
         entries = self._package_entries(folder, package)
@@ -290,8 +296,12 @@ class ArchiveDelete:
                     except OSError as exc:
                         failed.append({"kind": kind, "id": identity, "reason": _error_message(exc)})
         message = f"已永久刪除 {len(deleted_packages)} 包封存方案、{len(deleted_results)} 筆舊的單筆封存。"
-        if skipped or failed:
-            message += f"\n跳過 {len(skipped)} 筆，刪除失敗 {len(failed)} 筆；請助理檢查。"
+        # 救回沒做完的不用找助理：照白話叫人按那一包的「救回」；其餘跳過與失敗照舊請助理檢查。
+        waiting = sum(row["reason"] == RESTORE_UNFINISHED_TEXT for row in skipped)
+        if waiting:
+            message += f"\n有 {waiting} 包救回沒做完、沒有刪：先按那一包的「救回」把剩下的搬回來。"
+        if len(skipped) > waiting or failed:
+            message += f"\n跳過 {len(skipped) - waiting} 筆，刪除失敗 {len(failed)} 筆；請助理檢查。"
         return {"deleted_packages": deleted_packages, "deleted_results": deleted_results,
                 "skipped": skipped, "failed": failed, "message": message}
 
