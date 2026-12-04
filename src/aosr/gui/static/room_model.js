@@ -95,15 +95,24 @@
 
   // 放掉這一份低頻工作：在輪詢的不再問，還在等起算回覆的那一次也不接（換房、改材料、重按都走這裡）。
   function stopPolling() {
-    clearInterval(timer); timer = null; activeRun = null; starting = null;
+    clearTimeout(timer); timer = null; activeRun = null; starting = null;
   }
 
-  async function poll(runId) {
+  // 問完一次才排下一次；activeRun 是這一跑的記號（不是工作代號），同一個工作重按過，舊的那一串也對不上
+  // （逐塊審主線第五步 agy R2-02：修前每三秒照發、不等上一次，被超車的舊一次斷線也停掉整個輪詢、解鎖報錯）。
+  const later = (run) => { timer = setTimeout(() => poll(run), 3000); };
+
+  async function poll(run) {
     try {
-      const data = await call(`/api/room-model-jobs/${runId}`);
-      if (runId !== activeRun) return;  // 換了房或重按過：舊工作的回應不畫、不動計時器
+      // 連不上（fetch 本身失敗，瀏覽器丟 TypeError）不是工作失敗：後端照算，等一下再問。伺服器回的錯照舊停。
+      const data = await call(`/api/room-model-jobs/${run.id}`).catch((error) => {
+        if (error instanceof TypeError) return null;
+        throw error;
+      });
+      if (run !== activeRun) return;  // 換了房或重按過：舊工作的回應不畫、不動計時器
+      if (data === null) { $("state").textContent = "連不上伺服器，等一下再問"; later(run); return; }
       $("state").textContent = data.status === "done" ? "" : data.text + (data.error ? "\n" + data.error : "");
-      if (data.status === "running") return;
+      if (data.status === "running") { later(run); return; }
       stopPolling();
       $("run").disabled = false;
       // 畫圖拋錯在這裡接住、說一句：上面已停輪詢，丟到下面的 catch 會被當成過期回覆吞掉，畫面空白沒原因（逐塊審主線第五步 Astra 5-17）。
@@ -111,7 +120,7 @@
         try { draw(data.result); } catch (error) { $("result").hidden = true; $("state").textContent = "畫圖失敗：" + error.message; }
       }
     } catch (error) {
-      if (runId !== activeRun) return;
+      if (run !== activeRun) return;
       stopPolling();
       $("run").disabled = false;
       $("state").textContent = error.message;
@@ -187,8 +196,8 @@
       if (starting !== mine) return;
       $("state").textContent = job.display_text || "計算低頻中";
       stopPolling();
-      activeRun = job.run_id;
-      timer = setInterval(() => poll(job.run_id), 3000);
+      activeRun = {id: job.run_id};
+      later(activeRun);
     } catch (error) {
       if (starting !== mine) return;
       starting = null;

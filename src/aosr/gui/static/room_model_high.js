@@ -203,18 +203,25 @@
   $("high-speaker").addEventListener("change", () => { speaker = Number($("high-speaker").value); drawAll(); });
 
   // ---- 起算、輪詢；換檔就放掉 ----
-  function stop() { clearInterval(timer); timer = null; active = null; }
-  async function poll(runId) {
+  function stop() { clearTimeout(timer); timer = null; active = null; }
+  // 問完一次才排下一次；active 是這一跑的記號（不是工作代號），連不上就等一下再問，伺服器回的錯才停
+  // （逐塊審主線第五步 agy R2-02，同低頻那一支）。timer 在兩次之間、問的途中都不是 null（上面判「還在算」照舊讀它）。
+  const later = (run) => { timer = setTimeout(() => poll(run), 2000); };
+  async function poll(run) {
     try {
-      const data = await call(`/api/room-model-high-jobs/${runId}`);
-      if (runId !== active) return;
+      const data = await call(`/api/room-model-high-jobs/${run.id}`).catch((error) => {
+        if (error instanceof TypeError) return null;
+        throw error;
+      });
+      if (run !== active) return;
+      if (data === null) { $("high-state").textContent = "連不上伺服器，等一下再問"; later(run); return; }
       $("high-state").textContent = data.status === "done" ? "" : data.text + (data.error ? "\n" + data.error : "");
-      if (data.status === "running") return;
+      if (data.status === "running") { later(run); return; }
       stop();
       $("run-high").disabled = false;
       if (data.result) showResult(data.result);
     } catch (error) {
-      if (runId !== active) return;
+      if (run !== active) return;
       stop();
       $("run-high").disabled = false;
       $("high-state").textContent = error.message;
@@ -246,8 +253,8 @@
       if (mine !== generation) return;
       $("high-state").textContent = job.display_text || "計算高音中";
       stop();
-      active = job.run_id;
-      timer = setInterval(() => poll(job.run_id), 2000);
+      active = {id: job.run_id};
+      later(active);
     } catch (error) {
       if (mine !== generation) return;
       $("run-high").disabled = false;
