@@ -729,7 +729,7 @@ def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
             if valid and float(new_value) <= float(value) + settings.armijo_constant * predicted:
                 accepted = True
                 break
-            trial *= settings.backtrack_ratio
+            trial = settings.backtracked(trial)
         if not accepted:
             reason = STOP_STEP
             break

@@ -122,6 +122,13 @@ class DescentSettings(BaseModel):
             raise ValueError("min_step 必須小於 initial_step")
         return self
 
+    def backtracked(self, trial: float) -> float:
+        """回溯一次的下一個試探步長：乘 ``backtrack_ratio``；浮點乘完沒有嚴格變小（次正規數乘了不變）就回 0，
+        讓「不小於 ``min_step`` 才試」的迴圈結束。求值預算（``line_search_trials``）與實際回溯（下降的線搜尋）共用這一把
+        （#1468 第三步 3b 13）；一般大小的步長逐位等於直接相乘。"""
+        smaller = trial * self.backtrack_ratio
+        return smaller if smaller < trial else 0.0
+
 
 class RetuneSettings(BaseModel):
     """取規格後空腔聯合重調的步數上限（線搜尋退到步長下限就提早停）。"""

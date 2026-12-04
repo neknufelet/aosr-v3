@@ -206,7 +206,7 @@ def line_search_trials(settings: DescentSettings) -> int:
     trials, trial = 0, settings.initial_step
     while trial >= settings.min_step:
         trials += 1
-        trial *= settings.backtrack_ratio
+        trial = settings.backtracked(trial)
     return trials
 
 
