@@ -384,3 +384,34 @@ def test_a_restore_interrupted_halfway_can_be_pressed_again(
         _restore(client, listed[0])
         assert _tree(tmp_path) == before
         assert client.get("/api/archive").json()["packages"] == []
+
+
+def test_deleting_a_half_restored_package_says_press_restore_again(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable 審丙丁 L2（2-12 的字）：救回到一半被砍的包（清單記著「救回中」）不給永久刪除，修前單刪說「這一包封存沒做完，
+    不能刪；請助理檢查」、全部清除說「請助理檢查」；其實再按一次「救回」就好，照白話叫人按。"""
+    result, run_id = pair[0], "a" * 32
+    with _client(tmp_path, (sys.executable,)) as client:
+        _bundle(tmp_path, result, run_id)
+        scheme = _saved(tmp_path, result)
+        package_id = str(_archive(client, result.scheme.scheme_id)["package_id"])
+        replace = Path.replace
+
+        def interrupt(origin: Path, destination: Path) -> Path:
+            moved = replace(origin, destination)
+            if destination == scheme:
+                raise Interrupted()
+            return moved
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "replace", interrupt)
+            with pytest.raises(Interrupted):
+                SchemeArchive(JobManager(tmp_path, (), "a" * 40, tmp_path / "unused")).restore(package_id)
+        words = "這一包救回沒做完，不能刪；先按這一包的「救回」把剩下的搬回來，沒有刪任何檔案"
+        deleted = client.post(f"/api/archive/packages/{package_id}/delete", json={})
+        assert (deleted.status_code, deleted.json()) == (409, {"error": words})
+        cleared = client.post("/api/archive/clear", json={"package_ids": [package_id], "run_ids": []})
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["skipped"] == [{"kind": "package", "id": package_id, "reason": words}]
+        assert cleared.json()["message"] == ("已永久刪除 0 包封存方案、0 筆舊的單筆封存。\n"
+                                             "有 1 包救回沒做完、沒有刪：先按那一包的「救回」把剩下的搬回來。")

@@ -125,6 +125,23 @@ def test_same_impedance_different_scattering_stays_two_build_rows() -> None:
     assert sorted((row.method_text, row.area_text) for row in listed.rows) == [("rough", "1.0 m²"), ("smooth", "1.0 m²")]
 
 
+def test_scattering_that_differs_only_in_source_stays_one_build_row() -> None:
+    """Fable 審丙丁 L1（2-16 的分法）：散射係數一樣、只有出處文字不同的兩區是同一種材料；修前施工清單照整份散射（含出處）分組，
+    出兩行同名、同深度的「smooth 1.0 m²」，看不出差在哪。分組跟換材料那一支（zone_modes 的 _same_scattering）一樣只比數字。"""
+    scheme = Scheme.model_validate_json(REFERENCE_CENTRED.read_text(encoding="utf-8"))
+    smooth = _same_impedance("smooth", 0.12)
+    assert smooth.scattering is not None
+    elsewhere = smooth.scattering.model_copy(update={"source": "另一份出處（考卷自編）"})
+    wall = ConstantImpedance(impedance_pa_s_m=1600.0)
+    same = ConstantImpedance(impedance_pa_s_m=2400.0)
+    zones = tuple(BaselineZone("x0", f"z{index}", (float(index), index + 1.0), (0.0, 1.0), same, wall,
+                               "original_scheme", scattering, area_m2=1.0)
+                  for index, scattering in enumerate((smooth.scattering, elsewhere)))
+    listed = build_list(Baseline(scheme, zones, "old"), scheme, (smooth,))
+    assert listed is not None
+    assert [(row.method_text, row.area_text) for row in listed.rows] == [("smooth", "2.0 m²")]
+
+
 def test_a_users_mounted_construction_wins_over_a_builtin_preset_with_the_same_layers() -> None:
     """agy 第二輪 N-05（未驗）：使用者自建的「貼在原牆上」構造，層跟某一筆內建固定構造逐位相同；修前貼在原牆上的那一支
     一碰到內建那一筆就直接回它，結果頁與施工清單永遠寫內建的名字，走不到後面使用者那一筆。"""

@@ -86,6 +86,29 @@ def test_the_result_file_is_written_only_after_every_step_that_can_fail(
     assert not out.exists()
 
 
+def test_the_result_file_is_not_written_when_saving_the_views_fails(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fable 審丙丁 L3（2-20 的另一半）：修前寫結果頁資料（``--views-out``）排在寫結果檔之後，它丟出 OSError 以外的錯、
+    行程非零退出時，結果檔已經在了，網頁重開後照樣判完成。結果檔要排在它後面。組結果頁資料那幾步換成考卷的替身，
+    不真的解聲壓場。"""
+    result = prepared_result(tmp_path)
+    scheme = tmp_path / "scheme"
+    scheme.write_text(result.scheme.model_dump_json(), encoding="utf-8")
+    out = tmp_path / "result"
+    monkeypatch.setattr("aosr.reporting.pipeline.run_scheme", lambda *args, **kwargs: result)
+    monkeypatch.setattr(scheme_cli, "_views_inputs", lambda *args, **kwargs: ({}, None))
+    monkeypatch.setattr(scheme_cli, "_build_views", lambda *args, **kwargs: object())
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("結果頁資料寫到一半出錯")
+
+    monkeypatch.setattr("aosr.reporting.run_views.save_views", broken)
+    with pytest.raises(RuntimeError, match="結果頁資料寫到一半出錯"):
+        scheme_cli.main(["run", str(scheme), "--out", str(out), "--views-out", str(tmp_path / "views"),
+                         "--engine-commit", "test", "--capabilities", str(config_path("capabilities.toml"))])
+    assert not out.exists()
+
+
 def test_a_start_whose_first_state_write_fails_takes_the_process_back(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """2-21：按計算，子行程已經開了，第一筆狀態檔卻寫不進去（磁碟滿）。修前請求回失敗，最近工作清單是空的、找不到停止，
