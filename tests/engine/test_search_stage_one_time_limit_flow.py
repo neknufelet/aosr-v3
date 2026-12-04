@@ -1,4 +1,4 @@
-"""單題超時跳過、舊暫停資料夾接續、命令列與只讀投影；計算替身不求解。"""
+"""單題超時跳過、舊暫停資料夾拒絕接續、命令列與只讀投影；計算替身不求解。"""
 from __future__ import annotations
 
 import json
@@ -86,6 +86,20 @@ def test_old_paused_search_is_not_resumed(tmp_path: Path, monkeypatch: pytest.Mo
         resume_stage_one_search(store, compute=TimingOutCompute(store, monkeypatch, slow=frozenset()),
             probe=lambda: store.identity, registry_path=config_path("quality_targets.toml"),
             run_date=cases.run_kwargs()["run_date"], engine_version=store.identity.program_fingerprint)
+    # 自動外圈（網頁接續走的那一條）也不接：直接下「單題超時暫停」的結論，不開細算。
+    from aosr.search import stage_one_refine
+    from aosr.search.stage_one_outer import auto_stage_one_search
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("舊暫停不准接著跑細算")
+
+    monkeypatch.setattr(stage_one_refine, "refine_stage_one_search", forbidden)
+    concluded = auto_stage_one_search(store, compute=TimingOutCompute(store, monkeypatch, slow=frozenset()),
+        refine_compute=TimingOutCompute(store, monkeypatch, slow=frozenset()), probe=lambda: store.identity,
+        registry_path=config_path("quality_targets.toml"), run_date=cases.run_kwargs()["run_date"],
+        engine_version=store.identity.program_fingerprint)
+    assert concluded.state == "paused_time_limit" and concluded.outer.conclusion == "search_paused_time_limit"
+    assert "程式已更新，請重開一場搜尋" in concluded.outer.message
 
 
 def test_report_snapshot_and_web_stopping_phase(tmp_path: Path) -> None:

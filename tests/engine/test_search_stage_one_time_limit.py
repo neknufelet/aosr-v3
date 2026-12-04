@@ -638,3 +638,17 @@ def test_abandoned_group_still_reports_a_slice_that_failed_on_its_own(tmp_path: 
     quiet.add(_Slice(2, sleeper, tmp_path / "c.stderr"), "group")
     quiet.woke()
     assert sleeper.poll() is not None and quiet.active == [] and quiet.abandoned == {"group"}
+
+
+def test_abandoned_group_reports_a_failed_slice_even_before_its_completion_is_stamped(tmp_path: Path) -> None:
+    """審查 #1646 第二輪：A 片已自己失敗、看守執行緒還沒蓋完成戳記（ended 還是空的）時整組被放棄，A 的失敗照舊丟出。"""
+    from aosr.search.run import ComputeFailed
+    from aosr.search.worker import _Slice, _SliceRun
+    with (tmp_path / "a.stderr").open("wb") as stderr:
+        failed = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(7)"], start_new_session=True,
+                                  stderr=stderr)
+        os.waitid(os.P_PID, failed.pid, os.WEXITED | os.WNOWAIT)  # 已結束、還沒收屍，也還沒蓋戳記
+    run = _SliceRun(lambda now: {"group"})
+    run.add(_Slice(0, failed, tmp_path / "a.stderr"), "group")
+    with pytest.raises(ComputeFailed, match="分片 0 離開碼 7"):
+        run.woke()

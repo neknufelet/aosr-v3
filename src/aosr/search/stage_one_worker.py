@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import signal
 import sys
 import time
 from collections.abc import Callable, Generator, Iterator, Sequence
@@ -199,18 +200,18 @@ class StageOneCompute:
                 tracker.accept(finished, result.seconds)
                 yield result
         for item in [item for item in active if id(item) in over]:
-            finished_alone = id(item) in completed.ended  # 完成通知已經排隊：是它自己結束的，不是我們停的
             _stop_all((item,))
             active.remove(item)
             starts.pop(id(item))
             completed.ended.pop(id(item), None)
-            yield self._over(item, over[id(item)]) if finished_alone else StageOneTimedOut(item.job, over[id(item)])
+            # 我們停的離開碼是 -SIGKILL；其他的是它在我們停之前自己結束的（不管完成通知排隊了沒）。
+            yield self._over(item, over[id(item)], stopped_by_us=item.process.returncode == -signal.SIGKILL)
 
     @staticmethod
-    def _over(item: _Active, seconds: float) -> StageOneTimedOut:
-        """自己結束但服務秒數超過上限的那一支：失敗與身分改了照舊丟錯（超時不准把錯誤吞掉，審查 #1646 高 3）；
-        算完的才記成超時，結果不收、留下的結果檔也清掉，免得日後被當成這一題的結果讀走。"""
-        if item.process.returncode != 0:
+    def _over(item: _Active, seconds: float, *, stopped_by_us: bool = False) -> StageOneTimedOut:
+        """服務秒數超過上限的那一支：自己失敗或身分改了照舊丟錯（超時不准把錯誤吞掉，審查 #1646 高 3）；
+        我們停掉的、或自己算完的才記成超時，結果不收、留下的結果檔也清掉，免得日後被當成這一題的結果讀走。"""
+        if not stopped_by_us and item.process.returncode != 0:
             _check_exit(item, f"試算 {item.job.trial_number}")
         item.job.result_path.unlink(missing_ok=True)
         return StageOneTimedOut(item.job, seconds)

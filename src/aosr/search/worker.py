@@ -150,13 +150,14 @@ class _SliceRun:
             return
         self.abandoned.update(fresh)
         doomed = [item for item in self.active if self.owner[id(item)] in fresh]
-        # 完成通知已經排隊的是自己結束的：自己失敗或身分改了要照舊丟錯，不能跟著整組當成超時放棄（審查 #1646 高 2）。
-        finished_alone = [item for item in doomed if item.ended is not None]
         _stop_all(doomed)
         for item in doomed:
             self.active.remove(item)
-        for item in finished_alone:
-            _check_exit(item, f"分片 {item.slice_index}")
+        # 我們停的那幾支離開碼是 -SIGKILL；其他非零的是在我們停之前自己結束的（不管完成通知排隊了沒），
+        # 自己失敗或身分改了要照舊丟錯，不能跟著整組當成超時放棄（審查 #1646 高 2）。
+        for item in doomed:
+            if item.process.returncode not in (0, -signal.SIGKILL):
+                _check_exit(item, f"分片 {item.slice_index}")
 
     def settle(self, finished: _Slice) -> None:
         """醒一次再收這一片；那一組已經放棄就只略過（停掉時已收乾淨、移出名單）。"""
