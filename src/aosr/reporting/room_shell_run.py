@@ -120,6 +120,10 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
                                          density_kg_m3=air.air_density_kg_m3,
                                          sound_speed_m_s=air.sound_speed_m_s)[:, 0]
         level = 20.0 * np.log10(np.abs(pressure) / air.ref_pressure_pa)
+        # 聲壓算出零或不是有限數：不寫成 -Infinity／NaN 的「做完」（逐塊審主線第五步 agy R2-03：修前照寫、離開碼 0，
+        # 網頁讀那一份時轉不成 JSON 變 404，快取又一直重用它）。
+        if not np.all(np.isfinite(level)):
+            raise ValueError(f"喇叭 {number} 到主聽位的聲壓有頻點算出零或不是有限的數，這一份不寫出結果")
         curves.append({"label": f"喇叭 {number}（{speaker.kind}）", "spl_db": [round(float(v), 2) for v in level]})
     # 圖層顏色照名字排序的位置配，跟網頁上傳時那張模型圖、圖層清單同一套顏色。
     order = sorted(mesh.layer_names)
@@ -141,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     result = run(snapshot, max_frequency_hz=args.max_frequency_hz, engine_commit=args.engine_commit)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile("w", encoding="utf-8", dir=args.out.parent, delete=False, suffix=".tmp") as handle:
-        json.dump(result, handle, ensure_ascii=False)
+        json.dump(result, handle, ensure_ascii=False, allow_nan=False)
     Path(handle.name).replace(args.out)
     return 0
 
