@@ -93,3 +93,15 @@ def test_search_launch_carries_the_device(tmp_path: Path) -> None:
     search.start(NAME, _body())
     _, _, env, _ = launcher.launched[0]
     assert (env[FEM_DEVICE_VAR], env[FEM_CPU_CORES_VAR]) == ("cpu", str(fem_cores("placement_search_fem")))
+
+
+def test_baseline_that_failed_on_the_gpu_is_not_relaunched_and_says_why() -> None:
+    """#1645 雲端 shard-a：原牆基準在沒顯卡的機器上一算就停；頁面要照那一句講原因、不再自己重開、不掛著「計算中」。"""
+    from aosr.gui.zone_result_routes import AUTO_ATTEMPTS, Found, auto_allowed, device_failure
+
+    said = "顯卡不能用：建顯卡分解器失敗（CUDA_ERROR_NO_DEVICE）；要改用處理器請到「所有參數」頁把「低頻用哪個算」改成處理器"
+    gpu = Found({"status": "failed", "stderr_tail": ["room_run_fem 實際：顯卡 1 張", said]})
+    other = Found({"status": "failed", "stderr_tail": ["Traceback …", "ValueError: 別的錯"]})
+    assert device_failure(gpu) == said and device_failure(other) is None
+    assert not auto_allowed("failed", gpu, 0)
+    assert auto_allowed("failed", other, 0) and AUTO_ATTEMPTS > 0
