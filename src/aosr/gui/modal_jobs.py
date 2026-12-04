@@ -25,20 +25,25 @@ def scheme_snapshot(path: Path) -> Scheme:
     return Scheme.model_validate(document["scheme"])
 
 
-def _opened_by(job: dict[str, object], result_id: str) -> bool:
-    """這份工作是不是這一份結果頁開的：回覆裡的 can_stop 與停止端點共用這一條核對（審查 4a 06）。"""
-    return bool(result_id) and job.get("source_result_id") == result_id
-
-
 class ModalJobs:
     """一把房間鑰匙同時只有一份工作；不同擺位接回後再查自己的擺位。"""
 
     def __init__(self, data_dir: Path, runner: tuple[str, ...], engine_commit: str, capabilities: Path) -> None:
         self.cache_dir = data_dir / "modal-cache"
+        self.results_dir = data_dir / "results"
         self.identity = modal_identity()
         self.manager = JobManager(data_dir / "modal-jobs", runner, engine_commit, capabilities,
             reference_seconds=REFERENCE_SECONDS, reference_label=REFERENCE_ROOM,
             result_url_template="/api/modal-jobs/{run_id}")
+
+    def _may_stop(self, job: dict[str, object], result_id: str) -> bool:
+        """這一頁停不停得了這份工作：回覆裡的 can_stop 與停止端點共用這一條核對（審查 4a 06）。
+        開它的那一頁才停得了；那一頁的結果檔已經不在（回不去了）就准任何一頁停，不然行程沒人停得掉。"""
+        source = job.get("source_result_id")
+        if bool(result_id) and source == result_id:
+            return True
+        return not (isinstance(source, str) and re.fullmatch(r"[0-9a-f]{32}", source)
+                    and (self.results_dir / f"{source}.json").is_file())
 
     def _room_label(self, scheme: Scheme) -> str:
         key = key_from_scheme(scheme)
@@ -60,7 +65,7 @@ class ModalJobs:
             # 同房別的結果頁開的工作照樣給看進度，但只有開它的那一頁能停（審查 4a 06）。
             return {"state": "checking_cache" if job.get("cache_only") else "computing",
                     "state_text": "查快取中" if job.get("cache_only") else "計算低頻模態診斷中",
-                    "job": job, "can_stop": _opened_by(job, result_id)}
+                    "job": job, "can_stop": self._may_stop(job, result_id)}
         if job["status"] == "done":
             diagnosis = ModalDiagnosis.model_validate_json(Path(str(job["result_path"])).read_text(encoding="utf-8"))
             if diagnosis.state is ModalDiagnosisState.DIAGNOSED_NOT_SCORED:
@@ -88,8 +93,8 @@ class ModalJobs:
         return {"view": build_modal_view(diagnosis, scheme), "job": job}
 
     def stop(self, run_id: str, *, result_id: str) -> dict[str, object]:
-        """只有開這份工作的那一頁停得掉；別頁、舊頁直接打停止端點也照同一條核（審查 4a 06）。"""
-        if not _opened_by(self.manager.get(run_id), result_id):
+        """只有開這份工作的那一頁停得掉（那一頁回不去了就誰都可以停）；別頁、舊頁直接打停止端點也照同一條核（審查 4a 06）。"""
+        if not self._may_stop(self.manager.get(run_id), result_id):
             raise ValueError(MODAL_STOP_REFUSED_TEXT)
         return self.manager.stop(run_id)
 
