@@ -22,6 +22,8 @@
 樣板建立要走既有入口，所以要在雙精度已開的行程裡建；單精度是「同一個行程裡交單精度陣列」。
 單精度求值時，實測表原牆的表內外不能照捨入後的頻率重判（端點會被捨入到表外，Astra 補審第十批 #1121 r1-1）：
 呼叫端用 :func:`on_axis` 把雙精度原始軸的表外遮罩綁在樣板上，求值照那一份挑（跟頂層實測表的 ``outside`` 同一條規則）。
+命中哪一列也一樣：單精度存不下的表列頻率，捨入後判不出命中（#1468 第二步 2-19），所以呼叫端用 :func:`table_hits`
+在雙精度原始軸上先判好、跟表外遮罩一起交（頂層實測表的 ``hits``；貼牆原牆由 :func:`on_axis` 綁上）。
 """
 from __future__ import annotations
 
@@ -84,6 +86,7 @@ class ConstructionTemplate:
     貼在原牆上的構造：原牆是多層構造時帶它沒有變數的樣板（``wall_template``），是實測表時帶底構造沒有變數的樣板；
     固定阻抗原牆與多層構造這一格是空的。原牆的值一律不存，求值時現算。
     ``wall_outside`` 是 :func:`on_axis` 綁上的實測表原牆表外遮罩（照雙精度原始軸判）；沒綁就照求值頻率判。
+    ``wall_hits`` 是同時綁上的命中列（:func:`table_hits`）；沒綁就照求值頻率判。
     """
 
     material: Assembly | MountedOnWall
@@ -91,6 +94,7 @@ class ConstructionTemplate:
     notes: tuple[ConstructionNote, ...]
     wall_template: ConstructionTemplate | None = None
     wall_outside: tuple[bool, ...] | None = None
+    wall_hits: tuple[int, ...] | None = None
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -210,12 +214,24 @@ def on_axis(template: ConstructionTemplate, frequencies_hz: NDArray[np.float64] 
     """把樣板綁在一條雙精度頻率軸上：原牆是實測表時，表內外照這條軸的原始雙精度值判一次（產品入口 construction._outside_table）、
     存在樣板上，之後在這條軸（可以是轉成單精度的同一條）上求值都照它挑，不讓單精度捨入把表內端點判成表外
     （Astra 補審第十批 #1121 r1-1：上端點捨入到表外，原牆阻抗從表值 940 變成底構造 412）。其他樣板原樣交回。
-    綁了之後只能在等長的軸上求值，換軸要重綁。"""
+    命中哪一列也照這條軸的雙精度值判一次綁上（:func:`table_hits`，#1468 第二步 2-19）。綁了之後只能在等長的軸上求值，換軸要重綁。"""
     material = template.material
     if not isinstance(material, MountedOnWall) or not isinstance(material.wall, MeasuredImpedance):
         return template
     side = _outside_table_double(material.wall, cast(jax.Array, np.asarray(frequencies_hz, dtype=np.float64)))
-    return replace(template, wall_outside=tuple(bool(value) for value in side))
+    return replace(template, wall_outside=tuple(bool(value) for value in side),
+                   wall_hits=tuple(int(value) for value in table_hits(material.wall, frequencies_hz)))
+
+
+def table_hits(material: MeasuredImpedance, frequencies_hz: NDArray[np.float64] | jax.Array) -> NDArray[np.intp]:
+    """每個頻點命中實測表的第幾列（-1 是沒命中），照雙精度原始軸判（跟產品入口 construction._table_impedance 的命中同一條）。
+    單精度求值時交給 :func:`measured_table_impedance` 的 ``hits``：存不下的表列頻率捨入後判不出命中，命中列的表值會被內插換掉
+    （#1468 第二步 2-19：987.0149… Hz 正好是第一列，單精度回 1845、雙精度回表值 1000）。"""
+    axis = np.asarray(frequencies_hz, dtype=np.float64)
+    rows = np.full(axis.shape, -1, dtype=np.intp)
+    for index, point in enumerate(material.points):
+        rows[axis == point.frequency_hz] = index
+    return rows
 
 
 def _wall_load(template: ConstructionTemplate, frequencies: jax.Array, angles: jax.Array | None,
@@ -233,8 +249,9 @@ def _wall_load(template: ConstructionTemplate, frequencies: jax.Array, angles: j
     outside = None if template.wall_outside is None else np.asarray(template.wall_outside, dtype=bool)
     if outside is not None and outside.shape != frequencies.shape:
         raise ValueError(f"樣板綁的表外遮罩有 {outside.size} 點，求值軸 {frequencies.shape}：換軸要用 on_axis 重綁")
+    hits = None if template.wall_hits is None else np.asarray(template.wall_hits, dtype=np.intp)
     return measured_table_impedance(wall, template.wall_template, frequencies, air=air, incidence_angles_deg=angles,
-                                    outside=outside)
+                                    outside=outside, hits=hits)
 
 
 def measured_table_template(material: MeasuredImpedance, frequencies_hz: jax.Array, *, air: PhysicsConstants,
@@ -247,22 +264,23 @@ def measured_table_template(material: MeasuredImpedance, frequencies_hz: jax.Arr
 
 def measured_table_impedance(material: MeasuredImpedance, base: ConstructionTemplate, frequencies_hz: jax.Array, *,
                              air: PhysicsConstants, incidence_angles_deg: jax.Array | None = None,
-                             outside: NDArray[np.bool_] | None = None) -> jax.Array:
+                             outside: NDArray[np.bool_] | None = None, hits: NDArray[np.intp] | None = None) -> jax.Array:
     """實測表的表面阻抗（JAX、追蹤得過、精度跟頻率走）：表內照局部反應攤開，表外同既有入口走底構造（用當下的空氣）；
     底構造整條軸都算，再依表外遮罩挑。``base`` 是底構造沒有變數的樣板。貼牆背後是實測表（原牆負載）與
     第三階段六類搜尋的實測固定材料（#1082 段 2-3d）共用這一支，不另抄一份。
     ``outside`` 給了就用它當表外遮罩（呼叫端用產品入口 construction._outside_table 在雙精度原始頻率軸上判一次）：
-    六類搜尋的晚期吸音遮罩也由同一支判，單精度下端點頻率捨入到表外時，阻抗與吸音才不會一邊算表內、一邊算表外（審查 #1102）。"""
+    六類搜尋的晚期吸音遮罩也由同一支判，單精度下端點頻率捨入到表外時，阻抗與吸音才不會一邊算表內、一邊算表外（審查 #1102）。
+    ``hits`` 給了就照它認命中列（:func:`table_hits` 在雙精度原始軸上判的），不照求值頻率重判（#1468 第二步 2-19）。"""
     frequencies = jnp.asarray(frequencies_hz)
     angles = None if incidence_angles_deg is None else jnp.asarray(incidence_angles_deg)
     dtype = jnp.result_type(frequencies.dtype, jnp.complex64)
-    load = tmm._broadcast_angles(_table_impedance(material, frequencies).astype(dtype), angles)
+    load = tmm._broadcast_angles(_table_impedance(material, frequencies, hits).astype(dtype), angles)
     values = surface_impedance_from_parameters(base, {}, frequencies, air=air, incidence_angles_deg=angles)
     side = _outside_table(material, frequencies) if outside is None else jnp.asarray(outside)
     return jnp.where(side if angles is None else side[:, None], values.astype(dtype), load)
 
 
-def _table_impedance(material: MeasuredImpedance, frequencies: jax.Array) -> jax.Array:
+def _table_impedance(material: MeasuredImpedance, frequencies: jax.Array, hits: NDArray[np.intp] | None = None) -> jax.Array:
     """construction._table_impedance 的 JAX 版（追蹤得過）：對數頻率上實部、虛部各自線性內插；命中表列照表值，包含端點。
 
     內插比例寫成 t = log1p((f−f左)/f左) ÷ log1p((f右−f左)/f左)，數學上就是 (log f − log f左)/(log f右 − log f左)，
@@ -274,7 +292,8 @@ def _table_impedance(material: MeasuredImpedance, frequencies: jax.Array) -> jax
     逐位不變。log1p 在選段之後才取，jit 跟直接執行走同一支核心。
     落在哪一段照頻率的真值找（_ceiling），不照捨入後的表列找，重合的表列才不會挑錯段。頻率先夾進表的範圍再算：表外的值本來就會被底構造換掉，
     夾住讓零、負頻率或表外很遠的頻點也不會在這一支出非有限值（兩端夾住時 t 可能略出 [0, 1]，有限）。表至少兩列、頻率嚴格遞增且為正（格式驗證守）。
-    表外判定見 _outside_table；命中表列只認求值精度存得下的表列頻率。
+    表外判定見 _outside_table。命中表列：給了 ``hits``（:func:`table_hits` 在雙精度原始軸上判的）就照它；沒給只認求值精度
+    存得下的表列頻率。
     """
     dtype = frequencies.dtype
     exact = np.asarray([point.frequency_hz for point in material.points], dtype=np.float64)
@@ -295,9 +314,13 @@ def _table_impedance(material: MeasuredImpedance, frequencies: jax.Array) -> jax
 
     impedance = (interpolate([point.real_pa_s_m for point in material.points])
                  + 1j * interpolate([point.imag_pa_s_m for point in material.points]))
-    for point in material.points:
-        # 只有求值精度剛好存得下的表列頻率才可能被命中；存不下的（單精度下捨入成鄰近值）不覆寫，免得誤中別列。
-        if float(np.asarray(point.frequency_hz, dtype=dtype)) == point.frequency_hz:
+    if hits is not None and np.shape(hits) != frequencies.shape:
+        raise ValueError(f"命中列有 {np.size(hits)} 點，求值軸 {frequencies.shape}：換軸要重判")
+    for index, point in enumerate(material.points):
+        if hits is not None:
+            impedance = jnp.where(jnp.asarray(hits) == index, complex(point.real_pa_s_m, point.imag_pa_s_m), impedance)
+        # 沒給命中列：只有求值精度剛好存得下的表列頻率才可能被命中；存不下的（單精度下捨入成鄰近值）不覆寫，免得誤中別列。
+        elif float(np.asarray(point.frequency_hz, dtype=dtype)) == point.frequency_hz:
             impedance = jnp.where(frequencies == point.frequency_hz, complex(point.real_pa_s_m, point.imag_pa_s_m), impedance)
     return impedance
 

@@ -9,9 +9,11 @@ import numpy as np
 import pytest
 
 from aosr.config.source_reference import DIFFUSE_MONOPOLE_4PI
-from aosr.geometry.shoebox import Room, Wall
+from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials import catalog_absorption
 from aosr.physics import late_decay, late_energy
+from aosr.physics.geometric_lane import solve_geometric_lane
+from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.wall_surfaces import impedance_absorption_rows
 from aosr.physics.furniture_scene import furniture_absorption_area_m2, furniture_adjusted_absorption
 from aosr.physics.crossover import _room_measures
@@ -282,3 +284,49 @@ def test_mutant_beyond_tolerance_is_red() -> None:
     assert worst_reciprocity(_INSIDE) <= _TOLERANCE_REL
     assert worst_reciprocity(_OUTSIDE) > _TOLERANCE_REL
 
+
+
+# 實部 0 的阻抗（剛性背板加空氣腔那種只存不吸的面）：#1468 第二步 2-17 起換算收下、吸音率恰為 0。
+_LOSSLESS = complex(0.0, 900.0)
+_ABSORBING = complex(3000.0, 100.0)
+_LANE_FREQUENCIES = (125.0, 500.0, 2000.0)
+_LANE_RHO_C = 413.0
+
+
+def _box_lane_late_energy(impedance: dict[str, complex]) -> tuple[float, ...]:
+    """使用者會走到的長方體入口：固定阻抗進幾何路（晚期那一欄經吸音率換算再解晚期能量）。"""
+    lane = solve_geometric_lane(
+        source_model=SourceModelSpec(SourceModelKind.OMNIDIRECTIONAL), room=Room(6.0, 4.0, 3.0),
+        source=Point(1.3, 1.7, 1.2), receiver=Point(4.1, 2.3, 1.1), sound_speed_m_s=343.0,
+        rho_c_pa_s_per_m=_LANE_RHO_C, frequencies_hz=_LANE_FREQUENCIES, impedance_by_wall=impedance,
+        scattering_by_wall={wall: 0.1 for wall in impedance},
+    )
+    return lane.late_energy
+
+
+def test_box_late_energy_refuses_a_frequency_where_no_wall_absorbs() -> None:
+    """#1468 包戊 F1：六面都是實部 0 的阻抗，每個頻率的吸音率都是 0，I−T 奇異。
+
+    修前幾何路默默回約 5.6e15 的假數字（直接解也是）；要清楚說沒有任何一面會吸音，不准是 LinAlgError、不准回數字。
+    幾何路走逐階那一支，命令列那支走只求總量那一支，兩支都要擋。
+    """
+    lossless = {wall: _LOSSLESS for wall in Wall.wall_names()}
+    with pytest.raises(ValueError, match="沒有任何一面會吸音，晚期能量算不出來") as lane:
+        _box_lane_late_energy(lossless)
+    assert not isinstance(lane.value, np.linalg.LinAlgError)
+    inputs = late_energy.LateEnergyInputs(
+        Room(6.0, 4.0, 3.0), _LANE_RHO_C, _LANE_FREQUENCIES,
+        impedance_absorption_rows({wall: (z,) * len(_LANE_FREQUENCIES) for wall, z in lossless.items()}, _LANE_RHO_C),
+        n_per_wall=6, domain_alpha_bar_max=math.inf,
+    )
+    with pytest.raises(ValueError, match="沒有任何一面會吸音，晚期能量算不出來") as direct:
+        late_energy.solve_late_energy(inputs)
+    assert not isinstance(direct.value, np.linalg.LinAlgError)
+
+
+def test_box_late_energy_with_one_lossless_wall_is_still_finite() -> None:
+    """控制組（2-17 原題）：只有天花板實部 0、吸音率 0，其他五面會吸音，晚期照樣是有限的正數。"""
+    impedance = {wall: _ABSORBING for wall in Wall.wall_names()} | {"ceiling": _LOSSLESS}
+    energies = _box_lane_late_energy(impedance)
+    assert len(energies) == len(_LANE_FREQUENCIES)
+    assert all(math.isfinite(energy) and energy > 0.0 for energy in energies)

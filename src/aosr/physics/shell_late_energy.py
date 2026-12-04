@@ -35,6 +35,7 @@ from aosr.physics.late_energy import (
     LateEnergyOrderResult,
     _eyring_ratio,
     _raw_energy_and_orders,
+    _require_some_absorption,
     _tail_energy,
 )
 
@@ -577,6 +578,7 @@ def solve_shell_late_energy_by_order(
     if not np.isfinite(absorption).all() or bool(((absorption < 0) | (absorption > 1)).any()):
         raise ValueError("無規入射吸音率必須有限且落在 [0,1]")
     alpha_patch = absorption[geometry.patch_layer]
+    _require_some_absorption(alpha_patch, frequencies_hz)
     totals: list[FloatArray] = []
     orders: list[FloatArray] = []
     for begin in range(0, len(frequencies_hz), _FREQUENCIES_PER_CHUNK):

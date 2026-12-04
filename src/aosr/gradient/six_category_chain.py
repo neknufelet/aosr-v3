@@ -24,7 +24,7 @@ from aosr.gradient.impedance_angles import impedance_at_angles_or_empty
 from aosr.gradient.six_category_gpu import ScoreArrays, SixCategorySinglePrecisionObjective, score_array_names
 from aosr.materials.construction_diff import (
     ConstructionTemplate, build_template, measured_table_impedance, measured_table_template, on_axis,
-    surface_impedance_from_parameters,
+    surface_impedance_from_parameters, table_hits,
 )
 from aosr.materials.construction import _outside_table
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, SurfaceMaterial
@@ -63,7 +63,8 @@ design_materials = _materials
 
 def _angle_impedance(material: SurfaceMaterial, template: ConstructionTemplate | None,
                      parameters: dict[str, jax.Array], axis: jax.Array, angles: jax.Array | None,
-                     *, air: PhysicsConstants, outside: NDArray[np.bool_] | None = None) -> jax.Array:
+                     *, air: PhysicsConstants, outside: NDArray[np.bool_] | None = None,
+                     hits: NDArray[np.intp] | None = None) -> jax.Array:
     def calculate() -> jax.Array:
         if isinstance(material, ConstantImpedance):
             shape = axis.shape if angles is None else (axis.size, angles.size)
@@ -71,8 +72,8 @@ def _angle_impedance(material: SurfaceMaterial, template: ConstructionTemplate |
         assert template is not None
         if isinstance(material, MeasuredImpedance):
             # 實測表：表內照局部反應攤開、表外底構造（template 是底構造的無變數樣板），跟貼牆背後實測表同一支；
-            # 表外遮罩由呼叫端在雙精度原始軸上判（跟晚期吸音遮罩同一支），單精度捨入不換邊。
-            return measured_table_impedance(material, template, axis, air=air, incidence_angles_deg=angles, outside=outside)
+            # 表外遮罩與命中列由呼叫端在雙精度原始軸上判（遮罩跟晚期吸音遮罩同一支），單精度捨入不換邊、不丟命中（2-19）。
+            return measured_table_impedance(material, template, axis, air=air, incidence_angles_deg=angles, outside=outside, hits=hits)
         return surface_impedance_from_parameters(template, parameters, axis, air=air, incidence_angles_deg=angles)
     return impedance_at_angles_or_empty(axis, angles, calculate)
 
@@ -100,7 +101,12 @@ def _impedance_function(designs: tuple[SurfaceDesign, ...], c: SixCategoryConsta
         return tuple(_outside_table(m, cast(jax.Array, np.asarray(axis, dtype=np.float64))) if isinstance(m, MeasuredImpedance) else None
                      for m in materials)
 
+    def rows(axis: NDArray[np.float64]) -> tuple[NDArray[np.intp] | None, ...]:
+        # 命中實測表哪一列也照原始雙精度頻率判一次（#1468 第二步 2-19：單精度存不下的表列頻率捨入後判不出命中）。
+        return tuple(table_hits(m, axis) if isinstance(m, MeasuredImpedance) else None for m in materials)
+
     fem_sides, report_sides, union_sides = (sides(c.fem_frequencies_hz), sides(c.frequencies_hz), sides(c.union_frequencies_hz))
+    fem_hits, report_hits, union_hits = (rows(c.fem_frequencies_hz), rows(c.frequencies_hz), rows(c.union_frequencies_hz))
 
     def bound(group: Sequence[ConstructionTemplate | None], axis: NDArray[np.float64]) -> tuple[ConstructionTemplate | None, ...]:
         # 貼在實測表原牆上的樣板：原牆表內外也照這條軸的雙精度值判一次（Astra 補審第十批 #1121 r1-1），三條軸各綁各的。
@@ -116,7 +122,8 @@ def _impedance_function(designs: tuple[SurfaceDesign, ...], c: SixCategoryConsta
                wall_impedances_from_templates(fem_templates, parameters, fem_axis, air=air)).values
         for index, row in kept:
             # 舊 CPU 雙精度沿用預算列；新單精度鏈的保留構造也實跑 float32 TMM，不能只降型。
-            value = (_angle_impedance(materials[index],fem_angle[index],parameters[index],fem_axis,None,air=air,outside=fem_sides[index])
+            value = (_angle_impedance(materials[index],fem_angle[index],parameters[index],fem_axis,None,air=air,outside=fem_sides[index],
+                                      hits=fem_hits[index])
                      if single_precision and not isinstance(materials[index],ConstantImpedance) else jnp.asarray(row,dtype=fem.dtype))
             fem = fem.at[index].set(value)
         report_axis = jnp.asarray(arrays.frequencies_hz, dtype=theta.dtype)
@@ -124,11 +131,12 @@ def _impedance_function(designs: tuple[SurfaceDesign, ...], c: SixCategoryConsta
         normal, oblique, paris = [], [], []
         for i, (material, template, values) in enumerate(zip(materials, report_angle, parameters, strict=True)):
             a, b = (int(x) for x in c.angle_offsets[i:i+2])
-            normal.append(_angle_impedance(material, template, values, report_axis, None, air=air, outside=report_sides[i]))
+            normal.append(_angle_impedance(material, template, values, report_axis, None, air=air, outside=report_sides[i],
+                                           hits=report_hits[i]))
             oblique.append(_angle_impedance(material, template, values, report_axis, _angles(arrays.angles_deg[a:b], theta.dtype), air=air,
-                                            outside=report_sides[i]))
+                                            outside=report_sides[i], hits=report_hits[i]))
             paris.append(_angle_impedance(material, union_angle[i], values, union_axis, _angles(arrays.paris_angles_deg, theta.dtype),
-                                          air=air, outside=union_sides[i]))
+                                          air=air, outside=union_sides[i], hits=union_hits[i]))
         return fem, jnp.stack(normal), jnp.concatenate(oblique, axis=1), jnp.stack(paris)
 
     return impedances
