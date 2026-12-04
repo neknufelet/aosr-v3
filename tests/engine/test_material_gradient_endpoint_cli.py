@@ -51,12 +51,14 @@ from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, save_validation_receipt
 from aosr.physics.fem_reduced_store import load_reduced, save_reduced
 from aosr.reporting.scheme import load_scheme
+from aosr.scoring.gradient_objective_jax import gradient_objective_constants
+from aosr.scoring.receiver_set import primary_cross
 from tests.engine._precision_contracts import contract_value
 from tests.engine._scheme_cache import shared_json
 from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
 from tests.engine._legacy_gradient_search_probe import legacy_endpoint_copy
 from tests.engine._six_search_cli_case import ENDPOINT_ROOM, model as model, operators as operators
-from tests.engine.test_material_gradient import _chain_model, _presets
+from tests.engine.test_material_gradient import PURPOSE, _chain_model, _presets
 from tests.engine.test_material_gradient_cli import (
     BAND_NAME, FREQUENCY_NAME, NARROWED_STEPS, PRESETS, WAIT_S, Record, _command, _current_identity,
     _good_report, _json, _kept_materials, _run, _schemes, _settings_text, _sha256, _start_args,
@@ -468,3 +470,18 @@ def test_endpoint_record_omits_cpu_defaults_and_keeps_gpu_metadata(tmp_path: Pat
     written = json.loads((tmp_path / "endpoint.json").read_bytes())
     assert (written["device"], written["max_refinement_steps"]) == (gpu.device, gpu.max_refinement_steps)
     assert written == document and EndpointRecord.model_validate(written) == gpu
+
+
+def test_original_walls_with_a_silent_seat_stop_in_plain_words() -> None:
+    """抓 #1468 第三步 3b 04 的下游：原牆有一支喇叭在周圍座位收不到聲音（計分範圍內能量是零），那支喇叭不可估，
+    原牆基準的合分是非有限數；修前直接交給終點紀錄的模型，丟英文的「Input should be a finite number」。
+    要停在白話句、點名那支喇叭，另一支照常不提。"""
+    constants = gradient_objective_constants([40.0, 80.0, 160.0], run.search_objective_settings(PURPOSE),
+                                             primary_cross(primary_position_m=(3.0, 2.0, 1.0), offset_m=0.1), 2)
+    pressures = np.ones((3, 2, 7), dtype=np.complex128)
+    pressures[1, :, 0] = 4.0
+    pressures[1, 1, 1] = 0.0
+    with pytest.raises(ValueError, match="原牆有座位收不到聲音") as caught:
+        endpoint_run._full_baseline(constants, pressures, {"L": None, "R": None})
+    message = str(caught.value)
+    assert "喇叭 R 算不出分數" in message and "L" not in message and "Input should be" not in message, message
