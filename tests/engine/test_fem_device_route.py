@@ -24,6 +24,7 @@ from aosr.physics import fem_sweep
 from aosr.physics.fem_shell import ShellOperators, assemble_shell_operators, solve_shell_responses, solve_shell_responses_many
 from aosr.physics.fem_sweep import FemDeviceUnavailable, GpuSweep, relative_residual
 from aosr.runtime import FEM_CPU_CORES_VAR, FEM_DEVICE_VAR, FemCompute
+from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._full_gpu_fake import SingleFactor
 from tests.engine.test_fem_shell import LENGTHS, WELD_M, box
 from tests.engine.test_three_lane_reports_batch import (
@@ -66,10 +67,10 @@ def test_fem_compute_reads_both_cells_or_none() -> None:
 
 def test_child_env_carries_device_only_when_the_parent_says_so() -> None:
     inherited = {"PATH": "/bin", FEM_DEVICE_VAR: "gpu", FEM_CPU_CORES_VAR: "6"}
-    silent = runtime.child_process_env(threads=1, env=inherited)
+    silent = forward_cpu_pins(runtime.child_process_env(threads=1, env=inherited))
     # 父行程自己的那兩格不會悄悄傳下去：要交就明寫 fem=。
     assert FEM_DEVICE_VAR not in silent and FEM_CPU_CORES_VAR not in silent
-    told = runtime.child_process_env(threads=1, env=inherited, fem=FemCompute("cpu", 6))
+    told = forward_cpu_pins(runtime.child_process_env(threads=1, env=inherited, fem=FemCompute("cpu", 6)))
     assert (told[FEM_DEVICE_VAR], told[FEM_CPU_CORES_VAR], told["MKL_NUM_THREADS"]) == ("cpu", "6", "1")
 
 
