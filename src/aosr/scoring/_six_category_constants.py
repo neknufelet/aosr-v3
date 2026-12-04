@@ -17,7 +17,7 @@ from aosr.scoring.timbre_cost_jax import CostConstants, PairConstants, ShapeCons
 
 
 # 只有非長方形房間才有內容的欄：空的時候不進評分常數指紋，長方體那一路的指紋照舊（舊帳本續跑照收）。
-PLAN_ONLY_FIELDS = ('fixed_patch_ids', 'fixed_normal', 'fixed_late_alpha')
+PLAN_ONLY_FIELDS = ('fixed_patch_ids', 'fixed_normal', 'fixed_late_alpha', 'fixed_scattering_source')
 
 
 class SixCategoryConstants(NamedTuple):
@@ -143,6 +143,9 @@ class SixCategoryConstants(NamedTuple):
     fixed_patch_ids: NDArray[np.str_]
     fixed_normal: NDArray[np.complex128]
     fixed_late_alpha: NDArray[np.float64]
+    # 斜牆沒給自己的散射、照外框那一面整面一區的散射時，那一面在 patch_ids 的序（其餘 -1），與 fixed_patch_ids 同序。
+    # 搜尋與終點換上帶散射的固定材料時，跟它那一面的斜牆一起換，跟匯出方案重新繼承的一樣（逐塊審主線第三步 Astra 替-01）。
+    fixed_scattering_source: NDArray[np.int64]
 
     def path_patch_ids(self) -> tuple[str, ...]:
         """路徑表與晚期幾何的面片序：設計面片接斜牆。"""

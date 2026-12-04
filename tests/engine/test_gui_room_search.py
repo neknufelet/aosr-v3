@@ -20,6 +20,7 @@ from aosr.gui.input_setup import on_hard_walls
 from aosr.gui.room_search import RoomSearchRefused, room_rows, room_search_settings, stage_one_snapshot
 from aosr.gui.search_jobs import SearchJobs, SettingsRefused
 from aosr.gui.wall_words import front_wall_guess
+from aosr.materials.construction_models import ConstantImpedance
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.receiver_set import primary_cross
 from tests.engine._search_speaker_setup_cases import flow_project
@@ -122,10 +123,9 @@ def test_room_search_passes_the_search_start_checks_and_launches(tmp_path: Path)
     assert snapshot["source_model"] == "omnidirectional" and not snapshot.get("furniture")
     stored = json.loads((tmp_path / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
     assert stored["source_model"] == "product_default" and stored["furniture"]  # 存著的方案不動
-    scene = snapshot["scene"]
-    wall = advanced_default("room_search.wall_rho_c_multiple") * scene["density_kg_m3"] * scene["sound_speed_m_s"]
-    assert scene["impedance_pa_s_per_m_by_wall"] == dict.fromkeys(("floor", "ceiling", "x0", "xL", "y0", "yL"), wall)
-    assert "surface_zones_by_wall" not in scene
+    # 牆面用這間房自己的（老闆 12-04）：開跑那一份的六面跟存著的一模一樣。
+    assert snapshot["scene"]["impedance_pa_s_per_m_by_wall"] == stored["scene"]["impedance_pa_s_per_m_by_wall"]
+    assert "surface_zones_by_wall" not in snapshot["scene"]
     saved = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
     assert saved["stage"] == "stage_one_fem_only"
     assert saved["layout"]["room_range"]["Lx"] == RANGE["Lx"]
@@ -209,8 +209,8 @@ def test_rooms_after_refine_list_top_seats_in_refine_order_with_their_own_number
         room_curve(store.path, 10 ** 6)
 
 
-def test_initial_materials_stay_in_the_scheme_and_stage_one_uses_the_same_wall_everywhere(tmp_path: Path) -> None:
-    """老闆 11-30 選 B：01 每一面各選的初始材質存在方案裡，第一階段開跑那一份六面一律同一個阻抗，照樣開得了。"""
+def test_stage_one_uses_each_faces_own_initial_material(tmp_path: Path) -> None:
+    """老闆 12-04（取代 11-30 選 B）：01 每一面各選的初始材質，第一階段開跑那一份照用，六面各是各的。"""
     project = ready_project()
     walls = project.scene.impedance_pa_s_per_m_by_wall
     assert walls is not None
@@ -220,14 +220,14 @@ def test_initial_materials_stay_in_the_scheme_and_stage_one_uses_the_same_wall_e
     jobs = _jobs(tmp_path, launcher, project)
     view = jobs.room_search(NAME, {"room_range": RANGE})
     snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
-    assert len(set(snapshot["scene"]["impedance_pa_s_per_m_by_wall"].values())) == 1
+    assert snapshot["scene"]["impedance_pa_s_per_m_by_wall"] == mixed
     stored = json.loads((tmp_path / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
     assert stored["scene"]["impedance_pa_s_per_m_by_wall"] == mixed
     assert len(launcher.launched) == 1
 
 
-def test_snapshot_gives_the_slanted_wall_the_same_impedance_as_the_six_faces() -> None:
-    """抓：01 給斜牆的初始材質跟進第一階段（#1453 回頭審：第一階段只比房型，斜牆跟六面同一個阻抗）；切角照留。"""
+def test_snapshot_keeps_the_slanted_walls_own_initial_material() -> None:
+    """老闆 12-04：01 給斜牆的初始材質跟進第一階段（取代 #1453 回頭審的「斜牆跟六面同一個阻抗」）；切角照留。"""
     from aosr.reporting.stage_one_result import check_stage_one_prerequisites
     cut = {"along_end_m": 0.4, "along_side_m": 0.4}
     none = {"along_end_m": 0.0, "along_side_m": 0.0}
@@ -240,7 +240,8 @@ def test_snapshot_gives_the_slanted_wall_the_same_impedance_as_the_six_faces() -
         "corner_materials": {"back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}
     snapshot = stage_one_snapshot(Scheme.model_validate(document))
     plan = snapshot.scene.plan
-    assert plan is not None and not plan.corner_materials
+    assert plan is not None and plan.corner_materials is not None
+    assert plan.corner_materials["back_left"].material == ConstantImpedance(impedance_pa_s_m=1200.0)
     assert plan.back_left.along_end_m == 0.4
     check_stage_one_prerequisites(snapshot)
 

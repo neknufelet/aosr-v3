@@ -23,6 +23,7 @@ from aosr.reporting.fem_slices import FemKey, FemShard
 from aosr.reporting.evaluation import ResultStanding
 from aosr.reporting.result import ResultOrigin
 from aosr.reporting.scheme import FROZEN, Scheme
+from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT, own_walls_key
 from aosr.scoring.low_frequency_input import low_frequency_input
 from aosr.scoring.receiver_set import ReceiverRole
 from aosr.scoring.stage_one_low_frequency import evaluate_stage_one_low_frequency
@@ -43,19 +44,15 @@ def check_stage_one_prerequisites(scheme: Scheme) -> None:
         raise ValueError("第一階段只收落地模式，不收桌面模式")
     if scheme.furniture:
         raise ValueError("第一階段不放家具，請移除所有家具")
-    if scheme.scene.surface_zones_by_wall is not None:
-        raise ValueError("第一階段不收牆面分區或頻變材料，只收六面同一個頻率無關實數阻抗")
-    if scheme.scene.plan is not None and scheme.scene.plan.corner_materials:
-        # 斜牆自己的材質會讓兩間房的牆面假設不同、結果卻印同一句並判成可比（#1453 回頭審）；第一階段斜牆跟六面同一個。
-        raise ValueError("第一階段不收斜牆自己的材質：斜牆跟六面用同一個頻率無關實數阻抗")
+    # 牆面（老闆 12-04）：各面用這間房自己的初始材質與門窗；舊的「六面同一個阻抗」結果照樣收（舊檔要讀得回來）。
     walls = scheme.scene.impedance_pa_s_per_m_by_wall
-    if walls is None:
-        raise ValueError("第一階段只收六面同一個頻率無關實數阻抗")
-    if (set(walls) != {wall.wall_name() for wall in Wall.all()}
-            or len(set(walls.values())) != 1):
-        raise ValueError("第一階段六面必須使用同一個頻率無關實數阻抗")
-    if any(not isinstance(value, (int, float)) or value <= 0 for value in walls.values()):
-        raise ValueError("第一階段牆面必須是正的頻率無關實數阻抗")
+    if walls is None and scheme.scene.surface_zones_by_wall is None:
+        raise ValueError("第一階段要有六面的牆面材料")
+    if walls is not None:
+        if set(walls) != {wall.wall_name() for wall in Wall.all()}:
+            raise ValueError("第一階段六面都要給牆面材料")
+        if any(not isinstance(value, (int, float)) or value <= 0 for value in walls.values()):
+            raise ValueError("第一階段牆面必須是正的頻率無關實數阻抗")
     points = scheme.receiver_set.points
     primary = [point for point in points if point.role == ReceiverRole.PRIMARY]
     surrounding = [point for point in points if point.role == ReceiverRole.SURROUNDING]
@@ -88,12 +85,18 @@ def _check_seat_positions(scheme: Scheme) -> None:
                          "上點在主位上方，左點在面向前點時的左手邊")
 
 
+def uniform_walls(scheme: Scheme) -> bool:
+    """舊的第一階段牆面（老闆 11-30 選 B，12-04 改掉）：沒有分區、沒有斜牆材質、六面同一個固定阻抗。"""
+    scene = scheme.scene
+    walls = scene.impedance_pa_s_per_m_by_wall
+    return (scene.surface_zones_by_wall is None and not (scene.plan is not None and scene.plan.corner_materials)
+            and walls is not None and len(set(walls.values())) == 1)
+
+
 def _wall_multiple(scheme: Scheme) -> float:
-    """以方案自己的空氣條件現算阻抗倍數，不在程式寫基準材料數值。"""
-    check_stage_one_prerequisites(scheme)
+    """六面同一個阻抗是幾倍 ρc；以方案自己的空氣條件現算，不在程式寫基準材料數值。只給 uniform_walls 成立的方案用。"""
     walls = scheme.scene.impedance_pa_s_per_m_by_wall
-    if walls is None:
-        raise ValueError("缺少六面固定阻抗")
+    assert walls is not None  # uniform_walls 已保證
     return next(iter(walls.values())) / (scheme.scene.density_kg_m3 * scheme.scene.sound_speed_m_s)
 
 
@@ -102,16 +105,22 @@ def _wall_sentence(multiple_text: str) -> str:
 
 
 def wall_assumption_text(scheme: Scheme) -> str:
-    """結果開頭那一句牆面假設；倍數由方案自己的空氣條件現算。"""
+    """六面同一個阻抗照舊寫幾倍 ρc；其餘一律是這間房自己的牆。"""
+    check_stage_one_prerequisites(scheme)
+    if not uniform_walls(scheme):
+        return OWN_WALLS_TEXT
     multiple = _wall_multiple(scheme)
     # 一倍以上照舊印一位小數；不到一倍時多給小數位，留兩位有效數字（0.024ρc 不印成 0.0，#1468 第四步 4-09）。
     decimals = max(1, 1 - math.floor(math.log10(multiple)))
     return _wall_sentence(f"{multiple:.{decimals}f}")
 
 
-def _accepted_wall_texts(scheme: Scheme) -> tuple[str, str]:
-    """存檔裡認得的牆面那一句：現在的印法，加上 4-09 以前固定一位小數的印法（那時存的結果照樣讀得回）。"""
-    return wall_assumption_text(scheme), _wall_sentence(f"{_wall_multiple(scheme):.1f}")
+def _accepted_wall_texts(scheme: Scheme) -> tuple[str, ...]:
+    """存檔裡認得的牆面那一句：現在的印法；六面同一個阻抗時再加 4-09 以前固定一位小數的印法（那時存的結果照樣讀得回）。"""
+    current = wall_assumption_text(scheme)
+    if not uniform_walls(scheme):
+        return (current,)
+    return current, _wall_sentence(f"{_wall_multiple(scheme):.1f}")
 
 
 def stage_one_input(
@@ -341,13 +350,14 @@ class StageOneComparisonIdentity:
 
 
 def stage_one_comparison_identity(result: StageOneResult) -> StageOneComparisonIdentity:
-    """六面依牆面固定順序、空氣條件逐位取十六進位浮點字串。"""
+    """只有六個固定阻抗（沒有分區、沒有斜牆材質）照舊：六面依牆面固定順序逐位取十六進位浮點字串；有分區或斜牆材質
+    取 :func:`own_walls_key`（每面有哪幾種材料，不含門窗位置與房間尺寸）。空氣條件一律逐位取十六進位。"""
     scene = result.scheme.scene
     walls = scene.impedance_pa_s_per_m_by_wall
-    if walls is None:
-        raise ValueError("第一階段比較缺少六面固定阻抗")
-    wall_and_air = (*(float(walls[wall.wall_name()]).hex() for wall in Wall.all()),
-                   float(scene.density_kg_m3).hex(), float(scene.sound_speed_m_s).hex())
+    plain = walls is not None and not (scene.plan is not None and scene.plan.corner_materials)
+    wall_part = ((*(float(walls[wall.wall_name()]).hex() for wall in Wall.all()),)
+                 if walls is not None and plain else (own_walls_key(result.scheme),))
+    wall_and_air = (*wall_part, float(scene.density_kg_m3).hex(), float(scene.sound_speed_m_s).hex())
     return StageOneComparisonIdentity(
         physics_identity=result.physics_identity, score_version=result.score.score_version,
         evaluator_version=result.evaluation.evaluator_version, settings_fingerprint=result.score.settings_fingerprint,
