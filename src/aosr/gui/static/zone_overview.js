@@ -424,12 +424,12 @@ function wallMarks(role, wall, ox, floorY, scale) {
     placed.push({x, words, kind: item.kind});
   }
   // 字平常寫在記號右邊；太靠右緣會壓到那一頭的「地板」兩個字，就改寫在左邊。
-  const crowded = x => x + 11 + textWidth(words(x), 11.5) > ox + width * scale - 34;
-  const words = x => placed.find(item => item.x === x).words;
-  return placed.flatMap(({x, kind}) => [
+  // 每個記號寫它自己的字（Astra L3：修前照座標回找第一筆，喇叭與主位投影在同一個橫座標時兩個都寫「喇叭」）。
+  const crowded = (x, words) => x + 11 + textWidth(words, 11.5) > ox + width * scale - 34;
+  return placed.flatMap(({x, words, kind}) => [
     ...(kind === "speaker" ? [svg("rect", {class: "zv-spk", x: x - 6, y: floorY + 6, width: 12, height: 9, rx: 1.5})]
       : [svg("circle", {class: "zv-seat", cx: x, cy: floorY + 10.5, r: 5}), svg("circle", {class: "zv-seat-dot", cx: x, cy: floorY + 10.5, r: 1.6})]),
-    svg("text", {class: "zv-mark-label", x: crowded(x) ? x - 11 : x + 11, y: floorY + 15, "text-anchor": crowded(x) ? "end" : "start"}, words(x))]);
+    svg("text", {class: "zv-mark-label", x: crowded(x, words) ? x - 11 : x + 11, y: floorY + 15, "text-anchor": crowded(x, words) ? "end" : "start"}, words)]);
 }
 function drawWall(map, role, wall, items, ox, oy, scale, miniSize) {
   const {views, wallSize} = window.elevationGeometry;
