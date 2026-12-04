@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import math
+from typing import cast
 
 import numpy as np
 import pytest
@@ -122,6 +123,43 @@ def test_gates_report_the_same_messages(plain: fem.P2Operators, zoned: fem.P2Ope
         sweep_systems.FrequencySystems(zoned, FREQUENCIES, good,
                              {Wall.X0: {name: good[Wall.X0] for name in zoned.zone_boundary_mass[Wall.X0]}},
                              **_arguments())(0)
+
+
+def _zoned_case(zoned: fem.P2Operators, broken: str
+                ) -> tuple[dict[Wall, tuple[fem.Impedance | None, ...]], dict[Wall, dict[str, tuple[fem.Impedance, ...]]]]:
+    rows: dict[Wall, tuple[fem.Impedance | None, ...]] = {
+        wall: (None,) * len(FREQUENCIES) if wall in ZONED else tuple(_impedance(k, f) for f in FREQUENCIES)
+        for k, wall in enumerate(Wall.all())}
+    zones = {wall: {name: tuple(_impedance(k, f) for f in FREQUENCIES)
+                    for k, name in enumerate(zoned.zone_boundary_mass[wall])} for wall in ZONED}
+    first = next(iter(zones[Wall.X0]))
+    if broken == "missing_wall":
+        del zones[Wall.CEILING]
+        rows[Wall.CEILING] = tuple(_impedance(9, f) for f in FREQUENCIES)
+    elif broken == "missing_name":
+        del zones[Wall.X0][first]
+    elif broken == "none_zone":
+        zones[Wall.X0][first] = cast(tuple[fem.Impedance, ...], (None,) * len(FREQUENCIES))
+    else:
+        zones[Wall.X0][first] = (complex(-1.0, 0.0),) * len(FREQUENCIES)
+    return rows, zones
+
+
+@pytest.mark.parametrize(("broken", "message"), (
+    ("missing_wall", "恰好覆蓋各自的牆面"), ("missing_name", "分區阻抗代號必須完整"),
+    ("none_zone", "不能給 None"), ("active_zone", "阻抗")))
+def test_zoned_gates_report_the_same_messages(zoned: fem.P2Operators, broken: str, message: str) -> None:
+    """分區那一段閘門（照抄的 :func:`sweep_systems._checked_zoned`）報的每一句都跟原本那一支一樣。"""
+    rows, zones = _zoned_case(zoned, broken)
+    with pytest.raises(ValueError) as old:
+        fem.assemble_zoned_helmholtz_system(
+            zoned, frequency_hz=FREQUENCIES[0],
+            wall_impedances={wall: row[0] for wall, row in rows.items() if wall not in zones},
+            zone_impedances={wall: {name: row[0] for name, row in cells.items()} for wall, cells in zones.items()},
+            **_arguments())
+    with pytest.raises(ValueError) as new:
+        sweep_systems.FrequencySystems(zoned, FREQUENCIES, rows, zones, **_arguments())(0)
+    assert str(new.value) == str(old.value) and message in str(new.value)
 
 
 @pytest.mark.parametrize("zoned_room", (False, True))
