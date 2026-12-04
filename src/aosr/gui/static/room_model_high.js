@@ -140,11 +140,16 @@
     const last = range(paths.map((p) => p.t_ms))[1], step = nice(last, 12), end = Math.ceil(last / step) * step;
     const f = axes(svg, [900, 300], [0, end], [floor, 2], steps(0, end, step).map((v) => [v, v]), steps(floor, 0, 10).reverse(),
                    "抵達時間（毫秒）", "dB", false);
+    // 短名撞名的圖層（Wall_木板、Cloud_木板 都縮成「木板」）提示寫完整圖層名，分得出打到哪一面；不撞的照舊寫短名
+    // （逐塊審主線第五步 Astra 5-19）。
+    const shorts = result.layers.map((layer) => short(layer.name));
+    const clash = new Set(shorts.filter((name, i) => shorts.indexOf(name) !== i));
+    const face = (layer) => (clash.has(short(layer)) ? layer : short(layer));
     for (const p of paths) {
       const x = f.X(p.t_ms), y = f.Y(Math.max(p.db, floor)), color = p.order === 0 ? SEAT : ORDER_COLORS[p.order];
       el(svg, "line", {x1: x, x2: x, y1: f.Y(floor), y2: y, stroke: color, "stroke-width": 2});
       const dot = el(svg, "circle", {cx: x, cy: y, r: 3, fill: color});
-      el(dot, "title", {}, `${p.order === 0 ? "直達" : p.via.map(short).join("→")}  ${p.t_ms.toFixed(1)} ms  ${p.db.toFixed(1)} dB`);
+      el(dot, "title", {}, `${p.order === 0 ? "直達" : p.via.map(face).join("→")}  ${p.t_ms.toFixed(1)} ms  ${p.db.toFixed(1)} dB`);
     }
   }
   function drawDecay() {
