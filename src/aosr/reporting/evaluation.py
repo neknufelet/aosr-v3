@@ -8,14 +8,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 from pydantic import ValidationError
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
-from aosr.config.quality_targets import QualityPurpose, SettingEntry, load_quality_targets
+from aosr.config.quality_targets import QualityPurpose, QualityTargets, SettingEntry, load_quality_targets
 from aosr.physics.reflection_window import ReflectionWindow, build_reflection_window
 from aosr.physics.report_io import ReportInput, ReportOutput, load_input_document, solver_inputs
 from aosr.physics.report_source import SourceModelKind
@@ -34,6 +34,8 @@ from aosr.scoring.timbre import evaluate_timbre, timbre_input_from_report
 from aosr.scoring.timbre_channels import evaluate_timbre_channels
 from aosr.reporting.result import (RESULT_SCHEMA_VERSION, PairResult, PurposeSettings, SchemeResult,
                                   check_declared_axes)
+from aosr.reporting.compare import compare_results
+from aosr.reporting.display import LABELS
 from aosr.reporting.low_frequency_response import evaluate_result_low_frequency
 from aosr.reporting.scheme import Scheme
 from aosr.geometry.shoebox import Wall
@@ -274,6 +276,12 @@ class LoadedResult:
     result: SchemeResult
     standing: ResultStanding
     stored_candidate: CandidateEvaluation | None
+    # 照存檔顯示（#1468 第四步 4-08）：候選包是當時量的，不是現在的量法；note 是給人看的那一句。
+    shown_as_stored: bool = False
+    note: str = ""
+
+
+STORED_SHOWN_NOTE: Final = "照存檔顯示：現在的能力表不收這份當時的輸入，數字是當時量的，要重跑物理才有現在的數字"
 
 
 EVALUATOR_VERSION = re.compile(
@@ -393,6 +401,39 @@ def _rejected_inputs(result: SchemeResult, capabilities: CapabilityTable,
             rejected.append((pair.input_document, exc))
     return rejected
 
+def _ranks_now(shown: SchemeResult, registry: QualityTargets) -> bool:
+    """這份結果能不能用現行品質登記簿排（結果頁與摘要都這樣排）；排名層整份拒收時回 False。"""
+    try:
+        compare_results((shown,), quality_targets=registry, run_date=shown.run_date)
+    except ValueError:
+        return False
+    return True
+
+
+def _shown_as_stored(document: dict[str, object], stored: CandidateEvaluation,
+                     quality_targets_path: Path) -> tuple[SchemeResult, str]:
+    """存檔候選包照當時的量法顯示；排不進現行登記簿的類拿掉、在那一句裡講明（R丙 Fable M2）。
+
+    登記簿不再列的類、或量法設定跟現行登記簿對不上的類（例如音色目標傾斜改了），排名層會整份拒收、結果頁就打不開。
+    逐類試排，排得進的留下；留下的整組仍排不進就一類都不留，只顯示物理部分。登記簿沒改時存檔候選原樣顯示。
+    """
+    def with_candidate(evaluations: tuple[CategoryEvaluation, ...]) -> SchemeResult:
+        return SchemeResult.model_validate({**document, "candidate": stored.model_copy(update={"evaluations": evaluations})})
+
+    full = with_candidate(stored.evaluations)
+    purpose_settings(quality_targets_path, full.scheme.purpose)  # 用途不在登記簿：跟重評那條路同一句拒收
+    registry = load_quality_targets(quality_targets_path)
+    if _ranks_now(full, registry):
+        return full, STORED_SHOWN_NOTE
+    kept = tuple(item for item in stored.evaluations if _ranks_now(with_candidate((item,)), registry))
+    shown = with_candidate(kept)
+    if not _ranks_now(shown, registry):
+        kept, shown = (), with_candidate(())
+    dropped = "、".join(LABELS.get(item.category.value, item.category.value)
+                        for item in stored.evaluations if item not in kept)
+    return shown, f"{STORED_SHOWN_NOTE}；品質登記簿改過，這幾類用現在的登記簿排不進，先不顯示：{dropped}"
+
+
 def load_result(path: Path, *, capabilities: CapabilityTable,
                 directivity: DirectivityDefaults, quality_targets_path: Path,
                 physics_identity: str) -> LoadedResult:
@@ -410,8 +451,8 @@ def load_result(path: Path, *, capabilities: CapabilityTable,
         if (result.physics_identity == physics_identity or stored is None
                 or not all(_source_withdrawn(pair_input, exc, capabilities) for pair_input, exc in rejected)):
             raise rejected[0][1]
-        return LoadedResult(SchemeResult.model_validate({**document, "candidate": stored}),
-                            ResultStanding.NEEDS_PHYSICS, stored)
+        shown, note = _shown_as_stored(document, stored, quality_targets_path)
+        return LoadedResult(shown, ResultStanding.NEEDS_PHYSICS, stored, shown_as_stored=True, note=note)
     if result.physics_identity == physics_identity:
         check_declared_axes(result)
     current_settings = purpose_settings(quality_targets_path, result.scheme.purpose)

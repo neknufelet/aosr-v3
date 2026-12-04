@@ -519,7 +519,7 @@ def _compare(args: argparse.Namespace) -> int:
     results = [item.result for item in loaded]
     has_furniture = any(result.scheme.furniture for result in results)
     for path, item in zip(args.results, loaded, strict=True):
-        print(f"{path.name} | 讀回等級 {item.standing.value}")
+        print(f"{path.name} | 讀回等級 {item.standing.value}" + (f" | {item.note}" if item.note else ""))
     ranking = compare_results(results,
                               quality_targets=load_quality_targets(target_path),
                               run_date=args.run_date or date.today())
