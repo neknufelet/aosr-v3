@@ -279,7 +279,8 @@ class FamilySettings(BaseModel):
     """一個樣板家族：哪些 preset、合法棉板厚度、空腔範圍、每面總深度上限（公尺），與換樣板用的構造和合法初值。
 
     ``template_preset`` 要在 ``presets`` 裡；``initial_thickness_m`` 要恰是合法厚度；``initial_cavity_m`` 有寫就不可為負、
-    厚度加它不超過總深度上限（:func:`exceeds_depth_cap`，跟材料庫同一個比法：剛好等於上限多出的那一格浮點尾數照收，#1202-1；在不在空腔範圍內由換樣板那一步的盒界核）。樣板沒有空氣層的家族不寫空腔初值（缺欄是 None，
+    厚度加它不超過總深度上限（:func:`exceeds_depth_cap`，跟材料庫同一個比法：剛好等於上限多出的那一格浮點尾數照收，#1202-1），而且要在
+    ``cavity_range_m`` 裡（#1468 第三步 3b 14：原本留給換樣板那一步的盒界核，搜尋後段第一次換入才整場失敗）。樣板沒有空氣層的家族不寫空腔初值（缺欄是 None，
     這一格是「沒有這一層」，不是預設值）；樣板有沒有空氣層要對照構造預設清單，由換樣板那一步核。
     """
 
@@ -320,6 +321,8 @@ class FamilySettings(BaseModel):
         cavity = self.initial_cavity_m
         if cavity is not None and cavity < 0.0:
             raise ValueError(f"家族 {self.id} 的換樣板初始空腔 {cavity} 不可為負")
+        if cavity is not None and not low <= cavity <= high:
+            raise ValueError(f"家族 {self.id} 的換樣板初始空腔 {cavity} 不在它的空腔範圍 {self.cavity_range_m} 裡")
         if exceeds_depth_cap(self.initial_thickness_m + (0.0 if cavity is None else cavity), self.max_total_depth_m):
             raise ValueError(f"家族 {self.id} 的換樣板初值厚度加空腔超過總深度上限")
         if self.extra:

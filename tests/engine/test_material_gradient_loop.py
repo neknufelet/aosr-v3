@@ -233,7 +233,7 @@ def test_jump_that_cannot_fit_total_depth_is_not_a_candidate() -> None:
     往薄那一邊（0.05 是最薄）也沒有，所以這一面一個候選都沒有。"""
     settings = _settings()
     family = FamilySettings.model_validate({**settings.family[0].model_dump(), "cavity_range_m": (0.06, 0.15),
-                                           "max_total_depth_m": 0.15})
+                                           "initial_cavity_m": 0.06, "max_total_depth_m": 0.15})
     settings = MaterialGradientSettings.model_validate({**settings.model_dump(), "family": [
         family.model_dump(), *(item.model_dump() for item in settings.family[1:])]})
     designs = gradient_search.designs_from_presets((("a", "glass_wool_48k_50mm_gap50"),), settings, _presets())
