@@ -3,7 +3,7 @@
 function loadModalDiagnosis(resultId) {
   const element = (id) => document.getElementById(id);
   const endpoint = `/api/results/${resultId}/modal`;
-  let jobId = null, timer = null, busy = false;
+  let jobId = null, timer = null, busy = false, following = false;
   const text = (tag, value) => { const node = document.createElement(tag); node.textContent = value; return node; };
   const table = (headings, rows) => {
     const node = document.createElement("table");
@@ -46,6 +46,7 @@ function loadModalDiagnosis(resultId) {
     const job = body.job;
     jobId = job?.run_id || null;
     const running = job?.status === "running";
+    following = running;
     element("modal-progress").textContent = running ? job.display_text : "";
     element("modal-stop").hidden = !(running && body.can_stop);  // 別頁開的工作只看進度、不給停（審查 4a 06）
     element("modal-calculate").hidden = true; element("modal-compute-note").hidden = true;
@@ -66,11 +67,18 @@ function loadModalDiagnosis(resultId) {
     element("modal-calculate").disabled = true;
     try {
       const url = endpoint + (method === "GET" && jobId ? `?job_id=${jobId}` : "");
-      const response = await fetch(url, method === "POST" ? {method, headers: {"Content-Type": "application/json"}, body: "{}"} : {});
+      const response = await fetch(url, method === "POST" ? {method, headers: {"Content-Type": "application/json"}, body: "{}"} : {})
+        .catch((error) => { throw Object.assign(error, {offline: true}); });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || body.reason || `伺服器回應 ${response.status}`);
       draw(body);
     } catch (error) {
+      // 工作還在跑、進度輪詢斷線一次：進度與停止鈕留著，隔一下再查，不寫成失敗（審查 4a 10）。
+      if (error.offline && method === "GET" && following) {
+        element("modal-reason").textContent = "暫時連不上網頁伺服器，稍後再查";
+        timer = window.setTimeout(() => request("GET"), 1000);
+        return;
+      }
       element("modal-state").textContent = "失敗"; element("modal-reason").textContent = String(error);
       element("modal-progress").textContent = ""; element("modal-stop").hidden = true;
     } finally { busy = false; element("modal-calculate").disabled = false; }
