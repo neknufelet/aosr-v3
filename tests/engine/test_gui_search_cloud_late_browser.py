@@ -13,11 +13,13 @@
 - 第 26 條：排著的改動輪到時照排進來那一份（甲）讀、查、存，不看畫面上現在那一份：換到沒天雲的乙、或乙讀不到時，
   甲的改動照樣存回甲、乙不動；甲自己的天雲被別處拿掉了才算沒存成，而且講出來。
 - 包一複查 L-c：上一條那一筆沒存成時頁面已換到乙——右欄與乙的「用第 N 組」都要講明是甲那一筆，不准講成右欄（乙）沒存成。
+- 逐塊審主線第五步 5a M8：還有一筆排著沒存完就按頂列步驟（「03 貼什麼」）——等排著的都存好才離頁，不准直接走掉。
 
 方案是考卷自編的書架腳架房間（``flow_project``），不是哪一間真的房間；開服務那一層換成假的，搜尋命令列不真跑。"""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import cast
 
@@ -477,4 +479,23 @@ def test_a_queued_edit_that_failed_on_the_previous_scheme_is_named_on_the_next(b
         assert "/search-start" in page.url
         assert not [item for item in cast(list[Record], _read(data_dir)["furniture"] or []) if item["kind"] == "ceiling_cloud"]
         assert _path(data_dir, OTHER).read_bytes() == other_before
+        assert watched.page_errors == []
+
+
+def test_a_top_step_link_waits_for_the_queued_cloud_save_before_leaving(browser: Browser, tmp_path: Path) -> None:
+    """逐塊審主線第五步 5a M8：甲改天雲寬（PUT 扣住）、接著改厚度排在後面，就按頂列「03 貼什麼」。要留在這一頁等排著的
+    都存好才離開，方案檔的寬與厚度都是新值。修前只有「開新房間」會等，步驟連結按下去就離頁，排著的厚度根本沒送出去。"""
+    data_dir = _data(tmp_path)
+    _with_cloud(data_dir)
+    with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "true")
+        held = _queue_behind_a_held_width(page)
+        _type(page, "cloud-thick", "8")
+        page.locator('.app-steps a[href="/?step=03"]').click()
+        assert "/search-start" in page.url, f"排著的改動還沒存好就離頁了：{page.url}"
+        held.pop().continue_()
+        page.wait_for_url(re.compile(r"/\?step=03&scheme="))
+        cloud = _cloud_of(_read(data_dir))
+        assert (cloud["width_m"], cloud["height_m"]) == (1.5, 0.08), f"排著的天雲改動沒存到：{cloud}"
         assert watched.page_errors == []

@@ -24,8 +24,9 @@ from starlette.testclient import TestClient
 from aosr.gui import scheme_store
 from aosr.gui.app import GuiHandlers, GuiSettings, create_app
 from aosr.gui.file_version import STALE_WORDS
+from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.reporting.scheme import Scheme
-from tests.engine._surface_zone_cases import zone_document
+from tests.engine._surface_zone_cases import recut_ceiling, rectangle_document, zone_document
 
 NAME = "together"
 OTHER = "together-other"
@@ -360,3 +361,41 @@ def test_save_as_onto_a_taken_name_writes_no_design(tmp_path: Path, monkeypatch:
         assert _bytes(tmp_path, "designs", late) is None and not (tmp_path / "designs" / "places" / f"{late}.json").exists()
         leftovers = [path.name for folder in ("schemes", "designs", "designs/places") for path in (tmp_path / folder).glob(".*.tmp")]
         assert leftovers == []
+
+
+def test_a_save_cut_off_between_files_reads_back_as_one_version_after_a_restart(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """逐塊審主線第五步 5a M2／5b 5-10（三份檔那一半）：同一次存檔要換方案、做法、分區位置三份，方案換好、做法還沒換上時
+    行程停掉（考卷讓第二次換上丟 SystemExit：跟真的停掉一樣，不走「換失敗就放回去」那一條）。重開網頁（照建網頁那一條路
+    再起一台）之後三份要是同一版：全是原本的，或全是這次存的。修前重開讀到新方案配舊做法、舊位置。
+    天花板兩區對調位置、房間深度上限改了：三份的內容都跟原本的不同，看得出哪一份換了。"""
+    path = tmp_path / "schemes" / f"{NAME}.json"
+    path.parent.mkdir(parents=True)
+    old = Scheme.model_validate(rectangle_document() | {"scheme_id": NAME})
+    path.write_text(old.model_dump_json(), encoding="utf-8")
+    zones = {"ceiling": {"r1_c1": {"mode": "search"}}}
+    write_design(tmp_path, DesignSettings.model_validate({"scheme_id": NAME, "room_max_depth_m": 0.11, "zones": zones}), old)
+    files = [path, tmp_path / "designs" / f"{NAME}.json", tmp_path / "designs" / "places" / f"{NAME}.json"]
+    before = [file.read_bytes() for file in files]
+    new = Scheme.model_validate(recut_ceiling() | {"scheme_id": NAME})
+    settings = DesignSettings.model_validate({"scheme_id": NAME, "room_max_depth_m": 0.23, "zones": zones})
+    real_swap = scheme_store._swap
+    calls: list[Path] = []
+
+    def stops_at_the_second(temporary: Path, target: Path, create_only: bool) -> None:
+        calls.append(target)
+        if len(calls) == 2:
+            raise SystemExit("考卷：行程在換第二份的時候停掉")
+        real_swap(temporary, target, create_only)
+
+    monkeypatch.setattr(scheme_store, "_swap", stops_at_the_second)
+    with pytest.raises(SystemExit):
+        scheme_store.store_scheme(threading.Lock(), lambda _name: None, path, new, False, None,
+                                  scheme_store.DesignPart(settings=settings))
+    monkeypatch.setattr(scheme_store, "_swap", real_swap)
+    assert calls == files[:2]  # 前提：方案換上了，換做法那一下停掉
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1") as client:
+        read = client.get(f"/api/designs/{NAME}")
+    changed = [file.read_bytes() != earlier for file, earlier in zip(files, before, strict=True)]
+    assert changed in ([False] * 3, [True] * 3), f"重開之後三份不是同一版（方案、做法、分區位置各換了沒）：{changed}"
+    assert read.status_code == 200 and read.json()["problems"] == [], read.text
