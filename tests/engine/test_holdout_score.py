@@ -75,7 +75,8 @@ def _score_check() -> None:
     from aosr.config.paths import config_path
     from aosr.gradient.holdout_score import holdout_score_errors, score_basis
     from tests.engine._six_category_endpoint_probe import _small_scheme
-    from tests.engine.test_endpoint_input_guards import _context, _model, _project
+    from tests.engine.test_endpoint_input_guards import _context, _model
+    from tests.engine.test_material_gradient_mount import _project
 
     scheme = _small_scheme()
     model = _model(scheme)
