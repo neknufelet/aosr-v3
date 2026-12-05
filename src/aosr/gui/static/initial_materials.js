@@ -1,5 +1,5 @@
 /* 01「初始材質」（#1342 設計稿 IA01）：前、後、左、右牆、地板、天花（與切了角的斜牆）一面一列，各寫現在是材料庫哪一筆，▸ 打開換一筆（切了區的面，沒圈的那幾區與貼上去那幾層背後的牆一起換）；
-   門窗那一列就地打開（老闆 12-01：按門窗被帶去 03）：每一個門窗換種類、改大小位置、刪掉，或在哪面牆加一個；牆上切框走 elevation.js 同一條路。材料照方案那一面整面一區的材料讀，換的時候整份方案照 walls.js 同一條路送。 */
+   門窗在右欄自己一頁（#initial-openings-box，老闆 12-05 右欄改分頁；12-01：按門窗不帶去 03）：每一個門窗換種類、改大小位置、刪掉，或在哪面牆加一個；牆上切框走 elevation.js 同一條路。材料照方案那一面整面一區的材料讀，換的時候整份方案照 walls.js 同一條路送。 */
 (() => {
 const byId = (id) => document.getElementById(id);
 // 一面一列（老闆 12-01：不要「牆 4 面」）：前、後、左、右照伺服器排的牆名（app.js 的 wallNames），再來地板、天花、切了角的斜牆。
@@ -269,6 +269,7 @@ async function cutOpening(wall, boxes, added = null) {
   };
   if (await cuts().cutWall(wall, boxes, settle)) return true;
   // 切不成（例如挖完剩一條太窄）：照 03 寫在立面圖旁邊那一句講。
+  window.showSetupTab?.("openings");  // 右欄在別頁時（牆面圖上用方向鍵搬）那一句也要看得到
   openingSaid(byId("elevation-note")?.textContent.replace(/^沒有切：/u, "放不下：") || "放不下");
   return false;
 }
@@ -277,7 +278,7 @@ async function moveOpening(wall, id, place, keepSize = false) {
   const {box, problem} = placedBox(wall, id, place, keepSize);
   // 放不下：那一句原地寫、四格當場改回原來的數字，不重畫這一塊。change 在離開格子的途中觸發，這時重畫會把 Tab 要去的那一格
   // 換掉（焦點落空），或把滑鼠正按著的「刪掉」換掉（那一下點擊被吃掉，審 #1496 第二輪第 2 條）。牆面圖上拖過去的那一塊畫回原位。
-  if (problem) { openingSaid(problem); putBack(wall, id); window.drawOpeningWall?.(); return; }
+  if (problem) { window.showSetupTab?.("openings"); openingSaid(problem); putBack(wall, id); window.drawOpeningWall?.(); return; }
   openingSaid("");
   await cutOpening(wall, carved(wall, box));
   renderInitialMaterials();
@@ -289,7 +290,7 @@ function putBack(wall, id) {
   const now = openings().find(item => item.wall === wall && item.zone.id === id);
   if (!now) return;
   const place = openingPlace(wall, now.zone);
-  for (const input of document.querySelectorAll("#initial-materials input[data-key]")) {
+  for (const input of document.querySelectorAll("#initial-openings-box input[data-key]")) {
     const [w, z, key] = input.dataset.key.split(":");
     if (w === wall && z === id) input.value = input.dataset.shown = String(Number(place[key].toFixed(3)));
   }
@@ -501,16 +502,20 @@ function typingSize(box) {
   const input = document.activeElement;
   return input instanceof HTMLInputElement && box.contains(input) && input.dataset.shown !== undefined && input.value !== input.dataset.shown;
 }
+// 右欄分頁（setup_tabs.js，老闆 12-05）：「材質」那一頁是六面的初始材質，「門窗」自己一頁、打開就是門窗那一塊（不再是材質清單
+// 最後一列點了才往下拉開）。兩塊都在這裡畫：換材質、加門窗都會改到同一份方案。
+const boxes = () => [byId("initial-materials"), byId("initial-openings-box")].filter(Boolean);
 function renderInitialMaterials() {
   const box = byId("initial-materials");
   if (!box) return;
-  if (typingSize(box)) {
-    if (!redrawLater) box.addEventListener("focusout", () => setTimeout(() => { redrawLater = false; renderInitialMaterials(); }), {once: true});
+  const typing = boxes().find(typingSize);
+  if (typing) {
+    if (!redrawLater) typing.addEventListener("focusout", () => setTimeout(() => { redrawLater = false; renderInitialMaterials(); }), {once: true});
     redrawLater = true;
     return;
   }
-  const staying = box.contains(document.activeElement) ? document.activeElement.dataset?.key : undefined;
-  box.replaceChildren();
+  const staying = boxes().some(item => item.contains(document.activeElement)) ? document.activeElement.dataset?.key : undefined;
+  for (const item of boxes()) item.replaceChildren();
   if (typeof scheme === "undefined" || !scheme?.scene) return;
   for (const group of groups()) {
     const now = groupNow(group);
@@ -522,30 +527,23 @@ function renderInitialMaterials() {
     box.append(button);
     if (opened === group.key) box.append(picker(group, now));
   }
-  const doors = row("門窗", openingsText(), "");
-  doors.dataset.group = "openings";
-  doors.setAttribute("aria-expanded", String(opened === "openings"));
-  doors.onclick = () => {
-    opened = opened === "openings" ? null : "openings"; openingSaid("");
-    // 打開門窗：左邊那一格就地換成牆面圖（老闆 12-01：門窗在這裡加，跑出跟 03 一樣的立面圖）。
-    if (opened === "openings") byId("view-opening-wall")?.click();
-    renderInitialMaterials();
-  };
-  box.append(doors);
-  if (opened === "openings") box.append(openingsEditor());
+  const count = document.createElement("p");
+  count.id = "initial-openings-count"; count.className = "initial-openings-count";
+  const now = openingsText();
+  count.textContent = now === "沒有" ? "這間還沒有門窗" : `這間有 ${now}`;
+  byId("initial-openings-box")?.append(count, openingsEditor());
   window.drawOpeningWall?.();
   focusKey(staying);
 }
 function focusKey(key) {
-  const box = byId("initial-materials");
-  const again = key && box && [...box.querySelectorAll("[data-key]")].find(node => node.dataset.key === key);
+  const again = key && boxes().flatMap(item => [...item.querySelectorAll("[data-key]")]).find(node => node.dataset.key === key);
   if (again) { again.focus({preventScroll: true}); if (again instanceof HTMLInputElement) again.select(); }
 }
 window.renderInitialMaterials = renderInitialMaterials;
 // 這一塊裡最後拿到焦點的那一格（門窗尺寸送出、切完牆後放回焦點用）。
 let lastSizeFocus;
 document.addEventListener("focusin", event => {
-  if (byId("initial-materials")?.contains(event.target)) lastSizeFocus = event.target.dataset?.key;
+  if (boxes().some(item => item.contains(event.target))) lastSizeFocus = event.target.dataset?.key;
 });
 // 牆面圖（opening_elevation.js）用的門窗：畫面座標（離左、離地、寬、高，公尺）、選取與搬動都走這裡同一條路。
 window.initialOpenings = {
@@ -556,17 +554,18 @@ window.initialOpenings = {
   picked: () => { forgetOtherScheme(); return openingPicked; },
   minSide: () => cuts().cutSpec().min_side_m,
   setWall(wall) { showWall(wall); renderInitialMaterials(); },
-  // 在牆面圖上點了一個：右欄的門窗那一列跟著打開（Astra 審 #1498 第 9 條：從「牆面」直接進來時右欄是收著的）。
+  // 在牆面圖上點了一個：右欄換到「門窗」那一頁（Astra 審 #1498 第 9 條：從「牆面」直接進來時右欄要跟著到門窗）。
   select(wall, id) {
     showWall(wall); openingPicked = id ? {wall, id, owner: openedId} : null;
-    if (id) opened = "openings";
+    if (id) window.showSetupTab?.("openings");
     renderInitialMaterials();
   },
   move: (wall, id, place, keepSize = false) => action(() => moveOpening(wall, id, place, keepSize)),
 };
-// 3D 圖上點一面（room3d.js 送來）：那一面的那一列框起來；點空白就放掉。
+// 3D 圖上點一面（room3d.js 送來）：右欄換到「材質」那一頁、那一面的那一列框起來；點空白就放掉。
 window.addEventListener("room3d-face", (event) => {
   picked = event.detail;
+  if (picked) window.showSetupTab?.("materials");
   renderInitialMaterials();
   if (picked) document.querySelector(`#initial-materials .initial-row[data-group="${picked}"]`)?.scrollIntoView({block: "nearest"});
 });

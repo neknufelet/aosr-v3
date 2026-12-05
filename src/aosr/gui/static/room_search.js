@@ -411,9 +411,11 @@ async function start() {
   const budget = Number(byId("room-search-budget").value);
   if (!Number.isInteger(budget) || budget < 1) { say("「最多幾題」要是 1 以上的整數", "notice"); byId("room-search-budget").focus(); return; }
   const range = roomRangeBody();
+  const custom = window.customRanges?.();  // 自訂模式（custom_mode.js）開著才有：照自己填的四個範圍搜，不照模式表
   const started = await storeThen(press, async (stored) => {
     await refreshAfterSave(stored.message);
-    return api(`/api/search-jobs/schemes/${encodeURIComponent(stored.id)}/room-search`, "POST", {room_range: range, budget});
+    return api(`/api/search-jobs/schemes/${encodeURIComponent(stored.id)}/room-search`, "POST",
+               {room_range: range, budget, ...(custom ? {custom_ranges: custom} : {})});
   });
   if (!started) return;
   say(`已開始搜房型（最多 ${budget} 題，${eta(budget)}）`);

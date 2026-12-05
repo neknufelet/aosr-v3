@@ -78,7 +78,7 @@ function bind(svg, host) {
 
   function select(id) {
     if (id && !host.editable(id)) id = null;
-    if (id === picked) return;
+    if (id === picked) { if (id) window.showSetupTab?.("furniture"); return; }  // 點已選著的那一件：右欄在別頁時也換回「家具」
     picked = id;
     decorate();
     host.selected(picked);
@@ -314,7 +314,8 @@ window.addEventListener("DOMContentLoaded", () => {
         input.dispatchEvent(new Event("change", {bubbles: true}));
       }
     },
-    selected: showPicked,
+    // 圖上點了一件：右欄換到「家具」那一頁，底下露它的數字（老闆 12-05：點圖上的東西右邊就到那一項）。
+    selected(id) { showPicked(id); if (id) window.showSetupTab?.("furniture"); },
   });
   // 右欄上面一排是已經擺了的家具（圖畫不出來時也點得到，數字格才補得回來），選中那一件按下去的樣子，底下只露它的數字。
   function showPicked(id) {
