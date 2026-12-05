@@ -13,7 +13,7 @@ from aosr.gui.scheme_archive import (ArchivePackage, IDENTITY, PACKAGE_DELETING_
 
 
 # 救回到一半被砍的包（清單記著 restoring）：不給刪，再按一次那一包的「救回」就會把剩下的搬回來（第 1 組 2-12；丙丁 Fable L2）。
-RESTORE_UNFINISHED_TEXT = "這一包救回沒做完，不能刪；先按這一包的「救回」把剩下的搬回來，沒有刪任何檔案"
+RESTORE_UNFINISHED_TEXT = "這一包救回沒做完，不能刪；先按這一包的「救回」把剩下的救回來，沒有刪任何檔案"
 
 
 class DeleteConflict(ValueError):
@@ -69,7 +69,7 @@ def _delete_entries(entries: list[Path], marker: Path, label: str, *, fresh_mark
         removed = "、".join(str(path.relative_to(base)) for path in deleted) or "無"
         remaining = [str(path.relative_to(base)) for path in [*entries, marker] if _present(path)]
         raise OSError(f"刪除未完成：已刪 {len(deleted)} 項，還剩 {len(remaining)} 項；"
-                      f"已刪：{removed}；未刪：{'、'.join(remaining) or marker.name}。{label}還列在封存區，可以再刪；請助理檢查") from exc
+                      f"已刪：{removed}；未刪：{'、'.join(remaining) or marker.name}。{label}還列在「救回刪掉的」裡，可以再刪；請助理檢查") from exc
 
 
 def _sync_folder(folder: Path) -> None:
@@ -118,7 +118,7 @@ def _mark_deleting(deleting: Path) -> Path | None:
 def _safe_parents(root: Path, folders: list[Path]) -> None:
     for folder in folders:
         if folder.is_symlink() or not folder.resolve().is_relative_to(root.resolve()):
-            raise DeleteConflict("封存資料夾位置不安全，不能刪除；沒有刪任何檔案，請助理檢查")
+            raise DeleteConflict("放刪掉方案的資料夾位置不安全，不能刪除；沒有刪任何檔案，請助理檢查")
 
 
 class ArchiveDelete:
@@ -133,11 +133,11 @@ class ArchiveDelete:
 
     def _package(self, package_id: str) -> tuple[Path, ArchivePackage, list[Path]]:
         if not IDENTITY.fullmatch(package_id):
-            raise FileNotFoundError("封存包找不到")
+            raise FileNotFoundError("刪掉的方案找不到")
         self._safe_root()
         folder = self.archive.packages_dir / package_id
         if not _present(folder):
-            raise FileNotFoundError("封存包找不到")
+            raise FileNotFoundError("刪掉的方案找不到")
         _safe_parents(self.root, [self.root, self.archive.packages_dir, folder])
         if not folder.is_dir():
             raise DeleteConflict("這一包不是資料夾，不能刪除；沒有刪任何檔案，請助理檢查")
@@ -150,7 +150,7 @@ class ArchiveDelete:
         if package.status == "restoring":
             raise DeleteConflict(RESTORE_UNFINISHED_TEXT)
         if package.status != "complete":
-            raise DeleteConflict("這一包封存沒做完，不能刪；請助理檢查，沒有刪任何檔案")
+            raise DeleteConflict("這一包刪掉時沒做完，不能刪；請助理檢查，沒有刪任何檔案")
         entries = self._package_entries(folder, package)
         try:
             self.archive._validate_contents(folder, package, follow_links=False)
@@ -185,7 +185,7 @@ class ArchiveDelete:
                     marker.write_bytes(manifest)
                 except OSError as rewrite:
                     raise OSError("清單已刪、資料夾沒清掉，畫面不會再列這一包；請助理檢查") from rewrite
-                raise OSError("刪除未完成：已刪全部成員，還剩空資料夾；這一包還列在封存區，可以再刪；請助理檢查") from exc
+                raise OSError("刪除未完成：已刪全部成員，還剩空資料夾；這一包還列在「救回刪掉的」裡，可以再刪；請助理檢查") from exc
             try:
                 deleting.unlink()
                 if not any(deleting.parent.iterdir()):
@@ -193,17 +193,17 @@ class ArchiveDelete:
             except OSError:
                 pass  # 這一包已經刪完；留下的標記只對著一個不在的包，不影響清單。
             row = package.summary()
-            return {"message": f"已永久刪除封存的「{package.scheme_id}」（{row['archived_text']} 封存、"
+            return {"message": f"已永久刪除刪掉的「{package.scheme_id}」（{row['archived_text']} 刪掉、"
                                f"{len(package.result_ids)} 筆結果）"}
 
     def result(self, run_id: str, rows: list[dict[str, object]]) -> dict[str, object]:
         with self.jobs._lock:
             if not IDENTITY.fullmatch(run_id):
-                raise FileNotFoundError("封存的結果找不到")
+                raise FileNotFoundError("刪掉的結果找不到")
             self._safe_root()
             marker = self.root / "results" / f"{run_id}.json"
             if not marker.is_file():
-                raise FileNotFoundError("封存的結果找不到")
+                raise FileNotFoundError("刪掉的結果找不到")
             row = next((row for row in rows if row["run_id"] == run_id), {})
             relatives = result_relatives(run_id)
             # 快照、錯誤輸出、紀錄先刪，結果檔是清單依據，最後才刪。
@@ -222,7 +222,7 @@ class ArchiveDelete:
                     deleting.parent.rmdir()
             except OSError:
                 pass  # 空的 deleting 資料夾留著無害，下一次刪除會再清。
-            return {"message": f"已永久刪除舊的單筆封存「{row.get('scheme_id', run_id)}」"
+            return {"message": f"已永久刪除舊的單筆「{row.get('scheme_id', run_id)}」"
                                f"（{row.get('finished_text', '讀不出')} 算完）"}
 
     def listing(self, results: list[dict[str, object]]) -> dict[str, object]:
@@ -273,7 +273,7 @@ class ArchiveDelete:
             package = self.archive._load(str(row["package_id"]))
             if any(not _present(folder / path) for path in package.paths):
                 row["restore_available"] = False
-                row["status_text"] = "這一包缺少檔案，不能搬回；可以按永久刪除，或請助理檢查"
+                row["status_text"] = "這一包缺少檔案，不能救回；可以按永久刪除，或請助理檢查"
         except (OSError, ValueError):
             row["size_text"] = "大小讀不出"
             return None
@@ -295,11 +295,11 @@ class ArchiveDelete:
                         skipped.append({"kind": kind, "id": identity, "reason": _error_message(exc)})
                     except OSError as exc:
                         failed.append({"kind": kind, "id": identity, "reason": _error_message(exc)})
-        message = f"已永久刪除 {len(deleted_packages)} 包封存方案、{len(deleted_results)} 筆舊的單筆封存。"
+        message = f"已永久刪除 {len(deleted_packages)} 包刪掉的方案、{len(deleted_results)} 筆舊的單筆。"
         # 救回沒做完的不用找助理：照白話叫人按那一包的「救回」；其餘跳過與失敗照舊請助理檢查。
         waiting = sum(row["reason"] == RESTORE_UNFINISHED_TEXT for row in skipped)
         if waiting:
-            message += f"\n有 {waiting} 包救回沒做完、沒有刪：先按那一包的「救回」把剩下的搬回來。"
+            message += f"\n有 {waiting} 包救回沒做完、沒有刪：先按那一包的「救回」把剩下的救回來。"
         if len(skipped) > waiting or failed:
             message += f"\n跳過 {len(skipped) - waiting} 筆，刪除失敗 {len(failed)} 筆；請助理檢查。"
         return {"deleted_packages": deleted_packages, "deleted_results": deleted_results,
@@ -332,9 +332,9 @@ def _row_size(row: dict[str, object], paths: list[Path]) -> int | None:
 
 def _error_message(exc: ValueError | OSError) -> str:
     if isinstance(exc, FileNotFoundError) and exc.errno is not None:
-        return "封存項目已經不在"
+        return "這一項已經不在"
     if isinstance(exc, OSError) and exc.errno is not None:
-        return "刪除未完成，封存項目仍保留；請助理檢查資料夾權限後再刪"
+        return "刪除未完成，這一項還留在「救回刪掉的」裡；請助理檢查資料夾權限後再刪"
     return str(exc)
 
 

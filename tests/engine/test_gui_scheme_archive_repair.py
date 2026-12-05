@@ -407,11 +407,11 @@ def test_deleting_a_half_restored_package_says_press_restore_again(
             patch.setattr(Path, "replace", interrupt)
             with pytest.raises(Interrupted):
                 SchemeArchive(JobManager(tmp_path, (), "a" * 40, tmp_path / "unused")).restore(package_id)
-        words = "這一包救回沒做完，不能刪；先按這一包的「救回」把剩下的搬回來，沒有刪任何檔案"
+        words = "這一包救回沒做完，不能刪；先按這一包的「救回」把剩下的救回來，沒有刪任何檔案"
         deleted = client.post(f"/api/archive/packages/{package_id}/delete", json={})
         assert (deleted.status_code, deleted.json()) == (409, {"error": words})
         cleared = client.post("/api/archive/clear", json={"package_ids": [package_id], "run_ids": []})
         assert cleared.status_code == 200, cleared.text
         assert cleared.json()["skipped"] == [{"kind": "package", "id": package_id, "reason": words}]
-        assert cleared.json()["message"] == ("已永久刪除 0 包封存方案、0 筆舊的單筆封存。\n"
-                                             "有 1 包救回沒做完、沒有刪：先按那一包的「救回」把剩下的搬回來。")
+        assert cleared.json()["message"] == ("已永久刪除 0 包刪掉的方案、0 筆舊的單筆。\n"
+                                             "有 1 包救回沒做完、沒有刪：先按那一包的「救回」把剩下的救回來。")

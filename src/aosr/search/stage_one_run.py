@@ -94,9 +94,10 @@ class _StageOneRunner(_Runner):
                 plan = layout.plan_from_unit(proposal.params, chosen, project)
                 # 房間尺寸換了，門窗跟著挪、空出來的地方補回那一面的初始材質（老闆 12-04：第一階段用自己的牆）；
                 # 門窗照原大小放不進去就是這一題不合法，跟其他硬限制一起記。
-                project, short = refit_walls(layout.project_in(project, room, plan, replace_plan=True), project)
-                meters[number] = layout.params_to_meters(params, room, plan=plan,
-                                                         plan_recorded=chosen.room_range is not None and chosen.room_range.plan is not None)
+                plan_searched = chosen.room_range is not None and chosen.room_range.plan is not None
+                project, short = refit_walls(layout.project_in(project, room, plan, replace_plan=True), project,
+                                             plan_searched=plan_searched)
+                meters[number] = layout.params_to_meters(params, room, plan=plan, plan_recorded=plan_searched)
             placement = layout.place(project, self.store.settings.layout, params)
             violations = constraints.check(project, self.store.settings.layout, placement, shell_clearance=False)
             if short > 0:

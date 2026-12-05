@@ -7,8 +7,10 @@
 (() => {
 const NS = "http://www.w3.org/2000/svg";
 const MORE_KEY = "aosr-result-more", TAB_KEY = "aosr-result-tab";
-const TABS = ["response", "low", "reflect", "decay", "seats"];
-const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "response", role: null, path: null};
+const TABS = ["overview", "response", "low", "reflect", "decay", "seats", "unsure", "build"];
+const FIGURE_KEYS = {response: ["low_frequency"], low: ["low_frequency"], reflect: ["reflection", "flutter"],
+  decay: ["reverberation"], seats: ["seats"], unsure: [], build: []};
+const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "overview", wantBuild: false, role: null, path: null};
 const room = {yaw: -2.35, pitch: 0.55, drag: null};
 const byId = (id) => document.getElementById(id);
 const ink = () => css("--ink", "#e4e5e7"), soft = () => css("--soft", "#a0a7ad");
@@ -67,7 +69,9 @@ function figureCard(figure, before) {
 }
 function drawFigures() {
   const summary = first.view.summary, before = first.baseline?.summary;
-  byId("result-figures").replaceChildren(...summary.figures.map((figure) =>
+  const figures = first.tab === "overview" ? summary.figures
+    : summary.figures.filter((figure) => FIGURE_KEYS[first.tab]?.includes(figure.key));
+  byId("result-figures").replaceChildren(...figures.map((figure) =>
     figureCard(figure, before?.figures.find((item) => item.key === figure.key))), byId("baseline-box"));
   byId("result-headline").textContent = summary.issues_text;
   // 第一層只報一個數，跟點開後的標題同一個（#1425 上線後看到「5 個數字」和「10 處」並存）。
@@ -226,6 +230,18 @@ const sameAxis = (a, b) => a.length === b.length && a.every((value, at) => value
 // 頻率軸刻度照設計稿（20、50、100、200、500、1k…）；只留資料範圍裡的。
 const TICKS = [20, 30, 40, 50, 60, 80, 100, 150, 200, 300, 500, 1000, 2000, 5000, 10000, 20000];
 const tickText = (value) => value == null ? "" : value >= 1000 ? `${value / 1000}k` : String(value);
+// 圖寬跟著它那一格：建立時量一次，之後視窗縮放（左圖右欄下左邊變窄）再照格子寬重畫，不跨進右欄。
+// 沒有下限：手機上格子比 320 px 窄時圖也跟著窄，不撐出格子；量不到寬（藏起來）先用 760，顯示後再重算。
+const chartWidth = (box) => Math.min(box.clientWidth || 760, 900);
+if (typeof ResizeObserver !== "undefined") {
+  const pane = document.getElementById("rs-pane");
+  if (pane) new ResizeObserver(() => {
+    for (const made of first.charts) {
+      const box = made.root.parentElement;
+      if (box && chartWidth(box) !== made.width) made.setSize({width: chartWidth(box), height: made.height});
+    }
+  }).observe(pane);
+}
 function chart(target, lines, height = 320, spread = null) {
   const shown = lines.filter(Boolean);
   if (!shown.length || typeof uPlot === "undefined") return;
@@ -245,7 +261,7 @@ function chart(target, lines, height = 320, spread = null) {
     series.push({label: line.label, stroke: line.stroke, width: line.width ?? 1.5, dash: line.dash});
     data.push(line.y);
   }
-  first.charts.push(new uPlot({width: Math.max(320, Math.min(target.clientWidth || 760, 900)), height, legend: {show: false},
+  first.charts.push(new uPlot({width: chartWidth(target), height, legend: {show: false},
     scales: {x: {time: false, distr: 3, range: (u, min, max) => [min, max]}}, bands,
     axes: [{...AXIS(), space: 30, splits: (u) => {
       const [low, high] = [u.scales.x.min, u.scales.x.max], inside = TICKS.filter((value) => value >= low && value <= high);
@@ -396,23 +412,52 @@ function paneDecay(pane) {
   pane.append(element("p", "rs-cap", `殘響 T20 · 各頻帶（秒）· 橫線＝本方案、淡框＝目標`), plot, moreLink("reverb-section", "逐帶表"));
 }
 
-const PANES = {response: paneResponse, low: paneLow, reflect: paneReflect, decay: paneDecay, seats: paneSeats};
+const PANES = {overview: paneResponse, response: paneResponse, low: paneLow, reflect: paneReflect,
+  decay: paneDecay, seats: paneSeats, unsure: paneResponse};
 function drawPane() {
   for (const made of first.charts) made.destroy();
   first.charts = [];
   const pane = byId("rs-pane");
   pane.replaceChildren();
   pane.dataset.pane = first.tab;
-  for (const tab of document.querySelectorAll("#result-data [data-tab]"))
+  byId("result-data").hidden = first.tab === "build";
+  for (const tab of document.querySelectorAll("#result-tabs [data-tab]"))
     tab.setAttribute("aria-selected", String(tab.dataset.tab === first.tab));
-  PANES[first.tab](pane);
+  if (first.tab !== "build") PANES[first.tab](pane);
+}
+function syncTabVisibility() {
+  const build = Boolean(first.zones?.build);
+  byId("unsure-section").hidden = first.tab === "overview";
+  byId("build-block").hidden = !build || first.tab !== "build";
+  byId("result-data").hidden = first.tab === "build";
+  document.querySelector(".rs-grid").hidden = !document.querySelector("#result-figures .rs-figure");
+  document.querySelector('#result-tabs [data-tab="build"]').hidden = !build;
+}
+function selectTab(tab) {
+  first.tab = tab === "build" && !first.zones?.build ? "overview" : tab;
+  first.wantBuild = false;
+  remember(TAB_KEY, first.tab);
+  drawFigures(); drawBaseline(); drawPane(); syncTabVisibility();
+}
+// 記得的是「施工」：附表還沒到（或讀不到）先看總覽，不留一個空白的施工頁；附表到了有施工表再回施工，沒有就改記總覽。
+function fallBackWithoutBuild() {
+  const build = Boolean(first.zones?.build);
+  if (first.wantBuild && build) first.tab = "build";
+  if (first.tab === "build" && !build) {
+    first.tab = "overview";
+    first.wantBuild = !first.zones;
+    if (first.zones) remember(TAB_KEY, first.tab);
+  } else {
+    if (first.wantBuild && first.zones) remember(TAB_KEY, first.tab);
+    first.wantBuild = false;
+  }
 }
 
 // 原牆那一格：算好了講一次怎麼讀（每一格「原牆 → 改後」、頻響虛線＝原牆）；在算或正要自己開就只寫「原牆計算中」；
 // 開不了（舊版程式算的、原牆推不出來、沒算成已到次數、伺服器要重開、算好卻讀不到）照那一句講原因。沒有按鈕。
 function drawBaseline() {
   const zones = first.zones, box = byId("baseline-box");
-  const show = Boolean(zones?.zoned) && zones.state !== "same";
+  const show = first.tab === "overview" && Boolean(zones?.zoned) && zones.state !== "same";
   box.hidden = !show;
   box.dataset.state = zones?.state ?? "";
   if (!show) return;
@@ -444,29 +489,31 @@ async function loadBaseline() {
 // results.js 讀到結果時叫（view）；zone_result.js 每次讀到分區附表時叫（zones）。
 window.drawFirstLayer = (view) => {
   first.view = view;
+  fallBackWithoutBuild();
   drawOverview(); drawFigures(); drawUnsure(); drawBuild(); drawRoom(); drawPane();
   if (first.zones) { drawBaseline(); loadBaseline(); }  // 附表比結果先到時，原牆那一格在這裡補畫
+  syncTabVisibility();
 };
 window.drawFirstLayerBaseline = () => { if (first.view) drawBaseline(); };
 window.drawFirstLayerZones = (zones) => {
   first.zones = zones;
   if (!first.view) return;
+  const shown = first.tab;
+  fallBackWithoutBuild();
   drawOverview(); drawFigures(); drawBuild(); drawRoom(); drawBaseline(); loadBaseline();
+  if (first.tab !== shown) drawPane();  // 附表到了只有換了分頁才重畫左圖：不把正在看（放大過）的圖洗掉
+  syncTabVisibility();
 };
 window.addEventListener("DOMContentLoaded", () => {
   showMore(remembered(MORE_KEY, "closed") === "open");
-  const tab = remembered(TAB_KEY, "response");
-  first.tab = TABS.includes(tab) ? tab : "response";
-  for (const button of document.querySelectorAll("#result-data [data-tab]"))
-    button.onclick = () => { first.tab = button.dataset.tab; remember(TAB_KEY, first.tab); drawPane(); };
+  const tab = remembered(TAB_KEY, "overview");
+  first.tab = TABS.includes(tab) ? tab : "overview";
+  for (const button of document.querySelectorAll("#result-tabs [data-tab]"))
+    button.onclick = () => selectTab(button.dataset.tab);
   byId("result-more-open").onclick = () => goMore("result-more");
   byId("result-more-close").onclick = () => { showMore(false); byId("result-first").scrollIntoView({block: "start"}); };
   byId("build-more").onclick = () => goMore("zone-result");
-  byId("unsure-button").onclick = () => {
-    const side = byId("unsure-section");
-    side.scrollIntoView({block: "nearest"});
-    side.classList.remove("rs-flash"); void side.offsetWidth; side.classList.add("rs-flash");
-  };
+  byId("unsure-button").onclick = () => selectTab("unsure");
   byId("export-build").onclick = exportBuild;
   dragRoom(byId("result-room"));
 });
