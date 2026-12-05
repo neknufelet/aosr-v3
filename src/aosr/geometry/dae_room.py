@@ -31,6 +31,8 @@ _NS = "{http://www.collada.org/2005/11/COLLADASchema}"
 SHELL_NAME = "ROOM"
 SOLID_PREFIX = "TREAT"
 UNREAD_PREFIX = "REF"
+MAX_DEPTH = 64          # 群組、元件最多包幾層（正常的房間模型十層以內）
+MAX_NODES = 200_000     # 一份檔最多走幾個節點（含元件展開）
 Matrix = NDArray[np.float64]
 
 
@@ -96,10 +98,9 @@ class _Reader:
         swap = np.eye(4)
         if up.strip() == "Y_UP":
             swap[:3, :3] = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]
-        elif up.strip() == "X_UP":
-            swap[:3, :3] = [[0, -1, 0], [1, 0, 0], [0, 0, 1]]
         self.world = np.diag([metre, metre, metre, 1.0]) @ swap
         self.scene = _Scene()
+        self.visits = 0  # 走過幾個節點：元件一層包一層、互相參照時不會跑到天荒地老（Fable 審第 3 條）
 
     def material_names(self, instance: ElementTree.Element) -> dict[str, str]:
         """``instance_geometry`` 裡材質代號 → 材質名（材料圖層）。"""
@@ -159,13 +160,17 @@ class _Reader:
             at += size * stride
         return out
 
-    def walk(self, node: ElementTree.Element, matrix: Matrix, role: str | None, label: str) -> None:
+    def walk(self, node: ElementTree.Element, matrix: Matrix, role: str | None, label: str, depth: int = 0) -> None:
         """往下走一個節點：照最近那一層群組的名字決定外殼、造型、不讀；元件照定義的名字當喇叭、座位。"""
+        self.visits += 1
+        if depth > MAX_DEPTH or self.visits > MAX_NODES:
+            raise DaeRoomError("這份 .dae 的群組、元件一層包一層太多（或互相包住），請在 SketchUp 炸開多餘的巢狀後重新匯出")
         name = node.get("name") or node.get("id") or ""
         if name == SHELL_NAME:
             role, label = "shell", name
         elif name.startswith(SOLID_PREFIX):
-            role, label = "solid", name
+            # 同名的兩塊（SketchUp 複製一份群組名字不變）各算一塊，不併成一塊（Fable 審）。
+            role, label = "solid", f"{name}\x00{len(self.scene.solids)}"
         elif name.startswith(UNREAD_PREFIX):
             return
         matrix = matrix @ _transform(node)
@@ -183,11 +188,11 @@ class _Reader:
         for instance in node.findall(_tag("instance_node")):
             target = self.ids.get((instance.get("url") or "").lstrip("#"))
             if target is not None:
-                self.component(target, matrix, role, label)
+                self.component(target, matrix, role, label, depth + 1)
         for child in node.findall(_tag("node")):
-            self.walk(child, matrix, role, label)
+            self.walk(child, matrix, role, label, depth + 1)
 
-    def component(self, definition: ElementTree.Element, matrix: Matrix, role: str | None, label: str) -> None:
+    def component(self, definition: ElementTree.Element, matrix: Matrix, role: str | None, label: str, depth: int) -> None:
         name = definition.get("name") or definition.get("id") or ""
         for kinds, into in ((SPEAKER_KINDS, self.scene.speakers), (SEAT_KINDS, self.scene.seats)):
             kind = next((k for k in kinds if name == k or name.startswith(f"{k}_")), None)
@@ -205,7 +210,7 @@ class _Reader:
             self.scene.unreadable.append(f"認不出種類的元件「{name}」（元件名要用 "
                                          f"{'、'.join((*SPEAKER_KINDS, *SEAT_KINDS))} 開頭）")
             return
-        self.walk(definition, matrix, role, label)
+        self.walk(definition, matrix, role, label, depth)
 
 
 def read_dae_room(path: Path, max_file_bytes: int, weld_m: float) -> RoomShell:
@@ -221,22 +226,39 @@ def read_dae_room(path: Path, max_file_bytes: int, weld_m: float) -> RoomShell:
         raise DaeRoomError("讀不出這份檔，請確認是 SketchUp 匯出的 COLLADA（.dae）檔") from exc
     if root.tag != _tag("COLLADA"):
         raise DaeRoomError("讀不出這份檔，請確認是 SketchUp 匯出的 COLLADA（.dae）檔")
-    reader = _Reader(root)
+    try:
+        reader = _Reader(root)
+    except ValueError as exc:
+        raise DaeRoomError("這份 .dae 的檔頭單位讀不出來，請在 SketchUp 重新匯出") from exc
     scene_link = root.find(f"{_tag('scene')}/{_tag('instance_visual_scene')}")
     scene = reader.ids.get((scene_link.get("url") or "").lstrip("#")) if scene_link is not None else None
     if scene is None:
         raise DaeRoomError("這份 .dae 裡沒有場景，請在 SketchUp 重新匯出")
-    for node in scene.findall(_tag("node")):
-        reader.walk(node, np.eye(4), None, "")
+    try:
+        for node in scene.findall(_tag("node")):
+            reader.walk(node, np.eye(4), None, "")
+    except (ValueError, IndexError, KeyError, RecursionError) as exc:
+        if isinstance(exc, DaeRoomError):
+            raise
+        # 數字欄寫壞、面指到不存在的頂點：整份讀不了，講白話（不把英文原文接進句子）。
+        raise DaeRoomError("這份 .dae 裡的面資料壞了（數字讀不出來或指到不存在的點），請在 SketchUp 重新匯出") from exc
     found = reader.scene
-    shell = assemble([_piece(found.shell, layer) for layer in sorted({layer for _, layer in found.shell})], True, weld_m)
-    solids = tuple(Solid(label, assemble([_piece(faces, layer) for layer in sorted({layer for _, layer in faces})], False, weld_m))
-                   for label, faces in found.solids.items())
+    shell = assemble(_pieces(found.shell), True, weld_m)
+    solids = tuple(Solid(label.split("\x00")[0], assemble(_pieces(faces), False, weld_m)) for label, faces in found.solids.items())
     return RoomShell("m", shell, solids, tuple(found.speakers), tuple(found.seats),
                      tuple(dict.fromkeys(found.skipped)), tuple(found.unreadable))
 
 
-def _piece(faces: list[tuple[Polygon, str]], layer: str) -> Piece:
-    """同一個材質的面合成一份（多邊形照它自己繞的方向；零面積的面不收）。"""
-    kept = tuple(polygon for polygon, own in faces if own == layer and any(abs(v) > 0.0 for v in newell_normal(polygon)))
-    return ((), kept, layer)
+def _pieces(faces: list[tuple[Polygon, str]]) -> list[Piece]:
+    """照材質分成幾份（多邊形照它自己繞的方向；零面積的面不收）。
+    同一個面出現兩次（SketchUp 勾了「匯出雙面」，正反各一份）只留一份，有塗材質的那一份優先（Fable 審第 2 條）：
+    不然外殼每條邊接四個面、檢查說「沒有封起來」，看不出是匯出選項的事。"""
+    kept: dict[frozenset[tuple[float, ...]], tuple[Polygon, str]] = {}
+    for polygon, layer in faces:
+        if not any(abs(value) > 0.0 for value in newell_normal(polygon)):
+            continue
+        key = frozenset(tuple(round(value, 6) for value in point) for point in polygon)
+        if key not in kept or (layer and not kept[key][1]):
+            kept[key] = (polygon, layer)
+    layers = sorted({layer for _, layer in kept.values()})
+    return [((), tuple(polygon for polygon, own in kept.values() if own == layer), layer) for layer in layers]

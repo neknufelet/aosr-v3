@@ -64,7 +64,7 @@ def _placed(name: str, definition: str, at: Point, facing_deg: float) -> str:
             f'<instance_node url="#{definition}"/></node>')
 
 
-def _sketchup_dae(path: Path) -> Path:
+def _sketchup_dae(path: Path, *, two_sided: bool = False, twin_cloud: bool = False) -> Path:
     lx, ly, lz = 5.0, 4.0, 2.8
     walls = _box_faces((0.0, 0.0, 0.0), (lx, ly, lz))
     # 後牆（y = ly）中間切一塊 2 × 1.2 公尺的吸音區：後牆那一面換成吸音區＋外圍一圈（同一個多邊形清單裡的四塊）。
@@ -77,6 +77,8 @@ def _sketchup_dae(path: Path) -> Path:
     inward = [tuple(reversed(face)) if index != 4 else face for index, face in enumerate(walls) if index != 3]
     shell = [(face, "mf" if index == 0 else "mc" if index == 1 else "mw") for index, face in enumerate(inward)]
     shell += [(tuple(reversed(face)), "mw") for face in frame] + [(tuple(reversed(zone)), "mz")]
+    if two_sided:  # SketchUp 勾了「匯出雙面」：每一個面正反各一份，背面那一份沒塗材質
+        shell += [(tuple(reversed(face)), "none") for face, _ in shell]
     cloud = [(face, "mk") for face in _box_faces((1.9, 1.4, 2.45), (3.1, 2.6, 2.5))]
     stray = [(face, "mw") for face in _box_faces((0.2, 0.2, 0.0), (0.4, 0.4, 0.2))]
     marker = _geometry("mark", [(face, "mg") for face in _box_faces((-0.1, -0.1, -0.1), (0.1, 0.1, 0.1))])
@@ -93,6 +95,7 @@ def _sketchup_dae(path: Path) -> Path:
 <library_visual_scenes><visual_scene id="scene"><node name="SketchUp">
 <node name="ROOM">{_bind("room", {"mw": "w-id", "mf": "f-id", "mc": "c-id", "mz": "z-id"})}</node>
 <node name="TREAT_天雲1">{_bind("cloud", {"mk": "k-id"})}</node>
+{'<node name="TREAT_天雲1"><translate>0 0 -20</translate>' + _bind("cloud", {"mk": "k-id"}) + "</node>" if twin_cloud else ""}
 {_placed("speaker L", "SPK_BOOKSHELF", (1.6, 0.6, 1.1), -24.0)}
 {_placed("speaker R", "SPK_BOOKSHELF", (3.4, 0.6, 1.1), 24.0)}
 {_placed("seat", "SEAT_MAIN", (2.5, 2.6, 1.2), 180.0)}
@@ -150,3 +153,26 @@ def test_uploading_a_dae_on_the_room_model_page_checks_it_like_a_rhino_file(tmp_
         assert [layer["name"] for layer in body["layers"]] == ["Ceiling_石膏板", "Cloud_木板", "Floor_木地板", "Wall_乳膠漆", "Wall_吸音區A"]
         assert body["speakers"] == 2
         assert (tmp_path / "data" / "room-models" / str(body["id"]) / "model.dae").is_file()
+
+
+def test_two_sided_export_and_copied_groups_still_read_right(settings, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    """Fable 審：勾了「匯出雙面」（每一面正反各一份、背面沒材質）只留有材質的那一份，外殼照樣封閉、體積不加倍；
+    複製一份同名的 TREAT 群組（往下 20 英吋）是兩塊造型，不併成一塊。"""
+    room = read_dae_room(_sketchup_dae(tmp_path / "room.dae", two_sided=True, twin_cloud=True), settings.max_file_bytes,
+                         settings.weld_m)
+    report = check_room_shell(room, settings)
+    assert report.ok, report.problems
+    assert math.isclose(signed_volume(room.shell), -5.0 * 4.0 * 2.8, rel_tol=1e-9)
+    assert "" not in {t.layer for t in room.shell}
+    assert [solid.name for solid in room.solids] == ["TREAT_天雲1", "TREAT_天雲1"]
+    assert all(math.isclose(signed_volume(solid.triangles), 0.072, rel_tol=1e-6) for solid in room.solids)
+
+
+def test_broken_face_data_is_refused_in_plain_words(settings, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    """面指到不存在的頂點、數字欄寫了字：講白話擋下（修前是英文錯誤或伺服器出錯）。"""
+    good = _sketchup_dae(tmp_path / "room.dae").read_text(encoding="utf-8")
+    for name, text in (("index.dae", good.replace("<p>0 ", "<p>99999 ", 1)), ("word.dae", good.replace("<vcount>4 ", "<vcount>四 ", 1))):
+        path = tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(DaeRoomError, match="面資料壞了"):
+            read_dae_room(path, settings.max_file_bytes, settings.weld_m)
