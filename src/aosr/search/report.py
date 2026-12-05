@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from aosr.config.precision_contracts import default_precision_contracts_path
 from aosr.config.quality_targets import QualityPurpose, QualityTargets, load_quality_targets
 from aosr.reporting.compare import compare_results, comparison_problems
+from aosr.reporting.evaluation import stage_one_scoped_categories
 from aosr.reporting.result import PurposeSettings, SchemeResult
 from aosr.reporting.low_frequency_display import low_frequency_response_lines
 from aosr.scoring.contract import QualityCategory
@@ -23,6 +24,7 @@ from aosr.reporting.display import (
 )
 from aosr.scoring.ranking_models import CandidateStatus, RankingHeader, RankingResult
 from aosr.scoring.recommendation import NotFinalReason, RecommendationStatus, ReviewStatus
+from aosr.scoring.stage_one_score import stage_one_settings_from_section
 from aosr.search.layout_settings import Box, Span
 from aosr.search.outer_status import conclusion_message
 from aosr.search.report_calibration import CalibrationProgress, calibration_lines, calibration_progress
@@ -106,6 +108,8 @@ class QualityReport(_FrozenModel):
     original: CandidateQuality
     best: CandidateQuality
     calibration: CalibrationProgress | None = None
+    # 品質段寫明第一名是搜尋第一名、幾號，免得讀者把搜尋第一名跟細算第一名當同一個。
+    best_label: str = "第一名"
 
 
 class RestrictionsReport(_FrozenModel):
@@ -183,11 +187,53 @@ def _candidate_quality(result: SchemeResult, ranking: RankingResult,
     )
 
 
+def _stage_one_settings_changed(registry: QualityTargets, store: SearchStore) -> bool:
+    """存下的評估裡，讀第一階段那一段設定的那幾類，指紋跟現在登記簿不同就是設定改過。
+
+    用途指紋刻意不收第一階段那一段（``QualityTargets.fingerprint`` 排除它），只比用途指紋會漏掉那一段的權重改動；
+    類別名沿用 ``reporting.evaluation.stage_one_scoped_categories``，跟明細讀回與結果清單同一份。
+    原方案有讀得回的存下評估就只比它；原方案沒有可比資料（被擋就沒有結果檔、或讀不回）時，
+    接著看搜尋冠軍與細算第一名的存下評估；全部都讀不回才不下判斷（照主線原本的流程走，主線的字由別處負責）。
+    第一階段那一段讀不出來就不比。
+    """
+    scoped = stage_one_scoped_categories()
+    try:
+        current = stage_one_settings_from_section(registry.stage_one(store.settings.purpose)).fingerprint
+    except (KeyError, TypeError, ValueError):
+        return False
+    result = _read_result(store.baseline_path)
+    if result is not None:
+        return any(item.category in scoped and item.settings_fingerprint != current
+                   for item in result.candidate.evaluations)
+    for path in _winner_result_paths(store):
+        other = _read_result(path)
+        if other is not None and any(item.category in scoped and item.settings_fingerprint != current
+                                     for item in other.candidate.evaluations):
+            return True
+    return False
+
+
+def _winner_result_paths(store: SearchStore) -> tuple[Path, ...]:
+    """搜尋冠軍與細算第一名的結果檔（原方案沒有可比資料時才看）；狀態或細算帳讀不回就沒有路徑。"""
+    try:
+        status = SearchStatus.model_validate_json(store.status_path.read_bytes())
+    except (OSError, ValueError):
+        return ()
+    paths: list[Path] = [] if status.best_trial is None else [store.candidate_path(status.best_trial)]
+    try:
+        refined = scored_refinements(read_refinement_rows(store))
+    except (OSError, ValueError):
+        refined = ()
+    if refined:
+        paths.append(store.refine_result_path(refined[0].trial_number))
+    return tuple(paths)
+
+
 def _same_settings(registry: QualityTargets, store: SearchStore) -> bool:
     purpose = registry.purpose(store.settings.purpose)
     found = PurposeSettings(purpose=purpose.name, fingerprint=purpose.fingerprint,
                             content=purpose.canonical())
-    return found == store.identity.purpose_settings
+    return found == store.identity.purpose_settings and not _stage_one_settings_changed(registry, store)
 
 
 def _named(text: str, original: SchemeResult | None, best: SchemeResult | None) -> str:
@@ -199,7 +245,8 @@ def _named(text: str, original: SchemeResult | None, best: SchemeResult | None) 
 
 
 def _quality(store: SearchStore, status: SearchStatus, original: SchemeResult | None,
-             best: SchemeResult | None, registry: QualityTargets, run_date: date) -> QualityReport:
+             best: SchemeResult | None, registry: QualityTargets, run_date: date,
+             best_label: str = "第一名") -> QualityReport:
     original_info = CandidateQuality(message=(BASELINE_BLOCKED_TEXT if status.baseline_outcome == BASELINE_BLOCKED
                                              else "原方案結果檔讀不回" if original is None else "原方案結果已讀回"))
     best_info = CandidateQuality(message=("沒有第一名：沒有任何候選拿到分數" if status.best_trial is None
@@ -216,7 +263,7 @@ def _quality(store: SearchStore, status: SearchStatus, original: SchemeResult | 
     except ValueError:
         progress = None
     quality = QualityReport(message="列出排名層現有欄位作為依據，尚未判定合格", calibration=progress,
-                            original=original_info, best=best_info)
+                            original=original_info, best=best_info, best_label=best_label)
     try:
         same = _same_settings(registry, store)
     except KeyError:
@@ -257,12 +304,15 @@ def build_report(store: SearchStore, *, quality_targets_path: Path, run_date: da
     """只讀當次搜尋；結果缺席不妨礙其餘段落，評分設定不同就不重排。"""
     status = SearchStatus.model_validate_json(store.status_path.read_bytes())
     original = None if status.baseline_outcome == BASELINE_BLOCKED else _read_result(store.baseline_path)
-    best = None if status.best_trial is None else _read_result(store.candidate_path(status.best_trial))
     registry = load_quality_targets(quality_targets_path)
     settings = store.settings
     limits = settings.layout
     rows = read_refinement_rows(store)
     refined = scored_refinements(rows)
+    # 品質段照主線讀搜尋第一名，只多寫一行寫明是搜尋第一名、幾號；不因為有細算帳就換成細算第一名
+    # （細算完以後已經寫好的段落原文不變）。
+    best_label = "搜尋第一名" if status.best_trial is None else f"搜尋第一名（{status.best_trial} 號）"
+    best = None if status.best_trial is None else _read_result(store.candidate_path(status.best_trial))
     furniture_result = _read_result(store.refine_result_path(refined[0].trial_number)) if refined else best
     try:
         same_settings = _same_settings(registry, store)
@@ -276,7 +326,7 @@ def build_report(store: SearchStore, *, quality_targets_path: Path, run_date: da
         ranks=rank_lines(store, status, rows, registry, run_date, _read_result, same_settings=same_settings),
         placement=placement_report(store, status, rows, _read_result,
                                    precision_contracts_path or default_precision_contracts_path()),
-        quality=_quality(store, status, original, best, registry, run_date),
+        quality=_quality(store, status, original, best, registry, run_date, best_label),
         restrictions=RestrictionsReport(**{name: getattr(limits, name) for name in RestrictionsReport.model_fields
                                            if name != "speaker_setup_line"},
             speaker_setup_line=None if store.project.speaker_setup is None else speaker_setup_text(store.project.speaker_setup)),
@@ -366,6 +416,7 @@ def _quality_text(report: QualityReport) -> str:
         acceptance = {"not_checked": "未檢查", "passed": "通過", "failed": "未通過"}
         lines.extend((f"校準狀態：{calibration}；{header.calibration_note}",
                       f"整體驗收：{acceptance[header.overall_acceptance]}；{header.acceptance_note or '沒有附註'}"))
+    lines.append(f"第一名是：{report.best_label}")
     lines.extend(_candidate_text("原方案", report.original))
     lines.extend(_candidate_text("第一名", report.best))
     return "\n".join(lines)
