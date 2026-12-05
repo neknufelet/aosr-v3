@@ -50,6 +50,63 @@ function drawObjects(svg, plan, vertical, x, y, unit, changedKeys, detailTarget)
     svg.append(group);
   }
 }
+const OPPOSITE_WALL = {x0: "xL", xL: "x0", y0: "yL", yL: "y0"};
+const LEFT_WALL = {x0: "y0", xL: "yL", y0: "xL", yL: "x0"};
+// 平面圖四面牆名（前牆／後牆／左側牆／右側牆）：優先看方案平面或伺服器判斷，結果頁／比較頁則由喇叭與主位方向推。
+function frontWallOf(plan) {
+  const fromScheme = typeof scheme === "undefined" ? null : scheme?.scene?.plan?.front_wall;
+  if (fromScheme && OPPOSITE_WALL[fromScheme]) return fromScheme;
+  const fromFacts = typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall;
+  if (fromFacts && OPPOSITE_WALL[fromFacts]) return fromFacts;
+  if (typeof wallNames !== "undefined" && wallNames) {
+    const named = Object.keys(OPPOSITE_WALL).find((wall) => wallNames[wall] === "前牆");
+    if (named) return named;
+  }
+  const primary = (plan.receivers || []).find((item) => item.role === "primary")?.point;
+  const speakers = (plan.speakers || []).map((item) => item.point).filter(Boolean);
+  if (primary && speakers.length) {
+    const mx = speakers.reduce((sum, p) => sum + p.x, 0) / speakers.length;
+    const my = speakers.reduce((sum, p) => sum + p.y, 0) / speakers.length;
+    const dx = mx - primary.x, dy = my - primary.y;
+    if (Math.abs(dx) >= Math.abs(dy) && Math.abs(dx) > 1e-6) return dx < 0 ? "x0" : "xL";
+    if (Math.abs(dy) > 1e-6) return dy < 0 ? "y0" : "yL";
+  }
+  return null;
+}
+function drawWallLabels(svg, range, x, y, unit, plan) {
+  const front = frontWallOf(plan);
+  if (!front) return;
+  const back = OPPOSITE_WALL[front], left = LEFT_WALL[front], right = OPPOSITE_WALL[left];
+  const labels = {[front]: ["前牆", "front"], [back]: ["後牆", "back"],
+    [left]: ["左側牆", "left"], [right]: ["右側牆", "right"]};
+  const midX = (x(range.u[0]) + x(range.u[1])) / 2;
+  const midY = (y(range.v[0]) + y(range.v[1])) / 2;
+  const size = 12 * unit, lineGap = 14 * unit;
+  const place = {
+    x0: {x: x(range.u[0]) - 16 * unit, y: midY, vertical: true},
+    xL: {x: x(range.u[1]) + 16 * unit, y: midY, vertical: true},
+    y0: {x: midX, y: y(range.v[0]) + 20 * unit, vertical: false},
+    yL: {x: midX, y: y(range.v[1]) - 10 * unit, vertical: false},
+  };
+  for (const [wall, [text, role]] of Object.entries(labels)) {
+    const pos = place[wall];
+    const node = svgNode("text", {
+      x: pos.x, y: pos.y, "text-anchor": "middle", "font-size": size,
+      class: "plan-wall-label", "data-wall": wall, "data-wall-role": role, "pointer-events": "none",
+    });
+    if (pos.vertical) {
+      const chars = [...text], top = pos.y - ((chars.length - 1) * lineGap) / 2;
+      chars.forEach((ch, idx) => {
+        const span = svgNode("tspan", {x: pos.x, y: top + idx * lineGap, "dominant-baseline": "central"});
+        span.textContent = ch;
+        node.append(span);
+      });
+    } else {
+      node.textContent = text;
+    }
+    svg.append(node);
+  }
+}
 // 畫框撐到容得下家具、箱體，與跑出房間的點（伺服器列在 outside_keys，#1265）；合法方案沒有那一格，畫框跟以前一樣。
 function drawingRange(range, plan, vertical, markers, outside) {
   const points = [...(plan.furniture || []), ...(plan.cabinets || [])]
@@ -99,6 +156,7 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
       width: (high - low) * scale, height: (range.v[1] - range.v[0]) * scale,
       fill: "none", stroke: "#334b58", "stroke-width": 1.5 * unit}));
   }
+  if (!vertical && !zoomed) drawWallLabels(svg, range, x, y, unit, plan);
   // 01 只看房間：喇叭與座位淡淡畫、按不到，不畫聆聽區那一框（老闆 12-01：喇叭、座位在 02 設）。
   // 圖上是搜房型搜出來的那一間（room_search.js）點就照常的亮度：那是搜出來的擺位，淡到看不見等於沒標（老闆 12-05）；
   // 按不到、不畫那一框照舊（Fable 審 #1685 第 4 條）。

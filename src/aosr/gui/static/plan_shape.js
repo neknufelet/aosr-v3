@@ -3,18 +3,22 @@
 (() => {
 const byId = (id) => document.getElementById(id);
 const ROWS = [
-  ["side_front", "側牆前端內縮"],
-  ["side_back", "側牆後端內縮"],
-  ["front_end", "前角沿前牆"],
-  ["front_side", "前角沿側牆"],
-  ["back_end", "後角沿後牆"],
-  ["back_side", "後角沿側牆"],
+  ["side_front", "側牆・前端內縮"],
+  ["side_back", "側牆・後端內縮"],
+  ["front_end", "前角・沿前牆"],
+  ["front_side", "前角・沿側牆"],
+  ["back_end", "後角・沿後牆"],
+  ["back_side", "後角・沿側牆"],
 ];
+const CORNER_PAIRS = [["front_end", "front_side"], ["back_end", "back_side"]];
 const CORNERS = ["front_left", "front_right", "back_left", "back_right"];
 const ENGINE = {side_front: "side_front_inset_m", side_back: "side_back_inset_m", front_end: "front_corner_end_m",
   front_side: "front_corner_side_m", back_end: "back_corner_end_m", back_side: "back_corner_side_m"};
 const memory = new Map(), shapeMemory = new Map();
+const fixedRow = Object.fromEntries(ROWS.map(([key]) => [key, true]));
 let shownFor = null, selected = false, bad = null, base = null, rectangleRefused = false;
+let previewTimer = null, focusedKey = null, lastUnit = 1;
+const clearPreviewTimer = () => { if (previewTimer !== null) { clearTimeout(previewTimer); previewTimer = null; } };
 const schemeName = () => (typeof scheme === "undefined" ? "" : scheme?.scheme_id ?? "");
 const asymmetric = (plan = scheme?.scene?.plan) => Boolean(plan) && (
   ["front_inset_m", "back_inset_m"].some(key => plan.left[key] !== plan.right[key])
@@ -105,11 +109,21 @@ function showState() {
     : "這個房間的平面左右不對稱，在這裡改不了")
     : bad ? "兩格都要填 0 以上的數字，右邊不比左邊小（一樣就是固定）" : "";
   state.classList.toggle("notice", locked || Boolean(bad));
+  const box = byId("plan-shape");
+  for (const [a, b] of CORNER_PAIRS) {
+    const sa = locked ? null : typed(a), sb = locked ? null : typed(b);
+    const ok = Boolean(sa && sb && !sa.bad && !sb.bad);
+    const noteA = box?.querySelector(`.plan-leg-note[data-for="${a}"]`);
+    const noteB = box?.querySelector(`.plan-leg-note[data-for="${b}"]`);
+    if (noteA) noteA.hidden = !(ok && sa.high > 0 && sb.high === 0);
+    if (noteB) noteB.hidden = !(ok && sb.high > 0 && sa.high === 0);
+  }
 }
 function showPlan() {
   const saved = read(), locked = asymmetric();
   for (const [key] of ROWS) {
     const span = spanOf(saved, key), value = current(key);
+    fixedRow[key] = !span || span.low === span.high;
     for (const end of ["min", "max"]) {
       const box = input(key, end);
       box.disabled = locked;
@@ -130,23 +144,8 @@ function ensurePlan() {
   scheme.scene.plan = emptyPlan(frontWall);
   return scheme.scene.plan;
 }
-function changed() {
+function applyKey(key) {
   if (document.body.hasAttribute("data-custom-room") || asymmetric()) return;
-  bad = null;
-  const saved = read();
-  for (const [key] of ROWS) {
-    const span = typed(key);
-    if (span.bad) { bad ??= span.bad; continue; }
-    if (span.high > span.low) saved[key] = {low: span.low, high: span.high}; else delete saved[key];
-  }
-  write(saved);
-  showState();
-}
-// 打字只改範圍；改定才把目前的固定值夾進範圍。六格全零不是一個 plan，但仍停在「多角形」。
-function committed(event) {
-  if (document.body.hasAttribute("data-custom-room") || asymmetric()) return;
-  const key = event.target.closest?.("[data-key]")?.dataset.key;
-  if (!key) return;
   const span = typed(key);
   if (span.bad) { bad ??= span.bad; showState(); return; }
   const from = base?.[key] ?? current(key);
@@ -157,8 +156,106 @@ function committed(event) {
     if (plan) { put(plan, key, value); moved = true; }
   }
   if (plan && allZero(plan)) { delete scheme.scene.plan; moved = true; }
-  if (base) base[key] = value;
   if (moved) redraw();
+  else drawFocus();
+}
+function changed(event) {
+  if (document.body.hasAttribute("data-custom-room") || asymmetric()) return;
+  const target = event?.target;
+  const editedKey = target?.closest?.("[data-key]")?.dataset.key ?? null;
+  const end = target?.id?.endsWith("-min") ? "min" : target?.id?.endsWith("-max") ? "max" : null;
+  // 兩框本來一樣（固定值）時改左框或把右框改小，另一框跟著改成一樣；只有把右框改得比左框大才變成範圍。
+  if (editedKey && end && fixedRow[editedKey]) {
+    const val = number(target);
+    if (val !== null) {
+      const other = input(editedKey, end === "min" ? "max" : "min");
+      const otherVal = number(other);
+      if (end === "min" || otherVal === null || val <= otherVal) other.value = target.value;
+    }
+  }
+  bad = null;
+  const saved = read();
+  for (const [key] of ROWS) {
+    const span = typed(key);
+    if (span.bad) { bad ??= span.bad; continue; }
+    fixedRow[key] = span.low === span.high;
+    if (span.high > span.low) saved[key] = {low: span.low, high: span.high}; else delete saved[key];
+  }
+  write(saved);
+  showState();
+  clearPreviewTimer();
+  if (editedKey && !typed(editedKey).bad) {
+    previewTimer = setTimeout(() => { previewTimer = null; applyKey(editedKey); }, 450);
+  }
+}
+// 離開那一格時照舊把目前值夾進範圍並收尾；還沒跑到半秒的即時預覽計時器先清掉。
+function committed(event) {
+  if (document.body.hasAttribute("data-custom-room") || asymmetric()) return;
+  const key = event.target.closest?.("[data-key]")?.dataset.key;
+  if (!key) return;
+  clearPreviewTimer();
+  applyKey(key);
+}
+// 游標進到某一列時，在平面圖用強調色標出它控制的左右對稱兩段（照 PlanFrame 換算）。
+function focusSegments(key, room, fw) {
+  const xAxis = fw[0] === "x", depth = xAxis ? room.Lx : room.Ly, width = xAxis ? room.Ly : room.Lx;
+  const toRoom = ([px, py]) => ({x0: [px, py], xL: [room.Lx - px, room.Ly - py],
+    y0: [room.Lx - py, px], yL: [py, room.Ly - px]}[fw]);
+  const toward = (a, b, dist) => {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 1e-9 || dist <= 0) return a;
+    const t = Math.min(1, dist / len);
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  };
+  const sf = current("side_front"), sb = current("side_back");
+  const fl = [0, sf], fr = [0, width - sf], bl = [depth, sb], br = [depth, width - sb];
+  const val = current(key);
+  const demo = Math.max(0.35, Math.min(0.8, Math.min(depth, width) * 0.16));
+  const seg = (a, b, limit) => [a, toward(a, b, val > 0 ? val : Math.min(demo, limit))];
+  const frontSpan = Math.max(0.2, (fr[1] - fl[1]) * 0.35), backSpan = Math.max(0.2, (br[1] - bl[1]) * 0.35);
+  const leftSpan = Math.max(0.2, Math.hypot(bl[0] - fl[0], bl[1] - fl[1]) * 0.25);
+  const rightSpan = Math.max(0.2, Math.hypot(br[0] - fr[0], br[1] - fr[1]) * 0.25);
+  const pairs = {
+    side_front: [[[0, 0], [0, val > 0 ? val : Math.min(demo, width * 0.35)]],
+      [[0, width], [0, width - (val > 0 ? val : Math.min(demo, width * 0.35))]]],
+    side_back: [[[depth, 0], [depth, val > 0 ? val : Math.min(demo, width * 0.35)]],
+      [[depth, width], [depth, width - (val > 0 ? val : Math.min(demo, width * 0.35))]]],
+    front_end: [seg(fl, fr, frontSpan), seg(fr, fl, frontSpan)],
+    front_side: [seg(fl, bl, leftSpan), seg(fr, br, rightSpan)],
+    back_end: [seg(bl, br, backSpan), seg(br, bl, backSpan)],
+    back_side: [seg(bl, fl, leftSpan), seg(br, fr, rightSpan)],
+  }[key];
+  return {segments: pairs.map(([a, b]) => [toRoom(a), toRoom(b)]), demoOnly: val === 0};
+}
+function drawFocus() {
+  const svg = byId("plan-xy");
+  svg?.querySelector(".plan-shape-focus")?.remove();
+  if (!svg || !selected || !focusedKey || document.body.hasAttribute("data-custom-room") || window.searchShownPlan?.()) return;
+  const map = JSON.parse(svg.dataset.map || "null"), room = scheme?.scene?.room_m;
+  const fw = scheme?.scene?.plan?.front_wall ?? (typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall);
+  if (!map || !room || !fw) return;
+  const {segments, demoOnly} = focusSegments(focusedKey, room, fw);
+  const ns = "http://www.w3.org/2000/svg", unit = lastUnit || 1;
+  const sx = (u) => map.left + (u - map.u0) * map.scale, sy = (v) => map.base - (v - map.v0) * map.scale;
+  const group = document.createElementNS(ns, "g");
+  group.setAttribute("class", "plan-shape-focus");
+  group.setAttribute("data-key", focusedKey);
+  group.setAttribute("pointer-events", "none");
+  for (const [a, b] of segments) {
+    const line = document.createElementNS(ns, "line");
+    line.setAttribute("x1", sx(a[0])); line.setAttribute("y1", sy(a[1]));
+    line.setAttribute("x2", sx(b[0])); line.setAttribute("y2", sy(b[1]));
+    line.setAttribute("stroke-width", String(3.5 * unit));
+    if (demoOnly) line.setAttribute("stroke-dasharray", `${5 * unit} ${3 * unit}`);
+    group.append(line);
+    for (const pt of [a, b]) {
+      const dot = document.createElementNS(ns, "circle");
+      dot.setAttribute("cx", sx(pt[0])); dot.setAttribute("cy", sy(pt[1]));
+      dot.setAttribute("r", String(3 * unit));
+      group.append(dot);
+    }
+  }
+  svg.append(group);
 }
 function build() {
   const box = document.createElement("div");
@@ -194,6 +291,14 @@ function build() {
       row.append(cell);
     }
     box.append(row);
+    if (CORNER_PAIRS.some((pair) => pair.includes(key))) {
+      const note = document.createElement("p");
+      note.className = "plan-leg-note";
+      note.dataset.for = key;
+      note.hidden = true;
+      note.textContent = "另一條也要填才會切";
+      box.append(note);
+    }
   }
   const state = document.createElement("p");
   state.id = "plan-range-state";
@@ -202,17 +307,35 @@ function build() {
   box.append(state);
   box.addEventListener("input", changed);
   box.addEventListener("change", committed);
-  box.addEventListener("focusin", () => {
-    if (!document.body.hasAttribute("data-custom-room")) base ??= Object.fromEntries(ROWS.map(([key]) => [key, current(key)]));
+  box.addEventListener("focusin", (event) => {
+    if (!document.body.hasAttribute("data-custom-room")) {
+      base ??= Object.fromEntries(ROWS.map(([key]) => [key, current(key)]));
+      focusedKey = event.target?.closest?.("[data-key]")?.dataset.key ?? null;
+      drawFocus();
+    }
   });
   box.addEventListener("focusout", (event) => {
-    if (!box.contains(event.relatedTarget)) { base = null; showPlan(); }
+    const leftKey = event.target?.closest?.("[data-key]")?.dataset.key ?? null;
+    if (!box.contains(event.relatedTarget)) {
+      clearPreviewTimer();
+      base = null;
+      focusedKey = null;
+      drawFocus();
+      showPlan();
+    } else {
+      const nextKey = event.relatedTarget?.closest?.("[data-key]")?.dataset.key ?? null;
+      if (leftKey && leftKey !== nextKey && base) base[leftKey] = current(leftKey);
+      focusedKey = nextKey;
+      drawFocus();
+    }
   });
   byId("fact-room").after(box);
 }
 function setPlanShape(on, preview = true) {
+  clearPreviewTimer();
   selected = on;
   byId("plan-shape").hidden = !on;
+  if (!on) { focusedKey = null; drawFocus(); }
   if (typeof scheme === "undefined" || !scheme) return;
   const refused = !on && asymmetric();
   rectangleRefused = refused;
@@ -236,6 +359,7 @@ function setPlanShape(on, preview = true) {
 // 採用搜出來的那一間：房型固定下來，清掉搜尋範圍；同一份方案物件就地換平面也要明確回填六格。
 // 呼叫者接著馬上走存檔檢查，這裡不先發中途預覽，免得新平面配舊尺寸／舊門窗先撞一次 422。
 function fill(plan) {
+  clearPreviewTimer();
   write({});
   if (plan) scheme.scene.plan = structuredClone(plan);
   else delete scheme.scene.plan;
@@ -264,12 +388,15 @@ function sync(event) {
   if (typeof scheme === "undefined" || !scheme || document.body.hasAttribute("data-custom-room")) return;
   const plan = scheme.scene.plan;
   if (shownFor !== schemeName()) {
+    clearPreviewTimer();
     shownFor = schemeName();
     selected = plan ? true : readShape() ?? false;  // 檔裡有平面就以檔為準；sessionStorage 只補沒有平面的選擇。
     rectangleRefused = false;
     bad = null;
     base = null;
+    focusedKey = null;
   }
+  if (event?.target?.id === "plan-xy" && event.detail?.unit) lastUnit = event.detail.unit;
   // /api/plan 已照真實牆段補好或清掉斜牆材質；寫回同一份方案，表單、預覽與之後存檔才一致。
   const drawn = event?.target?.id === "plan-xy" ? event.detail?.plan : null;
   // 只採用表單這一份方案剛回來的預覽：搜房型候選圖（room_search.js 畫的別間房）、同一份舊圖重畫都不回寫，
@@ -287,6 +414,7 @@ function sync(event) {
   byId("plan-shape").hidden = !selected;
   if (base) showState(); else showPlan();
   zeroOutline();
+  drawFocus();
 }
 function renamed(from, to) {
   if (from === to) return;

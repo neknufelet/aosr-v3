@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import cast
 
+import pytest
 from playwright.sync_api import Browser, Page, Response, Route, expect
 
 from aosr.reporting.scheme import Scheme
@@ -22,6 +23,13 @@ def _check_fields(page: Page) -> None:
         for end in ("min", "max"):
             expect(page.locator(f"#plan-{key}-{end}")).to_have_attribute("step", "0.1")
     assert page.evaluate("window.planRanges()") == {}
+
+
+def _open_range(page: Page, key: str, low: str, high: str, probe: str = "1.5") -> None:
+    """從固定值展開成範圍（先拉大右框進入範圍，再設上下限）。"""
+    page.locator(f"#plan-{key}-max").fill(probe)
+    page.locator(f"#plan-{key}-min").fill(low)
+    page.locator(f"#plan-{key}-max").fill(high)
 
 
 def test_plan_shape_saves_symmetric_back_corners_and_box_clears_plan(tmp_path: Path, browser: Browser) -> None:
@@ -68,7 +76,7 @@ def test_plan_shape_saves_symmetric_back_corners_and_box_clears_plan(tmp_path: P
         assert plan["front_wall"] == "x0"
         assert plan["back_left"] == {"along_end_m": 1.0, "along_side_m": 1.0}
         assert plan["back_right"] == {"along_end_m": 1.0, "along_side_m": 1.0}
-        page.locator("#plan-back-side-min").fill("0.5")
+        _open_range(page, "back-side", "0.5", "1.0")
         assert page.evaluate("window.planRanges()") == {"back_corner_side_m": {"low": 0.5, "high": 1.0}}
 
         box.click()
@@ -132,7 +140,7 @@ def test_plan_ranges_keep_the_current_value_and_survive_a_new_scheme_object(tmp_
         show_setup_tab(page, "room")
         page.locator("#room-plan").click()
         _set_pair(page, "back-side", "1", "1")
-        page.locator("#plan-back-side-min").fill("0.5")
+        _open_range(page, "back-side", "0.5", "1")
         assert page.evaluate("scheme.scene.plan.back_left.along_side_m") == 1
         assert page.evaluate("window.planRanges()") == {"back_corner_side_m": {"low": 0.5, "high": 1}}
         show_setup_tab(page, "materials")
@@ -661,4 +669,249 @@ def test_adopting_a_cut_result_fills_the_six_values_and_clears_plan_ranges(tmp_p
         assert len(held) == 1
         with page.expect_request(lambda request: "/search-start?" in request.url):
             held[0].continue_()
+        _assert_quiet(watched)
+
+
+_OUTLINE_METRES = """() => {
+  const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
+  const poly = svg.querySelector('polygon.plan-outline');
+  return poly ? poly.getAttribute('points').trim().split(/\\s+/).map(pair => {
+    const [x, y] = pair.split(',').map(Number);
+    return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+  }) : [];
+}"""
+
+
+def test_typing_redraws_the_plan_outline_after_half_a_second_without_blur(tmp_path: Path, browser: Browser) -> None:
+    """① 即時：打字停約半秒後（不離開格子），平面外框頂點就重畫。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        page.locator("#room-plan").click()
+        expect(page.locator("#plan-xy polygon.plan-outline")).to_be_visible()
+        before = page.evaluate(_OUTLINE_METRES)
+        field = page.locator("#plan-side-front-min")
+        field.click()
+        field.fill("0.4")
+        expect(field).to_be_focused()
+        page.wait_for_function("""() => {
+          const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map || 'null');
+          const poly = svg.querySelector('polygon.plan-outline');
+          if (!m || !poly) return false;
+          const pts = poly.getAttribute('points').trim().split(/\\s+/).map(pair => {
+            const [x, y] = pair.split(',').map(Number);
+            return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+          });
+          return pts.some(([x, y]) => Math.abs(x) < 1e-3 && Math.abs(y - 0.4) < 1e-3);
+        }""", timeout=2500)
+        expect(field).to_be_focused()
+        after = page.evaluate(_OUTLINE_METRES)
+        assert after != before
+        assert any(abs(x) < 1e-3 and abs(y - 0.4) < 1e-3 for x, y in after)
+        assert any(abs(x) < 1e-3 and abs(y - 5.6) < 1e-3 for x, y in after)
+        _assert_quiet(watched)
+
+
+def test_fixed_pair_syncs_and_only_growing_max_opens_a_range(tmp_path: Path, browser: Browser) -> None:
+    """② 固定值兩格同步：本來一樣時改左或改小右都同步，只有把右框改大才變範圍。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        low, high = page.locator("#plan-side-front-min"), page.locator("#plan-side-front-max")
+        low.fill("0.4")
+        expect(high).to_have_value("0.4")
+        expect(page.locator("#plan-range-state")).to_have_text("")
+        assert page.evaluate("window.planRanges()") == {}
+
+        high.fill("0.2")
+        expect(low).to_have_value("0.2")
+        assert page.evaluate("window.planRanges()") == {}
+
+        high.fill("0.8")
+        expect(low).to_have_value("0.2")
+        expect(high).to_have_value("0.8")
+        assert page.evaluate("window.planRanges()") == {"side_front_inset_m": {"low": 0.2, "high": 0.8}}
+
+        low.fill("1.0")
+        expect(high).to_have_value("0.8")
+        expect(low).to_have_attribute("aria-invalid", "")
+        expect(page.locator("#plan-range-state")).to_contain_text("右邊不比左邊小")
+        _assert_quiet(watched)
+
+
+def test_single_leg_corner_shows_and_clears_a_note(tmp_path: Path, browser: Browser) -> None:
+    """③ 單腿角提示：只填一條腿時那一列下方提示「另一條也要填才會切」，補齊或歸零就消失。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        expect(page.locator("#plan-shape .plan-leg-note:visible")).to_have_count(0)
+
+        page.locator("#plan-front-end-min").fill("1.0")
+        note = page.locator('#plan-shape .plan-leg-note[data-for="front_end"]')
+        expect(note).to_be_visible()
+        expect(note).to_have_text("另一條也要填才會切")
+        expect(page.locator('#plan-shape .plan-leg-note[data-for="front_side"]')).to_be_hidden()
+
+        page.locator("#plan-front-side-min").fill("1.0")
+        expect(note).to_be_hidden()
+        expect(page.locator("#plan-shape .plan-leg-note:visible")).to_have_count(0)
+
+        page.locator("#plan-back-side-min").fill("0.8")
+        back_note = page.locator('#plan-shape .plan-leg-note[data-for="back_side"]')
+        expect(back_note).to_be_visible()
+        expect(back_note).to_have_text("另一條也要填才會切")
+
+        page.locator("#plan-back-side-min").fill("0")
+        expect(back_note).to_be_hidden()
+        _assert_quiet(watched)
+
+
+def test_side_wall_door_follows_the_inset_wall_on_the_plan(tmp_path: Path, browser: Browser) -> None:
+    """④ 門窗畫在真的牆上：側牆前端內縮後，側牆上的門畫在斜進去的牆線上，不在虛線外框上。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "openings")
+        page.get_by_label("加在哪面牆").select_option("y0")
+        door = page.get_by_label("加哪一種").locator("option", has_text="門").first.get_attribute("value")
+        assert door is not None
+        page.get_by_label("加哪一種").select_option(door)
+        page.locator("#initial-opening-add").click()
+        page.wait_for_function("!inputBusy && zoneList('y0').some(zone => zone.area === 'rectangle')")
+
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        page.locator("#room-plan").click()
+        _set_pair(page, "side-front", "0.6", "0.6")
+        page.wait_for_function("""() => {
+          const poly = document.querySelector('#plan-xy polygon.plan-outline');
+          const m = JSON.parse(document.getElementById('plan-xy').dataset.map || 'null');
+          if (!poly || !m) return false;
+          return poly.getAttribute('points').trim().split(/\\s+/).some(pair => {
+            const [x, y] = pair.split(',').map(Number);
+            const u = (x - m.left) / m.scale + m.u0, v = (m.base - y) / m.scale + m.v0;
+            return Math.abs(u) < 1e-3 && Math.abs(v - 0.6) < 1e-3;
+          });
+        }""")
+        placed = page.evaluate("""() => {
+          const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
+          const back = (text) => text.trim().split(/\\s+/).map(pair => {
+            const [x, y] = pair.split(',').map(Number);
+            return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+          });
+          const lines = svg.querySelectorAll('g[data-plan-opening][data-wall="y0"] polyline');
+          const item = initialOpenings.items('y0')[0];
+          return {opening: back(lines[1].getAttribute('points')), leaf: back(lines[2].getAttribute('points')),
+                  u_m: item.u_m, Lx: scheme.scene.room_m.Lx};
+        }""")
+        u0, u1 = cast(list[float], placed["u_m"])
+        lx = cast(float, placed["Lx"])
+        opening = cast(list[list[float]], placed["opening"])
+        leaf = cast(list[list[float]], placed["leaf"])
+        expected_y0 = 0.6 * (1.0 - u0 / lx)
+        expected_y1 = 0.6 * (1.0 - u1 / lx)
+        assert opening[0][0] == pytest.approx(u0, abs=1e-3)
+        assert opening[0][1] == pytest.approx(expected_y0, abs=1e-3)
+        assert opening[1][0] == pytest.approx(u1, abs=1e-3)
+        assert opening[1][1] == pytest.approx(expected_y1, abs=1e-3)
+        # 門扇從門起點往垂直斜牆指向房內的方向展開。
+        wall_dx, wall_dy = opening[1][0] - opening[0][0], opening[1][1] - opening[0][1]
+        leaf_dx, leaf_dy = leaf[1][0] - leaf[0][0], leaf[1][1] - leaf[0][1]
+        assert leaf_dx * wall_dx + leaf_dy * wall_dy == pytest.approx(0.0, abs=1e-3)
+        assert leaf_dy > 0.5
+        _assert_quiet(watched)
+
+
+def test_plan_shows_all_four_wall_labels_matching_front_wall(tmp_path: Path, browser: Browser) -> None:
+    """⑤ 圖上標牆名：平面圖標「前牆」「後牆」「左側牆」「右側牆」，側面與放大圖不標。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        labels = page.locator("#plan-xy text.plan-wall-label")
+        expect(labels).to_have_count(4)
+        by_wall = page.evaluate("""() => Object.fromEntries(
+          [...document.querySelectorAll('#plan-xy text.plan-wall-label')]
+            .map(node => [node.dataset.wall, node.textContent]))""")
+        assert by_wall == {"x0": "前牆", "xL": "後牆", "y0": "左側牆", "yL": "右側牆"}
+        expect(page.locator("#plan-xz text.plan-wall-label")).to_have_count(0)
+        expect(page.locator("#zoom-xy text.plan-wall-label")).to_have_count(0)
+        _assert_quiet(watched)
+
+
+def test_focusing_a_plan_row_highlights_its_segment_in_accent_orange(tmp_path: Path, browser: Browser) -> None:
+    """⑥ 游標在哪一格、圖上亮哪一段：進「前角・沿前牆」出現橘色兩段、離開就收掉。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        page.locator("#room-plan").click()
+        _set_pair(page, "side-front", "0.4", "0.4")
+        _set_pair(page, "front-end", "1.0", "1.0")
+        _set_pair(page, "front-side", "1.0", "1.0")
+        expect(page.locator("#plan-xy .plan-shape-focus")).to_have_count(0)
+
+        field = page.locator("#plan-front-end-min")
+        field.focus()
+        focus = page.locator('#plan-xy g.plan-shape-focus[data-key="front_end"]')
+        expect(focus).to_have_count(1)
+        lines = focus.locator("line")
+        expect(lines).to_have_count(2)
+        info = page.evaluate("""() => {
+          const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
+          const toM = (x, y) => [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--acc)';
+          document.body.append(probe);
+          const accent = getComputedStyle(probe).color;
+          probe.remove();
+          const segs = [...svg.querySelectorAll('g.plan-shape-focus line')].map(line => ({
+            stroke: getComputedStyle(line).stroke,
+            a: toM(Number(line.getAttribute('x1')), Number(line.getAttribute('y1'))),
+            b: toM(Number(line.getAttribute('x2')), Number(line.getAttribute('y2'))),
+          }));
+          return {accent, segs};
+        }""")
+        segs = cast(list[dict[str, object]], info["segs"])
+        assert all(seg["stroke"] == info["accent"] for seg in segs)
+        ys = sorted(sorted([cast(list[float], seg["a"])[1], cast(list[float], seg["b"])[1]]) for seg in segs)
+        assert ys[0] == pytest.approx([0.4, 1.4], abs=1e-3)
+        assert ys[1] == pytest.approx([4.6, 5.6], abs=1e-3)
+        assert all(abs(cast(list[float], seg["a"])[0]) < 1e-3 and abs(cast(list[float], seg["b"])[0]) < 1e-3 for seg in segs)
+
+        field.blur()
+        expect(page.locator("#plan-xy .plan-shape-focus")).to_have_count(0)
+        _assert_quiet(watched)
+
+
+def test_plan_shape_row_labels_match_the_plan_wall_names(tmp_path: Path, browser: Browser) -> None:
+    """⑦ 列名對上圖：六列字跟圖上四面牆名同一套。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        expect(page.locator("#plan-shape .plan-shape-row .k")).to_have_text([
+            "側牆・前端內縮",
+            "側牆・後端內縮",
+            "前角・沿前牆",
+            "前角・沿側牆",
+            "後角・沿後牆",
+            "後角・沿側牆",
+        ])
         _assert_quiet(watched)
