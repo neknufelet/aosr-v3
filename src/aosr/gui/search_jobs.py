@@ -49,7 +49,7 @@ from aosr.gui.gradient_jobs import (
 from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
 from aosr.gui.plan_view import plan_outline
-from aosr.gui.room_search import RoomSearchRefused, best_curve, room_curve, room_rows, room_search_settings, stage_one_snapshot
+from aosr.gui.room_search import RoomSearchRefused, best_curve, room_curve, room_rows, room_search_request, stage_one_snapshot
 from aosr.gui.search_exec import Chain, ChainStep, StepName
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
 from aosr.gui.wall_words import front_wall_guess
@@ -557,8 +557,7 @@ class SearchJobs:
         """01 一鍵搜房型：整間房的第一階段設定照進階參數清單補齊（room_search.py），其餘跟「開始」同一條路。"""
         with self._preparing_inputs(scheme_id) as (_, scheme):
             try:
-                settings = room_search_settings(scheme, body, today=datetime.date.today())
-                # 第一階段用這間房自己的牆（老闆 12-04）：認門窗要材料庫、認原牆要設計設定（讀不進來就停，不猜）。
+                # 認門窗與原牆先讀同一份材料庫、設計設定，縮切角上限與開跑快照才不會各認各的。
                 try:
                     library: tuple[LibraryEntry, ...] = tuple(full_library(user_library_path(self.data_dir)))
                 except (OSError, ValueError) as error:
@@ -568,10 +567,12 @@ class SearchJobs:
                     design = read_design(self.data_dir, scheme.scheme_id)
                 except (OSError, ValueError) as error:
                     raise RoomSearchRefused(f"設計設定讀不進來，認不出哪一塊是原牆：{_plain(error)}") from error
+                settings, plan_caps = room_search_request(scheme, body, today=datetime.date.today(),
+                                                           library=library, settings=design)
                 snapshot = stage_one_snapshot(scheme, library=library, settings=design)
             except RoomSearchRefused as error:
                 raise SettingsRefused(str(error)) from error
-            return self._start(scheme_id, snapshot.model_dump_json(), snapshot, settings)
+            return self._start(scheme_id, snapshot.model_dump_json(), snapshot, settings) | {"plan_caps": plan_caps}
 
     def _done_folder(self, job_id: str) -> Path:
         with self.lock:
