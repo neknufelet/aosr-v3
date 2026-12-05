@@ -257,3 +257,41 @@ def test_the_plan_follows_a_searched_room_even_when_the_form_has_points_that_do_
         seat = page.locator('#plan-xy g[data-keys~="receiver:main"] title')
         expect(seat).to_contain_text("y 1.25")
         assert watched.page_errors == []
+
+
+def test_the_search_tab_shows_only_with_rooms_and_jumps_once_per_run(browser: Browser, tmp_path: Path) -> None:
+    """老闆 12-05：前 5 間住在右欄「搜房結果」那一格（Fable 審 #1685 第 2 條補考）。
+    - 沒有搜過：那一格藏著；這台瀏覽器記著上次看「搜房結果」也不開一頁空的，回「用途」。
+    - 有一場沒看過的：清單一出來就換到那一格；看過了（換回「用途」再重新整理）不再搶。
+    - 搜完自己改了表單：圖下面那一間的曲線收掉。"""
+    data = _setup(tmp_path)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": []}}
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        _answer(page, base, replies, {})
+        page.goto(base)
+        _opened(page, ROOM)
+        tab, mode = page.locator("#setup-tab-search"), page.locator('[data-setup-panel="mode"]')
+        expect(tab).to_be_hidden()
+        page.evaluate("localStorage.setItem('aosr-setup-tab', 'search')")
+        page.reload()
+        _opened(page, ROOM)
+        expect(mode).to_be_visible()
+        expect(page.locator('[data-setup-panel="search"]')).to_be_hidden()
+        replies["/api/search-jobs"] = {"jobs": [_job("j1")]}
+        replies["/api/search-jobs/j1/rooms"] = _rooms(_row(3, 7.0, curves=2), _row(4, 7.5, curves=2))
+        page.reload()
+        _opened(page, ROOM)
+        expect(tab).to_be_visible()
+        expect(tab).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#room-search-list button")).to_have_count(2)
+        expect(page.locator("#room-search-result")).to_be_visible()
+        page.locator("#setup-tab-mode").click()
+        page.reload()
+        _opened(page, ROOM)
+        expect(page.locator("#room-search-list button")).to_have_count(2)
+        expect(mode).to_be_visible()
+        expect(tab).to_have_attribute("aria-pressed", "false")
+        page.evaluate("document.getElementById('room-fields').dispatchEvent(new Event('input', {bubbles: true}))")
+        expect(page.locator("#room-search-result")).to_be_hidden()
+        assert watched.page_errors == []

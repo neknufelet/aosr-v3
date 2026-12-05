@@ -213,28 +213,31 @@ async function choose(index) {
 
 // 右欄「搜房結果」那一格（setup_tabs.js）：有清單才出現；沒有了而正看著它就回「用途」。
 // 這台瀏覽器沒看過的一場（剛搜完、別處開的）清單一出來就換到這一格，看過的不搶（重新整理照記著的那一格）。
-const SEEN = "aosr-room-search-seen";
-function searchTab(list) {
+// 看過哪一場照方案各記一筆：兩份方案換來換去不會每換一次就被搶過去（Fable 審 #1685 第 6 條）。
+const SEEN = "aosr-room-search-seen:";
+function searchTab(list, failed = false) {
   const tab = byId("setup-tab-search");
-  if (!tab) return;
+  if (!tab || failed) return;  // 一時讀不到清單不算沒有：不收這一格、不換回「用途」（第 5 條）
   tab.hidden = !list.length;
   if (!list.length) {
     if (tab.getAttribute("aria-pressed") === "true") window.showSetupTab?.("mode");
     return;
   }
   let seen = null;
-  try { seen = localStorage.getItem(SEEN); } catch { /* 記不了就每次都換 */ }
+  try { seen = localStorage.getItem(SEEN + savedName()); } catch { /* 記不了就每次都換 */ }
   if (seen === job?.job_id) return;
   window.showSetupTab?.("search");
-  try { localStorage.setItem(SEEN, job?.job_id ?? ""); } catch { /* 同上 */ }
+  try { localStorage.setItem(SEEN + savedName(), job?.job_id ?? ""); } catch { /* 同上 */ }
 }
 
-function renderList() {
+function renderList(failed = false) {
   const section = byId("room-search-result");
   const list = rooms?.rooms || [];
   // 自己改了表單（chosen −1）不選任何一間：圖下面的曲線收掉，圖放回原本大小。
   section.hidden = !list.length || chosen < 0;
-  searchTab(list);
+  searchTab(list, failed);
+  // 清單沒了（換了方案、那一場沒有房型）：右欄那一格裡上一份的清單也清掉，不留著給人點（第 1 條）。
+  if (!list.length) { byId("room-search-list").replaceChildren(); drawnFor = null; }
   const key = job && list.length ? `${job.job_id}:${list.map((row) => row.trial).join(",")}` : null;
   if (!list.length || key === drawnFor) return;
   drawnFor = key;
@@ -358,6 +361,7 @@ async function follow() {
     if (savedName() !== name || turn !== follows) return;  // 等房型清單時換了方案或又追了一次：歸後來那一次管，不畫、不留
     job = mine;
     rooms = found;
+    byId("room-search-note").textContent = "";  // 讀到了：之前那一句「讀不到」不留（Fable 審 #1685 第 3 條）
   } catch (error) {
     if (turn !== follows) return;
     failed = true;
@@ -365,7 +369,7 @@ async function follow() {
   }
   if (running() && rooms?.best && !rooms.rooms.length) show(rooms.best, "目前第一名");
   if (!rooms?.rooms?.length && !running()) show(null);
-  renderList();
+  renderList(failed);
   renderGo();
   followBest();
   // 搜完（或又開始搜）：平面、側面與頂列尺寸跟著換回表單那一間（或換成目前第一名），圖上方那一行也改寫。
@@ -430,7 +434,7 @@ async function followPlan() {
   const {surface_zones_by_wall: zones, ...rest} = drawn.scene;
   const scene = zones ? {...rest,
     impedance_pa_s_per_m_by_wall: Object.fromEntries(["x0", "xL", "y0", "yL", "floor", "ceiling"].map((wall) => [wall, 1646.4]))}
-    : drawn.scene;
+    : rest;
   const asked = {...drawn, furniture: null, scene};
   let plan = null;
   try {
@@ -577,6 +581,8 @@ window.renderRoomSearch = () => {
     live = null; liveAsked = null;  // 換了方案：上一份那一場的曲線不留（新方案沒存過名字時 follow 不會再畫）
     show(null);
     renderLive();
+    byId("room-search-note").textContent = "";
+    renderList();  // 右欄「搜房結果」那一格與圖下面的曲線一起收（新方案沒存過名字時 follow 不會再畫，Fable 審 #1685 第 1 條）
     follow();
   }
   renderGo();
