@@ -76,6 +76,8 @@ class ReflectionWindow(BaseModel):
     coverage: Literal["complete", "approximate", "not_provable"]
     furniture_ids: tuple[str, ...] | None = Field(default=None, exclude_if=lambda value: value is None)
     validation: Literal["validated", "unvalidated"]
+    # 非長方形房間（平面描出的房間殼）建的窗記 True，模型才查得出守數範圍；長方體不輸出這一格，原文照舊（#1468）。
+    plan_room: bool = Field(default=False, exclude_if=lambda value: not value)
     # 沒算的路徑最早可能多早到（相對直達）：一般是第 computed+1 階最早那一條；補到上限時是
     # 第 computed 階最早那一條當下界（只有主報表一開始就在上限才會有值，見模組說明）。
     next_uncomputed_earliest_relative_s: float | None = Field(ge=0.0)
@@ -125,12 +127,14 @@ class ReflectionWindow(BaseModel):
             self.computed_order_k != SUPPORTED_MAX_ORDER or next_delay is not None
         ):
             raise ValueError("not_provable 必須補到支援上限、而且沒有下一階的證明")
-        # 第 3 階以內兩種房型都標已驗證（舊範圍，這一刀不動）；長方體守到 SHOEBOX_WINDOW_GUARDED_ORDER_K、
-        # 非長方形房間沒守，窗不記房型，第 4 階以上由建窗那兩支照房型決定（#1468）。
+        # 第 3 階以內一定已驗證；標已驗證時，必須在這個組合（房型、聲源模型、有沒有家具）的守數範圍內（#1468）。
         if self.computed_order_k <= NUMERICALLY_GUARDED_ORDER_K and self.validation != "validated":
             raise ValueError("validation 與補算階數的數值驗證範圍不符")
-        if self.validation == "validated" and self.computed_order_k > SHOEBOX_WINDOW_GUARDED_ORDER_K:
-            raise ValueError("validation 與補算階數的數值驗證範圍不符")
+        guarded = numerically_guarded_order(plan_room=self.plan_room, source_model_kind=self.source_model_kind,
+                                            furnished=self.furniture_ids is not None)
+        if self.validation == "validated" and self.computed_order_k > guarded:
+            raise ValueError("validation 與補算階數的數值驗證範圍不符：這個組合只守到第 "
+                             f"{guarded} 階，補到第 {self.computed_order_k} 階不能標已驗證")
         if self.frequencies_hz[0] <= 0.0 or any(
             left >= right
             for left, right in zip(self.frequencies_hz, self.frequencies_hz[1:])
@@ -269,7 +273,7 @@ def _plan_window(inputs: ReportInput, *, frequencies_hz: tuple[float, ...], scat
         furniture_ids=None if inputs.furniture is None else tuple(item.furniture_id for item in inputs.furniture),
         validation="validated" if computed <= numerically_guarded_order(
             plan_room=True, source_model_kind=solved.source_model.kind, furnished=inputs.furniture is not None,
-        ) else "unvalidated",
+        ) else "unvalidated", plan_room=True,
         next_uncomputed_earliest_relative_s=next_delay, frequencies_hz=frequencies_hz,
         scattering_coefficient=scattering_coefficient,
         rows=tuple(PathRow.model_validate(asdict(row)) for row in rows),

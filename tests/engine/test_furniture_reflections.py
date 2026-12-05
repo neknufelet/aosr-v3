@@ -9,7 +9,7 @@ import pytest
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.physics.reflection_window import ReflectionWindow
-from aosr.physics.room_paths import SUPPORTED_MAX_ORDER
+from aosr.physics.room_paths import NUMERICALLY_GUARDED_ORDER_K, SUPPORTED_MAX_ORDER
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, Flag, ReasonCode, MetricState
 from aosr.scoring.reflections import ReflectionInput
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload, CONFIRMED_NO_REFLECTION, ZonePoint
@@ -25,6 +25,9 @@ def furniture_records(records: tuple[ReflectionInput, ...] | None = None,
         assert item.window is not None
         document = item.window.model_dump(mode="python")
         document.update(coverage="approximate", furniture_ids=(furniture_id,))
+        if document["computed_order_k"] > NUMERICALLY_GUARDED_ORDER_K:
+            # 有家具第 4 階以上不在守數範圍（#1468），跟建窗那一支一樣標未驗證
+            document["validation"] = "unvalidated"
         changed.append(replace(item, report=furniture_report(item.report, furniture_id),
                                window=ReflectionWindow.model_validate(document)))
     return tuple(changed)
