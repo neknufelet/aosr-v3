@@ -52,7 +52,11 @@ class PlacementReport(BaseModel):
 
 
 def read_refinement_rows(store: SearchStore) -> tuple[RefineRow, ...]:
-    return RefineLedger.read(store.refine_ledger_path)[1] if store.refine_ledger_path.exists() else ()
+    """表頭不是這一場的細算帳不交回列：所有依帳本選冠軍的段落都拿不到別場的列（名次段自己另印一句白話）。"""
+    if not store.refine_ledger_path.exists():
+        return ()
+    header, rows = RefineLedger.read(store.refine_ledger_path)
+    return rows if header == refine_header_for(store) else ()
 
 
 def scored_refinements(rows: tuple[RefineRow, ...]) -> tuple[RefineRow, ...]:

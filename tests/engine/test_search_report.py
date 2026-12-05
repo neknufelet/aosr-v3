@@ -526,6 +526,28 @@ def test_ledger_from_another_search_gives_no_rank(tmp_path: Path) -> None:
     assert "細算帳不是這一場的" in text
     assert "排名第" not in text
 
+
+def test_ledger_from_another_search_names_no_winner_in_any_section(tmp_path: Path) -> None:
+    """別場的細算帳放進本場資料夾：名次段不給名次，擺位段也不准宣布它的細算第一名。"""
+    from aosr.search.refine import RefineLedger, RefineRow
+    from aosr.search.refine_run import header_for
+    from aosr.search.report import build_report, render_text
+    from aosr.search.store import refine_result_name
+
+    store, registry = _finished(tmp_path / "a")
+    other, _ = make_store(tmp_path / "b", budget=2)
+    store.ensure_refine_dir()
+    book = RefineLedger.create(store.refine_ledger_path, header_for(other))
+    # 別場帳上 2 號代價最低，結果檔也讀得回。
+    store.refine_result_path(2).write_bytes(store.candidate_path(2).read_bytes())
+    book.append(RefineRow(round=1, trial_number=2, result_file=refine_result_name(2),
+                          outcome="scored", total_cost=0.01, seconds=0.0))
+    report = build_report(store, quality_targets_path=registry, run_date=RUN_DATE)
+    text = render_text(report)
+    assert "細算帳不是這一場的" in _sections(text)["名次"]
+    assert "細算第一名" not in report.placement.best_label
+    assert "細算第一名（2 號）" not in text
+
 def test_original_scheme_standards_use_its_own_front_wall(tmp_path: Path) -> None:
     """換牆搜尋時，原方案那張擺位標準表要用原方案自己的前牆。"""
     from aosr.config.precision_contracts import default_precision_contracts_path
