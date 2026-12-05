@@ -312,20 +312,20 @@ def _progress(store: SearchStore) -> dict[str, object]:
     # 這一場照哪個耳高搜（模式的耳高）：01 換了模式後「用第 N 間」要先比對，不把另一個模式的座位存回方案（Astra 審 #1557 第 1 條）。
     return {"asked": status.asked, "budget": store.settings.budget, "best": best,
             "ear_height_m": store.settings.layout.ear_height_m, "best_trial": status.best_trial,
-            **search_clock(status, store.settings.budget), "refine": _refine_count(store)}
+            **search_clock(status, store.settings.budget), "refine": _refine_count(store, status)}
 
 
-def _refine_count(store: SearchStore) -> dict[str, int] | None:
+def _refine_count(store: SearchStore, status: SearchStatus) -> dict[str, int] | None:
     """最後細算那一段做到第幾份（頁底「細算 2／7 間」）：入選的每一間都算（前幾名加對照）；還沒開始細算是 None。"""
+    # 不看修改時間：外圈下結論會重寫 status.json，但搜尋停下後 state 不會回到 running，用 state 判斷才不會把這一輪的摘要誤判成上一輪的。
+    if status.state == "running":
+        return None
     path = store.path / "stage_one_refine.json"
     try:
-        # 比搜尋狀態舊的是上一輪留下的（外圈又開了一輪、還沒細算到這一輪）：不拿來當這一輪的細算進度。
-        if path.stat().st_mtime < store.status_path.stat().st_mtime:
-            return None
-        status = StageOneRefineStatus.model_validate_json(path.read_bytes())
+        summary = StageOneRefineStatus.model_validate_json(path.read_bytes())
     except FileNotFoundError:
         return None
-    return {"done": sum(seat.state != "pending" for seat in status.results), "total": len(status.selection.candidates)}
+    return {"done": sum(seat.state != "pending" for seat in summary.results), "total": len(summary.selection.candidates)}
 
 
 def placed(document: dict[str, object]) -> dict[str, object]:
