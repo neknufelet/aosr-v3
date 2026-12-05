@@ -475,16 +475,19 @@ window.searchShownPlan = () => {
 };
 // 圖上那一間的一點換成表單那一間的同一點（furniture_edit.js 寫回拖過的家具用）：照兩份各自的主位與面向，
 // 離主位前方、左方一樣遠的那一點。沒有在跟搜出來的那一間、或哪一份定不出面向就是 null（照圖上座標寫）。
+// 那一間的圖還沒排好（剛換一間、排不到）時圖上畫的是表單那一份，照圖上座標寫才對，也是 null（Fable 複查第 1 條）。
+// 回的那一支帶 .back：表單那一點換回圖上那一間（寫回前捨位之後再查一次有沒有出牆用）。
 window.searchToForm = () => {
-  const drawn = following() ? window.room3dScheme() : null;
+  const drawn = following() && bestPlan && planRoom === JSON.stringify(shown) ? window.room3dScheme() : null;
   const from = drawn && window.seatFrame?.(drawn), to = drawn && window.seatFrame?.(scheme);
   if (!from || !to) return null;
-  return ([x, y]) => {
-    const away = [x - from.seat[0], y - from.seat[1]];
-    const ahead = away[0] * from.forward[0] + away[1] * from.forward[1];
-    const aside = away[0] * from.left[0] + away[1] * from.left[1];
-    return [0, 1].map((i) => to.seat[i] + ahead * to.forward[i] + aside * to.left[i]);
+  const across = (a, b) => ([x, y]) => {
+    const away = [x - a.seat[0], y - a.seat[1]];
+    const ahead = away[0] * a.forward[0] + away[1] * a.forward[1];
+    const aside = away[0] * a.left[0] + away[1] * a.left[1];
+    return [0, 1].map((i) => b.seat[i] + ahead * b.forward[i] + aside * b.left[i]);
   };
+  return Object.assign(across(from, to), {back: across(to, from)});
 };
 // 只換了家具、新圖還在路上（app.js 的 drawShownPlan 問這裡）：先不重畫。
 window.searchPlanWaiting = () => following() && planWaiting;

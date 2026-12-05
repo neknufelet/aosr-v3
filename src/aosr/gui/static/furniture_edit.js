@@ -162,7 +162,20 @@ function bind(svg, host) {
       const now = [out.x ?? was[0], out.y ?? was[1]];
       const [a, b] = [toForm(was), toForm(now)];
       delete out.x; delete out.y;
-      for (const axis of [0, 1]) if (Math.abs(b[axis] - a[axis]) > 1e-9) out[axis ? "y" : "x"] = round(b[axis]);
+      // 兩間主位差的不是 0.0001 的整數倍時，捨到小數四位可能讓貼牆那一件在圖上那一間多出牆一點點（Fable 複查第 2 條）：
+      // 捨完換回圖上那一間查一次，出牆就往裡收 0.0001（新外框本來就在牆裡才收）。
+      const inside = (c) => [0, 1].every(i => {
+        const half = (i ? ey : ex) / 2, size = i ? plan.room.Ly : plan.room.Lx, edge = i ? [to.y0, to.y1] : [to.x0, to.x1];
+        return (c[i] - half >= -1e-9 || edge[0] < -1e-9) && (c[i] + half <= size + 1e-9 || edge[1] > size + 1e-9);
+      });
+      for (const axis of [0, 1]) {
+        if (Math.abs(b[axis] - a[axis]) <= 1e-9) continue;
+        const near = round(b[axis]), other = b[1 - axis];
+        const pick = [near, round(near - 1e-4), round(near + 1e-4)].find(value =>
+          inside(toForm.back(axis ? [other, value] : [value, other]))) ?? near;
+        out[axis ? "y" : "x"] = pick;
+        b[axis] = pick;
+      }
     }
     return out;
   }
