@@ -99,7 +99,7 @@ function showState() {
   state.classList.toggle("notice", Boolean(bad));
   byId("room-min-area").closest("label").hidden = !open;
   refreshLink();
-  window.renderTopRoomSize?.();  // 頂列右邊的尺寸：有範圍的那一邊寫範圍（room_facts.js）
+  window.renderTopRoomSize?.();  // 圖下那一行尺寸：有範圍的那一邊寫範圍（room_facts.js）
 }
 // 重畫（換方案、房間被別處改了）：房間已經不在記著的範圍裡就丟掉那一邊的範圍（變固定），不留著等它又冒出來。
 function render() {
@@ -181,6 +181,7 @@ document.addEventListener("click", (event) => {
   if (!event.target.closest?.("#to-step-02, #room-search") || !bad) return;
   event.preventDefault();
   event.stopImmediatePropagation();
+  window.showSetupTab?.("room");  // 右欄在別頁時那一格與那一句都藏著：先換回「房間」，不然按了沒反應也看不到為什麼
   byId(bad)?.focus();
 }, true);
 // 另存新名字（app.js）：範圍跟著新名字走，舊名字那一份留著不動。

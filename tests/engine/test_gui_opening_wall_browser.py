@@ -143,6 +143,10 @@ def test_the_wall_picker_drops_the_pick_and_a_click_on_the_wall_view_opens_its_f
         expect(page.locator("#setup-tab-openings")).to_have_attribute("aria-pressed", "true")
         expect(page.locator(".initial-opening")).to_have_count(1)
         expect(page.locator(".initial-opening")).to_be_visible()
+        # 再換走、點同一個（已經選著）：一樣換回「門窗」（審 #1681 第 2 條：選取沒變時不經過 select）。
+        show_setup_tab(page, "materials")
+        page.mouse.click(x, y)
+        expect(page.locator("#setup-tab-openings")).to_have_attribute("aria-pressed", "true")
         _assert_quiet(watched)
 
 

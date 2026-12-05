@@ -277,7 +277,7 @@ async function moveOpening(wall, id, place, keepSize = false) {
   const {box, problem} = placedBox(wall, id, place, keepSize);
   // 放不下：那一句原地寫、四格當場改回原來的數字，不重畫這一塊。change 在離開格子的途中觸發，這時重畫會把 Tab 要去的那一格
   // 換掉（焦點落空），或把滑鼠正按著的「刪掉」換掉（那一下點擊被吃掉，審 #1496 第二輪第 2 條）。牆面圖上拖過去的那一塊畫回原位。
-  if (problem) { openingSaid(problem); putBack(wall, id); window.drawOpeningWall?.(); return; }
+  if (problem) { window.showSetupTab?.("openings"); openingSaid(problem); putBack(wall, id); window.drawOpeningWall?.(); return; }
   openingSaid("");
   await cutOpening(wall, carved(wall, box));
   renderInitialMaterials();

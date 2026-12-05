@@ -60,7 +60,7 @@ def test_input_furniture_notice_is_visible_paragraph_and_save_preserves_furnitur
         page = watched.page
         open_example_scheme(page, url, tmp_path)
         reveal(page, "#furniture-notice")
-        assert not page.locator("#furniture-notice").is_visible()
+        assert page.locator("#furniture-notice").evaluate("el => el.hidden")  # 「家具」那一頁平常收著，看不見不算數：要真的藏起來
         open_scheme(page, "loaded")
         page.wait_for_function("document.getElementById('save-id').value === 'loaded'")
         notice = reveal(page, "#furniture-notice")  # 右欄「家具」那一頁（12-05 分頁）

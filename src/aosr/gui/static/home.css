@@ -654,7 +654,7 @@ body[data-step="01"] .room-plan:has(#room-search-live:not([hidden])) #plan-drawi
 @media (max-width:900px){.room-search-cols,.room-search-charts{grid-template-columns:minmax(0,1fr)}}
 /* 01 初始材質（設計稿 IA01）：一框四列，▸ 打開換一筆；選中那一筆白底缺左上角。 */
 .initial-list{display:flex;flex-direction:column;border:1.5px solid var(--ctl-line);background:var(--ctl)}
-.app .initial-row{display:flex;justify-content:space-between;gap:12px;width:100%;border:0;background:none;padding:6px 12px;font-size:13px;text-align:left}
+.app .initial-row{display:flex;justify-content:space-between;gap:12px;width:100%;border:0;background:none;padding:6px 12px;font-size:13px;text-align:left;scroll-margin-top:64px}
 .app .initial-row[data-picked=true]{box-shadow:inset 0 0 0 1px var(--ink)}
 .initial-now{color:var(--soft);text-align:right}
 .initial-pick{display:flex;flex-direction:column;padding:4px 0 4px 20px;background:var(--bg)}

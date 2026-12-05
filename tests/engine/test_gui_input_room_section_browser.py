@@ -209,6 +209,12 @@ def test_a_room_range_max_must_be_bigger_and_only_goes_to_its_own_scheme(tmp_pat
         expect(state).to_have_text("兩格都要填正數，右邊不比左邊小（一樣就是固定）")
         link.click()
         expect(page.locator("#room-max-Ly")).to_be_focused()
+        # 右欄換到別頁再按下一步：擋下時換回「房間」那一頁，填錯的那一格與那一句看得到（審 #1681 第 1 條）。
+        show_setup_tab(page, "materials")
+        link.click()
+        expect(page.locator("#setup-tab-room")).to_have_attribute("aria-pressed", "true")
+        expect(state).to_be_visible()
+        expect(page.locator("#room-max-Ly")).to_be_focused()
         assert urlsplit(page.url).path == "/"
         expect(page.locator("#room-Ly")).to_have_value("6")  # 填錯不算：房間不動
         page.locator("#room-max-Ly").fill("6")

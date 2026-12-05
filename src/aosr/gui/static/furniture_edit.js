@@ -78,7 +78,7 @@ function bind(svg, host) {
 
   function select(id) {
     if (id && !host.editable(id)) id = null;
-    if (id === picked) return;
+    if (id === picked) { if (id) window.showSetupTab?.("furniture"); return; }  // 點已選著的那一件：右欄在別頁時也換回「家具」
     picked = id;
     decorate();
     host.selected(picked);
