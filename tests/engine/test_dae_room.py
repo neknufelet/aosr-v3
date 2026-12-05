@@ -171,7 +171,10 @@ def test_two_sided_export_and_copied_groups_still_read_right(settings, tmp_path:
 def test_broken_face_data_is_refused_in_plain_words(settings, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
     """面指到不存在的頂點、數字欄寫了字：講白話擋下（修前是英文錯誤或伺服器出錯）。"""
     good = _sketchup_dae(tmp_path / "room.dae").read_text(encoding="utf-8")
-    for name, text in (("index.dae", good.replace("<p>0 ", "<p>99999 ", 1)), ("word.dae", good.replace("<vcount>4 ", "<vcount>四 ", 1))):
+    broken = {"index.dae": good.replace("<p>0 ", "<p>99999 ", 1), "word.dae": good.replace("<vcount>4 ", "<vcount>四 ", 1),
+              "huge.dae": good.replace("<p>0 ", "<p>1e999 ", 1), "minus.dae": good.replace("<p>0 ", "<p>-1 ", 1),
+              "offset.dae": good.replace('offset="0"', 'offset="-1"', 1)}
+    for name, text in broken.items():
         path = tmp_path / name
         path.write_text(text, encoding="utf-8")
         with pytest.raises(DaeRoomError, match="面資料壞了"):

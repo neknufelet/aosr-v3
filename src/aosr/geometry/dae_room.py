@@ -93,6 +93,8 @@ class _Reader:
         asset = root.find(_tag("asset"))
         unit = asset.find(_tag("unit")) if asset is not None else None
         metre = float(unit.get("meter", "1")) if unit is not None else 1.0
+        if not (math.isfinite(metre) and metre > 0.0):
+            raise ValueError("單位不是正數")
         up = asset.findtext(_tag("up_axis"), "Z_UP") if asset is not None else "Z_UP"
         # 換成公尺、Z 朝上：Y 朝上的檔 (x, y, z) → (x, −z, y)。
         swap = np.eye(4)
@@ -100,6 +102,7 @@ class _Reader:
             swap[:3, :3] = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]
         self.world = np.diag([metre, metre, metre, 1.0]) @ swap
         self.scene = _Scene()
+        self.solid_count = 0  # 走到第幾個 TREAT 群組（同名的各算一塊）
         self.visits = 0  # 走過幾個節點：元件一層包一層、互相參照時不會跑到天荒地老（Fable 審第 3 條）
 
     def material_names(self, instance: ElementTree.Element) -> dict[str, str]:
@@ -123,7 +126,10 @@ class _Reader:
             if kind not in ("triangles", "polylist", "polygons"):
                 continue
             inputs = primitive.findall(_tag("input"))
-            stride = max((int(item.get("offset", "0")) for item in inputs), default=0) + 1
+            offsets = [int(item.get("offset", "0")) for item in inputs]
+            if any(value < 0 for value in offsets):
+                raise ValueError("負的 offset")
+            stride = max(offsets, default=0) + 1
             vertex = next((item for item in inputs if item.get("semantic") == "VERTEX"), None)
             if vertex is None:
                 continue
@@ -131,7 +137,10 @@ class _Reader:
             offset = int(vertex.get("offset", "0"))
             layer = materials.get(primitive.get("material") or "", "")
             for corners in self.faces(primitive, kind, stride):
-                polygon = tuple(positions[int(index)] for index in corners[offset::stride])
+                picked = [int(index) for index in corners[offset::stride]]
+                if any(index < 0 for index in picked):
+                    raise IndexError("負的頂點序號")
+                polygon = tuple(positions[index] for index in picked)
                 if len(polygon) >= 3:
                     out.append((polygon, layer))
         return out
@@ -170,7 +179,8 @@ class _Reader:
             role, label = "shell", name
         elif name.startswith(SOLID_PREFIX):
             # 同名的兩塊（SketchUp 複製一份群組名字不變）各算一塊，不併成一塊（Fable 審）。
-            role, label = "solid", f"{name}\x00{len(self.scene.solids)}"
+            self.solid_count += 1
+            role, label = "solid", f"{name}\x00{self.solid_count}"
         elif name.startswith(UNREAD_PREFIX):
             return
         matrix = matrix @ _transform(node)
@@ -237,7 +247,7 @@ def read_dae_room(path: Path, max_file_bytes: int, weld_m: float) -> RoomShell:
     try:
         for node in scene.findall(_tag("node")):
             reader.walk(node, np.eye(4), None, "")
-    except (ValueError, IndexError, KeyError, RecursionError) as exc:
+    except (ValueError, IndexError, KeyError, RecursionError, ArithmeticError) as exc:
         if isinstance(exc, DaeRoomError):
             raise
         # 數字欄寫壞、面指到不存在的頂點：整份讀不了，講白話（不把英文原文接進句子）。
