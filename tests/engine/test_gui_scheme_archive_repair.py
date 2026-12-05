@@ -62,7 +62,7 @@ def test_completion_write_and_rollback_failure_keeps_incomplete_package(
             patch.setattr(Path, "replace", fail_rollback)
             response = client.post(f"/api/schemes/{scheme.stem}/archive", json={})
         assert response.status_code == 500, response.text
-        assert "搬回都失敗" in response.json()["error"]
+        assert "放回原處都失敗" in response.json()["error"]
         package = client.get("/api/archive").json()["packages"][0]
         assert package["status"] == "incomplete"
         assert package["restore_available"] is True
@@ -97,7 +97,7 @@ def test_interrupted_archive_is_visible_and_restores_bytes(
         assert listing.status_code == 200, listing.text
         package = listing.json()["packages"][0]
         assert package["status"] == "incomplete"
-        assert package["status_text"] == "封存沒做完，請助理檢查"
+        assert package["status_text"] == "刪掉沒做完，請助理檢查"
         assert set(package["paths"]) == {f"schemes/{result.scheme.scheme_id}.json",
                                          f"results/{run_id}.json", f"runs/{run_id}.json",
                                          f"runs/{run_id}.stderr", f"runs/{run_id}"}
@@ -297,7 +297,7 @@ def test_incomplete_package_with_member_missing_both_sides_moves_nothing(
         folder = tmp_path / "archive" / "packages" / str(package["package_id"])
         response = client.post(f"/api/archive/packages/{package['package_id']}/restore", json={})
         assert response.status_code == 404
-        assert response.json()["error"] == "封存包有成員在原位和包裡都找不到，沒有搬動任何檔案；請助理檢查資料夾"
+        assert response.json()["error"] == "刪掉的方案有成員在原位和包裡都找不到，沒有搬動任何檔案；請助理檢查資料夾"
         assert (folder / "manifest.json").is_file()
         assert (folder / "schemes" / f"{result.scheme.scheme_id}.json").is_file() and not scheme.exists()
 
@@ -326,7 +326,7 @@ def test_archive_never_reaps_other_processes_and_blocks_unreaped_own(
     jobs.processes["c" * 32] = cast("subprocess.Popen[bytes]", _Watched(None))
     jobs.process_schemes["c" * 32] = name
     before = _tree(tmp_path)
-    with pytest.raises(ResultMoveConflict, match="正在計算，不能封存"):
+    with pytest.raises(ResultMoveConflict, match="正在計算，不能刪掉"):
         archive.archive(name, [])
     assert _tree(tmp_path) == before
     jobs.processes["c" * 32] = cast("subprocess.Popen[bytes]", _Watched(0))
@@ -413,5 +413,5 @@ def test_deleting_a_half_restored_package_says_press_restore_again(
         cleared = client.post("/api/archive/clear", json={"package_ids": [package_id], "run_ids": []})
         assert cleared.status_code == 200, cleared.text
         assert cleared.json()["skipped"] == [{"kind": "package", "id": package_id, "reason": words}]
-        assert cleared.json()["message"] == ("已永久刪除 0 包刪掉的方案、0 筆舊的單筆。\n"
-                                             "有 1 包救回沒做完、沒有刪：先按那一包的「救回」把剩下的救回來。")
+        assert cleared.json()["message"] == ("已永久刪除 0 份刪掉的方案、0 筆舊的單筆。\n"
+                                             "有 1 份方案救回沒做完、沒有刪：先按那一份的「救回」把剩下的救回來。")

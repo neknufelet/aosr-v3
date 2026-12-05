@@ -295,11 +295,11 @@ class ArchiveDelete:
                         skipped.append({"kind": kind, "id": identity, "reason": _error_message(exc)})
                     except OSError as exc:
                         failed.append({"kind": kind, "id": identity, "reason": _error_message(exc)})
-        message = f"已永久刪除 {len(deleted_packages)} 包刪掉的方案、{len(deleted_results)} 筆舊的單筆。"
+        message = f"已永久刪除 {len(deleted_packages)} 份刪掉的方案、{len(deleted_results)} 筆舊的單筆。"
         # 救回沒做完的不用找助理：照白話叫人按那一包的「救回」；其餘跳過與失敗照舊請助理檢查。
         waiting = sum(row["reason"] == RESTORE_UNFINISHED_TEXT for row in skipped)
         if waiting:
-            message += f"\n有 {waiting} 包救回沒做完、沒有刪：先按那一包的「救回」把剩下的救回來。"
+            message += f"\n有 {waiting} 份方案救回沒做完、沒有刪：先按那一份的「救回」把剩下的救回來。"
         if len(skipped) > waiting or failed:
             message += f"\n跳過 {len(skipped) - waiting} 筆，刪除失敗 {len(failed)} 筆；請助理檢查。"
         return {"deleted_packages": deleted_packages, "deleted_results": deleted_results,
