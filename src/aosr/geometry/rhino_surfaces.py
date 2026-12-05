@@ -16,7 +16,9 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
+import numpy as np
 import rhino3dm
+from numpy.typing import NDArray
 
 from aosr.geometry.room_shell import LayerTriangle, Vec3, signed_volume, welded_vertex_ids
 
@@ -134,15 +136,20 @@ def without_collinear(polygon: Polygon, tolerance_m: float) -> Polygon:
 def split_at_points(triangles: Sequence[LayerTriangle], points: Sequence[Vec3],
                     tolerance_m: float) -> tuple[LayerTriangle, ...]:
     """別的面（或自己拿掉的共線頂點）落在三角形邊中間的頂點，把那一個三角形沿這一點拆成兩個，T 字接縫才接得上；
-    對角那一點不在這條邊上，拆出來的兩塊都不會是零面積。"""
+    對角那一點不在這條邊上，拆出來的兩塊都不會是零面積。每一條邊一次跟全部的點比（陣列），網格大也不會慢到分鐘。"""
+    cloud = np.unique(np.asarray(points, dtype=np.float64).reshape(-1, 3), axis=0)
+    cloud = cloud[np.all(np.isfinite(cloud), axis=1)]
     done: list[LayerTriangle] = []
     queue = list(triangles)
     while queue:
         triangle = queue.pop()
         corners = (triangle.a, triangle.b, triangle.c)
+        low = np.min(corners, axis=0) - tolerance_m
+        high = np.max(corners, axis=0) + tolerance_m
+        near = cloud[np.all((cloud >= low) & (cloud <= high), axis=1)]
         for index in range(3):
             start, end, opposite = corners[index], corners[(index + 1) % 3], corners[(index + 2) % 3]
-            hit = next((point for point in points if _on_edge(point, start, end, tolerance_m)), None)
+            hit = _first_on_edge(near, start, end, tolerance_m)
             if hit is not None:
                 queue.append(LayerTriangle(triangle.layer, start, hit, opposite))
                 queue.append(LayerTriangle(triangle.layer, hit, end, opposite))
@@ -150,6 +157,25 @@ def split_at_points(triangles: Sequence[LayerTriangle], points: Sequence[Vec3],
         else:
             done.append(triangle)
     return tuple(done)
+
+
+def _first_on_edge(points: NDArray[np.float64], start: Vec3, end: Vec3, tolerance_m: float) -> Vec3 | None:
+    """這一群點裡落在 start–end 邊中間的第一個（判法同 :func:`_on_edge`）；沒有就是 None。"""
+    if not len(points):
+        return None
+    edge = np.subtract(end, start)
+    length2 = float(edge @ edge)
+    if length2 <= tolerance_m * tolerance_m:
+        return None
+    offset = points - np.asarray(start)
+    along = offset @ edge / math.sqrt(length2)
+    away = np.cross(offset, edge)
+    hits = np.nonzero((along > tolerance_m) & (along < math.sqrt(length2) - tolerance_m)
+                      & (np.einsum("ij,ij->i", away, away) <= tolerance_m * tolerance_m * length2))[0]
+    if not len(hits):
+        return None
+    x, y, z = (float(value) for value in points[hits[0]])
+    return (x, y, z)
 
 
 def triangulate(polygon: Polygon, layer: str) -> tuple[LayerTriangle, ...]:
@@ -195,7 +221,8 @@ def orient_pieces(units: Sequence[tuple[LayerTriangle, ...]], fixed: Sequence[bo
     """每一組三角形（一個直接畫的面，或一整個網格物件）整組翻正：相鄰兩組走同一條邊的方向要相反；
     沒有網格物件可以當基準時，整塊再照體積翻成外殼朝內（``inward``）或造型朝外。``fixed`` 標的那幾組（網格）不翻。"""
     every = [triangle for unit in units for triangle in unit]
-    if not every:
+    # 有壞座標（非有限值）就不翻：焊點分群算不了，照原樣交給匯入檢查列「無效的頂點座標」（Fable 審第 3 條）。
+    if not every or not np.all(np.isfinite([(t.a, t.b, t.c) for t in every])):
         return list(units)
     ids = welded_vertex_ids(every, weld_m)
     owner = [index for index, unit in enumerate(units) for _ in unit]
@@ -223,7 +250,8 @@ def orient_pieces(units: Sequence[tuple[LayerTriangle, ...]], fixed: Sequence[bo
             current = queue.pop()
             for other, differ in neighbours[current]:
                 if other not in flipped:
-                    flipped[other] = flipped[current] != differ
+                    # 網格照它自己的方向，一律不翻（Fable 審第 1 條）；跟它不一致的交給匯入檢查擋。
+                    flipped[other] = False if fixed[other] else flipped[current] != differ
                     anchored = anchored or fixed[other]
                     group.append(other)
                     queue.append(other)

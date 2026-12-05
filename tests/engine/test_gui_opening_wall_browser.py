@@ -225,6 +225,18 @@ def test_l2_a_buttonless_mouse_move_drops_a_drag_that_never_started(tmp_path: Pa
         assert watched.page_errors == []
 
 
+# 平面圖上那一個門：開口那一條與門扇的兩端換回公尺（照圖上 data-map 的比例），連同它沿牆的方案座標。
+PLAN_DOOR = """() => {
+  const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
+  const back = (text) => text.trim().split(/\\s+/).map(pair => { const [x, y] = pair.split(',').map(Number);
+    return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0]; });
+  const lines = svg.querySelectorAll('g[data-plan-opening] polyline');
+  const picked = initialOpenings.picked();
+  const item = initialOpenings.items(picked.wall).find(entry => entry.id === picked.id);
+  return {opening: back(lines[1].getAttribute('points')), leaf: back(lines[2].getAttribute('points')), u_m: item.u_m};
+}"""
+
+
 def test_the_tabs_pick_the_view_and_a_door_shows_on_the_plan(tmp_path: Path, browser: Browser) -> None:
     """老闆 12-05：按右欄「家具」「門窗」左邊看平面、按「材質」看 3D；門窗在平面上也標出來（門扇與開門的弧線），
     點平面上那一個門就選中它、右欄換到「門窗」。"""
@@ -239,12 +251,28 @@ def test_the_tabs_pick_the_view_and_a_door_shows_on_the_plan(tmp_path: Path, bro
         door = page.locator("#plan-xy g[data-plan-opening]")
         expect(door).to_have_count(1)
         expect(door.locator("polyline")).to_have_count(4)  # 點得到的那一條、開口、門扇、弧線
+        # 畫在那一面牆上、照它沿牆的位置：開口那一條換回公尺，兩端都在牆線上、正是門的那一段；門扇從一端往房內開。
         wall = page.evaluate("initialOpenings.picked().wall")
+        placed = page.evaluate(PLAN_DOOR)
+        size = page.evaluate("[scheme.scene.room_m.Lx, scheme.scene.room_m.Ly]")
+        across, along = (0, 1) if wall[0] == "x" else (1, 0)
+        line = 0.0 if wall[1] == "0" else size[across]
+        assert all(abs(point[across] - line) < 1e-6 for point in placed["opening"])
+        assert sorted(round(point[along], 6) for point in placed["opening"]) == [round(u, 6) for u in placed["u_m"]]
+        leaf_tip = placed["leaf"][1]
+        assert abs(leaf_tip[across] - line) > 0.5 and 0 < leaf_tip[across] < size[across]
+        # 墊在喇叭、座位、家具底下（那幾樣照樣點得到）：門窗那一層排在它們前面。
+        assert page.evaluate("""() => { const svg = document.getElementById('plan-xy'), kids = [...svg.children];
+          const layer = kids.indexOf(svg.querySelector('.plan-openings'));
+          return kids.every((node, index) => !node.matches('g[data-keys], g[data-furniture]') || index > layer); }""")
         page.evaluate("wall => initialOpenings.select(wall, null)", wall)
         show_setup_tab(page, "materials")
         show_setup_tab(page, "furniture")
         expect(page.locator("#view-plan-xy")).to_have_attribute("aria-pressed", "true")
-        door.locator("polyline").first.dispatch_event("click")
+        # 真的點下去（經過命中判定與家具那一支的按下）：點門扇中間。
+        box = door.locator("polyline").nth(2).bounding_box()
+        assert box is not None
+        page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         page.wait_for_function("initialOpenings.picked() !== null")
         expect(page.locator("#setup-tab-openings")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#view-plan-xy")).to_have_attribute("aria-pressed", "true")

@@ -12,7 +12,7 @@ import numpy as np
 import rhino3dm
 
 from aosr.geometry.rhino_room import read_rhino_room
-from aosr.geometry.rhino_surfaces import split_at_points, triangulate, without_collinear
+from aosr.geometry.rhino_surfaces import orient_pieces, planar_polygons, split_at_points, triangulate, without_collinear
 from aosr.geometry.room_shell import LayerTriangle, check_room_shell, signed_volume
 from tests.engine.test_room_shell import TEST_ROOM, _layer_index, assert_blocked, settings as settings
 
@@ -138,3 +138,30 @@ def test_a_concave_floor_is_cut_into_triangles_inside_it() -> None:
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         assert math.isclose(float(np.abs(normals[:, 2]).sum() / 2), 10.0, rel_tol=1e-12)
         assert np.all(normals[:, 2] < 0) if flip else np.all(normals[:, 2] > 0)
+
+
+def test_a_trimmed_l_shaped_face_reads_as_one_polygon_facing_its_side() -> None:
+    """修剪過的 L 形平面（多重曲面，外圈六條直邊）：讀成一個六邊形，頂點照面朝的方向繞；翻面之後照翻過的方向繞。"""
+    corners = ((0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (2.0, 2.0), (2.0, 3.0), (0.0, 3.0), (0.0, 0.0))
+    outline = rhino3dm.PolylineCurve([rhino3dm.Point3d(x, y, 0.0) for x, y in corners])
+    face = rhino3dm.Brep.CreateTrimmedPlane(rhino3dm.Plane.WorldXY(), outline)
+    polygons = planar_polygons(face, 1e-4)
+    assert not isinstance(polygons, str)
+    polygon, = polygons
+    assert len(polygon) == 6
+    assert _area(triangulate(polygon, "f")) == 10.0
+    normal = np.cross(np.subtract(polygon[1], polygon[0]), np.subtract(polygon[2], polygon[0]))
+    assert normal[2] > 0
+
+
+def test_mesh_pieces_keep_their_own_direction_even_when_a_surface_disagrees() -> None:
+    """網格（SketchUp 轉出來的）照它自己的方向，不翻（Fable 審第 1 條）：兩塊網格彼此方向不一致時，
+    兩塊都照原樣交出去（交給匯入檢查擋），中間直接畫的那一塊跟著第一塊翻。"""
+    def tri(a: Point, b: Point, c: Point) -> LayerTriangle:
+        return LayerTriangle("w", a, b, c)
+    first = (tri((0, 0, 0), (1, 0, 0), (0, 1, 0)),)
+    middle = (tri((1, 0, 0), (0, 1, 0), (1, 1, 0)),)  # 跟 first 同向走 (1,0,0)–(0,1,0)：要翻
+    second = (tri((1, 0, 0), (2, 0, 0), (1, 1, 0)),)  # 跟翻過的 middle 同向走 (1,0,0)–(1,1,0)：不一致，但它是網格
+    out = orient_pieces([first, middle, second], [True, False, True], True, 1e-4)
+    assert out[0] == first and out[2] == second
+    assert out[1] == (tri((1, 0, 0), (1, 1, 0), (0, 1, 0)),)

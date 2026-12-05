@@ -38,7 +38,7 @@ function drawOpeningWall() {
   const size = geometry.wallSize(wall);
   renderTabs(api, wall);
   svg.replaceChildren();
-  if (!size) { frame = null; return; }
+  if (!size) { frame = null; drawPlanOpenings(); return; }
   const [width, height] = size;
   const scale = Math.min((WIDTH - 2 * PAD) / width, (HEIGHT - 2 * PAD) / height);
   frame = {wall, width, height, scale, left: (WIDTH - width * scale) / 2, base: (HEIGHT + height * scale) / 2};
@@ -116,7 +116,8 @@ function drawPlanOpenings() {
       layer.append(group);
     }
   }
-  svg.append(layer);
+  // 墊在家具、喇叭與座位底下（Fable 審第 1 條）：貼牆的家具與它的選取框照樣點得到、拖得動，不被門窗那一條搶走。
+  svg.insertBefore(layer, svg.querySelector("g[data-furniture], g[data-keys], .furniture-pick"));
 }
 // 選中那一個畫四角小方塊（拖了改大小）。
 function decorate(svg, box) {
