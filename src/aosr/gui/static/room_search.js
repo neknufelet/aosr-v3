@@ -183,7 +183,9 @@ function chart(row) {
   spreadChart(byId("room-search-seats"), row.together);
 }
 
+let adoptSeq = 0;  // 採用請求的序號：送出後若方案、工作或選中的候選換了，晚到回覆一律丟掉。
 async function choose(index) {
+  adoptSeq += 1;
   chosen = index;
   byId("room-search-result").hidden = false;
   const row = rooms.rooms[index];
@@ -279,6 +281,7 @@ function renderList(failed = false) {
 let filling = false;
 function edited() {
   if (filling || running() || chosen < 0 || !rooms?.rooms?.length) return;
+  adoptSeq += 1;
   chosen = -1;
   show(null);
   for (const button of byId("room-search-list").querySelectorAll("button")) button.setAttribute("aria-pressed", "false");
@@ -366,6 +369,7 @@ async function follow() {
     // 找到的是另一場：先丟掉上一場的房型與選的那一間，新那一場的房型讀不到也不准留著給人採用（主線審查第一步第 23 條，
     // 同 02 的 #1137 r2-N1）。
     if (mine?.job_id !== job?.job_id) {
+      adoptSeq += 1;
       job = mine; rooms = null; chosen = 0; drawnFor = null;
       show(null);
     }
@@ -632,19 +636,25 @@ document.addEventListener("click", (event) => {
     say("這幾間是照另一個模式搜的：換回那個模式再用，或重新搜房型", "notice");
     return;
   }
+  const seq = ++adoptSeq, startedScheme = scheme, startedName = savedName();
+  const startedJob = job.job_id, startedTrial = row.trial;
+  const still = () => seq === adoptSeq && scheme === startedScheme && savedName() === startedName
+    && job?.job_id === startedJob && rooms?.rooms?.[chosen]?.trial === startedTrial;
   action(async () => {
     // 採用前再對一次清單：頁底那一場做完就不再追，別的分頁開了新的一場、或方案封存後建了同名的新方案，
     // 這一場就不是這份方案現在的那一場（逐塊審主線第一步 #8 複查，01 這一頁）。
     const listing = await getJson("/api/search-jobs");
-    const newest = (listing.jobs || []).filter((item) => item.scheme_id === job.scheme_id && item.stage_one)
+    if (!still()) return;
+    const newest = (listing.jobs || []).filter((item) => item.scheme_id === startedName && item.stage_one)
       .sort((a, b) => b.created_at - a.created_at)[0];
-    if (newest?.job_id !== job.job_id) {
+    if (newest?.job_id !== startedJob) {
       byId("room-search-note").textContent = "這份方案有更新的一場搜房型（可能是別的分頁開的），已換過去；看過再按";
       follow();
       return;
     }
-    const adopted = await api(`/api/search-jobs/${encodeURIComponent(job.job_id)}/rooms/${row.trial}/adopt`, "POST",
-                              {scheme: collect()});
+    const adopted = await api(`/api/search-jobs/${encodeURIComponent(startedJob)}/rooms/${startedTrial}/adopt`, "POST",
+                              {scheme_id: startedName, job_id: startedJob, scheme: collect()});
+    if (!still()) return;
     const press = bottomPressed();
     filling = true;
     try { fill(adopted, row.placed); } finally { filling = false; }
@@ -674,6 +684,7 @@ let followedName = null;
 // room_facts.js 每重畫一次就叫這裡：換了方案才重新找那一場，其餘只換頁底那幾個字。
 window.renderRoomSearch = () => {
   if (savedName() !== followedName) {
+    adoptSeq += 1;
     followedName = savedName();
     job = null; rooms = null; drawnFor = null;
     live = null; liveAsked = null;  // 換了方案：上一份那一場的曲線不留（新方案沒存過名字時 follow 不會再畫）

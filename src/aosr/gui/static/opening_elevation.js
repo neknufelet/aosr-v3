@@ -79,8 +79,32 @@ const BOX_EDGES = (room) => ({
   x0: [[0, room.Ly], [0, 0]], xL: [[room.Lx, 0], [room.Lx, room.Ly]],
   y0: [[0, 0], [room.Lx, 0]], yL: [[room.Lx, room.Ly], [0, room.Ly]],
 });
-// 切角或內縮時，依伺服器給的牆段對應（或照 PlanWalls.edges 固定逆時針順序對應輪廓邊）找出直牆段，不用「最靠近外框」猜。
+// 切角或內縮時，依伺服器給的牆段對應（或照 PlanWalls._effective／edges 規則對應輪廓邊）找出直牆段，不用「最靠近外框」猜。
 const PLAN_RING = [["front_left", "left"], ["back_left", "back"], ["back_right", "right"], ["front_right", "front"]];
+const MIN_WALL_M = 0.5, PLAN_TOL = 1e-9;
+function effectiveCut(spec, room, corner) {
+  const cut = spec[corner];
+  if (!cut || !(cut.along_end_m > PLAN_TOL) || !(cut.along_side_m > PLAN_TOL)) return false;
+  const xAxis = spec.front_wall[0] === "x";
+  const depth = xAxis ? room.Lx : room.Ly, width = xAxis ? room.Ly : room.Lx;
+  const quad = {
+    front_left: [0, spec.left.front_inset_m],
+    back_left: [depth, spec.left.back_inset_m],
+    back_right: [depth, width - spec.right.back_inset_m],
+    front_right: [0, width - spec.right.front_inset_m],
+  };
+  const endNeighbor = {front_left: "front_right", front_right: "front_left", back_left: "back_right", back_right: "back_left"};
+  const sideNeighbor = {front_left: "back_left", back_left: "front_left", front_right: "back_right", back_right: "front_right"};
+  const here = quad[corner], endTarget = quad[endNeighbor[corner]], sideTarget = quad[sideNeighbor[corner]];
+  const endDist = Math.hypot(endTarget[0] - here[0], endTarget[1] - here[1]);
+  const sideDist = Math.hypot(sideTarget[0] - here[0], sideTarget[1] - here[1]);
+  if (endDist <= PLAN_TOL) return true;
+  const toward = (a, b, len, dist) => (len <= PLAN_TOL ? a
+    : [a[0] + (b[0] - a[0]) * (dist / len), a[1] + (b[1] - a[1]) * (dist / len)]);
+  const onEnd = toward(here, endTarget, endDist, cut.along_end_m);
+  const onSide = toward(here, sideTarget, sideDist, cut.along_side_m);
+  return Math.hypot(onEnd[0] - onSide[0], onEnd[1] - onSide[1]) >= MIN_WALL_M - PLAN_TOL;
+}
 function planWallSegment(wall, room, outline, meta) {
   if (meta?.wall_segments?.[wall]) return meta.wall_segments[wall];
   const fallback = BOX_EDGES(room)[wall];
@@ -92,11 +116,10 @@ function planWallSegment(wall, room, outline, meta) {
   const left = {x0: "y0", xL: "yL", y0: "xL", yL: "x0"}[fw];
   const right = {x0: "yL", xL: "y0", y0: "x0", yL: "xL"}[fw];
   const roleToBox = {front: fw, back, left, right};
-  // 同 geometry/plan_walls.py PlanWalls.edges：依 (front_left, back_left, back_right, front_right) 順序，有切的角先出斜邊再出直牆。
+  // 同 geometry/plan_walls.py PlanWalls.edges：只有真的切到（斜牆不短於 0.5 m）才出斜邊，否則當沒切。
   const edgeRoles = [];
   for (const [corner, after] of PLAN_RING) {
-    const cut = spec[corner];
-    if (cut && cut.along_end_m > 1e-6 && cut.along_side_m > 1e-6) edgeRoles.push(corner);
+    if (effectiveCut(spec, room, corner)) edgeRoles.push(corner);
     edgeRoles.push(after);
   }
   if (edgeRoles.length === outline.length) {
@@ -105,28 +128,39 @@ function planWallSegment(wall, room, outline, meta) {
   }
   return fallback;
 }
+function filledMaterial(material) {
+  if (material?.kind !== "measured_impedance") return material;
+  return {...material, points: material.points.map((point) => ({...point, imag_pa_s_m: point.imag_pa_s_m ?? 0}))};
+}
+function openingEntryOf(material) {
+  if (!material || typeof libraryEntries !== "function"
+      || typeof fixedSurface !== "function" || typeof sameMaterial !== "function") return null;
+  const isOpeningEntry = (entry) => (typeof zoneBuiltinIds !== "undefined" && zoneBuiltinIds.has(entry.id)
+    ? /[門窗]/.test(entry.label) : entry.placement?.group === "door_window");
+  for (const entry of libraryEntries("fixed")) {
+    if (!isOpeningEntry(entry)) continue;
+    const chosen = fixedSurface(entry);
+    if (sameMaterial(filledMaterial(chosen), material) || sameMaterial(chosen, material)) return entry;
+  }
+  return null;
+}
+// 候選圖只用候選那一間自己的門窗分區，照材料種類（門／窗）認，不用表單的代號對（改名成 opening1 或補滿叫 auto1 也對）。
 function candidateOpenings(wall, formItems, meta) {
   if (!meta) return formItems;
   const candZones = meta.surface_zones_by_wall?.[wall];
   if (!Array.isArray(candZones)) return [];
-  const rects = candZones.filter((zone) => zone.area === "rectangle");
-  const byIdMap = new Map(rects.map((zone) => [zone.id, zone]));
-  const used = new Set();
   const matched = [];
-  for (const item of formItems) {
-    const exact = byIdMap.get(item.id);
-    if (exact) {
-      used.add(exact.id);
-      matched.push({...item, u_m: exact.u_m});
-    }
-  }
-  // 候選快照裡開頭像 autoN 的門窗會被改名為 opening1…：未對到的門窗依序對回候選的非補滿區。
-  if (matched.length < formItems.length) {
-    const extra = rects.filter((zone) => !used.has(zone.id) && !/^auto\d+$/.test(zone.id));
-    const missing = formItems.filter((item) => !byIdMap.has(item.id));
-    for (let i = 0; i < Math.min(missing.length, extra.length); i += 1) {
-      matched.push({...missing[i], u_m: extra[i].u_m});
-    }
+  for (const zone of candZones) {
+    if (zone.area !== "rectangle") continue;
+    const entry = openingEntryOf(zone.material);
+    if (!entry) continue;
+    matched.push({
+      id: zone.id,
+      u_m: zone.u_m,
+      v_m: zone.v_m,
+      door: entry.label.includes("門"),
+      name: entry.label.replace(/（[^）]*）$/, ""),
+    });
   }
   return matched;
 }

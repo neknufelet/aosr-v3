@@ -474,3 +474,181 @@ def test_candidate_preview_uses_its_own_plan_openings_and_server_wall_segments(
         assert drawn[0][1] == pytest.approx(1.2 * (1.0 - 2.2 / 6.0), abs=1e-3)
         assert drawn[1][1] == pytest.approx(1.2 * (1.0 - 3.1 / 6.0), abs=1e-3)
         _assert_quiet(watched)
+
+
+def test_adopt_reply_dropped_when_candidate_changes_in_flight(tmp_path: Path, browser: Browser) -> None:
+    """第四輪第 1b 條：採用請求帶 scheme_id 與 job_id；回覆在途中換了候選 → 晚到回覆直接丟掉，不寫回也不跳頁。"""
+    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
+    original["scheme_id"] = ROOM
+    first = _moved_cut(original, front_side=0.7, back_side=0.6, door_start=1.5, impedance=11111)
+    second = _moved_cut(original, front_side=1.2, back_side=0.9, door_start=2.2, impedance=22222)
+    _write(tmp_path, original)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        job = "adopt-race"
+        rows_data = [_cut_row(first, trial=0), _cut_row(second, trial=1)]
+        page.route("**/api/search-jobs", lambda route: route.fulfill(json={"jobs": [{
+            "job_id": job, "scheme_id": ROOM, "created_at": 1, "stage_one": True,
+            "search_id": "search", "state": "finished",
+        }]}))
+        page.route(f"**/api/search-jobs/{job}/rooms", lambda route: route.fulfill(json={"rooms": rows_data}))
+        held: list[tuple[Route, dict[str, object]]] = []
+
+        def hold_adopt(route: Route) -> None:
+            held.append((route, json.loads(route.request.post_data or "{}")))
+
+        page.route(f"**/api/search-jobs/{job}/rooms/*/adopt", hold_adopt)
+        _reopen(page, ROOM)
+        buttons = page.locator("#room-search-list button")
+        expect(buttons).to_have_count(2)
+
+        # 選第 1 間點採用 → 攔下 /adopt 請求，驗證 body 帶 scheme_id 與 job_id。
+        page.locator("#to-step-02").click()
+        for _ in range(30):
+            if held:
+                break
+            page.wait_for_timeout(100)
+        assert len(held) == 1
+        req_route, req_body = held[0]
+        assert req_body.get("scheme_id") == ROOM
+        assert req_body.get("job_id") == job
+
+        # 在第 1 間的 /adopt 還沒回來前，使用者改點第 2 間！
+        buttons.nth(1).click()
+        expect(buttons.nth(1)).to_have_attribute("aria-pressed", "true")
+
+        # 放行第 1 間的 /adopt 回覆：必須被丟掉，不改表單方案、不跳頁。
+        req_route.fulfill(json=rows_data[0]["placed"])
+        page.wait_for_timeout(200)
+        assert page.evaluate("location.pathname") == "/"
+        assert page.evaluate("scheme.scene.plan.front_left.along_side_m") == pytest.approx(0.4)
+        _assert_quiet(watched)
+
+
+def test_candidate_preview_identifies_openings_by_material_even_when_renamed(tmp_path: Path, browser: Browser) -> None:
+    """第四輪第 4 條：候選圖門窗照材料種類（門／窗）認，不用表單代號對；原門叫 auto1、候選改叫 opening1 且新補滿叫 auto1 也畫對。"""
+    from aosr.gui.room_search import placed as placed_row
+
+    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
+    original["scheme_id"] = ROOM
+    # 表單裡把門故意命名為 auto1（舊命名），補滿區用其他代號。
+    orig_zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], original["scene"])["surface_zones_by_wall"])
+    for zone in orig_zones["y0"]:
+        if zone["id"] == "door":
+            zone["id"] = "auto1"
+    # 候選快照裡把門改名為 opening1（在 2.2–3.1），而 0.0–2.2 的新補滿區剛好叫 auto1！
+    cand = copy.deepcopy(original)
+    cand_zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], cand["scene"])["surface_zones_by_wall"])
+    door_mat = next(z["material"] for z in cand_zones["y0"] if z["id"] == "auto1")
+    fill_mat = next(z["material"] for z in cand_zones["y0"] if z["id"] == "left")
+    cand_zones["y0"] = [
+        {"area": "rectangle", "id": "opening1", "u_m": [2.2, 3.1], "v_m": [0.0, 2.1], "material": door_mat},
+        {"area": "rectangle", "id": "auto1", "u_m": [0.0, 2.2], "v_m": [0.0, 3.0], "material": fill_mat},
+        {"area": "rectangle", "id": "auto2", "u_m": [3.1, 6.0], "v_m": [0.0, 3.0], "material": fill_mat},
+        {"area": "rectangle", "id": "auto3", "u_m": [2.2, 3.1], "v_m": [2.1, 3.0], "material": fill_mat},
+    ]
+    cand_doc = Scheme.model_validate(cand).model_dump(mode="json")
+    row = {
+        "trial": 0, "room_m": [6.0, 4.0, 3.0], "seat_from_front_m": 3.0, "principal_db": 1.0,
+        "placed": placed_row(cand_doc), "curves": [], "together": {"main": [], "seats": []},
+    }
+    _write(tmp_path, Scheme.model_validate(original).model_dump(mode="json"))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_view(page, "plan-xy")
+        _show_fake_cut_rooms(page, "cand-renamed-door", [row])
+        expect(page.locator("#room-search-list button")).to_have_count(1)
+        page.wait_for_function("window.searchShownPlan() !== null")
+        drawn = page.evaluate("""() => {
+          const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
+          const groups = [...svg.querySelectorAll('g[data-plan-opening][data-wall="y0"]')];
+          return groups.map(g => {
+            const lines = g.querySelectorAll('polyline');
+            const pts = lines[1].getAttribute('points').trim().split(/\\s+/).map(pair => {
+              const [x, y] = pair.split(',').map(Number);
+              return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+            });
+            return {id: g.dataset.planOpening, count: lines.length, x0: pts[0][0], x1: pts[1][0]};
+          });
+        }""")
+        assert len(drawn) == 1, f"y0 應只畫出 1 扇門，拿到 {drawn}"
+        assert drawn[0]["x0"] == pytest.approx(2.2, abs=1e-3), f"誤把補滿區 auto1 畫成門：{drawn}"
+        assert drawn[0]["x1"] == pytest.approx(3.1, abs=1e-3), f"誤把補滿區 auto1 畫成門：{drawn}"
+        assert drawn[0]["count"] == 4, "應畫成門圖示（透明點擊線＋門框＋門扇＋弧線）"
+        _assert_quiet(watched)
+
+
+def _prepare_real_cut_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """建立真實磁碟上的搜房型細算工作（側牆有門、03 有貼層分區、自選斜牆材質、候選前角 1.5 m）。"""
+    import shutil
+    import time
+    from aosr.config.frequency_axis import LowFrequencyAxis
+    from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT
+    from aosr.search.store import refine_scheme_id
+    from tests.engine.test_gui_room_search import _zoned_user_scheme
+    from tests.engine.test_gui_room_search_adopt import JOB_ID, _cut_candidate
+    from tests.engine.test_stage_one_shortlist import _finished
+
+    data_dir = tmp_path / "data"
+    user_doc = _zoned_user_scheme(with_plan=True).model_dump(mode="json")
+    user_doc["scheme_id"] = ROOM
+    candidate = _cut_candidate(Scheme.model_validate(user_doc), front_side=1.5, back_side=0.6)
+
+    store = _finished(tmp_path / "work", monkeypatch, budget=3, top_n=1)
+    refine_raw = json.loads((store.path / "stage_one_refine.json").read_bytes())
+    trial = int(refine_raw["results"][0]["trial_number"])
+    store.scheme_path_for(store.candidate_path(trial)).write_text(candidate.model_dump_json(), encoding="utf-8")
+    refined_scheme = Scheme.model_validate(candidate.model_dump(mode="json") | {
+        "scene": candidate.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.VERIFICATION}).model_dump(mode="json"),
+        "scheme_id": refine_scheme_id(store.search_id, trial),
+    })
+    refine_path = store.refine_result_path(trial)
+    result_doc = json.loads(refine_path.read_bytes())
+    result_doc["scheme"] = refined_scheme.model_dump(mode="json")
+    result_doc["wall_assumption_text"] = OWN_WALLS_TEXT
+    refine_path.write_text(json.dumps(result_doc), encoding="utf-8")
+    refine_raw["comparison_identity"] = None
+    (store.path / "stage_one_refine.json").write_text(json.dumps(refine_raw), encoding="utf-8")
+
+    ear = store.settings.layout.ear_height_m
+    pts = user_doc["receiver_set"]["points"]
+    lift = ear - next(p for p in pts if p["role"] == "primary")["position_m"][2]
+    for p in pts:
+        p["position_m"][2] += lift
+    _write(data_dir, Scheme.model_validate(user_doc).model_dump(mode="json"))
+
+    target = data_dir / "searches" / store.path.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(store.path), str(target))
+    job_dir = data_dir / "search-jobs" / JOB_ID
+    (job_dir / "steps").mkdir(parents=True, exist_ok=True)
+    (job_dir / "job.json").write_text(json.dumps({
+        "schema_version": "aosr.gui.search_job.v1", "job_id": JOB_ID, "scheme_id": ROOM,
+        "created_at": time.time(), "stage_one": True, "steps": [],
+    }), encoding="utf-8")
+    (job_dir / "search.id").write_text(store.path.name + "\n", encoding="utf-8")
+    return data_dir
+
+
+def test_adopt_real_route_in_browser_keeps_03_zones_and_layers(
+    tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """真瀏覽器走正式 /adopt 路由（不假冒回覆）：採用切角候選存檔後，03 帶貼層分區、代號、門新位置與自選斜牆材質都在。"""
+    data_dir = _prepare_real_cut_job(tmp_path, monkeypatch)
+    with _serve(data_dir) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        expect(page.locator("#room-search-list button")).to_have_count(1)
+        with page.expect_request(lambda req: "/search-start?" in req.url):
+            page.locator("#to-step-02").click()
+        stored = json.loads((data_dir / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        y0 = {z["id"]: z for z in stored["scene"]["surface_zones_by_wall"]["y0"] if z.get("area") == "rectangle"}
+        assert y0["door"]["u_m"] == pytest.approx([1.5, 2.4])
+        assert y0["panel_side"]["u_m"] == pytest.approx([2.6, 4.0])
+        assert y0["panel_side"]["material"]["kind"] == "mounted_on_wall"
+        assert stored["scene"]["plan"]["corner_materials"]["back_left"]["material"] == {
+            "kind": "constant_impedance", "impedance_pa_s_m": 54321.0
+        }
+        _assert_quiet(watched)

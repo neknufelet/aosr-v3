@@ -22,16 +22,17 @@ from typing import cast
 
 from pydantic import TypeAdapter
 
-from aosr.geometry.plan_walls import BACK, CORNERS, FRONT, LEFT, RIGHT
+from aosr.geometry.plan_walls import BACK, FRONT, LEFT, RIGHT
 from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default_speaker_setup, mode_ranges
 from aosr.gui.material_editor import plain_error
 from aosr.gui.material_names import registered_entry
 from aosr.gui.material_surfaces import placement
 from aosr.gui.params_view import advanced_default, advanced_number
 from aosr.gui.plan_corners import fill_corner_materials
+from aosr.gui.problem_text import plain_plan_message
 from aosr.gui.search_best import _stage_one_frequency
 from aosr.gui.search_clock import search_clock
-from aosr.gui.wall_words import front_wall_guess
+from aosr.gui.wall_words import front_wall_guess, wall_words
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneDesign
 from aosr.gui.zone_result import BaselineRefused, derive_baseline
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
@@ -42,7 +43,7 @@ from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZo
 from aosr.physics.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
 from aosr.reporting.display import level_db
 from aosr.reporting.scheme import Scene, Scheme
-from aosr.reporting.stage_one_walls import SNAP_M, refit_walls
+from aosr.reporting.stage_one_walls import refit_walls
 from aosr.scoring.stage_one_low_frequency_contract import StageOneSpeakerCurves
 from aosr.scoring.stage_one_score import StageOneScore
 from aosr.search import ledger
@@ -516,75 +517,33 @@ def _wall_segments(scheme: Scheme) -> dict[str, list[list[float]]] | None:
     return segments
 
 
-def _snap_edge(value: float, targets: Sequence[float]) -> float:
-    for target in targets:
-        if abs(value - target) < SNAP_M:
-            return target
-    return value
-
-
 def _is_plain_fill(zone: RectangleZone, base_mat: SurfaceMaterial,
                    base_scat: MaterialScattering | None, setting: ZoneDesign | None) -> bool:
-    """單純的自動補滿區（autoN 且沒在 03 改材質或貼層）在尺寸或門窗變動時重補，其餘分區照原位留著。"""
+    """單純的自動補滿區（autoN、材質散射同底牆，且沒在 03 自訂做法／准用清單／深度／範圍／貼層）才重建。"""
     if not is_fill_id(zone.id):
         return False
     if zone.material != base_mat or zone.scattering != base_scat:
         return False
-    if setting is not None and (setting.mode not in ("keep_original", "search")
-                                or setting.backing_entry is not None
-                                or setting.picked_entry is not None):
+    if setting is not None and (
+        setting.mode not in ("keep_original", "search")
+        or setting.allowed is not None
+        or setting.max_depth_m is not None
+        or setting.ranges is not None
+        or setting.backing_entry is not None
+        or setting.picked_entry is not None
+        or setting.replaced_entry is not None
+        or setting.mounted_wall_scattering is not None
+        or setting.kept_wall
+    ):
         return False
     return True
 
 
-def _carve_zone(zone: RectangleZone, obstacles: Sequence[RectangleZone], used_ids: set[str],
-                width: float, height: float) -> list[RectangleZone]:
-    """保留的 03 分區裁進新牆並避開挪過來的門窗；第一塊留原代號、其餘補不重複代號，材質與散射原樣。"""
-    snap_u = [0.0, width, *(edge for item in obstacles for edge in item.u_m)]
-    snap_v = [0.0, height, *(edge for item in obstacles for edge in item.v_m)]
-    u0 = _snap_edge(max(0.0, min(zone.u_m[0], width)), snap_u)
-    u1 = _snap_edge(max(0.0, min(zone.u_m[1], width)), snap_u)
-    v0 = _snap_edge(max(0.0, min(zone.v_m[0], height)), snap_v)
-    v1 = _snap_edge(max(0.0, min(zone.v_m[1], height)), snap_v)
-    if u1 - u0 < SNAP_M or v1 - v0 < SNAP_M:
-        return []
-    pieces: list[tuple[tuple[float, float], tuple[float, float]]] = [((u0, u1), (v0, v1))]
-    for item in obstacles:
-        ou0, ou1 = item.u_m
-        ov0, ov1 = item.v_m
-        next_pieces: list[tuple[tuple[float, float], tuple[float, float]]] = []
-        for (pu0, pu1), (pv0, pv1) in pieces:
-            if pu0 >= ou1 - SNAP_M or ou0 >= pu1 - SNAP_M or pv0 >= ov1 - SNAP_M or ov0 >= pv1 - SNAP_M:
-                next_pieces.append(((pu0, pu1), (pv0, pv1)))
-                continue
-            cu0, cu1 = max(pu0, ou0), min(pu1, ou1)
-            for candidate in (((pu0, ou0), (pv0, pv1)), ((ou1, pu1), (pv0, pv1)),
-                              ((cu0, cu1), (pv0, ov0)), ((cu0, cu1), (ov1, pv1))):
-                if candidate[0][1] - candidate[0][0] >= SNAP_M and candidate[1][1] - candidate[1][0] >= SNAP_M:
-                    next_pieces.append(candidate)
-        pieces = next_pieces
-    if not pieces:
-        return []
-    pieces.sort(key=lambda rect: (rect[0][1] - rect[0][0]) * (rect[1][1] - rect[1][0]), reverse=True)
-    result: list[RectangleZone] = []
-    for index, (pu, pv) in enumerate(pieces):
-        if index == 0 and zone.id not in used_ids:
-            zone_id = zone.id
-        else:
-            counter = 2
-            while (zone_id := f"{zone.id}_{counter}") in used_ids or is_fill_id(zone_id):
-                counter += 1
-        used_ids.add(zone_id)
-        result.append(RectangleZone(area="rectangle", id=zone_id, u_m=pu, v_m=pv,
-                                    material=zone.material, scattering=zone.scattering))
-    return result
-
-
-def _adopt_one_wall(wall: str, orig_zones: Sequence[SurfaceZone], old_size: tuple[float, float],
+def _adopt_one_wall(wall_label: str, orig_zones: Sequence[SurfaceZone], old_size: tuple[float, float],
                     new_size: tuple[float, float], refitted_wall: Sequence[SurfaceZone],
                     origin_map: Mapping[str, RectangleZone], base: tuple[SurfaceMaterial, MaterialScattering | None],
                     listed: Mapping[str, ZoneDesign]) -> tuple[SurfaceZone, ...]:
-    """單一面牆把挪好的門窗塞回使用者原分區：尺寸沒變且門窗未挪就原樣，否則留住 03 分區再補滿空隙。"""
+    """單一面牆把挪好的門窗塞回使用者原分區：尺寸沒變且門窗未挪就原樣，否則只重補一般 autoN，其餘原樣不裁不刪。"""
     if not any(isinstance(zone, RectangleZone) for zone in orig_zones):
         return tuple(orig_zones)
     moved_openings: list[RectangleZone] = []
@@ -599,19 +558,18 @@ def _adopt_one_wall(wall: str, orig_zones: Sequence[SurfaceZone], old_size: tupl
         return tuple(orig_zones)
     base_mat, base_scat = base
     opening_ids = {zone.id for zone in origin_map.values()}
-    used_ids = {zone.id for zone in moved_openings}
     kept: list[RectangleZone] = [*moved_openings]
     for zone in orig_zones:
         if not isinstance(zone, RectangleZone) or zone.id in opening_ids:
             continue
         if _is_plain_fill(zone, base_mat, base_scat, _zone_setting(listed, zone)):
             continue
-        kept.extend(_carve_zone(zone, moved_openings, used_ids, *new_size))
+        kept.append(zone)
     if not kept:
         return (WholeWallZone(area="whole_wall", material=base_mat, scattering=base_scat),)
-    filled = fill_wall(wall, *new_size, [Box(zone.id, zone.u_m, zone.v_m) for zone in kept], min_side_m=0.0)
+    filled = fill_wall(wall_label, *new_size, [Box(zone.id, zone.u_m, zone.v_m) for zone in kept], min_side_m=0.0)
     if filled.problems:
-        raise RoomSearchRefused(f"牆面 {wall} 套不進這一間房：{'；'.join(filled.problems)}")
+        raise RoomSearchRefused(f"{wall_label}套不進這一間房：{'；'.join(filled.problems)}")
     added = tuple(RectangleZone(area="rectangle", id=box.id, u_m=box.u_m, v_m=box.v_m,
                                 material=base_mat, scattering=base_scat)
                   for box in filled.zones if box.id in filled.filled_ids)
@@ -619,12 +577,12 @@ def _adopt_one_wall(wall: str, orig_zones: Sequence[SurfaceZone], old_size: tupl
 
 
 def _adopt_walls(user: Scheme, candidate: Scheme, library: Sequence[LibraryEntry],
-                 settings: DesignSettings | None) -> tuple[dict[str, tuple[SurfaceZone, ...]],
-                                                           dict[str, tuple[SurfaceMaterial, MaterialScattering | None]]]:
-    """用搜尋同一支 ``stage_one_walls.refit_walls`` 只挪門窗，03 分區、貼層與原代號照留。"""
+                 settings: DesignSettings | None) -> dict[str, tuple[SurfaceZone, ...]]:
+    """用搜尋同一支 ``stage_one_walls.refit_walls`` 只挪門窗，03 分區、貼層、原代號與有自訂設定的 autoN 原樣留著。"""
     user_zones = user.scene.surface_zones_by_wall
     assert user_zones is not None
     is_opening = _opening_ids(library)
+    names = wall_words(user)
     opening_only: dict[str, tuple[SurfaceZone, ...]] = {}
     origin_maps: dict[str, dict[str, RectangleZone]] = {}
     base_by_wall: dict[str, tuple[SurfaceMaterial, MaterialScattering | None]] = {}
@@ -644,20 +602,20 @@ def _adopt_walls(user: Scheme, candidate: Scheme, library: Sequence[LibraryEntry
     try:
         refitted, short = refit_walls(projected, base_for_refit, plan_searched=False)
     except ValueError as exc:
-        raise RoomSearchRefused(f"門窗放不進這一間房，沒辦法採用：{plain_error(exc)}") from exc
+        raise RoomSearchRefused(f"門窗放不進這一間房，沒辦法採用：{plain_plan_message(plain_error(exc))}") from exc
     if short > 0.0:
         raise RoomSearchRefused(f"門窗放不進這一間房（差 {short:.2f} 公尺），沒辦法採用")
     refitted_walls = refitted.scene.surface_zones_by_wall or {}
 
-    adopted = {
+    return {
         wall: _adopt_one_wall(
-            wall, orig_zones, wall_size_m(user.scene.room_m, wall), wall_size_m(candidate.scene.room_m, wall),
-            refitted_walls.get(wall, ()), origin_maps[wall], base_by_wall[wall],
+            names.get(wall, wall), orig_zones, wall_size_m(user.scene.room_m, wall),
+            wall_size_m(candidate.scene.room_m, wall), refitted_walls.get(wall, ()),
+            origin_maps[wall], base_by_wall[wall],
             settings.zones.get(wall, {}) if settings is not None else {},
         )
         for wall, orig_zones in user_zones.items()
     }
-    return adopted, base_by_wall
 
 
 def _adopted_scene(user: Scheme, candidate: Scheme, *, library: Sequence[LibraryEntry] = (),
@@ -666,9 +624,8 @@ def _adopted_scene(user: Scheme, candidate: Scheme, *, library: Sequence[Library
     room = candidate.scene.room_m
     scene_doc: dict[str, object] = user.scene.model_dump(mode="json")
     scene_doc["room_m"] = {"Lx": room.Lx, "Ly": room.Ly, "Lz": room.Lz}
-    base_by_wall: dict[str, tuple[SurfaceMaterial, MaterialScattering | None]] = {}
     if user.scene.surface_zones_by_wall is not None:
-        adopted_walls, base_by_wall = _adopt_walls(user, candidate, library, settings)
+        adopted_walls = _adopt_walls(user, candidate, library, settings)
         scene_doc["surface_zones_by_wall"] = {
             wall: [zone.model_dump(mode="json") for zone in zones]
             for wall, zones in adopted_walls.items()}
@@ -688,35 +645,13 @@ def _adopted_scene(user: Scheme, candidate: Scheme, *, library: Sequence[Library
         else:
             plan_doc.pop("corner_materials", None)
         scene_doc["plan"] = plan_doc
+        # 斜牆材質只照 plan_corners.py（切到的角照補滿區補、自選保留、沒切拿掉）；不一致留給驗證報。
         filled = cast(dict[str, object], fill_corner_materials({"scene": scene_doc}))
         scene_doc = cast(dict[str, object], filled["scene"])
-        # 沒用 autoN 命名的矩形牆面（例如手寫分區且門未挪動）：補齊 plan_corners 略過的切角材質。
-        if user.scene.surface_zones_by_wall is not None:
-            cand_plan = candidate.scene.plan
-            room = candidate.scene.room_m
-            frame = cand_plan.frame(room)
-            cut = {edge.wall for edge in cand_plan.plan_walls(room).edges(plan_limits())} & set(CORNERS)
-            plan_out = cast(dict[str, object], scene_doc["plan"])
-            corners = cast(dict[str, object], plan_out.get("corner_materials") or {})
-            zones_out = cast(dict[str, list[dict[str, object]]], scene_doc["surface_zones_by_wall"])
-            for corner in sorted(cut):
-                if corner in corners:
-                    continue
-                side = frame.box_wall(corner)
-                if not any(cell.get("area") == "rectangle" for cell in zones_out.get(side, [])):
-                    continue
-                base_mat, base_scat = base_by_wall[side]
-                try:
-                    own = PlanCornerMaterial(material=base_mat, scattering=base_scat)
-                except ValueError:
-                    continue
-                corners[corner] = own.model_dump(mode="json", exclude_none=True)
-            if corners:
-                plan_out["corner_materials"] = corners
     try:
         return Scene.model_validate(scene_doc)
     except ValueError as exc:
-        raise RoomSearchRefused(f"套用這一間房的牆面驗不過：{plain_error(exc)}") from exc
+        raise RoomSearchRefused(f"套用這一間房的牆面驗不過：{plain_plan_message(plain_error(exc))}") from exc
 
 
 def adopt_room(user: Scheme, candidate: Scheme, *, library: Sequence[LibraryEntry] = (),

@@ -1,0 +1,295 @@
+"""採用候選房正式路由與平面中文牆名考卷（從 test_gui_room_search.py 拆出，守 1000 行上限）。"""
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+import time
+from pathlib import Path
+from typing import cast
+
+import pytest
+from starlette.testclient import TestClient
+
+from aosr.geometry.shoebox import Room
+from aosr.gui.app import GuiSettings, create_app
+from aosr.gui.problem_text import plain_problems
+from aosr.gui.room_search import RoomSearchRefused, adopt_room, stage_one_snapshot
+from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
+from aosr.materials.construction_models import ConstantImpedance
+from aosr.materials.library import builtin_entries
+from aosr.physics.report_surfaces import RectangleZone
+from aosr.reporting.scheme import Scheme
+from aosr.reporting.stage_one_walls import refit_walls
+from aosr.reporting.validation import SchemeProblem
+from tests.engine.test_gui_room_search import _zoned_user_scheme
+from tests.engine.test_stage_one_shortlist import _finished
+
+JOB_ID = "a" * 32
+
+
+def _setup_real_adopt_app(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    user: Scheme,
+    candidate: Scheme,
+    *,
+    design: DesignSettings | None = None,
+) -> tuple[TestClient, str, int]:
+    """建立含真實 SearchStore 細算檔、方案檔與可選設計設定檔的 GUI app，走正式 /adopt 路由。"""
+    data_dir = tmp_path / "data"
+    schemes_dir = data_dir / "schemes"
+    schemes_dir.mkdir(parents=True, exist_ok=True)
+    (schemes_dir / f"{user.scheme_id}.json").write_text(user.model_dump_json(), encoding="utf-8")
+    if design is not None:
+        (data_dir / "designs").mkdir(parents=True, exist_ok=True)
+        write_design(data_dir, design, user)
+
+    from aosr.config.frequency_axis import LowFrequencyAxis
+    from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT
+    from aosr.search.store import refine_scheme_id
+
+    store = _finished(tmp_path / "work", monkeypatch, budget=3, top_n=1)
+    refine_raw = json.loads((store.path / "stage_one_refine.json").read_bytes())
+    trial = int(refine_raw["results"][0]["trial_number"])
+    # 讓候選檔與細算結果檔用完全一致的方案（同 refine_run._job 的驗法）
+    cand_scheme_path = store.scheme_path_for(store.candidate_path(trial))
+    cand_scheme_path.write_text(candidate.model_dump_json(), encoding="utf-8")
+    refined_scheme = Scheme.model_validate(candidate.model_dump(mode="json") | {
+        "scene": candidate.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.VERIFICATION}).model_dump(mode="json"),
+        "scheme_id": refine_scheme_id(store.search_id, trial),
+    })
+    refine_path = store.refine_result_path(trial)
+    result_doc = json.loads(refine_path.read_bytes())
+    result_doc["scheme"] = refined_scheme.model_dump(mode="json")
+    result_doc["wall_assumption_text"] = OWN_WALLS_TEXT
+    refine_path.write_text(json.dumps(result_doc), encoding="utf-8")
+    # 改過候選 scheme 後清掉 comparison_identity 讓 stage_one_shortlist 讀得到此細算結果
+    refine_raw["comparison_identity"] = None
+    (store.path / "stage_one_refine.json").write_text(json.dumps(refine_raw), encoding="utf-8")
+
+    target = data_dir / "searches" / store.path.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(store.path), str(target))
+
+    job_dir = data_dir / "search-jobs" / JOB_ID
+    (job_dir / "steps").mkdir(parents=True, exist_ok=True)
+    (job_dir / "job.json").write_text(json.dumps({
+        "schema_version": "aosr.gui.search_job.v1",
+        "job_id": JOB_ID,
+        "scheme_id": user.scheme_id,
+        "created_at": time.time(),
+        "stage_one": True,
+        "steps": [],
+    }), encoding="utf-8")
+    (job_dir / "search.id").write_text(store.path.name + "\n", encoding="utf-8")
+    return TestClient(create_app(GuiSettings(engine_commit="c" * 40, data_dir=data_dir)), base_url="http://localhost"), JOB_ID, trial
+
+
+def _cut_candidate(user: Scheme, *, front_side: float = 1.5, back_side: float = 0.6) -> Scheme:
+    """從使用者方案的第一階段快照產生一個真實經 refit_walls 算出的切角候選。"""
+    snap = stage_one_snapshot(user, library=builtin_entries())
+    plan = snap.scene.plan
+    assert plan is not None
+    cand_plan = plan.model_copy(update={
+        "front_left": plan.front_left.model_copy(update={"along_side_m": front_side}),
+        "front_right": plan.front_right.model_copy(update={"along_side_m": front_side}),
+        "back_left": plan.back_left.model_copy(update={"along_side_m": back_side}),
+        "back_right": plan.back_right.model_copy(update={"along_side_m": back_side}),
+        "corner_materials": None,
+    })
+    projected = snap.model_copy(update={"scene": snap.scene.model_copy(update={"plan": cand_plan})})
+    cand, short = refit_walls(projected, snap, plan_searched=True)
+    assert short == 0.0
+    return Scheme.model_validate(cand.model_dump(mode="json"))
+
+
+def test_adopt_route_preserves_zones_layers_custom_auto_and_corner_material(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """正式採用路由：有門、03 帶貼層分區、有自訂准用清單與深度的 autoN、自選斜牆材質 → 全部保留，門落在候選 u_m。"""
+    base_user = _zoned_user_scheme(with_plan=True)
+    user_doc = base_user.model_dump(mode="json")
+    # 找右邊 4.0–6.0 那一塊補滿區，改叫 auto9（仍符合 autoN），並給它自訂准用清單與深度上限。
+    y0_list = cast(list[dict[str, object]], user_doc["scene"]["surface_zones_by_wall"]["y0"])
+    target_auto = next(z for z in y0_list if str(z.get("id", "")).startswith("auto") and cast(list[float], z["u_m"])[0] >= 3.9)
+    target_auto["id"] = "auto9"
+    user = Scheme.model_validate(user_doc)
+    assert user.scene.surface_zones_by_wall is not None
+    custom_auto = next(z for z in user.scene.surface_zones_by_wall["y0"]
+                       if isinstance(z, RectangleZone) and z.id == "auto9")
+    design = DesignSettings(
+        scheme_id=user.scheme_id,
+        zones={"y0": {custom_auto.id: ZoneDesign(mode="search", allowed=("por_50",), max_depth_m=0.12)}},
+    )
+    candidate = _cut_candidate(user, front_side=1.5, back_side=0.6)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
+
+    response = client.post(
+        f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+        json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": user.model_dump(mode="json")},
+    )
+    assert response.status_code == 200, response.text
+    adopted = response.json()
+    y0_out = {zone["id"]: zone for zone in adopted["surface_zones_by_wall"]["y0"] if zone.get("area") == "rectangle"}
+    cand_door = next(z for z in (candidate.scene.surface_zones_by_wall or {})["y0"]
+                     if isinstance(z, RectangleZone) and z.id == "door")
+    assert y0_out["door"]["u_m"] == pytest.approx(list(cand_door.u_m))
+    assert y0_out["panel_side"]["u_m"] == pytest.approx([2.6, 4.0])
+    assert y0_out["panel_side"]["v_m"] == pytest.approx([0.5, 2.0])
+    assert y0_out["panel_side"]["material"]["kind"] == "mounted_on_wall"
+    # 有自訂准用清單與深度的 autoN：代號與座標原樣留著，不被重編或刪掉。
+    assert custom_auto.id in y0_out
+    assert y0_out[custom_auto.id]["u_m"] == pytest.approx(list(custom_auto.u_m))
+    assert y0_out[custom_auto.id]["v_m"] == pytest.approx(list(custom_auto.v_m))
+    # 使用者自選斜牆材質仍在（後左角仍切到）。
+    assert adopted["plan"]["corner_materials"]["back_left"]["material"] == {
+        "kind": "constant_impedance", "impedance_pa_s_m": 54321.0
+    }
+
+
+def test_adopt_route_refuses_door_overlapping_03_zone_without_deleting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """門窗挪過去蓋到 03 分區：不裁切、不刪分區，走正式路由回 4xx 白話錯誤。"""
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+    from aosr.physics.zone_fill import Box, fill_wall
+
+    base = _zoned_user_scheme(with_plan=True)
+    doc = base.model_dump(mode="json")
+    filler: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    mounted: dict[str, object] = {
+        "kind": "mounted_on_wall",
+        "layers": [{"kind": "porous", "thickness_m": 0.04, "flow_resistivity_pa_s_m2": 17000.0,
+                    "model": "komatsu", "material_class": "fibrous"}],
+        "wall": filler,
+    }
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    door_mat = library.fixed_surface(door_entry).model_dump(mode="json")
+    # 03 分區緊貼門右側 (2.0–3.0)；切角把門推到 1.5–2.4 會跟 panel_side 重疊。
+    placed = [Box("door", (1.0, 1.9), (0.0, 2.1)), Box("panel_side", (2.0, 3.0), (0.5, 2.0))]
+    filled = fill_wall("y0", 6.0, 3.0, placed, min_side_m=0.0)
+    assert not filled.problems
+    mats = {"door": door_mat, "panel_side": mounted}
+    doc["scene"]["surface_zones_by_wall"]["y0"] = [
+        {"area": "rectangle", "id": box.id, "u_m": list(box.u_m), "v_m": list(box.v_m),
+         "material": mats.get(box.id, filler)}
+        for box in filled.zones
+    ]
+    user = Scheme.model_validate(doc)
+    candidate = _cut_candidate(user, front_side=1.5, back_side=0.6)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate)
+
+    response = client.post(
+        f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+        json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": user.model_dump(mode="json")},
+    )
+    assert 400 <= response.status_code < 500
+    assert "重疊" in response.json()["error"]
+
+
+def test_adopt_route_refuses_mismatched_ids_bad_type_and_drops_optional_nulls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """1b：方案名／工作 id 對不上、scheme 型別錯均拒（4xx 白話）；長方形帶選填 null 的圓孔板會先清理再驗（200）。"""
+    user = _zoned_user_scheme(with_plan=False)
+    snap = stage_one_snapshot(user, library=builtin_entries())
+    smaller = Room(5.5, snap.scene.room_m.Ly, snap.scene.room_m.Lz)
+    projected = snap.model_copy(update={"scene": snap.scene.model_copy(update={"room_m": smaller})})
+    cand, short = refit_walls(projected, snap, plan_searched=False)
+    assert short == 0.0
+    candidate = Scheme.model_validate(cand.model_dump(mode="json"))
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate)
+    doc = user.model_dump(mode="json")
+
+    # (a) 工作 id 對不上
+    r1 = client.post(f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+                     json={"scheme_id": user.scheme_id, "job_id": "b" * 32, "scheme": doc})
+    assert 400 <= r1.status_code < 500
+    assert r1.json().get("error")
+
+    # (b) scheme_id 對不上
+    r2 = client.post(f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+                     json={"scheme_id": "other-room", "job_id": job_id, "scheme": doc})
+    assert 400 <= r2.status_code < 500
+    assert r2.json().get("error")
+
+    # (c) scheme 裡面的 scheme_id 跟工作不同
+    other_doc = copy.deepcopy(doc)
+    other_doc["scheme_id"] = "other-room"
+    r3 = client.post(f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+                     json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": other_doc})
+    assert 400 <= r3.status_code < 500
+    assert r3.json().get("error")
+
+    # (d) scheme 型別錯誤（不准退回讀磁碟）
+    r4 = client.post(f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+                     json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": "not-a-dict"})
+    assert 400 <= r4.status_code < 500
+    assert r4.json().get("error")
+
+    # (e) 長方形表單帶選填 null（圓孔板非長方格的 hole_spacing_2_m: None）：先跑 drop_optional_nulls，應該 200 過。
+    perf_doc = copy.deepcopy(doc)
+    perf_layer: dict[str, object] = {
+        "kind": "perforated", "thickness_m": 0.012,
+        "hole_diameter_m": 0.008, "hole_spacing_m": 0.02, "hole_pattern": "square",
+        "hole_spacing_2_m": None,
+        "backing_fabric_surface_mass_kg_m2": None,
+        "backing_fabric_flow_resistance_pa_s_m": None,
+    }
+    air_layer: dict[str, object] = {"kind": "air", "thickness_m": 0.05}
+    perf_doc["scene"]["surface_zones_by_wall"]["yL"] = [{
+        "area": "whole_wall",
+        "material": {"kind": "assembly", "backing": "rigid", "layers": [perf_layer, air_layer]},
+    }]
+    r5 = client.post(f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+                     json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": perf_doc})
+    assert r5.status_code == 200, r5.text
+
+
+def test_adopt_corner_materials_no_wall_base_fallback_when_fills_inconsistent() -> None:
+    """1c：側牆補滿區材質不一致時不走 _wall_base 後備，斜牆材質只照 plan_corners，不一致由驗證報。"""
+    user = _zoned_user_scheme(with_plan=False)
+    doc = user.model_dump(mode="json")
+    # 故意把 y0 上兩塊 autoN 補滿區改成不同固定阻抗，讓 plan_corners._base 拒補。
+    y0_list = cast(list[dict[str, object]], doc["scene"]["surface_zones_by_wall"]["y0"])
+    auto_zones = [z for z in y0_list if str(z.get("id", "")).startswith("auto")]
+    assert len(auto_zones) >= 2
+    auto_zones[1]["material"] = {"kind": "constant_impedance", "impedance_pa_s_m": 2222.0}
+    inconsistent_user = Scheme.model_validate(doc)
+
+    # 切角候選切到前左與後左（y0 側），沒有給 corner_materials。
+    cut_user = _zoned_user_scheme(with_plan=True)
+    candidate = _cut_candidate(cut_user, front_side=0.6, back_side=0.6)
+    with pytest.raises(RoomSearchRefused, match="斜牆要自己給材質"):
+        adopt_room(inconsistent_user, candidate, library=builtin_entries())
+
+
+def test_plan_shortfall_and_corner_messages_use_chinese_wall_names(tmp_path: Path) -> None:
+    """平面牆短於與斜牆角名訊息都要用中文牆名，不印英文 front／back／left／right／front_left。"""
+    user = _zoned_user_scheme(with_plan=True)
+    doc = user.model_dump(mode="json")
+    # 4.0 m 寬的前牆兩端各切 1.9 m → 前牆剩 0.200 m（短於 0.5 m）。
+    doc["scene"]["plan"]["front_left"] = {"along_end_m": 1.9, "along_side_m": 0.6}
+    doc["scene"]["plan"]["front_right"] = {"along_end_m": 1.9, "along_side_m": 0.6}
+    client = TestClient(create_app(GuiSettings(engine_commit="c" * 40, data_dir=tmp_path)), base_url="http://localhost")
+    reply = client.post("/api/plan", json=doc)
+    assert reply.status_code == 422
+    texts = [str(item["text"]) for item in reply.json()["problems"]]
+    joined = "\n".join(texts)
+    assert "前牆 剩 0.200 m" in joined, texts
+    assert "front 剩" not in joined, texts
+
+    # 四面直牆與四個斜牆角名翻譯完整性
+    problems = (
+        SchemeProblem("scene", "房間平面有牆短於 0.5 m：front 剩 0.200 m、back 剩 0.100 m、left 剩 0.300 m、right 剩 0.400 m"),
+        SchemeProblem("scene", "這幾個角沒有切（或斜牆短於 0.5 m 當沒切），不能給斜牆材質：front_left、back_right"),
+        SchemeProblem("scene", "側牆分了區，那一側切出來的斜牆要自己給材質（corner_materials）：front_right、back_left"),
+    )
+    rows = plain_problems(problems, doc)
+    msgs = [str(row["message"]) for row in rows]
+    assert msgs[0] == "房間平面有牆短於 0.5 m：前牆 剩 0.200 m、後牆 剩 0.100 m、左側牆 剩 0.300 m、右側牆 剩 0.400 m"
+    assert "前左角斜牆" in msgs[1] and "後右角斜牆" in msgs[1] and "front_left" not in msgs[1]
+    assert "前右角斜牆" in msgs[2] and "後左角斜牆" in msgs[2] and "back_left" not in msgs[2]

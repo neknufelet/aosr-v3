@@ -704,3 +704,134 @@ def test_focus_highlight_uses_active_box_value_in_range_mode(tmp_path: Path, bro
         expect(page.locator("#plan-xy g.plan-shape-focus")).to_have_count(1)
         assert seg_lengths() == pytest.approx([1.2, 1.2], abs=1e-3)
         _assert_quiet(watched)
+
+
+def _hold_formal_back_side(page: Page, back_side: float) -> list[Route]:
+    held: list[Route] = []
+
+    def handler(route: Route) -> None:
+        try:
+            body = json.loads(route.request.post_data or "")
+            plan = body.get("scene", {}).get("plan") or {}
+            if (abs(float(plan.get("back_left", {}).get("along_side_m", 0)) - back_side) < 1e-6
+                    and abs(float(plan.get("left", {}).get("front_inset_m", 0))) < 1e-6):
+                held.append(route)
+                return
+        except (ValueError, TypeError, AttributeError):
+            pass
+        route.continue_()
+
+    page.route("**/api/plan", handler)
+    return held
+
+
+def test_live_preview_clones_without_collect_and_drops_late_formal_preview(tmp_path: Path, browser: Browser) -> None:
+    """第四輪第 2 條：暫時預覽先複製 scheme 不呼叫會就地改 scheme 的 collect()；與正式預覽共用序號，早發晚到一律丟。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        page.locator("#room-plan").click()
+        _set_pair(page, "front-end", "0.6", "0.6")
+        _set_pair(page, "front-side", "0.6", "0.6")
+        page.wait_for_function("scheme.scene.plan?.front_left?.along_side_m === 0.6")
+
+        # (a) 偷改 save-id 輸入格的值（不觸發 change）並監看 collect() 呼叫次數：暫時預覽不准呼叫 collect() 也不准改 scheme.scheme_id。
+        page.evaluate("""() => {
+          window.__collectCalls = 0;
+          const orig = window.collect;
+          window.collect = function(...args) { window.__collectCalls += 1; return orig.apply(this, args); };
+          document.getElementById('save-id').value = 'dirty-unsaved-name';
+        }""")
+        sf = page.locator("#plan-side-front-min")
+        sf.click()
+        page.keyboard.press("Control+a")
+        with page.expect_response(lambda r: r.url.endswith("/api/plan")):
+            sf.press_sequentially("0.9")
+        assert page.evaluate("window.__collectCalls") == 0, "暫時預覽不准呼叫會就地改 scheme 的 collect()"
+        assert page.evaluate("scheme.scheme_id") == ROOM
+        # 復原 save-id 與 side-front 成 0，準備測 (b)
+        page.evaluate("() => { document.getElementById('save-id').value = scheme.scheme_id; }")
+        page.keyboard.press("Control+a")
+        sf.press_sequentially("0")
+        sf.blur()
+        page.wait_for_function("scheme.scene.plan?.left?.front_inset_m === 0")
+
+        # (b) 攔下 back_side=0.8、side_front=0 的正式預覽，在它回來前發 0.9 暫時預覽並先回，再放行舊的正式預覽。
+        formal_held = _hold_formal_back_side(page, 0.8)
+        page.locator("#plan-back-end-min").fill("0.6")
+        page.locator("#plan-back-end-min").blur()
+        page.locator("#plan-back-side-min").fill("0.8")
+        page.locator("#plan-back-side-min").blur()
+        for _ in range(30):
+            if formal_held:
+                break
+            page.wait_for_timeout(100)
+        assert len(formal_held) >= 1
+
+        sf.click()
+        page.keyboard.press("Control+a")
+        with page.expect_response(
+            lambda r: r.url.endswith("/api/plan") and '"front_inset_m":0.9' in (r.request.post_data or "")
+        ):
+            sf.press_sequentially("0.9")
+        # 前角沿前牆 0.6、側牆前端內縮 0.9 → 前牆起點在 x = 0, y = 0.9 + 0.6 = 1.5（未內縮是 0.6）。
+        assert any(abs(x) < 1e-3 and abs(y - 1.5) < 1e-3 for x, y in page.evaluate(_OUTLINE_METRES))
+
+        # 放行所有早發的正式預覽：晚到不准把 1.5（side_front=0.9）蓋回 0.6（side_front=0.0）。
+        for route in list(formal_held):
+            with page.expect_response(lambda r: r.url.endswith("/api/plan")):
+                route.continue_()
+        page.wait_for_timeout(150)
+        assert any(abs(x) < 1e-3 and abs(y - 1.5) < 1e-3 for x, y in page.evaluate(_OUTLINE_METRES)), (
+            "早發晚到的正式預覽蓋掉了較新的暫時預覽"
+        )
+        _assert_quiet(watched)
+
+
+def test_short_corner_under_min_wall_draws_inset_side_door_on_true_wall(tmp_path: Path, browser: Browser) -> None:
+    """第四輪第 4 條：斜牆約 0.3 m（短於 0.5 m，引擎當沒切）外框照引擎，內縮側牆上的門必須畫在真的斜側牆上。"""
+    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
+    original["scheme_id"] = ROOM
+    scene = cast(dict[str, object], original["scene"])
+    plan = cast(dict[str, object], scene["plan"])
+    # 側牆前端內縮 1.0 m，前角兩腿各 0.21 m（斜邊約 0.30 m < 0.5 m → 引擎當沒切），後角不切 → 外框是 4 邊梯形。
+    plan["left"] = {"front_inset_m": 1.0, "back_inset_m": 0.0}
+    plan["right"] = {"front_inset_m": 1.0, "back_inset_m": 0.0}
+    plan["front_left"] = {"along_end_m": 0.21, "along_side_m": 0.21}
+    plan["front_right"] = {"along_end_m": 0.21, "along_side_m": 0.21}
+    plan["back_left"] = {"along_end_m": 0.0, "along_side_m": 0.0}
+    plan["back_right"] = {"along_end_m": 0.0, "along_side_m": 0.0}
+    plan.pop("corner_materials", None)
+    zones = cast(dict[str, list[dict[str, object]]], scene["surface_zones_by_wall"])
+    side = {zone["id"]: zone for zone in zones["y0"]}
+    side["door"]["u_m"] = [2.0, 2.9]
+    side["left"]["u_m"] = [0.0, 2.0]
+    side["right"]["u_m"] = [2.9, 6.0]
+    side["above"]["u_m"] = [2.0, 2.9]
+    _write(tmp_path, Scheme.model_validate(original).model_dump(mode="json"))
+
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_view(page, "plan-xy")
+        outline = page.evaluate(_OUTLINE_METRES)
+        assert len(outline) == 4, f"斜牆 0.3 m 引擎當沒切，外框應為 4 邊，拿到 {outline}"
+        drawn = page.evaluate("""() => {
+          const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
+          const lines = svg.querySelectorAll('g[data-plan-opening][data-wall="y0"] polyline');
+          if (!lines.length) return null;
+          return lines[1].getAttribute('points').trim().split(/\\s+/).map(pair => {
+            const [x, y] = pair.split(',').map(Number);
+            return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+          });
+        }""")
+        assert drawn is not None, "內縮側牆上的門不見了"
+        assert drawn[0][0] == pytest.approx(2.0, abs=1e-3)
+        assert drawn[1][0] == pytest.approx(2.9, abs=1e-3)
+        # 內縮側牆從 (0, 1.0) 到 (6, 0)，門必須落在 y(x) = 1.0 * (1 - x / 6) 上，不是長方形外框 y = 0。
+        assert drawn[0][1] == pytest.approx(1.0 * (1.0 - 2.0 / 6.0), abs=1e-3)
+        assert drawn[1][1] == pytest.approx(1.0 * (1.0 - 2.9 / 6.0), abs=1e-3)
+        _assert_quiet(watched)

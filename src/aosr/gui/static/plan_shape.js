@@ -17,17 +17,27 @@ const ENGINE = {side_front: "side_front_inset_m", side_back: "side_back_inset_m"
 const memory = new Map(), shapeMemory = new Map();
 const fixedRow = Object.fromEntries(ROWS.map(([key]) => [key, true]));
 let shownFor = null, selected = false, bad = null, base = null, rectangleRefused = false;
-let previewTimer = null, previewSeq = 0, previewActive = false, previewSpec = null;
+let previewTimer = null, timerToken = 0, previewInFlight = false, previewActive = false, previewSpec = null, fallbackSeq = 0;
 let focusedKey = null, focusedEnd = null, lastUnit = 1, justSynced = null;
 const endOf = (el) => (el?.id?.endsWith("-min") ? "min" : el?.id?.endsWith("-max") ? "max" : null);
+const nextSeq = () => (typeof planSeq !== "undefined" ? ++planSeq : ++fallbackSeq);
+const currentSeq = () => (typeof planSeq !== "undefined" ? planSeq : fallbackSeq);
 const clearPreviewTimer = () => { if (previewTimer !== null) { clearTimeout(previewTimer); previewTimer = null; } };
 function cancelPreview(restore = false) {
-  previewSeq += 1;
+  timerToken += 1;
   clearPreviewTimer();
+  if (previewInFlight) {
+    nextSeq();
+    previewInFlight = false;
+  }
   if (restore && previewActive) {
     previewActive = false;
     previewSpec = null;
     window.drawShownPlan?.();
+  }
+  // 先前若有正式預覽因暫時預覽搶走共用序號而作廢，離開編輯區且未改定方案時補查一次，不讓頂條卡在檢查中。
+  if (restore && typeof planVerdict !== "undefined" && planVerdict?.state === "pending" && typeof refreshPlan === "function") {
+    action(() => refreshPlan(undefined, true));
   }
 }
 const schemeName = () => (typeof scheme === "undefined" ? "" : scheme?.scheme_id ?? "");
@@ -185,14 +195,15 @@ function applyKey(key) {
     drawFocus();
   }
 }
-// 打字停半秒的暫時預覽：只改一份暫時副本送 /api/plan 重畫，不改 scheme、不標待存、不覆寫 shownPlan 與斜牆材質。
+// 打字停半秒的暫時預覽：直接複製 scheme 再組暫時副本（不呼叫會就地改 scheme 的 collect()），
+// 與正式預覽共用 planSeq，不改 scheme、不標待存、不覆寫 shownPlan 與斜牆材質。
 function previewDraft(editedKey, editedEnd) {
-  if (typeof collect !== "function" || document.body.hasAttribute("data-custom-room") || asymmetric()) return null;
+  if (typeof scheme === "undefined" || !scheme || document.body.hasAttribute("data-custom-room") || asymmetric()) return null;
   const span = typed(editedKey, editedKey, editedEnd);
   if (span.bad) return null;
   const from = base?.[editedKey] ?? current(editedKey);
   const value = Math.min(span.high, Math.max(span.low, from));
-  const doc = structuredClone(collect());
+  const doc = structuredClone(scheme);
   let plan = doc.scene.plan ?? null;
   if (value !== (plan ? get(plan, editedKey) : 0)) {
     if (!plan && value !== 0) {
@@ -208,6 +219,7 @@ function previewDraft(editedKey, editedEnd) {
 }
 async function sendPreview(seq, doc, planSpec) {
   const askedScheme = scheme;
+  previewInFlight = true;
   let plan = null;
   try {
     const reply = await fetch("/api/plan", {
@@ -217,9 +229,11 @@ async function sendPreview(seq, doc, planSpec) {
     });
     if (reply.ok) plan = await reply.json();
     else if (reply.status === 422) plan = (await reply.json()).plan || null;
-  } catch { return; }
-  // 舊回覆（中途又打字、清成非法、離格、切換房型、換方案或改看候選房）：不重畫也不回寫。
-  if (seq !== previewSeq || askedScheme !== scheme || !selected
+  } catch { return; } finally {
+    if (seq === currentSeq()) previewInFlight = false;
+  }
+  // 與正式預覽共用 planSeq：中途又打字、清成非法、正式預覽後發、離格、切換房型、換方案或改看候選房，一律丟掉。
+  if (seq !== currentSeq() || askedScheme !== scheme || !selected
       || document.body.hasAttribute("data-custom-room") || window.searchShownPlan?.()) return;
   if (!plan || typeof drawPlan !== "function") return;
   previewActive = true;
@@ -246,12 +260,12 @@ function changed(event) {
   drawFocus();
   cancelPreview(false);
   if (editedKey && !typed(editedKey, editedKey, end).bad) {
-    const seq = previewSeq;
+    const ticket = timerToken;
     previewTimer = setTimeout(() => {
       previewTimer = null;
-      if (seq !== previewSeq) return;
+      if (ticket !== timerToken) return;
       const draft = previewDraft(editedKey, end);
-      if (draft) sendPreview(seq, draft.doc, draft.planSpec);
+      if (draft) sendPreview(nextSeq(), draft.doc, draft.planSpec);
     }, 450);
   }
 }
