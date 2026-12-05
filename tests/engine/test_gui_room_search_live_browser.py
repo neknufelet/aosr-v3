@@ -55,7 +55,7 @@ def _check_band(page: Page) -> None:
 
 
 def _finish(page: Page, replies: dict[str, object]) -> None:
-    """搜完：這一塊收起來，換回前幾間的清單；點的那一間兩張圖都畫。"""
+    """搜完：這一塊收起來，換回前幾間的清單；點的那一間只畫兩支一起那一張（左右聲道那張重複，老闆 12-05 拿掉）。"""
     live = page.locator("#room-search-live")
     replies["/api/search-jobs"] = {"jobs": [_job("j1")]}
     replies["/api/search-jobs/j1/rooms"] = {"rooms": [_row(12, 7.2, curves=2) | {"together": _together()}], "asked": 150,
@@ -63,7 +63,7 @@ def _finish(page: Page, replies: dict[str, object]) -> None:
     page.clock.run_for(5100)
     expect(live).to_be_hidden()
     expect(page.locator("#room-search-result")).to_be_visible()
-    expect(page.locator("#room-search-chart polyline")).to_have_count(2)
+    expect(page.locator("#room-search-result svg")).to_have_count(1)
     expect(page.locator("#room-search-seats polygon.band")).to_have_count(1)
 
 

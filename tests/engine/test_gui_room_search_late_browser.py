@@ -39,6 +39,16 @@ def _curves(count: int) -> list[Record]:
     return [{"points": [[20.0, 0.0 - index], [100.0, 3.0 - index], [200.0, -2.0 - index]]} for index in range(count)]
 
 
+def _together(points: int) -> Record:
+    """兩支一起那一張要的：主位一條 ``points`` 個頻點的線，沒有周圍點（淡帶上下緣就貼著主位）。"""
+    return {"main": [[20.0 * 10 ** (index / max(1, points - 1)), float(index)] for index in range(points)], "seats": []}
+
+
+# 選中那一間的曲線（只有兩支一起那一張）：主位那條線（最後畫的那一條）有幾個頻點；還沒畫是 0。
+MAIN_POINTS = """() => { const lines = document.querySelectorAll('#room-search-seats svg polyline');
+  return lines.length ? lines[lines.length - 1].getAttribute('points').trim().split(/\s+/).length : 0; }"""
+
+
 def _rooms(*rows: Record) -> Record:
     return {"rooms": list(rows), "asked": 4, "budget": 8}
 
@@ -50,12 +60,12 @@ def _setup(tmp_path: Path) -> Path:
 
 
 def test_an_earlier_runs_curve_landing_late_does_not_replace_the_later_runs(browser: Browser, tmp_path: Path) -> None:
-    """第 22b 條：第一場第 1 間（第 3 題）的頻響扣住；別處開了第二場（也是第 3 題排第 1），按採用時換過去、它的兩條頻響先畫好；
-    再放第一場那一條——畫面照樣是第二場的兩條。"""
+    """第 22b 條：第一場第 1 間（第 3 題）的頻響扣住；別處開了第二場（也是第 3 題排第 1），按採用時換過去、它的曲線先畫好；
+    再放第一場那一份——畫面照樣是第二場的（主位那條線三個頻點；第一場的五個）。"""
     data = _setup(tmp_path)
     replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]}, "/api/search-jobs/j1/rooms": _rooms(_row(3, 7.0)),
                                   "/api/search-jobs/j2/rooms": _rooms(_row(3, 7.5)),
-                                  "/api/search-jobs/j2/rooms/3": {"curves": _curves(2)}}
+                                  "/api/search-jobs/j2/rooms/3": {"curves": _curves(2), "together": _together(3)}}
     held: dict[str, list[Route]] = {"/api/search-jobs/j1/rooms/3": []}
     with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
         page = watched.page
@@ -65,13 +75,13 @@ def test_an_earlier_runs_curve_landing_late_does_not_replace_the_later_runs(brow
         first = _until(page, held["/api/search-jobs/j1/rooms/3"])
         replies["/api/search-jobs"] = {"jobs": [_job("j2", created=2), _job("j1")]}
         page.locator("#to-step-02").click()  # 採用前重核清單：看到第二場，換過去、不採用
-        page.wait_for_function("document.querySelectorAll('#room-search-chart svg polyline').length === 2")
+        page.wait_for_function(f"({MAIN_POINTS})() === 3")
         with page.expect_event("requestfinished", lambda request: request.url.endswith("/j1/rooms/3")):
-            first.fulfill(json={"curves": _curves(1)})
+            first.fulfill(json={"curves": _curves(1), "together": _together(5)})
         # 晚到的舊頻響「不准畫上去」：照對的做法頁面什麼都不變，沒有條件可等；留一小段讓頁面處理完那一份再讀定。
         page.wait_for_timeout(300)
-        lines = page.evaluate("() => document.querySelectorAll('#room-search-chart svg polyline').length")
-        assert lines == 2, f"第一場那一間的頻響晚到，蓋掉了第二場的（剩 {lines} 條）"
+        points = page.evaluate(MAIN_POINTS)
+        assert points == 3, f"第一場那一間的頻響晚到，蓋掉了第二場的（主位那條線變成 {points} 個頻點）"
         assert "/search-start" not in page.url
         assert watched.page_errors == []
 
@@ -185,4 +195,107 @@ def test_a_run_resumed_elsewhere_shows_up_without_reloading(browser: Browser, tm
         replies["/api/search-jobs"] = {"jobs": [_job("j1", state="searching", stop=True)]}
         page.clock.run_for(30_000)
         expect(page.locator("#room-search-stop")).to_be_visible()
+        assert watched.page_errors == []
+
+
+def test_a_searched_room_draws_its_speakers_and_seat_clearly(browser: Browser, tmp_path: Path) -> None:
+    """老闆 12-05「座位好像都沒有標示（平面）」「頻率響應有動，但上面圖片就沒動」：
+    - 方案的牆是分區寫的（01 存過的方案都是）：排那一間的圖時把分區拿掉、六面補固定阻抗，之前是把分區那一格設成空值，
+      伺服器當成兩種寫法都給了、退件，平面一直停在表單那一間（家具、範圍框都還在），點前 5 間哪一間座位都不動。
+    - 01 平面圖上喇叭與座位淡淡畫（40%），在深底上幾乎看不見。圖上換成搜出來的那一間時，那就是搜出來的擺位：照常畫清楚。"""
+    data = tmp_path / "data"
+    document = _room(ROOM)
+    scene = cast(Record, document["scene"])
+    walls = cast(dict[str, float], scene.pop("impedance_pa_s_per_m_by_wall"))
+    zones: Record = {name: [{"area": "whole_wall", "material": {
+        "kind": "constant_impedance", "impedance_pa_s_m": value}}] for name, value in walls.items()}
+    # 前牆切成兩塊（像門窗那樣）：整面同一種的 01 會讀成固定阻抗，切開了才留著分區。
+    zones["x0"] = [{"area": "rectangle", "id": f"half{index}", "u_m": [3.0 * index, 3.0 * index + 3.0], "v_m": [0.0, 3.2],
+                    "material": {"kind": "constant_impedance", "impedance_pa_s_m": walls["x0"]}} for index in range(2)]
+    scene["surface_zones_by_wall"] = zones
+    _write(data, document)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]},
+                                  "/api/search-jobs/j1/rooms": _rooms(_row(3, 7.0, curves=2), _row(4, 7.5, curves=2))}
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        _answer(page, base, replies, {})
+        page.goto(base)
+        _opened(page, ROOM)
+        page.locator("#view-plan-xy").click()
+        page.wait_for_function("document.getElementById('room-search-shown').textContent.startsWith('圖上是')")
+        seat = page.locator('#plan-xy g[data-keys~="receiver:main"]')
+        expect(seat).to_have_count(1)
+        expect(seat).not_to_have_attribute("opacity", "0.4")
+        expect(page.locator('#plan-xy g[data-keys="speaker:left"]')).not_to_have_attribute("opacity", "0.4")
+        page.locator("#room-search-list button").nth(1).click()
+        page.wait_for_function("document.getElementById('room-search-shown').textContent.includes('第 2 間')"
+                               " && document.getElementById('room-search-shown').textContent.startsWith('圖上是')")
+        expect(seat).not_to_have_attribute("opacity", "0.4")
+        assert watched.page_errors == []
+
+
+def test_the_plan_follows_a_searched_room_even_when_the_form_has_points_that_do_not_fit_it(
+        browser: Browser, tmp_path: Path) -> None:
+    """老闆 12-05「頻率響應有動，但上面圖片就沒動」：點前 5 間的別一間，3D 與尺寸換了，平面還停在表單那一間（家具、範圍框都在）。
+    搜出來那一間只帶主位與喇叭的新座標，表單上別的點（這裡是周圍點）照原本的位置，掉到那一間外面：伺服器照樣排得出圖
+    （超出的點標紅），只是回 422。之前只收 200，於是平面一直不換。"""
+    data = _setup(tmp_path)
+    narrow = _row(3, 7.0, curves=2)
+    narrow["room_m"] = [7.0, 2.5, 3.2]
+    narrow["placed"] = {"room_m": {"Lx": 7.0, "Ly": 2.5, "Lz": 3.2},
+                        "speakers": {"left": {"x": 1.0, "y": 0.6, "z": 1.2}, "right": {"x": 1.0, "y": 1.9, "z": 1.2}},
+                        "receivers": {"main": [3.0, 1.25, 1.2]}}
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]}, "/api/search-jobs/j1/rooms": _rooms(narrow)}
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        _answer(page, base, replies, {})
+        page.goto(base)
+        _opened(page, ROOM)
+        page.locator("#view-plan-xy").click()
+        page.wait_for_function("document.getElementById('room-search-shown').textContent.startsWith('圖上是')")
+        # 平面換成那一間：主位畫在新的位置（y 1.25），超出那一間的周圍點標紅。
+        seat = page.locator('#plan-xy g[data-keys~="receiver:main"] title')
+        expect(seat).to_contain_text("y 1.25")
+        assert watched.page_errors == []
+
+
+def test_the_search_tab_shows_only_with_rooms_and_jumps_once_per_run(browser: Browser, tmp_path: Path) -> None:
+    """老闆 12-05：前 5 間住在右欄「搜房結果」那一格（Fable 審 #1685 第 2 條補考）。
+    - 沒有搜過：那一格藏著；這台瀏覽器記著上次看「搜房結果」也不開一頁空的，回「用途」。
+    - 有一場沒看過的：清單一出來就換到那一格；看著它重新整理還是它；看過了（換回「用途」再重新整理）不再搶。
+    - 搜完自己改了表單：圖下面那一間的曲線收掉。"""
+    data = _setup(tmp_path)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": []}}
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        _answer(page, base, replies, {})
+        page.goto(base)
+        _opened(page, ROOM)
+        tab, mode = page.locator("#setup-tab-search"), page.locator('[data-setup-panel="mode"]')
+        expect(tab).to_be_hidden()
+        page.evaluate("localStorage.setItem('aosr-setup-tab', 'search')")
+        page.reload()
+        _opened(page, ROOM)
+        expect(mode).to_be_visible()
+        expect(page.locator('[data-setup-panel="search"]')).to_be_hidden()
+        replies["/api/search-jobs"] = {"jobs": [_job("j1")]}
+        replies["/api/search-jobs/j1/rooms"] = _rooms(_row(3, 7.0, curves=2), _row(4, 7.5, curves=2))
+        page.reload()
+        _opened(page, ROOM)
+        expect(tab).to_be_visible()
+        expect(tab).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#room-search-list button")).to_have_count(2)
+        expect(page.locator("#room-search-result")).to_be_visible()
+        page.reload()  # 看著這一格重新整理：照記的還是這一格（開頁時它還藏著，清單到了補開）
+        _opened(page, ROOM)
+        expect(tab).to_have_attribute("aria-pressed", "true")
+        expect(page.locator('[data-setup-panel="search"]')).to_be_visible()
+        page.locator("#setup-tab-mode").click()
+        page.reload()
+        _opened(page, ROOM)
+        expect(page.locator("#room-search-list button")).to_have_count(2)
+        expect(mode).to_be_visible()
+        expect(tab).to_have_attribute("aria-pressed", "false")
+        page.evaluate("document.getElementById('room-fields').dispatchEvent(new Event('input', {bubbles: true}))")
+        expect(page.locator("#room-search-result")).to_be_hidden()
         assert watched.page_errors == []
