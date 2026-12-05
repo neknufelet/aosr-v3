@@ -193,8 +193,9 @@ function drawRoom3d() {
     stroke(edges, soft, 1);
     label("天雲", [bottom[0], bottom[1], bottom[2] - 0.15]);
   }
-  // 01 只看房間：喇叭、椅子、頭照同一套畫法，換成淡線（老闆 12-01：喇叭、座位在 02 設）。
-  const ink = canvas.closest("[data-people=faint]") ? faint : bright;
+  // 01 只看房間：喇叭、椅子、頭照同一套畫法，換成淡線（老闆 12-01：喇叭、座位在 02 設）；
+  // 畫的是搜房型搜出來的那一間（room3dScheme 有東西）就畫清楚，跟平面圖同一條（老闆 12-05）。
+  const ink = canvas.closest("[data-people=faint]") && !window.room3dScheme?.() ? faint : bright;
   const primary = drawn.receiver_set?.points?.find(point => point.role === "primary");
   const seat = primary ? primary.position_m : [Lx * 0.55, Ly / 2, 1.2];
   const setup = drawn.speaker_setup;
@@ -202,8 +203,10 @@ function drawRoom3d() {
     speaker && [speaker.x, speaker.y, speaker.z].every(Number.isFinite));  // 格子空著的那一支先不畫，不當成 0
   const middle = placed.map(([, speaker]) => speaker);
   const from = middle.length ? [middle.reduce((s, p) => s + p.x, 0) / middle.length, middle.reduce((s, p) => s + p.y, 0) / middle.length] : [0, Ly / 2];
-  // 其他家具（天雲上面畫過了）：只畫表單這一份；圖還沒排好（填到一半）就先不畫，不自己換算位置。
-  const pieces = window.room3dScheme?.() ? [] : (planShown?.furniture || []).filter(item => item.kind !== "ceiling_cloud");
+  // 其他家具（天雲上面畫過了）：照平面圖排好的那一份（搜出來那一間就是那一間排的，老闆 12-05）；
+  // 圖還沒排好（填到一半、那一間的圖還在路上）就先不畫，不自己換算位置。
+  const laid = window.room3dScheme?.() ? window.searchShownPlan?.() : planShown;
+  const pieces = (laid?.furniture || []).filter(item => item.kind !== "ceiling_cloud");
   for (const item of pieces) {
     const spec = (drawn.furniture || []).find(entry => entry.furniture_id === item.id);
     stroke(furnitureLines(item, spec, from), soft, 1);

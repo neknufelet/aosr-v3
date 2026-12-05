@@ -290,6 +290,10 @@ def _status(deps: ZoneResultDeps, design: SchemeResult, baseline: Baseline) -> t
     if status == "running":
         return "running", str(found.state.get("display_text", "原牆基準計算中")), found
     if status != "done":
+        device = device_failure(found)
+        if device is not None:
+            # 顯卡用不了（#1645）：重開也一樣，照那一句講怎麼改用處理器，不再自己重開、不顯示「計算中」。
+            return "failed", f"原牆基準沒算成：{device}", found
         lines = found.state.get("stderr_tail")
         tail = "；".join(str(line) for line in lines) if isinstance(lines, list) else ""
         return "failed", f"原牆基準上一次沒算完（{status}）。{tail}", found
@@ -349,9 +353,21 @@ def auto_allowed(state: State, found: Found | None, attempts: int) -> bool:
     :data:`AUTO_ATTEMPTS`；使用者自己停掉的（紀錄是 stopped）不自己重開。"""
     if state not in ("none", "failed", "baseline_stale", "baseline_rejected"):
         return False
-    if found is not None and found.state.get("status") == "stopped":
+    if found is not None and (found.state.get("status") == "stopped" or device_failure(found) is not None):
         return False
     return attempts < AUTO_ATTEMPTS
+
+
+# 計算程式在顯卡用不了時印的那一句的開頭（scheme_cli 的 FemDeviceUnavailable）；認得出來就不自己重開。
+DEVICE_FAILURE_MARKS = ("顯卡不能用", "顯卡計算失敗")
+
+
+def device_failure(found: Found) -> str | None:
+    """這一筆是不是因為顯卡用不了而沒算成：是就回計算程式印的那一句（白話、含怎麼改用處理器），不是回 ``None``。"""
+    lines = found.state.get("stderr_tail")
+    if not isinstance(lines, list):
+        return None
+    return next((str(line) for line in reversed(lines) if str(line).startswith(DEVICE_FAILURE_MARKS)), None)
 
 
 def build_zone_view(deps: ZoneResultDeps, design_path: Path, design: SchemeResult) -> ZoneResultView:

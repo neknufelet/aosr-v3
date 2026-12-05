@@ -5,8 +5,9 @@
 ``REF`` 與 ``00_NOTES`` 不讀。``ROOM`` 與 ``TREAT`` 底下一個子圖層＝一種材料，子圖層名
 就是材料圖層名。元件的原點是聲學中心（喇叭）或雙耳中間（座位），元件的 +Y 軸是朝向。
 
-**這一版只讀網格（Mesh）。** SketchUp 轉檔出來的標準檔全部是網格；直接在 Rhino 畫的
-曲面（NURBS 曲面、多重曲面）這一版讀不了，會列成「讀不了」擋下來並講怎麼轉，不會靜靜跳過。
+**網格與平面曲面都讀。** SketchUp 轉檔出來的標準檔全部是網格；直接在 Rhino 畫的平面曲面、多重曲面、擠出物件
+（每一面是平的、邊是直的、沒有洞）照 :mod:`aosr.geometry.rhino_surfaces` 讀成三角形，正反自動翻成一致（老闆 12-05：
+我們給的範本自己讀不了）。彎曲的面、有洞的面讀不了，會列成「讀不了」擋下來並講怎麼轉，不會靜靜跳過。
 
 讀檔失敗（檔案太大、不是 .3dm、讀不出來）丟 :class:`RhinoRoomError`，訊息是白話。
 """
@@ -17,9 +18,15 @@ from pathlib import Path
 
 import rhino3dm
 
+from aosr.geometry.rhino_surfaces import (
+    Polygon, orient_pieces, planar_polygons, split_at_points, triangulate, without_collinear,
+)
 from aosr.geometry.room_shell import (
     SEAT_KINDS, SPEAKER_KINDS, LayerTriangle, Placement, RoomShell, Solid, Vec3,
 )
+
+# 一個外殼或造型物件讀出來的：網格的三角形（照它自己的方向）、直接畫的平面多邊形、材料圖層。
+Piece = tuple[tuple[LayerTriangle, ...], tuple[Polygon, ...], str]
 
 
 SHELL_LAYER = "ROOM"
@@ -131,11 +138,38 @@ def _object_label(obj: rhino3dm.File3dmObject, full_path: str) -> str:
     return obj.Attributes.Name or full_path
 
 
-def _mesh_or_reason(geometry: object, material: str, coplanar_angle_deg: float,
+def _piece_or_reason(geometry: object, material: str, coplanar_angle_deg: float, label: str,
+                     weld_m: float) -> Piece | str:
+    """外殼或造型圖層上的一個物件：網格拆成三角形，平面曲面、多重曲面讀成多邊形；讀不了就回一句白話原因。"""
+    if isinstance(geometry, rhino3dm.Mesh):
+        triangles = _mesh_or_reason(geometry, material, coplanar_angle_deg, label)
+        return triangles if isinstance(triangles, str) else (triangles, (), material)
+    polygons = planar_polygons(geometry, weld_m)
+    return polygons if isinstance(polygons, str) else ((), polygons, material)
+
+
+def assemble(pieces: list[Piece], inward: bool, weld_m: float) -> tuple[LayerTriangle, ...]:
+    """一組物件（整個外殼，或一個造型）合成三角形：多邊形拆成三角形、在 T 字接縫插點，正反照相鄰一致、整塊照體積翻正。
+    全部是網格時照舊，一個三角形都不動。"""
+    if not any(polygons for _, polygons, _ in pieces):
+        return tuple(triangle for mesh, _, _ in pieces for triangle in mesh)
+    points = [point for mesh, polygons, _ in pieces
+              for point in [*(p for polygon in polygons for p in polygon), *(p for t in mesh for p in (t.a, t.b, t.c))]]
+    units: list[tuple[LayerTriangle, ...]] = []
+    fixed: list[bool] = []
+    for mesh, polygons, layer in pieces:
+        if mesh:
+            units.append(mesh)
+            fixed.append(True)
+        for polygon in polygons:
+            units.append(split_at_points(triangulate(without_collinear(polygon, weld_m), layer), points, weld_m))
+            fixed.append(False)
+    return tuple(triangle for unit in orient_pieces(units, fixed, inward, weld_m) for triangle in unit)
+
+
+def _mesh_or_reason(geometry: rhino3dm.Mesh, material: str, coplanar_angle_deg: float,
                     label: str) -> tuple[LayerTriangle, ...] | str:
-    """外殼或造型圖層上的一個物件拆成三角形；讀不了就回一句白話原因（收進「讀不了」清單，一次列出）。"""
-    if not isinstance(geometry, rhino3dm.Mesh):
-        return f"{type(geometry).__name__}，這一版只讀網格，請在 Rhino 用 Mesh 指令轉成網格再存"
+    """外殼或造型圖層上的一個網格拆成三角形；讀不了就回一句白話原因（收進「讀不了」清單，一次列出）。"""
     if len(geometry.Faces) == 0:
         # 零面的網格也能存進 .3dm；拆成三角形前先記下物件，外殼或造型才不會靜靜消失。
         return "這個網格沒有面，請在 Rhino 補上網格面"
@@ -146,10 +180,11 @@ def _mesh_or_reason(geometry: object, material: str, coplanar_angle_deg: float,
         return "網格裡有四個角交叉成蝴蝶結的四邊形，請在 Rhino 重畫這個面"
 
 
-def read_rhino_room(path: Path, max_file_bytes: int, coplanar_angle_deg: float) -> RoomShell:
+def read_rhino_room(path: Path, max_file_bytes: int, coplanar_angle_deg: float, weld_m: float) -> RoomShell:
     """讀一份 Rhino 標準檔；讀不了的物件記進 ``skipped`` 或擋下來的說明裡。
 
-    ``coplanar_angle_deg`` 是匯入設定的共平面夾角，四邊形拆對角線時判同不同平面用（見 :func:`mesh_triangles`）。"""
+    ``coplanar_angle_deg`` 是匯入設定的共平面夾角，四邊形拆對角線時判同不同平面用（見 :func:`mesh_triangles`）；
+    ``weld_m`` 是焊點距離，直接畫的面判平不平、邊直不直、T 字接縫插點與正反一致都用它。"""
     try:
         size = path.stat().st_size
         if size > max_file_bytes:
@@ -160,8 +195,8 @@ def read_rhino_room(path: Path, max_file_bytes: int, coplanar_angle_deg: float) 
         raise RhinoRoomError(f"讀不到檔案 {path.name}：{_os_error_text(exc)}") from exc
     if model is None:
         raise RhinoRoomError("讀不出這份檔，請確認是 Rhino 的 .3dm 檔")
-    shell: list[LayerTriangle] = []
-    solids: list[Solid] = []
+    shell: list[Piece] = []
+    solids: list[tuple[str, Piece]] = []
     speakers: list[Placement] = []
     seats: list[Placement] = []
     skipped: list[str] = []
@@ -180,13 +215,13 @@ def read_rhino_room(path: Path, max_file_bytes: int, coplanar_angle_deg: float) 
         geometry = obj.Geometry
         if top in (SHELL_LAYER, SOLID_LAYER):
             label = _object_label(obj, full_path)
-            triangles = _mesh_or_reason(geometry, material, coplanar_angle_deg, label)
-            if isinstance(triangles, str):
-                unreadable.append(f"{label}（{triangles}）")
+            piece = _piece_or_reason(geometry, material, coplanar_angle_deg, label, weld_m)
+            if isinstance(piece, str):
+                unreadable.append(f"{label}（{piece}）")
             elif top == SHELL_LAYER:
-                shell.extend(triangles)
+                shell.append(piece)
             else:
-                solids.append(Solid(label, triangles))
+                solids.append((label, piece))
         elif top in (SPEAKER_LAYER, SEAT_LAYER) and isinstance(geometry, rhino3dm.InstanceReference):
             kinds = SPEAKER_KINDS if top == SPEAKER_LAYER else SEAT_KINDS
             found = _placement(model, geometry, kinds)
@@ -203,5 +238,6 @@ def read_rhino_room(path: Path, max_file_bytes: int, coplanar_angle_deg: float) 
         elif top not in UNREAD_LAYERS:
             skipped.append(f"不在固定圖層裡的物件（{full_path}）")
     units = "m" if model.Settings.ModelUnitSystem == rhino3dm.UnitSystem.Meters else model.Settings.ModelUnitSystem.name
-    return RoomShell(units, tuple(shell), tuple(solids), tuple(speakers), tuple(seats),
-                     tuple(skipped), tuple(unreadable))
+    return RoomShell(units, assemble(shell, True, weld_m),
+                     tuple(Solid(label, assemble([piece], False, weld_m)) for label, piece in solids),
+                     tuple(speakers), tuple(seats), tuple(skipped), tuple(unreadable))

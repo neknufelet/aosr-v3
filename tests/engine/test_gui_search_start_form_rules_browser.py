@@ -19,6 +19,7 @@ from tests.engine.test_gui_search_jobs import NAME, Record, _body
 from tests.engine.test_gui_search_start_browser import _wait_held
 from tests.engine.test_gui_search_plan_speakers_browser import _asymmetric
 from tests.engine.test_gui_search_start_posture_previous_browser import _previous
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_ia02_browser import _data, _default, _no_mode, _settings
 
 
@@ -44,12 +45,12 @@ def test_a_search_front_wall_across_the_speakers_is_judged_by_the_ranges_not_the
         page = watched.page
         expect(page.locator("#start")).to_be_enabled()
         page.locator("#more").evaluate("details => { details.open = true; }")
-        page.select_option("#front-wall", "y0")
+        on_tab(page, "#front-wall").select_option("y0")
         expect(page.locator("#now-spacing")).to_have_value("0")
         expect(page.locator("#now-spacing")).to_have_attribute("aria-invalid", "true")
         expect(page.locator("#range-message")).to_have_text("")
         expect(page.locator("#start")).to_be_enabled()
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         assert len(launcher.launched) == 1
         assert cast(Record, _settings(data_dir)["layout"])["front_wall"] == "y0"
@@ -69,7 +70,7 @@ def test_an_untouched_ear_height_is_sent_at_the_precision_the_scheme_has(browser
         page = watched.page
         expect(page.locator("#ear-height")).to_have_value("1.23")
         expect(page.locator("#start")).to_be_enabled()
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         assert cast(Record, _settings(data_dir)["layout"])["ear_height_m"] == 1.2345
         _clean(page, watched.page_errors + watched.console_errors)
@@ -83,19 +84,19 @@ def test_a_surrounding_distance_outside_the_room_keeps_the_start_button_from_run
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#start")).to_be_enabled()
-        page.fill("#around-distance", "8")
-        page.locator("#around-distance").press("Tab")
+        on_tab(page, "#around-distance").fill("8")
+        on_tab(page, "#around-distance").press("Tab")
         expect(page.locator("#now-message")).to_have_text("這麼遠周圍點會超出房間")
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#start-message")).to_contain_text("還沒存")
         page.wait_for_timeout(300)
         assert launcher.launched == []
         # 改成房裡放得下的距離、存好之後照常開跑（不是一擋就永遠擋）。
-        page.fill("#around-distance", "0.3")
-        page.locator("#around-distance").press("Tab")
+        on_tab(page, "#around-distance").fill("0.3")
+        on_tab(page, "#around-distance").press("Tab")
         page.wait_for_function("window.pendingSaves() === null")
         expect(page.locator("#around-distance")).to_have_value("0.3")
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         assert len(launcher.launched) == 1
         _clean(page, watched.page_errors + watched.console_errors)
@@ -112,20 +113,20 @@ def test_a_fixed_cloud_angle_out_of_range_keeps_the_start_button_from_running(br
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#start")).to_be_enabled()
-        page.click("#tilt-fixed")
-        expect(page.locator("#cloud-angle")).to_be_visible()
-        page.fill("#cloud-angle", "95")
-        page.locator("#cloud-angle").press("Tab")
+        on_tab(page, "#tilt-fixed").click()
+        expect(on_tab(page, "#cloud-angle")).to_be_visible()
+        on_tab(page, "#cloud-angle").fill("95")
+        on_tab(page, "#cloud-angle").press("Tab")
         expect(page.locator("#cloud-message")).to_have_text("傾角要在 −90° 到 90° 之間")
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#start-message")).to_contain_text("還沒存")
         page.wait_for_timeout(300)
         assert launcher.launched == []
         # 改成合法的角度、存好之後照常開跑（不是一擋就永遠擋）。
-        page.fill("#cloud-angle", "12.5")
-        page.locator("#cloud-angle").press("Tab")
+        on_tab(page, "#cloud-angle").fill("12.5")
+        on_tab(page, "#cloud-angle").press("Tab")
         expect(page.locator("#cloud-message")).to_have_text("已存")
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         assert len(launcher.launched) == 1
         _clean(page, watched.page_errors + watched.console_errors)
@@ -145,7 +146,7 @@ def test_the_budget_at_the_page_bottom_waits_with_the_form_for_the_previous_sett
         expect(page.locator("#form-block")).to_be_hidden()
         expect(page.locator("#budget")).to_be_disabled()
         route.continue_()
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         expect(page.locator("#budget")).to_be_enabled()
         expect(page.locator("#budget")).to_have_value(str(_default("placement_search.budget")))
         _clean(page, watched.page_errors + watched.console_errors)
@@ -181,21 +182,21 @@ def test_on_a_front_wall_the_speakers_do_not_stand_on_the_ear_height_still_saves
         expect(page.locator("#start")).to_be_enabled()
         expect(page.locator("#ear-height")).to_have_value("1.2")
         page.locator("#more").evaluate("details => { details.open = true; }")
-        page.select_option("#front-wall", "y0")
+        on_tab(page, "#front-wall").select_option("y0")
         expect(page.locator("#now-spacing")).to_have_value("0")
         for name in ("#now-front", "#now-spacing", "#now-listen"):
             expect(page.locator(name)).to_be_disabled()
         expect(page.locator("#ear-height")).to_be_enabled()
         expect(page.locator("#now-away")).to_have_text("現在位置是照另一面牆量的，不影響開跑")
-        expect(page.locator("#now-away")).to_be_visible()
-        page.fill("#ear-height", "1.1")
-        page.locator("#ear-height").press("Tab")
+        expect(on_tab(page, "#now-away")).to_be_visible()
+        on_tab(page, "#ear-height").fill("1.1")
+        on_tab(page, "#ear-height").press("Tab")
         page.wait_for_function("window.searchFacts()?.primary_m?.[2] < 1.15")
         stored = cast(list[Record], cast(Record, json.loads(path.read_text(encoding="utf-8"))["receiver_set"])["points"])
         assert [cast(list[float], point["position_m"])[2] for point in stored] == [1.1, 1.1]
         expect(page.locator("#ear-height")).not_to_have_attribute("aria-invalid", "true")
         with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/preview")):
-            page.click("#start")
+            on_tab(page, "#start").click()
         expect(page.locator("#start-message")).not_to_contain_text("先改好")
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -228,11 +229,11 @@ def test_the_now_fields_stay_editable_on_a_measurable_front_wall_that_is_not_the
         if how != "moved":
             page.route("**/api/search-jobs/previous", lambda route: route.fulfill(json=_previous(settings, stage_one=False)))
         page.goto(f"{url}/search-start?scheme={NAME}")
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         if how == "moved":
             expect(page.locator("#now-front")).to_have_value("1")
-            page.fill("#now-front", "2.1")
-            page.locator("#now-front").press("Tab")
+            on_tab(page, "#now-front").fill("2.1")
+            on_tab(page, "#now-front").press("Tab")
             page.wait_for_function(f"{NEAREST} === 'y0'")
             page.wait_for_function("window.pendingSaves() === null")
         assert page.evaluate(f"[{NEAREST}, document.getElementById('front-wall').value]") == ["y0", "x0"]
@@ -242,8 +243,8 @@ def test_the_now_fields_stay_editable_on_a_measurable_front_wall_that_is_not_the
         for name in ("#now-front", "#now-spacing", "#now-listen"):
             expect(page.locator(name)).to_be_enabled()
         assert page.evaluate("document.getElementById('now-away')?.textContent ?? ''") == ""
-        page.fill("#now-spacing", "1.6")
-        page.locator("#now-spacing").press("Tab")
+        on_tab(page, "#now-spacing").fill("1.6")
+        on_tab(page, "#now-spacing").press("Tab")
         page.wait_for_function("window.pendingSaves() === null")
         speakers = cast(dict[str, Record], json.loads(path.read_text(encoding="utf-8"))["speakers"])
         assert [(speakers[name]["x"], speakers[name]["y"]) for name in ("left", "right")] == [(2.1, 1.2), (2.1, 2.8)]
@@ -269,15 +270,15 @@ def test_a_typed_front_distance_that_puts_the_shallower_speaker_through_the_wall
                 saves.append(request.url)
 
         page.on("request", record)
-        page.fill("#now-front", "0.1")
-        page.locator("#now-front").press("Tab")
+        on_tab(page, "#now-front").fill("0.1")
+        on_tab(page, "#now-front").press("Tab")
         expect(page.locator("#now-front")).to_have_attribute("aria-invalid", "true")
         expect(page.locator("#range-message")).to_contain_text("有一支喇叭會超出前牆")
         page.wait_for_function("window.pendingSaves() === null")
         assert saves == []
         assert path.read_bytes() == before
-        page.fill("#now-front", "0.5")
-        page.locator("#now-front").press("Tab")
+        on_tab(page, "#now-front").fill("0.5")
+        on_tab(page, "#now-front").press("Tab")
         expect(page.locator("#now-front")).not_to_have_attribute("aria-invalid", "true")
         page.wait_for_function("window.pendingSaves() === null")
         speakers = cast(dict[str, Record], json.loads(path.read_text(encoding="utf-8"))["speakers"])
@@ -304,15 +305,15 @@ def test_on_the_nearest_wall_a_seat_between_the_speakers_and_the_wall_locks_the_
         page = watched.page
         page.route("**/api/search-jobs/previous", lambda route: route.fulfill(json=_previous(settings, stage_one=False)))
         page.goto(f"{url}/search-start?scheme={NAME}")
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(on_tab(page, "#form-block")).to_be_visible()
         assert page.evaluate(f"[{NEAREST}, document.getElementById('front-wall').value]") == ["x0", "x0"]
         expect(page.locator("#now-listen")).to_have_value("-0.5")
         for name in ("#now-front", "#now-spacing", "#now-listen"):
             expect(page.locator(name)).to_be_disabled()
         expect(page.locator("#now-away")).to_have_text("現在位置是照另一面牆量的，不影響開跑")
         expect(page.locator("#ear-height")).to_be_enabled()
-        page.fill("#ear-height", "1.1")
-        page.locator("#ear-height").press("Tab")
+        on_tab(page, "#ear-height").fill("1.1")
+        on_tab(page, "#ear-height").press("Tab")
         page.wait_for_function("window.pendingSaves() === null")
         stored = cast(list[Record], cast(Record, json.loads(path.read_text(encoding="utf-8"))["receiver_set"])["points"])
         assert [cast(list[float], point["position_m"]) for point in stored] == [[0.5, 2.0, 1.1], [0.6, 2.0, 1.1]]
@@ -337,8 +338,8 @@ def test_a_typed_front_distance_that_puts_the_deeper_speaker_through_the_back_wa
                 saves.append(request.url)
 
         page.on("request", record)
-        page.fill("#now-front", "5.9")
-        page.locator("#now-front").press("Tab")
+        on_tab(page, "#now-front").fill("5.9")
+        on_tab(page, "#now-front").press("Tab")
         expect(page.locator("#now-front")).to_have_attribute("aria-invalid", "true")
         expect(page.locator("#range-message")).to_contain_text("有一支喇叭會超出後牆")
         page.wait_for_function("window.pendingSaves() === null")

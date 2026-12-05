@@ -177,13 +177,14 @@ def test_reference_room_proves_window_without_extra_paths() -> None:
 
 
 def test_small_room_adds_fourth_order_and_marks_its_numeric_scope() -> None:
+    """長方體第 4 階在數值驗證範圍內（#1468：第 4～8 階由 test_reflection_window_high_order 逐位守）。"""
     inputs = _inputs(_SMALL)
     result = _window(inputs, 0.015)
     expected, coverage = _expected_order(inputs, 0.015)
 
     assert result.computed_order_k == expected == inputs.reflection_order_k + 1
     assert result.coverage == coverage == "complete"
-    assert result.validation == "unvalidated"
+    assert result.validation == "validated"
     assert result.rows
     assert all(row.order == expected for row in result.rows)
     assert all(row.delay_s - result.direct_delay_s <= result.window_s for row in result.rows)
@@ -300,22 +301,22 @@ def test_large_window_reports_unprovable_at_supported_limit() -> None:
     assert result.computed_order_k == _expected_order(inputs, 1.0)[0] == SUPPORTED_MAX_ORDER
     assert result.coverage == "not_provable"
     assert result.next_uncomputed_earliest_relative_s is None
-    assert result.validation == "unvalidated"
+    # 覆蓋證明不了是另一回事；算出來的列到第 8 階都在長方體數值驗證範圍內（#1468）
+    assert result.validation == "validated"
 
 
-@pytest.mark.parametrize(("window_s", "expected_validation"), [(0.012, "validated"), (0.015, "unvalidated")])
-def test_lower_report_k_is_validated_only_while_extension_stays_within_order_three(
-    window_s: float, expected_validation: str,
+@pytest.mark.parametrize(("window_s", "expected_order"), [(0.012, 3), (0.015, 4)])
+def test_lower_report_k_extension_is_validated_within_the_shoebox_guarded_order(
+    window_s: float, expected_order: int,
 ) -> None:
-    """主報表 K＝2：補到第 3 階還在有考卷守的範圍（已驗證）；補到第 4 階就是未驗證。"""
+    """主報表 K＝2：補到第 3 階、第 4 階都在長方體有考卷守的範圍（#1468 起守到第 8 階），都是已驗證。"""
     inputs = _inputs(_SMALL, order=2)
     result = _window(inputs, window_s)
-    expected_order, coverage = _definitional_order(_first_relative_by_order(inputs), 2, window_s)
+    definitional, coverage = _definitional_order(_first_relative_by_order(inputs), 2, window_s)
 
-    assert (result.computed_order_k, result.coverage) == (expected_order, coverage)
-    assert result.computed_order_k > inputs.reflection_order_k
-    assert result.validation == expected_validation
-    assert (result.computed_order_k <= 3) == (expected_validation == "validated")
+    assert (result.computed_order_k, result.coverage) == (definitional, coverage)
+    assert result.computed_order_k == expected_order > inputs.reflection_order_k
+    assert result.validation == "validated"
 
 
 @pytest.mark.parametrize("room", (_REFERENCE, _SMALL))
@@ -449,7 +450,10 @@ def test_model_rejects_inconsistent_coverage_rows_and_validation() -> None:
         ({"coverage": "complete", "next_uncomputed_earliest_relative_s": None}, "支援上限"),
         ({"next_uncomputed_earliest_relative_s": result.window_s}, "窗外證明"),
         ({"coverage": "not_provable"}, "窗外證明"),
-        ({"validation": "validated"}, "數值驗證範圍"),
+        (
+            {"computed_order_k": result.report_order_k, "rows": (), "validation": "unvalidated"},
+            "數值驗證範圍",
+        ),
         ({"rows": ({**document["rows"][0], "order": result.report_order_k},)}, "補算範圍"),
         ({"rows": ({**document["rows"][0], "order": result.computed_order_k + 1},)}, "補算範圍"),
         (
@@ -485,6 +489,18 @@ def test_model_rejects_inconsistent_coverage_rows_and_validation() -> None:
     for change, message in bad:
         with pytest.raises(ValidationError, match=message):
             ReflectionWindow.model_validate({**document, **change})
+
+
+@pytest.mark.parametrize("change", [
+    {"coverage": "approximate", "furniture_ids": ("desk",)},
+    {"plan_room": True},
+], ids=["furnished_shoebox", "plan_room"])
+def test_model_rejects_validated_past_order_three_outside_the_guarded_combination(change: dict[str, object]) -> None:
+    """長方體有家具（沒守到的組合）、平面房：補到第 4 階卻標已驗證要擋（#1468：只有全向、無家具的長方體守到第 8 階）。"""
+    result = _window(_inputs(_SMALL), 0.015)
+    assert (result.computed_order_k, result.validation) == (4, "validated")
+    with pytest.raises(ValidationError, match="數值驗證範圍"):
+        ReflectionWindow.model_validate({**result.model_dump(mode="python"), **change})
 
 
 def test_model_rejects_not_provable_that_still_carries_a_proof() -> None:

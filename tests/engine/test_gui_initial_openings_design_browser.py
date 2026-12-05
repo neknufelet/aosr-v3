@@ -19,7 +19,7 @@ from aosr.materials.library import builtin_entries, fixed_surface
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_initial_materials_browser import HARD, _filled, _material, _pick
-from tests.engine.test_gui_initial_openings_browser import DOOR, WINDOW, _row
+from tests.engine.test_gui_initial_openings_browser import DOOR, WINDOW, _open_openings, _row
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _save, _write
 
 Doc = dict[str, object]
@@ -55,7 +55,7 @@ def _stored_front(tmp_path: Path) -> list[Doc]:
 
 
 def _add(page: Page, kind: str) -> None:
-    _row(page).click()
+    _open_openings(page)
     editor = page.locator(".initial-openings")
     editor.get_by_label("加在哪面牆").select_option(label="前牆")
     editor.get_by_label("加哪一種").select_option(kind)

@@ -227,6 +227,9 @@ function openResults() {
   drawerFocus = null;
   $("results-drawer").hidden = false;
   drawResultRows();
+  // 先畫記著的那一份，再向伺服器重讀一次：別的分頁算好的新結果，換到 04 就看得到（第 1 組合併表第 34 列）。
+  // 開頁那一次還沒讀完（resultsListed 還是假）就不另讀，等它回來。
+  if (resultsListed) loadResultList().catch((error) => say(errorText(error), "notice"));
   $("results-panel").focus({preventScroll: true});
 }
 function closeResults() {

@@ -19,6 +19,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_input_clear_undo_browser import _release
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_jobs import NAME, Record
 
 ROOM = {"Lx": 6.0, "Ly": 4.0, "Lz": 3.0}
@@ -58,13 +59,13 @@ def test_one_click_start_uses_the_registry_defaults_and_ranges_around_where_thin
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#source-chip")).to_contain_text("6 × 4 × 3 m")
+        expect(page.locator("#ss-room-size")).to_have_text("6 × 4 × 3 m")  # 房間尺寸寫在圖底下（老闆 12-05）
         expect(page.locator("#budget")).to_have_value(str(_default("placement_search.budget")))
         expect(page.locator("#more")).not_to_have_attribute("open", "")
         for selector in ("#front-low", "#spacing-low", "#listen-low", "#ear-height"):
             expect(page.locator(selector)).to_be_visible()  # 不用打開「進階」就看得到
         expect(page.locator("#ss-plan .now")).to_have_count(3)  # 現在的兩支喇叭與主位
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         assert len(launcher.launched) == 1
         settings = _settings(data_dir)
@@ -94,20 +95,20 @@ def test_the_work_and_listening_modes_set_the_search_ranges(browser: Browser, tm
         for name, low, high in spans:
             expect(page.locator(f"#{name}-low")).to_have_value(low)
             expect(page.locator(f"#{name}-high")).to_have_value(high)
-        page.fill("#spacing-high", "1.8")  # 手改過
+        on_tab(page, "#spacing-high").fill("1.8")  # 手改過
         modes.get_by_role("button", name="聆聽模式").click()
         expect(modes.get_by_role("button", name="聆聽模式")).to_have_attribute("aria-pressed", "true")
         spans = (("front", "0.5", "2"), ("spacing", "2", "3.79"), ("listen", "1.5", "3.5"), ("angle", "50", "70"))
         for name, low, high in spans:
             expect(page.locator(f"#{name}-low")).to_have_value(low)
             expect(page.locator(f"#{name}-high")).to_have_value(high)
-        page.fill("#listen-high", "3")
+        on_tab(page, "#listen-high").fill("3")
         before = path.read_text(encoding="utf-8")
         modes.get_by_role("button", name="聆聽模式").click()
         expect(page.locator("#listen-high")).to_have_value("3.5")
         assert path.read_text(encoding="utf-8") == before
         expect(page.locator("#range-message")).to_have_text("")
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         layout = cast(Record, _settings(data_dir)["layout"])
         assert layout["front_distance_m"] == {"low": 0.5, "high": 2.0}
@@ -142,16 +143,16 @@ def test_dragging_the_plan_writes_the_ranges(browser: Browser, tmp_path: Path) -
         assert abs(float(page.locator("#front-low").input_value()) - (high - 0.1)) < 1e-9
         drag("listen-high", 5000, 0)  # 主位最遠到房間後牆：離喇叭最遠 ≤ 深 6
         assert float(page.locator("#listen-high").input_value()) <= ROOM["Lx"]
-        page.click("#add-keep-out")
+        on_tab(page, "#add-keep-out").click()
         expect(page.locator("#ss-plan polygon.keep-out")).to_have_count(1)
         page.click('#ss-plan [data-drag="remove"]')
         expect(page.locator("#keep-out .box-row")).to_have_count(0)
-        page.click("#view-3d")  # 3D 跟平面同一格：切過去平面藏起來、＋ 禁區也收起來，切回來再出現
-        expect(page.locator("#room-3d")).to_be_visible()
+        on_tab(page, "#view-3d").click()  # 3D 跟平面同一格：切過去平面藏起來、＋ 禁區也收起來，切回來再出現
+        expect(on_tab(page, "#room-3d")).to_be_visible()
         expect(page.locator("#ss-plan")).to_be_hidden()
         expect(page.locator("#add-keep-out")).to_be_hidden()
-        page.click("#view-plan")
-        expect(page.locator("#ss-plan")).to_be_visible()
+        on_tab(page, "#view-plan").click()
+        expect(on_tab(page, "#ss-plan")).to_be_visible()
         expect(page.locator("#room-3d")).to_be_hidden()
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -167,16 +168,16 @@ def test_the_cloud_switch_and_sizes_save_into_the_scheme(browser: Browser, tmp_p
 
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#cloud-block")).to_be_visible()
+        expect(on_tab(page, "#cloud-block")).to_be_visible()
         expect(page.locator("#cloud-on")).to_have_attribute("aria-pressed", "false")
-        page.click("#cloud-on")
-        expect(page.locator("#cloud-fields")).to_be_visible()
+        on_tab(page, "#cloud-on").click()
+        expect(on_tab(page, "#cloud-fields")).to_be_visible()
         expect(page.locator("#ss-plan polygon.cloud")).to_have_count(1)
         assert cloud() is not None
-        page.fill("#cloud-thick", "8")
-        page.locator("#cloud-thick").dispatch_event("change")
-        page.fill("#cloud-gap", "25")  # 前一次還在存就接著改：排隊存，不被吃掉
-        page.locator("#cloud-gap").dispatch_event("change")
+        on_tab(page, "#cloud-thick").fill("8")
+        on_tab(page, "#cloud-thick").dispatch_event("change")
+        on_tab(page, "#cloud-gap").fill("25")  # 前一次還在存就接著改：排隊存，不被吃掉
+        on_tab(page, "#cloud-gap").dispatch_event("change")
 
         def sizes() -> tuple[float, float] | None:
             item = cloud()
@@ -190,12 +191,12 @@ def test_the_cloud_switch_and_sizes_save_into_the_scheme(browser: Browser, tmp_p
         assert found is not None
         assert abs(found[0] - 0.08) < 1e-9 and abs(found[1] - (ROOM["Lz"] - 0.25)) < 1e-9, found
         expect(page.locator("#cloud-gap")).to_have_value("25")
-        page.fill("#cloud-gap", "5")
-        page.locator("#cloud-gap").dispatch_event("change")
+        on_tab(page, "#cloud-gap").fill("5")
+        on_tab(page, "#cloud-gap").dispatch_event("change")
         expect(page.locator("#cloud-message")).to_contain_text("下緣離天花要比厚度大")
-        page.click("#cloud-on")  # 已經有了，再按一次不動
-        expect(page.locator("#cloud-fields")).to_be_visible()
-        page.click("#cloud-off")
+        on_tab(page, "#cloud-on").click()  # 已經有了，再按一次不動
+        expect(on_tab(page, "#cloud-fields")).to_be_visible()
+        on_tab(page, "#cloud-off").click()
         expect(page.locator("#cloud-fields")).to_be_hidden()
         assert cloud() is None
         _clean(page, watched.page_errors + watched.console_errors)
@@ -209,7 +210,7 @@ def test_the_cloud_line_does_not_say_saved_while_another_edit_is_still_waiting_t
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         message = page.locator("#cloud-message")
-        page.click("#cloud-on")
+        on_tab(page, "#cloud-on").click()
         expect(message).to_have_text("已存")
         page.wait_for_load_state("networkidle")
         put: list[str] = []
@@ -218,10 +219,10 @@ def test_the_cloud_line_does_not_say_saved_while_another_edit_is_still_waiting_t
         # 存好之後那一趟重讀（先讀這份方案的搜尋現況）：第一筆存好之後的那一次先攔著，排著的那一筆就一直排著。
         page.route(f"**/api/search-jobs/schemes/{NAME}",
                    lambda route: held.append(route) if put and not held else route.continue_())
-        page.fill("#cloud-thick", "8")
-        page.locator("#cloud-thick").dispatch_event("change")
-        page.fill("#cloud-gap", "25")
-        page.locator("#cloud-gap").dispatch_event("change")
+        on_tab(page, "#cloud-thick").fill("8")
+        on_tab(page, "#cloud-thick").dispatch_event("change")
+        on_tab(page, "#cloud-gap").fill("25")
+        on_tab(page, "#cloud-gap").dispatch_event("change")
         for _ in range(500):
             if held:
                 break
@@ -248,7 +249,7 @@ def test_a_cloud_edit_made_while_the_page_rereads_the_scheme_after_a_save_is_sti
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         message = page.locator("#cloud-message")
-        page.click("#cloud-on")
+        on_tab(page, "#cloud-on").click()
         expect(message).to_have_text("已存")
         page.wait_for_load_state("networkidle")
         put: list[str] = []
@@ -256,16 +257,16 @@ def test_a_cloud_edit_made_while_the_page_rereads_the_scheme_after_a_save_is_sti
         page.on("request", lambda request: put.append(request.url) if request.method == "PUT" else None)
         page.route(f"**/api/search-jobs/schemes/{NAME}",
                    lambda route: held.append(route) if put and not held else route.continue_())
-        page.fill("#cloud-thick", "8")
-        page.locator("#cloud-thick").dispatch_event("change")
+        on_tab(page, "#cloud-thick").fill("8")
+        on_tab(page, "#cloud-thick").dispatch_event("change")
         for _ in range(500):
             if held:
                 break
             page.wait_for_timeout(20)
         assert held and len(put) == 1, (put, held)
         # 第一筆存好、重讀還攔著：這時才改下緣。
-        page.fill("#cloud-gap", "25")
-        page.locator("#cloud-gap").dispatch_event("change")
+        on_tab(page, "#cloud-gap").fill("25")
+        on_tab(page, "#cloud-gap").dispatch_event("change")
         _release(held)  # 先放行再解除攔截（#1307）
         page.unroute(f"**/api/search-jobs/schemes/{NAME}")
         page.wait_for_function("window.pendingSaves() === null")
@@ -282,15 +283,15 @@ def test_a_scheme_that_fails_to_load_does_not_leave_the_old_cloud_editable(brows
     (data_dir / "schemes" / "other.json").write_text((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"), encoding="utf-8")
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        page.click("#cloud-on")
+        on_tab(page, "#cloud-on").click()
         expect(page.locator("#cloud-message")).to_have_text("已存")
-        expect(page.locator("#cloud-block")).to_be_visible()
+        expect(on_tab(page, "#cloud-block")).to_be_visible()
         page.wait_for_load_state("networkidle")
         page.route("**/api/search-jobs/schemes/other",
                    lambda route: route.fulfill(status=404, json={"error": "沒有這份方案：other"}))
-        page.click("#source-chip")  # 頂列的方案框收著；打開才換得到
-        page.select_option("#scheme-pick", "other")
-        page.click("#load-scheme")
+        on_tab(page, "#source-chip").click()  # 頂列的方案框收著；打開才換得到
+        on_tab(page, "#scheme-pick").select_option("other")
+        on_tab(page, "#load-scheme").click()
         expect(page.locator("#scheme-message")).to_have_text("沒有這份方案：other")
         expect(page.locator("#cloud-block")).to_be_hidden()
         page.unroute("**/api/search-jobs/schemes/other")
@@ -330,7 +331,7 @@ def test_an_edit_queued_while_the_reread_after_a_save_fails_is_still_saved(brows
     path = data_dir / "schemes" / f"{NAME}.json"
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        page.click("#cloud-on")
+        on_tab(page, "#cloud-on").click()
         expect(page.locator("#cloud-message")).to_have_text("已存")
         page.wait_for_load_state("networkidle")
         trail = _request_trail(page)
@@ -339,15 +340,15 @@ def test_an_edit_queued_while_the_reread_after_a_save_fails_is_still_saved(brows
         page.on("request", lambda request: put.append(request.url) if request.method == "PUT" else None)
         page.route(f"**/api/search-jobs/schemes/{NAME}",
                    lambda route: held.append(route) if put and not held else route.continue_())
-        page.fill("#cloud-thick", "8")
-        page.locator("#cloud-thick").dispatch_event("change")
+        on_tab(page, "#cloud-thick").fill("8")
+        on_tab(page, "#cloud-thick").dispatch_event("change")
         for _ in range(500):
             if held:
                 break
             page.wait_for_timeout(20)
         assert held and len(put) == 1, (put, held)
-        page.fill("#cloud-gap", "25")
-        page.locator("#cloud-gap").dispatch_event("change")
+        on_tab(page, "#cloud-gap").fill("25")
+        on_tab(page, "#cloud-gap").dispatch_event("change")
         held[0].fulfill(status=500, json={"error": "重讀失敗"})
         # 排著的那一筆在 500 回來的同一刻就出發讀方案；這時解除攔截（瀏覽器那一側整個關掉攔截）會跟它的請求撞在一起。
         # 雲端紅過一次：之後一個請求都沒有、佇列停 30 秒。撞上時 Playwright 漏報那一個請求有重現（1600 次 4 次），佇列停住沒重現，
@@ -369,7 +370,7 @@ def test_a_save_to_the_old_scheme_landing_while_the_new_one_is_read_does_not_kee
     (data_dir / "schemes" / "other.json").write_text(json.dumps(document | {"scheme_id": "other"}), encoding="utf-8")
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        page.click("#cloud-on")
+        on_tab(page, "#cloud-on").click()
         expect(page.locator("#cloud-message")).to_have_text("已存")
         page.wait_for_load_state("networkidle")
         facts: list[Route] = []
@@ -386,12 +387,12 @@ def test_a_save_to_the_old_scheme_landing_while_the_new_one_is_read_does_not_kee
                 page.wait_for_timeout(20)
             raise AssertionError("等不到那一個請求")
 
-        page.click("#source-chip")
-        page.select_option("#scheme-pick", "other")
-        page.click("#load-scheme")
+        on_tab(page, "#source-chip").click()
+        on_tab(page, "#scheme-pick").select_option("other")
+        on_tab(page, "#load-scheme").click()
         until(facts)
-        page.fill("#cloud-thick", "8")  # 畫面上還是舊方案的天雲：這一筆存回舊方案
-        page.locator("#cloud-thick").dispatch_event("change")
+        on_tab(page, "#cloud-thick").fill("8")  # 畫面上還是舊方案的天雲：這一筆存回舊方案
+        on_tab(page, "#cloud-thick").dispatch_event("change")
         until(writes)
         _release(facts)  # 新方案的方案資訊回來，接著讀新方案整份
         until(reads)
@@ -412,7 +413,7 @@ def test_turning_off_a_cloud_with_another_name_removes_it_and_keeps_what_another
     path = data_dir / "schemes" / f"{NAME}.json"
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        page.click("#cloud-on")
+        on_tab(page, "#cloud-on").click()
         page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
         page.wait_for_load_state("networkidle")  # 存好之後那一趟重讀也做完，「別的分頁」才來存
         document = json.loads(path.read_text(encoding="utf-8"))
@@ -425,7 +426,7 @@ def test_turning_off_a_cloud_with_another_name_removes_it_and_keeps_what_another
         staged.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
         staged.replace(path)
         page.evaluate("() => document.getElementById('cloud-message').textContent = ''")
-        page.click("#cloud-off")
+        on_tab(page, "#cloud-off").click()
         page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
         stored = json.loads(path.read_text(encoding="utf-8"))
         assert not [item for item in stored.get("furniture") or [] if item["kind"] == "ceiling_cloud"]
@@ -491,14 +492,14 @@ def test_new_room_waits_for_a_cloud_edit_that_is_still_saving(browser: Browser, 
 
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        page.click("#cloud-on")
+        on_tab(page, "#cloud-on").click()
         page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
         assert thickness() is not None and thickness() != 0.08
         held: list[Route] = []
         page.route(f"**/api/schemes/{NAME}", lambda route: held.append(route)
                    if route.request.method == "GET" and not held else route.continue_())
-        page.fill("#cloud-thick", "8")
-        page.locator("#cloud-thick").dispatch_event("change")
+        on_tab(page, "#cloud-thick").fill("8")
+        on_tab(page, "#cloud-thick").dispatch_event("change")
         for _ in range(200):
             if held:
                 break

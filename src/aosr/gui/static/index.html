@@ -7,6 +7,9 @@
   <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="/static/home.css">
   <link rel="stylesheet" href="/static/zone_overview.css">
+  <link rel="stylesheet" href="/static/room_model.css">
+  <link rel="stylesheet" href="/static/room_model_high.css">
+  <link rel="stylesheet" href="/static/vendor/uplot/uPlot.min.css">
   <script src="/static/app_shell.js" defer></script>
   <script src="/static/input_steps.js" defer></script>
   <script src="/static/plan.js" defer></script>
@@ -29,9 +32,15 @@
   <script src="/static/app.js" defer></script>
   <script src="/static/room_search.js" defer></script>
   <script src="/static/initial_materials.js" defer></script>
+  <script src="/static/setup_tabs.js" defer></script>
+  <script src="/static/custom_mode.js" defer></script>
   <script src="/static/speaker_sketch.js" defer></script>
   <script src="/static/furniture_edit.js" defer></script>
   <script src="/static/opening_elevation.js" defer></script>
+  <script src="/static/vendor/uplot/uPlot.iife.min.js" defer></script>
+  <script src="/static/room_model.js" defer></script>
+  <script src="/static/room_model_high.js" defer></script>
+  <script src="/static/room_shape.js" defer></script>
 </head>
 <body class="app" data-input-start="loading" data-step="01">
   <main class="input-main">
@@ -57,7 +66,6 @@
                 <button id="new-scheme-go" type="submit">開一份新的</button><button id="new-scheme-cancel" type="button">取消</button></div>
               <p id="new-scheme-note" aria-live="polite"></p></form></div>
         </div>
-        <span id="top-room-size" class="num"></span>
       </div>
       <div id="open-note" aria-live="polite"></div>
     </header>
@@ -75,6 +83,7 @@
           <div class="viewrow"><span id="plan-views" role="group" aria-label="看哪一張圖"><span class="seg">
             <button type="button" id="view-room-3d" data-view="room-3d" aria-pressed="true" title="3D 按住拖曳旋轉；平面拖前後左右、側面拖高度">3D</button><button type="button" id="view-plan-xy" data-view="plan-xy" aria-pressed="false">平面</button><button type="button" id="view-plan-xz" data-view="plan-xz" aria-pressed="false">側面</button><button type="button" id="view-opening-wall" data-view="opening-wall" aria-pressed="false" title="門窗在牆上的位置：拖著搬、拉角改大小">牆面</button></span>
             <span class="zoom-views" hidden><button type="button" id="view-zoom-xy" data-view="zoom-xy" aria-pressed="false">聆聽區平面放大</button><button type="button" id="view-zoom-xz" data-view="zoom-xz" aria-pressed="false">聆聽區側面放大</button></span></span></div>
+          <p id="room-search-shown" class="room-search-shown" aria-live="polite" hidden></p>
           <div class="plan-frame" id="plan-frame" data-view="room-3d">
             <div class="drawings" id="plan-drawings" data-people="faint">
               <div class="drawing shown" data-view="room-3d"><h3>3D（按住拖曳旋轉）</h3><canvas id="room-3d" role="img" aria-label="房間 3D 圖"></canvas></div>
@@ -85,23 +94,87 @@
               <div class="drawing" data-view="zoom-xy"><h3>聆聽區平面放大</h3><svg id="zoom-xy" viewBox="0 0 600 400" role="img" aria-label="聆聽區平面放大"></svg></div>
               <div class="drawing" data-view="zoom-xz"><h3>聆聽區側面放大</h3><svg id="zoom-xz" viewBox="0 0 600 400" role="img" aria-label="聆聽區側面放大"></svg></div></div>
           </div>
+          <div id="room-model-view" hidden>
+            <p id="rm-waiting" class="rm-waiting"><b>等待匯入模型</b><span>按右邊「上傳」選一個 Rhino 檔（.3dm）或 SketchUp 匯出的 .dae，模型會畫在這裡</span></p>
+            <figure id="preview" hidden></figure><figure id="rm-plan" hidden></figure><figure id="rm-side" hidden></figure>
+            <section id="result" hidden>
+              <h2>低頻・聽位上</h2>
+              <div id="chart"></div>
+              <p id="modes"></p>
+              <figure id="mesh"></figure>
+              <p id="facts" class="rm-facts"></p>
+            </section>
+            <section id="high" hidden>
+              <h2>高音</h2>
+              <p id="high-state" aria-live="polite"></p>
+              <div id="high-body" hidden>
+                <div class="high-controls"><select id="high-speaker" aria-label="喇叭"></select><span id="high-legend"></span></div>
+                <h3>反射路徑 <small>按住拖曳旋轉；紅色虛線＝被擋掉</small></h3>
+                <canvas id="high-3d"></canvas>
+                <h3>早期回聲 <small>500–2000 Hz，直達＝0 dB</small></h3>
+                <svg id="high-echo" viewBox="0 0 900 300"></svg>
+                <h3>晚期衰減</h3>
+                <svg id="high-decay" viewBox="0 0 900 260"></svg>
+                <h3>聽位能量（逐頻）</h3>
+                <svg id="high-energy" viewBox="0 0 900 300"></svg>
+                <p id="high-facts" class="rm-facts"></p>
+              </div>
+            </section>
+          </div>
+          <section id="room-search-live" aria-label="目前第一名的曲線" hidden>
+            <p id="room-search-live-head"></p>
+            <div class="room-search-charts"><div><p class="lbl">主位頻響 · 20–200 Hz</p><div id="room-search-live-chart"></div></div>
+              <div><p class="lbl">兩支一起 · 淡帶＝主位與周圍 6 點的範圍</p><div id="room-search-live-seats"></div></div></div>
+          </section>
+          <!-- 搜完：選中那一間的兩張曲線也在房間圖正下方（搜的時候即時曲線那個位置），前 5 間清單在右欄「搜房結果」那一格；
+               點清單換一間，上面的圖同一畫面就換，不必往下捲（老闆 12-05：點到下面，上面的圖就看不到）。 -->
+          <section id="room-search-result" aria-label="選中那一間的曲線" hidden>
+            <p id="room-search-pick"></p>
+            <!-- 只留一張（老闆 12-05「幹嘛跑出兩張頻率響應圖」）：左右聲道那張跟這張重複，兩聲道幾乎疊在一起。 -->
+            <p class="lbl">主位頻響 · 兩支一起 · 淡帶＝主位與周圍 6 點的範圍 · 20–200 Hz</p><div id="room-search-seats"></div>
+          </section>
+          <p id="room-search-note" aria-live="polite"></p>
+          <!-- 房間尺寸寫在圖正下方（老闆 12-05：頂列那一行怪怪的）；搜房型時換成目前第一名那一間（room_facts.js）。 -->
+          <p id="plan-size"><span class="k">房間</span><span id="top-room-size" class="num"></span></p>
           <p id="plan-detail" aria-live="polite"></p>
         </div>
         <div id="input-setup" class="card facts app-left" role="group" aria-label="這間房現在">
           <div id="room-result" class="last" data-state="never"><span class="k" id="room-result-title">還沒算過</span><span id="room-result-text"></span><a id="room-result-link" hidden>看結果 ▸</a></div>
-          <div class="setup-cols"><div class="setup-col">
+          <!-- 右欄一次只看一項（老闆 12-05：越來越長、底下看不到；兩小欄沒必要）：頂上一排方格分頁，樣子跟左邊 3D／平面那一排同一套；
+               點哪一格下面只出現那一項，點圖上的東西也會換到它那一頁（setup_tabs.js）。 -->
+          <div id="setup-tabs" class="setup-tabs" role="group" aria-label="右欄看哪一項"><span class="seg">
+            <button type="button" id="setup-tab-mode" data-setup-tab="mode" aria-pressed="true">用途</button><button type="button" id="setup-tab-room" data-setup-tab="room" aria-pressed="false">房間</button><button type="button" id="setup-tab-materials" data-setup-tab="materials" aria-pressed="false">材質</button><button type="button" id="setup-tab-openings" data-setup-tab="openings" aria-pressed="false">門窗</button><button type="button" id="setup-tab-furniture" data-setup-tab="furniture" aria-pressed="false">家具</button><button type="button" id="setup-tab-search" data-setup-tab="search" aria-pressed="false" hidden>搜房結果</button></span></div>
           <!-- 模式一開始就選（老闆 12-03）：搜房型照它的範圍找喇叭和座位，02 同一顆、還能換；新房間預設工作模式。 -->
-          <h3 class="group-title">用途</h3>
-          <div id="fact-mode" class="mode-row"><span class="seg shortcut-actions" role="group" aria-label="用途"><button type="button" id="shortcut-working" aria-pressed="false">工作模式</button><button type="button" id="shortcut-listening" aria-pressed="false">聆聽模式</button></span>
-            <p id="fact-mode-text" class="note"></p></div>
-          <h3 class="group-title">房間</h3>
-          <div class="room-shape"><span class="seg" role="group" aria-label="房型"><button type="button" aria-pressed="true">長方形</button><button type="button" disabled title="之後加">梯形</button><a href="/room-model" id="room-upload" title="上傳自己畫的房間模型">自訂</a></span></div>
+          <div class="setup-panel" data-setup-panel="mode" role="group" aria-label="用途">
+          <div id="fact-mode" class="mode-row"><span class="seg shortcut-actions" role="group" aria-label="用途"><button type="button" id="shortcut-working" aria-pressed="false">工作模式</button><button type="button" id="shortcut-listening" aria-pressed="false">聆聽模式</button><button type="button" id="shortcut-custom" aria-pressed="false">自訂模式</button></span>
+            <p id="fact-mode-text" class="note"></p>
+            <div id="custom-ranges" class="custom-ranges" role="group" aria-label="自訂模式的範圍" hidden></div></div>
+          </div>
+          <div class="setup-panel" data-setup-panel="room" role="group" aria-label="房間" hidden>
+          <!-- 「自訂」留在 01（老闆 12-05：整頁跳走不對）：右欄換成上傳與圖層→材料，左邊圖框寫「等待匯入模型」（room_shape.js）；
+               上傳、選材料、算低頻與高音跟 /room-model 那一頁同兩支（room_model.js、room_model_high.js），同一批格子。 -->
+          <div class="room-shape"><span class="seg" role="group" aria-label="房型"><button type="button" id="room-box" aria-pressed="true">長方形</button><button type="button" disabled title="之後加">梯形</button><button type="button" id="room-upload" aria-pressed="false" title="上傳自己畫的房間模型">自訂</button></span></div>
+          <div id="room-model-setup" class="rm-settings" hidden>
+            <div class="rm-file"><span class="k">模型檔</span><span id="file-name" class="rm-file-name">還沒選</span>
+              <label class="rm-upload" for="file">上傳</label><input id="file" type="file" accept=".3dm,.dae" aria-label="上傳 Rhino 檔（.3dm）或 SketchUp 匯出的 .dae"></div>
+            <p id="state" aria-live="polite"></p>
+            <section id="model" hidden>
+              <ul id="problems" class="problems"></ul>
+              <h3 class="group-title">圖層 → 材料</h3>
+              <table><thead><tr><th>圖層</th><th>面積 m²</th><th>材料</th></tr></thead><tbody id="layers"></tbody></table>
+              <div class="actions"><button id="run" type="button" class="primary">算低頻</button><button id="run-high" type="button" disabled>算高音</button></div>
+            </section>
+          </div>
           <div class="fact" id="fact-room"><span class="k">尺寸</span>
             <div class="v"><span id="fact-room-text"></span><div id="room-fields" class="room-dims"></div><div id="room-range"></div></div></div>
-          <h3 class="group-title">初始材質</h3>
+          </div>
+          <div class="setup-panel" data-setup-panel="materials" role="group" aria-label="初始材質" hidden>
           <div id="initial-materials" class="initial-list" role="group" aria-label="初始材質"></div>
-          </div><div class="setup-col">
-          <h3 class="group-title">家具</h3>
+          </div>
+          <div class="setup-panel" data-setup-panel="openings" role="group" aria-label="門窗" hidden>
+          <div id="initial-openings-box" class="initial-list"></div>
+          </div>
+          <div class="setup-panel" data-setup-panel="furniture" role="group" aria-label="家具" hidden>
           <p class="note" id="furniture-stage-note">搜房型時先不算家具，選好房型之後才算進去</p>
           <div class="fact" id="fact-furniture"><span class="k">家具</span>
             <div class="v"><span id="fact-furniture-text"></span></div>
@@ -117,6 +190,10 @@
               <div id="furniture-table-fields" class="furniture-fields" hidden></div>
               <div id="furniture-cloud-fields" class="furniture-fields" hidden></div>
               <ul id="readonly-furniture" class="note" hidden></ul></div></div>
+          </div>
+          <div class="setup-panel" data-setup-panel="search" role="group" aria-label="搜房結果" hidden>
+          <p class="lbl">前 5 間 · 主位低頻起伏 · 點一間，左邊的圖就換成那一間</p><ol id="room-search-list"></ol>
+          </div>
           <!-- 喇叭、座位、座標、進階、原方案搬到 02（老闆 12-01）：01 不顯示；格子留著當方案的載體（存檔照讀），之後再拆。 -->
           <div id="setup-carriers" hidden>
           <h3 class="group-title">喇叭</h3>
@@ -158,19 +235,12 @@
             <h4>比對設定</h4><p id="feature-note" class="note"></p>
             <h4>空氣</h4><p id="rho-c"></p></details>
           </div>
-          </div></div>
         </div>
       </div>
-      <section id="room-search-result" aria-labelledby="room-search-title" hidden>
-        <h3 id="room-search-title" class="group-title">搜房型結果</h3>
-        <div class="room-search-cols"><div><p class="lbl">前 5 間 · 主位低頻起伏</p><ol id="room-search-list"></ol></div>
-          <div id="room-search-detail"><p id="room-search-pick"></p><p class="lbl">主位頻響 · 20–200 Hz</p><div id="room-search-chart"></div></div></div>
-        <p id="room-search-note" aria-live="polite"></p>
-      </section>
       <div id="step-next"><div id="doc-bar"><p id="messages" aria-live="polite"></p>
             <span id="save-state" role="status"></span>
             <span id="check-state" data-kind="pending" aria-live="polite" tabindex="-1">檢查中…</span></div>
-        <div id="room-search-go"><label id="room-search-budget-box">最多<input id="room-search-budget" type="number" min="1" step="1" aria-label="搜房型最多幾題">題</label><span id="room-search-eta" class="num" aria-live="polite"></span><button id="room-search-stop" type="button" hidden>停止</button><button id="room-search" class="primary" type="button">確認，開始搜房型</button></div>
+        <div id="room-search-go"><label id="room-search-budget-box">最多<input id="room-search-budget" type="number" min="1" step="1" aria-label="搜房型最多幾題">題</label><span id="room-search-progress" class="prog-box" hidden><span class="prog" role="presentation"></span></span><span id="room-search-eta" class="num" aria-live="polite"></span><button id="room-search-stop" type="button" hidden>停止</button><button id="room-search" class="primary" type="button">確認，開始搜房型</button></div>
         <a id="to-step-02" class="button-link" href="/search-start">下一步</a></div>
     </section>
     <section id="wall-section" class="room-step" aria-labelledby="wall-step-title">

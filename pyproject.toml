@@ -188,6 +188,13 @@ pythonpath = [".", "src"]
 # 主控（controller，分派測試的那個程序）在生工人前判收據、鏡 status 收據並（只有全套正式跑才）刪掉
 # 舊 junit；工人不重做，判斷寫在 tests/conftest.py 的 pytest_sessionstart 裡。
 addopts = "-q -n logical --dist worksteal"
+# 一題跑超過這麼多秒，pytest 就把那個工人每一條執行緒的堆疊印到標準錯誤（faulthandler，Python 內建的當掉診斷），
+# 只印不判、不打斷、不改任何一題的結果。為什麼要有：#1663 那一跑 shard-a 的考卷卡了 27 分鐘被 job 上限砍掉，
+# log 一個字都沒有、收據也沒上傳，連卡在哪一題都不知道。雲端抄寫員（governance/status/record_step.py）邊跑邊轉，
+# 這幾行在被砍之前就已經在 log 上。300 秒：雲端一片考卷整片約 17 分鐘、四個工人分，正常的一題遠不到 5 分鐘
+# （未逐題量過，推測）；卡住的那一題在被砍之前至少還有十幾分鐘可以印。正常一題超過也只是多印幾行堆疊。
+# 護不到的：它只在每一題的準備、本體、收尾三段計時，卡在收集考卷、主控（分派考卷的那個程序）或開場鉤子裡的不會印。
+faulthandler_timeout = 300
 # 不寫 .pyc（避免子程序拿到 __pycache__ 裡的舊位元碼）：pytest 沒有對應的 ini 選項，
 # PYTHONDONTWRITEBYTECODE 是環境變數。同效設定寫在 tests/conftest.py 的
 # sys.dont_write_bytecode = True；後設測試與檢查裡的探針另把那個環境變數帶進子程序。

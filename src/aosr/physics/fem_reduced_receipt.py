@@ -44,6 +44,7 @@ from aosr.physics.fem_reduced_check import (
 )
 from aosr.physics.fem_reduced_store import (
     computation_digest, fixed_digest, load_operators_stamp, load_reduced, manifest_path, matrices_digest, operators_path,
+    publish_exclusive,
 )
 
 RECEIPT_FORMAT_VERSION = 2
@@ -140,6 +141,15 @@ def _checked_report(report: ValidationReport, model: ReducedModel, seconds: floa
                                  (report.receiver_points, model.receiver_names, "座位")):
         if set(points) != set(names) or not all(_is_point_hex(list(value)) for value in points.values()):
             raise ValueError(f"驗證報告的{label}座標跟替身的{label}不同或不是三個有限的 float.hex：{_UNFINISHED}")
+    # 收據記的座標從報告抄；替身記了建模那份的座標就要逐名相同，舊位置建的替身拿不到新位置的收據（3c 2）。
+    recorded = model.build_points()
+    if recorded is not None:
+        for built, reported, label in ((recorded[0], report.source_points, "喇叭"),
+                                       (recorded[1], report.receiver_points, "座位")):
+            for name in built:
+                if tuple(reported[name]) != tuple(built[name]):
+                    raise ValueError(f"驗證報告的{label} {name} 座標跟替身建模時的不同：替身是別的位置建的，"
+                                     "不能發這個位置的收據")
 
 
 def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers: HoldoutRulers,
@@ -190,8 +200,7 @@ def save_validation_receipt(npz_path: Path, report: ValidationReport, *, rulers:
                                        "category_weights": [_number(value) for value in basis.category_weights]}}
     text = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n"
     target = receipt_path(npz_path)
-    with target.open("x", encoding="utf-8") as handle:
-        handle.write(text)
+    publish_exclusive(target, text.encode("utf-8"))  # 寫到一半中斷不留半份收據（3c 6）
     return target
 
 
@@ -397,7 +406,10 @@ def load_validated_reduced(npz_path: Path, *, rulers: HoldoutRulers, expected_me
                            expected_receiver_points: Mapping[str, PointHex] | None = None) -> ReducedModel:
     """准用閘門：:func:`load_reduced` 核完替身，再核驗證收據；任何一條不過都拋 :class:`ReducedModelNotValidated`
     （替身本身讀不進來也包成它，原錯誤留在 ``__cause__``）。給了預期的喇叭或座位座標（名字 → 三個 ``float.hex()``）
-    就跟收據記的逐名逐座標比；版本 1 收據沒有座標，給了預期一律拒。"""
+    就跟收據記的逐名逐座標比；版本 1 收據沒有座標，給了預期一律拒。給了完整模型指紋就一定要給物理身分（3c 第二輪新-3：
+    沒給身分時指紋比對整段跳過、照樣放行）；同身分不讀指紋小檔是刻意的（沒換身分就不是沿用）。"""
+    if current_operators_digest is not None and expected_physics_identity is None:
+        raise ReducedModelNotValidated("給了完整模型指紋卻沒給這一次的物理身分：判不了是不是跨身分沿用，拒用")
     try:
         model = load_reduced(npz_path, expected_mesh_hash=expected_mesh_hash,
                              expected_physics_identity=expected_physics_identity if current_operators_digest is None else None)

@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from aosr.physics.amplitude import pressure_tolerance
-from aosr.physics.compare import _complex_hex_dec, _dec_hex, _mapping
+from aosr.physics.compare import _complex_hex_dec, _dec_hex, _fraction, _mapping, _within
 
 if TYPE_CHECKING:
     from aosr.physics.room_paths import RoomPath
@@ -254,13 +254,6 @@ def _cell_list(node: object, where: str, n_freq: int) -> list[object]:
     return node
 
 
-def _frac(diff: float, bound: float) -> float:
-    """差／界線，界線為 0 且差非 0 回 inf。"""
-    if bound == 0.0:
-        return float("inf") if diff != 0.0 else 0.0
-    return diff / bound
-
-
 def _total_band_differences(
     paths: list[RoomPath],
     computed: Totals,
@@ -328,7 +321,7 @@ def compare_totals(
 
     def _note_worst(kind: str, i: int, diff: float, bound: float) -> None:
         nonlocal worst
-        frac = _frac(diff, bound)
+        frac = _fraction(diff, bound)
         if worst is None or frac > worst[4]:
             worst = (kind, i, diff, bound, frac)
 
@@ -348,10 +341,10 @@ def compare_totals(
             reflected_tolerance_rel_floor,
         )
         for field, kind, difference, bound in measurements:
-            if difference > bound:
+            if not _within(difference, bound):
                 diffs.append(f"{field}[{i}] 超界：差 {difference!r} > 界線 {bound!r}")
                 _note_worst(kind, i, difference, bound)
-            max_fractions[kind] = max(max_fractions[kind], _frac(difference, bound))
+            max_fractions[kind] = max(max_fractions[kind], _fraction(difference, bound))
 
     return TotalsComparison(
         diffs=diffs,

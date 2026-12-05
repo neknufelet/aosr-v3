@@ -54,7 +54,7 @@ def test_the_first_screen_is_the_result_and_the_details_open_on_demand(
             speakers = {item["role"] for item in data["frequency_responses"]}
             expect(page.locator("#summary-chart .rs-key .rs-swatch")).to_have_count(len(speakers))
             # 反射分頁：主位的早期反射一條一根，先選最強那一根；換頁這台瀏覽器記得。
-            page.locator('#result-data [data-tab="reflect"]').click()
+            page.locator('#result-tabs [data-tab="reflect"]').click()
             expect(page.locator("#reflect-chart")).to_be_visible()
             expect(page.locator("#reflect-chart [data-selected=true]")).to_have_count(1)
             expect(page.locator("#unsure-list li")).to_have_count(len(unsure))
@@ -65,11 +65,11 @@ def test_the_first_screen_is_the_result_and_the_details_open_on_demand(
             expect(page.locator("#reflections-fold")).to_be_in_viewport()
             page.reload(wait_until="networkidle")
             expect(page.locator("#result-more")).to_be_visible()
-            expect(page.locator('#result-data [data-tab="reflect"]')).to_have_attribute("aria-selected", "true")
+            expect(page.locator('#result-tabs [data-tab="reflect"]')).to_have_attribute("aria-selected", "true")
             page.locator("#result-more-close").click()
             expect(page.locator("#result-more")).to_be_hidden()
             for tab, figure in (("decay", "#decay-chart"), ("low", "#low-chart"), ("seats", "#seats-chart")):
-                page.locator(f'#result-data [data-tab="{tab}"]').click()
+                page.locator(f'#result-tabs [data-tab="{tab}"]').click()
                 expect(page.locator(figure)).to_be_visible()
             assert errors == []
         finally:

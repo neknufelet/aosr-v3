@@ -272,7 +272,7 @@ def test_window_from_stored_parts_equals_window_from_raw_lane(parts: _Parts) -> 
         key = pair.speaker_id, pair.receiver_id
         inputs = parts.documents[key][1]
         lane = parts.raw[key].geometric_lane
-        for window_s in (control.WINDOW_S, 0.02):
+        for window_s in (control.WINDOW_S, control.WINDOW_S - 0.005):
             expected = build_reflection_window(
                 inputs, frequencies_hz=lane.frequencies_hz,
                 scattering_coefficient=lane.scattering, window_s=window_s, materials_by_wall=_flow_inputs(inputs).materials_by_wall)

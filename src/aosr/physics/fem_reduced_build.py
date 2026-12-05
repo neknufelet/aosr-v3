@@ -3,7 +3,7 @@
 照 #610 實驗那一版：起點是平均挑的幾組訓練材料 × 平均挑的幾個頻點；之後每輪用固定種子從還沒解過的
 （材料、頻點）抽候選，以完整算子直接形成 ``b − A(Vq)`` 量替身殘差，取最大的一批完整解補進快照。
 每輪補完快照、重做基底之後先抽候選量殘差，再決定停不停：候選用完記「候選用完」；抽到的最大殘差不超過停止值記
-「抽到的候選殘差都在停止值內」（同時到預算也記這個，殘差是量到的事實）；否則完整解用滿預算記「預算停止、殘差目標未達」
+「抽到的候選殘差都在停止值內」（同時到預算也記這個，殘差是量到的事實；那一輪有奇異候選時不算，見 ``_stop``）；否則完整解用滿預算記「預算停止、殘差目標未達」
 （這時殘差真的量過、真的沒達，那一輪準備了下一批但不解，``solved`` 記 0）。停止值只是選點用的，不是驗證門檻；
 替身準不準由 :mod:`aosr.physics.fem_reduced_check` 用留出材料對完整解判。
 
@@ -36,7 +36,8 @@ from aosr.physics.fem_full_batch import FullSolveBatch, checked_device_workers, 
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 from aosr.physics.fem_reduced import (
     BuildLedger, FullOperators, FullSolver, GreedyRound, ImpedanceRows, ReducedMatrices, ReducedModel, boundary_sum,
-    checked_axis, elapsed_since, even_indices, fixed_fields, impedance_rows, input_hash, system_coefficients, walls_at,
+    checked_axis, elapsed_since, even_indices, fixed_fields, impedance_rows, input_hash, recorded_points, system_coefficients,
+    walls_at,
 )
 from aosr.physics.fem_reduced_subspace import GrowingSubspace
 
@@ -83,11 +84,15 @@ class _Build:
     workers: int
     dense_threads: int | None = None
     done: int = 0
-    # 還沒併進基底的新快照；併進去就丟掉，只留個數（#1612：基底逐輪長大，不用留全部快照重做 SVD）。
+    # 還沒併進基底的新快照（#1612：基底逐輪長大，每輪只正交化新的）；``history`` 留全部快照，交出替身前收一次基底用
+    # （:meth:`GrowingSubspace.compressed`，逐批截斷多留的雜訊方向會讓替身變不準）。
     fresh: list[NDArray[np.complex128]] = field(default_factory=list)
+    history: list[NDArray[np.complex128]] = field(default_factory=list)
     snapshots: int = 0
     subspace: GrowingSubspace | None = None
     seen: set[Point2] = field(default_factory=set)
+    # 這一輪量殘差時降階系統奇異的候選點（3c 8 補）；每輪量之前清空，基底一長大奇異與否就可能不同。
+    singular: set[Point2] = field(default_factory=set)
     rounds: list[GreedyRound] = field(default_factory=list)
     seconds: dict[str, float] = field(default_factory=lambda: dict.fromkeys(
         ("snapshot", "svd", "projection", "greedy"), 0.0))
@@ -121,6 +126,7 @@ class _Build:
         with dense_blas_threads(self.dense_threads):
             start = time.perf_counter()
             directions = self.subspace.directions(self.fresh)
+            self.history.extend(self.fresh)
             self.fresh.clear()
             self.seconds["svd"] += elapsed_since(start)
             start = time.perf_counter()
@@ -140,7 +146,14 @@ class _Build:
         system = matrices.stiffness - k_squared * matrices.mass + boundary_sum(coefficients, matrices.boundary)
         if matrices.fixed_boundary is not None and len(fixed):  # 非長方形房間的斜牆（#1403 第四刀 e1）
             system = system + boundary_sum(fixed, matrices.fixed_boundary)
-        coordinates = np.linalg.solve(system, matrices.sources.T)
+        try:
+            coordinates = np.linalg.solve(system, matrices.sources.T)
+        except np.linalg.LinAlgError:
+            # 降階系統在這一點剛好奇異（3c 8）：替身在這裡解不出來，正是最該補快照的點，不能讓整次建模中止。
+            # 改取最小平方解照常量完整殘差（解不出的方向那一份是零，殘差照實變大）；量到的是真的殘差、是有限數，建模帳存得進去。
+            # 記下這一點奇異，選點時排在所有不奇異的候選前面（3c 8 補）。
+            coordinates = np.linalg.lstsq(system, matrices.sources.T)[0]
+            self.singular.add(point)
         # 一次實數乘法重建實、虛部，避免 N×r 基底整份升成複數暫存。
         parts = basis @ np.concatenate((coordinates.real, coordinates.imag), axis=1)
         columns = coordinates.shape[1]
@@ -155,24 +168,28 @@ class _Build:
 
     def greedy_round(self, rng: np.random.Generator, basis: NDArray[np.float64],
                      matrices: ReducedMatrices, first: int = 0) -> tuple[float, list[Point2]] | None:
-        """抽候選、量殘差、記一輪；候選用完回 None。``first`` 給了只從第幾組材料之後抽（補訓練只抽新的那一批）。"""
+        """抽候選、量殘差、記一輪；候選用完回 None。``first`` 給了只從第幾組材料之後抽（補訓練只抽新的那一批）。
+
+        排序：降階系統奇異的候選（替身在那一點解不出來）排最前面，其餘照殘差由大到小（3c 8 補）；沒有奇異候選時
+        跟原本只照殘差排逐位相同。回的與帳上記的最大殘差是量到的最大值，不是排第一的那一點。"""
         pool = [(material, index) for material in range(first, len(self.training))
                 for index in range(len(self.axis)) if (material, index) not in self.seen]
         if not pool:
             return None
         start = time.perf_counter()
         chosen = rng.choice(len(pool), size=min(self.settings.candidates_per_round, len(pool)), replace=False)
+        self.singular.clear()
         with dense_blas_threads(self.dense_threads):
-            scored = sorted(((self.residual(basis, matrices, pool[int(i)]), pool[int(i)]) for i in chosen),
-                            key=lambda item: item[0], reverse=True)
+            measured = [(self.residual(basis, matrices, pool[int(i)]), pool[int(i)]) for i in chosen]
+        scored = sorted(measured, key=lambda item: (item[1] in self.singular, item[0]), reverse=True)
         self.seconds["greedy"] += elapsed_since(start)
         selected = [point for _, point in scored[:self.settings.batch]]
         values = [value for value, _ in scored]
         self.rounds.append(GreedyRound(
             round=len(self.rounds), snapshots=self.snapshots, rank=basis.shape[1],
-            candidates=len(scored), max_residual=values[0], median_residual=float(np.median(values)),
-            proposed=len(selected), solved=0))
-        return values[0], selected
+            candidates=len(scored), max_residual=max(values), median_residual=float(np.median(values)),
+            proposed=len(selected), solved=0, singular=bool(self.singular)))
+        return max(values), selected
 
 
 class ReducedModelBuilder:
@@ -211,10 +228,13 @@ class ReducedModelBuilder:
                 elapsed_s=elapsed_since(self.started)))
 
     def _stop(self, build: _Build, outcome: tuple[float, list[Point2]] | None) -> str | None:
-        """這一輪量完之後停不停（規則見模組說明）；不停回 None。"""
+        """這一輪量完之後停不停（規則見模組說明）；不停回 None。
+
+        這一輪有候選點的降階系統奇異時，不准以殘差達標收尾（G戊 Fable L1）：載重剛好相容時最小平方解的殘差可以落在
+        停止值內，但替身在那一點照樣解不出來；照其他出口走——還有預算就補（奇異那點排在最前面），沒預算記預算停止。"""
         if outcome is None:
             return STOP_CANDIDATES_EXHAUSTED
-        if outcome[0] <= self.settings.stop_residual:
+        if outcome[0] <= self.settings.stop_residual and not build.rounds[-1].singular:
             return STOP_RESIDUAL_MET
         if build.solves >= self.settings.max_full_solves:
             return STOP_BUDGET
@@ -296,10 +316,16 @@ class ReducedModelBuilder:
         self._build = self._basis = self._matrices = None
 
     def _finish(self, build: _Build, basis: NDArray[np.float64], matrices: ReducedMatrices, stop: str) -> ReducedModel:
+        # 補訓練接著用長大中的基底與小矩陣；交出去的替身收一次（:meth:`GrowingSubspace.compressed`），秩記收完的。
         self._build, self._basis, self._matrices, self.stop_reason = build, basis, matrices, stop
         operators, settings = self.operators, self.settings
+        assert build.subspace is not None
+        with dense_blas_threads(build.dense_threads):
+            start = time.perf_counter()
+            matrices = build.subspace.compressed(build.history)
+            build.seconds["svd"] += elapsed_since(start)
         ledger = BuildLedger(
-            full_solves=build.solves, snapshots=build.snapshots, rank=basis.shape[1],
+            full_solves=build.solves, snapshots=build.snapshots, rank=matrices.stiffness.shape[0],
             rounds=tuple(build.rounds), stop_reason=stop,
             seconds={**build.seconds, "total": elapsed_since(self.started)}, settings=settings)
         fixed_layers, fixed_impedances = fixed_fields(operators, self.axis)
@@ -308,7 +334,9 @@ class ReducedModelBuilder:
             frequencies_hz=self.axis, density_kg_m3=operators.density_kg_m3, sound_speed_m_s=operators.sound_speed_m_s,
             mesh_hash=operators.mesh_hash, physics_identity=operators.physics_identity,
             input_hash=input_hash(operators, self.axis, build.training, settings), ledger=ledger,
-            patch_keys=operators.patch_keys, fixed_layers=fixed_layers, fixed_impedances=fixed_impedances)
+            patch_keys=operators.patch_keys, fixed_layers=fixed_layers, fixed_impedances=fixed_impedances,
+            source_points=recorded_points(operators.source_points, tuple(operators.sources)),
+            receiver_points=recorded_points(operators.receiver_points, tuple(operators.receivers)))
 
 
 def build_reduced_model(

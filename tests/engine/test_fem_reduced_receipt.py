@@ -16,9 +16,10 @@ from pathlib import Path
 
 import pytest
 
+from aosr.geometry.shoebox import Point
 from aosr.physics.fem_reduced import FullOperators, ReducedModel, even_indices
 from aosr.physics.fem_reduced_build import build_reduced_model
-from aosr.physics.fem_reduced_check import PointHex, ValidationReport, points_hex
+from aosr.physics.fem_reduced_check import PointHex, ValidationReport, points_hex, validate_reduced
 from aosr.physics.fem_reduced_receipt import (
     RECEIPT_FORMAT_VERSION, HoldoutRulers, ReducedModelNotValidated, Ruler, load_validated_reduced, receipt_path,
     save_validation_receipt,
@@ -404,3 +405,28 @@ def test_version_one_receipt_without_points_rejected_when_points_expected(
         load_validated_reduced(path, rulers=RULERS, expected_source_points=_sources(operators))
     with pytest.raises(ReducedModelNotValidated, match=f"收據沒記座標，{UNFINISHED}"):
         load_validated_reduced(path, rulers=RULERS, expected_receiver_points=_receivers(operators))
+
+
+def test_receipt_refuses_seat_moved_since_the_build(
+        model: ReducedModel, holdout_report: ValidationReport, operators: FullOperators, tmp_path: Path) -> None:
+    """3c 2：替身是在座位原位置建的；同名座位搬到別處另組完整模型重驗，收據會照這次的座標寫，舊位置的替身拿到新位置的
+    合格收據（審查重現：左右牆同材料時兩處聲壓剛好一樣，驗證照過）。發收據前要跟建模那份的座標比，不同就不寫：
+    報告直接換座標、或拿搬過座位的完整模型重驗，兩條路都要拒，而且不留收據。"""
+    path = tmp_path / "rom.npz"
+    save_reduced(model, path)
+    moved = _moved(_receivers(operators), FIRST_SEAT)
+    with pytest.raises(ValueError, match="建模時"):
+        save_validation_receipt(path, dataclasses.replace(holdout_report, receiver_points=moved), rulers=RULERS,
+                                seconds=VALIDATION_SECONDS)
+    assert not receipt_path(path).exists()
+    x, y, z = (float.fromhex(value) for value in moved[FIRST_SEAT])
+    elsewhere = dataclasses.replace(operators, receiver_points={**operators.receiver_points, FIRST_SEAT: Point(x, y, z)})
+    with pytest.raises(ValueError, match="建模時") as refused:
+        validate_reduced(model, elsewhere, HOLDOUT[:1])
+    message = str(refused.value)  # G戊 Fable L4：給人看的是十進位公尺，不是 float.hex
+    assert "請重建替身" in message and "公尺" in message and "0x" not in message, message
+    # 驗證那一關擋住之後，收據這一關也要自己擋得住：拿沒記建模座標的同一份替身在新位置真的驗完，報告交給收據。
+    report = validate_reduced(dataclasses.replace(model, source_points=None, receiver_points=None), elsewhere, HOLDOUT[:1])
+    with pytest.raises(ValueError, match="建模時"):
+        save_validation_receipt(path, report, rulers=RULERS, seconds=VALIDATION_SECONDS)
+    assert not receipt_path(path).exists()

@@ -31,7 +31,7 @@ from aosr.config.product_air import product_air_environment
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M, SHELL_HARD_WALL_IMPEDANCE_RATIO, SHELL_PATCH_EDGE_M
 from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
-from aosr.geometry.rhino_room import read_rhino_room
+from aosr.geometry.room_files import read_room_file
 from aosr.geometry.room_shell import MAIN_SEAT, RoomShell, check_room_shell, plain_position, signed_volume
 from aosr.geometry.shell_faces import ShellFaces, locate_on_planes, make_occluders, shell_faces
 from aosr.materials.library import LibraryEntry, preview_material, scattering_on_axis
@@ -234,7 +234,7 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
     started = time.monotonic()
     air, _ = product_air_environment()
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
-    room = read_rhino_room(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_room_file(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     report = check_room_shell(room, settings)
     if not report.ok:
         raise ValueError("模型沒過匯入檢查：" + "；".join(p.text for p in report.problems if p.blocking))

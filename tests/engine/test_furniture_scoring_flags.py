@@ -60,7 +60,7 @@ def test_reflection_flag_reads_header_only_for_measured_channels(measured: bool)
     payload = reflections._evaluate(records).payload if measured else None
     assert payload is None or isinstance(payload, ReflectionsAndEchoPayload)
     changed = tuple(replace(item, report=furniture_report(item.report)) for item in records)
-    settings = reflection_evaluator._settings(config_path("quality_targets.toml"),
+    settings = reflection_evaluator._settings(reflections.scenario_registry(),
         "dedicated_two_channel_listening_room")
     flags = reflection_evaluator._flags(changed, changed[0], settings, payload)
     assert (Flag.FURNITURE_MODEL_APPROXIMATE in flags) is measured

@@ -14,7 +14,7 @@ from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.geometry.shoebox_mesh import generate_shoebox_mesh
-from aosr.physics import fem_batch, fem_helmholtz as fem, report_io
+from aosr.physics import fem_batch, fem_helmholtz as fem, fem_sweep_systems, report_io
 from aosr.physics.report_surfaces import mesh_partitions
 from aosr.reporting import fem_slices, scheme_cli
 from aosr.reporting.fem_slices import FemKey
@@ -24,8 +24,13 @@ from tests.engine._precision_contracts import contract_value
 from tests.engine._zoned_report_cases import small_scheme
 
 
+# 掃描迴圈兩支：原本的 fem_helmholtz 與照抄、只換組矩陣的 fem_sweep_systems（#1672）。
+SWEEPS = ("fem_helmholtz", "fem_sweep_systems")
+
+
+@pytest.mark.parametrize("sweep", SWEEPS)
 def test_distinct_frequency_dependent_zones_match_direct_assembly(
-    record_property: Callable[[str, object], None],
+    record_property: Callable[[str, object], None], sweep: str,
 ) -> None:
     """兩種材料各有不同的複數 Z(f)：抓第二區套首區，或逐頻取錯阻抗。"""
     scheme = small_scheme(zoned=True)
@@ -46,7 +51,8 @@ def test_distinct_frequency_dependent_zones_match_direct_assembly(
             wall_impedances=walls, zone_impedances={Wall.X0: {"a": a, "b": b}},
             density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s)
         reference.append(fem.interpolate_pressure(operators, solved.receiver, spsolve(system, load)))
-    actual = fem.solve_frequency_responses_many(operators, right_hand_sides={"source": load},
+    many = fem.solve_frequency_responses_many if sweep == "fem_helmholtz" else fem_sweep_systems.solve_frequency_responses_many
+    actual = many(operators, right_hand_sides={"source": load},
         receivers={"receiver": solved.receiver}, frequencies_hz=frequencies,
         wall_impedances=walls | {Wall.X0: None}, zone_impedances={Wall.X0: {"a": material_a, "b": material_b}},
         density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s)["source", "receiver"]
@@ -55,7 +61,9 @@ def test_distinct_frequency_dependent_zones_match_direct_assembly(
     record_property("distinct_zones_pressure_max_relative_difference", difference)
 
 
-def test_two_identical_zones_equal_independent_whole_fem(record_property: Callable[[str, object], None]) -> None:
+@pytest.mark.parametrize("sweep", SWEEPS)
+def test_two_identical_zones_equal_independent_whole_fem(record_property: Callable[[str, object], None],
+                                                         sweep: str) -> None:
     """真正多右側求解、逐區阻抗與分界網格；不靠粗細不同的網格另訂誤差。"""
     scheme = small_scheme(zoned=True)
     solved = report_io.solver_inputs(report_io.load_input_document(pair(scheme), CAPABILITIES, DIRECTIVITY))
@@ -72,7 +80,8 @@ def test_two_identical_zones_equal_independent_whole_fem(record_property: Callab
     zone_rows = {wall: {name: (row[0],) if isinstance(row, tuple) else row for name, row in rows.items()}
                  for wall, rows in inputs.zone_impedances.items()}
     zoned_operators = fem.assemble_p2_operators(mesh)
-    observed = fem.solve_frequency_responses_many(zoned_operators,
+    many = fem.solve_frequency_responses_many if sweep == "fem_helmholtz" else fem_sweep_systems.solve_frequency_responses_many
+    observed = many(zoned_operators,
         right_hand_sides={"left": fem.point_source_load(zoned_operators, source)}, receivers={"main": receiver},
         wall_impedances=inputs.wall_impedances, zone_impedances=zone_rows, frequencies_hz=(37.0,),
         density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s)["left", "main"][0]

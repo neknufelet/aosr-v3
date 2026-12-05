@@ -142,6 +142,9 @@ def render_stage_one_text(report: StageOneSearchReport) -> str:
         *_conclusion_lines(report),
         f"問過 {status.asked}；算完 {status.computed}；不合法 {status.illegal}（各原因：{reasons}）；"
         f"不可估 {status.excluded.get('unassessed', 0)}；不能同表 {status.excluded.get('incomparable', 0)}",
+        # 單題超時（#1646）：有才印一行，沒有的報告逐字照舊。
+        *((f"超時跳過 {len(status.timed_out)} 題（超過單題成本上限，不列入排名，搜尋照常往下）："
+           f"{'、'.join(map(str, status.timed_out))} 號",) if status.timed_out else ()),
         "名次｜試算編號｜離前牆／喇叭間距／聆聽距離（公尺）｜"
         + ("房間 長×寬×高（公尺）｜" if report.room_range else "") + "合分",
         "每支喇叭：主項／穩健性；最強峰／最深谷（頻率 Hz、高度 dB 對自己那條直線、寬度八度）"]

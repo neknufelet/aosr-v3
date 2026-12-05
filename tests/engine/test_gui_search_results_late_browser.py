@@ -29,6 +29,7 @@ from tests.engine.test_gui_gradient_browser import _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
 from tests.engine.test_gui_search_start_ia02_browser import _data
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_now_saves_browser import _hold_puts
 
 OTHER = f"{NAME}-b"
@@ -116,8 +117,8 @@ def test_using_a_placement_waits_for_the_right_column_edit_still_saving(browser:
         page.on("request", lambda request: puts.append(request.url) if request.method == "PUT" else None)
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
-            page.fill("#now-front", "1.4")
-            page.locator("#now-front").press("Tab")
+            on_tab(page, "#now-front").fill("1.4")
+            on_tab(page, "#now-front").press("Tab")
         go.click()
         # 照對的做法這段時間什麼都不送，沒有條件可等；留一小段讓修前那條路（不等就讀方案、送出候選）有時間走到送出。
         page.wait_for_timeout(400)
@@ -160,8 +161,8 @@ def test_an_edit_made_while_the_placement_is_being_written_back_is_refused(brows
         armed.append("on")
         go.click()
         reading = _until(page, held)
-        page.fill("#now-front", "1.4")
-        page.locator("#now-front").press("Tab")
+        on_tab(page, "#now-front").fill("1.4")
+        on_tab(page, "#now-front").press("Tab")
         expect(page.locator("#now-message")).to_have_text("正在把選的那一組寫回方案，這一下沒收")
         expect(page.locator("#now-front")).to_have_value("1")
         assert page.evaluate("() => window.pendingSaves()") is None, "寫回那一段，右欄還是把改動排進去了"
@@ -202,16 +203,16 @@ def test_coming_back_to_the_page_from_the_cache_takes_edits_again(browser: Brows
         assert stored["speakers"] == placed["speakers"]
         expect(page.locator("#pr-note")).to_have_text("寫回方案中…")
         # 寫回之後、離頁之前：右欄照 L-b 拒收（這一段是對的，確認考卷真的停在「寫回之後」）。
-        page.fill("#now-front", "1.4")
-        page.locator("#now-front").press("Tab")
+        on_tab(page, "#now-front").fill("1.4")
+        on_tab(page, "#now-front").press("Tab")
         expect(page.locator("#now-message")).to_have_text("正在把選的那一組寫回方案，這一下沒收")
         page.evaluate("() => window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
         assert page.evaluate("() => window.searchApplying()") is False, "從快取還回這一頁，右欄還是一直拒收改動"
         expect(page.locator("#pr-note")).not_to_have_text("寫回方案中…")
         _shows_the_written_back_place(page, placed)  # Fable 複查第 2 點：還回來的這一頁要換成寫回之後的位置
         with page.expect_request(lambda request: request.method == "PUT"):
-            page.fill("#now-front", "1.4")
-            page.locator("#now-front").press("Tab")
+            on_tab(page, "#now-front").fill("1.4")
+            on_tab(page, "#now-front").press("Tab")
         assert watched.page_errors == []
 
 
@@ -246,8 +247,8 @@ def test_a_trip_to_03_that_never_happens_gives_the_right_column_back(browser: Br
         expect(page.locator("#pr-note")).not_to_have_text("寫回方案中…")
         _shows_the_written_back_place(page, placed)
         with page.expect_request(lambda request: request.method == "PUT"):
-            page.fill("#now-front", "1.4")
-            page.locator("#now-front").press("Tab")
+            on_tab(page, "#now-front").fill("1.4")
+            on_tab(page, "#now-front").press("Tab")
         expect(page.locator("#now-message")).not_to_have_text("正在把選的那一組寫回方案，這一下沒收")
         assert watched.page_errors == []
 
@@ -296,8 +297,8 @@ def test_pressing_use_twice_writes_back_only_once(browser: Browser, tmp_path: Pa
         page.wait_for_function("name => window.searchSchemeDocument()?.scheme_id === name", arg=NAME)
         if waiting == "saving":
             plan.append("hold")
-            page.fill("#now-front", "1.2")
-            page.locator("#now-front").press("Tab")
+            on_tab(page, "#now-front").fill("1.2")
+            on_tab(page, "#now-front").press("Tab")
             _until(page, held)
         before = len(puts)
         plan.append("fail")
@@ -315,8 +316,8 @@ def test_pressing_use_twice_writes_back_only_once(browser: Browser, tmp_path: Pa
         assert puts[before:] == [f"{url}/api/schemes/{NAME}"], f"連按兩下送出了不只一筆候選：{puts[before:]}"
         assert page.evaluate("() => window.searchApplying()") is False, "寫回失敗之後旗子沒放下，右欄一直拒收"
         with page.expect_request(lambda request: request.method == "PUT"):
-            page.fill("#now-front", "1.4")
-            page.locator("#now-front").press("Tab")
+            on_tab(page, "#now-front").fill("1.4")
+            on_tab(page, "#now-front").press("Tab")
         assert watched.page_errors == []
 
 
@@ -338,12 +339,12 @@ def test_stop_at_the_bottom_does_not_stop_the_previous_schemes_search(browser: B
         _answer(page, url, replies, held)
         page.route(f"{url}/api/search-jobs/*/stop", record_stop)
         page.goto(f"{url}/search-start?scheme={NAME}")
-        expect(page.locator("#pr-stop")).to_be_visible()
+        expect(on_tab(page, "#pr-stop")).to_be_visible()
         held["/api/search-jobs"] = []
         page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", OTHER)
         page.wait_for_function("name => window.searchSchemeName() === name", arg=OTHER)
         _until(page, held["/api/search-jobs"])
-        page.click("#pr-stop")
+        on_tab(page, "#pr-stop").click()
         # stop() 在按下那一刻就決定送不送：先等拒收那一句出現，再看有沒有送出停止。
         expect(page.locator("#pr-note")).to_have_text("搜尋結果還在換成這一份方案的，等一下再按")
         assert stops == [], f"頁面已是乙，停止卻打到甲那一場：{stops}"
@@ -374,13 +375,13 @@ def test_stop_still_works_when_rereading_the_same_scheme_failed(browser: Browser
         page.route(f"{url}/api/search-jobs/*/stop", record_stop)
         page.route(f"{url}/api/search-jobs/schemes/{NAME}", reread)
         page.goto(f"{url}/search-start?scheme={NAME}")
-        expect(page.locator("#pr-stop")).to_be_visible()
+        expect(on_tab(page, "#pr-stop")).to_be_visible()
         failing.append("on")
         page.evaluate("() => { window.reloadSearchScheme(); }")
         expect(page.locator("#scheme-message")).to_have_text("考卷：這一次讀不到")
         assert page.evaluate("() => window.searchSchemeName()") is None
         with page.expect_response(lambda response: response.url.endswith("/api/search-jobs/jA/stop")):  # 路由記下之後才回
-            page.click("#pr-stop")
+            on_tab(page, "#pr-stop").click()
         assert [stop.removeprefix(url) for stop in stops] == ["/api/search-jobs/jA/stop"], "頁面還是甲，停止卻送不出去"
         expect(page.locator("#pr-note")).not_to_have_text("搜尋結果還在換成這一份方案的，等一下再按")
         assert watched.page_errors == []
@@ -413,13 +414,13 @@ def test_stop_does_not_fall_back_to_the_previous_scheme_while_another_is_read(
         page.route(f"{url}/api/search-jobs/*/stop", record_stop)
         page.route(f"{url}/api/search-jobs/schemes/{OTHER}", read_other)
         page.goto(f"{url}/search-start?scheme={NAME}")
-        expect(page.locator("#pr-stop")).to_be_visible()
+        expect(on_tab(page, "#pr-stop")).to_be_visible()
         page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", OTHER)
         _until(page, read)
         if reading == "failed":
             expect(page.locator("#scheme-message")).to_have_text("考卷：乙這一次讀不到")
         assert page.evaluate("() => window.searchSchemeName()") is None
-        page.click("#pr-stop")
+        on_tab(page, "#pr-stop").click()
         # stop() 在按下那一刻就決定送不送：先等拒收那一句出現，再看有沒有送出停止。
         expect(page.locator("#pr-note")).to_have_text("搜尋結果還在換成這一份方案的，等一下再按")
         assert stops == [], f"下拉已是乙，停止卻退回頁底追的甲、停到甲那一場：{stops}"
@@ -449,12 +450,12 @@ def test_stop_after_rereading_the_same_scheme_failed_shows_the_stopped_state(bro
         page.route(f"{url}/api/search-jobs/*/stop", record_stop)
         page.route(f"{url}/api/search-jobs/schemes/{NAME}", reread)
         page.goto(f"{url}/search-start?scheme={NAME}")
-        expect(page.locator("#pr-stop")).to_be_visible()
+        expect(on_tab(page, "#pr-stop")).to_be_visible()
         failing.append("on")
         page.evaluate("() => { window.reloadSearchScheme(); }")
         expect(page.locator("#scheme-message")).to_have_text("考卷：這一次讀不到")
         with page.expect_request(lambda request: request.url.endswith("/api/search-jobs/jA/stop")):
-            page.click("#pr-stop")
+            on_tab(page, "#pr-stop").click()
         expect(page.locator("#pr-stop")).to_be_hidden()
         expect(page.locator("#pr-progress")).to_be_hidden()
         assert watched.page_errors == []

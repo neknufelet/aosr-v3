@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from aosr.search.constraints import ROOM_REASONS, Reason
 from aosr.search.layout import CLOUD_TILT, LOCKED_UNIT_SPACE, PLAN_QUANTITIES, UNIT_SPACE, meter_quantities_for, space_for
-from aosr.search.sampler import Excluded, Illegal, Outcome, Proposal, RankingZone, SamplerSettings, Scored
+from aosr.search.sampler import Excluded, Illegal, Outcome, Proposal, RankingZone, SamplerSettings, Scored, TimedOut
 from aosr.search.store import CANDIDATES_DIR, SearchStore, candidate_name
 
 
@@ -129,7 +129,8 @@ class LedgerRow(BaseModel):
     trial_number: int = Field(ge=0, strict=True)
     unit_params_hex: dict[str, str]
     params_m: dict[str, float]
-    outcome: Literal["scored", "illegal", "excluded"]
+    # timed_out（#1646）：單題超過搜尋成本上限被停掉；秒數照記，沒有分數、原因、候選檔。
+    outcome: Literal["scored", "illegal", "excluded", "timed_out"]
     score: float | None
     reason: str | None
     violation_m: float | None = Field(gt=0)
@@ -183,6 +184,10 @@ class LedgerRow(BaseModel):
             if (self.score is not None or self.reason is None or not self.reason.strip()
                     or self.violation_m is None or self.result_file is not None):
                 raise ValueError("illegal requires only a reason and positive violation")
+        elif self.outcome == "timed_out":
+            if (self.score is not None or self.reason is not None or self.violation_m is not None
+                    or self.result_file is not None):
+                raise ValueError("timed_out keeps only its seconds")
         else:
             if self.score is not None or self.violation_m is not None or self.result_file is None:
                 raise ValueError("excluded requires only a ranking zone and result file")
@@ -265,6 +270,8 @@ def row_outcome(row: LedgerRow) -> Outcome:
         return Illegal(row.reason, row.violation_m)
     if row.outcome == "excluded" and row.reason is not None:
         return Excluded(RankingZone(row.reason))
+    if row.outcome == "timed_out":
+        return TimedOut()
     raise ValueError("inconsistent ledger outcome")
 
 
@@ -272,11 +279,13 @@ def row_from_outcome(*, batch_index: int, proposal: Proposal, params_m: Mapping[
                      outcome: Outcome, seconds: float, result_file: str | None,
                      header: LedgerHeaderType | None = None) -> LedgerRow:
     """第 4 步完成候選後組列；十六進位參數只取自原始 Proposal（取樣提案）。"""
-    kind: Literal["scored", "illegal", "excluded"]
+    kind: Literal["scored", "illegal", "excluded", "timed_out"]
     if isinstance(outcome, Scored):
         kind, score, reason, violation = "scored", outcome.value, None, None
     elif isinstance(outcome, Illegal):
         kind, score, reason, violation = "illegal", None, outcome.reason, outcome.violation
+    elif isinstance(outcome, TimedOut):
+        kind, score, reason, violation = "timed_out", None, None, None
     else:
         kind, score, reason, violation = "excluded", None, outcome.zone.value, None
     row_type = LedgerRowV2 if isinstance(header, LedgerHeaderV2) else LedgerRow

@@ -122,13 +122,32 @@ def test_failed_preview_keeps_shortcut_and_speaker_setup_old(browser: Browser, t
         page = watched.page
         open_example_scheme(page, url, tmp_path)
         reveal(page, "#use-speaker-setup")
+        # 只讓按下去那一次換表單的預覽失敗：認的是內容（送去預覽的正是 /api/input-edit 回來的那一份方案），不是先後。
+        # 存檔、換不過去解鎖之後頁面都會替原方案補問一次預覽，那一次可能晚到下一格才送出；用 times=1 攔第一個預覽的話
+        # 會被它吃掉，按下去那一次反而成功、等不到「換不過去」。
+        edited_schemes: list[object] = []
+
+        def arm(route: Route) -> None:
+            response = route.fetch()
+            edited_schemes.append(response.json()["scheme"])
+            route.fulfill(response=response)
+
+        def fail_armed(route: Route) -> None:
+            if edited_schemes and route.request.post_data_json == edited_schemes[-1]:
+                edited_schemes.clear()
+                route.fulfill(status=503, json={"error": "預覽暫時讀不到"})
+            else:
+                route.continue_()
+
+        page.route("**/api/input-edit", arm)
+        page.route("**/api/input-preview", fail_armed)
         for index, selector in enumerate(("#shortcut-working", "#shortcut-listening", "#use-speaker-setup")):
             page.evaluate("() => { document.getElementById('messages').textContent = ''; }")
-            page.route("**/api/input-preview", lambda route: route.fulfill(status=503, json={"error": "預覽暫時讀不到"}), times=1)
             with page.expect_response(lambda response: response.url.endswith("/api/input-edit")) as edited:
                 page.locator(selector).click()
             assert edited.value.ok, selector
             page.wait_for_function("!document.querySelector('main').inert && document.getElementById('messages').textContent.includes('換不過去')")
+            assert not edited_schemes, selector  # 那一次 503 是這一下自己的預覽吃掉的
             assert_chinese_lines(page.locator("#messages").inner_text().splitlines())
             assert page.locator("#receiver-main-z").input_value() == "1.2", selector
             assert not page.locator("#use-speaker-setup").is_checked(), selector

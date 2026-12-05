@@ -76,7 +76,11 @@ def _own_listening_port(pid: int) -> int | None:
 
 
 @contextmanager
-def real_server(folder: Path) -> Iterator[str]:
+def real_server(folder: Path, *, fem_device: str = "cpu") -> Iterator[str]:
+    """起正式網頁（``python -m aosr.gui``）；低頻有限元素裝置照「所有參數」頁那一格設好（#1645）。
+
+    預設處理器：雲端沒有顯卡，網頁預設的顯卡在那裡一算就報錯停下（不會自己換處理器），真算的考卷要明講用處理器。
+    """
     base = None
     log = folder / "gui.stderr"
     with log.open("wb") as stream:
@@ -105,6 +109,8 @@ def real_server(folder: Path) -> Iterator[str]:
                     # 回 200 的那一刻子行程還拿著這個埠，才確定回話的是它（讀到埠之後它若死掉、埠被別人拿走，就不算）。
                     if child.poll() is not None or _own_listening_port(child.pid) != port:
                         raise RuntimeError(f"正式網頁沒有起來（{base} 回話時子行程已不在聽）：{log.read_text()}")
+                    chosen = client.post(f"{base}/api/fem-device", json={"device": fem_device}, timeout=5)
+                    chosen.raise_for_status()
                     break
             yield base
         finally:

@@ -1,9 +1,14 @@
 """第一階段選席：只讀搜尋報告與品質登記簿，不求解、不保存。"""
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Literal
 
 from aosr.config.quality_targets import SettingEntry, load_quality_targets
+from aosr.geometry.shoebox import Room
+from aosr.reporting.scheme import Scheme
+from aosr.search.layout import PLAN_QUANTITIES, floor_area_m2, plan_from_cells
 from aosr.search.settings import StageOneRefineSettings
 from aosr.search.stage_one_selection_contract import Role, SelectionSeat, StageOneSelection, big_peak, percent
 from aosr.search.store import SearchStore
@@ -11,15 +16,23 @@ from aosr.search.store import SearchStore
 MARGIN_KEY = "stage_one_selection.big_peak_control_margin_db"
 
 
-def _floor_area(seat: SelectionSeat) -> float:
-    return seat.params_m["room_Lx"] * seat.params_m["room_Ly"]
+def trial_floor_area(params_m: Mapping[str, float], project: Scheme, front_wall: Literal["x0", "xL", "y0", "yL"]) -> float:
+    """一題真的地板面積：帳本記的外框長寬（沒記的照專案），房型六格有記就照那一題的平面、沒記沿用專案的平面。
+
+    不規則房不能用外框長乘寬（逐塊審主線第六步 Astra 高 6b-03）；跟最小地板面積那條限制同一支量法。"""
+    room = project.scene.room_m
+    box = Room(params_m.get("room_Lx", room.Lx), params_m.get("room_Ly", room.Ly), params_m.get("room_Lz", room.Lz))
+    plan = (plan_from_cells(params_m, front_wall) if all(name in params_m for name in PLAN_QUANTITIES)
+            else project.scene.plan)
+    return floor_area_m2(box, plan)
 
 
 def _area_control(seats: list[SelectionSeat], top: list[SelectionSeat], settings: StageOneRefineSettings,
-                  room_varies: bool) -> tuple[SelectionSeat | None, str | None, float | None]:
+                  room_varies: bool, _floor_area: Callable[[SelectionSeat], float]
+                  ) -> tuple[SelectionSeat | None, str | None, float | None]:
     """前 N 面積跨度不超過門檻才開；只從前 N 以外、讀得回的候選裡挑搜尋軸合分最好的一個（老闆 2026-10-23）。
 
-    面積取帳本記的房間長寬（換房時就是那一題實際的房），結果檔壞掉也量得到。
+    面積取帳本記的房間長寬與房型（換房時就是那一題實際的房），結果檔壞掉也量得到。
     """
     limit, difference = settings.area_control_max_spread, settings.area_control_min_difference
     if limit is None or difference is None:
@@ -70,7 +83,9 @@ def select_stage_one_candidates(store: SearchStore, *, registry_path: Path) -> S
                     and threshold is not None and seat.big_peak_db <= threshold), None)
     far = next((seat for seat in seats if seat.error is None
                 and seat.params_m["front_distance"] >= settings.far_control_min_front_distance_m), None)
-    area, area_missing, spread = _area_control(seats, top, settings, store.settings.layout.room_range is not None)
+    project, front_wall = store.project, store.settings.layout.front_wall
+    area, area_missing, spread = _area_control(seats, top, settings, store.settings.layout.room_range is not None,
+                                               lambda seat: trial_floor_area(seat.params_m, project, front_wall))
     missing = {}
     if control is None:
         missing["big_peak_control"] = "前 N 名都量不到大峰" if threshold is None else "前 N 名以外沒有大峰低過門檻的候選"
