@@ -220,5 +220,10 @@ def test_side_by_side_drawing_and_chart_share_top_and_bottom_lines(
             plot = page.locator("#summary-chart .u-over").bounding_box()
             assert plot is not None
             assert plot["height"] >= 0.4 * 900
+            # 畫面變矮、欄變窄：已畫的圖跟著重設高度（跟同大小直接打開一樣），房間小圖照樣對齊
+            page.set_viewport_size({"width": 1700, "height": 700})
+            page.wait_for_function("() => document.querySelector('#summary-chart .uplot').offsetHeight === 350")
+            page.wait_for_function(f"() => {{ const [d, p] = ({_LINES})('#result-view-side');"
+                                   " return Math.abs(d[0] - p[0]) <= 3 && d[1] <= p[1] + 3; }")
         finally:
             page.close()

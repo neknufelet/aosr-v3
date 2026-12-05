@@ -170,7 +170,8 @@ function drawRoom() {
   }
   const xyz = (point) => [point.x, point.y, point.z];
   const seat = first.view.plan.receivers.find((item) => item.role === "primary");
-  const kit = window.room3dParts, lines = [];
+  // 看得出是哪個階段（KKT 12-05）：還沒選喇叭（全向聲源，伺服器不給朝向 aim）喇叭與主位只畫點；選了喇叭才畫箱子與人頭。
+  const kit = first.view.plan.speakers.some((item) => item.aim) ? window.room3dParts : null, lines = [];
   for (const speaker of first.view.plan.speakers) {
     const where = xyz(speaker.point), [x, y] = at(kit ? [where[0], where[1], kit.cabinetTop(where) + 0.25] : where);
     if (kit) lines.push(...kit.speakerLines(where, seat ? xyz(seat.point) : [size.Lx / 2, size.Ly / 2, where[2]]));
@@ -237,15 +238,19 @@ const tickText = (value) => value == null ? "" : value >= 1000 ? `${value / 1000
 const chartWidth = (box) => Math.min(box.clientWidth || 760, 1400);
 // 桌機並排時圖表是主角：頻響、低頻、聽位的圖跟著畫面高度長高（約半個畫面，320～560）。
 const chartHeight = (height) => SIDE?.matches ? Math.max(height, Math.min(560, Math.round(window.innerHeight * 0.5))) : height;
+// 欄寬或畫面高度變了：已畫的圖照新的寬、高重設（高度照它原本要的基準重算），再把房間小圖對齊。
+function resizeCharts() {
+  for (const made of first.charts) {
+    const box = made.root.parentElement, height = chartHeight(made.baseHeight ?? made.height);
+    if (box && (chartWidth(box) !== made.width || height !== made.height)) made.setSize({width: chartWidth(box), height});
+  }
+  fitPictures();
+}
 if (typeof ResizeObserver !== "undefined") {
   const pane = document.getElementById("rs-pane");
-  if (pane) new ResizeObserver(() => {
-    for (const made of first.charts) {
-      const box = made.root.parentElement;
-      if (box && chartWidth(box) !== made.width) made.setSize({width: chartWidth(box), height: made.height});
-    }
-  }).observe(pane);
+  if (pane) new ResizeObserver(() => resizeCharts()).observe(pane);
 }
+window.addEventListener("resize", () => resizeCharts());
 function chart(target, lines, height = 320, spread = null) {
   const shown = lines.filter(Boolean);
   if (!shown.length || typeof uPlot === "undefined") return;
@@ -278,6 +283,8 @@ function chart(target, lines, height = 320, spread = null) {
     key.append(swatch(item), element("span", "", item.label));
   }
   target.append(key);
+  const made = first.charts.at(-1);
+  if (made) made.baseHeight = height;
 }
 function swatch(item) {
   const mark = element("i", "rs-swatch");
@@ -560,7 +567,7 @@ function fitPictures() {
     if (first.view3 !== "3d") { drawFlatViews(); alignPictures(); drawFlatViews(); }
   });
 }
-SIDE?.addEventListener?.("change", () => fitPictures());
+SIDE?.addEventListener?.("change", () => resizeCharts());
 
 // results.js 讀到結果時叫（view）；zone_result.js 每次讀到分區附表時叫（zones）。
 window.drawFirstLayer = (view) => {
