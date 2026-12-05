@@ -193,8 +193,9 @@ function drawRoom3d() {
     stroke(edges, soft, 1);
     label("天雲", [bottom[0], bottom[1], bottom[2] - 0.15]);
   }
-  // 01 只看房間：喇叭、椅子、頭照同一套畫法，換成淡線（老闆 12-01：喇叭、座位在 02 設）。
-  const ink = canvas.closest("[data-people=faint]") ? faint : bright;
+  // 01 只看房間：喇叭、椅子、頭照同一套畫法，換成淡線（老闆 12-01：喇叭、座位在 02 設）；
+  // 畫的是搜房型搜出來的那一間（room3dScheme 有東西）就畫清楚，跟平面圖同一條（老闆 12-05）。
+  const ink = canvas.closest("[data-people=faint]") && !window.room3dScheme?.() ? faint : bright;
   const primary = drawn.receiver_set?.points?.find(point => point.role === "primary");
   const seat = primary ? primary.position_m : [Lx * 0.55, Ly / 2, 1.2];
   const setup = drawn.speaker_setup;

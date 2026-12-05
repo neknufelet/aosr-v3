@@ -61,7 +61,8 @@ _TAB_OF = (("#shortcut-", "mode"), ("#fact-mode", "mode"), ("#room-min-", "room"
            ("#fact-room", "room"), ("#room-upload", "room"), ("#initial-materials", "materials"), (".initial-row", "materials"),
            (".initial-pick", "materials"), (".initial-openings", "openings"), ("#initial-opening", "openings"),
            ("#initial-openings-box", "openings"), (".initial-opening", "openings"), ("#add-furniture", "furniture"),
-           ("#furniture-", "furniture"), ("#fact-furniture", "furniture"), ("#readonly-furniture", "furniture"))
+           ("#furniture-", "furniture"), ("#fact-furniture", "furniture"), ("#readonly-furniture", "furniture"),
+           ("#room-search-list", "search"))
 # 格子自己就藏著（例如只給程式讀寫的 #room-Lx）換頁也看不到：不換。頁面鎖著（存檔中）也不按。
 _HIDDEN_TAB_JS = """sel => { let node = null; try { node = document.querySelector(sel); } catch { return null; }
   const panel = node?.closest('[data-setup-panel]'); if (!panel) return null;

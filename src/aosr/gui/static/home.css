@@ -621,21 +621,21 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
 .room-search-shown{margin:0 0 8px;font-size:13px;color:var(--soft)}
 .room-search-shown b{color:var(--ink);font-weight:600}
 .room-search-shown[hidden]{display:none}
-/* 搜房型結果：整排寬，左邊前 5 間、右邊選中那一間的房間與主位頻響。搜完才出現（hidden）。 */
-#room-search-result{margin:8px 0 0;padding:12px 20px 8px;border-top:1px solid var(--line-strong)}
-body:not([data-step="01"]) #room-search-result{display:none}
-#room-search-result .group-title{margin:0 0 8px}
-.room-search-cols{display:grid;grid-template-columns:minmax(0,460px) minmax(0,1fr);gap:24px;align-items:start}
-#room-search-result .lbl{margin:0 0 6px;font-size:12px;color:var(--faint);letter-spacing:.08em}
+/* 搜房型結果（老闆 12-05）：前 5 間在右欄「搜房結果」那一格，選中那一間的兩張曲線在房間圖正下方（同搜的時候即時曲線那個位置），
+   點一間上面的圖同一畫面就換。搜完才出現（hidden）。 */
+#room-search-result{margin:10px 0 0;padding:10px 0 0;border-top:1px solid var(--line)}
+#room-search-result[hidden],body:not([data-step="01"]) #room-search-result{display:none}
+#room-search-result .lbl,[data-setup-panel=search] .lbl{margin:0 0 6px;font-size:12px;color:var(--faint);letter-spacing:.08em}
 #room-search-list{list-style:none;margin:0;padding:0;border:1.5px solid var(--ctl-line);background:var(--ctl)}
 #room-search-list li+li{border-top:1px solid var(--line-strong)}
 #room-search-list button{display:flex;justify-content:space-between;gap:12px;width:100%;border:0;background:none;padding:8px 12px;font-size:13.5px;text-align:left}
 #room-search-list button[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
 #room-search-list .num{font-variant-numeric:tabular-nums}
-#room-search-pick{margin:0 0 10px;font-size:14px}
-#room-search-pick b{font-weight:500;margin-right:12px}
+#room-search-pick{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin:0 0 6px;font-size:13px}
+#room-search-pick b{font-size:14px;font-weight:600}
 #room-search-pick span{color:var(--soft);font-size:13px}
-#room-search-chart svg,#room-search-seats svg,#room-search-live svg{display:block;width:100%;height:auto}
+#room-search-seats svg,#room-search-live svg{display:block;width:100%;height:auto}
+#room-search-seats svg{max-height:max(180px,calc(100vh - 40rem))}
 #room-search-seats{margin-bottom:8px}
 /* 搜的時候房間圖下面那兩張（目前第一名）：出現時 3D 與平面、側面縮一點，兩張曲線跟房間圖同一畫面看得到。 */
 #room-search-live{margin:10px 0 0;padding:10px 0 0;border-top:1px solid var(--line)}
@@ -649,10 +649,12 @@ body:not([data-step="01"]) #room-search-result{display:none}
 .chart-legend i{display:inline-block;width:16px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
 .chart-legend i.band{height:9px;border-top:0;background:rgba(196,199,203,.3)}   /* 同 04 低頻圖例的淡帶那一格 */
 body[data-step="01"] .room-plan:has(#room-search-live:not([hidden])) #room-3d,
-body[data-step="01"] .room-plan:has(#room-search-live:not([hidden])) #plan-drawings svg{max-height:max(240px,calc(100vh - 36rem))}
+body[data-step="01"] .room-plan:has(#room-search-live:not([hidden])) #plan-drawings svg,
+body[data-step="01"] .room-plan:has(#room-search-result:not([hidden])) #room-3d,
+body[data-step="01"] .room-plan:has(#room-search-result:not([hidden])) #plan-drawings svg{max-height:max(240px,calc(100vh - 36rem))}
 #room-search-note{margin:6px 0 0;font-size:13px;color:var(--soft)}
 #room-search-note:empty{display:none}
-@media (max-width:900px){.room-search-cols,.room-search-charts{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:900px){.room-search-charts{grid-template-columns:minmax(0,1fr)}}
 /* 01 初始材質（設計稿 IA01）：一框四列，▸ 打開換一筆；選中那一筆白底缺左上角。 */
 .initial-list{display:flex;flex-direction:column;border:1.5px solid var(--ctl-line);background:var(--ctl)}
 .app .initial-row{display:flex;justify-content:space-between;gap:12px;width:100%;border:0;background:none;padding:6px 12px;font-size:13px;text-align:left;scroll-margin-top:calc(var(--top) + 64px)}
