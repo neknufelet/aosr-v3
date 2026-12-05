@@ -94,6 +94,12 @@
     $("facts").textContent = `網格 ${result.mesh.tetrahedra} 個四面體，空氣 ${result.mesh.volume_m3} m³，算了 ${result.seconds} 秒`;
   }
 
+  // 視窗改大小、或 01 從長方形換回自訂（room_shape.js 發 resize）：曲線照現在的寬重排，藏著時畫的不會卡在 900 像素寬。
+  window.addEventListener("resize", () => {
+    const width = $("chart").clientWidth;
+    if (plot && width) plot.setSize({width, height: 380});
+  });
+
   function stopPolling() {
     clearInterval(timer); timer = null; activeRun = null;
   }

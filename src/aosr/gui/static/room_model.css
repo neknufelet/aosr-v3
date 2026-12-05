@@ -27,6 +27,6 @@
 .rm-settings td{padding:5px 4px;word-break:break-all}
 #layers select{width:100%}
 #preview svg,#mesh svg{width:100%;height:auto}
-#preview:empty::before{content:"按「上傳」選一個 Rhino 檔（.3dm），模型會畫在這裡。";display:flex;align-items:center;justify-content:center;
+.rm-cols #preview:empty::before{content:"按「上傳」選一個 Rhino 檔（.3dm），模型會畫在這裡。";display:flex;align-items:center;justify-content:center;
   min-height:60vh;color:var(--soft);border:1px dashed var(--line);border-radius:2px}
 @media (max-width:900px){.rm-cols{grid-template-columns:minmax(0,1fr)}.rm-cols>.app-center,.rm-cols>.app-right{grid-column:1;grid-row:auto}}

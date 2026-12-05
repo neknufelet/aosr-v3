@@ -21,7 +21,8 @@ function showFigure() {
 window.customRoomSize = () => {
   if (!custom) return null;
   const size = byId("model")?.dataset.size;
-  return loaded() && size ? `自訂模型 ${size} m` : "等匯入";
+  if (!loaded()) return "等匯入";
+  return size ? `自訂模型 ${size} m` : "自訂模型";  // 外殼是空的（檢查會列出來）：沒有外框可量
 };
 
 function setShape(on) {
@@ -36,11 +37,18 @@ function setShape(on) {
   const wall = byId("view-opening-wall");
   wall.disabled = on;
   wall.title = on ? "自訂房型先沒有牆面圖：門窗只放得在長方形房的牆上" : "門窗在牆上的位置：拖著搬、拉角改大小";
-  if (on && pressedView() === "opening-wall") byId("view-room-3d").click();
+  if (on && !FIGURES[pressedView()]) byId("view-room-3d").click();  // 牆面、聆聽區放大只給長方形房
   // 頁底「確認，算這間房／開始搜房型」與「下一步」算的是長方形那一間：自訂時藏起來，自訂房在右欄按「算低頻／算高音」（home.css）。
   document.body.toggleAttribute("data-custom-room", on);
-  if (on) showFigure();
-  else if (pressedView() === "room-3d") window.drawRoom3d?.();  // 藏著時 3D 畫不出大小：換回來重畫一次
+  if (on) {
+    showFigure();
+    // 藏著的時候到的高音路徑圖、低頻曲線量不到寬度：換回自訂照現在的寬再畫一次（room_model.js、room_model_high.js 聽 resize）。
+    window.dispatchEvent(new Event("resize"));
+  } else {
+    // 藏著的時候平面圖照樣重畫過（改了家具、搜房型進度），字量不到寬度擺歪：換回長方形兩張都重畫（同 input_steps.js 換步驟）。
+    window.drawShownPlan?.();
+    window.drawRoom3d?.();
+  }
   window.renderTopRoomSize?.();
 }
 
