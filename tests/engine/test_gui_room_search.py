@@ -419,6 +419,64 @@ def test_stage_one_uses_each_faces_own_initial_material(tmp_path: Path) -> None:
     assert len(launcher.launched) == 1
 
 
+def _cut_room_with_a_side_door() -> Scheme:
+    """前牆在 x0、左側牆 y0 有一扇 0.9 m 寬的門；切角範圍用左右對稱的同一組數字。"""
+    from aosr.materials.library import FixedEntry, builtin_entries
+    project = ready_project()
+    document = project.model_dump(mode="json")
+    side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+    cut = {"along_end_m": 0.4, "along_side_m": 0.4}
+    document["scene"]["plan"] = {
+        "front_wall": "x0", "left": side, "right": side,
+        "front_left": cut, "front_right": cut, "back_left": cut, "back_right": cut,
+        "corner_materials": {name: {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}
+                             for name in ("front_left", "front_right", "back_left", "back_right")}}
+    door = next(entry for entry in builtin_entries() if entry.id == "door_wood_solid")
+    assert isinstance(door, FixedEntry)
+    document["scene"].pop("impedance_pa_s_per_m_by_wall")
+    plain = {"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}
+    def real_impedance(value: object) -> object:
+        if isinstance(value, dict):
+            return {key: 0.0 if key == "imag_pa_s_m" and item is None else real_impedance(item)
+                    for key, item in value.items()}
+        if isinstance(value, list):
+            return [real_impedance(item) for item in value]
+        return value
+    material = real_impedance(door.material.model_dump(mode="json"))
+    length, height = project.scene.room_m.Lx, project.scene.room_m.Lz
+    filler = plain["material"]
+    document["scene"]["surface_zones_by_wall"] = {
+        **{wall: [plain] for wall in ("x0", "xL", "yL", "floor", "ceiling")},
+        "y0": [{"area": "rectangle", "id": "door", "u_m": [1.0, 1.9],
+                "v_m": [0.0, 2.1], "material": material},
+               {"area": "rectangle", "id": "left", "u_m": [0.0, 1.0], "v_m": [0.0, height], "material": filler},
+               {"area": "rectangle", "id": "right", "u_m": [1.9, length], "v_m": [0.0, height], "material": filler},
+               {"area": "rectangle", "id": "above", "u_m": [1.0, 1.9], "v_m": [2.1, height], "material": filler}]}
+    return Scheme.model_validate(document)
+
+
+def _cut_plan_range(low: float = 0.4) -> dict[str, object]:
+    side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+    corner = {"along_end_m": 0.4, "along_side_m": {"low": low, "high": 3.0}}
+    return {"left": side, "right": side, "front_left": corner, "front_right": corner,
+            "back_left": corner, "back_right": corner}
+
+
+def test_cut_ranges_shrink_to_keep_the_door() -> None:
+    body = room_search_settings(_cut_room_with_a_side_door(), {
+        "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range()}}, today=DAY)
+    caps = body["plan_caps"]
+    assert isinstance(caps, dict)
+    for corner in ("front_left", "front_right", "back_left", "back_right"):
+        assert caps[corner]["along_side_m"] == pytest.approx(2.55)
+
+
+def test_cut_range_with_no_room_for_the_door_is_refused() -> None:
+    with pytest.raises(RoomSearchRefused, match="門窗太寬，左側牆切不了這麼多角：最多 2.55 公尺"):
+        room_search_settings(_cut_room_with_a_side_door(), {
+            "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range(low=3.0)}}, today=DAY)
+
+
 def test_snapshot_keeps_the_slanted_walls_own_initial_material() -> None:
     """老闆 12-04：01 給斜牆的初始材質跟進第一階段（取代 #1453 回頭審的「斜牆跟六面同一個阻抗」）；切角照留。"""
     from aosr.reporting.stage_one_result import check_stage_one_prerequisites
