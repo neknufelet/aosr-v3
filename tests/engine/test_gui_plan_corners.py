@@ -74,3 +74,17 @@ def test_a_measured_fill_material_is_not_written_to_a_corner() -> None:
         {"frequency_hz": 200.0, "real_pa_s_m": 1100.0, "imag_pa_s_m": 0.0},
     ]}
     assert "corner_materials" not in _plan(fill_corner_materials(document))
+
+
+def test_a_fill_with_an_optional_null_still_gives_the_corner_its_material() -> None:
+    """網頁送來的纖維層帶選填的 porosity: null（網頁驗證會先移掉）：補斜牆材質也要先移掉再驗，不然斜牆沒補、存檔被擋（sol 審 H6a 第三輪）。"""
+    document = _document()
+    fibrous = {"kind": "assembly", "backing": "rigid", "layers": [
+        {"kind": "porous", "material_class": "fibrous", "model": "komatsu", "thickness_m": 0.05,
+         "flow_resistivity_pa_s_m2": 16000.0, "porosity": None}]}
+    zones = cast(dict[str, list[Doc]], cast(Doc, document["scene"])["surface_zones_by_wall"])["y0"]
+    zones[1]["material"] = fibrous
+    materials = cast(Doc, _plan(fill_corner_materials(document)).get("corner_materials"))
+    assert materials is not None and "back_left" in materials
+    layer = cast(list[Doc], cast(Doc, cast(Doc, materials["back_left"])["material"])["layers"])[0]
+    assert "porosity" not in layer

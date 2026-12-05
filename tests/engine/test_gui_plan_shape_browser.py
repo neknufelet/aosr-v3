@@ -447,3 +447,37 @@ def test_adopting_a_result_writes_back_its_plan_or_clears_it_for_a_rectangle(
         tmp_path: Path, browser: Browser) -> None:
     _check_adopted_plan(tmp_path / "polygon", browser, _result_plan())
     _check_adopted_plan(tmp_path / "rectangle", browser, None)
+
+
+def test_redrawing_an_old_or_candidate_plan_does_not_write_back_slanted_wall_materials(
+        tmp_path: Path, browser: Browser) -> None:
+    """表單已換的斜牆材質，不被同一份舊圖重畫、或搜房型候選圖（別間房）的 corner_materials 蓋回去（sol 審 H6a 第三輪）。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "openings")
+        page.get_by_label("加在哪面牆").select_option("y0")
+        door = page.get_by_label("加哪一種").locator("option", has_text="門").first.get_attribute("value")
+        assert door is not None
+        page.get_by_label("加哪一種").select_option(door)
+        page.locator("#initial-opening-add").click()
+        page.wait_for_function("!inputBusy && zoneList('y0').some(zone => zone.area === 'rectangle')")
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        _set_pair(page, "back-end", "1", "1")
+        _set_pair(page, "back-side", "1", "1")
+        page.wait_for_function("scheme.scene.plan?.corner_materials?.back_left?.material !== undefined")
+        chosen = {"kind": "constant_impedance", "impedance_pa_s_m": 23456}
+        page.evaluate("material => { scheme.scene.plan.corner_materials.back_left.material = material; }", chosen)
+        # 同一份舊圖重畫（例如視窗改大小）：照舊的 shownPlan 再畫一次。
+        page.evaluate("drawShownPlan()")
+        assert page.evaluate("scheme.scene.plan.corner_materials.back_left.material") == chosen
+        # 搜房型候選圖：別間房的平面帶別的斜牆材質，畫在同一張 plan-xy 上。
+        page.evaluate("""() => {
+          const other = structuredClone(shownPlan);
+          other.corner_materials = {back_left: {material: {kind: "constant_impedance", impedance_pa_s_m: 999}}};
+          document.getElementById("plan-xy").dispatchEvent(new CustomEvent("plan-drawn", {bubbles: true, detail: {plan: other}}));
+        }""")
+        assert page.evaluate("scheme.scene.plan.corner_materials.back_left.material") == chosen
+        _assert_quiet(watched)

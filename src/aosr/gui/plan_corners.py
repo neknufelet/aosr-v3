@@ -5,6 +5,7 @@ from copy import deepcopy
 from typing import cast
 
 from aosr.geometry.plan_walls import CORNERS
+from aosr.gui.construction_input import drop_optional_nulls
 from aosr.geometry.shoebox import Room
 from aosr.physics.report_plan import PlanCornerMaterial, RoomPlan, plan_limits
 from aosr.physics.report_surfaces import RectangleZone
@@ -37,12 +38,14 @@ def fill_corner_materials(document: object) -> object:
         return document
 
     result = deepcopy(document)
+    # 跟網頁驗證同一套先移掉選填 null（例如小松纖維層的 porosity: null），補滿區材料才驗得起來（sol 審 H6a 第三輪）。
+    drop_optional_nulls(result)
     result_plan = cast(dict[str, object], cast(dict[str, object], result["scene"])["plan"])
     raw_materials = result_plan.get("corner_materials")
     materials = cast(dict[str, object], raw_materials) if isinstance(raw_materials, dict) else {}
     for corner in set(materials) - cut:
         del materials[corner]
-    zones_by_wall = scene.get("surface_zones_by_wall")
+    zones_by_wall = cast(dict[str, object], result["scene"]).get("surface_zones_by_wall")
     zones_by_wall = zones_by_wall if isinstance(zones_by_wall, dict) else {}
     frame = plan.frame(room)
     for corner in sorted(cut):

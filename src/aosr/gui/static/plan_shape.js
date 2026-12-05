@@ -257,6 +257,7 @@ function zeroOutline() {
   rect.after(polygon);
 }
 // 同一份方案換物件（例如換初始材質）不洗掉範圍；開另一份才照它有沒有 plan 選房型。
+let adoptedPlan = null;  // 已經把斜牆材質寫回表單的那一份預覽（同一份重畫不再寫）
 function sync(event) {
   if (typeof scheme === "undefined" || !scheme || document.body.hasAttribute("data-custom-room")) return;
   const plan = scheme.scene.plan;
@@ -269,7 +270,11 @@ function sync(event) {
   }
   // /api/plan 已照真實牆段補好或清掉斜牆材質；寫回同一份方案，表單、預覽與之後存檔才一致。
   const drawn = event?.target?.id === "plan-xy" ? event.detail?.plan : null;
-  if (plan && drawn && Object.hasOwn(drawn, "corner_materials")) {
+  // 只採用表單這一份方案剛回來的預覽：搜房型候選圖（room_search.js 畫的別間房）、同一份舊圖重畫都不回寫，
+  // 否則使用者剛換的斜牆材質會被舊圖蓋回去（sol 審 H6a 第三輪）。
+  const fresh = drawn && typeof shownPlan !== "undefined" && drawn === shownPlan && drawn !== adoptedPlan;
+  if (fresh) adoptedPlan = drawn;
+  if (plan && fresh && Object.hasOwn(drawn, "corner_materials")) {
     if (drawn.corner_materials && Object.keys(drawn.corner_materials).length)
       plan.corner_materials = structuredClone(drawn.corner_materials);
     else delete plan.corner_materials;
