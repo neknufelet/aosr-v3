@@ -45,10 +45,8 @@ def test_back_corner_pushes_the_door_forward() -> None:
     snapshot = _with_openings([("door", (4.5, 5.4), (0.0, 2.1))])
     moved, short = _refit(snapshot, _plan(back={"along_end_m": 1.0, "along_side_m": 1.0}))
     assert short == 0.0
-    # 整份驗：plan 帶切角時「實測表門窗」會被單外的舊 validator 擋（邊界 6 要收、H3 才放寬），
-    # 這裡把 plan 拿掉做長方形投影，其餘欄位與分區（門窗蓋滿、不重疊、實測表材料）照整份 Scheme 驗。
-    rectangle = moved.model_copy(update={"scene": moved.scene.model_copy(update={"plan": None})})
-    checked = Scheme.model_validate(rectangle.model_dump(mode="json"))
+    # 整份驗（帶切角平面）：H1 起切角房的分區收實測表門窗，門窗蓋滿、不重疊、斜牆材質都照整份 Scheme 驗。
+    checked = Scheme.model_validate(moved.model_dump(mode="json"))
     door = _zones(checked, "y0")["door"]
     assert door.u_m == pytest.approx((4.1, 5.0), abs=1e-12)
     assert door.v_m == (0.0, 2.1)
@@ -73,8 +71,7 @@ def test_adjacent_openings_move_together() -> None:
     zones = _zones(moved, "y0")
     assert zones["door"].u_m == pytest.approx((1.0, 1.9), abs=1e-12)
     assert zones["window"].u_m == pytest.approx((1.9, 3.2), abs=1e-12)
-    rectangle = moved.model_copy(update={"scene": moved.scene.model_copy(update={"plan": None})})
-    Scheme.model_validate(rectangle.model_dump(mode="json"))  # 整份驗（同上，隔離 H3 才放寬的實測表限制）
+    Scheme.model_validate(moved.model_dump(mode="json"))  # 整份驗（帶切角平面）
 
 
 def test_openings_that_cannot_fit_report_the_shortfall() -> None:
