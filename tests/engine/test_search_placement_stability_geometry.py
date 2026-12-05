@@ -482,3 +482,39 @@ def test_speaker_only_shift_keeps_furniture_in_place(tmp_path: Path) -> None:
     after = {item.furniture_id: item for item in absolute_furniture(shift.scheme) or ()}
     assert (after["desk"].bottom_center_m, after["desk"].yaw_deg) == (
         before["desk"].bottom_center_m, before["desk"].yaw_deg)
+
+
+def test_speaker_only_shift_without_listener_furniture_does_not_need_facing(tmp_path: Path) -> None:
+    """只有固定在房間座標的天雲時，只移喇叭的移位不定面向也建得出方案（兩軸差相等時原本會丟 ValueError）。"""
+    import shutil
+
+    from aosr.reporting.scheme import Scheme, absolute_furniture, load_scheme
+    from aosr.search.layout_settings import Cabinet, LayoutSettings, Span
+    from aosr.search.settings import SearchSettings
+
+    source = next((Path(__file__).resolve().parents[2] / "blueprint").glob("scheme_reference_room.*"))
+    target = tmp_path / "reference"
+    shutil.copyfile(source, target)
+    document = load_scheme(target).model_dump(mode="json")
+    # 喇叭中點 (2, 0.5) 對主位 (3.02, 1.5)：x 差 1.02、y 差 1.0；喇叭往後移 2 公分後兩軸差都是 1.0，定不出面向。
+    document["speakers"]["left"] = {"x": 2.0, "y": 0.25, "z": 1.2}
+    document["speakers"]["right"] = {"x": 2.0, "y": 0.75, "z": 1.2}
+    for point in document["receiver_set"]["points"]:
+        if point["role"] == "primary":
+            point["position_m"] = [3.02, 1.5, 1.2]
+    document["furniture"] = [dict(furniture_id="cloud", kind="ceiling_cloud", material="wood", width_m=1.0,
+                                  depth_m=1.0, height_m=0.05,
+                                  placement=dict(bottom_center_m=(2.5, 1.5, 2.2), yaw_deg=0))]
+    base = Scheme.model_validate(document)
+    config = SearchSettings(purpose=base.purpose, seed=7, n_startup_trials=4, batch_size=4, max_workers=2,
+                            budget=12, convergence_run=4, layout=LayoutSettings(
+                                front_wall="x0", speaker_height_m=1.2, ear_height_m=1.2,
+                                front_distance_m=Span(low=0.2, high=6.0), spacing_m=Span(low=0.2, high=4.0),
+                                listening_distance_m=Span(low=0.2, high=4.0),
+                                cabinet=Cabinet(width_m=0.21, depth_m=0.28, height_m=0.355,
+                                                acoustic_center_behind_front_m=0.0,
+                                                acoustic_center_above_bottom_m=0.205)))
+    shift = next(item for item in generate_shifts(base, config, base) if item.name == "speakers_backward")
+    moved = shift.scheme
+    assert {item.furniture_id: item.bottom_center_m for item in absolute_furniture(moved) or ()} == {
+        "cloud": (2.5, 1.5, 2.2)}

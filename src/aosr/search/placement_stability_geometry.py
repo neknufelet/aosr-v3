@@ -68,8 +68,11 @@ def _keep_listener_furniture_in_place(template: Scheme, moved: Scheme) -> Scheme
 
     面向由喇叭中點相對主位決定；中點貼在 45° 分界時只移喇叭就會改判面向，家具跟著轉 90°。
     這裡把相對位移換算回入選方案的世界座標與絕對角度（不改 ``src/aosr/reporting/scheme.py``）。
+    沒有跟著主位的家具就沒有要固定的東西：不定面向（兩軸差相等時 ``project_facing`` 會丟錯）。
     """
     if moved.furniture is None or template.furniture is None:
+        return moved
+    if not any(isinstance(item.placement, ListenerPlacement) for item in moved.furniture):
         return moved
     if project_facing(moved) == project_facing(template):
         return moved
