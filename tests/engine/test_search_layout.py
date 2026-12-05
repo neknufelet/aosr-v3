@@ -19,6 +19,7 @@ import pytest
 from pydantic import ValidationError
 
 from aosr.geometry.shoebox import Point, distance
+from aosr.search.layout_settings import LayoutSettings
 from aosr.reporting.scheme import Scheme, load_scheme
 from aosr.search.layout import (
     UNIT_SPACE, LayoutParams, params_from_unit, place, standard_start,
@@ -312,7 +313,7 @@ def test_project_heights_are_fixed_inputs(tmp_path: Path, project: Scheme, setti
     assert tmp_path.is_dir()
 
 
-def _inset_project():
+def _inset_project() -> Scheme:
     """6×4×3、前牆 x0；平面把 y0 那一側前後各內縮 1 m（前牆實際 y 1～4 m），另一側不動。"""
     from aosr.reporting.scheme import Scheme
     from tests.engine.test_search_room_plan import plan_document, with_plan
@@ -322,7 +323,7 @@ def _inset_project():
         "scene": project.scene.model_dump(mode="json") | {"room_m": {"Lx": 6.0, "Ly": 4.0, "Lz": 3.0}}})
 
 
-def _inset_settings():
+def _inset_settings() -> LayoutSettings:
     from tests.engine._search_room_loop_cases import layout_for
 
     return layout_for(front_wall="x0", axis_offset_m=0.0,
