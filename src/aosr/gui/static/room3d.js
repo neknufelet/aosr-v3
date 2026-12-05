@@ -203,8 +203,10 @@ function drawRoom3d() {
     speaker && [speaker.x, speaker.y, speaker.z].every(Number.isFinite));  // 格子空著的那一支先不畫，不當成 0
   const middle = placed.map(([, speaker]) => speaker);
   const from = middle.length ? [middle.reduce((s, p) => s + p.x, 0) / middle.length, middle.reduce((s, p) => s + p.y, 0) / middle.length] : [0, Ly / 2];
-  // 其他家具（天雲上面畫過了）：只畫表單這一份；圖還沒排好（填到一半）就先不畫，不自己換算位置。
-  const pieces = window.room3dScheme?.() ? [] : (planShown?.furniture || []).filter(item => item.kind !== "ceiling_cloud");
+  // 其他家具（天雲上面畫過了）：照平面圖排好的那一份（搜出來那一間就是那一間排的，老闆 12-05）；
+  // 圖還沒排好（填到一半、那一間的圖還在路上）就先不畫，不自己換算位置。
+  const laid = window.room3dScheme?.() ? window.searchShownPlan?.() : planShown;
+  const pieces = (laid?.furniture || []).filter(item => item.kind !== "ceiling_cloud");
   for (const item of pieces) {
     const spec = (drawn.furniture || []).find(entry => entry.furniture_id === item.id);
     stroke(furnitureLines(item, spec, from), soft, 1);
