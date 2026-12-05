@@ -479,3 +479,21 @@ def test_changed_stage_one_weight_is_not_the_same_settings(tmp_path: Path) -> No
     # 存下的評估讀不回：無法確認設定有沒有改過，不准當成相同。
     store.baseline_path.write_text("not a result", encoding="utf-8")
     assert module._same_settings(load_quality_targets(registry), store) is False
+
+def test_ledger_from_another_search_gives_no_rank(tmp_path: Path) -> None:
+    """別場的細算帳放進本場資料夾：名次段不給名次，印一句白話。"""
+    from aosr.search.refine import RefineLedger, RefineRow
+    from aosr.search.refine_run import header_for
+    from aosr.search.report import build_report, render_text
+    from aosr.search.store import refine_result_name
+
+    store, registry = _finished(tmp_path / "a")
+    other, _ = make_store(tmp_path / "b", budget=2)
+    store.ensure_refine_dir()
+    book = RefineLedger.create(store.refine_ledger_path, header_for(other))
+    store.refine_result_path(1).write_bytes(store.candidate_path(1).read_bytes())
+    book.append(RefineRow(round=1, trial_number=1, result_file=refine_result_name(1),
+                          outcome="scored", total_cost=0.01, seconds=0.0))
+    text = _sections(render_text(build_report(store, quality_targets_path=registry, run_date=RUN_DATE)))["名次"]
+    assert "細算帳不是這一場的" in text
+    assert "排名第" not in text

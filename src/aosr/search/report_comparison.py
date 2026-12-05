@@ -20,8 +20,9 @@ from aosr.search.labels import BASELINE_BLOCKED, BASELINE_BLOCKED_TEXT
 from aosr.search.report_calibration import CATEGORY_LABELS
 from aosr.scoring.ranking_models import CandidateStatus
 from aosr.scoring.recommendation import ReviewStatus
-from aosr.search.ledger import Ledger
+from aosr.search.ledger import Ledger, header_for as search_header_for
 from aosr.search.refine import RefineLedger, RefineRow, refine_order
+from aosr.search.refine_run import header_for as refine_header_for
 from aosr.search.run import SearchStatus
 from aosr.search.sampler import RankingZone
 from aosr.search.standards_check import NOTICE, StandardsChecklist, _render_actual, check_placement_standards
@@ -116,6 +117,14 @@ def _rank_line(number: int | None, search_ranks: dict[int, int], refined: tuple[
 def rank_lines(store: SearchStore, status: SearchStatus, rows: tuple[RefineRow, ...],
                registry: QualityTargets, run_date: date, read: ResultReader, *, same_settings: bool) -> tuple[str, ...]:
     """只點名搜尋第一名、細算第一名與原方案；帳本有分數才給名次。"""
+    # 表頭不是這一場的帳本不給名次：比法照交接敏感度那一段（逐格比表頭），別場的帳放進來只印一句白話。
+    foreign: list[str] = []
+    if store.ledger_path.exists() and Ledger.read(store.ledger_path)[0] != search_header_for(store):
+        foreign.append("搜尋帳不是這一場的，不給名次。")
+    if store.refine_ledger_path.exists() and RefineLedger.read(store.refine_ledger_path)[0] != refine_header_for(store):
+        foreign.append("細算帳不是這一場的，不給名次。")
+    if foreign:
+        return tuple(foreign)
     search_rows = Ledger.read(store.ledger_path)[1] if store.ledger_path.exists() else ()
     order = refine_order(search_rows)
     search_ranks = {number: rank for rank, number in enumerate(order, start=1)}
