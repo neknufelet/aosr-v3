@@ -32,5 +32,21 @@ window.addEventListener("DOMContentLoaded", () => {
     else if (event.target.closest?.(".cloud")) showSearchTab("cloud");
   }, true);
   byId("add-keep-out")?.addEventListener("click", () => showSearchTab("more"));
+  // 沒亮的那一格裡有紅框的格子或紅字（例如範圍超出房間、橘鈕因此不能按）：那一格標一個紅點，人才知道去哪一格看
+  // （Fable 審 #1683 第 3 條：原本擺位那幾格一直看得到，分頁之後不標就看不到為什麼不能開跑）。
+  const column = aside();
+  if (column) {
+    new MutationObserver(markTabs).observe(column, {subtree: true, childList: true, characterData: true,
+      attributes: true, attributeFilter: ["aria-invalid", "hidden"]});
+    markTabs();
+  }
 });
+function markTabs() {
+  for (const tab of document.querySelectorAll("#ss-tabs [data-ss-tab]")) {
+    const panels = [...document.querySelectorAll(`[data-ss-panel="${tab.dataset.ssTab}"]`)];
+    const bad = panels.some((panel) => panel.querySelector("[aria-invalid=true]")
+      || [...panel.querySelectorAll(".notice")].some((note) => !note.hidden && note.textContent.trim() !== ""));
+    if (tab.hasAttribute("data-bad") !== bad) tab.toggleAttribute("data-bad", bad);
+  }
+}
 })();

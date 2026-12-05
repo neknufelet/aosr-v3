@@ -13,9 +13,10 @@ from playwright.sync_api import Browser, Page, expect
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
-from tests.engine.test_gui_search_jobs import NAME
+from tests.engine.test_gui_search_jobs import NAME, _body
 from tests.engine.test_gui_search_start_ia02_browser import _data
 from tests.engine.test_gui_search_start_now_saves_browser import _settled
+from tests.engine.test_gui_search_start_posture_previous_browser import _load_scheme, _previous
 
 CUSTOM = {"front_distance_m": {"low": 0.3, "high": 0.9}, "spacing_m": {"low": 1.4, "high": 2.2},
           "listening_distance_m": {"low": 1.6, "high": 2.4}, "base_angle_deg": {"low": 25, "high": 70}}
@@ -111,4 +112,80 @@ def test_a_half_filled_custom_set_is_not_used(browser: Browser, tmp_path: Path) 
         expect(page.locator("#range-message")).to_contain_text("回 01")
         _pressed(page, "working")
         _ranges(page, WORKING)
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def _custom_on(page: Page, ranges: object = CUSTOM) -> None:
+    page.evaluate(f"value => localStorage.setItem('custom-mode:{NAME}', value)", json.dumps({"on": True, "ranges": ranges}))
+
+
+def test_custom_ranges_win_over_a_previous_search(browser: Browser, tmp_path: Path) -> None:
+    """抓同一份方案搜過一場時，亮著自訂模式、格子卻是那一場的範圍（Fable 審 #1683 第 1 條）。"""
+    with _serve(_data(tmp_path), FakeLauncher()) as url, _open(browser, f"{url}/search-start", fake_clock=True) as watched:
+        page = watched.page
+        _custom_on(page)
+        page.route("**/api/search-jobs/previous", lambda route: route.fulfill(json=_previous(_body(), stage_one=False)))
+        _load_scheme(page)
+        expect(page.locator("#form-block")).to_have_attribute("data-previous", "read")
+        _pressed(page, "custom")
+        _ranges(page, CUSTOM_FIELDS)
+        expect(page.locator("#previous-message")).to_contain_text("自訂模式")
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+def test_a_failed_mode_save_keeps_custom_on(browser: Browser, tmp_path: Path) -> None:
+    """抓按聆聽模式存不成，自訂卻先被關掉、亮工作模式、格子還是自訂那一組（Fable 審 #1683 第 2 條）：存不成什麼都不換。"""
+    with _serve(_data(tmp_path), FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        _custom_on(page)
+        page.reload()
+        _settled(page)
+        _pressed(page, "custom")
+        page.route("**/api/input-edit", lambda route: route.fulfill(status=500, json={"error": "考卷故意存不成"}))
+        page.click("#posture [data-posture=listening]")
+        expect(page.locator("#now-message")).to_contain_text("考卷故意存不成")
+        _settled(page)
+        _pressed(page, "custom")
+        _ranges(page, CUSTOM_FIELDS)
+        assert _stored_custom(page) == {"on": True, "ranges": CUSTOM}
+        _clean(page, watched.page_errors + [error for error in watched.console_errors if "500" not in error])
+
+
+def test_a_problem_in_a_hidden_tab_is_shown(browser: Browser, tmp_path: Path) -> None:
+    """抓錯的那一格在沒亮的分頁裡，按檢查只講一句、格子看不到；範圍超出房間時橘鈕灰掉、原因藏在別格（Fable 審 #1683 第 3 條）。"""
+    with _serve(_data(tmp_path), FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#form-block")).to_have_attribute("data-previous", "read")
+        page.fill("#front-low", "")
+        page.fill("#front-high", "")
+        page.click("#ss-tab-more")
+        page.click("#preview")
+        expect(page.locator("#ss-tab-place")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#front-low")).to_be_visible()
+        page.fill("#front-low", "0.5")
+        page.fill("#front-high", "99")
+        page.locator("#front-high").press("Tab")
+        expect(page.locator("#range-message")).not_to_be_empty()
+        page.click("#ss-tab-furniture")
+        expect(page.locator("#ss-tab-place")).to_have_attribute("data-bad", "")
+        expect(page.locator("#ss-tab-furniture")).not_to_have_attribute("data-bad", "")
+        page.click("#ss-tab-place")
+        page.fill("#front-high", "1")
+        page.locator("#front-high").press("Tab")
+        expect(page.locator("#ss-tab-place")).not_to_have_attribute("data-bad", "")
+        _clean(page, watched.page_errors + [error for error in watched.console_errors if "400" not in error])
+
+
+def test_custom_is_not_switched_on_with_a_half_filled_set(browser: Browser, tmp_path: Path) -> None:
+    """抓 02 按自訂模式把 01 那一組半套的打開（Fable 審 #1683 第 4 條）：沒填好就講、記號照舊。"""
+    broken = {**CUSTOM, "base_angle_deg": {"low": 25, "high": 200}}
+    with _serve(_data(tmp_path), FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.evaluate(f"value => localStorage.setItem('custom-mode:{NAME}', value)", json.dumps({"on": False, "ranges": broken}))
+        page.reload()
+        _settled(page)
+        page.click("#posture [data-posture=custom]")
+        expect(page.locator("#range-message")).to_contain_text("回 01")
+        _pressed(page, "working")
+        assert _stored_custom(page) == {"on": False, "ranges": broken}
         _clean(page, watched.page_errors + watched.console_errors)

@@ -236,7 +236,6 @@ function pickPosture(name) {
   if (!documentNow) return;
   const scheme = window.searchSchemeName() ?? documentName;
   if (refuse("now-message")) return;  // 這一下不收就不先作廢檢查過的設定（包一審查 L3）
-  window.searchCustomOff?.();  // 按工作／聆聽就是不用自訂那一組了（01 同一個記號，回 01 也看得到）
   window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
     const base = await current();

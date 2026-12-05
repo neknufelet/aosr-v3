@@ -194,3 +194,4 @@ body:has(#form-block[hidden]) #budget-box{visibility:hidden}   /* 表單還沒�
 #ss-size .k{color:var(--faint)}
 #ss-size:has(#ss-room-size:empty){display:none}
 .app .ss-panel details#more[open]>.ss-more{margin:0}
+.ss-tabs .seg>button[data-bad]::after{content:"";display:inline-block;width:6px;height:6px;margin-left:6px;vertical-align:middle;background:var(--bad)}   /* 那一格裡有要改的地方 */

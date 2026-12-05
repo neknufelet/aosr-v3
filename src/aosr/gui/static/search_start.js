@@ -100,15 +100,15 @@ function label(id) {
 function num(id, {integer = false, required = false} = {}) {
   const input = byId(id);
   // 瀏覽器解析不了的字（例如 1-2、0.3e）在 value 裡是空字串，不准當成空白省略。
-  if (input.validity.badInput) throw new FormProblem(`「${label(id)}」要是${integer ? "整數" : "數字"}`);
+  if (input.validity.badInput) throw new FormProblem(`「${label(id)}」要是${integer ? "整數" : "數字"}`, id);
   const raw = input.value.trim();
   if (raw === "") {
-    if (required) throw new FormProblem(`「${label(id)}」要填`);
+    if (required) throw new FormProblem(`「${label(id)}」要填`, id);
     return null;
   }
   const value = Number(raw);
   if (!Number.isFinite(value) || (integer && !Number.isInteger(value))) {
-    throw new FormProblem(`「${label(id)}」要是${integer ? "整數" : "數字"}`);
+    throw new FormProblem(`「${label(id)}」要是${integer ? "整數" : "數字"}`, id);
   }
   return value;
 }
@@ -117,10 +117,10 @@ function span(lowId, highId, {required = false} = {}) {
   const low = num(lowId);
   const high = num(highId);
   if (low === null && high === null) {
-    if (required) throw new FormProblem(`「${label(lowId)}」兩格都要填`);
+    if (required) throw new FormProblem(`「${label(lowId)}」兩格都要填`, lowId);
     return null;
   }
-  if (low === null || high === null) throw new FormProblem(`「${label(lowId)}」要兩格都填，或兩格都空白`);
+  if (low === null || high === null) throw new FormProblem(`「${label(lowId)}」要兩格都填，或兩格都空白`, lowId);
   return {low, high};
 }
 
@@ -271,7 +271,7 @@ function fillForm(settings) {
   byId("seat-locked").checked = Boolean(layout.seat_locked);
   putSpan("listen-low", "listen-high", layout.listening_distance_m);
   rangesTouched = true;  // 帶入的範圍是那一場的，現在位置改了也不跟著搬
-  const modeAngle = facts?.mode_ranges?.base_angle_deg;  // 那一場的夾角就是模式預設：不算手改（複審第 8 條）
+  const modeAngle = facts ? modeTable()?.base_angle_deg : undefined;  // 那一場的夾角就是模式預設：不算手改（複審第 8 條）
   angleTouched = Boolean(layout.base_angle_deg) && !(modeAngle && layout.base_angle_deg.low === modeAngle.low && layout.base_angle_deg.high === modeAngle.high);
   rangesFrom = facts ? modeName() : null;
   if (facts && !facts.has_speaker_setup) {
@@ -520,7 +520,10 @@ async function loadPrevious(read) {
     let dropped = fillForm(same.settings);
     // 那一場是另一個模式搜的（耳高是另一個模式的）：距離與夾角照現在的模式，不拿那一場的（Astra 審 #1485 中 5）。
     const thenMode = Object.keys(facts.mode_ears ?? {}).find((name) => Math.abs(facts.mode_ears[name] - same.settings.layout.ear_height_m) < 0.005);
-    if (facts.posture && thenMode && thenMode !== facts.posture) {
+    if (customTable()) {  // 01 開著自訂模式：範圍照那一組，不照那一場（亮著的是自訂，Fable 審 #1683 第 1 條）
+      followMode(true);
+      dropped += "；範圍照 01 自訂模式那一組";
+    } else if (facts.posture && thenMode && thenMode !== facts.posture) {
       followMode(true);
       dropped += `；範圍照現在的${facts.posture === "working" ? "工作" : "聆聽"}模式`;
     }
@@ -581,7 +584,8 @@ function customTable() {
   if (!state?.on || !state.ranges) return null;
   const good = CUSTOM_KEYS.every((key) => {
     const span = state.ranges[key];
-    return span && Number.isFinite(span.low) && Number.isFinite(span.high) && span.low > 0 && span.high > span.low;
+    return span && Number.isFinite(span.low) && Number.isFinite(span.high) && span.low > 0 && span.high > span.low
+      && (key !== "base_angle_deg" || span.high < 180);  // 同 01 custom_mode.js 的 problem()
   });
   return good ? state.ranges : null;
 }
@@ -596,15 +600,21 @@ window.searchCustomOff = () => {
   if (!state?.on) return;
   try { localStorage.setItem(`custom-mode:${schemeId}`, JSON.stringify({...state, on: false})); } catch { /* 存不了就算了 */ }
 };
-// 按自訂模式：01 還沒設過就從現在這個模式的表抄起（認不出模式照工作模式），範圍整組換成這一組，不動方案。
+// 按自訂模式：01 還沒設過就從現在這個模式的表抄起，範圍整組換成這一組，不動方案。認不出模式又沒設過（沒有表可抄）、
+// 或 01 那一組還沒填好，就講要回 01，不開（不替 01 打開一組半套的，Fable 審 #1683 第 4 條）。
 function pickCustom() {
   if (!facts || window.searchStarting?.()) return;
   const state = customState();
-  const table = facts.mode_ranges;  // 認不出模式又沒設過：沒有表可抄，叫人回 01 設
+  const table = facts.mode_ranges;
   const ranges = state?.ranges ?? (table ? Object.fromEntries(CUSTOM_KEYS.map((key) => [key, {...table[key]}])) : null);
   if (!ranges) { say("range-message", "這間認不出模式：回 01 用途那一格按自訂模式、填範圍"); return; }
+  const before = localStorage.getItem(`custom-mode:${schemeId}`);
   try { localStorage.setItem(`custom-mode:${schemeId}`, JSON.stringify({ranges, on: true})); } catch { return; }
-  if (!customTable()) { say("range-message", "01 自訂模式那一組還沒填好：回 01 用途那一格補齊"); drawPosture(); return; }
+  if (!customTable()) {
+    if (before === null) localStorage.removeItem(`custom-mode:${schemeId}`); else localStorage.setItem(`custom-mode:${schemeId}`, before);
+    say("range-message", "01 自訂模式那一組還沒填好：回 01 用途那一格補齊");
+    return;
+  }
   followMode(true);
   changed();
 }
@@ -613,6 +623,7 @@ function pickCustom() {
 window.searchModeSaved = async (scheme, name) => {
   await settledRead();
   if (schemeId !== scheme || facts?.posture !== name) return;
+  window.searchCustomOff();  // 存成了才關自訂：存不成什麼都不換（Fable 審 #1683 第 2 條）
   followMode(true);
   changed();
 };
@@ -983,11 +994,12 @@ async function preview() {
   try { body = readForm(); } catch (error) {
     if (!(error instanceof FormProblem)) throw error;
     say("form-message", error.message, true);
-    // 說的那一格收在「更多設定」裡：打開讓人看得到。
+    // 說的那一格住在右欄哪一格分頁就換過去（收在「進階」裡的就打開它），讓人看得到（Fable 審 #1683 第 3 條）。
     const name = error.message.match(/「(.+?)」/)?.[1];
-    const inMore = error.field ? byId("more").contains(byId(error.field))
-      : Boolean(name) && [...byId("more").querySelectorAll("label")].some((label) => label.textContent.includes(name));
-    if (inMore) byId("more").open = true;
+    const holder = error.field ? byId(error.field)
+      : name ? [...document.querySelectorAll(".ss-panel [data-ss-panel] label")].find((label) => label.textContent.includes(name)) : null;
+    const panel = holder?.closest("[data-ss-panel]");
+    if (panel) window.showSearchTab?.(panel.dataset.ssPanel);
     return;
   }
   say("form-message", "檢查中…");
