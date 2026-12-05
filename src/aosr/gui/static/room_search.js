@@ -25,7 +25,8 @@ let budgetTyped = false;
 let drawnFor = null;   // 清單畫給哪一場、哪一組名次（同一份不重畫，免得點選被洗掉）
 
 const savedName = () => (typeof scheme === "undefined" ? "" : scheme?.scheme_id ?? "");
-const fixedRoom = () => !Object.keys(window.roomRanges?.() || {}).length;
+const fixedRoom = () => !Object.keys(window.roomRanges?.() || {}).length
+  && !Object.keys(window.planRanges?.() || {}).length;
 const metres = (value) => String(Number(value.toFixed(2)));
 
 async function loadDefaults() {
@@ -505,9 +506,28 @@ window.room3dScheme = () => {
 
 function roomRangeBody() {
   const range = {...window.roomRanges()};
+  const plan = window.planRanges?.() || {};
+  if (Object.keys(plan).length) range.plan = plan;
   const area = Number(new URLSearchParams((window.roomRangeQuery?.() || "").replace(/^&/, "")).get("area"));
   if (Number.isFinite(area) && area > 0) range.min_floor_area_m2 = area;
   return range;
+}
+
+function showPlanCaps(caps) {
+  let box = byId("room-search-plan-caps");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "room-search-plan-caps";
+    box.setAttribute("aria-live", "polite");
+    byId("room-search-go").after(box);
+  }
+  const lines = Object.values(caps || {}).map((value) => {
+    const line = document.createElement("p");
+    line.textContent = `切角上限縮到 ${metres(Number(value))} 公尺，門才放得下`;
+    return line;
+  });
+  box.replaceChildren(...lines);
+  box.hidden = !lines.length;
 }
 
 async function start() {
@@ -532,6 +552,7 @@ async function start() {
                {room_range: range, budget, ...(custom ? {custom_ranges: custom} : {})});
   });
   if (!started) return;
+  showPlanCaps(started.plan_caps);
   say(`已開始搜房型（最多 ${budget} 題，${eta(budget)}）`);
   drawnFor = null;
   await follow();
@@ -546,6 +567,7 @@ async function stop() {
 // 「用第 N 間，下一步」：那一間的長寬高、喇叭、每一個座位點填回表單（照一格一格改的路走），存好才去 02；
 // 房間定了就不再帶範圍去 02。
 function fill(row) {
+  window.fillPlanShape(row.placed.plan);
   const set = (id, value) => {
     const input = byId(id);
     if (!input || value === undefined) return;
@@ -604,7 +626,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   byId("room-search-stop").addEventListener("click", () => action(stop));
   byId("room-search-budget").addEventListener("input", () => { budgetTyped = true; renderGo(); });
   // 範圍那一排自己的聽者（room_range.js）可能比這裡晚掛：等它記好了再換字。
-  for (const id of ["room-fields", "room-range"]) byId(id)?.addEventListener("input", () => setTimeout(renderGo));
+  for (const id of ["room-fields", "room-range", "plan-shape"]) byId(id)?.addEventListener("input", () => setTimeout(renderGo));
   // 房間那幾格（範圍改定時夾進去的也走這裡）、喇叭與座位座標
   for (const id of ["room-fields", "speakers", "receivers"]) byId(id)?.addEventListener("input", edited);
   await loadDefaults();

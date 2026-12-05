@@ -232,6 +232,14 @@ function setPlanShape(on) {
   if (changedShape) redraw();
   else if (on) action(() => refreshPlan());  // 全零不改方案，但平面仍換成多角形這一種外框畫法
 }
+// 採用搜出來的那一間：房型固定下來，清掉搜尋範圍；同一份方案物件就地換平面也要明確回填六格。
+function fill(plan) {
+  write({});
+  if (plan) scheme.scene.plan = structuredClone(plan);
+  else delete scheme.scene.plan;
+  setPlanShape(Boolean(plan));
+  showPlan();
+}
 // 全零不送 plan 時伺服器只畫長方形底框；畫面上仍是一般房間外框，但不為了這個顯示把空 plan 寫進方案。
 function zeroOutline() {
   const svg = byId("plan-xy");
@@ -294,6 +302,7 @@ document.addEventListener("click", (event) => {
 build();
 document.addEventListener("plan-drawn", sync);
 window.setPlanShape = setPlanShape;
+window.fillPlanShape = fill;
 window.planRanges = ranges;
 window.planRangeRenamed = renamed;
 window.planShapeInvalid = invalid;
