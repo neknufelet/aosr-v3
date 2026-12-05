@@ -328,7 +328,7 @@ def room_rows(folder: Path) -> dict[str, object]:
 
 
 def room_curve(folder: Path, trial: int) -> dict[str, object]:
-    """那一間細算（每 1 Hz）的主位頻響（左右兩聲道各一條）與周圍六點減主位（兩支一起）；只給細算過的前幾間。"""
+    """那一間細算（每 1 Hz）的主位頻響（左右兩聲道各一條）與兩支一起的主位、周圍 6 點（畫成主位一條線＋範圍淡帶）；只給細算過的前幾間。"""
     store = SearchStore.open(folder)
     shortlist = stage_one_shortlist(store)
     if shortlist is None or not any(row.trial_number == trial and row.values is not None for row in shortlist.rows):

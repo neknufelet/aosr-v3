@@ -12,7 +12,7 @@ const RUNNING = new Set(["starting", "searching", "finishing", "stopping"]);
 let defaults = null;   // 進階參數清單：題數預設、每題約幾分鐘
 let job = null;        // 這一份方案最新的那一場搜房型（伺服器的工作）
 let rooms = null;      // /rooms 的回覆
-let chosen = 0;        // 選中第幾間（rooms.rooms 的索引）
+let chosen = 0;        // 選中第幾間（rooms.rooms 的索引；-1＝搜完後自己改了表單，不選任何一間）
 let shown = null;      // 圖上現在畫的那一間（null＝照表單）
 let shownLabel = "";   // 那一間叫什麼：「目前第一名」或「第 N 間」
 let bestPlan = null;   // 那一間的平面、側面圖（/api/plan 照那一間排的；null＝照表單那一份）
@@ -180,6 +180,7 @@ async function choose(index) {
   pick.replaceChildren();
   if (!row.placed) {
     pick.textContent = `第 ${index + 1} 間：${row.problem || "讀不回"}`;
+    show(null);  // 讀不回的那一間沒有圖可換：回到表單那一間，不留上一間的（審查 #1680）
     byId("room-search-chart").replaceChildren();
     byId("room-search-seats").replaceChildren();
   } else {
@@ -229,7 +230,25 @@ function renderList() {
     return item;
   }));
   byId("room-search-note").textContent = "";
-  choose(0);
+  // 表單現在就是其中一間（用了第 N 間、存好再回 01）：選在那一間，不跳回第 1 間、圖與表單對不上（審查 #1680）。
+  const room = collect()?.scene?.room_m;
+  const same = list.findIndex((row) => room && row.placed && ["Lx", "Ly", "Lz"].every((key) =>
+    Math.abs(Number(row.placed.room_m[key]) - Number(room[key])) < 1e-9));
+  choose(Math.max(same, 0));
+}
+
+// 搜完之後自己改了房間、喇叭或座位：三張圖與頂列回到表單那一間，清單不再選任何一間（下面的曲線收掉、下一步不再寫
+// 「用第 N 間」），不然 01 怎麼改平面、側面都卡在搜出來的那一間，按下一步還會把剛改的蓋回那一間（審查 #1680）。
+// 搜的時候照樣跟著目前第一名；「用第 N 間」自己填表單的那一段不算自己改。
+let filling = false;
+function edited() {
+  if (filling || running() || chosen < 0 || !rooms?.rooms?.length) return;
+  chosen = -1;
+  show(null);
+  for (const button of byId("room-search-list").querySelectorAll("button")) button.setAttribute("aria-pressed", "false");
+  for (const id of ["room-search-pick", "room-search-chart", "room-search-seats"]) byId(id).replaceChildren();
+  window.drawShownPlan?.();
+  renderGo();
 }
 
 // ---- 搜的時候：目前第一名的兩張曲線（房間圖下面） ----
@@ -476,7 +495,8 @@ document.addEventListener("click", (event) => {
       return;
     }
     const press = bottomPressed();
-    fill(row);
+    filling = true;
+    try { fill(row); } finally { filling = false; }
     show(null);
     const stored = await storeThen(press, async (saved) => saved);
     if (!stored) return;
@@ -494,6 +514,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   byId("room-search-budget").addEventListener("input", () => { budgetTyped = true; renderGo(); });
   // 範圍那一排自己的聽者（room_range.js）可能比這裡晚掛：等它記好了再換字。
   for (const id of ["room-fields", "room-range"]) byId(id)?.addEventListener("input", () => setTimeout(renderGo));
+  // 房間那幾格（範圍改定時夾進去的也走這裡）、喇叭與座位座標
+  for (const id of ["room-fields", "speakers", "receivers"]) byId(id)?.addEventListener("input", edited);
   await loadDefaults();
   renderGo();
 });
