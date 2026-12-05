@@ -425,6 +425,7 @@ function drawPane() {
   for (const tab of document.querySelectorAll("#result-tabs [data-tab]"))
     tab.setAttribute("aria-selected", String(tab.dataset.tab === first.tab));
   if (first.tab !== "build") PANES[first.tab](pane);
+  fitPictures();
 }
 function syncTabVisibility() {
   const build = Boolean(first.zones?.build);
@@ -503,7 +504,7 @@ if (typeof ResizeObserver !== "undefined") {
   if (column) new ResizeObserver(() => {
     if (column.clientWidth === flatWidth) return;
     flatWidth = column.clientWidth;
-    drawFlatViews();
+    fitPictures();
   }).observe(column);
 }
 function showView(view) {
@@ -516,7 +517,46 @@ function showView(view) {
   byId("result-view-side").toggleAttribute("hidden", view !== "side");
   byId("result-room-cap").hidden = view !== "3d";
   drawFlatViews();
+  fitPictures();
 }
+// 並排時左右像格子：大圖裡畫的東西（房間框）上下緣跟圖表的畫圖區在同一條線上。
+// 大圖等比縮放到房間框跟畫圖區一樣高（寬度不夠就再縮、上下置中），平面／側面照新的大小重畫字。
+const SIDE = typeof matchMedia === "function" ? matchMedia("(min-width:1600px)") : null;
+function plotBox() {
+  const over = document.querySelector("#rs-pane .uplot .u-over");
+  if (over) return over.getBoundingClientRect();
+  const lines = [...document.querySelectorAll("#rs-pane svg.rs-stems .rs-grid-line")].map((line) => line.getBoundingClientRect());
+  if (!lines.length) return null;
+  const top = Math.min(...lines.map((box) => box.top));
+  return {top, height: Math.max(...lines.map((box) => box.bottom)) - top};
+}
+function alignPictures() {
+  const pictures = [byId("result-room"), byId("result-view-plan"), byId("result-view-side")];
+  for (const picture of pictures) for (const name of ["margin-top", "height", "max-height"]) picture.style.removeProperty(name);
+  const shown = pictures.find((picture) => !picture.hasAttribute("hidden")), plot = SIDE?.matches && first.tab !== "build" ? plotBox() : null;
+  const frame = shown?.viewBox?.baseVal;
+  if (!shown || !plot || plot.height < 40 || !frame?.width || !frame.height) return;
+  let inner;
+  try { inner = shown.getBBox(); } catch { return; }
+  if (!inner.width || !inner.height) return;
+  const scale = Math.min(plot.height / inner.height, shown.clientWidth / inner.width * 0.98);
+  const top = shown.getBoundingClientRect().top;
+  shown.style.height = `${frame.height * scale}px`;
+  shown.style.maxHeight = "none";
+  shown.style.marginTop = `${plot.top + (plot.height - inner.height * scale) / 2 - (inner.y - frame.y) * scale - top}px`;
+}
+// 頻響圖（uPlot）的畫圖區要到下一格畫面才量得到大小，所以排到下一格畫面再對；連叫幾次只對一次。
+let fitting = 0;
+function fitPictures() {
+  if (fitting) return;
+  const later = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (run) => setTimeout(run, 0);
+  fitting = later(() => {
+    fitting = 0;
+    alignPictures();
+    if (first.view3 !== "3d") { drawFlatViews(); alignPictures(); drawFlatViews(); }
+  });
+}
+SIDE?.addEventListener?.("change", () => fitPictures());
 
 // results.js 讀到結果時叫（view）；zone_result.js 每次讀到分區附表時叫（zones）。
 window.drawFirstLayer = (view) => {

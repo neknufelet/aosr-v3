@@ -182,3 +182,36 @@ def test_a_laptop_screen_puts_the_picked_chart_above_the_drawing(
         finally:
             page.close()
 
+
+
+# 大圖裡畫出來的東西（房間框）在畫面上的上下緣，與圖表畫圖區（頻響的 u-over、反射／衰減的格線範圍）的上下緣。
+_LINES = """(picture) => {
+  const svg = document.querySelector(picture), box = svg.getBBox(), m = svg.getScreenCTM();
+  const over = document.querySelector('#rs-pane .uplot .u-over');
+  let plot;
+  if (over) { const r = over.getBoundingClientRect(); plot = [r.top, r.bottom]; }
+  else { const r = [...document.querySelectorAll('#rs-pane svg.rs-stems .rs-grid-line')].map((l) => l.getBoundingClientRect());
+         plot = [Math.min(...r.map((b) => b.top)), Math.max(...r.map((b) => b.bottom))]; }
+  return [[box.y * m.d + m.f, (box.y + box.height) * m.d + m.f], plot];
+}"""
+
+
+def test_side_by_side_drawing_and_chart_share_top_and_bottom_lines(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """並排時左右像格子：大圖的上下緣跟圖表的上下緣在同一條線上，不錯開（3D、平面都是）。"""
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page: Page = browser.new_page(viewport={"width": 1780, "height": 900})
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            for view, picture in (("3d", "#result-room"), ("plan", "#result-view-plan")):
+                page.locator(f'#room-views [data-view="{view}"]').click()
+                for tab, chart in (("response", "#summary-chart .uplot"), ("low", "#rs-pane .uplot"),
+                                   ("reflect", "#reflect-chart"), ("decay", "#decay-chart")):
+                    page.locator(f'#result-tabs [data-tab="{tab}"]').click()
+                    expect(page.locator(f'#rs-pane[data-pane="{tab}"]')).to_be_visible()
+                    page.wait_for_function(f"(picture) => {{ const [d, p] = ({_LINES})(picture);"
+                                           " return p[1] - p[0] > 40 && Math.abs(d[0] - p[0]) <= 3"
+                                           " && Math.abs(d[1] - p[1]) <= 3; }", arg=picture)
+        finally:
+            page.close()

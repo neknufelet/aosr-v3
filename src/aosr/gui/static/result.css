@@ -87,7 +87,7 @@ td[data-verdict="within_range"]{color:var(--good)}
 #result-headline{font-size:24px;font-weight:600;margin:0;line-height:1.35}
 .app .rs-link-quiet{box-shadow:none !important;background:none;border:0;color:var(--soft);font:inherit;font-size:14px;padding:0;cursor:pointer}
 .app .rs-link-quiet:hover{color:var(--ink)}
-.rs-roomcol{min-width:0}
+.rs-roomcol{min-width:0;display:flex;flex-direction:column}  /* 不讓大圖對齊用的上邊距跟上一排的下邊距疊在一起 */
 .rs-room{display:block;width:100%;max-width:620px;height:auto;cursor:grab;touch-action:none}
 .rs-room .rs-edge{stroke:var(--faint);stroke-width:1}
 .rs-room .rs-patch{fill:#d3d4d7;fill-opacity:.88;stroke:var(--sunk);stroke-width:1.2}
@@ -201,7 +201,7 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-cols .rs-unsure{margin-top:16px}
 .app .rs-cols section{margin:0}
 @media (max-width:1000px){.rs-cols{grid-template-columns:1fr}.rs-page #content .rs-cols>.rs-first{order:-1;border-left:0;border-bottom:1px solid var(--line)}}
-.rs-viewrow{margin:0 0 10px}
+.rs-viewrow{margin:0 0 10px;position:relative;z-index:1}  /* 並排對齊時大圖可能往上貼近這排鈕：鈕永遠在上面按得到 */
 .rs-left .rs-flat{display:block;width:100%;height:auto;max-height:max(320px,calc(100vh - 22rem))}
 .app .rs-left .rs-flat{background:none;border:0}
 /* 大圖的平面、側面只是看的：plan.js 給家具、箱體寫了 pointer-events="all"，所以每一層都要蓋掉（CSS 蓋得過屬性） */
