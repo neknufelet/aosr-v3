@@ -73,7 +73,7 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-standing{margin:0;padding:10px 32px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .rs-standing p{margin:0}
 .rs-page #content>section{margin:0;overflow:visible}
-.rs-page #content>.rs-first{padding:22px 32px 18px;border-bottom:1px solid var(--line)}
+.rs-page #content .rs-first{padding:18px 20px;border-bottom:0}
 .rs-overview{margin:0 0 14px;color:var(--faint);font-size:15px;display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
 .rs-overview b{color:var(--ink);font-size:16px;font-weight:600}
 .rs-overview #result-overview{font-variant-numeric:tabular-nums}
@@ -108,7 +108,7 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-baseline[data-state="done"] p{color:var(--faint)}
 .rs-baseline{display:flex;flex-direction:column;gap:12px;align-items:flex-start}
 .rs-baseline p{margin:0;color:var(--soft)}
-.rs-page #content>.rs-data{padding:0;border-bottom:1px solid var(--line)}
+.rs-page #content .rs-data{padding:0;border-bottom:0}
 .rs-tabs{display:flex;align-items:stretch;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .rs-tabs b{padding:12px 32px;font-size:17px;font-weight:600;border-right:1px solid var(--line);display:flex;align-items:center}
 .app .rs-tabs button{background:none;border:0;border-right:1px solid var(--line);border-radius:0;color:var(--soft);font:inherit;font-size:16px;padding:12px 28px;cursor:pointer}
@@ -171,10 +171,24 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-origin{padding:14px 32px 28px;color:var(--faint);font-size:13px}
 .rs-origin h1{font-size:13px;font-weight:600;margin:0 0 4px;color:var(--soft)}
 .rs-origin p{margin:2px 0}
-@media (max-width:1000px){.rs-top,.rs-tabbody,.rs-split{grid-template-columns:1fr}}
+@media (max-width:1000px){.rs-tabbody,.rs-split{grid-template-columns:1fr}}
 @media (max-width:640px){.rs-figures{grid-template-columns:1fr}.rs-figures>:nth-child(odd){border-right:0}
   .rs-first,.rs-build,.rs-all,#result-more,.rs-origin,.rs-tabbody{padding-left:16px;padding-right:16px}.rs-tabs b{padding:12px 16px}}
 /* 第一層的圖不另外框一塊深底（設計稿：圖直接畫在面板上）。 */
 .app .rs-first svg,.app .rs-data svg,.app .rs-first canvas,.app .rs-data canvas{background:none;border:0}
 /* 「明細」捲過去的那幾節：停在頂列下面，不被黏著的頂列蓋住標題。 */
 #result-more section,#result-more details{scroll-margin-top:calc(var(--top) + 12px)}
+.rs-cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;border-bottom:1px solid var(--line)}
+.rs-left{min-width:0;padding:18px 28px 12px}
+.rs-left .rs-room{max-width:none;height:auto;max-height:calc(100vh - 22rem)}
+.rs-cols>.rs-first{border-left:1px solid var(--line);padding:18px 20px;min-width:0;border-bottom:0}
+.rs-cols .rs-figures{grid-template-columns:1fr}
+.rs-cols .rs-figures>:nth-child(odd){border-right:0}
+.rs-cols .rs-figures>.rs-figure{border-bottom:1px solid var(--line-strong)}
+.rs-cols .rs-figures>.rs-figure:last-child{border-bottom:0}
+.rs-cols #result-headline{font-size:18px}
+.rs-cols .rs-tabbody{grid-template-columns:minmax(0,1fr);padding:16px 0 20px}
+.rs-cols .rs-tabs b{padding-left:0}
+.rs-cols .rs-unsure{margin-top:16px}
+.app .rs-cols section{margin:0}
+@media (max-width:1000px){.rs-cols{grid-template-columns:1fr}.rs-cols>.rs-first{border-left:0;border-top:1px solid var(--line)}}

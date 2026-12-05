@@ -29,35 +29,35 @@
     <div id="content" hidden>
       <div id="standing-box" class="rs-standing" hidden><p id="fingerprint-status" aria-live="polite"></p>
         <button id="fingerprint-rerun" hidden>用現在的程式重算</button><p id="fingerprint-rerun-state"></p></div>
-      <section id="result-first" class="rs-first" aria-label="結果第一層">
-        <p class="rs-overview"><b>總覽</b><span id="result-overview"></span>
-          <span class="rs-go"><a id="back-to-input" href="/">回 01 改方案</a><a id="next-materials" hidden>這一間挑材料：每一面牆貼什麼</a></span></p>
-        <div class="rs-headrow"><h2 id="result-headline"></h2><button type="button" id="unsure-button" class="rs-link-quiet">不確定 ▸</button></div>
-        <div class="rs-top">
+      <div id="rs-cols" class="rs-cols">
+        <div id="rs-left" class="rs-left">
           <div class="rs-roomcol">
             <svg id="result-room" class="rs-room" role="img" aria-label="房間：實心是要貼的位置"></svg>
             <p class="rs-cap" id="result-room-cap">實心＝要貼的位置</p>
           </div>
+          <section id="result-data" class="rs-data" aria-label="聲學數據">
+            <div class="rs-tabs" role="tablist"><b>聲學數據</b>
+              <button type="button" role="tab" data-tab="response">頻響</button>
+              <button type="button" role="tab" data-tab="low">低頻</button>
+              <button type="button" role="tab" data-tab="reflect">反射</button>
+              <button type="button" role="tab" data-tab="decay">衰減</button>
+              <button type="button" role="tab" data-tab="seats">聽位能量</button>
+            </div>
+            <div class="rs-tabbody"><div class="rs-pane" id="rs-pane"></div></div>
+            <div class="rs-more-bar" id="result-more-bar"></div>
+          </section>
+        </div>
+        <section id="result-first" class="rs-first" aria-label="結果第一層">
+          <p class="rs-overview"><b>總覽</b><span id="result-overview"></span>
+            <span class="rs-go"><a id="back-to-input" href="/">回 01 改方案</a><a id="next-materials" hidden>這一間挑材料：每一面牆貼什麼</a></span></p>
+          <div class="rs-headrow"><h2 id="result-headline"></h2><button type="button" id="unsure-button" class="rs-link-quiet">不確定 ▸</button></div>
           <div class="rs-grid">
             <div id="result-figures" class="rs-figures"></div>
             <div id="baseline-box" class="rs-baseline" hidden><p id="baseline-say" aria-live="polite"></p></div>
           </div>
-        </div>
-      </section>
-      <section id="result-data" class="rs-data" aria-label="聲學數據">
-        <div class="rs-tabs" role="tablist"><b>聲學數據</b>
-          <button type="button" role="tab" data-tab="response">頻響</button>
-          <button type="button" role="tab" data-tab="low">低頻</button>
-          <button type="button" role="tab" data-tab="reflect">反射</button>
-          <button type="button" role="tab" data-tab="decay">衰減</button>
-          <button type="button" role="tab" data-tab="seats">聽位能量</button>
-        </div>
-        <div class="rs-tabbody">
-          <div class="rs-pane" id="rs-pane"></div>
           <aside class="rs-unsure" id="unsure-section"><p class="rs-cap" id="unsure-title">不確定的地方</p><ol id="unsure-list"></ol></aside>
-        </div>
-        <div class="rs-more-bar" id="result-more-bar"></div>
-      </section>
+        </section>
+      </div>
       <section id="build-block" class="rs-build" hidden>
         <div class="rs-build-head"><h2>施工</h2><span class="rs-cap" id="build-sub"></span>
           <button type="button" id="build-more" data-more="zone-result">施工總表 ▸</button>
