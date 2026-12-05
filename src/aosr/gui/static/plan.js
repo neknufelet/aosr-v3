@@ -50,6 +50,57 @@ function drawObjects(svg, plan, vertical, x, y, unit, changedKeys, detailTarget)
     svg.append(group);
   }
 }
+const OPPOSITE_WALL = {x0: "xL", xL: "x0", y0: "yL", yL: "y0"};
+const LEFT_WALL = {x0: "y0", xL: "yL", y0: "xL", yL: "x0"};
+// 01 平面圖四面牆名（前牆／後牆／左側牆／右側牆）：只看方案平面或表單記的 front_wall，不猜、不在 03／04／比較頁標。
+function frontWallOf() {
+  const candFront = window.searchShownPlan?.() ? window.searchShownMeta?.()?.plan?.front_wall : null;
+  if (candFront && OPPOSITE_WALL[candFront]) return candFront;
+  const fromScheme = typeof scheme === "undefined" ? null : scheme?.scene?.plan?.front_wall;
+  if (fromScheme && OPPOSITE_WALL[fromScheme]) return fromScheme;
+  const fromFacts = typeof inputPreview === "undefined" ? null : inputPreview?.room_facts?.front_wall;
+  if (fromFacts && OPPOSITE_WALL[fromFacts]) return fromFacts;
+  if (typeof wallNames !== "undefined" && wallNames) {
+    const named = Object.keys(OPPOSITE_WALL).find((wall) => wallNames[wall] === "前牆");
+    if (named) return named;
+  }
+  return null;
+}
+function drawWallLabels(svg, range, x, y, unit) {
+  const front = frontWallOf();
+  if (!front) return;
+  const back = OPPOSITE_WALL[front], left = LEFT_WALL[front], right = OPPOSITE_WALL[left];
+  const labels = {[front]: ["前牆", "front"], [back]: ["後牆", "back"],
+    [left]: ["左側牆", "left"], [right]: ["右側牆", "right"]};
+  const midX = (x(range.u[0]) + x(range.u[1])) / 2;
+  const midY = (y(range.v[0]) + y(range.v[1])) / 2;
+  // 跟圖上其他字同一個大小（01 俯視圖的字一律等大，home_page_visual 考卷守）。
+  const size = 16 * unit, lineGap = 18 * unit;
+  const place = {
+    x0: {x: x(range.u[0]) - 20 * unit, y: midY, vertical: true},
+    xL: {x: x(range.u[1]) + 20 * unit, y: midY, vertical: true},
+    y0: {x: midX, y: y(range.v[0]) + 24 * unit, vertical: false},
+    yL: {x: midX, y: y(range.v[1]) - 12 * unit, vertical: false},
+  };
+  for (const [wall, [text, role]] of Object.entries(labels)) {
+    const pos = place[wall];
+    const node = svgNode("text", {
+      x: pos.x, y: pos.y, "text-anchor": "middle", "font-size": size,
+      class: "plan-wall-label", "data-wall": wall, "data-wall-role": role, "pointer-events": "none",
+    });
+    if (pos.vertical) {
+      const chars = [...text], top = pos.y - ((chars.length - 1) * lineGap) / 2;
+      chars.forEach((ch, idx) => {
+        const span = svgNode("tspan", {x: pos.x, y: top + idx * lineGap, "dominant-baseline": "central"});
+        span.textContent = ch;
+        node.append(span);
+      });
+    } else {
+      node.textContent = text;
+    }
+    svg.append(node);
+  }
+}
 // 畫框撐到容得下家具、箱體，與跑出房間的點（伺服器列在 outside_keys，#1265）；合法方案沒有那一格，畫框跟以前一樣。
 function drawingRange(range, plan, vertical, markers, outside) {
   const points = [...(plan.furniture || []), ...(plan.cabinets || [])]
@@ -103,6 +154,7 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
   // 圖上是搜房型搜出來的那一間（room_search.js）點就照常的亮度：那是搜出來的擺位，淡到看不見等於沒標（老闆 12-05）；
   // 按不到、不畫那一框照舊（Fable 審 #1685 第 4 條）。
   const onlyRoom = Boolean(svg.closest("[data-people=faint]"));
+  if (!vertical && !zoomed && onlyRoom && document.body.dataset.step === "01") drawWallLabels(svg, range, x, y, unit);
   const faint = onlyRoom && !window.searchShownPlan?.();
   if (!zoomed && !onlyRoom) svg.append(svgNode("rect", {x: x(zoomRange.u[0]), y: y(zoomRange.v[1]),
     width: (zoomRange.u[1] - zoomRange.u[0]) * scale,

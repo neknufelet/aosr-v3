@@ -596,8 +596,47 @@ def _rule(pattern: str, message: str | Callable[[re.Match[str]], str],
                 fields)
 
 
+# 平面幾何牆代號（相對於方案前牆方向）對中文牆名：不改核心驗證原文（在計算指紋裡），只在網頁白話顯示時替換。
+PLAN_WALL_WORDS: dict[str, str] = {
+    "front": "前牆", "back": "後牆", "left": "左側牆", "right": "右側牆",
+    "front_left": "前左角斜牆", "front_right": "前右角斜牆",
+    "back_left": "後左角斜牆", "back_right": "後右角斜牆",
+}
+
+
+def _plan_wall_words(text: str) -> str:
+    for code in sorted(PLAN_WALL_WORDS, key=len, reverse=True):
+        text = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(code)}(?![A-Za-z0-9_])",
+                      lambda _match: PLAN_WALL_WORDS[code], text)
+    return text
+
+
+def plain_plan_message(message: str) -> str:
+    """把平面牆短於／斜牆材質等核心驗證句裡的英文牆代號換成中文牆名，其餘原樣。"""
+    for pattern, formatter in (
+        (r"房間平面有牆短於 (?P<min>\S+) m：(?P<listed>.+)",
+         lambda m: f"房間平面有牆短於 {m['min']} m：{_plan_wall_words(m['listed'])}"),
+        (r"牆太短（最短 (?P<min>\S+) m）：(?P<listed>.+)",
+         lambda m: f"牆太短（最短 {m['min']} m）：{_plan_wall_words(m['listed'])}"),
+        (r"這幾個角沒有切（或斜牆短於 (?P<min>\S+) m 當沒切），不能給斜牆材質：(?P<corners>.+)",
+         lambda m: f"這幾個角沒有切（或斜牆短於 {m['min']} m 當沒切），不能給斜牆材質：{_plan_wall_words(m['corners'])}"),
+        (r"側牆分了區，那一側切出來的斜牆要自己給材質（corner_materials）：(?P<corners>.+)",
+         lambda m: f"側牆分了區，那一側切出來的斜牆要自己給材質：{_plan_wall_words(m['corners'])}"),
+    ):
+        message = re.sub(pattern, formatter, message)
+    return message
+
+
 # 由上往下比，第一條對上的算數；「大於或等於」要排在「大於」前面。
 RULES = (
+    _rule(r"房間平面有牆短於 (?P<min>\S+) m：(?P<listed>.+)",
+          lambda match: f"房間平面有牆短於 {match['min']} m：{_plan_wall_words(match['listed'])}"),
+    _rule(r"牆太短（最短 (?P<min>\S+) m）：(?P<listed>.+)",
+          lambda match: f"牆太短（最短 {match['min']} m）：{_plan_wall_words(match['listed'])}"),
+    _rule(r"這幾個角沒有切（或斜牆短於 (?P<min>\S+) m 當沒切），不能給斜牆材質：(?P<corners>.+)",
+          lambda match: f"這幾個角沒有切（或斜牆短於 {match['min']} m 當沒切），不能給斜牆材質：{_plan_wall_words(match['corners'])}"),
+    _rule(r"側牆分了區，那一側切出來的斜牆要自己給材質（corner_materials）：(?P<corners>.+)",
+          lambda match: f"側牆分了區，那一側切出來的斜牆要自己給材質：{_plan_wall_words(match['corners'])}"),
     _rule(r"家具 (?P<id>.+) 的材質 (?P<material>\S+) 不適用 (?P<kind>\S+)",
           lambda match: f"材質「{FURNITURE_MATERIALS.get(match['material'], match['material'])}」"
                         f"不適用「{FURNITURE_KINDS.get(match['kind'], match['kind'])}」"),
