@@ -125,3 +125,11 @@ def test_partial_band_is_still_short_when_cut_more() -> None:
     _, short = refit_walls(project_in(project, Room(6.0, 4.0, 3.0), _deeper(project, 1.0), replace_plan=True),
                            project, plan_searched=True)
     assert short == pytest.approx(0.2, abs=1e-9)
+
+
+def test_full_width_band_shrinks_when_the_original_room_had_no_inset() -> None:
+    """原房沒有內縮時，整面寬的腰板照樣跟著平面牆一起縮：候選兩側各內縮 1 m 不算放不下。"""
+    project = _inset_project(0.0, {"x0": (4.0, 3.0, [Box("dado", (0.0, 4.0), (0.0, 1.0))])})
+    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 3.0), _deeper(project, 1.0), replace_plan=True),
+                           project, plan_searched=True)
+    assert short == 0.0
