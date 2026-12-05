@@ -76,7 +76,7 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-page #content .rs-first{padding:18px 20px;border-bottom:0}
 .rs-overview{margin:0 0 14px;color:var(--faint);font-size:15px;display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
 .rs-overview b{color:var(--ink);font-size:16px;font-weight:600}
-.rs-overview #result-overview{font-variant-numeric:tabular-nums}
+.rs-overview #result-overview{font-variant-numeric:tabular-nums;overflow-wrap:anywhere;min-width:0}
 .rs-go{margin-left:auto;display:flex;gap:18px;font-size:13px}
 .rs-go a{color:var(--fix)}
 .rs-headrow{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap;margin-bottom:16px}
@@ -191,4 +191,4 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-cols .rs-tabs b{padding-left:0}
 .rs-cols .rs-unsure{margin-top:16px}
 .app .rs-cols section{margin:0}
-@media (max-width:1000px){.rs-cols{grid-template-columns:1fr}.rs-cols>.rs-first{order:-1;border-left:0;border-bottom:1px solid var(--line)}}
+@media (max-width:1000px){.rs-cols{grid-template-columns:1fr}.rs-page #content .rs-cols>.rs-first{order:-1;border-left:0;border-bottom:1px solid var(--line)}}

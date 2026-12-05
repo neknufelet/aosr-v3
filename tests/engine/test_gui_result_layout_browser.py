@@ -67,3 +67,27 @@ def test_a_narrow_screen_puts_the_right_column_on_top_in_one_column(
             assert room["height"] >= 300
         finally:
             page.close()
+
+
+def test_shrinking_the_window_keeps_the_chart_out_of_the_right_column(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """開在寬螢幕再把視窗縮窄，頻響圖要跟著變窄，不能跨進右欄。"""
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page: Page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            chart = page.locator("#summary-chart .uplot")
+            expect(chart).to_be_visible()
+            page.set_viewport_size({"width": 1100, "height": 1000})
+            right = page.locator("#result-first")
+            page.wait_for_function(
+                "() => document.querySelector('#summary-chart .uplot').getBoundingClientRect().right"
+                " <= document.querySelector('#result-first').getBoundingClientRect().left")
+            box = chart.bounding_box()
+            column = right.bounding_box()
+            assert box is not None
+            assert column is not None
+            assert box["x"] + box["width"] <= column["x"]
+        finally:
+            page.close()

@@ -226,6 +226,17 @@ const sameAxis = (a, b) => a.length === b.length && a.every((value, at) => value
 // 頻率軸刻度照設計稿（20、50、100、200、500、1k…）；只留資料範圍裡的。
 const TICKS = [20, 30, 40, 50, 60, 80, 100, 150, 200, 300, 500, 1000, 2000, 5000, 10000, 20000];
 const tickText = (value) => value == null ? "" : value >= 1000 ? `${value / 1000}k` : String(value);
+// 圖寬跟著它那一格：建立時量一次，之後視窗縮放（左圖右欄下左邊變窄）再照格子寬重畫，不跨進右欄。
+const chartWidth = (box) => Math.max(320, Math.min(box.clientWidth || 760, 900));
+if (typeof ResizeObserver !== "undefined") {
+  const pane = document.getElementById("rs-pane");
+  if (pane) new ResizeObserver(() => {
+    for (const made of first.charts) {
+      const box = made.root.parentElement;
+      if (box && chartWidth(box) !== made.width) made.setSize({width: chartWidth(box), height: made.height});
+    }
+  }).observe(pane);
+}
 function chart(target, lines, height = 320, spread = null) {
   const shown = lines.filter(Boolean);
   if (!shown.length || typeof uPlot === "undefined") return;
@@ -245,7 +256,7 @@ function chart(target, lines, height = 320, spread = null) {
     series.push({label: line.label, stroke: line.stroke, width: line.width ?? 1.5, dash: line.dash});
     data.push(line.y);
   }
-  first.charts.push(new uPlot({width: Math.max(320, Math.min(target.clientWidth || 760, 900)), height, legend: {show: false},
+  first.charts.push(new uPlot({width: chartWidth(target), height, legend: {show: false},
     scales: {x: {time: false, distr: 3, range: (u, min, max) => [min, max]}}, bands,
     axes: [{...AXIS(), space: 30, splits: (u) => {
       const [low, high] = [u.scales.x.min, u.scales.x.max], inside = TICKS.filter((value) => value >= low && value <= high);
