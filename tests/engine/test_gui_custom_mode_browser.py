@@ -102,7 +102,11 @@ def test_custom_mode_starts_from_the_mode_table_draws_on_the_plan_and_is_what_th
         expect(page.locator("#shortcut-working")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#custom-ranges")).to_be_hidden()
         expect(overlay).to_have_count(0)
-        page.locator("#room-search").click()
+        # 按工作模式會存檔：存的時候按搜房型只說一句「等它做完」不送（room_search.js），訊息那一行還是上一次的「考卷攔下」，
+        # 所以先等存完，再等那一個請求真的送出去（雲端 12-05 #1689 shard-f：存檔中按下去，第二個請求沒送）。
+        page.wait_for_function("!inputBusy && !document.querySelector('main').inert")
+        with page.expect_request("**/room-search"):
+            page.locator("#room-search").click()
         expect(page.locator("#messages")).to_contain_text("考卷攔下")
         assert len(sent) == 2 and "custom_ranges" not in sent[-1], sent
         show_setup_tab(page, "mode")
