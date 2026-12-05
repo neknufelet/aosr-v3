@@ -1,5 +1,5 @@
 """03 貼什麼的主畫面是可以轉的 3D 房間（#1342 定稿，zone_3d.js）：點一塊＝打開那一面的正視圖並選它（設計稿 IA03b）；
-天花與靠近的兩面牆預設不畫、兩顆鈕打開；「六面展開圖」換回四面牆攤開的那張圖，選哪一種記在這台瀏覽器。"""
+天花與靠近的兩面牆預設不畫、兩顆鈕打開；右欄頂上一排方格（老闆 12-05）：「全部」是 3D、六面各一格、「展開圖」換回四面牆攤開的那張圖，選哪一種記在這台瀏覽器。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -40,12 +40,20 @@ def test_the_3d_room_picks_a_zone_and_remembers_the_view(tmp_path: Path, browser
         face = page.locator("#zone-face-map")
         expect(face.locator(f".zv-zone[data-wall={name}][data-selected=true]")).not_to_have_count(0)
         expect(picture).to_have_count(0)
+        expect(page.locator(".zv-tabs")).to_have_count(0)  # 選了區：右欄整個是小框，分頁那排收起來、「切區」還在
+        expect(page.locator("#zone-page-close")).to_be_visible()
         page.locator("#zone-face-back").click()  # 回 3D：選的那一塊放掉
         expect(picture).to_be_visible()
         expect(picture.locator("polygon[data-selected=true]")).to_have_count(0)
+        expect(page.locator("#zone-tab-all")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator(".zv-tabs #zone-page-close")).to_have_text("切區")
         page.locator(f"#zone-face-row-{name}").click()  # 右欄每一面那一列也打開那一面，不選區
         expect(face).to_be_visible()
         expect(page.locator("#zone-panel")).to_have_count(0)
+        expect(page.locator(f"#zone-tab-{name}")).to_have_attribute("aria-pressed", "true")
+        page.locator("#zone-tab-floor").press("Enter")  # 右欄那一格也換面；按完焦點留在那一格（鍵盤接著換）
+        expect(page.locator("#zone-face-map")).to_have_attribute("aria-label", "地板正視")
+        expect(page.locator("#zone-tab-floor")).to_be_focused()
         page.locator("#zone-tab-all").click()
         page.reload()
         page.wait_for_function("document.body.dataset.inputReady === 'true'")

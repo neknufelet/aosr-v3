@@ -2933,7 +2933,7 @@ function renderZoneOverview() {
   try { parts = overviewParts(); } catch (error) {
     if (!page.querySelector("#zone-page-close")) { const {head, back} = pageHead(); head.append(back); page.replaceChildren(head); }
     if (!page.querySelector("#zone-page-broken")) {
-      const line = el("p", "notice", "這一頁畫不出來（程式出錯）：畫面停在上一次的樣子，剛才那一步可能沒顯示出來。先按「切區與尺寸」，重新整理網頁再試。");
+      const line = el("p", "notice", "這一頁畫不出來（程式出錯）：畫面停在上一次的樣子，剛才那一步可能沒顯示出來。先按「切區」（切區與尺寸），重新整理網頁再試。");
       line.id = "zone-page-broken"; line.setAttribute("role", "alert");
       page.firstElementChild.after(line);
     }
@@ -2961,7 +2961,7 @@ function renderZoneOverview() {
   if (mapPane) mapPane.scrollTop = mapScroll;
   const scrollBody = page.querySelector(".zv-panel-body");
   if (scrollBody && scrollZone === selected.join(" ") && scrollMode === draft?.mode) scrollBody.scrollTop = panelScroll;
-  const again = typing || ["zone-cut-", "zone-panel-mode-", "zone-panel-material-"].some(prefix => focused.startsWith(prefix)) ? $(focused) : null;
+  const again = typing || ["zone-cut-", "zone-panel-mode-", "zone-panel-material-", "zone-tab-"].some(prefix => focused.startsWith(prefix)) ? $(focused) : null;
   again?.focus({preventScroll: true});
   // 放回去的是新畫的一格，原本的反白帶不過來（數字格讀不到選取範圍）。那一格畫的是原值（草稿裡沒有它的字，沒有 typed 記號）
   // ＝使用者進了格子還沒打字：整格反白，跟 Tab 進去時一樣，接著打的字換掉舊值——不然黏在舊值後面，12.5 打 20 變成 12.520（#1231）。

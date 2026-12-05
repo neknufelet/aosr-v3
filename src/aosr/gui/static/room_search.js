@@ -354,7 +354,7 @@ async function follow() {
   else if (turn === follows) timer = setTimeout(peek, IDLE_MS);
 }
 // 沒在搜時也隔一陣子看一眼（老闆 12-05：後台開的那一場，開著的 01 頁一直沒出現，要重新整理才看得到）：
-// 這份方案最新那一場換了（別的分頁、後台開的新一場）才整個重追，同一場不重畫（不打斷人在點的那一列）。
+// 這份方案最新那一場換了（別的分頁、後台開的新一場）或又搜起來了才整個重追，同一場不重畫（不打斷人在點的那一列）。
 async function peek() {
   timer = null;
   const name = savedName();
@@ -367,7 +367,8 @@ async function peek() {
       .sort((a, b) => b.created_at - a.created_at)[0] || null;
   } catch { latest = job; }  // 讀不到就下次再看，不清掉畫面上那一場
   if (savedName() !== name || turn !== follows || timer) return;  // 這中間換了方案或又追了一次：歸那一次管
-  if ((latest?.job_id ?? null) !== (job?.job_id ?? null)) follow();
+  // 同一場在別處按了「接續」也算換了（工作代號不變、又搜起來了，Fable 審 #1684 第 1 條）。
+  if ((latest?.job_id ?? null) !== (job?.job_id ?? null) || RUNNING.has(latest?.state) !== running()) follow();
   else timer = setTimeout(peek, IDLE_MS);
 }
 

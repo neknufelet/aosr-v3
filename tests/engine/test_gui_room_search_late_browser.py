@@ -168,3 +168,21 @@ def test_a_run_started_elsewhere_shows_up_without_reloading(browser: Browser, tm
         expect(page.locator("#room-search-stop")).to_be_visible()
         page.wait_for_function("document.getElementById('room-search-shown').textContent.includes('7.5')")
         assert watched.page_errors == []
+
+
+def test_a_run_resumed_elsewhere_shows_up_without_reloading(browser: Browser, tmp_path: Path) -> None:
+    """Fable 審 #1684 第 1 條：同一場在別處按「接續」（工作代號不變、又搜起來了），開著的 01 頁也要看得到在搜。"""
+    data = _setup(tmp_path)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1", state="failed")]},
+                                  "/api/search-jobs/j1/rooms": _rooms(_row(3, 7.0, curves=2))}
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440, fake_clock=True) as watched:
+        page = watched.page
+        _answer(page, base, replies, {})
+        page.goto(base)
+        _opened(page, ROOM)
+        page.wait_for_function("document.getElementById('room-search-list').textContent.includes('7 × 6')")
+        expect(page.locator("#room-search-stop")).to_be_hidden()
+        replies["/api/search-jobs"] = {"jobs": [_job("j1", state="searching", stop=True)]}
+        page.clock.run_for(30_000)
+        expect(page.locator("#room-search-stop")).to_be_visible()
+        assert watched.page_errors == []
