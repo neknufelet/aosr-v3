@@ -15,6 +15,7 @@ import pytest
 from playwright.sync_api import Browser, Route, expect
 
 from aosr.search.store import SearchStore, refine_result_name
+from tests.engine._input_step import show_setup_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _reopen, _room, _write
 from tests.engine.test_stage_one_shortlist import _finished
@@ -56,6 +57,7 @@ def test_button_follows_the_range_and_sends_the_whole_room_search(tmp_path: Path
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
+        show_setup_tab(page, "room")  # 範圍格在右欄「房間」那一頁（12-05 分頁）
         go, budget = page.locator("#room-search"), page.locator("#room-search-budget")
         expect(go).to_have_text("確認，算這間房")
         expect(budget).to_be_hidden()

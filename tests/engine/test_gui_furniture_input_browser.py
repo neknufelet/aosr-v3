@@ -60,10 +60,10 @@ def test_input_furniture_notice_is_visible_paragraph_and_save_preserves_furnitur
         page = watched.page
         open_example_scheme(page, url, tmp_path)
         reveal(page, "#furniture-notice")
-        assert not page.locator("#furniture-notice").is_visible()
+        assert page.locator("#furniture-notice").evaluate("el => el.hidden")  # 「家具」那一頁平常收著，看不見不算數：要真的藏起來
         open_scheme(page, "loaded")
         page.wait_for_function("document.getElementById('save-id').value === 'loaded'")
-        notice = page.locator("#furniture-notice")
+        notice = reveal(page, "#furniture-notice")  # 右欄「家具」那一頁（12-05 分頁）
         assert notice.is_visible()
         assert notice.evaluate("el => el.hidden") is False
         assert notice.evaluate("el => el.tagName") == "P"
@@ -92,6 +92,7 @@ def test_input_furniture_notice_is_cleared_when_a_plain_scheme_is_opened_next(br
         for name, shown in (("furnished", True), ("plain", False)):
             open_scheme(page, name)
             page.wait_for_function(f"document.getElementById('save-id').value === '{name}'")
+            reveal(page, "#furniture-notice")  # 右欄「家具」那一頁（12-05 分頁）；沒家具時提示本身藏著，不換頁
             assert notice.is_visible() is shown and notice.evaluate("el => el.hidden") is not shown
             assert notice.evaluate("el => el.tagName") == "P"
             assert ("1 件這裡改不了" in notice.inner_text()) is shown

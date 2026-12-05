@@ -143,6 +143,8 @@ window.addEventListener("DOMContentLoaded", () => {
       id = group.dataset.opening; mode = "move";
       if (picked?.id !== id || picked.wall !== frame.wall) api.select(frame.wall, id);
     } else { if (picked) api.select(frame.wall, null); return; }
+    // 點到門窗（已經選著的那一個也算）：右欄換到「門窗」那一頁（右欄在別頁時，選取沒變不會經過 select）。
+    window.showSetupTab?.("openings");
     // 選取隨時可以（只換右欄露哪一個）；頁面忙著（存檔、切牆）時不拖。
     const item = api.items(frame.wall).find(entry => entry.id === id), from = metres(svg, event);
     if (!item || !from || busy()) return;

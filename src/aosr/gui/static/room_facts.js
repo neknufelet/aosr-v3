@@ -45,7 +45,7 @@ function rememberedView() {
     return document.querySelector(`#plan-views [data-view="${name}"]`) ? name : "room-3d";
   } catch { return "room-3d"; }
 }
-// 頂列右邊那一行：長 × 寬 × 高，跟設計稿一樣只寫數字。01 有一邊是範圍時那一邊寫範圍（「4–6」）：方案裡那一格只是
+// 圖下那一行（12-05 從頂列搬來）：長 × 寬 × 高，跟設計稿一樣只寫數字。01 有一邊是範圍時那一邊寫範圍（「4–6」）：方案裡那一格只是
 // 範圍裡暫放的一個值，單寫它像是房間已經定了（老闆 12-04：右上角那一行不對）；搜房型時圖上換成搜出來的那一間，就寫那一間。
 const sizeText = (value) => String(+value.toFixed(2));
 function topRoomSize() {
@@ -73,6 +73,7 @@ function renderRoomFacts() {
   for (const name of Object.keys(inputDefaults?.shortcuts || {}))
     byId(`shortcut-${name}`).setAttribute("aria-pressed", String(facts.posture === name));
   byId("fact-mode-text").textContent = facts.mode ?? "";  // 搜房型照哪個範圍找喇叭和座位（伺服器照模式表寫）
+  window.renderCustomMode?.();  // 開著自訂模式（custom_mode.js）：那一顆按下、另兩顆放開、那一句照自訂寫
   // 喇叭那一行的小字只寫短句；長提示（怎麼改、圖怎麼畫）在「改喇叭與擺法」打開的那一塊裡。名字跟那句同一份名稱表。
   topRoomSize();
   window.drawRoom3d();  // 3D 圖跟著表單現在那一份重畫（藏著的時候量不到寬度就不畫，切過去時再畫）

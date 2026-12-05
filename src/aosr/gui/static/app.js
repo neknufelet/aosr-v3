@@ -1139,6 +1139,7 @@ async function storeSchemeAs(name, quiet = false) {
     const from = scheme.scheme_id;
     scheme.scheme_id = name; $("save-id").value = name; openedId = name; openedVersion = saved.version ?? null;
     window.roomRangeRenamed?.(from, name);  // 01 的房型範圍跟著新名字走
+    window.customModeRenamed?.(from, name);  // 01 自訂模式的範圍也跟著走
     // 拿鎖存成新名字：舊方案清掉前的區不准復原進新方案（#1265 單元 3 審查真錯 3）。自動存檔存成新的一份（算過的留著比較）
     // 是同一份表單換名字，清掉前的區就是這一份的，復原照留。
     if (!quiet) window.forgetClearUndo();
