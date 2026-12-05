@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import copy
 import datetime
 import json
 import math
@@ -263,7 +264,8 @@ def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
                         library: Sequence[LibraryEntry] | None = None,
                         settings: DesignSettings | None = None) -> tuple[dict[str, object], dict[str, float]]:
     """組第一階段設定與真正縮過的六格上限；上限寫進設定，額外回應資料不混進搜尋設定。"""
-    room_range = _room_range(body)
+    # 縮過的上限要寫回設定：先整份複製，不改呼叫端送來的請求（修前連請求一起改掉，考卷比到的是同一個物件）。
+    room_range = copy.deepcopy(_room_range(body))
     assert isinstance(body, dict)
     room = scheme.scene.room_m
     largest = {edge: _high(room_range.get(edge), getattr(room, edge)) for edge in EDGES}

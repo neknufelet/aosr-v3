@@ -467,7 +467,9 @@ def test_plan_ranges_go_into_stage_one_settings(tmp_path: Path) -> None:
         "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": ranges}}, today=DAY)
     layout = body["layout"]
     assert isinstance(layout, dict)
-    assert layout["room_range"]["plan"] == ranges
+    # 切角範圍進設定（上限照 H4 縮到門放得下），送來的請求不被改。
+    assert ranges == _cut_plan_range()
+    assert layout["room_range"]["plan"] == {key: {"low": 0.4, "high": pytest.approx(2.55)} for key in ranges}
 
     # 有平面時，平面記的前牆必須跟主位推定的一樣，不能讓搜尋前後用了不同方向。
     wrong = project.model_dump(mode="json")
