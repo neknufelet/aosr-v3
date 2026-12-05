@@ -8,6 +8,7 @@
 (() => {
 const byId = (id) => document.getElementById(id);
 const POLL_MS = 5000;
+const IDLE_MS = 30000;  // 沒在搜時隔多久看一次有沒有別處開的新一場（別的分頁、後台）
 const RUNNING = new Set(["starting", "searching", "finishing", "stopping"]);
 let defaults = null;   // 進階參數清單：題數預設、每題約幾分鐘
 let job = null;        // 這一份方案最新的那一場搜房型（伺服器的工作）
@@ -350,6 +351,25 @@ async function follow() {
   if (turn === follows && wasRunning !== running()) { show(shown, shownLabel); window.drawShownPlan?.(); }
   // 讀不到也繼續追（第 23 條）：那一場搜完了也一樣，不然新那一場的房型要等人重新整理才看得到。
   if (running() || failed) timer = setTimeout(follow, POLL_MS);
+  else if (turn === follows) timer = setTimeout(peek, IDLE_MS);
+}
+// 沒在搜時也隔一陣子看一眼（老闆 12-05：後台開的那一場，開著的 01 頁一直沒出現，要重新整理才看得到）：
+// 這份方案最新那一場換了（別的分頁、後台開的新一場）或又搜起來了才整個重追，同一場不重畫（不打斷人在點的那一列）。
+async function peek() {
+  timer = null;
+  const name = savedName();
+  if (!name || !byId("room-search")) return;
+  const turn = follows;
+  let latest;
+  try {
+    const listing = await getJson("/api/search-jobs");
+    latest = (listing.jobs || []).filter((item) => item.scheme_id === name && item.stage_one)
+      .sort((a, b) => b.created_at - a.created_at)[0] || null;
+  } catch { latest = job; }  // 讀不到就下次再看，不清掉畫面上那一場
+  if (savedName() !== name || turn !== follows || timer) return;  // 這中間換了方案或又追了一次：歸那一次管
+  // 同一場在別處按了「接續」也算換了（工作代號不變、又搜起來了，Fable 審 #1684 第 1 條）。
+  if ((latest?.job_id ?? null) !== (job?.job_id ?? null) || RUNNING.has(latest?.state) !== running()) follow();
+  else timer = setTimeout(peek, IDLE_MS);
 }
 
 // 圖上換成那一間（null＝回到表單那一間）：3D 照 room3dScheme 重畫；平面、側面照那一間向伺服器要一份圖（同一間不重問），

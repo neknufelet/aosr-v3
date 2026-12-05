@@ -143,3 +143,46 @@ def test_a_newer_run_whose_rooms_cannot_be_read_hides_the_old_rooms_and_keeps_fo
         assert link.text_content() == "用第 1 間，下一步"
         assert "/search-start" not in page.url
         assert watched.page_errors == []
+
+
+def test_a_run_started_elsewhere_shows_up_without_reloading(browser: Browser, tmp_path: Path) -> None:
+    """老闆 12-05：上一場停了之後，後台（或別的分頁）開了新的一場，開著的 01 頁一直沒出現、要重新整理才看得到。
+    沒在搜時也隔 30 秒看一眼：這份方案最新那一場換了就跟過去（進度、停止鈕、目前第一名都出現）；同一場不重追。"""
+    data = _setup(tmp_path)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]},
+                                  "/api/search-jobs/j1/rooms": _rooms(_row(3, 7.0, curves=2)),
+                                  "/api/search-jobs/j2/rooms": _rooms(_row(5, 7.5, curves=2))}
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440, fake_clock=True) as watched:
+        page = watched.page
+        _answer(page, base, replies, {})
+        page.goto(base)
+        _opened(page, ROOM)
+        page.wait_for_function("document.getElementById('room-search-list').textContent.includes('7 × 6')")
+        asked: list[str] = []
+        page.on("request", lambda request: asked.append(request.url) if request.url.endswith("/j1/rooms") else None)
+        page.clock.run_for(30_000)  # 同一場：看一眼就好，不重讀它的房型
+        page.wait_for_timeout(300)
+        assert asked == []
+        replies["/api/search-jobs"] = {"jobs": [_job("j2", created=2, state="searching", stop=True), _job("j1")]}
+        page.clock.run_for(30_000)
+        expect(page.locator("#room-search-stop")).to_be_visible()
+        page.wait_for_function("document.getElementById('room-search-shown').textContent.includes('7.5')")
+        assert watched.page_errors == []
+
+
+def test_a_run_resumed_elsewhere_shows_up_without_reloading(browser: Browser, tmp_path: Path) -> None:
+    """Fable 審 #1684 第 1 條：同一場在別處按「接續」（工作代號不變、又搜起來了），開著的 01 頁也要看得到在搜。"""
+    data = _setup(tmp_path)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1", state="failed")]},
+                                  "/api/search-jobs/j1/rooms": _rooms(_row(3, 7.0, curves=2))}
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440, fake_clock=True) as watched:
+        page = watched.page
+        _answer(page, base, replies, {})
+        page.goto(base)
+        _opened(page, ROOM)
+        page.wait_for_function("document.getElementById('room-search-list').textContent.includes('7 × 6')")
+        expect(page.locator("#room-search-stop")).to_be_hidden()
+        replies["/api/search-jobs"] = {"jobs": [_job("j1", state="searching", stop=True)]}
+        page.clock.run_for(30_000)
+        expect(page.locator("#room-search-stop")).to_be_visible()
+        assert watched.page_errors == []
