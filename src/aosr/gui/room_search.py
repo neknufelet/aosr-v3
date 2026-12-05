@@ -62,13 +62,17 @@ def _integer(key: str) -> int:
 
 
 def _room_range(body: object) -> dict[str, object]:
-    """01 送來的房型範圍：三邊各自 {low, high}（一樣＝固定就不送）與選填的地板最少；至少一邊要能動。"""
+    """01 送來的房型範圍：三邊各自 {low, high}（一樣＝固定就不送）、多角形切角範圍與選填的地板最少；
+    至少一邊或一個切角要能動。"""
     if not isinstance(body, dict):
         raise RoomSearchRefused("長寬高三邊都固定：沒有房型可以搜，按「確認，算這間房」" if body in ([], None)
                                 else "搜房型的設定要是一個 JSON 物件")
     room = body.get("room_range")
-    if not isinstance(room, dict) or not any(isinstance(room.get(edge), dict) for edge in EDGES):
+    has_range = isinstance(room, dict) and (any(isinstance(room.get(edge), dict) for edge in EDGES)
+                                           or isinstance(room.get("plan"), dict))
+    if not has_range:
         raise RoomSearchRefused("長寬高三邊都固定：沒有房型可以搜，按「確認，算這間房」")
+    assert isinstance(room, dict)
     return room
 
 
@@ -264,6 +268,9 @@ def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
     room = scheme.scene.room_m
     largest = {edge: _high(room_range.get(edge), getattr(room, edge)) for edge in EDGES}
     front = _front_wall(scheme)
+    if scheme.scene.plan is not None and scheme.scene.plan.front_wall != front_wall_guess(scheme):
+        # 平面記的前牆跟主位推定的不一樣：搜尋前後會用到不同方向（H5）。
+        raise RoomSearchRefused("方案平面記的前牆跟主位推定的前牆不一樣，沒辦法搜房型")
     depth = DEPTH_AXIS[front]
     width = "Ly" if depth == "Lx" else "Lx"
     budget = _budget(body)
@@ -450,7 +457,8 @@ def placed(document: dict[str, object]) -> dict[str, object]:
     return {"room_m": {"Lx": room.Lx, "Ly": room.Ly, "Lz": room.Lz},
             "speakers": {key: {"x": point.x, "y": point.y, "z": point.z} for key, point in scheme.speakers.items()},
             "primary_m": list(scheme.receiver_set.primary.position_m),
-            "receivers": {point.receiver_id: list(point.position_m) for point in scheme.receiver_set.points}}
+            "receivers": {point.receiver_id: list(point.position_m) for point in scheme.receiver_set.points},
+            "plan": None if scheme.scene.plan is None else scheme.scene.plan.model_dump(mode="json")}
 
 
 def room_rows(folder: Path) -> dict[str, object]:

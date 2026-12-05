@@ -460,6 +460,42 @@ def _cut_plan_range(low: float = 0.4) -> dict[str, object]:
     return {"front_corner_side_m": corner, "back_corner_side_m": corner}
 
 
+def test_plan_ranges_go_into_stage_one_settings(tmp_path: Path) -> None:
+    project = _cut_room_with_a_side_door(tmp_path)
+    ranges = _cut_plan_range()
+    body = room_search_settings(project, {
+        "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": ranges}}, today=DAY)
+    layout = body["layout"]
+    assert isinstance(layout, dict)
+    assert layout["room_range"]["plan"] == ranges
+
+    # 有平面時，平面記的前牆必須跟主位推定的一樣，不能讓搜尋前後用了不同方向。
+    wrong = project.model_dump(mode="json")
+    wrong["scene"]["plan"]["front_wall"] = "xL"
+    with pytest.raises(RoomSearchRefused, match="前牆"):
+        room_search_settings(Scheme.model_validate(wrong), {
+            "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": ranges}}, today=DAY)
+
+
+def test_only_plan_ranges_still_search(tmp_path: Path) -> None:
+    from aosr.gui.room_search import room_search_request
+    ranges = _cut_plan_range()
+    body, caps = room_search_request(_cut_room_with_a_side_door(tmp_path), {"room_range": {"plan": ranges}}, today=DAY)
+    layout = body["layout"]
+    assert isinstance(layout, dict)
+    assert set(layout["room_range"]) == {"plan"}  # 長寬高全固定、只搜切角
+    assert set(caps) <= set(ranges)
+
+
+def test_placed_row_carries_the_plan(tmp_path: Path) -> None:
+    from aosr.gui.room_search import placed
+    project = _cut_room_with_a_side_door(tmp_path)
+    plan = project.scene.plan
+    assert plan is not None
+    assert placed(project.model_dump(mode="json"))["plan"] == plan.model_dump(mode="json")
+    assert placed(ready_project().model_dump(mode="json"))["plan"] is None
+
+
 def test_cut_ranges_shrink_to_keep_the_door(tmp_path: Path) -> None:
     body = room_search_settings(_cut_room_with_a_side_door(tmp_path), {
         "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range()}}, today=DAY)
