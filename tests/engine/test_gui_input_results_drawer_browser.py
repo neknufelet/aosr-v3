@@ -211,7 +211,7 @@ def test_switching_to_04_rereads_without_redrawing_unchanged_result_rows(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
     """#1653 同一個洞的結果清單那一半：合併表第 34 列起換到 04 會向伺服器重讀結果清單，回來時 drawResultRows 整張換掉，
     內容沒變也換，正在看、正在量的那幾列被拿掉。扣住那一次 /api/results、記下列，放了之後內容一樣，不准換列。
-    重讀本身照留（第 34 列）；主線沒有這一下重讀，照樣綠。"""
+    重讀本身照留（第 34 列）；沒攔到那一下重讀就紅，不准空過。"""
     _three(tmp_path, result)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -224,9 +224,9 @@ def test_switching_to_04_rereads_without_redrawing_unchanged_result_rows(
                 break
             page.wait_for_timeout(100)
         assert page.evaluate(WATCH_RESULT_ROWS) == 3
-        if held:
-            with page.expect_response("**/api/results"):
-                _release(held)
+        assert held, "沒攔到換到 04 那一下重讀（第 34 列）"
+        with page.expect_response("**/api/results"):
+            _release(held)
         page.wait_for_timeout(500)  # 回覆落地後頁面畫完（刪掉清單那一段也讀完）
         assert page.evaluate("window.resultRowsDropped") == 0
         assert page.evaluate("window.resultRowsBefore.every(row => row.isConnected)")
