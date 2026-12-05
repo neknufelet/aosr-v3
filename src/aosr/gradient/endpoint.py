@@ -401,6 +401,21 @@ def require_audible(result: GradientObjectiveArrays, speaker_ids: Sequence[str],
                          "或算不出來），這一次終點不寫")
 
 
+def require_audible_axis(pressures: Mapping[str, NDArray[np.complex128]], *, frequencies_hz: Sequence[float],
+                         speaker_ids: Sequence[str], receiver_ids: Sequence[str], walls: str) -> None:
+    """逐頻差（全軸 |20·log10(|p_替身|/|p_完整|)|）與均方根地板（:func:`objective_floor_db`，全軸 log10|p|²）用的是整條軸、
+    不只計分範圍：計分範圍外有一點聲壓是零或不是有限數，兩個數都是 inf，報告的模型只會丟英文驗證錯（#1468 第三步 3b 04
+    複查）。建報告之前逐點看每一份聲壓（``pressures`` 的鍵是給人看的名字、值是 ``(F, 喇叭, 座位)``）的 |p|² 是不是有限正數，
+    不是就停在白話句，點名第一個那一點的頻率、喇叭、座位與一共幾點；計分範圍照設定、不動。"""
+    for label, values in pressures.items():
+        energies = np.abs(np.asarray(values)) ** 2
+        bad = np.argwhere(~(np.isfinite(energies) & (energies > 0.0)))
+        if bad.size:
+            index, speaker, seat = (int(value) for value in bad[0])
+            raise ValueError(f"{walls}在 {frequencies_hz[index]:g} Hz，喇叭 {speaker_ids[speaker]} 到座位 {receiver_ids[seat]} "
+                             f"收不到聲音（{label}算出的聲壓是零或算不出來，一共 {len(bad)} 點），逐頻差算不出來，這一次終點不寫")
+
+
 class FrequencyLevel(BaseModel):
     """一個頻點與能量或對擬線峰高的 dB；定義由所在欄位決定。"""
 
@@ -610,6 +625,7 @@ def endpoint_check(operators: FullOperators, designs: Sequence[SurfaceDesign], t
     鏈逐頻 × r² 的暫存（第四場 188 頻點、r=2265）沒編譯時峰值比編譯過高約四成，排在完整解之後還跟算子與完整解
     留下的記憶體疊在一起；它不需要完整解的任何東西。
     完整解有喇叭在計分範圍內有座位收不到聲音，建報告之前就停在白話句（:func:`require_audible`，跟原牆基準同一句）。
+    全軸任一點完整解或替身的聲壓是零或不是有限數，也在建報告之前停在白話句（:func:`require_audible_axis`）。
     """
     require_matching_patches(model, tuple(d.surface_id for d in designs))
     require_matching_patches(operators, tuple(d.surface_id for d in designs))
@@ -627,6 +643,8 @@ def endpoint_check(operators: FullOperators, designs: Sequence[SurfaceDesign], t
     full, reduced_pressure = validation.full_pressure[0], validation.reduced_pressure[0]
     full_result = gradient_objective_from_pressures(constants, jnp.asarray(full))
     require_audible(full_result, model.source_names, "改後")
+    require_audible_axis({"完整模型": full, "替身": reduced_pressure}, frequencies_hz=axis, speaker_ids=model.source_names,
+                         receiver_ids=model.receiver_names, walls="改後")
     reduced, full_reading = objective_reading(reduced_result), objective_reading(full_result)
     level_db = max(validation.frequency_db_by_seat.values())
     floor_db = objective_floor_db(full, reduced_pressure)
