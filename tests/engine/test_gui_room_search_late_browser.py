@@ -262,7 +262,7 @@ def test_the_plan_follows_a_searched_room_even_when_the_form_has_points_that_do_
 def test_the_search_tab_shows_only_with_rooms_and_jumps_once_per_run(browser: Browser, tmp_path: Path) -> None:
     """老闆 12-05：前 5 間住在右欄「搜房結果」那一格（Fable 審 #1685 第 2 條補考）。
     - 沒有搜過：那一格藏著；這台瀏覽器記著上次看「搜房結果」也不開一頁空的，回「用途」。
-    - 有一場沒看過的：清單一出來就換到那一格；看過了（換回「用途」再重新整理）不再搶。
+    - 有一場沒看過的：清單一出來就換到那一格；看著它重新整理還是它；看過了（換回「用途」再重新整理）不再搶。
     - 搜完自己改了表單：圖下面那一間的曲線收掉。"""
     data = _setup(tmp_path)
     replies: dict[str, object] = {"/api/search-jobs": {"jobs": []}}
@@ -286,6 +286,10 @@ def test_the_search_tab_shows_only_with_rooms_and_jumps_once_per_run(browser: Br
         expect(tab).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#room-search-list button")).to_have_count(2)
         expect(page.locator("#room-search-result")).to_be_visible()
+        page.reload()  # 看著這一格重新整理：照記的還是這一格（開頁時它還藏著，清單到了補開）
+        _opened(page, ROOM)
+        expect(tab).to_have_attribute("aria-pressed", "true")
+        expect(page.locator('[data-setup-panel="search"]')).to_be_visible()
         page.locator("#setup-tab-mode").click()
         page.reload()
         _opened(page, ROOM)

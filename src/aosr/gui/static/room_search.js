@@ -223,9 +223,10 @@ function searchTab(list, failed = false) {
     if (tab.getAttribute("aria-pressed") === "true") window.showSetupTab?.("mode");
     return;
   }
-  let seen = null;
-  try { seen = localStorage.getItem(SEEN + savedName()); } catch { /* 記不了就每次都換 */ }
-  if (seen === job?.job_id) return;
+  let seen = null, last = null;
+  try { seen = localStorage.getItem(SEEN + savedName()); last = localStorage.getItem("aosr-setup-tab"); } catch { /* 記不了就每次都換 */ }
+  // 重新整理前看的就是這一格：開頁時它還藏著、setup_tabs.js 沒能照記的開，清單到了補開（Fable 複查 #1685 第 1 條）。
+  if (seen === job?.job_id && last !== "search") return;
   window.showSetupTab?.("search");
   try { localStorage.setItem(SEEN + savedName(), job?.job_id ?? ""); } catch { /* 同上 */ }
 }
@@ -237,7 +238,7 @@ function renderList(failed = false) {
   section.hidden = !list.length || chosen < 0;
   searchTab(list, failed);
   // 清單沒了（換了方案、那一場沒有房型）：右欄那一格裡上一份的清單也清掉，不留著給人點（第 1 條）。
-  if (!list.length) { byId("room-search-list").replaceChildren(); drawnFor = null; }
+  if (!list.length && !failed) { byId("room-search-list").replaceChildren(); drawnFor = null; }
   const key = job && list.length ? `${job.job_id}:${list.map((row) => row.trial).join(",")}` : null;
   if (!list.length || key === drawnFor) return;
   drawnFor = key;
