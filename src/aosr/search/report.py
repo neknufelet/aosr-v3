@@ -192,22 +192,41 @@ def _stage_one_settings_changed(registry: QualityTargets, store: SearchStore) ->
 
     用途指紋刻意不收第一階段那一段（``QualityTargets.fingerprint`` 排除它），只比用途指紋會漏掉那一段的權重改動；
     類別名沿用 ``reporting.evaluation.stage_one_scoped_categories``，跟明細讀回與結果清單同一份。
-    沒有存下的評估可比（原方案被擋就沒有結果檔）、或第一階段那一段讀不出來，就不比；
-    結果檔在卻讀不回時也不下判斷（照主線原本的流程走，主線的字由別處負責）。
+    原方案有讀得回的存下評估就只比它；原方案沒有可比資料（被擋就沒有結果檔、或讀不回）時，
+    接著看搜尋冠軍與細算第一名的存下評估；全部都讀不回才不下判斷（照主線原本的流程走，主線的字由別處負責）。
+    第一階段那一段讀不出來就不比。
     """
     scoped = stage_one_scoped_categories()
     try:
         current = stage_one_settings_from_section(registry.stage_one(store.settings.purpose)).fingerprint
     except (KeyError, TypeError, ValueError):
         return False
-    path = store.baseline_path
-    if not path.exists():
-        return False
-    result = _read_result(path)
-    if result is None:
-        return False
-    return any(item.category in scoped and item.settings_fingerprint != current
-               for item in result.candidate.evaluations)
+    result = _read_result(store.baseline_path)
+    if result is not None:
+        return any(item.category in scoped and item.settings_fingerprint != current
+                   for item in result.candidate.evaluations)
+    for path in _winner_result_paths(store):
+        other = _read_result(path)
+        if other is not None and any(item.category in scoped and item.settings_fingerprint != current
+                                     for item in other.candidate.evaluations):
+            return True
+    return False
+
+
+def _winner_result_paths(store: SearchStore) -> tuple[Path, ...]:
+    """搜尋冠軍與細算第一名的結果檔（原方案沒有可比資料時才看）；狀態或細算帳讀不回就沒有路徑。"""
+    try:
+        status = SearchStatus.model_validate_json(store.status_path.read_bytes())
+    except (OSError, ValueError):
+        return ()
+    paths: list[Path] = [] if status.best_trial is None else [store.candidate_path(status.best_trial)]
+    try:
+        refined = scored_refinements(read_refinement_rows(store))
+    except (OSError, ValueError):
+        refined = ()
+    if refined:
+        paths.append(store.refine_result_path(refined[0].trial_number))
+    return tuple(paths)
 
 
 def _same_settings(registry: QualityTargets, store: SearchStore) -> bool:

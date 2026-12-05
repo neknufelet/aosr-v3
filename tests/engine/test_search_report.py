@@ -475,6 +475,39 @@ def test_changed_stage_one_weight_is_not_the_same_settings(tmp_path: Path) -> No
     registry.write_text(changed, encoding="utf-8")
     assert module._same_settings(load_quality_targets(registry), store) is False
 
+
+def test_blocked_baseline_still_compares_stage_one_settings_through_winner(tmp_path: Path) -> None:
+    """原方案被擋、沒有結果檔時，改了第一階段那一段的權重仍要從搜尋冠軍的存下評估比出設定不同。"""
+    from aosr.config.frequency_axis import LowFrequencyAxis
+    from aosr.config.quality_targets import load_quality_targets
+    from aosr.scoring.low_frequency_response import evaluate_low_frequency_response
+    from aosr.search import report as module
+    from tests.engine._stage_one_low_frequency_curves import candidate as curves, demo_curve_db, speaker
+
+    store, registry = _finished(tmp_path)
+    targets = load_quality_targets(registry)
+    status = SearchStatus.model_validate_json(store.status_path.read_bytes())
+    assert status.best_trial is not None
+    winner = store.candidate_path(status.best_trial)
+    stored = SchemeResult.model_validate_json(winner.read_bytes())
+    old = stored.candidate.evaluations[0]
+    # 用產品評估器造一類讀第一階段那一段設定的低頻類，指紋是改權重之前那一本的，存進搜尋冠軍的結果檔。
+    data = curves(speaker(demo_curve_db(), speaker_id="left"), speaker(demo_curve_db(), speaker_id="right"),
+                  axis=LowFrequencyAxis.SEARCH_48).model_copy(update={"candidate_id": stored.candidate.candidate_id})
+    low = evaluate_low_frequency_response(data, registry=targets, purpose=store.settings.purpose,
+                                          scene_fingerprint=old.scene_fingerprint, placement=old.placement,
+                                          provenance=old.provenance)
+    winner.write_text(stored.model_copy(update={"candidate": stored.candidate.model_copy(
+        update={"evaluations": (*stored.candidate.evaluations, low)})}).model_dump_json(), encoding="utf-8")
+    store.baseline_path.unlink()  # 原方案被家具擋住：沒有原方案結果檔
+    assert module._same_settings(load_quality_targets(registry), store) is True
+    text = registry.read_text(encoding="utf-8")
+    changed = text.replace('name = "seat_robustness_rms_db"\nvalue = 1.0',
+                           'name = "seat_robustness_rms_db"\nvalue = 3.0', 1)
+    assert changed != text
+    registry.write_text(changed, encoding="utf-8")
+    assert module._same_settings(load_quality_targets(registry), store) is False
+
 def test_ledger_from_another_search_gives_no_rank(tmp_path: Path) -> None:
     """別場的細算帳放進本場資料夾：名次段不給名次，印一句白話。"""
     from aosr.search.refine import RefineLedger, RefineRow
