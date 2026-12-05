@@ -31,16 +31,39 @@ def test_the_result_page_is_a_big_drawing_left_and_a_380_px_column_right(
             assert room["x"] + room["width"] <= right["x"]
             assert pane["x"] + pane["width"] <= right["x"]
             assert figures["x"] >= right["x"]
-            assert room["width"] > 600
+            assert room["width"] > 900
 
             expect(page.locator("#result-first #unsure-list")).to_have_count(1)
             cards = page.locator("#result-figures .rs-figure")
-            assert cards.count() > 0
+            expect(cards.first).to_be_visible()
             first_card = cards.first.bounding_box()
             assert first_card is not None
             for index in range(cards.count()):
                 card = cards.nth(index).bounding_box()
                 assert card is not None
                 assert abs(card["x"] - first_card["x"]) <= 1
+        finally:
+            page.close()
+
+
+def test_a_narrow_screen_puts_the_right_column_on_top_in_one_column(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """窄螢幕收成一欄時，結論與數字要在最上面，不能掉到大圖和圖表底下。"""
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page: Page = browser.new_page(viewport={"width": 900, "height": 700})
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            expect(page.locator("#result-headline")).to_be_visible()
+
+            cols = page.locator("#rs-cols").bounding_box()
+            right = page.locator("#result-first").bounding_box()
+            room = page.locator("#result-room").bounding_box()
+            assert cols is not None
+            assert right is not None
+            assert room is not None
+            assert abs(right["width"] - cols["width"]) <= 1
+            assert right["y"] + right["height"] <= room["y"]
+            assert room["height"] >= 300
         finally:
             page.close()

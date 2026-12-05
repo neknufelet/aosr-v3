@@ -64,8 +64,8 @@ td[data-verdict="within_range"]{color:var(--good)}
 #zone-improvement th, #zone-improvement td { white-space: nowrap; }
 #next-materials{margin-left:1.5rem}
 #zone-rows .zone-material-detail div { white-space: pre-line; }
-/* 04 結果（#1342 設計稿 IA04）：整頁一欄、分區只靠細線。總覽一行、一句結論、左 3D 右五格數字＋原牆那一格；
-   底下「聲學數據」分頁（右邊一直是 N 處可能不準）、最下面施工表、再下面「第三層 全部明細」與這一份的來歷。
+/* 04 結果（#1342 設計稿 IA04；#1693 改左圖右欄）：桌機左邊大 3D、底下「聲學數據」分頁；右邊固定 380 px 一欄：
+   總覽一行、一句結論、五格數字直排＋原牆那一格、N 處可能不準；窄螢幕右欄搬到最上面。最下面施工表與全部明細。
    數字格只是資訊（沒框）；可以按的白框；原牆那一格還沒有東西時是虛線。 */
 .app-cols.rs-page{grid-template-columns:minmax(0,1fr)}
 .rs-page>.app-center{padding:0}
@@ -83,7 +83,6 @@ td[data-verdict="within_range"]{color:var(--good)}
 #result-headline{font-size:24px;font-weight:600;margin:0;line-height:1.35}
 .app .rs-link-quiet{box-shadow:none !important;background:none;border:0;color:var(--soft);font:inherit;font-size:14px;padding:0;cursor:pointer}
 .app .rs-link-quiet:hover{color:var(--ink)}
-.rs-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:28px;align-items:start}
 .rs-roomcol{min-width:0}
 .rs-room{display:block;width:100%;max-width:620px;height:auto;cursor:grab;touch-action:none}
 .rs-room .rs-edge{stroke:var(--faint);stroke-width:1}
@@ -180,15 +179,16 @@ td[data-verdict="within_range"]{color:var(--good)}
 #result-more section,#result-more details{scroll-margin-top:calc(var(--top) + 12px)}
 .rs-cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;border-bottom:1px solid var(--line)}
 .rs-left{min-width:0;padding:18px 28px 12px}
-.rs-left .rs-room{max-width:none;height:auto;max-height:calc(100vh - 22rem)}
+.rs-left .rs-room{max-width:none;height:auto;max-height:max(320px,calc(100vh - 22rem))}
 .rs-cols>.rs-first{border-left:1px solid var(--line);padding:18px 20px;min-width:0;border-bottom:0}
 .rs-cols .rs-figures{grid-template-columns:1fr}
 .rs-cols .rs-figures>:nth-child(odd){border-right:0}
-.rs-cols .rs-figures>.rs-figure{border-bottom:1px solid var(--line-strong)}
-.rs-cols .rs-figures>.rs-figure:last-child{border-bottom:0}
+/* 原牆那一格永遠是最後一個子元素（藏起來時也是），所以線畫在格子上緣，藏起來的那格就不會留一條雙線 */
+.rs-cols .rs-figures>*{border-bottom:0}
+.rs-cols .rs-figures>*+*{border-top:1px solid var(--line-strong)}
 .rs-cols #result-headline{font-size:18px}
 .rs-cols .rs-tabbody{grid-template-columns:minmax(0,1fr);padding:16px 0 20px}
 .rs-cols .rs-tabs b{padding-left:0}
 .rs-cols .rs-unsure{margin-top:16px}
 .app .rs-cols section{margin:0}
-@media (max-width:1000px){.rs-cols{grid-template-columns:1fr}.rs-cols>.rs-first{border-left:0;border-top:1px solid var(--line)}}
+@media (max-width:1000px){.rs-cols{grid-template-columns:1fr}.rs-cols>.rs-first{order:-1;border-left:0;border-bottom:1px solid var(--line)}}
