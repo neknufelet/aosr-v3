@@ -11,6 +11,7 @@ from aosr.gradient.report import _endpoint_section
 from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
 from tests.engine._scheme_cache import shared_json
 from tests.engine._gradient_probe_env import endpoint_probe_env
+from tests.engine._heavy_probe import heavy_probe_slot
 
 from tests.engine.test_six_category_endpoint import (
     measured as measured,
@@ -66,8 +67,9 @@ def test_implementation_differences_and_single_material_crossover(measured: dict
 
 def test_bare_measured_original_wall_reaches_endpoint_with_matching_scores(tmp_path: Path) -> None:
     """方案原牆有裸實測表（#1082 段 2-3d）：真搜尋到終點；JAX 分數逐位等於直算、對正式 numpy 在登記容差加權和內。"""
-    done = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_endpoint_probe', str(tmp_path), 'measured'],
-        cwd=tmp_path, env=endpoint_probe_env(tmp_path), capture_output=True, text=True, timeout=1800)
+    with heavy_probe_slot():
+        done = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_endpoint_probe', str(tmp_path), 'measured'],
+            cwd=tmp_path, env=endpoint_probe_env(tmp_path), capture_output=True, text=True, timeout=1800)
     (tmp_path / 'probe.stdout').write_text(done.stdout)
     (tmp_path / 'probe.stderr').write_text(done.stderr)
     assert done.returncode == 0, done.stdout + done.stderr
