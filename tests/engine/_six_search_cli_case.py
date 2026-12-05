@@ -23,6 +23,12 @@ from tests.engine.test_fem_reduced import AXIS, DENSITY, SEATS, SOUND_SPEED, SOU
 ROOM = Room(2.4, 1.8, 2.4)
 # 終點正式 numpy 路徑需避開反射的浮點邊界；搜尋控制保留原房殼與原判準。
 ENDPOINT_ROOM = Room(2.5, 2., 2.)
+# 只給 slow_material_gradient_allowed_cli 用的情境房（#1468）。那支要三件事同時成立：①窗 20 ms 下 14 對（主位＋六個周圍點
+# × 兩支）反射補算都證明完整——正式補算量過，離窗最少 0.406 ms；②方案自己建的替身過固定材料留出核對（產品預設停止殘差）；
+# ③第 0 輪天花板換那片構造型固定材料被接受——重調後 2.189 對原樣 2.263，改善 0.0748，門檻 0.05。終點房 2.5×2×2.0 在③
+# 不成立（天花板候選重調後反而差 0.48，差在低頻那幾類），2.5×2.5×1.5 則快速評分第一名是 x0 換地毯、天花板輪不到。
+# 證據：工作區 1468-early-window-20ms 底下的 allowed-cand2.log 與 rec 目錄的 allowed_room30x20x16_ledger.txt（repo 外）。
+ALLOWED_CLI_ROOM = Room(3., 2., 1.6)
 ENDPOINT_MODULES = frozenset(('test_material_gradient_endpoint_cli', 'test_gradient_endpoint_range_migration',
     'test_material_gradient_fixed_surface_cli', 'test_material_gradient_mount', 'test_material_gradient_templates_cli',
     'test_six_search_review_fixes', 'slow_material_gradient_endpoint_cli', 'slow_gradient_endpoint_range_migration',
