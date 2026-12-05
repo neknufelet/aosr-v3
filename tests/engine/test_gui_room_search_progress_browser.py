@@ -5,9 +5,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Locator, expect
 
+from tests.engine._input_page_steps import put_room_directly
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
 from tests.engine.test_gui_room_search_late_browser import _job, _row
@@ -19,6 +21,14 @@ def _searching(*, finished: int, remaining_s: int | None, elapsed_s: int) -> Rec
     best = _row(9, 7.4)["placed"]
     return {"rooms": [], "asked": finished + 2, "budget": 150, "finished": finished, "remaining_s": remaining_s,
             "elapsed_s": elapsed_s, "best": best, "best_trial": 9, "refine": None}
+
+
+def _finished(*rows: Record) -> Record:
+    return {"rooms": list(rows), "asked": 150, "budget": 150, "finished": 150, "remaining_s": 0, "elapsed_s": 0, "refine": None}
+
+
+def _pressed(buttons: Locator) -> list[str | None]:
+    return [buttons.nth(index).get_attribute("aria-pressed") for index in range(buttons.count())]
 
 
 def test_searching_shows_a_bar_time_left_and_draws_the_current_best_room(browser: Browser, tmp_path: Path) -> None:
@@ -50,14 +60,19 @@ def test_searching_shows_a_bar_time_left_and_draws_the_current_best_room(browser
             "refine": {"done": 2, "total": 7}}
         page.clock.run_for(5100)
         expect(line).to_have_text("細算 2／7 間 · 跑了 7 小時 5 分")
-        # 搜完：平面、側面與頂列換回表單那一間（家具照樣在平面圖上拖），點選的那一間只換 3D，圖上方照實寫。
+        # 搜完：清單點哪一間，3D、平面、側面與頂列都換成那一間（老闆 12-05：切換前 5 間平面、側面不動就看不出差別）。
         replies["/api/search-jobs"] = {"jobs": [_job("j1")]}
-        replies["/api/search-jobs/j1/rooms"] = {"rooms": [_row(9, 7.4, curves=2)], "asked": 150, "budget": 150,
-                                                "finished": 150, "remaining_s": 0, "elapsed_s": 0, "refine": None}
+        replies["/api/search-jobs/j1/rooms"] = {"rooms": [_row(9, 7.4, curves=2), _row(4, 6.6, curves=2)], "asked": 150,
+                                                "budget": 150, "finished": 150, "remaining_s": 0, "elapsed_s": 0, "refine": None}
         page.clock.run_for(5100)
-        expect(page.locator("#room-search-shown")).to_have_text("3D 圖是搜出來的第 1 間：7.4 × 6 × 3.2 m")
-        expect(page.locator("#top-room-size")).to_have_text("7 × 6 × 3.2 m")
-        assert page.evaluate("window.searchShownPlan()") is None
+        expect(page.locator("#room-search-shown")).to_have_text("圖上是搜出來的第 1 間：7.4 × 6 × 3.2 m")
+        expect(page.locator("#top-room-size")).to_have_text("搜出來的第 1 間 7.4 × 6 × 3.2 m")
+        page.wait_for_function("window.searchShownPlan?.()?.room?.Lx === 7.4")
+        page.locator("#room-search-list button").nth(1).click()
+        expect(page.locator("#room-search-shown")).to_have_text("圖上是搜出來的第 2 間：6.6 × 6 × 3.2 m")
+        expect(page.locator("#top-room-size")).to_have_text("搜出來的第 2 間 6.6 × 6 × 3.2 m")
+        page.wait_for_function("window.searchShownPlan?.()?.room?.Lx === 6.6")
+        assert page.evaluate("JSON.parse(document.getElementById('plan-xy').dataset.map).scale") > 0
         assert watched.page_errors == []
 
 
@@ -73,4 +88,57 @@ def test_no_time_left_before_the_first_trial_comes_back(browser: Browser, tmp_pa
         page.goto(base)
         _opened(page, ROOM)
         expect(page.locator("#room-search-eta")).to_have_text("已算 0／150 題 · 跑了 不到 1 分")
+        assert watched.page_errors == []
+
+
+def test_after_the_search_the_drawings_follow_the_clicked_room_until_the_room_is_edited(browser: Browser, tmp_path: Path) -> None:
+    """搜完：點哪一間平面就照那一間重排；讀不回的那一間不留上一間的圖；自己改了房間尺寸，圖與頂列回到表單那一間
+    （審查 #1680：不然搜完之後 01 怎麼改，平面、側面都卡在搜出來的那一間）。"""
+    data = tmp_path / "data"
+    _write(data, _room(ROOM))
+    broken: Record = {"trial": 3, "problem": "壞了"}
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]},
+                                  "/api/search-jobs/j1/rooms": _finished(_row(9, 7.4, curves=2), _row(4, 6.6, curves=2), broken)}
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        _answer(page, base, replies, {})
+        page.goto(base)
+        _opened(page, ROOM)
+        shown, top, buttons = page.locator("#room-search-shown"), page.locator("#top-room-size"), page.locator("#room-search-list button")
+        page.wait_for_function("window.searchShownPlan?.()?.room?.Lx === 7.4")
+        first = page.evaluate("document.getElementById('plan-xy').dataset.map")
+        buttons.nth(1).click()
+        page.wait_for_function("map => document.getElementById('plan-xy').dataset.map !== map", arg=first)  # 平面真的重畫了
+        buttons.nth(2).click()
+        expect(shown).to_be_hidden()
+        expect(top).to_have_text("7 × 6 × 3.2 m")
+        assert page.evaluate("window.searchShownPlan()") is None
+        buttons.nth(0).click()
+        expect(shown).to_have_text("圖上是搜出來的第 1 間：7.4 × 6 × 3.2 m")
+        put_room_directly(page, "Lx", "6.8", leave=True)  # 範圍改定時房間夾進去走的同一條路
+        expect(shown).to_be_hidden()
+        expect(top).to_have_text("6.8 × 6 × 3.2 m")
+        assert page.evaluate("window.searchShownPlan()") is None
+        assert _pressed(buttons) == ["false", "false", "false"]
+        expect(page.locator("#to-step-02")).to_have_text("下一步")  # 不然按下去會把剛改的蓋回第 1 間
+        expect(page.locator("#room-search-pick")).to_have_text("")
+        assert watched.page_errors == []
+
+
+def test_coming_back_after_using_a_room_shows_that_room_not_the_first(browser: Browser, tmp_path: Path) -> None:
+    """用了第 2 間、存好再回 01：清單選在第 2 間（表單現在就是那一間），不是又跳回第 1 間、圖與表單對不上。"""
+    data = tmp_path / "data"
+    document = _room(ROOM)
+    cast(Record, document["scene"])["room_m"] = {"Lx": 6.6, "Ly": 6.0, "Lz": 3.2}
+    _write(data, document)
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]},
+                                  "/api/search-jobs/j1/rooms": _finished(_row(9, 7.4, curves=2), _row(4, 6.6, curves=2))}
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        _answer(page, base, replies, {})
+        page.goto(base)
+        _opened(page, ROOM)
+        expect(page.locator("#room-search-shown")).to_have_text("圖上是搜出來的第 2 間：6.6 × 6 × 3.2 m")
+        assert _pressed(page.locator("#room-search-list button")) == ["false", "true"]
+        expect(page.locator("#to-step-02")).to_have_text("用第 2 間，下一步")
         assert watched.page_errors == []
