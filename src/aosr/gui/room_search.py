@@ -312,7 +312,23 @@ def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
             span = room_range.get(edge)
             low[edge] = float(span["low"]) if isinstance(span, dict) else float(getattr(room, edge))
         caps = _plan_caps(scheme, plan_range, low[depth], low[width], library, settings)
+        if not any(isinstance(room_range.get(edge), dict) for edge in EDGES) and not _plan_varies(scheme, plan_range):
+            # 長寬高全固定、切角只給了一條腿而另一條腿最多是 0：引擎每題都當沒切，等於搜同一間房（sol 複查）。
+            raise RoomSearchRefused("切角範圍搜不出不同的房間：角要兩條腿都能大於 0 才會切，請把另一條腿也給範圍或固定值")
     return response, caps
+
+
+def _plan_varies(scheme: Scheme, plan_range: dict[str, object]) -> bool:
+    """六格裡至少一格的範圍真的會改變房型：側牆內推有範圍，或角的一條腿有範圍、另一條腿最多大於 0。"""
+    fixed = _fixed_plan(scheme)
+    for key in ("side_front_inset_m", "side_back_inset_m", *_CORNER_PARTNER):
+        low, high, ranged = _plan_ends(plan_range.get(key), fixed[key])
+        if not ranged or high <= low:
+            continue
+        partner = _CORNER_PARTNER.get(key)
+        if partner is None or _plan_ends(plan_range.get(partner), fixed[partner])[1] > 0.0:
+            return True
+    return False
 
 
 def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) -> dict[str, object]:

@@ -670,3 +670,25 @@ def test_room_search_with_a_side_door_launches_with_the_shrunk_plan(tmp_path: Pa
     snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
     assert any(zone.get("id") == "door" for zone in snapshot["scene"]["surface_zones_by_wall"]["y0"])
     assert len(launcher.launched) == 1
+
+
+def test_a_cut_range_that_never_cuts_is_refused(tmp_path: Path) -> None:
+    """長寬高全固定、原方案沒有平面，只給前角沿側牆 0.4～1.0（沿前牆是 0）：每題都沒切、搜同一間房，開跑前白話拒收（sol 複查）。"""
+    with pytest.raises(RoomSearchRefused, match="切角範圍搜不出不同的房間"):
+        room_search_settings(ready_project(), {"room_range": {
+            "plan": {"front_corner_side_m": {"low": 0.4, "high": 1.0}}}}, today=DAY)
+
+
+def test_room_search_with_a_side_door_shrinks_both_cut_ranges_and_launches(tmp_path: Path) -> None:
+    """帶門、長寬高全固定、前後角沿側牆各 0.4～3：經 room_search 兩格都縮到 2.55、寫進設定、快照留門、開跑一次（sol 複查）。"""
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher, _cut_room_with_a_side_door(tmp_path))
+    view = jobs.room_search(NAME, {"room_range": {"plan": _cut_plan_range()}})
+    assert view["plan_caps"] == {"front_corner_side_m": pytest.approx(2.55), "back_corner_side_m": pytest.approx(2.55)}
+    saved = json.loads((jobs.root / str(view["job_id"]) / "settings.json").read_text(encoding="utf-8"))
+    plan = saved["layout"]["room_range"]["plan"]
+    for key in ("front_corner_side_m", "back_corner_side_m"):
+        assert plan[key] == {"low": 0.4, "high": pytest.approx(2.55)}
+    snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
+    assert any(zone.get("id") == "door" for zone in snapshot["scene"]["surface_zones_by_wall"]["y0"])
+    assert len(launcher.launched) == 1
