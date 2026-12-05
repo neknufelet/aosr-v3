@@ -448,8 +448,8 @@ function fallBackWithoutBuild() {
     first.tab = "overview";
     first.wantBuild = !first.zones;
     if (first.zones) remember(TAB_KEY, first.tab);
-  } else {
-    if (first.wantBuild && first.zones) remember(TAB_KEY, first.tab);
+  } else if (first.zones) {  // 附表還沒到就不下結論：結果重畫幾次都還記得要回施工
+    if (first.wantBuild) remember(TAB_KEY, first.tab);
     first.wantBuild = false;
   }
 }
@@ -492,6 +492,18 @@ function drawFlatViews() {
   if (!first.view?.plan?.views || !["plan", "side"].includes(first.view3)) return;
   window.drawPlan(first.view.plan, {planXY: "result-view-plan", planXZ: "result-view-side",
     detail: byId("result-view-detail"), legend: byId("result-view-legend")});
+  // 大圖只是看的：plan.js 給圖上的點 tabindex（明細那兩張可以點來看說明），這裡的說明欄是藏著的，所以拿掉。
+  for (const node of document.querySelectorAll(".rs-flat [tabindex]")) node.removeAttribute("tabindex");
+}
+// 左欄寬度變了（拉視窗、窄版換成一欄）：照新的大小重畫看得到的那張，字不跟著畫框放大縮小。
+if (typeof ResizeObserver !== "undefined") {
+  let flatWidth = 0;
+  const column = document.querySelector(".rs-roomcol");
+  if (column) new ResizeObserver(() => {
+    if (column.clientWidth === flatWidth) return;
+    flatWidth = column.clientWidth;
+    drawFlatViews();
+  }).observe(column);
 }
 function showView(view) {
   first.view3 = view;

@@ -168,3 +168,46 @@ def test_a_late_result_still_draws_the_remembered_plan(
             assert errors == []
         finally:
             page.close()
+
+
+def test_a_flat_view_is_redrawn_at_normal_text_size_after_the_window_grows(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """手機寬開平面圖、再把視窗拉成桌機寬：照新的大小重畫，字不跟著畫框一起放大。"""
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page: Page = browser.new_page(viewport={"width": 360, "height": 700})
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            page.locator('#room-views [data-view="plan"]').click()
+            expect(page.locator("#result-view-plan g[data-keys]").first).to_be_visible()
+            page.set_viewport_size({"width": 1440, "height": 1000})
+            page.wait_for_function(
+                "() => [...document.querySelectorAll('#result-view-plan text')]"
+                ".every(node => node.getBoundingClientRect().height < 30)")
+            _assert_text_fits(page, "#result-view-plan text")
+            assert errors == []
+        finally:
+            page.close()
+
+
+def test_the_big_flat_view_is_only_a_picture(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """左邊大圖的平面、側面只是看的：圖上的點不能用 Tab 停、也按不到（說明寫進的地方是藏著的）。"""
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page: Page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            for view in ("plan", "side"):
+                page.locator(f'#room-views [data-view="{view}"]').click()
+                drawing = page.locator(f"#result-view-{view}")
+                expect(drawing.locator("g[data-keys]").first).to_be_visible()
+                expect(drawing.locator("[tabindex]")).to_have_count(0)
+                assert drawing.evaluate("node => getComputedStyle(node).pointerEvents") == "none"
+            assert errors == []
+        finally:
+            page.close()

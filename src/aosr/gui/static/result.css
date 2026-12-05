@@ -191,4 +191,4 @@ td[data-verdict="within_range"]{color:var(--good)}
 @media (max-width:1000px){.rs-cols{grid-template-columns:1fr}.rs-page #content .rs-cols>.rs-first{order:-1;border-left:0;border-bottom:1px solid var(--line)}}
 .rs-viewrow{margin:0 0 10px}
 .rs-left .rs-flat{display:block;width:100%;height:auto;max-height:max(320px,calc(100vh - 22rem))}
-.app .rs-left .rs-flat{background:none;border:0}
+.app .rs-left .rs-flat{background:none;border:0;pointer-events:none}   /* 大圖的平面、側面只是看的 */
