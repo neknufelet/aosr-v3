@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import pytest
 
+from aosr.geometry.shoebox import Room
 from aosr.physics.report_plan import PlanCornerMaterial
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.reporting.stage_one_walls import own_walls_key, refit_walls
+from aosr.search.layout import project_in
 from tests.engine.test_stage_one_own_walls import BASE, _door_material, _with_openings
 
 NO = {"along_end_m": 0.0, "along_side_m": 0.0}
@@ -37,7 +39,8 @@ def _with_plan(snapshot: Scheme, plan: RoomPlan) -> Scheme:
 
 
 def _refit(snapshot: Scheme, plan: RoomPlan) -> tuple[Scheme, float]:
-    return refit_walls(_with_plan(snapshot, plan), snapshot)
+    """搜房型那一題：候選平面換了形狀（plan_searched）。"""
+    return refit_walls(_with_plan(snapshot, plan), snapshot, plan_searched=True)
 
 
 def test_back_corner_pushes_the_door_forward() -> None:
@@ -96,6 +99,25 @@ def test_new_slanted_wall_takes_the_side_wall_material() -> None:
 def test_rectangle_path_is_unchanged() -> None:
     snapshot = _with_openings([("door", (4.5, 5.4), (0.0, 2.1))])
     assert snapshot.scene.plan is None  # 沒有平面＝長方形
-    moved, short = refit_walls(snapshot, snapshot)
+    for searched in (False, True):
+        moved, short = refit_walls(snapshot, snapshot, plan_searched=searched)
+        assert short == 0.0
+        assert moved.model_dump(mode="json") == snapshot.model_dump(mode="json")
+
+
+def test_fixed_cut_room_keeps_the_users_own_slanted_wall_material() -> None:
+    """形狀沒搜（固定切角房，只搜長寬高）：使用者自己給的斜牆材質每一題都留著，門窗照樣挪進剩下的直牆；
+    同一份換成搜房型那一題（plan_searched）才改成側牆的初始材質，跟其他候選在同一張比較表（切角那條線 12-05 對單核查）。"""
+    own = PlanCornerMaterial.model_validate({"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}})
+    corner = {"along_end_m": 0.8, "along_side_m": 0.8}
+    plan = RoomPlan.model_validate(_plan(back=corner).model_dump(mode="json") | {"corner_materials": {"back_left": own.model_dump(mode="json")}})
+    snapshot = _with_plan(_with_openings([("door", (4.5, 5.4), (0.0, 2.1))]), plan)
+    room = snapshot.scene.room_m
+    longer = project_in(snapshot, Room(Lx=room.Lx + 0.5, Ly=room.Ly, Lz=room.Lz))  # 只搜長寬高：平面照抄
+    kept, short = refit_walls(longer, snapshot, plan_searched=False)
     assert short == 0.0
-    assert moved.model_dump(mode="json") == snapshot.model_dump(mode="json")
+    assert kept.scene.plan is not None and kept.scene.plan.corner_materials == {"back_left": own}
+    Scheme.model_validate(kept.model_dump(mode="json"))  # 整份驗（帶切角平面）
+    searched, _ = refit_walls(longer, snapshot, plan_searched=True)
+    assert searched.scene.plan is not None
+    assert searched.scene.plan.corner_materials == {"back_left": PlanCornerMaterial(material=BASE)}

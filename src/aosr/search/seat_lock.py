@@ -232,6 +232,7 @@ def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: boo
             if not openings or not fills:
                 continue
             try:
+                # 補滿材料已經過方案驗證，PlanCornerMaterial 唯一會拒的是實測表（含貼在實測原牆上的構造）。
                 PlanCornerMaterial(material=fills[0].material, scattering=fills[0].scattering)
             except (ValidationError, ValueError):
                 problems.append(SchemeProblem("scene.surface_zones_by_wall",

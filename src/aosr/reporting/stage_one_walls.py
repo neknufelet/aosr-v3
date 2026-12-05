@@ -155,12 +155,14 @@ def _refit_wall(wall: str, rectangles: Sequence[RectangleZone], width: float, he
     return (*moved, *added), 0.0
 
 
-def refit_walls(project: Scheme, original: Scheme) -> tuple[Scheme, float]:
+def refit_walls(project: Scheme, original: Scheme, *, plan_searched: bool) -> tuple[Scheme, float]:
     """房間尺寸換過之後（``layout.project_in`` 交回、還沒驗的那一份）把每面分了區的牆照新尺寸重排；尺寸沒變的面原樣。
 
     舊尺寸取那一面分區的外緣（分區一定蓋滿整面）。門窗大小一律不變：放不下就交回放不下的量（各面相加，公尺），
     那一題由搜尋記成不合法（門窗縮了就不是同一間房）。回傳的方案同樣還沒驗，交給 ``layout.to_scheme`` 整份驗。
     ``original`` 是使用者原來那一間：不規則房裡原房本來就被平面裁掉的那一截不算放不下，只算比原房多裁的。
+    ``plan_searched``：這一場有搜房型（切角、內推）。有搜才把斜牆材質改成那一側側牆的初始材質（每一題同一套規則、
+    同一張比較表）；形狀固定的切角房保留使用者自己給的斜牆材質，門窗照樣挪進剩下的直牆。
     """
     zones = project.scene.surface_zones_by_wall
     if not zones:
@@ -181,7 +183,7 @@ def refit_walls(project: Scheme, original: Scheme) -> tuple[Scheme, float]:
         scene = project.scene.model_copy(update={"surface_zones_by_wall": {**zones, **changed}})
         project = project.model_copy(update={"scene": scene})
     if project.scene.plan is not None:
-        project, cut_short = _refit_plan(project)
+        project, cut_short = _refit_plan(project, original, rewrite_corners=plan_searched)
         short += cut_short
     if short == 0.0 and project.scene.plan is not None:
         before = {key: cut for key, (cut, _) in _cut_by_plan(original).items()} if original.scene.plan is not None else {}
@@ -249,13 +251,15 @@ def _corner_materials(project: Scheme, zones: Mapping[str, Sequence[object]]) ->
         try:
             found[edge.wall] = PlanCornerMaterial(material=material, scattering=scattering)
         except (ValidationError, ValueError):
+            # 補滿材料已經過方案驗證，PlanCornerMaterial 唯一會拒的是實測表（斜牆不收）；那種由 seat_lock 建目錄前擋。
             continue
     return found
 
 
-def _refit_plan(project: Scheme) -> tuple[Scheme, float]:
+def _refit_plan(project: Scheme, original: Scheme, *, rewrite_corners: bool) -> tuple[Scheme, float]:
     """平面切角那一題：把四面直牆上的門窗照原大小挪進「剩下的直牆」，空出來的地方補回那一面的初始材質；
-    斜牆一律照它那一側側牆的初始材質（重寫 ``corner_materials``，專案原本給的斜牆材質不帶進來）。
+    ``rewrite_corners``（有搜房型）時斜牆一律照它那一側側牆的初始材質（重寫 ``corner_materials``，專案原本給的斜牆材質不帶進來）；
+    形狀固定時保留專案自己的 ``corner_materials``。
 
     有牆太短（``_straight_spans`` 回 None）就整題跳過，交給硬限制；門窗放不下回放不下的量（各面相加，公尺），
     那一題由搜尋記成不合法。回傳的方案同樣還沒驗，交給 ``layout.to_scheme`` 整份驗。"""
@@ -266,12 +270,15 @@ def _refit_plan(project: Scheme) -> tuple[Scheme, float]:
     if spans is None:
         return project, 0.0
     zones = scene.surface_zones_by_wall or {}
+    already_cut = _already_cut_walls(original)
     plan_changed: dict[str, tuple[RectangleZone, ...]] = {}
     short = 0.0
     for wall, (low, high) in spans.items():
         rectangles = [zone for zone in zones.get(wall, ()) if isinstance(zone, RectangleZone)]
         openings = [zone for zone in rectangles if not is_fill_id(zone.id)]
-        if not openings:
+        if not openings or wall in already_cut:
+            # 原房本來就有分區超出剩下的直牆（被平面裁掉一截、或整面寬的腰板）：這面不挪，
+            # 交給 _cut_by_plan 只算比原房多裁的（逐塊審主線第六步 Astra 6b-02）。
             continue
         us = [zone.u_m for zone in openings]
         missing = _fit_between(us, [zone.v_m for zone in openings], low, high)
@@ -293,12 +300,30 @@ def _refit_plan(project: Scheme) -> tuple[Scheme, float]:
                       for box in filled.zones if box.id in filled.filled_ids)
         plan_changed[wall] = (*moved, *added)
     merged = {**zones, **plan_changed}
-    corners = _corner_materials(project, merged)
-    new_plan = plan.model_copy(update={"corner_materials": corners or None})
-    update: dict[str, object] = {"plan": new_plan}
+    update: dict[str, object] = {}
+    if rewrite_corners:
+        corners = _corner_materials(project, merged)
+        update["plan"] = plan.model_copy(update={"corner_materials": corners or None})
     if plan_changed:
         update["surface_zones_by_wall"] = merged
     return project.model_copy(update={"scene": scene.model_copy(update=update)}), short
+
+
+def _already_cut_walls(original: Scheme) -> set[str]:
+    """原房（使用者那一間）就有門窗或分區超出剩下直牆的那幾面；原房沒有平面＝每面整面都是直牆，一面也沒有。"""
+    if original.scene.plan is None:
+        return set()
+    spans = _straight_spans(original)
+    if spans is None:
+        return set()
+    zones = original.scene.surface_zones_by_wall or {}
+    return {wall for wall, (low, high) in spans.items()
+            if any(zone.u_m[0] < low - _SPAN_TOLERANCE_M or zone.u_m[1] > high + _SPAN_TOLERANCE_M
+                   for zone in zones.get(wall, ()) if isinstance(zone, RectangleZone) and not is_fill_id(zone.id))}
+
+
+# 判「原房門窗超出直牆」的浮點餘量（公尺）：平面框轉房間座標的捨入，遠小於任何門窗。
+_SPAN_TOLERANCE_M = 1e-9
 
 
 def _fit_between(spans: list[tuple[float, float]], others: Sequence[tuple[float, float]], low: float,
