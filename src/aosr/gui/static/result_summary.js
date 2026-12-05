@@ -227,7 +227,8 @@ const sameAxis = (a, b) => a.length === b.length && a.every((value, at) => value
 const TICKS = [20, 30, 40, 50, 60, 80, 100, 150, 200, 300, 500, 1000, 2000, 5000, 10000, 20000];
 const tickText = (value) => value == null ? "" : value >= 1000 ? `${value / 1000}k` : String(value);
 // 圖寬跟著它那一格：建立時量一次，之後視窗縮放（左圖右欄下左邊變窄）再照格子寬重畫，不跨進右欄。
-const chartWidth = (box) => Math.max(320, Math.min(box.clientWidth || 760, 900));
+// 沒有下限：手機上格子比 320 px 窄時圖也跟著窄，不撐出格子；量不到寬（藏起來）先用 760，顯示後再重算。
+const chartWidth = (box) => Math.min(box.clientWidth || 760, 900);
 if (typeof ResizeObserver !== "undefined") {
   const pane = document.getElementById("rs-pane");
   if (pane) new ResizeObserver(() => {

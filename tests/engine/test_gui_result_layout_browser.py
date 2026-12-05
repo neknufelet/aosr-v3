@@ -65,6 +65,11 @@ def test_a_narrow_screen_puts_the_right_column_on_top_in_one_column(
             assert abs(right["width"] - cols["width"]) <= 1
             assert right["y"] + right["height"] <= room["y"]
             assert room["height"] >= 300
+
+            page.set_viewport_size({"width": 360, "height": 700})
+            page.wait_for_function(
+                "() => document.querySelector('#summary-chart .uplot').getBoundingClientRect().right"
+                " <= document.querySelector('#summary-chart').getBoundingClientRect().right + 1")
         finally:
             page.close()
 
