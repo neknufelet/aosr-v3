@@ -26,7 +26,7 @@ from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ, FEM_LANE_
 from aosr.config.paths import config_path
 from aosr.config.product_air import product_air_environment
 from aosr.config.room_shell_import import load_room_shell_import_settings
-from aosr.geometry.rhino_room import read_rhino_room
+from aosr.geometry.room_files import read_room_file
 from aosr.geometry.room_shell import MAIN_SEAT, check_room_shell
 from aosr.geometry.room_shell_mesh import ShellMesh, generate_room_shell_mesh
 from aosr.materials.library import LibraryEntry, preview_material
@@ -69,7 +69,7 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
     started = time.monotonic()
     air, _ = product_air_environment()  # 自訂房間沒有場景，用產品標準空氣（跟材料頁同一支）
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
-    room = read_rhino_room(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
+    room = read_room_file(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     report = check_room_shell(room, settings)
     if not report.ok:
         raise ValueError("模型沒過匯入檢查：" + "；".join(p.text for p in report.problems if p.blocking))
