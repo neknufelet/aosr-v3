@@ -173,3 +173,24 @@ def test_area_seat_must_be_chosen_or_explained(tmp_path: Path, monkeypatch: pyte
         StageOneSelection.model_validate(document | {"area_control_min_difference": None})
     with pytest.raises(ValueError, match="不開面積對照"):
         StageOneSelection.model_validate(document | {"area_control_max_spread": None, "area_control_min_difference": None})
+
+
+def test_strongest_peak_index_pointing_at_a_dip_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """最強峰索引指到谷值時要拒收，不把負十二 dB 當成最強峰。"""
+    from aosr.scoring.contract_base import Feature
+    from aosr.search.stage_one_selection_contract import big_peak
+
+    store = pool(tmp_path, monkeypatch, [(0, 1., 8., .5)])
+    result = load_stage_one_result(store.candidate_path(0))
+    speakers = []
+    for speaker in result.evaluation.speakers:
+        assert speaker.payload is not None
+        payload = speaker.payload.model_copy(update={
+            "features": (Feature(kind="peak", center_frequency_hz=50., depth_db=8., width_octave=.2, flags=()),
+                         Feature(kind="dip", center_frequency_hz=90., depth_db=-12., width_octave=.2, flags=())),
+            "strongest_peak_index": 1, "deepest_dip_index": 1})
+        speakers.append(speaker.model_copy(update={"payload": payload}))
+    broken = result.model_copy(update={"evaluation": result.evaluation.model_copy(
+        update={"speakers": tuple(speakers)})})
+    with pytest.raises(ValueError, match="谷"):
+        big_peak(broken)
