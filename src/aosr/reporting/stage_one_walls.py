@@ -13,16 +13,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
+from aosr.geometry.plan_walls import BACK, CORNERS, FRONT, LEFT, RIGHT
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 from aosr.geometry.plan_zones import plan_wall_of, zone_of
+from aosr.physics.report_plan import PlanCornerMaterial, plan_limits
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.three_lane_report_plan import PlanRoom
 from aosr.physics.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
 from aosr.reporting.scheme import Scheme
+from pydantic import ValidationError
 
 OWN_WALLS_TEXT = "在這個牆面假設下：各面用這間房自己的初始材質與門窗"
 OWN_WALLS_PREFIX = "own-walls:"
@@ -177,6 +180,9 @@ def refit_walls(project: Scheme, original: Scheme) -> tuple[Scheme, float]:
     if changed:
         scene = project.scene.model_copy(update={"surface_zones_by_wall": {**zones, **changed}})
         project = project.model_copy(update={"scene": scene})
+    if project.scene.plan is not None:
+        project, cut_short = _refit_plan(project)
+        short += cut_short
     if short == 0.0 and project.scene.plan is not None:
         before = {key: cut for key, (cut, _) in _cut_by_plan(original).items()} if original.scene.plan is not None else {}
         extra = ((cut - before.get(key, 0.0), width) for key, (cut, width) in _cut_by_plan(project).items())
@@ -218,3 +224,127 @@ def _cut_by_plan(project: Scheme) -> dict[tuple[str, str], tuple[float, float]]:
 
 # 三角化面積加總的捨入（相對門窗寬）：比原房多裁不到這個比例的當沒有多裁。
 _CUT_TOLERANCE = 1e-9
+
+
+def _corner_materials(project: Scheme, zones: Mapping[str, Sequence[object]]) -> dict[str, PlanCornerMaterial]:
+    """切到的角：那一側側牆有分區（門窗）就寫側牆補滿區的初始材質；沒分區的側牆不寫（引擎照側牆那一格）。
+
+    側牆補滿區是實測表材料時，``PlanCornerMaterial`` 會拒：不寫也不丟，那種方案由 H3 在建目錄前擋。
+    專案原本給的斜牆材質不帶進候選（重寫 ``corner_materials``）。"""
+    scene = project.scene
+    plan = scene.plan
+    assert plan is not None
+    room = scene.room_m
+    limits = plan_limits()
+    frame = plan.frame(room)
+    found: dict[str, PlanCornerMaterial] = {}
+    for edge in plan.plan_walls(room).edges(limits):
+        if edge.wall not in CORNERS:
+            continue
+        box = frame.box_wall(edge.wall)
+        fills = [zone for zone in zones.get(box, ()) if isinstance(zone, RectangleZone) and is_fill_id(zone.id)]
+        if not fills:
+            continue
+        material, scattering = _base(box, fills)
+        try:
+            found[edge.wall] = PlanCornerMaterial(material=material, scattering=scattering)
+        except (ValidationError, ValueError):
+            continue
+    return found
+
+
+def _refit_plan(project: Scheme) -> tuple[Scheme, float]:
+    """平面切角那一題：把四面直牆上的門窗照原大小挪進「剩下的直牆」，空出來的地方補回那一面的初始材質；
+    斜牆一律照它那一側側牆的初始材質（重寫 ``corner_materials``，專案原本給的斜牆材質不帶進來）。
+
+    有牆太短（``_straight_spans`` 回 None）就整題跳過，交給硬限制；門窗放不下回放不下的量（各面相加，公尺），
+    那一題由搜尋記成不合法。回傳的方案同樣還沒驗，交給 ``layout.to_scheme`` 整份驗。"""
+    scene = project.scene
+    plan = scene.plan
+    assert plan is not None
+    spans = _straight_spans(project)
+    if spans is None:
+        return project, 0.0
+    zones = scene.surface_zones_by_wall or {}
+    plan_changed: dict[str, tuple[RectangleZone, ...]] = {}
+    short = 0.0
+    for wall, (low, high) in spans.items():
+        rectangles = [zone for zone in zones.get(wall, ()) if isinstance(zone, RectangleZone)]
+        openings = [zone for zone in rectangles if not is_fill_id(zone.id)]
+        if not openings:
+            continue
+        us = [zone.u_m for zone in openings]
+        missing = _fit_between(us, [zone.v_m for zone in openings], low, high)
+        if missing > 0:
+            short += missing
+            continue
+        if us == [zone.u_m for zone in openings]:
+            continue
+        width, height = wall_size_m(scene.room_m, wall)
+        us = _snapped(us, width)
+        material, scattering = _base(wall, [zone for zone in rectangles if is_fill_id(zone.id)])
+        placed = [Box(zone.id, u, zone.v_m) for zone, u in zip(openings, us, strict=True)]
+        filled = fill_wall(wall, width, height, placed, min_side_m=SNAP_M)
+        if filled.problems:
+            raise ValueError(f"牆面 {wall} 的門窗挪不進剩下的直牆：{'；'.join(filled.problems)}")
+        moved = tuple(zone.model_copy(update={"u_m": box.u_m}) for zone, box in zip(openings, placed, strict=True))
+        added = tuple(RectangleZone(area="rectangle", id=box.id, u_m=box.u_m, v_m=box.v_m,
+                                    material=material, scattering=scattering)
+                      for box in filled.zones if box.id in filled.filled_ids)
+        plan_changed[wall] = (*moved, *added)
+    merged = {**zones, **plan_changed}
+    corners = _corner_materials(project, merged)
+    new_plan = plan.model_copy(update={"corner_materials": corners or None})
+    update: dict[str, object] = {"plan": new_plan}
+    if plan_changed:
+        update["surface_zones_by_wall"] = merged
+    return project.model_copy(update={"scene": scene.model_copy(update=update)}), short
+
+
+def _fit_between(spans: list[tuple[float, float]], others: Sequence[tuple[float, float]], low: float,
+                 high: float) -> float:
+    """門窗照原大小放進 [low, high]（就地改 ``spans``），回放不下的量（公尺；0＝放得下）。
+
+    沒超出的不動；先從遠端往回推（超出遠端的往回推，推到另一個方向有重疊、排在它後面的門窗就一起推），再從近端往前推
+    （同理一起推）；兩趟之後還超出遠端的量就是放不下的量（門窗縮了就不是同一間房）。"""
+    done: list[int] = []
+    for index in sorted(range(len(spans)), key=lambda item: spans[item][1], reverse=True):
+        lo, hi = spans[index]
+        limit = min([high, *(spans[other][0] for other in done if _overlap(others[index], others[other]))])
+        if hi > limit:
+            spans[index] = (limit - (hi - lo), limit)
+        done.append(index)
+    done = []
+    for index in sorted(range(len(spans)), key=lambda item: spans[item][0]):
+        lo, hi = spans[index]
+        limit = max([low, *(spans[other][1] for other in done if _overlap(others[index], others[other]))])
+        if lo < limit:
+            spans[index] = (limit, limit + (hi - lo))
+        done.append(index)
+    return max(0.0, max((hi for _, hi in spans), default=high) - high)
+
+
+# ── 搜推牆切角（老闆 12-04「放了就算，切角避開門窗」）：門窗照原大小挪進剩下的直牆，新斜牆照旁邊側牆的初始材質。──
+
+_STRAIGHT = (FRONT, BACK, LEFT, RIGHT)
+
+
+def _straight_spans(project: Scheme) -> dict[str, tuple[float, float]] | None:
+    """四面直牆「剩下的直牆」在外框那一軸的 [low, high]（房間座標，跟分區的 u 同一軸）；有牆太短回 None，交給硬限制。"""
+    scene = project.scene
+    plan = scene.plan
+    assert plan is not None
+    room = scene.room_m
+    walls = plan.plan_walls(room)
+    limits = plan_limits()
+    if walls.shortfalls(limits):
+        return None
+    frame = plan.frame(room)
+    spans: dict[str, tuple[float, float]] = {}
+    for edge in walls.edges(limits):
+        if edge.wall in _STRAIGHT:
+            box = frame.box_wall(edge.wall)
+            axis = 1 if box in ("x0", "xL") else 0
+            start, end = frame.to_room(edge.start)[axis], frame.to_room(edge.end)[axis]
+            spans[box] = (min(start, end), max(start, end))
+    return spans

@@ -1,0 +1,104 @@
+"""搜推牆切角時門窗沿剩下的直牆挪、新斜牆照側牆初始材質（老闆 12-04，KKT 12-04／12-05）。
+
+答案照 6×4×3、前牆 x0、左側牆 y0（門窗的 u 沿 x）、右側牆 yL 手算；左右對稱，右側牆也被切但沒有門。
+整份驗用 ``Scheme.model_validate``，不拿受測那一支的中間值。
+"""
+from __future__ import annotations
+
+import pytest
+
+from aosr.physics.report_plan import PlanCornerMaterial
+from aosr.physics.report_surfaces import RectangleZone
+from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.reporting.stage_one_walls import own_walls_key, refit_walls
+from tests.engine.test_stage_one_own_walls import BASE, _door_material, _with_openings
+
+NO = {"along_end_m": 0.0, "along_side_m": 0.0}
+
+
+def _plan(*, side: tuple[float, float] = (0.0, 0.0), front: dict[str, float] = NO,
+          back: dict[str, float] = NO) -> RoomPlan:
+    """前牆 x0：左側牆 y0（u 沿 x，0 在前牆）、右側牆 yL；左右對稱。"""
+    inset = {"front_inset_m": side[0], "back_inset_m": side[1]}
+    return RoomPlan.model_validate({"front_wall": "x0", "left": inset, "right": inset,
+                                    "front_left": front, "front_right": front,
+                                    "back_left": back, "back_right": back})
+
+
+def _zones(project: Scheme, wall: str) -> dict[str, RectangleZone]:
+    zones = project.scene.surface_zones_by_wall
+    assert zones is not None
+    return {zone.id: zone for zone in zones[wall] if isinstance(zone, RectangleZone)}
+
+
+def _with_plan(snapshot: Scheme, plan: RoomPlan) -> Scheme:
+    """把平面接進方案（平面框轉房間座標那一條路），外框尺寸不變。"""
+    return snapshot.model_copy(update={"scene": snapshot.scene.model_copy(update={"plan": plan})})
+
+
+def _refit(snapshot: Scheme, plan: RoomPlan) -> tuple[Scheme, float]:
+    return refit_walls(_with_plan(snapshot, plan), snapshot)
+
+
+def test_back_corner_pushes_the_door_forward() -> None:
+    # 後角沿後牆 1.0、沿側牆 1.0（只給一邊等於沒切）：左側牆 y0 直牆剩 [0, 5.0]，門 4.5–5.4 往前推到 4.1–5.0。
+    snapshot = _with_openings([("door", (4.5, 5.4), (0.0, 2.1))])
+    moved, short = _refit(snapshot, _plan(back={"along_end_m": 1.0, "along_side_m": 1.0}))
+    assert short == 0.0
+    # 整份驗：plan 帶切角時「實測表門窗」會被單外的舊 validator 擋（邊界 6 要收、H3 才放寬），
+    # 這裡把 plan 拿掉做長方形投影，其餘欄位與分區（門窗蓋滿、不重疊、實測表材料）照整份 Scheme 驗。
+    rectangle = moved.model_copy(update={"scene": moved.scene.model_copy(update={"plan": None})})
+    checked = Scheme.model_validate(rectangle.model_dump(mode="json"))
+    door = _zones(checked, "y0")["door"]
+    assert door.u_m == pytest.approx((4.1, 5.0), abs=1e-12)
+    assert door.v_m == (0.0, 2.1)
+    assert door.material.model_dump(mode="json") == _door_material()
+
+
+def test_a_door_that_still_fits_does_not_move() -> None:
+    # 前後角沿前後牆各 0.8、沿側牆各 1.5：直牆剩 [1.5, 4.5]，門 2.0–2.9 放得下，不動。
+    snapshot = _with_openings([("door", (2.0, 2.9), (0.0, 2.1))])
+    corner = {"along_end_m": 0.8, "along_side_m": 1.5}
+    moved, short = _refit(snapshot, _plan(front=corner, back=corner))
+    assert short == 0.0
+    assert _zones(moved, "y0")["door"].u_m == (2.0, 2.9)
+    assert _zones(moved, "y0") == _zones(snapshot, "y0")
+
+
+def test_adjacent_openings_move_together() -> None:
+    # 前角沿前牆 0.6、沿側牆 1.0：直牆剩 [1.0, 6.0]；門窗高度重疊，門往前推時窗一起推。
+    snapshot = _with_openings([("door", (0.2, 1.1), (0.0, 2.1)), ("window", (1.1, 2.4), (0.9, 2.3))])
+    moved, short = _refit(snapshot, _plan(front={"along_end_m": 0.6, "along_side_m": 1.0}))
+    assert short == 0.0
+    zones = _zones(moved, "y0")
+    assert zones["door"].u_m == pytest.approx((1.0, 1.9), abs=1e-12)
+    assert zones["window"].u_m == pytest.approx((1.9, 3.2), abs=1e-12)
+    rectangle = moved.model_copy(update={"scene": moved.scene.model_copy(update={"plan": None})})
+    Scheme.model_validate(rectangle.model_dump(mode="json"))  # 整份驗（同上，隔離 H3 才放寬的實測表限制）
+
+
+def test_openings_that_cannot_fit_report_the_shortfall() -> None:
+    # 兩扇各 1.1 m、同高；前後角沿前後牆各 0.6、沿側牆各 2.0：直牆剩 2.0 m，差 0.2 m。
+    snapshot = _with_openings([("door", (1.0, 2.1), (0.0, 2.1)), ("door2", (3.0, 4.1), (0.0, 2.1))])
+    corner = {"along_end_m": 0.6, "along_side_m": 2.0}
+    moved, short = _refit(snapshot, _plan(front=corner, back=corner))
+    assert short == pytest.approx(0.2, abs=1e-12)
+    assert _zones(moved, "y0")["door"].u_m == (1.0, 2.1)  # 放不下的那一面原樣交回
+
+
+def test_new_slanted_wall_takes_the_side_wall_material() -> None:
+    # 上面 1 的結果：左側牆 y0 分了區，後左斜牆照它的初始材質；右側牆沒分區就不寫。
+    snapshot = _with_openings([("door", (4.5, 5.4), (0.0, 2.1))])
+    moved, _ = _refit(snapshot, _plan(back={"along_end_m": 1.0, "along_side_m": 1.0}))
+    plan = moved.scene.plan
+    assert plan is not None
+    assert plan.corner_materials == {"back_left": PlanCornerMaterial(material=BASE)}
+    assert own_walls_key(moved) == own_walls_key(snapshot)  # 斜牆併進側牆，身分不變
+
+
+def test_rectangle_path_is_unchanged() -> None:
+    snapshot = _with_openings([("door", (4.5, 5.4), (0.0, 2.1))])
+    assert snapshot.scene.plan is None  # 沒有平面＝長方形
+    moved, short = refit_walls(snapshot, snapshot)
+    assert short == 0.0
+    assert moved.model_dump(mode="json") == snapshot.model_dump(mode="json")
