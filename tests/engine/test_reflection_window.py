@@ -492,6 +492,18 @@ def test_model_rejects_inconsistent_coverage_rows_and_validation() -> None:
             ReflectionWindow.model_validate({**document, **change})
 
 
+@pytest.mark.parametrize("change", [
+    {"coverage": "approximate", "furniture_ids": ("desk",)},
+    {"plan_room": True},
+], ids=["furnished_shoebox", "plan_room"])
+def test_model_rejects_validated_past_order_three_outside_the_guarded_combination(change: dict[str, object]) -> None:
+    """長方體有家具（沒守到的組合）、平面房：補到第 4 階卻標已驗證要擋（#1468：只有全向、無家具的長方體守到第 8 階）。"""
+    result = _window(_inputs(_SMALL), 0.015)
+    assert (result.computed_order_k, result.validation) == (4, "validated")
+    with pytest.raises(ValidationError, match="數值驗證範圍"):
+        ReflectionWindow.model_validate({**result.model_dump(mode="python"), **change})
+
+
 def test_model_rejects_not_provable_that_still_carries_a_proof() -> None:
     """主報表從第 8 階起算、下界剛好等於窗（不在窗外）：判證明不了時就不准再帶下一階的延遲。"""
     document = _window(_inputs(_REFERENCE, order=SUPPORTED_MAX_ORDER), 0.015).model_dump(mode="python")
