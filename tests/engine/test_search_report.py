@@ -497,3 +497,19 @@ def test_ledger_from_another_search_gives_no_rank(tmp_path: Path) -> None:
     text = _sections(render_text(build_report(store, quality_targets_path=registry, run_date=RUN_DATE)))["名次"]
     assert "細算帳不是這一場的" in text
     assert "排名第" not in text
+
+def test_original_scheme_standards_use_its_own_front_wall(tmp_path: Path) -> None:
+    """換牆搜尋時，原方案那張擺位標準表要用原方案自己的前牆。"""
+    from aosr.config.precision_contracts import default_precision_contracts_path
+    from aosr.search.report import _read_result
+    from aosr.search.report_comparison import placement_report
+
+    # 原方案朝 x0；把房間縮到 xL＝3.6，主位（x＝3.2）離 xL 0.4 m。搜尋設定的前牆是 xL。
+    store, _ = make_store(tmp_path, budget=1, scene_changes={"room_m": {"Lx": 3.6, "Ly": 4.0, "Lz": 3.0}},
+                          layout_changes={"front_wall": "xL"})
+    tuple(_ResultCompute(store)((CandidateJob(None, store.project, store.baseline_path),), 1))
+    report = placement_report(store, SearchStatus(), (), _read_result, default_precision_contracts_path())
+    assert report.original is not None
+    actual = next(item for row in report.original.rows for item in row.actual if item.label == "主位")
+    assert actual.closest_surface == "xL"
+    assert actual.value == pytest.approx(0.4)
