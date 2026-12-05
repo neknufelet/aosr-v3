@@ -1,17 +1,20 @@
 """01「多角形」：六個切角格寫進方案，平面圖走現有 /api/plan 重畫。"""
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
 from typing import cast
 
-from playwright.sync_api import Browser, Page, Route, expect
+from playwright.sync_api import Browser, Page, Response, Route, expect
 
+from aosr.reporting.scheme import Scheme
 from tests.engine._input_page_steps import show_view, wait_autosaved
 from tests.engine._input_step import show_setup_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _reopen, _room, _save, _write
+from tests.engine.test_gui_room_search import _cut_room_with_a_side_door
 
 
 def _check_fields(page: Page) -> None:
@@ -135,7 +138,21 @@ def test_plan_ranges_keep_the_current_value_and_survive_a_new_scheme_object(tmp_
         show_setup_tab(page, "materials")
         floor_before = page.evaluate("zoneList('floor')[0].material")
         page.locator('#initial-materials .initial-row[data-group="floor"]').click()
-        page.locator('#initial-materials .initial-pick button:not([aria-pressed="true"])').first.click()
+
+        def saved_new_floor(response: Response) -> bool:
+            if response.request.method != "PUT" or not response.url.endswith(f"/api/schemes/{ROOM}"):
+                return False
+            document = response.request.post_data_json
+            if not isinstance(document, dict):
+                return False
+            scene = document.get("scene")
+            zones = scene.get("surface_zones_by_wall") if isinstance(scene, dict) else None
+            floor = zones.get("floor") if isinstance(zones, dict) else None
+            return isinstance(floor, list) and bool(floor) and isinstance(floor[0], dict) and floor[0].get("material") != floor_before
+
+        with page.expect_response(saved_new_floor) as saved:
+            page.locator('#initial-materials .initial-pick button:not([aria-pressed="true"])').first.click()
+        assert saved.value.ok, saved.value.text()
         wait_autosaved(page)
         floor_chosen = page.evaluate("zoneList('floor')[0].material")
         assert floor_chosen != floor_before
@@ -480,4 +497,168 @@ def test_redrawing_an_old_or_candidate_plan_does_not_write_back_slanted_wall_mat
           document.getElementById("plan-xy").dispatchEvent(new CustomEvent("plan-drawn", {bubbles: true, detail: {plan: other}}));
         }""")
         assert page.evaluate("scheme.scene.plan.corner_materials.back_left.material") == chosen
+        _assert_quiet(watched)
+
+
+def _moved_cut(document: dict[str, object], front_side: float, back_side: float,
+               door_start: float, impedance: float) -> dict[str, object]:
+    """同一間房只改切角；門與補滿區照引擎挪好的位置一起給，不在前端推算。"""
+    moved = copy.deepcopy(document)
+    scene = cast(dict[str, object], moved["scene"])
+    plan = cast(dict[str, object], scene["plan"])
+    for name in ("front_left", "front_right"):
+        cast(dict[str, object], plan[name])["along_side_m"] = front_side
+    for name in ("back_left", "back_right"):
+        cast(dict[str, object], plan[name])["along_side_m"] = back_side
+    plan["corner_materials"] = {name: {"material": {"kind": "constant_impedance", "impedance_pa_s_m": impedance}}
+                                for name in ("front_left", "front_right", "back_left", "back_right")}
+    zones = cast(dict[str, list[dict[str, object]]], scene["surface_zones_by_wall"])
+    side = {zone["id"]: zone for zone in zones["y0"]}
+    door_end = door_start + 0.9
+    side["door"]["u_m"] = [door_start, door_end]
+    side["left"]["u_m"] = [0.0, door_start]
+    side["right"]["u_m"] = [door_end, cast(dict[str, float], scene["room_m"])["Lx"]]
+    side["above"]["u_m"] = [door_start, door_end]
+    return Scheme.model_validate(moved).model_dump(mode="json")
+
+
+def _cut_row(document: dict[str, object], trial: int = 0) -> dict[str, object]:
+    scene = cast(dict[str, object], document["scene"])
+    room = cast(dict[str, float], scene["room_m"])
+    points = cast(list[dict[str, object]], cast(dict[str, object], document["receiver_set"])["points"])
+    return {
+        "trial": trial, "room_m": [room["Lx"], room["Ly"], room["Lz"]],
+        "seat_from_front_m": 3, "principal_db": 1.0,
+        "placed": {
+            "room_m": room, "speakers": document["speakers"],
+            "primary_m": next(point["position_m"] for point in points if point["role"] == "primary"),
+            "receivers": {point["receiver_id"]: point["position_m"] for point in points},
+            "plan": scene["plan"], "surface_zones_by_wall": scene["surface_zones_by_wall"],
+        },
+        "curves": [], "together": {"main": [], "seats": []},
+    }
+
+
+def _show_fake_cut_rooms(page: Page, job: str, rows: list[dict[str, object]]) -> None:
+    page.route("**/api/search-jobs", lambda route: route.fulfill(json={"jobs": [{
+        "job_id": job, "scheme_id": ROOM, "created_at": 1, "stage_one": True,
+        "search_id": "search", "state": "finished",
+    }]}))
+    page.route(f"**/api/search-jobs/{job}/rooms", lambda route: route.fulfill(json={"rooms": rows}))
+    _reopen(page, ROOM)
+
+
+def test_adopting_a_cut_result_keeps_the_engine_moved_door(tmp_path: Path, browser: Browser) -> None:
+    """只搜切角、切到的側牆有門：採用候選房存檔後，存下的門 u_m 等於那一間引擎挪好的位置。"""
+    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
+    original["scheme_id"] = ROOM
+    moved = _moved_cut(original, front_side=1.0, back_side=0.8, door_start=2.0, impedance=34567)
+    _write(tmp_path, original)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _show_fake_cut_rooms(page, "cut-door", [_cut_row(moved)])
+        expect(page.locator("#room-search-list button")).to_have_count(1)
+        with page.expect_request(lambda request: "/search-start?" in request.url):
+            page.locator("#to-step-02").click()
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        scene = cast(dict[str, object], stored["scene"])
+        zones = cast(dict[str, list[dict[str, object]]], scene["surface_zones_by_wall"])
+        assert next(zone for zone in zones["y0"] if zone["id"] == "door")["u_m"] == [2.0, 2.9]
+        assert scene["plan"] == cast(dict[str, object], moved["scene"])["plan"]
+        _assert_quiet(watched)
+
+
+def test_adopting_a_cut_result_ignores_an_unshown_form_preview_for_corner_materials(
+        tmp_path: Path, browser: Browser) -> None:
+    """候選圖顯示中表單的舊預覽先回來（沒畫出來），再按「用第 N 間」存檔，斜牆材質仍是那一間的。"""
+    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
+    original["scheme_id"] = ROOM
+    moved = _moved_cut(original, front_side=1.0, back_side=0.8, door_start=2.0, impedance=34567)
+    _write(tmp_path, original)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _show_fake_cut_rooms(page, "cut-preview", [_cut_row(moved)])
+        expect(page.locator("#room-search-list button")).to_have_count(1)
+        page.wait_for_function("window.searchShownPlan() !== null")
+        page.evaluate("""() => {
+          shownPlan = structuredClone(shownPlan);
+          shownPlan.corner_materials = {back_left: {material: {kind: "constant_impedance", impedance_pa_s_m: 999}}};
+          drawShownPlan();
+        }""")
+        with page.expect_request(lambda request: "/search-start?" in request.url):
+            page.locator("#to-step-02").click()
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        scene = cast(dict[str, object], stored["scene"])
+        assert scene["plan"] == cast(dict[str, object], moved["scene"])["plan"]
+        _assert_quiet(watched)
+
+
+def test_reopening_restores_the_adopted_plan_not_just_the_same_room_size(tmp_path: Path, browser: Browser) -> None:
+    """只搜切角（長寬高都相同）：採用第 2 間後重開 01，清單恢復選中第 2 間，不跳回第 1 間。"""
+    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
+    original["scheme_id"] = ROOM
+    first = _moved_cut(original, front_side=0.7, back_side=0.6, door_start=1.5, impedance=11111)
+    second = _moved_cut(original, front_side=1.2, back_side=0.9, door_start=2.2, impedance=22222)
+    _write(tmp_path, original)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _show_fake_cut_rooms(page, "cut-reopen", [_cut_row(first), _cut_row(second, trial=1)])
+        rows = page.locator("#room-search-list button")
+        expect(rows).to_have_count(2)
+        rows.nth(1).click()
+        page.locator("#to-step-02").click()
+        page.wait_for_url(re.compile(r"/search-start\?"))
+        page.goto(f"{base}/?scheme={ROOM}")
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        page.wait_for_function("name => document.getElementById('save-id').value === name", arg=ROOM)
+        page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
+        expect(rows).to_have_count(2)
+        expect(rows.nth(1)).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#to-step-02")).to_have_text("用第 2 間，下一步")
+        _assert_quiet(watched)
+
+
+def test_adopting_a_cut_result_fills_the_six_values_and_clears_plan_ranges(tmp_path: Path, browser: Browser) -> None:
+    """採用切角候選房後，六格顯示那一間的固定值，sessionStorage 記的切角範圍清掉。"""
+    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
+    original["scheme_id"] = ROOM
+    moved = _moved_cut(original, front_side=1.0, back_side=0.8, door_start=2.0, impedance=34567)
+    _write(tmp_path, original)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        _set_pair(page, "front-side", "0.4", "2")
+        _set_pair(page, "back-side", "0.4", "1.5")
+        assert page.evaluate(f"sessionStorage.getItem('plan-range:{ROOM}')") is not None
+        assert page.evaluate("window.planRanges()") == {
+            "front_corner_side_m": {"low": 0.4, "high": 2},
+            "back_corner_side_m": {"low": 0.4, "high": 1.5},
+        }
+        _show_fake_cut_rooms(page, "cut-clear-range", [_cut_row(moved)])
+        expect(page.locator("#room-search-list button")).to_have_count(1)
+        show_setup_tab(page, "room")
+        held: list[Route] = []
+
+        def hold_save(route: Route) -> None:
+            if route.request.method == "PUT":
+                held.append(route)
+            else:
+                route.continue_()
+
+        page.route(f"**/api/schemes/{ROOM}", hold_save)
+        with page.expect_request(lambda request: request.method == "PUT" and request.url.endswith(f"/api/schemes/{ROOM}")):
+            page.locator("#to-step-02").click()
+        for key, value in (("side-front", "0"), ("side-back", "0"), ("front-end", "0.4"),
+                           ("front-side", "1"), ("back-end", "0.4"), ("back-side", "0.8")):
+            expect(page.locator(f"#plan-{key}-min")).to_have_value(value)
+            expect(page.locator(f"#plan-{key}-max")).to_have_value(value)
+        assert page.evaluate("window.planRanges()") == {}
+        assert page.evaluate(f"sessionStorage.getItem('plan-range:{ROOM}')") is None
+        assert len(held) == 1
+        with page.expect_request(lambda request: "/search-start?" in request.url):
+            held[0].continue_()
         _assert_quiet(watched)

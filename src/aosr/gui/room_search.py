@@ -479,14 +479,17 @@ def _refine_count(store: SearchStore, status: SearchStatus) -> dict[str, int] | 
 
 
 def placed(document: dict[str, object]) -> dict[str, object]:
-    """01 的 3D 換成這一間、或「用這一間」填回表單要的：房間長寬高、兩支喇叭、主位與每一個座位點（都是那一題方案自己的座標）。"""
+    """01 的 3D 換成這一間、或「用這一間」填回表單要的：房間長寬高、兩支喇叭、主位、每一個座位點、完整平面與牆面分區。"""
     scheme = Scheme.model_validate(document)
     room = scheme.scene.room_m
     return {"room_m": {"Lx": room.Lx, "Ly": room.Ly, "Lz": room.Lz},
             "speakers": {key: {"x": point.x, "y": point.y, "z": point.z} for key, point in scheme.speakers.items()},
             "primary_m": list(scheme.receiver_set.primary.position_m),
             "receivers": {point.receiver_id: list(point.position_m) for point in scheme.receiver_set.points},
-            "plan": None if scheme.scene.plan is None else scheme.scene.plan.model_dump(mode="json")}
+            "plan": None if scheme.scene.plan is None else scheme.scene.plan.model_dump(mode="json"),
+            "surface_zones_by_wall": None if scheme.scene.surface_zones_by_wall is None else {
+                wall: [zone.model_dump(mode="json") for zone in zones]
+                for wall, zones in scheme.scene.surface_zones_by_wall.items()}}
 
 
 def room_rows(folder: Path) -> dict[str, object]:

@@ -210,7 +210,7 @@ function build() {
   });
   byId("fact-room").after(box);
 }
-function setPlanShape(on) {
+function setPlanShape(on, preview = true) {
   selected = on;
   byId("plan-shape").hidden = !on;
   if (typeof scheme === "undefined" || !scheme) return;
@@ -229,15 +229,17 @@ function setPlanShape(on) {
   let changedShape = false;
   if (!on && scheme.scene.plan) { delete scheme.scene.plan; changedShape = true; }
   if (on) showPlan(); else showState();
+  if (!preview) return;
   if (changedShape) redraw();
   else if (on) action(() => refreshPlan());  // 全零不改方案，但平面仍換成多角形這一種外框畫法
 }
 // 採用搜出來的那一間：房型固定下來，清掉搜尋範圍；同一份方案物件就地換平面也要明確回填六格。
+// 呼叫者接著馬上走存檔檢查，這裡不先發中途預覽，免得新平面配舊尺寸／舊門窗先撞一次 422。
 function fill(plan) {
   write({});
   if (plan) scheme.scene.plan = structuredClone(plan);
   else delete scheme.scene.plan;
-  setPlanShape(Boolean(plan));
+  setPlanShape(Boolean(plan), false);
   showPlan();
 }
 // 全零不送 plan 時伺服器只畫長方形底框；畫面上仍是一般房間外框，但不為了這個顯示把空 plan 寫進方案。
@@ -308,6 +310,8 @@ build();
 document.addEventListener("plan-drawn", sync);
 window.setPlanShape = setPlanShape;
 window.fillPlanShape = fill;
+// 採用候選房那一刻的表單預覽已算舊資料；標成已採用，之後同一物件重畫不再寫回斜牆材質。
+window.planShapeAdopted = (plan = typeof shownPlan === "undefined" ? null : shownPlan) => { adoptedPlan = plan; };
 window.planRanges = ranges;
 window.planRangeRenamed = renamed;
 window.planShapeInvalid = invalid;

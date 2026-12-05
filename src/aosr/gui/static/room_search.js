@@ -28,6 +28,14 @@ const savedName = () => (typeof scheme === "undefined" ? "" : scheme?.scheme_id 
 const fixedRoom = () => !Object.keys(window.roomRanges?.() || {}).length
   && !Object.keys(window.planRanges?.() || {}).length;
 const metres = (value) => String(Number(value.toFixed(2)));
+const close = (a, b) => Math.abs(Number(a) - Number(b)) < 1e-9;
+function samePlan(a, b) {
+  if (!a && !b) return true;
+  if (!a || !b || a.front_wall !== b.front_wall) return false;
+  return ["left", "right"].every((side) => ["front_inset_m", "back_inset_m"].every((key) => close(a[side]?.[key], b[side]?.[key])))
+    && ["front_left", "front_right", "back_left", "back_right"].every((corner) =>
+      ["along_end_m", "along_side_m"].every((key) => close(a[corner]?.[key], b[corner]?.[key])));
+}
 
 async function loadDefaults() {
   if (defaults) return defaults;
@@ -258,10 +266,10 @@ function renderList(failed = false) {
     return item;
   }));
   byId("room-search-note").textContent = "";
-  // 表單現在就是其中一間（用了第 N 間、存好再回 01）：選在那一間，不跳回第 1 間、圖與表單對不上（審查 #1680）。
-  const room = collect()?.scene?.room_m;
+  // 表單現在就是其中一間（用了第 N 間、存好再回 01）：長寬高與平面一起比對，只搜切角時不跳回第 1 間（審查 #1680、#1701）。
+  const current = collect()?.scene, room = current?.room_m, plan = current?.plan ?? null;
   const same = list.findIndex((row) => room && row.placed && ["Lx", "Ly", "Lz"].every((key) =>
-    Math.abs(Number(row.placed.room_m[key]) - Number(room[key])) < 1e-9));
+    close(row.placed.room_m[key], room[key])) && samePlan(row.placed.plan ?? null, plan));
   choose(Math.max(same, 0));
 }
 
@@ -567,7 +575,15 @@ async function stop() {
 // 「用第 N 間，下一步」：那一間的長寬高、喇叭、每一個座位點填回表單（照一格一格改的路走），存好才去 02；
 // 房間定了就不再帶範圍去 02。
 function fill(row) {
+  // 候選圖顯示中回來的舊表單預覽不能在 show(null) 重畫時蓋回剛採用的斜牆材質，先標成已採用。
+  window.planShapeAdopted?.(typeof shownPlan === "undefined" ? null : shownPlan);
   window.fillPlanShape(row.placed.plan);
+  // 門窗與補滿區由引擎照這一間排好並驗過，原樣寫回方案，不在前端重算。
+  if (row.placed.surface_zones_by_wall) {
+    scheme.scene.surface_zones_by_wall = structuredClone(row.placed.surface_zones_by_wall);
+    delete scheme.scene.impedance_pa_s_per_m_by_wall;
+    if (typeof renderWalls === "function") renderWalls();
+  }
   const set = (id, value) => {
     const input = byId(id);
     if (!input || value === undefined) return;

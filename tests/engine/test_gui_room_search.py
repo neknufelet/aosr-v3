@@ -498,6 +498,20 @@ def test_placed_row_carries_the_plan(tmp_path: Path) -> None:
     assert placed(ready_project().model_dump(mode="json"))["plan"] is None
 
 
+def test_placed_row_carries_surface_zones_and_full_plan(tmp_path: Path) -> None:
+    """採用切角房要帶回那一間自己挪好的門窗分區與完整平面（含斜牆材質）；長方形兩者皆為 None。"""
+    from aosr.gui.room_search import placed
+    project = _cut_room_with_a_side_door(tmp_path)
+    plan = project.scene.plan
+    assert plan is not None and plan.corner_materials
+    result = placed(project.model_dump(mode="json"))
+    assert result["plan"] == plan.model_dump(mode="json")
+    assert result["surface_zones_by_wall"] == project.scene.model_dump(mode="json")["surface_zones_by_wall"]
+    plain = placed(ready_project().model_dump(mode="json"))
+    assert plain["plan"] is None
+    assert plain["surface_zones_by_wall"] is None
+
+
 def test_cut_ranges_shrink_to_keep_the_door(tmp_path: Path) -> None:
     body = room_search_settings(_cut_room_with_a_side_door(tmp_path), {
         "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range()}}, today=DAY)
