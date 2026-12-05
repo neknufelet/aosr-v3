@@ -415,6 +415,7 @@ function paneReflect(pane) {
   }
   for (const mark of stemLabels(shown, X, Y, minDb, {left: pad.l, right: width - pad.r, top: 0, bottom: Y(minDb)})) plot.append(mark);
   frame.append(plot, tip);
+  new ResizeObserver(() => { tip.hidden = true; }).observe(frame);  // 圖一縮放，浮窗的位置就不準了：收起來，滑過再出
   left.append(frame);
   const picked = paths.find((item) => item.index === first.path);
   right.append(element("p", "rs-cap", "選中的反射"));
@@ -443,7 +444,7 @@ function shortWalls(path) {
 }
 
 // 圖上只標最強的幾條（選中的那條先占位），一字縮寫；跟已經標的字重疊就換到左邊，兩邊都疊就不標，靠滑過看。
-// 字寬按一格 12（字級 12、中文全形一字一格）再多留一成；只放點的上方，不會落到時間刻度上。
+// 字寬按一格 12（字級 12、中文全形一字一格）再多留一成；先放點上方，上方滿了或頂到圖頂再放下方，下緣不准過繪圖區底線（時間刻度在底線下）。
 const STEM_LABELS = 5;
 function stemLabels(shown, X, Y, minDb, bounds) {
   const picked = shown.find((item) => item.index === first.path);
@@ -453,7 +454,7 @@ function stemLabels(shown, X, Y, minDb, bounds) {
   for (const item of order) {
     const text = shortWalls(item.path);
     const wide = 13.2 * [...text].length, x = X(item.ms), y = Y(Math.max(item.db, minDb));
-    const tries = [[x + 6, y - 6, "start"], [x - 6, y - 6, "end"]];
+    const tries = [[x + 6, y - 6, "start"], [x - 6, y - 6, "end"], [x + 6, y + 16, "start"], [x - 6, y + 16, "end"]];
     for (const [tx, ty, anchor] of tries) {
       const box = {l: anchor === "start" ? tx : tx - wide, r: anchor === "start" ? tx + wide : tx, t: ty - 12, b: ty + 3};
       if (box.l < bounds.left || box.r > bounds.right || box.t < bounds.top || box.b > bounds.bottom) continue;

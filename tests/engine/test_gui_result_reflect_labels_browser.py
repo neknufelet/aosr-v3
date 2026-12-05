@@ -76,3 +76,36 @@ def test_only_the_strongest_reflections_carry_short_labels_that_never_overlap(
             expect(chart.locator('text.rs-stem-label[data-index="23"]')).to_have_count(1)
         finally:
             page.close()
+
+
+def _near_direct(route: Route) -> None:
+    """最強的一條只比直達小 0.4 dB、跟第二強同一個延遲：點上方沒空間，要放下方；同延遲照原順序排。"""
+    data = route.fetch().json()
+    for channel in data["reflections"]:
+        model = channel["paths"][0]
+        channel["paths"] = [{**model, "surface_text": "", "wall_sequence": walls, "within_window": True,
+                             "delay_text": delay, "level_text": level}
+                            for walls, delay, level in ((["地板"], "1.30 毫秒", "-0.4 dB"), (["左牆"], "1.30 毫秒", "-0.4 dB"),
+                                                        (["後牆"], "8.00 毫秒", "-9.0 dB"))]
+    route.fulfill(content_type="application/json", body=json.dumps(data))
+
+
+def test_a_reflection_right_under_the_top_still_gets_its_label(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    _save(tmp_path, result)
+    with _serve(tmp_path) as base:
+        page: Page = browser.new_page(viewport={"width": 1780, "height": 900})
+        page.route(f"**/api/results/{RUN_ID}", _near_direct)
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            page.locator('#result-tabs [data-tab="reflect"]').click()
+            chart = page.locator("#reflect-chart")
+            expect(chart.locator('[data-selected="true"]')).to_have_attribute("data-index", "0")  # 同分同延遲：原順序第一條
+            expect(chart.locator("text.rs-stem-label")).to_have_count(3)
+            expect(chart.locator('text.rs-stem-label[data-index="0"]')).to_have_text("地")
+            top = chart.bounding_box()
+            label = chart.locator('text.rs-stem-label[data-index="0"]').bounding_box()
+            assert top is not None and label is not None
+            assert label["y"] >= top["y"]
+        finally:
+            page.close()
