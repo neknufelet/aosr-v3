@@ -100,7 +100,8 @@ function draw(svg, range, markers, zoomRange, zoomed, speakers, vertical, detail
       fill: "none", stroke: "#334b58", "stroke-width": 1.5 * unit}));
   }
   // 01 只看房間：喇叭與座位淡淡畫、按不到，不畫聆聽區那一框（老闆 12-01：喇叭、座位在 02 設）。
-  const faint = Boolean(svg.closest("[data-people=faint]"));
+  // 圖上是搜房型搜出來的那一間（room_search.js）就照常畫清楚：那是搜出來的擺位，淡到看不見等於沒標（老闆 12-05）。
+  const faint = Boolean(svg.closest("[data-people=faint]")) && !window.searchShownPlan?.();
   if (!zoomed && !faint) svg.append(svgNode("rect", {x: x(zoomRange.u[0]), y: y(zoomRange.v[1]),
     width: (zoomRange.u[1] - zoomRange.u[0]) * scale,
     height: (zoomRange.v[1] - zoomRange.v[0]) * scale,

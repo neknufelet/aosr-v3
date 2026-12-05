@@ -164,16 +164,17 @@ function spreadChart(box, together) {
     [["主位", ink, false], ["周圍 6 點範圍", null, false]], band);
 }
 
+// 搜完選中那一間：只畫兩支一起那一張（主位白線＋周圍 6 點淡帶）；左右聲道那張重複了，拿掉（老闆 12-05）。
+// 搜的時候那兩張（room-search-live）照老闆 12-05 02:13 點頭的樣子不動。
 function chart(row) {
-  byId("room-search-chart").replaceChildren();
   byId("room-search-seats").replaceChildren();
   if (!row.curves) return;
-  mainChart(byId("room-search-chart"), row.curves);
   spreadChart(byId("room-search-seats"), row.together);
 }
 
 async function choose(index) {
   chosen = index;
+  byId("room-search-result").hidden = false;
   const row = rooms.rooms[index];
   for (const [i, button] of [...byId("room-search-list").querySelectorAll("button")].entries())
     button.setAttribute("aria-pressed", String(i === index));
@@ -182,7 +183,6 @@ async function choose(index) {
   if (!row.placed) {
     pick.textContent = `第 ${index + 1} 間：${row.problem || "讀不回"}`;
     show(null);  // 讀不回的那一間沒有圖可換：回到表單那一間，不留上一間的（審查 #1680）
-    byId("room-search-chart").replaceChildren();
     byId("room-search-seats").replaceChildren();
   } else {
     const [l, w, h] = row.room_m;
@@ -211,10 +211,30 @@ async function choose(index) {
   renderGo();
 }
 
+// 右欄「搜房結果」那一格（setup_tabs.js）：有清單才出現；沒有了而正看著它就回「用途」。
+// 這台瀏覽器沒看過的一場（剛搜完、別處開的）清單一出來就換到這一格，看過的不搶（重新整理照記著的那一格）。
+const SEEN = "aosr-room-search-seen";
+function searchTab(list) {
+  const tab = byId("setup-tab-search");
+  if (!tab) return;
+  tab.hidden = !list.length;
+  if (!list.length) {
+    if (tab.getAttribute("aria-pressed") === "true") window.showSetupTab?.("mode");
+    return;
+  }
+  let seen = null;
+  try { seen = localStorage.getItem(SEEN); } catch { /* 記不了就每次都換 */ }
+  if (seen === job?.job_id) return;
+  window.showSetupTab?.("search");
+  try { localStorage.setItem(SEEN, job?.job_id ?? ""); } catch { /* 同上 */ }
+}
+
 function renderList() {
   const section = byId("room-search-result");
   const list = rooms?.rooms || [];
-  section.hidden = !list.length;
+  // 自己改了表單（chosen −1）不選任何一間：圖下面的曲線收掉，圖放回原本大小。
+  section.hidden = !list.length || chosen < 0;
+  searchTab(list);
   const key = job && list.length ? `${job.job_id}:${list.map((row) => row.trial).join(",")}` : null;
   if (!list.length || key === drawnFor) return;
   drawnFor = key;
@@ -247,7 +267,8 @@ function edited() {
   chosen = -1;
   show(null);
   for (const button of byId("room-search-list").querySelectorAll("button")) button.setAttribute("aria-pressed", "false");
-  for (const id of ["room-search-pick", "room-search-chart", "room-search-seats"]) byId(id).replaceChildren();
+  for (const id of ["room-search-pick", "room-search-seats"]) byId(id).replaceChildren();
+  byId("room-search-result").hidden = true;
   window.drawShownPlan?.();
   renderGo();
 }
@@ -404,14 +425,20 @@ async function followPlan() {
   if (!drawn) return;
   // 家具與牆上分區不帶：搜房型本來就不放家具，分區是照表單那間的牆量的，換了尺寸可能掉到牆外、整張圖要不到。
   // 拿掉分區之後牆要有一個值才驗得過：只為了排圖，圖上不畫牆的材料，這一份也不存、不算（數字是範本牆的阻抗）。
-  const scene = drawn.scene.surface_zones_by_wall ? {...drawn.scene, surface_zones_by_wall: null,
+  // 分區那一格整個拿掉，不是設成空值：伺服器看「有沒有這一格」，空值也算給了，跟補上的固定阻抗算兩種寫法都給、退件，
+  // 平面就一直停在表單那一間（老闆 12-05「頻率響應有動，但上面圖片就沒動」）。
+  const {surface_zones_by_wall: zones, ...rest} = drawn.scene;
+  const scene = zones ? {...rest,
     impedance_pa_s_per_m_by_wall: Object.fromEntries(["x0", "xL", "y0", "yL", "floor", "ceiling"].map((wall) => [wall, 1646.4]))}
     : drawn.scene;
   const asked = {...drawn, furniture: null, scene};
   let plan = null;
   try {
     const reply = await fetch("/api/plan", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(asked)});
+    // 那一間有地方不合（表單上別的點掉到那一間外面…）伺服器回 422，照樣帶排好的圖（超出的點標紅）：一樣拿來畫。
+    // 之前只收 200，平面就一直停在表單那一間（老闆 12-05「頻率響應有動，但上面圖片就沒動」）。
     if (reply.ok) plan = await reply.json();
+    else if (reply.status === 422) plan = (await reply.json()).plan || null;
   } catch { plan = null; }
   if (planFor !== key) return;  // 等的時候又換了一間：歸後來那一次管
   bestPlan = plan;

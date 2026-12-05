@@ -15,7 +15,7 @@ import pytest
 from playwright.sync_api import Browser, Route, expect
 
 from aosr.search.store import SearchStore, refine_result_name
-from tests.engine._input_step import show_setup_tab
+from tests.engine._input_step import in_step, show_setup_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _reopen, _room, _write
 from tests.engine.test_stage_one_shortlist import _finished
@@ -94,7 +94,8 @@ def test_results_strip_switches_3d_and_curve_and_adopts_the_room(tmp_path: Path,
         rows = page.locator("#room-search-list button")
         expect(rows).to_have_count(len(top))
         expect(rows.nth(0)).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#room-search-chart svg polyline")).to_have_count(2)  # 左右聲道各一條
+        expect(page.locator("#room-search-result svg")).to_have_count(1)  # 只畫兩支一起那一張（左右聲道那張重複，老闆 12-05）
+        expect(page.locator("#room-search-seats svg polygon.band")).to_have_count(1)
         rows.nth(1).click()
         expect(rows.nth(1)).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#to-step-02")).to_have_text("用第 2 間，下一步")
@@ -122,7 +123,7 @@ def test_rooms_found_for_another_mode_are_not_written_back_after_the_mode_change
         expect(page.locator("#room-search-list button")).to_have_count(len(_top(folder)))
         other = "listening" if searched != 1.05 else "working"
         with page.expect_response(lambda response: response.url.endswith("/api/input-edit")):
-            page.locator(f"#shortcut-{other}").click()
+            in_step(page, f"#shortcut-{other}").click()
         expect(page.locator(f"#shortcut-{other}")).to_have_attribute("aria-pressed", "true")
         page.wait_for_function("!inputBusy")
         # 換模式那一下改完表單就放開，接著才問平面圖，回來寫「檢查通過」：伺服器慢時這一句晚到，蓋掉下面按下去那一句。
@@ -161,7 +162,7 @@ def test_a_late_check_from_the_mode_change_does_not_cover_the_warning(
 
         page.route("**/api/plan", hold_first)
         with page.expect_request("**/api/plan"):
-            page.locator(f"#shortcut-{other}").click()
+            in_step(page, f"#shortcut-{other}").click()
         # 壓著那一次是第幾號（refreshPlan 開頭取的 planSeq）：它一送出就記，之後換模式自己要是又問一次也抓得到。
         # 回來時比這一把，不是最新就整筆丟掉。
         turn = page.evaluate("planSeq")
