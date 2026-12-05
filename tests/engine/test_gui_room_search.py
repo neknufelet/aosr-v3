@@ -653,3 +653,20 @@ def test_a_range_shrunk_down_to_its_low_end_is_refused(tmp_path: Path) -> None:
     with pytest.raises(RoomSearchRefused, match=r"^門窗太寬，左右側牆切不了這麼多角：最多 2\.55 公尺$"):
         room_search_settings(_cut_room_with_a_side_door(tmp_path), {
             "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range(low=2.55)}}, today=DAY)
+
+
+def test_room_search_with_a_side_door_launches_with_the_shrunk_plan(tmp_path: Path) -> None:
+    """帶側牆門窗的切角房真的開得起來（H3 拿掉擋之後）：前角固定 0.4、後角沿側牆搜 0～3；
+    深 6.0 − 門 0.9 − 前角 0.4 ＝ 後角最多 4.7，沒超過就不縮、回應沒有 plan_caps 那一格（sol 複查第 9 條）。"""
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher, _cut_room_with_a_side_door(tmp_path))
+    view = jobs.room_search(NAME, {"room_range": {
+        "Lx": {"low": 6.0, "high": 7.0}, "plan": {"back_corner_side_m": {"low": 0.0, "high": 3.0}}}})
+    assert view["plan_caps"] == {}
+    saved = json.loads((jobs.root / str(view["job_id"]) / "settings.json").read_text(encoding="utf-8"))
+    plan = saved["layout"]["room_range"]["plan"]
+    assert plan["back_corner_side_m"] == {"low": 0.0, "high": 3.0}
+    assert all(plan[key] is None for key in plan if key != "back_corner_side_m")  # 其餘格照方案平面
+    snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
+    assert any(zone.get("id") == "door" for zone in snapshot["scene"]["surface_zones_by_wall"]["y0"])
+    assert len(launcher.launched) == 1
