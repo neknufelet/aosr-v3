@@ -428,17 +428,27 @@ function paneDecay(pane) {
   const step = top > 1.2 ? 0.5 : top > 0.5 ? 0.2 : 0.05;
   for (let t = 0; t <= top; t += step) plot.append(svg("line", {x1: pad.l, x2: width - pad.r, y1: Y(t), y2: Y(t), class: "rs-grid-line"}),
     svg("text", {x: pad.l - 6, y: Y(t) + 4, class: "rs-tick", "text-anchor": "end"}, t.toFixed(2)));
-  // 目標：一條淡色帶（各帶上下限連起來）；本方案：折線，每個量得到的頻帶一點（KKT 12-05「比較習慣看折線」，量不到的帶跳過）
-  const target = bands.map((item, index) => [index, item]).filter(([, item]) => Number.isFinite(item.low) && Number.isFinite(item.high));
-  if (target.length) plot.append(svg("path", {class: "rs-target", d: `M${target.map(([index, item]) => `${X(index).toFixed(1)},${Y(item.high).toFixed(1)}`).join("L")}` +
-    `L${[...target].reverse().map(([index, item]) => `${X(index).toFixed(1)},${Y(item.low).toFixed(1)}`).join("L")}Z`}));
+  // 目標：一條淡色帶（各帶上下限連起來）；本方案：折線，每個量得到的頻帶一點（KKT 12-05「比較習慣看折線」）。
+  // 缺帶不跨過去：按連著的頻帶分段畫；只有一帶的目標留一格寬，不縮成一條線。
+  const half = (width - pad.l - pad.r) / bands.length / 2;
+  const runs = (has) => bands.reduce((out, item, index) => {
+    if (!has(item)) out.push([]);
+    else out.at(-1).push([index, item]);
+    return out;
+  }, [[]]).filter((run) => run.length);
+  const at = (run, value) => run.length === 1
+    ? [[X(run[0][0]) - half * 0.35, value(run[0][1])], [X(run[0][0]) + half * 0.35, value(run[0][1])]]
+    : run.map(([index, item]) => [X(index), value(item)]);
+  const joined = (points) => points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join("L");
+  for (const run of runs((item) => Number.isFinite(item.low) && Number.isFinite(item.high)))
+    plot.append(svg("path", {class: "rs-target", d: `M${joined(at(run, (item) => Y(item.high)))}L${joined(at(run, (item) => Y(item.low)).reverse())}Z`}));
   bands.forEach((item, index) => plot.append(svg("text", {x: X(index), y: height - pad.b + 16, class: "rs-tick", "text-anchor": "middle"},
     item.band.center_text.replace(" Hz", ""))));
-  const measured = bands.map((item, index) => [index, item]).filter(([, item]) => Number.isFinite(item.t));
-  if (measured.length) plot.append(svg("path", {class: "rs-decay-line",
-    d: `M${measured.map(([index, item]) => `${X(index).toFixed(1)},${Y(item.t).toFixed(1)}`).join("L")}`}));
-  for (const [index, item] of measured)
-    plot.append(svg("circle", {cx: X(index), cy: Y(item.t), r: 3.5, class: "rs-decay-dot", "data-verdict": item.band.verdict}));
+  for (const run of runs((item) => Number.isFinite(item.t))) {
+    if (run.length > 1) plot.append(svg("path", {class: "rs-decay-line", d: `M${joined(run.map(([index, item]) => [X(index), Y(item.t)]))}`}));
+    for (const [index, item] of run)
+      plot.append(svg("circle", {cx: X(index), cy: Y(item.t), r: 3.5, class: "rs-decay-dot", "data-verdict": item.band.verdict}));
+  }
   plot.append(svg("text", {x: (pad.l + width - pad.r) / 2, y: height - 4, class: "rs-tick", "text-anchor": "middle"}, "頻帶 Hz"));
   pane.append(element("p", "rs-cap", `殘響 T20 · 各頻帶（秒）· 折線＝本方案、淡帶＝目標`), plot, moreLink("reverb-section", "逐帶表"));
 }

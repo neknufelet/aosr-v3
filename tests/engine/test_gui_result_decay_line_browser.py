@@ -3,11 +3,12 @@
 「聽位」看 deviation（「不是 divation 喔」）：周圍各點減主位，0 dB 線加淡帶（20–300 Hz），跟 01 搜房型同一種圖。"""
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 
 import httpx
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
 from tests.engine.test_gui_browser import RUN_ID, _save, _serve, browser as browser, result as result
@@ -51,5 +52,35 @@ def test_the_seats_tab_is_the_surrounding_points_minus_the_main_seat(
             expect(page.locator("#rs-pane")).to_contain_text("座位差異")
             expect(page.locator("#rs-pane .rs-seg button")).to_have_count(2)  # 左右喇叭各看各的
             expect(page.locator("#rs-pane")).to_contain_text("減主位")
+        finally:
+            page.close()
+
+
+def test_a_missing_band_breaks_the_decay_line_and_the_target_band(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """中間一帶量不到 T20、另一帶沒有目標：折線與淡帶都在缺口斷開，不跨過去；只剩一帶的目標留一格寬。"""
+    _save(tmp_path, result)
+
+    def gap(route: Route) -> None:
+        data = route.fetch().json()
+        bands = data["reverberation"]["bands"]
+        bands[3]["t20_text"] = "量不到"
+        bands[1]["target_low_text"] = None
+        bands[1]["target_high_text"] = None
+        route.fulfill(content_type="application/json", body=json.dumps(data))
+
+    with _serve(tmp_path) as base:
+        page: Page = browser.new_page(viewport={"width": 1780, "height": 900})
+        page.route(f"**/api/results/{RUN_ID}", gap)
+        try:
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
+            page.locator('#result-tabs [data-tab="decay"]').click()
+            chart = page.locator("#decay-chart")
+            expect(chart.locator("circle.rs-decay-dot")).to_have_count(6)
+            expect(chart.locator("path.rs-decay-line")).to_have_count(2)  # 0–2、4–6 兩段
+            expect(chart.locator("path.rs-target")).to_have_count(2)  # 第 0 帶一格、2–6 一段
+            first = chart.locator("path.rs-target").first.bounding_box()
+            assert first is not None
+            assert first["width"] > 10
         finally:
             page.close()
