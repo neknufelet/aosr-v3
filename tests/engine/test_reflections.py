@@ -211,12 +211,14 @@ def test_main_failure_invalidates_category_but_surrounding_failure_is_local() ->
     assert local.reason_codes == (ReasonCode.REFLECTION_SCREEN_OR_WINDOW_MISSING,)
 
 
-def test_small_room_fourth_order_enters_window_and_flags_unvalidated() -> None:
+def test_small_room_fourth_order_enters_window_without_unvalidated_flag() -> None:
+    """長方體補到第 4 階仍在數值驗證範圍內（#1468），不掛未驗證。"""
     left = _record("left", 2.2, room=_SMALL)
     right = _record("right", 2.6, room=_SMALL)
     result = _evaluate((left, right))
     assert result.state is EvaluationState.MEASURED
-    assert Flag.UNVALIDATED in result.flags
+    assert left.window is not None and left.window.computed_order_k > left.report.top.reflection_order_k
+    assert Flag.UNVALIDATED not in result.flags
     assert isinstance(result.payload, ReflectionsAndEchoPayload)
     assert left.window is not None
     assert any(path.source is ReflectionSource.WINDOW_EXTENSION

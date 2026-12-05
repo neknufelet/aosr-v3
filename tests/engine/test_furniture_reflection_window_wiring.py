@@ -14,7 +14,7 @@ from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.furniture_scene import furniture_lane_inputs, furniture_scene
 from aosr.physics.reflection_window import ReflectionWindow, build_reflection_window
 from aosr.physics.report_path_table import PathTableData, build_path_table
-from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, image_source_paths
+from aosr.physics.room_paths import NUMERICALLY_GUARDED_ORDER_K, SUPPORTED_MAX_ORDER, image_source_paths
 from aosr.physics.report_io import solver_inputs as _flow_inputs
 from tests.engine import _furniture_energy_cases as case
 from tests.engine._directivity import DIRECTIVITY
@@ -94,14 +94,17 @@ def test_unprovable_furniture_window_keeps_ids() -> None:
 
 
 @pytest.mark.parametrize(("order", "seconds"), [(1, 0.001), (1, 0.015), (3, 0.0235), (3, 0.04), (3, 1.0)])
-def test_furniture_does_not_change_wall_proof_or_numeric_validation(order: int, seconds: float) -> None:
+def test_furniture_keeps_wall_proof_and_limits_numeric_validation_to_order_three(order: int, seconds: float) -> None:
+    """家具不改牆面證明；數值驗證：沒家具的長方體守到第 8 階，有家具（過濾沒有逐條考卷）照舊只守到第 3 階（#1468）。"""
     empty, furnished = window(inputs(furnished=False, order=order), seconds), window(inputs(order=order), seconds)
     assert furnished.coverage != "complete"
     assert furnished.furniture_ids == ("desk",)
     assert furnished.computed_order_k == empty.computed_order_k
     assert furnished.next_uncomputed_earliest_relative_s == empty.next_uncomputed_earliest_relative_s
     assert furnished.direct_delay_s == empty.direct_delay_s
-    assert furnished.validation == empty.validation
+    assert empty.validation == "validated"
+    assert furnished.validation == (
+        "validated" if furnished.computed_order_k <= NUMERICALLY_GUARDED_ORDER_K else "unvalidated")
 
 
 @pytest.mark.parametrize(("order", "seconds"), [(1, 0.015), (3, 0.0235)])

@@ -14,6 +14,11 @@
 
 有家具時，牆面證明仍用沒過濾的鏡像幾何；補算列只過濾被擋牆面、不收家具列。
 牆面有窗外證明才標家具近似；家具參與的混合反射尚未納入。
+
+數值驗證範圍分組合（票 #1468，見 :func:`numerically_guarded_order`）：全向聲源、沒有家具的長方體，
+牆面是整面固定阻抗、分區、構造牆的任意組合，補算列到第 ``SHOEBOX_WINDOW_GUARDED_ORDER_K`` 階都有考卷逐位守
+（``tests/engine/test_reflection_window_high_order.py``、``test_reflection_window_surfaces.py``）；
+解析指向性、有家具、非長方形房間沒有逐條考卷，照舊只到 ``room_paths.NUMERICALLY_GUARDED_ORDER_K``（第 3 階）。
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import asdict
-from typing import Literal, Self
+from typing import Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -38,6 +43,21 @@ from aosr.physics.room_paths import (
     image_source_paths,
 )
 from aosr.physics.report_source import SourceModelKind
+
+# 長方體補算列的數值驗證範圍（#1468）：第 4～8 階逐條對獨立重算逐位相同，考卷見模組說明；
+# 守到支援上限。只給守到的組合用（numerically_guarded_order）；主報表 K 不用這一格。
+SHOEBOX_WINDOW_GUARDED_ORDER_K: Final[int] = 8
+
+
+def numerically_guarded_order(*, plan_room: bool, source_model_kind: SourceModelKind, furnished: bool) -> int:
+    """補算列守到第幾階：全向、沒有家具的長方體守到 SHOEBOX_WINDOW_GUARDED_ORDER_K，其他組合照舊第 3 階。
+
+    牆面材料不分：整面固定阻抗、分區、構造牆的路徑組裝都有考卷（構造的隨角阻抗本身另由 TMM 凍結答案守）。
+    解析指向性與家具過濾第 4 階以上沒有逐條考卷（#1468 留待）。執行時才讀模組常數，診斷副本可換回主線範圍。
+    """
+    if plan_room or furnished or source_model_kind is not SourceModelKind.OMNIDIRECTIONAL:
+        return NUMERICALLY_GUARDED_ORDER_K
+    return SHOEBOX_WINDOW_GUARDED_ORDER_K
 
 
 class ReflectionWindow(BaseModel):
@@ -56,6 +76,8 @@ class ReflectionWindow(BaseModel):
     coverage: Literal["complete", "approximate", "not_provable"]
     furniture_ids: tuple[str, ...] | None = Field(default=None, exclude_if=lambda value: value is None)
     validation: Literal["validated", "unvalidated"]
+    # 非長方形房間（平面描出的房間殼）建的窗記 True，模型才查得出守數範圍；長方體不輸出這一格，原文照舊（#1468）。
+    plan_room: bool = Field(default=False, exclude_if=lambda value: not value)
     # 沒算的路徑最早可能多早到（相對直達）：一般是第 computed+1 階最早那一條；補到上限時是
     # 第 computed 階最早那一條當下界（只有主報表一開始就在上限才會有值，見模組說明）。
     next_uncomputed_earliest_relative_s: float | None = Field(ge=0.0)
@@ -105,9 +127,14 @@ class ReflectionWindow(BaseModel):
             self.computed_order_k != SUPPORTED_MAX_ORDER or next_delay is not None
         ):
             raise ValueError("not_provable 必須補到支援上限、而且沒有下一階的證明")
-        guarded = self.computed_order_k <= NUMERICALLY_GUARDED_ORDER_K
-        if (self.validation == "validated") != guarded:
+        # 第 3 階以內一定已驗證；標已驗證時，必須在這個組合（房型、聲源模型、有沒有家具）的守數範圍內（#1468）。
+        if self.computed_order_k <= NUMERICALLY_GUARDED_ORDER_K and self.validation != "validated":
             raise ValueError("validation 與補算階數的數值驗證範圍不符")
+        guarded = numerically_guarded_order(plan_room=self.plan_room, source_model_kind=self.source_model_kind,
+                                            furnished=self.furniture_ids is not None)
+        if self.validation == "validated" and self.computed_order_k > guarded:
+            raise ValueError("validation 與補算階數的數值驗證範圍不符：這個組合只守到第 "
+                             f"{guarded} 階，補到第 {self.computed_order_k} 階不能標已驗證")
         if self.frequencies_hz[0] <= 0.0 or any(
             left >= right
             for left, right in zip(self.frequencies_hz, self.frequencies_hz[1:])
@@ -210,7 +237,9 @@ def build_reflection_window(
         direct_delay_s=direct_delay, computed_order_k=computed,
         coverage=("not_provable" if next_delay is None else "approximate" if furniture is not None else "complete"),
         furniture_ids=furniture_ids,
-        validation=("validated" if computed <= NUMERICALLY_GUARDED_ORDER_K else "unvalidated"),
+        validation=("validated" if computed <= numerically_guarded_order(
+            plan_room=False, source_model_kind=solved.source_model.kind, furnished=furniture_ids is not None,
+        ) else "unvalidated"),
         next_uncomputed_earliest_relative_s=next_delay,
         frequencies_hz=frequencies_hz,
         scattering_coefficient=scattering_coefficient, rows=rows,
@@ -242,7 +271,9 @@ def _plan_window(inputs: ReportInput, *, frequencies_hz: tuple[float, ...], scat
         window_s=window_s, direct_delay_s=direct_delay, computed_order_k=computed,
         coverage="not_provable" if next_delay is None else "approximate" if furniture is not None else "complete",
         furniture_ids=None if inputs.furniture is None else tuple(item.furniture_id for item in inputs.furniture),
-        validation="validated" if computed <= NUMERICALLY_GUARDED_ORDER_K else "unvalidated",
+        validation="validated" if computed <= numerically_guarded_order(
+            plan_room=True, source_model_kind=solved.source_model.kind, furnished=inputs.furniture is not None,
+        ) else "unvalidated", plan_room=True,
         next_uncomputed_earliest_relative_s=next_delay, frequencies_hz=frequencies_hz,
         scattering_coefficient=scattering_coefficient,
         rows=tuple(PathRow.model_validate(asdict(row)) for row in rows),
