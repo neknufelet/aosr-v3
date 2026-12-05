@@ -324,10 +324,11 @@ function showFurnitureCoordinates(data) {
   }
 }
 // 主位與面向：面向＝兩喇叭中點相對主位、絕對值大的那一軸（同 reporting/scheme.py 的 project_facing），左方＝面向逆時針轉 90 度。
-function seatFrame() {
-  const ids = Object.fromEntries(scheme.channel_group.channels.map(channel => [channel.role, channel.speaker_id]));
-  const left = scheme.speakers[ids.left], right = scheme.speakers[ids.right];
-  const seat = scheme.receiver_set.points.find(point => point.role === "primary")?.position_m;
+// 預設照表單這一份；01 搜出來那一間（room_search.js）拿它那一份來問，圖上拖的家具才換得回表單的座標。
+function seatFrame(doc = scheme) {
+  const ids = Object.fromEntries(doc.channel_group.channels.map(channel => [channel.role, channel.speaker_id]));
+  const left = doc.speakers[ids.left], right = doc.speakers[ids.right];
+  const seat = doc.receiver_set.points.find(point => point.role === "primary")?.position_m;
   if (!left || !right || !seat) return null;
   const dx = (left.x + right.x) / 2 - seat[0], dy = (left.y + right.y) / 2 - seat[1];
   if (![dx, dy, seat[0], seat[1]].every(Number.isFinite) || Math.abs(dx) === Math.abs(dy)) return null;
@@ -1767,7 +1768,9 @@ async function checkPlan(sent, latest, settle, auto, quiet, said) {
 let shownPlan = null;
 function drawShownPlan() {
   // 01 搜房型時圖上換成搜出來的那一間（room_search.js 排好那一間的圖才給），不然照表單這一份。
-  const plan = window.searchShownPlan?.() || shownPlan;
+  const searched = window.searchShownPlan?.();
+  if (window.searchPlanWaiting?.()) return;  // 搜出來那間換了家具、新圖還在路上：等它到了 room_search.js 再畫
+  const plan = searched || shownPlan;
   if (plan) drawPlan(plan, {planXY: "plan-xy", planXZ: "plan-xz", zoomXY: "zoom-xy",
     zoomXZ: "zoom-xz", detail: $("plan-detail"), legend: $("plan-legend")});
 }
