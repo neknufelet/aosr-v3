@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime
 import json
 import math
+import os
 from pathlib import Path
 
 import pytest
@@ -296,6 +297,28 @@ def _got_together(shown: dict[str, object]) -> dict[str, list[list[float]]]:
     together = shown["together"]
     assert isinstance(together, dict)
     return {"main": together["main"], **{seat["direction"]: seat["points"] for seat in together["seats"]}}
+
+
+def test_refine_count_survives_status_rewritten_after_refine(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.engine.test_stage_one_shortlist import _finished
+    store = _finished(tmp_path, monkeypatch)
+    refine_path = store.path / "stage_one_refine.json"
+    total = len(json.loads(refine_path.read_bytes())["selection"]["candidates"])
+    # 外圈下結論重寫 status.json、修改時間比摘要晚，也不能把這一輪的細算進度抹掉。
+    later = refine_path.stat().st_mtime + 10
+    os.utime(store.status_path, (later, later))
+    assert room_rows(store.path)["refine"] == {"done": total, "total": total}
+
+
+def test_refine_count_ignores_leftover_summary_while_search_running(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.engine.test_stage_one_shortlist import _finished
+    store = _finished(tmp_path, monkeypatch)
+    status = json.loads(store.status_path.read_bytes())
+    status["state"] = "running"
+    store.status_path.write_bytes(json.dumps(status).encode("utf-8"))
+    assert room_rows(store.path)["refine"] is None
 
 
 def test_refined_room_curve_also_gives_main_and_six_seats_with_both_speakers_together(
