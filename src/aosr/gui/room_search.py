@@ -109,11 +109,15 @@ def _custom_ranges(body: dict[str, object]) -> dict[str, dict[str, float]] | Non
     checked: dict[str, dict[str, float]] = {}
     for key in CUSTOM_KEYS:
         span = ranges.get(key)
-        values = [span.get(end) for end in ("low", "high")] if isinstance(span, dict) else []
-        if len(values) != 2 or any(isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value)
-                                   for value in values):
+        values = [span.get(end) for end in ("low", "high")] if isinstance(span, dict) and set(span) == {"low", "high"} else []
+        try:
+            numbers = [float(value) for value in values
+                       if not isinstance(value, bool) and isinstance(value, int | float)]
+        except OverflowError:  # 大到 float 裝不下的整數：當成不是數字
+            numbers = []
+        if len(numbers) != 2 or not all(math.isfinite(value) for value in numbers):
             raise RoomSearchRefused(f"自訂模式的「{words[key]}」要填兩個數字")
-        low, high = (float(value) for value in values)
+        low, high = numbers
         if not 0 < low < high or (key == "base_angle_deg" and high >= 180):
             unit = "度，小於 180" if key == "base_angle_deg" else "公尺"
             raise RoomSearchRefused(f"自訂模式的「{words[key]}」要大於 0（{unit}），右邊比左邊大")
@@ -136,18 +140,20 @@ def _spans(scheme: Scheme, largest_depth: float, largest_width: float,
     assert isinstance(table, dict)
     label = "自訂" if custom is not None else SHORTCUTS[str(posture)]["label"]
     spans: dict[str, object] = {"base_angle_deg": dict(table["base_angle_deg"])}
+    fix = "把範圍改小" if custom is not None else "換一個模式"
     for key, high in largest.items():
         wanted = table[key]
-        if wanted["low"] > high:
+        # 下限碰到房間那一邊就沒得搜（裁完上下限一樣，搜尋設定收不下沒有寬度的範圍）。
+        if wanted["low"] >= high:
             side = "寬" if key == "spacing_m" else "長"
             raise RoomSearchRefused(f"{label}模式{MODE_WORDS[key]}至少 {wanted['low']:g} 公尺，"
-                                    f"這個房型範圍最{side}只有 {high:g} 公尺：換一個模式，或把房間放大")
+                                    f"這個房型範圍最{side}只有 {high:g} 公尺：{fix}，或把房間放大")
         spans[key] = {"low": wanted["low"], "high": min(wanted["high"], high)}
     # 喇叭離前牆與座位離喇叭疊在同一個方向：兩個下限加起來比房間最長那一邊還長，主位一定落在房外（Astra 審 #1557 第 8 條）。
     least = table["front_distance_m"]["low"] + table["listening_distance_m"]["low"]
     if least > largest_depth:
         raise RoomSearchRefused(f"{label}模式喇叭離前牆加座位離喇叭至少 {least:g} 公尺，"
-                                f"這個房型範圍最長只有 {largest_depth:g} 公尺：換一個模式，或把房間放大")
+                                f"這個房型範圍最長只有 {largest_depth:g} 公尺：{fix}，或把房間放大")
     return spans
 
 

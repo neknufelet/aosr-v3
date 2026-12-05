@@ -13,6 +13,7 @@ from typing import cast
 from playwright.sync_api import Browser, Locator, Page, Route, expect
 
 from aosr.gui.input_setup import MODE_RANGES_FILE
+from tests.engine import _furniture_cases as cases
 from tests.engine._input_page_steps import show_view
 from tests.engine._input_step import show_setup_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
@@ -45,8 +46,8 @@ def _search(page: Page) -> None:
     page.locator("#room-search").click()
 
 
-def _drag_right(page: Page, handle: Locator, metres: float) -> None:
-    """在平面圖上把一個白方塊往 x 大的那一邊拖 ``metres`` 公尺（照圖自己的比例換成螢幕像素）。"""
+def _drag(page: Page, handle: Locator, dx: float, dy: float = 0.0) -> None:
+    """在平面圖上把一個白方塊拖 (dx, dy) 公尺（x 往右、y 往上，跟平面圖同一個方向；照圖自己的比例換成螢幕像素）。"""
     box = handle.bounding_box()
     assert box is not None
     scale = cast(float, page.evaluate("JSON.parse(document.getElementById('plan-xy').dataset.map).scale"))
@@ -54,7 +55,7 @@ def _drag_right(page: Page, handle: Locator, metres: float) -> None:
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(x + metres * scale * shown, y, steps=4)
+    page.mouse.move(x + dx * scale * shown, y - dy * scale * shown, steps=4)
     page.mouse.up()
 
 
@@ -85,7 +86,7 @@ def test_custom_mode_starts_from_the_mode_table_draws_on_the_plan_and_is_what_th
         page.locator("#custom-spacing_m-high").press("Tab")
         expect(page.locator("#custom-spacing_m-high")).to_have_value("2.6")
         # 拖「離前牆最遠」那一個往房間裡 0.4 m（前牆是 x 起點牆，x 往右）：那一格跟著變、照 0.05 一格。
-        _drag_right(page, overlay.locator('.custom-handle[data-range="front_distance_m"][data-end="high"]'), 0.4)
+        _drag(page, overlay.locator('.custom-handle[data-range="front_distance_m"][data-end="high"]'), 0.4)
         expect(page.locator("#custom-front_distance_m-high")).to_have_value(f"{working['front_distance_m']['high'] + 0.4:g}")
         sent = _sent(page)
         _search(page)
@@ -139,6 +140,10 @@ def test_heights_are_one_number_each_and_change_the_scheme(tmp_path: Path, brows
         page.locator("#shortcut-custom").click()
         ear = page.locator("#custom-ear-z")
         expect(ear).to_have_value("1.2")
+        ear.fill("0")  # 填錯：講哪一格、放回方案的數字，方案不動
+        ear.press("Tab")
+        expect(page.locator("#custom-ranges-state")).to_have_text("耳高：要大於 0")
+        expect(ear).to_have_value("1.2")
         ear.fill("1.1")
         ear.press("Tab")
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
@@ -152,4 +157,44 @@ def test_heights_are_one_number_each_and_change_the_scheme(tmp_path: Path, brows
         assert primary["position_m"][2] == 1.1
         assert {speaker["z"] for speaker in stored["speakers"].values()} == {1.3}
         expect(page.locator("#shortcut-custom")).to_have_attribute("aria-pressed", "true")  # 改了高度還是自訂模式
+        _assert_quiet(watched)
+
+
+def test_tab_walks_the_boxes_and_typing_survives_a_drag_on_the_back_wall(tmp_path: Path, browser: Browser) -> None:
+    """審 #1681 自訂模式第 1、2 條：Tab 改定一格，游標到下一格（以前整排重做、焦點掉回頁面本身）；某一格打到一半去拖
+    圖上的方塊，打的那一格算改定、不被換回舊數字。喇叭靠 x 終點牆（面向 +x）：範圍從那一面量起，間距往上拖變寬。"""
+    document = _room(ROOM) | cases.document(facing="east")
+    document["scheme_id"] = ROOM
+    cast(dict[str, object], document["scene"])["room_m"] = {"Lx": 7.0, "Ly": 6.0, "Lz": 3.2}
+    _write(tmp_path, document)
+    working = _table("working")
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_view(page, "plan-xy")
+        show_setup_tab(page, "mode")
+        page.locator("#shortcut-custom").click()
+        low = page.locator("#custom-front_distance_m-low")
+        low.click()
+        page.keyboard.press("ControlOrMeta+a")
+        page.keyboard.type("0.3")
+        page.keyboard.press("Tab")
+        expect(page.locator("#custom-front_distance_m-high")).to_be_focused()
+        expect(low).to_have_value("0.3")
+        page.keyboard.press("Tab")
+        expect(page.locator("#custom-spacing_m-low")).to_be_focused()
+        page.keyboard.press("ControlOrMeta+a")
+        page.keyboard.type("1.5")  # 打到一半（還沒離開）就去拖
+        overlay = page.locator("#plan-xy .custom-ranges")
+        _drag(page, overlay.locator('.custom-handle[data-range="spacing_m"][data-end="high"]').first, 0.0, 0.2)
+        expect(page.locator("#custom-spacing_m-high")).to_have_value(f"{working['spacing_m']['high'] + 0.4:g}")
+        expect(page.locator("#custom-spacing_m-low")).to_have_value("1.5")
+        ranges = cast(dict[str, dict[str, float]], page.evaluate("window.customRanges()"))
+        assert ranges["spacing_m"] == {"low": 1.5, "high": round(working["spacing_m"]["high"] + 0.4, 3)}
+        assert ranges["front_distance_m"]["low"] == 0.3
+        # 框是從 x 終點牆量：離前牆最近那一邊在 x = 7 − 0.3。
+        near = cast(float, page.evaluate("""() => { const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
+            const h = svg.querySelector('.custom-handle[data-range="front_distance_m"][data-end="low"]');
+            return (Number(h.getAttribute('x')) + Number(h.getAttribute('width')) / 2 - m.left) / m.scale + m.u0; }"""))
+        assert abs(near - 6.7) < 1e-6, near
         _assert_quiet(watched)

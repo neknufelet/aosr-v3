@@ -46,7 +46,7 @@ const fmt = (value) => (typeof value === "number" && Number.isFinite(value) ? St
 const primaryPoint = () => scheme?.receiver_set?.points?.find(point => point.role === "primary");
 const speakerIds = () => Object.keys(scheme?.speakers || {});
 
-function field(id, label, value, onchange) {
+function field(id, label, value, onchange) {  // value：null＝之後 refresh 填
   const input = document.createElement("input");
   input.id = id; input.type = "number"; input.step = "0.05"; input.setAttribute("aria-label", label);
   input.value = fmt(value);
@@ -70,8 +70,10 @@ function setRange(key, end, value) {
   render();
 }
 // 高度改方案本身：照藏著的座標格那一條路改（app.js 讀那幾格、預覽、自動存），兩支喇叭一起改。
-function setHeight(ids, value) {
-  if (!(typeof value === "number" && Number.isFinite(value) && value > 0)) { render(); return; }
+let heightSaid = "";  // 高度填錯那一句（不改方案，格子放回方案的數字）
+function setHeight(ids, value, name) {
+  heightSaid = typeof value === "number" && Number.isFinite(value) && value > 0 ? "" : `${name}：要大於 0`;
+  if (heightSaid) { render(true); return; }
   for (const id of ids) {
     const box = byId(id);
     if (!box) continue;
@@ -80,11 +82,39 @@ function setHeight(ids, value) {
     box.dispatchEvent(new Event("change", {bubbles: true}));
   }
 }
-function typing(box) { return box.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement; }
+// 格子只在換了方案、或第一次打開時整排重做；平常只換數字，打字中那一格不動（整排重做會把 Tab 要去的那一格換掉，焦點掉回頁面本身）。
+function build(box) {
+  box.replaceChildren(
+    ...ROWS.map(([key, name, unit]) => line(name, unit,
+      field(`custom-${key}-low`, `${name}最少`, null, value => setRange(key, "low", value)),
+      field(`custom-${key}-high`, `${name}最多`, null, value => setRange(key, "high", value)))),
+    line("喇叭高", "m", field("custom-speaker-z", "喇叭高（兩支一起）", null,
+      value => setHeight(speakerIds().map(id => `speaker-${id}-z`), value, "喇叭高"))),
+    line("耳高", "m", field("custom-ear-z", "耳高（主位）", null,
+      value => { const point = primaryPoint(); setHeight(point ? [`receiver-${point.receiver_id}-z`] : [], value, "耳高"); })));
+  const note = document.createElement("p"); note.id = "custom-ranges-state"; note.className = "note bad"; note.setAttribute("aria-live", "polite");
+  box.append(note);
+  box.dataset.for = schemeName();
+}
+// 數字照存的（範圍）與方案現在那一份（高度）寫回格子；正在打字的那一格不動，除非 force（填錯放回原數字）。
+function refresh(box, force) {
+  const ranges = read().ranges, speakers = speakerIds(), primary = primaryPoint();
+  const values = {...Object.fromEntries(ROWS.flatMap(([key]) => [[`custom-${key}-low`, ranges[key]?.low], [`custom-${key}-high`, ranges[key]?.high]])),
+                  "custom-speaker-z": speakers.length ? scheme.speakers[speakers[0]].z : null,
+                  "custom-ear-z": primary?.position_m?.[2]};
+  for (const [id, value] of Object.entries(values)) {
+    const input = byId(id);
+    if (input && (force || input !== document.activeElement)) input.value = fmt(value);
+  }
+  // 還沒設喇叭（開新房間）：喇叭高沒有東西可改，喇叭在 02 設。
+  const speakerBox = byId("custom-speaker-z");
+  if (speakerBox) { speakerBox.disabled = !speakers.length; speakerBox.title = speakers.length ? "" : "還沒設喇叭（在 02 設）"; }
+}
 
-function render() {
+function render(force = false) {
   const button = byId("shortcut-custom"), box = byId("custom-ranges");
   if (!button || !box) return;
+  button.disabled = !schemeName();  // 還沒開方案：範圍沒地方記
   const on = isOn();
   button.setAttribute("aria-pressed", String(on));
   if (on) {
@@ -92,22 +122,12 @@ function render() {
     byId("fact-mode-text").textContent = "搜房型照下面的範圍找喇叭和座位（超出房間的部分裁掉）；高度照填的數字";
   }
   box.hidden = !on;
-  if (on && !typing(box)) {
-    const ranges = read().ranges, primary = primaryPoint(), speakers = speakerIds();
-    const height = speakers.length ? scheme.speakers[speakers[0]].z : null;
-    box.replaceChildren(
-      ...ROWS.map(([key, name, unit]) => line(name, unit,
-        field(`custom-${key}-low`, `${name}最少`, ranges[key]?.low, value => setRange(key, "low", value)),
-        field(`custom-${key}-high`, `${name}最多`, ranges[key]?.high, value => setRange(key, "high", value)))),
-      line("喇叭高", "m", field("custom-speaker-z", "喇叭高（兩支一起）", height,
-        value => setHeight(speakers.map(id => `speaker-${id}-z`), value))),
-      line("耳高", "m", field("custom-ear-z", "耳高（主位）", primary?.position_m?.[2],
-        value => setHeight(primary ? [`receiver-${primary.receiver_id}-z`] : [], value))));
-    const note = document.createElement("p"); note.id = "custom-ranges-state"; note.className = "note bad"; note.setAttribute("aria-live", "polite");
-    box.append(note);
+  if (on) {
+    if (box.dataset.for !== schemeName() || !box.childElementCount) build(box);
+    refresh(box, force);
   }
   const state = byId("custom-ranges-state"), bad = on ? firstBad(read().ranges) : null;
-  if (state) state.textContent = bad ? `${bad[1]}：${problem(bad[0], read().ranges[bad[0]])}` : "";
+  if (state) state.textContent = bad ? `${bad[1]}：${problem(bad[0], read().ranges[bad[0]])}` : heightSaid;
   drawRanges();
 }
 
@@ -124,7 +144,8 @@ function drawRanges() {
   svg?.querySelector(".custom-ranges")?.remove();
   const preview = typeof inputPreview === "undefined" ? null : inputPreview;
   const map = svg && JSON.parse(svg.dataset.map || "null"), wall = preview?.room_facts?.front_wall, room = scheme?.scene?.room_m;
-  if (!svg || !map || !isOn() || !wall || !room) return;
+  // 搜房型中／點了前 5 間的別一間：圖上畫的是那一間（room_search.js），不是表單這一間，框量不準就不畫。
+  if (!svg || !map || !isOn() || !wall || !room || window.searchShownPlan?.()) return;
   const ranges = read().ranges;
   if (["front_distance_m", "spacing_m", "listening_distance_m"].some(key => problem(key, ranges[key]))) return;
   const at = frame(room, wall), px = ([x, y]) => [map.left + (x - map.u0) * map.scale, map.base - (y - map.v0) * map.scale];
@@ -155,6 +176,8 @@ function drawRanges() {
     handle.addEventListener("pointerdown", event => {
       if (event.button !== 0) return;
       event.preventDefault(); event.stopPropagation();
+      // 某一格打到一半：先離開它（算改定），拖完格子才照存的那一份換數字，不留一格沒送的舊字。
+      if (byId("custom-ranges")?.contains(document.activeElement)) document.activeElement.blur();
       drag = {key, end, wall, room, map, pointer: event.pointerId};
       svg.setPointerCapture?.(event.pointerId);
     });
@@ -182,7 +205,11 @@ function dragTo(event) {
     : drag.key === "front_distance_m" ? snap(d)
     : snap(d - ranges.front_distance_m[drag.end]);
   const span = ranges[drag.key];
-  value = drag.end === "low" ? Math.min(Math.max(STEP, value), span.high - STEP) : Math.max(value, span.low + STEP);
+  // 最遠拖到房間（範圍裡最大那一間）那一邊為止：搜尋本來就裁到那裡，框不畫到房外。
+  const sizes = window.roomRanges?.() || {}, deep = drag.wall[0] === "x" ? "Lx" : "Ly", wide = deep === "Lx" ? "Ly" : "Lx";
+  const most = (key) => sizes[key]?.high ?? drag.room[key];
+  const cap = drag.key === "spacing_m" ? most(wide) : drag.key === "front_distance_m" ? most(deep) : most(deep) - ranges.front_distance_m[drag.end];
+  value = drag.end === "low" ? Math.min(Math.max(STEP, value), span.high - STEP) : Math.min(Math.max(value, span.low + STEP), Math.max(cap, span.low + STEP));
   value = Number(value.toFixed(3));
   if (value === span[drag.end]) return;
   span[drag.end] = value;
@@ -210,6 +237,7 @@ function renamed(from, to) {
   if (from === to) return;
   const state = read(from);
   if (state) write(state, to);
+  else { memory.delete(to); try { localStorage.removeItem(`custom-mode:${to}`); } catch { /* 存不了就算了 */ } }
   render();
 }
 window.addEventListener("DOMContentLoaded", () => {
