@@ -498,8 +498,10 @@ window.drawFirstLayerBaseline = () => { if (first.view) drawBaseline(); };
 window.drawFirstLayerZones = (zones) => {
   first.zones = zones;
   if (!first.view) return;
+  const shown = first.tab;
   fallBackWithoutBuild();
-  drawOverview(); drawFigures(); drawBuild(); drawRoom(); drawBaseline(); drawPane(); loadBaseline();
+  drawOverview(); drawFigures(); drawBuild(); drawRoom(); drawBaseline(); loadBaseline();
+  if (first.tab !== shown) drawPane();  // 附表到了只有換了分頁才重畫左圖：不把正在看（放大過）的圖洗掉
   syncTabVisibility();
 };
 window.addEventListener("DOMContentLoaded", () => {

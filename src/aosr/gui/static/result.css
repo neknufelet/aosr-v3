@@ -155,9 +155,10 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-build-head h2{font-size:18px;margin:0}
 .rs-build-head .rs-cap{margin:0}
 .rs-build-head #build-more{margin-left:auto}
+#build-list{overflow-x:auto}   /* 施工表搬進左欄：手機上太寬只捲這張表，不撐寬整頁 */
 #build-list table{width:100%;border-collapse:collapse}
 #build-list th{background:none;color:var(--faint);font-weight:400;font-size:13px;text-align:left;padding:8px 12px;border-bottom:1px solid var(--line-strong)}
-#build-list td{padding:10px 12px;border-bottom:1px solid var(--line)}
+#build-list td{padding:10px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 #build-list td:first-child,#build-list th:first-child{text-align:right;white-space:nowrap;width:7em}
 #build-list td:last-child,#build-list th:last-child{text-align:right;white-space:nowrap}
 .rs-foot{display:flex;justify-content:space-between;align-items:center;margin:18px 0 0;padding-top:12px;border-top:1px solid var(--line);font-size:13px}

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
 from tests.engine.test_gui_browser import RUN_ID, _save, _serve, browser as browser, result as result
@@ -123,7 +123,7 @@ def test_narrow_and_phone_widths_do_not_scroll_sideways(
             page.close()
 
 
-BUILD = {"lead_text": "貼 1.0 m² 以後", "rows": [{"depth_text": "5 cm", "method_text": "吸音板", "where_text": "後牆",
+BUILD = {"lead_text": "貼 1.0 m² 以後", "rows": [{"depth_text": "5 cm", "method_text": "吸音板" * 12, "where_text": "後牆",
                                                   "area_text": "1.0 m²", "patches": []}]}
 
 
@@ -162,6 +162,9 @@ def test_the_build_tab_shows_the_build_table_under_the_drawing(
             page.reload(wait_until="networkidle")
             expect(build).to_have_attribute("aria-selected", "true")
             expect(page.locator("#build-block")).to_be_visible()
+            # 手機寬：做法一長串沒有空格也不撐寬整頁（太寬只捲那張表）。
+            page.set_viewport_size({"width": 360, "height": 700})
+            page.wait_for_function("() => document.documentElement.scrollWidth <= window.innerWidth")
             assert errors == []
         finally:
             page.close()
@@ -188,3 +191,40 @@ def test_a_remembered_build_tab_never_leaves_a_blank_page_when_the_table_cannot_
             assert errors == []
         finally:
             page.close()
+
+
+def test_a_late_table_shows_the_overview_meanwhile_and_does_not_redraw_the_chart(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """分區附表晚到：記得的是「施工」時，等附表那段時間看到的是總覽（左邊有圖、右邊有數字），附表到了有施工表才回施工；
+    附表到了沒換分頁，左邊那張圖不重畫（正在看、放大過的不被洗掉）。"""
+    _save(tmp_path, result)
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        held.append(route)
+
+    with _serve(tmp_path) as base:
+        for build, wanted in ((BUILD, "build"), (None, "overview")):
+            page: Page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            errors: list[str] = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.add_init_script("localStorage.setItem('aosr-result-tab', 'build')")
+            page.route(f"**/api/results/{RUN_ID}/zones", hold)
+            try:
+                page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+                expect(page.locator("#summary-chart .uplot")).to_be_visible(timeout=60_000)
+                expect(page.locator('#result-tabs [data-tab="overview"]')).to_have_attribute("aria-selected", "true")
+                expect(page.locator("#result-figures .rs-figure")).to_have_count(5)
+                page.locator("#summary-chart .uplot").evaluate("node => { node.dataset.mark = 'kept'; }")
+                page.wait_for_function("() => true")
+                assert len(held) == 1, held
+                held.pop().fulfill(content_type="application/json", body=_zones(build))
+                expect(page.locator(f'#result-tabs [data-tab="{wanted}"]')).to_have_attribute("aria-selected", "true")
+                if build is None:
+                    expect(page.locator("#build-block")).to_be_hidden()
+                    expect(page.locator('#summary-chart .uplot[data-mark="kept"]')).to_have_count(1)
+                else:
+                    expect(page.locator("#build-block")).to_be_visible()
+                assert errors == []
+            finally:
+                page.close()
