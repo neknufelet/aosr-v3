@@ -14,6 +14,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_ia02_browser import _data, _no_mode
 
 
@@ -23,25 +24,25 @@ def test_a_range_outside_the_room_turns_red_and_holds_the_start_button(browser: 
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#start")).to_be_enabled()
-        page.fill("#front-high", "7")  # 房間深 6
+        on_tab(page, "#front-high").fill("7")  # 房間深 6
         expect(page.locator("#front-high")).to_have_attribute("aria-invalid", "true")
         expect(page.locator("#range-message")).to_have_text("喇叭超出房間")
         expect(page.locator("#start")).to_be_disabled()
-        page.fill("#spacing-high", "4")  # 房間寬 4，再扣一個箱寬
+        on_tab(page, "#spacing-high").fill("4")  # 房間寬 4，再扣一個箱寬
         expect(page.locator("#spacing-high")).to_have_attribute("aria-invalid", "true")
         expect(page.locator("#range-message")).to_have_text("喇叭超出房間、兩支喇叭超出側牆")
-        page.fill("#front-high", "1.5")
-        page.fill("#spacing-high", "1.7")
+        on_tab(page, "#front-high").fill("1.5")
+        on_tab(page, "#spacing-high").fill("1.7")
         expect(page.locator("#front-high")).not_to_have_attribute("aria-invalid", "true")
         expect(page.locator("#range-message")).to_have_text("")
-        page.fill("#listen-high", "5")  # 喇叭最遠 1.5 + 離喇叭 5 > 6
+        on_tab(page, "#listen-high").fill("5")  # 喇叭最遠 1.5 + 離喇叭 5 > 6
         expect(page.locator("#listen-high")).to_have_attribute("aria-invalid", "true")
         expect(page.locator("#range-message")).to_have_text("座位超出後牆")
         page.evaluate("start()")
         assert launcher.launched == []
-        page.fill("#listen-high", "2.7")
+        on_tab(page, "#listen-high").fill("2.7")
         expect(page.locator("#start")).to_be_enabled()
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         assert len(launcher.launched) == 1
         _clean(page, watched.page_errors + watched.console_errors)
@@ -85,8 +86,8 @@ def test_where_things_are_now_is_set_on_02_and_the_ranges_follow(browser: Browse
         page = watched.page
         for selector, value in (("#now-front", "1"), ("#now-spacing", "1.2"), ("#now-listen", "2.2"), ("#ear-height", "1.2")):
             expect(page.locator(selector)).to_have_value(value)
-        page.fill("#now-front", "1.5")
-        page.locator("#now-front").press("Tab")
+        on_tab(page, "#now-front").fill("1.5")
+        on_tab(page, "#now-front").press("Tab")
         expect(page.locator("#front-low")).to_have_value("1")  # 現在 1.5，前後各 0.5
         expect(page.locator("#front-high")).to_have_value("2")
         scheme = stored()
@@ -95,9 +96,9 @@ def test_where_things_are_now_is_set_on_02_and_the_ranges_follow(browser: Browse
         assert (speakers["left"]["y"], speakers["right"]["y"]) == (1.4, 2.6)
         points = cast(list[Record], cast(Record, scheme["receiver_set"])["points"])
         assert [point["position_m"] for point in points] == [[3.7, 2.0, 1.2], [3.8, 2.0, 1.2]]
-        page.fill("#spacing-high", "2")  # 手動改過範圍
-        page.fill("#now-spacing", "1.6")
-        page.locator("#now-spacing").press("Tab")
+        on_tab(page, "#spacing-high").fill("2")  # 手動改過範圍
+        on_tab(page, "#now-spacing").fill("1.6")
+        on_tab(page, "#now-spacing").press("Tab")
         expect(page.locator("#now-message")).to_have_text("")
         page.wait_for_function("window.searchFacts()?.now?.spacing_m > 1.5")
         speakers = cast(dict[str, Record], stored()["speakers"])
@@ -170,7 +171,7 @@ def test_a_scheme_without_a_speaker_type_starts_with_no_typing(browser: Browser,
         page = watched.page
         expect(page.locator("#speaker-summary")).to_contain_text("書架喇叭・放腳架")
         expect(page.locator("#cabinet-width")).not_to_have_value("")
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#job-state")).to_contain_text("開跑中")
         assert len(launcher.launched) == 1
         assert "要填" not in page.locator("body").inner_text()
@@ -210,27 +211,27 @@ def test_the_cloud_angle_is_fixed_or_searched(browser: Browser, tmp_path: Path) 
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#cloud-angle-row")).to_be_hidden()
-        page.click("#cloud-on")
-        expect(page.locator("#cloud-angle-row")).to_be_visible()
+        on_tab(page, "#cloud-on").click()
+        expect(on_tab(page, "#cloud-angle-row")).to_be_visible()
         expect(page.locator("#tilt-search")).to_have_attribute("aria-pressed", "true")  # 新加的天雲照預設範圍搜
         expect(page.locator("#cloud-tilt-low")).to_have_value("-15")
         expect(page.locator("#cloud-tilt-high")).to_have_value("15")
         expect(page.locator("#cloud-angle-fields")).to_be_hidden()
-        page.click("#tilt-fixed")
+        on_tab(page, "#tilt-fixed").click()
         expect(page.locator("#cloud-tilt-fields")).to_be_hidden()
         expect(page.locator("#cloud-tilt-low")).to_have_value("")
         expect(page.locator("#cloud-angle")).to_have_value("0")
-        page.fill("#cloud-angle", "5")
-        page.locator("#cloud-angle").press("Tab")
+        on_tab(page, "#cloud-angle").fill("5")
+        on_tab(page, "#cloud-angle").press("Tab")
         # 等這一次真的存好（「已存」可能是上一下加天雲留下的那一句，Astra 審包三＋四低 17）；固定角度跟搜尋同一個正方向：
         # 這間前牆 x0，搜尋取 +5° 時引擎存的天雲本地轉角是 −5°（Astra 審包三＋四第 5 條），格子照講法顯示 5。
         page.wait_for_function("window.pendingSaves() === null")
         assert tilt() == -5.0
         expect(page.locator("#cloud-angle")).to_have_value("5")
-        page.click("#tilt-search")
-        expect(page.locator("#cloud-tilt-fields")).to_be_visible()
+        on_tab(page, "#tilt-search").click()
+        expect(on_tab(page, "#cloud-tilt-fields")).to_be_visible()
         expect(page.locator("#cloud-tilt-high")).to_have_value("15")
-        page.click("#cloud-off")
+        on_tab(page, "#cloud-off").click()
         expect(page.locator("#cloud-angle-row")).to_be_hidden()
         expect(page.locator("#cloud-tilt-fields")).to_be_hidden()
         _clean(page, watched.page_errors + watched.console_errors)
@@ -251,19 +252,19 @@ def test_the_surrounding_points_distance_is_one_field_and_points_leaving_the_roo
         page = watched.page
         expect(page.locator("#around-distance")).to_have_value("0.1")
         expect(page.locator("#ss-plan circle.around")).to_have_count(1)
-        page.fill("#around-distance", "0.5")
-        page.locator("#around-distance").press("Tab")
+        on_tab(page, "#around-distance").fill("0.5")
+        on_tab(page, "#around-distance").press("Tab")
         page.wait_for_function("Math.abs(window.searchFacts()?.surrounding_m?.[0]?.offset_m?.[0] - 0.5) < 1e-9")
         assert side() == [3.7, 2.0, 1.2]
         expect(page.locator("#around-message")).to_have_text("")
-        page.fill("#listen-high", "4.4")  # 喇叭最遠 1.5 + 4.4 = 5.9，周圍點再往後 0.5 就出了 6 m 的後牆
+        on_tab(page, "#listen-high").fill("4.4")  # 喇叭最遠 1.5 + 4.4 = 5.9，周圍點再往後 0.5 就出了 6 m 的後牆
         expect(page.locator("#around-message")).to_have_text("左那一點會跑出房間")
         expect(page.locator("#ss-plan circle.around.out")).to_have_count(1)
         expect(page.locator("#start")).to_be_enabled()  # 只標出來，不擋開跑
-        page.fill("#listen-high", "2.7")
+        on_tab(page, "#listen-high").fill("2.7")
         expect(page.locator("#around-message")).to_have_text("")
-        page.fill("#around-distance", "3")  # 現在就在房間外：伺服器不收，照它講
-        page.locator("#around-distance").press("Tab")
+        on_tab(page, "#around-distance").fill("3")  # 現在就在房間外：伺服器不收，照它講
+        on_tab(page, "#around-distance").press("Tab")
         expect(page.locator("#now-message")).to_contain_text("超出房間")
         assert side() == [3.7, 2.0, 1.2]
         _clean(page, watched.page_errors + watched.console_errors)

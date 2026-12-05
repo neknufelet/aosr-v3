@@ -273,7 +273,7 @@ function fillForm(settings) {
   rangesTouched = true;  // 帶入的範圍是那一場的，現在位置改了也不跟著搬
   const modeAngle = facts?.mode_ranges?.base_angle_deg;  // 那一場的夾角就是模式預設：不算手改（複審第 8 條）
   angleTouched = Boolean(layout.base_angle_deg) && !(modeAngle && layout.base_angle_deg.low === modeAngle.low && layout.base_angle_deg.high === modeAngle.high);
-  rangesFrom = facts?.posture ?? null;
+  rangesFrom = facts ? modeName() : null;
   if (facts && !facts.has_speaker_setup) {
     put("speaker-height", layout.speaker_height_m);
     put("cabinet-width", layout.cabinet.width_m);
@@ -464,6 +464,7 @@ window.reloadSearchScheme = () => loadScheme();
 // 晚到的上一場設定或進階預設會蓋掉（主線審查第一步第 37 條）。
 function showForm(on) {
   byId("form-block").hidden = !on;
+  byId("ss-tabs").hidden = !on;  // 右欄那排分頁跟表單一起亮（search_tabs.js）
   byId("add-keep-out").disabled = !on;
   byId("budget").disabled = !on;
 }
@@ -566,7 +567,47 @@ const NOW = [["now-front", "front_distance_m", "front"], ["now-spacing", "spacin
   ["now-listen", "listening_distance_m", "listen"]];
 let rangesTouched = false;  // 三組距離人手改過（夾角另記：只改夾角不讓距離停止跟著現在位置，Astra 審 #1485 中 9）
 let angleTouched = false;
-let rangesFrom = null;  // 範圍格子是照哪個模式放的（null＝照現在位置或那一場）
+let rangesFrom = null;  // 範圍格子是照哪個模式放的（null＝照現在位置或那一場；"custom"＝01 自訂模式那一組）
+// 01 自訂模式（老闆 12-05：「02 也用同一組」）：01 開了自訂模式，02 的距離與夾角範圍照那一組（custom_mode.js 記在這台瀏覽器、
+// 以方案名分開），模式鈕亮「自訂模式」；02 只讀不寫回，按工作／聆聽就關掉它（跟 01 按工作／聆聽一樣）。
+const CUSTOM_KEYS = ["front_distance_m", "spacing_m", "listening_distance_m", "base_angle_deg"];
+function customState() {
+  if (!schemeId) return null;
+  try { return JSON.parse(localStorage.getItem(`custom-mode:${schemeId}`) || "null"); } catch { return null; }
+}
+// 開著、四組都是「0 < 最少 < 最多」的數字才算；缺一組就不照它（01 那邊會擋著叫人補）。
+function customTable() {
+  const state = customState();
+  if (!state?.on || !state.ranges) return null;
+  const good = CUSTOM_KEYS.every((key) => {
+    const span = state.ranges[key];
+    return span && Number.isFinite(span.low) && Number.isFinite(span.high) && span.low > 0 && span.high > span.low;
+  });
+  return good ? state.ranges : null;
+}
+const modeTable = () => customTable() ?? facts.mode_ranges;
+const modeName = () => (customTable() ? "custom" : facts.posture ?? null);
+function drawPosture() {
+  const name = facts ? modeName() : null;
+  for (const button of document.querySelectorAll("#posture button")) button.setAttribute("aria-pressed", String(name === button.dataset.posture));
+}
+window.searchCustomOff = () => {
+  const state = customState();
+  if (!state?.on) return;
+  try { localStorage.setItem(`custom-mode:${schemeId}`, JSON.stringify({...state, on: false})); } catch { /* 存不了就算了 */ }
+};
+// 按自訂模式：01 還沒設過就從現在這個模式的表抄起（認不出模式照工作模式），範圍整組換成這一組，不動方案。
+function pickCustom() {
+  if (!facts || window.searchStarting?.()) return;
+  const state = customState();
+  const table = facts.mode_ranges;  // 認不出模式又沒設過：沒有表可抄，叫人回 01 設
+  const ranges = state?.ranges ?? (table ? Object.fromEntries(CUSTOM_KEYS.map((key) => [key, {...table[key]}])) : null);
+  if (!ranges) { say("range-message", "這間認不出模式：回 01 用途那一格按自訂模式、填範圍"); return; }
+  try { localStorage.setItem(`custom-mode:${schemeId}`, JSON.stringify({ranges, on: true})); } catch { return; }
+  if (!customTable()) { say("range-message", "01 自訂模式那一組還沒填好：回 01 用途那一格補齊"); drawPosture(); return; }
+  followMode(true);
+  changed();
+}
 // 按了模式鈕、存成了（search_cloud.js 只在存成、這一頁還是那一份時叫）：等最新那一次讀檔落定，方案還是這一份、認得出是這個模式，
 // 範圍整組換成這個模式的（手改過的也換：按模式就是用那一組）。沒存成、換了方案就不叫，不留任何記號（五審高 3、4）。
 window.searchModeSaved = async (scheme, name) => {
@@ -613,7 +654,7 @@ function fillNow(force = false) {
   };
   for (const [id, key] of NOW) show(id, now?.[key]);
   show("ear-height", facts.primary_m[2]);
-  for (const button of document.querySelectorAll("#posture button")) button.setAttribute("aria-pressed", String(facts.posture === button.dataset.posture));
+  drawPosture();
   // 周圍點離主位：每一點一樣遠才寫數字，不一樣就空著（改了全部照同一個距離放）。
   const lengths = (facts.surrounding_m ?? []).map((item) => Math.hypot(...item.offset_m));
   const same = lengths.length > 0 && lengths.every((length) => Math.abs(length - lengths[0]) < 0.005);
@@ -730,22 +771,23 @@ function modeRanges(mode, low) {
 // force＝按了模式鈕（存成之後，或按亮著的那一顆）：不管手改過沒有，整組照現在的模式重放（存檔途中手填的也換，Astra 審 #1485 高 4）。
 function followMode(force = false) {
   if (!facts) return;
-  const mode = facts.posture ?? null;
+  const mode = modeName();
   if (force) { rangesTouched = false; angleTouched = false; }
   else if (mode !== rangesFrom && !angleTouched) {
     // 只改耳高進出模式：手改的距離留著；夾角沒手改過就跟著模式（進模式帶入、離開清掉）。
-    putSpan("angle-low", "angle-high", mode ? facts.mode_ranges.base_angle_deg : null);
+    putSpan("angle-low", "angle-high", mode ? modeTable().base_angle_deg : null);
   }
   if (!rangesTouched) defaultRanges(advancedDefaults);
   rangesFrom = mode;
+  drawPosture();  // 自訂模式剛開或剛關：亮著的那一顆跟著範圍
   checkRanges();
 }
 // 按已亮的那一顆模式鈕：範圍放回模式預設（手改過的也換掉），不動方案。
 window.searchRangesFollowMode = () => { followMode(true); changed(); };
 function defaultRanges(defaults) {
   const floor = defaults?.["room_search.min_distance_m"];
-  const mode = facts.mode_ranges;
-  rangesFrom = facts.posture ?? null;
+  const mode = modeTable();
+  rangesFrom = modeName();
   if (mode) {  // 模式範圍不靠進階參數清單：清單讀不到照樣換（Astra 審 #1485 中 15）
     const ranges = modeRanges(mode, Number.isFinite(floor) ? floor : 0);
     putSpan("front-low", "front-high", ranges.front);
@@ -1187,6 +1229,7 @@ window.addEventListener("DOMContentLoaded", () => {
     fillNow(true);
     if (!rangesTouched) { defaultRanges(advancedDefaults); checkRanges(); }
   });
+  document.querySelector("#posture [data-posture=custom]")?.addEventListener("click", pickCustom);
   byId("form-block").addEventListener("input", changed);
   byId("form-block").addEventListener("change", changed);
   // 天雲傾角那兩格住在右欄天雲那一塊（不在表單裡）：改了一樣算表單改過，要重新檢查才開跑。

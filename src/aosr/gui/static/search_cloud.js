@@ -1,4 +1,4 @@
-// 02 右欄「天雲和家具」（#1342 設計稿 IA02）：天雲開關、長 × 寬（公尺）、厚與下緣離天花（公分）；改了就存回方案。
+// 02 右欄「天雲」「家具」兩格（#1342 設計稿 IA02）：天雲開關、長 × 寬（公尺）、厚與下緣離天花（公分）；改了就存回方案。
 // 天雲的尺寸在這裡定死，03 只指定材料；水平中心不填：搜尋時每一組照自己的喇叭與主位重算（老闆 10-26），
 // 開關打開那一刻照方案現在的位置算一次（跟 01 同一條路：/api/input-edit）。沙發、茶几收在第二層，回 01 改。
 // 喇叭類型（落地／書架，書架再分腳架／桌面）也在這裡改、存回方案（老闆 12-01：喇叭和座位整組搬到 02）；跟天雲排同一條隊。
@@ -40,6 +40,8 @@ function render() {
   const box = byId("cloud-block");
   if (!box) return;
   box.hidden = !documentNow || stale();
+  const furniture = byId("furniture-block");
+  if (furniture) furniture.hidden = box.hidden;  // 家具那一格跟天雲同一份方案：讀到才出現
   if (box.hidden) return;
   const cloud = cloudOf(documentNow), room = documentNow.scene.room_m;
   byId("cloud-on").setAttribute("aria-pressed", String(Boolean(cloud)));
@@ -226,10 +228,15 @@ window.moveSearchLayout = moveLayout;
 // 存不成、或落定時已經換到別份，什麼都不換，也不留任何「按過」的記號（Astra 審 #1485 五審：記號每補一次就多一種先後順序出錯）。
 function pickPosture(name) {
   if (window.searchStarting?.() || waiting) return;
-  if (window.searchFacts?.()?.posture === name) { window.searchRangesFollowMode?.(); return; }  // 亮著的：範圍放回模式預設，不動方案
+  if (window.searchFacts?.()?.posture === name) {  // 亮著的：範圍放回模式預設，不動方案
+    window.searchCustomOff?.();
+    window.searchRangesFollowMode?.();
+    return;
+  }
   if (!documentNow) return;
   const scheme = window.searchSchemeName() ?? documentName;
   if (refuse("now-message")) return;  // 這一下不收就不先作廢檢查過的設定（包一審查 L3）
+  window.searchCustomOff?.();  // 按工作／聆聽就是不用自訂那一組了（01 同一個記號，回 01 也看得到）
   window.searchChanged?.();  // 檢查過的設定是舊模式的：作廢
   later(async () => {
     const base = await current();
@@ -466,7 +473,8 @@ window.addEventListener("DOMContentLoaded", () => {
   for (const id of ["cloud-tilt-low", "cloud-tilt-high"]) byId(id)?.addEventListener("change", () => drawAngle(cloudOf(documentNow)));
   for (const button of document.querySelectorAll("#speaker-kind button")) button.addEventListener("click", () => pickKind(button.dataset.kind));
   for (const button of document.querySelectorAll("#speaker-mount button")) button.addEventListener("click", () => pickMount(button.dataset.mount));
-  for (const button of document.querySelectorAll("#posture button")) button.addEventListener("click", () => pickPosture(button.dataset.posture));
+  // 自訂模式那一顆不改方案，只換範圍（search_start.js 的 pickCustom）。
+  for (const button of document.querySelectorAll("#posture button:not([data-posture=custom])")) button.addEventListener("click", () => pickPosture(button.dataset.posture));
   for (const id of ["cloud-width", "cloud-depth", "cloud-thick", "cloud-gap"]) byId(id)?.addEventListener("change", edit);
 });
 })();
