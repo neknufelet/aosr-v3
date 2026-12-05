@@ -73,6 +73,7 @@ function renderRoomFacts() {
   for (const name of Object.keys(inputDefaults?.shortcuts || {}))
     byId(`shortcut-${name}`).setAttribute("aria-pressed", String(facts.posture === name));
   byId("fact-mode-text").textContent = facts.mode ?? "";  // 搜房型照哪個範圍找喇叭和座位（伺服器照模式表寫）
+  window.renderCustomMode?.();  // 開著自訂模式（custom_mode.js）：那一顆按下、另兩顆放開、那一句照自訂寫
   // 喇叭那一行的小字只寫短句；長提示（怎麼改、圖怎麼畫）在「改喇叭與擺法」打開的那一塊裡。名字跟那句同一份名稱表。
   topRoomSize();
   window.drawRoom3d();  // 3D 圖跟著表單現在那一份重畫（藏著的時候量不到寬度就不畫，切過去時再畫）

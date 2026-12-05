@@ -92,6 +92,37 @@ def test_budget_typed_beside_the_button_wins_and_bad_values_are_refused() -> Non
             room_search_settings(ready_project(), {"room_range": RANGE, "budget": bad}, today=DAY)
 
 
+CUSTOM = {"front_distance_m": {"low": 0.4, "high": 1.6}, "spacing_m": {"low": 2.8, "high": 3.3},
+          "listening_distance_m": {"low": 1.8, "high": 2.6}, "base_angle_deg": {"low": 55.0, "high": 65.0}}
+
+
+def test_custom_mode_searches_its_own_ranges_cut_to_the_largest_room() -> None:
+    """老闆 12-05「多一個自訂模式」：01 自訂的四個範圍照送去搜（不再照工作／聆聽那張表）；上限仍裁到房間最大那一邊。
+    考卷自編的範圍，房間最寬那一邊照方案。"""
+    project = ready_project()
+    layout = room_search_settings(project, {"room_range": RANGE, "custom_ranges": CUSTOM}, today=DAY)["layout"]
+    assert isinstance(layout, dict)
+    room = project.scene.room_m
+    width = room.Ly if front_wall_guess(project) in ("x0", "xL") else room.Lx
+    assert layout["front_distance_m"] == CUSTOM["front_distance_m"]
+    assert layout["listening_distance_m"] == CUSTOM["listening_distance_m"]
+    assert layout["base_angle_deg"] == CUSTOM["base_angle_deg"]
+    assert layout["spacing_m"] == {"low": 2.8, "high": min(3.3, width)}
+
+
+@pytest.mark.parametrize(("change", "words"), [
+    ({"spacing_m": {"low": 3.0, "high": 3.0}}, "喇叭間距"),          # 一樣（固定）不收：搜尋要有寬度
+    ({"front_distance_m": {"low": 0.0, "high": 1.0}}, "喇叭離前牆"),
+    ({"base_angle_deg": {"low": 50.0, "high": 190.0}}, "夾角"),
+    ({"listening_distance_m": {"low": "1", "high": 2.0}}, "座位離喇叭"),
+    ({"listening_distance_m": None}, "座位離喇叭"),
+    ({"spacing_m": {"low": 9.0, "high": 12.0}}, "這個房型範圍最寬"),  # 下限比房間還寬：開不了，講換模式或放大房間
+])
+def test_custom_ranges_that_cannot_be_searched_are_refused_by_name(change: dict[str, object], words: str) -> None:
+    with pytest.raises(RoomSearchRefused, match=words):
+        room_search_settings(ready_project(), {"room_range": RANGE, "custom_ranges": CUSTOM | change}, today=DAY)
+
+
 @pytest.mark.parametrize("body", [{}, {"room_range": {}}, {"room_range": {"min_floor_area_m2": 20}}, []])
 def test_fixed_room_is_refused_with_the_other_button(body: object) -> None:
     with pytest.raises(RoomSearchRefused, match="確認，算這間房"):

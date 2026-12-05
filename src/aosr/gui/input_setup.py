@@ -21,7 +21,7 @@ from aosr.gui.problem_text import SchemeProblemsError, checked_scheme, material_
 from aosr.gui import reference_only
 from aosr.gui.labels import WALLS
 from aosr.gui.room_facts import metres, room_facts
-from aosr.gui.wall_words import draft_layout, draft_wall_words
+from aosr.gui.wall_words import draft_layout, draft_wall_words, front_wall_guess
 from aosr.gui.zone_edit import zone_cut_defaults
 from aosr.gui.zone_symmetry import symmetry_axis
 from aosr.materials.construction_models import Assembly
@@ -88,6 +88,8 @@ def input_defaults() -> dict[str, object]:
     presets = load_construction_presets(config_path("construction_presets.toml"))
     limited = [p.id for p in presets if reference_only.reference_only(Assembly.model_validate(p.material))]
     return {"furniture": deepcopy(FURNITURE_DEFAULTS), "shortcuts": deepcopy(SHORTCUTS),
+            # 01 自訂模式第一次打開時從哪組數字起填（老闆 12-05）：現在那個模式的表，認不出模式就工作模式。
+            "mode_ranges": {name: mode_ranges(name) for name in SHORTCUTS},
             "roles": ROLES, "relative_yaw": RELATIVE_YAW, "mounts": MOUNTS,
             "construction_presets": [preset.model_dump(mode="json") for preset in presets],
             "preset_reference_words": dict.fromkeys(limited, reference_only.words()["band_words"]) if limited else {},
@@ -602,8 +604,10 @@ def input_preview(document: dict[str, object], capabilities: CapabilityTable,
     # 每件家具的房間底面中心（x、y、z 公尺）：沙發、茶几存的是跟著主位的前方、左方，01 的格子照這一份寫房間座標（老闆 12-02）。
     coordinates: dict[str, list[float]] = {}
     hint = ""
+    front: str | None = None
     try:
         scheme = Scheme.model_validate(document)
+        front = front_wall_guess(scheme)  # 01 自訂模式在平面圖上畫範圍框，從哪面牆量起（搜房型同一個猜法）
         for item in absolute_furniture(scheme) or ():
             x, y, z = item.bottom_center_m
             coordinates[item.furniture_id] = [x, y, z]
@@ -622,7 +626,7 @@ def input_preview(document: dict[str, object], capabilities: CapabilityTable,
             "wall_names": draft_wall_words(document),
             # 輸入頁右卡「這間房現在」的四句與姿勢（#1265），字由這裡排。
             "room_facts": {**room_facts(document), "posture": (posture := current_posture(document)),
-                           "mode": mode_text(posture)},
+                           "mode": mode_text(posture), "front_wall": front},
             "stand_hint": hint, "mounts": mount_options(document, str(setup["kind"])) if setup else []}
 
 

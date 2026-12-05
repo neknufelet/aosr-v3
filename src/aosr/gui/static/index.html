@@ -30,6 +30,7 @@
   <script src="/static/room_search.js" defer></script>
   <script src="/static/initial_materials.js" defer></script>
   <script src="/static/setup_tabs.js" defer></script>
+  <script src="/static/custom_mode.js" defer></script>
   <script src="/static/speaker_sketch.js" defer></script>
   <script src="/static/furniture_edit.js" defer></script>
   <script src="/static/opening_elevation.js" defer></script>
@@ -103,8 +104,9 @@
             <button type="button" id="setup-tab-mode" data-setup-tab="mode" aria-pressed="true">用途</button><button type="button" id="setup-tab-room" data-setup-tab="room" aria-pressed="false">房間</button><button type="button" id="setup-tab-materials" data-setup-tab="materials" aria-pressed="false">材質</button><button type="button" id="setup-tab-openings" data-setup-tab="openings" aria-pressed="false">門窗</button><button type="button" id="setup-tab-furniture" data-setup-tab="furniture" aria-pressed="false">家具</button></span></div>
           <!-- 模式一開始就選（老闆 12-03）：搜房型照它的範圍找喇叭和座位，02 同一顆、還能換；新房間預設工作模式。 -->
           <div class="setup-panel" data-setup-panel="mode" role="group" aria-label="用途">
-          <div id="fact-mode" class="mode-row"><span class="seg shortcut-actions" role="group" aria-label="用途"><button type="button" id="shortcut-working" aria-pressed="false">工作模式</button><button type="button" id="shortcut-listening" aria-pressed="false">聆聽模式</button></span>
-            <p id="fact-mode-text" class="note"></p></div>
+          <div id="fact-mode" class="mode-row"><span class="seg shortcut-actions" role="group" aria-label="用途"><button type="button" id="shortcut-working" aria-pressed="false">工作模式</button><button type="button" id="shortcut-listening" aria-pressed="false">聆聽模式</button><button type="button" id="shortcut-custom" aria-pressed="false">自訂模式</button></span>
+            <p id="fact-mode-text" class="note"></p>
+            <div id="custom-ranges" class="custom-ranges" role="group" aria-label="自訂模式的範圍" hidden></div></div>
           </div>
           <div class="setup-panel" data-setup-panel="room" role="group" aria-label="房間" hidden>
           <div class="room-shape"><span class="seg" role="group" aria-label="房型"><button type="button" aria-pressed="true">長方形</button><button type="button" disabled title="之後加">梯形</button><a href="/room-model" id="room-upload" title="上傳自己畫的房間模型">自訂</a></span></div>
