@@ -34,7 +34,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import BinaryIO, Final, Literal, Protocol, Self
 
@@ -56,10 +56,13 @@ from aosr.gradient.material_gradient import (
     LOOP_STOP_REASONS, STOP_REASONS, Components, DescentResult, SnapResult, SurfaceDesign, design_names, designs_mount,
 )
 from aosr.gradient.endpoint import design_digest, material_digest
+from aosr.materials.scattering import MaterialScattering
 
 
 # 評分常數裡跟著 JAX 裝置變最後一位的欄（非長方形房間斜牆的固定材料；#1403 第四刀 e3 審查）。
 DEVICE_DEPENDENT_FIELDS: Final = ("fixed_normal", "fixed_late_alpha")
+# 評分常數裡刻意不進指紋的欄：斜牆照哪一面繼承散射，由方案檔雜湊與標頭 ``scattering_digests`` 守（審查 M1，見 objective_fingerprint）。
+FINGERPRINT_SKIPPED_FIELDS: Final = ("fixed_scattering_source",)
 LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v6"
 # 六類之前的低頻版（已有大峰代理項）：唯讀，接續與寫入拒收。
 LEGACY_LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v5"
@@ -70,8 +73,8 @@ _V2_VERSION: Final = "aosr.material_gradient_ledger.v2"
 SCORED_RANGE_RERUN_TEXT: Final = "第三階段計分範圍改了（#1032），舊範圍資料夾要重新開始搜尋"
 PROXY_RERUN_TEXT: Final = "評分常數指紋不同：梯度目標換成六類（舊版曾加大峰代理項），要重跑"
 CONSTANTS_RERUN_TEXT: Final = (
-    "評分常數指紋不同：方案、品質目標或設定變了，或這台機器的指令集／處理器釘選跟寫帳本那台不同；"
-    "要在同一台、同一環境接續，或重新開始")
+    "評分常數指紋不同：方案、品質目標或設定變了，程式更新改了評分常數（例如殘響加了排名資格），"
+    "或這台機器的指令集／處理器釘選跟寫帳本那台不同；要在同一台、同一環境、同一版程式接續，或重新開始")
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 Phase = Literal["descent", "snap", "retune", "baseline_retune", "candidate_jump", "candidate_retune", "round_decision"]
 SegmentPhase = Literal["descent", "retune", "baseline_retune", "candidate_retune"]
@@ -201,6 +204,10 @@ class MaterialGradientHeader(BaseModel):
     ties: Ties = Field(default=(), exclude_if=lambda value: not value)
     # #1199（版本不升）：每一區自己的可調範圍（已展開到面片，面 → 家族 → 範圍）；沒有不寫（逐位等於加這一格之前）。
     ranges: ZoneRanges = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # 逐塊審主線第三步高 3b-02（版本不升）：這一場帶自己散射的材料（構造代號 → 散射摘要，:func:`scattering_digests`）。
+    # 評分常數指紋取方案原牆的散射，材料自己的散射是評分時才套上（#1606、替-01）：不記它，換了散射、或這一版起才算進評分的
+    # 舊帳本接續與交終點照收。沒有帶散射的材料不寫（逐位等於加這一格之前）；舊帳本缺這一格、這一場有，就對不上要重跑。
+    scattering_digests: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _score_constants_by_version(self) -> Self:
@@ -427,6 +434,10 @@ def objective_fingerprint(constants: GradientObjectiveConstants | SixCategoryCon
         array = np.asarray(value)
         if name in PLAN_ONLY_FIELDS and array.size == 0:
             continue  # 長方體沒有斜牆：空欄不餵，指紋跟加欄之前一樣
+        if name in FINGERPRINT_SKIPPED_FIELDS:
+            # 斜牆照哪一面繼承散射（替-01）只由方案的形狀與斜牆材質決定（方案檔雜湊已守），只在那一面的材料自己帶散射時
+            # 才改分數，那時標頭的 ``scattering_digests`` 不同；餵進來會讓沒有帶散射材料的切角房舊帳本無故被拒（審查 M1）。
+            continue
         # 斜牆的阻抗與吸音率是材料模型在當下的 JAX 裝置上算的：顯卡工人（搜尋）跟 CPU 的終點最後一位會不同，只餵名字、
         # dtype 與形狀。斜牆材質換了另有兩道擋：方案檔雜湊（project.json）與替身配方案時比的斜牆阻抗（CPU 上比）。
         values = b"" if name in DEVICE_DEPENDENT_FIELDS else np.ascontiguousarray(array).tobytes()
@@ -437,12 +448,26 @@ def objective_fingerprint(constants: GradientObjectiveConstants | SixCategoryCon
     return digest.hexdigest()
 
 
+def scattering_digests(designs: Sequence[SurfaceDesign], table: Iterable[object] = ()) -> dict[str, str]:
+    """構造代號 → 散射摘要（SHA-256）：起跑設計與構造清單 ``table`` 裡每一個帶自己散射的材料（使用者可最佳化材料、
+    准用清單的固定材料）；換樣板換得到的也算，換上去那一片的評分就用它（逐塊審主線第三步高 3b-02）。沒有就是空的。"""
+    found: dict[str, MaterialScattering] = {design.preset_id: design.scattering for design in designs
+                                            if design.preset_id is not None and design.scattering is not None}
+    for preset in table:
+        scattering = getattr(preset, "scattering", None)
+        if isinstance(scattering, MaterialScattering):
+            found[str(getattr(preset, "id"))] = scattering
+    return {key: hashlib.sha256(found[key].model_dump_json().encode("utf-8")).hexdigest() for key in sorted(found)}
+
+
 def header_for(model: ReducedModel, designs: Sequence[SurfaceDesign], settings: MaterialGradientSettings, *,
                objective_constants: GradientObjectiveConstants | SixCategoryConstants,
                ties: Sequence[tuple[str, str]] = (),
-               ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None) -> MaterialGradientHeader:
+               ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None,
+               table: Iterable[object] = ()) -> MaterialGradientHeader:
     """這一次搜尋的標頭：綁替身身分（輸入雜湊、網格雜湊、物理身分）、設計清單、搜尋設定與評分常數；有綁定表就記綁定表；
-    有每一區的可調範圍（#1199，已展開到面片）就記範圍（接續換一份範圍，標頭不同就拒收）。
+    有每一區的可調範圍（#1199，已展開到面片）就記範圍（接續換一份範圍，標頭不同就拒收）；起跑設計與構造清單 ``table``
+    裡帶自己散射的材料記散射摘要（3b-02）。
 
     呼叫端另外注入目標函式的空氣常數（``air``）與多孔材範圍（``ranges``）不在標頭內，只靠替身物理身分裡
     那幾份資料檔的雜湊守：沿用舊替身、另外注入新的常數時，標頭照樣相同、守不到（#561 審查另記的既存缺口）。
@@ -458,7 +483,8 @@ def header_for(model: ReducedModel, designs: Sequence[SurfaceDesign], settings: 
         kept_digests=_kept_digests(designs), mount=designs_mount(designs),
         fixed_surfaces=dict(sorted((d.surface_id, d.fixed_material_id) for d in designs if d.fixed_material_id is not None)),
         max_depths=dict(sorted((d.surface_id, d.max_depth_m) for d in designs if d.max_depth_m is not None)),
-        ties=tuple(ties), ranges={face: dict(families) for face, families in (ranges or {}).items()})
+        ties=tuple(ties), ranges={face: dict(families) for face, families in (ranges or {}).items()},
+        scattering_digests=scattering_digests(designs, table))
 
 
 def _kept_digests(designs: Sequence[SurfaceDesign]) -> dict[str, str]:
@@ -781,7 +807,7 @@ def read_ledger(path: Path, *, expected_header: MaterialGradientHeader | None = 
 
     標頭先看版本：不是這一版（例如 v1）就拒收、訊息講明版本，不做舊版相容；v2 另外講明少了評分常數指紋；
     v4／v5 是六類目標之前的帳本，講明要重跑。``legacy=True`` 供報告與舊終點唯讀重建，照舊版列形狀驗。
-    現行版評分常數指紋不同時，說明輸入或處理器環境不同；舊版才說明六類目標換版。
+    現行版評分常數指紋不同時，說明輸入、程式版本或處理器環境不同；舊版才說明六類目標換版。
     """
     with path.open("rb") as handle:
         lines = handle.readlines()
@@ -802,7 +828,8 @@ def read_ledger(path: Path, *, expected_header: MaterialGradientHeader | None = 
         differing = sorted(name for name in MaterialGradientHeader.model_fields
                            if getattr(header, name) != getattr(expected_header, name))
         reason = PROXY_RERUN_TEXT if version in LEGACY_LEDGER_VERSIONS else CONSTANTS_RERUN_TEXT
-        note = f"；{reason}" if "objective_fingerprint" in differing else ""
+        note = (f"；{reason}" if "objective_fingerprint" in differing else
+                "；材料自己帶的散射換過（或這一版起才算進評分），要重跑" if "scattering_digests" in differing else "")
         raise ValueError(f"帳本標頭跟這一次對不上：{differing}{note}")
     rows = tuple(MaterialGradientRow.model_validate_json(line) for line in lines[1:])
     check_rows(header, rows)

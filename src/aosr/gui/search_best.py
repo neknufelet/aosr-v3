@@ -19,7 +19,7 @@ from aosr.gui.search_view import _document, _reason, best_versions
 from aosr.reporting.result import PairResult, RESULT_SCHEMA_VERSION, ResultOrigin, SchemeResult
 from aosr.reporting.display import FURNITURE_MODEL_NOTE, FURNITURE_REFLECTION_NOTE, level_db
 from aosr.reporting.scheme import Scheme
-from aosr.reporting.stage_one_result import StageOneResult
+from aosr.reporting.stage_one_result import StageOneResult, wall_assumption_text
 from aosr.scoring.contract import CandidateEvaluation, QualityCategory
 from aosr.scoring.reflections_contract import ReflectionChannel, ReflectionsAndEchoPayload
 from aosr.scoring.stage_one_low_frequency_contract import StageOneSpeakerCurves
@@ -126,7 +126,8 @@ def _stage_one_frequency(document: dict[str, object]) -> dict[str, object]:
         for speaker in speakers]
     levels = [[_level(energy) for energy in speaker.primary.fem_energy] for speaker in speakers]
     return {"curves": curves, "data": [list(speakers[0].primary.frequencies_hz), *levels],
-        "axis_text": _stage_one_axis(document), "note": document["wall_assumption_text"],
+        # 牆面那一句照方案現印，不抄存檔：改印法以前存的舊檔會寫 0.0 ρc（#1468 第四步 4-09 同類）。
+        "axis_text": _stage_one_axis(document), "note": wall_assumption_text(scheme),
         "furniture_note": FURNITURE_MODEL_NOTE if scheme.furniture else ""}
 
 

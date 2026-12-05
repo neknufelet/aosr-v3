@@ -8,11 +8,14 @@ let savedSnapshot;
 let uncertainCreate;
 // 送出 uncertainCreate 那一刻的草稿快照（#1257-c）：回覆遺失、之後找回那一筆時拿它當比對基準。
 let uncertainSnapshot;
+// 送出 uncertainCreate 那一次有沒有收到伺服器的回覆（5xx 之類的錯誤）：沒收到是斷線。找不回那一筆時照實講是哪一種（g2 B02 訊息）。
+let uncertainAnswered = false;
 // 打開的那一筆在材料庫檔裡的版本（清單每一筆帶 version）：改回同一筆時帶著（If-Match），別的分頁先改過就被擋，
 // 不拿這一頁的舊草稿蓋過去（Astra 補審 #1286 第 1 條）。新的一筆、複製出來的沒有版本。
 let openedVersion = null;
-// 改回已存那一筆、回覆沒收到（斷線或 5xx）的那一份：下一次被擋在「別的分頁改過」時，檔裡那一筆就是它，表示上一次其實存進去了。
-let unsureUpdate = null;
+// 改回已存那一筆、回覆沒收到（斷線或 5xx）的那幾份，照送出先後排：下一次被擋在「別的分頁改過」時，檔裡那一筆是其中一份，
+// 表示那一次其實存進去了。一份一份都留著（g2 B01 補完：修前只記最後一份，第二次又斷線就把第一次那一份忘了）。
+let unsureUpdates = [];
 let copiedOptimizable;
 let selected = -1;
 let readOnly = false;
@@ -135,6 +138,12 @@ function parameterField(layer, key, required = listing.required_fields[layer.kin
       value: value == null ? "" : displayNumber(value * scale)});
   }
   input.addEventListener("input", () => {
+    // 數字打到一半（例如 1e）瀏覽器給空字串、badInput 為真：不當成清空或沒填，草稿照舊；曲線與存檔由 unfinishedNumber 擋下
+    // （g2 A19：修前選填的板厚被當成沒填、拿掉存進去）。
+    if (input.validity?.badInput) {
+      requestCurve();
+      return;
+    }
     // 還原原本省略的選項（例如流阻來源「未註明」），保留開檔時的欄位。
     const original = layer.kind === "porous" && (copiedOptimizable ?? openedEntry)?.porous;
     const restoreOmitted = original && !Object.hasOwn(original, key) && input.value === spec.default;
@@ -283,6 +292,19 @@ function missingLayerField() {
   return "";
 }
 
+// 畫面上打到一半的數字格（g2 A19）：疊層的參數格、給程式調的範圍格（沒有 name，A19 同類）與合計那兩格。
+// 只看露在畫面上的格子；收起來、重畫過的格子已經換回草稿的值。範圍格的標籤只寫「下限」「上限」，名字取它自己的 aria-label。
+function unfinishedNumber() {
+  const rows = [...byId("stack").children];
+  for (const input of document.querySelectorAll('#stack input[type="number"], #depth-limits input')) {
+    if (!input.validity.badInput || input.closest("[hidden]")) continue;
+    const name = (input.getAttribute("aria-label") ?? input.closest("label").firstChild.textContent).replace(/＊$/, "");
+    const row = input.closest("#stack article");
+    return (row ? `第 ${rows.indexOf(row) + 1} 層的` : "") + `「${name}」數字還沒打完，打完或清空再存`;
+  }
+  return "";
+}
+
 function requestCurve() {
   const ticket = ++curveGeneration;
   clearTimeout(curveTimer);
@@ -292,14 +314,15 @@ function requestCurve() {
     (backing === "zone_wall" ? "（先當硬牆算）" : "");
   byId("save-message").textContent = "";
   byId("curve-state").textContent = plot ? "改過了，停手後重算" : "計算中…";
-  // 預覽只取疊層和背後，讓尚未填完的出處、名稱不影響物理曲線。
+  // 預覽只取疊層和背後，讓尚未填完的出處、名稱不影響物理曲線。散射係數也不帶（吸音曲線用不到）：修前數字填了、出處還沒填，
+  // 改厚度時預覽被它擋下，補完出處又不重算，舊曲線與錯誤一直留著（g2 A31）；散射的檢查留給存檔（scatteringProblem）。
   const unchanged = unchangedOptimizable();
   const entry = unchanged ? openedEntry : draftDocument();
   const origin = unchangedPorousSource();
-  const body = JSON.stringify(readOnly || unchanged ? entry : {...entry, label: "構造預覽",
+  const body = JSON.stringify(readOnly || unchanged ? entry : {...entry, label: "構造預覽", scattering: undefined,
     provenance: origin?.provenance ?? "model", source: origin?.source ?? "依各層物性推算", notes: [], links: origin?.links ?? []});
   curveTimer = setTimeout(async () => {
-    const missing = !unchanged && (missingLayerField() || tuningProblem(entry));
+    const missing = unfinishedNumber() || (!unchanged && (missingLayerField() || tuningProblem(entry)));
     if (missing) {
       renderCurve({status: "incomplete", message: missing});
       return;
@@ -526,6 +549,8 @@ async function initDesigner() {
       const group = row.placement.group;
       draft = {id, label, provenance, source, links, notes, kind: "construction", layers, backing, product: false,
         placement: ["floor", "ceiling_build", "door_window"].includes(group) ? group : "wall"};
+      // 散射係數整個帶過來（含出處、逐頻帶）：修前只抄上面幾格，複製出來的那一份散射不見、改照產品預設值算（g2 A13）。
+      if (entry.scattering) draft.scattering = structuredClone(entry.scattering);
     } else {
       throw new Error("這種材料無法在設計器開啟");
     }
@@ -547,17 +572,23 @@ async function initDesigner() {
 
 async function putConstruction(document, create, version = null) {
   // 斷線時只記這一頁剛送出的那份；收到明確拒收就不是遺失回覆。
+  const earlier = unsureUpdates;
   if (create) {
     uncertainCreate = structuredClone(document);
     // 送出那一刻的草稿快照：回覆遺失、之後找回這一筆時，比對基準就是它（#1257-c）。
     uncertainSnapshot = snapshot();
-  } else unsureUpdate = structuredClone(document);
+    uncertainAnswered = false;
+  } else unsureUpdates = [...earlier, structuredClone(document)];
   const guard = create ? {"If-None-Match": "*"} : version ? {"If-Match": version} : {};
   const reply = await api("/api/materials/" + encodeURIComponent(document.id), {method: "PUT",
     headers: {"Content-Type": "application/json", ...guard}, body: JSON.stringify(document)});
+  if (create) uncertainAnswered = true;
   if (reply.ok && !reply.body.material_id) throw new Error(reply.body.error || "沒有收到存檔回覆");
   if (reply.ok || (create && reply.status < 500)) uncertainCreate = null;
-  if (reply.ok || (reply.status && reply.status < 500)) unsureUpdate = null;
+  // 被擋在「別的分頁改過」：這一次送的沒寫進去，拿掉；先前沒收到回覆的那幾份還沒核對過，留著等 changedElsewhere 核對。
+  // 斷線（上面 api 丟例外）或 5xx：這一份跟先前的都留著，不知道哪一份寫進去了。
+  // （g2 B01：修前這一下就忘掉，核對那一次清單又斷線的話，之後每次存檔都當成別的分頁改過）。
+  if (reply.ok || (reply.status && reply.status < 500)) unsureUpdates = reply.body?.conflict === "changed" ? earlier : [];
   return reply;
 }
 
@@ -577,14 +608,18 @@ function comparableEntry(entry) {
   });
 }
 
-// 改回同一筆被擋在「別的分頁改過」：先核對檔裡那一筆。就是這一頁送過、回覆沒收到的那一份（上一次其實存進去了），
+// 改回同一筆被擋在「別的分頁改過」：先核對檔裡那一筆。是這一頁送過、回覆沒收到的其中一份（earlier 逐一比；那一次其實存進去了），
 // 跟這次要存的一樣就算存好，不一樣就照檔裡現在的版本再送這一份；都不是就照講，草稿留著不蓋
 // （Astra 補審 #1286 第 1 條：回覆遺失先核對）。
 async function changedElsewhere(document, refused, earlier) {
   const reply = await api("/api/materials");
   const row = reply.ok ? reply.body.materials?.find(item => item.entry.id === document.id && !item.builtin) : null;
   const stored = row && comparableEntry(row.entry);
-  if (!row || ![document, earlier].some(sent => sent?.id === document.id && comparableEntry(sent) === stored)) return refused;
+  if (!row || ![document, ...earlier].some(sent => sent?.id === document.id && comparableEntry(sent) === stored)) return refused;
+  // 核對到了：檔裡那一筆就是這一頁送過的，當下記住它的版本、不再當成沒收到回覆（g2 B01：修前要等重送成功才記，
+  // 重送被別的原因擋下（例如名稱撞名）時版本停在舊的，之後每次存檔都被當成別的分頁改過）。
+  if (document.id === openedEntry?.id) openedVersion = row.version ?? null;
+  unsureUpdates = unsureUpdates.filter(sent => sent.id !== document.id);
   if (stored === comparableEntry(document)) return {ok: true, status: 200, body: {material_id: document.id, version: row.version}};
   return putConstruction(document, false, row.version);
 }
@@ -611,7 +646,9 @@ async function recoverCreate() {
     savedSnapshot = uncertainSnapshot;
     isNew = false;
   }
-  const missing = !found && isNew;
+  // 換種類另存的複本（isNew 是 false）一樣要擋（g2 B02：修前只看全新的一筆，複本被別的分頁刪掉照樣建回來；
+  // 晚到落地的那一份也沒記著，撞號另取代號、多建一份）。
+  const missing = !found;
   // 找到的那一筆正是先前記著的晚到那一份（第二次新增又掉線、第一次那一份這時才落地）：記著的留著，撞號時拿它核對、改這一筆；
   // 修前清掉，撞號另取代號再建一筆、留兩筆（#1468 材料線審查 L1）。
   const lateLanded = found && !found.builtin && lateCreate && comparableEntry(found.entry) === comparableEntry(lateCreate);
@@ -619,7 +656,12 @@ async function recoverCreate() {
   uncertainCreate = null;
   // 上一次新增沒收到回覆、檔裡又找不到那一筆：可能根本沒寫進去，也可能寫進去了、別的分頁接著刪掉。分不出來就不默默再建一次
   // （Astra 補審 #1472 r1-5：修前照新增送出，把別分頁剛刪的建回來）；照講，人再按一次儲存才建。
-  if (missing) throw new Error("上一次儲存沒收到回覆，材料庫裡也沒有這一筆（可能沒存進去，也可能別的分頁刪掉了）；要建成一筆新的就再按一次儲存。");
+  // 換種類另存的（isNew 是 false）找不到的是複本、打開的那一筆還在；收到錯誤就講伺服器回了錯誤，不講沒收到回覆（g2 B02 訊息）。
+  if (missing) {
+    const lead = uncertainAnswered ? "上一次儲存時伺服器回了錯誤" : "上一次儲存沒收到回覆";
+    throw new Error(lead + (isNew ? "，材料庫裡也沒有這一筆（可能沒存進去，也可能別的分頁刪掉了）；要建成一筆新的就再按一次儲存。"
+      : "，另存的複本不在材料庫裡（可能沒存進去，也可能別的分頁刪掉了）；原本那一筆沒動，要再另存一份就再按一次儲存。"));
+  }
 }
 
 async function saveConstruction() {
@@ -631,6 +673,9 @@ async function saveConstruction() {
   document.querySelector(".designer-head").inert = true;
   byId("name").disabled = true;
   try {
+    // 打到一半的數字格：沒改過的可調棉也擋，不拿草稿裡的舊值默默存（g2 A19）。
+    const typing = unfinishedNumber();
+    if (typing) throw new Error(typing);
     const recovered = await recoverCreate();
     const unchanged = unchangedOptimizable();
     // 沒改動原樣送與改過組草稿兩條路都過 withoutPresetLinks：只有帶構造預設對應的舊筆會變（#1468 N-03）。
@@ -656,8 +701,10 @@ async function saveConstruction() {
       // 出處、網址是畫面上看得到、改得到的兩格：使用者自己填過（跟原本那一筆不同）就照填的存，不換成「照…改的」
       // （逐塊審主線第二步「材料庫與設計器」高 8，Astra：可調棉關掉給程式調、填好自己的測試報告，存檔被改寫）。
       const before = copiedOptimizable ?? openedEntry;
-      if (document.source && document.source !== before.source) delete copy.source;
-      if ((document.links ?? []).length && JSON.stringify(document.links) !== JSON.stringify(before.links ?? [])) delete copy.links;
+      const typedSource = document.source && document.source !== before.source;
+      if (typedSource) delete copy.source;
+      // 出處自己打了、網址那一格沒動：網址也照畫面上那一格存（#1468 第一包 L5：修前照樣清成空，存完畫面也跟著清掉）。
+      if (typedSource || ((document.links ?? []).length && JSON.stringify(document.links) !== JSON.stringify(before.links ?? []))) delete copy.links;
       Object.assign(document, copy);
     } else if (!unchanged && !unchangedPorousSource()) {
       const original = copiedOptimizable ?? openedEntry ?? draft;
@@ -666,10 +713,10 @@ async function saveConstruction() {
     }
     const create = isNew || (switching && recovered?.entry.kind !== document.kind);
     const version = document.id === openedEntry?.id ? openedVersion : recovered?.entry.id === document.id ? recovered.version : null;
-    const earlier = unsureUpdate;
+    const earlier = unsureUpdates;
     let reply = await putConstruction(document, create, version);
     if (create && reply.status === 409 && reply.body.conflict === "id" && lateCreate?.id === document.id) {
-      reply = await changedElsewhere(document, reply, lateCreate);
+      reply = await changedElsewhere(document, reply, [lateCreate]);
     }
     if (create && reply.status === 409 && reply.body.conflict === "id") {
       collidingIds.add(document.id);

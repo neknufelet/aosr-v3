@@ -9,7 +9,7 @@ import pytest
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.physics.reflection_window import ReflectionWindow
-from aosr.physics.room_paths import SUPPORTED_MAX_ORDER
+from aosr.physics.room_paths import NUMERICALLY_GUARDED_ORDER_K, SUPPORTED_MAX_ORDER
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, Flag, ReasonCode, MetricState
 from aosr.scoring.reflections import ReflectionInput
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload, CONFIRMED_NO_REFLECTION, ZonePoint
@@ -25,6 +25,9 @@ def furniture_records(records: tuple[ReflectionInput, ...] | None = None,
         assert item.window is not None
         document = item.window.model_dump(mode="python")
         document.update(coverage="approximate", furniture_ids=(furniture_id,))
+        if document["computed_order_k"] > NUMERICALLY_GUARDED_ORDER_K:
+            # 有家具第 4 階以上不在守數範圍（#1468），跟建窗那一支一樣標未驗證
+            document["validation"] = "unvalidated"
         changed.append(replace(item, report=furniture_report(item.report, furniture_id),
                                window=ReflectionWindow.model_validate(document)))
     return tuple(changed)
@@ -77,7 +80,7 @@ def test_approximate_reflections_keep_absence_distinct_and_cost_identical(zero: 
     assert {Flag.FURNITURE_MODEL_APPROXIMATE, Flag.FURNITURE_PARALLEL_FLUTTER_NOT_ASSESSED} <= set(approximate.flags)
     assert set(complete.flags).isdisjoint({Flag.FURNITURE_MODEL_APPROXIMATE,
                                          Flag.FURNITURE_PARALLEL_FLUTTER_NOT_ASSESSED})
-    registry = load_quality_targets(config_path("quality_targets.toml"))
+    registry = load_quality_targets(fixtures.scenario_registry())
     purpose = registry.purpose("dedicated_two_channel_listening_room")
     assert cost_reflections_evaluation(complete, purpose, registry.fingerprint).category_cost == (
         cost_reflections_evaluation(approximate, purpose, registry.fingerprint).category_cost)
@@ -355,7 +358,7 @@ def test_approximate_channel_without_window_paths_has_zero_cost_and_both_absent(
         assert all(point.strongest_reason_codes == expected and point.total_energy_db.reason_codes == expected
                    for zone in channel.zones for point in zone.points)
         assert all(cell.reason_codes == expected for cell in channel.total_window_energy_db)
-    registry = load_quality_targets(config_path("quality_targets.toml"))
+    registry = load_quality_targets(fixtures.scenario_registry())
     cost = cost_reflections_evaluation(result, registry.purpose("dedicated_two_channel_listening_room"), registry.fingerprint)
     assert cost.category_cost is not None and cost.category_cost.value == 0.0
     diagnosis = matching._diagnosis(result)

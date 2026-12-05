@@ -46,18 +46,19 @@ from aosr.gui.input_setup import current_posture, mode_ears, mode_ranges
 from aosr.gui.gradient_jobs import (
     REPO_ROOT, SEARCH_UNIT_PREFIX, ActionRefused, LaunchFailed, Launcher, tail_lines, write_text_atomic,
 )
-from aosr.gui.material_editor import plain_error
+from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.placement_rows import PlacementRefused, placement_detail, placement_rows
 from aosr.gui.plan_view import plan_outline
-from aosr.gui.room_search import RoomSearchRefused, room_curve, room_rows, room_search_settings, stage_one_snapshot
+from aosr.gui.room_search import RoomSearchRefused, best_curve, room_curve, room_rows, room_search_request, stage_one_snapshot
 from aosr.gui.search_exec import Chain, ChainStep, StepName
 from aosr.gui.search_view import SEARCH_ID, held_search, search_line
 from aosr.gui.wall_words import front_wall_guess
-from aosr.gui.zone_design import NAME
+from aosr.gui.zone_design import NAME, read_design
+from aosr.materials.library import LibraryEntry, full_library
 from aosr.reporting.evaluation import purpose_settings
 from aosr.reporting.scheme import RoomPlacement, Scheme, project_facing, scheme_from_document, speaker_pair_ids
 from aosr.reporting.validation import SchemeValidationError
-from aosr.runtime import child_process_env
+from aosr.runtime import FemCompute, child_process_env
 from aosr.scoring.receiver_set import ReceiverRole
 from aosr.search.labels import SEAT_LOCKED_NOTE, speaker_setup_text
 from aosr.search.layout import cloud_tilt_stored
@@ -92,7 +93,8 @@ STATE_TEXTS: Final[dict[str, str]] = {
     "stopping": "停止中（這一批算完才停；收尾附件中按停會中斷附件）",
     "stopped": "已停止",
     "interrupted": "中斷了（服務不見了、被外面送了停止訊號，或命令列回報中斷）",
-    "paused_time_limit": "因單題時間上限暫停（要調高上限接續，請叫助理）",
+    # #1646 起單題超時只跳過那一題、不再整場暫停；舊的暫停換了程式就接不下去（身分守門），只能重開。
+    "paused_time_limit": "因單題時間上限暫停（這是舊版的停法，程式已更新，請重開一場搜尋）",
     "failed": "失敗（原因看下面的輸出）",
     "concluded": "收尾了，但沒有完成（原因看外圈結論）",
     "done": "做完了：細算完成",
@@ -211,7 +213,9 @@ class SearchJobs:
 
     def __init__(self, data_dir: Path, *, launcher: Launcher, engine_commit: str, capabilities: Path,
                  scheme_lock: AbstractContextManager[object], others: Callable[[], str | None] = lambda: None,
-                 python: str = sys.executable) -> None:
+                 python: str = sys.executable, fem: Callable[[], FemCompute] | None = None) -> None:
+        # 低頻有限元素用哪個裝置（#1639）：每開一步現讀網頁那一個設定，經環境交給搜尋行程，由它排分片。
+        self.fem = fem
         self.data_dir = data_dir.resolve()
         self.root = self.data_dir / JOBS_DIR
         self.root.mkdir(parents=True, exist_ok=True)
@@ -225,21 +229,47 @@ class SearchJobs:
         self.others = others
         self.python = python
         self.lock = threading.RLock()
+        # 讀走了方案、還沒登記成一場的開跑（照方案代號計數）：封存要看得到它（第 1 組 2-15）。
+        self._preparing: dict[str, int] = {}
 
     # ---- 讀輸入 ----
 
-    def inputs(self, scheme_id: str) -> tuple[str, Scheme]:
+    def _text(self, scheme_id: str) -> str:
+        """呼叫端持 ``scheme_lock``。"""
         if not NAME.fullmatch(scheme_id):
             raise ValueError("方案代號只收英數字、底線與連字號")
-        with self.scheme_lock:
-            path = self.data_dir / "schemes" / f"{scheme_id}.json"
-            if not path.is_file():
-                raise FileNotFoundError(f"沒有方案「{scheme_id}」")
-            text = path.read_text(encoding="utf-8")
+        path = self.data_dir / "schemes" / f"{scheme_id}.json"
+        if not path.is_file():
+            raise FileNotFoundError(f"沒有方案「{scheme_id}」")
+        return path.read_text(encoding="utf-8")
+
+    @staticmethod
+    def _parsed(text: str) -> Scheme:
         try:
-            return text, scheme_from_document(json.loads(text))
+            return scheme_from_document(json.loads(text))
         except (ValueError, ValidationError) as error:
             raise SettingsRefused(f"方案讀不進來：{_plain(error)}") from error
+
+    def inputs(self, scheme_id: str) -> tuple[str, Scheme]:
+        with self.scheme_lock:
+            text = self._text(scheme_id)
+        return text, self._parsed(text)
+
+    @contextmanager
+    def _preparing_inputs(self, scheme_id: str) -> Iterator[tuple[str, Scheme]]:
+        """開跑讀方案：讀的那一刻（還拿著存方案那一把鎖）就記「準備開跑」，到登記完或沒開成才拿掉。
+        讀走方案、還在組設定時封存同一份，修前封存看不到這一場，照樣封存，那一場隨後掛在已封存的名字底下（第 1 組 2-15）。"""
+        with self.scheme_lock:
+            text = self._text(scheme_id)
+            with self.lock:
+                self._preparing[scheme_id] = self._preparing.get(scheme_id, 0) + 1
+        try:
+            yield text, self._parsed(text)
+        finally:
+            with self.lock:
+                left = self._preparing.pop(scheme_id) - 1
+                if left:
+                    self._preparing[scheme_id] = left
 
     def settings(self, scheme: Scheme, body: object) -> SearchSettings:
         """表單 → 搜尋設定：用途照方案；可從方案推出的三格照命令列同一支補；再過建資料夾前的全部檢查（不寫檔）。"""
@@ -467,7 +497,8 @@ class SearchJobs:
         job = job.model_copy(update={"steps": (*job.steps, step)})
         self._save(job)
         try:
-            self.launcher.launch(step.unit, argv, env=child_process_env(threads=1), cwd=REPO_ROOT)
+            self.launcher.launch(step.unit, argv, env=child_process_env(threads=1, fem=None if self.fem is None else self.fem()),
+                                 cwd=REPO_ROOT)
         except (LaunchFailed, OSError) as error:
             write_exit(steps_dir / f"{index}.exit.json", StepExit(exit_code=None, error=str(error), finished_at=time.time()))
             raise LaunchFailed(str(error)) from error
@@ -496,10 +527,10 @@ class SearchJobs:
     def start(self, scheme_id: str, body: object, checked: str | None = None) -> dict[str, object]:
         """``checked``：網頁檢查時拿到的方案版本（``preview`` 的 ``scheme_version``）。給了而方案檔已經不是那一版（別的分頁
         改存了同名方案）就不開跑（Astra 補審 #1130 r1-1：檢查的是 6.3 m 的房、開跑的是 7.25 m 的）；沒給的照舊（命令列、搜房型）。"""
-        text, scheme = self.inputs(scheme_id)
-        if checked is not None and checked != _version(text):
-            raise ActionRefused("方案在檢查之後改過了（可能是別的分頁存了同名方案），這次沒有開跑；再按一次會照現在的方案重新檢查")
-        return self._start(scheme_id, text, scheme, body)
+        with self._preparing_inputs(scheme_id) as (text, scheme):
+            if checked is not None and checked != _version(text):
+                raise ActionRefused("方案在檢查之後改過了（可能是別的分頁存了同名方案），這次沒有開跑；再按一次會照現在的方案重新檢查")
+            return self._start(scheme_id, text, scheme, body)
 
     def _start(self, scheme_id: str, text: str, scheme: Scheme, body: object) -> dict[str, object]:
         settings = self.settings(scheme, body)
@@ -524,13 +555,24 @@ class SearchJobs:
 
     def room_search(self, scheme_id: str, body: object) -> dict[str, object]:
         """01 一鍵搜房型：整間房的第一階段設定照進階參數清單補齊（room_search.py），其餘跟「開始」同一條路。"""
-        _, scheme = self.inputs(scheme_id)
-        try:
-            settings = room_search_settings(scheme, body, today=datetime.date.today())
-            snapshot = stage_one_snapshot(scheme)
-        except RoomSearchRefused as error:
-            raise SettingsRefused(str(error)) from error
-        return self._start(scheme_id, snapshot.model_dump_json(), snapshot, settings)
+        with self._preparing_inputs(scheme_id) as (_, scheme):
+            try:
+                # 認門窗與原牆先讀同一份材料庫、設計設定，縮切角上限與開跑快照才不會各認各的。
+                try:
+                    library: tuple[LibraryEntry, ...] = tuple(full_library(user_library_path(self.data_dir)))
+                except (OSError, ValueError) as error:
+                    # 只比內建會把自製門窗當成牆換掉、悄悄算錯房間：讀不進來就停（同設計設定）。
+                    raise RoomSearchRefused(f"材料庫讀不進來，認不出哪幾塊是門窗：{_plain(error)}") from error
+                try:
+                    design = read_design(self.data_dir, scheme.scheme_id)
+                except (OSError, ValueError) as error:
+                    raise RoomSearchRefused(f"設計設定讀不進來，認不出哪一塊是原牆：{_plain(error)}") from error
+                settings, plan_caps = room_search_request(scheme, body, today=datetime.date.today(),
+                                                           library=library, settings=design)
+                snapshot = stage_one_snapshot(scheme, library=library, settings=design)
+            except RoomSearchRefused as error:
+                raise SettingsRefused(str(error)) from error
+            return self._start(scheme_id, snapshot.model_dump_json(), snapshot, settings) | {"plan_caps": plan_caps}
 
     def _done_folder(self, job_id: str) -> Path:
         with self.lock:
@@ -540,9 +582,17 @@ class SearchJobs:
             raise ActionRefused("這一跑不是搜房型，或搜尋資料夾還沒建好")
         return folder
 
+    def _elapsed(self, job_id: str) -> dict[str, object]:
+        """這一場這一次開跑（接續就從接續那一刻）到現在跑了幾秒（頁底「跑了多久」）；照伺服器的鐘，不信瀏覽器的鐘。
+        不從開場算：停了隔天才接續，中間停著的那段不算跑。"""
+        with self.lock:
+            job = self._job(job_id)
+        start = job.steps[-1].launched_at if job.steps else job.created_at
+        return {"elapsed_s": round(max(0.0, time.time() - start))}
+
     def rooms(self, job_id: str) -> dict[str, object]:
         try:
-            return room_rows(self._done_folder(job_id))
+            return room_rows(self._done_folder(job_id)) | self._elapsed(job_id)
         except OSError as error:
             raise ActionRefused(f"搜房型結果讀不到：{_plain(error)}") from error
 
@@ -551,7 +601,16 @@ class SearchJobs:
             raise ActionRefused("試算編號要是整數")
         try:
             return room_curve(self._done_folder(job_id), int(trial))
-        except (RoomSearchRefused, OSError) as error:
+        except (RoomSearchRefused, OSError, KeyError) as error:
+            raise ActionRefused(str(error)) from error
+
+    def best_curve(self, job_id: str, trial: str) -> dict[str, object]:
+        """搜房型中目前第一名那一題的兩張曲線（01 房間圖下面）；第一名換了頁面才來問一次。"""
+        if not trial.isdigit():
+            raise ActionRefused("試算編號要是整數")
+        try:
+            return best_curve(self._done_folder(job_id), int(trial))
+        except (RoomSearchRefused, OSError, ValueError, KeyError) as error:
             raise ActionRefused(str(error)) from error
 
     def _placement_folder(self, job_id: str) -> Path:
@@ -565,7 +624,7 @@ class SearchJobs:
     def placements(self, job_id: str) -> dict[str, object]:
         """02 搜擺位結果帶：收斂與細算前 5 組。"""
         try:
-            return placement_rows(self._placement_folder(job_id))
+            return placement_rows(self._placement_folder(job_id)) | self._elapsed(job_id)
         except (PlacementRefused, OSError, ValueError) as error:
             raise ActionRefused(f"搜擺位結果讀不到：{_plain(error)}") from error
 
@@ -612,7 +671,8 @@ class SearchJobs:
     def live(self, scheme_id: str) -> bool:
         """這個名字底下有沒有還在算的搜尋：封存要先擋（算到一半的那一場封存後還照名字列著，建回同名方案會被當成新方案的）。"""
         with self.lock:
-            return any(self._state(job, self.folder(job)) in LIVE_STATES for job in self._jobs() if job.scheme_id == scheme_id)
+            return scheme_id in self._preparing or any(
+                self._state(job, self.folder(job)) in LIVE_STATES for job in self._jobs() if job.scheme_id == scheme_id)
 
     def revive(self, package_id: str) -> str:
         """救回封存包：記著這一包的那幾場拿掉記號，清單照列。回給救回訊息接在後面的一句（同 ``retire``）。"""
@@ -749,6 +809,10 @@ class SearchJobHandlers:
         job_id, trial = request.path_params["job_id"], request.path_params["trial"]
         return await self._respond(lambda: self.jobs.room_curve(job_id, trial))
 
+    async def best_curve(self, request: Request) -> Response:
+        job_id, trial = request.path_params["job_id"], request.path_params["trial"]
+        return await self._respond(lambda: self.jobs.best_curve(job_id, trial))
+
     async def placements(self, request: Request) -> Response:
         job_id = request.path_params["job_id"]
         return await self._respond(lambda: self.jobs.placements(job_id))
@@ -785,6 +849,7 @@ def search_job_routes(jobs: SearchJobs) -> list[Route]:
             Route("/api/search-jobs/{job_id}", handlers.item),
             Route("/api/search-jobs/{job_id}/rooms", handlers.rooms),
             Route("/api/search-jobs/{job_id}/rooms/{trial}", handlers.room_curve),
+            Route("/api/search-jobs/{job_id}/best/{trial}", handlers.best_curve),
             Route("/api/search-jobs/{job_id}/placements", handlers.placements),
             Route("/api/search-jobs/{job_id}/placements/{trial}", handlers.placement),
             Route("/api/search-jobs/{job_id}/{action}", handlers.action, methods=["POST"])]

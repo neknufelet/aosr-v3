@@ -15,7 +15,7 @@ from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.contract import CandidateEvaluation
 from aosr.scoring.ranking import ComparisonIdentity, RankingContext, comparison_identity_of, rank_candidates
-from aosr.search import constraints, furniture_prefilter, ledger
+from aosr.search import constraints, furniture_prefilter, layout, ledger
 from aosr.search.labels import BASELINE_BLOCKED
 from aosr.search.refine import REFINE_LEDGER_VERSION, RefineHeader, RefineLedger, RefineRow, refine_order
 from aosr.search.run import (
@@ -137,10 +137,13 @@ class _Refiner:
     note: str = ""
     loaded: bool = False
     baseline_blocked: bool = False
+    # 換一面前牆（面向跟原方案不同）：原方案照算、照記，但跟候選不同表，主表由第一個候選釘（第六步 6b-01）。
+    turned: bool = False
 
     def check_baseline(self) -> None:
         """以純預篩重判原方案，不信手改狀態；擺放錯仍是輸入錯。"""
         project = self.store.project
+        self.turned = layout.turns_project(project, self.store.settings.layout)
         if project.furniture is not None:
             check_project_furniture_layout(project)
             violations = furniture_prefilter.check(project, contact_rel=furniture_contact_rel(default_precision_contracts_path()))
@@ -210,8 +213,10 @@ class _Refiner:
 
     def screen(self, candidate: CandidateEvaluation, job: CandidateJob, seconds: float,
                saved: RefineRow | None = None) -> RefineRow:
+        # 換牆時原方案跟本場候選本來就不能同表（空的身分不會等於任何一個），不讓它跟候選比總分、搶第一名。
+        pinned = () if self.turned and job.trial_number is None else self.pinned
         outcome, _ = screening_outcome(candidate, job.scheme, registry=self.registry, run_date=self.run_date,
-                                        engine_version=self.engine_version, pinned=self.pinned)
+                                        engine_version=self.engine_version, pinned=pinned)
         labels = {RankingZone.ELIMINATED: "excluded", RankingZone.UNASSESSED: "not_evaluated",
                   RankingZone.INCOMPARABLE: "not_comparable"}
         label = "scored" if isinstance(outcome, Scored) else labels[outcome.zone] if isinstance(outcome, Excluded) else "not_evaluated"
@@ -226,7 +231,7 @@ class _Refiner:
                                  channel_group_fingerprint=scheme.channel_group.fingerprint,
                                  run_date=self.run_date, engine_version=self.engine_version)
         self.pinned = comparison_identity_of(candidate, self.registry, context)
-        if self.pinned is None and not self.baseline_blocked:
+        if self.pinned is None and not self.baseline_blocked and not self.turned:
             ranking = rank_candidates([candidate], self.registry, context)
             missing = (tuple(item for row in ranking.eliminated for item in row.missing)
                        + tuple(item for row in ranking.not_evaluated for item in row.missing))
@@ -258,7 +263,8 @@ class _Refiner:
             pending[number] = result
             while cursor < len(jobs) and jobs[cursor].trial_number in pending:
                 item = pending.pop(jobs[cursor].trial_number)
-                if item.job.trial_number is None or (self.baseline_blocked and self.pinned is None):
+                if (item.job.trial_number is None and not self.turned) or (
+                        (self.baseline_blocked or self.turned) and self.pinned is None and item.job.trial_number is not None):
                     self.pin(item.candidate, item.job.scheme)
                 previous = saved.get(item.job.trial_number)
                 self.record(self.screen(item.candidate, item.job, item.seconds, previous), previous)
@@ -278,7 +284,8 @@ class _Refiner:
             self.store.ensure_refine_dir()
             self.batch((job,), saved)
         else:
-            self.pin(cached, job.scheme)
+            if not self.turned:
+                self.pin(cached, job.scheme)
             self.record(self.screen(cached, job, saved[None].seconds, saved[None]), saved[None])
 
     def restore(self) -> dict[int | None, CandidateEvaluation | None]:
@@ -304,7 +311,7 @@ class _Refiner:
                 self.store.ensure_refine_dir()
                 self.batch((job,), {row.trial_number: row})
             else:
-                if self.baseline_blocked and self.pinned is None:
+                if (self.baseline_blocked or self.turned) and self.pinned is None:
                     self.pin(candidate, job.scheme)
                 self.record(self.screen(candidate, job, row.seconds, row), row)
 

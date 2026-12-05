@@ -49,6 +49,7 @@ from aosr.gui.room_model_high import RoomModelHigh, room_model_high_routes
 from aosr.gui.labels import RESULT_SCHEME_CHANGED_TEXT, RESULT_WAITING_TEXT, label_tables
 from aosr.gui.material_curves import material_curve_routes, range_check
 from aosr.gui.material_editor import material_routes
+from aosr.gui.fem_device import FemDeviceSetting, fem_device_routes
 from aosr.gui.params_view import params_routes
 from aosr.gui.input_setup import INPUT_SHAPE_ERROR, InputEdit, InputShapeError, edit_input, input_defaults, input_preview, new_room
 from aosr.gui.construction_input import web_scheme_problems
@@ -93,10 +94,10 @@ STANDING_TEXT = {
     ResultStanding.REMEASURED: "評分的量法或設定改過：已用存下的物理結果重新量過再排名，不用重算物理",
     ResultStanding.NEEDS_PHYSICS: "物理計算的程式或設定改過：畫面上是舊的物理結果配現在的評分，要重算物理（約 6 分鐘）才能跟現在算的結果比較",
 }
-STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "room3d.js", "room_range.js", "room_search.js", "initial_materials.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "input_steps.js", "wall_section.js", "walls.js", "elevation.js", "zone_names.js", "zone_map_view.js", "zone_modes.js", "zone_limits.js", "check_state.js", "zone_rules.js", "zone_overview.js", "zone_3d.js", "zone_overview.css", "measured.js", "results.js", "compare.js", "plan.js",
+STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "room3d.js", "room_range.js", "room_search.js", "initial_materials.js", "setup_tabs.js", "custom_mode.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "room_shape.js", "input_steps.js", "wall_section.js", "walls.js", "elevation.js", "zone_names.js", "zone_map_view.js", "zone_modes.js", "zone_limits.js", "check_state.js", "zone_rules.js", "zone_overview.js", "zone_3d.js", "zone_overview.css", "measured.js", "results.js", "compare.js", "plan.js",
                 "style.css", "home.css", "result.css", "compare.css",
                 "searches.html", "searches.js", "searches.css", "search_best.js", "capabilities.js", "modal.js",
-                "material-ui.js", "material-designer.js", "material-designer.css", "material-cutaway.js", "material-kind.js", "material-list.js", "material-elements.js", "materials.js", "materials.css", "zone_result.js", "gradient.js", "gradient.css", "search_start.js", "search_plan.js", "search_source.js", "search_cloud.js", "search_results.js", "search_start.css",
+                "material-ui.js", "material-designer.js", "material-designer.css", "material-cutaway.js", "material-kind.js", "material-list.js", "material-elements.js", "materials.js", "materials.css", "zone_result.js", "gradient.js", "gradient.css", "search_start.js", "search_plan.js", "search_source.js", "search_cloud.js", "search_results.js", "search_tabs.js", "search_start.css",
                 "room_model.js", "room_model.css", "room_model_high.js", "room_model_high.css", "app.css", "app_shell.js",
                 "report_frame.css", "params.js", "params.css", "result_summary.js"}
 
@@ -272,17 +273,23 @@ class GuiHandlers:
         self.directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
         self.best_cache = BestCache()
         runner = settings.runner or (sys.executable, "-m", "aosr.reporting.scheme_cli", "run")
-        self.jobs = JobManager(self.data_dir, runner, settings.engine_commit, capabilities_path, save_views=True)
+        # 低頻有限元素用哪個裝置（#1639）：整個網頁一個設定，每次開計算現讀、交給子行程。
+        self.fem_device = FemDeviceSetting(self.data_dir)
+        self.jobs = JobManager(self.data_dir, runner, settings.engine_commit, capabilities_path, save_views=True,
+                               fem=lambda: self.fem_device.compute("room_run_fem"))
         self.archive_jobs = JobManager(self.data_dir / "archive", runner,
-                                       settings.engine_commit, capabilities_path, save_views=True)
+                                       settings.engine_commit, capabilities_path, save_views=True,
+                                       fem=lambda: self.fem_device.compute("room_run_fem"))
         # 兩區共用同一把鎖：讀清單、查狀態與搬動互斥，封存區只讀自己的計算紀錄。
         self.archive_jobs._lock = self.jobs._lock
         self.scheme_archive = SchemeArchive(self.jobs, searching=lambda name: self.search_jobs.live(name))
         self.archive_delete = ArchiveDelete(self.scheme_archive)
         modal_runner = settings.modal_runner or (sys.executable, "-m", "aosr.reporting.scheme_cli", "modal")
-        self.modal_jobs = ModalJobs(self.data_dir, modal_runner, settings.engine_commit, capabilities_path)
+        self.modal_jobs = ModalJobs(self.data_dir, modal_runner, settings.engine_commit, capabilities_path,
+                                    fem=FemDeviceSetting.modal)
         room_model_runner = settings.room_model_runner or (sys.executable, "-m", "aosr.reporting.room_shell_run")
-        self.room_models = RoomModels(self.data_dir, room_model_runner, settings.engine_commit, capabilities_path)
+        self.room_models = RoomModels(self.data_dir, room_model_runner, settings.engine_commit, capabilities_path,
+                                      fem=lambda: self.fem_device.compute("room_model_fem"))
         high_runner = settings.room_model_high_runner or (sys.executable, "-m", "aosr.reporting.room_shell_high_run")
         self.room_model_high = RoomModelHigh(self.room_models, self.data_dir, high_runner, settings.engine_commit,
                                              capabilities_path)
@@ -292,7 +299,8 @@ class GuiHandlers:
         self.surrogates = SurrogateBuilds(self.gradient)
         search_launcher = settings.search_launcher or settings.gradient_launcher or SystemdLauncher(memory_max=SEARCH_MEMORY_MAX)
         self.search_jobs = SearchJobs(self.data_dir, launcher=search_launcher, engine_commit=settings.engine_commit,
-                                      capabilities=capabilities_path, scheme_lock=self.jobs._lock, others=lambda: self.gradient.active_job())
+                                      capabilities=capabilities_path, scheme_lock=self.jobs._lock, others=lambda: self.gradient.active_job(),
+                                      fem=lambda: self.fem_device.compute("placement_search_fem"))
         self.startup_fingerprint = (settings.startup_fingerprint or
                                     calculation_fingerprint(capabilities_path=capabilities_path))
         self.startup_physics_identity = (settings.startup_physics_identity or
@@ -588,7 +596,7 @@ class GuiHandlers:
                 return JSONResponse(self.archive_delete.listing(
                     [item.model_dump() for item in self._result_summaries(True)]))
         except (ValueError, OSError):
-            return JSONResponse({"error": "封存清單讀不出，請助理檢查資料夾"}, status_code=500)
+            return JSONResponse({"error": "「救回刪掉的」清單讀不出，請助理檢查資料夾"}, status_code=500)
 
     async def delete_archive(self, request: Request) -> Response:
         with self.jobs._lock:
@@ -950,8 +958,8 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/results/{run_id}/rerun", handlers.rerun_result, methods=["POST"]), *result_views_routes(handlers.data_dir),
         *material_routes(handlers.data_dir, handlers.gradient.search_settings), *material_curve_routes(), *params_routes(handlers.gradient.settings_path),
         *room_model_routes(handlers.room_models, STATIC), *room_model_high_routes(handlers.room_model_high),
-        *zone_result_routes(ZoneResultDeps(handlers.data_dir, handlers.jobs, handlers.capabilities, handlers.directivity,
-            handlers.startup_physics_identity, handlers._server_stale, handlers._updated_response, handlers._load_result)),
+        *fem_device_routes(handlers.fem_device), *zone_result_routes(ZoneResultDeps(handlers.data_dir, handlers.jobs, handlers.capabilities,
+            handlers.directivity, handlers.startup_physics_identity, handlers._server_stale, handlers._updated_response, handlers._load_result)),
     ])
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 

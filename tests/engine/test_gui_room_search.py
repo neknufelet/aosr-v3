@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
+import os
 from pathlib import Path
 
 import pytest
@@ -20,7 +22,9 @@ from aosr.gui.input_setup import on_hard_walls
 from aosr.gui.room_search import RoomSearchRefused, room_rows, room_search_settings, stage_one_snapshot
 from aosr.gui.search_jobs import SearchJobs, SettingsRefused
 from aosr.gui.wall_words import front_wall_guess
+from aosr.materials.construction_models import ConstantImpedance
 from aosr.reporting.scheme import Scheme
+from aosr.scoring.stage_one_low_frequency_contract import StageOneSpeakerCurves
 from aosr.scoring.receiver_set import primary_cross
 from tests.engine._search_speaker_setup_cases import flow_project
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
@@ -89,6 +93,53 @@ def test_budget_typed_beside_the_button_wins_and_bad_values_are_refused() -> Non
             room_search_settings(ready_project(), {"room_range": RANGE, "budget": bad}, today=DAY)
 
 
+CUSTOM = {"front_distance_m": {"low": 0.4, "high": 1.6}, "spacing_m": {"low": 2.8, "high": 9.0},
+          "listening_distance_m": {"low": 1.8, "high": 2.6}, "base_angle_deg": {"low": 55.0, "high": 65.0}}
+
+
+def test_custom_mode_searches_its_own_ranges_cut_to_the_largest_room() -> None:
+    """老闆 12-05「多一個自訂模式」：01 自訂的四個範圍照送去搜（不再照工作／聆聽那張表）；上限仍裁到房間最大那一邊。
+    考卷自編的範圍，房間最寬那一邊照方案。"""
+    project = ready_project()
+    layout = room_search_settings(project, {"room_range": RANGE, "custom_ranges": CUSTOM}, today=DAY)["layout"]
+    assert isinstance(layout, dict)
+    room = project.scene.room_m
+    width = room.Ly if front_wall_guess(project) in ("x0", "xL") else room.Lx
+    assert layout["front_distance_m"] == CUSTOM["front_distance_m"]
+    assert layout["listening_distance_m"] == CUSTOM["listening_distance_m"]
+    assert layout["base_angle_deg"] == CUSTOM["base_angle_deg"]
+    assert width < 9.0  # 這一題要真的裁到：上限比房間寬
+    assert layout["spacing_m"] == {"low": 2.8, "high": width}
+
+
+def test_a_custom_low_end_equal_to_the_room_is_refused_before_the_search_settings() -> None:
+    """下限剛好等於房間那一邊：裁完上下限一樣，以前放過去、到搜尋設定才用英文擋下（審 #1681 自訂模式第 4 條）。"""
+    project = ready_project()
+    room = project.scene.room_m
+    width = room.Ly if front_wall_guess(project) in ("x0", "xL") else room.Lx
+    custom = CUSTOM | {"spacing_m": {"low": width, "high": width + 1}}
+    with pytest.raises(RoomSearchRefused, match="最寬只有"):
+        room_search_settings(project, {"room_range": RANGE, "custom_ranges": custom}, today=DAY)
+
+
+@pytest.mark.parametrize(("change", "words"), [
+    ({"spacing_m": {"low": 3.0, "high": 3.0}}, "喇叭間距"),          # 一樣（固定）不收：搜尋要有寬度
+    ({"front_distance_m": {"low": 0.0, "high": 1.0}}, "喇叭離前牆"),
+    ({"base_angle_deg": {"low": 50.0, "high": 190.0}}, "夾角"),
+    ({"listening_distance_m": {"low": "1", "high": 2.0}}, "座位離喇叭"),
+    ({"listening_distance_m": None}, "座位離喇叭"),
+    ({"spacing_m": {"low": 9.0, "high": 12.0}}, "這個房型範圍最寬.*把範圍改小"),  # 下限比房間還寬：開不了
+    ({"spacing_m": {"low": True, "high": 2.0}}, "喇叭間距"),
+    ({"spacing_m": {"low": 1.0, "high": math.inf}}, "喇叭間距"),
+    ({"spacing_m": {"low": 1.0, "high": 10 ** 400}}, "喇叭間距"),  # float 裝不下：擋下，不是伺服器出錯
+    ({"spacing_m": {"low": 1.0, "high": 2.0, "x": 1}}, "喇叭間距"),
+    ({"tilt": {"low": 1.0, "high": 2.0}}, "認不得的格子"),
+])
+def test_custom_ranges_that_cannot_be_searched_are_refused_by_name(change: dict[str, object], words: str) -> None:
+    with pytest.raises(RoomSearchRefused, match=words):
+        room_search_settings(ready_project(), {"room_range": RANGE, "custom_ranges": CUSTOM | change}, today=DAY)
+
+
 @pytest.mark.parametrize("body", [{}, {"room_range": {}}, {"room_range": {"min_floor_area_m2": 20}}, []])
 def test_fixed_room_is_refused_with_the_other_button(body: object) -> None:
     with pytest.raises(RoomSearchRefused, match="確認，算這間房"):
@@ -122,10 +173,9 @@ def test_room_search_passes_the_search_start_checks_and_launches(tmp_path: Path)
     assert snapshot["source_model"] == "omnidirectional" and not snapshot.get("furniture")
     stored = json.loads((tmp_path / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
     assert stored["source_model"] == "product_default" and stored["furniture"]  # 存著的方案不動
-    scene = snapshot["scene"]
-    wall = advanced_default("room_search.wall_rho_c_multiple") * scene["density_kg_m3"] * scene["sound_speed_m_s"]
-    assert scene["impedance_pa_s_per_m_by_wall"] == dict.fromkeys(("floor", "ceiling", "x0", "xL", "y0", "yL"), wall)
-    assert "surface_zones_by_wall" not in scene
+    # 牆面用這間房自己的（老闆 12-04）：開跑那一份的六面跟存著的一模一樣。
+    assert snapshot["scene"]["impedance_pa_s_per_m_by_wall"] == stored["scene"]["impedance_pa_s_per_m_by_wall"]
+    assert "surface_zones_by_wall" not in snapshot["scene"]
     saved = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
     assert saved["stage"] == "stage_one_fem_only"
     assert saved["layout"]["room_range"]["Lx"] == RANGE["Lx"]
@@ -164,9 +214,13 @@ def test_rooms_before_refine_is_an_empty_list(tmp_path: Path) -> None:
         identity=SearchIdentity("phys-test", "calc-test", purpose_settings(config_path("quality_targets.toml"), project.purpose)))
     (folder / "search.id").write_text(store.search_id + "\n", encoding="utf-8")
     empty = {"rooms": [], "asked": 0, "budget": settings.budget, "best": None,
-             "ear_height_m": settings.layout.ear_height_m}  # 01 換了模式後比對用（Astra 審 #1557 第 1 條）
+             "ear_height_m": settings.layout.ear_height_m,  # 01 換了模式後比對用（Astra 審 #1557 第 1 條）
+             "best_trial": None, "finished": 0, "remaining_s": None, "refine": None}  # 頁底進度條：還沒算完一題就不估
     assert room_rows(store.path) == empty
-    assert jobs.rooms(str(view["job_id"])) == empty
+    served = jobs.rooms(str(view["job_id"]))
+    elapsed = served.pop("elapsed_s")
+    assert isinstance(elapsed, int) and elapsed >= 0  # 跑了多久照伺服器的鐘
+    assert served == empty
 
 
 def test_rooms_after_refine_list_top_seats_in_refine_order_with_their_own_numbers(
@@ -184,6 +238,9 @@ def test_rooms_after_refine_list_top_seats_in_refine_order_with_their_own_number
     status = json.loads(store.status_path.read_bytes())
     best = json.loads(store.candidate_path(status["best_trial"]).read_bytes())["scheme"]["scene"]["room_m"]
     assert (shown["asked"], shown["budget"]) == (status["asked"], store.settings.budget)
+    # 頁底「細算 k／n 間」：入選的每一間（前幾名加對照）都細算完了。
+    assert shown["refine"] == {"done": len(raw["selection"]["candidates"]), "total": len(raw["selection"]["candidates"])}
+    assert shown["finished"] == status["computed"] + status["illegal"] + len(status.get("timed_out", []))
     best_shown = shown["best"]
     assert isinstance(best_shown, dict) and best_shown["room_m"] == best
     assert [row["trial"] for row in rows] == top  # 對照不列
@@ -209,8 +266,144 @@ def test_rooms_after_refine_list_top_seats_in_refine_order_with_their_own_number
         room_curve(store.path, 10 ** 6)
 
 
-def test_initial_materials_stay_in_the_scheme_and_stage_one_uses_the_same_wall_everywhere(tmp_path: Path) -> None:
-    """老闆 11-30 選 B：01 每一面各選的初始材質存在方案裡，第一階段開跑那一份六面一律同一個阻抗，照樣開得了。"""
+def _together_db(raw: dict[str, object], direction: str | None) -> list[float | None]:
+    """考卷自己算：兩支喇叭在那一點的能量相加再換 dB（主位是 direction None）；有一支沒值就是 None。"""
+    speakers = raw["curves"]
+    assert isinstance(speakers, list)
+    columns = [speaker["primary"]["fem_energy"] if direction is None else
+               next(seat for seat in speaker["surrounding"] if seat["direction_relative_to_primary"] == direction)["fem_energy"]
+               for speaker in speakers]
+    out: list[float | None] = []
+    for energies in zip(*columns, strict=True):
+        total = sum(energies) if all(value is not None for value in energies) else None
+        out.append(10 * math.log10(total) if total is not None and total > 0 else None)
+    return out
+
+
+def _flat(points: list[list[float]]) -> list[float]:
+    return [value for point in points for value in point]
+
+
+def _expected_together(raw: dict[str, object]) -> dict[str, list[list[float]]]:
+    """主位（鍵 main）與周圍 6 點各自兩支一起的聲級；某一支沒值的頻點不列。"""
+    speakers = raw["curves"]
+    assert isinstance(speakers, list)
+    frequencies = speakers[0]["primary"]["frequencies_hz"]
+    return {name: [[f, level] for f, level in zip(frequencies, _together_db(raw, direction), strict=True) if level is not None]
+            for name, direction in [("main", None), *((d, d) for d in ("front", "back", "left", "right", "up", "down"))]}
+
+
+def _got_together(shown: dict[str, object]) -> dict[str, list[list[float]]]:
+    together = shown["together"]
+    assert isinstance(together, dict)
+    return {"main": together["main"], **{seat["direction"]: seat["points"] for seat in together["seats"]}}
+
+
+def test_refine_count_survives_status_rewritten_after_refine(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.engine.test_stage_one_shortlist import _finished
+    store = _finished(tmp_path, monkeypatch)
+    refine_path = store.path / "stage_one_refine.json"
+    total = len(json.loads(refine_path.read_bytes())["selection"]["candidates"])
+    # 外圈下結論重寫 status.json、修改時間比摘要晚，也不能把這一輪的細算進度抹掉。
+    later = refine_path.stat().st_mtime + 10
+    os.utime(store.status_path, (later, later))
+    assert room_rows(store.path)["refine"] == {"done": total, "total": total}
+
+
+def test_refine_count_ignores_leftover_summary_while_search_running(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.engine.test_stage_one_shortlist import _finished
+    store = _finished(tmp_path, monkeypatch)
+    # 防回退：正式流程裡搜尋還在跑時不會有細算摘要，這題守的是「state 是 running 就不讀摘要」那一行別被拿掉。
+    status = json.loads(store.status_path.read_bytes())
+    status["state"] = "running"
+    store.status_path.write_bytes(json.dumps(status).encode("utf-8"))
+    assert room_rows(store.path)["refine"] is None
+
+
+def test_refined_room_curve_also_gives_main_and_six_seats_with_both_speakers_together(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.gui.room_search import room_curve
+    from tests.engine.test_stage_one_shortlist import _finished
+    store = _finished(tmp_path, monkeypatch)
+    rows = room_rows(store.path)["rooms"]
+    assert isinstance(rows, list)
+    trial = rows[0]["trial"]
+    assert isinstance(trial, int)
+    raw = json.loads(store.refine_result_path(trial).read_bytes())
+    got = _got_together(room_curve(store.path, trial))
+    want = _expected_together(raw)
+    assert got.keys() == want.keys()
+    for name, points in want.items():
+        assert len(got[name]) == len(points) > 0
+        assert _flat(got[name]) == pytest.approx(_flat(points), abs=1e-9)
+
+
+def test_best_curve_during_search_draws_the_scored_trial_and_how_much_better_than_the_previous_best(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.gui.room_search import best_curve
+    from aosr.search import ledger
+    from tests.engine.test_stage_one_shortlist import _finished
+    store = _finished(tmp_path, monkeypatch, budget=6)
+    rows = ledger.read_for(store).rows
+    scored = [row for row in rows if row.outcome == "scored" and row.score is not None]
+    assert len(scored) >= 2
+    for row in scored:
+        shown = best_curve(store.path, row.trial_number)
+        raw = json.loads(store.candidate_path(row.trial_number).read_bytes())
+        parts = {item["name"]: item["value_db"] for item in raw["score"]["components"]}
+        assert shown["trial"] == row.trial_number
+        assert (shown["principal_db"], shown["robustness_db"]) == (parts["own_line_ripple_rms_db"], parts["seat_robustness_rms_db"])
+        curves = shown["curves"]
+        assert isinstance(curves, list)
+        assert {curve["role"] for curve in curves} == {"left", "right"}
+        got = _got_together(shown)
+        for name, points in _expected_together(raw).items():
+            assert _flat(got[name]) == pytest.approx(_flat(points), abs=1e-9)
+        earlier = [other.score for other in rows
+                   if other.trial_number < row.trial_number and other.outcome == "scored" and other.score is not None]
+        if not earlier:
+            assert shown["gain"] is None  # 第一個有分數的沒有「上一個第一名」
+        else:
+            previous = min(earlier)
+            assert row.score is not None
+            assert shown["gain"] == pytest.approx((previous - row.score) / previous)
+    unscored = next((row.trial_number for row in rows if row.outcome != "scored"), 10 ** 6)
+    with pytest.raises(RoomSearchRefused, match="還沒有分數"):
+        best_curve(store.path, unscored)
+
+
+def _speaker(name: str, main: list[float | None], seat: dict[str, list[float | None]],
+             frequencies: tuple[float, ...] = (20.0, 30.0, 40.0)) -> StageOneSpeakerCurves:
+    others = [{"receiver_id": f"{name}-{direction}", "direction_relative_to_primary": direction, "report_id": f"r-{direction}",
+               "frequencies_hz": list(frequencies), "fem_energy": seat.get(direction, [1.0] * len(frequencies))}
+              for direction in ("front", "back", "left", "right", "up", "down")]
+    return StageOneSpeakerCurves.model_validate({
+        "speaker_id": name, "surrounding": others,
+        "primary": {"receiver_id": "main", "direction_relative_to_primary": None, "report_id": "r-main",
+                    "frequencies_hz": list(frequencies), "fem_energy": main}})
+
+
+def test_together_adds_both_speakers_energy_and_drops_points_one_speaker_lacks() -> None:
+    """兩支不一樣大（只用一支、或把 dB 平均的寫法這裡會錯）；某一支沒值、非正的頻點不給，不拿另一支補。"""
+    from aosr.gui.room_search import _together
+    left = _speaker("L", [1.0, 2.0, 1.0], {"front": [3.0, None, 4.0]})
+    right = _speaker("R", [3.0, 2.0, 1.0], {"front": [1.0, 5.0, -1.0]})
+    shown = _together([left, right])
+    seats = shown["seats"]
+    assert isinstance(seats, list)
+    rows = {"main": shown["main"], **{row["direction"]: row["points"] for row in seats}}
+    assert _flat(rows["main"]) == pytest.approx([20.0, 10 * math.log10(4.0), 30.0, 10 * math.log10(4.0), 40.0, 10 * math.log10(2.0)])
+    assert _flat(rows["front"]) == pytest.approx([20.0, 10 * math.log10(4.0)])
+    assert _flat(rows["back"]) == pytest.approx([20.0, 10 * math.log10(2.0), 30.0, 10 * math.log10(2.0), 40.0, 10 * math.log10(2.0)])
+    other_axis = _speaker("R", [3.0, 2.0, 1.0], {}, frequencies=(20.0, 30.0, 50.0))
+    with pytest.raises(RoomSearchRefused, match="頻率軸不一樣"):
+        _together([left, other_axis])
+
+
+def test_stage_one_uses_each_faces_own_initial_material(tmp_path: Path) -> None:
+    """老闆 12-04（取代 11-30 選 B）：01 每一面各選的初始材質，第一階段開跑那一份照用，六面各是各的。"""
     project = ready_project()
     walls = project.scene.impedance_pa_s_per_m_by_wall
     assert walls is not None
@@ -220,14 +413,139 @@ def test_initial_materials_stay_in_the_scheme_and_stage_one_uses_the_same_wall_e
     jobs = _jobs(tmp_path, launcher, project)
     view = jobs.room_search(NAME, {"room_range": RANGE})
     snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
-    assert len(set(snapshot["scene"]["impedance_pa_s_per_m_by_wall"].values())) == 1
+    assert snapshot["scene"]["impedance_pa_s_per_m_by_wall"] == mixed
     stored = json.loads((tmp_path / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
     assert stored["scene"]["impedance_pa_s_per_m_by_wall"] == mixed
     assert len(launcher.launched) == 1
 
 
-def test_snapshot_gives_the_slanted_wall_the_same_impedance_as_the_six_faces() -> None:
-    """抓：01 給斜牆的初始材質跟進第一階段（#1453 回頭審：第一階段只比房型，斜牆跟六面同一個阻抗）；切角照留。"""
+def _cut_room_with_a_side_door(tmp_path: Path, front_side: float = 0.4) -> Scheme:
+    """前牆在 x0、左側牆 y0 有一扇 0.9 m 寬的門；固定前切角較長時把門放在後端。"""
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+    project = ready_project()
+    document = project.model_dump(mode="json")
+    side = {"front_inset_m": 0.0, "back_inset_m": 0.0}
+    front_cut = {"along_end_m": 0.4, "along_side_m": front_side}
+    back_cut = {"along_end_m": 0.4, "along_side_m": 0.0 if front_side > 1.0 else 0.4}
+    document["scene"]["plan"] = {
+        "front_wall": "x0", "left": side, "right": side,
+        "front_left": front_cut, "front_right": front_cut, "back_left": back_cut, "back_right": back_cut,
+        "corner_materials": {name: {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}
+                             for name in (("front_left", "front_right") if front_side > 1.0 else
+                                          ("front_left", "front_right", "back_left", "back_right"))}}
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    material = library.fixed_surface(door_entry).model_dump(mode="json")
+    document["scene"].pop("impedance_pa_s_per_m_by_wall")
+    plain = {"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}
+    if front_side > 1.0:
+        document["scene"]["room_m"]["Lx"] = 6.5  # 原方案放得下；搜尋下限 6.0 才放不下固定切角與門。
+    length, height = float(document["scene"]["room_m"]["Lx"]), project.scene.room_m.Lz
+    door_start = length - 1.0 if front_side > 1.0 else 1.0
+    door_end = door_start + 0.9
+    filler = plain["material"]
+    document["scene"]["surface_zones_by_wall"] = {
+        **{wall: [plain] for wall in ("x0", "xL", "yL", "floor", "ceiling")},
+        "y0": [{"area": "rectangle", "id": "door", "u_m": [door_start, door_end],
+                "v_m": [0.0, 2.1], "material": material},
+               {"area": "rectangle", "id": "left", "u_m": [0.0, door_start], "v_m": [0.0, height], "material": filler},
+               {"area": "rectangle", "id": "right", "u_m": [door_end, length], "v_m": [0.0, height], "material": filler},
+               {"area": "rectangle", "id": "above", "u_m": [door_start, door_end], "v_m": [2.1, height], "material": filler}]}
+    return Scheme.model_validate(document)
+
+
+def _cut_plan_range(low: float = 0.4) -> dict[str, object]:
+    # 兩格各一份：共用一個字典時只寫一格也會讓兩格的斷言都過（sol 複查）。
+    return {"front_corner_side_m": {"low": low, "high": 3.0}, "back_corner_side_m": {"low": low, "high": 3.0}}
+
+
+def test_plan_ranges_go_into_stage_one_settings(tmp_path: Path) -> None:
+    project = _cut_room_with_a_side_door(tmp_path)
+    ranges = _cut_plan_range()
+    body = room_search_settings(project, {
+        "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": ranges}}, today=DAY)
+    layout = body["layout"]
+    assert isinstance(layout, dict)
+    # 切角範圍進設定（上限照 H4 縮到門放得下），送來的請求不被改。
+    assert ranges == _cut_plan_range()
+    assert layout["room_range"]["plan"] == {key: {"low": 0.4, "high": pytest.approx(2.55)} for key in ranges}
+
+    # 有平面時，平面記的前牆必須跟主位推定的一樣，不能讓搜尋前後用了不同方向。
+    wrong = project.model_dump(mode="json")
+    wrong["scene"]["plan"]["front_wall"] = "xL"
+    with pytest.raises(RoomSearchRefused, match="前牆"):
+        room_search_settings(Scheme.model_validate(wrong), {
+            "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": ranges}}, today=DAY)
+
+
+def test_only_plan_ranges_still_search(tmp_path: Path) -> None:
+    from aosr.gui.room_search import room_search_request
+    ranges = _cut_plan_range()
+    body, caps = room_search_request(_cut_room_with_a_side_door(tmp_path), {"room_range": {"plan": ranges}}, today=DAY)
+    layout = body["layout"]
+    assert isinstance(layout, dict)
+    assert set(layout["room_range"]) == {"plan"}  # 長寬高全固定、只搜切角
+    assert set(caps) <= set(ranges)
+
+
+def test_placed_row_carries_the_plan(tmp_path: Path) -> None:
+    from aosr.gui.room_search import placed
+    project = _cut_room_with_a_side_door(tmp_path)
+    plan = project.scene.plan
+    assert plan is not None
+    assert placed(project.model_dump(mode="json"))["plan"] == plan.model_dump(mode="json")
+    assert placed(ready_project().model_dump(mode="json"))["plan"] is None
+
+
+def test_cut_ranges_shrink_to_keep_the_door(tmp_path: Path) -> None:
+    body = room_search_settings(_cut_room_with_a_side_door(tmp_path), {
+        "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range()}}, today=DAY)
+    assert "plan_caps" not in body
+    layout = body["layout"]
+    assert isinstance(layout, dict)
+    plan = layout["room_range"]["plan"]
+    for key in ("front_corner_side_m", "back_corner_side_m"):
+        assert plan[key]["high"] == pytest.approx(2.55)
+
+
+def test_cut_range_with_no_room_for_the_door_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(RoomSearchRefused,
+                       match=r"^門窗太寬，左右側牆切不了這麼多角：最多 2\.55 公尺$"):
+        room_search_settings(_cut_room_with_a_side_door(tmp_path), {
+            "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range(low=2.6)}}, today=DAY)
+
+
+def test_fixed_cut_that_alone_leaves_no_room_for_the_door_is_refused(tmp_path: Path) -> None:
+    project = _cut_room_with_a_side_door(tmp_path, front_side=5.2)
+    with pytest.raises(RoomSearchRefused,
+                       match=r"^門窗太寬，左右側牆切不了這麼多角：固定切角已占 5\.2 公尺，只剩 5\.1 公尺$"):
+        room_search_settings(project, {"room_range": {
+            "Lx": {"low": 6.0, "high": 7.0},
+            "plan": {"back_corner_side_m": {"low": 0.0, "high": 1.0}}}}, today=DAY)
+
+
+def test_room_search_launches_with_shrunk_plan_and_returns_only_the_caps(tmp_path: Path) -> None:
+    project = _cut_room_with_a_side_door(tmp_path, front_side=5.2)
+    document = project.model_dump(mode="json")
+    document["scene"]["plan"]["corner_materials"] = {}
+    document["scene"].pop("surface_zones_by_wall")
+    document["scene"]["impedance_pa_s_per_m_by_wall"] = ready_project().scene.impedance_pa_s_per_m_by_wall
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher, Scheme.model_validate(document))
+    view = jobs.room_search(NAME, {"room_range": {
+        "Lx": {"low": 6.0, "high": 7.0},
+        "plan": {"back_corner_side_m": {"low": 0.0, "high": 3.0}}}})
+    assert view["plan_caps"] == {"back_corner_side_m": pytest.approx(0.8)}
+    saved = json.loads((jobs.root / str(view["job_id"]) / "settings.json").read_text(encoding="utf-8"))
+    assert "plan_caps" not in saved
+    plan = saved["layout"]["room_range"]["plan"]
+    assert plan["back_corner_side_m"]["high"] == pytest.approx(0.8)
+    assert len(launcher.launched) == 1
+
+
+def test_snapshot_keeps_the_slanted_walls_own_initial_material() -> None:
+    """老闆 12-04：01 給斜牆的初始材質跟進第一階段（取代 #1453 回頭審的「斜牆跟六面同一個阻抗」）；切角照留。"""
     from aosr.reporting.stage_one_result import check_stage_one_prerequisites
     cut = {"along_end_m": 0.4, "along_side_m": 0.4}
     none = {"along_end_m": 0.0, "along_side_m": 0.0}
@@ -240,7 +558,8 @@ def test_snapshot_gives_the_slanted_wall_the_same_impedance_as_the_six_faces() -
         "corner_materials": {"back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}
     snapshot = stage_one_snapshot(Scheme.model_validate(document))
     plan = snapshot.scene.plan
-    assert plan is not None and not plan.corner_materials
+    assert plan is not None and plan.corner_materials is not None
+    assert plan.corner_materials["back_left"].material == ConstantImpedance(impedance_pa_s_m=1200.0)
     assert plan.back_left.along_end_m == 0.4
     check_stage_one_prerequisites(snapshot)
 
@@ -312,3 +631,64 @@ def test_listening_mode_refuses_a_room_too_short_for_wall_gap_plus_seat_distance
     short = {depth: {"low": least - 0.2, "high": least - 0.1}, across: {"low": 4.0, "high": 5.0}}
     with pytest.raises(RoomSearchRefused, match="喇叭離前牆加座位離喇叭"):
         room_search_settings(project, {"room_range": short}, today=DAY)
+
+
+def test_an_uncut_corner_does_not_use_up_the_back_wall(tmp_path: Path) -> None:
+    """後角沿後牆固定 0.4、沿側牆 0：引擎當沒切，不占後牆；房寬 0.9 m（前角真切占 0.8）、後端內推 0～0.1 不用縮（sol 複查）。"""
+    project = _cut_room_with_a_side_door(tmp_path)
+    document = project.model_dump(mode="json")
+    document["scene"]["plan"]["back_left"] = document["scene"]["plan"]["back_right"] = {"along_end_m": 0.4, "along_side_m": 0.0}
+    document["scene"]["plan"]["corner_materials"] = {
+        name: material for name, material in document["scene"]["plan"]["corner_materials"].items()
+        if name.startswith("front")}
+    body = room_search_settings(Scheme.model_validate(document), {"room_range": {
+        "Ly": {"low": 0.9, "high": 4.0}, "plan": {"side_back_inset_m": {"low": 0.0, "high": 0.1}}}}, today=DAY)
+    layout = body["layout"]
+    assert isinstance(layout, dict)
+    assert layout["room_range"]["plan"] == {"side_back_inset_m": {"low": 0.0, "high": 0.1}}
+
+
+def test_a_range_shrunk_down_to_its_low_end_is_refused(tmp_path: Path) -> None:
+    """縮完剛好等於下限：引擎的範圍要下限小於上限，這裡就白話拒收，不送出 low＝high（sol 複查）。"""
+    with pytest.raises(RoomSearchRefused, match=r"^門窗太寬，左右側牆切不了這麼多角：最多 2\.55 公尺$"):
+        room_search_settings(_cut_room_with_a_side_door(tmp_path), {
+            "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range(low=2.55)}}, today=DAY)
+
+
+def test_room_search_with_a_side_door_launches_with_the_shrunk_plan(tmp_path: Path) -> None:
+    """帶側牆門窗的切角房真的開得起來（H3 拿掉擋之後）：前角固定 0.4、後角沿側牆搜 0～3；
+    深 6.0 − 門 0.9 − 前角 0.4 ＝ 後角最多 4.7，沒超過就不縮、回應沒有 plan_caps 那一格（sol 複查第 9 條）。"""
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher, _cut_room_with_a_side_door(tmp_path))
+    view = jobs.room_search(NAME, {"room_range": {
+        "Lx": {"low": 6.0, "high": 7.0}, "plan": {"back_corner_side_m": {"low": 0.0, "high": 3.0}}}})
+    assert view["plan_caps"] == {}
+    saved = json.loads((jobs.root / str(view["job_id"]) / "settings.json").read_text(encoding="utf-8"))
+    plan = saved["layout"]["room_range"]["plan"]
+    assert plan["back_corner_side_m"] == {"low": 0.0, "high": 3.0}
+    assert all(plan[key] is None for key in plan if key != "back_corner_side_m")  # 其餘格照方案平面
+    snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
+    assert any(zone.get("id") == "door" for zone in snapshot["scene"]["surface_zones_by_wall"]["y0"])
+    assert len(launcher.launched) == 1
+
+
+def test_a_cut_range_that_never_cuts_is_refused(tmp_path: Path) -> None:
+    """長寬高全固定、原方案沒有平面，只給前角沿側牆 0.4～1.0（沿前牆是 0）：每題都沒切、搜同一間房，開跑前白話拒收（sol 複查）。"""
+    with pytest.raises(RoomSearchRefused, match="切角範圍搜不出不同的房間"):
+        room_search_settings(ready_project(), {"room_range": {
+            "plan": {"front_corner_side_m": {"low": 0.4, "high": 1.0}}}}, today=DAY)
+
+
+def test_room_search_with_a_side_door_shrinks_both_cut_ranges_and_launches(tmp_path: Path) -> None:
+    """帶門、長寬高全固定、前後角沿側牆各 0.4～3：經 room_search 兩格都縮到 2.55、寫進設定、快照留門、開跑一次（sol 複查）。"""
+    launcher = FakeLauncher()
+    jobs = _jobs(tmp_path, launcher, _cut_room_with_a_side_door(tmp_path))
+    view = jobs.room_search(NAME, {"room_range": {"plan": _cut_plan_range()}})
+    assert view["plan_caps"] == {"front_corner_side_m": pytest.approx(2.55), "back_corner_side_m": pytest.approx(2.55)}
+    saved = json.loads((jobs.root / str(view["job_id"]) / "settings.json").read_text(encoding="utf-8"))
+    plan = saved["layout"]["room_range"]["plan"]
+    for key in ("front_corner_side_m", "back_corner_side_m"):
+        assert plan[key] == {"low": 0.4, "high": pytest.approx(2.55)}
+    snapshot = json.loads((jobs.root / str(view["job_id"]) / "scheme.json").read_text(encoding="utf-8"))
+    assert any(zone.get("id") == "door" for zone in snapshot["scene"]["surface_zones_by_wall"]["y0"])
+    assert len(launcher.launched) == 1

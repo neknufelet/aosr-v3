@@ -37,6 +37,7 @@ from aosr.gradient import material_gradient as search
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import material_gradient_loop as loop
 from aosr.gradient import run
+from aosr.gradient.folder_files import ENDPOINT_PHASE_FILE
 from aosr.gradient import template_ledger as templates
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient.fixed_surfaces import designs_with_max_depths, expanded_fixed_surfaces
@@ -703,13 +704,13 @@ def test_endpoint_accepts_the_tied_ledgers_at_the_result_gate(runs: tuple[Path, 
     from aosr.gradient import endpoint_run
 
     folder = runs[0] / "tied"
-    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+    before = {path.name: path.read_bytes() for path in folder.iterdir() if path.name != ENDPOINT_PHASE_FILE}
     scheme = SimpleNamespace(scene=SimpleNamespace(low_frequency_axis="search"))
     operators = SimpleNamespace(mesh_hash="synthetic", physics_identity="synthetic")
     given: list[Ties] = []
 
     def header(model: object, designs: object, settings: object, *, objective_constants: object,
-               ties: Ties = (), ranges: object = None) -> ledger.MaterialGradientHeader:
+               ties: Ties = (), ranges: object = None, table: object = ()) -> ledger.MaterialGradientHeader:
         assert not ranges  # 這一場沒寫可調範圍（#1199）：終點照展開過的那一份傳，空的
         given.append(tuple(ties))
         return probe.header(tuple(ties))
@@ -738,7 +739,8 @@ def test_endpoint_accepts_the_tied_ledgers_at_the_result_gate(runs: tuple[Path, 
     with pytest.raises(_PastTheGate):
         endpoint_run.run_endpoint(folder)
     assert given == [TIES]
-    assert {path.name: path.read_bytes() for path in folder.iterdir()} == before
+    # 終點一進第一段就寫段落檔（#1384，網頁顯示跑到哪一段）；這裡守的是結果檔與帳本沒被改寫，段落檔不算。
+    assert {path.name: path.read_bytes() for path in folder.iterdir() if path.name != ENDPOINT_PHASE_FILE} == before
 
 
 def test_resume_rejects_missing_ties_before_creating_the_first_ledger(

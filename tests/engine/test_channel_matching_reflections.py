@@ -62,7 +62,7 @@ def _swapped(records: tuple[ReflectionInput, ...]) -> CategoryEvaluation:
         group, tuple(replace(item, role="right" if item.role == "left" else "left") for item in records),
         primary_receiver_id="main", candidate_id="candidate-a",
         purpose="dedicated_two_channel_listening_room",
-        quality_targets_path=config_path("quality_targets.toml"),
+        quality_targets_path=fixtures.scenario_registry(),
     )
 
 
@@ -123,7 +123,7 @@ def test_below_threshold_levels_still_keep_difference() -> None:
     upstream = fixtures._evaluate(fixtures._pair())
     section = _diagnosis(upstream)
     cell = next(p for p in section.points if p.state is ReflectionAsymmetryState.MEASURED)
-    registry = load_quality_targets(config_path("quality_targets.toml"))
+    registry = load_quality_targets(fixtures.scenario_registry())
     entry = registry.purpose("dedicated_two_channel_listening_room").entry(
         f"reflections_and_echo.zone_threshold_db.{cell.zone.value}")
     assert isinstance(entry, SettingEntry) and isinstance(entry.value, float)
@@ -235,7 +235,7 @@ def test_unknown_point_reason_is_unavailable_and_leaves_one_sided_list(
 
 def test_threshold_only_changes_cost_not_raw_diagnosis(tmp_path: Path) -> None:
     """老闆決定（見決策紙）：只改超標門檻，原始診斷完全不變。"""
-    original_text = config_path("quality_targets.toml").read_text()
+    original_text = fixtures.scenario_registry_text()
     changed_text = original_text
     for zone in DirectionZone:
         key = f"reflections_and_echo.zone_threshold_db.{zone.value}"
@@ -248,7 +248,7 @@ def test_threshold_only_changes_cost_not_raw_diagnosis(tmp_path: Path) -> None:
     before = fixtures._evaluate(fixtures._pair())
     after = fixtures._evaluate(fixtures._pair(), path)
     assert _diagnosis(before) == _diagnosis(after)
-    registry_a = load_quality_targets(config_path("quality_targets.toml"))
+    registry_a = load_quality_targets(fixtures.scenario_registry())
     registry_b = load_quality_targets(path)
     cost_a = cost_reflections_evaluation(before, registry_a.purpose("dedicated_two_channel_listening_room"), registry_a.fingerprint)
     cost_b = cost_reflections_evaluation(after, registry_b.purpose("dedicated_two_channel_listening_room"), registry_b.fingerprint)

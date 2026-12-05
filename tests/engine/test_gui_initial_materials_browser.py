@@ -5,12 +5,17 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import cast
 
 from playwright.sync_api import Browser, Locator, Page, expect
+from pydantic import TypeAdapter
 
-from aosr.materials.library import builtin_entries, fixed_surface
+from aosr.gui.material_editor import user_library_path
+from aosr.materials.library import FixedEntry, LibraryEntry, builtin_entries, dump_user_library, fixed_surface
+from tests.engine._input_step import in_step
+from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _save, _write
 
@@ -33,7 +38,8 @@ def _filled(material: Doc) -> Doc:
 
 
 def _row(page: Page, group: str) -> Locator:
-    return page.locator(f'#initial-materials .initial-row[data-group="{group}"]')
+    """右欄「材質」那一頁的那一列（12-05 右欄改分頁：in_step 先切到那一頁）。"""
+    return in_step(page, f'#initial-materials .initial-row[data-group="{group}"]')
 
 
 def _pick(page: Page, group: str, label: str) -> None:
@@ -64,13 +70,13 @@ def test_rows_follow_the_scheme_and_a_new_wall_material_saves(tmp_path: Path, br
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        rows = page.locator("#initial-materials .initial-row")
-        expect(rows).to_have_count(7)
+        rows = in_step(page, "#initial-materials .initial-row")
+        expect(rows).to_have_count(6)  # 門窗不在這裡，自己一頁（12-05）
         front = _row(page, "x0")
         number = f"{cast(float, original['impedance_pa_s_m']):,.12g}"
         expect(front).to_contain_text(f"固定阻抗 {number}")
-        expect(rows.nth(6)).to_contain_text("門窗")
-        expect(rows.nth(6)).to_contain_text("沒有")  # 貼玻璃棉那一區不是門窗
+        expect(in_step(page, "#initial-openings-count")).to_contain_text("沒有")  # 貼玻璃棉那一區不是門窗
+        front = _row(page, "x0")
         front.click()
         choices = page.locator("#initial-materials .initial-pick button")
         expect(choices.filter(has_text="固定阻抗")).to_have_attribute("aria-pressed", "true")
@@ -139,7 +145,7 @@ def test_walls_then_ceiling_save_when_the_original_scheme_was_archived(tmp_path:
         picks = page.locator("#initial-materials .initial-pick button")
         _pick(page, "x0", "石膏板牆")
         expect(page.locator("#save-state")).to_have_attribute("data-kind", "saved")
-        ceiling = page.locator('#initial-materials .initial-row[data-group="ceiling"]')
+        ceiling = _row(page, "ceiling")
         ceiling.click()
         picks.filter(has_text="石膏板吊頂").click()
         expect(ceiling).to_contain_text("石膏板吊頂")
@@ -187,7 +193,7 @@ def test_a_pick_waiting_for_the_lock_is_dropped_when_another_room_opens_meanwhil
         page = watched.page
         _opened(page, ROOM)
         page.evaluate("inputBusy = true")  # 替自動存檔拿著鎖
-        page.locator('#initial-materials .initial-row[data-group="ceiling"]').click()
+        _row(page, "ceiling").click()
         page.locator("#initial-materials .initial-pick button").filter(has_text="石膏板吊頂").click()
         # 鎖放開的同一刻打開 B（openScheme 同步拿鎖），天花那一下還在等。
         assert page.evaluate("name => { inputBusy = false; return openScheme(name); }", other) is True
@@ -197,4 +203,44 @@ def test_a_pick_waiting_for_the_lock_is_dropped_when_another_room_opens_meanwhil
         shown = page.evaluate("scheme.scene.surface_zones_by_wall.ceiling[0].material")
         assert shown == ceiling_before
         expect(page.locator('#initial-materials .initial-row[data-group="ceiling"]')).not_to_contain_text("石膏板吊頂")
+        _assert_quiet(watched)
+
+
+def test_each_face_lists_its_own_materials_by_full_name(tmp_path: Path, browser: Browser) -> None:
+    """老闆 12-04：牆的選單有「石膏板吊頂」、天花的有磚牆；「木地板」看不出是哪一種；選了自己做的「木地板 貼混凝土」
+    （固定阻抗）卻寫「固定阻抗 61,740」；自己做的天花選不到、自己做的玻璃窗跑進牆的選單。這裡用合成材料庫（考卷自編）：
+    地板是自己那一筆固定阻抗，列上寫它的全名；牆的選單沒有吊頂、天花、玻璃窗；天花的選單有吊頂、混凝土、自己做的天花，
+    沒有磚牆與石膏板牆；地板的選單寫全名。選自己做的天花，存進去的就是那一筆的構造。"""
+    document, _original = _zoned_room()
+    zones = cast(dict[str, list[Doc]], cast(Doc, document["scene"])["surface_zones_by_wall"])
+    entries = TypeAdapter(tuple[LibraryEntry, ...]).validate_python(SAMPLE_USER_ENTRIES)
+    floor = next(entry for entry in entries if entry.id == "joist_floor_plank_fixed")
+    ceiling = next(entry for entry in entries if entry.id == "ceiling_gypsum9mm_gap300")
+    assert isinstance(floor, FixedEntry) and isinstance(ceiling, FixedEntry)
+    zones["floor"][0]["material"] = floor.material.model_dump(mode="json")
+    _write(tmp_path, document)
+    user_library_path(tmp_path).write_text(dump_user_library(entries), encoding="utf-8")
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        expect(_row(page, "floor")).to_contain_text(floor.label)
+        choices = page.locator("#initial-materials .initial-pick button")
+        _row(page, "x0").click()
+        expect(choices.filter(has_text="磚牆（粉刷）")).to_have_count(1)
+        for word in ("吊頂", "天花", "玻璃窗"):
+            expect(choices.filter(has_text=word)).to_have_count(0)
+        _row(page, "ceiling").click()
+        expect(choices.filter(has_text="石膏板吊頂")).to_have_count(1)
+        expect(choices.filter(has_text="平滑混凝土")).to_have_count(1)
+        for word in ("磚牆", "石膏板牆", "玻璃窗"):
+            expect(choices.filter(has_text=word)).to_have_count(0)
+        shots = Path(os.environ.get("AOSR_SHOTS") or tmp_path)
+        page.locator("#initial-materials").screenshot(path=str(shots / "initial-ceiling-menu.png"))
+        _row(page, "floor").click()
+        expect(choices.filter(has_text="木地板（墊木條鋪在混凝土上）")).to_have_count(1)
+        expect(choices.filter(has_text=floor.label)).to_have_attribute("aria-pressed", "true")
+        _pick(page, "ceiling", ceiling.label)
+        _save(page)
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        assert stored["scene"]["surface_zones_by_wall"]["ceiling"][0]["material"] == ceiling.material.model_dump(mode="json")
         _assert_quiet(watched)

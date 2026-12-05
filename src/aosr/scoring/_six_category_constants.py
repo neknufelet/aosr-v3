@@ -11,13 +11,13 @@ from numpy.typing import NDArray
 
 from aosr.scoring.gradient_objective_jax import GradientObjectiveConstants
 from aosr.scoring.stage_one_objective_jax import StageOneObjectiveConstants
-from aosr.scoring.reverberation_cost_jax import ReverberationCostSettings
+from aosr.scoring.reverberation_cost_jax import ReverberationCostSettings, ReverberationEligibility
 from aosr.scoring.timbre_jax import ResponseConstants
 from aosr.scoring.timbre_cost_jax import CostConstants, PairConstants, ShapeConstants
 
 
 # 只有非長方形房間才有內容的欄：空的時候不進評分常數指紋，長方體那一路的指紋照舊（舊帳本續跑照收）。
-PLAN_ONLY_FIELDS = ('fixed_patch_ids', 'fixed_normal', 'fixed_late_alpha')
+PLAN_ONLY_FIELDS = ('fixed_patch_ids', 'fixed_normal', 'fixed_late_alpha', 'fixed_scattering_source')
 
 
 class SixCategoryConstants(NamedTuple):
@@ -137,12 +137,19 @@ class SixCategoryConstants(NamedTuple):
     reverb_jump_scale: NDArray[np.float64]
     reverb_logarithm_base: NDArray[np.float64]
     reverb_weights: NDArray[np.float64]
+    # 殘響三條排名資格（第六步 6-24）：逐帶是不是關鍵帶、不可估帶上限、最低有效帶數，帶序同 reverb_lower_s。
+    reverb_critical_mask: NDArray[np.bool_]
+    reverb_max_unavailable_bands: NDArray[np.int64]
+    reverb_min_valid_bands: NDArray[np.int64]
     # 非長方形房間（#1403 第四刀 e2）的斜牆：第三階段照固定材質，不是設計面片；長方體三欄都是空的。
     # 路徑表與晚期幾何的面片序是 patch_ids 接 fixed_patch_ids；早期每片一個角（垂直入射，局部反應），
     # fixed_normal 是報表軸的垂直入射阻抗 (C,F_report)、fixed_late_alpha 是聯集軸的無規入射吸音率 (C,F_union)。
     fixed_patch_ids: NDArray[np.str_]
     fixed_normal: NDArray[np.complex128]
     fixed_late_alpha: NDArray[np.float64]
+    # 斜牆沒給自己的散射、照外框那一面整面一區的散射時，那一面在 patch_ids 的序（其餘 -1），與 fixed_patch_ids 同序。
+    # 搜尋與終點換上帶散射的固定材料時，跟它那一面的斜牆一起換，跟匯出方案重新繼承的一樣（逐塊審主線第三步 Astra 替-01）。
+    fixed_scattering_source: NDArray[np.int64]
 
     def path_patch_ids(self) -> tuple[str, ...]:
         """路徑表與晚期幾何的面片序：設計面片接斜牆。"""
@@ -181,6 +188,11 @@ class SixCategoryConstants(NamedTuple):
             float(self.reverb_jump_threshold), float(self.reverb_jump_scale), float(self.reverb_logarithm_base),
             self.reverb_weights
         )
+
+    def reverb_eligibility(self) -> ReverberationEligibility:
+        """重建殘響排名資格，不重新讀登記簿。"""
+        return ReverberationEligibility(self.reverb_critical_mask, int(self.reverb_max_unavailable_bands),
+                                        int(self.reverb_min_valid_bands))
 
     def timbre(self) -> CostConstants:
         """攤平的音色設定重組；每個葉子仍在指紋欄位內。"""

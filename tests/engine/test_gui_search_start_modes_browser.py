@@ -15,6 +15,7 @@ from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
 from tests.engine.test_gui_search_start_browser import _preview
 from tests.engine.test_gui_search_start_ia02_browser import _data, _settings
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_now_saves_browser import _hold_puts, _settled, _stored
 
 WORKING = (("front", "0.1", "1.2"), ("spacing", "1", "2"), ("listen", "0.9", "1.5"), ("angle", "50", "70"))
@@ -28,14 +29,14 @@ def _ear(data_dir: Path) -> float:
 
 
 def _shows(page: Page, name: str, spans: tuple[tuple[str, str, str], ...]) -> None:
-    expect(page.locator("#posture").get_by_role("button", name=name)).to_have_attribute("aria-pressed", "true")
+    expect(on_tab(page, "#posture").get_by_role("button", name=name)).to_have_attribute("aria-pressed", "true")
     for field, low, high in spans:
         expect(page.locator(f"#{field}-low")).to_have_value(low)
         expect(page.locator(f"#{field}-high")).to_have_value(high)
 
 
 def _press(page: Page, name: str) -> None:
-    page.locator("#posture").get_by_role("button", name=name).click()
+    on_tab(page, "#posture").get_by_role("button", name=name).click()
 
 
 def test_switching_back_before_the_save_returns_ends_on_the_last_pressed_mode(browser: Browser, tmp_path: Path) -> None:
@@ -49,7 +50,7 @@ def test_switching_back_before_the_save_returns_ends_on_the_last_pressed_mode(br
         with page.expect_request(lambda request: request.method == "PUT"):
             _press(page, "聆聽模式")
         for name in ("工作模式", "聆聽模式"):
-            expect(page.locator("#posture").get_by_role("button", name=name)).to_be_disabled()
+            expect(on_tab(page, "#posture").get_by_role("button", name=name)).to_be_disabled()
         page.evaluate("() => document.querySelector('#posture [data-posture=working]').click()")
         held.pop().continue_()
         _settled(page)
@@ -71,7 +72,7 @@ def test_a_range_typed_while_the_mode_saves_does_not_leave_the_others_on_the_old
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
             _press(page, "聆聽模式")
-        page.fill("#spacing-high", "3")
+        on_tab(page, "#spacing-high").fill("3")
         held.pop().continue_()
         _settled(page)
         _shows(page, "聆聽模式", LISTENING)
@@ -126,9 +127,9 @@ def test_a_mode_pressed_while_the_start_waits_does_not_split_the_run_from_its_sc
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
             _press(page, "聆聽模式")
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#start-message")).to_have_text("等右欄改的存好…")
-        expect(page.locator("#posture").get_by_role("button", name="工作模式")).to_be_disabled()  # 開跑那一段模式鈕不收
+        expect(on_tab(page, "#posture").get_by_role("button", name="工作模式")).to_be_disabled()  # 開跑那一段模式鈕不收
         page.evaluate("() => document.querySelector('#posture [data-posture=working]').click()")
         held.pop().continue_()
         expect(page.locator("#job-state")).to_contain_text("開跑中")
@@ -164,7 +165,7 @@ def test_a_shallow_room_pulls_the_front_wall_range_in_so_the_seat_still_fits(bro
     _edit(data_dir, shallow)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#source-chip")).to_contain_text("3.5 × 4 × 3 m")
+        expect(page.locator("#ss-room-size")).to_have_text("3.5 × 4 × 3 m")  # 房間尺寸寫在圖底下（老闆 12-05）
         _press(page, "聆聽模式")
         _shows(page, "聆聽模式", (("front", "0.5", "1.9"), ("listen", "1.5", "1.6")))
         expect(page.locator("#range-message")).to_have_text("")
@@ -178,8 +179,8 @@ def test_leaving_a_mode_drops_its_angle_and_ranges_follow_where_things_are_again
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         _shows(page, "工作模式", WORKING)
-        page.fill("#ear-height", "1.1")
-        page.locator("#ear-height").press("Tab")
+        on_tab(page, "#ear-height").fill("1.1")
+        on_tab(page, "#ear-height").press("Tab")
         page.wait_for_function("window.searchFacts()?.primary_m?.[2] === 1.1")
         expect(page.locator("#posture button[aria-pressed=true]")).to_have_count(0)
         for field, low, high in (("front", "0.5", "1.5"), ("spacing", "0.7", "1.7"), ("listen", "1.7", "2.7"), ("angle", "", "")):
@@ -195,7 +196,7 @@ def test_a_scheme_without_a_speaker_type_keeps_the_representative_cabinet_inside
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#cabinet-width")).not_to_have_value("")
-        page.fill("#spacing-high", "4")
+        on_tab(page, "#spacing-high").fill("4")
         expect(page.locator("#spacing-high")).to_have_attribute("aria-invalid", "true")
         expect(page.locator("#range-message")).to_have_text("兩支喇叭超出側牆")
         _clean(page, watched.page_errors + watched.console_errors)
@@ -232,7 +233,7 @@ def test_a_mode_still_saving_on_one_room_does_not_press_a_button_on_another(brow
         page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", other)
         page.wait_for_function("name => window.searchSchemeName() === name", arg=other)
         _shows(page, "工作模式", WORKING)
-        expect(page.locator("#posture").get_by_role("button", name="工作模式")).to_be_disabled()  # 甲還在存：一次只收一下
+        expect(on_tab(page, "#posture").get_by_role("button", name="工作模式")).to_be_disabled()  # 甲還在存：一次只收一下
         page.evaluate("() => document.querySelector('#posture [data-posture=working]').click()")
         held.pop().continue_()
         _settled(page)
@@ -248,13 +249,13 @@ def test_coming_back_into_a_mode_by_ear_height_keeps_the_ranges_typed_by_hand(br
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         _shows(page, "工作模式", WORKING)
-        page.fill("#spacing-high", "1.8")
+        on_tab(page, "#spacing-high").fill("1.8")
         for ear in ("1.1", "1.2"):
-            page.fill("#ear-height", ear)
-            page.locator("#ear-height").press("Tab")
+            on_tab(page, "#ear-height").fill(ear)
+            on_tab(page, "#ear-height").press("Tab")
             page.wait_for_function(f"window.searchFacts()?.primary_m?.[2] === {ear}")
             _settled(page)
-        expect(page.locator("#posture").get_by_role("button", name="工作模式")).to_have_attribute("aria-pressed", "true")
+        expect(on_tab(page, "#posture").get_by_role("button", name="工作模式")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#spacing-high")).to_have_value("1.8")
         expect(page.locator("#angle-low")).to_have_value("50")  # 夾角沒手改過：回到模式就帶回模式的（三審中）
         expect(page.locator("#angle-high")).to_have_value("70")
@@ -278,7 +279,7 @@ def test_a_mode_saved_while_a_read_was_on_the_way_still_brings_its_ranges(browse
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         _shows(page, "工作模式", WORKING)
-        page.fill("#spacing-high", "1.8")
+        on_tab(page, "#spacing-high").fill("1.8")
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
             _press(page, "聆聽模式")
@@ -319,8 +320,8 @@ def test_the_back_wall_check_uses_the_stored_front_distance_not_the_rounded_one(
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#now-front")).to_have_value("1.01")
-        page.fill("#now-listen", "5")
-        page.locator("#now-listen").press("Tab")
+        on_tab(page, "#now-listen").fill("5")
+        on_tab(page, "#now-listen").press("Tab")
         expect(page.locator("#now-listen")).not_to_have_attribute("aria-invalid", "true")
         page.wait_for_function("Math.abs(window.searchFacts()?.now?.listening_distance_m - 5) < 1e-6")
         _settled(page)
@@ -329,7 +330,7 @@ def test_the_back_wall_check_uses_the_stored_front_distance_not_the_rounded_one(
 
 def _preview_layout(page: Page) -> Record:
     _preview(page)
-    expect(page.locator("#preview-block")).to_be_visible()
+    expect(on_tab(page, "#preview-block")).to_be_visible()
     return cast(Record, cast(Record, json.loads(cast(str, page.locator("#preview-json").text_content())))["layout"])
 
 
@@ -380,8 +381,8 @@ def test_an_older_read_that_lands_after_a_newer_one_is_dropped(browser: Browser,
         route, response = reads.pop()
         route.fulfill(response=response)
         page.wait_for_timeout(300)
-        expect(page.locator("#form-block")).to_be_visible()
-        page.fill("#spacing-high", "1.8")
+        expect(on_tab(page, "#form-block")).to_be_visible()
+        on_tab(page, "#spacing-high").fill("1.8")
         put.fulfill(response=stored)
         _settled(page)
         _shows(page, "聆聽模式", LISTENING)
@@ -405,11 +406,11 @@ def test_a_seat_that_could_not_be_saved_stops_the_check_from_sending_unsaved_num
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#now-front")).to_have_value("1")
-        page.fill("#now-listen", "5")
-        page.locator("#now-listen").press("Tab")
+        on_tab(page, "#now-listen").fill("5")
+        on_tab(page, "#now-listen").press("Tab")
         expect(page.locator("#now-listen")).to_have_attribute("aria-invalid", "true")
-        page.fill("#ear-height", "1.05")
-        page.locator("#ear-height").press("Tab")
+        on_tab(page, "#ear-height").fill("1.05")
+        on_tab(page, "#ear-height").press("Tab")
         _settled(page)
         _preview(page)
         expect(page.locator("#form-message")).to_contain_text("還沒存")
@@ -436,18 +437,18 @@ def test_a_mode_press_that_failed_to_save_does_not_come_back_later(browser: Brow
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         _shows(page, "工作模式", WORKING)
-        page.fill("#ear-height", "1.1")
-        page.locator("#ear-height").press("Tab")
+        on_tab(page, "#ear-height").fill("1.1")
+        on_tab(page, "#ear-height").press("Tab")
         page.wait_for_function("window.searchFacts()?.primary_m?.[2] === 1.1")
         _settled(page)
         page.route(lambda path: path.endswith(f"/api/schemes/{NAME}"), fail_once)
         _press(page, "工作模式")
         _settled(page)
         assert failed
-        expect(page.locator("#posture").get_by_role("button", name="工作模式")).to_be_enabled()
-        page.fill("#spacing-high", "1.8")
-        page.fill("#ear-height", "1.2")
-        page.locator("#ear-height").press("Tab")
+        expect(on_tab(page, "#posture").get_by_role("button", name="工作模式")).to_be_enabled()
+        on_tab(page, "#spacing-high").fill("1.8")
+        on_tab(page, "#ear-height").fill("1.2")
+        on_tab(page, "#ear-height").press("Tab")
         page.wait_for_function("window.searchFacts()?.posture === 'working'")
         _settled(page)
         expect(page.locator("#spacing-high")).to_have_value("1.8")
@@ -468,7 +469,7 @@ def test_coming_back_to_a_room_after_its_mode_saved_elsewhere_keeps_what_is_type
         _settled(page)
         _shows(page, "聆聽模式", LISTENING)
         _preview(page)
-        expect(page.locator("#preview-block")).to_be_visible()
+        expect(on_tab(page, "#preview-block")).to_be_visible()
         listening = cast(Record, json.loads(cast(str, page.locator("#preview-json").text_content())))
         _press(page, "工作模式")
         _settled(page)
@@ -488,9 +489,9 @@ def test_coming_back_to_a_room_after_its_mode_saved_elsewhere_keeps_what_is_type
         page.wait_for_function("name => window.searchSchemeName() === name", arg=NAME)
         expect(page.locator("#previous-message")).to_contain_text("同一份方案")
         _shows(page, "聆聽模式", LISTENING)
-        page.fill("#spacing-high", "2.8")
-        page.fill("#now-spacing", "1.3")
-        page.locator("#now-spacing").press("Tab")
+        on_tab(page, "#spacing-high").fill("2.8")
+        on_tab(page, "#now-spacing").fill("1.3")
+        on_tab(page, "#now-spacing").press("Tab")
         page.wait_for_function("Math.abs(window.searchFacts()?.now?.spacing_m - 1.3) < 1e-6")
         _settled(page)
         expect(page.locator("#spacing-high")).to_have_value("2.8")
@@ -521,7 +522,7 @@ def test_a_start_waiting_for_a_mode_save_is_dropped_when_another_room_is_read(br
         held = _hold_puts(page, NAME)
         with page.expect_request(lambda request: request.method == "PUT"):
             _press(page, "聆聽模式")
-        page.click("#start")
+        on_tab(page, "#start").click()
         expect(page.locator("#start-message")).to_have_text("等右欄改的存好…")
         page.route(f"**/api/search-jobs/schemes/{other}", hold_first)
         page.evaluate("name => { document.getElementById('scheme-pick').value = name; document.getElementById('load-scheme').click(); }", other)
@@ -568,7 +569,7 @@ def test_an_old_read_left_hanging_does_not_hold_the_buttons_once_the_newest_read
         page.evaluate("() => document.getElementById('load-scheme').click()")
         _settled(page)
         _shows(page, "聆聽模式", LISTENING)
-        expect(page.locator("#posture").get_by_role("button", name="工作模式")).to_be_enabled()
+        expect(on_tab(page, "#posture").get_by_role("button", name="工作模式")).to_be_enabled()
         route, response = late.pop()
         route.fulfill(response=response)  # 舊的最後才回來：丟掉，畫面不動
         page.wait_for_timeout(300)
@@ -589,7 +590,7 @@ def test_a_cloud_edit_made_while_the_page_rereads_the_room_is_still_saved(browse
 
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        page.click("#cloud-on")
+        on_tab(page, "#cloud-on").click()
         _settled(page)
         seen: list[str] = []
 
@@ -601,11 +602,11 @@ def test_a_cloud_edit_made_while_the_page_rereads_the_room_is_still_saved(browse
                 route.continue_()
 
         page.route(f"**/api/search-jobs/schemes/{NAME}", hold_first)
-        page.fill("#cloud-thick", "8")
-        page.locator("#cloud-thick").dispatch_event("change")
+        on_tab(page, "#cloud-thick").fill("8")
+        on_tab(page, "#cloud-thick").dispatch_event("change")
         _wait_for(page, cast(list[object], reads))  # 厚度存好了，重讀方案扣在路上
-        page.fill("#cloud-gap", "25")
-        page.locator("#cloud-gap").dispatch_event("change")
+        on_tab(page, "#cloud-gap").fill("25")
+        on_tab(page, "#cloud-gap").dispatch_event("change")
         reads.pop().continue_()
         _settled(page)
         placement = cast(Record, cloud()["placement"])

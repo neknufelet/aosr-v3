@@ -64,8 +64,8 @@ td[data-verdict="within_range"]{color:var(--good)}
 #zone-improvement th, #zone-improvement td { white-space: nowrap; }
 #next-materials{margin-left:1.5rem}
 #zone-rows .zone-material-detail div { white-space: pre-line; }
-/* 04 結果（#1342 設計稿 IA04）：整頁一欄、分區只靠細線。總覽一行、一句結論、左 3D 右五格數字＋原牆那一格；
-   底下「聲學數據」分頁（右邊一直是 N 處可能不準）、最下面施工表、再下面「第三層 全部明細」與這一份的來歷。
+/* 04 結果（#1342 設計稿 IA04；#1693 改左圖右欄）：桌機左邊大 3D、底下「聲學數據」分頁；右邊固定 380 px 一欄：
+   總覽一行、一句結論、五格數字直排＋原牆那一格、N 處可能不準；窄螢幕右欄搬到最上面。最下面施工表與全部明細。
    數字格只是資訊（沒框）；可以按的白框；原牆那一格還沒有東西時是虛線。 */
 .app-cols.rs-page{grid-template-columns:minmax(0,1fr)}
 .rs-page>.app-center{padding:0}
@@ -73,17 +73,20 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-standing{margin:0;padding:10px 32px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .rs-standing p{margin:0}
 .rs-page #content>section{margin:0;overflow:visible}
-.rs-page #content>.rs-first{padding:22px 32px 18px;border-bottom:1px solid var(--line)}
+.rs-page #content .rs-first{padding:18px 20px;border-bottom:0}
 .rs-overview{margin:0 0 14px;color:var(--faint);font-size:15px;display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
-.rs-overview b{color:var(--ink);font-size:16px;font-weight:600}
-.rs-overview #result-overview{font-variant-numeric:tabular-nums}
+/* 右欄方格分頁：跟 01 右欄同一種 .seg 方格（格子之間一條細線、每格 20%、一排五格），選中的白底切角 */
+.rs-seg-tabs{margin-bottom:14px}
+.app .rs-seg-tabs .seg{display:flex;flex-wrap:wrap;width:100%}
+.app .rs-seg-tabs .seg>button{flex:0 0 20%;box-sizing:border-box;padding:6px 0;text-align:center}
+.app .rs-seg-tabs .seg>button[aria-selected=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch));color:var(--bg);font-weight:500}
+.rs-overview #result-overview{font-variant-numeric:tabular-nums;overflow-wrap:anywhere;min-width:0}
 .rs-go{margin-left:auto;display:flex;gap:18px;font-size:13px}
 .rs-go a{color:var(--fix)}
 .rs-headrow{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap;margin-bottom:16px}
 #result-headline{font-size:24px;font-weight:600;margin:0;line-height:1.35}
 .app .rs-link-quiet{box-shadow:none !important;background:none;border:0;color:var(--soft);font:inherit;font-size:14px;padding:0;cursor:pointer}
 .app .rs-link-quiet:hover{color:var(--ink)}
-.rs-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:28px;align-items:start}
 .rs-roomcol{min-width:0}
 .rs-room{display:block;width:100%;max-width:620px;height:auto;cursor:grab;touch-action:none}
 .rs-room .rs-edge{stroke:var(--faint);stroke-width:1}
@@ -108,12 +111,7 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-baseline[data-state="done"] p{color:var(--faint)}
 .rs-baseline{display:flex;flex-direction:column;gap:12px;align-items:flex-start}
 .rs-baseline p{margin:0;color:var(--soft)}
-.rs-page #content>.rs-data{padding:0;border-bottom:1px solid var(--line)}
-.rs-tabs{display:flex;align-items:stretch;border-bottom:1px solid var(--line);flex-wrap:wrap}
-.rs-tabs b{padding:12px 32px;font-size:17px;font-weight:600;border-right:1px solid var(--line);display:flex;align-items:center}
-.app .rs-tabs button{background:none;border:0;border-right:1px solid var(--line);border-radius:0;color:var(--soft);font:inherit;font-size:16px;padding:12px 28px;cursor:pointer}
-.app .rs-tabs button:hover{color:var(--ink);background:var(--ctl);box-shadow:none}
-.app .rs-tabs button[aria-selected="true"]{background:var(--ctl);color:var(--ink)}
+.rs-page #content .rs-data{padding:0;border-bottom:0}
 .rs-tabbody{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(260px,1fr);gap:32px;padding:20px 32px 24px}
 .rs-pane{min-width:0}
 .rs-pane .rs-chart{margin:4px 0 8px}
@@ -125,8 +123,6 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-unsure li{display:flex;gap:10px;align-items:center}
 .app .rs-why{box-shadow:none !important;background:none;border:0;color:var(--ink);font:inherit;font-size:15px;text-align:left;padding:0;cursor:pointer}
 .app .rs-why:hover{text-decoration:underline;text-underline-offset:3px}
-.rs-unsure.rs-flash{animation:rs-flash 1.2s ease-out}
-@keyframes rs-flash{0%{background:var(--ctl)}100%{background:transparent}}
 .app .rs-deeper{box-shadow:none !important;background:none;border:0;color:var(--fix);font:inherit;font-size:13px;padding:0;margin-right:18px;cursor:pointer}
 .app .rs-deeper:hover{color:var(--ink)}
 .rs-big{display:flex;gap:6px 22px;align-items:baseline;flex-wrap:wrap;margin:0 0 8px}
@@ -153,28 +149,43 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-picked h3{font-size:20px;margin:2px 0 10px}
 .rs-picked dl{display:grid;grid-template-columns:5.5em 1fr;gap:6px 10px;margin:0}
 .rs-picked dt{color:var(--faint)}.rs-picked dd{margin:0}
-.rs-page #content>.rs-build{padding:22px 32px 26px;border-bottom:1px solid var(--line)}
+.rs-page #content .rs-build{padding:22px 32px 26px;border-bottom:1px solid var(--line)}
+.rs-page #content .rs-left .rs-build{padding:4px 0 12px;border-bottom:0}   /* 「施工」分頁：表在大圖底下，用左欄自己的內距 */
 .rs-build-head{display:flex;gap:14px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
 .rs-build-head h2{font-size:18px;margin:0}
 .rs-build-head .rs-cap{margin:0}
 .rs-build-head #build-more{margin-left:auto}
+#build-list{overflow-x:auto}   /* 施工表搬進左欄：手機上太寬只捲這張表，不撐寬整頁 */
 #build-list table{width:100%;border-collapse:collapse}
 #build-list th{background:none;color:var(--faint);font-weight:400;font-size:13px;text-align:left;padding:8px 12px;border-bottom:1px solid var(--line-strong)}
-#build-list td{padding:10px 12px;border-bottom:1px solid var(--line)}
+#build-list td{padding:10px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 #build-list td:first-child,#build-list th:first-child{text-align:right;white-space:nowrap;width:7em}
 #build-list td:last-child,#build-list th:last-child{text-align:right;white-space:nowrap}
-.rs-all{margin:0;padding:14px 32px;border-bottom:1px solid var(--line)}
-.app .rs-all .rs-deeper{font-size:14px}
+.rs-foot{display:flex;justify-content:space-between;align-items:center;margin:18px 0 0;padding-top:12px;border-top:1px solid var(--line);font-size:13px}
 #result-more{padding:8px 32px 18px;border-bottom:1px solid var(--line)}
 .rs-more-head{margin:0 0 .4rem}
 .app .rs-link{box-shadow:none !important;background:none;border:0;color:var(--fix);text-decoration:underline;text-underline-offset:3px;padding:0;cursor:pointer}
 .rs-origin{padding:14px 32px 28px;color:var(--faint);font-size:13px}
 .rs-origin h1{font-size:13px;font-weight:600;margin:0 0 4px;color:var(--soft)}
 .rs-origin p{margin:2px 0}
-@media (max-width:1000px){.rs-top,.rs-tabbody,.rs-split{grid-template-columns:1fr}}
+@media (max-width:1000px){.rs-tabbody,.rs-split{grid-template-columns:1fr}}
 @media (max-width:640px){.rs-figures{grid-template-columns:1fr}.rs-figures>:nth-child(odd){border-right:0}
-  .rs-first,.rs-build,.rs-all,#result-more,.rs-origin,.rs-tabbody{padding-left:16px;padding-right:16px}.rs-tabs b{padding:12px 16px}}
+  .rs-first,.rs-build,#result-more,.rs-origin,.rs-tabbody{padding-left:16px;padding-right:16px}}
 /* 第一層的圖不另外框一塊深底（設計稿：圖直接畫在面板上）。 */
 .app .rs-first svg,.app .rs-data svg,.app .rs-first canvas,.app .rs-data canvas{background:none;border:0}
 /* 「明細」捲過去的那幾節：停在頂列下面，不被黏著的頂列蓋住標題。 */
 #result-more section,#result-more details{scroll-margin-top:calc(var(--top) + 12px)}
+.rs-cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;border-bottom:1px solid var(--line)}
+.rs-left{min-width:0;padding:18px 28px 12px}
+.rs-left .rs-room{max-width:none;height:auto;max-height:max(320px,calc(100vh - 22rem))}
+.rs-cols>.rs-first{border-left:1px solid var(--line);padding:18px 20px;min-width:0;border-bottom:0}
+.rs-cols .rs-figures{grid-template-columns:1fr}
+.rs-cols .rs-figures>:nth-child(odd){border-right:0}
+/* 原牆那一格永遠是最後一個子元素（藏起來時也是），所以線畫在格子上緣，藏起來的那格就不會留一條雙線 */
+.rs-cols .rs-figures>*{border-bottom:0}
+.rs-cols .rs-figures>*+*{border-top:1px solid var(--line-strong)}
+.rs-cols #result-headline{font-size:18px}
+.rs-cols .rs-tabbody{grid-template-columns:minmax(0,1fr);padding:16px 0 20px}
+.rs-cols .rs-unsure{margin-top:16px}
+.app .rs-cols section{margin:0}
+@media (max-width:1000px){.rs-cols{grid-template-columns:1fr}.rs-page #content .rs-cols>.rs-first{order:-1;border-left:0;border-bottom:1px solid var(--line)}}

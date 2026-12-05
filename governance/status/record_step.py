@@ -6,14 +6,18 @@
         --out-dir governance/receipts/steps -- uv run python -m governance.checks.<x> --scan-root .
 
 **它不是裁判，是抄寫員。** 子程序回幾就回幾：0 就 0、1 就 1、2 就 2；被訊號殺掉就照 shell
-的慣例回 128 加訊號號碼——沒有任何一條路會把非零翻成零。理由在決策紙
+的慣例回 128 加訊號號碼——沒有任何一條路會把非零翻成零。唯一的例外是雲端快到 job 上限、這一層先把子程序收掉
+（``governance/status/job_deadline.py``）：那一步沒跑完，回 2、不寫片段。理由在決策紙
 `docs/decisions/cloud-run-authority-and-receipts.md`：收據要寫得出「每支檢查的離開碼
 與報告行」，而 GitHub 只記每一步是綠是紅，0／1／2 那三種結局（乾淨／違規／工具自壞）在
 GitHub 的紀錄裡分不開。這一層只補那個細節；紅綠的權威仍是 GitHub 記的那一步結論，
 `build_receipt` 會拿兩邊交叉比對，片段說 0 而 GitHub 說紅（或反過來）都會被寫進收據。
 
-**子程序的輸出原樣轉出去。** 它 stdout 印什麼、stderr 印什麼，這裡一個位元組都不改地寫回
-同一條線上，CI 的 log 看起來跟沒包一樣；片段裡另存去掉終端機控制碼之後的最後幾行，
+**子程序的輸出原樣轉出去，而且邊跑邊轉。** 它 stdout 印什麼、stderr 印什麼，這裡一個位元組都不改地寫回
+同一條線上，CI 的 log 看起來跟沒包一樣。邊跑邊轉、不等它結束才一次倒出來：一步卡住被 job 的上限砍掉時，
+先前收著的輸出原本會跟著行程一起消失（#1663 那一跑 shard-a 的考卷卡了 27 分鐘，log 上一個字都沒有，
+連卡在哪一題都不知道）；現在印過的都已經在 log 上，包括 pytest 在一題跑太久時印的各執行緒堆疊
+（pyproject.toml 的 faulthandler_timeout）。片段裡另存去掉終端機控制碼之後的最後幾行，
 還有那一行 `scan_root=… files=… hits=…` 的判決收據（在**整段** stdout 裡從後往前找，
 找不到才記 null，不編一行——只看最後幾行的話，輸出長一點那一格就變成 null，
 而 null 的意思是「這一步本來就不印那一行」，兩件事會混在一起）。
@@ -33,13 +37,16 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import IO, BinaryIO
 
 from governance.exit_codes import TOOL_BROKEN, ToolBroken, note
+from governance.status.job_deadline import DRAIN_AFTER_STOP_S, Watch, stop_at
 
 # 判決收據那一行的形狀（governance/exit_codes.py 的 report() 印的）。
 REPORT_RE = re.compile(r"^scan_root=.* files=\d+ hits=\d+$")
@@ -47,6 +54,8 @@ REPORT_RE = re.compile(r"^scan_root=.* files=\d+ hits=\d+$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # 被訊號殺掉時回的離開碼：shell 的慣例是 128 加訊號號碼。
 SIGNAL_EXIT_BASE = 128
+# 邊跑邊轉時一次最多讀多少位元組（只影響轉發的顆粒，不影響內容）。
+PUMP_CHUNK = 65536
 FRAGMENT_SCHEMA = 2
 
 
@@ -129,22 +138,81 @@ def exit_code_of(returncode: int) -> tuple[int, int | None]:
     return returncode, None
 
 
-def run_child(child: Sequence[str], name: str, tail_lines: int, output: str | None = None) -> Fragment:
+def pump(source: IO[bytes], sink: BinaryIO, kept: list[bytes], broken: list[OSError]) -> None:
+    """讀到一段就原樣寫到 ``sink``、馬上沖出去，同時留一份；讀到檔尾（子程序關掉那一條）才回。
+
+    寫不出去（例如 log 那一頭先關了）就記進 ``broken``、不再轉，但照樣讀完：不讀的話子程序寫滿管線會卡住，
+    這一層等不到它結束。轉不完整的那一步由呼叫端判成「記不下來」（離開碼 2），不寫一片看起來完整的片段。
+    """
+    while chunk := os.read(source.fileno(), PUMP_CHUNK):
+        kept.append(chunk)
+        if broken:
+            continue
+        try:
+            sink.write(chunk)
+            sink.flush()
+        except OSError as exc:
+            broken.append(exc)
+
+
+def drain(thread: threading.Thread, watch: Watch | None) -> None:
+    """等轉發輸出的緒讀完。收手之後還有行程佔著管線（強制收掉也收不到的）就最多再等一下，不讓這一步卡到 job 上限。"""
+    while thread.is_alive():
+        thread.join(1.0)
+        if watch is not None and watch.stopped_for(DRAIN_AFTER_STOP_S + watch.grace):
+            return
+
+
+def run_child(child: Sequence[str], name: str, tail_lines: int, output: str | None = None,
+              environ: Mapping[str, str] | None = None) -> Fragment:
     """跑子程序、把輸出原樣轉出去、量出片段。子程序叫不動就 ToolBroken。"""
+    environ = os.environ if environ is None else environ
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     clock = time.monotonic()
+    on_actions = environ.get("GITHUB_ACTIONS") == "true"
     try:
-        proc = subprocess.run([*child], capture_output=True)
+        proc = subprocess.Popen([*child], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except FileNotFoundError as exc:
         raise ToolBroken(f"這一步的子程序叫不動：{child[0]}（{exc}）") from exc
+    assert proc.stdout is not None and proc.stderr is not None
+    # 原樣轉發：這是子程序說的話，不是這支程式的紀錄（見檔頭）。兩條各一個緒，讀到就轉、同時留一份量片段。
+    # 一條轉不出去不牽連另一條（各記各的），任一條壞了整步就記不下來。緒設成背景緒：這一層被中斷時
+    # 孫行程可能還佔著管線，不讓讀管線的緒拖住這一層結束。
+    kept: dict[str, list[bytes]] = {"stdout": [], "stderr": []}
+    broken: dict[str, list[OSError]] = {"stdout": [], "stderr": []}
+    pumps = [threading.Thread(target=pump, args=(proc.stdout, sys.stdout.buffer, kept["stdout"], broken["stdout"]), daemon=True),
+             threading.Thread(target=pump, args=(proc.stderr, sys.stderr.buffer, kept["stderr"], broken["stderr"]), daemon=True)]
+    for thread in pumps:
+        thread.start()
+    # 雲端上另起一支看守緒：定時印記憶體那一行，快到 job 上限時先收掉這一步（見 job_deadline）。
+    watch = None
+    if on_actions:
+        deadline, why = stop_at(environ)
+        note(f"這一步的收手時刻：{'沒有' if deadline is None else time.strftime('%H:%M:%S', time.gmtime(deadline)) + ' UTC'}（{why}）")
+        watch = Watch(proc.pid, deadline, note)
+        watch.start()
+    try:
+        returncode = proc.wait()
+        for thread in pumps:
+            drain(thread, watch)
+    except BaseException:
+        # 這一層自己被中斷（例如 Ctrl-C）：子程序跟著收掉，不留一支沒人等的行程。
+        proc.kill()
+        raise
+    finally:
+        if watch is not None:
+            watch.finish()
+        proc.stdout.close()
+        proc.stderr.close()
+    if watch is not None and watch.stopped:
+        raise ToolBroken(f"快到 job 上限，這一步被先收掉了（子程序離開碼 {returncode}），沒跑完，片段不算數")
+    if broken["stdout"] or broken["stderr"]:
+        errors = "；".join(f"{stream}：{errs[0]}" for stream, errs in broken.items() if errs)
+        raise ToolBroken(f"子程序的輸出沒有完整轉到 log（{errors}），子程序離開碼 {returncode}，這一步的片段不算數")
     seconds = round(time.monotonic() - clock, 3)
-    # 原樣轉發：這是子程序說的話，不是這支程式的紀錄（見檔頭）。
-    sys.stdout.buffer.write(proc.stdout)
-    sys.stdout.flush()
-    sys.stderr.buffer.write(proc.stderr)
-    sys.stderr.flush()
-    exit_code, signal = exit_code_of(proc.returncode)
-    stdout_tail = clean_tail(proc.stdout, tail_lines)
+    stdout, stderr = b"".join(kept["stdout"]), b"".join(kept["stderr"])
+    exit_code, signal = exit_code_of(returncode)
+    stdout_tail = clean_tail(stdout, tail_lines)
     return Fragment(
         schema=FRAGMENT_SCHEMA,
         name=name,
@@ -157,9 +225,9 @@ def run_child(child: Sequence[str], name: str, tail_lines: int, output: str | No
         seconds=seconds,
         exit_code=exit_code,
         signal=signal,
-        report=find_report(clean_lines(proc.stdout)),
+        report=find_report(clean_lines(stdout)),
         stdout_tail=stdout_tail,
-        stderr_tail=clean_tail(proc.stderr, tail_lines),
+        stderr_tail=clean_tail(stderr, tail_lines),
     )
 
 

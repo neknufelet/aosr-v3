@@ -16,6 +16,7 @@ import pytest
 
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._scheme_cache import shared_json
 from tests.engine.test_six_category_jax import _tolerances
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
@@ -29,8 +30,9 @@ def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
         env = forward_cpu_pins(child_process_env(threads=1))
         configure_jax(platforms='cpu', enable_x64=True, env=env)
         env['PYTHONPATH'] = str(Path(__file__).resolve().parents[2])
-        run = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_plan_probe', str(output)],
-            cwd=directory, env=env, capture_output=True, text=True, timeout=1800)
+        with heavy_probe_slot():
+            run = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_plan_probe', str(output)],
+                cwd=directory, env=env, capture_output=True, text=True, timeout=1800)
         assert run.returncode == 0, run.stdout+run.stderr
         return output.read_text()
     return cast(dict[str, object], json.loads(shared_json(tmp_path_factory, worker_id, 'six-category-plan-measure', produce)))
@@ -53,7 +55,8 @@ def test_each_category_and_total_match_the_plan_numpy_pipeline(measured: dict[st
     assert abs(float(cast(float, record['product_total']))-float(cast(float, record['reference_total']))) <= np.dot(
         np.asarray(record['weights']), tolerances)
     assert record['flags'] == [True]*6
-    assert record['reflection_orders'] == [4, 4]
+    # 窗內路徑的最高階跟著產品窗走：15 ms 時 [4, 4]，#1468 起 20 ms 是 [5, 5]。
+    assert record['reflection_orders'] == [5, 5]
     assert record['reflection_coverage'] == [True, True]
 
 
@@ -92,17 +95,23 @@ def test_cut_corner_without_its_own_material_is_refused(measured: dict[str, obje
 
 
 def test_box_fingerprint_ignores_the_empty_slanted_wall_fields() -> None:
-    """抓：長方體的評分常數指紋因為加了斜牆三欄就變（舊帳本續跑會被拒）；有斜牆時三欄要進指紋。"""
-    from aosr.gradient.material_gradient_ledger import objective_fingerprint
+    """抓：長方體的評分常數指紋因為加了斜牆幾欄就變（舊帳本續跑會被拒）；有斜牆時材質那三欄要進指紋，繼承散射那一欄不進。"""
+    from aosr.gradient.material_gradient_ledger import FINGERPRINT_SKIPPED_FIELDS, objective_fingerprint
     from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
 
     values = {name: np.asarray(0.) for name in SixCategoryConstants._fields}
     box = SixCategoryConstants(**values)._replace(fixed_patch_ids=np.zeros(0, dtype=np.str_),
-        fixed_normal=np.zeros((0, 3), dtype=np.complex128), fixed_late_alpha=np.zeros((0, 4)))
+        fixed_normal=np.zeros((0, 3), dtype=np.complex128), fixed_late_alpha=np.zeros((0, 4)),
+        fixed_scattering_source=np.zeros(0, dtype=np.int64))
     # 空欄的形狀不同（頻點數不同）也不進指紋：空的那三欄整欄不餵。
     reshaped = box._replace(fixed_normal=np.zeros((0, 5), dtype=np.complex128), fixed_late_alpha=np.zeros((0, 7)))
     assert objective_fingerprint(box) == objective_fingerprint(reshaped)
     plan = box._replace(fixed_patch_ids=np.asarray(['back_left']), fixed_normal=np.full((1, 3), 1300.+0j),
-                        fixed_late_alpha=np.full((1, 4), .2))
+                        fixed_late_alpha=np.full((1, 4), .2), fixed_scattering_source=np.asarray([4]))
     for name in PLAN_ONLY_FIELDS:
+        if name in FINGERPRINT_SKIPPED_FIELDS:
+            continue
         assert objective_fingerprint(plan) != objective_fingerprint(plan._replace(**{name: box._asdict()[name]})), name
+    # 斜牆照哪一面繼承散射不進指紋（審查 M1）：沒有帶散射材料的切角房，舊帳本照收；帶了由 scattering_digests 擋。
+    assert FINGERPRINT_SKIPPED_FIELDS == ("fixed_scattering_source",)
+    assert objective_fingerprint(plan) == objective_fingerprint(plan._replace(fixed_scattering_source=np.asarray([-1])))

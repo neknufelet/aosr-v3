@@ -115,7 +115,7 @@ def test_shrinking_so_far_a_zone_gets_too_narrow_still_saves_and_leaves_the_fix_
         assert saved["scene"]["room_m"]["Ly"] == 2.2
         Scheme.model_validate(saved)
         # 老闆說「地板也沒辦法調整」：縮完照樣換得了地板的初始材質、存得進去。
-        floor = page.locator('#initial-materials .initial-row[data-group="floor"]')
+        floor = in_step(page, '#initial-materials .initial-row[data-group="floor"]')
         floor.click()
         page.locator("#initial-materials .initial-pick button").filter(has_text="混凝土地板").click()
         expect(floor).to_contain_text("混凝土地板")
@@ -191,7 +191,13 @@ def _returned(page: Page, name: str = SAMPLE) -> None:
 
 
 def test_return_from_gradient_opens_saved_input(tmp_path: Path, browser: Browser) -> None:
-    _files(tmp_path)
+    _, design = _files(tmp_path)
+    # 範例設計把幾區交給搜尋，範例方案那幾區卻還是貼在原牆上的構造，引擎建起跑配置時拒收（不能再貼一層）。逐塊審主線第五步
+    # agy 5B-05 起左右對稱開著時開跑計畫照實拒（修前默默拆掉綁定、開到搜尋頁）。這一題要的是從搜尋頁回輸入頁那條路，
+    # 不核綁定：對稱關掉（範例本身的不一致轉中低風險那一串）。
+    settings = json.loads(design.read_text(encoding="utf-8"))
+    settings["left_right_symmetry"] = "off"
+    design.write_text(json.dumps(settings), encoding="utf-8")
     with _serve_gradient(tmp_path, FakeLauncher()) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)

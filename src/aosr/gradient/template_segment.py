@@ -26,7 +26,7 @@ from aosr.gradient.template_ledger import (
     truncate_template_rows,
 )
 from aosr.gradient.template_rounds import (
-    TEMPLATE_STOP_MAX_EVALUATIONS, TEMPLATE_STOP_MAX_ROUNDS, TEMPLATE_STOP_MAX_SECONDS, TEMPLATE_STOP_REASONS,
+    TEMPLATE_STOP_MAX_EVALUATIONS, TEMPLATE_STOP_MAX_ROUNDS, TEMPLATE_STOP_MAX_SECONDS, TEMPLATE_STOP_NO_ALTERNATIVES, TEMPLATE_STOP_REASONS,
     Surfaces, TemplateContext, TemplatePoint, TemplateRoundResult, TemplateStopReason, designs_for_surfaces,
     next_round_bound, surfaces_of, template_round,
 )
@@ -115,6 +115,10 @@ def _stop(result: TemplateRoundResult, round_index: int, total: int, seconds: fl
         return TEMPLATE_STOP_MAX_SECONDS, None
     bound = next_round_bound(surfaces_of(result.point.designs), context.settings, context.fixed_surfaces, context.allowed,
                              context.max_depths, context.ties)
+    if bound == 0:
+        # 接受了候選、新配置沒有可換的目標（逐塊審主線第三步 agy 高 N1）：整段停在這裡，不記下一輪最壞值
+        # （決定列的下一輪最壞值至少 1；修前交回 0，剛接受更好的解整場就拋例外失敗）。
+        return TEMPLATE_STOP_NO_ALTERNATIVES, None
     if total + bound > limits.max_evaluations:
         return TEMPLATE_STOP_MAX_EVALUATIONS, bound
     return None, bound

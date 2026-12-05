@@ -292,6 +292,7 @@ def test_start_snapshots_inputs_and_launches_the_cli_through_the_wrapper(tmp_pat
     assert command[command.index("--root") + 1] == str(job_dir / "root")
     assert command[command.index("--purpose") + 1] == _scheme().purpose
     assert command[command.index("--engine-commit") + 1] == "c" * 40
+    assert "--compute-check" in command  # 網頁開的每一跑都照規定表比對（老闆 12-04）
     assert command[-2:] == ["--max-steps", "5"]
     assert env["OMP_NUM_THREADS"] == env["MKL_NUM_THREADS"] == env["OPENBLAS_NUM_THREADS"] == "1"
     assert (cwd / "pyproject.toml").is_file()
@@ -368,7 +369,25 @@ def test_one_job_at_a_time_on_the_whole_machine(tmp_path: Path) -> None:
     assert jobs.preview(NAME, GradientRequest())["busy"] == first["job_id"]
 
 
-def test_stop_marker_then_resume_then_endpoint_then_done(tmp_path: Path) -> None:
+def _endpoint_clearing_stale_phase(jobs: GradientJobs, launcher: FakeLauncher, folder: Path, job_id: str,
+                                   monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    """#1384 審查：上一跑留下的段落檔，按跑終點就清掉，而且在開新行程之前（新行程還沒起來前不准顯示舊段落）。"""
+    stale = folder_files.EndpointPhase(phase="six_category", started_at="2026-11-29T18:11:57+08:00")
+    (folder / folder_files.ENDPOINT_PHASE_FILE).write_text(stale.model_dump_json(), encoding="utf-8")
+    stale_at_launch: list[bool] = []
+    launch = launcher.launch
+
+    def launching(unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
+        stale_at_launch.append((folder / folder_files.ENDPOINT_PHASE_FILE).exists())
+        launch(unit, argv, env=env, cwd=cwd)
+    monkeypatch.setattr(launcher, "launch", launching)
+    view = jobs.endpoint(job_id)
+    monkeypatch.setattr(launcher, "launch", launch)
+    assert stale_at_launch == [False], "舊段落檔要在開新行程之前就清掉"
+    return view
+
+
+def test_stop_marker_then_resume_then_endpoint_then_done(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """整條：搜尋中有進度、停止放記號（不砍服務）、離開碼 3 是已停止、接續換新服務名、做完跑終點、終點做完。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
@@ -388,17 +407,26 @@ def test_stop_marker_then_resume_then_endpoint_then_done(tmp_path: Path) -> None
         jobs.endpoint(str(view["job_id"]))
     view = jobs.resume(str(view["job_id"]))
     unit, argv, _, _ = launcher.launched[-1]
-    assert unit.endswith("-1") and argv[-2:] == ["resume", str(folder)] and view["state"] == "searching"
+    assert unit.endswith("-1") and argv[-3:] == ["resume", str(folder), "--compute-check"] and view["state"] == "searching"
     _finish(data_dir, launcher, view, 0)
     assert jobs.get(str(view["job_id"]))["state"] == "searched"
-    view = jobs.endpoint(str(view["job_id"]))
+    view = _endpoint_clearing_stale_phase(jobs, launcher, folder, str(view["job_id"]), monkeypatch)
     unit, argv, _, _ = launcher.launched[-1]
-    assert unit.endswith("-2") and argv[-4:] == ["endpoint", str(folder), "--device", "gpu"]
-    assert view["state"] == "endpoint_running"
+    assert unit.endswith("-2") and argv[-5:] == ["endpoint", str(folder), "--device", "gpu", "--compute-check"]
+    assert view["state"] == "endpoint_running" and view["state_text"] == "終點計算中（完整模型重算）"
+    # #1384：終點寫了段落檔，網頁把那一段接在後面；讀不懂（換寫到一半）就照舊那一句。
+    phase = folder_files.EndpointPhase(phase="six_category", started_at="2026-12-04T12:00:00+00:00")
+    (folder / folder_files.ENDPOINT_PHASE_FILE).write_text(phase.model_dump_json(), encoding="utf-8")
+    view = jobs.get(str(view["job_id"]))
+    assert view["state_text"] == "終點計算中（六類評分對照：改後、原牆各算一次高頻報告）"
+    (folder / folder_files.ENDPOINT_PHASE_FILE).write_text("{", encoding="utf-8")
+    assert jobs.get(str(view["job_id"]))["state_text"] == "終點計算中（完整模型重算）"
+    (folder / folder_files.ENDPOINT_PHASE_FILE).write_text(phase.model_dump_json(), encoding="utf-8")
     _finish(data_dir, launcher, view, 0)
     (folder / folder_files.ENDPOINT_FILE).write_text("{}", encoding="utf-8")
     view = jobs.get(str(view["job_id"]))
     assert view["state"] == "done" and not any(cast(dict[str, bool], view["actions"]).values())
+    assert view["state_text"] == "做完了：終點算好、方案已匯出"  # 段落檔只在終點計算中讀
     endpoint = cast(Record, view["endpoint"])
     assert endpoint["exported_scheme"] == str(folder / folder_files.EXPORTED_SCHEME_FILE)
     assert "不是「同一套切法、每區都不貼」" in str(endpoint["baseline_note"])

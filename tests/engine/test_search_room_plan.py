@@ -151,11 +151,6 @@ def test_floor_area_uses_the_plan_area() -> None:
     (lambda: with_plan(plan_document(side=(0.3, 0.0))), lambda: layout_for(front_wall="xL"), "前牆要跟房間平面的前牆一樣"),
     (lambda: with_plan(plan_document(side=(0.3, 0.0), right=(0.0, 0.0))),
      lambda: plan_layout({"side_back_inset_m": {"low": 0.0, "high": 1.0}}), "只做左右對稱"),
-    # 搜房型時候選平面不帶斜牆材質，算出來會跟專案不是同一間：建目錄前就擋（#1445 審查）。第一階段一律不收斜牆
-    # 自己的材質（#1453 回頭審），所以先被第一階段的前提擋下。
-    (lambda: with_plan(plan_document(back={"along_end_m": 0.8, "along_side_m": 0.8}) | {"corner_materials": {
-        "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}}}}),
-     lambda: plan_layout({"back_corner_side_m": {"low": 0.7, "high": 0.9}}), "第一階段不收斜牆自己的材質"),
 ])
 def test_store_refuses_mismatched_plan(tmp_path: Path, project: Callable[[], Scheme],
                                        layout: Callable[[], LayoutSettings], message: str,
@@ -164,6 +159,63 @@ def test_store_refuses_mismatched_plan(tmp_path: Path, project: Callable[[], Sch
     monkeypatch.setattr(stage, "scheme", lambda: item)
     with pytest.raises(ValueError, match=message):
         search.make_store(tmp_path, layout=layout())
+    assert not (tmp_path / "searches").exists()
+
+
+def _cut_room_with_door(*, door: dict[str, object], fill: dict[str, object],
+                        corner: dict[str, object] | None = None, cut: bool = False) -> Scheme:
+    """第一階段案例的房間（6.3×4.1×2.9）加 y0 門與補滿區；cut 給後左切角，corner 收斜牆自己的材質。"""
+    document = stage.scheme().model_dump(mode="json")
+    document["scene"].pop("impedance_pa_s_per_m_by_wall")
+    room = stage.scheme().scene.room_m
+    base = {"kind": "constant_impedance", "impedance_pa_s_m": 4000.0}
+    cells: list[dict[str, object]] = [
+        {"area": "rectangle", "id": "door", "u_m": [1.0, 1.9], "v_m": [0.0, 2.1], "material": door}]
+    for name, u, v in (("auto1", (0.0, 1.0), (0.0, room.Lz)),
+                       ("auto2", (1.0, 1.9), (2.1, room.Lz)),
+                       ("auto3", (1.9, room.Lx), (0.0, room.Lz))):
+        cells.append({"area": "rectangle", "id": name, "u_m": list(u), "v_m": list(v), "material": fill})
+    document["scene"]["surface_zones_by_wall"] = {
+        **{wall: [{"area": "whole_wall", "material": base}] for wall in ("floor", "ceiling", "x0", "xL", "yL")},
+        "y0": cells}
+    plan = plan_document(back={"along_end_m": 0.8, "along_side_m": 0.8}) if cut else plan_document()
+    if corner is not None:
+        plan = plan | {"corner_materials": {"back_left": {"material": corner}}}
+    document["scene"]["plan"] = plan
+    return Scheme.model_validate(document)
+
+
+def test_cut_search_with_side_wall_door_and_own_corner_builds(tmp_path: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """側牆 y0 的實測表門、後左斜牆自己的材質都收：兩道擋拿掉後 cut 搜尋建得起來。"""
+    from tests.engine.test_stage_one_own_walls import _door_material
+
+    item = _cut_room_with_door(door=_door_material(),
+                               fill={"kind": "constant_impedance", "impedance_pa_s_m": 4000.0},
+                               corner={"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}, cut=True)
+    monkeypatch.setattr(stage, "scheme", lambda: item)
+    assert search.make_store(tmp_path, layout=plan_layout({"back_corner_side_m": {"low": 0.0, "high": 1.0}})) is not None
+
+
+@pytest.mark.parametrize("mounted_fill", [False, True], ids=["measured", "mounted-on-measured"])
+def test_cut_search_refuses_measured_fill_on_a_side_wall_with_a_door(tmp_path: Path,
+                                                                       monkeypatch: pytest.MonkeyPatch,
+                                                                       mounted_fill: bool) -> None:
+    """側牆補滿區是實測表或貼在實測原牆上的構造、又有門窗：斜牆接不上，建目錄前就擋。"""
+    from aosr.materials.construction_models import ConstantImpedance
+    from tests.engine._zone_result_cases import mounted
+    from tests.engine.test_stage_one_own_walls import _door_material
+
+    if mounted_fill:
+        # 貼在實測原牆上的構造：貼上去的那一層照 mounted，底下的原牆換成實測表材料。
+        layer = mounted(ConstantImpedance(impedance_pa_s_m=4000.0)).model_dump(mode="json")
+        fill = dict(layer, wall=_door_material())
+    else:
+        fill = _door_material()
+    item = _cut_room_with_door(door={"kind": "constant_impedance", "impedance_pa_s_m": 9000.0}, fill=fill)
+    monkeypatch.setattr(stage, "scheme", lambda: item)
+    with pytest.raises(ValueError, match="側牆的初始材質是實測表，又有門窗"):
+        search.make_store(tmp_path, layout=plan_layout({"back_corner_side_m": {"low": 0.0, "high": 1.0}}))
     assert not (tmp_path / "searches").exists()
 
 

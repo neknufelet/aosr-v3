@@ -1,11 +1,11 @@
 ---
 title: 第七段有限元素採 scikit-fem 組裝、P2 原網格與 pydiso-MKL 雙精度
 date_created: 2026-09-14
-date_modified: 2026-09-14
-status: accepted
+date_modified: 2026-12-04
+status: superseded
 kind: governance
 supersedes: ""
-superseded_by: ""
+superseded_by: "fem-numerical-tools-pydiso-cpu-cudss-gpu.md"
 summary: "第七段有限元素採 scikit-fem 組裝、P2 二次元素與 gmsh 每波長六格的原網格，中央處理器只用 pydiso-MKL 雙精度稀疏直接解，不設退回；spineax 只記為材料最佳化候選，這一段不進版本庫。"
 ---
 

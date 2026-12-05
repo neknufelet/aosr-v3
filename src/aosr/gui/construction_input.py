@@ -45,6 +45,20 @@ def _layers(material: dict[str, object]) -> list[object]:
     return layers if isinstance(layers, list) else []
 
 
+def _solved_materials(document: dict[str, object]) -> list[tuple[str, dict[str, object]]]:
+    """求阻抗會算到的每一份材料與它在方案裡的路徑：每一區、切角牆自己的材料，加上貼層背後的原牆
+    （第 3 組 2-15：網頁檢查走跟求解同一個結構，不只看表單上那幾層）。"""
+    found = [(f"scene.{ZONE_WALL_FIELD}.{wall}.{zone}.material", material) for wall, zone, material in zone_materials(document)]
+    scene = document.get("scene")
+    plan = scene.get("plan") if isinstance(scene, dict) else None
+    corners = plan.get("corner_materials") if isinstance(plan, dict) else None
+    if isinstance(corners, dict):
+        found += [(f"scene.plan.corner_materials.{name}.material", cast(dict[str, object], entry["material"]))
+                  for name, entry in corners.items() if isinstance(entry, dict) and isinstance(entry.get("material"), dict)]
+    return found + [(f"{path}.mounted_on_wall.wall", cast(dict[str, object], material["wall"])) for path, material in found
+                    if material.get("kind") == "mounted_on_wall" and isinstance(material.get("wall"), dict)]
+
+
 def material_input_problems(document: object, problems: tuple[SchemeProblem, ...]) -> tuple[SchemeProblem, ...]:
     """只回正式驗證之外補上的流阻拒收（核心同一登記簿）；正式驗證已點名牆面時容器形狀未定，不補。"""
     if any(problem.path.startswith(f"scene.{ZONE_WALL_FIELD}") for problem in problems) or not isinstance(document, dict):
@@ -52,7 +66,7 @@ def material_input_problems(document: object, problems: tuple[SchemeProblem, ...
     ranges = load_porous_model_ranges(config_path("porous_model_ranges.toml")).komatsu
     low, high = ranges.manual_flow_resistivity_min_pa_s_m2, ranges.sample_flow_resistivity_max_pa_s_m2
     issues = []
-    for wall, zone, material in zone_materials(document):
+    for path, material in _solved_materials(document):
         for index, layer in enumerate(_layers(material)):
             if not isinstance(layer, dict) or layer.get("kind") != "porous":
                 continue
@@ -61,7 +75,7 @@ def material_input_problems(document: object, problems: tuple[SchemeProblem, ...
             if model == "komatsu" and isinstance(sigma, int | float) and not low <= sigma <= high:
                 branch = {"measured_impedance": "measured_impedance.base_assembly",
                           "mounted_on_wall": "mounted_on_wall"}.get(str(material.get("kind")), "assembly")
-                issues.append(SchemeProblem(f"scene.{ZONE_WALL_FIELD}.{wall}.{zone}.material.{branch}.layers.{index}.porous.flow_resistivity_pa_s_m2",
+                issues.append(SchemeProblem(f"{path}.{branch}.layers.{index}.porous.flow_resistivity_pa_s_m2",
                     f"小松纖維模型的流阻可用範圍為 {low:g}–{high:g} Pa·s/m²；手動下限是工程界線，上限沿用原研究樣品值，請改流阻或選合適模型"))
     return tuple(issues)
 

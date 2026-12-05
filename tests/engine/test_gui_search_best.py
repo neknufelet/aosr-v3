@@ -1,6 +1,7 @@
 """目前最佳只讀已存結果；三圖獨立失敗、快照門檻與有界快取。"""
 import hashlib
 import json
+import math
 from pathlib import Path
 from dataclasses import asdict
 from typing import Literal, cast
@@ -106,8 +107,12 @@ def test_thresholds_and_window_use_search_snapshot(tmp_path: Path, best_result: 
     store = best_store(tmp_path, best_result)
     payload = next(item.payload for item in best_result.candidate.evaluations if item.category == QualityCategory.REFLECTIONS_AND_ECHO)
     assert isinstance(payload, ReflectionsAndEchoPayload)
-    # 門檻壓到最低，讓窗內有聲級的點全部超線、窗外的點不算。
-    expected = {"front": -99.0, "lateral": -98.0, "rear": -97.0, "vertical": -96.0}
+    # 門檻壓到最低，讓窗內有聲級的點全部超線、窗外的點不算。最低要比存下的每一條聲級都低：
+    # 窗 20 ms（#1468）收進更高階、更弱的反射，原本寫死的 -99～-96 dB 不一定壓得過，改從資料取。
+    levels = [path.broadband_level_db for item in payload.channels if item.is_primary
+              for path in item.reflections if path.broadband_level_db is not None]
+    floor = float(math.floor(min(levels))) - 10.0
+    expected = {"front": floor - 3.0, "lateral": floor - 2.0, "rear": floor - 1.0, "vertical": floor}
     _rewrite_purpose(store.path, store.ledger_path, expected, None)
     rfz = _best(store.path)["rfz"]
     assert isinstance(rfz, dict) and not rfz["error"]

@@ -340,7 +340,9 @@ def _counts(search: Read[SearchStatus], book: Read[ledger.LedgerRead], refined: 
         illegal = [row for row in rows if row.outcome == "illegal"]
         reasons = Counter(reason for row in illegal for reason in (row.reason or "").split("+"))
         excluded = Counter(row.reason or "未辨識" for row in rows if row.outcome == "excluded")
-        lines.extend((f"算完 {sum(row.outcome != 'illegal' for row in rows)} 個；不合法 {len(illegal)} 個",
+        timed_out = [row.trial_number for row in rows if row.outcome == "timed_out"]
+        lines.extend((f"算完 {sum(row.outcome not in ('illegal', 'timed_out') for row in rows)} 個；不合法 {len(illegal)} 個"
+                      + (f"；超時跳過 {len(timed_out)} 個（{'、'.join(map(str, timed_out))} 號）" if timed_out else ""),
                       f"不合法各原因數：{counts_text(dict(reasons))}",
                       f"被淘汰或排除 {sum(excluded.values())} 個；各區數：{counts_text(dict(excluded))}"))
         if book.value.dropped_last_line:

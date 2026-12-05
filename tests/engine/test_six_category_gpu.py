@@ -12,6 +12,7 @@ from typing import cast
 import pytest
 
 from aosr.runtime import child_process_env, configure_jax
+from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._precision_contracts import contract_value
 from tests.engine._scheme_cache import shared_json
 
@@ -24,8 +25,9 @@ def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
         env = child_process_env(threads=1)
         configure_jax(platforms='cpu', enable_x64=True, env=env)
         env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'], str(Path(__file__).resolve().parents[2])))
-        done = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_gpu_probe', str(output)],
-            cwd=directory, env=env, capture_output=True, text=True, timeout=900)
+        with heavy_probe_slot():
+            done = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_gpu_probe', str(output)],
+                cwd=directory, env=env, capture_output=True, text=True, timeout=900)
         if done.returncode != 0:
             return json.dumps({'probe_error':done.stdout+done.stderr})
         return output.read_text()
@@ -46,8 +48,9 @@ def reviewed(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
         env = child_process_env(threads=1)
         configure_jax(platforms='cpu',enable_x64=True,env=env)
         env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'],str(Path(__file__).resolve().parents[2])))
-        done = subprocess.run([sys.executable,'-m','tests.engine._six_category_gpu_review_probe',str(output)],
-            cwd=directory,env=env,capture_output=True,text=True,timeout=900)
+        with heavy_probe_slot():
+            done = subprocess.run([sys.executable,'-m','tests.engine._six_category_gpu_review_probe',str(output)],
+                cwd=directory,env=env,capture_output=True,text=True,timeout=900)
         assert done.returncode == 0,done.stdout+done.stderr
         return output.read_text()
     return cast(dict[str,object],json.loads(shared_json(tmp_path_factory,worker_id,'six-gpu-review',produce)))
@@ -81,8 +84,9 @@ def test_kept_assembly_fem_tmm_is_single(tmp_path: Path) -> None:
     env = child_process_env(threads=1)
     configure_jax(platforms='cpu',enable_x64=True,env=env)
     env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'],str(Path(__file__).resolve().parents[2])))
-    done = subprocess.run([sys.executable,'-m','tests.engine._six_category_gpu_probe','--kept'],
-        cwd=tmp_path,env=env,capture_output=True,text=True,timeout=120)
+    with heavy_probe_slot():
+        done = subprocess.run([sys.executable,'-m','tests.engine._six_category_gpu_probe','--kept'],
+            cwd=tmp_path,env=env,capture_output=True,text=True,timeout=120)
     assert done.returncode == 0,done.stdout+done.stderr
     result = json.loads(done.stdout)
     assert result['bitwise'] is True and result['tmm_calls'] == [['float32','complex64']]

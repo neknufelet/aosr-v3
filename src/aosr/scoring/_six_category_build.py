@@ -51,7 +51,7 @@ from aosr.scoring.ranking import read_ranking_rules
 from aosr.scoring.receiver_set import ReceiverSet
 from aosr.scoring.reflections_jax import reflection_geometry, reflection_setting
 from aosr.scoring.reverberation_cost import target_intervals
-from aosr.scoring.reverberation_cost_jax import reverberation_cost_settings
+from aosr.scoring.reverberation_cost_jax import reverberation_cost_settings, reverberation_eligibility
 from aosr.scoring.stage_one_objective_jax import objective_constants
 from aosr.scoring.stage_one_score import stage_one_score_settings
 from aosr.scoring.timbre_cost_jax import cost_constants
@@ -149,6 +149,9 @@ def _costs(scheme: SchemeInputs, frequencies: np.ndarray, fem: tuple[float, ...]
     reverb = reverberation_cost_settings(registry.purpose(scheme.purpose))
     for prefix, constants in (('product', product), ('objective', objective), ('reverb', reverb)):
         result.update({prefix+'_'+name: np.asarray(value) for name, value in zip(constants._fields, constants, strict=True)})
+    rules = reverberation_eligibility(registry.purpose(scheme.purpose))
+    result.update(reverb_critical_mask=rules.critical_mask, reverb_max_unavailable_bands=np.asarray(rules.max_unavailable_bands),
+                  reverb_min_valid_bands=np.asarray(rules.min_valid_bands))
     categories = ('timbre_balance', 'listening_area_stability', 'reflections_and_echo', 'reverberation', 'channel_matching', 'low_frequency_response')
     weights = read_ranking_rules(registry, scheme.purpose).category_weights
     result['category_weights'] = np.asarray([weights[name] for name in categories])
@@ -248,7 +251,7 @@ def _box_values(first: ReportInput, solved: Sequence[SolverInputs], channels: in
         air_absorption_fraction=room_air_absorption_fraction(first.room_m, union),
         scattering_by_patch=_scattering_by_patch(first, data.patch_ids, report),
         fixed_patch_ids=np.zeros(0, dtype=np.str_), fixed_normal=np.zeros((0, len(report)), dtype=np.complex128),
-        fixed_late_alpha=np.zeros((0, len(union)), dtype=np.float64))
+        fixed_late_alpha=np.zeros((0, len(union)), dtype=np.float64), fixed_scattering_source=np.zeros(0, dtype=np.int64))
     return values, coverage
 
 

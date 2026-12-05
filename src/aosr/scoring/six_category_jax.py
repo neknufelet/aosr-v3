@@ -27,7 +27,7 @@ from aosr.scoring._six_category_build import build_constants as build_constants
 from aosr.scoring._six_category_build import constant_absorption_mask as constant_absorption_mask, constant_material_flags as constant_material_flags
 from aosr.scoring.gradient_objective_jax import gradient_objective_from_pressures
 from aosr.scoring.reflections_jax import ReflectionGeometry, reflection_cost_arrays, primary_category_cost
-from aosr.scoring.reverberation_cost_jax import reverberation_cost_arrays
+from aosr.scoring.reverberation_cost_jax import reverberation_cost_arrays, reverberation_eligible
 from aosr.scoring.stage_one_objective_jax import objective_from_pressures
 from aosr.scoring.timbre_cost_jax import cost_arrays
 
@@ -128,7 +128,9 @@ def _reverberation(c: SixCategoryConstants, patches: jax.Array) -> tuple[jax.Arr
     safe_t20 = jnp.where(decay.valid, decay.t20_s, 0.0)
     means = jnp.sum(jnp.where(mask, safe_t20, 0.0), axis=1)/jnp.maximum(jnp.sum(mask, axis=1), 1)
     result = reverberation_cost_arrays(c.reverb(), means, ~valid)
-    return result.category_cost, result.band_count, result.pair_count
+    # 三條排名資格沒過（例如關鍵帶 125 Hz 衰減不夠深）跟 CPU 排名一樣判不可估：類代價 NaN，兩種合分跟著 NaN（6-24）。
+    eligible = reverberation_eligible(c.reverb_eligibility(), result.unavailable_bands)
+    return jnp.where(eligible, result.category_cost, jnp.nan), result.band_count, result.pair_count
 
 
 def category_totals(costs: jax.Array, valid: jax.Array, low_frequency_objective: jax.Array,

@@ -277,6 +277,29 @@ def cost_reverberation_evaluation(
     return CategoryEvaluation.model_validate(document)
 
 
+def eligibility_rules(purpose: QualityPurpose) -> tuple[int, tuple[float, ...], int]:
+    """三條排名資格的值：不可估帶上限、關鍵頻帶（Hz）、最低有效帶數；CPU 排名與 JAX 六類同讀這一份。"""
+    target_centers = set(target_intervals(purpose))
+    max_unavailable = _qualification(purpose, _MAX_UNAVAILABLE_KEY).value
+    critical_bands = _qualification(purpose, _CRITICAL_BANDS_KEY).value
+    min_valid = _qualification(purpose, _MIN_VALID_KEY).value
+    if not isinstance(max_unavailable, int) or not isinstance(min_valid, int):
+        raise TypeError("殘響不可估帶上限與最低有效帶數必須是整數")
+    if not isinstance(critical_bands, tuple) or not all(
+        isinstance(center, float) for center in critical_bands
+    ):
+        raise TypeError("殘響關鍵頻帶必須是浮點數清單")
+    # 資格條目沒有單位欄（#405）：關鍵頻帶只認登記簿的殘響目標中心頻率（那一條標 Hz、讀的時候核單位），
+    # 寫成 kHz 或打錯字時當場報錯，不默默讓每個候選都踩「關鍵頻帶不可估」。
+    critical = tuple(center for center in critical_bands if isinstance(center, float))
+    unknown = sorted(set(critical) - target_centers)
+    if unknown:
+        raise ValueError(
+            f"殘響關鍵頻帶 {unknown} 不是殘響目標中心頻率（Hz）之一：{sorted(target_centers)}"
+        )
+    return max_unavailable, critical, min_valid
+
+
 def reverberation_eligibility_reasons(
     evaluation: CategoryEvaluation, purpose: QualityPurpose
 ) -> tuple[ReverberationEligibilityReason, ...]:
@@ -289,25 +312,7 @@ def reverberation_eligibility_reasons(
         band.center_frequency_hz for band in payload.bands if band.t20.value is not None
     }
     unavailable_centers = target_centers - available_centers
-    max_unavailable = _qualification(purpose, _MAX_UNAVAILABLE_KEY).value
-    critical_bands = _qualification(purpose, _CRITICAL_BANDS_KEY).value
-    min_valid = _qualification(purpose, _MIN_VALID_KEY).value
-    if not isinstance(max_unavailable, int) or not isinstance(min_valid, int):
-        raise TypeError("殘響不可估帶上限與最低有效帶數必須是整數")
-    if not isinstance(critical_bands, tuple) or not all(
-        isinstance(center, float) for center in critical_bands
-    ):
-        raise TypeError("殘響關鍵頻帶必須是浮點數清單")
-    # 資格條目沒有單位欄（#405）：關鍵頻帶只認登記簿的殘響目標中心頻率（那一條標 Hz、讀的時候核單位），
-    # 寫成 kHz 或打錯字時當場報錯，不默默讓每個候選都踩「關鍵頻帶不可估」。
-    # 上面已擋過非浮點數；這裡的 isinstance 只為了讓型別檢查器知道元素是 float。
-    unknown = sorted(
-        {center for center in critical_bands if isinstance(center, float)} - target_centers
-    )
-    if unknown:
-        raise ValueError(
-            f"殘響關鍵頻帶 {unknown} 不是殘響目標中心頻率（Hz）之一：{sorted(target_centers)}"
-        )
+    max_unavailable, critical_bands, min_valid = eligibility_rules(purpose)
     reasons: list[ReverberationEligibilityReason] = []
     if len(unavailable_centers) > max_unavailable:
         reasons.append(ReverberationEligibilityReason.TOO_MANY_UNAVAILABLE_BANDS)

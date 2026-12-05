@@ -11,6 +11,7 @@ from playwright.sync_api import Browser, expect
 
 from aosr.gui.app import repo_root
 from tests.engine._input_page_steps import open_example_scheme, pick_furniture, wait_settled
+from tests.engine._input_step import in_step
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 
 WORDS = (("spacing_m", "喇叭間距"), ("listening_distance_m", "座位離喇叭"), ("front_distance_m", "喇叭離前牆"))
@@ -61,7 +62,7 @@ def test_pressing_the_lit_mode_again_keeps_the_desk_as_edited(browser: Browser, 
         expect(page.locator("#shortcut-working")).to_have_attribute("aria-pressed", "true")
         sent: list[str] = []
         page.on("request", lambda request: sent.append(request.url) if request.url.endswith("/api/input-edit") else None)
-        page.locator("#shortcut-working").click()
+        in_step(page, "#shortcut-working").click()
         wait_settled(page)
         assert sent == []
         assert page.evaluate("scheme.furniture.find((item) => item.kind === 'desk').width_m") == 1.6

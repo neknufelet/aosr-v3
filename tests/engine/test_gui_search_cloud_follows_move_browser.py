@@ -15,6 +15,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_ia02_browser import _data
 
 
@@ -23,13 +24,13 @@ def test_moving_the_speakers_carries_the_ceiling_cloud_centre(browser: Browser, 
     path = data_dir / "schemes" / f"{NAME}.json"
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        page.click("#cloud-on")
+        on_tab(page, "#cloud-on").click()
         page.wait_for_function("document.getElementById('cloud-message').textContent === '已存'")
         page.wait_for_load_state("networkidle")
         expect(page.locator("#now-front")).to_have_value("1")
         before = json.loads(path.read_text(encoding="utf-8"))
-        page.fill("#now-front", "1.4")
-        page.locator("#now-front").press("Tab")
+        on_tab(page, "#now-front").fill("1.4")
+        on_tab(page, "#now-front").press("Tab")
         page.wait_for_function("window.pendingSaves() === null")
         page.wait_for_load_state("networkidle")
         document = cast(Record, json.loads(path.read_text(encoding="utf-8")))

@@ -4,12 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from aosr.gui.jobs import JobManager
 from aosr.gui.labels import MODAL_STOP_REFUSED_TEXT, MODAL_STOP_UNSAID_TEXT, RUN_EXIT_TEXT
 from aosr.gui.modal_view import REFERENCE_ROOM, REFERENCE_SECONDS, build_modal_view
 from aosr.reporting.modal_diagnosis import modal_identity
+from aosr.runtime import FemCompute
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from aosr.reporting.modal_lookup import (
     key_from_scheme, placement_digest, placement_matches, placement_path, read_placement, save_diagnosis,
@@ -28,13 +30,15 @@ def scheme_snapshot(path: Path) -> Scheme:
 class ModalJobs:
     """一把房間鑰匙同時只有一份工作；不同擺位接回後再查自己的擺位。"""
 
-    def __init__(self, data_dir: Path, runner: tuple[str, ...], engine_commit: str, capabilities: Path) -> None:
+    def __init__(self, data_dir: Path, runner: tuple[str, ...], engine_commit: str, capabilities: Path,
+                 *, fem: Callable[[], FemCompute] | None = None) -> None:
         self.cache_dir = data_dir / "modal-cache"
         self.results_dir = data_dir / "results"
         self.identity = modal_identity()
+        # 模態檢查一律處理器多核（#1639）；fem 是父行程交給子行程的那兩格。
         self.manager = JobManager(data_dir / "modal-jobs", runner, engine_commit, capabilities,
             reference_seconds=REFERENCE_SECONDS, reference_label=REFERENCE_ROOM,
-            result_url_template="/api/modal-jobs/{run_id}")
+            result_url_template="/api/modal-jobs/{run_id}", fem=fem)
 
     def _may_stop(self, job: dict[str, object], result_id: str) -> bool:
         """這一頁停不停得了這份工作：回覆裡的 can_stop 與停止端點共用這一條核對（審查 4a 06）。

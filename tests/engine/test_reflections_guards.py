@@ -16,7 +16,7 @@ from aosr.scoring.direction_zones import DirectionZone
 from aosr.scoring.reflections import ReflectionInput
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload, ReflectionSource
 from tests.engine.test_reflections import (
-    _AXIS, _SMALL, _evaluate, _pair, _record, _set_entry,
+    _AXIS, _SMALL, TEST_SCENARIO_WINDOW_S, _evaluate, _pair, _record, _set_entry,
 )
 
 
@@ -402,7 +402,7 @@ def test_one_ulp_direct_delay_change_is_rejected() -> None:
 
 
 def test_one_ulp_registry_window_change_is_rejected() -> None:
-    left = _record("left", 1.3, window_s=math.nextafter(15.0 / 1000.0, 1.0))
+    left = _record("left", 1.3, window_s=math.nextafter(TEST_SCENARIO_WINDOW_S, 1.0))
     result = _evaluate((left, _record("right", 2.5)))
     assert result.state is EvaluationState.UNAVAILABLE
     assert result.reason_codes == (ReasonCode.REFLECTION_SCREEN_OR_WINDOW_MISMATCH,)

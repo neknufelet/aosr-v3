@@ -182,7 +182,7 @@ def test_archive_displays_incomplete_and_corrupt_packages_with_legacy(
         (broken / "manifest.json").write_text("{")
         page.reload(wait_until="networkidle")
         open_archived(page)
-        expect(_package_row(page, name)).to_contain_text("封存沒做完，請助理檢查")
+        expect(_package_row(page, name)).to_contain_text("刪掉沒做完，請助理檢查")
         expect(_package_row(page, name).get_by_role("button", name="救回", exact=True)).to_be_enabled()
         bad_row = page.locator(f'#archived-packages-list tr[data-package-id="{broken_id}"]')
         expect(bad_row).to_contain_text("這一包清單讀不出，請助理檢查")
@@ -487,7 +487,7 @@ def test_restore_collision_shows_chinese_message_and_keeps_package(
         open_archived(page)
         row = _package_row(page, name)
         row.get_by_role("button", name="救回", exact=True).click()
-        expect(page.locator("#messages")).to_have_text("原位置已有同名方案或同代號結果；請先把現在那份封存或改名，沒有搬動任何檔案")
+        expect(page.locator("#messages")).to_have_text("原位置已有同名方案或同代號結果；請先把現在那份刪掉或改名，沒有搬動任何檔案")
         expect(row).to_be_visible()
         assert watched.page_errors == []
         assert all("409" in message for message in watched.console_errors)
