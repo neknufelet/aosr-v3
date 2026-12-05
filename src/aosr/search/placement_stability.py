@@ -120,6 +120,12 @@ def select_finalists(rows: tuple[RefineRow, ...], crossover: CrossoverSummary | 
                 winners.append(CrossoverWinner(key, None, crossover.reason_text))
                 continue
             variant = variants[key]
+            # 決策紙 placement-stability-v1-finalists-single-axis-report-only.md 第 37 行「加三種比較接法各自的第一名」、
+            # 第 38 行「做不出來的那種接法沒有第一名，寫原因」：接法自己有帶原因就是做不出來，不補冠軍，只寫原因；
+            # 跟正式接法逐點相同的那條例外照舊用正式第一名，沒帶原因又有排名的照舊補排名第一名。
+            if variant.reason_text and variant.reason_text != IDENTICAL_CROSSOVER_REASON:
+                winners.append(CrossoverWinner(variant.key, None, variant.reason_text))
+                continue
             number = (crossover.official_best if variant.reason_text == IDENTICAL_CROSSOVER_REASON
                       else variant.ranking[0].trial_number if variant.ranking else None)
             if variant.reason_text == IDENTICAL_CROSSOVER_REASON or variant.ranking:
