@@ -7,6 +7,7 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.geometry.shoebox import Point
 from aosr.gui.labels import DIRECTIONS, SPEAKERS, speaker_label
 from aosr.gui.plan_objects import changed_furniture_keys as changed_furniture_keys, plan_objects
+from aosr.gui.wall_words import FACING, front_wall, front_wall_guess, wall_words
 from aosr.physics.report_source import default_source_model
 from aosr.reporting.scheme import Scheme, plan_limits
 
@@ -161,11 +162,14 @@ def plan_for(scheme: Scheme, directivity: DirectivityDefaults, *,
                                          "other_seat": "其他座位"}[role],
                           "point": position, "marker": marker,
                           "detail_text": _point_detail(name, receiver.receiver_id, position)})
-    # 跑出房間的點才加這個鍵（out_of_room_scheme 那條路）；合法方案的回覆一字不變。
+    names = wall_words(scheme)
+    # 跑出房間的點才加房外記號。
     outside = _outside_keys(scheme)
     return {
         **({"outside_keys": outside} if outside else {}),
         "room": {"Lx": room.Lx, "Ly": room.Ly, "Lz": room.Lz},
+        "front_wall": front_wall(scheme) or front_wall_guess(scheme),
+        "wall_names": {wall: names[wall] for wall in FACING},
         # 帶平面才有這個鍵：俯視圖照它畫牆、側視圖畫它在 x 方向的投影，外框淡畫（牆一律直立）。
         **({"outline": outline} if (outline := plan_outline(scheme)) is not None else {}),
         "speakers": speakers, "receivers": receivers,

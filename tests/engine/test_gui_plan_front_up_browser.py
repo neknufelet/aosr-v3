@@ -1,0 +1,432 @@
+"""平面圖前牆朝上；用畫面上的外框與記號核對方向，用方案數字核對拖曳。"""
+from pathlib import Path
+from typing import cast
+
+import pytest
+from playwright.sync_api import Browser, Locator, Page, Request, expect
+
+from aosr.gui.plan_view import plan_for
+from aosr.gui.wall_words import front_wall
+from aosr.reporting.scheme import Scheme
+from tests.engine import _furniture_cases as cases
+from tests.engine._directivity import DIRECTIVITY
+from tests.engine._gui_furniture_drawings import listening_document
+from tests.engine._input_page_steps import pick_furniture, show_view, wait_settled
+from tests.engine._input_step import in_step, show_setup_tab
+from tests.engine._search_tab import on_tab
+from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
+from tests.engine.test_gui_furniture_plan_edit_browser import _item
+from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
+from tests.engine.test_gui_opening_wall_browser import _door_on_front_wall
+from tests.engine.test_gui_plan_room_outline import _with_plan
+
+Box = dict[str, float]
+
+
+def _box(locator: Locator) -> Box:
+    box = locator.bounding_box()
+    assert box is not None, f"看不到 {locator}"
+    return cast(Box, box)
+
+
+def _middle(box: Box) -> tuple[float, float]:
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def _inside(inner: Box, outer: Box) -> None:
+    for axis, extent in (("x", "width"), ("y", "height")):
+        assert outer[axis] <= inner[axis]
+        assert inner[axis] + inner[extent] <= outer[axis] + outer[extent]
+
+
+def _wall_label(plan: Locator, wall: str) -> Box:
+    return _box(plan.locator(f'.plan-wall-name[data-wall="{wall}"]'))
+
+
+def _drag(page: Page, handle: Locator, dy: float) -> None:
+    handle.scroll_into_view_if_needed()
+    x, y = _middle(_box(handle))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y + dy, steps=5)
+    page.mouse.up()
+
+
+def _drag_off_centre(page: Page, polygon: Locator, dy: float) -> None:
+    """按住那一件偏一邊的一點（正中間是主位那一點，按下去不算拖到家具）上下拖一段畫面上的距離，放開。"""
+    box = _box(polygon)
+    x, y = box["x"] + box["width"] * 0.25, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y + dy, steps=5)
+    page.mouse.up()
+
+
+def _ends(wall: Locator, left: str, right: str) -> None:
+    expect(wall.locator('.wall-end[data-end="left"]')).to_have_text(f"← {left}")
+    expect(wall.locator('.wall-end[data-end="right"]')).to_have_text(f"{right} →")
+
+
+@pytest.mark.parametrize(("facing", "front", "back", "left", "right"), [
+    ("west", "x0", "xL", "y0", "yL"),
+    ("east", "xL", "x0", "yL", "y0"),
+    ("south", "y0", "yL", "xL", "x0"),
+    ("north", "yL", "y0", "x0", "xL"),
+])
+def test_each_front_wall_is_above_the_speakers_and_seat(
+    browser: Browser, tmp_path: Path, facing: str, front: str, back: str, left: str, right: str,
+) -> None:
+    document = cases.document(facing=facing) | {"scheme_id": ROOM}
+    cast(dict[str, object], document["scene"])["room_m"] = {"Lx": 6, "Ly": 6, "Lz": 3}
+    _write(tmp_path, document)
+    with _serve(tmp_path) as url, _open(browser, url) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_view(page, "plan-xy")
+        plan = page.locator("#plan-xy")
+        room = _box(plan.locator(":scope > rect").first)
+        lx, ly = _middle(_box(plan.locator('g[data-keys~="speaker:left"] circle')))
+        rx, ry = _middle(_box(plan.locator('g[data-keys~="speaker:right"] circle')))
+        _, seat_y = _middle(_box(plan.locator('g[data-keys~="receiver:main"] circle')))
+        assert lx < rx and max(ly, ry) < seat_y
+        assert _wall_label(plan, front)["y"] < room["y"]
+        assert _wall_label(plan, back)["y"] > room["y"] + room["height"]
+        left_label = _wall_label(plan, left)
+        assert left_label["x"] + left_label["width"] < room["x"]
+        assert _wall_label(plan, right)["x"] > room["x"] + room["width"]
+        _assert_quiet(watched)
+
+
+def test_left_wall_door_near_front_is_upper_left_in_plan_and_on_right_in_elevation(
+    browser: Browser, tmp_path: Path,
+) -> None:
+    document = _room(ROOM)
+    cast(dict[str, object], document["scene"])["room_m"] = {"Lx": 5.22, "Ly": 4.35, "Lz": 2.88}
+    document["speakers"] = {"left": {"x": 1, "y": 1.575, "z": 1.2}, "right": {"x": 1, "y": 2.775, "z": 1.2}}
+    document["receiver_set"] = {"points": [
+        {"receiver_id": "main", "role": "primary", "position_m": [3, 2.175, 1.2], "importance": 1},
+        {"receiver_id": "near-left", "role": "surrounding", "position_m": [3, 2.075, 1.2],
+         "importance": 1, "direction_relative_to_primary": "left"},
+        {"receiver_id": "rear-seat", "role": "other_seat", "position_m": [3.6, 2.175, 1.2], "importance": 1},
+    ]}
+    _write(tmp_path, document)
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        _door_on_front_wall(page, "左牆")
+        gap = page.locator(".initial-opening").get_by_label("離左")
+        gap.fill("3.9")
+        gap.press("Tab")
+        wait_settled(page)
+
+        show_view(page, "plan-xy")
+        plan = page.locator("#plan-xy")
+        x, y = _middle(_box(plan.locator("g[data-plan-opening]")))
+        mx, my = _middle(_box(plan.locator(":scope > rect").first))
+        assert x < mx and y < my
+
+        show_view(page, "opening-wall")
+        page.locator("#opening-wall-y0").click()
+        wall = page.locator("#opening-wall")
+        _ends(wall, "後牆", "前牆")
+        door_x, _ = _middle(_box(wall.locator("g[data-opening] rect")))
+        wall_x, _ = _middle(_box(wall.locator("rect[data-wall]")))
+        assert door_x > wall_x
+        page.locator("#opening-wall-x0").click()
+        _ends(wall, "左牆", "右牆")
+        _assert_quiet(watched)
+
+
+def _table_edges(page: Page) -> tuple[float, float, float]:
+    item = _item(page, "table")
+    position = cast(dict[str, float], item["placement"])
+    centre = 3.2 - position["forward_m"]
+    half = cast(float, item["depth_m"]) / 2
+    return centre, centre - half, centre + half
+
+
+def _drag_table_through_refresh(page: Page, table: Locator, scale: float) -> None:
+    table.scroll_into_view_if_needed()
+    x, y = _middle(_box(table))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y - 0.2 * scale, steps=3)
+    dragged = _box(table)["y"]
+    page.evaluate("refreshPlan()")
+    assert _box(table)["y"] == pytest.approx(dragged, abs=1)
+    page.mouse.move(x, y - 0.5 * scale, steps=3)
+    page.mouse.up()
+
+
+def test_furniture_follows_screen_up_and_resizes_the_grabbed_edge(browser: Browser, tmp_path: Path) -> None:
+    document = listening_document() | {"scheme_id": ROOM}
+    _write(tmp_path, document)
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        wait_settled(page)
+        pick_furniture(page, "table")
+        plan = page.locator("#plan-xy")
+        scale = _box(plan.locator(":scope > rect").first)["height"] / 6
+        table = plan.locator('g[data-furniture="table"] polygon')
+        before, _, _ = _table_edges(page)
+        _drag_table_through_refresh(page, table, scale)
+        wait_settled(page)
+        assert _table_edges(page)[0] == pytest.approx(before - 0.5)
+        plan.locator('g[data-furniture="table"]').press("ArrowUp")
+        wait_settled(page)
+        centre, front, back = _table_edges(page)
+        assert centre == pytest.approx(before - 0.6)
+        _drag(page, plan.locator('[data-furniture-handle="ne"]'), -0.2 * scale)
+        wait_settled(page)
+        _, moved_front, same_back = _table_edges(page)
+        assert moved_front == pytest.approx(front - 0.2)
+        assert same_back == pytest.approx(back)
+        _assert_quiet(watched)
+
+
+OWNER = """([x, y]) => {
+  const hit = document.elementFromPoint(x, y);
+  if (!hit) return 'nothing';
+  const owner = hit.closest('.drawing');
+  return owner ? owner.dataset.view : 'no drawing';
+}"""
+HIDDEN_HITS = """() => {
+  const box = document.getElementById('plan-xy').getBoundingClientRect();
+  const hits = [];
+  for (let x = Math.ceil(box.left); x < box.right; x += 4) {
+    for (let y = Math.ceil(box.top); y < box.bottom; y += 4) {
+      const owner = document.elementFromPoint(x, y)?.closest('.drawing');
+      if (owner && owner.dataset.view !== 'plan-xy') hits.push(`${owner.dataset.view}@${x},${y}`);
+    }
+  }
+  return hits.slice(0, 5);
+}"""
+
+
+# 改視窗大小之前先裝這隻耳朵：把「debounce 到點那一張」記下來（審查第 7 輪第 6 條）。
+# 頁面在 resize 之後 150 ms 才會照新寬度重畫（input_steps.js 的 setTimeout 呼叫 window.drawShownPlan）；開案那一趟檢查回來、
+# 清空圖面也會發同一個 plan-drawn，所以不能只看「有沒有重畫過」：只記「drawShownPlan 被叫過之後才畫完的那幾張」的寬度。
+RESIZED = """() => {
+  window.__drawnWidth = null;
+  window.__drawShown = 0;
+  window.__drawsAfterDebounce = 0;
+  const draw = window.drawShownPlan;
+  window.drawShownPlan = (...args) => { window.__drawShown += 1; return draw(...args); };
+  document.addEventListener('plan-drawn', () => {
+    if (window.__drawShown === 0) return;
+    window.__drawsAfterDebounce += 1;
+    window.__drawnWidth = document.getElementById('plan-xy').getBoundingClientRect().width;
+  });
+}"""
+# 等「debounce 到點那一張」真的畫完、而且連續三格動畫沒有再重畫：量到的就是最後那一張，不會量到一半被換掉；
+# 五秒內等不到就失敗，不會一直排下一格動畫。
+RESIZED_DRAWN = """w => new Promise((done, fail) => {
+  const deadline = performance.now() + 5000;
+  let last = window.__drawsAfterDebounce, quiet = 0;
+  const tick = () => {
+    const now = window.__drawsAfterDebounce;
+    if (now !== last) { last = now; quiet = 0; }
+    else if (now > 0 && window.__drawnWidth !== null && window.__drawnWidth !== w) { if (++quiet >= 3) return done(); }
+    else quiet = 0;
+    if (performance.now() > deadline) return fail(new Error('等不到縮窗後那一張重畫'));
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})"""
+# 02 的圖是 input、change、resize 之後下一格動畫重畫的（search_plan.js 的 later），重畫會把整張圖的節點換新；
+# 抓著舊節點去捲、去量就會「已經不在頁面上」。先記下輸入之前那一個節點，等「換成另一個節點、而且連續三格動畫都是同一個」才算數；
+# 把手若因回歸而消失，五秒內等不到新節點就失敗，不會一直排下一格動畫。
+BEFORE_NODE = """selector => { window.__beforeNode = document.querySelector(selector); }"""
+SETTLED_NODE = """selector => new Promise((done, fail) => {
+  const before = window.__beforeNode, deadline = performance.now() + 5000;
+  let node = null, stable = 0;
+  const tick = () => {
+    const now = document.querySelector(selector);
+    if (now && now !== before && now === node) { if (++stable >= 3) return done(); } else { node = now; stable = 0; }
+    if (performance.now() > deadline) return fail(new Error('等不到重畫後的新節點：' + selector));
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})"""
+
+
+def test_hidden_drawings_take_no_pointer_meant_for_the_shown_plan(browser: Browser, tmp_path: Path) -> None:
+    """四張圖疊在同一格、一次只露一張：藏起來的那張（這裡是側面圖 #plan-xz）不准接走指著平面圖 #plan-xy 的按壓與拖曳。
+    藏起來的圖只設了 visibility:hidden（看不到但還在），圖上 pointer-events="all" 的家具照樣算命中目標（#1699 第 6 輪）。"""
+    _write(tmp_path, listening_document() | {"scheme_id": ROOM})
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        wait_settled(page)
+        pick_furniture(page, "sofa")
+        plan = page.locator("#plan-xy")
+        sofa = plan.locator('g[data-furniture="sofa"] polygon')
+        sofa.scroll_into_view_if_needed()
+        scale = _box(plan.locator(":scope > rect").first)["height"] / 6
+        box = _box(sofa)
+        x, y = box["x"] + box["width"] * 0.25, box["y"] + box["height"] / 2  # 偏一邊：正中間是主位那一點
+        assert page.evaluate(OWNER, [x, y]) == "plan-xy"
+        assert page.evaluate(HIDDEN_HITS) == []
+        before = cast(dict[str, float], _item(page, "sofa")["placement"])
+        _drag_off_centre(page, sofa, 0.3 * scale)
+        wait_settled(page)
+        assert cast(dict[str, float], _item(page, "sofa")["placement"]) != before
+        _assert_quiet(watched)
+
+
+def test_custom_near_front_handle_grows_the_distance_when_dragged_down(browser: Browser, tmp_path: Path) -> None:
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_view(page, "plan-xy")
+        show_setup_tab(page, "mode")
+        page.locator("#shortcut-custom").click()
+        near = page.locator("#custom-front_distance_m-low")
+        before = float(near.input_value())
+        plan = page.locator("#plan-xy")
+        scale = _box(plan.locator(":scope > rect").first)["height"] / 7
+        _drag(page, plan.locator('.custom-handle[data-range="front_distance_m"][data-end="low"]'), 0.2 * scale)
+        ranges = cast(dict[str, dict[str, float]], page.evaluate("window.customRanges()"))
+        assert ranges["front_distance_m"]["low"] == pytest.approx(before + 0.2)
+        _assert_quiet(watched)
+
+
+def test_search_plan_drag_up_decreases_near_front_and_select_redraws(browser: Browser, tmp_path: Path) -> None:
+    _write(tmp_path, cases.reference_document() | {"scheme_id": ROOM})
+    with _serve(tmp_path) as url, _open(browser, f"{url}/search-start?scheme={ROOM}", viewport_width=1440) as watched:
+        page = watched.page
+        plan = page.locator("#ss-plan")
+        room = plan.locator("rect.room")
+        assert _wall_label(plan, "x0")["y"] < _box(room)["y"]
+        near = on_tab(page, "#front-low")
+        page.evaluate(BEFORE_NODE, '#ss-plan [data-drag="front-low"]')  # 改這一格之前先記下現在那一個節點
+        near.fill("0.6")
+        near.press("Tab")
+        expect(near).to_have_value("0.6")
+        scale = cast(float, room.evaluate("room => room.getBoundingClientRect().height")) / 6
+        assert scale >= 125, scale
+        # 剛改過那一格，圖還在重畫：等拖曳點換成重畫後留下來的那一個再拖（重畫會把整張圖的節點換新）。
+        page.evaluate(SETTLED_NODE, '#ss-plan [data-drag="front-low"]')
+        handle = plan.locator('[data-drag="front-low"]').first
+        expect(handle).to_be_visible()
+        _drag(page, handle, -0.2 * scale)
+        expect(near).to_have_value("0.4")
+        page.locator("#more").evaluate("details => { details.open = true; }")
+        page.evaluate(BEFORE_NODE, '#ss-plan .plan-wall-name[data-wall="yL"]')  # 換前牆之前先記下現在那一個節點
+        on_tab(page, "#front-wall").select_option("yL")
+        expect(plan.locator('.plan-wall-name[data-wall="yL"]')).to_have_text("前牆")
+        page.evaluate(SETTLED_NODE, '#ss-plan .plan-wall-name[data-wall="yL"]')
+        front_label = plan.locator('.plan-wall-name[data-wall="yL"]')
+        expect(front_label).to_be_visible()
+        assert _wall_label(plan, "yL")["y"] < _box(room)["y"]
+        _assert_quiet(watched)
+
+
+def test_design_elevation_shows_adjacent_walls_but_floor_has_no_ends(browser: Browser, tmp_path: Path) -> None:
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as url, _open(browser, url) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        wait_settled(page)
+        in_step(page, "#elevation-wall-y0").click()
+        wall = page.locator("#elevation-svg")
+        _ends(wall, "後牆", "前牆")
+        in_step(page, "#elevation-wall-floor").click()
+        expect(wall.locator(".wall-end")).to_have_count(0)
+        _assert_quiet(watched)
+
+
+def test_tabs_fit_their_buttons_and_wall_labels_fit_narrow_drawings(browser: Browser, tmp_path: Path) -> None:
+    _write(tmp_path, _room(ROOM))
+    # 假時鐘（_open 的 fake_clock）：時間照常走，run_for 可以把 resize 之後那 150 ms 的 debounce 直接快轉過去，
+    # 不必碰運氣等它自己到點（審查第 7 輪第 6 條：任何一張 plan-drawn 都可能提早放行）。
+    with _serve(tmp_path) as url, _open(browser, url, viewport_width=1440, fake_clock=True) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_view(page, "opening-wall")
+        tabs = page.locator("#opening-walls")
+        total = cast(float, tabs.evaluate("""row => {
+          const style = getComputedStyle(row);
+          return [...row.children].reduce((width, button) => width + button.getBoundingClientRect().width, 0)
+            + (row.children.length - 1) * parseFloat(style.columnGap)
+            + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+        }"""))
+        assert _box(tabs)["width"] <= total + 4
+        for width, height in ((390, 844), (900, 700)):
+            page.evaluate(RESIZED)
+            width_before = cast(float, page.evaluate("document.getElementById('plan-xy').getBoundingClientRect().width"))
+            page.set_viewport_size({"width": width, "height": height})
+            # 快轉過 resize 之後 150 ms 的 debounce（input_steps.js 的 setTimeout 呼叫 window.drawShownPlan）：那一張重畫就在這裡發生。
+            page.clock.run_for(200)
+            show_view(page, "plan-xy")
+            # 等 debounce 之後那一張真的畫完、而且連續三格動畫沒有再重畫才量（量到的就是最後那一張，不會量到一半被換掉）。
+            page.evaluate(RESIZED_DRAWN, width_before)
+            plan = page.locator("#plan-xy")
+            labels = plan.locator(".plan-wall-name")
+            expect(labels).to_have_count(4)
+            for label in labels.all():
+                expect(label).to_be_visible()
+                _inside(_box(label), _box(plan))
+            _inside(_box(plan.locator(":scope > rect").first), _box(plan))
+            show_view(page, "opening-wall")
+            wall = page.locator("#opening-wall")
+            expect(wall.locator(".wall-end")).to_have_count(2)
+            for label in wall.locator(".wall-end").all():
+                expect(label).to_be_visible()
+                _inside(_box(label), _box(wall))
+            assert _box(tabs)["width"] <= _box(wall)["width"]
+        _assert_quiet(watched)
+
+
+def test_cut_corner_labels_are_outside_the_outline_and_front_is_up(browser: Browser, tmp_path: Path) -> None:
+    _write(tmp_path, _with_plan(listening_document(), back_left={"along_end_m": 1.0, "along_side_m": 2.0}))
+    with _serve(tmp_path) as url, _open(browser, url) as watched:
+        page = watched.page
+        _opened(page, "listen")
+        show_view(page, "plan-xy")
+        plan = page.locator("#plan-xy")
+        outline = _box(plan.locator("polygon.plan-outline"))
+        _inside(outline, _box(plan))
+        front, back, left, right = [_wall_label(plan, wall) for wall in ("x0", "xL", "y0", "yL")]
+        assert front["y"] + front["height"] < outline["y"]
+        assert back["y"] > outline["y"] + outline["height"]
+        assert left["x"] + left["width"] < outline["x"]
+        assert right["x"] > outline["x"] + outline["width"]
+        _assert_quiet(watched)
+
+
+def test_viewing_plan_and_wall_does_not_write_scheme(browser: Browser, tmp_path: Path) -> None:
+    path = _write(tmp_path, _room(ROOM))
+    before = path.read_bytes()
+    saves: list[str] = []
+
+    def capture(request: Request) -> None:
+        if request.method == "PUT" or (request.method == "POST" and "/api/schemes" in request.url):
+            saves.append(request.url)
+
+    with _serve(tmp_path) as url, _open(browser, url) as watched:
+        page = watched.page
+        page.on("request", capture)
+        _opened(page, ROOM)
+        show_view(page, "plan-xy")
+        show_view(page, "opening-wall")
+        page.locator("#opening-wall-y0").click()
+        show_view(page, "plan-xy")
+        wait_settled(page)
+        assert saves == []
+        assert path.read_bytes() == before
+        _assert_quiet(watched)
+
+
+def test_plan_payload_gives_front_and_wall_names_with_coordinate_fallback() -> None:
+    usual = plan_for(Scheme.model_validate(_room(ROOM)), DIRECTIVITY)
+    assert usual["front_wall"] == "x0"
+    assert usual["wall_names"] == {"x0": "前牆", "xL": "後牆", "y0": "左牆", "yL": "右牆"}
+
+    ambiguous = Scheme.model_validate(cases.document(facing="north"))
+    assert front_wall(ambiguous) is None
+    fallback = plan_for(ambiguous, DIRECTIVITY)
+    assert fallback["front_wall"] == "yL"
+    assert fallback["wall_names"] == {"x0": "x 起點牆", "xL": "x 終點牆", "y0": "y 起點牆", "yL": "y 終點牆"}

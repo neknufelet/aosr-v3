@@ -89,6 +89,11 @@ body.app>main,body.app>#zone-page{grid-column:1;grid-row:2;min-width:0}
 #plan-drawings{grid-area:draw;display:grid;grid-template-columns:minmax(0,1fr);gap:0}
 #plan-drawings>.drawing{grid-area:1/1;display:flex;flex-direction:column}
 #plan-drawings>.drawing:not(.shown){visibility:hidden}
+/* 藏起來的那張除了看不見，也不准接走指標：SVG 裡寫了 pointer-events="all" 的家具連 visibility:hidden 都照樣算命中目標，
+   疊在同一格的側面圖會蓋在平面圖上面把按壓、拖曳吃掉（#1699 第 6 輪）。那個屬性寫在圖上每一塊家具身上，
+   只擋外框擋不到（屬性蓋過繼承），所以外框與裡面每一個子節點都要寫。 */
+#plan-drawings>.drawing:not(.shown),
+#plan-drawings>.drawing:not(.shown) *{pointer-events:none}
 #plan-drawings h3{font-size:.8125rem;font-weight:400;color:var(--soft);margin:0 0 .25rem}
 #plan-drawings svg{box-sizing:border-box}
 /* 點平面圖上合併的標記時，一點一行（伺服器給的明細用換行分隔）。 */
@@ -708,7 +713,7 @@ svg.draggable g[data-keys^="speaker:"],svg.draggable g[data-keys*="receiver:"]{c
 #furniture-editor .furniture-fields input,#furniture-editor .furniture-fields select{width:100%;min-width:0;font-size:.875rem;color:var(--ink)}
 #furniture-editor .furniture-fields .note{font-size:.75rem;margin:.2rem 0 0}
 /* 01 門窗在牆面圖上擺（opening_elevation.js）：圖上面四個牆名換面；選中的那一面白底切角（同初始材質選中）。 */
-#opening-walls{display:flex;gap:.3rem;margin:0 0 .35rem}
+#opening-walls{display:flex;align-self:flex-start;max-width:100%;flex-wrap:wrap;gap:.3rem;margin:0 0 .35rem}
 #opening-walls button{font-size:.8125rem;padding:.2rem .6rem}
 #opening-walls button[aria-pressed=true]{background:linear-gradient(135deg,var(--bg) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
 #opening-wall{touch-action:none;user-select:none}  /* 觸控拉角不被瀏覽器拿去捲頁 */

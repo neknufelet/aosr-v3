@@ -1,9 +1,9 @@
 // 02 喇叭和座位的平面（#1342 定稿）：照表單現在填的畫出程式能動的範圍；白方塊可以拖（設計稿 IA02），拖的就是表單那幾格。
-// 喇叭框四邊各一個（離前牆最近／最遠、間距最窄／最寬），主位粗線兩端（喇叭到主位最近／最遠），禁區整塊拖、右上角拉大小、× 刪掉。
+// 喇叭框四邊各一個（離前牆最近／最遠、間距最窄／最寬），主位粗線兩端（喇叭到主位最近／最遠），禁區整塊拖、拉角改大小、× 刪掉。
 // 範圍的數字只寫在右欄那幾格（圖上不再寫一次）；現在的兩支喇叭與主位畫實心小方塊。
 // 左喇叭一個框（離前牆最近～最遠 × 半個間距最窄～最寬），右喇叭是它的鏡像；主位是中線上一段（喇叭離前牆＋喇叭到主位）；
 // 座位不能搬時畫原方案的主位一點；禁區斜線、喇叭可用區虛線。房間、主位讀方案事實（search_start.js 的 facts）。
-// 座標：x 往右、y 往上，跟 01 的平面圖同一個方向。搜房型時畫最大的那一間（虛線是最小的那一間），兩間對齊前牆與中軸：
+// 跟 01 平面圖一樣，前牆朝上。搜房型時畫最大的那一間（虛線是最小的那一間），兩間對齊前牆與中軸：
 // 喇叭與主位是從前牆、中軸量的，房間大小變了它們跟著前牆走。
 (() => {
 const byId = (id) => document.getElementById(id);
@@ -44,21 +44,30 @@ function frame(room, wall, offset) {
   }[wall];
 }
 function draw() {
-  const svg = byId("ss-plan");
-  if (!svg) return;
+  const svg = byId("ss-plan"), planMap = window.planMap;
+  if (!svg || !planMap) return;
   svg.replaceChildren();
   const facts = typeof window.searchFacts === "function" ? window.searchFacts() : null;
-  const width = svg.clientWidth, pad = 36;
-  if (!facts || width < 2 * pad + 40) { byId("plan-note").textContent = facts ? "" : "先讀一份方案"; return; }
+  const width = svg.clientWidth, padX = planMap.labelsPad, padY = 36;
+  if (!facts || width < 2 * padX + 40) {
+    view = null;
+    byId("plan-note").textContent = facts ? "" : "先讀一份方案";
+    return;
+  }
   const {room, small} = rooms(facts), wall = byId("front-wall").value || facts.front_wall_guess;
   const offset = number("axis-offset") ?? 0, at = frame(room, wall, offset);
-  const scale = Math.min((width - 2 * pad) / room.Lx, 520 / room.Ly);
-  const height = room.Ly * scale + 2 * pad;
+  const basis = planMap.frame(wall, {u: [0, room.Lx], v: [0, room.Ly]});
+  // 房間轉向時，高度上限隨畫面深度調整；房間框最多 840 像素，留空間給上下留白和頁面控制列。
+  const heightLimit = Math.min(840, 520 * basis.height / room.Ly);
+  const scale = Math.min((width - 2 * padX) / basis.width, heightLimit / basis.height);
+  const roomBox = {x: (width - basis.width * scale) / 2, y: padY, width: basis.width * scale, height: basis.height * scale};
+  const height = roomBox.height + 2 * padY;
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.style.height = `${height}px`;
-  const px = ([x, y]) => [pad + x * scale, pad + (room.Ly - y) * scale];
+  svg.dataset.map = JSON.stringify({...basis, scale, left: roomBox.x, top: roomBox.y});
+  const px = point => planMap.toScreen(svg, point);
   const deepOf = wall[0] === "x" ? room.Lx : room.Ly, wideOf = wall[0] === "x" ? room.Ly : room.Lx;
-  view = {room, wall, offset, pad, scale, deep: deepOf, wide: wideOf, low: window.searchMinDistance?.() ?? 0.05};
+  view = {room, wall, offset, deep: deepOf, wide: wideOf, low: window.searchMinDistance?.() ?? 0.05};
   const handle = (point, kind, extra = {}) => {
     const [x, y] = px(point);
     svg.append(node("rect", {x: x - 5, y: y - 5, width: 10, height: 10, class: "handle", "data-drag": kind, ...extra}));
@@ -77,7 +86,8 @@ function draw() {
   const outline = facts.plan_m && room.Lx === facts.room_m.Lx && room.Ly === facts.room_m.Ly ? facts.plan_m : null;
   svg.append(defs);
   if (outline) box(outline, {class: "room"});
-  else svg.append(node("rect", {x: pad, y: pad, width: room.Lx * scale, height: room.Lx > 0 ? room.Ly * scale : 0, class: "room"}));
+  else svg.append(node("rect", {...roomBox, class: "room"}));
+  planMap.wallLabels(svg, wall, roomBox, 1);
   // 前牆那一邊加粗、寫字；中軸一條點劃線。
   const deep = wall[0] === "x" ? room.Lx : room.Ly, along = wall[0] === "x" ? room.Ly : room.Lx;
   const half = along / 2;
@@ -90,7 +100,6 @@ function draw() {
   svg.append(node("line", {x1: px(f1)[0], y1: px(f1)[1], x2: px(f2)[0], y2: px(f2)[1], class: "front"}));
   const [m1, m2] = [at(0, 0), at(deep, 0)];
   svg.append(node("line", {x1: px(m1)[0], y1: px(m1)[1], x2: px(m2)[0], y2: px(m2)[1], class: "axis"}));
-  text(at(0.12, half - offset - 0.3), "前牆", {class: "word"});
   const front = span("front-low", "front-high", true), spacing = span("spacing-low", "spacing-high", true);
   if (front && spacing) {
     // 面向前牆時的左手邊（同 wall_words.py 的 LEFT_OF）：x0 往 −y、xL 往 +y、y0 往 +x、yL 往 −x。
@@ -154,8 +163,8 @@ function draw() {
     // 離前牆那一條畫在左喇叭外側、範圍框再外面一點；間距那一條畫在喇叭前面（靠前牆那一側）。
     const outer = left * (Math.max(nowS / 2 + w, (spacing?.[1] ?? 0) / 2) + 0.25), gap = Math.max(nowF - d - 0.15, nowF / 2);
     const metres = (value) => `${exact(value)} m`;
-    dim(point(0, outer), point(nowF, outer), metres(nowF), along === 0 ? [0, -6] : [10, 4]);
-    dim(point(gap, left * nowS / 2), point(gap, -left * nowS / 2), metres(nowS), along === 0 ? [-18, 4] : [0, -6]);
+    dim(point(0, outer), point(nowF, outer), metres(nowF), [-18, 4]);
+    dim(point(gap, left * nowS / 2), point(gap, -left * nowS / 2), metres(nowS), [0, -6]);
     // 箱子轉向主位（產品預設指向每一組都朝主位對準，同 room3d.js 的喇叭）：深度那一邊順著喇叭到主位的連線。
     const seatNow = point(nowF + (nowL > 0 ? nowL : 1), facts.primary_m[across] - mid);
     const turned = ([x, y], half) => {
@@ -177,7 +186,7 @@ function draw() {
     });
     if (!locked && nowL > 0) {
       const seatA = facts.primary_m[across] - mid, seat = point(nowF + nowL, seatA);
-      dim(point(nowF, seatA + SEAT), point(nowF + nowL, seatA + SEAT), metres(nowL), along === 0 ? [0, -6] : [10, 4]);
+      dim(point(nowF, seatA + SEAT), point(nowF + nowL, seatA + SEAT), metres(nowL), [-left * 18, 4]);
       square(seat, SEAT / 2, SEAT / 2, {class: "now", "data-drag": "now-seat"});
       text([seat[0], seat[1] + SEAT / 2], "主位", {class: "word", dy: -6, "text-anchor": "middle"});
     }
@@ -264,8 +273,10 @@ function setField(id, value) {
 // 指標在房間裡的哪一點：{x, y} 房間座標，{d, a} 離前牆、沿牆離中軸。
 function where(event) {
   if (!view) return null;
-  const box = byId("ss-plan").getBoundingClientRect();
-  const x = (event.clientX - box.left - view.pad) / view.scale, y = view.room.Ly - (event.clientY - box.top - view.pad) / view.scale;
+  const svg = byId("ss-plan"), matrix = svg.getScreenCTM();
+  if (!matrix) return null;
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+  const [x, y] = window.planMap.toRoom(svg, [point.x, point.y]);
   const {room, wall, offset} = view, axis = (wall[0] === "x" ? room.Ly : room.Lx) / 2 + offset;
   const d = {x0: x, xL: room.Lx - x, y0: y, yL: room.Ly - y}[wall], a = (wall[0] === "x" ? y : x) - axis;
   return {x, y, d, a};
@@ -377,5 +388,9 @@ window.addEventListener("DOMContentLoaded", () => {
   svg?.addEventListener("pointerdown", down);
   svg?.addEventListener("pointermove", move);
   for (const kind of ["pointerup", "pointercancel"]) svg?.addEventListener(kind, up);
+});
+// 02 載入共用的平面圖座標換算，等它讀完再補畫一次。
+import("/static/plan.js").then(later, () => {
+  byId("plan-note").textContent = "讀不到平面圖的座標換算。";
 });
 })();

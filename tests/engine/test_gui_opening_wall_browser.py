@@ -225,11 +225,10 @@ def test_l2_a_buttonless_mouse_move_drops_a_drag_that_never_started(tmp_path: Pa
         assert watched.page_errors == []
 
 
-# 平面圖上那一個門：開口那一條與門扇的兩端換回公尺（照圖上 data-map 的比例），連同它沿牆的方案座標。
+# 平面圖上那一個門：開口那一條與門扇的兩端換回公尺，連同它沿牆的方案座標。
 PLAN_DOOR = """() => {
-  const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
-  const back = (text) => text.trim().split(/\\s+/).map(pair => { const [x, y] = pair.split(',').map(Number);
-    return [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0]; });
+  const svg = document.getElementById('plan-xy');
+  const back = text => text.trim().split(/\\s+/).map(pair => window.planMap.toRoom(svg, pair.split(',').map(Number)));
   const lines = svg.querySelectorAll('g[data-plan-opening] polyline');
   const picked = initialOpenings.picked();
   const item = initialOpenings.items(picked.wall).find(entry => entry.id === picked.id);
