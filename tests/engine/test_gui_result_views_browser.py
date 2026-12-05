@@ -17,6 +17,12 @@ def _assert_text_fits(page: Page, selector: str) -> None:
         assert box["height"] < 30
 
 
+def _tallest_text(page: Page) -> float:
+    """平面圖上最高的那個字（框高，px）；一個字都沒有就是 0。"""
+    return float(page.locator("#result-view-plan text").evaluate_all(
+        "nodes => Math.max(0, ...nodes.map(node => node.getBoundingClientRect().height))"))
+
+
 def test_the_drawing_has_a_3d_plan_side_switch_and_3d_is_first(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
     _save(tmp_path, result)
@@ -183,10 +189,13 @@ def test_a_flat_view_is_redrawn_at_normal_text_size_after_the_window_grows(
             page.locator('#room-views [data-view="plan"]').click()
             expect(page.locator("#result-view-plan g[data-keys]").first).to_be_visible()
             page.set_viewport_size({"width": 1440, "height": 1000})
-            page.wait_for_function(
-                "() => [...document.querySelectorAll('#result-view-plan text')]"
-                ".every(node => node.getBoundingClientRect().height < 30)")
-            _assert_text_fits(page, "#result-view-plan text")
+            page.wait_for_timeout(500)
+            grown = _tallest_text(page)
+            # 對照：直接在桌機寬打開同一張圖的字高
+            page.reload(wait_until="networkidle")
+            expect(page.locator("#result-view-plan g[data-keys]").first).to_be_visible()
+            fresh = _tallest_text(page)
+            assert 0 < grown <= fresh + 1, (grown, fresh)
             assert errors == []
         finally:
             page.close()
@@ -207,7 +216,14 @@ def test_the_big_flat_view_is_only_a_picture(
                 drawing = page.locator(f"#result-view-{view}")
                 expect(drawing.locator("g[data-keys]").first).to_be_visible()
                 expect(drawing.locator("[tabindex]")).to_have_count(0)
-                assert drawing.evaluate("node => getComputedStyle(node).pointerEvents") == "none"
+                # plan.js 給家具、箱體的多邊形寫 pointer-events="all"（這份結果沒有家具）：照樣塞一個進去，也要按不到
+                drawing.evaluate("""node => {
+                    const shape = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+                    shape.setAttribute("pointer-events", "all");
+                    node.querySelector("g[data-keys]").append(shape);
+                }""")
+                assert drawing.evaluate(
+                    "node => [node, ...node.querySelectorAll('*')].every(n => getComputedStyle(n).pointerEvents === 'none')")
             assert errors == []
         finally:
             page.close()
