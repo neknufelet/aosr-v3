@@ -6,11 +6,12 @@
 // 原牆自動算（KKT 12-01）：開算設計時一起開、結果頁打開時沒有就由 zone_result.js 自己開；這裡沒有按鈕，只照狀態寫一行。
 (() => {
 const NS = "http://www.w3.org/2000/svg";
-const MORE_KEY = "aosr-result-more", TAB_KEY = "aosr-result-tab";
+const MORE_KEY = "aosr-result-more", TAB_KEY = "aosr-result-tab", VIEW_KEY = "aosr-result-view";
 const TABS = ["overview", "response", "low", "reflect", "decay", "seats", "unsure", "build"];
+const VIEWS = ["3d", "plan", "side"];
 const FIGURE_KEYS = {response: ["low_frequency"], low: ["low_frequency"], reflect: ["reflection", "flutter"],
   decay: ["reverberation"], seats: ["seats"], unsure: [], build: []};
-const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "overview", wantBuild: false, role: null, path: null};
+const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "overview", view3: "3d", wantBuild: false, role: null, path: null};
 const room = {yaw: -2.35, pitch: 0.55, drag: null};
 const byId = (id) => document.getElementById(id);
 const ink = () => css("--ink", "#e4e5e7"), soft = () => css("--soft", "#a0a7ad");
@@ -486,6 +487,24 @@ async function loadBaseline() {
   drawFigures(); drawPane(); drawBaseline();
 }
 
+function drawFlatViews() {
+  if (!first.view?.plan?.views || !["plan", "side"].includes(first.view3)) return;
+  window.drawPlan(first.view.plan, {planXY: "result-view-plan", planXZ: "result-view-side",
+    detail: byId("result-view-detail"), legend: byId("result-view-legend")});
+  byId("result-view-plan").querySelector("rect")?.classList.add("plan-outline");
+}
+function showView(view) {
+  first.view3 = view;
+  remember(VIEW_KEY, view);
+  for (const button of document.querySelectorAll("#room-views [data-view]"))
+    button.setAttribute("aria-pressed", String(button.dataset.view === view));
+  byId("result-room").toggleAttribute("hidden", view !== "3d");
+  byId("result-view-plan").toggleAttribute("hidden", view !== "plan");
+  byId("result-view-side").toggleAttribute("hidden", view !== "side");
+  byId("result-room-cap").hidden = view !== "3d";
+  drawFlatViews();
+}
+
 // results.js 讀到結果時叫（view）；zone_result.js 每次讀到分區附表時叫（zones）。
 window.drawFirstLayer = (view) => {
   first.view = view;
@@ -493,6 +512,7 @@ window.drawFirstLayer = (view) => {
   drawOverview(); drawFigures(); drawUnsure(); drawBuild(); drawRoom(); drawPane();
   if (first.zones) { drawBaseline(); loadBaseline(); }  // 附表比結果先到時，原牆那一格在這裡補畫
   syncTabVisibility();
+  showView(first.view3);
 };
 window.drawFirstLayerBaseline = () => { if (first.view) drawBaseline(); };
 window.drawFirstLayerZones = (zones) => {
@@ -508,8 +528,12 @@ window.addEventListener("DOMContentLoaded", () => {
   showMore(remembered(MORE_KEY, "closed") === "open");
   const tab = remembered(TAB_KEY, "overview");
   first.tab = TABS.includes(tab) ? tab : "overview";
+  const view = remembered(VIEW_KEY, "3d");
+  first.view3 = VIEWS.includes(view) ? view : "3d";
   for (const button of document.querySelectorAll("#result-tabs [data-tab]"))
     button.onclick = () => selectTab(button.dataset.tab);
+  for (const button of document.querySelectorAll("#room-views [data-view]"))
+    button.onclick = () => showView(button.dataset.view);
   byId("result-more-open").onclick = () => goMore("result-more");
   byId("result-more-close").onclick = () => { showMore(false); byId("result-first").scrollIntoView({block: "start"}); };
   byId("build-more").onclick = () => goMore("zone-result");

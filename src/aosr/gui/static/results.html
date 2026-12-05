@@ -32,7 +32,15 @@
       <div id="rs-cols" class="rs-cols">
         <div id="rs-left" class="rs-left">
           <div class="rs-roomcol">
+            <div class="rs-viewrow"><span id="room-views" class="seg" role="group" aria-label="看哪一張圖">
+              <button type="button" data-view="3d" aria-pressed="true">3D</button>
+              <button type="button" data-view="plan" aria-pressed="false">平面</button>
+              <button type="button" data-view="side" aria-pressed="false">側面</button>
+            </span></div>
             <svg id="result-room" class="rs-room" role="img" aria-label="房間：實心是要貼的位置"></svg>
+            <svg id="result-view-plan" class="rs-flat" role="img" aria-label="平面圖" hidden></svg>
+            <svg id="result-view-side" class="rs-flat" role="img" aria-label="側面圖" hidden></svg>
+            <p id="result-view-detail" hidden></p><ul id="result-view-legend" hidden></ul>
             <p class="rs-cap" id="result-room-cap">實心＝要貼的位置</p>
           </div>
           <section id="result-data" class="rs-data" aria-label="聲學數據">
