@@ -135,7 +135,7 @@ def test_01_opens_on_the_3d_room_and_remembers_the_view(tmp_path: Path, browser:
             page.wait_for_function("document.getElementById('room-3d').width > 300")
             room = page.evaluate("scheme.scene.room_m")
             expect(page.locator(".app-top #save-id")).to_have_value(EXAMPLE)
-            expect(page.locator(".app-top #top-room-size")).to_have_text(
+            expect(page.locator("#plan-size #top-room-size")).to_have_text(  # 12-05 從頂列搬到圖下
                 " × ".join(f"{room[key]:g}" for key in ("Lx", "Ly", "Lz")) + " m")
             expect(page.locator(".input-nav")).to_have_count(0)
             page.locator("#view-plan-xy").click()

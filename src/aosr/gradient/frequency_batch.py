@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Final
 
@@ -43,10 +44,35 @@ CPU_MEMORY_SHARE: Final = 0.15
 GPU_MAX_FREQUENCY_BATCH: Final = 12
 
 
+def _unescaped(field: str) -> str:
+    """mountinfo 欄位裡的八進位跳脫（空白寫成 ``\\040`` 之類）換回原字。"""
+    return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), field)
+
+
+def _mount_root(mountinfo: Path, root: Path) -> str | None:
+    """cgroup 第二版掛在 ``root`` 的那一筆的掛載根（mountinfo 第四欄，例如容器只掛子樹時是 ``/上一層``）；讀不到或沒有那一筆回 None。
+
+    Linux 的路徑可以是任意位元組，別的掛載點名字不是 UTF-8 時不能整份讀不進來（#1468 第三步 3c 10 Fable 審查低 2）：
+    照 ``surrogateescape`` 讀，那幾個位元組變成代用字元、只留在那一行，cgroup2 那一行照常比；``Path`` 在 Linux 也是這樣
+    把檔名位元組變成字串，``root`` 本身有這種位元組時兩邊仍是同一個寫法。"""
+    try:
+        lines = mountinfo.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        fields, _, tail = line.partition(" - ")
+        parts = fields.split()
+        if len(parts) >= 5 and tail.split()[:1] == ["cgroup2"] and _unescaped(parts[4]) == str(root):
+            return _unescaped(parts[3])
+    return None
+
+
 def cgroup_memory_limit(*, proc: Path = Path("/proc/self/cgroup"), root: Path = Path("/sys/fs/cgroup")) -> int | None:
     """這個行程所在 cgroup（第二版）一路往上最嚴的 ``memory.max``；沒有上限或讀不到回 None。
 
     網頁開的搜尋服務帶 ``MemoryMax``（gradient_jobs）：機器記憶體再大，超過那一格行程就被殺，所以處理器那邊的上限要取兩者較小。
+    ``proc`` 記的路徑是從 cgroup 階層的根算起；容器只掛子樹時，掛載點 ``root`` 對應的是 mountinfo（跟 ``proc`` 同一個資料夾）
+    記的掛載根，要先扣掉它再接到 ``root`` 後面（#1468 第三步 3c 10）。讀不到 mountinfo、或掛載根不是行程路徑的開頭，照原路徑接。
     """
     try:
         lines = proc.read_text(encoding="utf-8").splitlines()
@@ -55,6 +81,9 @@ def cgroup_memory_limit(*, proc: Path = Path("/proc/self/cgroup"), root: Path = 
     relative = next((line.split(":", 2)[2] for line in lines if line.startswith("0::")), None)
     if relative is None:
         return None
+    mounted = (_mount_root(proc.with_name("mountinfo"), root) or "/").rstrip("/")
+    if mounted and (relative == mounted or relative.startswith(mounted + "/")):
+        relative = relative[len(mounted):]
     limits = []
     folder = root / relative.lstrip("/")
     while True:

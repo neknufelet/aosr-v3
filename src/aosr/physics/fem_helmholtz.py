@@ -2,8 +2,8 @@
 
 採 ``e^(+jωt)``：``A = K - k²M + jωρ Σ(B_w/Z_w)``，右側是音源點
 P2 基底值乘 ``4π``。每面可用固定實數或逐頻複數阻抗，``None`` 表示整軸剛性牆。
-PARDISO 同一個 solver 物件在每個後續頻點呼叫 ``refactor``，因此每點重新分解；
-解法例外不攔截、不退回其他直接解或疊代解。
+每頻重新分解一次（處理器：PARDISO 同一個物件 ``refactor``；顯卡：cuDSS 單精度＋雙精度修正，
+見 :mod:`aosr.physics.fem_sweep`）；解法例外不攔截、不退回其他直接解或疊代解或另一個裝置。
 """
 from __future__ import annotations
 
@@ -18,9 +18,9 @@ from scipy.sparse import csr_matrix
 from skfem import Basis, ElementTetP2, FacetBasis, MeshTet, asm
 from skfem.models.poisson import laplace, mass
 
-from aosr import runtime
 from aosr.geometry.shoebox import Point, Wall
 from aosr.geometry.shoebox_mesh import ShoeboxMesh
+from aosr.physics.fem_sweep import open_sweep
 
 
 P2_PRODUCT_INTEGRATION_ORDER = 4
@@ -399,10 +399,6 @@ def solve_frequency_responses_many(
     selected_pairs = _response_pairs(right_hand_sides, receivers, pairs)
     if any(load.shape != (operators.basis.N,) for load in right_hand_sides.values()):
         raise ValueError("每個右邊向量必須是一維 (N,)")
-    runtime.preload_mkl()
-    runtime.set_pardiso_threads()
-    from pydiso.mkl_solver import MKLPardisoSolver
-
     probes = {name: _point_operator(operators, point) for name, point in receivers.items()}
     targets = {source: tuple(receiver for key, receiver in selected_pairs if key == source)
                for source in right_hand_sides}
@@ -411,19 +407,23 @@ def solve_frequency_responses_many(
     anchor = _frequency_system(
         operators, frequencies_hz, rows, zones, 0,
         density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
-    solver = MKLPardisoSolver(anchor, matrix_type="complex_symmetric", factor=False)
-    for index in indices:
-        system = anchor if index == 0 else _frequency_system(
-            operators, frequencies_hz, rows, zones, index,
-            density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
-        if not (np.array_equal(system.indptr, anchor.indptr)
-                and np.array_equal(system.indices, anchor.indices)):
-            raise ValueError("有限元素矩陣非零位置與錨定矩陣不同")
-        solver.refactor(system)
-        for source, load in right_hand_sides.items():
-            solution = solver.solve(load)
-            for receiver in targets[source]:
-                pressures[source, receiver].append(complex((probes[receiver] @ solution)[0]))
+    loads = list(right_hand_sides.values())
+    # 裝置照這個行程的設定（#1639）：處理器那一路跟改之前同一串 pydiso 呼叫，顯卡那一路修正到同一個殘差上限。
+    sweep = open_sweep(anchor)
+    try:
+        for index in indices:
+            system = anchor if index == 0 else _frequency_system(
+                operators, frequencies_hz, rows, zones, index,
+                density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
+            if not (np.array_equal(system.indptr, anchor.indptr)
+                    and np.array_equal(system.indices, anchor.indices)):
+                raise ValueError("有限元素矩陣非零位置與錨定矩陣不同")
+            solutions = sweep.solve(system, loads, float(frequencies_hz[index]))
+            for source, solution in zip(right_hand_sides, solutions, strict=True):
+                for receiver in targets[source]:
+                    pressures[source, receiver].append(complex((probes[receiver] @ solution)[0]))
+    finally:
+        sweep.close()
     return {pair: np.asarray(values, dtype=np.complex128)
             for pair, values in pressures.items()}
 

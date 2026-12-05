@@ -195,3 +195,32 @@ def test_unregistered_hash_partitions_and_group_overrides(tmp_path: Path) -> Non
     renamed_nodes.append(renamed + '::test_one')
     assert original not in render_inputs(renamed_nodes, registry, 'shard-a').args.splitlines()
     assert renamed in render_inputs(renamed_nodes, registry, 'shard-b').args.splitlines()
+
+
+def test_head_start_is_optional_and_read_as_seconds(tmp_path: Path) -> None:
+    """沒寫 [head_start] 就是空的；寫了就依片名排好、秒數換成浮點。"""
+    assert load_registry(write_registry(tmp_path)).head_start == ()
+    text = REGISTRY + '[head_start]\nshard-b = 620\nshard-a = 1.5\n'
+    assert load_registry(write_registry(tmp_path, text)).head_start == (("shard-a", 1.5), ("shard-b", 620.0))
+
+
+@pytest.mark.parametrize("body", [
+    "",
+    "shard-z = 10",
+    "shard-b = 0",
+    "shard-b = -5",
+    "shard-b = true",
+    "shard-b = nan",
+    "shard-b = inf",
+    'shard-b = "620"',
+    "shard-b = 1" + "0" * 400,
+], ids=["empty", "unknown-shard", "zero", "negative", "bool", "nan", "inf", "string", "overflow"])
+def test_bad_head_start_is_tool_broken(tmp_path: Path, body: str) -> None:
+    """片名不在 shards、秒數不是有限正數、或寫了空表，都不准悄悄當成零。"""
+    with pytest.raises(ToolBroken, match="head_start"):
+        load_registry(write_registry(tmp_path, REGISTRY + f"[head_start]\n{body}\n"))
+
+
+def test_head_start_must_be_a_table(tmp_path: Path) -> None:
+    with pytest.raises(ToolBroken, match="head_start"):
+        load_registry(write_registry(tmp_path, "head_start = 3\n" + REGISTRY))

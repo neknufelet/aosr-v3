@@ -12,6 +12,7 @@ from typing import cast
 import pytest
 
 from aosr.runtime import child_process_env, configure_jax
+from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._scheme_cache import shared_json
 
 type Measurement = Callable[[str], dict[str, object]]
@@ -26,8 +27,9 @@ def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> Measur
             env = child_process_env(threads=1)
             configure_jax(platforms='cpu', enable_x64=True, env=env)
             env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'], str(Path(__file__).resolve().parents[2])))
-            done = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_external_probe', mode, str(output)],
-                cwd=directory, env=env, capture_output=True, text=True, timeout=900)
+            with heavy_probe_slot():
+                done = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_external_probe', mode, str(output)],
+                    cwd=directory, env=env, capture_output=True, text=True, timeout=900)
             assert done.returncode == 0, done.stdout + done.stderr
             return output.read_text()
         return cast(dict[str, object], json.loads(shared_json(tmp_path_factory, worker_id, f'six-external-{mode}', produce)))

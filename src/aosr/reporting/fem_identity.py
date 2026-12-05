@@ -4,7 +4,8 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from aosr.reporting.import_closure import environment_digest, feed_segment, import_code_digest, scan_import_closure
+from aosr.reporting.closure_code import closure_code_digest
+from aosr.reporting.import_closure import environment_digest, feed_segment
 
 FEM_ENTRY_MODULE = "aosr.reporting.fem_slices"
 
@@ -16,8 +17,10 @@ def fem_identity(*, package_root: Path | None = None) -> str:
     """
     root = package_root if package_root is not None else Path(__file__).resolve().parents[1]
     digest = hashlib.sha256()
-    feed_segment(digest, b"code", import_code_digest(root, FEM_ENTRY_MODULE).encode())
-    for name in scan_import_closure(root, FEM_ENTRY_MODULE)[0].data_files:
+    # 同一支行程裡原文沒變的檔不重掃（#1672）；摘要逐位等於 import_code_digest、資料清單等於 scan_import_closure 那一份。
+    closure, code = closure_code_digest(root, FEM_ENTRY_MODULE)
+    feed_segment(digest, b"code", code.encode())
+    for name in closure.data_files:
         feed_segment(digest, b"data:" + name.encode(), (root / "config" / "data" / name).read_bytes())
     feed_segment(digest, b"environment", environment_digest().encode())
     return "fem-v1:" + digest.hexdigest()

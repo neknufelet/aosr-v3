@@ -199,6 +199,7 @@ parser.add_argument("--slices", type=int)
 parser.add_argument("--out")
 parser.add_argument("--engine-commit")
 parser.add_argument("--capabilities")
+parser.add_argument("--gpu-slots", type=int, default=1)
 args = parser.parse_args()
 root = Path(args.capabilities)
 out = Path(args.out)
@@ -223,7 +224,7 @@ child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
 record = {"start": time.monotonic(), "pid": os.getpid(), "child": child.pid if child else None,
           "env": dict(os.environ), "cwd": str(Path.cwd()), "schemes": args.schemes,
           "indices": indices, "slice": args.slice, "slices": args.slices, "out": str(out),
-          "engine_commit": args.engine_commit}
+          "engine_commit": args.engine_commit, "gpu_slots": args.gpu_slots}
 publish(record)
 time.sleep(options.get("sleep", 0))
 sys.stderr.write(options.get("stderr", ""))

@@ -10,12 +10,15 @@ import math
 import json
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pytest
 from numpy.typing import NDArray
+from scipy.sparse import csr_matrix
 
 from aosr.config.fem_reduced import load_reduced_model_settings
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
@@ -25,9 +28,9 @@ from aosr.geometry.plan_zones import ZoneCell
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import fem_reduced as reduced
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
-from aosr.physics.fem_helmholtz import Impedance
+from aosr.physics.fem_helmholtz import Impedance, P2Operators
 from aosr.physics.fem_reduced_boundary import boundary_patches
-from aosr.physics.fem_reduced_build import build_reduced_model
+from aosr.physics.fem_reduced_build import STOP_CANDIDATES_EXHAUSTED, STOP_RESIDUAL_MET, _Build, build_reduced_model
 from aosr.physics.fem_reduced_check import validate_reduced, within_reduced_contract
 from aosr.physics.fem_reduced_receipt import (
     HoldoutRulers, ReducedModelNotValidated, Ruler, load_validated_reduced, save_validation_receipt,
@@ -39,6 +42,9 @@ from aosr.physics.fem_reduced_store import (
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._precision_contracts import contract_value
+
+if TYPE_CHECKING:
+    from skfem import Basis
 
 AXIS = (40.0, 50.0, 63.0, 80.0)
 ROOM = Room(2.0, 1.6, 1.1)
@@ -354,3 +360,96 @@ def test_greedy_residuals_equal_the_full_system_residual(operators: reduced.Full
     tolerance = SETTINGS.full_solve_max_relative_residual
     assert abs(max(values) - first.max_residual) <= tolerance, (max(values), first.max_residual)
     assert abs(float(np.median(values)) - first.median_residual) <= tolerance, (np.median(values), first.median_residual)
+
+
+def _two_unknown_operators() -> reduced.FullOperators:
+    """兩個未知數的小算子：25 Hz 的完整解恰為 [1, 0]（起點快照得一階基底），50 Hz 時 k = 1、降階的 K − k²M 恰為 0
+    （奇異），邊界層只在第二個未知數上、投影到這個基底是 0。"""
+    walls = Wall.all()
+    layer = {wall: csr_matrix(np.diag([0.0, 1.0])) for wall in walls}
+    shell = reduced.ShellLayers({wall.wall_name(): mass for wall, mass in layer.items()},
+                                {(wall, ""): wall.wall_name() for wall in walls}, {})
+    return reduced.FullOperators(
+        P2Operators(cast("Basis", None), csr_matrix([[1.0, -0.25], [-0.25, 1.0]]), csr_matrix(np.eye(2)), layer),
+        {"source": Point(0.5, 0.5, 0.5)}, {"seat": Point(0.1, 0.5, 0.5)},
+        {"source": np.array([0.75, -0.25], dtype=np.complex128)}, {"seat": np.array([1.0, 0.0])},
+        1.2, 2 * np.pi * 50.0, "mesh", IDENTITY, shell=shell)
+
+
+def test_singular_reduced_candidate_is_solved_instead_of_aborting(tmp_path: Path) -> None:
+    """3c 8：貪婪選點量候選殘差時，候選那一點的降階系統剛好奇異（25 Hz 快照得一階基底 [1, 0]，50 Hz 落在它的共振點），
+    同一點的完整系統其實解得出來，也還有預算補快照。現在的替身在那一點解不出來，正是最該補的點，不能讓整次建模中止；
+    補完要建得成、存得進去（建模帳寫進 manifest 不准有非有限數）。"""
+    operators = _two_unknown_operators()
+    settings = SETTINGS.model_copy(update={"initial_impedance_count": 1, "initial_frequency_count": 1,
+                                           "candidates_per_round": 1, "batch": 1})
+    walls = dict.fromkeys(Wall.all(), 800.0)
+    model = build_reduced_model(operators, (25.0, 50.0), [walls], settings=settings, dense_threads=1)
+    ledger = model.ledger
+    assert ledger.full_solves == 2 and ledger.rounds[0].solved == 1, ledger
+    assert ledger.stop_reason == STOP_CANDIDATES_EXHAUSTED
+    assert all(np.isfinite(item.max_residual) and np.isfinite(item.median_residual) for item in ledger.rounds)
+    save_reduced(model, tmp_path / "singular.npz")
+    assert load_reduced(tmp_path / "singular.npz").ledger.rounds == ledger.rounds
+
+
+def test_singular_candidate_ranks_ahead_of_larger_residuals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """3c 8 補：奇異的候選點改量最小平方解的殘差（有限數、帳本存得進去），但它是替身在那一點根本解不出來的點，
+    要排在殘差比它大的候選前面先補。49 Hz 接近降階共振、殘差遠大於 1；50 Hz 奇異、最小平方解是零、殘差恰為 1。
+    每輪只補一點：第一輪要補的是 50 Hz，不是 49 Hz；那一輪帳本記「有奇異候選」，最大殘差照實記 49 Hz 那個，存讀不丟這一格。"""
+    solved: list[list[tuple[int, int]]] = []
+    original = _Build.solve
+
+    def spy(build: _Build, pending: Sequence[tuple[int, int]]) -> None:
+        solved.append(list(pending))
+        original(build, pending)
+
+    monkeypatch.setattr(_Build, "solve", spy)
+    settings = SETTINGS.model_copy(update={"initial_impedance_count": 1, "initial_frequency_count": 1,
+                                           "candidates_per_round": 2, "batch": 1, "max_full_solves": 2})
+    model = build_reduced_model(_two_unknown_operators(), (25.0, 49.0, 50.0), [dict.fromkeys(Wall.all(), 800.0)],
+                                settings=settings, dense_threads=1)
+    assert solved[:2] == [[(0, 0)], [(0, 2)]], solved  # 起點 25 Hz；第一輪補奇異的 50 Hz
+    first = model.ledger.rounds[0]
+    assert first.candidates == 2 and first.singular, first
+    assert first.max_residual > 1.0, first  # 最大殘差是 49 Hz 那點，不是排第一的奇異點
+    save_reduced(model, tmp_path / "singular.npz")
+    assert load_reduced(tmp_path / "singular.npz").ledger.rounds == model.ledger.rounds
+
+
+def test_ledger_rounds_without_singular_flag_read_as_not_singular(tmp_path: Path) -> None:
+    """3c 8 補的相容：舊的建模帳每輪沒有 ``singular`` 這一格。沒遇到奇異候選的建模照舊不寫這一格（manifest 跟舊版同形），
+    讀回來一律當成「沒有奇異」；舊檔因此照讀、不用重建。"""
+    settings = SETTINGS.model_copy(update={"initial_impedance_count": 1, "initial_frequency_count": 1,
+                                           "candidates_per_round": 1, "batch": 1})
+    model = build_reduced_model(_two_unknown_operators(), (25.0, 49.0), [dict.fromkeys(Wall.all(), 800.0)],
+                                settings=settings, dense_threads=1)
+    assert model.ledger.rounds and not any(item.singular for item in model.ledger.rounds), model.ledger
+    path = tmp_path / "plain.npz"
+    save_reduced(model, path)
+    document = json.loads(manifest_path(path).read_text(encoding="utf-8"))
+    assert all("singular" not in item for item in document["ledger"]["rounds"]), document["ledger"]
+    assert load_reduced(path).ledger.rounds == model.ledger.rounds
+
+
+def test_round_with_singular_candidate_does_not_stop_as_residual_met(monkeypatch: pytest.MonkeyPatch) -> None:
+    """G戊 Fable L1：候選點的降階系統奇異、但載重剛好相容時，最小平方解的殘差可以落在停止值內；這時記「殘差達標」收尾，
+    替身在那個訓練點照樣解不出來（執行時 np.linalg.solve 拋 LinAlgError）。有奇異候選的那一輪不准以殘差達標收尾，
+    照其他出口走：還有預算就把奇異那點補進快照。這裡在量殘差那一層手造「50 Hz 奇異、殘差 0」，其餘候選殘差也是 0。"""
+    singular_point = (0, 2)
+
+    def compatible(build: _Build, basis: NDArray[np.float64], matrices: reduced.ReducedMatrices,
+                   point: tuple[int, int]) -> float:
+        if point == singular_point:
+            build.singular.add(point)
+        return 0.0
+
+    monkeypatch.setattr(_Build, "residual", compatible)
+    settings = SETTINGS.model_copy(update={"initial_impedance_count": 1, "initial_frequency_count": 1,
+                                           "candidates_per_round": 2, "batch": 1, "max_full_solves": 3})
+    ledger = build_reduced_model(_two_unknown_operators(), (25.0, 49.0, 50.0), [dict.fromkeys(Wall.all(), 800.0)],
+                                 settings=settings, dense_threads=1).ledger
+    first = ledger.rounds[0]
+    assert first.singular and first.max_residual <= settings.stop_residual, first
+    assert first.solved == 1 and ledger.full_solves == 2, ledger  # 第一輪不准收尾，奇異那點要補
+    assert ledger.stop_reason == STOP_RESIDUAL_MET and not ledger.rounds[-1].singular, ledger

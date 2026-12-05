@@ -723,13 +723,13 @@ def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
             # 投影弧上的 Armijo：梯度乘實際位移。投到凸集合上的位移跟梯度的內積不大於零（投影的性質），
             # 所以右邊不大於舊值；只守盒界時每一格位移與梯度異號或為零。
             predicted = float(jnp.sum(gradient * (candidate - theta)))
-            valid = estimable(new_value, new_aux)
+            valid = estimable(new_value, new_aux) and bool(np.all(np.isfinite(np.asarray(new_gradient))))  # 3b 11：梯度非有限也退步
             if not valid:
                 unestimable_trials += 1
             if valid and float(new_value) <= float(value) + settings.armijo_constant * predicted:
                 accepted = True
                 break
-            trial *= settings.backtrack_ratio
+            trial = settings.backtracked(trial)
         if not accepted:
             reason = STOP_STEP
             break

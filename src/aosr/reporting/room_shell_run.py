@@ -28,7 +28,9 @@ from aosr.config.paths import config_path
 from aosr.config.product_air import product_air_environment
 from aosr.config.room_shell_import import RoomShellImportSettings, load_room_shell_import_settings
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
-from aosr.geometry.rhino_room import RhinoRoomError, read_rhino_room
+from aosr.geometry.dae_room import DaeRoomError
+from aosr.geometry.rhino_room import RhinoRoomError
+from aosr.geometry.room_files import read_room_file
 from aosr.geometry.room_shell import IN_WALL_SPEAKER, MAIN_SEAT, Placement, RoomShell, Vec3, check_room_shell
 from aosr.geometry.room_shell_mesh import ShellMesh, generate_room_shell_mesh
 from aosr.geometry.shell_faces import shell_faces
@@ -109,7 +111,7 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
     started = time.monotonic()
     air, _ = product_air_environment()  # 自訂房間沒有場景，用產品標準空氣（跟材料頁同一支）
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
-    room = read_rhino_room(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_room_file(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     report = check_room_shell(room, settings)
     if not report.ok:
         raise RoomShellRefused("模型沒過匯入檢查：" + "；".join(p.text for p in report.problems if p.blocking))
@@ -194,10 +196,15 @@ def main(argv: list[str] | None = None) -> int:
         snapshot: object = json.loads(args.snapshot.read_text(encoding="utf-8"))
         if not isinstance(snapshot, dict):
             raise ValueError("快照不是物件")
+        from aosr.reporting.fem_devices import in_process_fem_compute, prepare_fem_device
+        prepare_fem_device()
+        line = in_process_fem_compute("room_model_fem")  # 父行程（網頁）寫了裝置才報，#1639
         # 聲壓是零時取對數，numpy 會往錯誤輸出多印兩行警告；那種結果由 run 自己核出來、講成白話，警告不另外印。
         with np.errstate(divide="ignore"):
             result = run(snapshot, max_frequency_hz=args.max_frequency_hz, engine_commit=args.engine_commit)
-    except (RoomShellRefused, RhinoRoomError) as exc:
+        if line is not None:
+            result["fem_device"] = runtime.fem_compute().device
+    except (RoomShellRefused, RhinoRoomError, DaeRoomError) as exc:
         # 算不了的原因（模型沒過匯入檢查、喇叭貼著聽位、聲壓不是有限數、檔讀不了…）是給人看的那一句：網頁把這裡錯誤輸出的
         # 最後幾行原樣顯示（gui/room_model.py 的 job），所以只印那一句、非零離開、不寫結果檔，不帶 Python 的追蹤訊息
         # （逐塊審主線第五步 R2-03、R2-04 協調方追加）。這是命令列給人看的輸出那一層。

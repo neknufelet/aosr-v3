@@ -18,6 +18,7 @@ from pydantic import TypeAdapter
 from aosr.config.quality_targets import QualityPurpose
 from aosr.gui.result_view import frequency_responses_for
 from aosr.gui.search_best import _setting
+from aosr.gui.search_clock import search_clock
 from aosr.gui.wall_words import wall_words
 from aosr.reporting.result import PairResult
 from aosr.reporting.scheme import Scheme
@@ -101,7 +102,8 @@ def placement_rows(folder: Path) -> dict[str, object]:
     store = SearchStore.open(folder)
     status = _status(store)
     progress: dict[str, object] = {"asked": status.asked, "budget": store.settings.budget, "best_trial": status.best_trial,
-                                   "streak": status.streak, "trials": _trials(store)}
+                                   "streak": status.streak, "trials": _trials(store),
+                                   **search_clock(status, store.settings.budget)}
     try:
         book = RefineLedger.read_status(store.refine_ledger_path)
     except FileNotFoundError:

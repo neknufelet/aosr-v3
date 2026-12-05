@@ -585,7 +585,7 @@ def test_loaded_registry_is_frozen(tmp_path: Path) -> None:
 def test_reflection_registry_values_have_units_and_provenance() -> None:
     purpose = _load(_REGISTRY).purpose("dedicated_two_channel_listening_room")
     expected = {
-        "reflections_and_echo.window_upper_ms": (15.0, "ms", "calibrated"),
+        "reflections_and_echo.window_upper_ms": (20.0, "ms", "calibrated"),
         "reflections_and_echo.frequency_range_hz": ((300.0, 8000.0), "Hz", "calibrated"),
         "direction_zones.vertical_min_abs_elevation_deg": (30.0, "deg", "baseline"),
         "direction_zones.front_max_abs_azimuth_deg": (40.0, "deg", "baseline"),

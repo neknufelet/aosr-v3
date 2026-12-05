@@ -18,6 +18,7 @@ from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
+from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_ia02_browser import _data
 
 PRIMARY = (3.2, 2.0, 1.2)
@@ -100,8 +101,8 @@ def test_bringing_them_back_that_would_leave_the_room_says_so_and_saves_nothing(
     before = path.read_text(encoding="utf-8")
     with _serve(path.parent.parent, FakeLauncher()) as url, _open(browser, f"{url}/search-start?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#around-away")).to_be_visible()
-        page.click("#around-back")
+        expect(on_tab(page, "#around-away")).to_be_visible()
+        on_tab(page, "#around-back").click()
         expect(page.locator("#now-message")).to_have_text("搬回主位旁邊會超出房間：先把主位挪離牆一點")
         page.wait_for_function("window.pendingSaves() === null")
         assert path.read_text(encoding="utf-8") == before

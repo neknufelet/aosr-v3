@@ -68,8 +68,10 @@ _PROBE = Path(__file__).with_name("_gradient_objective_jax_probe.py")
 # 控制組（派工單第 5 條）：主線 a1be64b5 與這一支同值、先在主線算好再釘。加代理三格不准動第一階段設定、
 # 整份登記簿（第一階段那一段不收）、第二階段低頻頻響類的兩個指紋；改了就紅。
 STAGE_ONE_FINGERPRINT = "2d9c47e3be7e3ffcb29f4c6f57fc17fb55da1c0fb77f7bb25a449cc2673f98ea"
-REGISTRY_FINGERPRINT = "2e9bd2d4f0411968b314881aafdfcc4cb64cecb5b1b9e6aa1af06a39455aed32"
-LOW_FREQUENCY_COST_FINGERPRINT = "39965da27931909ece3e92e68c8f98caab7aea8ddb2b6a78fcb9b41bd83b52e2"
+# #1468（2026-12-05）早期反射窗 15→20 ms、出處字串補一句：整份登記簿指紋照新登記簿重錄；低頻類代價指紋是
+# sha256(整份登記簿指紋:第一階段指紋)，跟著重算；第一階段設定指紋不變。
+REGISTRY_FINGERPRINT = "1e224ad7d11a78c73b01f79b7f62037611e086a0b2c133d89090d25819e28903"
+LOW_FREQUENCY_COST_FINGERPRINT = "44f7f3ae59a27a3bd19de5fde71dd2b9e02acc143efb5e41b670159dd1a8a7ae"
 # #1032：前三階段共用範圍已拆開；下列前七組改釘第三階段專用範圍，第一階段控制組指紋仍在上方。
 # 控制組（審查第 3 條）：原先以主線 a1be64b5 的第一階段原函式（``objective_constants`` ＋ ``objective_from_energies``）對
 # 這一支考卷每一組能量算的舊合分（直接、編譯後，``float.hex``），在主線那一份原始碼上先算好再釘（考卷不叫 git）。

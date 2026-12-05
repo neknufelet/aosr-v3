@@ -22,7 +22,7 @@ from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser
 __all__ = ["browser"]
 WAIT_S = 10.0
 PAGES = ("/", "/search-start", "/gradient", "/materials", "/searches", "/params")
-WARNING = "顯卡沒接上：計算程式看不到顯卡（只看到 cpu），搜尋與建替身都會改用處理器、慢好幾倍"
+WARNING = "顯卡沒接上：計算程式看不到顯卡（只看到 cpu），用顯卡的計算會報錯停下；要用處理器請改設定（低頻在「所有參數」頁）"
 
 
 def _settled(watch: GpuWatch) -> dict[str, object]:

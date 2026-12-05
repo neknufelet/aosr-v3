@@ -3,8 +3,8 @@
 #high svg{width:100%;height:auto}
 .high-controls{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center}
 #high-legend label{margin:0 .8rem 0 0;color:var(--soft)}
-.sw{display:inline-block;width:18px;border-top:3px solid currentColor;vertical-align:middle}
-.sw.dash{border-top-style:dashed}
+#high-legend .sw{display:inline-block;width:18px;border-top:3px solid currentColor;vertical-align:middle}
+#high-legend .sw.dash{border-top-style:dashed}
 #high svg text{fill:var(--soft);font-size:12px}
 #high-state{white-space:pre-line}
 @media (max-width:600px){#high-3d{height:360px}}

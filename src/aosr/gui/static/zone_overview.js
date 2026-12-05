@@ -92,6 +92,11 @@ function overviewRoles() {
 // 指定材料的是哪一種只看貼上去的（沒貼東西的一律算原牆原樣，跟「不貼」同一個做法）。
 // shown：search 最佳化材料、fixed 指定材料（真的有貼東西）、still 初始材質（不貼，或指定材料但其實沒貼；地毯也算）、
 // opening 門窗（沒被改成別的做法時畫斜線）、unknown 裸構造與原牆的關係看不出來。
+// 一區真的在房間殼上的面積（伺服器照推牆、切角裁過）；判決還沒回來或不是這一份草稿的，回 undefined 照框算（第五步 H3）。
+function shellArea(wall, key) {
+  const value = zoneLimitsFresh() ? zoneLimits.areas?.[wall]?.[key] : undefined;
+  return typeof value === "number" ? value : undefined;
+}
 function faceZones(wall) {
   const {views, wallSize, screenBox} = window.elevationGeometry;
   const size = wallSize(wall), labels = zoneLabels(wall);
@@ -107,7 +112,7 @@ function faceZones(wall) {
     const replaced = !pasted && zone.material.kind !== "assembly" ? setting.replaced_entry ?? null : null;
     const fixedId = construction?.state === "picked" ? construction.id : pasted ? entry?.id : replaced;
     const item = {construction, id: `${wall}/${key}`, wall, key, zone, setting, label, entry, special, opening, box, pasted,
-                  area: box ? (box[1] - box[0]) * (box[3] - box[2]) : 0, mode: setting.mode,
+                  area: shellArea(wall, key) ?? (box ? (box[1] - box[0]) * (box[3] - box[2]) : 0), mode: setting.mode,
                   allowed: setting.allowed ?? serverDefaultAllowed(), ranges: setting.mode === "search" ? setting.ranges ?? null : null,
                   fixed: zoneFixedIdentity(zone.material, fixedId)};
     item.effectiveAllowed = (zoneLimitsFresh() && zoneLimits.candidates?.[wall]?.[key]?.allowed) || item.allowed;
@@ -652,8 +657,11 @@ async function pick(next, toggled = null) {
     const discarded = draft.notice === message || Object.keys(draft.ticks).length || Object.keys(draft.ranges).length;
     const inheritDepth = draft.depthText !== null && !draft.modeChanged && !discarded;
     const common = inheritDepth ? startingDraft() : draft;
+    // 背後選了材料庫一筆（例如 VPR）也帶過去（逐塊審主線第五步 H5：修前加選一區就無聲掉了）；新加的區用不上那一筆，
+    // draftProblem 會點名、不准套用。
     draft = {...untouched(), mode: common?.mode ?? null, modeChanged: draft.modeChanged, materialChanged: draft.materialChanged,
-             materialId: common?.materialId ?? "", depthText: draft.depthText, depthBad: draft.depthBad};
+             materialId: common?.materialId ?? "", depthText: draft.depthText, depthBad: draft.depthBad,
+             ...(draft.backing !== undefined ? {backing: draft.backing} : {})};
     if (discarded) draft.notice = message;
     renderZoneOverview(); return;
   }
@@ -835,6 +843,10 @@ function tickedList(item, ticks) {
 // 方案那幾區的材料先交伺服器一批換（指定材料：貼上那一筆；其餘兩種：放回原樣），全部成了才改做法；不成就一區都不動、照講。
 // 等伺服器回那一批的時候整頁鎖住（inert：點圖、按套用都沒作用），所以同時只會有一批在路上。
 // written：做法寫完之後、第一次重畫之前要同步做的事（這一頁自己的變數在這裡改；平面圖檢查回來之後不准再寫）。
+// 看不出原牆、那一塊又是之前選上去的裸構造（伺服器回了選料代號）：交給搜尋會把它當成牆，這一區不改。
+function pickedStays(method, change) { return method.mode === "search" && change?.origin === "unknown" && Boolean(change?.picked_entry); }
+// 伺服器回了、這一區卻留著不改：改回原牆看不出原牆，或上面那一種。材料、散射、設計設定都不寫。
+function stays(method, change) { return (method.mode === "keep_original" && change?.origin === "unknown") || pickedStays(method, change); }
 async function applyMethod(items, method, written = () => {}) {
   const generation = zoneDesignGeneration;
   const drafted = items.find(item => measuredDrafts[item.wall]);
@@ -860,7 +872,8 @@ async function applyMethod(items, method, written = () => {}) {
         body: JSON.stringify({scheme: document_, original_scheme_id: zoneDesign?.original_scheme_id ?? null,
           changes: changes.map(change => ({...change, picked_entry: zoneSetting(change.wall, change.zone).picked_entry ?? null,
             ...(zoneSetting(change.wall, change.zone).replaced_entry ? {replaced_entry: zoneSetting(change.wall, change.zone).replaced_entry} : {}),
-            ...(zoneSetting(change.wall, change.zone).mounted_wall_scattering ? {mounted_wall_scattering: zoneSetting(change.wall, change.zone).mounted_wall_scattering} : {})}))})}));
+            ...(zoneSetting(change.wall, change.zone).mounted_wall_scattering ? {mounted_wall_scattering: zoneSetting(change.wall, change.zone).mounted_wall_scattering} : {}),
+            ...(zoneSetting(change.wall, change.zone).kept_wall ? {kept_wall: true} : {})}))})}));
       if (generation !== zoneDesignGeneration) return false;
       if (!response.ok) {
         const where = data.wall && data.zone && view.byId.get(`${data.wall}/${data.zone}`);
@@ -875,6 +888,9 @@ async function applyMethod(items, method, written = () => {}) {
       // 散射係數（#1400）：回覆帶 scattering 就寫進那一區，沒帶就是這一區不帶散射，拿掉原本那一格；
       // 背後沒重選（keep_backing，只改候選清單）材料原樣留著，散射也照留。
       changes.forEach((change, index) => {
+        // 這一區留著不改的（stays：改回原牆卻看不出原牆、或之前選上去的裸構造不准交給搜尋）：材料與散射都不寫，
+        // 跟下面不動的設計設定對得上（逐塊審主線第五步 agy 5B-01、Astra 5-01：修前材料先寫進去，貼層或背後就不見了）。
+        if (stays(method, results[index])) return;
         const zone = scheme.scene.surface_zones_by_wall[change.wall].find(entry => zoneKey(entry) === change.zone);
         zone.material = results[index].material;
         if (results[index].scattering) zone.scattering = results[index].scattering;
@@ -893,7 +909,7 @@ async function applyMethod(items, method, written = () => {}) {
   const same = items.filter((item, index) => method.mode === "fixed" && results[index]?.same_as_original);
   // 看不出原牆、那一塊又是之前選上去的裸構造（伺服器回了選料代號）：交給搜尋會把它當成牆、在前面再加層，深度上限量不到它，
   // 這一區不改（做法與紀錄留著），上面那句點名（第 4 包複審 H2）。門那種直接取代牆面的沒有紀錄，照舊當背後的牆。
-  const pickedBlock = index => method.mode === "search" && results[index]?.origin === "unknown" && Boolean(results[index]?.picked_entry);
+  const pickedBlock = index => pickedStays(method, results[index]);
   // 「選的跟原本一樣」那一區自己寫為什麼（第 2 段右欄那一區底下，#1265 單元 3 之二第二趟）：這一次選到一樣的記下選的那一筆，
   // 其餘這一次改到的區拿掉（再改做法、選別的就不寫）。
   items.forEach((item, index) => {
@@ -905,8 +921,7 @@ async function applyMethod(items, method, written = () => {}) {
       }
       return;
     }
-    if (method.mode === "keep_original" && results[index]?.origin === "unknown") return;
-    if (pickedBlock(index)) return;
+    if (stays(method, results[index])) return;
     setZoneSetting(item.wall, item.key, settingAfter(item, method, results[index]));
     if (same.includes(item)) rememberSameAsOriginal(item.wall, item.key, libraryEntry(method.materialId).label);
     else zoneSameAsOriginal.delete(item.id);
@@ -919,12 +934,18 @@ async function applyMethod(items, method, written = () => {}) {
   const pickedNotes = new Set(results.filter((change, index) => !pickedBlock(index) && (change.picked_entry || change.backing_entry ||
     (method.mode === "keep_original" && change.origin === "original_scheme") || dropped(change, index))).map(change => change.note));
   const unrestored = results.flatMap((change, index) => {
-    if (changes[index].choice !== "original" || change.origin !== "unknown") return [];
+    // 換背後那一步也一樣（第五步複審 H1：之前選上去的裸構造換到背後，伺服器回了紀錄，這一區不動、照樣說一句）。
+    if ((changes[index].choice !== "original" && !pickedBlock(index)) || change.origin !== "unknown") return [];
     const item = items[index];
     const material = item.entry ? `「${item.entry.label}」` : "目前材料";
     if (pickedBlock(index)) {
       return [`${zoneWhereText(item)}：${material}是之前選上去的，看不出${faceWord(item.wall)}；交給最佳化會把它當成${faceWord(item.wall)}、` +
         `深度上限量不到它，這一區沒改。要交給最佳化，請在上面「原方案」選切之前那一份方案`];
+    }
+    if (method.mode === "keep_original" && zoneSetting(item.wall, item.key).backing_entry) {
+      const face = faceWord(item.wall);
+      return [`${zoneWhereText(item)}：背後換之前那一塊是之前從材料庫選上去的，不是${face}；看不出${face}，這一區沒改。` +
+        `要換回${face}，請在上面「原方案」選切之前那一份方案`];
     }
     const backing = method.mode === "search" ? `。把${material}當作最佳化時背後的${faceWord(item.wall)}` : "";
     return [`${zoneWhereText(item)}：${change.note}${backing}`];
@@ -951,6 +972,8 @@ function settingAfter(item, method, change) {
     if (change.replaced_entry) next.replaced_entry = change.replaced_entry; else delete next.replaced_entry;
     // 貼上去之前原牆自己帶的散射（Astra 補審 #1109 r2-N2）：伺服器回了就記著，拆掉貼層時送回去放回；沒回（沒貼、原牆沒帶）就拿掉。
     if (change.mounted_wall_scattering) next.mounted_wall_scattering = change.mounted_wall_scattering; else delete next.mounted_wall_scattering;
+    // 層就是原牆、只換了散射（第五步複審 H2）：伺服器回了就記著，原牆自己的散射照上一格（沒有就是原牆沒帶）。
+    if (change.kept_wall) next.kept_wall = true; else delete next.kept_wall;
     // 背後（#1330）：伺服器回了就照記（哪一筆、換之前的原牆與散射），沒回就是背後放原牆了，幾格一起拿掉。
     if (change.backing_entry) {
       next.backing_entry = change.backing_entry; next.backing_wall = change.backing_wall;
@@ -1192,8 +1215,14 @@ function plannedBacking(items, method, design) {
       if (saved.backing_wall) zone.material = saved.backing_wall;
       delete setting.backing_entry; delete setting.backing_wall; delete setting.backing_scattering;
     } else {
-      setting.backing_entry = method.backing; setting.backing_wall = saved.backing_wall ?? zone.material;
-      if (!saved.backing_wall && zone.scattering) setting.backing_scattering = zone.scattering;
+      // 貼在原牆上的區：背後記的是貼之前那一面原牆與它自己的散射（同伺服器換背後那一步；逐塊審主線第五步 agy N1：
+      // 修前把整個貼層構造記成原牆，伺服器回格式不對、這一區永遠套用不了）。貼層整塊換掉，貼之前的散射紀錄跟著拿掉。
+      const mounted = zone.material?.kind === "mounted_on_wall";
+      setting.backing_entry = method.backing; setting.backing_wall = saved.backing_wall ?? (mounted ? zone.material.wall : zone.material);
+      // 層就是原牆、只換了散射的區（kept_wall）：原牆自己的散射是記的那一份，不是這一區現在帶的（第五步複審第二輪 L3）。
+      const before = mounted || saved.kept_wall ? saved.mounted_wall_scattering : zone.scattering;
+      if (!saved.backing_wall && before) setting.backing_scattering = before;
+      delete setting.mounted_wall_scattering; delete setting.kept_wall;
       zone.material = fixedSurface(libraryEntry(method.backing) ?? {}) ?? zone.material;
     }
   }
@@ -1260,6 +1289,14 @@ async function rangesPass(items, method, edits) {
 // 小框現在能不能套用：指定材料與最佳化材料都檢查最深；最佳化材料另看每個選中區套用後的清單。
 function draftProblem(items) {
   if (!draft || draft.mode === "keep_original") return "";
+  // 選了一筆材料之後又加選別的面：每一面都要用得上那一筆才准套用（逐塊審主線第五步 H2：修前先選牆用的棉、再加選地板，
+  // 套用時地板也貼上棉；伺服器對內建材料的位置只當清單用、不擋）。背後那一筆同理（H5）。
+  const offFace = id => {
+    const entry = id ? libraryEntry(id) : null, off = entry ? items.find(item => !usableHere(entry, item.wall)) : null;
+    return off ? `「${entry.label}」不能用在${zoneWhereText(off)}；換一筆選中的每一面都能用的，或把那一區從選區拿掉` : "";
+  };
+  if (draft.mode === "fixed" && draft.materialChanged && offFace(draft.materialId)) return offFace(draft.materialId);
+  if (draft.mode === "search" && draft.backing && offFace(draft.backing)) return `背後${offFace(draft.backing)}`;
   const ticks = draft.mode === "search" && panelTicks(items);
   if (ticks) {
     const who = index => items.length > 1 ? `${zoneWhereText(items[index])}：` : "";
@@ -2896,7 +2933,7 @@ function renderZoneOverview() {
   try { parts = overviewParts(); } catch (error) {
     if (!page.querySelector("#zone-page-close")) { const {head, back} = pageHead(); head.append(back); page.replaceChildren(head); }
     if (!page.querySelector("#zone-page-broken")) {
-      const line = el("p", "notice", "這一頁畫不出來（程式出錯）：畫面停在上一次的樣子，剛才那一步可能沒顯示出來。先按「切區與尺寸」，重新整理網頁再試。");
+      const line = el("p", "notice", "這一頁畫不出來（程式出錯）：畫面停在上一次的樣子，剛才那一步可能沒顯示出來。先按「切區」（切區與尺寸），重新整理網頁再試。");
       line.id = "zone-page-broken"; line.setAttribute("role", "alert");
       page.firstElementChild.after(line);
     }
@@ -2924,7 +2961,7 @@ function renderZoneOverview() {
   if (mapPane) mapPane.scrollTop = mapScroll;
   const scrollBody = page.querySelector(".zv-panel-body");
   if (scrollBody && scrollZone === selected.join(" ") && scrollMode === draft?.mode) scrollBody.scrollTop = panelScroll;
-  const again = typing || ["zone-cut-", "zone-panel-mode-", "zone-panel-material-"].some(prefix => focused.startsWith(prefix)) ? $(focused) : null;
+  const again = typing || ["zone-cut-", "zone-panel-mode-", "zone-panel-material-", "zone-tab-"].some(prefix => focused.startsWith(prefix)) ? $(focused) : null;
   again?.focus({preventScroll: true});
   // 放回去的是新畫的一格，原本的反白帶不過來（數字格讀不到選取範圍）。那一格畫的是原值（草稿裡沒有它的字，沒有 typed 記號）
   // ＝使用者進了格子還沒打字：整格反白，跟 Tab 進去時一樣，接著打的字換掉舊值——不然黏在舊值後面，12.5 打 20 變成 12.520（#1231）。
@@ -2980,8 +3017,7 @@ function overviewParts() {
   if (flat) {
     const {map, legendTop, places, underWidth} = drawMap(faces, roles, room);
     under.style.top = `${legendTop}px`; under.style.width = `${underWidth}px`;
-    const back = window.zone3d ? [button("zv-link zv-to-3d", "看 3D ▸", "zone-view-3d", () => { window.zone3d.chooseFlat(false); renderZoneOverview(); })] : [];
-    under.append(legend(), ...back);
+    under.append(legend());
     mapWrap.append(map, under, ...faceTools(places));
   } else {
     const seat = scheme.receiver_set?.points?.find(point => point.role === "primary")?.position_m;
@@ -2993,19 +3029,15 @@ function overviewParts() {
   }
   // 右欄（設計稿 IA03）：左右對稱在最上面；沒選區時列每一面，選了就是那幾區的小框；底下兩格虛線是更深一層。
   const side = el("div", "zv-side");
+  // 選了區時右欄整個是那幾區的小框（同原本）：分頁那排先收起來，小框才放得下；按「不選」「取消」回來就在（「切區」照樣在最下面）。
+  if (!selected.length) side.append(tabRow(flat && window.zone3d ? "flat" : "all", roles, back));
   side.append(symmetryBox());
   if (symmetryDetail) under.append(symmetryDetailCard());
   under.append(groupDetails(), detailTable());
-  if (selected.length) side.append(panelCard());
+  if (selected.length) side.append(panelCard(), back);
   else {
     side.append(el("div", "zv-side-label", "每一面"), faceList(faces, roles));
   }
-  if (!flat) {
-    const unfold = button("zv-link zv-deeper", "", "zone-view-flat", () => { window.zone3d.chooseFlat(true); renderZoneOverview(); });
-    unfold.append("六面展開圖 ▸");
-    side.append(unfold);
-  }
-  side.append(back);
   body.append(mapWrap, side);
   return [head, body, noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
 }
@@ -3019,10 +3051,32 @@ function faceList(faces, roles) {
     const parts = [[ZONE_MODE_WORDS.search, count("search")], ["指定材料", count("fixed")], ["門窗", count("opening")], ["沒圈", count("still")]]
       .filter(([, n]) => n).map(([words, n]) => `${words} ${n}`);
     const row = button("zv-face-row", "", `zone-face-row-${wall}`, () => openFace(wall));
-    row.append(el("span", "zv-face-name", `${wallNames[wall]} ▸`), el("span", "zv-face-count", parts.join(" · ")));
+    row.append(el("span", "zv-face-name", wallNames[wall]), el("span", "zv-face-count", parts.join(" · ")));
     list.append(row);
   }
   return list;
+}
+// 右欄頂上一排方格（老闆 12-05：01–04 同一套版面，樣子跟 01、02 右欄那一排一樣；不要三角形那種摺疊）：
+// 全部（房間 3D）、六面、展開圖、切區。點哪一面左邊就換成那一面的正視（3D 上點牆也一樣，openFace）；
+// 「切區」就是原本右欄最下面那一格「切區與尺寸」（同一顆，進第三層牆上切區）。
+function tabRow(current, roles, back) {
+  const row = el("div", "zv-tabs seg"); row.setAttribute("role", "group"); row.setAttribute("aria-label", "右欄看哪一面");
+  const tab = (label, id, onclick, on) => {
+    const item = button("zv-tab", label, id, onclick); item.setAttribute("aria-pressed", String(on));
+    return item;
+  };
+  row.append(tab("全部", "zone-tab-all", () => showWhole(false), current === "all"));
+  for (const wall of [...WALL_ORDER.map(role => roles[role]), "floor", "ceiling"])
+    row.append(tab(wallNames[wall], `zone-tab-${wall}`, () => openFace(wall), current === wall));
+  if (window.zone3d) row.append(tab("展開圖", "zone-tab-flat", () => showWhole(true), current === "flat"));
+  back.className = "zv-tab"; back.textContent = "切區"; back.title = "切區與尺寸（牆上切區）"; back.setAttribute("aria-pressed", "false");
+  row.append(back);
+  return row;
+}
+// 「全部」「展開圖」：關掉正視（選的那幾區放掉，同原本「← 回 3D」），換 3D 或攤平那一張。
+function showWhole(flat) {
+  window.zone3d?.chooseFlat(flat);
+  if (faceOpen) closeFace(); else renderZoneOverview();
 }
 // 打開一面的正視圖（設計稿 IA03b）：從每一面那一列進來不選區；從 3D 點一塊進來就選那一塊。
 // 換面、關面一律讓還在等配對的那一下點區作廢：沒選區時也加一（#1468 分區 P3 L2：修前選取本來就空著就不加，
@@ -3058,6 +3112,7 @@ function faceParts(head, back, faces, roles, room) {
   const {map, width, height} = faceDrawing(wall, faces, roles, room);
   const body = el("div", "zv-main zv-face-view");
   const bar = el("div", "zv-facebar");
+  // 「← 回 3D」留著：選了區時右欄分頁收起來，要回上一張圖就按這一顆。
   const out = button("zv-face-back", "← 回 3D", "zone-face-back", closeFace);
   const title = el("span", "zv-facebar-title", `${wallNames[wall]} · ${shownMetres(width, 2)} × ${shownMetres(height, 2)} m`);
   const how = el("span", "zv-seg zv-cut-seg"); how.setAttribute("role", "group"); how.setAttribute("aria-label", "切法");
@@ -3072,14 +3127,14 @@ function faceParts(head, back, faces, roles, room) {
   caption.append(el("span", null, `${wallNames[wall]} · 正視`), legend(false));
   mapWrap.append(caption, map);
   const side = el("div", "zv-side");
+  if (!selected.length) side.append(tabRow(wall, roles, back));  // 選了區先收起來（同上）
   side.append(symmetryBox());
   if (symmetryDetail && pairing?.missed?.length) side.append(symmetryDetailCard());  // 正視圖上按「配對細節」也看得到內容
-  if (selected.length) side.append(panelCard());
+  if (selected.length) side.append(panelCard(), back);
   else {
     side.append(el("p", "zv-face-hint", "點圖上一塊，設定貼什麼"));
     if (wholeFace(wall).length) side.append(button("zv-link", "選整面", `zone-whole-${wall}`, () => pickWholeFace(wall)));
   }
-  side.append(back);
   body.append(mapWrap, side);
   return [head, bar, body, noteLines(), resultBar(side.querySelector("#zone-panel-apply")?.disabled)];
 }
@@ -3107,6 +3162,8 @@ window.openZoneOverview = id => {
 // 這一頁打開時從空的開始（上面那一行）：打開之前輸入頁講過的話不帶進來。
 // 方案與每一區的做法都存進檔案了（自動存檔，或「開始挑材料」先存的那一步）：那一句拿掉。mark 是存的那一刻的改動號碼，
 // 存的路上又改過就照留「還沒存」，下一次自動存檔再存。
+// 右欄有沒套用的改動（換方案、離頁前要問；逐塊審主線第五步 H4）。
+window.zoneDraftPending = () => hasPendingDraft();
 window.zonePageHasEdits = () => unsaved && (seenGeneration === zoneDesignGeneration || symmetryEditGeneration === zoneDesignGeneration);
 window.zonePageSaved = (mark) => {
   if (mark !== undefined && mark !== unsavedMark) return;

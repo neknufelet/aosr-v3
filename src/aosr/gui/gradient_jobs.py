@@ -44,7 +44,6 @@ from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
     MOUNT_RIGID, MaterialGradientSettings, fixed_target_id, is_fixed_target, load_material_gradient_settings,
 )
-from aosr.config.surrogate_training import load_surrogate_training_settings
 from aosr.config.paths import config_path
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
@@ -57,11 +56,14 @@ from aosr.gradient.surrogate_files import TRAINING_FILE
 from aosr.gradient.surrogate_fixed_checks import (
     INACCURATE_STATE_TEXT, FixedCandidateInaccurate, configuration_document, unchecked_reason,
 )
-from aosr.gradient.folder_files import ENDPOINT_FILE, EXPORTED_SCHEME_FILE, PROJECT_FILE, STATUS_FILE, STOP_FILE, GradientStatus
+from aosr.gradient.folder_files import (
+    ENDPOINT_FILE, ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EXPORTED_SCHEME_FILE, PROJECT_FILE, STATUS_FILE, STOP_FILE, EndpointPhase,
+    GradientStatus,
+)
 from aosr.gui.gradient_exec import StepExit, write_exit
 from aosr.gui.gradient_progress import live_progress
 from aosr.gui.gradient_plan import (
-    GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, fixed_depths, library_depth_targets, plan_search,
+    Device, GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, fixed_depths, library_depth_targets, plan_search,
     start_arguments, used_ranges,
 )
 from aosr.gui.material_curves import range_check
@@ -126,6 +128,17 @@ STATE_TEXTS: Final[dict[str, str]] = {
 NOT_TRAINED_STATE_TEXT: Final = f"{NOT_TRAINED_TEXT}（搜尋要用的材料有替身建模時沒訓練過的；重建時會一起訓練）"
 ENDPOINT_BASELINE_TEXT: Final = ("終點檔裡的基準是方案存檔那一份材料（固定的區已經算貼上），不是「同一套切法、每區都不貼」；"
                                  "改善多少以結果頁算的為準")
+
+
+def endpoint_phase_text(folder: Path | None) -> str | None:
+    """終點現在跑的那一段給人看的字（#1384）；沒有段落檔、讀不懂或正在換寫就回 None，照舊寫「完整模型重算」。"""
+    if folder is None:
+        return None
+    try:
+        phase = EndpointPhase.model_validate_json((folder / ENDPOINT_PHASE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return ENDPOINT_PHASE_TEXTS[phase.phase]
 
 
 class NeedsSurrogate(ValueError):
@@ -574,6 +587,8 @@ class GradientJobs:
             endpoint = {"file": str(folder / ENDPOINT_FILE), "exported_scheme": str(folder / EXPORTED_SCHEME_FILE),
                         "baseline_note": ENDPOINT_BASELINE_TEXT}
         return {"job_id": job.job_id, "scheme_id": job.scheme_id, "created_at": job.created_at,
+                # 這一次開跑（接續就從接續那一刻）到現在幾秒：停著的那段不算跑。
+                "elapsed_s": round(max(0.0, time.time() - (job.steps[-1].launched_at if job.steps else job.created_at))),
                 "state": state, "state_text": self._state_text(job, state), "actions": self._actions(job, state, folder),
                 "plan": job.plan.model_dump(mode="json"), "max_steps": job.plan.max_steps,
                 "folder": None if folder is None else str(folder), "progress": progress, "progress_note": note,
@@ -588,6 +603,10 @@ class GradientJobs:
             return dict(WALLS)
 
     def _state_text(self, job: GradientJob, state: str) -> str:
+        if state == "endpoint_running":
+            phase = endpoint_phase_text(self.folder(job))
+            if phase is not None:
+                return f"終點計算中（{phase}）"
         if state == "surrogate_refused":
             refusal = self._refusal(job)
             if refusal is SurrogateNotTrainedOn:
@@ -742,9 +761,10 @@ class GradientJobs:
             write_snapshot_atomic(snapshot, text)
             if design is not None:
                 write_text_atomic(directory / "design.json", design.model_dump_json())
+            # 每一跑都照規定表比對實際用什麼跑，不合就停下報錯（老闆 12-04，compute_devices.toml）。
             arguments = ["start", "--scheme", str(snapshot), "--surrogate", str(surrogate), "--purpose", scheme.purpose,
                          "--root", str(directory / "root"), "--capabilities", str(self.capabilities),
-                         "--engine-commit", self.engine_commit]
+                         "--engine-commit", self.engine_commit, "--compute-check"]
             if self.settings_path is not None:
                 arguments.extend(("--settings", str(self.settings_path)))
             if entries:
@@ -752,9 +772,11 @@ class GradientJobs:
                 write_text_atomic(library, dump_user_library(entries))
                 arguments.extend(("--materials", str(library)))
             if any(is_fixed_target(target) for targets in plan.allowed.values() for target in targets):
-                # 准用清單有固定材料：開跑前每個各做一組完整解留出驗證，行程數照建替身那一份（109 實量 4 行程，#1036）。
-                compute = load_surrogate_training_settings(config_path("surrogate_training.toml")).compute
-                arguments.extend(("--workers", str(compute.workers)))
+                # 准用清單有固定材料：開跑前每個各做一組完整解留出驗證。顯卡一律 1 個工人（命令列自己定）；
+                # 人選了退回處理器時照規定表開多核（109 實量 4 行程，#1036；老闆 12-04 不准單核）。
+                from aosr.config.compute_devices import stage_cpu_cores
+
+                arguments.extend(("--workers", str(stage_cpu_cores("fixed_material_check"))))
             job = GradientJob(job_id=job_id, scheme_id=scheme_id, created_at=time.time(), plan=plan,
                               surrogate=str(surrogate))
             self._save(job)
@@ -816,14 +838,26 @@ class GradientJobs:
             if busy is not None:
                 raise JobBusy(busy)
             if action == "resume":
-                return self.view(self._launch(job, "resume", ["resume", str(folder)]))
-            return self.view(self._launch(job, "endpoint", ["endpoint", str(folder), "--device", job.plan.request.device]))
+                return self.view(self._launch(job, "resume", ["resume", str(folder), "--compute-check"]))
+            # 上一跑留下的段落檔先清：新行程走到它自己清檔之前，網頁不准讀到舊段落（#1384 審查中 2）。
+            (folder / ENDPOINT_PHASE_FILE).unlink(missing_ok=True)
+            return self.view(self._launch(job, "endpoint", endpoint_arguments(folder, job.plan.request.device)))
 
     def resume(self, job_id: str) -> dict[str, object]:
         return self._follow_up(job_id, "resume")
 
     def endpoint(self, job_id: str) -> dict[str, object]:
         return self._follow_up(job_id, "endpoint")
+
+
+def endpoint_arguments(folder: Path, device: Device) -> list[str]:
+    """算終點的命令列：每一跑都比對規定表；人選了退回處理器時照規定表開多核（老闆 12-04：不准單核）。"""
+    from aosr.config.compute_devices import stage_cpu_cores
+
+    arguments = ["endpoint", str(folder), "--device", device, "--compute-check"]
+    if device == "cpu":
+        arguments.extend(("--workers", str(stage_cpu_cores("endpoint"))))
+    return arguments
 
 
 # ---- 網址 ----

@@ -617,23 +617,38 @@ def test_swapping_the_backing_and_back_keeps_the_zone_scattering(client: TestCli
     assert restored["scattering"] == own
 
 
-def test_a_batch_that_would_leave_the_scheme_invalid_is_refused_and_names_the_zone(client: TestClient,
-                                                                                  tmp_path: Path) -> None:
-    """Astra 往前補審 #1185 r2-N5：左牆前端內推 0.3 m 的梯形房間，地板切四區；一批保留一區、另一區指定實測表。非長方形房間
-    的分區還不收實測表，修前批次照回成功，網頁套上去整份方案過不了檢查，連換回原牆也被拒。現在換完先驗一次，不過就整批不成，
-    指出是哪一區、為什麼。"""
+def test_a_batch_that_would_leave_the_scheme_invalid_is_refused_and_names_the_zone(
+        client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Astra 往前補審 #1185 r2-N5：一批換完整份方案過不了檢查，修前批次照回成功，網頁套上去整份方案卡住，連換回原牆也被拒。
+    現在換完先驗一次，不過就整批不成，指出是哪一區、為什麼。當初的無效例子（非長方形房間的分區放實測表）H1 起收了，
+    批次換材料一時造不出真的無效方案，所以改由考卷把驗方案那一關換成「這一區換上實測板就不過」，守的仍是先驗整份那一步。"""
+    from aosr.gui import zone_modes
     from tests.engine._surface_zone_cases import room109_quarters
 
+    from aosr.gui.problem_text import SchemeProblemsError
+    from aosr.gui.problem_text import checked_scheme as real
+    from aosr.reporting.validation import SchemeProblem
     (tmp_path / "materials.json").write_text(json.dumps(USER_LIBRARY, ensure_ascii=False), encoding="utf-8")
     document = room109_document("review")
     room109_quarters(document, "floor", (2400.0, 2700.0, 3100.0, 3400.0))
-    cast(dict[str, object], document["scene"])["plan"] = {
-        "front_wall": "x0", "left": {"front_inset_m": 0.3, "back_inset_m": 0.0},
-        "right": {"front_inset_m": 0.0, "back_inset_m": 0.0},
-        **{corner: {"along_end_m": 0.0, "along_side_m": 0.0} for corner in ("front_left", "front_right", "back_left", "back_right")}}
     Scheme.model_validate(document)
+
+    def floor_cell(doc: object, zone: str) -> dict[str, object]:
+        cells = cast(dict[str, dict[str, dict[str, list[dict[str, object]]]]], doc)["scene"][NEW]["floor"]
+        return next(cell for cell in cells if cell["id"] == zone)
+
+    original = deepcopy(floor_cell(document, "u0v0")["material"])
+
+    def refuse_changed_u0v0(doc: object) -> Scheme:
+        if isinstance(doc, dict) and floor_cell(doc, "u0v0")["material"] != original:
+            # 丟跟真的驗方案一樣的錯型別：回應要從 problems 取第一條的白話，不帶欄位路徑。
+            raise SchemeProblemsError((SchemeProblem("scene.surface_zones_by_wall", "考卷造的：這一區換掉就不合法"),), doc)
+        return real(doc)
+
+    monkeypatch.setattr(zone_modes, "checked_scheme", refuse_changed_u0v0)
     code, body = _batch(client, document, {"wall": "floor", "zone": "u1v1", "choice": "original"},
                         {"wall": "floor", "zone": "u0v0", "choice": "fixed", "material_id": "panel_measured"})
     assert code == 400, body
     assert (body["index"], body["wall"], body["zone"]) == (1, "floor", "u0v0")
-    assert "實測表" in str(body["reason"]) and "一區都沒改" in str(body["error"])
+    assert body["reason"] == "換上去之後方案過不了檢查：考卷造的：這一區換掉就不合法", body
+    assert "一區都沒改" in str(body["error"])

@@ -202,19 +202,6 @@ MODULES: Final[dict[str, ModuleSpec]] = {
             {"id": "authoring_defaults.rhino_boundary_id.'no-dashes'", "args": {"guid": 'no-dashes'}},
         ],
     },
-    "crossover_axis": {
-        "file": "crossover_axis",
-        "constants": [
-            "DEFAULT_T_C_CENTER_S",
-            "DEFAULT_T_C_FADE_S",
-        ],
-        "cases": [
-            {"id": "crossover_axis.build.seam=321.0", "args": {"seam_f_s": flt(321.0)}},
-            {"id": "crossover_axis.build.seam=321.0.center=0.08.fade=0.02", "args": {"seam_f_s": flt(321.0), "t_c_center": flt(0.08), "t_c_fade": flt(0.02)}},
-            {"id": "crossover_axis.build.seam=250.0.center=0.08.fade=0.013", "args": {"seam_f_s": flt(250.0), "t_c_center": flt(0.08), "t_c_fade": flt(0.013)}},
-            {"id": "crossover_axis.build.seam=0.0", "args": {"seam_f_s": flt(0.0)}},
-        ],
-    },
     "default_geometry": {
         "file": "default_geometry",
         "constants": [

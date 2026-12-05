@@ -22,6 +22,7 @@ from aosr.materials.construction_models import (
     AirLayer, Assembly, BoardLayer, ConstantImpedance, Layer, MeasuredImpedance, MountedOnWall, PorousLayer,
     SurfaceMaterial)
 from aosr.materials.library import ConstructionEntry, LibraryEntry, OptimizableEntry, fixed_surface
+from aosr.materials.scattering import MaterialScattering, ScatteringBand
 
 COMPOSED_NOTE = "（依參數組名）"
 MOUNTED_NOTE = "貼在原牆上"
@@ -93,8 +94,9 @@ def registered_entry(material: SurfaceMaterial, library: Sequence[LibraryEntry])
             continue
         chosen = fixed_surface(entry)
         if isinstance(material, MountedOnWall):
+            # 內建固定構造層一樣只當備用：後面使用者自建的「貼在原牆上」那一筆才是選上去的（agy 第二輪 N-05）。
             if isinstance(chosen, Assembly) and chosen.layers == material.layers:
-                return entry
+                original_match = original_match or entry
         elif chosen == material:
             if isinstance(material, Assembly) and not isinstance(entry, ConstructionEntry):
                 original_match = original_match or entry  # 舊固定構造指定時會貼在原牆上；整份相等也可用來認原牆的名字。
@@ -126,6 +128,26 @@ def material_name(material: SurfaceMaterial, library: Sequence[LibraryEntry]) ->
         return MaterialName(f"{kind_word(material.kind)}（{points[0].frequency_hz:g}–{points[-1].frequency_hz:g} Hz，"
                             f"{len(points)} 列）")
     return layers_name(material.layers, library)
+
+
+def scattering_numbers(scattering: MaterialScattering | None) -> tuple[float | None, tuple[ScatteringBand, ...] | None] | None:
+    """散射係數的數字（出處文字不算）：兩份算不算同一種散射都照這一份比——03 換材料（zone_modes 的 ``_same_scattering``）
+    與結果頁施工清單分行（build_list）同一套判法，只差出處文字的兩份不分成兩行（丙丁 Fable L1）。"""
+    return None if scattering is None else (scattering.value, scattering.bands)
+
+
+def scattered_material_name(material: SurfaceMaterial, scattering: MaterialScattering | None,
+                            library: Sequence[LibraryEntry]) -> MaterialName:
+    """施工清單一行的名字：材料逐位相同、散射也相同的那一筆；對不到照 :func:`material_name`。
+    只比材料時，阻抗相同、散射不同的兩種會取到同一個名字（Astra 審第二步第 3 組 2-16）。"""
+    if not isinstance(material, MountedOnWall):
+        # 逐區表認到的那一筆散射也對得上就照它（使用者構造優先於內建那一條規則不變），對不上才另找散射相同的那一筆。
+        shown = registered_entry(material, library)
+        if shown is None or shown.scattering != scattering:
+            for entry in library:
+                if entry.scattering == scattering and fixed_surface(entry) == material:
+                    return MaterialName(entry.label)
+    return material_name(material, library)
 
 
 def zone_material_words(material: SurfaceMaterial, library: Sequence[LibraryEntry]) -> str:

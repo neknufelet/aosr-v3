@@ -24,9 +24,16 @@ from aosr.config.capabilities import Capability
 
 
 def format_frequency_range(frequency_hz: tuple[float, float]) -> str:
-    """把兩個端點寫成 `[下限, 上限]`；用 `:g` 免得 226.27 這種值被四捨五入掉。"""
+    """把兩個端點寫成 `[下限, 上限]`；用 `:g` 免得 226.27 這種值被四捨五入掉。
+
+    兩個不同的端點用 `:g` 印成同一個字時（例如 100.00001 與 100.00002），改印 Python 最短可還原的寫法，
+    不把一段範圍印成一個點（#1468 第四步 4-11）；一般範圍照舊是 `:g` 的短寫法。
+    """
     lower, upper = frequency_hz
-    return f"[{lower:g}, {upper:g}]"
+    low, high = f"{lower:g}", f"{upper:g}"
+    if low == high and lower != upper:
+        low, high = repr(float(lower)), repr(float(upper))
+    return f"[{low}, {high}]"
 
 
 def capability_line(

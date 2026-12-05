@@ -8,9 +8,11 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from pydantic import TypeAdapter
 from starlette.testclient import TestClient
 
 from aosr.gui.zone_design import DesignSettings
+from aosr.materials.construction_models import SurfaceMaterial
 from aosr.gui.zone_result import derive_baseline
 from aosr.reporting.scheme import Scheme
 from tests.engine.test_gui_zone_modes import PRESET, OTHER, _cut_document, _library_with, _post, _zones, client as client
@@ -36,7 +38,7 @@ def _apply(document: dict[str, object], setting: dict[str, object], result: dict
         zone["scattering"] = result["scattering"]
     else:
         zone.pop("scattering", None)
-    for key in ("mounted_wall_scattering", "backing_entry", "backing_wall", "backing_scattering"):
+    for key in ("mounted_wall_scattering", "kept_wall", "backing_entry", "backing_wall", "backing_scattering"):
         if key in result:
             setting[key] = result[key]
         else:
@@ -130,3 +132,54 @@ def test_a_paste_over_a_replacement_with_no_record_does_not_hand_the_layer_scatt
     status, unwrapped = _post(client, document, "z1", choice="original", replaced_entry="solid_r", **setting)
     assert status == 200 and unwrapped["material"] == BACK["material"], unwrapped
     assert "scattering" not in unwrapped, "拆掉貼層，背後那一塊拿到貼上去那一筆的散射"
+
+
+SAME_LAYERS: list[dict[str, object]] = [
+    {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 19100.0, "material_class": "fibrous"}]
+BUILT: dict[str, object] = TypeAdapter(SurfaceMaterial).validate_python(
+    {"kind": "assembly", "backing": "rigid", "layers": SAME_LAYERS}).model_dump(mode="json")
+SAME_FIXED: dict[str, object] = {"kind": "fixed", "id": "same_rough", "label": "同層粗面成品（考卷自編）", "provenance": "measured",
+                                 "source": "考卷自填", "scattering": ROUGH, "material": BUILT}
+def test_a_same_layers_pick_then_back_to_the_wall_brings_back_the_wall_scattering(client: TestClient, tmp_path: Path) -> None:
+    """逐塊審主線第五步 agy 5B-02：這一區是一套多層構造、散射 0.4；選一筆層一模一樣、散射 0.83 的成品（不再疊一層、散射換成
+    0.83）。原牆自己的 0.4 要另回給設計設定記著，選料代號不記（那一塊就是原牆，不是選上去的）；改回原牆、原牆基準都放回 0.4
+    （修前沒地方記，改回原牆永遠帶著 0.83）。"""
+    entry = SAME_FIXED
+    _library_with(tmp_path, entry)
+    document = _cut_document()
+    _zone(document)["material"] = deepcopy(BUILT)
+    _zone(document)["scattering"] = OWN
+    setting: dict[str, object] = {}
+    status, picked = _post(client, document, "z1", choice="fixed", material_id=entry["id"])
+    assert status == 200 and picked["material"] == BUILT and picked.get("scattering") == ROUGH, picked
+    assert picked.get("mounted_wall_scattering") == OWN and picked.get("picked_entry") is None, picked
+    _apply(document, setting, picked)
+    saved = DesignSettings.model_validate({"scheme_id": "room109", "zones": {"x0": {"z1": {"mode": "fixed", **setting}}}})
+    row = next(zone for zone in derive_baseline(Scheme.model_validate(document), settings=saved).zones
+               if zone.wall == "x0" and zone.zone_id == "z1")
+    assert row.baseline_scattering is not None and row.baseline_scattering.model_dump(mode="json") == OWN
+    status, back = _post(client, document, "z1", choice="original", **setting)
+    assert status == 200 and back["material"] == BUILT and back.get("scattering") == OWN, back
+    assert "mounted_wall_scattering" not in back, back
+
+
+def test_a_same_layers_pick_on_a_wall_without_its_own_scattering_goes_back_to_none(client: TestClient, tmp_path: Path) -> None:
+    """第五步複審 H2：同上，但原牆自己沒帶散射（舊方案大多如此）。選的那一筆帶 0.83：改回原牆不帶散射、原牆基準也不帶、
+    再選同一筆不是「一樣」（修前沒有紀錄，改回原牆帶著 0.83、重選回「當成不貼」、基準用 0.83）。"""
+    entry = SAME_FIXED
+    _library_with(tmp_path, entry)
+    document = _cut_document()
+    _zone(document)["material"] = deepcopy(BUILT)
+    _zone(document).pop("scattering", None)
+    setting: dict[str, object] = {}
+    status, picked = _post(client, document, "z1", choice="fixed", material_id=entry["id"])
+    assert status == 200 and picked.get("scattering") == ROUGH and picked.get("kept_wall") is True, picked
+    _apply(document, setting, picked)
+    saved = DesignSettings.model_validate({"scheme_id": "room109", "zones": {"x0": {"z1": {"mode": "fixed", **setting}}}})
+    row = next(zone for zone in derive_baseline(Scheme.model_validate(document), settings=saved).zones
+               if zone.wall == "x0" and zone.zone_id == "z1")
+    assert row.baseline_scattering is None, row
+    status, again = _post(client, document, "z1", choice="fixed", material_id=entry["id"], **setting)
+    assert status == 200 and again["same_as_original"] is False and again.get("scattering") == ROUGH, again
+    status, back = _post(client, document, "z1", choice="original", **setting)
+    assert status == 200 and back["material"] == BUILT and "scattering" not in back, back

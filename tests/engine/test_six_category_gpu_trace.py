@@ -11,6 +11,7 @@ from typing import cast
 import pytest
 
 from aosr.runtime import child_process_env, configure_jax
+from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._scheme_cache import shared_json
 
 
@@ -22,8 +23,9 @@ def traced(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[str
         env = child_process_env(threads=1)
         configure_jax(platforms='cpu',enable_x64=True,env=env)
         env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'],str(Path(__file__).resolve().parents[2])))
-        done = subprocess.run([sys.executable,'-m','tests.engine._six_category_gpu_review_probe','--trace',str(output)],
-            cwd=directory,env=env,capture_output=True,text=True,timeout=120)
+        with heavy_probe_slot():
+            done = subprocess.run([sys.executable,'-m','tests.engine._six_category_gpu_review_probe','--trace',str(output)],
+                cwd=directory,env=env,capture_output=True,text=True,timeout=120)
         assert done.returncode == 0,done.stdout+done.stderr
         return output.read_text()
     return cast(dict[str,int],json.loads(shared_json(tmp_path_factory,worker_id,'single-low-trace',produce)))
@@ -39,8 +41,9 @@ def test_precomputed_low_keeps_invalid_pressure_unestimable_and_valid_gradient_f
     env = child_process_env(threads=1)
     configure_jax(platforms='cpu',enable_x64=True,env=env)
     env['PYTHONPATH'] = os.pathsep.join((env['PYTHONPATH'],str(Path(__file__).resolve().parents[2])))
-    done = subprocess.run([sys.executable,'-m','tests.engine._six_category_gpu_review_probe','--invalid',str(output)],
-        cwd=tmp_path,env=env,capture_output=True,text=True,timeout=900)
+    with heavy_probe_slot():
+        done = subprocess.run([sys.executable,'-m','tests.engine._six_category_gpu_review_probe','--invalid',str(output)],
+            cwd=tmp_path,env=env,capture_output=True,text=True,timeout=900)
     assert done.returncode == 0,done.stdout+done.stderr
     data = json.loads(output.read_text())
     assert data['valid']=={'estimable':True,'value_nan':False,'gradient_finite':True}
