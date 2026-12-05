@@ -31,7 +31,7 @@ from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.material_surfaces import GROUP_SHORT_WORDS, placement
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, full_library
-from aosr.reporting.room_shell_picture import cutaway_svg, layer_color
+from aosr.reporting.room_shell_picture import PLAN_VIEW, SIDE_VIEW, cutaway_svg, layer_color
 from aosr.runtime import FemCompute
 
 # 「硬牆」的選項代號：材料代號一定是小寫英文字母開頭，這個代號不會跟任何一筆材料撞到。
@@ -87,14 +87,22 @@ def _choice(entry: LibraryEntry) -> dict[str, object]:
     return {"key": entry.id, "label": entry.label, "group": GROUP_SHORT_WORDS[placement(entry).group], "faces": _entry_faces(entry)}
 
 
-def _preview(room: RoomShell, names: list[str]) -> str:
-    """原模型的剖視圖：外殼面朝房內、造型面朝外，三角形自己的法線就朝空氣。"""
+def _preview(room: RoomShell, names: list[str], view: tuple[float, float, float] | None = None) -> str:
+    """原模型的剖視圖：外殼面朝房內、造型面朝外，三角形自己的法線就朝空氣。``view`` 見 :func:`cutaway_svg`。"""
     triangles = [*room.shell, *(t for solid in room.solids for t in solid.triangles)]
     if not triangles:
         return ""
     corners = np.array([(t.a, t.b, t.c) for t in triangles], dtype=np.float64)
     normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-    return cutaway_svg(corners, normals, [names.index(t.layer) for t in triangles])
+    return cutaway_svg(corners, normals, [names.index(t.layer) for t in triangles], view=view)
+
+
+def _size_m(room: RoomShell) -> list[float] | None:
+    """外殼的外框長寬高（公尺，兩位）：01 圖底下那一行照它寫（老闆 12-05：長寬高照模型）。"""
+    if not room.shell:
+        return None
+    corners = np.array([(t.a, t.b, t.c) for t in room.shell], dtype=np.float64).reshape(-1, 3)
+    return [round(float(span), 2) for span in corners.max(axis=0) - corners.min(axis=0)]
 
 
 class RoomModels:
@@ -164,7 +172,8 @@ class RoomModels:
                 "layers": [{"name": name, "area_m2": round(area[name], 2), "color": layer_color(i), "faces": faces.get(name)}
                            for i, name in enumerate(names)],
                 "speakers": len(room.speakers), "choices": self.choices(),
-                "preview_svg": _preview(room, names)}
+                "preview_svg": _preview(room, names), "plan_svg": _preview(room, names, PLAN_VIEW),
+                "side_svg": _preview(room, names, SIDE_VIEW), "size_m": _size_m(room)}
 
     def snapshot_text(self, model_id: str, document: object) -> str:
         """驗過的計算快照（模型檔路徑、每個圖層凍結下來的材料，硬牆是 None）；低頻與高音兩種計算共用同一份。"""
