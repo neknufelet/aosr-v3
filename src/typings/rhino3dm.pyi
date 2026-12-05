@@ -39,7 +39,107 @@ class Transform:
     M21: float
     M23: float
 
-class GeometryBase: ...
+class Point4d:
+    def __init__(self, x: float, y: float, z: float, w: float) -> None: ...
+
+class Vector3d:
+    X: float
+    Y: float
+    Z: float
+    def __init__(self, x: float, y: float, z: float) -> None: ...
+
+class Interval:
+    T0: float
+    T1: float
+    def __init__(self, t0: float, t1: float) -> None: ...
+
+class BoundingBox:
+    Min: Point3d
+    Max: Point3d
+    @overload
+    def __init__(self, minPoint: Point3d, maxPoint: Point3d) -> None: ...
+    @overload
+    def __init__(self, minX: float, minY: float, minZ: float, maxX: float, maxY: float, maxZ: float) -> None: ...
+
+class Box:
+    def __init__(self, bbox: BoundingBox) -> None: ...
+
+class Sphere:
+    def __init__(self, center: Point3d, radius: float) -> None: ...
+
+class GeometryBase:
+    def GetBoundingBox(self) -> BoundingBox: ...
+
+class Curve(GeometryBase):
+    def IsLinear(self, tolerance: float = ...) -> bool: ...
+
+class Surface(GeometryBase):
+    def Domain(self, direction: int) -> Interval: ...
+    def NormalAt(self, u: float, v: float) -> Vector3d: ...
+    def IsPlanar(self, tolerance: float = ...) -> bool: ...
+
+class NurbsSurfacePointList:
+    def __setitem__(self, arg0: tuple[int, int], arg1: Point4d, /) -> None: ...
+
+class NurbsSurfaceKnotList:
+    def CreateUniformKnots(self, knotSpacing: float) -> bool: ...
+
+class NurbsSurface(Surface):
+    Points: NurbsSurfacePointList
+    KnotsU: NurbsSurfaceKnotList
+    KnotsV: NurbsSurfaceKnotList
+    @staticmethod
+    def Create(dimension: int, isRational: bool, order0: int, order1: int, controlPointCount0: int,
+               controlPointCount1: int) -> NurbsSurface: ...
+
+class BrepTrim:
+    EdgeIndex: int
+    StartVertexIndex: int
+
+class BrepTrimList:
+    def __getitem__(self, arg0: int, /) -> BrepTrim: ...
+
+class BrepLoop:
+    TrimCount: int
+    Trims: BrepTrimList
+
+class BrepLoopList:
+    def __len__(self) -> int: ...
+
+class BrepFace(Surface):
+    Loops: BrepLoopList
+    OuterLoop: BrepLoop
+    OrientationIsReversed: bool
+    def UnderlyingSurface(self) -> Surface: ...
+
+class BrepFaceList:
+    def __len__(self) -> int: ...
+    def __getitem__(self, arg0: int, /) -> BrepFace: ...
+
+class BrepEdge(Curve): ...
+
+class BrepEdgeList:
+    def __getitem__(self, arg0: int, /) -> BrepEdge: ...
+
+class BrepVertex:
+    Location: Point3d
+
+class BrepVertexList:
+    def __getitem__(self, arg0: int, /) -> BrepVertex: ...
+
+class Brep(GeometryBase):
+    Faces: BrepFaceList
+    Edges: BrepEdgeList
+    Vertices: BrepVertexList
+    @staticmethod
+    def CreateFromSurface(surface: Surface) -> Brep: ...
+    @staticmethod
+    def CreateFromBox(box: Box) -> Brep: ...
+    @staticmethod
+    def CreateFromSphere(sphere: Sphere) -> Brep: ...
+
+class Extrusion(Surface):
+    def ToBrep(self, splitKinkyFaces: bool) -> Brep: ...
 
 class MeshVertexList:
     def __len__(self) -> int: ...
@@ -69,6 +169,7 @@ class ObjectAttributes:
     Name: str
     Mode: ObjectMode
     ActiveSpace: ActiveSpace
+    Id: UUID
     def __init__(self) -> None: ...
 
 class File3dmObject:
@@ -85,6 +186,12 @@ class File3dmLayerTable:
 class File3dmObjectTable:
     def __iter__(self) -> Iterator[File3dmObject]: ...
     def AddPoint(self, point: Point3d, attributes: ObjectAttributes) -> UUID: ...
+    def AddBrep(self, brep: Brep, attributes: ObjectAttributes = ...) -> object: ...
+    def AddSurface(self, surface: Surface, attributes: ObjectAttributes = ...) -> object: ...
+    @overload
+    def Delete(self, id: object) -> None: ...
+    @overload
+    def Delete(self, id: str) -> None: ...
     def AddInstanceObject(self, idef: InstanceReference, attributes: ObjectAttributes | None = ...) -> object: ...
 
 class InstanceDefinition:

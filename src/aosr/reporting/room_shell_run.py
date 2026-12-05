@@ -69,7 +69,7 @@ def run(snapshot: Mapping[str, object], *, max_frequency_hz: float, engine_commi
     started = time.monotonic()
     air, _ = product_air_environment()  # 自訂房間沒有場景，用產品標準空氣（跟材料頁同一支）
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
-    room = read_rhino_room(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_rhino_room(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     report = check_room_shell(room, settings)
     if not report.ok:
         raise ValueError("模型沒過匯入檢查：" + "；".join(p.text for p in report.problems if p.blocking))

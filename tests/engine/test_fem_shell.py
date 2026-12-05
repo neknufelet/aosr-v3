@@ -166,7 +166,7 @@ def test_a_cell_that_cancels_to_exactly_zero_keeps_its_slot() -> None:
 
 
 def test_test_room_meshes_with_the_cloud_cut_out(air: PhysicsConstants) -> None:
-    room = read_rhino_room(TEST_ROOM, 10**8, _IMPORT.coplanar_angle_deg)
+    room = read_rhino_room(TEST_ROOM, 10**8, _IMPORT.coplanar_angle_deg, _IMPORT.weld_m)
     mesh = generate_room_shell_mesh(room, weld_m=WELD_M, max_frequency_hz=120.0, elements_per_wavelength=6,
                                     sound_speed_m_s=air.sound_speed_m_s, random_seed=1)
     cloud = sum(signed_volume(solid.triangles) for solid in room.solids)

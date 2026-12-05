@@ -234,7 +234,7 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
     started = time.monotonic()
     air, _ = product_air_environment()
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
-    room = read_rhino_room(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_rhino_room(Path(str(snapshot["model_path"])), settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     report = check_room_shell(room, settings)
     if not report.ok:
         raise ValueError("模型沒過匯入檢查：" + "；".join(p.text for p in report.problems if p.blocking))

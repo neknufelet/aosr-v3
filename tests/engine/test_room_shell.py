@@ -323,7 +323,7 @@ def test_settings_reject_missing_or_bad_values(settings: RoomShellImportSettings
 
 
 def test_owner_test_room_reads_and_passes(settings: RoomShellImportSettings) -> None:
-    room = read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     assert room.units == "m"
     assert len(room.shell) == 124
     assert [len(solid.triangles) for solid in room.solids] == [12]
@@ -350,7 +350,7 @@ def test_owner_test_room_reads_and_passes(settings: RoomShellImportSettings) -> 
 
 
 def test_owner_test_room_flags_floor_against_cloud(settings: RoomShellImportSettings) -> None:
-    report = check_room_shell(read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg), settings)
+    report = check_room_shell(read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m), settings)
     layer_pairs = {frozenset((pair.first.layers, pair.second.layers)) for pair in report.parallel_pairs}
     assert frozenset((("Floor_木地板",), ("Cloud_木板",))) in layer_pairs
     assert frozenset((("Ceiling_石膏板",), ("Floor_木地板",))) in layer_pairs
@@ -358,17 +358,17 @@ def test_owner_test_room_flags_floor_against_cloud(settings: RoomShellImportSett
 
 def test_reader_refuses_big_or_foreign_files(settings: RoomShellImportSettings, tmp_path: Path) -> None:
     with pytest.raises(RhinoRoomError, match="超過上限"):
-        read_rhino_room(TEST_ROOM, 1000, settings.coplanar_angle_deg)
+        read_rhino_room(TEST_ROOM, 1000, settings.coplanar_angle_deg, settings.weld_m)
     foreign = tmp_path / "not-a-model.3dm"
     foreign.write_bytes(b"solid nope\nendsolid nope\n")
     with pytest.raises(RhinoRoomError, match="讀不出"):
-        read_rhino_room(foreign, 10_000, settings.coplanar_angle_deg)
+        read_rhino_room(foreign, 10_000, settings.coplanar_angle_deg, settings.weld_m)
 
 
 def test_reader_refuses_missing_file(settings: RoomShellImportSettings, tmp_path: Path) -> None:
     missing = tmp_path / "missing.3dm"
     with pytest.raises(RhinoRoomError, match=r"讀不到檔案 missing\.3dm") as error:
-        read_rhino_room(missing, settings.max_file_bytes, settings.coplanar_angle_deg)
+        read_rhino_room(missing, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     assert isinstance(error.value.__cause__, FileNotFoundError)
 
 
@@ -395,7 +395,7 @@ def test_reader_explains_os_errors_in_chinese_only(settings: RoomShellImportSett
     )
     for path, expected in cases:
         with pytest.raises(RhinoRoomError) as error:
-            read_rhino_room(path, settings.max_file_bytes, settings.coplanar_angle_deg)
+            read_rhino_room(path, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
         assert str(error.value) == expected
 
 
@@ -427,7 +427,7 @@ def test_block_members_and_loose_speaker_objects(settings: RoomShellImportSettin
     model.Objects.AddPoint(rhino3dm.Point3d(2.0, 2.0, 1.0), loose)
     edited = tmp_path / "edited.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     assert [len(solid.triangles) for solid in room.solids] == [12]
     assert len(room.unreadable) == 1 and "SPEAKER" in room.unreadable[0]
     assert_blocked(check_room_shell(room, settings), "unreadable")
@@ -447,7 +447,7 @@ def test_unknown_speaker_block_blocks(settings: RoomShellImportSettings, tmp_pat
         rhino3dm.InstanceReference(definition.Id, rhino3dm.Transform.Translation(2.0, 2.0, 1.0)), placed)
     edited = tmp_path / "unknown-block.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     assert len(room.speakers) == 2
     assert len(room.unreadable) == 1 and "SPK_BOOKSHELF" in room.unreadable[0]
     assert_blocked(check_room_shell(room, settings), "unreadable")
@@ -610,7 +610,7 @@ def test_faceless_mesh_is_unreadable(settings: RoomShellImportSettings, tmp_path
     objects.AddMesh(mesh, attrs)
     edited = tmp_path / "faceless.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     assert any("faceless" in note and "沒有面" in note for note in room.unreadable)
     assert_blocked(check_room_shell(room, settings), "unreadable")
 
@@ -632,7 +632,7 @@ def test_rhino_speaker_with_nan_facing_is_blocked(settings: RoomShellImportSetti
     model.Objects.AddInstanceObject(rhino3dm.InstanceReference(reference.ParentIdefId, transform), attrs)
     edited = tmp_path / "nan-facing.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     assert_blocked(check_room_shell(room, settings), "bad_placement")
 
 
@@ -674,7 +674,7 @@ def test_millimeter_file_is_blocked_on_readback(settings: RoomShellImportSetting
     model.Settings.ModelUnitSystem = units.Millimeters
     edited = tmp_path / "millimeters.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     assert room.units == "Millimeters"
     assert_blocked(check_room_shell(room, settings), "units")
 
@@ -722,7 +722,7 @@ def test_reader_lists_self_intersecting_quads_as_unreadable(settings: RoomShellI
         objects.AddMesh(_quad_mesh(((0.0, 0.0, 0.0), (1.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))), attrs)
     edited = tmp_path / "bow-tie.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     for name in ("bow-tie", "bow-tie-2"):
         assert f"{name}（網格裡有四個角交叉成蝴蝶結的四邊形，請在 Rhino 重畫這個面）" in room.unreadable
     assert_blocked(check_room_shell(room, settings), "unreadable")
@@ -796,7 +796,7 @@ def test_seat_outside_model_space_is_not_the_main_seat(settings: RoomShellImport
     seat_layer = _layer_index(model, "SEAT")
     reference = next(obj.Geometry for obj in model.Objects if obj.Attributes.LayerIndex == seat_layer
                      and isinstance(obj.Geometry, rhino3dm.InstanceReference))
-    before = read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg).seats
+    before = read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m).seats
     attrs = rhino3dm.ObjectAttributes()
     attrs.LayerIndex = seat_layer
     attrs.ActiveSpace = space
@@ -804,7 +804,7 @@ def test_seat_outside_model_space_is_not_the_main_seat(settings: RoomShellImport
         rhino3dm.InstanceReference(reference.ParentIdefId, rhino3dm.Transform.Translation(9.0, 9.0, 0.0)), attrs)
     edited = tmp_path / "extra-seat.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     assert room.seats == before
     assert any("不在模型空間" in note for note in room.skipped)
     for obj in model.Objects:
@@ -812,7 +812,7 @@ def test_seat_outside_model_space_is_not_the_main_seat(settings: RoomShellImport
             obj.Attributes.ActiveSpace = space
     moved = tmp_path / "moved-seat.3dm"
     assert model.Write(str(moved), 8)
-    assert_blocked(check_room_shell(read_rhino_room(moved, settings.max_file_bytes, settings.coplanar_angle_deg), settings), "main_seat_count")
+    assert_blocked(check_room_shell(read_rhino_room(moved, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m), settings), "main_seat_count")
 
 
 def test_page_space_object_without_a_layer_is_skipped(settings: RoomShellImportSettings, tmp_path: Path) -> None:
@@ -825,5 +825,5 @@ def test_page_space_object_without_a_layer_is_skipped(settings: RoomShellImportS
     model.Objects.AddPoint(rhino3dm.Point3d(1.0, 1.0, 1.0), attrs)
     edited = tmp_path / "page-point.3dm"
     assert model.Write(str(edited), 8)
-    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg)
-    assert room.seats == read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg).seats
+    room = read_rhino_room(edited, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
+    assert room.seats == read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m).seats
