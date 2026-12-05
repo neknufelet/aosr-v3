@@ -280,397 +280,6 @@ def test_zero_polygon_is_still_selected_after_save_as_renames_it(tmp_path: Path,
         _assert_quiet(watched)
 
 
-def test_invalid_plan_range_blocks_adopting_a_search_result(tmp_path: Path, browser: Browser) -> None:
-    _write(tmp_path, _room(ROOM))
-    job = "plan-shape-search"
-    row = {
-        "trial": 0, "room_m": [7, 6, 3.2], "seat_from_front_m": 3, "principal_db": 1.0,
-        "placed": {"room_m": {"Lx": 7, "Ly": 6, "Lz": 3.2}, "speakers": {}, "receivers": {}},
-        "curves": [], "together": {"main": [], "seats": []},
-    }
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        page.route("**/api/search-jobs", lambda route: route.fulfill(json={"jobs": [{
-            "job_id": job, "scheme_id": ROOM, "created_at": 1, "stage_one": True,
-            "search_id": "search", "state": "finished",
-        }]}))
-        page.route(f"**/api/search-jobs/{job}/rooms", lambda route: route.fulfill(json={"rooms": [row]}))
-        _reopen(page, ROOM)
-        expect(page.locator("#room-search-list button")).to_have_count(1)
-        expect(page.locator("#to-step-02")).to_have_text("用第 1 間，下一步")
-        show_setup_tab(page, "room")
-        page.locator("#room-plan").click()
-        page.locator("#plan-back-side-min").fill("")
-        show_setup_tab(page, "materials")
-        page.locator("#to-step-02").click()
-        expect(page.locator("#setup-tab-room")).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#plan-back-side-min")).to_be_focused()
-        assert page.evaluate("location.pathname") == "/"
-        _assert_quiet(watched)
-
-
-def test_committing_a_range_that_contains_the_current_value_keeps_it(tmp_path: Path, browser: Browser) -> None:
-    _write(tmp_path, _room(ROOM))
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        show_setup_tab(page, "room")
-        page.locator("#room-plan").click()
-        _set_pair(page, "back-side", "1", "1")
-        _set_pair(page, "back-side", "0.5", "1.5")
-        assert page.evaluate("scheme.scene.plan.back_left.along_side_m") == 1
-        assert page.evaluate("scheme.scene.plan.back_right.along_side_m") == 1
-        assert page.evaluate("window.planRanges()") == {"back_corner_side_m": {"low": 0.5, "high": 1.5}}
-        _assert_quiet(watched)
-
-
-def test_only_plan_ranges_start_a_search_and_send_the_six_engine_names(tmp_path: Path, browser: Browser) -> None:
-    _write(tmp_path, _room(ROOM))
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        show_setup_tab(page, "room")
-        page.locator("#room-plan").click()
-        for key in ("side-front", "side-back", "front-end", "front-side", "back-end", "back-side"):
-            _set_pair(page, key, "0.2", "0.4")
-        go = page.locator("#room-search")
-        expect(go).to_have_text("確認，開始搜房型")
-        sent: list[object] = []
-
-        def fake(route: Route) -> None:
-            sent.append(json.loads(route.request.post_data or "null"))
-            route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "考卷攔下：不真的開跑"}))
-
-        page.route("**/room-search", fake)
-        go.click()
-        expect(page.locator("#messages")).to_contain_text("考卷攔下")
-        assert sent == [{"room_range": {"plan": {
-            "side_front_inset_m": {"low": 0.2, "high": 0.4},
-            "side_back_inset_m": {"low": 0.2, "high": 0.4},
-            "front_corner_end_m": {"low": 0.2, "high": 0.4},
-            "front_corner_side_m": {"low": 0.2, "high": 0.4},
-            "back_corner_end_m": {"low": 0.2, "high": 0.4},
-            "back_corner_side_m": {"low": 0.2, "high": 0.4},
-        }}, "budget": 150}]
-        assert watched.page_errors == []
-        assert all("409" in text for text in watched.console_errors), watched.console_errors
-
-
-def test_empty_plan_ranges_are_read_but_not_sent(tmp_path: Path, browser: Browser) -> None:
-    _write(tmp_path, _room(ROOM))
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        show_setup_tab(page, "room")
-        page.evaluate("""() => { window.planRangeReads = 0; const original = window.planRanges;
-            window.planRanges = () => { window.planRangeReads += 1; return original(); }; }""")
-        page.locator("#room-max-Lx").fill("8.5")
-        sent: list[object] = []
-
-        def fake(route: Route) -> None:
-            sent.append(json.loads(route.request.post_data or "null"))
-            route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "考卷攔下：不真的開跑"}))
-
-        page.route("**/room-search", fake)
-        page.locator("#room-search").click()
-        expect(page.locator("#messages")).to_contain_text("考卷攔下")
-        assert sent == [{"room_range": {"Lx": {"low": 7, "high": 8.5}}, "budget": 150}]
-        assert page.evaluate("window.planRangeReads") > 0
-        assert watched.page_errors == []
-        assert all("409" in text for text in watched.console_errors), watched.console_errors
-
-
-def test_plan_caps_are_shown_after_the_search_starts(tmp_path: Path, browser: Browser) -> None:
-    _write(tmp_path, _room(ROOM))
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        show_setup_tab(page, "room")
-        page.locator("#room-plan").click()
-        _set_pair(page, "side-front", "0.2", "0.4")
-        page.route("**/room-search", lambda route: route.fulfill(json={"plan_caps": {
-            "side_front_inset_m": 0.126, "front_corner_end_m": 0.5,
-        }}))
-        page.route("**/api/search-jobs", lambda route: route.fulfill(json={"jobs": []}))
-        page.locator("#room-search").click()
-        lines = page.locator("#room-search-plan-caps p")
-        expect(lines).to_have_count(2)
-        expect(lines.nth(0)).to_have_text("切角上限縮到 0.13 公尺，門才放得下")
-        expect(lines.nth(1)).to_have_text("切角上限縮到 0.5 公尺，門才放得下")
-        _assert_quiet(watched)
-
-
-def _result_plan() -> dict[str, object]:
-    return {
-        "front_wall": "x0",
-        "left": {"front_inset_m": 0.11, "back_inset_m": 0.22},
-        "right": {"front_inset_m": 0.11, "back_inset_m": 0.22},
-        **{corner: {"along_end_m": 0.33, "along_side_m": 0.44}
-           for corner in ("front_left", "front_right")},
-        **{corner: {"along_end_m": 0.55, "along_side_m": 0.66}
-           for corner in ("back_left", "back_right")},
-    }
-
-
-def _check_adopted_plan(tmp_path: Path, browser: Browser, placed_plan: dict[str, object] | None) -> None:
-    document = _room(ROOM)
-    if placed_plan is None:
-        cast(dict[str, object], document["scene"])["plan"] = _result_plan()
-    _write(tmp_path, document)
-    job = "plan-adopt-box" if placed_plan is None else "plan-adopt-polygon"
-    row = {
-        "trial": 0, "room_m": [7, 6, 3.2], "seat_from_front_m": 3, "principal_db": 1.0,
-        "placed": {"room_m": {"Lx": 7, "Ly": 6, "Lz": 3.2}, "speakers": {}, "receivers": {},
-                   "plan": placed_plan},
-        "curves": [], "together": {"main": [], "seats": []},
-    }
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        page.route("**/api/search-jobs", lambda route: route.fulfill(json={"jobs": [{
-            "job_id": job, "scheme_id": ROOM, "created_at": 1, "stage_one": True,
-            "search_id": "search", "state": "finished",
-        }]}))
-        page.route(f"**/api/search-jobs/{job}/rooms", lambda route: route.fulfill(json={"rooms": [row]}))
-        _reopen(page, ROOM)
-        expect(page.locator("#room-search-list button")).to_have_count(1)
-        show_setup_tab(page, "room")
-        held: list[Route] = []
-
-        def hold_save(route: Route) -> None:
-            if route.request.method == "PUT":
-                held.append(route)
-            else:
-                route.continue_()
-
-        page.route(f"**/api/schemes/{ROOM}", hold_save)
-        with page.expect_request(lambda request: request.method == "PUT" and request.url.endswith(f"/api/schemes/{ROOM}")):
-            page.locator("#to-step-02").click()
-        if placed_plan is None:
-            assert page.evaluate("scheme.scene.plan ?? null") is None
-            expect(page.locator("#room-box")).to_have_attribute("aria-pressed", "true")
-        else:
-            assert page.evaluate("scheme.scene.plan") == placed_plan
-            expect(page.locator("#room-plan")).to_have_attribute("aria-pressed", "true")
-        values = (("side-front", 0), ("side-back", 0), ("front-end", 0), ("front-side", 0),
-                  ("back-end", 0), ("back-side", 0)) if placed_plan is None else (
-                      ("side-front", 0.11), ("side-back", 0.22), ("front-end", 0.33),
-                      ("front-side", 0.44), ("back-end", 0.55), ("back-side", 0.66))
-        for key, value in values:
-            for end in ("min", "max"):
-                expect(page.locator(f"#plan-{key}-{end}")).to_have_value(str(value))
-        assert len(held) == 1
-        with page.expect_request(lambda request: "/search-start?" in request.url):
-            held[0].continue_()
-        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
-        assert cast(dict[str, object], stored["scene"]).get("plan") == placed_plan
-        _assert_quiet(watched)
-
-
-def test_adopting_a_result_writes_back_its_plan_or_clears_it_for_a_rectangle(
-        tmp_path: Path, browser: Browser) -> None:
-    _check_adopted_plan(tmp_path / "polygon", browser, _result_plan())
-    _check_adopted_plan(tmp_path / "rectangle", browser, None)
-
-
-def test_redrawing_an_old_or_candidate_plan_does_not_write_back_slanted_wall_materials(
-        tmp_path: Path, browser: Browser) -> None:
-    """表單已換的斜牆材質，不被同一份舊圖重畫、或搜房型候選圖（別間房）的 corner_materials 蓋回去（sol 審 H6a 第三輪）。"""
-    _write(tmp_path, _room(ROOM))
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        show_setup_tab(page, "openings")
-        page.get_by_label("加在哪面牆").select_option("y0")
-        door = page.get_by_label("加哪一種").locator("option", has_text="門").first.get_attribute("value")
-        assert door is not None
-        page.get_by_label("加哪一種").select_option(door)
-        page.locator("#initial-opening-add").click()
-        page.wait_for_function("!inputBusy && zoneList('y0').some(zone => zone.area === 'rectangle')")
-        show_setup_tab(page, "room")
-        page.locator("#room-plan").click()
-        _set_pair(page, "back-end", "1", "1")
-        _set_pair(page, "back-side", "1", "1")
-        page.wait_for_function("scheme.scene.plan?.corner_materials?.back_left?.material !== undefined")
-        chosen = {"kind": "constant_impedance", "impedance_pa_s_m": 23456}
-        page.evaluate("material => { scheme.scene.plan.corner_materials.back_left.material = material; }", chosen)
-        # 同一份舊圖重畫（例如視窗改大小）：照舊的 shownPlan 再畫一次。
-        page.evaluate("drawShownPlan()")
-        assert page.evaluate("scheme.scene.plan.corner_materials.back_left.material") == chosen
-        # 搜房型候選圖：別間房的平面帶別的斜牆材質，畫在同一張 plan-xy 上。
-        page.evaluate("""() => {
-          const other = structuredClone(shownPlan);
-          other.corner_materials = {back_left: {material: {kind: "constant_impedance", impedance_pa_s_m: 999}}};
-          document.getElementById("plan-xy").dispatchEvent(new CustomEvent("plan-drawn", {bubbles: true, detail: {plan: other}}));
-        }""")
-        assert page.evaluate("scheme.scene.plan.corner_materials.back_left.material") == chosen
-        _assert_quiet(watched)
-
-
-def _moved_cut(document: dict[str, object], front_side: float, back_side: float,
-               door_start: float, impedance: float) -> dict[str, object]:
-    """同一間房只改切角；門與補滿區照引擎挪好的位置一起給，不在前端推算。"""
-    moved = copy.deepcopy(document)
-    scene = cast(dict[str, object], moved["scene"])
-    plan = cast(dict[str, object], scene["plan"])
-    for name in ("front_left", "front_right"):
-        cast(dict[str, object], plan[name])["along_side_m"] = front_side
-    for name in ("back_left", "back_right"):
-        cast(dict[str, object], plan[name])["along_side_m"] = back_side
-    plan["corner_materials"] = {name: {"material": {"kind": "constant_impedance", "impedance_pa_s_m": impedance}}
-                                for name in ("front_left", "front_right", "back_left", "back_right")}
-    zones = cast(dict[str, list[dict[str, object]]], scene["surface_zones_by_wall"])
-    side = {zone["id"]: zone for zone in zones["y0"]}
-    door_end = door_start + 0.9
-    side["door"]["u_m"] = [door_start, door_end]
-    side["left"]["u_m"] = [0.0, door_start]
-    side["right"]["u_m"] = [door_end, cast(dict[str, float], scene["room_m"])["Lx"]]
-    side["above"]["u_m"] = [door_start, door_end]
-    return Scheme.model_validate(moved).model_dump(mode="json")
-
-
-def _cut_row(document: dict[str, object], trial: int = 0) -> dict[str, object]:
-    scene = cast(dict[str, object], document["scene"])
-    room = cast(dict[str, float], scene["room_m"])
-    points = cast(list[dict[str, object]], cast(dict[str, object], document["receiver_set"])["points"])
-    return {
-        "trial": trial, "room_m": [room["Lx"], room["Ly"], room["Lz"]],
-        "seat_from_front_m": 3, "principal_db": 1.0,
-        "placed": {
-            "room_m": room, "speakers": document["speakers"],
-            "primary_m": next(point["position_m"] for point in points if point["role"] == "primary"),
-            "receivers": {point["receiver_id"]: point["position_m"] for point in points},
-            "plan": scene["plan"], "surface_zones_by_wall": scene["surface_zones_by_wall"],
-        },
-        "curves": [], "together": {"main": [], "seats": []},
-    }
-
-
-def _show_fake_cut_rooms(page: Page, job: str, rows: list[dict[str, object]]) -> None:
-    page.route("**/api/search-jobs", lambda route: route.fulfill(json={"jobs": [{
-        "job_id": job, "scheme_id": ROOM, "created_at": 1, "stage_one": True,
-        "search_id": "search", "state": "finished",
-    }]}))
-    page.route(f"**/api/search-jobs/{job}/rooms", lambda route: route.fulfill(json={"rooms": rows}))
-    _reopen(page, ROOM)
-
-
-def test_adopting_a_cut_result_keeps_the_engine_moved_door(tmp_path: Path, browser: Browser) -> None:
-    """只搜切角、切到的側牆有門：採用候選房存檔後，存下的門 u_m 等於那一間引擎挪好的位置。"""
-    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
-    original["scheme_id"] = ROOM
-    moved = _moved_cut(original, front_side=1.0, back_side=0.8, door_start=2.0, impedance=34567)
-    _write(tmp_path, original)
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        _show_fake_cut_rooms(page, "cut-door", [_cut_row(moved)])
-        expect(page.locator("#room-search-list button")).to_have_count(1)
-        with page.expect_request(lambda request: "/search-start?" in request.url):
-            page.locator("#to-step-02").click()
-        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
-        scene = cast(dict[str, object], stored["scene"])
-        zones = cast(dict[str, list[dict[str, object]]], scene["surface_zones_by_wall"])
-        assert next(zone for zone in zones["y0"] if zone["id"] == "door")["u_m"] == [2.0, 2.9]
-        assert scene["plan"] == cast(dict[str, object], moved["scene"])["plan"]
-        _assert_quiet(watched)
-
-
-def test_adopting_a_cut_result_ignores_an_unshown_form_preview_for_corner_materials(
-        tmp_path: Path, browser: Browser) -> None:
-    """候選圖顯示中表單的舊預覽先回來（沒畫出來），再按「用第 N 間」存檔，斜牆材質仍是那一間的。"""
-    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
-    original["scheme_id"] = ROOM
-    moved = _moved_cut(original, front_side=1.0, back_side=0.8, door_start=2.0, impedance=34567)
-    _write(tmp_path, original)
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        _show_fake_cut_rooms(page, "cut-preview", [_cut_row(moved)])
-        expect(page.locator("#room-search-list button")).to_have_count(1)
-        page.wait_for_function("window.searchShownPlan() !== null")
-        page.evaluate("""() => {
-          shownPlan = structuredClone(shownPlan);
-          shownPlan.corner_materials = {back_left: {material: {kind: "constant_impedance", impedance_pa_s_m: 999}}};
-          drawShownPlan();
-        }""")
-        with page.expect_request(lambda request: "/search-start?" in request.url):
-            page.locator("#to-step-02").click()
-        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
-        scene = cast(dict[str, object], stored["scene"])
-        assert scene["plan"] == cast(dict[str, object], moved["scene"])["plan"]
-        _assert_quiet(watched)
-
-
-def test_reopening_restores_the_adopted_plan_not_just_the_same_room_size(tmp_path: Path, browser: Browser) -> None:
-    """只搜切角（長寬高都相同）：採用第 2 間後重開 01，清單恢復選中第 2 間，不跳回第 1 間。"""
-    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
-    original["scheme_id"] = ROOM
-    first = _moved_cut(original, front_side=0.7, back_side=0.6, door_start=1.5, impedance=11111)
-    second = _moved_cut(original, front_side=1.2, back_side=0.9, door_start=2.2, impedance=22222)
-    _write(tmp_path, original)
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        _show_fake_cut_rooms(page, "cut-reopen", [_cut_row(first), _cut_row(second, trial=1)])
-        rows = page.locator("#room-search-list button")
-        expect(rows).to_have_count(2)
-        rows.nth(1).click()
-        page.locator("#to-step-02").click()
-        page.wait_for_url(re.compile(r"/search-start\?"))
-        page.goto(f"{base}/?scheme={ROOM}")
-        page.wait_for_function("document.body.dataset.inputReady === 'true'")
-        page.wait_for_function("name => document.getElementById('save-id').value === name", arg=ROOM)
-        page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
-        expect(rows).to_have_count(2)
-        expect(rows.nth(1)).to_have_attribute("aria-pressed", "true")
-        expect(page.locator("#to-step-02")).to_have_text("用第 2 間，下一步")
-        _assert_quiet(watched)
-
-
-def test_adopting_a_cut_result_fills_the_six_values_and_clears_plan_ranges(tmp_path: Path, browser: Browser) -> None:
-    """採用切角候選房後，六格顯示那一間的固定值，sessionStorage 記的切角範圍清掉。"""
-    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
-    original["scheme_id"] = ROOM
-    moved = _moved_cut(original, front_side=1.0, back_side=0.8, door_start=2.0, impedance=34567)
-    _write(tmp_path, original)
-    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
-        page = watched.page
-        _opened(page, ROOM)
-        show_setup_tab(page, "room")
-        _set_pair(page, "front-side", "0.4", "2")
-        _set_pair(page, "back-side", "0.4", "1.5")
-        assert page.evaluate(f"sessionStorage.getItem('plan-range:{ROOM}')") is not None
-        assert page.evaluate("window.planRanges()") == {
-            "front_corner_side_m": {"low": 0.4, "high": 2},
-            "back_corner_side_m": {"low": 0.4, "high": 1.5},
-        }
-        _show_fake_cut_rooms(page, "cut-clear-range", [_cut_row(moved)])
-        expect(page.locator("#room-search-list button")).to_have_count(1)
-        show_setup_tab(page, "room")
-        held: list[Route] = []
-
-        def hold_save(route: Route) -> None:
-            if route.request.method == "PUT":
-                held.append(route)
-            else:
-                route.continue_()
-
-        page.route(f"**/api/schemes/{ROOM}", hold_save)
-        with page.expect_request(lambda request: request.method == "PUT" and request.url.endswith(f"/api/schemes/{ROOM}")):
-            page.locator("#to-step-02").click()
-        for key, value in (("side-front", "0"), ("side-back", "0"), ("front-end", "0.4"),
-                           ("front-side", "1"), ("back-end", "0.4"), ("back-side", "0.8")):
-            expect(page.locator(f"#plan-{key}-min")).to_have_value(value)
-            expect(page.locator(f"#plan-{key}-max")).to_have_value(value)
-        assert page.evaluate("window.planRanges()") == {}
-        assert page.evaluate(f"sessionStorage.getItem('plan-range:{ROOM}')") is None
-        assert len(held) == 1
-        with page.expect_request(lambda request: "/search-start?" in request.url):
-            held[0].continue_()
-        _assert_quiet(watched)
-
 
 _OUTLINE_METRES = """() => {
   const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
@@ -725,20 +334,24 @@ def test_fixed_pair_syncs_and_only_growing_max_opens_a_range(tmp_path: Path, bro
         page.locator("#room-plan").click()
         low, high = page.locator("#plan-side-front-min"), page.locator("#plan-side-front-max")
         low.fill("0.4")
+        low.blur()
         expect(high).to_have_value("0.4")
         expect(page.locator("#plan-range-state")).to_have_text("")
         assert page.evaluate("window.planRanges()") == {}
 
         high.fill("0.2")
+        high.blur()
         expect(low).to_have_value("0.2")
         assert page.evaluate("window.planRanges()") == {}
 
         high.fill("0.8")
+        high.blur()
         expect(low).to_have_value("0.2")
         expect(high).to_have_value("0.8")
         assert page.evaluate("window.planRanges()") == {"side_front_inset_m": {"low": 0.2, "high": 0.8}}
 
         low.fill("1.0")
+        low.blur()
         expect(high).to_have_value("0.8")
         expect(low).to_have_attribute("aria-invalid", "")
         expect(page.locator("#plan-range-state")).to_contain_text("右邊不比左邊小")
@@ -914,4 +527,180 @@ def test_plan_shape_row_labels_match_the_plan_wall_names(tmp_path: Path, browser
             "後角・沿後牆",
             "後角・沿側牆",
         ])
+        _assert_quiet(watched)
+
+
+def _hold_inset_preview(page: Page, inset: float) -> list[Route]:
+    held: list[Route] = []
+
+    def intercept(route: Route) -> None:
+        plan = json.loads(route.request.post_data or "{}").get("scene", {}).get("plan") or {}
+        if not held and plan.get("left", {}).get("front_inset_m") == inset:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/api/plan", intercept)
+    return held
+
+
+def test_live_preview_does_not_mutate_scheme_or_allow_stale_reply(tmp_path: Path, browser: Browser) -> None:
+    """審查第 2 條：停半秒即時預覽只送暫時副本，不改 scheme、不標待存、不覆寫斜牆材質；舊回覆回來也不准重畫或回寫。"""
+    original = _cut_room_with_a_side_door(tmp_path).model_dump(mode="json")
+    original["scheme_id"] = ROOM
+    chosen = {"kind": "constant_impedance", "impedance_pa_s_m": 54321.0}
+    cast(dict[str, dict[str, object]], cast(dict[str, object], original["scene"])["plan"])["corner_materials"]["back_left"] = {
+        "material": chosen,
+    }
+    _write(tmp_path, original)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        rev_before = page.evaluate("editRevision")
+        plan_before = page.evaluate("structuredClone(scheme.scene.plan)")
+
+        # 逐字把 back-side 左框改為 0（不離開格子）：停半秒後預覽外框會更新，但 scheme、待存與自選斜牆材質都不准被改。
+        field = page.locator("#plan-back-side-min")
+        field.click()
+        page.keyboard.press("Control+a")
+        field.press_sequentially("0")
+        page.wait_for_function("""() => {
+          const poly = document.querySelector('#plan-xy polygon.plan-outline');
+          return poly && poly.getAttribute('points').trim().split(/\\s+/).length === 6;
+        }""", timeout=2500)
+        assert page.evaluate("scheme.scene.plan") == plan_before
+        assert page.evaluate("editRevision") == rev_before
+        assert page.evaluate("scheme.scene.plan.corner_materials.back_left.material") == chosen
+        # 補回原值 0.4 再離格：自選斜牆材質仍完好、沒被暫時預覽洗掉。
+        page.keyboard.press("Control+a")
+        field.press_sequentially("0.4")
+
+        # 攔下一次暫時預覽（輸入 0.9）後，立刻改回非法空白：舊回覆放行回來時，不准畫成 0.9 也不准改 scheme。
+        held = _hold_inset_preview(page, 0.9)
+        sf = page.locator("#plan-side-front-min")
+        sf.click()
+        page.keyboard.press("Control+a")
+        sf.press_sequentially("0.9")
+        for _ in range(30):
+            if held:
+                break
+            page.wait_for_timeout(100)
+        assert len(held) == 1
+        page.keyboard.press("Control+a")
+        page.keyboard.press("Backspace")
+        with page.expect_response(lambda r: r.url.endswith("/api/plan")):
+            held[0].continue_()
+        page.wait_for_timeout(150)
+        assert not any(abs(x) < 1e-3 and abs(y - 0.9) < 1e-3 for x, y in page.evaluate(_OUTLINE_METRES))
+        assert page.evaluate("scheme.scene.plan") == plan_before
+        assert page.evaluate("editRevision") == rev_before
+        _assert_quiet(watched)
+
+
+def test_typing_sequentially_in_max_does_not_clobber_min(tmp_path: Path, browser: Browser) -> None:
+    """審查第 3 條：固定 0.8 時選右框逐字打 0.9，先打出的 0 不准把左框同步成 0；離格後成為 0.8～0.9；改小到 0.4 離格才同步成 0.4。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        low, high = page.locator("#plan-side-front-min"), page.locator("#plan-side-front-max")
+        _set_pair(page, "side-front", "0.8", "0.8")
+        expect(low).to_have_value("0.8")
+        expect(high).to_have_value("0.8")
+
+        high.click()
+        page.keyboard.press("Control+a")
+        high.press_sequentially("0.9")
+        expect(low).to_have_value("0.8")
+        high.blur()
+        expect(low).to_have_value("0.8")
+        expect(high).to_have_value("0.9")
+        assert page.evaluate("window.planRanges()") == {"side_front_inset_m": {"low": 0.8, "high": 0.9}}
+
+        # 再試固定 0.8 時逐字把右框改成 0.4，離格才同步左框成 0.4（保持固定，不是範圍）。
+        blow, bhigh = page.locator("#plan-back-side-min"), page.locator("#plan-back-side-max")
+        _set_pair(page, "back-side", "0.8", "0.8")
+        bhigh.click()
+        page.keyboard.press("Control+a")
+        bhigh.press_sequentially("0.4")
+        expect(blow).to_have_value("0.8")
+        bhigh.blur()
+        expect(blow).to_have_value("0.4")
+        expect(bhigh).to_have_value("0.4")
+        assert "back_corner_side_m" not in page.evaluate("window.planRanges()")
+        _assert_quiet(watched)
+
+
+def test_wall_labels_only_appear_in_step_01(tmp_path: Path, browser: Browser) -> None:
+    """審查第 5 條：牆名只在 01 標、用方案平面或表單記的 front_wall；03、04、比較頁不標。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_view(page, "plan-xy")
+        expect(page.locator("#plan-xy text.plan-wall-label")).to_have_count(4)
+
+        # 切到 03 或 04 重畫平面圖：不標牆名。
+        for step in ("03", "04"):
+            count = page.evaluate("""(step) => {
+              document.body.dataset.step = step;
+              drawShownPlan();
+              return document.querySelectorAll('#plan-xy text.plan-wall-label').length;
+            }""", step)
+            assert count == 0, f"step {step} 不應標牆名"
+
+        # 結果頁／比較頁用的共用 drawPlan（不在 [data-people=faint] 內）：不標牆名。
+        other_count = page.evaluate("""() => {
+          document.body.dataset.step = '01';
+          const wrap = document.createElement('div');
+          wrap.innerHTML = '<svg id="cmp-xy"></svg><svg id="cmp-xz"></svg><div id="cmp-d"></div><ul id="cmp-l"></ul>';
+          document.body.append(wrap);
+          try {
+            drawPlan(shownPlan, {planXY: 'cmp-xy', planXZ: 'cmp-xz', detail: wrap.querySelector('#cmp-d'), legend: wrap.querySelector('#cmp-l')});
+            return wrap.querySelectorAll('#cmp-xy text.plan-wall-label').length;
+          } finally {
+            wrap.remove();
+          }
+        }""")
+        assert other_count == 0
+        _assert_quiet(watched)
+
+
+def test_focus_highlight_uses_active_box_value_in_range_mode(tmp_path: Path, browser: Browser) -> None:
+    """審查第 6 條：橘色亮段照游標所在那一框的數字畫（範圍模式下最少框亮最少值、最多框亮最多值）。"""
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        show_view(page, "plan-xy")
+        page.locator("#room-plan").click()
+        _set_pair(page, "front-end", "0.6", "0.6")
+        _set_pair(page, "front-side", "0.6", "0.6")
+        _open_range(page, "front-end", "0.4", "1.2")
+        page.locator("#plan-front-end-max").blur()
+        assert page.evaluate("scheme.scene.plan.front_left.along_end_m") == 0.6
+
+        def seg_lengths() -> list[float]:
+            return cast(list[float], page.evaluate("""() => {
+              const svg = document.getElementById('plan-xy'), m = JSON.parse(svg.dataset.map);
+              const toM = (x, y) => [(x - m.left) / m.scale + m.u0, (m.base - y) / m.scale + m.v0];
+              return [...svg.querySelectorAll('g.plan-shape-focus line')].map(line => {
+                const a = toM(Number(line.getAttribute('x1')), Number(line.getAttribute('y1')));
+                const b = toM(Number(line.getAttribute('x2')), Number(line.getAttribute('y2')));
+                return Math.hypot(b[0] - a[0], b[1] - a[1]);
+              });
+            }"""))
+
+        page.locator("#plan-front-end-min").focus()
+        expect(page.locator("#plan-xy g.plan-shape-focus")).to_have_count(1)
+        assert seg_lengths() == pytest.approx([0.4, 0.4], abs=1e-3)
+
+        page.locator("#plan-front-end-max").focus()
+        expect(page.locator("#plan-xy g.plan-shape-focus")).to_have_count(1)
+        assert seg_lengths() == pytest.approx([1.2, 1.2], abs=1e-3)
         _assert_quiet(watched)

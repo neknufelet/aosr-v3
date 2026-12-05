@@ -79,44 +79,56 @@ const BOX_EDGES = (room) => ({
   x0: [[0, room.Ly], [0, 0]], xL: [[room.Lx, 0], [room.Lx, room.Ly]],
   y0: [[0, 0], [room.Lx, 0]], yL: [[room.Lx, room.Ly], [0, room.Ly]],
 });
-// 切角或內縮時，從伺服器回傳的平面輪廓找出外框那一面實際對應的直牆段（逆時針起訖點，同 plan_zones.py）。
-function planWallSegment(wall, room, outline) {
+// 切角或內縮時，依伺服器給的牆段對應（或照 PlanWalls.edges 固定逆時針順序對應輪廓邊）找出直牆段，不用「最靠近外框」猜。
+const PLAN_RING = [["front_left", "left"], ["back_left", "back"], ["back_right", "right"], ["front_right", "front"]];
+function planWallSegment(wall, room, outline, meta) {
+  if (meta?.wall_segments?.[wall]) return meta.wall_segments[wall];
   const fallback = BOX_EDGES(room)[wall];
   if (!outline || outline.length < 3) return fallback;
-  const edges = outline.map((point, i) => [point, outline[(i + 1) % outline.length]]);
-  const spec = !window.searchShownPlan?.() && typeof scheme !== "undefined" ? scheme?.scene?.plan : null;
-  if (spec?.front_wall) {
-    const fw = spec.front_wall, xAxis = fw[0] === "x";
-    const depth = xAxis ? room.Lx : room.Ly, width = xAxis ? room.Ly : room.Lx;
-    const toRoom = ([px, py]) => ({x0: [px, py], xL: [room.Lx - px, room.Ly - py],
-      y0: [room.Lx - py, px], yL: [py, room.Ly - px]}[fw]);
-    const fl = toRoom([0, spec.left.front_inset_m]), bl = toRoom([depth, spec.left.back_inset_m]);
-    const br = toRoom([depth, width - spec.right.back_inset_m]), fr = toRoom([0, width - spec.right.front_inset_m]);
-    const back = {x0: "xL", xL: "x0", y0: "yL", yL: "y0"}[fw];
-    const left = {x0: "y0", xL: "yL", y0: "xL", yL: "x0"}[fw];
-    const right = {x0: "yL", xL: "y0", y0: "x0", yL: "xL"}[fw];
-    const ref = {[fw]: [fr, fl], [left]: [fl, bl], [back]: [bl, br], [right]: [br, fr]}[wall];
-    if (ref) {
-      const [a, b] = ref, len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (len > 1e-6) {
-        const dx = (b[0] - a[0]) / len, dy = (b[1] - a[1]) / len;
-        const onLine = (p) => Math.abs((p[0] - a[0]) * (-dy) + (p[1] - a[1]) * dx) < 1e-4;
-        const found = edges.find(([p, q]) => onLine(p) && onLine(q) && (q[0] - p[0]) * dx + (q[1] - p[1]) * dy > 1e-6);
-        return found ?? ref;
-      }
+  const spec = meta ? meta.plan : (window.planPreviewSpec?.() ?? (typeof scheme !== "undefined" ? scheme?.scene?.plan : null));
+  if (!spec?.front_wall) return fallback;
+  const fw = spec.front_wall;
+  const back = {x0: "xL", xL: "x0", y0: "yL", yL: "y0"}[fw];
+  const left = {x0: "y0", xL: "yL", y0: "xL", yL: "x0"}[fw];
+  const right = {x0: "yL", xL: "y0", y0: "x0", yL: "xL"}[fw];
+  const roleToBox = {front: fw, back, left, right};
+  // 同 geometry/plan_walls.py PlanWalls.edges：依 (front_left, back_left, back_right, front_right) 順序，有切的角先出斜邊再出直牆。
+  const edgeRoles = [];
+  for (const [corner, after] of PLAN_RING) {
+    const cut = spec[corner];
+    if (cut && cut.along_end_m > 1e-6 && cut.along_side_m > 1e-6) edgeRoles.push(corner);
+    edgeRoles.push(after);
+  }
+  if (edgeRoles.length === outline.length) {
+    const index = edgeRoles.findIndex((role) => roleToBox[role] === wall);
+    if (index >= 0) return [outline[index], outline[(index + 1) % outline.length]];
+  }
+  return fallback;
+}
+function candidateOpenings(wall, formItems, meta) {
+  if (!meta) return formItems;
+  const candZones = meta.surface_zones_by_wall?.[wall];
+  if (!Array.isArray(candZones)) return [];
+  const rects = candZones.filter((zone) => zone.area === "rectangle");
+  const byIdMap = new Map(rects.map((zone) => [zone.id, zone]));
+  const used = new Set();
+  const matched = [];
+  for (const item of formItems) {
+    const exact = byIdMap.get(item.id);
+    if (exact) {
+      used.add(exact.id);
+      matched.push({...item, u_m: exact.u_m});
     }
   }
-  const [a0, b0] = fallback, len0 = Math.hypot(b0[0] - a0[0], b0[1] - a0[1]);
-  const dx0 = (b0[0] - a0[0]) / len0, dy0 = (b0[1] - a0[1]) / len0;
-  const distToBox = ([p, q]) => {
-    const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
-    return Math.abs((mx - a0[0]) * (-dy0) + (my - a0[1]) * dx0);
-  };
-  const aligned = edges.filter(([p, q]) => {
-    const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-    return len > 1e-6 && ((q[0] - p[0]) * dx0 + (q[1] - p[1]) * dy0) / len > 0.7;
-  });
-  return aligned.sort((e1, e2) => distToBox(e1) - distToBox(e2))[0] ?? fallback;
+  // 候選快照裡開頭像 autoN 的門窗會被改名為 opening1…：未對到的門窗依序對回候選的非補滿區。
+  if (matched.length < formItems.length) {
+    const extra = rects.filter((zone) => !used.has(zone.id) && !/^auto\d+$/.test(zone.id));
+    const missing = formItems.filter((item) => !byIdMap.has(item.id));
+    for (let i = 0; i < Math.min(missing.length, extra.length); i += 1) {
+      matched.push({...missing[i], u_m: extra[i].u_m});
+    }
+  }
+  return matched;
 }
 function drawPlanOpenings() {
   const svg = byId("plan-xy"), api = window.initialOpenings;
@@ -124,11 +136,12 @@ function drawPlanOpenings() {
   const map = svg && JSON.parse(svg.dataset.map || "null"), room = planShown?.plan?.room;
   if (!map || !room || !api || !svg.closest("[data-people=faint]")) return;
   const unit = planShown.unit || 1, picked = api.picked(), outline = planShown.plan.outline;
+  const meta = window.searchShownPlan?.() ? window.searchShownMeta?.() : null;
   const screen = ([x, y]) => [map.left + (x - map.u0) * map.scale, map.base - (y - map.v0) * map.scale].join(",");
   const layer = node("g", {class: "plan-openings"});
   for (const wall of api.walls()) {
     const axis = wall[0] === "x" ? 1 : 0;
-    const [start, end] = planWallSegment(wall, room, outline);
+    const [start, end] = planWallSegment(wall, room, outline, meta);
     const span = end[axis] - start[axis], segLen = Math.hypot(end[0] - start[0], end[1] - start[1]);
     if (Math.abs(span) < 1e-6 || segLen < 1e-6) continue;
     const inward = [-(end[1] - start[1]) / segLen, (end[0] - start[0]) / segLen];
@@ -137,7 +150,7 @@ function drawPlanOpenings() {
       const t = (u - start[axis]) / span;
       return [start[0] + t * (end[0] - start[0]), start[1] + t * (end[1] - start[1])];
     };
-    for (const item of api.items(wall)) {
+    for (const item of candidateOpenings(wall, api.items(wall), meta)) {
       const u0 = Math.max(low, Math.min(item.u_m[0], high)), u1 = Math.max(low, Math.min(item.u_m[1], high));
       if (u1 - u0 < 1e-6) continue;
       const p0 = atU(u0), p1 = atU(u1), leaf = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);

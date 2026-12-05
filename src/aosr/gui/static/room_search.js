@@ -502,13 +502,24 @@ window.searchToForm = () => {
 window.searchPlanWaiting = () => following() && planWaiting;
 // 頂列右邊那一行（room_facts.js 問這裡）：同上，在 01 寫圖上那一間（目前第一名或點選的第 N 間）。
 window.roomSearchShown = () => (following() ? {room_m: shown.room_m, label: shownLabel} : null);
+// 候選圖現在畫的那一間自己的平面、牆段對應與門窗分區（opening_elevation.js、plan.js 問這裡）。
+window.searchShownMeta = () => (following() ? {
+  plan: shown.plan ?? null,
+  wall_segments: shown.wall_segments ?? null,
+  surface_zones_by_wall: shown.surface_zones_by_wall ?? null,
+} : null);
 
-// 3D 要畫的那一份（room3d.js 問這裡）：選了一間或搜尋中的第一名就換成那一間，座位點跟著那一間走；不然照表單。
+// 3D 要畫的那一份（room3d.js 問這裡）：選了一間或搜尋中的第一名就換成那一間，平面與座位點跟著那一間走；不然照表單。
 window.room3dScheme = () => {
   if (!shown || typeof scheme === "undefined" || !scheme) return null;
   const points = (scheme.receiver_set?.points || []).map((point) =>
     ({...point, position_m: shown.receivers?.[point.receiver_id] ?? point.position_m}));
-  return {...scheme, scene: {...scheme.scene, room_m: shown.room_m}, speakers: {...scheme.speakers, ...shown.speakers},
+  const nextScene = {...scheme.scene, room_m: shown.room_m};
+  if (Object.hasOwn(shown, "plan")) {
+    if (shown.plan) nextScene.plan = structuredClone(shown.plan);
+    else delete nextScene.plan;
+  }
+  return {...scheme, scene: nextScene, speakers: {...scheme.speakers, ...shown.speakers},
     receiver_set: {...scheme.receiver_set, points}};
 };
 
@@ -572,30 +583,39 @@ async function stop() {
   await follow();
 }
 
-// 「用第 N 間，下一步」：那一間的長寬高、喇叭、每一個座位點填回表單（照一格一格改的路走），存好才去 02；
+// 「用第 N 間，下一步」：前端只寫回伺服器算好的那一間（房間、平面、分區／固定阻抗、擺位），不在前端重算；
 // 房間定了就不再帶範圍去 02。
-function fill(row) {
+function fill(adopted, fallback) {
   // 候選圖顯示中回來的舊表單預覽不能在 show(null) 重畫時蓋回剛採用的斜牆材質，先標成已採用。
   window.planShapeAdopted?.(typeof shownPlan === "undefined" ? null : shownPlan);
-  window.fillPlanShape(row.placed.plan);
-  // 門窗與補滿區由引擎照這一間排好並驗過，原樣寫回方案，不在前端重算。
-  if (row.placed.surface_zones_by_wall) {
-    scheme.scene.surface_zones_by_wall = structuredClone(row.placed.surface_zones_by_wall);
+  window.fillPlanShape(adopted.plan ?? null);
+  if (adopted.surface_zones_by_wall) {
+    scheme.scene.surface_zones_by_wall = structuredClone(adopted.surface_zones_by_wall);
     delete scheme.scene.impedance_pa_s_per_m_by_wall;
     if (typeof renderWalls === "function") renderWalls();
+  } else if (adopted.impedance_pa_s_per_m_by_wall) {
+    scheme.scene.impedance_pa_s_per_m_by_wall = structuredClone(adopted.impedance_pa_s_per_m_by_wall);
+    delete scheme.scene.surface_zones_by_wall;
+    if (typeof renderWalls === "function") renderWalls();
   }
-  const set = (id, value) => {
+  const set = (id, value, fireChange = true) => {
     const input = byId(id);
     if (!input || value === undefined) return;
     input.value = String(value);
     input.dispatchEvent(new Event("input", {bubbles: true}));
-    input.dispatchEvent(new Event("change", {bubbles: true}));
+    if (fireChange) input.dispatchEvent(new Event("change", {bubbles: true}));
   };
-  for (const key of ["Lx", "Ly", "Lz"]) set(`room-${key}`, row.placed.room_m[key]);
-  for (const [id, point] of Object.entries(row.placed.speakers)) for (const axis of ["x", "y", "z"]) set(`speaker-${id}-${axis}`, point[axis]);
+  // 三邊先一起寫進格子再發 change：免得只改了 Lx 就觸發 elevation.js 照 (新Lx, 舊Ly, 舊Lz) 重縮分區。
+  for (const key of ["Lx", "Ly", "Lz"]) set(`room-${key}`, adopted.room_m[key], false);
+  for (const key of ["Lx", "Ly", "Lz"]) byId(`room-${key}`)?.dispatchEvent(new Event("change", {bubbles: true}));
+  for (const [id, point] of Object.entries(adopted.speakers || {}))
+    for (const axis of ["x", "y", "z"]) set(`speaker-${id}-${axis}`, point[axis]);
   // 主位先填：表單改主位時周圍點跟著平移，周圍點先填會被主位再搬一次（第 1 組 2-06）；主位填好再把每個周圍點填成那一間的。
   const primary = collect().receiver_set?.points?.find((point) => point.role === "primary")?.receiver_id;
-  const receivers = Object.entries(row.placed.receivers).sort(([a], [b]) => (b === primary) - (a === primary));
+  const serverReceivers = adopted.receivers || {};
+  const hasMatchingReceiver = Object.keys(serverReceivers).some((id) => byId(`receiver-${id}-x`));
+  const sourceReceivers = hasMatchingReceiver || !fallback?.receivers ? serverReceivers : fallback.receivers;
+  const receivers = Object.entries(sourceReceivers).sort(([a], [b]) => (b === primary) - (a === primary));
   for (const [id, point] of receivers) ["x", "y", "z"].forEach((axis, i) => set(`receiver-${id}-${axis}`, point[i]));
 }
 
@@ -623,9 +643,11 @@ document.addEventListener("click", (event) => {
       follow();
       return;
     }
+    const adopted = await api(`/api/search-jobs/${encodeURIComponent(job.job_id)}/rooms/${row.trial}/adopt`, "POST",
+                              {scheme: collect()});
     const press = bottomPressed();
     filling = true;
-    try { fill(row); } finally { filling = false; }
+    try { fill(adopted, row.placed); } finally { filling = false; }
     show(null);
     const stored = await storeThen(press, async (saved) => saved);
     if (!stored) return;
@@ -643,8 +665,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   byId("room-search-budget").addEventListener("input", () => { budgetTyped = true; renderGo(); });
   // 範圍那一排自己的聽者（room_range.js）可能比這裡晚掛：等它記好了再換字。
   for (const id of ["room-fields", "room-range", "plan-shape"]) byId(id)?.addEventListener("input", () => setTimeout(renderGo));
-  // 房間那幾格（範圍改定時夾進去的也走這裡）、喇叭與座位座標
-  for (const id of ["room-fields", "speakers", "receivers"]) byId(id)?.addEventListener("input", edited);
+  // 房間那幾格（範圍改定時夾進去的也走這裡）、多角形六格、喇叭與座位座標
+  for (const id of ["room-fields", "plan-shape", "speakers", "receivers"]) byId(id)?.addEventListener("input", edited);
   await loadDefaults();
   renderGo();
 });
