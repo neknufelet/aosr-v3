@@ -565,6 +565,7 @@ document.addEventListener("click", (event) => {
   const link = event.target.closest?.("#to-step-02");
   const row = rooms?.rooms?.[chosen];
   if (!link || !row?.placed || document.body.dataset.step !== "01" || job?.scheme_id !== savedName()) return;
+  if (window.planShapeInvalid?.()) { event.preventDefault(); event.stopImmediatePropagation(); return; }
   event.preventDefault();
   event.stopImmediatePropagation();
   // 這幾間是照另一個模式（另一個耳高）搜的：不把那個模式的座位、耳高存回方案（Astra 審 #1557 第 1 條）。

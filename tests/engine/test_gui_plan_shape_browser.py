@@ -8,10 +8,10 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, expect
 
-from tests.engine._input_page_steps import show_view
+from tests.engine._input_page_steps import save_copy, show_view, wait_autosaved
 from tests.engine._input_step import show_setup_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
-from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _save, _write
+from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _reopen, _room, _save, _write
 
 
 def _check_fields(page: Page) -> None:
@@ -132,11 +132,18 @@ def test_plan_ranges_keep_the_current_value_and_survive_a_new_scheme_object(tmp_
         page.locator("#plan-back-side-min").fill("0.5")
         assert page.evaluate("scheme.scene.plan.back_left.along_side_m") == 1
         assert page.evaluate("window.planRanges()") == {"back_corner_side_m": {"low": 0.5, "high": 1}}
-        page.evaluate("scheme = structuredClone(scheme); document.dispatchEvent(new Event('plan-drawn'))")
+        show_setup_tab(page, "materials")
+        page.locator('#initial-materials .initial-row[data-group="floor"]').click()
+        page.locator('#initial-materials .initial-pick button:not([aria-pressed="true"])').first.click()
+        wait_autosaved(page)
         expect(page.locator("#plan-back-side-min")).to_have_value("0.5")
         expect(page.locator("#plan-back-side-max")).to_have_value("1")
         assert page.evaluate("window.planRanges()") == {"back_corner_side_m": {"low": 0.5, "high": 1}}
         assert page.evaluate(f"JSON.parse(sessionStorage.getItem('plan-range:{ROOM}')).back_side") == {"low": 0.5, "high": 1}
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        assert cast(dict[str, object], cast(dict[str, object], stored["scene"])["plan"])["back_left"] == {
+            "along_end_m": 0, "along_side_m": 1}
+        show_setup_tab(page, "room")
 
         _set_pair(page, "back-side", "1.2", "1.5")
         assert page.evaluate("scheme.scene.plan.back_left.along_side_m") == 1.2
@@ -167,6 +174,13 @@ def test_cut_corner_with_a_partitioned_side_wall_saves_its_initial_material(tmp_
         _set_pair(page, "back-side", "1", "1")
         assert page.evaluate("scheme.scene.plan.corner_materials.back_left.material") == side_material
         assert page.evaluate("scheme.scene.plan.corner_materials.back_right ?? null") is None
+        _set_pair(page, "back-side", "0", "0")
+        page.wait_for_function("!scheme.scene.plan.corner_materials?.back_left")
+        _save(page)
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        plan = cast(dict[str, object], cast(dict[str, object], stored["scene"])["plan"])
+        assert "back_left" not in cast(dict[str, object], plan.get("corner_materials", {}))
+        _set_pair(page, "back-side", "1", "1")
         chosen = {"kind": "constant_impedance", "impedance_pa_s_m": 12345}
         page.evaluate("material => { scheme.scene.plan.corner_materials.back_left.material = material; }", chosen)
         _set_pair(page, "back-end", "1.1", "1.1")
@@ -175,4 +189,94 @@ def test_cut_corner_with_a_partitioned_side_wall_saves_its_initial_material(tmp_
         stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
         plan = cast(dict[str, object], cast(dict[str, object], stored["scene"])["plan"])
         assert cast(dict[str, object], cast(dict[str, object], plan["corner_materials"])["back_left"])["material"] == chosen
+        _assert_quiet(watched)
+
+
+def test_asymmetric_plan_disables_all_six_rows_and_saving_keeps_it(tmp_path: Path, browser: Browser) -> None:
+    document = _room(ROOM)
+    plan = {
+        "front_wall": "x0",
+        "left": {"front_inset_m": 0, "back_inset_m": 0},
+        "right": {"front_inset_m": 0.4, "back_inset_m": 0},
+        **{corner: {"along_end_m": 0, "along_side_m": 0}
+           for corner in ("front_left", "front_right", "back_left", "back_right")},
+    }
+    cast(dict[str, object], document["scene"])["plan"] = plan
+    _write(tmp_path, document)
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        expect(page.locator("#room-plan")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#plan-shape input")).to_have_count(12)
+        for box in page.locator("#plan-shape input").all():
+            expect(box).to_be_disabled()
+        expect(page.locator("#plan-range-state")).to_have_text("這個房間的平面左右不對稱，在這裡改不了")
+        _save(page)
+        stored = json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8"))
+        assert cast(dict[str, object], stored["scene"])["plan"] == plan
+        _assert_quiet(watched)
+
+
+def test_zero_polygon_is_still_selected_after_save_as_renames_it(tmp_path: Path, browser: Browser) -> None:
+    _write(tmp_path, _room(ROOM))
+    copied = f"{ROOM}-copy"
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        assert page.evaluate("scheme.scene.plan ?? null") is None
+        save_copy(page, copied)
+        expect(page.locator("#room-plan")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#room-box")).to_have_attribute("aria-pressed", "false")
+        expect(page.locator("#plan-shape")).to_be_visible()
+        assert page.evaluate("scheme.scene.plan ?? null") is None
+        stored = json.loads((tmp_path / "schemes" / f"{copied}.json").read_text(encoding="utf-8"))
+        assert "plan" not in cast(dict[str, object], stored["scene"])
+        _assert_quiet(watched)
+
+
+def test_invalid_plan_range_blocks_adopting_a_search_result(tmp_path: Path, browser: Browser) -> None:
+    _write(tmp_path, _room(ROOM))
+    job = "plan-shape-search"
+    row = {
+        "trial": 0, "room_m": [7, 6, 3.2], "seat_from_front_m": 3, "principal_db": 1.0,
+        "placed": {"room_m": {"Lx": 7, "Ly": 6, "Lz": 3.2}, "speakers": {}, "receivers": {}},
+        "curves": [], "together": {"main": [], "seats": []},
+    }
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        page.route("**/api/search-jobs", lambda route: route.fulfill(json={"jobs": [{
+            "job_id": job, "scheme_id": ROOM, "created_at": 1, "stage_one": True,
+            "search_id": "search", "state": "finished",
+        }]}))
+        page.route(f"**/api/search-jobs/{job}/rooms", lambda route: route.fulfill(json={"rooms": [row]}))
+        _reopen(page, ROOM)
+        expect(page.locator("#room-search-list button")).to_have_count(1)
+        expect(page.locator("#to-step-02")).to_have_text("用第 1 間，下一步")
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        page.locator("#plan-back-side-min").fill("")
+        show_setup_tab(page, "materials")
+        page.locator("#to-step-02").click()
+        expect(page.locator("#setup-tab-room")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#plan-back-side-min")).to_be_focused()
+        assert page.evaluate("location.pathname") == "/"
+        _assert_quiet(watched)
+
+
+def test_committing_a_range_that_contains_the_current_value_keeps_it(tmp_path: Path, browser: Browser) -> None:
+    _write(tmp_path, _room(ROOM))
+    with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        show_setup_tab(page, "room")
+        page.locator("#room-plan").click()
+        _set_pair(page, "back-side", "1", "1")
+        _set_pair(page, "back-side", "0.5", "1.5")
+        assert page.evaluate("scheme.scene.plan.back_left.along_side_m") == 1
+        assert page.evaluate("scheme.scene.plan.back_right.along_side_m") == 1
+        assert page.evaluate("window.planRanges()") == {"back_corner_side_m": {"low": 0.5, "high": 1.5}}
         _assert_quiet(watched)

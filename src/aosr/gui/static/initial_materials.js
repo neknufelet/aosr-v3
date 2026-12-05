@@ -476,6 +476,7 @@ async function change(group, entry) {
 // 牆面的那一筆」紀錄，貼層背後的散射紀錄換成新那一筆的。
 function changed(document, group, entry, swapped = [], backed = []) {
   if (group.corner) {
+    window.planCornerMaterialPicked?.(group.corner);
     const own = {material: entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[group.walls[0]]}};
     if (entry?.scattering) own.scattering = structuredClone(entry.scattering);
     document.scene.plan.corner_materials = {...(document.scene.plan.corner_materials ?? {}), [group.corner]: own};
