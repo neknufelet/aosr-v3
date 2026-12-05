@@ -172,7 +172,7 @@ def test_background_run_gives_one_curve_per_speaker_on_the_official_axis(tmp_pat
     assert result["frequencies_hz"] == axis
     curves = result["curves"]
     shell_settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
-    speakers = read_rhino_room(TEST_ROOM, shell_settings.max_file_bytes, shell_settings.coplanar_angle_deg).speakers
+    speakers = read_rhino_room(TEST_ROOM, shell_settings.max_file_bytes, shell_settings.coplanar_angle_deg, shell_settings.weld_m).speakers
     assert isinstance(curves, list) and len(speakers) >= 1 and len(curves) == len(speakers)
     assert all(len(curve["spl_db"]) == len(axis) for curve in curves)
     modes = result["modes_hz"]
