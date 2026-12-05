@@ -10,7 +10,7 @@ const MORE_KEY = "aosr-result-more", TAB_KEY = "aosr-result-tab";
 const TABS = ["overview", "response", "low", "reflect", "decay", "seats", "unsure", "build"];
 const FIGURE_KEYS = {response: ["low_frequency"], low: ["low_frequency"], reflect: ["reflection", "flutter"],
   decay: ["reverberation"], seats: ["seats"], unsure: [], build: []};
-const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "overview", role: null, path: null};
+const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "overview", wantBuild: false, role: null, path: null};
 const room = {yaw: -2.35, pitch: 0.55, drag: null};
 const byId = (id) => document.getElementById(id);
 const ink = () => css("--ink", "#e4e5e7"), soft = () => css("--soft", "#a0a7ad");
@@ -435,13 +435,22 @@ function syncTabVisibility() {
 }
 function selectTab(tab) {
   first.tab = tab === "build" && !first.zones?.build ? "overview" : tab;
+  first.wantBuild = false;
   remember(TAB_KEY, first.tab);
   drawFigures(); drawBaseline(); drawPane(); syncTabVisibility();
 }
+// 記得的是「施工」：附表還沒到（或讀不到）先看總覽，不留一個空白的施工頁；附表到了有施工表再回施工，沒有就改記總覽。
 function fallBackWithoutBuild() {
-  if (first.tab !== "build" || !first.zones || first.zones.build) return;
-  first.tab = "overview";
-  remember(TAB_KEY, first.tab);
+  const build = Boolean(first.zones?.build);
+  if (first.wantBuild && build) first.tab = "build";
+  if (first.tab === "build" && !build) {
+    first.tab = "overview";
+    first.wantBuild = !first.zones;
+    if (first.zones) remember(TAB_KEY, first.tab);
+  } else {
+    if (first.wantBuild && first.zones) remember(TAB_KEY, first.tab);
+    first.wantBuild = false;
+  }
 }
 
 // 原牆那一格：算好了講一次怎麼讀（每一格「原牆 → 改後」、頻響虛線＝原牆）；在算或正要自己開就只寫「原牆計算中」；
