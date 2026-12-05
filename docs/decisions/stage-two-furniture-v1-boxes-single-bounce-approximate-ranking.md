@@ -1,7 +1,7 @@
 ---
 title: 第二階段家具第一版：正放盒子、家具只一次反射、有限尺寸修正、直達被擋剔除、近似排名
 date_created: 2026-10-07
-date_modified: 2026-11-30
+date_modified: 2026-12-05
 status: accepted
 kind: governance
 supersedes: ""

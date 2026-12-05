@@ -1,7 +1,7 @@
 ---
 title: 1/3 八度子帶要預定取樣點全到才可整帶判斷，缺點、缺半帶記未完整評估
 date_created: 2026-09-26
-date_modified: 2026-10-14
+date_modified: 2026-12-05
 status: accepted
 kind: governance
 supersedes: ""
