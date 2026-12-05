@@ -63,6 +63,7 @@ from aosr.gui.result_views import result_views_routes
 from aosr.gui.zone_result_routes import BaselineDeps, ZoneResultDeps, start_baseline_alongside, with_baseline, zone_result_routes
 from aosr.gui.scheme_archive import SchemeArchive
 from aosr.gui.plan_view import out_of_room_scheme, plan_for
+from aosr.gui.plan_corners import fill_corner_materials
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme, plain_problems, plan_problems
 from aosr.reporting.display import impedance_multiple
 from aosr.reporting.compare import comparison_problems
@@ -479,7 +480,7 @@ class GuiHandlers:
             if request.method == "GET":
                 opened, version = read_scheme_and_version(path)
                 return JSONResponse({"scheme": opened.model_dump(mode="json"), "version": version})
-            document = cast(object, await request.json())
+            document = fill_corner_materials(cast(object, await request.json()))
             design = take_design(document)  # 跟著一起存的每一區做法（scheme_store 檔頭）；方案照原本的驗
             _require_scheme_id(path, document)
             problems = web_scheme_problems(document, capabilities=self.capabilities,
@@ -508,11 +509,16 @@ class GuiHandlers:
     async def plan(self, request: Request) -> Response:
         try:
             if request.method == "POST":
-                document = cast(object, await request.json())
+                document = fill_corner_materials(cast(object, await request.json()))
                 problems = web_scheme_problems(document, capabilities=self.capabilities,
                                            directivity=self.directivity, check_material_range=False)
                 if problems:
                     data: dict[str, object] = {"problems": plain_problems(problems, document)}
+                    if isinstance(document, dict) and isinstance(document.get("scene"), dict):
+                        scene = cast(dict[str, object], document["scene"])
+                        if isinstance(scene.get("plan"), dict):
+                            plan_document = cast(dict[str, object], scene["plan"])
+                            data["corner_materials"] = plan_document.get("corner_materials", {})
                     try:
                         plan = plan_for(Scheme.model_validate(document), self.directivity, mark_blockers=True)
                         data.update(plan=plan, problems=plan_problems(problems, document, plan))
@@ -521,8 +527,12 @@ class GuiHandlers:
                         with contextlib.suppress(ValueError):
                             data["plan"] = plan_for(out_of_room_scheme(document), self.directivity)
                     return JSONResponse(data, status_code=422)
-                return JSONResponse({**plan_for(Scheme.model_validate(document), self.directivity),
-                                     "message": "檢查通過"})
+                scheme = Scheme.model_validate(document)
+                data = {**plan_for(scheme, self.directivity), "message": "檢查通過"}
+                if scheme.scene.plan is not None:
+                    data["corner_materials"] = {corner: item.model_dump(mode="json")
+                                                  for corner, item in (scheme.scene.plan.corner_materials or {}).items()}
+                return JSONResponse(data)
             path = _scheme_path(self.data_dir, request.path_params["name"])
             return JSONResponse(plan_for(_read_scheme(path), self.directivity, mark_blockers=True))
         except (ValueError, FileNotFoundError, OSError) as exc:

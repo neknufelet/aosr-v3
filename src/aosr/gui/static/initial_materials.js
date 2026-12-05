@@ -81,11 +81,6 @@ function wallBase(wall) {
   const mounted = zones.find(zone => zone.material.kind === "mounted_on_wall");
   return under(plain ?? mounted ?? zones[0]);
 }
-// 給六格切角用：只有那一側側牆真的有矩形分區才要明寫新斜牆的初始材質；沒有就照引擎預設跟側牆。
-window.initialCornerMaterial = (corner, plan) => {
-  const wall = cornerSide(corner, plan);
-  return zoneList(wall).some(zone => zone.area === "rectangle") ? structuredClone(wallBase(wall)) : null;
-};
 // 一面現在的初始材質：{id, text, title}；材料庫認得的寫它的全名（老闆 12-04：切掉括號的「木地板」看不出是哪一種），
 // 認不得的固定阻抗寫數字，其他寫「自訂」。
 function materialNow(material, walls) {
@@ -476,7 +471,6 @@ async function change(group, entry) {
 // 牆面的那一筆」紀錄，貼層背後的散射紀錄換成新那一筆的。
 function changed(document, group, entry, swapped = [], backed = []) {
   if (group.corner) {
-    window.planCornerMaterialPicked?.(group.corner);
     const own = {material: entry ? filled(fixedSurface(entry)) : {kind: "constant_impedance", impedance_pa_s_m: fixedWallDefaults[group.walls[0]]}};
     if (entry?.scattering) own.scattering = structuredClone(entry.scattering);
     document.scene.plan.corner_materials = {...(document.scene.plan.corner_materials ?? {}), [group.corner]: own};
