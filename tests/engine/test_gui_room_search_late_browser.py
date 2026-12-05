@@ -266,8 +266,16 @@ def test_furniture_added_on_a_searched_room_shows_on_its_plan_and_can_be_picked(
     （排那一間的圖時家具整個不帶），也點不到。改成帶表單的家具排那一間：放了就畫在那一間的平面上、選得到；
     移除也跟著拿掉；圖一直是搜出來那一間（長 8 公尺），不閃回表單那一間（長 7）。"""
     data = _setup(tmp_path)
+    # 那一間的主位與喇叭都比表單往 +y 挪 0.5 公尺：沙發跟著主位，畫在那一間的主位旁邊；拖完寫回表單時要換回表單的主位，
+    # 不然放開之後整件多挪 0.5 公尺（Fable 審第 1 條）。
+    row = _row(3, 8.0, curves=2)
+    placed = cast(Record, row["placed"])
+    placed["speakers"] = {name: {**cast(Record, speaker), "y": cast(float, cast(Record, speaker)["y"]) + 0.5}
+                          for name, speaker in cast(Record, placed["speakers"]).items()}
+    placed["receivers"] = {name: [point[0], point[1] + 0.5, point[2]]
+                           for name, point in cast(dict[str, list[float]], placed["receivers"]).items()}
     replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]},
-                                  "/api/search-jobs/j1/rooms": _rooms(_row(3, 8.0, curves=2))}
+                                  "/api/search-jobs/j1/rooms": _rooms(row)}
     with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
         page = watched.page
         _answer(page, base, replies, {})
@@ -280,16 +288,26 @@ def test_furniture_added_on_a_searched_room_shows_on_its_plan_and_can_be_picked(
         expect(sofa).to_have_count(1)
         assert page.evaluate("window.searchShownPlan().room.Lx") == 8.0
         assert page.evaluate("window.searchShownPlan().furniture.map(item => item.id)") == ["sofa"]
-        # 在那一間的平面上拖它：放開之後那一間重排，沙發在新的位置（不彈回原位、不換回表單那一間）。
-        left = "Math.min(...window.searchShownPlan().furniture[0].polygon.map(p => p[0]))"
-        before = page.evaluate(left)
+        # 在那一間的平面上往左拖：放開之後那一間重排，沙發停在放開的地方（不彈回、不多挪、不換回表單那一間）。
+        edges = """() => { const xs = window.searchShownPlan().furniture[0].polygon.map(p => p[0]);
+          return [Math.min(...xs), Math.max(...xs)]; }"""
+        low, high = page.evaluate(edges)
         box = sofa.locator("polygon").bounding_box()
         assert box is not None
+        pixels = 0.3 * box["width"] / (high - low)  # 拖 0.3 公尺（拖的時候一格 0.1 公尺）
         page.mouse.move(box["x"] + 4, box["y"] + 4)
         page.mouse.down()
-        page.mouse.move(box["x"] + 4 - 40, box["y"] + 4, steps=5)
+        page.mouse.move(box["x"] + 4 - pixels, box["y"] + 4, steps=5)
         page.mouse.up()
-        page.wait_for_function(f"!inputBusy && !window.searchPlanWaiting() && {left} < {before} - 0.1")
+        page.wait_for_function(f"!inputBusy && !window.searchPlanWaiting() && ({edges})()[0] < {low} - 0.1")
+        assert abs(page.evaluate(edges)[0] - (low - 0.3)) < 0.01
+        # 往 -y 按一下方向鍵（0.1 公尺）：那一間的主位比表單偏 0.5，換回表單座標寫回，畫回來正好挪 0.1。
+        bottom = "Math.min(...window.searchShownPlan().furniture[0].polygon.map(p => p[1]))"
+        before = page.evaluate(bottom)
+        assert page.evaluate("window.furniturePicked()") == "sofa"
+        page.locator("#plan-xy").dispatch_event("keydown", {"key": "ArrowDown"})
+        page.wait_for_function(f"!inputBusy && !window.searchPlanWaiting() && {bottom} < {before} - 0.05")
+        assert abs(page.evaluate(bottom) - (before - 0.1)) < 0.01
         assert page.evaluate("window.searchShownPlan().room.Lx") == 8.0
         remove_furniture(page, "sofa")
         expect(sofa).to_have_count(0)

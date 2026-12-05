@@ -324,10 +324,11 @@ function showFurnitureCoordinates(data) {
   }
 }
 // 主位與面向：面向＝兩喇叭中點相對主位、絕對值大的那一軸（同 reporting/scheme.py 的 project_facing），左方＝面向逆時針轉 90 度。
-function seatFrame() {
-  const ids = Object.fromEntries(scheme.channel_group.channels.map(channel => [channel.role, channel.speaker_id]));
-  const left = scheme.speakers[ids.left], right = scheme.speakers[ids.right];
-  const seat = scheme.receiver_set.points.find(point => point.role === "primary")?.position_m;
+// 預設照表單這一份；01 搜出來那一間（room_search.js）拿它那一份來問，圖上拖的家具才換得回表單的座標。
+function seatFrame(doc = scheme) {
+  const ids = Object.fromEntries(doc.channel_group.channels.map(channel => [channel.role, channel.speaker_id]));
+  const left = doc.speakers[ids.left], right = doc.speakers[ids.right];
+  const seat = doc.receiver_set.points.find(point => point.role === "primary")?.position_m;
   if (!left || !right || !seat) return null;
   const dx = (left.x + right.x) / 2 - seat[0], dy = (left.y + right.y) / 2 - seat[1];
   if (![dx, dy, seat[0], seat[1]].every(Number.isFinite) || Math.abs(dx) === Math.abs(dy)) return null;

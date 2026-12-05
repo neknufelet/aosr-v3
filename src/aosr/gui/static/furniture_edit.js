@@ -154,6 +154,16 @@ function bind(svg, host) {
       else if (centre - half < -1e-9 && low >= -1e-9) stored = round(stored + 1e-4);
       out[axis ? "y" : "x"] = stored;
     }
+    // 圖上是 01 搜出來的那一間（room_search.js）：跟著主位那幾件照那一間的主位與面向畫，寫回的是表單那一間的座標，
+    // 照「離主位前方、左方多遠」換回去，不然放開之後整件差了兩間主位的距離（Fable 審第 1 條）。天雲是房間座標，照舊。
+    const toForm = cloud ? null : window.searchToForm?.();
+    if (toForm && ("x" in out || "y" in out)) {
+      const was = [(from.x0 + from.x1) / 2, (from.y0 + from.y1) / 2];
+      const now = [out.x ?? was[0], out.y ?? was[1]];
+      const [a, b] = [toForm(was), toForm(now)];
+      delete out.x; delete out.y;
+      for (const axis of [0, 1]) if (Math.abs(b[axis] - a[axis]) > 1e-9) out[axis ? "y" : "x"] = round(b[axis]);
+    }
     return out;
   }
   function commit(id, from, to, resized) {

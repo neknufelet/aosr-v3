@@ -473,6 +473,19 @@ window.searchShownPlan = () => {
   if (planKey() !== planFor) followPlan();  // 表單的家具改了（拖、加、刪、改數字）：照新的那一組再排一次
   return bestPlan;
 };
+// 圖上那一間的一點換成表單那一間的同一點（furniture_edit.js 寫回拖過的家具用）：照兩份各自的主位與面向，
+// 離主位前方、左方一樣遠的那一點。沒有在跟搜出來的那一間、或哪一份定不出面向就是 null（照圖上座標寫）。
+window.searchToForm = () => {
+  const drawn = following() ? window.room3dScheme() : null;
+  const from = drawn && window.seatFrame?.(drawn), to = drawn && window.seatFrame?.(scheme);
+  if (!from || !to) return null;
+  return ([x, y]) => {
+    const away = [x - from.seat[0], y - from.seat[1]];
+    const ahead = away[0] * from.forward[0] + away[1] * from.forward[1];
+    const aside = away[0] * from.left[0] + away[1] * from.left[1];
+    return [0, 1].map((i) => to.seat[i] + ahead * to.forward[i] + aside * to.left[i]);
+  };
+};
 // 只換了家具、新圖還在路上（app.js 的 drawShownPlan 問這裡）：先不重畫。
 window.searchPlanWaiting = () => following() && planWaiting;
 // 頂列右邊那一行（room_facts.js 問這裡）：同上，在 01 寫圖上那一間（目前第一名或點選的第 N 間）。
