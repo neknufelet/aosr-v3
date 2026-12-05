@@ -734,3 +734,5 @@ svg.draggable g[data-keys^="speaker:"],svg.draggable g[data-keys*="receiver:"]{c
 #room-model-setup .rm-file{padding-top:0}
 body[data-custom-room] .room-plan :is(#room-search-shown,#room-search-live,#room-search-result,#room-search-note,#plan-detail),
 body[data-custom-room] #step-next :is(#room-search,#room-search-budget-box,#to-step-02){display:none}
+/* 自訂房的計算結果底下那一行小字（網格大小、算了幾秒）：01 不用 .hint（01 不放說明句，test_gui_input_lean_words_browser），同樣子另起一個名字。 */
+#room-model-view .rm-facts{color:var(--soft);font-size:12.5px}
