@@ -38,6 +38,9 @@ from tests.engine._reflection_fixtures import (
     _ROOM as _ROOM,
     _SMALL as _SMALL,
     _WALLS as _WALLS,
+    TEST_SCENARIO_WINDOW_S as TEST_SCENARIO_WINDOW_S,
+    scenario_registry as scenario_registry,
+    scenario_registry_text as scenario_registry_text,
     _band as _band,
     _third_decay as _third_decay,
     _input as _input,
@@ -309,7 +312,7 @@ def test_wall_pair_uses_matching_third_octave_t20() -> None:
     for nominal, level in levels.items():
         assert next(item for item in pair.bands if item.nominal_center_hz == nominal
                     ).round_trip_loss_db.value == pytest.approx(-10.0 * math.log10(level))
-    decay = load_quality_targets(config_path("quality_targets.toml")).purpose(
+    decay = load_quality_targets(scenario_registry()).purpose(
         "dedicated_two_channel_listening_room").entry("reflections_and_echo.flutter_decay_db")
     assert isinstance(decay, SettingEntry)
     assert not isinstance(decay.value, tuple)
@@ -417,7 +420,7 @@ def test_undefined_axis_and_short_frequency_axis_are_unavailable() -> None:
     single = evaluate_reflections(
         one, (left,), primary_receiver_id="main", candidate_id="candidate-a",
         purpose="dedicated_two_channel_listening_room",
-        quality_targets_path=config_path("quality_targets.toml"),
+        quality_targets_path=scenario_registry(),
     )
     assert single.reason_codes == (ReasonCode.LISTENING_AXIS_UNDEFINED,)
     short = left.report.path_table.model_copy(update={
@@ -751,7 +754,7 @@ def test_three_declared_channels_cannot_define_a_listening_axis() -> None:
     result = evaluate_reflections(
         group, records, primary_receiver_id="main", candidate_id="candidate-a",
         purpose="dedicated_two_channel_listening_room",
-        quality_targets_path=config_path("quality_targets.toml"),
+        quality_targets_path=scenario_registry(),
     )
     assert result.reason_codes == (ReasonCode.LISTENING_AXIS_UNDEFINED,)
 

@@ -483,7 +483,7 @@ def test_pipeline_rejects_divergent_scene_fingerprints(
 
 @pytest.mark.parametrize("key,old,new,message", [
     ("reflections_and_echo.window_upper_ms", 'unit = "ms"', 'unit = "s"', "ms"),
-    ("reflections_and_echo.window_upper_ms", "value = 15.0", "value = [15.0, 20.0]", "單值"),
+    ("reflections_and_echo.window_upper_ms", "value = 20.0", "value = [20.0, 25.0]", "單值"),
     ("reverberation.adjacent_t20_logarithm_base", "value = 2.0", "value = [2.0, 3.0]", "單值"),
     ("channel_matching.broadband_range_hz", "value = [20.0, 8000.0]",
      "value = [20.0, 1000.0, 8000.0]", "兩端點"),

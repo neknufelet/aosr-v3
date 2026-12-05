@@ -19,7 +19,7 @@ from aosr.runtime import FemCompute, child_process_env
 
 
 REFERENCE_SECONDS = 360
-LEGACY_DELETING_TEXT = "這一筆刪到一半，不能搬回；可以按永久刪除，或請助理檢查"
+LEGACY_DELETING_TEXT = "這一筆刪到一半，不能救回；可以按永久刪除，或請助理檢查"
 RUN_ID_ENV = "AOSR_GUI_RUN_ID"
 BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
 
@@ -353,10 +353,10 @@ class JobManager:
         relatives = ((Path("runs") / run_id).with_suffix(".json"), (Path("runs") / run_id).with_suffix(".stderr"),
                      Path("runs") / run_id, result)
         if not (source / result).is_file():
-            raise FileNotFoundError("封存的結果找不到" if source.name == "archive" else "結果找不到")
+            raise FileNotFoundError("刪掉的結果找不到" if source.name == "archive" else "結果找不到")
         pending = [item for item in relatives if (source / item).exists() or (source / item).is_symlink()]
         if any((target / item).exists() or (target / item).is_symlink() for item in pending):
-            place = "封存區" if target.name == "archive" else "結果或計算資料夾"
+            place = "「救回刪掉的」" if target.name == "archive" else "結果或計算資料夾"
             raise ResultMoveConflict(f"{place}已經有同代號，沒有搬動任何檔案")
         self._move_files([(source / item, target / item) for item in pending])
 
@@ -373,7 +373,7 @@ class JobManager:
                 finish()
         except Exception as exc:
             self._rollback_result(moved)
-            raise OSError("檔案搬動失敗，已搬回原處；請助理檢查資料夾權限") from exc
+            raise OSError("檔案搬動失敗，已放回原處；請助理檢查資料夾權限") from exc
 
     def _rollback_result(self, moved: list[tuple[Path, Path]]) -> None:
         """每一個已搬的都試著復原；磁碟連復原都拒絕時，明說需要處理。"""
@@ -384,7 +384,7 @@ class JobManager:
             except OSError as exc:
                 errors.append(exc)
         if errors:
-            raise OSError("檔案搬動及搬回都失敗，請助理檢查資料夾") from errors[0]
+            raise OSError("檔案搬動及放回原處都失敗，請助理檢查資料夾") from errors[0]
 
     def list_recent(self) -> dict[str, object]:
         """列出所有未結束工作與最近一筆已結束工作。"""

@@ -54,13 +54,21 @@ from tests.engine._precision_contracts import contract_value
 from tests.engine.test_six_category_jax import _tolerances
 
 
+# 小分區房的高度（m）。#1468 反射窗 15→20 ms：原本縮半成 1.3 m，20 ms 下 14 對（主位＋六個周圍點 × 兩支）到第 8 階
+# 全都證明不了蓋滿、反射類整類不可估；只把高度拉到 2.2 m（長寬、喇叭與測點照樣縮半），正式補算量過 14 對都在
+# 第 7 階證明完整（離窗最少 0.152 ms；2.1 m 還有 4 對不行）。有限元素體積 5.119 → 8.663 m³。
+SMALL_HEIGHT_M = 2.2
+
+
 def _small_scheme(measured: bool = False) -> Scheme:
-    """支 A 已驗案例等比例縮半（二進位精確縮放），避免對稱小房的反彈邊界退化。"""
+    """支 A 已驗案例等比例縮半（二進位精確縮放），避免對稱小房的反彈邊界退化；高度另取 ``SMALL_HEIGHT_M``。"""
     scheme = scheme_case('changed_wall' if measured else 'zoned')
     scene = scheme.scene
     assert scene.surface_zones_by_wall is not None
+    raise_height = SMALL_HEIGHT_M / (scene.room_m.Lz / 2)
     zones = {name: tuple(zone.model_copy(update={'u_m': tuple(v / 2 for v in zone.u_m),
-        'v_m': tuple(v / 2 for v in zone.v_m)}) if isinstance(zone, RectangleZone) else zone for zone in rows)
+        'v_m': tuple(v / 2 * (1. if name in ('floor', 'ceiling') else raise_height) for v in zone.v_m)})
+        if isinstance(zone, RectangleZone) else zone for zone in rows)
         for name, rows in scene.surface_zones_by_wall.items()}
     if measured:
         assembly = zones['x0'][0].material
@@ -74,7 +82,7 @@ def _small_scheme(measured: bool = False) -> Scheme:
     receivers = scheme.receiver_set.model_copy(update={'points': tuple(point.model_copy(update={
         'position_m': tuple(v / 2 for v in point.position_m)}) for point in scheme.receiver_set.points)})
     return Scheme.model_validate(scheme.model_copy(update={'scene': scene.model_copy(update={
-        'low_frequency_axis': LowFrequencyAxis.SEARCH, 'room_m': Room(room.Lx / 2, room.Ly / 2, room.Lz / 2),
+        'low_frequency_axis': LowFrequencyAxis.SEARCH, 'room_m': Room(room.Lx / 2, room.Ly / 2, SMALL_HEIGHT_M),
         'surface_zones_by_wall': zones}), 'receiver_set': receivers,
         'purpose': 'endpoint_scheme_purpose_only',
         'speakers': {name: Point(point.x / 2, point.y / 2, point.z / 2) for name, point in scheme.speakers.items()}}).model_dump())

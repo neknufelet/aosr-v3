@@ -24,6 +24,7 @@ import pytest
 
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
+from aosr.config.fem_reduced import load_reduced_model_settings
 from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
@@ -45,7 +46,8 @@ from tests.engine.slow_material_gradient_library_cli import _run
 from tests.engine.test_material_gradient_allowed import _ENTRY, BUILT, CARPET, MEASURED
 from tests.engine.test_material_gradient_cli import NARROWED_STEPS, Record, _command, _settings_text, _start_args
 from tests.engine.test_material_gradient_endpoint_cli import _inputs
-from tests.engine.test_fem_reduced import DENSITY, SOUND_SPEED, _settings
+from tests.engine._six_search_cli_case import ALLOWED_CLI_ROOM
+from tests.engine.test_fem_reduced import DENSITY, SOUND_SPEED
 
 # 起點（命令列考卷那一組）：地板 48K+空腔、天花板不貼、x0 48K+空腔、xL 48K 貼牆、y0 不貼、yL 24K。其他面只准起點那一個，
 # 第 0 輪就只有天花板換構造型固定材料、x0 換內建地毯兩個候選。
@@ -60,8 +62,10 @@ REAL_ROWS = ((50.0, 371.9), (100.0, 334.0), (200.0, 308.1), (400.0, 298.5), (800
 
 def _built() -> library.FixedEntry:
     """這一場的使用者構造型固定材料：10 cm 纖維類多孔層（流阻 10000）加 10 cm 空氣層、剛背。第 0 輪換到天花板要真的贏過原樣重調
-    （換樣板門檻 0.05）：快考卷那一份 5 cm＋5 cm 的板在這間小房重調後是 2.935 對原樣 2.886、從來沒贏過（11-30 起的主線
-    逐顆一樣，之前被開跑那一步先紅蓋住）；這一份雲端實量 2.754 對 2.886，贏 0.13。"""
+    （換樣板門檻 0.05）。現在用情境房 ALLOWED_CLI_ROOM（3.0×2.0×1.6）、反射窗 20 ms：本機實量重調後 2.189 對原樣 2.263，
+    贏 0.0748（#1468；帳本在工作區 1468-early-window-20ms 底下 rec 目錄的 allowed_room30x20x16_ledger.txt，repo 外）。
+    舊紀錄：原本那間 2.5×2×1.5、窗 15 ms 時，快考卷那一份 5 cm＋5 cm 的板重調後是 2.935 對原樣 2.886、從來沒贏過
+    （11-30 起的主線逐顆一樣，之前被開跑那一步先紅蓋住）；這一份雲端實量 2.754 對 2.886，贏 0.13。"""
     return cast(library.FixedEntry, _ENTRY.validate_python({
         "kind": "fixed", "id": BUILT, "label": "自組厚吸音板（自填）", "provenance": "model", "source": "自填構造",
         "material": {"kind": "assembly", "layers": [
@@ -103,7 +107,9 @@ def _scheme_surrogate(directory: Path) -> None:
     capabilities = load_capabilities(config_path("capabilities.toml"))
     directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
     operators = export_operators(load_scheme(directory / "scheme.json"), capabilities=capabilities, directivity=directivity)
-    model = build_reduced_model(operators, FEM_LANE_FREQUENCIES_HZ, _materials(1, 12), settings=_settings())
+    # 停止殘差用產品預設（fem_reduced.toml），不用考卷那一把 1e-3：情境房換大之後 1e-3 的替身過不了固定材料留出核對（#1468）。
+    settings = load_reduced_model_settings(config_path("fem_reduced.toml"))
+    model = build_reduced_model(operators, FEM_LANE_FREQUENCIES_HZ, _materials(1, 12), settings=settings)
     report = validate_reduced(model, operators, _materials(99, 2))
     rulers = HoldoutRulers(frequency=Ruler("fem_reduced_holdout_frequency_db", contract_value("fem_reduced_holdout_frequency_db")),
                            band=Ruler("fem_reduced_holdout_band_db", contract_value("fem_reduced_holdout_band_db")))
@@ -134,7 +140,7 @@ def _record_training(directory: Path, user: Path, allowed: tuple[str, ...]) -> N
 @pytest.fixture(scope="module")
 def searched(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Record]:
     directory = tmp_path_factory.mktemp("material-gradient-allowed-cli")
-    _inputs(directory)
+    _inputs(directory, ALLOWED_CLI_ROOM)
     (directory / "settings-rounds.toml").write_text(_settings_text(ROUND_STEPS), encoding="utf-8")
     _scheme_surrogate(directory)
     user = directory / "library.json"
