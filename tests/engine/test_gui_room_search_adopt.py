@@ -383,3 +383,86 @@ def test_adopt_route_from_rectangle_with_auto1_door_fills_corner_materials(
     # 長方形方案原門在 [4.8, 5.7]，受後角 0.6 m（直牆到 5.4）往前推成 [4.5, 5.4]。
     assert y0_out["auto1"]["u_m"] == pytest.approx([4.5, 5.4])
     assert y0_out["panel_side"]["material"]["kind"] == "mounted_on_wall"
+
+
+def _two_adjacent_custom_auto_scheme() -> tuple[Scheme, DesignSettings]:
+    """建立含門與兩塊相鄰同材質、各自有設計設定的 autoN 分區方案（y0: 6.0×3.0）。"""
+    from aosr.materials import library
+    from aosr.materials.library import FixedEntry
+
+    base = _zoned_user_scheme(with_plan=True)
+    doc = base.model_dump(mode="json")
+    filler: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    door_entry = next(entry for entry in library.builtin_entries() if entry.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    door_mat = library.fixed_surface(door_entry).model_dump(mode="json")
+    doc["scene"]["surface_zones_by_wall"]["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [1.0, 1.9], "v_m": [0.0, 2.1], "material": door_mat},
+        {"area": "rectangle", "id": "auto1", "u_m": [0.0, 1.0], "v_m": [0.0, 3.0], "material": filler},
+        {"area": "rectangle", "id": "auto2", "u_m": [1.0, 1.9], "v_m": [2.1, 3.0], "material": filler},
+        {"area": "rectangle", "id": "auto3", "u_m": [1.9, 3.0], "v_m": [0.0, 3.0], "material": filler},
+        {"area": "rectangle", "id": "auto7", "u_m": [3.0, 4.5], "v_m": [0.0, 3.0], "material": filler},
+        {"area": "rectangle", "id": "auto8", "u_m": [4.5, 6.0], "v_m": [0.0, 3.0], "material": filler},
+    ]
+    user = Scheme.model_validate(doc)
+    design = DesignSettings(
+        scheme_id=user.scheme_id,
+        zones={"y0": {
+            "auto7": ZoneDesign(mode="search"),
+            "auto8": ZoneDesign(mode="keep_original"),
+        }},
+    )
+    return user, design
+
+
+def test_adopt_keeps_adjacent_same_material_auto_zones_with_settings_when_door_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """考卷 B（1a）：門被挪的那面牆上有兩塊相鄰同材質、各自有設計設定的 autoN → 採用後兩塊都在、代號與設定都在。"""
+    user, design = _two_adjacent_custom_auto_scheme()
+    candidate = _cut_candidate(user, front_side=1.5, back_side=0.6)
+    client, job_id, trial = _setup_real_adopt_app(tmp_path, monkeypatch, user, candidate, design=design)
+
+    response = client.post(
+        f"/api/search-jobs/{job_id}/rooms/{trial}/adopt",
+        json={"scheme_id": user.scheme_id, "job_id": job_id, "scheme": user.model_dump(mode="json")},
+    )
+    assert response.status_code == 200, response.text
+    adopted = response.json()
+    y0_out = {zone["id"]: zone for zone in adopted["surface_zones_by_wall"]["y0"] if zone.get("area") == "rectangle"}
+    assert y0_out["door"]["u_m"] == pytest.approx([1.5, 2.4])
+    assert "auto7" in y0_out and "auto8" in y0_out, f"相鄰有設定的 autoN 被合併或重編：{sorted(y0_out)}"
+    assert y0_out["auto7"]["u_m"] == pytest.approx([3.0, 4.5])
+    assert y0_out["auto7"]["v_m"] == pytest.approx([0.0, 3.0])
+    assert y0_out["auto8"]["u_m"] == pytest.approx([4.5, 6.0])
+    assert y0_out["auto8"]["v_m"] == pytest.approx([0.0, 3.0])
+    # 設計設定的代號與內容都仍對應得到採用後的兩塊分區。
+    assert set(design.zones["y0"]).issubset(y0_out)
+    assert design.zones["y0"]["auto7"].mode == "search"
+    assert design.zones["y0"]["auto8"].mode == "keep_original"
+
+
+def test_adopt_corner_never_takes_mounted_auto1_when_base_zones_named_left_right() -> None:
+    """考卷 C（採用路）：底牆格叫 left／right、唯一 auto1 是 03 貼層區 → 採用補出的斜牆材質是底牆，不是貼層。"""
+    base = _zoned_user_scheme(with_plan=False)
+    doc = base.model_dump(mode="json")
+    filler: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
+    mounted: dict[str, object] = {
+        "kind": "mounted_on_wall",
+        "layers": [{"kind": "porous", "thickness_m": 0.04, "flow_resistivity_pa_s_m2": 17000.0,
+                    "model": "komatsu", "material_class": "fibrous"}],
+        "wall": filler,
+    }
+    doc["scene"]["surface_zones_by_wall"]["y0"] = [
+        {"area": "rectangle", "id": "left", "u_m": [0.0, 2.0], "v_m": [0.0, 3.0], "material": filler},
+        {"area": "rectangle", "id": "auto1", "u_m": [2.0, 4.0], "v_m": [0.0, 3.0], "material": mounted},
+        {"area": "rectangle", "id": "right", "u_m": [4.0, 6.0], "v_m": [0.0, 3.0], "material": filler},
+    ]
+    user = Scheme.model_validate(doc)
+    cut_seed = _zoned_user_scheme(with_plan=True)
+    candidate = _cut_candidate(cut_seed, front_side=0.6, back_side=0.6)
+    adopted = adopt_room(user, candidate, library=builtin_entries())
+    assert adopted.scene.plan is not None and adopted.scene.plan.corner_materials is not None
+    back_left_mat = adopted.scene.plan.corner_materials["back_left"].material
+    assert back_left_mat.kind != "mounted_on_wall"
+    assert back_left_mat == ConstantImpedance(kind="constant_impedance", impedance_pa_s_m=1200.0)

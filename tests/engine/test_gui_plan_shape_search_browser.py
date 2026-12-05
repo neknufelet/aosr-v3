@@ -654,40 +654,24 @@ def test_adopt_real_route_in_browser_keeps_03_zones_and_layers(
         _assert_quiet(watched)
 
 
-def test_candidate_preview_draws_custom_construction_door_and_window(tmp_path: Path, browser: Browser) -> None:
-    """考卷 ③ 前端：材料設計器存的 construction 自製門窗（rigid 門與 zone_wall 窗）在候選圖上都畫得出來。"""
+def _write_custom_opening_candidate_row(tmp_path: Path) -> dict[str, object]:
+    """寫入含自製 rigid 門與 zone_wall 窗的使用者材料庫，並回傳候選預覽列。"""
     from aosr.gui.material_editor import user_library_path
     from aosr.gui.room_search import placed as placed_row
     from aosr.materials.construction_models import AirLayer, BoardLayer
     from aosr.materials.library import ConstructionEntry
 
     custom_door = ConstructionEntry(
-        id="custom_door_c1",
-        label="自製隔音門",
-        provenance="model",
-        source="測試自製門",
-        kind="construction",
-        layers=(
-            BoardLayer(kind="board", thickness_m=0.04, surface_mass_kg_m2=28.0, resistance_pa_s_m=20.0),
-            AirLayer(kind="air", thickness_m=0.05),
-        ),
-        backing="rigid",
-        product=True,
-        placement="door_window",
+        id="custom_door_c1", label="自製隔音門", provenance="model", source="測試自製門", kind="construction",
+        layers=(BoardLayer(kind="board", thickness_m=0.04, surface_mass_kg_m2=28.0, resistance_pa_s_m=20.0),
+                AirLayer(kind="air", thickness_m=0.05)),
+        backing="rigid", product=True, placement="door_window",
     )
     custom_window = ConstructionEntry(
-        id="custom_win_c1",
-        label="自製氣密窗",
-        provenance="model",
-        source="測試自製窗",
-        kind="construction",
-        layers=(
-            BoardLayer(kind="board", thickness_m=0.012, surface_mass_kg_m2=15.0, resistance_pa_s_m=15.0),
-            AirLayer(kind="air", thickness_m=0.03),
-        ),
-        backing="zone_wall",
-        product=True,
-        placement="door_window",
+        id="custom_win_c1", label="自製氣密窗", provenance="model", source="測試自製窗", kind="construction",
+        layers=(BoardLayer(kind="board", thickness_m=0.012, surface_mass_kg_m2=15.0, resistance_pa_s_m=15.0),
+                AirLayer(kind="air", thickness_m=0.03)),
+        backing="zone_wall", product=True, placement="door_window",
     )
     lib_path = user_library_path(tmp_path)
     lib_path.parent.mkdir(parents=True, exist_ok=True)
@@ -718,11 +702,16 @@ def test_candidate_preview_draws_custom_construction_door_and_window(tmp_path: P
         {"area": "rectangle", "id": "auto6", "u_m": [3.2, 4.4], "v_m": [2.2, 3.0], "material": fill_mat},
     ]
     cand_doc = Scheme.model_validate(cand).model_dump(mode="json")
-    row = {
+    _write(tmp_path, Scheme.model_validate(original).model_dump(mode="json"))
+    return {
         "trial": 0, "room_m": [6.0, 4.0, 3.0], "seat_from_front_m": 3.0, "principal_db": 1.0,
         "placed": placed_row(cand_doc), "curves": [], "together": {"main": [], "seats": []},
     }
-    _write(tmp_path, Scheme.model_validate(original).model_dump(mode="json"))
+
+
+def test_candidate_preview_draws_custom_construction_door_and_window(tmp_path: Path, browser: Browser) -> None:
+    """考卷 ③ 前端：材料設計器存的 construction 自製門窗（rigid 門與 zone_wall 窗）在候選圖上都畫得出來。"""
+    row = _write_custom_opening_candidate_row(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
@@ -752,14 +741,11 @@ def test_candidate_preview_draws_custom_construction_door_and_window(tmp_path: P
         _assert_quiet(watched)
 
 
-def test_adopt_reply_dropped_when_user_drags_door_in_flight(
-    tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """考卷 ④（1b）：等採用回覆期間在 01 手拖門 → 採用回覆被丟掉，手拖的新位置留著、不跳頁。"""
+def _prepare_draggable_cut_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """準備可手拖門或加門窗的正式切角搜尋資料目錄（panel_side 上緣對齊門高 2.1 m，避免 0.1 m 窄縫）。"""
     from aosr.physics.zone_fill import Box, fill_wall
 
     data_dir = _prepare_real_cut_job(tmp_path, monkeypatch)
-    # 讓 panel_side 上緣對齊門高 2.1 m，避免 0.1 m 窄縫擋下 /api/zone-cut。
     scheme_path = data_dir / "schemes" / f"{ROOM}.json"
     sdoc = json.loads(scheme_path.read_text(encoding="utf-8"))
     y0_orig = sdoc["scene"]["surface_zones_by_wall"]["y0"]
@@ -774,58 +760,114 @@ def test_adopt_reply_dropped_when_user_drags_door_in_flight(
         for b in filled.zones
     ]
     scheme_path.write_text(json.dumps(sdoc), encoding="utf-8")
+    return data_dir
+
+
+def _hold_route(page: Page, pattern: str) -> list[Route]:
+    held: list[Route] = []
+    page.route(pattern, lambda route: held.append(route))
+    return held
+
+
+def _wait_held(page: Page, held: list[Route]) -> Route:
+    for _ in range(30):
+        if held:
+            break
+        page.wait_for_timeout(100)
+    assert len(held) == 1
+    return held[0]
+
+
+def _drag_opening_horizontal(page: Page, wall: str, opening_id: str, delta_m: float) -> None:
+    start_pt, end_pt = page.evaluate("""([wallId, itemId, delta]) => {
+      const svg = document.getElementById('opening-wall'), wallEl = svg.querySelector('rect[data-wall]');
+      const [w, h] = window.elevationGeometry.wallSize(wallEl.dataset.wall);
+      const x0 = Number(wallEl.getAttribute('x')), y0 = Number(wallEl.getAttribute('y'));
+      const scale = Number(wallEl.getAttribute('width')) / w;
+      const pt = (a, b) => {
+        const p = new DOMPoint(x0 + a * scale, y0 + (h - b) * scale).matrixTransform(svg.getScreenCTM());
+        return [p.x, p.y];
+      };
+      const item = initialOpenings.items(wallId).find(it => it.id === itemId);
+      const midA = item.place.left + item.place.width / 2, midB = item.place.bottom + item.place.height / 2;
+      return [pt(midA, midB), pt(midA + delta, midB)];
+    }""", [wall, opening_id, delta_m])
+    with page.expect_response(lambda r: r.url.endswith("/api/zone-cut") and r.status == 200):
+        page.mouse.move(start_pt[0], start_pt[1])
+        page.mouse.down()
+        page.mouse.move(end_pt[0], end_pt[1], steps=5)
+        page.mouse.up()
+
+
+def test_adopt_reply_dropped_when_user_drags_door_in_flight(
+    tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """考卷 ④（1b）：等採用回覆期間在 01 手拖門 → 採用回覆被丟掉，手拖的新位置留著、不跳頁。"""
+    data_dir = _prepare_draggable_cut_job(tmp_path, monkeypatch)
     with _serve(data_dir) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
         expect(page.locator("#room-search-list button")).to_have_count(1)
+        held_adopt = _hold_route(page, "**/api/search-jobs/*/rooms/*/adopt")
 
-        held_adopt: list[Route] = []
-
-        def hold_adopt(route: Route) -> None:
-            held_adopt.append(route)
-
-        page.route("**/api/search-jobs/*/rooms/*/adopt", hold_adopt)
-
-        # (1) 按下「用第 1 間，下一步」，讓 /adopt 留在路上。
         page.locator("#to-step-02").click()
-        for _ in range(30):
-            if held_adopt:
-                break
-            page.wait_for_timeout(100)
-        assert len(held_adopt) == 1
+        adopt_route = _wait_held(page, held_adopt)
 
-        # (2) 等採用回覆期間，在 01 切到門窗牆面圖，手拖側牆 y0 的門往右 0.5 m（u_m 從 [1.0, 1.9] → [0.5, 1.4]）。
         show_setup_tab(page, "openings")
         page.locator("#view-opening-wall").click()
         page.locator("#opening-wall-y0").click()
         expect(page.locator('#opening-wall g[data-opening="door"] rect')).to_be_visible()
-        start_pt, end_pt = page.evaluate("""() => {
-          const svg = document.getElementById('opening-wall'), wall = svg.querySelector('rect[data-wall]');
-          const [w, h] = window.elevationGeometry.wallSize(wall.dataset.wall);
-          const x0 = Number(wall.getAttribute('x')), y0 = Number(wall.getAttribute('y'));
-          const scale = Number(wall.getAttribute('width')) / w;
-          const pt = (a, b) => {
-            const p = new DOMPoint(x0 + a * scale, y0 + (h - b) * scale).matrixTransform(svg.getScreenCTM());
-            return [p.x, p.y];
-          };
-          const item = initialOpenings.items('y0').find(it => it.id === 'door');
-          const midA = item.place.left + item.place.width / 2, midB = item.place.bottom + item.place.height / 2;
-          return [pt(midA, midB), pt(midA + 0.5, midB)];
-        }""")
-        with page.expect_response(lambda r: r.url.endswith("/api/zone-cut") and r.status == 200):
-            page.mouse.move(start_pt[0], start_pt[1])
-            page.mouse.down()
-            page.mouse.move(end_pt[0], end_pt[1], steps=5)
-            page.mouse.up()
+        _drag_opening_horizontal(page, "y0", "door", 0.5)
         page.wait_for_function("scheme.scene.surface_zones_by_wall.y0.find(z => z.id === 'door').u_m[0] !== 1.0")
         dragged_u = page.evaluate("scheme.scene.surface_zones_by_wall.y0.find(z => z.id === 'door').u_m")
         assert dragged_u == pytest.approx([0.5, 1.4])
 
-        # (3) 放行遲到的 /adopt 回覆：必須被丟掉，不改門位置、不跳去 02！
-        with page.expect_response(lambda r: "/adopt" in r.url):
-            held_adopt[0].continue_()
+        with page.expect_response(lambda r: "/adopt" in r.url) as adopt_reply:
+            adopt_route.continue_()
+        assert adopt_reply.value.status == 200
         page.wait_for_timeout(250)
         assert page.evaluate("location.pathname") == "/"
         final_u = page.evaluate("scheme.scene.surface_zones_by_wall.y0.find(z => z.id === 'door').u_m")
         assert final_u == pytest.approx(dragged_u), f"遲到的採用回覆覆蓋了手拖的門：手拖 {dragged_u} → 變成 {final_u}"
+        _assert_quiet(watched)
+
+
+def test_adopt_reply_dropped_when_user_adds_opening_in_flight(
+    tmp_path: Path, browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """考卷 D（1b）：按「加一個」後立刻收到採用回覆（切牆尚未回來）→ 採用回覆被丟掉、新加的門窗留著且不跳頁。"""
+    data_dir = _prepare_draggable_cut_job(tmp_path, monkeypatch)
+    with _serve(data_dir) as base, _open(browser, base, viewport_width=1440) as watched:
+        page = watched.page
+        _opened(page, ROOM)
+        expect(page.locator("#room-search-list button")).to_have_count(1)
+        held_adopt = _hold_route(page, "**/api/search-jobs/*/rooms/*/adopt")
+        held_cut = _hold_route(page, "**/api/zone-cut")
+
+        page.locator("#to-step-02").click()
+        adopt_route = _wait_held(page, held_adopt)
+
+        show_setup_tab(page, "openings")
+        page.locator("#initial-opening-add").click()
+        cut_route = _wait_held(page, held_cut)
+
+        # 切牆回覆還在路上，採用回覆先到：因為一按「加一個」就先加編輯版次，採用回覆必須被丟掉。
+        with page.expect_response(lambda r: "/adopt" in r.url) as adopt_reply:
+            adopt_route.continue_()
+        assert adopt_reply.value.status == 200
+        page.wait_for_timeout(200)
+
+        with page.expect_response(lambda r: r.url.endswith("/api/zone-cut")) as cut_reply:
+            cut_route.continue_()
+        assert cut_reply.value.status == 200
+        page.wait_for_function("initialOpenings.items(initialOpenings.wall()).length >= 1")
+        page.wait_for_timeout(200)
+        assert page.evaluate("location.pathname") == "/"
+        total_openings = page.evaluate(
+            "['x0','xL','y0','yL'].reduce((acc, w) => acc + initialOpenings.items(w).length, 0)"
+        )
+        assert total_openings == 2
+        assert page.evaluate("scheme.scene.surface_zones_by_wall.y0.find(z => z.id === 'door').u_m") == pytest.approx(
+            [1.0, 1.9]
+        )
         _assert_quiet(watched)

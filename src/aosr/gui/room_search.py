@@ -25,7 +25,7 @@ from aosr.geometry.plan_walls import BACK, FRONT, LEFT, RIGHT
 from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, default_speaker_setup, mode_ranges
 from aosr.gui.material_editor import plain_error
 from aosr.gui.params_view import advanced_default, advanced_number
-from aosr.gui.plan_corners import fill_corner_materials, opening_matcher
+from aosr.gui.plan_corners import fill_corner_materials, is_wall_base_zone, opening_matcher
 from aosr.gui.problem_text import plain_plan_message
 from aosr.gui.search_best import _stage_one_frequency
 from aosr.gui.search_clock import search_clock
@@ -359,13 +359,20 @@ def _zone_setting(listed: Mapping[str, ZoneDesign], zone: SurfaceZone) -> ZoneDe
 
 
 def _wall_base(zones: Sequence[SurfaceZone], openings: Sequence[RectangleZone],
-               listed: Mapping[str, ZoneDesign]) -> tuple[SurfaceMaterial, MaterialScattering | None]:
-    """一面牆沒圈的地方（補滿區）的初始材質與散射（同 ``wallBase`` 的挑法）。"""
+               listed: Mapping[str, ZoneDesign],
+               library: Sequence[LibraryEntry] = ()) -> tuple[SurfaceMaterial, MaterialScattering | None]:
+    """一面牆沒圈的地方（補滿區）的初始材質與散射（同 ``wallBase`` 的挑法，優先一般底材，不誤取 03 板材）。"""
     rest = [zone for zone in zones if zone not in openings] or list(zones)
     plain = next((zone for zone in rest if (found := _zone_setting(listed, zone)) is not None
                   and found.mode in ("keep_original", "search")), None)
     mounted = next((zone for zone in rest if isinstance(zone.material, MountedOnWall)), None)
-    base = rest[0] if len(rest) == 1 else plain or mounted or rest[0]
+    active_library = library or builtin_entries()
+    unmarked_base = next((
+        zone for zone in rest
+        if is_wall_base_zone(zone.material, _zone_setting(listed, zone),
+                             library=active_library, is_opening=lambda _m, _s: False)
+    ), None)
+    base = rest[0] if len(rest) == 1 else plain or mounted or unmarked_base or rest[0]
     return _under(base, _zone_setting(listed, base))
 
 
@@ -500,24 +507,36 @@ def _wall_segments(scheme: Scheme) -> dict[str, list[list[float]]] | None:
 
 def _is_plain_fill(zone: RectangleZone, base_mat: SurfaceMaterial,
                    base_scat: MaterialScattering | None, setting: ZoneDesign | None) -> bool:
-    """單純的自動補滿區（autoN、材質散射同底牆，且沒在 03 自訂做法／准用清單／深度／範圍／貼層）才重建。"""
-    if not is_fill_id(zone.id):
-        return False
-    if zone.material != base_mat or zone.scattering != base_scat:
-        return False
-    if setting is not None and (
-        setting.mode not in ("keep_original", "search")
-        or setting.allowed is not None
-        or setting.max_depth_m is not None
-        or setting.ranges is not None
-        or setting.backing_entry is not None
-        or setting.picked_entry is not None
-        or setting.replaced_entry is not None
-        or setting.mounted_wall_scattering is not None
-        or setting.kept_wall
-    ):
-        return False
-    return True
+    """只有完全無設計設定、材質散射同底牆的 autoN 才算一般空白補滿候選；有任何設定的 autoN 一律保留。"""
+    return (
+        is_fill_id(zone.id)
+        and zone.material == base_mat
+        and zone.scattering == base_scat
+        and setting is None
+    )
+
+
+def _rect_overlaps(first: RectangleZone, second: RectangleZone) -> bool:
+    return (
+        first.u_m[0] < second.u_m[1]
+        and second.u_m[0] < first.u_m[1]
+        and first.v_m[0] < second.v_m[1]
+        and second.v_m[0] < first.v_m[1]
+    )
+
+
+def _plain_fill_rects(
+    wall_label: str,
+    old_size: tuple[float, float],
+    anchors: Sequence[RectangleZone],
+) -> set[tuple[tuple[float, float], tuple[float, float]]]:
+    """對原牆非一般補滿區跑一次標準補滿，得出原牆原本的「一般空白補滿」位置集合（有自己接縫的 autoN 不在裡面）。"""
+    if not anchors:
+        return set()
+    baseline = fill_wall(wall_label, *old_size, [Box(zone.id, zone.u_m, zone.v_m) for zone in anchors], min_side_m=0.0)
+    if baseline.problems:
+        return set()
+    return {(box.u_m, box.v_m) for box in baseline.zones if box.id in baseline.filled_ids}
 
 
 def _resize_only_wall(
@@ -576,12 +595,27 @@ def _adopt_one_wall(wall: str, wall_label: str, orig_zones: Sequence[SurfaceZone
     base_mat, base_scat = base
     opening_ids = {zone.id for zone in origin_map.values()}
     kept: list[RectangleZone] = [*moved_openings]
+    anchors_orig: list[RectangleZone] = []
+    plain_candidates: list[RectangleZone] = []
     for zone in orig_zones:
-        if not isinstance(zone, RectangleZone) or zone.id in opening_ids:
+        if not isinstance(zone, RectangleZone):
+            continue
+        if zone.id in opening_ids:
+            anchors_orig.append(zone)
             continue
         if _is_plain_fill(zone, base_mat, base_scat, _zone_setting(listed, zone)):
+            plain_candidates.append(zone)
             continue
+        anchors_orig.append(zone)
         kept.append(zone)
+    plain_rects = _plain_fill_rects(wall_label, old_size, anchors_orig)
+    for zone in plain_candidates:
+        if (zone.u_m, zone.v_m) in plain_rects:
+            continue
+        if zone.u_m[1] <= new_size[0] and zone.v_m[1] <= new_size[1] and not any(
+            _rect_overlaps(zone, other) for other in kept
+        ):
+            kept.append(zone)
     filled = fill_wall(wall_label, *new_size, [Box(zone.id, zone.u_m, zone.v_m) for zone in kept], min_side_m=0.0)
     if filled.problems:
         raise RoomSearchRefused(f"{wall_label}套不進這一間房：{'；'.join(filled.problems)}")
@@ -605,7 +639,7 @@ def _adopt_walls(user: Scheme, candidate: Scheme, library: Sequence[LibraryEntry
         listed = settings.zones.get(wall, {}) if settings is not None else {}
         openings = [zone for zone in zones
                     if isinstance(zone, RectangleZone) and is_opening(zone.material, _zone_setting(listed, zone))]
-        base_by_wall[wall] = _wall_base(zones, openings, listed)
+        base_by_wall[wall] = _wall_base(zones, openings, listed, library)
         rebuilt, origin_map = _own_wall_with_map(wall, zones, wall_size_m(user.scene.room_m, wall), settings, is_opening)
         opening_only[wall] = rebuilt
         origin_maps[wall] = origin_map

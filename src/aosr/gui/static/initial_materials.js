@@ -379,7 +379,7 @@ function openingsEditor() {
     }
     const remove = document.createElement("button");
     remove.type = "button"; remove.textContent = "刪掉";
-    remove.onclick = () => action(() => removeOpening(wall, zone.id));
+    remove.onclick = () => { window.noteFormEdit?.(); action(() => removeOpening(wall, zone.id)); };
     const where = document.createElement("span");
     where.textContent = wallNames[wall];
     line.append(where, kind, remove, sizes);
@@ -395,7 +395,7 @@ function openingsEditor() {
   const wallPick = select(SIDE_WALLS.map(item => [item, wallNames[item]]), wall, value => { showWall(value); renderInitialMaterials(); }, "加在哪面牆");
   const go = document.createElement("button");
   go.type = "button"; go.textContent = "加一個"; go.id = "initial-opening-add";
-  go.onclick = () => action(() => addOpening(wall, libraryEntry(kindPick.value)));
+  go.onclick = () => { window.noteFormEdit?.(); action(() => addOpening(wall, libraryEntry(kindPick.value))); };
   add.append(wallPick, kindPick, go);
   if (!openingPicked && all.length) {
     const hint = document.createElement("p");

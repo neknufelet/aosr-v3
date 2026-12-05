@@ -212,3 +212,51 @@ def test_corner_filling_never_reads_a_design_file_named_by_the_request_body(
     assert client.post("/api/plan", json=document).status_code == 200
     reply = client.put(f"/api/schemes/{document['scheme_id']}", json=document, headers={"If-None-Match": "*"})
     assert reply.status_code in (200, 201), reply.text
+
+
+def test_mounted_or_panel_auto1_is_never_used_as_corner_base_material() -> None:
+    """考卷 C（1a／1c）：底牆格叫 left／right、唯一 auto1 是 03 貼層或板材區 → 斜牆不取貼層／板材；找不到一般底材就不寫。"""
+    from aosr.materials.library import FixedEntry, builtin_entries
+
+    mounted_layer: Doc = {
+        "kind": "mounted_on_wall",
+        "layers": [{"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 16000.0,
+                    "model": "komatsu", "material_class": "fibrous"}],
+        "wall": BASE,
+    }
+    # (a) 底牆格叫 left／right，唯一 auto1 是 03 貼層（mounted_on_wall）→ 斜牆取 BASE，不是貼層。
+    doc_a = _document()
+    cast(dict[str, list[Doc]], cast(Doc, doc_a["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "left", "u_m": [0.0, 2.0], "v_m": [0.0, 3.2], "material": BASE},
+        {"area": "rectangle", "id": "auto1", "u_m": [2.0, 4.0], "v_m": [0.0, 3.2], "material": mounted_layer},
+        {"area": "rectangle", "id": "right", "u_m": [4.0, 6.0], "v_m": [0.0, 3.2], "material": BASE},
+    ]
+    res_a = fill_corner_materials(doc_a)
+    back_left_a = cast(Doc, cast(Doc, _plan(res_a)["corner_materials"])["back_left"])["material"]
+    assert back_left_a == BASE
+    assert cast(Doc, back_left_a)["kind"] != "mounted_on_wall"
+
+    # (b) 底牆格叫 left／right，唯一 auto1 是 03 材料庫牆面吸音板（group=wall）→ 斜牆取 BASE，不是板材。
+    panel_entry = next(e for e in builtin_entries() if e.id == "glass_wool_48k_50mm")
+    assert isinstance(panel_entry, FixedEntry)
+    panel_mat = panel_entry.surface_material().model_dump(mode="json")
+    doc_b = _document()
+    cast(dict[str, list[Doc]], cast(Doc, doc_b["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "left", "u_m": [0.0, 2.0], "v_m": [0.0, 3.2], "material": BASE},
+        {"area": "rectangle", "id": "auto1", "u_m": [2.0, 4.0], "v_m": [0.0, 3.2], "material": panel_mat},
+        {"area": "rectangle", "id": "right", "u_m": [4.0, 6.0], "v_m": [0.0, 3.2], "material": BASE},
+    ]
+    res_b = fill_corner_materials(doc_b)
+    assert cast(Doc, cast(Doc, _plan(res_b)["corner_materials"])["back_left"])["material"] == BASE
+
+    # (c) 整面只有門與 03 貼層區 auto1（沒有任何一般底材）→ 什麼都不寫，交給驗證報。
+    door_entry = next(e for e in builtin_entries() if e.id == "door_wood_solid")
+    assert isinstance(door_entry, FixedEntry)
+    door_mat = door_entry.surface_material().model_dump(mode="json")
+    doc_c = _document()
+    cast(dict[str, list[Doc]], cast(Doc, doc_c["scene"])["surface_zones_by_wall"])["y0"] = [
+        {"area": "rectangle", "id": "door", "u_m": [0.0, 1.0], "v_m": [0.0, 2.1], "material": door_mat},
+        {"area": "rectangle", "id": "auto1", "u_m": [1.0, 6.0], "v_m": [0.0, 3.2], "material": mounted_layer},
+    ]
+    res_c = fill_corner_materials(doc_c)
+    assert "corner_materials" not in _plan(res_c)

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from typing import cast
 
@@ -12,7 +12,7 @@ from aosr.gui.construction_input import drop_optional_nulls
 from aosr.gui.material_names import registered_entry
 from aosr.gui.material_surfaces import placement
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
-from aosr.materials.construction_models import SurfaceMaterial
+from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
 from aosr.physics.report_plan import PlanCornerMaterial, RoomPlan, plan_limits
 from aosr.physics.report_surfaces import RectangleZone
@@ -41,6 +41,57 @@ def opening_matcher(library: Sequence[LibraryEntry]) -> Callable[[SurfaceMateria
     return check
 
 
+def is_wall_base_zone(
+    material: SurfaceMaterial,
+    setting: ZoneDesign | None,
+    *,
+    library: Sequence[LibraryEntry],
+    is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+) -> bool:
+    """這一區是不是 01 側牆的一般底材：排掉門窗、03 貼層（mounted_on_wall）、03 指定做法與非牆面本身板材。"""
+    if is_opening(material, setting) or isinstance(material, MountedOnWall):
+        return False
+    if setting is not None and (
+        setting.mode == "fixed"
+        or setting.backing_entry is not None
+        or setting.replaced_entry is not None
+        or setting.mounted_wall_scattering is not None
+        or setting.kept_wall
+    ):
+        return False
+    by_id = {entry.id: entry for entry in library}
+    matched = (
+        registered_entry(material, library),
+        by_id.get(setting.picked_entry) if setting is not None and setting.picked_entry is not None else None,
+        by_id.get(setting.replaced_entry) if setting is not None and setting.replaced_entry is not None else None,
+    )
+    return all(entry is None or placement(entry).group == "surface_itself" for entry in matched)
+
+
+def _side_base_material(
+    side: str,
+    cells: list[object],
+    listed: Mapping[str, ZoneDesign],
+    library: Sequence[LibraryEntry],
+    is_opening: Callable[[SurfaceMaterial, ZoneDesign | None], bool],
+) -> PlanCornerMaterial | None:
+    """從側牆矩形分區取 01 一般底材：排掉門窗與 03 板材／貼層後優先取一般補滿區，找不到或不合就回 None。"""
+    rectangles = [cell for cell in cells if isinstance(cell, dict) and cell.get("area") == "rectangle"]
+    if not rectangles:
+        return None
+    try:
+        parsed = [RectangleZone.model_validate(cell) for cell in rectangles]
+        base_zones = [
+            zone for zone in parsed
+            if is_wall_base_zone(zone.material, listed.get(zone.id), library=library, is_opening=is_opening)
+        ]
+        fills = [zone for zone in base_zones if is_fill_id(zone.id)] or base_zones
+        material, scattering = _base(side, fills)
+        return PlanCornerMaterial(material=material, scattering=scattering)
+    except ValueError:
+        return None
+
+
 def fill_corner_materials(
     document: object,
     *,
@@ -49,9 +100,8 @@ def fill_corner_materials(
 ) -> object:
     """在還沒驗的方案文件補斜牆材質；平面或房間尺寸驗不起來時原樣交回。
 
-    已明寫的角不覆蓋；實際沒有切到的角一律拿掉。側牆有矩形分區時，先照材料種類（含 construction
-    自製門窗）排除門窗、絕不看代號名字，再沿用 ``stage_one_walls._base`` 的補滿區規則；補滿區
-    不能成為斜牆材料（例如實測表）就不寫，讓後面的既有驗證照常報問題。
+    已明寫的角不覆蓋；實際沒有切到的角一律拿掉。側牆有矩形分區時，只取 01 一般底材（先排除門窗與
+    03 板材／貼層分區），找不到一般底材或材料不能成為斜牆材料（例如實測表）就不寫，交由驗證報問題。
     """
     if not isinstance(document, dict):
         return document
@@ -80,7 +130,8 @@ def fill_corner_materials(
         del materials[corner]
     zones_by_wall = cast(dict[str, object], result["scene"]).get("surface_zones_by_wall")
     zones_by_wall = zones_by_wall if isinstance(zones_by_wall, dict) else {}
-    is_opening = opening_matcher(builtin_entries() if library is None else library)
+    active_library = builtin_entries() if library is None else library
+    is_opening = opening_matcher(active_library)
     frame = plan.frame(room)
     for corner in sorted(cut):
         if corner in materials:
@@ -89,19 +140,10 @@ def fill_corner_materials(
         cells = zones_by_wall.get(side)
         if not isinstance(cells, list):
             continue
-        rectangles = [cell for cell in cells if isinstance(cell, dict) and cell.get("area") == "rectangle"]
-        if not rectangles:
-            continue
         listed = settings.zones.get(side, {}) if settings is not None else {}
-        try:
-            parsed = [RectangleZone.model_validate(cell) for cell in rectangles]
-            non_openings = [zone for zone in parsed if not is_opening(zone.material, listed.get(zone.id))]
-            fills = [zone for zone in non_openings if is_fill_id(zone.id)] or non_openings
-            material, scattering = _base(side, fills)
-            own = PlanCornerMaterial(material=material, scattering=scattering)
-        except ValueError:
-            continue
-        materials[corner] = own.model_dump(mode="json", exclude_none=True)
+        own = _side_base_material(side, cells, listed, active_library, is_opening)
+        if own is not None:
+            materials[corner] = own.model_dump(mode="json", exclude_none=True)
     if materials:
         result_plan["corner_materials"] = materials
     else:
