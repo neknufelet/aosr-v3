@@ -185,9 +185,9 @@ def _first_layer(page: Page, *, baseline_done: bool) -> None:
 
 
 def _shot(page: Page, name: str) -> None:
-    """第一層那一塊的截圖（有給 AOSR_SHOTS 才存）。"""
+    """第一層那一塊（左圖右欄整塊）的截圖（有給 AOSR_SHOTS 才存）。"""
     if shots := os.environ.get("AOSR_SHOTS"):
-        page.locator("#result-first").screenshot(path=str(Path(shots) / name))
+        page.locator("#rs-cols").screenshot(path=str(Path(shots) / name))
 
 
 def _tampered(document: dict[str, object]) -> str:
