@@ -40,16 +40,17 @@ def _inset_project(inset_m: float, zoned: dict[str, tuple[float, float, list[Box
 
 def test_a_window_cut_by_the_plan_after_shrinking_is_reported_short() -> None:
     project = _inset_project(0.8)
-    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 3.0)), project)
+    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 3.0)), project, plan_searched=False)
     assert short == 0.0  # 原尺寸：前牆 0.8–3.2 m，窗 1–3 m 整扇在牆上
-    _, short = refit_walls(project_in(project, Room(6.0, 3.0, 3.0)), project)
-    # 房寬 3 m：前牆只剩 0.8–2.2 m，窗被裁掉 0.8 m 寬（0.8 m² ÷ 窗高 1 m）。
-    assert short == pytest.approx(0.8, abs=1e-9)
+    _, short = refit_walls(project_in(project, Room(6.0, 3.0, 3.0)), project, plan_searched=False)
+    # 房寬 3 m：前牆只剩 0.8–2.2 m（1.4 m）。切角 H2 起門窗先照原大小挪進剩下的直牆（窗從 1–3 m 推到 0.8–2.8 m），
+    # 推完還超出的 0.6 m 才是放不下的量（修前不挪、直接算被裁掉的 0.8 m）。
+    assert short == pytest.approx(0.6, abs=1e-9)
 
 
 def test_a_rectangular_room_is_not_affected() -> None:
     project = _inset_project(0.0)
-    _, short = refit_walls(project_in(project, Room(6.0, 3.0, 3.0)), project)
+    _, short = refit_walls(project_in(project, Room(6.0, 3.0, 3.0)), project, plan_searched=False)
     assert short == 0.0
 
 
@@ -63,27 +64,27 @@ def test_a_rectangular_room_is_not_affected() -> None:
 ], ids=["clipped-window", "floor-zones", "full-width-bands"])
 def test_what_the_original_room_already_cuts_is_not_short(zoned: dict[str, tuple[float, float, list[Box]]]) -> None:
     project = _inset_project(0.8, zoned)
-    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 3.0)), project)
+    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 3.0)), project, plan_searched=False)
     assert short == 0.0
 
 
 def test_only_the_cut_beyond_the_original_counts() -> None:
     # 窗 0.5–3 m：原房前牆 0.8–3.2 m 裁掉 0.3 m；房寬縮到 3 m（前牆 0.8–2.2 m、窗不用挪）裁掉 1.1 m，多裁 0.8 m。
     project = _inset_project(0.8, {"x0": (4.0, 3.0, [Box("window", (0.5, 3.0), (1.0, 2.0))])})
-    _, short = refit_walls(project_in(project, Room(6.0, 3.0, 3.0)), project)
+    _, short = refit_walls(project_in(project, Room(6.0, 3.0, 3.0)), project, plan_searched=False)
     assert short == pytest.approx(0.8, abs=1e-9)
 
 
 def test_a_floor_zone_cut_by_the_plan_after_resizing_is_not_short() -> None:
     # 地板分區照平面多邊形裁：房間換尺寸、內縮比例不變，地板被裁的量跟著變，但不是門窗放不下。
     project = _inset_project(0.8, {"floor": (6.0, 4.0, [Box("rug", (0.0, 3.0), (0.0, 4.0)), Box("wood", (3.0, 6.0), (0.0, 4.0))])})
-    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 2.5)), project)
+    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 2.5)), project, plan_searched=False)
     assert short == 0.0
     plan = project.scene.plan
     assert plan is not None
     deeper = plan.model_copy(update={"left": plan.left.model_copy(update={"front_inset_m": 1.0, "back_inset_m": 1.0}),
                                      "right": plan.right.model_copy(update={"front_inset_m": 1.0, "back_inset_m": 1.0})})
-    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 3.0), deeper, replace_plan=True), project)
+    _, short = refit_walls(project_in(project, Room(6.0, 4.0, 3.0), deeper, replace_plan=True), project, plan_searched=True)
     assert short == 0.0
 
 
@@ -96,5 +97,5 @@ def test_a_window_on_a_slanted_side_wall_still_fits_a_longer_room(length: float)
     side = plan.left.model_copy(update={"front_inset_m": 0.8, "back_inset_m": 0.0})
     project = project.model_copy(update={"scene": project.scene.model_copy(update={
         "plan": plan.model_copy(update={"left": side, "right": side})})})
-    _, short = refit_walls(project_in(project, Room(length, 4.0, 3.0)), project)
+    _, short = refit_walls(project_in(project, Room(length, 4.0, 3.0)), project, plan_searched=False)
     assert short == 0.0

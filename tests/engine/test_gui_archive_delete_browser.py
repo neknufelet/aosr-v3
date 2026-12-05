@@ -287,8 +287,8 @@ def test_partial_delete_refreshes_row_and_disables_restore(
         expect(row.get_by_role("button", name="永久刪除", exact=True)).to_be_visible()
         # 新的封存包：刪到一半先寫了「刪除中」標記，照講刪到一半、可以再按永久刪除刪完（主線審查第一步第 12 條）；
         # 舊格式那一格照舊。
-        wanted = ("這一筆刪到一半，不能搬回；可以按永久刪除，或請助理檢查" if legacy
-                  else "這一包永久刪除刪到一半，不能搬回；可以再按永久刪除把它刪完，或請助理檢查")
+        wanted = ("這一筆刪到一半，不能救回；可以按永久刪除，或請助理檢查" if legacy
+                  else "這一包永久刪除刪到一半，不能救回；可以再按永久刪除把它刪完，或請助理檢查")
         expect(row).to_contain_text(wanted)
         assert watched.page_errors == []
         assert watched.console_errors and all("500" in message for message in watched.console_errors)

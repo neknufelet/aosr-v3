@@ -201,7 +201,8 @@ def room_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project:
 def plan_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project: Scheme) -> RoomPlan | None:
     """房型格線性換算並夾回範圍；不可調的格抄專案平面（沒有平面就是 0），一律左右對稱、前牆照設定。
 
-    沒設房型範圍時原樣交回專案的平面（可能是 None＝長方形）。換出來的牆可能太短，交給限制檢查記原因。
+    沒設房型範圍時原樣交回專案的平面（可能是 None＝長方形）。候選平面不帶斜牆材質，由
+    stage_one_walls.refit_walls 每題補；換出來的牆可能太短，交給限制檢查記原因。
     """
     limits = settings.room_range
     if limits is None:
@@ -209,8 +210,6 @@ def plan_from_unit(unit: Mapping[str, float], settings: LayoutSettings, project:
     if limits.plan is None:
         return project.scene.plan
     _check_unit(unit, settings)
-    if project.scene.plan is not None and project.scene.plan.corner_materials:
-        raise ValueError("房型搜尋還不收斜牆自己的材質（scene.plan.corner_materials），候選平面不會帶它")
     values = dict(zip(PLAN_QUANTITIES, plan_values(project.scene.plan), strict=True))
     for name, span in _plan_spans(settings):
         values[name] = min(span.high, max(span.low, span.low + unit[name] * (span.high - span.low)))
