@@ -14,6 +14,10 @@
 
 有家具時，牆面證明仍用沒過濾的鏡像幾何；補算列只過濾被擋牆面、不收家具列。
 牆面有窗外證明才標家具近似；家具參與的混合反射尚未納入。
+
+數值驗證範圍分房型（票 #1468）：長方體補算列到第 ``SHOEBOX_WINDOW_GUARDED_ORDER_K`` 階都有考卷逐位守
+（``tests/engine/test_reflection_window_high_order.py``，對獨立重算的延遲、反射乘積、壓力與逐頻能量）；
+非長方形房間照舊只到 ``room_paths.NUMERICALLY_GUARDED_ORDER_K``（第 3 階）。
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import asdict
-from typing import Literal, Self
+from typing import Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -38,6 +42,10 @@ from aosr.physics.room_paths import (
     image_source_paths,
 )
 from aosr.physics.report_source import SourceModelKind
+
+# 長方體補算列的數值驗證範圍（#1468）：第 4～8 階逐條對獨立重算逐位相同，考卷見模組說明；
+# 守到支援上限。非長方形房間與主報表 K 不用這一格，照舊用 NUMERICALLY_GUARDED_ORDER_K。
+SHOEBOX_WINDOW_GUARDED_ORDER_K: Final[int] = 8
 
 
 class ReflectionWindow(BaseModel):
@@ -105,8 +113,11 @@ class ReflectionWindow(BaseModel):
             self.computed_order_k != SUPPORTED_MAX_ORDER or next_delay is not None
         ):
             raise ValueError("not_provable 必須補到支援上限、而且沒有下一階的證明")
-        guarded = self.computed_order_k <= NUMERICALLY_GUARDED_ORDER_K
-        if (self.validation == "validated") != guarded:
+        # 第 3 階以內兩種房型都標已驗證（舊範圍，這一刀不動）；長方體守到 SHOEBOX_WINDOW_GUARDED_ORDER_K、
+        # 非長方形房間沒守，窗不記房型，第 4 階以上由建窗那兩支照房型決定（#1468）。
+        if self.computed_order_k <= NUMERICALLY_GUARDED_ORDER_K and self.validation != "validated":
+            raise ValueError("validation 與補算階數的數值驗證範圍不符")
+        if self.validation == "validated" and self.computed_order_k > SHOEBOX_WINDOW_GUARDED_ORDER_K:
             raise ValueError("validation 與補算階數的數值驗證範圍不符")
         if self.frequencies_hz[0] <= 0.0 or any(
             left >= right
@@ -210,7 +221,7 @@ def build_reflection_window(
         direct_delay_s=direct_delay, computed_order_k=computed,
         coverage=("not_provable" if next_delay is None else "approximate" if furniture is not None else "complete"),
         furniture_ids=furniture_ids,
-        validation=("validated" if computed <= NUMERICALLY_GUARDED_ORDER_K else "unvalidated"),
+        validation=("validated" if computed <= SHOEBOX_WINDOW_GUARDED_ORDER_K else "unvalidated"),
         next_uncomputed_earliest_relative_s=next_delay,
         frequencies_hz=frequencies_hz,
         scattering_coefficient=scattering_coefficient, rows=rows,
