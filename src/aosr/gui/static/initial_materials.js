@@ -550,7 +550,8 @@ window.initialOpenings = {
   wall: shownWall,
   walls: () => [...SIDE_WALLS].sort((a, b) => FACE_ORDER.indexOf(wallNames[a]) - FACE_ORDER.indexOf(wallNames[b])),
   items: (wall) => openings().filter(item => item.wall === wall)
-    .map(({zone, entry}) => ({id: zone.id, place: openingPlace(wall, zone), door: entry.label.includes("門"), name: shortName(entry.label)})),
+    .map(({zone, entry}) => ({id: zone.id, place: openingPlace(wall, zone), door: entry.label.includes("門"), name: shortName(entry.label),
+                              u_m: zone.u_m})),  // 沿牆那一軸的方案座標（平面圖畫門窗用，opening_elevation.js）
   picked: () => { forgetOtherScheme(); return openingPicked; },
   minSide: () => cuts().cutSpec().min_side_m,
   setWall(wall) { showWall(wall); renderInitialMaterials(); },

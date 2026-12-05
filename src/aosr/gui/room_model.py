@@ -25,7 +25,7 @@ from starlette.routing import Route
 
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import RoomShellImportSettings, load_room_shell_import_settings
-from aosr.geometry.rhino_room import read_rhino_room
+from aosr.geometry.room_files import looks_like_dae, read_room_file
 from aosr.geometry.room_shell import RoomShell, check_room_shell
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import user_library_path
@@ -140,12 +140,13 @@ class RoomModels:
         folder = self.models / model_id
         new_folder = not folder.exists()
         folder.mkdir(exist_ok=True)
-        path = folder / "model.3dm"
+        # SketchUp 匯出的 .dae 也收（老闆 12-05）：照內容認，存成 model.dae，讀的時候照副檔名分。
+        path = folder / ("model.dae" if looks_like_dae(content) else "model.3dm")
         fresh = not path.exists()
         if fresh:
             path.write_bytes(content)
         try:
-            room = read_rhino_room(path, self.settings.max_file_bytes, self.settings.coplanar_angle_deg)
+            room = read_room_file(path, self.settings.max_file_bytes, self.settings.coplanar_angle_deg, self.settings.weld_m)
         except ValueError:
             if fresh:  # 讀不了的檔不留在磁碟上；資料夾只在這次新建的才拿掉
                 path.unlink()
@@ -199,7 +200,9 @@ class RoomModels:
                 where = "、".join(_FACE_WORDS.get(str(kind), str(kind)) for kind in missing)
                 raise ValueError(f"「{entry.label}」不能用在{where}（圖層「{name}」）；材料庫寫它只能用在"
                                  f"{'、'.join(_FACE_WORDS[kind] for kind in _entry_faces(entry)) or '別的地方'}，請改選別的材料")
-        snapshot = {"model_path": str(self.models / model_id / "model.3dm"),
+        model = next((path for path in (self.models / model_id / name for name in ("model.3dm", "model.dae")) if path.is_file()),
+                     self.models / model_id / "model.3dm")
+        snapshot = {"model_path": str(model),
                     "material_by_layer": {name: None if chosen[name] == HARD_KEY
                                           else entries[chosen[name]].model_dump(mode="json") for name in layers}}
         return json.dumps(snapshot, ensure_ascii=False, sort_keys=True)

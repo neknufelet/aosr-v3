@@ -154,7 +154,7 @@ def _check_room_fields(result: dict[str, object], names: list[str]) -> None:
 
 def _test_room() -> tuple[RoomShell, ShellFaces]:
     settings = load_room_shell_import_settings(config_path("room_shell_import.toml"))
-    room = read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg)
+    room = read_rhino_room(TEST_ROOM, settings.max_file_bytes, settings.coplanar_angle_deg, settings.weld_m)
     return room, shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
 
 
@@ -228,7 +228,7 @@ def test_in_wall_speaker_on_a_solid_surface_runs_like_one_on_the_shell(monkeypat
                                seats=(Placement(MAIN_SEAT, seat, (-1.0, 0.0, 0.0)),))
     assert check_room_shell(room, settings).ok
     faces = shell_faces(room, settings.coplanar_angle_deg, settings.coplanar_offset_m, SHELL_GEOMETRY_TOL_M)
-    monkeypatch.setattr(room_shell_high_run, "read_rhino_room", lambda *_: room)
+    monkeypatch.setattr(room_shell_high_run, "read_room_file", lambda *_: room)
     names = sorted({t.layer for t in (*room.shell, *room.solids[0].triangles)})
     result = run({"model_path": "考卷沒有真的檔.3dm", "material_by_layer": dict.fromkeys(names)},
                  engine_commit="a" * 40, patch_edge_m=2.0)
@@ -253,7 +253,7 @@ def test_speaker_near_a_plate_thinner_than_the_nudge_stays_on_its_own_side(
     room = dataclasses.replace(_l_shaped_room(), solids=(_block((1.497, 0.5, 0.5), (1.5, 1.5, 1.5)),),
                                speakers=(Placement(kind, speaker, (1.0, 0.0, 0.0)),),
                                seats=(Placement(MAIN_SEAT, seat, (-1.0, 0.0, 0.0)),))
-    monkeypatch.setattr(room_shell_high_run, "read_rhino_room", lambda *_: room)
+    monkeypatch.setattr(room_shell_high_run, "read_room_file", lambda *_: room)
     names = sorted({t.layer for t in (*room.shell, *room.solids[0].triangles)})
     result = run({"model_path": "考卷沒有真的檔.3dm", "material_by_layer": dict.fromkeys(names)},
                  engine_commit="a" * 40, patch_edge_m=2.0)
@@ -273,7 +273,7 @@ def test_speaker_on_the_seat_is_refused_in_words(monkeypatch: pytest.MonkeyPatch
     room, _ = _test_room()
     on_seat = dataclasses.replace(room.speakers[1], position=room.seats[0].position)
     moved = dataclasses.replace(room, speakers=(room.speakers[0], on_seat))
-    monkeypatch.setattr(room_shell_high_run, "read_rhino_room", lambda *_: moved)
+    monkeypatch.setattr(room_shell_high_run, "read_room_file", lambda *_: moved)
     names = sorted({t.layer for t in (*room.shell, *(t for s in room.solids for t in s.triangles))})
     with pytest.raises(ValueError, match="喇叭 2 跟聽位幾乎在同一點"):
         run({"model_path": str(TEST_ROOM), "material_by_layer": dict.fromkeys(names)},

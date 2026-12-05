@@ -70,7 +70,10 @@ def _row(page: Page) -> Locator:
 
 
 def _open_openings(page: Page) -> None:
+    """換到右欄「門窗」那一頁，左邊換成牆面圖（老闆 12-05 起按「門窗」左邊先看平面；這幾題考牆面圖上擺門窗）。"""
     show_setup_tab(page, "openings")
+    page.locator("#view-opening-wall").click()
+    expect(page.locator("#opening-wall")).to_be_visible()
 
 
 def _pick(page: Page, index: int) -> None:

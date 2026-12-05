@@ -35,7 +35,7 @@ def test_switching_to_04_rereads_without_redrawing_an_unchanged_archive(
     """#1653 雲端 shard-a 紅在 test_clear_keeps_skipped_packages_and_tables_fit 量日期那一行：合併表第 34 列起換到 04 會向伺服器
     重讀結果清單，尾巴的刪掉清單（GET /api/archive）回來時整張封存表重畫；Playwright 的 locator.evaluate 先拿節點、再算，
     兩步之間節點被換掉就量到一個已拿掉的節點（沒有排版、回假）。這裡把那一次重讀的刪掉清單扣住、量完再放，
-    放了之後內容跟畫面上一樣，不准把那幾格換掉。重讀本身照留（第 34 列）；主線沒有這一下重讀，照樣綠。"""
+    放了之後內容跟畫面上一樣，不准把那幾格換掉。重讀本身照留（第 34 列）；沒攔到那一下重讀就紅，不准空過。"""
     _bundle(tmp_path / "archive", result, "a" * 32)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -50,9 +50,9 @@ def test_switching_to_04_rereads_without_redrawing_an_unchanged_archive(
             page.wait_for_timeout(100)
         for date in page.locator("#archived .finished-date").all():
             _assert_text_on_one_line(date)
-        if held:
-            with page.expect_response("**/api/archive"):
-                _release(held)
+        assert held, "沒攔到換到 04 那一下重讀（第 34 列）"
+        with page.expect_response("**/api/archive"):
+            _release(held)
         page.wait_for_timeout(500)  # 回覆落地後頁面畫完
         assert page.evaluate("window.archiveDatesDropped") == 0
         assert page.evaluate("window.archiveDates.every(node => node.isConnected)")
