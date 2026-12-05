@@ -414,4 +414,4 @@ def test_deleting_a_half_restored_package_says_press_restore_again(
         assert cleared.status_code == 200, cleared.text
         assert cleared.json()["skipped"] == [{"kind": "package", "id": package_id, "reason": words}]
         assert cleared.json()["message"] == ("已永久刪除 0 份刪掉的方案、0 筆舊的單筆。\n"
-                                             "有 1 份方案救回沒做完、沒有刪：請在清單上找標著「救回沒做完」的方案，逐一按「救回」，把剩下的救回來。")
+                                             "這次保留了 1 份還沒救回完成的方案，清單上看到「救回沒做完」就按同一列的「救回」繼續。")
