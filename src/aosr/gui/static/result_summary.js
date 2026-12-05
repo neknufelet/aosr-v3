@@ -329,11 +329,30 @@ function paneLow(pane) {
     ...before.map((curve) => ({...curve, label: "主位（原牆）", stroke: soft(), width: 1, dash: [5, 4]}))], 320, lines);
   pane.append(moreLink("modal-diagnosis", "低頻模態診斷"), moreLink("alerts-fold", "峰谷與顫動明細"));
 }
-// 聽位能量：主位的能量隨時間（總和、直達＋早期、晚期）。長方形房間的結果檔還沒存這三條，先說清楚，給逐點比較。
+// 聽位＝座位差異（KKT 12-05「不是 deviation 喔」）：周圍各點減主位（dB），0 dB 線＝主位，淡帶＝各點差的範圍，20–300 Hz；
+// 跟 01 搜房型的「周圍 6 點差」同一種圖，數字是右欄那一格「座位差異」。左右喇叭各看各的。
 function paneSeats(pane) {
-  const box = element("div", "rs-pending", "主位能量曲線：這一份結果沒有存，之後的計算才有");
+  const figure = first.view.summary.figures.find((item) => item.key === "seats");
+  const roles = [...new Set(first.view.frequency_responses.map((item) => item.role))];
+  if (!roles.includes(first.role)) first.role = roles[0];
+  pane.append(speakerSwitch(roles, () => drawPane()));
+  const lines = curves(first.view, (item) => item.role === first.role &&
+    (item.receiver_role === "primary" || item.receiver_role === "surrounding"), 300);
+  const main = lines.find((curve) => curve.item.receiver_role === "primary");
+  const others = lines.filter((curve) => curve.item.receiver_role === "surrounding" && main && sameAxis(curve.x, main.x));
+  const box = element("div", "rs-chart");
   box.id = "seats-chart";
-  pane.append(element("p", "rs-cap", "主位能量 · 總和／直達＋早期／晚期"), box, moreLink("listening-section", "各座位逐點比較"));
+  const numbers = element("p", "rs-big");
+  if (figure) numbers.append(element("span", "rs-cap", "座位差異 "), element("b", "", figure.channels?.[first.role] ?? figure.value_text));
+  pane.append(element("p", "rs-cap", `${speakerName(first.role)} · 周圍 ${others.length} 點減主位 · 0 dB 線＝主位、淡帶＝各點差的範圍`), numbers, box);
+  if (main) {
+    const minus = others.map((curve) => ({...curve, y: curve.y.map((value, at) =>
+      value === null || main.y[at] === null ? null : value - main.y[at])}));
+    // 只有一個周圍點就畫那一條差（帶要兩點以上才圍得出來）
+    const single = minus.length === 1 ? [{...minus[0], label: "周圍點減主位", stroke: soft(), width: 1.2}] : [];
+    chart(box, [{x: main.x, y: main.x.map(() => 0), label: "主位（0 dB）", stroke: ink(), width: 1.8}, ...single], 320, minus);
+  }
+  pane.append(moreLink("listening-section", "各座位逐點比較"));
 }
 function speakerSwitch(roles, after) {
   const bar = element("div", "rs-seg");
@@ -409,18 +428,19 @@ function paneDecay(pane) {
   const step = top > 1.2 ? 0.5 : top > 0.5 ? 0.2 : 0.05;
   for (let t = 0; t <= top; t += step) plot.append(svg("line", {x1: pad.l, x2: width - pad.r, y1: Y(t), y2: Y(t), class: "rs-grid-line"}),
     svg("text", {x: pad.l - 6, y: Y(t) + 4, class: "rs-tick", "text-anchor": "end"}, t.toFixed(2)));
-  const half = (width - pad.l - pad.r) / bands.length / 2;
-  bands.forEach((item, index) => {
-    if (Number.isFinite(item.low) && Number.isFinite(item.high))
-      plot.append(svg("rect", {x: X(index) - half * 0.7, width: half * 1.4, y: Y(item.high), height: Y(item.low) - Y(item.high), class: "rs-target"}));
-    plot.append(svg("text", {x: X(index), y: height - pad.b + 16, class: "rs-tick", "text-anchor": "middle"}, item.band.center_text.replace(" Hz", "")));
-  });
-  bands.forEach((item, index) => {  // 本方案：每帶一條短橫線（量不到的帶空著）
-    if (Number.isFinite(item.t)) plot.append(svg("line", {x1: X(index) - half * 0.55, x2: X(index) + half * 0.55, y1: Y(item.t), y2: Y(item.t),
-      class: "rs-decay-bar", "data-verdict": item.band.verdict}));
-  });
+  // 目標：一條淡色帶（各帶上下限連起來）；本方案：折線，每個量得到的頻帶一點（KKT 12-05「比較習慣看折線」，量不到的帶跳過）
+  const target = bands.map((item, index) => [index, item]).filter(([, item]) => Number.isFinite(item.low) && Number.isFinite(item.high));
+  if (target.length) plot.append(svg("path", {class: "rs-target", d: `M${target.map(([index, item]) => `${X(index).toFixed(1)},${Y(item.high).toFixed(1)}`).join("L")}` +
+    `L${[...target].reverse().map(([index, item]) => `${X(index).toFixed(1)},${Y(item.low).toFixed(1)}`).join("L")}Z`}));
+  bands.forEach((item, index) => plot.append(svg("text", {x: X(index), y: height - pad.b + 16, class: "rs-tick", "text-anchor": "middle"},
+    item.band.center_text.replace(" Hz", ""))));
+  const measured = bands.map((item, index) => [index, item]).filter(([, item]) => Number.isFinite(item.t));
+  if (measured.length) plot.append(svg("path", {class: "rs-decay-line",
+    d: `M${measured.map(([index, item]) => `${X(index).toFixed(1)},${Y(item.t).toFixed(1)}`).join("L")}`}));
+  for (const [index, item] of measured)
+    plot.append(svg("circle", {cx: X(index), cy: Y(item.t), r: 3.5, class: "rs-decay-dot", "data-verdict": item.band.verdict}));
   plot.append(svg("text", {x: (pad.l + width - pad.r) / 2, y: height - 4, class: "rs-tick", "text-anchor": "middle"}, "頻帶 Hz"));
-  pane.append(element("p", "rs-cap", `殘響 T20 · 各頻帶（秒）· 橫線＝本方案、淡框＝目標`), plot, moreLink("reverb-section", "逐帶表"));
+  pane.append(element("p", "rs-cap", `殘響 T20 · 各頻帶（秒）· 折線＝本方案、淡帶＝目標`), plot, moreLink("reverb-section", "逐帶表"));
 }
 
 const PANES = {overview: paneResponse, response: paneResponse, low: paneLow, reflect: paneReflect,
