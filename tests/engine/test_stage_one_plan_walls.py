@@ -130,4 +130,4 @@ def test_a_lower_room_that_cannot_hold_the_door_is_short_not_a_crash() -> None:
     lower = project_in(_with_plan(snapshot, _plan(back={"along_end_m": 1.0, "along_side_m": 1.0})),
                        Room(Lx=room.Lx, Ly=room.Ly, Lz=2.0))
     _, short = refit_walls(lower, snapshot, plan_searched=True)
-    assert short > 0.0
+    assert short == pytest.approx(0.1, abs=1e-12)  # 門高 2.1 m、房高 2.0 m
