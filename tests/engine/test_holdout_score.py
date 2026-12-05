@@ -24,8 +24,6 @@ from tests.engine.test_material_gradient_cli import _env
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-    from aosr.reporting.scheme import Scheme
-
     from aosr.gradient.endpoint_six import ScoringContext
     from aosr.gradient.material_gradient import SurfaceDesign
     from aosr.physics.fem_reduced import ReducedModel
@@ -69,29 +67,6 @@ def _objective_totals(context: ScoringContext, model: ReducedModel, designs: Seq
     return float(six_category_costs(c, z[0], z[1], z[2], z[3], p, flags).objective_total)
 
 
-def _tall_small_scheme() -> Scheme:
-    """端點探針那間小分區房（2.25×1.75×1.3 m）只把高度拉到 2.6 m、x0 分區跟著拉高，其餘一格不動。
-
-    #1468 產品反射窗改 20 ms 後，1.3 m 高的箱子補到支援上限第 8 階仍證明不了窗外完整，反射類不可估、
-    合分變 nan（這一題要的是有限的合分）。加高到 2.6 m：主位與六個周圍點、兩支喇叭共 14 對都在第 7 階
-    就證明完整（正式補算一次性量過；2.0 m 還有 8 對證明不了）。端點探針自己那間不動。
-    """
-    from aosr.geometry.shoebox import Room
-    from aosr.physics.report_surfaces import RectangleZone
-    from aosr.reporting.scheme import Scheme
-    from tests.engine._six_category_endpoint_probe import _small_scheme
-
-    base = _small_scheme()
-    scene = base.scene
-    height = 2.0 * scene.room_m.Lz
-    zones = {name: tuple(zone.model_copy(update={"v_m": tuple(2.0 * value for value in zone.v_m)})
-                         if isinstance(zone, RectangleZone) and name != "floor" and name != "ceiling" else zone
-                         for zone in rows)
-             for name, rows in (scene.surface_zones_by_wall or {}).items()}
-    return Scheme.model_validate(base.model_copy(update={"scene": scene.model_copy(update={
-        "room_m": Room(scene.room_m.Lx, scene.room_m.Ly, height), "surface_zones_by_wall": zones})}).model_dump())
-
-
 def _score_check() -> None:
     """雙精度冷行程：小方案的真六類常數、一階替身（只供常數查身分與軸）、方案原牆的材料；合成兩組聲壓比分數。"""
     from aosr.config.capabilities import load_capabilities
@@ -99,10 +74,11 @@ def _score_check() -> None:
     from aosr.config.material_gradient import load_material_gradient_settings
     from aosr.config.paths import config_path
     from aosr.gradient.holdout_score import holdout_score_errors, score_basis
+    from tests.engine._six_category_endpoint_probe import _small_scheme
     from tests.engine.test_endpoint_input_guards import _context, _model
     from tests.engine.test_material_gradient_mount import _project
 
-    scheme = _tall_small_scheme()
+    scheme = _small_scheme()
     model = _model(scheme)
     context = _context(scheme, model)
     kept = run.scene_wall_materials(scheme, capabilities=load_capabilities(config_path("capabilities.toml")),
