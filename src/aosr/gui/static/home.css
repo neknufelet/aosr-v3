@@ -491,7 +491,7 @@ body[data-step="03"] #scheme-section{display:none}
 #scheme-section .app-cols>.app-left{grid-column:2;border-right:0;border-left:1px solid var(--line)}
 #scheme-section .room-plan>*{max-width:none}
 #scheme-section .plan-frame{grid-template-columns:minmax(0,1fr);grid-template-areas:"draw"}
-#scheme-section #plan-drawings svg{max-height:calc(100vh - 16rem)}
+#scheme-section #plan-drawings svg{max-height:calc(100vh - 17rem)}
 #room-3d{display:block;width:100%;aspect-ratio:3/2;max-height:calc(100vh - 16rem);cursor:grab;touch-action:none}
 #room-3d:active{cursor:grabbing}
 .facts .group-title{font-size:.9375rem;font-weight:600;color:var(--ink);margin:.6rem 0 .15rem;padding-top:.6rem;border-top:1px solid var(--line)}
@@ -522,8 +522,6 @@ body[data-step="03"] #scheme-section{display:none}
 /* 頂列右邊：房間名字（按了是方案選單）、長 × 寬 × 高（以前頁內那一條方案列與第二排連結都拿掉）。 */
 .app-top .top-scheme{display:flex;align-items:stretch;gap:0;margin:0;padding:0;font-size:13px}
 .app-top .top-scheme>*{display:flex;align-items:center}
-.app-top #top-room-size{order:1;padding:0 16px 0 10px;color:var(--fix);white-space:nowrap}
-.app-top #top-room-size:empty{display:none}
 .app-top .top-scheme .bar-anchor{align-self:stretch}
 /* 開新房間、房間名字（方案選單）：可以按的就有白框（老闆 12-01 找不到「開新房間」，房間名字看起來像字）。 */
 .app-top .top-scheme .bar-anchor{gap:8px}
@@ -534,8 +532,8 @@ body[data-step="03"] #scheme-section{display:none}
 /* 頁頂只剩「打開」沒成的那一句：不再是一整條帶底色的橫條。 */
 #input-bars{position:static;background:none;border:0;box-shadow:none;border-radius:0;padding:0 20px}
 #input-bars:not(:has(#open-note:not(:empty))){display:none}
-/* 01：左圖右欄，右欄 640 分兩小欄，段與段只用一條細線分開。 */
-#scheme-section .roomrow.app-cols{grid-template-columns:minmax(0,1fr) 640px}
+/* 01：左圖右欄。右欄一條 380 寬窄欄（老闆 12-05：圖要大、右欄不要越來越長），頂上方格分頁一次只露一項。 */
+#scheme-section .roomrow.app-cols{grid-template-columns:minmax(0,1fr) 380px}
 #scheme-section .app-cols>.app-center{padding:18px 20px;display:flex;flex-direction:column;gap:8px;background:none}
 body:not([data-input-start])[data-step="01"] .input-main{min-height:calc(100vh - var(--top));display:flex;flex-direction:column}
 body:not([data-input-start])[data-step="01"] #scheme-section{flex:1;display:flex;flex-direction:column;margin:0}
@@ -550,9 +548,19 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
 .zoom-views button{background:none!important;border:0!important;padding:2px 0!important;font-size:12.5px;color:var(--faint)}
 .zoom-views button[aria-pressed=true]{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
 #plan-drawings .drawing>h3{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;margin:0}
-#room-3d{aspect-ratio:700/760;max-height:calc(100vh - 11rem)}
-.setup-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 24px;align-items:start}
-.setup-col{display:flex;flex-direction:column;min-width:0}
+#room-3d{aspect-ratio:700/760;max-height:calc(100vh - 13rem)}   /* 圖底下留一行房間尺寸（#plan-size） */
+/* 右欄分頁（setup_tabs.js）：一排五格、同左邊 3D／平面那一排的方格；格子多了換第二排，格子大小不變。分頁列黏在頂列下面，
+   底下那一項比畫面長時整頁往下捲，分頁列和頁底按鈕都還在。 */
+.setup-tabs{position:sticky;top:var(--top);z-index:2;margin:0;padding:12px 0 14px;background:var(--panel)}
+.app .setup-tabs .seg{display:flex;flex-wrap:wrap;width:100%}
+#scheme-section .setup-tabs .seg>button{flex:0 0 20%;box-sizing:border-box;padding:6px 0;text-align:center}
+.setup-panel{display:flex;flex-direction:column;min-width:0;padding:0 0 16px}
+.setup-panel[hidden]{display:none}
+#fact-mode .note{margin:10px 0 0;font-size:13px;color:var(--soft)}
+/* 房間尺寸寫在圖正下方（老闆 12-05），不放頂列。 */
+#plan-size{display:flex;gap:10px;margin:0;font-size:13px;color:var(--fix)}
+#plan-size .k{color:var(--faint)}
+#plan-size:has(#top-room-size:empty){display:none}
 .facts .group-title{font-size:14px;font-weight:500;margin:0;padding:14px 0 8px;border-top:1px solid var(--line-strong)}
 #scheme-section .fact{grid-template-columns:4.5rem minmax(0,1fr);gap:4px 8px;padding:6px 0;border-top:0;font-size:13px}
 #scheme-section .fact>button,#scheme-section .fact>.seg{grid-column:2;justify-self:start}
@@ -599,7 +607,7 @@ body[data-step="01"] #scheme-section>.roomrow{flex:1}
   border:2px solid var(--ink);color:var(--ink);font-size:14px;font-weight:500}
 @media (max-width:1100px){#scheme-section .roomrow.app-cols{grid-template-columns:minmax(0,1fr)}
   #scheme-section .app-cols>.app-left{grid-column:1;border-left:0;border-top:1px solid var(--line-strong)}}
-@media (max-width:640px){.setup-cols{grid-template-columns:minmax(0,1fr)}#doc-bar{margin-right:0}#step-next{flex-wrap:wrap}
+@media (max-width:640px){#doc-bar{margin-right:0}#step-next{flex-wrap:wrap}
   /* 窄螢幕：頂列換行、底列很高，兩個框都改成貼在畫面上，不跟著按鈕伸出畫面外 */
   .app-top #scheme-menu,.app-top #template-box{position:fixed;top:12vh;left:4vw;right:auto;width:92vw;max-height:76vh;overflow:auto}
   #doc-bar .bar-popup{position:fixed;top:auto;bottom:12vh;left:4vw;right:auto;width:92vw;min-width:0}}
@@ -663,6 +671,11 @@ body[data-step="01"] .room-plan:has(#room-search-live:not([hidden])) #plan-drawi
 .initial-opening-add select{flex:1 1 0;min-width:0}
 .app .initial-openings button{border:1.5px solid var(--ctl-line);background:var(--ctl);padding:4px 12px;white-space:nowrap;flex:none}
 #initial-openings-note{margin:0;font-size:12.5px}
+#initial-openings-box .initial-opening-add:first-child{padding-top:0;border-top:0}
+.initial-openings-count{margin:0 0 10px;font-size:13px;color:var(--soft)}
+.app #initial-openings-box{border:0;background:none}
+.app #initial-openings-box>*+*{border-top:0}
+#initial-openings-box .initial-pick{padding:0;background:none}
 #initial-openings-note:empty{display:none}
 .app .initial-pick button[aria-pressed=true]{background:linear-gradient(135deg,var(--bg) 0 var(--notch),#f4f5f7 var(--notch));color:#2f3135;font-weight:700}
 /* 01 喇叭（設計稿 IA01）：類型、擺法兩排，底下箱子正面與側面小圖。 */

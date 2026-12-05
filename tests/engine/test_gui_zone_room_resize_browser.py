@@ -115,7 +115,7 @@ def test_shrinking_so_far_a_zone_gets_too_narrow_still_saves_and_leaves_the_fix_
         assert saved["scene"]["room_m"]["Ly"] == 2.2
         Scheme.model_validate(saved)
         # 老闆說「地板也沒辦法調整」：縮完照樣換得了地板的初始材質、存得進去。
-        floor = page.locator('#initial-materials .initial-row[data-group="floor"]')
+        floor = in_step(page, '#initial-materials .initial-row[data-group="floor"]')
         floor.click()
         page.locator("#initial-materials .initial-pick button").filter(has_text="混凝土地板").click()
         expect(floor).to_contain_text("混凝土地板")

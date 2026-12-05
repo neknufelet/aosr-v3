@@ -12,6 +12,7 @@ from pathlib import Path
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._input_page_steps import open_example_scheme
+from tests.engine._input_step import in_step
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 
 MODEL = Path(__file__).parent / "data" / "room_shell_test_room.3dm"
@@ -109,7 +110,7 @@ def test_the_upload_page_goes_back_to_the_scheme_that_was_open(browser: Browser,
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         open_example_scheme(page, base, tmp_path, "opened_one")
-        page.locator("#room-upload").click()
+        in_step(page, "#room-upload").click()
         page.wait_for_url("**/room-model?scheme=opened_one")
         assert page.locator("#shape-box").get_attribute("href") == "/?scheme=opened_one"
         page.locator(".app-steps a[href*='step=03']").click()

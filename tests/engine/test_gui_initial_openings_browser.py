@@ -1,4 +1,4 @@
-"""01「初始材質」的門窗那一列就地改（老闆 12-01：「按門窗會跑到第三項貼什麼…我明明現在在空房」）：按下去在 01 打開，
+"""01「初始材質」的門窗就地改（12-05 起是右欄「門窗」那一頁）（老闆 12-01：「按門窗會跑到第三項貼什麼…我明明現在在空房」）：按下去在 01 打開，
 不換到 03；在前牆加一個門、改寬、換成窗、刪掉，每一步存檔後方案那一面逐欄核。方案是考卷自編的那一間（不是老闆的房間）。"""
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from aosr.materials.library import FixedEntry, LibraryEntry, builtin_entries, du
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._input_page_steps import reveal
+from tests.engine._input_step import show_setup_tab
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result
@@ -64,7 +65,12 @@ def _openings(tmp_path: Path, entry_id: str) -> list[Doc]:
 
 
 def _row(page: Page) -> Locator:
-    return page.locator('#initial-materials .initial-row[data-group="openings"]')
+    """右欄「門窗」那一頁最上面那一行：這間現在有幾個門、幾個窗（老闆 12-05 右欄改分頁，門窗不再是材質清單最後一列）。"""
+    return page.locator("#initial-openings-count")
+
+
+def _open_openings(page: Page) -> None:
+    show_setup_tab(page, "openings")
 
 
 def _pick(page: Page, index: int) -> None:
@@ -80,7 +86,7 @@ def test_doors_and_windows_are_edited_in_place_on_01(tmp_path: Path, browser: Br
         page = watched.page
         _opened(page, ROOM)
         expect(_row(page)).to_contain_text("沒有")
-        _row(page).click()
+        _open_openings(page)
         assert page.evaluate("document.body.dataset.step") == "01"
         assert "step=03" not in page.url
         editor = page.locator(".initial-openings")
@@ -120,7 +126,7 @@ def test_an_opening_that_does_not_fit_says_why_and_keeps_the_wall(tmp_path: Path
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        _row(page).click()
+        _open_openings(page)
         editor = page.locator(".initial-openings")
         editor.get_by_label("加在哪面牆").select_option(label="前牆")
         editor.get_by_label("加哪一種").select_option(DOOR)
@@ -141,7 +147,7 @@ def test_a_redraw_while_typing_an_opening_size_keeps_what_was_typed(tmp_path: Pa
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        _row(page).click()
+        _open_openings(page)
         editor = page.locator(".initial-openings")
         # 選好的牆和種類也不被重畫打回預設（不然「加一個」加到別面牆），焦點留在選單上。
         editor.get_by_label("加在哪面牆").select_option(label="後牆")
@@ -176,7 +182,7 @@ def test_a_size_sent_after_the_door_changed_elsewhere_keeps_the_other_three(tmp_
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        _row(page).click()
+        _open_openings(page)
         editor = page.locator(".initial-openings")
         editor.get_by_label("加在哪面牆").select_option(label="前牆")
         editor.get_by_label("加哪一種").select_option(DOOR)
@@ -191,7 +197,7 @@ def test_a_size_sent_after_the_door_changed_elsewhere_keeps_the_other_three(tmp_
         # 光等 !inputBusy 會在還沒送之前就放行、先存了舊的 0.9。等切牆那一下真的回來，再等鎖放開。
         with page.expect_response("**/api/zone-cut"):
             width.press("Tab")
-        page.locator("#initial-materials").get_by_role("button", name="門窗", exact=False).first.focus()
+        page.locator("#setup-tab-openings").focus()
         page.wait_for_function("!inputBusy")
         _save(page)
         door, = _openings(tmp_path, DOOR)
@@ -210,7 +216,7 @@ def test_after_a_size_is_taken_the_cursor_is_in_the_next_field(tmp_path: Path, b
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        _row(page).click()
+        _open_openings(page)
         editor = page.locator(".initial-openings")
         editor.get_by_label("加在哪面牆").select_option(label="前牆")
         editor.get_by_label("加哪一種").select_option(DOOR)
@@ -234,7 +240,7 @@ def test_a_redraw_put_off_while_typing_is_drawn_when_leaving(tmp_path: Path, bro
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        _row(page).click()
+        _open_openings(page)
         editor = page.locator(".initial-openings")
         editor.get_by_label("加在哪面牆").select_option(label="前牆")
         editor.get_by_label("加哪一種").select_option(DOOR)
@@ -246,7 +252,7 @@ def test_a_redraw_put_off_while_typing_is_drawn_when_leaving(tmp_path: Path, bro
         page.evaluate(SHORTEN_DOOR)
         expect(editor.locator(".initial-opening").get_by_label("高")).to_have_value("2.1")
         width.fill("0.9")
-        _row(page).focus()
+        page.locator("#setup-tab-openings").focus()
         expect(editor.locator(".initial-opening").get_by_label("高")).to_have_value("1.5")
         _assert_quiet(watched)
 
@@ -273,7 +279,7 @@ def test_two_doors_a_move_and_a_delete_leave_exactly_those_doors_and_the_wall_ar
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        _row(page).click()
+        _open_openings(page)
         editor = page.locator(".initial-openings")
         editor.get_by_label("加在哪面牆").select_option(label="前牆")
         editor.get_by_label("加哪一種").select_option(DOOR)
@@ -344,7 +350,7 @@ def test_changing_a_door_while_a_computed_room_autosaves_as_a_copy_stays_on_the_
         page.goto(base + f"/?scheme={COMPUTED}")
         page.wait_for_function(READY)
         expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
-        _row(page).click()
+        _open_openings(page)
         expect(_row(page)).to_contain_text("門 1")
         held: list[Route] = []
         page.route(f"**/api/schemes/{copy}", lambda route: held.append(route)
@@ -377,7 +383,7 @@ def test_typing_only_the_left_gap_moves_the_door_without_resizing_it(tmp_path: P
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        _row(page).click()
+        _open_openings(page)
         editor = page.locator(".initial-openings")
         editor.get_by_label("加在哪面牆").select_option(label="前牆")
         editor.get_by_label("加哪一種").select_option(DOOR)
@@ -413,7 +419,7 @@ def test_a_custom_window_set_on_03_is_an_opening_on_01(tmp_path: Path, browser: 
         page = watched.page
         assert page.request.put(f"{base}/api/materials/studio_window", data=_STUDIO_WINDOW).ok
         _opened(page, ROOM)
-        _row(page).click()
+        _open_openings(page)
         editor = page.locator(".initial-openings")
         editor.get_by_label("加在哪面牆").select_option(label="前牆")
         editor.get_by_label("加哪一種").select_option(WINDOW)
@@ -438,7 +444,7 @@ def test_a_custom_window_set_on_03_is_an_opening_on_01(tmp_path: Path, browser: 
         page.wait_for_function("zoneLimitsFresh()")
         # 在 01 把它的種類換成內建窗：03 選的那一筆講的是自製窗，跟著拿掉（逐塊審主線第二步 agy 第二輪 B04 的 Fable 審 M1：
         # 修前留著，伺服器拿內建窗去比自製窗，說對不上、有深度上限的就標紅）。
-        _row(page).click()
+        _open_openings(page)
         _pick(page, 0)
         page.locator(".initial-opening").get_by_label("種類").select_option(WINDOW)
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
@@ -461,7 +467,7 @@ def test_add_offers_my_own_windows_and_no_longer_the_3mm_glass(tmp_path: Path, b
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        _row(page).click()
+        _open_openings(page)
         editor = page.locator(".initial-openings")
         kinds = editor.get_by_label("加哪一種").locator("option")
         offered = kinds.evaluate_all("options => options.map(option => option.value)")

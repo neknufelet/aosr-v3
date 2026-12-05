@@ -10,6 +10,7 @@ from typing import cast
 from playwright.sync_api import Browser, expect
 
 from tests.engine._input_page_steps import set_room, show_view
+from tests.engine._input_step import in_step
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _save, _stored, _write
 
@@ -35,10 +36,10 @@ def test_01_keeps_only_the_room_its_materials_and_furniture(tmp_path: Path, brow
         for gone in ("喇叭位置", "主位位置", "座標輸入", "進階", "改造前", "牆 4 面"):
             expect(side).not_to_contain_text(gone, use_inner_text=True)
         expect(page.locator("#setup-carriers")).to_be_hidden()
-        rows = page.locator("#initial-materials .initial-row")
+        rows = in_step(page, "#initial-materials .initial-row")
         names = [text.split(" ▸")[0] for text in rows.all_inner_texts()]
-        assert names == [*FACES, "門窗"], names
-        expect(page.locator("#fact-furniture")).to_be_visible()
+        assert names == list(FACES), names  # 門窗 12-05 起自己一頁
+        expect(in_step(page, "#fact-furniture")).to_be_visible()
         expect(page.locator(".zoom-views")).to_be_hidden()
         show_view(page, "plan-xy")
         marks = page.locator("#plan-xy g[data-keys]")
@@ -80,7 +81,7 @@ def test_one_wall_row_changes_only_that_wall_and_a_missing_original_never_blocks
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _opened(page, ROOM)
-        left = page.locator("#initial-materials .initial-row").filter(has_text="左牆")
+        left = in_step(page, "#initial-materials .initial-row").filter(has_text="左牆")
         wall = cast(str, left.get_attribute("data-group"))
         left.click()
         page.locator("#initial-materials .initial-pick button[aria-pressed=false]").first.click()

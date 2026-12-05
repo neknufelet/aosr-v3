@@ -29,6 +29,7 @@
   <script src="/static/app.js" defer></script>
   <script src="/static/room_search.js" defer></script>
   <script src="/static/initial_materials.js" defer></script>
+  <script src="/static/setup_tabs.js" defer></script>
   <script src="/static/speaker_sketch.js" defer></script>
   <script src="/static/furniture_edit.js" defer></script>
   <script src="/static/opening_elevation.js" defer></script>
@@ -57,7 +58,6 @@
                 <button id="new-scheme-go" type="submit">開一份新的</button><button id="new-scheme-cancel" type="button">取消</button></div>
               <p id="new-scheme-note" aria-live="polite"></p></form></div>
         </div>
-        <span id="top-room-size" class="num"></span>
       </div>
       <div id="open-note" aria-live="polite"></div>
     </header>
@@ -91,23 +91,33 @@
             <div class="room-search-charts"><div><p class="lbl">主位頻響 · 20–200 Hz</p><div id="room-search-live-chart"></div></div>
               <div><p class="lbl">周圍 6 點減主位（dB）· 兩支一起</p><div id="room-search-live-seats"></div></div></div>
           </section>
+          <!-- 房間尺寸寫在圖正下方（老闆 12-05：頂列那一行怪怪的）；搜房型時換成目前第一名那一間（room_facts.js）。 -->
+          <p id="plan-size"><span class="k">房間</span><span id="top-room-size" class="num"></span></p>
           <p id="plan-detail" aria-live="polite"></p>
         </div>
         <div id="input-setup" class="card facts app-left" role="group" aria-label="這間房現在">
           <div id="room-result" class="last" data-state="never"><span class="k" id="room-result-title">還沒算過</span><span id="room-result-text"></span><a id="room-result-link" hidden>看結果 ▸</a></div>
-          <div class="setup-cols"><div class="setup-col">
+          <!-- 右欄一次只看一項（老闆 12-05：越來越長、底下看不到；兩小欄沒必要）：頂上一排方格分頁，樣子跟左邊 3D／平面那一排同一套；
+               點哪一格下面只出現那一項，點圖上的東西也會換到它那一頁（setup_tabs.js）。 -->
+          <div id="setup-tabs" class="setup-tabs" role="group" aria-label="右欄看哪一項"><span class="seg">
+            <button type="button" id="setup-tab-mode" data-setup-tab="mode" aria-pressed="true">用途</button><button type="button" id="setup-tab-room" data-setup-tab="room" aria-pressed="false">房間</button><button type="button" id="setup-tab-materials" data-setup-tab="materials" aria-pressed="false">材質</button><button type="button" id="setup-tab-openings" data-setup-tab="openings" aria-pressed="false">門窗</button><button type="button" id="setup-tab-furniture" data-setup-tab="furniture" aria-pressed="false">家具</button></span></div>
           <!-- 模式一開始就選（老闆 12-03）：搜房型照它的範圍找喇叭和座位，02 同一顆、還能換；新房間預設工作模式。 -->
-          <h3 class="group-title">用途</h3>
+          <div class="setup-panel" data-setup-panel="mode" role="group" aria-label="用途">
           <div id="fact-mode" class="mode-row"><span class="seg shortcut-actions" role="group" aria-label="用途"><button type="button" id="shortcut-working" aria-pressed="false">工作模式</button><button type="button" id="shortcut-listening" aria-pressed="false">聆聽模式</button></span>
             <p id="fact-mode-text" class="note"></p></div>
-          <h3 class="group-title">房間</h3>
+          </div>
+          <div class="setup-panel" data-setup-panel="room" role="group" aria-label="房間" hidden>
           <div class="room-shape"><span class="seg" role="group" aria-label="房型"><button type="button" aria-pressed="true">長方形</button><button type="button" disabled title="之後加">梯形</button><a href="/room-model" id="room-upload" title="上傳自己畫的房間模型">自訂</a></span></div>
           <div class="fact" id="fact-room"><span class="k">尺寸</span>
             <div class="v"><span id="fact-room-text"></span><div id="room-fields" class="room-dims"></div><div id="room-range"></div></div></div>
-          <h3 class="group-title">初始材質</h3>
+          </div>
+          <div class="setup-panel" data-setup-panel="materials" role="group" aria-label="初始材質" hidden>
           <div id="initial-materials" class="initial-list" role="group" aria-label="初始材質"></div>
-          </div><div class="setup-col">
-          <h3 class="group-title">家具</h3>
+          </div>
+          <div class="setup-panel" data-setup-panel="openings" role="group" aria-label="門窗" hidden>
+          <div id="initial-openings-box" class="initial-list"></div>
+          </div>
+          <div class="setup-panel" data-setup-panel="furniture" role="group" aria-label="家具" hidden>
           <p class="note" id="furniture-stage-note">搜房型時先不算家具，選好房型之後才算進去</p>
           <div class="fact" id="fact-furniture"><span class="k">家具</span>
             <div class="v"><span id="fact-furniture-text"></span></div>
@@ -123,6 +133,7 @@
               <div id="furniture-table-fields" class="furniture-fields" hidden></div>
               <div id="furniture-cloud-fields" class="furniture-fields" hidden></div>
               <ul id="readonly-furniture" class="note" hidden></ul></div></div>
+          </div>
           <!-- 喇叭、座位、座標、進階、原方案搬到 02（老闆 12-01）：01 不顯示；格子留著當方案的載體（存檔照讀），之後再拆。 -->
           <div id="setup-carriers" hidden>
           <h3 class="group-title">喇叭</h3>
@@ -164,7 +175,6 @@
             <h4>比對設定</h4><p id="feature-note" class="note"></p>
             <h4>空氣</h4><p id="rho-c"></p></details>
           </div>
-          </div></div>
         </div>
       </div>
       <section id="room-search-result" aria-labelledby="room-search-title" hidden>

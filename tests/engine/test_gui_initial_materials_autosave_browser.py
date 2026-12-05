@@ -13,6 +13,7 @@ from playwright.sync_api import Browser, Route, expect
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._input_page_steps import reveal
+from tests.engine._input_step import in_step
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result
 from tests.engine.test_gui_initial_openings_browser import COMPUTED, READY, _computed_with_a_door
@@ -45,7 +46,7 @@ def test_a_material_picked_while_a_computed_room_autosaves_as_a_copy_stays_on_th
         page.goto(base + f"/?scheme={COMPUTED}")
         page.wait_for_function(READY)
         expect(page.locator("#save-state")).to_have_text("算過了，改了會存成新的一份")
-        target = page.locator("#initial-materials .initial-row").filter(has_text=row)
+        target = in_step(page, "#initial-materials .initial-row").filter(has_text=row)
         group = cast(str, target.get_attribute("data-group"))
         target.click()
         choice = page.locator(f"#initial-materials .initial-pick {button}").first

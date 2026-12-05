@@ -12,8 +12,9 @@ import pytest
 from playwright.sync_api import Browser, Page, Request, expect
 
 from tests.engine._input_page_steps import wait_settled
+from tests.engine._input_step import show_setup_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
-from tests.engine.test_gui_initial_openings_browser import DOOR, _row
+from tests.engine.test_gui_initial_openings_browser import DOOR, _open_openings, _row
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
 
 # 牆面圖上 (離左, 離地) 公尺換成畫面上的點：照 svg 上那一面牆的外框比例算，不讀頁面的換算。
@@ -29,7 +30,7 @@ PLACE = "() => { const picked = initialOpenings.picked(); return initialOpenings
 
 
 def _door_on_front_wall(page: Page, wall: str = "前牆") -> None:
-    _row(page).click()
+    _open_openings(page)
     expect(page.locator("#view-opening-wall")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#opening-wall")).to_be_visible()
     editor = page.locator(".initial-openings")
@@ -122,7 +123,7 @@ def test_empty_wall_drops_the_pick_and_the_wall_names_switch_faces(tmp_path: Pat
 
 def test_the_wall_picker_drops_the_pick_and_a_click_on_the_wall_view_opens_its_fields(tmp_path: Path, browser: Browser) -> None:
     """Astra 審 #1498 第 1 條：「加在哪面牆」換到後牆，前牆那一個的格子（含「刪掉」）不留著；
-    第 9 條：門窗那一列收著、從「牆面」直接進來點一個門窗，右欄跟著打開它的格子。"""
+    第 9 條：右欄在別頁、從「牆面」直接進來點一個門窗，右欄跟著打開它的格子。"""
     _write(tmp_path, _room(ROOM))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -132,14 +133,16 @@ def test_the_wall_picker_drops_the_pick_and_a_click_on_the_wall_view_opens_its_f
         page.wait_for_function("initialOpenings.picked() === null")
         expect(page.locator(".initial-opening")).to_have_count(0)
         assert page.locator("#opening-wall rect[data-wall]").get_attribute("data-wall") == "xL"
-        # 收起門窗那一列，從圖框上方的「牆面」進來，換回前牆點門。
-        _row(page).click()
-        expect(page.locator(".initial-openings")).to_have_count(0)
+        # 右欄換到別頁（12-05 分頁；以前是收起門窗那一列），從圖框上方的「牆面」進來，換回前牆點門：右欄跟著換回「門窗」那一頁。
+        show_setup_tab(page, "materials")
+        expect(page.locator(".initial-openings")).to_be_hidden()
         page.locator("#view-opening-wall").click()
         page.locator("#opening-walls button", has_text="前牆").click()
         x, y = page.evaluate(SCREEN, [0.75, 1.0])
         page.mouse.click(x, y)
+        expect(page.locator("#setup-tab-openings")).to_have_attribute("aria-pressed", "true")
         expect(page.locator(".initial-opening")).to_have_count(1)
+        expect(page.locator(".initial-opening")).to_be_visible()
         _assert_quiet(watched)
 
 
