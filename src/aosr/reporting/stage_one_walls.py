@@ -182,7 +182,8 @@ def refit_walls(project: Scheme, original: Scheme, *, plan_searched: bool) -> tu
     if changed:
         scene = project.scene.model_copy(update={"surface_zones_by_wall": {**zones, **changed}})
         project = project.model_copy(update={"scene": scene})
-    if project.scene.plan is not None:
+    if short == 0.0 and project.scene.plan is not None:
+        # 長寬高那一步已經放不下：這一題反正不合法，不再沿直牆挪（舊的 v 塞不進新房高，fill_wall 會丟錯讓整支搜尋停掉）。
         project, cut_short = _refit_plan(project, original, rewrite_corners=plan_searched)
         short += cut_short
     if short == 0.0 and project.scene.plan is not None:
@@ -317,13 +318,15 @@ def _already_cut_walls(original: Scheme) -> set[str]:
     if spans is None:
         return set()
     zones = original.scene.surface_zones_by_wall or {}
-    return {wall for wall, (low, high) in spans.items()
-            if any(zone.u_m[0] < low - _SPAN_TOLERANCE_M or zone.u_m[1] > high + _SPAN_TOLERANCE_M
-                   for zone in zones.get(wall, ()) if isinstance(zone, RectangleZone) and not is_fill_id(zone.id))}
-
-
-# 判「原房門窗超出直牆」的浮點餘量（公尺）：平面框轉房間座標的捨入，遠小於任何門窗。
-_SPAN_TOLERANCE_M = 1e-9
+    room = original.scene.room_m
+    walls: set[str] = set()
+    for wall, (low, high) in spans.items():
+        # 平面框轉房間座標的捨入：跟 _cut_by_plan 同一個相對牆寬的餘量。
+        slack = _CUT_TOLERANCE * wall_size_m(room, wall)[0]
+        if any(zone.u_m[0] < low - slack or zone.u_m[1] > high + slack
+               for zone in zones.get(wall, ()) if isinstance(zone, RectangleZone) and not is_fill_id(zone.id)):
+            walls.add(wall)
+    return walls
 
 
 def _fit_between(spans: list[tuple[float, float]], others: Sequence[tuple[float, float]], low: float,

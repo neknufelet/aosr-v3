@@ -121,3 +121,13 @@ def test_fixed_cut_room_keeps_the_users_own_slanted_wall_material() -> None:
     searched, _ = refit_walls(longer, snapshot, plan_searched=True)
     assert searched.scene.plan is not None
     assert searched.scene.plan.corner_materials == {"back_left": PlanCornerMaterial(material=BASE)}
+
+
+def test_a_lower_room_that_cannot_hold_the_door_is_short_not_a_crash() -> None:
+    """房高縮到 2.0 m（門 2.1 m 高）、後角又要把門往前推：那一題記成放不下（short>0），不能丟錯讓整支搜尋停掉（#1694 審查）。"""
+    snapshot = _with_openings([("door", (4.5, 5.4), (0.0, 2.1))])
+    room = snapshot.scene.room_m
+    lower = project_in(_with_plan(snapshot, _plan(back={"along_end_m": 1.0, "along_side_m": 1.0})),
+                       Room(Lx=room.Lx, Ly=room.Ly, Lz=2.0))
+    _, short = refit_walls(lower, snapshot, plan_searched=True)
+    assert short > 0.0
