@@ -106,6 +106,8 @@ class QualityReport(_FrozenModel):
     original: CandidateQuality
     best: CandidateQuality
     calibration: CalibrationProgress | None = None
+    # 第一名有兩種：搜尋第一名與細算第一名；品質段要寫明是哪一種、幾號，免得讀者把兩種第一名當同一個。
+    best_label: str = "第一名"
 
 
 class RestrictionsReport(_FrozenModel):
@@ -199,7 +201,8 @@ def _named(text: str, original: SchemeResult | None, best: SchemeResult | None) 
 
 
 def _quality(store: SearchStore, status: SearchStatus, original: SchemeResult | None,
-             best: SchemeResult | None, registry: QualityTargets, run_date: date) -> QualityReport:
+             best: SchemeResult | None, registry: QualityTargets, run_date: date,
+             best_label: str = "第一名") -> QualityReport:
     original_info = CandidateQuality(message=(BASELINE_BLOCKED_TEXT if status.baseline_outcome == BASELINE_BLOCKED
                                              else "原方案結果檔讀不回" if original is None else "原方案結果已讀回"))
     best_info = CandidateQuality(message=("沒有第一名：沒有任何候選拿到分數" if status.best_trial is None
@@ -216,7 +219,7 @@ def _quality(store: SearchStore, status: SearchStatus, original: SchemeResult | 
     except ValueError:
         progress = None
     quality = QualityReport(message="列出排名層現有欄位作為依據，尚未判定合格", calibration=progress,
-                            original=original_info, best=best_info)
+                            original=original_info, best=best_info, best_label=best_label)
     try:
         same = _same_settings(registry, store)
     except KeyError:
@@ -257,12 +260,18 @@ def build_report(store: SearchStore, *, quality_targets_path: Path, run_date: da
     """只讀當次搜尋；結果缺席不妨礙其餘段落，評分設定不同就不重排。"""
     status = SearchStatus.model_validate_json(store.status_path.read_bytes())
     original = None if status.baseline_outcome == BASELINE_BLOCKED else _read_result(store.baseline_path)
-    best = None if status.best_trial is None else _read_result(store.candidate_path(status.best_trial))
     registry = load_quality_targets(quality_targets_path)
     settings = store.settings
     limits = settings.layout
     rows = read_refinement_rows(store)
     refined = scored_refinements(rows)
+    # 品質段跟家具段、擺位段同一個第一名：有細算帳就讀細算第一名，沒有才讀搜尋第一名；並寫明是哪一種、幾號。
+    number = refined[0].trial_number if refined else status.best_trial
+    best_label = ("細算第一名（原方案）" if number is None else f"細算第一名（{number} 號）") if refined else (
+        "搜尋第一名" if number is None else f"搜尋第一名（{number} 號）")
+    best = (_read_result(store.refine_result_path(number)) if number is not None
+            else _read_result(store.refine_result_path(None))) if refined else (
+        None if status.best_trial is None else _read_result(store.candidate_path(status.best_trial)))
     furniture_result = _read_result(store.refine_result_path(refined[0].trial_number)) if refined else best
     try:
         same_settings = _same_settings(registry, store)
@@ -276,7 +285,7 @@ def build_report(store: SearchStore, *, quality_targets_path: Path, run_date: da
         ranks=rank_lines(store, status, rows, registry, run_date, _read_result, same_settings=same_settings),
         placement=placement_report(store, status, rows, _read_result,
                                    precision_contracts_path or default_precision_contracts_path()),
-        quality=_quality(store, status, original, best, registry, run_date),
+        quality=_quality(store, status, original, best, registry, run_date, best_label),
         restrictions=RestrictionsReport(**{name: getattr(limits, name) for name in RestrictionsReport.model_fields
                                            if name != "speaker_setup_line"},
             speaker_setup_line=None if store.project.speaker_setup is None else speaker_setup_text(store.project.speaker_setup)),
@@ -366,6 +375,7 @@ def _quality_text(report: QualityReport) -> str:
         acceptance = {"not_checked": "未檢查", "passed": "通過", "failed": "未通過"}
         lines.extend((f"校準狀態：{calibration}；{header.calibration_note}",
                       f"整體驗收：{acceptance[header.overall_acceptance]}；{header.acceptance_note or '沒有附註'}"))
+    lines.append(f"第一名是：{report.best_label}")
     lines.extend(_candidate_text("原方案", report.original))
     lines.extend(_candidate_text("第一名", report.best))
     return "\n".join(lines)

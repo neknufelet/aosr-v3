@@ -421,3 +421,29 @@ def test_report_missing_search_is_stderr_only(
     assert captured.out == ""
     assert "No such file or directory" in captured.err
     assert not missing.exists()
+
+def test_quality_section_names_which_first_place_and_trial(tmp_path: Path) -> None:
+    """品質段要寫明第一名是搜尋還是細算的第一名、幾號；有細算帳時讀細算第一名。"""
+    from aosr.search.ledger import Ledger
+    from aosr.search.refine import RefineLedger, RefineRow, refine_order
+    from aosr.search.refine_run import header_for
+    from aosr.search.report import build_report, render_text
+    from aosr.search.store import refine_result_name
+
+    store, registry = make_store(tmp_path, budget=3)
+    run(store, registry, _ResultCompute(store, values={1: 0.01, 2: 0.5, 3: 0.9}))
+    status = SearchStatus.model_validate_json(store.status_path.read_bytes())
+    assert status.best_trial == 1
+    assert refine_order(Ledger.read(store.ledger_path)[1])[0] == 1
+    store.ensure_refine_dir()
+    book = RefineLedger.create(store.refine_ledger_path, header_for(store))
+    for number, cost in ((1, 0.9), (2, 0.1)):
+        store.refine_result_path(number).write_bytes(store.candidate_path(number).read_bytes())
+        book.append(RefineRow(round=1, trial_number=number, result_file=refine_result_name(number),
+                              outcome="scored", total_cost=cost, seconds=0.0))
+    # 搜尋第一名（1 號）的搜尋結果檔讀不回：品質段若還讀它，就會寫「結果檔讀不回」。
+    store.candidate_path(1).write_text("not a result", encoding="utf-8")
+    report = build_report(store, quality_targets_path=registry, run_date=RUN_DATE)
+    text = _sections(render_text(report))["品質合不合格"]
+    assert "細算第一名（2 號）" in text
+    assert report.quality.best.message == "不是最終推薦"
