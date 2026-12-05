@@ -456,8 +456,8 @@ def _cut_room_with_a_side_door(tmp_path: Path, front_side: float = 0.4) -> Schem
 
 
 def _cut_plan_range(low: float = 0.4) -> dict[str, object]:
-    corner = {"low": low, "high": 3.0}
-    return {"front_corner_side_m": corner, "back_corner_side_m": corner}
+    # 兩格各一份：共用一個字典時只寫一格也會讓兩格的斷言都過（sol 複查）。
+    return {"front_corner_side_m": {"low": low, "high": 3.0}, "back_corner_side_m": {"low": low, "high": 3.0}}
 
 
 def test_plan_ranges_go_into_stage_one_settings(tmp_path: Path) -> None:
@@ -631,3 +631,25 @@ def test_listening_mode_refuses_a_room_too_short_for_wall_gap_plus_seat_distance
     short = {depth: {"low": least - 0.2, "high": least - 0.1}, across: {"low": 4.0, "high": 5.0}}
     with pytest.raises(RoomSearchRefused, match="喇叭離前牆加座位離喇叭"):
         room_search_settings(project, {"room_range": short}, today=DAY)
+
+
+def test_an_uncut_corner_does_not_use_up_the_back_wall(tmp_path: Path) -> None:
+    """後角沿後牆固定 0.4、沿側牆 0：引擎當沒切，不占後牆；房寬 0.9 m（前角真切占 0.8）、後端內推 0～0.1 不用縮（sol 複查）。"""
+    project = _cut_room_with_a_side_door(tmp_path)
+    document = project.model_dump(mode="json")
+    document["scene"]["plan"]["back_left"] = document["scene"]["plan"]["back_right"] = {"along_end_m": 0.4, "along_side_m": 0.0}
+    document["scene"]["plan"]["corner_materials"] = {
+        name: material for name, material in document["scene"]["plan"]["corner_materials"].items()
+        if name.startswith("front")}
+    body = room_search_settings(Scheme.model_validate(document), {"room_range": {
+        "Ly": {"low": 0.9, "high": 4.0}, "plan": {"side_back_inset_m": {"low": 0.0, "high": 0.1}}}}, today=DAY)
+    layout = body["layout"]
+    assert isinstance(layout, dict)
+    assert layout["room_range"]["plan"] == {"side_back_inset_m": {"low": 0.0, "high": 0.1}}
+
+
+def test_a_range_shrunk_down_to_its_low_end_is_refused(tmp_path: Path) -> None:
+    """縮完剛好等於下限：引擎的範圍要下限小於上限，這裡就白話拒收，不送出 low＝high（sol 複查）。"""
+    with pytest.raises(RoomSearchRefused, match=r"^門窗太寬，左右側牆切不了這麼多角：最多 2\.55 公尺$"):
+        room_search_settings(_cut_room_with_a_side_door(tmp_path), {
+            "room_range": {"Lx": {"low": 6.0, "high": 7.0}, "plan": _cut_plan_range(low=2.55)}}, today=DAY)

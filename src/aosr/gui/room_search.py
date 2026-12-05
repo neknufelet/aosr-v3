@@ -211,6 +211,11 @@ def _plan_ends(raw: object, fixed: float) -> tuple[float, float, bool]:
     raise RoomSearchRefused("切角範圍的上限與下限要是數字")
 
 
+# 同一個角的兩條腿：一條最多是 0 時引擎當沒切。
+_CORNER_PARTNER = {"front_corner_end_m": "front_corner_side_m", "front_corner_side_m": "front_corner_end_m",
+                   "back_corner_end_m": "back_corner_side_m", "back_corner_side_m": "back_corner_end_m"}
+
+
 def _plan_caps(scheme: Scheme, plan_range: dict[str, object], depth_low: float, width_low: float,
                library: Sequence[LibraryEntry] | None = None,
                settings: DesignSettings | None = None) -> dict[str, float]:
@@ -230,6 +235,10 @@ def _plan_caps(scheme: Scheme, plan_range: dict[str, object], depth_low: float, 
         values: list[tuple[str, float, float, bool, int]] = []
         for key, copies in cells:
             low, high, ranged = _plan_ends(plan_range.get(key), fixed[key])
+            partner = _CORNER_PARTNER.get(key)
+            if partner is not None and _plan_ends(plan_range.get(partner), fixed[partner])[1] <= 0.0:
+                # 角的另一條腿最多是 0：引擎當沒切（plan_walls._effective），這條腿不占牆長、也不用縮。
+                low, high, ranged = 0.0, 0.0, False
             values.append((key, low, high, ranged, copies))
         total = sum(copies * high for _key, _low, high, _ranged, copies in values)
         if total <= available:
@@ -247,7 +256,8 @@ def _plan_caps(scheme: Scheme, plan_range: dict[str, object], depth_low: float, 
             if not ranged:
                 continue
             capped = high * ratio
-            if capped < low:
+            if capped <= low:
+                # 縮到等於下限也不行：引擎的範圍要下限小於上限（layout_settings.Span）。
                 raise RoomSearchRefused(f"門窗太寬，{words[wall]}切不了這麼多角：最多 {capped:g} 公尺")
             span = plan_range[key]
             assert isinstance(span, dict)
