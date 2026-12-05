@@ -157,13 +157,21 @@ def _spans(scheme: Scheme, largest_depth: float, largest_width: float,
     return spans
 
 
-def _opening_widths(scheme: Scheme) -> dict[str, float]:
-    """各牆門窗沿牆寬度的聯集長；重疊的門窗只算一次。"""
-    is_opening = _opening_ids(builtin_entries())
+def _front_wall(scheme: Scheme) -> str:
+    """方案指定了平面就照它的前牆，否則由喇叭與主位推定；房型搜尋與後續平面功能共用。"""
+    plan = scheme.scene.plan
+    return plan.front_wall if plan is not None else front_wall_guess(scheme)
+
+
+def _opening_widths(scheme: Scheme, library: Sequence[LibraryEntry] | None = None,
+                    settings: DesignSettings | None = None) -> dict[str, float]:
+    """各牆門窗沿牆寬度的聯集長；材料庫與每區設設定的認法跟開跑快照相同，重疊只算一次。"""
+    is_opening = _opening_ids(builtin_entries() if library is None else library)
     widths: dict[str, float] = {}
     for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items():
+        listed = settings.zones.get(wall, {}) if settings is not None else {}
         intervals = sorted((min(zone.u_m), max(zone.u_m)) for zone in zones
-                           if isinstance(zone, RectangleZone) and is_opening(zone.material, None))
+                           if isinstance(zone, RectangleZone) and is_opening(zone.material, listed.get(zone.id)))
         merged: list[list[float]] = []
         for start, end in intervals:
             if merged and start <= merged[-1][1]:
@@ -174,92 +182,88 @@ def _opening_widths(scheme: Scheme) -> dict[str, float]:
     return widths
 
 
-def _plan_ends(raw: object) -> tuple[float, float, bool]:
-    """一格固定值或搜尋範圍，整理成下限、上限與是否可縮。"""
+def _fixed_plan(scheme: Scheme) -> dict[str, float]:
+    """平面六格的固定值；省略範圍的格沿用方案，沒有平面就是 0。"""
+    plan = scheme.scene.plan
+    if plan is None:
+        return dict.fromkeys(("side_front_inset_m", "side_back_inset_m", "front_corner_end_m",
+                              "front_corner_side_m", "back_corner_end_m", "back_corner_side_m"), 0.0)
+    return {"side_front_inset_m": plan.left.front_inset_m, "side_back_inset_m": plan.left.back_inset_m,
+            "front_corner_end_m": plan.front_left.along_end_m, "front_corner_side_m": plan.front_left.along_side_m,
+            "back_corner_end_m": plan.back_left.along_end_m, "back_corner_side_m": plan.back_left.along_side_m}
+
+
+def _plan_ends(raw: object, fixed: float) -> tuple[float, float, bool]:
+    """一格省略就是方案的固定值；有範圍就整理成下限、上限與是否可縮。"""
+    if raw is None:
+        return fixed, fixed, False
     if isinstance(raw, dict):
         low, high = raw.get("low"), raw.get("high")
         if isinstance(low, bool) or isinstance(high, bool) or not isinstance(low, int | float) \
                 or not isinstance(high, int | float):
             raise RoomSearchRefused("切角範圍的上限與下限要是數字")
         return float(low), float(high), True
-    if isinstance(raw, int | float) and not isinstance(raw, bool):
-        return float(raw), float(raw), False
     raise RoomSearchRefused("切角範圍的上限與下限要是數字")
 
 
-def _plan_caps(scheme: Scheme, plan_range: dict[str, object], depth_low: float, width_low: float) -> dict[str, object]:
-    """多角形六格的上限先縮到原門窗一定放得下；左右對稱的格子一起縮，固定值不動。"""
-    widths = _opening_widths(scheme)
-    front = front_wall_guess(scheme)
+def _plan_caps(scheme: Scheme, plan_range: dict[str, object], depth_low: float, width_low: float,
+               library: Sequence[LibraryEntry] | None = None,
+               settings: DesignSettings | None = None) -> dict[str, float]:
+    """六格上限縮到原門窗放得下並直接回寫範圍；固定格也占預算，回傳只列真的縮過的格。"""
+    widths = _opening_widths(scheme, library, settings)
+    front = _front_wall(scheme)
     back = {"x0": "xL", "xL": "x0", "y0": "yL", "yL": "y0"}[front]
     side_walls = {"x0": ("y0", "yL"), "xL": ("yL", "y0"),
                   "y0": ("xL", "x0"), "yL": ("x0", "xL")}[front]
     needs = {"front": widths.get(front, 0.0), "back": widths.get(back, 0.0),
-             "left": widths.get(side_walls[0], 0.0), "right": widths.get(side_walls[1], 0.0)}
-    words = {"front": "前牆", "back": "後牆", "left": "左側牆", "right": "右側牆"}
-    caps: dict[str, object] = {}
+             "side": max(widths.get(side_walls[0], 0.0), widths.get(side_walls[1], 0.0))}
+    words = {"front": "前牆", "back": "後牆", "side": "左右側牆"}
+    fixed = _fixed_plan(scheme)
+    caps: dict[str, float] = {}
 
-    def shrink(cells: list[tuple[tuple[str, ...], str, int]], available: float, wall: str) -> None:
-        values: list[tuple[tuple[str, ...], str, float, float, bool, int]] = []
-        for names, key, copies in cells:
-            raw: object = 0.0
-            for name in names:
-                group = plan_range.get(name)
-                if isinstance(group, dict) and key in group:
-                    raw = group[key]
-                    break
-            low, high, ranged = _plan_ends(raw)
-            values.append((names, key, low, high, ranged, copies))
-        for names, key, _low, high, ranged, _copies in values:
-            if ranged:
-                for name in names:
-                    group = plan_range.get(name)
-                    if isinstance(group, dict) and isinstance(group.get(key), dict):
-                        group_caps = caps.setdefault(name, {})
-                        assert isinstance(group_caps, dict)
-                        group_caps[key] = high
-        total = sum(copies * high for _names, _key, _low, high, _ranged, copies in values)
+    def shrink(cells: list[tuple[str, int]], available: float, wall: str) -> None:
+        values: list[tuple[str, float, float, bool, int]] = []
+        for key, copies in cells:
+            low, high, ranged = _plan_ends(plan_range.get(key), fixed[key])
+            values.append((key, low, high, ranged, copies))
+        total = sum(copies * high for _key, _low, high, _ranged, copies in values)
         if total <= available:
             return
-        ranged_total = sum(copies * high for _names, _key, _low, high, ranged, copies in values if ranged)
+        ranged_total = sum(copies * high for _key, _low, high, ranged, copies in values if ranged)
         fixed_total = total - ranged_total
+        if fixed_total > available:
+            raise RoomSearchRefused(f"門窗太寬，{words[wall]}切不了這麼多角：固定切角已占 {fixed_total:g} 公尺，"
+                                    f"只剩 {available:g} 公尺")
         if ranged_total <= 0:
             raise RoomSearchRefused(f"門窗太寬，{words[wall]}切不了這麼多角：最多 "
-                                    f"{max(0.0, available / sum(item[5] for item in values)):g} 公尺")
-        ratio = max(0.0, available - fixed_total) / ranged_total
-        for names, key, _low, high, ranged, copies in values:
+                                    f"{max(0.0, available / sum(item[4] for item in values)):g} 公尺")
+        ratio = (available - fixed_total) / ranged_total
+        for key, low, high, ranged, _copies in values:
             if not ranged:
                 continue
-            for name in names:
-                group = plan_range.get(name)
-                if not isinstance(group, dict) or not isinstance(group.get(key), dict):
-                    continue
-                span = group[key]
-                assert isinstance(span, dict)
-                low = float(span["low"])
-                capped = max(0.0, float(span["high"]) * ratio)
-                if capped < low:
-                    raise RoomSearchRefused(f"門窗太寬，{words[wall]}切不了這麼多角：最多 {capped:g} 公尺")
-                group_caps = caps.setdefault(name, {})
-                assert isinstance(group_caps, dict)
-                group_caps[key] = capped
+            capped = high * ratio
+            if capped < low:
+                raise RoomSearchRefused(f"門窗太寬，{words[wall]}切不了這麼多角：最多 {capped:g} 公尺")
+            span = plan_range[key]
+            assert isinstance(span, dict)
+            span["high"] = capped
+            caps[key] = capped
 
-    side = "left" if needs["left"] >= needs["right"] else "right"
-    shrink([(("front_left", "front_right"), "along_side_m", 1),
-            (("back_left", "back_right"), "along_side_m", 1)], depth_low - needs[side], side)
+    shrink([("front_corner_side_m", 1), ("back_corner_side_m", 1)], depth_low - needs["side"], "side")
     for end in ("front", "back"):
-        shrink([((f"{end}_left", f"{end}_right"), "along_end_m", 2),
-                (("left", "right"), f"{end}_inset_m", 2)], width_low - needs[end], end)
+        shrink([(f"{end}_corner_end_m", 2), (f"side_{end}_inset_m", 2)], width_low - needs[end], end)
     return caps
 
 
-def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) -> dict[str, object]:
-    """01 的房型範圍 → 第一階段搜尋設定（還沒驗；開跑時照開始擺位搜尋頁同一支驗）。"""
+def room_search_request(scheme: Scheme, body: object, *, today: datetime.date,
+                        library: Sequence[LibraryEntry] | None = None,
+                        settings: DesignSettings | None = None) -> tuple[dict[str, object], dict[str, float]]:
+    """組第一階段設定與真正縮過的六格上限；上限寫進設定，額外回應資料不混進搜尋設定。"""
     room_range = _room_range(body)
     assert isinstance(body, dict)
     room = scheme.scene.room_m
     largest = {edge: _high(room_range.get(edge), getattr(room, edge)) for edge in EDGES}
-    front = front_wall_guess(scheme)
+    front = _front_wall(scheme)
     depth = DEPTH_AXIS[front]
     width = "Ly" if depth == "Lx" else "Lx"
     budget = _budget(body)
@@ -281,14 +285,21 @@ def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) 
             "area_control_min_difference": advanced_number("room_search.area_difference"),
         },
     }
+    caps: dict[str, float] = {}
     plan_range = room_range.get("plan")
     if isinstance(plan_range, dict):
         low: dict[str, float] = {}
         for edge in EDGES:
             span = room_range.get(edge)
             low[edge] = float(span["low"]) if isinstance(span, dict) else float(getattr(room, edge))
-        response["plan_caps"] = _plan_caps(scheme, plan_range, low[depth], low[width])
-    return response
+        caps = _plan_caps(scheme, plan_range, low[depth], low[width], library, settings)
+    return response, caps
+
+
+def room_search_settings(scheme: Scheme, body: object, *, today: datetime.date) -> dict[str, object]:
+    """01 的房型範圍 → 第一階段搜尋設定（還沒驗；開跑時照開始擺位搜尋頁同一支驗）。"""
+    settings, _caps = room_search_request(scheme, body, today=today)
+    return settings
 
 
 def _opening_ids(library: Sequence[LibraryEntry]) -> Callable[[SurfaceMaterial, ZoneDesign | None], bool]:
