@@ -39,7 +39,7 @@ from aosr.config.paths import config_path
 from tests.engine._gradient_probe_env import endpoint_probe_env
 from tests.engine._scheme_cache import bitwise_equal
 from aosr.config.material_gradient import load_material_gradient_settings
-from aosr.geometry.shoebox import Wall
+from aosr.geometry.shoebox import Room, Wall
 from aosr.gradient import endpoint
 from aosr.gradient import material_gradient as gradient_search
 from aosr.gradient import material_gradient_ledger as ledger
@@ -111,10 +111,11 @@ def _surrogate(directory: Path, request: pytest.FixtureRequest) -> None:
     save_validation_receipt(directory / "good" / "rom.npz", _good_report(request, chain), rulers=rulers, seconds=1.0)
 
 
-def _inputs(directory: Path) -> None:
-    """命令列考卷那一份方案與縮小步數的設定；另一份方案只把場景的低頻軸拿掉。"""
+def _inputs(directory: Path, room: Room = ENDPOINT_ROOM) -> None:
+    """命令列考卷那一份方案與縮小步數的設定；另一份方案只把場景的低頻軸拿掉。``room`` 預設終點房，
+    只有 slow_material_gradient_allowed_cli 換成它自己的情境房。"""
     scheme = _schemes()["scheme.json"]
-    scheme = scheme.model_copy(update={"scene": scheme.scene.model_copy(update={"room_m": ENDPOINT_ROOM})})
+    scheme = scheme.model_copy(update={"scene": scheme.scene.model_copy(update={"room_m": room})})
     (directory / "scheme.json").write_text(scheme.model_dump_json(), encoding="utf-8")
     no_axis = scheme.model_copy(update={"scene": scheme.scene.model_copy(update={"low_frequency_axis": None})})
     (directory / "scheme-no-axis.json").write_text(no_axis.model_dump_json(), encoding="utf-8")
