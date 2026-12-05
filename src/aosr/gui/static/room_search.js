@@ -404,7 +404,9 @@ async function followPlan() {
   if (!drawn) return;
   // 家具與牆上分區不帶：搜房型本來就不放家具，分區是照表單那間的牆量的，換了尺寸可能掉到牆外、整張圖要不到。
   // 拿掉分區之後牆要有一個值才驗得過：只為了排圖，圖上不畫牆的材料，這一份也不存、不算（數字是範本牆的阻抗）。
-  const scene = drawn.scene.surface_zones_by_wall ? {...drawn.scene, surface_zones_by_wall: null,
+  // 分區那一格要整個拿掉、不能送 null：伺服器只看那一格在不在，在就當兩種牆面都給了、回 422（老闆 12-05 平面不跟著換）。
+  const {surface_zones_by_wall: zones, ...walls} = drawn.scene;
+  const scene = zones ? {...walls,
     impedance_pa_s_per_m_by_wall: Object.fromEntries(["x0", "xL", "y0", "yL", "floor", "ceiling"].map((wall) => [wall, 1646.4]))}
     : drawn.scene;
   const asked = {...drawn, furniture: null, scene};

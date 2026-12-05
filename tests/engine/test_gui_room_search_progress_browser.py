@@ -142,3 +142,34 @@ def test_coming_back_after_using_a_room_shows_that_room_not_the_first(browser: B
         assert _pressed(page.locator("#room-search-list button")) == ["false", "true"]
         expect(page.locator("#to-step-02")).to_have_text("用第 2 間，下一步")
         assert watched.page_errors == []
+
+
+def _zoned(document: Record) -> Record:
+    """六面改成分區寫法、前牆（x0）切左右兩半（材料都是固定阻抗）：老闆的方案存的就是分區，舊考卷的方案是六個固定阻抗。"""
+    scene = cast(Record, document["scene"])
+    impedance = cast(dict[str, float], scene.pop("impedance_pa_s_per_m_by_wall"))
+    zones: dict[str, list[Record]] = {wall: [{"area": "whole_wall", "material": {"kind": "constant_impedance", "impedance_pa_s_m": value}}]
+                                      for wall, value in impedance.items()}
+    wall: Record = {"kind": "constant_impedance", "impedance_pa_s_m": impedance["x0"]}
+    zones["x0"] = [{"area": "rectangle", "id": "a", "u_m": [0.0, 3.0], "v_m": [0.0, 3.2], "material": wall},
+                   {"area": "rectangle", "id": "b", "u_m": [3.0, 6.0], "v_m": [0.0, 3.2], "material": wall}]
+    scene["surface_zones_by_wall"] = zones
+    return document
+
+
+def test_clicked_room_redraws_the_plan_when_the_walls_are_zoned(browser: Browser, tmp_path: Path) -> None:
+    """牆是分區寫法的方案：點前 5 間，平面也要照那一間重排（老闆 12-05「頻率響應有動，但上面圖片就沒動」：
+    頁面把分區那一格送成 null，伺服器當成兩種牆面都給了、回 422，平面一直停在表單那一間）。"""
+    data = tmp_path / "data"
+    _write(data, _zoned(_room(ROOM)))
+    replies: dict[str, object] = {"/api/search-jobs": {"jobs": [_job("j1")]},
+                                  "/api/search-jobs/j1/rooms": _finished(_row(9, 7.4, curves=2), _row(4, 6.6, curves=2))}
+    with _serve(data) as base, _open(browser, "about:blank", viewport_width=1440) as watched:
+        page = watched.page
+        _answer(page, base, replies, {})
+        page.goto(base)
+        _opened(page, ROOM)
+        page.wait_for_function("window.searchShownPlan?.()?.room?.Lx === 7.4")
+        page.locator("#room-search-list button").nth(1).click()
+        page.wait_for_function("window.searchShownPlan?.()?.room?.Lx === 6.6")
+        assert watched.page_errors == []
