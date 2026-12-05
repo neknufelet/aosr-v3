@@ -2,16 +2,13 @@
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.furniture import FurnitureKind, contact_margin_m
 from aosr.geometry.shoebox import Point, Room, Wall, distance
-from aosr.physics.report_plan import PlanCornerMaterial
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.physics.zone_fill import is_fill_id
 from aosr.reporting.furniture_layout import furniture_boxes
 from aosr.reporting.scheme import ListenerPlacement, Scheme, project_facing
+from aosr.reporting.stage_one_walls import measured_fill_with_openings
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, check_clear_of_shell, check_inside_plan
 from aosr.search import constraints, furniture_prefilter, layout
 from aosr.search.layout import LayoutParams, derived_listening_distance
 from aosr.search.layout_settings import Cabinet, LayoutSettings
-from pydantic import ValidationError
 
 
 def front_wall_of(project: Scheme) -> str:
@@ -225,19 +222,9 @@ def check_room_plan(project: Scheme, settings: LayoutSettings, *, stage_one: boo
         problems.append(SchemeProblem("scene.plan", "房型搜尋目前只做左右對稱，專案平面左右不對稱"))
     if searched:
         side_walls = ("y0", "yL") if Wall.from_name(settings.front_wall).axis() == 0 else ("x0", "xL")
-        for wall in side_walls:
-            zones = (project.scene.surface_zones_by_wall or {}).get(wall, ())
-            openings = [zone for zone in zones if isinstance(zone, RectangleZone) and not is_fill_id(zone.id)]
-            fills = [zone for zone in zones if isinstance(zone, RectangleZone) and is_fill_id(zone.id)]
-            if not openings or not fills:
-                continue
-            try:
-                # 補滿材料已經過方案驗證，PlanCornerMaterial 唯一會拒的是實測表（含貼在實測原牆上的構造）。
-                PlanCornerMaterial(material=fills[0].material, scattering=fills[0].scattering)
-            except (ValidationError, ValueError):
-                problems.append(SchemeProblem("scene.surface_zones_by_wall",
-                    "側牆的初始材質是實測表，又有門窗，切出來的斜牆接不上：先換一種初始材質，或拿掉門窗"))
-                break
+        if measured_fill_with_openings(project, side_walls):
+            problems.append(SchemeProblem("scene.surface_zones_by_wall",
+                "側牆的初始材質是實測表，又有門窗，切出來的斜牆接不上：先換一種初始材質，或拿掉門窗"))
     if problems:
         raise SchemeValidationError(tuple(problems))
     if plan is not None:

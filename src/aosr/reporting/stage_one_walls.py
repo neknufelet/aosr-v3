@@ -229,6 +229,23 @@ def _cut_by_plan(project: Scheme) -> dict[tuple[str, str], tuple[float, float]]:
 _CUT_TOLERANCE = 1e-9
 
 
+def measured_fill_with_openings(project: Scheme, side_walls: Sequence[str]) -> bool:
+    """搜切角前的擋（seat_lock.check_room_plan 用）：側牆有門窗、補滿區（初始材質）是實測表或貼在實測原牆上的構造，
+    切出來的斜牆接不上。搜尋層不直接碰物理模組，判斷住在這裡。"""
+    for wall in side_walls:
+        zones = (project.scene.surface_zones_by_wall or {}).get(wall, ())
+        openings = [zone for zone in zones if isinstance(zone, RectangleZone) and not is_fill_id(zone.id)]
+        fills = [zone for zone in zones if isinstance(zone, RectangleZone) and is_fill_id(zone.id)]
+        if not openings or not fills:
+            continue
+        try:
+            # 補滿材料已經過方案驗證，PlanCornerMaterial 唯一會拒的是實測表（含貼在實測原牆上的構造）。
+            PlanCornerMaterial(material=fills[0].material, scattering=fills[0].scattering)
+        except (ValidationError, ValueError):
+            return True
+    return False
+
+
 def _corner_materials(project: Scheme, zones: Mapping[str, Sequence[object]]) -> dict[str, PlanCornerMaterial]:
     """切到的角：那一側側牆有分區（門窗）就寫側牆補滿區的初始材質；沒分區的側牆不寫（引擎照側牆那一格）。
 
