@@ -2,7 +2,7 @@
 // 01 頁底「確認，開始搜房型」與「搜房型結果」（#1342 設計稿 v50 起）。
 // 有一邊是範圍：存好方案、整間房搜（gui/room_search.py 照進階參數清單補設定），最多幾題那一格旁邊寫約多久；
 // 搜尋中每算完一批，3D、平面、側面都換成目前第一名那一間（圖上方一行寫明畫的是哪一間、多大）；搜完列細算的前幾間，
-// 點一間三張圖與主位頻響、周圍六點減主位一起換；搜的時候房間圖下面也有這兩張，畫目前第一名那一題，第一名換了才重問；頁底一條進度條：已算幾題、跑了多久、約剩多久（照這一場實際的速度估），細算時寫第幾間；
+// 點一間三張圖與主位頻響、兩支一起的座位範圍一起換；搜的時候房間圖下面也有這兩張，畫目前第一名那一題，第一名換了才重問；頁底一條進度條：已算幾題、跑了多久、約剩多久（照這一場實際的速度估），細算時寫第幾間；
 // 「用第 N 間，下一步」把那一間的長寬高、喇叭、座位填回表單、存好再去 02。
 // 三邊都固定：同一顆鈕換成「確認，算這間房」，就是 03 頁底「照現在牆上貼的算一次」那一顆。
 (() => {
@@ -84,28 +84,20 @@ function renderGo() {
 
 // ---- 搜房型結果 ----
 
-// 周圍六點的顏色與名字（圖表線，不用橘色：橘色只給大步驟鈕）。
-const SEATS = [["front", "前", "--c1"], ["back", "後", "--c3"], ["left", "左", "--c4"], ["right", "右", "--c5"],
-  ["up", "上", "--c6"], ["down", "下", "--c7"]];
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
-// 一張 20–200 Hz 的線圖：lines＝[{points, stroke, dash, width}]；centred＝上下對稱、0 那一條加深（周圍減主位那一張）。
-function plot(box, lines, label, centred, legend) {
+// 一張 20–200 Hz 的線圖：lines＝[{points, stroke, dash, width}]；band＝{upper, lower} 畫成一條淡帶（04 低頻那一種座位範圍）。
+// legend＝[[名字, 顏色, 虛線?]]，顏色給 null 就是淡帶那一格。
+function plot(box, lines, label, legend, band = null) {
   box.replaceChildren();
   const W = 480, H = 190, L = 34, R = 14, T = 10, B = 24;
   const lo = Math.log10(20), hi = Math.log10(200);
   const x = (f) => L + (Math.log10(f) - lo) / (hi - lo) * (W - L - R);
   const kept = lines.map((line) => ({...line, points: line.points.filter(([f, db]) => f >= 20 && f <= 200 && Number.isFinite(db))}));
-  const values = kept.flatMap((line) => line.points.map((p) => p[1]));
+  const edges = band ? [band.upper, band.lower].map((edge) => edge.filter(([f, db]) => f >= 20 && f <= 200 && Number.isFinite(db))) : [];
+  const values = [...kept, ...edges.map((points) => ({points}))].flatMap((line) => line.points.map((p) => p[1]));
   if (!values.length) return;
-  let top, bottom;
-  if (centred) {
-    top = Math.max(10, Math.ceil(Math.max(...values.map(Math.abs)) / 5) * 5);
-    bottom = -top;
-  } else {
-    top = Math.ceil(Math.max(...values) / 5) * 5;
-    bottom = Math.floor(Math.min(...values) / 5) * 5;
-  }
+  const top = Math.ceil(Math.max(...values) / 5) * 5, bottom = Math.floor(Math.min(...values) / 5) * 5;
   const span = Math.max(5, top - bottom);
   const y = (db) => T + (top - db) / span * (H - T - B);
   const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
@@ -118,14 +110,20 @@ function plot(box, lines, label, centred, legend) {
     if (text !== undefined) node.textContent = text;
     svg.append(node);
   };
-  const grid = css("--line", "#4d5056"), faint = css("--faint", "#a3a7ae"), strong = css("--line-strong", "#6b6f76");
+  const grid = css("--line", "#4d5056"), faint = css("--faint", "#a3a7ae"), soft = css("--soft", "#c4c7cb");
   for (const f of [20, 50, 100, 200]) {
     add("line", {x1: x(f), x2: x(f), y1: T, y2: H - B, stroke: grid});
     add("text", {x: x(f), y: H - 8, "font-size": 11, fill: faint, "text-anchor": "middle"}, `${f}`);
   }
   for (let db = bottom; db <= top; db += span > 20 ? 10 : 5) {
-    add("line", {x1: L, x2: W - R, y1: y(db), y2: y(db), stroke: centred && db === 0 ? strong : grid});
-    add("text", {x: L - 6, y: y(db) + 4, "font-size": 11, fill: faint, "text-anchor": "end"}, centred && db > 0 ? `+${db}` : `${db}`);
+    add("line", {x1: L, x2: W - R, y1: y(db), y2: y(db), stroke: grid});
+    add("text", {x: L - 6, y: y(db) + 4, "font-size": 11, fill: faint, "text-anchor": "end"}, `${db}`);
+  }
+  if (edges.length === 2 && edges[0].length > 1) {
+    // 淡帶：上緣由低到高、下緣倒回來接成一塊；上下緣各一條細淡線（同 04 低頻：rgba(196,199,203,.18) 底、0.6 線）。
+    const xy = ([f, db]) => `${x(f).toFixed(1)},${y(db).toFixed(1)}`;
+    add("polygon", {points: [...edges[0].map(xy), ...[...edges[1]].reverse().map(xy)].join(" "), fill: BAND_FILL, stroke: "none", class: "band"});
+    for (const edge of edges) add("polyline", {points: edge.map(xy).join(" "), fill: "none", stroke: soft, "stroke-width": 0.6});
   }
   for (const line of kept) {
     add("polyline", {points: line.points.map(([f, db]) => `${x(f).toFixed(1)},${y(db).toFixed(1)}`).join(" "), fill: "none",
@@ -135,7 +133,8 @@ function plot(box, lines, label, centred, legend) {
   key.className = "chart-legend";
   for (const [name, stroke, dash] of legend) {
     const item = document.createElement("span"), mark = document.createElement("i");
-    mark.style.borderTopColor = stroke;
+    if (stroke) mark.style.borderTopColor = stroke;
+    else mark.className = "band";
     if (dash) mark.style.borderTopStyle = "dashed";
     item.append(mark, name);
     key.append(item);
@@ -147,14 +146,21 @@ function plot(box, lines, label, centred, legend) {
 function mainChart(box, curves) {
   const ink = css("--ink", "#e4e5e7"), faint = css("--faint", "#a3a7ae");
   const lines = (curves || []).map((curve, index) => ({points: curve.points, stroke: index ? faint : ink, dash: index ? "5 4" : "none", width: 1.6}));
-  plot(box, lines, "主位頻響 20 到 200 Hz", false, [["左聲道", ink, false], ["右聲道", faint, true]]);
+  plot(box, lines, "主位頻響 20 到 200 Hz", [["左聲道", ink, false], ["右聲道", faint, true]]);
 }
 
-// 周圍六點減主位：兩支喇叭一起放（伺服器照能量相加），一個方向一條線。
-function seatChart(box, seats) {
-  const colour = Object.fromEntries(SEATS.map(([key, , name]) => [key, css(name, "#cdd5e0")]));
-  const lines = (seats || []).map((seat) => ({points: seat.points, stroke: colour[seat.direction] || css("--c8", "#cdd5e0")}));
-  plot(box, lines, "周圍 6 點減主位，兩支一起，20 到 200 Hz", true, SEATS.map(([key, word]) => [word, colour[key], false]));
+// 兩支一起：主位一條白線，主位與周圍 6 點每個頻點的最高、最低圍成一條淡帶（04 低頻那一種；老闆 12-05：六條全畫沒意思）。
+const BAND_FILL = "rgba(196,199,203,.18)";
+function spreadChart(box, together) {
+  box.replaceChildren();
+  if (!together?.main?.length) return;
+  const levels = new Map(together.main.map(([f, db]) => [f, [db]]));
+  for (const seat of together.seats || []) for (const [f, db] of seat.points) levels.get(f)?.push(db);
+  const rows = [...levels].sort((a, b) => a[0] - b[0]);
+  const band = {upper: rows.map(([f, all]) => [f, Math.max(...all)]), lower: rows.map(([f, all]) => [f, Math.min(...all)])};
+  const ink = css("--ink", "#e4e5e7");
+  plot(box, [{points: together.main, stroke: ink, width: 1.6}], "兩支一起：主位與周圍 6 點的範圍，20 到 200 Hz",
+    [["主位", ink, false], ["周圍 6 點範圍", null, false]], band);
 }
 
 function chart(row) {
@@ -162,7 +168,7 @@ function chart(row) {
   byId("room-search-seats").replaceChildren();
   if (!row.curves) return;
   mainChart(byId("room-search-chart"), row.curves);
-  seatChart(byId("room-search-seats"), row.seats);
+  spreadChart(byId("room-search-seats"), row.together);
 }
 
 async function choose(index) {
@@ -193,7 +199,7 @@ async function choose(index) {
         const data = await reply.json();
         if (!reply.ok) throw new Error(data.error || `狀態 ${reply.status}`);
         row.curves = data.curves;
-        row.seats = data.seats;
+        row.together = data.together;
       } catch (error) {
         if (still()) byId("room-search-note").textContent = `第 ${index + 1} 間的頻響讀不到：${error.message}`;
       }
@@ -253,7 +259,7 @@ function renderLive() {
     head.append(gain);
   }
   mainChart(byId("room-search-live-chart"), data.curves);
-  seatChart(byId("room-search-live-seats"), data.seats);
+  spreadChart(byId("room-search-live-seats"), data.together);
 }
 
 // 第一名換了才問一次；問的時候換了一場或又換了第一名，晚到的那一份不畫（同第 21、23 條）。
@@ -271,7 +277,7 @@ async function followBest() {
     if (job?.job_id === asked && rooms?.best_trial === trial) live = {job: asked, trial, data};
   } catch {
     // 讀不到就收起來（房間圖照樣換），舊那一題也不留：不然每一輪重問時舊的又冒出來、房間圖一縮一放。下一輪再問一次。
-    if (job?.job_id === asked) live = null;
+    if (job?.job_id === asked && rooms?.best_trial === trial) live = null;
   } finally {
     if (liveAsked === key) liveAsked = null;
   }
@@ -340,8 +346,8 @@ function show(next, label = "") {
     if (shown) {
       const size = document.createElement("b");
       size.textContent = `${["Lx", "Ly", "Lz"].map((key) => metres(shown.room_m[key])).join(" × ")} m`;
-      // 搜的時候三張圖都換（平面、側面要伺服器排好那一間才換）；搜完點選的那一間只換 3D。
-      const which = running() ? (bestPlan && planFor === JSON.stringify(shown) ? "圖上" : "3D 圖") : "3D 圖";
+      // 三張圖都換（平面、側面要伺服器排好那一間才換）：搜的時候是目前第一名，搜完是點選的那一間（老闆 12-05：切換前 5 間要看得出差別）。
+      const which = bestPlan && planFor === JSON.stringify(shown) ? "圖上" : "3D 圖";
       caption.append(`${running() ? "搜尋中，" : ""}${which}是${shownLabel}：`, size);
     }
   }
@@ -373,11 +379,12 @@ async function followPlan() {
   if (plan) { window.drawShownPlan?.(); show(shown, shownLabel); }  // 圖上方那一行改寫成三張圖都換了
 }
 
-// 平面、側面只在搜的時候換成目前第一名（伺服器也排好了才給）：搜完了照表單那一份畫，家具照樣在平面圖上拖、檢查的紅點照樣看得到
-// （搜完點選第幾間只換 3D，跟以前一樣）。03、04 用的是方案自己的房間，不換。
-const following = () => Boolean(shown) && running() && document.body.dataset.step === "01";
+// 平面、側面在 01 跟著圖上那一間換（伺服器排好了才給）：搜的時候是目前第一名，搜完是清單點選的那一間（老闆 12-05：
+// 切換前 5 間平面、側面不動就看不出差別）。沒有選任何一間（表單那一份）照舊：家具照樣在平面圖上拖、檢查的紅點照樣看得到。
+// 03、04 用的是方案自己的房間，不換。
+const following = () => Boolean(shown) && document.body.dataset.step === "01";
 window.searchShownPlan = () => (following() ? bestPlan : null);
-// 頂列右邊那一行（room_facts.js 問這裡）：同上，搜的時候、在 01 才寫目前第一名。
+// 頂列右邊那一行（room_facts.js 問這裡）：同上，在 01 寫圖上那一間（目前第一名或點選的第 N 間）。
 window.roomSearchShown = () => (following() ? {room_m: shown.room_m, label: shownLabel} : null);
 
 // 3D 要畫的那一份（room3d.js 問這裡）：選了一間或搜尋中的第一名就換成那一間，座位點跟著那一間走；不然照表單。

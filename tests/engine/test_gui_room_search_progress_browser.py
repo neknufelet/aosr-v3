@@ -50,14 +50,19 @@ def test_searching_shows_a_bar_time_left_and_draws_the_current_best_room(browser
             "refine": {"done": 2, "total": 7}}
         page.clock.run_for(5100)
         expect(line).to_have_text("細算 2／7 間 · 跑了 7 小時 5 分")
-        # 搜完：平面、側面與頂列換回表單那一間（家具照樣在平面圖上拖），點選的那一間只換 3D，圖上方照實寫。
+        # 搜完：清單點哪一間，3D、平面、側面與頂列都換成那一間（老闆 12-05：切換前 5 間平面、側面不動就看不出差別）。
         replies["/api/search-jobs"] = {"jobs": [_job("j1")]}
-        replies["/api/search-jobs/j1/rooms"] = {"rooms": [_row(9, 7.4, curves=2)], "asked": 150, "budget": 150,
-                                                "finished": 150, "remaining_s": 0, "elapsed_s": 0, "refine": None}
+        replies["/api/search-jobs/j1/rooms"] = {"rooms": [_row(9, 7.4, curves=2), _row(4, 6.6, curves=2)], "asked": 150,
+                                                "budget": 150, "finished": 150, "remaining_s": 0, "elapsed_s": 0, "refine": None}
         page.clock.run_for(5100)
-        expect(page.locator("#room-search-shown")).to_have_text("3D 圖是搜出來的第 1 間：7.4 × 6 × 3.2 m")
-        expect(page.locator("#top-room-size")).to_have_text("7 × 6 × 3.2 m")
-        assert page.evaluate("window.searchShownPlan()") is None
+        expect(page.locator("#room-search-shown")).to_have_text("圖上是搜出來的第 1 間：7.4 × 6 × 3.2 m")
+        expect(page.locator("#top-room-size")).to_have_text("搜出來的第 1 間 7.4 × 6 × 3.2 m")
+        page.wait_for_function("window.searchShownPlan?.()?.room?.Lx === 7.4")
+        page.locator("#room-search-list button").nth(1).click()
+        expect(page.locator("#room-search-shown")).to_have_text("圖上是搜出來的第 2 間：6.6 × 6 × 3.2 m")
+        expect(page.locator("#top-room-size")).to_have_text("搜出來的第 2 間 6.6 × 6 × 3.2 m")
+        page.wait_for_function("window.searchShownPlan?.()?.room?.Lx === 6.6")
+        assert page.evaluate("JSON.parse(document.getElementById('plan-xy').dataset.map).scale") > 0
         assert watched.page_errors == []
 
 

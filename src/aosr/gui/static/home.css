@@ -639,6 +639,7 @@ body:not([data-step="01"]) #room-search-result{display:none}
 .room-search-charts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
 .chart-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:2px 0 0;font-size:12px;color:var(--faint)}
 .chart-legend i{display:inline-block;width:16px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
+.chart-legend i.band{height:9px;border-top:0;background:rgba(196,199,203,.3)}   /* 同 04 低頻圖例的淡帶那一格 */
 body[data-step="01"] .room-plan:has(#room-search-live:not([hidden])) #room-3d,
 body[data-step="01"] .room-plan:has(#room-search-live:not([hidden])) #plan-drawings svg{max-height:max(240px,calc(100vh - 36rem))}
 #room-search-note{margin:6px 0 0;font-size:13px;color:var(--soft)}

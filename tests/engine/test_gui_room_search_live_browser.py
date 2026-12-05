@@ -1,4 +1,4 @@
-"""01 搜房型中，房間圖下面畫目前第一名的主位頻響與周圍 6 點減主位（老闆 12-05：搜的時候就要看得到曲線，右邊那張兩支一起）。
+"""01 搜房型中，房間圖下面畫目前第一名的主位頻響與周圍 6 點減主位（老闆 12-05：搜的時候就要看得到曲線，右邊那張兩支一起；六條全畫沒意思，改成主位一條線＋周圍各點一條淡帶，同 04 低頻）。
 
 搜尋端點換成假的回覆（只考頁面這一段），方案是考卷自編的長 7、寬 6、高 3.2 公尺房間（``_room``）；曲線的數字也是考卷編的。"""
 from __future__ import annotations
@@ -16,9 +16,17 @@ from tests.engine.test_gui_search_results_late_browser import _answer, _until
 DIRECTIONS = ("front", "back", "left", "right", "up", "down")
 
 
-def _seats(shift: float = 0.0) -> list[Record]:
-    return [{"direction": direction, "points": [[20.0, index + shift], [100.0, -index], [200.0, 1.0]]}
-            for index, direction in enumerate(DIRECTIONS)]
+def _together() -> Record:
+    """主位 80 dB 平的；周圍 6 點在 20 Hz 分別高低 0～5 dB，100 Hz 全一樣，200 Hz 低 1 dB。"""
+    return {"main": [[20.0, 80.0], [100.0, 80.0], [200.0, 80.0]],
+            "seats": [{"direction": direction, "points": [[20.0, 80.0 + (index - 2.5) * 2], [100.0, 80.0], [200.0, 79.0]]}
+                      for index, direction in enumerate(DIRECTIONS)]}
+
+
+def _band(page: Page, box: str) -> list[tuple[float, float]]:
+    """淡帶那一塊的頂點（畫面座標）。"""
+    text = page.locator(f"#{box} polygon.band").get_attribute("points") or ""
+    return [(float(a), float(b)) for a, b in (pair.split(",") for pair in text.split())]
 
 
 def _searching(best_trial: int, length: float = 7.4) -> Record:
@@ -27,24 +35,36 @@ def _searching(best_trial: int, length: float = 7.4) -> Record:
 
 
 def _best(trial: int, gain: float | None) -> Record:
-    return {"trial": trial, "curves": _curves(2), "seats": _seats(), "principal_db": 3.24, "robustness_db": 2.06, "gain": gain}
+    return {"trial": trial, "curves": _curves(2), "together": _together(), "principal_db": 3.24, "robustness_db": 2.06, "gain": gain}
 
 
 def _lines(page: Page, box: str) -> int:
     return page.locator(f"#{box} polyline").count()
 
 
+def _check_band(page: Page) -> None:
+    """兩支一起那張：主位一條線＋主位與周圍 6 點的範圍一條淡帶（上下緣各一條細線），不畫六條。"""
+    assert _lines(page, "room-search-live-seats") == 3
+    band = _band(page, "room-search-live-seats")
+    assert len(band) == 6  # 三個頻點的上緣＋倒回來的下緣
+    upper, lower = band[:3], band[3:][::-1]
+    assert upper[0][1] < lower[0][1]  # 20 Hz：上下差 10 dB，帶子有寬度
+    assert upper[1][1] == lower[1][1]  # 100 Hz：七點一樣高，帶子收成一點
+    assert lower[2][1] > upper[2][1]  # 200 Hz：上緣是主位 80、下緣是周圍 79
+    expect(page.locator("#room-search-live-seats .chart-legend")).to_have_text("主位周圍 6 點範圍")
+
+
 def _finish(page: Page, replies: dict[str, object]) -> None:
     """搜完：這一塊收起來，換回前幾間的清單；點的那一間兩張圖都畫。"""
     live = page.locator("#room-search-live")
     replies["/api/search-jobs"] = {"jobs": [_job("j1")]}
-    replies["/api/search-jobs/j1/rooms"] = {"rooms": [_row(12, 7.2, curves=2) | {"seats": _seats()}], "asked": 150,
+    replies["/api/search-jobs/j1/rooms"] = {"rooms": [_row(12, 7.2, curves=2) | {"together": _together()}], "asked": 150,
                                             "budget": 150, "finished": 150, "remaining_s": 0, "elapsed_s": 0, "refine": None}
     page.clock.run_for(5100)
     expect(live).to_be_hidden()
     expect(page.locator("#room-search-result")).to_be_visible()
     expect(page.locator("#room-search-chart polyline")).to_have_count(2)
-    expect(page.locator("#room-search-seats polyline")).to_have_count(6)
+    expect(page.locator("#room-search-seats polygon.band")).to_have_count(1)
 
 
 def test_searching_draws_the_current_best_curves_under_the_room_and_follows_a_new_best(browser: Browser, tmp_path: Path) -> None:
@@ -66,8 +86,7 @@ def test_searching_draws_the_current_best_curves_under_the_room_and_follows_a_ne
         expect(head).to_contain_text("第 10 題 · 主位起伏 3.2 dB · 跟周圍差 2.1 dB")
         expect(head.locator(".gain")).to_have_text("比上一個第一名好 8%")
         assert _lines(page, "room-search-live-chart") == 2  # 左右聲道各一條
-        assert _lines(page, "room-search-live-seats") == 6  # 前後左右上下，兩支一起各一條
-        expect(page.locator("#room-search-live-seats .chart-legend")).to_have_text("前後左右上下")
+        _check_band(page)
         # 3D 縮到騰出位置：房間圖跟兩張曲線同一個畫面看得到。
         room = page.locator("#room-3d").bounding_box()
         chart = live.bounding_box()
@@ -82,7 +101,7 @@ def test_searching_draws_the_current_best_curves_under_the_room_and_follows_a_ne
         late.fulfill(json=_best(12, None))
         expect(head).to_contain_text("第 13 題")
         expect(head.locator(".gain")).to_have_count(0)  # 沒有「上一個第一名」就不寫
-        assert _lines(page, "room-search-live-seats") == 6
+        assert _lines(page, "room-search-live-seats") == 3
 
         # 新的第一名讀不到：不拿上一題的曲線頂著，收起來，房間圖照樣換。
         replies["/api/search-jobs/j1/rooms"] = _searching(14, 7.1)

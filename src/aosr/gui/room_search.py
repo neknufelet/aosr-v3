@@ -360,36 +360,34 @@ def _curves(document: dict[str, object]) -> dict[str, object]:
     curves = _stage_one_frequency(document)["curves"]
     assert isinstance(curves, list)
     try:
-        seats = _seat_differences(TypeAdapter(tuple[StageOneSpeakerCurves, ...]).validate_python(document["curves"]))
+        together = _together(TypeAdapter(tuple[StageOneSpeakerCurves, ...]).validate_python(document["curves"]))
     except RoomSearchRefused:
-        seats = []  # 各支頻率軸對不上：周圍那張不畫，主位那張照畫（不拖累原本就畫得出來的）
+        together = None  # 各支頻率軸對不上：兩支一起那張不畫，主位那張照畫（不拖累原本就畫得出來的）
     return {"curves": [{"role": curve["role"], "points": [point for point in curve["points"]
                                                            if point[1] is not None and math.isfinite(point[1])]}
                        for curve in curves],
-            "seats": seats}
+            "together": together}
 
 
-def _seat_differences(speakers: Sequence[StageOneSpeakerCurves]) -> list[dict[str, object]]:
-    """周圍每一點減主位（dB），兩支喇叭一起放：每一點把各支的能量相加再換 dB，主位也一樣（各支分開算的，沒有相位，只能照能量加）。
-    某一支在那個頻點沒有值、不是有限的正數，那個頻點就不畫（不拿另一支的能量補）。"""
+def _together(speakers: Sequence[StageOneSpeakerCurves]) -> dict[str, object]:
+    """兩支喇叭一起放時主位與周圍每一點的聲級（dB）：每一點把各支的能量相加再換 dB（各支分開算的，沒有相位，只能照能量加）。
+    頁面畫成 04 低頻那一種：主位一條線、主位與周圍各點的上下範圍一條淡帶（老闆 12-05：六條全畫沒意思）。
+    某一支在那個頻點沒有值、不是有限的正數，那一點那個頻點就不給（不拿另一支的能量補）。"""
     frequencies = speakers[0].primary.frequencies_hz
     if any(seat.frequencies_hz != frequencies for speaker in speakers for seat in (speaker.primary, *speaker.surrounding)):
-        raise RoomSearchRefused("各支喇叭的頻率軸不一樣，周圍點的差畫不出來")
+        raise RoomSearchRefused("各支喇叭的頻率軸不一樣，兩支一起的聲級畫不出來")
 
-    def together(columns: Sequence[tuple[float | None, ...]]) -> list[float | None]:
-        levels: list[float | None] = []
-        for energies in zip(*columns, strict=True):
+    def together(columns: Sequence[tuple[float | None, ...]]) -> list[list[float]]:
+        points: list[list[float]] = []
+        for frequency, energies in zip(frequencies, zip(*columns, strict=True), strict=True):
             usable = [value for value in energies if value is not None and math.isfinite(value) and value > 0]
-            levels.append(level_db(math.fsum(usable)) if len(usable) == len(energies) else None)
-        return levels
+            level = level_db(math.fsum(usable)) if len(usable) == len(energies) else None
+            if level is not None:
+                points.append([frequency, level])
+        return points
 
-    main = together([speaker.primary.fem_energy for speaker in speakers])
     by_direction = [{seat.direction_relative_to_primary: seat.fem_energy for seat in speaker.surrounding} for speaker in speakers]
-    rows: list[dict[str, object]] = []
-    for seat in speakers[0].surrounding:
-        direction = seat.direction_relative_to_primary
-        here = together([energies[direction] for energies in by_direction])
-        points = [[frequency, level - base] for frequency, level, base in zip(frequencies, here, main, strict=True)
-                  if level is not None and base is not None]
-        rows.append({"direction": direction, "points": points})
-    return rows
+    return {"main": together([speaker.primary.fem_energy for speaker in speakers]),
+            "seats": [{"direction": seat.direction_relative_to_primary,
+                       "points": together([energies[seat.direction_relative_to_primary] for energies in by_direction])}
+                      for seat in speakers[0].surrounding]}

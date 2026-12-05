@@ -236,17 +236,22 @@ def _flat(points: list[list[float]]) -> list[float]:
     return [value for point in points for value in point]
 
 
-def _expected_seats(raw: dict[str, object]) -> dict[str, list[list[float]]]:
+def _expected_together(raw: dict[str, object]) -> dict[str, list[list[float]]]:
+    """主位（鍵 main）與周圍 6 點各自兩支一起的聲級；某一支沒值的頻點不列。"""
     speakers = raw["curves"]
     assert isinstance(speakers, list)
     frequencies = speakers[0]["primary"]["frequencies_hz"]
-    main = _together_db(raw, None)
-    return {direction: [[f, here - base] for f, here, base in zip(frequencies, _together_db(raw, direction), main, strict=True)
-                        if here is not None and base is not None]
-            for direction in ("front", "back", "left", "right", "up", "down")}
+    return {name: [[f, level] for f, level in zip(frequencies, _together_db(raw, direction), strict=True) if level is not None]
+            for name, direction in [("main", None), *((d, d) for d in ("front", "back", "left", "right", "up", "down"))]}
 
 
-def test_refined_room_curve_also_gives_six_seats_minus_main_with_both_speakers_together(
+def _got_together(shown: dict[str, object]) -> dict[str, list[list[float]]]:
+    together = shown["together"]
+    assert isinstance(together, dict)
+    return {"main": together["main"], **{seat["direction"]: seat["points"] for seat in together["seats"]}}
+
+
+def test_refined_room_curve_also_gives_main_and_six_seats_with_both_speakers_together(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from aosr.gui.room_search import room_curve
     from tests.engine.test_stage_one_shortlist import _finished
@@ -255,15 +260,13 @@ def test_refined_room_curve_also_gives_six_seats_minus_main_with_both_speakers_t
     assert isinstance(rows, list)
     trial = rows[0]["trial"]
     assert isinstance(trial, int)
-    seats = room_curve(store.path, trial)["seats"]
-    assert isinstance(seats, list)
     raw = json.loads(store.refine_result_path(trial).read_bytes())
-    got = {seat["direction"]: seat["points"] for seat in seats}
-    want = _expected_seats(raw)
+    got = _got_together(room_curve(store.path, trial))
+    want = _expected_together(raw)
     assert got.keys() == want.keys()
-    for direction, points in want.items():
-        assert len(got[direction]) == len(points) > 0
-        assert _flat(got[direction]) == pytest.approx(_flat(points), abs=1e-9)
+    for name, points in want.items():
+        assert len(got[name]) == len(points) > 0
+        assert _flat(got[name]) == pytest.approx(_flat(points), abs=1e-9)
 
 
 def test_best_curve_during_search_draws_the_scored_trial_and_how_much_better_than_the_previous_best(
@@ -281,12 +284,12 @@ def test_best_curve_during_search_draws_the_scored_trial_and_how_much_better_tha
         parts = {item["name"]: item["value_db"] for item in raw["score"]["components"]}
         assert shown["trial"] == row.trial_number
         assert (shown["principal_db"], shown["robustness_db"]) == (parts["own_line_ripple_rms_db"], parts["seat_robustness_rms_db"])
-        curves, seats = shown["curves"], shown["seats"]
-        assert isinstance(curves, list) and isinstance(seats, list)
+        curves = shown["curves"]
+        assert isinstance(curves, list)
         assert {curve["role"] for curve in curves} == {"left", "right"}
-        got = {seat["direction"]: seat["points"] for seat in seats}
-        for direction, points in _expected_seats(raw).items():
-            assert _flat(got[direction]) == pytest.approx(_flat(points), abs=1e-9)
+        got = _got_together(shown)
+        for name, points in _expected_together(raw).items():
+            assert _flat(got[name]) == pytest.approx(_flat(points), abs=1e-9)
         earlier = [other.score for other in rows
                    if other.trial_number < row.trial_number and other.outcome == "scored" and other.score is not None]
         if not earlier:
@@ -311,19 +314,21 @@ def _speaker(name: str, main: list[float | None], seat: dict[str, list[float | N
                     "frequencies_hz": list(frequencies), "fem_energy": main}})
 
 
-def test_seat_differences_add_both_speakers_energy_and_drop_points_one_speaker_lacks() -> None:
-    """兩支不一樣大（只用一支、或把 dB 平均的寫法這裡會錯）；某一支沒值、非正的頻點不畫，不拿另一支補。"""
-    from aosr.gui.room_search import _seat_differences
+def test_together_adds_both_speakers_energy_and_drops_points_one_speaker_lacks() -> None:
+    """兩支不一樣大（只用一支、或把 dB 平均的寫法這裡會錯）；某一支沒值、非正的頻點不給，不拿另一支補。"""
+    from aosr.gui.room_search import _together
     left = _speaker("L", [1.0, 2.0, 1.0], {"front": [3.0, None, 4.0]})
     right = _speaker("R", [3.0, 2.0, 1.0], {"front": [1.0, 5.0, -1.0]})
-    rows = {row["direction"]: row["points"] for row in _seat_differences([left, right])}
-    assert rows["front"] == [[20.0, pytest.approx(10 * math.log10(4.0) - 10 * math.log10(4.0))]]
-    assert rows["back"] == [[20.0, pytest.approx(10 * math.log10(2.0) - 10 * math.log10(4.0))],
-                            [30.0, pytest.approx(10 * math.log10(2.0) - 10 * math.log10(4.0))],
-                            [40.0, pytest.approx(10 * math.log10(2.0) - 10 * math.log10(2.0))]]
+    shown = _together([left, right])
+    seats = shown["seats"]
+    assert isinstance(seats, list)
+    rows = {"main": shown["main"], **{row["direction"]: row["points"] for row in seats}}
+    assert _flat(rows["main"]) == pytest.approx([20.0, 10 * math.log10(4.0), 30.0, 10 * math.log10(4.0), 40.0, 10 * math.log10(2.0)])
+    assert _flat(rows["front"]) == pytest.approx([20.0, 10 * math.log10(4.0)])
+    assert _flat(rows["back"]) == pytest.approx([20.0, 10 * math.log10(2.0), 30.0, 10 * math.log10(2.0), 40.0, 10 * math.log10(2.0)])
     other_axis = _speaker("R", [3.0, 2.0, 1.0], {}, frequencies=(20.0, 30.0, 50.0))
     with pytest.raises(RoomSearchRefused, match="頻率軸不一樣"):
-        _seat_differences([left, other_axis])
+        _together([left, other_axis])
 
 
 def test_stage_one_uses_each_faces_own_initial_material(tmp_path: Path) -> None:
