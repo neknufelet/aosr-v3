@@ -33,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ, LowFrequencyAxis
 from aosr.config.paths import config_path
@@ -50,6 +51,7 @@ from aosr.gradient.report import (
     ENDPOINT_HEADING, FULL_MODEL_LINE, LEGACY_ENDPOINT_NOTE, LEGACY_SCORE_NOTE, PROXY_MISMATCH, STALE_ENDPOINT_LINE,
 )
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
+from aosr.physics import fem_reduced_check
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, save_validation_receipt
 from aosr.physics.fem_reduced_store import load_reduced, save_reduced
@@ -551,4 +553,98 @@ def test_design_walls_with_a_silent_seat_stop_before_the_original_walls(tmp_path
         endpoint_run.run_endpoint(tmp_path)
     message = str(caught.value)
     assert "喇叭 R 算不出分數" in message and "L" not in message and "Input should be" not in message, message
+    assert not (tmp_path / "endpoint.json").exists()
+
+
+class _FakeSolver:
+    """完整解的替身：照頻率軸的順序一次交一個頻點的 ``(喇叭, 座位)`` 聲壓（座位取值列是單位矩陣，乘完就是這一格）。"""
+
+    def __init__(self, pressures: NDArray[np.complex128]) -> None:
+        self.pressures, self.solves = pressures, 0
+
+    def solve(self, frequency: float, walls: object) -> NDArray[np.complex128]:
+        self.solves += 1
+        return np.asarray(self.pressures[self.solves - 1], dtype=np.complex128)
+
+
+class _FakeBatch:
+    def __init__(self, pressures: NDArray[np.complex128]) -> None:
+        self.solver = _FakeSolver(pressures)
+
+    def __enter__(self) -> "_FakeBatch":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+def _stub_endpoint_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, surrogate: object, receivers: object,
+                          operators: object) -> None:
+    """``run_endpoint`` 走到改後完整解之前的讀檔、核身分、匯出算子、建設計都換成樁；原牆那一段一開始就斷言失敗。"""
+    from tests.engine.test_material_gradient_mount import _project
+
+    project = _project()
+    run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
+    (tmp_path / run.RESULT_FILE).write_text("{}", encoding="utf-8")
+    scheme = SimpleNamespace(scene=SimpleNamespace(low_frequency_axis=LowFrequencyAxis.SEARCH, density_kg_m3=1.2,
+                                                   sound_speed_m_s=343.0), receiver_set=receivers)
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    designs = tuple(SimpleNamespace(surface_id=wall.wall_name()) for wall in Wall.all())
+    given = SimpleNamespace(format_version=run.RESULT_VERSION, theta_hex=(0.05.hex(),), surfaces=())
+    exported = SimpleNamespace(mesh_hash=project.mesh_hash, physics_identity=project.physics_identity)
+    for name, value in {"read_result": lambda folder: given, "check_inputs": lambda *a, **kw: (scheme, surrogate, settings),
+                        "load_capabilities": lambda path: None, "load_directivity_defaults": lambda path: None,
+                        "scene_wall_materials": lambda *a, **kw: {}, "export_operators": lambda *a, **kw: exported,
+                        "check_operators_digest": lambda *a: None, "_ordered_operators": lambda ops, model: operators,
+                        "scoring_context": lambda *a, **kw: SimpleNamespace(constants="six"),
+                        "designs_for": lambda *a, **kw: designs, "header_for": lambda *a, **kw: "header",
+                        "checked_result": lambda *a, **kw: given, "final_designs": lambda *a, **kw: designs,
+                        "frequency_batch_for": lambda *a, **kw: None, "_baseline_for": _original_walls_not_reached,
+                        "full_model_pressures": _original_walls_not_reached}.items():
+        monkeypatch.setattr(endpoint_run, name, value)
+    for name, value in {"require_matching_patches": lambda *a: None, "checked_design_identity": lambda *a: None,
+                        "_checked_endpoint_inputs": lambda *a: np.asarray([0.05]), "surface_specs": lambda *a: (),
+                        "materials_from_surfaces": lambda *a: {}, "exported_theta": lambda designs, values, settings: values,
+                        "material_impedances": lambda *a, **kw: None}.items():
+        monkeypatch.setattr(endpoint, name, value)
+
+
+def test_design_walls_silent_only_below_the_scored_range_stop_in_plain_words(tmp_path: Path,
+                                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """抓 #1468 第三步 3b 04 的守衛只看計分範圍（sol 複查中）：改後右喇叭只在 20 Hz（計分範圍 30～300 Hz 之外）對 front
+    座位的聲壓是零，計分兩項仍是有限數、守衛放行；可是逐頻差（``validate_reduced`` 全軸 |20·log10(|p_替身|/|p_完整|)|）
+    與均方根地板（全軸 log10|p|²）都是 inf，修前終點報告的模型丟英文的有限數驗證錯。要停在白話句、點名那個頻率、喇叭、
+    座位。``validate_reduced`` 是真的（逐頻差與帶能量差真算），只換完整解求解器與替身逐頻求值（各回考卷自編的聲壓）；
+    計分範圍照設定。原牆那一段不准開始，也不寫終點檔。"""
+    receivers = primary_cross(primary_position_m=(3.0, 2.0, 1.0), offset_m=0.1)
+    seats = tuple(point.receiver_id for point in receivers.points)
+    axis = FEM_LANE_FREQUENCIES_HZ
+    reduced_pressure = np.ones((len(axis), 2, len(seats)), dtype=np.complex128)
+    reduced_pressure[1, :, 0] = 4.0
+    full = reduced_pressure.copy()
+    full[0, 1, seats.index("front")] = 0.0
+    assert axis[0] == 20.0 and run.search_objective_settings(PURPOSE).stage_one.scored_range_hz[0] > axis[0]
+    surrogate = SimpleNamespace(frequencies_hz=axis, source_names=("L", "R"), receiver_names=seats, density_kg_m3=1.2,
+                                sound_speed_m_s=343.0, patch_keys=(), matrices=None, fixed_coefficients_at=lambda f: None,
+                                ledger=SimpleNamespace(settings=SimpleNamespace(full_solve_max_relative_residual=None)))
+    operators = SimpleNamespace(patch_keys=(), receivers=dict(zip(seats, np.eye(len(seats)), strict=True)),
+                                source_points=dict.fromkeys(("L", "R")), receiver_points=dict.fromkeys(seats))
+    _stub_endpoint_inputs(tmp_path, monkeypatch, surrogate, receivers, operators)
+
+    def reduced(model: object, chosen: object, constants: GradientObjectiveConstants, exported: object,
+                **kwargs: object) -> GradientObjectiveArrays:
+        return gradient_objective_from_pressures(constants, jnp.asarray(reduced_pressure))
+
+    index = {frequency: number for number, frequency in enumerate(axis)}
+    monkeypatch.setattr(endpoint, "_reduced_objective", reduced)
+    for name, value in {"_checked_pairing": lambda *a: None, "impedance_rows": lambda *a, **kw: [None],
+                        "FullSolveBatch": lambda *a, **kw: _FakeBatch(full), "walls_at": lambda *a: None,
+                        "system_coefficients": lambda frequency, walls, **kw: (frequency, None),
+                        "evaluate_reduced": lambda matrices, frequency, coefficients, fixed: reduced_pressure[index[frequency]],
+                        "matrices_digest": lambda *a: "0" * 64, "computation_digest": lambda *a: "0" * 64,
+                        "points_hex": lambda *a: {}}.items():
+        monkeypatch.setattr(fem_reduced_check, name, value)
+    with pytest.raises(ValueError, match="改後在 20 Hz，喇叭 R 到座位 front 收不到聲音") as caught:
+        endpoint_run.run_endpoint(tmp_path)
+    assert "Input should be" not in str(caught.value), caught.value
     assert not (tmp_path / "endpoint.json").exists()
